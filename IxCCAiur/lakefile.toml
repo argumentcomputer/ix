@@ -41,7 +41,7 @@ path = ".."
 # intentionally omitted from `roots` and compiled only from the root workspace.
 [[lean_lib]]
 name = "IxCCAiur"
-roots = ["IxCCAiur", "IxCCAiur.IxVM.Fixtures", "IxCCAiur.IxVM.EvalSound", "IxCCAiur.IxVM.PrimEqnsBridge", "IxCCAiur.IxVM.WireLift", "IxCCAiur.IxVM.RuntimeAudit", "IxCCAiur.InlineFuseDriverBridge", "IxCCAiur.BoundSound", "IxCCAiur.CodecBytesBoundSound", "IxCCAiur.BigNatWholeProof", "IxCCAiur.ParamsEntrySound", "IxCCAiur.Translate.Slice.Root", "IxCCAiur.Translate.Tool", "IxCCAiur.Translate.CheckSlice"]
+roots = ["IxCCAiur", "IxCCAiur.IxVM.Fixtures", "IxCCAiur.IxVM.EvalSound", "IxCCAiur.IxVM.PrimEqnsBridge", "IxCCAiur.IxVM.WireLift", "IxCCAiur.IxVM.RuntimeAudit", "IxCCAiur.InlineFuseDriverBridge", "IxCCAiur.BoundSound", "IxCCAiur.CodecBytesBoundSound", "IxCCAiur.BigNatWholeProof", "IxCCAiur.BigNatChainBridge", "IxCCAiur.ParamsEntrySound", "IxCCAiur.Translate.Slice.Root", "IxCCAiur.Translate.Tool", "IxCCAiur.Translate.CheckSlice"]
 leanOptions = { warningAsError = true }
 
 [[lean_lib]]

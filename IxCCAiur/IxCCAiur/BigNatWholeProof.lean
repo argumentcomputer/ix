@@ -56,7 +56,7 @@ open IxCC.Shape (Shape DataDecl)
 open IxCC.Fir.Shape (ShapeCert FunShapes Checked ValOk ValsOk EnvOk)
 open IxCC.AiurBackend.Lower
   (natLimit objName objQName bytesName bytesQName objTy
-   funName entryName jpFunName localName entryParamName ctorNameOf
+   funName entryName jpFunName localName entryParamName ctorNameOf natDigits
    allDistinct objCtorNames qualified qualifyName qualifyPat qualifyPatF
    qualifyExpr qualifyExprF qualifyTy isPlainExpr isPlainList isPlainArms
    mk natE erasedE strE wordE pN pC callE vE litE letE seqE matchE addE subE
@@ -103,7 +103,8 @@ open IxCC.AiurBackend.TypedBackward
    heapValueEq_field_inv heapValueEq_tuple_inv heapValueEq_construct_inv heapValueEq_ptr_inv
    isU32Val_heapValueEq_unique isU64Val_heapValueEq_unique
    dummyEnc isNatCoreRep exportParamsOk paramsNodup natPinsDistinct noWordPrims
-   datasNatCoreReps natCoreRepsOk coreProgram natCoreProgram natCoreProgram_coreProgram funList_mem_of_fun?
+   datasNatCoreReps natCoreRepsOk coreProgram natCoreProgram natCoreProgram_coreProgram
+   funList_mem_of_fun? ClockBound
    valOk_nat_bound valOk_w8_bound valOk_w16_bound valOk_irr_inv
    valOk_enum_inv valOk_data_inv valOk_fieldNat_bound
    NzRel OffsRel CapAgree evalCapArgs_of_capAgree
@@ -1068,6 +1069,71 @@ def objUnboxHelpersOf (st : BState) : List Lower.Fn :=
 
 section BigLoweredWorldDef
 
+/-- Predicate deciding whether a lowered function name is NOT replaced by an external
+bound chip (`funName fid` or `slowFunName fid` for some `fid ∈ boundFids`). -/
+def isUnboundFnName (boundFids : List FunId) (nm : String) : Prop :=
+  ∀ fid ∈ boundFids, nm ≠ funName fid ∧ nm ≠ slowFunName fid
+
+theorem isUnboundFnName_nil (nm : String) : isUnboundFnName [] nm :=
+  fun _ h => nomatch h
+
+theorem isUnboundFnName_of_head?_ne_f {boundFids : List FunId} {nm : String}
+    (hne : nm.toList.head? ≠ some 'f') : isUnboundFnName boundFids nm := by
+  intro fid _
+  constructor
+  · intro h; subst h; simp [funName, String.toList_ofList] at hne
+  · intro h; subst h; simp [slowFunName, String.toList_ofList] at hne
+
+private theorem natDigits_inj_b {i j : Nat} (h : natDigits i = natDigits j) : i = j :=
+  localName_inj (by unfold localName; rw [h])
+
+private theorem natDigits_ne_w_b : ∀ n c, c ∈ natDigits n → c ≠ 'w' := by
+  intro n
+  induction n using Nat.strongRecOn with
+  | _ n ih =>
+    intro c hc
+    have hdig : ∀ k : Fin 10, Nat.digitChar k.1 ≠ 'w' := by decide
+    unfold natDigits at hc
+    split at hc
+    · rename_i hlt
+      simp only [List.mem_singleton] at hc
+      subst hc
+      exact hdig ⟨n, hlt⟩
+    · rename_i hge
+      rcases List.mem_append.mp hc with h1 | h2
+      · exact ih (n / 10) (by omega) c h1
+      · simp only [List.mem_singleton] at h2
+        subst h2
+        exact hdig ⟨n % 10, Nat.mod_lt _ (by omega)⟩
+
+theorem funName_inj_b {f g : FunId} (h : funName f = funName g) : f = g := by
+  have h1 := congrArg String.toList h
+  simp only [funName, String.toList_ofList, List.cons.injEq, true_and] at h1
+  exact natDigits_inj_b h1
+
+theorem slowFunName_inj_b {f g : FunId} (h : slowFunName f = slowFunName g) : f = g := by
+  have h1 := congrArg String.toList h
+  simp only [slowFunName, String.toList_ofList, List.cons_append, List.cons.injEq, true_and] at h1
+  exact natDigits_inj_b (List.append_cancel_right h1)
+
+theorem funName_ne_slowFunName_b (f g : FunId) : funName f ≠ slowFunName g := by
+  intro h
+  have h1 := congrArg String.toList h
+  simp only [funName, slowFunName, String.toList_ofList, List.cons_append, List.cons.injEq, true_and] at h1
+  have hw : 'w' ∈ natDigits g ++ ['_', 's', 'l', 'o', 'w'] := by simp
+  rw [← h1] at hw
+  exact natDigits_ne_w_b f 'w' hw rfl
+
+theorem isUnboundFnName_funName_of_not_mem {boundFids : List FunId} {f : FunId}
+    (hf : f ∉ boundFids) : isUnboundFnName boundFids (funName f) := by
+  intro g hg
+  exact ⟨fun heq => hf (funName_inj_b heq ▸ hg), funName_ne_slowFunName_b f g⟩
+
+theorem isUnboundFnName_slowFunName_of_not_mem {boundFids : List FunId} {f : FunId}
+    (hf : f ∉ boundFids) : isUnboundFnName boundFids (slowFunName f) := by
+  intro g hg
+  exact ⟨fun heq => funName_ne_slowFunName_b g f heq.symm, fun heq => hf (slowFunName_inj_b heq ▸ hg)⟩
+
 variable {F : Type} [Field F] [DecidableEq F]
 
 /-- Tier- and BigNat-aware world hypothesis for a program lowered by
@@ -1075,15 +1141,17 @@ variable {F : Type} [Field F] [DecidableEq F]
 * `byteCheck` whenever `lp.tier ≠ .none`;
 * `u64` and `u32Lib` whenever `lp.tier = .u64`;
 * `kprim : KernelPrimContracts world` whenever `plan.isEmpty = false`;
-* every function in `lp.program.functions` is bound in `world` under `Prog::<name>`. -/
+* every unbound function in `lp.program.functions` (all functions when `boundFids = []`)
+  is bound in `world` under `Prog::<name>`. -/
 structure BigLoweredWorld (P : Program) (cert : ShapeCert) (sched : CircuitSchedule)
-    (lp : LoweredProgram) (plan : BigNatPlan) (world : World F) : Prop where
+    (lp : LoweredProgram) (plan : BigNatPlan) (world : World F)
+    (boundFids : List FunId := []) : Prop where
   lowered : lowerProgramWithBigNat P cert sched = .ok (lp, plan)
   byteCheck : lp.tier ≠ .none → ByteCheckSpec world (lp.tier == .u32 || lp.tier == .u64)
   u64 : lp.tier = .u64 → U64Contracts world
   u32Lib : lp.tier = .u64 → U32LibraryContracts world
   kprim : plan.isEmpty = false → KernelPrimContracts world
-  hasFn : ∀ g ∈ lp.program.functions,
+  hasFn : ∀ g ∈ lp.program.functions, isUnboundFnName boundFids g.name →
     WorldHasFn world (qualified g.name) (g.params.map Prod.fst) (qualifyExprF F g.body)
 
 /-- Discharge `BigLoweredWorld` directly from `TypedWorld.checkTypedWorld` and
@@ -1128,7 +1196,7 @@ theorem bigLoweredWorld_of_check (fc : FieldCompatible64 F)
     exact TypedWorld.u32Contracts_of_check fc.toU32Compatible htables.1.1 htables.1.2
   · intro hne
     exact KernelPrimContracts.ofCheck fc.toFieldCompatible (hKp hne)
-  · intro g hg
+  · intro g hg _
     obtain ⟨f, hfind, htp, hparams, hbody⟩ := World.checkFunction_sound (hall g hg)
     have hnoDollar : (qualified g.name).toList.head? ≠ some '$' := by
       simp [qualified, Lower.moduleName]
@@ -1157,7 +1225,7 @@ theorem BigLoweredWorld.toTypedLoweredWorld {P : Program} {cert : ShapeCert}
     (lw : BigLoweredWorld P cert sched lp plan world) (hEmpty : plan.isEmpty = true) :
     TypedLoweredWorld P cert sched lp world :=
   ⟨BigNatProof.lowerProgramWithBigNat_lowered_of_planEmpty lw.lowered hEmpty,
-   lw.byteCheck, lw.u64, lw.u32Lib, lw.hasFn⟩
+   lw.byteCheck, lw.u64, lw.u32Lib, fun g hg => lw.hasFn g hg (isUnboundFnName_nil g.name)⟩
 
 end BigLoweredWorldDef
 
@@ -1566,23 +1634,25 @@ theorem BigProgramState.tier_eq_u64_of_needU64 {P : Program} {cert : ShapeCert}
 
 theorem BigProgramState.hasHelper {F : Type} [Field F] [DecidableEq F]
     {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
-    {lp : LoweredProgram} {plan : BigNatPlan} {world : World F}
-    (lw : BigLoweredWorld P cert sched lp plan world)
+    {lp : LoweredProgram} {plan : BigNatPlan} {world : World F} {boundFids : List FunId}
+    (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan)
-    {g : Lower.Fn} (hg : g ∈ demandedHelpers lp.demand (lp.tier == .u32 || lp.tier == .u64)) :
+    {g : Lower.Fn} (hg : g ∈ demandedHelpers lp.demand (lp.tier == .u32 || lp.tier == .u64))
+    (hhead : g.name.toList.head? ≠ some 'f' := by decide) :
     WorldHasFn world (qualified g.name) (g.params.map Prod.fst) (qualifyExprF F g.body) := by
-  apply lw.hasFn g
+  apply lw.hasFn g _ (isUnboundFnName_of_head?_ne_f hhead)
   rw [ps.hFuncs, ← ps.hDemand]
   exact List.mem_append_right _ (List.mem_append_left _ (List.mem_append_left _ hg))
 
 theorem BigProgramState.hasObjHelper {F : Type} [Field F] [DecidableEq F]
     {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
-    {lp : LoweredProgram} {plan : BigNatPlan} {world : World F}
-    (lw : BigLoweredWorld P cert sched lp plan world)
+    {lp : LoweredProgram} {plan : BigNatPlan} {world : World F} {boundFids : List FunId}
+    (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan)
-    {g : Lower.Fn} (hg : g ∈ objUnboxHelpersOf ps.stFinal) :
+    {g : Lower.Fn} (hg : g ∈ objUnboxHelpersOf ps.stFinal)
+    (hhead : g.name.toList.head? ≠ some 'f' := by decide) :
     WorldHasFn world (qualified g.name) (g.params.map Prod.fst) (qualifyExprF F g.body) := by
-  apply lw.hasFn g
+  apply lw.hasFn g _ (isUnboundFnName_of_head?_ne_f hhead)
   rw [ps.hFuncs]
   exact List.mem_append_right _ (List.mem_append_left _ (List.mem_append_right _ hg))
 
@@ -1691,120 +1761,132 @@ section HelperAccessors
 
 variable {F : Type} [Field F] [DecidableEq F]
 variable {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
-  {lp : LoweredProgram} {plan : BigNatPlan} {world : World F}
+  {lp : LoweredProgram} {plan : BigNatPlan} {world : World F} {boundFids : List FunId}
 
-theorem BigProgramState.hasCheckU8 (lw : BigLoweredWorld P cert sched lp plan world)
+theorem BigProgramState.hasCheckU8 (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan)
     (h : lp.demand.needCheckU56 = true ∨ lp.demand.needMul56 = true ∨ lp.demand.needDivMod56 = true) :
     WorldHasFn world (qualified "check_u8") ["x"]
       (qualifyExprF F (checkU8Fn (lp.tier == .u32 || lp.tier == .u64)).body) :=
   ps.hasHelper lw (mem_demandedHelpers_checkU8 h)
+    (hhead := by cases (lp.tier == .u32 || lp.tier == .u64) <;> decide)
 
-theorem BigProgramState.hasCheckU56 (lw : BigLoweredWorld P cert sched lp plan world)
+theorem BigProgramState.hasCheckU56 (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan)
     (h : lp.demand.needCheckU56 = true ∨ lp.demand.needMul56 = true ∨ lp.demand.needDivMod56 = true) :
     WorldHasFn world (qualified "check_u56") ["x"]
       (qualifyExprF F (checkU56Fn (lp.tier == .u32 || lp.tier == .u64)).body) :=
   ps.hasHelper lw (mem_demandedHelpers_checkU56 h)
+    (hhead := by cases (lp.tier == .u32 || lp.tier == .u64) <;> decide)
 
-theorem BigProgramState.hasCheckU16 (lw : BigLoweredWorld P cert sched lp plan world)
+theorem BigProgramState.hasCheckU16 (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan) (h : lp.demand.needCheckU16 = true) :
     WorldHasFn world (qualified "check_u16") ["x"]
       (qualifyExprF F (checkU16Fn (lp.tier == .u32 || lp.tier == .u64)).body) :=
   ps.hasHelper lw (mem_demandedHelpers_checkU16 h)
+    (hhead := by cases (lp.tier == .u32 || lp.tier == .u64) <;> decide)
 
-theorem BigProgramState.hasCheckU24 (lw : BigLoweredWorld P cert sched lp plan world)
+theorem BigProgramState.hasCheckU24 (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan)
     (h : lp.demand.needCheckU24 = true ∨ lp.demand.needMul56 = true) :
     WorldHasFn world (qualified "check_u24") ["x"]
       (qualifyExprF F (checkU24Fn (lp.tier == .u32 || lp.tier == .u64)).body) :=
   ps.hasHelper lw (mem_demandedHelpers_checkU24 h)
+    (hhead := by cases (lp.tier == .u32 || lp.tier == .u64) <;> decide)
 
-theorem BigProgramState.hasSubBorrow56 (lw : BigLoweredWorld P cert sched lp plan world)
+theorem BigProgramState.hasSubBorrow56 (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan) (h : lp.demand.needSubBorrow56 = true) :
     WorldHasFn world (qualified "sub_borrow_56") ["x", "y"]
       (qualifyExprF F (subBorrow56Fn (lp.tier == .u32 || lp.tier == .u64)).body) :=
   ps.hasHelper lw (mem_demandedHelpers_subBorrow56 h)
+    (hhead := by cases (lp.tier == .u32 || lp.tier == .u64) <;> decide)
 
-theorem BigProgramState.hasSubBorrowU8 (lw : BigLoweredWorld P cert sched lp plan world)
+theorem BigProgramState.hasSubBorrowU8 (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan) (h : lp.demand.needSubBorrow56 = true) :
     WorldHasFn world (qualified "sub_borrow_u8") ["x", "y"]
       (qualifyExprF F (subBorrowU8Fn (lp.tier == .u32 || lp.tier == .u64)).body) :=
   ps.hasHelper lw (mem_demandedHelpers_subBorrowU8 h)
+    (hhead := by cases (lp.tier == .u32 || lp.tier == .u64) <;> decide)
 
-theorem BigProgramState.hasSubBorrowU16 (lw : BigLoweredWorld P cert sched lp plan world)
+theorem BigProgramState.hasSubBorrowU16 (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan) (h : lp.demand.needSubBorrow56 = true) :
     WorldHasFn world (qualified "sub_borrow_u16") ["x", "y"]
       (qualifyExprF F (subBorrowU16Fn (lp.tier == .u32 || lp.tier == .u64)).body) :=
   ps.hasHelper lw (mem_demandedHelpers_subBorrowU16 h)
+    (hhead := by cases (lp.tier == .u32 || lp.tier == .u64) <;> decide)
 
-theorem BigProgramState.hasSubBorrowU32 (lw : BigLoweredWorld P cert sched lp plan world)
+theorem BigProgramState.hasSubBorrowU32 (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan) (h : lp.demand.needSubBorrow56 = true) :
     WorldHasFn world (qualified "sub_borrow_u32") ["x", "y"]
       (qualifyExprF F (subBorrowU32Fn (lp.tier == .u32 || lp.tier == .u64)).body) :=
   ps.hasHelper lw (mem_demandedHelpers_subBorrowU32 h)
+    (hhead := by cases (lp.tier == .u32 || lp.tier == .u64) <;> decide)
 
-theorem BigProgramState.hasSplit32_24 (lw : BigLoweredWorld P cert sched lp plan world)
+theorem BigProgramState.hasSplit32_24 (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan) (h : lp.demand.needMul56 = true) :
     WorldHasFn world (qualified "split_32_24") ["x"]
       (qualifyExprF F (split32_24Fn (lp.tier == .u32 || lp.tier == .u64)).body) :=
   ps.hasHelper lw (mem_demandedHelpers_split32_24 h)
+    (hhead := by cases (lp.tier == .u32 || lp.tier == .u64) <;> decide)
 
-theorem BigProgramState.hasMul56 (lw : BigLoweredWorld P cert sched lp plan world)
+theorem BigProgramState.hasMul56 (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan) (h : lp.demand.needMul56 = true) :
     WorldHasFn world (qualified "mul_56") ["x", "y"] (qualifyExprF F mul56Fn.body) :=
   ps.hasHelper lw (mem_demandedHelpers_mul56 h)
 
-theorem BigProgramState.hasDivMod56 (lw : BigLoweredWorld P cert sched lp plan world)
+theorem BigProgramState.hasDivMod56 (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan) (h : lp.demand.needDivMod56 = true) :
     WorldHasFn world (qualified "divmod_56") ["x", "y"] (qualifyExprF F divmod56Fn.body) :=
   ps.hasHelper lw (mem_demandedHelpers_divmod56 h)
 
-theorem BigProgramState.hasDivModU8 (lw : BigLoweredWorld P cert sched lp plan world)
+theorem BigProgramState.hasDivModU8 (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan) (h : lp.demand.needDivMod56 = true) :
     WorldHasFn world (qualified "divmod_u8") ["x", "y"]
       (qualifyExprF F (divmodU8Fn (lp.tier == .u32 || lp.tier == .u64)).body) :=
   ps.hasHelper lw (mem_demandedHelpers_divmodU8 h)
+    (hhead := by cases (lp.tier == .u32 || lp.tier == .u64) <;> decide)
 
-theorem BigProgramState.hasDivMod256_56 (lw : BigLoweredWorld P cert sched lp plan world)
+theorem BigProgramState.hasDivMod256_56 (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan) (h : lp.demand.needDivMod56 = true) :
     WorldHasFn world (qualified "divmod_256_56") ["x"]
       (qualifyExprF F (divmod256_56Fn (lp.tier == .u32 || lp.tier == .u64)).body) :=
   ps.hasHelper lw (mem_demandedHelpers_divmod256_56 h)
+    (hhead := by cases (lp.tier == .u32 || lp.tier == .u64) <;> decide)
 
-theorem BigProgramState.hasDivModSmall56 (lw : BigLoweredWorld P cert sched lp plan world)
+theorem BigProgramState.hasDivModSmall56 (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan) (h : lp.demand.needDivMod56 = true) :
     WorldHasFn world (qualified "divmod_small_56") ["x", "y"]
       (qualifyExprF F (divmodSmall56Fn (lp.tier == .u32 || lp.tier == .u64)).body) :=
   ps.hasHelper lw (mem_demandedHelpers_divmodSmall56 h)
+    (hhead := by cases (lp.tier == .u32 || lp.tier == .u64) <;> decide)
 
-theorem BigProgramState.hasPow56Loop (lw : BigLoweredWorld P cert sched lp plan world)
+theorem BigProgramState.hasPow56Loop (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan) (h : lp.demand.needPow56 = true) :
     WorldHasFn world (qualified "pow_56_loop") ["base", "exp", "acc"]
       (qualifyExprF F pow56LoopFn.body) :=
   ps.hasHelper lw (mem_demandedHelpers_pow56Loop h)
 
-theorem BigProgramState.hasPow56 (lw : BigLoweredWorld P cert sched lp plan world)
+theorem BigProgramState.hasPow56 (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan) (h : lp.demand.needPow56 = true) :
     WorldHasFn world (qualified "pow_56") ["base", "exp"] (qualifyExprF F pow56Fn.body) :=
   ps.hasHelper lw (mem_demandedHelpers_pow56 h)
 
-theorem BigProgramState.hasGcd56 (lw : BigLoweredWorld P cert sched lp plan world)
+theorem BigProgramState.hasGcd56 (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan) (h : lp.demand.needGcd56 = true) :
     WorldHasFn world (qualified "gcd_56") ["a", "b"] (qualifyExprF F gcd56Fn.body) :=
   ps.hasHelper lw (mem_demandedHelpers_gcd56 h)
 
-theorem BigProgramState.hasShl56 (lw : BigLoweredWorld P cert sched lp plan world)
+theorem BigProgramState.hasShl56 (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan) (h : lp.demand.needShl56 = true) :
     WorldHasFn world (qualified "shl_56") ["x", "k"] (qualifyExprF F shl56Fn.body) :=
   ps.hasHelper lw (mem_demandedHelpers_shl56 h)
 
-theorem BigProgramState.hasShr56 (lw : BigLoweredWorld P cert sched lp plan world)
+theorem BigProgramState.hasShr56 (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan) (h : lp.demand.needShr56 = true) :
     WorldHasFn world (qualified "shr_56") ["x", "k"] (qualifyExprF F shr56Fn.body) :=
   ps.hasHelper lw (mem_demandedHelpers_shr56 h)
 
-theorem BigProgramState.hasKlimbsSingleToObj (lw : BigLoweredWorld P cert sched lp plan world)
+theorem BigProgramState.hasKlimbsSingleToObj (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan)
     (h : ps.stFinal.needKlimbsToObj = true ∨ (lp.demand.needDataCoerce = true ∧ ps.stFinal.needBigNat = true)) :
     WorldHasFn world (qualified "klimbs_single_to_obj") ["lo", "p"]
@@ -1815,7 +1897,7 @@ theorem BigProgramState.hasKlimbsSingleToObj (lw : BigLoweredWorld P cert sched 
     · simp [h1, h2]
   exact ps.hasObjHelper lw (g := klimbsSingleToObjFn) (by unfold objUnboxHelpersOf; simp [hor])
 
-theorem BigProgramState.hasKlimbsToObj (lw : BigLoweredWorld P cert sched lp plan world)
+theorem BigProgramState.hasKlimbsToObj (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan)
     (h : ps.stFinal.needKlimbsToObj = true ∨ (lp.demand.needDataCoerce = true ∧ ps.stFinal.needBigNat = true)) :
     WorldHasFn world (qualified "klimbs_to_obj") ["p"]
@@ -1826,7 +1908,7 @@ theorem BigProgramState.hasKlimbsToObj (lw : BigLoweredWorld P cert sched lp pla
     · simp [h1, h2]
   exact ps.hasObjHelper lw (g := klimbsToObjFn) (by unfold objUnboxHelpersOf; simp [hor])
 
-theorem BigProgramState.hasObjToKlimbs (lw : BigLoweredWorld P cert sched lp plan world)
+theorem BigProgramState.hasObjToKlimbs (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan)
     (h : ps.stFinal.needObjToKlimbs = true ∨ (lp.demand.needDataCoerce = true ∧ ps.stFinal.needBigNat = true)) :
     WorldHasFn world (qualified "obj_to_klimbs") ["x"]
@@ -1837,7 +1919,7 @@ theorem BigProgramState.hasObjToKlimbs (lw : BigLoweredWorld P cert sched lp pla
     · simp [h1, h2]
   exact ps.hasObjHelper lw (g := objToKlimbsFn) (by unfold objUnboxHelpersOf; simp [hor])
 
-theorem BigProgramState.hasObjToField (lw : BigLoweredWorld P cert sched lp plan world)
+theorem BigProgramState.hasObjToField (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan)
     (h : ps.stFinal.needObjToField = true ∨ (lp.demand.needDataCoerce = true ∧ ps.stFinal.needBigNat = true)) :
     WorldHasFn world (qualified "obj_to_field") ["x"]
@@ -1848,118 +1930,118 @@ theorem BigProgramState.hasObjToField (lw : BigLoweredWorld P cert sched lp plan
     · simp [h1, h2]
   exact ps.hasObjHelper lw (g := objToFieldFn) (by unfold objUnboxHelpersOf; simp [hor])
 
-theorem BigProgramState.hasObjNatBeq (lw : BigLoweredWorld P cert sched lp plan world)
+theorem BigProgramState.hasObjNatBeq (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan) (h : ps.stFinal.needObjNatBeq = true) :
     WorldHasFn world (qualified "obj_nat_beq") ["a", "b"] (qualifyExprF F objNatBeqFn.body) :=
   ps.hasObjHelper lw (g := objNatBeqFn) (by unfold objUnboxHelpersOf; simp [h])
 
-theorem BigProgramState.hasObjNatBle (lw : BigLoweredWorld P cert sched lp plan world)
+theorem BigProgramState.hasObjNatBle (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan) (h : ps.stFinal.needObjNatBle = true) :
     WorldHasFn world (qualified "obj_nat_ble") ["a", "b"] (qualifyExprF F objNatBleFn.body) :=
   ps.hasObjHelper lw (g := objNatBleFn) (by unfold objUnboxHelpersOf; simp [h])
 
-theorem BigProgramState.hasObjNatBlt (lw : BigLoweredWorld P cert sched lp plan world)
+theorem BigProgramState.hasObjNatBlt (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan) (h : ps.stFinal.needObjNatBlt = true) :
     WorldHasFn world (qualified "obj_nat_blt") ["a", "b"] (qualifyExprF F objNatBltFn.body) :=
   ps.hasObjHelper lw (g := objNatBltFn) (by unfold objUnboxHelpersOf; simp [h])
 
-theorem BigProgramState.hasObjNatPred (lw : BigLoweredWorld P cert sched lp plan world)
+theorem BigProgramState.hasObjNatPred (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan) (h : ps.stFinal.needObjNatPred = true) :
     WorldHasFn world (qualified "obj_nat_pred") ["a"] (qualifyExprF F objNatPredFn.body) :=
   ps.hasObjHelper lw (g := objNatPredFn) (by unfold objUnboxHelpersOf; simp [h])
 
-theorem BigProgramState.hasObjAddNN (lw : BigLoweredWorld P cert sched lp plan world)
+theorem BigProgramState.hasObjAddNN (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan) (h : ps.stFinal.needObjNatAdd = true) :
     WorldHasFn world (qualified "obj_nat_add_nn") ["x", "y"] (qualifyExprF F objAddNNFn.body) :=
   ps.hasObjHelper lw (g := objAddNNFn) (by unfold objUnboxHelpersOf; simp [h])
 
-theorem BigProgramState.hasObjNatAdd (lw : BigLoweredWorld P cert sched lp plan world)
+theorem BigProgramState.hasObjNatAdd (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan) (h : ps.stFinal.needObjNatAdd = true) :
     WorldHasFn world (qualified "obj_nat_add") ["a", "b"] (qualifyExprF F objNatAddFn.body) :=
   ps.hasObjHelper lw (g := objNatAddFn) (by unfold objUnboxHelpersOf; simp [h])
 
-theorem BigProgramState.hasObjNatSub (lw : BigLoweredWorld P cert sched lp plan world)
+theorem BigProgramState.hasObjNatSub (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan) (h : ps.stFinal.needObjNatSub = true) :
     WorldHasFn world (qualified "obj_nat_sub") ["a", "b"] (qualifyExprF F objNatSubFn.body) :=
   ps.hasObjHelper lw (g := objNatSubFn) (by unfold objUnboxHelpersOf; simp [h])
 
-theorem BigProgramState.hasObjMulU32 (lw : BigLoweredWorld P cert sched lp plan world)
+theorem BigProgramState.hasObjMulU32 (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan) (h : ps.stFinal.needObjNatMul = true) :
     WorldHasFn world (qualified "obj_nat_mul_u32") ["xlo", "ylo"] (qualifyExprF F objMulU32Fn.body) :=
   ps.hasObjHelper lw (g := objMulU32Fn) (by unfold objUnboxHelpersOf; simp [h])
 
-theorem BigProgramState.hasObjMulNN (lw : BigLoweredWorld P cert sched lp plan world)
+theorem BigProgramState.hasObjMulNN (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan) (h : ps.stFinal.needObjNatMul = true) :
     WorldHasFn world (qualified "obj_nat_mul_nn") ["x", "y"] (qualifyExprF F objMulNNFn.body) :=
   ps.hasObjHelper lw (g := objMulNNFn) (by unfold objUnboxHelpersOf; simp [h])
 
-theorem BigProgramState.hasObjNatMul (lw : BigLoweredWorld P cert sched lp plan world)
+theorem BigProgramState.hasObjNatMul (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan) (h : ps.stFinal.needObjNatMul = true) :
     WorldHasFn world (qualified "obj_nat_mul") ["a", "b"] (qualifyExprF F objNatMulFn.body) :=
   ps.hasObjHelper lw (g := objNatMulFn) (by unfold objUnboxHelpersOf; simp [h])
 
-theorem BigProgramState.hasObjDivNN (lw : BigLoweredWorld P cert sched lp plan world)
+theorem BigProgramState.hasObjDivNN (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan) (h : ps.stFinal.needObjNatDiv = true) :
     WorldHasFn world (qualified "obj_nat_div_nn") ["x", "y"] (qualifyExprF F objDivNNFn.body) :=
   ps.hasObjHelper lw (g := objDivNNFn) (by unfold objUnboxHelpersOf; simp [h])
 
-theorem BigProgramState.hasObjNatDiv (lw : BigLoweredWorld P cert sched lp plan world)
+theorem BigProgramState.hasObjNatDiv (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan) (h : ps.stFinal.needObjNatDiv = true) :
     WorldHasFn world (qualified "obj_nat_div") ["a", "b"] (qualifyExprF F objNatDivFn.body) :=
   ps.hasObjHelper lw (g := objNatDivFn) (by unfold objUnboxHelpersOf; simp [h])
 
-theorem BigProgramState.hasObjModNN (lw : BigLoweredWorld P cert sched lp plan world)
+theorem BigProgramState.hasObjModNN (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan) (h : ps.stFinal.needObjNatMod = true) :
     WorldHasFn world (qualified "obj_nat_mod_nn") ["x", "y"] (qualifyExprF F objModNNFn.body) :=
   ps.hasObjHelper lw (g := objModNNFn) (by unfold objUnboxHelpersOf; simp [h])
 
-theorem BigProgramState.hasObjNatMod (lw : BigLoweredWorld P cert sched lp plan world)
+theorem BigProgramState.hasObjNatMod (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan) (h : ps.stFinal.needObjNatMod = true) :
     WorldHasFn world (qualified "obj_nat_mod") ["a", "b"] (qualifyExprF F objNatModFn.body) :=
   ps.hasObjHelper lw (g := objNatModFn) (by unfold objUnboxHelpersOf; simp [h])
 
-theorem BigProgramState.hasObjNatGcd (lw : BigLoweredWorld P cert sched lp plan world)
+theorem BigProgramState.hasObjNatGcd (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan) (h : ps.stFinal.needObjNatGcd = true) :
     WorldHasFn world (qualified "obj_nat_gcd") ["a", "b"] (qualifyExprF F objNatGcdFn.body) :=
   ps.hasObjHelper lw (g := objNatGcdFn) (by unfold objUnboxHelpersOf; simp [h])
 
-theorem BigProgramState.hasObjNatLand (lw : BigLoweredWorld P cert sched lp plan world)
+theorem BigProgramState.hasObjNatLand (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan) (h : ps.stFinal.needObjNatLand = true) :
     WorldHasFn world (qualified "obj_nat_land") ["a", "b"]
       (qualifyExprF F (objNatBitFn "obj_nat_land" "UInt64::and" "KernelPrim::klimbs_land").body) :=
   ps.hasObjHelper lw (g := objNatBitFn "obj_nat_land" "UInt64::and" "KernelPrim::klimbs_land")
     (by unfold objUnboxHelpersOf; simp [h])
 
-theorem BigProgramState.hasObjNatLor (lw : BigLoweredWorld P cert sched lp plan world)
+theorem BigProgramState.hasObjNatLor (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan) (h : ps.stFinal.needObjNatLor = true) :
     WorldHasFn world (qualified "obj_nat_lor") ["a", "b"]
       (qualifyExprF F (objNatBitFn "obj_nat_lor" "UInt64::or" "KernelPrim::klimbs_lor").body) :=
   ps.hasObjHelper lw (g := objNatBitFn "obj_nat_lor" "UInt64::or" "KernelPrim::klimbs_lor")
     (by unfold objUnboxHelpersOf; simp [h])
 
-theorem BigProgramState.hasObjNatXor (lw : BigLoweredWorld P cert sched lp plan world)
+theorem BigProgramState.hasObjNatXor (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan) (h : ps.stFinal.needObjNatXor = true) :
     WorldHasFn world (qualified "obj_nat_xor") ["a", "b"]
       (qualifyExprF F (objNatBitFn "obj_nat_xor" "UInt64::xor" "KernelPrim::klimbs_xor").body) :=
   ps.hasObjHelper lw (g := objNatBitFn "obj_nat_xor" "UInt64::xor" "KernelPrim::klimbs_xor")
     (by unfold objUnboxHelpersOf; simp [h])
 
-theorem BigProgramState.hasObjNatShr (lw : BigLoweredWorld P cert sched lp plan world)
+theorem BigProgramState.hasObjNatShr (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan) (h : ps.stFinal.needObjNatShr = true) :
     WorldHasFn world (qualified "obj_nat_shr") ["a", "b"] (qualifyExprF F objNatShrFn.body) :=
   ps.hasObjHelper lw (g := objNatShrFn) (by unfold objUnboxHelpersOf; simp [h])
 
-theorem BigProgramState.hasObjLowU8 (lw : BigLoweredWorld P cert sched lp plan world)
+theorem BigProgramState.hasObjLowU8 (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan) (h : ps.stFinal.needObjLowU8 = true) :
     WorldHasFn world (qualified "obj_low_u8") ["a"] (qualifyExprF F objLowU8Fn.body) :=
   ps.hasObjHelper lw (g := objLowU8Fn) (by unfold objUnboxHelpersOf; simp [h])
 
-theorem BigProgramState.hasObjLowU16 (lw : BigLoweredWorld P cert sched lp plan world)
+theorem BigProgramState.hasObjLowU16 (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan) (h : ps.stFinal.needObjLowU16 = true) :
     WorldHasFn world (qualified "obj_low_u16") ["a"] (qualifyExprF F objLowU16Fn.body) :=
   ps.hasObjHelper lw (g := objLowU16Fn) (by unfold objUnboxHelpersOf; simp [h])
 
-theorem BigProgramState.hasBigDataToObj (lw : BigLoweredWorld P cert sched lp plan world)
+theorem BigProgramState.hasBigDataToObj (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan)
     (hdc : lp.demand.needDataCoerce = true) {d : Nat} {D : DataDecl CtorKey}
     (hD : cert.data? d = some D) (hv : (bigFast P cert).validDataArr.getD d false = true) :
@@ -1984,9 +2066,11 @@ theorem BigProgramState.hasBigDataToObj (lw : BigLoweredWorld P cert sched lp pl
   have hIn : bigDataToObjFn cx ps.stFinal.needBigNat d D ∈ lp.program.functions := by
     rw [ps.hFuncs]
     exact List.mem_append_right _ (List.mem_append_right _ hmemCoerce)
-  simpa [bigDataToObjFn] using lw.hasFn _ hIn
+  have hUnb : isUnboundFnName boundFids (bigDataToObjFn cx ps.stFinal.needBigNat d D).name :=
+    isUnboundFnName_of_head?_ne_f (by simp [bigDataToObjFn, dataToObjFnName, String.toList_ofList])
+  simpa [bigDataToObjFn] using lw.hasFn _ hIn hUnb
 
-theorem BigProgramState.hasBigObjToData (lw : BigLoweredWorld P cert sched lp plan world)
+theorem BigProgramState.hasBigObjToData (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan)
     (hdc : lp.demand.needDataCoerce = true) {d : Nat} {D : DataDecl CtorKey}
     (hD : cert.data? d = some D) (hv : (bigFast P cert).validDataArr.getD d false = true) :
@@ -2011,7 +2095,9 @@ theorem BigProgramState.hasBigObjToData (lw : BigLoweredWorld P cert sched lp pl
   have hIn : bigObjToDataFn cx ps.stFinal.needBigNat d D ∈ lp.program.functions := by
     rw [ps.hFuncs]
     exact List.mem_append_right _ (List.mem_append_right _ hmemCoerce)
-  simpa [bigObjToDataFn] using lw.hasFn _ hIn
+  have hUnb : isUnboundFnName boundFids (bigObjToDataFn cx ps.stFinal.needBigNat d D).name :=
+    isUnboundFnName_of_head?_ne_f (by simp [bigObjToDataFn, objToDataFnName, String.toList_ofList])
+  simpa [bigObjToDataFn] using lw.hasFn _ hIn hUnb
 
 end HelperAccessors
 
@@ -2982,7 +3068,7 @@ private theorem isPeepholeU32Name_of_head_not_UuP {s : String}
       hne "u32_shl" (Or.inr (Or.inl rfl)), hne "Prog::u32_shl" (Or.inr (Or.inr rfl))]
   rfl
 
-private theorem isPeepholeU32Name_funName_b (f : FunId) : isPeepholeU32Name (funName f) = false :=
+theorem isPeepholeU32Name_funName_b (f : FunId) : isPeepholeU32Name (funName f) = false :=
   isPeepholeU32Name_of_head_not_UuP (by simp [funName]) (by simp [funName]) (by simp [funName])
 
 private theorem isPeepholeU32Name_jpFunName_b (f : FunId) (uid : Nat) :
@@ -6111,8 +6197,8 @@ theorem tCodeBigE_spec {cx : BigCx} {fid : FunId} {retR : BigRep} :
        BigFunCoreRepsOk cx →
        datasNatCoreReps cx.base.P cx.base.cert cx.base.feat = true →
        fastRepEnvOk cx.base.P cx.base.cert cx.base.feat cx.fast = true →
-       (∀ g ∈ st.base.lifted, isCleanNoU32 g.body = true) →
-       isCleanNoU32 res = true ∧ ∀ g ∈ st'.base.lifted, isCleanNoU32 g.body = true)
+       (∀ g ∈ st.base.lifted, isCleanNoU32 g.body = true ∧ g.name.toList.head? = some 'j') →
+       isCleanNoU32 res = true ∧ ∀ g ∈ st'.base.lifted, isCleanNoU32 g.body = true ∧ g.name.toList.head? = some 'j')
   | vm, jenv, nz, offs, loaded, .bind x r k, st, st', res, hok, hcode => by
     simp only [codeBigOk, Bool.and_eq_true, beq_iff_eq] at hok
     obtain ⟨⟨⟨hrAllow, hxRepEq⟩, hxCoreRep⟩, hkOk⟩ := hok
@@ -6153,7 +6239,7 @@ theorem tCodeBigE_spec {cx : BigCx} {fid : FunId} {retR : BigRep} :
       refine ⟨(((hle1.trans hleVx).trans hleR).trans hleNx).toCodeLe.trans hleK,
         fun hvm hj hret hfc hda hfok hlft => ?_⟩
       have hlft4 : ∀ g ∈ ({ s3 with base := { s3.base with nextLocal := s3.base.nextLocal + 1 } }).base.lifted,
-          isCleanNoU32 g.body = true := by
+          isCleanNoU32 g.body = true ∧ g.name.toList.head? = some 'j' := by
         simpa [hleR.base.lifted, hlf1] using hlft
       have hvm' : ∀ p ∈ ((x, localName s3.base.nextLocal, cx.varRep fid x) :: vm), isBigCoreRep p.2.2 = true := by
         intro p hp; rcases List.mem_cons.mp hp with rfl | hm
@@ -6176,7 +6262,7 @@ theorem tCodeBigE_spec {cx : BigCx} {fid : FunId} {retR : BigRep} :
       refine ⟨((hle1.trans hleR).trans hleNx).toCodeLe.trans hleK,
         fun hvm hj hret hfc hda hfok hlft => ?_⟩
       have hlft3 : ∀ g ∈ ({ s2 with base := { s2.base with nextLocal := s2.base.nextLocal + 1 } }).base.lifted,
-          isCleanNoU32 g.body = true := by
+          isCleanNoU32 g.body = true ∧ g.name.toList.head? = some 'j' := by
         simpa [hleR.base.lifted, hlf1] using hlft
       have hvm' : ∀ p ∈ ((x, localName s2.base.nextLocal, cx.varRep fid x) :: vm), isBigCoreRep p.2.2 = true := by
         intro p hp; rcases List.mem_cons.mp hp with rfl | hm
@@ -6240,15 +6326,16 @@ theorem tCodeBigE_spec {cx : BigCx} {fid : FunId} {retR : BigRep} :
       ⟨⟨Nat.le_add_right _ _, Nat.le_refl _, rfl, DemandLe.refl _⟩, BFlagsLe.withBase _ _⟩
     have hbody' := bBindVm_tCodeBigE hbody (fun _ _ _ _ _ => rfl) (fun _ _ => rfl) (fun _ _ _ => rfl)
     obtain ⟨hleB, hclB⟩ := tCodeBigE_spec hbOk hbody'
-    have ⟨gEmit, hgBody, hemitEq⟩ : ∃ g : Lower.Fn, g.body = bodyExpr ∧
+    have ⟨gEmit, hgName, hgBody, hemitEq⟩ : ∃ g : Lower.Fn,
+        g.name = jpFunName fid st.base.nextJp ∧ g.body = bodyExpr ∧
         s7 = { s6 with base := { s6.base with lifted := s6.base.lifted ++ [g] } } := by
       have hs : ∀ (fE : Lower.Fn → BLowerM Unit) (g : Lower.Fn), fE g s6 = .ok ((), s7) →
           (∀ g' s, fE g' s = .ok ((), { s with base := { s.base with lifted := s.base.lifted ++ [g'] } })) →
-          g.body = bodyExpr →
-          ∃ g0 : Lower.Fn, g0.body = bodyExpr ∧
+          g.name = jpFunName fid st.base.nextJp → g.body = bodyExpr →
+          ∃ g0 : Lower.Fn, g0.name = jpFunName fid st.base.nextJp ∧ g0.body = bodyExpr ∧
             s7 = { s6 with base := { s6.base with lifted := s6.base.lifted ++ [g0] } } :=
-        fun _ g hf hd hb => by rw [hd] at hf; exact ⟨g, hb, (Prod.mk.inj (Except.ok.inj hf)).2.symm⟩
-      exact hs _ _ hemit (fun _ _ => rfl) rfl
+        fun _ g hf hd hn hb => by rw [hd] at hf; exact ⟨g, hn, hb, (Prod.mk.inj (Except.ok.inj hf)).2.symm⟩
+      exact hs _ _ hemit (fun _ _ => rfl) rfl rfl
     subst hemitEq
     have hleEmit : BCodeStateLe s6 { s6 with base := { s6.base with lifted := s6.base.lifted ++ [gEmit] } } :=
       ⟨⟨Nat.le_refl _, Nat.le_refl _, fun _ h => List.mem_append_left _ h, DemandLe.refl _⟩, BFlagsLe.withBase _ _⟩
@@ -6275,15 +6362,16 @@ theorem tCodeBigE_spec {cx : BigCx} {fid : FunId} {retR : BigRep} :
       obtain ⟨p, hp, hpEq⟩ := List.mem_map.mp (List.of_mem_zip hnr).2
       rw [← hpEq]; exact hpsCore p hp
     have hlft5 : ∀ g ∈ ({ s4 with base := { s4.base with nextLocal := s4.base.nextLocal + ps.length } }).base.lifted,
-        isCleanNoU32 g.body = true := by
+        isCleanNoU32 g.body = true ∧ g.name.toList.head? = some 'j' := by
       simpa [hlf4, hlf3, hlf2] using hlft
     obtain ⟨hbCl, hlft6⟩ := hclB hbodyVmCore (hbodyJCore _) hret hfc hda hfok hlft5
     have hlft7 : ∀ g ∈ ({ s6 with base := { s6.base with lifted := s6.base.lifted ++ [gEmit] } }).base.lifted,
-        isCleanNoU32 g.body = true := by
+        isCleanNoU32 g.body = true ∧ g.name.toList.head? = some 'j' := by
       intro g hg
       rcases List.mem_append.mp hg with h1 | h2
       · exact hlft6 g h1
-      · simp only [List.mem_singleton] at h2; subst h2; rw [hgBody]; exact hbCl
+      · simp only [List.mem_singleton] at h2; subst h2
+        exact ⟨by rw [hgBody]; exact hbCl, by rw [hgName]; simp [jpFunName, String.toList_ofList]⟩
     exact hclK hvm (hjiCore _) hret hfc hda hfok hlft7
   | vm, jenv, nz, offs, loaded, .jmp j as, st, st', res, _, hcode => by
     unfold tCodeBigE at hcode
@@ -6371,8 +6459,8 @@ theorem tCodeBigE_spec {cx : BigCx} {fid : FunId} {retR : BigRep} :
            BigFunCoreRepsOk cx →
            datasNatCoreReps cx.base.P cx.base.cert cx.base.feat = true →
            fastRepEnvOk cx.base.P cx.base.cert cx.base.feat cx.fast = true →
-           (∀ g ∈ st0.base.lifted, isCleanNoU32 g.body = true) →
-           isCleanNoU32 res0 = true ∧ ∀ g ∈ st1.base.lifted, isCleanNoU32 g.body = true) := by
+           (∀ g ∈ st0.base.lifted, isCleanNoU32 g.body = true ∧ g.name.toList.head? = some 'j') →
+           isCleanNoU32 res0 = true ∧ ∀ g ∈ st1.base.lifted, isCleanNoU32 g.body = true ∧ g.name.toList.head? = some 'j') := by
         intro nx' loaded' st0 res0 st1 h0
         obtain ⟨altEs, s1, hal, h0⟩ := bBind_step_inv h0
         obtain ⟨dE, s2, hopt, hca⟩ := bBind_step_inv h0
@@ -6486,8 +6574,8 @@ theorem tAltsBigE_spec {cx : BigCx} {fid : FunId} {retR : BigRep} :
        BigFunCoreRepsOk cx →
        datasNatCoreReps cx.base.P cx.base.cert cx.base.feat = true →
        fastRepEnvOk cx.base.P cx.base.cert cx.base.feat cx.fast = true →
-       (∀ g ∈ st.base.lifted, isCleanNoU32 g.body = true) →
-       (∀ a ∈ res, isCleanNoU32 a.2 = true) ∧ ∀ g ∈ st'.base.lifted, isCleanNoU32 g.body = true)
+       (∀ g ∈ st.base.lifted, isCleanNoU32 g.body = true ∧ g.name.toList.head? = some 'j') →
+       (∀ a ∈ res, isCleanNoU32 a.2 = true) ∧ ∀ g ∈ st'.base.lifted, isCleanNoU32 g.body = true ∧ g.name.toList.head? = some 'j')
   | _, _, _, _, _, _, _, [], st, st', res, _, h => by
     unfold tAltsBigE at h
     simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
@@ -6520,8 +6608,8 @@ theorem tOptBigE_spec {cx : BigCx} {fid : FunId} {retR : BigRep} :
        BigFunCoreRepsOk cx →
        datasNatCoreReps cx.base.P cx.base.cert cx.base.feat = true →
        fastRepEnvOk cx.base.P cx.base.cert cx.base.feat cx.fast = true →
-       (∀ g ∈ st.base.lifted, isCleanNoU32 g.body = true) →
-       (∀ de, res = some de → isCleanNoU32 de = true) ∧ ∀ g ∈ st'.base.lifted, isCleanNoU32 g.body = true)
+       (∀ g ∈ st.base.lifted, isCleanNoU32 g.body = true ∧ g.name.toList.head? = some 'j') →
+       (∀ de, res = some de → isCleanNoU32 de = true) ∧ ∀ g ∈ st'.base.lifted, isCleanNoU32 g.body = true ∧ g.name.toList.head? = some 'j')
   | _, _, _, _, _, none, st, st', res, _, h => by
     unfold tOptBigE at h
     simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
@@ -6657,7 +6745,7 @@ theorem tFunBigE_spec {cx : BigCx} {fid : FunId} {fd : Fun}
        cx.base.feat = scanFeatures cx.base.P →
        cx.fast = bigFast cx.base.P cx.base.cert →
        cx.base.P.fun? fid = some fd → fid < cx.base.P.size →
-       isCleanNoU32 body = true ∧ ∀ g ∈ stOut.base.lifted, isCleanNoU32 g.body = true) := by
+       isCleanNoU32 body = true ∧ ∀ g ∈ stOut.base.lifted, isCleanNoU32 g.body = true ∧ g.name.toList.head? = some 'j') := by
   unfold tFunBigE at hfun
   obtain ⟨_, s1, hmP, hfun⟩ := bBind_step_inv hfun
   obtain ⟨_, s2, hmR, hfun⟩ := bBind_step_inv hfun
@@ -6832,11 +6920,12 @@ theorem tEntryBigE_spec {cx : BigCx} {i : Nat} {f : FunId} {st st' : BState}
 `isCleanNoU32`, and `BFlagsLe`/`DemandLe` from `BigProgramState` for any function `f` in `P`. -/
 theorem BigProgramState.hasFun {F : Type} [Field F] [DecidableEq F]
     {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
-    {lp : LoweredProgram} {plan : BigNatPlan} {world : World F}
-    (lw : BigLoweredWorld P cert sched lp plan world)
+    {lp : LoweredProgram} {plan : BigNatPlan} {world : World F} {boundFids : List FunId}
+    (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan)
     (hbc : bigCoreProgram P cert plan = true)
-    {f : FunId} {fd : Fun} (hfun : P.fun? f = some fd) (hsz : f < P.size) :
+    {f : FunId} {fd : Fun} (hfun : P.fun? f = some fd) (hsz : f < P.size)
+    (hfNotBound : f ∉ boundFids := by simp) :
     let feat := scanFeatures P
     let fast := bigFast P cert
     let cx : BigCx := { base := { P, cert, feat, sched }, bigPlan := plan, fast }
@@ -6922,28 +7011,35 @@ theorem BigProgramState.hasFun {F : Type} [Field F] [DecidableEq F]
         pns paramReps retR body stOut.base.lifted with hMain | ⟨w, p0, p1, hfind, hpnsLen, hpnsDrop, hWrap, hSlow⟩
     · left
       have hIn := hInProg _ (by rw [hfnsEq]; exact hMain)
-      simpa only [Peephole.rewriteFn, hparamsFst] using lw.hasFn _ hIn
+      have hUnb := isUnboundFnName_funName_of_not_mem hfNotBound
+      simpa only [Peephole.rewriteFn, hparamsFst] using lw.hasFn _ hIn hUnb
     · right
       have hwMem : w ∈ ptrEqWraps := List.mem_of_find?_eq_some hfind
       have hwFid : w.fid = f := beq_iff_eq.mp (by simpa using List.find?_some hfind)
       have hInW := hInProg _ (by rw [hfnsEq]; exact hWrap)
       have hInS := hInProg _ (by rw [hfnsEq]; exact hSlow)
+      have hUnbW := isUnboundFnName_funName_of_not_mem hfNotBound
+      have hUnbS := isUnboundFnName_slowFunName_of_not_mem hfNotBound
       exact ⟨w, p0, p1, hpnsLen, hpnsDrop, hwMem, hwFid,
-        by simpa only [Peephole.rewriteFn, hparamsFst] using lw.hasFn _ hInW,
-        by simpa only [Peephole.rewriteFn, hparamsFst] using lw.hasFn _ hInS⟩
+        by simpa only [Peephole.rewriteFn, hparamsFst] using lw.hasFn _ hInW hUnbW,
+        by simpa only [Peephole.rewriteFn, hparamsFst] using lw.hasFn _ hInS hUnbS⟩
   · intro g hg
     have hgMem : g ∈ fns := by
       rw [hfnsEq]
       exact tFunBigBuildFns_mem_lifted cx f fd (ptrEqWraps.find? (·.fid == f))
         pns paramReps retR body stOut.base.lifted hg
-    exact ⟨hliftClean g hg, lw.hasFn (Peephole.rewriteFn g) (hInProg g hgMem)⟩
+    have hUnb : isUnboundFnName boundFids (Peephole.rewriteFn g).name :=
+      isUnboundFnName_of_head?_ne_f (by
+        change g.name.toList.head? ≠ some 'f'
+        rw [(hliftClean g hg).2]; decide)
+    exact ⟨(hliftClean g hg).1, lw.hasFn (Peephole.rewriteFn g) (hInProg g hgMem) hUnb⟩
 
 /-- Extract lowered entry wrapper `Prog::main<i>`, its `exportReps[i]?`, `needCheckU56` demand,
 `BFlagsLe`, and `WorldHasFn` from `BigProgramState` for export `i`. -/
 theorem BigProgramState.hasEntry {F : Type} [Field F] [DecidableEq F]
     {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
-    {lp : LoweredProgram} {plan : BigNatPlan} {world : World F}
-    (lw : BigLoweredWorld P cert sched lp plan world)
+    {lp : LoweredProgram} {plan : BigNatPlan} {world : World F} {boundFids : List FunId}
+    (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan)
     {i : Nat} {f : FunId} (hexp : P.exports[i]? = some f) :
     let feat := scanFeatures P
@@ -6993,10 +7089,39 @@ theorem BigProgramState.hasEntry {F : Type} [Field F] [DecidableEq F]
     apply List.mem_append_left
     apply List.mem_append_left
     exact List.mem_map.mpr ⟨(ef, _), List.mem_of_getElem? hentGet, rfl⟩
-  have hwf := lw.hasFn ef hmemEf
+  have hUnbEf : isUnboundFnName boundFids ef.name :=
+    isUnboundFnName_of_head?_ne_f (by rw [hefEq]; simp [entryName, String.toList_ofList])
+  have hwf := lw.hasFn ef hmemEf hUnbEf
   rw [hefEq] at hwf
   refine ⟨fd, st1, s2, argEs, hfun, hsz, hrepGet, hchk56Lp, hmap, hdem2, hfl2, ?_⟩
   simpa [List.map_map, Function.comp_def] using hwf
+
+/-- Extract the lowered entry function `ef ∈ lp.program.functions` for export `i` with
+`ef.name = entryName i` and all parameters typed `.field`. -/
+theorem BigProgramState.mem_entryFn
+    {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
+    {lp : LoweredProgram} {plan : BigNatPlan}
+    (ps : BigProgramState P cert sched lp plan)
+    {i : Nat} {f : FunId} (hexp : P.exports[i]? = some f) :
+    ∃ ef ∈ lp.program.functions,
+      ef.name = entryName i ∧ ∀ p ∈ ef.params, p.2 = .field := by
+  have hiLt : i < P.exports.length := (List.getElem?_eq_some_iff.mp hexp).1
+  have hget : P.exports[i] = f := (List.getElem?_eq_some_iff.mp hexp).2
+  have hzipGet : ((List.range P.exports.length).zip P.exports)[i]? = some (i, f) :=
+    List.getElem?_eq_some_iff.mpr ⟨by simp [hiLt], by simp [hget]⟩
+  obtain ⟨⟨ef, _⟩, _, _, hentGet, hentE, _, _⟩ :=
+    getElem?_mapM_stateT_B (fun (p : Nat × FunId) _ _ _ _ he => (tEntryBigE_spec he).1) ps.hEntries i (i, f) hzipGet
+  obtain ⟨_, fd, _, _, _, _, _, _, _, _, hefEq⟩ := tEntryBigE_spec hentE
+  have hmemEf : ef ∈ lp.program.functions := by
+    rw [ps.hFuncs]
+    apply List.mem_append_left
+    apply List.mem_append_left
+    exact List.mem_map.mpr ⟨(ef, _), List.mem_of_getElem? hentGet, rfl⟩
+  refine ⟨ef, hmemEf, by rw [hefEq], fun p hp => ?_⟩
+  rw [hefEq] at hp
+  simp only [List.mem_map] at hp
+  obtain ⟨_, _, rfl⟩ := hp
+  rfl
 
 /-- Any valid data declaration field upgraded to `.bigNat` guarantees `stFinal.needBigNat = true`,
 since `lowerProgramWithBigNat` marks all valid data fields before lowering functions and entries. -/
@@ -8872,8 +8997,8 @@ private theorem zipIdx_start_shift {α : Type} :
 `bigObjToDataFn` (`coerce_obj_to_d<d>`) for all valid data types `d`, by strong induction
 on `EvalFnN` call depth `dDepth`. -/
 theorem eval_bigDataCoerce_N {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
-    {lp : LoweredProgram} {plan : BigNatPlan} {world : World F}
-    (fc : FieldCompatible64 F) (lw : BigLoweredWorld P cert sched lp plan world)
+    {lp : LoweredProgram} {plan : BigNatPlan} {world : World F} {boundFids : List FunId}
+    (fc : FieldCompatible64 F) (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan)
     (hbc : bigCoreProgram P cert plan = true)
     (hwf : cert.WF)
@@ -10280,12 +10405,12 @@ theorem BLoadedRel.insert {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
     refine ⟨ny, vyVal, nd, hvm, hptrY, hρY, ?_, hnd⟩
     simp only [List.find?_cons, hneVxB]; exact hloc
 
-/-- Depth-indexed BigNat-aware join-point stack relation. -/
+/-- Depth-indexed BigNat-aware join-point stack relation with optional Fir clock bound `oB`. -/
 inductive BJEnvRel (P : Program) (cert : ShapeCert) (plan : BigNatPlan) (fast : FastRepEnv)
-    (world : World F) [DecidableEq F] :
+    (world : World F) [DecidableEq F] (oB : Option Nat) :
     Nat → Heap F → FunId → List BJEntry → List Fir.JEntry → Environment F Nat → Prop where
   | nil {d : Nat} {h : Heap F} {fid : FunId} {locals : Environment F Nat} :
-      BJEnvRel P cert plan fast world d h fid [] [] locals
+      BJEnvRel P cert plan fast world oB d h fid [] [] locals
   | cons {d : Nat} {h : Heap F} {fid : FunId} {ji : BJEntry} {jrest : List BJEntry}
       {je : Fir.JEntry} {Jrest : List Fir.JEntry} {locals localsDef : Environment F Nat}
       (idEq : ji.id = je.id)
@@ -10302,18 +10427,19 @@ inductive BJEnvRel (P : Program) (cert : ShapeCert) (plan : BigNatPlan) (fast : 
           BTVRs P cert plan fast h1 ji.paramReps vs ws →
           Fir.Shape.ValsOk cert dummyEnc ((cert.fn fid).join je.id) vs →
           EvalFnN world d' (qualified ji.fnName) (capWs ++ ws) h1 r h2 →
-          ∃ k v, Fir.eval P k (Fir.bindAll je.env je.params vs) (je.after Jrest) je.body = .ok v ∧
+          ∃ k v, ClockBound oB d' k ∧
+            Fir.eval P k (Fir.bindAll je.env je.params vs) (je.after Jrest) je.body = .ok v ∧
             BTVR P cert plan fast h2 (retBigRep cert plan fast fid) v r)
-      (tail : BJEnvRel P cert plan fast world d h fid jrest Jrest locals) :
-      BJEnvRel P cert plan fast world d h fid (ji :: jrest) (je :: Jrest) locals
+      (tail : BJEnvRel P cert plan fast world oB d h fid jrest Jrest locals) :
+      BJEnvRel P cert plan fast world oB d h fid (ji :: jrest) (je :: Jrest) locals
 
 variable [DecidableEq F]
 
 theorem BJEnvRel.extend {P : Program} {cert : ShapeCert} {plan : BigNatPlan} {fast : FastRepEnv}
-    {world : World F} {d : Nat} {h h' : Heap F} (ext : Heap.Extends h h')
+    {world : World F} {oB : Option Nat} {d : Nat} {h h' : Heap F} (ext : Heap.Extends h h')
     {fid : FunId} {jenv : List BJEntry} {J : List Fir.JEntry} {locals : Environment F Nat}
-    (hr : BJEnvRel P cert plan fast world d h fid jenv J locals) :
-    BJEnvRel P cert plan fast world d h' fid jenv J locals := by
+    (hr : BJEnvRel P cert plan fast world oB d h fid jenv J locals) :
+    BJEnvRel P cert plan fast world oB d h' fid jenv J locals := by
   induction hr with
   | nil => exact .nil
   | cons idEq fnQual pOk pRep rEq retEq ca snd _ ih =>
@@ -10321,11 +10447,11 @@ theorem BJEnvRel.extend {P : Program} {cert : ShapeCert} {plan : BigNatPlan} {fa
       (fun d' hd' h1 ext1 => snd d' hd' h1 (ext.trans ext1)) ih
 
 theorem BJEnvRel.mono_depth {P : Program} {cert : ShapeCert} {plan : BigNatPlan} {fast : FastRepEnv}
-    {world : World F} {d₁ d₂ : Nat} (hle : d₁ ≤ d₂)
+    {world : World F} {oB : Option Nat} {d₁ d₂ : Nat} (hle : d₁ ≤ d₂)
     {h : Heap F} {fid : FunId} {jenv : List BJEntry} {J : List Fir.JEntry}
     {locals : Environment F Nat}
-    (hr : BJEnvRel P cert plan fast world d₂ h fid jenv J locals) :
-    BJEnvRel P cert plan fast world d₁ h fid jenv J locals := by
+    (hr : BJEnvRel P cert plan fast world oB d₂ h fid jenv J locals) :
+    BJEnvRel P cert plan fast world oB d₁ h fid jenv J locals := by
   induction hr with
   | nil => exact .nil
   | cons idEq fnQual pOk pRep rEq retEq ca snd _ ih =>
@@ -10333,12 +10459,12 @@ theorem BJEnvRel.mono_depth {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
       (fun d' hd' => snd d' (Nat.lt_of_lt_of_le hd' hle)) ih
 
 theorem BJEnvRel.cons_unused {P : Program} {cert : ShapeCert} {plan : BigNatPlan} {fast : FastRepEnv}
-    {world : World F} {d : Nat} {h : Heap F} {fid : FunId}
+    {world : World F} {oB : Option Nat} {d : Nat} {h : Heap F} {fid : FunId}
     {jenv : List BJEntry} {J : List Fir.JEntry} {locals : Environment F Nat}
     {nx : String} {wx : SourceValue F}
     (hfresh : nx ∉ jenv.flatMap (fun je => je.capVars.map Prod.fst))
-    (hr : BJEnvRel P cert plan fast world d h fid jenv J locals) :
-    BJEnvRel P cert plan fast world d h fid jenv J ((nx, wx) :: locals) := by
+    (hr : BJEnvRel P cert plan fast world oB d h fid jenv J locals) :
+    BJEnvRel P cert plan fast world oB d h fid jenv J ((nx, wx) :: locals) := by
   induction hr with
   | nil => exact .nil
   | cons idEq fnQual pOk pRep rEq retEq ca snd _ ih =>
@@ -10346,23 +10472,23 @@ theorem BJEnvRel.cons_unused {P : Program} {cert : ShapeCert} {plan : BigNatPlan
     exact .cons idEq fnQual pOk pRep rEq retEq (ca.cons_unused hfresh.1) snd (ih hfresh.2)
 
 theorem BJEnvRel.of_capZip {P : Program} {cert : ShapeCert} {plan : BigNatPlan} {fast : FastRepEnv}
-    {world : World F} {d : Nat} {h : Heap F} {fid : FunId}
+    {world : World F} {oB : Option Nat} {d : Nat} {h : Heap F} {fid : FunId}
     {jenv : List BJEntry} {J : List Fir.JEntry} {locals : Environment F Nat}
     {capNames : List String} {capVals : List (SourceValue F)}
     (hnd : capNames.Nodup) (hcap : Backward.EvalCapArgs locals capNames capVals)
-    (hr : BJEnvRel P cert plan fast world d h fid jenv J locals) :
-    BJEnvRel P cert plan fast world d h fid jenv J (capNames.zip capVals) := by
+    (hr : BJEnvRel P cert plan fast world oB d h fid jenv J locals) :
+    BJEnvRel P cert plan fast world oB d h fid jenv J (capNames.zip capVals) := by
   induction hr with
   | nil => exact .nil
   | cons idEq fnQual pOk pRep rEq retEq ca snd _ ih =>
     exact .cons idEq fnQual pOk pRep rEq retEq (ca.of_capZip hnd hcap) snd (ih hcap)
 
 theorem BJEnvRel.append_right {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
-    {fast : FastRepEnv} {world : World F} {d : Nat} {h : Heap F} {fid : FunId}
+    {fast : FastRepEnv} {world : World F} {oB : Option Nat} {d : Nat} {h : Heap F} {fid : FunId}
     {jenv : List BJEntry} {J : List Fir.JEntry} {base extra : Environment F Nat}
     (hdisj : ∀ p ∈ extra, p.1 ∉ jenv.flatMap (fun je => je.capVars.map Prod.fst))
-    (hr : BJEnvRel P cert plan fast world d h fid jenv J base) :
-    BJEnvRel P cert plan fast world d h fid jenv J (base ++ extra) := by
+    (hr : BJEnvRel P cert plan fast world oB d h fid jenv J base) :
+    BJEnvRel P cert plan fast world oB d h fid jenv J (base ++ extra) := by
   induction hr with
   | nil => exact .nil
   | cons idEq fnQual pOk pRep rEq retEq ca snd _ ih =>
@@ -10372,9 +10498,9 @@ theorem BJEnvRel.append_right {P : Program} {cert : ShapeCert} {plan : BigNatPla
       (ih (fun p hp hm => hdisj p hp (List.mem_append_right _ hm)))
 
 theorem BJEnvRel.find_lookup {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
-    {fast : FastRepEnv} {world : World F} {d : Nat} {h : Heap F} {fid : FunId}
+    {fast : FastRepEnv} {world : World F} {oB : Option Nat} {d : Nat} {h : Heap F} {fid : FunId}
     {jenv : List BJEntry} {J : List Fir.JEntry} {locals : Environment F Nat}
-    (hr : BJEnvRel P cert plan fast world d h fid jenv J locals)
+    (hr : BJEnvRel P cert plan fast world oB d h fid jenv J locals)
     {j : JoinId} {ji : BJEntry} (hfind : jenv.find? (·.id == j) = some ji) :
     ∃ je Jrest localsDef,
       Fir.lookupJ j J = some (je, Jrest) ∧
@@ -10390,7 +10516,8 @@ theorem BJEnvRel.find_lookup {P : Program} {cert : ShapeCert} {plan : BigNatPlan
           BTVRs P cert plan fast h1 ji.paramReps vs ws →
           Fir.Shape.ValsOk cert dummyEnc ((cert.fn fid).join j) vs →
           EvalFnN world d' (qualified ji.fnName) (capWs ++ ws) h1 r h2 →
-          ∃ k v, Fir.eval P k (Fir.bindAll je.env je.params vs) (je.after Jrest) je.body = .ok v ∧
+          ∃ k v, ClockBound oB d' k ∧
+            Fir.eval P k (Fir.bindAll je.env je.params vs) (je.after Jrest) je.body = .ok v ∧
             BTVR P cert plan fast h2 (retBigRep cert plan fast fid) v r) := by
   induction hr with
   | nil => simp at hfind
@@ -10692,8 +10819,8 @@ variable {F : Type} [Field F] [DecidableEq F]
 for any `isNatCoreRep` source and target representations (excluding `.obj → .w8`/`.w16`,
 which `BigNatLower.coerceBigE` lowers via `obj_to_field` + `check_u8`/`check_u16`). -/
 theorem eval_coerceE_base {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
-    {lp : LoweredProgram} {plan : BigNatPlan} {world : World F}
-    (fc : FieldCompatible64 F) (lw : BigLoweredWorld P cert sched lp plan world)
+    {lp : LoweredProgram} {plan : BigNatPlan} {world : World F} {boundFids : List FunId}
+    (fc : FieldCompatible64 F) (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan)
     (hbc : bigCoreProgram P cert plan = true) (hwf : cert.WF)
     {fromR toR : Rep} {e : Lower.Expr} {st st' : TState} {res : Lower.Expr}
@@ -11243,8 +11370,8 @@ theorem eval_coerceE_base {P : Program} {cert : ShapeCert} {sched : CircuitSched
 /-- Full backward simulation of `BigNatLower.coerceBigE` for all `isBigCoreRep` pairs
 (covering `.bigNat ↔ .base _`, `.obj ↔ .nat/.w8/.w16/.data`, and all base coercions). -/
 theorem eval_coerceBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
-    {lp : LoweredProgram} {plan : BigNatPlan} {world : World F}
-    (fc : FieldCompatible64 F) (lw : BigLoweredWorld P cert sched lp plan world)
+    {lp : LoweredProgram} {plan : BigNatPlan} {world : World F} {boundFids : List FunId}
+    (fc : FieldCompatible64 F) (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan)
     (hbc : bigCoreProgram P cert plan = true) (hwf : cert.WF)
     {fromR toR : BigRep} {e : Lower.Expr} {st st' : BState} {res : Lower.Expr}
@@ -11667,8 +11794,8 @@ theorem eval_tArgBigRaw {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
 
 /-- Backward simulation of `BigNatLower.tArgBigE`. -/
 theorem eval_tArgBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
-    {lp : LoweredProgram} {plan : BigNatPlan} {world : World F}
-    (fc : FieldCompatible64 F) (lw : BigLoweredWorld P cert sched lp plan world)
+    {lp : LoweredProgram} {plan : BigNatPlan} {world : World F} {boundFids : List FunId}
+    (fc : FieldCompatible64 F) (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan)
     (hbc : bigCoreProgram P cert plan = true) (hwf : cert.WF)
     {dDepth : Nat} {vm : BVarMap} {a : Arg} {target : BigRep}
@@ -11717,8 +11844,8 @@ theorem eval_tArgBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
 
 /-- Backward evaluation of a sequence `(as.zip rs).mapM tArgBigE`. -/
 theorem eval_tArgBigEs {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
-    {lp : LoweredProgram} {plan : BigNatPlan} {world : World F}
-    (fc : FieldCompatible64 F) (lw : BigLoweredWorld P cert sched lp plan world)
+    {lp : LoweredProgram} {plan : BigNatPlan} {world : World F} {boundFids : List FunId}
+    (fc : FieldCompatible64 F) (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan)
     (hbc : bigCoreProgram P cert plan = true) (hwf : cert.WF)
     {dDepth : Nat} {fsh : FunShapes} {vm : BVarMap} {ρ : Env} {locals : Environment F Nat}
@@ -12324,8 +12451,8 @@ private theorem eval_tArgRaw_base {P : Program} {cert : ShapeCert} {sched : Circ
     exact ⟨.erased, rfl, .irr, Heap.Extends.refl _⟩
 
 private theorem eval_tArgRaw_to_nat_base {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
-    {lp : LoweredProgram} {plan : BigNatPlan} {world : World F}
-    (fc : FieldCompatible64 F) (lw : BigLoweredWorld P cert sched lp plan world)
+    {lp : LoweredProgram} {plan : BigNatPlan} {world : World F} {boundFids : List FunId}
+    (fc : FieldCompatible64 F) (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan)
     (hbc : bigCoreProgram P cert plan = true) (hwf : cert.WF)
     {dDepth : Nat} {vm : BVarMap} {a : Arg}
@@ -12369,8 +12496,8 @@ private theorem eval_tArgRaw_to_nat_base {P : Program} {cert : ShapeCert} {sched
   exact ⟨n, haEv, hltBound, hn, rfl, ext⟩
 
 private theorem eval_tArgE_to_nat_base {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
-    {lp : LoweredProgram} {plan : BigNatPlan} {world : World F}
-    (fc : FieldCompatible64 F) (lw : BigLoweredWorld P cert sched lp plan world)
+    {lp : LoweredProgram} {plan : BigNatPlan} {world : World F} {boundFids : List FunId}
+    (fc : FieldCompatible64 F) (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan)
     (hbc : bigCoreProgram P cert plan = true) (hwf : cert.WF)
     {dDepth : Nat} {vm : BVarMap} {a : Arg}
@@ -12394,8 +12521,8 @@ private theorem eval_tArgE_to_nat_base {P : Program} {cert : ShapeCert} {sched :
   exact ⟨n, hev, hn, rfl, ext⟩
 
 private theorem eval_tArgE_to_w8_base {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
-    {lp : LoweredProgram} {plan : BigNatPlan} {world : World F}
-    (fc : FieldCompatible64 F) (lw : BigLoweredWorld P cert sched lp plan world)
+    {lp : LoweredProgram} {plan : BigNatPlan} {world : World F} {boundFids : List FunId}
+    (fc : FieldCompatible64 F) (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan)
     (hbc : bigCoreProgram P cert plan = true) (hwf : cert.WF)
     {dDepth : Nat} {vm : BVarMap} {a : Arg}
@@ -12489,8 +12616,8 @@ private theorem eval_tArgE_to_w8_base {P : Program} {cert : ShapeCert} {sched : 
     exact ⟨m, hev, hm8, rfl, ext⟩
 
 private theorem eval_subBorrowFnName_b {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
-    {lp : LoweredProgram} {plan : BigNatPlan} {world : World F}
-    (fc : FieldCompatible64 F) (lw : BigLoweredWorld P cert sched lp plan world)
+    {lp : LoweredProgram} {plan : BigNatPlan} {world : World F} {boundFids : List FunId}
+    (fc : FieldCompatible64 F) (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan)
     (hneNone : lp.tier ≠ .none) (hneedSub : lp.demand.needSubBorrow56 = true)
     {ra rb : Rep} {n1 n2 : Nat} {d : Nat} {r : SourceValue F} {h h' : Heap F}
@@ -12541,8 +12668,8 @@ private theorem eval_constSubMatch_poly_b {world : World F} {d : Nat} {locals : 
   rw [hdef] at ev; exact evalExprN_constSubMatch fc hn hk hloc ev
 
 private theorem eval_tDivModE_base {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
-    {lp : LoweredProgram} {plan : BigNatPlan} {world : World F}
-    (fc : FieldCompatible64 F) (lw : BigLoweredWorld P cert sched lp plan world)
+    {lp : LoweredProgram} {plan : BigNatPlan} {world : World F} {boundFids : List FunId}
+    (fc : FieldCompatible64 F) (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan)
     (hbc : bigCoreProgram P cert plan = true) (hwf : cert.WF)
     {dDepth : Nat} {vm : BVarMap} {a b : Arg} {target : Rep}
@@ -12904,8 +13031,8 @@ private theorem eval_tDivModE_base {P : Program} {cert : ShapeCert} {sched : Cir
 plus `.word .w8 {.ofNat, .land, .lor, .xor}` when all arguments avoid `.bigNat` (and for `.word .w8`,
 also avoid `.base .obj`). -/
 theorem eval_tPrimE_base {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
-    {lp : LoweredProgram} {plan : BigNatPlan} {world : World F}
-    (fc : FieldCompatible64 F) (lw : BigLoweredWorld P cert sched lp plan world)
+    {lp : LoweredProgram} {plan : BigNatPlan} {world : World F} {boundFids : List FunId}
+    (fc : FieldCompatible64 F) (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan)
     (hbc : bigCoreProgram P cert plan = true) (hwf : cert.WF)
     {dDepth : Nat} {vm : BVarMap} {op : Prim} {as : List Arg} {target : Rep}
@@ -14196,8 +14323,8 @@ private theorem isBigArgPub_false_of_tArgE_w8_ok {cx : TCx} {vm : BVarMap} {a : 
         exact False.elim (except_err_elim hraw rfl)
 
 private theorem eval_withUnboxedWordArgs_w8 {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
-    {lp : LoweredProgram} {plan : BigNatPlan} {world : World F}
-    (fc : FieldCompatible64 F) (lw : BigLoweredWorld P cert sched lp plan world)
+    {lp : LoweredProgram} {plan : BigNatPlan} {world : World F} {boundFids : List FunId}
+    (fc : FieldCompatible64 F) (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan)
     (hbc : bigCoreProgram P cert plan = true) (hwf : cert.WF)
     {dDepth : Nat} {ρ : Env}
@@ -14399,8 +14526,8 @@ private theorem eval_withUnboxedWordArgs_w8 {P : Program} {cert : ShapeCert} {sc
 (arbitrary-precision `KernelPrim::klimbs_*`, `obj_nat_*` fast paths, and `TypedLower.tPrimE`
 base fallthrough) plus `UInt8.{ofNat, toNat, land, lor, xor}`. -/
 theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
-    {lp : LoweredProgram} {plan : BigNatPlan} {world : World F}
-    (fc : FieldCompatible64 F) (lw : BigLoweredWorld P cert sched lp plan world)
+    {lp : LoweredProgram} {plan : BigNatPlan} {world : World F} {boundFids : List FunId}
+    (fc : FieldCompatible64 F) (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan)
     (hbc : bigCoreProgram P cert plan = true) (hwf : cert.WF)
     {dDepth : Nat} {vm : BVarMap} {op : Prim} {as : List Arg} {target : BigRep}
@@ -16635,8 +16762,8 @@ private theorem selectArm_dataCase_b {P : Program} {cert : ShapeCert} {fast : Fa
 
 /-- Backward simulation of `BigNatLower.stepDownBigNat` (countdown predecessor fast path). -/
 private theorem eval_stepDownBigNat_poly {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
-    {lp : LoweredProgram} {plan : BigNatPlan} {world : World F}
-    (fc : FieldCompatible64 F) (lw : BigLoweredWorld P cert sched lp plan world)
+    {lp : LoweredProgram} {plan : BigNatPlan} {world : World F} {boundFids : List FunId}
+    (fc : FieldCompatible64 F) (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan)
     (hbc : bigCoreProgram P cert plan = true) (hwf : cert.WF)
     {fS : BigCx → OffMap → Var → String → BigRep → BigRep → BLowerM (Lower.Expr × Option (String × Nat))}
@@ -16874,8 +17001,8 @@ private theorem tRhsBigE_proj_obj_inv {cx : BigCx} {vm : BVarMap} {nz : List Var
 /-- Backward simulation of `BigNatLower.tRhsBigE` for non-call right-hand sides
 (`.arg`, `.ctor`, `.proj`, `.prim`), together with `ValOk` and the `OffsRel` witness for `xOff?`. -/
 theorem eval_tRhsBigE_noncall {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
-    {lp : LoweredProgram} {plan : BigNatPlan} {world : World F}
-    (fc : FieldCompatible64 F) (lw : BigLoweredWorld P cert sched lp plan world)
+    {lp : LoweredProgram} {plan : BigNatPlan} {world : World F} {boundFids : List FunId}
+    (fc : FieldCompatible64 F) (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan)
     (hbc : bigCoreProgram P cert plan = true) (hwf : cert.WF)
     {dDepth : Nat} {fid : FunId} {xBind : Var}
@@ -18272,8 +18399,8 @@ theorem eval_tRhsBigE_noncall {P : Program} {cert : ShapeCert} {sched : CircuitS
 /-- Backward simulation of `BigNatLower.tCaseBigE` across `.bigNat`, `.nat`/`.w8`/`.w16`,
 `.enum`, `.data`, `.obj` (both `skipObjNatArm` paths, covering `Obj::N` and `Obj::BN`), and `.irr`. -/
 theorem eval_tCaseBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
-    {lp : LoweredProgram} {plan : BigNatPlan} {world : World F}
-    (fc : FieldCompatible64 F) (lw : BigLoweredWorld P cert sched lp plan world)
+    {lp : LoweredProgram} {plan : BigNatPlan} {world : World F} {boundFids : List FunId}
+    (fc : FieldCompatible64 F) (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan)
     (hbc : bigCoreProgram P cert plan = true)
     {dDepth : Nat} {nx : String} {rx retR : BigRep}
@@ -18987,14 +19114,14 @@ private theorem evalCall_valOk_b {P : Program} {cert : ShapeCert} (hchk : Checke
   Fir.Proof.Shape.checkSound P cert hchk f k vs v hsz hvs (by rw [Fir.run_eq]; exact hcall)
 
 omit [Field F] [DecidableEq F] in
-private theorem paramsOk_eq_map_b {fsh : FunShapes} :
+theorem paramsOk_eq_map_b {fsh : FunShapes} :
     ∀ {ps : List Var} {σs : List Shape},
       Fir.Shape.ParamsOk fsh ps σs → σs = ps.map fsh.var
   | _, _, .nil => rfl
   | _, _, .cons tl => congrArg (List.cons _) (paramsOk_eq_map_b tl)
 
 omit [Field F] [DecidableEq F] in
-private theorem isBigCoreRep_varBigRep {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
+theorem isBigCoreRep_varBigRep {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
     {fast : FastRepEnv} {fid : FunId} {x : Var}
     (hrep : fast.repOf ((cert.fn fid).var x) = repOf P cert (scanFeatures P) ((cert.fn fid).var x))
     (hcore : isNatCoreRep (repOf P cert (scanFeatures P) ((cert.fn fid).var x)) = true) :
@@ -19355,22 +19482,94 @@ private theorem tOptBigE_some_inv {cx : BigCx} {fid : FunId} {retR : BigRep}
   obtain ⟨rfl, rfl⟩ := h
   exact ⟨ce, hc, rfl⟩
 
-/-- Depth-indexed BigNat-aware function soundness invariant (calls at depths `< d`). -/
+/-- The list of `ptrEq` wrapper specifications emitted by `BigNatLower` on a non-empty plan. -/
+def bigPtrEqWraps (P : Program) (cert : ShapeCert) (sched : CircuitSchedule) : List PtrEqWrapSpec :=
+  let fast := bigFast P cert
+  let repDataId : Shape → Option Nat := fun s => match fast.repOf s with | .data d => some d | _ => none
+  let repEnumId : Shape → Option Src.CId := fun s => match fast.repOf s with | .enum ind => some ind | _ => none
+  PtrEqReflect.buildPtrEqWraps P cert sched fast.isPtrData repDataId repEnumId
+    (PtrEqReflect.discoverPtrEqCands P cert)
+
+/-- The active `ptrEq` wrapper specifications for `BigNatLower.lowerProgramWithBigNat`:
+`discoverPtrEqPlan.wraps` on the empty-plan fast path, and `bigPtrEqWraps` on a non-empty plan. -/
+def activePtrEqWraps (P : Program) (cert : ShapeCert) (sched : CircuitSchedule)
+    (plan : BigNatPlan) : List PtrEqWrapSpec :=
+  if plan.isEmpty then (PtrEqReflect.discoverPtrEqPlan P cert (scanFeatures P) sched).wraps
+  else bigPtrEqWraps P cert sched
+
+/-- Optional Fir clock budget for certified `ptrEq` reflexivity short-circuits in `BigNatLower`:
+- `none`: unconstrained (`True`), used by the unbounded backward simulation.
+- `some B`: every wrapped candidate `w ∈ activePtrEqWraps P cert sched plan` finishes its
+  reflexivity call `Fir.evalCall P k w.fid` within clock `B` on every shape-valid key-equivalent
+  pair `(v₁, v₂)`.
+Vacuously holds with `B = 0` whenever `activePtrEqWraps P cert sched plan = []`. -/
+def BigPtrEqClockBudget (P : Program) (cert : ShapeCert) (sched : CircuitSchedule)
+    (plan : BigNatPlan) (oB : Option Nat) : Prop :=
+  match oB with
+  | none => True
+  | some B =>
+    ∀ w ∈ activePtrEqWraps P cert sched plan, ∀ pfxVals v₁ v₂,
+      pfxVals.length = w.prefixLen →
+      ValsOk cert dummyEnc (cert.fn w.fid).params (pfxVals ++ [v₁, v₂]) →
+      PtrEqReflect.FirValKeyEq v₁ v₂ →
+      ∃ k ci, k ≤ B ∧ Fir.evalCall P k w.fid (pfxVals ++ [v₁, v₂]) = .ok (.ctor ci []) ∧
+        ci.key = w.trueCtor
+
+theorem bigPtrEqClockBudget_none (P : Program) (cert : ShapeCert) (sched : CircuitSchedule)
+    (plan : BigNatPlan) : BigPtrEqClockBudget P cert sched plan none := trivial
+
+theorem bigPtrEqClockBudget_of_wraps_nil {P : Program} {cert : ShapeCert}
+    {sched : CircuitSchedule} {plan : BigNatPlan}
+    (hwraps : activePtrEqWraps P cert sched plan = []) :
+    BigPtrEqClockBudget P cert sched plan (some 0) := by
+  intro w hw
+  simp [hwraps] at hw
+
+theorem bigPtrEqClockBudget_mono {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
+    {plan : BigNatPlan} {B₁ B₂ : Nat} (hle : B₁ ≤ B₂)
+    (h : BigPtrEqClockBudget P cert sched plan (some B₁)) :
+    BigPtrEqClockBudget P cert sched plan (some B₂) := by
+  intro w hw pfxVals v₁ v₂ hpfx hvs hkeq
+  obtain ⟨k, ci, hk, hcall, hkey⟩ := h w hw pfxVals v₁ v₂ hpfx hvs hkeq
+  exact ⟨k, ci, hk.trans hle, hcall, hkey⟩
+
+/-- Bound-function soundness hook for external precompile bindings (`f ∈ boundFids`) with
+optional Fir clock bound `oB`. Vacuously holds for `boundFids = []`. -/
+def BigBoundHook (P : Program) (cert : ShapeCert) (plan : BigNatPlan) (world : World F)
+    (boundFids : List FunId) (oB : Option Nat) : Prop :=
+  ∀ f ∈ boundFids, ∀ (fd : Fun),
+    P.fun? f = some fd → f < P.size →
+    ∀ (d' : Nat) (vs : List Fir.Val) (ws : List (SourceValue F))
+      (h : Heap F) (r : SourceValue F) (h' : Heap F),
+      BTVRs P cert plan (bigFast P cert) h (paramBigReps cert plan (bigFast P cert) f fd) vs ws →
+      ValsOk cert dummyEnc (cert.fn f).params vs →
+      EvalFnN world d' (qualified (funName f)) ws h r h' →
+      ∃ k v, ClockBound oB (d' + 1) k ∧ Fir.evalCall P k f vs = .ok v ∧
+        BTVR P cert plan (bigFast P cert) h' (retBigRep cert plan (bigFast P cert) f) v r
+
+theorem bigBoundHook_nil (P : Program) (cert : ShapeCert) (plan : BigNatPlan)
+    (world : World F) (oB : Option Nat) :
+    BigBoundHook P cert plan world [] oB :=
+  fun _ h => nomatch h
+
+/-- Depth-indexed BigNat-aware function soundness invariant (calls at depths `< d`) with
+optional Fir clock bound `oB`. -/
 def BFunSoundN (P : Program) (cert : ShapeCert) (plan : BigNatPlan) (fast : FastRepEnv)
-    (world : World F) (d : Nat) : Prop :=
+    (world : World F) (oB : Option Nat) (d : Nat) : Prop :=
   ∀ d' < d, ∀ (f : FunId) (fd : Fun),
     P.fun? f = some fd → f < P.size →
     ∀ (vs : List Fir.Val) (ws : List (SourceValue F)) (h : Heap F) (r : SourceValue F) (h' : Heap F),
       BTVRs P cert plan fast h (paramBigReps cert plan fast f fd) vs ws →
       ValsOk cert dummyEnc (cert.fn f).params vs →
       EvalFnN world d' (qualified (funName f)) ws h r h' →
-      ∃ k v, Fir.evalCall P k f vs = .ok v ∧
+      ∃ k v, ClockBound oB (d' + 1) k ∧ Fir.evalCall P k f vs = .ok v ∧
         BTVR P cert plan fast h' (retBigRep cert plan fast f) v r
 
-/-- Depth-indexed inductive invariant for BigNat-lowered `Fir.Code` backward simulation. -/
+/-- Depth-indexed inductive invariant for BigNat-lowered `Fir.Code` backward simulation with
+optional Fir clock bound `oB`. -/
 def BCodeSoundAt (P : Program) (cert : ShapeCert) (sched : CircuitSchedule)
     (lp : LoweredProgram) (plan : BigNatPlan) (world : World F)
-    (ps : BigProgramState P cert sched lp plan) (d : Nat) : Prop :=
+    (ps : BigProgramState P cert sched lp plan) (oB : Option Nat) (d : Nat) : Prop :=
   ∀ (fid : FunId) (retR : BigRep)
     (vm : BVarMap) (jenv : List BJEntry) (nz : List Var) (offs : OffMap) (loaded : LoadedMap)
     (c : Code) (st st' : BState) (e : Lower.Expr)
@@ -19403,12 +19602,12 @@ def BCodeSoundAt (P : Program) (cert : ShapeCert) (sched : CircuitSchedule)
         (qualifyExprF F (Peephole.rewriteExpr g.body))) →
     EnvOk cert dummyEnc (cert.fn fid) ρ →
     BEnvRel P cert plan fast h vm ρ locals →
-    BJEnvRel P cert plan fast world d h fid jenv J locals →
+    BJEnvRel P cert plan fast world oB d h fid jenv J locals →
     NzRel ρ nz →
     OffsRel ρ locals offs →
     BLoadedRel P cert plan fast h ρ vm locals loaded →
     EvalExprN world d [] locals (qualifyExprF F e) h r h' →
-    ∃ k v, Fir.eval P k ρ J c = .ok v ∧
+    ∃ k v, ClockBound oB d k ∧ Fir.eval P k ρ J c = .ok v ∧
       BTVR P cert plan fast h' retR v r
 
 omit [Field F] [DecidableEq F] in
@@ -19489,11 +19688,23 @@ private theorem buildPtrEqWraps_mem_inv {P : Program} {cert : ShapeCert}
                 | _ => simp [hra, hrb] at hsome
               | _ => simp [hra] at hsome
 
+/-- Per-wrapper clock budget for `eval_bigPtrEqWrapperBody_sound`. -/
+def bigPtrEqWrapBudget (P : Program) (cert : ShapeCert) (w : PtrEqWrapSpec)
+    (oB : Option Nat) : Prop :=
+  match oB with
+  | none => True
+  | some B =>
+    ∀ pfxVals va vb, pfxVals.length = w.prefixLen →
+      ValsOk cert dummyEnc (cert.fn w.fid).params (pfxVals ++ [va, vb]) →
+      PtrEqReflect.FirValKeyEq va vb →
+      ∃ k ci, k ≤ B ∧ Fir.evalCall P k w.fid (pfxVals ++ [va, vb]) = .ok (.ctor ci []) ∧
+        ci.key = w.trueCtor
+
 /-- Operational soundness of `TypedLower.ptrEqWrapperBody` under `BTVR` and `BigNatLower`'s
-`buildPtrEqWraps`. -/
+`buildPtrEqWraps`, with optional Fir clock bound `oB`. -/
 theorem eval_bigPtrEqWrapperBody_sound
     (fc : FieldCompatible F) {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
-    {plan : BigNatPlan} {fast : FastRepEnv} {world : World F} {d : Nat}
+    {plan : BigNatPlan} {fast : FastRepEnv} {world : World F} {oB : Option Nat} {d : Nat}
     {w : PtrEqWrapSpec} {pfxNames : List String} {p0 p1 : String}
     {pfxVs : List Fir.Val} {v1 v2 : Fir.Val}
     {pfxWs : List (SourceValue F)} {w1 w2 r : SourceValue F} {h h' : Heap F}
@@ -19502,6 +19713,7 @@ theorem eval_bigPtrEqWrapperBody_sound
       (fun s => match fast.repOf s with | .data d => some d | _ => none)
       (fun s => match fast.repOf s with | .enum ind => some ind | _ => none)
       (PtrEqReflect.discoverPtrEqCands P cert))
+    (hbud : bigPtrEqWrapBudget P cert w oB)
     (hpnsNd : (pfxNames ++ [p0, p1]).Nodup)
     (hpfxVLen : pfxVs.length = w.prefixLen)
     (hpfxWLen : pfxNames.length = pfxWs.length)
@@ -19510,7 +19722,7 @@ theorem eval_bigPtrEqWrapperBody_sound
     (hvsOk : ValsOk cert dummyEnc (cert.fn w.fid).params (pfxVs ++ [v1, v2]))
     (ev : EvalExprN world d [] ((pfxNames ++ [p0, p1]).zip (pfxWs ++ [w1, w2]))
       (qualifyExprF F (ptrEqWrapperBody w (pfxNames ++ [p0, p1]) p0 p1)) h r h') :
-    (h' = h ∧ ∃ k v, Fir.evalCall P k w.fid (pfxVs ++ [v1, v2]) = .ok v ∧
+    (h' = h ∧ ∃ k v, ClockBound oB 0 k ∧ Fir.evalCall P k w.fid (pfxVs ++ [v1, v2]) = .ok v ∧
       BTVR P cert plan fast h' (.base (.enum w.retEnumId)) v r) ∨
     (∃ d'', d'' < d ∧
       EvalFnN world d'' (qualified (slowFunName w.fid)) (pfxWs ++ [w1, w2]) h r h') := by
@@ -19550,15 +19762,24 @@ theorem eval_bigPtrEqWrapperBody_sound
     have hrefl := PtrEqReflect.discoverPtrEqCands_sound P cert
     have hvsOk' : ValsOk cert Fir.Shape.arrEnc (cert.fn cand.fid).params (pfxVs ++ [v1, v2]) :=
       hwFid ▸ hvsOk
-    obtain ⟨k, ci, hcall, hkci⟩ :=
-      PtrEqReflect.evalCall_refl_of_checkReflEq hchk hrefl hcandMem (hpfxVLen.trans hwPfx) hvsOk' hkeq
     simp only [qualifyExprF, qualifyExpr, TypedBackward.qualifyName_enumName, Option.map_some,
       List.map_nil, Aiur.Generic.Expr.map] at evArm1
     obtain ⟨_, evArgs, rfl⟩ := evalExprN_construct_inv evArm1
     cases evArgs
-    refine ⟨rfl, k, .ctor ci [], hwFid.symm ▸ hcall, ?_⟩
-    rw [hwNm, ← hkci]
-    exact .enumVal henum (hkci.symm ▸ htcMem) hatIdx (hentryKey.trans hkci.symm) har0
+    cases oB with
+    | none =>
+      obtain ⟨k, ci, hcall, hkci⟩ :=
+        PtrEqReflect.evalCall_refl_of_checkReflEq hchk hrefl hcandMem (hpfxVLen.trans hwPfx) hvsOk' hkeq
+      refine ⟨rfl, k, .ctor ci [], trivial, hwFid.symm ▸ hcall, ?_⟩
+      rw [hwNm, ← hkci]
+      exact .enumVal henum (hkci.symm ▸ htcMem) hatIdx (hentryKey.trans hkci.symm) har0
+    | some B =>
+      dsimp only [bigPtrEqWrapBudget] at hbud
+      obtain ⟨k, ci, hkB, hcall, hkci⟩ := hbud pfxVs v1 v2 hpfxVLen hvsOk hkeq
+      refine ⟨rfl, k, .ctor ci [], ClockBound.of_le_slack hkB, hcall, ?_⟩
+      have hkci' : ci.key = cand.trueCtor := hkci.trans hwTc
+      rw [hwNm, ← hkci']
+      exact .enumVal henum (hkci'.symm ▸ htcMem) hatIdx (hentryKey.trans hkci'.symm) har0
   · right
     simp only [callE, qualifyExprF, qualifyExpr, TypedBackward.qualifyName_slowFunName,
       Option.map_some, Aiur.Generic.Expr.map, map_qualifyExprF_vE] at evArm2
@@ -19568,160 +19789,179 @@ theorem eval_bigPtrEqWrapperBody_sound
       (fun p hp => find?_zip_of_nodup hpnsNd hp) evArgs
     exact ⟨d'', hd'', evSlow⟩
 
-/-- Derive `BFunSoundN` at depth `d` from `∀ d' < d, BCodeSoundAt ... d'`. -/
+/-- Derive `BFunSoundN` at depth `d` from `∀ d' < d, BCodeSoundAt ... oB d'`, supporting
+both optional Fir clock bounds `oB` and external bound precompiles `boundFids` via `hBound`. -/
 theorem bFunSoundN_of_bCodeSound {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
-    {lp : LoweredProgram} {plan : BigNatPlan} {world : World F}
-    (fc : FieldCompatible64 F) (lw : BigLoweredWorld P cert sched lp plan world)
+    {lp : LoweredProgram} {plan : BigNatPlan} {world : World F} {boundFids : List FunId}
+    (fc : FieldCompatible64 F) (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan)
-    (hbc : bigCoreProgram P cert plan = true) {d : Nat}
-    (hCode : ∀ d' < d, BCodeSoundAt P cert sched lp plan world ps d') :
-    BFunSoundN P cert plan (bigFast P cert) world d := by
+    (hbc : bigCoreProgram P cert plan = true) {oB : Option Nat}
+    (hbud : BigPtrEqClockBudget P cert sched plan oB)
+    (hBound : BigBoundHook P cert plan world boundFids oB) {d : Nat}
+    (hCode : ∀ d' < d, BCodeSoundAt P cert sched lp plan world ps oB d') :
+    BFunSoundN P cert plan (bigFast P cert) world oB d := by
   intro d' hd' f fd hfun hsz vs ws h r h' hbtvrs hvsOk evFn
-  have hchk := bigCoreProgram_checked hbc
-  have hfok := bigCoreProgram_fastOk hbc
-  have hdn := fastRepEnvOk_dataCtorsNodup hfok
-  obtain ⟨hpsOk, hbodyOk⟩ := hchk.funs f fd hfun
-  obtain ⟨hpsNodup, hcodeNd, hparamInfo, hrepRet, hretCoreBase, hcodeBigOk⟩ :=
-    bigCoreProgram_funInfo hbc hfun hsz
-  obtain ⟨baseIdx, stIn, stOut, body, hnl, _, hcode, hdemLp, hflLp, hbodyClean, hwfMain, hwfLifted⟩ :=
-    ps.hasFun lw hbc hfun hsz
-  set feat := scanFeatures P
-  set fast := bigFast P cert
-  set fsh := cert.fn f
-  set psNames := fd.params.map Prod.fst
-  set paramReps := paramBigReps cert plan fast f fd
-  set pns := (List.range fd.params.length).map (fun k => localName (baseIdx + k))
-  set initOffs : OffMap :=
-    (psNames.zip (pns.zip paramReps)).filterMap fun (p, nm, r) =>
-      match r with | .base (.nat _) => some (p, (nm, 0)) | _ => none
-  have hretCore : isBigCoreRep (retBigRep cert plan fast f) = true :=
-    isBigCoreRep_retBigRep hrepRet hretCoreBase
-  have hpnsLen : psNames.length = pns.length := by simp [psNames, pns]
-  have hpnsNodup : pns.Nodup :=
-    List.Nodup.map (fun _ _ heq => by have := localName_inj heq; omega) List.nodup_range
-  have hvslen : vs.length = fd.params.length := by
-    have := hbtvrs.length_eq
-    simp only [paramReps, paramBigReps, List.length_map] at this
-    omega
-  have henv0 : BEnvRel P cert plan fast h [] .leaf [] :=
-    { rel := fun _ _ _ _ h _ => (by cases h) }
-  have hprepsEq : paramReps = psNames.map (varBigRep cert plan fast f) := rfl
-  have henv : BEnvRel P cert plan fast h (bBindVmPub [] psNames (pns.zip paramReps))
-      (Fir.bindAll .leaf psNames vs) (pns.zip ws) := by
-    simpa [hprepsEq] using
-      BEnvRel.bBindVmPub_append hpnsLen hpnsNodup (by simp) (by simp) henv0 hbtvrs
-  have hvmCore : ∀ p ∈ bBindVmPub [] psNames (pns.zip paramReps), isBigCoreRep p.2.2 = true := by
-    intro p hp
-    rcases bBindVmPub_mem hp with h1 | ⟨_, ⟨nm, pr⟩, hnr, rfl⟩
-    · cases h1
-    · obtain ⟨q, hq, hqEq⟩ := List.mem_map.mp (List.of_mem_zip (List.of_mem_zip hnr).2).2
-      rw [← hqEq]
-      exact isBigCoreRep_varBigRep (hparamInfo q hq).1 (hparamInfo q hq).2
-  have hvmRep : ∀ y ny ry, (bBindVmPub [] psNames (pns.zip paramReps)).lookup y = some (ny, ry) →
-      ry = varBigRep cert plan fast f y ∧
-      fast.repOf (fsh.var y) = repOf P cert feat (fsh.var y) :=
-    bBindVmPub_lookup_rep hpnsLen (fun _ _ _ h0 => by cases h0) (fun p hp => (hparamInfo p hp).1)
-  have hpnsLt : AllLocalLt stIn.base.nextLocal pns := by
-    intro s hs
-    simp only [pns, List.mem_map, List.mem_range] at hs
-    obtain ⟨k, hk, rfl⟩ := hs
-    exact ⟨baseIdx + k, by omega, rfl⟩
-  have hlocVm : AllLocalLt stIn.base.nextLocal ((bBindVmPub [] psNames (pns.zip paramReps)).map fun p => p.2.1) := by
-    apply AllLocalLt_bBindVmPub (n := 0) (by intro s hs; cases hs) _ (Nat.zero_le _)
-    intro s hs
-    obtain ⟨nr, hnr, rfl⟩ := List.mem_map.mp hs
-    exact hpnsLt _ (List.of_mem_zip hnr).1
-  have hlocJ : AllLocalLt stIn.base.nextLocal (([] : List BJEntry).flatMap fun je => je.capVars.map Prod.fst) := by
-    intro s hs; simp at hs
-  have hlocOffs : AllLocalLt stIn.base.nextLocal (initOffs.map fun p => p.2.1) :=
-    AllLocalLt_initBigOffs hpnsLt
-  have hlocLoaded : AllLocalLt stIn.base.nextLocal (([] : LoadedMap).map fun p => p.2.1) := by
-    intro s hs; simp at hs
-  have hEnvOk : EnvOk cert dummyEnc fsh (Fir.bindAll .leaf psNames vs) :=
-    Fir.Proof.Shape.envOk_bindAll psNames fsh.params vs .leaf
-      (Fir.Proof.Shape.envOk_leaf cert dummyEnc fsh) hpsOk hvsOk
-  have hoffs : OffsRel (Fir.bindAll .leaf psNames vs) (pns.zip ws) initOffs := by
-    have h0 := OffsRel.of_initBigOffs (ρ := .leaf) (base := ([] : Environment F Nat))
-      hpsNodup hpnsLen hpnsNodup (by simp) (hprepsEq ▸ hbtvrs)
-    simpa [initOffs, hprepsEq] using h0
-  have hnz : NzRel (Fir.bindAll .leaf psNames vs) [] := fun _ hx => by cases hx
-  have hRunBody : ∀ (dBody : Nat), dBody < d →
-      EvalExprN world dBody [] (pns.zip ws) (qualifyExprF F body) h r h' →
-      ∃ k v, Fir.evalCall P k f vs = .ok v ∧ BTVR P cert plan fast h' (retBigRep cert plan fast f) v r := by
-    intro dBody hdBody evBody
-    obtain ⟨k, v, heval, hbtvr⟩ := hCode dBody hdBody f (retBigRep cert plan fast f)
-      (bBindVmPub [] psNames (pns.zip paramReps)) [] [] initOffs [] fd.body stIn stOut body
-      (Fir.bindAll .leaf psNames vs) [] (pns.zip ws) h r h'
-      rfl hrepRet hretCore hbodyOk hcodeNd hcodeBigOk hvmCore hvmRep (fun _ hm => by cases hm)
-      hcode hdemLp hflLp hlocVm hlocJ hlocOffs hlocLoaded hwfLifted hEnvOk henv .nil hnz hoffs .nil evBody
-    refine ⟨k + 1, v, ?_, hbtvr⟩
-    rw [Fir.evalCall_of P (k + 1) hfun]
-    simp only [Fir.callFun, hvslen, ↓reduceIte, Sem.later]
-    exact heval
-  rcases hwfMain with hwfDirect | ⟨w, p0, p1, _, hpnsDrop, hwMem, hwFid, hwfWrap, hwfSlow⟩
-  · obtain ⟨_, evBody⟩ := evalFnN_rewritten_clean_inv hwfDirect hbodyClean evFn
-    exact hRunBody d' hd' evBody
-  · obtain ⟨_, evWrap⟩ :=
-      evalFnN_rewritten_clean_inv hwfWrap (isCleanNoU32_ptrEqWrapperBody w pns p0 p1) evFn
-    obtain ⟨cand, fd', pa, pb, _, _, _, _, hfun', hlen', hdrop', hra, hrb, hrr, _, _, _, _, _,
-      hwFid', _, _, _, hwPfx⟩ := buildPtrEqWraps_mem_inv hwMem
-    have hfdEq : fd' = fd := by rw [← hwFid', hwFid, hfun] at hfun'; exact Option.some.inj hfun'.symm
-    subst hfdEq
-    have hpsDrop : psNames.drop w.prefixLen = [pa, pb] := by rw [hwPfx]; exact hdrop'
-    have hvarA : varBigRep cert plan fast f pa = .base (.data w.dataId) := by
-      unfold varBigRep; rw [← hwFid, hwFid', hra]
-    have hvarB : varBigRep cert plan fast f pb = .base (.data w.dataId) := by
-      unfold varBigRep; rw [← hwFid, hwFid', hrb]
-    have hretW : retBigRep cert plan fast f = .base (.enum w.retEnumId) := by
-      unfold retBigRep; rw [← hwFid, hwFid', hrr]
-    have hparamRepsDrop : paramReps.drop w.prefixLen = [.base (.data w.dataId), .base (.data w.dataId)] := by
-      rw [hprepsEq, ← List.map_drop, hpsDrop, List.map_cons, List.map_cons, List.map_nil, hvarA, hvarB]
-    have hbtvrsDrop := hbtvrs.drop w.prefixLen
-    rw [hparamRepsDrop] at hbtvrsDrop
-    generalize hvsDrop : vs.drop w.prefixLen = vsD at hbtvrsDrop
-    generalize hwsDrop : ws.drop w.prefixLen = wsD at hbtvrsDrop
-    cases hbtvrsDrop with
-    | cons hbtvr1 rest1 =>
-      cases rest1 with
-      | cons hbtvr2 rest2 =>
-        cases rest2
-        rename_i v1 w1 v2 w2
-        have hpnsSplit : pns.take w.prefixLen ++ [p0, p1] = pns := by
-          rw [← hpnsDrop, List.take_append_drop]
-        have hvsSplit : vs.take w.prefixLen ++ [v1, v2] = vs := by
-          rw [← hvsDrop, List.take_append_drop]
-        have hwsSplit : ws.take w.prefixLen ++ [w1, w2] = ws := by
-          rw [← hwsDrop, List.take_append_drop]
-        have hpfxVLen : (vs.take w.prefixLen).length = w.prefixLen := by
-          rw [List.length_take]; omega
-        have hwsLen : ws.length = pns.length := by
-          have := hbtvrs.length_eq
-          simp only [pns, paramReps, paramBigReps, List.length_map] at *
-          omega
-        have hpfxWLen : (pns.take w.prefixLen).length = (ws.take w.prefixLen).length := by
-          simp [List.length_take, hwsLen]
-        have hpnsNd' : (pns.take w.prefixLen ++ [p0, p1]).Nodup := hpnsSplit.symm ▸ hpnsNodup
-        have hvsOk' : ValsOk cert dummyEnc (cert.fn w.fid).params (vs.take w.prefixLen ++ [v1, v2]) := by
-          rw [hwFid, hvsSplit]; exact hvsOk
-        have evWrap' : EvalExprN world d' []
-            ((pns.take w.prefixLen ++ [p0, p1]).zip (ws.take w.prefixLen ++ [w1, w2]))
-            (qualifyExprF F (ptrEqWrapperBody w (pns.take w.prefixLen ++ [p0, p1]) p0 p1)) h r h' := by
-          rw [hpnsSplit, hwsSplit]; exact evWrap
-        have hres := eval_bigPtrEqWrapperBody_sound fc.toFieldCompatible hchk hdn ps.namesNd
-          hwMem hpnsNd' hpfxVLen hpfxWLen hbtvr1 hbtvr2 hvsOk' evWrap'
-        rcases hres with ⟨_, k, v, hcall, hbtvrRet⟩ | ⟨d'', hd'', evSlow⟩
-        · exact ⟨k, v, by rw [← hwFid, ← hvsSplit]; exact hcall, by rw [hretW]; exact hbtvrRet⟩
-        · rw [hwsSplit] at evSlow
-          obtain ⟨_, evBody⟩ := evalFnN_rewritten_clean_inv hwfSlow hbodyClean (hwFid ▸ evSlow)
-          exact hRunBody d'' (Nat.lt_trans hd'' hd') evBody
+  by_cases hb : f ∈ boundFids
+  · exact hBound f hb fd hfun hsz d' vs ws h r h' hbtvrs hvsOk evFn
+  · have hchk := bigCoreProgram_checked hbc
+    have hfok := bigCoreProgram_fastOk hbc
+    have hdn := fastRepEnvOk_dataCtorsNodup hfok
+    obtain ⟨hpsOk, hbodyOk⟩ := hchk.funs f fd hfun
+    obtain ⟨hpsNodup, hcodeNd, hparamInfo, hrepRet, hretCoreBase, hcodeBigOk⟩ :=
+      bigCoreProgram_funInfo hbc hfun hsz
+    obtain ⟨baseIdx, stIn, stOut, body, hnl, _, hcode, hdemLp, hflLp, hbodyClean, hwfMain, hwfLifted⟩ :=
+      ps.hasFun lw hbc hfun hsz hb
+    set feat := scanFeatures P
+    set fast := bigFast P cert
+    set fsh := cert.fn f
+    set psNames := fd.params.map Prod.fst
+    set paramReps := paramBigReps cert plan fast f fd
+    set pns := (List.range fd.params.length).map (fun k => localName (baseIdx + k))
+    set initOffs : OffMap :=
+      (psNames.zip (pns.zip paramReps)).filterMap fun (p, nm, r) =>
+        match r with | .base (.nat _) => some (p, (nm, 0)) | _ => none
+    have hretCore : isBigCoreRep (retBigRep cert plan fast f) = true :=
+      isBigCoreRep_retBigRep hrepRet hretCoreBase
+    have hpnsLen : psNames.length = pns.length := by simp [psNames, pns]
+    have hpnsNodup : pns.Nodup :=
+      List.Nodup.map (fun _ _ heq => by have := localName_inj heq; omega) List.nodup_range
+    have hvslen : vs.length = fd.params.length := by
+      have := hbtvrs.length_eq
+      simp only [paramReps, paramBigReps, List.length_map] at this
+      omega
+    have henv0 : BEnvRel P cert plan fast h [] .leaf [] :=
+      { rel := fun _ _ _ _ h _ => (by cases h) }
+    have hprepsEq : paramReps = psNames.map (varBigRep cert plan fast f) := rfl
+    have henv : BEnvRel P cert plan fast h (bBindVmPub [] psNames (pns.zip paramReps))
+        (Fir.bindAll .leaf psNames vs) (pns.zip ws) := by
+      simpa [hprepsEq] using
+        BEnvRel.bBindVmPub_append hpnsLen hpnsNodup (by simp) (by simp) henv0 hbtvrs
+    have hvmCore : ∀ p ∈ bBindVmPub [] psNames (pns.zip paramReps), isBigCoreRep p.2.2 = true := by
+      intro p hp
+      rcases bBindVmPub_mem hp with h1 | ⟨_, ⟨nm, pr⟩, hnr, rfl⟩
+      · cases h1
+      · obtain ⟨q, hq, hqEq⟩ := List.mem_map.mp (List.of_mem_zip (List.of_mem_zip hnr).2).2
+        rw [← hqEq]
+        exact isBigCoreRep_varBigRep (hparamInfo q hq).1 (hparamInfo q hq).2
+    have hvmRep : ∀ y ny ry, (bBindVmPub [] psNames (pns.zip paramReps)).lookup y = some (ny, ry) →
+        ry = varBigRep cert plan fast f y ∧
+        fast.repOf (fsh.var y) = repOf P cert feat (fsh.var y) :=
+      bBindVmPub_lookup_rep hpnsLen (fun _ _ _ h0 => by cases h0) (fun p hp => (hparamInfo p hp).1)
+    have hpnsLt : AllLocalLt stIn.base.nextLocal pns := by
+      intro s hs
+      simp only [pns, List.mem_map, List.mem_range] at hs
+      obtain ⟨k, hk, rfl⟩ := hs
+      exact ⟨baseIdx + k, by omega, rfl⟩
+    have hlocVm : AllLocalLt stIn.base.nextLocal ((bBindVmPub [] psNames (pns.zip paramReps)).map fun p => p.2.1) := by
+      apply AllLocalLt_bBindVmPub (n := 0) (by intro s hs; cases hs) _ (Nat.zero_le _)
+      intro s hs
+      obtain ⟨nr, hnr, rfl⟩ := List.mem_map.mp hs
+      exact hpnsLt _ (List.of_mem_zip hnr).1
+    have hlocJ : AllLocalLt stIn.base.nextLocal (([] : List BJEntry).flatMap fun je => je.capVars.map Prod.fst) := by
+      intro s hs; simp at hs
+    have hlocOffs : AllLocalLt stIn.base.nextLocal (initOffs.map fun p => p.2.1) :=
+      AllLocalLt_initBigOffs hpnsLt
+    have hlocLoaded : AllLocalLt stIn.base.nextLocal (([] : LoadedMap).map fun p => p.2.1) := by
+      intro s hs; simp at hs
+    have hEnvOk : EnvOk cert dummyEnc fsh (Fir.bindAll .leaf psNames vs) :=
+      Fir.Proof.Shape.envOk_bindAll psNames fsh.params vs .leaf
+        (Fir.Proof.Shape.envOk_leaf cert dummyEnc fsh) hpsOk hvsOk
+    have hoffs : OffsRel (Fir.bindAll .leaf psNames vs) (pns.zip ws) initOffs := by
+      have h0 := OffsRel.of_initBigOffs (ρ := .leaf) (base := ([] : Environment F Nat))
+        hpsNodup hpnsLen hpnsNodup (by simp) (hprepsEq ▸ hbtvrs)
+      simpa [initOffs, hprepsEq] using h0
+    have hnz : NzRel (Fir.bindAll .leaf psNames vs) [] := fun _ hx => by cases hx
+    have hRunBody : ∀ (dBody : Nat), dBody < d →
+        EvalExprN world dBody [] (pns.zip ws) (qualifyExprF F body) h r h' →
+        ∃ k v, ClockBound oB (dBody + 1) k ∧ Fir.evalCall P k f vs = .ok v ∧
+          BTVR P cert plan fast h' (retBigRep cert plan fast f) v r := by
+      intro dBody hdBody evBody
+      obtain ⟨k, v, hk, heval, hbtvr⟩ := hCode dBody hdBody f (retBigRep cert plan fast f)
+        (bBindVmPub [] psNames (pns.zip paramReps)) [] [] initOffs [] fd.body stIn stOut body
+        (Fir.bindAll .leaf psNames vs) [] (pns.zip ws) h r h'
+        rfl hrepRet hretCore hbodyOk hcodeNd hcodeBigOk hvmCore hvmRep (fun _ hm => by cases hm)
+        hcode hdemLp hflLp hlocVm hlocJ hlocOffs hlocLoaded hwfLifted hEnvOk henv .nil hnz hoffs .nil evBody
+      refine ⟨k + 1, v, hk.succ, ?_, hbtvr⟩
+      rw [Fir.evalCall_of P (k + 1) hfun]
+      simp only [Fir.callFun, hvslen, ↓reduceIte, Sem.later]
+      exact heval
+    rcases hwfMain with hwfDirect | ⟨w, p0, p1, _, hpnsDrop, hwMem, hwFid, hwfWrap, hwfSlow⟩
+    · obtain ⟨_, evBody⟩ := evalFnN_rewritten_clean_inv hwfDirect hbodyClean evFn
+      exact hRunBody d' hd' evBody
+    · obtain ⟨_, evWrap⟩ :=
+        evalFnN_rewritten_clean_inv hwfWrap (isCleanNoU32_ptrEqWrapperBody w pns p0 p1) evFn
+      obtain ⟨cand, fd', pa, pb, _, _, _, _, hfun', hlen', hdrop', hra, hrb, hrr, _, _, _, _, _,
+        hwFid', _, _, _, hwPfx⟩ := buildPtrEqWraps_mem_inv hwMem
+      have hfdEq : fd' = fd := by rw [← hwFid', hwFid, hfun] at hfun'; exact Option.some.inj hfun'.symm
+      subst hfdEq
+      have hpsDrop : psNames.drop w.prefixLen = [pa, pb] := by rw [hwPfx]; exact hdrop'
+      have hvarA : varBigRep cert plan fast f pa = .base (.data w.dataId) := by
+        unfold varBigRep; rw [← hwFid, hwFid', hra]
+      have hvarB : varBigRep cert plan fast f pb = .base (.data w.dataId) := by
+        unfold varBigRep; rw [← hwFid, hwFid', hrb]
+      have hretW : retBigRep cert plan fast f = .base (.enum w.retEnumId) := by
+        unfold retBigRep; rw [← hwFid, hwFid', hrr]
+      have hparamRepsDrop : paramReps.drop w.prefixLen = [.base (.data w.dataId), .base (.data w.dataId)] := by
+        rw [hprepsEq, ← List.map_drop, hpsDrop, List.map_cons, List.map_cons, List.map_nil, hvarA, hvarB]
+      have hbtvrsDrop := hbtvrs.drop w.prefixLen
+      rw [hparamRepsDrop] at hbtvrsDrop
+      generalize hvsDrop : vs.drop w.prefixLen = vsD at hbtvrsDrop
+      generalize hwsDrop : ws.drop w.prefixLen = wsD at hbtvrsDrop
+      cases hbtvrsDrop with
+      | cons hbtvr1 rest1 =>
+        cases rest1 with
+        | cons hbtvr2 rest2 =>
+          cases rest2
+          rename_i v1 w1 v2 w2
+          have hpnsSplit : pns.take w.prefixLen ++ [p0, p1] = pns := by
+            rw [← hpnsDrop, List.take_append_drop]
+          have hvsSplit : vs.take w.prefixLen ++ [v1, v2] = vs := by
+            rw [← hvsDrop, List.take_append_drop]
+          have hwsSplit : ws.take w.prefixLen ++ [w1, w2] = ws := by
+            rw [← hwsDrop, List.take_append_drop]
+          have hpfxVLen : (vs.take w.prefixLen).length = w.prefixLen := by
+            rw [List.length_take]; omega
+          have hwsLen : ws.length = pns.length := by
+            have := hbtvrs.length_eq
+            simp only [pns, paramReps, paramBigReps, List.length_map] at *
+            omega
+          have hpfxWLen : (pns.take w.prefixLen).length = (ws.take w.prefixLen).length := by
+            simp [List.length_take, hwsLen]
+          have hpnsNd' : (pns.take w.prefixLen ++ [p0, p1]).Nodup := hpnsSplit.symm ▸ hpnsNodup
+          have hvsOk' : ValsOk cert dummyEnc (cert.fn w.fid).params (vs.take w.prefixLen ++ [v1, v2]) := by
+            rw [hwFid, hvsSplit]; exact hvsOk
+          have evWrap' : EvalExprN world d' []
+              ((pns.take w.prefixLen ++ [p0, p1]).zip (ws.take w.prefixLen ++ [w1, w2]))
+              (qualifyExprF F (ptrEqWrapperBody w (pns.take w.prefixLen ++ [p0, p1]) p0 p1)) h r h' := by
+            rw [hpnsSplit, hwsSplit]; exact evWrap
+          have hbudW : bigPtrEqWrapBudget P cert w oB := by
+            cases oB with
+            | none => trivial
+            | some B =>
+              have hwAct : w ∈ activePtrEqWraps P cert sched plan := by
+                simp only [activePtrEqWraps, ps.planNe, Bool.false_eq_true, ↓reduceIte]
+                exact hwMem
+              exact hbud w hwAct
+          have hres := eval_bigPtrEqWrapperBody_sound fc.toFieldCompatible hchk hdn ps.namesNd
+            hwMem hbudW hpnsNd' hpfxVLen hpfxWLen hbtvr1 hbtvr2 hvsOk' evWrap'
+          rcases hres with ⟨_, k, v, hk0, hcall, hbtvrRet⟩ | ⟨d'', hd'', evSlow⟩
+          · exact ⟨k, v, hk0.mono_bound (Nat.zero_le _),
+              by rw [← hwFid, ← hvsSplit]; exact hcall, by rw [hretW]; exact hbtvrRet⟩
+          · rw [hwsSplit] at evSlow
+            obtain ⟨_, evBody⟩ := evalFnN_rewritten_clean_inv hwfSlow hbodyClean (hwFid ▸ evSlow)
+            obtain ⟨k, v, hk, hcall, hbtvrRet⟩ := hRunBody d'' (Nat.lt_trans hd'' hd') evBody
+            exact ⟨k, v, hk.mono_bound (by omega), hcall, hbtvrRet⟩
 
-/-- **Master Backward Simulation Theorem for `BigNatLower.tCodeBigE`** across all call depths `d`. -/
+/-- **Master Backward Simulation Theorem for `BigNatLower.tCodeBigE`** across all call depths `d`,
+parameterized by optional Fir clock bound `oB` and external bound precompiles `boundFids`. -/
 theorem eval_tCodeBigE_sound_N {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
-    {lp : LoweredProgram} {plan : BigNatPlan} {world : World F}
-    (fc : FieldCompatible64 F) (lw : BigLoweredWorld P cert sched lp plan world)
+    {lp : LoweredProgram} {plan : BigNatPlan} {world : World F} {boundFids : List FunId}
+    (fc : FieldCompatible64 F) (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan)
-    (hbc : bigCoreProgram P cert plan = true) :
-    ∀ d : Nat, BCodeSoundAt P cert sched lp plan world ps d := by
+    (hbc : bigCoreProgram P cert plan = true) {oB : Option Nat}
+    (hbud : BigPtrEqClockBudget P cert sched plan oB)
+    (hBound : BigBoundHook P cert plan world boundFids oB) :
+    ∀ d : Nat, BCodeSoundAt P cert sched lp plan world ps oB d := by
   have hchk := bigCoreProgram_checked hbc
   have hwf := hchk.wf
   set feat := scanFeatures P
@@ -19730,8 +19970,8 @@ theorem eval_tCodeBigE_sound_N {P : Program} {cert : ShapeCert} {sched : Circuit
   intro d
   induction d using Nat.strongRecOn with
   | _ d ihD =>
-    have hFunSound : BFunSoundN P cert plan fast world d :=
-      bFunSoundN_of_bCodeSound fc lw ps hbc ihD
+    have hFunSound : BFunSoundN P cert plan fast world oB d :=
+      bFunSoundN_of_bCodeSound fc lw ps hbc hbud hBound ihD
     have bySize : ∀ (n : Nat) (c : Code), c.size = n →
         ∀ fid retR vm jenv nz offs loaded st st' e ρ J locals h r h',
           retR = retBigRep cert plan fast fid →
@@ -19758,12 +19998,13 @@ theorem eval_tCodeBigE_sound_N {P : Program} {cert : ShapeCert} {sched : Circuit
               (qualifyExprF F (Peephole.rewriteExpr g.body))) →
           EnvOk cert dummyEnc (cert.fn fid) ρ →
           BEnvRel P cert plan fast h vm ρ locals →
-          BJEnvRel P cert plan fast world d h fid jenv J locals →
+          BJEnvRel P cert plan fast world oB d h fid jenv J locals →
           NzRel ρ nz →
           OffsRel ρ locals offs →
           BLoadedRel P cert plan fast h ρ vm locals loaded →
           EvalExprN world d [] locals (qualifyExprF F e) h r h' →
-          ∃ k v, Fir.eval P k ρ J c = .ok v ∧ BTVR P cert plan fast h' retR v r := by
+          ∃ k v, ClockBound oB d k ∧ Fir.eval P k ρ J c = .ok v ∧
+            BTVR P cert plan fast h' retR v r := by
       intro n
       induction n using Nat.strongRecOn with
       | _ n ihS =>
@@ -19805,11 +20046,12 @@ theorem eval_tCodeBigE_sound_N {P : Program} {cert : ShapeCert} {sched : Circuit
                   AllLocalLt sPre.base.nextLocal (offs.map fun p => p.2.1) →
                   AllLocalLt sPre.base.nextLocal (ld0.map fun p => p.2.1) →
                   BEnvRel P cert plan fast h vm ρ loc0 →
-                  BJEnvRel P cert plan fast world d h fid jenv J loc0 →
+                  BJEnvRel P cert plan fast world oB d h fid jenv J loc0 →
                   OffsRel ρ loc0 offs →
                   BLoadedRel P cert plan fast h ρ vm loc0 ld0 →
                   EvalExprN world d [] loc0 (qualifyExprF F (letE (localName s2.base.nextLocal) re ke)) h r h' →
-                  ∃ k' v', Fir.eval P k' ρ J (.bind x rhs k) = .ok v' ∧ BTVR P cert plan fast h' retR v' r := by
+                  ∃ k' v', ClockBound oB d k' ∧ Fir.eval P k' ρ J (.bind x rhs k) = .ok v' ∧
+                    BTVR P cert plan fast h' retR v' r := by
               intro sPre loc0 ld0 re xOff? s2 s4 ke hrhs hk hs4Eq
                 hlocVm0 hlocJ0 hlocOffs0 hlocLoaded0 henv0 hjenv0 hoffs0 hloaded0 evLet
               subst hs4Eq
@@ -19906,10 +20148,11 @@ theorem eval_tCodeBigE_sound_N {P : Program} {cert : ShapeCert} {sched : Circuit
                           subst hσ; subst hpr
                           exact BCoerceTargetOk.of_valOk_var hv (hgParamInfo p (List.mem_of_getElem? hpGet)).1
                       have hleCo := (coerceBigE_spec hco).1
-                      obtain ⟨v1, ⟨vs, hvs, k1, hcall1, hv1Ok⟩, hbtvr1, ext12⟩ :=
+                      obtain ⟨v1, ⟨vs, hvs, k1, hk1, hcall1, hv1Ok⟩, hbtvr1, ext12⟩ :=
                         eval_coerceBigE fc lw ps hbc hwf hco hgRetCore hrxCore hdemS2 hflS2 evRhs
                           (Q := fun v => ∃ vs, Fir.evalArgs ρ as = some vs ∧
-                            ∃ k1, Fir.evalCall P k1 g vs = .ok v ∧ ValOk cert dummyEnc ((cert.fn fid).var x) v)
+                            ∃ k1, ClockBound oB d k1 ∧ Fir.evalCall P k1 g vs = .ok v ∧
+                              ValOk cert dummyEnc ((cert.fn fid).var x) v)
                           (fun w0 hm0 evCall => by
                             simp only [callE, qualifyExprF, qualifyExpr, Lower.qualifyName_funName,
                               Option.map_some, Aiur.Generic.Expr.map, List.map_map] at evCall
@@ -19920,11 +20163,12 @@ theorem eval_tCodeBigE_sound_N {P : Program} {cert : ShapeCert} {sched : Circuit
                               eval_tArgBigEs fc lw ps hbc hwf hvmCore hEnvOk
                                 hArgsOk hrsLen hrsCore hrsTarget hmap
                                 (hleCo.base.demand.trans hdemS2) (hleCo.flags.trans hflS2) henv0 hargsEv'
-                            obtain ⟨k1, v1, hcall1, hbtvr1⟩ :=
+                            obtain ⟨k1, v1, hk1, hcall1, hbtvr1⟩ :=
                               hFunSound d' hd' g gd hfun hsz vs ws hm1 w0 hm0 hbtvrs hvsOk hcal
                             have hv1Ok := hRetImp v1 (evalCall_valOk_b hchk hsz hvsOk hcall1)
-                            exact ⟨v1, ⟨vs, hvs, k1, hcall1, hv1Ok⟩, hbtvr1, ext1.trans hcal.heap_extends⟩)
-                          (fun _ ⟨_, _, _, _, hvOk⟩ => BCoerceTargetOk.of_valOk_var hvOk hrepBind)
+                            exact ⟨v1, ⟨vs, hvs, k1, hk1.mono_bound hd', hcall1, hv1Ok⟩,
+                              hbtvr1, ext1.trans hcal.heap_extends⟩)
+                          (fun _ ⟨_, _, _, _, _, hvOk⟩ => BCoerceTargetOk.of_valOk_var hvOk hrepBind)
                       have henv' := (henv0.extend ext12).cons_fresh (x := x) hfreshVm hbtvr1
                       have hjenv' := (hjenv0.extend ext12).cons_unused (wx := w1) hfreshJ
                       have hnz' := hnz.filter_ne x v1
@@ -19935,12 +20179,12 @@ theorem eval_tCodeBigE_sound_N {P : Program} {cert : ShapeCert} {sched : Circuit
                       have hlocOffs' := AllLocalLt_offs_update_b (m := s2b.base.nextLocal + 1) hlocVm0 hlocOffs0
                         (x := x) (xOff? := none) (fun _ _ h0 => by cases h0) (by omega)
                       have hEnvOk' := Fir.Proof.Shape.envOk_insert hEnvOk hv1Ok
-                      obtain ⟨k2, v2, heval2, hbtvr2⟩ :=
+                      obtain ⟨k2, v2, hk2, heval2, hbtvr2⟩ :=
                         ihS k.size hkSize k rfl fid retR _ jenv _ _ _ _ s4 ke
                           (ρ.insert x v1) J ((localName s2b.base.nextLocal, w1) :: loc0) hm r h'
                           hretEq hrepRet hretCore hkOk hcpNd hkBigOk hvmCore' hvmRep' hjCore hk hdemLp hflLp
                           hlocVm' hlocJ' hlocOffs' hlocLoaded' hLifted hEnvOk' henv' hjenv' hnz' hoffs' hloaded' evK
-                      refine ⟨max k1 k2, v2, ?_, hbtvr2⟩
+                      refine ⟨max k1 k2, v2, hk1.max hk2, ?_, hbtvr2⟩
                       rw [Fir.eval_bindCall, hvs]
                       simp only [Sem.Result.ofOption, Sem.Result.bind_ok]
                       rw [FirFacts.evalCall_mono P hcall1 (Nat.le_max_left k1 k2)]
@@ -19975,12 +20219,12 @@ theorem eval_tCodeBigE_sound_N {P : Program} {cert : ShapeCert} {sched : Circuit
                   (x := x) (xOff? := xOff?) (fun baseNm d0 ho => (hxOff baseNm d0 ho).1) (by omega)
                 have hEnvOk' := Fir.Proof.Shape.envOk_insert hEnvOk hv1Ok
                 cases xOff? <;>
-                  (obtain ⟨k2, v2, heval2, hbtvr2⟩ :=
+                  (obtain ⟨k2, v2, hk2, heval2, hbtvr2⟩ :=
                     ihS k.size hkSize k rfl fid retR _ jenv _ _ _ _ s4 ke
                       (ρ.insert x v1) J ((localName s2.base.nextLocal, w1) :: loc0) hm r h'
                       hretEq hrepRet hretCore hkOk hcpNd hkBigOk hvmCore' hvmRep' hjCore hk hdemLp hflLp
                       hlocVm' hlocJ' hlocOffs' hlocLoaded' hLifted hEnvOk' henv' hjenv' hnz' hoffs' hloaded' evK;
-                   refine ⟨k2, v2, ?_, hbtvr2⟩;
+                   refine ⟨k2, v2, hk2, ?_, hbtvr2⟩;
                    rw [Fir.eval_bindRhs P k2 ρ J x rhs k hnotCall, hEvalRhs];
                    exact heval2)
             cases hpre : preloadBigProj? cx vm loaded x rhs k with
@@ -20120,7 +20364,7 @@ theorem eval_tCodeBigE_sound_N {P : Program} {cert : ShapeCert} {sched : Circuit
                     p ∈ (vm.map fun (q : Var × String × BigRep) => q.2) ++ jenv.flatMap BJEntry.capVars) →
                 (∀ vm psV nrs, fBV vm psV nrs = bBindVmPub vm psV nrs) →
                 (∀ g' s, fE g' s = .ok ((), { s with base := { s.base with lifted := s.base.lifted ++ [g'] } })) →
-                ∃ kOut vOut, Fir.eval P kOut ρ J (.jp j psVars isRec body k) = .ok vOut ∧
+                ∃ kOut vOut, ClockBound oB d kOut ∧ Fir.eval P kOut ρ J (.jp j psVars isRec body k) = .ok vOut ∧
                   BTVR P cert plan fast h' retR vOut r := by
               intro fCap fBV fE capVars jpName paramReps pns0 ji bodyVm bodyJenv bodyNz bodyOffs
                 liftedFn hbody' hemit' hk' hCap hBV hEmit
@@ -20235,7 +20479,8 @@ theorem eval_tCodeBigE_sound_N {P : Program} {cert : ShapeCert} {sched : Circuit
                     BTVRs P cert plan fast h1 ji.paramReps vs ws →
                     ValsOk cert dummyEnc ((cert.fn fid).join j) vs →
                     EvalFnN world m (qualified ji.fnName) (capWs ++ ws) h1 r1 h2 →
-                    ∃ k' v', Fir.eval P k' (Fir.bindAll ρ psVars vs) (je.after J) body = .ok v' ∧
+                    ∃ k' v', ClockBound oB m k' ∧
+                      Fir.eval P k' (Fir.bindAll ρ psVars vs) (je.after J) body = .ok v' ∧
                       BTVR P cert plan fast h2 (retBigRep cert plan fast fid) v' r1 := by
                 intro m
                 induction m using Nat.strongRecOn with
@@ -20260,11 +20505,11 @@ theorem eval_tCodeBigE_sound_N {P : Program} {cert : ShapeCert} {sched : Circuit
                   have hdisjJExtra : ∀ p ∈ pns0.zip ws,
                       p.1 ∉ jenv.flatMap (fun je => je.capVars.map Prod.fst) :=
                     fun p hp => hpnsNotInJ p.1 (List.of_mem_zip hp).1
-                  have hjenvBase : BJEnvRel P cert plan fast world m h1 fid jenv J
+                  have hjenvBase : BJEnvRel P cert plan fast world oB m h1 fid jenv J
                       ((capVars.map Prod.fst).zip capWs ++ pns0.zip ws) :=
                     (((hjenv.extend ext1).mono_depth (Nat.le_of_lt hmLt)).of_capZip hcapNodup hcapDef).append_right
                       hdisjJExtra
-                  have hjenvBody : BJEnvRel P cert plan fast world m h1 fid bodyJenv (je.after J)
+                  have hjenvBody : BJEnvRel P cert plan fast world oB m h1 fid bodyJenv (je.after J)
                       ((capVars.map Prod.fst).zip capWs ++ pns0.zip ws) := by
                     dsimp only [bodyJenv]
                     cases hrec : isRec with
@@ -20289,13 +20534,13 @@ theorem eval_tCodeBigE_sound_N {P : Program} {cert : ShapeCert} {sched : Circuit
                     OffsRel.of_initBigOffs hpsNodup hpnsLen hpnsNodup hpnsDisjBase hbtvrs
                   have hlocLoadedBody : AllLocalLt (s4.base.nextLocal + psVars.length) (([] : LoadedMap).map fun p => p.2.1) := by
                     intro s hs; simp at hs
-                  obtain ⟨k', v', hevB, hbtvrB⟩ := ihD m hmLt fid retR bodyVm bodyJenv bodyNz bodyOffs []
+                  obtain ⟨k', v', hk', hevB, hbtvrB⟩ := ihD m hmLt fid retR bodyVm bodyJenv bodyNz bodyOffs []
                     body _ s6 bodyExpr (Fir.bindAll ρ psVars vs) (je.after J)
                     ((capVars.map Prod.fst).zip capWs ++ pns0.zip ws) h1 r1 h2
                     hretEq hrepRet hretCore hbodyOk hcpNd.1.2 hbodyBigOk hbodyVmCore hbodyVmRep hjCoreBody
                     hbody' hdem6 hfl6 hlocVmBody hlocJBody hlocOffsBody hlocLoadedBody hwfLiftedBody
                     hEnvOkBody henvBody hjenvBody hnzBody hoffsBody .nil evBody
-                  exact ⟨k', v', hevB, hretEq ▸ hbtvrB⟩
+                  exact ⟨k', v', hk', hevB, hretEq ▸ hbtvrB⟩
               have hst6Ge : st.base.nextLocal ≤ s6.base.nextLocal :=
                 Nat.le_trans (Nat.le_trans hlePre.base.nextLocal (Nat.le_add_right _ _)) hle6.base.nextLocal
               have hlocVmK : AllLocalLt s6.base.nextLocal (vm.map fun p => p.2.1) := hlocVm.mono hst6Ge
@@ -20307,15 +20552,15 @@ theorem eval_tCodeBigE_sound_N {P : Program} {cert : ShapeCert} {sched : Circuit
                 · exact hlocJ.mono hst6Ge s h2
               have hlocOffsK : AllLocalLt s6.base.nextLocal (offs.map fun p => p.2.1) := hlocOffs.mono hst6Ge
               have hlocLoadedK : AllLocalLt s6.base.nextLocal (loaded.map fun p => p.2.1) := hlocLoaded.mono hst6Ge
-              have hjenvK : BJEnvRel P cert plan fast world d h fid (ji :: jenv) (je :: J) locals :=
+              have hjenvK : BJEnvRel P cert plan fast world oB d h fid (ji :: jenv) (je :: J) locals :=
                 .cons rfl (Lower.qualifyName_jpFunName fid st.base.nextJp) hpsOk
                   (fun p hp => (hpsInfo p hp).1) rfl hretEq (CapAgree.refl _ locals) jiSound hjenv
               have hkSize : k.size < n := by rw [← hcsz]; simp [Code.size]
-              obtain ⟨kOut, vOut, hevalK, hbtvrOut⟩ := ihS k.size hkSize k rfl fid retR vm
+              obtain ⟨kOut, vOut, hkOut, hevalK, hbtvrOut⟩ := ihS k.size hkSize k rfl fid retR vm
                 (ji :: jenv) nz offs loaded _ st' e ρ (je :: J) locals h r h'
                 hretEq hrepRet hretCore hkOk hcpNd.2 hkBigOk hvmCore hvmRep hjCoreCons
                 hk' hdemLp hflLp hlocVmK hlocJK hlocOffsK hlocLoadedK hLifted hEnvOk henv hjenvK hnz hoffs hloaded ev
-              exact ⟨kOut, vOut, by rw [Fir.eval_jp]; exact hevalK, hbtvrOut⟩
+              exact ⟨kOut, vOut, hkOut, by rw [Fir.eval_jp]; exact hevalK, hbtvrOut⟩
             exact hCapSpec hbody hemit hk
               (collectBigJpCaptures_poly _ (fun _ _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ => ⟨_, rfl⟩))
               (bBindVm_poly _ (fun _ _ _ _ _ => rfl) (fun _ _ => rfl) (fun _ _ _ => rfl))
@@ -20371,9 +20616,9 @@ theorem eval_tCodeBigE_sound_N {P : Program} {cert : ShapeCert} {sched : Circuit
                   have h1 := hbtvrs.length_eq
                   rw [hRepsEq, List.length_map] at h1
                   omega
-                obtain ⟨k1, v1, heval1, hbtvr1⟩ :=
+                obtain ⟨k1, v1, hk1, heval1, hbtvr1⟩ :=
                   hJSound d' hd' hm ext1 capWs vs argWs r h' hcapDef hbtvrs hvsOk hcal
-                refine ⟨k1 + 1, v1, ?_, hretEq ▸ hbtvr1⟩
+                refine ⟨k1 + 1, v1, hk1.succ_of_lt hd', ?_, hretEq ▸ hbtvr1⟩
                 rw [Fir.eval_jmp, hlookJ, hvs]
                 simp only [Sem.Result.ofOption, Sem.Result.bind_ok, Fir.jumpTo, hvslen, ↓reduceIte]
                 cases je.charged
@@ -20411,11 +20656,12 @@ theorem eval_tCodeBigE_sound_N {P : Program} {cert : ShapeCert} {sched : Circuit
                     AllLocalLt s0.base.nextLocal (offs.map fun p => p.2.1) →
                     AllLocalLt s0.base.nextLocal (ld0.map fun p => p.2.1) →
                     BEnvRel P cert plan fast h vm ρ loc0 →
-                    BJEnvRel P cert plan fast world d h fid jenv J loc0 →
+                    BJEnvRel P cert plan fast world oB d h fid jenv J loc0 →
                     OffsRel ρ loc0 offs →
                     BLoadedRel P cert plan fast h ρ vm loc0 ld0 →
                     EvalExprN world d [] loc0 (qualifyExprF F ce) h r h' →
-                    ∃ k' v', Fir.eval P k' ρ J (.case x alts dOpt) = .ok v' ∧ BTVR P cert plan fast h' retR v' r := by
+                    ∃ k' v', ClockBound oB d k' ∧ Fir.eval P k' ρ J (.case x alts dOpt) = .ok v' ∧
+                      BTVR P cert plan fast h' retR v' r := by
                 intro scrutNm ld0 s0 s1 s2 altEs dE ce loc0 wx vx
                   halts hdOpt hcase hρx hlocx hbtvrX
                   hlocVm0 hlocJ0 hlocOffs0 hlocLoaded0 henv0 hjenv0 hoffs0 hloaded0 evCase
@@ -20440,7 +20686,7 @@ theorem eval_tCodeBigE_sound_N {P : Program} {cert : ShapeCert} {sched : Circuit
                   fun g hg => hlifS2 g (hleOpt.base.lifted g hg)
                 have hLocPres :
                     BEnvRel P cert plan fast h vm ρ loc' ∧
-                    BJEnvRel P cert plan fast world d h fid jenv J loc' ∧
+                    BJEnvRel P cert plan fast world oB d h fid jenv J loc' ∧
                     OffsRel ρ loc' offs ∧
                     BLoadedRel P cert plan fast h ρ vm loc' ld0 := by
                   rcases hlocRel with rfl | ⟨_, kq, wq, hkqGe, rfl⟩
@@ -20494,13 +20740,13 @@ theorem eval_tCodeBigE_sound_N {P : Program} {cert : ShapeCert} {sched : Circuit
                     · simp only [hcond, Bool.false_eq_true, ↓reduceIte]
                       exact hnz
                   have hbLt : b.size < n := by rw [← hcsz]; simp only [Code.size]; omega
-                  obtain ⟨k1, v1, hevalB, hbtvr1⟩ := ihS b.size hbLt b rfl fid retR vm jenv _ offs ld0
+                  obtain ⟨k1, v1, hk1, hevalB, hbtvr1⟩ := ihS b.size hbLt b rfl fid retR vm jenv _ offs ld0
                     stA stB be ρ J loc' h r h'
                     hretEq hrepRet hretCore (hbOk hAltsOk) (hbNd hcpNd.1) hbBig hvmCore hvmRep hjCore
                     hbCode (hdemB.trans hdemS1) (hflB.trans hflS1) (hlocVm0.mono hleA) (hlocJ0.mono hleA)
                     (hlocOffs0.mono hleA) (hlocLoaded0.mono hleA) (fun g hg => hlifS1 g (hlifB g hg))
                     hEnvOk henv' hjenv' hnzB hoffs' hloaded' evBe
-                  refine ⟨k1, v1, ?_, hbtvr1⟩
+                  refine ⟨k1, v1, hk1, ?_, hbtvr1⟩
                   rw [Fir.eval_case, hρx]
                   simp only [Sem.Result.ofOption, Sem.Result.bind_ok, hasCtor]
                   rw [hevAlts k1 ρ J dOpt]
@@ -20516,14 +20762,14 @@ theorem eval_tCodeBigE_sound_N {P : Program} {cert : ShapeCert} {sched : Circuit
                     cases hOptOk with
                     | present hdcOk =>
                       have hdcLt : dc.size < n := by rw [← hcsz]; simp only [Code.size, Code.optSize]; omega
-                      obtain ⟨k1, v1, hevalD, hbtvr1⟩ := ihS dc.size hdcLt dc rfl fid retR vm jenv
+                      obtain ⟨k1, v1, hk1, hevalD, hbtvr1⟩ := ihS dc.size hdcLt dc rfl fid retR vm jenv
                         nz offs ld0 s1 s2 de ρ J loc' h r h'
                         hretEq hrepRet hretCore hdcOk hcpNd.2 hOptBigOk hvmCore hvmRep hjCore
                         hcodeD hdemS2 hflS2
                         (hlocVm0.mono hleAlts.base.nextLocal) (hlocJ0.mono hleAlts.base.nextLocal)
                         (hlocOffs0.mono hleAlts.base.nextLocal) (hlocLoaded0.mono hleAlts.base.nextLocal) hlifS2
                         hEnvOk henv' hjenv' hnz hoffs' hloaded' evBe
-                      refine ⟨k1, v1, ?_, hbtvr1⟩
+                      refine ⟨k1, v1, hk1, ?_, hbtvr1⟩
                       rw [Fir.eval_case, hρx]
                       simp only [Sem.Result.ofOption, Sem.Result.bind_ok, hasCtor]
                       rw [hNone hfindNone k1 ρ J (some dc)]
@@ -20609,7 +20855,7 @@ theorem eval_tCodeBigE_sound_N {P : Program} {cert : ShapeCert} {sched : Circuit
             obtain ⟨v1, haEv, hbtvr1, _⟩ :=
               eval_tArgBigE fc lw ps hbc hwf hcode hvmCore hretCore hdemLp hflLp henv ev
                 (fun v hv => hretEq ▸ BCoerceTargetOk.of_valOk_ret (Fir.Proof.Shape.argSound hEnvOk hArgOk hv) hrepRet)
-            exact ⟨0, v1, by simp [Fir.eval_ret, haEv, Sem.Result.ofOption], hbtvr1⟩
+            exact ⟨0, v1, ClockBound.zero, by simp [Fir.eval_ret, haEv, Sem.Result.ofOption], hbtvr1⟩
         | tcall g as =>
           cases hCodeOk with
           | tcall hArgsOk hRetLe =>
@@ -20650,10 +20896,11 @@ theorem eval_tCodeBigE_sound_N {P : Program} {cert : ShapeCert} {sched : Circuit
                       subst hσ; subst hpr
                       exact BCoerceTargetOk.of_valOk_var hv (hgParamInfo p (List.mem_of_getElem? hpGet)).1
                   have hleCo := (coerceBigE_spec hco).1
-                  obtain ⟨v1, ⟨vs, hvs, k1, hcall1, hv1Ok⟩, hbtvr1, _⟩ :=
+                  obtain ⟨v1, ⟨vs, hvs, k1, hk1, hcall1, hv1Ok⟩, hbtvr1, _⟩ :=
                     eval_coerceBigE fc lw ps hbc hwf hco hgRetCore hretCore hdemLp hflLp ev
                       (Q := fun v => ∃ vs, Fir.evalArgs ρ as = some vs ∧
-                        ∃ k1, Fir.evalCall P k1 g vs = .ok v ∧ ValOk cert dummyEnc (cert.fn fid).ret v)
+                        ∃ k1, ClockBound oB d k1 ∧ Fir.evalCall P k1 g vs = .ok v ∧
+                          ValOk cert dummyEnc (cert.fn fid).ret v)
                       (fun w0 hm0 evCall => by
                         simp only [callE, qualifyExprF, qualifyExpr, Lower.qualifyName_funName,
                           Option.map_some, Aiur.Generic.Expr.map, List.map_map] at evCall
@@ -20664,13 +20911,14 @@ theorem eval_tCodeBigE_sound_N {P : Program} {cert : ShapeCert} {sched : Circuit
                           eval_tArgBigEs fc lw ps hbc hwf hvmCore hEnvOk
                             hArgsOk hrsLen hrsCore hrsTarget hmap
                             (hleCo.base.demand.trans hdemLp) (hleCo.flags.trans hflLp) henv hargsEv'
-                        obtain ⟨k1, v1, hcall1, hbtvr1⟩ :=
+                        obtain ⟨k1, v1, hk1, hcall1, hbtvr1⟩ :=
                           hFunSound d' hd' g gd hfun hsz vs ws hm1 w0 hm0 hbtvrs hvsOk hcal
                         have hv1Ok := Fir.Proof.Shape.leSound dummyEnc cert _ _ _ hRetLe
                           (evalCall_valOk_b hchk hsz hvsOk hcall1)
-                        exact ⟨v1, ⟨vs, hvs, k1, hcall1, hv1Ok⟩, hbtvr1, ext1.trans hcal.heap_extends⟩)
-                      (fun _ ⟨_, _, _, _, hvOk⟩ => hretEq ▸ BCoerceTargetOk.of_valOk_ret hvOk hrepRet)
-                  refine ⟨k1, v1, ?_, hbtvr1⟩
+                        exact ⟨v1, ⟨vs, hvs, k1, hk1.mono_bound hd', hcall1, hv1Ok⟩,
+                          hbtvr1, ext1.trans hcal.heap_extends⟩)
+                      (fun _ ⟨_, _, _, _, _, hvOk⟩ => hretEq ▸ BCoerceTargetOk.of_valOk_ret hvOk hrepRet)
+                  refine ⟨k1, v1, hk1, ?_, hbtvr1⟩
                   rw [Fir.eval_tcall, hvs]
                   simpa [Sem.Result.ofOption, Fir.run_eq] using hcall1
                 · have harf : (as.length == gd.params.length) = false := Bool.eq_false_iff.mpr har
@@ -20735,18 +20983,17 @@ private theorem optNatCoreReps_of_optBigOk {P : Program} {cert : ShapeCert}
 
 end
 
-private theorem natCoreProgram_of_bigCoreProgram_empty {P : Program} {cert : ShapeCert}
+theorem coreProgram_of_bigCoreProgram_empty {P : Program} {cert : ShapeCert}
     {plan : BigNatPlan}
     (hbc : bigCoreProgram P cert plan = true)
-    (hEmpty : plan.isEmpty = true)
-    (hexpOk : exportParamsOk P cert = true) :
-    natCoreProgram P cert = true := by
+    (hEmpty : plan.isEmpty = true) :
+    coreProgram P cert = true := by
   have hfok := bigCoreProgram_fastOk hbc
   simp only [bigCoreProgram, hEmpty, Bool.not_true, Bool.false_or, Bool.and_eq_true] at hbc
   obtain ⟨⟨⟨⟨⟨⟨hchk, hpnd⟩, hnpd⟩, hnw32⟩, _⟩, hfuns⟩, ⟨hnw, _⟩⟩ := hbc
-  simp only [natCoreProgram, coreProgram, natCoreRepsOk, Bool.and_eq_true]
-  refine ⟨⟨⟨⟨⟨⟨hchk, hpnd⟩, hnpd⟩, hnw⟩, hnw32⟩,
-    fastRepEnvOk_datasNatCoreReps hfok, List.all_eq_true.mpr fun p hp => ?_⟩, hexpOk⟩
+  simp only [coreProgram, natCoreRepsOk, Bool.and_eq_true]
+  refine ⟨⟨⟨⟨⟨hchk, hpnd⟩, hnpd⟩, hnw⟩, hnw32⟩,
+    fastRepEnvOk_datasNatCoreReps hfok, List.all_eq_true.mpr fun p hp => ?_⟩
   rcases p with ⟨f, fd⟩
   have hf := List.all_eq_true.mp hfuns (f, fd) hp
   simp only [Bool.and_eq_true] at hf ⊢
@@ -20757,7 +21004,16 @@ private theorem natCoreProgram_of_bigCoreProgram_empty {P : Program} {cert : Sha
   simp only [Bool.and_eq_true] at hx1
   exact hx1.2
 
-private theorem fastPtrMatch_of_bigCoreProgram_empty {P : Program} {cert : ShapeCert}
+theorem natCoreProgram_of_bigCoreProgram_empty {P : Program} {cert : ShapeCert}
+    {plan : BigNatPlan}
+    (hbc : bigCoreProgram P cert plan = true)
+    (hEmpty : plan.isEmpty = true)
+    (hexpOk : exportParamsOk P cert = true) :
+    natCoreProgram P cert = true := by
+  simp only [natCoreProgram, Bool.and_eq_true]
+  exact ⟨coreProgram_of_bigCoreProgram_empty hbc hEmpty, hexpOk⟩
+
+theorem fastPtrMatch_of_bigCoreProgram_empty {P : Program} {cert : ShapeCert}
     {plan : BigNatPlan} (hbc : bigCoreProgram P cert plan = true) (hEmpty : plan.isEmpty = true) :
     fastPtrMatch P cert (scanFeatures P) plan (bigFast P cert) = true := by
   simp only [bigCoreProgram, hEmpty, Bool.not_true, Bool.false_or, Bool.and_eq_true] at hbc
@@ -20944,8 +21200,11 @@ theorem typed_backward_sound_big_nonempty {P : Program} {cert : ShapeCert} {sche
       BTVR P cert plan (bigFast P cert) h' (retBigRep cert plan (bigFast P cert) f) v r := by
   obtain ⟨ps⟩ := bigProgramState_of_lowered lw.lowered hne
   obtain ⟨d, evN⟩ := EvalFnN.ofEvalFn ev
-  obtain ⟨k, v, hcall, hbtvr⟩ :=
-    bFunSoundN_of_bCodeSound fc lw ps hbc (fun d' _ => eval_tCodeBigE_sound_N fc lw ps hbc d')
+  have hbud := bigPtrEqClockBudget_none P cert sched plan
+  have hBound := bigBoundHook_nil P cert plan world none
+  obtain ⟨k, v, _, hcall, hbtvr⟩ :=
+    bFunSoundN_of_bCodeSound fc lw ps hbc hbud hBound
+      (fun d' _ => eval_tCodeBigE_sound_N fc lw ps hbc hbud hBound d')
       d (Nat.lt_succ_self d) f fd hfun hsz vs ws h r h' hbtvrs hvsOk evN
   exact ⟨k, v, by rw [Fir.run_eq]; exact hcall, hbtvr⟩
 
@@ -20999,13 +21258,14 @@ theorem typed_backward_sound_big {P : Program} {cert : ShapeCert} {sched : Circu
       cases repOf P cert (scanFeatures P) (cert.fn f).ret <;> simp [hretNotBig]
     have htvrs := BTVRs.toTVRs hfok hpm hnoH hnoW (hparamEq ▸ hbtvrs)
     obtain ⟨k, v, hrun, htvr⟩ :=
-      typed_backward_sound fc (lw.toTypedLoweredWorld hemp) (natCoreProgram_coreProgram hnc) hfun hsz htvrs hvsOk ev
+      typed_backward_sound fc (lw.toTypedLoweredWorld hemp) (natCoreProgram_coreProgram hnc)
+        hfun hsz htvrs hvsOk ev
     exact ⟨k, v, hrun, hretEq ▸ BTVR.ofTVR hfok hpm htvr⟩
 
 /-! ### Entrypoint (`Prog::main<i>`) Backward Simulation -/
 
 omit [Field F] [DecidableEq F] in
-private theorem isCleanNoU32_entryBigArgs {cx : BigCx}
+theorem isCleanNoU32_entryBigArgs {cx : BigCx}
     (hdatas : datasNatCoreReps cx.base.P cx.base.cert cx.base.feat = true) :
     ∀ {ls : List (Nat × BigRep)} {s0 s1 : BState} {es : List Lower.Expr},
       (∀ p ∈ ls, isBigCoreRep p.2 = true) →
@@ -21034,9 +21294,9 @@ private theorem isCleanNoU32_entryBigArgs {cx : BigCx}
     exact ⟨hle1.trans hle2, by
       simp [isCleanNoU32List, hcl1 rfl (hcore _ List.mem_cons_self) hdatas hchkClean, hcl2]⟩
 
-private theorem eval_tEntryBig_args_aux {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
-    {lp : LoweredProgram} {plan : BigNatPlan} {world : World F}
-    (fc : FieldCompatible64 F) (lw : BigLoweredWorld P cert sched lp plan world)
+theorem eval_tEntryBig_args_aux {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
+    {lp : LoweredProgram} {plan : BigNatPlan} {world : World F} {boundFids : List FunId}
+    (fc : FieldCompatible64 F) (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan)
     (hbc : bigCoreProgram P cert plan = true) (hwf : cert.WF)
     {f : FunId} {d : Nat} {locals : Environment F Nat} :
@@ -21144,7 +21404,7 @@ private theorem find?_zip_entryParams_b {args : List (SourceValue F)} :
   exact find?_zip_of_nodup hnd (List.mem_of_getElem? hget)
 
 omit [DecidableEq F] in
-private theorem args_eq_map_field_of_forall2_b {args : List (SourceValue F)} {vs : List Var}
+theorem args_eq_map_field_of_forall2_b {args : List (SourceValue F)} {vs : List Var}
     {ns : List Nat} (hlenA : args.length = vs.length)
     (hfa : List.Forall₂ (fun (p : Nat × Var) (n : Nat) =>
       (((List.range vs.length).map entryParamName).zip args).find? (·.1 == entryParamName p.1) =
@@ -21170,7 +21430,7 @@ private theorem args_eq_map_field_of_forall2_b {args : List (SourceValue F)} {vs
   simpa using hrel.2
 
 omit [Field F] [DecidableEq F] in
-private theorem exportParam_le_of_exportParamsOk {P : Program} {cert : ShapeCert}
+theorem exportParam_le_of_exportParamsOk {P : Program} {cert : ShapeCert}
     (hexpOk : exportParamsOk P cert = true)
     {i : Nat} {f : FunId} {fd : Fun} (hexp : P.exports[i]? = some f) (hfun : P.fun? f = some fd) :
     ∀ p ∈ fd.params.map Prod.fst, (Shape.natLt natLimit).le ((cert.fn f).var p) = true := by
