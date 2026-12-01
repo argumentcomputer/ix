@@ -388,19 +388,28 @@ theorem checkRoleEquationsAux_mem {ctx : FinalEnv .anon} {evs : Evidences .anon}
     | none => simp only [hr] at h; cases h
     | some rb =>
       simp only [hr] at h
-      cases hok : (match roleEqnsSpec? b.roleIdx with
-        | none => true
-        | some p => checkEqEvPairs ctx p.1 p.2 (evidencesOfFO rb evs)) with
-      | false => simp only [hok] at h; cases h
-      | true =>
-        simp only [hok] at h
+      cases hsp : roleEqnsSpec? b.roleIdx with
+      | none =>
+        simp only [hsp] at h
         rcases List.mem_cons.mp hb' with rfl | hrest
-        · rw [hidx, roleOfIdx?_roleIdx] at hr
-          injection hr with hrb
-          subst hrb
-          rw [hidx, roleEqnsSpec?_eq, hspec] at hok
-          exact checkEqEvPairs_mem hok eq heq
+        · rw [hidx, roleEqnsSpec?_eq, hspec] at hsp
+          cases hsp
         · exact checkRoleEquationsAux_mem h hspec ⟨b', hrest, hidx⟩ eq heq
+      | some p =>
+        simp only [hsp] at h
+        cases hok : checkEqEvPairs ctx p.1 p.2 (evidencesOfFO rb evs) with
+        | false => simp only [hok] at h; cases h
+        | true =>
+          simp only [hok] at h
+          rcases List.mem_cons.mp hb' with rfl | hrest
+          · rw [hidx, roleOfIdx?_roleIdx] at hr
+            injection hr with hrb
+            subst rb
+            rw [hidx, roleEqnsSpec?_eq, hspec] at hsp
+            injection hsp with hp
+            subst hp
+            exact checkEqEvPairs_mem hok eq heq
+          · exact checkRoleEquationsAux_mem h hspec ⟨b', hrest, hidx⟩ eq heq
 
 /-- If `checkRoleEquationsPure ctx rt evs = true`, then every equation of every bound
 `.eqns` role `r` passes `checkOneRoleEqPure`. -/
@@ -475,9 +484,15 @@ theorem eqnsStmtExact_eq_foldTelescope (e : Equation .anon) :
       foldTelescope false { pw := .ifAllZero [] } 0 (e.vars ++ e.hyps)
         (.app (.app (.app (.const eqName [e.level]) e.carrier) e.lhs) e.rhs) := by
   unfold eqnsStmtExact
-  rw [foldTelescope_append, Nat.zero_add,
-    ← zipIdx_add_foldr_forallE e.vars.length { pw := .ifAllZero [] } e.hyps 0,
-    foldTelescope_eq_zipIdx_foldr]
+  rw [foldTelescope_append, Nat.zero_add, foldTelescope_eq_zipIdx_foldr]
+  have hhyps :
+      (e.hyps.zipIdx 0).foldr
+        (fun hj b => Expr.forallE hj.1 (b.abstract1 (e.vars.length + hj.2) 0) { pw := .ifAllZero [] })
+        (.app (.app (.app (.const eqName [e.level]) e.carrier) e.lhs) e.rhs) =
+      foldTelescope false { pw := .ifAllZero [] } e.vars.length e.hyps
+        (.app (.app (.app (.const eqName [e.level]) e.carrier) e.lhs) e.rhs) :=
+    zipIdx_add_foldr_forallE e.vars.length { pw := .ifAllZero [] } e.hyps 0 _
+  rw [← hhyps]
   rfl
 
 theorem closeRoleTelescopeAux_eq (isLam : Bool) :
@@ -621,16 +636,21 @@ private theorem instantiate1_abstract1_of_fvarAtHasTy (d : Nat) (dom : KExpr) :
       (e.abstract1 d c).instantiate1 (.fvar d dom) c = e
   | .bvar i, c, hlbb, _ => by
     simp only [Expr.looseBVarsBounded, decide_eq_true_eq] at hlbb
-    simp [Expr.abstract1, Expr.instantiate1, show ¬ (i = c) by omega, show ¬ (i > c) by omega]
+    change (if i = c then Expr.fvar d dom else if i > c then .bvar (i - 1) else .bvar i) = .bvar i
+    split
+    · omega
+    · split
+      · omega
+      · rfl
   | .fvar j ty, c, _, hty => by
     unfold Expr.abstract1
-    by_cases hjd : j = d
-    · subst hjd
-      simp only [↓reduceIte, Expr.instantiate1]
+    split
+    · rename_i hjd
+      subst j
       simp only [fvarAtHasTy, beq_self_eq_true, ↓reduceIte, exprEqFO_eq, beq_iff_eq] at hty
-      subst hty
-      rfl
-    · simp [hjd, Expr.instantiate1]
+      subst ty
+      simp only [Expr.instantiate1, ↓reduceIte]
+    · rfl
   | .sort _, _, _, _ | .const _ _, _, _, _ | .lit _, _, _, _ => rfl
   | .app f a, c, hlbb, hty => by
     simp only [Expr.looseBVarsBounded, fvarAtHasTy, Bool.and_eq_true] at hlbb hty
@@ -738,7 +758,7 @@ theorem annot_foldTelescope_inv (isLam : Bool) :
       cases hann with
       | forallE hdom hbody =>
         have hdEq := annot_of_isAtomExpr hok.1.1.1.1 hdom
-        subst hdEq
+        rw [hdEq] at hbody ⊢
         rw [hopen] at hbody
         obtain ⟨pairs, hmap, hout⟩ :=
           annot_foldTelescope_inv false rest (idx + 1) body _ hok.2 hbody
@@ -750,7 +770,7 @@ theorem annot_foldTelescope_inv (isLam : Bool) :
       cases hann with
       | lam hdom hbody =>
         have hdEq := annot_of_isAtomExpr hok.1.1.1.1 hdom
-        subst hdEq
+        rw [hdEq] at hbody ⊢
         rw [hopen] at hbody
         obtain ⟨pairs, hmap, hout⟩ :=
           annot_foldTelescope_inv true rest (idx + 1) body _ hok.2 hbody
@@ -873,8 +893,16 @@ private theorem infer_lam_foldTelescopeMetas_inv {env : Env .anon} :
       rw [hopen] at hbt
       exact ⟨pw, _, _, _, rfl, hbt, hbtt hnone, hrt hnone, hz hnone⟩
   | (dom, pw) :: (dom2, pw2) :: rest, idx, body, ty, _, hok, hInf => by
-    simp only [List.map_cons, teleAtomsOk, Bool.and_eq_true] at hok
-    simp only [foldTelescopeMetas, mkTeleBinder] at hInf
+    change ((((isAtomExpr dom && dom.looseBVarsBounded 0) &&
+        (((dom2, pw2) :: rest).map Prod.fst).all (fvarAtHasTy idx dom)) &&
+        fvarAtHasTy idx dom body) &&
+        teleAtomsOk (idx + 1) (((dom2, pw2) :: rest).map Prod.fst) body) = true at hok
+    have hok1 := (Bool.and_eq_true _ _).mp hok
+    have hok2 := (Bool.and_eq_true _ _).mp hok1.1
+    have hok3 := (Bool.and_eq_true _ _).mp hok2.1
+    change Rules.Infer env .full idx
+      (.lam dom ((foldTelescopeMetas true (idx + 1) ((dom2, pw2) :: rest) body).abstract1 idx 0) { pw })
+      ty at hInf
     cases hInf with
     | lam _ _ hbt hpw _ _ _ =>
       have hopen :
@@ -882,8 +910,8 @@ private theorem infer_lam_foldTelescopeMetas_inv {env : Env .anon} :
             (.fvar idx dom) 0 =
           foldTelescopeMetas true (idx + 1) ((dom2, pw2) :: rest) body :=
         instantiate1_abstract1_of_fvarAtHasTy idx dom _ 0
-          (foldTelescopeMetas_lbb0 true ((dom2, pw2) :: rest) (idx + 1) body hok.2)
-          (foldTelescopeMetas_fvarAtHasTy true idx dom ((dom2, pw2) :: rest) (idx + 1) body hok.1.1.2 hok.1.2)
+          (foldTelescopeMetas_lbb0 true ((dom2, pw2) :: rest) (idx + 1) body hok1.2)
+          (foldTelescopeMetas_fvarAtHasTy true idx dom ((dom2, pw2) :: rest) (idx + 1) body hok3.2 hok2.2)
       have hsome :
           ((foldTelescopeMetas true (idx + 1) ((dom2, pw2) :: rest) body).abstract1 idx 0).lamPw =
             some pw2 := by
@@ -893,19 +921,20 @@ private theorem infer_lam_foldTelescopeMetas_inv {env : Env .anon} :
       rw [hopen] at hbt
       obtain ⟨pw', bt, btt, v, hrestEq, hIbt, hIbtt, hRv, hvz⟩ :=
         infer_lam_foldTelescopeMetas_inv ((dom2, pw2) :: rest) (idx + 1) body _
-          (by simp) hok.2 hbt
+          (by simp) hok1.2 hbt
       have hpw2Eq : pw2 = pw' := by
         have hhead := congrArg List.head? hrestEq
         simp only [List.map_cons, List.head?_cons, Option.some.injEq, Prod.mk.injEq] at hhead
         exact hhead.2
-      subst hpwEq
-      subst hpw2Eq
+      subst pw
+      subst pw2
       have hlen : idx + 1 + ((dom2, pw') :: rest).length =
           idx + ((dom, pw') :: (dom2, pw') :: rest).length := by
         simp only [List.length_cons]
         omega
       refine ⟨pw', bt, btt, v, ?_, hlen ▸ hIbt, hlen ▸ hIbtt, hlen ▸ hRv, hvz⟩
-      simp only [List.map_cons]
+      change (dom, pw') :: (dom2, pw') :: rest =
+        (dom, pw') :: (((dom2, pw') :: rest).map Prod.fst).map (fun d => (d, pw'))
       exact congrArg (List.cons (dom, pw')) hrestEq
 
 /-! ## Section 4: Automatic `annotateFinal` identity on `allBindersPwWritten` terms -/
@@ -1150,7 +1179,7 @@ theorem annotateFinal_eq_self_of_pwWritten {ctx : FinalEnv .anon} :
         | ok ty' =>
           simp only [hty] at h
           have htyEq := annotateFinal_eq_self_of_pwWritten fuel depth ty ty' hpw.1.2 hlbb.1 hfr.1 hty
-          subst htyEq
+          subst ty'
           rw [instantiate1FO_eq] at h
           cases hb : annotateFinal fuel ctx false (depth + 1) (body.instantiate1 (.fvar depth ty) 0) with
           | error _ => simp only [hb] at h; exact nomatch h
@@ -1161,7 +1190,7 @@ theorem annotateFinal_eq_self_of_pwWritten {ctx : FinalEnv .anon} :
               (allBindersPwWritten_instantiate1_fvar depth ty body 0 hpw.2)
               (looseBVarsBounded_instantiate1_fvar depth ty body 0 hlbb.2)
               (fvarRange_instantiate1_fvar_le depth ty body 0 hfr.2) hb
-            subst hbEq
+            subst body'
             simp only [Bool.false_or, hpw.1.1, ↓reduceIte, abstract1FO_eq] at h
             obtain rfl := SilentM.ok.inj h
             rw [abstract1_instantiate1_fvar depth ty body 0 hlbb.2 hfr.2]
@@ -1189,7 +1218,7 @@ theorem annotateFinal_eq_self_of_pwWritten {ctx : FinalEnv .anon} :
         | ok ty' =>
           simp only [hty] at h
           have htyEq := annotateFinal_eq_self_of_pwWritten fuel depth ty ty' hpw.1.2 hlbb.1 hfr.1 hty
-          subst htyEq
+          subst ty'
           rw [instantiate1FO_eq] at h
           cases hb : annotateFinal fuel ctx false (depth + 1) (body.instantiate1 (.fvar depth ty) 0) with
           | error _ => simp only [hb] at h; exact nomatch h
@@ -1200,7 +1229,7 @@ theorem annotateFinal_eq_self_of_pwWritten {ctx : FinalEnv .anon} :
               (allBindersPwWritten_instantiate1_fvar depth ty body 0 hpw.2)
               (looseBVarsBounded_instantiate1_fvar depth ty body 0 hlbb.2)
               (fvarRange_instantiate1_fvar_le depth ty body 0 hfr.2) hb
-            subst hbEq
+            subst body'
             simp only [Bool.false_or, hpw.1.1, ↓reduceIte, abstract1FO_eq] at h
             obtain rfl := SilentM.ok.inj h
             rw [abstract1_instantiate1_fvar depth ty body 0 hlbb.2 hfr.2]
