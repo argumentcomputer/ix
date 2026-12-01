@@ -794,7 +794,7 @@ theorem eval_unpackDigestWordsBody_inv {P : Program} {cert : ShapeCert} {world :
     · simp at hmatch
     · have hrange8 : List.range 8 = [0, 1, 2, 3, 4, 5, 6, 7] := rfl
       rw [hrange8] at hmatch
-      dsimp only [List.map, List.attach, List.attachWith, matchListWith] at hmatch
+      dsimp only [List.map, List.attach, List.attachWith, List.pmap, matchListWith] at hmatch
       simp only [matchPatternWith, bind, Except.bind, pure, Except.pure,
         List.cons_append, List.nil_append, Except.ok.injEq, Option.some.injEq] at hmatch
       subst hmatch
@@ -3856,7 +3856,7 @@ def AddrKeyInBridge.ofDigestWords {P : Program} {cert : ShapeCert} {world : Worl
       · simp at hm
       · have hrange8 : List.range 8 = [0, 1, 2, 3, 4, 5, 6, 7] := rfl
         rw [hrange8] at hm
-        dsimp only [List.map, List.attach, List.attachWith, matchListWith] at hm
+        dsimp only [List.map, List.attach, List.attachWith, List.pmap, matchListWith] at hm
         simp only [matchPatternWith, bind, Except.bind, pure, Except.pure,
           List.cons_append, List.nil_append, Except.ok.injEq, Option.some.injEq] at hm
         subst hm
