@@ -71,8 +71,10 @@ theorem exprMetaFO_bvarBound : ∀ (e : Expr md), (exprMetaFO e).bvarBound = e.b
   cases k with
   | zero =>
     rw [bvarBoundFO_eq, Bool.eq_iff_iff, Expr.looseBVarsBounded_iff]
-    exact ⟨fun h => Nat.le_of_eq (Nat.eq_of_beq_eq_true h),
-      fun h => by have hz : e.bvarBound = 0 := by omega; rw [hz]; exact Nat.beq_refl 0⟩
+    exact ⟨fun h => Nat.le_of_eq (Nat.eq_of_beq_eq_true h), fun h => by
+      have hz : e.bvarBound = 0 := by omega
+      rw [hz]
+      exact Nat.beq_refl 0⟩
   | succ _ =>
     rw [bvarBoundFO_eq, Bool.eq_iff_iff, Expr.looseBVarsBounded_iff]
     exact ⟨Nat.le_of_ble_eq_true, Nat.ble_eq_true_of_le⟩
@@ -654,6 +656,7 @@ theorem listNthOrBvar0_eq :
   | _ :: [], k1 + 1 => by
     simp only [listNthOrBvar0, mkBvarCold, List.getElem?_cons_succ, List.getElem?_nil,
       List.length_cons, List.length_nil]
+    congr 1
   | _ :: _ :: _, 1 => by simp [listNthOrBvar0]
   | _ :: _ :: xs1, k2 + 2 => by
     simp only [listNthOrBvar0, List.getElem?_cons_succ, List.length_cons]
@@ -672,6 +675,7 @@ theorem listNthOrBvar_eq (d : Nat) :
   | _ :: [], k1 + 1 => by
     simp only [listNthOrBvar, mkBvarAddCold, List.getElem?_cons_succ, List.getElem?_nil,
       List.length_cons, List.length_nil]
+    congr 1
   | _ :: _ :: _, 1 => by simp [listNthOrBvar]
   | _ :: _ :: xs1, k2 + 2 => by
     simp only [listNthOrBvar, List.getElem?_cons_succ, List.length_cons]
