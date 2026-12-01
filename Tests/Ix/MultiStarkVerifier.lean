@@ -22,8 +22,11 @@ BLAKE3 `derive_key`, `FriBatching::Tensor`, `vk_digest`) binary fixtures coverin
    its fixed table at another height, each rejected
 
 For every accepted fixture, verifies genuine proof acceptance AND rejection of tampered
-proof tail, tampered proof header, tampered claims, truncated proof, and Protocol `v5` /
-$\mathbb{F}_{p^2}$ / `FriBatching::Horner` header downgrade attacks.
+proof tail, tampered proof header, tampered claims, truncated proof, Protocol `v5` /
+$\mathbb{F}_{p^2}$ / `FriBatching::Horner` header downgrade attacks, and a stage-1 pinning flag
+other than `0` or `1`. Every fixture but `single_no_prep` is stage-1 pinned; for those the
+verifier also rejects a changed value at `z₀`, the key with its pinning flag cleared, and the
+proof with its values at `z₀` stripped (under either flag).
 -/
 
 open LSpec
@@ -44,6 +47,43 @@ private def setU16LE (bs : ByteArray) (offset : Nat) (val : UInt16) : ByteArray 
     (bs.set! offset b0).set! (offset + 1) b1
   else
     bs
+
+/-- Offset of the stage-1 pinning flag (the eighth `u16` header parameter) in a dense `v6` key. -/
+private def pinFlagOffset : Nat := 52
+
+private def pinFlag (sys : ByteArray) : Nat :=
+  (sys.get! pinFlagOffset).toNat ||| ((sys.get! (pinFlagOffset + 1)).toNat <<< 8)
+
+/-- The key with its stage-1 pinning flag replaced by `flag`. -/
+private def withPinFlag (sys : ByteArray) (flag : UInt16) : ByteArray :=
+  setU16LE sys pinFlagOffset flag
+
+private def readU64At (bs : ByteArray) (i : Nat) : Option Nat :=
+  if i + 8 ≤ bs.size then
+    some <| (List.range 8).foldl (fun acc k => acc ||| ((bs.get! (i + k)).toNat <<< (8 * k))) 0
+  else none
+
+/-- The end of a `Vec<Vec<Vec<EF>>>` of claimed values at `z₀` (bincode, `u64` lengths, an
+extension element as three `u64`s) of `shards` shards starting at `i`, if it parses. -/
+private def pinnedEnd (bs : ByteArray) (i shards : Nat) : Option Nat := do
+  let n ← readU64At bs i
+  guard (n == shards)
+  let mut j := i + 8
+  for _ in [0:n] do
+    let m ← readU64At bs j
+    guard (m ≤ 1024)
+    j := j + 8
+    for _ in [0:m] do
+      let w ← readU64At bs j
+      guard (w ≤ 1 <<< 16)
+      j := j + 8 + 24 * w
+  pure j
+
+/-- Where the claimed values at `z₀` start in a pinned batch proof: the first offset from which
+they parse to the end of the proof, with one entry per shard. -/
+private def pinnedStart (prf : ByteArray) : Option Nat := do
+  let shards ← readU64At prf 0
+  (List.range prf.size).find? fun i => pinnedEnd prf i shards == some prf.size
 
 private def pushUInt64LE (acc : ByteArray) (n : UInt64) : ByteArray := Id.run do
   let mut out := acc
@@ -103,14 +143,19 @@ private def fixtures : List (String × System.FilePath × Bool) := [
   ("prep_first", "Tests/Fixtures/MultiStark/prep_first", false)
 ]
 
-/-- Every committed fixture key decodes under `StarkSystem.fromBytes` and satisfies the full
-production static check (`Ix.Cert.MultiStark.checkSystem`), matching the security floor and
-structural invariants enforced in-circuit by `MultiStark.recursionProgram`. -/
+/-- Every committed fixture key, with its stage-1 pinning flag cleared, decodes under
+`StarkSystem.fromBytes` and satisfies the full production static check
+(`Ix.Cert.MultiStark.checkSystem`), matching the security floor and structural invariants
+enforced in-circuit by `MultiStark.recursionProgram`. `StarkSystem.fromBytes` itself rejects a
+key with the flag set. -/
 def admissibilitySuite : IO (List TestSeq) := do
   let mut tests : TestSeq := .done
   for (name, dir, _) in fixtures do
     let sys ← IO.FS.readBinFile (dir / "system.bin")
-    match Ix.Cert.MultiStark.StarkSystem.fromBytes sys with
+    if pinFlag sys != 0 then
+      tests := tests ++ test s!"{name}: StarkSystem.fromBytes rejects the pinned key"
+        (Ix.Cert.MultiStark.StarkSystem.fromBytes sys).toBool.not
+    match Ix.Cert.MultiStark.StarkSystem.fromBytes (withPinFlag sys 0) with
     | .ok s =>
       tests := tests ++ test s!"{name}: key decodes and satisfies checkSystem"
         (Ix.Cert.MultiStark.checkSystem s)
@@ -187,6 +232,7 @@ private def rawSingleNodeConstBigKey (rawVal : Nat) (canonicalVk : Bool) : ByteA
   buf := pushU16LE buf floorParams.numQueries
   buf := pushU16LE buf floorParams.commitPowBits
   buf := pushU16LE buf floorParams.queryPowBits
+  buf := pushU16LE buf 0 -- stage-1 pinning flag
   buf := pushU16LE buf 1 -- circuit count
   buf := pushU16LE buf 1 -- mainWidth
   buf := pushU16LE buf 0 -- preprocessedWidth
@@ -218,9 +264,12 @@ static system validator (`checkSystem` / `checkSystemWithFloor`), transcript sha
 def decoderParitySuite : IO (List TestSeq) := do
   let mut tests : TestSeq := .done
 
-  -- 1. Positive checks on all 5 real Rust fixtures (including `prep_first`)
+  -- 1. Positive checks on all 5 real Rust fixtures (including `prep_first`). The decoder checks
+  -- read a pinned key with its flag cleared; `verifyBatchBytesWithFloor` runs on unpinned keys.
   for (name, dir, hasInactivePrep) in fixtures do
-    let sysBytes ← IO.FS.readBinFile (dir / "system.bin")
+    let rawSys ← IO.FS.readBinFile (dir / "system.bin")
+    let pinned := pinFlag rawSys != 0
+    let sysBytes := withPinFlag rawSys 0
     let clmBytes ← IO.FS.readBinFile (dir / "claims.bin")
     let prfBytes ← IO.FS.readBinFile (dir / "proof.bin")
     match StarkSystem.fromBytes sysBytes with
@@ -238,15 +287,16 @@ def decoderParitySuite : IO (List TestSeq) := do
       let sFloor := { s with params := floorParams }
       tests := tests ++ test s!"{name}: passes StarkSystem.fromBytes and checkSystem at production floor"
         (expectOkCheck sFloor.toBytes fun s2 => checkSystem s2 && s2 == sFloor)
-      tests := tests ++ test s!"{name}: verifyBatchBytesWithFloor matches expected acceptance"
-        (verifyBatchBytesWithFloor sysBytes clmBytes prfBytes none true hasInactivePrep)
-      if hasInactivePrep then
+      if !pinned then
+        tests := tests ++ test s!"{name}: verifyBatchBytesWithFloor matches expected acceptance"
+          (verifyBatchBytesWithFloor sysBytes clmBytes prfBytes none true hasInactivePrep)
+      if !pinned && hasInactivePrep then
         tests := tests ++ test s!"{name}: strict active-preprocessed rejects inactive fixed table"
           (!verifyBatchBytesWithFloor sysBytes clmBytes prfBytes none true false)
 
   -- Load grouped_prep_1shard as base production-floor key for single-invariant mutations
   let baseBytes ← IO.FS.readBinFile (System.FilePath.mk "Tests/Fixtures/MultiStark" / "system.bin")
-  let .ok baseToy := StarkSystem.fromBytes baseBytes
+  let .ok baseToy := StarkSystem.fromBytes (withPinFlag baseBytes 0)
     | return [tests ++ test "base fixture decode" false]
   let base := { baseToy with params := floorParams }
   let baseFloorBytes := base.toBytes
@@ -604,7 +654,25 @@ def suite : IO (List TestSeq) := do
       let hornerSys := setU16LE sys 4 0
       tests := tests ++ test s!"{name}: FriBatching::Horner downgrade rejected fail-closed"
         (!(← checkProof system hornerSys clm prf))
-  -- Negative control 8: a fixed table at a height other than its own is rejected.
+      -- Negative control 8: an eighth key parameter other than 0 or 1 is rejected.
+      tests := tests ++ test s!"{name}: stage-1 pinning flag 2 rejected"
+        (!(← checkProof system (withPinFlag sys 2) clm prf))
+      if pinFlag sys != 0 then
+        -- Negative controls 9-11 (stage-1 pinning): the claimed values at `z₀` close the proof.
+        let badZ0 := flipByte prf (prf.size - 24)
+        tests := tests ++ test s!"{name}: changed value at z0 rejected"
+          (!(← checkProof system sys clm badZ0))
+        tests := tests ++ test s!"{name}: cleared stage-1 pinning flag rejected"
+          (!(← checkProof system (withPinFlag sys 0) clm prf))
+        match pinnedStart prf with
+        | none =>
+          tests := tests ++ test s!"{name}: claimed values at z0 located in the proof" false
+        | some start =>
+          tests := tests ++ test s!"{name}: stripped values at z0 rejected"
+            (!(← checkProof system sys clm (prf.extract 0 start)))
+          tests := tests ++ test s!"{name}: stripped values at z0 rejected with the flag cleared"
+            (!(← checkProof system (withPinFlag sys 0) clm (prf.extract 0 start)))
+  -- Negative control 12: a fixed table at a height other than its own is rejected.
   let pfDir : System.FilePath := "Tests/Fixtures/MultiStark/prep_first"
   let pfSys ← IO.FS.readBinFile (pfDir / "system.bin")
   let pfClm ← IO.FS.readBinFile (pfDir / "claims.bin")
@@ -613,7 +681,7 @@ def suite : IO (List TestSeq) := do
     tests := tests ++ test
       s!"prep_first: fixed table of 4 rows at log degree {ld} rejected (height binding)"
       (!(← checkProof system pfSys pfClm bad))
-  -- Negative control 9: non-zero commit PoW witness when commit_pow_bits == 0 is rejected.
+  -- Negative control 13: non-zero commit PoW witness when commit_pow_bits == 0 is rejected.
   let npDir : System.FilePath := "Tests/Fixtures/MultiStark/single_no_prep"
   let npSys ← IO.FS.readBinFile (npDir / "system.bin")
   let npClm ← IO.FS.readBinFile (npDir / "claims.bin")
@@ -621,7 +689,17 @@ def suite : IO (List TestSeq) := do
   tests := tests ++ test
     "single_no_prep: nonzero commit PoW witness when commit_pow_bits == 0 rejected"
     (!(← checkProof system npSys npClm badCpowPrf))
-  -- Negative control 10: natively valid below-floor proof rejected in-circuit.
+  -- Negative control 15: a batch of two shards under a key without stage-1 pinning and below
+  -- 128 unique-decoding query bits is rejected (`StarkVerifier::assert_unpinned_shards`).
+  let upDir : System.FilePath := "Tests/Fixtures/MultiStark/unpinned_two_shard"
+  let upSys ← IO.FS.readBinFile (upDir / "system.bin")
+  let upClm ← IO.FS.readBinFile (upDir / "claims.bin")
+  let upPrf ← IO.FS.readBinFile (upDir / "proof.bin")
+  tests := tests ++ test "unpinned_two_shard: key without pinning flag set"
+    (pinFlag upSys == 0)
+  tests := tests ++ test "unpinned_two_shard: two shards without stage-1 pinning rejected"
+    (!(← checkProof system upSys upClm upPrf))
+  -- Negative control 14: natively valid below-floor proof rejected in-circuit.
   let lowDir : System.FilePath := npDir / "below_floor"
   let lowSys ← IO.FS.readBinFile (lowDir / "system.bin")
   let lowClm ← IO.FS.readBinFile (lowDir / "claims.bin")
