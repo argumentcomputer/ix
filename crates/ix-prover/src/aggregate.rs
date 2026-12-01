@@ -1392,7 +1392,10 @@ impl Backend for Formal {
         report.clone(),
       )
       .map_err(prep_failure)?;
-      if crate::lazy_assumed::fast_demand_enabled() {
+      let use_fast_demand = crate::lazy_assumed::fast_demand_for_executor(
+        self.systems[0].program().executor().is_native(),
+      );
+      if use_fast_demand {
         let pre_demand_bytes = reservation.bytes();
         let t_demand = Instant::now();
         let demand_res = bound_eager.hints.execute_demand_reserved(

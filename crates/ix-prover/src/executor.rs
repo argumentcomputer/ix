@@ -58,6 +58,18 @@ impl Executor {
     }
   }
 
+  pub(crate) fn is_native(self) -> bool {
+    #[cfg(feature = "native")]
+    {
+      matches!(self, Self::Native(_))
+    }
+    #[cfg(not(feature = "native"))]
+    {
+      let _ = self;
+      false
+    }
+  }
+
   pub(crate) fn name(self) -> &'static str {
     match self {
       Self::Interpreter => "interpreter",

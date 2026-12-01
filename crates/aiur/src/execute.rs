@@ -12,7 +12,7 @@ use std::fmt;
 pub(crate) mod demand;
 pub(crate) mod dispatch;
 
-pub use demand::{DemandExecution, DemandPlan};
+pub use demand::{DemandExecution, DemandPlan, DemandStats};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
 pub struct QueryInput<F = u64> {

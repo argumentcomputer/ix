@@ -31,8 +31,8 @@ pub mod value;
 
 pub use bytecode::Program;
 pub use execute::{
-  DemandExecution, DemandPlan, Execution, ExecutionError, QueryInput,
-  QueryOutput,
+  DemandExecution, DemandPlan, DemandStats, Execution, ExecutionError,
+  QueryInput, QueryOutput,
 };
 pub use field_word::FieldWord;
 pub use rustc_hash::FxHashMap;

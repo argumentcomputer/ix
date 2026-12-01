@@ -1274,6 +1274,54 @@ fn run_compiled_shard(
       owned,
       &demand_rec,
     );
+    if crate::lazy_assumed::demand_stats_enabled() {
+      let s = &demand_rec.stats;
+      let rom_w3 = demand_rec
+        .memory
+        .width_counts()
+        .find_map(|(w, c)| (w == 3).then_some(c))
+        .unwrap_or(0);
+      let rom_total: usize =
+        demand_rec.memory.width_counts().map(|(_, c)| c).sum();
+      eprintln!(
+        "[fast-demand] shard {}: demand={demand_exec_ms:.1}ms ins={} intercept_hits={} fallbacks={} evicted={} rom_w3={} rom_total={}",
+        comp_ctx.shard_id,
+        demand_rec.instructions,
+        s.intercept_hits,
+        s.intercept_fallbacks,
+        s.evicted_tables,
+        rom_w3,
+        rom_total,
+      );
+      if !s.fn_steps.is_empty() {
+        let mut ranked: Vec<(usize, u64, u64)> = s
+          .fn_steps
+          .iter()
+          .enumerate()
+          .filter(|&(_, &steps)| steps > 0)
+          .map(|(id, &steps)| (id, steps, s.fn_calls[id]))
+          .collect();
+        ranked.sort_unstable_by(|a, b| b.1.cmp(&a.1));
+        let total_steps: u64 = ranked.iter().map(|&(_, st, _)| st).sum();
+        let funcs = &comp_ctx.program.program().functions;
+        for (rank, &(id, steps, calls)) in ranked.iter().take(20).enumerate() {
+          #[allow(clippy::cast_precision_loss)]
+          let pct = if total_steps > 0 {
+            (steps as f64) * 100.0 / (total_steps as f64)
+          } else {
+            0.0
+          };
+          eprintln!(
+            "  #{:02} {:>5.1}% steps={:>11} calls={:>9} fn={}",
+            rank + 1,
+            pct,
+            steps,
+            calls,
+            funcs[id].name,
+          );
+        }
+      }
+    }
     drop(demand_rec);
     release_host_memory();
 
@@ -3517,6 +3565,14 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
           plan.static_no_memo_count(),
           plan.retained_reach_count(),
         );
+        if crate::lazy_assumed::demand_stats_enabled() {
+          let names = plan.intercept_names(&compiled.program);
+          eprintln!(
+            "[fft-compare] fast-demand matched intercepts ({}): {}",
+            names.len(),
+            names.join(", ")
+          );
+        }
         Some(loc)
       },
       Err(reason) => {

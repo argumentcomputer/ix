@@ -56,13 +56,74 @@ pub fn auto_lazy_assumed_enabled() -> bool {
 }
 
 /// Env-var toggle for untrusted fast Pass-1 demand mode (native BLAKE3 /
-/// byte-stream fast paths + minimal query/ROM records). Enabled by default;
-/// set `IX_FAST_DEMAND=0` to run full eager Pass 1 (useful for A/B timing).
+/// codec / bytes / IO fast paths + minimal query/ROM records).
+///
+/// Values:
+/// - unset or `"auto"`: enabled on bytecode-interpreter executors (e.g.
+///   `fft-compare` and non-native `.ixa` artifacts), disabled on linked
+///   native `FormalExecutor` kernels so native GPU `ix prove` keeps its
+///   compiled native Pass 1 unless explicitly overridden;
+/// - `"0"` / `"false"` / `"off"`: disabled everywhere (full eager Pass 1);
+/// - `"1"` / `"true"` / `"force"`: forced on even when a native kernel is
+///   linked (useful for Claim 0/1 A/B comparisons).
 pub const FAST_DEMAND_ENV: &str = "IX_FAST_DEMAND";
 
-/// Returns `true` unless `IX_FAST_DEMAND` is explicitly `"0"`.
+/// Parsed [`FAST_DEMAND_ENV`] mode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FastDemandMode {
+  Disabled,
+  Auto,
+  Force,
+}
+
+impl FastDemandMode {
+  pub fn parse(raw: Option<&str>) -> Self {
+    match raw {
+      Some("0" | "false" | "FALSE" | "off" | "OFF") => Self::Disabled,
+      Some("1" | "true" | "TRUE" | "force" | "FORCE") => Self::Force,
+      _ => Self::Auto,
+    }
+  }
+
+  pub fn enabled_for_executor(self, is_native: bool) -> bool {
+    match self {
+      Self::Disabled => false,
+      Self::Auto => !is_native,
+      Self::Force => true,
+    }
+  }
+}
+
+/// Active [`FAST_DEMAND_ENV`] mode from the process environment.
+pub fn fast_demand_mode() -> FastDemandMode {
+  FastDemandMode::parse(std::env::var(FAST_DEMAND_ENV).ok().as_deref())
+}
+
+/// Returns whether untrusted fast Pass-1 demand execution should run for an
+/// executor whose native-kernel status is `is_native`.
+pub fn fast_demand_for_executor(is_native: bool) -> bool {
+  fast_demand_mode().enabled_for_executor(is_native)
+}
+
+/// Returns `true` for interpreter-only callers (`fft-compare`) unless
+/// `IX_FAST_DEMAND` disables fast demand.
 pub fn fast_demand_enabled() -> bool {
-  std::env::var(FAST_DEMAND_ENV).ok().as_deref() != Some("0")
+  fast_demand_for_executor(false)
+}
+
+/// Env-var enabling concise fast-demand intercept/eviction/profile diagnostics
+/// on `stderr` (`IX_DEMAND_STATS=1`).
+pub const DEMAND_STATS_ENV: &str = "IX_DEMAND_STATS";
+
+/// Returns `true` when `IX_DEMAND_STATS` or `IX_DEMAND_PROFILE` is enabled.
+pub fn demand_stats_enabled() -> bool {
+  matches!(
+    std::env::var(DEMAND_STATS_ENV).ok().as_deref(),
+    Some("1" | "true" | "TRUE")
+  ) || matches!(
+    std::env::var("IX_DEMAND_PROFILE").ok().as_deref(),
+    Some("1" | "true" | "TRUE")
+  )
 }
 
 /// Env-var toggle asserting bit-identical `needed` parity between fast Pass-1
@@ -3556,14 +3617,33 @@ mod tests {
       &demand_rec,
     );
     verify_demand_parity(&fast_ext, &eager_ext).unwrap();
-    // BytesPrim::byte_crumbs4 (fn 0) is statically no_memo (cannot reach
-    // KeyTrie.find? / RoleTrie.findGo), so demand mode retains 0 rows for it.
-    assert_eq!(demand_rec.queries.callable_rows(0), Some(0));
+    // In this synthetic fixture `BytesPrim::byte_crumbs4` (fn 0) has width 1
+    // rather than the real 4-word signature, so schema-gated detection keeps it
+    // on MemoAdaptive (1 cached row, 0 intercept mismatches) rather than
+    // blindly discarding its memo table.
+    assert_eq!(demand_rec.queries.callable_rows(0), Some(1));
 
     // Negative control: parity checker flags any divergence loudly.
     let mut perturbed = fast_ext.clone();
     perturbed.needed.insert(addr_unused);
     let err = verify_demand_parity(&perturbed, &eager_ext).unwrap_err();
     assert!(err.contains("only_fast=1"), "unexpected error: {err}");
+  }
+
+  #[test]
+  fn fast_demand_mode_respects_native_vs_interpreter_executors() {
+    assert_eq!(FastDemandMode::parse(None), FastDemandMode::Auto);
+    assert_eq!(FastDemandMode::parse(Some("auto")), FastDemandMode::Auto);
+    assert_eq!(FastDemandMode::parse(Some("0")), FastDemandMode::Disabled);
+    assert_eq!(FastDemandMode::parse(Some("false")), FastDemandMode::Disabled);
+    assert_eq!(FastDemandMode::parse(Some("1")), FastDemandMode::Force);
+    assert_eq!(FastDemandMode::parse(Some("force")), FastDemandMode::Force);
+
+    assert!(FastDemandMode::Auto.enabled_for_executor(false));
+    assert!(!FastDemandMode::Auto.enabled_for_executor(true));
+    assert!(!FastDemandMode::Disabled.enabled_for_executor(false));
+    assert!(!FastDemandMode::Disabled.enabled_for_executor(true));
+    assert!(FastDemandMode::Force.enabled_for_executor(false));
+    assert!(FastDemandMode::Force.enabled_for_executor(true));
   }
 }

@@ -357,6 +357,25 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
     }
   }
 
+  /// Width-bucket index for `width`, if the program uses cells of `width`.
+  #[inline(always)]
+  pub(crate) fn bucket_for_width(&self, width: usize) -> Option<usize> {
+    self.layout.bucket_for_width(width)
+  }
+
+  /// Number of cells stored in resolved `bucket`.
+  #[inline(always)]
+  pub(crate) fn bucket_len(&self, bucket: usize) -> usize {
+    self.buckets[bucket].words.len()
+  }
+
+  /// Directly fetch the payload words at `address` in resolved `bucket`.
+  #[inline(always)]
+  pub(crate) fn bucket_words(&self, bucket: usize, address: usize) -> Option<&[F]> {
+    let b = &self.buckets[bucket];
+    (address < b.words.len()).then(|| b.words.row(address))
+  }
+
   /// Directly fetch the payload words at `address` in `width`'s bucket without
   /// traversing [`Slot`] or nominal type metadata.
   #[inline(always)]
@@ -388,8 +407,30 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
   #[inline(always)]
   fn hash(words: &[F]) -> u64 {
     let mut hasher = rustc_hash::FxHasher::default();
-    for word in words {
-      word.hash(&mut hasher);
+    match words {
+      [w0] => {
+        w0.hash(&mut hasher);
+      },
+      [w0, w1] => {
+        w0.hash(&mut hasher);
+        w1.hash(&mut hasher);
+      },
+      [w0, w1, w2] => {
+        w0.hash(&mut hasher);
+        w1.hash(&mut hasher);
+        w2.hash(&mut hasher);
+      },
+      [w0, w1, w2, w3] => {
+        w0.hash(&mut hasher);
+        w1.hash(&mut hasher);
+        w2.hash(&mut hasher);
+        w3.hash(&mut hasher);
+      },
+      _ => {
+        for word in words {
+          word.hash(&mut hasher);
+        }
+      },
     }
     hasher.finish()
   }
@@ -537,18 +578,16 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
     Ok(address as u64)
   }
 
-  /// Intern `words` in content-addressed width-local storage without
-  /// allocating `slots` or per-cell multiplicity counters (demand-only pass).
+  /// Intern `words` into an already-resolved width bucket without allocating
+  /// `slots` or per-cell multiplicity counters (demand-only pass).
   #[inline(always)]
-  pub(crate) fn intern_demand<W: Word>(
+  pub(crate) fn intern_demand_bucket<W: Word>(
     &mut self,
-    type_id: usize,
+    bucket_id: usize,
     words: &[F],
     modulus: W,
   ) -> Result<u64, InternBumpError> {
     debug_assert!(!self.track_meta);
-    debug_assert_eq!(words.len(), self.layout.types[type_id].1);
-    let bucket_id = self.layout.type_buckets[type_id];
     let (hash, found) = self.lookup(bucket_id, words);
     if let Some(address) = found {
       return Ok(address as u64);
@@ -576,6 +615,67 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
     drop(replaced);
     bucket.words.push(words);
     Ok(address as u64)
+  }
+
+  /// Intern `words` in content-addressed width-local storage without
+  /// allocating `slots` or per-cell multiplicity counters (demand-only pass).
+  #[inline(always)]
+  pub(crate) fn intern_demand<W: Word>(
+    &mut self,
+    type_id: usize,
+    words: &[F],
+    modulus: W,
+  ) -> Result<u64, InternBumpError> {
+    debug_assert!(!self.track_meta);
+    debug_assert_eq!(words.len(), self.layout.types[type_id].1);
+    let bucket_id = self.layout.type_buckets[type_id];
+    self.intern_demand_bucket(bucket_id, words, modulus)
+  }
+
+  /// Prepend `bytes` onto `tail_ptr` as content-addressed 3-word
+  /// `Lists::Node::Cons(b, tail)` cells in one resolved-bucket loop.
+  #[inline]
+  #[allow(clippy::too_many_arguments)]
+  pub(crate) fn intern_demand_byte_stream<W: Word>(
+    &mut self,
+    type_id: usize,
+    cons_tag: F,
+    bytes: &[u8],
+    mut cur_ptr: u64,
+    from_byte: impl Fn(u8) -> F,
+    from_u64: impl Fn(u64) -> F,
+    modulus: W,
+  ) -> Result<u64, InternBumpError> {
+    debug_assert!(!self.track_meta);
+    debug_assert_eq!(3, self.layout.types[type_id].1);
+    let bucket_id = self.layout.type_buckets[type_id];
+    for &b in bytes.iter().rev() {
+      let cell = [cons_tag, from_byte(b), from_u64(cur_ptr)];
+      cur_ptr = self.intern_demand_bucket(bucket_id, &cell, modulus)?;
+    }
+    Ok(cur_ptr)
+  }
+
+  /// Prepend field `elems` onto `tail_ptr` as content-addressed 3-word
+  /// `Lists::Node::Cons(e, tail)` cells in one resolved-bucket loop.
+  #[inline]
+  pub(crate) fn intern_demand_elem_stream<W: Word>(
+    &mut self,
+    type_id: usize,
+    cons_tag: F,
+    elems: &[F],
+    mut cur_ptr: u64,
+    from_u64: impl Fn(u64) -> F,
+    modulus: W,
+  ) -> Result<u64, InternBumpError> {
+    debug_assert!(!self.track_meta);
+    debug_assert_eq!(3, self.layout.types[type_id].1);
+    let bucket_id = self.layout.type_buckets[type_id];
+    for &e in elems.iter().rev() {
+      let cell = [cons_tag, e, from_u64(cur_ptr)];
+      cur_ptr = self.intern_demand_bucket(bucket_id, &cell, modulus)?;
+    }
+    Ok(cur_ptr)
   }
 
   /// Size each width bucket's index up front, so growing to `counts` does not

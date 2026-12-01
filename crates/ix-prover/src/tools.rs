@@ -299,7 +299,10 @@ fn bind_and_run(
         report.clone(),
       )
       .map_err(bind_error)?;
-      if crate::lazy_assumed::fast_demand_enabled() {
+      let use_fast_demand = crate::lazy_assumed::fast_demand_for_executor(
+        program.executor().is_native(),
+      );
+      if use_fast_demand {
         let t_demand = Instant::now();
         let demand_rec = bound_eager
           .hints
