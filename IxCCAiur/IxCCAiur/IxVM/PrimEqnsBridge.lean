@@ -1,0 +1,1764 @@
+import IxCCAiur.IxVM.ClaimVerify
+import IxCCAiur.IxVM.Soundness
+import IxCK.Kernel.Binding.BitVecEqns
+import IxCK.Kernel.Rules.Inversion
+import IxCK.Kernel.Verify.CoreFinal
+import IxCK.Kernel.Verify.FinalCheck
+import IxCK.Kernel.Verify.Cached.FinalRef
+import IxCK.Kernel.Verify.AbstractRange
+import IxCK.Kernel.Verify.SubstFast
+import IxCK.Kernel.Verify.EqFast
+
+/-! # Role-Equation Bridge: `ClaimVerify.checkRoleEquationsPure` → `Ix.Kernel.Binding.PrimEqnEnv`
+
+Connects the pure single-source role-equation checker `ClaimVerify.checkRoleEquationsPure`
+(running over a shard-immutable `FinalEnv` produced by `checkDeclsTrieFinalWithFinal` /
+`runCertifiedKernelTrie` / `verifyBindingCircuit`, without modifying `ClaimVerify.lean`)
+to the standalone `IxCK`-only native-operation reduction development in
+`IxCK.Kernel.Binding.{Spec,EqnsKit,Defs,IntEqns,StrEqns,BitVecEqns}`.
+
+## What is proved unconditionally
+1. **Exact final-trie agreement** (`checkDeclsTrieFinalWithFinal_facts`,
+   `runCertifiedKernelTrie_facts`): whenever `checkDeclsTrieFinalWithFinal` accepts `(ctx, env)`,
+   every key satisfies `finalFind? ctx.trie k = env.find? k` (in addition to `FinalEnvAgree`,
+   `EnvWF`, `StoreClosed`, `RecCtorsResolved`, `NatOpGuardInv`, and `EnvModelT`).
+2. **108/108 specification parity** (`roleEqnsSpec?_eq`, `roleOfIdx?_roleIdx`,
+   `checkRoleEquationsPure_mem`): `ClaimVerify.roleEqnsSpec?` agrees bit-for-bit with
+   `Ix.Kernel.Role.spec` on all 108 roles, and acceptance of `checkRoleEquationsPure`
+   checks every equation of every bound `.eqns` role via `checkOneRoleEqPure`.
+3. **Telescope closure & statement annotation rigidity**
+   (`closeRoleTelescopePure_eq`, `eqnsStmtExact_eq_foldTelescope`,
+   `eqnsSideExact_eq_foldTelescope`, `all_role_eqns_atomsOk`, `stmtA_eq_eqnsStmtExact`):
+   `ClaimVerify.closeRoleTelescopePure` matches `eqnsStmtExact` / `eqnsSideExact` up to
+   outer `BinderMeta`, and `Annot` + `Infer` over `eqName = some eqA` force every outer
+   `∀` binder of `stmtA` to have `pw = .ifAllZero []`, proving `stmtA = eqnsStmtExact e`
+   bit-for-bit with zero extra assumptions.
+4. **Equation-checker soundness** (`checkOneRoleEqPure_sound`,
+   `annotateFinal_eq_self_of_pwWritten`): translates `checkOneRoleEqPure ctx lv eq ev = true`
+   into `Ix.Kernel.Binding.EqnValid env r eq` via `annotateFinal_sound`, `inferFinal_sound`,
+   and `isDefEqFinal_sound`, and proves automatically that `annotateFinal` is the identity on
+   every let/proj-free proof type whose binders already carry written `PropWhen` metadata.
+5. **String/Nat literal support unpacking** (`strLitSupported_unpack`): `ctx.hasStr = true`
+   (via `FinalEnvAgree.hasStr`) directly discharges `BaseKit.natLit` and all five literal
+   fields of `Shapes (· < 77) env` (`char`, `string`, `list`, `charOfNat`, `stringOfList`).
+6. **End-to-end assembly** (`baseKit_of_finalEnv`, `shapes_of_checkRoleEquationsPure`,
+   `intPrimEqns_of_checkRoleEquationsPure`, `strPrimEqns_of_checkRoleEquationsPure`,
+   `primEqnEnv_of_checkRoleEquationsPure`, `primEqnEnv_of_runCertifiedKernelTrie`,
+   `primEqnEnv_of_verifyBindingCircuit`): assembles `Ix.Kernel.Binding.PrimEqnEnv env`
+   (all 18 certified `Int`, `String`/`Char`, and `BitVec` `Rules.Red` contracts, ready to
+   plug directly into `IxCK.Kernel.Rules.PrimEqn` once native-op gates merge).
+
+## Explicit named hypotheses for remaining `ClaimVerify.lean` gaps
+Because `ClaimVerify.lean` is untouched here, the remaining validation checks not yet
+performed by `verifyBindingCircuit` are stated explicitly as clean, non-vacuous predicates:
+* `AllEqnsBound rt`: every `.eqns` role (`roleSpecKindNat r = 5`) appears in `rt.bound`.
+* `BindingRoleShapes env`: pinned basis constants (`Eq`, `Eq.refl`, `Nat`, `Nat.zero`,
+  `Nat.succ`), `Nat` operations, `Bool`/`Iff`/`Nonempty` pins, and `RoleExactTy` for
+  equation roles and their anchors.
+* `EqnCheckSideCond ctx env`: codomain sort zero-ness agreement on non-nullary `.defeq`
+  equation sides and `annotateFinal` preservation on proof-constant types (automatically
+  discharged whenever `allBindersPwWritten` holds on stored proof types). -/
+
+set_option autoImplicit false
+
+namespace IxCCAiur.IxVM.PrimEqnsBridge
+
+open Ix.Kernel Ix.Kernel.Binding Ix.Kernel.Model
+open IxCCAiur.IxVM.Wire IxCCAiur.IxVM.IxonWire IxCCAiur.IxVM.ClaimVerify
+
+universe w
+
+/-! ## Section 1: Exact `FinalEnv` lookup, resolution, and literal unpacking -/
+
+private theorem natIndOk_isSome {o : Option (ConstantInfo .anon)} (h : natIndOk o = true) :
+    o.isSome = true := by
+  cases o <;> simp [natIndOk] at h ⊢
+
+private theorem natZeroOk_isSome {o : Option (ConstantInfo .anon)} (h : natZeroOk o = true) :
+    o.isSome = true := by
+  cases o <;> simp [natZeroOk] at h ⊢
+
+private theorem natSuccOk_isSome {o : Option (ConstantInfo .anon)} (h : natSuccOk o = true) :
+    o.isSome = true := by
+  cases o <;> simp [natSuccOk] at h ⊢
+
+private theorem stringTyOk_isSome {o : Option (ConstantInfo .anon)} (h : stringTyOk o = true) :
+    o.isSome = true := by
+  cases o <;> simp [stringTyOk] at h ⊢
+
+private theorem stringOfListTyOk_isSome {o : Option (ConstantInfo .anon)}
+    (h : stringOfListTyOk o = true) : o.isSome = true := by
+  cases o <;> simp [stringOfListTyOk] at h ⊢
+
+private theorem listTyOk_isSome {o : Option (ConstantInfo .anon)} (h : listTyOk o = true) :
+    o.isSome = true := by
+  cases o <;> simp [listTyOk] at h ⊢
+
+private theorem listNilTyOk_isSome {o : Option (ConstantInfo .anon)} (h : listNilTyOk o = true) :
+    o.isSome = true := by
+  cases o <;> simp [listNilTyOk] at h ⊢
+
+private theorem listConsTyOk_isSome {o : Option (ConstantInfo .anon)} (h : listConsTyOk o = true) :
+    o.isSome = true := by
+  cases o <;> simp [listConsTyOk] at h ⊢
+
+private theorem charTyOk_isSome {o : Option (ConstantInfo .anon)} (h : charTyOk o = true) :
+    o.isSome = true := by
+  cases o <;> simp [charTyOk] at h ⊢
+
+private theorem charOfNatTyOk_isSome {o : Option (ConstantInfo .anon)}
+    (h : charOfNatTyOk o = true) : o.isSome = true := by
+  cases o <;> simp [charOfNatTyOk] at h ⊢
+
+/-- Unpack `strLitSupported env = true` into `natLitSupported` and the seven
+character, string, and list type-shape predicates used by `Shapes`. -/
+theorem strLitSupported_unpack {env : Env .anon} (h : strLitSupported env = true) :
+    natLitSupported env = true ∧
+    stringTyOk (env.find? stringName) = true ∧
+    stringOfListTyOk (env.find? stringOfListName) = true ∧
+    listTyOk (env.find? listName) = true ∧
+    listNilTyOk (env.find? listNilName) = true ∧
+    listConsTyOk (env.find? listConsName) = true ∧
+    charTyOk (env.find? charName) = true ∧
+    charOfNatTyOk (env.find? charOfNatName) = true := by
+  unfold strLitSupported at h
+  simp only [Bool.and_eq_true] at h
+  rcases h with ⟨⟨⟨⟨⟨⟨⟨hNat, hStr⟩, hSol⟩, hList⟩, hNil⟩, hCons⟩, hChar⟩, hCon⟩
+  exact ⟨hNat, hStr, hSol, hList, hNil, hCons, hChar, hCon⟩
+
+/-- Under exact lookup agreement and capability-flag agreement, `constsResolveFinal ctx e = true`
+implies `e.constsResolve env = true`. -/
+theorem constsResolveFinal_implies_constsResolve {env : Env .anon} {ctx : FinalEnv .anon}
+    (hfind : ∀ k, finalFind? ctx.trie k = env.find? k)
+    (hNat : ctx.hasNat = natLitSupported env)
+    (hStr : ctx.hasStr = strLitSupported env)
+    {e : KExpr} (h : constsResolveFinal ctx e = true) : e.constsResolve env = true := by
+  induction e with
+  | bvar _ | sort _ => rfl
+  | lit l =>
+    cases l with
+    | natVal _ =>
+      simp only [constsResolveFinal, hNat, natLitSupported, Bool.and_eq_true] at h
+      simp only [Expr.constsResolve, Bool.and_eq_true]
+      exact ⟨⟨natIndOk_isSome h.1.1, natZeroOk_isSome h.1.2⟩, natSuccOk_isSome h.2⟩
+    | strVal _ =>
+      simp only [constsResolveFinal, hStr] at h
+      obtain ⟨hN, hS, hSol, hL, hNil, hCons, hC, hCon⟩ := strLitSupported_unpack h
+      unfold natLitSupported at hN
+      simp only [Bool.and_eq_true] at hN
+      simp only [Expr.constsResolve, Bool.and_eq_true]
+      exact ⟨⟨⟨⟨⟨⟨⟨⟨⟨natIndOk_isSome hN.1.1, natZeroOk_isSome hN.1.2⟩, natSuccOk_isSome hN.2⟩,
+        stringTyOk_isSome hS⟩, stringOfListTyOk_isSome hSol⟩, listTyOk_isSome hL⟩,
+        listNilTyOk_isSome hNil⟩, listConsTyOk_isSome hCons⟩, charTyOk_isSome hC⟩,
+        charOfNatTyOk_isSome hCon⟩
+  | const _ _ =>
+    simp only [constsResolveFinal, hfind] at h
+    exact h
+  | fvar _ _ ih => exact ih h
+  | app _ _ ihf iha =>
+    simp only [constsResolveFinal, Bool.and_eq_true] at h
+    simp only [Expr.constsResolve, Bool.and_eq_true]
+    exact ⟨ihf h.1, iha h.2⟩
+  | lam _ _ _ iht ihb =>
+    simp only [constsResolveFinal, Bool.and_eq_true] at h
+    simp only [Expr.constsResolve, Bool.and_eq_true]
+    exact ⟨iht h.1, ihb h.2⟩
+  | forallE _ _ _ iht ihb =>
+    simp only [constsResolveFinal, Bool.and_eq_true] at h
+    simp only [Expr.constsResolve, Bool.and_eq_true]
+    exact ⟨iht h.1, ihb h.2⟩
+  | letE _ _ _ _ iht ihv ihb =>
+    simp only [constsResolveFinal, Bool.and_eq_true] at h
+    simp only [Expr.constsResolve, Bool.and_eq_true]
+    exact ⟨⟨iht h.1.1, ihv h.1.2⟩, ihb h.2⟩
+  | proj _ _ _ ihe =>
+    simp only [constsResolveFinal, Bool.and_eq_true, hfind] at h
+    simp only [Expr.constsResolve, Bool.and_eq_true]
+    exact ⟨h.1, ihe h.2⟩
+
+/-- Level-parameter instantiation preserves `Expr.constsResolve`. -/
+theorem constsResolve_instantiateLevelParams (env : Env .anon)
+    (ks : List LevelParam) (us : List Level) :
+    ∀ (e : KExpr), (e.instantiateLevelParams ks us).constsResolve env = e.constsResolve env
+  | .bvar _ | .sort _ | .const _ _ | .lit _ => rfl
+  | .fvar _ ty => constsResolve_instantiateLevelParams env ks us ty
+  | .app f a => by
+    simp only [Expr.instantiateLevelParams, Expr.constsResolve,
+      constsResolve_instantiateLevelParams env ks us f,
+      constsResolve_instantiateLevelParams env ks us a]
+  | .lam t b _ => by
+    simp only [Expr.instantiateLevelParams, Expr.constsResolve,
+      constsResolve_instantiateLevelParams env ks us t,
+      constsResolve_instantiateLevelParams env ks us b]
+  | .forallE t b _ => by
+    simp only [Expr.instantiateLevelParams, Expr.constsResolve,
+      constsResolve_instantiateLevelParams env ks us t,
+      constsResolve_instantiateLevelParams env ks us b]
+  | .letE t v b _ => by
+    simp only [Expr.instantiateLevelParams, Expr.constsResolve,
+      constsResolve_instantiateLevelParams env ks us t,
+      constsResolve_instantiateLevelParams env ks us v,
+      constsResolve_instantiateLevelParams env ks us b]
+  | .proj _ _ e => by
+    simp only [Expr.instantiateLevelParams, Expr.constsResolve,
+      constsResolve_instantiateLevelParams env ks us e]
+
+/-- Complete environment and lookup invariants extracted from an accepted
+`checkDeclsTrieFinalFromWithFinal` run, including bi-directional exact lookup agreement
+`∀ k, finalFind? ctx.trie k = env.find? k`. -/
+theorem checkDeclsTrieFinalFromWithFinal_facts (V : Type w) [SetTheory V]
+    {fuel : Nat} {pre : Bool} {ev : Evidences .anon}
+    {env₀ env : Env .anon} {plannedNew : List (ConstantInfo .anon)}
+    {ds : List (Declaration .anon)} {ctx : FinalEnv .anon}
+    (h0 : EnvModelT V .verified env₀)
+    (h : checkDeclsTrieFinalFromWithFinal fuel pre ev env₀ plannedNew ds = .ok (ctx, env)) :
+    FinalTrieInv ctx.trie ∧
+    FinalEnvAgree env ctx ∧
+    (∀ k, finalFind? ctx.trie k = env.find? k) ∧
+    EnvWF env ∧
+    StoreClosed env ∧
+    RecCtorsResolved env ∧
+    NatOpGuardInv env ∧
+    EnvModelT V .verified env := by
+  unfold checkDeclsTrieFinalFromWithFinal at h
+  dsimp only at h
+  by_cases hrcOk :
+      addedRecCtorsOkIdx (mkFinalTrieFrom env₀ plannedNew) env₀.consts.length env₀.consts = true
+  case neg => simp [hrcOk] at h
+  simp only [hrcOk, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+  cases hl : checkDeclsTrieFinalLoop fuel pre ev
+      (mkFinalEnv (mkFinalTrieFrom env₀ plannedNew) env₀.consts.length,
+        env₀.consts.length, env₀) ds with
+  | error _ => simp only [hl] at h; exact nomatch h
+  | ok st =>
+    obtain ⟨ctx1, limit1, env1⟩ := st
+    simp only [hl] at h
+    split at h
+    · rename_i hlim
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (SilentM.ok.inj h)
+      have hlimEq : limit1 = env₀.consts.length + plannedNew.length :=
+        Nat.eq_of_beq_eq_true hlim
+      have hinv := mkFinalTrieFrom_inv env₀ plannedNew
+      have hag0 := mkFinalTrieFrom_agree env₀ plannedNew
+      have hcaps0 := FinalCapsMatch.mkFinalEnv hag0
+      have hrc0 : RecCtorsResolved env₀ :=
+        RecCtorsResolved.of_added hag0 RecCtorsResolved.empty (List.append_nil _).symm
+          (fun _ hk => nomatch hk) hrcOk
+      have hnlaEnd : NoLateAux (mkFinalTrieFrom env₀ plannedNew) limit1 :=
+        NoLateAux.of_bound (fun _ _ _ hf =>
+          hlimEq ▸ mkFinalTrieFrom_bound env₀ plannedNew hf)
+      obtain ⟨htrie', _, hag', _, hrc', hfa', hm'⟩ :=
+        checkDeclsTrieFinalLoop_envModelT (V := V) hinv hag0 hnlaEnd hcaps0 hrc0 h0 hl
+      have htrieEq : ctx1.trie = mkFinalTrieFrom env₀ plannedNew := htrie'
+      have hag1 : EnvAgree (mkFinalTrieFrom env₀ plannedNew) limit1 env1 := hag'
+      have hfind : ∀ k, finalFind? ctx1.trie k = env1.find? k := by
+        intro k
+        rw [htrieEq, ← hag1 k]
+        unfold finalFind? indexedFind?
+        cases hfk : (mkFinalTrieFrom env₀ plannedNew).find? k with
+        | none => rfl
+        | some p =>
+          obtain ⟨c, _⟩ := p
+          have hle : c ≤ limit1 := hlimEq ▸ mkFinalTrieFrom_bound env₀ plannedNew hfk
+          simp [hle]
+      obtain ⟨⟨mp, hT⟩, hE⟩ := hm'
+      have hwf : EnvWF env1 := mp.base2.wf
+      exact ⟨htrieEq.symm ▸ hinv, hfa', hfind, hwf, StoreClosed.of_envWF hwf,
+        hrc', mp.toEnvFacts.nat_op_guard, ⟨⟨mp, hT⟩, hE⟩⟩
+    · exact nomatch h
+
+/-- Complete environment and lookup invariants extracted from an accepted
+`checkDeclsTrieFinalWithFinal` run from `Env.empty`. -/
+theorem checkDeclsTrieFinalWithFinal_facts (V : Type w) [SetTheory V]
+    {fuel : Nat} {pre : Bool} {ev : Evidences .anon}
+    {planned : List (ConstantInfo .anon)} {ds : List (Declaration .anon)}
+    {ctx : FinalEnv .anon} {env : Env .anon}
+    (h : checkDeclsTrieFinalWithFinal fuel pre ev planned ds = .ok (ctx, env)) :
+    FinalTrieInv ctx.trie ∧
+    FinalEnvAgree env ctx ∧
+    (∀ k, finalFind? ctx.trie k = env.find? k) ∧
+    EnvWF env ∧
+    StoreClosed env ∧
+    RecCtorsResolved env ∧
+    NatOpGuardInv env ∧
+    EnvModelT V .verified env :=
+  checkDeclsTrieFinalFromWithFinal_facts V EnvModelT.empty h
+
+/-- Environment and lookup invariants extracted from `ClaimVerify.runCertifiedKernelTrie`. -/
+theorem runCertifiedKernelTrie_facts (V : Type w) [SetTheory V]
+    {pre : Bool} {ev : Evidences .anon} {ds : List (Declaration .anon)}
+    {ctx : FinalEnv .anon} {env : Env .anon}
+    (h : runCertifiedKernelTrie pre ev ds = some (ctx, env)) :
+    FinalTrieInv ctx.trie ∧
+    FinalEnvAgree env ctx ∧
+    (∀ k, finalFind? ctx.trie k = env.find? k) ∧
+    EnvWF env ∧
+    StoreClosed env ∧
+    RecCtorsResolved env ∧
+    NatOpGuardInv env ∧
+    EnvModelT V .verified env := by
+  unfold runCertifiedKernelTrie at h
+  cases hp : planDeclsFinalFrom pre KeyTrie.empty Env.empty ds with
+  | none => simp only [hp] at h; cases h
+  | some planned =>
+    simp only [hp] at h
+    cases hc : checkDeclsTrieFinalWithFinal claimKernelFuel pre ev planned ds with
+    | error _ => simp only [hc] at h; cases h
+    | ok res =>
+      simp only [hc] at h
+      cases h
+      exact checkDeclsTrieFinalWithFinal_facts V hc
+
+/-! ## Section 2: `roleEqnsSpec?` 108/108 parity and `checkRoleEquationsPure` unpacking -/
+
+/-- Exact 108/108 invertibility of `roleOfIdx? (roleIdx r)`. -/
+theorem roleOfIdx?_roleIdx (r : Role) : roleOfIdx? (roleIdx r) = some r := by
+  cases r <;> rfl
+
+/-- Exact 108/108 bit-for-bit parity between `ClaimVerify.roleEqnsSpec?` and `Role.spec`. -/
+theorem roleEqnsSpec?_eq (r : Role) :
+    roleEqnsSpec? (roleIdx r) =
+      match r.spec (md := .anon) with
+      | .eqns lv _ eqs => some (lv, eqs)
+      | _ => none := by
+  cases r <;> rfl
+
+theorem roleSpecKindNat_eq_5_iff (r : Role) :
+    roleSpecKindNat r = 5 ↔ ∃ lv ty eqs, r.spec (md := .anon) = .eqns lv ty eqs := by
+  unfold roleSpecKindNat
+  cases r.spec (md := .anon) with
+  | block _ | anchor _ _ | ops _ _ => simp
+  | «axiom» _ _ => cases r.inert <;> simp
+  | eqns lv ty eqs => exact ⟨fun _ => ⟨lv, ty, eqs, rfl⟩, fun _ => rfl⟩
+
+theorem listAppendExpr_eq : ∀ (xs ys : List KExpr), listAppendExpr xs ys = xs ++ ys
+  | [], _ => rfl
+  | x :: xs, ys => by simp [listAppendExpr, listAppendExpr_eq xs ys]
+
+private theorem levelParamsRangeAux_eq :
+    ∀ (n i : Nat), levelParamsRangeAux i n = (List.range n).map (i + ·)
+  | 0, _ => rfl
+  | n + 1, i => by
+    simp only [levelParamsRangeAux, List.range_succ_eq_map, List.map_cons, List.map_map,
+      Nat.add_zero]
+    rw [levelParamsRangeAux_eq n (i + 1)]
+    congr 1
+    apply List.map_congr_left
+    intro k _
+    simp only [Function.comp_apply]
+    omega
+
+theorem levelParamsRange_eq (n : Nat) : levelParamsRange n = List.range n := by
+  unfold levelParamsRange
+  rw [levelParamsRangeAux_eq]
+  simp
+
+theorem levelParamsAsLevels_eq : ∀ (ps : List LevelParam),
+    levelParamsAsLevels ps = ps.map Level.param
+  | [] => rfl
+  | p :: ps => by simp [levelParamsAsLevels, levelParamsAsLevels_eq ps]
+
+theorem checkEqEvPairs_mem {ctx : FinalEnv .anon} {levels : Nat} :
+    ∀ {eqs : List (Equation .anon)} {evs : List (Evidence (Key .anon × KExpr))},
+      checkEqEvPairs ctx levels eqs evs = true →
+      ∀ eq ∈ eqs, ∃ ev, checkOneRoleEqPure ctx levels eq ev = true
+  | [], _, _, _, hmem => nomatch hmem
+  | _ :: _, [], h, _, _ => by simp [checkEqEvPairs] at h
+  | eq :: eqs, e :: es, h, eq', hmem => by
+    simp only [checkEqEvPairs] at h
+    cases h1 : checkOneRoleEqPure ctx levels eq e with
+    | false => simp only [h1] at h; cases h
+    | true =>
+      simp only [h1] at h
+      rcases List.mem_cons.mp hmem with rfl | hrest
+      · exact ⟨e, h1⟩
+      · exact checkEqEvPairs_mem h eq' hrest
+
+theorem checkRoleEquationsAux_mem {ctx : FinalEnv .anon} {evs : Evidences .anon} :
+    ∀ {bs : List WRoleBinding},
+      checkRoleEquationsAux ctx evs bs = true →
+      ∀ {r : Role} {lv : Nat} {ty : KExpr} {eqs : List (Equation .anon)},
+        r.spec (md := .anon) = .eqns lv ty eqs →
+        (∃ b ∈ bs, b.roleIdx = roleIdx r) →
+        ∀ eq ∈ eqs, ∃ ev, checkOneRoleEqPure ctx lv eq ev = true
+  | [], _, _, _, _, _, _, ⟨_, hmem, _⟩, _, _ => nomatch hmem
+  | b :: rest, h, r, lv, ty, eqs, hspec, ⟨b', hb', hidx⟩, eq, heq => by
+    simp only [checkRoleEquationsAux] at h
+    cases hr : roleOfIdx? b.roleIdx with
+    | none => simp only [hr] at h; cases h
+    | some rb =>
+      simp only [hr] at h
+      cases hsp : roleEqnsSpec? b.roleIdx with
+      | none =>
+        simp only [hsp] at h
+        rcases List.mem_cons.mp hb' with rfl | hrest
+        · rw [hidx, roleEqnsSpec?_eq, hspec] at hsp
+          cases hsp
+        · exact checkRoleEquationsAux_mem h hspec ⟨b', hrest, hidx⟩ eq heq
+      | some p =>
+        simp only [hsp] at h
+        cases hok : checkEqEvPairs ctx p.1 p.2 (evidencesOfFO rb evs) with
+        | false => simp only [hok] at h; cases h
+        | true =>
+          simp only [hok] at h
+          rcases List.mem_cons.mp hb' with rfl | hrest
+          · rw [hidx, roleOfIdx?_roleIdx] at hr
+            injection hr with hrb
+            subst rb
+            rw [hidx, roleEqnsSpec?_eq, hspec] at hsp
+            injection hsp with hp
+            subst hp
+            exact checkEqEvPairs_mem hok eq heq
+          · exact checkRoleEquationsAux_mem h hspec ⟨b', hrest, hidx⟩ eq heq
+
+/-- If `checkRoleEquationsPure ctx rt evs = true`, then every equation of every bound
+`.eqns` role `r` passes `checkOneRoleEqPure`. -/
+theorem checkRoleEquationsPure_mem {ctx : FinalEnv .anon} {rt : WRoleTable}
+    {evs : Evidences .anon} (h : checkRoleEquationsPure ctx rt evs = true)
+    {r : Role} {lv : Nat} {ty : KExpr} {eqs : List (Equation .anon)}
+    (hspec : r.spec (md := .anon) = .eqns lv ty eqs)
+    (hbound : ∃ b ∈ rt.bound, b.roleIdx = roleIdx r) :
+    ∀ eq ∈ eqs, ∃ ev, checkOneRoleEqPure ctx lv eq ev = true :=
+  checkRoleEquationsAux_mem h hspec hbound
+
+/-! ## Section 3: Telescope closure, `Annot` inversion, and `stmtA = eqnsStmtExact e` -/
+
+/-- Build a single λ or ∀ binder with metadata `m`. -/
+def mkTeleBinder (isLam : Bool) (m : BinderMeta) (dom body : KExpr) : KExpr :=
+  match isLam with
+  | true => .lam dom body m
+  | false => .forallE dom body m
+
+/-- Fold a telescope over `domains` starting at fvar index `idx`, with uniform metadata `m`. -/
+def foldTelescope (isLam : Bool) (m : BinderMeta) (idx : Nat) :
+    List KExpr → KExpr → KExpr
+  | [], body => body
+  | dom :: rest, body =>
+    mkTeleBinder isLam m dom ((foldTelescope isLam m (idx + 1) rest body).abstract1 idx 0)
+
+/-- Fold a telescope over `(domain, pw)` pairs starting at fvar index `idx`. -/
+def foldTelescopeMetas (isLam : Bool) (idx : Nat) :
+    List (KExpr × PropWhen) → KExpr → KExpr
+  | [], body => body
+  | (dom, pw) :: rest, body =>
+    mkTeleBinder isLam { pw } dom ((foldTelescopeMetas isLam (idx + 1) rest body).abstract1 idx 0)
+
+theorem foldTelescope_eq_zipIdx_foldr (isLam : Bool) (m : BinderMeta) :
+    ∀ (domains : List KExpr) (idx : Nat) (body : KExpr),
+      foldTelescope isLam m idx domains body =
+        (domains.zipIdx idx).foldr (fun ti b => mkTeleBinder isLam m ti.1 (b.abstract1 ti.2 0)) body
+  | [], _, _ => rfl
+  | _ :: rest, idx, body => by
+    simp only [foldTelescope, List.zipIdx_cons, List.foldr_cons]
+    rw [foldTelescope_eq_zipIdx_foldr isLam m rest (idx + 1) body]
+
+theorem foldTelescope_append (isLam : Bool) (m : BinderMeta) :
+    ∀ (xs ys : List KExpr) (idx : Nat) (body : KExpr),
+      foldTelescope isLam m idx (xs ++ ys) body =
+        foldTelescope isLam m idx xs (foldTelescope isLam m (idx + xs.length) ys body)
+  | [], _, _, _ => by simp [foldTelescope]
+  | _ :: xs, ys, idx, body => by
+    simp only [List.cons_append, List.length_cons, foldTelescope]
+    rw [foldTelescope_append isLam m xs ys (idx + 1) body,
+      show idx + 1 + xs.length = idx + (xs.length + 1) by omega]
+
+private theorem zipIdx_add_foldr_forallE (n : Nat) (m : BinderMeta) :
+    ∀ (ys : List KExpr) (k : Nat) (body : KExpr),
+      (ys.zipIdx k).foldr (fun hj b => Expr.forallE hj.1 (b.abstract1 (n + hj.2) 0) m) body =
+        foldTelescope false m (n + k) ys body
+  | [], _, _ => rfl
+  | _ :: ys, k, body => by
+    simp only [List.zipIdx_cons, List.foldr_cons, foldTelescope, mkTeleBinder]
+    rw [zipIdx_add_foldr_forallE n m ys (k + 1) body, show n + (k + 1) = n + k + 1 by omega]
+
+/-- `eqnsSideExact e side` is `foldTelescope true (bmeta e.level) 0 e.vars side`. -/
+theorem eqnsSideExact_eq_foldTelescope (e : Equation .anon) (side : KExpr) :
+    eqnsSideExact e side = foldTelescope true (bmeta e.level) 0 e.vars side := by
+  unfold eqnsSideExact
+  rw [foldTelescope_eq_zipIdx_foldr]
+  rfl
+
+/-- `eqnsStmtExact e` is `foldTelescope false { pw := .ifAllZero [] } 0 (e.vars ++ e.hyps) eqApp`. -/
+theorem eqnsStmtExact_eq_foldTelescope (e : Equation .anon) :
+    eqnsStmtExact e =
+      foldTelescope false { pw := .ifAllZero [] } 0 (e.vars ++ e.hyps)
+        (.app (.app (.app (.const eqName [e.level]) e.carrier) e.lhs) e.rhs) := by
+  unfold eqnsStmtExact
+  rw [foldTelescope_append, Nat.zero_add, foldTelescope_eq_zipIdx_foldr]
+  have hhyps :
+      (e.hyps.zipIdx 0).foldr
+        (fun hj b => Expr.forallE hj.1 (b.abstract1 (e.vars.length + hj.2) 0) { pw := .ifAllZero [] })
+        (.app (.app (.app (.const eqName [e.level]) e.carrier) e.lhs) e.rhs) =
+      foldTelescope false { pw := .ifAllZero [] } e.vars.length e.hyps
+        (.app (.app (.app (.const eqName [e.level]) e.carrier) e.lhs) e.rhs) :=
+    zipIdx_add_foldr_forallE e.vars.length { pw := .ifAllZero [] } e.hyps 0 _
+  rw [← hhyps]
+  rfl
+
+theorem closeRoleTelescopeAux_eq (isLam : Bool) :
+    ∀ (domains : List KExpr) (idx : Nat) (body : KExpr),
+      closeRoleTelescopeAux isLam idx domains body =
+        (foldTelescope isLam default idx domains body).abstractRange 0 idx 0
+  | [], idx, body => by
+    simp [closeRoleTelescopeAux, foldTelescope, abstractRangeFO_eq]
+  | dom :: rest, idx, body => by
+    simp only [closeRoleTelescopeAux, foldTelescope, abstractRangeFO_eq, Nat.succ_eq_add_one]
+    rw [closeRoleTelescopeAux_eq isLam rest (idx + 1) body]
+    cases isLam <;>
+      simp only [mkTeleBinder, Expr.abstractRange] <;>
+      rw [abstractRange_succ, Nat.zero_add]
+
+/-- `ClaimVerify.closeRoleTelescopePure` equals `foldTelescope isLam default 0`. -/
+theorem closeRoleTelescopePure_eq (isLam : Bool) (domains : List KExpr) (body : KExpr) :
+    closeRoleTelescopePure isLam domains body = foldTelescope isLam default 0 domains body := by
+  unfold closeRoleTelescopePure
+  rw [closeRoleTelescopeAux_eq, abstractRange_zero]
+
+theorem foldTelescopeMetas_uniform (isLam : Bool) (pw : PropWhen) :
+    ∀ (domains : List KExpr) (idx : Nat) (body : KExpr),
+      foldTelescopeMetas isLam idx (domains.map fun d => (d, pw)) body =
+        foldTelescope isLam { pw } idx domains body
+  | [], _, _ => rfl
+  | _ :: rest, idx, body => by
+    simp only [List.map_cons, foldTelescopeMetas, foldTelescope]
+    rw [foldTelescopeMetas_uniform isLam pw rest (idx + 1) body]
+
+/-- Atom-only expression (no binders, `let`, or projections). -/
+def isAtomExpr : KExpr → Bool
+  | .bvar _ | .fvar _ _ | .sort _ | .const _ _ | .lit _ => true
+  | .app f a => isAtomExpr f && isAtomExpr a
+  | .lam _ _ _ | .forallE _ _ _ | .letE _ _ _ _ | .proj _ _ _ => false
+
+/-- Every `.fvar d ty` leaf in `e` carries type `dom`. -/
+def fvarAtHasTy (d : Nat) (dom : KExpr) : KExpr → Bool
+  | .bvar _ | .sort _ | .const _ _ | .lit _ => true
+  | .fvar j ty => if j == d then exprEqFO ty dom else true
+  | .app f a => fvarAtHasTy d dom f && fvarAtHasTy d dom a
+  | .lam t b _ => fvarAtHasTy d dom t && fvarAtHasTy d dom b
+  | .forallE t b _ => fvarAtHasTy d dom t && fvarAtHasTy d dom b
+  | .letE t v b _ => fvarAtHasTy d dom t && fvarAtHasTy d dom v && fvarAtHasTy d dom b
+  | .proj _ _ e => fvarAtHasTy d dom e
+
+/-- Every domain and the body of a telescope is atom-only, `looseBVarsBounded 0`, and
+annotations on `.fvar idx _` match the `idx`-th domain. -/
+def teleAtomsOk (idx : Nat) : List KExpr → KExpr → Bool
+  | [], body => isAtomExpr body && body.looseBVarsBounded 0
+  | dom :: rest, body =>
+    isAtomExpr dom && dom.looseBVarsBounded 0 &&
+    rest.all (fvarAtHasTy idx dom) && fvarAtHasTy idx dom body &&
+    teleAtomsOk (idx + 1) rest body
+
+/-- All three telescopes checked for equation `e` satisfy `teleAtomsOk`. -/
+def eqnAtomsOk (e : Equation .anon) : Bool :=
+  let eqApp : KExpr := .app (.app (.app (.const eqName [e.level]) e.carrier) e.lhs) e.rhs
+  teleAtomsOk 0 (e.vars ++ e.hyps) eqApp &&
+  teleAtomsOk 0 e.vars e.lhs &&
+  teleAtomsOk 0 e.vars e.rhs
+
+set_option maxRecDepth 200000 in
+/-- Every equation of every role in `Ix.Kernel.Role` passes `eqnAtomsOk`. -/
+theorem all_role_eqns_atomsOk (r : Role) : (eqnsOfRole r).all eqnAtomsOk = true := by
+  cases r <;> decide
+
+theorem annot_of_isAtomExpr : ∀ {d : Nat} {e e' : KExpr},
+    isAtomExpr e = true → Rules.Annot d e e' → e' = e
+  | _, _, _, _, .bvar | _, _, _, _, .fvar _ | _, _, _, _, .sort
+  | _, _, _, _, .const | _, _, _, _, .lit => rfl
+  | _, _, _, h, .app hf ha => by
+    simp only [isAtomExpr, Bool.and_eq_true] at h
+    rw [annot_of_isAtomExpr h.1 hf, annot_of_isAtomExpr h.2 ha]
+
+private theorem looseBVarsBounded_abstract1_succ :
+    ∀ (e : KExpr) (d c : Nat),
+      e.looseBVarsBounded c = true → (e.abstract1 d c).looseBVarsBounded (c + 1) = true
+  | .bvar i, _, c, h => by
+    simp only [Expr.abstract1, Expr.looseBVarsBounded, decide_eq_true_eq] at h ⊢
+    omega
+  | .fvar j _, d, c, _ => by
+    unfold Expr.abstract1
+    split <;> simp [Expr.looseBVarsBounded]
+  | .sort _, _, _, _ | .const _ _, _, _, _ | .lit _, _, _, _ => rfl
+  | .app f a, d, c, h => by
+    simp only [Expr.looseBVarsBounded, Bool.and_eq_true] at h
+    simp only [Expr.abstract1, Expr.looseBVarsBounded, Bool.and_eq_true]
+    exact ⟨looseBVarsBounded_abstract1_succ f d c h.1, looseBVarsBounded_abstract1_succ a d c h.2⟩
+  | .lam t b _, d, c, h => by
+    simp only [Expr.looseBVarsBounded, Bool.and_eq_true] at h
+    simp only [Expr.abstract1, Expr.looseBVarsBounded, Bool.and_eq_true]
+    exact ⟨looseBVarsBounded_abstract1_succ t d c h.1,
+      looseBVarsBounded_abstract1_succ b d (c + 1) h.2⟩
+  | .forallE t b _, d, c, h => by
+    simp only [Expr.looseBVarsBounded, Bool.and_eq_true] at h
+    simp only [Expr.abstract1, Expr.looseBVarsBounded, Bool.and_eq_true]
+    exact ⟨looseBVarsBounded_abstract1_succ t d c h.1,
+      looseBVarsBounded_abstract1_succ b d (c + 1) h.2⟩
+  | .letE t v b _, d, c, h => by
+    simp only [Expr.looseBVarsBounded, Bool.and_eq_true] at h
+    simp only [Expr.abstract1, Expr.looseBVarsBounded, Bool.and_eq_true]
+    exact ⟨⟨looseBVarsBounded_abstract1_succ t d c h.1.1,
+      looseBVarsBounded_abstract1_succ v d c h.1.2⟩,
+      looseBVarsBounded_abstract1_succ b d (c + 1) h.2⟩
+  | .proj _ _ e, d, c, h => looseBVarsBounded_abstract1_succ e d c h
+
+private theorem fvarAtHasTy_abstract1 (d j : Nat) (dom : KExpr) :
+    ∀ (e : KExpr) (c : Nat),
+      fvarAtHasTy d dom e = true → fvarAtHasTy d dom (e.abstract1 j c) = true
+  | .bvar _, _, _ | .sort _, _, _ | .const _ _, _, _ | .lit _, _, _ => rfl
+  | .fvar k ty, c, h => by
+    unfold Expr.abstract1
+    split
+    · rfl
+    · exact h
+  | .app f a, c, h => by
+    simp only [fvarAtHasTy, Bool.and_eq_true] at h
+    simp only [Expr.abstract1, fvarAtHasTy, Bool.and_eq_true]
+    exact ⟨fvarAtHasTy_abstract1 d j dom f c h.1, fvarAtHasTy_abstract1 d j dom a c h.2⟩
+  | .lam t b _, c, h => by
+    simp only [fvarAtHasTy, Bool.and_eq_true] at h
+    simp only [Expr.abstract1, fvarAtHasTy, Bool.and_eq_true]
+    exact ⟨fvarAtHasTy_abstract1 d j dom t c h.1, fvarAtHasTy_abstract1 d j dom b (c + 1) h.2⟩
+  | .forallE t b _, c, h => by
+    simp only [fvarAtHasTy, Bool.and_eq_true] at h
+    simp only [Expr.abstract1, fvarAtHasTy, Bool.and_eq_true]
+    exact ⟨fvarAtHasTy_abstract1 d j dom t c h.1, fvarAtHasTy_abstract1 d j dom b (c + 1) h.2⟩
+  | .letE t v b _, c, h => by
+    simp only [fvarAtHasTy, Bool.and_eq_true] at h
+    simp only [Expr.abstract1, fvarAtHasTy, Bool.and_eq_true]
+    exact ⟨⟨fvarAtHasTy_abstract1 d j dom t c h.1.1,
+      fvarAtHasTy_abstract1 d j dom v c h.1.2⟩,
+      fvarAtHasTy_abstract1 d j dom b (c + 1) h.2⟩
+  | .proj _ _ e, c, h => fvarAtHasTy_abstract1 d j dom e c h
+
+private theorem instantiate1_abstract1_of_fvarAtHasTy (d : Nat) (dom : KExpr) :
+    ∀ (e : KExpr) (c : Nat),
+      e.looseBVarsBounded c = true →
+      fvarAtHasTy d dom e = true →
+      (e.abstract1 d c).instantiate1 (.fvar d dom) c = e
+  | .bvar i, c, hlbb, _ => by
+    simp only [Expr.looseBVarsBounded, decide_eq_true_eq] at hlbb
+    change (if i = c then Expr.fvar d dom else if i > c then .bvar (i - 1) else .bvar i) = .bvar i
+    split
+    · omega
+    · split
+      · omega
+      · rfl
+  | .fvar j ty, c, _, hty => by
+    unfold Expr.abstract1
+    split
+    · rename_i hjd
+      subst j
+      simp only [fvarAtHasTy, beq_self_eq_true, ↓reduceIte, exprEqFO_eq, beq_iff_eq] at hty
+      subst ty
+      simp only [Expr.instantiate1, ↓reduceIte]
+    · rfl
+  | .sort _, _, _, _ | .const _ _, _, _, _ | .lit _, _, _, _ => rfl
+  | .app f a, c, hlbb, hty => by
+    simp only [Expr.looseBVarsBounded, fvarAtHasTy, Bool.and_eq_true] at hlbb hty
+    simp only [Expr.abstract1, Expr.instantiate1,
+      instantiate1_abstract1_of_fvarAtHasTy d dom f c hlbb.1 hty.1,
+      instantiate1_abstract1_of_fvarAtHasTy d dom a c hlbb.2 hty.2]
+  | .lam t b _, c, hlbb, hty => by
+    simp only [Expr.looseBVarsBounded, fvarAtHasTy, Bool.and_eq_true] at hlbb hty
+    simp only [Expr.abstract1, Expr.instantiate1,
+      instantiate1_abstract1_of_fvarAtHasTy d dom t c hlbb.1 hty.1,
+      instantiate1_abstract1_of_fvarAtHasTy d dom b (c + 1) hlbb.2 hty.2]
+  | .forallE t b _, c, hlbb, hty => by
+    simp only [Expr.looseBVarsBounded, fvarAtHasTy, Bool.and_eq_true] at hlbb hty
+    simp only [Expr.abstract1, Expr.instantiate1,
+      instantiate1_abstract1_of_fvarAtHasTy d dom t c hlbb.1 hty.1,
+      instantiate1_abstract1_of_fvarAtHasTy d dom b (c + 1) hlbb.2 hty.2]
+  | .letE t v b _, c, hlbb, hty => by
+    simp only [Expr.looseBVarsBounded, fvarAtHasTy, Bool.and_eq_true] at hlbb hty
+    simp only [Expr.abstract1, Expr.instantiate1,
+      instantiate1_abstract1_of_fvarAtHasTy d dom t c hlbb.1.1 hty.1.1,
+      instantiate1_abstract1_of_fvarAtHasTy d dom v c hlbb.1.2 hty.1.2,
+      instantiate1_abstract1_of_fvarAtHasTy d dom b (c + 1) hlbb.2 hty.2]
+  | .proj _ _ e, c, hlbb, hty => by
+    simp only [Expr.abstract1, Expr.instantiate1,
+      instantiate1_abstract1_of_fvarAtHasTy d dom e c hlbb hty]
+
+private theorem foldTelescope_lbb0 (isLam : Bool) (m : BinderMeta) :
+    ∀ (domains : List KExpr) (idx : Nat) (body : KExpr),
+      teleAtomsOk idx domains body = true →
+      (foldTelescope isLam m idx domains body).looseBVarsBounded 0 = true
+  | [], _, _, h => by
+    simp only [teleAtomsOk, Bool.and_eq_true] at h
+    exact h.2
+  | dom :: rest, idx, body, h => by
+    simp only [teleAtomsOk, Bool.and_eq_true] at h
+    have hrest := foldTelescope_lbb0 isLam m rest (idx + 1) body h.2
+    cases isLam <;>
+      simp only [foldTelescope, mkTeleBinder, Expr.looseBVarsBounded, Bool.and_eq_true] <;>
+      exact ⟨h.1.1.1.2, looseBVarsBounded_abstract1_succ _ idx 0 hrest⟩
+
+private theorem foldTelescope_fvarAtHasTy (isLam : Bool) (m : BinderMeta) (d : Nat) (dom₀ : KExpr) :
+    ∀ (domains : List KExpr) (idx : Nat) (body : KExpr),
+      domains.all (fvarAtHasTy d dom₀) = true →
+      fvarAtHasTy d dom₀ body = true →
+      fvarAtHasTy d dom₀ (foldTelescope isLam m idx domains body) = true
+  | [], _, _, _, hb => hb
+  | dom :: rest, idx, body, hds, hb => by
+    simp only [List.all_cons, Bool.and_eq_true] at hds
+    have hrest := foldTelescope_fvarAtHasTy isLam m d dom₀ rest (idx + 1) body hds.2 hb
+    cases isLam <;>
+      simp only [foldTelescope, mkTeleBinder, fvarAtHasTy, Bool.and_eq_true] <;>
+      exact ⟨hds.1, fvarAtHasTy_abstract1 d idx dom₀ _ 0 hrest⟩
+
+private theorem foldTelescopeMetas_lbb0 (isLam : Bool) :
+    ∀ (pairs : List (KExpr × PropWhen)) (idx : Nat) (body : KExpr),
+      teleAtomsOk idx (pairs.map Prod.fst) body = true →
+      (foldTelescopeMetas isLam idx pairs body).looseBVarsBounded 0 = true
+  | [], _, _, h => by
+    simp only [List.map_nil, teleAtomsOk, Bool.and_eq_true] at h
+    exact h.2
+  | (_, _) :: rest, idx, body, h => by
+    simp only [List.map_cons, teleAtomsOk, Bool.and_eq_true] at h
+    have hrest := foldTelescopeMetas_lbb0 isLam rest (idx + 1) body h.2
+    cases isLam <;>
+      simp only [foldTelescopeMetas, mkTeleBinder, Expr.looseBVarsBounded, Bool.and_eq_true] <;>
+      exact ⟨h.1.1.1.2, looseBVarsBounded_abstract1_succ _ idx 0 hrest⟩
+
+private theorem foldTelescopeMetas_fvarAtHasTy (isLam : Bool) (d : Nat) (dom₀ : KExpr) :
+    ∀ (pairs : List (KExpr × PropWhen)) (idx : Nat) (body : KExpr),
+      (pairs.map Prod.fst).all (fvarAtHasTy d dom₀) = true →
+      fvarAtHasTy d dom₀ body = true →
+      fvarAtHasTy d dom₀ (foldTelescopeMetas isLam idx pairs body) = true
+  | [], _, _, _, hb => hb
+  | (_, _) :: rest, idx, body, hds, hb => by
+    simp only [List.map_cons, List.all_cons, Bool.and_eq_true] at hds
+    have hrest := foldTelescopeMetas_fvarAtHasTy isLam d dom₀ rest (idx + 1) body hds.2 hb
+    cases isLam <;>
+      simp only [foldTelescopeMetas, mkTeleBinder, fvarAtHasTy, Bool.and_eq_true] <;>
+      exact ⟨hds.1, fvarAtHasTy_abstract1 d idx dom₀ _ 0 hrest⟩
+
+private theorem annot_forallE_inv {d : Nat} {ty body out : KExpr} {mb : BinderMeta}
+    (h : Rules.Annot d (.forallE ty body mb) out) :
+    ∃ ty' body' pw, Rules.Annot d ty ty' ∧
+      Rules.Annot (d + 1) (body.instantiate1 (.fvar d ty')) body' ∧
+      out = .forallE ty' (body'.abstract1 d) { mb with pw } := by
+  cases h with
+  | forallE h1 h2 => exact ⟨_, _, _, h1, h2, rfl⟩
+
+private theorem annot_lam_inv {d : Nat} {ty body out : KExpr} {mb : BinderMeta}
+    (h : Rules.Annot d (.lam ty body mb) out) :
+    ∃ ty' body' pw, Rules.Annot d ty ty' ∧
+      Rules.Annot (d + 1) (body.instantiate1 (.fvar d ty')) body' ∧
+      out = .lam ty' (body'.abstract1 d) { mb with pw } := by
+  cases h with
+  | lam h1 h2 => exact ⟨_, _, _, h1, h2, rfl⟩
+
+/-- Inverting `Rules.Annot` on a `foldTelescope` whose domains and body satisfy `teleAtomsOk`:
+the annotated result is identical except for the outer binders' `PropWhen` metadata. -/
+theorem annot_foldTelescope_inv (isLam : Bool) :
+    ∀ (domains : List KExpr) (idx : Nat) (body out : KExpr),
+      teleAtomsOk idx domains body = true →
+      Rules.Annot idx (foldTelescope isLam default idx domains body) out →
+      ∃ pairs : List (KExpr × PropWhen),
+        pairs.map Prod.fst = domains ∧
+        out = foldTelescopeMetas isLam idx pairs body
+  | [], idx, body, out, hok, hann => by
+    simp only [teleAtomsOk, Bool.and_eq_true] at hok
+    exact ⟨[], rfl, annot_of_isAtomExpr hok.1 hann⟩
+  | dom :: rest, idx, body, out, hok, hann => by
+    simp only [teleAtomsOk, Bool.and_eq_true] at hok
+    have hopen :
+        ((foldTelescope isLam default (idx + 1) rest body).abstract1 idx 0).instantiate1
+          (.fvar idx dom) 0 =
+        foldTelescope isLam default (idx + 1) rest body :=
+      instantiate1_abstract1_of_fvarAtHasTy idx dom _ 0
+        (foldTelescope_lbb0 isLam default rest (idx + 1) body hok.2)
+        (foldTelescope_fvarAtHasTy isLam default idx dom rest (idx + 1) body hok.1.1.2 hok.1.2)
+    cases isLam with
+    | false =>
+      simp only [foldTelescope, mkTeleBinder] at hann
+      obtain ⟨ty', body', pw, hdom, hbody, rfl⟩ := annot_forallE_inv hann
+      have hdEq := annot_of_isAtomExpr hok.1.1.1.1 hdom
+      subst ty'
+      rw [hopen] at hbody
+      obtain ⟨pairs, hmap, hout⟩ :=
+        annot_foldTelescope_inv false rest (idx + 1) body body' hok.2 hbody
+      refine ⟨(dom, pw) :: pairs, by simp [hmap], ?_⟩
+      rw [hout]
+      rfl
+    | true =>
+      simp only [foldTelescope, mkTeleBinder] at hann
+      obtain ⟨ty', body', pw, hdom, hbody, rfl⟩ := annot_lam_inv hann
+      have hdEq := annot_of_isAtomExpr hok.1.1.1.1 hdom
+      subst ty'
+      rw [hopen] at hbody
+      obtain ⟨pairs, hmap, hout⟩ :=
+        annot_foldTelescope_inv true rest (idx + 1) body body' hok.2 hbody
+      refine ⟨(dom, pw) :: pairs, by simp [hmap], ?_⟩
+      rw [hout]
+      rfl
+
+/-- Under `env.find? eqName = some eqA`, any full-grade inference on `@Eq.{u} C a b` yields `Prop`. -/
+theorem infer_eqApp_sort {env : Env .anon}
+    (heq : env.find? eqName = some eqA)
+    {d : Nat} {u : KLevel} {C a b ty : KExpr}
+    (h : Rules.Infer env .full d (.app (.app (.app (.const eqName [u]) C) a) b) ty) :
+    ty = .sort .zero := by
+  obtain ⟨_, _, body3, _, _, hf3, hr3, -, -, rfl⟩ := Rules.Infer.app_inv h
+  obtain ⟨_, _, body2, _, _, hf2, hr2, -, -, rfl⟩ := Rules.Infer.app_inv hf3
+  obtain ⟨_, _, body1, _, _, hf1, hr1, -, -, rfl⟩ := Rules.Infer.app_inv hf2
+  obtain ⟨ci, hci, -, -, rfl⟩ := Rules.Infer.const_inv hf1
+  rw [heq] at hci
+  injection hci with hciEq
+  subst hciEq
+  obtain ⟨hlps, _, _, _, hty⟩ := eqA_type_shape
+  rw [hlps, hty] at hr1
+  simp only [Expr.instantiateLevelParams] at hr1
+  have h1 := Rules.Red.rigid hr1 rfl
+  injection h1 with _ hbody1 _
+  rw [hbody1] at hr2
+  simp only [Expr.instantiate1] at hr2
+  have h2 := Rules.Red.rigid hr2 rfl
+  injection h2 with _ hbody2 _
+  rw [hbody2] at hr3
+  simp only [Expr.instantiate1] at hr3
+  have h3 := Rules.Red.rigid hr3 rfl
+  injection h3 with _ hbody3 _
+  rw [hbody3]
+  rfl
+
+private theorem infer_forallE_foldTelescopeMetas_prop {env : Env .anon}
+    (heq : env.find? eqName = some eqA) {u : KLevel} {C a b : KExpr} :
+    ∀ (pairs : List (KExpr × PropWhen)) (idx : Nat) (ty : KExpr),
+      teleAtomsOk idx (pairs.map Prod.fst) (.app (.app (.app (.const eqName [u]) C) a) b) = true →
+      Rules.Infer env .full idx
+        (foldTelescopeMetas false idx pairs (.app (.app (.app (.const eqName [u]) C) a) b)) ty →
+      (∃ v, ty = .sort v ∧ v.zeronessOf = .ifAllZero []) ∧
+      pairs = (pairs.map Prod.fst).map (fun d => (d, .ifAllZero []))
+  | [], _, _, _, hInf =>
+    ⟨⟨.zero, infer_eqApp_sort heq hInf, rfl⟩, rfl⟩
+  | (dom, pw) :: rest, idx, ty, hok, hInf => by
+    simp only [List.map_cons, teleAtomsOk, Bool.and_eq_true] at hok
+    simp only [foldTelescopeMetas, mkTeleBinder] at hInf
+    obtain ⟨_, u0, bs, v, _, _, hbs, hrv, hpw, rfl⟩ := Rules.Infer.forallE_inv hInf
+    have hopen :
+        ((foldTelescopeMetas false (idx + 1) rest
+            (.app (.app (.app (.const eqName [u]) C) a) b)).abstract1 idx 0).instantiate1
+          (.fvar idx dom) 0 =
+        foldTelescopeMetas false (idx + 1) rest
+          (.app (.app (.app (.const eqName [u]) C) a) b) :=
+      instantiate1_abstract1_of_fvarAtHasTy idx dom _ 0
+        (foldTelescopeMetas_lbb0 false rest (idx + 1) _ hok.2)
+        (foldTelescopeMetas_fvarAtHasTy false idx dom rest (idx + 1) _ hok.1.1.2 hok.1.2)
+    rw [hopen] at hbs
+    obtain ⟨⟨v', hbsEq, hv'z⟩, hrestEq⟩ :=
+      infer_forallE_foldTelescopeMetas_prop heq rest (idx + 1) bs hok.2 hbs
+    rw [hbsEq] at hrv
+    have hvv' : v = v' := Rules.Red.sort_eq hrv
+    subst hvv'
+    have hpw0 : pw = .ifAllZero [] := hpw.symm.trans hv'z
+    subst hpw0
+    refine ⟨⟨.imax u0 v, rfl, ?_⟩, ?_⟩
+    · exact hv'z
+    · simp only [List.map_cons]
+      exact congrArg (List.cons (dom, .ifAllZero [])) hrestEq
+
+/-- **Unconditional statement-annotation rigidity**: whenever `stmtA` is obtained by
+annotating `closeRoleTelescopePure false (listAppendExpr e.vars e.hyps) eqExpr` and
+passes full-grade inference over an environment with `env.find? eqName = some eqA`,
+`stmtA = eqnsStmtExact e` holds bit-for-bit. -/
+theorem stmtA_eq_eqnsStmtExact {env : Env .anon}
+    (heq : env.find? eqName = some eqA)
+    {e : Equation .anon} (hok : eqnAtomsOk e = true)
+    {stmtA sTy : KExpr}
+    (hann : Rules.Annot 0
+      (closeRoleTelescopePure false (listAppendExpr e.vars e.hyps)
+        (.app (.app (.app (.const eqName [e.level]) e.carrier) e.lhs) e.rhs)) stmtA)
+    (hInf : Rules.Infer env .full 0 stmtA sTy) :
+    stmtA = eqnsStmtExact e := by
+  simp only [eqnAtomsOk, Bool.and_eq_true] at hok
+  rw [listAppendExpr_eq, closeRoleTelescopePure_eq] at hann
+  obtain ⟨pairs, hmap, rfl⟩ := annot_foldTelescope_inv false (e.vars ++ e.hyps) 0 _ stmtA hok.1.1 hann
+  have hok' : teleAtomsOk 0 (pairs.map Prod.fst)
+      (.app (.app (.app (.const eqName [e.level]) e.carrier) e.lhs) e.rhs) = true := by
+    rw [hmap]; exact hok.1.1
+  obtain ⟨-, hpairs⟩ := infer_forallE_foldTelescopeMetas_prop heq pairs 0 sTy hok' hInf
+  rw [hpairs, hmap, foldTelescopeMetas_uniform, eqnsStmtExact_eq_foldTelescope]
+
+private theorem lamPw_of_isAtomExpr : ∀ {e : KExpr}, isAtomExpr e = true → e.lamPw = none
+  | .bvar _, _ | .fvar _ _, _ | .sort _, _ | .const _ _, _ | .lit _, _ | .app _ _, _ => rfl
+
+private theorem infer_lam_foldTelescopeMetas_inv {env : Env .anon} :
+    ∀ (pairs : List (KExpr × PropWhen)) (idx : Nat) (body ty : KExpr),
+      pairs ≠ [] →
+      teleAtomsOk idx (pairs.map Prod.fst) body = true →
+      Rules.Infer env .full idx (foldTelescopeMetas true idx pairs body) ty →
+      ∃ (pw : PropWhen) (bt btt : KExpr) (v : KLevel),
+        pairs = (pairs.map Prod.fst).map (fun d => (d, pw)) ∧
+        Rules.Infer env .full (idx + pairs.length) body bt ∧
+        Rules.Infer env .io (idx + pairs.length) bt btt ∧
+        Rules.Red env (idx + pairs.length) btt (.sort v) ∧
+        v.zeronessOf = pw
+  | [], _, _, _, hne, _, _ => absurd rfl hne
+  | [(dom, pw)], idx, body, ty, _, hok, hInf => by
+    simp only [List.map_cons, List.map_nil, teleAtomsOk, List.all_nil, Bool.and_true,
+      Bool.and_eq_true] at hok
+    simp only [foldTelescopeMetas, mkTeleBinder] at hInf
+    cases hInf with
+    | lam _ _ hbt _ hbtt hrt hz =>
+      have hopen : (body.abstract1 idx 0).instantiate1 (.fvar idx dom) 0 = body :=
+        instantiate1_abstract1_of_fvarAtHasTy idx dom body 0 hok.2.2 hok.1.2
+      have hnone : (body.abstract1 idx 0).lamPw = none := by
+        rw [lamPw_abstract1]; exact lamPw_of_isAtomExpr hok.2.1
+      rw [hopen] at hbt
+      exact ⟨pw, _, _, _, rfl, hbt, hbtt hnone, hrt hnone, hz hnone⟩
+  | (dom, pw) :: (dom2, pw2) :: rest, idx, body, ty, _, hok, hInf => by
+    change ((((isAtomExpr dom && dom.looseBVarsBounded 0) &&
+        (((dom2, pw2) :: rest).map Prod.fst).all (fvarAtHasTy idx dom)) &&
+        fvarAtHasTy idx dom body) &&
+        teleAtomsOk (idx + 1) (((dom2, pw2) :: rest).map Prod.fst) body) = true at hok
+    have hok1 := (Bool.and_eq_true _ _).mp hok
+    have hok2 := (Bool.and_eq_true _ _).mp hok1.1
+    have hok3 := (Bool.and_eq_true _ _).mp hok2.1
+    change Rules.Infer env .full idx
+      (.lam dom ((foldTelescopeMetas true (idx + 1) ((dom2, pw2) :: rest) body).abstract1 idx 0) { pw })
+      ty at hInf
+    cases hInf with
+    | lam _ _ hbt hpw _ _ _ =>
+      have hopen :
+          ((foldTelescopeMetas true (idx + 1) ((dom2, pw2) :: rest) body).abstract1 idx 0).instantiate1
+            (.fvar idx dom) 0 =
+          foldTelescopeMetas true (idx + 1) ((dom2, pw2) :: rest) body :=
+        instantiate1_abstract1_of_fvarAtHasTy idx dom _ 0
+          (foldTelescopeMetas_lbb0 true ((dom2, pw2) :: rest) (idx + 1) body hok1.2)
+          (foldTelescopeMetas_fvarAtHasTy true idx dom ((dom2, pw2) :: rest) (idx + 1) body hok3.2 hok2.2)
+      have hsome :
+          ((foldTelescopeMetas true (idx + 1) ((dom2, pw2) :: rest) body).abstract1 idx 0).lamPw =
+            some pw2 := by
+        rw [lamPw_abstract1]
+        rfl
+      have hpwEq : pw = pw2 := hpw pw2 hsome
+      rw [hopen] at hbt
+      obtain ⟨pw', bt, btt, v, hrestEq, hIbt, hIbtt, hRv, hvz⟩ :=
+        infer_lam_foldTelescopeMetas_inv ((dom2, pw2) :: rest) (idx + 1) body _
+          (by simp) hok1.2 hbt
+      have hpw2Eq : pw2 = pw' := by
+        have hhead := congrArg List.head? hrestEq
+        simp only [List.map_cons, List.head?_cons, Option.some.injEq, Prod.mk.injEq] at hhead
+        exact hhead.2
+      subst pw
+      subst pw2
+      have hlen : idx + 1 + ((dom2, pw') :: rest).length =
+          idx + ((dom, pw') :: (dom2, pw') :: rest).length := by
+        simp only [List.length_cons]
+        omega
+      refine ⟨pw', bt, btt, v, ?_, hlen ▸ hIbt, hlen ▸ hIbtt, hlen ▸ hRv, hvz⟩
+      change (dom, pw') :: (dom2, pw') :: rest =
+        (dom, pw') :: (((dom2, pw') :: rest).map Prod.fst).map (fun d => (d, pw'))
+      exact congrArg (List.cons (dom, pw')) hrestEq
+
+/-! ## Section 4: Automatic `annotateFinal` identity on `allBindersPwWritten` terms -/
+
+/-- `e` contains no `.letE` or `.proj` nodes and every binder already has written
+`PropWhen` metadata (`pwWritten m.pw = true`, i.e., `m.pw ≠ .never`). -/
+def allBindersPwWritten : KExpr → Bool
+  | .bvar _ | .fvar _ _ | .sort _ | .const _ _ | .lit _ => true
+  | .app f a => allBindersPwWritten f && allBindersPwWritten a
+  | .lam t b m => pwWritten m.pw && allBindersPwWritten t && allBindersPwWritten b
+  | .forallE t b m => pwWritten m.pw && allBindersPwWritten t && allBindersPwWritten b
+  | .letE _ _ _ _ => false
+  | .proj _ _ _ => false
+
+private theorem fvarRange_le_of_fvarsLtDeep {k : Nat} {e : KExpr} (h : FvarsLtDeep k e) :
+    e.fvarRange ≤ k := by
+  induction e with
+  | bvar _ | sort _ | const _ _ | lit _ => exact Nat.zero_le _
+  | fvar _ _ _ => exact h.1
+  | app _ _ ihf iha => exact Nat.max_le.mpr ⟨ihf h.1, iha h.2⟩
+  | lam _ _ _ iht ihb => exact Nat.max_le.mpr ⟨iht h.1, ihb h.2⟩
+  | forallE _ _ _ iht ihb => exact Nat.max_le.mpr ⟨iht h.1, ihb h.2⟩
+  | letE _ _ _ _ iht ihv ihb =>
+    exact Nat.max_le.mpr ⟨Nat.max_le.mpr ⟨iht h.1, ihv h.2.1⟩, ihb h.2.2⟩
+  | proj _ _ _ ihe => exact ihe h
+
+private theorem allBindersPwWritten_instantiate1_fvar (d : Nat) (ty : KExpr) :
+    ∀ (e : KExpr) (c : Nat),
+      allBindersPwWritten e = true →
+      allBindersPwWritten (e.instantiate1 (.fvar d ty) c) = true
+  | .bvar i, c, _ => by
+    unfold Expr.instantiate1
+    split
+    · rfl
+    · split <;> rfl
+  | .fvar _ _, _, _ | .sort _, _, _ | .const _ _, _, _ | .lit _, _, _ => rfl
+  | .app f a, c, h => by
+    simp only [allBindersPwWritten, Bool.and_eq_true] at h
+    simp only [Expr.instantiate1, allBindersPwWritten, Bool.and_eq_true]
+    exact ⟨allBindersPwWritten_instantiate1_fvar d ty f c h.1,
+      allBindersPwWritten_instantiate1_fvar d ty a c h.2⟩
+  | .lam t b _, c, h => by
+    simp only [allBindersPwWritten, Bool.and_eq_true] at h
+    simp only [Expr.instantiate1, allBindersPwWritten, Bool.and_eq_true]
+    exact ⟨⟨h.1.1, allBindersPwWritten_instantiate1_fvar d ty t c h.1.2⟩,
+      allBindersPwWritten_instantiate1_fvar d ty b (c + 1) h.2⟩
+  | .forallE t b _, c, h => by
+    simp only [allBindersPwWritten, Bool.and_eq_true] at h
+    simp only [Expr.instantiate1, allBindersPwWritten, Bool.and_eq_true]
+    exact ⟨⟨h.1.1, allBindersPwWritten_instantiate1_fvar d ty t c h.1.2⟩,
+      allBindersPwWritten_instantiate1_fvar d ty b (c + 1) h.2⟩
+  | .letE _ _ _ _, _, h | .proj _ _ _, _, h => nomatch h
+
+private theorem looseBVarsBounded_instantiate1_fvar (d : Nat) (ty : KExpr) :
+    ∀ (e : KExpr) (c : Nat),
+      e.looseBVarsBounded (c + 1) = true →
+      (e.instantiate1 (.fvar d ty) c).looseBVarsBounded c = true
+  | .bvar i, c, h => by
+    simp only [Expr.looseBVarsBounded, decide_eq_true_eq] at h
+    unfold Expr.instantiate1
+    split
+    · rfl
+    · split
+      · simp only [Expr.looseBVarsBounded, decide_eq_true_eq]; omega
+      · simp only [Expr.looseBVarsBounded, decide_eq_true_eq]; omega
+  | .fvar _ _, _, _ | .sort _, _, _ | .const _ _, _, _ | .lit _, _, _ => rfl
+  | .app f a, c, h => by
+    simp only [Expr.looseBVarsBounded, Bool.and_eq_true] at h
+    simp only [Expr.instantiate1, Expr.looseBVarsBounded, Bool.and_eq_true]
+    exact ⟨looseBVarsBounded_instantiate1_fvar d ty f c h.1,
+      looseBVarsBounded_instantiate1_fvar d ty a c h.2⟩
+  | .lam t b _, c, h => by
+    simp only [Expr.looseBVarsBounded, Bool.and_eq_true] at h
+    simp only [Expr.instantiate1, Expr.looseBVarsBounded, Bool.and_eq_true]
+    exact ⟨looseBVarsBounded_instantiate1_fvar d ty t c h.1,
+      looseBVarsBounded_instantiate1_fvar d ty b (c + 1) h.2⟩
+  | .forallE t b _, c, h => by
+    simp only [Expr.looseBVarsBounded, Bool.and_eq_true] at h
+    simp only [Expr.instantiate1, Expr.looseBVarsBounded, Bool.and_eq_true]
+    exact ⟨looseBVarsBounded_instantiate1_fvar d ty t c h.1,
+      looseBVarsBounded_instantiate1_fvar d ty b (c + 1) h.2⟩
+  | .letE t v b _, c, h => by
+    simp only [Expr.looseBVarsBounded, Bool.and_eq_true] at h
+    simp only [Expr.instantiate1, Expr.looseBVarsBounded, Bool.and_eq_true]
+    exact ⟨⟨looseBVarsBounded_instantiate1_fvar d ty t c h.1.1,
+      looseBVarsBounded_instantiate1_fvar d ty v c h.1.2⟩,
+      looseBVarsBounded_instantiate1_fvar d ty b (c + 1) h.2⟩
+  | .proj _ _ e, c, h => looseBVarsBounded_instantiate1_fvar d ty e c h
+
+private theorem fvarRange_instantiate1_fvar_le (d : Nat) (ty : KExpr) :
+    ∀ (e : KExpr) (c : Nat),
+      e.fvarRange ≤ d → (e.instantiate1 (.fvar d ty) c).fvarRange ≤ d + 1
+  | .bvar i, c, _ => by
+    unfold Expr.instantiate1
+    split
+    · simp [Expr.fvarRange]
+    · split <;> simp [Expr.fvarRange]
+  | .fvar idx _, _, h => by
+    simp only [Expr.instantiate1, Expr.fvarRange] at h ⊢; omega
+  | .sort _, _, _ | .const _ _, _, _ | .lit _, _, _ => Nat.zero_le _
+  | .app f a, c, h => by
+    simp only [Expr.fvarRange, Nat.max_le] at h
+    simp only [Expr.instantiate1, Expr.fvarRange, Nat.max_le]
+    exact ⟨fvarRange_instantiate1_fvar_le d ty f c h.1,
+      fvarRange_instantiate1_fvar_le d ty a c h.2⟩
+  | .lam t b _, c, h => by
+    simp only [Expr.fvarRange, Nat.max_le] at h
+    simp only [Expr.instantiate1, Expr.fvarRange, Nat.max_le]
+    exact ⟨fvarRange_instantiate1_fvar_le d ty t c h.1,
+      fvarRange_instantiate1_fvar_le d ty b (c + 1) h.2⟩
+  | .forallE t b _, c, h => by
+    simp only [Expr.fvarRange, Nat.max_le] at h
+    simp only [Expr.instantiate1, Expr.fvarRange, Nat.max_le]
+    exact ⟨fvarRange_instantiate1_fvar_le d ty t c h.1,
+      fvarRange_instantiate1_fvar_le d ty b (c + 1) h.2⟩
+  | .letE t v b _, c, h => by
+    simp only [Expr.fvarRange, Nat.max_le] at h
+    simp only [Expr.instantiate1, Expr.fvarRange, Nat.max_le]
+    exact ⟨⟨fvarRange_instantiate1_fvar_le d ty t c h.1.1,
+      fvarRange_instantiate1_fvar_le d ty v c h.1.2⟩,
+      fvarRange_instantiate1_fvar_le d ty b (c + 1) h.2⟩
+  | .proj _ _ e, c, h => fvarRange_instantiate1_fvar_le d ty e c h
+
+private theorem abstract1_instantiate1_fvar (d : Nat) (ty : KExpr) :
+    ∀ (e : KExpr) (c : Nat),
+      e.looseBVarsBounded (c + 1) = true →
+      e.fvarRange ≤ d →
+      (e.instantiate1 (.fvar d ty) c).abstract1 d c = e
+  | .bvar i, c, hlbb, _ => by
+    simp only [Expr.looseBVarsBounded, decide_eq_true_eq] at hlbb
+    unfold Expr.instantiate1
+    by_cases hic : i = c
+    · subst hic; simp [Expr.abstract1]
+    · simp [hic, show ¬ (i > c) by omega, Expr.abstract1]
+  | .fvar idx t, c, _, hfr => by
+    simp only [Expr.fvarRange] at hfr
+    simp [Expr.instantiate1, Expr.abstract1, show idx ≠ d by omega]
+  | .sort _, _, _, _ | .const _ _, _, _, _ | .lit _, _, _, _ => rfl
+  | .app f a, c, hlbb, hfr => by
+    simp only [Expr.looseBVarsBounded, Bool.and_eq_true] at hlbb
+    simp only [Expr.fvarRange, Nat.max_le] at hfr
+    simp only [Expr.instantiate1, Expr.abstract1,
+      abstract1_instantiate1_fvar d ty f c hlbb.1 hfr.1,
+      abstract1_instantiate1_fvar d ty a c hlbb.2 hfr.2]
+  | .lam t b _, c, hlbb, hfr => by
+    simp only [Expr.looseBVarsBounded, Bool.and_eq_true] at hlbb
+    simp only [Expr.fvarRange, Nat.max_le] at hfr
+    simp only [Expr.instantiate1, Expr.abstract1,
+      abstract1_instantiate1_fvar d ty t c hlbb.1 hfr.1,
+      abstract1_instantiate1_fvar d ty b (c + 1) hlbb.2 hfr.2]
+  | .forallE t b _, c, hlbb, hfr => by
+    simp only [Expr.looseBVarsBounded, Bool.and_eq_true] at hlbb
+    simp only [Expr.fvarRange, Nat.max_le] at hfr
+    simp only [Expr.instantiate1, Expr.abstract1,
+      abstract1_instantiate1_fvar d ty t c hlbb.1 hfr.1,
+      abstract1_instantiate1_fvar d ty b (c + 1) hlbb.2 hfr.2]
+  | .letE t v b _, c, hlbb, hfr => by
+    simp only [Expr.looseBVarsBounded, Bool.and_eq_true] at hlbb
+    simp only [Expr.fvarRange, Nat.max_le] at hfr
+    simp only [Expr.instantiate1, Expr.abstract1,
+      abstract1_instantiate1_fvar d ty t c hlbb.1.1 hfr.1.1,
+      abstract1_instantiate1_fvar d ty v c hlbb.1.2 hfr.1.2,
+      abstract1_instantiate1_fvar d ty b (c + 1) hlbb.2 hfr.2]
+  | .proj _ _ e, c, hlbb, hfr => by
+    simp only [Expr.instantiate1, Expr.abstract1,
+      abstract1_instantiate1_fvar d ty e c hlbb hfr]
+
+/-- Whenever `e` has no `.letE`/`.proj` nodes and every binder carries written `PropWhen`
+metadata (such as any `∀ ..., Eq ...` theorem statement), `annotateFinal` is the identity. -/
+theorem annotateFinal_eq_self_of_pwWritten {ctx : FinalEnv .anon} :
+    ∀ (fuel depth : Nat) (e out : KExpr),
+      allBindersPwWritten e = true →
+      e.looseBVarsBounded 0 = true →
+      e.fvarRange ≤ depth →
+      annotateFinal fuel ctx false depth e = .ok out →
+      out = e
+  | 0, _, _, _, _, _, _, h => nomatch h
+  | fuel + 1, depth, e, out, hpw, hlbb, hfr, h => by
+    cases e with
+    | bvar _ | sort _ | const _ _ =>
+      exact (SilentM.ok.inj h).symm
+    | fvar idx _ =>
+      simp only [annotateFinal] at h
+      split at h
+      · exact (SilentM.ok.inj h).symm
+      · exact nomatch h
+    | lit l =>
+      cases l <;> (simp only [annotateFinal] at h; split at h)
+      · exact (SilentM.ok.inj h).symm
+      · exact nomatch h
+      · exact (SilentM.ok.inj h).symm
+      · exact nomatch h
+    | letE _ _ _ _ | proj _ _ _ => exact nomatch hpw
+    | app f a =>
+      simp only [annotateFinal, Bool.false_and, Bool.false_eq_true, ↓reduceIte,
+        exprMetaFO_fvarBound, clampDepthWithFO_fvarRange] at h
+      split at h
+      · rename_i hk
+        have hlt := (clampDepthFO_lt hk).2
+        cases hrec : annotateFinal fuel ctx false (clampDepthFO depth (.app f a)) (.app f a) with
+        | error _ => simp only [hrec] at h; exact nomatch h
+        | ok o =>
+          simp only [hrec] at h
+          split at h
+          · obtain rfl := SilentM.ok.inj h
+            exact annotateFinal_eq_self_of_pwWritten fuel _ (.app f a) o hpw hlbb
+              (fvarRange_le_of_fvarsLtDeep hlt) hrec
+          · exact nomatch h
+      · simp only [allBindersPwWritten, Expr.looseBVarsBounded, Bool.and_eq_true] at hpw hlbb
+        simp only [Expr.fvarRange, Nat.max_le] at hfr
+        cases hf : annotateFinal fuel ctx false depth f with
+        | error _ => simp only [hf] at h; exact nomatch h
+        | ok f' =>
+          simp only [hf] at h
+          cases ha : annotateFinal fuel ctx false depth a with
+          | error _ => simp only [ha] at h; exact nomatch h
+          | ok a' =>
+            simp only [ha] at h
+            obtain rfl := SilentM.ok.inj h
+            rw [annotateFinal_eq_self_of_pwWritten fuel depth f f' hpw.1 hlbb.1 hfr.1 hf,
+              annotateFinal_eq_self_of_pwWritten fuel depth a a' hpw.2 hlbb.2 hfr.2 ha]
+    | forallE ty body mb =>
+      simp only [annotateFinal, Bool.false_and, Bool.false_eq_true, ↓reduceIte,
+        exprMetaFO_fvarBound, clampDepthWithFO_fvarRange] at h
+      split at h
+      · rename_i hk
+        have hlt := (clampDepthFO_lt hk).2
+        cases hrec : annotateFinal fuel ctx false (clampDepthFO depth (.forallE ty body mb))
+            (.forallE ty body mb) with
+        | error _ => simp only [hrec] at h; exact nomatch h
+        | ok o =>
+          simp only [hrec] at h
+          split at h
+          · obtain rfl := SilentM.ok.inj h
+            exact annotateFinal_eq_self_of_pwWritten fuel _ (.forallE ty body mb) o hpw hlbb
+              (fvarRange_le_of_fvarsLtDeep hlt) hrec
+          · exact nomatch h
+      · simp only [allBindersPwWritten, Expr.looseBVarsBounded, Bool.and_eq_true] at hpw hlbb
+        simp only [Expr.fvarRange, Nat.max_le] at hfr
+        cases hty : annotateFinal fuel ctx false depth ty with
+        | error _ => simp only [hty] at h; exact nomatch h
+        | ok ty' =>
+          simp only [hty] at h
+          have htyEq := annotateFinal_eq_self_of_pwWritten fuel depth ty ty' hpw.1.2 hlbb.1 hfr.1 hty
+          subst ty'
+          rw [instantiate1FO_eq] at h
+          cases hb : annotateFinal fuel ctx false (depth + 1) (body.instantiate1 (.fvar depth ty) 0) with
+          | error _ => simp only [hb] at h; exact nomatch h
+          | ok body' =>
+            simp only [hb] at h
+            have hbEq := annotateFinal_eq_self_of_pwWritten fuel (depth + 1)
+              (body.instantiate1 (.fvar depth ty) 0) body'
+              (allBindersPwWritten_instantiate1_fvar depth ty body 0 hpw.2)
+              (looseBVarsBounded_instantiate1_fvar depth ty body 0 hlbb.2)
+              (fvarRange_instantiate1_fvar_le depth ty body 0 hfr.2) hb
+            subst body'
+            simp only [Bool.false_or, hpw.1.1, ↓reduceIte, abstract1FO_eq] at h
+            obtain rfl := SilentM.ok.inj h
+            rw [abstract1_instantiate1_fvar depth ty body 0 hlbb.2 hfr.2]
+    | lam ty body mb =>
+      simp only [annotateFinal, Bool.false_and, Bool.false_eq_true, ↓reduceIte,
+        exprMetaFO_fvarBound, clampDepthWithFO_fvarRange] at h
+      split at h
+      · rename_i hk
+        have hlt := (clampDepthFO_lt hk).2
+        cases hrec : annotateFinal fuel ctx false (clampDepthFO depth (.lam ty body mb))
+            (.lam ty body mb) with
+        | error _ => simp only [hrec] at h; exact nomatch h
+        | ok o =>
+          simp only [hrec] at h
+          split at h
+          · obtain rfl := SilentM.ok.inj h
+            exact annotateFinal_eq_self_of_pwWritten fuel _ (.lam ty body mb) o hpw hlbb
+              (fvarRange_le_of_fvarsLtDeep hlt) hrec
+          · exact nomatch h
+      · simp only [allBindersPwWritten, Expr.looseBVarsBounded, Bool.and_eq_true] at hpw hlbb
+        simp only [Expr.fvarRange, Nat.max_le] at hfr
+        cases hty : annotateFinal fuel ctx false depth ty with
+        | error _ => simp only [hty] at h; exact nomatch h
+        | ok ty' =>
+          simp only [hty] at h
+          have htyEq := annotateFinal_eq_self_of_pwWritten fuel depth ty ty' hpw.1.2 hlbb.1 hfr.1 hty
+          subst ty'
+          rw [instantiate1FO_eq] at h
+          cases hb : annotateFinal fuel ctx false (depth + 1) (body.instantiate1 (.fvar depth ty) 0) with
+          | error _ => simp only [hb] at h; exact nomatch h
+          | ok body' =>
+            simp only [hb] at h
+            have hbEq := annotateFinal_eq_self_of_pwWritten fuel (depth + 1)
+              (body.instantiate1 (.fvar depth ty) 0) body'
+              (allBindersPwWritten_instantiate1_fvar depth ty body 0 hpw.2)
+              (looseBVarsBounded_instantiate1_fvar depth ty body 0 hlbb.2)
+              (fvarRange_instantiate1_fvar_le depth ty body 0 hfr.2) hb
+            subst body'
+            simp only [Bool.false_or, hpw.1.1, ↓reduceIte, abstract1FO_eq] at h
+            obtain rfl := SilentM.ok.inj h
+            rw [abstract1_instantiate1_fvar depth ty body 0 hlbb.2 hfr.2]
+
+theorem fvarRange_eq_zero_of_hasFvar_false {e : KExpr} (h : e.hasFvar = false) :
+    e.fvarRange = 0 := by
+  induction e with
+  | bvar _ | sort _ | const _ _ | lit _ => rfl
+  | fvar _ _ _ => exact nomatch h
+  | app _ _ ihf iha =>
+    simp only [Expr.hasFvar, Bool.or_eq_false_iff] at h
+    simp [Expr.fvarRange, ihf h.1, iha h.2]
+  | lam _ _ _ iht ihb =>
+    simp only [Expr.hasFvar, Bool.or_eq_false_iff] at h
+    simp [Expr.fvarRange, iht h.1, ihb h.2]
+  | forallE _ _ _ iht ihb =>
+    simp only [Expr.hasFvar, Bool.or_eq_false_iff] at h
+    simp [Expr.fvarRange, iht h.1, ihb h.2]
+  | letE _ _ _ _ iht ihv ihb =>
+    simp only [Expr.hasFvar, Bool.or_eq_false_iff] at h
+    simp [Expr.fvarRange, iht h.1.1, ihv h.1.2, ihb h.2]
+  | proj _ _ _ ihe => exact ihe h
+
+/-! ## Section 5: Soundness of `checkOneRoleEqPure` into `Ix.Kernel.Binding.EqnValid` -/
+
+/-- The two minimal side conditions bridging `checkOneRoleEqPure` (on unmodified
+`ClaimVerify.lean`) to `Ix.Kernel.Binding.EqnValid`:
+1. `defeqSidePw`: for non-nullary `.defeq` equations, the codomain sort zero-ness inferred
+   by `Infer.lam` for `e.lhs` and `e.rhs` matches `e.level.zeronessOf`.
+2. `proofTyAnnotEq`: for `.proof` equations, `annotateFinal` leaves the stored proof
+   constant's positionally instantiated type unchanged (automatically discharged whenever
+   `allBindersPwWritten` holds on it via `annotateFinal_eq_self_of_pwWritten`). -/
+structure EqnCheckSideCond (ctx : FinalEnv .anon) (env : Env .anon) : Prop where
+  defeqSidePw : ∀ (r : Role) (e : Equation .anon),
+    roleSpecKindNat r = 5 → e ∈ eqnsOfRole r → e.hyps = [] → e.vars ≠ [] →
+    ∀ (side bt btt : KExpr) (v : KLevel),
+      (side = e.lhs ∨ side = e.rhs) →
+      Rules.Infer env .full e.vars.length side bt →
+      Rules.Infer env .io e.vars.length bt btt →
+      Rules.Red env e.vars.length btt (.sort v) →
+      v.zeronessOf = e.level.zeronessOf
+  proofTyAnnotEq : ∀ (r : Role) (e : Equation .anon) (k : KKey) (ci : ConstantInfo .anon)
+      (tyA : KExpr),
+    roleSpecKindNat r = 5 → e ∈ eqnsOfRole r →
+    env.find? k = some ci →
+    ci.isTowerEntry = false →
+    roleSpecLevels r = some ci.toConstantVal.levelParams.length →
+    annotateFinal claimKernelFuel ctx false 0
+      (posOf ci.toConstantVal.levelParams ci.toConstantVal.type) = .ok tyA →
+    tyA = posOf ci.toConstantVal.levelParams ci.toConstantVal.type
+
+/-- Sufficient syntactic condition discharging `EqnCheckSideCond.proofTyAnnotEq` from
+`EnvWF env` and `allBindersPwWritten` on the stored proof constant's type. -/
+theorem proofTyAnnotEq_of_pwWritten {ctx : FinalEnv .anon} {env : Env .anon}
+    (hwf : EnvWF env) {k : KKey} {ci : ConstantInfo .anon} {tyA : KExpr}
+    (hf : env.find? k = some ci)
+    (hpw : allBindersPwWritten (posOf ci.toConstantVal.levelParams ci.toConstantVal.type) = true)
+    (hann : annotateFinal claimKernelFuel ctx false 0
+      (posOf ci.toConstantVal.levelParams ci.toConstantVal.type) = .ok tyA) :
+    tyA = posOf ci.toConstantVal.levelParams ci.toConstantVal.type := by
+  have hwfC := hwf ci (List.mem_of_find?_eq_some hf)
+  have hfv : (posOf ci.toConstantVal.levelParams ci.toConstantVal.type).hasFvar = false := by
+    unfold posOf
+    rw [hasFvar_instLevels]
+    exact hwfC.1
+  have hlbb : (posOf ci.toConstantVal.levelParams ci.toConstantVal.type).looseBVarsBounded 0 = true := by
+    unfold posOf
+    rw [looseBVarsBounded_instLevels]
+    exact hwfC.2.2.2.1
+  exact annotateFinal_eq_self_of_pwWritten claimKernelFuel 0 _ tyA hpw hlbb
+    (Nat.le_of_eq (fvarRange_eq_zero_of_hasFvar_false hfv)) hann
+
+private theorem proofEvidenceConstVal?_inv {o : Option (ConstantInfo .anon)} {cv : ConstantVal .anon}
+    (h : proofEvidenceConstVal? o = some cv) :
+    ∃ ci, o = some ci ∧ ci.toConstantVal = cv ∧ ci.isTowerEntry = false := by
+  cases o with
+  | none => cases h
+  | some ci =>
+    cases ci with
+    | thmInfo cv' val =>
+      simp only [proofEvidenceConstVal?, Option.some.injEq] at h
+      subst h
+      exact ⟨.thmInfo cv' val, rfl, rfl, rfl⟩
+    | defnInfo cv' val hint =>
+      cases hint with
+      | «opaque» =>
+        simp only [proofEvidenceConstVal?, Option.some.injEq] at h
+        subst h
+        exact ⟨.defnInfo cv' val .opaque, rfl, rfl, rfl⟩
+      | «abbrev» | regular _ => simp [proofEvidenceConstVal?] at h
+    | axiomInfo _ | indInfo _ _ | ctorInfo _ _ _ | recInfo _ _ _ _ | projInfo _ =>
+      simp [proofEvidenceConstVal?] at h
+
+/-- **Soundness of `ClaimVerify.checkOneRoleEqPure` into `Ix.Kernel.Binding.EqnValid`**:
+turns an accepted `.defeq` or `.proof` check on an equation of role `r` into `EqnValid env r eq`. -/
+theorem checkOneRoleEqPure_sound {env : Env .anon} {ctx : FinalEnv .anon}
+    (hfa : FinalEnvAgree env ctx)
+    (hfind : ∀ k, finalFind? ctx.trie k = env.find? k)
+    (hwf : EnvWF env) (hrc : RecCtorsResolved env) (hnop : NatOpGuardInv env)
+    (heqA : env.find? eqName = some eqA)
+    (hside : EqnCheckSideCond ctx env)
+    {r : Role} {lv : Nat} {ty : KExpr} {eqs : List (Equation .anon)}
+    (hspec : r.spec (md := .anon) = .eqns lv ty eqs)
+    {eq : Equation .anon} (hmem : eq ∈ eqs)
+    {ev : Evidence (Key .anon × KExpr)}
+    (hchk : checkOneRoleEqPure ctx lv eq ev = true) :
+    EqnValid env r eq := by
+  have h5 : roleSpecKindNat r = 5 := (roleSpecKindNat_eq_5_iff r).mpr ⟨lv, ty, eqs, hspec⟩
+  have heqsR : eqnsOfRole r = eqs := by simp [eqnsOfRole, hspec]
+  have hmemR : eq ∈ eqnsOfRole r := by rw [heqsR]; exact hmem
+  have hlvR : roleSpecLevels r = some lv := by
+    simp [roleSpecLevels, specDecl, hspec]
+  have hatom : eqnAtomsOk eq = true :=
+    List.all_eq_true.mp (all_role_eqns_atomsOk r) eq hmemR
+  unfold checkOneRoleEqPure at hchk
+  dsimp only at hchk
+  cases hguard : guardClosedExpr ctx (levelParamsRange lv)
+      (closeRoleTelescopePure false (listAppendExpr eq.vars eq.hyps)
+        (.app (.app (.app (.const eqName [eq.level]) eq.carrier) eq.lhs) eq.rhs)) with
+  | false => simp only [hguard] at hchk; cases hchk
+  | true =>
+    simp only [hguard] at hchk
+    have hstmtRes : (closeRoleTelescopePure false (listAppendExpr eq.vars eq.hyps)
+        (.app (.app (.app (.const eqName [eq.level]) eq.carrier) eq.lhs) eq.rhs)).constsResolve env = true := by
+      unfold guardClosedExpr at hguard
+      simp only [Bool.and_eq_true] at hguard
+      exact constsResolveFinal_implies_constsResolve hfind hfa.hasNat hfa.hasStr hguard.2
+    cases hann : annotateFinal claimKernelFuel ctx false 0
+        (closeRoleTelescopePure false (listAppendExpr eq.vars eq.hyps)
+          (.app (.app (.app (.const eqName [eq.level]) eq.carrier) eq.lhs) eq.rhs)) with
+    | error _ => simp only [hann] at hchk; cases hchk
+    | ok stmtA =>
+      simp only [hann] at hchk
+      obtain ⟨hannR, hstmtARes⟩ := annotateFinal_sound hfa hwf hrc hnop hstmtRes hann
+      cases hinf : inferFinal claimKernelFuel ctx 0 stmtA with
+      | error _ => simp only [hinf] at hchk; cases hchk
+      | ok sTy =>
+        simp only [hinf] at hchk
+        obtain ⟨hinfR, _⟩ := inferFinal_sound hfa hwf hrc hnop hstmtARes hinf
+        have hstmtEq : stmtA = eqnsStmtExact eq :=
+          stmtA_eq_eqnsStmtExact heqA hatom hannR hinfR
+        cases hsort : ensureSortFinal claimKernelFuel ctx 0 sTy with
+        | error _ => simp only [hsort] at hchk; cases hchk
+        | ok _ =>
+          simp only [hsort] at hchk
+          cases ev with
+          | defeq =>
+            unfold checkOneRoleEqDefeq at hchk
+            cases hhyps : eq.hyps with
+            | cons _ _ => simp only [hhyps] at hchk; cases hchk
+            | nil =>
+              simp only [hhyps] at hchk
+              cases hgl : guardClosedExpr ctx (levelParamsRange lv)
+                  (closeRoleTelescopePure true eq.vars eq.lhs) with
+              | false => simp only [hgl] at hchk; cases hchk
+              | true =>
+                simp only [hgl] at hchk
+                cases hgr : guardClosedExpr ctx (levelParamsRange lv)
+                    (closeRoleTelescopePure true eq.vars eq.rhs) with
+                | false => simp only [hgr] at hchk; cases hchk
+                | true =>
+                  simp only [hgr] at hchk
+                  have hlhsRes : (closeRoleTelescopePure true eq.vars eq.lhs).constsResolve env = true := by
+                    unfold guardClosedExpr at hgl; simp only [Bool.and_eq_true] at hgl
+                    exact constsResolveFinal_implies_constsResolve hfind hfa.hasNat hfa.hasStr hgl.2
+                  have hrhsRes : (closeRoleTelescopePure true eq.vars eq.rhs).constsResolve env = true := by
+                    unfold guardClosedExpr at hgr; simp only [Bool.and_eq_true] at hgr
+                    exact constsResolveFinal_implies_constsResolve hfind hfa.hasNat hfa.hasStr hgr.2
+                  cases hanL : annotateFinal claimKernelFuel ctx false 0
+                      (closeRoleTelescopePure true eq.vars eq.lhs) with
+                  | error _ => simp only [hanL] at hchk; cases hchk
+                  | ok lA =>
+                    simp only [hanL] at hchk
+                    cases hanR : annotateFinal claimKernelFuel ctx false 0
+                        (closeRoleTelescopePure true eq.vars eq.rhs) with
+                    | error _ => simp only [hanR] at hchk; cases hchk
+                    | ok rA =>
+                      simp only [hanR] at hchk
+                      obtain ⟨hanLR, hlARes⟩ := annotateFinal_sound hfa hwf hrc hnop hlhsRes hanL
+                      obtain ⟨hanRR, hrARes⟩ := annotateFinal_sound hfa hwf hrc hnop hrhsRes hanR
+                      cases hiL : inferFinal claimKernelFuel ctx 0 lA with
+                      | error _ => simp only [hiL] at hchk; cases hchk
+                      | ok lTy =>
+                        simp only [hiL] at hchk
+                        cases hiR : inferFinal claimKernelFuel ctx 0 rA with
+                        | error _ => simp only [hiR] at hchk; cases hchk
+                        | ok rTy =>
+                          simp only [hiR] at hchk
+                          obtain ⟨hiLR, _⟩ := inferFinal_sound hfa hwf hrc hnop hlARes hiL
+                          obtain ⟨hiRR, _⟩ := inferFinal_sound hfa hwf hrc hnop hrARes hiR
+                          cases hdT : isDefEqFinal claimKernelFuel ctx 0 lTy rTy with
+                          | error _ => simp only [hdT] at hchk; cases hchk
+                          | ok eqTy =>
+                            simp only [hdT] at hchk
+                            cases eqTy with
+                            | false => cases hchk
+                            | true =>
+                              dsimp only at hchk
+                              cases hdV : isDefEqFinal claimKernelFuel ctx 0 lA rA with
+                              | error _ => simp only [hdV] at hchk; cases hchk
+                              | ok eqVal =>
+                                simp only [hdV] at hchk
+                                cases eqVal with
+                                | false => cases hchk
+                                | true =>
+                                  have hdeLR : Rules.DefEq env 0 lA rA :=
+                                    isDefEqFinal_sound hfa hwf hrc hnop hlARes hrARes hdV
+                                  simp only [eqnAtomsOk, Bool.and_eq_true] at hatom
+                                  rw [closeRoleTelescopePure_eq] at hanLR hanRR
+                                  obtain ⟨pL, hmapL, rfl⟩ :=
+                                    annot_foldTelescope_inv true eq.vars 0 eq.lhs lA hatom.1.2 hanLR
+                                  obtain ⟨pR, hmapR, rfl⟩ :=
+                                    annot_foldTelescope_inv true eq.vars 0 eq.rhs rA hatom.2 hanRR
+                                  refine Or.inl ⟨by simp [hhyps], ?_⟩
+                                  rw [eqnsSideExact_eq_foldTelescope, eqnsSideExact_eq_foldTelescope]
+                                  cases hvars : eq.vars with
+                                  | nil =>
+                                    have hpLnil : pL = [] := List.map_eq_nil_iff.mp (hmapL.trans hvars)
+                                    have hpRnil : pR = [] := List.map_eq_nil_iff.mp (hmapR.trans hvars)
+                                    subst hpLnil; subst hpRnil
+                                    exact hdeLR
+                                  | cons _ _ =>
+                                    have hneVars : eq.vars ≠ [] := by rw [hvars]; simp
+                                    have hneL : pL ≠ [] := fun h => hneVars (by rw [← hmapL, h]; rfl)
+                                    have hneR : pR ≠ [] := fun h => hneVars (by rw [← hmapR, h]; rfl)
+                                    have hokL : teleAtomsOk 0 (pL.map Prod.fst) eq.lhs = true := by
+                                      rw [hmapL]; exact hatom.1.2
+                                    have hokR : teleAtomsOk 0 (pR.map Prod.fst) eq.rhs = true := by
+                                      rw [hmapR]; exact hatom.2
+                                    obtain ⟨pwL, btL, bttL, vL, hpLeq, hIbtL, hIbttL, hRvL, hvzL⟩ :=
+                                      infer_lam_foldTelescopeMetas_inv pL 0 eq.lhs lTy hneL hokL hiLR
+                                    obtain ⟨pwR, btR, bttR, vR, hpReq, hIbtR, hIbttR, hRvR, hvzR⟩ :=
+                                      infer_lam_foldTelescopeMetas_inv pR 0 eq.rhs rTy hneR hokR hiRR
+                                    have hlenL : pL.length = eq.vars.length := by
+                                      rw [← hmapL, List.length_map]
+                                    have hlenR : pR.length = eq.vars.length := by
+                                      rw [← hmapR, List.length_map]
+                                    rw [Nat.zero_add, hlenL] at hIbtL hIbttL hRvL
+                                    rw [Nat.zero_add, hlenR] at hIbtR hIbttR hRvR
+                                    have hpwL : pwL = eq.level.zeronessOf :=
+                                      hvzL.symm.trans (hside.defeqSidePw r eq h5 hmemR hhyps hneVars
+                                        eq.lhs btL bttL vL (Or.inl rfl) hIbtL hIbttL hRvL)
+                                    have hpwR : pwR = eq.level.zeronessOf :=
+                                      hvzR.symm.trans (hside.defeqSidePw r eq h5 hmemR hhyps hneVars
+                                        eq.rhs btR bttR vR (Or.inr rfl) hIbtR hIbttR hRvR)
+                                    rw [hpLeq, hmapL, hpwL, foldTelescopeMetas_uniform] at hdeLR
+                                    rw [hpReq, hmapR, hpwR, foldTelescopeMetas_uniform] at hdeLR
+                                    simpa [bmeta, hvars] using hdeLR
+          | proof p =>
+            unfold checkOneRoleEqProof at hchk
+            cases hcv : proofEvidenceConstVal? (finalFind? ctx.trie p.1) with
+            | none => simp only [hcv] at hchk; cases hchk
+            | some cv =>
+              simp only [hcv] at hchk
+              obtain ⟨ci, hciFind, hciCv, hciNt⟩ := proofEvidenceConstVal?_inv hcv
+              rw [hfind] at hciFind
+              cases hbeq : Nat.beq cv.levelParams.length lv with
+              | false => simp only [hbeq] at hchk; cases hchk
+              | true =>
+                simp only [hbeq] at hchk
+                have hlen : cv.levelParams.length = lv := Nat.eq_of_beq_eq_true hbeq
+                have hthmEq :
+                    exprInstLevelParamsFO cv.levelParams (levelParamsAsLevels (levelParamsRange lv)) cv.type =
+                      posOf ci.toConstantVal.levelParams ci.toConstantVal.type := by
+                  rw [exprInstLevelParamsFO_eq, levelParamsAsLevels_eq, levelParamsRange_eq, ← hlen]
+                  rw [← hciCv]
+                  rfl
+                rw [hthmEq] at hchk
+                have hwfC := hwf ci (List.mem_of_find?_eq_some hciFind)
+                have hthmRes :
+                    (posOf ci.toConstantVal.levelParams ci.toConstantVal.type).constsResolve env = true := by
+                  unfold posOf
+                  rw [constsResolve_instantiateLevelParams]
+                  exact hwfC.2.2.1
+                cases hanTy : annotateFinal claimKernelFuel ctx false 0
+                    (posOf ci.toConstantVal.levelParams ci.toConstantVal.type) with
+                | error _ => simp only [hanTy] at hchk; cases hchk
+                | ok tyA =>
+                  simp only [hanTy] at hchk
+                  obtain ⟨_, htyARes⟩ := annotateFinal_sound hfa hwf hrc hnop hthmRes hanTy
+                  cases hanVal : annotateFinal claimKernelFuel ctx false 0
+                      (exprInstLevelParamsFO cv.levelParams (levelParamsAsLevels (levelParamsRange lv)) p.2) with
+                  | error _ => simp only [hanVal] at hchk; cases hchk
+                  | ok valA =>
+                    simp only [hanVal] at hchk
+                    cases hiVal : inferFinal claimKernelFuel ctx 0 valA with
+                    | error _ => simp only [hiVal] at hchk; cases hchk
+                    | ok _ =>
+                      simp only [hiVal] at hchk
+                      cases hdTy : isDefEqFinal claimKernelFuel ctx 0 tyA stmtA with
+                      | error _ => simp only [hdTy] at hchk; cases hchk
+                      | ok eqTy =>
+                        simp only [hdTy] at hchk
+                        cases eqTy with
+                        | false => cases hchk
+                        | true =>
+                          have hdeTy : Rules.DefEq env 0 tyA stmtA :=
+                            isDefEqFinal_sound hfa hwf hrc hnop htyARes hstmtARes hdTy
+                          have hlvCi : roleSpecLevels r = some ci.toConstantVal.levelParams.length := by
+                            rw [hciCv, hlen]; exact hlvR
+                          have htyAEq : tyA = posOf ci.toConstantVal.levelParams ci.toConstantVal.type :=
+                            hside.proofTyAnnotEq r eq p.1 ci tyA h5 hmemR hciFind hciNt hlvCi hanTy
+                          rw [htyAEq, hstmtEq] at hdeTy
+                          exact Or.inr ⟨p.1, ci, hciFind, hciNt, hlvCi, hdeTy⟩
+
+/-! ## Section 6: `BaseKit`, `Shapes (· < 77)`, and `PrimEqnEnv` assembly -/
+
+/-- Every equation-specified role (`roleSpecKindNat r = 5`) is present in `rt.bound`. -/
+def AllEqnsBound (rt : WRoleTable) : Prop :=
+  ∀ r : Role, roleSpecKindNat r = 5 → ∃ b ∈ rt.bound, b.roleIdx = roleIdx r
+
+/-- Role, basis, `Nat`-operation, `Bool`, `Iff`, and `Nonempty` shape pins not yet
+validated by `ClaimVerify.verifyBindingCircuit`.
+The seven string/char/list literal support types and `natLitSupported` are NOT
+repeated here — they are discharged directly from `ctx.hasStr = true`. -/
+structure BindingRoleShapes (env : Env .anon) : Prop where
+  eqStored : env.find? eqName = some eqA
+  eqReflStored : env.find? eqReflName = some eqReflA
+  natStored : env.find? natName = some natA
+  natZeroStored : env.find? natZeroName = some natZeroA
+  natSuccStored : env.find? natSuccName = some natSuccA
+  natPredOk : natOpStoredOk env natPredName = true
+  natOpsOk : ∀ r : Role, (.role r : KKey) ∈ Rules.natBinOpNames →
+    natOpStoredOk env (.role r) = true
+  boolPinned : BoolPinned env
+  boolCtorsStored : BoolCtorsStored env
+  boolCtorsTyped : BoolCtorsTyped env
+  iffPinned : IffPinned env
+  nonemptyPinned : NonemptyPinned env
+  eqnsRoleTys : ∀ r : Role, 46 ≤ groupOf r → roleSpecKindNat r = 5 →
+    RoleExactTy env r ∧ ∀ ar ∈ eqnsAnchorsOf r, RoleExactTy env ar
+  walkedAnchorTys : ∀ r : Role, 46 ≤ groupOf r → roleSpecKindNat r = 1 →
+    anchorWalked r = true → RoleExactTy env r
+
+/-- Assemble `Ix.Kernel.Binding.BaseKit env` from `FinalEnvAgree`, `EnvWF`,
+`ctx.hasStr = true` (discharging `natLitSupported`), and `BindingRoleShapes env`. -/
+theorem baseKit_of_finalEnv {env : Env .anon} {ctx : FinalEnv .anon}
+    (hfa : FinalEnvAgree env ctx) (hwf : EnvWF env)
+    (hstr : ctx.hasStr = true) (hbr : BindingRoleShapes env) :
+    BaseKit env where
+  storeClosed := StoreClosed.of_envWF hwf
+  wf := hwf
+  eqStored := hbr.eqStored
+  eqReflStored := hbr.eqReflStored
+  natStored := hbr.natStored
+  natZeroStored := hbr.natZeroStored
+  natSuccStored := hbr.natSuccStored
+  natLit := (strLitSupported_unpack (hfa.hasStr.symm.trans hstr)).1
+  natPredOk := hbr.natPredOk
+  natOpsOk := hbr.natOpsOk
+  boolPinned := hbr.boolPinned
+  boolCtorsStored := hbr.boolCtorsStored
+  boolCtorsTyped := hbr.boolCtorsTyped
+
+/-- Assemble `Ix.Kernel.Binding.Shapes (· < 77) env` from `checkRoleEquationsPure`,
+`ctx.hasStr = true`, `AllEqnsBound rt`, `BindingRoleShapes env`, and `EqnCheckSideCond ctx env`. -/
+theorem shapes_of_checkRoleEquationsPure {env : Env .anon} {ctx : FinalEnv .anon}
+    {rt : WRoleTable} {evs : Evidences .anon}
+    (hfa : FinalEnvAgree env ctx)
+    (hfind : ∀ k, finalFind? ctx.trie k = env.find? k)
+    (hwf : EnvWF env) (hrc : RecCtorsResolved env) (hnop : NatOpGuardInv env)
+    (hstr : ctx.hasStr = true)
+    (hall : AllEqnsBound rt)
+    (hbr : BindingRoleShapes env)
+    (hside : EqnCheckSideCond ctx env)
+    (hchk : checkRoleEquationsPure ctx rt evs = true) :
+    Shapes (· < 77) env := by
+  have hsup : strLitSupported env = true := hfa.hasStr.symm.trans hstr
+  obtain ⟨_, hStrOk, hSolOk, hListOk, hNilOk, hConsOk, hCharOk, hConOk⟩ :=
+    strLitSupported_unpack hsup
+  exact {
+    bool := fun _ => ⟨hbr.boolPinned, hbr.boolCtorsStored, hbr.boolCtorsTyped⟩
+    char := fun _ => hCharOk
+    string := fun _ => hStrOk
+    list := fun _ => ⟨hListOk, hNilOk, hConsOk⟩
+    charOfNat := fun _ => hConOk
+    stringOfList := fun _ => hSolOk
+    iff := fun _ => hbr.iffPinned
+    nonempty := fun _ => hbr.nonemptyPinned
+    eqns := fun r h46 _ =>
+      ⟨fun h5 => by
+        obtain ⟨hty, hanc⟩ := hbr.eqnsRoleTys r h46 h5
+        obtain ⟨lv, ty, eqs, hspec⟩ := (roleSpecKindNat_eq_5_iff r).mp h5
+        have heqsR : eqnsOfRole r = eqs := by simp [eqnsOfRole, hspec]
+        refine ⟨hty, hanc, fun eq hmem => ?_⟩
+        rw [heqsR] at hmem
+        obtain ⟨ev, hev⟩ := checkRoleEquationsPure_mem hchk hspec (hall r h5) eq hmem
+        exact checkOneRoleEqPure_sound hfa hfind hwf hrc hnop hbr.eqStored hside hspec hmem hev,
+       fun h1 haw => hbr.walkedAnchorTys r h46 h1 haw⟩ }
+
+/-- Certified `Int` primitive equation reductions from `checkRoleEquationsPure`. -/
+theorem intPrimEqns_of_checkRoleEquationsPure {env : Env .anon} {ctx : FinalEnv .anon}
+    {rt : WRoleTable} {evs : Evidences .anon}
+    (hfa : FinalEnvAgree env ctx)
+    (hfind : ∀ k, finalFind? ctx.trie k = env.find? k)
+    (hwf : EnvWF env) (hrc : RecCtorsResolved env) (hnop : NatOpGuardInv env)
+    (hstr : ctx.hasStr = true)
+    (hall : AllEqnsBound rt)
+    (hbr : BindingRoleShapes env)
+    (hside : EqnCheckSideCond ctx env)
+    (hchk : checkRoleEquationsPure ctx rt evs = true) :
+    IntPrimEqns env :=
+  intPrimEqns_of_shapes (baseKit_of_finalEnv hfa hwf hstr hbr)
+    (shapes_of_checkRoleEquationsPure hfa hfind hwf hrc hnop hstr hall hbr hside hchk)
+
+/-- Certified `String`/`Char` primitive equation reductions from `checkRoleEquationsPure`. -/
+theorem strPrimEqns_of_checkRoleEquationsPure {env : Env .anon} {ctx : FinalEnv .anon}
+    {rt : WRoleTable} {evs : Evidences .anon}
+    (hfa : FinalEnvAgree env ctx)
+    (hfind : ∀ k, finalFind? ctx.trie k = env.find? k)
+    (hwf : EnvWF env) (hrc : RecCtorsResolved env) (hnop : NatOpGuardInv env)
+    (hstr : ctx.hasStr = true)
+    (hall : AllEqnsBound rt)
+    (hbr : BindingRoleShapes env)
+    (hside : EqnCheckSideCond ctx env)
+    (hchk : checkRoleEquationsPure ctx rt evs = true) :
+    StrPrimEqns env :=
+  strPrimEqns_of_shapes (baseKit_of_finalEnv hfa hwf hstr hbr) (hfa.hasStr.symm.trans hstr)
+    (shapes_of_checkRoleEquationsPure hfa hfind hwf hrc hnop hstr hall hbr hside hchk)
+
+/-- Certified complete `PrimEqnEnv env` (`Int`, `String`/`Char`, and `BitVec` — all 18
+equation-specified native operations) from `checkRoleEquationsPure`. -/
+theorem primEqnEnv_of_checkRoleEquationsPure {env : Env .anon} {ctx : FinalEnv .anon}
+    {rt : WRoleTable} {evs : Evidences .anon}
+    (hfa : FinalEnvAgree env ctx)
+    (hfind : ∀ k, finalFind? ctx.trie k = env.find? k)
+    (hwf : EnvWF env) (hrc : RecCtorsResolved env) (hnop : NatOpGuardInv env)
+    (hstr : ctx.hasStr = true)
+    (hall : AllEqnsBound rt)
+    (hbr : BindingRoleShapes env)
+    (hside : EqnCheckSideCond ctx env)
+    (hchk : checkRoleEquationsPure ctx rt evs = true) :
+    PrimEqnEnv env :=
+  primEqnEnv_of_shapes (baseKit_of_finalEnv hfa hwf hstr hbr) (hfa.hasStr.symm.trans hstr)
+    (shapes_of_checkRoleEquationsPure hfa hfind hwf hrc hnop hstr hall hbr hside hchk)
+
+/-- End-to-end `PrimEqnEnv env` from `ClaimVerify.runCertifiedKernelTrie` +
+`ClaimVerify.checkRoleEquationsPure` in any set theory `V`. -/
+theorem primEqnEnv_of_runCertifiedKernelTrie (V : Type w) [SetTheory V]
+    {pre : Bool} {ev : Evidences .anon} {ds : List (Declaration .anon)}
+    {ctx : FinalEnv .anon} {env : Env .anon} {rt : WRoleTable}
+    (hrun : runCertifiedKernelTrie pre ev ds = some (ctx, env))
+    (hchk : checkRoleEquationsPure ctx rt ev = true)
+    (hstr : ctx.hasStr = true)
+    (hall : AllEqnsBound rt)
+    (hbr : BindingRoleShapes env)
+    (hside : EqnCheckSideCond ctx env) :
+    PrimEqnEnv env := by
+  obtain ⟨_, hfa, hfind, hwf, _, hrc, hnop, _⟩ := runCertifiedKernelTrie_facts V hrun
+  exact primEqnEnv_of_checkRoleEquationsPure hfa hfind hwf hrc hnop hstr hall hbr hside hchk
+
+private theorem runCertifiedKernelTrie_facts_prod (V : Type w) [SetTheory V]
+    {pre : Bool} {ev : Evidences .anon} {ds : List (Declaration .anon)}
+    {res : FinalEnv .anon × Env .anon}
+    (h : runCertifiedKernelTrie pre ev ds = some res) :
+    FinalTrieInv res.1.trie ∧
+    FinalEnvAgree res.2 res.1 ∧
+    (∀ k, finalFind? res.1.trie k = res.2.find? k) ∧
+    EnvWF res.2 ∧
+    StoreClosed res.2 ∧
+    RecCtorsResolved res.2 ∧
+    NatOpGuardInv res.2 ∧
+    EnvModelT V .verified res.2 := by
+  cases res with
+  | mk ctx env => exact runCertifiedKernelTrie_facts V h
+
+/-- End-to-end `PrimEqnEnv env` from `ClaimVerify.verifyBindingCircuit validator payload = 1`:
+extracts the checked `(rt, ctx, env)` produced by the circuit and supplies `PrimEqnEnv env`
+whenever the extracted frontier satisfies `ctx.hasStr = true`, `AllEqnsBound rt`,
+`BindingRoleShapes env`, and `EqnCheckSideCond ctx env`. -/
+theorem primEqnEnv_of_verifyBindingCircuit (V : Type w) [SetTheory V]
+    {validator : Nat} {payload : ByteList}
+    (h : verifyBindingCircuit validator payload = 1)
+    (hOk : ∀ rt ctx env,
+      FinalEnvAgree env ctx →
+      (∀ k, finalFind? ctx.trie k = env.find? k) →
+      EnvWF env →
+      ctx.hasStr = true ∧ AllEqnsBound rt ∧ BindingRoleShapes env ∧ EqnCheckSideCond ctx env) :
+    ∃ (rt : WRoleTable) (ctx : FinalEnv .anon) (env : Env .anon),
+      AllEqnsBound rt ∧
+      FinalEnvAgree env ctx ∧
+      EnvModelT V .verified env ∧
+      PrimEqnEnv env := by
+  unfold verifyBindingCircuit at h
+  repeat any_goals (first
+    | split at h
+    | exact absurd h (by decide)
+    | (dsimp only at h; split at h))
+  all_goals
+    have hrun := ‹runCertifiedKernelTrie _ _ _ = some _›
+    have hchk := ‹checkRoleEquationsPure _ _ _ = true›
+    obtain ⟨_, hfa, hfind, hwf, _, hrc, hnop, hm⟩ := runCertifiedKernelTrie_facts_prod V hrun
+    obtain ⟨hstr, hall, hbr, hside⟩ := hOk ‹WRoleTable› _ _ hfa hfind hwf
+    exact ⟨‹WRoleTable›, _, _, hall, hfa, hm,
+      primEqnEnv_of_checkRoleEquationsPure hfa hfind hwf hrc hnop hstr hall hbr hside hchk⟩
+
+/-! ## Section 7: Axiom Audit Fences -/
+
+/-- info: 'IxCCAiur.IxVM.PrimEqnsBridge.intPrimEqns_of_checkRoleEquationsPure' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms intPrimEqns_of_checkRoleEquationsPure
+
+/-- info: 'IxCCAiur.IxVM.PrimEqnsBridge.strPrimEqns_of_checkRoleEquationsPure' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms strPrimEqns_of_checkRoleEquationsPure
+
+/-- info: 'IxCCAiur.IxVM.PrimEqnsBridge.primEqnEnv_of_checkRoleEquationsPure' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms primEqnEnv_of_checkRoleEquationsPure
+
+/-- info: 'IxCCAiur.IxVM.PrimEqnsBridge.primEqnEnv_of_runCertifiedKernelTrie' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms primEqnEnv_of_runCertifiedKernelTrie
+
+/-- info: 'IxCCAiur.IxVM.PrimEqnsBridge.primEqnEnv_of_verifyBindingCircuit' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms primEqnEnv_of_verifyBindingCircuit
+
+end IxCCAiur.IxVM.PrimEqnsBridge
