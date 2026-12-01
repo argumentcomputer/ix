@@ -540,11 +540,24 @@ IxCCAiur/.lake/build/bin/ixcc-aiur "$work/terminal.ixe" \
   -o "$work/terminal.ixa" --advice-out "$work/advice.ixa" --stats
 ```
 
-At `fea122372`, the closure export produced 7,523 constants. The second
-command-line tool exited at `anf: defun.budget` with 10 dispatchers of
-2,326 alternatives. It produced no circuit. A deployable entry also needs
-to fix the reviewed key and configuration and obtain its private inputs
-from the stage witness channels, leaving only the two statement limbs public.
+Previously (at `fea122372`), the closure export produced 7,523 constants and
+`ixcc-aiur` exited at `anf: defun.budget` with 10 dispatchers of 2,326
+alternatives. With the `Anf` producer fixes (`recStarUnfoldRound`, active
+specialization candidate filtering with duplicate-key guard), exhaustive
+two-arm matches in `KzgPackedPure`/`KzgWire`, and the polynomial-time
+`TypedRep`/`TypedLower` fixes (visited-set reachability, non-unrolling
+data coercion, and deduplicated `freeCodeNames`), the closure export (`7,498`
+constants) now clears the entire `IxCC` certified front half (`235` FIR
+functions, `207` constructors, `1` export in `~35.5 s`) and fails fast in
+`TypedLower` (`< 1 s`) at `literal 52435875175126190479447740508185965837690552500527637822603658699938581184513 ≥ 2^56`
+(`bls12381FrModulus`). It still produces no circuit because
+`PairingPure.verifyTerminalBLS12381Filecoin` is a pure-Lean specification
+entry containing arbitrary-precision `Nat` constants (`≥ 2^56`) and structured
+inputs rather than a `< 2^56` witness-IO circuit entry; a deployable entry
+also needs to fix the reviewed key and configuration and obtain its private
+inputs from the stage witness channels, leaving only the two statement limbs
+public (for the measured `2^21`-domain direct native-`Fr` BLS12-381 terminal
+pairing PLONK circuit, see `scripts/bls12_381_terminal_measure.sh`).
 
 ### Fermat's Margin Note 256-Byte Groth16 Demo (Pure Rust + Certified `IxCC` x86-64 ELF)
 

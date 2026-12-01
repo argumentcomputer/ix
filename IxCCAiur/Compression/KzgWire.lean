@@ -1794,24 +1794,47 @@ def packAccumulatorChunks (c : CurveParams) (A B : G1Point) : FList :=
 
 /-- Unified multi-curve accumulator chunk unpacker. -/
 def unpackAccumulatorChunks (c : CurveParams) (xs : FList) : Nat × G1Point × G1Point :=
+  let fail := (0, g1Inf, g1Inf)
   if c.g1ByteLen == 32 then
     match xs with
-    | .cons c0 (.cons c1 (.cons c2 (.cons c3 .nil))) =>
-      unpackAccumulator4 c { c0, c1, c2, c3 }
-    | _ => (0, g1Inf, g1Inf)
+    | .nil => fail
+    | .cons c0 r0 => match r0 with
+      | .nil => fail
+      | .cons c1 r1 => match r1 with
+        | .nil => fail
+        | .cons c2 r2 => match r2 with
+          | .nil => fail
+          | .cons c3 r3 => match r3 with
+            | .nil => unpackAccumulator4 c { c0, c1, c2, c3 }
+            | .cons _ _ => fail
   else if c.g1ByteLen == 48 then
     match xs with
-    | .cons c0 (.cons c1 (.cons c2 (.cons c3 (.cons c4 (.cons c5 .nil))))) =>
-      unpackAccumulator6 c { c0, c1, c2, c3, c4, c5 }
-    | _ => (0, g1Inf, g1Inf)
+    | .nil => fail
+    | .cons c0 r0 => match r0 with
+      | .nil => fail
+      | .cons c1 r1 => match r1 with
+        | .nil => fail
+        | .cons c2 r2 => match r2 with
+          | .nil => fail
+          | .cons c3 r3 => match r3 with
+            | .nil => fail
+            | .cons c4 r4 => match r4 with
+              | .nil => fail
+              | .cons c5 r5 => match r5 with
+                | .nil => unpackAccumulator6 c { c0, c1, c2, c3, c4, c5 }
+                | .cons _ _ => fail
   else
     match xs with
-    | .cons a (.cons b .nil) =>
-      let pa := g1FromBytes c (natToLeBytes c.g1ByteLen a)
-      let pb := g1FromBytes c (natToLeBytes c.g1ByteLen b)
-      if pa.ok == 1 && pb.ok == 1 then (1, pa.point, pb.point)
-      else (0, g1Inf, g1Inf)
-    | _ => (0, g1Inf, g1Inf)
+    | .nil => fail
+    | .cons a r0 => match r0 with
+      | .nil => fail
+      | .cons b r1 => match r1 with
+        | .nil =>
+          let pa := g1FromBytes c (natToLeBytes c.g1ByteLen a)
+          let pb := g1FromBytes c (natToLeBytes c.g1ByteLen b)
+          if pa.ok == 1 && pb.ok == 1 then (1, pa.point, pb.point)
+          else fail
+        | .cons _ _ => fail
 
 /-! ## Section 5: Exact BLAKE3 Hash, 96-Byte XOF & `KzgTranscript` -/
 
