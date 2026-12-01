@@ -1603,9 +1603,11 @@ impl Backend for Formal {
           owned,
           &eager_record,
         );
+        // Avoid full re-execution on coarse claims pruning <15%, keeping full
+        // lazy-assumed pruning on fine/Mathlib shards.
         if extracted.installed_count > 0
           && extracted.needed.len().saturating_mul(100)
-            < extracted.installed_count.saturating_mul(95)
+            < extracted.installed_count.saturating_mul(85)
         {
           let demanded_raw = extracted.demanded_raw;
           let installed_count = extracted.installed_count;
