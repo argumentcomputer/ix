@@ -1217,4 +1217,137 @@ theorem annot_self_of_noLetProj {e : Expr md} {d : Nat}
     Rules.Annot d e e :=
   annot_self_of_noLetProj_aux e.sizeB e d (Nat.le_refl _) hlp hbb hfv
 
+private theorem hasLetFO_app (f a : Expr md) :
+    hasLetFO (.app f a) = (hasLetFO f || hasLetFO a) := rfl
+
+private theorem hasLetFO_lam (ty body : Expr md) (m : BinderMeta) :
+    hasLetFO (.lam ty body m) = (hasLetFO ty || hasLetFO body) := rfl
+
+private theorem hasLetFO_forallE (ty body : Expr md) (m : BinderMeta) :
+    hasLetFO (.forallE ty body m) = (hasLetFO ty || hasLetFO body) := rfl
+
+private theorem hasLetFO_proj (sn : Key md) (i : Nat) (sub : Expr md) :
+    hasLetFO (.proj sn i sub) = hasLetFO sub := rfl
+
+private theorem hasLetFO_instantiate1_fvar (idx : Nat) (ty : Expr md) :
+    ∀ (e : Expr md) (k : Nat),
+      hasLetFO e = false → hasLetFO (e.instantiate1 (.fvar idx ty) k) = false := by
+  intro e
+  induction e with
+  | bvar i =>
+    intro k _
+    simp only [Expr.instantiate1]
+    split
+    · rfl
+    · split <;> rfl
+  | fvar _ _ | sort _ | const _ _ | lit _ => intro _ _; rfl
+  | letE _ _ _ _ => intro _ h; exact nomatch h
+  | proj _ _ sub ihs =>
+    intro k h; exact ihs k h
+  | app f a ihf iha =>
+    intro k h
+    simp only [hasLetFO_app, Bool.or_eq_false_iff] at h
+    simp only [Expr.instantiate1, hasLetFO_app, ihf k h.1, iha k h.2]; rfl
+  | lam t b _ iht ihb =>
+    intro k h
+    simp only [hasLetFO_lam, Bool.or_eq_false_iff] at h
+    simp only [Expr.instantiate1, hasLetFO_lam, iht k h.1, ihb (k + 1) h.2]; rfl
+  | forallE t b _ iht ihb =>
+    intro k h
+    simp only [hasLetFO_forallE, Bool.or_eq_false_iff] at h
+    simp only [Expr.instantiate1, hasLetFO_forallE, iht k h.1, ihb (k + 1) h.2]; rfl
+
+private theorem annot_self_of_noLet_aux :
+    ∀ (n : Nat) (e : Expr md) (d : Nat),
+      e.sizeB ≤ n →
+      hasLetFO e = false →
+      e.bvarBound = 0 →
+      e.fvarRange ≤ d →
+      Rules.Annot d e e
+  | 0, e, _, hsz, _, _, _ => by
+    have := sizeB_pos e; omega
+  | n + 1, e, d, hsz, hlp, hbb, hfv => by
+    cases e with
+    | bvar i => dsimp only [Expr.bvarBound] at hbb; omega
+    | fvar idx ty => dsimp only [Expr.fvarRange] at hfv; exact .fvar (by omega)
+    | sort _ => exact .sort
+    | const _ _ => exact .const
+    | lit _ => exact .lit
+    | letE _ _ _ _ => exact nomatch hlp
+    | proj _ _ sub =>
+      rw [hasLetFO_proj] at hlp
+      have hss := sizeB_pos sub
+      dsimp only [Expr.sizeB] at hsz
+      exact .proj (annot_self_of_noLet_aux n sub d (by omega) hlp hbb hfv)
+    | app f a =>
+      simp only [hasLetFO_app, Bool.or_eq_false_iff] at hlp
+      simp only [Expr.bvarBound, Nat.max_eq_zero_iff] at hbb
+      simp only [Expr.fvarRange, Nat.max_le] at hfv
+      have hsf := sizeB_pos f
+      have hsa := sizeB_pos a
+      dsimp only [Expr.sizeB] at hsz
+      exact .app
+        (annot_self_of_noLet_aux n f d (by omega) hlp.1 hbb.1 hfv.1)
+        (annot_self_of_noLet_aux n a d (by omega) hlp.2 hbb.2 hfv.2)
+    | forallE ty body mb =>
+      simp only [hasLetFO_forallE, Bool.or_eq_false_iff] at hlp
+      simp only [Expr.bvarBound, Nat.max_eq_zero_iff] at hbb
+      simp only [Expr.fvarRange, Nat.max_le] at hfv
+      have hst := sizeB_pos ty
+      have hsb := sizeB_pos body
+      dsimp only [Expr.sizeB] at hsz
+      have hty := annot_self_of_noLet_aux n ty d (by omega) hlp.1 hbb.1 hfv.1
+      have hszB : (body.instantiate1 (.fvar d ty) 0).sizeB ≤ n := by
+        rw [Expr.sizeB_instantiate1 (.fvar d ty) rfl body 0]; omega
+      have hlpB := hasLetFO_instantiate1_fvar d ty body 0 hlp.2
+      have hbbB : (body.instantiate1 (.fvar d ty) 0).bvarBound = 0 := by
+        have hle := bvarBound_instantiate1_closed (v := Expr.fvar d ty) rfl body 0
+        omega
+      have hfvB : (body.instantiate1 (.fvar d ty) 0).fvarRange ≤ d + 1 :=
+        fvarRange_instantiate1_le (d' := d + 1) (Nat.le_refl _) body 0 (by omega)
+      have hbody := annot_self_of_noLet_aux n (body.instantiate1 (.fvar d ty) 0) (d + 1)
+        hszB hlpB hbbB hfvB
+      have hclose : (body.instantiate1 (.fvar d ty) 0).abstract1 d 0 = body := by
+        have hchain : IsFvarChain d ([Expr.fvar d ty] : List (Expr md)) := ⟨⟨ty, rfl⟩, trivial⟩
+        have h := abstractRange_instantiateList_fvarChain hchain body 0 hfv.2 (by simp; omega)
+        simpa [Expr.instantiateList_cons, Expr.instantiateList_nil, abstractRange_succ,
+          abstractRange_zero] using h
+      have hmb : ({ mb with pw := mb.pw } : BinderMeta) = mb := by cases mb; rfl
+      have hr := Rules.Annot.forallE (mb := mb) (pw := mb.pw) hty hbody
+      rwa [hclose, hmb] at hr
+    | lam ty body mb =>
+      simp only [hasLetFO_lam, Bool.or_eq_false_iff] at hlp
+      simp only [Expr.bvarBound, Nat.max_eq_zero_iff] at hbb
+      simp only [Expr.fvarRange, Nat.max_le] at hfv
+      have hst := sizeB_pos ty
+      have hsb := sizeB_pos body
+      dsimp only [Expr.sizeB] at hsz
+      have hty := annot_self_of_noLet_aux n ty d (by omega) hlp.1 hbb.1 hfv.1
+      have hszB : (body.instantiate1 (.fvar d ty) 0).sizeB ≤ n := by
+        rw [Expr.sizeB_instantiate1 (.fvar d ty) rfl body 0]; omega
+      have hlpB := hasLetFO_instantiate1_fvar d ty body 0 hlp.2
+      have hbbB : (body.instantiate1 (.fvar d ty) 0).bvarBound = 0 := by
+        have hle := bvarBound_instantiate1_closed (v := Expr.fvar d ty) rfl body 0
+        omega
+      have hfvB : (body.instantiate1 (.fvar d ty) 0).fvarRange ≤ d + 1 :=
+        fvarRange_instantiate1_le (d' := d + 1) (Nat.le_refl _) body 0 (by omega)
+      have hbody := annot_self_of_noLet_aux n (body.instantiate1 (.fvar d ty) 0) (d + 1)
+        hszB hlpB hbbB hfvB
+      have hclose : (body.instantiate1 (.fvar d ty) 0).abstract1 d 0 = body := by
+        have hchain : IsFvarChain d ([Expr.fvar d ty] : List (Expr md)) := ⟨⟨ty, rfl⟩, trivial⟩
+        have h := abstractRange_instantiateList_fvarChain hchain body 0 hfv.2 (by simp; omega)
+        simpa [Expr.instantiateList_cons, Expr.instantiateList_nil, abstractRange_succ,
+          abstractRange_zero] using h
+      have hmb : ({ mb with pw := mb.pw } : BinderMeta) = mb := by cases mb; rfl
+      have hr := Rules.Annot.lam (mb := mb) (pw := mb.pw) hty hbody
+      rwa [hclose, hmb] at hr
+
+/-- Any let-free, bvar-closed expression with all fvars below `d` satisfies
+`Rules.Annot d e e` directly: `Rules.Annot.proj` leaves the structure name free, so
+projections need no annotation-time check (justifying the O(1) `annotateFast` skip). -/
+theorem annot_self_of_noLet {e : Expr md} {d : Nat}
+    (hlp : hasLetFO e = false) (hbb : e.bvarBound = 0) (hfv : e.fvarRange ≤ d) :
+    Rules.Annot d e e :=
+  annot_self_of_noLet_aux e.sizeB e d (Nat.le_refl _) hlp hbb hfv
+
 end Ix.Kernel
