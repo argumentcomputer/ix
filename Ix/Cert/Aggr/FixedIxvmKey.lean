@@ -154,23 +154,23 @@ private theorem except_unless_bool_ok {β : Type} {b : Bool} {msg : String}
     {k : Except String β} {r : β}
     (h : (do
         unless b do
-          .error msg
+          Except.error msg
         k) = .ok r) :
     b = true ∧ k = .ok r := by
   cases b with
   | false => cases h
   | true => exact ⟨rfl, h⟩
 
-private theorem except_unless_prop_ok {β : Type} {P : Prop} [Decidable P] {msg : String}
+private theorem except_unless_prop_ok {β : Type} {P : Prop} [d : Decidable P] {msg : String}
     {k : Except String β} {r : β}
     (h : (do
         unless P do
-          .error msg
+          Except.error msg
         k) = .ok r) :
     P ∧ k = .ok r := by
-  split at h
-  · next hp => exact ⟨hp, h⟩
-  · cases h
+  cases d with
+  | isFalse _ => cases h
+  | isTrue hp => exact ⟨hp, h⟩
 
 /-- Well-formedness predicate for a single decoded `SysNodeData` at index `idx`. -/
 def sysNodeWellFormedAt (idx : Nat) : SysNodeData → Prop
@@ -212,15 +212,30 @@ private theorem readNodesGo_spec (bytes : ByteArray) :
     intro pos nodeIdx acc res pos' hsize hwf h
     unfold readNodesGo at h
     obtain ⟨⟨tagB, p1⟩, _, h1⟩ := except_bind_ok' h
-    obtain ⟨⟨nd, p2⟩, hnd, h2⟩ := except_bind_ok' h1
-    have hndWf : sysNodeWellFormedAt nodeIdx nd := by
-      have hmodEq : MultiStark.modulus = Goldilocks.order := rfl
-      match htag : tagB.toNat with
-      | 0 =>
-        simp only [htag] at hnd
-        obtain ⟨⟨c, _⟩, hc, hok⟩ := except_bind_ok' hnd
-        simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hok
-        rcases hok with ⟨rfl, _⟩
+    have hfinish : ∀ (nd : SysNodeData) (p2 : Nat),
+        sysNodeWellFormedAt nodeIdx nd →
+        readNodesGo bytes p2 (nodeIdx + 1) rem (acc.push nd) = .ok (res, pos') →
+        res.size = nodeIdx + (rem + 1) ∧
+          ∀ i (hi : i < res.size), sysNodeWellFormedAt i res[i] := by
+      intro nd p2 hndWf h2
+      have hacc' : ∀ i (hi : i < (acc.push nd).size), sysNodeWellFormedAt i (acc.push nd)[i] := by
+        intro i hi
+        rw [Array.size_push] at hi
+        by_cases hlt : i < acc.size
+        · rw [Array.getElem_push_lt hlt]
+          exact hwf i hlt
+        · have heq : i = acc.size := by omega
+          subst heq
+          rw [Array.getElem_push_eq]
+          simpa [hsize] using hndWf
+      have hstep := ih p2 (nodeIdx + 1) (acc.push nd) res pos'
+        (by rw [Array.size_push, hsize]) hacc' h2
+      exact ⟨by omega, hstep.2⟩
+    match htag : tagB.toNat with
+    | 0 =>
+      simp +zetaHave only [htag] at h1
+      obtain ⟨⟨c, p2⟩, hc, h2⟩ := except_bind_ok' h1
+      have hcLt : c < Goldilocks.order := by
         unfold readU16LE at hc
         obtain ⟨⟨b0, _⟩, _, hc1⟩ := except_bind_ok' hc
         obtain ⟨⟨b1, _⟩, _, hc2⟩ := except_bind_ok' hc1
@@ -228,118 +243,95 @@ private theorem readNodesGo_spec (bytes : ByteArray) :
         rcases hc2 with ⟨rfl, _⟩
         have hb0 := b0.toNat_lt; have hb1 := b1.toNat_lt
         have hord : Goldilocks.order = 0xFFFFFFFF00000001 := rfl
-        simp only [sysNodeWellFormedAt]; omega
-      | 1 =>
-        simp only [htag] at hnd
-        obtain ⟨⟨c, _⟩, _, hc⟩ := except_bind_ok' hnd
-        split at hc
-        · next hlt =>
-          simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hc
-          rcases hc with ⟨rfl, _⟩
-          simpa [sysNodeWellFormedAt, hmodEq] using hlt
-        · cases hc
-      | 2 =>
-        simp only [htag] at hnd
-        obtain ⟨⟨idxB, _⟩, _, hok⟩ := except_bind_ok' hnd
-        simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hok
-        rcases hok with ⟨rfl, _⟩; trivial
-      | 3 =>
-        simp only [htag, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hnd
-        rcases hnd with ⟨rfl, _⟩; trivial
-      | 4 =>
-        simp only [htag, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hnd
-        rcases hnd with ⟨rfl, _⟩; trivial
-      | 5 =>
-        simp only [htag, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hnd
-        rcases hnd with ⟨rfl, _⟩; trivial
-      | 6 =>
-        simp only [htag] at hnd
-        obtain ⟨⟨a, _⟩, _, ha⟩ := except_bind_ok' hnd
-        obtain ⟨⟨b, _⟩, _, hb⟩ := except_bind_ok' ha
-        split at hb
-        · next hab =>
-          simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hb
-          rcases hb with ⟨rfl, _⟩
-          simp only [Bool.and_eq_true, decide_eq_true_eq] at hab
-          exact hab
-        · cases hb
-      | 7 =>
-        simp only [htag] at hnd
-        obtain ⟨⟨a, _⟩, _, ha⟩ := except_bind_ok' hnd
-        obtain ⟨⟨b, _⟩, _, hb⟩ := except_bind_ok' ha
-        split at hb
-        · next hab =>
-          simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hb
-          rcases hb with ⟨rfl, _⟩
-          simp only [Bool.and_eq_true, decide_eq_true_eq] at hab
-          exact hab
-        · cases hb
-      | 8 =>
-        simp only [htag] at hnd
-        obtain ⟨⟨a, _⟩, _, ha⟩ := except_bind_ok' hnd
-        obtain ⟨⟨b, _⟩, _, hb⟩ := except_bind_ok' ha
-        split at hb
-        · next hab =>
-          simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hb
-          rcases hb with ⟨rfl, _⟩
-          simp only [Bool.and_eq_true, decide_eq_true_eq] at hab
-          exact hab
-        · cases hb
-      | 9 =>
-        simp only [htag] at hnd
-        obtain ⟨⟨a, _⟩, _, ha⟩ := except_bind_ok' hnd
-        split at ha
-        · next hlt =>
-          simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at ha
-          rcases ha with ⟨rfl, _⟩
-          exact hlt
-        · cases ha
-      | 10 =>
-        simp only [htag] at hnd
-        obtain ⟨⟨_, _⟩, _, hok⟩ := except_bind_ok' hnd
-        simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hok
-        rcases hok with ⟨rfl, _⟩; exact ⟨by omega, by omega⟩
-      | 11 =>
-        simp only [htag] at hnd
-        obtain ⟨⟨_, _⟩, _, hok⟩ := except_bind_ok' hnd
-        simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hok
-        rcases hok with ⟨rfl, _⟩; exact ⟨by omega, by omega⟩
-      | 12 =>
-        simp only [htag] at hnd
-        obtain ⟨⟨_, _⟩, _, hok⟩ := except_bind_ok' hnd
-        simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hok
-        rcases hok with ⟨rfl, _⟩; exact ⟨by omega, by omega⟩
-      | 13 =>
-        simp only [htag] at hnd
-        obtain ⟨⟨_, _⟩, _, hok⟩ := except_bind_ok' hnd
-        simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hok
-        rcases hok with ⟨rfl, _⟩; exact ⟨by omega, by omega⟩
-      | 14 =>
-        simp only [htag] at hnd
-        obtain ⟨⟨_, _⟩, _, hok⟩ := except_bind_ok' hnd
-        simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hok
-        rcases hok with ⟨rfl, _⟩; exact ⟨by omega, by omega⟩
-      | 15 =>
-        simp only [htag] at hnd
-        obtain ⟨⟨_, _⟩, _, hok⟩ := except_bind_ok' hnd
-        simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hok
-        rcases hok with ⟨rfl, _⟩; exact ⟨by omega, by omega⟩
-      | _ + 16 =>
-        simp only [htag] at hnd
-        cases hnd
-    have hacc' : ∀ i (hi : i < (acc.push nd).size), sysNodeWellFormedAt i (acc.push nd)[i] := by
-      intro i hi
-      rw [Array.size_push] at hi
-      by_cases hlt : i < acc.size
-      · rw [Array.getElem_push_lt hlt]
-        exact hwf i hlt
-      · have heq : i = acc.size := by omega
-        subst heq
-        rw [Array.getElem_push_eq]
-        simpa [hsize] using hndWf
-    have hstep := ih p2 (nodeIdx + 1) (acc.push nd) res pos'
-      (by rw [Array.size_push, hsize]) hacc' h2
-    exact ⟨by omega, hstep.2⟩
+        omega
+      exact hfinish (.const c) p2 hcLt h2
+    | 1 =>
+      simp +zetaHave only [htag] at h1
+      obtain ⟨⟨c, p2⟩, _, hc⟩ := except_bind_ok' h1
+      have hmodEq : MultiStark.modulus = Goldilocks.order := rfl
+      by_cases hlt : c < MultiStark.modulus
+      · simp +zetaHave only [hlt, ↓reduceIte] at hc
+        exact hfinish (.const c) p2 (by simpa [sysNodeWellFormedAt, hmodEq] using hlt) hc
+      · simp +zetaHave only [hlt, ↓reduceIte] at hc
+        cases hc
+    | 2 =>
+      simp +zetaHave only [htag] at h1
+      obtain ⟨⟨idxB, p2⟩, _, h2⟩ := except_bind_ok' h1
+      exact hfinish (.publicInput idxB.toNat) p2 trivial h2
+    | 3 =>
+      simp +zetaHave only [htag] at h1
+      exact hfinish .isFirstRow p1 trivial h1
+    | 4 =>
+      simp +zetaHave only [htag] at h1
+      exact hfinish .isLastRow p1 trivial h1
+    | 5 =>
+      simp +zetaHave only [htag] at h1
+      exact hfinish .isTransition p1 trivial h1
+    | 6 =>
+      simp +zetaHave only [htag] at h1
+      obtain ⟨⟨a, p2⟩, _, ha⟩ := except_bind_ok' h1
+      obtain ⟨⟨b, p3⟩, _, hb⟩ := except_bind_ok' ha
+      by_cases hab : (a < nodeIdx && b < nodeIdx) = true
+      · simp +zetaHave only [hab, ↓reduceIte] at hb
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at hab
+        exact hfinish (.add a b) p3 hab hb
+      · simp +zetaHave only [hab, ↓reduceIte] at hb
+        cases hb
+    | 7 =>
+      simp +zetaHave only [htag] at h1
+      obtain ⟨⟨a, p2⟩, _, ha⟩ := except_bind_ok' h1
+      obtain ⟨⟨b, p3⟩, _, hb⟩ := except_bind_ok' ha
+      by_cases hab : (a < nodeIdx && b < nodeIdx) = true
+      · simp +zetaHave only [hab, ↓reduceIte] at hb
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at hab
+        exact hfinish (.sub a b) p3 hab hb
+      · simp +zetaHave only [hab, ↓reduceIte] at hb
+        cases hb
+    | 8 =>
+      simp +zetaHave only [htag] at h1
+      obtain ⟨⟨a, p2⟩, _, ha⟩ := except_bind_ok' h1
+      obtain ⟨⟨b, p3⟩, _, hb⟩ := except_bind_ok' ha
+      by_cases hab : (a < nodeIdx && b < nodeIdx) = true
+      · simp +zetaHave only [hab, ↓reduceIte] at hb
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at hab
+        exact hfinish (.mul a b) p3 hab hb
+      · simp +zetaHave only [hab, ↓reduceIte] at hb
+        cases hb
+    | 9 =>
+      simp +zetaHave only [htag] at h1
+      obtain ⟨⟨a, p2⟩, _, ha⟩ := except_bind_ok' h1
+      by_cases hlt : a < nodeIdx
+      · simp +zetaHave only [hlt, ↓reduceIte] at ha
+        exact hfinish (.neg a) p2 hlt ha
+      · simp +zetaHave only [hlt, ↓reduceIte] at ha
+        cases ha
+    | 10 =>
+      simp +zetaHave only [htag] at h1
+      obtain ⟨⟨idx, p2⟩, _, h2⟩ := except_bind_ok' h1
+      exact hfinish (.var 0 0 idx) p2 ⟨by omega, by omega⟩ h2
+    | 11 =>
+      simp +zetaHave only [htag] at h1
+      obtain ⟨⟨idx, p2⟩, _, h2⟩ := except_bind_ok' h1
+      exact hfinish (.var 0 1 idx) p2 ⟨by omega, by omega⟩ h2
+    | 12 =>
+      simp +zetaHave only [htag] at h1
+      obtain ⟨⟨idx, p2⟩, _, h2⟩ := except_bind_ok' h1
+      exact hfinish (.var 1 0 idx) p2 ⟨by omega, by omega⟩ h2
+    | 13 =>
+      simp +zetaHave only [htag] at h1
+      obtain ⟨⟨idx, p2⟩, _, h2⟩ := except_bind_ok' h1
+      exact hfinish (.var 1 1 idx) p2 ⟨by omega, by omega⟩ h2
+    | 14 =>
+      simp +zetaHave only [htag] at h1
+      obtain ⟨⟨idx, p2⟩, _, h2⟩ := except_bind_ok' h1
+      exact hfinish (.var 2 0 idx) p2 ⟨by omega, by omega⟩ h2
+    | 15 =>
+      simp +zetaHave only [htag] at h1
+      obtain ⟨⟨idx, p2⟩, _, h2⟩ := except_bind_ok' h1
+      exact hfinish (.var 2 1 idx) p2 ⟨by omega, by omega⟩ h2
+    | _ + 16 =>
+      simp +zetaHave only [htag] at h1
+      cases h1
 
 /-- Well-formedness invariants guaranteed for every circuit decoded by `readCircuit`. -/
 def sysCircuitWellFormed (c : SysCircuitData) : Prop :=
@@ -432,10 +424,12 @@ private theorem readOptIndicesGo_size (bytes : ByteArray) :
     intro pos cnt hasCommit acc res pos' h
     unfold readOptIndicesGo at h
     obtain ⟨⟨v, p1⟩, _, h1⟩ := except_bind_ok' h
-    split at h1
-    · have hstep := ih p1 cnt hasCommit (acc.push none) res pos' h1
+    by_cases hv : (v == 65535) = true
+    · simp only [hv, ↓reduceIte] at h1
+      have hstep := ih p1 cnt hasCommit (acc.push none) res pos' h1
       rw [Array.size_push] at hstep; omega
-    · obtain ⟨_, h1a⟩ := except_unless_bool_ok h1
+    · simp only [hv, ↓reduceIte] at h1
+      obtain ⟨_, h1a⟩ := except_unless_bool_ok h1
       obtain ⟨_, h1b⟩ := except_unless_bool_ok h1a
       have hstep := ih p1 (cnt + 1) hasCommit (acc.push (some v)) res pos' h1b
       rw [Array.size_push] at hstep; omega
@@ -630,25 +624,25 @@ private theorem addCircuits_spec :
   | cons hd rest ih =>
     rcases hd with ⟨c, prepOpt⟩
     intro nodes ids lkRows circRows spans
-    let nodeBase := nodes.size
-    let nodes' := nodes ++ c.nodes
-    let zeroBase := ids.size
-    let ids1 := ids ++ c.zeros
-    let lkBase := lkRows.size
-    let prepPlus1 := match prepOpt with | none => 0 | some v => v + 1
-    let cRow : Array Nat :=
+    dsimp only [addCircuits]
+    set nodeBase := nodes.size
+    set nodes' := nodes ++ c.nodes
+    set zeroBase := ids.size
+    set ids1 := ids ++ c.zeros
+    set lkBase := lkRows.size
+    set prepPlus1 := match prepOpt with | none => 0 | some v => v + 1
+    set cRow : Array Nat :=
       #[ nodeBase, c.nodes.size, zeroBase, c.zeros.size,
          c.maxConstraintDegree, lkBase, c.lookups.size,
          c.lookupGroupSize, c.mainWidth, c.preprocessedWidth,
          c.preprocessedHeight, c.stage2Width, prepPlus1 ]
-    let circRows' := circRows.push cRow
-    let sp0 : CircuitSpan := ⟨nodeBase, zeroBase, lkBase⟩
-    let spans' := spans.push sp0
+    set circRows' := circRows.push cRow
+    set sp0 : CircuitSpan := ⟨nodeBase, zeroBase, lkBase⟩
+    set spans' := spans.push sp0
     have hlk := addLookups_spec c.lookups.toList ids1 lkRows
-    dsimp only [addCircuits]
     rcases hlkEq : addLookups c.lookups.toList ids1 lkRows with ⟨ids2, lkRows'⟩
     rw [hlkEq] at hlk
-    dsimp only at hlk
+    dsimp only at hlk ⊢
     have hih := ih nodes' ids2 lkRows' circRows' spans'
     have hnodesLe : nodes.size ≤ nodes'.size := by simp [nodes']
     have hids1Le : ids.size ≤ ids1.size := by simp [ids1]
@@ -1045,7 +1039,7 @@ theorem evalAtFixedModel_eq_sweepGraph
     have hiL : i < (sysCircuitDataToSysCircuit c).nodes.toList.length := by
       simp [sysCircuitDataToSysCircuit, hi]
     have htopo : (sysCircuitDataToSysCircuit c).nodes.toList[i].ChildrenBefore
-        ((Array.mkEmpty (sysCircuitDataToSysCircuit c).nodes.size).size + i) := by
+        ((@Array.mkEmpty EF (sysCircuitDataToSysCircuit c).nodes.size).size + i) := by
       have hndEq : (sysCircuitDataToSysCircuit c).nodes.toList[i] =
           sysNodeDataToGraphNode c.nodes[i] := by
         simp [sysCircuitDataToSysCircuit]
@@ -1078,22 +1072,26 @@ theorem evalAtFixedModel_eq_sweepGraph
       | isTransition => rfl
       | add a b =>
         rw [hnd] at hwfI
-        have ha := ih a hwfI.1 (Nat.lt_trans hwfI.1 hi) fuel' (by omega)
-        have hb := ih b hwfI.2 (Nat.lt_trans hwfI.2 hi) fuel' (by omega)
+        rcases hwfI with ⟨haLt, hbLt⟩
+        have ha := ih a haLt (Nat.lt_trans haLt hi) fuel' (by omega)
+        have hb := ih b hbLt (Nat.lt_trans hbLt hi) fuel' (by omega)
         simp only [evalGraphStep?, sysNodeDataToGraphNode, ha, hb]
       | sub a b =>
         rw [hnd] at hwfI
-        have ha := ih a hwfI.1 (Nat.lt_trans hwfI.1 hi) fuel' (by omega)
-        have hb := ih b hwfI.2 (Nat.lt_trans hwfI.2 hi) fuel' (by omega)
+        rcases hwfI with ⟨haLt, hbLt⟩
+        have ha := ih a haLt (Nat.lt_trans haLt hi) fuel' (by omega)
+        have hb := ih b hbLt (Nat.lt_trans hbLt hi) fuel' (by omega)
         simp only [evalGraphStep?, sysNodeDataToGraphNode, ha, hb]
       | mul a b =>
         rw [hnd] at hwfI
-        have ha := ih a hwfI.1 (Nat.lt_trans hwfI.1 hi) fuel' (by omega)
-        have hb := ih b hwfI.2 (Nat.lt_trans hwfI.2 hi) fuel' (by omega)
+        rcases hwfI with ⟨haLt, hbLt⟩
+        have ha := ih a haLt (Nat.lt_trans haLt hi) fuel' (by omega)
+        have hb := ih b hbLt (Nat.lt_trans hbLt hi) fuel' (by omega)
         simp only [evalGraphStep?, sysNodeDataToGraphNode, ha, hb]
       | neg a =>
         rw [hnd] at hwfI
-        have ha := ih a hwfI (Nat.lt_trans hwfI hi) fuel' (by omega)
+        have haLt : a < i := hwfI
+        have ha := ih a haLt (Nat.lt_trans haLt hi) fuel' (by omega)
         simp only [evalGraphStep?, sysNodeDataToGraphNode, ha]
 
 /-- Exact model of `FixedIxvmKey::fold_roots_fixed` over flattened `ids` and `nodes`. -/
@@ -1258,9 +1256,6 @@ theorem logupFingerprintFixedModel_eq
         have haLt : pk.circuits[ci].lookups[l].args[off] < pk.circuits[ci].nodes.size :=
           hargsIn _ (Array.getElem_mem hoffLt)
         simp only [stepFn, bind, Option.bind, heval _ haLt _ haLt]
-        cases vals[pk.circuits[ci].lookups[l].args[off]]? with
-        | none => rfl
-        | some _ => rfl
   unfold logupFingerprint?
   rw [← Array.foldrM_toList, hac]
   simpa [stepFn] using hrem pk.circuits[ci].lookups[l].args.size 0 (by omega)
@@ -1281,7 +1276,8 @@ private theorem goldilocks_ofNat_toNat (n : Nat) (hlt : n < Goldilocks.order) :
     rw [UInt64.lt_iff_toNat_lt, htoNat, hP]
     omega
   unfold Goldilocks.ofUInt64
-  simp only [hlt64, ↓reduceDIte, Goldilocks.toNat, htoNat, hmod]
+  simp only [hlt64, ↓reduceDIte, Goldilocks.toNat, htoNat]
+  exact hmod
 
 /-- Exact model of `FixedIxvmKey::lookup_memseg_width_fixed`. -/
 def lookupMemsegWidthFixedModel (tbl : FlatIxvmTables) (nodeBase lkIdx : Nat) : Option Nat :=
@@ -1326,7 +1322,7 @@ private def lookupMemsegWidthOf (nodes : Array GraphNode) (lk : CompiledLookup) 
     match lk.args[0]?, lk.args[1]? with
     | some tagId, some wId =>
       match nodes[tagId]?, nodes[wId]? with
-      | some (.const tagVal), some (.const wVal) =>
+      | some (GraphNode.const tagVal), some (GraphNode.const wVal) =>
         if tagVal.toNat == MEMSEG_CHANNEL then some wVal.toNat else none
       | _, _ => none
     | _, _ => none
@@ -1373,7 +1369,7 @@ private theorem circuitMemsegWidth?_eq_findSome? (c : SysCircuit) :
                   cases n1 with
                   | const wVal =>
                     by_cases hch : tagVal.toNat == MEMSEG_CHANNEL
-                    · simp [h0, h1, hn0, hn1, hch, Id.run]
+                    · simp +zetaHave [h0, h1, hn0, hn1, hch, Id.run]
                     · simpa [h0, h1, hn0, hn1, hch, Id.run] using ih
                   | var _ _ _ | publicInput _ | isFirstRow | isLastRow | isTransition
                   | add _ _ | sub _ _ | mul _ _ | neg _ =>
@@ -1383,33 +1379,8 @@ private theorem circuitMemsegWidth?_eq_findSome? (c : SysCircuit) :
                 simpa [h0, h1, hn0, Id.run] using ih
       · simpa [h3, Id.run] using ih
   unfold circuitMemsegWidth?
-  have hconv :
-      (Id.run (do
-        for lk in c.lookups do
-          if lk.args.size == 3 then
-            match lk.args[0]?, lk.args[1]? with
-            | some tagId, some wId =>
-              match c.nodes[tagId]?, c.nodes[wId]? with
-              | some (GraphNode.const tagVal), some (GraphNode.const wVal) =>
-                if tagVal.toNat == MEMSEG_CHANNEL then
-                  return some wVal.toNat
-              | _, _ => pure ()
-            | _, _ => pure ()
-        return none) : Option Nat) =
-      (Id.run (do
-        for lk in c.lookups.toList do
-          if lk.args.size == 3 then
-            match lk.args[0]?, lk.args[1]? with
-            | some tagId, some wId =>
-              match c.nodes[tagId]?, c.nodes[wId]? with
-              | some (GraphNode.const tagVal), some (GraphNode.const wVal) =>
-                if tagVal.toNat == MEMSEG_CHANNEL then
-                  return some wVal.toNat
-              | _, _ => pure ()
-            | _, _ => pure ()
-        return none) : Option Nat) := by
-    simp only [← Array.forIn_toList]
-  exact hconv.trans (hgen c.lookups.toList)
+  rw [← Array.forIn_toList]
+  exact hgen c.lookups.toList
 
 /-- `circuitMemsegWidthFixedModel` matches `Ix.Cert.MultiStark.circuitMemsegWidth?` identically
 whenever lookup args are in bounds (`< c.nodes.size`) and `sysCircuitWellFormed c`. -/
@@ -1700,62 +1671,23 @@ theorem aggregateSourceFixedTemplate_discharge_eval_exact_arms :
      | none => []) = [228, 232] := by
   decide
 
+private theorem list_find?_map_pred' {α β : Type} (g : α → β) (p : β → Bool) (q : α → Bool)
+    (hpq : ∀ a, p (g a) = q a) (xs : List α) :
+    (xs.map g).find? p = (xs.find? q).map g := by
+  induction xs with
+  | nil => rfl
+  | cons x xs ih =>
+    simp only [List.map_cons, List.find?_cons, hpq]
+    cases q x <;> simp [ih]
+
 private theorem findModuleFunction?_patchFixedIxvmModule
     (tables : List (Generic.Table Nat)) (consts : List (String × Nat))
     (prog : Modules.Program Nat) (modName fnName : String) :
     findModuleFunction? (patchFixedIxvmModule tables consts prog) modName fnName =
       findModuleFunction? prog modName fnName := by
   unfold findModuleFunction? Modules.Program.findModule? patchFixedIxvmModule
-  have hfind : ∀ (ms : List (Modules.Module Nat)),
-      (ms.map fun m =>
-        if m.name == "FixedIxvmKey" then
-          { m with body := match m.body with
-            | .definitions d => .definitions { d with program := { d.program with
-                tables := d.program.tables.map fun t =>
-                  match tables.find? (·.name == t.name) with
-                  | some t' => { t with rows := t'.rows }
-                  | none => t
-                consts := d.program.consts.map fun c =>
-                  match consts.find? (·.1 == c.name) with
-                  | some (_, v) => ⟨c.name, .literal v⟩
-                  | none => c } }
-            | body => body }
-        else m).find? (fun m => m.name == modName) =
-      (ms.find? (fun m => m.name == modName)).map fun m =>
-        if m.name == "FixedIxvmKey" then
-          { m with body := match m.body with
-            | .definitions d => .definitions { d with program := { d.program with
-                tables := d.program.tables.map fun t =>
-                  match tables.find? (·.name == t.name) with
-                  | some t' => { t with rows := t'.rows }
-                  | none => t
-                consts := d.program.consts.map fun c =>
-                  match consts.find? (·.1 == c.name) with
-                  | some (_, v) => ⟨c.name, .literal v⟩
-                  | none => c } }
-            | body => body }
-        else m := by
-    intro ms
-    induction ms with
-    | nil => rfl
-    | cons m rest ih =>
-      simp only [List.map_cons, List.find?_cons]
-      have hname : (if m.name == "FixedIxvmKey" then
-          { m with body := match m.body with
-            | .definitions d => .definitions { d with program := { d.program with
-                tables := d.program.tables.map fun t =>
-                  match tables.find? (·.name == t.name) with
-                  | some t' => { t with rows := t'.rows }
-                  | none => t
-                consts := d.program.consts.map fun c =>
-                  match consts.find? (·.1 == c.name) with
-                  | some (_, v) => ⟨c.name, .literal v⟩
-                  | none => c } }
-            | body => body }
-        else m).name = m.name := by split <;> rfl
-      rw [hname]
-      cases m.name == modName <;> simp [ih]
-  rw [hfind]
+  rw [list_find?_map_pred' _ _ (fun m => m.name == modName) (fun m => by
+    dsimp only; split <;> rfl)]
   cases prog.modules.find? (fun m => m.name == modName) with
   | none => rfl
   | some m =>
@@ -1769,21 +1701,15 @@ private theorem aggregateSourceWithIxvmKeyFromDigest_eq_patch
     (h : aggregateSourceWithIxvmKeyFromDigest vkBytes digestBytes = .ok src) :
     ∃ tables consts, src = patchFixedIxvmModule tables consts aggregateSourceFixedTemplate := by
   unfold aggregateSourceWithIxvmKeyFromDigest at h
-  cases hds : (digestBytes.size == 32) with
-  | false => simp [hds, bind, Except.bind] at h
-  | true =>
-    simp only [hds, ↓reduceIte, pure, Except.pure, bind, Except.bind] at h
-    obtain ⟨pk, _, h1⟩ := except_bind_ok' h
-    cases hsz : (decide ((FlatIxvmTables.ofParsed pk digestBytes).nodes.size < 4294967296) &&
-        decide ((FlatIxvmTables.ofParsed pk digestBytes).ids.size < 4294967296) &&
-        decide ((FlatIxvmTables.ofParsed pk digestBytes).lookups.size < 4294967296)) with
-    | false => simp [hsz] at h1
-    | true =>
-      simp only [hsz, ↓reduceIte, pure, Except.pure, bind, Except.bind] at h1
-      obtain ⟨_, _, h2⟩ := except_bind_ok' h1
-      obtain ⟨_, _, h3⟩ := except_bind_ok' h2
-      simp only [Except.ok.injEq] at h3
-      exact ⟨_, _, h3.symm⟩
+  obtain ⟨_, h0⟩ := except_unless_bool_ok h
+  obtain ⟨pk, _, h1⟩ := except_bind_ok' h0
+  obtain ⟨_, h1a⟩ := except_unless_bool_ok h1
+  dsimp +zetaHave only at h1a
+  split at h1a
+  · obtain ⟨_, _, h3⟩ := except_bind_ok' h1a
+    simp only [pure, Except.pure, Except.ok.injEq] at h3
+    exact ⟨_, _, h3.symm⟩
+  · cases h1a
 
 private theorem fixedIxvmAggregateProgramAstPinned_congr {α β : Type}
     {p : Modules.Program α} {q : Modules.Program β}
@@ -1849,7 +1775,7 @@ theorem libraries_disjoint_fixed_ixvm :
 /-- Universal Goldilocks AST pin: ANY `(vkBytes, digestBytes)` accepted by
 `aggregateProgramWithIxvmKeyFromDigest` satisfies `FixedIxvmAggregateProgramAstPinned`. -/
 theorem aggregateProgramWithIxvmKeyFromDigest_ast_pinned
-    {vkBytes digestBytes : ByteArray} {prog : Modules.Program MultiStark.F}
+    {vkBytes digestBytes : ByteArray} {prog : Modules.Program Fp}
     (h : aggregateProgramWithIxvmKeyFromDigest vkBytes digestBytes = .ok prog) :
     FixedIxvmAggregateProgramAstPinned prog = true := by
   unfold aggregateProgramWithIxvmKeyFromDigest at h
@@ -1858,40 +1784,40 @@ theorem aggregateProgramWithIxvmKeyFromDigest_ast_pinned
   subst hok
   have hdisj := libraries_disjoint_fixed_ixvm
   have hpin := (aggregateSourceWithIxvmKeyFromDigest_ast_pinned hsrc).1
-  have hrew : ∀ (m fn : String),
+  have hrew : ∀ (m fnName : String),
       (m = "MultiStark" ∨ m = "Aggregation" ∨ m = "FixedIxvmKey" ∨ m = "StarkVerifier") →
-      findModuleFunction? (MultiStark.withLibraries src) m fn =
-      (findModuleFunction? src m fn).map (fun fd => { fd with body := fd.body.map Nat.cast }) := by
-    intro m fn hm
+      findModuleFunction? (MultiStark.withLibraries src) m fnName =
+      (findModuleFunction? src m fnName).map (fun fd => { fd with body := fd.body.map Nat.cast }) := by
+    intro m fnName hm
     unfold MultiStark.withLibraries
     have hnone : ((Aiur.Library.Blake3.Goldilocks.program.append
-          (Aiur.Library.Option.declarations.toField MultiStark.F)).append
+          (Aiur.Library.Option.declarations.toField Fp)).append
           Aiur.Library.Field.Goldilocks.program).findModule? m = none := by
       rcases hm with rfl | rfl | rfl | rfl
       · exact hdisj.1
       · exact hdisj.2.1
       · exact hdisj.2.2.1
       · exact hdisj.2.2.2
-    rw [findModuleFunction?_append_right _ _ m fn hnone]
+    rw [findModuleFunction?_append_right _ _ m fnName hnone]
     unfold Modules.Program.toField
-    exact findModuleFunction?_map (Nat.cast : Nat → MultiStark.F) src m fn
-  have hfnLift : ∀ m fn cs n,
+    exact findModuleFunction?_map (Nat.cast : Nat → Fp) src m fnName
+  have hfnLift : ∀ m fnName cs n,
       (m = "MultiStark" ∨ m = "Aggregation" ∨ m = "FixedIxvmKey" ∨ m = "StarkVerifier") →
-      fnHasCallsAndAsserts (MultiStark.withLibraries src) m fn cs n =
-        fnHasCallsAndAsserts src m fn cs n := by
-    intro m fn cs n hm
+      fnHasCallsAndAsserts (MultiStark.withLibraries src) m fnName cs n =
+        fnHasCallsAndAsserts src m fnName cs n := by
+    intro m fnName cs n hm
     unfold fnHasCallsAndAsserts
-    rw [hrew m fn hm]
-    cases findModuleFunction? src m fn with
+    rw [hrew m fnName hm]
+    cases findModuleFunction? src m fnName with
     | none => rfl
     | some fd => simp only [Option.map_some, exprCalls_map, exprAssertCount_map]
-  have hhasLift : ∀ fn,
-      hasModuleFunction (MultiStark.withLibraries src) "Aggregation" fn =
-        hasModuleFunction src "Aggregation" fn := by
-    intro fn
+  have hhasLift : ∀ fnName,
+      hasModuleFunction (MultiStark.withLibraries src) "Aggregation" fnName =
+        hasModuleFunction src "Aggregation" fnName := by
+    intro fnName
     unfold hasModuleFunction
-    rw [hrew "Aggregation" fn (Or.inr (Or.inl rfl))]
-    cases findModuleFunction? src "Aggregation" fn <;> rfl
+    rw [hrew "Aggregation" fnName (Or.inr (Or.inl rfl))]
+    cases findModuleFunction? src "Aggregation" fnName <;> rfl
   unfold FixedIxvmAggregateProgramAstPinned at hpin ⊢
   simp only [
     hfnLift "MultiStark" _ _ _ (Or.inl rfl),
@@ -1903,14 +1829,14 @@ theorem aggregateProgramWithIxvmKeyFromDigest_ast_pinned
 
 /-- Universal Goldilocks AST pin for the pure-Lean fixed-`IxVM`-VK aggregator builder. -/
 theorem aggregateProgramWithIxvmKeyPure_ast_pinned
-    {vkBytes : ByteArray} {prog : Modules.Program MultiStark.F}
+    {vkBytes : ByteArray} {prog : Modules.Program Fp}
     (h : aggregateProgramWithIxvmKeyPure vkBytes = .ok prog) :
     FixedIxvmAggregateProgramAstPinned prog = true :=
   aggregateProgramWithIxvmKeyFromDigest_ast_pinned h
 
 /-- Universal Goldilocks AST pin for the export-time fixed-`IxVM`-VK aggregator builder. -/
 theorem aggregateProgramWithIxvmKey_ast_pinned
-    {vkBytes : ByteArray} {prog : Modules.Program MultiStark.F}
+    {vkBytes : ByteArray} {prog : Modules.Program Fp}
     (h : aggregateProgramWithIxvmKey vkBytes = .ok prog) :
     FixedIxvmAggregateProgramAstPinned prog = true :=
   aggregateProgramWithIxvmKeyFromDigest_ast_pinned h
@@ -1957,7 +1883,7 @@ delivering:
 - Inductive 19-shape soundness `AggrNodeHolds sem rootStmt`, and
 - Per-child `verifyBatchBytes = true` acceptance (up to a concrete BLAKE3 collision). -/
 theorem aggregated_root_sound_fixed_ixvm
-    {vkBytes digestBytes : ByteArray} {prog : Modules.Program MultiStark.F}
+    {vkBytes digestBytes : ByteArray} {prog : Modules.Program Fp}
     (hprog : aggregateProgramWithIxvmKeyFromDigest vkBytes digestBytes = .ok prog)
     (prepared : Aiur.Modules.Prepared prog)
     (compiled : Aiur.Optimized.ModulesArtifact prepared)
