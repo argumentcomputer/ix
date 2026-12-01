@@ -63,7 +63,7 @@ open IxCC.AiurBackend.Gadgets
    evalExpr_call_inv evalExpr_call1_inv evalExpr_call2_inv
    evalExpr_let_bind_inv evalExpr_let_tuple2_inv)
 open IxCC.AiurBackend.Backward
-  (evalFnN_plain_inv evalExprN_var_inv evalExprN_load_inv evalExprN_store_inv)
+  (EvalFnN evalFnN_plain_inv evalExprN_var_inv evalExprN_load_inv evalExprN_store_inv)
 open IxCC.AiurBackend.KernelPrimSpec (evalExprN_call1_inv evalExprN_match_inv)
 open IxCC.AiurBackend.Blake3Spec
   (bv byteStreamEnum evalExpr_load_inv evalExpr_store_inv evalExpr_match_inv
@@ -232,9 +232,8 @@ private theorem bpName_ne (pfx : String) {i j : Nat} (hi : i < 8) (hj : j < 8) (
   intro heq
   have hL := congrArg String.toList heq
   simp [String.toList_append, List.append_assoc] at hL
-  have hS : toString i = toString j := String.ext hL
   interval_cases i <;> interval_cases j <;> (try exact absurd rfl hij) <;>
-    exact absurd hS (by decide)
+    exact absurd hL (by decide)
 
 private theorem bpNames_nodup (pfx : String) :
     ((List.range 8).map fun i => s!"_bp_{pfx}_{i}").Nodup := by
@@ -242,7 +241,7 @@ private theorem bpNames_nodup (pfx : String) :
     fun _ hi _ hj hij => bpName_ne pfx hi hj hij
   simp only [List.range_succ, List.range_zero, List.nil_append, List.cons_append,
     List.map_cons, List.map_nil, List.nodup_cons, List.mem_cons, List.not_mem_nil,
-    or_false, not_or, List.nodup_nil, and_true]
+    or_false, not_or, not_false_eq_true, List.nodup_nil, and_true]
   exact ⟨⟨hne 0 (by omega) 1 (by omega) (by omega), hne 0 (by omega) 2 (by omega) (by omega),
           hne 0 (by omega) 3 (by omega) (by omega), hne 0 (by omega) 4 (by omega) (by omega),
           hne 0 (by omega) 5 (by omega) (by omega), hne 0 (by omega) 6 (by omega) (by omega),
@@ -294,7 +293,7 @@ private theorem evalExpr_var_eq {world : World F} {types : Types} {locals : Envi
     {nm : String} {v r : SourceValue F} {h h' : Heap F}
     (hl : locals.find? (·.1 == nm) = some (nm, v))
     (ev : EvalExpr world types locals (.var nm) h r h') :
-    r = v ∧ h' = h := by
+    r = v ∧ h = h' := by
   obtain ⟨hf, rfl⟩ := evalExpr_var_inv ev
   rw [hl, Option.some.injEq, Prod.mk.injEq] at hf
   exact ⟨hf.2.symm, rfl⟩
@@ -568,8 +567,14 @@ theorem BoolOutLayout.eval_wrapExpr_inv {P : Program} {cert : ShapeCert} {r : Re
     refine ⟨res, h', ev, fun b hEq => ⟨rfl, ?_⟩⟩
     subst hEq
     cases b with
-    | false => exact .nat (by unfold natLimit; omega)
-    | true => exact .nat (by unfold natLimit; omega)
+    | false =>
+      simpa [BoolOutLayout.firBool] using
+        TVR.nat (F := F) (P := P) (cert := cert) (feat := scanFeatures P) (h := h') (n := 0)
+          (by unfold natLimit; omega)
+    | true =>
+      simpa [BoolOutLayout.firBool] using
+        TVR.nat (F := F) (P := P) (cert := cert) (feat := scanFeatures P) (h := h') (n := 1)
+          (by unfold natLimit; omega)
   | ofEnum cFalse cTrue idxFalse idxTrue eFalse eTrue henum hFM hTM atF atT kF kT aF aT =>
     obtain ⟨vScr, h1, evScr, hbr⟩ := evalExpr_match_lit_wild_inv ev
     refine ⟨vScr, h1, evScr, fun b hEq => ?_⟩
@@ -604,30 +609,34 @@ structure DigestWordsInLayout (P : Program) (cert : ShapeCert)
 
 omit [DecidableEq F] in
 private theorem TVRDataFields_natWords_inv {P : Program} {cert : ShapeCert} {h : Heap F}
-    {d b : Nat} {fl : List Shape} {fs : List IxCC.Fir.Val} {ws : List (SourceValue F)}
-    (hreps : ∀ sh ∈ fl, repOf P cert (scanFeatures P) sh = .nat b)
-    (hfs : TVRDataFields P cert (scanFeatures P) h d fl fs ws) :
-    ∃ ns : List Nat,
-      ns.length = fl.length ∧
-      (∀ x ∈ ns, x < min b natLimit) ∧
-      fs = ns.map (fun n => .lit (.nat n)) ∧
-      ws = ns.map (fun n => .field (n : F)) := by
-  induction hfs with
-  | nil => exact ⟨[], rfl, fun _ h => by cases h, rfl, rfl⟩
-  | @consInline _ sh _ _ _ _ _ _ hhd _ ih =>
+    {d b : Nat} :
+    ∀ {fl : List Shape} {fs : List IxCC.Fir.Val} {ws : List (SourceValue F)},
+      (∀ sh ∈ fl, repOf P cert (scanFeatures P) sh = .nat b) →
+      TVRDataFields P cert (scanFeatures P) h d fl fs ws →
+      ∃ ns : List Nat,
+        ns.length = fl.length ∧
+        (∀ x ∈ ns, x < min b natLimit) ∧
+        fs = ns.map (fun (n : Nat) => .lit (.nat n)) ∧
+        ws = ns.map (fun (n : Nat) => (Value.field (n : F) : SourceValue F))
+  | [], _, _, _, hfs => by
+    cases hfs
+    exact ⟨[], rfl, fun _ h => by cases h, rfl, rfl⟩
+  | sh :: fl, _, _, hreps, hfs => by
     have hsh := hreps sh List.mem_cons_self
-    rw [hsh] at hhd
-    obtain ⟨n, hsmall, _, rfl, rfl⟩ := TVR_nat_inv hhd
-    obtain ⟨ns, hlen, hlt, rfl, rfl⟩ := ih (fun s hs => hreps s (List.mem_cons_of_mem _ hs))
-    refine ⟨n :: ns, by simp [hlen], ?_, rfl, rfl⟩
-    intro x hx
-    rcases List.mem_cons.mp hx with rfl | hmem
-    · exact hsmall
-    · exact hlt x hmem
-  | @consPtr _ sh _ _ _ _ _ _ hp _ _ _ _ =>
-    have hsh := hreps sh List.mem_cons_self
-    rw [hsh] at hp
-    cases hp
+    cases hfs with
+    | consInline _ hhd htl =>
+      rw [hsh] at hhd
+      obtain ⟨n, hsmall, _, rfl, rfl⟩ := TVR_nat_inv hhd
+      obtain ⟨ns, hlen, hlt, rfl, rfl⟩ :=
+        TVRDataFields_natWords_inv (fun s hs => hreps s (List.mem_cons_of_mem _ hs)) htl
+      refine ⟨n :: ns, by simp [hlen], ?_, rfl, rfl⟩
+      intro x hx
+      rcases List.mem_cons.mp hx with rfl | hmem
+      · exact hsmall
+      · exact hlt x hmem
+    | consPtr hp _ _ _ =>
+      rw [hsh] at hp
+      cases hp
 
 omit [DecidableEq F] in
 private theorem TVRDataFields_natWords_mk {P : Program} {cert : ShapeCert} {h : Heap F}
@@ -637,7 +646,8 @@ private theorem TVRDataFields_natWords_mk {P : Program} {cert : ShapeCert} {h : 
       (∀ x ∈ ns, x < U32.base) →
       (∀ sh ∈ fl, repOf P cert (scanFeatures P) sh = .nat b) →
       TVRDataFields P cert (scanFeatures P) h d fl
-        (ns.map fun n => .lit (.nat n)) (ns.map fun n => .field (n : F))
+        (ns.map fun (n : Nat) => .lit (.nat n))
+        (ns.map fun (n : Nat) => (Value.field (n : F) : SourceValue F))
   | [], [], _, _, _ => .nil
   | sh :: fl, n :: ns, hlen, hlt, hreps => by
     have hsh := hreps sh List.mem_cons_self
@@ -659,7 +669,8 @@ theorem TVR_firDigestWordsNat_unboxed {P : Program} {cert : ShapeCert}
     (hnoPtr : dataIsPtr P cert (scanFeatures P) dOut = false)
     (h : Heap F) {ns : List Nat} (hlen : ns.length = 8) (hlt : ∀ x ∈ ns, x < U32.base) :
     TVR P cert (scanFeatures P) h (.data dOut) (firDigestWordsNat cOut ns)
-      (.construct (dataQName dOut) (ctorNameOf idx cOut.key) (ns.map fun n => .field (n : F))) :=
+      (.construct (dataQName dOut) (ctorNameOf idx cOut.key)
+        (ns.map fun (n : Nat) => (Value.field (n : F) : SourceValue F))) :=
   .dataVal hnoPtr hlay.hdata hlay.hctor hlay.atIdx hlay.keyEq
     (by simp [hlen, hlay.arityEq]) (by rw [hlay.flLen, hlay.arityEq])
     (TVRDataFields_natWords_mk hlay.hb (by rw [hlay.flLen, hlen]) hlt hlay.hFieldReps)
@@ -675,7 +686,7 @@ theorem TVR_digestWords_node_inv {P : Program} {cert : ShapeCert} {h : Heap F}
       (∀ x ∈ ns, x < min b natLimit) ∧
       v = firDigestWordsNat c' ns ∧
       node = .construct (dataQName dIn) (ctorNameOf idx' cIn.key)
-        (ns.map fun n => .field (n : F)) := by
+        (ns.map fun (n : Nat) => (Value.field (n : F) : SourceValue F)) := by
   obtain ⟨D', c', fl', idx', e', fs, ws, hd', hc', _, _, _, _, hfs, rfl, rfl⟩ := hnd
   rw [hlay.hdata, Option.some.injEq] at hd'
   subst hd'
@@ -689,13 +700,13 @@ omit [DecidableEq F] in
 theorem natList_eq_u32Vec_of_digestWordsVal (fc : FieldCompatible F)
     {ns : List Nat} (hlen : ns.length = 8) (hlt : ∀ x ∈ ns, x < natLimit)
     {ws : Vector UInt32 8}
-    (heq : (Value.tuple (ns.map fun n => .field (n : F)) : SourceValue F) = digestWordsVal ws) :
+    (heq : (Value.tuple (ns.map fun (n : Nat) => (Value.field (n : F) : SourceValue F)) : SourceValue F) = digestWordsVal ws) :
     ns = ws.toList.map UInt32.toNat := by
   unfold digestWordsVal at heq
   have hlist := Value.tuple.inj heq
   apply List.ext_getElem (by simp [hlen])
   intro i hi1 hi2
-  have hgi : (ns.map fun n => (Value.field (n : F) : SourceValue F))[i]? =
+  have hgi : (ns.map fun (n : Nat) => (Value.field (n : F) : SourceValue F))[i]? =
       (ws.toList.map fun w => (Value.field (w.toNat : F) : SourceValue F))[i]? := by rw [hlist]
   have hiWs : i < ws.toList.length := by simpa using hi2
   simp only [List.getElem?_map, List.getElem?_eq_getElem hi1, List.getElem?_eq_getElem hiWs,
@@ -725,8 +736,9 @@ theorem isPlainExpr_unpackDigestWordsBody (dIn : Nat) (ctorNm : String) (boxed :
   unfold unpackDigestWordsBody
   have ha : isPlainExpr (Aiur.Generic.Expr.array
       (((List.range 8).map fun i => s!"_bp_{pfx}_{i}").map .var) : Aiur.Generic.Expr F) = true := by
-    simp [isPlainExpr, isPlainList_vars]
-  cases boxed <;> simp [isPlainExpr, isPlainArms, he, hk _ ha]
+    simp only [isPlainExpr]
+    exact isPlainList_vars _
+  cases boxed <;> simp only [isPlainExpr, isPlainArms, he, hk _ ha, Bool.and_self]
 
 /-- Operational inversion for `unpackDigestWordsBody` on a `TVR`-related `DigestWordsInLayout` input. -/
 theorem eval_unpackDigestWordsBody_inv {P : Program} {cert : ShapeCert} {world : World F}
@@ -745,7 +757,7 @@ theorem eval_unpackDigestWordsBody_inv {P : Program} {cert : ShapeCert} {world :
       v = firDigestWordsNat c' ns ∧
       let vs := (List.range 8).map fun i => s!"_bp_{pfx}_{i}"
       EvalExpr world []
-        ((vs.zip (ns.map fun n => .field (n : F))) ++ locals)
+        ((vs.zip (ns.map fun (n : Nat) => (Value.field (n : F) : SourceValue F))) ++ locals)
         (k (.array (vs.map .var))) h r h' := by
   unfold unpackDigestWordsBody at ev
   obtain ⟨vScr, hm, bs, body, evScr, hsel, evArm⟩ := evalExpr_match_inv ev
@@ -761,8 +773,8 @@ theorem eval_unpackDigestWordsBody_inv {P : Program} {cert : ShapeCert} {world :
       obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hlook evP
       obtain ⟨addr, node, rfl, hat, hnd⟩ := TVR_data_ptr_inv hptr htvr
       have hndTy : node.type = .enum (dataQName dIn) := by
-        obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, rfl⟩ := hnd; rfl
-      simp only [loadValue, hat, hndTy, beq_self_eq_true, ↓reduceIte, Except.ok.injEq] at hload
+        obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, rfl⟩ := hnd; simp [Value.type]
+      simp [loadValue, hat, hndTy] at hload
       subst hload
       exact ⟨rfl, hnd⟩
   obtain ⟨rfl, hnd⟩ := hNode
@@ -773,7 +785,7 @@ theorem eval_unpackDigestWordsBody_inv {P : Program} {cert : ShapeCert} {world :
       simp [constructorName, Generic.Ty.toCore, Instance.symbol]
     rcases ns with _ | ⟨n0, _ | ⟨n1, _ | ⟨n2, _ | ⟨n3, _ | ⟨n4, _ | ⟨n5, _ | ⟨n6, _ | ⟨n7, _ | _⟩⟩⟩⟩⟩⟩⟩⟩
     all_goals try (simp at hlen; done)
-    have hlen8 : ([n0, n1, n2, n3, n4, n5, n6, n7].map fun n => (Value.field (n : F) : SourceValue F)).length = 8 := rfl
+    have hlen8 : ([n0, n1, n2, n3, n4, n5, n6, n7].map fun (n : Nat) => (Value.field (n : F) : SourceValue F)).length = 8 := rfl
     simp only [World.matchPattern, matchPatternWith, hCtorNm, bne_self_eq_false, Bool.false_or,
       List.length_map, List.length_range, hlen8, Bool.or_false] at hmatch
     split at hmatch
@@ -829,7 +841,7 @@ theorem eval_packDigestWordsBody_inv {P : Program} {cert : ShapeCert} {world : W
       EvalExpr world [] (("_bp_dw_out", .tuple xs) :: locals)
         (.construct (dataQName dOut) (some []) (ctorNameOf idx cOut.key)
           ((List.range 8).map fun i => .index (.var "_bp_dw_out") i)) hA rN hB →
-      hB = hA ∧ rN = .construct (dataQName dOut) (ctorNameOf idx cOut.key) xs := by
+      hA = hB ∧ rN = .construct (dataQName dOut) (ctorNameOf idx cOut.key) xs := by
     intro hA hB rN evC
     obtain ⟨vs, hargs, rfl⟩ := evalExpr_construct_some_nil_inv evC
     obtain ⟨rfl, rfl⟩ := evalArgs_index_list (nm := "_bp_dw_out") (xs := xs) (by simp)
@@ -940,7 +952,7 @@ theorem eval_wrapQuadBody_inv {P : Program} {cert : ShapeCert} {world : World F}
          ("_bp_q2", .field (n2 : F)) :: ("_bp_q3", .field (n3 : F)) :: locals)
         (.construct (dataQName dOut) (some []) (ctorNameOf idx cOut.key)
           [.var "_bp_q0", .var "_bp_q1", .var "_bp_q2", .var "_bp_q3"]) hA rN hB →
-      hB = hA ∧ rN = .construct (dataQName dOut) (ctorNameOf idx cOut.key)
+      hA = hB ∧ rN = .construct (dataQName dOut) (ctorNameOf idx cOut.key)
         [.field (n0 : F), .field (n1 : F), .field (n2 : F), .field (n3 : F)] := by
     intro hA hB rN evC
     obtain ⟨vs, hargs, rfl⟩ := evalExpr_construct_some_nil_inv evC
@@ -949,10 +961,10 @@ theorem eval_wrapQuadBody_inv {P : Program} {cert : ShapeCert} {world : World F}
     cases t1 with | cons a2 t2 =>
     cases t2 with | cons a3 t3 =>
     cases t3
-    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp) a0
-    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp) a1
-    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp) a2
-    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp) a3
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq rfl a0
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq rfl a1
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq rfl a2
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq rfl a3
     exact ⟨rfl, rfl⟩
   cases hptr : dataIsPtr P cert (scanFeatures P) dOut with
   | false =>
@@ -1054,7 +1066,7 @@ theorem DataByteListRel_to_TVR {P : Program} {cert : ShapeCert}
       · rw [h8]; rfl
       · rw [hNat]; rfl
     have hTailTy : tailVal.type = .enum (dataQName dByte) := by
-      cases htl <;> rfl
+      cases htl <;> simp [Value.type]
     have hFields : TVRDataFields P cert (scanFeatures P) h dByte [L.shHead, L.shTail]
         [.lit (.nat b.toNat), firByteList cNil cCons tl]
         [.field (b.toNat : F), .ptr (.enum (dataQName dByte)) addr] := by
@@ -1115,8 +1127,7 @@ private theorem eval_codecDataByteListToStream_of_TVR_N {P : Program} {cert : Sh
     · cases hfs
       rcases selectArm_cons_inv hsel with ⟨hm, rfl⟩ | ⟨_, hsel2⟩
       · simp only [DataByteListLayout.toDesc, World.matchPattern, matchPatternWith, hctor,
-          bne_self_eq_false, Bool.false_or, List.length_nil, bne_iff_ne, ne_eq, not_true_eq_false,
-          Bool.or_false] at hm
+          bne_self_eq_false, Bool.false_or, List.length_nil, Bool.or_false] at hm
         split at hm
         · simp at hm
         · simp only [matchListWith, List.attach_nil, pure, Except.pure, Except.ok.injEq,
@@ -1151,8 +1162,8 @@ private theorem eval_codecDataByteListToStream_of_TVR_N {P : Program} {cert : Sh
             simp [DataByteListLayout.toDesc, World.matchPattern, matchPatternWith, hctor] at hm1
           · rcases selectArm_cons_inv hsel2 with ⟨hm2, rfl⟩ | ⟨_, hsel3⟩
             · simp only [DataByteListLayout.toDesc, World.matchPattern, matchPatternWith, hctor,
-                bne_self_eq_false, Bool.false_or, List.length_cons, List.length_nil, bne_iff_ne,
-                ne_eq, not_true_eq_false, Bool.or_false] at hm2
+                bne_self_eq_false, Bool.false_or, List.length_cons, List.length_nil,
+                Bool.or_false] at hm2
               split at hm2
               · simp at hm2
               · simp only [List.attach_cons, List.attach_nil, matchListWith, matchPatternWith,
@@ -1184,7 +1195,7 @@ private theorem eval_codecDataByteListToStream_of_TVR_N {P : Program} {cert : Sh
                   simp only [List.cons_append, List.find?_cons, hbr,
                     beq_self_eq_true, Option.some.injEq, Prod.mk.injEq] at hfr
                   obtain ⟨_, rfl⟩ := hfr
-                  simp only [loadValue, hat, beq_self_eq_true, ↓reduceIte, Except.ok.injEq] at hload
+                  simp [loadValue, hat] at hload
                   subst hload
                   obtain ⟨extTl, restBs, hFirTl, hStrTl⟩ := ih d' hltD rfl hTailTVR calRec
                   rw [hinst]
@@ -1231,7 +1242,8 @@ structure StreamInBridge (P : Program) (cert : ShapeCert) (world : World F) (rIn
 /-- Zero-copy `Bytes::Stream` input bridge (identity unwrap `.var nm`). -/
 def StreamInBridge.ofByteStream {P : Program} {cert : ShapeCert} {world : World F} {rIn : Rep}
     (firBytes : IxCC.Fir.Val → List UInt8 → Prop)
-    (hBridge : ∀ v w h, TVR P cert (scanFeatures P) h rIn v w →
+    (hBridge : ∀ (v : IxCC.Fir.Val) (w : SourceValue F) (h : Heap F),
+      TVR P cert (scanFeatures P) h rIn v w →
       ∃ bs, firBytes v bs ∧ ByteStreamRel h bs w) :
     StreamInBridge P cert world rIn where
   firBytes := firBytes
@@ -1274,7 +1286,8 @@ structure StreamOutBridge (P : Program) (cert : ShapeCert) (world : World F) (rO
 /-- Zero-copy `Bytes::Stream` output bridge (identity wrap). -/
 def StreamOutBridge.ofByteStream {P : Program} {cert : ShapeCert} {world : World F} {rOut : Rep}
     (firOut : List UInt8 → IxCC.Fir.Val)
-    (hBridge : ∀ h bs sPtr, ByteStreamRel h bs sPtr →
+    (hBridge : ∀ (h : Heap F) (bs : List UInt8) (sPtr : SourceValue F),
+      ByteStreamRel h bs sPtr →
       TVR P cert (scanFeatures P) h rOut (firOut bs) sPtr) :
     StreamOutBridge P cert world rOut where
   firOut := firOut
@@ -1314,11 +1327,11 @@ omit [DecidableEq F] in
 private theorem find?_behind_bp {pfx nm : String} {ns : List Nat} {locals : Environment F Nat}
     (hFresh : nm ∉ (List.range 8).map fun i => s!"_bp_{pfx}_{i}") :
     ((((List.range 8).map fun i => s!"_bp_{pfx}_{i}").zip
-      (ns.map fun n => (Value.field (n : F) : SourceValue F))) ++ locals).find? (·.1 == nm) =
+      (ns.map fun (n : Nat) => (Value.field (n : F) : SourceValue F))) ++ locals).find? (·.1 == nm) =
     locals.find? (·.1 == nm) := by
   rw [List.find?_append]
   have hNone : (((List.range 8).map fun i => s!"_bp_{pfx}_{i}").zip
-      (ns.map fun n => (Value.field (n : F) : SourceValue F))).find? (·.1 == nm) = none := by
+      (ns.map fun (n : Nat) => (Value.field (n : F) : SourceValue F))).find? (·.1 == nm) = none := by
     rw [List.find?_eq_none]
     intro p hp
     have hfst : p.1 ∈ (List.range 8).map fun i => s!"_bp_{pfx}_{i}" := (List.of_mem_zip hp).1
@@ -1332,12 +1345,13 @@ private theorem evalExpr_bpArray_front {world : World F} {locals : Environment F
     {pfx : String} {ns : List Nat} (hlen : ns.length = 8) {v : SourceValue F} {h h' : Heap F}
     (ev : EvalExpr world []
       ((((List.range 8).map fun i => s!"_bp_{pfx}_{i}").zip
-        (ns.map fun n => (Value.field (n : F) : SourceValue F))) ++ locals)
+        (ns.map fun (n : Nat) => (Value.field (n : F) : SourceValue F))) ++ locals)
       (.array (((List.range 8).map fun i => s!"_bp_{pfx}_{i}").map .var)) h v h') :
-    v = .tuple (ns.map fun n => .field (n : F)) ∧ h' = h := by
+    v = .tuple (ns.map fun (n : Nat) => (Value.field (n : F) : SourceValue F)) ∧ h' = h := by
   cases ev with
   | array hargs =>
-    obtain ⟨rfl, rfl⟩ := evalArgs_vars_eq (expected := ns.map fun n => .field (n : F))
+    obtain ⟨rfl, rfl⟩ := evalArgs_vars_eq
+      (expected := ns.map fun (n : Nat) => (Value.field (n : F) : SourceValue F))
       (by simp [hlen]) (fun i hi =>
         find?_zip_append_getElem (bpNames_nodup pfx) (by simp [hlen]) i hi) hargs
     exact ⟨rfl, rfl⟩
@@ -1350,14 +1364,15 @@ private theorem evalExpr_bpArray_behind {world : World F} {locals : Environment 
     {v : SourceValue F} {h h' : Heap F}
     (ev : EvalExpr world []
       ((((List.range 8).map fun i => s!"_bp_{pfx2}_{i}").zip
-        (ns2.map fun n => (Value.field (n : F) : SourceValue F))) ++
+        (ns2.map fun (n : Nat) => (Value.field (n : F) : SourceValue F))) ++
        (((List.range 8).map fun i => s!"_bp_{pfx1}_{i}").zip
-        (ns1.map fun n => (Value.field (n : F) : SourceValue F))) ++ locals)
+        (ns1.map fun (n : Nat) => (Value.field (n : F) : SourceValue F))) ++ locals)
       (.array (((List.range 8).map fun i => s!"_bp_{pfx1}_{i}").map .var)) h v h') :
-    v = .tuple (ns1.map fun n => .field (n : F)) ∧ h' = h := by
+    v = .tuple (ns1.map fun (n : Nat) => (Value.field (n : F) : SourceValue F)) ∧ h' = h := by
   cases ev with
   | array hargs =>
-    obtain ⟨rfl, rfl⟩ := evalArgs_vars_eq (expected := ns1.map fun n => .field (n : F))
+    obtain ⟨rfl, rfl⟩ := evalArgs_vars_eq
+      (expected := ns1.map fun (n : Nat) => (Value.field (n : F) : SourceValue F))
       (by simp [hlen1]) (fun i hi => by
         have hi8 : i < 8 := by simpa using hi
         have hFresh : (((List.range 8).map fun k => s!"_bp_{pfx1}_{k}")[i]'hi) ∉
@@ -1419,7 +1434,7 @@ theorem bytesPrim_digest_words_eq_chipSpec {P : Program} {cert : ShapeCert} {wor
     obtain ⟨cA, nsA, hkA, hlenA, hltA, rfl, evU2⟩ :=
       eval_unpackDigestWordsBody_inv hlay (by simp) htvrA evU
     have hLookB : ((((List.range 8).map fun i => s!"_bp_a_{i}").zip
-        (nsA.map fun n => (Value.field (n : F) : SourceValue F))) ++ [(aNm, wA), (bNm, wB)]).find?
+        (nsA.map fun (n : Nat) => (Value.field (n : F) : SourceValue F))) ++ [(aNm, wA), (bNm, wB)]).find?
         (·.1 == bNm) = some (bNm, wB) := by
       rw [find?_behind_bp hbFresh]; simp [beq_false_of_ne hab]
     obtain ⟨cB, nsB, hkB, hlenB, hltB, rfl, evCal⟩ :=
@@ -1428,11 +1443,13 @@ theorem bytesPrim_digest_words_eq_chipSpec {P : Program} {cert : ShapeCert} {wor
     obtain ⟨rfl, rfl⟩ := evalExpr_bpArray_behind (pfx1 := "a") (pfx2 := "b")
       (fun j hj k hk => by interval_cases j <;> interval_cases k <;> decide) hlenA hlenB evEa
     obtain ⟨rfl, rfl⟩ := evalExpr_bpArray_front hlenB evEb
-    let vecA : Vector F 8 := ⟨(nsA.map fun n => (n : F)).toArray, by simp [hlenA]⟩
-    let vecB : Vector F 8 := ⟨(nsB.map fun n => (n : F)).toArray, by simp [hlenB]⟩
-    have hMapA : vecA.toList.map (Value.field (α := Nat)) = nsA.map fun n => .field (n : F) := by
+    let vecA : Vector F 8 := ⟨(nsA.map fun (n : Nat) => (n : F)).toArray, by simp [hlenA]⟩
+    let vecB : Vector F 8 := ⟨(nsB.map fun (n : Nat) => (n : F)).toArray, by simp [hlenB]⟩
+    have hMapA : vecA.toList.map (Value.field (α := Nat)) =
+        nsA.map fun (n : Nat) => (Value.field (n : F) : SourceValue F) := by
       simp [vecA, List.map_map]
-    have hMapB : vecB.toList.map (Value.field (α := Nat)) = nsB.map fun n => .field (n : F) := by
+    have hMapB : vecB.toList.map (Value.field (α := Nat)) =
+        nsB.map fun (n : Nat) => (Value.field (n : F) : SourceValue F) := by
       simp [vecB, List.map_map]
     rw [← hMapA, ← hMapB] at calEq
     obtain ⟨rfl, rfl⟩ := hc.digest_words_eq calEq
@@ -1524,7 +1541,7 @@ theorem bytesPrim_byte_crumbs4_chipSpec {P : Program} {cert : ShapeCert} {world 
     obtain ⟨_, evBody⟩ := evalFn_plain_inv hwf hplain ev
     obtain ⟨q0, q1, q2, q3, h1, evCal, hWrap⟩ := eval_wrapQuadBody_inv hlay evBody
     obtain ⟨va, _, evV, cal⟩ := evalExpr_call1_inv evCal
-    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp) evV
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evV
     obtain ⟨rfl, n1, hn1Lt, heqF, hTup⟩ := hc.byte_crumbs4 cal
     have hnEq : n0 = n1 :=
       fc.natCast_inj56 hn0Lt (by unfold natLimit; omega) (Value.field.inj heqF)
@@ -1680,7 +1697,7 @@ theorem bytesPrim_prepend_digest_chipSpec {P : Program} {cert : ShapeCert} {worl
     obtain ⟨vd, vt, hD1, hT1, evEd, evEt, cal⟩ := evalExpr_call2_inv evCal
     obtain ⟨rfl, rfl⟩ := evalExpr_bpArray_front hlen evEd
     have hLookT : ((((List.range 8).map fun i => s!"_bp_d_{i}").zip
-        (ns.map fun n => (Value.field (n : F) : SourceValue F))) ++ [(dNm, wD), (tNm, wT)]).find?
+        (ns.map fun (n : Nat) => (Value.field (n : F) : SourceValue F))) ++ [(dNm, wD), (tNm, wT)]).find?
         (·.1 == tNm) = some (tNm, wT) := by
       rw [find?_behind_bp htFresh]; simp [beq_false_of_ne hdt]
     obtain ⟨_, tailBs, hfb, hTailStr⟩ := sIn.eval_unwrap tNm _ hLookT htvrT evEt
@@ -1856,7 +1873,7 @@ theorem bytesPrim_blake3_hash_node65_chipSpec {P : Program} {cert : ShapeCert} {
     obtain ⟨cL', nsL, hkL, hlenL, hltL, rfl, evU2⟩ :=
       eval_unpackDigestWordsBody_inv hL (by simp) htvrL evBody
     have hLookR : ((((List.range 8).map fun i => s!"_bp_l_{i}").zip
-        (nsL.map fun n => (Value.field (n : F) : SourceValue F))) ++ [(lNm, wL), (rNm, wR)]).find?
+        (nsL.map fun (n : Nat) => (Value.field (n : F) : SourceValue F))) ++ [(lNm, wL), (rNm, wR)]).find?
         (·.1 == rNm) = some (rNm, wR) := by
       rw [find?_behind_bp hrFresh]; simp [beq_false_of_ne hlr]
     obtain ⟨cR', nsR, hkR, hlenR, hltR, rfl, evPack⟩ :=
@@ -1996,25 +2013,25 @@ theorem bytesPrim_blake3_hash_proj_chipSpec {P : Program} {cert : ShapeCert} {wo
     obtain ⟨v0, v1, v2, v3, v4, _, _, _, _, _, ev0, ev1, ev2, ev3, ev4, cal⟩ :=
       evalExpr_call5_inv evCal
     have hL0 : ((((List.range 8).map fun i => s!"_bp_b_{i}").zip
-        (ns.map fun n => (Value.field (n : F) : SourceValue F))) ++
+        (ns.map fun (n : Nat) => (Value.field (n : F) : SourceValue F))) ++
         [(tbNm, .field (nTb : F)), (iNm, .field (nI : F)),
          (hcNm, .field (nHc : F)), (cNm, .field (nC : F)), (bNm, wB)]).find? (·.1 == tbNm) =
         some (tbNm, .field (nTb : F)) := by
       rw [find?_behind_bp (hFresh tbNm (by simp))]; simp
     have hL1 : ((((List.range 8).map fun i => s!"_bp_b_{i}").zip
-        (ns.map fun n => (Value.field (n : F) : SourceValue F))) ++
+        (ns.map fun (n : Nat) => (Value.field (n : F) : SourceValue F))) ++
         [(tbNm, .field (nTb : F)), (iNm, .field (nI : F)),
          (hcNm, .field (nHc : F)), (cNm, .field (nC : F)), (bNm, wB)]).find? (·.1 == iNm) =
         some (iNm, .field (nI : F)) := by
       rw [find?_behind_bp (hFresh iNm (by simp))]; simp [beq_false_of_ne hTbI]
     have hL2 : ((((List.range 8).map fun i => s!"_bp_b_{i}").zip
-        (ns.map fun n => (Value.field (n : F) : SourceValue F))) ++
+        (ns.map fun (n : Nat) => (Value.field (n : F) : SourceValue F))) ++
         [(tbNm, .field (nTb : F)), (iNm, .field (nI : F)),
          (hcNm, .field (nHc : F)), (cNm, .field (nC : F)), (bNm, wB)]).find? (·.1 == hcNm) =
         some (hcNm, .field (nHc : F)) := by
       rw [find?_behind_bp (hFresh hcNm (by simp))]; simp [beq_false_of_ne hTbHc, beq_false_of_ne hIHc]
     have hL3 : ((((List.range 8).map fun i => s!"_bp_b_{i}").zip
-        (ns.map fun n => (Value.field (n : F) : SourceValue F))) ++
+        (ns.map fun (n : Nat) => (Value.field (n : F) : SourceValue F))) ++
         [(tbNm, .field (nTb : F)), (iNm, .field (nI : F)),
          (hcNm, .field (nHc : F)), (cNm, .field (nC : F)), (bNm, wB)]).find? (·.1 == cNm) =
         some (cNm, .field (nC : F)) := by
@@ -2189,7 +2206,7 @@ theorem isPlainExpr_mkTagResultBody {P : Program} {cert : ShapeCert} {world : Wo
     (sOut : StreamOutBridge P cert world rRest) (hasFlagInput : Bool) :
     isPlainExpr (mkTagResultBody L sOut hasFlagInput) = true := by
   unfold mkTagResultBody
-  have hOk := L.okL.isPlain_wrapExpr (e := .var "_c_ok") rfl
+  have hOk := L.okL.isPlain_wrapExpr (F := F) (e := .var "_c_ok") rfl
   have hRest := sOut.isPlain_wrap (.var "_c_rest") rfl
   cases splitTagToU32 <;> cases hasFlag <;> cases hasFlagInput <;>
     simp [isPlainExpr, isPlainList, hOk, hRest]
@@ -2299,7 +2316,7 @@ private theorem eval_mkTagResultBody_sound {P : Program} {cert : ShapeCert} {wor
     obtain ⟨rfl, htvrOk⟩ := hWrapOk ok rfl
     obtain ⟨wRest, h2, evRest, evBodyC⟩ := evalExpr_let_bind_inv evLetRest
     obtain ⟨sPtr, hR1, evVarRest, hWrapRest⟩ := sOut.eval_wrap _ _ evRest
-    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp [hERest]) evVarRest
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by change env.find? _ = _; exact hERest) evVarRest
     obtain ⟨extRest, htvrRest⟩ := hWrapRest restBs hRestStr
     have htvrOk' := htvrOk.extend extRest
     have hFr := L.hFieldReps
@@ -2314,12 +2331,12 @@ private theorem eval_mkTagResultBody_sound {P : Program} {cert : ShapeCert} {wor
       cases t1 with | cons a2 t2 =>
       cases t2 with | cons a3 t3 =>
       cases t3
-      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp) a0
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq rfl a0
       obtain ⟨rfl, rfl⟩ := evalExpr_var_eq
-        (by simp [beq_false_of_ne hLo2.symm, beq_false_of_ne hLo1.symm, hELo]) a1
+        (by simp [beq_false_of_ne hLo2.symm, beq_false_of_ne hLo1.symm, hELo]; rfl) a1
       obtain ⟨rfl, rfl⟩ := evalExpr_var_eq
-        (by simp [beq_false_of_ne hHi2.symm, beq_false_of_ne hHi1.symm, hEHi]) a2
-      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp) a3
+        (by simp [beq_false_of_ne hHi2.symm, beq_false_of_ne hHi1.symm, hEHi]; rfl) a2
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq rfl a3
       have hFields : TVRDataFields P cert (scanFeatures P) h2 dOut L.fl
           [L.okL.firBool ok, .lit (.nat loN), .lit (.nat hiN), sOut.firOut restBs]
           [wOk, .field (loN : F), .field (hiN : F), wRest] := by
@@ -2366,13 +2383,13 @@ private theorem eval_mkTagResultBody_sound {P : Program} {cert : ShapeCert} {wor
         cases t2 with | cons a3 t3 =>
         cases t3 with | cons a4 t4 =>
         cases t4
-        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp) a0
-        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp [hEFl rfl]) a1
+        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq rfl a0
+        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by change env.find? _ = _; exact hEFl rfl) a1
         obtain ⟨rfl, rfl⟩ := evalExpr_var_eq
-          (by simp [beq_false_of_ne hLo2.symm, beq_false_of_ne hLo1.symm, hELo]) a2
+          (by simp [beq_false_of_ne hLo2.symm, beq_false_of_ne hLo1.symm, hELo]; rfl) a2
         obtain ⟨rfl, rfl⟩ := evalExpr_var_eq
-          (by simp [beq_false_of_ne hHi2.symm, beq_false_of_ne hHi1.symm, hEHi]) a3
-        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp) a4
+          (by simp [beq_false_of_ne hHi2.symm, beq_false_of_ne hHi1.symm, hEHi]; rfl) a3
+        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq rfl a4
         exact ⟨extRest, hMake5 _ rfl⟩
       | false =>
         simp only [Bool.false_eq_true, ↓reduceIte] at evBodyC
@@ -2386,15 +2403,15 @@ private theorem eval_mkTagResultBody_sound {P : Program} {cert : ShapeCert} {wor
         cases t2 with | cons a3 t3 =>
         cases t3 with | cons a4 t4 =>
         cases t4
-        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp) a0
-        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp) a1
+        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq rfl a0
+        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq rfl a1
         obtain ⟨rfl, rfl⟩ := evalExpr_var_eq
           (by simp [beq_false_of_ne hLo3.symm, beq_false_of_ne hLo2.symm,
-            beq_false_of_ne hLo1.symm, hELo]) a2
+            beq_false_of_ne hLo1.symm, hELo]; rfl) a2
         obtain ⟨rfl, rfl⟩ := evalExpr_var_eq
           (by simp [beq_false_of_ne hHi3.symm, beq_false_of_ne hHi2.symm,
-            beq_false_of_ne hHi1.symm, hEHi]) a3
-        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp) a4
+            beq_false_of_ne hHi1.symm, hEHi]; rfl) a3
+        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq rfl a4
         exact ⟨extRest, hMake5 _ (by simp [hfl0])⟩
   -- Dispatch on `splitTagToU32`
   unfold mkTagResultBody at ev
@@ -2437,8 +2454,7 @@ private theorem eval_mkTagResultBody_sound {P : Program} {cert : ShapeCert} {wor
     rw [hLo32Eq, hHi32Eq] at evOut
     exact hMkOut _ "_c_lo32" "_c_hi32" (by decide) (by decide) (by decide)
       (by decide) (by decide) (by decide)
-      (by simp [hLookOk]) (fun h => by simp [hLookFl h]) (by simp) (by simp)
-      (by simp [hLookRest]) evOut
+      hLookOk hLookFl rfl rfl hLookRest evOut
 
 /-! ### 3.2 `ixvm.codec.read_tag0` (`IxCodec::read_tag0`) -/
 
@@ -2738,7 +2754,7 @@ theorem codecPrim_read_u64_le_chipSpec {P : Program} {cert : ShapeCert} {world :
     obtain ⟨_, evBody⟩ := evalFn_plain_inv hwf hplain ev
     obtain ⟨vOk, vLo, vHi, vRest, h1, evCall, evPost⟩ := evalExpr_let_tuple4_inv evBody
     obtain ⟨vn, sPtr, hN1, hS1, evN, evUnwrap, calU64⟩ := evalExpr_call2_inv evCall
-    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp) evN
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evN
     obtain ⟨_, bs, hfb, hStr⟩ := sIn.eval_unwrap sNm _
       (by simp [beq_false_of_ne hns]) htvrS evUnwrap
     obtain ⟨rfl, hDec⟩ := hc.read_u64_le n bs sPtr hS1 _ h1 hnLt hStr calU64
@@ -2801,7 +2817,9 @@ structure ParseAddrWordsLayout (P : Program) (cert : ShapeCert)
     (rOk : Rep) (dWords : Nat) (cWords : CtorInfo) (idxW : Nat) (eW : IxCC.Lam.CtorInfo)
     (bW : Nat) (rRest : Rep) where
   D : DataDecl CtorKey
-  sOk sWords sRest : Shape
+  sOk : Shape
+  sWords : Shape
+  sRest : Shape
   okL : BoolOutLayout P cert rOk
   wordsL : DigestWordsLayout P cert dWords cWords idxW eW bW
   hdata : cert.data? dOut = some D
@@ -2840,9 +2858,11 @@ private theorem isPlainExpr_wrapWords8Body (dWords : Nat) (ctorW wsVar : String)
 private theorem eval_wrapWords8Body_sound {world : World F} {locals : Environment F Nat}
     {dWords : Nat} {ctorW : String} {ns : List Nat} {h h' : Heap F} {r : SourceValue F}
     (hlen : ns.length = 8)
-    (hLook : locals.find? (·.1 == "_c_ws") = some ("_c_ws", .tuple (ns.map fun n => .field (n : F))))
+    (hLook : locals.find? (·.1 == "_c_ws") =
+      some ("_c_ws", .tuple (ns.map fun (n : Nat) => (Value.field (n : F) : SourceValue F))))
     (ev : EvalExpr world [] locals (wrapWords8Body dWords ctorW "_c_ws") h r h') :
-    h' = h ∧ r = .construct (dataQName dWords) ctorW (ns.map fun n => .field (n : F)) := by
+    h' = h ∧ r = .construct (dataQName dWords) ctorW
+      (ns.map fun (n : Nat) => (Value.field (n : F) : SourceValue F)) := by
   rcases ns with _ | ⟨n0, _ | ⟨n1, _ | ⟨n2, _ | ⟨n3, _ | ⟨n4, _ | ⟨n5, _ | ⟨n6, _ | ⟨n7, _ | _⟩⟩⟩⟩⟩⟩⟩⟩
   all_goals try (simp at hlen; done)
   unfold wrapWords8Body at ev
@@ -2853,43 +2873,43 @@ private theorem eval_wrapWords8Body_sound {world : World F} {locals : Environmen
   subst hp0
   obtain ⟨v1, _, e1, ev⟩ := evalExpr_let_bind_inv ev
   obtain ⟨_, evV1, hp1⟩ := evalExpr_index_inv e1
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp [hLook]) evV1
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by change locals.find? _ = _; exact hLook) evV1
   simp only [projectValue, List.map_cons, List.getElem?_cons_succ, List.getElem?_cons_zero,
     pure, Except.pure, Except.ok.injEq] at hp1
   subst hp1
   obtain ⟨v2, _, e2, ev⟩ := evalExpr_let_bind_inv ev
   obtain ⟨_, evV2, hp2⟩ := evalExpr_index_inv e2
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp [hLook]) evV2
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by change locals.find? _ = _; exact hLook) evV2
   simp only [projectValue, List.map_cons, List.getElem?_cons_succ, List.getElem?_cons_zero,
     pure, Except.pure, Except.ok.injEq] at hp2
   subst hp2
   obtain ⟨v3, _, e3, ev⟩ := evalExpr_let_bind_inv ev
   obtain ⟨_, evV3, hp3⟩ := evalExpr_index_inv e3
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp [hLook]) evV3
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by change locals.find? _ = _; exact hLook) evV3
   simp only [projectValue, List.map_cons, List.getElem?_cons_succ, List.getElem?_cons_zero,
     pure, Except.pure, Except.ok.injEq] at hp3
   subst hp3
   obtain ⟨v4, _, e4, ev⟩ := evalExpr_let_bind_inv ev
   obtain ⟨_, evV4, hp4⟩ := evalExpr_index_inv e4
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp [hLook]) evV4
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by change locals.find? _ = _; exact hLook) evV4
   simp only [projectValue, List.map_cons, List.getElem?_cons_succ, List.getElem?_cons_zero,
     pure, Except.pure, Except.ok.injEq] at hp4
   subst hp4
   obtain ⟨v5, _, e5, ev⟩ := evalExpr_let_bind_inv ev
   obtain ⟨_, evV5, hp5⟩ := evalExpr_index_inv e5
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp [hLook]) evV5
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by change locals.find? _ = _; exact hLook) evV5
   simp only [projectValue, List.map_cons, List.getElem?_cons_succ, List.getElem?_cons_zero,
     pure, Except.pure, Except.ok.injEq] at hp5
   subst hp5
   obtain ⟨v6, _, e6, ev⟩ := evalExpr_let_bind_inv ev
   obtain ⟨_, evV6, hp6⟩ := evalExpr_index_inv e6
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp [hLook]) evV6
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by change locals.find? _ = _; exact hLook) evV6
   simp only [projectValue, List.map_cons, List.getElem?_cons_succ, List.getElem?_cons_zero,
     pure, Except.pure, Except.ok.injEq] at hp6
   subst hp6
   obtain ⟨v7, _, e7, ev⟩ := evalExpr_let_bind_inv ev
   obtain ⟨_, evV7, hp7⟩ := evalExpr_index_inv e7
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp [hLook]) evV7
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by change locals.find? _ = _; exact hLook) evV7
   simp only [projectValue, List.map_cons, List.getElem?_cons_succ, List.getElem?_cons_zero,
     pure, Except.pure, Except.ok.injEq] at hp7
   subst hp7
@@ -2903,14 +2923,14 @@ private theorem eval_wrapWords8Body_sound {world : World F} {locals : Environmen
   cases t5 with | cons a6 t6 =>
   cases t6 with | cons a7 t7 =>
   cases t7
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp) a0
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp) a1
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp) a2
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp) a3
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp) a4
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp) a5
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp) a6
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp) a7
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq rfl a0
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq rfl a1
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq rfl a2
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq rfl a3
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq rfl a4
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq rfl a5
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq rfl a6
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq rfl a7
   exact ⟨rfl, rfl⟩
 
 /-- `ChipSpec` for `ixvm.codec.read_addr32`. -/
@@ -2951,8 +2971,9 @@ theorem codecPrim_read_addr32_chipSpec {P : Program} {cert : ShapeCert} {world :
        .letValue (.bind "_c_rest_w") (sOut.wrapExpr (.var "_c_rest")) <|
        .construct (dataQName dOut) (some []) (ctorNameOf idx cOut.key)
          [.var "_c_ok_b", .var "_c_ws_w", .var "_c_rest_w"]) = true := by
-      simp [isPlainExpr, isPlainList, sIn.isPlain_unwrap, L.okL.isPlain_wrapExpr,
-        isPlainExpr_wrapWords8Body, sOut.isPlain_wrap]
+      have hOk := L.okL.isPlain_wrapExpr (F := F) (e := .var "_c_ok") rfl
+      have hRest := sOut.isPlain_wrap (.var "_c_rest") rfl
+      simp [isPlainExpr, isPlainList, sIn.isPlain_unwrap, hOk, isPlainExpr_wrapWords8Body, hRest]
     obtain ⟨_, evBody⟩ := evalFn_plain_inv hwf hplain ev
     obtain ⟨vOk, vWs, vRest, h1, evCall, evPost⟩ := evalExpr_let_tuple3_inv evBody
     obtain ⟨sPtr, h0, evUnwrap, calAddr⟩ := evalExpr_call1_inv evCall
@@ -2962,35 +2983,35 @@ theorem codecPrim_read_addr32_chipSpec {P : Program} {cert : ShapeCert} {world :
     have hBuild : ∀ (ok : Bool) (ns : List Nat) (restBs : List UInt8) (restPtr : SourceValue F),
         ns.length = 8 → (∀ x ∈ ns, x < U32.base) →
         vOk = .field (if ok then (1 : F) else 0) →
-        vWs = .tuple (ns.map fun n => .field (n : F)) →
-        vRest = restPtr → ByteStreamRel h0 restBs restPtr →
+        vWs = .tuple (ns.map fun (n : Nat) => (Value.field (n : F) : SourceValue F)) →
+        vRest = restPtr → ByteStreamRel h1 restBs restPtr →
         TVR P cert (scanFeatures P) h' (.data dOut)
           (.ctor cOut [L.okL.firBool ok, firDigestWordsNat cWords ns, sOut.firOut restBs]) r := by
       intro ok ns restBs restPtr hlen hlt hvOk hvWs hvRest hRStr
       subst hvOk; subst hvWs; subst hvRest
       obtain ⟨wOk, _, evOk, evPost2⟩ := evalExpr_let_bind_inv evPost
       obtain ⟨_, _, evVarOk, hWrapOk⟩ := L.okL.eval_wrapExpr_inv evOk
-      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp) evVarOk
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq rfl evVarOk
       obtain ⟨rfl, htvrOk⟩ := hWrapOk ok rfl
       obtain ⟨wWs, _, evWs, evPost3⟩ := evalExpr_let_bind_inv evPost2
-      obtain ⟨rfl, rfl⟩ := eval_wrapWords8Body_sound hlen (by simp) evWs
-      obtain ⟨wRest, _, evRest, evC⟩ := evalExpr_let_bind_inv evPost3
+      obtain ⟨rfl, rfl⟩ := eval_wrapWords8Body_sound hlen rfl evWs
+      obtain ⟨wRest, hRestH, evRest, evC⟩ := evalExpr_let_bind_inv evPost3
       obtain ⟨_, _, evVarRest, hWrapRest⟩ := sOut.eval_wrap _ _ evRest
-      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp) evVarRest
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq rfl evVarRest
       obtain ⟨extRest, htvrRest⟩ := hWrapRest restBs hRStr
       obtain ⟨vsC, hargs, rfl⟩ := evalExpr_construct_some_nil_inv evC
       cases hargs with | cons a0 t0 =>
       cases t0 with | cons a1 t1 =>
       cases t1 with | cons a2 t2 =>
       cases t2
-      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp) a0
-      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp) a1
-      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp) a2
-      have htvrWs := TVR_firDigestWordsNat_unboxed L.wordsL L.hWordsNoPtr h' hlen hlt
-      have hFields : TVRDataFields P cert (scanFeatures P) h' dOut [L.sOk, L.sWords, L.sRest]
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq rfl a0
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq rfl a1
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq rfl a2
+      have htvrWs := TVR_firDigestWordsNat_unboxed L.wordsL L.hWordsNoPtr hRestH hlen hlt
+      have hFields : TVRDataFields P cert (scanFeatures P) hRestH dOut [L.sOk, L.sWords, L.sRest]
           [L.okL.firBool ok, firDigestWordsNat cWords ns, sOut.firOut restBs]
           [wOk, .construct (dataQName dWords) (ctorNameOf idxW cWords.key)
-            (ns.map fun n => .field (n : F)), wRest] :=
+            (ns.map fun (n : Nat) => (Value.field (n : F) : SourceValue F)), wRest] :=
         .consInline (by rw [L.hOkRep]; exact L.okL.dataFieldNeedsPtr_false dOut)
           (by rw [L.hOkRep]; exact htvrOk.extend extRest) <|
         .consInline (by rw [L.hWordsRep]; exact L.hWordsFieldNoPtr)
@@ -3006,7 +3027,7 @@ theorem codecPrim_read_addr32_chipSpec {P : Program} {cert : ShapeCert} {world :
       simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hDec
       obtain ⟨hvOk, hvWs, hvRest⟩ := hDec
       have hRep0 : List.replicate 8 (Value.field (0 : F) : SourceValue F) =
-          (List.replicate 8 0).map fun n => (Value.field (n : F) : SourceValue F) := by simp
+          (List.replicate 8 0).map fun (n : Nat) => (Value.field (n : F) : SourceValue F) := by simp
       rw [hRep0] at hvWs
       exact ⟨_, ⟨v0, bs, rfl, hfb, by simp [hD]⟩,
         hBuild false (List.replicate 8 0) bs sPtr (by simp)
@@ -3018,9 +3039,15 @@ theorem codecPrim_read_addr32_chipSpec {P : Program} {cert : ShapeCert} {world :
       obtain ⟨hlen, hlt, restPtr, hRestStr, hTup⟩ := hDec
       simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hTup
       obtain ⟨hvOk, hvWs, hvRest⟩ := hTup
+      have hvWs' : vWs = .tuple (wsN.map fun (n : Nat) => (Value.field (n : F) : SourceValue F)) := by
+        rw [hvWs]; congr 1
+        clear hvOk hvWs hvRest hRestStr hD hDec hTup hlen hlt
+        induction wsN with
+        | nil => rfl
+        | cons _ _ ih => simp [ih]
       exact ⟨_, ⟨v0, bs, rfl, hfb, by simp [hD]⟩,
         hBuild true wsN restBs restPtr hlen (fun x hx => by unfold U32.base; exact hlt x hx)
-          hvOk hvWs hvRest hRestStr⟩
+          hvOk hvWs' hvRest hRestStr⟩
 
 /-- End-to-end `BoundSound` for `ixvm.codec.read_addr32` directly from `checkCodecPrimWorld`. -/
 theorem codecPrim_read_addr32_boundSound_of_check {P : Program} {cert : ShapeCert}
@@ -3062,7 +3089,9 @@ structure ParseBytesLayout (P : Program) (cert : ShapeCert)
     (dOut : Nat) (cOut : CtorInfo) (idx : Nat) (entry : IxCC.Lam.CtorInfo)
     (rOk rSlice rRest : Rep) where
   D : DataDecl CtorKey
-  sOk sSlice sRest : Shape
+  sOk : Shape
+  sSlice : Shape
+  sRest : Shape
   okL : BoolOutLayout P cert rOk
   hdata : cert.data? dOut = some D
   hnoPtr : dataIsPtr P cert (scanFeatures P) dOut = false
@@ -3119,12 +3148,14 @@ theorem codecPrim_read_bytes_slice_chipSpec {P : Program} {cert : ShapeCert} {wo
        .letValue (.bind "_c_rest_w") (sRest.wrapExpr (.var "_c_rest")) <|
        .construct (dataQName dOut) (some []) (ctorNameOf idx cOut.key)
          [.var "_c_ok_b", .var "_c_sl_w", .var "_c_rest_w"]) = true := by
-      simp [isPlainExpr, isPlainList, sIn.isPlain_unwrap, L.okL.isPlain_wrapExpr,
-        sSlice.isPlain_wrap, sRest.isPlain_wrap]
+      have hOk := L.okL.isPlain_wrapExpr (F := F) (e := .var "_c_ok") rfl
+      have hSl := sSlice.isPlain_wrap (.var "_c_sl") rfl
+      have hRest := sRest.isPlain_wrap (.var "_c_rest") rfl
+      simp [isPlainExpr, isPlainList, sIn.isPlain_unwrap, hOk, hSl, hRest]
     obtain ⟨_, evBody⟩ := evalFn_plain_inv hwf hplain ev
     obtain ⟨vOk, vSl, vRest, h1, evCall, evPost⟩ := evalExpr_let_tuple3_inv evBody
     obtain ⟨vn, sPtr, hN1, hS1, evN, evUnwrap, calSlice⟩ := evalExpr_call2_inv evCall
-    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp) evN
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evN
     obtain ⟨_, bs, hfb, hStr⟩ := sIn.eval_unwrap sNm _
       (by simp [beq_false_of_ne hns]) htvrS evUnwrap
     obtain ⟨ext1, hDec⟩ := hc.read_bytes_slice n bs sPtr hS1 _ h1 hnLt hStr calSlice
@@ -3137,24 +3168,24 @@ theorem codecPrim_read_bytes_slice_chipSpec {P : Program} {cert : ShapeCert} {wo
       subst hvOk; subst hvSl; subst hvRest
       obtain ⟨wOk, _, evOk, evPost2⟩ := evalExpr_let_bind_inv evPost
       obtain ⟨_, _, evVarOk, hWrapOk⟩ := L.okL.eval_wrapExpr_inv evOk
-      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp) evVarOk
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq rfl evVarOk
       obtain ⟨rfl, htvrOk⟩ := hWrapOk ok rfl
       obtain ⟨wSl, h2, evSl, evPost3⟩ := evalExpr_let_bind_inv evPost2
       obtain ⟨_, _, evVarSl, hWrapSl⟩ := sSlice.eval_wrap _ _ evSl
-      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp) evVarSl
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq rfl evVarSl
       obtain ⟨ext2, htvrSl⟩ := hWrapSl slBs hSlStr
       obtain ⟨wRest, h3, evRest, evC⟩ := evalExpr_let_bind_inv evPost3
       obtain ⟨_, _, evVarRest, hWrapRest⟩ := sRest.eval_wrap _ _ evRest
-      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp) evVarRest
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq rfl evVarRest
       obtain ⟨ext3, htvrRest⟩ := hWrapRest restBs (ByteStreamRel.mono ext2 hRestStr)
       obtain ⟨vsC, hargs, rfl⟩ := evalExpr_construct_some_nil_inv evC
       cases hargs with | cons a0 t0 =>
       cases t0 with | cons a1 t1 =>
       cases t1 with | cons a2 t2 =>
       cases t2
-      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp) a0
-      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp) a1
-      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp) a2
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq rfl a0
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq rfl a1
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq rfl a2
       have hFields : TVRDataFields P cert (scanFeatures P) h3 dOut [L.sOk, L.sSlice, L.sRest]
           [L.okL.firBool ok, sSlice.firOut slBs, sRest.firOut restBs] [wOk, wSl, wRest] :=
         .consInline (by rw [L.hOkRep]; exact L.okL.dataFieldNeedsPtr_false dOut)
@@ -3228,7 +3259,8 @@ structure SkipResLayout (P : Program) (cert : ShapeCert)
     (dOut : Nat) (cOut : CtorInfo) (idx : Nat) (entry : IxCC.Lam.CtorInfo)
     (rOk rRest : Rep) where
   D : DataDecl CtorKey
-  sOk sRest : Shape
+  sOk : Shape
+  sRest : Shape
   okL : BoolOutLayout P cert rOk
   hdata : cert.data? dOut = some D
   hnoPtr : dataIsPtr P cert (scanFeatures P) dOut = false
@@ -3278,35 +3310,37 @@ theorem codecPrim_skip_bytes_n_chipSpec {P : Program} {cert : ShapeCert} {world 
        .letValue (.bind "_c_rest_w") (sRest.wrapExpr (.var "_c_rest")) <|
        .construct (dataQName dOut) (some []) (ctorNameOf idx cOut.key)
          [.var "_c_ok_b", .var "_c_rest_w"]) = true := by
-      simp [isPlainExpr, isPlainList, sIn.isPlain_unwrap, L.okL.isPlain_wrapExpr, sRest.isPlain_wrap]
+      have hOk := L.okL.isPlain_wrapExpr (F := F) (e := .var "_c_ok") rfl
+      have hRest := sRest.isPlain_wrap (.var "_c_rest") rfl
+      simp [isPlainExpr, isPlainList, sIn.isPlain_unwrap, hOk, hRest]
     obtain ⟨_, evBody⟩ := evalFn_plain_inv hwf hplain ev
     obtain ⟨vOk, vRest, h1, evCall, evPost⟩ := evalExpr_let_tuple2_inv evBody
     obtain ⟨vn, sPtr, hN1, hS1, evN, evUnwrap, calSkip⟩ := evalExpr_call2_inv evCall
-    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp) evN
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evN
     obtain ⟨_, bs, hfb, hStr⟩ := sIn.eval_unwrap sNm _
       (by simp [beq_false_of_ne hns]) htvrS evUnwrap
     obtain ⟨rfl, hDec⟩ := hc.skip_bytes_n n bs sPtr hS1 _ h1 hnLt hStr calSkip
     have hBuild : ∀ (ok : Bool) (restBs : List UInt8) (restPtr : SourceValue F),
         vOk = .field (if ok then (1 : F) else 0) → vRest = restPtr →
-        ByteStreamRel hS1 restBs restPtr →
+        ByteStreamRel h1 restBs restPtr →
         TVR P cert (scanFeatures P) h' (.data dOut)
           (.ctor cOut [L.okL.firBool ok, sRest.firOut restBs]) r := by
       intro ok restBs restPtr hvOk hvRest hRStr
       subst hvOk; subst hvRest
       obtain ⟨wOk, _, evOk, evPost2⟩ := evalExpr_let_bind_inv evPost
       obtain ⟨_, _, evVarOk, hWrapOk⟩ := L.okL.eval_wrapExpr_inv evOk
-      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp) evVarOk
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq rfl evVarOk
       obtain ⟨rfl, htvrOk⟩ := hWrapOk ok rfl
       obtain ⟨wRest, h2, evRest, evC⟩ := evalExpr_let_bind_inv evPost2
       obtain ⟨_, _, evVarRest, hWrapRest⟩ := sRest.eval_wrap _ _ evRest
-      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp) evVarRest
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq rfl evVarRest
       obtain ⟨ext2, htvrRest⟩ := hWrapRest restBs hRStr
       obtain ⟨vsC, hargs, rfl⟩ := evalExpr_construct_some_nil_inv evC
       cases hargs with | cons a0 t0 =>
       cases t0 with | cons a1 t1 =>
       cases t1
-      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp) a0
-      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp) a1
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq rfl a0
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq rfl a1
       have hFields : TVRDataFields P cert (scanFeatures P) h2 dOut [L.sOk, L.sRest]
           [L.okL.firBool ok, sRest.firOut restBs] [wOk, wRest] :=
         .consInline (by rw [L.hOkRep]; exact L.okL.dataFieldNeedsPtr_false dOut)
@@ -3394,7 +3428,7 @@ theorem codecPrim_write_u32_le_chipSpec {P : Program} {cert : ShapeCert} {world 
     obtain ⟨_, evBody⟩ := evalFn_plain_inv hwf hplain ev
     obtain ⟨sPtr, h1, evCall, hWrap⟩ := sOut.eval_wrap _ _ evBody
     obtain ⟨vw, tPtr, hW1, hT1, evW, evUnwrap, cal⟩ := evalExpr_call2_inv evCall
-    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp) evW
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evW
     obtain ⟨_, tailBs, hfb, hTailStr⟩ := sIn.eval_unwrap tNm _
       (by simp [beq_false_of_ne hwt]) htvrT evUnwrap
     obtain ⟨n', hn'Lt, heqF, _, hOutStr⟩ := hc.write_u32_le tailBs _ tPtr hT1 sPtr h1 hTailStr cal
@@ -3455,7 +3489,7 @@ theorem codecPrim_write_tag0_chipSpec {P : Program} {cert : ShapeCert} {world : 
     obtain ⟨_, evBody⟩ := evalFn_plain_inv hwf hplain ev
     obtain ⟨sPtr, h1, evCall, hWrap⟩ := sOut.eval_wrap _ _ evBody
     obtain ⟨vv, tPtr, hV1, hT1, evV, evUnwrap, cal⟩ := evalExpr_call2_inv evCall
-    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp) evV
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evV
     obtain ⟨_, tailBs, hfb, hTailStr⟩ := sIn.eval_unwrap tNm _
       (by simp [beq_false_of_ne hvt]) htvrT evUnwrap
     obtain ⟨n', hn'Lt, heqF, _, hOutStr⟩ := hc.write_tag0 tailBs _ tPtr hT1 sPtr h1 hTailStr cal
@@ -3520,8 +3554,8 @@ theorem codecPrim_write_tag4_chipSpec {P : Program} {cert : ShapeCert} {world : 
     obtain ⟨_, evBody⟩ := evalFn_plain_inv hwf hplain ev
     obtain ⟨sPtr, h1, evCall, hWrap⟩ := sOut.eval_wrap _ _ evBody
     obtain ⟨vf, vv, tPtr, _, _, hT1, evF, evV, evUnwrap, cal⟩ := evalExpr_call3_inv evCall
-    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp) evF
-    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp [beq_false_of_ne hfv]) evV
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evF
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp [beq_false_of_ne hfv]; rfl) evV
     obtain ⟨_, tailBs, hfb, hTailStr⟩ := sIn.eval_unwrap tNm _
       (by simp [beq_false_of_ne hft, beq_false_of_ne hvt]) htvrT evUnwrap
     obtain ⟨fl', n', hfl'Lt, hn'Lt, heqFl, heqV, _, hOutStr⟩ :=
@@ -3645,7 +3679,7 @@ theorem OptionOutLayout.eval_wrapExpr_inv {P : Program} {cert : ShapeCert} {worl
   | none =>
     rcases selectArm_cons_inv hsel with ⟨hm, rfl⟩ | ⟨hnoM, _⟩
     · simp only [World.matchPattern, matchPatternWith, hCtorNm, bne_self_eq_false, Bool.false_or,
-        List.length_nil, bne_iff_ne, ne_eq, not_true_eq_false, Bool.or_false,
+        List.length_nil, Bool.or_false,
         List.attach_nil, matchListWith, pure, Except.pure, Except.ok.injEq, Option.some.injEq] at hm
       subst hm
       cases hptr : dataIsPtr P cert (scanFeatures P) dOpt with
@@ -3668,15 +3702,14 @@ theorem OptionOutLayout.eval_wrapExpr_inv {P : Program} {cert : ShapeCert} {worl
             TVR.dataPtrVal hptr hat L.hdata L.hNoneCtor L.atNone L.keyNone
               (by simp [L.arityNone]) (by simp [L.arityNone]) .nil⟩
     · exfalso
-      simp [World.matchPattern, matchPatternWith, hCtorNm, matchListWith,
-        pure, Except.pure] at hnoM
+      simp [World.matchPattern, matchPatternWith, hCtorNm, matchListWith] at hnoM
   | @some x vx hvx =>
     rcases selectArm_cons_inv hsel with ⟨hm1, _⟩ | ⟨_, hsel2⟩
     · exfalso
-      simp [World.matchPattern, matchPatternWith, hCtorNm, pure, Except.pure] at hm1
+      simp [World.matchPattern, matchPatternWith, hCtorNm] at hm1
     · rcases selectArm_cons_inv hsel2 with ⟨hm2, rfl⟩ | ⟨_, hsel3⟩
       · simp only [World.matchPattern, matchPatternWith, hCtorNm, bne_self_eq_false, Bool.false_or,
-          List.length_cons, List.length_nil, bne_iff_ne, ne_eq, not_true_eq_false, Bool.or_false,
+          List.length_cons, List.length_nil, Bool.or_false,
           List.attach_cons, List.attach_nil, matchListWith, bind, Except.bind, pure, Except.pure,
           Option.bind_some, Except.ok.injEq, Option.some.injEq] at hm2
         subst hm2
@@ -3686,7 +3719,7 @@ theorem OptionOutLayout.eval_wrapExpr_inv {P : Program} {cert : ShapeCert} {worl
           obtain ⟨vsC, hargs, rfl⟩ := evalExpr_construct_some_nil_inv evArm
           cases hargs with | cons a0 t0 =>
           cases t0
-          obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp) a0
+          obtain ⟨rfl, rfl⟩ := evalExpr_var_eq rfl a0
           have hFields : TVRDataFields P cert (scanFeatures P) h1 dOpt [L.shVal] [x] [vx] :=
             .consInline (by rw [L.hValRep]; exact L.hValNoPtr) (by rw [L.hValRep]; exact hvx) .nil
           exact ⟨Heap.Extends.refl _,
@@ -3698,7 +3731,7 @@ theorem OptionOutLayout.eval_wrapExpr_inv {P : Program} {cert : ShapeCert} {worl
           obtain ⟨vsC, hargs, rfl⟩ := evalExpr_construct_some_nil_inv evC
           cases hargs with | cons a0 t0 =>
           cases t0
-          obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp) a0
+          obtain ⟨rfl, rfl⟩ := evalExpr_var_eq rfl a0
           have ext := Heap.Extends.snoc h1
             (.construct (dataQName dOpt) (ctorNameOf idxSome cSome.key) [vx])
           have hFields : TVRDataFields P cert (scanFeatures P)
@@ -3753,7 +3786,8 @@ private theorem find?_behind_extEnv {extEnv locals : Environment F Nat}
 /-- Direct `Bytes::AddressRef` key input bridge. -/
 def AddrKeyInBridge.ofAddressRef {P : Program} {cert : ShapeCert} {world : World F} {rKey : Rep}
     (firAddr : IxCC.Fir.Val → Aiur.Library.Bytes.Address → Prop)
-    (hBridge : ∀ h v w, TVR P cert (scanFeatures P) h rKey v w →
+    (hBridge : ∀ (h : Heap F) (v : IxCC.Fir.Val) (w : SourceValue F),
+      TVR P cert (scanFeatures P) h rKey v w →
       ∃ k, firAddr v k ∧ AddrRefRel h k w) :
     AddrKeyInBridge P cert world rKey where
   firAddr := firAddr
@@ -3791,7 +3825,7 @@ def AddrKeyInBridge.ofDigestWords {P : Program} {cert : ShapeCert} {world : Worl
     let varNames := (List.range 8).map fun i => "_cp_dw_" ++ pNm ++ "_" ++ String.ofList (natDigits i)
     .call "ContainerPrim::addr_of_words8" (some []) (varNames.map .var)
   isPlain_wrap := fun _ _ hb => by simp [isPlainExpr, hb]
-  isPlain_key := fun _ => by simp [isPlainExpr, isPlainList_vars]
+  isPlain_key := fun _ => by simp only [isPlainExpr]; exact isPlainList_vars _
   eval_wrap := fun pNm body locals v w r h h' hlook htvr ev => by
     cases ev with
     | letValue evScr hm evBody =>
@@ -3802,7 +3836,7 @@ def AddrKeyInBridge.ofDigestWords {P : Program} {cert : ShapeCert} {world : Worl
       all_goals try (simp at hlen; done)
       have hCtorNm : constructorName [] (.named (dataQName dKey) []) = dataQName dKey := by
         simp [constructorName, Generic.Ty.toCore, Instance.symbol]
-      have hlen8 : ([n0, n1, n2, n3, n4, n5, n6, n7].map fun n => (Value.field (n : F) : SourceValue F)).length = 8 := rfl
+      have hlen8 : ([n0, n1, n2, n3, n4, n5, n6, n7].map fun (n : Nat) => (Value.field (n : F) : SourceValue F)).length = 8 := rfl
       simp only [World.matchPattern, matchPatternWith, hCtorNm, bne_self_eq_false, Bool.false_or,
         List.length_map, List.length_range, hlen8, Bool.or_false] at hm
       split at hm
@@ -3812,59 +3846,68 @@ def AddrKeyInBridge.ofDigestWords {P : Program} {cert : ShapeCert} {world : Worl
           matchListWith, matchPatternWith, bind, Except.bind, pure, Except.pure,
           Option.bind_some, Except.ok.injEq, Option.some.injEq] at hm
         subst hm
-        let vnm (i : Nat) : String := "_cp_dw_" ++ pNm ++ "_" ++ String.ofList (natDigits i)
         let extEnv : Environment F Nat :=
-          [(vnm 0, .field (n0 : F)), (vnm 1, .field (n1 : F)), (vnm 2, .field (n2 : F)),
-           (vnm 3, .field (n3 : F)), (vnm 4, .field (n4 : F)), (vnm 5, .field (n5 : F)),
-           (vnm 6, .field (n6 : F)), (vnm 7, .field (n7 : F))]
+          [("_cp_dw_" ++ pNm ++ "_" ++ String.ofList (natDigits 0), .field (n0 : F)),
+           ("_cp_dw_" ++ pNm ++ "_" ++ String.ofList (natDigits 1), .field (n1 : F)),
+           ("_cp_dw_" ++ pNm ++ "_" ++ String.ofList (natDigits 2), .field (n2 : F)),
+           ("_cp_dw_" ++ pNm ++ "_" ++ String.ofList (natDigits 3), .field (n3 : F)),
+           ("_cp_dw_" ++ pNm ++ "_" ++ String.ofList (natDigits 4), .field (n4 : F)),
+           ("_cp_dw_" ++ pNm ++ "_" ++ String.ofList (natDigits 5), .field (n5 : F)),
+           ("_cp_dw_" ++ pNm ++ "_" ++ String.ofList (natDigits 6), .field (n6 : F)),
+           ("_cp_dw_" ++ pNm ++ "_" ++ String.ofList (natDigits 7), .field (n7 : F))]
         refine ⟨extEnv, ?_, evBody, ?_⟩
         · intro x hx
           simp only [extEnv, List.mem_cons, List.not_mem_nil, or_false] at hx
           rcases hx with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
-            simp [vnm, List.range_succ, List.range_zero]
+            simp [List.range_succ, List.range_zero]
         · intro pk h1 evKey
           simp only [List.range_succ, List.range_zero, List.nil_append, List.cons_append,
             List.map_cons, List.map_nil] at evKey
           obtain ⟨w0, w1, w2, w3, w4, w5, w6, w7, _, _, _, _, _, _, _, _,
             e0, e1, e2, e3, e4, e5, e6, e7, calAddr⟩ := evalExpr_call8_inv evKey
-          have hNe : ∀ i j : Nat, i < 8 → j < 8 → i ≠ j → (vnm i == vnm j) = false := by
+          have hNe : ∀ i j : Nat, i < 8 → j < 8 → i ≠ j →
+              (("_cp_dw_" ++ pNm ++ "_" ++ String.ofList (natDigits i)) ==
+               ("_cp_dw_" ++ pNm ++ "_" ++ String.ofList (natDigits j))) = false := by
             intro i j hi hj hij
             rw [beq_eq_false_iff_ne]
             intro heq
             have hDig : natDigits i = natDigits j := by
-              unfold vnm at heq
               have hL := congrArg String.toList heq
               simp only [String.toList_append, String.toList_ofList] at hL
               exact List.append_cancel_left hL
             interval_cases i <;> interval_cases j <;>
               (try exact absurd rfl hij) <;>
-              (simp [natDigits] at hDig)
-          obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp [extEnv]) e0
-          obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp [extEnv, hNe 0 1 (by omega) (by omega) (by omega)]) e1
+              exact absurd hDig (by decide)
+          obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp [extEnv]; rfl) e0
+          obtain ⟨rfl, rfl⟩ := evalExpr_var_eq
+            (by simp [extEnv, hNe 0 1 (by omega) (by omega) (by omega)]; rfl) e1
           obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by
             simp [extEnv, hNe 0 2 (by omega) (by omega) (by omega),
-              hNe 1 2 (by omega) (by omega) (by omega)]) e2
+              hNe 1 2 (by omega) (by omega) (by omega)]; rfl) e2
           obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by
             simp [extEnv, hNe 0 3 (by omega) (by omega) (by omega),
-              hNe 1 3 (by omega) (by omega) (by omega), hNe 2 3 (by omega) (by omega) (by omega)]) e3
+              hNe 1 3 (by omega) (by omega) (by omega),
+              hNe 2 3 (by omega) (by omega) (by omega)]; rfl) e3
           obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by
             simp [extEnv, hNe 0 4 (by omega) (by omega) (by omega),
               hNe 1 4 (by omega) (by omega) (by omega), hNe 2 4 (by omega) (by omega) (by omega),
-              hNe 3 4 (by omega) (by omega) (by omega)]) e4
+              hNe 3 4 (by omega) (by omega) (by omega)]; rfl) e4
           obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by
             simp [extEnv, hNe 0 5 (by omega) (by omega) (by omega),
               hNe 1 5 (by omega) (by omega) (by omega), hNe 2 5 (by omega) (by omega) (by omega),
-              hNe 3 5 (by omega) (by omega) (by omega), hNe 4 5 (by omega) (by omega) (by omega)]) e5
+              hNe 3 5 (by omega) (by omega) (by omega),
+              hNe 4 5 (by omega) (by omega) (by omega)]; rfl) e5
           obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by
             simp [extEnv, hNe 0 6 (by omega) (by omega) (by omega),
               hNe 1 6 (by omega) (by omega) (by omega), hNe 2 6 (by omega) (by omega) (by omega),
               hNe 3 6 (by omega) (by omega) (by omega), hNe 4 6 (by omega) (by omega) (by omega),
-              hNe 5 6 (by omega) (by omega) (by omega)]) e6
+              hNe 5 6 (by omega) (by omega) (by omega)]; rfl) e6
           obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by
             simp [extEnv, hNe 0 7 (by omega) (by omega) (by omega),
               hNe 1 7 (by omega) (by omega) (by omega), hNe 2 7 (by omega) (by omega) (by omega),
               hNe 3 7 (by omega) (by omega) (by omega), hNe 4 7 (by omega) (by omega) (by omega),
-              hNe 5 7 (by omega) (by omega) (by omega), hNe 6 7 (by omega) (by omega) (by omega)]) e7
+              hNe 5 7 (by omega) (by omega) (by omega),
+              hNe 6 7 (by omega) (by omega) (by omega)]; rfl) e7
           obtain ⟨ext1, m0, m1, m2, m3, m4, m5, m6, m7,
             hm0, hm1, hm2, hm3, hm4, hm5, hm6, hm7,
             hq0, hq1, hq2, hq3, hq4, hq5, hq6, hq7, hAddr⟩ :=
@@ -4217,7 +4260,8 @@ theorem containerPrim_addr_find_or_zero_chipSpec {P : Program} {cert : ShapeCert
       rw [find?_behind_extEnv hBound hmFresh]; simp
     obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hLookM evM
     obtain ⟨ext1, k, hfa, hAddr⟩ := hKeyEval pk h2 evK
-    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv ev0
+    obtain ⟨rfl, h3Eq⟩ := evalExpr_literal_inv ev0
+    rw [h3Eq] at calFind
     obtain ⟨pref, t, hfm, hwfT, hRepT⟩ := mB.toRadix h vM wM htvrM
     have hMono := TVR_heapMono₂ (F := F) P cert (.nat bVal)
     have hZeroTVR : TVR P cert (scanFeatures P) h2 (.nat bVal) (.lit (.nat 0)) (.field (0 : F)) := by
