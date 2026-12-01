@@ -533,7 +533,7 @@ fn two_circuit_system(
   System<GoldilocksBlake3V6Config>,
   multi_stark::system::ProverKey<GoldilocksBlake3V6Config>,
 ) {
-  two_circuit_system_ordered(cp, fp, false)
+  two_circuit_system_ordered(cp, fp, false, true)
 }
 
 /// The same two circuits, with the fixed-table circuit (Circuit 1 above) first
@@ -542,6 +542,7 @@ fn two_circuit_system_ordered(
   cp: CommitmentParameters,
   fp: FriParameters,
   prep_first: bool,
+  pinned: bool,
 ) -> (
   System<GoldilocksBlake3V6Config>,
   multi_stark::system::ProverKey<GoldilocksBlake3V6Config>,
@@ -620,7 +621,7 @@ fn two_circuit_system_ordered(
 
   let circuits = if prep_first { vec![c1, c0] } else { vec![c0, c1] };
   System::new(
-    GoldilocksBlake3V6Config::new(cp, fp).with_stage_1_pinning(true),
+    GoldilocksBlake3V6Config::new(cp, fp).with_stage_1_pinning(pinned),
     circuits,
   )
 }
@@ -918,6 +919,60 @@ fn generate_and_verify_multi_stark_fixtures() {
   );
 
   // -------------------------------------------------------------------------
+  // 2b. Rejected fixture (`unpinned_two_shard/`): the same two shards under
+  //     the unpinned key of the same circuits. multi-stark accepts the batch;
+  //     the size rule of a key without pinning (one shard below 128
+  //     unique-decoding bits) rejects it, and so must every Aiur verifier.
+  // -------------------------------------------------------------------------
+  let (sys_up, pk_up) = two_circuit_system_ordered(cp, fp, false, false);
+  let proof_up = sys_up.prove_batch(
+    &pk_up,
+    vec![
+      ShardInput {
+        claims: claims.clone(),
+        witness: SystemWitness::from_stage_1(
+          vec![c0_trace(), empty_trace(2)],
+          &sys_up,
+        ),
+      },
+      ShardInput {
+        claims: vec![],
+        witness: SystemWitness::from_stage_1(
+          vec![empty_trace(3), c1_trace()],
+          &sys_up,
+        ),
+      },
+    ],
+    vec![],
+  );
+  assert!(proof_up.pinned.is_empty());
+  sys_up.verify_batch(&proof_up).expect("multi-stark accepts the batch");
+  let up_sys_bytes = stark_key::to_bytes(&sys_up, cp, fp);
+  let (decoded_up, _, _) = stark_key::from_bytes(&up_sys_bytes).unwrap();
+  assert!(
+    stark_key::admission::check_batch(
+      &decoded_up,
+      proof_up
+        .preamble
+        .headers
+        .iter()
+        .map(|h| (h.active.as_slice(), h.log_degrees.as_slice())),
+    )
+    .is_err(),
+    "an unpinned batch of two shards passed the size rule"
+  );
+  let up_dir = root.join("unpinned_two_shard");
+  write_or_compare_fixture(&up_dir.join("system.bin"), &up_sys_bytes);
+  write_or_compare_fixture(
+    &up_dir.join("proof.bin"),
+    &proof_up.to_bytes().unwrap(),
+  );
+  write_or_compare_fixture(
+    &up_dir.join("claims.bin"),
+    &stark_verifier::claims_bytes(&claims),
+  );
+
+  // -------------------------------------------------------------------------
   // 3. Single-circuit no-preprocessed fixture (`single_no_prep/`): exercises
   //    `preprocessedCommit = none` and `preprocessedOpenedValues = none`.
   // -------------------------------------------------------------------------
@@ -1167,7 +1222,7 @@ fn generate_and_verify_multi_stark_fixtures() {
   //    meets its height assertion (`StarkVerifier::ood_loop`) before any other
   //    circuit's out-of-domain check. Native verification rejects every mutant.
   // -------------------------------------------------------------------------
-  let (sys_pf, pk_pf) = two_circuit_system_ordered(cp, fp, true);
+  let (sys_pf, pk_pf) = two_circuit_system_ordered(cp, fp, true, true);
   let witness_pf =
     SystemWitness::from_stage_1(vec![c1_trace(), c0_trace()], &sys_pf);
   let proof_pf = sys_pf.prove_batch(
