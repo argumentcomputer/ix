@@ -289,18 +289,54 @@ namespace AddrTrie
 
 variable {α : Type}
 
-/-- Every leaf stored at prefix `p` carries the exact remaining crumb cursor for its key. -/
+/-- Reference 1-crumb-at-a-time cursor lookup (spec for unrolled `findGo`). -/
+def findCur : ByteCursor → Address → AddrTrie α → Option α
+  | _, _, .empty => none
+  | _, k, .leaf _ k₀ v₀ => if addressEq k k₀ then some v₀ else none
+  | cur, k, .here v next =>
+    match cur.next with
+    | none => some v
+    | some _ => findCur cur k next
+  | cur, k, .branch c0 c1 c2 c3 =>
+    match cur.next with
+    | none => none
+    | some (.c0, cur') => findCur cur' k c0
+    | some (.c1, cur') => findCur cur' k c1
+    | some (.c2, cur') => findCur cur' k c2
+    | some (.c3, cur') => findCur cur' k c3
+
+/-- Every leaf stored at prefix `p` carries the exact remaining crumb cursor for its key;
+`.here` nodes occur only at byte-aligned prefixes wrapping a `.branch`. -/
 def WF (p : List Crumb) : AddrTrie α → Prop
   | .empty => True
   | .leaf cur k _ => (ByteCursor.ofAddress k).toCrumbs = p ++ cur.toCrumbs
-  | .branch _ c0 c1 c2 c3 =>
+  | .branch c0 c1 c2 c3 =>
     WF (p ++ [.c0]) c0 ∧ WF (p ++ [.c1]) c1 ∧ WF (p ++ [.c2]) c2 ∧ WF (p ++ [.c3]) c3
+  | .here _ next =>
+    p.length % 4 = 0 ∧ (∃ c0 c1 c2 c3, next = .branch c0 c1 c2 c3) ∧ WF p next
+
+private theorem flatMap_crumbsOfByte_length :
+    ∀ (bs : List UInt8), (bs.flatMap crumbsOfByte).length = 4 * bs.length
+  | [] => rfl
+  | _ :: rest => by
+    simp only [List.flatMap_cons, crumbsOfByte, List.cons_append, List.nil_append,
+      List.length_cons, flatMap_crumbsOfByte_length rest]
+    omega
+
+private theorem ofAddress_toCrumbs_mod4 (k : Address) :
+    (ByteCursor.ofAddress k).toCrumbs.length % 4 = 0 := by
+  simp only [ByteCursor.ofAddress, ByteCursor.toCrumbs, flatMap_crumbsOfByte_length]
+  omega
 
 theorem WF_empty (p : List Crumb) : (AddrTrie.empty : AddrTrie α).WF p := trivial
 
-theorem WF_mkSingle {p : List Crumb} {here : Option α} {c : Crumb} {sub : AddrTrie α}
-    (hsub : sub.WF (p ++ [c])) : (mkSingle here c sub).WF p := by
+theorem WF_mkSingle {p : List Crumb} {c : Crumb} {sub : AddrTrie α}
+    (hsub : sub.WF (p ++ [c])) : (mkSingle c sub).WF p := by
   cases c <;> simp [mkSingle, WF, hsub]
+
+private theorem mkSingle_isBranch (c : Crumb) (sub : AddrTrie α) :
+    ∃ c0 c1 c2 c3, mkSingle c sub = .branch c0 c1 c2 c3 := by
+  cases c <;> exact ⟨_, _, _, _, rfl⟩
 
 theorem WF_mkPair {p : List Crumb} {c₁ c₂ : Crumb} {t₁ t₂ : AddrTrie α}
     (h₁ : t₁.WF (p ++ [c₁])) (h₂ : t₂.WF (p ++ [c₂])) (hne : c₁ ≠ c₂) :
@@ -309,34 +345,34 @@ theorem WF_mkPair {p : List Crumb} {c₁ c₂ : Crumb} {t₁ t₂ : AddrTrie α}
     | exact absurd rfl hne
     | simp [mkPair, mkSingle, WF, h₁, h₂]
 
-theorem findGo_mkSingle {here : Option α} {c : Crumb} {sub : AddrTrie α}
+theorem findCur_mkSingle {c : Crumb} {sub : AddrTrie α}
     {cur : ByteCursor} {k : Address} :
-    findGo cur k (mkSingle here c sub) =
+    findCur cur k (mkSingle c sub) =
       match cur.next with
-      | none => here
-      | some (c', cur') => if c' = c then findGo cur' k sub else none := by
+      | none => none
+      | some (c', cur') => if c' = c then findCur cur' k sub else none := by
   cases h : cur.next with
-  | none => cases c <;> simp [mkSingle, findGo, h]
+  | none => cases c <;> simp [mkSingle, findCur, h]
   | some p =>
     obtain ⟨c', cur'⟩ := p
-    cases c <;> cases c' <;> simp [mkSingle, findGo, h]
+    cases c <;> cases c' <;> simp [mkSingle, findCur, h]
 
-theorem findGo_mkPair {c₁ c₂ : Crumb} {t₁ t₂ : AddrTrie α}
+theorem findCur_mkPair {c₁ c₂ : Crumb} {t₁ t₂ : AddrTrie α}
     (hne : c₁ ≠ c₂) {cur : ByteCursor} {k : Address} :
-    findGo cur k (mkPair c₁ t₁ c₂ t₂) =
+    findCur cur k (mkPair c₁ t₁ c₂ t₂) =
       match cur.next with
       | none => none
       | some (c', cur') =>
-        if c' = c₁ then findGo cur' k t₁
-        else if c' = c₂ then findGo cur' k t₂
+        if c' = c₁ then findCur cur' k t₁
+        else if c' = c₂ then findCur cur' k t₂
         else none := by
   cases h : cur.next with
-  | none => cases c₁ <;> cases c₂ <;> simp [mkPair, mkSingle, findGo, h]
+  | none => cases c₁ <;> cases c₂ <;> simp [mkPair, mkSingle, findCur, h]
   | some p =>
     obtain ⟨c', cur'⟩ := p
     cases c₁ <;> cases c₂ <;> first
       | exact absurd rfl hne
-      | (cases c' <;> simp [mkPair, mkSingle, findGo, h])
+      | (cases c' <;> simp [mkPair, mkSingle, findCur, h])
 
 private theorem ne_of_crumbs_ne {p : List Crumb} {k₁ k₂ : Address} {cs₁ cs₂ : List Crumb}
     (h₁ : (ByteCursor.ofAddress k₁).toCrumbs = p ++ cs₁)
@@ -362,7 +398,7 @@ theorem splitLeaf_spec :
       (splitLeaf rem cur₀ k₀ v₀ cur k v).WF p ∧
       ∀ (cur' : ByteCursor) (k' : Address),
         (ByteCursor.ofAddress k').toCrumbs = p ++ cur'.toCrumbs →
-        findGo cur' k' (splitLeaf rem cur₀ k₀ v₀ cur k v) =
+        findCur cur' k' (splitLeaf rem cur₀ k₀ v₀ cur k v) =
           if k' = k then some v else if k' = k₀ then some v₀ else none
   | 0, _, _, _, _, _, _, _, hrem, _, _, _ => by omega
   | rem + 1, cur₀, k₀, v₀, cur, k, v, p, hrem, h₀, h₁, hne => by
@@ -381,11 +417,15 @@ theorem splitLeaf_spec :
         simp only
         have hc0 := ByteCursor.toCrumbs_of_next_none hn0
         have hc1 := ByteCursor.toCrumbs_of_next_some hn1
+        have hmod : p.length % 4 = 0 := by
+          have hp0 : (ByteCursor.ofAddress k₀).toCrumbs = p := by
+            rw [h₀, hc0, List.append_nil]
+          rw [← hp0]; exact ofAddress_toCrumbs_mod4 k₀
         have h₁' : (ByteCursor.ofAddress k).toCrumbs = (p ++ [c]) ++ cur₁.toCrumbs := by
           rw [h₁, hc1, List.append_assoc, List.singleton_append]
-        refine ⟨WF_mkSingle h₁', ?_⟩
+        refine ⟨⟨hmod, mkSingle_isBranch c _, WF_mkSingle h₁'⟩, ?_⟩
         intro cur' k' h₂
-        rw [findGo_mkSingle]
+        unfold findCur
         cases hn' : cur'.next with
         | none =>
           have hc' := ByteCursor.toCrumbs_of_next_none hn'
@@ -395,11 +435,13 @@ theorem splitLeaf_spec :
           simp [Ne.symm hne]
         | some q =>
           obtain ⟨c', cur''⟩ := q
+          dsimp only
+          rw [findCur_mkSingle, hn']
           have hc' := ByteCursor.toCrumbs_of_next_some hn'
           have hne0 : k' ≠ k₀ := ne_of_crumbs_ne (by rw [h₂, hc']) (by rw [h₀, hc0]) (by simp)
           by_cases hcc : c' = c
           · subst hcc
-            simp only [↓reduceIte, findGo, addressEq_eq, decide_eq_true_iff, hne0]
+            simp only [↓reduceIte, findCur, addressEq_eq, decide_eq_true_iff, hne0]
           · have hne1 : k' ≠ k := ne_of_crumbs_ne (by rw [h₂, hc']) (by rw [h₁, hc1]) (by simp [hcc])
             simp [hcc, hne0, hne1]
     | some q0 =>
@@ -409,11 +451,15 @@ theorem splitLeaf_spec :
         simp only
         have hc0 := ByteCursor.toCrumbs_of_next_some hn0
         have hc1 := ByteCursor.toCrumbs_of_next_none hn1
+        have hmod : p.length % 4 = 0 := by
+          have hp1 : (ByteCursor.ofAddress k).toCrumbs = p := by
+            rw [h₁, hc1, List.append_nil]
+          rw [← hp1]; exact ofAddress_toCrumbs_mod4 k
         have h₀' : (ByteCursor.ofAddress k₀).toCrumbs = (p ++ [c₀]) ++ cur₀'.toCrumbs := by
           rw [h₀, hc0, List.append_assoc, List.singleton_append]
-        refine ⟨WF_mkSingle h₀', ?_⟩
+        refine ⟨⟨hmod, mkSingle_isBranch c₀ _, WF_mkSingle h₀'⟩, ?_⟩
         intro cur' k' h₂
-        rw [findGo_mkSingle]
+        unfold findCur
         cases hn' : cur'.next with
         | none =>
           have hc' := ByteCursor.toCrumbs_of_next_none hn'
@@ -422,11 +468,13 @@ theorem splitLeaf_spec :
           simp [heq1]
         | some q =>
           obtain ⟨c', cur''⟩ := q
+          dsimp only
+          rw [findCur_mkSingle, hn']
           have hc' := ByteCursor.toCrumbs_of_next_some hn'
           have hne1 : k' ≠ k := ne_of_crumbs_ne (by rw [h₂, hc']) (by rw [h₁, hc1]) (by simp)
           by_cases hcc : c' = c₀
           · subst hcc
-            simp only [↓reduceIte, findGo, addressEq_eq, decide_eq_true_iff, hne1]
+            simp only [↓reduceIte, findCur, addressEq_eq, decide_eq_true_iff, hne1]
           · have hne0 : k' ≠ k₀ := ne_of_crumbs_ne (by rw [h₂, hc']) (by rw [h₀, hc0]) (by simp [hcc])
             simp [hcc, hne0, hne1]
       | some q1 =>
@@ -448,7 +496,7 @@ theorem splitLeaf_spec :
           simp only [crumbEqFO_eq, beq_self_eq_true, ↓reduceIte]
           refine ⟨WF_mkSingle hwfSub, ?_⟩
           intro cur' k' h₂
-          rw [findGo_mkSingle]
+          rw [findCur_mkSingle]
           cases hn' : cur'.next with
           | none =>
             have hc' := ByteCursor.toCrumbs_of_next_none hn'
@@ -468,7 +516,7 @@ theorem splitLeaf_spec :
         · simp only [crumbEqFO_eq, beq_iff_eq, hcc, ↓reduceIte]
           refine ⟨WF_mkPair h₀' h₁' hcc, ?_⟩
           intro cur' k' h₂
-          rw [findGo_mkPair hcc]
+          rw [findCur_mkPair hcc]
           cases hn' : cur'.next with
           | none =>
             have hc' := ByteCursor.toCrumbs_of_next_none hn'
@@ -481,14 +529,20 @@ theorem splitLeaf_spec :
             by_cases hc'0 : c' = c₀
             · subst hc'0
               have hne1 : k' ≠ k := ne_of_crumbs_ne (by rw [h₂, hc']) (by rw [h₁, hc1]) (by simp [hcc])
-              simp [hne1, findGo, addressEq_eq]
+              simp [hne1, findCur, addressEq_eq]
             · by_cases hc'1 : c' = c
               · subst hc'1
                 have hne0 : k' ≠ k₀ := ne_of_crumbs_ne (by rw [h₂, hc']) (by rw [h₀, hc0]) (by simp [hc'0])
-                simp [hc'0, hne0, findGo, addressEq_eq]
+                simp [hc'0, hne0, findCur, addressEq_eq]
               · have hne0 : k' ≠ k₀ := ne_of_crumbs_ne (by rw [h₂, hc']) (by rw [h₀, hc0]) (by simp [hc'0])
                 have hne1 : k' ≠ k := ne_of_crumbs_ne (by rw [h₂, hc']) (by rw [h₁, hc1]) (by simp [hc'1])
                 simp [hc'0, hc'1, hne0, hne1]
+
+private theorem upsertGo_branch_isBranch {f : Option α → α} {cur cur' : ByteCursor}
+    {c : Crumb} {k : Address} {c0 c1 c2 c3 : AddrTrie α}
+    (hnext : cur.next = some (c, cur')) :
+    ∃ d0 d1 d2 d3, upsertGo f cur k (.branch c0 c1 c2 c3) = .branch d0 d1 d2 d3 := by
+  cases c <;> simp only [upsertGo, hnext] <;> exact ⟨_, _, _, _, rfl⟩
 
 theorem upsertGo_spec (f : Option α → α) :
     ∀ (t : AddrTrie α) (p : List Crumb) (cur : ByteCursor) (k : Address),
@@ -497,12 +551,12 @@ theorem upsertGo_spec (f : Option α → α) :
       (upsertGo f cur k t).WF p ∧
       ∀ (cur' : ByteCursor) (k' : Address),
         (ByteCursor.ofAddress k').toCrumbs = p ++ cur'.toCrumbs →
-        findGo cur' k' (upsertGo f cur k t) =
-          if k' = k then some (f (findGo cur k t)) else findGo cur' k' t
-  | .empty, p, cur, k, _, hk => by
+        findCur cur' k' (upsertGo f cur k t) =
+          if k' = k then some (f (findCur cur k t)) else findCur cur' k' t
+  | .empty, _, _, _, _, hk => by
     refine ⟨hk, ?_⟩
     intro cur' k' _
-    simp only [upsertGo, findGo, addressEq_eq, decide_eq_true_iff]
+    simp only [upsertGo, findCur, addressEq_eq, decide_eq_true_iff]
   | .leaf cur₀ k₀ v₀, p, cur, k, hwf, hk => by
     unfold upsertGo
     by_cases hkk : k = k₀
@@ -510,31 +564,72 @@ theorem upsertGo_spec (f : Option α → α) :
       simp only [addressEq_eq, decide_true, ↓reduceIte]
       refine ⟨hk, ?_⟩
       intro cur' k' _
-      by_cases hk' : k' = k <;> simp [hk', findGo, addressEq_eq]
+      by_cases hk' : k' = k <;> simp [hk', findCur, addressEq_eq]
     · simp only [addressEq_eq, decide_eq_false hkk, Bool.false_eq_true, ↓reduceIte]
       have ⟨hwfS, hfindS⟩ :=
         splitLeaf_spec (cur₀.len + 1) cur₀ k₀ v₀ cur k (f none) p (Nat.lt_succ_self _) hwf hk hkk
       refine ⟨hwfS, ?_⟩
       intro cur' k' hk'
       rw [hfindS cur' k' hk']
-      simp only [findGo, addressEq_eq, decide_eq_false hkk, Bool.false_eq_true, ↓reduceIte,
+      simp only [findCur, addressEq_eq, decide_eq_false hkk, Bool.false_eq_true, ↓reduceIte,
         decide_eq_true_iff]
-  | .branch here c0 c1 c2 c3, p, cur, k, hwf, hk => by
+  | .here _ next, p, cur, k, hwf, hk => by
+    obtain ⟨hmod, hbr, hwn⟩ := hwf
+    unfold upsertGo
+    cases hnext : cur.next with
+    | none =>
+      have hc := ByteCursor.toCrumbs_of_next_none hnext
+      refine ⟨⟨hmod, hbr, hwn⟩, ?_⟩
+      intro cur' k' hk'
+      simp only [findCur, hnext]
+      cases hnext' : cur'.next with
+      | none =>
+        have hc' := ByteCursor.toCrumbs_of_next_none hnext'
+        have heq : k' = k := eq_of_crumbs_eq (by rw [hk', hc']) (by rw [hk, hc])
+        simp [heq]
+      | some q' =>
+        rcases q' with ⟨_, _⟩
+        have hc' := ByteCursor.toCrumbs_of_next_some hnext'
+        have hne : k' ≠ k := ne_of_crumbs_ne (by rw [hk', hc']) (by rw [hk, hc]) (by simp)
+        simp [hne]
+    | some q =>
+      rcases q with ⟨_, _⟩
+      have hc := ByteCursor.toCrumbs_of_next_some hnext
+      have ⟨hwn', hfn'⟩ := upsertGo_spec f next p cur k hwn hk
+      have hbr' : ∃ d0 d1 d2 d3, upsertGo f cur k next = .branch d0 d1 d2 d3 := by
+        obtain ⟨_, _, _, _, hne⟩ := hbr
+        rw [hne]
+        exact upsertGo_branch_isBranch hnext
+      refine ⟨⟨hmod, hbr', hwn'⟩, ?_⟩
+      intro cur' k' hk'
+      simp only [findCur, hnext]
+      cases hnext' : cur'.next with
+      | none =>
+        have hc' := ByteCursor.toCrumbs_of_next_none hnext'
+        have hne : k' ≠ k := ne_of_crumbs_ne (by rw [hk', hc']) (by rw [hk, hc]) (by simp)
+        simp [hne]
+      | some _ =>
+        exact hfn' cur' k' hk'
+  | .branch c0 c1 c2 c3, p, cur, k, hwf, hk => by
     obtain ⟨hw0, hw1, hw2, hw3⟩ := hwf
     unfold upsertGo
     cases hnext : cur.next with
     | none =>
       have hc := ByteCursor.toCrumbs_of_next_none hnext
-      refine ⟨⟨hw0, hw1, hw2, hw3⟩, ?_⟩
+      have hmod : p.length % 4 = 0 := by
+        have hpk : (ByteCursor.ofAddress k).toCrumbs = p := by
+          rw [hk, hc, List.append_nil]
+        rw [← hpk]; exact ofAddress_toCrumbs_mod4 k
+      refine ⟨⟨hmod, ⟨c0, c1, c2, c3, rfl⟩, ⟨hw0, hw1, hw2, hw3⟩⟩, ?_⟩
       intro cur' k' hk'
-      simp only [findGo, hnext]
+      simp only [findCur, hnext]
       cases hnext' : cur'.next with
       | none =>
         have hc' := ByteCursor.toCrumbs_of_next_none hnext'
         have heq : k' = k := eq_of_crumbs_eq (by rw [hk', hc']) (by rw [hk, hc])
         simp [heq]
       | some q =>
-        obtain ⟨c', cur''⟩ := q
+        obtain ⟨c', _⟩ := q
         have hc' := ByteCursor.toCrumbs_of_next_some hnext'
         have hne : k' ≠ k := ne_of_crumbs_ne (by rw [hk', hc']) (by rw [hk, hc]) (by simp)
         cases c' <;> simp [hne]
@@ -548,7 +643,7 @@ theorem upsertGo_spec (f : Option α → α) :
         have ⟨hw0', hf0'⟩ := upsertGo_spec f c0 (p ++ [.c0]) cur₁ k hw0 hk₁
         refine ⟨⟨hw0', hw1, hw2, hw3⟩, ?_⟩
         intro cur' k' hk'
-        simp only [findGo, hnext]
+        simp only [findCur, hnext]
         cases hnext' : cur'.next with
         | none =>
           have hc' := ByteCursor.toCrumbs_of_next_none hnext'
@@ -566,7 +661,7 @@ theorem upsertGo_spec (f : Option α → α) :
         have ⟨hw1', hf1'⟩ := upsertGo_spec f c1 (p ++ [.c1]) cur₁ k hw1 hk₁
         refine ⟨⟨hw0, hw1', hw2, hw3⟩, ?_⟩
         intro cur' k' hk'
-        simp only [findGo, hnext]
+        simp only [findCur, hnext]
         cases hnext' : cur'.next with
         | none =>
           have hc' := ByteCursor.toCrumbs_of_next_none hnext'
@@ -584,7 +679,7 @@ theorem upsertGo_spec (f : Option α → α) :
         have ⟨hw2', hf2'⟩ := upsertGo_spec f c2 (p ++ [.c2]) cur₁ k hw2 hk₁
         refine ⟨⟨hw0, hw1, hw2', hw3⟩, ?_⟩
         intro cur' k' hk'
-        simp only [findGo, hnext]
+        simp only [findCur, hnext]
         cases hnext' : cur'.next with
         | none =>
           have hc' := ByteCursor.toCrumbs_of_next_none hnext'
@@ -602,7 +697,7 @@ theorem upsertGo_spec (f : Option α → α) :
         have ⟨hw3', hf3'⟩ := upsertGo_spec f c3 (p ++ [.c3]) cur₁ k hw3 hk₁
         refine ⟨⟨hw0, hw1, hw2, hw3'⟩, ?_⟩
         intro cur' k' hk'
-        simp only [findGo, hnext]
+        simp only [findCur, hnext]
         cases hnext' : cur'.next with
         | none =>
           have hc' := ByteCursor.toCrumbs_of_next_none hnext'
@@ -617,15 +712,150 @@ theorem upsertGo_spec (f : Option α → α) :
             have hne : k' ≠ k := ne_of_crumbs_ne (by rw [hk', hc']) (by rw [hk, hc]) (by simp)
             simp [hne]
 
+private def pickCrumb (c : Crumb) (v0 v1 v2 v3 : AddrTrie α) : AddrTrie α :=
+  match c with
+  | .c0 => v0 | .c1 => v1 | .c2 => v2 | .c3 => v3
+
+private theorem pick4_eq (x : Nat) (hx : x < 4) (v0 v1 v2 v3 : AddrTrie α) :
+    pick4 x v0 v1 v2 v3 = pickCrumb (crumbOfNat x) v0 v1 v2 v3 := by
+  match x with
+  | 0 | 1 | 2 | 3 => rfl
+  | _ + 4 => omega
+
+private theorem stepCrumb_WF {p : List Crumb} {c0 c1 c2 c3 : AddrTrie α}
+    (hwf : (AddrTrie.branch c0 c1 c2 c3).WF p) (c : Crumb) :
+    (pickCrumb c c0 c1 c2 c3).WF (p ++ [c]) := by
+  cases c with
+  | c0 => exact hwf.1
+  | c1 => exact hwf.2.1
+  | c2 => exact hwf.2.2.1
+  | c3 => exact hwf.2.2.2
+
+private theorem findCur_branch_next {c0 c1 c2 c3 : AddrTrie α} {cur cur' : ByteCursor}
+    {c : Crumb} {k : Address} (hnext : cur.next = some (c, cur')) :
+    findCur cur k (.branch c0 c1 c2 c3) =
+      findCur cur' k (pickCrumb c c0 c1 c2 c3) := by
+  cases c <;> simp only [findCur, hnext, pickCrumb]
+
+/-- Unrolled 4-crumb-per-byte `findGo` equals 1-crumb `findCur` on every
+well-formed trie at a byte-aligned prefix. -/
+theorem findGo_eq_findCur :
+    ∀ (bs : List UInt8) (k : Address) (t : AddrTrie α) (p : List Crumb),
+      t.WF p → p.length % 4 = 0 →
+      findGo bs k t = findCur (.done bs) k t
+  | [], _, t, _, _, _ => by
+    unfold findGo; cases t <;> rfl
+  | _ :: _, _, .empty, _, _, _ => by
+    unfold findGo; rfl
+  | _ :: _, _, .leaf _ _ _, _, _, _ => by
+    unfold findGo; rfl
+  | b :: rest, k, .branch c0 c1 c2 c3, _, hwf, hmod => by
+    unfold findGo
+    dsimp only [byteCrumbs4]
+    have h0 : b.toNat % 4 < 4 := Nat.mod_lt _ (by decide)
+    have h1 : (b.toNat / 4) % 4 < 4 := Nat.mod_lt _ (by decide)
+    have h2 : (b.toNat / 16) % 4 < 4 := Nat.mod_lt _ (by decide)
+    have h3 : (b.toNat / 64) % 4 < 4 := Nat.mod_lt _ (by decide)
+    rw [findCur_branch_next (c := crumbOfNat (b.toNat % 4))
+      (cur' := .rem3 ((b.toNat / 4) % 4) ((b.toNat / 16) % 4) ((b.toNat / 64) % 4) rest) rfl]
+    rw [pick4_eq (b.toNat % 4) h0]
+    have hwf1 := stepCrumb_WF hwf (crumbOfNat (b.toNat % 4))
+    generalize pickCrumb (crumbOfNat (b.toNat % 4)) c0 c1 c2 c3 = t1 at hwf1 ⊢
+    cases t1 with
+    | empty => rfl
+    | leaf _ _ _ => rfl
+    | here _ _ => exact absurd hwf1.1 (by simp only [List.length_append, List.length_singleton]; omega)
+    | branch d0 d1 d2 d3 =>
+      rw [findCur_branch_next (c := crumbOfNat ((b.toNat / 4) % 4))
+        (cur' := .rem2 ((b.toNat / 16) % 4) ((b.toNat / 64) % 4) rest) rfl]
+      rw [pick4_eq ((b.toNat / 4) % 4) h1]
+      have hwf2 := stepCrumb_WF hwf1 (crumbOfNat ((b.toNat / 4) % 4))
+      generalize pickCrumb (crumbOfNat ((b.toNat / 4) % 4)) d0 d1 d2 d3 = t2 at hwf2 ⊢
+      cases t2 with
+      | empty => rfl
+      | leaf _ _ _ => rfl
+      | here _ _ => exact absurd hwf2.1 (by simp only [List.length_append, List.length_singleton]; omega)
+      | branch e0 e1 e2 e3 =>
+        rw [findCur_branch_next (c := crumbOfNat ((b.toNat / 16) % 4))
+          (cur' := .rem1 ((b.toNat / 64) % 4) rest) rfl]
+        rw [pick4_eq ((b.toNat / 16) % 4) h2]
+        have hwf3 := stepCrumb_WF hwf2 (crumbOfNat ((b.toNat / 16) % 4))
+        generalize pickCrumb (crumbOfNat ((b.toNat / 16) % 4)) e0 e1 e2 e3 = t3 at hwf3 ⊢
+        cases t3 with
+        | empty => rfl
+        | leaf _ _ _ => rfl
+        | here _ _ => exact absurd hwf3.1 (by simp only [List.length_append, List.length_singleton]; omega)
+        | branch f0 f1 f2 f3 =>
+          rw [findCur_branch_next (c := crumbOfNat ((b.toNat / 64) % 4))
+            (cur' := .done rest) rfl]
+          rw [pick4_eq ((b.toNat / 64) % 4) h3]
+          have hwf4 := stepCrumb_WF hwf3 (crumbOfNat ((b.toNat / 64) % 4))
+          exact findGo_eq_findCur rest k _ _ hwf4
+            (by simp only [List.length_append, List.length_singleton]; omega)
+  | b :: rest, k, .here _ _, _, hwf, hmod => by
+    obtain ⟨_, ⟨c0, c1, c2, c3, rfl⟩, hwn⟩ := hwf
+    unfold findGo
+    change findGo rest k (stepByteCold b (.branch c0 c1 c2 c3)) =
+      findCur (.done (b :: rest)) k (.branch c0 c1 c2 c3)
+    unfold stepByteCold
+    dsimp only [byteCrumbs4]
+    have h0 : b.toNat % 4 < 4 := Nat.mod_lt _ (by decide)
+    have h1 : (b.toNat / 4) % 4 < 4 := Nat.mod_lt _ (by decide)
+    have h2 : (b.toNat / 16) % 4 < 4 := Nat.mod_lt _ (by decide)
+    have h3 : (b.toNat / 64) % 4 < 4 := Nat.mod_lt _ (by decide)
+    rw [findCur_branch_next (c := crumbOfNat (b.toNat % 4))
+      (cur' := .rem3 ((b.toNat / 4) % 4) ((b.toNat / 16) % 4) ((b.toNat / 64) % 4) rest) rfl]
+    rw [pick4_eq (b.toNat % 4) h0]
+    have hwf1 := stepCrumb_WF hwn (crumbOfNat (b.toNat % 4))
+    generalize pickCrumb (crumbOfNat (b.toNat % 4)) c0 c1 c2 c3 = t1 at hwf1 ⊢
+    cases t1 with
+    | empty => unfold findGo; rfl
+    | leaf _ _ _ => unfold findGo; rfl
+    | here _ _ => exact absurd hwf1.1 (by simp only [List.length_append, List.length_singleton]; omega)
+    | branch d0 d1 d2 d3 =>
+      rw [findCur_branch_next (c := crumbOfNat ((b.toNat / 4) % 4))
+        (cur' := .rem2 ((b.toNat / 16) % 4) ((b.toNat / 64) % 4) rest) rfl]
+      rw [pick4_eq ((b.toNat / 4) % 4) h1]
+      have hwf2 := stepCrumb_WF hwf1 (crumbOfNat ((b.toNat / 4) % 4))
+      generalize pickCrumb (crumbOfNat ((b.toNat / 4) % 4)) d0 d1 d2 d3 = t2 at hwf2 ⊢
+      cases t2 with
+      | empty => unfold findGo; rfl
+      | leaf _ _ _ => unfold findGo; rfl
+      | here _ _ => exact absurd hwf2.1 (by simp only [List.length_append, List.length_singleton]; omega)
+      | branch e0 e1 e2 e3 =>
+        rw [findCur_branch_next (c := crumbOfNat ((b.toNat / 16) % 4))
+          (cur' := .rem1 ((b.toNat / 64) % 4) rest) rfl]
+        rw [pick4_eq ((b.toNat / 16) % 4) h2]
+        have hwf3 := stepCrumb_WF hwf2 (crumbOfNat ((b.toNat / 16) % 4))
+        generalize pickCrumb (crumbOfNat ((b.toNat / 16) % 4)) e0 e1 e2 e3 = t3 at hwf3 ⊢
+        cases t3 with
+        | empty => unfold findGo; rfl
+        | leaf _ _ _ => unfold findGo; rfl
+        | here _ _ => exact absurd hwf3.1 (by simp only [List.length_append, List.length_singleton]; omega)
+        | branch f0 f1 f2 f3 =>
+          rw [findCur_branch_next (c := crumbOfNat ((b.toNat / 64) % 4))
+            (cur' := .done rest) rfl]
+          rw [pick4_eq ((b.toNat / 64) % 4) h3]
+          have hwf4 := stepCrumb_WF hwf3 (crumbOfNat ((b.toNat / 64) % 4))
+          exact findGo_eq_findCur rest k _ _ hwf4
+            (by simp only [List.length_append, List.length_singleton]; omega)
+
+theorem find?_eq_findCur {t : AddrTrie α} (hwf : t.WF []) (k : Address) :
+    t.find? k = findCur (ByteCursor.ofAddress k) k t :=
+  findGo_eq_findCur k.hash.data.toList k t [] hwf rfl
+
 theorem WF_upsert {t : AddrTrie α} (hwf : t.WF []) (k : Address) (f : Option α → α) :
     (t.upsert k f).WF [] :=
   (upsertGo_spec f t [] (ByteCursor.ofAddress k) k hwf rfl).1
 
-theorem find?_empty (k : Address) : (AddrTrie.empty : AddrTrie α).find? k = none := rfl
+theorem find?_empty (k : Address) : (AddrTrie.empty : AddrTrie α).find? k = none := by
+  unfold find? findGo; rfl
 
 theorem find?_upsert {t : AddrTrie α} (hwf : t.WF []) (k k' : Address) (f : Option α → α) :
-    (t.upsert k f).find? k' = if k' = k then some (f (t.find? k)) else t.find? k' :=
-  (upsertGo_spec f t [] (ByteCursor.ofAddress k) k hwf rfl).2 (ByteCursor.ofAddress k') k' rfl
+    (t.upsert k f).find? k' = if k' = k then some (f (t.find? k)) else t.find? k' := by
+  have hspec := upsertGo_spec f t [] (ByteCursor.ofAddress k) k hwf rfl
+  rw [find?_eq_findCur hspec.1 k', find?_eq_findCur hwf k, find?_eq_findCur hwf k']
+  exact hspec.2 (ByteCursor.ofAddress k') k' rfl
 
 end AddrTrie
 
@@ -635,183 +865,220 @@ namespace RoleTrie
 
 variable {α : Type}
 
-/-- Every leaf stored at remaining depth `rem` and low-bit prefix `path` carries
-`r₀.toIdx / 2^(7 - rem)` and satisfies `r₀.toIdx % 2^(7 - rem) = path`. -/
+/-- Every leaf stored at remaining 2-bit digit depth `rem` and low-digit prefix `path`
+carries `r₀.toIdx / 4^(4 - rem)` and satisfies `r₀.toIdx % 4^(4 - rem) = path`. -/
 def WF (rem path : Nat) : RoleTrie α → Prop
   | .empty => True
   | .leaf idx₀ r₀ _ =>
-    rem ≤ 7 ∧ idx₀ = r₀.toIdx / (2 ^ (7 - rem)) ∧ r₀.toIdx % (2 ^ (7 - rem)) = path
-  | .branch tl tr =>
-    0 < rem ∧ rem ≤ 7 ∧ WF (rem - 1) path tl ∧ WF (rem - 1) (path + 2 ^ (7 - rem)) tr
+    rem ≤ 4 ∧ idx₀ = r₀.toIdx / (4 ^ (4 - rem)) ∧ r₀.toIdx % (4 ^ (4 - rem)) = path
+  | .branch c0 c1 c2 c3 =>
+    0 < rem ∧ rem ≤ 4 ∧
+    WF (rem - 1) path c0 ∧
+    WF (rem - 1) (path + 4 ^ (4 - rem)) c1 ∧
+    WF (rem - 1) (path + 2 * 4 ^ (4 - rem)) c2 ∧
+    WF (rem - 1) (path + 3 * 4 ^ (4 - rem)) c3
 
-private theorem div_pow_succ (n k : Nat) : (n / 2 ^ k) / 2 = n / 2 ^ (k + 1) := by
+private theorem div_pow4_succ (n k : Nat) : (n / 4 ^ k) / 4 = n / 4 ^ (k + 1) := by
   rw [Nat.div_div_eq_div_mul, Nat.pow_succ]
 
-private theorem mod_pow_succ (n k : Nat) :
-    n % 2 ^ (k + 1) = n % 2 ^ k + 2 ^ k * ((n / 2 ^ k) % 2) := by
-  have h1 : n = 2 ^ k * (n / 2 ^ k) + n % 2 ^ k := (Nat.div_add_mod n (2 ^ k)).symm
-  have h2 : n / 2 ^ k = 2 * ((n / 2 ^ k) / 2) + (n / 2 ^ k) % 2 :=
-    (Nat.div_add_mod (n / 2 ^ k) 2).symm
-  have hlt : n % 2 ^ k < 2 ^ k := Nat.mod_lt n (Nat.two_pow_pos k)
-  have hbit : (n / 2 ^ k) % 2 < 2 := Nat.mod_lt _ (by decide)
-  have hrem : n % 2 ^ k + 2 ^ k * ((n / 2 ^ k) % 2) < 2 ^ (k + 1) := by
+private theorem mod_pow4_succ (n k : Nat) :
+    n % 4 ^ (k + 1) = n % 4 ^ k + 4 ^ k * ((n / 4 ^ k) % 4) := by
+  have hpos : 0 < 4 ^ k := Nat.pow_pos (show 0 < 4 by decide)
+  have h1 : n = 4 ^ k * (n / 4 ^ k) + n % 4 ^ k := (Nat.div_add_mod n (4 ^ k)).symm
+  have h2 : n / 4 ^ k = 4 * ((n / 4 ^ k) / 4) + (n / 4 ^ k) % 4 :=
+    (Nat.div_add_mod (n / 4 ^ k) 4).symm
+  have hlt : n % 4 ^ k < 4 ^ k := Nat.mod_lt n hpos
+  have hdig : (n / 4 ^ k) % 4 < 4 := Nat.mod_lt _ (by decide)
+  have hrem : n % 4 ^ k + 4 ^ k * ((n / 4 ^ k) % 4) < 4 ^ (k + 1) := by
     rw [Nat.pow_succ]
-    have : (n / 2 ^ k) % 2 ≤ 1 := by omega
-    have hmul : 2 ^ k * ((n / 2 ^ k) % 2) ≤ 2 ^ k * 1 := Nat.mul_le_mul_left _ this
+    have hle : (n / 4 ^ k) % 4 ≤ 3 := by omega
+    have hmul : 4 ^ k * ((n / 4 ^ k) % 4) ≤ 4 ^ k * 3 := Nat.mul_le_mul_left _ hle
     omega
-  have hdecomp : n = 2 ^ (k + 1) * ((n / 2 ^ k) / 2) + (n % 2 ^ k + 2 ^ k * ((n / 2 ^ k) % 2)) := by
-    calc n = 2 ^ k * (2 * ((n / 2 ^ k) / 2) + (n / 2 ^ k) % 2) + n % 2 ^ k := by
+  have hdecomp : n = 4 ^ (k + 1) * ((n / 4 ^ k) / 4) + (n % 4 ^ k + 4 ^ k * ((n / 4 ^ k) % 4)) := by
+    calc n = 4 ^ k * (4 * ((n / 4 ^ k) / 4) + (n / 4 ^ k) % 4) + n % 4 ^ k := by
               conv => lhs; rw [h1, h2]
-      _ = 2 ^ k * (2 * ((n / 2 ^ k) / 2)) + 2 ^ k * ((n / 2 ^ k) % 2) + n % 2 ^ k := by
+      _ = 4 ^ k * (4 * ((n / 4 ^ k) / 4)) + 4 ^ k * ((n / 4 ^ k) % 4) + n % 4 ^ k := by
               rw [Nat.mul_add]
-      _ = (2 ^ k * 2) * ((n / 2 ^ k) / 2) + (n % 2 ^ k + 2 ^ k * ((n / 2 ^ k) % 2)) := by
+      _ = (4 ^ k * 4) * ((n / 4 ^ k) / 4) + (n % 4 ^ k + 4 ^ k * ((n / 4 ^ k) % 4)) := by
               rw [Nat.mul_assoc]; omega
-      _ = 2 ^ (k + 1) * ((n / 2 ^ k) / 2) + (n % 2 ^ k + 2 ^ k * ((n / 2 ^ k) % 2)) := by
+      _ = 4 ^ (k + 1) * ((n / 4 ^ k) / 4) + (n % 4 ^ k + 4 ^ k * ((n / 4 ^ k) % 4)) := by
               rw [← Nat.pow_succ]
   conv => lhs; rw [hdecomp]
-  rw [Nat.mul_add_mod_self_left, Nat.mod_eq_of_lt hrem]
+  rw [Nat.mul_add_mod, Nat.mod_eq_of_lt hrem]
 
-private theorem mod_pow_succ_zero {n k : Nat} (hb : (n / 2 ^ k) % 2 = 0) :
-    n % 2 ^ (k + 1) = n % 2 ^ k := by
-  rw [mod_pow_succ, hb, Nat.mul_zero, Nat.add_zero]
+private theorem mod_pow4_succ_eq {n k d : Nat} (hd : (n / 4 ^ k) % 4 = d) :
+    n % 4 ^ (k + 1) = n % 4 ^ k + d * 4 ^ k := by
+  rw [mod_pow4_succ, hd, Nat.mul_comm]
 
-private theorem mod_pow_succ_one {n k : Nat} (hb : (n / 2 ^ k) % 2 ≠ 0) :
-    n % 2 ^ (k + 1) = n % 2 ^ k + 2 ^ k := by
-  have h1 : (n / 2 ^ k) % 2 = 1 := by
-    have := Nat.mod_lt (n / 2 ^ k) (show 0 < 2 by decide)
-    omega
-  rw [mod_pow_succ, h1, Nat.mul_one]
-
-private theorem role_ne_of_bit_ne {r₁ r₂ : Role} {k : Nat}
-    (hb : (r₁.toIdx / 2 ^ k) % 2 ≠ (r₂.toIdx / 2 ^ k) % 2) : r₁ ≠ r₂ := by
+private theorem role_ne_of_digit_ne {r₁ r₂ : Role} {k : Nat}
+    (hb : (r₁.toIdx / 4 ^ k) % 4 ≠ (r₂.toIdx / 4 ^ k) % 4) : r₁ ≠ r₂ := by
   intro h; subst h; exact hb rfl
+
+private theorem WF_mkSingle {rem path d : Nat} {sub : RoleTrie α}
+    (hpos : 0 < rem) (hle : rem ≤ 4) (hd : d < 4)
+    (hsub : sub.WF (rem - 1) (path + d * 4 ^ (4 - rem))) :
+    (mkSingle d sub).WF rem path := by
+  match d with
+  | 0 =>
+    simp only [Nat.zero_mul, Nat.add_zero] at hsub
+    exact ⟨hpos, hle, hsub, trivial, trivial, trivial⟩
+  | 1 =>
+    simp only [Nat.one_mul] at hsub
+    exact ⟨hpos, hle, trivial, hsub, trivial, trivial⟩
+  | 2 => exact ⟨hpos, hle, trivial, trivial, hsub, trivial⟩
+  | 3 => exact ⟨hpos, hle, trivial, trivial, trivial, hsub⟩
+  | _ + 4 => omega
+
+private theorem WF_mkPair {rem path d₁ d₂ : Nat} {t₁ t₂ : RoleTrie α}
+    (hpos : 0 < rem) (hle : rem ≤ 4) (hd₁ : d₁ < 4) (hd₂ : d₂ < 4) (hne : d₁ ≠ d₂)
+    (h₁ : t₁.WF (rem - 1) (path + d₁ * 4 ^ (4 - rem)))
+    (h₂ : t₂.WF (rem - 1) (path + d₂ * 4 ^ (4 - rem))) :
+    (mkPair d₁ t₁ d₂ t₂).WF rem path := by
+  match d₁, d₂ with
+  | 0, 0 | 1, 1 | 2, 2 | 3, 3 => exact absurd rfl hne
+  | 0, 1 =>
+    simp only [Nat.zero_mul, Nat.add_zero] at h₁; simp only [Nat.one_mul] at h₂
+    exact ⟨hpos, hle, h₁, h₂, trivial, trivial⟩
+  | 0, 2 =>
+    simp only [Nat.zero_mul, Nat.add_zero] at h₁
+    exact ⟨hpos, hle, h₁, trivial, h₂, trivial⟩
+  | 0, 3 =>
+    simp only [Nat.zero_mul, Nat.add_zero] at h₁
+    exact ⟨hpos, hle, h₁, trivial, trivial, h₂⟩
+  | 1, 0 =>
+    simp only [Nat.one_mul] at h₁; simp only [Nat.zero_mul, Nat.add_zero] at h₂
+    exact ⟨hpos, hle, h₂, h₁, trivial, trivial⟩
+  | 1, 2 =>
+    simp only [Nat.one_mul] at h₁
+    exact ⟨hpos, hle, trivial, h₁, h₂, trivial⟩
+  | 1, 3 =>
+    simp only [Nat.one_mul] at h₁
+    exact ⟨hpos, hle, trivial, h₁, trivial, h₂⟩
+  | 2, 0 =>
+    simp only [Nat.zero_mul, Nat.add_zero] at h₂
+    exact ⟨hpos, hle, h₂, trivial, h₁, trivial⟩
+  | 2, 1 =>
+    simp only [Nat.one_mul] at h₂
+    exact ⟨hpos, hle, trivial, h₂, h₁, trivial⟩
+  | 2, 3 => exact ⟨hpos, hle, trivial, trivial, h₁, h₂⟩
+  | 3, 0 =>
+    simp only [Nat.zero_mul, Nat.add_zero] at h₂
+    exact ⟨hpos, hle, h₂, trivial, trivial, h₁⟩
+  | 3, 1 =>
+    simp only [Nat.one_mul] at h₂
+    exact ⟨hpos, hle, trivial, h₂, trivial, h₁⟩
+  | 3, 2 => exact ⟨hpos, hle, trivial, trivial, h₂, h₁⟩
+  | _ + 4, _ => omega
+  | _, _ + 4 => omega
+
+private theorem findGo_mkSingle {d idx : Nat} {sub : RoleTrie α} {r : Role}
+    (hd : d < 4) :
+    findGo idx r (mkSingle d sub) = if idx % 4 = d then findGo (idx / 4) r sub else none := by
+  have hm : idx % 4 < 4 := Nat.mod_lt idx (by decide)
+  match d with
+  | 0 | 1 | 2 | 3 =>
+    dsimp only [mkSingle]
+    unfold findGo; dsimp only
+    generalize idx % 4 = m at hm ⊢
+    match m with
+    | 0 | 1 | 2 | 3 => rfl
+    | _ + 4 => omega
+  | _ + 4 => omega
+
+private theorem findGo_mkPair {d₁ d₂ idx : Nat} {t₁ t₂ : RoleTrie α} {r : Role}
+    (hd₁ : d₁ < 4) (hd₂ : d₂ < 4) (hne : d₁ ≠ d₂) :
+    findGo idx r (mkPair d₁ t₁ d₂ t₂) =
+      if idx % 4 = d₁ then findGo (idx / 4) r t₁
+      else if idx % 4 = d₂ then findGo (idx / 4) r t₂
+      else none := by
+  have hm : idx % 4 < 4 := Nat.mod_lt idx (by decide)
+  match d₁, d₂ with
+  | 0, 0 | 1, 1 | 2, 2 | 3, 3 => exact absurd rfl hne
+  | 0, 1 | 0, 2 | 0, 3 | 1, 0 | 1, 2 | 1, 3 | 2, 0 | 2, 1 | 2, 3 | 3, 0 | 3, 1 | 3, 2 =>
+    dsimp only [mkPair, mkSingle]
+    unfold findGo; dsimp only
+    generalize idx % 4 = m at hm ⊢
+    match m with
+    | 0 | 1 | 2 | 3 => rfl
+    | _ + 4 => omega
+  | _ + 4, _ => omega
+  | _, _ + 4 => omega
 
 theorem splitLeaf_spec : ∀ (rem path idx₀ : Nat) (r₀ : Role) (v₀ : α)
     (idx : Nat) (r : Role) (v : α),
-    rem ≤ 7 →
-    idx₀ = r₀.toIdx / 2 ^ (7 - rem) → r₀.toIdx % 2 ^ (7 - rem) = path →
-    idx = r.toIdx / 2 ^ (7 - rem) → r.toIdx % 2 ^ (7 - rem) = path →
+    rem ≤ 4 →
+    idx₀ = r₀.toIdx / 4 ^ (4 - rem) → r₀.toIdx % 4 ^ (4 - rem) = path →
+    idx = r.toIdx / 4 ^ (4 - rem) → r.toIdx % 4 ^ (4 - rem) = path →
     r ≠ r₀ →
     (splitLeaf rem idx₀ r₀ v₀ idx r v).WF rem path ∧
     ∀ (idx' : Nat) (r' : Role),
-      idx' = r'.toIdx / 2 ^ (7 - rem) → r'.toIdx % 2 ^ (7 - rem) = path →
+      idx' = r'.toIdx / 4 ^ (4 - rem) → r'.toIdx % 4 ^ (4 - rem) = path →
       findGo idx' r' (splitLeaf rem idx₀ r₀ v₀ idx r v) =
         if r' = r then some v else if r' = r₀ then some v₀ else none
-  | 0, path, idx₀, r₀, v₀, idx, r, v, _, _, hmod₀, _, hmod, hne => by
+  | 0, _, _, r₀, _, _, r, _, _, _, hmod₀, _, hmod, hne => by
     have hlt₀ := Role.toIdx_lt r₀
     have hlt := Role.toIdx_lt r
     simp only [Nat.sub_zero] at hmod₀ hmod
-    rw [Nat.mod_eq_of_lt (by omega : r₀.toIdx < 2 ^ 7)] at hmod₀
-    rw [Nat.mod_eq_of_lt (by omega : r.toIdx < 2 ^ 7)] at hmod
+    rw [Nat.mod_eq_of_lt (by omega : r₀.toIdx < 4 ^ 4)] at hmod₀
+    rw [Nat.mod_eq_of_lt (by omega : r.toIdx < 4 ^ 4)] at hmod
     exact absurd (Role.toIdx_inj (hmod.trans hmod₀.symm)) hne
   | rem + 1, path, idx₀, r₀, v₀, idx, r, v, hle, hdiv₀, hmod₀, hdiv, hmod, hne => by
-    have hk : 7 - rem = (7 - (rem + 1)) + 1 := by omega
-    have hle' : rem ≤ 7 := by omega
-    have hd₀' : idx₀ / 2 = r₀.toIdx / 2 ^ (7 - rem) := by
-      rw [hdiv₀, hk, div_pow_succ]
-    have hd' : idx / 2 = r.toIdx / 2 ^ (7 - rem) := by
-      rw [hdiv, hk, div_pow_succ]
+    have hk : 4 - rem = (4 - (rem + 1)) + 1 := by omega
+    have hle' : rem ≤ 4 := by omega
+    have hd₀' : idx₀ / 4 = r₀.toIdx / 4 ^ (4 - rem) := by
+      rw [hdiv₀, hk, div_pow4_succ]
+    have hd' : idx / 4 = r.toIdx / 4 ^ (4 - rem) := by
+      rw [hdiv, hk, div_pow4_succ]
+    have hlt₀ : idx₀ % 4 < 4 := Nat.mod_lt _ (by decide)
+    have hlt : idx % 4 < 4 := Nat.mod_lt _ (by decide)
+    have hm₀' : r₀.toIdx % 4 ^ (4 - rem) = path + (idx₀ % 4) * 4 ^ (4 - (rem + 1)) := by
+      rw [hk, mod_pow4_succ_eq (by rw [← hdiv₀]), hmod₀]
+    have hm' : r.toIdx % 4 ^ (4 - rem) = path + (idx % 4) * 4 ^ (4 - (rem + 1)) := by
+      rw [hk, mod_pow4_succ_eq (by rw [← hdiv]), hmod]
     unfold splitLeaf
     dsimp only
-    cases hb₀ : (idx₀ % 2 == 0) <;> cases hb : (idx % 2 == 0)
-    · -- both bit 1 (false, false)
-      have hb₀' : idx₀ % 2 ≠ 0 := by intro h; simp [h] at hb₀
-      have hb' : idx % 2 ≠ 0 := by intro h; simp [h] at hb
-      have hm₀' : r₀.toIdx % 2 ^ (7 - rem) = path + 2 ^ (7 - (rem + 1)) := by
-        rw [hk, mod_pow_succ_one (by rwa [← hdiv₀]), hmod₀]
-      have hm' : r.toIdx % 2 ^ (7 - rem) = path + 2 ^ (7 - (rem + 1)) := by
-        rw [hk, mod_pow_succ_one (by rwa [← hdiv]), hmod]
-      have ⟨hwfS, hfindS⟩ := splitLeaf_spec rem (path + 2 ^ (7 - (rem + 1))) (idx₀ / 2) r₀ v₀
-        (idx / 2) r v hle' hd₀' hm₀' hd' hm' hne
-      change (RoleTrie.branch .empty (splitLeaf rem (idx₀ / 2) r₀ v₀ (idx / 2) r v)).WF (rem + 1) path ∧
-        ∀ (idx' : Nat) (r' : Role),
-          idx' = r'.toIdx / 2 ^ (7 - (rem + 1)) → r'.toIdx % 2 ^ (7 - (rem + 1)) = path →
-          findGo idx' r' (RoleTrie.branch .empty (splitLeaf rem (idx₀ / 2) r₀ v₀ (idx / 2) r v)) =
-            if r' = r then some v else if r' = r₀ then some v₀ else none
-      refine ⟨⟨Nat.succ_pos _, hle, trivial, hwfS⟩, ?_⟩
+    by_cases hdd : idx₀ % 4 = idx % 4
+    · rw [if_pos (natBeq_eq_true _ _ |>.mpr hdd)]
+      have hm₀'' : r₀.toIdx % 4 ^ (4 - rem) = path + (idx % 4) * 4 ^ (4 - (rem + 1)) := by
+        rw [← hdd]; exact hm₀'
+      have ⟨hwfS, hfindS⟩ := splitLeaf_spec rem (path + (idx % 4) * 4 ^ (4 - (rem + 1)))
+        (idx₀ / 4) r₀ v₀ (idx / 4) r v hle' hd₀' hm₀'' hd' hm' hne
+      refine ⟨WF_mkSingle (Nat.succ_pos _) hle hlt hwfS, ?_⟩
       intro idx' r' hdiv' hmod'
-      simp only [findGo]
-      by_cases hbi : idx' % 2 = 0
-      · simp only [beq_iff_eq, hbi, ↓reduceIte]
-        have hne1 : r' ≠ r := role_ne_of_bit_ne (k := 7 - (rem + 1)) (by rw [← hdiv', ← hdiv]; omega)
-        have hne0 : r' ≠ r₀ := role_ne_of_bit_ne (k := 7 - (rem + 1)) (by rw [← hdiv', ← hdiv₀]; omega)
+      rw [findGo_mkSingle hlt]
+      by_cases hdi : idx' % 4 = idx % 4
+      · rw [if_pos hdi]
+        exact hfindS (idx' / 4) r' (by rw [hdiv', hk, div_pow4_succ])
+          (by rw [hk, mod_pow4_succ_eq (by rw [← hdiv', hdi]), hmod'])
+      · rw [if_neg hdi]
+        have hne1 : r' ≠ r := role_ne_of_digit_ne (k := 4 - (rem + 1)) (by rw [← hdiv', ← hdiv]; exact hdi)
+        have hne0 : r' ≠ r₀ := role_ne_of_digit_ne (k := 4 - (rem + 1)) (by rw [← hdiv', ← hdiv₀, hdd]; exact hdi)
         simp [hne1, hne0]
-      · simp only [beq_iff_eq, hbi, ↓reduceIte]
-        exact hfindS (idx' / 2) r' (by rw [hdiv', hk, div_pow_succ])
-          (by rw [hk, mod_pow_succ_one (by rwa [← hdiv']), hmod'])
-    · -- r₀ bit 1, r bit 0 (false, true)
-      have hb₀' : idx₀ % 2 ≠ 0 := by intro h; simp [h] at hb₀
-      have hb' : idx % 2 = 0 := beq_iff_eq.mp hb
-      have hm₀' : r₀.toIdx % 2 ^ (7 - rem) = path + 2 ^ (7 - (rem + 1)) := by
-        rw [hk, mod_pow_succ_one (by rwa [← hdiv₀]), hmod₀]
-      have hm' : r.toIdx % 2 ^ (7 - rem) = path := by
-        rw [hk, mod_pow_succ_zero (by rwa [← hdiv]), hmod]
-      change (RoleTrie.branch (.leaf (idx / 2) r v) (.leaf (idx₀ / 2) r₀ v₀)).WF (rem + 1) path ∧
-        ∀ (idx' : Nat) (r' : Role),
-          idx' = r'.toIdx / 2 ^ (7 - (rem + 1)) → r'.toIdx % 2 ^ (7 - (rem + 1)) = path →
-          findGo idx' r' (RoleTrie.branch (.leaf (idx / 2) r v) (.leaf (idx₀ / 2) r₀ v₀)) =
-            if r' = r then some v else if r' = r₀ then some v₀ else none
-      refine ⟨⟨Nat.succ_pos _, hle, ⟨hle', hd', hm'⟩, ⟨hle', hd₀', hm₀'⟩⟩, ?_⟩
+    · rw [if_neg (by rw [natBeq_eq_true]; exact hdd)]
+      refine ⟨WF_mkPair (Nat.succ_pos _) hle hlt₀ hlt hdd ⟨hle', hd₀', hm₀'⟩ ⟨hle', hd', hm'⟩, ?_⟩
       intro idx' r' hdiv' hmod'
-      simp only [findGo]
-      by_cases hbi : idx' % 2 = 0
-      · have hne0 : r' ≠ r₀ := role_ne_of_bit_ne (k := 7 - (rem + 1)) (by rw [← hdiv', ← hdiv₀]; omega)
-        simp [hbi, hne0]
-      · have hne1 : r' ≠ r := role_ne_of_bit_ne (k := 7 - (rem + 1)) (by rw [← hdiv', ← hdiv]; omega)
-        simp [hbi, hne1]
-    · -- r₀ bit 0, r bit 1 (true, false)
-      have hb₀' : idx₀ % 2 = 0 := beq_iff_eq.mp hb₀
-      have hb' : idx % 2 ≠ 0 := by intro h; simp [h] at hb
-      have hm₀' : r₀.toIdx % 2 ^ (7 - rem) = path := by
-        rw [hk, mod_pow_succ_zero (by rwa [← hdiv₀]), hmod₀]
-      have hm' : r.toIdx % 2 ^ (7 - rem) = path + 2 ^ (7 - (rem + 1)) := by
-        rw [hk, mod_pow_succ_one (by rwa [← hdiv]), hmod]
-      change (RoleTrie.branch (.leaf (idx₀ / 2) r₀ v₀) (.leaf (idx / 2) r v)).WF (rem + 1) path ∧
-        ∀ (idx' : Nat) (r' : Role),
-          idx' = r'.toIdx / 2 ^ (7 - (rem + 1)) → r'.toIdx % 2 ^ (7 - (rem + 1)) = path →
-          findGo idx' r' (RoleTrie.branch (.leaf (idx₀ / 2) r₀ v₀) (.leaf (idx / 2) r v)) =
-            if r' = r then some v else if r' = r₀ then some v₀ else none
-      refine ⟨⟨Nat.succ_pos _, hle, ⟨hle', hd₀', hm₀'⟩, ⟨hle', hd', hm'⟩⟩, ?_⟩
-      intro idx' r' hdiv' hmod'
-      simp only [findGo]
-      by_cases hbi : idx' % 2 = 0
-      · have hne1 : r' ≠ r := role_ne_of_bit_ne (k := 7 - (rem + 1)) (by rw [← hdiv', ← hdiv]; omega)
-        simp [hbi, hne1]
-      · have hne0 : r' ≠ r₀ := role_ne_of_bit_ne (k := 7 - (rem + 1)) (by rw [← hdiv', ← hdiv₀]; omega)
-        simp [hbi, hne0]
-    · -- both bit 0 (true, true)
-      have hb₀' : idx₀ % 2 = 0 := beq_iff_eq.mp hb₀
-      have hb' : idx % 2 = 0 := beq_iff_eq.mp hb
-      have hm₀' : r₀.toIdx % 2 ^ (7 - rem) = path := by
-        rw [hk, mod_pow_succ_zero (by rwa [← hdiv₀]), hmod₀]
-      have hm' : r.toIdx % 2 ^ (7 - rem) = path := by
-        rw [hk, mod_pow_succ_zero (by rwa [← hdiv]), hmod]
-      have ⟨hwfS, hfindS⟩ := splitLeaf_spec rem path (idx₀ / 2) r₀ v₀ (idx / 2) r v
-        hle' hd₀' hm₀' hd' hm' hne
-      change (RoleTrie.branch (splitLeaf rem (idx₀ / 2) r₀ v₀ (idx / 2) r v) .empty).WF (rem + 1) path ∧
-        ∀ (idx' : Nat) (r' : Role),
-          idx' = r'.toIdx / 2 ^ (7 - (rem + 1)) → r'.toIdx % 2 ^ (7 - (rem + 1)) = path →
-          findGo idx' r' (RoleTrie.branch (splitLeaf rem (idx₀ / 2) r₀ v₀ (idx / 2) r v) .empty) =
-            if r' = r then some v else if r' = r₀ then some v₀ else none
-      refine ⟨⟨Nat.succ_pos _, hle, hwfS, trivial⟩, ?_⟩
-      intro idx' r' hdiv' hmod'
-      simp only [findGo]
-      by_cases hbi : idx' % 2 = 0
-      · simp only [beq_iff_eq, hbi, ↓reduceIte]
-        exact hfindS (idx' / 2) r' (by rw [hdiv', hk, div_pow_succ])
-          (by rw [hk, mod_pow_succ_zero (by rwa [← hdiv']), hmod'])
-      · simp only [beq_iff_eq, hbi, ↓reduceIte]
-        have hne1 : r' ≠ r := role_ne_of_bit_ne (k := 7 - (rem + 1)) (by rw [← hdiv', ← hdiv]; omega)
-        have hne0 : r' ≠ r₀ := role_ne_of_bit_ne (k := 7 - (rem + 1)) (by rw [← hdiv', ← hdiv₀]; omega)
-        simp [hne1, hne0]
+      rw [findGo_mkPair hlt₀ hlt hdd]
+      by_cases hd'0 : idx' % 4 = idx₀ % 4
+      · rw [if_pos hd'0]
+        have hne1 : r' ≠ r := role_ne_of_digit_ne (k := 4 - (rem + 1)) (by rw [← hdiv', ← hdiv, hd'0]; exact hdd)
+        simp [findGo, hne1]
+      · rw [if_neg hd'0]
+        by_cases hd'1 : idx' % 4 = idx % 4
+        · rw [if_pos hd'1]
+          have hne0 : r' ≠ r₀ := role_ne_of_digit_ne (k := 4 - (rem + 1)) (by rw [← hdiv', ← hdiv₀]; exact hd'0)
+          simp [findGo, hne0]
+        · rw [if_neg hd'1]
+          have hne1 : r' ≠ r := role_ne_of_digit_ne (k := 4 - (rem + 1)) (by rw [← hdiv', ← hdiv]; exact hd'1)
+          have hne0 : r' ≠ r₀ := role_ne_of_digit_ne (k := 4 - (rem + 1)) (by rw [← hdiv', ← hdiv₀]; exact hd'0)
+          simp [hne1, hne0]
 
 theorem upsertGo_spec (f : Option α → α) :
     ∀ (t : RoleTrie α) (rem path idx : Nat) (r : Role),
-      t.WF rem path → rem ≤ 7 →
-      idx = r.toIdx / 2 ^ (7 - rem) → r.toIdx % 2 ^ (7 - rem) = path →
+      t.WF rem path → rem ≤ 4 →
+      idx = r.toIdx / 4 ^ (4 - rem) → r.toIdx % 4 ^ (4 - rem) = path →
       (upsertGo f rem idx r t).WF rem path ∧
       ∀ (idx' : Nat) (r' : Role),
-        idx' = r'.toIdx / 2 ^ (7 - rem) → r'.toIdx % 2 ^ (7 - rem) = path →
+        idx' = r'.toIdx / 4 ^ (4 - rem) → r'.toIdx % 4 ^ (4 - rem) = path →
         findGo idx' r' (upsertGo f rem idx r t) =
           if r' = r then some (f (findGo idx r t)) else findGo idx' r' t
   | .empty, rem, path, idx, r, _, hle, hdiv, hmod => by
@@ -834,50 +1101,118 @@ theorem upsertGo_spec (f : Option α → α) :
       intro idx' r' hdiv' hmod'
       rw [hfindS idx' r' hdiv' hmod']
       simp [findGo, hrr]
-  | .branch tl tr, rem, path, idx, r, hwf, hle, hdiv, hmod => by
-    obtain ⟨hpos, _, hwl, hwr⟩ := hwf
-    have hk : 7 - (rem - 1) = (7 - rem) + 1 := by omega
-    have hle' : rem - 1 ≤ 7 := by omega
+  | .branch c0 c1 c2 c3, rem, path, idx, r, hwf, hle, hdiv, hmod => by
+    obtain ⟨hpos, _, hw0, hw1, hw2, hw3⟩ := hwf
+    have hk : 4 - (rem - 1) = (4 - rem) + 1 := by omega
+    have hle' : rem - 1 ≤ 4 := by omega
+    have hlt : idx % 4 < 4 := Nat.mod_lt _ (by decide)
     unfold upsertGo
-    by_cases hb : idx % 2 = 0
-    · simp only [beq_iff_eq, hb, ↓reduceIte]
-      have ⟨hwl', hfl'⟩ := upsertGo_spec f tl (rem - 1) path (idx / 2) r hwl hle'
-        (by rw [hdiv, hk, div_pow_succ])
-        (by rw [hk, mod_pow_succ_zero (by rwa [← hdiv]), hmod])
-      refine ⟨⟨hpos, hle, hwl', hwr⟩, ?_⟩
+    dsimp only
+    cases hd : idx % 4 with
+    | zero =>
+      have hm : r.toIdx % 4 ^ (4 - (rem - 1)) = path := by
+        rw [hk, mod_pow4_succ_eq (by rw [← hdiv, hd]), hmod]; simp
+      have ⟨hw0', hf0'⟩ := upsertGo_spec f c0 (rem - 1) path (idx / 4) r hw0 hle'
+        (by rw [hdiv, hk, div_pow4_succ]) hm
+      refine ⟨⟨hpos, hle, hw0', hw1, hw2, hw3⟩, ?_⟩
       intro idx' r' hdiv' hmod'
-      simp only [findGo, beq_iff_eq, hb, ↓reduceIte]
-      by_cases hb' : idx' % 2 = 0
-      · simp only [hb', ↓reduceIte]
-        exact hfl' (idx' / 2) r' (by rw [hdiv', hk, div_pow_succ])
-          (by rw [hk, mod_pow_succ_zero (by rwa [← hdiv']), hmod'])
-      · have hne : r' ≠ r := role_ne_of_bit_ne (k := 7 - rem) (by rw [← hdiv', ← hdiv]; omega)
-        simp [hb', hne]
-    · simp only [beq_iff_eq, hb, ↓reduceIte]
-      have ⟨hwr', hfr'⟩ := upsertGo_spec f tr (rem - 1) (path + 2 ^ (7 - rem)) (idx / 2) r hwr hle'
-        (by rw [hdiv, hk, div_pow_succ])
-        (by rw [hk, mod_pow_succ_one (by rwa [← hdiv]), hmod])
-      refine ⟨⟨hpos, hle, hwl, hwr'⟩, ?_⟩
-      intro idx' r' hdiv' hmod'
-      simp only [findGo, beq_iff_eq, hb, ↓reduceIte]
-      by_cases hb' : idx' % 2 = 0
-      · have hne : r' ≠ r := role_ne_of_bit_ne (k := 7 - rem) (by rw [← hdiv', ← hdiv]; omega)
-        simp [hb', hne]
-      · simp only [hb', ↓reduceIte]
-        exact hfr' (idx' / 2) r' (by rw [hdiv', hk, div_pow_succ])
-          (by rw [hk, mod_pow_succ_one (by rwa [← hdiv']), hmod'])
+      have hlt' : idx' % 4 < 4 := Nat.mod_lt _ (by decide)
+      unfold findGo; dsimp only
+      rw [hd]
+      cases hd' : idx' % 4 with
+      | zero =>
+        exact hf0' (idx' / 4) r' (by rw [hdiv', hk, div_pow4_succ])
+          (by rw [hk, mod_pow4_succ_eq (by rw [← hdiv', hd']), hmod']; simp)
+      | succ m' =>
+        match m' with
+        | 0 | 1 | 2 =>
+          have hne : r' ≠ r := role_ne_of_digit_ne (k := 4 - rem) (by rw [← hdiv', ← hdiv, hd, hd']; omega)
+          simp only [hne, ↓reduceIte]
+        | _ + 3 => omega
+    | succ m =>
+      match m with
+      | 0 =>
+        have hm : r.toIdx % 4 ^ (4 - (rem - 1)) = path + 4 ^ (4 - rem) := by
+          rw [hk, mod_pow4_succ_eq (by rw [← hdiv, hd]), hmod]; simp
+        have ⟨hw1', hf1'⟩ := upsertGo_spec f c1 (rem - 1) (path + 4 ^ (4 - rem)) (idx / 4) r hw1 hle'
+          (by rw [hdiv, hk, div_pow4_succ]) hm
+        refine ⟨⟨hpos, hle, hw0, hw1', hw2, hw3⟩, ?_⟩
+        intro idx' r' hdiv' hmod'
+        have hlt' : idx' % 4 < 4 := Nat.mod_lt _ (by decide)
+        unfold findGo; dsimp only
+        rw [hd]
+        cases hd' : idx' % 4 with
+        | zero =>
+          have hne : r' ≠ r := role_ne_of_digit_ne (k := 4 - rem) (by rw [← hdiv', ← hdiv, hd, hd']; omega)
+          simp only [hne, ↓reduceIte]
+        | succ m' =>
+          match m' with
+          | 0 =>
+            exact hf1' (idx' / 4) r' (by rw [hdiv', hk, div_pow4_succ])
+              (by rw [hk, mod_pow4_succ_eq (by rw [← hdiv', hd']), hmod']; simp)
+          | 1 | 2 =>
+            have hne : r' ≠ r := role_ne_of_digit_ne (k := 4 - rem) (by rw [← hdiv', ← hdiv, hd, hd']; omega)
+            simp only [hne, ↓reduceIte]
+          | _ + 3 => omega
+      | 1 =>
+        have hm : r.toIdx % 4 ^ (4 - (rem - 1)) = path + 2 * 4 ^ (4 - rem) := by
+          rw [hk, mod_pow4_succ_eq (by rw [← hdiv, hd]), hmod]
+        have ⟨hw2', hf2'⟩ := upsertGo_spec f c2 (rem - 1) (path + 2 * 4 ^ (4 - rem)) (idx / 4) r hw2 hle'
+          (by rw [hdiv, hk, div_pow4_succ]) hm
+        refine ⟨⟨hpos, hle, hw0, hw1, hw2', hw3⟩, ?_⟩
+        intro idx' r' hdiv' hmod'
+        have hlt' : idx' % 4 < 4 := Nat.mod_lt _ (by decide)
+        unfold findGo; dsimp only
+        rw [hd]
+        cases hd' : idx' % 4 with
+        | zero =>
+          have hne : r' ≠ r := role_ne_of_digit_ne (k := 4 - rem) (by rw [← hdiv', ← hdiv, hd, hd']; omega)
+          simp only [hne, ↓reduceIte]
+        | succ m' =>
+          match m' with
+          | 1 =>
+            exact hf2' (idx' / 4) r' (by rw [hdiv', hk, div_pow4_succ])
+              (by rw [hk, mod_pow4_succ_eq (by rw [← hdiv', hd']), hmod'])
+          | 0 | 2 =>
+            have hne : r' ≠ r := role_ne_of_digit_ne (k := 4 - rem) (by rw [← hdiv', ← hdiv, hd, hd']; omega)
+            simp only [hne, ↓reduceIte]
+          | _ + 3 => omega
+      | 2 =>
+        have hm : r.toIdx % 4 ^ (4 - (rem - 1)) = path + 3 * 4 ^ (4 - rem) := by
+          rw [hk, mod_pow4_succ_eq (by rw [← hdiv, hd]), hmod]
+        have ⟨hw3', hf3'⟩ := upsertGo_spec f c3 (rem - 1) (path + 3 * 4 ^ (4 - rem)) (idx / 4) r hw3 hle'
+          (by rw [hdiv, hk, div_pow4_succ]) hm
+        refine ⟨⟨hpos, hle, hw0, hw1, hw2, hw3'⟩, ?_⟩
+        intro idx' r' hdiv' hmod'
+        have hlt' : idx' % 4 < 4 := Nat.mod_lt _ (by decide)
+        unfold findGo; dsimp only
+        rw [hd]
+        cases hd' : idx' % 4 with
+        | zero =>
+          have hne : r' ≠ r := role_ne_of_digit_ne (k := 4 - rem) (by rw [← hdiv', ← hdiv, hd, hd']; omega)
+          simp only [hne, ↓reduceIte]
+        | succ m' =>
+          match m' with
+          | 2 =>
+            exact hf3' (idx' / 4) r' (by rw [hdiv', hk, div_pow4_succ])
+              (by rw [hk, mod_pow4_succ_eq (by rw [← hdiv', hd']), hmod'])
+          | 0 | 1 =>
+            have hne : r' ≠ r := role_ne_of_digit_ne (k := 4 - rem) (by rw [← hdiv', ← hdiv, hd, hd']; omega)
+            simp only [hne, ↓reduceIte]
+          | _ + 3 => omega
+      | _ + 3 => omega
 
-theorem WF_empty : (RoleTrie.empty : RoleTrie α).WF 7 0 := trivial
+theorem WF_empty : (RoleTrie.empty : RoleTrie α).WF 4 0 := trivial
 
-theorem WF_upsert {t : RoleTrie α} (hwf : t.WF 7 0) (r : Role) (f : Option α → α) :
-    (t.upsert r f).WF 7 0 :=
-  (upsertGo_spec f t 7 0 r.toIdx r hwf (Nat.le_refl 7) (by simp) (by simp [Nat.mod_one])).1
+theorem WF_upsert {t : RoleTrie α} (hwf : t.WF 4 0) (r : Role) (f : Option α → α) :
+    (t.upsert r f).WF 4 0 :=
+  (upsertGo_spec f t 4 0 r.toIdx r hwf (Nat.le_refl 4) (by simp) (by simp [Nat.mod_one])).1
 
 theorem find?_empty (r : Role) : (RoleTrie.empty : RoleTrie α).find? r = none := rfl
 
-theorem find?_upsert {t : RoleTrie α} (hwf : t.WF 7 0) (r r' : Role) (f : Option α → α) :
+theorem find?_upsert {t : RoleTrie α} (hwf : t.WF 4 0) (r r' : Role) (f : Option α → α) :
     (t.upsert r f).find? r' = if r' = r then some (f (t.find? r)) else t.find? r' :=
-  (upsertGo_spec f t 7 0 r.toIdx r hwf (Nat.le_refl 7) (by simp) (by simp [Nat.mod_one])).2
+  (upsertGo_spec f t 4 0 r.toIdx r hwf (Nat.le_refl 4) (by simp) (by simp [Nat.mod_one])).2
     r'.toIdx r' (by simp) (by simp [Nat.mod_one])
 
 end RoleTrie
@@ -957,7 +1292,10 @@ theorem IdTrie.WF_upsert {α : Type} {md : Mode} {t : IdTrie md α}
 
 theorem IdTrie.find?_empty {α : Type} {md : Mode} (i : md.Id) :
     IdTrie.find? (IdTrie.empty (α := α) md) i = none := by
-  cases md <;> rfl
+  cases md with
+  | anon => exact AddrTrie.find?_empty i
+  | «meta» => exact AddrTrie.find?_empty i
+  | source => rfl
 
 theorem IdTrie.find?_upsert {α : Type} {md : Mode} {t : IdTrie md α}
     (hwf : IdTrie.WF md t) (i i' : md.Id) (f : Option α → α) :
@@ -1013,7 +1351,12 @@ theorem AddrTrie.insertKeyNodeGo_eq_upsertGo {α : Type} (ds : List Derived) (v 
   | _, _, .empty => rfl
   | _, _, .leaf _ _ _ => by
     simp only [AddrTrie.insertKeyNodeGo, AddrTrie.upsertGo, KeyNode.insertPathOpt]
-  | cur, k, .branch _ _ _ _ _ => by
+  | cur, k, .here _ next => by
+    unfold AddrTrie.insertKeyNodeGo AddrTrie.upsertGo
+    cases cur.next with
+    | none => rfl
+    | some _ => simp only [AddrTrie.insertKeyNodeGo_eq_upsertGo ds v cur k next]
+  | cur, k, .branch _ _ _ _ => by
     unfold AddrTrie.insertKeyNodeGo AddrTrie.upsertGo
     cases cur.next with
     | none => rfl
@@ -1033,16 +1376,19 @@ theorem RoleTrie.insertKeyNodeGo_eq_upsertGo {α : Type} (ds : List Derived) (v 
   | _, _, _, .empty => rfl
   | _, _, _, .leaf _ _ _ => by
     simp only [RoleTrie.insertKeyNodeGo, RoleTrie.upsertGo, KeyNode.insertPathOpt]
-  | rem, idx, r, .branch _ _ => by
+  | rem, idx, r, .branch _ _ _ _ => by
     unfold RoleTrie.insertKeyNodeGo RoleTrie.upsertGo
-    cases (idx % 2 == 0) <;>
-      simp only [RoleTrie.insertKeyNodeGo_eq_upsertGo ds v (rem - 1) (idx / 2) r, ↓reduceIte,
-        Bool.false_eq_true]
+    dsimp only
+    have hm : idx % 4 < 4 := Nat.mod_lt _ (by decide)
+    generalize idx % 4 = m at hm ⊢
+    match m with
+    | 0 | 1 | 2 | 3 => simp only [RoleTrie.insertKeyNodeGo_eq_upsertGo ds v (rem - 1) (idx / 4) r]
+    | _ + 4 => omega
 
 theorem RoleTrie.insertKeyNode_eq_upsert {α : Type} (t : RoleTrie (KeyNode α))
     (r : Role) (ds : List Derived) (v : α) :
     RoleTrie.insertKeyNode t r ds v = RoleTrie.upsert t r (KeyNode.insertPathOpt ds v) :=
-  RoleTrie.insertKeyNodeGo_eq_upsertGo ds v 7 r.toIdx r t
+  RoleTrie.insertKeyNodeGo_eq_upsertGo ds v 4 r.toIdx r t
 
 theorem nameAssocInsertKeyNode_eq_upsert {α : Type} (n : Name) (ds : List Derived) (v : α) :
     ∀ (xs : List (Name × KeyNode α)),
@@ -1071,7 +1417,7 @@ variable {md : Mode} {α : Type}
 
 /-- Structural well-formedness invariant of `KeyTrie`. -/
 def WF (t : KeyTrie md α) : Prop :=
-  t.roles.WF 7 0 ∧ IdTrie.WF md t.ids
+  t.roles.WF 4 0 ∧ IdTrie.WF md t.ids
 
 theorem WF_empty : (KeyTrie.empty : KeyTrie md α).WF :=
   ⟨RoleTrie.WF_empty, IdTrie.WF_empty md⟩
