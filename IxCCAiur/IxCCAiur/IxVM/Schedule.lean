@@ -205,6 +205,7 @@ attribute [circuit_noinline]
   IxCCAiur.IxVM.IxonWire.parseWBinderBlockListTypOnly
   IxCCAiur.IxVM.IxonWire.parseWRoleTableExact
   IxCCAiur.IxVM.IxonWire.checkWRoleTable
+  IxCCAiur.IxVM.IxonWire.allRolesBoundB
   IxCCAiur.IxVM.IxonWire.idxShareSlotLookup
   IxCCAiur.IxVM.IxonWire.idxShareSlotInsertFuel
   IxCCAiur.IxVM.IxonWire.lookupVariantExprs
@@ -318,9 +319,14 @@ attribute [circuit_noinline]
   IxCCAiur.IxVM.ClaimVerify.buildAssumedSingletonCisCircuit
   IxCCAiur.IxVM.ClaimVerify.loadBlockCachedCircuit
   IxCCAiur.IxVM.ClaimVerify.finishAssumedRefsCircuit
-  IxCCAiur.IxVM.ClaimVerify.isAssumedOrOrphanRecCircuit
+  IxCCAiur.IxVM.ClaimVerify.isAssumedStepNodeCircuit
   IxCCAiur.IxVM.ClaimVerify.stepAssumedAtCircuit
   IxCCAiur.IxVM.ClaimVerify.buildOwnedDeclsAtCircuit
+  IxCCAiur.IxVM.ClaimVerify.seedCtorsStoredCircuit
+  IxCCAiur.IxVM.ClaimVerify.seedMutsStoredCircuit
+  IxCCAiur.IxVM.ClaimVerify.seedStoredCircuit
+  IxCCAiur.IxVM.ClaimVerify.seedsStoredCircuit
+  IxCCAiur.IxVM.ClaimVerify.nonInertBindingAddrs
   IxCCAiur.IxVM.ClaimVerify.listTakeConstInfo
   IxCCAiur.IxVM.ClaimVerify.listReverseConstInfo
   IxCCAiur.IxVM.ClaimVerify.listReverseInterleavedStep
@@ -932,6 +938,7 @@ attribute [circuit_group "ixvm_roles"]
   IxCCAiur.IxVM.IxonWire.parseRoleEvEntries
   IxCCAiur.IxVM.IxonWire.parseRoleEvItems
   IxCCAiur.IxVM.IxonWire.checkWRoleTable
+  IxCCAiur.IxVM.IxonWire.allRolesBoundB
   IxCCAiur.IxVM.IxonWire.checkBindingsClosure
   IxCCAiur.IxVM.IxonWire.checkEvEntriesValid
   IxCCAiur.IxVM.IxonWire.checkBindingsHaveEv
@@ -1082,9 +1089,14 @@ attribute [circuit_group "ixvm_assumed"]
   IxCCAiur.IxVM.ClaimVerify.buildAssumedOneMutsDefnCisCircuit
   IxCCAiur.IxVM.ClaimVerify.buildAssumedMutsDefnCisCircuit
   IxCCAiur.IxVM.ClaimVerify.buildAssumedSingletonCisCircuit
-  IxCCAiur.IxVM.ClaimVerify.isAssumedOrOrphanRecCircuit
+  IxCCAiur.IxVM.ClaimVerify.isAssumedStepNodeCircuit
   IxCCAiur.IxVM.ClaimVerify.stepAssumedAtCircuit
   IxCCAiur.IxVM.ClaimVerify.buildOwnedDeclsAtCircuit
+  IxCCAiur.IxVM.ClaimVerify.seedCtorsStoredCircuit
+  IxCCAiur.IxVM.ClaimVerify.seedMutsStoredCircuit
+  IxCCAiur.IxVM.ClaimVerify.seedStoredCircuit
+  IxCCAiur.IxVM.ClaimVerify.seedsStoredCircuit
+  IxCCAiur.IxVM.ClaimVerify.nonInertBindingAddrs
   IxCCAiur.IxVM.ClaimVerify.listTakeConstInfo
   IxCCAiur.IxVM.ClaimVerify.listReverseConstInfo
   IxCCAiur.IxVM.ClaimVerify.listReverseInterleavedStepAux

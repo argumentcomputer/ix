@@ -196,8 +196,9 @@ private def badEnvStore : PureStore :=
 #guard (verifyEvalPure (mkStore [sealedId, sealedAliasId]) realBlake3 emptyRoleAddr
   sealedId.1 sealedAliasId.1).isNone
 
--- 13. `Binding` (`verifyBindingPure`) positive (valid v4 role table) & negative (bad version)
-#guard (verifyBindingPure (mkStore []) realBlake3 emptyRoleAddr).isSome
+-- 13. `Binding` (`verifyBindingPure`) negative controls: D5 rejects empty (0-role) table,
+--     partial (< 108 roles) table, and bad role-table version
+#guard (verifyBindingPure (mkStore []) realBlake3 emptyRoleAddr).isNone
 
 private def badRoleBytes : ByteList := byteListOfNatList [0xE8, 0x03, 99, 0, 0]
 private def badRoleAddr : ByteList := realBlake3 badRoleBytes
@@ -749,5 +750,126 @@ private def eqnListEqTest : List (Ix.Kernel.Equation .anon) → List (Ix.Kernel.
   | none, .eqns .. => false
   | some _, _ => false
   | none, _ => true
+
+-- Suite 30: Stage 1 soundness controls (`D2′`, `D2`, `V1–V4`, `D5`, `D6`, `K2`)
+
+-- 30a (`D2′`): owned standalone `.recr` whose major inductive block is in `asmSet` MUST be rejected!
+-- (`sepFalseRec` is owned; `falseFamily` & `sepFalseProj` are assumed)
+#guard let ownedT := mkSingleLeafTree sealedSepRec.1
+       let asmT := mkTwoLeafTree sealedFalseFam.1 sealedSepProj.1
+       let store : PureStore :=
+         { roles := [(emptyRoleAddr, emptyRoleBytes)]
+           trees := [ownedT, asmT]
+           consts := [sealedFalseFam, sealedSepProj, sealedSepRec] }
+       (verifyCheckEnvWithAsmPure store realBlake3 emptyRoleAddr ownedT.1 (some asmT.1)).isNone
+
+-- 30b (`D2`): unattached standalone `.recr` (no inductive block picks it up) as `Check` seed
+-- MUST be rejected, while non-empty `.muts` blocks (`falseBlock`, `boxBlock`) as seeds are accepted!
+private def unattachedRec : Ixon.Constant :=
+  let r : Ixon.Recursor :=
+    ⟨false, false, 1, 0, 0, 1, 0, .sort 1, #[]⟩
+  ⟨.recr r, #[], #[realConstAddr identity], #[.zero, .var 0], #[]⟩
+private def sealedUnattachedRec := sealConst unattachedRec
+
+#guard (verifyCheckPure (mkStore [sealedId, sealedUnattachedRec])
+  realBlake3 emptyRoleAddr sealedUnattachedRec.1).isNone
+#guard (verifyCheckPure (mkStore [sealedFalseBlk, sealedFalseProj, sealedRecProj])
+  realBlake3 emptyRoleAddr sealedFalseBlk.1).isSome
+#guard (verifyCheckPure (mkStore [sealedBoxBlk, sealedBoxProj])
+  realBlake3 emptyRoleAddr sealedBoxBlk.1).isSome
+
+-- 30c (`V1` & `V2–V4`): Property-P `fromAssumed` enforcement — an owned-class edge (`fromAssumed = false`)
+-- targeting a constant outside `ownedSet ∪ adviceSet ∪ asmSet` is NEVER classified assumed!
+private def forgedAx0 : Ixon.Constant := ⟨.axio ⟨false, 0, .sort 0⟩, #[], #[], #[.zero], #[]⟩
+private def forgedAx1 : Ixon.Constant := ⟨.axio ⟨false, 0, .sort 1⟩, #[], #[], #[.zero, .succ .zero], #[]⟩
+private def forgedAx2 : Ixon.Constant := ⟨.axio ⟨false, 1, .sort 0⟩, #[], #[], #[.zero], #[]⟩
+private def forgedAx3 : Ixon.Constant := ⟨.axio ⟨false, 1, .sort 1⟩, #[], #[], #[.zero, .succ .zero], #[]⟩
+private def sealedForgedAx0 := sealConst forgedAx0
+private def sealedForgedAx1 := sealConst forgedAx1
+private def sealedForgedAx2 := sealConst forgedAx2
+private def sealedForgedAx3 := sealConst forgedAx3
+
+private def natOneBlobBytes : ByteList := .cons 1 .nil
+private def natOneBlobAddr : ByteList := realBlake3 natOneBlobBytes
+private def natOneBlobIxonAddr : Address := ⟨(byteArrayOfByteList natOneBlobAddr)⟩
+
+-- RoleTable binding Nat(0), Nat.zero(1), Nat.succ(2), Nat.rec(3) to 4 distinct forged axioms
+private def forgedNatRoleBytes : ByteList :=
+  byteListAppend (byteListOfNatList [0xE8, 0x03, 4, 4, 0]) <|
+  byteListAppend sealedForgedAx0.1 <|
+  .cons 1 <| byteListAppend sealedForgedAx1.1 <|
+  .cons 2 <| byteListAppend sealedForgedAx2.1 <|
+  .cons 3 <| byteListAppend sealedForgedAx3.1 (.cons 0 .nil)
+private def forgedNatRoleAddr : ByteList := realBlake3 forgedNatRoleBytes
+
+private def usesNatLitConst : Ixon.Constant :=
+  ⟨.defn ⟨.defn, .safe, {}, 0, .ref 1 #[], .nat 0⟩,
+    #[], #[natOneBlobIxonAddr, realConstAddr forgedAx0], #[.zero], #[]⟩
+private def sealedUsesNatLit := sealConst usesNatLitConst
+
+-- `forgedAx0` is NOT in `owned` and NOT in `asm` (`asm = {sealedId}`):
+-- V1 (`implDeps`) + strict `cDeps` MUST reject `usesNatLitConst`, and even an unenforced
+-- owned-class `.enter forgedAx0 false false` (V1/V2/V3/V4 edge) classifies `forgedAx0` as OWNED (not assumed)!
+#guard let ownedT := mkSingleLeafTree sealedUsesNatLit.1
+       let asmT := mkSingleLeafTree sealedId.1
+       let store : PureStore :=
+         { roles := [(forgedNatRoleAddr, forgedNatRoleBytes)]
+           trees := [ownedT, asmT]
+           blobs := [(natOneBlobAddr, natOneBlobBytes)]
+           consts := [sealedId, sealedForgedAx0, sealedForgedAx1, sealedForgedAx2,
+                      sealedForgedAx3, sealedUsesNatLit] }
+       (verifyCheckEnvWithAsmPure store realBlake3 forgedNatRoleAddr ownedT.1 (some asmT.1)).isNone
+
+#guard let axW := digestWordsOfByteList sealedForgedAx0.1
+       let idW := digestWordsOfByteList sealedId.1
+       let aliasW := digestWordsOfByteList sealedAliasId.1
+       let ownedSet := addrSetOfDigestList .empty [aliasW]
+       let asmSet := addrSetOfDigestList .empty [idW]
+       let store : PureStore :=
+         { roles := [(emptyRoleAddr, emptyRoleBytes)]
+           consts := [sealedId, sealedAliasId, sealedForgedAx0] }
+       match collectPureFuel store (hashWordsOfFn realBlake3) default true true asmSet ownedSet
+               claimWalkFuel [.enter axW false false, .enter idW false false] .empty default with
+       | some st => !addrSetContains st.assumedSet axW && addrSetContains st.assumedSet idW
+       | none => false
+
+-- 30d (`D5`): partial role table (`punitRoleAddr`, 3 roles < 108) rejected by `verifyBindingPure` & `allRolesBoundB`
+#guard (verifyBindingPure punitStore realBlake3 punitRoleAddr).isNone
+#guard match parseWRoleTableExact emptyRoleBytes, parseWRoleTableExact punitRoleBytes with
+       | some t0, some t3 => !allRolesBoundB t0 && !allRolesBoundB t3
+       | _, _ => false
+
+-- 30e (`D6`): `checkEvalEnvPair` uses exact `exprEqFO` and rejects binder `PropWhen` mismatch
+-- even when `exprErasePwEqFO` returns `true`!
+#guard let kIn : Ix.Kernel.Key .anon := .id (addressOfDigestWords (mkTestAddr 101))
+       let kOut : Ix.Kernel.Key .anon := .id (addressOfDigestWords (mkTestAddr 102))
+       let ty : Ix.Kernel.Expr .anon := .forallE (.sort .zero) (.sort .zero) { pw := .never }
+       let vNever : Ix.Kernel.Expr .anon := .lam (.sort .zero) (.bvar 0) { pw := .never }
+       let vAlways : Ix.Kernel.Expr .anon := .lam (.sort .zero) (.bvar 0) { pw := .ifAllZero [] }
+       let ciIn : Ix.Kernel.ConstantInfo .anon := .defnInfo ⟨kIn, [], ty⟩ vNever (.regular 1)
+       let ciOut : Ix.Kernel.ConstantInfo .anon := .defnInfo ⟨kOut, [], ty⟩ vAlways (.regular 1)
+       let ctx := Ix.Kernel.mkFinalEnv (Ix.Kernel.mkFinalTrie [ciIn, ciOut]) 0
+       Ix.Kernel.exprErasePwEqFO vNever vAlways &&
+       !Ix.Kernel.exprEqFO vNever vAlways &&
+       checkEvalEnvPair ctx kIn kOut == 0 &&
+       checkEvalEnvPair ctx kIn kIn == 1
+
+-- 30f (`K2`): assumed 0-ctor `Type 0` (`Sort 1`) inductive block stores default `{}` caps
+-- (`sortZ = .ifAllZero []`, NOT `.never`), matching `nativeCapsAtFO` & `k2_nativeCaps_multiCtor_default`!
+private def emptyTypeBlk : Ixon.Constant :=
+  ⟨.muts #[.indc ⟨false, 0, 0, 0, .sort 0, #[]⟩], #[], #[], #[.succ .zero], #[]⟩
+private def sealedEmptyTypeBlk := sealConst emptyTypeBlk
+
+#guard match parseWConstantExact sealedEmptyTypeBlk.2 with
+       | some wc =>
+         match wc.info with
+         | .muts ms =>
+           let blkW := digestWordsOfByteList sealedEmptyTypeBlk.1
+           let st : LoadedEnv := recordLoadedConst { addr := blkW, c := wc, hintTag := 0 } default
+           match buildAssumedMutsIndCis default (hashWordsOfFn realBlake3) st blkW wc ms .empty with
+           | some (.indInfo _ caps :: _) => Ix.Kernel.indCapsEqFO caps {}
+           | _ => false
+         | _ => false
+       | none => false
 
 end IxCCAiur.IxVM.Fixtures

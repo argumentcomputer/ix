@@ -572,7 +572,7 @@ private theorem planInterleavedLoopCircuit_steps_witnessed
     dsimp only at h
     have hmem : addr ∈ st.order := hsub addr List.mem_cons_self
     have hsub' : ∀ a ∈ rest, a ∈ st.order := fun a ha => hsub a (List.mem_cons_of_mem addr ha)
-    cases his : ClaimVerify.isAssumedOrOrphanRecCircuit rt st addr with
+    cases his : ClaimVerify.isAssumedStepNodeCircuit st addr with
     | true =>
       rw [his] at h; dsimp only at h
       cases hstep : ClaimVerify.stepAssumedAtCircuit rt st emitted addr acc.trie with
@@ -1027,19 +1027,27 @@ theorem verifyCheckCircuit_sound (V : Type w) [SetTheory V]
   | none => rw [hp] at h; exact absurd_zero_eq_one h
   | some p =>
     cases p with
-    | selfContained ds ev preOk =>
+    | selfContained rt st seeds ds ev preOk =>
       rw [hp] at h; dsimp only at h
       cases hk : ClaimVerify.runCertifiedKernelTrie preOk ev ds with
       | none => rw [hk] at h; exact absurd_zero_eq_one h
-      | some res => exact ⟨res.2, runCertifiedKernelTrie_bundle V hk⟩
-    | compositional rt st =>
+      | some res =>
+        rw [hk] at h; dsimp only at h
+        cases hs : ClaimVerify.seedsStoredCircuit rt st res.1.trie seeds with
+        | false => rw [hs] at h; exact absurd_zero_eq_one h
+        | true => exact ⟨res.2, runCertifiedKernelTrie_bundle V hk⟩
+    | compositional rt st seeds =>
       rw [hp] at h; dsimp only at h
       cases hk : ClaimVerify.runInterleavedCircuit rt st with
       | none => rw [hk] at h; exact absurd_zero_eq_one h
       | some res =>
-        have hstep : AssumedStepsSound V rt st :=
-          hAsm rt st (by unfold ClaimVerify.checkFrontier; rw [hp])
-        exact ⟨res.2, runInterleavedCircuit_bundle V hstep hk⟩
+        rw [hk] at h; dsimp only at h
+        cases hs : ClaimVerify.seedsStoredCircuit rt st res.1.trie seeds with
+        | false => rw [hs] at h; exact absurd_zero_eq_one h
+        | true =>
+          have hstep : AssumedStepsSound V rt st :=
+            hAsm rt st (by unfold ClaimVerify.checkFrontier; rw [hp])
+          exact ⟨res.2, runInterleavedCircuit_bundle V hstep hk⟩
 
 /-- Unconditional self-contained `Check` corollary (when `checkFrontier = none`). -/
 theorem verifyCheckCircuit_selfContained_sound (V : Type w) [SetTheory V]
@@ -1064,19 +1072,27 @@ theorem verifyCheckEnvCircuit_sound (V : Type w) [SetTheory V]
   | none => rw [hp] at h; exact absurd_zero_eq_one h
   | some p =>
     cases p with
-    | selfContained ds ev preOk =>
+    | selfContained rt st seeds ds ev preOk =>
       rw [hp] at h; dsimp only at h
       cases hk : ClaimVerify.runCertifiedKernelTrie preOk ev ds with
       | none => rw [hk] at h; exact absurd_zero_eq_one h
-      | some res => exact ⟨res.2, runCertifiedKernelTrie_bundle V hk⟩
-    | compositional rt st =>
+      | some res =>
+        rw [hk] at h; dsimp only at h
+        cases hs : ClaimVerify.seedsStoredCircuit rt st res.1.trie seeds with
+        | false => rw [hs] at h; exact absurd_zero_eq_one h
+        | true => exact ⟨res.2, runCertifiedKernelTrie_bundle V hk⟩
+    | compositional rt st seeds =>
       rw [hp] at h; dsimp only at h
       cases hk : ClaimVerify.runInterleavedCircuit rt st with
       | none => rw [hk] at h; exact absurd_zero_eq_one h
       | some res =>
-        have hstep : AssumedStepsSound V rt st :=
-          hAsm rt st (by unfold ClaimVerify.checkEnvFrontier; rw [hp])
-        exact ⟨res.2, runInterleavedCircuit_bundle V hstep hk⟩
+        rw [hk] at h; dsimp only at h
+        cases hs : ClaimVerify.seedsStoredCircuit rt st res.1.trie seeds with
+        | false => rw [hs] at h; exact absurd_zero_eq_one h
+        | true =>
+          have hstep : AssumedStepsSound V rt st :=
+            hAsm rt st (by unfold ClaimVerify.checkEnvFrontier; rw [hp])
+          exact ⟨res.2, runInterleavedCircuit_bundle V hstep hk⟩
 
 /-- Unconditional self-contained `CheckEnv` corollary (when `checkEnvFrontier = none`). -/
 theorem verifyCheckEnvCircuit_selfContained_sound (V : Type w) [SetTheory V]
@@ -1102,12 +1118,12 @@ theorem verifyEvalCircuit_sound (V : Type w) [SetTheory V]
   | some p =>
     rw [hp] at h; dsimp only at h
     cases hk0 : p.kernel with
-    | selfContained ds ev preOk =>
+    | selfContained _ _ _ ds ev preOk =>
       rw [hk0] at h; dsimp only at h
       cases hk : ClaimVerify.runCertifiedKernelTrie preOk ev ds with
       | none => rw [hk] at h; exact absurd_zero_eq_one h
       | some res => exact ⟨res.2, runCertifiedKernelTrie_bundle V hk⟩
-    | compositional rt st =>
+    | compositional rt st _ =>
       rw [hk0] at h; dsimp only at h
       cases hk : ClaimVerify.runInterleavedCircuit rt st with
       | none => rw [hk] at h; exact absurd_zero_eq_one h
