@@ -4242,21 +4242,30 @@ def buildDeclsFromLoaded (rt : WRoleTable) (hashWordsFn : ByteList → DigestWor
 
 /-! ### Section 3b: Compositional Assumption-Frontier Environment Builder (`3.6`) -/
 
-/-- Pure syntactic zeta-elimination for pre-annotated assumed expressions (preserves
+/-- Bottom-up syntactic zeta-elimination for pre-annotated expressions (preserves
 every `BinderMeta.pw` from Ixon v5 `BinderBlock`s and removes `.letE` nodes required
-by `CoreFinal.{whnfCoreFinal, inferFinal, inferIOFinal}`). -/
+by `CoreFinal.{whnfCoreFinal, inferFinal, inferIOFinal}`).
+- Skips let-free subtrees in O(1) via memoized `hasLetFO` (`(exprMetaFO e).hasLet`).
+- Eliminates inner `.letE`s bottom-up before substituting `v`, avoiding O(N²)
+  re-traversal of nested `let` towers (e.g. `IxVMPerf.context_tower`), and skips
+  substituting unused `let` values (`!hasLooseBVarFO 0 b'`). -/
 def zetaElimAssumedFuel : Nat → Ix.Kernel.Expr .anon → Ix.Kernel.Expr .anon
   | 0, e => e
   | fuel + 1, e =>
-    match e with
-    | .bvar _ | .fvar _ _ | .sort _ | .const _ _ | .lit _ => e
-    | .app f a => .app (zetaElimAssumedFuel fuel f) (zetaElimAssumedFuel fuel a)
-    | .lam t b m => .lam (zetaElimAssumedFuel fuel t) (zetaElimAssumedFuel fuel b) m
-    | .forallE t b m => .forallE (zetaElimAssumedFuel fuel t) (zetaElimAssumedFuel fuel b) m
-    | .proj s i x => .proj s i (zetaElimAssumedFuel fuel x)
-    | .letE _ v b _ =>
-      let v' := zetaElimAssumedFuel fuel v
-      zetaElimAssumedFuel fuel (instantiate1LiftFO b v')
+    match hasLetFO e with
+    | false => e
+    | true =>
+      match e with
+      | .bvar _ | .fvar _ _ | .sort _ | .const _ _ | .lit _ => e
+      | .app f a => .app (zetaElimAssumedFuel fuel f) (zetaElimAssumedFuel fuel a)
+      | .lam t b m => .lam (zetaElimAssumedFuel fuel t) (zetaElimAssumedFuel fuel b) m
+      | .forallE t b m => .forallE (zetaElimAssumedFuel fuel t) (zetaElimAssumedFuel fuel b) m
+      | .proj s i x => .proj s i (zetaElimAssumedFuel fuel x)
+      | .letE _ v b _ =>
+        let b' := zetaElimAssumedFuel fuel b
+        match Ix.Kernel.hasLooseBVarFO 0 b' with
+        | true => instantiate1LiftFO b' (zetaElimAssumedFuel fuel v)
+        | false => instantiate1LiftFO b' (.bvar 0)
 
 /-- First-order check whether `e` contains any `.letE` node (explicit 10-ctor match). -/
 def hasLetEFO : Ix.Kernel.Expr .anon → Bool
@@ -4282,12 +4291,9 @@ def finalizeAssumedExpr (trie₀ : FinalTrie .anon) (r : RootConvRes) :
   | true =>
     match r.preAnnotated with
     | true =>
-      match hasLetProjFO r.expr with
+      match hasLetFO r.expr with
       | false => some r.expr
-      | true =>
-        match hasLetEFO r.expr with
-        | false => some r.expr
-        | true => some (zetaElimAssumedFuel wExprDepthFuel r.expr)
+      | true => some (zetaElimAssumedFuel wExprDepthFuel r.expr)
     | false =>
       match annotateFinal claimKernelFuel (mkFinalEnvAt0 trie₀) false 0 r.expr with
       | .ok eA => some eA
@@ -5311,12 +5317,9 @@ def planAnnotExpr (planTrie : FinalTrie .anon) (preAnnotated : Bool)
     (e : Ix.Kernel.Expr .anon) : Option (Ix.Kernel.Expr .anon) :=
   match preAnnotated with
   | true =>
-    match hasLetProjFO e with
+    match hasLetFO e with
     | false => some e
-    | true =>
-      match hasLetEFO e with
-      | false => some e
-      | true => some (zetaElimAssumedFuel wExprDepthFuel e)
+    | true => some (zetaElimAssumedFuel wExprDepthFuel e)
   | false =>
     match annotateFinal claimKernelFuel (mkFinalEnvAt0 planTrie) false 0 e with
     | .ok e' => some e'

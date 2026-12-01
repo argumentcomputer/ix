@@ -643,6 +643,7 @@ attribute [circuit_inline]
   Ix.Kernel.bvarBoundFO
   Ix.Kernel.fvarBoundFO
   Ix.Kernel.hasLetProjFO
+  Ix.Kernel.hasLetFO
   Ix.Kernel.clampDepthWithFO
   Ix.Kernel.clampDepthFO
   Ix.Kernel.clampDepthPairFO
