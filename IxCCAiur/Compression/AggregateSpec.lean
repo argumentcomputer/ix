@@ -1721,16 +1721,16 @@ private theorem rangeSumAux_congr_local {f g : Nat → Ix.Cert.MultiStark.K} {lo
 Every shard `s ∈ [shard, shard + n)` satisfies `CompressWrapSpec.ShardAccepted` AND the
 accumulated residual equals `extGlToK acc + rangeSum kResidualMonoid (shardProofResidualAt proofs shard) shard (shard + n)`. -/
 theorem aggrVerifyRange_sound (sys : SysKey) :
-    ∀ (n : Nat) (headers : ShardHeaderList) (proofs : ShardProofList) (shard : Nat)
-      (input : ByteList) (lch fch acc : ExtGl),
-      (aggrVerifyRangeWithFloor 1 sys headers proofs shard n input lch fch acc).ok = 1 →
+    ∀ (n : Nat) (headers : ShardHeaderList) (proofs : ShardProofList) (pinned : OpenedRound)
+      (shard : Nat) (input : ByteList) (lch fch z0 acc : ExtGl),
+      (aggrVerifyRangeWithFloor 1 sys headers proofs pinned shard n input lch fch z0 acc).ok = 1 →
       shardProofListLen proofs = n ∧
-      ShardsAllAccepted sys (shardHeaderListTake n headers) proofs shard input lch fch ∧
-      extGlToK (aggrVerifyRangeWithFloor 1 sys headers proofs shard n input lch fch acc).residual =
+      ShardsAllAccepted sys (shardHeaderListTake n headers) proofs pinned shard input lch fch z0 ∧
+      extGlToK (aggrVerifyRangeWithFloor 1 sys headers proofs pinned shard n input lch fch z0 acc).residual =
         extGlToK acc +
           _root_.Aggr.rangeSum Ix.Cert.Aggr.kResidualMonoid
             (shardProofResidualAt proofs shard) shard (shard + n)
-  | 0, _, proofs, shard, _, _, _, acc, hok => by
+  | 0, _, proofs, _, shard, _, _, _, _, acc, hok => by
     cases proofs with
     | cons _ _ => simp [aggrVerifyRangeWithFloor] at hok
     | nil =>
@@ -1738,7 +1738,7 @@ theorem aggrVerifyRange_sound (sys : SysKey) :
       change extGlToK acc = extGlToK acc + _root_.Aggr.rangeSumAux Ix.Cert.Aggr.kResidualMonoid _ shard (shard + 0 - shard)
       have h0 : shard + 0 - shard = 0 := by omega
       rw [h0]; simp [_root_.Aggr.rangeSumAux, Ix.Cert.Aggr.kResidualMonoid]
-  | n + 1, headers, proofs, shard, input, lch, fch, acc, hok => by
+  | n + 1, headers, proofs, pinned, shard, input, lch, fch, z0, acc, hok => by
     cases headers with
     | nil => simp [aggrVerifyRangeWithFloor] at hok
     | cons h hrest =>
@@ -1746,19 +1746,19 @@ theorem aggrVerifyRange_sound (sys : SysKey) :
       | nil => simp [aggrVerifyRangeWithFloor] at hok
       | cons p prest =>
         unfold aggrVerifyRangeWithFloor at hok ⊢; dsimp only at hok ⊢
-        by_cases hr0 : (verifyShardWithFloor 1 sys h shard p input lch fch).ok = 0
+        by_cases hr0 : (verifyShardWithFloor 1 sys h shard p input lch fch z0 (nextPins pinned)).ok = 0
         · simp [hr0] at hok
-        · have hr1 : (verifyShard sys h shard p input lch fch).ok = 1 :=
-            (verifyShardWithFloor_ok_zero_or_one 1 sys h shard p input lch fch).resolve_left hr0
-          have hr0f : ((verifyShardWithFloor 1 sys h shard p input lch fch).ok == 0) = false := beq_false_of_ne hr0
+        · have hr1 : (verifyShard sys h shard p input lch fch z0 (nextPins pinned)).ok = 1 :=
+            (verifyShardWithFloor_ok_zero_or_one 1 sys h shard p input lch fch z0 (nextPins pinned)).resolve_left hr0
+          have hr0f : ((verifyShardWithFloor 1 sys h shard p input lch fch z0 (nextPins pinned)).ok == 0) = false := beq_false_of_ne hr0
           simp only [hr0f, Bool.false_eq_true, ↓reduceIte] at hok ⊢
           have hsa := verifyShard_sound hr1
           obtain ⟨hlen, hrestAcc, hsum⟩ :=
-            aggrVerifyRange_sound sys n hrest prest (shard + 1) input lch fch
-              (extAdd acc (verifyShardWithFloor 1 sys h shard p input lch fch).lastAcc) hok
+            aggrVerifyRange_sound sys n hrest prest (restPins pinned) (shard + 1) input lch fch z0
+              (extAdd acc (verifyShardWithFloor 1 sys h shard p input lch fch z0 (nextPins pinned)).lastAcc) hok
           refine ⟨by simp [shardProofListLen, hlen]; omega, ⟨hsa, hrestAcc⟩, ?_⟩
           rw [hsum, extGlToK_add]
-          have hlast : (verifyShardWithFloor 1 sys h shard p input lch fch).lastAcc = lastAcc p.intermediateAccs :=
+          have hlast : (verifyShardWithFloor 1 sys h shard p input lch fch z0 (nextPins pinned)).lastAcc = lastAcc p.intermediateAccs :=
             hsa.lastAcc_eq
           rw [hlast]
           unfold _root_.Aggr.rangeSum
@@ -2490,15 +2490,15 @@ private theorem u64BytesLe_zero_or_one (x y : U64Bytes) :
   split <;> simp
 
 private theorem aggrVerifyRangeWithFloor_ok_01 (sys : SysKey) :
-    ∀ (n : Nat) (hs : ShardHeaderList) (ps : ShardProofList) (s : Nat)
-      (inp : ByteList) (l f a : ExtGl),
-      (aggrVerifyRangeWithFloor 1 sys hs ps s n inp l f a).ok = 0 ∨
-      (aggrVerifyRangeWithFloor 1 sys hs ps s n inp l f a).ok = 1
-  | 0, _, ps, _, _, _, _, _ => by
+    ∀ (n : Nat) (hs : ShardHeaderList) (ps : ShardProofList) (pd : OpenedRound) (s : Nat)
+      (inp : ByteList) (l f z a : ExtGl),
+      (aggrVerifyRangeWithFloor 1 sys hs ps pd s n inp l f z a).ok = 0 ∨
+      (aggrVerifyRangeWithFloor 1 sys hs ps pd s n inp l f z a).ok = 1
+  | 0, _, ps, _, _, _, _, _, _, _ => by
     cases ps with
     | nil => exact Or.inr rfl
     | cons _ _ => exact Or.inl rfl
-  | n + 1, hs, ps, s, inp, l, f, a => by
+  | n + 1, hs, ps, pd, s, inp, l, f, z, a => by
     cases hs with
     | nil => exact Or.inl rfl
     | cons h hrest =>
@@ -2508,7 +2508,7 @@ private theorem aggrVerifyRangeWithFloor_ok_01 (sys : SysKey) :
         unfold aggrVerifyRangeWithFloor; dsimp only
         split
         · exact Or.inl rfl
-        · exact aggrVerifyRangeWithFloor_ok_01 sys n hrest prest (s + 1) inp l f _
+        · exact aggrVerifyRangeWithFloor_ok_01 sys n hrest prest _ (s + 1) inp l f z _
 
 private theorem verifyShapeRangeLeaf_sound {ap : AllowedParams}
     {outClaimDigest : Digest32Words} {w : AggrStepWitness}
@@ -2517,8 +2517,8 @@ private theorem verifyShapeRangeLeaf_sound {ap : AllowedParams}
     (readSystem w.rangeVkBytes).ok = 1 ∧
     let sys := (readSystem w.rangeVkBytes).val
     let pRng := aggrParseRange w.outputBytes
-    let pPre := aggrCheckPreamble pRng.batchDigest w.rangePreambleBytes
-    let bfs := batchFiatShamir sys.transcriptLimbs (optCommitCap sys.prepCommit) pPre.headers pPre.messages
+    let pPre := aggrCheckPreamble pRng.batchDigest sys.params.pinning w.rangePreambleBytes
+    let bfs := batchChallenges sys pPre.headers pPre.messages pPre.pinned
     let lo := glValBytes pRng.lo
     let hi := glValBytes pRng.hi
     lo ≤ hi ∧
@@ -2526,7 +2526,7 @@ private theorem verifyShapeRangeLeaf_sound {ap : AllowedParams}
     let rPrfs := readShardProofVecN rCnt.rest (hi - lo)
     shardProofListLen rPrfs.val = hi - lo ∧
     ShardsAllAccepted sys (shardHeaderListTake (hi - lo) (shardHeaderListDrop lo pPre.headers))
-      rPrfs.val lo bfs.input bfs.lch bfs.fch ∧
+      rPrfs.val (openedRoundDrop lo pPre.pinned) lo bfs.input bfs.lch bfs.fch bfs.z0 ∧
     extGlToK pRng.residual =
       _root_.Aggr.rangeSum Ix.Cert.Aggr.kResidualMonoid (shardProofResidualAt rPrfs.val lo) lo hi := by
   dsimp only
@@ -2544,9 +2544,9 @@ private theorem verifyShapeRangeLeaf_sound {ap : AllowedParams}
   have hrngValid : ValidU64Bytes pRng.lo ∧ ValidU64Bytes pRng.hi ∧
       glLtPBytes pRng.lo = 1 ∧ glLtPBytes pRng.hi = 1 := by
     rw [← hpRng]; exact aggrParseRange_valid (by rw [hpRng]; exact hrng)
-  generalize hpPre : aggrCheckPreamble pRng.batchDigest w.rangePreambleBytes = pPre at hok ⊢
+  generalize hpPre : aggrCheckPreamble pRng.batchDigest pSys.val.params.pinning w.rangePreambleBytes = pPre at hok ⊢
   obtain ⟨_, hok⟩ := ite_nat_eq_one_right hok
-  generalize hbfs : batchFiatShamir pSys.val.transcriptLimbs (optCommitCap pSys.val.prepCommit) pPre.headers pPre.messages = bfs at hok ⊢
+  generalize hbfs : batchChallenges pSys.val pPre.headers pPre.messages pPre.pinned = bfs at hok ⊢
   obtain ⟨_, hok⟩ := ite_nat_eq_one_right hok
   obtain ⟨hle0, hok⟩ := ite_nat_eq_one_right hok
   have hle1 : u64BytesLe pRng.lo pRng.hi = 1 :=
@@ -2566,14 +2566,16 @@ private theorem verifyShapeRangeLeaf_sound {ap : AllowedParams}
   | nil =>
     rw [hrest] at hok
     generalize hvr : aggrVerifyRangeWithFloor 1 pSys.val
-      (shardHeaderListDrop lo pPre.headers) rPrfs.val lo (hi - lo) bfs.input bfs.lch bfs.fch extZero = vr at hok
+      (shardHeaderListDrop lo pPre.headers) rPrfs.val (openedRoundDrop lo pPre.pinned) lo (hi - lo)
+        bfs.input bfs.lch bfs.fch bfs.z0 extZero = vr at hok
     dsimp only at hok
     obtain ⟨hvr0, hEqRes⟩ := ite_nat_eq_one_right hok
     have hvr1 : (aggrVerifyRangeWithFloor 1 pSys.val
-        (shardHeaderListDrop lo pPre.headers) rPrfs.val lo (hi - lo) bfs.input bfs.lch bfs.fch extZero).ok = 1 :=
-      (aggrVerifyRangeWithFloor_ok_01 _ _ _ _ _ _ _ _ _).resolve_left
+        (shardHeaderListDrop lo pPre.headers) rPrfs.val (openedRoundDrop lo pPre.pinned) lo (hi - lo)
+        bfs.input bfs.lch bfs.fch bfs.z0 extZero).ok = 1 :=
+      (aggrVerifyRangeWithFloor_ok_01 _ _ _ _ _ _ _ _ _ _ _).resolve_left
         (by rw [hvr]; simpa [beq_iff_eq] using hvr0)
-    obtain ⟨hplen, hShards, hsum⟩ := aggrVerifyRange_sound _ _ _ _ _ _ _ _ _ hvr1
+    obtain ⟨hplen, hShards, hsum⟩ := aggrVerifyRange_sound _ _ _ _ _ _ _ _ _ _ _ hvr1
     have hResEq := (extGlToK_eq_iff _ _).mp hEqRes
     have hhiEq : lo + (hi - lo) = hi := by omega
     rw [hvr, extGlToK_zero, zero_add, hhiEq] at hsum
@@ -3150,9 +3152,9 @@ private theorem verifyShapeRangeLeaf_ok_01 (ef : Nat) (ap : AllowedParams)
   apply ite_zero_or_one; apply ite_zero_or_one
   generalize aggrParseRange w.outputBytes = pRng
   apply ite_zero_or_one
-  generalize aggrCheckPreamble pRng.batchDigest w.rangePreambleBytes = pPre
+  generalize aggrCheckPreamble pRng.batchDigest pSys.val.params.pinning w.rangePreambleBytes = pPre
   apply ite_zero_or_one
-  generalize batchFiatShamir pSys.val.transcriptLimbs (optCommitCap pSys.val.prepCommit) pPre.headers pPre.messages = bfs
+  generalize batchChallenges pSys.val pPre.headers pPre.messages pPre.pinned = bfs
   apply ite_zero_or_one; apply ite_zero_or_one
   generalize glValBytes pRng.lo = lo
   generalize glValBytes pRng.hi = hi
@@ -3164,7 +3166,8 @@ private theorem verifyShapeRangeLeaf_ok_01 (ef : Nat) (ap : AllowedParams)
   | cons _ _ => exact Or.inl rfl
   | nil =>
     generalize aggrVerifyRangeWithFloor ef pSys.val
-      (shardHeaderListDrop lo pPre.headers) rPrfs.val lo (hi - lo) bfs.input bfs.lch bfs.fch extZero = vr
+      (shardHeaderListDrop lo pPre.headers) rPrfs.val (openedRoundDrop lo pPre.pinned) lo (hi - lo)
+        bfs.input bfs.lch bfs.fch bfs.z0 extZero = vr
     dsimp only
     apply ite_zero_or_one
     exact extEq_ok_01 _ _
@@ -3193,14 +3196,14 @@ private theorem verifyShapeRangeRoot_ok_01 (ef : Nat) (ap : AllowedParams)
   apply ite_zero_or_one; apply ite_zero_or_one
   generalize readSystem w.rangeVkBytes = pSys
   apply ite_zero_or_one
-  generalize aggrCheckPreamble pRng.batchDigest w.rangePreambleBytes = pPre
+  generalize aggrCheckPreamble pRng.batchDigest pSys.val.params.pinning w.rangePreambleBytes = pPre
   apply ite_zero_or_one
   generalize shardHeaderListLen pPre.headers = k
   apply ite_zero_or_one; apply ite_zero_or_one; apply ite_zero_or_one; apply ite_zero_or_one; apply ite_zero_or_one
   generalize systemRomWidths pSys.val.circuits = romWidths
   generalize assertClosureWidthsLoop pPre.messages romWidths 0 = cw
   apply ite_zero_or_one
-  generalize batchFiatShamir pSys.val.transcriptLimbs (optCommitCap pSys.val.prepCommit) pPre.headers pPre.messages = bfs
+  generalize batchChallenges pSys.val pPre.headers pPre.messages pPre.pinned = bfs
   apply ite_zero_or_one
   generalize messagesAcc pRng.residual pPre.messages bfs.lch bfs.fch = total
   apply ite_zero_or_one
@@ -3416,10 +3419,10 @@ inductive PureAcceptedAggrTree
       _root_.Aggr.AxiomMergeRel AxL AxR AxOut →
       PureAcceptedAggrTree sem batchClaim (.checkEnv mode Sout Aout AxOut (fun _ => False) (fun _ => False))
   | rangeLeaf {batchId lo hi : Nat} {sys : SysKey} {headers : ShardHeaderList}
-      {proofs : ShardProofList} {input : ByteList} {lch fch : ExtGl} :
+      {proofs : ShardProofList} {pinned : OpenedRound} {input : ByteList} {lch fch z0 : ExtGl} :
       lo ≤ hi →
       shardProofListLen proofs = hi - lo →
-      ShardsAllAccepted sys (shardHeaderListTake (hi - lo) headers) proofs lo input lch fch →
+      ShardsAllAccepted sys (shardHeaderListTake (hi - lo) headers) proofs pinned lo input lch fch z0 →
       PureAcceptedAggrTree sem batchClaim
         (.rangeStmt batchId lo hi
           (_root_.Aggr.rangeSum sem.residualMonoid (sem.shardResidual batchId) lo hi))
@@ -3630,9 +3633,9 @@ def PureAcceptedAggrTree.toAcceptedAggrTree
     {sem batchClaim stmt}
     (liftChild : ∀ {w : ChildProofWitness}, PureVerifiedChild w → Ix.Cert.Aggr.VerifiedChildProof)
     (liftRangeShard : ∀ {sys : SysKey} {headers : ShardHeaderList} {proofs : ShardProofList}
-      {lo n : Nat} {input : ByteList} {lch fch : ExtGl},
+      {lo n : Nat} {pinned : OpenedRound} {input : ByteList} {lch fch z0 : ExtGl},
       shardProofListLen proofs = n →
-      ShardsAllAccepted sys (shardHeaderListTake n headers) proofs lo input lch fch →
+      ShardsAllAccepted sys (shardHeaderListTake n headers) proofs pinned lo input lch fch z0 →
       { xs : List Ix.Cert.Aggr.VerifiedChildProof // xs.length = n })
     (liftDynLink : ∀ {stmtDL : Ix.DynamicLink.DynamicLinkStatement} {wExt : ChildProofWitness}
       (hC : PureVerifiedChild wExt),
@@ -3853,9 +3856,9 @@ theorem verifyAggregateRoot_to_acceptedAggrTree
       PureAcceptedAggrTree sem batchClaim rootStmt)
     (liftChild : ∀ {w : ChildProofWitness}, PureVerifiedChild w → Ix.Cert.Aggr.VerifiedChildProof)
     (liftRangeShard : ∀ {sys : SysKey} {headers : ShardHeaderList} {proofs : ShardProofList}
-      {lo n : Nat} {input : ByteList} {lch fch : ExtGl},
+      {lo n : Nat} {pinned : OpenedRound} {input : ByteList} {lch fch z0 : ExtGl},
       shardProofListLen proofs = n →
-      ShardsAllAccepted sys (shardHeaderListTake n headers) proofs lo input lch fch →
+      ShardsAllAccepted sys (shardHeaderListTake n headers) proofs pinned lo input lch fch z0 →
       { xs : List Ix.Cert.Aggr.VerifiedChildProof // xs.length = n })
     (liftDynLink : ∀ {stmtDL : Ix.DynamicLink.DynamicLinkStatement} {wExt : ChildProofWitness}
       (hC : PureVerifiedChild wExt),
