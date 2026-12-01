@@ -5835,8 +5835,9 @@ theorem peExpr_backward (fc : FieldCompatible64 F) (cfg : PEConfig) (fns : List 
     rw [peExpr] at ev ⊢
     rcases h1 : peExpr cfg (fns.map fun f => (f.name, f)) fuel cur dyn senv x st with ⟨⟨bs, sv⟩, st1⟩
     rw [h1] at ev ⊢; dsimp only at ev ⊢
-    cases cfg.deferStore with
+    cases hds : cfg.deferStore with
     | true =>
+      rw [hds] at ev
       simp only [↓reduceIte] at ev ⊢
       obtain ⟨vOrig, hOrigM, evX, hsv⟩ :=
         peExpr_backward fc cfg fns haux hfnClean hfnScoped hNoColon hOrigProv harith hcall
@@ -5847,6 +5848,7 @@ theorem peExpr_backward (fc : FieldCompatible64 F) (cfg : PEConfig) (fns : List 
       exact ⟨vOrig.type, hOrigM.length, vOrig, rfl, by simp, rfl,
         hsv.mono_heaps (Heap.Extends.refl _) (Heap.Extends.append_right _ _)⟩
     | false =>
+      rw [hds] at ev
       simp only [Bool.false_eq_true, ↓reduceIte] at ev ⊢
       obtain ⟨locM, hM, rOpt, evBs, evRhs, hfind⟩ := evalLetsN_emitResidual_inv ev
       obtain ⟨vOrig, hOrigM, evX, hsv⟩ :=
