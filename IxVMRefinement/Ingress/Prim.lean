@@ -662,7 +662,7 @@ theorem obsCall1_inv {locals : Environment F Nat} {name : String}
   rw [instanceName_plain_some] at evf
   obtain ⟨v0, vs0, h1, c0, _, rfl, d0, a0, -⟩ := args.cons_inv
   obtain ⟨rfl, rfl, rfl⟩ := a0.nil_inv
-  exact ⟨v0, h1, c0, cf, d0, evf⟩
+  exact ⟨v0, hm, c0, cf, d0, evf⟩
 
 theorem obsCall2_inv {locals : Environment F Nat} {name : String}
     {e0 e1 : Aiur.Generic.Expr F} {h h' : Heap F} {r : SourceValue F} {cs : List (Call F)}
@@ -676,7 +676,7 @@ theorem obsCall2_inv {locals : Environment F Nat} {name : String}
   obtain ⟨v0, vs0, h1, c0, _, rfl, d0, a1, -⟩ := args.cons_inv
   obtain ⟨v1, vs1, h2, c1, _, rfl, d1, a2, -⟩ := a1.cons_inv
   obtain ⟨rfl, rfl, rfl⟩ := a2.nil_inv
-  exact ⟨v0, v1, h1, h2, c0, c1, cf, d0, d1, evf⟩
+  exact ⟨v0, v1, h1, hm, c0, c1, cf, d0, d1, evf⟩
 
 theorem obsCall3_inv {locals : Environment F Nat} {name : String}
     {e0 e1 e2 : Aiur.Generic.Expr F} {h h' : Heap F} {r : SourceValue F} {cs : List (Call F)}
@@ -692,7 +692,7 @@ theorem obsCall3_inv {locals : Environment F Nat} {name : String}
   obtain ⟨v1, vs1, h2, c1, _, rfl, d1, a2, -⟩ := a1.cons_inv
   obtain ⟨v2, vs2, h3, c2, _, rfl, d2, a3, -⟩ := a2.cons_inv
   obtain ⟨rfl, rfl, rfl⟩ := a3.nil_inv
-  exact ⟨v0, v1, v2, h1, h2, h3, c0, c1, c2, cf, d0, d1, d2, evf⟩
+  exact ⟨v0, v1, v2, h1, h2, hm, c0, c1, c2, cf, d0, d1, d2, evf⟩
 
 theorem obsCall4_inv {locals : Environment F Nat} {name : String}
     {e0 e1 e2 e3 : Aiur.Generic.Expr F} {h h' : Heap F} {r : SourceValue F} {cs : List (Call F)}
@@ -710,7 +710,7 @@ theorem obsCall4_inv {locals : Environment F Nat} {name : String}
   obtain ⟨v2, vs2, h3, c2, _, rfl, d2, a3, -⟩ := a2.cons_inv
   obtain ⟨v3, vs3, h4, c3, _, rfl, d3, a4, -⟩ := a3.cons_inv
   obtain ⟨rfl, rfl, rfl⟩ := a4.nil_inv
-  exact ⟨v0, v1, v2, v3, h1, h2, h3, h4, c0, c1, c2, c3, cf, d0, d1, d2, d3, evf⟩
+  exact ⟨v0, v1, v2, v3, h1, h2, h3, hm, c0, c1, c2, c3, cf, d0, d1, d2, d3, evf⟩
 
 theorem obsCall5_inv {locals : Environment F Nat} {name : String}
     {e0 e1 e2 e3 e4 : Aiur.Generic.Expr F} {h h' : Heap F} {r : SourceValue F}
@@ -731,7 +731,7 @@ theorem obsCall5_inv {locals : Environment F Nat} {name : String}
   obtain ⟨v3, vs3, h4, c3, _, rfl, d3, a4, -⟩ := a3.cons_inv
   obtain ⟨v4, vs4, h5, c4, _, rfl, d4, a5, -⟩ := a4.cons_inv
   obtain ⟨rfl, rfl, rfl⟩ := a5.nil_inv
-  exact ⟨v0, v1, v2, v3, v4, h1, h2, h3, h4, h5, c0, c1, c2, c3, c4, cf, d0, d1, d2, d3, d4, evf⟩
+  exact ⟨v0, v1, v2, v3, v4, h1, h2, h3, h4, hm, c0, c1, c2, c3, c4, cf, d0, d1, d2, d3, d4, evf⟩
 
 theorem obsAssertEq_inv {types : Types} {locals : Environment F Nat}
     {a : Assertion} {e0 e1 : Aiur.Generic.Expr F} {h h' : Heap F} {r : SourceValue F}
@@ -787,7 +787,7 @@ theorem u8_xorCheckRight {a : UInt8} {x r : SourceValue F} {h h' : Heap F} {cs :
   subst ha_eq
   refine ⟨UInt8.ofNat b', (bv_ofNat hb').symm, ?_, rfl⟩
   have hx : (a ^^^ UInt8.ofNat b').toNat = Nat.xor a.toNat b' := by
-    rw [UInt8.toNat_xor, toNat_ofNat_lt hb']
+    rw [UInt8.toNat_xor, toNat_ofNat_lt hb']; rfl
   simp only [bv, hx, toNat_ofNat_lt hb']
 
 /-- **`UInt8::xor_split4_check_right`** checks that its right field operand is a byte and returns
@@ -818,7 +818,7 @@ theorem u8_xorSplit4CheckRight {a : UInt8} {x r : SourceValue F} {h h' : Heap F}
   subst ha_eq
   refine ⟨UInt8.ofNat b', (bv_ofNat hb').symm, ?_, rfl⟩
   have hx : (a ^^^ UInt8.ofNat b').toNat = Nat.xor a.toNat b' := by
-    rw [UInt8.toNat_xor, toNat_ofNat_lt hb']
+    rw [UInt8.toNat_xor, toNat_ofNat_lt hb']; rfl
   simp only [bv, hx, toNat_ofNat_lt hb']
 
 /-- **`UInt8::xor_split7_check_right`** checks that its right field operand is a byte and returns
@@ -849,7 +849,7 @@ theorem u8_xorSplit7CheckRight {a : UInt8} {x r : SourceValue F} {h h' : Heap F}
   subst ha_eq
   refine ⟨UInt8.ofNat b', (bv_ofNat hb').symm, ?_, rfl⟩
   have hx : (a ^^^ UInt8.ofNat b').toNat = Nat.xor a.toNat b' := by
-    rw [UInt8.toNat_xor, toNat_ofNat_lt hb']
+    rw [UInt8.toNat_xor, toNat_ofNat_lt hb']; rfl
   simp only [bv, hx, toNat_ofNat_lt hb']
 
 /-! ## `UInt32` -/
@@ -1330,7 +1330,7 @@ private theorem obsExpr_u32Add3XorRotr_inv {a b c d : UInt32} {o0 o1 o2 o3 : Str
   obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv (v := w4 r0 r1 r2 r3) (by find_loc) dvres
   have hw4 : w4 r0 r1 r2 r3 = (wv (a + b + c) : SourceValue F) := by
     rw [← hw, wv_wordOfBytes]
-  exact ⟨r0, r1, r2, r3, v2, rawV, _, _, hw, congrArg (fun x => .tuple [x, v2]) hw4, darr⟩
+  exact ⟨r0, r1, r2, r3, v2, rawV, _, _, hw, congrArg (fun x => Value.tuple [x, v2]) hw4, darr⟩
 
 /-- **`UInt32::add3_xor_rotr16`** computes `(a + b + c, rotateRight (d ^^^ (a + b + c)) 16)`. -/
 theorem u32_add3_xor_rotr16 {a b c d : UInt32} {r : SourceValue F} {h h' : Heap F}
@@ -1349,7 +1349,7 @@ theorem u32_add3_xor_rotr16 {a b c d : UInt32} {r : SourceValue F} {h h' : Heap 
       wv (Blake3.Pure.rotateRight (d ^^^ (a + b + c)) 16) := by
     rw [← wv_wordOfBytes, ← Aiur.Library.Blake3.rotr16_spec, ← Aiur.Library.Blake3.xor_spec,
       wv_bytes, hw]
-  exact ⟨congrArg (fun x => .tuple [wv (a + b + c), x]) hrot, rfl⟩
+  exact ⟨congrArg (fun x => Value.tuple [wv (a + b + c), x]) hrot, rfl⟩
 
 /-- **`UInt32::add3_xor_rotr8`** computes `(a + b + c, rotateRight (d ^^^ (a + b + c)) 8)`. -/
 theorem u32_add3_xor_rotr8 {a b c d : UInt32} {r : SourceValue F} {h h' : Heap F}
@@ -1368,7 +1368,7 @@ theorem u32_add3_xor_rotr8 {a b c d : UInt32} {r : SourceValue F} {h h' : Heap F
       wv (Blake3.Pure.rotateRight (d ^^^ (a + b + c)) 8) := by
     rw [← wv_wordOfBytes, ← Aiur.Library.Blake3.rotr8_spec, ← Aiur.Library.Blake3.xor_spec,
       wv_bytes, hw]
-  exact ⟨congrArg (fun x => .tuple [wv (a + b + c), x]) hrot, rfl⟩
+  exact ⟨congrArg (fun x => Value.tuple [wv (a + b + c), x]) hrot, rfl⟩
 
 private theorem obsXorSplit4CheckStep_inv {locals : Environment F Nat}
     {b : UInt32} {rawV : SourceValue F} {i : Nat} (hi : i < 4)
@@ -1495,7 +1495,7 @@ private theorem obsAdd2Tail_inv {locals : Environment F Nat}
   obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv (v := w4 r0 r1 r2 r3) (by find_loc) dvres
   have hw4 : w4 r0 r1 r2 r3 = (wv (c + d) : SourceValue F) := by
     rw [← hw, wv_wordOfBytes]
-  exact ⟨v2, _, _, hw, congrArg (fun x => .tuple [x, v2]) hw4, drot⟩
+  exact ⟨v2, _, _, hw, congrArg (fun x => Value.tuple [x, v2]) hw4, drot⟩
 
 private theorem obsJoin4_inv {locals : Environment F Nat} {n0 n1 : String}
     {x0 x1 y0 y1 : F} {h h' : Heap F} {r : SourceValue F} {cs : List (Call F)}
@@ -1609,7 +1609,7 @@ theorem u32_add_xor_rotr12 {c d b : UInt32} {r : SourceValue F} {h h' : Heap F}
     refine ⟨?_, ?_, ?_, ?_⟩ <;>
     · rw [toNat_ofNat_lt (Aiur.Library.U32.joined_nibbles_lt (byte_lt _) (byte_lt _))]
       first | (push_cast; ring) | push_cast | simp
-  exact ⟨congrArg (fun x => .tuple [wv (c + d), x]) hrot, rfl⟩
+  exact ⟨congrArg (fun x => Value.tuple [wv (c + d), x]) hrot, rfl⟩
 
 /-- **`UInt32::add_xor_rotr7`** computes `(c + d, rotateRight (b ^^^ (c + d)) 7)`. -/
 theorem u32_add_xor_rotr7 {c d b : UInt32} {r : SourceValue F} {h h' : Heap F}
@@ -1667,7 +1667,7 @@ theorem u32_add_xor_rotr7 {c d b : UInt32} {r : SourceValue F} {h h' : Heap F}
     refine ⟨?_, ?_, ?_, ?_⟩ <;>
     · rw [toNat_ofNat_lt (Aiur.Library.U32.joined_seven_bits_lt (byte_lt _) (byte_lt _))]
       first | (push_cast; ring) | push_cast | simp
-  exact ⟨congrArg (fun x => .tuple [wv (c + d), x]) hrot, rfl⟩
+  exact ⟨congrArg (fun x => Value.tuple [wv (c + d), x]) hrot, rfl⟩
 
 /-! ## `Fields`, `UInt64`, `Lists` -/
 

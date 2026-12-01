@@ -587,13 +587,13 @@ theorem permute_state_spec {s m : Blake3.Pure.Block} {r : SourceValue F} {h h' :
       obtain ⟨hpr, rfl⟩ := obsIdx_inv find_head de
       by_cases h16 : i < 16
       · simp only [h16, ↓reduceDIte]
-        exact ⟨ok_inj ((proj_stateV_lo s m i h16).symm.trans hpr), rfl⟩
+        exact ⟨(ok_inj ((proj_stateV_lo s m i h16).symm.trans hpr)).symm, rfl⟩
       · have hhi : i - 16 < 16 := by have := hi32 i hi; omega
         have hproj : projectValue (stateV s m : SourceValue F) i = .ok (wv m[i - 16]) := by
           have h16eq : 16 + (i - 16) = i := by omega
           simpa only [h16eq] using proj_stateV_hi s m (i - 16) hhi
         simp only [h16, ↓reduceDIte, hhi]
-        exact ⟨ok_inj (hproj.symm.trans hpr), rfl⟩) d0
+        exact ⟨(ok_inj (hproj.symm.trans hpr)).symm, rfl⟩) d0
   exact ⟨rfl, rfl⟩
 
 /-- Byte `i` of a 64-bit counter. -/
@@ -778,8 +778,8 @@ private theorem obsFinalizeOutputs_inv {s7 m : Blake3.Pure.Block} :
         obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv (houts i (by omega)) de
         exact ⟨rfl, rfl⟩) ev
     refine ⟨?_, rfl⟩
-    rw [show List.range 8 = [0, 1, 2, 3, 4, 5, 6, 7] from rfl]
-    simp [vecV, Aiur.Library.Blake3.finalizeState, List.ofFn_succ]
+    simp only [vecV, Aiur.Library.Blake3.finalizeState]
+    congr 1
   | k + 1, hk, locals, h, h', r, cs, hs7, houts, ev => by
     simp only [finalizeOutputsExpr] at ev
     set idx := 8 - (k + 1)
@@ -865,7 +865,7 @@ theorem compress_spec {cv : Blake3.Pure.CV} {m : Blake3.Pure.Block} {c : UInt64}
       have hlt : i < 8 := List.mem_range.mp hi
       obtain ⟨hpr, rfl⟩ := obsIdx_inv (by find_loc) di
       simp only [hlt, ↓reduceDIte]
-      exact ⟨ok_inj ((proj_vecV cv i hlt).symm.trans hpr), rfl⟩) dcv
+      exact ⟨(ok_inj ((proj_vecV cv i hlt).symm.trans hpr)).symm, rfl⟩) dcv
   obtain ⟨v_iv0, _, hm0, _, _, rfl, div0, dm1, -⟩ := dmid.cons_inv
   obtain ⟨v_iv1, _, hm1, _, _, rfl, div1, dm2, -⟩ := dm1.cons_inv
   obtain ⟨v_iv2, _, hm2, _, _, rfl, div2, dm3, -⟩ := dm2.cons_inv
@@ -889,7 +889,7 @@ theorem compress_spec {cv : Blake3.Pure.CV} {m : Blake3.Pure.Block} {c : UInt64}
       have hlt : i < 16 := List.mem_range.mp hi
       obtain ⟨hpr, rfl⟩ := obsIdx_inv (by find_loc) di
       simp only [hlt, ↓reduceDIte]
-      exact ⟨ok_inj ((proj_vecV m i hlt).symm.trans hpr), rfl⟩) dhi
+      exact ⟨(ok_inj ((proj_vecV m i hlt).symm.trans hpr)).symm, rfl⟩) dhi
   have hst : (Value.tuple (
       ((List.range 8).map fun i => if hi : i < 8 then wv cv[i] else (.field 0 : SourceValue F)) ++
       [wv Blake3.Pure.iv[0], wv Blake3.Pure.iv[1], wv Blake3.Pure.iv[2], wv Blake3.Pure.iv[3],
@@ -901,7 +901,8 @@ theorem compress_spec {cv : Blake3.Pure.CV} {m : Blake3.Pure.Block} {c : UInt64}
       stateV (Blake3.Pure.initialWords cv c len.toUInt32 fl.toUInt32) m := by
     rw [small_word hlen, small_word hfl, ← wv_wordOfBytes (u64b c 0), lo_word,
       ← wv_wordOfBytes (u64b c 4), hi_word]
-    rfl
+    simp only [stateV]
+    congr 1
   rw [hst] at d10
   obtain ⟨_, d11⟩ := obsRoundPermuteStep_inv find_head d10
   obtain ⟨_, d12⟩ := obsRoundPermuteStep_inv find_head d11
