@@ -390,6 +390,23 @@ theorem evalExpr_call0_inv {world : World F} {locals : Environment F Nat}
   cases hargs
   exact hcal
 
+theorem evalExpr_call4_inv {world : World F} {locals : Environment F Nat}
+    {name : String} {e0 e1 e2 e3 : Aiur.Generic.Expr F} {h h' : Heap F} {r : SourceValue F}
+    (ev : EvalExpr world [] locals (.call name (some []) [e0, e1, e2, e3]) h r h') :
+    ∃ v0 v1 v2 v3 h1 h2 h3 hm,
+      EvalExpr world [] locals e0 h v0 h1 ∧
+      EvalExpr world [] locals e1 h1 v1 h2 ∧
+      EvalExpr world [] locals e2 h2 v2 h3 ∧
+      EvalExpr world [] locals e3 h3 v3 hm ∧
+      EvalFn world name [v0, v1, v2, v3] hm r h' := by
+  obtain ⟨vs, hm, hargs, hcal⟩ := evalExpr_call_inv ev
+  cases hargs with | cons h0 t0 =>
+  cases t0 with | cons h1 t1 =>
+  cases t1 with | cons h2 t2 =>
+  cases t2 with | cons h3 t3 =>
+  cases t3
+  exact ⟨_, _, _, _, _, _, _, _, h0, h1, h2, h3, hcal⟩
+
 theorem evalExpr_call5_inv {world : World F} {locals : Environment F Nat}
     {name : String} {e0 e1 e2 e3 e4 : Aiur.Generic.Expr F} {h h' : Heap F} {r : SourceValue F}
     (ev : EvalExpr world [] locals (.call name (some []) [e0, e1, e2, e3, e4]) h r h') :
@@ -1301,6 +1318,15 @@ private def u8XorSplit4Body : Aiur.Generic.Expr F :=
 private def u8XorSplit7Body : Aiur.Generic.Expr F :=
   .call "UInt8::raw_xor_split7" (some []) [.var "a", .var "b"]
 
+private def u8XorCheckRightBody : Aiur.Generic.Expr F :=
+  .tuple [.call "UInt8::raw_xor" (some []) [.var "a", .var "b"], .var "b"]
+
+private def u8XorSplit4CheckRightBody : Aiur.Generic.Expr F :=
+  .tuple [.call "UInt8::raw_xor_split4" (some []) [.var "a", .var "b"], .var "b"]
+
+private def u8XorSplit7CheckRightBody : Aiur.Generic.Expr F :=
+  .tuple [.call "UInt8::raw_xor_split7" (some []) [.var "a", .var "b"], .var "b"]
+
 private def u8JoinBody : Aiur.Generic.Expr F :=
   .binary .add (.project (.var "high") 0) (.project (.var "low") 1)
 
@@ -1401,6 +1427,102 @@ private def u32XorRotr12Body : Aiur.Generic.Expr F :=
      .call "UInt8::join4" (some []) [.var "p3", .var "p0"],
      .call "UInt8::join4" (some []) [.var "p0", .var "p1"]]
 
+private def u32Add3XorRotrBody (o0 o1 o2 o3 : String) : Aiur.Generic.Expr F :=
+  .letValue (.bind "raw")
+    (.hint (.array .field 4)
+      (.tuple [u32WordFieldsExpr "a", u32WordFieldsExpr "b", u32WordFieldsExpr "c"]) "u32.add3") <|
+  .letValue (.tuple [.bind "x0", .bind "r0"])
+    (.call "UInt8::xor_check_right" (some []) [.index (.var "d") 0, .index (.var "raw") 0]) <|
+  .letValue (.tuple [.bind "x1", .bind "r1"])
+    (.call "UInt8::xor_check_right" (some []) [.index (.var "d") 1, .index (.var "raw") 1]) <|
+  .letValue (.tuple [.bind "x2", .bind "r2"])
+    (.call "UInt8::xor_check_right" (some []) [.index (.var "d") 2, .index (.var "raw") 2]) <|
+  .letValue (.tuple [.bind "x3", .bind "r3"])
+    (.call "UInt8::xor_check_right" (some []) [.index (.var "d") 3, .index (.var "raw") 3]) <|
+  .letValue (.bind "result") (.array [.var "r0", .var "r1", .var "r2", .var "r3"]) <|
+  .letValue (.bind "carry")
+    (.binary .div
+      (.binary .sub
+        (.binary .add
+          (.binary .add (.call "UInt32::compact" (some []) [.var "a"])
+                        (.call "UInt32::compact" (some []) [.var "b"]))
+          (.call "UInt32::compact" (some []) [.var "c"]))
+        (.call "UInt32::compact" (some []) [.var "result"]))
+      (.literal (4294967296 : F))) <|
+  .letValue .wildcard
+    (.builtin (.assertEq { message := some "u32 add3 carry", runtimeCheck := false })
+      [.binary .mul
+         (.binary .mul (.var "carry") (.binary .sub (.var "carry") (.literal (1 : F))))
+         (.binary .sub (.var "carry") (.literal (2 : F))),
+       .literal (0 : F)]) <|
+  .tuple [.var "result", .array [.var o0, .var o1, .var o2, .var o3]]
+
+private def u32Add3XorRotr16Body : Aiur.Generic.Expr F :=
+  u32Add3XorRotrBody "x2" "x3" "x0" "x1"
+
+private def u32Add3XorRotr8Body : Aiur.Generic.Expr F :=
+  u32Add3XorRotrBody "x1" "x2" "x3" "x0"
+
+private def u32AddXorRotr12Body : Aiur.Generic.Expr F :=
+  .letValue (.bind "raw")
+    (.hint (.array .field 4) (.tuple [u32WordFieldsExpr "c", u32WordFieldsExpr "d"]) "u32.add") <|
+  .letValue (.tuple [.bind "p0", .bind "r0"])
+    (.call "UInt8::xor_split4_check_right" (some []) [.index (.var "b") 0, .index (.var "raw") 0]) <|
+  .letValue (.tuple [.bind "p1", .bind "r1"])
+    (.call "UInt8::xor_split4_check_right" (some []) [.index (.var "b") 1, .index (.var "raw") 1]) <|
+  .letValue (.tuple [.bind "p2", .bind "r2"])
+    (.call "UInt8::xor_split4_check_right" (some []) [.index (.var "b") 2, .index (.var "raw") 2]) <|
+  .letValue (.tuple [.bind "p3", .bind "r3"])
+    (.call "UInt8::xor_split4_check_right" (some []) [.index (.var "b") 3, .index (.var "raw") 3]) <|
+  .letValue (.bind "result") (.array [.var "r0", .var "r1", .var "r2", .var "r3"]) <|
+  .letValue (.bind "carry")
+    (.binary .div
+      (.binary .sub
+        (.binary .add (.call "UInt32::compact" (some []) [.var "c"])
+                      (.call "UInt32::compact" (some []) [.var "d"]))
+        (.call "UInt32::compact" (some []) [.var "result"]))
+      (.literal (4294967296 : F))) <|
+  .letValue .wildcard
+    (.builtin (.assertEq { message := some "u32 add carry", runtimeCheck := false })
+      [.binary .mul (.var "carry") (.binary .sub (.var "carry") (.literal (1 : F))),
+       .literal (0 : F)]) <|
+  .tuple [.var "result",
+    .array
+      [.call "UInt8::join4" (some []) [.var "p1", .var "p2"],
+       .call "UInt8::join4" (some []) [.var "p2", .var "p3"],
+       .call "UInt8::join4" (some []) [.var "p3", .var "p0"],
+       .call "UInt8::join4" (some []) [.var "p0", .var "p1"]]]
+
+private def u32AddXorRotr7Body : Aiur.Generic.Expr F :=
+  .letValue (.bind "raw")
+    (.hint (.array .field 4) (.tuple [u32WordFieldsExpr "c", u32WordFieldsExpr "d"]) "u32.add") <|
+  .letValue (.tuple [.bind "p0", .bind "r0"])
+    (.call "UInt8::xor_split7_check_right" (some []) [.index (.var "b") 0, .index (.var "raw") 0]) <|
+  .letValue (.tuple [.bind "p1", .bind "r1"])
+    (.call "UInt8::xor_split7_check_right" (some []) [.index (.var "b") 1, .index (.var "raw") 1]) <|
+  .letValue (.tuple [.bind "p2", .bind "r2"])
+    (.call "UInt8::xor_split7_check_right" (some []) [.index (.var "b") 2, .index (.var "raw") 2]) <|
+  .letValue (.tuple [.bind "p3", .bind "r3"])
+    (.call "UInt8::xor_split7_check_right" (some []) [.index (.var "b") 3, .index (.var "raw") 3]) <|
+  .letValue (.bind "result") (.array [.var "r0", .var "r1", .var "r2", .var "r3"]) <|
+  .letValue (.bind "carry")
+    (.binary .div
+      (.binary .sub
+        (.binary .add (.call "UInt32::compact" (some []) [.var "c"])
+                      (.call "UInt32::compact" (some []) [.var "d"]))
+        (.call "UInt32::compact" (some []) [.var "result"]))
+      (.literal (4294967296 : F))) <|
+  .letValue .wildcard
+    (.builtin (.assertEq { message := some "u32 add carry", runtimeCheck := false })
+      [.binary .mul (.var "carry") (.binary .sub (.var "carry") (.literal (1 : F))),
+       .literal (0 : F)]) <|
+  .tuple [.var "result",
+    .array
+      [.call "UInt8::join7" (some []) [.var "p0", .var "p1"],
+       .call "UInt8::join7" (some []) [.var "p1", .var "p2"],
+       .call "UInt8::join7" (some []) [.var "p2", .var "p3"],
+       .call "UInt8::join7" (some []) [.var "p3", .var "p0"]]]
+
 private def u64IsZeroBody : Aiur.Generic.Expr F :=
   .matchValue (.var "x")
     [(.array (List.replicate 8 (.global "UInt8::BYTE_0" (some .field))), .literal (1 : F)),
@@ -1434,14 +1556,14 @@ private def blake3IvBody : Aiur.Generic.Expr F :=
     .call "UInt32::from_bytes" (some []) [.array [gByte a, gByte b, gByte c, gByte d]])
 
 private def blake3GFunctionBody : Aiur.Generic.Expr F :=
-  .letValue (.bind "a") (.call "UInt32::add3" (some []) [.var "a", .var "b", .var "x"]) <|
-  .letValue (.bind "d") (.call "UInt32::rotr16" (some []) [.call "UInt32::xor" (some []) [.var "d", .var "a"]]) <|
-  .letValue (.bind "c") (.call "UInt32::add" (some []) [.var "c", .var "d"]) <|
-  .letValue (.bind "b") (.call "UInt32::xor_rotr12" (some []) [.var "b", .var "c"]) <|
-  .letValue (.bind "a") (.call "UInt32::add3" (some []) [.var "a", .var "b", .var "y"]) <|
-  .letValue (.bind "d") (.call "UInt32::rotr8" (some []) [.call "UInt32::xor" (some []) [.var "d", .var "a"]]) <|
-  .letValue (.bind "c") (.call "UInt32::add" (some []) [.var "c", .var "d"]) <|
-  .letValue (.bind "b") (.call "UInt32::xor_rotr7" (some []) [.var "b", .var "c"]) <|
+  .letValue (.tuple [.bind "a", .bind "d"])
+    (.call "UInt32::add3_xor_rotr16" (some []) [.var "a", .var "b", .var "x", .var "d"]) <|
+  .letValue (.tuple [.bind "c", .bind "b"])
+    (.call "UInt32::add_xor_rotr12" (some []) [.var "c", .var "d", .var "b"]) <|
+  .letValue (.tuple [.bind "a", .bind "d"])
+    (.call "UInt32::add3_xor_rotr8" (some []) [.var "a", .var "b", .var "y", .var "d"]) <|
+  .letValue (.tuple [.bind "c", .bind "b"])
+    (.call "UInt32::add_xor_rotr7" (some []) [.var "c", .var "d", .var "b"]) <|
   .array [.var "a", .var "b", .var "c", .var "d"]
 
 /-- One `g` step inside `Blake3::compress_inner_j`. -/
@@ -1468,7 +1590,32 @@ private def blake3CijBody : Aiur.Generic.Expr F :=
   gStep 3 4 9 14 14 15 <|
   .var "state"
 
+/-- The 32 word indices emitted by `Blake3::permute_state`. -/
+private def permuteStateIndices : List Nat :=
+  [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+   18, 22, 19, 26, 23, 16, 20, 29, 17, 27, 28, 21, 25, 30, 31, 24]
+
+private def blake3PermuteStateBody : Aiur.Generic.Expr F :=
+  .array (permuteStateIndices.map fun i => .index (.var "state") i)
+
 private def blake3CompressInitBody : Aiur.Generic.Expr F :=
+  .call "Blake3::compress" (some [])
+    [.var "chaining_value", .var "block_words", .var "counter", .var "block_len", .var "flags"]
+
+/-- The 16 message-word permutation index pairs `(dst_slot, src_slot)` in BLAKE3. -/
+def permutePairs : List (Fin 16 × Fin 16) :=
+  [(0, 2), (1, 6), (2, 3), (3, 10), (4, 7), (5, 0), (6, 4), (7, 13),
+   (8, 1), (9, 11), (10, 12), (11, 5), (12, 9), (13, 14), (14, 15), (15, 8)]
+
+private def finalizeOutputsExpr : Nat → Aiur.Generic.Expr F
+  | 0 => .array ((List.range 8).map fun i => .var s!"output{i}")
+  | k + 1 =>
+    let idx := 8 - (k + 1)
+    .letValue (.bind s!"output{idx}")
+      (.call "UInt32::xor" (some []) [.index (.var "s7") idx, .index (.var "s7") (idx + 8)])
+      (finalizeOutputsExpr k)
+
+private def blake3CompressBody : Aiur.Generic.Expr F :=
   .letValue (.bind "IV") (.call "Blake3::iv" (some []) []) <|
   .letValue (.bind "IV0") (.index (.var "IV") 0) <|
   .letValue (.bind "IV1") (.index (.var "IV") 1) <|
@@ -1484,46 +1631,28 @@ private def blake3CompressInitBody : Aiur.Generic.Expr F :=
   .letValue (.bind "flags_u32")
     (.call "UInt32::from_bytes" (some [])
       [.array [.call "UInt8::from_field" (some []) [.var "flags"], gByte 0, gByte 0, gByte 0]]) <|
-  .letValue (.bind "state")
+  .letValue (.bind "s0")
     (.builtin (.ascribe (.array (.array .field 4) 32))
       [.array
         ((List.range 8).map (fun i => .index (.var "chaining_value") i) ++
          [.var "IV0", .var "IV1", .var "IV2", .var "IV3",
           .var "counter_low", .var "counter_high", .var "block_len_u32", .var "flags_u32"] ++
          (List.range 16).map (fun i => .index (.var "block_words") i))]) <|
-  .call "Blake3::compress" (some []) [.literal (0 : F), .var "state"]
-
-/-- The 16 message-word permutation index pairs `(dst_slot, src_slot)` in `Blake3::compress`. -/
-def permutePairs : List (Fin 16 × Fin 16) :=
-  [(0, 2), (1, 6), (2, 3), (3, 10), (4, 7), (5, 0), (6, 4), (7, 13),
-   (8, 1), (9, 11), (10, 12), (11, 5), (12, 9), (13, 14), (14, 15), (15, 8)]
-
-private def permuteExpr (dst src : String) :
-    List (Fin 16 × Fin 16) → Aiur.Generic.Expr F → Aiur.Generic.Expr F
-  | [], rest => rest
-  | (i, j) :: ps, rest =>
-    .letValue (.bind dst)
-      (.update [[.index (16 + i.val) 32]] [.var dst, .index (.var src) (16 + j.val)])
-      (permuteExpr dst src ps rest)
-
-private def finalizeOutputsExpr : Nat → Aiur.Generic.Expr F
-  | 0 => .array ((List.range 8).map fun i => .var s!"output{i}")
-  | k + 1 =>
-    let idx := 8 - (k + 1)
-    .letValue (.bind s!"output{idx}")
-      (.call "UInt32::xor" (some []) [.index (.var "s1") idx, .index (.var "s1") (idx + 8)])
-      (finalizeOutputsExpr k)
-
-private def blake3CompressBody : Aiur.Generic.Expr F :=
-  .letValue (.bind "s1") (.call "Blake3::compress_inner_j" (some []) [.var "state"]) <|
-  .matchValue (.var "stage")
-    [(.literal (3 : F), finalizeOutputsExpr 8),
-     (.wildcard,
-       permuteExpr "s1" "state" permutePairs <|
-       .letValue (.bind "s2") (.call "Blake3::compress_inner_j" (some []) [.var "s1"]) <|
-       permuteExpr "s2" "s1" permutePairs <|
-       .call "Blake3::compress" (some [])
-         [.binary .add (.var "stage") (.literal (1 : F)), .var "s2"])]
+  .letValue (.bind "s1")
+    (.call "Blake3::permute_state" (some []) [.call "Blake3::compress_inner_j" (some []) [.var "s0"]]) <|
+  .letValue (.bind "s2")
+    (.call "Blake3::permute_state" (some []) [.call "Blake3::compress_inner_j" (some []) [.var "s1"]]) <|
+  .letValue (.bind "s3")
+    (.call "Blake3::permute_state" (some []) [.call "Blake3::compress_inner_j" (some []) [.var "s2"]]) <|
+  .letValue (.bind "s4")
+    (.call "Blake3::permute_state" (some []) [.call "Blake3::compress_inner_j" (some []) [.var "s3"]]) <|
+  .letValue (.bind "s5")
+    (.call "Blake3::permute_state" (some []) [.call "Blake3::compress_inner_j" (some []) [.var "s4"]]) <|
+  .letValue (.bind "s6")
+    (.call "Blake3::permute_state" (some []) [.call "Blake3::compress_inner_j" (some []) [.var "s5"]]) <|
+  .letValue (.bind "s7")
+    (.call "Blake3::compress_inner_j" (some []) [.var "s6"]) <|
+  finalizeOutputsExpr 8
 
 /-- The 64 byte binder names `b0 .. b63` used in `Blake3::take_block` and `bytes_to_block`. -/
 def bNames : List String := (List.range 64).map fun i => s!"b{i}"
@@ -1816,6 +1945,9 @@ structure Blake3LibraryWorld (world : World F) : Prop where
   u8_xor : WorldHasFn world "UInt8::xor" ["a", "b"] u8XorBody
   u8_xor_split4 : WorldHasFn world "UInt8::xor_split4" ["a", "b"] u8XorSplit4Body
   u8_xor_split7 : WorldHasFn world "UInt8::xor_split7" ["a", "b"] u8XorSplit7Body
+  u8_xor_check_right : WorldHasFn world "UInt8::xor_check_right" ["a", "b"] u8XorCheckRightBody
+  u8_xor_split4_check_right : WorldHasFn world "UInt8::xor_split4_check_right" ["a", "b"] u8XorSplit4CheckRightBody
+  u8_xor_split7_check_right : WorldHasFn world "UInt8::xor_split7_check_right" ["a", "b"] u8XorSplit7CheckRightBody
   u8_join4 : WorldHasFn world "UInt8::join4" ["high", "low"] u8JoinBody
   u8_join7 : WorldHasFn world "UInt8::join7" ["high", "low"] u8JoinBody
   u32_from_bytes : WorldHasFn world "UInt32::from_bytes" ["bytes"] u32FromBytesBody
@@ -1830,15 +1962,21 @@ structure Blake3LibraryWorld (world : World F) : Prop where
   u32_rotr16 : WorldHasFn world "UInt32::rotr16" ["a"] u32Rotr16Body
   u32_xor_rotr7 : WorldHasFn world "UInt32::xor_rotr7" ["a", "b"] u32XorRotr7Body
   u32_xor_rotr12 : WorldHasFn world "UInt32::xor_rotr12" ["a", "b"] u32XorRotr12Body
+  u32_add3_xor_rotr16 : WorldHasFn world "UInt32::add3_xor_rotr16" ["a", "b", "c", "d"] u32Add3XorRotr16Body
+  u32_add3_xor_rotr8 : WorldHasFn world "UInt32::add3_xor_rotr8" ["a", "b", "c", "d"] u32Add3XorRotr8Body
+  u32_add_xor_rotr12 : WorldHasFn world "UInt32::add_xor_rotr12" ["c", "d", "b"] u32AddXorRotr12Body
+  u32_add_xor_rotr7 : WorldHasFn world "UInt32::add_xor_rotr7" ["c", "d", "b"] u32AddXorRotr7Body
   u64_is_zero : WorldHasFn world "UInt64::is_zero" ["x"] u64IsZeroBody
   u64_wrapping_succ : WorldHasFn world "UInt64::wrapping_succ" ["bytes"] u64WrappingSuccBody
   fields_is_zero : WorldHasFn world "Fields::is_zero" ["x"] fieldsIsZeroBody
   blake3_iv : WorldHasFn world "Blake3::iv" [] blake3IvBody
   blake3_g_function : WorldHasFn world "Blake3::g_function" ["a", "b", "c", "d", "x", "y"] blake3GFunctionBody
   blake3_compress_inner_j : WorldHasFn world "Blake3::compress_inner_j" ["state"] blake3CijBody
+  blake3_permute_state : WorldHasFn world "Blake3::permute_state" ["state"] blake3PermuteStateBody
   blake3_compress_init : WorldHasFn world "Blake3::compress_init"
     ["chaining_value", "block_words", "counter", "block_len", "flags"] blake3CompressInitBody
-  blake3_compress : WorldHasFn world "Blake3::compress" ["stage", "state"] blake3CompressBody
+  blake3_compress : WorldHasFn world "Blake3::compress"
+    ["chaining_value", "block_words", "counter", "block_len", "flags"] blake3CompressBody
   blake3_take_block : WorldHasFn world "Blake3::take_block" ["input"] blake3TakeBlockBody
   blake3_bytes_to_block : WorldHasFn world "Blake3::bytes_to_block" ["byte_acc"] blake3BytesToBlockBody
   blake3_pad_block : WorldHasFn world "Blake3::pad_block" ["acc", "n"] blake3PadBlockBody
@@ -1883,6 +2021,9 @@ def checkBlake3Functions (s : Generic.Source F) : Bool :=
   checkFn "UInt8::xor" ["a", "b"] u8XorBody &&
   checkFn "UInt8::xor_split4" ["a", "b"] u8XorSplit4Body &&
   checkFn "UInt8::xor_split7" ["a", "b"] u8XorSplit7Body &&
+  checkFn "UInt8::xor_check_right" ["a", "b"] u8XorCheckRightBody &&
+  checkFn "UInt8::xor_split4_check_right" ["a", "b"] u8XorSplit4CheckRightBody &&
+  checkFn "UInt8::xor_split7_check_right" ["a", "b"] u8XorSplit7CheckRightBody &&
   checkFn "UInt8::join4" ["high", "low"] u8JoinBody &&
   checkFn "UInt8::join7" ["high", "low"] u8JoinBody &&
   checkFn "UInt32::from_bytes" ["bytes"] u32FromBytesBody &&
@@ -1897,15 +2038,21 @@ def checkBlake3Functions (s : Generic.Source F) : Bool :=
   checkFn "UInt32::rotr16" ["a"] u32Rotr16Body &&
   checkFn "UInt32::xor_rotr7" ["a", "b"] u32XorRotr7Body &&
   checkFn "UInt32::xor_rotr12" ["a", "b"] u32XorRotr12Body &&
+  checkFn "UInt32::add3_xor_rotr16" ["a", "b", "c", "d"] u32Add3XorRotr16Body &&
+  checkFn "UInt32::add3_xor_rotr8" ["a", "b", "c", "d"] u32Add3XorRotr8Body &&
+  checkFn "UInt32::add_xor_rotr12" ["c", "d", "b"] u32AddXorRotr12Body &&
+  checkFn "UInt32::add_xor_rotr7" ["c", "d", "b"] u32AddXorRotr7Body &&
   checkFn "UInt64::is_zero" ["x"] u64IsZeroBody &&
   checkFn "UInt64::wrapping_succ" ["bytes"] u64WrappingSuccBody &&
   checkFn "Fields::is_zero" ["x"] fieldsIsZeroBody &&
   checkFn "Blake3::iv" [] blake3IvBody &&
   checkFn "Blake3::g_function" ["a", "b", "c", "d", "x", "y"] blake3GFunctionBody &&
   checkFn "Blake3::compress_inner_j" ["state"] blake3CijBody &&
+  checkFn "Blake3::permute_state" ["state"] blake3PermuteStateBody &&
   checkFn "Blake3::compress_init"
     ["chaining_value", "block_words", "counter", "block_len", "flags"] blake3CompressInitBody &&
-  checkFn "Blake3::compress" ["stage", "state"] blake3CompressBody &&
+  checkFn "Blake3::compress"
+    ["chaining_value", "block_words", "counter", "block_len", "flags"] blake3CompressBody &&
   checkFn "Blake3::take_block" ["input"] blake3TakeBlockBody &&
   checkFn "Blake3::bytes_to_block" ["byte_acc"] blake3BytesToBlockBody &&
   checkFn "Blake3::pad_block" ["acc", "n"] blake3PadBlockBody &&
@@ -1927,7 +2074,7 @@ def checkBlake3Functions (s : Generic.Source F) : Bool :=
   checkFn "Blake3::pack_digest" ["h"] blake3PackDigestBody
 
 /-- **Complete executable world check for `Aiur.Library.Blake3`**: checks both the
-5 `UInt8` static maps / 7 backing tables and all 43 elaborated library functions & constants. -/
+5 `UInt8` static maps / 7 backing tables and all 51 elaborated library functions & constants. -/
 def checkBlake3World (s : Generic.Source F) : Bool :=
   checkBlake3Tables s && checkBlake3Functions s
 
@@ -1942,10 +2089,10 @@ theorem blake3LibraryWorld_of_check {s : Generic.Source F}
   have tables := blake3TablesMatch_of_check htables
   simp only [checkBlake3Functions, Bool.and_eq_true, and_assoc] at hfuncs
   obtain ⟨hBytes, hU32Z,
-    h1, h2, h3, h4, h5, h6, h7,
-    h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19,
+    h1, h2, h3, h4, h5, h5a, h5b, h5c, h6, h7,
+    h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h19a, h19b, h19c, h19d,
     h20, h21, h22,
-    h23, h24, h25, h26, h27, h28, h29, h30, h31, h32, h33,
+    h23, h24, h25, h25a, h26, h27, h28, h29, h30, h31, h32, h33,
     h34, h35, h36, h37, h38, h39, h40, h41, h42, h43⟩ := hfuncs
   have constBytes : ∀ n ∈ ivByteNums,
       s.world.constant s!"UInt8::BYTE_{n}" .field = .ok (.literal (n : F)) := by
@@ -1976,6 +2123,9 @@ theorem blake3LibraryWorld_of_check {s : Generic.Source F}
       u8_xor := worldHasFn_of_check s (by b3_lib_name) h3
       u8_xor_split4 := worldHasFn_of_check s (by b3_lib_name) h4
       u8_xor_split7 := worldHasFn_of_check s (by b3_lib_name) h5
+      u8_xor_check_right := worldHasFn_of_check s (by b3_lib_name) h5a
+      u8_xor_split4_check_right := worldHasFn_of_check s (by b3_lib_name) h5b
+      u8_xor_split7_check_right := worldHasFn_of_check s (by b3_lib_name) h5c
       u8_join4 := worldHasFn_of_check s (by b3_lib_name) h6
       u8_join7 := worldHasFn_of_check s (by b3_lib_name) h7
       u32_from_bytes := worldHasFn_of_check s (by b3_lib_name) h8
@@ -1990,12 +2140,17 @@ theorem blake3LibraryWorld_of_check {s : Generic.Source F}
       u32_rotr16 := worldHasFn_of_check s (by b3_lib_name) h17
       u32_xor_rotr7 := worldHasFn_of_check s (by b3_lib_name) h18
       u32_xor_rotr12 := worldHasFn_of_check s (by b3_lib_name) h19
+      u32_add3_xor_rotr16 := worldHasFn_of_check s (by b3_lib_name) h19a
+      u32_add3_xor_rotr8 := worldHasFn_of_check s (by b3_lib_name) h19b
+      u32_add_xor_rotr12 := worldHasFn_of_check s (by b3_lib_name) h19c
+      u32_add_xor_rotr7 := worldHasFn_of_check s (by b3_lib_name) h19d
       u64_is_zero := worldHasFn_of_check s (by b3_lib_name) h20
       u64_wrapping_succ := worldHasFn_of_check s (by b3_lib_name) h21
       fields_is_zero := worldHasFn_of_check s (by b3_lib_name) h22
       blake3_iv := worldHasFn_of_check s (by b3_lib_name) h23
       blake3_g_function := worldHasFn_of_check s (by b3_lib_name) h24
       blake3_compress_inner_j := worldHasFn_of_check s (by b3_lib_name) h25
+      blake3_permute_state := worldHasFn_of_check s (by b3_lib_name) h25a
       blake3_compress_init := worldHasFn_of_check s (by b3_lib_name) h26
       blake3_compress := worldHasFn_of_check s (by b3_lib_name) h27
       blake3_take_block := worldHasFn_of_check s (by b3_lib_name) h28
@@ -2132,6 +2287,66 @@ theorem eval_u8_xor_split7 {a b : UInt8} {r : SourceValue F} {h h' : Heap F}
   subst hae hbe
   have hx : (a ^^^ b).toNat = Nat.xor a.toNat b.toNat := UInt8.toNat_xor a b
   simp [hx]
+
+include hc lib in
+theorem eval_u8_xor_check_right {a : UInt8} {vb r : SourceValue F} {h h' : Heap F}
+    (ev : EvalFn world "UInt8::xor_check_right" [bv a, vb] h r h') :
+    ∃ b : UInt8, vb = bv b ∧ r = .tuple [bv (a ^^^ b), bv b] ∧ h' = h := by
+  obtain ⟨_, body⟩ := evalFn_noControl_inv lib.u8_xor_check_right rfl ev
+  obtain ⟨vx, vb', _, evx, evb', rfl⟩ := evalExpr_tuple2_inv body
+  obtain ⟨va, vb0, _, _, eva, evb0, cal⟩ := evalExpr_call2_inv evx
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) eva
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evb0
+  obtain ⟨rfl, a', b', ha', hb', haEq, rfl, rfl⟩ := lib.maps.raw_xor _ _ _ _ _ cal
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evb'
+  have hae := u32Compat_byte_inj hc (byte_lt a) ha' (Value.field.inj haEq)
+  subst hae
+  refine ⟨UInt8.ofNat b', (bv_ofNat hb').symm, ?_, rfl⟩
+  have hx : (a ^^^ UInt8.ofNat b').toNat = Nat.xor a.toNat b' := by
+    rw [UInt8.toNat_xor, toNat_ofNat_lt hb']; rfl
+  simp only [bv, hx, toNat_ofNat_lt hb']
+
+include hc lib in
+theorem eval_u8_xor_split4_check_right {a : UInt8} {vb r : SourceValue F} {h h' : Heap F}
+    (ev : EvalFn world "UInt8::xor_split4_check_right" [bv a, vb] h r h') :
+    ∃ b : UInt8, vb = bv b ∧
+      r = .tuple [.tuple [.field (((a ^^^ b).toNat / 16 : Nat) : F),
+                          .field ((((a ^^^ b).toNat % 16) * 16 : Nat) : F)], bv b] ∧
+      h' = h := by
+  obtain ⟨_, body⟩ := evalFn_noControl_inv lib.u8_xor_split4_check_right rfl ev
+  obtain ⟨vp, vb', _, evp, evb', rfl⟩ := evalExpr_tuple2_inv body
+  obtain ⟨va, vb0, _, _, eva, evb0, cal⟩ := evalExpr_call2_inv evp
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) eva
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evb0
+  obtain ⟨rfl, a', b', ha', hb', haEq, rfl, rfl⟩ := lib.maps.raw_xor_split4 _ _ _ _ _ cal
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evb'
+  have hae := u32Compat_byte_inj hc (byte_lt a) ha' (Value.field.inj haEq)
+  subst hae
+  refine ⟨UInt8.ofNat b', (bv_ofNat hb').symm, ?_, rfl⟩
+  have hx : (a ^^^ UInt8.ofNat b').toNat = Nat.xor a.toNat b' := by
+    rw [UInt8.toNat_xor, toNat_ofNat_lt hb']; rfl
+  simp only [bv, hx, toNat_ofNat_lt hb']
+
+include hc lib in
+theorem eval_u8_xor_split7_check_right {a : UInt8} {vb r : SourceValue F} {h h' : Heap F}
+    (ev : EvalFn world "UInt8::xor_split7_check_right" [bv a, vb] h r h') :
+    ∃ b : UInt8, vb = bv b ∧
+      r = .tuple [.tuple [.field (((a ^^^ b).toNat / 128 : Nat) : F),
+                          .field ((((a ^^^ b).toNat % 128) * 2 : Nat) : F)], bv b] ∧
+      h' = h := by
+  obtain ⟨_, body⟩ := evalFn_noControl_inv lib.u8_xor_split7_check_right rfl ev
+  obtain ⟨vp, vb', _, evp, evb', rfl⟩ := evalExpr_tuple2_inv body
+  obtain ⟨va, vb0, _, _, eva, evb0, cal⟩ := evalExpr_call2_inv evp
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) eva
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evb0
+  obtain ⟨rfl, a', b', ha', hb', haEq, rfl, rfl⟩ := lib.maps.raw_xor_split7 _ _ _ _ _ cal
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evb'
+  have hae := u32Compat_byte_inj hc (byte_lt a) ha' (Value.field.inj haEq)
+  subst hae
+  refine ⟨UInt8.ofNat b', (bv_ofNat hb').symm, ?_, rfl⟩
+  have hx : (a ^^^ UInt8.ofNat b').toNat = Nat.xor a.toNat b' := by
+    rw [UInt8.toNat_xor, toNat_ofNat_lt hb']; rfl
+  simp only [bv, hx, toNat_ofNat_lt hb']
 
 include lib in
 theorem eval_u8_join4 {x0 x1 y0 y1 : F} {r : SourceValue F} {h h' : Heap F}
@@ -2586,6 +2801,423 @@ theorem eval_u32_xor_rotr7 {a b : UInt32} {r : SourceValue F} {h h' : Heap F}
     (Blake3.Pure.wordBytes b)[3]
   simp only [wv_bytes] at hspec
   rw [hspec, wv_wordOfBytes]
+  simp only [w4, bv]
+  congr 1
+  simp only [List.cons.injEq, Value.field.injEq, and_true]
+  refine ⟨?_, ?_, ?_, ?_⟩ <;>
+  · rw [toNat_ofNat_lt (U32.joined_seven_bits_lt (byte_lt _) (byte_lt _))]
+    simp only [UInt8.toNat_xor]
+    push_cast; ring
+
+include hc lib in
+private theorem evalExpr_u32Add3XorRotr_inv {a b c d : UInt32} {o0 o1 o2 o3 : String}
+    {r : SourceValue F} {h h' : Heap F}
+    (ev : EvalExpr world [] [("a", wv a), ("b", wv b), ("c", wv c), ("d", wv d)]
+      (u32Add3XorRotrBody o0 o1 o2 o3) h r h') :
+    ∃ (r0 r1 r2 r3 : UInt8) (locals : Environment F Nat) (vr : SourceValue F),
+      Aiur.Library.Blake3.wordOfBytes r0 r1 r2 r3 = a + b + c ∧
+      r = .tuple [wv (a + b + c), vr] ∧
+      locals.find? (·.1 == "x0") = some ("x0", bv ((Blake3.Pure.wordBytes d)[0] ^^^ r0)) ∧
+      locals.find? (·.1 == "x1") = some ("x1", bv ((Blake3.Pure.wordBytes d)[1] ^^^ r1)) ∧
+      locals.find? (·.1 == "x2") = some ("x2", bv ((Blake3.Pure.wordBytes d)[2] ^^^ r2)) ∧
+      locals.find? (·.1 == "x3") = some ("x3", bv ((Blake3.Pure.wordBytes d)[3] ^^^ r3)) ∧
+      EvalExpr world [] locals (.array [.var o0, .var o1, .var o2, .var o3]) h vr h' := by
+  obtain ⟨vraw, _, evHint, k1⟩ := evalExpr_let_bind_inv ev
+  obtain ⟨_, evKey⟩ := evalExpr_hint_inv evHint
+  cases evKey with
+  | tuple hargs =>
+    cases hargs with | cons evKa t1 =>
+    cases t1 with | cons evKb t2 =>
+    cases t2 with | cons evKc t3 =>
+    cases t3
+    obtain rfl := evalExpr_u32WordFields_inv lib (by simp; rfl) evKa
+    obtain rfl := evalExpr_u32WordFields_inv lib (by simp; rfl) evKb
+    obtain rfl := evalExpr_u32WordFields_inv lib (by simp; rfl) evKc
+    have hstep : ∀ {locals : Environment F Nat} (i : Nat) (di : UInt8)
+        {h1 h2 : Heap F} {rv : SourceValue F},
+        locals.find? (·.1 == "d") = some ("d", wv d) →
+        locals.find? (·.1 == "raw") = some ("raw", vraw) →
+        projectValue (wv d : SourceValue F) i = .ok (bv di) →
+        EvalExpr world [] locals
+          (.call "UInt8::xor_check_right" (some []) [.index (.var "d") i, .index (.var "raw") i])
+          h1 rv h2 →
+        ∃ ri : UInt8, rv = .tuple [bv (di ^^^ ri), bv ri] ∧ h2 = h1 := by
+      intro locals i di h1 h2 rv hld hlraw hpd e
+      obtain ⟨vd, vr', _, _, evd, evr', cal⟩ := evalExpr_call2_inv e
+      obtain ⟨vtd, evtd, prd⟩ := evalExpr_index_inv evd
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hld evtd
+      obtain rfl := Except.ok.inj (hpd.symm.trans prd)
+      obtain ⟨vtr, evtr, _⟩ := evalExpr_index_inv evr'
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hlraw evtr
+      obtain ⟨ri, _, hres, rfl⟩ := eval_u8_xor_check_right hc lib cal
+      exact ⟨ri, hres, rfl⟩
+    obtain ⟨vx0, vr0, _, evx0, k2⟩ := evalExpr_let_tuple2_inv k1
+    obtain ⟨r0, he0, rfl⟩ := hstep 0 _ (by simp) (by simp) (proj_w4_0 _ _ _ _) evx0
+    simp only [Value.tuple.injEq, List.cons.injEq, and_true] at he0
+    obtain ⟨rfl, rfl⟩ := he0
+    obtain ⟨vx1, vr1, _, evx1, k3⟩ := evalExpr_let_tuple2_inv k2
+    obtain ⟨r1, he1, rfl⟩ := hstep 1 _ (by simp) (by simp) (proj_w4_1 _ _ _ _) evx1
+    simp only [Value.tuple.injEq, List.cons.injEq, and_true] at he1
+    obtain ⟨rfl, rfl⟩ := he1
+    obtain ⟨vx2, vr2, _, evx2, k4⟩ := evalExpr_let_tuple2_inv k3
+    obtain ⟨r2, he2, rfl⟩ := hstep 2 _ (by simp) (by simp) (proj_w4_2 _ _ _ _) evx2
+    simp only [Value.tuple.injEq, List.cons.injEq, and_true] at he2
+    obtain ⟨rfl, rfl⟩ := he2
+    obtain ⟨vx3, vr3, _, evx3, k5⟩ := evalExpr_let_tuple2_inv k4
+    obtain ⟨r3, he3, rfl⟩ := hstep 3 _ (by simp) (by simp) (proj_w4_3 _ _ _ _) evx3
+    simp only [Value.tuple.injEq, List.cons.injEq, and_true] at he3
+    obtain ⟨rfl, rfl⟩ := he3
+    obtain ⟨vres, _, evRes, k6⟩ := evalExpr_let_bind_inv k5
+    obtain ⟨u0, u1, u2, u3, _, _, _, e0, e1, e2, e3, rfl⟩ := evalExpr_array4_inv evRes
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) e0
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) e1
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) e2
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) e3
+    obtain ⟨vcarry, _, evCarry, k7⟩ := evalExpr_let_bind_inv k6
+    obtain ⟨vnum, vden, _, evNum, evDen, opDiv⟩ := evalExpr_binary_inv evCarry
+    obtain ⟨vsum3, vcres, _, evSum3, evCres, opSub⟩ := evalExpr_binary_inv evNum
+    obtain ⟨vsum2, vcc, _, evSum2, evCc, opAdd2⟩ := evalExpr_binary_inv evSum3
+    obtain ⟨vca, vcb, _, evCa, evCb, opAdd1⟩ := evalExpr_binary_inv evSum2
+    obtain ⟨va', _, eva', calCa⟩ := evalExpr_call1_inv evCa
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) eva'
+    obtain ⟨rfl, rfl⟩ := eval_u32_compact_wv lib calCa
+    obtain ⟨vb', _, evb', calCb⟩ := evalExpr_call1_inv evCb
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evb'
+    obtain ⟨rfl, rfl⟩ := eval_u32_compact_wv lib calCb
+    obtain rfl := binop_add opAdd1
+    obtain ⟨vc', _, evc', calCc⟩ := evalExpr_call1_inv evCc
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evc'
+    obtain ⟨rfl, rfl⟩ := eval_u32_compact_wv lib calCc
+    obtain rfl := binop_add opAdd2
+    obtain ⟨vr', _, evr', calCr⟩ := evalExpr_call1_inv evCres
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evr'
+    obtain ⟨rfl, rfl⟩ := eval_u32_compact lib calCr
+    obtain rfl := binop_sub opSub
+    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv evDen
+    have hbase : (4294967296 : F) ≠ 0 := by
+      simpa [U32.base] using U32.base_ne_zero hc
+    obtain rfl := binop_div hbase opDiv
+    obtain ⟨_, _, evAss, k8⟩ := evalExpr_let_wildcard_inv k7
+    obtain ⟨vl, vr, _, evl, evr, heq, _⟩ := evalExpr_assertEq_inv evAss
+    obtain ⟨vp1, vp2, _, evp1, evp2, opMul2⟩ := evalExpr_binary_inv evl
+    obtain ⟨vc1, vc2, _, evc1, evc2, opMul1⟩ := evalExpr_binary_inv evp1
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evc1
+    obtain ⟨vc3, v1, _, evc3, evLit1, opSub1⟩ := evalExpr_binary_inv evc2
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evc3
+    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv evLit1
+    obtain rfl := binop_sub opSub1
+    obtain rfl := binop_mul opMul1
+    obtain ⟨vc4, v2, _, evc4, evLit2, opSub2⟩ := evalExpr_binary_inv evp2
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evc4
+    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv evLit2
+    obtain rfl := binop_sub opSub2
+    obtain rfl := binop_mul opMul2
+    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv evr
+    have hchk := Value.field.inj heq
+    have key := (U32.add3_words_check_iff hc (word_lt a) (word_lt b) (word_lt c)
+      (word_lt (Aiur.Library.Blake3.wordOfBytes r0 r1 r2 r3))).1
+      (by simpa [U32.base] using hchk)
+    have hresEq : Aiur.Library.Blake3.wordOfBytes r0 r1 r2 r3 = a + b + c := by
+      apply UInt32.ext
+      rw [key, UInt32.toNat_add, UInt32.toNat_add]
+      simp only [U32.base]
+      omega
+    obtain ⟨vo1, vo2, _, evo1, evo2, rfl⟩ := evalExpr_tuple2_inv k8
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evo1
+    refine ⟨r0, r1, r2, r3, _, vo2, hresEq, ?_, by simp, by simp,
+      by simp, by simp, evo2⟩
+    have hw4 : w4 (F := F) r0 r1 r2 r3 = wv (a + b + c) := by
+      rw [← wv_wordOfBytes, hresEq]
+    exact congrArg (fun x => Value.tuple [x, vo2]) hw4
+
+include hc lib in
+theorem eval_u32_add3_xor_rotr16 {a b c d : UInt32} {r : SourceValue F} {h h' : Heap F}
+    (ev : EvalFn world "UInt32::add3_xor_rotr16" [wv a, wv b, wv c, wv d] h r h') :
+    r = .tuple [wv (a + b + c), wv (Blake3.Pure.rotateRight (d ^^^ (a + b + c)) 16)] ∧
+      h' = h := by
+  obtain ⟨_, body⟩ := evalFn_noControl_inv lib.u32_add3_xor_rotr16 rfl ev
+  obtain ⟨r0, r1, r2, r3, _, _, hresEq, rfl, hx0, hx1, hx2, hx3, evArr⟩ :=
+    evalExpr_u32Add3XorRotr_inv hc lib body
+  obtain ⟨v0, v1, v2, v3, _, _, _, e0, e1, e2, e3, rfl⟩ := evalExpr_array4_inv evArr
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hx2 e0
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hx3 e1
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hx0 e2
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hx1 e3
+  refine ⟨?_, rfl⟩
+  have hrot : w4 (F := F) ((Blake3.Pure.wordBytes d)[2] ^^^ r2)
+      ((Blake3.Pure.wordBytes d)[3] ^^^ r3)
+      ((Blake3.Pure.wordBytes d)[0] ^^^ r0)
+      ((Blake3.Pure.wordBytes d)[1] ^^^ r1) =
+      wv (Blake3.Pure.rotateRight (d ^^^ (a + b + c)) 16) := by
+    rw [← wv_wordOfBytes, ← Aiur.Library.Blake3.rotr16_spec, ← Aiur.Library.Blake3.xor_spec,
+      wv_bytes, hresEq]
+  exact congrArg (fun x => Value.tuple [wv (a + b + c), x]) hrot
+
+include hc lib in
+theorem eval_u32_add3_xor_rotr8 {a b c d : UInt32} {r : SourceValue F} {h h' : Heap F}
+    (ev : EvalFn world "UInt32::add3_xor_rotr8" [wv a, wv b, wv c, wv d] h r h') :
+    r = .tuple [wv (a + b + c), wv (Blake3.Pure.rotateRight (d ^^^ (a + b + c)) 8)] ∧
+      h' = h := by
+  obtain ⟨_, body⟩ := evalFn_noControl_inv lib.u32_add3_xor_rotr8 rfl ev
+  obtain ⟨r0, r1, r2, r3, _, _, hresEq, rfl, hx0, hx1, hx2, hx3, evArr⟩ :=
+    evalExpr_u32Add3XorRotr_inv hc lib body
+  obtain ⟨v0, v1, v2, v3, _, _, _, e0, e1, e2, e3, rfl⟩ := evalExpr_array4_inv evArr
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hx1 e0
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hx2 e1
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hx3 e2
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hx0 e3
+  refine ⟨?_, rfl⟩
+  have hrot : w4 (F := F) ((Blake3.Pure.wordBytes d)[1] ^^^ r1)
+      ((Blake3.Pure.wordBytes d)[2] ^^^ r2)
+      ((Blake3.Pure.wordBytes d)[3] ^^^ r3)
+      ((Blake3.Pure.wordBytes d)[0] ^^^ r0) =
+      wv (Blake3.Pure.rotateRight (d ^^^ (a + b + c)) 8) := by
+    rw [← wv_wordOfBytes, ← Aiur.Library.Blake3.rotr8_spec, ← Aiur.Library.Blake3.xor_spec,
+      wv_bytes, hresEq]
+  exact congrArg (fun x => Value.tuple [wv (a + b + c), x]) hrot
+
+include hc lib in
+theorem eval_u32_add_xor_rotr12 {c d b : UInt32} {r : SourceValue F} {h h' : Heap F}
+    (ev : EvalFn world "UInt32::add_xor_rotr12" [wv c, wv d, wv b] h r h') :
+    r = .tuple [wv (c + d), wv (Blake3.Pure.rotateRight (b ^^^ (c + d)) 12)] ∧ h' = h := by
+  obtain ⟨_, body⟩ := evalFn_noControl_inv lib.u32_add_xor_rotr12 rfl ev
+  obtain ⟨vraw, _, evHint, k1⟩ := evalExpr_let_bind_inv body
+  obtain ⟨_, evKey⟩ := evalExpr_hint_inv evHint
+  obtain ⟨_, _, _, evKc, evKd, _⟩ := evalExpr_tuple2_inv evKey
+  obtain rfl := evalExpr_u32WordFields_inv lib (by simp; rfl) evKc
+  obtain rfl := evalExpr_u32WordFields_inv lib (by simp; rfl) evKd
+  have hstep : ∀ {locals : Environment F Nat} (i : Nat) (bi : UInt8)
+      {h1 h2 : Heap F} {rv : SourceValue F},
+      locals.find? (·.1 == "b") = some ("b", wv b) →
+      locals.find? (·.1 == "raw") = some ("raw", vraw) →
+      projectValue (wv b : SourceValue F) i = .ok (bv bi) →
+      EvalExpr world [] locals
+        (.call "UInt8::xor_split4_check_right" (some []) [.index (.var "b") i, .index (.var "raw") i])
+        h1 rv h2 →
+      ∃ ri : UInt8,
+        rv = .tuple [.tuple [.field (((bi ^^^ ri).toNat / 16 : Nat) : F),
+                             .field ((((bi ^^^ ri).toNat % 16) * 16 : Nat) : F)], bv ri] ∧
+        h2 = h1 := by
+    intro locals i bi h1 h2 rv hlb hlraw hpb e
+    obtain ⟨vb, vr', _, _, evb, evr', cal⟩ := evalExpr_call2_inv e
+    obtain ⟨vtb, evtb, prb⟩ := evalExpr_index_inv evb
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hlb evtb
+    obtain rfl := Except.ok.inj (hpb.symm.trans prb)
+    obtain ⟨vtr, evtr, _⟩ := evalExpr_index_inv evr'
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hlraw evtr
+    obtain ⟨ri, _, hres, rfl⟩ := eval_u8_xor_split4_check_right hc lib cal
+    exact ⟨ri, hres, rfl⟩
+  obtain ⟨vp0, vr0, _, evp0, k2⟩ := evalExpr_let_tuple2_inv k1
+  obtain ⟨r0, he0, rfl⟩ := hstep 0 _ (by simp) (by simp) (proj_w4_0 _ _ _ _) evp0
+  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at he0
+  obtain ⟨rfl, rfl⟩ := he0
+  obtain ⟨vp1, vr1, _, evp1, k3⟩ := evalExpr_let_tuple2_inv k2
+  obtain ⟨r1, he1, rfl⟩ := hstep 1 _ (by simp) (by simp) (proj_w4_1 _ _ _ _) evp1
+  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at he1
+  obtain ⟨rfl, rfl⟩ := he1
+  obtain ⟨vp2, vr2, _, evp2, k4⟩ := evalExpr_let_tuple2_inv k3
+  obtain ⟨r2, he2, rfl⟩ := hstep 2 _ (by simp) (by simp) (proj_w4_2 _ _ _ _) evp2
+  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at he2
+  obtain ⟨rfl, rfl⟩ := he2
+  obtain ⟨vp3, vr3, _, evp3, k5⟩ := evalExpr_let_tuple2_inv k4
+  obtain ⟨r3, he3, rfl⟩ := hstep 3 _ (by simp) (by simp) (proj_w4_3 _ _ _ _) evp3
+  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at he3
+  obtain ⟨rfl, rfl⟩ := he3
+  obtain ⟨vres, _, evRes, k6⟩ := evalExpr_let_bind_inv k5
+  obtain ⟨u0, u1, u2, u3, _, _, _, e0, e1, e2, e3, rfl⟩ := evalExpr_array4_inv evRes
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) e0
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) e1
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) e2
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) e3
+  obtain ⟨vcarry, _, evCarry, k7⟩ := evalExpr_let_bind_inv k6
+  obtain ⟨vnum, vden, _, evNum, evDen, opDiv⟩ := evalExpr_binary_inv evCarry
+  obtain ⟨vsum, vcres, _, evSum, evCres, opSub⟩ := evalExpr_binary_inv evNum
+  obtain ⟨vcc, vcd, _, evCc, evCd, opAdd⟩ := evalExpr_binary_inv evSum
+  obtain ⟨vc', _, evc', calCc⟩ := evalExpr_call1_inv evCc
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evc'
+  obtain ⟨rfl, rfl⟩ := eval_u32_compact_wv lib calCc
+  obtain ⟨vd', _, evd', calCd⟩ := evalExpr_call1_inv evCd
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evd'
+  obtain ⟨rfl, rfl⟩ := eval_u32_compact_wv lib calCd
+  obtain rfl := binop_add opAdd
+  obtain ⟨vr', _, evr', calCr⟩ := evalExpr_call1_inv evCres
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evr'
+  obtain ⟨rfl, rfl⟩ := eval_u32_compact lib calCr
+  obtain rfl := binop_sub opSub
+  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv evDen
+  have hbase : (4294967296 : F) ≠ 0 := by
+    simpa [U32.base] using U32.base_ne_zero hc
+  obtain rfl := binop_div hbase opDiv
+  obtain ⟨_, _, evAss, k8⟩ := evalExpr_let_wildcard_inv k7
+  obtain ⟨vl, vr, _, evl, evr, heq, _⟩ := evalExpr_assertEq_inv evAss
+  obtain ⟨vc1, vc2, _, evc1, evc2, opMul⟩ := evalExpr_binary_inv evl
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evc1
+  obtain ⟨vc3, v1, _, evc3, evLit1, opSub1⟩ := evalExpr_binary_inv evc2
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evc3
+  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv evLit1
+  obtain rfl := binop_sub opSub1
+  obtain rfl := binop_mul opMul
+  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv evr
+  have hchk := Value.field.inj heq
+  have key := (U32.add_words_check_iff hc (word_lt c) (word_lt d)
+    (word_lt (Aiur.Library.Blake3.wordOfBytes r0 r1 r2 r3))).1
+    (by simpa [U32.base] using hchk)
+  have hresEq : Aiur.Library.Blake3.wordOfBytes r0 r1 r2 r3 = c + d := by
+    apply UInt32.ext
+    rw [key, UInt32.toNat_add]
+    rfl
+  obtain ⟨vo1, vo2, _, evo1, evo2, rfl⟩ := evalExpr_tuple2_inv k8
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evo1
+  obtain ⟨w0, w1, w2, w3, _, _, _, ew0, ew1, ew2, ew3, rfl⟩ := evalExpr_array4_inv evo2
+  have hj : ∀ {locals : Environment F Nat} {n1 n2 : String} {x0 x1 y0 y1 : F}
+      {h1 h2 : Heap F} {rv : SourceValue F},
+      locals.find? (·.1 == n1) = some (n1, .tuple [.field x0, .field x1]) →
+      locals.find? (·.1 == n2) = some (n2, .tuple [.field y0, .field y1]) →
+      EvalExpr world [] locals (.call "UInt8::join4" (some []) [.var n1, .var n2]) h1 rv h2 →
+      rv = .field (x0 + y1) ∧ h2 = h1 := by
+    intro locals n1 n2 x0 x1 y0 y1 h1 h2 rv hl1 hl2 e
+    obtain ⟨v1, v2, _, _, ev1, ev2, cal⟩ := evalExpr_call2_inv e
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hl1 ev1
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hl2 ev2
+    exact eval_u8_join4 lib cal
+  obtain ⟨rfl, rfl⟩ := hj (by simp; exact ⟨rfl, rfl⟩) (by simp; exact ⟨rfl, rfl⟩) ew0
+  obtain ⟨rfl, rfl⟩ := hj (by simp; exact ⟨rfl, rfl⟩) (by simp; exact ⟨rfl, rfl⟩) ew1
+  obtain ⟨rfl, rfl⟩ := hj (by simp; exact ⟨rfl, rfl⟩) (by simp; exact ⟨rfl, rfl⟩) ew2
+  obtain ⟨rfl, rfl⟩ := hj (by simp; exact ⟨rfl, rfl⟩) (by simp; exact ⟨rfl, rfl⟩) ew3
+  refine ⟨?_, rfl⟩
+  have hw4 : w4 (F := F) r0 r1 r2 r3 = wv (c + d) := by
+    rw [← wv_wordOfBytes, hresEq]
+  have hspec := Aiur.Library.Blake3.xor_rotr12_spec (Blake3.Pure.wordBytes b)[0]
+    (Blake3.Pure.wordBytes b)[1] (Blake3.Pure.wordBytes b)[2] (Blake3.Pure.wordBytes b)[3]
+    r0 r1 r2 r3
+  rw [wv_bytes, hresEq] at hspec
+  rw [hspec, wv_wordOfBytes]
+  refine congrArg₂ (fun x y => Value.tuple [x, y]) hw4 ?_
+  simp only [w4, bv]
+  congr 1
+  simp only [List.cons.injEq, Value.field.injEq, and_true]
+  refine ⟨?_, ?_, ?_, ?_⟩ <;>
+  · rw [toNat_ofNat_lt (U32.joined_nibbles_lt (byte_lt _) (byte_lt _))]
+    simp only [UInt8.toNat_xor]
+    push_cast; ring
+
+include hc lib in
+theorem eval_u32_add_xor_rotr7 {c d b : UInt32} {r : SourceValue F} {h h' : Heap F}
+    (ev : EvalFn world "UInt32::add_xor_rotr7" [wv c, wv d, wv b] h r h') :
+    r = .tuple [wv (c + d), wv (Blake3.Pure.rotateRight (b ^^^ (c + d)) 7)] ∧ h' = h := by
+  obtain ⟨_, body⟩ := evalFn_noControl_inv lib.u32_add_xor_rotr7 rfl ev
+  obtain ⟨vraw, _, evHint, k1⟩ := evalExpr_let_bind_inv body
+  obtain ⟨_, evKey⟩ := evalExpr_hint_inv evHint
+  obtain ⟨_, _, _, evKc, evKd, _⟩ := evalExpr_tuple2_inv evKey
+  obtain rfl := evalExpr_u32WordFields_inv lib (by simp; rfl) evKc
+  obtain rfl := evalExpr_u32WordFields_inv lib (by simp; rfl) evKd
+  have hstep : ∀ {locals : Environment F Nat} (i : Nat) (bi : UInt8)
+      {h1 h2 : Heap F} {rv : SourceValue F},
+      locals.find? (·.1 == "b") = some ("b", wv b) →
+      locals.find? (·.1 == "raw") = some ("raw", vraw) →
+      projectValue (wv b : SourceValue F) i = .ok (bv bi) →
+      EvalExpr world [] locals
+        (.call "UInt8::xor_split7_check_right" (some []) [.index (.var "b") i, .index (.var "raw") i])
+        h1 rv h2 →
+      ∃ ri : UInt8,
+        rv = .tuple [.tuple [.field (((bi ^^^ ri).toNat / 128 : Nat) : F),
+                             .field ((((bi ^^^ ri).toNat % 128) * 2 : Nat) : F)], bv ri] ∧
+        h2 = h1 := by
+    intro locals i bi h1 h2 rv hlb hlraw hpb e
+    obtain ⟨vb, vr', _, _, evb, evr', cal⟩ := evalExpr_call2_inv e
+    obtain ⟨vtb, evtb, prb⟩ := evalExpr_index_inv evb
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hlb evtb
+    obtain rfl := Except.ok.inj (hpb.symm.trans prb)
+    obtain ⟨vtr, evtr, _⟩ := evalExpr_index_inv evr'
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hlraw evtr
+    obtain ⟨ri, _, hres, rfl⟩ := eval_u8_xor_split7_check_right hc lib cal
+    exact ⟨ri, hres, rfl⟩
+  obtain ⟨vp0, vr0, _, evp0, k2⟩ := evalExpr_let_tuple2_inv k1
+  obtain ⟨r0, he0, rfl⟩ := hstep 0 _ (by simp) (by simp) (proj_w4_0 _ _ _ _) evp0
+  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at he0
+  obtain ⟨rfl, rfl⟩ := he0
+  obtain ⟨vp1, vr1, _, evp1, k3⟩ := evalExpr_let_tuple2_inv k2
+  obtain ⟨r1, he1, rfl⟩ := hstep 1 _ (by simp) (by simp) (proj_w4_1 _ _ _ _) evp1
+  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at he1
+  obtain ⟨rfl, rfl⟩ := he1
+  obtain ⟨vp2, vr2, _, evp2, k4⟩ := evalExpr_let_tuple2_inv k3
+  obtain ⟨r2, he2, rfl⟩ := hstep 2 _ (by simp) (by simp) (proj_w4_2 _ _ _ _) evp2
+  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at he2
+  obtain ⟨rfl, rfl⟩ := he2
+  obtain ⟨vp3, vr3, _, evp3, k5⟩ := evalExpr_let_tuple2_inv k4
+  obtain ⟨r3, he3, rfl⟩ := hstep 3 _ (by simp) (by simp) (proj_w4_3 _ _ _ _) evp3
+  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at he3
+  obtain ⟨rfl, rfl⟩ := he3
+  obtain ⟨vres, _, evRes, k6⟩ := evalExpr_let_bind_inv k5
+  obtain ⟨u0, u1, u2, u3, _, _, _, e0, e1, e2, e3, rfl⟩ := evalExpr_array4_inv evRes
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) e0
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) e1
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) e2
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) e3
+  obtain ⟨vcarry, _, evCarry, k7⟩ := evalExpr_let_bind_inv k6
+  obtain ⟨vnum, vden, _, evNum, evDen, opDiv⟩ := evalExpr_binary_inv evCarry
+  obtain ⟨vsum, vcres, _, evSum, evCres, opSub⟩ := evalExpr_binary_inv evNum
+  obtain ⟨vcc, vcd, _, evCc, evCd, opAdd⟩ := evalExpr_binary_inv evSum
+  obtain ⟨vc', _, evc', calCc⟩ := evalExpr_call1_inv evCc
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evc'
+  obtain ⟨rfl, rfl⟩ := eval_u32_compact_wv lib calCc
+  obtain ⟨vd', _, evd', calCd⟩ := evalExpr_call1_inv evCd
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evd'
+  obtain ⟨rfl, rfl⟩ := eval_u32_compact_wv lib calCd
+  obtain rfl := binop_add opAdd
+  obtain ⟨vr', _, evr', calCr⟩ := evalExpr_call1_inv evCres
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evr'
+  obtain ⟨rfl, rfl⟩ := eval_u32_compact lib calCr
+  obtain rfl := binop_sub opSub
+  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv evDen
+  have hbase : (4294967296 : F) ≠ 0 := by
+    simpa [U32.base] using U32.base_ne_zero hc
+  obtain rfl := binop_div hbase opDiv
+  obtain ⟨_, _, evAss, k8⟩ := evalExpr_let_wildcard_inv k7
+  obtain ⟨vl, vr, _, evl, evr, heq, _⟩ := evalExpr_assertEq_inv evAss
+  obtain ⟨vc1, vc2, _, evc1, evc2, opMul⟩ := evalExpr_binary_inv evl
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evc1
+  obtain ⟨vc3, v1, _, evc3, evLit1, opSub1⟩ := evalExpr_binary_inv evc2
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evc3
+  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv evLit1
+  obtain rfl := binop_sub opSub1
+  obtain rfl := binop_mul opMul
+  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv evr
+  have hchk := Value.field.inj heq
+  have key := (U32.add_words_check_iff hc (word_lt c) (word_lt d)
+    (word_lt (Aiur.Library.Blake3.wordOfBytes r0 r1 r2 r3))).1
+    (by simpa [U32.base] using hchk)
+  have hresEq : Aiur.Library.Blake3.wordOfBytes r0 r1 r2 r3 = c + d := by
+    apply UInt32.ext
+    rw [key, UInt32.toNat_add]
+    rfl
+  obtain ⟨vo1, vo2, _, evo1, evo2, rfl⟩ := evalExpr_tuple2_inv k8
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evo1
+  obtain ⟨w0, w1, w2, w3, _, _, _, ew0, ew1, ew2, ew3, rfl⟩ := evalExpr_array4_inv evo2
+  have hj : ∀ {locals : Environment F Nat} {n1 n2 : String} {x0 x1 y0 y1 : F}
+      {h1 h2 : Heap F} {rv : SourceValue F},
+      locals.find? (·.1 == n1) = some (n1, .tuple [.field x0, .field x1]) →
+      locals.find? (·.1 == n2) = some (n2, .tuple [.field y0, .field y1]) →
+      EvalExpr world [] locals (.call "UInt8::join7" (some []) [.var n1, .var n2]) h1 rv h2 →
+      rv = .field (x0 + y1) ∧ h2 = h1 := by
+    intro locals n1 n2 x0 x1 y0 y1 h1 h2 rv hl1 hl2 e
+    obtain ⟨v1, v2, _, _, ev1, ev2, cal⟩ := evalExpr_call2_inv e
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hl1 ev1
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hl2 ev2
+    exact eval_u8_join7 lib cal
+  obtain ⟨rfl, rfl⟩ := hj (by simp; exact ⟨rfl, rfl⟩) (by simp; exact ⟨rfl, rfl⟩) ew0
+  obtain ⟨rfl, rfl⟩ := hj (by simp; exact ⟨rfl, rfl⟩) (by simp; exact ⟨rfl, rfl⟩) ew1
+  obtain ⟨rfl, rfl⟩ := hj (by simp; exact ⟨rfl, rfl⟩) (by simp; exact ⟨rfl, rfl⟩) ew2
+  obtain ⟨rfl, rfl⟩ := hj (by simp; exact ⟨rfl, rfl⟩) (by simp; exact ⟨rfl, rfl⟩) ew3
+  refine ⟨?_, rfl⟩
+  have hw4 : w4 (F := F) r0 r1 r2 r3 = wv (c + d) := by
+    rw [← wv_wordOfBytes, hresEq]
+  have hspec := Aiur.Library.Blake3.xor_rotr7_spec (Blake3.Pure.wordBytes b)[0]
+    (Blake3.Pure.wordBytes b)[1] (Blake3.Pure.wordBytes b)[2] (Blake3.Pure.wordBytes b)[3]
+    r0 r1 r2 r3
+  rw [wv_bytes, hresEq] at hspec
+  rw [hspec, wv_wordOfBytes]
+  refine congrArg₂ (fun x y => Value.tuple [x, y]) hw4 ?_
   simp only [w4, bv]
   congr 1
   simp only [List.cons.injEq, Value.field.injEq, and_true]
@@ -3065,62 +3697,46 @@ theorem eval_g_function {a b c d x y : UInt32} {r : SourceValue F} {h h' : Heap 
     (ev : EvalFn world "Blake3::g_function" [wv a, wv b, wv c, wv d, wv x, wv y] h r h') :
     r = vecV (Blake3.Pure.mix a b c d x y) ∧ h' = h := by
   obtain ⟨_, body⟩ := evalFn_noControl_inv lib.blake3_g_function rfl ev
-  -- a1 = add3(a, b, x)
-  obtain ⟨va1, _, eva1, k1⟩ := evalExpr_let_bind_inv body
-  obtain ⟨u1, u2, u3, _, _, _, e1, e2, e3, cal1⟩ := evalExpr_call3_inv eva1
+  -- (a1, d1) = add3_xor_rotr16(a, b, x, d)
+  obtain ⟨va1, vd1, _, ev1, k1⟩ := evalExpr_let_tuple2_inv body
+  obtain ⟨u0, u1, u2, u3, _, _, _, _, e0, e1, e2, e3, cal1⟩ := evalExpr_call4_inv ev1
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) e0
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) e1
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) e2
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) e3
-  obtain ⟨rfl, rfl⟩ := eval_u32_add3 hc lib cal1
-  -- d1 = rotr16(xor(d, a1))
-  obtain ⟨vd1, _, evd1, k2⟩ := evalExpr_let_bind_inv k1
-  obtain ⟨ux1, _, evx1, calR16⟩ := evalExpr_call1_inv evd1
-  obtain ⟨u4, u5, _, _, e4, e5, calX1⟩ := evalExpr_call2_inv evx1
+  obtain ⟨hres1, rfl⟩ := eval_u32_add3_xor_rotr16 hc lib cal1
+  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hres1
+  obtain ⟨rfl, rfl⟩ := hres1
+  -- (c1, b1) = add_xor_rotr12(c, d1, b)
+  obtain ⟨vc1, vb1, _, ev2, k2⟩ := evalExpr_let_tuple2_inv k1
+  obtain ⟨u4, u5, u6, _, _, _, e4, e5, e6, cal2⟩ := evalExpr_call3_inv ev2
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) e4
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) e5
-  obtain ⟨rfl, rfl⟩ := eval_u32_xor hc lib calX1
-  obtain ⟨rfl, rfl⟩ := eval_u32_rotr16 lib calR16
-  -- c1 = add(c, d1)
-  obtain ⟨vc1, _, evc1, k3⟩ := evalExpr_let_bind_inv k2
-  obtain ⟨u6, u7, _, _, e6, e7, calA1⟩ := evalExpr_call2_inv evc1
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) e6
+  obtain ⟨hres2, rfl⟩ := eval_u32_add_xor_rotr12 hc lib cal2
+  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hres2
+  obtain ⟨rfl, rfl⟩ := hres2
+  -- (a2, d2) = add3_xor_rotr8(a1, b1, y, d1)
+  obtain ⟨va2, vd2, _, ev3, k3⟩ := evalExpr_let_tuple2_inv k2
+  obtain ⟨u7, u8, u9, u10, _, _, _, _, e7, e8, e9, e10, cal3⟩ := evalExpr_call4_inv ev3
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) e7
-  obtain ⟨rfl, rfl⟩ := eval_u32_add hc lib calA1
-  -- b1 = xor_rotr12(b, c1)
-  obtain ⟨vb1, _, evb1, k4⟩ := evalExpr_let_bind_inv k3
-  obtain ⟨u8, u9, _, _, e8, e9, calR12⟩ := evalExpr_call2_inv evb1
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) e8
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) e9
-  obtain ⟨rfl, rfl⟩ := eval_u32_xor_rotr12 hc lib calR12
-  -- a2 = add3(a1, b1, y)
-  obtain ⟨va2, _, eva2, k5⟩ := evalExpr_let_bind_inv k4
-  obtain ⟨u10, u11, u12, _, _, _, e10, e11, e12, cal2⟩ := evalExpr_call3_inv eva2
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) e10
+  obtain ⟨hres3, rfl⟩ := eval_u32_add3_xor_rotr8 hc lib cal3
+  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hres3
+  obtain ⟨rfl, rfl⟩ := hres3
+  -- (c2, b2) = add_xor_rotr7(c1, d2, b1)
+  obtain ⟨vc2, vb2, _, ev4, k4⟩ := evalExpr_let_tuple2_inv k3
+  obtain ⟨u11, u12, u13, _, _, _, e11, e12, e13, cal4⟩ := evalExpr_call3_inv ev4
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) e11
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) e12
-  obtain ⟨rfl, rfl⟩ := eval_u32_add3 hc lib cal2
-  -- d2 = rotr8(xor(d1, a2))
-  obtain ⟨vd2, _, evd2, k6⟩ := evalExpr_let_bind_inv k5
-  obtain ⟨ux2, _, evx2, calR8⟩ := evalExpr_call1_inv evd2
-  obtain ⟨u13, u14, _, _, e13, e14, calX2⟩ := evalExpr_call2_inv evx2
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) e13
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) e14
-  obtain ⟨rfl, rfl⟩ := eval_u32_xor hc lib calX2
-  obtain ⟨rfl, rfl⟩ := eval_u32_rotr8 lib calR8
-  -- c2 = add(c1, d2)
-  obtain ⟨vc2, _, evc2, k7⟩ := evalExpr_let_bind_inv k6
-  obtain ⟨u15, u16, _, _, e15, e16, calA2⟩ := evalExpr_call2_inv evc2
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) e15
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) e16
-  obtain ⟨rfl, rfl⟩ := eval_u32_add hc lib calA2
-  -- b2 = xor_rotr7(b1, c2)
-  obtain ⟨vb2, _, evb2, k8⟩ := evalExpr_let_bind_inv k7
-  obtain ⟨u17, u18, _, _, e17, e18, calR7⟩ := evalExpr_call2_inv evb2
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) e17
-  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) e18
-  obtain ⟨rfl, rfl⟩ := eval_u32_xor_rotr7 hc lib calR7
+  obtain ⟨hres4, rfl⟩ := eval_u32_add_xor_rotr7 hc lib cal4
+  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hres4
+  obtain ⟨rfl, rfl⟩ := hres4
   -- [a2, b2, c2, d2]
-  obtain ⟨r0, r1, r2, r3, _, _, _, er0, er1, er2, er3, rfl⟩ := evalExpr_array4_inv k8
+  obtain ⟨r0, r1, r2, r3, _, _, _, er0, er1, er2, er3, rfl⟩ := evalExpr_array4_inv k4
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) er0
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) er1
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) er2
@@ -3226,50 +3842,32 @@ def compressRounds : Nat → Blake3.Pure.Block → Blake3.Pure.Block →
 theorem compressRounds_seven (s m : Blake3.Pure.Block) :
     (compressRounds 7 s m).1 = Aiur.Library.Blake3.compressInnerI s m := rfl
 
-private theorem evalExpr_permuteExpr_inv {dst src : String}
-    (hne : dst ≠ src) {sSrc mSrc sDst : Blake3.Pure.Block} :
-    ∀ (ps : List (Fin 16 × Fin 16)) (mCur : Blake3.Pure.Block)
-      {locals' : Environment F Nat} {rest : Aiur.Generic.Expr F} {h h' : Heap F}
-      {r : SourceValue F},
-      locals'.find? (·.1 == src) = some (src, stateV sSrc mSrc) →
-      locals'.find? (·.1 == dst) = some (dst, stateV sDst mCur) →
-      EvalExpr world [] locals' (permuteExpr dst src ps rest) h r h' →
-      ∃ locals'' : Environment F Nat,
-        locals''.find? (·.1 == dst) =
-          some (dst, stateV sDst (ps.foldl (fun acc p => acc.set p.1 mSrc[p.2]) mCur)) ∧
-        (∀ nm, nm ≠ dst → locals''.find? (·.1 == nm) = locals'.find? (·.1 == nm)) ∧
-        EvalExpr world [] locals'' rest h r h'
-  | [], mCur, locals', rest, h, h', r, _, hdst, ev =>
-    ⟨locals', hdst, fun _ _ => rfl, ev⟩
-  | (i, j) :: ps, mCur, locals', rest, h, h', r, hsrc', hdst, ev => by
-    simp only [permuteExpr] at ev
-    obtain ⟨v, _, evUp, kb⟩ := evalExpr_let_bind_inv ev
-    obtain ⟨vb, vr, _, evb, evr, hup⟩ := evalExpr_update1_inv evUp
-    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hdst evb
-    obtain ⟨vsr, evsr, pr⟩ := evalExpr_index_inv evr
-    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hsrc' evsr
-    obtain rfl := Except.ok.inj ((proj_stateV_hi sSrc mSrc j.val j.isLt).symm.trans pr)
-    rw [update_stateV_hi] at hup
-    cases hup
-    have hsrc'' : ((dst, stateV sDst (mCur.set i mSrc[j])) :: locals').find? (·.1 == src) =
-        some (src, stateV sSrc mSrc) := by
-      simp [beq_false_of_ne hne, hsrc']
-    obtain ⟨locals'', hdst'', hpres, evRest⟩ :=
-      evalExpr_permuteExpr_inv hne ps (mCur.set i mSrc[j]) hsrc'' (by simp; rfl) kb
-    refine ⟨locals'', hdst'', ?_, evRest⟩
-    intro nm hnm
-    rw [hpres nm hnm]
-    simp [beq_false_of_ne hnm.symm]
+include lib in
+theorem eval_permute_state {s m : Blake3.Pure.Block} {r : SourceValue F} {h h' : Heap F}
+    (ev : EvalFn world "Blake3::permute_state" [stateV s m] h r h') :
+    r = stateV s (Aiur.Library.Blake3.permute m) ∧ h' = h := by
+  obtain ⟨_, body⟩ := evalFn_noControl_inv lib.blake3_permute_state rfl ev
+  have hi32 : ∀ x ∈ permuteStateIndices, x < 32 := by decide
+  obtain ⟨rfl, rfl⟩ := evalExpr_array_map_inv permuteStateIndices
+    (g := fun i =>
+      if hi : i < 16 then wv (F := F) s[i]
+      else if hi2 : i - 16 < 16 then wv (F := F) m[i - 16]
+      else .tuple [])
+    (fun i hi _ _ _ ei => by
+      obtain ⟨vst, evst, pr⟩ := evalExpr_index_inv ei
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evst
+      by_cases hlt : i < 16
+      · simp only [hlt, ↓reduceDIte]
+        exact ⟨(Except.ok.inj ((proj_stateV_lo s m i hlt).symm.trans pr)).symm, trivial⟩
+      · have hi2 : i - 16 < 16 := by have := hi32 i hi; omega
+        have hproj : projectValue (stateV s m : SourceValue F) i = .ok (wv m[i - 16]) := by
+          have h16 : 16 + (i - 16) = i := by omega
+          simpa only [h16] using proj_stateV_hi s m (i - 16) hi2
+        simp only [hlt, ↓reduceDIte, hi2]
+        exact ⟨(Except.ok.inj (hproj.symm.trans pr)).symm, trivial⟩) body
+  exact ⟨rfl, rfl⟩
 
-private theorem foldl_permutePairs (m : Blake3.Pure.Block) :
-    permutePairs.foldl (fun acc p => acc.set p.1 m[p.2]) m = Aiur.Library.Blake3.permute m := by
-  apply Vector.ext
-  intro i hi
-  simp only [permutePairs, List.foldl_cons, List.foldl_nil, Aiur.Library.Blake3.permute,
-    Vector.getElem_set]
-  interval_cases i <;> simp
-
-private theorem output_ne_s1 (n : Nat) (hn : n < 8) : (s!"output{n}" == "s1") = false := by
+private theorem output_ne_s7 (n : Nat) (hn : n < 8) : (s!"output{n}" == "s7") = false := by
   interval_cases n <;> decide
 
 private theorem output_ne_output {m n : Nat} (hm : m < 8) (hn : n < 8) (hne : m ≠ n) :
@@ -3277,116 +3875,49 @@ private theorem output_ne_output {m n : Nat} (hm : m < 8) (hn : n < 8) (hne : m 
   interval_cases m <;> interval_cases n <;> first | exact absurd rfl hne | decide
 
 private theorem evalExpr_finalizeOutputs_inv (hc : U32.Compatible F)
-    (lib : Blake3LibraryWorld world) {s1 m : Blake3.Pure.Block} :
+    (lib : Blake3LibraryWorld world) {s7 m : Blake3.Pure.Block} :
     ∀ (k : Nat) (hk : k ≤ 8) {locals : Environment F Nat} {h h' : Heap F} {r : SourceValue F},
-      locals.find? (·.1 == "s1") = some ("s1", stateV s1 m) →
+      locals.find? (·.1 == "s7") = some ("s7", stateV s7 m) →
       (∀ i (hi : i < 8 - k), locals.find? (·.1 == s!"output{i}") =
-        some (s!"output{i}", wv (s1[i]'(by omega) ^^^ s1[i + 8]'(by omega)))) →
+        some (s!"output{i}", wv (s7[i]'(by omega) ^^^ s7[i + 8]'(by omega)))) →
       EvalExpr world [] locals (finalizeOutputsExpr k) h r h' →
-      r = vecV (Aiur.Library.Blake3.finalizeState s1) ∧ h' = h
-  | 0, _, locals, h, h', r, _, hout, ev => by
+      r = vecV (Aiur.Library.Blake3.finalizeState s7) ∧ h' = h
+  | 0, _, _, _, _, _, _, hout, ev => by
     simp only [finalizeOutputsExpr] at ev
     obtain ⟨rfl, rfl⟩ := evalExpr_array_map_inv (List.range 8)
-      (g := fun i => if hi : i < 8 then wv (s1[i]'(by omega) ^^^ s1[i + 8]'(by omega)) else .tuple [])
-      (fun i hi h1 rv h2 ei => by
+      (g := fun i => if hi : i < 8 then wv (s7[i]'(by omega) ^^^ s7[i + 8]'(by omega)) else .tuple [])
+      (fun i hi _ _ _ ei => by
         have hilt : i < 8 := List.mem_range.mp hi
         simp only [hilt, ↓reduceDIte]
         exact evalExpr_var_eq (hout i (by omega)) ei) ev
     refine ⟨?_, rfl⟩
     simp only [vecV, Aiur.Library.Blake3.finalizeState]
     congr 1
-  | k + 1, hk, locals, h, h', r, hs1, hout, ev => by
+  | k + 1, hk, locals, _, _, _, hs7, hout, ev => by
     simp only [finalizeOutputsExpr] at ev
     set idx := 8 - (k + 1)
     obtain ⟨vo, _, evo, kb⟩ := evalExpr_let_bind_inv ev
     obtain ⟨va, vb, _, _, eva, evb, calX⟩ := evalExpr_call2_inv evo
     obtain ⟨vsa, evsa, pra⟩ := evalExpr_index_inv eva
-    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hs1 evsa
-    obtain rfl := Except.ok.inj ((proj_stateV_lo s1 m idx (by omega)).symm.trans pra)
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hs7 evsa
+    obtain rfl := Except.ok.inj ((proj_stateV_lo s7 m idx (by omega)).symm.trans pra)
     obtain ⟨vsb, evsb, prb⟩ := evalExpr_index_inv evb
-    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hs1 evsb
-    obtain rfl := Except.ok.inj ((proj_stateV_lo s1 m (idx + 8) (by omega)).symm.trans prb)
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hs7 evsb
+    obtain rfl := Except.ok.inj ((proj_stateV_lo s7 m (idx + 8) (by omega)).symm.trans prb)
     obtain ⟨rfl, rfl⟩ := eval_u32_xor hc lib calX
-    have hs1' : ((s!"output{idx}", wv (s1[idx]'(by omega) ^^^ s1[idx + 8]'(by omega))) :: locals).find?
-        (·.1 == "s1") = some ("s1", stateV s1 m) := by
-      simp only [List.find?_cons, output_ne_s1 idx (by omega), hs1]
+    have hs7' : ((s!"output{idx}", wv (s7[idx]'(by omega) ^^^ s7[idx + 8]'(by omega))) :: locals).find?
+        (·.1 == "s7") = some ("s7", stateV s7 m) := by
+      simp only [List.find?_cons, output_ne_s7 idx (by omega), hs7]
     have hout' : ∀ i (hi : i < 8 - k),
-        ((s!"output{idx}", wv (s1[idx]'(by omega) ^^^ s1[idx + 8]'(by omega))) :: locals).find?
+        ((s!"output{idx}", wv (s7[idx]'(by omega) ^^^ s7[idx + 8]'(by omega))) :: locals).find?
           (·.1 == s!"output{i}") =
-          some (s!"output{i}", wv (s1[i]'(by omega) ^^^ s1[i + 8]'(by omega))) := by
+          some (s!"output{i}", wv (s7[i]'(by omega) ^^^ s7[i + 8]'(by omega))) := by
       intro i hi
       by_cases hieq : i = idx
       · subst hieq; simp
       · simp only [List.find?_cons, output_ne_output (by omega) (by omega) (Ne.symm hieq),
           hout i (by omega)]
-    exact evalExpr_finalizeOutputs_inv hc lib k (by omega) hs1' hout' kb
-
-include hc lib in
-/-- **`Blake3::compress(stage, state)`**: runs 2 rounds per stage for `stage = 0, 1, 2` and the
-7th round + finalization at `stage = 3`. -/
-theorem eval_compress :
-    ∀ (n : Nat) {k : Nat} {s m : Blake3.Pure.Block} {r : SourceValue F} {h h' : Heap F},
-      k + n = 3 →
-      EvalFn world "Blake3::compress" [.field (k : F), stateV s m] h r h' →
-      r = vecV (Aiur.Library.Blake3.finalizeState (compressRounds (2 * n + 1) s m).1) ∧ h' = h
-  | 0, k, s, m, r, h, h', hk, ev => by
-    have hk3 : k = 3 := by omega
-    subst hk3
-    obtain ⟨_, body⟩ := evalFn_noControl_inv lib.blake3_compress rfl ev
-    obtain ⟨vs1, _, evs1, k1⟩ := evalExpr_let_bind_inv body
-    obtain ⟨vst, _, evst, calCij⟩ := evalExpr_call1_inv evs1
-    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evst
-    obtain ⟨rfl, rfl⟩ := eval_compress_inner_j hc lib calCij
-    obtain ⟨vstage, _, evStage, hbr⟩ := evalExpr_match_lit_wild_inv k1
-    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evStage
-    rcases hbr with ⟨_, hb3⟩ | ⟨hne, _⟩
-    · exact evalExpr_finalizeOutputs_inv hc lib 8 (by omega) (by simp; rfl) (fun i hi => by omega) hb3
-    · exact absurd (by simp) hne
-  | n + 1, k, s, m, r, h, h', hk, ev => by
-    obtain ⟨_, body⟩ := evalFn_noControl_inv lib.blake3_compress rfl ev
-    obtain ⟨vs1, _, evs1, k1⟩ := evalExpr_let_bind_inv body
-    obtain ⟨vst, _, evst, calCij1⟩ := evalExpr_call1_inv evs1
-    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evst
-    obtain ⟨rfl, rfl⟩ := eval_compress_inner_j hc lib calCij1
-    obtain ⟨vstage, _, evStage, hbr⟩ := evalExpr_match_lit_wild_inv k1
-    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evStage
-    rcases hbr with ⟨heq3, _⟩ | ⟨_, hbW⟩
-    · have hk3 : k = 3 := u32Compat_small_inj hc (by omega) (by omega) (by simpa using Value.field.inj heq3)
-      omega
-    · obtain ⟨l1, hdst1, hpres1, k2⟩ :=
-        evalExpr_permuteExpr_inv (dst := "s1") (src := "state") (by decide)
-          permutePairs m (by simp; rfl) (by simp; rfl) hbW
-      rw [foldl_permutePairs] at hdst1
-      obtain ⟨vs2, _, evs2, k3⟩ := evalExpr_let_bind_inv k2
-      obtain ⟨vs1', _, evs1', calCij2⟩ := evalExpr_call1_inv evs2
-      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hdst1 evs1'
-      obtain ⟨rfl, rfl⟩ := eval_compress_inner_j hc lib calCij2
-      have hs1_in : (("s2", stateV (Aiur.Library.Blake3.compressInnerJ
-          (Aiur.Library.Blake3.compressInnerJ s m) (Aiur.Library.Blake3.permute m))
-          (Aiur.Library.Blake3.permute m)) :: l1).find? (·.1 == "s1") =
-          some ("s1", stateV (Aiur.Library.Blake3.compressInnerJ s m) (Aiur.Library.Blake3.permute m)) := by
-        simp [hdst1]
-      obtain ⟨l2, hdst2, hpres2, k4⟩ :=
-        evalExpr_permuteExpr_inv (dst := "s2") (src := "s1") (by decide)
-          permutePairs (Aiur.Library.Blake3.permute m) hs1_in (by simp; rfl) k3
-      rw [foldl_permutePairs] at hdst2
-      obtain ⟨vNextStage, vNextState, _, _, evNS, evNSt, calRec⟩ := evalExpr_call2_inv k4
-      obtain ⟨vk, v1, _, evk, ev1, opAdd⟩ := evalExpr_binary_inv evNS
-      have hstage_in : l2.find? (·.1 == "stage") = some ("stage", .field (k : F)) := by
-        rw [hpres2 "stage" (by decide)]
-        simp only [List.find?_cons, show ("s2" == "stage") = false from by decide]
-        rw [hpres1 "stage" (by decide)]
-        simp
-      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hstage_in evk
-      obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv ev1
-      obtain rfl := binop_add opAdd
-      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hdst2 evNSt
-      have hcast : (k : F) + 1 = ((k + 1 : Nat) : F) := by push_cast; ring
-      rw [hcast] at calRec
-      have ih := eval_compress n (k := k + 1) (by omega) calRec
-      have h2 : 2 * (n + 1) + 1 = (2 * n + 1) + 2 := by omega
-      rw [h2]
-      exact ih
+    exact evalExpr_finalizeOutputs_inv hc lib k (by omega) hs7' hout' kb
 
 private theorem lo_word (c : UInt64) :
     Aiur.Library.Blake3.wordOfBytes (u64b c 0) (u64b c 1) (u64b c 2) (u64b c 3) = c.toUInt32 := by
@@ -3431,14 +3962,15 @@ private theorem evalArgs_append_inv {types : Types} {locals : Environment F Nat}
       exact ⟨_ :: vxs, vys, hm, rfl, .cons hd hxs, hys⟩
 
 include hc lib in
-/-- **`Blake3::compress_init`** computes `Blake3.Pure.compress` on its chaining value,
-16-word message block, 64-bit counter, byte length (`< 256`), and flags (`< 256`). -/
-theorem eval_compress_init {cv : Blake3.Pure.CV} {m : Blake3.Pure.Block} {c : UInt64}
+/-- **`Blake3::compress`** runs all 7 BLAKE3 compression rounds and finalization in one
+branchless row, computing `Blake3.Pure.compress` on its chaining value, 16-word message block,
+64-bit counter, byte length (`< 256`), and flags (`< 256`). -/
+theorem eval_compress {cv : Blake3.Pure.CV} {m : Blake3.Pure.Block} {c : UInt64}
     {len fl : Nat} (hlen : len < 256) (hfl : fl < 256) {r : SourceValue F} {h h' : Heap F}
-    (ev : EvalFn world "Blake3::compress_init"
+    (ev : EvalFn world "Blake3::compress"
       [vecV cv, vecV m, u64v c, .field (len : F), .field (fl : F)] h r h') :
     r = vecV (Blake3.Pure.compress cv m c len.toUInt32 fl.toUInt32) ∧ h' = h := by
-  obtain ⟨_, body⟩ := evalFn_noControl_inv lib.blake3_compress_init rfl ev
+  obtain ⟨_, body⟩ := evalFn_noControl_inv lib.blake3_compress rfl ev
   obtain ⟨viv, _, eviv, k1⟩ := evalExpr_let_bind_inv body
   obtain ⟨rfl, rfl⟩ := eval_iv lib (evalExpr_call0_inv eviv)
   obtain ⟨viv0, _, eviv0, k2⟩ := evalExpr_let_bind_inv k1
@@ -3499,7 +4031,7 @@ theorem eval_compress_init {cv : Blake3.Pure.CV} {m : Blake3.Pure.Block} {c : UI
     obtain ⟨v1, v2, _, rfl, h1, h2⟩ := evalArgs_append_inv h12
     obtain ⟨rfl, rfl⟩ := evalArgs_map_inv (List.range 8)
       (g := fun i => if hi : i < 8 then wv cv[i] else .tuple [])
-      (fun i hi h1 rv h2 ei => by
+      (fun i hi _ _ _ ei => by
         have hilt : i < 8 := List.mem_range.mp hi
         simp only [hilt, ↓reduceDIte]
         obtain ⟨vt, evt, pr⟩ := evalExpr_index_inv ei
@@ -3524,15 +4056,12 @@ theorem eval_compress_init {cv : Blake3.Pure.CV} {m : Blake3.Pure.Block} {c : UI
     obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) e27
     obtain ⟨rfl, rfl⟩ := evalArgs_map_inv (List.range 16)
       (g := fun i => if hi : i < 16 then wv m[i] else .tuple [])
-      (fun i hi h1 rv h2 ei => by
+      (fun i hi _ _ _ ei => by
         have hilt : i < 16 := List.mem_range.mp hi
         simp only [hilt, ↓reduceDIte]
         obtain ⟨vt, evt, pr⟩ := evalExpr_index_inv ei
         obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evt
         exact ⟨(Except.ok.inj ((proj_vecV m i hilt).symm.trans pr)).symm, rfl⟩) h3
-    obtain ⟨v0, vst', _, _, ev0, evst', calComp⟩ := evalExpr_call2_inv k10
-    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv ev0
-    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp only [List.find?_cons, beq_self_eq_true]; rfl) evst'
     have hstEq : Value.tuple
         (((List.range 8).map fun i => if hi : i < 8 then wv (F := F) cv[i] else .tuple []) ++
          [wv Blake3.Pure.iv[0], wv Blake3.Pure.iv[1], wv Blake3.Pure.iv[2], wv Blake3.Pure.iv[3],
@@ -3546,10 +4075,57 @@ theorem eval_compress_init {cv : Blake3.Pure.CV} {m : Blake3.Pure.Block} {c : UI
         ← wv_wordOfBytes (u64b c 4), hi_word]
       simp only [stateV, stateL]
       congr 1
-    rw [hstEq, show (0 : F) = ((0 : Nat) : F) by simp] at calComp
-    obtain ⟨rfl, rfl⟩ := eval_compress hc lib 3 (k := 0) (by rfl) calComp
-    rw [compressRounds_seven, Aiur.Library.Blake3.compress_spec]
-    exact ⟨rfl, rfl⟩
+    rw [hstEq] at k10
+    have hround : ∀ {locals : Environment F Nat} {vName nextName : String}
+        {s m' : Blake3.Pure.Block} {rest : Aiur.Generic.Expr F} {h1 h2 : Heap F}
+        {rv : SourceValue F},
+        locals.find? (·.1 == vName) = some (vName, stateV s m') →
+        EvalExpr world [] locals
+          (.letValue (.bind nextName)
+            (.call "Blake3::permute_state" (some [])
+              [.call "Blake3::compress_inner_j" (some []) [.var vName]]) rest) h1 rv h2 →
+        EvalExpr world []
+          ((nextName, stateV (Aiur.Library.Blake3.compressInnerJ s m')
+            (Aiur.Library.Blake3.permute m')) :: locals)
+          rest h1 rv h2 := by
+      intro locals vName nextName s m' rest h1 h2 rv hloc e
+      obtain ⟨vs, _, evs, kb⟩ := evalExpr_let_bind_inv e
+      obtain ⟨vcij, _, evcij, calPerm⟩ := evalExpr_call1_inv evs
+      obtain ⟨vst, _, evst, calCij⟩ := evalExpr_call1_inv evcij
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hloc evst
+      obtain ⟨rfl, rfl⟩ := eval_compress_inner_j hc lib calCij
+      obtain ⟨rfl, rfl⟩ := eval_permute_state lib calPerm
+      exact kb
+    have k11 := hround (by simp only [List.find?_cons, beq_self_eq_true]; rfl) k10
+    have k12 := hround (by simp only [List.find?_cons, beq_self_eq_true]; rfl) k11
+    have k13 := hround (by simp only [List.find?_cons, beq_self_eq_true]; rfl) k12
+    have k14 := hround (by simp only [List.find?_cons, beq_self_eq_true]; rfl) k13
+    have k15 := hround (by simp only [List.find?_cons, beq_self_eq_true]; rfl) k14
+    have k16 := hround (by simp only [List.find?_cons, beq_self_eq_true]; rfl) k15
+    obtain ⟨vs7, _, evs7, k17⟩ := evalExpr_let_bind_inv k16
+    obtain ⟨vs6, _, evs6, calCij7⟩ := evalExpr_call1_inv evs7
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp only [List.find?_cons, beq_self_eq_true]; rfl) evs6
+    obtain ⟨rfl, rfl⟩ := eval_compress_inner_j hc lib calCij7
+    obtain ⟨rfl, rfl⟩ := evalExpr_finalizeOutputs_inv hc lib 8 (by omega)
+      (by simp only [List.find?_cons, beq_self_eq_true]; rfl) (fun _ hi => by omega) k17
+    exact ⟨congrArg vecV (Aiur.Library.Blake3.compress_spec cv m c len.toUInt32 fl.toUInt32), rfl⟩
+
+include hc lib in
+/-- **`Blake3::compress_init`** computes `Blake3.Pure.compress` on its chaining value,
+16-word message block, 64-bit counter, byte length (`< 256`), and flags (`< 256`). -/
+theorem eval_compress_init {cv : Blake3.Pure.CV} {m : Blake3.Pure.Block} {c : UInt64}
+    {len fl : Nat} (hlen : len < 256) (hfl : fl < 256) {r : SourceValue F} {h h' : Heap F}
+    (ev : EvalFn world "Blake3::compress_init"
+      [vecV cv, vecV m, u64v c, .field (len : F), .field (fl : F)] h r h') :
+    r = vecV (Blake3.Pure.compress cv m c len.toUInt32 fl.toUInt32) ∧ h' = h := by
+  obtain ⟨_, body⟩ := evalFn_noControl_inv lib.blake3_compress_init rfl ev
+  obtain ⟨v0, v1, v2, v3, v4, _, _, _, _, _, e0, e1, e2, e3, e4, cal⟩ := evalExpr_call5_inv body
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) e0
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) e1
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) e2
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) e3
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) e4
+  exact eval_compress hc lib hlen hfl cal
 
 include hc lib in
 /-- `Blake3::compress_init` with flags supplied as a `UInt32` (`fl.toNat < 256`). -/
@@ -5716,10 +6292,11 @@ structure Blake3Contracts (world : World F) : Prop where
   compress_inner_j : ∀ {s m : Blake3.Pure.Block} {r h h'},
     EvalFn world "Blake3::compress_inner_j" [stateV s m] h r h' →
     r = stateV (Aiur.Library.Blake3.compressInnerJ s m) m ∧ h' = h
-  compress : ∀ (n : Nat) {k : Nat} {s m : Blake3.Pure.Block} {r h h'},
-    k + n = 3 →
-    EvalFn world "Blake3::compress" [.field (k : F), stateV s m] h r h' →
-    r = vecV (Aiur.Library.Blake3.finalizeState (compressRounds (2 * n + 1) s m).1) ∧ h' = h
+  compress : ∀ {cv : Blake3.Pure.CV} {m : Blake3.Pure.Block} {c : UInt64}
+    {len fl : Nat}, len < 256 → fl < 256 → ∀ {r h h'},
+    EvalFn world "Blake3::compress"
+      [vecV cv, vecV m, u64v c, .field (len : F), .field (fl : F)] h r h' →
+    r = vecV (Blake3.Pure.compress cv m c len.toUInt32 fl.toUInt32) ∧ h' = h
   compress_init : ∀ {cv : Blake3.Pure.CV} {m : Blake3.Pure.Block} {c : UInt64}
     {len fl : Nat}, len < 256 → fl < 256 → ∀ {r h h'},
     EvalFn world "Blake3::compress_init"

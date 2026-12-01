@@ -55,7 +55,7 @@ module KzgBlake3 {
       block[0], block[1], block[2], block[3], block[4], block[5], block[6], block[7],
       block[8], block[9], block[10], block[11], block[12], block[13], block[14], block[15]
     ];
-    let first = Blake3::compress(0, state);
+    let first = Blake3::compress(cv, block, counter, length, flags);
     let second = rounds(0, state);
     [first[0], first[1], first[2], first[3], first[4], first[5], first[6], first[7], UInt32::xor(second[0], cv[0]), UInt32::xor(second[1], cv[1]), UInt32::xor(second[2], cv[2]), UInt32::xor(second[3], cv[3]), UInt32::xor(second[4], cv[4]), UInt32::xor(second[5], cv[5]), UInt32::xor(second[6], cv[6]), UInt32::xor(second[7], cv[7])]
   }

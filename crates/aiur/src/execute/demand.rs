@@ -126,6 +126,7 @@ pub struct DemandExecution<B: FieldBackend = PrimeField> {
 pub(crate) enum DemandIntercept {
   // BLAKE3
   Blake3Compress,
+  Blake3CompressDirect,
   Blake3HashBlocks {
     stream_cons_tag: u64,
     stream_nil_tag: u64,
@@ -461,6 +462,9 @@ fn detect_intercept<B: FieldBackend>(
     // --- BLAKE3 ---
     "Blake3::compress" if caps.u8_ok && in_w == 129 && out_w == 32 => {
       Some(DemandIntercept::Blake3Compress)
+    },
+    "Blake3::compress" if caps.u8_ok && in_w == 106 && out_w == 32 => {
+      Some(DemandIntercept::Blake3CompressDirect)
     },
     "Blake3::hash_blocks"
       if caps.u8_ok
@@ -1762,6 +1766,51 @@ pub(crate) fn try_intercept<B: FieldBackend>(
         m[i] = w;
       }
       let out = blake3_compress_from_stage(stage, v, m);
+      for (i, w) in out.into_iter().enumerate() {
+        for (j, b) in w.to_le_bytes().into_iter().enumerate() {
+          scratch.intercept_out[i * 4 + j] = field.from_u64(u64::from(b));
+        }
+      }
+      Ok(InterceptOutcome::Handled(32))
+    },
+    DemandIntercept::Blake3CompressDirect => {
+      let mut v = [0u32; 16];
+      let mut m = [0u32; 16];
+      for i in 0..8 {
+        let Some(w) = decode_u32_word(field, &args[i * 4..(i + 1) * 4]) else {
+          return Ok(InterceptOutcome::Fallback);
+        };
+        v[i] = w;
+      }
+      for i in 0..4 {
+        v[8 + i] = u32::from_le_bytes([
+          BLAKE3_IV_BYTES[i * 4],
+          BLAKE3_IV_BYTES[i * 4 + 1],
+          BLAKE3_IV_BYTES[i * 4 + 2],
+          BLAKE3_IV_BYTES[i * 4 + 3],
+        ]);
+      }
+      let (Some(counter_lo), Some(counter_hi), Some(block_len), Some(flags)) = (
+        decode_u32_word(field, &args[96..100]),
+        decode_u32_word(field, &args[100..104]),
+        elem_to_u8(field, args[104]),
+        elem_to_u8(field, args[105]),
+      ) else {
+        return Ok(InterceptOutcome::Fallback);
+      };
+      v[12] = counter_lo;
+      v[13] = counter_hi;
+      v[14] = u32::from(block_len);
+      v[15] = u32::from(flags);
+      for i in 0..16 {
+        let Some(w) =
+          decode_u32_word(field, &args[32 + i * 4..32 + (i + 1) * 4])
+        else {
+          return Ok(InterceptOutcome::Fallback);
+        };
+        m[i] = w;
+      }
+      let out = blake3_compress_from_stage(0, v, m);
       for (i, w) in out.into_iter().enumerate() {
         for (j, b) in w.to_le_bytes().into_iter().enumerate() {
           scratch.intercept_out[i * 4 + j] = field.from_u64(u64::from(b));
@@ -4824,6 +4873,86 @@ mod tests {
         expected
       );
     }
+  }
+
+  #[test]
+  fn blake3_compress_direct_intercept_matches_official_blake3_and_falls_back_on_bad_input()
+  {
+    let cv_ty = Type::Tuple { items: vec![Type::Field; 32] };
+    let block_ty = Type::Tuple { items: vec![Type::Field; 64] };
+    let counter_ty = Type::Tuple { items: vec![Type::Field; 8] };
+    let io_cv = IoType::Tuple { items: vec![IoType::Field; 32] };
+    let io_block = IoType::Tuple { items: vec![IoType::Field; 64] };
+    let io_counter = IoType::Tuple { items: vec![IoType::Field; 8] };
+    let prog = Program {
+      version: VERSION,
+      modulus: GOLDILOCKS,
+      functions: vec![Function {
+        name: "Blake3::compress".into(),
+        params: vec![
+          cv_ty.clone(),
+          block_ty,
+          counter_ty,
+          Type::Field,
+          Type::Field,
+        ],
+        result: cv_ty,
+        registers: 106,
+        code: vec![Instruction::Fail {
+          message: "blake3 compress direct fallback".into(),
+        }],
+      }],
+      enums: vec![],
+      tables: vec![],
+      maps: vec![],
+      entries: vec![Entry {
+        name: "compress".into(),
+        function: 0,
+        inputs: vec![
+          io_cv.clone(),
+          io_block,
+          io_counter,
+          IoType::Field,
+          IoType::Field,
+        ],
+        output: Some(io_cv),
+      }],
+    }
+    .check()
+    .unwrap();
+    let plan = DemandPlan::prepare(&prog, &[]);
+    assert_eq!(plan.intercept_count(), 1);
+    let hints = prog.prepare_hints(&[]).unwrap();
+
+    let mut input = [0u8; 33];
+    for (i, b) in input.iter_mut().enumerate() {
+      *b = u8::try_from((i * 17 + 3) % 256).unwrap();
+    }
+    let mut args = Vec::with_capacity(106);
+    args.extend(BLAKE3_IV_BYTES.iter().map(|&b| u64::from(b)));
+    args.extend(input.iter().map(|&b| u64::from(b)));
+    args.extend(std::iter::repeat_n(0u64, 64 - input.len()));
+    args.extend(std::iter::repeat_n(0u64, 8)); // counter = 0
+    args.push(33); // block_len
+    args.push(11); // CHUNK_START | CHUNK_END | ROOT
+
+    let expected: Vec<u64> =
+      blake3::hash(&input).as_bytes().iter().map(|&b| u64::from(b)).collect();
+    let got = hints.execute_demand("compress", args.clone(), &plan).unwrap();
+    assert_eq!(got.output, expected);
+    assert_eq!(got.stats.intercept_hits, 1);
+
+    let mut bad_len = args.clone();
+    bad_len[104] = 256;
+    assert!(hints.execute_demand("compress", bad_len, &plan).is_err());
+
+    let mut bad_flags = args.clone();
+    bad_flags[105] = 256;
+    assert!(hints.execute_demand("compress", bad_flags, &plan).is_err());
+
+    let mut bad_cv = args;
+    bad_cv[0] = 256;
+    assert!(hints.execute_demand("compress", bad_cv, &plan).is_err());
   }
 
   #[test]

@@ -268,6 +268,18 @@ theorem find_rangePairMap :
     IxVM.coreTables.findMap? "UInt8::range_pair" = some rangePairMap := by
   decide +kernel
 
+theorem find_rawXorMap :
+    IxVM.coreTables.findMap? "UInt8::raw_xor" = some rawXorMap := by
+  decide +kernel
+
+theorem find_rawXorSplit4Map :
+    IxVM.coreTables.findMap? "UInt8::raw_xor_split4" = some rawXorSplit4Map := by
+  decide +kernel
+
+theorem find_rawXorSplit7Map :
+    IxVM.coreTables.findMap? "UInt8::raw_xor_split7" = some rawXorSplit7Map := by
+  decide +kernel
+
 /-- **Any successful `UInt8::from_field` lookup** returns its input, and the input is a byte. -/
 theorem fromField_mapCall_inv {v w : SourceValue F} {h h' : Heap F}
     (hm : mapCall IxVM.source.tables "UInt8::from_field" [v] h = some (w, h')) :
@@ -339,6 +351,125 @@ theorem rangePair_mapCall_inv {v1 v2 w : SourceValue F} {h h' : Heap F}
       List.cons.injEq, and_true] at hv
     rcases hv with ⟨rfl, rfl⟩
     exact ⟨by simp [Constant.toValue, Value.mapAddress], rfl, a, b, ha, hb, rfl, rfl⟩
+
+/-- **Any successful `UInt8::raw_xor` lookup** witnesses that both inputs are bytes and returns
+their XOR. -/
+theorem rawXor_mapCall_inv {v1 v2 w : SourceValue F} {h h' : Heap F}
+    (hm : mapCall IxVM.source.tables "UInt8::raw_xor" [v1, v2] h = some (w, h')) :
+    h' = h ∧ ∃ a b : Nat, a < 256 ∧ b < 256 ∧ v1 = .field (a : F) ∧ v2 = .field (b : F) ∧
+      w = .field ((Nat.xor a b : Nat) : F) := by
+  unfold mapCall at hm
+  cases looked : lookupMap IxVM.source.tables "UInt8::raw_xor" [v1, v2] with
+  | error _ => simp [looked] at hm
+  | ok row =>
+    simp only [looked, Option.some.injEq, Prod.mk.injEq] at hm
+    rcases hm with ⟨hrow, rfl⟩
+    subst hrow
+    obtain ⟨map, key, found, -, -, extracted, mem, -⟩ := Aiur.lookupMap_spec looked
+    change IxVM.coreTables.findMap? "UInt8::raw_xor" = some map at found
+    rw [find_rawXorMap, Option.some.injEq] at found
+    subst found
+    have rows : IxVM.coreTables.mapRows rawXorMap =
+        IxVM.pairInputsTTable.rows.zip IxVM.pairXorsTable.rows := by
+      simp only [Aiur.Program.mapRows, show rawXorMap.input = "UInt8::pair_inputs" from rfl,
+        show rawXorMap.output = "UInt8::pair_xors" from rfl, IxVM.find_pairInputsT,
+        IxVM.find_pairXors]
+    change (key, row) ∈ IxVM.coreTables.mapRows rawXorMap at mem
+    rw [rows] at mem
+    simp only [IxVM.pairInputsTTable, IxVM.pairXorsTable, List.map_map] at mem
+    obtain ⟨p, hp, hkr⟩ := mem_zip_map_iff.mp mem
+    rcases p with ⟨a, b⟩
+    simp only [IxVM.pairInputs, List.mem_flatMap, List.mem_map, List.mem_range,
+      Prod.mk.injEq] at hp
+    obtain ⟨a, ha, b, hb, rfl, rfl⟩ := hp
+    simp only [Function.comp, IxVM.coreRow, IxVM.coreLeaf, List.map,
+      Prod.mk.injEq] at hkr
+    rcases hkr with ⟨rfl, rfl⟩
+    have hv := Aiur.Value.toConstant_spec extracted
+    simp only [Constant.toValue, Value.mapAddress, List.map, Value.tuple.injEq,
+      List.cons.injEq, and_true] at hv
+    rcases hv with ⟨rfl, rfl⟩
+    exact ⟨rfl, a, b, ha, hb, rfl, rfl, by simp [Constant.toValue, Value.mapAddress]⟩
+
+/-- **Any successful `UInt8::raw_xor_split4` lookup** witnesses that both inputs are bytes and
+returns the XOR split into its high nibble and shifted low nibble. -/
+theorem rawXorSplit4_mapCall_inv {v1 v2 w : SourceValue F} {h h' : Heap F}
+    (hm : mapCall IxVM.source.tables "UInt8::raw_xor_split4" [v1, v2] h = some (w, h')) :
+    h' = h ∧ ∃ a b : Nat, a < 256 ∧ b < 256 ∧ v1 = .field (a : F) ∧ v2 = .field (b : F) ∧
+      w = .tuple [.field ((Nat.xor a b / 16 : Nat) : F),
+                  .field (((Nat.xor a b % 16) * 16 : Nat) : F)] := by
+  unfold mapCall at hm
+  cases looked : lookupMap IxVM.source.tables "UInt8::raw_xor_split4" [v1, v2] with
+  | error _ => simp [looked] at hm
+  | ok row =>
+    simp only [looked, Option.some.injEq, Prod.mk.injEq] at hm
+    rcases hm with ⟨hrow, rfl⟩
+    subst hrow
+    obtain ⟨map, key, found, -, -, extracted, mem, -⟩ := Aiur.lookupMap_spec looked
+    change IxVM.coreTables.findMap? "UInt8::raw_xor_split4" = some map at found
+    rw [find_rawXorSplit4Map, Option.some.injEq] at found
+    subst found
+    have rows : IxVM.coreTables.mapRows rawXorSplit4Map =
+        IxVM.pairInputsTTable.rows.zip IxVM.pairXorParts4Table.rows := by
+      simp only [Aiur.Program.mapRows, show rawXorSplit4Map.input = "UInt8::pair_inputs" from rfl,
+        show rawXorSplit4Map.output = "UInt8::pair_xor_parts4" from rfl, IxVM.find_pairInputsT,
+        IxVM.find_pairXorParts4]
+    change (key, row) ∈ IxVM.coreTables.mapRows rawXorSplit4Map at mem
+    rw [rows] at mem
+    simp only [IxVM.pairInputsTTable, IxVM.pairXorParts4Table, List.map_map] at mem
+    obtain ⟨p, hp, hkr⟩ := mem_zip_map_iff.mp mem
+    rcases p with ⟨a, b⟩
+    simp only [IxVM.pairInputs, List.mem_flatMap, List.mem_map, List.mem_range,
+      Prod.mk.injEq] at hp
+    obtain ⟨a, ha, b, hb, rfl, rfl⟩ := hp
+    simp only [Function.comp, IxVM.coreRow, IxVM.coreLeaf, List.map,
+      Prod.mk.injEq] at hkr
+    rcases hkr with ⟨rfl, rfl⟩
+    have hv := Aiur.Value.toConstant_spec extracted
+    simp only [Constant.toValue, Value.mapAddress, List.map, Value.tuple.injEq,
+      List.cons.injEq, and_true] at hv
+    rcases hv with ⟨rfl, rfl⟩
+    exact ⟨rfl, a, b, ha, hb, rfl, rfl, by simp [Constant.toValue, Value.mapAddress]⟩
+
+/-- **Any successful `UInt8::raw_xor_split7` lookup** witnesses that both inputs are bytes and
+returns the XOR split into its top bit and shifted low seven bits. -/
+theorem rawXorSplit7_mapCall_inv {v1 v2 w : SourceValue F} {h h' : Heap F}
+    (hm : mapCall IxVM.source.tables "UInt8::raw_xor_split7" [v1, v2] h = some (w, h')) :
+    h' = h ∧ ∃ a b : Nat, a < 256 ∧ b < 256 ∧ v1 = .field (a : F) ∧ v2 = .field (b : F) ∧
+      w = .tuple [.field ((Nat.xor a b / 128 : Nat) : F),
+                  .field (((Nat.xor a b % 128) * 2 : Nat) : F)] := by
+  unfold mapCall at hm
+  cases looked : lookupMap IxVM.source.tables "UInt8::raw_xor_split7" [v1, v2] with
+  | error _ => simp [looked] at hm
+  | ok row =>
+    simp only [looked, Option.some.injEq, Prod.mk.injEq] at hm
+    rcases hm with ⟨hrow, rfl⟩
+    subst hrow
+    obtain ⟨map, key, found, -, -, extracted, mem, -⟩ := Aiur.lookupMap_spec looked
+    change IxVM.coreTables.findMap? "UInt8::raw_xor_split7" = some map at found
+    rw [find_rawXorSplit7Map, Option.some.injEq] at found
+    subst found
+    have rows : IxVM.coreTables.mapRows rawXorSplit7Map =
+        IxVM.pairInputsTTable.rows.zip IxVM.pairXorParts7Table.rows := by
+      simp only [Aiur.Program.mapRows, show rawXorSplit7Map.input = "UInt8::pair_inputs" from rfl,
+        show rawXorSplit7Map.output = "UInt8::pair_xor_parts7" from rfl, IxVM.find_pairInputsT,
+        IxVM.find_pairXorParts7]
+    change (key, row) ∈ IxVM.coreTables.mapRows rawXorSplit7Map at mem
+    rw [rows] at mem
+    simp only [IxVM.pairInputsTTable, IxVM.pairXorParts7Table, List.map_map] at mem
+    obtain ⟨p, hp, hkr⟩ := mem_zip_map_iff.mp mem
+    rcases p with ⟨a, b⟩
+    simp only [IxVM.pairInputs, List.mem_flatMap, List.mem_map, List.mem_range,
+      Prod.mk.injEq] at hp
+    obtain ⟨a, ha, b, hb, rfl, rfl⟩ := hp
+    simp only [Function.comp, IxVM.coreRow, IxVM.coreLeaf, List.map,
+      Prod.mk.injEq] at hkr
+    rcases hkr with ⟨rfl, rfl⟩
+    have hv := Aiur.Value.toConstant_spec extracted
+    simp only [Constant.toValue, Value.mapAddress, List.map, Value.tuple.injEq,
+      List.cons.injEq, and_true] at hv
+    rcases hv with ⟨rfl, rfl⟩
+    exact ⟨rfl, a, b, ha, hb, rfl, rfl, by simp [Constant.toValue, Value.mapAddress]⟩
 
 theorem fromField_row {x : Nat} (hx : x < 256) :
     lookupMap IxVM.source.tables "UInt8::from_field" ([.field (x : F)] : List (SourceValue F)) =
@@ -446,6 +577,280 @@ theorem u8_join7 {r : SourceValue F} {x0 x1 y0 y1 : F} {h h' : Heap F} {cs : Lis
   obtain rfl := proj_inv (by simp) pr11
   obtain rfl := proj_inv (by simp) pr15
   exact ⟨binop_add op8, rfl⟩
+
+/-! ## Direct inversion helpers for `ObsExpr` -/
+
+theorem obs_find_head {k : String} {v : SourceValue F} {rest : Environment F Nat} :
+    ((k, v) :: rest).find? (·.1 == k) = some (k, v) := by
+  simp [List.find?_cons]
+
+theorem obs_find_tail {k k' : String} {v v' : SourceValue F} {rest : Environment F Nat}
+    (hne : (k' == k) = false) (h : rest.find? (·.1 == k) = some (k, v)) :
+    ((k', v') :: rest).find? (·.1 == k) = some (k, v) := by
+  simp [List.find?_cons, hne, h]
+
+local macro "find_loc" : tactic =>
+  `(tactic| repeat (first | exact obs_find_head | apply obs_find_tail (by decide)))
+
+theorem obsVar_inv {types : Types} {locals : Environment F Nat} {name : String}
+    {v r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
+    (hlook : locals.find? (·.1 == name) = some (name, v))
+    (d : ObsExpr W types locals (.var name) h r h' cs) :
+    r = v ∧ h' = h ∧ cs = [] := by
+  obtain ⟨l, rfl, rfl⟩ := d.var_inv
+  exact ⟨(Prod.mk.inj (Option.some.inj (l.symm.trans hlook))).2, rfl, rfl⟩
+
+theorem obsIdx_inv {types : Types} {locals : Environment F Nat}
+    {name : String} {v r : SourceValue F} {i : Nat} {h h' : Heap F} {cs : List (Call F)}
+    (hlook : locals.find? (·.1 == name) = some (name, v))
+    (d : ObsExpr W types locals (.index (.var name) i) h r h' cs) :
+    projectValue v i = .ok r ∧ h' = h := by
+  obtain ⟨inp, dv, hpr⟩ := d.index_inv
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv hlook dv
+  exact ⟨hpr, rfl⟩
+
+theorem obsLetBind_inv {types : Types} {locals : Environment F Nat}
+    {name : String} {e body : Aiur.Generic.Expr F} {h h' : Heap F} {r : SourceValue F}
+    {cs : List (Call F)}
+    (d : ObsExpr W types locals (.letValue (.bind name) e body) h r h' cs) :
+    ∃ v hm c1 c2, ObsExpr W types locals e h v hm c1 ∧
+      ObsExpr W types ((name, v) :: locals) body hm r h' c2 := by
+  obtain ⟨v, hm, bs, c1, c2, de, hmt, db, -⟩ := d.letValue_inv
+  obtain rfl := matchPattern_bind_inv hmt
+  exact ⟨v, hm, c1, c2, de, db⟩
+
+theorem obsLetWild_inv {types : Types} {locals : Environment F Nat}
+    {e body : Aiur.Generic.Expr F} {h h' : Heap F} {r : SourceValue F} {cs : List (Call F)}
+    (d : ObsExpr W types locals (.letValue .wildcard e body) h r h' cs) :
+    ∃ v hm c1 c2, ObsExpr W types locals e h v hm c1 ∧
+      ObsExpr W types locals body hm r h' c2 := by
+  obtain ⟨v, hm, bs, c1, c2, de, hmt, db, -⟩ := d.letValue_inv
+  obtain rfl := matchPattern_wildcard_inv hmt
+  exact ⟨v, hm, c1, c2, de, db⟩
+
+theorem obsLetTuple2_inv {types : Types} {locals : Environment F Nat}
+    {x0 x1 : String} {e body : Aiur.Generic.Expr F} {h h' : Heap F} {r : SourceValue F}
+    {cs : List (Call F)}
+    (d : ObsExpr W types locals (.letValue (.tuple [.bind x0, .bind x1]) e body) h r h' cs) :
+    ∃ v0 v1 hm c1 c2, ObsExpr W types locals e h (.tuple [v0, v1]) hm c1 ∧
+      ObsExpr W types ((x0, v0) :: (x1, v1) :: locals) body hm r h' c2 := by
+  obtain ⟨v, hm, bs, c1, c2, de, hmt, db, -⟩ := d.letValue_inv
+  cases v with
+  | tuple vs =>
+    rw [matchPattern_tuple] at hmt
+    rcases vs with _ | ⟨v0, _ | ⟨v1, _ | _⟩⟩ <;>
+      simp [matchListWith, matchPattern_bind, bind, Except.bind, pure, Except.pure] at hmt
+    subst hmt
+    exact ⟨v0, v1, hm, c1, c2, de, db⟩
+  | field _ | ptr _ _ | construct _ _ _ =>
+    simp [World.matchPattern, matchPatternWith] at hmt
+
+theorem obsCall0_inv {locals : Environment F Nat} {name : String}
+    {h h' : Heap F} {r : SourceValue F} {cs : List (Call F)}
+    (d : ObsExpr W [] locals (.call name (some []) []) h r h' cs) :
+    ∃ cf, ObsFn W name [] h r h' cf := by
+  obtain ⟨vs, hm, _, cf, args, evf, -⟩ := d.call_inv
+  rw [instanceName_plain_some] at evf
+  obtain ⟨rfl, rfl, rfl⟩ := args.nil_inv
+  exact ⟨cf, evf⟩
+
+theorem obsCall1_inv {locals : Environment F Nat} {name : String}
+    {e0 : Aiur.Generic.Expr F} {h h' : Heap F} {r : SourceValue F} {cs : List (Call F)}
+    (d : ObsExpr W [] locals (.call name (some []) [e0]) h r h' cs) :
+    ∃ v0 hm c0 cf, ObsExpr W [] locals e0 h v0 hm c0 ∧ ObsFn W name [v0] hm r h' cf := by
+  obtain ⟨vs, hm, _, cf, args, evf, -⟩ := d.call_inv
+  rw [instanceName_plain_some] at evf
+  obtain ⟨v0, vs0, h1, c0, _, rfl, d0, a0, -⟩ := args.cons_inv
+  obtain ⟨rfl, rfl, rfl⟩ := a0.nil_inv
+  exact ⟨v0, hm, c0, cf, d0, evf⟩
+
+theorem obsCall2_inv {locals : Environment F Nat} {name : String}
+    {e0 e1 : Aiur.Generic.Expr F} {h h' : Heap F} {r : SourceValue F} {cs : List (Call F)}
+    (d : ObsExpr W [] locals (.call name (some []) [e0, e1]) h r h' cs) :
+    ∃ v0 v1 h1 hm c0 c1 cf,
+      ObsExpr W [] locals e0 h v0 h1 c0 ∧
+      ObsExpr W [] locals e1 h1 v1 hm c1 ∧
+      ObsFn W name [v0, v1] hm r h' cf := by
+  obtain ⟨vs, hm, _, cf, args, evf, -⟩ := d.call_inv
+  rw [instanceName_plain_some] at evf
+  obtain ⟨v0, vs0, h1, c0, _, rfl, d0, a1, -⟩ := args.cons_inv
+  obtain ⟨v1, vs1, h2, c1, _, rfl, d1, a2, -⟩ := a1.cons_inv
+  obtain ⟨rfl, rfl, rfl⟩ := a2.nil_inv
+  exact ⟨v0, v1, h1, hm, c0, c1, cf, d0, d1, evf⟩
+
+theorem obsCall3_inv {locals : Environment F Nat} {name : String}
+    {e0 e1 e2 : Aiur.Generic.Expr F} {h h' : Heap F} {r : SourceValue F} {cs : List (Call F)}
+    (d : ObsExpr W [] locals (.call name (some []) [e0, e1, e2]) h r h' cs) :
+    ∃ v0 v1 v2 h1 h2 hm c0 c1 c2 cf,
+      ObsExpr W [] locals e0 h v0 h1 c0 ∧
+      ObsExpr W [] locals e1 h1 v1 h2 c1 ∧
+      ObsExpr W [] locals e2 h2 v2 hm c2 ∧
+      ObsFn W name [v0, v1, v2] hm r h' cf := by
+  obtain ⟨vs, hm, _, cf, args, evf, -⟩ := d.call_inv
+  rw [instanceName_plain_some] at evf
+  obtain ⟨v0, vs0, h1, c0, _, rfl, d0, a1, -⟩ := args.cons_inv
+  obtain ⟨v1, vs1, h2, c1, _, rfl, d1, a2, -⟩ := a1.cons_inv
+  obtain ⟨v2, vs2, h3, c2, _, rfl, d2, a3, -⟩ := a2.cons_inv
+  obtain ⟨rfl, rfl, rfl⟩ := a3.nil_inv
+  exact ⟨v0, v1, v2, h1, h2, hm, c0, c1, c2, cf, d0, d1, d2, evf⟩
+
+theorem obsCall4_inv {locals : Environment F Nat} {name : String}
+    {e0 e1 e2 e3 : Aiur.Generic.Expr F} {h h' : Heap F} {r : SourceValue F} {cs : List (Call F)}
+    (d : ObsExpr W [] locals (.call name (some []) [e0, e1, e2, e3]) h r h' cs) :
+    ∃ v0 v1 v2 v3 h1 h2 h3 hm c0 c1 c2 c3 cf,
+      ObsExpr W [] locals e0 h v0 h1 c0 ∧
+      ObsExpr W [] locals e1 h1 v1 h2 c1 ∧
+      ObsExpr W [] locals e2 h2 v2 h3 c2 ∧
+      ObsExpr W [] locals e3 h3 v3 hm c3 ∧
+      ObsFn W name [v0, v1, v2, v3] hm r h' cf := by
+  obtain ⟨vs, hm, _, cf, args, evf, -⟩ := d.call_inv
+  rw [instanceName_plain_some] at evf
+  obtain ⟨v0, vs0, h1, c0, _, rfl, d0, a1, -⟩ := args.cons_inv
+  obtain ⟨v1, vs1, h2, c1, _, rfl, d1, a2, -⟩ := a1.cons_inv
+  obtain ⟨v2, vs2, h3, c2, _, rfl, d2, a3, -⟩ := a2.cons_inv
+  obtain ⟨v3, vs3, h4, c3, _, rfl, d3, a4, -⟩ := a3.cons_inv
+  obtain ⟨rfl, rfl, rfl⟩ := a4.nil_inv
+  exact ⟨v0, v1, v2, v3, h1, h2, h3, hm, c0, c1, c2, c3, cf, d0, d1, d2, d3, evf⟩
+
+theorem obsCall5_inv {locals : Environment F Nat} {name : String}
+    {e0 e1 e2 e3 e4 : Aiur.Generic.Expr F} {h h' : Heap F} {r : SourceValue F}
+    {cs : List (Call F)}
+    (d : ObsExpr W [] locals (.call name (some []) [e0, e1, e2, e3, e4]) h r h' cs) :
+    ∃ v0 v1 v2 v3 v4 h1 h2 h3 h4 hm c0 c1 c2 c3 c4 cf,
+      ObsExpr W [] locals e0 h v0 h1 c0 ∧
+      ObsExpr W [] locals e1 h1 v1 h2 c1 ∧
+      ObsExpr W [] locals e2 h2 v2 h3 c2 ∧
+      ObsExpr W [] locals e3 h3 v3 h4 c3 ∧
+      ObsExpr W [] locals e4 h4 v4 hm c4 ∧
+      ObsFn W name [v0, v1, v2, v3, v4] hm r h' cf := by
+  obtain ⟨vs, hm, _, cf, args, evf, -⟩ := d.call_inv
+  rw [instanceName_plain_some] at evf
+  obtain ⟨v0, vs0, h1, c0, _, rfl, d0, a1, -⟩ := args.cons_inv
+  obtain ⟨v1, vs1, h2, c1, _, rfl, d1, a2, -⟩ := a1.cons_inv
+  obtain ⟨v2, vs2, h3, c2, _, rfl, d2, a3, -⟩ := a2.cons_inv
+  obtain ⟨v3, vs3, h4, c3, _, rfl, d3, a4, -⟩ := a3.cons_inv
+  obtain ⟨v4, vs4, h5, c4, _, rfl, d4, a5, -⟩ := a4.cons_inv
+  obtain ⟨rfl, rfl, rfl⟩ := a5.nil_inv
+  exact ⟨v0, v1, v2, v3, v4, h1, h2, h3, h4, hm, c0, c1, c2, c3, c4, cf, d0, d1, d2, d3, d4, evf⟩
+
+theorem obsAssertEq_inv {types : Types} {locals : Environment F Nat}
+    {a : Assertion} {e0 e1 : Aiur.Generic.Expr F} {h h' : Heap F} {r : SourceValue F}
+    {cs : List (Call F)}
+    (d : ObsExpr W types locals (.builtin (.assertEq a) [e0, e1]) h r h' cs) :
+    ∃ v h1 c0 c1, ObsExpr W types locals e0 h v h1 c0 ∧ ObsExpr W types locals e1 h1 v h' c1 := by
+  obtain ⟨vs, args, hap⟩ := d.builtin_inv
+  obtain ⟨v0, vs0, h1, c0, _, rfl, d0, a1, -⟩ := args.cons_inv
+  obtain ⟨v1, vs1, h2, c1, _, rfl, d1, a2, -⟩ := a1.cons_inv
+  obtain ⟨rfl, rfl, rfl⟩ := a2.nil_inv
+  obtain ⟨rfl, -⟩ := Builtin.assertEq_inv hap
+  exact ⟨v0, h1, c0, c1, d0, d1⟩
+
+theorem obsArray4_vars_inv {locals : Environment F Nat}
+    {n0 n1 n2 n3 : String} {v0 v1 v2 v3 r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
+    (h0 : locals.find? (·.1 == n0) = some (n0, v0))
+    (h1 : locals.find? (·.1 == n1) = some (n1, v1))
+    (h2 : locals.find? (·.1 == n2) = some (n2, v2))
+    (h3 : locals.find? (·.1 == n3) = some (n3, v3))
+    (d : ObsExpr W [] locals (.array [.var n0, .var n1, .var n2, .var n3]) h r h' cs) :
+    r = .tuple [v0, v1, v2, v3] ∧ h' = h := by
+  obtain ⟨vs, args, rfl⟩ := d.array_inv
+  obtain ⟨u0, us0, m0, _, _, rfl, d0, a1, -⟩ := args.cons_inv
+  obtain ⟨u1, us1, m1, _, _, rfl, d1, a2, -⟩ := a1.cons_inv
+  obtain ⟨u2, us2, m2, _, _, rfl, d2, a3, -⟩ := a2.cons_inv
+  obtain ⟨u3, us3, m3, _, _, rfl, d3, a4, -⟩ := a3.cons_inv
+  obtain ⟨rfl, rfl, rfl⟩ := a4.nil_inv
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv h0 d0
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv h1 d1
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv h2 d2
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv h3 d3
+  exact ⟨rfl, rfl⟩
+
+/-- **`UInt8::xor_check_right`** checks that its right field operand is a byte and returns
+`(a ^^^ b, b)`. -/
+theorem u8_xorCheckRight {a : UInt8} {x r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
+    (ev : ObsFn W "UInt8::xor_check_right" [bv a, x] h r h' cs) :
+    ∃ b : UInt8, x = bv b ∧ r = .tuple [bv (a ^^^ b), bv b] ∧ h' = h := by
+  have d0 := ObsFn.function_inv (s := IxVM.source) IxVM.UInt8.xor_check_right.lookup
+    (by simp [IxVM.UInt8.xor_check_right, ControlLower.hasControl]) ev
+  change ObsExpr W [] [("a", bv a), ("b", x)]
+    (.tuple [.call "UInt8::raw_xor" (some []) [.var "a", .var "b"], .var "b"]) h r h' cs at d0
+  obtain ⟨vs, dargs, rfl⟩ := d0.tuple_inv
+  obtain ⟨v1, vs1, m1, _, _, rfl, d1, dargs1, -⟩ := dargs.cons_inv
+  obtain ⟨v2, vs2, m2, _, _, rfl, d2, dargs2, -⟩ := dargs1.cons_inv
+  obtain ⟨rfl, rfl, rfl⟩ := dargs2.nil_inv
+  obtain ⟨u1, u2, n1, n2, _, _, _, da1, da2, evm⟩ := obsCall2_inv d1
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv (by find_loc) da1
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv (by find_loc) da2
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv (by find_loc) d2
+  obtain ⟨rfl, a', b', ha', hb', haeq, rfl, rfl⟩ := rawXor_mapCall_inv (obs_map rawXor_none evm)
+  have ha_eq : a.toNat = a' := natCast_byte_inj (byte_lt a) ha' (Value.field.inj haeq)
+  subst ha_eq
+  refine ⟨UInt8.ofNat b', (bv_ofNat hb').symm, ?_, rfl⟩
+  have hx : (a ^^^ UInt8.ofNat b').toNat = Nat.xor a.toNat b' := by
+    rw [UInt8.toNat_xor, toNat_ofNat_lt hb']; rfl
+  simp only [bv, hx, toNat_ofNat_lt hb']
+
+/-- **`UInt8::xor_split4_check_right`** checks that its right field operand is a byte and returns
+`(xor_split4(a, b), b)`. -/
+theorem u8_xorSplit4CheckRight {a : UInt8} {x r : SourceValue F} {h h' : Heap F}
+    {cs : List (Call F)}
+    (ev : ObsFn W "UInt8::xor_split4_check_right" [bv a, x] h r h' cs) :
+    ∃ b : UInt8, x = bv b ∧
+      r = .tuple [.tuple [.field (((a ^^^ b).toNat / 16 : Nat) : F),
+                          .field ((((a ^^^ b).toNat % 16) * 16 : Nat) : F)], bv b] ∧
+      h' = h := by
+  have d0 := ObsFn.function_inv (s := IxVM.source) IxVM.UInt8.xor_split4_check_right.lookup
+    (by simp [IxVM.UInt8.xor_split4_check_right, ControlLower.hasControl]) ev
+  change ObsExpr W [] [("a", bv a), ("b", x)]
+    (.tuple [.call "UInt8::raw_xor_split4" (some []) [.var "a", .var "b"], .var "b"])
+    h r h' cs at d0
+  obtain ⟨vs, dargs, rfl⟩ := d0.tuple_inv
+  obtain ⟨v1, vs1, m1, _, _, rfl, d1, dargs1, -⟩ := dargs.cons_inv
+  obtain ⟨v2, vs2, m2, _, _, rfl, d2, dargs2, -⟩ := dargs1.cons_inv
+  obtain ⟨rfl, rfl, rfl⟩ := dargs2.nil_inv
+  obtain ⟨u1, u2, n1, n2, _, _, _, da1, da2, evm⟩ := obsCall2_inv d1
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv (by find_loc) da1
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv (by find_loc) da2
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv (by find_loc) d2
+  obtain ⟨rfl, a', b', ha', hb', haeq, rfl, rfl⟩ :=
+    rawXorSplit4_mapCall_inv (obs_map rawXorSplit4_none evm)
+  have ha_eq : a.toNat = a' := natCast_byte_inj (byte_lt a) ha' (Value.field.inj haeq)
+  subst ha_eq
+  refine ⟨UInt8.ofNat b', (bv_ofNat hb').symm, ?_, rfl⟩
+  have hx : (a ^^^ UInt8.ofNat b').toNat = Nat.xor a.toNat b' := by
+    rw [UInt8.toNat_xor, toNat_ofNat_lt hb']; rfl
+  simp only [bv, hx, toNat_ofNat_lt hb']
+
+/-- **`UInt8::xor_split7_check_right`** checks that its right field operand is a byte and returns
+`(xor_split7(a, b), b)`. -/
+theorem u8_xorSplit7CheckRight {a : UInt8} {x r : SourceValue F} {h h' : Heap F}
+    {cs : List (Call F)}
+    (ev : ObsFn W "UInt8::xor_split7_check_right" [bv a, x] h r h' cs) :
+    ∃ b : UInt8, x = bv b ∧
+      r = .tuple [.tuple [.field (((a ^^^ b).toNat / 128 : Nat) : F),
+                          .field ((((a ^^^ b).toNat % 128) * 2 : Nat) : F)], bv b] ∧
+      h' = h := by
+  have d0 := ObsFn.function_inv (s := IxVM.source) IxVM.UInt8.xor_split7_check_right.lookup
+    (by simp [IxVM.UInt8.xor_split7_check_right, ControlLower.hasControl]) ev
+  change ObsExpr W [] [("a", bv a), ("b", x)]
+    (.tuple [.call "UInt8::raw_xor_split7" (some []) [.var "a", .var "b"], .var "b"])
+    h r h' cs at d0
+  obtain ⟨vs, dargs, rfl⟩ := d0.tuple_inv
+  obtain ⟨v1, vs1, m1, _, _, rfl, d1, dargs1, -⟩ := dargs.cons_inv
+  obtain ⟨v2, vs2, m2, _, _, rfl, d2, dargs2, -⟩ := dargs1.cons_inv
+  obtain ⟨rfl, rfl, rfl⟩ := dargs2.nil_inv
+  obtain ⟨u1, u2, n1, n2, _, _, _, da1, da2, evm⟩ := obsCall2_inv d1
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv (by find_loc) da1
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv (by find_loc) da2
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv (by find_loc) d2
+  obtain ⟨rfl, a', b', ha', hb', haeq, rfl, rfl⟩ :=
+    rawXorSplit7_mapCall_inv (obs_map rawXorSplit7_none evm)
+  have ha_eq : a.toNat = a' := natCast_byte_inj (byte_lt a) ha' (Value.field.inj haeq)
+  subst ha_eq
+  refine ⟨UInt8.ofNat b', (bv_ofNat hb').symm, ?_, rfl⟩
+  have hx : (a ^^^ UInt8.ofNat b').toNat = Nat.xor a.toNat b' := by
+    rw [UInt8.toNat_xor, toNat_ofNat_lt hb']; rfl
+  simp only [bv, hx, toNat_ofNat_lt hb']
 
 /-! ## `UInt32` -/
 
@@ -749,6 +1154,520 @@ theorem u32_xor_rotr7 {a b : UInt32} {r : SourceValue F} {h h' : Heap F} {cs : L
   refine ⟨?_, ?_, ?_, ?_⟩ <;>
   · rw [toNat_ofNat_lt (Aiur.Library.U32.joined_seven_bits_lt (byte_lt _) (byte_lt _))]
     first | (push_cast; ring) | push_cast | simp
+
+/-! ## Fused `UInt32` add/XOR-rotate primitives -/
+
+private def u32WordFieldsExpr (v : String) : Aiur.Generic.Expr F :=
+  .array
+    [.call "UInt8::to_field" (some []) [.index (.var v) 0],
+     .call "UInt8::to_field" (some []) [.index (.var v) 1],
+     .call "UInt8::to_field" (some []) [.index (.var v) 2],
+     .call "UInt8::to_field" (some []) [.index (.var v) 3]]
+
+private theorem obsWordFields_heap {locals : Environment F Nat} {v : String} {w : UInt32}
+    (hv : locals.find? (·.1 == v) = some (v, wv w))
+    {h h' : Heap F} {r : SourceValue F} {cs : List (Call F)}
+    (d : ObsExpr W [] locals (u32WordFieldsExpr v) h r h' cs) : h' = h := by
+  obtain ⟨vs, dargs, -⟩ := d.array_inv
+  obtain ⟨v0, vs0, h1, _, _, rfl, d0, a1, -⟩ := dargs.cons_inv
+  obtain ⟨v1, vs1, h2, _, _, rfl, d1, a2, -⟩ := a1.cons_inv
+  obtain ⟨v2, vs2, h3, _, _, rfl, d2, a3, -⟩ := a2.cons_inv
+  obtain ⟨v3, vs3, h4, _, _, rfl, d3, a4, -⟩ := a3.cons_inv
+  obtain ⟨rfl, rfl, rfl⟩ := a4.nil_inv
+  have step : ∀ {i : Nat} {ha hb : Heap F} {u : SourceValue F} {c : List (Call F)},
+      ObsExpr W [] locals (.call "UInt8::to_field" (some []) [.index (.var v) i]) ha u hb c →
+      hb = ha := by
+    intro i ha hb u c dc
+    obtain ⟨u0, hm, _, _, di, evc⟩ := obsCall1_inv dc
+    obtain ⟨-, rfl⟩ := obsIdx_inv hv di
+    exact (u8_toField evc).2
+  rw [step d3, step d2, step d1, step d0]
+
+private theorem proj_wv {w : UInt32} {i : Nat} (hi : i < 4) :
+    projectValue (wv w : SourceValue F) i = .ok (bv (Blake3.Pure.wordBytes w)[i]) := by
+  rcases (show i = 0 ∨ i = 1 ∨ i = 2 ∨ i = 3 by omega) with rfl | rfl | rfl | rfl <;> rfl
+
+private theorem obsXorCheckStep_inv {locals : Environment F Nat}
+    {d : UInt32} {rawV : SourceValue F} {i : Nat} (hi : i < 4)
+    {xi ri : String} {body : Aiur.Generic.Expr F} {h h' : Heap F} {r : SourceValue F}
+    {cs : List (Call F)}
+    (hd : locals.find? (·.1 == "d") = some ("d", wv d))
+    (hraw : locals.find? (·.1 == "raw") = some ("raw", rawV))
+    (ev : ObsExpr W [] locals
+      (.letValue (.tuple [.bind xi, .bind ri])
+        (.call "UInt8::xor_check_right" (some []) [.index (.var "d") i, .index (.var "raw") i])
+        body) h r h' cs) :
+    ∃ (b : UInt8) (c' : List (Call F)),
+      ObsExpr W [] ((xi, bv ((Blake3.Pure.wordBytes d)[i] ^^^ b)) :: (ri, bv b) :: locals)
+        body h r h' c' := by
+  obtain ⟨vx, vr, hm, _, c2, dc, db⟩ := obsLetTuple2_inv ev
+  obtain ⟨u0, u1, h1, h2, _, _, _, du0, du1, evc⟩ := obsCall2_inv dc
+  obtain ⟨pr0, rfl⟩ := obsIdx_inv hd du0
+  obtain rfl := ok_inj ((proj_wv (w := d) hi).symm.trans pr0)
+  obtain ⟨-, rfl⟩ := obsIdx_inv hraw du1
+  obtain ⟨b, -, hr, rfl⟩ := u8_xorCheckRight evc
+  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hr
+  rcases hr with ⟨rfl, rfl⟩
+  exact ⟨b, c2, db⟩
+
+private def u32Add3XorRotrBody (o0 o1 o2 o3 : String) : Aiur.Generic.Expr F :=
+  .letValue (.bind "raw")
+    (.hint (.array .field 4)
+      (.tuple [u32WordFieldsExpr "a", u32WordFieldsExpr "b", u32WordFieldsExpr "c"]) "u32.add3") <|
+  .letValue (.tuple [.bind "x0", .bind "r0"])
+    (.call "UInt8::xor_check_right" (some []) [.index (.var "d") 0, .index (.var "raw") 0]) <|
+  .letValue (.tuple [.bind "x1", .bind "r1"])
+    (.call "UInt8::xor_check_right" (some []) [.index (.var "d") 1, .index (.var "raw") 1]) <|
+  .letValue (.tuple [.bind "x2", .bind "r2"])
+    (.call "UInt8::xor_check_right" (some []) [.index (.var "d") 2, .index (.var "raw") 2]) <|
+  .letValue (.tuple [.bind "x3", .bind "r3"])
+    (.call "UInt8::xor_check_right" (some []) [.index (.var "d") 3, .index (.var "raw") 3]) <|
+  .letValue (.bind "result") (.array [.var "r0", .var "r1", .var "r2", .var "r3"]) <|
+  .letValue (.bind "carry")
+    (.binary .div
+      (.binary .sub
+        (.binary .add
+          (.binary .add (.call "UInt32::compact" (some []) [.var "a"])
+                        (.call "UInt32::compact" (some []) [.var "b"]))
+          (.call "UInt32::compact" (some []) [.var "c"]))
+        (.call "UInt32::compact" (some []) [.var "result"]))
+      (.literal (4294967296 : F))) <|
+  .letValue .wildcard
+    (.builtin (.assertEq { message := some "u32 add3 carry", runtimeCheck := false })
+      [.binary .mul
+         (.binary .mul (.var "carry") (.binary .sub (.var "carry") (.literal (1 : F))))
+         (.binary .sub (.var "carry") (.literal (2 : F))),
+       .literal (0 : F)]) <|
+  .tuple [.var "result", .array [.var o0, .var o1, .var o2, .var o3]]
+
+private theorem obsExpr_u32Add3XorRotr_inv {a b c d : UInt32} {o0 o1 o2 o3 : String}
+    {r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
+    (d0 : ObsExpr W [] [("a", wv a), ("b", wv b), ("c", wv c), ("d", wv d)]
+      (u32Add3XorRotrBody o0 o1 o2 o3) h r h' cs) :
+    ∃ (r0 r1 r2 r3 : UInt8) (v2 rawV : SourceValue F) (carF : F) (cr : List (Call F)),
+      wordOfBytes r0 r1 r2 r3 = a + b + c ∧
+      r = .tuple [wv (a + b + c), v2] ∧
+      ObsExpr W []
+        (("carry", .field carF) :: ("result", w4 r0 r1 r2 r3) ::
+         ("x3", bv ((Blake3.Pure.wordBytes d)[3] ^^^ r3)) :: ("r3", bv r3) ::
+         ("x2", bv ((Blake3.Pure.wordBytes d)[2] ^^^ r2)) :: ("r2", bv r2) ::
+         ("x1", bv ((Blake3.Pure.wordBytes d)[1] ^^^ r1)) :: ("r1", bv r1) ::
+         ("x0", bv ((Blake3.Pure.wordBytes d)[0] ^^^ r0)) :: ("r0", bv r0) ::
+         ("raw", rawV) :: [("a", wv a), ("b", wv b), ("c", wv c), ("d", wv d)])
+        (.array [.var o0, .var o1, .var o2, .var o3]) h v2 h' cr := by
+  unfold u32Add3XorRotrBody at d0
+  obtain ⟨rawV, h1, _, _, dhint, d1⟩ := obsLetBind_inv d0
+  obtain ⟨_, _, dkey, -, -⟩ := dhint.hint_inv
+  obtain ⟨_, dtargs, -⟩ := dkey.tuple_inv
+  obtain ⟨_, _, h1a, _, _, rfl, dwfa, dt1, -⟩ := dtargs.cons_inv
+  obtain ⟨_, _, h1b, _, _, rfl, dwfb, dt2, -⟩ := dt1.cons_inv
+  obtain ⟨_, _, h1c, _, _, rfl, dwfc, dt3, -⟩ := dt2.cons_inv
+  obtain ⟨rfl, rfl, rfl⟩ := dt3.nil_inv
+  have h1a_eq := obsWordFields_heap (by find_loc) dwfa
+  have h1b_eq := obsWordFields_heap (by find_loc) dwfb
+  have h1c_eq := obsWordFields_heap (by find_loc) dwfc
+  subst h1a_eq h1b_eq h1c_eq
+  obtain ⟨r0, _, d2⟩ := obsXorCheckStep_inv (i := 0) (by decide) (by find_loc) (by find_loc) d1
+  obtain ⟨r1, _, d3⟩ := obsXorCheckStep_inv (i := 1) (by decide) (by find_loc) (by find_loc) d2
+  obtain ⟨r2, _, d4⟩ := obsXorCheckStep_inv (i := 2) (by decide) (by find_loc) (by find_loc) d3
+  obtain ⟨r3, _, d5⟩ := obsXorCheckStep_inv (i := 3) (by decide) (by find_loc) (by find_loc) d4
+  obtain ⟨resV, hres, _, _, dres, d6⟩ := obsLetBind_inv d5
+  obtain ⟨rfl, rfl⟩ := obsArray4_vars_inv (by find_loc) (by find_loc) (by find_loc) (by find_loc) dres
+  obtain ⟨carV, hcar, _, _, dcar, d7⟩ := obsLetBind_inv d6
+  obtain ⟨xdiv, ydiv, hdiv, _, _, dsub, d429, opdiv, -⟩ := dcar.binary_inv
+  obtain ⟨xsub, ysub, hsub, _, _, dadd2, dcr, opsub, -⟩ := dsub.binary_inv
+  obtain ⟨xadd2, yadd2, hadd2, _, _, dadd1, dcc, opadd2, -⟩ := dadd2.binary_inv
+  obtain ⟨xadd1, yadd1, hadd1, _, _, dca, dcb, opadd1, -⟩ := dadd1.binary_inv
+  obtain ⟨va, ha1, _, _, dva, eva⟩ := obsCall1_inv dca
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv (by find_loc) dva
+  obtain ⟨rfl, rfl⟩ := u32_compact_wv eva
+  obtain ⟨vb, hb1, _, _, dvb, evb⟩ := obsCall1_inv dcb
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv (by find_loc) dvb
+  obtain ⟨rfl, rfl⟩ := u32_compact_wv evb
+  obtain rfl := binop_add opadd1
+  obtain ⟨vc, hc1, _, _, dvc, evc⟩ := obsCall1_inv dcc
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv (by find_loc) dvc
+  obtain ⟨rfl, rfl⟩ := u32_compact_wv evc
+  obtain rfl := binop_add opadd2
+  obtain ⟨vr, hr1, _, _, dvr, evr⟩ := obsCall1_inv dcr
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv (v := w4 r0 r1 r2 r3) (by find_loc) dvr
+  obtain ⟨rfl, rfl⟩ := u32_compact evr
+  obtain rfl := binop_sub opsub
+  obtain ⟨rfl, rfl, rfl⟩ := d429.literal_inv
+  obtain rfl := binop_div base_ne_zero opdiv
+  obtain ⟨_, hass, _, _, dass, d8⟩ := obsLetWild_inv d7
+  obtain ⟨veq, heq1, _, _, dlhs, drhs⟩ := obsAssertEq_inv dass
+  obtain ⟨rfl, rfl, rfl⟩ := drhs.literal_inv
+  obtain ⟨xm2, ym2, hm2, _, _, dmul1, dsub2, opmul2, -⟩ := dlhs.binary_inv
+  obtain ⟨xm1, ym1, hm1, _, _, dcv1, dsub1, opmul1, -⟩ := dmul1.binary_inv
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv obs_find_head dcv1
+  obtain ⟨xs1, ys1, hs1, _, _, dcv2, dlit1, opsub1, -⟩ := dsub1.binary_inv
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv obs_find_head dcv2
+  obtain ⟨rfl, rfl, rfl⟩ := dlit1.literal_inv
+  obtain rfl := binop_sub opsub1
+  obtain rfl := binop_mul opmul1
+  obtain ⟨xs2, ys2, hs2, _, _, dcv3, dlit2, opsub2, -⟩ := dsub2.binary_inv
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv obs_find_head dcv3
+  obtain ⟨rfl, rfl, rfl⟩ := dlit2.literal_inv
+  obtain rfl := binop_sub opsub2
+  have hzero := binop_mul opmul2
+  have hc := (Value.field.inj hzero).symm
+  have key := (Aiur.Library.U32.add3_words_check_iff Aiur.Library.U32.Goldilocks.compatible
+    (word_lt a) (word_lt b) (word_lt c) (word_lt (wordOfBytes r0 r1 r2 r3))).1
+    (by first | exact hc | simpa [Aiur.Library.U32.base] using hc)
+  have hw : wordOfBytes r0 r1 r2 r3 = a + b + c := by
+    apply UInt32.ext
+    rw [key, UInt32.toNat_add, UInt32.toNat_add]
+    first
+    | (simp only [Aiur.Library.U32.base]; omega)
+    | (norm_num [Aiur.Library.U32.base]; omega)
+    | (simp [Aiur.Library.U32.base, Nat.add_mod])
+    | (rw [Nat.add_mod (_ % _), Nat.mod_mod, ← Nat.add_mod]; rfl)
+  obtain ⟨vs, dargs, rfl⟩ := d8.tuple_inv
+  obtain ⟨v1, vs1, m1, _, _, rfl, dvres, dargs1, -⟩ := dargs.cons_inv
+  obtain ⟨v2, vs2, m2, _, _, rfl, darr, dargs2, -⟩ := dargs1.cons_inv
+  obtain ⟨rfl, rfl, rfl⟩ := dargs2.nil_inv
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv (v := w4 r0 r1 r2 r3) (by find_loc) dvres
+  have hw4 : w4 r0 r1 r2 r3 = (wv (a + b + c) : SourceValue F) := by
+    rw [← hw, wv_wordOfBytes]
+  exact ⟨r0, r1, r2, r3, v2, rawV, _, _, hw, congrArg (fun x => Value.tuple [x, v2]) hw4, darr⟩
+
+/-- **`UInt32::add3_xor_rotr16`** computes `(a + b + c, rotateRight (d ^^^ (a + b + c)) 16)`. -/
+theorem u32_add3_xor_rotr16 {a b c d : UInt32} {r : SourceValue F} {h h' : Heap F}
+    {cs : List (Call F)}
+    (ev : ObsFn W "UInt32::add3_xor_rotr16" [wv a, wv b, wv c, wv d] h r h' cs) :
+    r = .tuple [wv (a + b + c), wv (Blake3.Pure.rotateRight (d ^^^ (a + b + c)) 16)] ∧
+      h' = h := by
+  have d0 := ObsFn.function_inv (s := IxVM.source) IxVM.UInt32.add3_xor_rotr16.lookup
+    (by simp [IxVM.UInt32.add3_xor_rotr16, ControlLower.hasControl]) ev
+  change ObsExpr W [] [("a", wv a), ("b", wv b), ("c", wv c), ("d", wv d)]
+    (u32Add3XorRotrBody "x2" "x3" "x0" "x1") h r h' cs at d0
+  obtain ⟨r0, r1, r2, r3, v2, _, _, _, hw, rfl, darr⟩ := obsExpr_u32Add3XorRotr_inv d0
+  obtain ⟨rfl, rfl⟩ := obsArray4_vars_inv (by find_loc) (by find_loc) (by find_loc) (by find_loc) darr
+  have hrot : w4 ((Blake3.Pure.wordBytes d)[2] ^^^ r2) ((Blake3.Pure.wordBytes d)[3] ^^^ r3)
+      ((Blake3.Pure.wordBytes d)[0] ^^^ r0) ((Blake3.Pure.wordBytes d)[1] ^^^ r1) =
+      wv (Blake3.Pure.rotateRight (d ^^^ (a + b + c)) 16) := by
+    rw [← wv_wordOfBytes, ← Aiur.Library.Blake3.rotr16_spec, ← Aiur.Library.Blake3.xor_spec,
+      wv_bytes, hw]
+  exact ⟨congrArg (fun x => Value.tuple [wv (a + b + c), x]) hrot, rfl⟩
+
+/-- **`UInt32::add3_xor_rotr8`** computes `(a + b + c, rotateRight (d ^^^ (a + b + c)) 8)`. -/
+theorem u32_add3_xor_rotr8 {a b c d : UInt32} {r : SourceValue F} {h h' : Heap F}
+    {cs : List (Call F)}
+    (ev : ObsFn W "UInt32::add3_xor_rotr8" [wv a, wv b, wv c, wv d] h r h' cs) :
+    r = .tuple [wv (a + b + c), wv (Blake3.Pure.rotateRight (d ^^^ (a + b + c)) 8)] ∧
+      h' = h := by
+  have d0 := ObsFn.function_inv (s := IxVM.source) IxVM.UInt32.add3_xor_rotr8.lookup
+    (by simp [IxVM.UInt32.add3_xor_rotr8, ControlLower.hasControl]) ev
+  change ObsExpr W [] [("a", wv a), ("b", wv b), ("c", wv c), ("d", wv d)]
+    (u32Add3XorRotrBody "x1" "x2" "x3" "x0") h r h' cs at d0
+  obtain ⟨r0, r1, r2, r3, v2, _, _, _, hw, rfl, darr⟩ := obsExpr_u32Add3XorRotr_inv d0
+  obtain ⟨rfl, rfl⟩ := obsArray4_vars_inv (by find_loc) (by find_loc) (by find_loc) (by find_loc) darr
+  have hrot : w4 ((Blake3.Pure.wordBytes d)[1] ^^^ r1) ((Blake3.Pure.wordBytes d)[2] ^^^ r2)
+      ((Blake3.Pure.wordBytes d)[3] ^^^ r3) ((Blake3.Pure.wordBytes d)[0] ^^^ r0) =
+      wv (Blake3.Pure.rotateRight (d ^^^ (a + b + c)) 8) := by
+    rw [← wv_wordOfBytes, ← Aiur.Library.Blake3.rotr8_spec, ← Aiur.Library.Blake3.xor_spec,
+      wv_bytes, hw]
+  exact ⟨congrArg (fun x => Value.tuple [wv (a + b + c), x]) hrot, rfl⟩
+
+private theorem obsXorSplit4CheckStep_inv {locals : Environment F Nat}
+    {b : UInt32} {rawV : SourceValue F} {i : Nat} (hi : i < 4)
+    {pi ri : String} {body : Aiur.Generic.Expr F} {h h' : Heap F} {r : SourceValue F}
+    {cs : List (Call F)}
+    (hb : locals.find? (·.1 == "b") = some ("b", wv b))
+    (hraw : locals.find? (·.1 == "raw") = some ("raw", rawV))
+    (ev : ObsExpr W [] locals
+      (.letValue (.tuple [.bind pi, .bind ri])
+        (.call "UInt8::xor_split4_check_right" (some []) [.index (.var "b") i, .index (.var "raw") i])
+        body) h r h' cs) :
+    ∃ (x : UInt8) (c' : List (Call F)),
+      ObsExpr W []
+        ((pi, .tuple [.field ((((Blake3.Pure.wordBytes b)[i] ^^^ x).toNat / 16 : Nat) : F),
+                      .field (((((Blake3.Pure.wordBytes b)[i] ^^^ x).toNat % 16) * 16 : Nat) : F)]) ::
+         (ri, bv x) :: locals) body h r h' c' := by
+  obtain ⟨vp, vr, hm, _, c2, dc, db⟩ := obsLetTuple2_inv ev
+  obtain ⟨u0, u1, h1, h2, _, _, _, du0, du1, evc⟩ := obsCall2_inv dc
+  obtain ⟨pr0, rfl⟩ := obsIdx_inv hb du0
+  obtain rfl := ok_inj ((proj_wv (w := b) hi).symm.trans pr0)
+  obtain ⟨-, rfl⟩ := obsIdx_inv hraw du1
+  obtain ⟨x, -, hr, rfl⟩ := u8_xorSplit4CheckRight evc
+  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hr
+  rcases hr with ⟨rfl, rfl⟩
+  exact ⟨x, c2, db⟩
+
+private theorem obsXorSplit7CheckStep_inv {locals : Environment F Nat}
+    {b : UInt32} {rawV : SourceValue F} {i : Nat} (hi : i < 4)
+    {pi ri : String} {body : Aiur.Generic.Expr F} {h h' : Heap F} {r : SourceValue F}
+    {cs : List (Call F)}
+    (hb : locals.find? (·.1 == "b") = some ("b", wv b))
+    (hraw : locals.find? (·.1 == "raw") = some ("raw", rawV))
+    (ev : ObsExpr W [] locals
+      (.letValue (.tuple [.bind pi, .bind ri])
+        (.call "UInt8::xor_split7_check_right" (some []) [.index (.var "b") i, .index (.var "raw") i])
+        body) h r h' cs) :
+    ∃ (x : UInt8) (c' : List (Call F)),
+      ObsExpr W []
+        ((pi, .tuple [.field ((((Blake3.Pure.wordBytes b)[i] ^^^ x).toNat / 128 : Nat) : F),
+                      .field (((((Blake3.Pure.wordBytes b)[i] ^^^ x).toNat % 128) * 2 : Nat) : F)]) ::
+         (ri, bv x) :: locals) body h r h' c' := by
+  obtain ⟨vp, vr, hm, _, c2, dc, db⟩ := obsLetTuple2_inv ev
+  obtain ⟨u0, u1, h1, h2, _, _, _, du0, du1, evc⟩ := obsCall2_inv dc
+  obtain ⟨pr0, rfl⟩ := obsIdx_inv hb du0
+  obtain rfl := ok_inj ((proj_wv (w := b) hi).symm.trans pr0)
+  obtain ⟨-, rfl⟩ := obsIdx_inv hraw du1
+  obtain ⟨x, -, hr, rfl⟩ := u8_xorSplit7CheckRight evc
+  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hr
+  rcases hr with ⟨rfl, rfl⟩
+  exact ⟨x, c2, db⟩
+
+private def u32Add2TailExpr (rotExpr : Aiur.Generic.Expr F) : Aiur.Generic.Expr F :=
+  .letValue (.bind "result") (.array [.var "r0", .var "r1", .var "r2", .var "r3"]) <|
+  .letValue (.bind "carry")
+    (.binary .div
+      (.binary .sub
+        (.binary .add (.call "UInt32::compact" (some []) [.var "c"])
+                      (.call "UInt32::compact" (some []) [.var "d"]))
+        (.call "UInt32::compact" (some []) [.var "result"]))
+      (.literal (4294967296 : F))) <|
+  .letValue .wildcard
+    (.builtin (.assertEq { message := some "u32 add carry", runtimeCheck := false })
+      [.binary .mul (.var "carry") (.binary .sub (.var "carry") (.literal (1 : F))),
+       .literal (0 : F)]) <|
+  .tuple [.var "result", rotExpr]
+
+private theorem obsAdd2Tail_inv {locals : Environment F Nat}
+    {c d : UInt32} {r0 r1 r2 r3 : UInt8} {rotExpr : Aiur.Generic.Expr F}
+    {h h' : Heap F} {r : SourceValue F} {cs : List (Call F)}
+    (hc_loc : locals.find? (·.1 == "c") = some ("c", wv c))
+    (hd_loc : locals.find? (·.1 == "d") = some ("d", wv d))
+    (hr0 : locals.find? (·.1 == "r0") = some ("r0", bv r0))
+    (hr1 : locals.find? (·.1 == "r1") = some ("r1", bv r1))
+    (hr2 : locals.find? (·.1 == "r2") = some ("r2", bv r2))
+    (hr3 : locals.find? (·.1 == "r3") = some ("r3", bv r3))
+    (d5 : ObsExpr W [] locals (u32Add2TailExpr rotExpr) h r h' cs) :
+    ∃ (v2 : SourceValue F) (carF : F) (cr : List (Call F)),
+      wordOfBytes r0 r1 r2 r3 = c + d ∧
+      r = .tuple [wv (c + d), v2] ∧
+      ObsExpr W [] (("carry", .field carF) :: ("result", w4 r0 r1 r2 r3) :: locals)
+        rotExpr h v2 h' cr := by
+  unfold u32Add2TailExpr at d5
+  obtain ⟨resV, hres, _, _, dres, d6⟩ := obsLetBind_inv d5
+  obtain ⟨rfl, rfl⟩ := obsArray4_vars_inv hr0 hr1 hr2 hr3 dres
+  obtain ⟨carV, hcar, _, _, dcar, d7⟩ := obsLetBind_inv d6
+  obtain ⟨xdiv, ydiv, hdiv, _, _, dsub, d429, opdiv, -⟩ := dcar.binary_inv
+  obtain ⟨xsub, ysub, hsub, _, _, dadd, dcr, opsub, -⟩ := dsub.binary_inv
+  obtain ⟨xadd, yadd, hadd, _, _, dcc, dcd, opadd, -⟩ := dadd.binary_inv
+  obtain ⟨vc, hc1, _, _, dvc, evc⟩ := obsCall1_inv dcc
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv (obs_find_tail (by decide) hc_loc) dvc
+  obtain ⟨rfl, rfl⟩ := u32_compact_wv evc
+  obtain ⟨vd, hd1, _, _, dvd, evd⟩ := obsCall1_inv dcd
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv (obs_find_tail (by decide) hd_loc) dvd
+  obtain ⟨rfl, rfl⟩ := u32_compact_wv evd
+  obtain rfl := binop_add opadd
+  obtain ⟨vr, hr1', _, _, dvr, evr⟩ := obsCall1_inv dcr
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv (v := w4 r0 r1 r2 r3) obs_find_head dvr
+  obtain ⟨rfl, rfl⟩ := u32_compact evr
+  obtain rfl := binop_sub opsub
+  obtain ⟨rfl, rfl, rfl⟩ := d429.literal_inv
+  obtain rfl := binop_div base_ne_zero opdiv
+  obtain ⟨_, hass, _, _, dass, d8⟩ := obsLetWild_inv d7
+  obtain ⟨veq, heq1, _, _, dlhs, drhs⟩ := obsAssertEq_inv dass
+  obtain ⟨rfl, rfl, rfl⟩ := drhs.literal_inv
+  obtain ⟨xm, ym, hm, _, _, dcv1, dsub1, opmul, -⟩ := dlhs.binary_inv
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv obs_find_head dcv1
+  obtain ⟨xs, ys, hs, _, _, dcv2, dlit1, opsub1, -⟩ := dsub1.binary_inv
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv obs_find_head dcv2
+  obtain ⟨rfl, rfl, rfl⟩ := dlit1.literal_inv
+  obtain rfl := binop_sub opsub1
+  have hzero := binop_mul opmul
+  have hc := (Value.field.inj hzero).symm
+  have key := (Aiur.Library.U32.add_words_check_iff Aiur.Library.U32.Goldilocks.compatible
+    (word_lt c) (word_lt d) (word_lt (wordOfBytes r0 r1 r2 r3))).1
+    (by first | exact hc | simpa [Aiur.Library.U32.base] using hc)
+  have hw : wordOfBytes r0 r1 r2 r3 = c + d := by
+    apply UInt32.ext
+    rw [key, UInt32.toNat_add]
+    first | rfl | simp [Aiur.Library.U32.base] | simp [Aiur.Library.U32.base, UInt32.size]
+  obtain ⟨vs, dargs, rfl⟩ := d8.tuple_inv
+  obtain ⟨v1, vs1, m1, _, _, rfl, dvres, dargs1, -⟩ := dargs.cons_inv
+  obtain ⟨v2, vs2, m2, _, _, rfl, drot, dargs2, -⟩ := dargs1.cons_inv
+  obtain ⟨rfl, rfl, rfl⟩ := dargs2.nil_inv
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv (v := w4 r0 r1 r2 r3) (by find_loc) dvres
+  have hw4 : w4 r0 r1 r2 r3 = (wv (c + d) : SourceValue F) := by
+    rw [← hw, wv_wordOfBytes]
+  exact ⟨v2, _, _, hw, congrArg (fun x => Value.tuple [x, v2]) hw4, drot⟩
+
+private theorem obsJoin4_inv {locals : Environment F Nat} {n0 n1 : String}
+    {x0 x1 y0 y1 : F} {h h' : Heap F} {r : SourceValue F} {cs : List (Call F)}
+    (h0 : locals.find? (·.1 == n0) = some (n0, .tuple [.field x0, .field x1]))
+    (h1 : locals.find? (·.1 == n1) = some (n1, .tuple [.field y0, .field y1]))
+    (d : ObsExpr W [] locals (.call "UInt8::join4" (some []) [.var n0, .var n1]) h r h' cs) :
+    r = .field (x0 + y1) ∧ h' = h := by
+  obtain ⟨v0, v1, h1', h2', _, _, _, d0, d1, evc⟩ := obsCall2_inv d
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv h0 d0
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv h1 d1
+  exact u8_join4 evc
+
+private theorem obsJoin7_inv {locals : Environment F Nat} {n0 n1 : String}
+    {x0 x1 y0 y1 : F} {h h' : Heap F} {r : SourceValue F} {cs : List (Call F)}
+    (h0 : locals.find? (·.1 == n0) = some (n0, .tuple [.field x0, .field x1]))
+    (h1 : locals.find? (·.1 == n1) = some (n1, .tuple [.field y0, .field y1]))
+    (d : ObsExpr W [] locals (.call "UInt8::join7" (some []) [.var n0, .var n1]) h r h' cs) :
+    r = .field (x0 + y1) ∧ h' = h := by
+  obtain ⟨v0, v1, h1', h2', _, _, _, d0, d1, evc⟩ := obsCall2_inv d
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv h0 d0
+  obtain ⟨rfl, rfl, rfl⟩ := obsVar_inv h1 d1
+  exact u8_join7 evc
+
+private def u32AddXorRotr12Body : Aiur.Generic.Expr F :=
+  .letValue (.bind "raw")
+    (.hint (.array .field 4) (.tuple [u32WordFieldsExpr "c", u32WordFieldsExpr "d"]) "u32.add") <|
+  .letValue (.tuple [.bind "p0", .bind "r0"])
+    (.call "UInt8::xor_split4_check_right" (some []) [.index (.var "b") 0, .index (.var "raw") 0]) <|
+  .letValue (.tuple [.bind "p1", .bind "r1"])
+    (.call "UInt8::xor_split4_check_right" (some []) [.index (.var "b") 1, .index (.var "raw") 1]) <|
+  .letValue (.tuple [.bind "p2", .bind "r2"])
+    (.call "UInt8::xor_split4_check_right" (some []) [.index (.var "b") 2, .index (.var "raw") 2]) <|
+  .letValue (.tuple [.bind "p3", .bind "r3"])
+    (.call "UInt8::xor_split4_check_right" (some []) [.index (.var "b") 3, .index (.var "raw") 3]) <|
+  u32Add2TailExpr (.array
+    [.call "UInt8::join4" (some []) [.var "p1", .var "p2"],
+     .call "UInt8::join4" (some []) [.var "p2", .var "p3"],
+     .call "UInt8::join4" (some []) [.var "p3", .var "p0"],
+     .call "UInt8::join4" (some []) [.var "p0", .var "p1"]])
+
+private def u32AddXorRotr7Body : Aiur.Generic.Expr F :=
+  .letValue (.bind "raw")
+    (.hint (.array .field 4) (.tuple [u32WordFieldsExpr "c", u32WordFieldsExpr "d"]) "u32.add") <|
+  .letValue (.tuple [.bind "p0", .bind "r0"])
+    (.call "UInt8::xor_split7_check_right" (some []) [.index (.var "b") 0, .index (.var "raw") 0]) <|
+  .letValue (.tuple [.bind "p1", .bind "r1"])
+    (.call "UInt8::xor_split7_check_right" (some []) [.index (.var "b") 1, .index (.var "raw") 1]) <|
+  .letValue (.tuple [.bind "p2", .bind "r2"])
+    (.call "UInt8::xor_split7_check_right" (some []) [.index (.var "b") 2, .index (.var "raw") 2]) <|
+  .letValue (.tuple [.bind "p3", .bind "r3"])
+    (.call "UInt8::xor_split7_check_right" (some []) [.index (.var "b") 3, .index (.var "raw") 3]) <|
+  u32Add2TailExpr (.array
+    [.call "UInt8::join7" (some []) [.var "p0", .var "p1"],
+     .call "UInt8::join7" (some []) [.var "p1", .var "p2"],
+     .call "UInt8::join7" (some []) [.var "p2", .var "p3"],
+     .call "UInt8::join7" (some []) [.var "p3", .var "p0"]])
+
+/-- **`UInt32::add_xor_rotr12`** computes `(c + d, rotateRight (b ^^^ (c + d)) 12)`. -/
+theorem u32_add_xor_rotr12 {c d b : UInt32} {r : SourceValue F} {h h' : Heap F}
+    {cs : List (Call F)}
+    (ev : ObsFn W "UInt32::add_xor_rotr12" [wv c, wv d, wv b] h r h' cs) :
+    r = .tuple [wv (c + d), wv (Blake3.Pure.rotateRight (b ^^^ (c + d)) 12)] ∧ h' = h := by
+  have d0 := ObsFn.function_inv (s := IxVM.source) IxVM.UInt32.add_xor_rotr12.lookup
+    (by simp [IxVM.UInt32.add_xor_rotr12, ControlLower.hasControl]) ev
+  change ObsExpr W [] [("c", wv c), ("d", wv d), ("b", wv b)] u32AddXorRotr12Body h r h' cs at d0
+  unfold u32AddXorRotr12Body at d0
+  obtain ⟨rawV, h1, _, _, dhint, d1⟩ := obsLetBind_inv d0
+  obtain ⟨_, _, dkey, -, -⟩ := dhint.hint_inv
+  obtain ⟨_, dtargs, -⟩ := dkey.tuple_inv
+  obtain ⟨_, _, h1a, _, _, rfl, dwfc, dt1, -⟩ := dtargs.cons_inv
+  obtain ⟨_, _, h1b, _, _, rfl, dwfd, dt2, -⟩ := dt1.cons_inv
+  obtain ⟨rfl, rfl, rfl⟩ := dt2.nil_inv
+  have h1a_eq := obsWordFields_heap (by find_loc) dwfc
+  have h1b_eq := obsWordFields_heap (by find_loc) dwfd
+  subst h1a_eq h1b_eq
+  obtain ⟨r0, _, d2⟩ := obsXorSplit4CheckStep_inv (i := 0) (by decide) (by find_loc) (by find_loc) d1
+  obtain ⟨r1, _, d3⟩ := obsXorSplit4CheckStep_inv (i := 1) (by decide) (by find_loc) (by find_loc) d2
+  obtain ⟨r2, _, d4⟩ := obsXorSplit4CheckStep_inv (i := 2) (by decide) (by find_loc) (by find_loc) d3
+  obtain ⟨r3, _, d5⟩ := obsXorSplit4CheckStep_inv (i := 3) (by decide) (by find_loc) (by find_loc) d4
+  obtain ⟨v2, _, _, hw, rfl, drot⟩ :=
+    obsAdd2Tail_inv (by find_loc) (by find_loc) (by find_loc) (by find_loc) (by find_loc)
+      (by find_loc) d5
+  obtain ⟨vs, dargs, rfl⟩ := drot.array_inv
+  obtain ⟨j0, js0, m0, _, _, rfl, dj0, a1, -⟩ := dargs.cons_inv
+  obtain ⟨j1, js1, m1, _, _, rfl, dj1, a2, -⟩ := a1.cons_inv
+  obtain ⟨j2, js2, m2, _, _, rfl, dj2, a3, -⟩ := a2.cons_inv
+  obtain ⟨j3, js3, m3, _, _, rfl, dj3, a4, -⟩ := a3.cons_inv
+  obtain ⟨rfl, rfl, rfl⟩ := a4.nil_inv
+  obtain ⟨rfl, rfl⟩ := obsJoin4_inv (by find_loc) (by find_loc) dj0
+  obtain ⟨rfl, rfl⟩ := obsJoin4_inv (by find_loc) (by find_loc) dj1
+  obtain ⟨rfl, rfl⟩ := obsJoin4_inv (by find_loc) (by find_loc) dj2
+  obtain ⟨rfl, rfl⟩ := obsJoin4_inv (by find_loc) (by find_loc) dj3
+  have hspec := Aiur.Library.Blake3.xor_rotr12_spec (Blake3.Pure.wordBytes b)[0]
+    (Blake3.Pure.wordBytes b)[1] (Blake3.Pure.wordBytes b)[2] (Blake3.Pure.wordBytes b)[3]
+    r0 r1 r2 r3
+  rw [wv_bytes, hw] at hspec
+  have hrot : (.tuple [
+      .field (((((Blake3.Pure.wordBytes b)[1] ^^^ r1).toNat / 16 : Nat) : F) +
+        (((((Blake3.Pure.wordBytes b)[2] ^^^ r2).toNat % 16) * 16 : Nat) : F)),
+      .field (((((Blake3.Pure.wordBytes b)[2] ^^^ r2).toNat / 16 : Nat) : F) +
+        (((((Blake3.Pure.wordBytes b)[3] ^^^ r3).toNat % 16) * 16 : Nat) : F)),
+      .field (((((Blake3.Pure.wordBytes b)[3] ^^^ r3).toNat / 16 : Nat) : F) +
+        (((((Blake3.Pure.wordBytes b)[0] ^^^ r0).toNat % 16) * 16 : Nat) : F)),
+      .field (((((Blake3.Pure.wordBytes b)[0] ^^^ r0).toNat / 16 : Nat) : F) +
+        (((((Blake3.Pure.wordBytes b)[1] ^^^ r1).toNat % 16) * 16 : Nat) : F))] : SourceValue F) =
+      wv (Blake3.Pure.rotateRight (b ^^^ (c + d)) 12) := by
+    rw [hspec, wv_wordOfBytes]
+    simp only [w4, bv]
+    congr 1
+    simp only [List.cons.injEq, Value.field.injEq, and_true]
+    refine ⟨?_, ?_, ?_, ?_⟩ <;>
+    · rw [toNat_ofNat_lt (Aiur.Library.U32.joined_nibbles_lt (byte_lt _) (byte_lt _))]
+      first | (push_cast; ring) | push_cast | simp
+  exact ⟨congrArg (fun x => Value.tuple [wv (c + d), x]) hrot, rfl⟩
+
+/-- **`UInt32::add_xor_rotr7`** computes `(c + d, rotateRight (b ^^^ (c + d)) 7)`. -/
+theorem u32_add_xor_rotr7 {c d b : UInt32} {r : SourceValue F} {h h' : Heap F}
+    {cs : List (Call F)}
+    (ev : ObsFn W "UInt32::add_xor_rotr7" [wv c, wv d, wv b] h r h' cs) :
+    r = .tuple [wv (c + d), wv (Blake3.Pure.rotateRight (b ^^^ (c + d)) 7)] ∧ h' = h := by
+  have d0 := ObsFn.function_inv (s := IxVM.source) IxVM.UInt32.add_xor_rotr7.lookup
+    (by simp [IxVM.UInt32.add_xor_rotr7, ControlLower.hasControl]) ev
+  change ObsExpr W [] [("c", wv c), ("d", wv d), ("b", wv b)] u32AddXorRotr7Body h r h' cs at d0
+  unfold u32AddXorRotr7Body at d0
+  obtain ⟨rawV, h1, _, _, dhint, d1⟩ := obsLetBind_inv d0
+  obtain ⟨_, _, dkey, -, -⟩ := dhint.hint_inv
+  obtain ⟨_, dtargs, -⟩ := dkey.tuple_inv
+  obtain ⟨_, _, h1a, _, _, rfl, dwfc, dt1, -⟩ := dtargs.cons_inv
+  obtain ⟨_, _, h1b, _, _, rfl, dwfd, dt2, -⟩ := dt1.cons_inv
+  obtain ⟨rfl, rfl, rfl⟩ := dt2.nil_inv
+  have h1a_eq := obsWordFields_heap (by find_loc) dwfc
+  have h1b_eq := obsWordFields_heap (by find_loc) dwfd
+  subst h1a_eq h1b_eq
+  obtain ⟨r0, _, d2⟩ := obsXorSplit7CheckStep_inv (i := 0) (by decide) (by find_loc) (by find_loc) d1
+  obtain ⟨r1, _, d3⟩ := obsXorSplit7CheckStep_inv (i := 1) (by decide) (by find_loc) (by find_loc) d2
+  obtain ⟨r2, _, d4⟩ := obsXorSplit7CheckStep_inv (i := 2) (by decide) (by find_loc) (by find_loc) d3
+  obtain ⟨r3, _, d5⟩ := obsXorSplit7CheckStep_inv (i := 3) (by decide) (by find_loc) (by find_loc) d4
+  obtain ⟨v2, _, _, hw, rfl, drot⟩ :=
+    obsAdd2Tail_inv (by find_loc) (by find_loc) (by find_loc) (by find_loc) (by find_loc)
+      (by find_loc) d5
+  obtain ⟨vs, dargs, rfl⟩ := drot.array_inv
+  obtain ⟨j0, js0, m0, _, _, rfl, dj0, a1, -⟩ := dargs.cons_inv
+  obtain ⟨j1, js1, m1, _, _, rfl, dj1, a2, -⟩ := a1.cons_inv
+  obtain ⟨j2, js2, m2, _, _, rfl, dj2, a3, -⟩ := a2.cons_inv
+  obtain ⟨j3, js3, m3, _, _, rfl, dj3, a4, -⟩ := a3.cons_inv
+  obtain ⟨rfl, rfl, rfl⟩ := a4.nil_inv
+  obtain ⟨rfl, rfl⟩ := obsJoin7_inv (by find_loc) (by find_loc) dj0
+  obtain ⟨rfl, rfl⟩ := obsJoin7_inv (by find_loc) (by find_loc) dj1
+  obtain ⟨rfl, rfl⟩ := obsJoin7_inv (by find_loc) (by find_loc) dj2
+  obtain ⟨rfl, rfl⟩ := obsJoin7_inv (by find_loc) (by find_loc) dj3
+  have hspec := Aiur.Library.Blake3.xor_rotr7_spec (Blake3.Pure.wordBytes b)[0]
+    (Blake3.Pure.wordBytes b)[1] (Blake3.Pure.wordBytes b)[2] (Blake3.Pure.wordBytes b)[3]
+    r0 r1 r2 r3
+  rw [wv_bytes, hw] at hspec
+  have hrot : (.tuple [
+      .field (((((Blake3.Pure.wordBytes b)[0] ^^^ r0).toNat / 128 : Nat) : F) +
+        (((((Blake3.Pure.wordBytes b)[1] ^^^ r1).toNat % 128) * 2 : Nat) : F)),
+      .field (((((Blake3.Pure.wordBytes b)[1] ^^^ r1).toNat / 128 : Nat) : F) +
+        (((((Blake3.Pure.wordBytes b)[2] ^^^ r2).toNat % 128) * 2 : Nat) : F)),
+      .field (((((Blake3.Pure.wordBytes b)[2] ^^^ r2).toNat / 128 : Nat) : F) +
+        (((((Blake3.Pure.wordBytes b)[3] ^^^ r3).toNat % 128) * 2 : Nat) : F)),
+      .field (((((Blake3.Pure.wordBytes b)[3] ^^^ r3).toNat / 128 : Nat) : F) +
+        (((((Blake3.Pure.wordBytes b)[0] ^^^ r0).toNat % 128) * 2 : Nat) : F))] : SourceValue F) =
+      wv (Blake3.Pure.rotateRight (b ^^^ (c + d)) 7) := by
+    rw [hspec, wv_wordOfBytes]
+    simp only [w4, bv]
+    congr 1
+    simp only [List.cons.injEq, Value.field.injEq, and_true]
+    refine ⟨?_, ?_, ?_, ?_⟩ <;>
+    · rw [toNat_ofNat_lt (Aiur.Library.U32.joined_seven_bits_lt (byte_lt _) (byte_lt _))]
+      first | (push_cast; ring) | push_cast | simp
+  exact ⟨congrArg (fun x => Value.tuple [wv (c + d), x]) hrot, rfl⟩
 
 /-! ## `Fields`, `UInt64`, `Lists` -/
 

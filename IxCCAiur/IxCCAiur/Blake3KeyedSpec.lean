@@ -966,19 +966,19 @@ section CompressionContracts
 variable {F : Type} [Field F] [DecidableEq F]
 variable {world : World F}
 
-/-- **`Blake3::compress` with arbitrary initial state**: running `Blake3::compress(0, state)` on
-`initialWords cv ctr len fl` and message block `m` computes `Blake3.Pure.compress cv m ctr len fl`
-for ANY chaining value `cv`, counter `ctr`, length `len`, and flags `fl`. -/
+/-- **`Blake3::compress` with arbitrary initial state**: running `Blake3::compress` on
+any chaining value `cv`, message block `m`, counter `ctr`, length `len < 256`, and flags `fl < 256`
+computes `Blake3.Pure.compress cv m ctr len fl`. -/
 theorem eval_compress_custom_state (c : Blake3Contracts world)
     {cv : Blake3.Pure.CV} {m : Blake3.Pure.Block}
-    {ctr : UInt64} {len fl : UInt32} {r : SourceValue F} {h h' : Heap F}
+    {ctr : UInt64} {len fl : UInt32} (hlen : len.toNat < 256) (hfl : fl.toNat < 256)
+    {r : SourceValue F} {h h' : Heap F}
     (ev : EvalFn world "Blake3::compress"
-      [.field 0, stateV (Blake3.Pure.initialWords cv ctr len fl) m] h r h') :
+      [vecV cv, vecV m, u64v ctr, .field (len.toNat : F), .field (fl.toNat : F)] h r h') :
     r = vecV (Blake3.Pure.compress cv m ctr len fl) ∧ h' = h := by
-  have h0 : (0 : F) = ((0 : Nat) : F) := by simp
-  rw [h0] at ev
-  obtain ⟨rfl, rfl⟩ := c.compress 3 (k := 0) (by rfl) ev
-  rw [compressRounds_seven, Aiur.Library.Blake3.compress_spec]
+  obtain ⟨rfl, rfl⟩ := c.compress hlen hfl ev
+  rw [show len.toNat.toUInt32 = len from UInt32.ofNat_toNat,
+      show fl.toNat.toUInt32 = fl from UInt32.ofNat_toNat]
   exact ⟨rfl, rfl⟩
 
 /-- **`Blake3::compress_init` with arbitrary domain + block flags (bitwise form):**
@@ -1624,9 +1624,10 @@ Derived directly from `Blake3Spec.checkBlake3World s = true` plus `Aiur.Library.
 structure Blake3KeyedContracts (world : World F) : Prop where
   base : Blake3Contracts world
   compress_custom_state : ∀ {cv : Blake3.Pure.CV} {m : Blake3.Pure.Block}
-    {ctr : UInt64} {len fl : UInt32} {r : SourceValue F} {h h' : Heap F},
+    {ctr : UInt64} {len fl : UInt32}, len.toNat < 256 → fl.toNat < 256 →
+    ∀ {r : SourceValue F} {h h' : Heap F},
     EvalFn world "Blake3::compress"
-      [.field 0, stateV (Blake3.Pure.initialWords cv ctr len fl) m] h r h' →
+      [vecV cv, vecV m, u64v ctr, .field (len.toNat : F), .field (fl.toNat : F)] h r h' →
     r = vecV (Blake3.Pure.compress cv m ctr len fl) ∧ h' = h
   compress_init_domain_flags : ∀ {cv : Blake3.Pure.CV} {m : Blake3.Pure.Block}
     {ctr : UInt64} {len : Nat} {dFlags bFlags : UInt32},
