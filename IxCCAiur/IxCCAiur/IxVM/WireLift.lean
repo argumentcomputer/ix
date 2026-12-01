@@ -117,10 +117,10 @@ theorem byteArrayOfByteList_size (bs : ByteList) :
 private theorem byteArray_data_append (a b : ByteArray) :
     (a ++ b).data = a.data ++ b.data := by
   apply Array.ext
-  · change (a ++ b).size = (a.data ++ b.data).size
-    rw [ByteArray.size_append, Array.size_append]; rfl
+  · rw [Array.size_append]
+    exact ByteArray.size_append a b
   · intro i hi1 hi2
-    change (a ++ b)[i]'(by simpa [ByteArray.size] using hi1) = (a.data ++ b.data)[i]'hi2
+    change (a ++ b)[i]'hi1 = (a.data ++ b.data)[i]'hi2
     by_cases hlt : i < a.size
     · rw [ByteArray.getElem_append_left hlt, Array.getElem_append_left hlt]; rfl
     · have hge : a.size ≤ i := Nat.le_of_not_lt hlt
@@ -130,11 +130,14 @@ theorem byteArrayOfByteList_append (a b : ByteList) :
     byteArrayOfByteList (byteListAppend a b) =
       byteArrayOfByteList a ++ byteArrayOfByteList b := by
   apply ByteArray.ext
-  change Array.mk (byteListToUInt8List (byteListAppend a b)) =
-    (ByteArray.mk (Array.mk (byteListToUInt8List a)) ++
-      ByteArray.mk (Array.mk (byteListToUInt8List b))).data
-  rw [byteArray_data_append, byteListToUInt8List_append]
-  rfl
+  have hdata : (byteArrayOfByteList (byteListAppend a b)).data.toList =
+      (byteArrayOfByteList a ++ byteArrayOfByteList b).data.toList := by
+    rw [byteArray_data_append, Array.toList_append]
+    exact byteListToUInt8List_append a b
+  cases h1 : (byteArrayOfByteList (byteListAppend a b)).data
+  cases h2 : (byteArrayOfByteList a ++ byteArrayOfByteList b).data
+  rw [h1, h2] at hdata
+  exact congrArg Array.mk hdata
 
 theorem byteArrayOfByteList_nil : byteArrayOfByteList .nil = ByteArray.empty := rfl
 
@@ -166,7 +169,7 @@ theorem byteListOfUInt8List_toUInt8List : ∀ {bs : ByteList}, ByteListOk bs →
     byteListOfUInt8List (byteListToUInt8List bs) = bs
   | .nil, _ => rfl
   | .cons b rest, ⟨hb, hrest⟩ => by
-    simp only [byteListToUInt8List, byteListOfUInt8List, UInt8.toNat_ofNat, Nat.mod_eq_of_lt hb]
+    simp only [byteListToUInt8List, byteListOfUInt8List, UInt8.toNat_ofNat_of_lt hb]
     exact congrArg (ByteList.cons b) (byteListOfUInt8List_toUInt8List hrest)
 
 theorem byteListOfByteArray_ofByteList {bs : ByteList} (h : ByteListOk bs) :
@@ -230,12 +233,13 @@ private theorem splitWord4_packWordLE (b0 b1 b2 b3 : Nat)
   symm
   apply splitWord4_sound
   unfold splitWord4Check packWordLE
-  have heq : Nat.beq (Nat.add (Nat.add (Nat.add (Nat.add b0 (Nat.mul b1 256))
-      (Nat.mul b2 65536)) (Nat.mul b3 16777216)) (Nat.mul 0 4294967296))
-      (b0 + 256 * (b1 + 256 * (b2 + 256 * b3))) = true := by
-    apply (nat_beq_true_iff _ _).mpr; omega
-  simp only [Nat.ble_eq_true_of_le h0, Nat.ble_eq_true_of_le h1,
-    Nat.ble_eq_true_of_le h2, Nat.ble_eq_true_of_le h3, heq, Bool.and_self]
+  refine (Bool.and_eq_true _ _).mpr ⟨(Bool.and_eq_true _ _).mpr ⟨(Bool.and_eq_true _ _).mpr ⟨
+    (Bool.and_eq_true _ _).mpr ⟨Nat.ble_eq_true_of_le h0, Nat.ble_eq_true_of_le h1⟩,
+    Nat.ble_eq_true_of_le h2⟩, Nat.ble_eq_true_of_le h3⟩, ?_⟩
+  apply (nat_beq_true_iff _ _).mpr
+  change ((((b0 + b1 * 256) + b2 * 65536) + b3 * 16777216) + 0 * 4294967296) =
+    b0 + 256 * (b1 + 256 * (b2 + 256 * b3))
+  omega
 
 theorem prependWordLE_packWordLE (b0 b1 b2 b3 : Nat)
     (h0 : b0 < 256) (h1 : b1 < 256) (h2 : b2 < 256) (h3 : b3 < 256) (rest : ByteList) :
@@ -323,23 +327,23 @@ theorem digestWordsEq_iff (a b : DigestWords) :
 /-- Compositional prefix-consumption specification: `s = consumed ++ rest`,
 `consumed` contains valid bytes of length at least `minLen`, and `getm` reads
 `byteArrayOfByteList consumed` as `v` in any surrounding buffer. -/
-def PrefixReadsN (getm : Ixon.GetM α) (minLen : Nat) (s rest : ByteList) (v : α) : Prop :=
+def PrefixReadsN {α : Type} (getm : Ixon.GetM α) (minLen : Nat) (s rest : ByteList) (v : α) : Prop :=
   ∃ consumed : ByteList,
     s = byteListAppend consumed rest ∧
     ByteListOk consumed ∧
     minLen ≤ byteListLen consumed ∧
     Reads getm (byteArrayOfByteList consumed) v
 
-theorem PrefixReadsN.weaken {getm : Ixon.GetM α} {m n : Nat} {s rest : ByteList} {v : α}
+theorem PrefixReadsN.weaken {α : Type} {getm : Ixon.GetM α} {m n : Nat} {s rest : ByteList} {v : α}
     (hmn : n ≤ m) (h : PrefixReadsN getm m s rest v) : PrefixReadsN getm n s rest v := by
   obtain ⟨c, hsp, hok, hlen, hr⟩ := h
   exact ⟨c, hsp, hok, Nat.le_trans hmn hlen, hr⟩
 
-theorem PrefixReadsN.pure {s : ByteList} (v : α) :
+theorem PrefixReadsN.pure {α : Type} {s : ByteList} (v : α) :
     PrefixReadsN (Pure.pure v : Ixon.GetM α) 0 s s v :=
   ⟨.nil, rfl, trivial, Nat.le_refl 0, Reads.pure v⟩
 
-theorem PrefixReadsN.bind {getm : Ixon.GetM α} {next : α → Ixon.GetM β}
+theorem PrefixReadsN.bind {α β : Type} {getm : Ixon.GetM α} {next : α → Ixon.GetM β}
     {m n : Nat} {s s1 s2 : ByteList} {a : α} {b : β}
     (h1 : PrefixReadsN getm m s s1 a)
     (h2 : PrefixReadsN (next a) n s1 s2 b) :
@@ -351,11 +355,11 @@ theorem PrefixReadsN.bind {getm : Ixon.GetM α} {next : α → Ixon.GetM β}
   · rw [byteListLen_append]; omega
   · rw [byteArrayOfByteList_append]; exact Reads.bind hr1 hr2
 
-theorem PrefixReadsN.map_eq {getm getm' : Ixon.GetM α} {n : Nat} {s rest : ByteList} {v : α}
+theorem PrefixReadsN.map_eq {α : Type} {getm getm' : Ixon.GetM α} {n : Nat} {s rest : ByteList} {v : α}
     (heq : getm = getm') (h : PrefixReadsN getm n s rest v) :
     PrefixReadsN getm' n s rest v := heq ▸ h
 
-theorem PrefixReadsN.checkCount {getm : Ixon.GetM α} {n : Nat} {s rest : ByteList} {v : α}
+theorem PrefixReadsN.checkCount {α : Type} {getm : Ixon.GetM α} {n : Nat} {s rest : ByteList} {v : α}
     (count : UInt64) (minBytes : Nat) (hge : count.toNat * minBytes ≤ n)
     (h : PrefixReadsN getm n s rest v) :
     PrefixReadsN (do Ixon.checkCount count minBytes; getm) n s rest v := by
@@ -364,7 +368,7 @@ theorem PrefixReadsN.checkCount {getm : Ixon.GetM α} {n : Nat} {s rest : ByteLi
   rw [byteArrayOfByteList_size]
   exact Nat.le_trans hge hlen
 
-theorem PrefixReadsN.runGetExact_byteList {getm : Ixon.GetM α} {n : Nat} {s : ByteList} {v : α}
+theorem PrefixReadsN.runGetExact_byteList {α : Type} {getm : Ixon.GetM α} {n : Nat} {s : ByteList} {v : α}
     (h : PrefixReadsN getm n s .nil v) :
     Ixon.runGetExact getm (byteArrayOfByteList s) = .ok v := by
   obtain ⟨c, hsp, _, _, hr⟩ := h
@@ -372,19 +376,19 @@ theorem PrefixReadsN.runGetExact_byteList {getm : Ixon.GetM α} {n : Nat} {s : B
   subst hsp
   exact Reads.runGetExact hr
 
-theorem PrefixReadsN.runGetExact_byteArray {getm : Ixon.GetM α} {n : Nat} {bytes : ByteArray} {v : α}
+theorem PrefixReadsN.runGetExact_byteArray {α : Type} {getm : Ixon.GetM α} {n : Nat} {bytes : ByteArray} {v : α}
     (h : PrefixReadsN getm n (byteListOfByteArray bytes) .nil v) :
     Ixon.runGetExact getm bytes = .ok v := by
   have h1 := h.runGetExact_byteList
   rwa [byteArrayOfByteList_ofByteArray] at h1
 
-theorem reads_getMany_zero (getm : Ixon.GetM α) (s : ByteList) :
+theorem reads_getMany_zero {α : Type} (getm : Ixon.GetM α) (s : ByteList) :
     PrefixReadsN (ConstantTables.getMany getm 0) 0 s s #[] := by
   have h0 : ConstantTables.getMany getm 0 = pure #[] := by simp [ConstantTables.getMany]
   rw [h0]
   exact PrefixReadsN.pure #[]
 
-theorem reads_getMany_succ {getm : Ixon.GetM α} {n k1 k2 : Nat} {s s1 s2 : ByteList}
+theorem reads_getMany_succ {α : Type} {getm : Ixon.GetM α} {n k1 k2 : Nat} {s s1 s2 : ByteList}
     {a : α} {rest : Array α}
     (h1 : PrefixReadsN getm k1 s s1 a)
     (h2 : PrefixReadsN (ConstantTables.getMany getm n) k2 s1 s2 rest) :
@@ -392,11 +396,11 @@ theorem reads_getMany_succ {getm : Ixon.GetM α} {n k1 k2 : Nat} {s s1 s2 : Byte
   rw [ConstantTables.getMany_succ_head]
   exact PrefixReadsN.weaken (by omega) (h1.bind (h2.bind (PrefixReadsN.pure (#[a] ++ rest))))
 
-theorem reads_getArray_zero (getm : Ixon.GetM α) (s : ByteList) :
+theorem reads_getArray_zero {α : Type} (getm : Ixon.GetM α) (s : ByteList) :
     PrefixReadsN (Ixon.getArray getm 0) 0 s s #[] :=
   reads_getMany_zero getm s
 
-theorem reads_getArray_succ {getm : Ixon.GetM α} {n k1 k2 : Nat} {s s1 s2 : ByteList}
+theorem reads_getArray_succ {α : Type} {getm : Ixon.GetM α} {n k1 k2 : Nat} {s s1 s2 : ByteList}
     {a : α} {rest : Array α}
     (h1 : PrefixReadsN getm k1 s s1 a)
     (h2 : PrefixReadsN (Ixon.getArray getm n) k2 s1 s2 rest) :
@@ -425,14 +429,9 @@ private theorem uint64_ofNat_lowByte_or {low high : Nat}
     (UInt8.ofNat low).toUInt64 ||| (UInt64.ofNat high <<< 8) =
       UInt64.ofNat (low + 256 * high) := by
   apply UInt64.toNat_inj.mp
-  have hmul : low + 256 * high < 2 ^ 64 := by omega
-  simp only [UInt64.toNat_or, UInt64.toNat_shiftLeft, UInt8.toNat_toUInt64,
-    UInt8.toNat_ofNat, UInt64.toNat_ofNat, UInt64.reduceToNat, Nat.reduceMod,
-    Nat.mod_eq_of_lt hlow, Nat.mod_eq_of_lt (show high < 2 ^ 64 by omega),
-    Nat.mod_eq_of_lt hmul]
-  rw [Nat.shiftLeft_eq, Nat.mod_eq_of_lt (show high * 2 ^ 8 < 2 ^ 64 by omega),
-    Nat.or_comm, ← Nat.shiftLeft_add_eq_or_of_lt (n := 8) (a := high) hlow]
-  rw [Nat.shiftLeft_eq]
+  have hhi64 : (UInt64.ofNat high).toNat = high := UInt64.toNat_ofNat_of_lt (by omega)
+  rw [Ixon.Verify.TagN.or_shift_toNat _ _ (hhi64 ▸ hhi),
+    UInt8.toNat_ofNat_of_lt hlow, hhi64, UInt64.toNat_ofNat_of_lt (by omega)]
   omega
 
 private theorem uint64_ofNat_or_u32 {lo hi : Nat}
@@ -440,30 +439,33 @@ private theorem uint64_ofNat_or_u32 {lo hi : Nat}
     UInt64.ofNat lo ||| (UInt64.ofNat hi <<< 32) =
       UInt64.ofNat (lo + 2 ^ 32 * hi) := by
   apply UInt64.toNat_inj.mp
-  have hsum : lo + 2 ^ 32 * hi < 2 ^ 64 := by omega
-  simp only [UInt64.toNat_or, UInt64.toNat_shiftLeft, UInt64.toNat_ofNat,
-    UInt64.reduceToNat, Nat.reduceMod,
-    Nat.mod_eq_of_lt (show lo < 2 ^ 64 by omega),
-    Nat.mod_eq_of_lt (show hi < 2 ^ 64 by omega),
-    Nat.mod_eq_of_lt hsum]
-  rw [Nat.shiftLeft_eq, Nat.mod_eq_of_lt (show hi * 2 ^ 32 < 2 ^ 64 by omega),
-    Nat.or_comm, ← Nat.shiftLeft_add_eq_or_of_lt (n := 32) (a := hi) hlo]
-  rw [Nat.shiftLeft_eq]
+  have hsh : hi * 2 ^ 32 < 2 ^ 64 := by omega
+  simp only [UInt64.toNat_or, UInt64.toNat_shiftLeft,
+    UInt64.toNat_ofNat_of_lt (show lo < 2 ^ 64 by omega),
+    UInt64.toNat_ofNat_of_lt (show hi < 2 ^ 64 by omega),
+    UInt64.toNat_ofNat_of_lt (show lo + 2 ^ 32 * hi < 2 ^ 64 by omega),
+    UInt64.reduceToNat, Nat.reduceMod, Nat.shiftLeft_eq]
+  rw [Nat.mod_eq_of_lt hsh, Nat.or_comm,
+    show hi * 2 ^ 32 = hi <<< 32 by rw [Nat.shiftLeft_eq],
+    ← Nat.shiftLeft_add_eq_or_of_lt hlo, Nat.shiftLeft_eq]
   omega
 
 private theorem reads_getU64TrimmedLEAux_1 {b0 : Nat} (h0 : b0 < 256) (rest : ByteList) :
     PrefixReadsN (Ixon.getU64TrimmedLEAux 1) 1 (.cons b0 rest) rest (UInt64.ofNat b0) := by
   have h1 := getU8_reads_byteList b0 h0 rest
   have heq : (UInt8.ofNat b0).toUInt64 ||| ((0 : UInt64) <<< 8) = UInt64.ofNat b0 := by
-    simpa using uint64_ofNat_lowByte_or h0 (by decide : 0 < 2 ^ 56)
+    have h := uint64_ofNat_lowByte_or h0 (by decide : 0 < 2 ^ 56)
+    rw [Nat.mul_zero, Nat.add_zero] at h
+    exact h
   rw [← heq]
   unfold Ixon.getU64TrimmedLEAux
   exact PrefixReadsN.weaken (by omega)
     (h1.bind ((PrefixReadsN.pure (0 : UInt64)).bind (PrefixReadsN.pure _)))
 
 private theorem reads_getU64TrimmedLEAux_succ {k : Nat} {b0 val : Nat}
-    {s1 rest : ByteList} (h0 : b0 < 256) (hv : val < 2 ^ 56)
-    (hk : PrefixReadsN (Ixon.getU64TrimmedLEAux k) k s1 rest (UInt64.ofNat val)) :
+    {s1 rest : ByteList} (h0 : b0 < 256)
+    (hk : PrefixReadsN (Ixon.getU64TrimmedLEAux k) k s1 rest (UInt64.ofNat val))
+    (hv : val < 2 ^ 56) :
     PrefixReadsN (Ixon.getU64TrimmedLEAux (k + 1)) (k + 1)
       (.cons b0 s1) rest (UInt64.ofNat (b0 + 256 * val)) := by
   have h1 := getU8_reads_byteList b0 h0 s1
@@ -480,23 +482,23 @@ theorem parseU32TrimmedLE_reads {k : Nat} {s : ByteList} {res : ParseU8}
     simp only [parseU32TrimmedLE] at h; subst h
     obtain ⟨hb0, hb1, hrest⟩ := hok
     have hr0 := reads_getU64TrimmedLEAux_1 hb1 rest
-    have hr := reads_getU64TrimmedLEAux_succ hb0 (by omega) hr0
-    exact ⟨Or.inl rfl, by omega, hrest, hr⟩
+    have hr := reads_getU64TrimmedLEAux_succ hb0 hr0 (by omega)
+    exact ⟨Or.inl rfl, by dsimp only; omega, hrest, hr⟩
   | 3, .cons b0 (.cons b1 (.cons b2 rest)) =>
     simp only [parseU32TrimmedLE] at h; subst h
     obtain ⟨hb0, hb1, hb2, hrest⟩ := hok
     have hr1 := reads_getU64TrimmedLEAux_1 hb2 rest
-    have hr2 := reads_getU64TrimmedLEAux_succ hb1 (by omega) hr1
-    have hr3 := reads_getU64TrimmedLEAux_succ hb0 (by omega) hr2
-    exact ⟨Or.inr (Or.inl rfl), by omega, hrest, hr3⟩
+    have hr2 := reads_getU64TrimmedLEAux_succ hb1 hr1 (by omega)
+    have hr3 := reads_getU64TrimmedLEAux_succ hb0 hr2 (by omega)
+    exact ⟨Or.inr (Or.inl rfl), by dsimp only; omega, hrest, hr3⟩
   | 4, .cons b0 (.cons b1 (.cons b2 (.cons b3 rest))) =>
     simp only [parseU32TrimmedLE] at h; subst h
     obtain ⟨hb0, hb1, hb2, hb3, hrest⟩ := hok
     have hr1 := reads_getU64TrimmedLEAux_1 hb3 rest
-    have hr2 := reads_getU64TrimmedLEAux_succ hb2 (by omega) hr1
-    have hr3 := reads_getU64TrimmedLEAux_succ hb1 (by omega) hr2
-    have hr4 := reads_getU64TrimmedLEAux_succ hb0 (by omega) hr3
-    refine ⟨Or.inr (Or.inr rfl), by unfold packWordLE; omega, hrest, hr4⟩
+    have hr2 := reads_getU64TrimmedLEAux_succ hb2 hr1 (by omega)
+    have hr3 := reads_getU64TrimmedLEAux_succ hb1 hr2 (by omega)
+    have hr4 := reads_getU64TrimmedLEAux_succ hb0 hr3 (by omega)
+    refine ⟨Or.inr (Or.inr rfl), by dsimp only; unfold packWordLE; omega, hrest, hr4⟩
   | 0, _ | 1, _ | _ + 5, _
   | 2, .nil | 2, .cons _ .nil
   | 3, .nil | 3, .cons _ .nil | 3, .cons _ (.cons _ .nil)
@@ -520,11 +522,12 @@ theorem popWordLE_spec {s : ByteList} {res : PopWordLE}
         (byteArrayOfByteList (.cons b0 (.cons b1 (.cons b2 (.cons b3 .nil)))))
         (UInt64.ofNat (packWordLE b0 b1 b2 b3)) := by
       have hr1 := reads_getU64TrimmedLEAux_1 hb3 .nil
-      have hr2 := reads_getU64TrimmedLEAux_succ hb2 (by omega) hr1
-      have hr3 := reads_getU64TrimmedLEAux_succ hb1 (by omega) hr2
-      obtain ⟨c, hsp, _, _, hrc⟩ := reads_getU64TrimmedLEAux_succ hb0 (by omega) hr3
+      have hr2 := reads_getU64TrimmedLEAux_succ hb2 hr1 (by omega)
+      have hr3 := reads_getU64TrimmedLEAux_succ hb1 hr2 (by omega)
+      obtain ⟨c, hsp, _, _, hrc⟩ := reads_getU64TrimmedLEAux_succ hb0 hr3 (by omega)
       rw [byteListAppend_nil_right] at hsp
-      rwa [← hsp]
+      rw [hsp]
+      exact hrc
     refine ⟨packWordLE_lt b0 b1 b2 b3 hb0 hb1 hb2 hb3, hrest, (hp rest).symm, ?_, ?_, ?_⟩
     · rw [hp .nil]; exact ⟨hb0, hb1, hb2, hb3, trivial⟩
     · rw [hp .nil]; rfl
@@ -592,98 +595,97 @@ theorem parseAddrWords_reads {s : ByteList} {res : ParseAddrWords}
       w0 := p0.word, w1 := p1.word, w2 := p2.word, w3 := p3.word
       w4 := p4.word, w5 := p5.word, w6 := p6.word, w7 := p7.word
     }
-    have hpreApp : ∀ w r, prependWordLE w r = byteListAppend (prependWordLE w .nil) r := fun _ _ => rfl
     have hfull : s = prependDigestWords d p7.rest := by
       unfold prependDigestWords
       dsimp only [d]
       rw [← hs7, ← hs6, ← hs5, ← hs4, ← hs3, ← hs2, ← hs1, ← hs0]
-    have hdigApp : prependDigestWords d p7.rest = byteListAppend (digestWordsToByteList d) p7.rest := by
-      unfold prependDigestWords digestWordsToByteList
-      simp only [hpreApp, byteListAppend_assoc]
+    have hdigApp : prependDigestWords d p7.rest = byteListAppend (digestWordsToByteList d) p7.rest := rfl
     have hsp : s = byteListAppend (digestWordsToByteList d) p7.rest := hfull.trans hdigApp
     have hdigOk : ByteListOk (digestWordsToByteList d) := (byteListOk_append_inv (hsp ▸ hok)).1
-    have hdigLen : byteListLen (digestWordsToByteList d) = 32 := by
-      unfold digestWordsToByteList prependDigestWords
-      dsimp only [d]
-      simp only [hpreApp, byteListLen_append, hl0, hl1, hl2, hl3, hl4, hl5, hl6, hl7]
+    have hdigLen : byteListLen (digestWordsToByteList d) = 32 := byteListLen_digestWordsToByteList d
     refine ⟨⟨w0Lt, w1Lt, w2Lt, w3Lt, w4Lt, w5Lt, w6Lt, w7Lt⟩, hr7, hfull, hdigOk, hdigLen,
       digestWordsToByteList d, hsp, hdigOk, Nat.le_of_eq hdigLen.symm, ?_⟩
     exact ConstantTables.getAddress_reads (addressOfDigestWords d) (addressOfDigestWords_size d)
+
+private theorem prependWordLE_append_eq {w : Nat} {a r : ByteList}
+    (h : prependWordLE w .nil = a) : prependWordLE w r = byteListAppend a r := by
+  rw [← h]; rfl
+
+private theorem popWordLE_append_four : ∀ (a b : ByteList), ByteListOk a → byteListLen a = 4 →
+    (popWordLE (byteListAppend a b)).ok = true ∧
+    (popWordLE (byteListAppend a b)).rest = b ∧
+    prependWordLE (popWordLE (byteListAppend a b)).word .nil = a
+  | .cons x0 (.cons x1 (.cons x2 (.cons x3 .nil))), b, ⟨hx0, hx1, hx2, hx3, _⟩, _ =>
+    ⟨rfl, rfl, prependWordLE_packWordLE x0 x1 x2 x3 hx0 hx1 hx2 hx3 .nil⟩
+  | .nil, _, _, hl | .cons _ .nil, _, _, hl | .cons _ (.cons _ .nil), _, _, hl
+  | .cons _ (.cons _ (.cons _ .nil)), _, _, hl
+  | .cons _ (.cons _ (.cons _ (.cons _ (.cons _ _)))), _, _, hl => by
+    simp [byteListLen] at hl
+
+private theorem byteList_split4 : ∀ {m : Nat} (xs : ByteList), ByteListOk xs → byteListLen xs = m + 4 →
+    ∃ p q, xs = byteListAppend p q ∧ ByteListOk p ∧ ByteListOk q ∧
+      byteListLen p = 4 ∧ byteListLen q = m
+  | _, .cons x0 (.cons x1 (.cons x2 (.cons x3 tl))), ⟨hx0, hx1, hx2, hx3, htl⟩, hl => by
+    refine ⟨.cons x0 (.cons x1 (.cons x2 (.cons x3 .nil))), tl, rfl,
+      ⟨hx0, hx1, hx2, hx3, trivial⟩, htl, rfl, ?_⟩
+    simp only [byteListLen] at hl; omega
+  | _, .nil, _, hl | _, .cons _ .nil, _, hl | _, .cons _ (.cons _ .nil), _, hl
+  | _, .cons _ (.cons _ (.cons _ .nil)), _, hl => by
+    simp [byteListLen] at hl
 
 theorem parseAddrWords_of_prefix {dBytes rest : ByteList}
     (hok : ByteListOk dBytes) (hlen : byteListLen dBytes = 32) :
     let res := parseAddrWords (byteListAppend dBytes rest)
     res.ok = true ∧ res.rest = rest ∧ digestWordsToByteList res.addr = dBytes := by
-  have hpop : ∀ a b : ByteList, ByteListOk a → byteListLen a = 4 →
-      (popWordLE (byteListAppend a b)).ok = true ∧
-      (popWordLE (byteListAppend a b)).rest = b ∧
-      prependWordLE (popWordLE (byteListAppend a b)).word .nil = a := by
-    intro a b ha hl
-    match a with
-    | .cons x0 (.cons x1 (.cons x2 (.cons x3 .nil))) =>
-      obtain ⟨hx0, hx1, hx2, hx3, _⟩ := ha
-      simp only [byteListAppend, popWordLE]
-      exact ⟨rfl, rfl, prependWordLE_packWordLE x0 x1 x2 x3 hx0 hx1 hx2 hx3 .nil⟩
-    | .nil | .cons _ .nil | .cons _ (.cons _ .nil) | .cons _ (.cons _ (.cons _ .nil))
-    | .cons _ (.cons _ (.cons _ (.cons _ (.cons _ _)))) =>
-      simp [byteListLen] at hl
-  have hsplit4 : ∀ {m : Nat} (xs : ByteList), ByteListOk xs → byteListLen xs = m + 4 →
-      ∃ p q, xs = byteListAppend p q ∧ ByteListOk p ∧ ByteListOk q ∧
-        byteListLen p = 4 ∧ byteListLen q = m := by
-    intro m xs hxs hl
-    match xs with
-    | .cons x0 (.cons x1 (.cons x2 (.cons x3 tl))) =>
-      obtain ⟨hx0, hx1, hx2, hx3, htl⟩ := hxs
-      refine ⟨.cons x0 (.cons x1 (.cons x2 (.cons x3 .nil))), tl, rfl,
-        ⟨hx0, hx1, hx2, hx3, trivial⟩, htl, rfl, ?_⟩
-      simp only [byteListLen] at hl; omega
-    | .nil | .cons _ .nil | .cons _ (.cons _ .nil) | .cons _ (.cons _ (.cons _ .nil)) =>
-      simp [byteListLen] at hl
-  obtain ⟨c0, r0, e0, ok0, okr0, l0, lr0⟩ := hsplit4 dBytes hok hlen
-  obtain ⟨c1, r1, e1, ok1, okr1, l1, lr1⟩ := hsplit4 r0 okr0 lr0
-  obtain ⟨c2, r2, e2, ok2, okr2, l2, lr2⟩ := hsplit4 r1 okr1 lr1
-  obtain ⟨c3, r3, e3, ok3, okr3, l3, lr3⟩ := hsplit4 r2 okr2 lr2
-  obtain ⟨c4, r4, e4, ok4, okr4, l4, lr4⟩ := hsplit4 r3 okr3 lr3
-  obtain ⟨c5, r5, e5, ok5, okr5, l5, lr5⟩ := hsplit4 r4 okr4 lr4
-  obtain ⟨c6, c7, e6, ok6, ok7, l6, l7⟩ := hsplit4 r5 okr5 lr5
+  obtain ⟨c0, r0, e0, ok0, okr0, l0, lr0⟩ := byteList_split4 dBytes hok hlen
+  obtain ⟨c1, r1, e1, ok1, okr1, l1, lr1⟩ := byteList_split4 r0 okr0 lr0
+  obtain ⟨c2, r2, e2, ok2, okr2, l2, lr2⟩ := byteList_split4 r1 okr1 lr1
+  obtain ⟨c3, r3, e3, ok3, okr3, l3, lr3⟩ := byteList_split4 r2 okr2 lr2
+  obtain ⟨c4, r4, e4, ok4, okr4, l4, lr4⟩ := byteList_split4 r3 okr3 lr3
+  obtain ⟨c5, r5, e5, ok5, okr5, l5, lr5⟩ := byteList_split4 r4 okr4 lr4
+  obtain ⟨c6, c7, e6, ok6, ok7, l6, l7⟩ := byteList_split4 r5 okr5 lr5
   subst e0; subst e1; subst e2; subst e3; subst e4; subst e5; subst e6
   simp only [byteListAppend_assoc]
-  obtain ⟨p0ok, p0r, p0w⟩ := hpop c0 _ ok0 l0
-  obtain ⟨p1ok, p1r, p1w⟩ := hpop c1 _ ok1 l1
-  obtain ⟨p2ok, p2r, p2w⟩ := hpop c2 _ ok2 l2
-  obtain ⟨p3ok, p3r, p3w⟩ := hpop c3 _ ok3 l3
-  obtain ⟨p4ok, p4r, p4w⟩ := hpop c4 _ ok4 l4
-  obtain ⟨p5ok, p5r, p5w⟩ := hpop c5 _ ok5 l5
-  obtain ⟨p6ok, p6r, p6w⟩ := hpop c6 _ ok6 l6
-  obtain ⟨p7ok, p7r, p7w⟩ := hpop c7 rest ok7 l7
+  obtain ⟨_, p0r, p0w⟩ := popWordLE_append_four c0 _ ok0 l0
+  obtain ⟨_, p1r, p1w⟩ := popWordLE_append_four c1 _ ok1 l1
+  obtain ⟨_, p2r, p2w⟩ := popWordLE_append_four c2 _ ok2 l2
+  obtain ⟨_, p3r, p3w⟩ := popWordLE_append_four c3 _ ok3 l3
+  obtain ⟨_, p4r, p4w⟩ := popWordLE_append_four c4 _ ok4 l4
+  obtain ⟨_, p5r, p5w⟩ := popWordLE_append_four c5 _ ok5 l5
+  obtain ⟨_, p6r, p6w⟩ := popWordLE_append_four c6 _ ok6 l6
+  obtain ⟨p7ok, p7r, p7w⟩ := popWordLE_append_four c7 rest ok7 l7
   dsimp only [parseAddrWords]
   rw [p0r, p1r, p2r, p3r, p4r, p5r, p6r, p7ok, p7r]
   refine ⟨rfl, rfl, ?_⟩
-  have hpreApp : ∀ w r, prependWordLE w r = byteListAppend (prependWordLE w .nil) r := fun _ _ => rfl
   unfold digestWordsToByteList prependDigestWords
-  simp only [hpreApp, p0w, p1w, p2w, p3w, p4w, p5w, p6w, p7w, byteListAppend_nil_right]
+  rw [prependWordLE_append_eq p0w, prependWordLE_append_eq p1w,
+    prependWordLE_append_eq p2w, prependWordLE_append_eq p3w,
+    prependWordLE_append_eq p4w, prependWordLE_append_eq p5w,
+    prependWordLE_append_eq p6w, p7w]
 
 theorem addressOfDigestWords_ofAddress {a : Address} (hsz : a.hash.size = 32) :
     addressOfDigestWords (digestWordsOfAddress a) = a := by
   unfold digestWordsOfAddress digestWordsOfByteList
   have hok := byteListOk_ofByteArray a.hash
-  have hlen : byteListLen (byteListOfAddress a) = 32 := by
-    unfold byteListOfAddress; rw [byteListLen_ofByteArray, hsz]
+  have hlen : byteListLen (byteListOfByteArray a.hash) = 32 := by
+    rw [byteListLen_ofByteArray, hsz]
   have hp := parseAddrWords_of_prefix (rest := .nil) hok hlen
+  dsimp only at hp
   rw [byteListAppend_nil_right] at hp
-  unfold addressOfDigestWords addressOfByteList
+  unfold addressOfDigestWords addressOfByteList byteListOfAddress
   rw [hp.2.2]
   cases a with
   | mk ba =>
-    simp only [byteListOfAddress, byteArrayOfByteList_ofByteArray]
+    exact congrArg Address.mk (byteArrayOfByteList_ofByteArray ba)
 
 theorem digestWordsOk_ofAddress {a : Address} (hsz : a.hash.size = 32) :
     DigestWordsOk (digestWordsOfAddress a) := by
-  unfold digestWordsOfAddress digestWordsOfByteList
+  unfold digestWordsOfAddress digestWordsOfByteList byteListOfAddress
   have hok := byteListOk_ofByteArray a.hash
-  have hlen : byteListLen (byteListOfAddress a) = 32 := by
-    unfold byteListOfAddress; rw [byteListLen_ofByteArray, hsz]
+  have hlen : byteListLen (byteListOfByteArray a.hash) = 32 := by
+    rw [byteListLen_ofByteArray, hsz]
   have hp := parseAddrWords_of_prefix (rest := .nil) hok hlen
+  dsimp only at hp
   rw [byteListAppend_nil_right] at hp
   exact (parseAddrWords_reads hok rfl hp.1).1
 
@@ -736,20 +738,24 @@ private theorem uint64_u8_fold4 (b0 b1 b2 b3 : UInt8) :
       UInt64.ofNat (b0.toNat + 256 * (b1.toNat + 256 * (b2.toNat + 256 * b3.toNat))) := by
   have hb0 := b0.toNat_lt; have hb1 := b1.toNat_lt; have hb2 := b2.toNat_lt; have hb3 := b3.toNat_lt
   have h3 : b3.toUInt64 ||| ((0 : UInt64) <<< 8) = UInt64.ofNat b3.toNat := by
-    have := uint64_ofNat_lowByte_or hb3 (by decide : 0 < 2 ^ 56)
-    simpa [UInt8.ofNat_toNat] using this
+    have h := uint64_ofNat_lowByte_or hb3 (by decide : 0 < 2 ^ 56)
+    rw [UInt8.ofNat_toNat, Nat.mul_zero, Nat.add_zero] at h
+    exact h
   have h2 : b2.toUInt64 ||| (UInt64.ofNat b3.toNat <<< 8) =
       UInt64.ofNat (b2.toNat + 256 * b3.toNat) := by
-    have := uint64_ofNat_lowByte_or hb2 (by omega : b3.toNat < 2 ^ 56)
-    simpa [UInt8.ofNat_toNat] using this
+    have h := uint64_ofNat_lowByte_or hb2 (by omega : b3.toNat < 2 ^ 56)
+    rw [UInt8.ofNat_toNat] at h
+    exact h
   have h1 : b1.toUInt64 ||| (UInt64.ofNat (b2.toNat + 256 * b3.toNat) <<< 8) =
       UInt64.ofNat (b1.toNat + 256 * (b2.toNat + 256 * b3.toNat)) := by
-    have := uint64_ofNat_lowByte_or hb1 (by omega : b2.toNat + 256 * b3.toNat < 2 ^ 56)
-    simpa [UInt8.ofNat_toNat] using this
+    have h := uint64_ofNat_lowByte_or hb1 (by omega : b2.toNat + 256 * b3.toNat < 2 ^ 56)
+    rw [UInt8.ofNat_toNat] at h
+    exact h
   have h0 : b0.toUInt64 ||| (UInt64.ofNat (b1.toNat + 256 * (b2.toNat + 256 * b3.toNat)) <<< 8) =
       UInt64.ofNat (b0.toNat + 256 * (b1.toNat + 256 * (b2.toNat + 256 * b3.toNat))) := by
-    have := uint64_ofNat_lowByte_or hb0 (by omega : b1.toNat + 256 * (b2.toNat + 256 * b3.toNat) < 2 ^ 56)
-    simpa [UInt8.ofNat_toNat] using this
+    have h := uint64_ofNat_lowByte_or hb0 (by omega : b1.toNat + 256 * (b2.toNat + 256 * b3.toNat) < 2 ^ 56)
+    rw [UInt8.ofNat_toNat] at h
+    exact h
   rw [h3, h2, h1, h0]
 
 private theorem uint64_u8_fold8_eq (b0 b1 b2 b3 b4 b5 b6 b7 : UInt8) :
@@ -761,25 +767,31 @@ private theorem uint64_u8_fold8_eq (b0 b1 b2 b3 b4 b5 b6 b7 : UInt8) :
   have hb0 := b0.toNat_lt; have hb1 := b1.toNat_lt; have hb2 := b2.toNat_lt; have hb3 := b3.toNat_lt
   have hb4 := b4.toNat_lt; have hb5 := b5.toNat_lt; have hb6 := b6.toNat_lt; have hb7 := b7.toNat_lt
   rw [uint64_u8_fold4 b4 b5 b6 b7, uint64_u8_fold4 b0 b1 b2 b3]
-  set hi := b4.toNat + 256 * (b5.toNat + 256 * (b6.toNat + 256 * b7.toNat))
-  set lo := b0.toNat + 256 * (b1.toNat + 256 * (b2.toNat + 256 * b3.toNat))
+  let hi := b4.toNat + 256 * (b5.toNat + 256 * (b6.toNat + 256 * b7.toNat))
+  let lo := b0.toNat + 256 * (b1.toNat + 256 * (b2.toNat + 256 * b3.toNat))
   have hlo : lo < 2 ^ 32 := by omega
   have hhi : hi < 2 ^ 32 := by omega
   have r3 : b3.toUInt64 ||| (UInt64.ofNat hi <<< 8) = UInt64.ofNat (b3.toNat + 256 * hi) := by
-    have := uint64_ofNat_lowByte_or hb3 (by omega : hi < 2 ^ 56)
-    simpa [UInt8.ofNat_toNat] using this
+    have h := uint64_ofNat_lowByte_or hb3 (by omega : hi < 2 ^ 56)
+    rw [UInt8.ofNat_toNat] at h
+    exact h
   have r2 : b2.toUInt64 ||| (UInt64.ofNat (b3.toNat + 256 * hi) <<< 8) =
       UInt64.ofNat (b2.toNat + 256 * (b3.toNat + 256 * hi)) := by
-    have := uint64_ofNat_lowByte_or hb2 (by omega : b3.toNat + 256 * hi < 2 ^ 56)
-    simpa [UInt8.ofNat_toNat] using this
+    have h := uint64_ofNat_lowByte_or hb2 (by omega : b3.toNat + 256 * hi < 2 ^ 56)
+    rw [UInt8.ofNat_toNat] at h
+    exact h
   have r1 : b1.toUInt64 ||| (UInt64.ofNat (b2.toNat + 256 * (b3.toNat + 256 * hi)) <<< 8) =
       UInt64.ofNat (b1.toNat + 256 * (b2.toNat + 256 * (b3.toNat + 256 * hi))) := by
-    have := uint64_ofNat_lowByte_or hb1 (by omega : b2.toNat + 256 * (b3.toNat + 256 * hi) < 2 ^ 56)
-    simpa [UInt8.ofNat_toNat] using this
+    have h := uint64_ofNat_lowByte_or hb1 (by omega : b2.toNat + 256 * (b3.toNat + 256 * hi) < 2 ^ 56)
+    rw [UInt8.ofNat_toNat] at h
+    exact h
   have r0 : b0.toUInt64 ||| (UInt64.ofNat (b1.toNat + 256 * (b2.toNat + 256 * (b3.toNat + 256 * hi))) <<< 8) =
       UInt64.ofNat (b0.toNat + 256 * (b1.toNat + 256 * (b2.toNat + 256 * (b3.toNat + 256 * hi)))) := by
-    have := uint64_ofNat_lowByte_or hb0 (by omega : b1.toNat + 256 * (b2.toNat + 256 * (b3.toNat + 256 * hi)) < 2 ^ 56)
-    simpa [UInt8.ofNat_toNat] using this
+    have h := uint64_ofNat_lowByte_or hb0 (by omega : b1.toNat + 256 * (b2.toNat + 256 * (b3.toNat + 256 * hi)) < 2 ^ 56)
+    rw [UInt8.ofNat_toNat] at h
+    exact h
+  change b0.toUInt64 ||| ((b1.toUInt64 ||| ((b2.toUInt64 ||| ((b3.toUInt64 ||| (UInt64.ofNat hi <<< 8)) <<< 8)) <<< 8)) <<< 8) =
+    UInt64.ofNat lo ||| (UInt64.ofNat hi <<< 32)
   rw [r3, r2, r1, r0, uint64_ofNat_or_u32 hlo hhi]
   exact congrArg UInt64.ofNat (by omega)
 
@@ -799,34 +811,41 @@ private theorem getU64TrimmedLEAux_8_split {lo hi : Nat} {cLo cHi : ByteList}
     cases Ixon.getU8 st with
     | error _ _ => rfl
     | ok b0 s1 =>
+      dsimp only
       cases Ixon.getU8 s1 with
       | error _ _ => rfl
       | ok b1 s2 =>
+        dsimp only
         cases Ixon.getU8 s2 with
         | error _ _ => rfl
         | ok b2 s3 =>
+          dsimp only
           cases Ixon.getU8 s3 with
           | error _ _ => rfl
           | ok b3 s4 =>
+            dsimp only
             cases Ixon.getU8 s4 with
             | error _ _ => rfl
             | ok b4 s5 =>
+              dsimp only
               cases Ixon.getU8 s5 with
               | error _ _ => rfl
               | ok b5 s6 =>
+                dsimp only
                 cases Ixon.getU8 s6 with
                 | error _ _ => rfl
                 | ok b6 s7 =>
+                  dsimp only
                   cases Ixon.getU8 s7 with
                   | error _ _ => rfl
                   | ok b7 s8 =>
+                    dsimp only
                     simp only [EStateM.Result.ok.injEq, and_true]
                     exact uint64_u8_fold8_eq b0 b1 b2 b3 b4 b5 b6 b7
-  rw [h8, byteArrayOfByteList_append]
-  have hstep := Reads.bind rLo (Reads.bind rHi
-    (Reads.pure (UInt64.ofNat lo ||| (UInt64.ofNat hi <<< 32))))
-  rw [ByteArray.append_empty, uint64_ofNat_or_u32 hlo hhi] at hstep
-  exact hstep
+  rw [h8, byteArrayOfByteList_append, ← ByteArray.append_empty (byteArrayOfByteList cHi)]
+  refine Reads.bind rLo (Reads.bind rHi ?_)
+  rw [uint64_ofNat_or_u32 hlo hhi]
+  exact Reads.pure _
 
 theorem parseTagNWide_reads {f flag c r2 r3 r4 r5Lo : Nat} {s : ByteList} {res : ParseTagN}
     (hf : f = 0 ∨ f = 2 ∨ f = 4)
@@ -865,16 +884,16 @@ theorem parseTagNWide_reads {f flag c r2 r3 r4 r5Lo : Nat} {s : ByteList} {res :
       unfold addU64Split two32 at h
       dsimp only at h
       have hsumHi : 0 + 0 + (r2 + (parseU32TrimmedLE 2 s).val) / 4294967296 < 4294967296 := by omega
-      rw [if_pos hsumHi] at h; subst h
+      rw [ite_eq_left hsumHi] at h; subst h
       have hvalEq : ((0 + 0 + (r2 + (parseU32TrimmedLE 2 s).val) / 4294967296) * 4294967296 +
           (r2 + (parseU32TrimmedLE 2 s).val) % 4294967296) =
           r2 + (parseU32TrimmedLE 2 s).val := by omega
-      refine ⟨rfl, by omega, hsumHi, hrest, ?_⟩
+      refine ⟨rfl, by dsimp only; omega, hsumHi, hrest, ?_⟩
       unfold Ixon.getTagNWide
       simp only [↓reduceIte, hr2]
       refine PrefixReadsN.weaken (by omega) (hpr.bind ?_)
-      have htoNat : (UInt64.ofNat (parseU32TrimmedLE 2 s).val).toNat = (parseU32TrimmedLE 2 s).val := by
-        rw [UInt64.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]
+      have htoNat : (UInt64.ofNat (parseU32TrimmedLE 2 s).val).toNat = (parseU32TrimmedLE 2 s).val :=
+        UInt64.toNat_ofNat_of_lt (by omega)
       rw [htoNat, hvalEq]
       exact PrefixReadsN.pure _
   | succ c1 =>
@@ -889,16 +908,16 @@ theorem parseTagNWide_reads {f flag c r2 r3 r4 r5Lo : Nat} {s : ByteList} {res :
         unfold addU64Split two32 at h
         dsimp only at h
         have hsumHi : 0 + 0 + (r3 + (parseU32TrimmedLE 3 s).val) / 4294967296 < 4294967296 := by omega
-        rw [if_pos hsumHi] at h; subst h
+        rw [ite_eq_left hsumHi] at h; subst h
         have hvalEq : ((0 + 0 + (r3 + (parseU32TrimmedLE 3 s).val) / 4294967296) * 4294967296 +
             (r3 + (parseU32TrimmedLE 3 s).val) % 4294967296) =
             r3 + (parseU32TrimmedLE 3 s).val := by omega
-        refine ⟨rfl, by omega, hsumHi, hrest, ?_⟩
+        refine ⟨rfl, by dsimp only; omega, hsumHi, hrest, ?_⟩
         unfold Ixon.getTagNWide
         simp only [Nat.succ_ne_zero, ↓reduceIte, hr3]
         refine PrefixReadsN.weaken (by omega) (hpr.bind ?_)
-        have htoNat : (UInt64.ofNat (parseU32TrimmedLE 3 s).val).toNat = (parseU32TrimmedLE 3 s).val := by
-          rw [UInt64.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]
+        have htoNat : (UInt64.ofNat (parseU32TrimmedLE 3 s).val).toNat = (parseU32TrimmedLE 3 s).val :=
+          UInt64.toNat_ofNat_of_lt (by omega)
         rw [htoNat, hvalEq]
         exact PrefixReadsN.pure _
     | succ c2 =>
@@ -913,16 +932,16 @@ theorem parseTagNWide_reads {f flag c r2 r3 r4 r5Lo : Nat} {s : ByteList} {res :
           unfold addU64Split two32 at h
           dsimp only at h
           have hsumHi : 0 + 0 + (r4 + (parseU32TrimmedLE 4 s).val) / 4294967296 < 4294967296 := by omega
-          rw [if_pos hsumHi] at h; subst h
+          rw [ite_eq_left hsumHi] at h; subst h
           have hvalEq : ((0 + 0 + (r4 + (parseU32TrimmedLE 4 s).val) / 4294967296) * 4294967296 +
               (r4 + (parseU32TrimmedLE 4 s).val) % 4294967296) =
               r4 + (parseU32TrimmedLE 4 s).val := by omega
-          refine ⟨rfl, by omega, hsumHi, hrest, ?_⟩
+          refine ⟨rfl, by dsimp only; omega, hsumHi, hrest, ?_⟩
           unfold Ixon.getTagNWide
           simp only [show (2 : Nat) ≠ 0 by decide, show (2 : Nat) ≠ 1 by decide, ↓reduceIte, hr4]
           refine PrefixReadsN.weaken (by omega) (hpr.bind ?_)
-          have htoNat : (UInt64.ofNat (parseU32TrimmedLE 4 s).val).toNat = (parseU32TrimmedLE 4 s).val := by
-            rw [UInt64.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]
+          have htoNat : (UInt64.ofNat (parseU32TrimmedLE 4 s).val).toNat = (parseU32TrimmedLE 4 s).val :=
+            UInt64.toNat_ofNat_of_lt (by omega)
           rw [htoNat, hvalEq]
           exact PrefixReadsN.pure _
       | succ c3 =>
@@ -952,25 +971,26 @@ theorem parseTagNWide_reads {f flag c r2 r3 r4 r5Lo : Nat} {s : ByteList} {res :
                 have hlt64 : (4294967296 + r5Lo) +
                     ((popWordLE s).word + 4294967296 * (popWordLE (popWordLE s).rest).word) < 2 ^ 64 := by
                   omega
-                have hpreApp : ∀ w r, prependWordLE w r = byteListAppend (prependWordLE w .nil) r := fun _ _ => rfl
                 have hsp8 : s = byteListAppend (byteListAppend (prependWordLE (popWordLE s).word .nil)
                     (prependWordLE (popWordLE (popWordLE s).rest).word .nil))
                     (popWordLE (popWordLE s).rest).rest := by
-                  rw [hsLo, hpreApp, hsHi, hpreApp, byteListAppend_assoc]
+                  rw [hsLo, prependWordLE_append_eq (w := (popWordLE s).word) rfl,
+                    hsHi, prependWordLE_append_eq (w := (popWordLE (popWordLE s).rest).word) rfl,
+                    byteListAppend_assoc]
                 have hr8 : PrefixReadsN (Ixon.getU64TrimmedLEAux 8) 8 s
                     (popWordLE (popWordLE s).rest).rest
                     (UInt64.ofNat ((popWordLE s).word + 2 ^ 32 * (popWordLE (popWordLE s).rest).word)) :=
                   ⟨_, hsp8, byteListOk_append hokLo hokHi, by rw [byteListLen_append, hlLo, hlHi],
                     getU64TrimmedLEAux_8_split wLoLt wHiLt rLo rHi⟩
-                refine ⟨rfl, by omega, hsumHi, hrHi, ?_⟩
+                refine ⟨rfl, by dsimp only; omega, hsumHi, hrHi, ?_⟩
                 unfold Ixon.getTagNWide
                 simp only [show (3 : Nat) ≠ 0 by decide, show (3 : Nat) ≠ 1 by decide,
                   show (3 : Nat) ≠ 2 by decide, ↓reduceIte, hr5]
                 refine PrefixReadsN.weaken (by omega) (hr8.bind ?_)
                 have htoNat : (UInt64.ofNat ((popWordLE s).word + 2 ^ 32 * (popWordLE (popWordLE s).rest).word)).toNat =
-                    (popWordLE s).word + 4294967296 * (popWordLE (popWordLE s).rest).word := by
-                  rw [UInt64.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]
-                rw [htoNat, if_pos hlt64, hvalEq]
+                    (popWordLE s).word + 4294967296 * (popWordLE (popWordLE s).rest).word :=
+                  UInt64.toNat_ofNat_of_lt (by omega)
+                rw [htoNat, ite_eq_left hlt64, hvalEq]
                 exact PrefixReadsN.pure _
               · subst h; cases ht
         | succ _ =>
@@ -985,8 +1005,7 @@ theorem parseTagN0_reads {s : ByteList} {res : ParseTagN}
   | nil => simp [parseTagN0] at h; subst h; cases ht
   | cons b rest =>
     obtain ⟨hb, hrest⟩ := hok
-    have hbToNat : (UInt8.ofNat b).toNat = b := by
-      rw [UInt8.toNat_ofNat, Nat.mod_eq_of_lt hb]
+    have hbToNat : (UInt8.ofNat b).toNat = b := UInt8.toNat_ofNat_of_lt hb
     have hbR : PrefixReadsN Ixon.getU8 1 (.cons b rest) rest (UInt8.ofNat b) :=
       getU8_reads_byteList b hb rest
     unfold parseTagN0 at h
@@ -994,11 +1013,11 @@ theorem parseTagN0_reads {s : ByteList} {res : ParseTagN}
     split at h
     · rename_i hlt128
       subst h
-      refine ⟨rfl, by omega, by decide, hrest, ?_⟩
+      refine ⟨rfl, by dsimp only; omega, by decide, hrest, ?_⟩
       unfold Ixon.getTagN
       refine PrefixReadsN.weaken (by omega) (hbR.bind ?_)
       simp only [hbToNat, show 2 ^ (8 - 0) = 256 by decide, Nat.div_eq_of_lt hb,
-        Nat.mod_eq_of_lt hb, show 2 ^ (8 - 0 - 1) = 128 by decide, if_pos hlt128,
+        Nat.mod_eq_of_lt hb, show 2 ^ (8 - 0 - 1) = 128 by decide, ite_eq_left hlt128,
         Nat.zero_mul, Nat.zero_add]
       exact PrefixReadsN.pure _
     · rename_i hge128
@@ -1009,17 +1028,16 @@ theorem parseTagN0_reads {s : ByteList} {res : ParseTagN}
         | cons lo rest2 =>
           subst h
           obtain ⟨hlo, hrest2⟩ := hrest
-          have hloToNat : (UInt8.ofNat lo).toNat = lo := by
-            rw [UInt8.toNat_ofNat, Nat.mod_eq_of_lt hlo]
+          have hloToNat : (UInt8.ofNat lo).toNat = lo := UInt8.toNat_ofNat_of_lt hlo
           have hloR : PrefixReadsN Ixon.getU8 1 (.cons lo rest2) rest2 (UInt8.ofNat lo) :=
             getU8_reads_byteList lo hlo rest2
-          refine ⟨rfl, by omega, by decide, hrest2, ?_⟩
+          refine ⟨rfl, by dsimp only; omega, by decide, hrest2, ?_⟩
           unfold Ixon.getTagN
           refine PrefixReadsN.weaken (by omega) (hbR.bind ?_)
           simp only [hbToNat, show 2 ^ (8 - 0) = 256 by decide, Nat.div_eq_of_lt hb,
             Nat.mod_eq_of_lt hb, show 2 ^ (8 - 0 - 1) = 128 by decide,
             show 2 ^ (8 - 0 - 2) = 64 by decide, show Ixon.tagNEnd1 0 = 128 by decide,
-            if_neg hge128, if_pos (show b - 128 < 64 by omega),
+            ite_eq_right hge128, ite_eq_left (show b - 128 < 64 by omega),
             Nat.zero_mul, Nat.zero_add]
           refine hloR.bind ?_
           rw [hloToNat]
@@ -1034,7 +1052,7 @@ theorem parseTagN0_reads {s : ByteList} {res : ParseTagN}
         simp only [hbToNat, show 2 ^ (8 - 0) = 256 by decide, Nat.div_eq_of_lt hb,
           Nat.mod_eq_of_lt hb, show 2 ^ (8 - 0 - 1) = 128 by decide,
           show 2 ^ (8 - 0 - 2) = 64 by decide,
-          if_neg hge128, if_neg (show ¬ b - 128 < 64 by omega)]
+          ite_eq_right hge128, ite_eq_right (show ¬ b - 128 < 64 by omega)]
         rw [show b - 128 - 64 = b - 192 by omega]
         exact hwide
 
@@ -1047,8 +1065,7 @@ theorem parseTagN2_reads {s : ByteList} {res : ParseTagN}
   | nil => simp [parseTagN2] at h; subst h; cases ht
   | cons b rest =>
     obtain ⟨hb, hrest⟩ := hok
-    have hbToNat : (UInt8.ofNat b).toNat = b := by
-      rw [UInt8.toNat_ofNat, Nat.mod_eq_of_lt hb]
+    have hbToNat : (UInt8.ofNat b).toNat = b := UInt8.toNat_ofNat_of_lt hb
     have hbR : PrefixReadsN Ixon.getU8 1 (.cons b rest) rest (UInt8.ofNat b) :=
       getU8_reads_byteList b hb rest
     have hflLt : b / 64 < 4 := by omega
@@ -1058,11 +1075,11 @@ theorem parseTagN2_reads {s : ByteList} {res : ParseTagN}
     | true =>
       simp only [h32] at h; subst h
       have hp : b % 64 < 32 := Nat.le_of_ble_eq_true h32
-      refine ⟨hflLt, by omega, by decide, hrest, ?_⟩
+      refine ⟨hflLt, by dsimp only; omega, by decide, hrest, ?_⟩
       unfold Ixon.getTagN
       refine PrefixReadsN.weaken (by omega) (hbR.bind ?_)
       simp only [hbToNat, show 2 ^ (8 - 2) = 64 by decide,
-        show 2 ^ (8 - 2 - 1) = 32 by decide, if_pos hp,
+        show 2 ^ (8 - 2 - 1) = 32 by decide, ite_eq_left hp,
         Nat.zero_mul, Nat.zero_add]
       exact PrefixReadsN.pure _
     | false =>
@@ -1078,17 +1095,16 @@ theorem parseTagN2_reads {s : ByteList} {res : ParseTagN}
         | cons lo rest2 =>
           subst h
           obtain ⟨hlo, hrest2⟩ := hrest
-          have hloToNat : (UInt8.ofNat lo).toNat = lo := by
-            rw [UInt8.toNat_ofNat, Nat.mod_eq_of_lt hlo]
+          have hloToNat : (UInt8.ofNat lo).toNat = lo := UInt8.toNat_ofNat_of_lt hlo
           have hloR : PrefixReadsN Ixon.getU8 1 (.cons lo rest2) rest2 (UInt8.ofNat lo) :=
             getU8_reads_byteList lo hlo rest2
-          refine ⟨hflLt, by omega, by decide, hrest2, ?_⟩
+          refine ⟨hflLt, by dsimp only; omega, by decide, hrest2, ?_⟩
           unfold Ixon.getTagN
           refine PrefixReadsN.weaken (by omega) (hbR.bind ?_)
           simp only [hbToNat, show 2 ^ (8 - 2) = 64 by decide,
             show 2 ^ (8 - 2 - 1) = 32 by decide, show 2 ^ (8 - 2 - 2) = 16 by decide,
             show Ixon.tagNEnd1 2 = 32 by decide,
-            if_neg hge32, if_pos (show b % 64 - 32 < 16 by omega),
+            ite_eq_right hge32, ite_eq_left (show b % 64 - 32 < 16 by omega),
             Nat.zero_mul, Nat.zero_add]
           refine hloR.bind ?_
           rw [hloToNat]
@@ -1106,7 +1122,7 @@ theorem parseTagN2_reads {s : ByteList} {res : ParseTagN}
         refine PrefixReadsN.weaken (by omega) (hbR.bind ?_)
         simp only [hbToNat, show 2 ^ (8 - 2) = 64 by decide,
           show 2 ^ (8 - 2 - 1) = 32 by decide, show 2 ^ (8 - 2 - 2) = 16 by decide,
-          if_neg hge32, if_neg (show ¬ b % 64 - 32 < 16 by omega)]
+          ite_eq_right hge32, ite_eq_right (show ¬ b % 64 - 32 < 16 by omega)]
         rw [show b % 64 - 32 - 16 = b % 64 - 48 by omega]
         exact hwide
 
@@ -1119,8 +1135,7 @@ theorem parseTagN4_reads {s : ByteList} {res : ParseTagN}
   | nil => simp [parseTagN4] at h; subst h; cases ht
   | cons b rest =>
     obtain ⟨hb, hrest⟩ := hok
-    have hbToNat : (UInt8.ofNat b).toNat = b := by
-      rw [UInt8.toNat_ofNat, Nat.mod_eq_of_lt hb]
+    have hbToNat : (UInt8.ofNat b).toNat = b := UInt8.toNat_ofNat_of_lt hb
     have hbR : PrefixReadsN Ixon.getU8 1 (.cons b rest) rest (UInt8.ofNat b) :=
       getU8_reads_byteList b hb rest
     have hflLt : b / 16 < 16 := by omega
@@ -1130,11 +1145,11 @@ theorem parseTagN4_reads {s : ByteList} {res : ParseTagN}
     | true =>
       simp only [h8] at h; subst h
       have hp : b % 16 < 8 := Nat.le_of_ble_eq_true h8
-      refine ⟨hflLt, by omega, by decide, hrest, ?_⟩
+      refine ⟨hflLt, by dsimp only; omega, by decide, hrest, ?_⟩
       unfold Ixon.getTagN
       refine PrefixReadsN.weaken (by omega) (hbR.bind ?_)
       simp only [hbToNat, show 2 ^ (8 - 4) = 16 by decide,
-        show 2 ^ (8 - 4 - 1) = 8 by decide, if_pos hp,
+        show 2 ^ (8 - 4 - 1) = 8 by decide, ite_eq_left hp,
         Nat.zero_mul, Nat.zero_add]
       exact PrefixReadsN.pure _
     | false =>
@@ -1150,17 +1165,16 @@ theorem parseTagN4_reads {s : ByteList} {res : ParseTagN}
         | cons lo rest2 =>
           subst h
           obtain ⟨hlo, hrest2⟩ := hrest
-          have hloToNat : (UInt8.ofNat lo).toNat = lo := by
-            rw [UInt8.toNat_ofNat, Nat.mod_eq_of_lt hlo]
+          have hloToNat : (UInt8.ofNat lo).toNat = lo := UInt8.toNat_ofNat_of_lt hlo
           have hloR : PrefixReadsN Ixon.getU8 1 (.cons lo rest2) rest2 (UInt8.ofNat lo) :=
             getU8_reads_byteList lo hlo rest2
-          refine ⟨hflLt, by omega, by decide, hrest2, ?_⟩
+          refine ⟨hflLt, by dsimp only; omega, by decide, hrest2, ?_⟩
           unfold Ixon.getTagN
           refine PrefixReadsN.weaken (by omega) (hbR.bind ?_)
           simp only [hbToNat, show 2 ^ (8 - 4) = 16 by decide,
             show 2 ^ (8 - 4 - 1) = 8 by decide, show 2 ^ (8 - 4 - 2) = 4 by decide,
             show Ixon.tagNEnd1 4 = 8 by decide,
-            if_neg hge8, if_pos (show b % 16 - 8 < 4 by omega),
+            ite_eq_right hge8, ite_eq_left (show b % 16 - 8 < 4 by omega),
             Nat.zero_mul, Nat.zero_add]
           refine hloR.bind ?_
           rw [hloToNat]
@@ -1178,7 +1192,7 @@ theorem parseTagN4_reads {s : ByteList} {res : ParseTagN}
         refine PrefixReadsN.weaken (by omega) (hbR.bind ?_)
         simp only [hbToNat, show 2 ^ (8 - 4) = 16 by decide,
           show 2 ^ (8 - 4 - 1) = 8 by decide, show 2 ^ (8 - 4 - 2) = 4 by decide,
-          if_neg hge8, if_neg (show ¬ b % 16 - 8 < 4 by omega)]
+          ite_eq_right hge8, ite_eq_right (show ¬ b % 16 - 8 < 4 by omega)]
         rw [show b % 16 - 8 - 4 = b % 16 - 12 by omega]
         exact hwide
 
@@ -1249,8 +1263,7 @@ private theorem natListOfUInt64List_map {xs : NatList}
   | cons a rest ih =>
     simp only [natListToList, List.map, natListOfUInt64List]
     have ha : a < 4294967296 := h a (List.mem_cons_self ..)
-    have htoNat : (UInt64.ofNat a).toNat = a := by
-      rw [UInt64.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]
+    have htoNat : (UInt64.ofNat a).toNat = a := UInt64.toNat_ofNat_of_lt (by omega)
     rw [htoNat, ih (fun x hx => h x (List.mem_cons_of_mem a hx))]
 
 /-- Structural projection from specification `Ixon.Univ` to wire `WUniv`. -/
@@ -1376,8 +1389,8 @@ def ofIxonConstant (c : Ixon.Constant) : WConstant :=
     binders := c.binders.toList.map ofIxonBinderBlock }
 
 private theorem uint64_ofNat_toNat_lt {n : Nat} (hn : n < 4294967296) :
-    (UInt64.ofNat n).toNat = n := by
-  rw [UInt64.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]
+    (UInt64.ofNat n).toNat = n :=
+  UInt64.toNat_ofNat_of_lt (by omega)
 
 private theorem uint64_ofNat_succ_beq_zero {k : Nat} (hk : k + 1 < 4294967296) :
     (UInt64.ofNat (k + 1) == 0) = false := by
@@ -1389,13 +1402,13 @@ private theorem uint64_ofNat_succ_beq_zero {k : Nat} (hk : k + 1 < 4294967296) :
     rw [uint64_ofNat_toNat_lt hk] at hnat
     cases hnat
 
-private theorem prefixReadsN_map {getm : Ixon.GetM α} {n : Nat} {s rest : ByteList} {v : α}
+private theorem prefixReadsN_map {α β : Type} {getm : Ixon.GetM α} {n : Nat} {s rest : ByteList} {v : α}
     (f : α → β) (h : PrefixReadsN getm n s rest v) :
     PrefixReadsN (f <$> getm) n s rest (f v) := by
   obtain ⟨c, hsp, hok, hlen, hr⟩ := h
   exact ⟨c, hsp, hok, hlen, Constant.reads_map f hr⟩
 
-private theorem forIn_range_eq_getMany_bind (getm : Ixon.GetM α) (n : Nat) (k : Array α → Ixon.GetM β) :
+private theorem forIn_range_eq_getMany_bind {α β : Type} (getm : Ixon.GetM α) (n : Nat) (k : Array α → Ixon.GetM β) :
     (do
       let mut values := #[]
       for _ in [0:n] do
@@ -1477,7 +1490,8 @@ theorem parseWUnivFuel_reads : ∀ (fuel : Nat) {s : ByteList} {res : ParseWUniv
                   rw [uint64_ofNat_succ_beq_zero hkLt]
                   simp only [Bool.false_eq_true, ↓reduceIte, uint64_ofNat_toNat_lt hkLt]
                   rw [← ByteArray.append_empty (byteArrayOfByteList cBase)]
-                  exact Reads.bind (hrBase f hfBase) (Reads.pure (uBase.addSucc (k + 1)))
+                  refine Reads.bind (hrBase f hfBase) ?_
+                  exact Reads.pure _
         | succ fl1 =>
           cases fl1 with
           | zero =>
@@ -1512,9 +1526,9 @@ theorem parseWUnivFuel_reads : ∀ (fuel : Nat) {s : ByteList} {res : ParseWUniv
                     refine Reads.bind hrTag ?_
                     unfold Ixon.getUnivFromTag
                     dsimp only
-                    simpa [ByteArray.append_empty, ByteArray.append_assoc] using
-                      Reads.bind (hrA f (by omega))
-                        (Reads.bind (hrB f (by omega)) (Reads.pure (Ixon.Univ.max uA uB)))
+                    rw [← ByteArray.append_empty (byteArrayOfByteList cB)]
+                    refine Reads.bind (hrA f (by omega)) (Reads.bind (hrB f (by omega)) ?_)
+                    exact Reads.pure _
           | succ fl2 =>
             cases fl2 with
             | zero =>
@@ -1549,9 +1563,9 @@ theorem parseWUnivFuel_reads : ∀ (fuel : Nat) {s : ByteList} {res : ParseWUniv
                       refine Reads.bind hrTag ?_
                       unfold Ixon.getUnivFromTag
                       dsimp only
-                      simpa [ByteArray.append_empty, ByteArray.append_assoc] using
-                        Reads.bind (hrA f (by omega))
-                          (Reads.bind (hrB f (by omega)) (Reads.pure (Ixon.Univ.imax uA uB)))
+                      rw [← ByteArray.append_empty (byteArrayOfByteList cB)]
+                      refine Reads.bind (hrA f (by omega)) (Reads.bind (hrB f (by omega)) ?_)
+                      exact Reads.pure _
             | succ fl3 =>
               cases fl3 with
               | zero =>
@@ -1785,17 +1799,13 @@ private theorem exprFuelSpec_holds : ∀ fuel : Nat, ExprFuelSpec fuel
                     refine Reads.bind hrTag ?_
                     unfold Ixon.getExprFromTag
                     dsimp only
-                    have hrBody : Reads (do
-                        Ixon.checkCount (0 : UInt64) 1
-                        let univIdxs ← Ixon.getTagN0Values 0
-                        return Ixon.Expr.ref (UInt64.ofNat pRef.val) univIdxs.toArray)
-                        ByteArray.empty (.ref (UInt64.ofNat pRef.val) #[]) := by
-                      refine Reads.checkCount 0 1 (by decide) ?_
-                      unfold Ixon.getTagN0Values
-                      simpa [ByteArray.append_empty] using
-                        Reads.bind (Reads.pure ([] : List UInt64))
-                          (Reads.pure (Ixon.Expr.ref (UInt64.ofNat pRef.val) #[]))
-                    simpa [ByteArray.append_empty] using Reads.bind hrRef hrBody
+                    rw [← ByteArray.append_empty (byteArrayOfByteList cRef)]
+                    refine Reads.bind hrRef ?_
+                    refine Reads.checkCount 0 1 (by decide) ?_
+                    unfold Ixon.getTagN0Values
+                    rw [← ByteArray.append_empty ByteArray.empty]
+                    refine Reads.bind (Reads.pure ([] : List UInt64)) ?_
+                    exact Reads.pure _
               | succ n =>
                 rw [hlo] at h
                 generalize hpUsDef : parseTagN0List (Nat.succ n) pRef.rest = pUs at h
@@ -1827,7 +1837,9 @@ private theorem exprFuelSpec_holds : ∀ fuel : Nat, ExprFuelSpec fuel
                       refine Reads.checkCount (UInt64.ofNat (n + 1)) 1 ?_ ?_
                       · rw [uint64_ofNat_toNat_lt hnLt, byteArrayOfByteList_size]; omega
                       · rw [uint64_ofNat_toNat_lt hnLt]
-                        simpa [ByteArray.append_empty] using Reads.bind hrUs (Reads.pure _)
+                        rw [← ByteArray.append_empty (byteArrayOfByteList cUs)]
+                        refine Reads.bind hrUs ?_
+                        exact Reads.pure _
           | 5 =>
             rw [hfl] at h; subst h
             refine ⟨.str (UInt64.ofNat t.lo32), cTag, ?_, hsTag, hokTag, hrestOk, hlenTag, ?_⟩
@@ -1909,9 +1921,8 @@ private theorem exprFuelSpec_holds : ∀ fuel : Nat, ExprFuelSpec fuel
                         cases eBase with
                         | app _ _ => exact nomatch heBaseNotApp
                         | _ => rfl
-                      rw [hskip, uint64_ofNat_toNat_lt hnLt]
-                      simpa [ByteArray.empty_append] using
-                        Reads.bind (Reads.pure ()) (hrArgs f (by omega))
+                      rw [hskip, uint64_ofNat_toNat_lt hnLt, pure_bind]
+                      exact hrArgs f (by omega)
           | 8 =>
             rw [hfl] at h
             cases hlo : t.lo32 with
@@ -1946,6 +1957,7 @@ private theorem exprFuelSpec_holds : ∀ fuel : Nat, ExprFuelSpec fuel
                     omega
                   · rw [uint64_ofNat_toNat_lt hnLt]
                     refine Reads.bind (hrBinders f (by omega)) ?_
+                    rw [← ByteArray.append_empty (byteArrayOfByteList cBody)]
                     refine Reads.bind (hrBody f (by omega)) ?_
                     have hskip : (match body with
                         | .lam .. => throw "getExpr: non-canonical lam telescope"
@@ -1953,9 +1965,8 @@ private theorem exprFuelSpec_holds : ∀ fuel : Nat, ExprFuelSpec fuel
                       cases body with
                       | lam _ _ => exact nomatch hNotLam
                       | _ => rfl
-                    rw [hskip]
-                    simpa [ByteArray.append_empty] using
-                      Reads.bind (Reads.pure ()) (Reads.pure _)
+                    rw [hskip, pure_bind]
+                    exact Reads.pure _
           | 9 =>
             rw [hfl] at h
             cases hlo : t.lo32 with
@@ -1990,6 +2001,7 @@ private theorem exprFuelSpec_holds : ∀ fuel : Nat, ExprFuelSpec fuel
                     omega
                   · rw [uint64_ofNat_toNat_lt hnLt]
                     refine Reads.bind (hrBinders f (by omega)) ?_
+                    rw [← ByteArray.append_empty (byteArrayOfByteList cBody)]
                     refine Reads.bind (hrBody f (by omega)) ?_
                     have hskip : (match body with
                         | .all .. => throw "getExpr: non-canonical all telescope"
@@ -1997,9 +2009,8 @@ private theorem exprFuelSpec_holds : ∀ fuel : Nat, ExprFuelSpec fuel
                       cases body with
                       | all _ _ => exact nomatch hNotAll
                       | _ => rfl
-                    rw [hskip]
-                    simpa [ByteArray.append_empty] using
-                      Reads.bind (Reads.pure ()) (Reads.pure _)
+                    rw [hskip, pure_bind]
+                    exact Reads.pure _
           | 11 =>
             rw [hfl] at h; subst h
             refine ⟨.share (UInt64.ofNat t.lo32), cTag, ?_, hsTag, hokTag, hrestOk, hlenTag, ?_⟩
@@ -2030,7 +2041,8 @@ private theorem exprFuelSpec_holds : ∀ fuel : Nat, ExprFuelSpec fuel
                 rw [byteListLen_append] at hf'
                 unfold Ixon.getExprFuel
                 rw [byteArrayOfByteList_append]
-                exact Reads.bind hrTag (hrCold f (by omega))
+                refine Reads.bind hrTag ?_
+                exact hrCold f (by omega)
     -- 2. parseWExprColdFuel (fuel + 1)
     · intro flag lo32 acc s res hloLt _ hok h ht
       unfold parseWExprColdFuel at h
@@ -2064,7 +2076,9 @@ private theorem exprFuelSpec_holds : ∀ fuel : Nat, ExprFuelSpec fuel
               refine Reads.checkCount (UInt64.ofNat lo32) 1 ?_ ?_
               · rw [uint64_ofNat_toNat_lt hloLt, byteArrayOfByteList_size]; omega
               · rw [uint64_ofNat_toNat_lt hloLt]
-                simpa [ByteArray.append_empty] using Reads.bind hrUs (Reads.pure _)
+                rw [← ByteArray.append_empty (byteArrayOfByteList cUs)]
+                refine Reads.bind hrUs ?_
+                exact Reads.pure _
       | 4 =>
         rw [hfl] at h
         generalize hpTyDef : parseTagN0Small s = pTy at h
@@ -2091,7 +2105,9 @@ private theorem exprFuelSpec_holds : ∀ fuel : Nat, ExprFuelSpec fuel
               dsimp only
               rw [byteArrayOfByteList_append]
               refine Reads.bind hrTy ?_
-              simpa [ByteArray.append_empty] using Reads.bind (hrVal f' (by omega)) (Reads.pure _)
+              rw [← ByteArray.append_empty (byteArrayOfByteList cVal)]
+              refine Reads.bind (hrVal f' (by omega)) ?_
+              exact Reads.pure _
       | 10 =>
         rw [hfl] at h
         cases hlt16 : Nat.blt lo32 16 with
@@ -2134,11 +2150,12 @@ private theorem exprFuelSpec_holds : ∀ fuel : Nat, ExprFuelSpec fuel
                   unfold Ixon.getExprFromTag
                   dsimp only
                   rw [hmHdr]
-                  rw [byteArrayOfByteList_append, byteArrayOfByteList_append]
-                  simpa [ByteArray.append_empty, ByteArray.append_assoc] using
-                    Reads.bind (hrTy f' (by omega))
-                      (Reads.bind (hrVal f' (by omega))
-                        (Reads.bind (hrBody f' (by omega)) (Reads.pure _)))
+                  rw [byteArrayOfByteList_append, byteArrayOfByteList_append,
+                    ← ByteArray.append_empty (byteArrayOfByteList cBody)]
+                  refine Reads.bind (hrTy f' (by omega))
+                    (Reads.bind (hrVal f' (by omega))
+                      (Reads.bind (hrBody f' (by omega)) ?_))
+                  exact Reads.pure _
       | 0 | 1 | 2 | 5 | 6 | 7 | 8 | 9 | 11 | _ + 12 =>
         rw [hfl] at h; subst h; cases ht
     -- 3. parseWAppFoldFuel (fuel + 1)
@@ -2181,7 +2198,8 @@ private theorem exprFuelSpec_holds : ∀ fuel : Nat, ExprFuelSpec fuel
               rw [byteListLen_append] at hf'
               unfold Ixon.getExprAppArgs
               rw [byteArrayOfByteList_append]
-              exact Reads.bind (hrArg f' (by omega)) (hrRest f' (by omega))
+              refine Reads.bind (hrArg f' (by omega)) ?_
+              exact hrRest f' (by omega)
     -- 4. parseWLamFoldFuel (fuel + 1)
     · intro n rAcc s res hok h ht
       cases n with
@@ -2245,9 +2263,10 @@ private theorem exprFuelSpec_holds : ∀ fuel : Nat, ExprFuelSpec fuel
                 rw [← ByteArray.append_empty (byteArrayOfByteList cTy)]
                 refine Reads.bind (hrTy f' hf') ?_
                 rw [← ByteArray.append_empty ByteArray.empty]
-                refine Reads.bind ?_ (Reads.pure [eTy])
-                unfold Ixon.getExprLamBinders
-                exact Reads.pure []
+                refine Reads.bind ?_ ?_
+                · unfold Ixon.getExprLamBinders
+                  exact Reads.pure []
+                · exact Reads.pure _
           | succ m =>
             generalize hpRestDef : parseWLamFoldFuel fuel (Nat.succ m) pTy.refs pTy.rest = pRest at h
             cases hpRestOk : pRest.ok with
@@ -2265,10 +2284,10 @@ private theorem exprFuelSpec_holds : ∀ fuel : Nat, ExprFuelSpec fuel
               · intro f' hf'
                 rw [byteListLen_append] at hf'
                 unfold Ixon.getExprLamBinders
-                rw [byteArrayOfByteList_append]
-                simpa [ByteArray.append_empty, ByteArray.append_assoc] using
-                  Reads.bind (hrTy f' (by omega))
-                    (Reads.bind (hrTail f' (by omega)) (Reads.pure (eTy :: tailBinders)))
+                rw [byteArrayOfByteList_append, ← ByteArray.append_empty (byteArrayOfByteList cTail)]
+                refine Reads.bind (hrTy f' (by omega))
+                  (Reads.bind (hrTail f' (by omega)) ?_)
+                exact Reads.pure _
     -- 5. parseWAllFoldFuel (fuel + 1)
     · intro n rAcc s res hok h ht
       cases n with
@@ -2332,9 +2351,10 @@ private theorem exprFuelSpec_holds : ∀ fuel : Nat, ExprFuelSpec fuel
                 rw [← ByteArray.append_empty (byteArrayOfByteList cTy)]
                 refine Reads.bind (hrTy f' hf') ?_
                 rw [← ByteArray.append_empty ByteArray.empty]
-                refine Reads.bind ?_ (Reads.pure [eTy])
-                unfold Ixon.getExprAllBinders
-                exact Reads.pure []
+                refine Reads.bind ?_ ?_
+                · unfold Ixon.getExprAllBinders
+                  exact Reads.pure []
+                · exact Reads.pure _
           | succ m =>
             generalize hpRestDef : parseWAllFoldFuel fuel (Nat.succ m) pTy.refs pTy.rest = pRest at h
             cases hpRestOk : pRest.ok with
@@ -2352,10 +2372,10 @@ private theorem exprFuelSpec_holds : ∀ fuel : Nat, ExprFuelSpec fuel
               · intro f' hf'
                 rw [byteListLen_append] at hf'
                 unfold Ixon.getExprAllBinders
-                rw [byteArrayOfByteList_append]
-                simpa [ByteArray.append_empty, ByteArray.append_assoc] using
-                  Reads.bind (hrTy f' (by omega))
-                    (Reads.bind (hrTail f' (by omega)) (Reads.pure (eTy :: tailBinders)))
+                rw [byteArrayOfByteList_append, ← ByteArray.append_empty (byteArrayOfByteList cTail)]
+                refine Reads.bind (hrTy f' (by omega))
+                  (Reads.bind (hrTail f' (by omega)) ?_)
+                exact Reads.pure _
 
 theorem parseWExpr_reads {fuel : Nat} {acc : WConstRefs} {s : ByteList} {res : ParseWExpr}
     (hok : ByteListOk s) (h : parseWExprFuel fuel acc s = res) (ht : res.ok = true) :
@@ -2642,7 +2662,7 @@ theorem parseWRec_reads {fuel : Nat} {acc : WConstRefs} {s : ByteList} {res : Pa
                         uint64_ofNat_toNat_lt hMinLt, heTyp, hrs]
                     · unfold Ixon.getRecursor
                       refine PrefixReadsN.weaken (by omega) (hrF.bind ?_)
-                      rw [if_neg hNotGt3, pure_bind]
+                      rw [ite_eq_right hNotGt3, pure_bind]
                       refine hrLvls.bind (hrPar.bind (hrIdx.bind (hrMot.bind
                         (hrMin.bind (hrTyp.bind (hrNR.bind ?_))))))
                       rw [uint64_ofNat_toNat_lt hNRLt]
@@ -2867,7 +2887,7 @@ theorem parseWCtor_reads {fuel : Nat} {acc : WConstRefs} {s : ByteList} {res : P
                     Ixon.FieldModes.toArray, heTyp]; rfl
                 · unfold Ixon.getConstructor
                   refine PrefixReadsN.weaken (by omega) (hrF.bind ?_)
-                  rw [if_neg hNotGt3, pure_bind]
+                  rw [ite_eq_right hNotGt3, pure_bind]
                   refine hrLvls.bind (hrCidx.bind (hrPar.bind (hrFlds.bind ?_)))
                   rw [hLeq, hListed]
                   unfold Ixon.getConstructorFieldModes
@@ -2902,7 +2922,7 @@ theorem parseWCtor_reads {fuel : Nat} {acc : WConstRefs} {s : ByteList} {res : P
                       Ixon.FieldModes.toArray, heTyp, hmodesEq]; rfl
                   · unfold Ixon.getConstructor
                     refine PrefixReadsN.weaken (by omega) (hrF.bind ?_)
-                    rw [if_neg hNotGt3, pure_bind]
+                    rw [ite_eq_right hNotGt3, pure_bind]
                     refine hrLvls.bind (hrCidx.bind (hrPar.bind (hrFlds.bind ?_)))
                     rw [hLeq, hListed]
                     unfold Ixon.getConstructorFieldModes Ixon.getFieldModes
@@ -2921,7 +2941,7 @@ theorem parseWCtor_reads {fuel : Nat} {acc : WConstRefs} {s : ByteList} {res : P
                         refine PrefixReadsN.weaken (by omega) (hrM.bind ?_)
                         have hlist : Ixon.FieldModes.listed? (n := (UInt64.ofNat pFlds.val).toNat) ms = some fm := by
                           unfold Ixon.FieldModes.listed?
-                          rw [dif_pos hszU, dif_pos hsh]
+                          rw [dite_eq_left hszU, dite_eq_left hsh]
                         rw [hlist]
                         exact PrefixReadsN.pure fm
                     exact hrFM.bind (hrTyp.bind (PrefixReadsN.pure _))
@@ -4468,31 +4488,31 @@ private theorem getScope_ok_inv {v : UInt64} {s s' : Ixon.GetState} {val : UInt8
 private theorem byteList_tagNBytes_claim3 :
     byteListOfByteArray (tagNBytes 4 Claim.FLAG_CLAIM 3) = .cons 227 .nil := by
   have h1 : tagNBytes 4 Claim.FLAG_CLAIM 3 = [227].toByteArray := by
-    unfold tagNBytes; rw [if_pos (by decide)]; rfl
+    unfold tagNBytes; rw [ite_eq_left (by decide)]; rfl
   rw [h1, byteListOfByteArray_singleton]; rfl
 
 private theorem byteList_tagNBytes_claim4 :
     byteListOfByteArray (tagNBytes 4 Claim.FLAG_CLAIM 4) = .cons 228 .nil := by
   have h1 : tagNBytes 4 Claim.FLAG_CLAIM 4 = [228].toByteArray := by
-    unfold tagNBytes; rw [if_pos (by decide)]; rfl
+    unfold tagNBytes; rw [ite_eq_left (by decide)]; rfl
   rw [h1, byteListOfByteArray_singleton]; rfl
 
 private theorem byteList_tagNBytes_claim5 :
     byteListOfByteArray (tagNBytes 4 Claim.FLAG_CLAIM 5) = .cons 229 .nil := by
   have h1 : tagNBytes 4 Claim.FLAG_CLAIM 5 = [229].toByteArray := by
-    unfold tagNBytes; rw [if_pos (by decide)]; rfl
+    unfold tagNBytes; rw [ite_eq_left (by decide)]; rfl
   rw [h1, byteListOfByteArray_singleton]; rfl
 
 private theorem byteList_tagNBytes_claim7 :
     byteListOfByteArray (tagNBytes 4 Claim.FLAG_CLAIM 7) = .cons 231 .nil := by
   have h1 : tagNBytes 4 Claim.FLAG_CLAIM 7 = [231].toByteArray := by
-    unfold tagNBytes; rw [if_pos (by decide)]; rfl
+    unfold tagNBytes; rw [ite_eq_left (by decide)]; rfl
   rw [h1, byteListOfByteArray_singleton]; rfl
 
 private theorem byteList_tagNBytes_claim10 :
     byteListOfByteArray (tagNBytes 4 Claim.FLAG_CLAIM 10) = .cons 232 (.cons 2 .nil) := by
   have h1 : tagNBytes 4 Claim.FLAG_CLAIM 10 = [232].toByteArray ++ [2].toByteArray := by
-    unfold tagNBytes; rw [if_neg (by decide), if_pos (by decide)]; rfl
+    unfold tagNBytes; rw [ite_eq_right (by decide), ite_eq_left (by decide)]; rfl
   rw [h1, byteListOfByteArray_append, byteListOfByteArray_singleton,
     byteListOfByteArray_singleton]
   rfl

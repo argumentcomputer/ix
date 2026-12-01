@@ -2002,23 +2002,24 @@ theorem basis_find_eq_pinnedInfo {V : Type w} [SetTheory V] {env : Env .anon}
     rw [heq]
 
 private theorem pinnedInfo_eqName : pinnedInfo (eqName : KKey) = eqA := by
-  unfold pinnedInfo; rw [if_pos rfl]
+  unfold pinnedInfo; rw [ite_eq_left rfl]
 
 private theorem pinnedInfo_eqReflName : pinnedInfo (eqReflName : KKey) = eqReflA := by
-  unfold pinnedInfo; rw [if_neg (by decide), if_pos rfl]
+  unfold pinnedInfo; rw [ite_eq_right (by decide), ite_eq_left rfl]
 
 private theorem pinnedInfo_natName : pinnedInfo (natName : KKey) = natA := by
   unfold pinnedInfo
-  rw [if_neg (by decide), if_neg (by decide), if_neg (by decide), if_pos rfl]
+  rw [ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_left rfl]
 
 private theorem pinnedInfo_natZeroName : pinnedInfo (natZeroName : KKey) = natZeroA := by
   unfold pinnedInfo
-  rw [if_neg (by decide), if_neg (by decide), if_neg (by decide), if_neg (by decide), if_pos rfl]
+  rw [ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_right (by decide),
+    ite_eq_right (by decide), ite_eq_left rfl]
 
 private theorem pinnedInfo_natSuccName : pinnedInfo (natSuccName : KKey) = natSuccA := by
   unfold pinnedInfo
-  rw [if_neg (by decide), if_neg (by decide), if_neg (by decide), if_neg (by decide),
-    if_neg (by decide), if_pos rfl]
+  rw [ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_right (by decide),
+    ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_left rfl]
 
 /-- `ctx.hasStr = true` + `EnvModelT` discharges `natStored`, `natZeroStored`, and
 `natSuccStored` with zero additional runtime checks. -/
@@ -2088,15 +2089,21 @@ private theorem find_isSome_of_hasConstBody {env : Env .anon} {n : KKey} :
     · exact find_isSome_of_hasConstBody hf hr.1
     · exact find_isSome_of_hasConstBody ha hr.2
   | .lam _ b _, hc, hr => by
+    simp only [hasConstBody] at hc
     simp only [Expr.constsResolve, Bool.and_eq_true] at hr
     exact find_isSome_of_hasConstBody hc hr.2
   | .forallE _ b _, hc, hr => by
+    simp only [hasConstBody] at hc
     simp only [Expr.constsResolve, Bool.and_eq_true] at hr
     exact find_isSome_of_hasConstBody hc hr.2
   | .letE _ _ b _, hc, hr => by
+    simp only [hasConstBody] at hc
     simp only [Expr.constsResolve, Bool.and_eq_true] at hr
     exact find_isSome_of_hasConstBody hc hr.2
-  | .proj _ _ e, hc, hr => find_isSome_of_hasConstBody hc hr
+  | .proj _ _ e, hc, hr => by
+    simp only [hasConstBody] at hc
+    simp only [Expr.constsResolve, Bool.and_eq_true] at hr
+    exact find_isSome_of_hasConstBody hc hr.2
   | .bvar _, hc, _ | .fvar _ _, hc, _ | .sort _, hc, _ | .lit _, hc, _ => nomatch hc
 
 private theorem hasConstBody_foldTelescope (isLam : Bool) (m : BinderMeta) (n : KKey) :
@@ -2164,7 +2171,7 @@ theorem boolPinned_of_natBeqOk {env : Env .anon}
     BoolPinned env := by
   obtain ⟨cv, _, _, _, _, hty⟩ := natOpStoredOk_inv hbeq
   unfold natOpTyPinned at hty
-  rw [if_neg (by decide : (natBeqName : KKey) ≠ natPredName)] at hty
+  rw [ite_eq_right (by decide : (natBeqName : KKey) ≠ natPredName)] at hty
   cases hcv : cv.type with
   | forallE dom body _ =>
     rw [hcv] at hty
@@ -2173,7 +2180,8 @@ theorem boolPinned_of_natBeqOk {env : Env .anon}
       rw [hbody] at hty
       have hcb : ((natBeqName : KKey) = natBeqName || (natBeqName : KKey) = natBleName) = true := by
         decide
-      rw [natOpCod, if_pos hcb] at hty
+      unfold natOpCod at hty
+      rw [ite_eq_left hcb] at hty
       simp only [Bool.and_eq_true] at hty
       cases hb : env.find? boolName with
       | none => rw [hb] at hty; cases hty.2.2
@@ -2195,8 +2203,8 @@ theorem boolCtorsStored_of_natBeqOk {env : Env .anon}
   simp only [Bool.and_eq_true] at hguard
   have hbc := hguard.2
   have hcb : ((natBeqName : KKey) = natBeqName || (natBeqName : KKey) = natBleName ||
-      natDivModNames.contains natBeqName) = true := by decide
-  rw [if_pos hcb] at hbc
+      (natDivModNames (md := .anon)).contains natBeqName) = true := by decide
+  rw [ite_eq_left hcb] at hbc
   obtain ⟨hT, hF⟩ := (Bool.and_eq_true _ _).mp hbc
   constructor
   · cases hft : env.find? boolTrueName with
@@ -2252,7 +2260,10 @@ private theorem checkNatOpCodFinal_eq {env : Env .anon} {ctx : FinalEnv .anon}
     (hfind : ∀ k, finalFind? ctx.trie k = env.find? k) (c : KKey) (e : KExpr) :
     checkNatOpCodFinal ctx c e = natOpCod env c e := by
   unfold checkNatOpCodFinal natOpCod
-  rw [hfind]
+  by_cases hcb : (c = natBeqName || c = natBleName) = true
+  · rw [ite_eq_left hcb, ite_eq_left hcb, hfind]
+    cases env.find? boolName <;> rfl
+  · rw [ite_eq_right hcb, ite_eq_right hcb]
 
 /-- `FinalEnv`-backed mirror of `Ix.Kernel.natOpTyPinned`. -/
 def checkNatOpTyPinnedFinal (ctx : FinalEnv .anon) (c : KKey) (ty : KExpr) : Bool :=
@@ -2283,15 +2294,18 @@ theorem checkNatOpStoredOkFinal_eq {env : Env .anon} {ctx : FinalEnv .anon}
   | some ci =>
     cases ci with
     | defnInfo cv _ _ =>
+      apply congrArg (cv.levelParams.isEmpty && ·)
       unfold checkNatOpTyPinnedFinal natOpTyPinned
-      split
-      · cases cv.type with
-        | forallE _ b _ => rw [checkNatOpCodFinal_eq hfind]
+      by_cases hp : n = natPredName
+      · rw [ite_eq_left hp, ite_eq_left hp]
+        cases cv.type with
+        | forallE _ b _ => exact congrArg (_ && ·) (checkNatOpCodFinal_eq hfind n b)
         | _ => rfl
-      · cases cv.type with
+      · rw [ite_eq_right hp, ite_eq_right hp]
+        cases cv.type with
         | forallE _ b _ =>
           cases b with
-          | forallE _ c _ => rw [checkNatOpCodFinal_eq hfind]
+          | forallE _ c _ => exact congrArg (_ && ·) (checkNatOpCodFinal_eq hfind n c)
           | _ => rfl
         | _ => rfl
     | _ => rfl
@@ -2344,19 +2358,21 @@ theorem iffPinned_of_checkFinal {env : Env .anon} {ctx : FinalEnv .anon}
   simp only [Bool.and_eq_true, hfind] at h
   obtain ⟨⟨hI, hIi⟩, hIr⟩ := h
   unfold stdAxiomOk
-  rw [if_pos hname, decide_eq_true heqA]
+  rw [ite_eq_left hname, decide_eq_true heqA]
   cases hf1 : env.find? iffName with
   | none => rw [hf1] at hI; exact nomatch hI
   | some c1 =>
     rw [hf1] at hI
     cases c1 with
     | indInfo cvI _ =>
+      dsimp only at hI
       cases hf2 : env.find? iffIntroName with
       | none => rw [hf2] at hIi; exact nomatch hIi
       | some c2 =>
         rw [hf2] at hIi
         cases c2 with
         | ctorInfo cvIi np nf =>
+          dsimp only at hIi
           simp only [Bool.and_eq_true] at hIi
           obtain rfl := Nat.eq_of_beq_eq_true hIi.1.1
           obtain rfl := Nat.eq_of_beq_eq_true hIi.1.2
@@ -2366,9 +2382,11 @@ theorem iffPinned_of_checkFinal {env : Env .anon} {ctx : FinalEnv .anon}
             rw [hf3] at hIr
             cases c3 with
             | recInfo cvIr nrp nrf _ =>
+              dsimp only at hIr
               simp only [Bool.and_eq_true] at hIr
               obtain rfl := Nat.eq_of_beq_eq_true hIr.1.1
               obtain rfl := Nat.eq_of_beq_eq_true hIr.1.2
+              dsimp only
               rw [hI, hIi.2, hIr.2, hpin]; rfl
             | _ => exact nomatch hIr
         | _ => exact nomatch hIi
@@ -2398,19 +2416,21 @@ theorem nonemptyPinned_of_checkFinal {env : Env .anon} {ctx : FinalEnv .anon}
   obtain ⟨⟨hN, hNi⟩, hNr⟩ := h
   unfold stdAxiomOk
   have hne : cvA.name ≠ propextName := by rw [hname]; decide
-  rw [if_neg hne, if_pos hname]
+  rw [ite_eq_right hne, ite_eq_left hname]
   cases hf1 : env.find? nonemptyName with
   | none => rw [hf1] at hN; exact nomatch hN
   | some c1 =>
     rw [hf1] at hN
     cases c1 with
     | indInfo cvN _ =>
+      dsimp only at hN
       cases hf2 : env.find? nonemptyIntroName with
       | none => rw [hf2] at hNi; exact nomatch hNi
       | some c2 =>
         rw [hf2] at hNi
         cases c2 with
         | ctorInfo cvNi np nf =>
+          dsimp only at hNi
           simp only [Bool.and_eq_true] at hNi
           obtain rfl := Nat.eq_of_beq_eq_true hNi.1.1
           obtain rfl := Nat.eq_of_beq_eq_true hNi.1.2
@@ -2420,9 +2440,11 @@ theorem nonemptyPinned_of_checkFinal {env : Env .anon} {ctx : FinalEnv .anon}
             rw [hf3] at hNr
             cases c3 with
             | recInfo cvNr nrp nrf _ =>
+              dsimp only at hNr
               simp only [Bool.and_eq_true] at hNr
               obtain rfl := Nat.eq_of_beq_eq_true hNr.1.1
               obtain rfl := Nat.eq_of_beq_eq_true hNr.1.2
+              dsimp only
               rw [hN, hNi.2, hNr.2, hpin]; rfl
             | _ => exact nomatch hNr
         | _ => exact nomatch hNi
@@ -2459,7 +2481,7 @@ theorem roleExactTy_of_checkFinal {env : Env .anon} {ctx : FinalEnv .anon}
         rw [hf, hlv, hrt] at h
         dsimp only at h
         cases hg : (Nat.beq ci.toConstantVal.levelParams.length lv && constsResolveFinal ctx T₀) with
-        | false => rw [hg] at h; simp only [Bool.false_eq_true, ↓reduceIte] at h; cases h
+        | false => rw [hg] at h; simp only [Bool.false_eq_true, ↓reduceIte] at h
         | true =>
           rw [hg] at h; simp only [↓reduceIte] at h
           obtain ⟨hLenB, hResF⟩ := (Bool.and_eq_true _ _).mp hg
