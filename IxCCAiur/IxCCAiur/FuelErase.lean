@@ -2560,7 +2560,26 @@ def planFuelEraseWithDiag (src : Src.Program) (P : Program) (sched : Schedule.Ci
   let seededPeel := map.size
   if map.isEmpty then
     return (.leaf, s!"constEntries={fg.constEntries.size}, constReach={constReach.size}, seeded=0")
-  -- Backward BFS from seeded `peel` nodes along `revEdges ∩ constReach` to seed `pass` wrappers.
+  -- Seed non-recursive functions that receive forwarded constant-reachable fuel into an unused
+  -- parameter slot as `.pass` so a dead `_fuel : Nat` parameter never breaks fuel erasure of
+  -- its callers. Certified `eraseFun?` validates every entry fail-closed.
+  let hasPlanCaller (u : FunId × Nat) : Bool :=
+    (fg.revEdges[u]?.getD []).any fun (caller, cSlot) =>
+      match map[caller]? with
+      | some sp => sp.slot == cSlot
+      | none => false
+  for (f, fd) in P.funList do
+    if noFuelSet.contains f || map.contains f then continue
+    if !varsNodup (fd.params.map (·.1)) then continue
+    for ((pFuel, _), slot) in fd.params.zipIdx do
+      let u := (f, slot)
+      if (constReach.contains u || (allowAnyExternal && hasPlanCaller u)) &&
+          !(fg.revEdges[u]?.getD []).isEmpty &&
+          (eraseCode? P .leaf minFuel true [pFuel] [] [] fd.body).isSome then
+        map := map.insert f ⟨slot, .pass⟩
+        break
+  -- Backward BFS from seeded `peel` (and unused-fuel `pass`) nodes along `revEdges ∩ constReach`
+  -- to seed `pass` wrappers.
   let mut passWork : List (FunId × Nat) := map.toList.map fun (f, sp) => (f, sp.slot)
   let mut passSeen : Std.HashSet (FunId × Nat) := passWork.foldl (·.insert ·) {}
   for _ in [0:65536] do
