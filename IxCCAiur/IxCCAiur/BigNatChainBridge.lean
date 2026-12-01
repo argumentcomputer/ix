@@ -48,7 +48,7 @@ open IxCC.AiurBackend.TypedGadgets
   (FieldCompatible64 fieldCompatible64_goldilocks ByteCheckSpec eval_check_u56)
 open IxCC.AiurBackend.Backward
   (EvalFnN EvalArgsN evalFnN_plain_inv evalExprN_call_inv evalExprN_let_wildcard_inv
-   evalExprN_call1_inv evalExprN_var_inv)
+   evalExprN_var_inv)
 open IxCC.AiurBackend.TypedBackward
   (TVR TVRs DemandLe TStateLe TypedLoweredWorld ClockBound PtrEqClockBudget
    ptrEqClockBudget_of_wraps_nil
@@ -56,7 +56,7 @@ open IxCC.AiurBackend.TypedBackward
    natCoreProgram_checked natCoreProgram_datasNatCoreReps natCoreProgram_funInfo
    natCoreProgram_exportParam_le tier_ne_none_of_usesRangeCheck
    isCleanNoU32 isCleanNoU32List isPlainExpr_of_isCleanNoU32 isPeepholeU32Name
-   CoerceTargetOk coerceE_spec
+   CoerceTargetOk coerceE_spec evalExprN_call1_inv
    dummyEnc typedLowerProgram_inv tEntryE_spec
    typed_backward_sound typed_backward_sound_bounded
    typed_entry_backward_sound typed_entry_backward_sound_bounded)
@@ -67,7 +67,8 @@ open IxCC.AiurBackend.FirPassCompose
   (FirChain evalCall_firChain firChain_of_run_exists firChain_of_run_bounded)
 open IxCC.AiurBackend.InlineFuse (optimizeFns pruneUnreachable inlineAndFoldOnce)
 open IxCC.AiurBackend.InlineFuseProof
-  (U32WorldSpec isFieldOnlyTy isProgQName qualified_inj WorldHasFns overlayWorld_hasFns)
+  (U32WorldSpec isFieldOnlyTy isProgQName qualified_inj WorldHasFns overlayWorld_hasFns
+   checkInlineFuseSideCond checkInlineFuseSideCond_sound)
 open IxCC.AiurBackend.InlineFuseDriverBridge
   (stripProgWorld unfusedWorld checkInlineFuseDriver checkTypedTier checkLibNoProgCalls
    checkPrunedFunctions checkOnlyPruned checkNoDollarCalls checkProgNonGeneric checkNoDollarMaps
@@ -76,7 +77,6 @@ open IxCC.AiurBackend.InlineFuseDriverBridge
    u32LibraryContracts_transfer inlineFuse_driver_entry_backward
    worldHasFns_of_checkPrunedFunctions onlyPruned_of_checkOnlyPruned
    head?_ne_dollar_of_qualified stripBogusProgDollar_prepare_of_noDollar)
-open IxCC.AiurBackend.InlineFuseCheck (checkInlineFuseSideCond checkInlineFuseSideCond_sound)
 open IxCC.AiurBackend.BoundLink
   (funParamReps funRetRep ChipSpec BoundSound BoundLoweredWorld
    isBoundFunQName isUserFunSymbol maskBoundWorld maskBoundWorld_prepare_of_false
@@ -217,10 +217,11 @@ theorem BigChipSpec.ofChipSpec {P : Program} {cert : ShapeCert} {plan : BigNatPl
     {world : World F} {g : FunId} {chip : String}
     {firSpec : List IxCC.Fir.Val → IxCC.Fir.Val → Prop}
     (hchip : ChipSpec P cert world g chip firSpec)
-    (hParams : ∀ fd, P.fun? g = some fd → ∀ h vs ws,
+    (hParams : ∀ fd, P.fun? g = some fd → ∀ (h : Heap F) (vs : List IxCC.Fir.Val)
+      (ws : List (SourceValue F)),
       BTVRs P cert plan (bigFast P cert) h (paramBigReps cert plan (bigFast P cert) g fd) vs ws →
       TVRs P cert (scanFeatures P) h (funParamReps P cert g fd) vs ws)
-    (hRet : ∀ h v r,
+    (hRet : ∀ (h : Heap F) (v : IxCC.Fir.Val) (r : SourceValue F),
       TVR P cert (scanFeatures P) h (funRetRep P cert g) v r →
       BTVR P cert plan (bigFast P cert) h (retBigRep cert plan (bigFast P cert) g) v r) :
     BigChipSpec P cert plan world g chip firSpec where
@@ -234,10 +235,11 @@ theorem BigChipSpec.ofChipSpec {P : Program} {cert : ShapeCert} {plan : BigNatPl
 theorem BigBoundSound.ofBoundSound {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
     {world : World F} {g : FunId} {chip : String}
     (hb : BoundSound P cert world g chip)
-    (hParams : ∀ fd, P.fun? g = some fd → ∀ h vs ws,
+    (hParams : ∀ fd, P.fun? g = some fd → ∀ (h : Heap F) (vs : List IxCC.Fir.Val)
+      (ws : List (SourceValue F)),
       BTVRs P cert plan (bigFast P cert) h (paramBigReps cert plan (bigFast P cert) g fd) vs ws →
       TVRs P cert (scanFeatures P) h (funParamReps P cert g fd) vs ws)
-    (hRet : ∀ h v r,
+    (hRet : ∀ (h : Heap F) (v : IxCC.Fir.Val) (r : SourceValue F),
       TVR P cert (scanFeatures P) h (funRetRep P cert g) v r →
       BTVR P cert plan (bigFast P cert) h (retBigRep cert plan (bigFast P cert) g) v r) :
     BigBoundSound P cert plan world g chip := by
@@ -296,9 +298,9 @@ theorem blake3_pack_word_bigBoundSoundBounded_of_check {P : Program} {cert : Sha
     (fun _ _ ⟨n, hn, hvs, hv⟩ => by subst hvs; subst hv; exact hBody n hn)
     hRed
 
+omit [DecidableEq F] in
 /-- Local `BTVRDataFields` builder for an 8-word `UInt32` digest whose constructor fields remain
 un-upgraded `.base (.nat b)` under `plan`. -/
-omit [DecidableEq F] in
 private theorem BTVRDataFields_u32Words {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
     {h : Heap F} {dOut ci b : Nat} (hb : U32.base ≤ b) :
     ∀ {fi : Nat} {fl : List Shape} {ws : List UInt32},
@@ -442,9 +444,8 @@ theorem blake3_hash_words_bigChipSpec {P : Program} {cert : ShapeCert} {plan : B
             (fun j sh hget => by simpa using hFieldBig j sh hget))
       | true =>
         simp only [hptr, ↓reduceIte] at evNode
-        obtain ⟨_, hm, evC, rfl, rfl⟩ := Gadgets.evalExpr_store_inv evNode
-        obtain ⟨heqH, rfl⟩ := hNodeEval evC
-        subst hm
+        obtain ⟨_, _, evC, rfl, rfl⟩ := Blake3Spec.evalExpr_store_inv evNode
+        obtain ⟨rfl, rfl⟩ := hNodeEval evC
         have hat : (h1 ++ [.construct (dataQName dOut) (ctorNameOf idx cOut.key) xs])[h1.length]? =
             some (.construct (dataQName dOut) (ctorNameOf idx cOut.key) xs) := by simp
         rw [hxsMap] at hat
@@ -744,7 +745,7 @@ theorem typed_backward_sound_big_bound {P : Program} {cert : ShapeCert}
     have hparamEq := bigParamReps_empty_eq hbc hemp hfun hsz
     have hretEq := bigRetRep_empty_eq hbc hemp hfun hsz
     have htvrs := BTVRs.toTVRs hfok hpm hnoH hnoW (hparamEq ▸ hbtvrs)
-    have blw := lw.toBoundLoweredWorld hemp hClosed
+    have blw := BigLoweredWorld.toBoundLoweredWorld lw hemp hClosed
     obtain ⟨k, v, hrun, htvr⟩ :=
       typed_backward_sound_bound fc blw hBoundE hnc hfun hsz htvrs hvsOk ev
     exact ⟨k, v, hrun, hretEq ▸ BTVR.ofTVR hfok hpm htvr⟩
@@ -990,9 +991,9 @@ theorem typed_entry_backward_sound_big_bound_bounded {P : Program} {cert : Shape
     subst hbnil
     exact typed_entry_backward_sound_big_bounded fc lw hbc hexpOk hbud hexp evN
 
+omit [Field F] [DecidableEq F] in
 /-- Helper: lift `WorldHasFn` from `maskBoundWorld world boundFids` back to `world` for any
 non-bound symbol. -/
-omit [Field F] [DecidableEq F] in
 private theorem worldHasFn_of_mask {world : World F} {boundFids : List FunId}
     {nm : String} {pns : List String} {body : Aiur.Generic.Expr F}
     (h : isBoundFunQName boundFids nm = false)
@@ -1096,7 +1097,6 @@ private theorem eval_tEntry_args_bound {P : Program} {cert : ShapeCert} {sched :
     simp only [List.map_cons] at ev
     cases ev with
     | cons ev1 evRest =>
-      rename_i w1 hm wsRest
       have ⟨hleσ, hcoreσ⟩ := hall (j, σ) List.mem_cons_self
       have h56 : lp.demand.needCheckU56 = true := hchk56 (by simp)
       have hneNone : lp.tier ≠ .none :=
@@ -1113,12 +1113,12 @@ private theorem eval_tEntry_args_bound {P : Program} {cert : ShapeCert} {sched :
         eval_coerceE_bound fc blw hwf hkeys hnd hdatas hco rfl hcoreσ hdemSm ev1
           (Q := fun v => ∃ n, n < natLimit ∧ v = .lit (.nat n) ∧
             locals.find? (·.1 == entryParamName j) = some (entryParamName j, .field (n : F)))
-          (fun w0 hm0 evSeq => by
+          (fun _ _ evSeq => by
             simp only [seqE, callE, vE, qualifyExprF, qualifyExpr, Lower.qualifyPat,
               TypedGadgets.qualifyName_check_u56, Option.map_some, Aiur.Generic.Expr.map,
               Aiur.Generic.Pattern.map, List.map] at evSeq
             obtain ⟨_, _, evCall, evVar2⟩ := evalExprN_let_wildcard_inv evSeq
-            obtain ⟨_, vx1, _, _, evVar1, hcal⟩ := evalExprN_call1_inv evCall
+            obtain ⟨_, _, _, _, evVar1, hcal⟩ := evalExprN_call1_inv evCall
             obtain ⟨hl1, rfl⟩ := evalExprN_var_inv evVar1
             obtain ⟨_, rfl, n0, hn0, rfl⟩ :=
               eval_check_u56 (blw.byteCheck hneNone) hwf56 hcal.toEvalFn
@@ -1329,7 +1329,7 @@ theorem typed_entry_backward_sound_big_bound {P : Program} {cert : ShapeCert}
     have hfok := bigCoreProgram_fastOk hbc
     have hpm := fastPtrMatch_of_bigCoreProgram_empty hbc hemp
     have hnc := natCoreProgram_of_bigCoreProgram_empty hbc hemp hexpOk
-    have blw := lw.toBoundLoweredWorld hemp hClosed
+    have blw := BigLoweredWorld.toBoundLoweredWorld lw hemp hClosed
     obtain ⟨ns, k, v, hns, hargs, hrun, hrepGet, htvr⟩ :=
       typed_entry_backward_sound_bound fc blw hBoundE hnc hexp ev
     have ⟨fd, hfun, hsz⟩ : ∃ fd, P.fun? f = some fd ∧ f < P.size := by
@@ -1499,7 +1499,10 @@ theorem typed_entry_backward_sound_big_bound_firChain {P0 P1 P2 P3 P4 : Program}
   obtain ⟨ns, k, v, hns, hargs, hrun, hrepGet, hbtvr⟩ :=
     typed_entry_backward_sound_big_bound fc lw hbc hexpOk hBoundBig hBoundEmpty hexp4 ev
   obtain ⟨v', v0, hmin4, hbtvr', hmin0, hrel⟩ :=
-    firChain_of_run_exists hc hplan hexp0 (hclock ns hns hargs) ⟨k, v, hrun, hbtvr⟩
+    firChain_of_run_exists hc hplan hexp0 (hclock ns hns hargs)
+      (Q := fun v => BTVR P4 cert bigPlan (bigFast P4 cert) h'
+        (retBigRep cert bigPlan (bigFast P4 cert) f) v r)
+      ⟨k, v, hrun, hbtvr⟩
   exact ⟨ns, v', v0, hns, hargs, hmin4, hrepGet, hbtvr', hmin0, hrel⟩
 
 end BigFirChain
