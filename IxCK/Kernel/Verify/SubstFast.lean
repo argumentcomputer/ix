@@ -70,12 +70,10 @@ theorem exprMetaFO_bvarBound : ∀ (e : Expr md), (exprMetaFO e).bvarBound = e.b
   unfold looseBVarsBoundedFO
   cases k with
   | zero =>
-    dsimp only
     rw [bvarBoundFO_eq, Bool.eq_iff_iff, Expr.looseBVarsBounded_iff]
     exact ⟨fun h => Nat.le_of_eq (Nat.eq_of_beq_eq_true h),
       fun h => by have hz : e.bvarBound = 0 := by omega; rw [hz]; exact Nat.beq_refl 0⟩
   | succ _ =>
-    dsimp only
     rw [bvarBoundFO_eq, Bool.eq_iff_iff, Expr.looseBVarsBounded_iff]
     exact ⟨Nat.le_of_ble_eq_true, Nat.ble_eq_true_of_le⟩
 
@@ -627,14 +625,12 @@ private theorem le_one_of_sub_one_beq_zero {n : Nat} (h : Nat.beq (n - 1) 0 = tr
   unfold instantiate1FO
   cases d with
   | zero =>
-    dsimp only
     by_cases hz : Nat.beq (bvarBoundFO e) 0 = true
     · rw [if_pos hz]; rw [bvarBoundFO_eq] at hz
       exact (Expr.instantiate1_of_bvarBound_le e v 0 (Nat.le_of_eq (Nat.eq_of_beq_eq_true hz))).symm
     · rw [if_neg hz]
       exact instantiate1Go0FO_eq v e
   | succ d' =>
-    dsimp only
     by_cases hle : Nat.ble (bvarBoundFO e) (d' + 1) = true
     · rw [if_pos hle]; rw [bvarBoundFO_eq] at hle
       exact (Expr.instantiate1_of_bvarBound_le e v (d' + 1) (Nat.le_of_ble_eq_true hle)).symm
@@ -658,7 +654,6 @@ theorem listNthOrBvar0_eq :
   | _ :: [], k1 + 1 => by
     simp only [listNthOrBvar0, mkBvarCold, List.getElem?_cons_succ, List.getElem?_nil,
       List.length_cons, List.length_nil]
-    congr 1; omega
   | _ :: _ :: _, 1 => by simp [listNthOrBvar0]
   | _ :: _ :: xs1, k2 + 2 => by
     simp only [listNthOrBvar0, List.getElem?_cons_succ, List.length_cons]
@@ -677,7 +672,6 @@ theorem listNthOrBvar_eq (d : Nat) :
   | _ :: [], k1 + 1 => by
     simp only [listNthOrBvar, mkBvarAddCold, List.getElem?_cons_succ, List.getElem?_nil,
       List.length_cons, List.length_nil]
-    congr 1; omega
   | _ :: _ :: _, 1 => by simp [listNthOrBvar]
   | _ :: _ :: xs1, k2 + 2 => by
     simp only [listNthOrBvar, List.getElem?_cons_succ, List.length_cons]
@@ -801,7 +795,7 @@ theorem instantiateListClosedGo0FO_eq {vs : List (Expr md)}
       have hmem : vs[i] ∈ vs := List.getElem_mem hlen
       have hbb : vs[i].bvarBound ≤ 0 := by rw [hvs _ hmem]; omega
       exact (Expr.instantiateList_of_bvarBound_le vs[i] (vs.take i) 0 hbb).symm
-    · rw [dif_neg hlen, List.getElem?_eq_none (by omega)]; rfl
+    · rw [dif_neg hlen, List.getElem?_eq_none (by omega)]
   | fvar _ _ | sort _ | const _ _ | lit _ =>
     dsimp only [instantiateListClosedGo0FO]; rw [Expr.instantiateList]
   | app f a ihf iha =>
@@ -899,7 +893,8 @@ theorem instantiateListClosedFO_eq (e : Expr md) (vs : List (Expr md))
         cases rest with
         | nil =>
           dsimp only
-          rw [instantiate1Go0FO_eq, Expr.instantiateList_cons, Expr.instantiateList_nil]
+          rw [Expr.instantiateList_cons, Expr.instantiateList_nil]
+          exact instantiate1Go0FO_eq v e
         | cons _ _ =>
           dsimp only
           exact instantiateListClosedGo0FO_eq ((allBVarClosedFO_iff _).mp hvs) e
@@ -914,7 +909,8 @@ theorem instantiateListClosedFO_eq (e : Expr md) (vs : List (Expr md))
         cases rest with
         | nil =>
           dsimp only
-          rw [instantiate1GoFO_eq, Expr.instantiateList_cons, Expr.instantiateList_nil]
+          rw [Expr.instantiateList_cons, Expr.instantiateList_nil]
+          exact instantiate1GoFO_eq v e (d' + 1)
         | cons _ _ =>
           dsimp only
           exact instantiateListClosedGoFO_eq ((allBVarClosedFO_iff _).mp hvs) e (d' + 1)
