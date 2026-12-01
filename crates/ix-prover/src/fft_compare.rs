@@ -19,7 +19,8 @@ use aiur::{
   trace::{
     TraceArtifact, TracePlan,
     stark::{
-      Backend, CircuitWireStats, Parameters, VerifyingKey, planning::Options,
+      Backend, CircuitWireStats, LookupGroupPolicy, Parameters, VerifyingKey,
+      fri_opening_bytes, planning::Options,
     },
   },
 };
@@ -64,6 +65,7 @@ const USAGE: &str = "usage: ix-prover fft-compare COMPILED.ixa HANDWRITTEN.ixa \
   [--drill-only] [--drill-block-rss-cap G] [--drill-top N] \
   [--no-names] [--jobs J] [--assume-binding] [--no-lazy-assumed] \
   [--no-fast-demand] [--verify-fast-demand] \
+  [--lookup-group-policy fft|fri] \
   [--prove-sample K] [--top N] [--dump-vk-overflow] [--continue-on-error] \
   [--dump-profile PATH] [--dump-lazy-assumed PATH] \
   [--markdown-out PATH] [--report-out PATH]";
@@ -97,6 +99,7 @@ struct FftCompareConfig {
   lazy_assumed: bool,
   fast_demand: bool,
   verify_fast_demand: bool,
+  lookup_group_policy: LookupGroupPolicy,
   prove_sample: usize,
   top: usize,
   dump_vk_overflow: bool,
@@ -163,6 +166,7 @@ fn parse_config(
   let mut fast_demand = crate::lazy_assumed::fast_demand_enabled();
   let mut verify_fast_demand =
     crate::lazy_assumed::verify_fast_demand_enabled();
+  let mut lookup_group_policy = LookupGroupPolicy::FftDominance;
   let mut prove_sample = 0usize;
   let mut top = 15usize;
   let mut dump_vk_overflow = false;
@@ -274,6 +278,12 @@ fn parse_config(
       "--no-lazy-assumed" => lazy_assumed = false,
       "--no-fast-demand" => fast_demand = false,
       "--verify-fast-demand" => verify_fast_demand = true,
+      "--lookup-group-policy" => {
+        let s = raw
+          .next()
+          .ok_or("--lookup-group-policy requires \"fft\" or \"fri\"")?;
+        lookup_group_policy = LookupGroupPolicy::parse(&s)?;
+      },
       "--prove-sample" => {
         let s = raw.next().ok_or("--prove-sample requires an integer >= 0")?;
         prove_sample = s
@@ -352,6 +362,7 @@ fn parse_config(
     lazy_assumed,
     fast_demand,
     verify_fast_demand,
+    lookup_group_policy,
     prove_sample,
     top,
     dump_vk_overflow,
@@ -3468,8 +3479,64 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
   let hand_plan =
     TracePlan::new(&handwritten.program, handwritten.trace.clone())?;
   let params = Parameters::default();
-  let compiled_stats_backend = Backend::for_statistics(&compiled_plan, params)?;
-  let hand_stats_backend = Backend::for_statistics(&hand_plan, params)?;
+  let compiled_stats_backend = Backend::for_statistics_with_lookup_group_policy(
+    &compiled_plan,
+    params,
+    cfg.lookup_group_policy,
+  )?;
+  let hand_stats_backend = Backend::for_statistics_with_lookup_group_policy(
+    &hand_plan,
+    params,
+    cfg.lookup_group_policy,
+  )?;
+  let lookup_group_summary = |backend: &Backend<'_, '_, NativeField<Val>>| {
+    let stats = backend.statistics();
+    let mut stage2_cols = 0usize;
+    let mut quotient_cols = 0usize;
+    let mut q4_circuits = 0usize;
+    let mut fri_bytes = 0u128;
+    for c in &stats {
+      stage2_cols += c.stage2_width;
+      quotient_cols += c.quotient_degree * 3;
+      if c.quotient_degree >= 4 {
+        q4_circuits += 1;
+      }
+      fri_bytes = fri_bytes.saturating_add(
+        fri_opening_bytes(
+          c.stage2_width,
+          c.quotient_degree,
+          3,
+          false,
+          params.num_queries,
+        )
+        .unwrap_or(0),
+      );
+    }
+    json!({
+      "circuits": stats.len(),
+      "q4_circuits": q4_circuits,
+      "stage2_cols": stage2_cols,
+      "quotient_cols": quotient_cols,
+      "opened_s2_q_cols": stage2_cols + quotient_cols,
+      "fri_opening_bytes_all_circuits": u64::try_from(fri_bytes).unwrap_or(u64::MAX),
+    })
+  };
+  let comp_lg_summary = lookup_group_summary(&compiled_stats_backend);
+  let hand_lg_summary = lookup_group_summary(&hand_stats_backend);
+  eprintln!(
+    "[fft-compare] lookup-group policy={}: compiled s2={} q={} opened={} (q4={}, fri={} B) | hand s2={} q={} opened={} (q4={}, fri={} B)",
+    cfg.lookup_group_policy.as_str(),
+    comp_lg_summary["stage2_cols"],
+    comp_lg_summary["quotient_cols"],
+    comp_lg_summary["opened_s2_q_cols"],
+    comp_lg_summary["q4_circuits"],
+    comp_lg_summary["fri_opening_bytes_all_circuits"],
+    hand_lg_summary["stage2_cols"],
+    hand_lg_summary["quotient_cols"],
+    hand_lg_summary["opened_s2_q_cols"],
+    hand_lg_summary["q4_circuits"],
+    hand_lg_summary["fri_opening_bytes_all_circuits"],
+  );
 
   let vk_audit = if cfg.dump_vk_overflow {
     let comp_vk = audit_vk_wire_limits(&compiled_stats_backend, cfg.top);
@@ -3833,9 +3900,19 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
       sample_positions.len()
     );
     let comp_prove_backend =
-      Backend::for_batch_on_device(&compiled_plan, params, options.device)?;
+      Backend::for_batch_on_device_with_lookup_group_policy(
+        &compiled_plan,
+        params,
+        options.device,
+        cfg.lookup_group_policy,
+      )?;
     let hand_prove_backend =
-      Backend::for_batch_on_device(&hand_plan, params, options.device)?;
+      Backend::for_batch_on_device_with_lookup_group_policy(
+        &hand_plan,
+        params,
+        options.device,
+        cfg.lookup_group_policy,
+      )?;
 
     let mut samples = Vec::with_capacity(sample_positions.len());
     let mut sum_comp_prove_ms = 0.0f64;
@@ -4152,6 +4229,17 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
     report.insert("lazy_assumed".into(), json!(cfg.lazy_assumed));
     report.insert("fast_demand".into(), json!(cfg.fast_demand));
     report.insert("verify_fast_demand".into(), json!(cfg.verify_fast_demand));
+    report.insert(
+      "lookup_group_policy".into(),
+      json!(cfg.lookup_group_policy.as_str()),
+    );
+    report.insert(
+      "lookup_group_summary".into(),
+      json!({
+        "compiled": comp_lg_summary,
+        "handwritten": hand_lg_summary,
+      }),
+    );
     report.insert("total_env_constants".into(), json!(total_env_constants));
     report.insert("shards_selected".into(), json!(shards_selected));
     report.insert(
@@ -4321,6 +4409,36 @@ mod tests {
     .unwrap();
     assert!(cfg_verify.fast_demand);
     assert!(cfg_verify.verify_fast_demand);
+    assert_eq!(cfg_verify.lookup_group_policy, LookupGroupPolicy::FftDominance);
+    let cfg_fri = parse_config(
+      [
+        "comp.ixa",
+        "hand.ixa",
+        "--ixe",
+        "initstd.ixe",
+        "--lookup-group-policy",
+        "fri",
+      ]
+      .into_iter()
+      .map(str::to_owned),
+    )
+    .unwrap();
+    assert_eq!(cfg_fri.lookup_group_policy, LookupGroupPolicy::FriAware);
+    assert!(
+      parse_config(
+        [
+          "comp.ixa",
+          "hand.ixa",
+          "--ixe",
+          "initstd.ixe",
+          "--lookup-group-policy",
+          "invalid",
+        ]
+        .into_iter()
+        .map(str::to_owned),
+      )
+      .is_err()
+    );
     assert!(
       parse_config(
         [
