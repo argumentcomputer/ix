@@ -413,12 +413,16 @@ private def serializeTraceSection [Field F] [DecidableEq F] (encoding : FieldEnc
       listP plan.groups fun p => putGroup encode p.checked.layout
 
 /-- True when single-chip `C2` lookup-slot compaction strictly reduces the
-lookup count of `c` without inflating chip width beyond one column per two
-saved lookup slots. -/
+lookup count of `c` without increasing quotient degree `q` and strictly reduces
+total base-field FFT width `W1 + W2 + 3 * q` under MultiSTARK v6 `ExtVal3`. -/
 private def singletonC2Profitable (c : Circuit.Chip F) (layout : Grouping.Layout F) : Bool :=
   let origLookups := c.sends.length + c.memory.length
-  layout.sends.length < origLookups &&
-    layout.width ≤ c.numVars + 1 + (origLookups - layout.sends.length) / 2
+  if !(layout.sends.length < origLookups) then false
+  else
+    let (s2Orig, qOrig) := Grouping.chipRetuneShape c
+    let (s2New, qNew) := Grouping.layoutRetuneShape layout
+    qNew ≤ qOrig &&
+      (layout.width + s2New + 3 * qNew) < (c.numVars + s2Orig + 3 * qOrig)
 
 /-- The trace section for the depth configuration `cfg`, exempt-SCC measures
 `measures`, and the package bytecode `bytecode` (`exportBytecode`): population

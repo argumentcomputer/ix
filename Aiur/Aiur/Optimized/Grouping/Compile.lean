@@ -396,34 +396,58 @@ private def costScoreLt (a b : Nat × Nat × Nat × Nat) : Bool :=
     (a.2.2.1 == b.2.2.1 &&
       (a.2.2.2 < b.2.2.2 || (a.2.2.2 == b.2.2.2 && a.1 < b.1)))
 
-/-- Returns `true` when `lookup_groups::retune` (at standard `blowup = 4`,
-`extDegree = 3` for MultiSTARK v6 `ExtVal3`) already selects quotient degree
-`q ≥ 4` for `layout`. -/
-def layoutUsesQuotientFour (layout : Layout F) (blowup : Nat := 4) (extDeg : Nat := 3) : Bool :=
+/-- Compute `(stage2Width, quotientDeg)` selected by `lookup_groups::retune`
+(at standard `blowup = 4`, `extDegree = 3` for MultiSTARK v6 `ExtVal3`). -/
+def retuneShape (userMax : Nat) (degs : List (Nat × Nat))
+    (blowup : Nat := 4) (extDeg : Nat := 3) : Nat × Nat :=
+  let n := degs.length
+  let initMaxDeg := max userMax (logupDegChunks degs 1)
+  let initQ := nextPow2Nat (max initMaxDeg 2 - 1)
+  let initS2 := max (divCeilNat n 1) 1 * extDeg
+  let initCost := fftCostFor initS2 initQ blowup extDeg
+  let maxGroup := max 1 (min n 8)
+  let (_, bestS2, bestQ) := (List.range maxGroup).foldl (fun (bestCost, bestS2, bestQ) g0 =>
+    let g := g0 + 1
+    let maxD := max userMax (logupDegChunks degs g)
+    let q := nextPow2Nat (max maxD 2 - 1)
+    if q > blowup then (bestCost, bestS2, bestQ)
+    else
+      let s2 := max (divCeilNat n g) 1 * extDeg
+      let c := fftCostFor s2 q blowup extDeg
+      if costNoWorse c bestCost && costScoreLt c bestCost then (c, s2, q)
+      else (bestCost, bestS2, bestQ)) (initCost, initS2, initQ)
+  (bestS2, bestQ)
+
+/-- Compute `(stage2Width, quotientDeg)` selected by `lookup_groups::retune`
+for a grouped `Layout`. -/
+def layoutRetuneShape (layout : Layout F) (blowup : Nat := 4) (extDeg : Nat := 3) : Nat × Nat :=
   let userMax := max 2 (layout.constraints.foldl (fun acc p => max acc p.degree) 0)
   let recvArgDeg := layout.receive.foldl (fun acc p => max acc p.degree) 0
   let sendDegs := layout.sends.map fun s =>
     (s.enable.degree, s.args.foldl (fun acc p => max acc p.degree) 0)
-  let degs := (1, recvArgDeg) :: sendDegs
-  let n := degs.length
-  let initMaxDeg := max userMax (logupDegChunks degs 1)
-  let initQ := nextPow2Nat (max initMaxDeg 2 - 1)
-  if initQ ≥ 4 then true
-  else
-    let initS2 := max (divCeilNat n 1) 1 * extDeg
-    let initCost := fftCostFor initS2 initQ blowup extDeg
-    let maxGroup := max 1 (min n 8)
-    let (_, bestQ) := (List.range maxGroup).foldl (fun (bestCost, bestQ) g0 =>
-      let g := g0 + 1
-      let maxD := max userMax (logupDegChunks degs g)
-      let q := nextPow2Nat (max maxD 2 - 1)
-      if q > blowup then (bestCost, bestQ)
-      else
-        let s2 := max (divCeilNat n g) 1 * extDeg
-        let c := fftCostFor s2 q blowup extDeg
-        if costNoWorse c bestCost && costScoreLt c bestCost then (c, q)
-        else (bestCost, bestQ)) (initCost, initQ)
-    bestQ ≥ 4
+  retuneShape userMax ((1, recvArgDeg) :: sendDegs) blowup extDeg
+
+/-- Compute `(stage2Width, quotientDeg)` selected by `lookup_groups::retune`
+for an ungrouped `Chip`. -/
+def chipRetuneShape (c : Chip F) (blowup : Nat := 4) (extDeg : Nat := 3) : Nat × Nat :=
+  let userMax := max 2 (c.constraints.foldl (fun acc p => max acc p.degree) 0)
+  let recvArgDeg :=
+    let inDeg := if c.inputs.any (fun w => !w.words.isEmpty) then 1 else 0
+    c.output.words.foldl (fun acc p => max acc p.degree) inDeg
+  let sendDegs := c.sends.map fun s =>
+    let resDeg := if s.result.words.isEmpty then 0 else 1
+    let argDeg := s.args.foldl (fun acc w => w.words.foldl (fun d p => max d p.degree) acc) resDeg
+    (s.enable.degree, argDeg)
+  let memDegs := c.memory.map fun m =>
+    let argDeg := m.value.words.foldl (fun d p => max d p.degree) m.address.degree
+    (m.enable.degree, argDeg)
+  retuneShape userMax ((1, recvArgDeg) :: sendDegs ++ memDegs) blowup extDeg
+
+/-- Returns `true` when `lookup_groups::retune` (at standard `blowup = 4`,
+`extDegree = 3` for MultiSTARK v6 `ExtVal3`) already selects quotient degree
+`q ≥ 4` for `layout`. -/
+def layoutUsesQuotientFour (layout : Layout F) (blowup : Nat := 4) (extDeg : Nat := 3) : Bool :=
+  (layoutRetuneShape layout blowup extDeg).2 ≥ 4
 
 /-- Build a candidate grouped layout with an explicit maximum constraint degree
 budget `constraintCap` (normally `3` for `q = 2` groups or `5` for `q = 4` groups). -/

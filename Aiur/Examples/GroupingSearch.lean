@@ -39,9 +39,9 @@ grouping_search PROFILE.json OUTPUT --prefix P --shard-profile PROFILE.json
   [--swap-top-groups 24] [--fft-budget-only] [--try-both]
   [--col-weight-milli 50] [--circuit-weight-milli 10]
   [--cell-weight-milli 200] [--fft-weight-milli 1000]
-  [--aggr-weight-milli 1000] [--aggr-circ-ops 8000000]
+  [--aggr-weight-milli 0] [--aggr-circ-ops 8000000]
   [--aggr-col-ops 160000] [--aggr-static-ops 100000]
-  [--fft-slack-bps 100] [--cold-max-width-pct 150] [--cold-max-width-pad 24]
+  [--fft-slack-bps 0] [--cold-max-width-pct 150] [--cold-max-width-pad 24]
   [--no-c2-singles]
 ```
 -/
@@ -413,6 +413,7 @@ structure GroupState where
 structure Context where
   chips : Array Chip
   isPinned : Array Bool
+  singletonShapes : Array Shape
   workloads : Array Workload
   chipTotalRows : Array Nat
   logBlowup : Nat
@@ -466,8 +467,9 @@ def Context.evalRowsCost (ctx : Context) (shape : Shape)
     values := values.push (cells : Int) |>.push (fft : Int) |>.push (aggr : Int)
   return values
 
-/-- Build one group state using the same `retune` + `C7a` + `C7b` shape model
-for both singletons (`members.size == 1`) and multi-member groups. -/
+/-- Build one group state using measured ungrouped `singletonShapes` for
+singletons (`members.size == 1`) and the `retune` + `C7a` + `C7b` shape model
+for multi-member groups (`members.size ≥ 2`). -/
 def Context.buildGroup (ctx : Context) (members : Array Nat) : GroupState := Id.run do
   if members.isEmpty then
     return { alive := false, cost := emptyCost ctx.workloads.size }
@@ -511,12 +513,15 @@ def Context.buildGroup (ctx : Context) (members : Array Nat) : GroupState := Id.
     sumNodes := sumNodes + c.nodes
     sumZeros := sumZeros + c.zeros
     totalRows := totalRows + ctx.chipTotalRows[m]!
-  let width3 := 1 + sumPrivLifted + maxShared
-  let width5 := 1 + sumPrivLifted5 + maxShared5
   let shape :=
-    shapeFromSummaryC7b width3 lookupSlots maxConstraintDeg
-      width5 lookupSlots5 maxConstraintDeg5
-      ctx.logBlowup ctx.extensionDegree ctx.maxLookupGroup
+    if members.size == 1 then
+      ctx.singletonShapes[members[0]!]!
+    else
+      let width3 := 1 + sumPrivLifted + maxShared
+      let width5 := 1 + sumPrivLifted5 + maxShared5
+      shapeFromSummaryC7b width3 lookupSlots maxConstraintDeg
+        width5 lookupSlots5 maxConstraintDeg5
+        ctx.logBlowup ctx.extensionDegree ctx.maxLookupGroup
   let mut shardRows : Array (Array Nat) := #[]
   if totalRows > 0 then
     shardRows := Array.emptyWithCapacity ctx.workloads.size
@@ -796,11 +801,11 @@ structure Options where
   circuitWeightMilli : Nat := 10
   cellWeightMilli : Nat := 200
   fftWeightMilli : Nat := 1000
-  aggrWeightMilli : Nat := 1000
+  aggrWeightMilli : Nat := 0
   aggrCircOps : Nat := 8000000
   aggrColOps : Nat := 160000
   aggrStaticOps : Nat := 100000
-  fftSlackBps : Nat := 100
+  fftSlackBps : Nat := 0
   maxMemberConstraintDeg : Nat := 5
   coldMaxWidthPct : Nat := 150
   coldMaxWidthPad : Nat := 24
@@ -916,7 +921,8 @@ def buildWeights (o : Options) (numWorkloads : Nat) (ref : Array Int) : Array Fl
     #[colW / (Float.ofInt (max 1 ref[0]!)), circW / (Float.ofInt (max 1 ref[1]!))]
   for k in [:numWorkloads] do
     let refCells := max 1 ref[2 + 3 * k]!
-    let refProver := max 1 (ref[3 + 3 * k]! + ref[4 + 3 * k]!)
+    let refProver := max 1 (if o.aggrWeightMilli == 0 then ref[3 + 3 * k]!
+      else ref[3 + 3 * k]! + ref[4 + 3 * k]!)
     weights := weights
       |>.push (cellW / n / Float.ofInt refCells)
       |>.push (fftW / n / Float.ofInt refProver)
@@ -1238,15 +1244,21 @@ def emitPolicy (chips : Array Chip) (isPinned : Array Bool) (prefix_ : String)
         c2Idx := c2Idx + 1
   return (out, multiIdx, c2Idx)
 
-private def loadVkSizesMap (j : Json) : IO (Std.HashMap String (Nat × Nat)) := do
+private def loadShapesMap (j : Json) :
+    IO (Std.HashMap String Shape × Std.HashMap String (Nat × Nat)) := do
+  let mut shapes : Std.HashMap String Shape := {}
   let mut vkSizes : Std.HashMap String (Nat × Nat) := {}
   for c in ← IO.ofExcept (j.getObjValAs? (Array Json) "circuits") do
     let name ← IO.ofExcept (c.getObjValAs? String "name")
+    let stage1 ← IO.ofExcept (c.getObjValAs? Nat "stage1_width")
+    let stage2 ← IO.ofExcept (c.getObjValAs? Nat "stage2_width")
+    let quotient ← IO.ofExcept (c.getObjValAs? Nat "quotient_degree")
+    shapes := shapes.insert name (stage1, stage2, quotient)
     let nodes := (c.getObjValAs? Nat "nodes").toOption.getD 0
     let zeros := (c.getObjValAs? Nat "zeros").toOption.getD 0
     if nodes > 0 || zeros > 0 then
       vkSizes := vkSizes.insert name (nodes, zeros)
-  return vkSizes
+  return (shapes, vkSizes)
 
 def run (o : Options) : IO Unit := do
   let metrics ← readJson o.metrics
@@ -1265,6 +1277,7 @@ def run (o : Options) : IO Unit := do
 
   let mut workloads : Array Workload := #[]
   let mut profileLabels : Array Json := #[]
+  let mut singletonMap : Std.HashMap String Shape := {}
   let mut vkSizeMap : Std.HashMap String (Nat × Nat) := {}
 
   -- Load legacy single-shard `--profile COUNTS SHAPES` workloads.
@@ -1277,14 +1290,18 @@ def run (o : Options) : IO Unit := do
       rows.map fun r => if r > 0 then #[(0, r)] else #[]
     workloads := workloads.push { numShards := 1, chipShards := sparse }
     profileLabels := profileLabels.push (toJson #[countPath.toString, shapePath.toString])
-    if vkSizeMap.isEmpty then
-      vkSizeMap ← loadVkSizesMap (← readJson shapePath)
+    if singletonMap.isEmpty then
+      let (sm, vm) ← loadShapesMap (← readJson shapePath)
+      singletonMap := sm
+      vkSizeMap := vm
 
   -- Load multi-shard `--shard-profile PROFILE.json` workloads.
   for spPath in o.shardProfiles do
     let pj ← readJson spPath
-    if vkSizeMap.isEmpty then
-      vkSizeMap ← loadVkSizesMap pj
+    if singletonMap.isEmpty then
+      let (sm, vm) ← loadShapesMap pj
+      singletonMap := sm
+      vkSizeMap := vm
     let chipNames ← IO.ofExcept (pj.getObjValAs? (Array String) "chip_names")
     let mut profToChip : Array (Option Nat) := Array.emptyWithCapacity chipNames.size
     for nm in chipNames do
@@ -1316,6 +1333,12 @@ def run (o : Options) : IO Unit := do
       if let some (n, z) := vkSizeMap[c.name]? then
         chips := chips.set! i { c with nodes := n, zeros := z }
 
+  let mut singletonShapes : Array Shape := Array.emptyWithCapacity chips.size
+  for c in chips do
+    let some shape := singletonMap[c.name]?
+      | throw (IO.userError s!"no singleton shape for {c.name}")
+    singletonShapes := singletonShapes.push shape
+
   let mut chipTotalRows := Array.replicate chips.size 0
   for w in workloads do
     for ci in [:chips.size] do
@@ -1338,7 +1361,7 @@ def run (o : Options) : IO Unit := do
       isPinned := isPinned.set! i true
 
   let ctx : Context := {
-    chips, isPinned, workloads, chipTotalRows,
+    chips, isPinned, singletonShapes, workloads, chipTotalRows,
     logBlowup := o.logBlowup,
     extensionDegree := o.extensionDegree,
     maxLookupGroup := o.maxLookupGroup,
@@ -1480,12 +1503,16 @@ def run (o : Options) : IO Unit := do
 
 private def mkTestCtx (chips : Array Chip) (isEntry : Array Bool)
     (numShards : Nat) (chipShards : Array (Array (Nat × Nat)))
-    (maxMemberConstraintDeg : Nat := 5) : Context :=
+    (maxMemberConstraintDeg : Nat := 5)
+    (singletonShapesOpt : Option (Array Shape) := none) : Context :=
   let chipTotalRows := chipShards.map fun arr => arr.foldl (fun acc (_, r) => acc + r) 0
   let isPinned := (Array.range chips.size).map fun i =>
     isEntry[i]! ||
       (maxMemberConstraintDeg > 0 && chips[i]!.constraintDegree > maxMemberConstraintDeg)
-  { chips, isPinned,
+  let singletonShapes := singletonShapesOpt.getD <|
+    chips.map fun c =>
+      shapeFromSummary c.origWidth c.lookups c.constraintDegree 2 3 8
+  { chips, isPinned, singletonShapes,
     workloads := #[{ numShards, chipShards }],
     chipTotalRows,
     logBlowup := 2,
@@ -1582,12 +1609,13 @@ private def testAggrPackingVsHotIsolation : Bool :=
     #[#[(0, 500000)], #[(0, 1000)], #[(0, 1000)]]
   let start := (Array.range 3).map fun i => ctx.buildGroup #[i]
   let cache := start.map (·.cost)
-  let (groups, init, cur, _) := searchPure ctx testOpts start cache
+  let aggrOpts := { testOpts with aggrWeightMilli := 1000, fftSlackBps := 100 }
+  let (groups, init, cur, _) := searchPure ctx aggrOpts start cache
   let alive := groups.filter (·.alive)
   let hotAlone := alive.any fun g => g.members == #[0]
   let medMerged := alive.any fun g => g.members == #[1, 2]
   alive.size == 2 && hotAlone && medMerged &&
-    totalProverCost testOpts cur 1 < totalProverCost testOpts init 1
+    totalProverCost aggrOpts cur 1 < totalProverCost aggrOpts init 1
 
 #guard testAggrPackingVsHotIsolation
 
@@ -1708,6 +1736,32 @@ private def testMaxMemberDegCap3Override : Bool :=
   ordered.size == 2 && multiN == 0 && c2N == 0 && pol.size == 0
 
 #guard testMaxMemberDegCap3Override
+
+-- 8. Exact measured ungrouped `singletonShapes` prevent merging hot low-W2/q=2
+--    singletons into bloated post-activation grouped circuits (even when `aggr`
+--    packing is enabled), while keeping incremental `evalAddMemberCost` exact.
+private def testSingletonShapesPreventBadHotMerge : Bool :=
+  let mkHot (nm : String) : Chip := {
+    name := nm, privateColumns := 4, lifted := 20, shared := 20,
+    lookups := Array.replicate 16 (2, 1), constraintDegree := 3,
+    nodes := 200, zeros := 40, gpuEligible := true }
+  let chips := #[mkHot "hot_a", mkHot "hot_b"]
+  let ctx := mkTestCtx chips #[false, false] 1
+    #[#[(0, 10000)], #[(0, 10000)]] 5 (some #[(24, 6, 2), (24, 6, 2)])
+  let g0 := ctx.buildGroup #[0]
+  let g01 := ctx.buildGroup #[0, 1]
+  let start := #[g0, ctx.buildGroup #[1]]
+  let cache := start.map (·.cost)
+  let aggrOpts := { testOpts with aggrWeightMilli := 1000, fftSlackBps := 100 }
+  let (groups, _, _, _) := searchPure ctx aggrOpts start cache
+  let alive := groups.filter (·.alive)
+  g0.shape == (24, 6, 2) &&
+    ctx.evalAddMemberCost g0 1 == g01.cost &&
+    alive.size == 2 &&
+    alive.any (·.members == #[0]) &&
+    alive.any (·.members == #[1])
+
+#guard testSingletonShapesPreventBadHotMerge
 
 end GroupingSearch
 
