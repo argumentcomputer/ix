@@ -184,7 +184,7 @@ theorem aggregateSource_core_helpers_present :
 Any edit to any module in `MultiStark.aggregateSource` changes this digest and forces an
 explicit audit review. -/
 def pinnedAggregateDigest : String :=
-  "f4c4bfbfe9244c4ffa798e82c25b5a71b2e211eae20db7f0350aa92b53d3de68"
+  "efbf6eca0e8f69a4f26e9871444dbecbf7a8da002f664cfe59a128f2bd93c8cb"
 
 theorem aggregateDigest_eq : MultiStark.aggregateDigest = pinnedAggregateDigest := rfl
 
@@ -196,7 +196,7 @@ private theorem hasModuleFunction_map {α β : Type} (f : α → β) (prog : Mod
   cases findModuleFunction? prog modName fnName <;> rfl
 
 /-- AST pin predicate on any MultiStark aggregator program: pins `MultiStark::ix_aggr`,
-`Aggregation::aggr_parse_range` (`gl_lt_p`), `Aggregation::aggr_range_root` (`assert_closure_widths_ok`),
+`Aggregation::aggr_parse_range` (`gl_lt_p`), `Aggregation::aggr_range_root` (`assert_row_budget`, `assert_closure_widths_ok`),
 `Aggregation::aggr_assert_security_envelope`, `Aggregation::aggr_assert_codec_arity`,
 `Aggregation::aggr_verify_bridge_cert`, `Aggregation::aggr_dynamic_link` (Shape 17),
 `Aggregation::aggr_parse_eval_discharge_out`, `Aggregation::aggr_discharge_eval` (Shape 18,
@@ -208,8 +208,9 @@ def AggregateProgramAstPinned {α : Type} (prog : Modules.Program α) : Bool :=
     ["Goldilocks::gl_lt_p"] 6 &&
   fnHasCallsAndAsserts prog "Aggregation" "aggr_range_root"
     ["StarkVerifier::assert_shard_count_ok", "StarkVerifier::assert_batch_bounds",
+     "StarkVerifier::assert_row_budget",
      "StarkVerifier::assert_closure_pairs", "StarkVerifier::assert_closure_widths_ok",
-     "StarkVerifier::ext_is_zero"] 10 &&
+     "StarkVerifier::ext_is_zero"] 11 &&
   fnHasCallsAndAsserts prog "Aggregation" "aggr_assert_security_envelope"
     ["UInt32::less_than_fields"] 11 &&
   fnHasCallsAndAsserts prog "Aggregation" "aggr_assert_codec_arity"
@@ -292,8 +293,9 @@ theorem aggregateProgram_ast_pinned :
   have h3 := fnHasCallsAndAsserts_map (Nat.cast : Nat → Fp) MultiStark.aggregateSource
     "Aggregation" "aggr_range_root"
     ["StarkVerifier::assert_shard_count_ok", "StarkVerifier::assert_batch_bounds",
+     "StarkVerifier::assert_row_budget",
      "StarkVerifier::assert_closure_pairs", "StarkVerifier::assert_closure_widths_ok",
-     "StarkVerifier::ext_is_zero"] 10
+     "StarkVerifier::ext_is_zero"] 11
   have h4 := fnHasCallsAndAsserts_map (Nat.cast : Nat → Fp) MultiStark.aggregateSource
     "Aggregation" "aggr_assert_security_envelope" ["UInt32::less_than_fields"] 11
   have h5 := fnHasCallsAndAsserts_map (Nat.cast : Nat → Fp) MultiStark.aggregateSource
