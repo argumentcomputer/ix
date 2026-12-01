@@ -2571,7 +2571,7 @@ mod tests {
     .unwrap();
     let hints = checked.prepare_hint_channels(&[], &channels).unwrap();
     let mask = compute_direct_hints(&checked, &hints.bindings.sites);
-    assert_eq!(mask, 0xff & !DirectHint::IxccDivMod64.bit());
+    assert_eq!(mask, !DirectHint::IxccDivMod64.bit());
     let key16: [Goldilocks; 16] = std::array::from_fn(|i| {
       let xb = 47u64.to_le_bytes();
       let yb = 9u64.to_le_bytes();
