@@ -2610,11 +2610,7 @@ pub fn compact_root_verifying_key_for_profile(
   profile: CompactRootProfile,
 ) -> Result<Vec<u8>, String> {
   let (cp, fp) = compact_root_parameters_for_profile(log_heights, profile)?;
-  let aggr_cp = multi_stark::types::CommitmentParameters {
-    log_blowup: aggr.parameters().log_blowup,
-    cap_height: 0,
-  };
-  if cp == aggr_cp {
+  if cp.log_blowup == aggr.parameters().log_blowup && cp.cap_height == 0 {
     return aggr
       .verifier()
       .verifying_key_bytes_with_fri(fp, COMPACT_ROOT_SHAPE_LIMITS);
@@ -2949,15 +2945,13 @@ pub fn normalize_root_compact_with_profile_and_allowed(
   validate_allowed_for_aggr(aggr, aggr_id.function_index, allowed)?;
   let workspace = normalize_workspace(config)?;
   let threads = thread::available_parallelism().map_or(1, usize::from).max(1);
-  let aggr_cp = multi_stark::types::CommitmentParameters {
-    log_blowup: aggr.parameters().log_blowup,
-    cap_height: 0,
-  };
+  let reuse_aggr_circuits =
+    cp.log_blowup == aggr.parameters().log_blowup && cp.cap_height == 0;
 
   // Overlap compact prover setup on the target device with CPU stream execution.
   let (prover_res, wrap_res) = thread::scope(|scope| {
-    let prover_handle = scope.spawn(|| {
-      if cp == aggr_cp {
+    let prover_handle = scope.spawn(|| -> Result<Prover, String> {
+      if reuse_aggr_circuits {
         aggr.prover_with_fri(fp, COMPACT_ROOT_SHAPE_LIMITS, config.device)
       } else {
         let plan = aggr.program().plan()?;

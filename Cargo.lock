@@ -4046,6 +4046,7 @@ dependencies = [
  "aiur",
  "bincode",
  "blake3",
+ "ix-common",
  "ix-proof-compression",
  "multi-stark",
  "p3-fri",
