@@ -10,7 +10,7 @@
 //! fall-through of the entry before it, and is emitted inline after it. No
 //! block is duplicated.
 use aiur::bytecode::Binary;
-use aiur::native::{NativeFunction, NativeOp, NativePlan};
+use aiur::native::{DirectHint, NativeFunction, NativeOp, NativePlan};
 use std::fmt::Write;
 
 pub(crate) struct Kernel<'a> {
@@ -56,7 +56,7 @@ pub(crate) fn kernel(k: &Kernel<'_>) -> String {
   let closed = closed_forms(k.program);
   for (id, f) in k.plan.functions.iter().enumerate() {
     call_wrapper(&mut s, id, f);
-    body(&mut s, k.plan, &closed, id, f);
+    body(&mut s, k.program, k.plan, &closed, id, f);
   }
   s.push_str("};\n");
   s
@@ -283,12 +283,14 @@ fn prefetch(s: &mut String, id: usize, e: &aiur::native::NativeEntry) {
 
 fn body(
   s: &mut String,
+  program: &aiur::Program,
   plan: &NativePlan,
   closed: &[Option<ClosedForm>],
   id: usize,
   f: &NativeFunction,
 ) {
   let functions = plan.functions.len();
+  let source_code = &program.functions[id].code;
   let entries = &f.entries;
   let mut preds = vec![0usize; entries.len()];
   let mut targets = vec![false; entries.len()];
@@ -497,13 +499,27 @@ fn body(
           );
         },
         NativeOp::Hint { key, dest } => {
-          let _ = writeln!(
-            s,
-            "{{ let mut o = [fd.zero(); {}]; rt.hint({id}, {pc}, &[{}], &mut o)?; {} }}",
-            dest.len(),
-            regs(key),
-            writes(dest, "o")
-          );
+          if let Some(direct) = source_code
+            .get(pc)
+            .and_then(DirectHint::match_instruction)
+            .filter(|d| key.len() == d.inputs() && dest.len() == d.outputs())
+          {
+            let method = direct.runtime_method();
+            let _ = writeln!(
+              s,
+              "{{ let o = rt.{method}({id}, {pc}, &[{}])?; {} }}",
+              regs(key),
+              writes(dest, "o")
+            );
+          } else {
+            let _ = writeln!(
+              s,
+              "{{ let mut o = [fd.zero(); {}]; rt.hint({id}, {pc}, &[{}], &mut o)?; {} }}",
+              dest.len(),
+              regs(key),
+              writes(dest, "o")
+            );
+          }
         },
         NativeOp::Assert { left, right, message } => {
           if let ([a], [b]) = (left.as_slice(), right.as_slice()) {
@@ -658,5 +674,182 @@ mod tests {
       ),
       "{source}"
     );
+  }
+
+  #[test]
+  fn direct_hint_codegen_emits_inline_methods_and_preserves_generic_fallback() {
+    let fields = |n: usize| Type::Tuple { items: vec![Type::Field; n] };
+    let io_fields = |n: usize| IoType::Tuple { items: vec![IoType::Field; n] };
+    let bytes = fields(4);
+    let io_bytes = io_fields(4);
+    let pair = fields(2);
+    let io_pair = io_fields(2);
+    let word8 = fields(8);
+    let io_word8 = io_fields(8);
+    let words = |n: usize| Type::Tuple { items: vec![bytes.clone(); n] };
+    let io_words =
+      |n: usize| IoType::Tuple { items: vec![io_bytes.clone(); n] };
+
+    let specs = [
+      (
+        "f_u32_bytes",
+        "u32.bytes",
+        Type::Field,
+        bytes.clone(),
+        IoType::Field,
+        io_bytes.clone(),
+        1usize,
+        4usize,
+      ),
+      (
+        "f_u32_sub",
+        "u32.sub",
+        pair.clone(),
+        bytes.clone(),
+        io_pair.clone(),
+        io_bytes.clone(),
+        2,
+        4,
+      ),
+      (
+        "f_u32_add",
+        "u32.add",
+        words(2),
+        bytes.clone(),
+        io_words(2),
+        io_bytes.clone(),
+        8,
+        4,
+      ),
+      (
+        "f_u32_add3",
+        "u32.add3",
+        words(3),
+        bytes.clone(),
+        io_words(3),
+        io_bytes.clone(),
+        12,
+        4,
+      ),
+      (
+        "f_u32_lt",
+        "u32.lt",
+        pair.clone(),
+        words(3),
+        io_pair.clone(),
+        io_words(3),
+        2,
+        12,
+      ),
+      (
+        "f_bytes_le",
+        "bytes_le",
+        Type::Field,
+        word8.clone(),
+        IoType::Field,
+        io_word8.clone(),
+        1,
+        8,
+      ),
+      (
+        "f_divmod",
+        "ixcc.divmod",
+        pair.clone(),
+        pair,
+        io_pair.clone(),
+        io_pair,
+        2,
+        2,
+      ),
+      (
+        "f_divmod64",
+        "ixcc.divmod64",
+        Type::Tuple { items: vec![word8.clone(), word8] },
+        bytes,
+        IoType::Tuple { items: vec![io_word8.clone(), io_word8] },
+        io_bytes,
+        16,
+        4,
+      ),
+      // Non-direct custom hint must stay on generic rt.hint.
+      (
+        "f_custom",
+        "custom.io",
+        Type::Field,
+        Type::Field,
+        IoType::Field,
+        IoType::Field,
+        1,
+        1,
+      ),
+      // Wrong-signature u32.bytes must stay on generic rt.hint.
+      (
+        "f_wrong_sig",
+        "u32.bytes",
+        Type::Field,
+        Type::Field,
+        IoType::Field,
+        IoType::Field,
+        1,
+        1,
+      ),
+    ];
+
+    let mut functions = Vec::with_capacity(specs.len());
+    let mut entries = Vec::with_capacity(specs.len());
+    for (id, (name, channel, key_type, out_type, io_key, io_out, kw, ow)) in
+      specs.into_iter().enumerate()
+    {
+      functions.push(Function {
+        name: name.into(),
+        params: vec![key_type.clone()],
+        result: out_type.clone(),
+        registers: kw + ow,
+        code: vec![
+          Instruction::Hint {
+            channel: channel.into(),
+            r#type: out_type,
+            key_type,
+            key: (0..kw).collect(),
+            dest: (kw..kw + ow).collect(),
+          },
+          Instruction::Ret { value: (kw..kw + ow).collect() },
+        ],
+      });
+      entries.push(Entry {
+        name: name.into(),
+        function: id,
+        inputs: vec![io_key],
+        output: Some(io_out),
+      });
+    }
+
+    let program = Program {
+      version: VERSION,
+      modulus: GOLDILOCKS,
+      functions,
+      enums: vec![],
+      tables: vec![],
+      maps: vec![],
+      entries,
+    }
+    .check()
+    .unwrap();
+
+    let source = crate::native_executor(&program, "DirectHints").unwrap();
+    for expected in [
+      "rt.hint_u32_bytes(0, 0,",
+      "rt.hint_u32_sub(1, 0,",
+      "rt.hint_u32_add(2, 0,",
+      "rt.hint_u32_add3(3, 0,",
+      "rt.hint_u32_lt(4, 0,",
+      "rt.hint_bytes_le(5, 0,",
+      "rt.hint_ixcc_divmod(6, 0,",
+      "rt.hint_ixcc_divmod64(7, 0,",
+      "rt.hint(8, 0,",
+      "rt.hint(9, 0,",
+    ] {
+      assert!(source.contains(expected), "missing {expected} in:\n{source}");
+    }
   }
 }
