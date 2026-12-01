@@ -1,0 +1,707 @@
+import CertiFriP3.VerifyBytes
+import Ix.Aiur.Parameters
+import Ix.Cert.MultiStark.Preamble
+
+/-! # The pinned Multi-STARK batch verifier (`Ix.Cert.MultiStark.PinnedVerifier`)
+
+`Pinned.verifyBatchBytesPinned vkBytes claimsBytes proofBytes` decides whether `proofBytes` is an
+Aiur batch proof under stage-1 pinning of the claims `claimsBytes` for the verifying key `vkBytes`.
+It is CertiFRI's pinned byte-level verifier (`CertiFri.Stark.Profile.verifyBytesPinned`) under the
+Aiur profile of the key (`aiurProfile`), together with the checks Ix makes on Aiur batches that a
+CertiFRI profile does not express. `Ix.Cert.MultiStark.verifyBatchBytes` runs it on every key
+whose stage-1 pinning flag is set (`verifyBatchBytes_of_rawKeyFlag_ne_zero` in
+`Ix.Cert.MultiStark.Verifier`).
+
+## What CertiFRI checks
+
+`decodeKey` decodes the key and checks it as `stark_key::from_bytes` does without the security
+floor: Protocol `v6`, the cubic extension, tensor batching, the eight header parameters (the
+eighth is the pinning flag), the recomputed `vk_digest`, every circuit record, the preprocessed
+trailer, and proof-of-work bits at most `32`. `Key.toPinnedSystem` requires the pinning flag and
+cap height `0`. The profile fixes the FRI parameters to the key's, the batch bounds
+(`aiurBounds`: size bounds and the key's row budgets), the transparent shape (`zk := false`),
+rejection of inactive fixed tables, and stage-1 pinning. The pinned byte verifier checks the row
+budgets on the batch's headers (`Admissible.rowBudgetOk`), the pinned STARK verifier
+(`Stark.verifyBatchTensorPinned`) checks every shard's shape, the pinning point and the values
+claimed there, the transcript, the openings, the constraints and the batch's lookup balance, and
+the byte verifier compares the claims the batch carries with the expected ones.
+
+## What Ix adds
+
+* `keyFloorOk`: the Aiur security floor (`Aiur.meetsSecurityFloor`, which fixes binary folding,
+  a constant final polynomial and blowup at most `16`).
+* `keyAdmissionOk`: at the key's bounds, the checks the pinned soundness theorems take on the key
+  and the bounds: `System.admissible`, `Admissible.pinningOk` at `L = 5` and
+  `Admissible.mainWidthOk`.
+* `batchPolicyOk`: the `MEMSEG = 16` closure pairs of the batch messages (`memsegOk`), the
+  weighted row bound `MAX_BATCH_ROWS` over all shards (`batchRowsOk`), and zero proof-of-work
+  witnesses when the key asks for no grinding (`powWitnessesOk`). The last one is a
+  malleability rule: at zero bits the witness is not absorbed, so any value verifies.
+
+## The row budgets of a key
+
+The pinned verifier rejects a batch unless, over its headers, the trace heights of the pairs
+(shard, active circuit) sum to at most `bounds.rows` and the trace heights times the lookups of
+the circuit sum to at most `bounds.lookupRows` (`Admissible.rowBudgetOk`). The soundness theorem
+takes `Admissible.pinningOk` at the bounds, where the budgets enter only three rounds: the pinning
+point `z₀` with `C(5, 2) · rows` points, and the lookup rounds `β` and `γ` with `2 · rowItemBound`
+and `2 · rowItemBound · lenBound` points, `rowItemBound = shards · claims + lookupRows + messages`.
+Each round holds exactly when its number of points is at most `roundBudget` (`securityOk_iff`),
+so the largest admissible budgets are quotients:
+
+    rows       = ⌊roundBudget / C(5, 2)⌋
+    lookupRows = ⌊roundBudget / (2 · lenBound)⌋ − (shards · claims + messages)
+
+with `shards = MAX_BATCH_SHARDS`. `le_rowsBudget`, `le_lookupRowsBudget` and `le_aiurBoundsOf`
+prove that no admissible budget is larger, `rowRounds_aiurBoundsOf` that the three rounds hold at
+them, `verifyBatchBytesPinned_rowBudget` that accepted batches are within them, and
+`circuitBudgetOk_iff_rowBudget` that the division-free comparison of the in-circuit verifier is
+the same check.
+-/
+
+namespace Ix.Cert.MultiStark.Pinned
+
+open CertiFri CertiFri.P3
+open CertiFri.Stark (Profile BatchBounds System)
+open CertiFri.P3.Wire (Key KeyParams KeyCircuit decodeKey decodeBatchPinned PinnedBatch Batch)
+
+/-! ## The pinning flag on the wire -/
+
+section Flag
+
+open CertiFri.P3.Wire.Decoder
+open CertiFri.P3.Wire (uLEAux u16 u32 digest keyParams flag16 key)
+
+private theorem uLEAux_rest : ∀ (k : Nat) (bs : List UInt8) (n : Nat) (r : List UInt8),
+    uLEAux k bs = some (n, r) → r = bs.drop k
+  | 0, bs, n, r, h => by simp [uLEAux] at h; simp [h.2]
+  | k + 1, [], n, r, h => by simp [uLEAux] at h
+  | k + 1, b :: bs, n, r, h => by
+    simp only [uLEAux] at h
+    cases h' : uLEAux k bs with
+    | none => simp [h'] at h
+    | some p =>
+      obtain ⟨m, r'⟩ := p
+      simp only [h', Option.some.injEq, Prod.mk.injEq] at h
+      rw [← h.2, uLEAux_rest k bs m r' h']
+      rfl
+
+private theorem bind_some {α β : Type} {p : Wire.Decoder α} {f : α → Wire.Decoder β}
+    {bs : List UInt8} {x : β × List UInt8} (h : (p >>= f) bs = some x) :
+    ∃ a r, p bs = some (a, r) ∧ f a r = some x := by
+  change Wire.Decoder.bind p f bs = some x at h
+  unfold Wire.Decoder.bind at h
+  split at h
+  · rename_i a r hp; exact ⟨a, r, hp, h⟩
+  · cases h
+
+private theorem u16_rest {bs : List UInt8} {n : Nat} {r : List UInt8}
+    (h : u16 bs = some (n, r)) : r = bs.drop 2 := uLEAux_rest 2 bs n r h
+
+private theorem u32_rest {bs : List UInt8} {n : Nat} {r : List UInt8}
+    (h : u32 bs = some (n, r)) : r = bs.drop 4 := uLEAux_rest 4 bs n r h
+
+private theorem ensure_rest {b : Bool} {bs : List UInt8} {u : Unit} {r : List UInt8}
+    (h : ensure b bs = some (u, r)) : r = bs := by
+  unfold ensure at h; split at h <;> simp_all
+
+private theorem digest_rest {bs : List UInt8} {d : Digest} {r : List UInt8}
+    (h : digest bs = some (d, r)) : r = bs.drop 32 := by
+  unfold digest at h
+  obtain ⟨_, r0, h0, h⟩ := bind_some h
+  obtain ⟨_, r1, h1, h⟩ := bind_some h
+  obtain ⟨_, r2, h2, h⟩ := bind_some h
+  obtain ⟨_, r3, h3, h⟩ := bind_some h
+  obtain ⟨_, r4, h4, h⟩ := bind_some h
+  obtain ⟨_, r5, h5, h⟩ := bind_some h
+  obtain ⟨_, r6, h6, h⟩ := bind_some h
+  obtain ⟨_, r7, h7, h⟩ := bind_some h
+  change some _ = some _ at h
+  simp only [Option.some.injEq, Prod.mk.injEq] at h
+  rw [← h.2, u32_rest h7, u32_rest h6, u32_rest h5, u32_rest h4, u32_rest h3, u32_rest h2,
+    u32_rest h1, u32_rest h0]
+  simp [List.drop_drop]
+
+private theorem keyParams_flag {bs : List UInt8} {p : KeyParams} {r : List UInt8}
+    (h : keyParams bs = some (p, r)) :
+    u16 (bs.drop 14) = some ((if p.stage1Pinning then 1 else 0), bs.drop 16) := by
+  unfold keyParams at h
+  obtain ⟨_, r0, h0, h⟩ := bind_some h
+  obtain ⟨_, r1, h1, h⟩ := bind_some h
+  obtain ⟨_, r2, h2, h⟩ := bind_some h
+  obtain ⟨_, r3, h3, h⟩ := bind_some h
+  obtain ⟨_, r4, h4, h⟩ := bind_some h
+  obtain ⟨_, r5, h5, h⟩ := bind_some h
+  obtain ⟨_, r6, h6, h⟩ := bind_some h
+  obtain ⟨fl, r7, h7, h⟩ := bind_some h
+  change some _ = some _ at h
+  simp only [Option.some.injEq, Prod.mk.injEq] at h
+  obtain ⟨hp, -⟩ := h
+  subst hp
+  have hr6 : r6 = bs.drop 14 := by
+    rw [u16_rest h6, u16_rest h5, u16_rest h4, u16_rest h3, u16_rest h2, u16_rest h1,
+      u16_rest h0]
+    simp [List.drop_drop]
+  subst hr6
+  unfold flag16 at h7
+  obtain ⟨v, rv, hv, h7⟩ := bind_some h7
+  have hrv := u16_rest hv
+  rw [List.drop_drop] at hrv
+  by_cases h0 : v = 0
+  · subst h0
+    simp only [↓reduceIte] at h7
+    change some _ = some _ at h7
+    simp only [Option.some.injEq, Prod.mk.injEq] at h7
+    rw [← h7.1, hv, hrv]; rfl
+  · by_cases h1 : v = 1
+    · subst h1
+      simp only [h0, ↓reduceIte] at h7
+      change some _ = some _ at h7
+      simp only [Option.some.injEq, Prod.mk.injEq] at h7
+      rw [← h7.1, hv, hrv]; rfl
+    · simp only [h0, h1, ↓reduceIte] at h7
+      cases h7
+
+private theorem key_flag {bs : List UInt8} {k : Key} {r : List UInt8} (h : key bs = some (k, r)) :
+    u16 (bs.drop 52) = some ((if k.params.stage1Pinning then 1 else 0), bs.drop 54) := by
+  unfold key at h
+  obtain ⟨_, r0, h0, h⟩ := bind_some h
+  obtain ⟨_, r1, h1, h⟩ := bind_some h
+  obtain ⟨_, r2, h2, h⟩ := bind_some h
+  obtain ⟨_, r3, h3, h⟩ := bind_some h
+  obtain ⟨_, r4, h4, h⟩ := bind_some h
+  obtain ⟨_, r5, h5, h⟩ := bind_some h
+  obtain ⟨_, r6, h6, h⟩ := bind_some h
+  obtain ⟨p, r7, h7, h⟩ := bind_some h
+  obtain ⟨_, r8, h8, h⟩ := bind_some h
+  obtain ⟨_, r9, h9, h⟩ := bind_some h
+  obtain ⟨_, r10, h10, h⟩ := bind_some h
+  obtain ⟨_, r11, h11, h⟩ := bind_some h
+  change some _ = some _ at h
+  simp only [Option.some.injEq, Prod.mk.injEq] at h
+  obtain ⟨hk, -⟩ := h
+  subst hk
+  have hr6 : r6 = bs.drop 38 := by
+    rw [digest_rest h6, ensure_rest h5, u16_rest h4, ensure_rest h3, u16_rest h2,
+      ensure_rest h1, u16_rest h0]
+    simp [List.drop_drop]
+  subst hr6
+  have := keyParams_flag h7
+  simpa [List.drop_drop] using this
+
+/-- **CertiFRI's key decoder reads the pinning flag where Ix's does**: a key that `decodeKey`
+accepts has `rawKeyFlagWord` `1` if its pinning flag is set and `0` otherwise. -/
+theorem decodeKey_rawKeyFlagWord {bytes : ByteArray} {k : Key} (h : decodeKey bytes = some k) :
+    rawKeyFlagWord bytes = some (if k.params.stage1Pinning then 1 else 0) := by
+  unfold decodeKey at h
+  split at h
+  · rename_i k' hrun
+    have hk : k' = k := by
+      by_cases hc : k'.check = true
+      · simp only [hc, ↓reduceIte, Option.some.injEq] at h; exact h
+      · simp only [hc, Bool.false_eq_true, ↓reduceIte] at h; cases h
+    subst hk
+    unfold run runList at hrun
+    split at hrun
+    · rename_i a hkey
+      simp only [Option.some.injEq] at hrun
+      subst hrun
+      have hf := key_flag hkey
+      unfold rawKeyFlagWord KEY_FLAG_OFFSET
+      revert hf
+      generalize bytes.data.toList.drop 52 = l
+      intro hf
+      match l, hf with
+      | b0 :: b1 :: rest, hf =>
+        simp only [u16, Wire.uLE, uLEAux, Option.some.injEq, Prod.mk.injEq] at hf
+        simp only [Option.some.injEq]
+        omega
+      | [], hf => simp [u16, Wire.uLE, uLEAux] at hf
+      | [_], hf => simp [u16, Wire.uLE, uLEAux] at hf
+    · cases hrun
+  · cases h
+
+/-- A key with the pinning flag set has `rawKeyFlagWord` `1`, so `StarkSystem.fromBytes`
+rejects it. -/
+theorem fromBytes_error_of_pinned {bytes : ByteArray} {k : Key} (h : decodeKey bytes = some k)
+    (hpin : k.params.stage1Pinning = true) (sys : StarkSystem) :
+    StarkSystem.fromBytes bytes ≠ .ok sys := by
+  intro hs
+  have h0 := StarkSystem.fromBytes_rawKeyFlag hs
+  rw [decodeKey_rawKeyFlagWord h, hpin] at h0
+  simp at h0
+
+end Flag
+
+/-! ## Bounds of an Aiur batch -/
+
+/-- The largest number of public claims of a shard: an Aiur batch carries its one entry claim
+in its first shard. -/
+def MAX_SHARD_CLAIMS : Nat := 1
+
+/-- The length of the longest lookup message of the key's circuits. -/
+def maxLookupLen (k : Key) : Nat :=
+  k.circuits.foldl (fun m c => c.graph.lookups.foldl (fun m l => max m l.args.size) m) 0
+
+/-- The size bounds of an Aiur batch, without its row budgets: at most `MAX_BATCH_SHARDS` shards,
+one claim per shard, the closure-pair messages, and claims and messages no longer than the key's
+longest lookup message (an Aiur claim is a message of the function channel, which the entry
+function's circuit looks up) or than a closure message (`3`). -/
+def aiurSizeBounds (k : Key) : BatchBounds where
+  shards := MAX_BATCH_SHARDS
+  claims := MAX_SHARD_CLAIMS
+  messages := 2 * MAX_CLOSURE_PAIRS
+  len := max 3 (maxLookupLen k)
+  rows := 0
+  lookupRows := 0
+
+/-! ## The row budgets of a key -/
+
+/-- The largest number of points a round may have: `4 · 2 ^ 128 · x ≤ 3 p ^ 3` exactly when
+`x ≤ roundBudget` (`securityOk_iff`). -/
+def roundBudget : Nat := 3 * Goldilocks.order ^ 3 / 2 ^ 130
+
+/-- The round check of CertiFRI over the cubic extension is a comparison with `roundBudget`. -/
+theorem securityOk_iff (x : Nat) :
+    Stark.Admissible.securityOk Goldilocks.order 3 x = true ↔ x ≤ roundBudget := by
+  have h130 : (2 : Nat) ^ 130 = 4 * 2 ^ 128 := by decide
+  simp only [Stark.Admissible.securityOk, decide_eq_true_eq, roundBudget, h130]
+  rw [Nat.le_div_iff_mul_le (by decide), Nat.mul_comm x]
+
+/-- `roundBudget` as a numeral. -/
+theorem roundBudget_eq : roundBudget = 13835058045618487300 := by decide
+
+/-- The pairs `C(5, 2)` of the pinned Johnson list, as `Admissible.pinningOk` computes them. -/
+def PINNED_PAIRS : Nat := 5 * (5 - 1) / 2
+
+/-- **The row budget of a pinned key**: `⌊roundBudget / C(5, 2)⌋`, the same for every key. -/
+def rowsBudget : Nat := roundBudget / PINNED_PAIRS
+
+/-- `rowsBudget` as a numeral. -/
+theorem rowsBudget_eq : rowsBudget = 1383505804561848730 := by decide
+
+/-- The lookup messages of a batch that its traces do not send: the claims of every shard and the
+messages of the batch. -/
+def fixedItems (B : BatchBounds) : Nat := B.shards * B.claims + B.messages
+
+/-- The largest `rowItemBound` the `γ` round admits: `⌊roundBudget / (2 · lenBound)⌋`. -/
+def itemsBudget (sys : System Goldilocks Digest) (B : BatchBounds) : Nat :=
+  roundBudget / (2 * Stark.Admissible.lenBound sys B)
+
+/-- **The lookup-row budget of a pinned key**: what `itemsBudget` leaves after the fixed
+messages, `0` if they do not fit (the key is then rejected, `keyAdmissionOk_fixedItems_le`). -/
+def lookupRowsBudget (sys : System Goldilocks Digest) (B : BatchBounds) : Nat :=
+  itemsBudget sys B - fixedItems B
+
+/-- The batch bounds of an Aiur key with system `sys`: `aiurSizeBounds` and the largest
+admissible row budgets. -/
+def aiurBoundsOf (k : Key) (sys : System Goldilocks Digest) : BatchBounds :=
+  { aiurSizeBounds k with
+    rows := rowsBudget
+    lookupRows := lookupRowsBudget sys (aiurSizeBounds k) }
+
+/-- The batch bounds of an Aiur key: `aiurBoundsOf` its system, `aiurSizeBounds` for a key
+without one (which `keyAdmissionOk` rejects). -/
+def aiurBounds (k : Key) : BatchBounds :=
+  match k.buildSystem with
+  | some sys => aiurBoundsOf k sys
+  | none => aiurSizeBounds k
+
+/-- **The Aiur profile of a pinned key**: its FRI parameters, the Aiur batch bounds with the
+key's row budgets, Johnson list size `5`, transparent proofs, inactive fixed tables rejected, and
+stage-1 pinning. -/
+def aiurProfile (k : Key) : Profile where
+  fri := k.params.toFriParams
+  bounds := aiurBounds k
+  listSize := 5
+  zk := false
+  rejectInactivePreprocessed := true
+  stage1Pinning := true
+
+/-- **Key acceptance**: the key has a system that passes `System.admissible`, and at the key's
+bounds (`aiurBoundsOf`) `Admissible.pinningOk` at `L = 5` and `Admissible.mainWidthOk`, the
+checks the pinned soundness theorems take on the key and the bounds. -/
+def keyAdmissionOk (k : Key) : Bool :=
+  match k.buildSystem with
+  | none => false
+  | some sys =>
+    sys.admissible &&
+      Stark.Admissible.pinningOk Goldilocks.order 3 5 (aiurBoundsOf k sys) sys &&
+      Stark.Admissible.mainWidthOk sys
+
+/-- `Admissible.pinningOk` at `L = 5` over the cubic extension, round by round, as comparisons
+with `roundBudget`. -/
+theorem pinningOk_iff {B : BatchBounds} {sys : System Goldilocks Digest} :
+    Stark.Admissible.pinningOk Goldilocks.order 3 5 B sys = true ↔
+      5 * (Stark.Admissible.constraintBound sys 3 - 1) ≤ roundBudget ∧
+      5 * Stark.Admissible.zetaBound sys + Stark.Admissible.cosetBound sys ≤ roundBudget ∧
+      PINNED_PAIRS * B.rows ≤ roundBudget ∧
+      2 * Stark.Admissible.rowItemBound B ≤ roundBudget ∧
+      2 * Stark.Admissible.rowItemBound B * Stark.Admissible.lenBound sys B ≤ roundBudget ∧
+      Stark.Admissible.boundsMax sys B < Goldilocks.order := by
+  simp only [Stark.Admissible.pinningOk, Bool.and_eq_true, securityOk_iff, decide_eq_true_eq,
+    PINNED_PAIRS, and_assoc]
+
+/-- `lenBound` reads only the message length of the bounds. -/
+theorem lenBound_congr {sys : System Goldilocks Digest} {B B' : BatchBounds}
+    (h : B.len = B'.len) : Stark.Admissible.lenBound sys B = Stark.Admissible.lenBound sys B' := by
+  simp only [Stark.Admissible.lenBound, h]
+
+/-- The message length bound of an Aiur key is at least `3`. -/
+theorem three_le_lenBound (k : Key) (sys : System Goldilocks Digest) :
+    3 ≤ Stark.Admissible.lenBound sys (aiurSizeBounds k) := by
+  simp only [Stark.Admissible.lenBound, aiurSizeBounds]
+  omega
+
+/-- **The row budget is the largest admissible one**: bounds that pass the pinning check have at
+most `rowsBudget` rows. -/
+theorem le_rowsBudget {B : BatchBounds} {sys : System Goldilocks Digest}
+    (h : Stark.Admissible.pinningOk Goldilocks.order 3 5 B sys = true) : B.rows ≤ rowsBudget := by
+  have hz := (pinningOk_iff.mp h).2.2.1
+  unfold rowsBudget
+  rw [Nat.le_div_iff_mul_le (by decide), Nat.mul_comm]
+  exact hz
+
+/-- The `γ` round in terms of `itemsBudget`. -/
+theorem gamma_iff_le_itemsBudget {B : BatchBounds} {sys : System Goldilocks Digest}
+    (hlen : 0 < Stark.Admissible.lenBound sys B) :
+    2 * Stark.Admissible.rowItemBound B * Stark.Admissible.lenBound sys B ≤ roundBudget ↔
+      Stark.Admissible.rowItemBound B ≤ itemsBudget sys B := by
+  unfold itemsBudget
+  rw [Nat.le_div_iff_mul_le (Nat.mul_pos (by decide) hlen)]
+  constructor <;> intro h <;> simpa only [Nat.mul_comm, Nat.mul_left_comm, Nat.mul_assoc] using h
+
+/-- **The lookup-row budget is the largest admissible one**: bounds that pass the pinning check
+have at most `lookupRowsBudget` lookup rows, and their fixed messages fit `itemsBudget`. -/
+theorem le_lookupRowsBudget {B : BatchBounds} {sys : System Goldilocks Digest}
+    (hlen : 0 < Stark.Admissible.lenBound sys B)
+    (h : Stark.Admissible.pinningOk Goldilocks.order 3 5 B sys = true) :
+    fixedItems B ≤ itemsBudget sys B ∧ B.lookupRows ≤ lookupRowsBudget sys B := by
+  have hγ := (gamma_iff_le_itemsBudget hlen).mp (pinningOk_iff.mp h).2.2.2.2.1
+  simp only [Stark.Admissible.rowItemBound] at hγ
+  unfold lookupRowsBudget fixedItems
+  omega
+
+/-- **The budgets of an Aiur key are the largest admissible ones**: bounds with the key's size
+bounds that pass the pinning check have at most the key's row budgets. -/
+theorem le_aiurBoundsOf {k : Key} {sys : System Goldilocks Digest} {B : BatchBounds}
+    (hsize : B.shards = MAX_BATCH_SHARDS ∧ B.claims = MAX_SHARD_CLAIMS ∧
+      B.messages = 2 * MAX_CLOSURE_PAIRS ∧ B.len = max 3 (maxLookupLen k))
+    (h : Stark.Admissible.pinningOk Goldilocks.order 3 5 B sys = true) :
+    B.rows ≤ (aiurBoundsOf k sys).rows ∧ B.lookupRows ≤ (aiurBoundsOf k sys).lookupRows := by
+  obtain ⟨hs, hc, hm, hl⟩ := hsize
+  have hlen : Stark.Admissible.lenBound sys B = Stark.Admissible.lenBound sys (aiurSizeBounds k) :=
+    lenBound_congr hl
+  have hpos : 0 < Stark.Admissible.lenBound sys B := by
+    have := three_le_lenBound k sys; omega
+  refine ⟨le_rowsBudget h, ?_⟩
+  have hlr := (le_lookupRowsBudget hpos h).2
+  have hfix : fixedItems B = fixedItems (aiurSizeBounds k) := by
+    simp only [fixedItems, aiurSizeBounds, hs, hc, hm]
+  simp only [lookupRowsBudget, itemsBudget, hlen, hfix] at hlr
+  exact hlr
+
+/-- **The budgets of an Aiur key are admissible**: when the fixed messages fit the `γ` round, the
+three rounds that read the row budgets (`z₀`, `β`, `γ`) hold at the key's bounds. -/
+theorem rowRounds_aiurBoundsOf {k : Key} {sys : System Goldilocks Digest}
+    (hfix : fixedItems (aiurSizeBounds k) ≤ itemsBudget sys (aiurSizeBounds k)) :
+    PINNED_PAIRS * (aiurBoundsOf k sys).rows ≤ roundBudget ∧
+      2 * Stark.Admissible.rowItemBound (aiurBoundsOf k sys) ≤ roundBudget ∧
+      2 * Stark.Admissible.rowItemBound (aiurBoundsOf k sys)
+        * Stark.Admissible.lenBound sys (aiurBoundsOf k sys) ≤ roundBudget := by
+  have hlen : Stark.Admissible.lenBound sys (aiurBoundsOf k sys)
+      = Stark.Admissible.lenBound sys (aiurSizeBounds k) := lenBound_congr rfl
+  have h3 := three_le_lenBound k sys
+  have hitems : Stark.Admissible.rowItemBound (aiurBoundsOf k sys)
+      = itemsBudget sys (aiurSizeBounds k) := by
+    simp only [Stark.Admissible.rowItemBound, aiurBoundsOf, lookupRowsBudget]
+    simp only [fixedItems, aiurSizeBounds] at hfix ⊢
+    omega
+  have hγ : 2 * Stark.Admissible.rowItemBound (aiurBoundsOf k sys)
+      * Stark.Admissible.lenBound sys (aiurBoundsOf k sys) ≤ roundBudget :=
+    (gamma_iff_le_itemsBudget (by omega)).mpr
+      (by rw [hitems]; unfold itemsBudget; rw [hlen]; exact Nat.le_refl _)
+  refine ⟨?_, ?_, hγ⟩
+  · show PINNED_PAIRS * rowsBudget ≤ roundBudget
+    unfold rowsBudget
+    exact Nat.mul_div_le roundBudget PINNED_PAIRS
+  · rw [hlen] at hγ
+    calc 2 * Stark.Admissible.rowItemBound (aiurBoundsOf k sys)
+        ≤ 2 * Stark.Admissible.rowItemBound (aiurBoundsOf k sys)
+          * Stark.Admissible.lenBound sys (aiurSizeBounds k) := Nat.le_mul_of_pos_right _ (by omega)
+      _ ≤ roundBudget := hγ
+
+/-- **The in-circuit form of the budget check.** The in-circuit verifier compares the rows with
+`rowsBudget` and checks `(lookupRows + fixedItems) · 2 · lenBound ≤ roundBudget`, which needs no
+division. When the fixed messages fit (as they do for every accepted key,
+`keyAdmissionOk_fixedItems_le`) this is exactly the budget check of the key's bounds. -/
+def circuitBudgetOk (k : Key) (sys : System Goldilocks Digest) (rows lookupRows : Nat) : Bool :=
+  decide (rows ≤ rowsBudget) &&
+    decide ((lookupRows + fixedItems (aiurSizeBounds k))
+      * (2 * Stark.Admissible.lenBound sys (aiurSizeBounds k)) ≤ roundBudget)
+
+/-- `circuitBudgetOk` is the budget comparison of `Admissible.rowBudgetOk` at the key's bounds. -/
+theorem circuitBudgetOk_iff {k : Key} {sys : System Goldilocks Digest} {rows lookupRows : Nat}
+    (hfix : fixedItems (aiurSizeBounds k) ≤ itemsBudget sys (aiurSizeBounds k)) :
+    circuitBudgetOk k sys rows lookupRows = true ↔
+      rows ≤ (aiurBoundsOf k sys).rows ∧ lookupRows ≤ (aiurBoundsOf k sys).lookupRows := by
+  have h3 := three_le_lenBound k sys
+  simp only [circuitBudgetOk, Bool.and_eq_true, decide_eq_true_eq, aiurBoundsOf,
+    lookupRowsBudget]
+  have hq : (lookupRows + fixedItems (aiurSizeBounds k))
+      * (2 * Stark.Admissible.lenBound sys (aiurSizeBounds k)) ≤ roundBudget ↔
+      lookupRows + fixedItems (aiurSizeBounds k) ≤ itemsBudget sys (aiurSizeBounds k) := by
+    unfold itemsBudget
+    rw [Nat.le_div_iff_mul_le (by omega)]
+  rw [hq]
+  omega
+
+/-- Every accepted key has room for the fixed messages in the `γ` round. -/
+theorem keyAdmissionOk_fixedItems_le {k : Key} {sys : System Goldilocks Digest}
+    (hs : k.buildSystem = some sys) (h : keyAdmissionOk k = true) :
+    fixedItems (aiurSizeBounds k) ≤ itemsBudget sys (aiurSizeBounds k) := by
+  simp only [keyAdmissionOk, hs, Bool.and_eq_true] at h
+  have hl : Stark.Admissible.lenBound sys (aiurBoundsOf k sys)
+      = Stark.Admissible.lenBound sys (aiurSizeBounds k) := lenBound_congr rfl
+  have hlen : 0 < Stark.Admissible.lenBound sys (aiurBoundsOf k sys) := by
+    have := three_le_lenBound k sys; omega
+  have h2 := (le_lookupRowsBudget hlen h.1.2).1
+  have hf : fixedItems (aiurBoundsOf k sys) = fixedItems (aiurSizeBounds k) := rfl
+  unfold itemsBudget at h2 ⊢
+  rw [hf, hl] at h2
+  exact h2
+
+/-! ## The checks on the key -/
+
+/-- The Aiur security floor of the key's parameters (`stark_key::security::check`). -/
+def keyFloorOk (p : KeyParams) : Bool :=
+  Aiur.meetsSecurityFloor ⟨p.logBlowup, p.capHeight⟩
+    ⟨p.logFinalPolyLen, p.maxLogArity, p.numQueries, p.commitPowBits, p.queryPowBits⟩
+
+/-- The key checks of the pinned verifier: the pinning flag, the Aiur security floor, and key
+acceptance at the key's bounds. They read the key only, never the batch. -/
+def keyOk (k : Key) : Bool :=
+  k.params.stage1Pinning && keyFloorOk k.params && keyAdmissionOk k
+
+/-! ## The checks on the batch -/
+
+/-- The width `w` of the `MEMSEG` lookup `[16, w, addr]` of a circuit, with constant tag and
+width, if it has one (`aiur::trace::stark::batch::circuit_memseg_width`). -/
+def keyCircuitMemsegWidth? (c : KeyCircuit) : Option Nat :=
+  c.graph.lookups.findSome? fun lk =>
+    if lk.args.size == 3 then
+      match lk.args[0]?, lk.args[1]? with
+      | some t, some w =>
+        match c.graph.nodes[t]?, c.graph.nodes[w]? with
+        | some (.const tv), some (.const wv) =>
+          if tv.toNat == MEMSEG_CHANNEL then some wv.toNat else none
+        | _, _ => none
+      | _, _ => none
+    else none
+
+/-- The entries per row a circuit adds to the row bound: the lane count `K` of a vectorized
+`<ROM:w>` circuit whose main width is `1 + K (w + 2)`, otherwise `1`. -/
+def keyCircuitRowWeight (c : KeyCircuit) : Nat :=
+  match keyCircuitMemsegWidth? c with
+  | some w =>
+    let k := romLanes w
+    if k > 1 && c.mainWidth == 1 + k * (w + 2) then k else 1
+  | none => 1
+
+/-- The distinct `MEMSEG` widths of the key's circuits. -/
+def keyRomWidths (k : Key) : Array Nat :=
+  k.circuits.foldl (init := #[]) fun out c =>
+    match keyCircuitMemsegWidth? c with
+    | some w => if out.contains w then out else out.push w
+    | none => out
+
+/-- The batch messages are closure pairs (`checkClosurePairs`), no more pairs than shards times
+`MEMSEG` widths of the key, each at a width of the key. -/
+def memsegOk (k : Key) (pre : Stark.BatchPreamble Goldilocks Digest) : Bool :=
+  let widths := keyRomWidths k
+  let numPairs := pre.messages.size / 2
+  checkClosurePairs (pre.messages.map fun m => { args := m.args, multiplicity := m.multiplicity })
+    && decide (numPairs ≤ pre.headers.size * widths.size)
+    && (List.range numPairs).all fun i =>
+      match pre.messages[2 * i]?.bind (·.args[1]?) with
+      | some w => widths.contains w.toNat
+      | none => false
+
+/-- The weighted rows of one shard: `2 ^ k` times the row weight of every active circuit, `k`
+its log trace height. -/
+def shardRows (k : Key) (h : Stark.ShardHeader Goldilocks Digest) : Nat :=
+  ((Stark.activeIndices h.active).zipIdx.map fun (ci, pos) =>
+    2 ^ h.logDegrees.getD pos 0 * keyCircuitRowWeight (k.circuits.getD ci default)).sum
+
+/-- The weighted rows of all shards are at most `MAX_BATCH_ROWS`. -/
+def batchRowsOk (k : Key) (pre : Stark.BatchPreamble Goldilocks Digest) : Bool :=
+  decide ((pre.headers.toList.map (shardRows k)).sum ≤ MAX_BATCH_ROWS)
+
+/-- At zero grinding bits, every proof-of-work witness of every shard is zero. -/
+def powWitnessesOk (p : KeyParams) (b : Batch) : Bool :=
+  b.proofs.all fun proof =>
+    (p.commitPowBits != 0 || proof.openingProof.commitPowWitnesses.all (· == Goldilocks.zero))
+      && (p.queryPowBits != 0 || proof.openingProof.queryPowWitness == Goldilocks.zero)
+
+/-- The batch checks Ix makes beyond the profile: `memsegOk`, `batchRowsOk`,
+`powWitnessesOk`, on the batch of `proofBytes` decoded with its values at `z₀`. -/
+def batchPolicyOk (k : Key) (proofBytes : ByteArray) : Bool :=
+  match decodeBatchPinned proofBytes with
+  | some pb => memsegOk k pb.batch.preamble && batchRowsOk k pb.batch.preamble
+      && powWitnessesOk k.params pb.batch
+  | none => false
+
+/-! ## The verifier -/
+
+/-- **The pinned batch verifier.** The key decodes, carries the pinning flag and passes Ix's key
+checks, the batch passes Ix's batch checks, and CertiFRI's pinned byte-level verifier accepts
+under the key's Aiur profile. -/
+def verifyBatchBytesPinned (vkBytes claimsBytes proofBytes : ByteArray) : Bool :=
+  match decodeKey vkBytes with
+  | none => false
+  | some key =>
+    keyOk key && batchPolicyOk key proofBytes
+      && (aiurProfile key).verifyBytesPinned vkBytes claimsBytes proofBytes
+
+/-- **What acceptance means**: the key decodes, carries the pinning flag and passes Ix's key
+checks, the batch passes Ix's batch checks, and CertiFRI's pinned byte-level verifier accepts
+under the key's Aiur profile. -/
+theorem verifyBatchBytesPinned_eq_true {vkBytes claimsBytes proofBytes : ByteArray}
+    (h : verifyBatchBytesPinned vkBytes claimsBytes proofBytes = true) :
+    ∃ key, decodeKey vkBytes = some key ∧ key.params.stage1Pinning = true ∧
+      keyFloorOk key.params = true ∧ keyAdmissionOk key = true ∧
+      batchPolicyOk key proofBytes = true ∧
+      (aiurProfile key).verifyBytesPinned vkBytes claimsBytes proofBytes = true := by
+  unfold verifyBatchBytesPinned at h
+  cases hk : decodeKey vkBytes with
+  | none => simp [hk] at h
+  | some key =>
+    simp only [hk, keyOk, Bool.and_eq_true] at h
+    exact ⟨key, rfl, h.1.1.1.1, h.1.1.1.2, h.1.1.2, h.1.2, h.2⟩
+
+/-- The system of a key has the key's FRI parameters. -/
+theorem buildSystem_fri {k : Key} {sys : System Goldilocks Digest} (h : k.buildSystem = some sys) :
+    sys.fri = k.params.toFriParams := by
+  unfold Key.buildSystem at h
+  split at h
+  · exact absurd h (by simp)
+  · revert h
+    split <;> intro h
+    · cases h; rfl
+    · split at h
+      · cases h; rfl
+      · simp at h
+
+/-- The profile of a key with system `sys` has the bounds `aiurBoundsOf`. -/
+theorem aiurProfile_bounds {key : Key} {sys : System Goldilocks Digest}
+    (hs : key.buildSystem = some sys) : (aiurProfile key).bounds = aiurBoundsOf key sys := by
+  simp [aiurProfile, aiurBounds, hs]
+
+/-- **Acceptance from its parts**: the decoded key passes Ix's key checks, the decoded batch Ix's
+batch checks and the profile's pinned preamble checks (size bounds and row budgets), CertiFRI's
+pinned STARK verifier accepts it from the key's initial state, and it carries the expected
+claims. -/
+theorem verifyBatchBytesPinned_of {vkBytes claimsBytes proofBytes : ByteArray} {key : Key}
+    {sys : System Goldilocks Digest} {expected : Array (Array Goldilocks)} {pb : PinnedBatch}
+    (hk : decodeKey vkBytes = some key) (hkey : keyOk key = true)
+    (hs : key.toPinnedSystem = some sys) (hc : Wire.decodeClaims claimsBytes = some expected)
+    (hb : decodeBatchPinned proofBytes = some pb)
+    (hbatch : (memsegOk key pb.batch.preamble && batchRowsOk key pb.batch.preamble
+      && powWitnessesOk key.params pb.batch) = true)
+    (hpre : (aiurProfile key).pinnedPreambleChecks sys pb.batch = true)
+    (hv : (aiurProfile key).verifyBatchPinned (P3.v6BatchInit key) sys pb = true)
+    (hcl : batchClaims pb.batch = expected) :
+    verifyBatchBytesPinned vkBytes claimsBytes proofBytes = true := by
+  have hpin : key.params.stage1Pinning = true := by
+    simp only [keyOk, Bool.and_eq_true] at hkey; exact hkey.1.1
+  have hfri : sys.fri = (aiurProfile key).fri := by
+    have hb' : key.buildSystem = some sys := by simpa [Key.toPinnedSystem, hpin] using hs
+    exact buildSystem_fri hb'
+  have hpol : batchPolicyOk key proofBytes = true := by
+    simpa [batchPolicyOk, hb] using hbatch
+  have hbytes : (aiurProfile key).verifyBytesPinned vkBytes claimsBytes proofBytes = true := by
+    have hzk : (aiurProfile key).zk = false := rfl
+    have hp : (aiurProfile key).stage1Pinning = true := rfl
+    unfold Profile.verifyBytesPinned
+    simp only [hzk, hp, Bool.not_true, Bool.or_false, Bool.false_eq_true, ↓reduceIte, hk, hs,
+      hfri, ne_eq, not_true_eq_false, hc, hb, hpre, hv, hcl, decide_true, Bool.and_self]
+  simp [verifyBatchBytesPinned, hk, hkey, hpol, hbytes]
+
+/-- **What acceptance says about the key**: if the pinned verifier accepts any batch for a key,
+the key carries the pinning flag, passes the Aiur security floor, and its pinned system has the
+key's FRI parameters and, at the bounds of the key's profile, passes every check the pinned
+soundness theorems take as hypotheses on the key and the bounds: `System.admissible`,
+`Admissible.pinningOk` at `L = 5` and `Admissible.mainWidthOk`. -/
+theorem keyOk_checks {key : Key} (h : keyOk key = true) :
+    key.params.stage1Pinning = true ∧ keyFloorOk key.params = true ∧
+    ∃ sys, key.toPinnedSystem = some sys ∧ key.buildSystem = some sys ∧
+      sys.fri = key.params.toFriParams ∧ sys.admissible = true ∧
+      Stark.Admissible.pinningOk Goldilocks.order 3 5 (aiurProfile key).bounds sys = true ∧
+      Stark.Admissible.mainWidthOk sys = true := by
+  simp only [keyOk, Bool.and_eq_true] at h
+  obtain ⟨⟨hpin, hfloor⟩, hadm⟩ := h
+  refine ⟨hpin, hfloor, ?_⟩
+  unfold keyAdmissionOk at hadm
+  cases hs : key.buildSystem with
+  | none => simp [hs] at hadm
+  | some sys =>
+    simp only [hs, Bool.and_eq_true] at hadm
+    obtain ⟨⟨hadm', hpinok⟩, hmw⟩ := hadm
+    refine ⟨sys, by simp [Key.toPinnedSystem, hpin, hs], rfl, buildSystem_fri hs, hadm', ?_, hmw⟩
+    rw [aiurProfile_bounds hs]
+    exact hpinok
+
+/-- The key of an accepted batch passes the key checks. -/
+theorem verifyBatchBytesPinned_keyOk {vkBytes claimsBytes proofBytes : ByteArray}
+    (h : verifyBatchBytesPinned vkBytes claimsBytes proofBytes = true) {key : Key}
+    (hk : decodeKey vkBytes = some key) : keyOk key = true := by
+  obtain ⟨key', hk', hpin, hfloor, hadm, -, -⟩ := verifyBatchBytesPinned_eq_true h
+  rw [hk] at hk'
+  cases hk'
+  simp [keyOk, hpin, hfloor, hadm]
+
+/-- **An accepted batch is within the key's budgets**: the batch has at most `MAX_BATCH_SHARDS`
+shards, every log trace height of its headers is at most the system's largest, and the trace
+heights of its pairs (shard, active circuit) sum to at most `rowsBudget`, times the lookups of
+the circuit to at most the key's lookup-row budget. -/
+theorem verifyBatchBytesPinned_rowBudget {vkBytes claimsBytes proofBytes : ByteArray}
+    (h : verifyBatchBytesPinned vkBytes claimsBytes proofBytes = true) {key : Key}
+    (hk : decodeKey vkBytes = some key) :
+    ∃ sys pb, key.toPinnedSystem = some sys ∧ decodeBatchPinned proofBytes = some pb ∧
+      pb.batch.preamble.headers.size ≤ MAX_BATCH_SHARDS ∧
+      (∀ hdr ∈ pb.batch.preamble.headers, ∀ k ∈ hdr.logDegrees, k ≤ sys.maxLogDegree) ∧
+      Stark.Admissible.preambleRows (fun _ => 1) sys pb.batch.preamble ≤ rowsBudget ∧
+      Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sys pb.batch.preamble
+        ≤ lookupRowsBudget sys (aiurSizeBounds key) := by
+  obtain ⟨key', hk', hpin, -, -, -, hv⟩ := verifyBatchBytesPinned_eq_true h
+  rw [hk] at hk'
+  cases hk'
+  obtain ⟨-, -, key', sys, expected, pb, hk', -, hs, -, -, hb, hpre, -, -⟩ :=
+    Profile.verifyBytesPinned_eq_true hv
+  rw [hk] at hk'
+  cases hk'
+  have hbs : key.buildSystem = some sys := by simpa [Key.toPinnedSystem, hpin] using hs
+  simp only [Profile.pinnedPreambleChecks, Profile.preambleChecks, Bool.and_eq_true] at hpre
+  obtain ⟨hshards, -, -, -⟩ := Stark.Admissible.batchCoveredOk_spec hpre.1.1
+  obtain ⟨hlog, hrows, hlk⟩ := Stark.Admissible.rowBudgetOk_spec hpre.2
+  rw [aiurProfile_bounds hbs] at hshards hrows hlk
+  exact ⟨sys, pb, hs, hb, hshards, hlog, hrows, hlk⟩
+
+/-- **The in-circuit budget check agrees with the verifier's**: for an accepted key,
+`circuitBudgetOk` of the two row sums of a preamble holds exactly when the sums are within the
+row budgets of the key's profile, the comparisons of `Admissible.rowBudgetOk`. -/
+theorem circuitBudgetOk_iff_rowBudget {key : Key} {sys : System Goldilocks Digest}
+    (hs : key.buildSystem = some sys) (hadm : keyAdmissionOk key = true)
+    (pre : Stark.BatchPreamble Goldilocks Digest) :
+    circuitBudgetOk key sys (Stark.Admissible.preambleRows (fun _ => 1) sys pre)
+        (Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sys pre) = true ↔
+      Stark.Admissible.preambleRows (fun _ => 1) sys pre ≤ (aiurProfile key).bounds.rows ∧
+      Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sys pre
+        ≤ (aiurProfile key).bounds.lookupRows := by
+  rw [aiurProfile_bounds hs]
+  exact circuitBudgetOk_iff (keyAdmissionOk_fixedItems_le hs hadm)
+
+/-- The production parameters with stage-1 pinning pass the Aiur security floor. -/
+theorem keyFloorOk_v6_pinned : keyFloorOk ⟨2, 0, 0, 1, 128, 0, 20, true⟩ = true := by decide
+
+end Ix.Cert.MultiStark.Pinned

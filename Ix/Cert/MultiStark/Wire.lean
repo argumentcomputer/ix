@@ -5,8 +5,11 @@ import CertiFriP3.DomainSep
 /-! # Multi-STARK Binary Wire Decoders (`Ix.Cert.MultiStark.Wire`)
 
 Exact, Mathlib-free binary decoders matching Protocol `v6` (`Fp^3`, `FriBatching::Tensor`):
-1. `StarkSystem.fromBytes` — full parity with `crates/stark-key/src/lib.rs` (v6 dense format):
+1. `StarkSystem.fromBytes` — full parity with `crates/stark-key/src/lib.rs` (v6 dense format)
+   for keys without stage-1 pinning:
    - strict `proto_ver == 6`, `ext_deg == 3`, `fri_batching == 1`, exact EOF;
+   - the eighth header parameter, the stage-1 pinning flag, is `0` (`rawKeyFlagWord`); keys with
+     the flag set are verified by `Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned`;
    - canonical `ConstSmall`/`ConstBig` field encodings (rejecting `ConstBig ≤ 0xFFFF` and `≥ p`);
    - preprocessed width/height consistency and power-of-two height;
    - `1 ≤ lookupGroupSize ≤ MAX_LOOKUP_GROUP` (`8`);
@@ -34,6 +37,17 @@ def MAX_PROOF_OF_WORK_BITS : Nat := 32
 /-- Maximum per-node degree multiple matching `recompute_degrees`'s `u32` arithmetic
 (`crates/stark-key/src/lib.rs`). -/
 def MAX_NODE_DEGREE : Nat := 0xFFFFFFFF
+
+/-- Offset of the stage-1 pinning flag in a dense `v6` key: the protocol version, the extension
+degree and the batching tag (`u16` each), the 32-byte `vk_digest`, then seven `u16` parameters. -/
+def KEY_FLAG_OFFSET : Nat := 52
+
+/-- The eighth header parameter of a dense `v6` key, the stage-1 pinning flag, read as a
+little-endian `u16` at `KEY_FLAG_OFFSET`; `none` for a key too short to have one. -/
+def rawKeyFlagWord (bytes : ByteArray) : Option Nat :=
+  match bytes.data.toList.drop KEY_FLAG_OFFSET with
+  | b0 :: b1 :: _ => some (b0.toNat + 256 * b1.toNat)
+  | _ => none
 
 /-- Simple immutable byte-slice cursor. -/
 private structure Cursor where
@@ -607,6 +621,9 @@ private def readStarkSystemRaw : DecodeM StarkSystem := do
     commitPowBits := ← readU16LE
     queryPowBits := ← readU16LE
   }
+  let stage1Pinning ← readU16LE
+  unless stage1Pinning == 0 do
+    throw s!"vk: stage-1 pinning flag {stage1Pinning}; only keys without pinning are accepted here"
   let circuitCount ← readU16LE
   let circuits ← readArray circuitCount readSysCircuit
   let preprocessedCommit ← match ← readU8 with
@@ -627,10 +644,20 @@ private def readStarkSystemRaw : DecodeM StarkSystem := do
 /-- Decode a Protocol `v6` Multi-STARK verifying key (`crates/stark-key/src/lib.rs`,
 `SystemDeserialize.lean:319-348`), enforcing every structural invariant, compiler context,
 derived degree, blowup budget, canonical `vk_digest`, and preprocessed trailer check. -/
-def StarkSystem.fromBytes (bytes : ByteArray) : Except String StarkSystem := do
-  let (sys, _) ← readStarkSystemRaw.run { bytes, pos := 0 }
-  validateStarkSystemStructural sys
-  pure sys
+def StarkSystem.fromBytes (bytes : ByteArray) : Except String StarkSystem :=
+  if rawKeyFlagWord bytes = some 0 then do
+    let (sys, _) ← readStarkSystemRaw.run { bytes, pos := 0 }
+    validateStarkSystemStructural sys
+    pure sys
+  else .error "vk: the stage-1 pinning flag is not 0"
+
+/-- A key accepted by `StarkSystem.fromBytes` has the stage-1 pinning flag `0`. -/
+theorem StarkSystem.fromBytes_rawKeyFlag {bytes : ByteArray} {sys : StarkSystem}
+    (h : StarkSystem.fromBytes bytes = .ok sys) : rawKeyFlagWord bytes = some 0 := by
+  unfold StarkSystem.fromBytes at h
+  split at h
+  · assumption
+  · cases h
 
 /-- Soundness of `StarkSystem.fromBytes`: any successfully decoded key has a verified canonical
 `vk_digest` and every circuit in it satisfies `Topological`, `checkLookupsPlain`, `LookupsPlain`,
@@ -642,6 +669,8 @@ theorem StarkSystem.fromBytes_sound {bytes : ByteArray} {sys : StarkSystem}
         c.Topological ∧ checkLookupsPlain c = true ∧ c.LookupsPlain ∧
           c.quotientDegree ≤ 2 ^ sys.params.logBlowup := by
   unfold StarkSystem.fromBytes at h
+  split at h
+  case isFalse => cases h
   obtain ⟨⟨s, _⟩, _, h1⟩ := except_bind_ok h
   obtain ⟨_, hv, h2⟩ := except_bind_ok h1
   simp only [pure, Except.pure, Except.ok.injEq] at h2
@@ -663,6 +692,7 @@ def StarkSystem.toBytes (sys : StarkSystem) : ByteArray := Id.run do
   buf := pushU16LE buf sys.params.numQueries
   buf := pushU16LE buf sys.params.commitPowBits
   buf := pushU16LE buf sys.params.queryPowBits
+  buf := pushU16LE buf 0
   buf := pushU16LE buf sys.circuits.size
   for c in sys.circuits do
     buf := pushU16LE buf c.mainWidth
