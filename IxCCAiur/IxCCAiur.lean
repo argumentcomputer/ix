@@ -29,6 +29,7 @@ import IxCCAiur.TypedGadgets
 import IxCCAiur.Blake3Spec
 import IxCCAiur.Blake3KeyedSpec
 import IxCCAiur.InlineFuseProof
+import IxCCAiur.InlineFuseCheck
 import IxCCAiur.TypedBackward
 import IxCCAiur.FirPassCompose
 import IxCCAiur.TypedClaim
