@@ -28,7 +28,7 @@ section EqnElim
 
 variable {env : Ix.Kernel.Env .anon}
 
-@[expose] abbrev Γ₀ : Nat → KExpr := fun _ => .sort .zero
+abbrev Γ₀ : Nat → KExpr := fun _ => .sort .zero
 private abbrev ΓNat1 : Nat → KExpr := fvarUpdate Γ₀ 0 BaseKit.natT
 private abbrev ΓNat2 : Nat → KExpr := fvarUpdate ΓNat1 1 BaseKit.natT
 
@@ -3813,7 +3813,7 @@ private theorem defEq_intDecLe_decide (ik : IntKit env wDec wNot wDecide wInt wI
         (by simp [fvarSubst]
             exact ik.bk.boolFalseAt.defEq_witness)
         hLhsCl ik.bk.boolFalseAt
-      have hNotLe : ¬ (Int.ofNat m ≤ Int.negSucc n) := by omega
+      have hNotLe : ¬ (Int.ofNat m ≤ Int.negSucc n) := by change ¬ ((m : Int) ≤ Int.negSucc n); omega
       simp only [hNotLe, ↓reduceIte]; exact hEq
   | negSucc m =>
     cases y with
@@ -3845,7 +3845,7 @@ private theorem defEq_intDecLe_decide (ik : IntKit env wDec wNot wDecide wInt wI
         (by simp [fvarSubst]
             exact ik.bk.boolTrueAt.defEq_witness)
         hLhsCl ik.bk.boolTrueAt
-      have hLe : Int.negSucc m ≤ Int.ofNat n := by omega
+      have hLe : Int.negSucc m ≤ Int.ofNat n := by change Int.negSucc m ≤ (n : Int); omega
       simp only [hLe, ↓reduceIte]; exact hEq
     | negSucc n =>
       let hm := ik.bk.natLitAt m; let hn := ik.bk.natLitAt n
@@ -4347,7 +4347,8 @@ private theorem defEq_bmodIte (ik : IntKit env wDec wNot wDecide wInt wIntLe wIn
       hMid1.defEq_trans (.app .refl (ik.defEq_intDecLt hRCl hQCl))
         (.app (.app .refl (.app (.app .refl hRAdd1De) hQDe)) (.app (.app .refl hRAdd1De) hQDe))
     exact hMid2.defEq_trans h1 (ik.defEq_intDecLe_decide (rVal + Int.ofNat 1) qVal)
-  have hLtIff : (rVal < qVal) ↔ (rVal + Int.ofNat 1 ≤ qVal) := by omega
+  have hLtIff : (rVal < qVal) ↔ (rVal + Int.ofNat 1 ≤ qVal) := by
+    change (rVal < qVal) ↔ (rVal + (1 : Int) ≤ qVal); omega
   by_cases hlt : rVal < qVal
   · have hle : rVal + Int.ofNat 1 ≤ qVal := hLtIff.mp hlt
     have hlt' : x.emod (Int.ofNat m) < (Int.ofNat m + Int.ofNat 1).ediv (Int.ofNat 2) := hlt
@@ -4715,31 +4716,29 @@ theorem intPrimEqns_of_shapes {env : Ix.Kernel.Env .anon}
       ∃ ci, env.find? (.role r) = some ci := by
     intro r hr
     have h46 : 46 ≤ groupOf r := by
-      rcases List.mem_cons.mp hr with rfl | hr <;> [decide; skip]
-      rcases List.mem_cons.mp hr with rfl | hr <;> [decide; skip]
-      rcases List.mem_cons.mp hr with rfl | hr <;> [decide; skip]
-      rcases List.mem_cons.mp hr with rfl | hr <;> [decide; skip]
-      rcases List.mem_cons.mp hr with rfl | hr <;> [decide; skip]
-      rcases List.mem_cons.mp hr with rfl | hr <;> [decide; skip]
-      rcases List.mem_cons.mp hr with rfl | hr <;> [decide; skip]
-      rcases List.mem_cons.mp hr with rfl | hr <;> [decide; skip]
-      rcases List.mem_cons.mp hr with rfl | hr <;> [decide; skip]
-      rcases List.mem_cons.mp hr with rfl | hr
-      · decide
-      · cases hr
+      rcases List.mem_cons.mp hr with rfl | hr; · decide
+      rcases List.mem_cons.mp hr with rfl | hr; · decide
+      rcases List.mem_cons.mp hr with rfl | hr; · decide
+      rcases List.mem_cons.mp hr with rfl | hr; · decide
+      rcases List.mem_cons.mp hr with rfl | hr; · decide
+      rcases List.mem_cons.mp hr with rfl | hr; · decide
+      rcases List.mem_cons.mp hr with rfl | hr; · decide
+      rcases List.mem_cons.mp hr with rfl | hr; · decide
+      rcases List.mem_cons.mp hr with rfl | hr; · decide
+      rcases List.mem_cons.mp hr with rfl | hr; · decide
+      cases hr
     have h5 : roleSpecKindNat r = 5 := by
-      rcases List.mem_cons.mp hr with rfl | hr <;> [decide; skip]
-      rcases List.mem_cons.mp hr with rfl | hr <;> [decide; skip]
-      rcases List.mem_cons.mp hr with rfl | hr <;> [decide; skip]
-      rcases List.mem_cons.mp hr with rfl | hr <;> [decide; skip]
-      rcases List.mem_cons.mp hr with rfl | hr <;> [decide; skip]
-      rcases List.mem_cons.mp hr with rfl | hr <;> [decide; skip]
-      rcases List.mem_cons.mp hr with rfl | hr <;> [decide; skip]
-      rcases List.mem_cons.mp hr with rfl | hr <;> [decide; skip]
-      rcases List.mem_cons.mp hr with rfl | hr <;> [decide; skip]
-      rcases List.mem_cons.mp hr with rfl | hr
-      · decide
-      · cases hr
+      rcases List.mem_cons.mp hr with rfl | hr; · decide
+      rcases List.mem_cons.mp hr with rfl | hr; · decide
+      rcases List.mem_cons.mp hr with rfl | hr; · decide
+      rcases List.mem_cons.mp hr with rfl | hr; · decide
+      rcases List.mem_cons.mp hr with rfl | hr; · decide
+      rcases List.mem_cons.mp hr with rfl | hr; · decide
+      rcases List.mem_cons.mp hr with rfl | hr; · decide
+      rcases List.mem_cons.mp hr with rfl | hr; · decide
+      rcases List.mem_cons.mp hr with rfl | hr; · decide
+      rcases List.mem_cons.mp hr with rfl | hr; · decide
+      cases hr
     obtain ⟨ci, _, hf, -⟩ := roleExact_eqns hs r h46 h5
     exact ⟨ci, hf⟩
   exact {

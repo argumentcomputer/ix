@@ -1910,8 +1910,8 @@ def OpenType.forallE {env : Ix.Kernel.Env .anon} {d : Nat} {Γ : Nat → KExpr}
     (hDom : OpenType env d Γ dom domW u)
     (hBody : OpenType env (d + 1) (fvarUpdate Γ d domW) (bodyE.instantiate1 (.fvar d domW)) bodyW v)
     (hmb : v.zeronessOf = mb.pw)
-    (hBws : bodyE.wscopedB d = true := by simp [Ix.Kernel.Expr.wscopedB])
-    (hBlbb : bodyE.looseBVarsBounded 1 = true := by simp [Ix.Kernel.Expr.looseBVarsBounded]) :
+    (hBws : bodyE.wscopedB d = true := by simp [Ix.Kernel.Expr.wscopedB, Ix.Kernel.Expr.instantiate1])
+    (hBlbb : bodyE.looseBVarsBounded 1 = true := by simp [Ix.Kernel.Expr.looseBVarsBounded, Ix.Kernel.Expr.instantiate1]) :
     OpenType env d Γ (.forallE dom bodyE mb) (.forallE domW (bodyW.abstract1 d) mb) (.imax u v) :=
   ⟨⟨hDom.wOk, hBody.wOk.abstract1 0⟩,
     by simp [Ix.Kernel.Expr.looseBVarsBounded, hDom.wClosed, looseBVarsBounded_abstract1' hBody.wClosed],

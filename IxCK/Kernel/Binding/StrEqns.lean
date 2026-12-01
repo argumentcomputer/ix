@@ -2498,23 +2498,21 @@ theorem strPrimEqns_of_shapes {env : Ix.Kernel.Env .anon}
       ∃ ci, env.find? (.role r) = some ci := by
     intro r hr
     have h46 : 46 ≤ groupOf r := by
-      rcases List.mem_cons.mp hr with rfl | hr <;> [decide; skip]
-      rcases List.mem_cons.mp hr with rfl | hr <;> [decide; skip]
-      rcases List.mem_cons.mp hr with rfl | hr <;> [decide; skip]
-      rcases List.mem_cons.mp hr with rfl | hr <;> [decide; skip]
-      rcases List.mem_cons.mp hr with rfl | hr <;> [decide; skip]
-      rcases List.mem_cons.mp hr with rfl | hr
-      · decide
-      · cases hr
+      rcases List.mem_cons.mp hr with rfl | hr; · decide
+      rcases List.mem_cons.mp hr with rfl | hr; · decide
+      rcases List.mem_cons.mp hr with rfl | hr; · decide
+      rcases List.mem_cons.mp hr with rfl | hr; · decide
+      rcases List.mem_cons.mp hr with rfl | hr; · decide
+      rcases List.mem_cons.mp hr with rfl | hr; · decide
+      cases hr
     have h5 : roleSpecKindNat r = 5 := by
-      rcases List.mem_cons.mp hr with rfl | hr <;> [decide; skip]
-      rcases List.mem_cons.mp hr with rfl | hr <;> [decide; skip]
-      rcases List.mem_cons.mp hr with rfl | hr <;> [decide; skip]
-      rcases List.mem_cons.mp hr with rfl | hr <;> [decide; skip]
-      rcases List.mem_cons.mp hr with rfl | hr <;> [decide; skip]
-      rcases List.mem_cons.mp hr with rfl | hr
-      · decide
-      · cases hr
+      rcases List.mem_cons.mp hr with rfl | hr; · decide
+      rcases List.mem_cons.mp hr with rfl | hr; · decide
+      rcases List.mem_cons.mp hr with rfl | hr; · decide
+      rcases List.mem_cons.mp hr with rfl | hr; · decide
+      rcases List.mem_cons.mp hr with rfl | hr; · decide
+      rcases List.mem_cons.mp hr with rfl | hr; · decide
+      cases hr
     obtain ⟨ci, _, hf, -⟩ := roleExact_eqns hs r h46 h5
     exact ⟨ci, hf⟩
   have hBAEmptyS : ∃ ci, env.find? (.role .byteArrayEmpty) = some ci := by
