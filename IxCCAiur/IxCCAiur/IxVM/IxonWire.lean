@@ -45,21 +45,31 @@ inductive WUniv where
   | var (idx : Nat)
   deriving BEq, DecidableEq, Repr, Inhabited
 
-/-- First-order Ixon v5 expression term. -/
+/-- First-order Ixon v5 expression term (compact 3-word ROM layout: every constructor carries
+at most 2 fields; cold `.prj` and `.letE` chain their extra fields through `.prjTail` / `.letTail`,
+cutting `WExpr` ROM width from 6 → 3 words across all expression nodes). -/
 inductive WExpr where
   | sort (uIdx : Nat)
   | var (bvar : Nat)
   | ref (refIdx : Nat) (univIdxs : NatList)
   | recur (recIdx : Nat) (univIdxs : NatList)
-  | prj (typeRefIdx : Nat) (fieldIdx : Nat) (val : WExpr)
+  | prj (typeRefIdx : Nat) (tail : WExpr)
+  | prjTail (fieldIdx : Nat) (val : WExpr)
   | str (blobRefIdx : Nat)
   | nat (blobRefIdx : Nat)
   | app (fn arg : WExpr)
   | lam (ty body : WExpr)
   | all (ty body : WExpr)
-  | letE (nonDep : Bool) (modeCode : Nat) (ty val body : WExpr)
+  | letE (hdr : Nat) (args : WExpr)
+  | letTail (a b : WExpr)
   | share (idx : Nat)
   deriving BEq, DecidableEq, Repr, Inhabited
+
+/-- Extract the `nonDep` flag (bit 0) from a canonical `WExpr.letE` 4-bit header (`hdr < 16`). -/
+def wLetHdrNonDep (hdr : Nat) : Bool :=
+  match (splitQuad hdr).r with
+  | .q1 | .q3 => true
+  | .q0 | .q2 => false
 
 /-- First-order definition kind (`0 = defn`, `1 = opaq`, `2 = thm`). -/
 inductive WDefKind where
@@ -931,24 +941,36 @@ def idxWExprInsertFuel : Nat → IdxWExprTree → Nat → WExpr → IdxWExprTree
 def idxWExprInsert (t : IdxWExprTree) (idx : Nat) (v : WExpr) : IdxWExprTree :=
   idxWExprInsertFuel 17 t idx v
 
-/-- Accumulated constant-ref indices, blob-ref indices, and literal-kind flags collected
-during 1-pass `WExpr` decoding (eliminates redundant post-parse `WExpr` ref-scan walks). -/
-structure WConstRefs where
-  constRefs : List Nat
-  constRefSet : IdxBoolTree
+/-- Cold blob-ref & literal-kind sub-record boxed behind 1 pointer word in `WConstRefs`,
+shrinking `WConstRefs` from 10 → 5 words on the hot `.ref` path. -/
+structure WBlobRefs where
   blobRefs : List Nat
   blobRefSet : IdxBoolTree
   hasNatLit : Bool
   hasStrLit : Bool
   deriving BEq, DecidableEq, Repr
 
+def emptyWBlobRefs : WBlobRefs :=
+  { blobRefs := [], blobRefSet := .empty, hasNatLit := false, hasStrLit := false }
+
+/-- Accumulated constant-ref indices, blob-ref indices, and literal-kind flags collected
+during 1-pass `WExpr` decoding (eliminates redundant post-parse `WExpr` ref-scan walks). -/
+structure WConstRefs where
+  constRefs : List Nat
+  constRefSet : IdxBoolTree
+  blobs : WBlobRefs
+  deriving BEq, DecidableEq, Repr
+
+def WConstRefs.blobRefs (r : WConstRefs) : List Nat := r.blobs.blobRefs
+def WConstRefs.hasNatLit (r : WConstRefs) : Bool := r.blobs.hasNatLit
+def WConstRefs.hasStrLit (r : WConstRefs) : Bool := r.blobs.hasStrLit
+
 /-- Empty `WConstRefs` accumulator. -/
 def emptyWConstRefs : WConstRefs :=
-  { constRefs := [], constRefSet := .empty, blobRefs := [], blobRefSet := .empty,
-    hasNatLit := false, hasStrLit := false }
+  { constRefs := [], constRefSet := .empty, blobs := emptyWBlobRefs }
 
 /-- Record a constant-ref index in `acc : WConstRefs` (out-of-line helper keeping
-`parseWExprFuel` and `collectWExprRefsFollowShareFuel` minimal-width). -/
+`parseWRef` and `collectWExprRefsFollowShareFuel` minimal-width). -/
 def recordConstRefIdx (acc : WConstRefs) (idx : Nat) : WConstRefs :=
   match idxBoolLookup acc.constRefSet idx with
   | true => acc
@@ -958,21 +980,25 @@ def recordConstRefIdx (acc : WConstRefs) (idx : Nat) : WConstRefs :=
 
 /-- Record a `.nat` blob-ref index in `acc : WConstRefs`. -/
 def recordNatBlobRefIdx (acc : WConstRefs) (idx : Nat) : WConstRefs :=
-  match idxBoolLookup acc.blobRefSet idx with
-  | true => { acc with hasNatLit := true }
+  let b := acc.blobs
+  match idxBoolLookup b.blobRefSet idx with
+  | true => { acc with blobs := { b with hasNatLit := true } }
   | false =>
-    { acc with blobRefs := idx :: acc.blobRefs,
-               blobRefSet := idxBoolInsert acc.blobRefSet idx,
-               hasNatLit := true }
+    { acc with blobs := { b with
+        blobRefs := idx :: b.blobRefs,
+        blobRefSet := idxBoolInsert b.blobRefSet idx,
+        hasNatLit := true } }
 
 /-- Record a `.str` blob-ref index in `acc : WConstRefs`. -/
 def recordStrBlobRefIdx (acc : WConstRefs) (idx : Nat) : WConstRefs :=
-  match idxBoolLookup acc.blobRefSet idx with
-  | true => { acc with hasStrLit := true }
+  let b := acc.blobs
+  match idxBoolLookup b.blobRefSet idx with
+  | true => { acc with blobs := { b with hasStrLit := true } }
   | false =>
-    { acc with blobRefs := idx :: acc.blobRefs,
-               blobRefSet := idxBoolInsert acc.blobRefSet idx,
-               hasStrLit := true }
+    { acc with blobs := { b with
+        blobRefs := idx :: b.blobRefs,
+        blobRefSet := idxBoolInsert b.blobRefSet idx,
+        hasStrLit := true } }
 
 /-! ## Section 2: Small List & TagN Helpers -/
 
@@ -1172,12 +1198,32 @@ def wExprIsAll : WExpr → Bool
   | .all _ _ => true
   | _ => false
 
+/-- Out-of-line universe-argument decoder for polymorphic `.ref` (`lo32 > 0`), keeping
+7-word unboxed `ParseNatList` columns out of hot `parseWRef` and `parseWExprFuel`. -/
+def parseWRefPoly (refIdx nUnivs : Nat) (acc : WConstRefs) (s : ByteList) : ParseWExpr :=
+  let pUs := parseTagN0List nUnivs s
+  match pUs.ok with
+  | true => { ok := true, val := .ref refIdx pUs.vals, refs := acc, rest := pUs.rest }
+  | false => { ok := false, val := .sort 0, refs := acc, rest := s }
+
+/-- Out-of-line `.ref` decoder (`flag == 2`), keeping `parseTagN0` (7-word `ParseTag`) and
+`recordConstRefIdx` out of hot `parseWExprFuel`. -/
+def parseWRef (nUnivs : Nat) (acc : WConstRefs) (s : ByteList) : ParseWExpr :=
+  let pRef := parseTagN0Small s
+  match pRef.ok with
+  | false => { ok := false, val := .sort 0, refs := acc, rest := s }
+  | true =>
+    let acc' := recordConstRefIdx acc pRef.val
+    match nUnivs with
+    | 0 => { ok := true, val := .ref pRef.val .nil, refs := acc', rest := pRef.rest }
+    | n + 1 => parseWRefPoly pRef.val (Nat.succ n) acc' pRef.rest
+
 mutual
 
 /-- First-order structurally recursive Ixon v5 expression decoder (`IxCK/Ixon/Codec.lean:783-848`)
-with fused 1-pass `WConstRefs` collection, zero `&&` join points, and cold arms (`3` `.recur`,
-`4` `.prj`, `10` `.letE`) out-of-lined into `parseWExprColdFuel` so the hot chip stays compact
-below `SplitFastpath`'s auto-split threshold. -/
+with fused 1-pass `WConstRefs` collection and a compact 4-call hot dispatch (`parseTagN4`,
+`parseWRef`, `parseWAppHeadFuel`, `parseWExprWarmFuel`) keeping `parseWExprFuel` minimal-width
+with zero `ParseWExpr`/`WExpr` loads on leaf arms (`0` `.sort`, `1` `.var`, `11` `.share`). -/
 def parseWExprFuel : Nat → WConstRefs → ByteList → ParseWExpr
   | 0, acc, s => { ok := false, val := .sort 0, refs := acc, rest := s }
   | fuel + 1, acc, s =>
@@ -1191,44 +1237,45 @@ def parseWExprFuel : Nat → WConstRefs → ByteList → ParseWExpr
         match t.flag with
         | 0 => { ok := true, val := .sort t.lo32, refs := acc, rest := t.rest }
         | 1 => { ok := true, val := .var t.lo32, refs := acc, rest := t.rest }
-        | 2 =>
-          let pRef := parseTagN0Small t.rest
-          match pRef.ok with
-          | false => { ok := false, val := .sort 0, refs := acc, rest := s }
-          | true =>
-            let acc' := recordConstRefIdx acc pRef.val
-            match t.lo32 with
-            | 0 => { ok := true, val := .ref pRef.val .nil, refs := acc', rest := pRef.rest }
-            | n + 1 =>
-              let pUs := parseTagN0List (Nat.succ n) pRef.rest
-              match pUs.ok with
-              | true => { ok := true, val := .ref pRef.val pUs.vals, refs := acc', rest := pUs.rest }
-              | false => { ok := false, val := .sort 0, refs := acc, rest := s }
-        | 5 => { ok := true, val := .str t.lo32, refs := recordStrBlobRefIdx acc t.lo32, rest := t.rest }
-        | 6 => { ok := true, val := .nat t.lo32, refs := recordNatBlobRefIdx acc t.lo32, rest := t.rest }
+        | 2 => parseWRef t.lo32 acc t.rest
         | 7 =>
           match t.lo32 with
           | 0 => { ok := false, val := .sort 0, refs := acc, rest := s }
-          | n + 1 =>
-            let pBase := parseWExprFuel fuel acc t.rest
-            match pBase.ok with
-            | false => { ok := false, val := .sort 0, refs := acc, rest := s }
-            | true =>
-              match pBase.val with
-              | .app _ _ => { ok := false, val := .sort 0, refs := acc, rest := s }
-              | _ => parseWAppFoldFuel fuel (Nat.succ n) pBase.refs pBase.val pBase.rest
-        | 8 =>
-          match t.lo32 with
-          | 0 => { ok := false, val := .sort 0, refs := acc, rest := s }
-          | n + 1 => parseWLamFoldFuel fuel (Nat.succ n) acc t.rest
-        | 9 =>
-          match t.lo32 with
-          | 0 => { ok := false, val := .sort 0, refs := acc, rest := s }
-          | n + 1 => parseWAllFoldFuel fuel (Nat.succ n) acc t.rest
+          | n + 1 => parseWAppHeadFuel fuel (Nat.succ n) acc t.rest
         | 11 => { ok := true, val := .share t.lo32, refs := acc, rest := t.rest }
-        | _ => parseWExprColdFuel fuel t.flag t.lo32 acc t.rest
+        | _ => parseWExprWarmFuel fuel t.flag t.lo32 acc t.rest
 
-/-- Out-of-line cold expression decoder handling `.recur` (`3`), `.prj` (`4`), and `.letE` (`10`). -/
+/-- Decode the canonical non-`.app` head of an application spine (`flag == 7`) and delegate
+argument folding to `parseWAppFoldFuel` (shares the exact 2-call profile of `parseWAppFoldFuel`). -/
+def parseWAppHeadFuel : Nat → Nat → WConstRefs → ByteList → ParseWExpr
+  | 0, _, acc, s => { ok := false, val := .sort 0, refs := acc, rest := s }
+  | fuel + 1, n, acc, s =>
+    let pBase := parseWExprFuel fuel acc s
+    match pBase.ok with
+    | false => { ok := false, val := .sort 0, refs := acc, rest := s }
+    | true =>
+      match pBase.val with
+      | .app _ _ => { ok := false, val := .sort 0, refs := acc, rest := s }
+      | _ => parseWAppFoldFuel fuel n pBase.refs pBase.val pBase.rest
+
+/-- Warm expression decoder handling `.lam` (`8`) and `.all` (`9`), delegating ice-cold
+arms (`3` `.recur`, `4` `.prj`, `5` `.str`, `6` `.nat`, `10` `.letE`) to `parseWExprColdFuel`. -/
+def parseWExprWarmFuel : Nat → Nat → Nat → WConstRefs → ByteList → ParseWExpr
+  | 0, _, _, acc, s => { ok := false, val := .sort 0, refs := acc, rest := s }
+  | fuel + 1, flag, lo32, acc, s =>
+    match flag with
+    | 8 =>
+      match lo32 with
+      | 0 => { ok := false, val := .sort 0, refs := acc, rest := s }
+      | n + 1 => parseWLamFoldFuel fuel (Nat.succ n) acc s
+    | 9 =>
+      match lo32 with
+      | 0 => { ok := false, val := .sort 0, refs := acc, rest := s }
+      | n + 1 => parseWAllFoldFuel fuel (Nat.succ n) acc s
+    | _ => parseWExprColdFuel fuel flag lo32 acc s
+
+/-- Out-of-line cold expression decoder handling `.recur` (`3`), `.prj` (`4`), `.str` (`5`),
+`.nat` (`6`), and `.letE` (`10`). -/
 def parseWExprColdFuel : Nat → Nat → Nat → WConstRefs → ByteList → ParseWExpr
   | 0, _, _, acc, s => { ok := false, val := .sort 0, refs := acc, rest := s }
   | fuel + 1, flag, lo32, acc, s =>
@@ -1249,16 +1296,16 @@ def parseWExprColdFuel : Nat → Nat → Nat → WConstRefs → ByteList → Par
       | true =>
         let pVal := parseWExprFuel fuel (recordConstRefIdx acc pTy.val) pTy.rest
         match pVal.ok with
-        | true => { ok := true, val := .prj pTy.val lo32 pVal.val, refs := pVal.refs, rest := pVal.rest }
+        | true =>
+          { ok := true, val := .prj pTy.val (.prjTail lo32 pVal.val),
+            refs := pVal.refs, rest := pVal.rest }
         | false => { ok := false, val := .sort 0, refs := acc, rest := s }
+    | 5 => { ok := true, val := .str lo32, refs := recordStrBlobRefIdx acc lo32, rest := s }
+    | 6 => { ok := true, val := .nat lo32, refs := recordNatBlobRefIdx acc lo32, rest := s }
     | 10 =>
       match Nat.blt lo32 16 with
       | false => { ok := false, val := .sort 0, refs := acc, rest := s }
       | true =>
-        let sp := splitQuad lo32
-        let nonDep := match sp.r with | .q1 | .q3 => true | .q0 | .q2 => false
-        let bit1 := match sp.r with | .q2 | .q3 => 1 | .q0 | .q1 => 0
-        let modeCode := Nat.add (Nat.add sp.q sp.q) bit1
         let pTy := parseWExprFuel fuel acc s
         match pTy.ok with
         | false => { ok := false, val := .sort 0, refs := acc, rest := s }
@@ -1270,7 +1317,8 @@ def parseWExprColdFuel : Nat → Nat → Nat → WConstRefs → ByteList → Par
             let pBody := parseWExprFuel fuel pVal.refs pVal.rest
             match pBody.ok with
             | true =>
-              { ok := true, val := .letE nonDep modeCode pTy.val pVal.val pBody.val,
+              { ok := true,
+                val := .letE lo32 (.letTail pTy.val (.letTail pVal.val pBody.val)),
                 refs := pBody.refs, rest := pBody.rest }
             | false => { ok := false, val := .sort 0, refs := acc, rest := s }
     | _ => { ok := false, val := .sort 0, refs := acc, rest := s }
@@ -2450,7 +2498,8 @@ def wExprHasShareFuel : Nat → WExpr → Bool
     match e with
     | .share _ => true
     | .sort _ | .var _ | .ref _ _ | .recur _ _ | .str _ | .nat _ => false
-    | .prj _ _ val => wExprHasShareFuel fuel val
+    | .prj _ tail => wExprHasShareFuel fuel tail
+    | .prjTail _ val => wExprHasShareFuel fuel val
     | .app f a =>
       match wExprHasShareFuel fuel f with
       | true => true
@@ -2463,13 +2512,11 @@ def wExprHasShareFuel : Nat → WExpr → Bool
       match wExprHasShareFuel fuel ty with
       | true => true
       | false => wExprHasShareFuel fuel body
-    | .letE _ _ ty val body =>
-      match wExprHasShareFuel fuel ty with
+    | .letE _ args => wExprHasShareFuel fuel args
+    | .letTail a b =>
+      match wExprHasShareFuel fuel a with
       | true => true
-      | false =>
-        match wExprHasShareFuel fuel val with
-        | true => true
-        | false => wExprHasShareFuel fuel body
+      | false => wExprHasShareFuel fuel b
 
 /-- Parse binder blocks keeping only root-0 (`d.typ`) and (when `keepShared = true`) shared
 blocks, skipping proof-body (`index ≠ 0`) binder blocks without allocating `WBinderNode` lists. -/
@@ -2739,8 +2786,11 @@ def prependWExprFuel : Nat → WExpr → ByteList → ByteList
       prependTagN4 2 (natListLen us) (prependTagN0 refIdx (prependTagN0List us rest))
     | .recur recIdx us =>
       prependTagN4 3 (natListLen us) (prependTagN0 recIdx (prependTagN0List us rest))
-    | .prj tyIdx fIdx val =>
-      prependTagN4 4 fIdx (prependTagN0 tyIdx (prependWExprFuel fuel val rest))
+    | .prj tyIdx tail =>
+      match tail with
+      | .prjTail fIdx val => prependTagN4 4 fIdx (prependTagN0 tyIdx (prependWExprFuel fuel val rest))
+      | _ => rest
+    | .prjTail _ _ => rest
     | .str idx => prependTagN4 5 idx rest
     | .nat idx => prependTagN4 6 idx rest
     | .app f a =>
@@ -2754,10 +2804,16 @@ def prependWExprFuel : Nat → WExpr → ByteList → ByteList
       let (bs, base) := wExprCollectAllFuel fuel body
       let binders := ty :: bs
       prependTagN4 9 binders.length (prependWExprListFuel fuel binders (prependWExprFuel fuel base rest))
-    | .letE nonDep modeCode ty val body =>
-      let hdr := (match nonDep with | true => 1 | false => 0) + 2 * modeCode
-      prependTagN4 10 hdr
-        (prependWExprFuel fuel ty (prependWExprFuel fuel val (prependWExprFuel fuel body rest)))
+    | .letE hdr args =>
+      match args with
+      | .letTail ty tail2 =>
+        match tail2 with
+        | .letTail val body =>
+          prependTagN4 10 hdr
+            (prependWExprFuel fuel ty (prependWExprFuel fuel val (prependWExprFuel fuel body rest)))
+        | _ => rest
+      | _ => rest
+    | .letTail _ _ => rest
     | .share idx => prependTagN4 11 idx rest
 
 def prependWExprListFuel : Nat → List WExpr → ByteList → ByteList
@@ -3973,13 +4029,17 @@ def wExprToKernelExprTreeFuel
         match resolveUnivIdxsTree ctx.univsTree us with
         | some ls => some (.const k ls)
         | none => none
-    | .prj tyIdx fIdx val =>
-      match idxKeyLookup ctx.refKeysTree tyIdx with
-      | none => none
-      | some k =>
-        match wExprToKernelExprTreeFuel shareTree ctx fuel val with
-        | some v => some (.proj k fIdx v)
+    | .prj tyIdx tail =>
+      match tail with
+      | .prjTail fIdx val =>
+        match idxKeyLookup ctx.refKeysTree tyIdx with
         | none => none
+        | some k =>
+          match wExprToKernelExprTreeFuel shareTree ctx fuel val with
+          | some v => some (.proj k fIdx v)
+          | none => none
+      | _ => none
+    | .prjTail _ _ => none
     | .nat bIdx => convNatLit? ctx bIdx
     | .str bIdx => convStrLit? ctx bIdx
     | .app f a =>
@@ -4003,16 +4063,24 @@ def wExprToKernelExprTreeFuel
         match wExprToKernelExprTreeFuel shareTree ctx fuel body with
         | some kb => some (.forallE kt kb BinderMeta.leanNever)
         | none => none
-    | .letE nonDep _ ty val body =>
-      match wExprToKernelExprTreeFuel shareTree ctx fuel ty with
-      | none => none
-      | some kt =>
-        match wExprToKernelExprTreeFuel shareTree ctx fuel val with
-        | none => none
-        | some kv =>
-          match wExprToKernelExprTreeFuel shareTree ctx fuel body with
-          | some kb => some (.letE kt kv kb { nonDep })
+    | .letE hdr args =>
+      match args with
+      | .letTail ty tail2 =>
+        match tail2 with
+        | .letTail val body =>
+          let nonDep := wLetHdrNonDep hdr
+          match wExprToKernelExprTreeFuel shareTree ctx fuel ty with
           | none => none
+          | some kt =>
+            match wExprToKernelExprTreeFuel shareTree ctx fuel val with
+            | none => none
+            | some kv =>
+              match wExprToKernelExprTreeFuel shareTree ctx fuel body with
+              | some kb => some (.letE kt kv kb { nonDep })
+              | none => none
+        | _ => none
+      | _ => none
+    | .letTail _ _ => none
     | .share idx => idxExprLookup shareTree idx
 
 /-- Syntactic depth fuel (`2^40 ≥ 2^39`, `< 2^56`) for `WExpr → Expr` conversion (enables exact `FuelErase`). -/
@@ -4281,25 +4349,35 @@ def convPlainSlotColdFuel
         match resolveUnivIdxsTree conv.univsTree us with
         | some ls => some (.const k ls)
         | none => none
-    | .prj tyIdx fIdx val =>
-      match idxKeyLookup conv.refKeysTree tyIdx with
-      | none => none
-      | some k =>
-        match convPlainSlotFuel slots conv fuel val with
-        | some kv => some (.proj k fIdx kv)
+    | .prj tyIdx tail =>
+      match tail with
+      | .prjTail fIdx val =>
+        match idxKeyLookup conv.refKeysTree tyIdx with
         | none => none
+        | some k =>
+          match convPlainSlotFuel slots conv fuel val with
+          | some kv => some (.proj k fIdx kv)
+          | none => none
+      | _ => none
     | .nat bIdx => convNatLit? conv bIdx
     | .str bIdx => convStrLit? conv bIdx
-    | .letE nonDep _ ty val body =>
-      match convPlainSlotFuel slots conv fuel ty with
-      | none => none
-      | some kt =>
-        match convPlainSlotFuel slots conv fuel val with
-        | none => none
-        | some kv =>
-          match convPlainSlotFuel slots conv fuel body with
-          | some kb => some (.letE kt kv kb { nonDep })
+    | .letE hdr args =>
+      match args with
+      | .letTail ty tail2 =>
+        match tail2 with
+        | .letTail val body =>
+          let nonDep := wLetHdrNonDep hdr
+          match convPlainSlotFuel slots conv fuel ty with
           | none => none
+          | some kt =>
+            match convPlainSlotFuel slots conv fuel val with
+            | none => none
+            | some kv =>
+              match convPlainSlotFuel slots conv fuel body with
+              | some kb => some (.letE kt kv kb { nonDep })
+              | none => none
+        | _ => none
+      | _ => none
     | _ => none
 
 end
@@ -4475,23 +4553,33 @@ def annotateWExprSlotColdFuel
       match convStrLit? actx.conv bIdx with
       | some ke => .ok ke nodes
       | none => .fail
-    | .prj tyIdx fIdx inner =>
-      match idxKeyLookup actx.conv.refKeysTree tyIdx with
-      | none => .fail
-      | some k =>
-        match annotateWExprSlotFuel actx fuel inner nodes with
-        | .fail => .fail
-        | .ok ki n1 => .ok (.proj k fIdx ki) n1
-    | .letE nonDep _ ty val body =>
-      match annotateWExprSlotFuel actx fuel ty nodes with
-      | .fail => .fail
-      | .ok kt n1 =>
-        match annotateWExprSlotFuel actx fuel val n1 with
-        | .fail => .fail
-        | .ok kv n2 =>
-          match annotateWExprSlotFuel actx fuel body n2 with
+    | .prj tyIdx tail =>
+      match tail with
+      | .prjTail fIdx inner =>
+        match idxKeyLookup actx.conv.refKeysTree tyIdx with
+        | none => .fail
+        | some k =>
+          match annotateWExprSlotFuel actx fuel inner nodes with
           | .fail => .fail
-          | .ok kb n3 => .ok (.letE kt kv kb { nonDep }) n3
+          | .ok ki n1 => .ok (.proj k fIdx ki) n1
+      | _ => .fail
+    | .letE hdr args =>
+      match args with
+      | .letTail ty tail2 =>
+        match tail2 with
+        | .letTail val body =>
+          let nonDep := wLetHdrNonDep hdr
+          match annotateWExprSlotFuel actx fuel ty nodes with
+          | .fail => .fail
+          | .ok kt n1 =>
+            match annotateWExprSlotFuel actx fuel val n1 with
+            | .fail => .fail
+            | .ok kv n2 =>
+              match annotateWExprSlotFuel actx fuel body n2 with
+              | .fail => .fail
+              | .ok kb n3 => .ok (.letE kt kv kb { nonDep }) n3
+        | _ => .fail
+      | _ => .fail
     | _ => .fail
 
 end
@@ -4979,5 +5067,19 @@ private def sampleAssumedThmBytes : ByteList :=
     let b := Wire.splitRadix6 w
     a.d0 == b.d0 && a.d1 == b.d1 && a.d2 == b.d2 &&
     a.d3 == b.d3 && a.d4 == b.d4 && a.d5 == b.d5
+
+-- Compact 3-word WExpr + 4-call parseWExprFuel + 5-word WConstRefs round-trip checks
+-- (covering .ref mono/poly, .prj/.prjTail, .letE/.letTail, .str, .nat, .app, .lam, .all, .share)
+#guard
+  let ePrj : WExpr := .prj 3 (.prjTail 2 (.var 0))
+  let eLet0 : WExpr := .letE 0 (.letTail (.sort 0) (.letTail (.nat 4) (.var 0)))
+  let eLet1 : WExpr := .letE 5 (.letTail (.sort 0) (.letTail (.str 7) (.app (.ref 1 (.cons 0 .nil)) (.var 0))))
+  let eFull : WExpr := .all (.ref 2 .nil) (.lam (.var 0) (.app (.app ePrj eLet0) (.app eLet1 (.share 0))))
+  let bs := serWExpr eFull
+  let p := parseWExprFuel wireParseFuel emptyWConstRefs bs
+  p.ok && p.rest == .nil && p.val == eFull &&
+  wLetHdrNonDep 0 == false && wLetHdrNonDep 5 == true &&
+  p.refs.hasNatLit && p.refs.hasStrLit &&
+  p.refs.blobRefs.length == 2 && p.refs.constRefs.length == 3
 
 end IxCCAiur.IxVM.IxonWire
