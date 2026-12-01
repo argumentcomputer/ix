@@ -1,0 +1,90 @@
+(* IxCC benchmark twin, CakeML v3479: fixture `deriv`, rung K3.
+
+   Ports DerivBench.Expr, mkAdd, mkMul, mkPow, mkLn, mkInv, deriv, count,
+   nestDeriv and `entry` from IxCC/benchmarks/fixtures/deriv/Deriv.lean.
+
+   Numbers: Lean `Nat` is CakeML `int` (exact). Test n = 6 (12847),
+   bench n = 9 (3783890).
+
+   I/O: ./deriv N prints `entry N`, as the Lean `main`. Build (from
+   IxCC/benchmarks/comparisons):
+     $BENCH_CAKE --target=x64 --reg_alg=2 --gc=simple < twins/deriv/deriv.cml > deriv.S
+     $BENCH_GCC -O2 -o deriv deriv.S $BENCH_CAKE_FFI -lm *)
+
+datatype expr =
+    Val int
+  | Var
+  | Add expr expr
+  | Mul expr expr
+  | Pow expr expr
+  | Ln expr
+  | Inv expr;
+
+fun mk_add a b =
+  case (a, b) of
+    (Val 0, b) => b
+  | (a, Val 0) => a
+  | (Val x, Val y) => Val (x + y)
+  | (a, b) => Add a b;
+
+fun mk_mul a b =
+  case (a, b) of
+    (Val 0, _) => Val 0
+  | (_, Val 0) => Val 0
+  | (Val 1, b) => b
+  | (a, Val 1) => a
+  | (Val x, Val y) => Val (x * y)
+  | (a, b) => Mul a b;
+
+fun mk_pow a b =
+  case (a, b) of
+    (_, Val 0) => Val 1
+  | (e, Val 1) => e
+  | (Val 0, _) => Val 0
+  | (Val 1, _) => Val 1
+  | (a, b) => Pow a b;
+
+fun mk_ln e =
+  case e of
+    Val 1 => Val 0
+  | _ => Ln e;
+
+fun mk_inv e =
+  case e of
+    Val 1 => Val 1
+  | _ => Inv e;
+
+fun deriv e =
+  case e of
+    Val _ => Val 0
+  | Var => Val 1
+  | Add f g => mk_add (deriv f) (deriv g)
+  | Mul f g => mk_add (mk_mul f (deriv g)) (mk_mul g (deriv f))
+  | Pow f g =>
+      mk_mul (mk_pow f g)
+        (mk_add (mk_mul (mk_mul g (deriv f)) (mk_inv f)) (mk_mul (mk_ln f) (deriv g)))
+  | Ln f => mk_mul (deriv f) (mk_inv f)
+  | Inv f => mk_mul (deriv f) (mk_inv (mk_mul f f));
+
+fun count e =
+  case e of
+    Val _ => 1
+  | Var => 1
+  | Add f g => 1 + count f + count g
+  | Mul f g => 1 + count f + count g
+  | Pow f g => 1 + count f + count g
+  | Ln f => 1 + count f
+  | Inv f => 1 + count f;
+
+fun nest_deriv n e =
+  if n = 0 then e else nest_deriv (n - 1) (deriv e);
+
+fun entry n = count (nest_deriv n (Pow Var Var));
+
+val _ =
+  case CommandLine.arguments () of
+    [s] =>
+      (case Int.fromNatString s of
+         Some n => TextIO.print (Int.toString (entry n) ^ "\n")
+       | None => (TextIO.print_err "usage: deriv N\n"; Runtime.exit 1))
+  | _ => (TextIO.print_err "usage: deriv N\n"; Runtime.exit 1);

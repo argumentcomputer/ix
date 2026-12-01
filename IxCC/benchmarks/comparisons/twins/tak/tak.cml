@@ -1,0 +1,24 @@
+(* IxCC benchmark twin, CakeML v3479: fixture `tak`, rung K1.
+
+   Ports K1.tak (Takeuchi's function with an explicit fuel argument) and
+   `entry` from IxCC/benchmarks/fixtures/tak/Tak.lean;
+   `entry fuel x y z = tak fuel x y z`.
+
+   Numbers: Lean `Nat` is CakeML `int` (exact). Lean's `x - 1`, `y - 1` and
+   `z - 1` truncate at zero, so they are `pred` here (as in the C twin
+   tak.c); the fuel decrement is on a positive value.
+
+   Deviations: none. Not standalone: compile as
+   `cat ../cakeml/bench_entry.cml tak.cml` (see bench_entry.cml). *)
+
+fun pred a = if a = 0 then 0 else a - 1;
+
+fun tak f x y z =
+  if f = 0 then z
+  else if y < x then
+    tak (f - 1) (tak (f - 1) (pred x) y z) (tak (f - 1) (pred y) z x) (tak (f - 1) (pred z) x y)
+  else z;
+
+fun entry fuel x y z = tak fuel x y z;
+
+val _ = bench_main4 "tak FUEL X Y Z" entry;

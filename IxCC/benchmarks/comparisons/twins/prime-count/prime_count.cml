@@ -1,0 +1,29 @@
+(* IxCC benchmark twin, CakeML v3479: fixture `prime-count`, rung K1.
+
+   Ports Scalar.primeGo (trial division while d * d <= n, fuel n),
+   Scalar.isPrime, Scalar.primeCount (the `for i in [2:n + 1]` count, a
+   tail-recursive loop) and `entry` from
+   IxCC/benchmarks/fixtures/prime-count/PrimeCount.lean.
+
+   Numbers: Lean `Nat` is CakeML `int` (exact); `Bool` is `bool`, and
+   Lean's `&&` is `andalso` (both short-circuit).
+
+   Deviations: none. Not standalone: compile as
+   `cat ../cakeml/bench_entry.cml prime_count.cml` (see bench_entry.cml). *)
+
+fun prime_go n fuel d =
+  if fuel = 0 then True
+  else if d * d > n then True
+  else if n mod d = 0 then False
+  else prime_go n (fuel - 1) (d + 1);
+
+fun is_prime n = n >= 2 andalso prime_go n n 2;
+
+fun prime_count_loop i stop c =
+  if i < stop then prime_count_loop (i + 1) stop (if is_prime i then c + 1 else c) else c;
+
+fun prime_count n = prime_count_loop 2 (n + 1) 0;
+
+fun entry n = prime_count n;
+
+val _ = bench_main1 "prime-count N" entry;

@@ -1,0 +1,48 @@
+{
+  "format": "ixcc/benchmark-extra-fixtures/1",
+  "description": "Extended peer-comparison fixtures (deriv, fannkuch, nsieve) bridging CompCert, CakeML, OCaml, Koka, Lean 4 and IxCC. Paths are relative to benchmarks/fixtures (same schema as fixtures/manifest.json). Loaded by bench-peers alongside fixtures/manifest.json without modifying the canonical 27-fixture K1-K5 manifest.",
+  "fixtures": [
+    {
+      "name": "deriv",
+      "rung": "K3",
+      "variant": "original",
+      "lean": {"path": "deriv/Deriv.lean"},
+      "entry": {"name": "entry", "type": "Nat → Nat"},
+      "test_args": ["6"],
+      "bench_args": ["9"],
+      "bench_args_source": "9th symbolic derivative of x^x with algebraic simplification (3,783,890 AST nodes); Perceus/Koka/OCaml/CakeML/CompCert symbolic AST benchmark",
+      "bench_expected": "3783890\n",
+      "expected": "deriv/expected.txt",
+      "oracle": {"kind": "computed", "value": "12847", "derivation": "AST node count of d^6/dx^6 (x^x) under mkAdd/mkMul/mkPow/mkLn/mkInv simplification, cross-checked by C99 and Lean 4"},
+      "twin": {"path": "deriv/deriv.c", "language": "c", "compile": ["clang", "-O2", "-o", "{out}", "{src}"], "notes": "pure C99 CompCert-compatible intrusive-RC twin (zero memory leaks)"}
+    },
+    {
+      "name": "fannkuch",
+      "rung": "K4",
+      "variant": "original",
+      "lean": {"path": "fannkuch/Fannkuch.lean"},
+      "entry": {"name": "entry", "type": "Nat → Nat"},
+      "test_args": ["7"],
+      "bench_args": ["10"],
+      "bench_args_source": "CLBG Fannkuch-Redux for n = 10 (10! = 3,628,800 permutations; maxFlips = 38, checksum = 73196)",
+      "bench_expected": "38000073462\n",
+      "expected": "fannkuch/expected.txt",
+      "oracle": {"kind": "computed", "value": "16000000340", "derivation": "CLBG Fannkuch-Redux n = 7: maxFlips = 16, checksum = 228, encoded as 16 * 1000000007 + 228"},
+      "twin": {"path": "fannkuch/fannkuch.c", "language": "c", "compile": ["clang", "-O2", "-o", "{out}", "{src}"], "notes": "pure C99 CompCert-compatible twin over uint32_t arrays"}
+    },
+    {
+      "name": "nsieve",
+      "rung": "K4",
+      "variant": "original",
+      "lean": {"path": "nsieve/Nsieve.lean"},
+      "entry": {"name": "entry", "type": "Nat → Nat"},
+      "test_args": ["4"],
+      "bench_args": ["10"],
+      "bench_args_source": "CLBG nsieve for n = 10 (m = 10,240,000; 5,120,000; 2,560,000; prime counts 679461, 356244, 187134)",
+      "bench_expected": "679817250012093\n",
+      "expected": "nsieve/expected.txt",
+      "oracle": {"kind": "computed", "value": "14690837130495", "derivation": "prime counts pi(160000)=14683, pi(80000)=7837, pi(40000)=4203 encoded as c0*1000000007 + c1*1000003 + c2"},
+      "twin": {"path": "nsieve/nsieve.c", "language": "c", "compile": ["clang", "-O2", "-o", "{out}", "{src}"], "notes": "pure C99 CompCert-compatible byte-array sieve twin"}
+    }
+  ]
+}

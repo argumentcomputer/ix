@@ -1,0 +1,74 @@
+(* IxCC benchmark twin, CakeML v3479: fixture `list-qsort`, rung K2.
+
+   Upstream: CakeML compiler/benchmarks/cakeml_benchmarks/cakeml/qsort.cml
+   (CakeML/cakeml 530c7deec135ad421cce7ca768eed2f5801261b2; BSD-3-Clause,
+   see IxCC/benchmarks/fixtures/LICENSES/cakeml-LICENSE), vendored in
+   IxCC/benchmarks/fixtures/list-qsort/upstream/qsort.cml. Modified for
+   IxCC as listed below. Its Lean port is
+   fixtures/list-qsort/ListQsort.lean (ListQsort.part, partition, append,
+   qsort, mkList, useQsort, checksum, `entry`); Lean's qsort is
+   well-founded on the length with erased proofs, and its compiled
+   recursion is this one.
+
+   Numbers: `int` throughout (Lean `Nat`), exact; `x <= y` is Lean's
+   `x ≤ y` on Nat.
+
+   Changes from upstream (the definitions are verbatim):
+   1. `val test = use_qsort 10000` is replaced by `entry`, with the size
+      from the command line (bench argument 10000, the upstream value).
+   2. Upstream discards the list. As the Lean port, `entry` returns the
+      length and the order-sensitive checksum `fold (h * 31 + x) mod
+      1000000007` from 0 (ListQsort.checksum, not part of the CakeML
+      program), and the program prints "LEN SUM" and a newline. Both are
+      tail-recursive, as Lean's checksum and compiled `List.length`
+      (lengthTR) are.
+
+   I/O: ./list_qsort N prints "LEN SUM". Build (from
+   IxCC/benchmarks/comparisons):
+     $BENCH_CAKE --target=x64 --reg_alg=2 --gc=simple < twins/list-qsort/list_qsort.cml > list_qsort.S
+     $BENCH_GCC -O2 -o list_qsort list_qsort.S $BENCH_CAKE_FFI -lm *)
+
+(*
+  A functional quicksort program used for benchmarking
+*)
+fun part p l (l1,l2) =
+  case l
+  of [] => (l1,l2)
+  |  h::rst => (if (p h)
+                then (part p rst (h::l1,l2))
+                else (part p rst (l1,h::l2)));
+fun partition p l = part p l ([],[]);
+fun append l1 l2 =
+  case l1
+  of [] => l2
+  |  x::xs => (x::(append xs l2));
+fun qsort r l =
+  case l
+  of [] => []
+  |  h::t => (case (partition (fn y => (r y h)) t)
+              of (l1,l2) => (append (qsort r l1) (append [h] (qsort r l2))));
+fun mk_list n =
+  if (n = 0)
+  then []
+  else (n::(mk_list (n - 1)));
+fun use_qsort n =
+  qsort (fn x => (fn y => (x <= y))) (append (mk_list n) (mk_list n));
+
+(* IxCC: the checksum, the benchmark entry and main (changes 1 and 2). *)
+fun checksum h xs =
+  case xs of [] => h | x :: rest => checksum ((h * 31 + x) mod 1000000007) rest;
+
+fun length_tr xs acc = case xs of [] => acc | _ :: t => length_tr t (acc + 1);
+
+fun entry n =
+  let val r = use_qsort n in (length_tr r 0, checksum 0 r) end;
+
+val _ =
+  case CommandLine.arguments () of
+    [s] =>
+      (case Int.fromNatString s of
+         Some n =>
+           let val (len, sum) = entry n
+           in TextIO.print (Int.toString len ^ " " ^ Int.toString sum ^ "\n") end
+       | None => (TextIO.print_err "usage: list-qsort N\n"; Runtime.exit 1))
+  | _ => (TextIO.print_err "usage: list-qsort N\n"; Runtime.exit 1);
