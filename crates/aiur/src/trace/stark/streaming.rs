@@ -425,7 +425,164 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       + c.stage_2_width as u128
       + 3 * c.quotient_degree() as u128
   }
+}
 
+/// Minimum saved committed cells required to split a trailing circuit slice
+/// into dyadic power-of-two pieces: eliminates power-of-two rounding waste on
+/// large circuits without inflating active-circuit counts on tiny ones.
+const DYADIC_MIN_SAVED_CELLS: u128 = 2_000_000;
+
+/// Maximum MMCS leaf-row width in Goldilocks words (`4096 * 8 = 32 KiB`) kept
+/// on the GPU fast path by multi-stark's commitment kernel.
+const LEAF_ROW_MAX_COLS: usize = 4096;
+
+/// Split a trailing slice of `len` rows (already `<= piece_rows`) into at most
+/// `max_parts` (1..=3) dyadic pieces whenever doing so eliminates significant
+/// power-of-two padding waste (`> DYADIC_MIN_SAVED_CELLS` committed cells).
+pub(super) fn dyadic_split(
+  len: usize,
+  width: u128,
+  max_parts: usize,
+) -> Result<Vec<usize>, String> {
+  if max_parts <= 1 || len == 0 || len.is_power_of_two() {
+    return Ok(vec![len]);
+  }
+  let cap = max_parts.min(3);
+  let mut parts = Vec::with_capacity(cap);
+  let mut rem = len;
+  while parts.len() + 1 < cap && rem > 0 && !rem.is_power_of_two() {
+    let h = padded(rem)?;
+    let p = 1usize << rem.ilog2();
+    let tail = rem - p;
+    let h2 = p + padded(tail)?;
+    let saved_2 = h.saturating_sub(h2) as u128 * width;
+    if saved_2 > DYADIC_MIN_SAVED_CELLS
+      && (rem as u128) * 100 < 72 * (h as u128)
+    {
+      parts.push(p);
+      rem = tail;
+      continue;
+    }
+    // Lookahead 3-way split (e.g. `2^20 + 2^19 + small_tail`): a single split
+    // saves zero rows because `padded(tail) == p`, while peeling off both `p`
+    // and `p2` recovers nearly `p2 * width` cells.
+    if parts.len() + 2 < cap && !tail.is_power_of_two() {
+      let p2 = 1usize << tail.ilog2();
+      let tail2 = tail - p2;
+      let h3 = p + p2 + padded(tail2)?;
+      let saved_3 = h.saturating_sub(h3) as u128 * width;
+      if saved_3 > 2 * DYADIC_MIN_SAVED_CELLS
+        && (rem as u128) * 100 < 82 * (h as u128)
+      {
+        parts.push(p);
+        parts.push(p2);
+        rem = tail2;
+      }
+    }
+    break;
+  }
+  parts.push(rem);
+  Ok(parts)
+}
+
+struct ShardBin {
+  layout: ShardLayout,
+  load: u128,
+  max_height: usize,
+  /// Summed `[main_width, stage_2_width, 3 * quotient_degree]` per
+  /// `log2(height)` to keep MMCS leaf rows within [`LEAF_ROW_MAX_COLS`].
+  height_cols: [[usize; 3]; 33],
+}
+
+fn pack_pieces(
+  pieces: &[(u128, usize, CircuitSlice)],
+  num_circuits: usize,
+  widths: &[[usize; 3]],
+  room: u128,
+  fixed_max_height: usize,
+  fixed_cols: &[[usize; 3]; 33],
+) -> Result<Vec<ShardBin>, String> {
+  let mut bins: Vec<ShardBin> = Vec::new();
+  for &(cost, ci, slice) in pieces {
+    let h = slice.height;
+    let log = (h.ilog2() as usize).min(32);
+    let w = widths[ci];
+    let best = bins
+      .iter()
+      .enumerate()
+      .filter(|(_, bin)| {
+        bin.layout.circuits[ci].height == 0 && bin.load + cost <= room
+      })
+      .min_by_key(|&(i, bin)| {
+        let cur = bin.height_cols[log];
+        let new_max_col = (cur[0] + w[0]).max(cur[1] + w[1]).max(cur[2] + w[2]);
+        let exceeds_32k = new_max_col > LEAF_ROW_MAX_COLS;
+        let height_growth = h.saturating_sub(bin.max_height);
+        let max_log = bin.max_height.max(1).ilog2() as usize;
+        let height_gap = max_log.abs_diff(log);
+        let already_has_log = cur[0] > 0 || cur[1] > 0 || cur[2] > 0;
+        let remaining = room - (bin.load + cost);
+        (
+          exceeds_32k,
+          height_growth,
+          height_gap,
+          !already_has_log,
+          if exceeds_32k { new_max_col } else { 0 },
+          remaining,
+          i,
+        )
+      })
+      .map(|(i, _)| i);
+    let index = match best {
+      Some(index) => index,
+      None => {
+        if bins.len() == MAX_SHARDS {
+          return Err("too many trace shards".into());
+        }
+        let is_first = bins.is_empty();
+        bins.push(ShardBin {
+          layout: ShardLayout {
+            circuits: vec![CircuitSlice::default(); num_circuits],
+            fixed_counts: is_first,
+          },
+          load: 0,
+          max_height: fixed_max_height,
+          height_cols: *fixed_cols,
+        });
+        bins.len() - 1
+      },
+    };
+    let bin = &mut bins[index];
+    bin.layout.circuits[ci] = slice;
+    bin.load += cost;
+    bin.max_height = bin.max_height.max(h);
+    bin.height_cols[log][0] += w[0];
+    bin.height_cols[log][1] += w[1];
+    bin.height_cols[log][2] += w[2];
+  }
+  Ok(bins)
+}
+
+fn packing_score(bins: &[ShardBin]) -> (usize, usize, u128, u128) {
+  let exceeds_trees: usize = bins
+    .iter()
+    .map(|b| {
+      b.height_cols
+        .iter()
+        .filter(|c| {
+          c[0] > LEAF_ROW_MAX_COLS
+            || c[1] > LEAF_ROW_MAX_COLS
+            || c[2] > LEAF_ROW_MAX_COLS
+        })
+        .count()
+    })
+    .sum();
+  let sum_max_heights: u128 = bins.iter().map(|b| b.max_height as u128).sum();
+  let max_load: u128 = bins.iter().map(|b| b.load).max().unwrap_or(0);
+  (bins.len(), exceeds_trees, sum_max_heights, max_load)
+}
+
+impl<B: WitnessField> Backend<'_, '_, B> {
   pub(super) fn packed_layout(
     &self,
     rows: &[usize],
@@ -448,60 +605,136 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       .ok()
       .and_then(|log| 1usize.checked_shl(log))
       .ok_or("trace domain overflow")?;
+    let max_cap = max_rows.unwrap_or(domain_rows).min(domain_rows);
+
+    let mut fixed_cols = [[0usize; 3]; 33];
+    let mut fixed_max_height = 0usize;
+    let widths: Vec<[usize; 3]> = self
+      .system
+      .circuits
+      .iter()
+      .map(|c| [c.main_width, c.stage_2_width, 3 * c.quotient_degree()])
+      .collect();
+    for (ci, &n) in rows.iter().enumerate() {
+      if self.fixed_circuit(ci) && n > 0 {
+        let log = (n.ilog2() as usize).min(32);
+        fixed_cols[log][0] += widths[ci][0];
+        fixed_cols[log][1] += widths[ci][1];
+        fixed_cols[log][2] += widths[ci][2];
+        fixed_max_height = fixed_max_height.max(n);
+      }
+    }
+
+    // Preserve a single-shard layout when every circuit fits unsplit in one
+    // shard; otherwise establish a lower bound on total shards so dyadic
+    // splitting never forces extra shards.
+    let mut unsplit_total = 0u128;
+    let mut single_shard_unsplit = true;
+    let mut unpadded_cells = 0u128;
+    let mut max_base_chunks = 1usize;
+    let mut piece_caps = vec![0usize; rows.len()];
+    for (ci, &n) in rows.iter().enumerate() {
+      if self.fixed_circuit(ci) || n == 0 {
+        continue;
+      }
+      let width = self.committed_width(ci);
+      let h_full = padded(n)?;
+      if h_full > max_cap {
+        single_shard_unsplit = false;
+      } else {
+        unsplit_total = unsplit_total.saturating_add(h_full as u128 * width);
+        if unsplit_total > room {
+          single_shard_unsplit = false;
+        }
+      }
+      let fit =
+        usize::try_from((room / width).min(max_cap as u128)).unwrap_or(usize::MAX);
+      if fit == 0 {
+        return Err("one circuit row exceeds the cell budget".into());
+      }
+      let piece_rows = 1usize << fit.ilog2();
+      let chunks = n.div_ceil(piece_rows);
+      if chunks > MAX_SHARDS {
+        return Err("too many trace shards".into());
+      }
+      piece_caps[ci] = piece_rows;
+      max_base_chunks = max_base_chunks.max(chunks);
+      unpadded_cells = unpadded_cells.saturating_add(n as u128 * width);
+    }
+    let shard_floor = if single_shard_unsplit {
+      1
+    } else {
+      usize::try_from(unpadded_cells.div_ceil(room.max(1)))
+        .unwrap_or(MAX_SHARDS)
+        .max(max_base_chunks)
+        .max(2)
+        .min(MAX_SHARDS)
+    };
+
     let mut pieces = Vec::new();
     for (ci, &n) in rows.iter().enumerate() {
       if self.fixed_circuit(ci) || n == 0 {
         continue;
       }
-      let fit = (room / self.committed_width(ci))
-        .min(max_rows.unwrap_or(domain_rows).min(domain_rows) as u128)
-        .min(usize::MAX as u128) as usize;
-      if fit == 0 {
-        return Err("one circuit row exceeds the cell budget".into());
-      }
-      let piece_rows = 1usize << fit.ilog2();
-      if n.div_ceil(piece_rows) > MAX_SHARDS {
-        return Err("too many trace shards".into());
-      }
+      let width = self.committed_width(ci);
+      let piece_rows = piece_caps[ci];
+      let full_chunks = n / piece_rows;
       let mut first = 0;
-      while first < n {
-        let len = (n - first).min(piece_rows);
-        let slice = CircuitSlice { first, rows: len, height: padded(len)? };
-        pieces.push((
-          slice.height as u128 * self.committed_width(ci),
-          ci,
-          slice,
-        ));
-        first += len;
+      for _ in 0..full_chunks {
+        let slice =
+          CircuitSlice { first, rows: piece_rows, height: piece_rows };
+        pieces.push((piece_rows as u128 * width, ci, slice));
+        first += piece_rows;
       }
-    }
-    pieces.sort_by_key(|&(cost, ci, slice)| {
-      (std::cmp::Reverse(cost), ci, slice.first)
-    });
-    let mut shards: Vec<ShardLayout> = Vec::new();
-    let mut loads: Vec<u128> = Vec::new();
-    for (cost, ci, slice) in pieces {
-      let index = shards
-        .iter()
-        .enumerate()
-        .find_map(|(i, shard)| {
-          (shard.circuits[ci].height == 0 && loads[i] + cost <= room)
-            .then_some(i)
-        })
-        .unwrap_or(shards.len());
-      if index == shards.len() {
-        if index == MAX_SHARDS {
-          return Err("too many trace shards".into());
+      let rem = n - first;
+      if rem > 0 {
+        let max_parts = shard_floor.saturating_sub(full_chunks).max(1);
+        for part in dyadic_split(rem, width, max_parts)? {
+          let height = padded(part)?;
+          let slice = CircuitSlice { first, rows: part, height };
+          pieces.push((height as u128 * width, ci, slice));
+          first += part;
         }
-        shards.push(ShardLayout {
-          circuits: vec![CircuitSlice::default(); rows.len()],
-          fixed_counts: index == 0,
-        });
-        loads.push(0);
       }
-      shards[index].circuits[ci] = slice;
-      loads[index] += cost;
     }
+
+    let mut by_cost = pieces.clone();
+    by_cost.sort_by_key(|&(cost, ci, slice)| {
+      (std::cmp::Reverse(cost), std::cmp::Reverse(slice.height), ci, slice.first)
+    });
+    let mut by_height = pieces;
+    by_height.sort_by_key(|&(cost, ci, slice)| {
+      (std::cmp::Reverse(slice.height), std::cmp::Reverse(cost), ci, slice.first)
+    });
+    let bins_cost = pack_pieces(
+      &by_cost,
+      rows.len(),
+      &widths,
+      room,
+      fixed_max_height,
+      &fixed_cols,
+    );
+    let bins_height = pack_pieces(
+      &by_height,
+      rows.len(),
+      &widths,
+      room,
+      fixed_max_height,
+      &fixed_cols,
+    );
+    let chosen = match (bins_cost, bins_height) {
+      (Ok(cost), Ok(height)) => {
+        if packing_score(&height) < packing_score(&cost) {
+          height
+        } else {
+          cost
+        }
+      },
+      (Ok(bins), Err(_)) | (Err(_), Ok(bins)) => bins,
+      (Err(err), Err(_)) => return Err(err),
+    };
+    let mut shards: Vec<ShardLayout> =
+      chosen.into_iter().map(|b| b.layout).collect();
     if shards.is_empty() {
       shards.push(ShardLayout {
         circuits: vec![CircuitSlice::default(); rows.len()],
