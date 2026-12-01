@@ -73,6 +73,46 @@ theorem wellFounded_of_no_cycle {edge : V → V → Prop} {rows : Finset V}
   · exact accessible ⟨u, member⟩
   · exact ⟨_, fun w next => absurd (source u w next) member⟩
 
+/-- A relation whose edges all leave a finite set, with no cycle inside that set, admits a
+bounded ranking function `rank : V → Nat` with `rank u ≤ rows.card` and strict descent
+along every edge. -/
+theorem rank_of_no_cycle {edge : V → V → Prop} {rows : Finset V}
+    (source : ∀ u v, edge u v → u ∈ rows)
+    (acyclic : ∀ u, ¬ Relation.TransGen (fun u v => edge u v ∧ v ∈ rows) u u) :
+    ∃ rank : V → Nat, (∀ u, rank u ≤ rows.card) ∧ (∀ u v, edge u v → rank v < rank u) := by
+  classical
+  let step : V → V → Prop := fun a b => edge a b ∧ b ∈ rows
+  let desc : V → Finset V := fun u => rows.filter (Relation.ReflTransGen step u)
+  refine ⟨fun u => (desc u).card, fun u => Finset.card_filter_le _ _, fun u v huv => ?_⟩
+  have hu : u ∈ rows := source u v huv
+  have huDesc : u ∈ desc u := Finset.mem_filter.mpr ⟨hu, .refl⟩
+  have hsub : desc v ⊆ (desc u).erase u := by
+    intro w hw
+    obtain ⟨hwRows, hvw⟩ := Finset.mem_filter.mp hw
+    have hvAux : ∀ {c}, Relation.ReflTransGen step v c → c ∈ rows → v ∈ rows := by
+      intro c hvc
+      induction hvc with
+      | refl => intro hc; exact hc
+      | tail _ hbc ih => intro _; exact ih (source _ _ hbc.1)
+    have hv : v ∈ rows := hvAux hvw hwRows
+    have htrans : ∀ {c}, Relation.ReflTransGen step v c → Relation.TransGen step u c := by
+      intro c hvc
+      induction hvc with
+      | refl => exact .single ⟨huv, hv⟩
+      | tail _ hbc ih => exact ih.tail hbc
+    have hrefl : ∀ {c}, Relation.ReflTransGen step v c → Relation.ReflTransGen step u c := by
+      intro c hvc
+      induction hvc with
+      | refl => exact .tail .refl ⟨huv, hv⟩
+      | tail _ hbc ih => exact .tail ih hbc
+    have hne : w ≠ u := fun heq => acyclic u (heq ▸ htrans hvw)
+    exact Finset.mem_erase.mpr ⟨hne, Finset.mem_filter.mpr ⟨hwRows, hrefl hvw⟩⟩
+  have hpos : 0 < (desc u).card := Finset.card_pos.mpr ⟨u, huDesc⟩
+  have hle : (desc v).card ≤ (desc u).card - 1 := by
+    simpa [Finset.card_erase_of_mem huDesc] using Finset.card_le_card hsub
+  dsimp only
+  omega
+
 /-- No cycle when every edge lowers the rank, or keeps it between two nodes of one kind, where
 the edges of neither kind have a cycle. -/
 theorem no_cycle_kinds {edge first second : V → V → Prop} (rank : V → Nat) (kind : V → Prop)
@@ -380,6 +420,95 @@ theorem Prepared.view_sound {entries : List String} {config : Config}
             evaluated.provenance (WireROM.decode_valid romValid) trusted)
       exact ⟨result, decoded, .intro called evaluated.toEvalExpr, resultTrusted⟩
 
+/-- Call-depth-bounded counterpart of `Prepared.view_sound`: a strictly descending rank
+function on views yields a bounded `ROMEvalCallN` derivation at depth `bound`. -/
+theorem Prepared.view_sound_bounded {entries : List String} {config : Config}
+    (compiled : compile program entries config = .ok artifact) (prepared : Prepared artifact)
+    {rom : WidthROM F} (valid : rom.Valid) {message : Message F}
+    (graph : MemoDerivation prepared.system (Erasure.rawROM rom) message)
+    {rank : Fin graph.size × String → Nat}
+    (falls : ∀ caller callee, prepared.Calls program
+      ((Erasure.typedROM artifact.system rom).decode program.enums) graph caller callee →
+      rank callee < rank caller) :
+    ∀ (bound : Nat) (view : Fin graph.size × String), rank view ≤ bound →
+      ∀ (claim : Message F), prepared.Reads graph view claim →
+      ∀ (args : List (Value F)), DecodesValues program.enums claim.args args →
+      (∀ value ∈ args,
+        ((Erasure.typedROM artifact.system rom).decode program.enums).Provenance value) →
+      ∃ result, claim.result.decode program.enums = some result ∧
+        ROMEvalCallN ((Erasure.typedROM artifact.system rom).decode program.enums) program
+          bound claim.channel args result ∧
+        ((Erasure.typedROM artifact.system rom).decode program.enums).Provenance result := by
+  have romValid : (Erasure.typedROM artifact.system rom).Valid := rom.toWireROM_valid valid _ _
+  intro bound
+  induction bound with
+  | zero =>
+      intro view hrank claim reads args arguments trusted
+      obtain ⟨rule, rfl, translated, signed⟩ :=
+        prepared.rule_view (graph.node view.1) claim reads.2.1 reads.2.2
+      obtain ⟨result, decoded, ⟨locals, body, called, evaluated⟩, resultTrusted⟩ :=
+        compile_structural_sound compiled _ romValid rule
+          (fun _ _ _ => False) args arguments trusted (by
+            intro premise member values premiseArguments premiseTrusted allowed
+            obtain ⟨j, bounded, same⟩ := List.mem_iff_getElem.mp member
+            have inside : j < (graph.node view.1).premises.length := by
+              rw [← translated, List.length_map]
+              exact bounded
+            have next : prepared.Reads graph (graph.target view.1 ⟨j, inside⟩, premise.channel)
+                premise := by
+              refine ⟨rfl, signed premise member, ?_⟩
+              rw [graph.target_claim view.1 ⟨j, inside⟩]
+              have item := List.getElem_of_eq translated.symm inside
+              rw [List.getElem_map, same] at item
+              exact item.symm
+            cases found : program.findFunction? rule.conclusion.channel with
+            | none =>
+                rw [premises_of_no_function compiled rule found] at member
+                cases member
+            | some function =>
+                have hlt := falls view (graph.target view.1 ⟨j, inside⟩, premise.channel)
+                  ⟨rule.conclusion, premise, args, values, function, reads, next, ⟨_, rfl⟩,
+                    arguments, trusted, premiseArguments, premiseTrusted, reads.1 ▸ found,
+                    allowed function found⟩
+                omega)
+          (fun _ _ _ h => False.elim h)
+      exact ⟨result, decoded, ⟨locals, body, called, evaluated⟩, resultTrusted⟩
+  | succ bound ih =>
+      intro view hrank claim reads args arguments trusted
+      obtain ⟨rule, rfl, translated, signed⟩ :=
+        prepared.rule_view (graph.node view.1) claim reads.2.1 reads.2.2
+      obtain ⟨result, decoded, ⟨locals, body, called, evaluated⟩, resultTrusted⟩ :=
+        compile_structural_sound compiled _ romValid rule
+          (ROMEvalCallN ((Erasure.typedROM artifact.system rom).decode program.enums) program bound)
+          args arguments trusted (by
+            intro premise member values premiseArguments premiseTrusted allowed
+            obtain ⟨j, bounded, same⟩ := List.mem_iff_getElem.mp member
+            have inside : j < (graph.node view.1).premises.length := by
+              rw [← translated, List.length_map]
+              exact bounded
+            have next : prepared.Reads graph (graph.target view.1 ⟨j, inside⟩, premise.channel)
+                premise := by
+              refine ⟨rfl, signed premise member, ?_⟩
+              rw [graph.target_claim view.1 ⟨j, inside⟩]
+              have item := List.getElem_of_eq translated.symm inside
+              rw [List.getElem_map, same] at item
+              exact item.symm
+            cases found : program.findFunction? rule.conclusion.channel with
+            | none =>
+                rw [premises_of_no_function compiled rule found] at member
+                cases member
+            | some function =>
+                have hlt := falls view (graph.target view.1 ⟨j, inside⟩, premise.channel)
+                  ⟨rule.conclusion, premise, args, values, function, reads, next, ⟨_, rfl⟩,
+                    arguments, trusted, premiseArguments, premiseTrusted, reads.1 ▸ found,
+                    allowed function found⟩
+                obtain ⟨value, decoded, evaluated, _⟩ := ih _ (by omega)
+                  premise next values premiseArguments premiseTrusted
+                exact ⟨value, decoded, evaluated⟩)
+          (fun _ _ _ evaluated trusted =>
+            evaluated.toROMEvalCall.provenance (WireROM.decode_valid romValid) trusted)
+      exact ⟨result, decoded, ⟨locals, body, called, evaluated⟩, resultTrusted⟩
+
 /-- An edge of the depth graph that keeps the rank between two circuits with depth words,
 lowering the word by a small step. -/
 def DepthStep (cfg : Depth.Config) {system : System F} {root : Message F}
@@ -502,9 +631,7 @@ theorem Prepared.calls_step (prepared : Prepared artifact) {cfg : Depth.Config}
           prepared.arguments_eq nextReads nextDecoded]
         exact moves
 
-/-- Under both halves of the structural certificate, the calls between views with store
-provenance are well-founded. -/
-theorem Prepared.calls_wellFounded (prepared : Prepared artifact) {cfg : Depth.Config}
+private theorem Prepared.calls_acyclic (prepared : Prepared artifact) {cfg : Depth.Config}
     (certified : Depth.Structural.certify cfg prepared.system = true)
     {measures : Depth.Structural.Plan}
     (checked : Depth.Structural.check cfg program prepared.representative measures = true)
@@ -519,7 +646,11 @@ theorem Prepared.calls_wellFounded (prepared : Prepared artifact) {cfg : Depth.C
       ∃ k, origin (erased.target i j) = graph.target (origin i) k)
     {N : Nat} (card : graph.rows.card ≤ N)
     (characteristic : ∀ n : Nat, 0 < n → n ≤ N * 2 ^ 24 → (n : F) ≠ 0) :
-    WellFounded fun callee caller => prepared.Calls program store erased caller callee := by
+    let live : Finset (Fin erased.size × String) :=
+      erased.rows ×ˢ (program.functions.map (·.name)).toFinset
+    (∀ caller callee, prepared.Calls program store erased caller callee → caller ∈ live) ∧
+    (∀ view, ¬ Relation.TransGen
+      (fun u v => prepared.Calls program store erased u v ∧ v ∈ live) view view) := by
   obtain ⟨height, falls⟩ := Depth.Structural.exists_height valid
   let live : Finset (Fin erased.size × String) :=
     erased.rows ×ˢ (program.functions.map (·.name)).toFinset
@@ -536,7 +667,7 @@ theorem Prepared.calls_wellFounded (prepared : Prepared artifact) {cfg : Depth.C
     rw [Finset.card_product]
     refine Nat.mul_le_mul (count.trans card) ((List.toFinset_card_le _).trans ?_)
     simpa using functions
-  refine CycleLength.wellFounded_of_no_cycle (rows := live) source fun view => ?_
+  refine ⟨source, fun view => ?_⟩
   refine CycleLength.no_cycle_kinds
     (first := fun caller callee => DepthStep cfg graph (origin caller.1) (origin callee.1))
     (second := fun caller callee => prepared.Falls program measures height erased caller callee)
@@ -573,6 +704,58 @@ theorem Prepared.calls_wellFounded (prepared : Prepared artifact) {cfg : Depth.C
       refine characteristic n positive (small.trans (le_of_eq ?_))
       rw [Depth.Structural.maxStep, Nat.mul_assoc]
       norm_num
+
+/-- Under both halves of the structural certificate, the calls between views with store
+provenance are well-founded. -/
+theorem Prepared.calls_wellFounded (prepared : Prepared artifact) {cfg : Depth.Config}
+    (certified : Depth.Structural.certify cfg prepared.system = true)
+    {measures : Depth.Structural.Plan}
+    (checked : Depth.Structural.check cfg program prepared.representative measures = true)
+    (bits : cfg.bits ≤ 24) {store : ROM F} (valid : store.Valid)
+    {root : Message F} (graph : MemoDerivation (Depth.system cfg prepared.system) rom root)
+    (erased : MemoDerivation prepared.system rom (Depth.erase cfg root))
+    (origin : Fin erased.size → Fin graph.size) (count : erased.rows.card ≤ graph.rows.card)
+    (rows : ∀ i, (erased.node i).isNode = true → (graph.node (origin i)).isNode = true ∧
+      (erased.node i).conclusion = Depth.erase cfg (graph.node (origin i)).conclusion ∧
+      (graph.node (origin i)).conclusion.channel ∉ cfg.names)
+    (edges : ∀ i j, (erased.node (erased.target i j)).isNode = true →
+      ∃ k, origin (erased.target i j) = graph.target (origin i) k)
+    {N : Nat} (card : graph.rows.card ≤ N)
+    (characteristic : ∀ n : Nat, 0 < n → n ≤ N * 2 ^ 24 → (n : F) ≠ 0) :
+    WellFounded fun callee caller => prepared.Calls program store erased caller callee := by
+  obtain ⟨source, acyclic⟩ := prepared.calls_acyclic certified checked bits valid graph erased
+    origin count rows edges card characteristic
+  exact CycleLength.wellFounded_of_no_cycle source acyclic
+
+/-- Bounded ranking counterpart of `Prepared.calls_wellFounded`: every view ranks at most
+`graph.rows.card * program.functions.length`, and every call strictly lowers the rank. -/
+theorem Prepared.calls_rank (prepared : Prepared artifact) {cfg : Depth.Config}
+    (certified : Depth.Structural.certify cfg prepared.system = true)
+    {measures : Depth.Structural.Plan}
+    (checked : Depth.Structural.check cfg program prepared.representative measures = true)
+    (bits : cfg.bits ≤ 24) {store : ROM F} (valid : store.Valid)
+    {root : Message F} (graph : MemoDerivation (Depth.system cfg prepared.system) rom root)
+    (erased : MemoDerivation prepared.system rom (Depth.erase cfg root))
+    (origin : Fin erased.size → Fin graph.size) (count : erased.rows.card ≤ graph.rows.card)
+    (rows : ∀ i, (erased.node i).isNode = true → (graph.node (origin i)).isNode = true ∧
+      (erased.node i).conclusion = Depth.erase cfg (graph.node (origin i)).conclusion ∧
+      (graph.node (origin i)).conclusion.channel ∉ cfg.names)
+    (edges : ∀ i j, (erased.node (erased.target i j)).isNode = true →
+      ∃ k, origin (erased.target i j) = graph.target (origin i) k)
+    {N : Nat} (card : graph.rows.card ≤ N)
+    (characteristic : ∀ n : Nat, 0 < n → n ≤ N * 2 ^ 24 → (n : F) ≠ 0) :
+    ∃ rank : Fin erased.size × String → Nat,
+      (∀ view, rank view ≤ graph.rows.card * program.functions.length) ∧
+      (∀ caller callee, prepared.Calls program store erased caller callee →
+        rank callee < rank caller) := by
+  obtain ⟨source, acyclic⟩ := prepared.calls_acyclic certified checked bits valid graph erased
+    origin count rows edges card characteristic
+  obtain ⟨rank, hle, hfalls⟩ := CycleLength.rank_of_no_cycle source acyclic
+  have liveExact : (erased.rows ×ˢ (program.functions.map (·.name)).toFinset).card ≤
+      graph.rows.card * program.functions.length := by
+    rw [Finset.card_product]
+    exact Nat.mul_le_mul count ((List.toFinset_card_le _).trans (by simp))
+  exact ⟨rank, fun view => (hle view).trans liveExact, hfalls⟩
 
 /-- The root of a memo graph for an entry claim, read at the entry's channel, is that claim. -/
 theorem Prepared.reads_entry (prepared : Prepared artifact) {claim : Message F}
@@ -660,6 +843,52 @@ theorem Prepared.structural_memo_sound {program : Program F} {entries : List Str
   have derived := (compile_semanticModel compiled).complete_encoded evaluated arguments decoded
   exact (prepared.derives_iff selected signed).mp ((artifact.dedup_derives_iff selected).mp derived)
 
+/-- Call-depth-bounded counterpart of `Prepared.structural_memo_sound`: yields an explicit
+`ROMEvalCallN` derivation at depth `graph.rows.card * program.functions.length`. -/
+theorem Prepared.structural_memo_sound_bounded {program : Program F} {entries : List String}
+    {config : Config} {artifact : Artifact F}
+    (compiled : compile program entries config = .ok artifact) (prepared : Prepared artifact)
+    {cfg : Depth.Config} (certified : Depth.Structural.certify cfg prepared.system = true)
+    {measures : Depth.Structural.Plan}
+    (checked : Depth.Structural.check cfg program prepared.representative measures = true)
+    (bits : cfg.bits ≤ 24)
+    {rom : WidthROM F} (valid : rom.Valid) {claim : Message F} (entry : claim.channel ∈ entries)
+    (signed : Erasure.Signed artifact.system claim) (free : claim.PublicArguments program.enums)
+    {root : Message F} (rooted : Depth.erase cfg root = Erasure.message artifact.system claim)
+    (outside : root.channel ∉ cfg.names)
+    (graph : MemoDerivation (Depth.system cfg prepared.system) (Erasure.rawROM rom) root)
+    {N : Nat} (card : graph.rows.card ≤ N)
+    (characteristic : ∀ n : Nat, 0 < n → n ≤ N * 2 ^ 24 → (n : F) ≠ 0)
+    {args : List (Value F)} {result : Value F}
+    (arguments : DecodesValues program.enums claim.args args)
+    (decoded : claim.result.decode program.enums = some result) :
+    ROMEvalCallN ((Erasure.typedROM artifact.system rom).decode program.enums) program
+      (graph.rows.card * program.functions.length) claim.channel args result := by
+  have stages := compile_stages compiled
+  have selected : claim.channel ∈ artifact.entries := by simpa only [stages.2.2.1] using entry
+  have romValid : (Erasure.typedROM artifact.system rom).Valid := rom.toWireROM_valid valid _ _
+  obtain ⟨erased, origin, count, rows, edges⟩ :=
+    Depth.Structural.erase_graph certified graph outside
+  obtain ⟨rank, hbound, hfalls⟩ := prepared.calls_rank (program := program) certified checked bits
+    (WireROM.decode_valid (decls := program.enums) romValid) graph erased origin count rows edges
+    card characteristic
+  have reads := prepared.reads_entry selected signed rooted erased
+  have trusted : ∀ value ∈ args,
+      ((Erasure.typedROM artifact.system rom).decode program.enums).Provenance value := by
+    intro value member
+    have typeMember : value.type ∈ claim.args.map WireValue.type := by
+      rw [← arguments.types]
+      exact List.mem_map.mpr ⟨value, member, rfl⟩
+    obtain ⟨wire, wireMember, same⟩ := List.mem_map.mp typeMember
+    exact .of_pointerFree value
+      (Value.pointerFree_of_type (same ▸ free wire wireMember) (arguments.wellFormed value member))
+  obtain ⟨result', decoded', evaluated, _⟩ :=
+    prepared.view_sound_bounded compiled valid erased hfalls
+      (graph.rows.card * program.functions.length) (erased.root, claim.channel)
+      (hbound _) claim reads args arguments trusted
+  have same : result' = result := Option.some.inj (decoded'.symm.trans decoded)
+  exact same ▸ evaluated
+
 /-! ## The certificate of compiled circuits -/
 
 variable {source : Generic.Source F} {entries : List String}
@@ -732,5 +961,37 @@ theorem Prepared.depth_checkMemo_sound (compiled : GenericArtifact specialized)
   exact prepared.structural_memo_sound compiled.compiled circuits functions bits valid
     (claim := ⟨name, wires, output⟩) entry signed free rooted outside graph (card.trans bound)
     characteristic
+
+/-- Call-depth-bounded counterpart of `Prepared.depth_checkMemo_sound`: rows accepted by a
+grouped, activated plan over a `DepthCertified` physical circuit yield an explicit
+`ROMEvalCallN` derivation at depth `rows.length * compiled.inlined.program.functions.length`. -/
+theorem Prepared.depth_checkMemo_sound_bounded (compiled : GenericArtifact specialized)
+    (prepared : Prepared compiled.artifact) {cfg : Depth.Config}
+    (certified : Prepared.DepthCertified compiled prepared cfg) (bits : cfg.bits ≤ 24)
+    (plan : Grouping.Plan (Depth.system cfg prepared.system) id)
+    (activated : plan.WellFormedActivation)
+    {name : String} (entry : name ∈ entries) {rom : WidthROM F} (valid : rom.Valid)
+    {args : List (Value F)} {result : Value F}
+    {wires : List (WireValue F)} {output : WireValue F}
+    (signed : Erasure.Signed compiled.system ⟨name, wires, output⟩)
+    {root : Message F}
+    (rooted : Depth.erase cfg root = Erasure.message compiled.system ⟨name, wires, output⟩)
+    (outside : root.channel ∉ cfg.names)
+    {rows : List (WeightedRow F)} {N : Nat} (bound : rows.length ≤ N)
+    (characteristic : ∀ n : Nat, 0 < n → n ≤ N * 2 ^ 24 → (n : F) ≠ 0)
+    (checked : plan.checkMemo (Erasure.rawROM rom) root rows = .ok ())
+    (arguments : DecodesValues specialized.program.enums wires args)
+    (decoded : output.decode specialized.program.enums = some result) :
+    ROMEvalCallN ((Erasure.typedROM compiled.system rom).decode compiled.inlined.program.enums)
+      compiled.inlined.program
+      (rows.length * compiled.inlined.program.functions.length) name args result := by
+  obtain ⟨circuits, measures, functions⟩ := certified
+  obtain ⟨graph, card⟩ := Grouping.Plan.checkMemo_graph activated checked
+  obtain ⟨erased, _⟩ := Depth.Structural.erase_graph circuits graph outside
+  have free := prepared.entry_publicArguments compiled.compiled (claim := ⟨name, wires, output⟩)
+    entry (compiled.inlined.valid.2.2 name entry).2 signed rooted erased
+  exact (prepared.structural_memo_sound_bounded compiled.compiled circuits functions bits valid
+    (claim := ⟨name, wires, output⟩) entry signed free rooted outside graph (card.trans bound)
+    characteristic arguments decoded).mono (Nat.mul_le_mul_right _ card)
 
 end Aiur.Optimized.Physical

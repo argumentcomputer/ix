@@ -282,6 +282,40 @@ theorem Prepared.native_heap_sound {source : Generic.Source F} {entries : List S
     ((prepared.derives_iff (by simpa only [(compile_stages compiled.compiled).2.2.1] using entry) signed).mpr derived)
     arguments decoded
 
+/-- Height-preserving backward transport of a physical derivation to the typed artifact system. -/
+theorem Prepared.derives_bounded_backward {artifact : Artifact F} (prepared : Prepared artifact)
+    {rom : WidthROM F} {bound : Nat} {root : Message F} (entry : root.channel ∈ artifact.entries)
+    (signed : Erasure.Signed artifact.system root)
+    (derived : DerivesBounded prepared.system (Erasure.rawROM rom) bound
+      (Erasure.message artifact.system root)) :
+    DerivesBounded artifact.system (Erasure.typedROM artifact.system rom) bound root := by
+  have fixed := prepared.merged.certificate.entry_fixed
+    (root := Erasure.message artifact.system root) (by simpa using entry)
+  exact Erasure.derives_bounded_backward artifact.system prepared.compatible
+    (table_separated artifact) signed
+    (prepared.merged.certificate.derives_bounded_backward (by simpa only [fixed, Prepared.system] using derived))
+
+/-- Height-bounded counterpart of `Prepared.native_heap_sound`. -/
+theorem Prepared.native_heap_sound_bounded {source : Generic.Source F} {entries : List String}
+    {specialized : Generic.Specialized source entries} (compiled : GenericArtifact specialized)
+    (prepared : Prepared compiled.artifact) {name : String} (entry : name ∈ entries)
+    {rom : WidthROM F} (valid : rom.Valid) {bound : Nat}
+    {args : List (SourceValue F)} {result : Value F} {wires : List (WireValue F)} {output : WireValue F}
+    (signed : Erasure.Signed compiled.system ⟨name, wires, output⟩)
+    (derived : DerivesBounded prepared.system (Erasure.rawROM rom) bound
+      (Erasure.message compiled.system ⟨name, wires, output⟩))
+    (arguments : DecodesValues specialized.program.enums wires (entryValues args))
+    (decoded : output.decode specialized.program.enums = some result) :
+    ∃ value heap,
+      Generic.OpenSource.EvalFnBounded source.world
+        (bound * (compiled.inlined.maxExpandDepth + 1) + compiled.inlined.maxExpandDepth)
+        name args [] value heap ∧
+      Represents ((Erasure.typedROM compiled.system rom).decode specialized.program.enums) heap value result :=
+  compiled.heap_sound_bounded entry (rom.toWireROM_valid valid _ _)
+    (prepared.derives_bounded_backward
+      (by simpa only [(compile_stages compiled.compiled).2.2.1] using entry) signed derived)
+    arguments decoded
+
 def Prepared.checkMemo {artifact : Artifact F} (prepared : Prepared artifact)
     (rom : WidthROM F) (root : Message F) (rows : List (WeightedRow F)) : Except String Unit := do
   unless artifact.entries.contains root.channel do throw s!"unselected entrypoint {root.channel}"

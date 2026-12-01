@@ -322,6 +322,65 @@ theorem derives_iff (checked : Certificate source target pairs entries) {rom : W
     Derives source rom root ↔ Derives target rom (root.rename (rename pairs)) :=
   checked.ruleTranslation.derives_iff
 
+/-- Height-preserving backward transport of a derivation through chip deduplication. -/
+theorem derives_bounded_backward (checked : Certificate source target pairs entries)
+    {rom : WireROM F} {bound : Nat} {root : Message F}
+    (derived : DerivesBounded target rom bound (root.rename (rename pairs))) :
+    DerivesBounded source rom bound root := by
+  obtain ⟨tree, hbound⟩ := derived
+  have lift {message : Message F} (tree : Derivation target rom message) :
+      ∀ claim, claim.rename (rename pairs) = message →
+        DerivesBounded source rom tree.height claim := by
+    refine Derivation.rec
+      (motive_1 := fun message t => ∀ claim, claim.rename (rename pairs) = message →
+        DerivesBounded source rom t.height claim)
+      (motive_2 := fun messages ts => ∀ message ∈ messages, ∀ claim,
+        claim.rename (rename pairs) = message → DerivesBounded source rom ts.height claim)
+      ?_ ?_ ?_ ?_ tree
+    · intro chip row found valid children ih claim same
+      have names : rename pairs claim.channel = chip.name := congrArg Message.channel same
+      have selected : target.findChip? (rename pairs claim.channel) = some chip := by
+        simpa [names, target.findChip_name found] using found
+      rw [checked.lookup] at selected
+      cases original : source.findChip? claim.channel with
+      | none => simp [original] at selected
+      | some old =>
+          have shape : old.rename (rename pairs) = chip := by simpa [original] using selected
+          subst chip
+          let oldRow : Row F := { row with chip := claim.channel }
+          have validOld : old.ValidRow rom oldRow := by simpa [oldRow] using valid
+          have conclOld : old.receive oldRow = claim := by
+            have args := congrArg Message.args same
+            have result := congrArg Message.result same
+            have name := source.findChip_name original
+            cases claim with
+            | mk channel inputs output =>
+                change old.name = channel at name
+                change inputs = (old.receive oldRow).args at args
+                change output = (old.receive oldRow).result at result
+                simp only [Chip.receive, name, args, result]
+          have hprem : (old.premises oldRow).map (Message.rename (rename pairs)) =
+              (old.rename (rename pairs)).premises row := by
+            simp [oldRow]
+          have premBounded : ∀ premise ∈ old.premises oldRow,
+              DerivesBounded source rom children.height premise := by
+            intro premise member
+            exact ih (premise.rename (rename pairs))
+              (hprem ▸ List.mem_map.mpr ⟨premise, member, rfl⟩) premise rfl
+          obtain ⟨forest, hforest⟩ := derivations_bounded_iff.mpr premBounded
+          rw [← conclOld]
+          exact ⟨.node old oldRow original validOld forest, Nat.add_le_add_right hforest 1⟩
+    · intro message member claim same
+      have old : source.MapClaim claim :=
+        (checked.static_iff claim).mp (by simpa [same] using member)
+      exact ⟨.table old, Nat.zero_le _⟩
+    · simp
+    · intro _ _ _ _ head tail message member claim same
+      rcases List.mem_cons.mp member with rfl | member
+      · exact (head claim same).mono (Nat.le_max_left _ _)
+      · exact (tail message member claim same).mono (Nat.le_max_right _ _)
+  exact (lift tree root rfl).mono hbound
+
 theorem memoDerives_iff (checked : Certificate source target pairs entries) {rom : WireROM F} {root : Message F} :
     MemoDerives source rom root ↔ MemoDerives target rom (root.rename (rename pairs)) :=
   checked.ruleTranslation.memoDerives_iff (finite_fibers pairs)
