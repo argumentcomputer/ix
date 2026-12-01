@@ -15663,6 +15663,7 @@ theorem buildInlineMap_valid {world : World F} {enums : List Aiur.Generic.EnumDe
   mem nm callee hlook := by
     have hmem := mem_of_lookup_eq_some hlook
     unfold buildInlineMap at hmem
+    dsimp only at hmem
     obtain ⟨f, hf, hfm⟩ := List.mem_filterMap.mp hmem
     split at hfm
     · next hcond =>
@@ -15701,9 +15702,9 @@ private theorem inlineMapValid_filter {world : World F} {sigs : FnSigs}
           exact ih hnd.2 htl
     exact h.mem nm callee hlkOrig
 
-private theorem buildInlineMap_nodup {fns : List Fn} (hnd : (fns.map (·.name)).Nodup) :
-    ((buildInlineMap fns).map Prod.fst).Nodup := by
-  unfold buildInlineMap
+private theorem filterMap_name_nodup {p : Fn → Bool} {fns : List Fn}
+    (hnd : (fns.map (·.name)).Nodup) :
+    ((fns.filterMap fun f => if p f then some (f.name, f) else none).map Prod.fst).Nodup := by
   induction fns with
   | nil => exact .nil
   | cons f tl ih =>
@@ -15723,6 +15724,12 @@ private theorem buildInlineMap_nodup {fns : List Fn} (hnd : (fns.map (·.name)).
           exact hnd.1 (hq1 ▸ List.mem_map.mpr ⟨g, hg, rfl⟩)
         · cases hfm
       · cases hb
+
+private theorem buildInlineMap_nodup {fns : List Fn} (hnd : (fns.map (·.name)).Nodup) :
+    ((buildInlineMap fns).map Prod.fst).Nodup := by
+  unfold buildInlineMap
+  dsimp only
+  exact filterMap_name_nodup hnd
 
 private def inlineFoldStep (imap : List (String × Fn)) (st : List Fn × Nat) (f : Fn) : List Fn × Nat :=
   let imapHere := imap.filter fun p => p.1 != f.name

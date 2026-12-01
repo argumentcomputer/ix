@@ -768,6 +768,187 @@ private def inChipOptSize : Option Code → Nat
 
 end
 
+/-- Estimated column/lookup weight of one FIR RHS inside its enclosing chip.
+Calls contribute dedicated LogUp send channels and argument/result wiring;
+primitives and heap-stored constructors are heavier than copies and projections. -/
+private def rhsWeight : Rhs → Nat
+  | .call _ _ => 5
+  | .prim _ _ => 2
+  | .ctor _ _ => 2
+  | .proj _ _ _ | .arg _ => 1
+
+mutual
+
+/-- Call- and primitive-weighted AST cost remaining inside the enclosing chip
+after `TypedLower` lifts recursive join points, explicit outlining wrappers,
+and oversized non-inline join points (`b.size > 192`). -/
+private def inChipWeight : Code → Nat
+  | .bind _ r k => rhsWeight r + inChipWeight k
+  | .jp j _ isRec b k =>
+    if isRec || isOutlinedJpWrap j k || b.size > 192 then 6 + inChipWeight k
+    else 1 + inChipWeight b + inChipWeight k
+  | .case _ alts d => 2 + inChipAltsWeight alts + inChipOptWeight d
+  | .tcall _ _ => 5
+  | .jmp .. | .ret _ | .trap => 1
+
+private def inChipAltsWeight : List Alt → Nat
+  | [] => 0
+  | .mk _ b :: rest => inChipWeight b + inChipAltsWeight rest
+
+private def inChipOptWeight : Option Code → Nat
+  | none => 0
+  | some c => inChipWeight c
+
+end
+
+private def bagCount (bag : List (FunId × Nat)) (f : FunId) : Nat :=
+  match bag.find? (·.1 == f) with
+  | some (_, n) => n
+  | none => 0
+
+private def bagInc (f : FunId) : List (FunId × Nat) → List (FunId × Nat)
+  | [] => [(f, 1)]
+  | (g, n) :: rest => if g == f then (g, n + 1) :: rest else (g, n) :: bagInc f rest
+
+private def bagSetMax (f : FunId) (n : Nat) : List (FunId × Nat) → List (FunId × Nat)
+  | [] => if n == 0 then [] else [(f, n)]
+  | (g, m) :: rest =>
+    if g == f then (g, max m n) :: rest
+    else (g, m) :: bagSetMax f n rest
+
+private def bagAdd (a b : List (FunId × Nat)) : List (FunId × Nat) :=
+  a.foldl (init := b) fun acc (f, n) =>
+    let prev := bagCount acc f
+    bagSetMax f (prev + n) acc
+
+private def bagMax (a b : List (FunId × Nat)) : List (FunId × Nat) :=
+  a.foldl (init := b) fun acc (f, n) => bagSetMax f n acc
+
+private def bagTotal (bag : List (FunId × Nat)) : Nat :=
+  bag.foldl (init := 0) fun acc (_, n) => acc + n
+
+private def bagExcess (arm otherMax : List (FunId × Nat)) : Nat :=
+  arm.foldl (init := 0) fun acc (f, n) => acc + (n - bagCount otherMax f)
+
+mutual
+
+/-- Per-callee in-chip call multiplicity bag matching `Aiur.Optimized.LookupCalls`
+merging: sequential calls sum (`bagAdd`/`bagInc`), mutually exclusive `case` arms
+merge by pointwise maximum (`bagMax`), and lifted join points stop traversal. -/
+private def inChipCallBag : Code → List (FunId × Nat)
+  | .bind _ r k =>
+    let kBag := inChipCallBag k
+    match r with
+    | .call f _ => bagInc f kBag
+    | _ => kBag
+  | .jp j _ isRec b k =>
+    if isRec || isOutlinedJpWrap j k || b.size > 192 then inChipCallBag k
+    else bagAdd (inChipCallBag b) (inChipCallBag k)
+  | .case _ alts d => bagMax (inChipAltsCallBag alts) (inChipOptCallBag d)
+  | .tcall f _ => [(f, 1)]
+  | .jmp .. | .ret _ | .trap => []
+
+private def inChipAltsCallBag : List Alt → List (FunId × Nat)
+  | [] => []
+  | .mk _ b :: rest => bagMax (inChipCallBag b) (inChipAltsCallBag rest)
+
+private def inChipOptCallBag : Option Code → List (FunId × Nat)
+  | none => []
+  | some c => inChipCallBag c
+
+end
+
+/-- Identify a strictly unique multi-call outlier arm in a wide (`≥ 6`-arm) `case`
+whose outlining strictly reduces the enclosing chip's merged LogUp call slots
+(`excess ≥ 2`) while leaving all hot/light arms 1-hop in place. -/
+private def outlierArmIdx? (alts : List Alt) (d : Option Code) : Option Nat :=
+  if alts.length < 6 then none
+  else
+    let armCodes : List Code := alts.map (·.body) ++ match d with | some c => [c] | none => []
+    let bags : List (List (FunId × Nat)) := armCodes.map inChipCallBag
+    let totals : List Nat := bags.map bagTotal
+    let (maxIdx, maxTot, secondMax, lightArms) :=
+      totals.zipIdx.foldl (init := (0, 0, 0, 0)) fun (mi, mx, smx, lgt) (t, i) =>
+        let lgt' := if t ≤ 1 then lgt + 1 else lgt
+        if t > mx then (i, t, mx, lgt')
+        else if t > smx then (mi, mx, t, lgt')
+        else (mi, mx, smx, lgt')
+    if maxTot ≥ 3 && maxTot ≥ secondMax + 2 && lightArms ≥ 2 then
+      match armCodes[maxIdx]?, bags[maxIdx]? with
+      | some armCode, some armBag =>
+        if isAlreadyTrivialTail armCode then none
+        else
+          let otherMax := bags.zipIdx.foldl (init := ([] : List (FunId × Nat))) fun acc (b, i) =>
+            if i == maxIdx then acc else bagMax b acc
+          if bagExcess armBag otherMax ≥ 2 then some maxIdx else none
+      | _, _ => none
+    else none
+
+mutual
+
+private def hasMultiCallOutlierCase : Code → Bool
+  | .bind _ _ k => hasMultiCallOutlierCase k
+  | .jp _ _ _ b k => hasMultiCallOutlierCase b || hasMultiCallOutlierCase k
+  | .case _ alts d =>
+    (outlierArmIdx? alts d).isSome || hasMultiCallOutlierAlts alts || hasMultiCallOutlierOpt d
+  | .jmp .. | .ret _ | .tcall .. | .trap => false
+
+private def hasMultiCallOutlierAlts : List Alt → Bool
+  | [] => false
+  | .mk _ b :: rest => hasMultiCallOutlierCase b || hasMultiCallOutlierAlts rest
+
+private def hasMultiCallOutlierOpt : Option Code → Bool
+  | none => false
+  | some c => hasMultiCallOutlierCase c
+
+end
+
+private def outlineWeightedAltsM (minArmWeight : Nat) : List Alt → StateM (Nat × Nat) (List Alt)
+  | [] => pure []
+  | .mk k b :: rest => do
+    let bOut ←
+      if inChipWeight b > minArmWeight && !isAlreadyTrivialTail b then
+        let (nextJ, cnt) ← get
+        set (nextJ + 1, cnt + 1)
+        pure (.jp nextJ [] false b (.jmp nextJ []))
+      else pure b
+    return .mk k bOut :: (← outlineWeightedAltsM minArmWeight rest)
+
+private def outlineWeightedOptM (minArmWeight : Nat) : Option Code → StateM (Nat × Nat) (Option Code)
+  | none => pure none
+  | some c => do
+    if inChipWeight c > minArmWeight && !isAlreadyTrivialTail c then
+      let (nextJ, cnt) ← get
+      set (nextJ + 1, cnt + 1)
+      pure (some (.jp nextJ [] false c (.jmp nextJ [])))
+    else pure (some c)
+
+private def outlineAltAtM (idx : Nat) : List Alt → StateM (Nat × Nat) (List Alt)
+  | [] => pure []
+  | .mk k b :: rest => do
+    match idx with
+    | 0 =>
+      if !isAlreadyTrivialTail b then
+        let (nextJ, cnt) ← get
+        set (nextJ + 1, cnt + 1)
+        return .mk k (.jp nextJ [] false b (.jmp nextJ [])) :: rest
+      else return .mk k b :: rest
+    | i + 1 => return .mk k b :: (← outlineAltAtM i rest)
+
+private def outlineAtIdxM (idx : Nat) (alts : List Alt) (d : Option Code) :
+    StateM (Nat × Nat) (List Alt × Option Code) := do
+  if idx < alts.length then
+    return (← outlineAltAtM idx alts, d)
+  else
+    match d with
+    | some c =>
+      if !isAlreadyTrivialTail c then
+        let (nextJ, cnt) ← get
+        set (nextJ + 1, cnt + 1)
+        return (alts, some (.jp nextJ [] false c (.jmp nextJ [])))
+      else return (alts, some c)
+    | none => return (alts, none)
+
 private def outlineHeavyAltsM (minArmSize : Nat) : List Alt → StateM (Nat × Nat) (List Alt)
   | [] => pure []
   | .mk k b :: rest => do
@@ -848,14 +1029,14 @@ private def splitCodeM (coldMinSize autoSplitFunSize maxCaseAlts maxChunkNodes :
         let armSizes := alts.map (fun a => a.body.size) ++ match d with | some c => [c.size] | none => []
         armSizes.any (· ≤ coldMinSize) && armSizes.any (· > coldMinSize)
       else false
-    let caseWeight := 2 + inChipAltsSize alts1 + inChipOptSize d1
+    let caseWeight := 2 + inChipAltsWeight alts1 + inChipOptWeight d1
     let autoOutline := autoSplit && caseWeight > 240
     let hotMax := min coldMinSize 28
     -- Hot-first arm partitioning (explicit `@[circuit_split_fastpath]` only): when a mixed
     -- case (≥ 4 arms, unique keys) has both lightweight hot arms (≤ hotMax) and ≥ 2 heavy
     -- cold arms (> hotMax), keep only the hot arms in the narrow fast-path dispatcher and
     -- fold all cold arms behind one `.jp` fallback chip. Auto-split functions use direct
-    -- 1-hop `outlineHeavyAltsM` below to avoid 2-hop (`fn → coldJ → armJ`) dispatch rows.
+    -- 1-hop `outlineWeightedAltsM` below to avoid 2-hop (`fn → coldJ → armJ`) dispatch rows.
     if explicitOutline && alts1.length ≥ 4 && altsKeysNodup alts1 then
       let hotAlts := alts1.filter fun a => inChipSize a.body ≤ hotMax
       let coldAlts := alts1.filter fun a => inChipSize a.body > hotMax
@@ -883,13 +1064,20 @@ private def splitCodeM (coldMinSize autoSplitFunSize maxCaseAlts maxChunkNodes :
             return .case x hotAlts coldWrap
         else
           return .case x hotAlts coldWrap
-    let minArm := if explicitOutline then min coldMinSize 40 else 112
-    let alts2 ←
-      if explicitOutline || autoOutline then outlineHeavyAltsM minArm alts1
-      else pure alts1
-    let d2 ←
-      if explicitOutline || autoOutline then outlineHeavyOptM minArm d1
-      else pure d1
+    let minArm := if explicitOutline then min coldMinSize 40 else 120
+    let (alts2, d2) ←
+      if explicitOutline then do
+        let a' ← outlineHeavyAltsM minArm alts1
+        let d' ← outlineHeavyOptM minArm d1
+        pure (a', d')
+      else if autoOutline then do
+        let a' ← outlineWeightedAltsM minArm alts1
+        let d' ← outlineWeightedOptM minArm d1
+        pure (a', d')
+      else
+        match outlierArmIdx? alts1 d1 with
+        | some idx => outlineAtIdxM idx alts1 d1
+        | none => pure (alts1, d1)
     let totalAltsWeight := inChipAltsSize alts2
     if alts2.length > maxCaseAlts || (autoSplit && alts2.length > 2 && totalAltsWeight > maxChunkNodes) then
       let chunks := chunkAlts maxCaseAlts maxChunkNodes alts2
@@ -931,7 +1119,8 @@ def runSplitFastpath (P : Program) (sched : Schedule.CircuitSchedule)
   let targets := P.funList.filter fun (fid, fd) =>
     let fs := sched.forFun fid
     fs.intrinsic.isNone &&
-      (fs.splitFastpath || fd.body.size > autoSplitFunSize || maxCaseAltsCode fd.body > maxCaseAlts)
+      (fs.splitFastpath || fd.body.size > autoSplitFunSize ||
+        maxCaseAltsCode fd.body > maxCaseAlts || hasMultiCallOutlierCase fd.body)
   if targets.isEmpty then (P, 0)
   else
     let (funs', totalOutlined) := targets.foldl (init := (P.funs, 0)) fun (m, tot) (fid, fd) =>
