@@ -1,0 +1,1979 @@
+import Ix.Cert.Aggr.EndToEnd
+import Ix.Cert.Aggr.Security128Audit
+import Ix.Cert.Aggr.MonolithicRom
+import Ix.Cert.MultiStark.VerifierRefinement.Batch
+import Ix.Aggr.Protocol
+
+/-! # Compiled-Leaf Aggregation Soundness & 128-Bit Static Cap Audit (`Ix.Cert.Aggr.CompiledLeaf`)
+
+Provides the compiled-leaf aggregation soundness instance and static 128-bit verifying-key
+shape/tensor-cap checker for compiled `IxVM` leaves feeding into the 19-shape recursive
+aggregator (`MultiStark::ix_aggr`):
+
+1. **Compiled-Leaf Public-Claim & VK-Pinning Interface:**
+   - Exact 10-word leaf public-claim encoding `[1, verifyIdx, d0..d7]` (`compiledLeafClaimWords`,
+     matching `MultiStark/Modules/Aggregation.lean`) and 18-word recursive child encoding
+     `[1, aggrIdx, allowed0..7, out0..7]` (`recursiveAggrClaimWords`);
+   - Parametric leaf VK pinning supporting both the 80-byte dynamic allowed-blob mode
+     (`CompiledLeafVkMode.dynamicAllowed`) and the compiled fixed-leaf-VK mode
+     (`CompiledLeafVkMode.fixedLeafVk`), together with tree-wide leaf VK pinning
+     (`CompiledLeafVkPinned`) over all kind-0 leaves in an `AcceptedAggrTree`;
+   - Backend-agnostic compiled-leaf soundness interface (`CompiledLeafAccepted`,
+     `CompiledLeafSound`) completely independent of hand-written `IxVM.F` call traces or
+     `IxVM.Refinement.View`.
+
+2. **Compiled-Leaf Conditional-Shard Partition Composition & Set-Theoretic Models:**
+   - Closed conditional-shard DAG partition (`CompiledClosedPartition`) and partition coherence
+     interface (`CompiledPartitionCoherence`) discharging into concrete `Ix.Kernel.Model W env`
+     existence, semantic consistency (`Ix.Kernel.Consistent env`, no `False`), and constant
+     inhabitation in every `Ix.Kernel.SetTheory W`.
+
+3. **Concrete `Aggr.AggrSemantics` Instance & `EndToEnd` / `MonolithicRom` Bridges:**
+   - Full `compiledLeafAggrSemantics` instantiating all fields and all 6 semantic laws of
+     `_root_.Aggr.AggrSemantics` across all 19 aggregation shapes (`0..18`), `A7` axiom sets,
+     Shape 17 `DynamicLinkStatement`, Shape 18 Mode 2 (`@Eq` `Claim.check`) & Mode 3a
+     (`LinkedCircuitEntry`), and `kResidualMonoid` range-sum batch balance;
+   - Instantiations of `aggregated_root_sound`, `aggregated_root_sound_of_lowered`,
+     `aggregated_root_sound_of_certifri`, `aggregated_root_checkEnv_sound`,
+     `aggregated_root_linked_checkEnv_sound`, `aggregated_root_catalog_sound`,
+     `aggregated_root_dynamicLink_sound`, `compiledLeaf_aggregated_root_sharded_model`, and
+     `compiledLeaf_monolithic_sponge_aggrTree_rom_sound` (`c = 3 / 2`, zero `-log₂ M` penalty).
+
+4. **Compiled-Leaf 128-Bit Profile & Static VK Tensor-Cap Discharge:**
+   - Static VK upper bounds (`compiledLeafStaticMaxWidth`, `compiledLeafStaticMaxOpenings`,
+     `compiledLeafStaticTensorCapOk`) with a proved static-to-dynamic discharge theorem
+     (`shardTensorChallengeCapOk_of_staticTensorCap`) and zero-residual batch refinement
+     (`verifyBatch_refines_verifyBatchTensor_of_staticTensorCap`,
+     `verifyBatchBytes_refines_verifyBatchTensor_of_staticTensorCap`,
+     `compiledLeaf_tree_children_refine_verifyBatchTensor`), upgrading every child proof's
+     `verifyBatchBytes = true` directly to `CertiFri.Stark.verifyBatchTensor = true` whenever
+     the pinned VK passes the static tensor-cap check;
+   - Full `CompiledLeaf128CapCheck` (64-byte profile) and `CompiledLeafClassical128CapCheck`
+     (32-byte production `BLAKE3-256` profile) combining `SecurityEnvelope128Ok`, `checkSystem`,
+     `compiledLeafStaticTensorCapOk`, and `u16` wire headroom (`compiledLeafWireU16Ok`), plus
+     constructive positive and negative controls and `#guard_msgs` axiom pins.
+
+Zero `sorry`, zero `native_decide`, zero `bv_decide`, standard axioms only.
+-/
+
+set_option autoImplicit false
+
+universe u
+
+namespace Ix.Cert.Aggr.CompiledLeaf
+
+open Aiur Aiur.Circuit Aiur.Optimized Aiur.Optimized.Grouping
+open CertiFri CertiFri.P3
+open CertiFri.Oracle CertiFri.Oracle.OracleComp
+open Ix.Cert.MultiStark
+open Ix.Cert.MultiStark.Security128
+open Ix.Cert.MultiStarkRefinement
+open Ix.Cert.Aggr
+open Ix.Cert.Aggr.Security128
+open Ix.Cert.Aggr.MonolithicRom
+open Ix.DynamicLink
+open _root_.Aggr
+
+/-! ## 1. Compiled-Leaf Public-Claim Layout, VK Pinning, and Soundness Interface -/
+
+/-- Pack a 32-byte `Address` digest into 8 little-endian 32-bit `Goldilocks` field elements,
+matching `Blake3::pack_digest` and `Ix.Cert.MultiStarkRefinement.packDigest8`. -/
+def packDigest8F (a : Address) : Array F :=
+  (Array.range 8).map fun i =>
+    let b (k : Nat) : Nat := (a.hash.data.getD k 0).toNat
+    Goldilocks.ofUInt64 (UInt64.ofNat
+      (b (4 * i) + 256 * b (4 * i + 1) + 65536 * b (4 * i + 2) + 16777216 * b (4 * i + 3)))
+
+/-- Exact 10-word public claim exposed by a compiled leaf proof (`kind = 0`):
+`[1, verifyIdx, d0, d1, d2, d3, d4, d5, d6, d7]` (channel `1`, entrypoint index `verifyIdx`,
+8 packed-4-LE-byte digest words of the claim bytes). Matches `Aggregation::aggr_child_check_env_digest`. -/
+def compiledLeafClaimWords (verifyIdx : Nat) (claimDigest : Address) : Array F :=
+  #[Goldilocks.one, Goldilocks.ofUInt64 (UInt64.ofNat verifyIdx)] ++ packDigest8F claimDigest
+
+/-- Exact 18-word public claim exposed by a recursive `ix_aggr` child proof (`kind = 1`):
+`[1, aggrIdx, allowed0..7, out0..7]`. Matches `Aggregation::aggr_child_check_env_digest`. -/
+def recursiveAggrClaimWords (aggrIdx : Nat) (allowedDigest outClaimDigest : Address) : Array F :=
+  #[Goldilocks.one, Goldilocks.ofUInt64 (UInt64.ofNat aggrIdx)] ++
+    packDigest8F allowedDigest ++ packDigest8F outClaimDigest
+
+theorem packDigest8F_size (a : Address) : (packDigest8F a).size = 8 := by
+  simp [packDigest8F]
+
+theorem compiledLeafClaimWords_size (verifyIdx : Nat) (claimDigest : Address) :
+    (compiledLeafClaimWords verifyIdx claimDigest).size = 10 := by
+  simp [compiledLeafClaimWords, packDigest8F_size]
+
+theorem compiledLeafClaimWords_channel (verifyIdx : Nat) (claimDigest : Address) :
+    (compiledLeafClaimWords verifyIdx claimDigest)[0]? = some Goldilocks.one := by
+  simp [compiledLeafClaimWords]
+
+theorem compiledLeafClaimWords_entryIdx (verifyIdx : Nat) (claimDigest : Address) :
+    (compiledLeafClaimWords verifyIdx claimDigest)[1]? =
+      some (Goldilocks.ofUInt64 (UInt64.ofNat verifyIdx)) := by
+  simp [compiledLeafClaimWords]
+
+theorem recursiveAggrClaimWords_size (aggrIdx : Nat) (allowedDigest outClaimDigest : Address) :
+    (recursiveAggrClaimWords aggrIdx allowedDigest outClaimDigest).size = 18 := by
+  simp [recursiveAggrClaimWords, packDigest8F_size]
+
+/-- How the aggregator commits to the compiled leaf verifying key:
+- `dynamicAllowed`: standard 80-byte allowed-identity blob committing to both the compiled leaf VK
+  digest (`verifyIdx`) and the recursive aggregator VK digest (`aggrIdx`);
+- `fixedLeafVk`: leaf VK compiled directly into the aggregator circuit (no dynamic leaf VK
+  deserialization, same 10-word public-claim interface). -/
+inductive CompiledLeafVkMode where
+  | dynamicAllowed (aggrVkDigest : Address) (aggrIdx : Nat)
+  | fixedLeafVk
+  deriving DecidableEq, Repr
+
+/-- Configuration identifying a compiled `IxVM` leaf system accepted by `MultiStark::ix_aggr`. -/
+structure CompiledLeafConfig where
+  /-- Canonical `Address.blake3Pure` digest of the compiled leaf `StarkSystem` wire bytes. -/
+  vkDigest : Address
+  /-- Entrypoint index of the compiled `verify_claim` circuit in the leaf system. -/
+  verifyIdx : Nat
+  /-- Dynamic allowed-blob or fixed-leaf-VK pinning mode. -/
+  vkMode : CompiledLeafVkMode
+  deriving DecidableEq, Repr
+
+/-- The 80-byte allowed identity blob when operating in dynamic-VK mode (`none` for fixed-leaf-VK). -/
+def CompiledLeafConfig.allowedBlobBytes? (cfg : CompiledLeafConfig) : Option ByteArray :=
+  match cfg.vkMode with
+  | .dynamicAllowed aggrVkDigest aggrIdx =>
+    some (_root_.Aggr.allowedOfDigests cfg.vkDigest.hash cfg.verifyIdx aggrVkDigest.hash aggrIdx)
+  | .fixedLeafVk => none
+
+/-- A `vkBytes` blob matches `cfg` iff its canonical BLAKE3 digest equals `cfg.vkDigest`. -/
+def CompiledLeafConfig.matchesChildVk (cfg : CompiledLeafConfig) (vkBytes : ByteArray) : Prop :=
+  Address.blake3Pure vkBytes = cfg.vkDigest
+
+/-- A `claimsBytes` blob matches `cfg` on `claimDigest` iff it decodes to the singleton 10-word
+public claim `#[compiledLeafClaimWords cfg.verifyIdx claimDigest]`. -/
+def CompiledLeafConfig.matchesChildClaim (cfg : CompiledLeafConfig) (claimDigest : Address)
+    (claimsBytes : ByteArray) : Prop :=
+  decodeClaims claimsBytes = .ok #[compiledLeafClaimWords cfg.verifyIdx claimDigest]
+
+/-- A `VerifiedChildProof` is a compiled-leaf proof matching `cfg` on `claimDigest`. -/
+def CompiledLeafConfig.leafProofMatches (cfg : CompiledLeafConfig) (vp : VerifiedChildProof)
+    (claimDigest : Address) : Prop :=
+  cfg.matchesChildVk vp.vkBytes ∧ cfg.matchesChildClaim claimDigest vp.claimsBytes
+
+/-- Collect every kind-0 (compiled IxVM leaf) `VerifiedChildProof` occurring in an
+`AcceptedAggrTree` (all base leaves `.leaf`, `.bindingLeaf`, `.evalDischargerLeaf`, every
+kind-0 child of `.wrap`/`.pairFlat`/`.pairStructural`/`.dischargeBinding`, and every Shape 10
+`.rangeLeaf` shard proof). -/
+def leafChildProofs
+    {sem : AggrSemantics Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
+    {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
+      (Address → Prop) → (EvalAssumption → Prop) → Prop}
+    {stmt : AggrNodeStmt Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry} :
+    AcceptedAggrTree sem batchClaim stmt → List VerifiedChildProof
+  | .leaf vp _ => [vp]
+  | .bindingLeaf vp _ => [vp]
+  | .evalDischargerLeaf vp _ => [vp]
+  | .wrap isAggr vp t => (if isAggr then [] else [vp]) ++ leafChildProofs t
+  | .pairFlat lAggr rAggr _ vpL vpR tL tR _ _ =>
+      (if lAggr then [] else [vpL]) ++ (if rAggr then [] else [vpR]) ++
+        leafChildProofs tL ++ leafChildProofs tR
+  | .pairStructural lAggr rAggr _ vpL vpR tL tR _ _ =>
+      (if lAggr then [] else [vpL]) ++ (if rAggr then [] else [vpR]) ++
+        leafChildProofs tL ++ leafChildProofs tR
+  | .rangeLeaf shardProofs _ _ => shardProofs
+  | .rangeJoin _ _ tL tR => leafChildProofs tL ++ leafChildProofs tR
+  | .rangeRoot _ _ t _ _ => leafChildProofs t
+  | .dischargeBinding isAggr vpC _ tC tB =>
+      (if isAggr then [] else [vpC]) ++ leafChildProofs tC ++ leafChildProofs tB
+  | .crossBinding _ _ tL tR _ _ _ _ _ _ => leafChildProofs tL ++ leafChildProofs tR
+  | .catalogJoin _ _ tL tR _ _ _ => leafChildProofs tL ++ leafChildProofs tR
+  | .dynamicLink _ _ _ _ _ _ _ _ => []
+  | .dischargeEvalStep _ _ _ tC tD _ _ => leafChildProofs tC ++ leafChildProofs tD
+  | .dischargeEvalAll _ _ _ tC tD _ _ => leafChildProofs tC ++ leafChildProofs tD
+  | .dischargeEvalLinkedFinal _ _ _ tC tD _ _ => leafChildProofs tC ++ leafChildProofs tD
+  | .dischargeEvalViaDynamicLink _ _ _ tC tDL _ _ _ => leafChildProofs tC ++ leafChildProofs tDL
+
+/-- Every kind-0 leaf child proof collected by `leafChildProofs` is contained in `t.childProofs`. -/
+theorem leafChildProofs_subset_childProofs
+    {sem : AggrSemantics Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
+    {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
+      (Address → Prop) → (EvalAssumption → Prop) → Prop}
+    {stmt : AggrNodeStmt Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
+    (t : AcceptedAggrTree sem batchClaim stmt) :
+    ∀ {vp}, vp ∈ leafChildProofs t → vp ∈ t.childProofs := by
+  induction t with
+  | leaf vp _ => intro _ h; exact h
+  | bindingLeaf vp _ => intro _ h; exact h
+  | evalDischargerLeaf vp _ => intro _ h; exact h
+  | wrap isAggr vp t ih =>
+    intro x hx
+    simp only [leafChildProofs, AcceptedAggrTree.childProofs, List.mem_append, List.mem_cons] at hx ⊢
+    cases isAggr
+    · simp only [Bool.false_eq_true, ↓reduceIte, List.mem_singleton] at hx
+      rcases hx with rfl | ht
+      · exact Or.inl rfl
+      · exact Or.inr (ih ht)
+    · simp only [↓reduceIte, List.not_mem_nil, false_or] at hx
+      exact Or.inr (ih hx)
+  | pairFlat lAggr rAggr _ vpL vpR tL tR _ _ ihL ihR =>
+    intro x hx
+    simp only [leafChildProofs, AcceptedAggrTree.childProofs, List.mem_append, List.mem_cons] at hx ⊢
+    rcases hx with ((hL | hR) | htL) | htR
+    · cases lAggr <;> simp at hL
+      exact Or.inl hL
+    · cases rAggr <;> simp at hR
+      exact Or.inr (Or.inl hR)
+    · exact Or.inr (Or.inr (Or.inl (ihL htL)))
+    · exact Or.inr (Or.inr (Or.inr (ihR htR)))
+  | pairStructural lAggr rAggr _ vpL vpR tL tR _ _ ihL ihR =>
+    intro x hx
+    simp only [leafChildProofs, AcceptedAggrTree.childProofs, List.mem_append, List.mem_cons] at hx ⊢
+    rcases hx with ((hL | hR) | htL) | htR
+    · cases lAggr <;> simp at hL
+      exact Or.inl hL
+    · cases rAggr <;> simp at hR
+      exact Or.inr (Or.inl hR)
+    · exact Or.inr (Or.inr (Or.inl (ihL htL)))
+    · exact Or.inr (Or.inr (Or.inr (ihR htR)))
+  | rangeLeaf shardProofs _ _ => intro _ h; exact h
+  | rangeJoin _ _ tL tR ihL ihR =>
+    intro x hx
+    simp only [leafChildProofs, AcceptedAggrTree.childProofs, List.mem_append, List.mem_cons] at hx ⊢
+    rcases hx with hL | hR
+    · exact Or.inr (Or.inr (Or.inl (ihL hL)))
+    · exact Or.inr (Or.inr (Or.inr (ihR hR)))
+  | rangeRoot _ _ t _ _ ih =>
+    intro x hx
+    exact List.mem_cons_of_mem _ (ih hx)
+  | dischargeBinding isAggr vpC _ tC tB ihC ihB =>
+    intro x hx
+    simp only [leafChildProofs, AcceptedAggrTree.childProofs, List.mem_append, List.mem_cons] at hx ⊢
+    rcases hx with (hC | htC) | htB
+    · cases isAggr <;> simp at hC
+      exact Or.inl hC
+    · exact Or.inr (Or.inr (Or.inl (ihC htC)))
+    · exact Or.inr (Or.inr (Or.inr (ihB htB)))
+  | crossBinding _ _ tL tR _ _ _ _ _ _ ihL ihR =>
+    intro x hx
+    simp only [leafChildProofs, AcceptedAggrTree.childProofs, List.mem_append, List.mem_cons] at hx ⊢
+    rcases hx with hL | hR
+    · exact Or.inr (Or.inr (Or.inl (ihL hL)))
+    · exact Or.inr (Or.inr (Or.inr (ihR hR)))
+  | catalogJoin _ _ tL tR _ _ _ ihL ihR =>
+    intro x hx
+    simp only [leafChildProofs, AcceptedAggrTree.childProofs, List.mem_append, List.mem_cons] at hx ⊢
+    rcases hx with hL | hR
+    · exact Or.inr (Or.inr (Or.inl (ihL hL)))
+    · exact Or.inr (Or.inr (Or.inr (ihR hR)))
+  | dynamicLink _ _ _ _ _ _ _ _ =>
+    intro _ hx; nomatch hx
+  | dischargeEvalStep _ _ _ tC tD _ _ ihC ihD =>
+    intro x hx
+    simp only [leafChildProofs, AcceptedAggrTree.childProofs, List.mem_append, List.mem_cons] at hx ⊢
+    rcases hx with hC | hD
+    · exact Or.inr (Or.inr (Or.inl (ihC hC)))
+    · exact Or.inr (Or.inr (Or.inr (ihD hD)))
+  | dischargeEvalAll _ _ _ tC tD _ _ ihC ihD =>
+    intro x hx
+    simp only [leafChildProofs, AcceptedAggrTree.childProofs, List.mem_append, List.mem_cons] at hx ⊢
+    rcases hx with hC | hD
+    · exact Or.inr (Or.inr (Or.inl (ihC hC)))
+    · exact Or.inr (Or.inr (Or.inr (ihD hD)))
+  | dischargeEvalLinkedFinal _ _ _ tC tD _ _ ihC ihD =>
+    intro x hx
+    simp only [leafChildProofs, AcceptedAggrTree.childProofs, List.mem_append, List.mem_cons] at hx ⊢
+    rcases hx with hC | hD
+    · exact Or.inr (Or.inr (Or.inl (ihC hC)))
+    · exact Or.inr (Or.inr (Or.inr (ihD hD)))
+  | dischargeEvalViaDynamicLink _ _ _ tC tDL _ _ _ ihC ihDL =>
+    intro x hx
+    simp only [leafChildProofs, AcceptedAggrTree.childProofs, List.mem_append, List.mem_cons] at hx ⊢
+    rcases hx with hC | hDL
+    · exact Or.inr (Or.inr (Or.inl (ihC hC)))
+    · exact Or.inr (Or.inr (Or.inr (ihDL hDL)))
+
+/-- Every kind-0 leaf child proof in `t` is pinned to the compiled leaf VK digest `cfg.vkDigest`
+(covering both dynamic allowed-blob pinning and compiled fixed-leaf-VK pinning). -/
+def CompiledLeafVkPinned (cfg : CompiledLeafConfig)
+    {sem : AggrSemantics Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
+    {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
+      (Address → Prop) → (EvalAssumption → Prop) → Prop}
+    {stmt : AggrNodeStmt Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
+    (t : AcceptedAggrTree sem batchClaim stmt) : Prop :=
+  ∀ vp ∈ leafChildProofs t, cfg.matchesChildVk vp.vkBytes
+
+/-- Out-of-circuit Multi-STARK batch acceptance of a compiled leaf proof matching `cfg` on
+public claim digest `claimDigest`. Completely independent of hand-written `IxVM.F` call traces. -/
+def CompiledLeafAccepted (cfg : CompiledLeafConfig) (claimDigest : Address) : Prop :=
+  ∃ (vkBytes claimsBytes proofBytes : ByteArray),
+    cfg.matchesChildVk vkBytes ∧
+    cfg.matchesChildClaim claimDigest claimsBytes ∧
+    verifyBatchBytes vkBytes claimsBytes proofBytes = true
+
+/-- Any pinned kind-0 leaf child proof in a collision-free `AcceptedAggrTree` yields
+`CompiledLeafAccepted cfg claimDigest`. -/
+theorem compiledLeafAccepted_of_tree_leaf
+    {cfg : CompiledLeafConfig}
+    {sem : AggrSemantics Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
+    {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
+      (Address → Prop) → (EvalAssumption → Prop) → Prop}
+    {stmt : AggrNodeStmt Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
+    (t : AcceptedAggrTree sem batchClaim stmt)
+    (hPin : CompiledLeafVkPinned cfg t)
+    (hNoCol : ¬ t.HasTreeCollision)
+    {vp : VerifiedChildProof} {claimDigest : Address}
+    (hMem : vp ∈ leafChildProofs t)
+    (hClaim : cfg.matchesChildClaim claimDigest vp.claimsBytes) :
+    CompiledLeafAccepted cfg claimDigest := by
+  obtain ⟨_, hChildOk⟩ := acceptedAggrTree_refines_derivation19 t
+  rcases hChildOk with hCol | hAll
+  · exact False.elim (hNoCol hCol)
+  · obtain ⟨proofBytes, hv⟩ := hAll vp (leafChildProofs_subset_childProofs t hMem)
+    exact ⟨vp.vkBytes, vp.claimsBytes, proofBytes, hPin vp hMem, hClaim, hv⟩
+
+/-- **Backend-Agnostic Compiled-Leaf Soundness Interface (`CompiledLeafSound`):**
+Abstracts the soundness theorem of any compiled `IxVM` leaf system identified by `cfg`:
+whenever a proof matching `cfg` on `claimDigest = Address.blake3Pure claimBytes` is accepted
+by `verifyBatchBytes` and `claimBytes` decodes to `c : Ix.Claim`, either a concrete hash
+collision occurred (`Collision`) or the semantic leaf verdict `Verdict claimDigest claimBytes c`
+holds. Zero coupling to `IxVM.F` call traces or `IxVM.Refinement.View`. -/
+structure CompiledLeafSound (cfg : CompiledLeafConfig)
+    (Verdict : Address → ByteArray → Ix.Claim → Prop) : Prop where
+  Collision : Prop
+  sound : ∀ (claimDigest : Address) (claimBytes : ByteArray) (c : Ix.Claim),
+    CompiledLeafAccepted cfg claimDigest →
+    Address.blake3Pure claimBytes = claimDigest →
+    Ix.Claim.de claimBytes = .ok c →
+    Collision ∨ Verdict claimDigest claimBytes c
+
+/-! ## 2. Compiled-Leaf Conditional-Shard Partition & Set-Theoretic Model Conclusion -/
+
+/-- One compiled-leaf conditional shard entry in a closed DAG partition. -/
+structure CompiledShardEntry where
+  claimBytes : ByteArray
+  claim : Ix.Claim
+  seeds : List Address
+  asms : List Address
+
+/-- Canonical BLAKE3 claim digest of a compiled shard entry. -/
+def CompiledShardEntry.claimDigest (e : CompiledShardEntry) : Address :=
+  Address.blake3Pure e.claimBytes
+
+/-- Union of all claimed subject seeds across a compiled shard partition. -/
+def CompiledShardEntry.allSeeds (entries : List CompiledShardEntry) : List Address :=
+  entries.flatMap (·.seeds)
+
+/-- Union of all assumed leaves across a compiled shard partition. -/
+def CompiledShardEntry.allAsms (entries : List CompiledShardEntry) : List Address :=
+  entries.flatMap (·.asms)
+
+/-- All serialized shard claim bytes across a compiled shard partition. -/
+def CompiledShardEntry.allBytes (entries : List CompiledShardEntry) : List ByteArray :=
+  entries.map (·.claimBytes)
+
+/-- **Closed Conditional-Shard DAG Partition for Compiled Leaves (`CompiledClosedPartition`):**
+Compiled-leaf analogue of `Ix.Cert.Aggr.ClosedShardPartition`:
+1. An accepted compiled-leaf `binding` claim establishing `bindingSpec` / `b`;
+2. Every shard entry decodes to an in-scope conditional typing claim (`check` or `checkEnv`,
+   no user axioms, no literal class, uniform validation mode `assumed`) under binding `b` and is
+   accepted by the compiled leaf verifier (`CompiledLeafAccepted cfg e.claimDigest`);
+3. **Topological DAG discharge closure:** every assumed leaf `x ∈ entries[k].asms` is claimed
+   as a seed of some strictly earlier shard `j < k`. -/
+structure CompiledClosedPartition (cfg : CompiledLeafConfig) (b : Address) (assumed : Bool)
+    (entries : List CompiledShardEntry) : Prop where
+  bindingBytes : ByteArray
+  bindingSpec : Address
+  binding_de : Ix.Claim.de bindingBytes = .ok (.binding bindingSpec b)
+  binding_accepted : CompiledLeafAccepted cfg (Address.blake3Pure bindingBytes)
+  entries_valid : ∀ e ∈ entries,
+    Ix.Claim.de e.claimBytes = .ok e.claim ∧
+    InScopeConditionalTyping assumed e.claim ∧
+    (∃ ctx, e.claim.context? = some ctx ∧ ctx.binding = b) ∧
+    CompiledLeafAccepted cfg e.claimDigest
+  dag_closed : ∀ (k : Nat) (hk : k < entries.length),
+    ∀ x ∈ entries[k].asms, ∃ j, j < k ∧ x ∈ entries[j].seeds
+
+/-- Canonical seed coverage predicate: `env` contains a constant named `keyOf s`. -/
+def CompiledSeedInEnv (keyOf : Address → Ix.Kernel.Key .anon)
+    (env : Ix.Kernel.Env .anon) (s : Address) : Prop :=
+  ∃ ci ∈ env.consts, ci.name = keyOf s
+
+/-- **Compiled-Leaf Set-Theoretic Model Conclusion (`CompiledLeafKernelModel`):**
+States that there exists a kernel environment `env : Ix.Kernel.Env .anon` covering every seed
+in `seeds` under `CoversSeed` such that `env` admits a genuine `Ix.Kernel.Model W env` in
+EVERY `Ix.Kernel.SetTheory W` (universe `u`), is semantically consistent (`Ix.Kernel.Consistent env`,
+so no constant in `env.consts` has type `False`), and every stored constant's type is inhabited
+in every model! -/
+structure CompiledLeafKernelModel
+    (CoversSeed : Ix.Kernel.Env .anon → Address → Prop) (seeds : List Address) : Prop where
+  env : Ix.Kernel.Env .anon
+  covers : ∀ s ∈ seeds, CoversSeed env s
+  models : ∀ (W : Type u) [Ix.Kernel.SetTheory W], Nonempty (Ix.Kernel.Model W env)
+
+/-- Every `CompiledLeafKernelModel` implies `Ix.Kernel.Consistent` (no constant in `env.consts`
+has type `False`) in any `SetTheory W`. -/
+theorem CompiledLeafKernelModel.consistent (W : Type u) [Ix.Kernel.SetTheory W]
+    {CoversSeed : Ix.Kernel.Env .anon → Address → Prop} {seeds : List Address}
+    (h : CompiledLeafKernelModel.{u} CoversSeed seeds) :
+    Ix.Kernel.Consistent h.env :=
+  Ix.Kernel.consistent_of_model W (h.models W)
+
+/-- Every constant stored in the environment of a `CompiledLeafKernelModel` has an inhabited type
+at every level and variable assignment in every `Ix.Kernel.Model W h.env`. -/
+theorem CompiledLeafKernelModel.consts_inhabited (W : Type u) [Ix.Kernel.SetTheory W]
+    {CoversSeed : Ix.Kernel.Env .anon → Address → Prop} {seeds : List Address}
+    (h : CompiledLeafKernelModel.{u} CoversSeed seeds) :
+    ∃ M : Ix.Kernel.Model W h.env,
+      ∀ ci ∈ h.env.consts, ∀ (φ : Ix.Kernel.LevelParam → Nat) (ρ : Ix.Kernel.BVarIdx → W),
+        ∃ T, Ix.Kernel.Denotes M.cval h.env φ ρ ci.toConstantVal.type T ∧
+          Ix.Kernel.SetTheory.mem (M.cval ci.name φ) T := by
+  obtain ⟨M⟩ := h.models W
+  exact ⟨M, fun ci hci φ ρ => M.mem ci hci φ ρ⟩
+
+/-- **Compiled-Leaf Partition Coherence Interface (`CompiledPartitionCoherence`):**
+Glues per-shard compiled-leaf verdicts across a closed conditional-shard DAG partition (plus
+the verified `binding` verdict at `b`) into a single unified `CompiledLeafKernelModel.{u}` over
+the union of all shards' claimed seeds (or a concrete hash collision). -/
+structure CompiledPartitionCoherence
+    (Verdict : Address → ByteArray → Ix.Claim → Prop)
+    (CoversSeed : Ix.Kernel.Env .anon → Address → Prop)
+    (b : Address) (assumed : Bool) (entries : List CompiledShardEntry) : Prop where
+  CoherenceCollision : Prop
+  glue :
+    ∀ (bindingBytes : ByteArray) (bindingSpec : Address),
+      Ix.Claim.de bindingBytes = .ok (.binding bindingSpec b) →
+      Verdict (Address.blake3Pure bindingBytes) bindingBytes (.binding bindingSpec b) →
+      (∀ e ∈ entries,
+        Ix.Claim.de e.claimBytes = .ok e.claim ∧
+        InScopeConditionalTyping assumed e.claim ∧
+        (∃ ctx, e.claim.context? = some ctx ∧ ctx.binding = b) ∧
+        Verdict e.claimDigest e.claimBytes e.claim) →
+      (∀ (k : Nat) (hk : k < entries.length),
+        ∀ x ∈ entries[k].asms, ∃ j, j < k ∧ x ∈ entries[j].seeds) →
+      CoherenceCollision ∨
+        CompiledLeafKernelModel.{u} CoversSeed (CompiledShardEntry.allSeeds entries)
+
+/-- Composing `CompiledLeafSound` with a `CompiledClosedPartition` and `CompiledPartitionCoherence`
+discharges either a leaf/coherence collision or a full `CompiledLeafKernelModel.{u}` covering
+all seeds in the partition. -/
+theorem compiledPartition_yields_kernelModel
+    {cfg : CompiledLeafConfig}
+    {Verdict : Address → ByteArray → Ix.Claim → Prop}
+    {CoversSeed : Ix.Kernel.Env .anon → Address → Prop}
+    {b : Address} {assumed : Bool} {entries : List CompiledShardEntry}
+    (hLeaf : CompiledLeafSound cfg Verdict)
+    (hPart : CompiledClosedPartition cfg b assumed entries)
+    (hCoh : CompiledPartitionCoherence.{u} Verdict CoversSeed b assumed entries) :
+    hLeaf.Collision ∨ hCoh.CoherenceCollision ∨
+      CompiledLeafKernelModel.{u} CoversSeed (CompiledShardEntry.allSeeds entries) := by
+  rcases hLeaf.sound (Address.blake3Pure hPart.bindingBytes) hPart.bindingBytes
+      (.binding hPart.bindingSpec b) hPart.binding_accepted rfl hPart.binding_de with hCol | hBindV
+  · exact Or.inl hCol
+  · by_cases hLeafCol : hLeaf.Collision
+    · exact Or.inl hLeafCol
+    · have hEntriesV : ∀ e ∈ entries,
+          Ix.Claim.de e.claimBytes = .ok e.claim ∧
+          InScopeConditionalTyping assumed e.claim ∧
+          (∃ ctx, e.claim.context? = some ctx ∧ ctx.binding = b) ∧
+          Verdict e.claimDigest e.claimBytes e.claim := by
+        intro e he
+        obtain ⟨hde, hsc, hctx, hacc⟩ := hPart.entries_valid e he
+        rcases hLeaf.sound e.claimDigest e.claimBytes e.claim hacc rfl hde with hCol | hV
+        · exact False.elim (hLeafCol hCol)
+        · exact ⟨hde, hsc, hctx, hV⟩
+      rcases hCoh.glue hPart.bindingBytes hPart.bindingSpec hPart.binding_de hBindV hEntriesV
+          hPart.dag_closed with hCCol | hMod
+      · exact Or.inr (Or.inl hCCol)
+      · exact Or.inr (Or.inr hMod)
+
+/-! ## 3. Concrete `Aggr.AggrSemantics` Instance for Compiled Leaves -/
+
+/-- **Concrete 19-Shape `Aggr.AggrSemantics` Instance for Compiled Leaves (`compiledLeafAggrSemantics`):**
+Instantiates ALL fields and ALL 6 semantic laws of
+`_root_.Aggr.AggrSemantics Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry`
+for an arbitrary compiled `IxVM` leaf configuration `cfg`, parameterized cleanly over:
+- `TargetValid`: the semantic conclusion carried per `(binding/class, subject)` (e.g., compiled-leaf
+  kernel validity or `CompiledLeafKernelModel`),
+- `Dep`, `BindingValid`, `LiteralClassOf`,
+- `AxHolds`, `EvalHolds`, `LinkHolds`, `DynamicLinkValid`, `LinkedRecords`, and
+- range-sum batch balance over concrete `Ix.Cert.Aggr.kResidualMonoid` (`K = GoldilocksExt3`). -/
+def compiledLeafAggrSemantics
+    (_cfg : CompiledLeafConfig)
+    (TargetValid : Address → Address → Prop)
+    (Dep : Address → Address → Prop)
+    (BindingValid : Address → Prop)
+    (AxHolds : Address → Address → Prop)
+    (EvalHolds : Address → EvalAssumption → Prop)
+    (LinkHolds : Address → LinkedCircuitEntry → Prop)
+    (LiteralClassOf : Address → Address → Prop)
+    (DynamicLinkValid : DynamicLinkStatement → Prop)
+    (LinkedRecords : DynamicLinkStatement → Address → EvalAssumption → LinkedCircuitEntry → Prop)
+    (hLinkSound : ∀ {stmt b e₀ entry},
+      DynamicLinkValid stmt → LinkedRecords stmt b e₀ entry → LinkHolds b entry → EvalHolds b e₀)
+    (hClassAx : ∀ {b k a}, LiteralClassOf b k → AxHolds k a → AxHolds b a)
+    (hClassEval : ∀ {b k e}, LiteralClassOf b k → EvalHolds k e → EvalHolds b e)
+    (hClassLink : ∀ {b k l}, LiteralClassOf b k → LinkHolds k l → LinkHolds b l)
+    (hClassTarget : ∀ {b k x}, LiteralClassOf b k → TargetValid b x → TargetValid k x)
+    (shardCount : Nat → Nat)
+    (shardResidual : Nat → Nat → K)
+    (messagesAccFn : Nat → K)
+    (hBatchSound : ∀ (batchId : Nat) (mode : ValidatorMode Address)
+      (S A Ax : Address → Prop) (EvalA : EvalAssumption → Prop),
+      kResidualMonoid.add (messagesAccFn batchId)
+        (rangeSum kResidualMonoid (shardResidual batchId) 0 (shardCount batchId)) =
+        kResidualMonoid.zero →
+      (batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
+        (Address → Prop) → (EvalAssumption → Prop) → Prop) →
+      batchClaim batchId mode S A Ax EvalA →
+      (mode.bindingCond BindingValid → ∀ x, S x →
+          ConditionalCheckedWithLinks AxHolds EvalHolds LinkHolds TargetValid
+            mode.bindingOf Ax EvalA (fun _ => False) x) ∧
+        (∀ x y, S x → Dep x y → S y ∨ A y)) :
+    AggrSemantics Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry where
+  Checked := ConditionalCheckedWithLinks AxHolds EvalHolds LinkHolds TargetValid
+  Dep := Dep
+  BindingValid := BindingValid
+  LiteralClassOf := LiteralClassOf
+  EvalValid := ConditionalEvalValid AxHolds EvalHolds
+  DynamicLinkValid := DynamicLinkValid
+  LinkedRecords := LinkedRecords
+  residualMonoid := kResidualMonoid
+  shardCount := shardCount
+  shardResidual := shardResidual
+  messagesAcc := messagesAccFn
+  checked_mono_ax := fun hSub hC hAx hEv hLnk =>
+    hC (fun a ha => hAx a (hSub a ha)) hEv hLnk
+  checked_discharge_eval := fun hRem hE hC hAx hAfter hLnk =>
+    hC hAx (fun e he => by
+      rcases (hRem.before_iff e).mp he with rfl | hm
+      · exact hE hAx
+      · exact hAfter e hm) hLnk
+  checked_discharge_eval_via_link := fun hRem hDL hRec hMerge hC =>
+    conditionalCheckedWithLinks_discharge_via_link hRem hMerge (hLinkSound hDL hRec) hC
+  evalValid_mono_ax := fun hSub hE => conditionalEvalValid_mono_ax hSub hE
+  checked_to_class := fun hCls hC hAxK hEvK hLnkK =>
+    hClassTarget hCls
+      (hC (fun a ha => hClassAx hCls (hAxK a ha))
+          (fun e he => hClassEval hCls (hEvK e he))
+          (fun l hl => hClassLink hCls (hLnkK l hl)))
+  batch_balance_sound := hBatchSound
+
+/-- Specialized `compiledLeafAggrSemantics` whose `TargetValid` carries the compiled-leaf
+closed-partition set-theoretic model conclusion directly (`hCollision ∨ CompiledLeafKernelModel`). -/
+def compiledLeafShardedAggrSemantics
+    (cfg : CompiledLeafConfig)
+    (Collision : Prop)
+    (CoversSeed : Ix.Kernel.Env .anon → Address → Prop)
+    (b₀ : Address) (seeds : List Address)
+    (Dep : Address → Address → Prop)
+    (AxHolds : Address → Address → Prop)
+    (EvalHolds : Address → EvalAssumption → Prop)
+    (LinkHolds : Address → LinkedCircuitEntry → Prop)
+    (LiteralClassOf : Address → Address → Prop)
+    (DynamicLinkValid : DynamicLinkStatement → Prop)
+    (LinkedRecords : DynamicLinkStatement → Address → EvalAssumption → LinkedCircuitEntry → Prop)
+    (hLinkSound : ∀ {stmt b e₀ entry},
+      DynamicLinkValid stmt → LinkedRecords stmt b e₀ entry → LinkHolds b entry → EvalHolds b e₀)
+    (hClassAx : ∀ {b k a}, LiteralClassOf b k → AxHolds k a → AxHolds b a)
+    (hClassEval : ∀ {b k e}, LiteralClassOf b k → EvalHolds k e → EvalHolds b e)
+    (hClassLink : ∀ {b k l}, LiteralClassOf b k → LinkHolds k l → LinkHolds b l)
+    (shardCount : Nat → Nat)
+    (shardResidual : Nat → Nat → K)
+    (messagesAccFn : Nat → K)
+    (hBatchSound : ∀ (batchId : Nat) (mode : ValidatorMode Address)
+      (S A Ax : Address → Prop) (EvalA : EvalAssumption → Prop),
+      kResidualMonoid.add (messagesAccFn batchId)
+        (rangeSum kResidualMonoid (shardResidual batchId) 0 (shardCount batchId)) =
+        kResidualMonoid.zero →
+      (batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
+        (Address → Prop) → (EvalAssumption → Prop) → Prop) →
+      batchClaim batchId mode S A Ax EvalA →
+      (mode.bindingCond (fun b => b = b₀) → ∀ x, S x →
+          ConditionalCheckedWithLinks AxHolds EvalHolds LinkHolds
+            (fun _ x => x ∈ seeds → Collision ∨ CompiledLeafKernelModel.{u} CoversSeed seeds)
+            mode.bindingOf Ax EvalA (fun _ => False) x) ∧
+        (∀ x y, S x → Dep x y → S y ∨ A y)) :
+    AggrSemantics Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry :=
+  compiledLeafAggrSemantics cfg
+    (fun _ x => x ∈ seeds → Collision ∨ CompiledLeafKernelModel.{u} CoversSeed seeds)
+    Dep (fun b => b = b₀) AxHolds EvalHolds LinkHolds LiteralClassOf DynamicLinkValid LinkedRecords
+    hLinkSound hClassAx hClassEval hClassLink (fun _ h => h)
+    shardCount shardResidual messagesAccFn hBatchSound
+
+/-! ## 4. Compiled-Leaf `EndToEnd` & `MonolithicRom` Bridge Theorems -/
+
+/-- **Compiled-Leaf Stage-Isolated Aggregated Root Soundness (`compiledLeaf_aggregated_root_sound`):**
+Instantiates `Ix.Cert.Aggr.aggregated_root_sound` for an `AcceptedAggrTree` whose kind-0 leaves
+are pinned to `cfg : CompiledLeafConfig` (`CompiledLeafVkPinned cfg t`), establishing pinned
+aggregator programs, observed `MultiStark::ix_aggr` execution, tree ROM error union bound,
+19-shape root validity, child-proof `verifyBatchBytes` verification, AND `CompiledLeafAccepted`
+for every pinned leaf claim when collision-free. -/
+theorem compiledLeaf_aggregated_root_sound
+    {cfg : CompiledLeafConfig}
+    (prepared : Aiur.Modules.Prepared MultiStark.aggregateProgram)
+    (compiled : Aiur.Optimized.ModulesArtifact prepared)
+    (physical : Aiur.Optimized.Physical.Prepared compiled.circuit.artifact)
+    {dcfg : Aiur.Optimized.Depth.Config}
+    (certified : Aiur.Optimized.Physical.Prepared.DepthCertified compiled.circuit physical dcfg)
+    (bits : dcfg.bits ≤ 24)
+    {id : String → Except String ℕ}
+    (plan : Plan (Aiur.Optimized.Depth.system dcfg physical.system) id)
+    (activated : plan.WellFormedActivation)
+    {entry : Aiur.Modules.Selection MultiStark.aggregateProgram
+      prepared.environment.assembly.instances}
+    (selected : prepared.find? ixAggrEntry = some entry)
+    {rom : Aiur.WidthROM Fp}
+    (ivlsOf : ℕ → List (ℕ × ℕ))
+    (hdisj : ∀ w, DisjointIntervals (ivlsOf w))
+    (hrom_lt : ∀ w,
+      (∑ x : Fp, (rom.entries.filter fun e => decide (e.2.length = w ∧ e.1 = x)).length) + 1 <
+        CertiFri.P3.Goldilocks.order)
+    (hmemseg : ∀ (w : ℕ) (x : Fp),
+      (((rom.entries.filter fun e => decide (e.2.length = w ∧ e.1 = x)).length : Fp) -
+        ((rom.entries.filter fun e => decide (e.2.length = w ∧ e.1 = x - 1)).length : Fp)) +
+        memsegBoundary (ivlsOf w) x = 0)
+    (allowedDig outClaimDig : Fin 8 → Fp)
+    {result : Aiur.Value Fp}
+    {wires : List (Aiur.WireValue Fp)} {output : Aiur.WireValue Fp}
+    (signed : Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    {root : Message Fp}
+    (rooted : Aiur.Optimized.Depth.erase dcfg root =
+      Erasure.message compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    (outside : root.channel ∉ dcfg.names)
+    (rows : List (Row Fp)) (hrows_len : rows.length ≤ 2 ^ 39)
+    (inspected : List (Option (RuleClaims (Message Fp))))
+    (hctx : (Aiur.Optimized.Depth.system dcfg physical.system).checkContext
+      (Erasure.rawROM rom) root = .ok ())
+    (hinsp : rows.mapM (plan.inspectRow (Erasure.rawROM rom)) = .ok inspected)
+    (hdem_lt : (Balance.required
+        (fun c => decide ((Aiur.Optimized.Depth.system dcfg physical.system).MapClaim c))
+        root (activeRules inspected)).length < CertiFri.P3.Goldilocks.order)
+    (provWeight : RuleClaims (Message Fp) → Fp)
+    (hbal : ∀ claim ∈ Balance.required
+          (fun c => decide ((Aiur.Optimized.Depth.system dcfg physical.system).MapClaim c))
+          root (activeRules inspected),
+        (((activeRules inspected).filter fun r => decide (r.1 = claim)).map provWeight).sum =
+          ((((Balance.required
+            (fun c => decide ((Aiur.Optimized.Depth.system dcfg physical.system).MapClaim c))
+            root (activeRules inspected)).countP fun x => decide (x = claim)) : ℕ) : Fp))
+    (arguments : Aiur.DecodesValues compiled.specialized.program.enums wires
+      (Aiur.entryValues [digest8SourceValue allowedDig, digest8SourceValue outClaimDig]))
+    (decoded : output.decode compiled.specialized.program.enums = some result)
+    {sem : AggrSemantics Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
+    {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
+      (Address → Prop) → (EvalAssumption → Prop) → Prop}
+    {rootStmt : AggrNodeStmt Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
+    (t : AcceptedAggrTree sem batchClaim rootStmt)
+    (hPin : CompiledLeafVkPinned cfg t)
+    (nodeProbs : List ℝ) {ε : ℝ}
+    (hLenProbs : nodeProbs.length = t.verificationCount)
+    (hNodeBound : ∀ p ∈ nodeProbs, p ≤ ε) :
+    RecursionVerifierAstPinned MultiStark.recursionProgram = true ∧
+    AggregateProgramAstPinned MultiStark.aggregateProgram = true ∧
+    (∃ value heap calls,
+      prepared.ObsFn ixAggrEntry
+        [digest8SourceValue allowedDig, digest8SourceValue outClaimDig] value heap calls ∧
+      Aiur.Represents (compiled.traceROM rom) heap value result ∧
+      Aiur.Generic.SourceSemantics.CallsInROM (compiled.traceROM rom) calls) ∧
+    nodeProbs.sum ≤ (t.verificationCount : ℝ) * ε ∧
+    AggrNodeHolds sem rootStmt ∧
+    (t.HasTreeCollision ∨
+      (∀ vp ∈ t.childProofs, ∃ proofBytes,
+        verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true) ∧
+      (∀ vp ∈ leafChildProofs t, ∀ claimDigest,
+        cfg.matchesChildClaim claimDigest vp.claimsBytes →
+        CompiledLeafAccepted cfg claimDigest)) := by
+  obtain ⟨hRec, hAgg, hObs, hErr, hHolds, hChild⟩ :=
+    aggregated_root_sound prepared compiled physical certified bits plan activated selected
+      ivlsOf hdisj hrom_lt hmemseg allowedDig outClaimDig signed rooted outside rows hrows_len
+      inspected hctx hinsp hdem_lt provWeight hbal arguments decoded t nodeProbs hLenProbs hNodeBound
+  refine ⟨hRec, hAgg, hObs, hErr, hHolds, ?_⟩
+  rcases hChild with hCol | hAll
+  · exact Or.inl hCol
+  · refine Or.inr ⟨hAll, fun vp hvp claimDigest hcl => ?_⟩
+    obtain ⟨proofBytes, hv⟩ := hAll vp (leafChildProofs_subset_childProofs t hvp)
+    exact ⟨vp.vkBytes, vp.claimsBytes, proofBytes, hPin vp hvp, hcl, hv⟩
+
+/-- **Compiled-Leaf Lowered-AIR Aggregated Root Soundness
+(`compiledLeaf_aggregated_root_sound_of_lowered`):**
+Specializes `Ix.Cert.Aggr.aggregated_root_sound_of_lowered` with compiled-leaf VK pinning. -/
+theorem compiledLeaf_aggregated_root_sound_of_lowered
+    {cfg : CompiledLeafConfig}
+    (prepared : Aiur.Modules.Prepared MultiStark.aggregateProgram)
+    (compiled : Aiur.Optimized.ModulesArtifact prepared)
+    (physical : Aiur.Optimized.Physical.Prepared compiled.circuit.artifact)
+    {dcfg : Aiur.Optimized.Depth.Config} {id : String → Except String ℕ}
+    (plan : Plan (Aiur.Optimized.Depth.system dcfg physical.system) id)
+    {measures : Aiur.Optimized.Depth.Structural.Plan}
+    (certOK : physical.checkDepthPlan compiled.circuit.inlined.program dcfg measures plan = true)
+    {entry : Aiur.Modules.Selection MultiStark.aggregateProgram
+      prepared.environment.assembly.instances}
+    (selected : prepared.find? ixAggrEntry = some entry)
+    (allowedDig outClaimDig : Fin 8 → Fp)
+    {result : Aiur.Value Fp}
+    {wires : List (Aiur.WireValue Fp)} {output : Aiur.WireValue Fp}
+    (signed : Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    {root : Message Fp}
+    (rooted : Aiur.Optimized.Depth.erase dcfg root =
+      Erasure.message compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    (outside : root.channel ∉ dcfg.names)
+    (arguments : Aiur.DecodesValues compiled.specialized.program.enums wires
+      (Aiur.entryValues [digest8SourceValue allowedDig, digest8SourceValue outClaimDig]))
+    (decoded : output.decode compiled.specialized.program.enums = some result)
+    (callableId : String → Nat) (idOk : ∀ x n, id x = .ok n → n = callableId x)
+    (names : (Aiur.Tiling.Grouped.circuitNames plan).Nodup)
+    (fixedMaps : List Aiur.MultiStarkSpec.FixedMapMeta) (romWidths : List Nat)
+    (hndRom : romWidths.Nodup)
+    (logBlowup extDegree : Nat) (romLayout : Aiur.MultiStarkSpec.RomLayout)
+    (ivlsOf : Nat → List (Nat × Nat))
+    (hdisj : ∀ w ∈ romWidths, Aiur.MultiStarkBridge.DisjointIntervalsP
+      Aiur.Library.U32.Goldilocks.modulus (ivlsOf w))
+    (traces : List (Aiur.MultiStarkBridge.CircuitTrace Fp))
+    (hsat : Aiur.MultiStarkBridge.LoweredSystemSatisfied callableId plan fixedMaps romWidths
+      logBlowup true extDegree romLayout root
+      (Aiur.MultiStarkBridge.memsegPreambleLedger romWidths ivlsOf) traces)
+    (hrowsBound : Aiur.MultiStarkBridge.totalRows
+      (Aiur.MultiStarkBridge.fnTracesOf callableId plan traces) ≤ Aiur.MultiStarkSpec.maxBatchRows)
+    (hbudget : Aiur.MultiStarkBridge.systemLookupBudget
+      (Aiur.MultiStarkSpec.lowerFullSystem callableId plan fixedMaps romWidths logBlowup true
+        extDegree romLayout)
+      traces < 2 ^ 63)
+    (hromCnt : List.Forall₂ (fun w tr =>
+        (Aiur.MultiStarkBridge.extractRomEntries w romLayout tr).length + 1 <
+          Aiur.Library.U32.Goldilocks.modulus)
+      romWidths (Aiur.MultiStarkBridge.romTracesOf callableId plan fixedMaps logBlowup traces))
+    (hromWidths : ∀ w ∈ romWidths, w < 2 ^ 63)
+    (hmemWidth : ∀ c ∈ Aiur.Tiling.Grouped.allChips plan,
+      ∀ m ∈ c.memory, m.value.words.length < 2 ^ 63)
+    (hshaped : Aiur.Tiling.Bridge.Shaped.check (Aiur.Optimized.Depth.system dcfg physical.system)
+      (Aiur.Tiling.Grouped.allChips plan) callableId root (2 ^ 63) = true)
+    (hctxEmpty : (Aiur.Optimized.Depth.system dcfg physical.system).checkContext
+      (Erasure.rawROM ⟨[]⟩) root = .ok ())
+    {sem : AggrSemantics Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
+    {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
+      (Address → Prop) → (EvalAssumption → Prop) → Prop}
+    {rootStmt : AggrNodeStmt Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
+    (t : AcceptedAggrTree sem batchClaim rootStmt)
+    (hPin : CompiledLeafVkPinned cfg t)
+    (nodeProbs : List ℝ) {ε : ℝ}
+    (hLenProbs : nodeProbs.length = t.verificationCount)
+    (hNodeBound : ∀ p ∈ nodeProbs, p ≤ ε) :
+    let rom := Aiur.MultiStarkBridge.extractWidthROM romWidths romLayout
+      (Aiur.MultiStarkBridge.romTracesOf callableId plan fixedMaps logBlowup traces)
+    RecursionVerifierAstPinned MultiStark.recursionProgram = true ∧
+    AggregateProgramAstPinned MultiStark.aggregateProgram = true ∧
+    rom.Valid ∧
+    (∃ value heap calls,
+      prepared.ObsFn ixAggrEntry
+        [digest8SourceValue allowedDig, digest8SourceValue outClaimDig] value heap calls ∧
+      Aiur.Represents (compiled.traceROM rom) heap value result ∧
+      Aiur.Generic.SourceSemantics.CallsInROM (compiled.traceROM rom) calls) ∧
+    nodeProbs.sum ≤ (t.verificationCount : ℝ) * ε ∧
+    AggrNodeHolds sem rootStmt ∧
+    (t.HasTreeCollision ∨
+      (∀ vp ∈ t.childProofs, ∃ proofBytes,
+        verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true) ∧
+      (∀ vp ∈ leafChildProofs t, ∀ claimDigest,
+        cfg.matchesChildClaim claimDigest vp.claimsBytes →
+        CompiledLeafAccepted cfg claimDigest)) := by
+  obtain ⟨hRec, hAgg, hRom, hObs, hErr, hHolds, hChild⟩ :=
+    aggregated_root_sound_of_lowered prepared compiled physical plan certOK selected
+      allowedDig outClaimDig signed rooted outside arguments decoded callableId idOk names
+      fixedMaps romWidths hndRom logBlowup extDegree romLayout ivlsOf hdisj traces hsat
+      hrowsBound hbudget hromCnt hromWidths hmemWidth hshaped hctxEmpty t nodeProbs hLenProbs hNodeBound
+  refine ⟨hRec, hAgg, hRom, hObs, hErr, hHolds, ?_⟩
+  rcases hChild with hCol | hAll
+  · exact Or.inl hCol
+  · refine Or.inr ⟨hAll, fun vp hvp claimDigest hcl => ?_⟩
+    obtain ⟨proofBytes, hv⟩ := hAll vp (leafChildProofs_subset_childProofs t hvp)
+    exact ⟨vp.vkBytes, vp.claimsBytes, proofBytes, hPin vp hvp, hcl, hv⟩
+
+/-- **Compiled-Leaf CertiFRI STARK → Aggregated Root Soundness
+(`compiledLeaf_aggregated_root_sound_of_certifri`):**
+Specializes `Ix.Cert.Aggr.aggregated_root_sound_of_certifri` with compiled-leaf VK pinning. -/
+theorem compiledLeaf_aggregated_root_sound_of_certifri
+    {cfg : CompiledLeafConfig}
+    {F' EF' D' L : Type} [FieldOps F'] [FieldOps EF'] [TwoAdicOps F'] [ExtensionOps F' EF']
+    [Field L] [DecidableEq L] [Inhabited D'] [DecidableEq D']
+    (M : CertiFri.Exec.Stark.StarkModel F' EF' L) (ofBase : Fp → F') (embed : Fp →+* L)
+    (hι : ∀ x : Fp, M.base.toModel (ofBase x) = embed x)
+    (h2ne : (2 : L) ≠ 0)
+    (prepared : Aiur.Modules.Prepared MultiStark.aggregateProgram)
+    (compiled : Aiur.Optimized.ModulesArtifact prepared)
+    (physical : Aiur.Optimized.Physical.Prepared compiled.circuit.artifact)
+    {dcfg : Aiur.Optimized.Depth.Config} {id : String → Except String ℕ}
+    (plan : Plan (Aiur.Optimized.Depth.system dcfg physical.system) id)
+    {measures : Aiur.Optimized.Depth.Structural.Plan}
+    (certOK : physical.checkDepthPlan compiled.circuit.inlined.program dcfg measures plan = true)
+    {entry : Aiur.Modules.Selection MultiStark.aggregateProgram
+      prepared.environment.assembly.instances}
+    (selected : prepared.find? ixAggrEntry = some entry)
+    (allowedDig outClaimDig : Fin 8 → Fp)
+    {result : Aiur.Value Fp}
+    {wires : List (Aiur.WireValue Fp)} {output : Aiur.WireValue Fp}
+    (signed : Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    {root : Message Fp}
+    (rooted : Aiur.Optimized.Depth.erase dcfg root =
+      Erasure.message compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    (outside : root.channel ∉ dcfg.names)
+    (arguments : Aiur.DecodesValues compiled.specialized.program.enums wires
+      (Aiur.entryValues [digest8SourceValue allowedDig, digest8SourceValue outClaimDig]))
+    (decoded : output.decode compiled.specialized.program.enums = some result)
+    (callableId : String → Nat) (idOk : ∀ x n, id x = .ok n → n = callableId x)
+    (names : (Aiur.Tiling.Grouped.circuitNames plan).Nodup)
+    (fixedMaps : List Aiur.MultiStarkSpec.FixedMapMeta) (romWidths : List Nat)
+    (hndRom : romWidths.Nodup)
+    (logBlowup extDegree : Nat) (romLayout : Aiur.MultiStarkSpec.RomLayout)
+    (ivlsOf : Nat → List (Nat × Nat))
+    (hdisj : ∀ w ∈ romWidths, Aiur.MultiStarkBridge.DisjointIntervalsP
+      Aiur.Library.U32.Goldilocks.modulus (ivlsOf w))
+    (sys : CertiFri.Stark.System F' D') (θ : ℝ) (com : CertiFri.Compiled.Committed L D')
+    (pre : CertiFri.Stark.BatchPreamble F' D') (hdr : CertiFri.Stark.ShardHeader F' D')
+    {stage2 quot : D'} {β γ acc0 : L} {accs : Array L}
+    (traces : List (Aiur.MultiStarkBridge.CircuitTrace Fp))
+    (hsys : sys.circuits = ((Aiur.MultiStarkSpec.lowerFullSystem callableId plan fixedMaps romWidths
+      logBlowup true extDegree romLayout).map (compileToCertiFriCircuit ofBase)).toArray)
+    (hpreHdr : pre.headers = #[hdr])
+    (hclaims : hdr.claims = #[((Aiur.Tiling.Bridge.encode callableId root).map ofBase).toArray])
+    (hmsgs : ∃ baseMsgs : List (Fp × List Fp),
+      pre.messages.toList.map (fun m => (M.base.toModel m.multiplicity, m.args.toList.map M.base.toModel)) =
+        baseMsgs.map (fun p => (embed p.1, p.2.map embed)) ∧
+      itemsLedger baseMsgs = Aiur.MultiStarkBridge.memsegPreambleLedger romWidths ivlsOf)
+    (hext : ExtractedCircuitTraces M sys θ com embed hdr.active hdr.logDegrees hdr.stage1Commit
+      (Aiur.MultiStarkSpec.lowerFullSystem callableId plan fixedMaps romWidths logBlowup true
+        extDegree romLayout)
+      traces)
+    (hnoFail : ¬ CertiFri.Exec.Stark.ConstraintFail M sys θ com hdr.active hdr.logDegrees
+      hdr.stage1Commit stage2 quot β γ acc0 accs)
+    (hbal : CertiFri.Stark.Model.Balanced (CertiFri.Exec.Stark.allItems M sys θ com pre))
+    (hfixed : Aiur.MultiStarkBridge.FixedTablesValid (Aiur.Optimized.Depth.system dcfg physical.system)
+      callableId (Aiur.MultiStarkSpec.lowerFixedTables (F := Fp) fixedMaps logBlowup)
+      (Aiur.MultiStarkBridge.tblTracesOf callableId plan fixedMaps logBlowup traces))
+    (henables : ∀ c ∈ Aiur.Tiling.Grouped.allChips plan, Aiur.Tiling.Bridge.checkChipEnables c = true)
+    (hrowsBound : Aiur.MultiStarkBridge.totalRows
+      (Aiur.MultiStarkBridge.fnTracesOf callableId plan traces) ≤ Aiur.MultiStarkSpec.maxBatchRows)
+    (hbudget : Aiur.MultiStarkBridge.systemLookupBudget
+      (Aiur.MultiStarkSpec.lowerFullSystem callableId plan fixedMaps romWidths logBlowup true
+        extDegree romLayout)
+      traces < 2 ^ 63)
+    (hromCnt : List.Forall₂ (fun w tr =>
+        (Aiur.MultiStarkBridge.extractRomEntries w romLayout tr).length + 1 <
+          Aiur.Library.U32.Goldilocks.modulus)
+      romWidths (Aiur.MultiStarkBridge.romTracesOf callableId plan fixedMaps logBlowup traces))
+    (hromWidths : ∀ w ∈ romWidths, w < 2 ^ 63)
+    (hmemWidth : ∀ c ∈ Aiur.Tiling.Grouped.allChips plan,
+      ∀ m ∈ c.memory, m.value.words.length < 2 ^ 63)
+    (hshaped : Aiur.Tiling.Bridge.Shaped.check (Aiur.Optimized.Depth.system dcfg physical.system)
+      (Aiur.Tiling.Grouped.allChips plan) callableId root (2 ^ 63) = true)
+    (hctxEmpty : (Aiur.Optimized.Depth.system dcfg physical.system).checkContext
+      (Erasure.rawROM ⟨[]⟩) root = .ok ())
+    {sem : AggrSemantics Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
+    {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
+      (Address → Prop) → (EvalAssumption → Prop) → Prop}
+    {rootStmt : AggrNodeStmt Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
+    (t : AcceptedAggrTree sem batchClaim rootStmt)
+    (hPin : CompiledLeafVkPinned cfg t)
+    (nodeProbs : List ℝ) {ε : ℝ}
+    (hLenProbs : nodeProbs.length = t.verificationCount)
+    (hNodeBound : ∀ p ∈ nodeProbs, p ≤ ε) :
+    let rom := Aiur.MultiStarkBridge.extractWidthROM romWidths romLayout
+      (Aiur.MultiStarkBridge.romTracesOf callableId plan fixedMaps logBlowup traces)
+    RecursionVerifierAstPinned MultiStark.recursionProgram = true ∧
+    AggregateProgramAstPinned MultiStark.aggregateProgram = true ∧
+    rom.Valid ∧
+    (∃ value heap calls,
+      prepared.ObsFn ixAggrEntry
+        [digest8SourceValue allowedDig, digest8SourceValue outClaimDig] value heap calls ∧
+      Aiur.Represents (compiled.traceROM rom) heap value result ∧
+      Aiur.Generic.SourceSemantics.CallsInROM (compiled.traceROM rom) calls) ∧
+    nodeProbs.sum ≤ (t.verificationCount : ℝ) * ε ∧
+    AggrNodeHolds sem rootStmt ∧
+    (t.HasTreeCollision ∨
+      (∀ vp ∈ t.childProofs, ∃ proofBytes,
+        verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true) ∧
+      (∀ vp ∈ leafChildProofs t, ∀ claimDigest,
+        cfg.matchesChildClaim claimDigest vp.claimsBytes →
+        CompiledLeafAccepted cfg claimDigest)) := by
+  obtain ⟨hRec, hAgg, hRom, hObs, hErr, hHolds, hChild⟩ :=
+    aggregated_root_sound_of_certifri M ofBase embed hι h2ne prepared compiled physical plan certOK
+      selected allowedDig outClaimDig signed rooted outside arguments decoded callableId idOk names
+      fixedMaps romWidths hndRom logBlowup extDegree romLayout ivlsOf hdisj sys θ com pre hdr traces
+      hsys hpreHdr hclaims hmsgs hext hnoFail hbal hfixed henables hrowsBound hbudget hromCnt
+      hromWidths hmemWidth hshaped hctxEmpty t nodeProbs hLenProbs hNodeBound
+  refine ⟨hRec, hAgg, hRom, hObs, hErr, hHolds, ?_⟩
+  rcases hChild with hCol | hAll
+  · exact Or.inl hCol
+  · refine Or.inr ⟨hAll, fun vp hvp claimDigest hcl => ?_⟩
+    obtain ⟨proofBytes, hv⟩ := hAll vp (leafChildProofs_subset_childProofs t hvp)
+    exact ⟨vp.vkBytes, vp.claimsBytes, proofBytes, hPin vp hvp, hcl, hv⟩
+
+/-- **Compiled-Leaf Sharded Aggregated Root → Set-Theoretic `Ix.Kernel.Model` & No-`False` Theorem
+(`compiledLeaf_aggregated_root_sharded_model`):**
+Composes:
+1. An accepted 19-shape unconditional, unlinked, binding-discharged `CheckEnv` aggregation tree `t`
+   (`A = ∅`, `Ax = ∅`, `EvalA = ∅`, `Linked = ∅`, `mode.isBindingDischarged = true`),
+2. A compiled-leaf soundness theorem `CompiledLeafSound cfg Verdict` (zero `IxVM.F` coupling!),
+3. A closed conditional-shard DAG partition `CompiledClosedPartition cfg b assumed entries`, and
+4. Partition coherence `CompiledPartitionCoherence.{u} Verdict CoversSeed b assumed entries`,
+
+concluding for EVERY set theory `W : Type u` with `[Ix.Kernel.SetTheory W]`:
+- Every root subject `x ∈ S` satisfies `sem.Checked` and `S` is `sem.Dep`-closed;
+- **Zero** Shape 18 Mode 3a external dynamic-circuit discharges occurred (`t.dynamicLinkDischarges = 0`);
+- Either a child verification hashed a concrete BLAKE3 collision, or every child proof in
+  `t.childProofs` passes `verifyBatchBytes = true`; AND
+- Either a leaf or coherence collision occurred, OR there exists a concrete kernel environment
+  `env : Ix.Kernel.Env .anon` covering EVERY seed in `S` such that
+  **`Nonempty (Ix.Kernel.Model W env)`**, **`Ix.Kernel.Consistent env`** (no constant has type
+  `False`), and every stored constant's type is inhabited in `Model W env`! -/
+theorem compiledLeaf_aggregated_root_sharded_model (W : Type u) [Ix.Kernel.SetTheory W]
+    {cfg : CompiledLeafConfig}
+    {Verdict : Address → ByteArray → Ix.Claim → Prop}
+    {CoversSeed : Ix.Kernel.Env .anon → Address → Prop}
+    {sem : AggrSemantics Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
+    {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
+      (Address → Prop) → (EvalAssumption → Prop) → Prop}
+    {mode : ValidatorMode Address} (hDis : mode.isBindingDischarged = true)
+    {b : Address} {assumed : Bool} {entries : List CompiledShardEntry} {S : Address → Prop}
+    (hLeaf : CompiledLeafSound cfg Verdict)
+    (hPart : CompiledClosedPartition cfg b assumed entries)
+    (hCoh : CompiledPartitionCoherence.{u} Verdict CoversSeed b assumed entries)
+    (hS : ∀ x, S x ↔ x ∈ CompiledShardEntry.allSeeds entries)
+    (t : AcceptedAggrTree sem batchClaim
+      (.checkEnv mode S (fun _ => False) (fun _ => False) (fun _ => False) (fun _ => False))) :
+    (∀ x, S x → sem.Checked mode.bindingOf (fun _ => False) (fun _ => False) (fun _ => False) x) ∧
+    (∀ x y, S x → sem.Dep x y → S y) ∧
+    t.dynamicLinkDischarges = 0 ∧
+    (t.HasTreeCollision ∨
+      ∀ vp ∈ t.childProofs, ∃ proofBytes,
+        verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true) ∧
+    (hLeaf.Collision ∨ hCoh.CoherenceCollision ∨
+      ∃ (env : Ix.Kernel.Env .anon),
+        (∀ s, S s → CoversSeed env s) ∧
+        Nonempty (Ix.Kernel.Model W env) ∧
+        Ix.Kernel.Consistent env) := by
+  have hUnl : mode.isLinked = false := by
+    cases mode <;> simp [ValidatorMode.isBindingDischarged, ValidatorMode.isLinked] at hDis ⊢
+  have hBindCond : mode.bindingCond sem.BindingValid := by
+    cases mode <;> simp [ValidatorMode.isBindingDischarged, ValidatorMode.bindingCond] at hDis ⊢
+  obtain ⟨hDeriv, hChildOk⟩ := acceptedAggrTree_refines_derivation19 t
+  obtain ⟨hChk, hCl, _⟩ := aggrDerivation19_invariant hDeriv
+  refine ⟨hChk hBindCond, fun x y hx hDep => (hCl x y hx hDep).elim id False.elim,
+    acceptedAggrTree_unlinked_zero_dynamicLinkDischarges hUnl t, hChildOk, ?_⟩
+  rcases compiledPartition_yields_kernelModel hLeaf hPart hCoh with hLCol | hCCol | hMod
+  · exact Or.inl hLCol
+  · exact Or.inr (Or.inl hCCol)
+  · exact Or.inr (Or.inr ⟨hMod.env, fun s hs => hMod.covers s ((hS s).mp hs),
+      hMod.models W, hMod.consistent W⟩)
+
+/-- **Compiled-Leaf Unlinked `CheckEnv` Root Soundness (`compiledLeaf_aggregated_root_checkEnv_sound`):**
+Specializes `aggregated_root_checkEnv_sound` with compiled-leaf VK pinning. -/
+theorem compiledLeaf_aggregated_root_checkEnv_sound
+    {cfg : CompiledLeafConfig}
+    {sem : AggrSemantics Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
+    {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
+      (Address → Prop) → (EvalAssumption → Prop) → Prop}
+    {Valid : Address → (Address → Prop) → Address → Prop}
+    (hWf : WellFounded (fun y x => sem.Dep x y))
+    (hStep : ∀ b Ax x, sem.Checked b Ax (fun _ => False) (fun _ => False) x →
+      (∀ y, sem.Dep x y → Valid b Ax y) → Valid b Ax x)
+    {mode : ValidatorMode Address} {S Ax : Address → Prop}
+    (hDis : mode.isBindingDischarged = true)
+    (t : AcceptedAggrTree sem batchClaim
+      (.checkEnv mode S (fun _ => False) Ax (fun _ => False) (fun _ => False)))
+    (hPin : CompiledLeafVkPinned cfg t) :
+    (∀ x, S x → Valid mode.bindingOf Ax x) ∧
+    t.dynamicLinkDischarges = 0 ∧
+    (t.HasTreeCollision ∨
+      (∀ vp ∈ t.childProofs, ∃ proofBytes,
+        verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true) ∧
+      (∀ vp ∈ leafChildProofs t, ∀ claimDigest,
+        cfg.matchesChildClaim claimDigest vp.claimsBytes →
+        CompiledLeafAccepted cfg claimDigest)) := by
+  obtain ⟨hVal, hZero, hChild⟩ := aggregated_root_checkEnv_sound hWf hStep hDis t
+  refine ⟨hVal, hZero, ?_⟩
+  rcases hChild with hCol | hAll
+  · exact Or.inl hCol
+  · refine Or.inr ⟨hAll, fun vp hvp claimDigest hcl => ?_⟩
+    obtain ⟨proofBytes, hv⟩ := hAll vp (leafChildProofs_subset_childProofs t hvp)
+    exact ⟨vp.vkBytes, vp.claimsBytes, proofBytes, hPin vp hvp, hcl, hv⟩
+
+/-- **Compiled-Leaf Mode 3a Linked `CheckEnv` Root Soundness
+(`compiledLeaf_aggregated_root_linked_checkEnv_sound`):**
+Specializes `aggregated_root_linked_checkEnv_sound` with compiled-leaf VK pinning. -/
+theorem compiledLeaf_aggregated_root_linked_checkEnv_sound
+    {cfg : CompiledLeafConfig}
+    {sem : AggrSemantics Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
+    {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
+      (Address → Prop) → (EvalAssumption → Prop) → Prop}
+    {Valid : Address → (Address → Prop) → (LinkedCircuitEntry → Prop) → Address → Prop}
+    (hWf : WellFounded (fun y x => sem.Dep x y))
+    (hStep : ∀ b Ax Linked x, sem.Checked b Ax (fun _ => False) Linked x →
+      (∀ y, sem.Dep x y → Valid b Ax Linked y) → Valid b Ax Linked x)
+    {b : Address} {S Ax : Address → Prop} {Linked : LinkedCircuitEntry → Prop}
+    (t : AcceptedAggrTree sem batchClaim
+      (.checkEnv (.linked b) S (fun _ => False) Ax (fun _ => False) Linked))
+    (hPin : CompiledLeafVkPinned cfg t) :
+    (∀ x, S x → Valid b Ax Linked x) ∧
+    (t.HasTreeCollision ∨
+      (∀ vp ∈ t.childProofs, ∃ proofBytes,
+        verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true) ∧
+      (∀ vp ∈ leafChildProofs t, ∀ claimDigest,
+        cfg.matchesChildClaim claimDigest vp.claimsBytes →
+        CompiledLeafAccepted cfg claimDigest)) := by
+  obtain ⟨hVal, hChild⟩ := aggregated_root_linked_checkEnv_sound hWf hStep t
+  refine ⟨hVal, ?_⟩
+  rcases hChild with hCol | hAll
+  · exact Or.inl hCol
+  · refine Or.inr ⟨hAll, fun vp hvp claimDigest hcl => ?_⟩
+    obtain ⟨proofBytes, hv⟩ := hAll vp (leafChildProofs_subset_childProofs t hvp)
+    exact ⟨vp.vkBytes, vp.claimsBytes, proofBytes, hPin vp hvp, hcl, hv⟩
+
+/-- **Compiled-Leaf `Catalog` Root Soundness (`compiledLeaf_aggregated_root_catalog_sound`, Shape 16):**
+Specializes `aggregated_root_catalog_sound` with compiled-leaf VK pinning. -/
+theorem compiledLeaf_aggregated_root_catalog_sound
+    {cfg : CompiledLeafConfig}
+    {sem : AggrSemantics Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
+    {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
+      (Address → Prop) → (EvalAssumption → Prop) → Prop}
+    {Valid : Address → (Address → Prop) → Address → Prop}
+    (hWf : WellFounded (fun y x => sem.Dep x y))
+    (hStep : ∀ b Ax x, sem.Checked b Ax (fun _ => False) (fun _ => False) x →
+      (∀ y, sem.Dep x y → Valid b Ax y) → Valid b Ax x)
+    {members : (Address × (Address → Prop) × (Address → Prop)) → Prop}
+    (t : AcceptedAggrTree sem batchClaim (.catalogStmt members))
+    (hPin : CompiledLeafVkPinned cfg t) :
+    (∀ b S Ax, members (b, S, Ax) → ∀ x, S x → Valid b Ax x) ∧
+    (t.HasTreeCollision ∨
+      (∀ vp ∈ t.childProofs, ∃ proofBytes,
+        verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true) ∧
+      (∀ vp ∈ leafChildProofs t, ∀ claimDigest,
+        cfg.matchesChildClaim claimDigest vp.claimsBytes →
+        CompiledLeafAccepted cfg claimDigest)) := by
+  obtain ⟨hCat, hChild⟩ := aggregated_root_catalog_sound hWf hStep t
+  refine ⟨hCat, ?_⟩
+  rcases hChild with hCol | hAll
+  · exact Or.inl hCol
+  · refine Or.inr ⟨hAll, fun vp hvp claimDigest hcl => ?_⟩
+    obtain ⟨proofBytes, hv⟩ := hAll vp (leafChildProofs_subset_childProofs t hvp)
+    exact ⟨vp.vkBytes, vp.claimsBytes, proofBytes, hPin vp hvp, hcl, hv⟩
+
+/-- **Compiled-Leaf Tier 1 `DynamicLink` Root Soundness
+(`compiledLeaf_aggregated_root_dynamicLink_sound`, Shape 17):**
+Specializes `aggregated_root_dynamicLink_sound` with compiled-leaf VK pinning. -/
+theorem compiledLeaf_aggregated_root_dynamicLink_sound
+    {cfg : CompiledLeafConfig}
+    {α β : Type} {accepts : TraceRelation}
+    {sem : AggrSemantics Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
+    {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
+      (Address → Prop) → (EvalAssumption → Prop) → Prop}
+    {s : DynamicLinkStatement}
+    (hDLTrace : sem.DynamicLinkValid s →
+      accepts s.circuit.vkDigest s.circuit.entryIdx s.expectedMultiStarkClaim)
+    {encode : α → β → Array UInt64} {R : α → β → Prop} {x : α} {y : β}
+    (hEnc : encode x y = s.expectedMultiStarkClaim)
+    (hBridge : EvalSound accepts s.circuit.vkDigest s.circuit.entryIdx encode R)
+    (t : AcceptedAggrTree sem batchClaim (.dynamicLinkStmt s))
+    (hPin : CompiledLeafVkPinned cfg t) :
+    R x y ∧
+    (t.HasTreeCollision ∨
+      (∀ vp ∈ t.childProofs, ∃ proofBytes,
+        verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true) ∧
+      (∀ vp ∈ leafChildProofs t, ∀ claimDigest,
+        cfg.matchesChildClaim claimDigest vp.claimsBytes →
+        CompiledLeafAccepted cfg claimDigest)) := by
+  obtain ⟨hR, hChild⟩ := aggregated_root_dynamicLink_sound hDLTrace hEnc hBridge t
+  refine ⟨hR, ?_⟩
+  rcases hChild with hCol | hAll
+  · exact Or.inl hCol
+  · refine Or.inr ⟨hAll, fun vp hvp claimDigest hcl => ?_⟩
+    obtain ⟨proofBytes, hv⟩ := hAll vp (leafChildProofs_subset_childProofs t hvp)
+    exact ⟨vp.vkBytes, vp.claimsBytes, proofBytes, hPin vp hvp, hcl, hv⟩
+
+/-- **Compiled-Leaf Monolithic Incremental-Sponge ROM Soundness (`c = 3 / 2`):**
+Composes `MonolithicRom.monolithic_sponge_aggrTree_rom_sound` (zero `-log₂ M` penalty across all
+`M = t.verificationCount` verification nodes) with compiled-leaf VK pinning. -/
+theorem compiledLeaf_monolithic_sponge_aggrTree_rom_sound
+    {cfg : CompiledLeafConfig}
+    {sem : AggrSemantics Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
+    {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
+      (Address → Prop) → (EvalAssumption → Prop) → Prop}
+    {rootStmt : AggrNodeStmt Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
+    (t : AcceptedAggrTree sem batchClaim rootStmt)
+    (hPin : CompiledLeafVkPinned cfg t)
+    {Inst Msg Msg₂ : Type} {Chal : ℕ → Type} {D' T : Type}
+    [DecidableEq (SpongeQuery (Inst × Msg) D' (HashQuery T D'))]
+    [Fintype D'] [Nonempty D'] [∀ i, Fintype (Chal i)] [∀ i, Nonempty (Chal i)]
+    {s₀ : D'} {r : Inst → ℕ} {rMax : ℕ} (hrMax : ∀ inst, r inst ≤ rMax)
+    {doomed : Inst → ∀ i, Transcript Msg₂ Chal i → Prop}
+    {ε : Inst → ℕ → ℝ} {εmax : ℝ}
+    (hsound : MultiRbrSound r doomed ε)
+    (hε : ∀ inst, ∀ i < r inst, ε inst i ≤ εmax) (h0 : 0 ≤ εmax)
+    {stepDigestsOf : ℕ → Inst × Msg → List D'} {M_dig : ℕ} (hM3 : M_dig ≤ 3)
+    (hM : ∀ i < rMax, ∀ im, (stepDigestsOf i im).length ≤ M_dig)
+    {read : ℕ → Inst × Msg → (D' → Array CertiFri.Dimensions → ℕ → ℕ → Option (Array T)) → Msg₂}
+    (hread : ∀ j im c c', (∀ root ∈ stepDigestsOf j im, c root = c' root) →
+      read j im c = read j im c')
+    {A B : Type}
+    (adv : OracleComp (SpongeMerkleAnswer (Inst × Msg) Chal T D') A)
+    {Q M_verif : ℕ} (hadv : adv.QueryBound Q)
+    (verifyAll : A → OracleComp (SpongeMerkleAnswer (Inst × Msg) Chal T D') B)
+    (hver : ∀ a, (verifyAll a).QueryBound M_verif)
+    (NodeForges : B → Fin t.verificationCount →
+      Log (SpongeMerkleAnswer (Inst × Msg) Chal T D') → Prop)
+    (hExtract : ∀ b l', Outcome (adv.bind verifyAll) [] b l' →
+      (∃ k : Fin t.verificationCount, NodeForges b k l') →
+      ¬ HasBad (JointHit s₀ stepDigestsOf rMax) l' →
+      ∃ (inst : Inst) (tr : Transcript Msg Chal (r inst)) (s : D'),
+        doomed inst 0 .nil ∧
+        SpongeSupports s₀ l' (tr.mapIdx fun _ m => (inst, m)) s ∧
+        ¬ doomed inst (r inst)
+            (tr.mapIdx fun j m => read j (inst, m) (spongeCommittedRow l'))) :
+    prob (fun b l' => ∃ k : Fin t.verificationCount, NodeForges b k l')
+        (adv.bind verifyAll) [] ≤
+      ((Q + M_verif : ℕ) : ℝ) * εmax +
+        3 * ((Q + M_verif : ℕ) : ℝ) ^ 2 / (2 * (Fintype.card D' : ℝ)) ∧
+    AggrNodeHolds sem rootStmt ∧
+    (t.HasTreeCollision ∨
+      (∀ vp ∈ t.childProofs, ∃ proofBytes,
+        verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true) ∧
+      (∀ vp ∈ leafChildProofs t, ∀ claimDigest,
+        cfg.matchesChildClaim claimDigest vp.claimsBytes →
+        CompiledLeafAccepted cfg claimDigest)) := by
+  obtain ⟨hRom, hHolds, hChild⟩ :=
+    monolithic_sponge_aggrTree_rom_sound t hrMax hsound hε h0 hM3 hM hread adv hadv verifyAll
+      hver NodeForges hExtract
+  refine ⟨hRom, hHolds, ?_⟩
+  rcases hChild with hCol | hAll
+  · exact Or.inl hCol
+  · refine Or.inr ⟨hAll, fun vp hvp claimDigest hcl => ?_⟩
+    obtain ⟨proofBytes, hv⟩ := hAll vp (leafChildProofs_subset_childProofs t hvp)
+    exact ⟨vp.vkBytes, vp.claimsBytes, proofBytes, hPin vp hvp, hcl, hv⟩
+
+/-! ## 5. Compiled-Leaf 128-Bit Profile & Static VK Tensor-Cap Discharge -/
+
+/-- Per-circuit worst-case PCS matrix column width across stage-1, stage-2, quotient (`3 * qDeg`),
+and preprocessed rounds. -/
+def circuitStaticMaxWidth (c : SysCircuit) : Nat :=
+  max c.mainWidth (max c.stage2Width (max (3 * c.quotientDegree) c.preprocessedWidth))
+
+/-- Static upper bound on `Fri.maxWidth (shardPcsShape sys p)` across ALL shard proofs `p`
+of `sys` (independent of which circuits are active in `p`). -/
+def compiledLeafStaticMaxWidth (sys : StarkSystem) : Nat :=
+  sys.circuits.foldl (fun acc c => max acc (circuitStaticMaxWidth c))
+    (circuitStaticMaxWidth default)
+
+/-- Static upper bound on `Fri.maxOpeningsPerHeight sys.params.logBlowup (shardPcsShape sys p)`
+across ALL shard proofs `p` with `p.active.size ≤ sys.circuits.size`:
+each active circuit opens at most `2` (stage-1) + `2` (stage-2) + `1` (quotient) = `5` points,
+plus at most `2` preprocessed points per circuit when `sys.preprocessedCommit` is present. -/
+def compiledLeafStaticMaxOpenings (sys : StarkSystem) : Nat :=
+  5 * sys.circuits.size +
+    match sys.preprocessedCommit.bind fun cap => cap[0]? with
+    | none => 0
+    | some _ => 2 * sys.circuits.size
+
+/-- Static VK tensor-challenge cap check (`kCol_static + kOpen_static ≤ 32`, matching
+`CertiFri.Stark.defaultTensorChallengeCap`). Whenever a verifying key passes this one-time
+static check, EVERY shard proof accepted by `verifyBatch` automatically satisfies
+`shardTensorChallengeCapOk sys p = true` (`kCol + kOpen ≤ 32`) with ZERO runtime cap residual! -/
+def compiledLeafStaticTensorCapOk (sys : StarkSystem) : Bool :=
+  let kCol := Fri.tensorNumChallenges (compiledLeafStaticMaxWidth sys)
+  let kOpen := Fri.tensorNumChallenges (compiledLeafStaticMaxOpenings sys)
+  decide (kCol + kOpen ≤ 32)
+
+/-- Static wire-format `u16` headroom check for a compiled leaf `StarkSystem`:
+non-empty circuit table `< 2^16`, and per-circuit widths/node/zero counts `< 2^16`. -/
+def compiledLeafWireU16Ok (sys : StarkSystem) : Bool :=
+  0 < sys.circuits.size &&
+  sys.circuits.size < 65536 &&
+  sys.circuits.all fun c =>
+    c.mainWidth < 65536 &&
+    c.preprocessedWidth < 65536 &&
+    c.stage2Width < 65536 &&
+    c.nodes.size < 65536 &&
+    c.zeros.size < 65536
+
+private theorem nat_log2_mono {a b : Nat} (h : a ≤ b) : Nat.log2 a ≤ Nat.log2 b := by
+  by_cases ha : a = 0
+  · subst ha; simp
+  · have hlo : 2 ^ Nat.log2 a ≤ a := Nat.log2_self_le ha
+    have hhi : b < 2 ^ (Nat.log2 b + 1) := Nat.lt_log2_self
+    have hpow : 2 ^ Nat.log2 a < 2 ^ (Nat.log2 b + 1) :=
+      Nat.lt_of_le_of_lt (Nat.le_trans hlo h) hhi
+    have hlt : Nat.log2 a < Nat.log2 b + 1 :=
+      (Nat.pow_lt_pow_iff_right (by omega : 1 < 2)).mp hpow
+    omega
+
+/-- `CertiFri.Fri.tensorNumChallenges` is monotone in the count argument. -/
+theorem tensorNumChallenges_mono {a b : Nat} (h : a ≤ b) :
+    Fri.tensorNumChallenges a ≤ Fri.tensorNumChallenges b := by
+  unfold Fri.tensorNumChallenges
+  by_cases ha : a ≤ 1
+  · simp [ha]
+  · have hb : ¬ b ≤ 1 := by omega
+    simp only [ha, hb, ↓reduceIte]
+    exact Nat.add_le_add_right (nat_log2_mono (by omega)) 1
+
+private theorem foldr_max_le {α : Type} (f : α → Nat) :
+    ∀ (l : List α) (m : Nat), (∀ a ∈ l, f a ≤ m) → (l.map f).foldr max 0 ≤ m
+  | [], _, _ => Nat.zero_le _
+  | a :: rest, m, h => by
+    rw [List.map_cons, List.foldr_cons]
+    exact Nat.max_le.mpr ⟨h a List.mem_cons_self,
+      foldr_max_le f rest m (fun x hx => h x (List.mem_cons_of_mem _ hx))⟩
+
+private theorem foldl_max_ge_init {α : Type} (f : α → Nat) :
+    ∀ (l : List α) (init : Nat), init ≤ l.foldl (fun acc a => max acc (f a)) init
+  | [], _ => Nat.le_refl _
+  | a :: rest, init =>
+    Nat.le_trans (Nat.le_max_left init (f a))
+      (foldl_max_ge_init f rest (max init (f a)))
+
+private theorem foldl_max_ge_mem {α : Type} (f : α → Nat) :
+    ∀ (l : List α) (init : Nat) (a : α), a ∈ l →
+      f a ≤ l.foldl (fun acc x => max acc (f x)) init
+  | [], _, _, h => nomatch h
+  | b :: rest, init, a, h => by
+    rw [List.foldl_cons]
+    rcases List.mem_cons.mp h with rfl | hmem
+    · exact Nat.le_trans (Nat.le_max_right init (f a)) (foldl_max_ge_init f rest _)
+    · exact foldl_max_ge_mem f rest (max init (f b)) a hmem
+
+private theorem circuitStaticMaxWidth_getD_le (sys : StarkSystem) (ci : Nat) :
+    circuitStaticMaxWidth (sys.circuits.getD ci default) ≤ compiledLeafStaticMaxWidth sys := by
+  unfold compiledLeafStaticMaxWidth
+  rw [← Array.foldl_toList]
+  by_cases hlt : ci < sys.circuits.size
+  · have hget : sys.circuits.getD ci default = sys.circuits[ci] := by
+      simp [Array.getD_eq_getD_getElem?, Array.getElem?_eq_getElem hlt]
+    rw [hget]
+    exact foldl_max_ge_mem circuitStaticMaxWidth sys.circuits.toList
+      (circuitStaticMaxWidth default) sys.circuits[ci] (Array.getElem_mem_toList hlt)
+  · have hget : sys.circuits.getD ci default = default := by
+      simp [Array.getD_eq_getD_getElem?, Array.getElem?_eq_none (Nat.le_of_not_lt hlt)]
+    rw [hget]
+    exact foldl_max_ge_init circuitStaticMaxWidth sys.circuits.toList (circuitStaticMaxWidth default)
+
+/-- Unconditional width bound: for EVERY shard proof `p`, `Fri.maxWidth (shardPcsShape sys p)`
+is bounded above by the static VK bound `compiledLeafStaticMaxWidth sys`. -/
+theorem fri_maxWidth_shardPcsShape_le (sys : StarkSystem) (p : ShardProof) :
+    Fri.maxWidth (shardPcsShape sys p) ≤ compiledLeafStaticMaxWidth sys := by
+  unfold Fri.maxWidth
+  apply foldr_max_le
+  intro m hm
+  unfold shardPcsShape at hm
+  dsimp only at hm
+  have hbound : ∀ (ci : Nat),
+      let c := sys.circuits.getD ci default
+      c.mainWidth ≤ compiledLeafStaticMaxWidth sys ∧
+      c.stage2Width ≤ compiledLeafStaticMaxWidth sys ∧
+      3 * c.quotientDegree ≤ compiledLeafStaticMaxWidth sys ∧
+      c.preprocessedWidth ≤ compiledLeafStaticMaxWidth sys := by
+    intro ci
+    have hle := circuitStaticMaxWidth_getD_le sys ci
+    unfold circuitStaticMaxWidth at hle
+    exact ⟨Nat.le_trans (Nat.le_max_left ..) hle,
+      Nat.le_trans (Nat.le_trans (Nat.le_max_left ..) (Nat.le_max_right ..)) hle,
+      Nat.le_trans (Nat.le_trans (Nat.le_max_left ..)
+        (Nat.le_trans (Nat.le_max_right ..) (Nat.le_max_right ..))) hle,
+      Nat.le_trans (Nat.le_trans (Nat.le_max_right ..)
+        (Nat.le_trans (Nat.le_max_right ..) (Nat.le_max_right ..))) hle⟩
+  cases hprep : sys.preprocessedCommit.bind fun cap => cap[0]? with
+  | none =>
+    rw [hprep] at hm
+    simp only [List.mem_flatten, List.mem_cons, List.not_mem_nil, or_false] at hm
+    obtain ⟨mats, hmat, hmIn⟩ := hm
+    rcases hmat with rfl | rfl | rfl
+    · simp only [List.mem_map] at hmIn
+      obtain ⟨⟨ci, _⟩, _, rfl⟩ := hmIn
+      exact (hbound ci).1
+    · simp only [List.mem_map] at hmIn
+      obtain ⟨⟨ci, _⟩, _, rfl⟩ := hmIn
+      exact (hbound ci).2.1
+    · simp only [List.mem_map] at hmIn
+      obtain ⟨⟨ci, _⟩, _, rfl⟩ := hmIn
+      exact (hbound ci).2.2.1
+  | some _ =>
+    rw [hprep] at hm
+    simp only [List.mem_flatten, List.cons_append, List.nil_append, List.mem_cons,
+      List.not_mem_nil, or_false] at hm
+    obtain ⟨mats, hmat, hmIn⟩ := hm
+    rcases hmat with rfl | rfl | rfl | rfl
+    · simp only [List.mem_map] at hmIn
+      obtain ⟨⟨ci, _⟩, _, rfl⟩ := hmIn
+      exact (hbound ci).1
+    · simp only [List.mem_map] at hmIn
+      obtain ⟨⟨ci, _⟩, _, rfl⟩ := hmIn
+      exact (hbound ci).2.1
+    · simp only [List.mem_map] at hmIn
+      obtain ⟨⟨ci, _⟩, _, rfl⟩ := hmIn
+      exact (hbound ci).2.2.1
+    · simp only [List.mem_filterMap] at hmIn
+      obtain ⟨ci, _, hsome⟩ := hmIn
+      by_cases hnone : (sys.preprocessedIndices.getD ci none).isNone = true
+      · simp [hnone] at hsome
+      · simp only [hnone, Bool.false_eq_true, ↓reduceIte] at hsome
+        cases hidx : ((activeCircuitIndices p.active).toList.idxOf? ci) with
+        | none =>
+          rw [hidx] at hsome
+          have hEq := Option.some.inj hsome
+          rw [← hEq]
+          exact (hbound ci).2.2.2
+        | some _ =>
+          rw [hidx] at hsome
+          have hEq := Option.some.inj hsome
+          rw [← hEq]
+          exact (hbound ci).2.2.2
+
+private theorem fri_maxOpeningsPerHeight_le_pointRefs_length (logBlowup : Nat)
+    (shape : Fri.ClaimShape) :
+    Fri.maxOpeningsPerHeight logBlowup shape ≤ (Fri.pointRefs logBlowup shape).length := by
+  unfold Fri.maxOpeningsPerHeight
+  apply foldr_max_le
+  intro _ _
+  exact List.length_filter_le _ _
+
+private theorem zipIdx_map_fst {α β : Type} (f : α → β) :
+    ∀ (l : List α) (k : Nat), ((l.zipIdx k).map fun p => f p.1) = l.map f
+  | [], _ => rfl
+  | a :: rest, k => by
+    simp only [List.zipIdx_cons, List.map_cons]
+    rw [zipIdx_map_fst f rest (k + 1)]
+
+private theorem pointRefs_length_eq (logBlowup : Nat) (shape : Fri.ClaimShape) :
+    (Fri.pointRefs logBlowup shape).length =
+      (shape.map fun mats => (mats.map (·.numPoints)).sum).sum := by
+  unfold Fri.pointRefs
+  rw [List.length_flatMap]
+  congr 1
+  have hinner : ∀ (p : List Fri.MatrixShape × Nat),
+      (p.1.zipIdx.flatMap fun (m, matrix) =>
+        List.replicate m.numPoints
+          (⟨p.2, matrix, m.logDegree + logBlowup, m.width⟩ : Fri.PointRef)).length =
+        (p.1.map (·.numPoints)).sum := by
+    intro ⟨mats, batch⟩
+    rw [List.length_flatMap]
+    congr 1
+    simpa [List.length_replicate] using zipIdx_map_fst (fun m : Fri.MatrixShape => m.numPoints) mats 0
+  have hmap : (shape.zipIdx.map fun p =>
+      (p.1.zipIdx.flatMap fun (m, matrix) =>
+        List.replicate m.numPoints
+          (⟨p.2, matrix, m.logDegree + logBlowup, m.width⟩ : Fri.PointRef)).length) =
+      (shape.zipIdx.map fun p => (p.1.map (·.numPoints)).sum) :=
+    List.map_congr_left (fun p _ => hinner p)
+  rw [hmap]
+  exact zipIdx_map_fst (fun mats : List Fri.MatrixShape => (mats.map (·.numPoints)).sum) shape 0
+
+private theorem list_sum_map_le_mul {α : Type} (f : α → Nat) (k : Nat) :
+    ∀ (l : List α), (∀ a ∈ l, f a ≤ k) → (l.map f).sum ≤ k * l.length
+  | [], _ => by simp
+  | a :: rest, h => by
+    simp only [List.map_cons, List.sum_cons, List.length_cons, Nat.mul_succ]
+    have ha : f a ≤ k := h a List.mem_cons_self
+    have hr : (rest.map f).sum ≤ k * rest.length :=
+      list_sum_map_le_mul f k rest (fun x hx => h x (List.mem_cons_of_mem _ hx))
+    omega
+
+private theorem length_filterMap_le {α β : Type} (f : α → Option β) :
+    ∀ (l : List α), (l.filterMap f).length ≤ l.length
+  | [] => Nat.le_refl 0
+  | a :: rest => by
+    simp only [List.filterMap_cons, List.length_cons]
+    cases f a with
+    | none => exact Nat.le_trans (length_filterMap_le f rest) (Nat.le_succ _)
+    | some _ =>
+      simp only [List.length_cons]
+      exact Nat.succ_le_succ (length_filterMap_le f rest)
+
+private theorem activeCircuitIndices_size_le (active : Array Bool) :
+    (activeCircuitIndices active).size ≤ active.size := by
+  rw [activeCircuitIndices_size_eq]
+  unfold CertiFri.Stark.activeIndices
+  exact Nat.le_trans (List.length_filter_le _ _) (by rw [List.length_range])
+
+/-- Static opening-count bound: for every shard proof `p` with `p.active.size ≤ sys.circuits.size`,
+`Fri.maxOpeningsPerHeight sys.params.logBlowup (shardPcsShape sys p)` is bounded above by
+`compiledLeafStaticMaxOpenings sys`. -/
+theorem fri_maxOpeningsPerHeight_shardPcsShape_le (sys : StarkSystem) (p : ShardProof)
+    (hact : p.active.size ≤ sys.circuits.size) :
+    Fri.maxOpeningsPerHeight sys.params.logBlowup (shardPcsShape sys p) ≤
+      compiledLeafStaticMaxOpenings sys := by
+  refine Nat.le_trans (fri_maxOpeningsPerHeight_le_pointRefs_length _ _) ?_
+  rw [pointRefs_length_eq]
+  have hactLen : (activeCircuitIndices p.active).toList.zipIdx.length ≤ sys.circuits.size := by
+    rw [List.length_zipIdx, Array.length_toList]
+    exact Nat.le_trans (activeCircuitIndices_size_le p.active) hact
+  have hs1 : (((activeCircuitIndices p.active).toList.zipIdx.map fun (ci, pos) =>
+      ({ logDegree := p.logDegrees.getD pos 0
+         width := (sys.circuits.getD ci default).mainWidth
+         numPoints := 2 } : Fri.MatrixShape)).map (·.numPoints)).sum ≤
+      2 * sys.circuits.size := by
+    have hle := list_sum_map_le_mul (·.numPoints) 2 _ (by
+      intro m hm
+      simp only [List.mem_map] at hm
+      obtain ⟨_, _, rfl⟩ := hm
+      exact Nat.le_refl 2)
+    rw [List.length_map] at hle
+    exact Nat.le_trans hle (Nat.mul_le_mul_left 2 hactLen)
+  have hs2 : (((activeCircuitIndices p.active).toList.zipIdx.map fun (ci, pos) =>
+      ({ logDegree := p.logDegrees.getD pos 0
+         width := (sys.circuits.getD ci default).stage2Width
+         numPoints := 2 } : Fri.MatrixShape)).map (·.numPoints)).sum ≤
+      2 * sys.circuits.size := by
+    have hle := list_sum_map_le_mul (·.numPoints) 2 _ (by
+      intro m hm
+      simp only [List.mem_map] at hm
+      obtain ⟨_, _, rfl⟩ := hm
+      exact Nat.le_refl 2)
+    rw [List.length_map] at hle
+    exact Nat.le_trans hle (Nat.mul_le_mul_left 2 hactLen)
+  have hq : (((activeCircuitIndices p.active).toList.zipIdx.map fun (ci, pos) =>
+      ({ logDegree := p.logDegrees.getD pos 0
+         width := 3 * (sys.circuits.getD ci default).quotientDegree
+         numPoints := 1 } : Fri.MatrixShape)).map (·.numPoints)).sum ≤
+      sys.circuits.size := by
+    have hle := list_sum_map_le_mul (·.numPoints) 1 _ (by
+      intro m hm
+      simp only [List.mem_map] at hm
+      obtain ⟨_, _, rfl⟩ := hm
+      exact Nat.le_refl 1)
+    rw [List.length_map, Nat.one_mul] at hle
+    exact Nat.le_trans hle hactLen
+  unfold shardPcsShape compiledLeafStaticMaxOpenings
+  dsimp only
+  cases hprep : sys.preprocessedCommit.bind fun cap => cap[0]? with
+  | none =>
+    simp only [List.map_cons, List.map_nil, List.sum_cons, List.sum_nil]
+    omega
+  | some _ =>
+    have hprepSum : ((((List.range sys.circuits.size).filterMap fun ci =>
+        if (sys.preprocessedIndices.getD ci none).isNone then none
+        else
+          let c := sys.circuits.getD ci default
+          match (activeCircuitIndices p.active).toList.idxOf? ci with
+          | some pos =>
+            some ({ logDegree := p.logDegrees.getD pos 0, width := c.preprocessedWidth,
+                    numPoints := 2 } : Fri.MatrixShape)
+          | none =>
+            some ({ logDegree := Nat.log2 c.preprocessedHeight, width := c.preprocessedWidth,
+                    numPoints := 1 } : Fri.MatrixShape)).map (·.numPoints)).sum) ≤
+        2 * sys.circuits.size := by
+      have hle := list_sum_map_le_mul (·.numPoints) 2 _ (by
+        intro m hm
+        simp only [List.mem_filterMap] at hm
+        obtain ⟨ci, _, hsome⟩ := hm
+        by_cases hnone : (sys.preprocessedIndices.getD ci none).isNone = true
+        · simp [hnone] at hsome
+        · simp only [hnone, Bool.false_eq_true, ↓reduceIte] at hsome
+          cases hidx : ((activeCircuitIndices p.active).toList.idxOf? ci) with
+          | none =>
+            rw [hidx] at hsome
+            have hEq := Option.some.inj hsome
+            rw [← hEq]; decide
+          | some _ =>
+            rw [hidx] at hsome
+            have hEq := Option.some.inj hsome
+            rw [← hEq]; decide)
+      have hlen : ((List.range sys.circuits.size).filterMap _).length ≤ sys.circuits.size :=
+        Nat.le_trans (length_filterMap_le _ _) (by rw [List.length_range])
+      exact Nat.le_trans hle (Nat.mul_le_mul_left 2 hlen)
+    simp only [List.cons_append, List.nil_append, List.map_cons, List.map_nil,
+      List.sum_cons, List.sum_nil]
+    omega
+
+/-- **Static-to-Dynamic Tensor-Cap Discharge (`shardTensorChallengeCapOk_of_staticTensorCap`):**
+If a verifying key `sys` passes the static tensor-cap check `compiledLeafStaticTensorCapOk sys = true`,
+then EVERY shard proof `p` with `p.active.size ≤ sys.circuits.size` automatically satisfies the
+per-shard Tier-2 tensor challenge cap `shardTensorChallengeCapOk sys p = true` (`kCol + kOpen ≤ 32`)! -/
+theorem shardTensorChallengeCapOk_of_staticTensorCap {sys : StarkSystem} {p : ShardProof}
+    (hstat : compiledLeafStaticTensorCapOk sys = true)
+    (hact : p.active.size ≤ sys.circuits.size) :
+    shardTensorChallengeCapOk sys p = true := by
+  unfold compiledLeafStaticTensorCapOk at hstat
+  unfold shardTensorChallengeCapOk
+  simp only [decide_eq_true_eq] at hstat ⊢
+  have hcol := tensorNumChallenges_mono (fri_maxWidth_shardPcsShape_le sys p)
+  have hopen := tensorNumChallenges_mono (fri_maxOpeningsPerHeight_shardPcsShape_le sys p hact)
+  omega
+
+private theorem option_bind_eq_some_cl {α β : Type} {o : Option α} {f : α → Option β} {b : β}
+    (h : (o >>= f) = some b) : ∃ a, o = some a ∧ f a = some b := by
+  cases o with
+  | none => cases h
+  | some a => exact ⟨a, rfl, h⟩
+
+private theorem ite_none_bind_eq_some_cl {c : Prop} [Decidable c] {α β : Type} {f : α → Option β}
+    {rest : Option β} {r : β} (h : (if c then (none : Option α) >>= f else rest) = some r) :
+    ¬ c ∧ rest = some r := by
+  by_cases hc : c
+  · simp [hc] at h
+  · simp only [hc, ↓reduceIte] at h; exact ⟨hc, h⟩
+
+private theorem ite_false_eq_true_cl {c : Prop} [Decidable c] {rest : Bool}
+    (h : (if c then false else rest) = true) : ¬ c ∧ rest = true := by
+  by_cases hc : c
+  · simp [hc] at h
+  · simp only [hc, ↓reduceIte] at h; exact ⟨hc, h⟩
+
+private theorem verifyShardWithOpts_active_size {sys : StarkSystem} {hdr : ShardHeader}
+    {s : Nat} {p : ShardProof} {bs : ChallengerState} {beta gamma r : EF}
+    (hv : verifyShardWithOpts sys hdr s p bs beta gamma false = some r) :
+    p.active.size = sys.circuits.size := by
+  unfold verifyShardWithOpts at hv
+  dsimp only at hv
+  obtain ⟨_, hv⟩ := ite_none_bind_eq_some_cl hv
+  obtain ⟨_, hv⟩ := ite_none_bind_eq_some_cl hv
+  obtain ⟨⟨_, zeta, _⟩, _, hv⟩ := option_bind_eq_some_cl hv
+  obtain ⟨_, hv⟩ := ite_none_bind_eq_some_cl hv
+  obtain ⟨⟨_, _, _, _⟩, hpcsIn, _⟩ := option_bind_eq_some_cl hv
+  exact (buildPcsInputsWithOpts?_spec hpcsIn).active_size
+
+/-- Every shard proof accepted inside `verifyBatch sys batch maxLogDeg = some claims` has
+exact active-mask length `p.active.size = sys.circuits.size`. -/
+theorem verifyBatch_active_size {sys : StarkSystem} {batch : BatchProof}
+    {maxLogDeg : Nat} {claims : Array (Array F)}
+    (hv : verifyBatch sys batch maxLogDeg = some claims) :
+    ∀ p ∈ batch.proofs, p.active.size = sys.circuits.size := by
+  unfold verifyBatch verifyBatchWithFloor at hv
+  dsimp only at hv
+  obtain ⟨hpre', hv⟩ := ite_none_bind_eq_some_cl hv
+  obtain ⟨⟨bs, beta, gamma⟩, _, hv⟩ := option_bind_eq_some_cl hv
+  obtain ⟨_, _, hv⟩ := option_bind_eq_some_cl hv
+  obtain ⟨_, hloop, _⟩ := option_bind_eq_some_cl hv
+  have hpre : validatePreambleWithFloor sys batch maxLogDeg false false = true := by
+    cases hb : validatePreambleWithFloor sys batch maxLogDeg false false
+    · exact absurd (by simp [hb]) hpre'
+    · rfl
+  have hPH : batch.proofs.size = batch.preamble.headers.size := by
+    unfold validatePreambleWithFloor at hpre
+    obtain ⟨_, hpre⟩ := ite_false_eq_true_cl hpre
+    obtain ⟨_, hpre⟩ := ite_false_eq_true_cl hpre
+    obtain ⟨h3, _⟩ := ite_false_eq_true_cl hpre
+    by_contra hne
+    exact h3 (by simp [bne, hne])
+  rw [forIn_range_eq_list_range_vr] at hloop
+  obtain ⟨_, _, _, hR⟩ := forIn_option_trajectory
+    (fun (_ : EF × Array (Array F)) (s : Nat) (_ : EF × Array (Array F)) =>
+      ∃ hdr prf res,
+        batch.preamble.headers[s]? = some hdr ∧
+        batch.proofs[s]? = some prf ∧
+        verifyShardWithOpts sys hdr s prf bs beta gamma false = some res)
+    _ _ _ _ hloop (by
+      intro s acc r hb
+      split at hb
+      · rename_i hdr hhdr
+        split at hb
+        · rename_i prf hprf
+          obtain ⟨res, hres, hb⟩ := option_bind_eq_some_cl hb
+          exact ⟨_, (Option.some.inj hb).symm, hdr, prf, res, hhdr, hprf, hres⟩
+        · obtain ⟨_, hn, _⟩ := option_bind_eq_some_cl hb
+          cases hn
+      · obtain ⟨_, hn, _⟩ := option_bind_eq_some_cl hb
+        cases hn)
+  intro p hp
+  rw [Array.mem_iff_getElem] at hp
+  obtain ⟨s, hs, rfl⟩ := hp
+  have hsH : s < batch.preamble.headers.size := by omega
+  have hRs := hR s (by simpa using hsH)
+  simp only [List.getElem_range] at hRs
+  obtain ⟨_, prf, _, _, hprf, hvShard⟩ := hRs
+  have hget : batch.proofs[s]? = some batch.proofs[s] := Array.getElem?_eq_getElem hs
+  rw [hget] at hprf
+  cases hprf
+  exact verifyShardWithOpts_active_size hvShard
+
+/-- **Zero-Residual Batch Refinement via Static VK Tensor Cap
+(`verifyBatch_refines_verifyBatchTensor_of_staticTensorCap`):**
+When a verifying key `sys` passes the static tensor-cap check `compiledLeafStaticTensorCapOk sys = true`,
+native `verifyBatch` acceptance directly implies `CertiFri.Stark.verifyBatchTensor = true` with
+**ZERO** per-shard cap residual! -/
+theorem verifyBatch_refines_verifyBatchTensor_of_staticTensorCap
+    {sys : StarkSystem} {batch : BatchProof} {maxLogDeg : Nat} {claims : Array (Array F)}
+    (hstat : compiledLeafStaticTensorCapOk sys = true)
+    (hv : verifyBatch sys batch maxLogDeg = some claims) :
+    CertiFri.Stark.verifyBatchTensor (prunedMmcs (baseHasherSep .v6Batch))
+      (prunedMmcs (ext3HasherSep .v6Batch)) challenger3V6Batch (v6BatchInit sys)
+      sys.toCertiFri batch.toCertiFri = true :=
+  verifyBatch_refines_verifyBatchTensor hv fun p hp =>
+    shardTensorChallengeCapOk_of_staticTensorCap hstat
+      (Nat.le_of_eq (verifyBatch_active_size hv p hp))
+
+/-- **Zero-Residual Byte-Level Refinement via Static VK Tensor Cap
+(`verifyBatchBytes_refines_verifyBatchTensor_of_staticTensorCap`):**
+Upgrades `verifyBatchBytes = true` (the exact predicate emitted by `aggregated_root_sound*`)
+directly to `CertiFri.Stark.verifyBatchTensor = true` whenever the decoded VK satisfies
+`compiledLeafStaticTensorCapOk sys = true`. -/
+theorem verifyBatchBytes_refines_verifyBatchTensor_of_staticTensorCap
+    {vkBytes claimsBytes proofBytes : ByteArray} {maxLogDeg? : Option Nat} {sys : StarkSystem}
+    (hvk : StarkSystem.fromBytes vkBytes = .ok sys)
+    (hstat : compiledLeafStaticTensorCapOk sys = true)
+    (hv : verifyBatchBytes vkBytes claimsBytes proofBytes maxLogDeg? = true) :
+    ∃ batch expected found,
+      decodeClaims claimsBytes = .ok expected ∧
+      BatchProof.fromBytes proofBytes = .ok batch ∧
+      verifyBatch sys batch (maxLogDeg?.getD (32 - sys.params.logBlowup)) = some found ∧
+      (found == expected) = true ∧
+      CertiFri.Stark.verifyBatchTensor (prunedMmcs (baseHasherSep .v6Batch))
+        (prunedMmcs (ext3HasherSep .v6Batch)) challenger3V6Batch (v6BatchInit sys)
+        sys.toCertiFri batch.toCertiFri = true := by
+  obtain ⟨sys', batch, expected, found, hvk', hcl, hb, hvb, heq, href⟩ :=
+    verifyBatchBytes_refines_verifyBatchTensor hv
+  rw [hvk] at hvk'
+  cases hvk'
+  exact ⟨batch, expected, found, hcl, hb, hvb, heq,
+    href fun p hp => shardTensorChallengeCapOk_of_staticTensorCap hstat
+      (Nat.le_of_eq (verifyBatch_active_size hvb p hp))⟩
+
+/-- **Tree-Wide Child Proof Upgrade to `CertiFri.Stark.verifyBatchTensor`:**
+Whenever every child proof's VK in an `AcceptedAggrTree` decodes to a `StarkSystem` satisfying
+`compiledLeafStaticTensorCapOk`, collision-free acceptance upgrades EVERY child proof in
+`t.childProofs` directly to `CertiFri.Stark.verifyBatchTensor = true` with zero per-shard cap
+residual! -/
+theorem compiledLeaf_tree_children_refine_verifyBatchTensor
+    {sem : AggrSemantics Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
+    {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
+      (Address → Prop) → (EvalAssumption → Prop) → Prop}
+    {stmt : AggrNodeStmt Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
+    (t : AcceptedAggrTree sem batchClaim stmt)
+    (hCapAll : ∀ vp ∈ t.childProofs,
+      ∃ sys, StarkSystem.fromBytes vp.vkBytes = .ok sys ∧ compiledLeafStaticTensorCapOk sys = true) :
+    t.HasTreeCollision ∨
+      ∀ vp ∈ t.childProofs, ∃ sys batch expected found,
+        StarkSystem.fromBytes vp.vkBytes = .ok sys ∧
+        decodeClaims vp.claimsBytes = .ok expected ∧
+        verifyBatch sys batch (32 - sys.params.logBlowup) = some found ∧
+        (found == expected) = true ∧
+        CertiFri.Stark.verifyBatchTensor (prunedMmcs (baseHasherSep .v6Batch))
+          (prunedMmcs (ext3HasherSep .v6Batch)) challenger3V6Batch (v6BatchInit sys)
+          sys.toCertiFri batch.toCertiFri = true := by
+  obtain ⟨_, hChildOk⟩ := acceptedAggrTree_refines_derivation19 t
+  rcases hChildOk with hCol | hAll
+  · exact Or.inl hCol
+  · refine Or.inr fun vp hvp => ?_
+    obtain ⟨proofBytes, hv⟩ := hAll vp hvp
+    obtain ⟨sys, hvk, hstat⟩ := hCapAll vp hvp
+    obtain ⟨batch, expected, found, hcl, _, hvb, heq, htensor⟩ :=
+      verifyBatchBytes_refines_verifyBatchTensor_of_staticTensorCap hvk hstat hv
+    exact ⟨sys, batch, expected, found, hvk, hcl, hvb, heq, htensor⟩
+
+/-- **Compiled-Leaf 128-Bit Classical Production Cap Check (`CompiledLeafClassical128CapCheck`):**
+Matches the production 128-bit classical profile (`Fp^3`, protocol `v6`, 32-byte `BLAKE3-256`,
+128-bit UD or finite-`m` Johnson query floor) together with `checkSystem`, static tensor-cap
+discharge (`compiledLeafStaticTensorCapOk`), and `u16` wire headroom (`compiledLeafWireU16Ok`). -/
+def CompiledLeafClassical128CapCheck (extensionDegree protocolVersion digestBytes : Nat)
+    (sys : StarkSystem) (requireUd : Bool) : Prop :=
+  Aiur.extensionDegreeV6 ≤ extensionDegree ∧
+  Aiur.protocolVersionV6 ≤ protocolVersion ∧
+  digestBytesBlake3_256 ≤ digestBytes ∧
+  SecurityEnvelopeOk sys.params ∧
+  (if requireUd then
+    minSecurity128Millibits ≤
+      udQueryMillibits sys.params.logBlowup sys.params.numQueries sys.params.queryPowBits
+  else
+    minSecurity128Millibits ≤
+      Aiur.johnsonMillibits (toAiurParams sys.params).1 (toAiurParams sys.params).2) ∧
+  checkSystem sys = true ∧
+  compiledLeafStaticTensorCapOk sys = true ∧
+  compiledLeafWireU16Ok sys = true
+
+/-- **Compiled-Leaf 128-Bit 64-Byte Profile & Static Shape-Cap Kernel Checker
+(`CompiledLeaf128CapCheck`):**
+Mirrors `Ix.Cert.Aggr.Security128.SecurityEnvelope128Ok` (64-byte `BLAKE2b-512` profile)
+combined with full `checkSystem`, static VK tensor-challenge cap (`compiledLeafStaticTensorCapOk`),
+and `u16` wire-format headroom (`compiledLeafWireU16Ok`). -/
+def CompiledLeaf128CapCheck (extensionDegree protocolVersion digestBytes : Nat)
+    (sys : StarkSystem) (requireUd : Bool) : Prop :=
+  SecurityEnvelope128Ok extensionDegree protocolVersion digestBytes sys.params requireUd ∧
+  checkSystem sys = true ∧
+  compiledLeafStaticTensorCapOk sys = true ∧
+  compiledLeafWireU16Ok sys = true
+
+/-- Every compiled leaf passing the 64-byte `CompiledLeaf128CapCheck` strictly satisfies the
+32-byte production classical `CompiledLeafClassical128CapCheck`. -/
+theorem compiledLeaf128CapCheck_implies_classical {ext ver dig : Nat} {sys : StarkSystem}
+    {reqUd : Bool} (h : CompiledLeaf128CapCheck ext ver dig sys reqUd) :
+    CompiledLeafClassical128CapCheck ext ver dig sys reqUd := by
+  rcases h with ⟨⟨hext, hver, hdig, hv5, h128⟩, hsys, hcap, hu16⟩
+  exact ⟨hext, hver, Nat.le_trans (by decide : digestBytesBlake3_256 ≤ digestBytesBlake2b512) hdig,
+    hv5, h128, hsys, hcap, hu16⟩
+
+/-- **Combined Soundness of `CompiledLeaf128CapCheck` (`compiledLeaf128CapCheck_sound`):**
+Any compiled leaf `StarkSystem` passing `CompiledLeaf128CapCheck` satisfies:
+1. Full 128-bit `SecurityEnvelopeOk` and `Security128Profile`;
+2. Canonical `vkDigest` + per-circuit `Topological`, `checkLookupsPlain`, `LookupsPlain`, and
+   `quotientDegree ≤ 2 ^ sys.params.logBlowup`;
+3. Zero-residual refinement of EVERY accepted `verifyBatch` proof directly to
+   `CertiFri.Stark.verifyBatchTensor = true`! -/
+theorem compiledLeaf128CapCheck_sound {ext ver dig : Nat} {sys : StarkSystem} {reqUd : Bool}
+    (h : CompiledLeaf128CapCheck ext ver dig sys reqUd) :
+    SecurityEnvelopeOk sys.params ∧
+    Security128Profile ext ver dig sys.params reqUd ∧
+    sys.vkDigest = computeVkDigest sys.circuits ∧
+    (∀ c ∈ sys.circuits,
+      c.Topological ∧ checkLookupsPlain c = true ∧ c.LookupsPlain ∧
+        c.quotientDegree ≤ 2 ^ sys.params.logBlowup) ∧
+    (∀ (batch : BatchProof) (maxLogDeg : Nat) (claims : Array (Array F)),
+      verifyBatch sys batch maxLogDeg = some claims →
+      CertiFri.Stark.verifyBatchTensor (prunedMmcs (baseHasherSep .v6Batch))
+        (prunedMmcs (ext3HasherSep .v6Batch)) challenger3V6Batch (v6BatchInit sys)
+        sys.toCertiFri batch.toCertiFri = true) := by
+  rcases h with ⟨henv, hsys, hcap, _⟩
+  obtain ⟨hvk, hcircs⟩ := checkSystem_sound hsys
+  exact ⟨securityEnvelope128Ok_implies_v5 henv, (securityEnvelope128Ok_iff_profile ..).mp henv,
+    hvk, hcircs, fun _ _ _ hv => verifyBatch_refines_verifyBatchTensor_of_staticTensorCap hcap hv⟩
+
+/-- Companion soundness theorem for the 32-byte production classical profile
+(`CompiledLeafClassical128CapCheck`). -/
+theorem compiledLeafClassical128CapCheck_sound {ext ver dig : Nat} {sys : StarkSystem}
+    {reqUd : Bool} (h : CompiledLeafClassical128CapCheck ext ver dig sys reqUd) :
+    SecurityEnvelopeOk sys.params ∧
+    sys.vkDigest = computeVkDigest sys.circuits ∧
+    (∀ c ∈ sys.circuits,
+      c.Topological ∧ checkLookupsPlain c = true ∧ c.LookupsPlain ∧
+        c.quotientDegree ≤ 2 ^ sys.params.logBlowup) ∧
+    (∀ (batch : BatchProof) (maxLogDeg : Nat) (claims : Array (Array F)),
+      verifyBatch sys batch maxLogDeg = some claims →
+      CertiFri.Stark.verifyBatchTensor (prunedMmcs (baseHasherSep .v6Batch))
+        (prunedMmcs (ext3HasherSep .v6Batch)) challenger3V6Batch (v6BatchInit sys)
+        sys.toCertiFri batch.toCertiFri = true) := by
+  rcases h with ⟨_, _, _, hv5, _, hsys, hcap, _⟩
+  obtain ⟨hvk, hcircs⟩ := checkSystem_sound hsys
+  exact ⟨hv5, hvk, hcircs,
+    fun _ _ _ hv => verifyBatch_refines_verifyBatchTensor_of_staticTensorCap hcap hv⟩
+
+/-! ## 6. Constructive Positive & Negative Controls -/
+
+/-- Minimal well-formed compiled-leaf `SysCircuit` (`mainWidth = 4`, degree `1`, 0 lookups,
+topological, plain lookups, respects `logBlowup ≥ 1`). -/
+def sampleCompiledLeafCircuit : SysCircuit :=
+  { mainWidth := 4
+    preprocessedWidth := 0
+    preprocessedHeight := 0
+    maxConstraintDegree := 1
+    lookupGroupSize := 1
+    lookupPrefixLen := 0
+    nodes := #[.var .main .current 0]
+    zeros := #[0]
+    lookups := #[] }
+
+/-- Minimal valid compiled-leaf `StarkSystem` parameterized by `StarkParams`. -/
+def mkSampleCompiledLeafSystem (params : StarkParams) : StarkSystem :=
+  let cs := #[sampleCompiledLeafCircuit]
+  { vkDigest := computeVkDigest cs
+    params := params
+    circuits := cs
+    preprocessedCommit := none
+    preprocessedIndices := #[none] }
+
+/-- Oversized-width circuit (`mainWidth = 2 ^ 31`, yielding `kCol = 31`, `kOpen = 3`,
+`kCol + kOpen = 34 > 32`) used as a negative control for `compiledLeafStaticTensorCapOk`. -/
+def oversizedWidthCircuit : SysCircuit :=
+  { sampleCompiledLeafCircuit with mainWidth := 2 ^ 31 }
+
+/-- Oversized-width system rejected by `compiledLeafStaticTensorCapOk` (`31 + 3 = 34 > 32`). -/
+def oversizedWidthSystem : StarkSystem :=
+  let cs := #[oversizedWidthCircuit]
+  { vkDigest := computeVkDigest cs
+    params := v6Johnson128Params
+    circuits := cs
+    preprocessedCommit := none
+    preprocessedIndices := #[none] }
+
+/-- Degree-overflow circuit (`maxConstraintDegree = 6` → `quotientDegree = 8 > 4 = 2 ^ 2`)
+used as a negative control for `checkSystem` / `CompiledLeaf128CapCheck`. -/
+def degreeOverflowCircuit : SysCircuit :=
+  { mainWidth := 4
+    preprocessedWidth := 0
+    preprocessedHeight := 0
+    maxConstraintDegree := 6
+    lookupGroupSize := 1
+    lookupPrefixLen := 0
+    nodes := #[.var .main .current 0, .mul 0 0, .mul 1 1, .mul 2 1]
+    zeros := #[3]
+    lookups := #[] }
+
+/-- Degree-overflow system at `logBlowup = 2` (`quotientDegree = 8 > 2 ^ 2 = 4`). -/
+def degreeOverflowSystem : StarkSystem :=
+  let cs := #[degreeOverflowCircuit]
+  { vkDigest := computeVkDigest cs
+    params := v6Johnson128Params
+    circuits := cs
+    preprocessedCommit := none
+    preprocessedIndices := #[none] }
+
+private theorem checkSystem_sample_v6Ud160 :
+    checkSystem (mkSampleCompiledLeafSystem v6Ud160Params) = true := by
+  unfold checkSystem checkSystemWithFloor validateStarkSystemStructural
+  simp only [mkSampleCompiledLeafSystem]
+  generalize computeVkDigest #[sampleCompiledLeafCircuit] = d
+  simp only [beq_self_eq_true]
+  rfl
+
+private theorem checkSystem_sample_v6Johnson128 :
+    checkSystem (mkSampleCompiledLeafSystem v6Johnson128Params) = true := by
+  unfold checkSystem checkSystemWithFloor validateStarkSystemStructural
+  simp only [mkSampleCompiledLeafSystem]
+  generalize computeVkDigest #[sampleCompiledLeafCircuit] = d
+  simp only [beq_self_eq_true]
+  rfl
+
+/-- **Positive Control:** `mkSampleCompiledLeafSystem` passes `CompiledLeaf128CapCheck` (and
+`CompiledLeafClassical128CapCheck`) under BOTH `v6Ud160Params` (UD 128-bit) and
+`v6Johnson128Params` (Johnson 128-bit). -/
+theorem posControl_compiledLeaf128CapCheck_ok :
+    CompiledLeaf128CapCheck 3 6 64 (mkSampleCompiledLeafSystem v6Ud160Params) true ∧
+    CompiledLeaf128CapCheck 3 6 64 (mkSampleCompiledLeafSystem v6Johnson128Params) false ∧
+    CompiledLeafClassical128CapCheck 3 6 32 (mkSampleCompiledLeafSystem v6Johnson128Params) false := by
+  obtain ⟨hUd, _, hJ128⟩ := v6_shape17_envelopes_ok
+  have hSysUd : checkSystem (mkSampleCompiledLeafSystem v6Ud160Params) = true :=
+    checkSystem_sample_v6Ud160
+  have hCapUd : compiledLeafStaticTensorCapOk (mkSampleCompiledLeafSystem v6Ud160Params) = true := by
+    decide
+  have hU16Ud : compiledLeafWireU16Ok (mkSampleCompiledLeafSystem v6Ud160Params) = true := by decide
+  have hSysJ : checkSystem (mkSampleCompiledLeafSystem v6Johnson128Params) = true :=
+    checkSystem_sample_v6Johnson128
+  have hCapJ : compiledLeafStaticTensorCapOk (mkSampleCompiledLeafSystem v6Johnson128Params) = true := by
+    decide
+  have hU16J : compiledLeafWireU16Ok (mkSampleCompiledLeafSystem v6Johnson128Params) = true := by
+    decide
+  have hClassical : CompiledLeafClassical128CapCheck 3 6 32
+      (mkSampleCompiledLeafSystem v6Johnson128Params) false := by
+    rcases hJ128 with ⟨hext, hver, _, hv5, h128⟩
+    exact ⟨hext, hver, Nat.le_refl _, hv5, h128, hSysJ, hCapJ, hU16J⟩
+  exact ⟨⟨hUd, hSysUd, hCapUd, hU16Ud⟩, ⟨hJ128, hSysJ, hCapJ, hU16J⟩, hClassical⟩
+
+/-- **Negative Control 1:** Oversized-width system (`kCol + kOpen = 31 + 3 = 34 > 32`) is
+REJECTED by `compiledLeafStaticTensorCapOk` and `CompiledLeaf128CapCheck`. -/
+theorem negControl_compiledLeaf_rejects_tensorCap_overflow (reqUd : Bool) :
+    compiledLeafStaticTensorCapOk oversizedWidthSystem = false ∧
+    ¬ CompiledLeaf128CapCheck 3 6 64 oversizedWidthSystem reqUd := by
+  have hfalse : compiledLeafStaticTensorCapOk oversizedWidthSystem = false := by decide
+  refine ⟨hfalse, fun h => ?_⟩
+  rw [hfalse] at h
+  exact Bool.false_ne_true h.2.2.1
+
+/-- **Negative Control 2:** Degree-overflow system (`quotientDegree = 8 > 2 ^ 2 = 4`) is
+REJECTED by `checkSystem` and `CompiledLeaf128CapCheck`. -/
+theorem negControl_compiledLeaf_rejects_degree_overflow (reqUd : Bool) :
+    checkSystem degreeOverflowSystem = false ∧
+    ¬ CompiledLeaf128CapCheck 3 6 64 degreeOverflowSystem reqUd := by
+  have hfalse : checkSystem degreeOverflowSystem = false := by
+    unfold checkSystem checkSystemWithFloor validateStarkSystemStructural
+    simp only [degreeOverflowSystem]
+    rfl
+  refine ⟨hfalse, fun h => ?_⟩
+  rw [hfalse] at h
+  exact Bool.false_ne_true h.2.1
+
+/-- **Negative Control 3:** `Fp^2`, `v5` protocol, 32-byte digest (on 64-byte profile), retired
+48-byte `BLAKE3-XOF48`, weak external VK, legacy `(2, 100, 0, 20)`, and deceptive `(4, 55, 0, 0)`
+are ALL rejected by `CompiledLeaf128CapCheck`. -/
+theorem negControl_compiledLeaf_rejects_weak_envelopes (reqUd : Bool) :
+    ¬ CompiledLeaf128CapCheck 2 6 64 (mkSampleCompiledLeafSystem v6Ud160Params) reqUd ∧
+    ¬ CompiledLeaf128CapCheck 3 5 64 (mkSampleCompiledLeafSystem v6Ud160Params) reqUd ∧
+    ¬ CompiledLeaf128CapCheck 3 6 32 (mkSampleCompiledLeafSystem v6Ud160Params) reqUd ∧
+    ¬ CompiledLeaf128CapCheck 3 6 48 (mkSampleCompiledLeafSystem v6Ud160Params) reqUd ∧
+    ¬ CompiledLeaf128CapCheck 3 6 64 (mkSampleCompiledLeafSystem weakExternalStarkParams) reqUd ∧
+    ¬ CompiledLeaf128CapCheck 3 6 64 (mkSampleCompiledLeafSystem v5Default100Params) reqUd ∧
+    ¬ CompiledLeaf128CapCheck 3 6 64 (mkSampleCompiledLeafSystem deceptiveHighBlowupParams) reqUd :=
+  ⟨fun h => negControl_aggr128_rejects_fp2 reqUd h.1,
+   fun h => negControl_aggr128_rejects_v5_protocol reqUd h.1,
+   fun h => negControl_aggr128_rejects_32b_digest reqUd h.1,
+   fun h => negControl_aggr128_rejects_48b_xof reqUd h.1,
+   fun h => negControl_aggr128_rejects_weak_envelope reqUd h.1,
+   fun h => negControl_aggr128_rejects_v5_default_100_20 reqUd h.1,
+   fun h => negControl_aggr128_rejects_deceptive_4_55_0 reqUd h.1⟩
+
+/-! ## 7. Executable Sanity `#guard`s -/
+
+#guard (compiledLeafClaimWords 7 (Address.blake3Pure ByteArray.empty)).size == 10
+#guard (recursiveAggrClaimWords 3 (Address.blake3Pure ByteArray.empty)
+  (Address.blake3Pure ByteArray.empty)).size == 18
+#guard checkSystem (mkSampleCompiledLeafSystem v6Ud160Params) == true
+#guard checkSystem (mkSampleCompiledLeafSystem v6Johnson128Params) == true
+#guard compiledLeafStaticTensorCapOk (mkSampleCompiledLeafSystem v6Johnson128Params) == true
+#guard compiledLeafWireU16Ok (mkSampleCompiledLeafSystem v6Johnson128Params) == true
+#guard compiledLeafStaticTensorCapOk oversizedWidthSystem == false
+#guard checkSystem degreeOverflowSystem == false
+
+end Ix.Cert.Aggr.CompiledLeaf
+
+/-! ## 8. Mechanical `#guard_msgs` Axiom Fences -/
+
+/-- info: 'Ix.Cert.Aggr.CompiledLeaf.compiledLeafAccepted_of_tree_leaf' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.CompiledLeaf.compiledLeafAccepted_of_tree_leaf
+
+/-- info: 'Ix.Cert.Aggr.CompiledLeaf.compiledPartition_yields_kernelModel' depends on axioms: [propext, Classical.choice] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.CompiledLeaf.compiledPartition_yields_kernelModel
+
+/-- info: 'Ix.Cert.Aggr.CompiledLeaf.compiledLeaf_aggregated_root_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.CompiledLeaf.compiledLeaf_aggregated_root_sound
+
+/-- info: 'Ix.Cert.Aggr.CompiledLeaf.compiledLeaf_aggregated_root_sound_of_lowered' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.CompiledLeaf.compiledLeaf_aggregated_root_sound_of_lowered
+
+/-- info: 'Ix.Cert.Aggr.CompiledLeaf.compiledLeaf_aggregated_root_sound_of_certifri' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.CompiledLeaf.compiledLeaf_aggregated_root_sound_of_certifri
+
+/-- info: 'Ix.Cert.Aggr.CompiledLeaf.compiledLeaf_aggregated_root_sharded_model' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.CompiledLeaf.compiledLeaf_aggregated_root_sharded_model
+
+/-- info: 'Ix.Cert.Aggr.CompiledLeaf.compiledLeaf_aggregated_root_checkEnv_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.CompiledLeaf.compiledLeaf_aggregated_root_checkEnv_sound
+
+/-- info: 'Ix.Cert.Aggr.CompiledLeaf.compiledLeaf_aggregated_root_linked_checkEnv_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.CompiledLeaf.compiledLeaf_aggregated_root_linked_checkEnv_sound
+
+/-- info: 'Ix.Cert.Aggr.CompiledLeaf.compiledLeaf_aggregated_root_catalog_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.CompiledLeaf.compiledLeaf_aggregated_root_catalog_sound
+
+/-- info: 'Ix.Cert.Aggr.CompiledLeaf.compiledLeaf_aggregated_root_dynamicLink_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.CompiledLeaf.compiledLeaf_aggregated_root_dynamicLink_sound
+
+/-- info: 'Ix.Cert.Aggr.CompiledLeaf.compiledLeaf_monolithic_sponge_aggrTree_rom_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.CompiledLeaf.compiledLeaf_monolithic_sponge_aggrTree_rom_sound
+
+/-- info: 'Ix.Cert.Aggr.CompiledLeaf.shardTensorChallengeCapOk_of_staticTensorCap' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.CompiledLeaf.shardTensorChallengeCapOk_of_staticTensorCap
+
+/-- info: 'Ix.Cert.Aggr.CompiledLeaf.verifyBatch_refines_verifyBatchTensor_of_staticTensorCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.CompiledLeaf.verifyBatch_refines_verifyBatchTensor_of_staticTensorCap
+
+/-- info: 'Ix.Cert.Aggr.CompiledLeaf.verifyBatchBytes_refines_verifyBatchTensor_of_staticTensorCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.CompiledLeaf.verifyBatchBytes_refines_verifyBatchTensor_of_staticTensorCap
+
+/-- info: 'Ix.Cert.Aggr.CompiledLeaf.compiledLeaf_tree_children_refine_verifyBatchTensor' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.CompiledLeaf.compiledLeaf_tree_children_refine_verifyBatchTensor
+
+/-- info: 'Ix.Cert.Aggr.CompiledLeaf.compiledLeaf128CapCheck_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.CompiledLeaf.compiledLeaf128CapCheck_sound
+
+/-- info: 'Ix.Cert.Aggr.CompiledLeaf.posControl_compiledLeaf128CapCheck_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.CompiledLeaf.posControl_compiledLeaf128CapCheck_ok
+
+/-- info: 'Ix.Cert.Aggr.CompiledLeaf.negControl_compiledLeaf_rejects_tensorCap_overflow' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.CompiledLeaf.negControl_compiledLeaf_rejects_tensorCap_overflow
+
+/-- info: 'Ix.Cert.Aggr.CompiledLeaf.negControl_compiledLeaf_rejects_degree_overflow' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.CompiledLeaf.negControl_compiledLeaf_rejects_degree_overflow
+
+/-- info: 'Ix.Cert.Aggr.CompiledLeaf.negControl_compiledLeaf_rejects_weak_envelopes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.CompiledLeaf.negControl_compiledLeaf_rejects_weak_envelopes
