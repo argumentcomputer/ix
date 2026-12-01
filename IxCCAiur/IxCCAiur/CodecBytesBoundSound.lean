@@ -738,7 +738,9 @@ theorem isPlainExpr_unpackDigestWordsBody (dIn : Nat) (ctorNm : String) (boxed :
       (((List.range 8).map fun i => s!"_bp_{pfx}_{i}").map .var) : Aiur.Generic.Expr F) = true := by
     simp only [isPlainExpr]
     exact isPlainList_vars _
-  cases boxed <;> simp [isPlainExpr, isPlainArms, he, hk _ ha]
+  cases boxed with
+  | false => simp only [Bool.false_eq_true, ↓reduceIte, isPlainExpr, isPlainArms, he, hk _ ha, Bool.and_self]
+  | true => simp only [↓reduceIte, isPlainExpr, isPlainArms, he, hk _ ha, Bool.and_self]
 
 /-- Operational inversion for `unpackDigestWordsBody` on a `TVR`-related `DigestWordsInLayout` input. -/
 theorem eval_unpackDigestWordsBody_inv {P : Program} {cert : ShapeCert} {world : World F}
@@ -790,10 +792,13 @@ theorem eval_unpackDigestWordsBody_inv {P : Program} {cert : ShapeCert} {world :
       List.length_map, List.length_range, hlen8, Bool.or_false] at hmatch
     split at hmatch
     · simp at hmatch
-    · simp [List.range_succ, matchListWith, matchPatternWith] at hmatch
+    · have hrange8 : List.range 8 = [0, 1, 2, 3, 4, 5, 6, 7] := rfl
+      rw [hrange8] at hmatch
+      simp [matchListWith, matchPatternWith] at hmatch
       subst hmatch
       refine ⟨c', [n0, n1, n2, n3, n4, n5, n6, n7], hk, rfl, hlt, hv, ?_⟩
-      simpa [List.range_succ] using evArm
+      rw [hrange8]
+      simpa using evArm
   · exfalso
     exact Blake3Spec.selectArm_nil_inv hsel2
 
@@ -1174,7 +1179,7 @@ private theorem eval_codecDataByteListToStream_of_TVR_N {P : Program} {cert : Sh
                   cases t2
                   obtain ⟨_, vb', _, _, evB, calFF⟩ := evalExprN_call1_inv eHd
                   obtain ⟨hfb, rfl⟩ := evalExprN_var_inv evB
-                  simp only [List.cons_append, List.find?_cons, beq_self_eq_true, Option.some.injEq,
+                  simp only [List.find?_cons, beq_self_eq_true, Option.some.injEq,
                     Prod.mk.injEq] at hfb
                   obtain ⟨_, rfl⟩ := hfb
                   obtain ⟨rfl, rfl, bNat, hbLt, hbEq⟩ := base.u8_from_field _ _ _ _ calFF.toEvalFn
@@ -1188,7 +1193,7 @@ private theorem eval_codecDataByteListToStream_of_TVR_N {P : Program} {cert : Sh
                   obtain ⟨vPtr, evR, hload⟩ := evalExprN_load_inv evLoad
                   obtain ⟨hfr, rfl⟩ := evalExprN_var_inv evR
                   have hbr : ("b" == "rest") = false := by decide
-                  simp only [List.cons_append, List.find?_cons, hbr,
+                  simp only [List.find?_cons, hbr,
                     beq_self_eq_true, Option.some.injEq, Prod.mk.injEq] at hfr
                   obtain ⟨_, rfl⟩ := hfr
                   simp [loadValue, hat] at hload
@@ -1441,12 +1446,12 @@ theorem bytesPrim_digest_words_eq_chipSpec {P : Program} {cert : ShapeCert} {wor
     obtain ⟨rfl, rfl⟩ := evalExpr_bpArray_front hlenB evEb
     let vecA : Vector F 8 := ⟨(nsA.map fun (n : Nat) => (n : F)).toArray, by simp [hlenA]⟩
     let vecB : Vector F 8 := ⟨(nsB.map fun (n : Nat) => (n : F)).toArray, by simp [hlenB]⟩
-    have hMapA : vecA.toList.map (Value.field (α := Nat)) =
+    have hMapA : vecA.toList.map (Value.field : F → SourceValue F) =
         nsA.map fun (n : Nat) => (Value.field (n : F) : SourceValue F) := by
-      simp [vecA, List.map_map]
-    have hMapB : vecB.toList.map (Value.field (α := Nat)) =
+      simp [vecA]
+    have hMapB : vecB.toList.map (Value.field : F → SourceValue F) =
         nsB.map fun (n : Nat) => (Value.field (n : F) : SourceValue F) := by
-      simp [vecB, List.map_map]
+      simp [vecB]
     rw [← hMapA, ← hMapB] at calEq
     obtain ⟨rfl, rfl⟩ := hc.digest_words_eq calEq
     have hIff : (vecA = vecB) ↔ (nsA = nsB) := by
@@ -2051,7 +2056,7 @@ theorem bytesPrim_blake3_hash_proj_chipSpec {P : Program} {cert : ShapeCert} {wo
     have hHcEq : nHc = (if hasCidx then 1 else 0) := by
       have hCast : ((if hasCidx then 1 else 0 : Nat) : F) = (if hasCidx then (1 : F) else 0) := by
         cases hasCidx <;> simp
-      exact fc.natCast_inj56 hnHc (by cases hasCidx <;> unfold natLimit <;> omega)
+      exact fc.natCast_inj56 hnHc (by cases hasCidx <;> decide)
         (by rw [hCast]; exact Value.field.inj hEqHc)
     have hnsEq := natList_eq_u32Vec_of_digestWordsVal fc rfl
       (fun x hx => lt_of_lt_of_le (hlt x hx) (Nat.min_le_right _ _)) hdw
@@ -2348,7 +2353,7 @@ private theorem eval_mkTagResultBody_sound {P : Program} {cert : ShapeCert} {wor
             [wOk, .field (loN : F), .field (hiN : F), wRest]) :=
         .dataVal L.hnoPtr L.hdata L.hctor L.atIdx L.keyEq
           (by simp [hAr]) (by simp [hflEq, hAr]) hFields
-      exact ⟨extRest, by simpa [ParseTagNLayout.firVal, loN, hiN] using htvr⟩
+      exact ⟨extRest, by cases ok <;> simpa [ParseTagNLayout.firVal, loN, hiN] using htvr⟩
     | true =>
       simp only [↓reduceIte] at evBodyC hFr hAr
       obtain ⟨sOk, sFl, sLo, sHi, sRest, hflEq, rOkEq, rFlEq, rLoEq, rHiEq, rRestEq⟩ := hFr
@@ -2375,7 +2380,7 @@ private theorem eval_mkTagResultBody_sound {P : Program} {cert : ShapeCert} {wor
               [wOk, .field (flN : F), .field (loN : F), .field (hiN : F), wRest]) :=
           .dataVal L.hnoPtr L.hdata L.hctor L.atIdx L.keyEq
             (by simp [hAr]) (by simp [hflEq, hAr]) hFields
-        simpa [ParseTagNLayout.firVal, flN, loN, hiN] using htvr
+        cases ok <;> simpa [ParseTagNLayout.firVal, flN, loN, hiN] using htvr
       cases hasFlagInput with
       | true =>
         simp only [↓reduceIte] at evBodyC
@@ -3049,7 +3054,7 @@ theorem codecPrim_read_addr32_chipSpec {P : Program} {cert : ShapeCert} {world :
       obtain ⟨hvOk, hvWs, hvRest⟩ := hTup
       have hvWs' : vWs = .tuple (wsN.map fun (n : Nat) => (Value.field (n : F) : SourceValue F)) := by
         rw [hvWs]; congr 1
-        clear hvOk hvWs hvRest hRestStr hD hTup hlen hlt
+        clear hvOk hvWs hvRest hRestStr hD hlen hlt
         induction wsN with
         | nil => rfl
         | cons _ _ ih => simp [ih]
@@ -3848,7 +3853,9 @@ def AddrKeyInBridge.ofDigestWords {P : Program} {cert : ShapeCert} {world : Worl
         List.length_map, List.length_range, hlen8, Bool.or_false] at hm
       split at hm
       · simp at hm
-      · simp [List.range_succ, matchListWith, matchPatternWith] at hm
+      · have hrange8 : List.range 8 = [0, 1, 2, 3, 4, 5, 6, 7] := rfl
+        rw [hrange8] at hm
+        simp [matchListWith, matchPatternWith] at hm
         subst hm
         let extEnv : Environment F Nat :=
           [("_cp_dw_" ++ pNm ++ "_" ++ String.ofList (natDigits 0), .field (n0 : F)),
@@ -3862,8 +3869,8 @@ def AddrKeyInBridge.ofDigestWords {P : Program} {cert : ShapeCert} {world : Worl
         refine ⟨extEnv, ?_, evBody, ?_⟩
         · intro x hx
           simp only [extEnv, List.mem_cons, List.not_mem_nil, or_false] at hx
-          rcases hx with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
-            simp [List.range_succ]
+          rw [hrange8]
+          rcases hx with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp
         · intro pk h1 evKey
           simp only [List.range_succ, List.range_zero, List.nil_append, List.cons_append,
             List.map_cons, List.map_nil] at evKey
