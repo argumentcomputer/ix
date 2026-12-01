@@ -105,12 +105,16 @@ theorem compiledLeafClaimWords_size (verifyIdx : Nat) (claimDigest : Address) :
 
 theorem compiledLeafClaimWords_channel (verifyIdx : Nat) (claimDigest : Address) :
     (compiledLeafClaimWords verifyIdx claimDigest)[0]? = some Goldilocks.one := by
-  simp [compiledLeafClaimWords]
+  unfold compiledLeafClaimWords
+  rw [Array.getElem?_append_left (by simp)]
+  rfl
 
 theorem compiledLeafClaimWords_entryIdx (verifyIdx : Nat) (claimDigest : Address) :
     (compiledLeafClaimWords verifyIdx claimDigest)[1]? =
       some (Goldilocks.ofUInt64 (UInt64.ofNat verifyIdx)) := by
-  simp [compiledLeafClaimWords]
+  unfold compiledLeafClaimWords
+  rw [Array.getElem?_append_left (by simp)]
+  rfl
 
 theorem recursiveAggrClaimWords_size (aggrIdx : Nat) (allowedDigest outClaimDigest : Address) :
     (recursiveAggrClaimWords aggrIdx allowedDigest outClaimDigest).size = 18 := by
@@ -218,28 +222,28 @@ theorem leafChildProofs_subset_childProofs
     simp only [leafChildProofs, AcceptedAggrTree.childProofs, List.mem_append, List.mem_cons] at hx ⊢
     rcases hx with ((hL | hR) | htL) | htR
     · cases lAggr <;> simp at hL
-      exact Or.inl hL
+      simp [hL]
     · cases rAggr <;> simp at hR
-      exact Or.inr (Or.inl hR)
-    · exact Or.inr (Or.inr (Or.inl (ihL htL)))
-    · exact Or.inr (Or.inr (Or.inr (ihR htR)))
+      simp [hR]
+    · simp [ihL htL]
+    · simp [ihR htR]
   | pairStructural lAggr rAggr _ vpL vpR tL tR _ _ ihL ihR =>
     intro x hx
     simp only [leafChildProofs, AcceptedAggrTree.childProofs, List.mem_append, List.mem_cons] at hx ⊢
     rcases hx with ((hL | hR) | htL) | htR
     · cases lAggr <;> simp at hL
-      exact Or.inl hL
+      simp [hL]
     · cases rAggr <;> simp at hR
-      exact Or.inr (Or.inl hR)
-    · exact Or.inr (Or.inr (Or.inl (ihL htL)))
-    · exact Or.inr (Or.inr (Or.inr (ihR htR)))
+      simp [hR]
+    · simp [ihL htL]
+    · simp [ihR htR]
   | rangeLeaf shardProofs _ _ => intro _ h; exact h
   | rangeJoin _ _ tL tR ihL ihR =>
     intro x hx
     simp only [leafChildProofs, AcceptedAggrTree.childProofs, List.mem_append, List.mem_cons] at hx ⊢
     rcases hx with hL | hR
-    · exact Or.inr (Or.inr (Or.inl (ihL hL)))
-    · exact Or.inr (Or.inr (Or.inr (ihR hR)))
+    · simp [ihL hL]
+    · simp [ihR hR]
   | rangeRoot _ _ t _ _ ih =>
     intro x hx
     exact List.mem_cons_of_mem _ (ih hx)
@@ -248,47 +252,47 @@ theorem leafChildProofs_subset_childProofs
     simp only [leafChildProofs, AcceptedAggrTree.childProofs, List.mem_append, List.mem_cons] at hx ⊢
     rcases hx with (hC | htC) | htB
     · cases isAggr <;> simp at hC
-      exact Or.inl hC
-    · exact Or.inr (Or.inr (Or.inl (ihC htC)))
-    · exact Or.inr (Or.inr (Or.inr (ihB htB)))
+      simp [hC]
+    · simp [ihC htC]
+    · simp [ihB htB]
   | crossBinding _ _ tL tR _ _ _ _ _ _ ihL ihR =>
     intro x hx
     simp only [leafChildProofs, AcceptedAggrTree.childProofs, List.mem_append, List.mem_cons] at hx ⊢
     rcases hx with hL | hR
-    · exact Or.inr (Or.inr (Or.inl (ihL hL)))
-    · exact Or.inr (Or.inr (Or.inr (ihR hR)))
+    · simp [ihL hL]
+    · simp [ihR hR]
   | catalogJoin _ _ tL tR _ _ _ ihL ihR =>
     intro x hx
     simp only [leafChildProofs, AcceptedAggrTree.childProofs, List.mem_append, List.mem_cons] at hx ⊢
     rcases hx with hL | hR
-    · exact Or.inr (Or.inr (Or.inl (ihL hL)))
-    · exact Or.inr (Or.inr (Or.inr (ihR hR)))
+    · simp [ihL hL]
+    · simp [ihR hR]
   | dynamicLink _ _ _ _ _ _ _ _ =>
     intro _ hx; nomatch hx
   | dischargeEvalStep _ _ _ tC tD _ _ ihC ihD =>
     intro x hx
     simp only [leafChildProofs, AcceptedAggrTree.childProofs, List.mem_append, List.mem_cons] at hx ⊢
     rcases hx with hC | hD
-    · exact Or.inr (Or.inr (Or.inl (ihC hC)))
-    · exact Or.inr (Or.inr (Or.inr (ihD hD)))
+    · simp [ihC hC]
+    · simp [ihD hD]
   | dischargeEvalAll _ _ _ tC tD _ _ ihC ihD =>
     intro x hx
     simp only [leafChildProofs, AcceptedAggrTree.childProofs, List.mem_append, List.mem_cons] at hx ⊢
     rcases hx with hC | hD
-    · exact Or.inr (Or.inr (Or.inl (ihC hC)))
-    · exact Or.inr (Or.inr (Or.inr (ihD hD)))
+    · simp [ihC hC]
+    · simp [ihD hD]
   | dischargeEvalLinkedFinal _ _ _ tC tD _ _ ihC ihD =>
     intro x hx
     simp only [leafChildProofs, AcceptedAggrTree.childProofs, List.mem_append, List.mem_cons] at hx ⊢
     rcases hx with hC | hD
-    · exact Or.inr (Or.inr (Or.inl (ihC hC)))
-    · exact Or.inr (Or.inr (Or.inr (ihD hD)))
+    · simp [ihC hC]
+    · simp [ihD hD]
   | dischargeEvalViaDynamicLink _ _ _ tC tDL _ _ _ ihC ihDL =>
     intro x hx
     simp only [leafChildProofs, AcceptedAggrTree.childProofs, List.mem_append, List.mem_cons] at hx ⊢
     rcases hx with hC | hDL
-    · exact Or.inr (Or.inr (Or.inl (ihC hC)))
-    · exact Or.inr (Or.inr (Or.inr (ihDL hDL)))
+    · simp [ihC hC]
+    · simp [ihDL hDL]
 
 /-- Every kind-0 leaf child proof in `t` is pinned to the compiled leaf VK digest `cfg.vkDigest`
 (covering both dynamic allowed-blob pinning and compiled fixed-leaf-VK pinning). -/
@@ -335,9 +339,8 @@ whenever a proof matching `cfg` on `claimDigest = Address.blake3Pure claimBytes`
 by `verifyBatchBytes` and `claimBytes` decodes to `c : Ix.Claim`, either a concrete hash
 collision occurred (`Collision`) or the semantic leaf verdict `Verdict claimDigest claimBytes c`
 holds. Zero coupling to `IxVM.F` call traces or `IxVM.Refinement.View`. -/
-structure CompiledLeafSound (cfg : CompiledLeafConfig)
+structure CompiledLeafSound (cfg : CompiledLeafConfig) (Collision : Prop)
     (Verdict : Address → ByteArray → Ix.Claim → Prop) : Prop where
-  Collision : Prop
   sound : ∀ (claimDigest : Address) (claimBytes : ByteArray) (c : Ix.Claim),
     CompiledLeafAccepted cfg claimDigest →
     Address.blake3Pure claimBytes = claimDigest →
@@ -379,17 +382,16 @@ Compiled-leaf analogue of `Ix.Cert.Aggr.ClosedShardPartition`:
    as a seed of some strictly earlier shard `j < k`. -/
 structure CompiledClosedPartition (cfg : CompiledLeafConfig) (b : Address) (assumed : Bool)
     (entries : List CompiledShardEntry) : Prop where
-  bindingBytes : ByteArray
-  bindingSpec : Address
-  binding_de : Ix.Claim.de bindingBytes = .ok (.binding bindingSpec b)
-  binding_accepted : CompiledLeafAccepted cfg (Address.blake3Pure bindingBytes)
+  binding_exists : ∃ (bindingBytes : ByteArray) (bindingSpec : Address),
+    Ix.Claim.de bindingBytes = .ok (.binding bindingSpec b) ∧
+    CompiledLeafAccepted cfg (Address.blake3Pure bindingBytes)
   entries_valid : ∀ e ∈ entries,
     Ix.Claim.de e.claimBytes = .ok e.claim ∧
     InScopeConditionalTyping assumed e.claim ∧
     (∃ ctx, e.claim.context? = some ctx ∧ ctx.binding = b) ∧
     CompiledLeafAccepted cfg e.claimDigest
   dag_closed : ∀ (k : Nat) (hk : k < entries.length),
-    ∀ x ∈ entries[k].asms, ∃ j, j < k ∧ x ∈ entries[j].seeds
+    ∀ x ∈ entries[k].asms, ∃ (j : Nat) (hj : j < entries.length), j < k ∧ x ∈ entries[j].seeds
 
 /-- Canonical seed coverage predicate: `env` contains a constant named `keyOf s`. -/
 def CompiledSeedInEnv (keyOf : Address → Ix.Kernel.Key .anon)
@@ -402,41 +404,47 @@ in `seeds` under `CoversSeed` such that `env` admits a genuine `Ix.Kernel.Model 
 EVERY `Ix.Kernel.SetTheory W` (universe `u`), is semantically consistent (`Ix.Kernel.Consistent env`,
 so no constant in `env.consts` has type `False`), and every stored constant's type is inhabited
 in every model! -/
-structure CompiledLeafKernelModel
-    (CoversSeed : Ix.Kernel.Env .anon → Address → Prop) (seeds : List Address) : Prop where
-  env : Ix.Kernel.Env .anon
-  covers : ∀ s ∈ seeds, CoversSeed env s
-  models : ∀ (W : Type u) [Ix.Kernel.SetTheory W], Nonempty (Ix.Kernel.Model W env)
+def CompiledLeafKernelModel
+    (CoversSeed : Ix.Kernel.Env .anon → Address → Prop) (seeds : List Address) : Prop :=
+  ∃ env : Ix.Kernel.Env .anon,
+    (∀ s ∈ seeds, CoversSeed env s) ∧
+    (∀ (W : Type u) [Ix.Kernel.SetTheory W], Nonempty (Ix.Kernel.Model W env))
 
-/-- Every `CompiledLeafKernelModel` implies `Ix.Kernel.Consistent` (no constant in `env.consts`
-has type `False`) in any `SetTheory W`. -/
-theorem CompiledLeafKernelModel.consistent (W : Type u) [Ix.Kernel.SetTheory W]
+/-- Every `CompiledLeafKernelModel` yields a concrete `Ix.Kernel.Model W env` and
+`Ix.Kernel.Consistent env` (no constant in `env.consts` has type `False`) in any `SetTheory W`. -/
+theorem compiledLeafKernelModel_consistent (W : Type u) [Ix.Kernel.SetTheory W]
     {CoversSeed : Ix.Kernel.Env .anon → Address → Prop} {seeds : List Address}
     (h : CompiledLeafKernelModel.{u} CoversSeed seeds) :
-    Ix.Kernel.Consistent h.env :=
-  Ix.Kernel.consistent_of_model W (h.models W)
+    ∃ env : Ix.Kernel.Env .anon,
+      (∀ s ∈ seeds, CoversSeed env s) ∧
+      Nonempty (Ix.Kernel.Model W env) ∧
+      Ix.Kernel.Consistent env := by
+  obtain ⟨env, hcov, hmod⟩ := h
+  exact ⟨env, hcov, hmod W, Ix.Kernel.consistent_of_model W (hmod W)⟩
 
 /-- Every constant stored in the environment of a `CompiledLeafKernelModel` has an inhabited type
-at every level and variable assignment in every `Ix.Kernel.Model W h.env`. -/
-theorem CompiledLeafKernelModel.consts_inhabited (W : Type u) [Ix.Kernel.SetTheory W]
+at every level and variable assignment in every `Ix.Kernel.Model W env`. -/
+theorem compiledLeafKernelModel_consts_inhabited (W : Type u) [Ix.Kernel.SetTheory W]
     {CoversSeed : Ix.Kernel.Env .anon → Address → Prop} {seeds : List Address}
     (h : CompiledLeafKernelModel.{u} CoversSeed seeds) :
-    ∃ M : Ix.Kernel.Model W h.env,
-      ∀ ci ∈ h.env.consts, ∀ (φ : Ix.Kernel.LevelParam → Nat) (ρ : Ix.Kernel.BVarIdx → W),
-        ∃ T, Ix.Kernel.Denotes M.cval h.env φ ρ ci.toConstantVal.type T ∧
-          Ix.Kernel.SetTheory.mem (M.cval ci.name φ) T := by
-  obtain ⟨M⟩ := h.models W
-  exact ⟨M, fun ci hci φ ρ => M.mem ci hci φ ρ⟩
+    ∃ (env : Ix.Kernel.Env .anon) (M : Ix.Kernel.Model W env),
+      (∀ s ∈ seeds, CoversSeed env s) ∧
+      ∀ ci ∈ env.consts, ∀ (φ : Ix.Kernel.LevelParam → Nat) (ρ : Ix.Kernel.BVarIdx → W),
+        ∃ T, Ix.Kernel.Denotes M.cval env φ ρ ci.toConstantVal.type T ∧
+          Ix.Kernel.SetTheory.Mem (M.cval ci.name φ) T := by
+  obtain ⟨env, hcov, hmod⟩ := h
+  obtain ⟨M⟩ := hmod W
+  exact ⟨env, M, hcov, fun ci hci φ ρ => M.mem ci hci φ ρ⟩
 
 /-- **Compiled-Leaf Partition Coherence Interface (`CompiledPartitionCoherence`):**
 Glues per-shard compiled-leaf verdicts across a closed conditional-shard DAG partition (plus
 the verified `binding` verdict at `b`) into a single unified `CompiledLeafKernelModel.{u}` over
-the union of all shards' claimed seeds (or a concrete hash collision). -/
+the union of all shards' claimed seeds (or a concrete hash collision `CoherenceCollision`). -/
 structure CompiledPartitionCoherence
     (Verdict : Address → ByteArray → Ix.Claim → Prop)
     (CoversSeed : Ix.Kernel.Env .anon → Address → Prop)
+    (CoherenceCollision : Prop)
     (b : Address) (assumed : Bool) (entries : List CompiledShardEntry) : Prop where
-  CoherenceCollision : Prop
   glue :
     ∀ (bindingBytes : ByteArray) (bindingSpec : Address),
       Ix.Claim.de bindingBytes = .ok (.binding bindingSpec b) →
@@ -447,7 +455,7 @@ structure CompiledPartitionCoherence
         (∃ ctx, e.claim.context? = some ctx ∧ ctx.binding = b) ∧
         Verdict e.claimDigest e.claimBytes e.claim) →
       (∀ (k : Nat) (hk : k < entries.length),
-        ∀ x ∈ entries[k].asms, ∃ j, j < k ∧ x ∈ entries[j].seeds) →
+        ∀ x ∈ entries[k].asms, ∃ (j : Nat) (hj : j < entries.length), j < k ∧ x ∈ entries[j].seeds) →
       CoherenceCollision ∨
         CompiledLeafKernelModel.{u} CoversSeed (CompiledShardEntry.allSeeds entries)
 
@@ -455,19 +463,20 @@ structure CompiledPartitionCoherence
 discharges either a leaf/coherence collision or a full `CompiledLeafKernelModel.{u}` covering
 all seeds in the partition. -/
 theorem compiledPartition_yields_kernelModel
-    {cfg : CompiledLeafConfig}
+    {cfg : CompiledLeafConfig} {LeafCollision CoherenceCollision : Prop}
     {Verdict : Address → ByteArray → Ix.Claim → Prop}
     {CoversSeed : Ix.Kernel.Env .anon → Address → Prop}
     {b : Address} {assumed : Bool} {entries : List CompiledShardEntry}
-    (hLeaf : CompiledLeafSound cfg Verdict)
+    (hLeaf : CompiledLeafSound cfg LeafCollision Verdict)
     (hPart : CompiledClosedPartition cfg b assumed entries)
-    (hCoh : CompiledPartitionCoherence.{u} Verdict CoversSeed b assumed entries) :
-    hLeaf.Collision ∨ hCoh.CoherenceCollision ∨
+    (hCoh : CompiledPartitionCoherence.{u} Verdict CoversSeed CoherenceCollision b assumed entries) :
+    LeafCollision ∨ CoherenceCollision ∨
       CompiledLeafKernelModel.{u} CoversSeed (CompiledShardEntry.allSeeds entries) := by
-  rcases hLeaf.sound (Address.blake3Pure hPart.bindingBytes) hPart.bindingBytes
-      (.binding hPart.bindingSpec b) hPart.binding_accepted rfl hPart.binding_de with hCol | hBindV
+  obtain ⟨bindingBytes, bindingSpec, hBindDe, hBindAcc⟩ := hPart.binding_exists
+  rcases hLeaf.sound (Address.blake3Pure bindingBytes) bindingBytes
+      (.binding bindingSpec b) hBindAcc rfl hBindDe with hCol | hBindV
   · exact Or.inl hCol
-  · by_cases hLeafCol : hLeaf.Collision
+  · by_cases hLeafCol : LeafCollision
     · exact Or.inl hLeafCol
     · have hEntriesV : ∀ e ∈ entries,
           Ix.Claim.de e.claimBytes = .ok e.claim ∧
@@ -479,7 +488,7 @@ theorem compiledPartition_yields_kernelModel
         rcases hLeaf.sound e.claimDigest e.claimBytes e.claim hacc rfl hde with hCol | hV
         · exact False.elim (hLeafCol hCol)
         · exact ⟨hde, hsc, hctx, hV⟩
-      rcases hCoh.glue hPart.bindingBytes hPart.bindingSpec hPart.binding_de hBindV hEntriesV
+      rcases hCoh.glue bindingBytes bindingSpec hBindDe hBindV hEntriesV
           hPart.dag_closed with hCCol | hMod
       · exact Or.inr (Or.inl hCCol)
       · exact Or.inr (Or.inr hMod)
@@ -924,7 +933,7 @@ concluding for EVERY set theory `W : Type u` with `[Ix.Kernel.SetTheory W]`:
   **`Nonempty (Ix.Kernel.Model W env)`**, **`Ix.Kernel.Consistent env`** (no constant has type
   `False`), and every stored constant's type is inhabited in `Model W env`! -/
 theorem compiledLeaf_aggregated_root_sharded_model (W : Type u) [Ix.Kernel.SetTheory W]
-    {cfg : CompiledLeafConfig}
+    {cfg : CompiledLeafConfig} {LeafCollision CoherenceCollision : Prop}
     {Verdict : Address → ByteArray → Ix.Claim → Prop}
     {CoversSeed : Ix.Kernel.Env .anon → Address → Prop}
     {sem : AggrSemantics Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
@@ -932,9 +941,9 @@ theorem compiledLeaf_aggregated_root_sharded_model (W : Type u) [Ix.Kernel.SetTh
       (Address → Prop) → (EvalAssumption → Prop) → Prop}
     {mode : ValidatorMode Address} (hDis : mode.isBindingDischarged = true)
     {b : Address} {assumed : Bool} {entries : List CompiledShardEntry} {S : Address → Prop}
-    (hLeaf : CompiledLeafSound cfg Verdict)
+    (hLeaf : CompiledLeafSound cfg LeafCollision Verdict)
     (hPart : CompiledClosedPartition cfg b assumed entries)
-    (hCoh : CompiledPartitionCoherence.{u} Verdict CoversSeed b assumed entries)
+    (hCoh : CompiledPartitionCoherence.{u} Verdict CoversSeed CoherenceCollision b assumed entries)
     (hS : ∀ x, S x ↔ x ∈ CompiledShardEntry.allSeeds entries)
     (t : AcceptedAggrTree sem batchClaim
       (.checkEnv mode S (fun _ => False) (fun _ => False) (fun _ => False) (fun _ => False))) :
@@ -944,7 +953,7 @@ theorem compiledLeaf_aggregated_root_sharded_model (W : Type u) [Ix.Kernel.SetTh
     (t.HasTreeCollision ∨
       ∀ vp ∈ t.childProofs, ∃ proofBytes,
         verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true) ∧
-    (hLeaf.Collision ∨ hCoh.CoherenceCollision ∨
+    (LeafCollision ∨ CoherenceCollision ∨
       ∃ (env : Ix.Kernel.Env .anon),
         (∀ s, S s → CoversSeed env s) ∧
         Nonempty (Ix.Kernel.Model W env) ∧
@@ -960,8 +969,8 @@ theorem compiledLeaf_aggregated_root_sharded_model (W : Type u) [Ix.Kernel.SetTh
   rcases compiledPartition_yields_kernelModel hLeaf hPart hCoh with hLCol | hCCol | hMod
   · exact Or.inl hLCol
   · exact Or.inr (Or.inl hCCol)
-  · exact Or.inr (Or.inr ⟨hMod.env, fun s hs => hMod.covers s ((hS s).mp hs),
-      hMod.models W, hMod.consistent W⟩)
+  · obtain ⟨env, hcov, hmodel, hcons⟩ := compiledLeafKernelModel_consistent W hMod
+    exact Or.inr (Or.inr ⟨env, fun s hs => hcov s ((hS s).mp hs), hmodel, hcons⟩)
 
 /-- **Compiled-Leaf Unlinked `CheckEnv` Root Soundness (`compiledLeaf_aggregated_root_checkEnv_sound`):**
 Specializes `aggregated_root_checkEnv_sound` with compiled-leaf VK pinning. -/
@@ -1306,8 +1315,7 @@ theorem fri_maxWidth_shardPcsShape_le (sys : StarkSystem) (p : ShardProof) :
     · simp only [List.mem_map] at hmIn
       obtain ⟨⟨ci, _⟩, _, rfl⟩ := hmIn
       exact (hbound ci).2.2.1
-    · simp only [List.mem_filterMap] at hmIn
-      obtain ⟨ci, _, hsome⟩ := hmIn
+    · obtain ⟨ci, _, hsome⟩ := List.mem_filterMap.mp hmIn
       by_cases hnone : (sys.preprocessedIndices.getD ci none).isNone = true
       · simp [hnone] at hsome
       · simp only [hnone, Bool.false_eq_true, ↓reduceIte] at hsome
@@ -1406,37 +1414,34 @@ theorem fri_maxOpeningsPerHeight_shardPcsShape_le (sys : StarkSystem) (p : Shard
          width := (sys.circuits.getD ci default).mainWidth
          numPoints := 2 } : Fri.MatrixShape)).map (·.numPoints)).sum ≤
       2 * sys.circuits.size := by
-    have hle := list_sum_map_le_mul (·.numPoints) 2 _ (by
-      intro m hm
-      simp only [List.mem_map] at hm
-      obtain ⟨_, _, rfl⟩ := hm
-      exact Nat.le_refl 2)
-    rw [List.length_map] at hle
-    exact Nat.le_trans hle (Nat.mul_le_mul_left 2 hactLen)
+    refine Nat.le_trans (list_sum_map_le_mul Fri.MatrixShape.numPoints 2 _ ?_) ?_
+    · intro m hm
+      obtain ⟨_, _, rfl⟩ := List.mem_map.mp hm
+      exact Nat.le_refl 2
+    · rw [List.length_map]
+      exact Nat.mul_le_mul_left 2 hactLen
   have hs2 : (((activeCircuitIndices p.active).toList.zipIdx.map fun (ci, pos) =>
       ({ logDegree := p.logDegrees.getD pos 0
          width := (sys.circuits.getD ci default).stage2Width
          numPoints := 2 } : Fri.MatrixShape)).map (·.numPoints)).sum ≤
       2 * sys.circuits.size := by
-    have hle := list_sum_map_le_mul (·.numPoints) 2 _ (by
-      intro m hm
-      simp only [List.mem_map] at hm
-      obtain ⟨_, _, rfl⟩ := hm
-      exact Nat.le_refl 2)
-    rw [List.length_map] at hle
-    exact Nat.le_trans hle (Nat.mul_le_mul_left 2 hactLen)
+    refine Nat.le_trans (list_sum_map_le_mul Fri.MatrixShape.numPoints 2 _ ?_) ?_
+    · intro m hm
+      obtain ⟨_, _, rfl⟩ := List.mem_map.mp hm
+      exact Nat.le_refl 2
+    · rw [List.length_map]
+      exact Nat.mul_le_mul_left 2 hactLen
   have hq : (((activeCircuitIndices p.active).toList.zipIdx.map fun (ci, pos) =>
       ({ logDegree := p.logDegrees.getD pos 0
          width := 3 * (sys.circuits.getD ci default).quotientDegree
          numPoints := 1 } : Fri.MatrixShape)).map (·.numPoints)).sum ≤
       sys.circuits.size := by
-    have hle := list_sum_map_le_mul (·.numPoints) 1 _ (by
-      intro m hm
-      simp only [List.mem_map] at hm
-      obtain ⟨_, _, rfl⟩ := hm
-      exact Nat.le_refl 1)
-    rw [List.length_map, Nat.one_mul] at hle
-    exact Nat.le_trans hle hactLen
+    refine Nat.le_trans (list_sum_map_le_mul Fri.MatrixShape.numPoints 1 _ ?_) ?_
+    · intro m hm
+      obtain ⟨_, _, rfl⟩ := List.mem_map.mp hm
+      exact Nat.le_refl 1
+    · rw [List.length_map, Nat.one_mul]
+      exact hactLen
   unfold shardPcsShape compiledLeafStaticMaxOpenings
   dsimp only
   cases hprep : sys.preprocessedCommit.bind fun cap => cap[0]? with
@@ -1456,10 +1461,9 @@ theorem fri_maxOpeningsPerHeight_shardPcsShape_le (sys : StarkSystem) (p : Shard
             some ({ logDegree := Nat.log2 c.preprocessedHeight, width := c.preprocessedWidth,
                     numPoints := 1 } : Fri.MatrixShape)).map (·.numPoints)).sum) ≤
         2 * sys.circuits.size := by
-      have hle := list_sum_map_le_mul (·.numPoints) 2 _ (by
-        intro m hm
-        simp only [List.mem_filterMap] at hm
-        obtain ⟨ci, _, hsome⟩ := hm
+      refine Nat.le_trans (list_sum_map_le_mul Fri.MatrixShape.numPoints 2 _ ?_) ?_
+      · intro m hm
+        obtain ⟨ci, _, hsome⟩ := List.mem_filterMap.mp hm
         by_cases hnone : (sys.preprocessedIndices.getD ci none).isNone = true
         · simp [hnone] at hsome
         · simp only [hnone, Bool.false_eq_true, ↓reduceIte] at hsome
@@ -1471,10 +1475,10 @@ theorem fri_maxOpeningsPerHeight_shardPcsShape_le (sys : StarkSystem) (p : Shard
           | some _ =>
             rw [hidx] at hsome
             have hEq := Option.some.inj hsome
-            rw [← hEq]; decide)
-      have hlen : ((List.range sys.circuits.size).filterMap _).length ≤ sys.circuits.size :=
-        Nat.le_trans (length_filterMap_le _ _) (by rw [List.length_range])
-      exact Nat.le_trans hle (Nat.mul_le_mul_left 2 hlen)
+            rw [← hEq]; decide
+      · have hlen : ((List.range sys.circuits.size).filterMap _).length ≤ sys.circuits.size :=
+          Nat.le_trans (length_filterMap_le _ _) (by rw [List.length_range])
+        exact Nat.mul_le_mul_left 2 hlen
     simp only [List.cons_append, List.nil_append, List.map_cons, List.map_nil,
       List.sum_cons, List.sum_nil]
     omega
@@ -1799,21 +1803,82 @@ def degreeOverflowSystem : StarkSystem :=
     preprocessedCommit := none
     preprocessedIndices := #[none] }
 
-private theorem checkSystem_sample_v6Ud160 :
-    checkSystem (mkSampleCompiledLeafSystem v6Ud160Params) = true := by
-  unfold checkSystem checkSystemWithFloor validateStarkSystemStructural
-  simp only [mkSampleCompiledLeafSystem]
-  generalize computeVkDigest #[sampleCompiledLeafCircuit] = d
-  simp only [beq_self_eq_true]
+private def mkSampleWithDigest (d : D) (params : StarkParams) : StarkSystem :=
+  { vkDigest := d
+    params := params
+    circuits := #[sampleCompiledLeafCircuit]
+    preprocessedCommit := none
+    preprocessedIndices := #[none] }
+
+private theorem validateSysCircuit_sample :
+    validateSysCircuit 2 sampleCompiledLeafCircuit = .ok () := by
+  have htopo : checkTopological sampleCompiledLeafCircuit.nodes = true := by
+    unfold checkTopological
+    rw [allRange_eq_true_iff]
+    intro i _ hi
+    have hi0 : i = 0 := by simp [sampleCompiledLeafCircuit] at hi; omega
+    subst hi0
+    rfl
+  have hlp : checkLookupsPlain sampleCompiledLeafCircuit = true := by
+    unfold checkLookupsPlain
+    simp only [Bool.and_eq_true, decide_eq_true_eq, sampleCompiledLeafCircuit,
+      Array.size_singleton, Nat.zero_le, true_and]
+    refine ⟨(allRange_eq_true_iff 0 0 _).mpr (fun _ _ h => absurd h (Nat.not_lt_zero _)), ?_⟩
+    rw [Array.all_eq_true]
+    intro _ hi
+    simp at hi
+  have hcc : checkCompilerContexts sampleCompiledLeafCircuit = .ok () := by
+    unfold checkCompilerContexts
+    simp only [hlp, ↓reduceIte]
+    rfl
+  unfold validateSysCircuit
+  simp only [htopo, ↓reduceIte, hcc]
   rfl
 
-private theorem checkSystem_sample_v6Johnson128 :
-    checkSystem (mkSampleCompiledLeafSystem v6Johnson128Params) = true := by
-  unfold checkSystem checkSystemWithFloor validateStarkSystemStructural
-  simp only [mkSampleCompiledLeafSystem]
-  generalize computeVkDigest #[sampleCompiledLeafCircuit] = d
-  simp only [beq_self_eq_true]
+private theorem validateStarkSystemStructural_sample_with_digest (d : D)
+    (hd : d = computeVkDigest #[sampleCompiledLeafCircuit])
+    (params : StarkParams)
+    (hpowC : params.commitPowBits ≤ MAX_PROOF_OF_WORK_BITS)
+    (hpowQ : params.queryPowBits ≤ MAX_PROOF_OF_WORK_BITS)
+    (hlb : params.logBlowup = 2) :
+    validateStarkSystemStructural (mkSampleWithDigest d params) = .ok () := by
+  unfold validateStarkSystemStructural
+  simp only [mkSampleWithDigest]
+  dsimp only
+  simp only [hpowC, hpowQ, hlb, Array.toList_singleton, forM, List.forM,
+    validateSysCircuit_sample, ← hd, beq_self_eq_true, ↓reduceIte,
+    bind, Except.bind, pure, Except.pure]
   rfl
+
+private theorem checkSystem_sample_of_params (params : StarkParams)
+    (hpar : checkParamsWithFloor params false = true)
+    (hpowC : params.commitPowBits ≤ MAX_PROOF_OF_WORK_BITS)
+    (hpowQ : params.queryPowBits ≤ MAX_PROOF_OF_WORK_BITS)
+    (hlb : params.logBlowup = 2) :
+    checkSystem (mkSampleCompiledLeafSystem params) = true := by
+  unfold checkSystem checkSystemWithFloor
+  simp only [Bool.and_eq_true]
+  refine ⟨⟨hpar, ?_⟩, ?_⟩
+  · have hv : validateStarkSystemStructural (mkSampleCompiledLeafSystem params) = .ok () :=
+      validateStarkSystemStructural_sample_with_digest
+        (computeVkDigest #[sampleCompiledLeafCircuit]) rfl params hpowC hpowQ hlb
+    simp [hv, Except.isOk, Except.toBool]
+  · rw [Array.all_eq_true]
+    intro i hi
+    have hi0 : i = 0 := by simp [mkSampleCompiledLeafSystem] at hi; omega
+    subst hi0
+    simp only [mkSampleCompiledLeafSystem, Array.getElem_singleton]
+    decide
+
+private theorem compiledLeafWireU16Ok_sample (params : StarkParams) :
+    compiledLeafWireU16Ok (mkSampleCompiledLeafSystem params) = true := by
+  unfold compiledLeafWireU16Ok mkSampleCompiledLeafSystem
+  simp only [Bool.and_eq_true, decide_eq_true_eq, Array.all_eq_true]
+  refine ⟨⟨by decide, by decide⟩, fun i hi => ?_⟩
+  have hi0 : i = 0 := by simp at hi; omega
+  subst hi0
+  simp only [Array.getElem_singleton]
+  decide
 
 /-- **Positive Control:** `mkSampleCompiledLeafSystem` passes `CompiledLeaf128CapCheck` (and
 `CompiledLeafClassical128CapCheck`) under BOTH `v6Ud160Params` (UD 128-bit) and
@@ -1824,16 +1889,17 @@ theorem posControl_compiledLeaf128CapCheck_ok :
     CompiledLeafClassical128CapCheck 3 6 32 (mkSampleCompiledLeafSystem v6Johnson128Params) false := by
   obtain ⟨hUd, _, hJ128⟩ := v6_shape17_envelopes_ok
   have hSysUd : checkSystem (mkSampleCompiledLeafSystem v6Ud160Params) = true :=
-    checkSystem_sample_v6Ud160
+    checkSystem_sample_of_params v6Ud160Params (by decide) (by decide) (by decide) rfl
   have hCapUd : compiledLeafStaticTensorCapOk (mkSampleCompiledLeafSystem v6Ud160Params) = true := by
     decide
-  have hU16Ud : compiledLeafWireU16Ok (mkSampleCompiledLeafSystem v6Ud160Params) = true := by decide
+  have hU16Ud : compiledLeafWireU16Ok (mkSampleCompiledLeafSystem v6Ud160Params) = true :=
+    compiledLeafWireU16Ok_sample v6Ud160Params
   have hSysJ : checkSystem (mkSampleCompiledLeafSystem v6Johnson128Params) = true :=
-    checkSystem_sample_v6Johnson128
+    checkSystem_sample_of_params v6Johnson128Params (by decide) (by decide) (by decide) rfl
   have hCapJ : compiledLeafStaticTensorCapOk (mkSampleCompiledLeafSystem v6Johnson128Params) = true := by
     decide
-  have hU16J : compiledLeafWireU16Ok (mkSampleCompiledLeafSystem v6Johnson128Params) = true := by
-    decide
+  have hU16J : compiledLeafWireU16Ok (mkSampleCompiledLeafSystem v6Johnson128Params) = true :=
+    compiledLeafWireU16Ok_sample v6Johnson128Params
   have hClassical : CompiledLeafClassical128CapCheck 3 6 32
       (mkSampleCompiledLeafSystem v6Johnson128Params) false := by
     rcases hJ128 with ⟨hext, hver, _, hv5, h128⟩
@@ -1847,21 +1913,26 @@ theorem negControl_compiledLeaf_rejects_tensorCap_overflow (reqUd : Bool) :
     ¬ CompiledLeaf128CapCheck 3 6 64 oversizedWidthSystem reqUd := by
   have hfalse : compiledLeafStaticTensorCapOk oversizedWidthSystem = false := by decide
   refine ⟨hfalse, fun h => ?_⟩
-  rw [hfalse] at h
-  exact Bool.false_ne_true h.2.2.1
+  have hcap : compiledLeafStaticTensorCapOk oversizedWidthSystem = true := h.2.2.1
+  rw [hfalse] at hcap
+  exact Bool.false_ne_true hcap
 
 /-- **Negative Control 2:** Degree-overflow system (`quotientDegree = 8 > 2 ^ 2 = 4`) is
 REJECTED by `checkSystem` and `CompiledLeaf128CapCheck`. -/
 theorem negControl_compiledLeaf_rejects_degree_overflow (reqUd : Bool) :
     checkSystem degreeOverflowSystem = false ∧
     ¬ CompiledLeaf128CapCheck 3 6 64 degreeOverflowSystem reqUd := by
+  have hne : checkSystem degreeOverflowSystem ≠ true := by
+    intro h
+    have hq := ((checkSystem_sound h).2 degreeOverflowCircuit (by simp [degreeOverflowSystem])).2.2.2
+    have h8 : degreeOverflowCircuit.quotientDegree = 8 := by decide
+    have h4 : 2 ^ degreeOverflowSystem.params.logBlowup = 4 := by decide
+    omega
   have hfalse : checkSystem degreeOverflowSystem = false := by
-    unfold checkSystem checkSystemWithFloor validateStarkSystemStructural
-    simp only [degreeOverflowSystem]
-    rfl
-  refine ⟨hfalse, fun h => ?_⟩
-  rw [hfalse] at h
-  exact Bool.false_ne_true h.2.1
+    cases hb : checkSystem degreeOverflowSystem with
+    | false => rfl
+    | true => exact absurd hb hne
+  refine ⟨hfalse, fun h => hne h.2.1⟩
 
 /-- **Negative Control 3:** `Fp^2`, `v5` protocol, 32-byte digest (on 64-byte profile), retired
 48-byte `BLAKE3-XOF48`, weak external VK, legacy `(2, 100, 0, 20)`, and deceptive `(4, 55, 0, 0)`
@@ -1902,7 +1973,7 @@ end Ix.Cert.Aggr.CompiledLeaf
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.CompiledLeaf.compiledLeafAccepted_of_tree_leaf
 
-/-- info: 'Ix.Cert.Aggr.CompiledLeaf.compiledPartition_yields_kernelModel' depends on axioms: [propext, Classical.choice] -/
+/-- info: 'Ix.Cert.Aggr.CompiledLeaf.compiledPartition_yields_kernelModel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.CompiledLeaf.compiledPartition_yields_kernelModel
 
@@ -1962,7 +2033,7 @@ end Ix.Cert.Aggr.CompiledLeaf
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.CompiledLeaf.compiledLeaf128CapCheck_sound
 
-/-- info: 'Ix.Cert.Aggr.CompiledLeaf.posControl_compiledLeaf128CapCheck_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Ix.Cert.Aggr.CompiledLeaf.posControl_compiledLeaf128CapCheck_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.CompiledLeaf.posControl_compiledLeaf128CapCheck_ok
 
@@ -1970,7 +2041,7 @@ end Ix.Cert.Aggr.CompiledLeaf
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.CompiledLeaf.negControl_compiledLeaf_rejects_tensorCap_overflow
 
-/-- info: 'Ix.Cert.Aggr.CompiledLeaf.negControl_compiledLeaf_rejects_degree_overflow' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Ix.Cert.Aggr.CompiledLeaf.negControl_compiledLeaf_rejects_degree_overflow' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.CompiledLeaf.negControl_compiledLeaf_rejects_degree_overflow
 
