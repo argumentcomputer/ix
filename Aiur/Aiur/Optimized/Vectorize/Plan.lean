@@ -94,6 +94,7 @@ theorem maxAirDegree_append (xs ys : List (MultiStarkSpec.AirExpr F)) :
     maxAirDegree (xs ++ ys) = max (maxAirDegree xs) (maxAirDegree ys) := by
   unfold maxAirDegree
   rw [List.foldl_append, foldl_maxAir_init]
+  rfl
 
 theorem maxAirDegree_cons (x : MultiStarkSpec.AirExpr F) (xs : List (MultiStarkSpec.AirExpr F)) :
     maxAirDegree (x :: xs) = max x.degree (maxAirDegree xs) := by
@@ -424,7 +425,13 @@ theorem lowerVectorizedChip_row_sound [Field F] [DecidableEq F] (callableId : St
           apply List.mem_append_right
           exact List.mem_map.mpr ⟨j, List.mem_range.mpr hj, rfl⟩
         have hz := hcons _ hmemPad
-        simpa [MultiStarkSpec.AirExpr.eval, hlaneGetLt src.numVars hsrcLt, hlaneGetW] using hz
+        simp only [MultiStarkSpec.AirExpr.eval] at hz ⊢
+        change (1 - laneFull.getD src.numVars 0) * laneFull.getD W 0 = 0
+        rw [hlaneGetLt src.numVars hsrcLt, hlaneGetW]
+        exact hz
+    have hlaneAgree : ∀ i < W, (fun k => laneFull.getD k 0) i =
+        sliceAssign (j * W) (fun k => fullValues.getD k 0) i :=
+      fun i hi => hlaneGetLt i hi
     have hlaneRom : ∀ cell ∈ act.memory,
         cell.enable.denote (fun i => laneFull.getD i 0) = 1 →
           (cell.address.denote (fun i => laneFull.getD i 0),
@@ -434,26 +441,39 @@ theorem lowerVectorizedChip_row_sound [Field F] [DecidableEq F] (callableId : St
       simp only [Circuit.MemoryLookup.inBounds, Bool.and_eq_true, List.all_eq_true] at hcb
       obtain ⟨⟨haddrB, henabB⟩, hvalB⟩ := hcb
       have hen' : cell.enable.denote (sliceAssign (j * W) (fun i => fullValues.getD i 0)) = 1 := by
-        rwa [← arithExpr_denote_congr_inBounds W (fun i hi => hlaneGetLt i hi) cell.enable henabB]
+        rw [← arithExpr_denote_congr_inBounds W hlaneAgree cell.enable henabB]
+        exact hen
       have haddr : cell.address.denote (fun i => laneFull.getD i 0) =
           cell.address.denote (sliceAssign (j * W) (fun i => fullValues.getD i 0)) :=
-        arithExpr_denote_congr_inBounds W (fun i hi => hlaneGetLt i hi) cell.address haddrB
+        arithExpr_denote_congr_inBounds W hlaneAgree cell.address haddrB
       have hval : cell.value.map (Circuit.ArithExpr.denote (fun i => laneFull.getD i 0)) =
           cell.value.map (Circuit.ArithExpr.denote (sliceAssign (j * W) (fun i => fullValues.getD i 0))) := by
         rcases cell with ⟨addr, ⟨ty, ws⟩, en⟩
         simp only [WireValue.map, WireValue.mk.injEq, true_and]
         apply List.map_congr_left
         intro w hw
-        exact arithExpr_denote_congr_inBounds W (fun i hi => hlaneGetLt i hi) w (hvalB w hw)
+        exact arithExpr_denote_congr_inBounds W hlaneAgree w (hvalB w hw)
       rw [haddr, hval]
       exact hrom j hj cell hcell hen'
-    have hbase := MultiStarkSpec.lowerSingleChip_row_sound callableId src rom laneFull
-      hlaneFullLen hformed hlaneCons hlaneRom
+    have hbase :
+        ((⟨src.name, laneFull.take W⟩ : Circuit.Row F).assignment src.numVars = 0 →
+          laneFull.getD W 0 = 0) ∧
+        act.checkRow rom ⟨src.name, laneFull.take W⟩ =
+          .ok (act.receive ⟨src.name, laneFull.take W⟩, act.premises ⟨src.name, laneFull.take W⟩) :=
+      MultiStarkSpec.lowerSingleChip_row_sound callableId src rom laneFull
+        hlaneFullLen hformed hlaneCons hlaneRom
     have hrowEq : unpackLaneRow src.name W physRow j = ⟨src.name, laneFull.take W⟩ := by
       unfold unpackLaneRow physRow
       dsimp only
       rw [hlaneTake, take_drop_take_lane fullValues hj hKWle]
-    simpa [hrowEq, hlaneGetW] using hbase
+    dsimp only
+    change ((unpackLaneRow src.name W physRow j).assignment src.numVars = 0 →
+        fullValues.getD (K * W + j) 0 = 0) ∧
+      act.checkRow rom (unpackLaneRow src.name W physRow j) =
+        .ok (act.receive (unpackLaneRow src.name W physRow j),
+             act.premises (unpackLaneRow src.name W physRow j))
+    rw [hrowEq, ← hlaneGetW]
+    exact hbase
 
 /-- Lane `j`'s view of a `K`-lane vectorized Multi-STARK main row: columns `[0, W)` read
 lane `j`'s slice `j * W + i`, column `W` reads lane `j`'s multiplicity `K * W + j`. -/
@@ -497,28 +517,27 @@ theorem lowerVectorizedChip_logup_sum_eq {E : Type} [Field F] [Field E]
         ((MultiStarkSpec.lowerSingleChip callableId chip activationCol).lookups.map
           (MultiStarkSpec.evalLookup embed β γ
             (vecLaneMainRow chip.numVars K j fullRow) nextRow prepRow isFirst isLast isTrans))).sum := by
-  set W := chip.numVars
   have hwf' := hwf
   simp only [Circuit.Chip.wellFormed, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at hwf'
   obtain ⟨⟨⟨⟨hinB, houtB⟩, _⟩, hsendB⟩, hmemB⟩ := hwf'
-  have hagree : ∀ (j : Nat) (i : Nat), i < W →
-      sliceAssign (j * W) fullRow i = vecLaneMainRow W K j fullRow i := by
+  have hagree : ∀ (j : Nat) (i : Nat), i < chip.numVars →
+      sliceAssign (j * chip.numVars) fullRow i = vecLaneMainRow chip.numVars K j fullRow i := by
     intro j i hi
     simp [sliceAssign, vecLaneMainRow, hi]
-  have hevalShift : ∀ (j : Nat) (p : Circuit.ArithExpr F), p.inBounds W = true →
-      (MultiStarkSpec.lowerPoly (shiftExpr (j * W) p)).eval fullRow nextRow prepRow isFirst isLast isTrans =
-      (MultiStarkSpec.lowerPoly p).eval (vecLaneMainRow W K j fullRow) nextRow prepRow isFirst isLast isTrans := by
+  have hevalShift : ∀ (j : Nat) (p : Circuit.ArithExpr F), p.inBounds chip.numVars = true →
+      (MultiStarkSpec.lowerPoly (shiftExpr (j * chip.numVars) p)).eval fullRow nextRow prepRow isFirst isLast isTrans =
+      (MultiStarkSpec.lowerPoly p).eval (vecLaneMainRow chip.numVars K j fullRow) nextRow prepRow isFirst isLast isTrans := by
     intro j p hp
     rw [MultiStarkSpec.eval_lowerPoly, MultiStarkSpec.eval_lowerPoly, shiftExpr_denote]
-    exact arithExpr_denote_congr_inBounds W (hagree j) p hp
+    exact arithExpr_denote_congr_inBounds chip.numVars (hagree j) p hp
   by_cases hK1 : K ≤ 1
   · have hEq : K = 1 := by omega
     subst hEq
     rw [lowerVectorizedChip_one]
     simp only [List.range_one, List.map_singleton, List.sum_singleton]
-    have heval0 : ∀ (p : Circuit.ArithExpr F), p.inBounds W = true →
+    have heval0 : ∀ (p : Circuit.ArithExpr F), p.inBounds chip.numVars = true →
         (MultiStarkSpec.lowerPoly p).eval fullRow nextRow prepRow isFirst isLast isTrans =
-        (MultiStarkSpec.lowerPoly p).eval (vecLaneMainRow W 1 0 fullRow) nextRow prepRow isFirst isLast isTrans := by
+        (MultiStarkSpec.lowerPoly p).eval (vecLaneMainRow chip.numVars 1 0 fullRow) nextRow prepRow isFirst isLast isTrans := by
       intro p hp
       have h0 := hevalShift 0 p hp
       rw [Nat.zero_mul, shiftExpr_zero] at h0
@@ -531,17 +550,15 @@ theorem lowerVectorizedChip_logup_sum_eq {E : Type} [Field F] [Field E]
     rcases List.mem_cons.mp hl with rfl | hlTail
     · unfold MultiStarkSpec.evalLookup MultiStarkSpec.AirLookup.pull
       dsimp only
-      have hmult : fullRow W = vecLaneMainRow W 1 0 fullRow W := by
-        simp [vecLaneMainRow]
       congr 1
-      · simp [MultiStarkSpec.AirExpr.eval, hmult]
+      · simp [MultiStarkSpec.AirExpr.eval, vecLaneMainRow]
       · congr 1
         simp only [List.map_append, List.map_cons, List.map_nil, List.map_map]
         congr 1
         · congr 1
           apply List.map_congr_left
           intro v hv
-          have hvLt : v < W := hinB v hv
+          have hvLt : v < chip.numVars := hinB v hv
           simp [MultiStarkSpec.AirExpr.eval, vecLaneMainRow, hvLt]
         · apply List.map_congr_left
           intro p hp
@@ -563,7 +580,7 @@ theorem lowerVectorizedChip_logup_sum_eq {E : Type} [Field F] [Field E]
             exact congrArg embed (heval0 p (hsb.2 p hp))
           · apply List.map_congr_left
             intro v hv
-            have hvLt : v < W := hsb.1.1 v hv
+            have hvLt : v < chip.numVars := hsb.1.1 v hv
             simp [MultiStarkSpec.AirExpr.eval, vecLaneMainRow, hvLt]
       · obtain ⟨cell, hmMem, rfl⟩ := List.mem_map.mp hm
         have hmb := hmemB cell hmMem
@@ -575,32 +592,33 @@ theorem lowerVectorizedChip_logup_sum_eq {E : Type} [Field F] [Field E]
         · congr 1
           simp only [List.map_append, List.map_cons, List.map_nil, List.map_map]
           congr 1
-          · simp only [List.cons.injEq, true_and, and_true]
-            exact congrArg embed (heval0 cell.address hmb.1.1)
+          · exact congrArg
+              (fun x => [embed (MultiStarkSpec.romTag : F),
+                embed (cell.value.words.length : F), embed x])
+              (heval0 cell.address hmb.1.1)
           · apply List.map_congr_left
             intro p hp
             exact congrArg embed (heval0 p (hmb.2 p hp))
   · unfold lowerVectorizedChip
     simp only [hK1, ↓reduceIte]
-    dsimp only
     rw [List.map_append, List.map_append, MultiStarkSpec.ungroupedLogUpSum_append,
       MultiStarkSpec.ungroupedLogUpSum_append]
     have hrecv :
         MultiStarkSpec.ungroupedLogUpSum
           (((List.range K).map fun j =>
-            MultiStarkSpec.AirLookup.pull (.main (K * W + j))
+            MultiStarkSpec.AirLookup.pull (.main (K * chip.numVars + j))
               ([.const (MultiStarkSpec.callTag : F), .const (callableId chip.name : F)] ++
-                (chip.inputs.flatMap WireValue.words).map (fun v => MultiStarkSpec.AirExpr.main (j * W + v)) ++
-                chip.output.words.map (fun p => MultiStarkSpec.lowerPoly (shiftExpr (j * W) p)))).map
+                (chip.inputs.flatMap WireValue.words).map (fun v => MultiStarkSpec.AirExpr.main (j * chip.numVars + v)) ++
+                chip.output.words.map (fun p => MultiStarkSpec.lowerPoly (shiftExpr (j * chip.numVars) p)))).map
             (MultiStarkSpec.evalLookup embed β γ fullRow nextRow prepRow isFirst isLast isTrans)) =
         ((List.range K).map fun j =>
-          let t := MultiStarkSpec.evalLookup embed β γ (vecLaneMainRow W K j fullRow)
-            nextRow prepRow isFirst isLast isTrans
-            (MultiStarkSpec.AirLookup.pull (.main W)
-              ([.const (MultiStarkSpec.callTag : F), .const (callableId chip.name : F)] ++
-                (chip.inputs.flatMap WireValue.words).map MultiStarkSpec.AirExpr.main ++
-                chip.output.words.map MultiStarkSpec.lowerPoly))
-          t.1 * t.2⁻¹).sum := by
+          MultiStarkSpec.ungroupedLogUpSum
+            [MultiStarkSpec.evalLookup embed β γ (vecLaneMainRow chip.numVars K j fullRow)
+              nextRow prepRow isFirst isLast isTrans
+              (MultiStarkSpec.AirLookup.pull (.main chip.numVars)
+                ([.const (MultiStarkSpec.callTag : F), .const (callableId chip.name : F)] ++
+                  (chip.inputs.flatMap WireValue.words).map MultiStarkSpec.AirExpr.main ++
+                  chip.output.words.map MultiStarkSpec.lowerPoly))]).sum := by
       unfold MultiStarkSpec.ungroupedLogUpSum
       rw [List.map_map, List.map_map]
       congr 1
@@ -608,13 +626,13 @@ theorem lowerVectorizedChip_logup_sum_eq {E : Type} [Field F] [Field E]
       intro j _
       have heq :
           MultiStarkSpec.evalLookup embed β γ fullRow nextRow prepRow isFirst isLast isTrans
-            (MultiStarkSpec.AirLookup.pull (.main (K * W + j))
+            (MultiStarkSpec.AirLookup.pull (.main (K * chip.numVars + j))
               ([.const (MultiStarkSpec.callTag : F), .const (callableId chip.name : F)] ++
-                (chip.inputs.flatMap WireValue.words).map (fun v => MultiStarkSpec.AirExpr.main (j * W + v)) ++
-                chip.output.words.map (fun p => MultiStarkSpec.lowerPoly (shiftExpr (j * W) p)))) =
-          MultiStarkSpec.evalLookup embed β γ (vecLaneMainRow W K j fullRow)
+                (chip.inputs.flatMap WireValue.words).map (fun v => MultiStarkSpec.AirExpr.main (j * chip.numVars + v)) ++
+                chip.output.words.map (fun p => MultiStarkSpec.lowerPoly (shiftExpr (j * chip.numVars) p)))) =
+          MultiStarkSpec.evalLookup embed β γ (vecLaneMainRow chip.numVars K j fullRow)
             nextRow prepRow isFirst isLast isTrans
-            (MultiStarkSpec.AirLookup.pull (.main W)
+            (MultiStarkSpec.AirLookup.pull (.main chip.numVars)
               ([.const (MultiStarkSpec.callTag : F), .const (callableId chip.name : F)] ++
                 (chip.inputs.flatMap WireValue.words).map MultiStarkSpec.AirExpr.main ++
                 chip.output.words.map MultiStarkSpec.lowerPoly)) := by
@@ -628,21 +646,20 @@ theorem lowerVectorizedChip_logup_sum_eq {E : Type} [Field F] [Field E]
           · congr 1
             apply List.map_congr_left
             intro v hv
-            have hvLt : v < W := hinB v hv
+            have hvLt : v < chip.numVars := hinB v hv
             simp [MultiStarkSpec.AirExpr.eval, vecLaneMainRow, hvLt]
           · apply List.map_congr_left
             intro p hp
             exact congrArg embed (hevalShift j p (houtB p hp))
-      dsimp only [Function.comp_apply]
-      rw [heq]
+      simp only [Function.comp_apply, List.map_singleton, List.sum_singleton, heq]
     have hsends :
         MultiStarkSpec.ungroupedLogUpSum
           (((List.range K).flatMap fun j =>
             chip.sends.map fun send =>
-              MultiStarkSpec.AirLookup.push (MultiStarkSpec.lowerPoly (shiftExpr (j * W) send.enable))
+              MultiStarkSpec.AirLookup.push (MultiStarkSpec.lowerPoly (shiftExpr (j * chip.numVars) send.enable))
                 ([.const (MultiStarkSpec.callTag : F), .const (callableId send.channel : F)] ++
-                  (send.args.flatMap WireValue.words).map (fun p => MultiStarkSpec.lowerPoly (shiftExpr (j * W) p)) ++
-                  send.result.words.map (fun v => MultiStarkSpec.AirExpr.main (j * W + v)))).map
+                  (send.args.flatMap WireValue.words).map (fun p => MultiStarkSpec.lowerPoly (shiftExpr (j * chip.numVars) p)) ++
+                  send.result.words.map (fun v => MultiStarkSpec.AirExpr.main (j * chip.numVars + v)))).map
             (MultiStarkSpec.evalLookup embed β γ fullRow nextRow prepRow isFirst isLast isTrans)) =
         ((List.range K).map fun j =>
           MultiStarkSpec.ungroupedLogUpSum
@@ -651,7 +668,7 @@ theorem lowerVectorizedChip_logup_sum_eq {E : Type} [Field F] [Field E]
                 ([.const (MultiStarkSpec.callTag : F), .const (callableId send.channel : F)] ++
                   (send.args.flatMap WireValue.words).map MultiStarkSpec.lowerPoly ++
                   send.result.words.map MultiStarkSpec.AirExpr.main)).map
-              (MultiStarkSpec.evalLookup embed β γ (vecLaneMainRow W K j fullRow)
+              (MultiStarkSpec.evalLookup embed β γ (vecLaneMainRow chip.numVars K j fullRow)
                 nextRow prepRow isFirst isLast isTrans))).sum := by
       rw [List.map_flatMap, ungroupedLogUpSum_flatMap]
       congr 1
@@ -677,17 +694,17 @@ theorem lowerVectorizedChip_logup_sum_eq {E : Type} [Field F] [Field E]
           exact congrArg embed (hevalShift j p (hsb.2 p hp))
         · apply List.map_congr_left
           intro v hv
-          have hvLt : v < W := hsb.1.1 v hv
+          have hvLt : v < chip.numVars := hsb.1.1 v hv
           simp [MultiStarkSpec.AirExpr.eval, vecLaneMainRow, hvLt]
     have hroms :
         MultiStarkSpec.ungroupedLogUpSum
           (((List.range K).flatMap fun j =>
-            chip.memory.map fun cell => MultiStarkSpec.lowerRomAccess (shiftMemory (j * W) cell)).map
+            chip.memory.map fun cell => MultiStarkSpec.lowerRomAccess (shiftMemory (j * chip.numVars) cell)).map
             (MultiStarkSpec.evalLookup embed β γ fullRow nextRow prepRow isFirst isLast isTrans)) =
         ((List.range K).map fun j =>
           MultiStarkSpec.ungroupedLogUpSum
             ((chip.memory.map MultiStarkSpec.lowerRomAccess).map
-              (MultiStarkSpec.evalLookup embed β γ (vecLaneMainRow W K j fullRow)
+              (MultiStarkSpec.evalLookup embed β γ (vecLaneMainRow chip.numVars K j fullRow)
                 nextRow prepRow isFirst isLast isTrans))).sum := by
       rw [List.map_flatMap, ungroupedLogUpSum_flatMap]
       congr 1
@@ -703,8 +720,8 @@ theorem lowerVectorizedChip_logup_sum_eq {E : Type} [Field F] [Field E]
       unfold MultiStarkSpec.lowerRomAccess shiftMemory MultiStarkSpec.evalLookup
         MultiStarkSpec.AirLookup.push
       dsimp only
-      have hwords : (cell.value.map (shiftExpr (j * W))).words =
-          cell.value.words.map (shiftExpr (j * W)) := by
+      have hwords : (cell.value.map (shiftExpr (j * chip.numVars))).words =
+          cell.value.words.map (shiftExpr (j * chip.numVars)) := by
         cases cell.value; rfl
       rw [hwords, List.length_map]
       congr 1
@@ -712,20 +729,24 @@ theorem lowerVectorizedChip_logup_sum_eq {E : Type} [Field F] [Field E]
       · congr 1
         simp only [List.map_append, List.map_cons, List.map_nil, List.map_map]
         congr 1
-        · simp only [List.cons.injEq, true_and, and_true]
-          exact congrArg embed (hevalShift j cell.address hmb.1.1)
+        · exact congrArg
+            (fun x => [embed (MultiStarkSpec.romTag : F),
+              embed (cell.value.words.length : F), embed x])
+            (hevalShift j cell.address hmb.1.1)
         · apply List.map_congr_left
           intro p hp
           exact congrArg embed (hevalShift j p (hmb.2 p hp))
+    have hconsSum : ∀ (x : E × E) (xs : List (E × E)),
+        MultiStarkSpec.ungroupedLogUpSum (x :: xs) =
+          MultiStarkSpec.ungroupedLogUpSum [x] + MultiStarkSpec.ungroupedLogUpSum xs :=
+      fun x xs => MultiStarkSpec.ungroupedLogUpSum_append [x] xs
     rw [hrecv, hsends, hroms, ← sum_map_add, ← sum_map_add]
     congr 1
     apply List.map_congr_left
     intro j _
     unfold MultiStarkSpec.lowerSingleChip
     dsimp only
-    rw [List.map_append, List.map_cons, MultiStarkSpec.ungroupedLogUpSum_append]
-    unfold MultiStarkSpec.ungroupedLogUpSum
-    simp only [List.map_cons, List.sum_cons, add_assoc]
+    rw [List.map_append, List.map_cons, MultiStarkSpec.ungroupedLogUpSum_append, hconsSum]
 
 end MultiStarkLowering
 
@@ -915,6 +936,42 @@ theorem VectorizedPlan.liftWeightedRows_length_le (vplan : VectorizedPlan source
             | some _ => simp
       omega
 
+private def optToList {α : Type} : Option α → List α
+  | none => []
+  | some a => [a]
+
+private theorem mapM_cons_ok {ε α β : Type} {f : α → Except ε β} {x : α} {xs : List α} {out : List β} :
+    (x :: xs).mapM f = .ok out ↔ ∃ b bs, f x = .ok b ∧ xs.mapM f = .ok bs ∧ out = b :: bs := by
+  constructor
+  · intro h
+    rw [List.mapM_cons] at h
+    cases hfx : f x with
+    | error err => simp only [hfx, bind, Except.bind] at h; cases h
+    | ok b =>
+        simp only [hfx, bind, Except.bind] at h
+        cases hxs : xs.mapM f with
+        | error err => simp only [hxs] at h; cases h
+        | ok bs =>
+            simp only [hxs, pure, Except.pure, Except.ok.injEq] at h
+            exact ⟨b, bs, rfl, rfl, h.symm⟩
+  · rintro ⟨b, bs, hfx, hxs, rfl⟩
+    rw [List.mapM_cons, hfx]
+    simp only [bind, Except.bind, hxs, pure, Except.pure]
+
+private theorem mapM_singleton_ok {ε α β : Type} {f : α → Except ε β} {x : α} {b : β}
+    (h : f x = .ok b) : [x].mapM f = .ok [b] :=
+  mapM_cons_ok.mpr ⟨b, [], h, rfl, rfl⟩
+
+private theorem mapM_length_of_ok {ε α β : Type} {f : α → Except ε β} {xs : List α} {ys : List β}
+    (h : xs.mapM f = .ok ys) : ys.length = xs.length := by
+  induction xs generalizing ys with
+  | nil =>
+      simp only [List.mapM_nil, pure, Except.pure, Except.ok.injEq] at h
+      subst h; rfl
+  | cons x rest ih =>
+      obtain ⟨_, bs, _, hrest, rfl⟩ := mapM_cons_ok.mp h
+      simp [ih hrest]
+
 private theorem mapM_append_ok {ε α β : Type} (f : α → Except ε β)
     {xs ys : List α} {ox oy : List β}
     (hx : xs.mapM f = .ok ox) (hy : ys.mapM f = .ok oy) :
@@ -925,18 +982,9 @@ private theorem mapM_append_ok {ε α β : Type} (f : α → Except ε β)
       subst hx
       simpa using hy
   | cons x rest ih =>
-      rw [List.mapM_cons] at hx
-      cases hfx : f x with
-      | error e => simp [hfx, bind, Except.bind] at hx
-      | ok b =>
-          simp only [hfx, bind, Except.bind] at hx
-          cases hrest : rest.mapM f with
-          | error e => simp [hrest] at hx
-          | ok bs =>
-              simp only [hrest, pure, Except.pure, Except.ok.injEq] at hx
-              subst hx
-              rw [List.cons_append, List.mapM_cons, hfx]
-              simp only [bind, Except.bind, ih hrest, pure, Except.pure, List.cons_append]
+      obtain ⟨b, bs, hfx, hrest, rfl⟩ := mapM_cons_ok.mp hx
+      rw [List.cons_append]
+      exact mapM_cons_ok.mpr ⟨b, bs ++ oy, hfx, ih hrest, rfl⟩
 
 private theorem activeRules_append {α : Type} (xs ys : List (Option α)) :
     Grouping.activeRules (xs ++ ys) = Grouping.activeRules xs ++ Grouping.activeRules ys := by
@@ -956,36 +1004,37 @@ private theorem weighRow_liftRow_eq (vplan : VectorizedPlan source id)
   | scalar w =>
       unfold VectorizedPlan.weighRow at hweigh
       cases hw : vplan.base.weigh rom w with
-      | error err => simp [hw] at hweigh
+      | error err => rw [hw] at hweigh; cases hweigh
       | ok opt =>
           simp only [hw] at hweigh
           cases opt with
           | none =>
               simp only [Except.ok.injEq] at hweigh
               subst hweigh
-              exact ⟨[none], by simp [VectorizedPlan.liftRow, hw, pure, Except.pure, bind, Except.bind], rfl⟩
+              exact ⟨[none], mapM_singleton_ok hw, rfl⟩
           | some rule =>
               simp only [Except.ok.injEq] at hweigh
               subst hweigh
-              exact ⟨[some rule], by simp [VectorizedPlan.liftRow, hw, pure, Except.pure, bind, Except.bind], rfl⟩
+              exact ⟨[some rule], mapM_singleton_ok hw, rfl⟩
   | vectorized row mults =>
       unfold VectorizedPlan.weighRow at hweigh
       cases hfind : vplan.entries.find? (·.orig.name == row.chip) with
-      | none => simp [hfind] at hweigh
+      | none => rw [hfind] at hweigh; cases hweigh
       | some e =>
           simp only [hfind] at hweigh
           by_cases hlen : (mults.length != e.lanes) = true
-          · simp [hlen] at hweigh
-          · simp only [hlen, Bool.false_eq_true, ↓reduceIte] at hweigh
+          · simp only [hlen, ↓reduceIte] at hweigh; cases hweigh
+          · simp only [hlen, ↓reduceIte] at hweigh
             cases hchk : e.vec.checkRow rom row with
-            | error err => simp [hchk] at hweigh
+            | error err => rw [hchk] at hweigh; cases hweigh
             | ok _ =>
                 simp only [hchk] at hweigh
                 cases hlanes : (List.range e.lanes).mapM
                     (fun j => weighVecLane e row (mults.getD j 0) j) with
-                | error err => simp [hlanes] at hweigh
+                | error err => rw [hlanes] at hweigh; cases hweigh
                 | ok laneOpts =>
-                    simp only [hlanes, Except.ok.injEq] at hweigh
+                    rw [hlanes] at hweigh
+                    simp only [Except.ok.injEq] at hweigh
                     subst hweigh
                     have heMem : e ∈ vplan.entries := List.mem_of_find?_eq_some hfind
                     obtain ⟨⟨⟨⟨⟨_, hsing⟩, _⟩, hvecChk⟩, _⟩, _⟩ := hv.2 e heMem
@@ -1012,43 +1061,33 @@ private theorem weighRow_liftRow_eq (vplan : VectorizedPlan source id)
                           simpa [pure, Except.pure] using h
                       | cons j rest ih =>
                           intro opts hlt h
-                          rw [List.mapM_cons] at h
-                          cases hj : weighVecLane e row (mults.getD j 0) j with
-                          | error err => simp [hj, bind, Except.bind] at h
-                          | ok opt =>
-                              simp only [hj, bind, Except.bind] at h
-                              cases hrest : rest.mapM (fun j => weighVecLane e row (mults.getD j 0) j) with
-                              | error err => simp [hrest] at h
-                              | ok restOpts =>
-                                  simp only [hrest, pure, Except.pure, Except.ok.injEq] at h
-                                  subst h
-                                  have hjLt : j < e.lanes := hlt j List.mem_cons_self
-                                  have hrowChk : (Activation.compile e.orig).checkRow rom
-                                      (unpackLaneRow e.orig.name (Activation.compile e.orig).numVars row j) =
-                                      .ok ((Activation.compile e.orig).receive _,
-                                           (Activation.compile e.orig).premises _) :=
-                                    Chip.checkRow_iff.mpr ⟨hlaneValid j hjLt, rfl⟩
-                                  have hbaseWeigh : vplan.base.weigh rom
-                                      ⟨unpackLaneRow e.orig.name (Activation.compile e.orig).numVars row j,
-                                       mults.getD j 0⟩ = .ok opt := by
-                                    unfold Grouping.Plan.weigh Grouping.Plan.inspectRow
-                                    dsimp only
-                                    have hchipName : (unpackLaneRow e.orig.name (Activation.compile e.orig).numVars row j).chip = e.orig.name := rfl
-                                    rw [hchipName, hsing, hrowChk]
-                                    unfold weighVecLane at hj
-                                    dsimp only at hj
-                                    by_cases hact : (unpackLaneRow e.orig.name (Activation.compile e.orig).numVars row j).assignment e.orig.numVars = 1
-                                    · simp only [hact, ↓reduceIte, Except.ok.injEq] at hj ⊢
-                                      exact hj
-                                    · simp only [hact, ↓reduceIte] at hj ⊢
-                                      by_cases hm0 : mults.getD j 0 = 0
-                                      · simp only [hm0, ↓reduceIte, Except.ok.injEq] at hj ⊢
-                                        exact hj
-                                      · simp [hm0] at hj
-                                  rw [List.map_cons, List.mapM_cons, hbaseWeigh]
-                                  simp only [bind, Except.bind,
-                                    ih restOpts (fun k hk => hlt k (List.mem_cons_of_mem j hk)) hrest,
-                                    pure, Except.pure]
+                          obtain ⟨opt, restOpts, hj, hrest, rfl⟩ := mapM_cons_ok.mp h
+                          have hjLt : j < e.lanes := hlt j List.mem_cons_self
+                          have hrowChk : (Activation.compile e.orig).checkRow rom
+                              (unpackLaneRow e.orig.name (Activation.compile e.orig).numVars row j) =
+                              .ok ((Activation.compile e.orig).receive _,
+                                   (Activation.compile e.orig).premises _) :=
+                            Chip.checkRow_iff.mpr ⟨hlaneValid j hjLt, rfl⟩
+                          have hbaseWeigh : vplan.base.weigh rom
+                              ⟨unpackLaneRow e.orig.name (Activation.compile e.orig).numVars row j,
+                               mults.getD j 0⟩ = .ok opt := by
+                            unfold Grouping.Plan.weigh Grouping.Plan.inspectRow
+                            dsimp only
+                            have hchipName : (unpackLaneRow e.orig.name (Activation.compile e.orig).numVars row j).chip = e.orig.name := rfl
+                            simp only [hchipName, hsing, hrowChk]
+                            unfold weighVecLane at hj
+                            dsimp only at hj
+                            by_cases hact : (unpackLaneRow e.orig.name (Activation.compile e.orig).numVars row j).assignment e.orig.numVars = 1
+                            · simp only [hact, ↓reduceIte, Except.ok.injEq] at hj ⊢
+                              exact hj
+                            · simp only [hact, ↓reduceIte] at hj ⊢
+                              by_cases hm0 : mults.getD j 0 = 0
+                              · simp only [hm0, ↓reduceIte, Except.ok.injEq] at hj ⊢
+                                exact hj
+                              · simp only [hm0, ↓reduceIte] at hj; cases hj
+                          rw [List.map_cons]
+                          exact mapM_cons_ok.mpr ⟨opt, restOpts, hbaseWeigh,
+                            ih restOpts (fun k hk => hlt k (List.mem_cons_of_mem j hk)) hrest, rfl⟩
                     exact hmap (List.range e.lanes) laneOpts (fun j hj => List.mem_range.mp hj) hlanes
 
 /-- **Vectorized Plan Soundness (`VectorizedPlan.checkMemo_sound`):**
@@ -1061,12 +1100,12 @@ theorem VectorizedPlan.checkMemo_sound (vplan : VectorizedPlan source id)
     vplan.base.checkMemo rom root (vplan.liftWeightedRows rows) = .ok () := by
   unfold VectorizedPlan.checkMemo at hcheck
   cases hctx : source.checkContext rom root with
-  | error err => simp [hctx] at hcheck
+  | error err => rw [hctx] at hcheck; cases hcheck
   | ok u =>
       cases u
       simp only [hctx] at hcheck
       cases hmap : rows.mapM (vplan.weighRow rom) with
-      | error err => simp [hmap] at hcheck
+      | error err => rw [hmap] at hcheck; cases hcheck
       | ok rowRules =>
           simp only [hmap] at hcheck
           have hbal : (Balance.accumulator (fun c => decide (source.MapClaim c)) root
@@ -1074,7 +1113,7 @@ theorem VectorizedPlan.checkMemo_sound (vplan : VectorizedPlan source id)
             by_cases hz : (Balance.accumulator (fun c => decide (source.MapClaim c)) root
                 rowRules.flatten).isZero = true
             · exact hz
-            · simp [hz] at hcheck
+            · simp only [hz, ↓reduceIte] at hcheck; cases hcheck
           have hlift : ∀ (rs : List (VecPlanRow F)) (rrs : List (List (RuleClaims (Message F) × Int))),
               rs.mapM (vplan.weighRow rom) = .ok rrs →
               ∃ opts, (vplan.liftWeightedRows rs).mapM (vplan.base.weigh rom) = .ok opts ∧
@@ -1088,26 +1127,16 @@ theorem VectorizedPlan.checkMemo_sound (vplan : VectorizedPlan source id)
                 exact ⟨[], rfl, rfl⟩
             | cons r rest ih =>
                 intro rrs h
-                rw [List.mapM_cons] at h
-                cases hr : vplan.weighRow rom r with
-                | error err => simp [hr, bind, Except.bind] at h
-                | ok rRules =>
-                    simp only [hr, bind, Except.bind] at h
-                    cases hrest : rest.mapM (vplan.weighRow rom) with
-                    | error err => simp [hrest] at h
-                    | ok restRules =>
-                        simp only [hrest, pure, Except.pure, Except.ok.injEq] at h
-                        subst h
-                        obtain ⟨o1, ho1, ha1⟩ := weighRow_liftRow_eq vplan hvalid rom r hr
-                        obtain ⟨o2, ho2, ha2⟩ := ih restRules hrest
-                        refine ⟨o1 ++ o2, ?_, ?_⟩
-                        · simp only [VectorizedPlan.liftWeightedRows, List.flatMap_cons]
-                          exact mapM_append_ok (vplan.base.weigh rom) ho1 ho2
-                        · rw [activeRules_append, ha1, ha2, List.flatten_cons]
+                obtain ⟨rRules, restRules, hr, hrest, rfl⟩ := mapM_cons_ok.mp h
+                obtain ⟨o1, ho1, ha1⟩ := weighRow_liftRow_eq vplan hvalid rom r hr
+                obtain ⟨o2, ho2, ha2⟩ := ih restRules hrest
+                refine ⟨o1 ++ o2, ?_, ?_⟩
+                · simp only [VectorizedPlan.liftWeightedRows, List.flatMap_cons]
+                  exact mapM_append_ok (vplan.base.weigh rom) ho1 ho2
+                · rw [activeRules_append, ha1, ha2, List.flatten_cons]
           obtain ⟨opts, hopts, hact⟩ := hlift rows rowRules hmap
           unfold Grouping.Plan.checkMemo
-          rw [hctx, hopts, hact]
-          simp [hbal]
+          simp only [hctx, hopts, hact, hbal, ↓reduceIte]
 
 /-- **Headline End-to-End Depth + Grouped + Activated + Vectorized Goldilocks Soundness:**
 any trace accepted by a certified `VectorizedPlan` built over a depth-certified `Grouping.Plan`
@@ -1149,6 +1178,18 @@ theorem depth_vectorized_grouped_activated_heap_sound_goldilocks
     (vplan.checkMemo_sound hvalid checked)
     arguments decoded
 
+/-- Per-lane multiplicity extracted from a batch of weighted rows (`0` for silent tail lanes). -/
+private def batchLaneMult (batch : List (WeightedRow F)) (j : Nat) : Int :=
+  match batch[j]? with
+  | some w => w.multiplicity
+  | none => 0
+
+/-- Pack one batch of weighted rows into a vectorized physical row with `K` lane multiplicities. -/
+private def packVecBatchRow (e : VectorizedSingle F) (batch : List (WeightedRow F)) : VecPlanRow F :=
+  VecPlanRow.vectorized
+    (packWeightedBatchRow (Activation.compile e.orig) e.lanes e.orig.name batch)
+    ((List.range e.lanes).map (batchLaneMult batch))
+
 /-- Pack a `Grouping.Plan` weighted trace into a `VectorizedPlan` trace: unvectorized single and
 grouped rows remain `.scalar`, while each vectorized chip `e` packs its rows into `⌈N_e / e.lanes⌉`
 horizontal `.vectorized` rows with all-zero silent tail lanes. -/
@@ -1157,15 +1198,7 @@ def VectorizedPlan.packWeightedRowsFromBase (vplan : VectorizedPlan source id)
   let vecNames := vplan.entries.map (·.orig.name)
   let unvec := (wrows.filter fun w => !vecNames.contains w.row.chip).map VecPlanRow.scalar
   let vec := vplan.entries.flatMap fun e =>
-    let act := Activation.compile e.orig
-    let batches := chunkList e.lanes (wrows.filter fun w => w.row.chip == e.orig.name)
-    batches.map fun batch =>
-      let packed := packWeightedBatchRow act e.lanes e.orig.name batch
-      let mults := (List.range e.lanes).map fun j =>
-        match batch[j]? with
-        | some w => w.multiplicity
-        | none => 0
-      VecPlanRow.vectorized packed mults
+    (chunkList e.lanes (wrows.filter fun w => w.row.chip == e.orig.name)).map (packVecBatchRow e)
   unvec ++ vec
 
 /-- Count rows belonging to chip `name` in a base `Grouping.Plan` weighted trace. -/
@@ -1205,39 +1238,16 @@ private theorem mapM_perm_ok {ε α β : Type} (f : α → Except ε β) :
       simp only [List.mapM_nil, pure, Except.pure, Except.ok.injEq] at h
       subst h
       exact ⟨[], rfl, List.Perm.nil⟩
-  | _, _, ox, .cons x hp, h => by
-      rw [List.mapM_cons] at h
-      cases hfx : f x with
-      | error err => simp [hfx, bind, Except.bind] at h
-      | ok b =>
-          simp only [hfx, bind, Except.bind] at h
-          cases hrest : List.mapM f _ with
-          | error err => simp [hrest] at h
-          | ok bs =>
-              simp only [hrest, pure, Except.pure, Except.ok.injEq] at h
-              subst h
-              obtain ⟨oy, hoy, hperm⟩ := mapM_perm_ok f hp hrest
-              exact ⟨b :: oy, by simp [List.mapM_cons, hfx, hoy, bind, Except.bind, pure, Except.pure],
-                List.Perm.cons b hperm⟩
-  | _, _, ox, .swap x y l, h => by
-      rw [List.mapM_cons] at h
-      cases hfy : f y with
-      | error err => simp [hfy, bind, Except.bind] at h
-      | ok by_ =>
-          simp only [hfy, bind, Except.bind] at h
-          rw [List.mapM_cons] at h
-          cases hfx : f x with
-          | error err => simp [hfx, bind, Except.bind] at h
-          | ok bx =>
-              simp only [hfx, bind, Except.bind] at h
-              cases hl : l.mapM f with
-              | error err => simp [hl] at h
-              | ok bl =>
-                  simp only [hl, pure, Except.pure, Except.ok.injEq] at h
-                  subst h
-                  exact ⟨bx :: by_ :: bl,
-                    by simp [List.mapM_cons, hfx, hfy, hl, bind, Except.bind, pure, Except.pure],
-                    List.Perm.swap bx by_ bl⟩
+  | _, _, ox, .cons _ hp, h => by
+      obtain ⟨b, bs, hfx, hrest, rfl⟩ := mapM_cons_ok.mp h
+      obtain ⟨oy, hoy, hperm⟩ := mapM_perm_ok f hp hrest
+      exact ⟨b :: oy, mapM_cons_ok.mpr ⟨b, oy, hfx, hoy, rfl⟩, List.Perm.cons b hperm⟩
+  | _, _, ox, .swap _ _ _, h => by
+      obtain ⟨by_, r1, hfy, hr1, rfl⟩ := mapM_cons_ok.mp h
+      obtain ⟨bx, bl, hfx, hl, rfl⟩ := mapM_cons_ok.mp hr1
+      exact ⟨bx :: by_ :: bl,
+        mapM_cons_ok.mpr ⟨bx, by_ :: bl, hfx, mapM_cons_ok.mpr ⟨by_, bl, hfy, hl, rfl⟩, rfl⟩,
+        List.Perm.swap bx by_ bl⟩
   | _, _, ox, .trans hp1 hp2, h => by
       obtain ⟨om, hm, hpm1⟩ := mapM_perm_ok f hp1 h
       obtain ⟨oy, hy, hpm2⟩ := mapM_perm_ok f hp2 hm
@@ -1254,19 +1264,10 @@ private theorem mapM_split_ok {ε α β : Type} (f : α → Except ε β)
   induction xs generalizing out with
   | nil => exact ⟨[], out, rfl, h, rfl⟩
   | cons x rest ih =>
-      rw [List.cons_append, List.mapM_cons] at h
-      cases hfx : f x with
-      | error err => simp [hfx, bind, Except.bind] at h
-      | ok b =>
-          simp only [hfx, bind, Except.bind] at h
-          cases hrest : (rest ++ ys).mapM f with
-          | error err => simp [hrest] at h
-          | ok bs =>
-              simp only [hrest, pure, Except.pure, Except.ok.injEq] at h
-              subst h
-              obtain ⟨ox, oy, hox, hoy, rfl⟩ := ih hrest
-              exact ⟨b :: ox, oy, by simp [List.mapM_cons, hfx, hox, bind, Except.bind, pure, Except.pure],
-                hoy, rfl⟩
+      rw [List.cons_append] at h
+      obtain ⟨b, bs, hfx, hrest, rfl⟩ := mapM_cons_ok.mp h
+      obtain ⟨ox, oy, hox, hoy, rfl⟩ := ih hrest
+      exact ⟨b :: ox, oy, mapM_cons_ok.mpr ⟨b, ox, hfx, hox, rfl⟩, hoy, rfl⟩
 
 /-- **Vectorized Plan Prover Completeness & Exact `⌈N_e / K⌉` Row Bound
 (`VectorizedPlan.packWeightedRows_complete`):**
@@ -1306,10 +1307,8 @@ theorem VectorizedPlan.packWeightedRows_complete (vplan : VectorizedPlan source 
   have hunvecWeighGen : ∀ (ws : List (WeightedRow F))
       (os : List (Option (RuleClaims (Message F) × Int))),
       ws.mapM (vplan.base.weigh rom) = .ok os →
-      (ws.map VecPlanRow.scalar).mapM (vplan.weighRow rom) =
-        .ok (os.map fun o => match o with | none => [] | some r => [r]) ∧
-      (os.map fun o => match o with | none => [] | some r => [r]).flatten =
-        Grouping.activeRules os := by
+      (ws.map VecPlanRow.scalar).mapM (vplan.weighRow rom) = .ok (os.map optToList) ∧
+      (os.map optToList).flatten = Grouping.activeRules os := by
     intro ws
     induction ws with
     | nil =>
@@ -1319,25 +1318,14 @@ theorem VectorizedPlan.packWeightedRows_complete (vplan : VectorizedPlan source 
         exact ⟨rfl, rfl⟩
     | cons w rest ih =>
         intro os hm
-        rw [List.mapM_cons] at hm
-        cases hw : vplan.base.weigh rom w with
-        | error err => simp [hw, bind, Except.bind] at hm
-        | ok opt =>
-            simp only [hw, bind, Except.bind] at hm
-            cases hrest : rest.mapM (vplan.base.weigh rom) with
-            | error err => simp [hrest] at hm
-            | ok restOpts =>
-                simp only [hrest, pure, Except.pure, Except.ok.injEq] at hm
-                subst hm
-                obtain ⟨ihM, ihF⟩ := ih restOpts hrest
-                constructor
-                · rw [List.map_cons, List.mapM_cons]
-                  have h1 : vplan.weighRow rom (.scalar w) =
-                      .ok (match opt with | none => [] | some r => [r]) := by
-                    cases opt <;> simp [VectorizedPlan.weighRow, hw]
-                  rw [h1]
-                  simp only [bind, Except.bind, ihM, pure, Except.pure, List.map_cons]
-                · cases opt <;> simp [ihF]
+        obtain ⟨opt, restOpts, hw, hrest, rfl⟩ := mapM_cons_ok.mp hm
+        obtain ⟨ihM, ihF⟩ := ih restOpts hrest
+        constructor
+        · have h1 : vplan.weighRow rom (.scalar w) = .ok (optToList opt) := by
+            cases opt <;> simp only [VectorizedPlan.weighRow, hw, optToList]
+          rw [List.map_cons, List.map_cons]
+          exact mapM_cons_ok.mpr ⟨optToList opt, restOpts.map optToList, h1, ihM, rfl⟩
+        · cases opt <;> simp [optToList, ihF]
   have hunvecWeigh := hunvecWeighGen unvecW unvecOpts hunvecMap
   -- Pack one batch of a vectorized chip `e`
   have hbatchWeigh : ∀ (e : VectorizedSingle F), e ∈ vplan.entries →
@@ -1345,16 +1333,15 @@ theorem VectorizedPlan.packWeightedRows_complete (vplan : VectorizedPlan source 
         batch.length ≤ e.lanes →
         (∀ w ∈ batch, w.row.chip = e.orig.name) →
         batch.mapM (vplan.base.weigh rom) = .ok bOpts →
-        let act := Activation.compile e.orig
-        let packed := packWeightedBatchRow act e.lanes e.orig.name batch
-        let mults := (List.range e.lanes).map fun j =>
-          match batch[j]? with | some w => w.multiplicity | none => 0
-        vplan.weighRow rom (.vectorized packed mults) = .ok (Grouping.activeRules bOpts) := by
+        vplan.weighRow rom (packVecBatchRow e batch) = .ok (Grouping.activeRules bOpts) := by
     intro e he batch bOpts hbLe hchips hbMap
+    unfold packVecBatchRow
     obtain ⟨⟨⟨⟨⟨_, hsing⟩, hvecName⟩, hvecChk⟩, hsilent⟩, _⟩ := hv.2 e he
     have hfindE : vplan.entries.find? (·.orig.name == e.orig.name) = some e :=
       find?_of_mem_nodup_name (fun x : VectorizedSingle F => x.orig.name) hnd he
     set act := Activation.compile e.orig
+    set packed := packWeightedBatchRow act e.lanes e.orig.name batch
+    set mults := (List.range e.lanes).map (batchLaneMult batch)
     have hmemBase : ∀ (j : Nat) (hj : j < batch.length),
         ∃ opt, bOpts[j]? = some opt ∧ vplan.base.weigh rom batch[j] = .ok opt ∧
           act.ValidRow rom batch[j].row := by
@@ -1369,63 +1356,35 @@ theorem VectorizedPlan.packWeightedRows_complete (vplan : VectorizedPlan source 
         | nil => intro _ _ _ j hj; cases hj
         | cons w rest ih =>
             intro os hcs hm j hj
-            rw [List.mapM_cons] at hm
-            cases hw : vplan.base.weigh rom w with
-            | error err => simp [hw, bind, Except.bind] at hm
-            | ok opt =>
-                simp only [hw, bind, Except.bind] at hm
-                cases hrest : rest.mapM (vplan.base.weigh rom) with
-                | error err => simp [hrest] at hm
-                | ok restOs =>
-                    simp only [hrest, pure, Except.pure, Except.ok.injEq] at hm
-                    subst hm
-                    cases j with
-                    | zero =>
-                        refine ⟨opt, rfl, hw, ?_⟩
-                        have hwName : w.row.chip = e.orig.name := hcs w List.mem_cons_self
-                        unfold Grouping.Plan.weigh Grouping.Plan.inspectRow at hw
-                        rw [hwName, hsing] at hw
-                        cases hcr : act.checkRow rom w.row with
-                        | error err => simp [hcr] at hw
-                        | ok cl => exact (Chip.checkRow_iff.mp hcr).1
-                    | succ j' =>
-                        exact ih restOs (fun u hu => hcs u (List.mem_cons_of_mem w hu)) hrest j'
-                          (Nat.lt_of_succ_lt_succ hj)
+            obtain ⟨opt, restOs, hw, hrest, rfl⟩ := mapM_cons_ok.mp hm
+            cases j with
+            | zero =>
+                refine ⟨opt, rfl, hw, ?_⟩
+                have hwName : w.row.chip = e.orig.name := hcs w List.mem_cons_self
+                unfold Grouping.Plan.weigh Grouping.Plan.inspectRow at hw
+                simp only [hwName, hsing] at hw
+                cases hcr : (Activation.compile e.orig).checkRow rom w.row with
+                | error err => simp only [hcr] at hw; cases hw
+                | ok cl => exact (Chip.checkRow_iff.mp hcr).1
+            | succ j' =>
+                exact ih restOs (fun u hu => hcs u (List.mem_cons_of_mem w hu)) hrest j'
+                  (Nat.lt_of_succ_lt_succ hj)
       exact hall batch bOpts hchips hbMap
-    have hbOptsLen : bOpts.length = batch.length := by
-      clear hmemBase hchips hbLe
-      induction batch generalizing bOpts with
-      | nil =>
-          simp only [List.mapM_nil, pure, Except.pure, Except.ok.injEq] at hbMap
-          subst hbMap; rfl
-      | cons w rest ih =>
-          rw [List.mapM_cons] at hbMap
-          cases hw : vplan.base.weigh rom w with
-          | error err => simp [hw, bind, Except.bind] at hbMap
-          | ok opt =>
-              simp only [hw, bind, Except.bind] at hbMap
-              cases hrest : rest.mapM (vplan.base.weigh rom) with
-              | error err => simp [hrest] at hbMap
-              | ok restOs =>
-                  simp only [hrest, pure, Except.pure, Except.ok.injEq] at hbMap
-                  subst hbMap
-                  simp [ih hrest]
+    have hbOptsLen : bOpts.length = batch.length := mapM_length_of_ok hbMap
     have hbatchValid : ∀ w ∈ batch, act.ValidRow rom w.row := by
       intro w hw
       obtain ⟨j, hj, rfl⟩ := List.mem_iff_getElem.mp hw
-      exact (hmemBase j hj).2.2
+      obtain ⟨_, _, _, hval⟩ := hmemBase j hj
+      exact hval
     have hcomp := vectorize_chip_weighted_complete hvecChk rom hbLe (Or.inr hsilent) hbatchValid
-    have hpackedValid : e.vec.ValidRow rom (packWeightedBatchRow act e.lanes e.orig.name batch) := by
-      simpa [hvecName] using hcomp.2.2.1
-    have hpackedChk : e.vec.checkRow rom (packWeightedBatchRow act e.lanes e.orig.name batch) =
-        .ok (e.vec.receive _, e.vec.premises _) := Chip.checkRow_iff.mpr ⟨hpackedValid, rfl⟩
+    have hpackedValid : e.vec.ValidRow rom packed := by
+      simpa [packed, hvecName] using hcomp.2.2.1
+    have hpackedChk : e.vec.checkRow rom packed =
+        .ok (e.vec.receive packed, e.vec.premises packed) := Chip.checkRow_iff.mpr ⟨hpackedValid, rfl⟩
     have hhlens : ∀ r ∈ batch.map WeightedRow.row, r.values.length = act.numVars := by
       intro r hr
       obtain ⟨w, hw, rfl⟩ := List.mem_map.mp hr
       exact (hbatchValid w hw).2.1
-    set packed := packWeightedBatchRow act e.lanes e.orig.name batch
-    set mults := (List.range e.lanes).map fun j =>
-      match batch[j]? with | some w => w.multiplicity | none => 0
     have hlaneMap :
         (List.range e.lanes).mapM (fun j => weighVecLane e packed (mults.getD j 0) j) =
           .ok (bOpts ++ List.replicate (e.lanes - batch.length) none) := by
@@ -1438,7 +1397,7 @@ theorem VectorizedPlan.packWeightedRows_complete (vplan : VectorizedPlan source 
         | succ m ih =>
             rw [List.range_succ]
             have hmLt : m < e.lanes := by omega
-            have hmultM : mults.getD m 0 = match batch[m]? with | some w => w.multiplicity | none => 0 := by
+            have hmultM : mults.getD m 0 = batchLaneMult batch m := by
               simp [mults, List.getD_eq_getElem?_getD, List.getElem?_map, List.getElem?_range hmLt]
             have hunpackM : unpackLaneRow e.orig.name act.numVars packed m =
                 match batch[m]? with
@@ -1455,11 +1414,19 @@ theorem VectorizedPlan.packWeightedRows_complete (vplan : VectorizedPlan source 
               | some _ => rfl
             by_cases hmb : m < batch.length
             · obtain ⟨opt, hoptGet, hwOk, hvalM⟩ := hmemBase m hmb
+              have hmultVal : batchLaneMult batch m = batch[m].multiplicity := by
+                simp [batchLaneMult, List.getElem?_eq_getElem hmb]
               have hlaneStep : weighVecLane e packed (mults.getD m 0) m = .ok opt := by
-                rw [hmultM, List.getElem?_eq_getElem hmb]
+                rw [hmultM, hmultVal]
                 unfold weighVecLane
                 dsimp only
+                change (if (unpackLaneRow e.orig.name act.numVars packed m).assignment e.orig.numVars = 1 then
+                  .ok (some ((act.receive (unpackLaneRow e.orig.name act.numVars packed m),
+                              act.premises (unpackLaneRow e.orig.name act.numVars packed m)), batch[m].multiplicity))
+                  else if batch[m].multiplicity = 0 then .ok none
+                  else .error s!"vectorized chip {e.orig.name}: inactive padding lane {m} provides a claim") = .ok opt
                 rw [hunpackM, List.getElem?_eq_getElem hmb]
+                dsimp only
                 have hc := hchips batch[m] (List.getElem_mem hmb)
                 have hrowEq : (⟨e.orig.name, batch[m].row.values⟩ : Row F) = batch[m].row := by
                   cases hr : batch[m].row with
@@ -1468,11 +1435,11 @@ theorem VectorizedPlan.packWeightedRows_complete (vplan : VectorizedPlan source 
                       simp [hc]
                 rw [hrowEq]
                 unfold Grouping.Plan.weigh Grouping.Plan.inspectRow at hwOk
-                dsimp only at hwOk
-                have hcr : act.checkRow rom batch[m].row =
-                    .ok (act.receive batch[m].row, act.premises batch[m].row) :=
+                have hcr : (Activation.compile e.orig).checkRow rom batch[m].row =
+                    .ok ((Activation.compile e.orig).receive batch[m].row,
+                         (Activation.compile e.orig).premises batch[m].row) :=
                   Chip.checkRow_iff.mpr ⟨hvalM, rfl⟩
-                rw [hc, hsing, hcr] at hwOk
+                simp only [hc, hsing, hcr] at hwOk
                 by_cases hactM : batch[m].row.assignment e.orig.numVars = 1
                 · simp only [hactM, ↓reduceIte, Except.ok.injEq] at hwOk ⊢
                   exact hwOk
@@ -1480,9 +1447,9 @@ theorem VectorizedPlan.packWeightedRows_complete (vplan : VectorizedPlan source 
                   by_cases hm0 : batch[m].multiplicity = 0
                   · simp only [hm0, ↓reduceIte, Except.ok.injEq] at hwOk ⊢
                     exact hwOk
-                  · simp [hm0] at hwOk
-              have hsingle : [m].mapM (fun j => weighVecLane e packed (mults.getD j 0) j) = .ok [opt] := by
-                simp [List.mapM_cons, hlaneStep, bind, Except.bind, pure, Except.pure]
+                  · simp only [hm0, ↓reduceIte] at hwOk; cases hwOk
+              have hsingle : [m].mapM (fun j => weighVecLane e packed (mults.getD j 0) j) = .ok [opt] :=
+                mapM_singleton_ok hlaneStep
               have happ := mapM_append_ok (fun j => weighVecLane e packed (mults.getD j 0) j)
                 (ih (by omega)) hsingle
               have hsub0 : m - batch.length = 0 := by omega
@@ -1496,19 +1463,27 @@ theorem VectorizedPlan.packWeightedRows_complete (vplan : VectorizedPlan source 
                 List.take_succ_eq_append_getElem hmbOpt, hoptElem]
               exact happ
             · have hge : batch.length ≤ m := Nat.le_of_not_lt hmb
+              have hmultVal : batchLaneMult batch m = 0 := by
+                simp [batchLaneMult, List.getElem?_eq_none hge]
               have hlaneStep : weighVecLane e packed (mults.getD m 0) m = .ok none := by
-                rw [hmultM, List.getElem?_eq_none hge]
+                rw [hmultM, hmultVal]
                 unfold weighVecLane
                 dsimp only
+                change (if (unpackLaneRow e.orig.name act.numVars packed m).assignment e.orig.numVars = 1 then
+                  .ok (some ((act.receive (unpackLaneRow e.orig.name act.numVars packed m),
+                              act.premises (unpackLaneRow e.orig.name act.numVars packed m)), (0 : Int)))
+                  else if (0 : Int) = 0 then .ok none
+                  else .error s!"vectorized chip {e.orig.name}: inactive padding lane {m} provides a claim") = .ok none
                 rw [hunpackM, List.getElem?_eq_none hge]
+                dsimp only
                 have hzeroAssign : (⟨e.orig.name, List.replicate act.numVars 0⟩ : Row F).assignment e.orig.numVars = 0 := by
                   simp only [Row.assignment, Scalar.Circuit.Row.assignment]
                   have hlt : e.orig.numVars < act.numVars := by simp [act, Activation.compile]
                   simp [hlt]
                 rw [hzeroAssign]
                 simp [zero_ne_one]
-              have hsingle : [m].mapM (fun j => weighVecLane e packed (mults.getD j 0) j) = .ok [none] := by
-                simp [List.mapM_cons, hlaneStep, bind, Except.bind, pure, Except.pure]
+              have hsingle : [m].mapM (fun j => weighVecLane e packed (mults.getD j 0) j) = .ok [none] :=
+                mapM_singleton_ok hlaneStep
               have happ := mapM_append_ok (fun j => weighVecLane e packed (mults.getD j 0) j)
                 (ih (by omega)) hsingle
               have hgeOpt : bOpts.length ≤ m := by rw [hbOptsLen]; exact hge
@@ -1534,8 +1509,8 @@ theorem VectorizedPlan.packWeightedRows_complete (vplan : VectorizedPlan source 
       rw [hnone, List.append_nil]
     unfold VectorizedPlan.weighRow
     have hchipP : packed.chip = e.orig.name := rfl
-    have hmultLen : mults.length = e.lanes := by simp [mults]
-    simp only [hchipP, hfindE, hmultLen, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte,
+    have hmultNe : (mults.length != e.lanes) = false := by simp [mults]
+    simp only [hchipP, hfindE, hmultNe, Bool.false_eq_true, ↓reduceIte,
       hpackedChk, hlaneMap, hactRep]
   -- Pack all batches across `vplan.entries`
   have hvecPartWeigh : ∀ (es : List (VectorizedSingle F))
@@ -1544,9 +1519,7 @@ theorem VectorizedPlan.packWeightedRows_complete (vplan : VectorizedPlan source 
       (es.flatMap fun e => wrows.filter fun w => w.row.chip == e.orig.name).mapM (vplan.base.weigh rom) = .ok opts →
       ∃ outRules,
         (es.flatMap fun e =>
-          (chunkList e.lanes (wrows.filter fun w => w.row.chip == e.orig.name)).map fun batch =>
-            VecPlanRow.vectorized (packWeightedBatchRow (Activation.compile e.orig) e.lanes e.orig.name batch)
-              ((List.range e.lanes).map fun j => match batch[j]? with | some w => w.multiplicity | none => 0)).mapM
+          (chunkList e.lanes (wrows.filter fun w => w.row.chip == e.orig.name)).map (packVecBatchRow e)).mapM
           (vplan.weighRow rom) = .ok outRules ∧
         outRules.flatten = Grouping.activeRules opts := by
     intro es
@@ -1569,10 +1542,7 @@ theorem VectorizedPlan.packWeightedRows_complete (vplan : VectorizedPlan source 
             (∀ b ∈ bs, b.length ≤ e.lanes ∧ ∀ w ∈ b, w.row.chip = e.orig.name) →
             bs.flatten.mapM (vplan.base.weigh rom) = .ok os →
             ∃ bRules,
-              (bs.map fun batch =>
-                VecPlanRow.vectorized (packWeightedBatchRow (Activation.compile e.orig) e.lanes e.orig.name batch)
-                  ((List.range e.lanes).map fun j => match batch[j]? with | some w => w.multiplicity | none => 0)).mapM
-                (vplan.weighRow rom) = .ok bRules ∧
+              (bs.map (packVecBatchRow e)).mapM (vplan.weighRow rom) = .ok bRules ∧
               bRules.flatten = Grouping.activeRules os := by
           intro bs
           induction bs with
@@ -1590,8 +1560,8 @@ theorem VectorizedPlan.packWeightedRows_complete (vplan : VectorizedPlan source 
               obtain ⟨brRules, hbrMap, hbrFlat⟩ := ihb bro
                 (fun b' hb' => hbs b' (List.mem_cons_of_mem b hb')) hbro
               refine ⟨Grouping.activeRules bo :: brRules, ?_, ?_⟩
-              · rw [List.map_cons, List.mapM_cons, hb1]
-                simp only [bind, Except.bind, hbrMap, pure, Except.pure]
+              · rw [List.map_cons]
+                exact mapM_cons_ok.mpr ⟨Grouping.activeRules bo, brRules, hb1, hbrMap, rfl⟩
               · rw [List.flatten_cons, hbrFlat, activeRules_append]
         have hflatEq : (chunkList e.lanes (wrows.filter fun w => w.row.chip == e.orig.name)).flatten =
             wrows.filter fun w => w.row.chip == e.orig.name :=
@@ -1614,35 +1584,36 @@ theorem VectorizedPlan.packWeightedRows_complete (vplan : VectorizedPlan source 
         · rw [List.flatten_append, heRulesFlat, hrRulesFlat, activeRules_append]
   obtain ⟨vecOutRules, hvecOutMap, hvecOutFlat⟩ :=
     hvecPartWeigh vplan.entries vecPartOpts (fun _ h => h) hvecPartMap
+  have hpackEq : vplan.packWeightedRowsFromBase wrows =
+      unvecW.map VecPlanRow.scalar ++
+      vplan.entries.flatMap fun e =>
+        (chunkList e.lanes (wrows.filter fun w => w.row.chip == e.orig.name)).map (packVecBatchRow e) := rfl
   -- Combine unvec + vec and prove exact row count
   constructor
-  · unfold VectorizedPlan.checkMemo VectorizedPlan.packWeightedRowsFromBase
-    rw [hctx]
-    have hcombMap := mapM_append_ok (vplan.weighRow rom) hunvecWeigh.1 hvecOutMap
-    rw [hcombMap]
-    dsimp only
+  · have hcombMap := mapM_append_ok (vplan.weighRow rom) hunvecWeigh.1 hvecOutMap
+    unfold VectorizedPlan.checkMemo
+    rw [hpackEq]
+    simp only [hctx, hcombMap]
     have hflatPerm :
-        ((unvecOpts.map fun o => match o with | none => [] | some r => [r]) ++ vecOutRules).flatten.Perm
+        (unvecOpts.map optToList ++ vecOutRules).flatten.Perm
           (Grouping.activeRules baseOpts) := by
       rw [List.flatten_append, hunvecWeigh.2, hvecOutFlat, ← activeRules_append, ← hpartSplit]
       exact activeRules_perm hpermOpts.symm
     have hzeroPack : (Balance.accumulator (fun c => decide (source.MapClaim c)) root
-        ((unvecOpts.map fun o => match o with | none => [] | some r => [r]) ++ vecOutRules).flatten).isZero = true := by
+        (unvecOpts.map optToList ++ vecOutRules).flatten).isZero = true := by
       rw [balance_accumulator_isZero_of_perm _ _ hflatPerm]
       exact hbaseZero
-    simp [hzeroPack]
+    simp only [hzeroPack, ↓reduceIte]
   · intro e he
     have heLanesPos : 1 ≤ e.lanes := by
       obtain ⟨⟨⟨⟨⟨hge2, _⟩, _⟩, _⟩, _⟩, _⟩ := hv.2 e he
       omega
-    unfold vecPlanPhysicalRowCount VectorizedPlan.packWeightedRowsFromBase
-    rw [List.filter_append, filter_vecPlan_scalar_map, List.nil_append]
+    unfold vecPlanPhysicalRowCount
+    rw [hpackEq, List.filter_append, filter_vecPlan_scalar_map, List.nil_append]
     have hauxCount : ∀ (es : List (VectorizedSingle F)),
         (es.map (·.orig.name)).Nodup → e ∈ es →
         ((es.flatMap fun x =>
-          (chunkList x.lanes (wrows.filter fun w => w.row.chip == x.orig.name)).map fun batch =>
-            VecPlanRow.vectorized (packWeightedBatchRow (Activation.compile x.orig) x.lanes x.orig.name batch)
-              ((List.range x.lanes).map fun j => match batch[j]? with | some w => w.multiplicity | none => 0)).filter fun
+          (chunkList x.lanes (wrows.filter fun w => w.row.chip == x.orig.name)).map (packVecBatchRow x)).filter fun
             | .vectorized r _ => r.chip == e.orig.name
             | .scalar _ => false).length =
           (chunkList e.lanes (wrows.filter fun w => w.row.chip == e.orig.name)).length := by
@@ -1654,9 +1625,7 @@ theorem VectorizedPlan.packWeightedRows_complete (vplan : VectorizedPlan source 
           simp only [List.map_cons, List.nodup_cons] at hndX
           simp only [List.flatMap_cons, List.filter_append, List.length_append]
           have hsingle : ∀ (y : VectorizedSingle F) (bs : List (List (WeightedRow F))),
-              ((bs.map fun batch =>
-                VecPlanRow.vectorized (packWeightedBatchRow (Activation.compile y.orig) y.lanes y.orig.name batch)
-                  ((List.range y.lanes).map fun j => match batch[j]? with | some w => w.multiplicity | none => 0)).filter fun
+              ((bs.map (packVecBatchRow y)).filter fun
                 | .vectorized r _ => r.chip == e.orig.name
                 | .scalar _ => false).length =
               if y.orig.name = e.orig.name then bs.length else 0 := by
@@ -1665,7 +1634,7 @@ theorem VectorizedPlan.packWeightedRows_complete (vplan : VectorizedPlan source 
             | nil => simp
             | cons b bs ihb =>
                 rw [List.map_cons, List.filter_cons]
-                dsimp only
+                dsimp only [packVecBatchRow]
                 by_cases hy : y.orig.name = e.orig.name
                 · have hchip : ((packWeightedBatchRow (Activation.compile y.orig) y.lanes y.orig.name b).chip == e.orig.name) = true := by
                     simp [packWeightedBatchRow, packBatchRow, hy]
@@ -1679,9 +1648,7 @@ theorem VectorizedPlan.packWeightedRows_complete (vplan : VectorizedPlan source 
           · rw [hsingle e _]
             simp only [↓reduceIte]
             have hrest0 : ((rest.flatMap fun y =>
-                (chunkList y.lanes (wrows.filter fun w => w.row.chip == y.orig.name)).map fun batch =>
-                  VecPlanRow.vectorized (packWeightedBatchRow (Activation.compile y.orig) y.lanes y.orig.name batch)
-                    ((List.range y.lanes).map fun j => match batch[j]? with | some w => w.multiplicity | none => 0)).filter fun
+                (chunkList y.lanes (wrows.filter fun w => w.row.chip == y.orig.name)).map (packVecBatchRow y)).filter fun
                   | .vectorized r _ => r.chip == e.orig.name
                   | .scalar _ => false).length = 0 := by
               apply List.length_eq_zero_iff.mpr
@@ -1691,7 +1658,7 @@ theorem VectorizedPlan.packWeightedRows_complete (vplan : VectorizedPlan source 
               obtain ⟨b, _, rfl⟩ := List.mem_map.mp hyMap
               have hne : y.orig.name ≠ e.orig.name := fun heq =>
                 hndX.1 (List.mem_map.mpr ⟨y, hyMem, heq⟩)
-              simp [packWeightedBatchRow, packBatchRow, beq_false_of_ne hne]
+              simp [packVecBatchRow, packWeightedBatchRow, packBatchRow, beq_false_of_ne hne]
             rw [hrest0, Nat.add_zero]
           · have hne : x.orig.name ≠ e.orig.name := fun heq =>
               hndX.1 (List.mem_map.mpr ⟨e, htail, heq.symm⟩)
@@ -1748,39 +1715,22 @@ theorem lowerVectorizedFullSystem_empty_eq (callableId : String → Nat)
       fixedMaps romWidths logBlowup segmented extDegree romLayout =
     MultiStarkSpec.lowerFullSystem callableId plan fixedMaps romWidths
       logBlowup segmented extDegree romLayout := by
-  unfold lowerVectorizedFullSystem MultiStarkSpec.lowerFullSystem
-  congr 1
-  congr 1
-  congr 1
+  suffices hfn :
+      lowerVectorizedPlanFunctionsOrdered callableId ({ base := plan, entries := [] } : VectorizedPlan source id) =
+      MultiStarkSpec.lowerPlanFunctionsOrdered callableId plan by
+    unfold lowerVectorizedFullSystem MultiStarkSpec.lowerFullSystem
+    dsimp only
+    rw [hfn]
   unfold lowerVectorizedPlanFunctionsOrdered MultiStarkSpec.lowerPlanFunctionsOrdered
   dsimp only
-  have hstep :
-      (fun (acc : List String × List (MultiStarkSpec.CircuitInput F)) (chip : Circuit.Chip F) =>
-        let (emittedGroups, out) := acc
-        match plan.groups.find? fun p => p.checked.layout.members.any (·.name == chip.name) with
-        | some p =>
-            let gname := p.checked.layout.name
-            if emittedGroups.contains gname then (emittedGroups, out)
-            else (gname :: emittedGroups, out ++ [MultiStarkSpec.lowerGroupLayout p.checked.layout])
-        | none =>
-            let k := VectorizedPlan.lanesOf ({ base := plan, entries := [] } : VectorizedPlan source id) chip.name
-            (emittedGroups, out ++ [lowerVectorizedChip callableId (Activation.compile chip) chip.numVars k])) =
-      (fun (acc : List String × List (MultiStarkSpec.CircuitInput F)) (chip : Circuit.Chip F) =>
-        let (emittedGroups, out) := acc
-        match plan.groups.find? fun p => p.checked.layout.members.any (·.name == chip.name) with
-        | some p =>
-            let gname := p.checked.layout.name
-            if emittedGroups.contains gname then (emittedGroups, out)
-            else (gname :: emittedGroups, out ++ [MultiStarkSpec.lowerGroupLayout p.checked.layout])
-        | none =>
-            (emittedGroups, out ++ [MultiStarkSpec.lowerSingleChip callableId (Activation.compile chip) chip.numVars])) := by
-    funext acc chip
-    rcases acc with ⟨emittedGroups, out⟩
-    dsimp only
-    cases plan.groups.find? fun p => p.checked.layout.members.any (·.name == chip.name) with
-    | some _ => rfl
-    | none => simp [VectorizedPlan.lanesOf, lowerVectorizedChip_one]
-  rw [hstep]
+  apply congrArg Prod.snd
+  refine congrFun (congrFun (congrArg List.foldl ?_) ([], [])) source.chips
+  funext acc chip
+  rcases acc with ⟨emittedGroups, out⟩
+  dsimp only
+  cases plan.groups.find? fun p => p.checked.layout.members.any (·.name == chip.name) with
+  | some _ => rfl
+  | none => simp [VectorizedPlan.lanesOf, lowerVectorizedChip_one]
 
 end VectorizedPlanSection
 
@@ -2026,16 +1976,19 @@ private def narrowChip8 : Chip GF :=
     sends := []
     memory := [] }
 
-/-- A narrow 22-column chip (`capped22`, activated `main_width = 24 ≤ 30`) with 26 constraints
-and 3 lookup calls (`L = 4`, keeping `q = 2` at `K = 1, 2, 4`): at `K = 4` under `.pinned`,
-`estSlots ≈ 254 > 194` (triggers the `< 195` GPU occupancy cliff), so `.pinned` caps it to
-`K = 2` (`estSlots ≈ 127 < 195`) while `.streamed` unlocks `K = 4` (`estSlots ≈ 74 < 195`)! -/
+/-- A narrow 22-column degree-3 chip (`capped22`, activated `main_width = 24 ≤ 30`) with 26
+constraints (including one degree-3 constraint so `q = 2` at `K = 1, 2, 4`) and 3 lookup calls
+(`L = 4`): at `K = 4` under `.pinned`, `estSlots ≈ 255 > 194` (triggers the `< 195` GPU occupancy
+cliff), so `.pinned` caps it to `K = 2` (`estSlots ≈ 127 < 195`) while `.streamed` unlocks
+`K = 4` (`estSlots ≈ 75 < 195`)! -/
 private def cappedChip22 : Chip GF :=
   let sel : ArithExpr GF := .var 21
   let eq1 := (List.range 20).map fun i =>
     ArithExpr.mul sel (.sub (.var (i + 1)) (.add (.var i) (.const 1)))
-  let eq2 := (List.range 5).map fun i =>
+  let eq2 := (List.range 4).map fun i =>
     ArithExpr.mul sel (.sub (.var (i + 2)) (.add (.var i) (.const 2)))
+  let deg3 : ArithExpr GF :=
+    .mul sel (.sub (.var 2) (.mul (.var 0) (.var 1)))
   let sends := (List.range 3).map fun i =>
     Send.mk "narrow8" [WireValue.field (.var i), WireValue.field (.var (i + 1))]
       (WireValue.field (i + 2)) sel
@@ -2043,7 +1996,7 @@ private def cappedChip22 : Chip GF :=
     inputs := [WireValue.field 0]
     output := WireValue.field (.var 20)
     numVars := 22
-    constraints := .mul sel (.sub sel (.const 1)) :: (eq1 ++ eq2)
+    constraints := .mul sel (.sub sel (.const 1)) :: deg3 :: (eq1 ++ eq2)
     sends := sends
     memory := [] }
 
