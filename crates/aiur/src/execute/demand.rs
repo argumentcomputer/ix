@@ -1150,9 +1150,8 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
     }
     registers[..self.arguments.len()].copy_from_slice(&self.arguments);
     let outputs = table.widths().1;
-    let query = table
-      .start(&self.arguments, outputs, hash)
-      .map_err(|e| self.storage_error(&e))?;
+    let started = table.start(&self.arguments, outputs, hash);
+    let query = started.map_err(|e| self.storage_error(&e))?;
     self.active[function_id] = self.active[function_id].saturating_add(1);
     let budget = &self.record.queries.budget;
     budget.vector(&mut self.frames, 1)?;
@@ -1212,10 +1211,10 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
     }
     let frame = self.frames.pop().unwrap();
     if frame.query != NO_MEMO_QUERY {
+      let finished = self.record.queries.tables[frame.function]
+        .finish(frame.query, &self.arguments);
+      finished.map_err(|e| self.storage_error(&e))?;
       let table = &mut self.record.queries.tables[frame.function];
-      table
-        .finish(frame.query, &self.arguments)
-        .map_err(|e| self.storage_error(&e))?;
       self.active[frame.function] -= 1;
       if !self.plan.reaches_retained[frame.function]
         && self.active[frame.function] == 0
@@ -1250,12 +1249,12 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
         self.program.outputs[root.function].width(),
         self.program.field.zero(),
       );
-      self.record.queries.tables[root.function]
+      let called = self.record.queries.tables[root.function]
         .static_map
         .as_mut()
         .unwrap()
-        .call(&root.args, &mut self.record.output)
-        .map_err(|e| self.error(e))?;
+        .call(&root.args, &mut self.record.output);
+      called.map_err(|e| self.error(e))?;
       return Ok(());
     }
     if let Some(ic) = self.plan.intercepts[root.function]
