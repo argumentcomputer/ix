@@ -2969,9 +2969,8 @@ private theorem iffPinned_of_check {env : Env .anon} (h : iffEnvCheck env = true
   intro cvA hnm hmp
   unfold Ix.Kernel.stdAxiomOk
   rw [if_pos hnm, hmp]
-  change (iffEnvCheck env && true) = true
-  rw [h]
-  rfl
+  unfold iffEnvCheck at h
+  simpa only [Bool.and_true] using h
 
 private def nonemptyEnvCheck (env : Env .anon) : Bool :=
   (match env.find? nonemptyName with
@@ -2993,9 +2992,8 @@ private theorem nonemptyPinned_of_check {env : Env .anon} (h : nonemptyEnvCheck 
   unfold Ix.Kernel.stdAxiomOk
   have hne : cvA.name ≠ propextName := by rw [hnm]; decide
   rw [if_neg hne, if_pos hnm, hmp]
-  change (nonemptyEnvCheck env && true) = true
-  rw [h]
-  rfl
+  unfold nonemptyEnvCheck at h
+  simpa only [Bool.and_true] using h
 
 private def roleExactTyCheck (env : Env .anon) (r : Role) : Bool :=
   match env.find? (.role r), roleSpecLevels r, roleTypeExact r with
@@ -3169,8 +3167,45 @@ private def fullCheck : Bool :=
   | .error _ => false
   | .ok env => allPostChecks env
 
-set_option maxHeartbeats 64000000 in
-set_option maxRecDepth 500000 in
+private def declTag : Declaration .anon → String
+  | .defnDecl cv _ _ => s!"defn {cv.name}"
+  | .thmDecl cv _ => s!"thm {cv.name}"
+  | .opaqueDecl cv _ => s!"opaque {cv.name}"
+  | .axiomDecl cv => s!"axiom {cv.name}"
+  | .basisDecl _ => "basis"
+  | .indDecl b _ => s!"ind {(b.head?.map (fun c => toString c.name)).getD "?"}"
+  | .quotDecl _ cv => s!"quot {cv.name}"
+
+private def witnessDiagGo (i : Nat) (env : Env .anon) : List (Declaration .anon) → String
+  | [] =>
+    let wfOk := envWFCheck env
+    let bkOk := baseKitCheck env
+    let strOk := Ix.Kernel.strLitSupported env
+    let iffOk := iffEnvCheck env
+    let neOk := nonemptyEnvCheck env
+    let bad1 := eqnsBatch1.filter (fun r => !roleShapeCheck env 64 r)
+    let bad2 := eqnsBatch2.filter (fun r => !roleShapeCheck env 64 r)
+    let bad3 := eqnsBatch3.filter (fun r => !roleShapeCheck env 64 r)
+    let silentOk := match fullRunSilent with | .ok _ => true | .error _ => false
+    s!"PURE_OK(n={env.consts.length}) silent={silentOk} wf={wfOk} bk={bkOk} str={strOk} iff={iffOk} ne={neOk} bad1={repr bad1} bad2={repr bad2} bad3={repr bad3}"
+  | d :: ds =>
+    match checkDecl .verified (fueledOps .verified synthFuel) synthEvidences env d with
+    | .error e => s!"PURE_FAIL #{i} ({declTag d}): {e}"
+    | .ok env' =>
+      match Ix.Kernel.checkDeclSilent .verified synthFuel synthEvidences env d with
+      | .error _ => s!"SILENT_FAIL #{i} ({declTag d})"
+      | .ok _ => witnessDiagGo (i + 1) env' ds
+
+#eval witnessDiagGo 0 Env.empty synthDecls
+
+set_option maxHeartbeats 4000000 in
+set_option maxRecDepth 200000 in
+private theorem chunk1a_silent_ok :
+    (Ix.Kernel.checkDeclsSilent .verified synthFuel synthEvidences chunk1a).toExcept.isOk = true := by
+  decide +kernel
+
+set_option maxHeartbeats 8000000 in
+set_option maxRecDepth 200000 in
 private theorem fullCheck_ok : fullCheck = true := by
   decide +kernel
 
