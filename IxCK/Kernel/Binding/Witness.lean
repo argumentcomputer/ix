@@ -3365,6 +3365,7 @@ private theorem normPosDom_fastLeq (F : Nat) (pre : Bool) (env : Env .anon) (T :
         simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
         cases w with
         | forallE dom body bm =>
+          dsimp only
           cases dom.mentionsConst T with
           | true => rfl
           | false =>
@@ -3482,13 +3483,13 @@ private theorem checkSumCtor_of_fastLeq (F : Nat) (pre : Bool) (env₀ env : Env
   refine silentBind_mono (fun _ h => h) (fun p h => ?_) h
   obtain ⟨_, cbody⟩ := p
   dsimp only at h ⊢
-  cases Ix.Kernel.structCtorResidOk T lps nP nF nIdx cbody with
+  cases h1 : Ix.Kernel.structCtorResidOk T lps nP nF nIdx cbody with
   | false =>
-    simp only [Bool.not_false, Bool.false_eq_true, ↓reduceIte, Ix.Kernel.SilentM.throw_eq,
+    simp only [h1, Bool.not_false, Bool.false_eq_true, ↓reduceIte, Ix.Kernel.SilentM.throw_eq,
       Ix.Kernel.SilentM.error_bind, Ix.Kernel.SilentM.seqRight_error] at h
     exact nomatch h
   | true =>
-    simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte, Ix.Kernel.SilentM.pure_eq,
+    simp only [h1, Bool.not_true, Bool.false_eq_true, ↓reduceIte, Ix.Kernel.SilentM.pure_eq,
       Ix.Kernel.SilentM.ok_bind, Ix.Kernel.SilentM.seqRight_ok] at h ⊢
     refine silentBind_mono (fun _ h => h) (fun cq h => ?_) h
     refine silentBind_mono (fun _ h => h) (fun tq h => ?_) h
@@ -3500,30 +3501,30 @@ private theorem checkSumCtor_of_fastLeq (F : Nat) (pre : Bool) (env₀ env : Env
     | ok _ =>
       simp only [hdom, Ix.Kernel.SilentM.ok_bind, Ix.Kernel.SilentM.seqRight_ok] at h ⊢
       refine silentBind_mono (fun _ h => h) (fun xq h => ?_) h
-      cases (xq.2.getAppFn == Expr.const T (lps.map .param) &&
+      cases h2 : (xq.2.getAppFn == Expr.const T (lps.map .param) &&
           xq.2.getAppArgs.take nP == cq.1 && xq.2.getAppArgs.length == nP + nIdx) with
       | false =>
-        simp only [Bool.not_false, Bool.false_eq_true, ↓reduceIte, Ix.Kernel.SilentM.throw_eq,
+        simp only [h2, Bool.not_false, Bool.false_eq_true, ↓reduceIte, Ix.Kernel.SilentM.throw_eq,
           Ix.Kernel.SilentM.error_bind, Ix.Kernel.SilentM.seqRight_error] at h
         exact nomatch h
       | true =>
-        simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte, Ix.Kernel.SilentM.pure_eq,
+        simp only [h2, Bool.not_true, Bool.false_eq_true, ↓reduceIte, Ix.Kernel.SilentM.pure_eq,
           Ix.Kernel.SilentM.ok_bind, Ix.Kernel.SilentM.seqRight_ok] at h ⊢
-        cases (xq.1.all fun x => x.fvarTypeD.constsResolve env₀) with
+        cases h3 : (xq.1.all fun x => x.fvarTypeD.constsResolve env₀) with
         | false =>
-          simp only [Bool.not_false, Bool.false_eq_true, ↓reduceIte, Ix.Kernel.SilentM.throw_eq,
+          simp only [h3, Bool.not_false, Bool.false_eq_true, ↓reduceIte, Ix.Kernel.SilentM.throw_eq,
             Ix.Kernel.SilentM.error_bind, Ix.Kernel.SilentM.seqRight_error] at h
           exact nomatch h
         | true =>
-          simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte, Ix.Kernel.SilentM.pure_eq,
+          simp only [h3, Bool.not_true, Bool.false_eq_true, ↓reduceIte, Ix.Kernel.SilentM.pure_eq,
             Ix.Kernel.SilentM.ok_bind, Ix.Kernel.SilentM.seqRight_ok] at h ⊢
-          cases ((xq.2.getAppArgs.drop nP).all fun e => e.constsResolve env₀) with
+          cases h4 : ((xq.2.getAppArgs.drop nP).all fun e => e.constsResolve env₀) with
           | false =>
-            simp only [Bool.not_false, Bool.false_eq_true, ↓reduceIte, Ix.Kernel.SilentM.throw_eq,
+            simp only [h4, Bool.not_false, Bool.false_eq_true, ↓reduceIte, Ix.Kernel.SilentM.throw_eq,
               Ix.Kernel.SilentM.error_bind, Ix.Kernel.SilentM.seqRight_error] at h
             exact nomatch h
           | true =>
-            simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte, Ix.Kernel.SilentM.pure_eq,
+            simp only [h4, Bool.not_true, Bool.false_eq_true, ↓reduceIte, Ix.Kernel.SilentM.pure_eq,
               Ix.Kernel.SilentM.ok_bind, Ix.Kernel.SilentM.seqRight_ok] at h ⊢
             exact silentBind_mono
               (fun _ => checkStructFieldSortsI_of_fastLeq F pre env isProp large resSort nP xq.1
