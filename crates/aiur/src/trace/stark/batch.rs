@@ -468,6 +468,12 @@ fn validate_preamble_with<C: AsRef<[Val]>>(
       return Err("extra trace heights".into());
     }
   }
+  // A pinned key's acceptance and row budgets, an unpinned key's one-shard
+  // rule ([`stark_key::admission::check_batch`]).
+  stark_key::admission::check_batch(
+    system,
+    headers.iter().map(|h| (h.active.as_slice(), h.log_degrees.as_slice())),
+  )?;
   let messages = &preamble.messages;
   if !messages.len().is_multiple_of(2) {
     return Err("unpaired memory boundaries".into());
@@ -644,7 +650,8 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     mut supply: impl FnMut(usize) -> Result<PreparedWitness<Val>, String>,
   ) -> Result<BatchProof, String> {
     self.require_committed()?;
-    if !self.segmented_memory || !(1..=65536).contains(&plan.shards) {
+    if !self.segmented_memory || !(1..=Self::MAX_SHARDS).contains(&plan.shards)
+    {
       return Err("invalid streamed batch".into());
     }
     let claim = self.claim(entry, args, output)?;
@@ -695,7 +702,10 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
         retained[shard] = Some(stage);
       }
     }
-    let headers = headers.into_iter().map(Option::unwrap).collect();
+    let headers: Vec<_> = headers.into_iter().map(Option::unwrap).collect();
+    self.shapes_within_budget(
+      headers.iter().map(|h| (h.active.as_slice(), h.log_degrees.as_slice())),
+    )?;
     let preamble = multi_stark::batch::BatchPreamble { headers, messages };
     let (transcript, pins) = if self.system.config.stage_1_pinning() {
       let pinning = self.system.pinning_transcript(&preamble);
@@ -1108,13 +1118,18 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       .max()
       .unwrap_or(1)
       .max(1);
+    let heights: Vec<_> = (0..stage.traces.len())
+      .map(|ci| stage.height(ci, &device_heights))
+      .collect();
+    if !self.plan_within_budget(&heights, max_rows, shards) {
+      return Err(
+        "too many trace shards or rows for the key's row budget".into(),
+      );
+    }
     #[cfg(feature = "cuda")]
     let StageOne { traces, device } = stage;
     #[cfg(not(feature = "cuda"))]
     let StageOne { traces } = stage;
-    if shards > 65536 {
-      return Err("too many trace shards".into());
-    }
     let memory_start = self.members.len() + self.tables.len();
     let mut messages = Vec::new();
     for (i, trace) in traces[memory_start..].iter().enumerate() {

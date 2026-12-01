@@ -868,6 +868,7 @@ impl<B: WitnessField> Backend<'_, '_, B> {
     }
     let mut coverage = vec![Vec::new(); rows.len()];
     let mut lookup_budget = 1u128;
+    let mut shapes = Vec::with_capacity(layout.shards.len());
     for shard in &layout.shards {
       if shard.circuits.len() != rows.len() {
         return Err("wrong layout circuit count".into());
@@ -901,10 +902,14 @@ impl<B: WitnessField> Backend<'_, '_, B> {
           * self.system.circuits[ci].num_lookups.max(1) as u128;
       }
       self.check_shape(&active, &degrees)?;
+      shapes.push((active, degrees));
     }
     if lookup_budget >= u128::from(Val::ORDER_U64) {
       return Err("batch height/lookup budget exceeds field".into());
     }
+    self.shapes_within_budget(
+      shapes.iter().map(|(a, d)| (a.as_slice(), d.as_slice())),
+    )?;
     for (ci, ranges) in coverage.iter_mut().enumerate() {
       if self.fixed_circuit(ci) {
         continue;
