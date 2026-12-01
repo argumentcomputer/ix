@@ -731,6 +731,22 @@ private theorem foldTelescopeMetas_fvarAtHasTy (isLam : Bool) (d : Nat) (dom₀ 
       simp only [foldTelescopeMetas, mkTeleBinder, fvarAtHasTy, Bool.and_eq_true] <;>
       exact ⟨hds.1, fvarAtHasTy_abstract1 d idx dom₀ _ 0 hrest⟩
 
+private theorem annot_forallE_inv {d : Nat} {ty body out : KExpr} {mb : BinderMeta}
+    (h : Rules.Annot d (.forallE ty body mb) out) :
+    ∃ ty' body' pw, Rules.Annot d ty ty' ∧
+      Rules.Annot (d + 1) (body.instantiate1 (.fvar d ty')) body' ∧
+      out = .forallE ty' (body'.abstract1 d) { mb with pw } := by
+  cases h with
+  | forallE h1 h2 => exact ⟨_, _, _, h1, h2, rfl⟩
+
+private theorem annot_lam_inv {d : Nat} {ty body out : KExpr} {mb : BinderMeta}
+    (h : Rules.Annot d (.lam ty body mb) out) :
+    ∃ ty' body' pw, Rules.Annot d ty ty' ∧
+      Rules.Annot (d + 1) (body.instantiate1 (.fvar d ty')) body' ∧
+      out = .lam ty' (body'.abstract1 d) { mb with pw } := by
+  cases h with
+  | lam h1 h2 => exact ⟨_, _, _, h1, h2, rfl⟩
+
 /-- Inverting `Rules.Annot` on a `foldTelescope` whose domains and body satisfy `teleAtomsOk`:
 the annotated result is identical except for the outer binders' `PropWhen` metadata. -/
 theorem annot_foldTelescope_inv (isLam : Bool) :
@@ -755,28 +771,26 @@ theorem annot_foldTelescope_inv (isLam : Bool) :
     cases isLam with
     | false =>
       simp only [foldTelescope, mkTeleBinder] at hann
-      cases hann with
-      | forallE (pw := pw) hdom hbody =>
-        have hdEq := annot_of_isAtomExpr hok.1.1.1.1 hdom
-        rw [hdEq] at hbody ⊢
-        rw [hopen] at hbody
-        obtain ⟨pairs, hmap, hout⟩ :=
-          annot_foldTelescope_inv false rest (idx + 1) body _ hok.2 hbody
-        refine ⟨(dom, pw) :: pairs, by simp [hmap], ?_⟩
-        rw [hout]
-        rfl
+      obtain ⟨ty', body', pw, hdom, hbody, rfl⟩ := annot_forallE_inv hann
+      have hdEq := annot_of_isAtomExpr hok.1.1.1.1 hdom
+      subst ty'
+      rw [hopen] at hbody
+      obtain ⟨pairs, hmap, hout⟩ :=
+        annot_foldTelescope_inv false rest (idx + 1) body body' hok.2 hbody
+      refine ⟨(dom, pw) :: pairs, by simp [hmap], ?_⟩
+      rw [hout]
+      rfl
     | true =>
       simp only [foldTelescope, mkTeleBinder] at hann
-      cases hann with
-      | lam (pw := pw) hdom hbody =>
-        have hdEq := annot_of_isAtomExpr hok.1.1.1.1 hdom
-        rw [hdEq] at hbody ⊢
-        rw [hopen] at hbody
-        obtain ⟨pairs, hmap, hout⟩ :=
-          annot_foldTelescope_inv true rest (idx + 1) body _ hok.2 hbody
-        refine ⟨(dom, pw) :: pairs, by simp [hmap], ?_⟩
-        rw [hout]
-        rfl
+      obtain ⟨ty', body', pw, hdom, hbody, rfl⟩ := annot_lam_inv hann
+      have hdEq := annot_of_isAtomExpr hok.1.1.1.1 hdom
+      subst ty'
+      rw [hopen] at hbody
+      obtain ⟨pairs, hmap, hout⟩ :=
+        annot_foldTelescope_inv true rest (idx + 1) body body' hok.2 hbody
+      refine ⟨(dom, pw) :: pairs, by simp [hmap], ?_⟩
+      rw [hout]
+      rfl
 
 /-- Under `env.find? eqName = some eqA`, any full-grade inference on `@Eq.{u} C a b` yields `Prop`. -/
 theorem infer_eqApp_sort {env : Env .anon}
@@ -1708,6 +1722,7 @@ theorem primEqnEnv_of_verifyBindingCircuit (V : Type w) [SetTheory V]
       EnvWF env →
       ctx.hasStr = true ∧ AllEqnsBound rt ∧ BindingRoleShapes env ∧ EqnCheckSideCond ctx env) :
     ∃ (rt : WRoleTable) (ctx : FinalEnv .anon) (env : Env .anon),
+      AllEqnsBound rt ∧
       FinalEnvAgree env ctx ∧
       EnvModelT V .verified env ∧
       PrimEqnEnv env := by
@@ -1721,7 +1736,7 @@ theorem primEqnEnv_of_verifyBindingCircuit (V : Type w) [SetTheory V]
     have hchk := ‹checkRoleEquationsPure _ _ _ = true›
     obtain ⟨_, hfa, hfind, hwf, _, hrc, hnop, hm⟩ := runCertifiedKernelTrie_facts_prod V hrun
     obtain ⟨hstr, hall, hbr, hside⟩ := hOk ‹WRoleTable› _ _ hfa hfind hwf
-    exact ⟨‹WRoleTable›, _, _, hfa, hm,
+    exact ⟨‹WRoleTable›, _, _, hall, hfa, hm,
       primEqnEnv_of_checkRoleEquationsPure hfa hfind hwf hrc hnop hstr hall hbr hside hchk⟩
 
 /-! ## Section 7: Axiom Audit Fences -/
