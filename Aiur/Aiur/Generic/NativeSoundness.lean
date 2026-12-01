@@ -272,11 +272,11 @@ theorem Specialized.native_sound_bounded [Field F] [DecidableEq F] {s : Source F
         (fun _ _ _ _ _ h _ _ => False.elim h)
         reachable prep body hg ag
   | _ + 1, _, _, _, _, _, reachable, ⟨_, _, prep, body⟩, hg, ag =>
-      let scoped := openCore_inScope_calls body (q.coreAgreement.symm.closed _ reachable _ _ _ prep)
+      let scopedBody := openCore_inScope_calls body (q.coreAgreement.symm.closed _ reachable _ _ _ prep)
       q.prepare_sound_open
         (fun _ _ _ _ _ h => Engine.core_iff.mp h.2.toEngineEvalFn)
         (fun _ _ _ _ _ h hb ha => q.native_sound_bounded h.1 h.2 hb ha)
-        reachable prep scoped hg ag
+        reachable prep scopedBody hg ag
 
 theorem Specialized.native_entry_sound_bounded [Field F] [DecidableEq F] {s : Source F}
     (q : Specialized s entries) (selected : name ∈ entries) {d : Nat}

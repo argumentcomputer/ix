@@ -117,11 +117,6 @@ theorem System.ProvenanceModel.derivation_sound_bounded (model : system.Provenan
         (rom.decode program.enums).Provenance result from this args arguments trusted
   clear arguments trusted args
   induction tree using Derivation.rec
-    (motive_1 := fun message t => ∀ args, DecodesValues program.enums message.args args →
-      (∀ value ∈ args, (rom.decode program.enums).Provenance value) →
-      ∃ result, message.result.decode program.enums = some result ∧
-        ROMEvalCallN (rom.decode program.enums) program t.height message.channel args result ∧
-        (rom.decode program.enums).Provenance result)
     (motive_2 := fun messages ts => ∀ message ∈ messages, ∀ args,
       DecodesValues program.enums message.args args →
       (∀ value ∈ args, (rom.decode program.enums).Provenance value) →

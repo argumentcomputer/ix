@@ -394,8 +394,6 @@ theorem derives_erase_bounded (facts : Facts cfg source) {bound : Nat} {message 
       m.channel ∉ cfg.names → DerivesBounded source rom t.height (erase cfg m) := by
     intro m t
     induction t using Derivation.rec
-      (motive_1 := fun m t => m.channel ∉ cfg.names →
-        DerivesBounded source rom t.height (erase cfg m))
       (motive_2 := fun messages ts => ∀ m ∈ messages, m.channel ∉ cfg.names →
         DerivesBounded source rom ts.height (erase cfg m)) with
     | node compiled row lookup valid children ih =>

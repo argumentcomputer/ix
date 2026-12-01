@@ -302,7 +302,7 @@ theorem Tree.expandDepth_eq_zero_of_safe_nil {p : Aiur.Program F} (t : Tree F)
   have sub (x : Tree F) (smaller : sizeOf x < sizeOf t) (hx : x.Safe p []) : x.expandDepth = 0 :=
     Tree.expandDepth_eq_zero_of_safe_nil x hx
   cases t with
-  | literal _ | var _ => rfl
+  | literal _ | var _ => simp [Tree.expandDepth]
   | tuple xs | construct _ _ xs =>
       simp only [Tree.Safe] at hsafe
       simp only [Tree.expandDepth]
@@ -320,12 +320,12 @@ theorem Tree.expandDepth_eq_zero_of_safe_nil {p : Aiur.Program F} (t : Tree F)
   | project x _ | store x | load x | hint _ x _ | neg x =>
       simp only [Tree.Safe] at hsafe
       simp only [Tree.expandDepth]
-      exact sub x (by simp_wf; omega) hsafe
+      exact sub x (by simp_wf; try omega) hsafe
   | binary _ x y | assertEq _ x y | ptrEq x y | letValue _ x y =>
       simp only [Tree.Safe] at hsafe
       simp only [Tree.expandDepth,
-        sub x (by simp_wf; omega) hsafe.1,
-        sub y (by simp_wf; omega) hsafe.2]
+        sub x (by simp_wf; try omega) hsafe.1,
+        sub y (by simp_wf; try omega) hsafe.2]
       rfl
   | expand _ _ _ =>
       simp only [Tree.Safe] at hsafe
@@ -339,7 +339,7 @@ theorem Tree.expandDepth_eq_zero_of_safe_nil {p : Aiur.Program F} (t : Tree F)
         exact sub branch
           (by simp_wf; have h := List.sizeOf_lt_of_mem ha; simp only [Prod.mk.sizeOf_spec] at h; omega)
           (hsafe.2 (pat, branch) ha)
-      simp only [Tree.expandDepth, sub x (by simp_wf; omega) hsafe.1, hA]
+      simp only [Tree.expandDepth, sub x (by simp_wf; try omega) hsafe.1, hA]
       rfl
 termination_by sizeOf t
 decreasing_by exact smaller
