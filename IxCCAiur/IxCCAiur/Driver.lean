@@ -2523,7 +2523,8 @@ def splitOversizedGroups
     (chipMetrics : Std.HashMap String ChipGroupMetrics := {})
     (maxGroupNodes : Nat := 24000)
     (maxGroupZeros : Nat := 24000)
-    (maxGroupLookups : Nat := 512) : List (String × List String) × Std.HashSet String := Id.run do
+    (maxGroupLookups : Nat := 512)
+    (maxMemberConstraintDeg : Nat := 5) : List (String × List String) × Std.HashSet String := Id.run do
   let chipMap : Std.HashMap String (Nat × Nat × Nat) :=
     chips.foldl (init := {}) fun m (nm, cols, calls, mem) => m.insert nm (cols, calls, mem)
   let mut out : List (String × List String) := []
@@ -2538,7 +2539,7 @@ def splitOversizedGroups
         pinnedSingles := pinnedSingles.insert nm
         let lk := calls + mem
         let cm := metricsOf chipMetrics nm cols
-        if cm.maxDeg ≤ 3 && lk ≥ 2 && cm.shared + cm.privLifted ≤ (135 * cols) / 100 + 16 then
+        if cm.maxDeg ≤ maxMemberConstraintDeg && lk ≥ 2 && cm.shared + cm.privLifted ≤ (135 * cols) / 100 + 16 then
           out := out ++ [(gName, [nm])]
       continue
     let totalNodes := present.foldl (fun acc (nm, cols, _, _) => acc + (metricsOf chipMetrics nm cols).nodes) 0
@@ -2560,7 +2561,7 @@ def splitOversizedGroups
       (calls + mem == 0) == (minPresentLk == 0)
     let keepCap := effectiveGroupMemberCap maxMembers minPresentCols
     if present.length ≤ keepCap &&
-       present.all (fun (nm, cols, _, _) => cols ≤ maxColsPerMember && (metricsOf chipMetrics nm cols).maxDeg ≤ 3) &&
+       present.all (fun (nm, cols, _, _) => cols ≤ maxColsPerMember && (metricsOf chipMetrics nm cols).maxDeg ≤ maxMemberConstraintDeg) &&
        totalNodes ≤ maxGroupNodes &&
        totalZeros ≤ maxGroupZeros &&
        totalLookups ≤ maxGroupLookups &&
@@ -2573,7 +2574,7 @@ def splitOversizedGroups
     else
       let eligible := present.filter fun (nm, cols, calls, mem) =>
         let cm := metricsOf chipMetrics nm cols
-        cm.maxDeg ≤ 3 && cols ≤ maxColsPerMember && cm.nodes ≤ maxGroupNodes &&
+        cm.maxDeg ≤ maxMemberConstraintDeg && cols ≤ maxColsPerMember && cm.nodes ≤ maxGroupNodes &&
           cm.zeros ≤ maxGroupZeros && calls + mem ≤ maxGroupLookups
       if eligible.length < 2 then
         continue
@@ -2679,7 +2680,8 @@ def buildAutoGroups (entries : List String)
     (pinnedSingletons : Std.HashSet String := {})
     (maxGroupNodes : Nat := 24000)
     (maxGroupZeros : Nat := 24000)
-    (maxGroupLookups : Nat := 512) : List (String × List String) := Id.run do
+    (maxGroupLookups : Nat := 512)
+    (maxMemberConstraintDeg : Nat := 5) : List (String × List String) := Id.run do
   if maxMembers < 2 then return existing
   let mut used : Std.HashSet String := pinnedSingletons
   for e in entries do used := used.insert e
@@ -2687,7 +2689,7 @@ def buildAutoGroups (entries : List String)
     for c in cs do used := used.insert c
   let cands := (chips.filter fun (nm, cols, calls, mem) =>
     let cm := metricsOf chipMetrics nm cols
-    nm.startsWith "Prog::" && cm.maxDeg ≤ 3 && cols ≤ maxColsPerMember &&
+    nm.startsWith "Prog::" && cm.maxDeg ≤ maxMemberConstraintDeg && cols ≤ maxColsPerMember &&
       cm.nodes ≤ maxGroupNodes && cm.zeros ≤ maxGroupZeros &&
       calls + mem ≤ maxGroupLookups && !used.contains nm).toArray.qsort fun a b =>
       let ma := metricsOf chipMetrics a.1 a.2.1
@@ -2810,7 +2812,8 @@ private def applyPostPrimOpts (src : Src.Program) (P : Fir.Program) (i : Nat)
     (partialEval : Bool := false)
     (fieldLower : Bool := false)
     (fieldTarget : FieldTarget := .goldilocks)
-    (forcePrune : Bool := false) : TypedLower.LoweredProgram :=
+    (forcePrune : Bool := false)
+    (partialEvalTargeted : Bool := false) : TypedLower.LoweredProgram :=
   let entryRoot := entryName i
   let lp0 : TypedLower.LoweredProgram :=
     if fieldLower then
@@ -2836,9 +2839,12 @@ private def applyPostPrimOpts (src : Src.Program) (P : Fir.Program) (i : Nat)
     if partialEval then
       let staticFns := resolveStaticFns src P resolvedSched
       let peCfg : PartialEval.PEConfig :=
-        { staticFns := staticFns
-          noSpecFns := PartialEval.defaultNoSpecFns
-          prune := true }
+        if partialEvalTargeted then
+          PartialEval.PEConfig.targeted staticFns PartialEval.defaultNoSpecFns true
+        else
+          { staticFns := staticFns
+            noSpecFns := PartialEval.defaultNoSpecFns
+            prune := true }
       let prog' := PartialEval.partialEvalProg peCfg [entryRoot] lp1.program
       let tier' := FieldLower.computeTier prog'.functions
       { lp1 with program := prog', tier := tier' }
@@ -2878,7 +2884,8 @@ def applyTypedOpts (src : Src.Program) (P : Fir.Program) (i : Nat)
     (fieldLower : Bool := false)
     (fieldTarget : FieldTarget := .goldilocks)
     (forcePrune : Bool := false)
-    (compression : CompressionOptions := {}) : TypedLower.LoweredProgram :=
+    (compression : CompressionOptions := {})
+    (partialEvalTargeted : Bool := false) : TypedLower.LoweredProgram :=
   let nonFieldBindings :=
     (CompressionIntrinsics.resolveCompressionBindings src P resolvedSched
       lowered0.program.functions lowered0.program.enums).filter
@@ -2925,7 +2932,7 @@ def applyTypedOpts (src : Src.Program) (P : Fir.Program) (i : Nat)
     if cpBinds.isEmpty then lpCod
     else ContainerPrimLink.lowerContainerPrimProgram
       { bindings := cpBinds, inlineOps := true, enums := lpCod.program.enums } lpCod
-  applyPostPrimOpts src P i resolvedSched lpC inlineFuse partialEval fieldLower fieldTarget forcePrune
+  applyPostPrimOpts src P i resolvedSched lpC inlineFuse partialEval fieldLower fieldTarget forcePrune partialEvalTargeted
 
 /-- Fail-closed validation and lowering of `CompressionIntrinsics`, `KernelPrimLink`,
 `BytesPrimLink`, `CodecPrimLink`, and `ContainerPrimLink` in exact pass order (running
@@ -2940,7 +2947,8 @@ private def applyTypedOptsChecked (src : Src.Program) (P : Fir.Program) (i : Nat
     (fieldTarget : FieldTarget := .goldilocks)
     (forcePrune : Bool := false)
     (compression : CompressionOptions := {})
-    (diagTail : String := "") : Except String TypedLower.LoweredProgram := do
+    (diagTail : String := "")
+    (partialEvalTargeted : Bool := false) : Except String TypedLower.LoweredProgram := do
   (CompressionIntrinsics.validateCompressionBindings src P resolvedSched
     lowered0.program.functions lowered0.program.enums
     (compression.emulateGoldilocks || fieldTarget == .goldilocks)
@@ -3000,7 +3008,7 @@ private def applyTypedOptsChecked (src : Src.Program) (P : Fir.Program) (i : Nat
     else ContainerPrimLink.lowerContainerPrimProgram
       { bindings := cpBinds, inlineOps := true, enums := lpCod.program.enums } lpCod
   return applyPostPrimOpts src P i resolvedSched lpC
-    inlineFuse partialEval fieldLower fieldTarget forcePrune
+    inlineFuse partialEval fieldLower fieldTarget forcePrune partialEvalTargeted
 
 /-- Field-agnostic result of typed lowering and optimization passes (before field linking). -/
 structure TypedLoweredResult where
@@ -3582,7 +3590,8 @@ def lowerTyped (src : Src.Program) (P : Fir.Program) (i : Nat)
     (fuelErase : Bool := true)
     (fuelEraseMin : Nat := FuelErase.depthRowBound)
     (deadFieldErase : Bool := true)
-    (constFold : Bool := true) : Except String TypedLoweredResult := do
+    (constFold : Bool := true)
+    (partialEvalTargeted : Bool := false) : Except String TypedLoweredResult := do
   let resolvedSched := resolveSchedule src P sched
   let feRes : FuelErase.FuelEraseResult :=
     if fuelErase then FuelErase.runFuelErase src P resolvedSched fuelEraseMin false
@@ -3614,7 +3623,7 @@ def lowerTyped (src : Src.Program) (P : Fir.Program) (i : Nat)
     s!" [fuel-erase: erased={feRes.erasedCount}(peel={feRes.peelCount},pass={feRes.passCount}) {feRes.diag}; " ++
     s!"poly-clones={polyClones}; poly-shape: {shapeDiag}; big-nat: vars={bigNatPlan.bigVars.size},rets={bigNatPlan.bigRets.size},fields={bigNatPlan.bigDataFields.size}]"
   let lowered ← applyTypedOptsChecked src PWork i resolvedSched lowered0
-    inlineFuse partialEval fieldLower fieldTarget false compression diagTail
+    inlineFuse partialEval fieldLower fieldTarget false compression diagTail partialEvalTargeted
   let aliasSpec ← CompressionIntrinsics.aliasEntry lowered.program i
     compression.entryName compression.assertOk
   let entry := aliasSpec.entry
@@ -3658,9 +3667,10 @@ def linkTyped (src : Src.Program) (P : Fir.Program) (i : Nat)
     (fuelErase : Bool := true)
     (fuelEraseMin : Nat := FuelErase.depthRowBound)
     (deadFieldErase : Bool := true)
-    (constFold : Bool := true) : Except String TypedLinked := do
+    (constFold : Bool := true)
+    (partialEvalTargeted : Bool := false) : Except String TypedLinked := do
   let res ← lowerTyped src P i sched inlineFuse partialEval fieldLower .goldilocks compression
-    fuelErase fuelEraseMin deadFieldErase constFold
+    fuelErase fuelEraseMin deadFieldErase constFold partialEvalTargeted
   let program := linkedProgramWithAllPrims F
     (compression.toLinkConfig res.aliasSpec?) res.lowered
   let prepared ← Aiur.Modules.prepare program [res.entry]
@@ -3861,12 +3871,12 @@ private def chipMaxDegMapOf {FieldTy : Type} (chips : List (Aiur.Circuit.Chip Fi
 
 /-- Filter an explicit external group plan (`--group-plan PATH`) to present non-entry
 chips with deduplicated membership and constraint degree `≤ maxMemberConstraintDeg`
-(matching `Aiur.Optimized.Grouping.candidate`'s initial cap-3 check), preserving eligible
-1-member lookup-compaction groups (`calls + mem ≥ 2`, non-colliding group name) and
-re-wrapping leftover ungrouped non-entry `Prog::*` singletons with `calls + mem ≥ 2`
-(within normal size and degree bounds) so `Aiur.Trace.exportTraceSection` applies
-profitable intra-chip lookup compaction to every surviving singleton instead of silently
-bypassing `Grouping.compile`. -/
+(matching `Aiur.Optimized.Grouping.candidate`'s cap-5 ceiling when `maxDegree ≥ 5`),
+preserving eligible 1-member lookup-compaction groups (`calls + mem ≥ 2`, non-colliding
+group name) and re-wrapping leftover ungrouped non-entry `Prog::*` singletons with
+`calls + mem ≥ 2` (within normal size and degree bounds) so `Aiur.Trace.exportTraceSection`
+applies profitable intra-chip lookup compaction to every surviving singleton instead of
+silently bypassing `Grouping.compile`. -/
 def sanitizeGroupPlan (entries : List String)
     (chips : List (String × Nat × Nat × Nat))
     (plan : List (String × List String))
@@ -3874,7 +3884,7 @@ def sanitizeGroupPlan (entries : List String)
     (maxGroupLookups : Nat := 512)
     (ptreqFastGroup : List String := [])
     (chipMaxDeg : Std.HashMap String Nat := {})
-    (maxMemberConstraintDeg : Nat := 3) : List (String × List String) :=
+    (maxMemberConstraintDeg : Nat := 5) : List (String × List String) :=
   let chipInfo : Std.HashMap String (Nat × Nat) :=
     chips.foldl (init := {}) fun m (nm, cols, calls, mem) => m.insert nm (cols, calls + mem)
   let entrySet : Std.HashSet String :=
@@ -3892,7 +3902,10 @@ def sanitizeGroupPlan (entries : List String)
           else (kAcc, u)
         let kept := keptRev.reverse
         if kept.length ≥ 2 then
-          ((gName, kept) :: acc, usedChips', usedNames.insert gName)
+          let gName' := if chipInfo.contains gName then s!"{gName}_grp" else gName
+          if !chipInfo.contains gName' && !usedNames.contains gName' then
+            ((gName', kept) :: acc, usedChips', usedNames.insert gName')
+          else (acc, usedChips, usedNames)
         else
           match kept with
           | [nm] =>
@@ -3955,19 +3968,22 @@ def compileTypedPackage (l : TypedLinked)
   let summary : Schedule.CircuitSummary :=
     { chips := chips.map fun (name, columns, calls, memory) => { name, columns, calls, memory } }
   summary.checkBudget sched.budget
+  let maxPlanDeg := if artifact.config.maxDegree ≥ 5 then 5 else 3
   let finalGroups := match groupPlan? with
     | some plan =>
       sanitizeGroupPlan artifact.entries chips plan
         (ptreqFastGroup := ptreqFastMembers l.resolvedGroups)
         (chipMaxDeg := chipMaxDegMapOf artifact.system.chips)
+        (maxMemberConstraintDeg := maxPlanDeg)
     | none =>
       let chipMetrics := chipGroupMetricsMapOf ZMod.val artifact.system.chips
       let mergedGroups := sched.groups.foldl (init := l.resolvedGroups) fun acc (g, cs) =>
         cs.foldl (fun acc' c => addToGroup acc' g c) acc
       let (boundedGroups, pinnedSingles) := splitOversizedGroups chips mergedGroups autoGroupMaxMembers
-        (chipMetrics := chipMetrics)
+        (chipMetrics := chipMetrics) (maxMemberConstraintDeg := maxPlanDeg)
       if autoGroup then buildAutoGroups artifact.entries chips boundedGroups autoGroupMaxMembers
         (chipMetrics := chipMetrics) (pinnedSingletons := pinnedSingles)
+        (maxMemberConstraintDeg := maxPlanDeg)
       else boundedGroups
   let physical ← Aiur.Optimized.Physical.prepare artifact
   let (execution, trace) ← Aiur.Trace.exportPreparedPlanWithEncoding .narrow modulus ZMod.val
@@ -4028,6 +4044,7 @@ def compileTypedPackageIO (l : TypedLinked)
   let summary : Schedule.CircuitSummary :=
     { chips := chips.map fun (name, columns, calls, memory) => { name, columns, calls, memory } }
   IO.ofExcept (summary.checkBudget sched.budget)
+  let maxPlanDeg := if artifact.config.maxDegree ≥ 5 then 5 else 3
   let finalGroups ← match groupPlan? with
     | some plan => do
       let maxDegMap := chipMaxDegMapOf artifact.system.chips
@@ -4035,21 +4052,23 @@ def compileTypedPackageIO (l : TypedLinked)
         plan.flatMap fun (gName, ms) =>
           ms.filterMap fun nm =>
             let d := maxDegMap.getD nm 2
-            if d > 3 then some s!"{nm}({gName},deg={d})" else none
+            if d > maxPlanDeg then some s!"{nm}({gName},deg={d})" else none
       unless overDeg.isEmpty do
         IO.println s!"group-plan: left {overDeg.length} member(s) standalone \
-          (constraint degree > 3 exceeds Grouping.compile cap=3): {", ".intercalate overDeg}"
+          (constraint degree > {maxPlanDeg} exceeds Grouping.compile cap={maxPlanDeg}): {", ".intercalate overDeg}"
       pure (sanitizeGroupPlan artifact.entries chips plan
         (ptreqFastGroup := ptreqFastMembers l.resolvedGroups)
-        (chipMaxDeg := maxDegMap))
+        (chipMaxDeg := maxDegMap)
+        (maxMemberConstraintDeg := maxPlanDeg))
     | none => do
       let chipMetrics ← chipGroupMetricsMapParIO ZMod.val artifact.system.chips
       let mergedGroups := sched.groups.foldl (init := l.resolvedGroups) fun acc (g, cs) =>
         cs.foldl (fun acc' c => addToGroup acc' g c) acc
       let (boundedGroups, pinnedSingles) := splitOversizedGroups chips mergedGroups autoGroupMaxMembers
-        (chipMetrics := chipMetrics)
+        (chipMetrics := chipMetrics) (maxMemberConstraintDeg := maxPlanDeg)
       pure (if autoGroup then buildAutoGroups artifact.entries chips boundedGroups autoGroupMaxMembers
         (chipMetrics := chipMetrics) (pinnedSingletons := pinnedSingles)
+        (maxMemberConstraintDeg := maxPlanDeg)
       else boundedGroups)
   let physical ← IO.ofExcept (Aiur.Optimized.Physical.prepare artifact)
   let t3 ← IO.monoMsNow
@@ -4221,19 +4240,22 @@ def compileTypedForPrime (p : Nat) [Fact (Nat.Prime p)]
   let summary : Schedule.CircuitSummary :=
     { chips := chips.map fun (name, columns, calls, memory) => { name, columns, calls, memory } }
   summary.checkBudget sched.budget
+  let maxPlanDeg := if artifact.config.maxDegree ≥ 5 then 5 else 3
   let finalGroups := match groupPlan? with
     | some plan =>
       sanitizeGroupPlan artifact.entries chips plan
         (ptreqFastGroup := ptreqFastMembers resolvedGroups)
         (chipMaxDeg := chipMaxDegMapOf artifact.system.chips)
+        (maxMemberConstraintDeg := maxPlanDeg)
     | none =>
       let chipMetrics := chipGroupMetricsMapOf ZMod.val artifact.system.chips
       let mergedGroups := sched.groups.foldl (init := resolvedGroups) fun acc (g, cs) =>
         cs.foldl (fun acc' c => addToGroup acc' g c) acc
       let (boundedGroups, pinnedSingles) := splitOversizedGroups chips mergedGroups autoGroupMaxMembers
-        (chipMetrics := chipMetrics)
+        (chipMetrics := chipMetrics) (maxMemberConstraintDeg := maxPlanDeg)
       if autoGroup then buildAutoGroups artifact.entries chips boundedGroups autoGroupMaxMembers
         (chipMetrics := chipMetrics) (pinnedSingletons := pinnedSingles)
+        (maxMemberConstraintDeg := maxPlanDeg)
       else boundedGroups
   let physical ← Aiur.Optimized.Physical.prepare artifact
   let encoding : Aiur.Ixon.FieldEncoding := if isWide then .wide else .narrow
@@ -4628,7 +4650,8 @@ def linkTypedWithGuesses (src : Src.Program) (P : Fir.Program) (i : Nat)
     (fuelErase : Bool := true)
     (fuelEraseMin : Nat := FuelErase.depthRowBound)
     (deadFieldErase : Bool := true)
-    (constFold : Bool := true) : Except String TypedLinkedWithGuesses := do
+    (constFold : Bool := true)
+    (partialEvalTargeted : Bool := false) : Except String TypedLinkedWithGuesses := do
   let resolvedSched := resolveSchedule src P sched
   let feRes : FuelErase.FuelEraseResult :=
     if fuelErase then FuelErase.runFuelErase src P resolvedSched fuelEraseMin false
@@ -4683,7 +4706,7 @@ def linkTypedWithGuesses (src : Src.Program) (P : Fir.Program) (i : Nat)
     s!" [fuel-erase: erased={feRes.erasedCount}(peel={feRes.peelCount},pass={feRes.passCount}) {feRes.diag}; " ++
     s!"poly-clones={polyClones}; poly-shape: {shapeDiag}; big-nat: vars={bigNatPlan.bigVars.size},rets={bigNatPlan.bigRets.size},fields={bigNatPlan.bigDataFields.size}]"
   let loweredPre ← applyTypedOptsChecked src PWork i resolvedSched gl.lowered
-    inlineFuse partialEval fieldLower fieldTarget (!gl.resolved.isEmpty) compression diagTail
+    inlineFuse partialEval fieldLower fieldTarget (!gl.resolved.isEmpty) compression diagTail partialEvalTargeted
   let lowered : TypedLower.LoweredProgram :=
     { loweredPre with
       program := { loweredPre.program with
@@ -4725,7 +4748,8 @@ def linkTypedWithGuessesIO (src : Src.Program) (P : Fir.Program) (i : Nat)
     (fuelErase : Bool := true)
     (fuelEraseMin : Nat := FuelErase.depthRowBound)
     (deadFieldErase : Bool := true)
-    (constFold : Bool := true) : IO TypedLinkedWithGuesses := do
+    (constFold : Bool := true)
+    (partialEvalTargeted : Bool := false) : IO TypedLinkedWithGuesses := do
   let logStage (msg : String) : IO Unit := do
     IO.println msg
     (← IO.getStdout).flush
@@ -4838,7 +4862,7 @@ def linkTypedWithGuessesIO (src : Src.Program) (P : Fir.Program) (i : Nat)
     s!" [fuel-erase: erased={feRes.erasedCount}(peel={feRes.peelCount},pass={feRes.passCount}) {feRes.diag}; " ++
     s!"poly-clones={polyClones}; poly-shape: {shapeDiag}; big-nat: vars={bigNatPlan.bigVars.size},rets={bigNatPlan.bigRets.size},fields={bigNatPlan.bigDataFields.size}]"
   let loweredPre ← IO.ofExcept <| applyTypedOptsChecked src PWork i resolvedSched gl.lowered
-    inlineFuse partialEval fieldLower fieldTarget (!gl.resolved.isEmpty) compression diagTail
+    inlineFuse partialEval fieldLower fieldTarget (!gl.resolved.isEmpty) compression diagTail partialEvalTargeted
   let lowered : TypedLower.LoweredProgram :=
     { loweredPre with
       program := { loweredPre.program with

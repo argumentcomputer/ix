@@ -15,11 +15,17 @@
 //! and may differ between processes. Plans therefore name ROM operations by
 //! function and PC, and the runtime resolves their type at execution time.
 use crate::bytecode::{Binary, CheckedProgram, Instruction, Type};
+use crate::execute::demand::{
+  ADAPTIVE_EVICT_INV_RATE, ADAPTIVE_EVICT_ROWS, CallPolicy, DemandExecution,
+  DemandPlan, DemandScratch, DemandStats, InterceptOutcome,
+  MAX_DEMAND_FRAME_DEPTH, NO_MEMO_QUERY, should_evict_active, try_intercept,
+};
 use crate::execute::{Execution, ExecutionError};
 use crate::field::FieldBackend;
-use crate::hints::{HintSite, PreparedHints};
+use crate::hints::{ArenaData, DirectReadArenas, HintSite, PreparedHints};
 use crate::host::DirectHintKind;
 use crate::ixon::Writer;
+use crate::query::HitError;
 use serde::{Deserialize, Serialize};
 
 /// Version of the interface between generated code and this runtime. A
@@ -210,6 +216,90 @@ fn compute_direct_hints<B: FieldBackend<Word = u64>>(
     }
   }
   enabled & !disabled
+}
+
+/// Stream-read hint channels (`(channel, offset) -> Field | [Field; N]`) that
+/// generated native executors evaluate inline through [`Runtime::hint_io_read`]
+/// whenever every live matching site binds the same unobserved
+/// [`DirectReadArenas`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DirectIoRead {
+  /// `ixvm.io.read` / `kzg.io.read1`: `(Field, Field) -> Field`.
+  Read1Scalar,
+  /// `stark.io.read1`: `(Field, Field) -> [Field; 1]`.
+  Read1,
+  /// `kzg.io.read4`: `(Field, Field) -> [Field; 4]`.
+  Read4,
+  /// `stark.io.read8`: `(Field, Field) -> [Field; 8]`.
+  Read8,
+  /// `stark.io.read64`: `(Field, Field) -> [Field; 64]`.
+  Read64,
+}
+
+impl DirectIoRead {
+  /// Returns the [`DirectIoRead`] matching `op`'s channel name, nominal
+  /// signature, and operand widths, if any.
+  pub fn match_instruction<W>(op: &Instruction<W>) -> Option<Self> {
+    let Instruction::Hint { channel, key_type, r#type, key, dest } = op else {
+      return None;
+    };
+    if !is_field_tuple(key_type, 2) || key.len() != 2 {
+      return None;
+    }
+    let kind = match channel.as_str() {
+      "ixvm.io.read" | "kzg.io.read1" if *r#type == Type::Field => {
+        Self::Read1Scalar
+      },
+      "stark.io.read1" if is_field_tuple(r#type, 1) => Self::Read1,
+      "kzg.io.read4" if is_field_tuple(r#type, 4) => Self::Read4,
+      "stark.io.read8" if is_field_tuple(r#type, 8) => Self::Read8,
+      "stark.io.read64" if is_field_tuple(r#type, 64) => Self::Read64,
+      _ => return None,
+    };
+    (dest.len() == kind.outputs()).then_some(kind)
+  }
+
+  /// Expected flat output width in field elements.
+  pub const fn outputs(self) -> usize {
+    match self {
+      Self::Read1Scalar | Self::Read1 => 1,
+      Self::Read4 => 4,
+      Self::Read8 => 8,
+      Self::Read64 => 64,
+    }
+  }
+}
+
+fn compute_direct_io_arenas<B: FieldBackend<Word = u64>>(
+  program: &CheckedProgram<B>,
+  sites: &[Vec<Option<HintSite<B::Element>>>],
+) -> Option<DirectReadArenas<B::Element>> {
+  let mut chosen: Option<DirectReadArenas<B::Element>> = None;
+  for ((function, exec), site_row) in program
+    .program
+    .functions
+    .iter()
+    .zip(&program.execution_functions)
+    .zip(sites)
+  {
+    for ((op, exec_op), site) in
+      function.code.iter().zip(&exec.code).zip(site_row)
+    {
+      if !matches!(exec_op, Instruction::Hint { .. }) {
+        continue;
+      }
+      if DirectIoRead::match_instruction(op).is_none() {
+        continue;
+      }
+      let arenas = site.as_ref().and_then(|s| s.direct_read.as_ref())?;
+      match &chosen {
+        None => chosen = Some(arenas.clone()),
+        Some(prev) if prev.ptr_eq(arenas) => {},
+        Some(_) => return None,
+      }
+    }
+  }
+  chosen
 }
 
 #[inline(always)]
@@ -729,18 +819,21 @@ const NATIVE_STACK: usize = 4 << 30;
 const STACK_SEGMENT: usize = 1 << 30;
 
 /// Per-thread stack accounting for the running native execution: the stack
-/// top when it started, the lowest address [`grow`] has seen on that stack,
-/// and the number of heap segments added beyond it.
+/// top when it started, the cached lower stack limit on the thread's own
+/// stack, the lowest address [`grow`] has seen on that stack, and the number
+/// of heap segments added beyond it.
 #[derive(Clone, Copy)]
 struct StackUse {
   top: usize,
+  limit: usize,
   lowest: usize,
   segments: usize,
 }
 
 thread_local! {
-  static STACK_USE: std::cell::Cell<StackUse> =
-    const { std::cell::Cell::new(StackUse { top: 0, lowest: 0, segments: 0 }) };
+  static STACK_USE: std::cell::Cell<StackUse> = const {
+    std::cell::Cell::new(StackUse { top: 0, limit: 0, lowest: 0, segments: 0 })
+  };
 }
 
 #[inline(always)]
@@ -757,14 +850,28 @@ fn stack_bytes() -> usize {
 }
 
 /// Run `f` with at least `red_zone` bytes of stack. Native executions run on
-/// a thread with [`NATIVE_STACK`] bytes, so this only allocates a new segment
-/// for recursion deeper than that. Every call also records the stack depth.
+/// a thread with [`NATIVE_STACK`] bytes, so the hot path verifies remaining
+/// space against the cached thread stack limit without calling into `stacker`,
+/// falling back to [`grow_slow`] only near the limit or on heap segments.
 #[inline(always)]
 pub fn grow<R>(red_zone: usize, f: impl FnOnce() -> R) -> R {
   let here = stack_address();
+  let used = STACK_USE.get();
+  if here <= used.top && here.saturating_sub(used.limit) >= red_zone {
+    if here < used.lowest {
+      STACK_USE.set(StackUse { lowest: here, ..used });
+    }
+    return f();
+  }
+  grow_slow(red_zone, here, f)
+}
+
+#[cold]
+#[inline(never)]
+fn grow_slow<R>(red_zone: usize, here: usize, f: impl FnOnce() -> R) -> R {
   let mut used = STACK_USE.get();
   // Addresses on a heap segment are outside the thread's own stack range.
-  if here < used.lowest && used.top - here <= NATIVE_STACK {
+  if here < used.lowest && here <= used.top && used.top - here <= NATIVE_STACK {
     used.lowest = here;
     STACK_USE.set(used);
   }
@@ -876,6 +983,27 @@ impl<const ROWS: usize> Tally<ROWS> {
 #[derive(Clone, Copy, Debug)]
 pub struct Failed;
 
+/// Sentinel query row returned by [`Runtime::begin`] / [`Runtime::begin_or_read`]
+/// for non-memoized frames in untrusted demand mode.
+const NO_MEMO_ROW: usize = NO_MEMO_QUERY;
+
+/// Sentinel query row returned by [`Runtime::begin`] (`M > 8`) when a native
+/// demand intercept handled the call and wrote its result into
+/// `demand.scratch.intercept_out`. The generated caller immediately reads it
+/// via [`Runtime::read_output`] before any other runtime call.
+const INTERCEPT_ROW: usize = usize::MAX - 1;
+
+struct NativeDemand<'a, B: FieldBackend<Word = u64>> {
+  policies: Vec<CallPolicy>,
+  hits: Vec<u32>,
+  active: Vec<u32>,
+  arenas: Option<&'a [ArenaData<'a>]>,
+  scratch: DemandScratch<B::Element>,
+  stats: DemandStats,
+  profile: bool,
+  depth: usize,
+}
+
 /// The execution state generated code operates on. Hot entry points are
 /// small; everything else is out of line, because generated bodies are
 /// straight-line code whose size, not instruction count, limits their speed.
@@ -885,6 +1013,9 @@ pub struct Runtime<'a, B: FieldBackend<Word = u64>> {
   /// Bitmask of [`DirectHint`] kinds whose live sites in `program` all bind
   /// their matching direct provider (`HintSite::direct`).
   direct_hints: u8,
+  /// Backing immutable arenas when every live [`DirectIoRead`] site in
+  /// `program` binds the same unobserved [`DirectReadArenas`].
+  io_arenas: Option<&'a DirectReadArenas<B::Element>>,
   record: Execution<B>,
   failure: Option<ExecutionError>,
   /// Function SCCs of the depth circuits, when heights are recorded.
@@ -902,6 +1033,10 @@ pub struct Runtime<'a, B: FieldBackend<Word = u64>> {
   pending: crate::refs::Pending,
   /// The counters [`Self::tally`] handed out, by callable index.
   tallies: Vec<Option<TallyStore>>,
+  /// Present only during untrusted Pass-1 demand execution
+  /// ([`NativeExecutor::execute_demand`]). Always `None` on full proving
+  /// executions.
+  demand: Option<Box<NativeDemand<'a, B>>>,
 }
 
 impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
@@ -977,7 +1112,145 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     function: usize,
     args: &[B::Element; N],
   ) -> Result<Begin, Failed> {
-    self.begin_slice(caller, pc, function, args, M)
+    if self.demand.is_some() {
+      return self.begin_demand::<N, M>(caller, pc, function, args);
+    }
+    enum Step {
+      Cached(usize, u64),
+      Started(usize),
+      HitErr(HitError),
+      StorageErr(crate::budget::StorageError),
+    }
+    let step = {
+      let table = &mut self.record.queries.tables[function];
+      debug_assert_eq!(table.widths(), (N, M));
+      let (hash, found) = table.lookup_fixed(args);
+      if let Some(row) = found {
+        match table.bump_completed_and_depth(row) {
+          Ok(height) => Step::Cached(row, height),
+          Err(e) => Step::HitErr(e),
+        }
+      } else {
+        match table.start(args, M, hash) {
+          Ok(row) => Step::Started(row),
+          Err(e) => Step::StorageErr(e),
+        }
+      }
+    };
+    match step {
+      Step::Cached(row, height) => {
+        if let Some(sccs) = self.sccs {
+          self.raise_cached(sccs, caller, function, height);
+        }
+        self.note(caller, pc, row)?;
+        Ok(Begin::Cached(row))
+      },
+      Step::Started(row) => {
+        if let Some(sccs) = self.sccs {
+          self.heights.push((sccs[function], 0));
+        }
+        if let Some(plan) = self.refs {
+          self.note(caller, pc, row)?;
+          let refs = plan.functions[function].as_ref();
+          self.frames.push((refs, row, self.pending.mark()));
+        }
+        Ok(Begin::Started(row))
+      },
+      Step::HitErr(HitError::Pending) => {
+        Err(self.fail(caller, pc, "recursive query is already being evaluated"))
+      },
+      Step::HitErr(HitError::Overflow) => Err(self.raise(ExecutionError {
+        function: "<query>".into(),
+        instruction: 0,
+        resource: None,
+        message: "query multiplicity overflow".into(),
+      })),
+      Step::StorageErr(crate::budget::StorageError::Resource(e)) => {
+        Err(self.raise(e.into()))
+      },
+      Step::StorageErr(crate::budget::StorageError::Invalid(e)) => {
+        Err(self.fail(caller, pc, e))
+      },
+    }
+  }
+
+  /// Like [`Self::begin`], but on a cache hit reads the cached output directly
+  /// into `output` while `tables[function]` is already borrowed and returns
+  /// `Ok(None)`; on a cache miss returns `Ok(Some(row))`.
+  #[inline(never)]
+  pub fn begin_or_read<const N: usize, const M: usize>(
+    &mut self,
+    caller: usize,
+    pc: usize,
+    function: usize,
+    args: &[B::Element; N],
+    output: &mut [B::Element; M],
+  ) -> Result<Option<usize>, Failed> {
+    if self.demand.is_some() {
+      return self.begin_or_read_demand::<N, M>(
+        caller, pc, function, args, output,
+      );
+    }
+    enum Step {
+      Cached(usize, u64),
+      Started(usize),
+      HitErr(HitError),
+      StorageErr(crate::budget::StorageError),
+    }
+    let step = {
+      let table = &mut self.record.queries.tables[function];
+      debug_assert_eq!(table.widths(), (N, M));
+      let (hash, found) = table.lookup_fixed(args);
+      if let Some(row) = found {
+        match table.bump_completed_and_depth(row) {
+          Ok(height) => {
+            table.read_output_fixed(row, output);
+            Step::Cached(row, height)
+          },
+          Err(e) => Step::HitErr(e),
+        }
+      } else {
+        match table.start(args, M, hash) {
+          Ok(row) => Step::Started(row),
+          Err(e) => Step::StorageErr(e),
+        }
+      }
+    };
+    match step {
+      Step::Cached(row, height) => {
+        if let Some(sccs) = self.sccs {
+          self.raise_cached(sccs, caller, function, height);
+        }
+        self.note(caller, pc, row)?;
+        Ok(None)
+      },
+      Step::Started(row) => {
+        if let Some(sccs) = self.sccs {
+          self.heights.push((sccs[function], 0));
+        }
+        if let Some(plan) = self.refs {
+          self.note(caller, pc, row)?;
+          let refs = plan.functions[function].as_ref();
+          self.frames.push((refs, row, self.pending.mark()));
+        }
+        Ok(Some(row))
+      },
+      Step::HitErr(HitError::Pending) => {
+        Err(self.fail(caller, pc, "recursive query is already being evaluated"))
+      },
+      Step::HitErr(HitError::Overflow) => Err(self.raise(ExecutionError {
+        function: "<query>".into(),
+        instruction: 0,
+        resource: None,
+        message: "query multiplicity overflow".into(),
+      })),
+      Step::StorageErr(crate::budget::StorageError::Resource(e)) => {
+        Err(self.raise(e.into()))
+      },
+      Step::StorageErr(crate::budget::StorageError::Invalid(e)) => {
+        Err(self.fail(caller, pc, e))
+      },
+    }
   }
 
   /// [`Self::begin`] for widths known only at run time.
@@ -1093,25 +1366,6 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     }
   }
 
-  /// Record the height of `function`'s finished `row` and raise its
-  /// caller's, when the caller is in the same SCC. The finished query is the
-  /// innermost pending one, and its caller is next.
-  #[inline(always)]
-  fn finish_height(&mut self, function: usize, row: usize) {
-    let Some((scc, height)) = self.heights.pop() else {
-      return;
-    };
-    if scc == crate::trace::depth::NO_SCC {
-      return;
-    }
-    self.record.queries.tables[function].set_depth(row, height);
-    if let Some(parent) = self.heights.last_mut()
-      && parent.0 == scc
-    {
-      parent.1 = parent.1.max(height.saturating_add(1));
-    }
-  }
-
   /// Write the output of a completed query into `output`.
   #[inline(always)]
   pub fn read_output(
@@ -1120,7 +1374,531 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     row: usize,
     output: &mut [B::Element],
   ) {
+    if row == INTERCEPT_ROW
+      && let Some(demand) = self.demand.as_deref()
+    {
+      output.copy_from_slice(&demand.scratch.intercept_out[..output.len()]);
+      return;
+    }
     self.record.queries.tables[function].read_output(row, output);
+  }
+
+  fn begin_demand<const N: usize, const M: usize>(
+    &mut self,
+    caller: usize,
+    pc: usize,
+    function: usize,
+    args: &[B::Element; N],
+  ) -> Result<Begin, Failed> {
+    enum Step {
+      Cached(usize),
+      Started(usize),
+      Pending,
+      Overflow,
+      DepthExceeded,
+      StorageErr(crate::budget::StorageError),
+      InterceptErr(ExecutionError),
+    }
+    let step = {
+      let demand = self.demand.as_deref_mut().expect("demand mode");
+      match demand.policies[function] {
+        CallPolicy::Intercept(ic) => match try_intercept(
+          ic,
+          args,
+          &mut self.record.memory,
+          self.program.field,
+          self.sites,
+          demand.arenas,
+          &mut demand.scratch,
+          self.program,
+          caller,
+          pc,
+        ) {
+          Ok(InterceptOutcome::Handled(out_len)) => {
+            debug_assert_eq!(out_len, M);
+            demand.stats.intercept_hits += 1;
+            Step::Cached(INTERCEPT_ROW)
+          },
+          Ok(InterceptOutcome::Fallback) => {
+            demand.stats.intercept_fallbacks += 1;
+            if demand.depth >= MAX_DEMAND_FRAME_DEPTH {
+              Step::DepthExceeded
+            } else {
+              demand.depth += 1;
+              if demand.profile {
+                demand.stats.fn_calls[function] += 1;
+              }
+              Step::Started(NO_MEMO_ROW)
+            }
+          },
+          Err(err) => Step::InterceptErr(err),
+        },
+        CallPolicy::NoMemo => {
+          if demand.depth >= MAX_DEMAND_FRAME_DEPTH {
+            Step::DepthExceeded
+          } else {
+            demand.depth += 1;
+            if demand.profile {
+              demand.stats.fn_calls[function] += 1;
+            }
+            Step::Started(NO_MEMO_ROW)
+          }
+        },
+        CallPolicy::MemoRetained => {
+          let table = &mut self.record.queries.tables[function];
+          debug_assert_eq!(table.widths(), (N, M));
+          let (hash, found) = table.lookup_fixed(args);
+          if let Some(row) = found {
+            if table.count(row) == 0 {
+              Step::Pending
+            } else if table.bump(row).is_none() {
+              Step::Overflow
+            } else {
+              Step::Cached(row)
+            }
+          } else {
+            match table.start(args, M, hash) {
+              Ok(row) => {
+                demand.depth += 1;
+                if demand.profile {
+                  demand.stats.fn_calls[function] += 1;
+                }
+                Step::Started(row)
+              },
+              Err(e) => Step::StorageErr(e),
+            }
+          }
+        },
+        CallPolicy::MemoKeep => {
+          let table = &mut self.record.queries.tables[function];
+          debug_assert_eq!(table.widths(), (N, M));
+          let (hash, found) = table.lookup_fixed(args);
+          if let Some(row) = found {
+            if demand.active[function] != 0 && table.count(row) == 0 {
+              Step::Pending
+            } else {
+              Step::Cached(row)
+            }
+          } else {
+            match table.start(args, M, hash) {
+              Ok(row) => {
+                demand.active[function] =
+                  demand.active[function].saturating_add(1);
+                demand.depth += 1;
+                if demand.profile {
+                  demand.stats.fn_calls[function] += 1;
+                }
+                Step::Started(row)
+              },
+              Err(e) => Step::StorageErr(e),
+            }
+          }
+        },
+        CallPolicy::MemoAdaptive => {
+          let table = &mut self.record.queries.tables[function];
+          debug_assert_eq!(table.widths(), (N, M));
+          let (hash, found) = table.lookup_fixed(args);
+          if let Some(row) = found {
+            if demand.active[function] != 0 && table.count(row) == 0 {
+              Step::Pending
+            } else {
+              demand.hits[function] = demand.hits[function].saturating_add(1);
+              Step::Cached(row)
+            }
+          } else if should_evict_active(table.len(), demand.hits[function]) {
+            demand.policies[function] = CallPolicy::NoMemo;
+            if demand.active[function] == 0 {
+              table.clear_storage();
+              demand.stats.evicted_tables += 1;
+            }
+            if demand.depth >= MAX_DEMAND_FRAME_DEPTH {
+              Step::DepthExceeded
+            } else {
+              demand.depth += 1;
+              if demand.profile {
+                demand.stats.fn_calls[function] += 1;
+              }
+              Step::Started(NO_MEMO_ROW)
+            }
+          } else {
+            match table.start(args, M, hash) {
+              Ok(row) => {
+                demand.active[function] =
+                  demand.active[function].saturating_add(1);
+                demand.depth += 1;
+                if demand.profile {
+                  demand.stats.fn_calls[function] += 1;
+                }
+                Step::Started(row)
+              },
+              Err(e) => Step::StorageErr(e),
+            }
+          }
+        },
+      }
+    };
+    match step {
+      Step::Cached(row) => Ok(Begin::Cached(row)),
+      Step::Started(row) => Ok(Begin::Started(row)),
+      Step::Pending => {
+        Err(self.fail(caller, pc, "recursive query is already being evaluated"))
+      },
+      Step::Overflow => Err(self.raise(ExecutionError {
+        function: "<query>".into(),
+        instruction: 0,
+        resource: None,
+        message: "query multiplicity overflow".into(),
+      })),
+      Step::DepthExceeded => {
+        Err(self.fail(caller, pc, "demand frame depth limit exceeded"))
+      },
+      Step::StorageErr(crate::budget::StorageError::Resource(e)) => {
+        Err(self.raise(e.into()))
+      },
+      Step::StorageErr(crate::budget::StorageError::Invalid(e)) => {
+        Err(self.fail(caller, pc, e))
+      },
+      Step::InterceptErr(err) => Err(self.raise(err)),
+    }
+  }
+
+  fn begin_or_read_demand<const N: usize, const M: usize>(
+    &mut self,
+    caller: usize,
+    pc: usize,
+    function: usize,
+    args: &[B::Element; N],
+    output: &mut [B::Element; M],
+  ) -> Result<Option<usize>, Failed> {
+    enum Step {
+      Cached,
+      Started(usize),
+      Pending,
+      Overflow,
+      DepthExceeded,
+      StorageErr(crate::budget::StorageError),
+      InterceptErr(ExecutionError),
+    }
+    let step = {
+      let demand = self.demand.as_deref_mut().expect("demand mode");
+      match demand.policies[function] {
+        CallPolicy::Intercept(ic) => match try_intercept(
+          ic,
+          args,
+          &mut self.record.memory,
+          self.program.field,
+          self.sites,
+          demand.arenas,
+          &mut demand.scratch,
+          self.program,
+          caller,
+          pc,
+        ) {
+          Ok(InterceptOutcome::Handled(out_len)) => {
+            debug_assert_eq!(out_len, M);
+            demand.stats.intercept_hits += 1;
+            output.copy_from_slice(&demand.scratch.intercept_out[..M]);
+            Step::Cached
+          },
+          Ok(InterceptOutcome::Fallback) => {
+            demand.stats.intercept_fallbacks += 1;
+            if demand.depth >= MAX_DEMAND_FRAME_DEPTH {
+              Step::DepthExceeded
+            } else {
+              demand.depth += 1;
+              if demand.profile {
+                demand.stats.fn_calls[function] += 1;
+              }
+              Step::Started(NO_MEMO_ROW)
+            }
+          },
+          Err(err) => Step::InterceptErr(err),
+        },
+        CallPolicy::NoMemo => {
+          if demand.depth >= MAX_DEMAND_FRAME_DEPTH {
+            Step::DepthExceeded
+          } else {
+            demand.depth += 1;
+            if demand.profile {
+              demand.stats.fn_calls[function] += 1;
+            }
+            Step::Started(NO_MEMO_ROW)
+          }
+        },
+        CallPolicy::MemoRetained => {
+          let table = &mut self.record.queries.tables[function];
+          debug_assert_eq!(table.widths(), (N, M));
+          let (hash, found) = table.lookup_fixed(args);
+          if let Some(row) = found {
+            if table.count(row) == 0 {
+              Step::Pending
+            } else if table.bump(row).is_none() {
+              Step::Overflow
+            } else {
+              table.read_output_fixed(row, output);
+              Step::Cached
+            }
+          } else {
+            match table.start(args, M, hash) {
+              Ok(row) => {
+                demand.depth += 1;
+                if demand.profile {
+                  demand.stats.fn_calls[function] += 1;
+                }
+                Step::Started(row)
+              },
+              Err(e) => Step::StorageErr(e),
+            }
+          }
+        },
+        CallPolicy::MemoKeep => {
+          let table = &mut self.record.queries.tables[function];
+          debug_assert_eq!(table.widths(), (N, M));
+          let (hash, found) = table.lookup_fixed(args);
+          if let Some(row) = found {
+            if demand.active[function] != 0 && table.count(row) == 0 {
+              Step::Pending
+            } else {
+              table.read_output_fixed(row, output);
+              Step::Cached
+            }
+          } else {
+            match table.start(args, M, hash) {
+              Ok(row) => {
+                demand.active[function] =
+                  demand.active[function].saturating_add(1);
+                demand.depth += 1;
+                if demand.profile {
+                  demand.stats.fn_calls[function] += 1;
+                }
+                Step::Started(row)
+              },
+              Err(e) => Step::StorageErr(e),
+            }
+          }
+        },
+        CallPolicy::MemoAdaptive => {
+          let table = &mut self.record.queries.tables[function];
+          debug_assert_eq!(table.widths(), (N, M));
+          let (hash, found) = table.lookup_fixed(args);
+          if let Some(row) = found {
+            if demand.active[function] != 0 && table.count(row) == 0 {
+              Step::Pending
+            } else {
+              demand.hits[function] = demand.hits[function].saturating_add(1);
+              table.read_output_fixed(row, output);
+              Step::Cached
+            }
+          } else if should_evict_active(table.len(), demand.hits[function]) {
+            demand.policies[function] = CallPolicy::NoMemo;
+            if demand.active[function] == 0 {
+              table.clear_storage();
+              demand.stats.evicted_tables += 1;
+            }
+            if demand.depth >= MAX_DEMAND_FRAME_DEPTH {
+              Step::DepthExceeded
+            } else {
+              demand.depth += 1;
+              if demand.profile {
+                demand.stats.fn_calls[function] += 1;
+              }
+              Step::Started(NO_MEMO_ROW)
+            }
+          } else {
+            match table.start(args, M, hash) {
+              Ok(row) => {
+                demand.active[function] =
+                  demand.active[function].saturating_add(1);
+                demand.depth += 1;
+                if demand.profile {
+                  demand.stats.fn_calls[function] += 1;
+                }
+                Step::Started(row)
+              },
+              Err(e) => Step::StorageErr(e),
+            }
+          }
+        },
+      }
+    };
+    match step {
+      Step::Cached => Ok(None),
+      Step::Started(row) => Ok(Some(row)),
+      Step::Pending => {
+        Err(self.fail(caller, pc, "recursive query is already being evaluated"))
+      },
+      Step::Overflow => Err(self.raise(ExecutionError {
+        function: "<query>".into(),
+        instruction: 0,
+        resource: None,
+        message: "query multiplicity overflow".into(),
+      })),
+      Step::DepthExceeded => {
+        Err(self.fail(caller, pc, "demand frame depth limit exceeded"))
+      },
+      Step::StorageErr(crate::budget::StorageError::Resource(e)) => {
+        Err(self.raise(e.into()))
+      },
+      Step::StorageErr(crate::budget::StorageError::Invalid(e)) => {
+        Err(self.fail(caller, pc, e))
+      },
+      Step::InterceptErr(err) => Err(self.raise(err)),
+    }
+  }
+
+  fn begin_demand_root(
+    &mut self,
+    root: usize,
+    args: &[B::Element],
+    outputs: usize,
+    output: &mut Vec<B::Element>,
+  ) -> Result<Option<usize>, Failed> {
+    enum Step {
+      Handled,
+      Started(usize),
+      StorageErr(crate::budget::StorageError),
+      InterceptErr(ExecutionError),
+    }
+    let step = {
+      let demand = self.demand.as_deref_mut().expect("demand mode");
+      match demand.policies[root] {
+        CallPolicy::Intercept(ic) => match try_intercept(
+          ic,
+          args,
+          &mut self.record.memory,
+          self.program.field,
+          self.sites,
+          demand.arenas,
+          &mut demand.scratch,
+          self.program,
+          root,
+          0,
+        ) {
+          Ok(InterceptOutcome::Handled(len)) => {
+            demand.stats.intercept_hits += 1;
+            output.clear();
+            output.extend_from_slice(&demand.scratch.intercept_out[..len]);
+            Step::Handled
+          },
+          Ok(InterceptOutcome::Fallback) => {
+            demand.stats.intercept_fallbacks += 1;
+            demand.depth += 1;
+            if demand.profile {
+              demand.stats.fn_calls[root] += 1;
+            }
+            Step::Started(NO_MEMO_ROW)
+          },
+          Err(err) => Step::InterceptErr(err),
+        },
+        CallPolicy::NoMemo => {
+          demand.depth += 1;
+          if demand.profile {
+            demand.stats.fn_calls[root] += 1;
+          }
+          Step::Started(NO_MEMO_ROW)
+        },
+        CallPolicy::MemoRetained => {
+          let table = &mut self.record.queries.tables[root];
+          debug_assert_eq!(table.widths(), (args.len(), outputs));
+          let (hash, _) = table.lookup(args);
+          match table.start(args, outputs, hash) {
+            Ok(row) => {
+              demand.depth += 1;
+              if demand.profile {
+                demand.stats.fn_calls[root] += 1;
+              }
+              Step::Started(row)
+            },
+            Err(e) => Step::StorageErr(e),
+          }
+        },
+        CallPolicy::MemoKeep | CallPolicy::MemoAdaptive => {
+          let table = &mut self.record.queries.tables[root];
+          debug_assert_eq!(table.widths(), (args.len(), outputs));
+          let (hash, _) = table.lookup(args);
+          match table.start(args, outputs, hash) {
+            Ok(row) => {
+              demand.active[root] = demand.active[root].saturating_add(1);
+              demand.depth += 1;
+              if demand.profile {
+                demand.stats.fn_calls[root] += 1;
+              }
+              Step::Started(row)
+            },
+            Err(e) => Step::StorageErr(e),
+          }
+        },
+      }
+    };
+    match step {
+      Step::Handled => Ok(None),
+      Step::Started(row) => Ok(Some(row)),
+      Step::StorageErr(crate::budget::StorageError::Resource(e)) => {
+        Err(self.raise(e.into()))
+      },
+      Step::StorageErr(crate::budget::StorageError::Invalid(e)) => {
+        Err(self.fail(root, 0, e))
+      },
+      Step::InterceptErr(err) => Err(self.raise(err)),
+    }
+  }
+
+  fn finish_demand(
+    &mut self,
+    function: usize,
+    row: usize,
+    pc: usize,
+    output: &[B::Element],
+  ) -> Result<(), Failed> {
+    let err = {
+      let demand = self.demand.as_deref_mut().expect("demand mode");
+      demand.depth = demand.depth.saturating_sub(1);
+      if row == NO_MEMO_ROW {
+        return Ok(());
+      }
+      let table = &mut self.record.queries.tables[function];
+      match table.finish(row, output) {
+        Ok(()) => {
+          match demand.policies[function] {
+            CallPolicy::MemoKeep => {
+              demand.active[function] -= 1;
+            },
+            CallPolicy::MemoAdaptive => {
+              demand.active[function] -= 1;
+              if demand.active[function] == 0
+                && table.len() >= ADAPTIVE_EVICT_ROWS
+                && u64::from(demand.hits[function])
+                  .saturating_mul(ADAPTIVE_EVICT_INV_RATE)
+                  < table.len() as u64
+              {
+                demand.policies[function] = CallPolicy::NoMemo;
+                table.clear_storage();
+                demand.stats.evicted_tables += 1;
+              }
+            },
+            CallPolicy::NoMemo => {
+              demand.active[function] -= 1;
+              if demand.active[function] == 0 {
+                table.clear_storage();
+                demand.stats.evicted_tables += 1;
+              }
+            },
+            CallPolicy::Intercept(_) | CallPolicy::MemoRetained => {},
+          }
+          None
+        },
+        Err(e) => Some(e),
+      }
+    };
+    match err {
+      None => Ok(()),
+      Some(crate::budget::StorageError::Resource(e)) => {
+        Err(self.raise(e.into()))
+      },
+      Some(crate::budget::StorageError::Invalid(e)) => {
+        Err(self.fail(function, pc, e))
+      },
+    }
   }
 
   /// Validate and record the result of `function`'s pending `row`, returned
@@ -1145,39 +1923,65 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     pc: usize,
     output: &[B::Element],
   ) -> Result<(), Failed> {
+    if self.demand.is_some() {
+      return self.finish_demand(function, row, pc, output);
+    }
     let layout = &self.program.outputs[function];
     if layout.has_shape_checks()
       && let Err(e) = layout.validate_registers(output, self.program.field)
     {
       return Err(self.fail(function, pc, &e));
     }
-    match self.record.queries.tables[function].finish(row, output) {
-      Ok(()) => {},
-      Err(crate::budget::StorageError::Resource(e)) => {
-        return Err(self.raise(e.into()));
-      },
-      Err(crate::budget::StorageError::Invalid(e)) => {
-        return Err(self.fail(function, pc, e));
-      },
-    }
-    if self.sccs.is_some() {
-      self.finish_height(function, row);
-    }
-    if self.refs.is_some()
-      && let Some((_, finished, mark)) = self.frames.pop()
+    let depth = if self.sccs.is_some()
+      && let Some((scc, height)) = self.heights.pop()
     {
-      debug_assert_eq!(finished, row);
-      let table = &mut self.record.queries.tables[function];
-      if let Some(refs) = &mut table.refs {
-        let budget = &table.budget;
-        if let Err(e) =
-          self.pending.take(mark, |pending| refs.finish(row, pending, budget))
+      if scc != crate::trace::depth::NO_SCC {
+        if let Some(parent) = self.heights.last_mut()
+          && parent.0 == scc
         {
-          return Err(self.raise(e.into()));
+          parent.1 = parent.1.max(height.saturating_add(1));
         }
+        Some(height)
+      } else {
+        None
       }
+    } else {
+      None
+    };
+    let err = {
+      let table = &mut self.record.queries.tables[function];
+      match table.finish_with_depth(row, output, depth) {
+        Ok(()) => {
+          if self.refs.is_some()
+            && let Some((_, finished, mark)) = self.frames.pop()
+          {
+            debug_assert_eq!(finished, row);
+            if let Some(refs) = &mut table.refs {
+              let budget = &table.budget;
+              self
+                .pending
+                .take(mark, |pending| refs.finish(row, pending, budget))
+                .err()
+                .map(crate::budget::StorageError::Resource)
+            } else {
+              None
+            }
+          } else {
+            None
+          }
+        },
+        Err(e) => Some(e),
+      }
+    };
+    match err {
+      None => Ok(()),
+      Some(crate::budget::StorageError::Resource(e)) => {
+        Err(self.raise(e.into()))
+      },
+      Some(crate::budget::StorageError::Invalid(e)) => {
+        Err(self.fail(function, pc, e))
+      },
     }
-    Ok(())
   }
 
   /// A fixed-table call from `caller` at `pc`, through the bound map and
@@ -1209,7 +2013,7 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
   pub unsafe fn tally<const ROWS: usize>(&mut self, map: usize) -> Tally<ROWS> {
     let store = match self.tallies.get(map) {
       Some(Some(store)) => store,
-      _ => self.new_tally(map),
+      _ => self.new_tally(map, ROWS),
     };
     assert_eq!(store.rows, ROWS, "fixed-table row count mismatch");
     Tally { narrow: store.narrow, wraps: store.wraps }
@@ -1217,13 +2021,17 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
 
   #[cold]
   #[inline(never)]
-  fn new_tally(&mut self, map: usize) -> &TallyStore {
-    let rows = self.record.queries.tables[map]
-      .static_map
-      .as_ref()
-      .expect("a tallied callable is a fixed table")
-      .counts
-      .len();
+  fn new_tally(&mut self, map: usize, expected_rows: usize) -> &TallyStore {
+    let rows = if self.demand.is_some() {
+      expected_rows
+    } else {
+      self.record.queries.tables[map]
+        .static_map
+        .as_ref()
+        .expect("a tallied callable is a fixed table")
+        .counts
+        .len()
+    };
     if self.tallies.len() <= map {
       self.tallies.resize_with(map + 1, || None);
     }
@@ -1531,6 +2339,30 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     self.hint_fallback(function, pc, key)
   }
 
+  /// Inline fast path for unobserved stream read hints (`ixvm.io.read`,
+  /// `stark.io.read{1,8,64}`, `kzg.io.read{1,4}`), reading directly from the
+  /// bound [`DirectReadArenas`] and falling back to [`Self::hint_fallback`] on
+  /// any bounds error, observer, override, unbound channel, or non-native field.
+  #[inline(always)]
+  pub fn hint_io_read<const N: usize>(
+    &mut self,
+    function: usize,
+    pc: usize,
+    key: &[B::Element; 2],
+  ) -> Result<[B::Element; N], Failed> {
+    if let Some(arenas) = self.io_arenas {
+      let fd = self.program.field;
+      if let (Ok(channel), Ok(offset)) = (
+        usize::try_from(fd.to_u64(key[0])),
+        usize::try_from(fd.to_u64(key[1])),
+      ) && let Some(row) = arenas.read::<B, N>(fd, channel, offset)
+      {
+        return Ok(row);
+      }
+    }
+    self.hint_fallback(function, pc, key)
+  }
+
   /// Start loading what [`Self::begin`] for `function(args)` reads first,
   /// for generated code that has work to do before the call.
   #[inline(always)]
@@ -1567,6 +2399,9 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     pc: usize,
     values: &[B::Element; N],
   ) -> Result<B::Element, Failed> {
+    if self.demand.is_some() {
+      return self.store_demand::<N>(function, pc, values);
+    }
     let program = self.program;
     let memory_type = program.steps[function][pc].memory_type;
     let layout = &program.memory_types[memory_type].1;
@@ -1607,6 +2442,42 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     Ok(program.field.from_u64(address))
   }
 
+  fn store_demand<const N: usize>(
+    &mut self,
+    function: usize,
+    pc: usize,
+    values: &[B::Element; N],
+  ) -> Result<B::Element, Failed> {
+    let program = self.program;
+    let memory_type = program.steps[function][pc].memory_type;
+    let address = match self.record.memory.intern_demand(
+      memory_type,
+      values,
+      program.field.modulus(),
+    ) {
+      Ok(address) => address,
+      Err(crate::memory::InternBumpError::Storage(
+        crate::budget::StorageError::Resource(e),
+      )) => {
+        return Err(self.raise(e.into()));
+      },
+      Err(crate::memory::InternBumpError::Storage(
+        crate::budget::StorageError::Invalid(e),
+      )) => {
+        return Err(self.fail(function, pc, e));
+      },
+      Err(crate::memory::InternBumpError::MultiplicityOverflow) => {
+        return Err(self.raise(ExecutionError {
+          function: "<ROM>".into(),
+          instruction: 0,
+          resource: None,
+          message: "ROM multiplicity overflow".into(),
+        }));
+      },
+    };
+    Ok(program.field.from_u64(address))
+  }
+
   /// Load the ROM cell at `pointer` with the type of `function`/`pc`.
   #[inline(never)]
   pub fn load<const N: usize>(
@@ -1616,6 +2487,9 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     pointer: B::Element,
     output: &mut [B::Element; N],
   ) -> Result<(), Failed> {
+    if self.demand.is_some() {
+      return self.load_demand::<N>(function, pc, pointer, output);
+    }
     let program = self.program;
     let memory_type = program.steps[function][pc].memory_type;
     let Ok(address) = usize::try_from(program.field.to_u64(pointer)) else {
@@ -1637,6 +2511,36 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     };
     output.copy_from_slice(words);
     self.note(function, pc, address)?;
+    Ok(())
+  }
+
+  fn load_demand<const N: usize>(
+    &mut self,
+    function: usize,
+    pc: usize,
+    pointer: B::Element,
+    output: &mut [B::Element; N],
+  ) -> Result<(), Failed> {
+    let program = self.program;
+    let memory_type = program.steps[function][pc].memory_type;
+    let Ok(address) = usize::try_from(program.field.to_u64(pointer)) else {
+      return Err(self.fail(function, pc, "ROM address overflow"));
+    };
+    let words = match self.record.memory.load_demand(memory_type, address) {
+      Ok(words) => words,
+      Err(crate::memory::LoadError::Dangling) => {
+        return Err(self.fail(function, pc, "dangling pointer"));
+      },
+      Err(crate::memory::LoadError::MultiplicityOverflow) => {
+        return Err(self.raise(ExecutionError {
+          function: "<ROM>".into(),
+          instruction: 0,
+          resource: None,
+          message: "ROM multiplicity overflow".into(),
+        }));
+      },
+    };
+    output.copy_from_slice(words);
     Ok(())
   }
 
@@ -1663,6 +2567,7 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
 pub struct NativeExecutor<'p, 'a, B: FieldBackend<Word = u64>, K: Kernel> {
   hints: &'p PreparedHints<'a, B>,
   direct_hints: u8,
+  direct_io_arenas: Option<DirectReadArenas<B::Element>>,
   kernel: std::marker::PhantomData<fn() -> K>,
 }
 
@@ -1686,9 +2591,12 @@ impl<'a, B: FieldBackend<Word = u64>> PreparedHints<'a, B> {
       map.override_matches_table()?;
     }
     let direct_hints = compute_direct_hints(self.program, &self.bindings.sites);
+    let direct_io_arenas =
+      compute_direct_io_arenas(self.program, &self.bindings.sites);
     Ok(NativeExecutor {
       hints: self,
       direct_hints,
+      direct_io_arenas,
       kernel: std::marker::PhantomData,
     })
   }
@@ -1719,6 +2627,31 @@ impl<B: FieldBackend<Word = u64>, K: Kernel> NativeExecutor<'_, '_, B, K> {
     self.execute_inner(entry, &args, Some(reservation))
   }
 
+  /// Execute in untrusted Pass-1 demand mode (native primitive intercepts,
+  /// adaptive eviction, read-only ROM loads, zero proving metadata), returning
+  /// a [`DemandExecution`] that cannot be passed to STARK proving.
+  #[allow(clippy::needless_pass_by_value)]
+  pub fn execute_demand(
+    &self,
+    entry: &str,
+    args: Vec<B::Element>,
+    plan: &DemandPlan,
+  ) -> Result<DemandExecution<B>, ExecutionError> {
+    self.execute_demand_inner(entry, &args, plan, None)
+  }
+
+  /// Like [`Self::execute_demand`], charging live storage to `reservation`.
+  #[allow(clippy::needless_pass_by_value)]
+  pub fn execute_demand_reserved(
+    &self,
+    entry: &str,
+    args: Vec<B::Element>,
+    plan: &DemandPlan,
+    reservation: &crate::budget::RecordReservation,
+  ) -> Result<DemandExecution<B>, ExecutionError> {
+    self.execute_demand_inner(entry, &args, plan, Some(reservation))
+  }
+
   fn execute_inner(
     &self,
     entry: &str,
@@ -1735,6 +2668,31 @@ impl<B: FieldBackend<Word = u64>, K: Kernel> NativeExecutor<'_, '_, B, K> {
           instruction: 0,
           resource: None,
           message: format!("cannot start the native execution thread: {e}"),
+        })?
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    })
+  }
+
+  fn execute_demand_inner(
+    &self,
+    entry: &str,
+    args: &[B::Element],
+    plan: &DemandPlan,
+    reservation: Option<&crate::budget::RecordReservation>,
+  ) -> Result<DemandExecution<B>, ExecutionError> {
+    std::thread::scope(|scope| {
+      std::thread::Builder::new()
+        .name("aiur-native-demand".into())
+        .stack_size(NATIVE_STACK)
+        .spawn_scoped(scope, || self.run_demand(entry, args, plan, reservation))
+        .map_err(|e| ExecutionError {
+          function: "<native>".into(),
+          instruction: 0,
+          resource: None,
+          message: format!(
+            "cannot start the native demand execution thread: {e}"
+          ),
         })?
         .join()
         .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
@@ -1760,11 +2718,14 @@ impl<B: FieldBackend<Word = u64>, K: Kernel> NativeExecutor<'_, '_, B, K> {
     program.inputs[root].validate(args, program.field).map_err(error)?;
     let (queries, memory) = hints.fresh_storage(reservation)?;
     let top = stack_address();
-    STACK_USE.set(StackUse { top, lowest: top, segments: 0 });
+    let limit = stacker::remaining_stack()
+      .map_or(top, |rem| top.saturating_sub(rem.min(NATIVE_STACK)));
+    STACK_USE.set(StackUse { top, limit, lowest: top, segments: 0 });
     let mut rt = Runtime {
       program,
       sites: &hints.bindings.sites,
       direct_hints: self.direct_hints,
+      io_arenas: self.direct_io_arenas.as_ref(),
       failure: None,
       sccs: program.depth.as_deref(),
       heights: vec![],
@@ -1772,6 +2733,7 @@ impl<B: FieldBackend<Word = u64>, K: Kernel> NativeExecutor<'_, '_, B, K> {
       frames: vec![],
       pending: crate::refs::Pending::default(),
       tallies: vec![],
+      demand: None,
       record: Execution {
         hints: hints.bindings.clone(),
         output: vec![],
@@ -1814,6 +2776,130 @@ impl<B: FieldBackend<Word = u64>, K: Kernel> NativeExecutor<'_, '_, B, K> {
       rt.record.queries.compact_refs()?;
     }
     Ok(rt.record)
+  }
+
+  fn run_demand(
+    &self,
+    entry: &str,
+    args: &[B::Element],
+    plan: &DemandPlan,
+    reservation: Option<&crate::budget::RecordReservation>,
+  ) -> Result<DemandExecution<B>, ExecutionError> {
+    let hints = self.hints;
+    let program = hints.program;
+    let error = |message| ExecutionError {
+      function: entry.into(),
+      instruction: 0,
+      resource: None,
+      message,
+    };
+    let selected = program.entry(entry).map_err(error)?;
+    let root = selected.function;
+    program.inputs[root].validate(args, program.field).map_err(error)?;
+
+    let mut queries = crate::query::QueryMap::from_templates(
+      &program.query_templates,
+      program.field,
+    );
+    queries.reserve_with(reservation);
+    queries.bind_maps_uncounted(&hints.maps);
+
+    let mut memory =
+      crate::memory::Memory::from_layout_demand(program.memory_layout.clone());
+    memory.budget = queries.budget.clone();
+    let stream_bucket = memory.bucket_for_width(3);
+    let addr_bucket = memory.bucket_for_width(32);
+
+    let num_functions = program.program.functions.len();
+    let device_arenas = plan.resolve_io_read_arenas(&hints.bindings.sites);
+    let arena_views = device_arenas.as_ref().map(|a| a.arenas());
+    let profile = matches!(
+      std::env::var("IX_DEMAND_PROFILE").ok().as_deref(),
+      Some("1" | "true" | "TRUE")
+    );
+    let stats = DemandStats {
+      intercept_hits: 0,
+      intercept_fallbacks: 0,
+      evicted_tables: 0,
+      fn_steps: Vec::new(),
+      fn_calls: if profile { vec![0; num_functions] } else { Vec::new() },
+    };
+
+    let top = stack_address();
+    let limit = stacker::remaining_stack()
+      .map_or(top, |rem| top.saturating_sub(rem.min(NATIVE_STACK)));
+    STACK_USE.set(StackUse { top, limit, lowest: top, segments: 0 });
+
+    let mut rt = Runtime {
+      program,
+      sites: &hints.bindings.sites,
+      direct_hints: self.direct_hints,
+      io_arenas: self.direct_io_arenas.as_ref(),
+      failure: None,
+      sccs: None,
+      heights: vec![],
+      refs: None,
+      frames: vec![],
+      pending: crate::refs::Pending::default(),
+      tallies: vec![],
+      demand: Some(Box::new(NativeDemand {
+        policies: plan.policies.clone(),
+        hits: vec![0; num_functions],
+        active: vec![0; num_functions],
+        arenas: arena_views.as_deref(),
+        scratch: DemandScratch::new(
+          program.field.zero(),
+          stream_bucket,
+          addr_bucket,
+        ),
+        stats,
+        profile,
+        depth: 0,
+      })),
+      record: Execution {
+        hints: hints.bindings.clone(),
+        output: vec![],
+        queries,
+        memory,
+        instructions: 0,
+        native_stack_bytes: 0,
+        host_population: Default::default(),
+      },
+    };
+    let mut output = vec![];
+    if root >= num_functions {
+      output.resize(program.outputs[root].width(), program.field.zero());
+      let record = rt.record.queries.tables[root].static_map.as_mut().unwrap();
+      record.call(args, &mut output).map_err(|e| ExecutionError {
+        function: "<entry>".into(),
+        instruction: 0,
+        resource: None,
+        message: e,
+      })?;
+    } else {
+      let outputs = program.outputs[root].width();
+      match rt.begin_demand_root(root, args, outputs, &mut output) {
+        Ok(None) => {},
+        Ok(Some(row)) => {
+          if K::run(&mut rt, root, row, args, &mut output).is_err() {
+            return Err(rt.take_failure());
+          }
+        },
+        Err(Failed) => return Err(rt.take_failure()),
+      }
+    }
+    let demand = rt.demand.take().expect("demand mode");
+    let mut queries = rt.record.queries;
+    let mut memory = rt.record.memory;
+    queries.drop_prefetched();
+    memory.drop_prefetched();
+    Ok(DemandExecution {
+      output,
+      queries,
+      memory,
+      instructions: rt.record.instructions,
+      stats: demand.stats,
+    })
   }
 }
 
@@ -2213,11 +3299,21 @@ mod tests {
     direct_hints: u8,
     call: impl FnOnce(&mut Runtime<'_, B>) -> Result<[B::Element; M], Failed>,
   ) -> Result<Vec<B::Element>, ExecutionError> {
+    eval_runtime_hint_with_io(hints, direct_hints, None, call)
+  }
+
+  fn eval_runtime_hint_with_io<B: FieldBackend<Word = u64>, const M: usize>(
+    hints: &PreparedHints<'_, B>,
+    direct_hints: u8,
+    io_arenas: Option<&DirectReadArenas<B::Element>>,
+    call: impl FnOnce(&mut Runtime<'_, B>) -> Result<[B::Element; M], Failed>,
+  ) -> Result<Vec<B::Element>, ExecutionError> {
     let (queries, memory) = hints.fresh_storage(None)?;
     let mut rt = Runtime {
       program: hints.program,
       sites: &hints.bindings.sites,
       direct_hints,
+      io_arenas,
       failure: None,
       sccs: None,
       heights: vec![],
@@ -2225,6 +3321,7 @@ mod tests {
       frames: vec![],
       pending: crate::refs::Pending::default(),
       tallies: vec![],
+      demand: None,
       record: Execution {
         hints: hints.bindings.clone(),
         output: vec![],
@@ -2630,5 +3727,547 @@ mod tests {
       rt.hint_ixcc_divmod(6, 0, &pf_key)
     });
     assert_same_hint_result("prime field divmod", &interp, &direct);
+  }
+
+  fn io_read_program() -> Program {
+    let pair = fields(2);
+    let io_pair = io_fields(2);
+    let specs = [
+      ("ixvm_read", "ixvm.io.read", Type::Field, IoType::Field, 1usize),
+      ("stark_read1", "stark.io.read1", fields(1), io_fields(1), 1),
+      ("stark_read8", "stark.io.read8", fields(8), io_fields(8), 8),
+      ("stark_read64", "stark.io.read64", fields(64), io_fields(64), 64),
+    ];
+    let mut functions = Vec::with_capacity(specs.len());
+    let mut entries = Vec::with_capacity(specs.len());
+    for (id, (name, channel, out_type, io_out, ow)) in
+      specs.into_iter().enumerate()
+    {
+      functions.push(Function {
+        name: name.into(),
+        params: vec![pair.clone()],
+        result: out_type.clone(),
+        registers: 2 + ow,
+        code: vec![
+          Instruction::Hint {
+            channel: channel.into(),
+            r#type: out_type,
+            key_type: pair.clone(),
+            key: vec![0, 1],
+            dest: (2..2 + ow).collect(),
+          },
+          Instruction::Ret { value: (2..2 + ow).collect() },
+        ],
+      });
+      entries.push(Entry {
+        name: name.into(),
+        function: id,
+        inputs: vec![io_pair.clone()],
+        output: Some(io_out),
+      });
+    }
+    Program {
+      version: 2,
+      modulus: Goldilocks::ORDER_U64,
+      functions,
+      enums: vec![],
+      tables: vec![],
+      maps: vec![],
+      entries,
+    }
+  }
+
+  #[test]
+  fn direct_io_read_fast_path_matches_interpreter_and_falls_back_cleanly() {
+    use crate::library::advice::{AdviceBuilder, ReadChannelObserver};
+    use crate::library::io::{Stream, StreamAdvice, Streams};
+    use std::sync::Arc;
+
+    let prog = io_read_program();
+    assert_eq!(
+      DirectIoRead::match_instruction(&prog.functions[0].code[0]),
+      Some(DirectIoRead::Read1Scalar)
+    );
+    assert_eq!(
+      DirectIoRead::match_instruction(&prog.functions[1].code[0]),
+      Some(DirectIoRead::Read1)
+    );
+    assert_eq!(
+      DirectIoRead::match_instruction(&prog.functions[2].code[0]),
+      Some(DirectIoRead::Read8)
+    );
+    assert_eq!(
+      DirectIoRead::match_instruction(&prog.functions[3].code[0]),
+      Some(DirectIoRead::Read64)
+    );
+    let wrong_sig = Instruction::Hint::<u64> {
+      channel: "ixvm.io.read".into(),
+      key_type: Type::Field,
+      r#type: Type::Field,
+      key: vec![0],
+      dest: vec![1],
+    };
+    assert_eq!(DirectIoRead::match_instruction(&wrong_sig), None);
+
+    let checked = prog.check_field::<Goldilocks>().unwrap();
+    let field = NativeField::<Goldilocks>::new();
+    let f = |v: u64| field.from_u64(v);
+
+    // 1. Compact Advice with both Bytes (ch 0) and Words (ch 1) arenas.
+    let mut builder = AdviceBuilder::new(field).unwrap();
+    let payload: Vec<u8> = (0u8..80).map(|i| i.wrapping_mul(3).wrapping_add(7)).collect();
+    builder.push_bytes(0, &[1], &payload).unwrap();
+    let words: Vec<u64> = (0..16).map(|i| 1000 + i * 17).collect();
+    builder.push_words(1, &[2], &words).unwrap();
+    let advice = builder.finish();
+
+    let mut channels = HintChannels::new();
+    advice.register_read::<1>("ixvm.io.read", true, &mut channels).unwrap();
+    advice.register_read::<1>("stark.io.read1", false, &mut channels).unwrap();
+    advice.register_read::<8>("stark.io.read8", false, &mut channels).unwrap();
+    advice.register_read::<64>("stark.io.read64", false, &mut channels).unwrap();
+    let hints = checked.prepare_hint_channels(&[], &channels).unwrap();
+    let arenas = compute_direct_io_arenas(&checked, &hints.bindings.sites);
+    assert!(arenas.is_some(), "unobserved shared Advice should enable direct IO");
+
+    for (ch, off) in [(0u64, 0u64), (0, 79), (1, 5), (0, 80), (9, 0)] {
+      let key = [f(ch), f(off)];
+      let interp = hints.execute("ixvm_read", key.to_vec());
+      let direct = eval_runtime_hint_with_io(&hints, 0, arenas.as_ref(), |rt| {
+        rt.hint_io_read::<1>(0, 0, &key)
+      });
+      assert_same_hint_result(&format!("ixvm.io.read({ch},{off})"), &interp, &direct);
+    }
+    for (ch, off) in [(0u64, 0u64), (0, 72), (0, 73), (1, 8), (1, 9)] {
+      let key = [f(ch), f(off)];
+      let interp = hints.execute("stark_read8", key.to_vec());
+      let direct = eval_runtime_hint_with_io(&hints, 0, arenas.as_ref(), |rt| {
+        rt.hint_io_read::<8>(2, 0, &key)
+      });
+      assert_same_hint_result(&format!("stark.io.read8({ch},{off})"), &interp, &direct);
+    }
+    for (ch, off) in [(0u64, 0u64), (0, 16), (0, 17)] {
+      let key = [f(ch), f(off)];
+      let interp = hints.execute("stark_read64", key.to_vec());
+      let direct = eval_runtime_hint_with_io(&hints, 0, arenas.as_ref(), |rt| {
+        rt.hint_io_read::<64>(3, 0, &key)
+      });
+      assert_same_hint_result(&format!("stark.io.read64({ch},{off})"), &interp, &direct);
+    }
+
+    // 2. Reference io::Arenas also enables direct IO and matches interpreter.
+    let streams = Streams(vec![Stream {
+      channel: 0,
+      key: vec![1],
+      values: payload.iter().map(|&b| u64::from(b)).collect(),
+    }]);
+    let ref_arenas = streams.prepare(field).unwrap();
+    let mut ref_channels = HintChannels::new();
+    ref_arenas.register_read::<1>("ixvm.io.read", true, &mut ref_channels).unwrap();
+    ref_arenas.register_read::<1>("stark.io.read1", false, &mut ref_channels).unwrap();
+    ref_arenas.register_read::<8>("stark.io.read8", false, &mut ref_channels).unwrap();
+    ref_arenas.register_read::<64>("stark.io.read64", false, &mut ref_channels).unwrap();
+    let ref_hints = checked.prepare_hint_channels(&[], &ref_channels).unwrap();
+    let ref_direct =
+      compute_direct_io_arenas(&checked, &ref_hints.bindings.sites);
+    assert!(ref_direct.is_some());
+    let key = [f(0), f(10)];
+    let interp = ref_hints.execute("stark_read8", key.to_vec());
+    let direct =
+      eval_runtime_hint_with_io(&ref_hints, 0, ref_direct.as_ref(), |rt| {
+        rt.hint_io_read::<8>(2, 0, &key)
+      });
+    assert_same_hint_result("io::Arenas stark.io.read8", &interp, &direct);
+
+    // 3. Observed reads MUST disable direct IO so the observer fires every time.
+    let observer = Arc::new(ReadChannelObserver::new());
+    let mut obs_channels = HintChannels::new();
+    advice
+      .register_read_observed::<1>(
+        "ixvm.io.read",
+        true,
+        Arc::clone(&observer),
+        &mut obs_channels,
+      )
+      .unwrap();
+    advice.register_read::<1>("stark.io.read1", false, &mut obs_channels).unwrap();
+    advice.register_read::<8>("stark.io.read8", false, &mut obs_channels).unwrap();
+    advice.register_read::<64>("stark.io.read64", false, &mut obs_channels).unwrap();
+    let obs_hints = checked.prepare_hint_channels(&[], &obs_channels).unwrap();
+    let obs_arenas =
+      compute_direct_io_arenas(&checked, &obs_hints.bindings.sites);
+    assert!(
+      obs_arenas.is_none(),
+      "observed read channel must disable direct IO bypass"
+    );
+    let obs_key = [f(0), f(13)];
+    let out =
+      eval_runtime_hint_with_io(&obs_hints, 0, obs_arenas.as_ref(), |rt| {
+        rt.hint_io_read::<1>(0, 0, &obs_key)
+      })
+      .unwrap();
+    assert_eq!(out, vec![f(u64::from(payload[13]))]);
+    assert_eq!(observer.first_offset(0), Some(13));
+
+    // 4. PrimeField (ALL_ELEMENTS_VALID == false) disables direct IO and falls back.
+    let prime_checked = io_read_program().check().unwrap();
+    let pf = prime_checked.field();
+    let mut pf_builder = AdviceBuilder::new(pf).unwrap();
+    pf_builder.push_bytes(0, &[1], &payload).unwrap();
+    let pf_advice = pf_builder.finish();
+    let mut pf_channels = HintChannels::new();
+    pf_advice.register_read::<1>("ixvm.io.read", true, &mut pf_channels).unwrap();
+    pf_advice.register_read::<1>("stark.io.read1", false, &mut pf_channels).unwrap();
+    pf_advice.register_read::<8>("stark.io.read8", false, &mut pf_channels).unwrap();
+    pf_advice.register_read::<64>("stark.io.read64", false, &mut pf_channels).unwrap();
+    let pf_hints = prime_checked.prepare_hint_channels(&[], &pf_channels).unwrap();
+    let pf_arenas =
+      compute_direct_io_arenas(&prime_checked, &pf_hints.bindings.sites);
+    assert!(pf_arenas.is_none());
+    let pf_key = [0u64, 7u64];
+    let interp = pf_hints.execute("ixvm_read", pf_key.to_vec());
+    let direct =
+      eval_runtime_hint_with_io(&pf_hints, 0, pf_arenas.as_ref(), |rt| {
+        rt.hint_io_read::<1>(0, 0, &pf_key)
+      });
+    assert_same_hint_result("PrimeField ixvm.io.read", &interp, &direct);
+  }
+
+  #[test]
+  fn begin_or_read_dense_backfill_and_grow_fast_path_work() {
+    let checked = program(5, "c").check_field::<Goldilocks>().unwrap();
+    let field = NativeField::<Goldilocks>::new();
+    let f = |v: u64| field.from_u64(v);
+    let hints = checked.prepare_hints(&[]).unwrap();
+    let (queries, memory) = hints.fresh_storage(None).unwrap();
+    let mut rt = Runtime {
+      program: hints.program,
+      sites: &hints.bindings.sites,
+      direct_hints: 0,
+      io_arenas: None,
+      failure: None,
+      sccs: None,
+      heights: vec![],
+      refs: None,
+      frames: vec![],
+      pending: crate::refs::Pending::default(),
+      tallies: vec![],
+      demand: None,
+      record: Execution {
+        hints: hints.bindings.clone(),
+        output: vec![],
+        queries,
+        memory,
+        instructions: 0,
+        native_stack_bytes: 0,
+        host_population: Default::default(),
+      },
+    };
+
+    // Insert key 80 early before dense_index grows past 64.
+    let mut out = [field.zero(); 1];
+    let early = rt.begin_or_read::<1, 1>(0, 0, 0, &[f(80)], &mut out).unwrap();
+    assert_eq!(early, Some(0));
+    // Re-entering pending row 0 must fail with cycle error.
+    assert!(rt.begin_or_read::<1, 1>(0, 0, 0, &[f(80)], &mut out).is_err());
+    assert!(
+      rt.take_failure()
+        .message
+        .contains("recursive query is already being evaluated")
+    );
+    rt.finish::<1>(0, 0, 0, &[f(800)]).unwrap();
+
+    // Insert 0..100 (excluding 80) so dense_index grows past 80.
+    for k in 0u64..100 {
+      if k == 80 {
+        continue;
+      }
+      let row = rt
+        .begin_or_read::<1, 1>(0, 0, 0, &[f(k)], &mut out)
+        .unwrap()
+        .unwrap();
+      rt.finish::<1>(0, row, 0, &[f(k * 10)]).unwrap();
+    }
+    // Looking up 80 via begin_or_read hits, reads 800, bumps count, and
+    // backfills dense_index[80] = 0 for subsequent O(1) hits.
+    assert_eq!(
+      rt.begin_or_read::<1, 1>(0, 0, 0, &[f(80)], &mut out).unwrap(),
+      None
+    );
+    assert_eq!(out, [f(800)]);
+    assert_eq!(
+      rt.begin_or_read::<1, 1>(0, 0, 0, &[f(80)], &mut out).unwrap(),
+      None
+    );
+    assert_eq!(out, [f(800)]);
+    assert_eq!(rt.record.queries.tables[0].count(0), 3);
+
+    // Exercise grow fast path inside a thread with initialized StackUse.
+    let top = stack_address();
+    let limit = stacker::remaining_stack()
+      .map_or(top, |rem| top.saturating_sub(rem.min(NATIVE_STACK)));
+    STACK_USE.set(StackUse { top, limit, lowest: top, segments: 0 });
+    #[inline(never)]
+    fn recurse(n: usize) -> usize {
+      if n == 0 {
+        0
+      } else {
+        grow(65536, || 1 + recurse(n - 1))
+      }
+    }
+    assert_eq!(recurse(16), 16);
+    assert!(stack_bytes() > 0);
+  }
+
+  #[test]
+  fn native_demand_runtime_intercepts_eviction_and_rom() {
+    use Instruction as I;
+
+    let pair = Type::Tuple { items: vec![Type::Field; 2] };
+    let word8 = Type::Tuple { items: vec![Type::Field; 8] };
+    let add_out = Type::Tuple { items: vec![Type::Field; 9] };
+    let prog = Program {
+      version: 2,
+      modulus: 0xffff_ffff_0000_0001,
+      functions: vec![
+        // fn 0: MemoRetained
+        Function {
+          name: "retained".into(),
+          params: vec![Type::Field],
+          result: Type::Field,
+          registers: 1,
+          code: vec![I::Ret { value: vec![0] }],
+        },
+        // fn 1: MemoKeep (calls fn 0)
+        Function {
+          name: "keeper".into(),
+          params: vec![Type::Field],
+          result: Type::Field,
+          registers: 2,
+          code: vec![
+            I::Call { function: 0, args: vec![0], dest: vec![1] },
+            I::Ret { value: vec![1] },
+          ],
+        },
+        // fn 2: MemoAdaptive (does not reach retained)
+        Function {
+          name: "adaptive".into(),
+          params: vec![Type::Field],
+          result: Type::Field,
+          registers: 1,
+          code: vec![I::Ret { value: vec![0] }],
+        },
+        // fn 3: Intercept M=1 (<= 8 -> begin_or_read)
+        Function {
+          name: "UInt32::less_than_fields".into(),
+          params: vec![Type::Field, Type::Field],
+          result: Type::Field,
+          registers: 2,
+          code: vec![I::Ret { value: vec![0] }],
+        },
+        // fn 4: Intercept M=9 (> 8 -> begin + read_output INTERCEPT_ROW)
+        Function {
+          name: "UInt64::add".into(),
+          params: vec![word8.clone(), word8],
+          result: add_out,
+          registers: 16,
+          code: vec![I::Ret { value: (0..9).collect() }],
+        },
+        // fn 5: ROM store + load
+        Function {
+          name: "rom_rw".into(),
+          params: vec![Type::Field, Type::Field],
+          result: pair.clone(),
+          registers: 5,
+          code: vec![
+            I::Store { r#type: pair.clone(), value: vec![0, 1], dest: 2 },
+            I::Load { r#type: pair, pointer: 2, dest: vec![3, 4] },
+            I::Ret { value: vec![3, 4] },
+          ],
+        },
+        // fn 6: second MemoAdaptive for mid-recursion active eviction test
+        Function {
+          name: "deep_adaptive".into(),
+          params: vec![Type::Field],
+          result: Type::Field,
+          registers: 1,
+          code: vec![I::Ret { value: vec![0] }],
+        },
+      ],
+      enums: vec![],
+      tables: vec![],
+      maps: vec![],
+      entries: vec![Entry {
+        name: "keeper".into(),
+        function: 1,
+        inputs: vec![IoType::Field],
+        output: Some(IoType::Field),
+      }],
+    };
+    let checked = prog.check_field::<Goldilocks>().unwrap();
+    let field = NativeField::<Goldilocks>::new();
+    let f = |v: u64| field.from_u64(v);
+    let plan = DemandPlan::prepare(&checked, &[0]);
+    assert_eq!(plan.intercept_count(), 2);
+
+    let hints = checked.prepare_hints(&[]).unwrap();
+    let mut queries = crate::query::QueryMap::from_templates(
+      &checked.query_templates,
+      field,
+    );
+    queries.bind_maps_uncounted(&hints.maps);
+    let memory =
+      crate::memory::Memory::from_layout_demand(checked.memory_layout.clone());
+    let num_fns = checked.program.functions.len();
+    let mut rt = Runtime {
+      program: &checked,
+      sites: &hints.bindings.sites,
+      direct_hints: 0,
+      io_arenas: None,
+      failure: None,
+      sccs: None,
+      heights: vec![],
+      refs: None,
+      frames: vec![],
+      pending: crate::refs::Pending::default(),
+      tallies: vec![],
+      demand: Some(Box::new(NativeDemand {
+        policies: plan.policies.clone(),
+        hits: vec![0; num_fns],
+        active: vec![0; num_fns],
+        arenas: None,
+        scratch: DemandScratch::new(field.zero(), None, None),
+        stats: DemandStats::default(),
+        profile: false,
+        depth: 0,
+      })),
+      record: Execution {
+        hints: hints.bindings.clone(),
+        output: vec![],
+        queries,
+        memory,
+        instructions: 0,
+        native_stack_bytes: 0,
+        host_population: Default::default(),
+      },
+    };
+
+    // 1. M <= 8 intercept via begin_or_read: 10 < 20 -> 1, 20 < 10 -> 0.
+    let mut out1 = [field.zero(); 1];
+    assert_eq!(
+      rt.begin_or_read::<2, 1>(1, 0, 3, &[f(10), f(20)], &mut out1).unwrap(),
+      None
+    );
+    assert_eq!(out1, [f(1)]);
+    assert_eq!(
+      rt.begin_or_read::<2, 1>(1, 0, 3, &[f(20), f(10)], &mut out1).unwrap(),
+      None
+    );
+    assert_eq!(out1, [f(0)]);
+
+    // 2. M > 8 intercept via begin + read_output (INTERCEPT_ROW): u64::MAX + 1 = (0, carry=1).
+    let mut add_args = [field.zero(); 16];
+    for slot in &mut add_args[..8] {
+      *slot = f(0xff);
+    }
+    add_args[8] = f(1);
+    let Begin::Cached(row) = rt.begin::<16, 9>(1, 0, 4, &add_args).unwrap()
+    else {
+      panic!("expected UInt64::add intercept hit");
+    };
+    assert_eq!(row, INTERCEPT_ROW);
+    let mut out9 = [field.zero(); 9];
+    rt.read_output(4, row, &mut out9);
+    assert_eq!(out9[..8], [f(0); 8]);
+    assert_eq!(out9[8], f(1));
+
+    // 3. Intercept fallback (non-byte arg) starts a NoMemo row and finishes cleanly.
+    add_args[0] = f(300);
+    let Begin::Started(fb_row) = rt.begin::<16, 9>(1, 0, 4, &add_args).unwrap()
+    else {
+      panic!("expected UInt64::add fallback");
+    };
+    assert_eq!(fb_row, NO_MEMO_ROW);
+    rt.finish::<9>(4, fb_row, 0, &[f(0); 9]).unwrap();
+    assert_eq!(rt.demand.as_deref().unwrap().stats.intercept_hits, 3);
+    assert_eq!(rt.demand.as_deref().unwrap().stats.intercept_fallbacks, 1);
+
+    // 4. MemoRetained keeps exact multiplicities; MemoKeep hits are read-only.
+    let r0 =
+      rt.begin_or_read::<1, 1>(1, 0, 0, &[f(7)], &mut out1).unwrap().unwrap();
+    rt.finish::<1>(0, r0, 0, &[f(70)]).unwrap();
+    assert_eq!(
+      rt.begin_or_read::<1, 1>(1, 0, 0, &[f(7)], &mut out1).unwrap(),
+      None
+    );
+    assert_eq!(out1, [f(70)]);
+    assert_eq!(rt.record.queries.tables[0].count(r0), 2);
+
+    let k0 =
+      rt.begin_or_read::<1, 1>(1, 0, 1, &[f(9)], &mut out1).unwrap().unwrap();
+    rt.finish::<1>(1, k0, 0, &[f(90)]).unwrap();
+    assert_eq!(
+      rt.begin_or_read::<1, 1>(1, 0, 1, &[f(9)], &mut out1).unwrap(),
+      None
+    );
+    assert_eq!(out1, [f(90)]);
+    assert_eq!(rt.record.queries.tables[1].count(k0), 1);
+
+    // 5. MemoAdaptive evicts at ADAPTIVE_EVICT_ROWS unique calls with 0 hits.
+    for i in 0..ADAPTIVE_EVICT_ROWS {
+      let row = rt
+        .begin_or_read::<1, 1>(1, 0, 2, &[f(i as u64)], &mut out1)
+        .unwrap()
+        .unwrap();
+      rt.finish::<1>(2, row, 0, &[f(i as u64)]).unwrap();
+    }
+    assert_eq!(rt.demand.as_deref().unwrap().stats.evicted_tables, 1);
+    assert_eq!(rt.record.queries.tables[2].len(), 0);
+    assert_eq!(
+      rt.begin_or_read::<1, 1>(1, 0, 2, &[f(99_999)], &mut out1).unwrap(),
+      Some(NO_MEMO_ROW)
+    );
+    rt.finish::<1>(2, NO_MEMO_ROW, 0, &[f(99_999)]).unwrap();
+
+    // 6. Demand ROM store + prefetch_load + load (track_meta == false).
+    let ptr = rt.store::<2>(5, 0, &[f(11), f(22)]).unwrap();
+    rt.prefetch_load(5, 1, ptr);
+    let mut loaded = [field.zero(); 2];
+    rt.load::<2>(5, 1, ptr, &mut loaded).unwrap();
+    assert_eq!(loaded, [f(11), f(22)]);
+    assert!(rt.load::<2>(5, 1, f(99), &mut loaded).is_err());
+    assert!(rt.take_failure().message.contains("dangling"));
+
+    // 7. Mid-recursion active MemoAdaptive eviction (non-TCO deep loop):
+    //    ADAPTIVE_EVICT_ACTIVE_ROWS nested active calls transition fn 6 to
+    //    NoMemo immediately without clearing in-flight rows; unwinding drains
+    //    active to 0 and clears storage once.
+    let active_limit = crate::execute::demand::ADAPTIVE_EVICT_ACTIVE_ROWS;
+    let mut open_rows = Vec::with_capacity(active_limit);
+    for i in 0..active_limit {
+      let row = rt
+        .begin_or_read::<1, 1>(1, 0, 6, &[f(i as u64)], &mut out1)
+        .unwrap()
+        .unwrap();
+      assert_ne!(row, NO_MEMO_ROW);
+      open_rows.push((i as u64, row));
+    }
+    assert_eq!(rt.record.queries.tables[6].len(), active_limit);
+    assert_eq!(rt.demand.as_deref().unwrap().stats.evicted_tables, 1);
+    // Next nested call flips fn 6 -> NoMemo immediately without clearing yet.
+    assert_eq!(
+      rt.begin_or_read::<1, 1>(1, 0, 6, &[f(active_limit as u64)], &mut out1)
+        .unwrap(),
+      Some(NO_MEMO_ROW)
+    );
+    assert_eq!(rt.record.queries.tables[6].len(), active_limit);
+    rt.finish::<1>(6, NO_MEMO_ROW, 0, &[f(active_limit as u64)]).unwrap();
+    // Unwind all in-flight memoized rows; table clears only when active hits 0.
+    for (v, row) in open_rows.into_iter().rev() {
+      rt.finish::<1>(6, row, 0, &[f(v)]).unwrap();
+    }
+    assert_eq!(rt.record.queries.tables[6].len(), 0);
+    assert_eq!(rt.demand.as_deref().unwrap().active[6], 0);
+    assert_eq!(rt.demand.as_deref().unwrap().stats.evicted_tables, 2);
   }
 }

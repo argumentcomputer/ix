@@ -41,7 +41,7 @@ path = ".."
 # intentionally omitted from `roots` and compiled only from the root workspace.
 [[lean_lib]]
 name = "IxCCAiur"
-roots = ["IxCCAiur", "IxCCAiur.IxVM.Fixtures", "IxCCAiur.IxVM.EvalSound", "IxCCAiur.IxVM.PrimEqnsBridge", "IxCCAiur.IxVM.RuntimeAudit"]
+roots = ["IxCCAiur", "IxCCAiur.IxVM.Fixtures", "IxCCAiur.IxVM.EvalSound", "IxCCAiur.IxVM.PrimEqnsBridge", "IxCCAiur.IxVM.WireLift", "IxCCAiur.IxVM.RuntimeAudit", "IxCCAiur.InlineFuseDriverBridge", "IxCCAiur.BoundSound", "IxCCAiur.Translate.Slice.Root", "IxCCAiur.Translate.Tool", "IxCCAiur.Translate.CheckSlice"]
 leanOptions = { warningAsError = true }
 
 [[lean_lib]]
@@ -64,4 +64,18 @@ leanOptions = { warningAsError = true }
 [[lean_exe]]
 name = "ixcc-aiur"
 root = "IxCCAiur.Main"
+leanOptions = { warningAsError = true }
+
+# The proof-producing translator's tools on the driver's front half (`IxCC/IxCCTranslate`):
+# `ixvm-translate` writes census tables and data modules from the checked source program
+# `Recheck.runFir` returns; `ixvm-translate-check` runs the slice manifest's decided check on it.
+# Isolated CLI targets, not imported by `IxCCAiur.lean` or `IxCCAiur.Main`.
+[[lean_exe]]
+name = "ixvm-translate"
+root = "IxCCAiur.Translate.Tool"
+leanOptions = { warningAsError = true }
+
+[[lean_exe]]
+name = "ixvm-translate-check"
+root = "IxCCAiur.Translate.CheckSlice"
 leanOptions = { warningAsError = true }

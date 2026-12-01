@@ -4,7 +4,9 @@
 //! `IX_PROVER_EXECUTOR=interpreter`, on the interpreter. Both produce
 //! identical records, including the call heights depth circuits read.
 use crate::Field;
-use aiur::{Execution, ExecutionError, hints::PreparedHints};
+use aiur::{
+  DemandExecution, DemandPlan, Execution, ExecutionError, hints::PreparedHints,
+};
 use record_pool::RecordReservation;
 
 type Element = <Field as aiur::field::FieldBackend>::Element;
@@ -58,6 +60,18 @@ impl Executor {
     }
   }
 
+  pub(crate) fn is_native(self) -> bool {
+    #[cfg(feature = "native")]
+    {
+      matches!(self, Self::Native(_))
+    }
+    #[cfg(not(feature = "native"))]
+    {
+      let _ = self;
+      false
+    }
+  }
+
   pub(crate) fn name(self) -> &'static str {
     match self {
       Self::Interpreter => "interpreter",
@@ -88,6 +102,30 @@ impl Executor {
       return (result, self.name());
     }
     (hints.execute_reserved(entry, args, reservation), Self::Interpreter.name())
+  }
+
+  /// Execute `entry` in untrusted Pass-1 demand mode under `reservation`, and
+  /// name the executor that ran. Uses the linked native kernel's demand mode
+  /// when available, falling back to the demand interpreter otherwise.
+  pub(crate) fn execute_demand(
+    self,
+    hints: &PreparedHints<'_, Field>,
+    entry: &str,
+    args: Vec<Element>,
+    plan: &DemandPlan,
+    reservation: &RecordReservation,
+  ) -> (Result<DemandExecution<Field>, ExecutionError>, &'static str) {
+    #[cfg(feature = "native")]
+    if let Self::Native(kernel) = self
+      && let Some(result) =
+        kernel.execute_demand(hints, entry, args.clone(), plan, reservation)
+    {
+      return (result, self.name());
+    }
+    (
+      hints.execute_demand_reserved(entry, args, plan, reservation),
+      Self::Interpreter.name(),
+    )
   }
 }
 
@@ -131,6 +169,41 @@ impl Kernel {
       Self::Aggregation => {
         run::<formal_generated::Aggregation>(hints, entry, args, reservation)
       },
+    }
+  }
+
+  fn execute_demand(
+    self,
+    hints: &PreparedHints<'_, Field>,
+    entry: &str,
+    args: Vec<Element>,
+    plan: &DemandPlan,
+    reservation: &RecordReservation,
+  ) -> Option<Result<DemandExecution<Field>, ExecutionError>> {
+    fn run<K: aiur::native::Kernel>(
+      hints: &PreparedHints<'_, Field>,
+      entry: &str,
+      args: Vec<Element>,
+      plan: &DemandPlan,
+      reservation: &RecordReservation,
+    ) -> Option<Result<DemandExecution<Field>, ExecutionError>> {
+      let native = hints.bind_native::<K>().ok()?;
+      Some(native.execute_demand_reserved(entry, args, plan, reservation))
+    }
+    match self {
+      Self::Ixvm => {
+        run::<formal_generated::Ixvm>(hints, entry, args, plan, reservation)
+      },
+      Self::Verifier => {
+        run::<formal_generated::Verifier>(hints, entry, args, plan, reservation)
+      },
+      Self::Aggregation => run::<formal_generated::Aggregation>(
+        hints,
+        entry,
+        args,
+        plan,
+        reservation,
+      ),
     }
   }
 }

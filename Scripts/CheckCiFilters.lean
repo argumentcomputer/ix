@@ -148,7 +148,7 @@ def parseCiFilters (yaml : String) : Except String (Std.HashMap String (Array St
 def projectRoots : List String :=
   ["Ix", "IxCK", "IxSharingVerify", "Aiur", "IxVM", "MultiStark", "IxVMRefinement",
    "Models", "IxSetTheoryModel", "IxKernelBridge",
-   "IxCC", "IxCCTests", "IxCCGrounding", "IxCCCorrect", "IxCCAiur",
+   "IxCC", "IxCCTests", "IxCCGrounding", "IxCCCorrect", "IxCCTranslate", "IxCCAiur",
    "Tests"]
 
 /-- Nested workspace packages whose `M.X` modules live under `M/M/X.lean`. -/
@@ -174,7 +174,7 @@ def moduleToSourcePath (modName : String) : String :=
   match parts with
   | "IxSetTheoryModel" :: _ => "Models/SetTheory/" ++ rel
   | "IxKernelBridge" :: _ => "Models/KernelBridge/" ++ rel
-  | "IxCCTests" :: _ | "IxCCGrounding" :: _ | "IxCCCorrect" :: _ => "IxCC/" ++ rel
+  | "IxCCTests" :: _ | "IxCCGrounding" :: _ | "IxCCCorrect" :: _ | "IxCCTranslate" :: _ => "IxCC/" ++ rel
   | "IxCCAiur" :: "Compression" :: _ => rel
   | "IxCCAiur" :: "Examples" :: _ => rel
   | "IxCCAiur" :: _ => "IxCCAiur/" ++ rel
@@ -327,6 +327,7 @@ def selfCheck : IO Unit := do
     ("IxCCTests.Recheck.Artifacts.Gcd", "IxCC/IxCCTests/Recheck/Artifacts/Gcd.lean"),
     ("IxCCGrounding.Fence", "IxCC/IxCCGrounding/Fence.lean"),
     ("IxCCCorrect.Fence", "IxCC/IxCCCorrect/Fence.lean"),
+    ("IxCCTranslate.Core", "IxCC/IxCCTranslate/Core.lean"),
     ("IxCCAiur.Audit", "IxCCAiur/IxCCAiur/Audit.lean"),
     ("IxCCAiur.IxVM.Soundness", "IxCCAiur/IxCCAiur/IxVM/Soundness.lean"),
     ("IxCCAiur.IxVM.Fixtures", "IxCCAiur/IxCCAiur/IxVM/Fixtures.lean"),
@@ -453,10 +454,15 @@ def requiredFilterCoverage : Array (String × String) := #[
   ("IxCCAiur/IxCCAiur/IxVM/Soundness.lean", "ixcc-aiur"),
   ("IxCCAiur/IxCCAiur/IxVM/EvalSound.lean", "ixcc-aiur"),
   ("IxCCAiur/IxCCAiur/IxVM/PrimEqnsBridge.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/IxVM/WireLift.lean", "ixcc-aiur"),
   ("IxCCAiur/IxCCAiur/IxVM/RuntimeAudit.lean", "ixcc-aiur"),
   ("IxCCAiur/IxCCAiur/IxVM/Fixtures.lean", "ixcc-aiur"),
   ("IxCCAiur/IxCCAiur/FirPassCompose.lean", "ixcc-aiur"),
   ("IxCCAiur/IxCCAiur/InlineFuseCheck.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/InlineFuseDriverBridge.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/BoundSound.lean", "ixcc-aiur"),
+  ("IxCC/IxCC/Recheck/Proof/StructuredFront.lean", "ixcc"),
+  ("IxCC/IxCC/Recheck/Proof/StructuredFront.lean", "ixcc-aiur"),
   ("IxCCAiur/IxCCAiur/TypedWordBackward.lean", "ixcc-aiur"),
   ("IxCCAiur/IxCCAiur/IxonSchedule.lean", "ixcc-aiur"),
   ("IxCCAiur/IxCCAiur/FuelErase.lean", "ixcc-aiur"),
@@ -482,6 +488,7 @@ def requiredFilterCoverage : Array (String × String) := #[
   ("IxCK/Kernel/Audit/IndexedAudit.lean", "kernel"),
   ("IxCK/Kernel/Audit/TrieAudit.lean", "kernel"),
   ("IxCK/Kernel/Audit/FinalAudit.lean", "kernel"),
+  ("IxCK/Kernel/Audit/DeclWeakenAudit.lean", "kernel"),
   ("IxCK/Kernel/Binding/Audit.lean", "kernel"),
   ("IxCK/Kernel/Binding/BitVecEqns.lean", "kernel"),
   ("IxCK/Kernel/Binding/BitVecEqns.lean", "ixcc-aiur"),
@@ -489,12 +496,18 @@ def requiredFilterCoverage : Array (String × String) := #[
   ("IxCK/Kernel/Checker/EqFast.lean", "ixcc-aiur"),
   ("IxCK/Kernel/Checker/SubstFast.lean", "kernel"),
   ("IxCK/Kernel/Checker/SubstFast.lean", "ixcc-aiur"),
+  ("IxCK/Kernel/Checker/CoreHelpers.lean", "kernel"),
+  ("IxCK/Kernel/Checker/CoreHelpers.lean", "ixcc-aiur"),
+  ("IxCK/Kernel/Checker/PrimOps.lean", "kernel"),
+  ("IxCK/Kernel/Checker/PrimOps.lean", "ixcc-aiur"),
   ("IxCK/Kernel/Checker/CoreFinal.lean", "kernel"),
   ("IxCK/Kernel/Checker/CoreFinal.lean", "ixcc-aiur"),
   ("IxCK/Kernel/Checker/FinalCheck.lean", "kernel"),
   ("IxCK/Kernel/Checker/FinalCheck.lean", "ixcc-aiur"),
   ("IxCK/Kernel/Checker/TrieCheck.lean", "kernel"),
   ("IxCK/Kernel/Checker/TrieCheck.lean", "ixcc-aiur"),
+  ("IxCK/Kernel/Rules/PrimEqn.lean", "kernel"),
+  ("IxCK/Kernel/Verify/PrimOps.lean", "kernel"),
   ("IxCK/Kernel/Env/FinalEnv.lean", "kernel"),
   ("IxCK/Kernel/Env/FinalEnv.lean", "ixcc-aiur"),
   ("IxCK/Kernel/Env/KeyTrie.lean", "kernel"),
@@ -529,6 +542,7 @@ def transitiveImportChecks : Array (String × String × Array String) := #[
     "IxCK.Kernel.Audit.IndexedAudit",
     "IxCK.Kernel.Audit.TrieAudit",
     "IxCK.Kernel.Audit.FinalAudit",
+    "IxCK.Kernel.Audit.DeclWeakenAudit",
     "IxCK.Kernel.Binding.Audit",
     "IxCK.Kernel.Admission.Audit",
     "Ix.Ixon.Authenticated.Audit",
@@ -583,8 +597,11 @@ def transitiveImportChecks : Array (String × String × Array String) := #[
     "IxCC",
     "IxCC.Recheck.RunFir",
     "IxCC.Recheck.Proof.RunFir",
+    "IxCC.Recheck.Proof.StructuredFront",
     "IxCCGrounding.Fence",
     "IxCCCorrect.Fence",
+    "IxCCTranslate",
+    "IxCCTranslate.Tools.DumpMain",
     "IxCCTests.Recheck.Audit"]),
   ("ixcc-aiur transitive closure", "ixcc-aiur", #[
     "IxCCAiur",
@@ -592,11 +609,18 @@ def transitiveImportChecks : Array (String × String × Array String) := #[
     "IxCCAiur.IxVM.Soundness",
     "IxCCAiur.IxVM.EvalSound",
     "IxCCAiur.IxVM.PrimEqnsBridge",
+    "IxCCAiur.IxVM.WireLift",
     "IxCCAiur.IxVM.Fixtures",
     "IxCCAiur.IxVM.RuntimeAudit",
     "IxCCAiur.IxVM.Schedule",
+    "IxCCAiur.Translate.Front",
+    "IxCCAiur.Translate.Tool",
+    "IxCCAiur.Translate.CheckSlice",
+    "IxCCAiur.Translate.Slice.Root",
     "IxCCAiur.FirPassCompose",
     "IxCCAiur.InlineFuseCheck",
+    "IxCCAiur.InlineFuseDriverBridge",
+    "IxCCAiur.BoundSound",
     "IxCCAiur.TypedWordBackward",
     "IxCCAiur.FuelErase",
     "IxCCAiur.DeadFieldErase",

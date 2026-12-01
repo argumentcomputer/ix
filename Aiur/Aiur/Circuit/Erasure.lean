@@ -750,4 +750,57 @@ theorem derives_iff (source : System F) (compatible : Compatible source)
     Derives source (typedROM source rom) root ↔ Derives (system source) (rawROM rom) (message source root) :=
   ⟨derives_forward source compatible separated, derives_backward source compatible separated signed⟩
 
+/-- Height-preserving backward transport of a physical derivation through type erasure. -/
+theorem derives_bounded_backward (source : System F) (compatible : Compatible source)
+    (separated : ∀ claim, source.MapClaim claim → source.findChip? claim.channel = none)
+    {rom : WidthROM F} {bound : Nat} {root : Message F} (signed : Signed source root)
+    (derived : DerivesBounded (system source) (rawROM rom) bound (message source root)) :
+    DerivesBounded source (typedROM source rom) bound root := by
+  obtain ⟨tree, hbound⟩ := derived
+  have lift {m : Message F} (tree : Derivation (system source) (rawROM rom) m) :
+      ∀ claim, Signed source claim → message source claim = m →
+        DerivesBounded source (typedROM source rom) tree.height claim := by
+    refine Derivation.rec
+      (motive_1 := fun m t => ∀ claim, Signed source claim → message source claim = m →
+        DerivesBounded source (typedROM source rom) t.height claim)
+      (motive_2 := fun messages ts => ∀ m ∈ messages, ∀ claim, Signed source claim →
+        message source claim = m → DerivesBounded source (typedROM source rom) ts.height claim)
+      ?_ ?_ ?_ ?_ tree
+    · intro next row found valid children ih claim signed same
+      rw [system_findChip] at found
+      obtain ⟨original, originalFound, rfl⟩ := Option.map_eq_some_iff.mp found
+      have names : claim.channel = original.name := by
+        simpa [Chip.receive, chip] using congrArg Message.channel same
+      have foundClaim : source.findChip? claim.channel = some original := by
+        rw [names, System.findChip_name originalFound]; exact originalFound
+      have sameFlat : flatten claim = flatten (original.receive row) := by
+        simpa only [message, dynamic, foundClaim, Option.isSome_some, ↓reduceIte, chip_receive] using same
+      have equal : claim = original.receive row :=
+        flatten_injective ((signed original foundClaim).trans (receive_shape original row).symm) sameFlat
+      rw [equal]
+      have premBounded : ∀ required ∈ original.premises row,
+          DerivesBounded source (typedROM source rom) children.height required := by
+        intro required member
+        apply ih (message source required) ?_ required
+          (premise_signed source compatible (List.mem_of_find?_eq_some originalFound) row member) rfl
+        rw [chip_premises]
+        exact List.mem_map.mpr ⟨required, member, rfl⟩
+      obtain ⟨forest, hforest⟩ := derivations_bounded_iff.mpr premBounded
+      exact ⟨.node original row originalFound
+        ((chip_validRow source compatible (List.mem_of_find?_eq_some originalFound) rom row).mp valid)
+        forest, Nat.add_le_add_right hforest 1⟩
+    · intro m member claim _ same
+      have names : claim.channel = m.channel := by simpa using congrArg Message.channel same
+      have fixed : message source claim = claim := by
+        simp [message, dynamic, names, separated m member]
+      rw [fixed] at same
+      cases same
+      exact ⟨.table member, Nat.zero_le _⟩
+    · simp
+    · intro _ _ _ _ headIH tailIH m member claim signed same
+      rcases List.mem_cons.mp member with rfl | member
+      · exact (headIH claim signed same).mono (Nat.le_max_left _ _)
+      · exact (tailIH m member claim signed same).mono (Nat.le_max_right _ _)
+  exact (lift tree root signed rfl).mono hbound
+
 end Aiur.Circuit.Erasure

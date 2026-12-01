@@ -19,7 +19,8 @@ use aiur::{
   trace::{
     TraceArtifact, TracePlan,
     stark::{
-      Backend, CircuitWireStats, Parameters, VerifyingKey, planning::Options,
+      Backend, CircuitWireStats, LookupGroupPolicy, Parameters, VerifyingKey,
+      fri_opening_bytes, planning::Options,
     },
   },
 };
@@ -63,6 +64,8 @@ const USAGE: &str = "usage: ix-prover fft-compare COMPILED.ixa HANDWRITTEN.ixa \
   [--shard-range LO..HI] [--sample-stride K] [--drill-shard ID]... \
   [--drill-only] [--drill-block-rss-cap G] [--drill-top N] \
   [--no-names] [--jobs J] [--assume-binding] [--no-lazy-assumed] \
+  [--no-fast-demand] [--verify-fast-demand] \
+  [--lookup-group-policy fft|fri] \
   [--prove-sample K] [--top N] [--dump-vk-overflow] [--continue-on-error] \
   [--dump-profile PATH] [--dump-lazy-assumed PATH] \
   [--markdown-out PATH] [--report-out PATH]";
@@ -94,6 +97,9 @@ struct FftCompareConfig {
   jobs: Option<usize>,
   assume_binding: bool,
   lazy_assumed: bool,
+  fast_demand: bool,
+  verify_fast_demand: bool,
+  lookup_group_policy: LookupGroupPolicy,
   prove_sample: usize,
   top: usize,
   dump_vk_overflow: bool,
@@ -157,6 +163,10 @@ fn parse_config(
   let mut jobs = None;
   let mut assume_binding = false;
   let mut lazy_assumed = true;
+  let mut fast_demand = crate::lazy_assumed::fast_demand_enabled();
+  let mut verify_fast_demand =
+    crate::lazy_assumed::verify_fast_demand_enabled();
+  let mut lookup_group_policy = LookupGroupPolicy::FftDominance;
   let mut prove_sample = 0usize;
   let mut top = 15usize;
   let mut dump_vk_overflow = false;
@@ -266,6 +276,14 @@ fn parse_config(
       },
       "--assume-binding" => assume_binding = true,
       "--no-lazy-assumed" => lazy_assumed = false,
+      "--no-fast-demand" => fast_demand = false,
+      "--verify-fast-demand" => verify_fast_demand = true,
+      "--lookup-group-policy" => {
+        let s = raw
+          .next()
+          .ok_or("--lookup-group-policy requires \"fft\" or \"fri\"")?;
+        lookup_group_policy = LookupGroupPolicy::parse(&s)?;
+      },
       "--prove-sample" => {
         let s = raw.next().ok_or("--prove-sample requires an integer >= 0")?;
         prove_sample = s
@@ -312,6 +330,12 @@ fn parse_config(
       "--dump-lazy-assumed cannot be combined with --no-lazy-assumed".into(),
     );
   }
+  if verify_fast_demand && (!lazy_assumed || !fast_demand) {
+    return Err(
+      "--verify-fast-demand requires lazy_assumed and fast_demand to be enabled"
+        .into(),
+    );
+  }
   if drill_only && drill_shards.is_empty() {
     return Err("--drill-only requires at least one --drill-shard ID".into());
   }
@@ -336,6 +360,9 @@ fn parse_config(
     jobs,
     assume_binding,
     lazy_assumed,
+    fast_demand,
+    verify_fast_demand,
+    lookup_group_policy,
     prove_sample,
     top,
     dump_vk_overflow,
@@ -1037,6 +1064,8 @@ struct CompiledCtx<'a, 'b, 'c> {
   backend: &'a Backend<'b, 'c, NativeField<Val>>,
   shared_advice: Option<&'a PreparedAdviceProgram<NativeField<Val>>>,
   locator: Option<&'a crate::lazy_assumed::FinalTrieLocator>,
+  fast_demand: bool,
+  verify_fast_demand: bool,
   budget_bytes: Option<usize>,
   advice: &'a aiur::library::advice::Advice<NativeField<Val>>,
   args: &'a [Val],
@@ -1073,6 +1102,35 @@ fn execute_hints_with_budget(
       })
     },
     None => hints.execute(IXVM_ENTRY, args).map_err(|err| err.to_string()),
+  }
+}
+
+fn execute_demand_with_budget(
+  hints: &aiur::hints::PreparedHints<'_, NativeField<Val>>,
+  args: Vec<Val>,
+  plan: &aiur::DemandPlan,
+  budget_bytes: Option<usize>,
+) -> Result<aiur::DemandExecution<NativeField<Val>>, String> {
+  match budget_bytes {
+    Some(cap_bytes) => {
+      let pool = record_pool::RecordPool::new(cap_bytes, 16 << 20);
+      let reservation = pool
+        .try_admit()
+        .map_err(|e| format!("record pool admission error: {e}"))?
+        .ok_or_else(|| "record pool refused admission".to_owned())?;
+      hints
+        .execute_demand_reserved(IXVM_ENTRY, args, plan, &reservation)
+        .map_err(|err| {
+          if err.resource.is_some() {
+            format!("OOM / budget exceeded (>{:.1} GiB): {err}", gib(cap_bytes))
+          } else {
+            err.to_string()
+          }
+        })
+    },
+    None => hints
+      .execute_demand(IXVM_ENTRY, args, plan)
+      .map_err(|err| err.to_string()),
   }
 }
 
@@ -1176,56 +1234,195 @@ fn run_compiled_shard(
       comp_ctx.shard_id
     )
   })?;
-  let t_demand = Instant::now();
-  let eager_res = execute_hints_with_budget(
-    &eager_hints,
-    comp_ctx.args.to_vec(),
-    comp_ctx.budget_bytes,
-  );
-  let demand_exec_ms = t_demand.elapsed().as_secs_f64() * 1_000.0;
-  let eager_rec = match eager_res {
-    Ok(rec) if rec.output.is_empty() => rec,
-    Ok(rec) => {
-      drop(rec);
-      drop(eager_hints);
+  let (extracted, demand_exec_ms) = if comp_ctx.fast_demand {
+    let t_demand = Instant::now();
+    let demand_res = execute_demand_with_budget(
+      &eager_hints,
+      comp_ctx.args.to_vec(),
+      locator.demand_plan(),
+      comp_ctx.budget_bytes,
+    );
+    let demand_exec_ms = t_demand.elapsed().as_secs_f64() * 1_000.0;
+    let demand_rec = match demand_res {
+      Ok(rec) if rec.output.is_empty() => rec,
+      Ok(rec) => {
+        drop(rec);
+        drop(eager_hints);
+        release_host_memory();
+        return Ok((
+          CompiledExecResult {
+            outcome: Err(
+              "compiled verifier returned non-empty output (fast demand pass)"
+                .to_owned(),
+            ),
+            demand_exec_ms,
+            lean_exec_ms: 0.0,
+            exec_ms: demand_exec_ms,
+            ch2_constants: eager_obs.len(),
+          },
+          Vec::new(),
+        ));
+      },
+      Err(err) => {
+        drop(eager_hints);
+        release_host_memory();
+        return Ok((
+          CompiledExecResult {
+            outcome: Err(err),
+            demand_exec_ms,
+            lean_exec_ms: 0.0,
+            exec_ms: demand_exec_ms,
+            ch2_constants: eager_obs.len(),
+          },
+          Vec::new(),
+        ));
+      },
+    };
+    let fast_extracted = locator.extract_needed_assumed_demand(
+      comp_ctx.program.field(),
+      env,
+      &pre.roles,
+      owned,
+      &demand_rec,
+    );
+    if crate::lazy_assumed::demand_stats_enabled() {
+      let s = &demand_rec.stats;
+      let rom_w3 = demand_rec
+        .memory
+        .width_counts()
+        .find_map(|(w, c)| (w == 3).then_some(c))
+        .unwrap_or(0);
+      let rom_total: usize =
+        demand_rec.memory.width_counts().map(|(_, c)| c).sum();
+      eprintln!(
+        "[fast-demand] shard {}: demand={demand_exec_ms:.1}ms ins={} intercept_hits={} fallbacks={} evicted={} rom_w3={} rom_total={}",
+        comp_ctx.shard_id,
+        demand_rec.instructions,
+        s.intercept_hits,
+        s.intercept_fallbacks,
+        s.evicted_tables,
+        rom_w3,
+        rom_total,
+      );
+      if !s.fn_steps.is_empty() {
+        let mut ranked: Vec<(usize, u64, u64)> = s
+          .fn_steps
+          .iter()
+          .enumerate()
+          .filter(|&(_, &steps)| steps > 0)
+          .map(|(id, &steps)| (id, steps, s.fn_calls[id]))
+          .collect();
+        ranked.sort_unstable_by_key(|r| std::cmp::Reverse(r.1));
+        let total_steps: u64 = ranked.iter().map(|&(_, st, _)| st).sum();
+        let funcs = &comp_ctx.program.program().functions;
+        for (rank, &(id, steps, calls)) in ranked.iter().take(20).enumerate() {
+          #[allow(clippy::cast_precision_loss)]
+          let pct = if total_steps > 0 {
+            (steps as f64) * 100.0 / (total_steps as f64)
+          } else {
+            0.0
+          };
+          eprintln!(
+            "  #{:02} {:>5.1}% steps={:>11} calls={:>9} fn={}",
+            rank + 1,
+            pct,
+            steps,
+            calls,
+            funcs[id].name,
+          );
+        }
+      }
+    }
+    drop(demand_rec);
+    release_host_memory();
+
+    if comp_ctx.verify_fast_demand {
+      let eager_rec = execute_hints_with_budget(
+        &eager_hints,
+        comp_ctx.args.to_vec(),
+        comp_ctx.budget_bytes,
+      )
+      .map_err(|err| {
+        format!(
+          "shard {}: --verify-fast-demand eager pass failed: {err}",
+          comp_ctx.shard_id
+        )
+      })?;
+      if !eager_rec.output.is_empty() {
+        return Err(format!(
+          "shard {}: --verify-fast-demand eager pass returned non-empty output",
+          comp_ctx.shard_id
+        ));
+      }
+      let eager_extracted = locator.extract_needed_assumed(
+        comp_ctx.program.field(),
+        env,
+        &pre.roles,
+        owned,
+        &eager_rec,
+      );
+      drop(eager_rec);
       release_host_memory();
-      return Ok((
-        CompiledExecResult {
-          outcome: Err(
-            "compiled verifier returned non-empty output (demand pass)"
-              .to_owned(),
-          ),
-          demand_exec_ms,
-          lean_exec_ms: 0.0,
-          exec_ms: demand_exec_ms,
-          ch2_constants: eager_obs.len(),
-        },
-        Vec::new(),
-      ));
-    },
-    Err(err) => {
-      drop(eager_hints);
-      release_host_memory();
-      return Ok((
-        CompiledExecResult {
-          outcome: Err(err),
-          demand_exec_ms,
-          lean_exec_ms: 0.0,
-          exec_ms: demand_exec_ms,
-          ch2_constants: eager_obs.len(),
-        },
-        Vec::new(),
-      ));
-    },
+      crate::lazy_assumed::verify_demand_parity(
+        &fast_extracted,
+        &eager_extracted,
+      )
+      .map_err(|err| format!("shard {}: {err}", comp_ctx.shard_id))?;
+    }
+    (fast_extracted, demand_exec_ms)
+  } else {
+    let t_demand = Instant::now();
+    let eager_res = execute_hints_with_budget(
+      &eager_hints,
+      comp_ctx.args.to_vec(),
+      comp_ctx.budget_bytes,
+    );
+    let demand_exec_ms = t_demand.elapsed().as_secs_f64() * 1_000.0;
+    let eager_rec = match eager_res {
+      Ok(rec) if rec.output.is_empty() => rec,
+      Ok(rec) => {
+        drop(rec);
+        drop(eager_hints);
+        release_host_memory();
+        return Ok((
+          CompiledExecResult {
+            outcome: Err(
+              "compiled verifier returned non-empty output (demand pass)"
+                .to_owned(),
+            ),
+            demand_exec_ms,
+            lean_exec_ms: 0.0,
+            exec_ms: demand_exec_ms,
+            ch2_constants: eager_obs.len(),
+          },
+          Vec::new(),
+        ));
+      },
+      Err(err) => {
+        drop(eager_hints);
+        release_host_memory();
+        return Ok((
+          CompiledExecResult {
+            outcome: Err(err),
+            demand_exec_ms,
+            lean_exec_ms: 0.0,
+            exec_ms: demand_exec_ms,
+            ch2_constants: eager_obs.len(),
+          },
+          Vec::new(),
+        ));
+      },
+    };
+    let eager_extracted = locator.extract_needed_assumed(
+      comp_ctx.program.field(),
+      env,
+      &pre.roles,
+      owned,
+      &eager_rec,
+    );
+    drop(eager_rec);
+    (eager_extracted, demand_exec_ms)
   };
-  let extracted = locator.extract_needed_assumed(
-    comp_ctx.program.field(),
-    env,
-    &pre.roles,
-    owned,
-    &eager_rec,
-  );
-  drop(eager_rec);
   drop(eager_hints);
   release_host_memory();
 
@@ -1257,6 +1454,8 @@ fn execute_shard(
   names: &NameIndex,
   task: &ShardTask,
   lazy_assumed: bool,
+  fast_demand: bool,
+  verify_fast_demand: bool,
   continue_on_error: bool,
   collect_fn_rows: bool,
   collect_lazy_cache: bool,
@@ -1334,6 +1533,8 @@ fn execute_shard(
     backend: compiled_backend,
     shared_advice: compiled_advice,
     locator: compiled_locator,
+    fast_demand,
+    verify_fast_demand,
     budget_bytes: None,
     advice: &advice,
     args: &args,
@@ -1410,6 +1611,8 @@ fn execute_drill_block(
   shard_id: u32,
   block: &Address,
   lazy_assumed: bool,
+  fast_demand: bool,
+  verify_fast_demand: bool,
   drill_block_budget_bytes: Option<usize>,
   compiled_prog: &CheckedProgram<NativeField<Val>>,
   compiled_backend: &Backend<'_, '_, NativeField<Val>>,
@@ -1489,6 +1692,8 @@ fn execute_drill_block(
     backend: compiled_backend,
     shared_advice: compiled_advice,
     locator: compiled_locator,
+    fast_demand,
+    verify_fast_demand,
     budget_bytes: drill_block_budget_bytes,
     advice: &advice,
     args: &args,
@@ -1568,6 +1773,8 @@ fn run_drill_shard(
   shard_id: u32,
   blocks: &[Address],
   lazy_assumed: bool,
+  fast_demand: bool,
+  verify_fast_demand: bool,
   drill_block_budget_bytes: Option<usize>,
   compiled_prog: &CheckedProgram<NativeField<Val>>,
   compiled_backend: &Backend<'_, '_, NativeField<Val>>,
@@ -1582,7 +1789,7 @@ fn run_drill_shard(
   let cap_note = drill_block_budget_bytes
     .map_or_else(String::new, |b| format!(", block_rss_cap={:.1}G", gib(b)));
   eprintln!(
-    "[fft-compare] drilling shard {shard_id}: {total_blocks} block(s) (lazy_assumed={lazy_assumed}{cap_note})..."
+    "[fft-compare] drilling shard {shard_id}: {total_blocks} block(s) (lazy_assumed={lazy_assumed}, fast_demand={fast_demand}{cap_note})..."
   );
   let run_one = |block: &Address| {
     let res = execute_drill_block(
@@ -1592,6 +1799,8 @@ fn run_drill_shard(
       shard_id,
       block,
       lazy_assumed,
+      fast_demand,
+      verify_fast_demand,
       drill_block_budget_bytes,
       compiled_prog,
       compiled_backend,
@@ -3270,8 +3479,64 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
   let hand_plan =
     TracePlan::new(&handwritten.program, handwritten.trace.clone())?;
   let params = Parameters::default();
-  let compiled_stats_backend = Backend::for_statistics(&compiled_plan, params)?;
-  let hand_stats_backend = Backend::for_statistics(&hand_plan, params)?;
+  let compiled_stats_backend = Backend::for_statistics_with_lookup_group_policy(
+    &compiled_plan,
+    params,
+    cfg.lookup_group_policy,
+  )?;
+  let hand_stats_backend = Backend::for_statistics_with_lookup_group_policy(
+    &hand_plan,
+    params,
+    cfg.lookup_group_policy,
+  )?;
+  let lookup_group_summary = |backend: &Backend<'_, '_, NativeField<Val>>| {
+    let stats = backend.statistics();
+    let mut stage2_cols = 0usize;
+    let mut quotient_cols = 0usize;
+    let mut q4_circuits = 0usize;
+    let mut fri_bytes = 0u128;
+    for c in &stats {
+      stage2_cols += c.stage2_width;
+      quotient_cols += c.quotient_degree * 3;
+      if c.quotient_degree >= 4 {
+        q4_circuits += 1;
+      }
+      fri_bytes = fri_bytes.saturating_add(
+        fri_opening_bytes(
+          c.stage2_width,
+          c.quotient_degree,
+          3,
+          false,
+          params.num_queries,
+        )
+        .unwrap_or(0),
+      );
+    }
+    json!({
+      "circuits": stats.len(),
+      "q4_circuits": q4_circuits,
+      "stage2_cols": stage2_cols,
+      "quotient_cols": quotient_cols,
+      "opened_s2_q_cols": stage2_cols + quotient_cols,
+      "fri_opening_bytes_all_circuits": u64::try_from(fri_bytes).unwrap_or(u64::MAX),
+    })
+  };
+  let comp_lg_summary = lookup_group_summary(&compiled_stats_backend);
+  let hand_lg_summary = lookup_group_summary(&hand_stats_backend);
+  eprintln!(
+    "[fft-compare] lookup-group policy={}: compiled s2={} q={} opened={} (q4={}, fri={} B) | hand s2={} q={} opened={} (q4={}, fri={} B)",
+    cfg.lookup_group_policy.as_str(),
+    comp_lg_summary["stage2_cols"],
+    comp_lg_summary["quotient_cols"],
+    comp_lg_summary["opened_s2_q_cols"],
+    comp_lg_summary["q4_circuits"],
+    comp_lg_summary["fri_opening_bytes_all_circuits"],
+    hand_lg_summary["stage2_cols"],
+    hand_lg_summary["quotient_cols"],
+    hand_lg_summary["opened_s2_q_cols"],
+    hand_lg_summary["q4_circuits"],
+    hand_lg_summary["fri_opening_bytes_all_circuits"],
+  );
 
   let vk_audit = if cfg.dump_vk_overflow {
     let comp_vk = audit_vk_wire_limits(&compiled_stats_backend, cfg.top);
@@ -3357,10 +3622,24 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
       &compiled.program,
     ) {
       Ok(loc) => {
+        let plan = loc.demand_plan();
         eprintln!(
-          "[fft-compare] self-contained Channel-8 demand locator: enabled ({} KeyTrie handle(s); zero hand-written IxVM dependency)",
-          loc.handle_count()
+          "[fft-compare] self-contained Channel-8 demand locator: enabled ({} KeyTrie handle(s), fast_demand={}, verify_fast_demand={}, intercepts={}, static_no_memo={}, retained_reach={}; zero hand-written IxVM dependency)",
+          loc.handle_count(),
+          cfg.fast_demand,
+          cfg.verify_fast_demand,
+          plan.intercept_count(),
+          plan.static_no_memo_count(),
+          plan.retained_reach_count(),
         );
+        if crate::lazy_assumed::demand_stats_enabled() {
+          let names = plan.intercept_names(&compiled.program);
+          eprintln!(
+            "[fft-compare] fast-demand matched intercepts ({}): {}",
+            names.len(),
+            names.join(", ")
+          );
+        }
         Some(loc)
       },
       Err(reason) => {
@@ -3442,6 +3721,8 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
               &names,
               task,
               cfg.lazy_assumed,
+              cfg.fast_demand,
+              cfg.verify_fast_demand,
               allow_err,
               collect_fn_rows,
               collect_lazy_cache,
@@ -3533,6 +3814,8 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
           *drill_id,
           blocks,
           cfg.lazy_assumed,
+          cfg.fast_demand,
+          cfg.verify_fast_demand,
           cfg.drill_block_budget_bytes,
           &compiled.program,
           &compiled_stats_backend,
@@ -3617,9 +3900,19 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
       sample_positions.len()
     );
     let comp_prove_backend =
-      Backend::for_batch_on_device(&compiled_plan, params, options.device)?;
+      Backend::for_batch_on_device_with_lookup_group_policy(
+        &compiled_plan,
+        params,
+        options.device,
+        cfg.lookup_group_policy,
+      )?;
     let hand_prove_backend =
-      Backend::for_batch_on_device(&hand_plan, params, options.device)?;
+      Backend::for_batch_on_device_with_lookup_group_policy(
+        &hand_plan,
+        params,
+        options.device,
+        cfg.lookup_group_policy,
+      )?;
 
     let mut samples = Vec::with_capacity(sample_positions.len());
     let mut sum_comp_prove_ms = 0.0f64;
@@ -3655,29 +3948,88 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
           None,
           None,
         )?;
-        let t_demand = Instant::now();
-        let eager_rec =
-          eager_hints.execute(IXVM_ENTRY, args.clone()).map_err(|e| {
-            format!(
-              "shard {}: compiled demand pass failed: {e}",
+        let (extracted, demand_ms) = if cfg.fast_demand {
+          let t_demand = Instant::now();
+          let demand_rec = eager_hints
+            .execute_demand(IXVM_ENTRY, args.clone(), locator.demand_plan())
+            .map_err(|e| {
+              format!(
+                "shard {}: compiled fast demand pass failed: {e}",
+                row.shard_id
+              )
+            })?;
+          let demand_ms = t_demand.elapsed().as_secs_f64() * 1_000.0;
+          if !demand_rec.output.is_empty() {
+            return Err(format!(
+              "shard {}: compiled fast demand pass returned non-empty output",
               row.shard_id
+            ));
+          }
+          let fast_extracted = locator.extract_needed_assumed_demand(
+            compiled.program.field(),
+            env.env(),
+            &pre.roles,
+            &owned,
+            &demand_rec,
+          );
+          drop(demand_rec);
+          release_host_memory();
+          if cfg.verify_fast_demand {
+            let eager_rec =
+              eager_hints.execute(IXVM_ENTRY, args.clone()).map_err(|e| {
+                format!(
+                  "shard {}: --verify-fast-demand eager pass failed: {e}",
+                  row.shard_id
+                )
+              })?;
+            if !eager_rec.output.is_empty() {
+              return Err(format!(
+                "shard {}: --verify-fast-demand eager pass returned non-empty output",
+                row.shard_id
+              ));
+            }
+            let eager_extracted = locator.extract_needed_assumed(
+              compiled.program.field(),
+              env.env(),
+              &pre.roles,
+              &owned,
+              &eager_rec,
+            );
+            drop(eager_rec);
+            release_host_memory();
+            crate::lazy_assumed::verify_demand_parity(
+              &fast_extracted,
+              &eager_extracted,
             )
-          })?;
-        let demand_ms = t_demand.elapsed().as_secs_f64() * 1_000.0;
-        if !eager_rec.output.is_empty() {
-          return Err(format!(
-            "shard {}: compiled demand pass returned non-empty output",
-            row.shard_id
-          ));
-        }
-        let extracted = locator.extract_needed_assumed(
-          compiled.program.field(),
-          env.env(),
-          &pre.roles,
-          &owned,
-          &eager_rec,
-        );
-        drop(eager_rec);
+            .map_err(|e| format!("shard {}: {e}", row.shard_id))?;
+          }
+          (fast_extracted, demand_ms)
+        } else {
+          let t_demand = Instant::now();
+          let eager_rec =
+            eager_hints.execute(IXVM_ENTRY, args.clone()).map_err(|e| {
+              format!(
+                "shard {}: compiled demand pass failed: {e}",
+                row.shard_id
+              )
+            })?;
+          let demand_ms = t_demand.elapsed().as_secs_f64() * 1_000.0;
+          if !eager_rec.output.is_empty() {
+            return Err(format!(
+              "shard {}: compiled demand pass returned non-empty output",
+              row.shard_id
+            ));
+          }
+          let extracted = locator.extract_needed_assumed(
+            compiled.program.field(),
+            env.env(),
+            &pre.roles,
+            &owned,
+            &eager_rec,
+          );
+          drop(eager_rec);
+          (extracted, demand_ms)
+        };
         drop(eager_hints);
         release_host_memory();
         (Some(Arc::new(extracted.needed)), demand_ms)
@@ -3875,6 +4227,19 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
     report.insert("models".into(), json!(models_json));
     report.insert("assume_binding".into(), json!(cfg.assume_binding));
     report.insert("lazy_assumed".into(), json!(cfg.lazy_assumed));
+    report.insert("fast_demand".into(), json!(cfg.fast_demand));
+    report.insert("verify_fast_demand".into(), json!(cfg.verify_fast_demand));
+    report.insert(
+      "lookup_group_policy".into(),
+      json!(cfg.lookup_group_policy.as_str()),
+    );
+    report.insert(
+      "lookup_group_summary".into(),
+      json!({
+        "compiled": comp_lg_summary,
+        "handwritten": hand_lg_summary,
+      }),
+    );
     report.insert("total_env_constants".into(), json!(total_env_constants));
     report.insert("shards_selected".into(), json!(shards_selected));
     report.insert(
@@ -4027,6 +4392,68 @@ mod tests {
     )
     .unwrap();
     assert!(!cfg_no_lazy.lazy_assumed);
+    assert!(!cfg_no_lazy.verify_fast_demand);
+    let cfg_no_fast = parse_config(
+      ["comp.ixa", "hand.ixa", "--ixe", "initstd.ixe", "--no-fast-demand"]
+        .into_iter()
+        .map(str::to_owned),
+    )
+    .unwrap();
+    assert!(cfg_no_fast.lazy_assumed);
+    assert!(!cfg_no_fast.fast_demand);
+    let cfg_verify = parse_config(
+      ["comp.ixa", "hand.ixa", "--ixe", "initstd.ixe", "--verify-fast-demand"]
+        .into_iter()
+        .map(str::to_owned),
+    )
+    .unwrap();
+    assert!(cfg_verify.fast_demand);
+    assert!(cfg_verify.verify_fast_demand);
+    assert_eq!(cfg_verify.lookup_group_policy, LookupGroupPolicy::FftDominance);
+    let cfg_fri = parse_config(
+      [
+        "comp.ixa",
+        "hand.ixa",
+        "--ixe",
+        "initstd.ixe",
+        "--lookup-group-policy",
+        "fri",
+      ]
+      .into_iter()
+      .map(str::to_owned),
+    )
+    .unwrap();
+    assert_eq!(cfg_fri.lookup_group_policy, LookupGroupPolicy::FriAware);
+    assert!(
+      parse_config(
+        [
+          "comp.ixa",
+          "hand.ixa",
+          "--ixe",
+          "initstd.ixe",
+          "--lookup-group-policy",
+          "invalid",
+        ]
+        .into_iter()
+        .map(str::to_owned),
+      )
+      .is_err()
+    );
+    assert!(
+      parse_config(
+        [
+          "comp.ixa",
+          "hand.ixa",
+          "--ixe",
+          "initstd.ixe",
+          "--no-fast-demand",
+          "--verify-fast-demand",
+        ]
+        .into_iter()
+        .map(str::to_owned),
+      )
+      .is_err()
+    );
     assert!(!cfg_no_lazy.drill_only);
     assert_eq!(cfg_no_lazy.drill_block_budget_bytes, None);
     assert!(cfg_no_lazy.load_names);

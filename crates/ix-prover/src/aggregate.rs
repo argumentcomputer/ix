@@ -11,9 +11,10 @@ use std::{
   hash::Hash,
   path::{Path, PathBuf},
   sync::{
-    Arc, Mutex,
+    Arc, Mutex, OnceLock, PoisonError,
     atomic::{AtomicUsize, Ordering},
   },
+  thread::{self, JoinHandle},
   time::Instant,
 };
 
@@ -567,12 +568,170 @@ pub enum LaneResult {
   Claims(Vec<(u32, Address)>),
 }
 
+enum ProverInitState {
+  Idle,
+  Spawning(JoinHandle<Result<Prover, String>>),
+  Taken,
+}
+
+/// A lane-owned proving backend initialized either lazily on first use or
+/// asynchronously on a background thread so GPU setup overlaps with CPU
+/// execution.
+struct DeferredProver {
+  lane: usize,
+  kind: ChildKind,
+  system: System,
+  device: Option<i32>,
+  cell: OnceLock<Result<Prover, String>>,
+  init: Mutex<ProverInitState>,
+}
+
+impl DeferredProver {
+  fn build_for(
+    lane: usize,
+    system: &System,
+    device: Option<i32>,
+  ) -> Result<Prover, String> {
+    system.prover(device).map_err(|e| format!("lane {lane}: {e}"))
+  }
+
+  fn spawn_thread(
+    lane: usize,
+    kind: ChildKind,
+    system: System,
+    device: Option<i32>,
+  ) -> Result<JoinHandle<Result<Prover, String>>, String> {
+    let tag = match kind {
+      ChildKind::Ixvm => "ixvm",
+      ChildKind::Aggr => "aggr",
+    };
+    thread::Builder::new()
+      .name(format!("prover-init-{tag}-{lane}"))
+      .spawn(move || Self::build_for(lane, &system, device))
+      .map_err(|e| format!("lane {lane}: failed to spawn {tag} prover init thread: {e}"))
+  }
+
+  fn spawn_background(
+    lane: usize,
+    kind: ChildKind,
+    system: System,
+    device: Option<i32>,
+  ) -> Result<Self, String> {
+    let handle = Self::spawn_thread(lane, kind, system.clone(), device)?;
+    Ok(Self {
+      lane,
+      kind,
+      system,
+      device,
+      cell: OnceLock::new(),
+      init: Mutex::new(ProverInitState::Spawning(handle)),
+    })
+  }
+
+  fn lazy(
+    lane: usize,
+    kind: ChildKind,
+    system: System,
+    device: Option<i32>,
+  ) -> Self {
+    Self {
+      lane,
+      kind,
+      system,
+      device,
+      cell: OnceLock::new(),
+      init: Mutex::new(ProverInitState::Idle),
+    }
+  }
+
+  /// Start background initialization if this prover is still idle.
+  fn warm(&self) {
+    if self.cell.get().is_some() {
+      return;
+    }
+    let mut guard = self.init.lock().unwrap_or_else(PoisonError::into_inner);
+    if !matches!(*guard, ProverInitState::Idle) || self.cell.get().is_some() {
+      return;
+    }
+    if let Ok(handle) = Self::spawn_thread(
+      self.lane,
+      self.kind,
+      self.system.clone(),
+      self.device,
+    ) {
+      *guard = ProverInitState::Spawning(handle);
+    }
+  }
+
+  fn get(&self) -> Result<&Prover, String> {
+    let result = self.cell.get_or_init(|| {
+      let t_wait = Instant::now();
+      let state = {
+        let mut guard =
+          self.init.lock().unwrap_or_else(PoisonError::into_inner);
+        std::mem::replace(&mut *guard, ProverInitState::Taken)
+      };
+      let (mode, res) = match state {
+        ProverInitState::Spawning(handle) => {
+          let res = match handle.join() {
+            Ok(res) => res,
+            Err(_panic) => Err(format!(
+              "lane {}: {} prover initialization thread panicked",
+              self.lane,
+              ProverChildKind::from(self.kind).label(),
+            )),
+          };
+          ("overlapped", res)
+        },
+        ProverInitState::Idle | ProverInitState::Taken => {
+          ("on-demand", Self::build_for(self.lane, &self.system, self.device))
+        },
+      };
+      if res.is_ok() {
+        eprintln!(
+          "[lanes] lane {} {} prover ready ({mode}, wait {:.1}ms)",
+          self.lane,
+          ProverChildKind::from(self.kind).label(),
+          t_wait.elapsed().as_secs_f64() * 1_000.0,
+        );
+      }
+      res
+    });
+    result.as_ref().map_err(Clone::clone)
+  }
+}
+
+impl Drop for DeferredProver {
+  fn drop(&mut self) {
+    let state = {
+      let mut guard = self.init.lock().unwrap_or_else(PoisonError::into_inner);
+      std::mem::replace(&mut *guard, ProverInitState::Taken)
+    };
+    if let ProverInitState::Spawning(handle) = state {
+      let _ = handle.join();
+    }
+  }
+}
+
+fn validate_lane_device(lane: usize, device: Option<i32>) -> Result<(), String> {
+  if device.is_some_and(|d| d < 0) {
+    return Err(format!("lane {lane}: negative CUDA device"));
+  }
+  #[cfg(not(feature = "cuda"))]
+  if device.is_some() {
+    return Err(format!(
+      "lane {lane}: GPU device requested from a CPU build; build with the cuda feature"
+    ));
+  }
+  Ok(())
+}
+
 /// One resident prover per fixed system (`Ixvm`, `Aggr`) on one device, an
 /// LRU-bounded cache of dynamically linked `ixcc-aiur` provers sharing that
 /// same device, the threads it proves on, and as many that build its next
 /// trace shard meanwhile.
 pub struct Lane {
-  provers: [Prover; 2],
+  provers: [DeferredProver; 2],
   dynamic_provers: DynamicProverCache,
   pool: rayon::ThreadPool,
   feed: ShardFeed,
@@ -580,6 +739,14 @@ pub struct Lane {
 }
 
 impl Lane {
+  fn prover(&self, kind: ChildKind) -> Result<&Prover, String> {
+    self.provers[index(kind)].get()
+  }
+
+  fn warm_prover(&self, kind: ChildKind) {
+    self.provers[index(kind)].warm();
+  }
+
   /// The lane's per-device LRU cache of dynamic `ixcc-aiur` provers.
   pub fn dynamic_prover_cache(&self) -> &DynamicProverCache {
     &self.dynamic_provers
@@ -602,6 +769,7 @@ impl Lane {
 /// shared systems; each lane builds its own proving backends on its device.
 pub struct Formal {
   systems: [System; 2],
+  eager_prover: ChildKind,
   dynamic: DynamicCircuitRegistry,
   identity: WordIdentity,
   options: Options,
@@ -661,7 +829,7 @@ impl Formal {
       },
       Err(error) => return Err(format!("AIUR_HOST_WORKSPACE_BYTES: {error}")),
     };
-    let cores = std::thread::available_parallelism().map_or(1, usize::from);
+    let cores = thread::available_parallelism().map_or(1, usize::from);
     let dynamic_capacity = dynamic_cache_capacity()?;
     let dynamic =
       DynamicCircuitRegistry::new(ixvm.parameters(), dynamic_capacity)?;
@@ -680,6 +848,7 @@ impl Formal {
     ixvm::register_compiled_trace();
     Ok(Self {
       systems: [ixvm.clone(), aggr.clone()],
+      eager_prover: ChildKind::Ixvm,
       dynamic,
       identity,
       options,
@@ -691,6 +860,15 @@ impl Formal {
       lazy_assumed_cache,
       claim_trace_shards: AtomicUsize::new(0),
     })
+  }
+
+  /// Select which fixed system (`Ixvm` or `Aggr`) is warmed on a background
+  /// thread when lanes are created; the other system stays lazy until first
+  /// needed (e.g. `Aggr` stays lazy during claim-only runs and warms in the
+  /// background when aggregation begins).
+  pub fn with_eager_prover(mut self, kind: ChildKind) -> Self {
+    self.eager_prover = kind;
+    self
   }
 
   /// Configure the LRU capacity for both the backend's dynamic [`System`]
@@ -925,14 +1103,8 @@ impl Formal {
     options: &Options,
     reservation: Option<&RecordReservation>,
   ) -> Result<HostPrepared<Field>, PrepareFailure> {
-    prepare_host_with(
-      &lane.provers[index(kind)],
-      record,
-      entry,
-      args,
-      options,
-      reservation,
-    )
+    let prover = lane.prover(kind).map_err(PrepareFailure::Other)?;
+    prepare_host_with(prover, record, entry, args, options, reservation)
   }
 
   /// Prepares `record` on `lane` and proves it there, for records executed
@@ -975,7 +1147,7 @@ impl Formal {
     single_shard: bool,
     workspace: usize,
   ) -> Result<FormalProof, String> {
-    let prover = &lane.provers[index(kind)];
+    let prover = lane.prover(kind)?;
     let options = self.lane_options(lane, single_shard, workspace);
     let proof = prove_prepared_with(
       prover,
@@ -1003,12 +1175,18 @@ fn prepare_host_with(
   options: &Options,
   reservation: Option<&RecordReservation>,
 ) -> Result<HostPrepared<Field>, PrepareFailure> {
+  let t0 = Instant::now();
   // A planning error surfaces when the prover plans the record again.
   let _ = prover.plan_record(&record, options, 0);
   let prepared = prover.prepare_host(record, entry, args)?;
   if let Some(reservation) = reservation {
     reservation.reserve(prepared.retained_bytes()).map_err(resource)?;
   }
+  eprintln!(
+    "[lanes] prepare_host {entry}: {:.1}ms (retained {} B)",
+    t0.elapsed().as_secs_f64() * 1_000.0,
+    prepared.retained_bytes(),
+  );
   Ok(prepared)
 }
 
@@ -1304,10 +1482,19 @@ impl Backend for Formal {
               .ok_or("CUDA device index overflow")
           })
           .transpose()?;
-        let prover = |system: &System| {
-          system.prover(device).map_err(|e| format!("lane {lane}: {e}"))
+        validate_lane_device(lane, device)?;
+        let make_deferred = |kind: ChildKind| -> Result<DeferredProver, String> {
+          let system = self.systems[index(kind)].clone();
+          if kind == self.eager_prover {
+            DeferredProver::spawn_background(lane, kind, system, device)
+          } else {
+            Ok(DeferredProver::lazy(lane, kind, system, device))
+          }
         };
-        let provers = [prover(&self.systems[0])?, prover(&self.systems[1])?];
+        let provers = [
+          make_deferred(ChildKind::Ixvm)?,
+          make_deferred(ChildKind::Aggr)?,
+        ];
         let dynamic_provers =
           DynamicProverCache::new(device, self.dynamic.capacity())?;
         let pool = rayon::ThreadPoolBuilder::new()
@@ -1392,61 +1579,136 @@ impl Backend for Formal {
         report.clone(),
       )
       .map_err(prep_failure)?;
-      let pre_eager_bytes = reservation.bytes();
-      let t_demand = Instant::now();
-      let (eager_res, _) = self.systems[0].program().executor().execute(
-        &bound_eager.hints,
-        &bound_eager.entry,
-        bound_eager.args.clone(),
-        reservation,
+      let use_fast_demand = crate::lazy_assumed::fast_demand_for_executor(
+        self.systems[0].program().executor().is_native(),
       );
-      let demand_exec_ms = t_demand.elapsed().as_secs_f64() * 1_000.0;
-      let eager_record = match eager_res {
-        Ok(rec) => rec,
-        Err(error) => {
+      if use_fast_demand {
+        let pre_demand_bytes = reservation.bytes();
+        let t_demand = Instant::now();
+        let (demand_res, demand_exec_name) =
+          self.systems[0].program().executor().execute_demand(
+            &bound_eager.hints,
+            &bound_eager.entry,
+            bound_eager.args.clone(),
+            locator.demand_plan(),
+            reservation,
+          );
+        let demand_exec_ms = t_demand.elapsed().as_secs_f64() * 1_000.0;
+        let demand_record = match demand_res {
+          Ok(rec) => rec,
+          Err(error) => {
+            let demand_exec_bytes =
+              reservation.bytes().saturating_sub(pre_demand_bytes);
+            let charged = bound_eager.charged;
+            drop(bound_eager);
+            drop(advice);
+            reservation.release(demand_exec_bytes.saturating_add(charged));
+            return Err(match error.resource {
+              Some(budget) => resource(budget),
+              None => {
+                PrepareFailure::Other(format!("execution failed: {error}"))
+              },
+            });
+          },
+        };
+        if !demand_record.output.is_empty() {
+          let demand_exec_bytes =
+            reservation.bytes().saturating_sub(pre_demand_bytes);
           let charged = bound_eager.charged;
+          drop(demand_record);
           drop(bound_eager);
           drop(advice);
-          reservation.release(charged);
-          return Err(match error.resource {
-            Some(budget) => resource(budget),
-            None => PrepareFailure::Other(format!("execution failed: {error}")),
-          });
-        },
-      };
-      if !eager_record.output.is_empty() {
-        let charged = bound_eager.charged;
-        drop(eager_record);
-        drop(bound_eager);
-        drop(advice);
-        reservation.release(charged);
-        return Err("verifier returned a value".into());
-      }
-      let roles = crate::lazy_assumed::RoleMaps::extract(env);
-      let extracted = locator.extract_needed_assumed(
-        program.field(),
-        env,
-        &roles,
-        owned,
-        &eager_record,
-      );
-      if extracted.installed_count > 0
-        && extracted.needed.len().saturating_mul(100)
-          < extracted.installed_count.saturating_mul(95)
-      {
+          reservation.release(demand_exec_bytes.saturating_add(charged));
+          return Err("verifier returned a value".into());
+        }
+        let roles = crate::lazy_assumed::RoleMaps::extract(env);
+        let extracted = locator.extract_needed_assumed_demand(
+          program.field(),
+          env,
+          &roles,
+          owned,
+          &demand_record,
+        );
+        let demand_stats = (
+          demand_record.stats.intercept_hits,
+          demand_record.stats.intercept_fallbacks,
+          demand_record.stats.evicted_tables,
+        );
+        drop(demand_record);
+        let demand_exec_bytes =
+          reservation.bytes().saturating_sub(pre_demand_bytes);
+        reservation.release(demand_exec_bytes);
+        if crate::lazy_assumed::demand_stats_enabled() {
+          eprintln!(
+            "[lanes] demand stats ({demand_exec_name}): intercept_hits={}, intercept_fallbacks={}, evicted_tables={}, demand_bytes={demand_exec_bytes}",
+            demand_stats.0, demand_stats.1, demand_stats.2,
+          );
+        }
+
+        if crate::lazy_assumed::verify_fast_demand_enabled() {
+          let pre_verify_bytes = reservation.bytes();
+          let (eager_res, _) = self.systems[0].program().executor().execute(
+            &bound_eager.hints,
+            &bound_eager.entry,
+            bound_eager.args.clone(),
+            reservation,
+          );
+          let eager_record = match eager_res {
+            Ok(rec) => rec,
+            Err(error) => {
+              let verify_bytes =
+                reservation.bytes().saturating_sub(pre_verify_bytes);
+              let charged = bound_eager.charged;
+              drop(bound_eager);
+              drop(advice);
+              reservation.release(verify_bytes.saturating_add(charged));
+              return Err(match error.resource {
+                Some(budget) => resource(budget),
+                None => PrepareFailure::Other(format!(
+                  "IX_VERIFY_FAST_DEMAND eager pass failed: {error}"
+                )),
+              });
+            },
+          };
+          let eager_extracted = locator.extract_needed_assumed(
+            program.field(),
+            env,
+            &roles,
+            owned,
+            &eager_record,
+          );
+          drop(eager_record);
+          let verify_bytes =
+            reservation.bytes().saturating_sub(pre_verify_bytes);
+          reservation.release(verify_bytes);
+          if let Err(err) = crate::lazy_assumed::verify_demand_parity(
+            &extracted,
+            &eager_extracted,
+          ) {
+            let charged = bound_eager.charged;
+            drop(bound_eager);
+            drop(advice);
+            reservation.release(charged);
+            return Err(PrepareFailure::Other(err));
+          }
+        }
+
         let demanded_raw = extracted.demanded_raw;
         let installed_count = extracted.installed_count;
         let closed_count = extracted.needed.len();
-        drop(eager_record);
-        let eager_exec_bytes =
-          reservation.bytes().saturating_sub(pre_eager_bytes);
+        let use_lazy = installed_count > 0
+          && closed_count.saturating_mul(100)
+            < installed_count.saturating_mul(95);
         let eager_meta = bound_eager.charged.saturating_sub(advice_bytes);
         drop(bound_eager);
-        reservation.release(eager_exec_bytes.saturating_add(eager_meta));
+        reservation.release(eager_meta);
+
+        // Pass 2 ALWAYS runs full sound execution (never reusing the untrusted
+        // Pass-1 DemandExecution for proving).
         let bound_lean = bind_advice(
           program,
           self.systems[0].program().prepared_advice(),
-          Some(Arc::new(extracted.needed)),
+          use_lazy.then(|| Arc::new(extracted.needed)),
           Kind::Ixvm,
           IXVM_ENTRY.to_owned(),
           &args,
@@ -1457,18 +1719,20 @@ impl Backend for Formal {
         .map_err(prep_failure)?;
         drop(advice);
         let t_lean = Instant::now();
-        let (lean_res, _) = self.systems[0].program().executor().execute(
-          &bound_lean.hints,
-          &bound_lean.entry,
-          bound_lean.args.clone(),
-          reservation,
-        );
+        let (lean_res, lean_exec_name) =
+          self.systems[0].program().executor().execute(
+            &bound_lean.hints,
+            &bound_lean.entry,
+            bound_lean.args.clone(),
+            reservation,
+          );
         let lean_exec_ms = t_lean.elapsed().as_secs_f64() * 1_000.0;
         let total_exec_ms = demand_exec_ms + lean_exec_ms;
         match lean_res {
           Ok(lean_rec) if lean_rec.output.is_empty() => {
+            let mode = if use_lazy { "fast-demand" } else { "fast-demand->eager" };
             eprintln!(
-              "[lanes] self-contained ch8: demanded {demanded_raw}/{installed_count} installed -> {closed_count} closed (demand={demand_exec_ms:.1}ms, lean={lean_exec_ms:.1}ms, total={total_exec_ms:.1}ms)"
+              "[lanes] self-contained ch8 ({mode}): demanded {demanded_raw}/{installed_count} installed -> {closed_count} closed (pass1={demand_exec_ms:.1}ms/{demand_exec_name}/{demand_exec_bytes}B, pass2={lean_exec_ms:.1}ms/{lean_exec_name}, total={total_exec_ms:.1}ms)"
             );
             let lean_args = bound_lean.args.clone();
             let charged = bound_lean.charged;
@@ -1500,18 +1764,131 @@ impl Backend for Formal {
           },
         }
       } else {
-        eprintln!(
-          "[lanes] self-contained ch8: demanded {}/{} installed -> {} closed (kept eager, demand={demand_exec_ms:.1}ms, total={demand_exec_ms:.1}ms)",
-          extracted.demanded_raw,
-          extracted.installed_count,
-          extracted.needed.len(),
+        let pre_eager_bytes = reservation.bytes();
+        let t_demand = Instant::now();
+        let (eager_res, _) = self.systems[0].program().executor().execute(
+          &bound_eager.hints,
+          &bound_eager.entry,
+          bound_eager.args.clone(),
+          reservation,
         );
-        let eager_args = bound_eager.args.clone();
-        let charged = bound_eager.charged;
-        drop(bound_eager);
-        drop(advice);
-        reservation.release(charged);
-        (eager_args, eager_record)
+        let demand_exec_ms = t_demand.elapsed().as_secs_f64() * 1_000.0;
+        let eager_record = match eager_res {
+          Ok(rec) => rec,
+          Err(error) => {
+            let charged = bound_eager.charged;
+            drop(bound_eager);
+            drop(advice);
+            reservation.release(charged);
+            return Err(match error.resource {
+              Some(budget) => resource(budget),
+              None => {
+                PrepareFailure::Other(format!("execution failed: {error}"))
+              },
+            });
+          },
+        };
+        if !eager_record.output.is_empty() {
+          let charged = bound_eager.charged;
+          drop(eager_record);
+          drop(bound_eager);
+          drop(advice);
+          reservation.release(charged);
+          return Err("verifier returned a value".into());
+        }
+        let roles = crate::lazy_assumed::RoleMaps::extract(env);
+        let extracted = locator.extract_needed_assumed(
+          program.field(),
+          env,
+          &roles,
+          owned,
+          &eager_record,
+        );
+        // Avoid full re-execution on coarse claims pruning <15%, keeping full
+        // lazy-assumed pruning on fine/Mathlib shards.
+        if extracted.installed_count > 0
+          && extracted.needed.len().saturating_mul(100)
+            < extracted.installed_count.saturating_mul(85)
+        {
+          let demanded_raw = extracted.demanded_raw;
+          let installed_count = extracted.installed_count;
+          let closed_count = extracted.needed.len();
+          drop(eager_record);
+          let eager_exec_bytes =
+            reservation.bytes().saturating_sub(pre_eager_bytes);
+          let eager_meta = bound_eager.charged.saturating_sub(advice_bytes);
+          drop(bound_eager);
+          reservation.release(eager_exec_bytes.saturating_add(eager_meta));
+          let bound_lean = bind_advice(
+            program,
+            self.systems[0].program().prepared_advice(),
+            Some(Arc::new(extracted.needed)),
+            Kind::Ixvm,
+            IXVM_ENTRY.to_owned(),
+            &args,
+            &advice,
+            reservation,
+            report,
+          )
+          .map_err(prep_failure)?;
+          drop(advice);
+          let t_lean = Instant::now();
+          let (lean_res, _) = self.systems[0].program().executor().execute(
+            &bound_lean.hints,
+            &bound_lean.entry,
+            bound_lean.args.clone(),
+            reservation,
+          );
+          let lean_exec_ms = t_lean.elapsed().as_secs_f64() * 1_000.0;
+          let total_exec_ms = demand_exec_ms + lean_exec_ms;
+          match lean_res {
+            Ok(lean_rec) if lean_rec.output.is_empty() => {
+              eprintln!(
+                "[lanes] self-contained ch8: demanded {demanded_raw}/{installed_count} installed -> {closed_count} closed (demand={demand_exec_ms:.1}ms, lean={lean_exec_ms:.1}ms, total={total_exec_ms:.1}ms)"
+              );
+              let lean_args = bound_lean.args.clone();
+              let charged = bound_lean.charged;
+              drop(bound_lean);
+              reservation.release(charged);
+              (lean_args, lean_rec)
+            },
+            Err(error) if error.resource.is_some() => {
+              let budget = error.resource.expect("checked");
+              let charged = bound_lean.charged;
+              drop(bound_lean);
+              reservation.release(charged);
+              return Err(resource(budget));
+            },
+            other => {
+              let msg = match other {
+                Ok(rec) => {
+                  drop(rec);
+                  "verifier returned a value".to_owned()
+                },
+                Err(e) => e.to_string(),
+              };
+              let charged = bound_lean.charged;
+              drop(bound_lean);
+              reservation.release(charged);
+              return Err(PrepareFailure::Other(format!(
+                "self-contained ch8 lean re-exec failed (demand={demand_exec_ms:.1}ms, lean={lean_exec_ms:.1}ms, total={total_exec_ms:.1}ms): {msg}"
+              )));
+            },
+          }
+        } else {
+          eprintln!(
+            "[lanes] self-contained ch8: demanded {}/{} installed -> {} closed (kept eager, demand={demand_exec_ms:.1}ms, total={demand_exec_ms:.1}ms)",
+            extracted.demanded_raw,
+            extracted.installed_count,
+            extracted.needed.len(),
+          );
+          let eager_args = bound_eager.args.clone();
+          let charged = bound_eager.charged;
+          drop(bound_eager);
+          drop(advice);
+          reservation.release(charged);
+          (eager_args, eager_record)
+        }
       }
     };
     let prepared = self.prepare_host(
@@ -1548,6 +1925,9 @@ impl Backend for Formal {
     {
       return Ok(Staged::Cached(proof, address));
     }
+    // Warm the lazy aggregate prover in the background while streams are
+    // assembled and executed on CPU.
+    lane.warm_prover(ChildKind::Aggr);
     let shape = spec.shape.ok_or("aggregate proof slot has no shape")?;
     let keys = self.keys();
     let streams = match (spec.op, children) {
@@ -1607,7 +1987,8 @@ impl Backend for Formal {
         let proof = self.prove(lane, ChildKind::Aggr, &prepared)?;
         let args = prepared.args().to_vec();
         drop(prepared);
-        let outer: Vec<u64> = lane.provers[1]
+        let outer: Vec<u64> = lane
+          .prover(ChildKind::Aggr)?
           .claim(AGGR_ENTRY, &args, &[])?
           .iter()
           .map(PrimeField64::as_canonical_u64)
@@ -1751,7 +2132,8 @@ impl Backend for Formal {
       false,
       self.workspace,
     )?;
-    let outer: Vec<u64> = lane.provers[1]
+    let outer: Vec<u64> = lane
+      .prover(ChildKind::Aggr)?
       .claim(AGGR_ENTRY, &args, &[])?
       .iter()
       .map(PrimeField64::as_canonical_u64)
@@ -1868,7 +2250,8 @@ pub fn aggregate(
     config.lanes,
     config.device,
     config.options.clone(),
-  )?;
+  )?
+  .with_eager_prover(ChildKind::Aggr);
   let controller = aggregate_controller::aggregate::Config {
     lanes: config.lanes,
     exec_ahead: config.exec_ahead,
@@ -1974,7 +2357,8 @@ pub fn aggregate_catalog(
   aggr: &System,
 ) -> Result<Address, String> {
   let backend =
-    Formal::new(ixvm, aggr, 1, config.device, config.options.clone())?;
+    Formal::new(ixvm, aggr, 1, config.device, config.options.clone())?
+      .with_eager_prover(ChildKind::Aggr);
   let controller = catalog::Config {
     use_cache: config.use_cache,
     write_outputs: config.write_outputs,
@@ -2017,7 +2401,8 @@ pub fn normalize_root(
 ) -> Result<Vec<u8>, String> {
   let mut options = config.options.clone();
   options.fixed_log_heights = Some(log_heights.to_vec());
-  let backend = Formal::new(ixvm, aggr, 1, config.device, options)?;
+  let backend = Formal::new(ixvm, aggr, 1, config.device, options)?
+    .with_eager_prover(ChildKind::Aggr);
   let root = backend.decode_proof(proof)?;
   if root.kind != ChildKind::Aggr {
     return Err("normalization wraps an aggregate proof".into());
@@ -2026,6 +2411,8 @@ pub fn normalize_root(
   backend
     .verify(ChildKind::Aggr, &outer, &root)
     .map_err(|e| format!("aggregate root: {e}"))?;
+  // Start background Aggr prover initialization before CPU stream execution.
+  let lanes = backend.lanes(1)?;
   let claims = backend.claims_bytes(&outer);
   let streams = streams::wrap(
     backend.keys(),
@@ -2041,7 +2428,6 @@ pub fn normalize_root(
     .execute_streams(&streams, &backend.public_input(claim), &reservation)
     .map_err(String::from)?;
   drop(streams);
-  let lanes = backend.lanes(1)?;
   let normalized = backend.prove_record(
     &lanes[0],
     ChildKind::Aggr,
@@ -2256,5 +2642,53 @@ mod tests {
     registry
       .verify(d_group, "Grouped::run", &[3], &[140], &group_proof)
       .unwrap();
+  }
+
+  #[test]
+  fn deferred_prover_overlaps_and_lazy_inits_once() {
+    let params = ProtocolParameters::default();
+    let system = load_system(GROUPING_FIXTURE, params);
+
+    // Lazy prover builds nothing until warmed or requested.
+    let lazy =
+      Arc::new(DeferredProver::lazy(0, ChildKind::Aggr, system.clone(), None));
+    assert!(lazy.cell.get().is_none());
+
+    // Warming starts background init; concurrent callers share one Prover.
+    lazy.warm();
+    lazy.warm();
+    let results: Vec<Vec<u8>> = thread::scope(|scope| {
+      let handles: Vec<_> = (0..4)
+        .map(|_| {
+          let lazy = Arc::clone(&lazy);
+          scope.spawn(move || {
+            lazy.get().unwrap().verifying_key_bytes().unwrap()
+          })
+        })
+        .collect();
+      handles.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    for key in &results {
+      assert_eq!(key.as_slice(), system.key());
+    }
+
+    // Background-spawned prover resolves with identical VK bytes.
+    let eager = DeferredProver::spawn_background(
+      0,
+      ChildKind::Ixvm,
+      system.clone(),
+      None,
+    )
+    .unwrap();
+    assert_eq!(
+      eager.get().unwrap().verifying_key_bytes().unwrap().as_slice(),
+      system.key()
+    );
+
+    // Dropping an un-awaited background prover joins cleanly.
+    let dropped =
+      DeferredProver::spawn_background(1, ChildKind::Ixvm, system, None)
+        .unwrap();
+    drop(dropped);
   }
 }

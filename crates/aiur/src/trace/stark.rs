@@ -59,6 +59,9 @@ pub use batch::StageOne;
 pub use batch::{
   ShardFeed, StreamPlan, Streamed, VerifyingKey, fri_parameter_bytes,
 };
+pub use lookup_groups::{
+  DEFAULT_FRI_OP_WEIGHT, LookupGroupPolicy, fri_opening_bytes,
+};
 pub use rom::{RomLayout, rom_lanes};
 pub use stark_key::CircuitWireStats;
 pub use statistics::{CircuitMeasurements, ExecutionStatistics};
@@ -101,13 +104,13 @@ pub type BatchProof = multi_stark::batch::BatchProof<GoldilocksBlake3V6Config>;
 
 /// The most weighted logical rows one LogUp batch or single proof may hold,
 /// over every shard and active circuit (padded heights, weighting `K`-lane
-/// vectorized ROM circuits — both segmented and unsegmented — by `K`, which
-/// only over-counts). The depth pass's acyclicity argument needs
-/// `MAX_BATCH_ROWS · 2^24 < p`: a memo cycle among `L` rows lowers depth words
-/// by `1 + gap ∈ [1, 2^24]` per row and must sum to a multiple of `p`, so it
-/// needs `L · 2^24 ≥ p` (`Depth.checkMemo_sound`,
-/// `Depth.goldilocks_characteristic`). Both batch and single-proof shape
-/// checks enforce this weighted bound, as do the in-circuit verifiers.
+/// vectorized ROM and function circuits by `K`, which only over-counts). The
+/// depth pass's acyclicity argument needs `MAX_BATCH_ROWS · 2^24 < p`: a memo
+/// cycle among `L` rows lowers depth words by `1 + gap ∈ [1, 2^24]` per row
+/// and must sum to a multiple of `p`, so it needs `L · 2^24 ≥ p`
+/// (`Depth.checkMemo_sound`, `Depth.goldilocks_characteristic`). Both batch
+/// and single-proof shape checks enforce this weighted bound, as do the
+/// in-circuit verifiers.
 pub const MAX_BATCH_ROWS: u64 = 1 << 39;
 
 // Separate message namespaces; callable/type IDs fix the shape within each.
@@ -201,6 +204,7 @@ pub struct Backend<'p, 'a, B: WitnessField = PrimeField> {
   lookup_plans: Vec<witness::LookupPlan>,
   member_lookup_plans: Vec<witness::MemberLookupPlan>,
   circuit_chips: Vec<Vec<usize>>,
+  circuit_lanes: Vec<usize>,
   members: Vec<Vec<usize>>,
   placements: Vec<grouping::Placement>,
   parameters: Parameters,
@@ -241,14 +245,24 @@ fn main_var(i: usize) -> Expr<Val> {
   Expr::main(u32::try_from(i).expect("checked column width"))
 }
 
-fn lower(p: &Polynomial) -> Expr<Val> {
+fn lower_shifted(p: &Polynomial, offset: usize) -> Expr<Val> {
   match p {
     Polynomial::Const(x) => constant(*x),
-    Polynomial::Var(i) => main_var(*i),
-    Polynomial::Add(p) => lower(&p[0]) + lower(&p[1]),
-    Polynomial::Sub(p) => lower(&p[0]) - lower(&p[1]),
-    Polynomial::Mul(p) => lower(&p[0]) * lower(&p[1]),
+    Polynomial::Var(i) => main_var(offset + *i),
+    Polynomial::Add(p) => {
+      lower_shifted(&p[0], offset) + lower_shifted(&p[1], offset)
+    },
+    Polynomial::Sub(p) => {
+      lower_shifted(&p[0], offset) - lower_shifted(&p[1], offset)
+    },
+    Polynomial::Mul(p) => {
+      lower_shifted(&p[0], offset) * lower_shifted(&p[1], offset)
+    },
   }
+}
+
+fn lower(p: &Polynomial) -> Expr<Val> {
+  lower_shifted(p, 0)
 }
 
 fn degree(e: &Expr<Val>) -> usize {
@@ -326,6 +340,25 @@ fn build_system(
   (System<GoldilocksBlake3V6Config>, ProverKey<GoldilocksBlake3V6Config>),
   String,
 > {
+  build_system_with_policy(
+    inputs,
+    names,
+    parameters,
+    device,
+    LookupGroupPolicy::FftDominance,
+  )
+}
+
+fn build_system_with_policy(
+  inputs: Vec<CircuitInputs<Val>>,
+  names: &[String],
+  parameters: Parameters,
+  device: Option<i32>,
+  lookup_group_policy: LookupGroupPolicy,
+) -> Result<
+  (System<GoldilocksBlake3V6Config>, ProverKey<GoldilocksBlake3V6Config>),
+  String,
+> {
   let max_degree = (1 << parameters.log_blowup) + 1;
   for (input, name) in inputs.iter().zip(names) {
     let user_degree = input.constraints.iter().map(degree).max().unwrap_or(0);
@@ -352,14 +385,21 @@ fn build_system(
     device,
   );
   let (mut system, key) = System::new(config, inputs);
-  // Tune lookup group sizes against the FFT cost model within the blowup
-  // budget before exposing the system, compiling lookup plans, or exporting
-  // keys.
+  // Tune lookup group sizes against the configured cost policy within the
+  // blowup budget before exposing the system, compiling lookup plans, or
+  // exporting keys.
   let blowup = 1usize << parameters.log_blowup;
   let ext_degree =
     multi_stark::system::extension_params::<GoldilocksBlake3V6Config>().degree;
   for circuit in &mut system.circuits {
-    lookup_groups::retune(circuit, blowup, ext_degree);
+    lookup_groups::retune_with_policy(
+      circuit,
+      blowup,
+      ext_degree,
+      false,
+      parameters.num_queries,
+      lookup_group_policy,
+    );
   }
   // Retuning lookup_group_size updates stage_2_width/constraint_count/max_constraint_degree
   // on circuits, so recompute vk_digest to match the finalized circuits.
@@ -439,7 +479,20 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     plan: impl Into<Shared<'p, TracePlan<'a, B>>>,
     parameters: Parameters,
   ) -> Result<Self, String> {
-    Self::assemble(
+    Self::for_statistics_with_lookup_group_policy(
+      plan,
+      parameters,
+      LookupGroupPolicy::FftDominance,
+    )
+  }
+
+  /// Like [`Self::for_statistics`], with an explicit [`LookupGroupPolicy`].
+  pub fn for_statistics_with_lookup_group_policy(
+    plan: impl Into<Shared<'p, TracePlan<'a, B>>>,
+    parameters: Parameters,
+    lookup_group_policy: LookupGroupPolicy,
+  ) -> Result<Self, String> {
+    Self::assemble_with_policy(
       plan,
       parameters,
       true,
@@ -448,6 +501,7 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       false,
       true,
       false,
+      lookup_group_policy,
     )
   }
 
@@ -487,6 +541,25 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     )
   }
 
+  /// Like [`Self::for_batch_on_device`], with an explicit [`LookupGroupPolicy`].
+  /// Changing the policy changes circuit lookup grouping and thus verifying keys.
+  pub fn for_batch_on_device_with_lookup_group_policy(
+    plan: impl Into<Shared<'p, TracePlan<'a, B>>>,
+    parameters: Parameters,
+    device: Option<i32>,
+    lookup_group_policy: LookupGroupPolicy,
+  ) -> Result<Self, String> {
+    Self::build_with_policy(
+      plan,
+      parameters,
+      true,
+      RomLayout::Vectorized,
+      device,
+      true,
+      lookup_group_policy,
+    )
+  }
+
   /// [`Self::for_batch_on_device`] with an explicit ROM row layout (e.g.
   /// [`RomLayout::Scalar`] for Lean-exported wide stages whose `romCircuit`
   /// stores one entry per row).
@@ -497,6 +570,124 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     device: Option<i32>,
   ) -> Result<Self, String> {
     Self::build(plan, parameters, true, rom_layout, device, true)
+  }
+
+  /// Derive a proving backend on `device` from an already-committed backend
+  /// (such as [`Self::for_batch_verification`]), reusing its compiled and
+  /// retuned constraint graphs, lookup plans, placements, and metadata while
+  /// only committing preprocessed fixed tables and initializing device plans
+  /// on `device`. Verifying keys are bit-exact.
+  pub fn to_prover_on_device(
+    &self,
+    device: Option<i32>,
+  ) -> Result<Self, String> {
+    use multi_stark::{config::ProofConfig, system::Circuit, traits::Pcs};
+
+    self.require_committed()?;
+    if device.is_some_and(|d| d < 0) {
+      return Err("negative CUDA device".into());
+    }
+    #[cfg(not(feature = "cuda"))]
+    if device.is_some() {
+      return Err(
+        "GPU device requested from a CPU build; build with the cuda feature"
+          .into(),
+      );
+    }
+    let gpu_lookup_only = device_lookups()?;
+    let config = GoldilocksBlake3V6Config::with_device(
+      self.parameters.commitment(),
+      self.parameters.fri(),
+      FriBatching::Tensor,
+      device,
+    );
+    let mut circuits = Vec::with_capacity(self.system.circuits.len());
+    for (i, circuit) in self.system.circuits.iter().enumerate() {
+      if circuit.preprocessed_height > 0 && circuit.preprocessed.is_none() {
+        return Err(format!(
+          "circuit {i}: source backend does not retain preprocessed matrix"
+        ));
+      }
+      circuits.push(Circuit {
+        graph: circuit.graph.clone(),
+        main_width: circuit.main_width,
+        preprocessed: circuit.preprocessed.clone(),
+        preprocessed_width: circuit.preprocessed_width,
+        preprocessed_height: circuit.preprocessed_height,
+        num_lookups: circuit.num_lookups,
+        stage_2_width: circuit.stage_2_width,
+        num_publics: circuit.num_publics,
+        lookup_group_size: circuit.lookup_group_size,
+        constraint_count: circuit.constraint_count,
+        max_constraint_degree: circuit.max_constraint_degree,
+      });
+    }
+    let (preprocessed_commit, preprocessed_data) = {
+      let pcs = config.pcs();
+      let mut prep_iter = self.system.circuits.iter().filter_map(|circuit| {
+        circuit.preprocessed.as_ref().map(|preprocessed| {
+          let domain = pcs.natural_domain_for_degree(preprocessed.height());
+          (domain, preprocessed.clone(), false)
+        })
+      });
+      match config.commit_preprocessed(&mut prep_iter) {
+        Some((commit, data)) => (Some(commit), Some(data)),
+        None => (None, None),
+      }
+    };
+    if preprocessed_commit.as_ref().map(|c| c.roots())
+      != self.system.preprocessed_commit.as_ref().map(|c| c.roots())
+    {
+      return Err(
+        "re-committed preprocessed digest differs from source backend".into(),
+      );
+    }
+    let system = System {
+      config,
+      circuits,
+      preprocessed_commit,
+      preprocessed_indices: self.system.preprocessed_indices.clone(),
+      vk_digest: self.system.vk_digest,
+    };
+    let key = ProverKey { preprocessed_data };
+    #[allow(unused_mut)]
+    let mut backend = Self {
+      id: NEXT_BACKEND_ID.fetch_add(1, Ordering::Relaxed),
+      plan: self.plan.clone(),
+      preparation_identity: std::sync::Arc::new(()),
+      system,
+      key,
+      names: self.names.clone(),
+      tables: self.tables.clone(),
+      rom: self.rom.clone(),
+      lookup_plans: self.lookup_plans.clone(),
+      member_lookup_plans: self.member_lookup_plans.clone(),
+      circuit_chips: self.circuit_chips.clone(),
+      circuit_lanes: self.circuit_lanes.clone(),
+      members: self.members.clone(),
+      placements: self.placements.clone(),
+      parameters: self.parameters,
+      segmented_memory: self.segmented_memory,
+      gpu_lookup_only,
+      committed: true,
+      #[cfg(feature = "cuda")]
+      device: device.unwrap_or_else(|| {
+        std::env::var("MULTI_STARK_CUDA_DEVICE")
+          .ok()
+          .and_then(|v| v.parse().ok())
+          .unwrap_or(0)
+      }),
+      #[cfg(feature = "cuda")]
+      device_plans: None,
+    };
+    #[cfg(feature = "cuda")]
+    {
+      backend.device_plans = gpu::DevicePlans::from_env(&backend)?;
+      if let Some(plans) = &backend.device_plans {
+        eprintln!("[aiur/gpu] {}", plans.summary(&backend));
+      }
+    }
+    Ok(backend)
   }
 
   /// [`Self::new`] without the security floor, for tests whose toy parameters
@@ -561,6 +752,13 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     stark_key::check_wire_limits(&self.system, Some(&self.names))
   }
 
+  /// Horizontal vectorization lane count for circuit `ci` (`1` for scalar
+  /// chips, function groups, fixed tables, and ROM circuits; `K >= 2` for
+  /// `K`-lane horizontally vectorized function chips).
+  pub fn circuit_lanes(&self, ci: usize) -> usize {
+    self.circuit_lanes.get(ci).copied().unwrap_or(1)
+  }
+
   fn with_memory_policy(
     plan: impl Into<Shared<'p, TracePlan<'a, B>>>,
     parameters: Parameters,
@@ -578,9 +776,29 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     device: Option<i32>,
     floor: bool,
   ) -> Result<Self, String> {
+    Self::build_with_policy(
+      plan,
+      parameters,
+      segmented_memory,
+      rom_layout,
+      device,
+      floor,
+      LookupGroupPolicy::FftDominance,
+    )
+  }
+
+  fn build_with_policy(
+    plan: impl Into<Shared<'p, TracePlan<'a, B>>>,
+    parameters: Parameters,
+    segmented_memory: bool,
+    rom_layout: RomLayout,
+    device: Option<i32>,
+    floor: bool,
+    lookup_group_policy: LookupGroupPolicy,
+  ) -> Result<Self, String> {
     let gpu_lookup_only = device_lookups()?;
     #[allow(unused_mut)]
-    let mut backend = Self::assemble(
+    let mut backend = Self::assemble_with_policy(
       plan,
       parameters,
       segmented_memory,
@@ -589,6 +807,7 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       gpu_lookup_only,
       floor,
       true,
+      lookup_group_policy,
     )?;
     // Only proving backends populate traces; verification ignores this.
     #[cfg(feature = "cuda")]
@@ -620,6 +839,7 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       true,
     )
   }
+
   fn assemble(
     plan: impl Into<Shared<'p, TracePlan<'a, B>>>,
     parameters: Parameters,
@@ -629,6 +849,30 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     gpu_lookup_only: bool,
     floor: bool,
     commit: bool,
+  ) -> Result<Self, String> {
+    Self::assemble_with_policy(
+      plan,
+      parameters,
+      segmented_memory,
+      rom_layout,
+      device,
+      gpu_lookup_only,
+      floor,
+      commit,
+      LookupGroupPolicy::FftDominance,
+    )
+  }
+
+  fn assemble_with_policy(
+    plan: impl Into<Shared<'p, TracePlan<'a, B>>>,
+    parameters: Parameters,
+    segmented_memory: bool,
+    rom_layout: RomLayout,
+    device: Option<i32>,
+    gpu_lookup_only: bool,
+    floor: bool,
+    commit: bool,
+    lookup_group_policy: LookupGroupPolicy,
   ) -> Result<Self, String> {
     if floor {
       parameters.check()?;
@@ -670,7 +914,13 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     )?;
     rom.append_circuits(&mut inputs, &mut names, segmented_memory)?;
     let (system, key) = if commit {
-      build_system(inputs, &names, parameters, device)?
+      build_system_with_policy(
+        inputs,
+        &names,
+        parameters,
+        device,
+        lookup_group_policy,
+      )?
     } else {
       let config = GoldilocksBlake3V6Config::with_device(
         parameters.commitment(),
@@ -689,7 +939,14 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
         multi_stark::system::extension_params::<GoldilocksBlake3V6Config>()
           .degree;
       for circuit in &mut system.circuits {
-        lookup_groups::retune(circuit, blowup, ext_degree);
+        lookup_groups::retune_with_policy(
+          circuit,
+          blowup,
+          ext_degree,
+          false,
+          parameters.num_queries,
+          lookup_group_policy,
+        );
       }
       system.vk_digest = compute_vk_digest::<Val, ExtVal3>(&system.circuits);
       (system, key)
@@ -709,8 +966,10 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       vec![]
     };
     let mut circuit_chips = vec![vec![]; function_circuits];
+    let mut circuit_lanes = vec![1usize; function_circuits];
     for (chip, placement) in placements.iter().enumerate() {
       circuit_chips[placement.circuit].push(chip);
+      circuit_lanes[placement.circuit] = placement.lanes;
     }
     let mut members = vec![vec![]; function_circuits];
     for (function, &chip) in plan.members.iter().enumerate() {
@@ -728,6 +987,7 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       lookup_plans,
       member_lookup_plans,
       circuit_chips,
+      circuit_lanes,
       members,
       placements,
       parameters,
@@ -1055,8 +1315,11 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     for (ci, matrix) in trace.matrices.iter().enumerate() {
       let placement = &self.placements[ci];
       let n = &mut heights[placement.circuit];
-      let height =
-        if placement.grouped { matrix.unpadded_height } else { matrix.height };
+      let height = if placement.grouped || placement.lanes > 1 {
+        matrix.unpadded_height.div_ceil(placement.lanes)
+      } else {
+        matrix.height
+      };
       *n = n.checked_add(height).ok_or("group height overflow")?;
     }
     let mut traces = heights
@@ -1120,11 +1383,29 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
           return Err("inactive real row".into());
         }
         let cursor = &mut cursors[placement.circuit];
-        let dest = &mut output.values[*cursor * width..(*cursor + 1) * width];
-        for (&column, &value) in placement.columns.iter().zip(row) {
-          dest[column] = B::into_stark(value);
+        if placement.lanes == 1 {
+          let dest = &mut output.values[*cursor * width..(*cursor + 1) * width];
+          for (&column, &value) in placement.columns.iter().zip(row) {
+            dest[column] = B::into_stark(value);
+          }
+          placement.finish(dest, matrix.multiplicities[r]);
+        } else {
+          let lanes = placement.lanes;
+          let lane_width = chip.width;
+          let phys = *cursor / lanes;
+          let lane = *cursor % lanes;
+          let dest = &mut output.values[phys * width..(phys + 1) * width];
+          let lane_offset = lane * lane_width;
+          for (&column, &value) in placement.columns.iter().zip(row) {
+            dest[lane_offset + column] = B::into_stark(value);
+          }
+          placement.finish_lane(
+            dest,
+            lane,
+            lane_width,
+            matrix.multiplicities[r],
+          );
         }
-        placement.finish(dest, matrix.multiplicities[r]);
         *cursor += 1;
       }
     }
@@ -1374,12 +1655,8 @@ fn trace_shape_for(
   Ok((active, degrees))
 }
 
-#[allow(clippy::too_many_arguments)]
 fn check_shape_for(
   circuits: &[multi_stark::system::Circuit<Val>],
-  members_len: usize,
-  tables_len: usize,
-  rom: &rom::Rom,
   log_blowup: usize,
   extra_blowup_bits: usize,
   min_log_degree: usize,
@@ -1392,7 +1669,6 @@ fn check_shape_for(
   let mut degrees = degrees.iter();
   let mut budget = 1u64; // one public root
   let mut rows = 0u64;
-  let rom_start = members_len + tables_len;
   for (ci, (circuit, &on)) in circuits.iter().zip(active).enumerate() {
     if !on {
       if circuit.preprocessed_height != 0 {
@@ -1417,11 +1693,7 @@ fn check_shape_for(
     {
       return Err("fixed table height mismatch".into());
     }
-    let weight = if ci >= rom_start {
-      rom.lanes_for_width(rom.widths[ci - rom_start]) as u64
-    } else {
-      1
-    };
+    let weight = batch::circuit_row_weight(circuit);
     rows = height
       .checked_mul(weight)
       .and_then(|w| rows.checked_add(w))

@@ -301,13 +301,15 @@ impl<B: WitnessField> Backend<'_, '_, B> {
     let mut rows = self
       .members
       .iter()
-      .map(|members| {
-        members.iter().try_fold(0usize, |n, &f| {
+      .enumerate()
+      .map(|(ci, members)| {
+        let logical = members.iter().try_fold(0usize, |n, &f| {
           n.checked_add(record.queries.tables[f].len())
             .ok_or("circuit row count overflow")
-        })
+        })?;
+        Ok(logical.div_ceil(self.circuit_lanes[ci]))
       })
-      .collect::<Result<Vec<_>, _>>()?;
+      .collect::<Result<Vec<_>, String>>()?;
     rows.extend(
       self
         .system
@@ -425,7 +427,249 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       + c.stage_2_width as u128
       + 3 * c.quotient_degree() as u128
   }
+}
 
+/// Minimum saved rows required per dyadic split so wide circuits never
+/// fragment into tiny trailing slices whose downstream verifier opening cost
+/// (`O(width)`) outweighs the saved prover work (`saved_rows * width`).
+const DYADIC_MIN_SAVED_ROWS: usize = 16_384;
+
+/// Minimum saved committed cells required to split a trailing circuit slice
+/// into dyadic power-of-two pieces: eliminates power-of-two rounding waste on
+/// large circuits without inflating active-circuit counts on tiny ones.
+const DYADIC_MIN_SAVED_CELLS: u128 = 2_000_000;
+
+/// Maximum MMCS leaf-row width in Goldilocks words (`131_072 * 8 = 1 MiB`)
+/// kept on the GPU direct-read BLAKE3 fast path by multi-stark's commitment
+/// kernel.
+const LEAF_ROW_MAX_COLS: usize = 131_072;
+
+/// Split a trailing slice of `len` rows (already `<= piece_rows`) into at most
+/// `max_parts` (1..=3) dyadic pieces whenever doing so eliminates significant
+/// power-of-two padding waste (`>= DYADIC_MIN_SAVED_ROWS` rows and
+/// `> DYADIC_MIN_SAVED_CELLS` committed cells).
+#[cfg(test)]
+pub(super) fn dyadic_split(
+  len: usize,
+  width: u128,
+  max_parts: usize,
+) -> Result<Vec<usize>, String> {
+  dyadic_split_with_min_cells(len, width, max_parts, DYADIC_MIN_SAVED_CELLS)
+}
+
+/// Split a trailing slice of `len` rows into at most `max_parts` (1..=3)
+/// dyadic pieces whenever doing so saves both at least `DYADIC_MIN_SAVED_ROWS`
+/// rows and more than `min_saved_cells` committed cells.
+pub(super) fn dyadic_split_with_min_cells(
+  len: usize,
+  width: u128,
+  max_parts: usize,
+  min_saved_cells: u128,
+) -> Result<Vec<usize>, String> {
+  if max_parts <= 1 || len == 0 || len.is_power_of_two() {
+    return Ok(vec![len]);
+  }
+  let cap = max_parts.min(3);
+  let mut parts = Vec::with_capacity(cap);
+  let mut rem = len;
+  while parts.len() + 1 < cap && rem > 0 && !rem.is_power_of_two() {
+    let h = padded(rem)?;
+    let p = 1usize << rem.ilog2();
+    let tail = rem - p;
+    let h2 = p + padded(tail)?;
+    let saved_rows_2 = h.saturating_sub(h2);
+    let saved_2 = saved_rows_2 as u128 * width;
+    if saved_rows_2 >= DYADIC_MIN_SAVED_ROWS
+      && saved_2 > min_saved_cells
+      && (rem as u128) * 100 < 72 * (h as u128)
+    {
+      parts.push(p);
+      rem = tail;
+      continue;
+    }
+    // Lookahead 3-way split (e.g. `2^20 + 2^19 + small_tail`): a single split
+    // saves zero rows because `padded(tail) == p`, while peeling off both `p`
+    // and `p2` recovers nearly `p2 * width` cells.
+    if parts.len() + 2 < cap && !tail.is_power_of_two() {
+      let p2 = 1usize << tail.ilog2();
+      let tail2 = tail - p2;
+      let h3 = p + p2 + padded(tail2)?;
+      let saved_rows_3 = h.saturating_sub(h3);
+      let saved_3 = saved_rows_3 as u128 * width;
+      if saved_rows_3 >= 2 * DYADIC_MIN_SAVED_ROWS
+        && saved_3 > 2 * min_saved_cells
+        && (rem as u128) * 100 < 82 * (h as u128)
+      {
+        parts.push(p);
+        parts.push(p2);
+        rem = tail2;
+      }
+    }
+    break;
+  }
+  parts.push(rem);
+  Ok(parts)
+}
+
+struct ShardBin {
+  layout: ShardLayout,
+  load: u128,
+  max_height: usize,
+  /// Number of dynamic circuits active in this shard.
+  active_circuits: usize,
+  /// Bitmask of distinct `log2(height)` values active in this shard
+  /// (including fixed tables).
+  height_mask: u64,
+  /// Summed `[main_width, stage_2_width, 3 * quotient_degree]` per
+  /// `log2(height)` to keep MMCS leaf rows within [`LEAF_ROW_MAX_COLS`].
+  height_cols: [[usize; 3]; 33],
+}
+
+#[derive(Clone, Copy)]
+enum PackMode {
+  HeightGrouped,
+  Compact,
+}
+
+struct PackContext<'a> {
+  num_circuits: usize,
+  widths: &'a [[usize; 3]],
+  room: u128,
+  fixed_max_height: usize,
+  fixed_height_mask: u64,
+  fixed_cols: &'a [[usize; 3]; 33],
+}
+
+fn pack_pieces(
+  pieces: &[(u128, usize, CircuitSlice)],
+  ctx: &PackContext<'_>,
+  mode: PackMode,
+) -> Result<Vec<ShardBin>, String> {
+  let mut bins: Vec<ShardBin> = Vec::new();
+  for &(cost, ci, slice) in pieces {
+    let h = slice.height;
+    let log = (h.ilog2() as usize).min(32);
+    let log_bit = 1u64 << log;
+    let w = ctx.widths[ci];
+    let eligible = |&(_, bin): &(usize, &ShardBin)| {
+      bin.layout.circuits[ci].height == 0 && bin.load + cost <= ctx.room
+    };
+    let best = match mode {
+      PackMode::HeightGrouped => bins
+        .iter()
+        .enumerate()
+        .filter(eligible)
+        .min_by_key(|&(i, bin)| {
+          let cur = bin.height_cols[log];
+          let new_max_col =
+            (cur[0] + w[0]).max(cur[1] + w[1]).max(cur[2] + w[2]);
+          let exceeds_leaf_row = new_max_col > LEAF_ROW_MAX_COLS;
+          let height_growth = h.saturating_sub(bin.max_height);
+          let already_has_log = (bin.height_mask & log_bit) != 0;
+          let max_log = bin.max_height.max(1).ilog2() as usize;
+          let height_gap = max_log.abs_diff(log);
+          let remaining = ctx.room - (bin.load + cost);
+          (
+            exceeds_leaf_row,
+            height_growth,
+            !already_has_log,
+            height_gap,
+            if exceeds_leaf_row { new_max_col } else { 0 },
+            remaining,
+            i,
+          )
+        })
+        .map(|(i, _)| i),
+      PackMode::Compact => bins
+        .iter()
+        .enumerate()
+        .filter(eligible)
+        .min_by_key(|&(i, bin)| {
+          let cur = bin.height_cols[log];
+          let new_max_col =
+            (cur[0] + w[0]).max(cur[1] + w[1]).max(cur[2] + w[2]);
+          let exceeds_leaf_row = new_max_col > LEAF_ROW_MAX_COLS;
+          let remaining = ctx.room - (bin.load + cost);
+          let already_has_log = (bin.height_mask & log_bit) != 0;
+          let height_growth = h.saturating_sub(bin.max_height);
+          let max_log = bin.max_height.max(1).ilog2() as usize;
+          let height_gap = max_log.abs_diff(log);
+          (
+            exceeds_leaf_row,
+            remaining,
+            !already_has_log,
+            height_growth,
+            if exceeds_leaf_row { new_max_col } else { 0 },
+            height_gap,
+            i,
+          )
+        })
+        .map(|(i, _)| i),
+    };
+    let index = match best {
+      Some(index) => index,
+      None => {
+        if bins.len() == MAX_SHARDS {
+          return Err("too many trace shards".into());
+        }
+        let is_first = bins.is_empty();
+        bins.push(ShardBin {
+          layout: ShardLayout {
+            circuits: vec![CircuitSlice::default(); ctx.num_circuits],
+            fixed_counts: is_first,
+          },
+          load: 0,
+          max_height: ctx.fixed_max_height,
+          active_circuits: 0,
+          height_mask: ctx.fixed_height_mask,
+          height_cols: *ctx.fixed_cols,
+        });
+        bins.len() - 1
+      },
+    };
+    let bin = &mut bins[index];
+    bin.layout.circuits[ci] = slice;
+    bin.load += cost;
+    bin.max_height = bin.max_height.max(h);
+    bin.active_circuits += 1;
+    bin.height_mask |= log_bit;
+    bin.height_cols[log][0] += w[0];
+    bin.height_cols[log][1] += w[1];
+    bin.height_cols[log][2] += w[2];
+  }
+  Ok(bins)
+}
+
+fn packing_score(bins: &[ShardBin]) -> (usize, usize, usize, usize, u128, u128) {
+  let exceeds_trees: usize = bins
+    .iter()
+    .map(|b| {
+      b.height_cols
+        .iter()
+        .filter(|c| {
+          c[0] > LEAF_ROW_MAX_COLS
+            || c[1] > LEAF_ROW_MAX_COLS
+            || c[2] > LEAF_ROW_MAX_COLS
+        })
+        .count()
+    })
+    .sum();
+  let distinct_heights: usize =
+    bins.iter().map(|b| b.height_mask.count_ones() as usize).sum();
+  let active_openings: usize = bins.iter().map(|b| b.active_circuits).sum();
+  let sum_max_heights: u128 = bins.iter().map(|b| b.max_height as u128).sum();
+  let max_load: u128 = bins.iter().map(|b| b.load).max().unwrap_or(0);
+  (
+    bins.len(),
+    exceeds_trees,
+    distinct_heights,
+    active_openings,
+    sum_max_heights,
+    max_load,
+  )
+}
+
+impl<B: WitnessField> Backend<'_, '_, B> {
   pub(super) fn packed_layout(
     &self,
     rows: &[usize],
@@ -448,60 +692,148 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       .ok()
       .and_then(|log| 1usize.checked_shl(log))
       .ok_or("trace domain overflow")?;
+    let max_cap = max_rows.unwrap_or(domain_rows).min(domain_rows);
+
+    let mut fixed_cols = [[0usize; 3]; 33];
+    let mut fixed_max_height = 0usize;
+    let mut fixed_height_mask = 0u64;
+    let widths: Vec<[usize; 3]> = self
+      .system
+      .circuits
+      .iter()
+      .map(|c| [c.main_width, c.stage_2_width, 3 * c.quotient_degree()])
+      .collect();
+    for (ci, &n) in rows.iter().enumerate() {
+      if self.fixed_circuit(ci) && n > 0 {
+        let log = (n.ilog2() as usize).min(32);
+        fixed_cols[log][0] += widths[ci][0];
+        fixed_cols[log][1] += widths[ci][1];
+        fixed_cols[log][2] += widths[ci][2];
+        fixed_height_mask |= 1u64 << log;
+        fixed_max_height = fixed_max_height.max(n);
+      }
+    }
+
+    // Preserve a single-shard layout when every circuit fits unsplit in one
+    // shard; otherwise establish a lower bound on total shards so dyadic
+    // splitting never forces extra shards.
+    let mut unsplit_total = 0u128;
+    let mut single_shard_unsplit = true;
+    let mut unpadded_cells = 0u128;
+    let mut max_base_chunks = 1usize;
+    let mut piece_caps = vec![0usize; rows.len()];
+    for (ci, &n) in rows.iter().enumerate() {
+      if self.fixed_circuit(ci) || n == 0 {
+        continue;
+      }
+      let width = self.committed_width(ci);
+      let h_full = padded(n)?;
+      if h_full > max_cap {
+        single_shard_unsplit = false;
+      } else {
+        unsplit_total = unsplit_total.saturating_add(h_full as u128 * width);
+        if unsplit_total > room {
+          single_shard_unsplit = false;
+        }
+      }
+      let fit =
+        usize::try_from((room / width).min(max_cap as u128)).unwrap_or(usize::MAX);
+      if fit == 0 {
+        return Err("one circuit row exceeds the cell budget".into());
+      }
+      let piece_rows = 1usize << fit.ilog2();
+      let chunks = n.div_ceil(piece_rows);
+      if chunks > MAX_SHARDS {
+        return Err("too many trace shards".into());
+      }
+      piece_caps[ci] = piece_rows;
+      max_base_chunks = max_base_chunks.max(chunks);
+      unpadded_cells = unpadded_cells.saturating_add(n as u128 * width);
+    }
+    let shard_floor = if single_shard_unsplit {
+      1
+    } else {
+      usize::try_from(unpadded_cells.div_ceil(room.max(1)))
+        .unwrap_or(MAX_SHARDS)
+        .max(max_base_chunks)
+        .clamp(2, MAX_SHARDS)
+    };
+
+    // Scale the dyadic cell-saving floor with the shard budget so we only add
+    // an extra `(shard, circuit)` opening when the split eliminates a
+    // meaningful fraction of a shard (at least 10% of `room`).
+    let min_saved_cells = DYADIC_MIN_SAVED_CELLS.max(room / 10);
     let mut pieces = Vec::new();
     for (ci, &n) in rows.iter().enumerate() {
       if self.fixed_circuit(ci) || n == 0 {
         continue;
       }
-      let fit = (room / self.committed_width(ci))
-        .min(max_rows.unwrap_or(domain_rows).min(domain_rows) as u128)
-        .min(usize::MAX as u128) as usize;
-      if fit == 0 {
-        return Err("one circuit row exceeds the cell budget".into());
-      }
-      let piece_rows = 1usize << fit.ilog2();
-      if n.div_ceil(piece_rows) > MAX_SHARDS {
-        return Err("too many trace shards".into());
-      }
+      let width = self.committed_width(ci);
+      let piece_rows = piece_caps[ci];
+      let full_chunks = n / piece_rows;
       let mut first = 0;
-      while first < n {
-        let len = (n - first).min(piece_rows);
-        let slice = CircuitSlice { first, rows: len, height: padded(len)? };
-        pieces.push((
-          slice.height as u128 * self.committed_width(ci),
-          ci,
-          slice,
-        ));
-        first += len;
+      for _ in 0..full_chunks {
+        let slice =
+          CircuitSlice { first, rows: piece_rows, height: piece_rows };
+        pieces.push((piece_rows as u128 * width, ci, slice));
+        first += piece_rows;
       }
-    }
-    pieces.sort_by_key(|&(cost, ci, slice)| {
-      (std::cmp::Reverse(cost), ci, slice.first)
-    });
-    let mut shards: Vec<ShardLayout> = Vec::new();
-    let mut loads: Vec<u128> = Vec::new();
-    for (cost, ci, slice) in pieces {
-      let index = shards
-        .iter()
-        .enumerate()
-        .find_map(|(i, shard)| {
-          (shard.circuits[ci].height == 0 && loads[i] + cost <= room)
-            .then_some(i)
-        })
-        .unwrap_or(shards.len());
-      if index == shards.len() {
-        if index == MAX_SHARDS {
-          return Err("too many trace shards".into());
+      let rem = n - first;
+      if rem > 0 {
+        let max_parts = shard_floor.saturating_sub(full_chunks).max(1);
+        for part in
+          dyadic_split_with_min_cells(rem, width, max_parts, min_saved_cells)?
+        {
+          let height = padded(part)?;
+          let slice = CircuitSlice { first, rows: part, height };
+          pieces.push((height as u128 * width, ci, slice));
+          first += part;
         }
-        shards.push(ShardLayout {
-          circuits: vec![CircuitSlice::default(); rows.len()],
-          fixed_counts: index == 0,
-        });
-        loads.push(0);
       }
-      shards[index].circuits[ci] = slice;
-      loads[index] += cost;
     }
+
+    let mut by_cost = pieces.clone();
+    by_cost.sort_by_key(|&(cost, ci, slice)| {
+      (std::cmp::Reverse(cost), std::cmp::Reverse(slice.height), ci, slice.first)
+    });
+    let mut by_height = pieces;
+    by_height.sort_by_key(|&(cost, ci, slice)| {
+      (std::cmp::Reverse(slice.height), std::cmp::Reverse(cost), ci, slice.first)
+    });
+    let ctx = PackContext {
+      num_circuits: rows.len(),
+      widths: &widths,
+      room,
+      fixed_max_height,
+      fixed_height_mask,
+      fixed_cols: &fixed_cols,
+    };
+    let candidates = [
+      pack_pieces(&by_height, &ctx, PackMode::HeightGrouped),
+      pack_pieces(&by_cost, &ctx, PackMode::HeightGrouped),
+      pack_pieces(&by_cost, &ctx, PackMode::Compact),
+    ];
+    let mut chosen: Option<Vec<ShardBin>> = None;
+    let mut first_err: Option<String> = None;
+    for candidate in candidates {
+      match candidate {
+        Ok(bins) => {
+          if chosen
+            .as_ref()
+            .is_none_or(|best| packing_score(&bins) < packing_score(best))
+          {
+            chosen = Some(bins);
+          }
+        },
+        Err(err) => {
+          first_err.get_or_insert(err);
+        },
+      }
+    }
+    let chosen = chosen
+      .ok_or_else(|| first_err.unwrap_or_else(|| "too many trace shards".into()))?;
+    let mut shards: Vec<ShardLayout> =
+      chosen.into_iter().map(|b| b.layout).collect();
     if shards.is_empty() {
       shards.push(ShardLayout {
         circuits: vec![CircuitSlice::default(); rows.len()],
@@ -884,8 +1216,8 @@ impl<B: WitnessField> Backend<'_, '_, B> {
   /// Per shard of `layout`: the device image bound planning charges and the
   /// image the gather builds when every device circuit is populated from
   /// per-shard images, in bytes, with the gather's seconds, beside the
-  /// whole device record's bytes; `null` without device plans or usable
-  /// row references. Gathered bytes never exceed the bound.
+  /// whole device record's bytes; `null` without device plans. Gathered bytes
+  /// never exceed the bound.
   #[cfg(feature = "cuda")]
   pub fn shard_image_report(
     &self,
@@ -1239,90 +1571,237 @@ impl<B: WitnessField> Backend<'_, '_, B> {
         .members
         .get(ci)
         .ok_or("prepared record grouping mismatch")?;
-      let slice_end = slice.first + slice.rows;
-      let start_member = members.partition_point(|m| m.end <= slice.first);
+      let lanes = self.circuit_lanes[ci];
       let real = &mut values[..slice.rows * width];
-      let mut covered = slice.first;
       #[cfg(feature = "parallel")]
       let mut fill_ns = 0u64;
       let mut scratch = Scratch::default();
-      for member in &members[start_member..] {
-        if member.first >= slice_end {
-          break;
+      if lanes == 1 {
+        let slice_end = slice.first + slice.rows;
+        let start_member = members.partition_point(|m| m.end <= slice.first);
+        let mut covered = slice.first;
+        for member in &members[start_member..] {
+          if member.first >= slice_end {
+            break;
+          }
+          let span_lo = slice.first.max(member.first);
+          if span_lo != covered {
+            return Err("slice exceeds prepared member rows".into());
+          }
+          let span_hi = slice_end.min(member.end);
+          let span_rows = span_hi - span_lo;
+          covered = span_hi;
+          if span_rows == 0 {
+            continue;
+          }
+          let table = &prepared.record.queries.tables[member.function];
+          let chip = self.plan.members[member.function];
+          let placement = &self.placements[chip];
+          let name = &self.plan.artifact.functions[member.function].name;
+          let has_depth = !self.plan.depth.fills[chip].is_empty();
+          let count_member_gaps =
+            collect_ranges && self.plan.gap_fills[member.function].is_some();
+          let fill_plan = &self.plan.fills[member.function];
+          let query_base = span_lo - member.first;
+          let row_offset = span_lo - slice.first;
+          let span_cells =
+            &mut real[row_offset * width..(row_offset + span_rows) * width];
+          let fill_row = |scratch: &mut Scratch<B::Element>,
+                          local_idx: usize,
+                          row: &mut [Val]| {
+            let query = query_base + local_idx;
+            let multiplicity = table.count(query);
+            if multiplicity >= Val::ORDER_U64 {
+              return Err("function count reaches field characteristic".into());
+            }
+            if !has_depth {
+              fill_plan
+                .fill_into(
+                  prepared.record,
+                  (table, query),
+                  &mut scratch.scratch,
+                  &mut scratch.buffer,
+                  |column, value| {
+                    row[placement.columns[column]] = B::into_stark(value)
+                  },
+                )
+                .map_err(|error| format!("{name} query {query}: {error}"))?;
+            } else {
+              let Scratch { scratch, buffer, source, ranges } = scratch;
+              self
+                .fill_depth_source(
+                  prepared.record,
+                  member.function,
+                  query,
+                  (scratch, buffer),
+                  source,
+                  count_member_gaps.then_some(ranges),
+                )
+                .map_err(|error| format!("{name} query {query}: {error}"))?;
+              for (&column, &value) in
+                placement.columns.iter().zip(source.iter())
+              {
+                row[column] = B::into_stark(value);
+              }
+            }
+            placement.finish(row, multiplicity);
+            Ok::<_, String>(())
+          };
+          #[cfg(feature = "parallel")]
+          if span_rows >= 256 {
+            let busy = AtomicU64::new(0);
+            if count_member_gaps {
+              let span_ranges = span_cells
+                .par_chunks_mut(width * 64)
+                .enumerate()
+                .try_fold(Scratch::default, |mut scratch, (batch, cells)| {
+                  let start = Instant::now();
+                  for (i, row) in cells.chunks_mut(width).enumerate() {
+                    fill_row(&mut scratch, batch * 64 + i, row)?;
+                  }
+                  busy.fetch_add(
+                    u64::try_from(start.elapsed().as_nanos())
+                      .unwrap_or(u64::MAX),
+                    Ordering::Relaxed,
+                  );
+                  Ok::<_, String>(scratch)
+                })
+                .map(|folded| folded.map(|s| s.ranges))
+                .try_reduce(RangeCounts::default, |a, b| Ok(a.merge(b)))?;
+              ranges = ranges.merge(span_ranges);
+            } else {
+              span_cells
+                .par_chunks_mut(width * 64)
+                .enumerate()
+                .try_for_each_init(
+                  Scratch::default,
+                  |scratch, (batch, cells)| {
+                    let start = Instant::now();
+                    for (i, row) in cells.chunks_mut(width).enumerate() {
+                      fill_row(scratch, batch * 64 + i, row)?;
+                    }
+                    busy.fetch_add(
+                      u64::try_from(start.elapsed().as_nanos())
+                        .unwrap_or(u64::MAX),
+                      Ordering::Relaxed,
+                    );
+                    Ok::<_, String>(())
+                  },
+                )?;
+            }
+            fill_ns = fill_ns.saturating_add(busy.into_inner());
+          } else {
+            let start = Instant::now();
+            for (i, row) in span_cells.chunks_mut(width).enumerate() {
+              fill_row(&mut scratch, i, row)?;
+            }
+            fill_ns = fill_ns.saturating_add(
+              u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX),
+            );
+          }
+          #[cfg(not(feature = "parallel"))]
+          for (i, row) in span_cells.chunks_mut(width).enumerate() {
+            fill_row(&mut scratch, i, row)?;
+          }
         }
-        let span_lo = slice.first.max(member.first);
-        if span_lo != covered {
+        if covered != slice_end {
           return Err("slice exceeds prepared member rows".into());
         }
-        let span_hi = slice_end.min(member.end);
-        let span_rows = span_hi - span_lo;
-        covered = span_hi;
-        if span_rows == 0 {
-          continue;
+      } else {
+        let mut expected = 0usize;
+        for member in members {
+          if member.first != expected || member.end < member.first {
+            return Err("slice exceeds prepared member rows".into());
+          }
+          expected = member.end;
         }
-        let table = &prepared.record.queries.tables[member.function];
-        let chip = self.plan.members[member.function];
-        let placement = &self.placements[chip];
-        let name = &self.plan.artifact.functions[member.function].name;
-        let has_depth = !self.plan.depth.fills[chip].is_empty();
-        let count_member_gaps =
-          collect_ranges && self.plan.gap_fills[member.function].is_some();
-        let fill_plan = &self.plan.fills[member.function];
-        let query_base = span_lo - member.first;
-        let row_offset = span_lo - slice.first;
-        let span_cells =
-          &mut real[row_offset * width..(row_offset + span_rows) * width];
-        let fill_row = |scratch: &mut Scratch<B::Element>,
-                        local_idx: usize,
-                        row: &mut [Val]| {
-          let query = query_base + local_idx;
-          let multiplicity = table.count(query);
-          if multiplicity >= Val::ORDER_U64 {
-            return Err("function count reaches field characteristic".into());
-          }
-          if !has_depth {
-            fill_plan
-              .fill_into(
-                prepared.record,
-                (table, query),
-                &mut scratch.scratch,
-                &mut scratch.buffer,
-                |column, value| {
-                  row[placement.columns[column]] = B::into_stark(value)
-                },
-              )
-              .map_err(|error| format!("{name} query {query}: {error}"))?;
-          } else {
-            let Scratch { scratch, buffer, source, ranges } = scratch;
-            self
-              .fill_depth_source(
-                prepared.record,
-                member.function,
-                query,
-                (scratch, buffer),
-                source,
-                count_member_gaps.then_some(ranges),
-              )
-              .map_err(|error| format!("{name} query {query}: {error}"))?;
-            for (&column, &value) in placement.columns.iter().zip(source.iter())
-            {
-              row[column] = B::into_stark(value);
+        let total_logical = expected;
+        let logical_lo = slice
+          .first
+          .checked_mul(lanes)
+          .ok_or("slice logical offset overflow")?;
+        let logical_hi = slice
+          .first
+          .checked_add(slice.rows)
+          .and_then(|end| end.checked_mul(lanes))
+          .ok_or("slice logical offset overflow")?
+          .min(total_logical);
+        if slice.rows > 0 && logical_lo >= total_logical {
+          return Err("slice exceeds prepared member rows".into());
+        }
+        let fill_phys_row = |scratch: &mut Scratch<B::Element>,
+                             phys_local: usize,
+                             row: &mut [Val]| {
+          let row_logical_lo = (slice.first + phys_local) * lanes;
+          let row_logical_hi = (row_logical_lo + lanes).min(logical_hi);
+          for lane in 0..(row_logical_hi - row_logical_lo) {
+            let logical = row_logical_lo + lane;
+            let member =
+              &members[members.partition_point(|m| m.end <= logical)];
+            let query = logical - member.first;
+            let table = &prepared.record.queries.tables[member.function];
+            let multiplicity = table.count(query);
+            if multiplicity >= Val::ORDER_U64 {
+              return Err("function count reaches field characteristic".into());
             }
+            let chip = self.plan.members[member.function];
+            let placement = &self.placements[chip];
+            let lane_width = self.plan.artifact.chips[chip].width;
+            let lane_offset = lane * lane_width;
+            let name = &self.plan.artifact.functions[member.function].name;
+            let has_depth = !self.plan.depth.fills[chip].is_empty();
+            let count_member_gaps =
+              collect_ranges && self.plan.gap_fills[member.function].is_some();
+            if !has_depth {
+              self.plan.fills[member.function]
+                .fill_into(
+                  prepared.record,
+                  (table, query),
+                  &mut scratch.scratch,
+                  &mut scratch.buffer,
+                  |column, value| {
+                    row[lane_offset + placement.columns[column]] =
+                      B::into_stark(value)
+                  },
+                )
+                .map_err(|error| format!("{name} query {query}: {error}"))?;
+            } else {
+              let Scratch { scratch, buffer, source, ranges } = scratch;
+              self
+                .fill_depth_source(
+                  prepared.record,
+                  member.function,
+                  query,
+                  (scratch, buffer),
+                  source,
+                  count_member_gaps.then_some(ranges),
+                )
+                .map_err(|error| format!("{name} query {query}: {error}"))?;
+              for (&column, &value) in
+                placement.columns.iter().zip(source.iter())
+              {
+                row[lane_offset + column] = B::into_stark(value);
+              }
+            }
+            placement.finish_lane(row, lane, lane_width, multiplicity);
           }
-          placement.finish(row, multiplicity);
           Ok::<_, String>(())
         };
         #[cfg(feature = "parallel")]
-        if span_rows >= 256 {
+        if slice.rows >= 256 {
+          let any_member_gaps = collect_ranges
+            && members
+              .iter()
+              .any(|m| self.plan.gap_fills[m.function].is_some());
           let busy = AtomicU64::new(0);
-          if count_member_gaps {
-            let span_ranges = span_cells
+          if any_member_gaps {
+            let span_ranges = real
               .par_chunks_mut(width * 64)
               .enumerate()
               .try_fold(Scratch::default, |mut scratch, (batch, cells)| {
                 let start = Instant::now();
                 for (i, row) in cells.chunks_mut(width).enumerate() {
-                  fill_row(&mut scratch, batch * 64 + i, row)?;
+                  fill_phys_row(&mut scratch, batch * 64 + i, row)?;
                 }
                 busy.fetch_add(
                   u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX),
@@ -1334,12 +1813,12 @@ impl<B: WitnessField> Backend<'_, '_, B> {
               .try_reduce(RangeCounts::default, |a, b| Ok(a.merge(b)))?;
             ranges = ranges.merge(span_ranges);
           } else {
-            span_cells.par_chunks_mut(width * 64).enumerate().try_for_each_init(
+            real.par_chunks_mut(width * 64).enumerate().try_for_each_init(
               Scratch::default,
               |scratch, (batch, cells)| {
                 let start = Instant::now();
                 for (i, row) in cells.chunks_mut(width).enumerate() {
-                  fill_row(scratch, batch * 64 + i, row)?;
+                  fill_phys_row(scratch, batch * 64 + i, row)?;
                 }
                 busy.fetch_add(
                   u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX),
@@ -1352,20 +1831,17 @@ impl<B: WitnessField> Backend<'_, '_, B> {
           fill_ns = fill_ns.saturating_add(busy.into_inner());
         } else {
           let start = Instant::now();
-          for (i, row) in span_cells.chunks_mut(width).enumerate() {
-            fill_row(&mut scratch, i, row)?;
+          for (i, row) in real.chunks_mut(width).enumerate() {
+            fill_phys_row(&mut scratch, i, row)?;
           }
           fill_ns = fill_ns.saturating_add(
             u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX),
           );
         }
         #[cfg(not(feature = "parallel"))]
-        for (i, row) in span_cells.chunks_mut(width).enumerate() {
-          fill_row(&mut scratch, i, row)?;
+        for (i, row) in real.chunks_mut(width).enumerate() {
+          fill_phys_row(&mut scratch, i, row)?;
         }
-      }
-      if covered != slice_end {
-        return Err("slice exceeds prepared member rows".into());
       }
       if collect_ranges && !scratch.ranges.0.is_empty() {
         ranges = ranges.merge(scratch.ranges);
@@ -1746,13 +2222,16 @@ impl<B: WitnessField> Backend<'_, '_, B> {
 
   /// [`Self::plan_forced`] of a validated layout with `terms`, when the
   /// device populates the `generated` circuits from a record of `bytes`
-  /// (see [`Self::plan_terms`]), without reading the record.
+  /// (or per-shard `shard_bytes` for a per-shard record; see
+  /// [`Self::plan_terms`]), without reading the record.
   #[cfg_attr(not(feature = "cuda"), allow(dead_code))]
+  #[allow(clippy::too_many_arguments)]
   pub(super) fn plan_forced_terms(
     &self,
     terms: &LayoutTerms,
     generated: &[bool],
     bytes: u64,
+    shard_bytes: Option<&[u64]>,
     options: &planning::Options,
     resident: u64,
   ) -> Result<planning::BatchPlan, String> {
@@ -1760,6 +2239,7 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       terms,
       generated,
       bytes,
+      shard_bytes,
       ram_budget(options),
       resident,
       options.retention,
@@ -1901,23 +2381,25 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       .map(|ci| self.generated_circuit(record, ci))
       .collect();
     #[cfg(feature = "cuda")]
-    let bytes = self
-      .device_plans_for(record)
-      .map(|p| {
-        if record.host_population.sharded() {
-          p.record_bytes_for(self, record, layout)
-        } else {
-          p.record_bytes(self, record)
-        }
-      })
-      .transpose()?
-      .unwrap_or(0);
+    let (bytes, shard_bytes) = match self.device_plans_for(record) {
+      Some(p) if record.host_population.sharded() => {
+        let prefetch = record.host_population.sharded_mode()
+          != crate::execute::ShardedMode::SingleImage;
+        let per_shard =
+          p.shard_record_bytes_for(self, record, layout, prefetch)?;
+        let max = per_shard.iter().copied().max().unwrap_or(0);
+        (max, Some(per_shard))
+      },
+      Some(p) => (p.record_bytes(self, record)?, None),
+      None => (0, None),
+    };
     #[cfg(not(feature = "cuda"))]
-    let bytes = 0;
+    let (bytes, shard_bytes) = (0u64, None::<Vec<u64>>);
     Ok(self.plan_terms(
       &self.layout_terms(layout),
       &generated,
       bytes,
+      shard_bytes.as_deref(),
       budget,
       resident,
       policy,
@@ -2020,6 +2502,7 @@ impl<B: WitnessField> Backend<'_, '_, B> {
     terms: &LayoutTerms,
     generated: &[bool],
     device_record_bytes: u64,
+    shard_record_bytes: Option<&[u64]>,
     budget: u64,
     resident: u64,
     policy: planning::RetentionPolicy,
@@ -2038,7 +2521,7 @@ impl<B: WitnessField> Backend<'_, '_, B> {
     let mut stage1_cells = 0;
     let mut host_cells = 0;
     let mut max_rows = 0;
-    for shard in &terms.shards {
+    for (s, shard) in terms.shards.iter().enumerate() {
       let main: u128 = shard
         .main
         .iter()
@@ -2056,13 +2539,16 @@ impl<B: WitnessField> Backend<'_, '_, B> {
         lookup,
         ..
       } = *shard;
+      let record_bytes = shard_record_bytes
+        .and_then(|per_shard| per_shard.get(s).copied())
+        .unwrap_or(device_record_bytes);
       shard_cells = shard_cells.max(committed);
       stage1_cells += cells;
       host_cells += main;
       device_peak = device_peak.max(self.device_peak(
         committed,
         population,
-        device_record_bytes,
+        record_bytes,
         tallest,
       ));
       max_rows = max_rows.max(shard.max_rows);

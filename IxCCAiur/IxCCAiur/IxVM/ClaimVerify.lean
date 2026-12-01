@@ -1957,7 +1957,7 @@ def constTrieLookup (t : ConstTrie) (k : DigestWords) : Option LoadedConst :=
     match digestWordsEq ek k with
     | true => some ev
     | false => none
-  | .branch .. => constTrieLookupAux k (splitRadix6 k.w0) 0 t
+  | .branch .. => constTrieLookupAux k (splitRadix6Fast k.w0) 0 t
   | .bucket es => constBucketLookup k es
 
 def constTrieInsertAux (k : DigestWords) (v : LoadedConst) (r : SplitRadix6) :
@@ -1978,7 +1978,7 @@ def constTrieInsertAux (k : DigestWords) (v : LoadedConst) (r : SplitRadix6) :
       match digestWordsEq ek k with
       | true => .leaf ek v
       | false =>
-        let eq := quadAt (splitRadix6 ek.w0) depth
+        let eq := quadAt (splitRadix6Fast ek.w0) depth
         let c0 := match eq with | .q0 => .leaf ek ev | .q1 | .q2 | .q3 => .empty
         let c1 := match eq with | .q1 => .leaf ek ev | .q0 | .q2 | .q3 => .empty
         let c2 := match eq with | .q2 => .leaf ek ev | .q0 | .q1 | .q3 => .empty
@@ -2001,7 +2001,7 @@ def constTrieInsertAux (k : DigestWords) (v : LoadedConst) (r : SplitRadix6) :
 def constTrieInsert (t : ConstTrie) (k : DigestWords) (v : LoadedConst) : ConstTrie :=
   match t with
   | .empty => .leaf k v
-  | .leaf .. | .branch .. | .bucket .. => constTrieInsertAux k v (splitRadix6 k.w0) 6 0 t
+  | .leaf .. | .branch .. | .bucket .. => constTrieInsertAux k v (splitRadix6Fast k.w0) 6 0 t
 
 /-- Collision bucket for `RecsTrie` (`indProjAddr ↦ List LoadedConst`). -/
 inductive RecsBucket where
@@ -2054,7 +2054,7 @@ def recsTrieLookup (t : RecsTrie) (k : DigestWords) : List LoadedConst :=
     match digestWordsEq ek k with
     | true => ev
     | false => []
-  | .branch .. => recsTrieLookupAux k (splitRadix6 k.w0) 0 t
+  | .branch .. => recsTrieLookupAux k (splitRadix6Fast k.w0) 0 t
   | .bucket es => recsBucketLookup k es
 
 def recsTrieConsAux (k : DigestWords) (lc : LoadedConst) (r : SplitRadix6) :
@@ -2075,7 +2075,7 @@ def recsTrieConsAux (k : DigestWords) (lc : LoadedConst) (r : SplitRadix6) :
       match digestWordsEq ek k with
       | true => .leaf ek (lc :: ev)
       | false =>
-        let eq := quadAt (splitRadix6 ek.w0) depth
+        let eq := quadAt (splitRadix6Fast ek.w0) depth
         let c0 := match eq with | .q0 => .leaf ek ev | .q1 | .q2 | .q3 => .empty
         let c1 := match eq with | .q1 => .leaf ek ev | .q0 | .q2 | .q3 => .empty
         let c2 := match eq with | .q2 => .leaf ek ev | .q0 | .q1 | .q3 => .empty
@@ -2098,7 +2098,7 @@ def recsTrieConsAux (k : DigestWords) (lc : LoadedConst) (r : SplitRadix6) :
 def recsTrieCons (t : RecsTrie) (k : DigestWords) (lc : LoadedConst) : RecsTrie :=
   match t with
   | .empty => .leaf k [lc]
-  | .leaf .. | .branch .. | .bucket .. => recsTrieConsAux k lc (splitRadix6 k.w0) 6 0 t
+  | .leaf .. | .branch .. | .bucket .. => recsTrieConsAux k lc (splitRadix6Fast k.w0) 6 0 t
 
 /-- Accumulated loaded environment (pure radix tries, zero `Std.HashMap`, zero $O(N^2)$ scans). -/
 structure LoadedEnv where
@@ -4119,6 +4119,29 @@ def resolveEvEntries (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords) 
       ((r, items.1) :: tail.1, items.2 && tail.2)
     | none => tail
 
+/-- True iff `ds` contains any `Nat` div/mod/pow/shift role definition (`natDivModNames`)
+that calls `checkDivModEvidenceFinal` and therefore inspects evidence proof `BinderMeta`. -/
+def declsNeedEvPreOk : List (Declaration .anon) → Bool
+  | [] => false
+  | d :: rest =>
+    match d with
+    | .defnDecl cv _ _ =>
+      match keyListContainsFO natDivModNames cv.name with
+      | true => true
+      | false => declsNeedEvPreOk rest
+    | _ => declsNeedEvPreOk rest
+
+/-- Effective `preAnnotated` flag for owned declaration batch `ds`: only gates on `evPreOk`
+when `ds` contains a `natDivModNames` definition, preventing a missing evidence `BinderBlock`
+from tainting every other declaration in the shard. -/
+def effPreForDecls (preOk evPreOk : Bool) (ds : List (Declaration .anon)) : Bool :=
+  match preOk with
+  | false => false
+  | true =>
+    match evPreOk with
+    | true => true
+    | false => !declsNeedEvPreOk ds
+
 /-- Concrete circuit `buildDeclsFromLoaded` calling `Wire.blake3HashWords` directly
 (`O(1)` `ConstTrie` & `AddrNatTrie` lookups, returning `(ds, ev, preAnnotated)`).
 Used for self-contained claims (`optAsm = none`). -/
@@ -4170,7 +4193,7 @@ def buildDeclsFromLoadedCircuit (rt : WRoleTable) (st : LoadedEnv) :
   | none => none
   | some (ds, preOk) =>
     let evRes := resolveEvEntriesCircuit rt st rt.evidence
-    some (ds, evRes.1, preOk && evRes.2)
+    some (ds, evRes.1, effPreForDecls preOk evRes.2 ds)
 
 /-- Host-parameterized `buildDeclsFromLoaded` (`PureStore` twin for `Fixtures.lean`). -/
 def buildDeclsFromLoaded (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
@@ -4215,7 +4238,7 @@ def buildDeclsFromLoaded (rt : WRoleTable) (hashWordsFn : ByteList → DigestWor
   | none => none
   | some (ds, preOk) =>
     let evRes := resolveEvEntries rt hashWordsFn st rt.evidence
-    some (ds, evRes.1, preOk && evRes.2)
+    some (ds, evRes.1, effPreForDecls preOk evRes.2 ds)
 
 /-! ### Section 3b: Compositional Assumption-Frontier Environment Builder (`3.6`) -/
 
@@ -5463,7 +5486,7 @@ def planInterleavedLoopCircuit (rt : WRoleTable) (st : LoadedEnv) (evPreOk : Boo
       match buildOwnedDeclsAtCircuit rt st emitted addr with
       | none => none
       | some (emitted', ds, preOk) =>
-        let effPre := preOk && evPreOk
+        let effPre := effPreForDecls preOk evPreOk ds
         match planDeclsFinalLoop effPre acc ds with
         | none => none
         | some acc' =>
@@ -5491,6 +5514,87 @@ def execInterleavedFinalLoop (ev : Evidences .anon) :
       | .error _ => none
       | .ok acc' => execInterleavedFinalLoop ev acc' rest
 
+/-- True iff `final` contains any of the 10 equation-specified `Int` native ops. -/
+def finalHasIntPrimOps (final : FinalTrie .anon) : Bool :=
+  (final.find? intNegName).isSome ||
+  (final.find? intAddName).isSome ||
+  (final.find? intSubName).isSome ||
+  (final.find? intMulName).isSome ||
+  (final.find? intNatAbsName).isSome ||
+  (final.find? intEdivName).isSome ||
+  (final.find? intEmodName).isSome ||
+  (final.find? intPowName).isSome ||
+  (final.find? intBmodName).isSome ||
+  (final.find? intBdivName).isSome
+
+/-- True iff `final` contains either of the 2 equation-specified `BitVec` native ops. -/
+def finalHasBitVecPrimOps (final : FinalTrie .anon) : Bool :=
+  (final.find? bitVecToNatName).isSome ||
+  (final.find? bitVecUltName).isSome
+
+/-- True iff `final` contains any of the 6 equation-specified `String`/`Char` native ops. -/
+def finalHasStrPrimOps (final : FinalTrie .anon) : Bool :=
+  (final.find? stringDecEqName).isSome ||
+  (final.find? stringToByteArrayName).isSome ||
+  (final.find? stringAppendName).isSome ||
+  (final.find? charUtf8SizeName).isSome ||
+  (final.find? stringUtf8ByteSizeName).isSome ||
+  (final.find? stringBackName).isSome
+
+/-- Disable the equation-specified primitive family of `k` (if any) in `p`. -/
+def primDisableByKey (p : PrimEnable) : Key .anon → PrimEnable
+  | .role r =>
+    let idx := r.toIdx
+    if p.int && (Nat.beq idx 75 || Nat.beq idx 76 || Nat.beq idx 77 || Nat.beq idx 78 ||
+        Nat.beq idx 79 || Nat.beq idx 80 || Nat.beq idx 81 || Nat.beq idx 82 ||
+        Nat.beq idx 98 || Nat.beq idx 99) then { p with int := false }
+    else if p.bitVec && (Nat.beq idx 85 || Nat.beq idx 86) then { p with bitVec := false }
+    else if p.str && (Nat.beq idx 87 || Nat.beq idx 90 || Nat.beq idx 92 ||
+        Nat.beq idx 100 || Nat.beq idx 101 || Nat.beq idx 102) then { p with str := false }
+    else p
+  | .id _ => p
+  | .aux _ _ => p
+
+/-- Disable any equation-specified primitive family touched by constants in `cis`. -/
+def primDisableByConstList (p : PrimEnable) : List (ConstantInfo .anon) → PrimEnable
+  | [] => p
+  | ci :: rest => primDisableByConstList (primDisableByKey p ci.name) rest
+
+/-- Disable any equation-specified primitive family touched by an owned declaration `d`. -/
+def primDisableByDecl (p : PrimEnable) : Declaration .anon → PrimEnable
+  | .axiomDecl cv => primDisableByKey p cv.name
+  | .defnDecl cv _ _ => primDisableByKey p cv.name
+  | .thmDecl cv _ => primDisableByKey p cv.name
+  | .opaqueDecl cv _ => primDisableByKey p cv.name
+  | .basisDecl _ => p
+  | .indDecl block _ => primDisableByConstList p block
+  | .quotDecl _ cv => primDisableByKey p cv.name
+
+/-- Fold `primDisableByDecl` across an owned declaration list. -/
+def primDisableByDecls (p : PrimEnable) : List (Declaration .anon) → PrimEnable
+  | [] => p
+  | d :: rest => primDisableByDecls (primDisableByDecl p d) rest
+
+/-- Fold `primDisableByDecls` across `.owned` steps of an interleaved plan. -/
+def primDisableBySteps (p : PrimEnable) : List InterleavedStep → PrimEnable
+  | [] => p
+  | step :: rest =>
+    match step with
+    | .assumed _ => primDisableBySteps p rest
+    | .owned ds _ => primDisableBySteps (primDisableByDecls p ds) rest
+
+/-- Compute the non-circular per-shard `PrimEnable` configuration for a planned interleaved
+shard: enable each non-`Nat` primitive family present in `final` unless an owned declaration
+in `steps` defines an equation-specified operation of that family (`strOfList` needs no
+equation contract and is enabled whenever `String.ofList` is present in `final`). -/
+def primEnableForPlan (final : FinalTrie .anon) (steps : List InterleavedStep) : PrimEnable :=
+  let init : PrimEnable :=
+    { int := finalHasIntPrimOps final
+      bitVec := finalHasBitVecPrimOps final
+      str := finalHasStrPrimOps final
+      strOfList := (final.find? stringOfListName).isSome }
+  if init.int || init.bitVec || init.str then primDisableBySteps init steps else init
+
 /-- Unified interleaved compositional kernel runner (circuit version) over ONE shard-wide
 immutable `FinalEnv` (`mkFinalTrie planned` + `execInterleavedFinalLoop` + exact final ceiling
 check `Nat.beq limit' planned.length` discharging `NoLateAux`). -/
@@ -5502,7 +5606,7 @@ def runInterleavedCircuit (rt : WRoleTable) (st : LoadedEnv) :
   | none => none
   | some (planned, steps) =>
     let final := mkFinalTrie planned
-    let ctx0 := mkFinalEnv final 0
+    let ctx0 := mkFinalEnvWithPrim (primEnableForPlan final steps) final 0
     match execInterleavedFinalLoop evRes.1 (ctx0, 0, Env.empty) steps with
     | none => none
     | some (ctx', limit', env') =>
@@ -6051,7 +6155,7 @@ def planInterleavedLoop (rt : WRoleTable) (hashWordsFn : ByteList → DigestWord
       match buildOwnedDeclsAt rt hashWordsFn st emitted addr with
       | none => none
       | some (emitted', ds, preOk) =>
-        let effPre := preOk && evPreOk
+        let effPre := effPreForDecls preOk evPreOk ds
         match planDeclsFinalLoop effPre acc ds with
         | none => none
         | some acc' =>
@@ -6069,7 +6173,7 @@ def runInterleaved (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords)
   | none => none
   | some (planned, steps) =>
     let final := mkFinalTrie planned
-    let ctx0 := mkFinalEnv final 0
+    let ctx0 := mkFinalEnvWithPrim (primEnableForPlan final steps) final 0
     match execInterleavedFinalLoop evRes.1 (ctx0, 0, Env.empty) steps with
     | none => none
     | some (ctx', limit', env') =>
@@ -8420,5 +8524,16 @@ def verifyBindingPure (store : PureStore) (hashFn : ByteList → ByteList)
                 match checkRoleEquationsPure ctx rt ev with
                 | true => some env
                 | false => none
+
+-- effPreForDecls: missing evidence BinderBlock (evPreOk = false) only taints natDivModNames decls
+#guard
+  let dOther : Declaration .anon :=
+    .defnDecl { name := natAddName, levelParams := [], type := .sort .zero } (.sort .zero) (.regular 1)
+  let dDiv : Declaration .anon :=
+    .defnDecl { name := natDivName, levelParams := [], type := .sort .zero } (.sort .zero) (.regular 1)
+  effPreForDecls true false [dOther] == true &&
+  effPreForDecls true false [dDiv] == false &&
+  effPreForDecls true true [dDiv] == true &&
+  effPreForDecls false true [dOther] == false
 
 end IxCCAiur.IxVM.ClaimVerify

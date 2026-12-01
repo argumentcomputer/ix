@@ -643,6 +643,7 @@ theorem evalNfFuel_sound_aux {V : Type w} [SetTheory V]
     {env : Env .anon} {ctx : FinalEnv .anon}
     (mp : EnvModelM V .verified env)
     (hfa : FinalEnvAgree env ctx) (hrc : RecCtorsResolved env)
+    (hprim : PrimEnableValid ctx.prim env)
     (φ : LevelParam → Nat) :
     ∀ (fuel d : Nat) {e nf : Expr .anon} {Δa : List AnnotTerm} {ea : AnnotTerm},
       e.constsResolve env = true →
@@ -666,7 +667,7 @@ theorem evalNfFuel_sound_aux {V : Type w} [SetTheory V]
       rw [hw] at h
       dsimp only at h
       obtain ⟨hred, hresW⟩ :=
-        whnfFinal_sound hfa mp.base2.wf hrc mp.toEnvFacts.nat_op_guard hres hw
+        whnfFinal_sound hfa mp.base2.wf hrc mp.toEnvFacts.nat_op_guard hprim hres hw
       obtain ⟨hfrW, hsubW, wa, hdenW, hgrW, _⟩ :=
         Ix.Kernel.Model.Rules.red_sound (Ix.Kernel.Model.Rules.RulesInputs.ofSem mp)
           (φ := φ) hred hfr hC hden hgr
@@ -705,9 +706,9 @@ theorem evalNfFuel_sound_aux {V : Type w} [SetTheory V]
             rw [hna] at h; dsimp only at h
             obtain rfl := Option.some.inj h
             obtain ⟨hDF, hresNf, hfrNf, hsubNf⟩ :=
-              evalNfFuel_sound_aux mp hfa hrc φ fuel d hresW.1 hfrW.app_fn hCW.app_fn hdenF hgrF hnf
+              evalNfFuel_sound_aux mp hfa hrc hprim φ fuel d hresW.1 hfrW.app_fn hCW.app_fn hdenF hgrF hnf
             obtain ⟨hDA, hresNa, hfrNa, hsubNa⟩ :=
-              evalNfFuel_sound_aux mp hfa hrc φ fuel d hresW.2 hfrW.app_arg hCW.app_arg hdenA hgrA hna
+              evalNfFuel_sound_aux mp hfa hrc hprim φ fuel d hresW.2 hfrW.app_arg hCW.app_arg hdenA hgrA hna
             refine ⟨Ix.Kernel.Rules.DefEq.redL hred (.app hDF hDA),
               by simp only [Expr.constsResolve, hresNf, hresNa, Bool.and_self],
               ⟨by rw [Expr.WScoped]; exact ⟨hfrNf.1, hfrNa.1⟩,
@@ -739,7 +740,7 @@ theorem evalNfFuel_sound_aux {V : Type w} [SetTheory V]
           rw [hnx] at h; dsimp only at h
           obtain rfl := Option.some.inj h
           obtain ⟨hDX, hresNx, hfrNx, hsubNx⟩ :=
-            evalNfFuel_sound_aux mp hfa hrc φ fuel d hresW.2 hfrW.proj_arg hCW.proj_arg hdenX hgrX hnx
+            evalNfFuel_sound_aux mp hfa hrc hprim φ fuel d hresW.2 hfrW.proj_arg hCW.proj_arg hdenX hgrX hnx
           refine ⟨Ix.Kernel.Rules.DefEq.redL hred (.proj hDX),
             by simp only [Expr.constsResolve, hresW.1, hresNx, Bool.and_self],
             ⟨by rw [Expr.WScoped]; exact hfrNx.1,
@@ -776,9 +777,9 @@ theorem evalNfFuel_sound_aux {V : Type w} [SetTheory V]
             rw [abstract1FO_eq] at h
             obtain rfl := Option.some.inj h
             obtain ⟨hDT, hresNt, hfrNt, hsubNt⟩ :=
-              evalNfFuel_sound_aux mp hfa hrc φ fuel d hresW.1 hfrT hCT hdenT hgrT hnt
+              evalNfFuel_sound_aux mp hfa hrc hprim φ fuel d hresW.1 hfrT hCT hdenT hgrT hnt
             obtain ⟨hDB, hresNb, hfrNb, hsubNb⟩ :=
-              evalNfFuel_sound_aux mp hfa hrc φ fuel (d + 1) hresB hfrB hCB hdenB hgrB hnb
+              evalNfFuel_sound_aux mp hfa hrc hprim φ fuel (d + 1) hresB hfrB hCB hdenB hgrB hnb
             have hcons : Expr.fvarConsistent d t nb :=
               fvarConsistent_of_leavesSub_open hwW.1 hwW.2 hsubNb
             have hDef : Ix.Kernel.Rules.DefEq env d e (.lam nt (nb.abstract1 d) m) :=
@@ -831,9 +832,9 @@ theorem evalNfFuel_sound_aux {V : Type w} [SetTheory V]
             rw [abstract1FO_eq] at h
             obtain rfl := Option.some.inj h
             obtain ⟨hDT, hresNt, hfrNt, hsubNt⟩ :=
-              evalNfFuel_sound_aux mp hfa hrc φ fuel d hresW.1 hfrT hCT hdenT hgrT hnt
+              evalNfFuel_sound_aux mp hfa hrc hprim φ fuel d hresW.1 hfrT hCT hdenT hgrT hnt
             obtain ⟨hDB, hresNb, hfrNb, hsubNb⟩ :=
-              evalNfFuel_sound_aux mp hfa hrc φ fuel (d + 1) hresB hfrB hCB hdenB hgrB hnb
+              evalNfFuel_sound_aux mp hfa hrc hprim φ fuel (d + 1) hresB hfrB hCB hdenB hgrB hnb
             have hcons : Expr.fvarConsistent d t nb :=
               fvarConsistent_of_leavesSub_open hwW.1 hwW.2 hsubNb
             have hDef : Ix.Kernel.Rules.DefEq env d e (.forallE nt (nb.abstract1 d) m) :=
@@ -866,6 +867,7 @@ theorem evalNfFuel_sound_closed {V : Type w} [SetTheory V]
     {env : Env .anon} {ctx : FinalEnv .anon}
     (mp : EnvModelM V .verified env)
     (hfa : FinalEnvAgree env ctx) (hrc : RecCtorsResolved env)
+    (hprim : PrimEnableValid ctx.prim env)
     (φ : LevelParam → Nat) {fuel : Nat} {e nf : Expr .anon} {ea : AnnotTerm}
     (hres : e.constsResolve env = true)
     (hfv : e.hasFvar = false) (hlb : e.looseBVarsBounded 0 = true)
@@ -878,7 +880,7 @@ theorem evalNfFuel_sound_closed {V : Type w} [SetTheory V]
     nf.constsResolve env = true := by
   have hleavesE : e.fvarLeaves = [] := Expr.fvarLeaves_eq_nil_of_not_hasFvar hfv
   obtain ⟨hdef, hresNf, hfrNf, hsubNf⟩ :=
-    evalNfFuel_sound_aux mp hfa hrc φ fuel 0 hres
+    evalNfFuel_sound_aux mp hfa hrc hprim φ fuel 0 hres
       (Frame.of_not_hasFvar hfv hlb) (CtxOk.nil hleavesE) hden hgr h
   have hleavesNf : nf.fvarLeaves = [] := by
     cases hln : nf.fvarLeaves with
@@ -890,11 +892,12 @@ theorem evalNfFuel_sound_closed {V : Type w} [SetTheory V]
   exact ⟨hdef, hasFvar_eq_false_of_fvarLeaves_nil hleavesNf, hfrNf.2.1, hresNf⟩
 
 /-- `evalNfFuel` soundness for any stored `defnInfo` value (zero extra premises beyond
-`EnvModelM`, `FinalEnvAgree`, `RecCtorsResolved`). -/
+`EnvModelM`, `FinalEnvAgree`, `RecCtorsResolved`, `PrimEnableValid`). -/
 theorem evalNfFuel_defEq_defn {V : Type w} [SetTheory V]
     {env : Env .anon} {ctx : FinalEnv .anon}
     (mp : EnvModelM V .verified env)
     (hfa : FinalEnvAgree env ctx) (hrc : RecCtorsResolved env)
+    (hprim : PrimEnableValid ctx.prim env)
     {k : Key .anon} {cv : ConstantVal .anon} {v nf : Expr .anon} {hint : ReducibilityHint}
     {fuel : Nat}
     (hf : env.find? k = some (.defnInfo cv v hint))
@@ -910,7 +913,7 @@ theorem evalNfFuel_defEq_defn {V : Type w} [SetTheory V]
   have hgr : Graded V [] (mp.base2.acval cv.name (fun _ => 0)) :=
     fun ρ _ => ⟨mp.base2.acval_wellDenoted cv.name (fun _ => 0) ρ,
       mp.acval_validV cv.name (fun _ => 0) ρ⟩
-  exact evalNfFuel_sound_closed mp hfa hrc (fun _ => 0)
+  exact evalNfFuel_sound_closed mp hfa hrc hprim (fun _ => 0)
     hwfV.2.2.1 hwfV.1 hwfV.2.2.2 hden hgr h
 
 /-- `evalNfFuel` soundness for any stored `thmInfo` value (via `ThmValOk` + closedness). -/
@@ -918,6 +921,7 @@ theorem evalNfFuel_defEq_thm {V : Type w} [SetTheory V]
     {env : Env .anon} {ctx : FinalEnv .anon}
     (mp : EnvModelM V .verified env) (hT : ThmValOk mp)
     (hfa : FinalEnvAgree env ctx) (hrc : RecCtorsResolved env)
+    (hprim : PrimEnableValid ctx.prim env)
     {k : Key .anon} {cv : ConstantVal .anon} {v nf : Expr .anon} {fuel : Nat}
     (hf : env.find? k = some (.thmInfo cv v))
     (hfv : v.hasFvar = false) (hlb : v.looseBVarsBounded 0 = true)
@@ -933,7 +937,7 @@ theorem evalNfFuel_defEq_thm {V : Type w} [SetTheory V]
   have hgr : Graded V [] (mp.base2.acval cv.name (fun _ => 0)) :=
     fun ρ _ => ⟨mp.base2.acval_wellDenoted cv.name (fun _ => 0) ρ,
       mp.acval_validV cv.name (fun _ => 0) ρ⟩
-  exact evalNfFuel_sound_closed mp hfa hrc (fun _ => 0) hres hfv hlb hden hgr h
+  exact evalNfFuel_sound_closed mp hfa hrc hprim (fun _ => 0) hres hfv hlb hden hgr h
 
 /-! ## Section 3: Semantic Model Equality & Monomorphic `GroundedEval` -/
 
@@ -1182,19 +1186,20 @@ theorem checkDeclTrieFinal_thmTyped {V : Type w} [SetTheory V] {md : Mode}
     {limit limit' : Nat} {env env' : Env md} {d : Declaration md}
     (hag : EnvAgree ctx.trie limit env) (hnla : NoLateAux ctx.trie limit)
     (hcaps : FinalCapsMatch ctx env) (hrc : RecCtorsResolved env)
+    (hprim : PrimEnableValid ctx.prim env)
     (h0 : EnvModelT V .verified env) (hTT : ThmTyped env)
     (h : checkDeclTrieFinal fuel pre ev (ctx, limit, env) d = .ok (ctx', limit', env')) :
     ThmTyped env' := by
   obtain ⟨⟨mp, _⟩, _⟩ := h0
-  obtain ⟨_, _, _, _, _, hstep⟩ :=
+  obtain ⟨_, _, _, _, _, _, _, hstep⟩ :=
     checkDeclTrieFinal_step rulesPack_rulesJ hinv hag hnla hcaps mp.base2.wf hrc
-      mp.toEnvFacts.nat_op_guard h
+      mp.toEnvFacts.nat_op_guard hprim h
   rcases hstep with rfl | hrun
   · exact hTT
   · exact thmTyped_declRunJ hTT (declRunJ_liftRoutes hrun)
 
-/-- Loop preservation of `EnvAgree`, `FinalEnvAgree`, `RecCtorsResolved`, `EnvModelT`,
-and `ThmTyped` across `checkDeclsTrieFinalLoop`. -/
+/-- Loop preservation of `EnvAgree`, `FinalEnvAgree`, `RecCtorsResolved`, `PrimEnableValid`,
+`EnvModelT`, and `ThmTyped` across `checkDeclsTrieFinalLoop`. -/
 theorem checkDeclsTrieFinalLoop_full {V : Type w} [SetTheory V] {md : Mode}
     {fuel : Nat} {pre : Bool} {ev : Evidences md} :
     ∀ {ds : List (Declaration md)} {ctx ctx' : FinalEnv md} {limit limit' : Nat}
@@ -1204,26 +1209,29 @@ theorem checkDeclsTrieFinalLoop_full {V : Type w} [SetTheory V] {md : Mode}
       NoLateAux ctx.trie limit' →
       FinalCapsMatch ctx env →
       RecCtorsResolved env →
+      PrimEnableValid ctx.prim env →
       EnvModelT V .verified env →
       ThmTyped env →
       checkDeclsTrieFinalLoop fuel pre ev (ctx, limit, env) ds = .ok (ctx', limit', env') →
       ctx'.trie = ctx.trie ∧
+      ctx'.prim = ctx.prim ∧
       limit ≤ limit' ∧
       EnvAgree ctx.trie limit' env' ∧
       FinalCapsMatch ctx' env' ∧
       RecCtorsResolved env' ∧
       FinalEnvAgree env' ctx' ∧
+      PrimEnableValid ctx'.prim env' ∧
       EnvModelT V .verified env' ∧
       ThmTyped env'
-  | [], ctx, ctx', limit, limit', env, env', hinv, hag, hnlaEnd, hcaps, hrc, h0, hTT, h => by
+  | [], ctx, ctx', limit, limit', env, env', hinv, hag, hnlaEnd, hcaps, hrc, hprim, h0, hTT, h => by
     have ht := SilentM.ok.inj h
     have hcEq : ctx = ctx' := congrArg Prod.fst ht
     have hlEq : limit = limit' := congrArg (fun p => p.2.1) ht
     have heEq : env = env' := congrArg (fun p => p.2.2) ht
     subst hcEq; subst hlEq; subst heEq
-    exact ⟨rfl, Nat.le_refl _, hag, hcaps, hrc,
-      FinalEnvAgree.of_caps hinv hag hnlaEnd hcaps, h0, hTT⟩
-  | d :: ds, ctx, ctx', limit, limit', env, env', hinv, hag, hnlaEnd, hcaps, hrc, h0, hTT, h => by
+    exact ⟨rfl, rfl, Nat.le_refl _, hag, hcaps, hrc,
+      FinalEnvAgree.of_caps hinv hag hnlaEnd hcaps, hprim, h0, hTT⟩
+  | d :: ds, ctx, ctx', limit, limit', env, env', hinv, hag, hnlaEnd, hcaps, hrc, hprim, h0, hTT, h => by
     simp only [checkDeclsTrieFinalLoop] at h
     cases hd : checkDeclTrieFinal fuel pre ev (ctx, limit, env) d with
     | error _ => simp only [hd] at h; exact nomatch h
@@ -1236,18 +1244,19 @@ theorem checkDeclsTrieFinalLoop_full {V : Type w} [SetTheory V] {md : Mode}
       have hnlaEnd1 : NoLateAux ctx1.trie limit' := ht1.symm ▸ hnlaEnd
       have hnlaLim1 : NoLateAux ctx.trie limit1 := ht1 ▸ hnlaRest hnlaEnd1
       have hnlaLim0 : NoLateAux ctx.trie limit := hnla1 hnlaLim1
-      obtain ⟨_, hle1, hag1, hcaps1, hrc1, hm1⟩ :=
-        checkDeclTrieFinal_envModelT hinv hag hnlaLim0 hcaps hrc h0 hd
+      obtain ⟨_, hp1, hle1, hag1, hcaps1, hrc1, hprim1, hm1⟩ :=
+        checkDeclTrieFinal_envModelT hinv hag hnlaLim0 hcaps hrc hprim h0 hd
       have hTT1 : ThmTyped env1 :=
-        checkDeclTrieFinal_thmTyped hinv hag hnlaLim0 hcaps hrc h0 hTT hd
+        checkDeclTrieFinal_thmTyped hinv hag hnlaLim0 hcaps hrc hprim h0 hTT hd
       have hag1' : EnvAgree ctx1.trie limit1 env1 := ht1.symm ▸ hag1
-      obtain ⟨ht2, hle2, hag2, hcaps2, hrc2, hfa2, hm2, hTT2⟩ :=
-        checkDeclsTrieFinalLoop_full hinv1 hag1' hnlaEnd1 hcaps1 hrc1 hm1 hTT1 h
-      exact ⟨ht2.trans ht1, Nat.le_trans hle1 hle2, ht1 ▸ hag2, hcaps2, hrc2, hfa2, hm2, hTT2⟩
+      obtain ⟨ht2, hp2, hle2, hag2, hcaps2, hrc2, hfa2, hprim2, hm2, hTT2⟩ :=
+        checkDeclsTrieFinalLoop_full hinv1 hag1' hnlaEnd1 hcaps1 hrc1 hprim1 hm1 hTT1 h
+      exact ⟨ht2.trans ht1, hp2.trans hp1, Nat.le_trans hle1 hle2, ht1 ▸ hag2,
+        hcaps2, hrc2, hfa2, hprim2, hm2, hTT2⟩
 
 /-- Full soundness package for `checkDeclsTrieFinalFromWithFinal`: yields
 `FinalEnvAgree`, exact bi-directional `finalFind? ctx'.trie k = env'.find? k`,
-`RecCtorsResolved`, `EnvModelT V .verified env'`, and `ThmTyped env'`. -/
+`RecCtorsResolved`, `PrimEnableValid`, `EnvModelT V .verified env'`, and `ThmTyped env'`. -/
 theorem checkDeclsTrieFinalFromWithFinal_full (V : Type w) [SetTheory V] {md : Mode}
     {fuel : Nat} {pre : Bool} {ev : Evidences md}
     {env₀ env' : Env md} {plannedNew : List (ConstantInfo md)}
@@ -1258,6 +1267,7 @@ theorem checkDeclsTrieFinalFromWithFinal_full (V : Type w) [SetTheory V] {md : M
     FinalEnvAgree env' ctx' ∧
     (∀ k, finalFind? ctx'.trie k = env'.find? k) ∧
     RecCtorsResolved env' ∧
+    PrimEnableValid ctx'.prim env' ∧
     EnvModelT V .verified env' ∧
     ThmTyped env' := by
   unfold checkDeclsTrieFinalFromWithFinal at h
@@ -1285,20 +1295,21 @@ theorem checkDeclsTrieFinalFromWithFinal_full (V : Type w) [SetTheory V] {md : M
       have hnlaEnd : NoLateAux (mkFinalTrieFrom env₀ plannedNew) limit1 :=
         NoLateAux.of_bound (fun _ _ _ hf =>
           hlimEq ▸ mkFinalTrieFrom_bound env₀ plannedNew hf)
-      obtain ⟨htrie, _, hag', _, hrc', hfa', hm', hTT'⟩ :=
-        checkDeclsTrieFinalLoop_full (V := V) hinv hag0 hnlaEnd hcaps0 hrc0 h0 hTT0 hl
+      obtain ⟨htrie, _, _, hag', _, hrc', hfa', hprim', hm', hTT'⟩ :=
+        checkDeclsTrieFinalLoop_full (V := V) hinv hag0 hnlaEnd hcaps0 hrc0
+          (PrimEnableValid.none env₀) h0 hTT0 hl
       have hfindEq : ∀ k, finalFind? ctx1.trie k = env1.find? k := by
         intro k
         refine finalFind?_eq_env_find? (htrie.symm ▸ hag') (fun _ _ _ hfk => ?_) k
         rw [htrie] at hfk
         exact hlimEq ▸ mkFinalTrieFrom_bound env₀ plannedNew hfk
-      exact ⟨hfa', hfindEq, hrc', hm', hTT'⟩
+      exact ⟨hfa', hfindEq, hrc', hprim', hm', hTT'⟩
     · simp only [hlim] at h
       exact nomatch h
 
 /-- Full soundness package for `ClaimVerify.runCertifiedKernelTrie`: yields
 `FinalEnvAgree`, exact bi-directional `finalFind? ctx.trie k = env.find? k`,
-`RecCtorsResolved`, `EnvModelT V .verified env`, and `ThmTyped env`. -/
+`RecCtorsResolved`, `PrimEnableValid`, `EnvModelT V .verified env`, and `ThmTyped env`. -/
 theorem runCertifiedKernelTrie_full (V : Type w) [SetTheory V]
     {pre : Bool} {ev : Evidences .anon} {ds : List (Declaration .anon)}
     {ctx : FinalEnv .anon} {env : Env .anon}
@@ -1306,6 +1317,7 @@ theorem runCertifiedKernelTrie_full (V : Type w) [SetTheory V]
     FinalEnvAgree env ctx ∧
     (∀ k, finalFind? ctx.trie k = env.find? k) ∧
     RecCtorsResolved env ∧
+    PrimEnableValid ctx.prim env ∧
     EnvModelT V .verified env ∧
     ThmTyped env := by
   unfold ClaimVerify.runCertifiedKernelTrie at h
@@ -1395,7 +1407,8 @@ private theorem planInterleavedLoopCircuit_steps_witnessed'
       | some q =>
         obtain ⟨emitted', ds, preOk⟩ := q
         rw [hbuild] at h; dsimp only at h
-        cases hpl : ClaimVerify.planDeclsFinalLoop (preOk && evPreOk) acc ds with
+        cases hpl : ClaimVerify.planDeclsFinalLoop
+            (ClaimVerify.effPreForDecls preOk evPreOk ds) acc ds with
         | none => rw [hpl] at h; cases h
         | some acc' =>
           rw [hpl] at h; dsimp only at h
@@ -1407,18 +1420,18 @@ private theorem planInterleavedLoopCircuit_steps_witnessed'
           | cons d ds' =>
             dsimp only at h
             have hrev' : StepsAssumedWitnessed rt st
-                (.owned (d :: ds') (preOk && evPreOk) :: revSteps) := by
+                (.owned (d :: ds') (ClaimVerify.effPreForDecls preOk evPreOk (d :: ds')) :: revSteps) := by
               intro cis' hm'
               rcases List.mem_cons.mp hm' with heq | hold
               · cases heq
               · exact hrev cis' hold
             exact planInterleavedLoopCircuit_steps_witnessed' rest emitted' acc'
-              (.owned (d :: ds') (preOk && evPreOk) :: revSteps)
+              (.owned (d :: ds') (ClaimVerify.effPreForDecls preOk evPreOk (d :: ds')) :: revSteps)
               planned steps hsub' hrev' h
 
 /-- Full soundness package for `ClaimVerify.runInterleavedCircuit` (given `AssumedStepsSound`):
 yields `FinalEnvAgree`, exact bi-directional `finalFind? ctx.trie k = env.find? k`,
-`RecCtorsResolved`, and `EnvModelT V .verified env`. -/
+`RecCtorsResolved`, `PrimEnableValid`, and `EnvModelT V .verified env`. -/
 theorem runInterleavedCircuit_full (V : Type w) [SetTheory V]
     {rt : IxonWire.WRoleTable} {st : ClaimVerify.LoadedEnv}
     {ctx : FinalEnv .anon} {env : Env .anon}
@@ -1427,6 +1440,7 @@ theorem runInterleavedCircuit_full (V : Type w) [SetTheory V]
     FinalEnvAgree env ctx ∧
     (∀ k, finalFind? ctx.trie k = env.find? k) ∧
     RecCtorsResolved env ∧
+    PrimEnableValid ctx.prim env ∧
     EnvModelT V .verified env := by
   unfold ClaimVerify.runInterleavedCircuit at h
   dsimp only at h
@@ -1440,7 +1454,8 @@ theorem runInterleavedCircuit_full (V : Type w) [SetTheory V]
     dsimp only at h
     cases hexec : ClaimVerify.execInterleavedFinalLoop
         (ClaimVerify.resolveEvEntriesCircuit rt st rt.evidence).1
-        (mkFinalEnv (mkFinalTrie planned) 0, 0, Env.empty) steps with
+        (mkFinalEnvWithPrim (ClaimVerify.primEnableForPlan (mkFinalTrie planned) steps)
+          (mkFinalTrie planned) 0, 0, Env.empty) steps with
     | none => rw [hexec] at h; exact nomatch h
     | some fin =>
       obtain ⟨ctx', limit', env'⟩ := fin
@@ -1456,23 +1471,25 @@ theorem runInterleavedCircuit_full (V : Type w) [SetTheory V]
           planInterleavedLoopCircuit_steps_witnessed' st.order .empty
             { trie := KeyTrie.empty, env := Env.empty, revPlanned := [] } [] planned steps
             (fun _ ha => ha) (fun _ hm => nomatch hm) hplan
-        have hinv : FinalTrieInv (mkFinalEnv (mkFinalTrie planned) 0).trie :=
+        let p := ClaimVerify.primEnableForPlan (mkFinalTrie planned) steps
+        have hinv : FinalTrieInv (mkFinalEnvWithPrim p (mkFinalTrie planned) 0).trie :=
           mkFinalTrie_inv planned
-        have hag0 : EnvAgree (mkFinalEnv (mkFinalTrie planned) 0).trie 0 Env.empty :=
+        have hag0 : EnvAgree (mkFinalEnvWithPrim p (mkFinalTrie planned) 0).trie 0 Env.empty :=
           mkFinalTrie_agree planned
-        have hcaps0 : FinalCapsMatch (mkFinalEnv (mkFinalTrie planned) 0) Env.empty :=
-          FinalCapsMatch.mkFinalEnv hag0
-        have hnlaEnd : NoLateAux (mkFinalEnv (mkFinalTrie planned) 0).trie limit' :=
+        have hcaps0 : FinalCapsMatch (mkFinalEnvWithPrim p (mkFinalTrie planned) 0) Env.empty :=
+          FinalCapsMatch.mkFinalEnvWithPrim (prim := p) hag0
+        have hnlaEnd : NoLateAux (mkFinalEnvWithPrim p (mkFinalTrie planned) 0).trie limit' :=
           NoLateAux.of_bound (fun _ _ _ hf => hlimEq ▸ mkFinalTrie_bound planned hf)
-        obtain ⟨htrie, _, hag', _, hrc', hfa', hm'⟩ :=
+        obtain ⟨htrie, _, _, hag', _, hrc', hfa', hprim', hm'⟩ :=
           execInterleavedFinalLoop_envModelT V hAsm steps hwit
-            hinv hag0 hnlaEnd hcaps0 RecCtorsResolved.empty EnvModelT.empty hexec
+            hinv hag0 hnlaEnd hcaps0 RecCtorsResolved.empty (PrimEnableValid.empty p)
+            EnvModelT.empty hexec
         have hfindEq : ∀ k, finalFind? ctx'.trie k = env'.find? k := by
           intro k
           refine finalFind?_eq_env_find? (htrie.symm ▸ hag') (fun _ _ _ hfk => ?_) k
           rw [htrie] at hfk
           exact hlimEq ▸ mkFinalTrie_bound planned hfk
-        exact ⟨hfa', hfindEq, hrc', hm'⟩
+        exact ⟨hfa', hfindEq, hrc', hprim', hm'⟩
 
 /-! ## Section 5: Semantic Soundness for `checkEvalEnvPair`, `verifyEvalCircuit`, and `verifyEvalPure` -/
 
@@ -1508,6 +1525,7 @@ theorem checkEvalEnvPair_sound_semantic {V : Type w} [SetTheory V]
     (hfa : FinalEnvAgree env ctx)
     (hfindEq : ∀ k, finalFind? ctx.trie k = env.find? k)
     (hrc : RecCtorsResolved env)
+    (hprim : PrimEnableValid ctx.prim env)
     (hThmClosed : ∀ cv v, env.find? kIn = some (.thmInfo cv v) →
       v.hasFvar = false ∧ v.looseBVarsBounded 0 = true)
     (h : ClaimVerify.checkEvalEnvPair ctx kIn kOut = 1) :
@@ -1563,7 +1581,7 @@ theorem checkEvalEnvPair_sound_semantic {V : Type w} [SetTheory V]
                 | false => rw [hval] at h; exact nomatch h
                 | true =>
                   obtain ⟨hdef, hfvNf, hlbNf, hresNf⟩ :=
-                    evalNfFuel_defEq_defn mp hfa hrc hfIn hnf
+                    evalNfFuel_defEq_defn mp hfa hrc hprim hfIn hnf
                   exact ⟨{
                     cvIn, cvOut, vIn, vOut, nf, hintOut
                     findOut := hfOut
@@ -1595,7 +1613,7 @@ theorem checkEvalEnvPair_sound_semantic {V : Type w} [SetTheory V]
                 | true =>
                   obtain ⟨hfvIn, hlbIn⟩ := hThmClosed cvIn vIn hfIn
                   obtain ⟨hdef, hfvNf, hlbNf, hresNf⟩ :=
-                    evalNfFuel_defEq_thm mp hT hfa hrc hfIn hfvIn hlbIn hnf
+                    evalNfFuel_defEq_thm mp hT hfa hrc hprim hfIn hfvIn hlbIn hnf
                   exact ⟨{
                     cvIn, cvOut, vIn, vOut, nf, hintOut
                     findOut := hfOut
@@ -1713,12 +1731,12 @@ theorem verifyEvalCircuit_selfContained_sound_semantic (V : Type w) [SetTheory V
       | some res =>
         obtain ⟨ctx, env⟩ := res
         rw [hk] at h; dsimp only at h
-        obtain ⟨hfa, hfindEq, hrc, hEnv, hTT⟩ := runCertifiedKernelTrie_full V hk
+        obtain ⟨hfa, hfindEq, hrc, hprim, hEnv, hTT⟩ := runCertifiedKernelTrie_full V hk
         have hThmClosed : ∀ cv v, env.find? p.inKey = some (.thmInfo cv v) →
             v.hasFvar = false ∧ v.looseBVarsBounded 0 = true :=
           fun cv v hf => let ht := hTT p.inKey cv v hf; ⟨ht.1, ht.2.1⟩
         exact ⟨p, env, rfl, hEnv, kernelModelBundle_of_envModelT V hEnv, hTT,
-          checkEvalEnvPair_sound_semantic hEnv hfa hfindEq hrc hThmClosed h⟩
+          checkEvalEnvPair_sound_semantic hEnv hfa hfindEq hrc hprim hThmClosed h⟩
     | compositional rt st =>
       have hsome : ClaimVerify.evalFrontier validator payload = some (rt, st) := by
         unfold ClaimVerify.evalFrontier
@@ -1784,12 +1802,12 @@ theorem verifyEvalCircuit_sound_semantic (V : Type w) [SetTheory V]
       | some res =>
         obtain ⟨ctx, env⟩ := res
         rw [hk] at h; dsimp only at h
-        obtain ⟨hfa, hfindEq, hrc, hEnv, hTT⟩ := runCertifiedKernelTrie_full V hk
+        obtain ⟨hfa, hfindEq, hrc, hprim, hEnv, hTT⟩ := runCertifiedKernelTrie_full V hk
         have hThmClosed : ∀ cv v, env.find? p.inKey = some (.thmInfo cv v) →
             v.hasFvar = false ∧ v.looseBVarsBounded 0 = true :=
           fun cv v hf => let ht := hTT p.inKey cv v hf; ⟨ht.1, ht.2.1⟩
         exact ⟨p, env, rfl, hEnv, kernelModelBundle_of_envModelT V hEnv,
-          checkEvalEnvPair_sound_semantic hEnv hfa hfindEq hrc hThmClosed h⟩
+          checkEvalEnvPair_sound_semantic hEnv hfa hfindEq hrc hprim hThmClosed h⟩
     | compositional rt st =>
       rw [hk0] at h; dsimp only at h
       cases hk : ClaimVerify.runInterleavedCircuit rt st with
@@ -1799,10 +1817,10 @@ theorem verifyEvalCircuit_sound_semantic (V : Type w) [SetTheory V]
         rw [hk] at h; dsimp only at h
         have hstep : AssumedStepsSound V rt st :=
           hAsm rt st (by unfold ClaimVerify.evalFrontier; rw [hp]; dsimp only; rw [hk0])
-        obtain ⟨hfa, hfindEq, hrc, hEnv⟩ := runInterleavedCircuit_full V hstep hk
+        obtain ⟨hfa, hfindEq, hrc, hprim, hEnv⟩ := runInterleavedCircuit_full V hstep hk
         have hThmClosed := hAsmThmClosed rt st ctx env p hp hk0 hk
         exact ⟨p, env, rfl, hEnv, kernelModelBundle_of_envModelT V hEnv,
-          checkEvalEnvPair_sound_semantic hEnv hfa hfindEq hrc hThmClosed h⟩
+          checkEvalEnvPair_sound_semantic hEnv hfa hfindEq hrc hprim hThmClosed h⟩
 
 /-- **Host `ClaimVerify.verifyEvalPure` semantic soundness:**
 whenever `verifyEvalPure store hashFn bindingAddr inAddr outAddr = some env`, `env`
@@ -1854,7 +1872,7 @@ theorem verifyEvalPure_sound_semantic (V : Type w) [SetTheory V]
               | some res =>
                 obtain ⟨ctx, env'⟩ := res
                 rw [hker] at h; dsimp only at h
-                obtain ⟨hfa, hfindEq, hrc, hEnv, hTT⟩ := runCertifiedKernelTrie_full V hker
+                obtain ⟨hfa, hfindEq, hrc, hprim, hEnv, hTT⟩ := runCertifiedKernelTrie_full V hker
                 set kIn := IxonWire.keyOfAddr rt (Wire.digestWordsOfByteList inAddr)
                 set kOut := IxonWire.keyOfAddr rt (Wire.digestWordsOfByteList outAddr)
                 have hThmClosed : ∀ cv v, env'.find? kIn = some (.thmInfo cv v) →
@@ -1934,6 +1952,6 @@ theorem verifyEvalPure_sound_semantic (V : Type w) [SetTheory V]
                       | _ => dsimp only at h; exact nomatch h
                 obtain ⟨rfl, hchkPair⟩ := hpair
                 exact ⟨hEnv, kernelModelBundle_of_envModelT V hEnv, hTT, rt,
-                  checkEvalEnvPair_sound_semantic hEnv hfa hfindEq hrc hThmClosed hchkPair⟩
+                  checkEvalEnvPair_sound_semantic hEnv hfa hfindEq hrc hprim hThmClosed hchkPair⟩
 
 end IxCCAiur.IxVM.EvalSound

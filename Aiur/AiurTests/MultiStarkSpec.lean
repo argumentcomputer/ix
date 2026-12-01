@@ -300,6 +300,37 @@ private def testC7AndC2 : IO Unit := do
   unless maxDegSmall ≤ 3 do
     throw (IO.userError s!"C7b: small q=2 group exceeded degree 3 (got {maxDegSmall})")
 
+  -- Sources with raw constraint degree 4 or 5 fall back to cap=5 when `maxDegree ≥ 5`,
+  -- while explicit `some 3` or `maxDegree = 3` continues to reject them.
+  let quarticChip (nm : String) : Circuit.Chip GF := {
+    name := nm, numVars := 5
+    inputs := [.field 0, .field 1, .field 2, .field 3], output := .field (.var 4)
+    constraints := [.mul (.var 0) (.mul (.var 1) (.mul (.var 2) (.var 3)))]
+    sends := [{ enable := .const 1, channel := "h1", args := [.field (.var 0)], result := .field 4 }]
+    memory := [] }
+  let quinticChip (nm : String) : Circuit.Chip GF := {
+    name := nm, numVars := 6
+    inputs := [.field 0, .field 1, .field 2, .field 3, .field 4], output := .field (.var 5)
+    constraints := [.mul (.var 0) (.mul (.var 1) (.mul (.var 2) (.mul (.var 3) (.var 4))))]
+    sends := [{ enable := .const 1, channel := "h1", args := [.field (.var 0)], result := .field 5 }]
+    memory := [] }
+  let deg4Sources := [quarticChip "c7b_a", quarticChip "c7b_b"]
+  let deg5Sources := [quinticChip "c7b_a", quinticChip "c7b_b"]
+  let autoDeg4 ← IO.ofExcept (Grouping.compile "c7b_deg4_auto" c7bId deg4Sources true false none)
+  let maxDeg4 := autoDeg4.layout.constraints.foldl (fun acc p => max acc p.degree) 0
+  unless maxDeg4 ≥ 4 && maxDeg4 ≤ 5 && quotientDegreeFromMax maxDeg4 == 4 do
+    throw (IO.userError s!"C7b deg4 fallback: unexpected maxDeg={maxDeg4}")
+  let autoDeg5 ← IO.ofExcept (Grouping.compile "c7b_deg5_auto" c7bId deg5Sources true false none)
+  let maxDeg5 := autoDeg5.layout.constraints.foldl (fun acc p => max acc p.degree) 0
+  unless maxDeg5 == 5 && quotientDegreeFromMax maxDeg5 == 4 do
+    throw (IO.userError s!"C7b deg5 fallback: unexpected maxDeg={maxDeg5}")
+  match Grouping.compile "c7b_deg4_cap3" c7bId deg4Sources true false (some 3) with
+  | .ok _ => throw (IO.userError "C7b deg4: explicit cap=3 unexpectedly succeeded")
+  | .error _ => pure ()
+  match Grouping.compile "c7b_deg4_max3" c7bId deg4Sources true false none 3 with
+  | .ok _ => throw (IO.userError "C7b deg4: maxDegree=3 unexpectedly succeeded")
+  | .error _ => pure ()
+
   -- 3. `C2`: Real Aiur program — 1-member group + cross-channel compaction + retune guard + negative check.
   let c2Src := compactTestProgram.toField GF
   let c2Prep ← IO.ofExcept (Modules.prepare c2Src

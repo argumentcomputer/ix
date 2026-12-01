@@ -193,6 +193,28 @@ def quadAt (r : SplitRadix6) : Nat → Quad
   | 4 => r.d4
   | _ => r.d5
 
+/-- Map a 2-bit crumb (`0..3`) from `Ix.Kernel.byteCrumbs4` to a `Wire.Quad` digit. -/
+def quadOfCrumb : Nat → Quad
+  | 0 => .q0
+  | 1 => .q1
+  | 2 => .q2
+  | _ => .q3
+
+/-- 6-digit base-4 radix splitter (`4^6 = 4,096` buckets) lowered via `divmod_256_56`
+(`bytes_le` device hint) and `Ix.Kernel.byteCrumbs4` (`ixvm.bytes.byte_crumbs4`, single
+`UInt8::raw_bit_decomposition` lookup, ≤256 globally memoized rows). Matches `Wire.splitRadix6`
+on `d0..d5` with zero `ixcc.guess.*` channels and compiled CUDA writers. -/
+def splitRadix6Fast (w : Nat) : SplitRadix6 :=
+  let c0 := Ix.Kernel.byteCrumbs4 (UInt8.ofNat w)
+  let c1 := Ix.Kernel.byteCrumbs4 (UInt8.ofNat (Nat.div w 256))
+  { d0 := quadOfCrumb c0.c0,
+    d1 := quadOfCrumb c0.c1,
+    d2 := quadOfCrumb c0.c2,
+    d3 := quadOfCrumb c0.c3,
+    d4 := quadOfCrumb c1.c0,
+    d5 := quadOfCrumb c1.c1,
+    hi := 0 }
+
 /-- Collision bucket for `AddrNatTrie` (rare 12-bit `w0` collisions, verified via `digestWordsEq`). -/
 inductive AddrNatBucket where
   | nil
@@ -245,7 +267,7 @@ def addrNatLookup (t : AddrNatTrie) (k : DigestWords) : Nat :=
     match digestWordsEq ek k with
     | true => ev
     | false => 0
-  | .branch .. => addrNatLookupAux k (splitRadix6 k.w0) 0 t
+  | .branch .. => addrNatLookupAux k (splitRadix6Fast k.w0) 0 t
   | .bucket es => addrNatBucketLookup k es
 
 def addrNatInsertAux (k : DigestWords) (v : Nat) (r : SplitRadix6) :
@@ -266,7 +288,7 @@ def addrNatInsertAux (k : DigestWords) (v : Nat) (r : SplitRadix6) :
       match digestWordsEq ek k with
       | true => .leaf ek v
       | false =>
-        let eq := quadAt (splitRadix6 ek.w0) depth
+        let eq := quadAt (splitRadix6Fast ek.w0) depth
         let c0 := match eq with | .q0 => .leaf ek ev | .q1 | .q2 | .q3 => .empty
         let c1 := match eq with | .q1 => .leaf ek ev | .q0 | .q2 | .q3 => .empty
         let c2 := match eq with | .q2 => .leaf ek ev | .q0 | .q1 | .q3 => .empty
@@ -289,7 +311,7 @@ def addrNatInsertAux (k : DigestWords) (v : Nat) (r : SplitRadix6) :
 def addrNatInsert (t : AddrNatTrie) (k : DigestWords) (v : Nat) : AddrNatTrie :=
   match t with
   | .empty => .leaf k v
-  | .leaf .. | .branch .. | .bucket .. => addrNatInsertAux k v (splitRadix6 k.w0) 6 0 t
+  | .leaf .. | .branch .. | .bucket .. => addrNatInsertAux k v (splitRadix6Fast k.w0) 6 0 t
 
 /-- Membership check using `AddrNatTrie` as an address set (`0` = absent, `> 0` = present). -/
 def addrSetContains (t : AddrNatTrie) (k : DigestWords) : Bool :=
@@ -354,7 +376,7 @@ def blobTrieLookup (t : BlobTrie) (k : DigestWords) : Option ByteList :=
     match digestWordsEq ek k with
     | true => some ev
     | false => none
-  | .branch .. => blobTrieLookupAux k (splitRadix6 k.w0) 0 t
+  | .branch .. => blobTrieLookupAux k (splitRadix6Fast k.w0) 0 t
   | .bucket es => blobBucketLookup k es
 
 def blobTrieInsertAux (k : DigestWords) (v : ByteList) (r : SplitRadix6) :
@@ -375,7 +397,7 @@ def blobTrieInsertAux (k : DigestWords) (v : ByteList) (r : SplitRadix6) :
       match digestWordsEq ek k with
       | true => .leaf ek v
       | false =>
-        let eq := quadAt (splitRadix6 ek.w0) depth
+        let eq := quadAt (splitRadix6Fast ek.w0) depth
         let c0 := match eq with | .q0 => .leaf ek ev | .q1 | .q2 | .q3 => .empty
         let c1 := match eq with | .q1 => .leaf ek ev | .q0 | .q2 | .q3 => .empty
         let c2 := match eq with | .q2 => .leaf ek ev | .q0 | .q1 | .q3 => .empty
@@ -398,7 +420,7 @@ def blobTrieInsertAux (k : DigestWords) (v : ByteList) (r : SplitRadix6) :
 def blobTrieInsert (t : BlobTrie) (k : DigestWords) (v : ByteList) : BlobTrie :=
   match t with
   | .empty => .leaf k v
-  | .leaf .. | .branch .. | .bucket .. => blobTrieInsertAux k v (splitRadix6 k.w0) 6 0 t
+  | .leaf .. | .branch .. | .bucket .. => blobTrieInsertAux k v (splitRadix6Fast k.w0) 6 0 t
 
 /-- Model-advice key override entry: maps a channel-2 model record address to its
 `IxCK` `auxKey ... .model` / `auxKey (auxKey ... .model) (.iota j)` key, plus
@@ -461,7 +483,7 @@ def addrModelLookup (t : AddrModelTrie) (k : DigestWords) : Option ModelKeyEntry
     match digestWordsEq ek k with
     | true => some ev
     | false => none
-  | .branch .. => addrModelLookupAux k (splitRadix6 k.w0) 0 t
+  | .branch .. => addrModelLookupAux k (splitRadix6Fast k.w0) 0 t
   | .bucket es => addrModelBucketLookup k es
 
 def addrModelInsertAux (k : DigestWords) (v : ModelKeyEntry) (r : SplitRadix6) :
@@ -482,7 +504,7 @@ def addrModelInsertAux (k : DigestWords) (v : ModelKeyEntry) (r : SplitRadix6) :
       match digestWordsEq ek k with
       | true => .leaf ek v
       | false =>
-        let eq := quadAt (splitRadix6 ek.w0) depth
+        let eq := quadAt (splitRadix6Fast ek.w0) depth
         let c0 := match eq with | .q0 => .leaf ek ev | .q1 | .q2 | .q3 => .empty
         let c1 := match eq with | .q1 => .leaf ek ev | .q0 | .q2 | .q3 => .empty
         let c2 := match eq with | .q2 => .leaf ek ev | .q0 | .q1 | .q3 => .empty
@@ -505,7 +527,7 @@ def addrModelInsertAux (k : DigestWords) (v : ModelKeyEntry) (r : SplitRadix6) :
 def addrModelInsert (t : AddrModelTrie) (k : DigestWords) (v : ModelKeyEntry) : AddrModelTrie :=
   match t with
   | .empty => .leaf k v
-  | .leaf .. | .branch .. | .bucket .. => addrModelInsertAux k v (splitRadix6 k.w0) 6 0 t
+  | .leaf .. | .branch .. | .bucket .. => addrModelInsertAux k v (splitRadix6Fast k.w0) 6 0 t
 
 /-- Bucket list for 6-level radix `DigestWords → DigestWords` trie (`blockAddr → recBlock`). -/
 inductive AddrDigestBucket where
@@ -558,7 +580,7 @@ def addrDigestLookup (t : AddrDigestTrie) (k : DigestWords) : Option DigestWords
     match digestWordsEq ek k with
     | true => some ev
     | false => none
-  | .branch .. => addrDigestLookupAux k (splitRadix6 k.w0) 0 t
+  | .branch .. => addrDigestLookupAux k (splitRadix6Fast k.w0) 0 t
   | .bucket es => addrDigestBucketLookup k es
 
 def addrDigestInsertAux (k : DigestWords) (v : DigestWords) (r : SplitRadix6) :
@@ -579,7 +601,7 @@ def addrDigestInsertAux (k : DigestWords) (v : DigestWords) (r : SplitRadix6) :
       match digestWordsEq ek k with
       | true => .leaf ek v
       | false =>
-        let eq := quadAt (splitRadix6 ek.w0) depth
+        let eq := quadAt (splitRadix6Fast ek.w0) depth
         let c0 := match eq with | .q0 => .leaf ek ev | .q1 | .q2 | .q3 => .empty
         let c1 := match eq with | .q1 => .leaf ek ev | .q0 | .q2 | .q3 => .empty
         let c2 := match eq with | .q2 => .leaf ek ev | .q0 | .q1 | .q3 => .empty
@@ -602,7 +624,7 @@ def addrDigestInsertAux (k : DigestWords) (v : DigestWords) (r : SplitRadix6) :
 def addrDigestInsert (t : AddrDigestTrie) (k : DigestWords) (v : DigestWords) : AddrDigestTrie :=
   match t with
   | .empty => .leaf k v
-  | .leaf .. | .branch .. | .bucket .. => addrDigestInsertAux k v (splitRadix6 k.w0) 6 0 t
+  | .leaf .. | .branch .. | .bucket .. => addrDigestInsertAux k v (splitRadix6Fast k.w0) 6 0 t
 
 /-- 4-way radix index set `Nat → Bool` (`O(log_4 N)` via Tier-2 `splitQuad`). -/
 inductive IdxBoolTree where
@@ -4854,5 +4876,16 @@ private def sampleAssumedThmBytes : ByteList :=
 #guard Role.all.length == 108
 #guard Role.all.zipIdx.all (fun p => roleIdx p.1 == p.2 && roleOfIdx? p.2 == some p.1)
 #guard (roleOfIdx? 108).isNone
+
+-- splitRadix6Fast exact d0..d5 parity with Wire.splitRadix6 (zero ixcc.guess.*)
+#guard
+  let ws : List Nat :=
+    [0, 1, 2, 3, 4, 15, 16, 63, 64, 255, 256, 1023, 1024, 4095, 4096, 65535,
+     0x12345678, 0xCAFEBABE, 0xFFFFFFFF]
+  ws.all fun w =>
+    let a := splitRadix6Fast w
+    let b := Wire.splitRadix6 w
+    a.d0 == b.d0 && a.d1 == b.d1 && a.d2 == b.d2 &&
+    a.d3 == b.d3 && a.d4 == b.d4 && a.d5 == b.d5
 
 end IxCCAiur.IxVM.IxonWire

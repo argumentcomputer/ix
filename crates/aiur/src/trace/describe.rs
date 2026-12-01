@@ -485,9 +485,10 @@ impl<B: FieldBackend<Word = u64>> TracePlan<'_, B> {
         },
         FunctionCircuit::Chip(ci) => {
           let chip = &self.artifact.chips[ci];
+          let lanes = layout.placements[ci].lanes;
           CircuitDescription {
             name: chip.name.clone(),
-            width: chip.width + 1,
+            width: lanes * (chip.width + 1),
             members: vec![],
           }
         },

@@ -59,7 +59,9 @@ open IxCC.AiurBackend.InlineFuse (exprNodes pruneUnreachable)
 when all arguments are static literals `< 2^56`, never unfolded on dynamic inputs). -/
 def defaultNoSpecFns : List String :=
   ["check_u8", "check_u16", "check_u24", "check_u56",
-   "sub_borrow_56", "split_32_24", "mul_56", "divmod_56",
+   "sub_borrow_56", "sub_borrow_u8", "sub_borrow_u16",
+   "split_32_24", "mul_56", "divmod_56", "divmod_u8",
+   "divmod_256_56", "divmod_small_56",
    "pow_56_loop", "pow_56", "gcd_56", "shl_56", "shr_56",
    "u32_mul", "u32_complement", "u32_div", "u32_mod",
    "u32_shl", "u32_shr", "u32_of_field", "u64_shl", "u64_shr",
@@ -81,7 +83,30 @@ structure PEConfig where
   noSpecFns : List String := defaultNoSpecFns
   /-- Whether `partialEvalProg` / `partialEvalFnsPruned` prunes unreachable functions. -/
   prune : Bool := true
+  /-- Whether `.store x` defers heap allocation into `.ptr sv` (`true` for static VK
+  DAG collapsing; `false` for dynamic heap-DAG programs to avoid duplicating runtime
+  ROM `.store`s or disturbing pointer-equality sharing). -/
+  deferStore : Bool := true
+  /-- When `true`, automatic specialization (when `staticFns` is empty) only unfolds
+  callees marked `isInline = true`, preserving `@[circuit_noinline]` chip boundaries,
+  memoized recursive functions, outlined cold arms, `ptrEq` wrappers, and demand probes. -/
+  onlyInlineCallees : Bool := false
   deriving Repr, Inhabited
+
+/-- Targeted partial-evaluation profile for large dynamic-input programs such as
+compiled `IxVM`: folds constants, known constructors/tuples, and 56-bit arithmetic
+helpers without deferring `.store` allocations or unfolding non-inline chips. -/
+def PEConfig.targeted (staticFns : List String := [])
+    (noSpecFns : List String := defaultNoSpecFns)
+    (prune : Bool := true) : PEConfig :=
+  { maxSpecDepth := 16
+    maxSpecSteps := 512
+    maxCalleeNodes := 512
+    staticFns := staticFns
+    noSpecFns := noSpecFns
+    prune := prune
+    deferStore := false
+    onlyInlineCallees := true }
 
 /-- Computable prefix test for residual variables `_p<id>`. -/
 def hasPEPrefix (s : String) : Bool :=
@@ -354,6 +379,7 @@ def lookupEligibleCallee (cfg : PEConfig) (fnMap : List (String × Fn))
       match fnMap.lookup nm with
       | some callee =>
         if callee.typeParams.isEmpty && callee.params.length == svArgs.length &&
+            (!cfg.onlyInlineCallees || !cfg.staticFns.isEmpty || callee.isInline) &&
             exprNodes callee.body ≤ cfg.maxCalleeNodes then
           some callee
         else none
@@ -408,7 +434,8 @@ def peExpr (cfg : PEConfig) (fnMap : List (String × Fn))
     emitResidual bs (.member (reifySVal sv) f) st1
   | .store x, st =>
     let ((bs, sv), st1) := peExpr cfg fnMap fuel curFn dynFns senv x st
-    ((bs, .ptr sv), st1)
+    if cfg.deferStore then ((bs, .ptr sv), st1)
+    else emitResidual bs (.store (reifySVal sv)) st1
   | .load x, st =>
     let ((bs, sv), st1) := peExpr cfg fnMap fuel curFn dynFns senv x st
     match sv with
@@ -681,11 +708,12 @@ theorem lookupEligibleCallee_spec {cfg : PEConfig} {fnMap : List (String × Fn)}
         rw [hl] at h
         dsimp only at h
         by_cases h3 : (f.typeParams.isEmpty && f.params.length == svArgs.length &&
+            (!cfg.onlyInlineCallees || !cfg.staticFns.isEmpty || f.isInline) &&
             decide (exprNodes f.body ≤ cfg.maxCalleeNodes)) = true
         · simp only [h3, ↓reduceIte, Option.some.injEq] at h
           subst h
           simp only [Bool.and_eq_true, List.isEmpty_iff, beq_iff_eq] at h3
-          exact ⟨mem_of_lookup_eq_some hl, h3.1.1, h3.1.2⟩
+          exact ⟨mem_of_lookup_eq_some hl, h3.1.1.1, h3.1.1.2⟩
         · simp only [h3, Bool.false_eq_true, ↓reduceIte] at h; cases h
 
 mutual
@@ -769,7 +797,12 @@ theorem peExpr_binds_plain (cfg : PEConfig) (fnMap : List (String × Fn))
     rw [peExpr]
     have hx := peExpr_binds_plain cfg fnMap hfnPlain fuel cur dyn senv x st h
     rcases hres : peExpr cfg fnMap fuel cur dyn senv x st with ⟨⟨bs, sv⟩, st1⟩
-    rw [hres] at hx; dsimp only at hx ⊢; exact hx
+    rw [hres] at hx; dsimp only at hx ⊢
+    cases cfg.deferStore with
+    | true => simp only [↓reduceIte]; exact hx
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte]
+      exact emitResidual_plain bs _ st1 hx (isPlainExpr_reifySVal sv)
   | fuel, cur, dyn, senv, .load x, st, h => by
     rw [peExpr]
     have hx := peExpr_binds_plain cfg fnMap hfnPlain fuel cur dyn senv x st h

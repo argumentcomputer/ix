@@ -513,6 +513,7 @@ fn direct_byte_maps_and_word_hints_match_table_and_closure_execution() {
       depth: Default::default(),
     }],
     groups: vec![],
+    vectorized: vec![],
   };
   let plan = crate::trace::TracePlan::new(&native, artifact).unwrap();
   for (a, b) in [(0u64, 0u64), (1, 255), (255, 1), (173, 99), (128, 128)] {

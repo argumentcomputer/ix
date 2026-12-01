@@ -749,6 +749,83 @@ theorem EvalArgsExitN.ofEvalArgsExit {world : World F} :
 
 end
 
+private theorem evalExprN_call_of_exists {world : World F} {d : Nat} {types : Types}
+    {locals : Environment F Nat} {name : String} {typeArgs : Option (List Aiur.Generic.Ty)}
+    {args : List (Aiur.Generic.Expr F)} {before middle after : Heap F}
+    {inputs : List (SourceValue F)} {result : SourceValue F}
+    (arguments : EvalArgsN world d types locals args before inputs middle)
+    (callee : ∃ d', d' < d ∧ EvalFnN world d' (instanceName types name typeArgs) inputs middle result after) :
+    EvalExprN world d types locals (.call name typeArgs args) before result after :=
+  let ⟨_, hlt, hfn⟩ := callee
+  .call hlt arguments hfn
+
+private theorem evalExprN_of_openSource {world : World F} {calls : Aiur.Generic.CallRelation F}
+    {d : Nat}
+    (hcall : ∀ n args b v a, calls n args b v a → ∃ d', d' < d ∧ EvalFnN world d' n args b v a)
+    {types : Types} {locals : Environment F Nat} {e : Aiur.Generic.Expr F}
+    {h h' : Heap F} {r : SourceValue F}
+    (ev : Aiur.Generic.OpenSource.EvalExpr world calls types locals e h r h') :
+    EvalExprN world d types locals e h r h' := by
+  induction ev using Aiur.Generic.OpenSource.EvalExpr.rec
+    (motive_2 := fun ts ls es b vs a _ => EvalArgsN world d ts ls es b vs a)
+    (motive_3 := fun ts ls e b target v a _ => EvalExitN world d ts ls e b target v a)
+    (motive_4 := fun ts ls es b target v a _ => EvalArgsExitN world d ts ls es b target v a)
+  all_goals first
+    | solve | apply EvalExprN.block; assumption
+    | solve | apply EvalExprN.blockExit; assumption
+    | solve | apply evalExprN_call_of_exists; assumption; apply hcall; assumption
+    | solve | apply EvalExitN.exit; assumption
+    | solve | apply EvalExitN.exitPayload; assumption
+    | solve | apply EvalExitN.letBody <;> assumption
+    | solve | apply EvalExitN.binaryRight <;> assumption
+    | solve | apply EvalExitN.matchBody <;> assumption
+    | solve | apply EvalArgsExitN.head; assumption
+    | solve | apply EvalArgsExitN.tail <;> assumption
+    | solve | constructor <;> assumption
+
+private theorem evalExitN_of_openSource {world : World F} {calls : Aiur.Generic.CallRelation F}
+    {d : Nat}
+    (hcall : ∀ n args b v a, calls n args b v a → ∃ d', d' < d ∧ EvalFnN world d' n args b v a)
+    {types : Types} {locals : Environment F Nat} {e : Aiur.Generic.Expr F}
+    {h h' : Heap F} {target : ExitTarget} {r : SourceValue F}
+    (ev : Aiur.Generic.OpenSource.EvalExit world calls types locals e h target r h') :
+    EvalExitN world d types locals e h target r h' := by
+  induction ev using Aiur.Generic.OpenSource.EvalExit.rec
+    (motive_1 := fun ts ls e b v a _ => EvalExprN world d ts ls e b v a)
+    (motive_2 := fun ts ls es b vs a _ => EvalArgsN world d ts ls es b vs a)
+    (motive_4 := fun ts ls es b target v a _ => EvalArgsExitN world d ts ls es b target v a)
+  all_goals first
+    | solve | apply EvalExprN.block; assumption
+    | solve | apply EvalExprN.blockExit; assumption
+    | solve | apply evalExprN_call_of_exists; assumption; apply hcall; assumption
+    | solve | apply EvalExitN.exit; assumption
+    | solve | apply EvalExitN.exitPayload; assumption
+    | solve | apply EvalExitN.letBody <;> assumption
+    | solve | apply EvalExitN.binaryRight <;> assumption
+    | solve | apply EvalExitN.matchBody <;> assumption
+    | solve | apply EvalArgsExitN.head; assumption
+    | solve | apply EvalArgsExitN.tail <;> assumption
+    | solve | constructor <;> assumption
+
+/-- Convert a call-depth-bounded `Aiur.Generic.OpenSource.EvalFnBounded` derivation
+directly into `EvalFnN` at the exact same call depth `d`. -/
+theorem EvalFnN.ofEvalFnBounded {world : World F} :
+    ∀ {d : Nat} {name : String} {args : List (SourceValue F)} {h h' : Heap F} {r : SourceValue F},
+      Aiur.Generic.OpenSource.EvalFnBounded world d name args h r h' →
+      EvalFnN world d name args h r h'
+  | 0, _, _, _, _, _, ⟨_, _, _, prep, body⟩ => by
+      rcases body with normal | abrupt
+      · exact .intro prep (evalExprN_of_openSource (fun _ _ _ _ _ h => False.elim h) normal)
+      · exact .returned prep (evalExitN_of_openSource (fun _ _ _ _ _ h => False.elim h) abrupt)
+  | d + 1, _, _, _, _, _, ⟨_, _, _, prep, body⟩ => by
+      have hcall : ∀ n xs b v a,
+          Aiur.Generic.OpenSource.EvalFnBounded world d n xs b v a →
+          ∃ d', d' < d + 1 ∧ EvalFnN world d' n xs b v a :=
+        fun _ _ _ _ _ h => ⟨d, Nat.lt_succ_self d, EvalFnN.ofEvalFnBounded h⟩
+      rcases body with normal | abrupt
+      · exact .intro prep (evalExprN_of_openSource hcall normal)
+      · exact .returned prep (evalExitN_of_openSource hcall abrupt)
+
 /-! ### Straight-Line `EvalExprN` Inversion Helpers -/
 
 theorem evalFnN_plain_inv {world : World F} {d : Nat} {name : String} {paramNames : List String}

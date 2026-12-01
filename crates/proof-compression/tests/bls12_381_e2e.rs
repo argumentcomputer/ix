@@ -285,6 +285,7 @@ fn build_terminal_bls_wide_package(
       depth: ChipDepth::default(),
     }],
     groups: vec![],
+    vectorized: vec![],
   };
   WidePackage { program, trace: Some(trace) }
 }

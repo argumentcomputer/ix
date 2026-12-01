@@ -26,6 +26,7 @@ pub struct ZkBackend<'p, 'a, B: WitnessField = PrimeField> {
   lookup_plans: Vec<witness::LookupPlan>,
   member_lookup_plans: Vec<witness::MemberLookupPlan>,
   circuit_chips: Vec<Vec<usize>>,
+  circuit_lanes: Vec<usize>,
   members: Vec<Vec<usize>>,
   placements: Vec<grouping::Placement>,
   parameters: Parameters,
@@ -183,8 +184,10 @@ impl<'p, 'a, B: WitnessField> ZkBackend<'p, 'a, B> {
     let member_lookup_plans =
       witness::compile_member_lookup_plans(&placements, &system.circuits)?;
     let mut circuit_chips = vec![vec![]; function_circuits];
+    let mut circuit_lanes = vec![1usize; function_circuits];
     for (chip, placement) in placements.iter().enumerate() {
       circuit_chips[placement.circuit].push(chip);
+      circuit_lanes[placement.circuit] = placement.lanes;
     }
     let mut members = vec![vec![]; function_circuits];
     for (function, &chip) in plan.members.iter().enumerate() {
@@ -200,6 +203,7 @@ impl<'p, 'a, B: WitnessField> ZkBackend<'p, 'a, B> {
       lookup_plans,
       member_lookup_plans,
       circuit_chips,
+      circuit_lanes,
       members,
       placements,
       parameters,
@@ -215,6 +219,7 @@ impl<'p, 'a, B: WitnessField> ZkBackend<'p, 'a, B> {
       lookup_plans: &self.lookup_plans,
       member_lookup_plans: &self.member_lookup_plans,
       circuit_chips: &self.circuit_chips,
+      circuit_lanes: &self.circuit_lanes,
       members: &self.members,
       placements: &self.placements,
     }
@@ -256,9 +261,6 @@ impl<'p, 'a, B: WitnessField> ZkBackend<'p, 'a, B> {
   fn check_shape(&self, active: &[bool], degrees: &[u8]) -> Result<(), String> {
     check_shape_for(
       &self.system.circuits,
-      self.members.len(),
-      self.tables.len(),
-      &self.rom,
       self.parameters.log_blowup,
       1,
       self.min_log_degree(),

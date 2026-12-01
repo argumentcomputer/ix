@@ -35,6 +35,7 @@ structure Options where
   typed : Bool := false
   inlineFuse : Bool := false
   partialEval : Bool := false
+  partialEvalTargeted : Bool := false
   fieldLower : Bool := false
   field : Driver.FieldTarget := .goldilocks
   degreeBudget : Bool := false
@@ -79,7 +80,7 @@ def Options.compression (o : Options) : Driver.CompressionOptions :=
 def usage : String :=
   "usage: ixcc-aiur CLOSURE.ixe [--equations EQUATIONS.json | EQUATIONS.json] \
 [--preset ixvm] [--root NAME|ADDR|NAME=ADDR] [--args N,N,...] [-o PACKAGE.ixa] [--advice-out ADVICE.ixa] \
-[--exec] [--typed] [--inline-fuse] [--partial-eval] [--field-lower] \
+[--exec] [--typed] [--inline-fuse] [--partial-eval] [--partial-eval-targeted] [--no-partial-eval] [--field-lower] \
 [--field goldilocks|bn254|bls12-381] [--degree-budget] [--log-blowup N] \
 [--enable-guesses] [--skip-aiur-eval] [--skip-shape-check] [--auto-group] [--auto-group-max-members N] [--group-plan PLAN.json] [--schedule SCHEDULE.json] \
 [--entry-name NAME] [--assert-ok] [--emulate-goldilocks] [--link-blake3] [--witness-io] \
@@ -127,7 +128,9 @@ def parse : List String → Options → Except String Options
   | "--exec" :: rest, o => parse rest { o with execPackage := true }
   | "--typed" :: rest, o => parse rest { o with typed := true }
   | "--inline-fuse" :: rest, o => parse rest { o with inlineFuse := true }
-  | "--partial-eval" :: rest, o => parse rest { o with partialEval := true }
+  | "--partial-eval" :: rest, o => parse rest { o with partialEval := true, partialEvalTargeted := false }
+  | "--partial-eval-targeted" :: rest, o => parse rest { o with partialEval := true, partialEvalTargeted := true }
+  | "--no-partial-eval" :: rest, o => parse rest { o with partialEval := false, partialEvalTargeted := false }
   | "--field-lower" :: rest, o => parse rest { o with fieldLower := true }
   | "--field" :: name :: rest, o =>
     match Driver.FieldTarget.parse? name with
@@ -300,7 +303,7 @@ def runTypedWide (o : Options) (front : Driver.Front) (baseSched : Schedule.Circ
   let (lowered, advice?, shapeAccepted, entry, exportRep, resolvedGroups, aliasSpec?, feRes, deadFields, splitArms, bigNatPlan, firWork, shapeDiag) ←
     if o.enableGuesses then
       let res ← IO.ofExcept (Driver.linkTypedWithGuesses front.levels.src fir 0 sched
-        o.inlineFuse o.partialEval o.fieldLower o.field comp o.fuelErase o.fuelEraseMin o.deadFieldErase o.constFold)
+        o.inlineFuse o.partialEval o.fieldLower o.field comp o.fuelErase o.fuelEraseMin o.deadFieldErase o.constFold o.partialEvalTargeted)
       let chs := res.manifest.channels.map (·.channel)
       IO.println s!"guesses: rewritten {res.resolved.length} ({chs}), skipped {res.skipped.length}"
       for (cid, reason) in res.skipped do
@@ -311,7 +314,7 @@ def runTypedWide (o : Options) (front : Driver.Front) (baseSched : Schedule.Circ
         res.linked.bigNatPlan, res.foldedFir, res.linked.shapeDiag)
     else
       let res ← IO.ofExcept (Driver.lowerTyped front.levels.src fir 0 sched
-        o.inlineFuse o.partialEval o.fieldLower o.field comp o.fuelErase o.fuelEraseMin o.deadFieldErase o.constFold)
+        o.inlineFuse o.partialEval o.fieldLower o.field comp o.fuelErase o.fuelEraseMin o.deadFieldErase o.constFold o.partialEvalTargeted)
       pure (res.lowered, none, res.shapeAccepted, res.entry, res.exportRep,
         res.resolvedGroups, res.aliasSpec?, res.fuelErase, res.deadFieldsErased, res.splitFastpathArms,
         res.bigNatPlan, res.firWork, res.shapeDiag)
@@ -332,8 +335,9 @@ def runTypedWide (o : Options) (front : Driver.Front) (baseSched : Schedule.Circ
   let ptrEqWraps := (lowered.program.functions.filter (·.name.endsWith "_slow")).length
   if ptrEqWraps > 0 then
     IO.println s!"ptr-eq: wrapped {ptrEqWraps} reflexive equality functions"
+  let peLabel := if o.partialEval then (if o.partialEvalTargeted then "targeted" else "true") else "false"
   IO.println s!"lowered (typed, field {o.field.label}, inline-fuse {o.inlineFuse}, \
-    partial-eval {o.partialEval}, field-lower {o.fieldLower}, guesses {o.enableGuesses}, \
+    partial-eval {peLabel}, field-lower {o.fieldLower}, guesses {o.enableGuesses}, \
     assert-ok {o.assertOk}, emulate-gl {o.emulateGoldilocks}, blake3 {o.linkBlake3}, \
     witness-io {o.witnessIO}, tier {reprStr lowered.tier}, fir-shapes {shapeAccepted}, \
     ret {reprStr exportRep}): {lowered.program.functions.length} functions, entry {entry} \
@@ -435,7 +439,7 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
   let (linked, advice?, firWork) ←
     if o.enableGuesses then
       let res ← Driver.linkTypedWithGuessesIO front.levels.src fir 0 sched
-        o.inlineFuse o.partialEval o.fieldLower .goldilocks comp o.fuelErase o.fuelEraseMin o.deadFieldErase o.constFold
+        o.inlineFuse o.partialEval o.fieldLower .goldilocks comp o.fuelErase o.fuelEraseMin o.deadFieldErase o.constFold o.partialEvalTargeted
       let chs := res.manifest.channels.map (·.channel)
       IO.println s!"guesses: rewritten {res.resolved.length} ({chs}), skipped {res.skipped.length}"
       for (cid, reason) in res.skipped do
@@ -443,7 +447,7 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
       pure (res.linked, res.advice, res.foldedFir)
     else
       let linked ← IO.ofExcept (Driver.linkTyped front.levels.src fir 0 sched
-        o.inlineFuse o.partialEval o.fieldLower comp o.fuelErase o.fuelEraseMin o.deadFieldErase o.constFold)
+        o.inlineFuse o.partialEval o.fieldLower comp o.fuelErase o.fuelEraseMin o.deadFieldErase o.constFold o.partialEvalTargeted)
       pure (linked, none, linked.firWork)
   if o.fuelErase then
     let diagSuffix := if linked.fuelErase.diag.isEmpty then "" else s!" [{linked.fuelErase.diag}]"
@@ -463,8 +467,9 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
   if ptrEqWraps > 0 then
     IO.println s!"ptr-eq: wrapped {ptrEqWraps} reflexive equality functions"
   let nonInlCount := (linked.lowered.program.functions.filter (!·.isInline)).length
+  let peLabel := if o.partialEval then (if o.partialEvalTargeted then "targeted" else "true") else "false"
   IO.println s!"lowered (typed, field {o.field.label}, inline-fuse {o.inlineFuse}, \
-    partial-eval {o.partialEval}, field-lower {o.fieldLower}, guesses {o.enableGuesses}, \
+    partial-eval {peLabel}, field-lower {o.fieldLower}, guesses {o.enableGuesses}, \
     assert-ok {o.assertOk}, emulate-gl {o.emulateGoldilocks}, blake3 {o.linkBlake3}, \
     witness-io {o.witnessIO}, tier {reprStr linked.lowered.tier}, \
     fir-shapes {linked.shapeAccepted}, ret {reprStr linked.exportRep}): \

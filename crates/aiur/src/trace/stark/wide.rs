@@ -303,6 +303,11 @@ impl<B: WitnessField> Backend<'_, '_, B> {
     entry: &str,
     capacities: &[usize],
   ) -> Result<Value, String> {
+    if self.circuit_lanes.iter().any(|&lanes| lanes > 1) {
+      return Err(
+        "a wide stage does not support horizontally vectorized chips".into(),
+      );
+    }
     let order = self.wide_order()?;
     if capacities.len() != order.len() {
       return Err(format!(
@@ -392,6 +397,11 @@ impl<'p, 'a, B: WitnessField> WideBackend<'p, 'a, B> {
     }
     if rust.rom_layout() != RomLayout::Scalar {
       return Err("a wide stage requires scalar ROM layout".into());
+    }
+    if rust.circuit_lanes.iter().any(|&lanes| lanes > 1) {
+      return Err(
+        "a wide stage does not support horizontally vectorized chips".into(),
+      );
     }
     let order = rust.wide_order()?;
     if export.tables.len() != order.len() {

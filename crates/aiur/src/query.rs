@@ -13,11 +13,33 @@ use std::sync::Arc;
 
 // Arity belongs to the table. Hash field elements rather than their raw memory
 // so equal field values always share a key, even with redundant representations.
-#[inline]
+#[inline(always)]
 pub(crate) fn hash_words<F: Hash>(words: &[F]) -> u64 {
   let mut hash = rustc_hash::FxHasher::default();
-  for word in words {
-    word.hash(&mut hash);
+  match words {
+    [w0] => {
+      w0.hash(&mut hash);
+    },
+    [w0, w1] => {
+      w0.hash(&mut hash);
+      w1.hash(&mut hash);
+    },
+    [w0, w1, w2] => {
+      w0.hash(&mut hash);
+      w1.hash(&mut hash);
+      w2.hash(&mut hash);
+    },
+    [w0, w1, w2, w3] => {
+      w0.hash(&mut hash);
+      w1.hash(&mut hash);
+      w2.hash(&mut hash);
+      w3.hash(&mut hash);
+    },
+    _ => {
+      for word in words {
+        word.hash(&mut hash);
+      }
+    },
   }
   hash.finish()
 }
@@ -138,6 +160,16 @@ pub(crate) enum Stored<'a, N: ?Sized, W: ?Sized> {
   Narrow(&'a N),
   Wide(&'a W),
   Mixed,
+}
+
+/// Failure modes when bumping a cached query row in [`QueryTable::bump_completed_and_depth`].
+#[cfg(feature = "native")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HitError {
+  /// The row has count 0, so a recursive call hit a pending query.
+  Pending,
+  /// Incrementing the row's multiplicity would overflow `u32`.
+  Overflow,
 }
 
 #[derive(Clone, Debug)]
@@ -464,6 +496,27 @@ impl<B: FieldBackend> QueryTable<B> {
     }
   }
 
+  /// Fixed-width output read for non-map function tables, skipping the
+  /// `static_map` branch and exposing constant length `M` to the optimizer.
+  #[cfg(feature = "native")]
+  #[inline(always)]
+  pub(crate) fn read_output_fixed<const M: usize>(
+    &self,
+    row: usize,
+    out: &mut [B::Element; M],
+  ) {
+    debug_assert!(self.static_map.is_none());
+    debug_assert_eq!(M, self.output_width);
+    if self.columns.is_packed() {
+      let field = self.field;
+      self.unpack(row, self.input_width, out, |value| {
+        field.from_canonical_u64(value)
+      });
+    } else {
+      out.copy_from_slice(&self.wide.row(row)[self.input_width..]);
+    }
+  }
+
   /// `row`'s inputs, when stored as field elements (or held by a map).
   #[inline(always)]
   fn stored_input(&self, row: usize) -> Option<&[B::Element]> {
@@ -605,6 +658,97 @@ impl<B: FieldBackend> QueryTable<B> {
     let found =
       self.index.find(tag(hash), |row| self.matches(row as usize, args));
     (hash, found.map(|row| row as usize))
+  }
+
+  /// Fixed-arity lookup for native execution: eliminates the `dense_index`
+  /// branch at compile time when `N != 1`, and backfills already-allocated
+  /// `dense_index` slots on hash hits for keys inserted before the front
+  /// table grew to cover them.
+  #[cfg(feature = "native")]
+  #[inline(always)]
+  pub(crate) fn lookup_fixed<const N: usize>(
+    &mut self,
+    args: &[B::Element; N],
+  ) -> (u64, Option<usize>) {
+    debug_assert!(
+      self.static_map.is_none(),
+      "static maps use their prepared row index"
+    );
+    debug_assert_eq!(N, self.input_width);
+    if N == 1
+      && let Some(&arg0) = args.first()
+      && let Ok(key) = self.field.try_to_u64(arg0)
+      && let Ok(key) = usize::try_from(key)
+    {
+      if let Some(&row) = self.dense_index.get(key)
+        && row != u32::MAX
+      {
+        return (0, Some(row as usize));
+      }
+      let hash = hash_words(args);
+      let found =
+        self.index.find(tag(hash), |row| self.matches(row as usize, args));
+      if let Some(row) = found {
+        if let Some(slot) = self.dense_index.get_mut(key) {
+          *slot = row;
+        }
+        return (hash, Some(row as usize));
+      }
+      return (hash, None);
+    }
+    let hash = hash_words(args);
+    let found =
+      self.index.find(tag(hash), |row| self.matches(row as usize, args));
+    (hash, found.map(|row| row as usize))
+  }
+
+  /// Check that `row` is completed (non-zero count), increment its
+  /// multiplicity, and read its honest depth in one metadata lookup.
+  #[cfg(feature = "native")]
+  #[inline(always)]
+  pub(crate) fn bump_completed_and_depth(
+    &mut self,
+    row: usize,
+  ) -> Result<u64, HitError> {
+    debug_assert!(self.static_map.is_none());
+    let meta = self.meta.row_mut(row);
+    let count = meta[0];
+    if count == 0 {
+      return Err(HitError::Pending);
+    }
+    let Some(next) = count.checked_add(1) else {
+      return Err(HitError::Overflow);
+    };
+    meta[0] = next;
+    Ok(if self.track_depth { u64::from(meta[1]) } else { 0 })
+  }
+
+  /// Record the outputs of pending `row`, mark it complete (`count = 1`), and
+  /// optionally store its depth in the same metadata lookup.
+  #[cfg(feature = "native")]
+  #[inline(always)]
+  pub(crate) fn finish_with_depth(
+    &mut self,
+    row: usize,
+    output: &[B::Element],
+    depth: Option<u64>,
+  ) -> Result<(), StorageError> {
+    debug_assert_eq!(self.count(row), 0);
+    debug_assert_eq!(output.len(), self.output_width);
+    if self.columns.is_packed() {
+      let words = self.packed.row_mut(row);
+      Self::pack(&self.columns, self.field, words, self.input_width, output)?;
+    } else {
+      self.wide.row_mut(row)[self.input_width..].copy_from_slice(output);
+    }
+    let meta = self.meta.row_mut(row);
+    meta[0] = 1;
+    if self.track_depth
+      && let Some(d) = depth
+    {
+      meta[1] = u32::try_from(d).unwrap_or(u32::MAX);
+    }
+    Ok(())
   }
 
   /// Start loading the index entry [`Self::lookup`] reads first for
@@ -754,6 +898,24 @@ impl<B: FieldBackend> QueryTable<B> {
     self.packed.drop_prefetched(&self.budget);
     self.wide.drop_prefetched(&self.budget);
     self.meta.drop_prefetched(&self.budget);
+  }
+
+  /// Drop all recorded rows and indexes for a non-static table, releasing its
+  /// exact charged storage back to `self.budget`. Used only by untrusted
+  /// demand-extraction passes when evicting low-hit-rate non-locator tables.
+  pub(crate) fn clear_storage(&mut self) {
+    debug_assert!(self.static_map.is_none());
+    debug_assert!(self.refs.is_none());
+    self.packed.clear_and_release(&self.budget);
+    self.wide.clear_and_release(&self.budget);
+    self.meta.clear_and_release(&self.budget);
+    let dense_bytes =
+      self.dense_index.capacity().saturating_mul(size_of::<u32>());
+    self.dense_index = Vec::new();
+    self.budget.release(dense_bytes);
+    let index_bytes = std::mem::take(&mut self.index_bytes);
+    self.index = RowIndex::default();
+    self.budget.release(index_bytes);
   }
 
   pub(crate) fn storage_usage(&self) -> (usize, usize, usize) {
@@ -1193,5 +1355,33 @@ mod tests {
     table.meta.row_mut(first)[0] = u32::MAX;
     assert_eq!(table.bump(first), None);
     assert_eq!(table.count(first), u64::from(u32::MAX));
+  }
+
+  #[test]
+  fn clear_storage_releases_exact_budget_and_allows_reuse() {
+    use crate::budget::{Budget, RecordPool};
+    let pool = RecordPool::new(1 << 24, 8);
+    let reservation = pool.try_admit().unwrap().unwrap();
+    let mut table =
+      QueryTable::new(1, &[true, false], PrimeField::new(97).unwrap());
+    table.budget = Budget(Some(reservation.clone()));
+    for i in 0..2048u64 {
+      let args = [i];
+      let row = table.start(&args, 1, table.lookup(&args).0).unwrap();
+      table.finish(row, &[i % 97]).unwrap();
+    }
+    assert!(reservation.bytes() > 0);
+    assert_eq!(table.len(), 2048);
+    table.clear_storage();
+    assert_eq!(table.len(), 0);
+    assert_eq!(reservation.bytes(), 0);
+    assert_eq!(table.lookup(&[42]).1, None);
+    // Table remains usable if written again.
+    let row = table.start(&[42], 1, table.lookup(&[42]).0).unwrap();
+    table.finish(row, &[7]).unwrap();
+    assert_eq!(table.lookup(&[42]).1, Some(0));
+    assert_eq!(*table.output(0).output, [7]);
+    table.clear_storage();
+    assert_eq!(reservation.bytes(), 0);
   }
 }

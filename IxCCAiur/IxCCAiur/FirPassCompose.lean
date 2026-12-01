@@ -33,7 +33,15 @@ Fuel erasure is exact only at clocks `k ≤ minFuel`. `typed_backward_sound` pro
 unbounded `∃ k`; `evalCall_firChain_of_clock` bridges the two under the named hypothesis
 `evalCall P4 minFuel f vs ≠ .timeout` (the final program finishes within `minFuel`), using
 clock monotonicity of `Fir.evalCall`. `typed_backward_sound_firChain` is the resulting
-end-to-end statement from a typed-lowered Aiur derivation back to the original program.
+statement from an unbounded typed-lowered Aiur derivation back to the original program.
+
+When the Aiur derivation carries an explicit call-depth bound `d` (via `EvalFnN` or the
+row-count-bounded depth-grouped circuit soundness theorems), `typed_backward_sound_bounded`
+and `typed_entry_backward_sound_bounded` bound the Fir clock `k` directly in terms of `d`
+and the `ptrEq` reflexivity budget `B` (`B = 0` when `wraps = []`), discharging the
+`minFuel` clock obligation with no `hclock` hypothesis (`firChain_of_run_bounded`,
+`typed_backward_sound_firChain_bounded`, `typed_circuit_sound_firChain_certified_bounded`,
+and `typed_circuit_sound_firChain_bounded`).
 
 The two shape-checked constant folds (`foldOversizedNatCmp`, `foldWord64`) that run after
 `SplitFastpath` are outside this chain: the typed corollary is stated for the program
@@ -192,6 +200,28 @@ theorem firChain_of_run_exists {P0 P1 P2 P3 P4 : Program} {plan : FuelErase.Fuel
   refine ⟨v, v0, ?_, hq, h0, hrel⟩
   rw [IxCC.Fir.run_eq]; exact hmin
 
+/-- **Clock-discharged composition.** When a backend backward theorem already bounds the
+Fir clock `k ≤ minFuel`, no `evalCall P4 minFuel f vs ≠ .timeout` hypothesis is needed:
+`evalCall_firChain` transports the run directly at clock `k`, and clock monotonicity lifts
+both `P4` and `P0` to clock `minFuel`. -/
+theorem firChain_of_run_bounded {P0 P1 P2 P3 P4 : Program} {plan : FuelErase.FuelPlan}
+    {minFuel : Nat} {isDead : CtorKey → Nat → Bool} {origOf : Array FunId}
+    (hc : FirChain P0 P1 P2 P3 P4 plan minFuel isDead origOf)
+    {f : FunId} (hplan : plan.get? f = none) (hexp : f ∈ P0.exports) {vs : List Val}
+    {Q : Val → Prop}
+    (h : ∃ k v, k ≤ minFuel ∧ Fir.run P4 k f vs = .ok v ∧ Q v) :
+    ∃ k v v0, k ≤ minFuel ∧ Fir.run P4 k f vs = .ok v ∧ Q v ∧
+      evalCall P0 k f vs = .ok v0 ∧ DeadFieldErase.ValRel isDead v v0 ∧
+      Fir.run P4 minFuel f vs = .ok v ∧ evalCall P0 minFuel f vs = .ok v0 := by
+  obtain ⟨k, v, hk, hrun, hq⟩ := h
+  have heval4 : evalCall P4 k f vs = .ok v := by rwa [IxCC.Fir.run_eq] at hrun
+  obtain ⟨v0, h0, hrel⟩ := evalCall_firChain hc hk hplan hexp heval4
+  have hmin4 : evalCall P4 minFuel f vs = .ok v :=
+    (IxCC.Fir.evalCall_agrees P4 hk f vs (by rw [heval4]; intro h; cases h)).trans heval4
+  have hmin0 : evalCall P0 minFuel f vs = .ok v0 :=
+    (IxCC.Fir.evalCall_agrees P0 hk f vs (by rw [h0]; intro h; cases h)).trans h0
+  exact ⟨k, v, v0, hk, hrun, hq, h0, hrel, by rw [IxCC.Fir.run_eq]; exact hmin4, hmin0⟩
+
 /-! ### Run lemmas: the fail-closed runners satisfy their `FirChain` field -/
 
 /-- `runFuelErase` (with `allowAnyExternal = false`, as in the driver) returns its input
@@ -322,7 +352,7 @@ section TypedChain
 
 open Aiur Aiur.Generic Aiur.Generic.SourceSemantics Aiur.Library
 open IxCC.Fir.Shape (ShapeCert ValsOk)
-open IxCC.AiurBackend.Lower (qualified funName)
+open IxCC.AiurBackend.Lower (qualified funName entryName natLimit)
 open IxCC.AiurBackend.Schedule (CircuitSchedule)
 open IxCC.AiurBackend.World
 open IxCC.AiurBackend.TypedRep
@@ -330,6 +360,7 @@ open IxCC.AiurBackend.PtrEqReflect
 open IxCC.AiurBackend.TypedLower
 open IxCC.AiurBackend.TypedWorld
 open IxCC.AiurBackend.TypedGadgets
+open IxCC.AiurBackend.Backward (EvalFnN)
 open IxCC.AiurBackend.TypedBackward
 
 variable {F : Type} [Field F] [DecidableEq F]
@@ -359,7 +390,462 @@ theorem typed_backward_sound_firChain {P0 P1 P2 P3 P4 : Program}
       TVR P4 cert (scanFeatures P4) h' (repOf P4 cert (scanFeatures P4) (cert.fn f).ret) v r ∧
       evalCall P0 minFuel f vs = .ok v0 ∧ DeadFieldErase.ValRel isDead v v0 :=
   firChain_of_run_exists hc hplan hexp hclock
-    (typed_backward_sound fc lw hnc hfun hsz htvrs hvsOk ev)
+    (typed_backward_sound fc lw (natCoreProgram_coreProgram hnc) hfun hsz htvrs hvsOk ev)
+
+/-- Generalized `coreProgram` counterpart of `typed_backward_sound_firChain` (independent
+of flat-`Nat` `exportParamsOk`, for structured entrypoints). -/
+theorem typed_backward_sound_firChain_core {P0 P1 P2 P3 P4 : Program}
+    {plan : FuelErase.FuelPlan} {minFuel : Nat} {isDead : CtorKey → Nat → Bool}
+    {origOf : Array FunId}
+    (hc : FirChain P0 P1 P2 P3 P4 plan minFuel isDead origOf)
+    {cert : ShapeCert} {sched : CircuitSchedule} {lp : LoweredProgram} {world : World F}
+    (fc : FieldCompatible64 F) (lw : TypedLoweredWorld P4 cert sched lp world)
+    (hcore : coreProgram P4 cert = true)
+    {f : FunId} {fd : IxCC.Fir.Fun} (hfun : P4.fun? f = some fd) (hsz : f < P4.size)
+    (hplan : plan.get? f = none) (hexp : f ∈ P0.exports)
+    {vs : List Fir.Val} {ws : List (SourceValue F)} {h h' : Heap F} {r : SourceValue F}
+    (htvrs : TVRs P4 cert (scanFeatures P4) h
+      ((fd.params.map Prod.fst).map fun p => repOf P4 cert (scanFeatures P4) ((cert.fn f).var p))
+      vs ws)
+    (hvsOk : ValsOk cert dummyEnc (cert.fn f).params vs)
+    (ev : EvalFn world (qualified (funName f)) ws h r h')
+    (hclock : evalCall P4 minFuel f vs ≠ .timeout) :
+    ∃ v v0, Fir.run P4 minFuel f vs = .ok v ∧
+      TVR P4 cert (scanFeatures P4) h' (repOf P4 cert (scanFeatures P4) (cert.fn f).ret) v r ∧
+      evalCall P0 minFuel f vs = .ok v0 ∧ DeadFieldErase.ValRel isDead v v0 :=
+  firChain_of_run_exists hc hplan hexp hclock
+    (typed_backward_sound fc lw hcore hfun hsz htvrs hvsOk ev)
+
+/-- **Clock-discharged typed backward soundness through `FirChain` (internal functions, general):**
+Given an `EvalFnN` derivation at call depth `d`, a `PtrEqClockBudget` of `B` on `h'`, and
+`d + 1 + B ≤ minFuel`, discharges the `FirChain` clock obligation with no `hclock` hypothesis. -/
+theorem typed_backward_sound_firChain_bounded {P0 P1 P2 P3 P4 : Program}
+    {plan : FuelErase.FuelPlan} {minFuel : Nat} {isDead : CtorKey → Nat → Bool}
+    {origOf : Array FunId}
+    (hc : FirChain P0 P1 P2 P3 P4 plan minFuel isDead origOf)
+    {cert : ShapeCert} {sched : CircuitSchedule} {lp : LoweredProgram} {world : World F}
+    (fc : FieldCompatible64 F) (lw : TypedLoweredWorld P4 cert sched lp world)
+    (hcore : coreProgram P4 cert = true)
+    {f : FunId} {fd : IxCC.Fir.Fun} (hfun : P4.fun? f = some fd) (hsz : f < P4.size)
+    (hplan : plan.get? f = none) (hexp : f ∈ P0.exports)
+    {vs : List Fir.Val} {ws : List (SourceValue F)} {h h' : Heap F} {r : SourceValue F}
+    {d B : Nat}
+    (hbud : PtrEqClockBudget P4 cert sched h' (some B))
+    (htvrs : TVRs P4 cert (scanFeatures P4) h
+      ((fd.params.map Prod.fst).map fun p => repOf P4 cert (scanFeatures P4) ((cert.fn f).var p))
+      vs ws)
+    (hvsOk : ValsOk cert dummyEnc (cert.fn f).params vs)
+    (evN : EvalFnN world d (qualified (funName f)) ws h r h')
+    (hfuel : d + 1 + B ≤ minFuel) :
+    ∃ k v v0, k ≤ d + 1 + B ∧ Fir.run P4 k f vs = .ok v ∧
+      TVR P4 cert (scanFeatures P4) h' (repOf P4 cert (scanFeatures P4) (cert.fn f).ret) v r ∧
+      evalCall P0 k f vs = .ok v0 ∧ DeadFieldErase.ValRel isDead v v0 ∧
+      Fir.run P4 minFuel f vs = .ok v ∧ evalCall P0 minFuel f vs = .ok v0 := by
+  obtain ⟨k, v, hk, hrun, htvr⟩ :=
+    typed_backward_sound_bounded fc lw hcore hfun hsz hbud htvrs hvsOk evN
+  have hkMin : k ≤ minFuel := Nat.le_trans hk hfuel
+  have heval4 : evalCall P4 k f vs = .ok v := by rwa [IxCC.Fir.run_eq] at hrun
+  obtain ⟨v0, h0, hrel⟩ := evalCall_firChain hc hkMin hplan hexp heval4
+  have hmin4 : evalCall P4 minFuel f vs = .ok v :=
+    (IxCC.Fir.evalCall_agrees P4 hkMin f vs (by rw [heval4]; intro h; cases h)).trans heval4
+  have hmin0 : evalCall P0 minFuel f vs = .ok v0 :=
+    (IxCC.Fir.evalCall_agrees P0 hkMin f vs (by rw [h0]; intro h; cases h)).trans h0
+  exact ⟨k, v, v0, hk, hrun, htvr, h0, hrel, by rw [IxCC.Fir.run_eq]; exact hmin4, hmin0⟩
+
+/-- **Unconditional clock-discharged typed backward soundness through `FirChain` (`ptrEq`-free core):**
+When `(discoverPtrEqPlan P4 cert (scanFeatures P4) sched).wraps = []` and `d + 1 ≤ minFuel`,
+discharges the `FirChain` clock obligation with neither `PtrEqClockBudget` nor `hclock`. -/
+theorem typed_backward_sound_firChain_bounded_noPtrEq {P0 P1 P2 P3 P4 : Program}
+    {plan : FuelErase.FuelPlan} {minFuel : Nat} {isDead : CtorKey → Nat → Bool}
+    {origOf : Array FunId}
+    (hc : FirChain P0 P1 P2 P3 P4 plan minFuel isDead origOf)
+    {cert : ShapeCert} {sched : CircuitSchedule} {lp : LoweredProgram} {world : World F}
+    (fc : FieldCompatible64 F) (lw : TypedLoweredWorld P4 cert sched lp world)
+    (hcore : coreProgram P4 cert = true)
+    (hwraps : (discoverPtrEqPlan P4 cert (scanFeatures P4) sched).wraps = [])
+    {f : FunId} {fd : IxCC.Fir.Fun} (hfun : P4.fun? f = some fd) (hsz : f < P4.size)
+    (hplan : plan.get? f = none) (hexp : f ∈ P0.exports)
+    {vs : List Fir.Val} {ws : List (SourceValue F)} {h h' : Heap F} {r : SourceValue F}
+    {d : Nat}
+    (htvrs : TVRs P4 cert (scanFeatures P4) h
+      ((fd.params.map Prod.fst).map fun p => repOf P4 cert (scanFeatures P4) ((cert.fn f).var p))
+      vs ws)
+    (hvsOk : ValsOk cert dummyEnc (cert.fn f).params vs)
+    (evN : EvalFnN world d (qualified (funName f)) ws h r h')
+    (hfuel : d + 1 ≤ minFuel) :
+    ∃ k v v0, k ≤ d + 1 ∧ Fir.run P4 k f vs = .ok v ∧
+      TVR P4 cert (scanFeatures P4) h' (repOf P4 cert (scanFeatures P4) (cert.fn f).ret) v r ∧
+      evalCall P0 k f vs = .ok v0 ∧ DeadFieldErase.ValRel isDead v v0 ∧
+      Fir.run P4 minFuel f vs = .ok v ∧ evalCall P0 minFuel f vs = .ok v0 := by
+  obtain ⟨k, v, v0, hk, hrun, htvr, h0, hrel, hmin4, hmin0⟩ :=
+    typed_backward_sound_firChain_bounded hc fc lw hcore hfun hsz hplan hexp
+      (ptrEqClockBudget_of_wraps_nil h' hwraps) htvrs hvsOk evN (by omega)
+  exact ⟨k, v, v0, by omega, hrun, htvr, h0, hrel, hmin4, hmin0⟩
+
+/-- **Clock-discharged typed entrypoint backward soundness through `FirChain` (`Prog::main<i>`):**
+At the entry wrapper `main<i>`, calling `f<f>` consumes one `EvalFnN` depth step, yielding
+`k ≤ d + B` (`k ≤ d` when `wraps = []`) with no off-by-one slack and no `hclock` hypothesis. -/
+theorem typed_entry_backward_sound_firChain_bounded {P0 P1 P2 P3 P4 : Program}
+    {plan : FuelErase.FuelPlan} {minFuel : Nat} {isDead : CtorKey → Nat → Bool}
+    {origOf : Array FunId}
+    (hc : FirChain P0 P1 P2 P3 P4 plan minFuel isDead origOf)
+    {cert : ShapeCert} {sched : CircuitSchedule} {lp : LoweredProgram} {world : World F}
+    (fc : FieldCompatible64 F) (lw : TypedLoweredWorld P4 cert sched lp world)
+    (hnc : natCoreProgram P4 cert = true)
+    {i : Nat} {f : FunId} (hexp4 : P4.exports[i]? = some f)
+    (hplan : plan.get? f = none) (hexp0 : f ∈ P0.exports)
+    {args : List (SourceValue F)} {h' : Heap F} {r : SourceValue F}
+    {d B : Nat}
+    (hbud : PtrEqClockBudget P4 cert sched h' (some B))
+    (evN : EvalFnN world d (qualified (entryName i)) args [] r h')
+    (hfuel : d + B ≤ minFuel) :
+    ∃ (ns : List Nat) (k : Nat) (v v0 : Fir.Val),
+      (∀ n ∈ ns, n < natLimit) ∧
+      args = ns.map (fun n => .field (n : F)) ∧
+      k ≤ d + B ∧
+      Fir.run P4 k f (ns.map fun n => .lit (.nat n)) = .ok v ∧
+      lp.exportReps[i]? = some (repOf P4 cert (scanFeatures P4) (cert.fn f).ret) ∧
+      TVR P4 cert (scanFeatures P4) h' (repOf P4 cert (scanFeatures P4) (cert.fn f).ret) v r ∧
+      evalCall P0 k f (ns.map fun n => .lit (.nat n)) = .ok v0 ∧
+      DeadFieldErase.ValRel isDead v v0 ∧
+      Fir.run P4 minFuel f (ns.map fun n => .lit (.nat n)) = .ok v ∧
+      evalCall P0 minFuel f (ns.map fun n => .lit (.nat n)) = .ok v0 := by
+  obtain ⟨ns, k, v, hns, hargs, hk, hrun, hrep, htvr⟩ :=
+    typed_entry_backward_sound_bounded fc lw hnc hexp4 hbud evN
+  have hkMin : k ≤ minFuel := Nat.le_trans hk hfuel
+  have heval4 : evalCall P4 k f (ns.map fun n => .lit (.nat n)) = .ok v := by
+    rwa [IxCC.Fir.run_eq] at hrun
+  obtain ⟨v0, h0, hrel⟩ := evalCall_firChain hc hkMin hplan hexp0 heval4
+  have hmin4 : evalCall P4 minFuel f (ns.map fun n => .lit (.nat n)) = .ok v :=
+    (IxCC.Fir.evalCall_agrees P4 hkMin f _ (by rw [heval4]; intro h; cases h)).trans heval4
+  have hmin0 : evalCall P0 minFuel f (ns.map fun n => .lit (.nat n)) = .ok v0 :=
+    (IxCC.Fir.evalCall_agrees P0 hkMin f _ (by rw [h0]; intro h; cases h)).trans h0
+  exact ⟨ns, k, v, v0, hns, hargs, hk, hrun, hrep, htvr, h0, hrel,
+    by rw [IxCC.Fir.run_eq]; exact hmin4, hmin0⟩
+
+/-- **Unconditional clock-discharged typed entrypoint backward soundness (`ptrEq`-free core):**
+Requires only `d ≤ minFuel` and `wraps = []`. -/
+theorem typed_entry_backward_sound_firChain_bounded_noPtrEq {P0 P1 P2 P3 P4 : Program}
+    {plan : FuelErase.FuelPlan} {minFuel : Nat} {isDead : CtorKey → Nat → Bool}
+    {origOf : Array FunId}
+    (hc : FirChain P0 P1 P2 P3 P4 plan minFuel isDead origOf)
+    {cert : ShapeCert} {sched : CircuitSchedule} {lp : LoweredProgram} {world : World F}
+    (fc : FieldCompatible64 F) (lw : TypedLoweredWorld P4 cert sched lp world)
+    (hnc : natCoreProgram P4 cert = true)
+    (hwraps : (discoverPtrEqPlan P4 cert (scanFeatures P4) sched).wraps = [])
+    {i : Nat} {f : FunId} (hexp4 : P4.exports[i]? = some f)
+    (hplan : plan.get? f = none) (hexp0 : f ∈ P0.exports)
+    {args : List (SourceValue F)} {h' : Heap F} {r : SourceValue F}
+    {d : Nat}
+    (evN : EvalFnN world d (qualified (entryName i)) args [] r h')
+    (hfuel : d ≤ minFuel) :
+    ∃ (ns : List Nat) (k : Nat) (v v0 : Fir.Val),
+      (∀ n ∈ ns, n < natLimit) ∧
+      args = ns.map (fun n => .field (n : F)) ∧
+      k ≤ d ∧
+      Fir.run P4 k f (ns.map fun n => .lit (.nat n)) = .ok v ∧
+      lp.exportReps[i]? = some (repOf P4 cert (scanFeatures P4) (cert.fn f).ret) ∧
+      TVR P4 cert (scanFeatures P4) h' (repOf P4 cert (scanFeatures P4) (cert.fn f).ret) v r ∧
+      evalCall P0 k f (ns.map fun n => .lit (.nat n)) = .ok v0 ∧
+      DeadFieldErase.ValRel isDead v v0 ∧
+      Fir.run P4 minFuel f (ns.map fun n => .lit (.nat n)) = .ok v ∧
+      evalCall P0 minFuel f (ns.map fun n => .lit (.nat n)) = .ok v0 := by
+  obtain ⟨ns, k, v, v0, hns, hargs, hk, hrun, hrep, htvr, h0, hrel, hmin4, hmin0⟩ :=
+    typed_entry_backward_sound_firChain_bounded hc fc lw hnc hexp4 hplan hexp0
+      (ptrEqClockBudget_of_wraps_nil h' hwraps) evN (by omega)
+  exact ⟨ns, k, v, v0, hns, hargs, by omega, hrun, hrep, htvr, h0, hrel, hmin4, hmin0⟩
+
+/-- **End-to-end clock-discharged circuit soundness through `FirChain` (`Depth.Certified`):**
+Connects `Aiur.Modules.Prepared.depth_grouped_activated_heap_sound_certified_bounded`
+directly to `typed_entry_backward_sound_firChain_bounded` with no `hclock` hypothesis.
+When `compiled.circuit.inlined.maxExpandDepth = 0` and `B = 0`, the bound simplifies
+to `rows.length ≤ minFuel`. -/
+theorem typed_circuit_sound_firChain_certified_bounded {P0 P1 P2 P3 P4 : Program}
+    {fuelPlan : FuelErase.FuelPlan} {minFuel : Nat} {isDead : CtorKey → Nat → Bool}
+    {origOf : Array FunId}
+    (hc : FirChain P0 P1 P2 P3 P4 fuelPlan minFuel isDead origOf)
+    {cert : ShapeCert} {sched : CircuitSchedule} {lp : LoweredProgram}
+    {moduleProg : Aiur.Modules.Program F}
+    {id : String → Except String Nat}
+    (fc : FieldCompatible64 F)
+    (prepared : Aiur.Modules.Prepared moduleProg)
+    (lw : TypedLoweredWorld P4 cert sched lp prepared.environment.source.world)
+    (hnc : natCoreProgram P4 cert = true)
+    (compiled : Aiur.Optimized.ModulesArtifact prepared)
+    (physical : Aiur.Optimized.Physical.Prepared compiled.circuit.artifact)
+    {cfg : Aiur.Optimized.Depth.Config}
+    (certified : Aiur.Optimized.Depth.Certified cfg physical.system)
+    (groupPlan : Aiur.Optimized.Grouping.Plan (Aiur.Optimized.Depth.system cfg physical.system) id)
+    (activated : groupPlan.WellFormedActivation)
+    {external : String}
+    {entry : Aiur.Modules.Selection moduleProg prepared.environment.assembly.instances}
+    (selected : prepared.find? external = some entry)
+    {i : Nat} {f : FunId}
+    (hname : entry.resolved.name = qualified (entryName i))
+    (hexp4 : P4.exports[i]? = some f)
+    (hplan : fuelPlan.get? f = none) (hexp0 : f ∈ P0.exports)
+    {rom : Aiur.WidthROM F} (valid : rom.Valid)
+    {args : List (SourceValue F)} {result : Aiur.Value F}
+    {wires : List (Aiur.WireValue F)} {output : Aiur.WireValue F}
+    (signed : Aiur.Circuit.Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    {root : Aiur.Circuit.Message F}
+    (rooted : Aiur.Optimized.Depth.erase cfg root =
+      Aiur.Circuit.Erasure.message compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    (outside : root.channel ∉ cfg.names)
+    {rows : List (Aiur.Circuit.WeightedRow F)} {N B : Nat} (hrows : rows.length ≤ N)
+    (characteristic : ∀ n : Nat, 0 < n → n ≤ N * 2 ^ cfg.bits → (n : F) ≠ 0)
+    (checked : groupPlan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) root rows = .ok ())
+    (arguments : Aiur.DecodesValues compiled.specialized.program.enums wires (Aiur.entryValues args))
+    (decoded : output.decode compiled.specialized.program.enums = some result)
+    (hbud : ∀ H : Heap F, PtrEqClockBudget P4 cert sched H (some B))
+    (hfuel :
+      rows.length * (compiled.circuit.inlined.maxExpandDepth + 1) +
+        compiled.circuit.inlined.maxExpandDepth + B ≤ minFuel) :
+    ∃ (value : SourceValue F) (heap : Heap F) (ns : List Nat) (k : Nat) (v v0 : Fir.Val),
+      (∀ n ∈ ns, n < natLimit) ∧
+      args = ns.map (fun n => .field (n : F)) ∧
+      k ≤ rows.length * (compiled.circuit.inlined.maxExpandDepth + 1) +
+        compiled.circuit.inlined.maxExpandDepth + B ∧
+      Fir.run P4 k f (ns.map fun n => .lit (.nat n)) = .ok v ∧
+      lp.exportReps[i]? = some (repOf P4 cert (scanFeatures P4) (cert.fn f).ret) ∧
+      TVR P4 cert (scanFeatures P4) heap (repOf P4 cert (scanFeatures P4) (cert.fn f).ret) v value ∧
+      Aiur.Represents ((Aiur.Circuit.Erasure.typedROM compiled.circuit.system rom).decode
+        compiled.specialized.program.enums) heap value result ∧
+      evalCall P0 k f (ns.map fun n => .lit (.nat n)) = .ok v0 ∧
+      DeadFieldErase.ValRel isDead v v0 ∧
+      Fir.run P4 minFuel f (ns.map fun n => .lit (.nat n)) = .ok v ∧
+      evalCall P0 minFuel f (ns.map fun n => .lit (.nat n)) = .ok v0 := by
+  obtain ⟨value, heap, ⟨entry', hsel', hevalBnd⟩, hrep⟩ :=
+    prepared.depth_grouped_activated_heap_sound_certified_bounded compiled physical certified
+      groupPlan activated selected valid signed rooted outside hrows characteristic checked
+      arguments decoded
+  rw [selected, Option.some.injEq] at hsel'
+  subst hsel'
+  rw [hname] at hevalBnd
+  obtain ⟨ns, k, v, v0, hns, hargs, hk, hrun, hrepGet, htvr, h0, hrel, hmin4, hmin0⟩ :=
+    typed_entry_backward_sound_firChain_bounded hc fc lw hnc hexp4 hplan hexp0 (hbud heap)
+      (EvalFnN.ofEvalFnBounded hevalBnd) hfuel
+  exact ⟨value, heap, ns, k, v, v0, hns, hargs, hk, hrun, hrepGet, htvr, hrep, h0, hrel,
+    hmin4, hmin0⟩
+
+/-- **Goldilocks unconditional clock-discharged circuit soundness through `FirChain`
+(`Depth.Certified`, `ptrEq`-free core):** discharges `FieldCompatible64`, the depth-pass
+characteristic bound, `PtrEqClockBudget`, and the `FirChain` clock obligation. -/
+theorem typed_circuit_sound_firChain_certified_noPtrEq_goldilocks {P0 P1 P2 P3 P4 : Program}
+    {fuelPlan : FuelErase.FuelPlan} {minFuel : Nat} {isDead : CtorKey → Nat → Bool}
+    {origOf : Array FunId}
+    (hc : FirChain P0 P1 P2 P3 P4 fuelPlan minFuel isDead origOf)
+    {cert : ShapeCert} {sched : CircuitSchedule} {lp : LoweredProgram}
+    {moduleProg : Aiur.Modules.Program Aiur.Library.U32.Goldilocks.F}
+    {id : String → Except String Nat}
+    (prepared : Aiur.Modules.Prepared moduleProg)
+    (lw : TypedLoweredWorld P4 cert sched lp prepared.environment.source.world)
+    (hnc : natCoreProgram P4 cert = true)
+    (hwraps : (discoverPtrEqPlan P4 cert (scanFeatures P4) sched).wraps = [])
+    (compiled : Aiur.Optimized.ModulesArtifact prepared)
+    (physical : Aiur.Optimized.Physical.Prepared compiled.circuit.artifact)
+    {cfg : Aiur.Optimized.Depth.Config}
+    (certified : Aiur.Optimized.Depth.Certified cfg physical.system)
+    (bits : cfg.bits ≤ 24)
+    (groupPlan : Aiur.Optimized.Grouping.Plan (Aiur.Optimized.Depth.system cfg physical.system) id)
+    (activated : groupPlan.WellFormedActivation)
+    {external : String}
+    {entry : Aiur.Modules.Selection moduleProg prepared.environment.assembly.instances}
+    (selected : prepared.find? external = some entry)
+    {i : Nat} {f : FunId}
+    (hname : entry.resolved.name = qualified (entryName i))
+    (hexp4 : P4.exports[i]? = some f)
+    (hplan : fuelPlan.get? f = none) (hexp0 : f ∈ P0.exports)
+    {rom : Aiur.WidthROM Aiur.Library.U32.Goldilocks.F} (valid : rom.Valid)
+    {args : List (SourceValue Aiur.Library.U32.Goldilocks.F)}
+    {result : Aiur.Value Aiur.Library.U32.Goldilocks.F}
+    {wires : List (Aiur.WireValue Aiur.Library.U32.Goldilocks.F)}
+    {output : Aiur.WireValue Aiur.Library.U32.Goldilocks.F}
+    (signed : Aiur.Circuit.Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    {root : Aiur.Circuit.Message Aiur.Library.U32.Goldilocks.F}
+    (rooted : Aiur.Optimized.Depth.erase cfg root =
+      Aiur.Circuit.Erasure.message compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    (outside : root.channel ∉ cfg.names)
+    {rows : List (Aiur.Circuit.WeightedRow Aiur.Library.U32.Goldilocks.F)}
+    (hrows : rows.length ≤ 2 ^ 39)
+    (checked : groupPlan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) root rows = .ok ())
+    (arguments : Aiur.DecodesValues compiled.specialized.program.enums wires (Aiur.entryValues args))
+    (decoded : output.decode compiled.specialized.program.enums = some result)
+    (hfuel :
+      rows.length * (compiled.circuit.inlined.maxExpandDepth + 1) +
+        compiled.circuit.inlined.maxExpandDepth ≤ minFuel) :
+    ∃ (value : SourceValue Aiur.Library.U32.Goldilocks.F)
+      (heap : Heap Aiur.Library.U32.Goldilocks.F)
+      (ns : List Nat) (k : Nat) (v v0 : Fir.Val),
+      (∀ n ∈ ns, n < natLimit) ∧
+      args = ns.map (fun n => .field (n : Aiur.Library.U32.Goldilocks.F)) ∧
+      k ≤ rows.length * (compiled.circuit.inlined.maxExpandDepth + 1) +
+        compiled.circuit.inlined.maxExpandDepth ∧
+      Fir.run P4 k f (ns.map fun n => .lit (.nat n)) = .ok v ∧
+      lp.exportReps[i]? = some (repOf P4 cert (scanFeatures P4) (cert.fn f).ret) ∧
+      TVR P4 cert (scanFeatures P4) heap (repOf P4 cert (scanFeatures P4) (cert.fn f).ret) v value ∧
+      Aiur.Represents ((Aiur.Circuit.Erasure.typedROM compiled.circuit.system rom).decode
+        compiled.specialized.program.enums) heap value result ∧
+      evalCall P0 k f (ns.map fun n => .lit (.nat n)) = .ok v0 ∧
+      DeadFieldErase.ValRel isDead v v0 ∧
+      Fir.run P4 minFuel f (ns.map fun n => .lit (.nat n)) = .ok v ∧
+      evalCall P0 minFuel f (ns.map fun n => .lit (.nat n)) = .ok v0 := by
+  obtain ⟨value, heap, ns, k, v, v0, hns, hargs, hk, hrun, hrepGet, htvr, hrep, h0, hrel,
+      hmin4, hmin0⟩ :=
+    typed_circuit_sound_firChain_certified_bounded hc fieldCompatible64_goldilocks prepared lw hnc
+      compiled physical certified groupPlan activated selected hname hexp4 hplan hexp0 valid signed
+      rooted outside hrows (Aiur.Optimized.Depth.goldilocks_bound bits) checked arguments decoded
+      (fun H => ptrEqClockBudget_of_wraps_nil H hwraps) (by omega)
+  exact ⟨value, heap, ns, k, v, v0, hns, hargs, by omega, hrun, hrepGet, htvr, hrep, h0, hrel,
+    hmin4, hmin0⟩
+
+/-- **End-to-end clock-discharged circuit soundness through `FirChain`
+(`Physical.Prepared.DepthCertified`, with exempt SCCs):** connects
+`Aiur.Modules.Prepared.depth_grouped_activated_heap_sound_bounded` directly to
+`typed_entry_backward_sound_firChain_bounded` with no `hclock` hypothesis. -/
+theorem typed_circuit_sound_firChain_bounded {P0 P1 P2 P3 P4 : Program}
+    {fuelPlan : FuelErase.FuelPlan} {minFuel : Nat} {isDead : CtorKey → Nat → Bool}
+    {origOf : Array FunId}
+    (hc : FirChain P0 P1 P2 P3 P4 fuelPlan minFuel isDead origOf)
+    {cert : ShapeCert} {sched : CircuitSchedule} {lp : LoweredProgram}
+    {moduleProg : Aiur.Modules.Program F}
+    {id : String → Except String Nat}
+    (fc : FieldCompatible64 F)
+    (prepared : Aiur.Modules.Prepared moduleProg)
+    (lw : TypedLoweredWorld P4 cert sched lp prepared.environment.source.world)
+    (hnc : natCoreProgram P4 cert = true)
+    (compiled : Aiur.Optimized.ModulesArtifact prepared)
+    (physical : Aiur.Optimized.Physical.Prepared compiled.circuit.artifact)
+    {cfg : Aiur.Optimized.Depth.Config}
+    (certified : Aiur.Optimized.Physical.Prepared.DepthCertified compiled.circuit physical cfg)
+    (bits : cfg.bits ≤ 24)
+    (groupPlan : Aiur.Optimized.Grouping.Plan (Aiur.Optimized.Depth.system cfg physical.system) id)
+    (activated : groupPlan.WellFormedActivation)
+    {external : String}
+    {entry : Aiur.Modules.Selection moduleProg prepared.environment.assembly.instances}
+    (selected : prepared.find? external = some entry)
+    {i : Nat} {f : FunId}
+    (hname : entry.resolved.name = qualified (entryName i))
+    (hexp4 : P4.exports[i]? = some f)
+    (hplan : fuelPlan.get? f = none) (hexp0 : f ∈ P0.exports)
+    {rom : Aiur.WidthROM F} (valid : rom.Valid)
+    {args : List (SourceValue F)} {result : Aiur.Value F}
+    {wires : List (Aiur.WireValue F)} {output : Aiur.WireValue F}
+    (signed : Aiur.Circuit.Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    {root : Aiur.Circuit.Message F}
+    (rooted : Aiur.Optimized.Depth.erase cfg root =
+      Aiur.Circuit.Erasure.message compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    (outside : root.channel ∉ cfg.names)
+    {rows : List (Aiur.Circuit.WeightedRow F)} {N B : Nat} (hrows : rows.length ≤ N)
+    (characteristic : ∀ n : Nat, 0 < n → n ≤ N * 2 ^ 24 → (n : F) ≠ 0)
+    (checked : groupPlan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) root rows = .ok ())
+    (arguments : Aiur.DecodesValues compiled.specialized.program.enums wires (Aiur.entryValues args))
+    (decoded : output.decode compiled.specialized.program.enums = some result)
+    (hbud : ∀ H : Heap F, PtrEqClockBudget P4 cert sched H (some B))
+    (hfuel :
+      (rows.length * compiled.circuit.inlined.program.functions.length) *
+          (compiled.circuit.inlined.maxExpandDepth + 1) +
+        compiled.circuit.inlined.maxExpandDepth + B ≤ minFuel) :
+    ∃ (value : SourceValue F) (heap : Heap F) (ns : List Nat) (k : Nat) (v v0 : Fir.Val),
+      (∀ n ∈ ns, n < natLimit) ∧
+      args = ns.map (fun n => .field (n : F)) ∧
+      k ≤ (rows.length * compiled.circuit.inlined.program.functions.length) *
+            (compiled.circuit.inlined.maxExpandDepth + 1) +
+          compiled.circuit.inlined.maxExpandDepth + B ∧
+      Fir.run P4 k f (ns.map fun n => .lit (.nat n)) = .ok v ∧
+      lp.exportReps[i]? = some (repOf P4 cert (scanFeatures P4) (cert.fn f).ret) ∧
+      TVR P4 cert (scanFeatures P4) heap (repOf P4 cert (scanFeatures P4) (cert.fn f).ret) v value ∧
+      Aiur.Represents ((Aiur.Circuit.Erasure.typedROM compiled.circuit.system rom).decode
+        compiled.specialized.program.enums) heap value result ∧
+      evalCall P0 k f (ns.map fun n => .lit (.nat n)) = .ok v0 ∧
+      DeadFieldErase.ValRel isDead v v0 ∧
+      Fir.run P4 minFuel f (ns.map fun n => .lit (.nat n)) = .ok v ∧
+      evalCall P0 minFuel f (ns.map fun n => .lit (.nat n)) = .ok v0 := by
+  obtain ⟨value, heap, ⟨entry', hsel', hevalBnd⟩, hrep⟩ :=
+    prepared.depth_grouped_activated_heap_sound_bounded compiled physical certified bits
+      groupPlan activated selected valid signed rooted outside hrows characteristic checked
+      arguments decoded
+  rw [selected, Option.some.injEq] at hsel'
+  subst hsel'
+  rw [hname] at hevalBnd
+  obtain ⟨ns, k, v, v0, hns, hargs, hk, hrun, hrepGet, htvr, h0, hrel, hmin4, hmin0⟩ :=
+    typed_entry_backward_sound_firChain_bounded hc fc lw hnc hexp4 hplan hexp0 (hbud heap)
+      (EvalFnN.ofEvalFnBounded hevalBnd) hfuel
+  exact ⟨value, heap, ns, k, v, v0, hns, hargs, hk, hrun, hrepGet, htvr, hrep, h0, hrel,
+    hmin4, hmin0⟩
+
+/-- **Goldilocks unconditional clock-discharged circuit soundness through `FirChain`
+(`Physical.Prepared.DepthCertified`, `ptrEq`-free core):** discharges `FieldCompatible64`,
+the depth-pass characteristic bound, `PtrEqClockBudget`, and the `FirChain` clock obligation. -/
+theorem typed_circuit_sound_firChain_noPtrEq_goldilocks {P0 P1 P2 P3 P4 : Program}
+    {fuelPlan : FuelErase.FuelPlan} {minFuel : Nat} {isDead : CtorKey → Nat → Bool}
+    {origOf : Array FunId}
+    (hc : FirChain P0 P1 P2 P3 P4 fuelPlan minFuel isDead origOf)
+    {cert : ShapeCert} {sched : CircuitSchedule} {lp : LoweredProgram}
+    {moduleProg : Aiur.Modules.Program Aiur.Library.U32.Goldilocks.F}
+    {id : String → Except String Nat}
+    (prepared : Aiur.Modules.Prepared moduleProg)
+    (lw : TypedLoweredWorld P4 cert sched lp prepared.environment.source.world)
+    (hnc : natCoreProgram P4 cert = true)
+    (hwraps : (discoverPtrEqPlan P4 cert (scanFeatures P4) sched).wraps = [])
+    (compiled : Aiur.Optimized.ModulesArtifact prepared)
+    (physical : Aiur.Optimized.Physical.Prepared compiled.circuit.artifact)
+    {cfg : Aiur.Optimized.Depth.Config}
+    (certified : Aiur.Optimized.Physical.Prepared.DepthCertified compiled.circuit physical cfg)
+    (bits : cfg.bits ≤ 24)
+    (groupPlan : Aiur.Optimized.Grouping.Plan (Aiur.Optimized.Depth.system cfg physical.system) id)
+    (activated : groupPlan.WellFormedActivation)
+    {external : String}
+    {entry : Aiur.Modules.Selection moduleProg prepared.environment.assembly.instances}
+    (selected : prepared.find? external = some entry)
+    {i : Nat} {f : FunId}
+    (hname : entry.resolved.name = qualified (entryName i))
+    (hexp4 : P4.exports[i]? = some f)
+    (hplan : fuelPlan.get? f = none) (hexp0 : f ∈ P0.exports)
+    {rom : Aiur.WidthROM Aiur.Library.U32.Goldilocks.F} (valid : rom.Valid)
+    {args : List (SourceValue Aiur.Library.U32.Goldilocks.F)}
+    {result : Aiur.Value Aiur.Library.U32.Goldilocks.F}
+    {wires : List (Aiur.WireValue Aiur.Library.U32.Goldilocks.F)}
+    {output : Aiur.WireValue Aiur.Library.U32.Goldilocks.F}
+    (signed : Aiur.Circuit.Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    {root : Aiur.Circuit.Message Aiur.Library.U32.Goldilocks.F}
+    (rooted : Aiur.Optimized.Depth.erase cfg root =
+      Aiur.Circuit.Erasure.message compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    (outside : root.channel ∉ cfg.names)
+    {rows : List (Aiur.Circuit.WeightedRow Aiur.Library.U32.Goldilocks.F)}
+    (hrows : rows.length ≤ 2 ^ 39)
+    (checked : groupPlan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) root rows = .ok ())
+    (arguments : Aiur.DecodesValues compiled.specialized.program.enums wires (Aiur.entryValues args))
+    (decoded : output.decode compiled.specialized.program.enums = some result)
+    (hfuel :
+      (rows.length * compiled.circuit.inlined.program.functions.length) *
+          (compiled.circuit.inlined.maxExpandDepth + 1) +
+        compiled.circuit.inlined.maxExpandDepth ≤ minFuel) :
+    ∃ (value : SourceValue Aiur.Library.U32.Goldilocks.F)
+      (heap : Heap Aiur.Library.U32.Goldilocks.F)
+      (ns : List Nat) (k : Nat) (v v0 : Fir.Val),
+      (∀ n ∈ ns, n < natLimit) ∧
+      args = ns.map (fun n => .field (n : Aiur.Library.U32.Goldilocks.F)) ∧
+      k ≤ (rows.length * compiled.circuit.inlined.program.functions.length) *
+            (compiled.circuit.inlined.maxExpandDepth + 1) +
+          compiled.circuit.inlined.maxExpandDepth ∧
+      Fir.run P4 k f (ns.map fun n => .lit (.nat n)) = .ok v ∧
+      lp.exportReps[i]? = some (repOf P4 cert (scanFeatures P4) (cert.fn f).ret) ∧
+      TVR P4 cert (scanFeatures P4) heap (repOf P4 cert (scanFeatures P4) (cert.fn f).ret) v value ∧
+      Aiur.Represents ((Aiur.Circuit.Erasure.typedROM compiled.circuit.system rom).decode
+        compiled.specialized.program.enums) heap value result ∧
+      evalCall P0 k f (ns.map fun n => .lit (.nat n)) = .ok v0 ∧
+      DeadFieldErase.ValRel isDead v v0 ∧
+      Fir.run P4 minFuel f (ns.map fun n => .lit (.nat n)) = .ok v ∧
+      evalCall P0 minFuel f (ns.map fun n => .lit (.nat n)) = .ok v0 := by
+  obtain ⟨value, heap, ns, k, v, v0, hns, hargs, hk, hrun, hrepGet, htvr, hrep, h0, hrel,
+      hmin4, hmin0⟩ :=
+    typed_circuit_sound_firChain_bounded hc fieldCompatible64_goldilocks prepared lw hnc
+      compiled physical certified bits groupPlan activated selected hname hexp4 hplan hexp0 valid
+      signed rooted outside hrows Aiur.Optimized.Depth.goldilocks_characteristic checked arguments
+      decoded (fun H => ptrEqClockBudget_of_wraps_nil H hwraps) (by omega)
+  exact ⟨value, heap, ns, k, v, v0, hns, hargs, by omega, hrun, hrepGet, htvr, hrep, h0, hrel,
+    hmin4, hmin0⟩
 
 end TypedChain
 
@@ -386,6 +872,11 @@ info: 'IxCC.AiurBackend.FirPassCompose.evalCall_firChain_of_clock' depends on ax
 #guard_msgs (whitespace := lax) in #print axioms evalCall_firChain_of_clock
 
 /--
+info: 'IxCC.AiurBackend.FirPassCompose.firChain_of_run_bounded' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms firChain_of_run_bounded
+
+/--
 info: 'IxCC.AiurBackend.FirPassCompose.firChain_of_runs' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in #print axioms firChain_of_runs
@@ -399,5 +890,50 @@ info: 'IxCC.AiurBackend.FirPassCompose.runPolyFunSpecializeChecked_step' depends
 info: 'IxCC.AiurBackend.FirPassCompose.typed_backward_sound_firChain' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in #print axioms typed_backward_sound_firChain
+
+/--
+info: 'IxCC.AiurBackend.FirPassCompose.typed_backward_sound_firChain_core' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms typed_backward_sound_firChain_core
+
+/--
+info: 'IxCC.AiurBackend.FirPassCompose.typed_backward_sound_firChain_bounded' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms typed_backward_sound_firChain_bounded
+
+/--
+info: 'IxCC.AiurBackend.FirPassCompose.typed_backward_sound_firChain_bounded_noPtrEq' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms typed_backward_sound_firChain_bounded_noPtrEq
+
+/--
+info: 'IxCC.AiurBackend.FirPassCompose.typed_entry_backward_sound_firChain_bounded' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms typed_entry_backward_sound_firChain_bounded
+
+/--
+info: 'IxCC.AiurBackend.FirPassCompose.typed_entry_backward_sound_firChain_bounded_noPtrEq' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms typed_entry_backward_sound_firChain_bounded_noPtrEq
+
+/--
+info: 'IxCC.AiurBackend.FirPassCompose.typed_circuit_sound_firChain_certified_bounded' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms typed_circuit_sound_firChain_certified_bounded
+
+/--
+info: 'IxCC.AiurBackend.FirPassCompose.typed_circuit_sound_firChain_certified_noPtrEq_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms typed_circuit_sound_firChain_certified_noPtrEq_goldilocks
+
+/--
+info: 'IxCC.AiurBackend.FirPassCompose.typed_circuit_sound_firChain_bounded' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms typed_circuit_sound_firChain_bounded
+
+/--
+info: 'IxCC.AiurBackend.FirPassCompose.typed_circuit_sound_firChain_noPtrEq_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms typed_circuit_sound_firChain_noPtrEq_goldilocks
 
 end IxCC.AiurBackend.FirPassCompose
