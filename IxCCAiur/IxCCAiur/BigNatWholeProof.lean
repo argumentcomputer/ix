@@ -4908,10 +4908,8 @@ private theorem tPrimBigE_w8_spec {cx : BigCx} {vm : BVarMap} {wop : Src.WordOp}
       cases target with
       | bigNat => exact False.elim (except_err_elim hprim rfl)
       | base tr =>
-        dsimp only at hprim
-        obtain ⟨b', hm, _⟩ := liftBase_ok_inv hprim (fun _ _ => rfl)
-        unfold TypedLower.tPrimE at hm; dsimp only at hm
-        exact False.elim (except_err_elim hm rfl)
+        exact False.elim (except_err_elim hprim
+          (e := s!"UInt8 primitive {Src.WordOp.toNat.leanName .w8}: unsupported") rfl)
     · obtain ⟨xa, s1, hxa, hco⟩ := bBind_step_inv hprim
       obtain ⟨hle1, hcl1⟩ := tArgBigE_spec hxa
       obtain ⟨hle2, hcl2⟩ := coerceBigE_spec hco
@@ -4936,10 +4934,8 @@ private theorem tPrimBigE_w8_spec {cx : BigCx} {vm : BVarMap} {wop : Src.WordOp}
         · cases target with
           | bigNat => exact except_err_elim hprim rfl
           | base tr =>
-            dsimp only at hprim
-            obtain ⟨b', hm, _⟩ := liftBase_ok_inv hprim (fun _ _ => rfl)
-            unfold TypedLower.tPrimE at hm; dsimp only at hm
-            exact except_err_elim hm rfl)
+            exact except_err_elim hprim
+              (e := s!"UInt8 primitive {Src.WordOp.toNat.leanName .w8}: unsupported") rfl)
   all_goals
     -- .word .w8 (.land | .lor | .xor)
     unfold tPrimBigE at hprim; dsimp only at hprim
@@ -7375,6 +7371,12 @@ private theorem evalExpr_qCall1_array8_vars_inv {world : World F} {locals : Envi
   exact ⟨w0, w1, w2, w3, w4, w5, w6, w7, hm1, hm2, hm3, hm4, hm5, hm6, hm7, hm8,
     ev0, ev1, ev2, ev3, ev4, ev5, ev6, ev7, cal⟩
 
+private theorem s_h_eq :
+    (fun i : Nat => s!"h{i}") 0 = "h0" ∧ (fun i : Nat => s!"h{i}") 1 = "h1" ∧
+    (fun i : Nat => s!"h{i}") 2 = "h2" ∧ (fun i : Nat => s!"h{i}") 3 = "h3" ∧
+    (fun i : Nat => s!"h{i}") 4 = "h4" ∧ (fun i : Nat => s!"h{i}") 5 = "h5" ∧
+    (fun i : Nat => s!"h{i}") 6 = "h6" ∧ (fun i : Nat => s!"h{i}") 7 = "h7" := by decide
+
 private theorem evalExpr_qAssertEq_inv {world : World F} {locals : Environment F Nat}
     {a : Aiur.Assertion} {lhs rhs : Lower.Expr} {h h' : Heap F} {r : SourceValue F}
     (ev : EvalExpr world [] locals (qualifyExprF F (.builtin (.assertEq a) [lhs, rhs])) h r h') :
@@ -7941,12 +7943,18 @@ theorem eval_objAddNN {P : Program} {world : World F}
   have hsCast : (x : F) + (y : F) = ((x + y : Nat) : F) := by push_cast; rfl
   rw [hsCast] at k1
   obtain ⟨v0, v1, v2, v3, v4, v5, v6, v7, _, evH, k2⟩ := evalExpr_qLet_array8_inv k1
+  simp only [s_h_eq.1, s_h_eq.2.1, s_h_eq.2.2.1, s_h_eq.2.2.2.1,
+    s_h_eq.2.2.2.2.1, s_h_eq.2.2.2.2.2.1, s_h_eq.2.2.2.2.2.2.1, s_h_eq.2.2.2.2.2.2.2] at k2
   simp only [vE, qualifyExprF, qualifyExpr, qualifyTy, Aiur.Generic.Expr.map] at evH
   obtain ⟨_, evHs⟩ := Gadgets.evalExpr_hint_inv evH
   obtain ⟨_, rfl⟩ := evalExpr_var_eq_b (by simp; rfl) evHs
   obtain ⟨vu, _, evU, k3⟩ := evalExpr_qLet_bind_inv k2
   obtain ⟨w0, w1, w2, w3, w4, w5, w6, w7, _, _, _, _, _, _, _, _, e0, e1, e2, e3, e4, e5, e6, e7, calFF⟩ :=
     evalExpr_qCall1_array8_vars_inv evU
+  simp only [s_h_eq.1] at e0; simp only [s_h_eq.2.1] at e1; simp only [s_h_eq.2.2.1] at e2
+  simp only [s_h_eq.2.2.2.1] at e3; simp only [s_h_eq.2.2.2.2.1] at e4
+  simp only [s_h_eq.2.2.2.2.2.1] at e5; simp only [s_h_eq.2.2.2.2.2.2.1] at e6
+  simp only [s_h_eq.2.2.2.2.2.2.2] at e7
   have hqFF : qualifyName "UInt64::from_fields" = "UInt64::from_fields" := rfl
   rw [hqFF] at calFF
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq_b (by simp; rfl) e0
@@ -8094,12 +8102,18 @@ theorem eval_objMulU32 {P : Program} {world : World F}
   have hpCast : (x : F) * (y : F) = ((x * y : Nat) : F) := by push_cast; rfl
   rw [hpCast] at k1
   obtain ⟨v0, v1, v2, v3, v4, v5, v6, v7, _, evH, k2⟩ := evalExpr_qLet_array8_inv k1
+  simp only [s_h_eq.1, s_h_eq.2.1, s_h_eq.2.2.1, s_h_eq.2.2.2.1,
+    s_h_eq.2.2.2.2.1, s_h_eq.2.2.2.2.2.1, s_h_eq.2.2.2.2.2.2.1, s_h_eq.2.2.2.2.2.2.2] at k2
   simp only [vE, qualifyExprF, qualifyExpr, qualifyTy, Aiur.Generic.Expr.map] at evH
   obtain ⟨_, evHp⟩ := Gadgets.evalExpr_hint_inv evH
   obtain ⟨_, rfl⟩ := evalExpr_var_eq_b (by simp; rfl) evHp
   obtain ⟨vu, _, evU, k3⟩ := evalExpr_qLet_bind_inv k2
   obtain ⟨w0, w1, w2, w3, w4, w5, w6, w7, _, _, _, _, _, _, _, _, e0, e1, e2, e3, e4, e5, e6, e7, calFF⟩ :=
     evalExpr_qCall1_array8_vars_inv evU
+  simp only [s_h_eq.1] at e0; simp only [s_h_eq.2.1] at e1; simp only [s_h_eq.2.2.1] at e2
+  simp only [s_h_eq.2.2.2.1] at e3; simp only [s_h_eq.2.2.2.2.1] at e4
+  simp only [s_h_eq.2.2.2.2.2.1] at e5; simp only [s_h_eq.2.2.2.2.2.2.1] at e6
+  simp only [s_h_eq.2.2.2.2.2.2.2] at e7
   have hqFF : qualifyName "UInt64::from_fields" = "UInt64::from_fields" := rfl
   rw [hqFF] at calFF
   obtain ⟨rfl, rfl⟩ := evalExpr_var_eq_b (by simp; rfl) e0
@@ -11977,7 +11991,7 @@ private theorem tMark_step_inv_b {α : Type} {fM : (Demand → Demand) → TLowe
   obtain ⟨⟨⟩, s1, hm, hk⟩ := tBind_step_inv_b h
   rw [hdef] at hm; simp only [Except.ok.injEq, Prod.mk.injEq] at hm
   obtain ⟨_, rfl⟩ := hm
-  exact ⟨_, ⟨Nat.le_refl _, Nat.le_refl _, rfl, hle _⟩, rfl, hk⟩
+  exact ⟨{ st with demand := u st.demand }, ⟨Nat.le_refl _, Nat.le_refl _, rfl, hle _⟩, rfl, hk⟩
 
 private theorem tFreshLocal_poly_b {fF : TLowerM String} {st st' : TState} {nm : String}
     (h : fF st = .ok (nm, st'))
@@ -11989,6 +12003,68 @@ private theorem tFreshLocal_poly_b {fF : TLowerM String} {st st' : TState} {nm :
 private theorem xor_lt_256_b {a b : Nat} (ha : a < 256) (hb : b < 256) : a ^^^ b < 256 := by
   have := Nat.xor_lt_two_pow (n := 8) ha hb
   simpa using this
+
+private theorem evalRhs_natAdd {P : Program} {ρ : Env} {a b : Arg} {n1 n2 : Nat}
+    (ha : a.eval ρ = some (.lit (.nat n1))) (hb : b.eval ρ = some (.lit (.nat n2))) :
+    Fir.evalRhs P ρ (.prim .natAdd [a, b]) = .ok (.lit (.nat (n1 + n2))) := by
+  simp [Fir.evalRhs, Fir.evalArgs, ha, hb, Fir.primResult, Fir.natArgs]
+
+private theorem evalRhs_natSub {P : Program} {ρ : Env} {a b : Arg} {n1 n2 : Nat}
+    (ha : a.eval ρ = some (.lit (.nat n1))) (hb : b.eval ρ = some (.lit (.nat n2))) :
+    Fir.evalRhs P ρ (.prim .natSub [a, b]) = .ok (.lit (.nat (n1 - n2))) := by
+  simp [Fir.evalRhs, Fir.evalArgs, ha, hb, Fir.primResult, Fir.natArgs]
+
+private theorem evalRhs_natDiv {P : Program} {ρ : Env} {a b : Arg} {n1 n2 : Nat}
+    (ha : a.eval ρ = some (.lit (.nat n1))) (hb : b.eval ρ = some (.lit (.nat n2))) :
+    Fir.evalRhs P ρ (.prim .natDiv [a, b]) = .ok (.lit (.nat (n1 / n2))) := by
+  simp only [Fir.evalRhs, Fir.evalArgs, ha, hb, Fir.primResult, Fir.natArgs,
+    Option.map_some, Lam.Prim.sem, Lam.Prim.sem.srcOp, Src.PrimOp.eval2]
+  cases n2 <;> simp
+
+private theorem evalRhs_natMod {P : Program} {ρ : Env} {a b : Arg} {n1 n2 : Nat}
+    (ha : a.eval ρ = some (.lit (.nat n1))) (hb : b.eval ρ = some (.lit (.nat n2))) :
+    Fir.evalRhs P ρ (.prim .natMod [a, b]) = .ok (.lit (.nat (n1 % n2))) := by
+  simp only [Fir.evalRhs, Fir.evalArgs, ha, hb, Fir.primResult, Fir.natArgs,
+    Option.map_some, Lam.Prim.sem, Lam.Prim.sem.srcOp, Src.PrimOp.eval2]
+  cases n2 <;> simp
+
+private theorem evalRhs_natShl {P : Program} {ρ : Env} {a b : Arg} {n1 n2 : Nat}
+    (ha : a.eval ρ = some (.lit (.nat n1))) (hb : b.eval ρ = some (.lit (.nat n2))) :
+    Fir.evalRhs P ρ (.prim .natShl [a, b]) = .ok (.lit (.nat (n1 <<< n2))) := by
+  simp [Fir.evalRhs, Fir.evalArgs, ha, hb, Fir.primResult, Fir.natArgs, Nat.shiftLeft_eq]
+
+private theorem evalRhs_natShr {P : Program} {ρ : Env} {a b : Arg} {n1 n2 : Nat}
+    (ha : a.eval ρ = some (.lit (.nat n1))) (hb : b.eval ρ = some (.lit (.nat n2))) :
+    Fir.evalRhs P ρ (.prim .natShr [a, b]) = .ok (.lit (.nat (n1 >>> n2))) := by
+  simp only [Fir.evalRhs, Fir.evalArgs, ha, hb, Fir.primResult, Fir.natArgs, Option.map_some,
+    Lam.Prim.sem, Lam.Prim.sem.srcOp, Src.PrimOp.eval2, Sem.Result.ok.injEq, Fir.Val.lit.injEq,
+    Lam.Lit.nat.injEq]
+  change (if n1.log2 < n2 then 0 else n1 / 2 ^ n2) = n1 >>> n2
+  rw [Nat.shiftRight_eq_div_pow]
+  split
+  · rename_i hlog
+    cases n1 with
+    | zero => simp
+    | succ m => exact (Nat.div_eq_of_lt ((Nat.log2_lt (by omega)).mp hlog)).symm
+  · rfl
+
+private theorem evalRhs_natBeq {P : Program} {ρ : Env} {a b : Arg} {n1 n2 : Nat} {v : Fir.Val}
+    (ha : a.eval ρ = some (.lit (.nat n1))) (hb : b.eval ρ = some (.lit (.nat n2)))
+    (hv : Fir.boolVal P (n1 == n2) = some v) :
+    Fir.evalRhs P ρ (.prim .natBeq [a, b]) = .ok v := by
+  simp [Fir.evalRhs, Fir.evalArgs, ha, hb, Fir.primResult, Fir.natArgs, hv, Sem.Result.ofOption]
+
+private theorem evalRhs_natBle {P : Program} {ρ : Env} {a b : Arg} {n1 n2 : Nat} {v : Fir.Val}
+    (ha : a.eval ρ = some (.lit (.nat n1))) (hb : b.eval ρ = some (.lit (.nat n2)))
+    (hv : Fir.boolVal P (decide (n1 ≤ n2)) = some v) :
+    Fir.evalRhs P ρ (.prim .natBle [a, b]) = .ok v := by
+  simp [Fir.evalRhs, Fir.evalArgs, ha, hb, Fir.primResult, Fir.natArgs, hv, Sem.Result.ofOption]
+
+private theorem evalRhs_natBlt {P : Program} {ρ : Env} {a b : Arg} {n1 n2 : Nat} {v : Fir.Val}
+    (ha : a.eval ρ = some (.lit (.nat n1))) (hb : b.eval ρ = some (.lit (.nat n2)))
+    (hv : Fir.boolVal P (decide (n1 < n2)) = some v) :
+    Fir.evalRhs P ρ (.prim .natBlt [a, b]) = .ok v := by
+  simp [Fir.evalRhs, Fir.evalArgs, ha, hb, Fir.primResult, Fir.natArgs, hv, Sem.Result.ofOption]
 
 private theorem evalRhs_w8_ofNat {P : Program} {ρ : Env} {a : Arg} {n : Nat}
     (ha : a.eval ρ = some (.lit (.nat n))) :
@@ -12135,10 +12211,10 @@ private theorem eval_tArgRaw_to_nat_base {P : Program} {cert : ShapeCert} {sched
     (ps : BigProgramState P cert sched lp plan)
     (hbc : bigCoreProgram P cert plan = true) (hwf : cert.WF)
     {dDepth : Nat} {vm : BVarMap} {a : Arg}
-    {st s1 st' : TState} {ea xa : Lower.Expr} {ra : Rep}
+    {st0 s1 s2 st' : TState} {ea xa : Lower.Expr} {ra : Rep}
     {ρ : Env} {locals : Environment F Nat} {h h' : Heap F} {w : SourceValue F}
-    (hraw : TypedLower.tArgRaw { P, cert, feat := scanFeatures P, sched } (bvmToTvmPub vm) a st = .ok ((ea, ra), s1))
-    (hco : TypedLower.coerceE { P, cert, feat := scanFeatures P, sched } ra (.nat natLimit) ea s1 = .ok (xa, st'))
+    (hraw : TypedLower.tArgRaw { P, cert, feat := scanFeatures P, sched } (bvmToTvmPub vm) a st0 = .ok ((ea, ra), s1))
+    (hco : TypedLower.coerceE { P, cert, feat := scanFeatures P, sched } ra (.nat natLimit) ea s2 = .ok (xa, st'))
     (hvmCore : ∀ p ∈ vm, isBigCoreRep p.2.2 = true)
     (hnotBig : isBigArgPub vm a = false)
     (hdem : DemandLe st'.demand lp.demand)
@@ -12487,13 +12563,11 @@ private theorem eval_tDivModE_base {P : Program} {cert : ShapeCert} {sched : Cir
       | false =>
         simp only [Bool.false_eq_true, ↓reduceIte, List.getElem?_cons_zero, Option.some.injEq] at hproj
         subst hproj
-        exact ⟨.lit (.nat (n1 / n2)), by simp [Fir.evalRhs, Fir.evalArgs, haEv, hbEv, Fir.primResult, Fir.natArgs],
-          .nat hdivOut, ext1.trans ext2⟩
+        exact ⟨.lit (.nat (n1 / n2)), evalRhs_natDiv haEv hbEv, .nat hdivOut, ext1.trans ext2⟩
       | true =>
         simp only [↓reduceIte, List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hproj
         subst hproj
-        exact ⟨.lit (.nat (n1 % n2)), by simp [Fir.evalRhs, Fir.evalArgs, haEv, hbEv, Fir.primResult, Fir.natArgs],
-          .nat hmodOut, ext1.trans ext2⟩
+        exact ⟨.lit (.nat (n1 % n2)), evalRhs_natMod haEv hbEv, .nat hmodOut, ext1.trans ext2⟩
   cases b with
   | lit l =>
     cases l with
@@ -12518,7 +12592,7 @@ private theorem eval_tDivModE_base {P : Program} {cert : ShapeCert} {sched : Cir
             obtain ⟨n1, haEv, _, _, rfl, ext1⟩ :=
               eval_tArgRaw_to_nat_base fc lw ps hbc hwf hrawA hcoA hvmCore hnoBigA hdemS2 henv evXa
             obtain ⟨rfl, rfl⟩ := evalExprN_literal_inv ev0
-            exact ⟨.lit (.nat 0), by simp [Fir.evalRhs, Fir.evalArgs, haEv, Fir.primResult, Fir.natArgs],
+            exact ⟨.lit (.nat 0), by simpa [Nat.mod_one] using evalRhs_natMod (P := P) haEv (b := .lit (.nat 1)) rfl,
               .nat (by unfold natLimit; omega), ext1⟩
           | false =>
             simp only [Bool.false_eq_true, ↓reduceIte] at h0
@@ -12528,12 +12602,13 @@ private theorem eval_tDivModE_base {P : Program} {cert : ShapeCert} {sched : Cir
               (fun w0 hm evXa => ?_) hTarget
             obtain ⟨n1, haEv, hfb1, hn1, rfl, ext1⟩ :=
               eval_tArgRaw_to_nat_base fc lw ps hbc hwf hrawA hcoA hvmCore hnoBigA hdemS2 henv evXa
-            exact ⟨.lit (.nat n1), by simp [Fir.evalRhs, Fir.evalArgs, haEv, Fir.primResult, Fir.natArgs],
+            exact ⟨.lit (.nat n1), by simpa [Nat.div_one] using evalRhs_natDiv (P := P) haEv (b := .lit (.nat 1)) rfl,
               .nat (Nat.lt_min.mpr ⟨hfb1, hn1⟩), ext1⟩
         · simp only [hkEq1, Bool.false_eq_true, ↓reduceIte] at h0
           by_cases hu8 : (ra.isFieldNat && decide (ra.fieldBound ≤ 256) && decide (k ≤ 256)) = true
           · simp only [hu8, ↓reduceIte] at h0
             simp only [Bool.and_eq_true, decide_eq_true_eq] at hu8
+            have hfb256 : ra.fieldBound ≤ 256 := hu8.1.2
             obtain ⟨s3, hle3, hdem3, hco⟩ := tMark_step_inv_b h0 (fun _ _ => rfl)
               (fun _ => by constructor <;> first | exact id | (intro _; rfl))
             have hdemS3 : DemandLe s3.demand lp.demand := (coerceE_spec hco).1.demand.trans hdem
@@ -12558,12 +12633,12 @@ private theorem eval_tDivModE_base {P : Program} {cert : ShapeCert} {sched : Cir
             | false =>
               simp only [Bool.false_eq_true, ↓reduceIte, List.getElem?_cons_zero, Option.some.injEq] at hproj
               subst hproj
-              exact ⟨.lit (.nat (n1 / k)), by simp [Fir.evalRhs, Fir.evalArgs, haEv, Fir.primResult, Fir.natArgs],
+              exact ⟨.lit (.nat (n1 / k)), evalRhs_natDiv haEv (b := .lit (.nat k)) rfl,
                 .nat (Nat.lt_min.mpr ⟨lt_of_le_of_lt (Nat.div_le_self n1 k) (by omega), lt_of_le_of_lt (Nat.div_le_self n1 k) hn1⟩), ext1⟩
             | true =>
               simp only [↓reduceIte, List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hproj
               subst hproj
-              exact ⟨.lit (.nat (n1 % k)), by simp [Fir.evalRhs, Fir.evalArgs, haEv, Fir.primResult, Fir.natArgs],
+              exact ⟨.lit (.nat (n1 % k)), evalRhs_natMod haEv (b := .lit (.nat k)) rfl,
                 .nat (Nat.lt_min.mpr ⟨Nat.lt_min.mpr ⟨Nat.mod_lt n1 (by omega), lt_of_le_of_lt (Nat.mod_le n1 k) (by omega)⟩, lt_of_le_of_lt (Nat.mod_le n1 k) hn1⟩), ext1⟩
           · simp only [hu8, Bool.false_eq_true, ↓reduceIte] at h0
             by_cases hk256 : (k == 256) = true
@@ -12592,12 +12667,12 @@ private theorem eval_tDivModE_base {P : Program} {cert : ShapeCert} {sched : Cir
               | false =>
                 simp only [Bool.false_eq_true, ↓reduceIte, List.getElem?_cons_zero, Option.some.injEq] at hproj
                 subst hproj
-                exact ⟨.lit (.nat (n1 / 256)), by simp [Fir.evalRhs, Fir.evalArgs, haEv, Fir.primResult, Fir.natArgs],
+                exact ⟨.lit (.nat (n1 / 256)), evalRhs_natDiv haEv (b := .lit (.nat 256)) rfl,
                   .nat (Nat.lt_min.mpr ⟨lt_of_le_of_lt (Nat.div_le_self n1 256) hn1, lt_of_le_of_lt (Nat.div_le_self n1 256) hn1⟩), ext1⟩
               | true =>
                 simp only [↓reduceIte, List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hproj
                 subst hproj
-                exact ⟨.lit (.nat (n1 % 256)), by simp [Fir.evalRhs, Fir.evalArgs, haEv, Fir.primResult, Fir.natArgs],
+                exact ⟨.lit (.nat (n1 % 256)), evalRhs_natMod haEv (b := .lit (.nat 256)) rfl,
                   .nat (Nat.lt_min.mpr ⟨Nat.mod_lt n1 (by decide), lt_of_le_of_lt (Nat.mod_le n1 256) hn1⟩), ext1⟩
             · simp only [hk256, Bool.false_eq_true, ↓reduceIte] at h0
               by_cases hk255 : k ≤ 255
@@ -12627,12 +12702,12 @@ private theorem eval_tDivModE_base {P : Program} {cert : ShapeCert} {sched : Cir
                 | false =>
                   simp only [Bool.false_eq_true, ↓reduceIte, List.getElem?_cons_zero, Option.some.injEq] at hproj
                   subst hproj
-                  exact ⟨.lit (.nat (n1 / k)), by simp [Fir.evalRhs, Fir.evalArgs, haEv, Fir.primResult, Fir.natArgs],
+                  exact ⟨.lit (.nat (n1 / k)), evalRhs_natDiv haEv (b := .lit (.nat k)) rfl,
                     .nat (Nat.lt_min.mpr ⟨lt_of_le_of_lt (Nat.div_le_self n1 k) hn1, lt_of_le_of_lt (Nat.div_le_self n1 k) hn1⟩), ext1⟩
                 | true =>
                   simp only [↓reduceIte, List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hproj
                   subst hproj
-                  exact ⟨.lit (.nat (n1 % k)), by simp [Fir.evalRhs, Fir.evalArgs, haEv, Fir.primResult, Fir.natArgs],
+                  exact ⟨.lit (.nat (n1 % k)), evalRhs_natMod haEv (b := .lit (.nat k)) rfl,
                     .nat (Nat.lt_min.mpr ⟨Nat.mod_lt n1 (by omega), lt_of_le_of_lt (Nat.mod_le n1 k) hn1⟩), ext1⟩
               · simp only [hk255, ↓reduceIte] at h0
                 obtain ⟨s3, hle3, hdem3, hco⟩ := tMark_step_inv_b h0 (fun _ _ => rfl)
@@ -12665,12 +12740,12 @@ private theorem eval_tDivModE_base {P : Program} {cert : ShapeCert} {sched : Cir
                 | false =>
                   simp only [Bool.false_eq_true, ↓reduceIte, List.getElem?_cons_zero, Option.some.injEq] at hproj
                   subst hproj
-                  exact ⟨.lit (.nat (n1 / k)), by simp [Fir.evalRhs, Fir.evalArgs, haEv, Fir.primResult, Fir.natArgs],
+                  exact ⟨.lit (.nat (n1 / k)), evalRhs_natDiv haEv (b := .lit (.nat k)) rfl,
                     .nat (Nat.lt_min.mpr ⟨lt_of_le_of_lt (Nat.div_le_self n1 k) hn1, lt_of_le_of_lt (Nat.div_le_self n1 k) hn1⟩), ext1⟩
                 | true =>
                   simp only [↓reduceIte, List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hproj
                   subst hproj
-                  exact ⟨.lit (.nat (n1 % k)), by simp [Fir.evalRhs, Fir.evalArgs, haEv, Fir.primResult, Fir.natArgs],
+                  exact ⟨.lit (.nat (n1 % k)), evalRhs_natMod haEv (b := .lit (.nat k)) rfl,
                     .nat (Nat.lt_min.mpr ⟨lt_of_le_of_lt (Nat.mod_le n1 k) hn1, lt_of_le_of_lt (Nat.mod_le n1 k) hn1⟩), ext1⟩
       · simp only [hk, Bool.false_eq_true, ↓reduceIte] at h0
         exact hDyn _ _ (fun _ => "divmod_56") natLimit (fun _ _ => rfl) (fun _ => rfl)
@@ -12776,6 +12851,7 @@ theorem eval_tPrimE_base {P : Program} {cert : ShapeCert} {sched : CircuitSchedu
           obtain ⟨_, rfl⟩ := hw; exact TStateLe.refl _
         · simp [fLT, throw, throwThe, MonadExceptOf.throw] at hw
     | obj =>
+      dsimp only at hw
       obtain ⟨_, hleM, _, hw⟩ := tMark_step_inv_b (fM := fMT) hw (fun _ _ => rfl)
         (fun _ => by constructor <;> first | exact id | (intro _; rfl))
       cases hbn : (Lower.Cx.mk cx.P).boolNames with
@@ -12820,6 +12896,7 @@ theorem eval_tPrimE_base {P : Program} {cert : ShapeCert} {sched : CircuitSchedu
           exact ⟨v0, hm0, evC⟩
         · simp [fLT, throw, throwThe, MonadExceptOf.throw] at hw
     | obj =>
+      dsimp only at hw
       obtain ⟨_, _, _, hw⟩ := tMark_step_inv_b (fM := fMT) hw (fun _ _ => rfl)
         (fun _ => by constructor <;> first | exact id | (intro _; rfl))
       cases hbn : (Lower.Cx.mk cx.P).boolNames with
@@ -12841,8 +12918,10 @@ theorem eval_tPrimE_base {P : Program} {cert : ShapeCert} {sched : CircuitSchedu
       obtain ⟨xf, s2, hcoA, hprim⟩ := tBind_step_inv_b hprim
       obtain ⟨tmp, s3, htmp, hco⟩ := tBind_step_inv_b hprim
       obtain ⟨rfl, rfl⟩ := tFreshLocal_poly_b htmp (fun _ => rfl)
+      have hle23 : TStateLe s2 { s2 with nextLocal := s2.nextLocal + 1 } :=
+        ⟨Nat.le_succ _, Nat.le_refl _, rfl, DemandLe.refl _⟩
       have hdemS2 : DemandLe s2.demand lp.demand :=
-        (TStateLe.trans ⟨Nat.le_succ _, Nat.le_refl _, rfl, DemandLe.refl _⟩ (coerceE_spec hco).1).demand.trans hdem
+        (hle23.trans (coerceE_spec hco).1).demand.trans hdem
       refine eval_coerceE_base fc lw ps hbc hwf hco rfl htCore (fun h => by cases h) hdem ev
         (Q := fun v => Fir.evalRhs P ρ (.prim .natPred [a]) = .ok v)
         (fun w0 hm evBody => ?_) hTarget
@@ -13040,7 +13119,7 @@ theorem eval_tPrimE_base {P : Program} {cert : ShapeCert} {sched : CircuitSchedu
       have hsubSlow :
           (do let (eb, rb) ← TypedLower.tArgRaw cx (bvmToTvmPub vm) b
               let xb ← TypedLower.coerceE cx rb (.nat natLimit) eb
-              let _ ← (fun s => .ok ((), { s with demand := { s.demand with needSubBorrow56 := true } }) : TLowerM Unit)
+              fMT fun d => { d with needSubBorrow56 := true }
               let sbName := TypedLower.subBorrowFnName ra rb
               TypedLower.coerceE cx (.nat ra.fieldBound) target (.project (callE sbName [xa, xb]) 0)) s2 = .ok (res, st') →
           ∃ v, Fir.evalRhs P ρ (.prim .natSub [a, b]) = .ok v ∧
@@ -13049,7 +13128,7 @@ theorem eval_tPrimE_base {P : Program} {cert : ShapeCert} {sched : CircuitSchedu
         obtain ⟨⟨eb, rb⟩, s3, hrawB, h0⟩ := tBind_step_inv_b h0
         dsimp only at h0
         obtain ⟨xb, s4, hcoB, h0⟩ := tBind_step_inv_b h0
-        obtain ⟨s5, hle5, hdem5, hco⟩ := tMark_step_inv_b h0 (fun _ _ => rfl)
+        obtain ⟨s5, hle5, hdem5, hco⟩ := tMark_step_inv_b (fM := fMT) h0 (fun _ _ => rfl)
           (fun _ => by constructor <;> first | exact id | (intro _; rfl))
         have hdemS5 : DemandLe s5.demand lp.demand := (coerceE_spec hco).1.demand.trans hdem
         have hdemS4 : DemandLe s4.demand lp.demand := hle5.demand.trans hdemS5
@@ -13070,7 +13149,7 @@ theorem eval_tPrimE_base {P : Program} {cert : ShapeCert} {sched : CircuitSchedu
           eval_subBorrowFnName_b fc lw ps hneNone hneedSub (Or.inl ⟨hfb1, hfb2⟩) hn1 hn2 hcal
         have hvt := Value.tuple.inj hvtEq; subst hvt
         simp only [List.getElem?_cons_zero, Option.some.injEq] at hproj; subst hproj
-        exact ⟨.lit (.nat (n1 - n2)), by simp [Fir.evalRhs, Fir.evalArgs, haEv, hbEv, Fir.primResult, Fir.natArgs],
+        exact ⟨.lit (.nat (n1 - n2)), evalRhs_natSub haEv hbEv,
           .nat (Nat.lt_min.mpr ⟨by omega, by omega⟩), ext1.trans ext2⟩
       cases b with
       | lit l =>
@@ -13084,15 +13163,17 @@ theorem eval_tPrimE_base {P : Program} {cert : ShapeCert} {sched : CircuitSchedu
               (fun w0 hm evXa => ?_) hTarget
             obtain ⟨n1, haEv, hfb1, hn1, rfl, ext1⟩ :=
               eval_tArgRaw_to_nat_base fc lw ps hbc hwf hrawA hcoA hvmCore hnbA hdemS2 henv evXa
-            exact ⟨.lit (.nat n1), by simp [Fir.evalRhs, Fir.evalArgs, haEv, Fir.primResult, Fir.natArgs],
+            exact ⟨.lit (.nat n1), by simpa [Nat.sub_zero] using evalRhs_natSub (P := P) haEv (b := .lit (.nat 0)) rfl,
               .nat (Nat.lt_min.mpr ⟨hfb1, hn1⟩), ext1⟩
           | succ k' =>
             by_cases hk4 : k' + 1 ≤ 4
             · simp only [hk4, ↓reduceIte] at hprim
               obtain ⟨tmp, s3, htmp, hco⟩ := tBind_step_inv_b hprim
               obtain ⟨rfl, rfl⟩ := tFreshLocal_poly_b htmp (fun _ => rfl)
+              have hle23 : TStateLe s2 { s2 with nextLocal := s2.nextLocal + 1 } :=
+                ⟨Nat.le_succ _, Nat.le_refl _, rfl, DemandLe.refl _⟩
               have hdemS2 : DemandLe s2.demand lp.demand :=
-                (TStateLe.trans ⟨Nat.le_succ _, Nat.le_refl _, rfl, DemandLe.refl _⟩ (coerceE_spec hco).1).demand.trans hdem
+                (hle23.trans (coerceE_spec hco).1).demand.trans hdem
               refine eval_coerceE_base fc lw ps hbc hwf hco rfl htCore (fun h => by cases h) hdem ev
                 (Q := fun v => Fir.evalRhs P ρ (.prim .natSub [a, .lit (.nat (k' + 1))]) = .ok v)
                 (fun w0 hm evBody => ?_) hTarget
@@ -13101,7 +13182,7 @@ theorem eval_tPrimE_base {P : Program} {cert : ShapeCert} {sched : CircuitSchedu
               obtain ⟨n1, haEv, hfb1, hn1, rfl, ext1⟩ :=
                 eval_tArgRaw_to_nat_base fc lw ps hbc hwf hrawA hcoA hvmCore hnbA hdemS2 henv evXa
               obtain ⟨rfl, rfl⟩ := eval_constSubMatch_poly_b fc hn1 (by unfold natLimit; omega) (by simp) evCS (fun _ _ => rfl)
-              exact ⟨.lit (.nat (n1 - (k' + 1))), by simp [Fir.evalRhs, Fir.evalArgs, haEv, Fir.primResult, Fir.natArgs],
+              exact ⟨.lit (.nat (n1 - (k' + 1))), evalRhs_natSub haEv (b := .lit (.nat (k' + 1))) rfl,
                 .nat (Nat.lt_min.mpr ⟨by omega, by omega⟩), ext1⟩
             · simp only [hk4, ↓reduceIte] at hprim; exact hsubSlow hprim
         | str _ => exact hsubSlow hprim
@@ -13298,7 +13379,7 @@ theorem eval_tPrimE_base {P : Program} {cert : ShapeCert} {sched : CircuitSchedu
         (ps.hasMul56 lw hneedMul) (ps.hasDivMod56 lw hneedDm)
         (ps.hasPow56Loop lw hneedPow) (ps.hasPow56 lw hneedPow) (ps.hasShl56 lw hneedShl)
         hn1 hn2 hcal.toEvalFn
-      exact ⟨.lit (.nat (n1 <<< n2)), by simp [Fir.evalRhs, Fir.evalArgs, haEv, hbEv, Fir.primResult, Fir.natArgs],
+      exact ⟨.lit (.nat (n1 <<< n2)), evalRhs_natShl haEv hbEv,
         .nat (Nat.lt_min.mpr ⟨hshlLt, hshlLt⟩), ext1.trans ext2⟩
     · exact False.elim (except_err_elim hprim rfl)
   | natShr =>
@@ -13337,7 +13418,7 @@ theorem eval_tPrimE_base {P : Program} {cert : ShapeCert} {sched : CircuitSchedu
         (ps.hasMul56 lw hneedMul) (ps.hasDivMod56 lw hneedDm)
         (ps.hasPow56Loop lw hneedPow) (ps.hasPow56 lw hneedPow) (ps.hasShr56 lw hneedShr)
         hn1 hn2 hcal.toEvalFn
-      exact ⟨.lit (.nat (n1 >>> n2)), by simp [Fir.evalRhs, Fir.evalArgs, haEv, hbEv, Fir.primResult, Fir.natArgs],
+      exact ⟨.lit (.nat (n1 >>> n2)), evalRhs_natShr haEv hbEv,
         .nat (Nat.lt_min.mpr ⟨hshrLt, hshrLt⟩), ext1.trans ext2⟩
     · exact False.elim (except_err_elim hprim rfl)
   | natBeq =>
@@ -13372,7 +13453,7 @@ theorem eval_tPrimE_base {P : Program} {cert : ShapeCert} {sched : CircuitSchedu
           eval_tArgE_to_nat_base fc lw ps hbc hwf hargB hvmCore (hnoBig b (List.mem_cons_of_mem _ List.mem_cons_self)) hdemS2 (henv.extend ext1) evR
         have h1eq : n1' = n1 := by rw [haEv] at haEv'; cases haEv'; rfl
         have h2eq : n2' = n2 := by rw [hbEv] at hbEv'; cases hbEv'; rfl
-        subst h1eq; subst h2eq
+        subst n1'; subst n2'
         simp only [evalBinOp, Except.ok.injEq] at hsub; subst hsub
         rcases hbr with ⟨hzero, ev1⟩ | ⟨hnz, ev0⟩
         · have heq : n1 = n2 := fc.natCast_inj56 hn1 hn2 (sub_eq_zero.mp (by simpa using Value.field.inj hzero))
@@ -13385,8 +13466,8 @@ theorem eval_tPrimE_base {P : Program} {cert : ShapeCert} {sched : CircuitSchedu
           obtain ⟨rfl, rfl⟩ := evalExprN_literal_inv ev0
           exact ⟨by simp [beq_false_of_ne hne], ext1.trans ext2⟩
       obtain ⟨v, hbv, hb, ext⟩ := eval_wrapBool_base hkeys hwrap (fun _ _ => rfl) (fun _ _ => rfl) ev hcond
-        (fun v hv => hTarget v (by simp [Fir.evalRhs, Fir.evalArgs, haEv, hbEv, Fir.primResult, Fir.natArgs, hv]))
-      exact ⟨v, by simp [Fir.evalRhs, Fir.evalArgs, haEv, hbEv, Fir.primResult, Fir.natArgs, hbv], hb, ext⟩
+        (fun v hv => hTarget v (evalRhs_natBeq haEv hbEv hv))
+      exact ⟨v, evalRhs_natBeq haEv hbEv hbv, hb, ext⟩
     · exact False.elim (except_err_elim hprim rfl)
   | natBle =>
     unfold TypedLower.tPrimE at hprim
@@ -13411,6 +13492,7 @@ theorem eval_tPrimE_base {P : Program} {cert : ShapeCert} {sched : CircuitSchedu
       have hneedSub : lp.demand.needSubBorrow56 = true := hdemS5.needSubBorrow56 (by rw [hdem5])
       have hneNone := ps.tier_ne_none_of_usesRangeCheck (by simp [hneedSub])
       obtain ⟨_, _, evScrut⟩ := hWrapScrut hwrap (fun _ _ _ _ => rfl) ev
+      simp only [callE, qualifyExprF, qualifyExpr, Option.map_some, Aiur.Generic.Expr.map, List.map] at evScrut
       obtain ⟨_, evCall0, _⟩ := evalExprN_project_inv evScrut
       obtain ⟨_, _, _, _, _, _, evXb0, evXa0, _⟩ := evalExprN_call2_inv evCall0
       obtain ⟨n2, hbEv, _, _, _, ext10⟩ :=
@@ -13430,15 +13512,15 @@ theorem eval_tPrimE_base {P : Program} {cert : ShapeCert} {sched : CircuitSchedu
           eval_tArgRaw_to_nat_base fc lw ps hbc hwf hrawA hcoA hvmCore hnbA hdemS3 (henv.extend ext1) evXa
         have h1eq : n1' = n1 := by rw [haEv] at haEv'; cases haEv'; rfl
         have h2eq : n2' = n2 := by rw [hbEv] at hbEv'; cases hbEv'; rfl
-        subst h1eq; subst h2eq
+        subst n1'; subst n2'
         obtain ⟨rfl, hvtEq⟩ :=
           eval_subBorrowFnName_b fc lw ps hneNone hneedSub (Or.inr ⟨hfb2, hfb1⟩) hn2' hn1' hcal
         have hvt := Value.tuple.inj hvtEq; subst hvt
         simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at hproj; subst hproj
         exact ⟨by by_cases hle : n1 ≤ n2 <;> simp [hle], ext1.trans ext2⟩
       obtain ⟨v, hbv, hb, ext⟩ := eval_wrapBool_base hkeys hwrap (fun _ _ => rfl) (fun _ _ => rfl) ev hcond
-        (fun v hv => hTarget v (by simp [Fir.evalRhs, Fir.evalArgs, haEv, hbEv, Fir.primResult, Fir.natArgs, hv]))
-      exact ⟨v, by simp [Fir.evalRhs, Fir.evalArgs, haEv, hbEv, Fir.primResult, Fir.natArgs, hbv], hb, ext⟩
+        (fun v hv => hTarget v (evalRhs_natBle haEv hbEv hv))
+      exact ⟨v, evalRhs_natBle haEv hbEv hbv, hb, ext⟩
     · exact False.elim (except_err_elim hprim rfl)
   | natBlt =>
     unfold TypedLower.tPrimE at hprim
@@ -13463,7 +13545,7 @@ theorem eval_tPrimE_base {P : Program} {cert : ShapeCert} {sched : CircuitSchedu
       have hneedSub : lp.demand.needSubBorrow56 = true := hdemS5.needSubBorrow56 (by rw [hdem5])
       have hneNone := ps.tier_ne_none_of_usesRangeCheck (by simp [hneedSub])
       obtain ⟨_, _, evScrut⟩ := hWrapScrut hwrap (fun _ _ _ _ => rfl) ev
-      simp only [subE, litE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at evScrut
+      simp only [subE, litE, callE, qualifyExprF, qualifyExpr, Option.map_some, Aiur.Generic.Expr.map, List.map] at evScrut
       obtain ⟨_, _, _, _, evProj0, _⟩ := evalExprN_binary_inv evScrut
       obtain ⟨_, evCall0, _⟩ := evalExprN_project_inv evProj0
       obtain ⟨_, _, _, _, _, _, evXa0, evXb0, _⟩ := evalExprN_call2_inv evCall0
@@ -13487,7 +13569,7 @@ theorem eval_tPrimE_base {P : Program} {cert : ShapeCert} {sched : CircuitSchedu
           eval_tArgRaw_to_nat_base fc lw ps hbc hwf hrawB hcoB hvmCore hnbB hdemS4 (henv.extend ext1) evXb
         have h1eq : n1' = n1 := by rw [haEv] at haEv'; cases haEv'; rfl
         have h2eq : n2' = n2 := by rw [hbEv] at hbEv'; cases hbEv'; rfl
-        subst h1eq; subst h2eq
+        subst n1'; subst n2'
         obtain ⟨rfl, hvtEq⟩ :=
           eval_subBorrowFnName_b fc lw ps hneNone hneedSub (Or.inl ⟨hfb1, hfb2⟩) hn1' hn2' hcal
         have hvt := Value.tuple.inj hvtEq; subst hvt
@@ -13500,8 +13582,8 @@ theorem eval_tPrimE_base {P : Program} {cert : ShapeCert} {sched : CircuitSchedu
         · have hle : n2 ≤ n1 := by omega
           simp [hlt, hle]
       obtain ⟨v, hbv, hb, ext⟩ := eval_wrapBool_base hkeys hwrap (fun _ _ => rfl) (fun _ _ => rfl) ev hcond
-        (fun v hv => hTarget v (by simp [Fir.evalRhs, Fir.evalArgs, haEv, hbEv, Fir.primResult, Fir.natArgs, hv]))
-      exact ⟨v, by simp [Fir.evalRhs, Fir.evalArgs, haEv, hbEv, Fir.primResult, Fir.natArgs, hbv], hb, ext⟩
+        (fun v hv => hTarget v (evalRhs_natBlt haEv hbEv hv))
+      exact ⟨v, evalRhs_natBlt haEv hbEv hbv, hb, ext⟩
     · exact False.elim (except_err_elim hprim rfl)
   | natLand | natLor | natXor =>
     have hbit : ∀ {opB : Prim}, (opB = .natLand ∨ opB = .natLor ∨ opB = .natXor) →
@@ -13518,7 +13600,7 @@ theorem eval_tPrimE_base {P : Program} {cert : ShapeCert} {sched : CircuitSchedu
             let (eb, rb) ← TypedLower.tArgRaw cx (bvmToTvmPub vm) b
             let xa ← TypedLower.coerceE cx ra (.nat natLimit) ea
             let xb ← TypedLower.coerceE cx rb (.nat natLimit) eb
-            let _ ← (fun s => .ok ((), { s with demand := { s.demand with needU64Bitwise := true } }) : TLowerM Unit)
+            fMT fun d => { d with needU64Bitwise := true }
             if ra.isFieldNat && rb.isFieldNat && ra.fieldBound ≤ 256 && rb.fieldBound ≤ 256 then
               let u8Op := match opB with | .natLand => "UInt8::raw_and" | .natLor => "UInt8::raw_or" | _ => "UInt8::raw_xor"
               TypedLower.coerceE cx (.nat 256) target (callE "UInt8::to_field" [callE u8Op [xa, xb]])
@@ -13532,7 +13614,7 @@ theorem eval_tPrimE_base {P : Program} {cert : ShapeCert} {sched : CircuitSchedu
         dsimp only at h0
         obtain ⟨xa, s3, hcoA, h0⟩ := tBind_step_inv_b h0
         obtain ⟨xb, s4, hcoB, h0⟩ := tBind_step_inv_b h0
-        obtain ⟨s5, hle5, hdem5, h0⟩ := tMark_step_inv_b h0 (fun _ _ => rfl)
+        obtain ⟨s5, hle5, hdem5, h0⟩ := tMark_step_inv_b (fM := fMT) h0 (fun _ _ => rfl)
           (fun _ => by constructor <;> first | exact id | (intro _; rfl))
         have hnbA := hnoBig a List.mem_cons_self
         have hnbB := hnoBig b (List.mem_cons_of_mem _ List.mem_cons_self)
@@ -13679,9 +13761,9 @@ theorem eval_tPrimE_base {P : Program} {cert : ShapeCert} {sched : CircuitSchedu
               if ra.isFieldNat && ra.fieldBound ≤ 256 then
                 TypedLower.coerceE cx .w8 target xa
               else do
-                let _ ← (fun s => .ok ((), { s with demand := { s.demand with
+                fMT fun d => { d with
                   needDivMod56 := true, needMul56 := true, needCheckU56 := true,
-                  needCheckU24 := true, needSubBorrow56 := true } }) : TLowerM Unit)
+                  needCheckU24 := true, needSubBorrow56 := true }
                 TypedLower.coerceE cx .w8 target (.project (callE "divmod_256_56" [xa]) 1)) st = .ok (res, st') →
               ∃ v, Fir.evalRhs P ρ (.prim (.word .w8 .ofNat) [a]) = .ok v ∧
                 BTVR P cert plan (bigFast P cert) h' (.base target) v r ∧ Heap.Extends h h' := by
@@ -13702,7 +13784,7 @@ theorem eval_tPrimE_base {P : Program} {cert : ShapeCert} {sched : CircuitSchedu
               refine ⟨.lit (.nat n1), ?_, .w8 hn8, ext1⟩
               simpa [Nat.mod_eq_of_lt hn8] using evalRhs_w8_ofNat (P := P) haEv
             · simp only [hu8, Bool.false_eq_true, ↓reduceIte] at h0
-              obtain ⟨s3, hle3, hdem3, hco⟩ := tMark_step_inv_b h0 (fun _ _ => rfl)
+              obtain ⟨s3, hle3, hdem3, hco⟩ := tMark_step_inv_b (fM := fMT) h0 (fun _ _ => rfl)
                 (fun _ => by constructor <;> first | exact id | (intro _; rfl))
               have hdemS3 : DemandLe s3.demand lp.demand := (coerceE_spec hco).1.demand.trans hdem
               have hdemS2 : DemandLe s2.demand lp.demand := hle3.demand.trans hdemS3
@@ -14088,24 +14170,24 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
   let cx : BigCx := { base := { P, cert, feat, sched }, bigPlan := plan, fast }
   have kp : KernelPrimContracts world := lw.kprim ps.planNe
   have hkeys := ps.keysNd
-  have hMarkStEq : ∀ {fM : (BState → BState) → BLowerM Unit} {u : BState → BState} {s0 s1 : BState},
-      fM u s0 = .ok ((), s1) →
+  have hMarkStEq : ∀ {fM : (BState → BState) → BLowerM Unit} {u : BState → BState} {x : Unit} {s0 s1 : BState},
+      fM u s0 = .ok (x, s1) →
       (∀ u' s, fM u' s = .ok ((), u' s)) →
       s1 = u s0 := fun hf hd => by rw [hd] at hf; exact (Prod.mk.inj (Except.ok.inj hf)).2.symm
-  have hMarkDemEq : ∀ {fM : (Demand → Demand) → BLowerM Unit} {u : Demand → Demand} {s0 s1 : BState},
-      fM u s0 = .ok ((), s1) →
+  have hMarkDemEq : ∀ {fM : (Demand → Demand) → BLowerM Unit} {u : Demand → Demand} {x : Unit} {s0 s1 : BState},
+      fM u s0 = .ok (x, s1) →
       (∀ u' s, fM u' s = .ok ((), { s with base := { s.base with demand := u' s.base.demand } })) →
       s1 = { s0 with base := { s0.base with demand := u s0.base.demand } } := fun hf hd => by
     rw [hd] at hf; exact (Prod.mk.inj (Except.ok.inj hf)).2.symm
-  have hMarkK2OEq : ∀ {fM : BLowerM Unit} {s0 s1 : BState},
-      fM s0 = .ok ((), s1) →
+  have hMarkK2OEq : ∀ {fM : BLowerM Unit} {x : Unit} {s0 s1 : BState},
+      fM s0 = .ok (x, s1) →
       (∀ s, fM s = .ok ((), { s with
         needBigNat := true, needKlimbsToObj := true,
         base := { s.base with demand := { s.base.demand with needObj := true, needU64Bitwise := true } } })) →
       s1.needKlimbsToObj = true := fun hf hd => by
     rw [hd] at hf; obtain ⟨_, rfl⟩ := Prod.mk.inj (Except.ok.inj hf); rfl
-  have hMarkO2KEq : ∀ {fM : BLowerM Unit} {s0 s1 : BState},
-      fM s0 = .ok ((), s1) →
+  have hMarkO2KEq : ∀ {fM : BLowerM Unit} {x : Unit} {s0 s1 : BState},
+      fM s0 = .ok (x, s1) →
       (∀ s, fM s = .ok ((), { s with
         needBigNat := true, needObjToKlimbs := true,
         base := { s.base with demand := { s.base.demand with needObj := true, needU64Bitwise := true } } })) →
@@ -14257,21 +14339,22 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
             (match as with
             | [a, b] => do
               (fun (s : BState) => .ok ((), { s with needBigNat := true, base := { s.base with demand := { s.base.demand with needU64Bitwise := true } } }))
-              match op2, a, b with
-              | .natAdd, _, .lit (.nat 1) => do let xa ← tArgBigE cx vm a .bigNat; coerceBigE cx .bigNat target (callE "KernelPrim::klimbs_succ" [xa])
-              | .natAdd, .lit (.nat 1), _ => do let xb ← tArgBigE cx vm b .bigNat; coerceBigE cx .bigNat target (callE "KernelPrim::klimbs_succ" [xb])
-              | .natSub, _, .lit (.nat 1) => do let xa ← tArgBigE cx vm a .bigNat; coerceBigE cx .bigNat target (callE "KernelPrim::klimbs_dec" [xa])
-              | _, _, _ => do
-                let xa ← tArgBigE cx vm a .bigNat
-                let xb ← tArgBigE cx vm b .bigNat
-                let fnName := match op2 with
-                  | .natAdd => "KernelPrim::klimbs_add" | .natSub => "KernelPrim::klimbs_sub"
-                  | .natMul => "KernelPrim::klimbs_mul" | .natDiv => "KernelPrim::klimbs_div"
-                  | .natMod => "KernelPrim::klimbs_mod" | .natPow => "KernelPrim::klimbs_pow"
-                  | .natGcd => "KernelPrim::klimbs_gcd" | .natLand => "KernelPrim::klimbs_land"
-                  | .natLor => "KernelPrim::klimbs_lor" | .natXor => "KernelPrim::klimbs_xor"
-                  | .natShl => "KernelPrim::klimbs_shl" | _ => "KernelPrim::klimbs_shr"
-                coerceBigE cx .bigNat target (callE fnName [xa, xb])
+              let rawRes ← match op2, a, b with
+                | .natAdd, _, .lit (.nat 1) => do let xa ← tArgBigE cx vm a .bigNat; pure (callE "KernelPrim::klimbs_succ" [xa])
+                | .natAdd, .lit (.nat 1), _ => do let xb ← tArgBigE cx vm b .bigNat; pure (callE "KernelPrim::klimbs_succ" [xb])
+                | .natSub, _, .lit (.nat 1) => do let xa ← tArgBigE cx vm a .bigNat; pure (callE "KernelPrim::klimbs_dec" [xa])
+                | _, _, _ => do
+                  let xa ← tArgBigE cx vm a .bigNat
+                  let xb ← tArgBigE cx vm b .bigNat
+                  let fnName := match op2 with
+                    | .natAdd => "KernelPrim::klimbs_add" | .natSub => "KernelPrim::klimbs_sub"
+                    | .natMul => "KernelPrim::klimbs_mul" | .natDiv => "KernelPrim::klimbs_div"
+                    | .natMod => "KernelPrim::klimbs_mod" | .natPow => "KernelPrim::klimbs_pow"
+                    | .natGcd => "KernelPrim::klimbs_gcd" | .natLand => "KernelPrim::klimbs_land"
+                    | .natLor => "KernelPrim::klimbs_lor" | .natXor => "KernelPrim::klimbs_xor"
+                    | .natShl => "KernelPrim::klimbs_shl" | _ => "KernelPrim::klimbs_shr"
+                  pure (callE fnName [xa, xb])
+              coerceBigE cx .bigNat target rawRes
             | _ => fun (_ : BState) => .error s!"{op2.name}: arity mismatch" : BLowerM Lower.Expr)
           else if as.any (isObjArgPub vm) then
             (match as with
@@ -14314,6 +14397,11 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
         · simp at hUnfold
         · simp at hUnfold
         · obtain ⟨_, s1, _, hUnfold⟩ := bBind_step_inv hUnfold
+          obtain ⟨rawRes, sRes, hRaw, hco⟩ := bBind_step_inv hUnfold
+          have hleCo := (coerceBigE_spec hco).1
+          refine eval_coerceBigE fc lw ps hbc hwf hco rfl htCore hdem hfl ev
+            (Q := fun v => Fir.evalRhs P ρ (.prim op2 [a, b]) = .ok v)
+            (fun w0 hm evR0 => ?_) hT2
           have hGenBig : (do
               let xa ← tArgBigE cx vm a .bigNat
               let xb ← tArgBigE cx vm b .bigNat
@@ -14324,17 +14412,15 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
                 | .natGcd => "KernelPrim::klimbs_gcd" | .natLand => "KernelPrim::klimbs_land"
                 | .natLor => "KernelPrim::klimbs_lor" | .natXor => "KernelPrim::klimbs_xor"
                 | .natShl => "KernelPrim::klimbs_shl" | _ => "KernelPrim::klimbs_shr"
-              coerceBigE cx .bigNat target (callE fnName [xa, xb])) s1 = .ok (res, st') →
+              pure (callE fnName [xa, xb])) s1 = .ok (rawRes, sRes) →
               ∃ v, Fir.evalRhs P ρ (.prim op2 [a, b]) = .ok v ∧
-                BTVR P cert plan fast h' target v r ∧ Heap.Extends h h' := by
+                BTVR P cert plan fast hm .bigNat v w0 ∧ Heap.Extends h hm := by
             intro hG
             obtain ⟨xa, sA, hxa, hG⟩ := bBind_step_inv hG
-            obtain ⟨xb, sB, hxb, hco⟩ := bBind_step_inv hG
-            have hleCo := (coerceBigE_spec hco).1
+            obtain ⟨xb, sB, hxb, hG⟩ := bBind_step_inv hG
+            simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hG
+            obtain ⟨rfl, rfl⟩ := hG
             have hleXb := (tArgBigE_spec hxb).1
-            refine eval_coerceBigE fc lw ps hbc hwf hco rfl htCore hdem hfl ev
-              (Q := fun v => Fir.evalRhs P ρ (.prim op2 [a, b]) = .ok v)
-              (fun w0 hm evR0 => ?_) hT2
             simp only [callE, qualifyExprF, qualifyExpr, Option.map_some, Aiur.Generic.Expr.map, List.map] at evR0
             obtain ⟨_, va, vb, hm1, hm2, _, evA, evB, hcal⟩ := evalExprN_call2_inv evR0
             obtain ⟨v1, haEv, hb1, ext1⟩ := eval_tArgBigE fc lw ps hbc hwf hxa hvmCore rfl
@@ -14349,11 +14435,11 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
             · have hq : qualifyName "KernelPrim::klimbs_add" = "KernelPrim::klimbs_add" := rfl
               rw [hq] at hcal
               obtain ⟨ext3, hr⟩ := kp.nat_add n1 n2 va vb hm2 _ _ hp1' hp2' hcal.toEvalFn
-              exact ⟨.lit (.nat (n1 + n2)), by simp [Fir.evalRhs, Fir.evalArgs, haEv, hbEv, Fir.primResult, Fir.natArgs], .bigNat hr, (ext1.trans ext2).trans ext3⟩
+              exact ⟨.lit (.nat (n1 + n2)), evalRhs_natAdd haEv hbEv, .bigNat hr, (ext1.trans ext2).trans ext3⟩
             · have hq : qualifyName "KernelPrim::klimbs_sub" = "KernelPrim::klimbs_sub" := rfl
               rw [hq] at hcal
               obtain ⟨ext3, hr⟩ := kp.nat_sub n1 n2 va vb hm2 _ _ hp1' hp2' hcal.toEvalFn
-              exact ⟨.lit (.nat (n1 - n2)), by simp [Fir.evalRhs, Fir.evalArgs, haEv, hbEv, Fir.primResult, Fir.natArgs], .bigNat hr.toRepLimbs, (ext1.trans ext2).trans ext3⟩
+              exact ⟨.lit (.nat (n1 - n2)), evalRhs_natSub haEv hbEv, .bigNat hr.toRepLimbs, (ext1.trans ext2).trans ext3⟩
             · have hq : qualifyName "KernelPrim::klimbs_mul" = "KernelPrim::klimbs_mul" := rfl
               rw [hq] at hcal
               obtain ⟨ext3, hr⟩ := kp.nat_mul n1 n2 va vb hm2 _ _ hp1' hp2' hcal.toEvalFn
@@ -14361,11 +14447,11 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
             · have hq : qualifyName "KernelPrim::klimbs_div" = "KernelPrim::klimbs_div" := rfl
               rw [hq] at hcal
               obtain ⟨ext3, hr⟩ := kp.nat_div n1 n2 va vb hm2 _ _ hp1' hp2' hcal.toEvalFn
-              exact ⟨.lit (.nat (n1 / n2)), by simp [Fir.evalRhs, Fir.evalArgs, haEv, hbEv, Fir.primResult, Fir.natArgs], .bigNat hr.toRepLimbs, (ext1.trans ext2).trans ext3⟩
+              exact ⟨.lit (.nat (n1 / n2)), evalRhs_natDiv haEv hbEv, .bigNat hr.toRepLimbs, (ext1.trans ext2).trans ext3⟩
             · have hq : qualifyName "KernelPrim::klimbs_mod" = "KernelPrim::klimbs_mod" := rfl
               rw [hq] at hcal
               obtain ⟨ext3, hr⟩ := kp.nat_mod n1 n2 va vb hm2 _ _ hp1' hp2' hcal.toEvalFn
-              exact ⟨.lit (.nat (n1 % n2)), by simp [Fir.evalRhs, Fir.evalArgs, haEv, hbEv, Fir.primResult, Fir.natArgs], .bigNat hr.toRepLimbs, (ext1.trans ext2).trans ext3⟩
+              exact ⟨.lit (.nat (n1 % n2)), evalRhs_natMod haEv hbEv, .bigNat hr.toRepLimbs, (ext1.trans ext2).trans ext3⟩
             · have hq : qualifyName "KernelPrim::klimbs_pow" = "KernelPrim::klimbs_pow" := rfl
               rw [hq] at hcal
               obtain ⟨ext3, hr⟩ := kp.nat_pow n1 n2 va vb hm2 _ _ hp1' hp2' hcal.toEvalFn
@@ -14389,18 +14475,16 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
             · have hq : qualifyName "KernelPrim::klimbs_shl" = "KernelPrim::klimbs_shl" := rfl
               rw [hq] at hcal
               obtain ⟨ext3, hr⟩ := kp.nat_shl n1 n2 va vb hm2 _ _ hp1' hp2' hcal.toEvalFn
-              exact ⟨.lit (.nat (n1 <<< n2)), by simp [Fir.evalRhs, Fir.evalArgs, haEv, hbEv, Fir.primResult, Fir.natArgs], .bigNat hr, (ext1.trans ext2).trans ext3⟩
+              exact ⟨.lit (.nat (n1 <<< n2)), evalRhs_natShl haEv hbEv, .bigNat hr, (ext1.trans ext2).trans ext3⟩
             · have hq : qualifyName "KernelPrim::klimbs_shr" = "KernelPrim::klimbs_shr" := rfl
               rw [hq] at hcal
               obtain ⟨ext3, hr⟩ := kp.nat_shr n1 n2 va vb hm2 _ _ hp1' hp2' hcal.toEvalFn
-              exact ⟨.lit (.nat (n1 >>> n2)), by simp [Fir.evalRhs, Fir.evalArgs, haEv, hbEv, Fir.primResult, Fir.natArgs], .bigNat hr.toRepLimbs, (ext1.trans ext2).trans ext3⟩
-          split at hUnfold
+              exact ⟨.lit (.nat (n1 >>> n2)), evalRhs_natShr haEv hbEv, .bigNat hr.toRepLimbs, (ext1.trans ext2).trans ext3⟩
+          split at hRaw
           · -- .natAdd, _, .lit (.nat 1)
-            obtain ⟨xa, sA, hxa, hco⟩ := bBind_step_inv hUnfold
-            have hleCo := (coerceBigE_spec hco).1
-            refine eval_coerceBigE fc lw ps hbc hwf hco rfl htCore hdem hfl ev
-              (Q := fun v => Fir.evalRhs P ρ (.prim .natAdd [a, .lit (.nat 1)]) = .ok v)
-              (fun w0 hm evR0 => ?_) hT2
+            obtain ⟨xa, sA, hxa, hRaw⟩ := bBind_step_inv hRaw
+            simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hRaw
+            obtain ⟨rfl, rfl⟩ := hRaw
             have hq : qualifyName "KernelPrim::klimbs_succ" = "KernelPrim::klimbs_succ" := rfl
             simp only [callE, qualifyExprF, qualifyExpr, hq, Option.map_some, Aiur.Generic.Expr.map, List.map] at evR0
             obtain ⟨_, vp, hm1, _, evA, hcal⟩ := evalExprN_call1_inv evR0
@@ -14408,14 +14492,12 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
               (hleCo.base.demand.trans hdem) (hleCo.flags.trans hfl) henv evA (fun _ _ => trivial)
             obtain ⟨n1, rfl, hp1⟩ := BTVR_bigNat_inv hb1
             obtain ⟨ext2, hr⟩ := kp.nat_succ n1 vp hm1 _ _ hp1 hcal.toEvalFn
-            exact ⟨.lit (.nat (n1 + 1)), by simp [Fir.evalRhs, Fir.evalArgs, haEv, Arg.eval, Fir.primResult, Fir.natArgs],
+            exact ⟨.lit (.nat (n1 + 1)), evalRhs_natAdd haEv (b := .lit (.nat 1)) rfl,
               .bigNat hr, ext1.trans ext2⟩
           · -- .natAdd, .lit (.nat 1), _
-            obtain ⟨xb, sB, hxb, hco⟩ := bBind_step_inv hUnfold
-            have hleCo := (coerceBigE_spec hco).1
-            refine eval_coerceBigE fc lw ps hbc hwf hco rfl htCore hdem hfl ev
-              (Q := fun v => Fir.evalRhs P ρ (.prim .natAdd [.lit (.nat 1), b]) = .ok v)
-              (fun w0 hm evR0 => ?_) hT2
+            obtain ⟨xb, sB, hxb, hRaw⟩ := bBind_step_inv hRaw
+            simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hRaw
+            obtain ⟨rfl, rfl⟩ := hRaw
             have hq : qualifyName "KernelPrim::klimbs_succ" = "KernelPrim::klimbs_succ" := rfl
             simp only [callE, qualifyExprF, qualifyExpr, hq, Option.map_some, Aiur.Generic.Expr.map, List.map] at evR0
             obtain ⟨_, vp, hm1, _, evB, hcal⟩ := evalExprN_call1_inv evR0
@@ -14423,15 +14505,13 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
               (hleCo.base.demand.trans hdem) (hleCo.flags.trans hfl) henv evB (fun _ _ => trivial)
             obtain ⟨n2, rfl, hp2'⟩ := BTVR_bigNat_inv hb2
             obtain ⟨ext2, hr⟩ := kp.nat_succ n2 vp hm1 _ _ hp2' hcal.toEvalFn
-            refine ⟨.lit (.nat (1 + n2)), by simp [Fir.evalRhs, Fir.evalArgs, hbEv, Arg.eval, Fir.primResult, Fir.natArgs],
+            refine ⟨.lit (.nat (1 + n2)), evalRhs_natAdd (a := .lit (.nat 1)) rfl hbEv,
               ?_, ext1.trans ext2⟩
             rw [Nat.add_comm]; exact .bigNat hr
           · -- .natSub, _, .lit (.nat 1)
-            obtain ⟨xa, sA, hxa, hco⟩ := bBind_step_inv hUnfold
-            have hleCo := (coerceBigE_spec hco).1
-            refine eval_coerceBigE fc lw ps hbc hwf hco rfl htCore hdem hfl ev
-              (Q := fun v => Fir.evalRhs P ρ (.prim .natSub [a, .lit (.nat 1)]) = .ok v)
-              (fun w0 hm evR0 => ?_) hT2
+            obtain ⟨xa, sA, hxa, hRaw⟩ := bBind_step_inv hRaw
+            simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hRaw
+            obtain ⟨rfl, rfl⟩ := hRaw
             have hq : qualifyName "KernelPrim::klimbs_dec" = "KernelPrim::klimbs_dec" := rfl
             simp only [callE, qualifyExprF, qualifyExpr, hq, Option.map_some, Aiur.Generic.Expr.map, List.map] at evR0
             obtain ⟨_, vp, hm1, _, evA, hcal⟩ := evalExprN_call1_inv evR0
@@ -14439,9 +14519,9 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
               (hleCo.base.demand.trans hdem) (hleCo.flags.trans hfl) henv evA (fun _ _ => trivial)
             obtain ⟨n1, rfl, hp1⟩ := BTVR_bigNat_inv hb1
             obtain ⟨ext2, hr⟩ := kp.nat_pred n1 vp hm1 _ _ hp1 hcal.toEvalFn
-            exact ⟨.lit (.nat (n1 - 1)), by simp [Fir.evalRhs, Fir.evalArgs, haEv, Arg.eval, Fir.primResult, Fir.natArgs],
+            exact ⟨.lit (.nat (n1 - 1)), evalRhs_natSub haEv (b := .lit (.nat 1)) rfl,
               .bigNat hr.toRepLimbs, ext1.trans ext2⟩
-          · exact hGenBig hUnfold
+          · exact hGenBig hRaw
         · simp at hUnfold
       · have hBigF : (target == .bigNat || as.any (isBigArgPub vm) || as.any (isW64ArgPub vm) ||
             ((op2 == .natPow || op2 == .natShl) && as.any (isObjArgPub vm))) = false :=
@@ -14586,7 +14666,7 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
                   (ps.hasKlimbsSingleToObj lw (Or.inl hneedK2O)) (ps.hasKlimbsToObj lw (Or.inl hneedK2O))
                   (ps.hasObjToKlimbs lw (Or.inl hneedO2K)) (ps.hasObjDivNN lw hndDiv)
                   (ps.hasObjNatDiv lw hndDiv) hvr1 hvr2 hcal.toEvalFn
-                exact ⟨.lit (.nat (n1 / n2)), by simp [Fir.evalRhs, Fir.evalArgs, haEv, hbEv, Fir.primResult, Fir.natArgs], .obj hbvr, (ext1.trans ext2).trans ext3⟩
+                exact ⟨.lit (.nat (n1 / n2)), evalRhs_natDiv haEv hbEv, .obj hbvr, (ext1.trans ext2).trans ext3⟩
               · -- natMod
                 obtain ⟨_, s4', hA, hfn⟩ := bBind_step_inv hfn
                 obtain ⟨_, s4'', hB, hfn⟩ := bBind_step_inv hfn
@@ -14607,7 +14687,7 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
                   (ps.hasKlimbsSingleToObj lw (Or.inl hneedK2O)) (ps.hasKlimbsToObj lw (Or.inl hneedK2O))
                   (ps.hasObjToKlimbs lw (Or.inl hneedO2K)) (ps.hasObjModNN lw hndMod)
                   (ps.hasObjNatMod lw hndMod) hvr1 hvr2 hcal.toEvalFn
-                exact ⟨.lit (.nat (n1 % n2)), by simp [Fir.evalRhs, Fir.evalArgs, haEv, hbEv, Fir.primResult, Fir.natArgs], .obj hbvr, (ext1.trans ext2).trans ext3⟩
+                exact ⟨.lit (.nat (n1 % n2)), evalRhs_natMod haEv hbEv, .obj hbvr, (ext1.trans ext2).trans ext3⟩
               · exact False.elim (hNotPow rfl)
               · -- natGcd
                 obtain ⟨_, s4', hA, hfn⟩ := bBind_step_inv hfn
@@ -14697,7 +14777,7 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
                   (ps.hasKlimbsSingleToObj lw (Or.inl hneedK2O)) (ps.hasKlimbsToObj lw (Or.inl hneedK2O))
                   (ps.hasObjToKlimbs lw (Or.inl hneedO2K)) (ps.hasObjNatShr lw hndShr)
                   hvr1 hvr2 hcal.toEvalFn
-                exact ⟨.lit (.nat (n1 >>> n2)), by simp [Fir.evalRhs, Fir.evalArgs, haEv, hbEv, Fir.primResult, Fir.natArgs], .obj hbvr, (ext1.trans ext2).trans ext3⟩
+                exact ⟨.lit (.nat (n1 >>> n2)), evalRhs_natShr haEv hbEv, .obj hbvr, (ext1.trans ext2).trans ext3⟩
             split at hUnfold
             · -- .natSub, .lit (.nat 0)
               obtain ⟨xa, s1, hxa, hco⟩ := bBind_step_inv hUnfold
@@ -14709,9 +14789,9 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
                 (hleCo.base.demand.trans hdem) (hleCo.flags.trans hfl) henv evXa (fun _ _ => trivial)
               cases BTVR_obj_inv hb1 with
               | @nat n hn =>
-                exact ⟨.lit (.nat n), by simp [Fir.evalRhs, Fir.evalArgs, haEv, Arg.eval, Fir.primResult, Fir.natArgs], .obj (.nat hn), ext1⟩
+                exact ⟨.lit (.nat n), by simpa [Nat.sub_zero] using evalRhs_natSub (P := P) haEv (b := .lit (.nat 0)) rfl, .obj (.nat hn), ext1⟩
               | @natBig n p hp =>
-                exact ⟨.lit (.nat n), by simp [Fir.evalRhs, Fir.evalArgs, haEv, Arg.eval, Fir.primResult, Fir.natArgs], .obj (.natBig hp), ext1⟩
+                exact ⟨.lit (.nat n), by simpa [Nat.sub_zero] using evalRhs_natSub (P := P) haEv (b := .lit (.nat 0)) rfl, .obj (.natBig hp), ext1⟩
               | erased | str _ | ctor _ _ _ _ =>
                 simp only [List.any_cons, List.any_nil, isObjArgPub, Bool.or_false] at hObj
                 obtain ⟨_, hNatEq⟩ := hSub0N rfl a _ rfl hObj haEv
@@ -14722,10 +14802,10 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
               obtain ⟨xa, s3, hxa, hco⟩ := bBind_step_inv hUnfold
               have hleCo := (coerceBigE_spec hco).1
               have hleXa := (tArgBigE_spec hxa).1
-              have hs2Eq := hMarkStEq hm2 (fun _ _ => rfl)
+              have hs2Eq : s2 = { s1 with needObjNatPred := true } := (Prod.mk.inj (Except.ok.inj hm2)).2.symm
               have hneedK2O : ps.stFinal.needKlimbsToObj = true :=
                 hfl.needKlimbsToObj (hleCo.flags.needKlimbsToObj (hleXa.flags.needKlimbsToObj (by
-                  rw [hs2Eq]; exact hMarkK2OEq hm1 (fun _ => rfl))))
+                  rw [hs2Eq]; obtain ⟨_, rfl⟩ := Prod.mk.inj (Except.ok.inj hm1); rfl)))
               have hneedPred : ps.stFinal.needObjNatPred = true :=
                 hfl.needObjNatPred (hleCo.flags.needObjNatPred (hleXa.flags.needObjNatPred (by rw [hs2Eq])))
               refine eval_coerceBigE fc lw ps hbc hwf hco rfl htCore hdem hfl ev
@@ -14739,7 +14819,7 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
               obtain ⟨n1, rfl, ext2, hbvr⟩ := eval_objNatPred fc kp
                 (ps.hasKlimbsSingleToObj lw (Or.inl hneedK2O)) (ps.hasKlimbsToObj lw (Or.inl hneedK2O))
                 (ps.hasObjNatPred lw hneedPred) (BTVR_obj_inv hb1) hcal.toEvalFn
-              exact ⟨.lit (.nat (n1 - 1)), by simp [Fir.evalRhs, Fir.evalArgs, haEv, Arg.eval, Fir.primResult, Fir.natArgs],
+              exact ⟨.lit (.nat (n1 - 1)), evalRhs_natSub haEv (b := .lit (.nat 1)) rfl,
                 .obj hbvr, ext1.trans ext2⟩
             · exact hGenObj hUnfold
           · simp at hUnfold
@@ -14794,14 +14874,14 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
                    match cx'.base.boolEnum? with
                    | some (bind_, tt, ff) =>
                      if bind_ == ind then pure (matchE ce' [(.literal 0, .construct (enumName ind) (some []) ff []), (.wildcard, .construct (enumName ind) (some []) tt [])])
-                     else (fun x (s0 : BState) => match x with | .ok a => .ok (a, s0) | .error e => .error e) (throw "wrapBigBool: enum mismatch")
-                   | none => (fun x (s0 : BState) => match x with | .ok a => .ok (a, s0) | .error e => .error e) (throw "wrapBigBool: Bool enum missing")
+                     else fLB (throw "wrapBigBool: enum mismatch")
+                   | none => fLB (throw "wrapBigBool: Bool enum missing")
                  | .base .obj => do
-                   (fun u (s0 : BState) => .ok ((), { s0 with base := { s0.base with demand := u s0.base.demand } })) (fun d => { d with needObj := true })
+                   fMB fun d => { d with needObj := true }
                    let some (tt, ff) := (Lower.Cx.mk cx'.base.P).boolNames
-                     | (fun x (s0 : BState) => match x with | .ok a => .ok (a, s0) | .error e => .error e) (throw "wrapBigBool: Bool pins missing")
+                     | fLB (throw "wrapBigBool: Bool pins missing")
                    pure (matchE ce' [(.literal 0, mk ff []), (.wildcard, mk tt [])])
-                 | _ => (fun x (s0 : BState) => match x with | .ok a => .ok (a, s0) | .error e => .error e) (throw s!"wrapBigBool: unexpected target rep {reprStr tgt}")) s)
+                 | _ => fLB (throw s!"wrapBigBool: unexpected target rep {reprStr tgt}")) s)
                 cx (callE fnName [xa, xb]) target
             | _ => fun (_ : BState) => .error s!"{opC.name}: arity mismatch" : BLowerM Lower.Expr)
           else if as.any (isObjArgPub vm) then
@@ -14820,14 +14900,14 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
                    match cx'.base.boolEnum? with
                    | some (bind_, tt, ff) =>
                      if bind_ == ind then pure (matchE ce' [(.literal 0, .construct (enumName ind) (some []) ff []), (.wildcard, .construct (enumName ind) (some []) tt [])])
-                     else (fun x (s0 : BState) => match x with | .ok a => .ok (a, s0) | .error e => .error e) (throw "wrapBigBool: enum mismatch")
-                   | none => (fun x (s0 : BState) => match x with | .ok a => .ok (a, s0) | .error e => .error e) (throw "wrapBigBool: Bool enum missing")
+                     else fLB (throw "wrapBigBool: enum mismatch")
+                   | none => fLB (throw "wrapBigBool: Bool enum missing")
                  | .base .obj => do
-                   (fun u (s0 : BState) => .ok ((), { s0 with base := { s0.base with demand := u s0.base.demand } })) (fun d => { d with needObj := true })
+                   fMB fun d => { d with needObj := true }
                    let some (tt, ff) := (Lower.Cx.mk cx'.base.P).boolNames
-                     | (fun x (s0 : BState) => match x with | .ok a => .ok (a, s0) | .error e => .error e) (throw "wrapBigBool: Bool pins missing")
+                     | fLB (throw "wrapBigBool: Bool pins missing")
                    pure (matchE ce' [(.literal 0, mk ff []), (.wildcard, mk tt [])])
-                 | _ => (fun x (s0 : BState) => match x with | .ok a => .ok (a, s0) | .error e => .error e) (throw s!"wrapBigBool: unexpected target rep {reprStr tgt}")) s)
+                 | _ => fLB (throw s!"wrapBigBool: unexpected target rep {reprStr tgt}")) s)
                 cx (callE fnName [xa, xb]) target
             | _ => fun (_ : BState) => .error s!"{opC.name}: arity mismatch" : BLowerM Lower.Expr)
           else
@@ -14870,7 +14950,7 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
             obtain ⟨n2', rfl, hp2'⟩ := BTVR_bigNat_inv hb2
             have h1eq : n1' = n1 := by rw [haEv] at haEv'; cases haEv'; rfl
             have h2eq : n2' = n2 := by rw [hbEv] at hbEv'; cases hbEv'; rfl
-            subst h1eq; subst h2eq
+            subst n1'; subst n2'
             have hp1' := repLimbs_mono ext2 hp1
             rcases hopC with rfl | rfl | rfl
             · have hq : qualifyName "KernelPrim::klimbs_beq" = "KernelPrim::klimbs_beq" := rfl
@@ -14886,8 +14966,10 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
               obtain ⟨ext3, rfl⟩ := kp.nat_blt n1 n2 va vb hm2 _ _ hp1' hp2' hcal.toEvalFn
               exact ⟨by simp [bRes], (ext1.trans ext2).trans ext3⟩
           have hEvalRhs : ∀ v, Fir.boolVal P bRes = some v → Fir.evalRhs P ρ (.prim opC [a, b]) = .ok v := by
-            intro v hv; rcases hopC with rfl | rfl | rfl <;>
-              simp [Fir.evalRhs, Fir.evalArgs, haEv, hbEv, Fir.primResult, Fir.natArgs, bRes, hv]
+            intro v hv; rcases hopC with rfl | rfl | rfl
+            · exact evalRhs_natBeq haEv hbEv hv
+            · exact evalRhs_natBle haEv hbEv hv
+            · exact evalRhs_natBlt haEv hbEv hv
           obtain ⟨v, hbv, hb, ext⟩ := eval_wrapBigBool_poly hkeys hwrap (fun _ _ => rfl) (fun _ _ => rfl) ev hcond
             (fun v hv => hTC v (hEvalRhs v hv))
           exact ⟨v, hEvalRhs v hbv, hb, ext⟩
@@ -15024,8 +15106,10 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
                 cases he1; cases he2
                 exact ⟨by simp [bRes], (ext1.trans ext2).trans ext3⟩
             have hEvalRhs : ∀ v, Fir.boolVal P bRes = some v → Fir.evalRhs P ρ (.prim opC [a, b]) = .ok v := by
-              intro v hv; rcases hopC with rfl | rfl | rfl <;>
-                simp [Fir.evalRhs, Fir.evalArgs, haEv, hbEv, Fir.primResult, Fir.natArgs, bRes, hv]
+              intro v hv; rcases hopC with rfl | rfl | rfl
+              · exact evalRhs_natBeq haEv hbEv hv
+              · exact evalRhs_natBle haEv hbEv hv
+              · exact evalRhs_natBlt haEv hbEv hv
             obtain ⟨v, hbv, hb, ext⟩ := eval_wrapBigBool_poly hkeys hwrap (fun _ _ => rfl) (fun _ _ => rfl) ev hcond
               (fun v hv => hTC v (hEvalRhs v hv))
             exact ⟨v, hEvalRhs v hbv, hb, ext⟩
@@ -15207,10 +15291,8 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
           cases target with
           | bigNat => exact False.elim (except_err_elim hprim rfl)
           | base tr =>
-            dsimp only at hprim
-            obtain ⟨b', hm, _⟩ := liftBase_ok_inv hprim (fun _ _ => rfl)
-            unfold TypedLower.tPrimE at hm; dsimp only at hm
-            exact False.elim (except_err_elim hm rfl)
+            exact False.elim (except_err_elim hprim
+              (e := s!"UInt8 primitive {Src.WordOp.toNat.leanName .w8}: unsupported") rfl)
         · obtain ⟨xa, s1, hxa, hco⟩ := bBind_step_inv hprim
           have hleCo := (coerceBigE_spec hco).1
           refine eval_coerceBigE fc lw ps hbc hwf hco rfl htCore hdem hfl ev
@@ -15239,9 +15321,8 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
             · cases target with
               | bigNat => exact except_err_elim hprim rfl
               | base tr =>
-                dsimp only at hprim
-                obtain ⟨b', hm, _⟩ := liftBase_ok_inv hprim (fun _ _ => rfl)
-                unfold TypedLower.tPrimE at hm; dsimp only at hm; exact except_err_elim hm rfl)
+                exact except_err_elim hprim
+                  (e := s!"UInt8 primitive {Src.WordOp.toNat.leanName .w8}: unsupported") rfl)
       · -- .word .w8 {.land, .lor, .xor}
         have hW8Bit : ∀ {wopB : Src.WordOp}, (wopB = .land ∨ wopB = .lor ∨ wopB = .xor) →
             tPrimBigE cx vm (.word .w8 wopB) as target st = .ok (res, st') →
