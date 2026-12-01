@@ -95,7 +95,10 @@ theorem covers the shipped Rust `multi-stark` `v6` verifier (see
    (`crates/stark-key/src/lib.rs`) writes `protocol_version = 6`,
    `extension_degree = 3`, `fri_batching = 1`, the 32-byte `vk_digest`
    (`BLAKE3 derive_key("multi-stark/v6/vk")` over all compiled circuits), and
-   all seven commitment/FRI parameters into the header. Decoding recomputes
+   all seven commitment/FRI parameters into the header, followed by the
+   stage-1 pinning flag (an eighth `u16`, `0` or `1`, anything else
+   rejected; CertiFRI `CertiFri.P3.Wire.decodeKey`,
+   `KeyParams.stage1Pinning`; see item 7). Decoding recomputes
    `vk_digest` and rejects mismatches fail-closed. `multi-stark` seeds the
    Fiat–Shamir transcript with the protocol tag, parameters, and `vk_digest`, so
    a proof produced under any other parameters or circuits fails verification.
@@ -126,6 +129,122 @@ theorem covers the shipped Rust `multi-stark` `v6` verifier (see
    `zkQuotientDegree d ≤ 2^log_blowup`, and a standalone 1-circuit layout that
    avoids cleartext `MEMSEG` count leakage
    (`Ix/Cert/Compression/StarkShrinkerZk.lean`).
+7. **Stage-1 pinning of multi-shard batches** (`multi-stark`
+   `ProofConfig::stage_1_pinning`, CertiFRI `CertiFri/Stark/Pinned.lean`,
+   CertiFRI `836e28d`).
+
+   *Protocol.* After the batch preamble (system shape, fixed commitment,
+   every shard header, the batch messages) the transcript squeezes one
+   out-of-domain point $z_0 \in \mathbb{F}_{p^3}$ without absorbing it back.
+   The prover claims, for every shard and every active circuit, the values at
+   $z_0$ of the circuit's fixed columns (if it has a fixed trace) and of its
+   main columns; they are absorbed as extension elements (by shard, active
+   circuit, fixed then main columns, no lengths) before the lookup challenges
+   $\beta, \gamma$ are drawn, and every shard forks from that one shared batch
+   transcript. Each shard's opening proof opens every active main matrix and
+   every active fixed matrix at $z_0$ as well, with the claimed values; the
+   verifier rejects $z_0 = 0$ and a $z_0$ on an active trace domain or on the
+   committed coset of the shard. On the wire the values follow the shard
+   proofs (`BatchProof::pinned`, `Vec<Vec<Vec<Challenge>>>`, empty without
+   pinning). The flag is in the verifying key (item 4) and seeds the
+   challenger (one more `u64`, `1`, after the seven parameters). The range
+   recursion binds a batch by `preamble ‖ pins`
+   (`stark_key::range::preamble_bytes`), since both fix the challenges. The
+   prover evaluates a retained shard from its committed stage 1 and hands
+   those values to its opening (`System::batch_pins`); a shard regenerated
+   in round two is supplied once more between the rounds to be evaluated at
+   $z_0$, and its opening checks the values against its commitment.
+
+   *Why.* Beyond the unique-decoding radius a committed stage-1 matrix can lie
+   close to several codewords, and the shards of a batch fork after
+   $\beta, \gamma$. Without pinning a prover can choose, shard by shard and
+   after $\beta, \gamma$, which codeword each shard follows and solve the one
+   balance equation of the batch as a subset sum: at `(2, 128, 0, 20)` with
+   more than about 64 shards that costs about $2^{115}$ (CertiFRI
+   `docs/multi-circuit-johnson-balance.md`). Pinning fixes one codeword per
+   shard and circuit before $\beta, \gamma$.
+
+   *Which systems are pinned.* Every Aiur batch backend, whose system is
+   proved in batches of many shards (segmented memory: `Backend::for_batch*`,
+   `for_batch_verification*`, `for_batch_on_device*`, `for_planning`,
+   `for_statistics`): IxVM, the recursive verifier and the aggregator. Systems
+   proved in one shard stay unpinned: standalone backends (`Backend::new*`,
+   single proofs), the `CompressWrap` hop (`Backend::for_one_shard_batch_on_device`,
+   normalized one-shard roots), the Lean-exported wide systems
+   (`WideBackend`, `WideOuterBackend`), the shrinker's outer proofs, and the
+   KZG and `v6-zk` configurations. multi-stark refuses its single-proof
+   protocol on a pinned system, and Aiur's single-proof entry points
+   (`Backend::prove`, `prove_streaming`) return an error for one.
+
+   *The unpinned-batch rule.* A batch under a key without the flag is
+   accepted only with exactly one shard, unless the key's parameters reach
+   `128.000` unique-decoding query bits
+   (`stark_key::security::check_unpinned_batch`). CertiFRI proves the unpinned
+   one-shard batch sound (`soundness_verifyBatchTensorPrunedSpongeJ1_v6_569`,
+   `B.shards = 1`, `maxLogDegree + 2 ≤ 31`); within the unique-decoding
+   radius the codeword is unique and any number of shards is covered. Keys
+   without the flag still decode: they are the keys of one-shard proofs.
+
+   *Row budgets.* The pinned soundness theorem bounds the rounds that grow
+   with the batch through the rows its headers state
+   (`Admissible.rowBudgetOk`): over the pairs (shard, active circuit),
+   `Σ 2^logDegree ≤ rows` and `Σ 2^logDegree · lookups(circuit) ≤ lookupRows`.
+   They enter three rounds: $z_0$ with `C(5,2) · rows` points, and the lookup
+   rounds with `2 · items` and `2 · items · len` points,
+   `items = S · C + lookupRows + M`, each at most
+   $B = \lfloor 3p^3 / 2^{130} \rfloor$. Ix fixes the bounds of a key's
+   profile at `S = 2^16` shards, `C = 1` claim per shard, `M = 2^17` closure
+   messages and `len = max(3, longest lookup message)`, and takes the
+   largest budgets:
+
+       rows       = ⌊B / C(5,2)⌋ = 1383505804561848730
+       lookupRows = ⌊B / (2 · len)⌋ − (S + M)
+
+   A key is accepted under pinning when it passes `System.admissible`,
+   `Admissible.pinningOk` at `L = 5` and those bounds, and
+   `Admissible.mainWidthOk` (`stark_key::admission::admission`). A key
+   without pinning passes `System.admissible` and `Admissible.numericOk` at
+   `L = 5` on one shard without messages (CertiFRI `Profile.oneShard`), or at
+   `L = 1` on the full bounds when it reaches 128 unique-decoding bits. The
+   number of shards a batch may have follows from the budgets and the heights
+   its headers state, never from the largest supported trace height.
+   For the IxVM key (247 circuits, 3352 lookups, longest message 163)
+   `lookupRows = 42438828360596297`: about 1.5 million shards of every circuit
+   at `2^23` rows (`ixvm_budgets`). `MAX_BATCH_ROWS = 2^39` bounds a different
+   quantity (rows weighted by the lanes of vectorized circuits, for the depth
+   pass) and is checked as well; it and the `2^16` shard cap bind first.
+
+   *Where each verifier enforces it.*
+   - Rust, multi-stark: a decoded pinned key carries its row budgets in its
+     configuration (`with_batch_row_budget`, set by `stark_key::from_bytes`
+     and by every pinned Aiur backend), and `System::verify_batch` rejects a
+     preamble over them, values at $z_0$ under an unpinned key, and missing or
+     misshapen values under a pinned one.
+   - Rust, Aiur (`batch::validate_preamble`, used by `Backend::verify_batch`,
+     `VerifyingKey::verify`, `WideBackend::verify_batch`, the
+     `CompressWrap` root check and the shrinker's inner-proof check):
+     `stark_key::admission::check_batch`, which for a pinned key requires key
+     acceptance and the row budgets, and for an unpinned key the
+     unpinned-batch rule. `stark-shrinker`'s `shrink` runs the same check
+     before the recursive verifier executes.
+   - Rust, prover: plans only batches within the budgets and the
+     unpinned-batch rule (`Backend::plan_within_budget` for the in-process
+     planner, the shard shapes for streamed layouts and `prove_streamed`), so
+     it fails before proving instead of producing a batch every verifier
+     rejects.
+   - In-circuit (`MultiStark` Aiur verifier, the aggregation envelope and the
+     range root) and the Lean wrapper (`Ix.Cert.MultiStark`): the same
+     rules; see those modules. `crates/stark-verifier/tests/recursive_pinned.rs`
+     runs the exported recursive verifier on the wire fixtures
+     (`IX_RECURSION_TEST_ARTIFACT`).
+   - Cross-language vectors: `Tests/Fixtures/MultiStark/admission`
+     (`vectors.txt`: each key's budgets and acceptance; `batches.txt`: row
+     sums and the batch verdict, including batches over the lookup-row budget
+     and over the largest trace height, and unpinned batches of one and two
+     shards). `Tests/Fixtures/MultiStark` holds pinned wire fixtures (the
+     two-circuit system, `two_shard`, `prep_first`, `memseg_two_shard`), the
+     unpinned one-shard `single_no_prep`, and `unpinned_two_shard`, which
+     multi-stark accepts and every Aiur verifier must reject.
 
 ---
 
