@@ -227,15 +227,6 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
       .zip(self.buckets.iter().map(|bucket| bucket.words.len()))
   }
 
-  /// Number of cells stored in `width`'s bucket (zero if `width` is unused).
-  #[inline(always)]
-  pub(crate) fn width_len(&self, width: usize) -> usize {
-    self
-      .layout
-      .bucket_for_width(width)
-      .map_or(0, |b| self.buckets[b].words.len())
-  }
-
   pub(crate) fn storage_usage(&self) -> (usize, usize, usize) {
     let payload =
       self.buckets.iter().map(|b| b.words.payload_bytes()).sum::<usize>();
@@ -592,6 +583,17 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
     if let Some(address) = found {
       return Ok(address as u64);
     }
+    self.intern_demand_miss(bucket_id, words, hash, modulus)
+  }
+
+  #[inline]
+  fn intern_demand_miss<W: Word>(
+    &mut self,
+    bucket_id: usize,
+    words: &[F],
+    hash: u64,
+    modulus: W,
+  ) -> Result<u64, InternBumpError> {
     let bucket = &mut self.buckets[bucket_id];
     let address = bucket.words.len();
     let _entry = self

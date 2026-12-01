@@ -1053,10 +1053,8 @@ impl DemandPlan {
       .policies
       .iter()
       .enumerate()
-      .filter_map(|(id, p)| {
-        matches!(p, CallPolicy::Intercept(_))
-          .then(|| program.program.functions[id].name.as_str())
-      })
+      .filter(|(_, p)| matches!(p, CallPolicy::Intercept(_)))
+      .map(|(id, _)| program.program.functions[id].name.as_str())
       .collect()
   }
 
@@ -3546,19 +3544,27 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
       let finished = self.record.queries.tables[frame.function]
         .finish(frame.query, &self.arguments);
       finished.map_err(|e| self.storage_error(&e))?;
-      if matches!(self.policies[frame.function], CallPolicy::MemoAdaptive) {
-        self.active[frame.function] -= 1;
-        let table = &mut self.record.queries.tables[frame.function];
-        if self.active[frame.function] == 0
-          && table.len() >= ADAPTIVE_EVICT_ROWS
-          && u64::from(self.hits[frame.function])
-            .saturating_mul(ADAPTIVE_EVICT_INV_RATE)
-            < table.len() as u64
-        {
-          self.policies[frame.function] = CallPolicy::NoMemo;
-          table.clear_storage();
-          self.record.stats.evicted_tables += 1;
-        }
+      match self.policies[frame.function] {
+        CallPolicy::MemoKeep => {
+          self.active[frame.function] -= 1;
+        },
+        CallPolicy::MemoAdaptive => {
+          self.active[frame.function] -= 1;
+          let table = &mut self.record.queries.tables[frame.function];
+          if self.active[frame.function] == 0
+            && table.len() >= ADAPTIVE_EVICT_ROWS
+            && u64::from(self.hits[frame.function])
+              .saturating_mul(ADAPTIVE_EVICT_INV_RATE)
+              < table.len() as u64
+          {
+            self.policies[frame.function] = CallPolicy::NoMemo;
+            table.clear_storage();
+            self.record.stats.evicted_tables += 1;
+          }
+        },
+        CallPolicy::Intercept(_)
+        | CallPolicy::NoMemo
+        | CallPolicy::MemoRetained => {},
       }
     }
     if let Some(parent) = self.frames.last_mut() {
@@ -3573,7 +3579,6 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
     Ok(())
   }
 
-  #[allow(clippy::too_many_lines)]
   fn run_query(
     &mut self,
     root: QueryInput<B::Element>,
@@ -3624,18 +3629,26 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
       CallPolicy::Intercept(_) | CallPolicy::NoMemo => {
         self.start_frame_no_memo(root.function, FrameDest::Wide(&[]))?;
       },
-      CallPolicy::MemoRetained | CallPolicy::MemoKeep => {
+      CallPolicy::MemoRetained => {
         let (hash, _) =
           self.record.queries.tables[root.function].lookup(&self.arguments);
         self.start_frame_memo(root.function, hash, false, FrameDest::Wide(&[]))?;
       },
-      CallPolicy::MemoAdaptive => {
+      CallPolicy::MemoKeep | CallPolicy::MemoAdaptive => {
         let (hash, _) =
           self.record.queries.tables[root.function].lookup(&self.arguments);
         self.start_frame_memo(root.function, hash, true, FrameDest::Wide(&[]))?;
       },
     }
+    if self.profile {
+      self.run_loop::<true>()
+    } else {
+      self.run_loop::<false>()
+    }
+  }
 
+  #[allow(clippy::too_many_lines)]
+  fn run_loop<const PROFILE: bool>(&mut self) -> Result<(), ExecutionError> {
     let program = self.program;
     let field = program.field;
     let hints = self.hints;
@@ -3645,7 +3658,6 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
     let initial_registers = &program.initial_registers;
     let function_registers = &program.function_registers;
     let arenas = self.arenas;
-    let profile = self.profile;
 
     enum StepExit {
       Done,
@@ -3679,7 +3691,7 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
         loop {
           let step = &code[cursor];
           *instructions = instructions.wrapping_add(step.instructions);
-          if profile {
+          if PROFILE {
             stats.fn_steps[cur_fn] += step.instructions;
           }
           let regs = &mut reg_stack[cur_reg_base..cur_reg_end];
@@ -3900,31 +3912,53 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
               let memory_type = *memory_type as usize;
               let value_off = *value_off as usize;
               let value_len = *value_len as usize;
-              let mut stack_vals = [field.zero(); 8];
-              let store_vals: &[B::Element] = if value_len <= 8 {
-                let src = &reg_lists[value_off..value_off + value_len];
-                for (dst, &r) in stack_vals[..value_len].iter_mut().zip(src) {
-                  *dst = regs[r as usize];
-                }
-                &stack_vals[..value_len]
-              } else {
-                arguments.clear();
-                for &r in &reg_lists[value_off..value_off + value_len] {
-                  arguments.push(regs[r as usize]);
-                }
-                arguments.as_slice()
-              };
-              let address = memory
-                .intern_demand(memory_type, store_vals, field.modulus())
-                .map_err(|e| map_intern_err(program, cur_fn, step.pc, e))?;
+              let address = match value_len {
+                1 => {
+                  let vals = [regs[reg_lists[value_off] as usize]];
+                  memory.intern_demand(memory_type, &vals, field.modulus())
+                },
+                2 => {
+                  let r = &reg_lists[value_off..value_off + 2];
+                  let vals = [regs[r[0] as usize], regs[r[1] as usize]];
+                  memory.intern_demand(memory_type, &vals, field.modulus())
+                },
+                3 => {
+                  let r = &reg_lists[value_off..value_off + 3];
+                  let vals = [
+                    regs[r[0] as usize],
+                    regs[r[1] as usize],
+                    regs[r[2] as usize],
+                  ];
+                  memory.intern_demand(memory_type, &vals, field.modulus())
+                },
+                4 => {
+                  let r = &reg_lists[value_off..value_off + 4];
+                  let vals = [
+                    regs[r[0] as usize],
+                    regs[r[1] as usize],
+                    regs[r[2] as usize],
+                    regs[r[3] as usize],
+                  ];
+                  memory.intern_demand(memory_type, &vals, field.modulus())
+                },
+                _ => {
+                  arguments.clear();
+                  for &r in &reg_lists[value_off..value_off + value_len] {
+                    arguments.push(regs[r as usize]);
+                  }
+                  memory.intern_demand(
+                    memory_type,
+                    arguments.as_slice(),
+                    field.modulus(),
+                  )
+                },
+              }
+              .map_err(|e| map_intern_err(program, cur_fn, step.pc, e))?;
               regs[*dest as usize] = field.from_u64(address);
               cursor = step.next;
             },
-            dispatch::Action::DirectMap { function, op } => {
-              let map = tables[*function as usize].static_map.as_mut().unwrap();
-              if let Err(message) =
-                op.eval(field, regs, reg_lists, map.counts_mut())
-              {
+            dispatch::Action::DirectMap { op, .. } => {
+              if let Err(message) = op.eval(field, regs, reg_lists, None) {
                 return Err(site_error(program, cur_fn, step.pc, message));
               }
               cursor = step.next;
@@ -3940,9 +3974,8 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
               }
               cursor = step.next;
             },
-            dispatch::Action::Map { function, call } => {
-              let map = tables[*function].static_map.as_mut().unwrap();
-              if let Err(message) = call(regs, map.counts_mut()) {
+            dispatch::Action::Map { call, .. } => {
+              if let Err(message) = call(regs, None) {
                 return Err(site_error(program, cur_fn, step.pc, message));
               }
               cursor = step.next;
@@ -3966,18 +3999,47 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
               let dest_regs = &reg_lists
                 [*dest_off as usize..*dest_off as usize + *dest_len as usize];
               let mut stack_args = [field.zero(); 8];
-              let call_args: &[B::Element] = if args_len <= 8 {
-                let src = &reg_lists[args_off..args_off + args_len];
-                for (dst, &r) in stack_args[..args_len].iter_mut().zip(src) {
-                  *dst = regs[r as usize];
-                }
-                &stack_args[..args_len]
-              } else {
-                arguments.clear();
-                for &r in &reg_lists[args_off..args_off + args_len] {
-                  arguments.push(regs[r as usize]);
-                }
-                arguments.as_slice()
+              let call_args: &[B::Element] = match args_len {
+                0 => &[],
+                1 => {
+                  stack_args[0] = regs[reg_lists[args_off] as usize];
+                  &stack_args[..1]
+                },
+                2 => {
+                  let src = &reg_lists[args_off..args_off + 2];
+                  stack_args[0] = regs[src[0] as usize];
+                  stack_args[1] = regs[src[1] as usize];
+                  &stack_args[..2]
+                },
+                3 => {
+                  let src = &reg_lists[args_off..args_off + 3];
+                  stack_args[0] = regs[src[0] as usize];
+                  stack_args[1] = regs[src[1] as usize];
+                  stack_args[2] = regs[src[2] as usize];
+                  &stack_args[..3]
+                },
+                4 => {
+                  let src = &reg_lists[args_off..args_off + 4];
+                  stack_args[0] = regs[src[0] as usize];
+                  stack_args[1] = regs[src[1] as usize];
+                  stack_args[2] = regs[src[2] as usize];
+                  stack_args[3] = regs[src[3] as usize];
+                  &stack_args[..4]
+                },
+                5..=8 => {
+                  let src = &reg_lists[args_off..args_off + args_len];
+                  for (dst, &r) in stack_args[..args_len].iter_mut().zip(src) {
+                    *dst = regs[r as usize];
+                  }
+                  &stack_args[..args_len]
+                },
+                _ => {
+                  arguments.clear();
+                  for &r in &reg_lists[args_off..args_off + args_len] {
+                    arguments.push(regs[r as usize]);
+                  }
+                  arguments.as_slice()
+                },
               };
 
               let query = match policies[callee] {
@@ -4025,7 +4087,7 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
                   let table = &mut tables[callee];
                   let (hash, found) = table.lookup(call_args);
                   if let Some(id) = found {
-                    if table.count(id) == 0 {
+                    if active[callee] != 0 && table.count(id) == 0 {
                       return Err(site_error(
                         program,
                         cur_fn,
@@ -4038,7 +4100,7 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
                     continue;
                   }
                   let outputs = table.widths().1;
-                  match table.start(call_args, outputs, hash) {
+                  let query = match table.start(call_args, outputs, hash) {
                     Ok(query) => query,
                     Err(crate::budget::StorageError::Resource(e)) => {
                       return Err(ExecutionError::from(e));
@@ -4046,7 +4108,9 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
                     Err(crate::budget::StorageError::Invalid(e)) => {
                       return Err(site_error(program, cur_fn, step.pc, e));
                     },
-                  }
+                  };
+                  active[callee] = active[callee].saturating_add(1);
+                  query
                 },
                 CallPolicy::MemoRetained => {
                   let table = &mut tables[callee];
@@ -4087,7 +4151,7 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
                   let table = &mut tables[callee];
                   let (hash, found) = table.lookup(call_args);
                   if let Some(id) = found {
-                    if table.count(id) == 0 {
+                    if active[callee] != 0 && table.count(id) == 0 {
                       return Err(site_error(
                         program,
                         cur_fn,
@@ -4115,7 +4179,7 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
                 },
               };
 
-              if profile {
+              if PROFILE {
                 stats.fn_calls[callee] += 1;
               }
               frames[frame_idx].pc = step.pc + 1;
@@ -4133,7 +4197,9 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
                 child_regs[reg] = value;
               }
               child_regs[..call_args.len()].copy_from_slice(call_args);
-              budget.vector(frames, 1)?;
+              if frames.len() == frames.capacity() {
+                budget.vector(frames, 1)?;
+              }
               frames.push(DemandFrame {
                 function: callee,
                 query,
@@ -4153,19 +4219,41 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
             dispatch::Action::Return { vals_off, vals_len } => {
               let vals_off = *vals_off as usize;
               let vals_len = *vals_len as usize;
-              let mut stack_rets = [field.zero(); 8];
-              let ret_vals: &[B::Element] = if vals_len <= 8 {
-                let src = &reg_lists[vals_off..vals_off + vals_len];
-                for (dst, &r) in stack_rets[..vals_len].iter_mut().zip(src) {
-                  *dst = regs[r as usize];
-                }
-                &stack_rets[..vals_len]
-              } else {
-                arguments.clear();
-                for &r in &reg_lists[vals_off..vals_off + vals_len] {
-                  arguments.push(regs[r as usize]);
-                }
-                arguments.as_slice()
+              let mut stack_rets = [field.zero(); 4];
+              let ret_vals: &[B::Element] = match vals_len {
+                0 => &[],
+                1 => {
+                  stack_rets[0] = regs[reg_lists[vals_off] as usize];
+                  &stack_rets[..1]
+                },
+                2 => {
+                  let src = &reg_lists[vals_off..vals_off + 2];
+                  stack_rets[0] = regs[src[0] as usize];
+                  stack_rets[1] = regs[src[1] as usize];
+                  &stack_rets[..2]
+                },
+                3 => {
+                  let src = &reg_lists[vals_off..vals_off + 3];
+                  stack_rets[0] = regs[src[0] as usize];
+                  stack_rets[1] = regs[src[1] as usize];
+                  stack_rets[2] = regs[src[2] as usize];
+                  &stack_rets[..3]
+                },
+                4 => {
+                  let src = &reg_lists[vals_off..vals_off + 4];
+                  stack_rets[0] = regs[src[0] as usize];
+                  stack_rets[1] = regs[src[1] as usize];
+                  stack_rets[2] = regs[src[2] as usize];
+                  stack_rets[3] = regs[src[3] as usize];
+                  &stack_rets[..4]
+                },
+                _ => {
+                  arguments.clear();
+                  for &r in &reg_lists[vals_off..vals_off + vals_len] {
+                    arguments.push(regs[r as usize]);
+                  }
+                  arguments.as_slice()
+                },
               };
               let frame = frames.pop().unwrap();
               if frame.query != NO_MEMO_QUERY {
@@ -4179,18 +4267,26 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
                     return Err(site_error(program, cur_fn, step.pc, e));
                   },
                 }
-                if matches!(policies[cur_fn], CallPolicy::MemoAdaptive) {
-                  active[cur_fn] -= 1;
-                  if active[cur_fn] == 0
-                    && table.len() >= ADAPTIVE_EVICT_ROWS
-                    && u64::from(hits[cur_fn])
-                      .saturating_mul(ADAPTIVE_EVICT_INV_RATE)
-                      < table.len() as u64
-                  {
-                    policies[cur_fn] = CallPolicy::NoMemo;
-                    table.clear_storage();
-                    stats.evicted_tables += 1;
-                  }
+                match policies[cur_fn] {
+                  CallPolicy::MemoKeep => {
+                    active[cur_fn] -= 1;
+                  },
+                  CallPolicy::MemoAdaptive => {
+                    active[cur_fn] -= 1;
+                    if active[cur_fn] == 0
+                      && table.len() >= ADAPTIVE_EVICT_ROWS
+                      && u64::from(hits[cur_fn])
+                        .saturating_mul(ADAPTIVE_EVICT_INV_RATE)
+                        < table.len() as u64
+                    {
+                      policies[cur_fn] = CallPolicy::NoMemo;
+                      table.clear_storage();
+                      stats.evicted_tables += 1;
+                    }
+                  },
+                  CallPolicy::Intercept(_)
+                  | CallPolicy::NoMemo
+                  | CallPolicy::MemoRetained => {},
                 }
               }
               if let Some(parent) = frames.last_mut() {
@@ -4354,7 +4450,7 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
                   let table = &mut self.record.queries.tables[*function];
                   let (hash, found) = table.lookup(&self.arguments);
                   if let Some(id) = found {
-                    if table.count(id) == 0 {
+                    if self.active[*function] != 0 && table.count(id) == 0 {
                       return Err(
                         self.error("recursive query is already being evaluated"),
                       );
@@ -4369,7 +4465,7 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
                     self.start_frame_memo(
                       *function,
                       hash,
-                      false,
+                      true,
                       FrameDest::Wide(dest),
                     )?;
                   }
@@ -4408,7 +4504,7 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
                   let table = &mut self.record.queries.tables[*function];
                   let (hash, found) = table.lookup(&self.arguments);
                   if let Some(id) = found {
-                    if table.count(id) == 0 {
+                    if self.active[*function] != 0 && table.count(id) == 0 {
                       return Err(
                         self.error("recursive query is already being evaluated"),
                       );

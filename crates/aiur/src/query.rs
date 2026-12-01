@@ -13,11 +13,33 @@ use std::sync::Arc;
 
 // Arity belongs to the table. Hash field elements rather than their raw memory
 // so equal field values always share a key, even with redundant representations.
-#[inline]
+#[inline(always)]
 pub(crate) fn hash_words<F: Hash>(words: &[F]) -> u64 {
   let mut hash = rustc_hash::FxHasher::default();
-  for word in words {
-    word.hash(&mut hash);
+  match words {
+    [w0] => {
+      w0.hash(&mut hash);
+    },
+    [w0, w1] => {
+      w0.hash(&mut hash);
+      w1.hash(&mut hash);
+    },
+    [w0, w1, w2] => {
+      w0.hash(&mut hash);
+      w1.hash(&mut hash);
+      w2.hash(&mut hash);
+    },
+    [w0, w1, w2, w3] => {
+      w0.hash(&mut hash);
+      w1.hash(&mut hash);
+      w2.hash(&mut hash);
+      w3.hash(&mut hash);
+    },
+    _ => {
+      for word in words {
+        word.hash(&mut hash);
+      }
+    },
   }
   hash.finish()
 }
