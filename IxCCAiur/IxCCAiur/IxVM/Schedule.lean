@@ -351,6 +351,22 @@ attribute [circuit_noinline]
   Ix.Kernel.checkModeledFO
   Ix.Kernel.checkIndMemberFast
   Ix.Kernel.checkIndRecsFast
+  Ix.Kernel.exprMetaMergeLetEFO
+  Ix.Kernel.Level.isAlwaysZero
+  Ix.Kernel.natAddTyOkFinal
+  Ix.Kernel.natAddSuccStepFinal
+  Ix.Kernel.matchNatOffsetPairFO
+  Ix.Kernel.checkDivModAppliedFinal
+  Ix.Kernel.slotsNeverFO
+  Ix.Kernel.collectAppSpineRev
+  Ix.Kernel.peelBetaNeverFO
+  Ix.Kernel.runBetaPeelNeverFO
+  Ix.Kernel.iotaApplyRhsFO
+  Ix.Kernel.proofFastPairFinal
+  Ix.Kernel.ctorShortcutHeadFinal
+  Ix.Kernel.closedCtorHeadFinal
+  Ix.Kernel.classifyCtorPairFinal
+  Ix.Kernel.recHeadFinal
 
 /-! ## Tier-2 `@[circuit_guess]` Division-Free Scalar Splitters (Zero Ixon Address Mutation) -/
 
@@ -401,6 +417,9 @@ attribute [circuit_guess
   IxCCAiur.IxVM.Wire.unpackBits9_sound
   IxCCAiur.IxVM.Wire.unpackBits9_complete]
   IxCCAiur.IxVM.Wire.unpackBits9
+
+attribute [circuit_split_fastpath]
+  Ix.Kernel.instantiateListClosedGoFO
 
 /-! ## C5 `IxVMIO` & `Blake3` Intrinsic Bindings (Zero Ixon Address Mutation) -/
 
@@ -600,8 +619,16 @@ attribute [circuit_inline]
   Ix.Kernel.ciAsRecInfo?
   Ix.Kernel.classifyWhnfKind
   Ix.Kernel.classifyLitFO
+  Ix.Kernel.exprIsLitFO
+  Ix.Kernel.natAddLitFO
+  Ix.Kernel.exprIsLamFO
+  Ix.Kernel.exprNeedsWhnfCoreFO
+  Ix.Kernel.proofFastIsYesFO
+  Ix.Kernel.proofFastIsNoFO
+  Ix.Kernel.pwIsPropFO
+  Ix.Kernel.capsNeverZeroFO
+  Ix.Kernel.reducibilityHintSameRegularFO
   Ix.Kernel.iotaCertsFinal
-  Ix.Kernel.checkDivModRetryFinal
   Ix.Kernel.liftOptSilent
   Ix.Kernel.isNatBinOp
   Ix.Kernel.isNatRedCandidate
@@ -1056,8 +1083,26 @@ attribute [circuit_group "ixvm_hot_infer_io"]
 attribute [circuit_group "ixvm_hot_annotate"]
   Ix.Kernel.annotateFinal
 
-attribute [circuit_group "ixvm_hot_same_head"]
-  Ix.Kernel.sameAppHeadFast
+attribute [circuit_group "ixvm_hot_slots_never"]
+  Ix.Kernel.slotsNeverFO
+
+attribute [circuit_group "ixvm_hot_collect_spine_rev"]
+  Ix.Kernel.collectAppSpineRev
+
+attribute [circuit_group "ixvm_hot_peel_beta"]
+  Ix.Kernel.peelBetaNeverFO
+  Ix.Kernel.runBetaPeelNeverFO
+
+attribute [circuit_group "ixvm_hot_iota_apply_rhs"]
+  Ix.Kernel.iotaApplyRhsFO
+
+attribute [circuit_group "ixvm_hot_proof_fast_pair"]
+  Ix.Kernel.proofFastPairFinal
+
+attribute [circuit_group "ixvm_hot_ctor_shortcut"]
+  Ix.Kernel.ctorShortcutHeadFinal
+  Ix.Kernel.closedCtorHeadFinal
+  Ix.Kernel.classifyCtorPairFinal
 
 attribute [circuit_group "ixvm_hot_iota_rec"]
   Ix.Kernel.iotaRecFinal
@@ -1140,6 +1185,7 @@ attribute [circuit_group "ixvm_k_subst_aux"]
   Ix.Kernel.levelListHasParamFO
   Ix.Kernel.listNthExpr?
   Ix.Kernel.listNthOrBvar
+  Ix.Kernel.exprMetaMergeLetEFO
 
 attribute [circuit_group "ixvm_hot_expr_eq"]
   Ix.Kernel.exprEqFO
@@ -1177,6 +1223,7 @@ attribute [circuit_group "ixvm_k_level"]
   Ix.Kernel.Level.leqCoreRightImax
   Ix.Kernel.Level.leqCoreLeftImax
   Ix.Kernel.Level.leqCoreImaxPair
+  Ix.Kernel.Level.isAlwaysZero
   Ix.Kernel.Level.isEquivListPure
   Ix.Kernel.Level.geranDominatesFO
   Ix.Kernel.Level.geranAnyDominatesFO
@@ -1274,12 +1321,16 @@ attribute [circuit_group "ixvm_k_core"]
   Ix.Kernel.typeSortPWFinal
   Ix.Kernel.headProofPWFinal
   Ix.Kernel.proofPWFinal
-  Ix.Kernel.notProofFinal
-  Ix.Kernel.isProofFinal
   Ix.Kernel.litToCtorIfNatFinal
   Ix.Kernel.isCtorAppFinal
   Ix.Kernel.unfoldDefinitionFinal
   Ix.Kernel.natOpStoredFinal
+  Ix.Kernel.natAddTyOkFO
+  Ix.Kernel.natAddTyOkFinal
+  Ix.Kernel.matchNatAddSuccFO
+  Ix.Kernel.natAddSuccStepFinal
+  Ix.Kernel.natOffsetViewFO
+  Ix.Kernel.matchNatOffsetPairFO
   Ix.Kernel.towerSlotsAllFinal
   Ix.Kernel.recSlotsAllFinal
   Ix.Kernel.etaProjsFinal
@@ -1294,11 +1345,10 @@ attribute [circuit_group "ixvm_k_core"]
   Ix.Kernel.etaProjsTowerAcc
   Ix.Kernel.etaProjsRecAcc
   Ix.Kernel.extractBinderPair
-  Ix.Kernel.recArityFinal
+  Ix.Kernel.recHeadFinal
   Ix.Kernel.classifyProjHeadFO
   Ix.Kernel.classifyNatRedFO
   Ix.Kernel.rescuePlanFinal
-  Ix.Kernel.iotaRecHeadFinal
   Ix.Kernel.iotaMajorRuleFinal
   Ix.Kernel.structEtaHeadFinal
   Ix.Kernel.structUnitHeadFinal
@@ -1354,14 +1404,14 @@ attribute [circuit_group "ixvm_k_decl"]
   Ix.Kernel.installBasisDeclFinal
   Ix.Kernel.installBasisListFinal
   Ix.Kernel.certifyNatEqsFinal
+  Ix.Kernel.checkDivModAppliedFinal
   Ix.Kernel.checkDivModCertsFinal
   Ix.Kernel.checkDivModEvidenceFinal
   Ix.Kernel.stdAxiomOkIdx
   Ix.Kernel.constsResolveIdx
+  Ix.Kernel.allExprsResolveIdx
   Ix.Kernel.allNatOpDefsEmptyIdx
   Ix.Kernel.allNatOpStoredOkIdx
-  Ix.Kernel.allHypsSubstResolveIdx
-  Ix.Kernel.allDivModCertsGuardIdx
   Ix.Kernel.substConst0List
   Ix.Kernel.substNatOpEqs
 
