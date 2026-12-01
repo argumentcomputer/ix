@@ -129,6 +129,29 @@ that the recheck certifies either way, so this changes only the program's shape.
 def noInlineAddresses (sched : Schedule.CircuitSchedule) : List Ixon.Address :=
   (sched.byAddress.filter fun (_, fs) => fs.inline == .never).map Prod.fst
 
+/-- Remove the `intrinsic` binding of every schedule entry whose binding name starts with one
+of `prefixes` (`ixcc-aiur --drop-intrinsics`): the function is then compiled from its body
+instead of being linked to a library chip, and it is no longer an intrinsic boundary for the
+front half. Returns the schedule and the binding names removed. -/
+def dropIntrinsics (prefixes : List String) (s : Schedule.CircuitSchedule) :
+    Schedule.CircuitSchedule × List String :=
+  if prefixes.isEmpty then (s, [])
+  else
+    let hit : String → Bool := fun nm => prefixes.any fun p => nm.startsWith p
+    let strip : Schedule.FnSchedule → Schedule.FnSchedule := fun fs =>
+      match fs.intrinsic with
+      | some nm => if hit nm then { fs with intrinsic := none } else fs
+      | none => fs
+    let named : Schedule.FnSchedule → Option String := fun fs =>
+      match fs.intrinsic with
+      | some nm => if hit nm then some nm else none
+      | none => none
+    let dropped :=
+      (s.byAddress.filterMap fun x => named x.2) ++ (s.byFun.filterMap fun x => named x.2)
+    ({ s with
+        byAddress := s.byAddress.map fun x => (x.1, strip x.2)
+        byFun := s.byFun.map fun x => (x.1, strip x.2) }, dropped)
+
 /-- Default maximum `.ixe` closure byte budget (128 MiB) for large closures such as `IxCK`. -/
 def defaultMaxIxeBytes : Nat := 128 * 1024 * 1024
 
@@ -3318,7 +3341,8 @@ def lowerTyped (src : Src.Program) (P : Fir.Program) (i : Nat)
     (compression : CompressionOptions := {})
     (fuelErase : Bool := true)
     (fuelEraseMin : Nat := FuelErase.depthRowBound)
-    (deadFieldErase : Bool := true) : Except String TypedLoweredResult := do
+    (deadFieldErase : Bool := true)
+    (constFold : Bool := true) : Except String TypedLoweredResult := do
   let resolvedSched := resolveSchedule src P sched
   let feRes : FuelErase.FuelEraseResult :=
     if fuelErase then FuelErase.runFuelErase src P resolvedSched fuelEraseMin false
@@ -3337,10 +3361,13 @@ def lowerTyped (src : Src.Program) (P : Fir.Program) (i : Nat)
   let (PBase, splitFastpathArms) := SplitFastpath.runSplitFastpath PPoly resolvedSched
   let (cert0, shapeAccepted0, shapeDiag) := TypedRep.inferCheckedShapesWithDiag src PBase
   let (cert, _) := if shapeAccepted0 then refineUnseenNatFields src PBase cert0 else (cert0, 0)
-  let folded := GuessLower.foldWord64 (GuessLower.foldOversizedNatCmp PBase cert) cert
-  let foldedOk := shapeAccepted0 && Fir.Shape.check folded cert
-  let (PWork, shapeAccepted) :=
-    if foldedOk then (folded, true) else (PBase, shapeAccepted0)
+  let (PWork, shapeAccepted, foldedOk) :=
+    if constFold then
+      let folded := GuessLower.foldWord64 (GuessLower.foldOversizedNatCmp PBase cert) cert
+      let ok := shapeAccepted0 && Fir.Shape.check folded cert
+      if ok then (folded, true, true) else (PBase, shapeAccepted0, false)
+    else
+      (PBase, shapeAccepted0, false)
   let (lowered0, bigNatPlan) ← (BigNatLower.lowerProgramWithBigNat PWork cert resolvedSched).mapError fun e =>
     e ++ diagnoseLargeLit src PWork cert shapeAccepted0 foldedOk e
   let diagTail :=
@@ -3390,9 +3417,10 @@ def linkTyped (src : Src.Program) (P : Fir.Program) (i : Nat)
     (compression : CompressionOptions := {})
     (fuelErase : Bool := true)
     (fuelEraseMin : Nat := FuelErase.depthRowBound)
-    (deadFieldErase : Bool := true) : Except String TypedLinked := do
+    (deadFieldErase : Bool := true)
+    (constFold : Bool := true) : Except String TypedLinked := do
   let res ← lowerTyped src P i sched inlineFuse partialEval fieldLower .goldilocks compression
-    fuelErase fuelEraseMin deadFieldErase
+    fuelErase fuelEraseMin deadFieldErase constFold
   let program := linkedProgramWithAllPrims F
     (compression.toLinkConfig res.aliasSpec?) res.lowered
   let prepared ← Aiur.Modules.prepare program [res.entry]
@@ -3657,6 +3685,20 @@ def compileTypedPackage (l : TypedLinked)
     groupCount := finalGroups.length
   }
 
+/-- The column budget of a compiled system at `logBlowup` (`DegreeBudget.budgetAnalysis`), as
+one line: chips, raw, stage-1 and stage-2 columns, the weighted column cost
+`DegreeBudget.betterReport` compares, the widest chip, and how many chips have a constraint of
+degree above three. A report line; it decides nothing. -/
+def budgetLine {FieldTy : Type} [Field FieldTy] [DecidableEq FieldTy]
+    (system : Aiur.Circuit.System FieldTy) (maxDegree logBlowup : Nat) : String :=
+  let rep := Aiur.Optimized.DegreeBudget.budgetAnalysis system maxDegree logBlowup
+  let over3 := (rep.chips.filter fun c => c.userMaxDegree > 3).length
+  s!"chips {system.chips.length}, raw columns {rep.totalRawCols}, stage-1 columns \
+    {rep.totalStage1Cols}, stage-2 columns {rep.totalStage2Cols}, stage-1+2 columns \
+    {rep.totalCols}, weighted column cost {rep.totalWeightedCost}, widest chip \
+    {rep.maxChipCols}, max quotient degree {rep.maxQuotientDegree}, chips with a constraint \
+    of degree above 3: {over3}"
+
 /-- `IO` wrapper around the exact `compileTypedPackage` steps that prints a per-stage
 millisecond timing breakdown (`exportExec`, `compileAndReplay`, `physical`, `exportPlan`,
 `package`, `blake3`) and hashes `bytes`/`programBytes` concurrently. -/
@@ -3675,6 +3717,7 @@ def compileTypedPackageIO (l : TypedLinked)
       sched.aiurConfig degreeBudget logBlowup Aiur.Optimized.DegreeBudget.v6ExtDegree false
   let (artifact, replays, chosenMaxDegree) := (cp.artifact, cp.replays, cp.maxChosenDegree)
   let t2 ← IO.monoMsNow
+  IO.println s!"budget (per-chip degrees): {budgetLine artifact.system chosenMaxDegree logBlowup}"
   let execution ← IO.ofExcept (l.prepared.exportExecutionFromInlined cp.program cp.typechecked)
   let t2b ← IO.monoMsNow
   let execMs := t2b - t2
@@ -3713,6 +3756,108 @@ def compileTypedPackageIO (l : TypedLinked)
   let t6 ← IO.monoMsNow
   IO.println s!"compile-pkg: exportExec={execMs}ms (wait={t2b - t2}ms), compileAndReplay={t2 - t0}ms, \
     physical={t3 - t2b}ms, exportPlan={t4 - t3}ms, package={t5 - t4}ms, blake3={t6 - t5}ms"
+  return {
+    chips, kind, bytes
+    digest
+    programBytes
+    programDigest
+    artifactFormatVersion := Aiur.Artifact.formatVersion
+    chosenMaxDegree
+    groupCount := finalGroups.length
+  }
+
+/-- Certified whole-program compiler twin of `compileTypedPackageIO`: circuits come from
+`Aiur.Trace.compileParallel` (equal to `Aiur.Optimized.compile` by
+`Aiur.Trace.compileParallel_eq`), at one uniform `maxDegree` for every chip, in place of
+`Trace.compileAndReplayPar` and its per-chip degree budgets. With `maxDegree? = none`, every
+candidate of `DegreeBudget.candidateMaxDegrees logBlowup` is compiled and the one
+`DegreeBudget.betterReport` prefers is kept (matching `DegreeBudget.compileQuotientAware`).
+Grouping, plan export, and packaging match `compileTypedPackageIO`. -/
+def compileTypedPackageCertifiedIO (l : TypedLinked)
+    (sched : Schedule.CircuitSchedule := {})
+    (kind : CompiledCert.ArtifactKind := .program)
+    (args : List Nat := [])
+    (maxDegree? : Option Nat := none)
+    (logBlowup : Nat := 2)
+    (autoGroup : Bool := false)
+    (autoGroupMaxMembers : Nat := 24)
+    (groupPlan? : Option (List (String × List String)) := none) : IO Compiled := do
+  let t0 ← IO.monoMsNow
+  let source := l.prepared.environment.source
+  let entries := l.prepared.entries
+  let specialized ← IO.ofExcept (Aiur.Generic.specialize source entries)
+  let inlined ← IO.ofExcept
+    (Aiur.Inlining.prepare specialized.program specialized.inlineNames entries)
+  let program := inlined.program
+  let t1 ← IO.monoMsNow
+  IO.println s!"certified: specialize+inline {t1 - t0}ms (functions {program.functions.length})"
+  let cands := match maxDegree? with
+    | some d => [d]
+    | none => Aiur.Optimized.DegreeBudget.candidateMaxDegrees logBlowup false
+  let mut best : Option (Aiur.Optimized.Artifact F ×
+      Aiur.Optimized.DegreeBudget.SystemBudgetReport) := none
+  for d in cands do
+    let config : Aiur.Optimized.Config := { sched.aiurConfig with maxDegree := d }
+    let s0 ← IO.monoMsNow
+    match Aiur.Trace.compileParallel program entries config with
+    | .error e =>
+      IO.println s!"certified: maxDegree {d}: compile failed: {e} ({(← IO.monoMsNow) - s0}ms)"
+    | .ok artifact =>
+      let rep := Aiur.Optimized.DegreeBudget.budgetAnalysis artifact.system d logBlowup
+      IO.println s!"certified: maxDegree {d}: {budgetLine artifact.system d logBlowup} \
+        ({(← IO.monoMsNow) - s0}ms)"
+      best := match best with
+        | some (a, b) =>
+          if Aiur.Optimized.DegreeBudget.betterReport rep b then some (artifact, rep)
+          else some (a, b)
+        | none => some (artifact, rep)
+  let some (artifact, _) := best
+    | throw (IO.userError "certified: no candidate degree compiled")
+  let chosenMaxDegree := artifact.config.maxDegree
+  let t2 ← IO.monoMsNow
+  let replayTasks ← program.functions.mapM fun func => IO.asTask <| IO.lazyPure fun _ =>
+    Aiur.Trace.replayFunction program artifact.config func (entries.contains func.name)
+  let replays ← replayTasks.mapM fun replay => do IO.ofExcept (← IO.wait replay)
+  let t3 ← IO.monoMsNow
+  IO.println s!"certified: chosen maxDegree {chosenMaxDegree}; replays {t3 - t2}ms"
+  let execution ← IO.ofExcept (l.prepared.exportExecutionFromInlined program inlined.valid.1)
+  let t3b ← IO.monoMsNow
+  IO.println s!"export-exec: {t3b - t3}ms"
+  let chips := artifact.system.chips.map fun c =>
+    (c.name, c.numVars, c.sends.length, c.memory.length)
+  let summary : Schedule.CircuitSummary :=
+    { chips := chips.map fun (name, columns, calls, memory) => { name, columns, calls, memory } }
+  IO.ofExcept (summary.checkBudget sched.budget)
+  let finalGroups ← match groupPlan? with
+    | some plan => pure (sanitizeGroupPlan artifact.entries chips plan)
+    | none => do
+      let chipMetrics ← chipGroupMetricsMapParIO ZMod.val artifact.system.chips
+      let mergedGroups := sched.groups.foldl (init := l.resolvedGroups) fun acc (g, cs) =>
+        cs.foldl (fun acc' c => addToGroup acc' g c) acc
+      let (boundedGroups, pinnedSingles) :=
+        splitOversizedGroups chips mergedGroups autoGroupMaxMembers (chipMetrics := chipMetrics)
+      pure (if autoGroup then buildAutoGroups artifact.entries chips boundedGroups autoGroupMaxMembers
+        (chipMetrics := chipMetrics) (pinnedSingletons := pinnedSingles)
+      else boundedGroups)
+  let physical ← IO.ofExcept (Aiur.Optimized.Physical.prepare artifact)
+  let t4 ← IO.monoMsNow
+  IO.println s!"physical: {t4 - t3b}ms (groups={finalGroups.length})"
+  let (execution, trace) ← Aiur.Trace.exportPreparedPlanTimedIO .narrow modulus ZMod.val
+    program artifact physical execution finalGroups (some replays)
+  let t5 ← IO.monoMsNow
+  let progTask := Task.spawn fun _ => Aiur.Artifact.package execution modulus ZMod.val none
+  let bytes ← IO.ofExcept (match kind with
+    | .program => Aiur.Artifact.package execution modulus ZMod.val (some trace)
+    | .execution => Aiur.Artifact.execution execution modulus ZMod.val (some trace) args [] #[])
+  let programBytes ← IO.ofExcept progTask.get
+  let t6 ← IO.monoMsNow
+  let progDigestTask := Task.spawn fun _ => Ixon.Address.blake3Pure programBytes
+  let digest := Ixon.Address.blake3Pure bytes
+  let programDigest := progDigestTask.get
+  let t7 ← IO.monoMsNow
+  IO.println s!"compile-pkg (certified): specializeInline={t1 - t0}ms, compileCandidates={t2 - t1}ms, \
+    replays={t3 - t2}ms, exportExec={t3b - t3}ms, physical={t4 - t3b}ms, exportPlan={t5 - t4}ms, \
+    package={t6 - t5}ms, blake3={t7 - t6}ms"
   return {
     chips, kind, bytes
     digest
@@ -4166,7 +4311,8 @@ def linkTypedWithGuesses (src : Src.Program) (P : Fir.Program) (i : Nat)
     (compression : CompressionOptions := {})
     (fuelErase : Bool := true)
     (fuelEraseMin : Nat := FuelErase.depthRowBound)
-    (deadFieldErase : Bool := true) : Except String TypedLinkedWithGuesses := do
+    (deadFieldErase : Bool := true)
+    (constFold : Bool := true) : Except String TypedLinkedWithGuesses := do
   let resolvedSched := resolveSchedule src P sched
   let feRes : FuelErase.FuelEraseResult :=
     if fuelErase then FuelErase.runFuelErase src P resolvedSched fuelEraseMin false
@@ -4187,10 +4333,13 @@ def linkTypedWithGuesses (src : Src.Program) (P : Fir.Program) (i : Nat)
   let (PBase, splitFastpathArms) := SplitFastpath.runSplitFastpath PPoly resolvedSched
   let (cert0, shapeAccepted0, shapeDiag) := GuessLower.seedGuessShapesWithDiag src PBase
   let (cert, _) := if shapeAccepted0 then refineUnseenNatFields src PBase cert0 else (cert0, 0)
-  let folded := GuessLower.foldWord64 (GuessLower.foldOversizedNatCmp PBase cert) cert
-  let foldedOk := shapeAccepted0 && Fir.Shape.check folded cert
-  let (PWork, shapeAccepted) :=
-    if foldedOk then (folded, true) else (PBase, shapeAccepted0)
+  let (PWork, shapeAccepted, foldedOk) :=
+    if constFold then
+      let folded := GuessLower.foldWord64 (GuessLower.foldOversizedNatCmp PBase cert) cert
+      let ok := shapeAccepted0 && Fir.Shape.check folded cert
+      if ok then (folded, true, true) else (PBase, shapeAccepted0, false)
+    else
+      (PBase, shapeAccepted0, false)
   let (lowered0, bigNatPlan) ← (BigNatLower.lowerProgramWithBigNat PWork cert resolvedSched).mapError fun e =>
     e ++ diagnoseLargeLit src PWork cert shapeAccepted0 foldedOk e
   let gl := GuessLower.applyGuesses src PWork lowered0
@@ -4259,7 +4408,8 @@ def linkTypedWithGuessesIO (src : Src.Program) (P : Fir.Program) (i : Nat)
     (compression : CompressionOptions := {})
     (fuelErase : Bool := true)
     (fuelEraseMin : Nat := FuelErase.depthRowBound)
-    (deadFieldErase : Bool := true) : IO TypedLinkedWithGuesses := do
+    (deadFieldErase : Bool := true)
+    (constFold : Bool := true) : IO TypedLinkedWithGuesses := do
   let logStage (msg : String) : IO Unit := do
     IO.println msg
     (← IO.getStdout).flush
@@ -4288,10 +4438,13 @@ def linkTypedWithGuessesIO (src : Src.Program) (P : Fir.Program) (i : Nat)
   logStage s!"  stage dead-field+split+poly-spec: {t2 - t1} ms (dead={deadFieldsErased}, split={splitFastpathArms}, polyClones={polyClones})"
   let (cert0, shapeAccepted0, shapeDiag) := GuessLower.seedGuessShapesWithDiag src PBase
   let (cert, unseenNatRefined) := if shapeAccepted0 then refineUnseenNatFields src PBase cert0 else (cert0, 0)
-  let folded := GuessLower.foldWord64 (GuessLower.foldOversizedNatCmp PBase cert) cert
-  let foldedOk := shapeAccepted0 && Fir.Shape.check folded cert
-  let (PWork, shapeAccepted) :=
-    if foldedOk then (folded, true) else (PBase, shapeAccepted0)
+  let (PWork, shapeAccepted, foldedOk) :=
+    if constFold then
+      let folded := GuessLower.foldWord64 (GuessLower.foldOversizedNatCmp PBase cert) cert
+      let ok := shapeAccepted0 && Fir.Shape.check folded cert
+      if ok then (folded, true, true) else (PBase, shapeAccepted0, false)
+    else
+      (PBase, shapeAccepted0, false)
   let t3 ← IO.monoMsNow
   logStage s!"  stage poly-shape+fold: {t3 - t2} ms (accepted={shapeAccepted}, datas={cert.datas.length}, unseenNat={unseenNatRefined})"
   let (lowered0, bigNatPlan) ← IO.ofExcept <|
