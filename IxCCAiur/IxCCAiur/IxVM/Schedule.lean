@@ -308,7 +308,11 @@ attribute [circuit_noinline]
   IxCCAiur.IxVM.ClaimVerify.nestedRuleShapeAssumed
   IxCCAiur.IxVM.ClaimVerify.majorIndInfoCircuit
   IxCCAiur.IxVM.ClaimVerify.buildAssumedRecRules
-  IxCCAiur.IxVM.ClaimVerify.collectOwnedSetCircuitFuel
+  IxCCAiur.IxVM.ClaimVerify.mkOwnedSetItems
+  IxCCAiur.IxVM.ClaimVerify.listAppendOwnedSetItem
+  IxCCAiur.IxVM.ClaimVerify.workItemEnterAddrs
+  IxCCAiur.IxVM.ClaimVerify.preloadIndRefsCircuit
+  IxCCAiur.IxVM.ClaimVerify.collectOwnedSetEnvCircuitFuel
   IxCCAiur.IxVM.ClaimVerify.buildAssumedStandaloneRecCisCircuit
   IxCCAiur.IxVM.ClaimVerify.buildAssumedMutsRecsCisCircuit
   IxCCAiur.IxVM.ClaimVerify.buildAssumedMutsIndCisCircuit
@@ -1083,7 +1087,11 @@ attribute [circuit_group "ixvm_assumed"]
   IxCCAiur.IxVM.ClaimVerify.nestedRuleShapeAssumed
   IxCCAiur.IxVM.ClaimVerify.majorIndInfoCircuit
   IxCCAiur.IxVM.ClaimVerify.buildAssumedRecRules
-  IxCCAiur.IxVM.ClaimVerify.collectOwnedSetCircuitFuel
+  IxCCAiur.IxVM.ClaimVerify.mkOwnedSetItems
+  IxCCAiur.IxVM.ClaimVerify.listAppendOwnedSetItem
+  IxCCAiur.IxVM.ClaimVerify.workItemEnterAddrs
+  IxCCAiur.IxVM.ClaimVerify.preloadIndRefsCircuit
+  IxCCAiur.IxVM.ClaimVerify.collectOwnedSetEnvCircuitFuel
   IxCCAiur.IxVM.ClaimVerify.buildAssumedStandaloneRecCisCircuit
   IxCCAiur.IxVM.ClaimVerify.buildAssumedMutsRecsCisCircuit
   IxCCAiur.IxVM.ClaimVerify.buildIndcRecurKeysTreeCircuit

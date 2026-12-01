@@ -1409,7 +1409,8 @@ impl FinalTrieLocator {
       }
     }
 
-    // Check whether any owned declaration is an inductive block (so
+    // Check whether any owned declaration is an inductive block or standalone
+    // recursor (which promotes its assumed major inductive block to owned, so
     // `checkNativeFast` / `checkModeledFO` runs on temporary overlay tries).
     let has_owned_indc = owned.iter().any(|addr| {
       env
@@ -1417,8 +1418,9 @@ impl FinalTrieLocator {
         .get(addr)
         .and_then(|lazy| lazy.value().get().ok())
         .is_some_and(|c| match &c.info {
+          ConstantInfo::Recr(_) => true,
           ConstantInfo::Muts(ms) => {
-            ms.iter().any(|m| matches!(m, MutConst::Indc(_)))
+            ms.iter().any(|m| matches!(m, MutConst::Indc(_) | MutConst::Recr(_)))
           },
           _ => false,
         })
@@ -1942,7 +1944,9 @@ struct ClosureMeta {
   owner_block: Option<Address>,
   refs: Vec<Address>,
   closure_edges: Vec<Address>,
+  walk_edges: Vec<Address>,
   is_recr_or_has_recr: bool,
+  is_modeled_indc: bool,
   has_prop_struct_indc: bool,
   has_undecided_binders: bool,
   is_unfoldable_defn: bool,
@@ -1957,6 +1961,7 @@ fn extract_meta(
   addr: &Address,
   lazy: &LazyConstant,
   is_model_record: bool,
+  is_modeled_indc: bool,
   want_full_edges: bool,
 ) -> ClosureMeta {
   let owner_block = check_block(addr, lazy).ok();
@@ -1965,7 +1970,9 @@ fn extract_meta(
       owner_block,
       refs: Vec::new(),
       closure_edges: Vec::new(),
+      walk_edges: Vec::new(),
       is_recr_or_has_recr: false,
+      is_modeled_indc,
       has_prop_struct_indc: false,
       has_undecided_binders: false,
       is_unfoldable_defn: false,
@@ -2000,14 +2007,17 @@ fn extract_meta(
   let is_dprj = matches!(&constant.info, ConstantInfo::DPrj(_));
   let is_rprj = matches!(&constant.info, ConstantInfo::RPrj(_));
   let mut closure_edges = Vec::new();
+  let mut walk_edges = Vec::new();
   let (has_nat_lit, has_str_lit) = if want_full_edges || is_model_record {
     ixon::Env::closure_edges(addr, &constant, &mut closure_edges);
+    ixon::shard_claim::walk_edges(&constant, &mut walk_edges);
     const_has_lits(&constant)
   } else {
     (false, false)
   };
   let refs = if closure_edges.is_empty()
     && (is_recr_or_has_recr
+      || is_modeled_indc
       || has_prop_struct_indc
       || has_undecided_binders
       || is_unfoldable_defn)
@@ -2026,7 +2036,9 @@ fn extract_meta(
     owner_block,
     refs,
     closure_edges,
+    walk_edges,
     is_recr_or_has_recr,
+    is_modeled_indc,
     has_prop_struct_indc,
     has_undecided_binders,
     is_unfoldable_defn,
@@ -2043,14 +2055,26 @@ fn lookup_meta(
   addr: &Address,
   want_full_edges: bool,
 ) -> Option<ClosureMeta> {
+  let is_modeled_indc = env
+    .models
+    .payloads
+    .get(addr)
+    .is_some_and(|v| !v.is_empty())
+    || env.models.deps.get(addr).is_some_and(|v| !v.is_empty());
   if let Some(lazy) = env.consts.get(addr) {
-    return Some(extract_meta(addr, lazy.value(), false, want_full_edges));
+    return Some(extract_meta(
+      addr,
+      lazy.value(),
+      false,
+      is_modeled_indc,
+      want_full_edges,
+    ));
   }
   env
     .models
     .records
     .get(addr)
-    .map(|lazy| extract_meta(addr, lazy, true, want_full_edges))
+    .map(|lazy| extract_meta(addr, lazy, true, false, want_full_edges))
 }
 
 /// Pure structural closure of the compiled-demanded constant set `demanded`
@@ -2065,11 +2089,16 @@ pub fn close_compiled_demanded(
   owned: &[Address],
   demanded: &HashSet<[u8; 32]>,
 ) -> HashSet<[u8; 32]> {
+  let asm_set: HashSet<[u8; 32]> = ixon::shard_claim::thin_frontier(env, owned)
+    .into_iter()
+    .map(|a| *a.as_bytes())
+    .collect();
   let mut needed: HashSet<[u8; 32]> =
     HashSet::with_capacity(demanded.len() + owned.len() * 2);
   let mut queue: Vec<[u8; 32]> = Vec::with_capacity(needed.capacity());
   let mut full_ref_roots: HashSet<[u8; 32]> =
     HashSet::with_capacity(owned.len());
+  let mut native_major_roots: HashSet<[u8; 32]> = HashSet::new();
   let mut model_roots: HashSet<[u8; 32]> = HashSet::new();
   let mut ev_roots: HashSet<[u8; 32]> = HashSet::new();
 
@@ -2143,6 +2172,7 @@ pub fn close_compiled_demanded(
         continue;
       };
       let is_full_root = full_ref_roots.contains(&raw);
+      let is_native_major = native_major_roots.contains(&raw);
       let is_ev_root = ev_roots.contains(&raw);
       let is_model_root = model_roots.contains(&raw);
       if (is_full_root || is_model_root || is_ev_root)
@@ -2160,12 +2190,15 @@ pub fn close_compiled_demanded(
           }
         }
       }
-      let Some(meta) =
-        lookup_meta(env, &addr, is_full_root || is_ev_root || is_model_root)
-      else {
+      let Some(meta) = lookup_meta(
+        env,
+        &addr,
+        is_full_root || is_native_major || is_ev_root || is_model_root,
+      ) else {
         continue;
       };
       let is_model = is_model_root || meta.is_model_record;
+      let is_owned_class = is_full_root || is_ev_root || is_model;
       if let Some(block) = meta.owner_block {
         let block_raw = *block.as_bytes();
         if is_ev_root && (meta.is_dprj || meta.is_rprj) {
@@ -2200,17 +2233,23 @@ pub fn close_compiled_demanded(
           push_needed(block_raw, &mut needed, &mut queue);
         }
       }
-      if is_full_root || is_ev_root || is_model {
+      if is_owned_class || is_native_major {
         if (is_full_root || is_model)
           && meta.is_recr_or_has_recr
           && let Some(major_blk) = rec_major_block(env, &addr)
           && const_exists(env, &major_blk)
         {
           let blk_raw = *major_blk.as_bytes();
-          let target_set = if env.models.deps.contains_key(&major_blk) {
+          let is_major_modeled = env.models.deps.contains_key(&major_blk)
+            || env
+              .models
+              .payloads
+              .get(&major_blk)
+              .is_some_and(|v| !v.is_empty());
+          let target_set = if is_major_modeled {
             &mut model_roots
           } else {
-            &mut full_ref_roots
+            &mut native_major_roots
           };
           promote(
             blk_raw,
@@ -2222,7 +2261,17 @@ pub fn close_compiled_demanded(
         }
         for &imp in lit_implicit_roles(meta.has_nat_lit, meta.has_str_lit) {
           if let Some(&imp_raw) = roles.addr_by_role.get(&imp) {
-            push_needed(imp_raw, &mut needed, &mut queue);
+            if is_owned_class && !asm_set.contains(&imp_raw) {
+              promote(
+                imp_raw,
+                &mut full_ref_roots,
+                &mut expanded,
+                &mut needed,
+                &mut queue,
+              );
+            } else {
+              push_needed(imp_raw, &mut needed, &mut queue);
+            }
           }
         }
         let abbrev_depth = if is_ev_root {
@@ -2258,6 +2307,24 @@ pub fn close_compiled_demanded(
             }
           }
         }
+        if is_owned_class {
+          for edge in &meta.walk_edges {
+            if const_exists(env, edge) {
+              let e_raw = *edge.as_bytes();
+              if !asm_set.contains(&e_raw)
+                && !env.models.records.contains_key(edge)
+              {
+                promote(
+                  e_raw,
+                  &mut full_ref_roots,
+                  &mut expanded,
+                  &mut needed,
+                  &mut queue,
+                );
+              }
+            }
+          }
+        }
       } else if meta.has_prop_struct_indc || meta.has_undecided_binders {
         let abbrev_depth = if meta.has_prop_struct_indc { 2 } else { 0 };
         for r in &meta.refs {
@@ -2274,7 +2341,7 @@ pub fn close_compiled_demanded(
             }
           }
         }
-      } else if meta.is_recr_or_has_recr {
+      } else if meta.is_recr_or_has_recr || meta.is_modeled_indc {
         for r in &meta.refs {
           if is_iprj_const(env, r) {
             push_needed(*r.as_bytes(), &mut needed, &mut queue);
@@ -3826,6 +3893,82 @@ mod tests {
     assert!(
       needed.contains(dep_addr.as_bytes()),
       "major inductive block's constructor dep must be retained when its standalone recursor is owned"
+    );
+  }
+
+  #[test]
+  fn owned_v1_impl_dep_outside_frontier_promotes_closure() {
+    use ixon::{Constant, ConstantInfo, DefKind, Definition, Expr, Univ};
+    use std::sync::Arc;
+
+    let env = ixon::Env::default();
+    let owned_lit = Address::from_slice(&[0x31u8; 32]).unwrap();
+    let blob_addr = Address::from_slice(&[0x32u8; 32]).unwrap();
+    let impl_role_addr = Address::from_slice(&[0x33u8; 32]).unwrap();
+    let impl_dep_addr = Address::from_slice(&[0x34u8; 32]).unwrap();
+
+    // `impl_dep_addr`: sub-frontier dep of the `Nat` literal's implicit role constant.
+    env.store_const(
+      impl_dep_addr.clone(),
+      Constant::with_tables(
+        ConstantInfo::Defn(Definition {
+          kind: DefKind::Definition,
+          safety: ix_common::env::DefinitionSafety::Safe,
+          hints: ix_common::env::ReducibilityHints::Regular(1),
+          lvls: 0,
+          typ: Arc::new(Expr::Sort(0)),
+          value: Arc::new(Expr::Sort(0)),
+        }),
+        vec![],
+        vec![],
+        vec![Arc::new(Univ::Zero)],
+      ),
+    );
+    // `impl_role_addr` (bound to Role::Nat, NOT in `owned`, NOT in `thin_frontier`).
+    env.store_const(
+      impl_role_addr.clone(),
+      Constant::with_tables(
+        ConstantInfo::Defn(Definition {
+          kind: DefKind::Definition,
+          safety: ix_common::env::DefinitionSafety::Safe,
+          hints: ix_common::env::ReducibilityHints::Regular(1),
+          lvls: 0,
+          typ: Arc::new(Expr::Ref(0, vec![])),
+          value: Arc::new(Expr::Ref(0, vec![])),
+        }),
+        vec![],
+        vec![impl_dep_addr.clone()],
+        vec![Arc::new(Univ::Zero)],
+      ),
+    );
+    // `owned_lit`: owned constant with a `Nat` literal, referencing only `blob_addr`.
+    env.store_const(
+      owned_lit.clone(),
+      Constant::with_tables(
+        ConstantInfo::Defn(Definition {
+          kind: DefKind::Definition,
+          safety: ix_common::env::DefinitionSafety::Safe,
+          hints: ix_common::env::ReducibilityHints::Regular(1),
+          lvls: 0,
+          typ: Arc::new(Expr::Sort(0)),
+          value: Arc::new(Expr::Nat(0)),
+        }),
+        vec![],
+        vec![blob_addr],
+        vec![Arc::new(Univ::Zero)],
+      ),
+    );
+
+    let mut roles = RoleMaps::default();
+    roles.addr_by_role.insert(Role::Nat, *impl_role_addr.as_bytes());
+    roles.role_by_addr.insert(*impl_role_addr.as_bytes(), Role::Nat);
+
+    let needed =
+      close_compiled_demanded(&env, &roles, &[owned_lit], &HashSet::new());
+    assert!(needed.contains(impl_role_addr.as_bytes()));
+    assert!(
+      needed.contains(impl_dep_addr.as_bytes()),
+      "non-frontier V1 implicit dep is promoted to owned-closure so its walk_edges stay needed"
     );
   }
 }

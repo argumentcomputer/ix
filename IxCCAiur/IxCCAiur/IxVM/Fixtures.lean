@@ -889,6 +889,48 @@ private def sealedEmptyTypeBlk := sealConst emptyTypeBlk
          | _ => false
        | none => false
 
+-- 30g: Order-independent `collectOwnedSetEnv*Fuel` for `CheckEnv` (`V1–V4` + lazy-assumed):
+-- even when an earlier owned constant reaches `subX` (`∉ origOwned ∪ asm`) behind an assumed
+-- frontier node `asmNode ∈ asm` (`fromAssumed = true`), if another owned constant reaches `subX`
+-- via `V1` (`implDeps`), `collectOwnedSetEnvPureFuel` pre-classifies `subX` as OWNED in BOTH
+-- visitation orders (`[asmUser, litUser]` and `[litUser, asmUser]`), so `subX` can never flip
+-- between assumed (Pass 1) and owned (Pass 2) when Channel 8 skips `asmNode`.
+private def natLitRoleIdBytes : ByteList :=
+  byteListAppend (byteListOfNatList [0xE8, 0x03, 4, 1, 0]) <|
+  byteListAppend sealedId.1 (.cons 0 .nil)
+
+private def litOnlyConst : Ixon.Constant :=
+  ⟨.defn ⟨.defn, .safe, {}, 0, .sort 0, .nat 0⟩,
+    #[], #[natOneBlobIxonAddr], #[.zero], #[]⟩
+private def sealedLitOnly := sealConst litOnlyConst
+
+#guard match parseWRoleTableExact natLitRoleIdBytes with
+       | none => false
+       | some rt =>
+         let idW := digestWordsOfByteList sealedId.1
+         let asmW := digestWordsOfByteList sealedAliasId.1
+         let litW := digestWordsOfByteList sealedLitOnly.1
+         let origOwned := addrSetOfDigestList .empty [litW]
+         let asmSet := addrSetOfDigestList .empty [asmW]
+         let store : PureStore :=
+           { blobs := [(natOneBlobAddr, natOneBlobBytes)]
+             consts := [sealedId, sealedAliasId, sealedLitOnly] }
+         match collectOwnedSetEnvPureFuel store (hashWordsOfFn realBlake3) rt true asmSet origOwned
+                 claimWalkFuel [.enter litW true] .empty default with
+         | none => false
+         | some (ownedSet, stPre) =>
+           let stInit : LoadedEnv :=
+             { (default : LoadedEnv) with
+               consts := stPre.consts, blobs := stPre.blobs, recsByMajor := stPre.recsByMajor }
+           let checkOrder (ws : List WorkItem) : Bool :=
+             match collectPureFuel store (hashWordsOfFn realBlake3) rt true true asmSet ownedSet
+                     claimWalkFuel ws .empty stInit with
+             | some st => !addrSetContains st.assumedSet idW && addrSetContains st.assumedSet asmW
+             | none => false
+           addrSetContains ownedSet idW &&
+           checkOrder [.enter asmW false true, .enter litW true false] &&
+           checkOrder [.enter litW true false, .enter asmW false true]
+
 -- Suite 31: Pure `VerifyParams` unified verifier (`IxCCAiur.IxVM.verify`) across ALL 6 claim variants
 -- (`Contains`, `Reveal`, `Check`, `CheckEnv` self-contained & compositional with `Store.absent`,
 -- `Eval`, `Binding` D5 reject), retired Variant 9 reject, tampered digest reject, and `D2′`/`D2`/`V1`!
