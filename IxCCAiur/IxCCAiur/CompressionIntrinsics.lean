@@ -3368,6 +3368,270 @@ theorem demandedAdapterFns_nil (active : List CompressionBinding) (fns : List Fn
     | some b => exact adaptersForFn_nil b f
   rw [hflat]; rfl
 
+private theorem mem_dedupFnsByName_inv :
+    ∀ (seen : List String) (raw : List Fn) (a : Fn),
+      a ∈ dedupFnsByName seen raw → a ∈ raw ∧ a.name ∉ seen
+  | _, [], _, h => by simp [dedupFnsByName] at h
+  | seen, f :: rest, a, h => by
+    unfold dedupFnsByName at h
+    cases hc : seen.contains f.name with
+    | true =>
+      simp only [hc, ↓reduceIte] at h
+      obtain ⟨hm, hns⟩ := mem_dedupFnsByName_inv seen rest a h
+      exact ⟨List.mem_cons_of_mem _ hm, hns⟩
+    | false =>
+      simp only [hc, Bool.false_eq_true, ↓reduceIte] at h
+      rcases List.mem_cons.mp h with rfl | htl
+      · refine ⟨List.mem_cons_self, fun hmem => ?_⟩
+        have : seen.contains a.name = true := List.contains_iff_mem.mpr hmem
+        rw [this] at hc; cases hc
+      · obtain ⟨hm, hns⟩ := mem_dedupFnsByName_inv (f.name :: seen) rest a htl
+        exact ⟨List.mem_cons_of_mem _ hm, fun hmem => hns (List.mem_cons_of_mem _ hmem)⟩
+
+/-- Every adapter synthesized by `demandedAdapterFns` has a name disjoint from every function in `fns`. -/
+theorem mem_demandedAdapterFns_not_mem_fns {enums : List Aiur.Generic.EnumDecl}
+    {active : List CompressionBinding} {fns : List Fn}
+    {objBL : Option WitnessIO.DataByteListDesc} {a : Fn}
+    (ha : a ∈ demandedAdapterFns enums active fns objBL) :
+    ∀ f ∈ fns, a.name ≠ f.name := by
+  unfold demandedAdapterFns at ha
+  intro f hf heq
+  have hns := (mem_dedupFnsByName_inv (fns.map (·.name)) _ a ha).2
+  exact hns (heq ▸ List.mem_map.mpr ⟨f, hf, rfl⟩)
+
+private theorem dataByteListToStreamFnsOf_prefix (s : DataByteListSpec) {a : Fn}
+    (ha : a ∈ dataByteListToStreamFnsOf s) :
+    a.name.toList.take 6 = ['_', 'i', 'x', 'v', 'm', '_'] := by
+  unfold dataByteListToStreamFnsOf at ha
+  split at ha
+  · simp only [List.mem_cons, List.not_mem_nil, or_false] at ha
+    rcases ha with rfl | rfl
+    · simp [WitnessIO.objSpineToStreamFn, WitnessIO.objSpineToStreamName]
+    · cases s.headIsObj <;>
+        simp [WitnessIO.tailObjByteListToStreamFn, WitnessIO.tailObjByteListToStreamName]
+  · split at ha
+    · simp only [List.mem_cons, List.not_mem_nil, or_false] at ha; subst ha
+      simp [WitnessIO.objByteListToStreamFn, WitnessIO.objByteListToStreamName]
+    · simp only [List.mem_cons, List.not_mem_nil, or_false] at ha; subst ha
+      simp [WitnessIO.dataByteListToStreamFn, WitnessIO.dataByteListToStreamName]
+
+private theorem streamToDataByteListFnsOf_prefix (s : DataByteListSpec) {a : Fn}
+    (ha : a ∈ streamToDataByteListFnsOf s) :
+    a.name.toList.take 6 = ['_', 'i', 'x', 'v', 'm', '_'] := by
+  unfold streamToDataByteListFnsOf at ha
+  split at ha
+  · simp only [List.mem_cons, List.not_mem_nil, or_false] at ha
+    rcases ha with rfl | rfl
+    · simp [WitnessIO.streamToObjSpineFn, WitnessIO.streamToObjSpineName]
+    · cases s.headIsObj <;>
+        simp [WitnessIO.streamToTailObjByteListFn, WitnessIO.streamToTailObjByteListName]
+  · split at ha
+    · simp only [List.mem_cons, List.not_mem_nil, or_false] at ha; subst ha
+      simp [WitnessIO.streamToObjByteListFn, WitnessIO.streamToObjByteListName]
+    · simp only [List.mem_cons, List.not_mem_nil, or_false] at ha; subst ha
+      simp [WitnessIO.streamToDataByteListFn, WitnessIO.streamToDataByteListName]
+
+private theorem dataByteListToAddr32FnsOf_prefix (s : DataByteListSpec) {a : Fn}
+    (ha : a ∈ dataByteListToAddr32FnsOf s) :
+    a.name.toList.take 6 = ['_', 'i', 'x', 'v', 'm', '_'] := by
+  unfold dataByteListToAddr32FnsOf at ha
+  split at ha
+  · simp only [List.mem_cons, List.not_mem_nil, or_false] at ha; subst ha
+    cases s.headIsObj <;>
+      simp [WitnessIO.tailObjByteListToAddr32Fn, WitnessIO.tailObjByteListToAddr32Name]
+  · split at ha
+    · simp only [List.mem_cons, List.not_mem_nil, or_false] at ha; subst ha
+      simp [WitnessIO.objByteListToAddr32Fn, WitnessIO.objByteListToAddr32Name]
+    · simp only [List.mem_cons, List.not_mem_nil, or_false] at ha; subst ha
+      simp [WitnessIO.dataByteListToAddr32Fn, WitnessIO.dataByteListToAddr32Name]
+
+private theorem byteListToStreamAdapters_prefix (enums : List Aiur.Generic.EnumDecl)
+    (objBL : Option WitnessIO.DataByteListDesc) (ty : Lower.Ty) {a : Fn}
+    (ha : a ∈ byteListToStreamAdapters enums objBL ty) :
+    a.name.toList.take 6 = ['_', 'i', 'x', 'v', 'm', '_'] := by
+  unfold byteListToStreamAdapters at ha
+  cases hf : findDataByteListSpec enums ty with
+  | some s => rw [hf] at ha; exact dataByteListToStreamFnsOf_prefix s ha
+  | none =>
+    rw [hf] at ha; dsimp only at ha
+    split at ha
+    · cases objBL with
+      | none => simp at ha
+      | some dObj =>
+        simp only [List.mem_cons, List.not_mem_nil, or_false] at ha; subst ha
+        simp [WitnessIO.objSpineToStreamFn, WitnessIO.objSpineToStreamName]
+    · simp at ha
+
+private theorem byteListToAddr32Adapters_prefix (enums : List Aiur.Generic.EnumDecl)
+    (objBL : Option WitnessIO.DataByteListDesc) (ty : Lower.Ty) {a : Fn}
+    (ha : a ∈ byteListToAddr32Adapters enums objBL ty) :
+    a.name.toList.take 6 = ['_', 'i', 'x', 'v', 'm', '_'] := by
+  unfold byteListToAddr32Adapters at ha
+  cases hf : findDataByteListSpec enums ty with
+  | some s => rw [hf] at ha; exact dataByteListToAddr32FnsOf_prefix s ha
+  | none =>
+    rw [hf] at ha; dsimp only at ha
+    split at ha
+    · cases objBL with
+      | none => simp at ha
+      | some dObj =>
+        simp only [List.mem_cons, List.not_mem_nil, or_false] at ha; subst ha
+        simp [WitnessIO.objSpineToAddr32Fn, WitnessIO.objSpineToAddr32Name]
+    · simp at ha
+
+private theorem streamToByteListAdapters_prefix (enums : List Aiur.Generic.EnumDecl)
+    (objBL : Option WitnessIO.DataByteListDesc) (ty : Lower.Ty) {a : Fn}
+    (ha : a ∈ streamToByteListAdapters enums objBL ty) :
+    a.name.toList.take 6 = ['_', 'i', 'x', 'v', 'm', '_'] := by
+  unfold streamToByteListAdapters at ha
+  cases hf : findDataByteListSpec enums ty with
+  | some s => rw [hf] at ha; exact streamToDataByteListFnsOf_prefix s ha
+  | none =>
+    rw [hf] at ha; dsimp only at ha
+    split at ha
+    · cases objBL with
+      | none => simp at ha
+      | some dObj =>
+        simp only [List.mem_cons, List.not_mem_nil, or_false] at ha; subst ha
+        simp [WitnessIO.streamToObjSpineFn, WitnessIO.streamToObjSpineName]
+    · simp at ha
+
+private theorem adaptersForFn_prefix (enums : List Aiur.Generic.EnumDecl)
+    (b : CompressionBinding) (f : Fn) (objBL : Option WitnessIO.DataByteListDesc) {a : Fn}
+    (ha : a ∈ adaptersForFn enums b f objBL) :
+    a.name.toList.take 6 = ['_', 'i', 'x', 'v', 'm', '_'] := by
+  unfold adaptersForFn at ha
+  split at ha
+  · simp at ha
+  · generalize (if b.dropFirstParam then f.params.drop 1 else f.params) = opParams at ha
+    cases hop : b.op with
+    | field _ | goldilocks _ => simp [hop] at ha
+    | blake3 bop =>
+      simp only [hop] at ha
+      cases bop with
+      | compressInit | packDigest => simp at ha
+      | hash =>
+        dsimp only at ha
+        split at ha
+        · split at ha
+          · exact byteListToStreamAdapters_prefix _ _ _ ha
+          · simp at ha
+        · simp at ha
+      | hashWords =>
+        dsimp only at ha
+        split at ha
+        · split at ha
+          · exact byteListToStreamAdapters_prefix _ _ _ ha
+          · simp at ha
+        · simp at ha
+    | witness wop =>
+      simp only [hop] at ha
+      cases wop with
+      | starkReadChannel | starkReadByteStream | kzgReadChannel | kzgSizedChannel
+      | ixvmReadTagWords => simp at ha
+      | ixvmReadClaim | ixvmReadAuthClaim =>
+        dsimp only at ha
+        split at ha
+        · exact streamToByteListAdapters_prefix _ _ _ ha
+        · simp at ha
+      | ixvmReadChannel =>
+        dsimp only at ha
+        split at ha
+        · split at ha
+          · split at ha
+            · exact streamToByteListAdapters_prefix _ _ _ ha
+            · split at ha
+              · rcases List.mem_append.mp ha with h1 | h2
+                · exact byteListToAddr32Adapters_prefix _ _ _ h1
+                · exact streamToByteListAdapters_prefix _ _ _ h2
+              · simp at ha
+          · simp at ha
+        · simp at ha
+      | ixvmReadTag =>
+        dsimp only at ha
+        split at ha
+        · split at ha
+          · exact byteListToAddr32Adapters_prefix _ _ _ ha
+          · simp at ha
+        · simp at ha
+      | ixvmReadStream =>
+        dsimp only at ha
+        split at ha
+        · split at ha
+          · exact streamToByteListAdapters_prefix _ _ _ ha
+          · simp at ha
+        · simp at ha
+      | ixvmReadChannelWords | ixvmReadAuthChannel =>
+        dsimp only at ha
+        split at ha
+        · exact streamToByteListAdapters_prefix _ _ _ ha
+        · simp at ha
+
+/-- Every adapter synthesized by `demandedAdapterFns` has name prefixed by `"_ixvm_"`. -/
+theorem mem_demandedAdapterFns_prefix {enums : List Aiur.Generic.EnumDecl}
+    {active : List CompressionBinding} {fns : List Fn}
+    {objBL : Option WitnessIO.DataByteListDesc} {a : Fn}
+    (ha : a ∈ demandedAdapterFns enums active fns objBL) :
+    a.name.toList.take 6 = ['_', 'i', 'x', 'v', 'm', '_'] := by
+  unfold demandedAdapterFns at ha
+  have hraw := (mem_dedupFnsByName_inv (fns.map (·.name)) _ a ha).1
+  obtain ⟨f, _, hf⟩ := List.mem_flatMap.mp hraw
+  cases hfind : active.find? (·.fnName == f.name) with
+  | none => rw [hfind] at hf; simp at hf
+  | some b => rw [hfind] at hf; exact adaptersForFn_prefix enums b f objBL hf
+
+/-- No `Lower.entryName i` (`"main<i>"`) can ever collide with an adapter synthesized
+by `demandedAdapterFns` (all adapters start with `"_ixvm_"`). -/
+theorem entryName_ne_demandedAdapter {enums : List Aiur.Generic.EnumDecl}
+    {active : List CompressionBinding} {fns : List Fn}
+    {objBL : Option WitnessIO.DataByteListDesc} (i : Nat) {a : Fn}
+    (ha : a ∈ demandedAdapterFns enums active fns objBL) :
+    Lower.qualified a.name ≠ Lower.qualified (Lower.entryName i) := by
+  intro heq
+  have h1 := mem_demandedAdapterFns_prefix ha
+  have hnm : a.name = Lower.entryName i := by
+    have hchars := congrArg String.toList heq
+    simp only [Lower.qualified, Lower.moduleName, String.toList_append] at hchars
+    have htl := List.append_cancel_left hchars
+    exact String.ext_iff.mpr htl
+  rw [hnm] at h1
+  unfold Lower.entryName at h1
+  simp only [String.toList_ofList, List.take_succ_cons] at h1
+  cases h1
+
+/-- For non-enum-dependent compression ops (`.field`, `.goldilocks`, `.blake3` non-hash,
+non-IxVM `.witness`), `compressionOpBody` is completely independent of `enums`, `objBL`,
+and `byteListAsStream`. -/
+theorem compressionOpBody_field_indep (fop : FieldOp) (params : List (String × Lower.Ty))
+    (resultTy : Lower.Ty) (enums : List Aiur.Generic.EnumDecl)
+    (objBL : Option WitnessIO.DataByteListDesc) (bAsS : Bool) :
+    compressionOpBody (.field fop) params resultTy enums objBL bAsS =
+      compressionOpBody (.field fop) params resultTy [] none false := rfl
+
+theorem compressionOpBody_goldilocks_indep (gop : GoldilocksOp) (params : List (String × Lower.Ty))
+    (resultTy : Lower.Ty) (enums : List Aiur.Generic.EnumDecl)
+    (objBL : Option WitnessIO.DataByteListDesc) (bAsS : Bool) :
+    compressionOpBody (.goldilocks gop) params resultTy enums objBL bAsS =
+      compressionOpBody (.goldilocks gop) params resultTy [] none false := rfl
+
+theorem compressionOpBody_blake3_nonHash_indep {bop : Blake3Op}
+    (hneH : bop ≠ .hash) (hneHW : bop ≠ .hashWords)
+    (params : List (String × Lower.Ty)) (resultTy : Lower.Ty)
+    (enums : List Aiur.Generic.EnumDecl) (objBL : Option WitnessIO.DataByteListDesc) (bAsS : Bool) :
+    compressionOpBody (.blake3 bop) params resultTy enums objBL bAsS =
+      compressionOpBody (.blake3 bop) params resultTy [] none false := by
+  cases bop with
+  | hash => exact absurd rfl hneH
+  | hashWords => exact absurd rfl hneHW
+  | compressInit | packDigest => rfl
+
+theorem compressionOpBody_witness_nonIxvm_indep {wop : WitnessOp} (hnotIx : wop.isIxvm = false)
+    (params : List (String × Lower.Ty)) (resultTy : Lower.Ty)
+    (enums : List Aiur.Generic.EnumDecl) (objBL : Option WitnessIO.DataByteListDesc) (bAsS : Bool) :
+    compressionOpBody (.witness wop) params resultTy enums objBL bAsS =
+      compressionOpBody (.witness wop) params resultTy [] none false := by
+  cases wop <;> simp [WitnessOp.isIxvm] at hnotIx <;> rfl
+
 /-- When `cfg.enums = []`, `lowerCompressionOpsCore` appends no adapter functions and
 delegates directly to `lowerCompressionFn` with default arguments. -/
 theorem lowerCompressionOpsCore_nil_enums {cfg : CompressionConfig} (h : cfg.enums = [])
