@@ -37,7 +37,7 @@ open IxCC.Shape (Shape DataDecl)
 open IxCC.Fir.Shape (ShapeCert FunShapes Checked ValOk ValsOk EnvOk)
 open IxCC.AiurBackend.Lower
   (natLimit objQName bytesQName funName entryName entryParamName ctorNameOf
-   qualified qualifyExprF isPlainExpr isPlainExpr_qualifyExprF
+   qualified qualifyExpr qualifyExprF isPlainExpr isPlainExpr_qualifyExprF
    callE vE seqE qualifyName_funName)
 open IxCC.AiurBackend.Schedule (CircuitSchedule)
 open IxCC.AiurBackend.Gadgets (FieldCompatible U64Contracts WorldHasFn)
@@ -444,11 +444,11 @@ theorem blake3_hash_words_bigChipSpec {P : Program} {cert : ShapeCert} {plan : B
             (fun j sh hget => by simpa using hFieldBig j sh hget))
       | true =>
         simp only [hptr, ↓reduceIte] at evNode
-        obtain ⟨_, _, evC, rfl, rfl⟩ := Blake3Spec.evalExpr_store_inv evNode
-        obtain ⟨rfl, rfl⟩ := hNodeEval evC
-        have hat : (h1 ++ [.construct (dataQName dOut) (ctorNameOf idx cOut.key) xs])[h1.length]? =
+        obtain ⟨_, hm, evC, rfl, rfl⟩ := Blake3Spec.evalExpr_store_inv evNode
+        obtain ⟨_, rfl⟩ := hNodeEval evC
+        have hat : (hm ++ [(.construct (dataQName dOut) (ctorNameOf idx cOut.key) xs : SourceValue F)])[hm.length]? =
             some (.construct (dataQName dOut) (ctorNameOf idx cOut.key) xs) := by simp
-        rw [hxsMap] at hat
+        rw [hxsMap] at hat ⊢
         refine ⟨firDigestWords cOut (Aiur.Library.Blake3.hashModel bytes),
           ⟨v0, bytes, rfl, hfb, hnat, rfl, hdig⟩, ?_⟩
         simpa [Value.type] using
@@ -688,10 +688,10 @@ theorem typed_backward_sound_big_bound_bounded {P : Program} {cert : ShapeCert}
     (hbud : BigPtrEqClockBudget P cert sched plan (some B))
     (hBound : plan.isEmpty = false → ∀ g chip, (g, chip) ∈ bindings →
       BigBoundSoundBounded P cert plan world g chip B)
-    (hEmpty : plan.isEmpty = true →
-      bindings = [] ∧ noObjBNHeap h = true ∧ noObjBNVals ws = true)
     {f : FunId} {fd : Fun} (hfun : P.fun? f = some fd) (hsz : f < P.size)
     {vs : List Fir.Val} {ws : List (SourceValue F)} {h h' : Heap F} {r : SourceValue F}
+    (hEmpty : plan.isEmpty = true →
+      bindings = [] ∧ noObjBNHeap h = true ∧ noObjBNVals ws = true)
     (hbtvrs : BTVRs P cert plan (bigFast P cert) h
       (paramBigReps cert plan (bigFast P cert) f fd) vs ws)
     (hvsOk : ValsOk cert dummyEnc (cert.fn f).params vs)
@@ -718,6 +718,8 @@ theorem typed_backward_sound_big_bound {P : Program} {cert : ShapeCert}
     (hbc : bigCoreProgram P cert plan = true)
     (hBoundBig : plan.isEmpty = false → ∀ g chip, (g, chip) ∈ bindings →
       BigBoundSound P cert plan world g chip)
+    {f : FunId} {fd : Fun} (hfun : P.fun? f = some fd) (hsz : f < P.size)
+    {vs : List Fir.Val} {ws : List (SourceValue F)} {h h' : Heap F} {r : SourceValue F}
     (hBoundEmpty : plan.isEmpty = true →
       exportParamsOk P cert = true ∧
       noObjBNHeap h = true ∧ noObjBNVals ws = true ∧
@@ -725,8 +727,6 @@ theorem typed_backward_sound_big_bound {P : Program} {cert : ShapeCert}
       (∀ nm args ts locs body, isUserFunSymbol nm = false →
         world.prepare nm args = .ok (ts, locs, body) →
         exprCallsSatisfy (fun c => isUserFunSymbol c = false) ts body))
-    {f : FunId} {fd : Fun} (hfun : P.fun? f = some fd) (hsz : f < P.size)
-    {vs : List Fir.Val} {ws : List (SourceValue F)} {h h' : Heap F} {r : SourceValue F}
     (hbtvrs : BTVRs P cert plan (bigFast P cert) h
       (paramBigReps cert plan (bigFast P cert) f fd) vs ws)
     (hvsOk : ValsOk cert dummyEnc (cert.fn f).params vs)
