@@ -23,6 +23,7 @@ import IxCCAiur.DeadFieldErase
 import IxCCAiur.SplitFastpath
 import IxCCAiur.PolyFunSpecialize
 import IxCCAiur.FirPassCompose
+import IxCCAiur.InlineFuseCheck
 import IxCCAiur.PtrEqReflect
 import IxCCAiur.IxVM.Soundness
 
@@ -1980,6 +1981,16 @@ info: 'IxCC.AiurBackend.FirPassCompose.firChain_of_runs' depends on axioms: [pro
 info: 'IxCC.AiurBackend.FirPassCompose.typed_backward_sound_firChain' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in #print axioms FirPassCompose.typed_backward_sound_firChain
+
+/--
+info: 'IxCC.AiurBackend.InlineFuseProof.checkInlineFuseSideCond_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms InlineFuseProof.checkInlineFuseSideCond_sound
+
+/--
+info: 'IxCC.AiurBackend.InlineFuseProof.inlineFuse_backward_checked' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms InlineFuseProof.inlineFuse_backward_checked
 
 /--
 info: 'IxCC.AiurBackend.WitnessIO.ixvmIo_read_info_words_sound' depends on axioms: [propext, Classical.choice, Quot.sound]

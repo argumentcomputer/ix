@@ -899,11 +899,13 @@ theorem noLetShadowB_sound :
   | _, .tuple _, h | _, .array _, h | _, .construct _ _ _ _, h | _, .constructAs _ _ _ _, h
   | _, .record _ _, h | _, .update _ _, h | _, .builtin _ _, h | _, .call _ _ _, h => by
     simp only [noLetShadowB] at h
-    exact noLetShadowListB_sound h
+    have hxs := noLetShadowListB_sound h
+    exact hxs
   | _, .repeat _ _, h | _, .index _ _, h | _, .slice _ _ _, h | _, .member _ _, h
   | _, .project _ _, h | _, .store _, h | _, .load _, h | _, .hint _ _ _, h | _, .neg _, h => by
     simp only [noLetShadowB] at h
-    exact noLetShadowB_sound h
+    have hx := noLetShadowB_sound h
+    exact hx
   | _, .binary _ _ _, h => by
     simp only [noLetShadowB, Bool.and_eq_true, decide_eq_true_eq] at h
     obtain ⟨hd, hl, hr⟩ := h
