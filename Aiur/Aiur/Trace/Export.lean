@@ -1357,11 +1357,41 @@ private def serializeVectorizedTraceSection [Field F] [DecidableEq F] (encoding 
       listP vplan.base.groups fun p => putGroup encode p.checked.layout
     list vplan.entries fun e => putVectorizedEntry e.orig.name e.lanes
 
-/-- Trace section exporter with opt-in certified horizontal vectorization (`K ∈ {2, 4}`).
+/-- Return `true` when `c` is explicitly requested in `vectorize` or when
+`autoVectorize = some vcfg` selects horizontal vectorization (`K ≥ 2`) for `c`
+with strictly lower Multi-STARK v6 FFT cost than the 1-member `C2` lookup-compaction
+group `layout`. Lets horizontal vectorization beat 1-member `C2` compaction instead
+of trapping vectorizable narrow/medium singletons inside `plan.groups`. -/
+private def singletonVecBeatsC2 [Field F] [DecidableEq F]
+    (c : Circuit.Chip F) (layout : Grouping.Layout F)
+    (entries : List String) (callableId : String → Nat)
+    (explicitVecNames : Std.HashSet String)
+    (autoVectorize : Option Vectorize.VectorizeConfig)
+    (rowCounts : String → Option Nat)
+    (enablesAlreadyChecked : Bool := false) : Bool :=
+  if explicitVecNames.contains c.name then
+    true
+  else
+    match autoVectorize with
+    | none => false
+    | some vcfg =>
+        let dec := Vectorize.selectChipLanes vcfg callableId c
+          (entries.contains c.name) (rowCounts c.name) enablesAlreadyChecked
+        if dec.chosenLanes < 2 then
+          false
+        else
+          let (s2C2, qC2) := Grouping.layoutRetuneShape layout
+          let evalRows := (rowCounts c.name).getD vcfg.defaultEvalRows
+          let c2Fft := Vectorize.circuitFftCost (layout.width + 1) s2C2 qC2
+            (Vectorize.paddedHeight evalRows) vcfg.logBlowup vcfg.extDegree
+          decide (dec.vecFft < c2Fft)
+
+/-- Trace section exporter with opt-in certified horizontal vectorization (`K ∈ {2, 4, 8, 16}`).
 * When `vectorize` is non-empty, certifies the explicit `(chipName, lanes)` overlay.
 * Otherwise, when `autoVectorize = some vcfg`, runs `Vectorize.selectVectorizePlan` over
-  ungrouped single chips (enforcing `main_width ≤ 30`, GPU quotient slot cap `< 195`,
-  quotient-degree preservation, and strict FFT reduction).
+  ungrouped single chips (enforcing `main_width ≤ vcfg.maxNarrowMainWidth`, GPU quotient slot
+  cap `< 195`, quotient-degree safety, Protocol v6 wire limits, and strict FFT reduction),
+  yielding 1-member `C2` lookup-compaction groups whenever vectorization wins on FFT cost.
 * When no chips are vectorized, emits the exact byte-identical `planVersion = 3` trace section.
 * Otherwise, emits `planVersionVectorized = 4` after checking `VectorizedPlan.checkValid`,
   `Grouping.checkPlanCertificate`, `exportSafetyOk`, and Protocol v6 `u16` width bounds. -/
@@ -1385,6 +1415,8 @@ def exportTraceSectionWithVectorize [Field F] [DecidableEq F] (encoding : FieldE
   let id := fun name => match callableMap[name]? with
     | some idx => pure idx
     | none => throw s!"unknown grouped callable {name}"
+  let explicitVecNames : Std.HashSet String :=
+    vectorize.foldl (init := {}) fun s (nm, _) => s.insert (physical.representative nm)
   let mut used : List String := []
   let mut selected : List (String × List (Circuit.Chip F)) := []
   for (name, names) in groups do
@@ -1404,7 +1436,9 @@ def exportTraceSectionWithVectorize [Field F] [DecidableEq F] (encoding : FieldE
     let res ← Grouping.compile name id chips (maxDegree := artifact.config.maxDegree)
     match chips with
     | [c] =>
-      if singletonC2Profitable c res.layout then
+      if singletonC2Profitable c res.layout &&
+          !singletonVecBeatsC2 c res.layout artifact.entries callableId
+            explicitVecNames autoVectorize rowCounts false then
         return some (⟨[c], res⟩ : Grouping.Packed F id)
       else
         return none
@@ -1481,6 +1515,8 @@ def exportPreparedPlanTimedWithVectorizeIO [Field F] [DecidableEq F] (encoding :
   let id := fun name => match callableMap[name]? with
     | some idx => pure idx
     | none => throw s!"unknown grouped callable {name}"
+  let explicitVecNames : Std.HashSet String :=
+    vectorize.foldl (init := {}) fun s (nm, _) => s.insert (physical.representative nm)
   let mut used : List String := []
   let mut selected : List (String × List (Circuit.Chip F)) := []
   for (name, names) in groups do
@@ -1502,29 +1538,37 @@ def exportPreparedPlanTimedWithVectorizeIO [Field F] [DecidableEq F] (encoding :
       let gs ← IO.monoMsNow
       let res ← IO.ofExcept (Grouping.compile name id chips (maxDegree := artifact.config.maxDegree))
       let ge ← IO.monoMsNow
-      let kept : Option (Grouping.Packed F id) := match chips with
+      let (kept, yieldedToVec) : Option (Grouping.Packed F id) × Bool := match chips with
         | [c] =>
-          if singletonC2Profitable c res.layout then some ⟨[c], res⟩
-          else none
-        | cs => some ⟨cs, res⟩
-      pure (kept, name, chips.length, ge - gs)
+          if singletonC2Profitable c res.layout then
+            if singletonVecBeatsC2 c res.layout artifact.entries callableId
+                explicitVecNames autoVectorize rowCounts false then
+              (none, true)
+            else
+              (some ⟨[c], res⟩, false)
+          else (none, false)
+        | cs => (some ⟨cs, res⟩, false)
+      pure (kept, yieldedToVec, name, chips.length, ge - gs)
   let mut packed : List (Grouping.Packed F id) := []
   let mut keptSingles : Nat := 0
+  let mut c2Yielded : Nat := 0
   let mut maxGrpMs : Nat := 0
   let mut maxGrpDesc : String := "none"
   for task in groupTasks do
-    let (p?, gname, gsz, gms) ← match ← IO.wait task with
+    let (p?, yielded, gname, gsz, gms) ← match ← IO.wait task with
       | .ok v => pure v
       | .error err => throw err
     if let some p := p? then
       packed := packed ++ [p]
       if gsz == 1 then keptSingles := keptSingles + 1
+    else if yielded then
+      c2Yielded := c2Yielded + 1
     if gms > maxGrpMs then
       maxGrpMs := gms
       maxGrpDesc := s!"{gname}({gsz}m,{gms}ms)"
   let t3 ← IO.monoMsNow
   IO.println s!"export-plan[group]: {t3 - t2}ms (n={selected.length}, kept={packed.length}, \
-    c2Singles={keptSingles}, slowest={maxGrpDesc})"
+    c2Singles={keptSingles}, c2YieldedToVec={c2Yielded}, slowest={maxGrpDesc})"
   let plan ← IO.ofExcept (Grouping.preparePlan system id packed)
   let t4 ← IO.monoMsNow
   unless Grouping.checkPlanCertificate system plan.singles plan.groups do
@@ -1619,19 +1663,24 @@ def exportPreparedPlanTimedWithVectorizeIO [Field F] [DecidableEq F] (encoding :
         exported.bytecode cfg system vplan replays)
       pure (tr, vplan.entries.map fun e => (e.orig.name, e.lanes))
   let t8 ← IO.monoMsNow
+  let k16Count := (appliedSpecs.filter fun (_, k) => k == 16).length
+  let k8Count := (appliedSpecs.filter fun (_, k) => k == 8).length
   let k4Count := (appliedSpecs.filter fun (_, k) => k == 4).length
   let k2Count := (appliedSpecs.filter fun (_, k) => k == 2).length
   let modeLabel :=
     if !vectorize.isEmpty then "explicit"
     else match autoVectorize with
       | some vcfg =>
-          match vcfg.slotMode with
-          | .pinned => s!"auto(pinned,maxW={vcfg.maxNarrowMainWidth},maxSlots={vcfg.maxSlotCount})"
-          | .streamedZeros => s!"auto(streamed-zeros,maxW={vcfg.maxNarrowMainWidth},maxSlots={vcfg.maxSlotCount})"
-          | .streamed => s!"auto(streamed,maxW={vcfg.maxNarrowMainWidth},maxSlots={vcfg.maxSlotCount})"
+          let maxK := vcfg.candidateLanes.foldl max 1
+          let slotStr := match vcfg.slotMode with
+            | .pinned => "pinned"
+            | .streamedZeros => "streamed-zeros"
+            | .streamed => "streamed"
+          s!"auto({slotStr},maxK={maxK},maxW={vcfg.maxNarrowMainWidth},maxTotW={vcfg.maxTotalMainWidth},maxSlots={vcfg.maxSlotCount})"
       | none => "off"
   IO.println s!"export-plan[vectorize]: {t7b - t7}ms ({modeLabel}, selected={appliedSpecs.length}/{plan.singles.length} \
-    [K4={k4Count}, K2={k2Count}], planVersion={if appliedSpecs.isEmpty then planVersion else planVersionVectorized})"
+    [K16={k16Count}, K8={k8Count}, K4={k4Count}, K2={k2Count}], c2Yielded={c2Yielded}, \
+    planVersion={if appliedSpecs.isEmpty then planVersion else planVersionVectorized})"
   let chosenDecs := decisions.filter fun d => decide (d.chosenLanes ≥ 2)
   unless chosenDecs.isEmpty do
     let sample := (chosenDecs.take 8).map fun d =>

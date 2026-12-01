@@ -117,7 +117,12 @@ structure VectorizeOptions where
   auto : Bool := false
   slotMode : Aiur.Optimized.Vectorize.VectorizeSlotMode := .pinned
   maxNarrowMainWidth : Nat := 30
+  maxLanes : Nat := 4
+  maxTotalMainWidth : Nat := 256
   maxSlotCount : Nat := 194
+  minLogicalRows : Nat := 1024
+  ungroupNarrow : Bool := false
+  profileRows : List (String × Nat) := []
   explicit : List (String × Nat) := []
   deriving BEq, Repr, Inhabited
 
@@ -128,8 +133,37 @@ def VectorizeOptions.toConfig (v : VectorizeOptions) (logBlowup : Nat) :
     Aiur.Optimized.Vectorize.VectorizeConfig :=
   { slotMode := v.slotMode
     maxNarrowMainWidth := v.maxNarrowMainWidth
+    candidateLanes := Aiur.Optimized.Vectorize.candidateLanesForMax v.maxLanes
+    maxTotalMainWidth := v.maxTotalMainWidth
     maxSlotCount := v.maxSlotCount
+    minLogicalRows := v.minLogicalRows
     logBlowup := logBlowup }
+
+def VectorizeOptions.rowCountFn (v : VectorizeOptions) : String → Option Nat :=
+  if v.profileRows.isEmpty then
+    fun _ => none
+  else
+    let m : Std.HashMap String Nat :=
+      v.profileRows.foldl (init := {}) fun acc (nm, n) => acc.insert nm n
+    fun nm => m[nm]?
+
+/-- Non-entry chips kept ungrouped as `plan.singles` when `--vec-ungroup-narrow`
+is active alongside `--auto-vectorize`, so hot narrow chips get horizontally
+vectorized (`K ∈ {2, 4, 8, 16}`) instead of absorbed into multi-function groups. -/
+def VectorizeOptions.ungroupedSingletons (v : VectorizeOptions)
+    (entries : List String) (chips : List (String × Nat × Nat × Nat)) :
+    Std.HashSet String :=
+  if !v.ungroupNarrow || !v.auto || !v.explicit.isEmpty then {}
+  else
+    let entrySet : Std.HashSet String := entries.foldl (init := {}) fun s e => s.insert e
+    let rc := v.rowCountFn
+    chips.foldl (init := {}) fun s (nm, cols, _, _) =>
+      if entrySet.contains nm || decide (cols + 2 > v.maxNarrowMainWidth) then s
+      else
+        let hotOk := match rc nm with
+          | some n => decide (n ≥ v.minLogicalRows)
+          | none => true
+        if hotOk then s.insert nm else s
 
 /-- Extract Ixon addresses carrying an explicit `@[circuit_intrinsic "..."]`
 directive so ANF inlining preserves their function boundaries for `FieldLower`. -/
@@ -3908,7 +3942,8 @@ def sanitizeGroupPlan (entries : List String)
     (maxGroupLookups : Nat := 512)
     (ptreqFastGroup : List String := [])
     (chipMaxDeg : Std.HashMap String Nat := {})
-    (maxMemberConstraintDeg : Nat := 5) : List (String × List String) :=
+    (maxMemberConstraintDeg : Nat := 5)
+    (excludeChips : Std.HashSet String := {}) : List (String × List String) :=
   let chipInfo : Std.HashMap String (Nat × Nat) :=
     chips.foldl (init := {}) fun m (nm, cols, calls, mem) => m.insert nm (cols, calls + mem)
   let entrySet : Std.HashSet String :=
@@ -3921,7 +3956,8 @@ def sanitizeGroupPlan (entries : List String)
       if usedNames.contains gName then (acc, usedChips, usedNames)
       else
         let (keptRev, usedChips') := ms.foldl (init := (([] : List String), usedChips)) fun (kAcc, u) nm =>
-          if chipInfo.contains nm && !entrySet.contains nm && !u.contains nm && degOk nm then
+          if chipInfo.contains nm && !entrySet.contains nm && !excludeChips.contains nm &&
+              !u.contains nm && degOk nm then
             (nm :: kAcc, u.insert nm)
           else (kAcc, u)
         let kept := keptRev.reverse
@@ -3944,7 +3980,8 @@ def sanitizeGroupPlan (entries : List String)
   -- so external group plans never dissolve narrow 1-cmp wrappers into standalone circuits.
   let (leftoverPtreqRev, usedChipsPtreq) :=
     ptreqFastGroup.foldl (init := (([] : List String), usedChips0)) fun (kAcc, u) nm =>
-      if chipInfo.contains nm && !entrySet.contains nm && !u.contains nm && degOk nm then
+      if chipInfo.contains nm && !entrySet.contains nm && !excludeChips.contains nm &&
+          !u.contains nm && degOk nm then
         (nm :: kAcc, u.insert nm)
       else (kAcc, u)
   let leftoverPtreq := leftoverPtreqRev.reverse
@@ -3960,7 +3997,8 @@ def sanitizeGroupPlan (entries : List String)
     (init := (groupsRev, usedNames, (0 : Nat)))
     fun (acc, uNames, idx) (nm, cols, calls, mem) =>
       let lk := calls + mem
-      if nm.startsWith "Prog::" && !entrySet.contains nm && !usedChips.contains nm && degOk nm &&
+      if nm.startsWith "Prog::" && !entrySet.contains nm && !excludeChips.contains nm &&
+          !usedChips.contains nm && degOk nm &&
           lk ≥ 2 && cols ≤ maxColsPerMember && lk ≤ maxGroupLookups then
         let candName := s!"Prog::c2_plan_{idx}"
         if !chipInfo.contains candName && !uNames.contains candName then
@@ -3994,18 +4032,29 @@ def compileTypedPackage (l : TypedLinked)
     { chips := chips.map fun (name, columns, calls, memory) => { name, columns, calls, memory } }
   summary.checkBudget sched.budget
   let maxPlanDeg := if artifact.config.maxDegree ≥ 5 then 5 else 3
+  let vecPinned := vectorize.ungroupedSingletons artifact.entries chips
   let finalGroups := match groupPlan? with
     | some plan =>
       sanitizeGroupPlan artifact.entries chips plan
         (ptreqFastGroup := ptreqFastMembers l.resolvedGroups)
         (chipMaxDeg := chipMaxDegMapOf artifact.system.chips)
         (maxMemberConstraintDeg := maxPlanDeg)
+        (excludeChips := vecPinned)
     | none =>
       let chipMetrics := chipGroupMetricsMapOf ZMod.val artifact.system.chips
-      let mergedGroups := sched.groups.foldl (init := l.resolvedGroups) fun acc (g, cs) =>
+      let mergedGroups0 := sched.groups.foldl (init := l.resolvedGroups) fun acc (g, cs) =>
         cs.foldl (fun acc' c => addToGroup acc' g c) acc
-      let (boundedGroups, pinnedSingles) := splitOversizedGroups chips mergedGroups autoGroupMaxMembers
+      let mergedGroups :=
+        if vecPinned.isEmpty then mergedGroups0
+        else mergedGroups0.filterMap fun (g, cs) =>
+          let cs' := cs.filter fun c => !vecPinned.contains c
+          if cs'.isEmpty then none else some (g, cs')
+      let (boundedGroups, pinnedSingles0) := splitOversizedGroups chips mergedGroups autoGroupMaxMembers
         (chipMetrics := chipMetrics) (maxMemberConstraintDeg := maxPlanDeg)
+      let pinnedSingles :=
+        if vecPinned.isEmpty then pinnedSingles0
+        else chips.foldl (init := pinnedSingles0) fun s (nm, _, _, _) =>
+          if vecPinned.contains nm then s.insert nm else s
       if autoGroup then buildAutoGroups artifact.entries chips boundedGroups autoGroupMaxMembers
         (chipMetrics := chipMetrics) (pinnedSingletons := pinnedSingles)
         (maxMemberConstraintDeg := maxPlanDeg)
@@ -4019,7 +4068,7 @@ def compileTypedPackage (l : TypedLinked)
         else none
       let (ex, tr, decs) ← Aiur.Trace.exportPreparedPlanWithVectorize .narrow modulus ZMod.val
         cp.program artifact physical execution finalGroups vectorize.explicit autoCfg?
-        (replays := some replays)
+        (rowCounts := vectorize.rowCountFn) (replays := some replays)
       let specs :=
         if !vectorize.explicit.isEmpty then
           vectorize.explicit.map fun (nm, k) => (physical.representative nm, k)
@@ -4090,6 +4139,7 @@ def compileTypedPackageIO (l : TypedLinked)
     { chips := chips.map fun (name, columns, calls, memory) => { name, columns, calls, memory } }
   IO.ofExcept (summary.checkBudget sched.budget)
   let maxPlanDeg := if artifact.config.maxDegree ≥ 5 then 5 else 3
+  let vecPinned := vectorize.ungroupedSingletons artifact.entries chips
   let finalGroups ← match groupPlan? with
     | some plan => do
       let maxDegMap := chipMaxDegMapOf artifact.system.chips
@@ -4104,13 +4154,23 @@ def compileTypedPackageIO (l : TypedLinked)
       pure (sanitizeGroupPlan artifact.entries chips plan
         (ptreqFastGroup := ptreqFastMembers l.resolvedGroups)
         (chipMaxDeg := maxDegMap)
-        (maxMemberConstraintDeg := maxPlanDeg))
+        (maxMemberConstraintDeg := maxPlanDeg)
+        (excludeChips := vecPinned))
     | none => do
       let chipMetrics ← chipGroupMetricsMapParIO ZMod.val artifact.system.chips
-      let mergedGroups := sched.groups.foldl (init := l.resolvedGroups) fun acc (g, cs) =>
+      let mergedGroups0 := sched.groups.foldl (init := l.resolvedGroups) fun acc (g, cs) =>
         cs.foldl (fun acc' c => addToGroup acc' g c) acc
-      let (boundedGroups, pinnedSingles) := splitOversizedGroups chips mergedGroups autoGroupMaxMembers
+      let mergedGroups :=
+        if vecPinned.isEmpty then mergedGroups0
+        else mergedGroups0.filterMap fun (g, cs) =>
+          let cs' := cs.filter fun c => !vecPinned.contains c
+          if cs'.isEmpty then none else some (g, cs')
+      let (boundedGroups, pinnedSingles0) := splitOversizedGroups chips mergedGroups autoGroupMaxMembers
         (chipMetrics := chipMetrics) (maxMemberConstraintDeg := maxPlanDeg)
+      let pinnedSingles :=
+        if vecPinned.isEmpty then pinnedSingles0
+        else chips.foldl (init := pinnedSingles0) fun s (nm, _, _, _) =>
+          if vecPinned.contains nm then s.insert nm else s
       pure (if autoGroup then buildAutoGroups artifact.entries chips boundedGroups autoGroupMaxMembers
         (chipMetrics := chipMetrics) (pinnedSingletons := pinnedSingles)
         (maxMemberConstraintDeg := maxPlanDeg)
@@ -4126,7 +4186,7 @@ def compileTypedPackageIO (l : TypedLinked)
         else none
       let (ex, tr, _, specs) ← Aiur.Trace.exportPreparedPlanTimedWithVectorizeIO .narrow modulus ZMod.val
         cp.program artifact physical execution finalGroups vectorize.explicit autoCfg?
-        (replays := some replays)
+        (rowCounts := vectorize.rowCountFn) (replays := some replays)
       pure (ex, tr, specs)
     else
       let (ex, tr) ← Aiur.Trace.exportPreparedPlanTimedIO .narrow modulus ZMod.val
@@ -4218,18 +4278,29 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
       { chips := chips.map fun (name, columns, calls, memory) => { name, columns, calls, memory } }
     IO.ofExcept (summary.checkBudget sched.budget)
     let maxPlanDeg := if artifact.config.maxDegree ≥ 5 then 5 else 3
+    let vecPinned := vectorize.ungroupedSingletons artifact.entries chips
     let finalGroups ← match groupPlan? with
       | some plan =>
         pure (sanitizeGroupPlan artifact.entries chips plan
           (ptreqFastGroup := ptreqFastMembers l.resolvedGroups)
           (chipMaxDeg := chipMaxDegMapOf artifact.system.chips)
-          (maxMemberConstraintDeg := maxPlanDeg))
+          (maxMemberConstraintDeg := maxPlanDeg)
+          (excludeChips := vecPinned))
       | none => do
         let chipMetrics ← chipGroupMetricsMapParIO ZMod.val artifact.system.chips
-        let mergedGroups := sched.groups.foldl (init := l.resolvedGroups) fun acc (g, cs) =>
+        let mergedGroups0 := sched.groups.foldl (init := l.resolvedGroups) fun acc (g, cs) =>
           cs.foldl (fun acc' c => addToGroup acc' g c) acc
-        let (boundedGroups, pinnedSingles) := splitOversizedGroups chips mergedGroups autoGroupMaxMembers
+        let mergedGroups :=
+          if vecPinned.isEmpty then mergedGroups0
+          else mergedGroups0.filterMap fun (g, cs) =>
+            let cs' := cs.filter fun c => !vecPinned.contains c
+            if cs'.isEmpty then none else some (g, cs')
+        let (boundedGroups, pinnedSingles0) := splitOversizedGroups chips mergedGroups autoGroupMaxMembers
           (chipMetrics := chipMetrics) (maxMemberConstraintDeg := maxPlanDeg)
+        let pinnedSingles :=
+          if vecPinned.isEmpty then pinnedSingles0
+          else chips.foldl (init := pinnedSingles0) fun s (nm, _, _, _) =>
+            if vecPinned.contains nm then s.insert nm else s
         pure (if autoGroup then buildAutoGroups artifact.entries chips boundedGroups autoGroupMaxMembers
           (chipMetrics := chipMetrics) (pinnedSingletons := pinnedSingles)
           (maxMemberConstraintDeg := maxPlanDeg)
@@ -4245,7 +4316,7 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
           else none
         let (ex, tr, _, specs) ← Aiur.Trace.exportPreparedPlanTimedWithVectorizeIO .narrow modulus ZMod.val
           program artifact physical execution finalGroups vectorize.explicit autoCfg?
-          (replays := some replays)
+          (rowCounts := vectorize.rowCountFn) (replays := some replays)
         pure (ex, tr, specs)
       else
         let (ex, tr) ← Aiur.Trace.exportPreparedPlanTimedIO .narrow modulus ZMod.val
