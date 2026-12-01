@@ -1779,7 +1779,7 @@ theorem k3_modeled_members_default_caps_no_table {J : Judgements md}
     | ctorInfo _ nP nF =>
       rcases k3_modeled_members_default_caps_no_table hrest c hc with hmem | hprop
       · rcases List.mem_cons.mp hmem with rfl | hold
-        · exact Or.inr ⟨fun _ _ h => nomatch h, fun _ h => nomatch h⟩
+        · exact Or.inr ⟨(fun _ _ h => nomatch h), fun _ h => nomatch h⟩
         · exact Or.inl hold
       · exact Or.inr hprop
     | _ => exact nomatch hrest

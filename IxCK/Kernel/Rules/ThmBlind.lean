@@ -75,8 +75,8 @@ def ConstantInfo.isThm : ConstantInfo md → Bool
 theorem ConstantInfo.isThm_false_iff {c : ConstantInfo md} :
     c.isThm = false ↔ ∀ cv v, c ≠ .thmInfo cv v := by
   cases c with
-  | thmInfo cv v => exact ⟨fun h => nomatch h, fun h => absurd rfl (h cv v)⟩
-  | _ => exact ⟨fun _ _ _ h => nomatch h, fun _ => rfl⟩
+  | thmInfo cv v => exact ⟨(fun h => nomatch h), fun h => absurd rfl (h cv v)⟩
+  | _ => exact ⟨(fun _ _ _ h => nomatch h), fun _ => rfl⟩
 
 theorem ConstantInfo.eraseThmVal_of_nonThm {c : ConstantInfo md}
     (h : ∀ cv v, c ≠ .thmInfo cv v) : c.eraseThmVal = c := by
