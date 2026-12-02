@@ -2350,8 +2350,8 @@ theorem declRunJ_preserves_natOpGuardInv {env env₂ : Env md} {d : Declaration 
     NatOpGuardInv env₂ := by
   have hext : EnvExt env env₂ := declRunJ_envExt_routes hrun
   cases d with
-  | defnDecl cv _ _ =>
-    obtain ⟨_, _, _, _, rfl, hnat, hdm⟩ := hrun
+  | defnDecl cv _ hint =>
+    obtain ⟨type', value', _, _, rfl, hnat, hdm⟩ := hrun
     intro c hc hst
     by_cases hceq : cv.name = c
     · subst hceq
@@ -2363,10 +2363,14 @@ theorem declRunJ_preserves_natOpGuardInv {env env₂ : Env md} {d : Declaration 
         exact hdiv.1.1.1.1
     · have hst0 : natOpStored env c = true := by
         unfold natOpStored at hst ⊢
-        rw [Env.find?_cons] at hst
-        split at hst
-        · next heq => exact absurd heq hceq
-        · exact hst
+        have hfEq : Env.find? ⟨.defnInfo ⟨cv.name, cv.levelParams, type'⟩ value' hint :: env.consts⟩ c =
+            env.find? c := by
+          rw [Env.find?_cons]
+          split
+          · next heq => exact absurd heq hceq
+          · rfl
+        rw [hfEq] at hst
+        exact hst
       exact natOpGuard_ext hext (hnop c hc hst0)
   | thmDecl _ _ =>
     obtain ⟨_, _, _, _, _, rfl⟩ := hrun
