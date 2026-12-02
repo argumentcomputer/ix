@@ -185,18 +185,37 @@ impl<B: Backend> Item<B> {
 }
 
 enum Event<S> {
-  ExecutionStarted { executor: usize, work: Work },
-  Prepared { executor: usize, work: Work, record_bytes: usize, secs: f64 },
+  ExecutionStarted {
+    executor: usize,
+    work: Work,
+  },
+  Prepared {
+    executor: usize,
+    work: Work,
+    record_bytes: usize,
+    secs: f64,
+  },
   PrepAvailable,
-  PrepFailed { executor: usize, work: Work, failure: PrepareFailure, secs: f64 },
-  Proving { worker: usize, work: Work },
+  PrepFailed {
+    executor: usize,
+    work: Work,
+    failure: PrepareFailure,
+    secs: f64,
+  },
+  Proving {
+    worker: usize,
+    work: Work,
+  },
   Proven {
     worker: usize,
     work: Work,
     result: Result<Arc<S>, String>,
     secs: f64,
   },
-  RootProven { worker: usize, result: Result<String, String> },
+  RootProven {
+    worker: usize,
+    result: Result<String, String>,
+  },
 }
 
 type BackendEvent<B> = Event<BackendSlot<B>>;
@@ -781,8 +800,8 @@ pub fn run<B: Backend>(
       .shards
       .iter()
       .map(|shard| {
-        let pred = u64::try_from(claim_prediction(shard).bytes)
-          .unwrap_or(u64::MAX);
+        let pred =
+          u64::try_from(claim_prediction(shard).bytes).unwrap_or(u64::MAX);
         let cost = if pred > 0 { pred } else { shard.own_size.max(1) };
         (shard.id, cost)
       })
@@ -1121,9 +1140,9 @@ fn parse_reshape_top_tree_levels(
     {
       Ok(None)
     },
-    Some(value) => value.parse::<usize>().map(Some).map_err(|_| {
+    Some(value) => value.parse::<usize>().map(Some).map_err(|error| {
       format!(
-        "{RESHAPE_TOP_TREE_LEVELS_ENV} must be a non-negative integer or 'off', got {value:?}"
+        "{RESHAPE_TOP_TREE_LEVELS_ENV} must be a non-negative integer or 'off', got {value:?}: {error}"
       )
     }),
   }
