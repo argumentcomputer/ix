@@ -774,10 +774,10 @@ theorem runCertifiedKernelTrie_leafSchedule (V : Type w) [SetTheory V]
       simp only [Bool.false_eq_true, ↓reduceIte] at hchk
       change (match checkDeclsTrieFinalLoop claimKernelFuel pre ev
           (mkFinalEnv (mkFinalTrie planned) 0, 0, Env.empty) ds with
-        | .error _ => .error ()
-        | .ok (ctx', limit', env') =>
-          if Nat.beq limit' (0 + planned.length) then .ok (ctx', env')
-          else .error ()) = .ok res0 at hchk
+        | SilentM.error _ => SilentM.error ()
+        | SilentM.ok (ctx', limit', env') =>
+          if Nat.beq limit' (0 + planned.length) then SilentM.ok (ctx', env')
+          else SilentM.error ()) = (SilentM.ok res0 : SilentM .anon (FinalEnv .anon × Env .anon)) at hchk
       cases hl : checkDeclsTrieFinalLoop claimKernelFuel pre ev
           (mkFinalEnv (mkFinalTrie planned) 0, 0, Env.empty) ds with
       | error _ => rw [hl] at hchk; exact nomatch hchk
@@ -810,7 +810,7 @@ theorem runCertifiedKernelTrie_leafSchedule (V : Type w) [SetTheory V]
           intro k
           rw [ht']
           exact finalFind?_eq_env_find?_of_bound hag' hlimEq k
-        · simp only [hlim, ↓reduceIte] at hchk
+        · simp only [hlim] at hchk
           exact nomatch hchk
 
 /-! ## Section 4: Concrete Seed Storage in the Glued Environment `X'` -/
@@ -979,17 +979,17 @@ theorem seedsStored_to_glued {rt : WRoleTable} {hashWordsFn : ByteList → Diges
         cases hlk : constTrieLookup st.consts s with
         | none => rw [hlk] at ha; exact nomatch ha
         | some lc =>
-          rw [hlk] at ha
+          rw [hlk] at ha; dsimp only at ha
           refine ⟨lc, hlk, ?_⟩
           cases hci : lc.c.info with
           | muts ms =>
-            rw [hci] at ha
+            rw [hci] at ha; dsimp only at ha
             cases ms with
             | nil => exact nomatch ha
             | cons m rs =>
               exact ⟨List.cons_ne_nil m rs, seedMutsStored_spec hEq ha⟩
           | defn _ | recr _ | axio _ | quot _ | cPrj _ _ _ | rPrj _ _ | iPrj _ _ | dPrj _ _ =>
-            rw [hci] at ha
+            rw [hci] at ha; dsimp only at ha
             rw [← hEq]
             exact ha
       · exact seedsStored_to_glued hEq hx h s hrest
@@ -1210,7 +1210,7 @@ theorem recPositivityFO_ne_ordinary {T : Key .anon} {lps : List LevelParam} {nP 
     simp only [exprMentionsConstFO, Bool.or_eq_true] at hm
     by_cases hd : exprMentionsConstFO T d = true
     · simp only [hd, ↓reduceIte]; intro h; exact nomatch h
-    · simp only [hd, ↓reduceIte]
+    · simp only [hd]
       rcases hm with h1 | h2
       · exact absurd h1 hd
       · exact recPositivityFO_ne_ordinary b (k + 1) h2
@@ -1278,6 +1278,15 @@ private theorem recCtorKindsAcc_anyUnsup_acc (T : Key .anon) (lps : List LevelPa
     unfold recCtorKindsAcc
     exact recCtorKindsAcc_anyUnsup_acc T lps nP nIdx cty cbs n _ (kindListAnyUnsup_cons_of_tail _ h)
 
+private def recCtorStepKind (T : Key .anon) (lps : List LevelParam) (nP nIdx : Nat)
+    (cty : Expr .anon) (cbs : List (Expr .anon × BinderMeta)) (i : Nat) : RecFieldKind :=
+  match recFieldKindFO T lps nP nIdx i (cbs.getD (nP + i) default).1 with
+  | .recursive => if structUsedLaterFO cty nP i then .unsupported else .recursive
+  | .reflexive => if structUsedLaterFO cty nP i then .unsupported else .reflexive
+  | .ordinary => .ordinary
+  | .negative => .negative
+  | .unsupported => .unsupported
+
 private theorem recCtorKindsAcc_isRec_iff (T : Key .anon) (lps : List LevelParam) (nP nIdx : Nat)
     (cty : Expr .anon) (cbs : List (Expr .anon × BinderMeta)) :
     ∀ (n : Nat) (acc : List RecFieldKind),
@@ -1288,15 +1297,10 @@ private theorem recCtorKindsAcc_isRec_iff (T : Key .anon) (lps : List LevelParam
   | 0, acc, _, _ => by
     simp [recCtorKindsAcc]
   | n + 1, acc, hneg, hunsup => by
-    unfold recCtorKindsAcc at hneg hunsup ⊢
-    dsimp only at hneg hunsup ⊢
-    generalize hkDef :
-      (match recFieldKindFO T lps nP nIdx n (cbs.getD (nP + n) default).1 with
-       | RecFieldKind.recursive => if structUsedLaterFO cty nP n then RecFieldKind.unsupported else RecFieldKind.recursive
-       | RecFieldKind.reflexive => if structUsedLaterFO cty nP n then RecFieldKind.unsupported else RecFieldKind.reflexive
-       | RecFieldKind.ordinary => RecFieldKind.ordinary
-       | RecFieldKind.negative => RecFieldKind.negative
-       | RecFieldKind.unsupported => RecFieldKind.unsupported) = k at hneg hunsup ⊢
+    have hstepEq : recCtorKindsAcc T lps nP nIdx cty cbs (n + 1) acc =
+        recCtorKindsAcc T lps nP nIdx cty cbs n (recCtorStepKind T lps nP nIdx cty cbs n :: acc) := rfl
+    rw [hstepEq] at hneg hunsup ⊢
+    generalize hkDef : recCtorStepKind T lps nP nIdx cty cbs n = k at hneg hunsup ⊢
     have hkNeg : kindListAnyNeg (k :: acc) = false := by
       cases h : kindListAnyNeg (k :: acc) with
       | false => rfl
@@ -1315,6 +1319,7 @@ private theorem recCtorKindsAcc_isRec_iff (T : Key .anon) (lps : List LevelParam
       intro heq; subst heq; simp [kindListAnyUnsup] at hkUnsup
     have hkRec : (k = .recursive ∨ k = .reflexive) ↔
         exprMentionsConstFO T (cbs.getD (nP + n) default).1 = true := by
+      unfold recCtorStepKind at hkDef
       have hrf := recFieldKindFO_eq_ordinary_iff (T := T) (lps := lps) (nP := nP) (nIdx := nIdx)
         (o := n) (cbs.getD (nP + n) default).1
       cases hfk : recFieldKindFO T lps nP nIdx n (cbs.getD (nP + n) default).1 with
@@ -1337,7 +1342,7 @@ private theorem recCtorKindsAcc_isRec_iff (T : Key .anon) (lps : List LevelParam
         by_cases hu : structUsedLaterFO cty nP n = true
         · simp only [hu, ↓reduceIte] at hkDef
           exact absurd hkDef.symm hneUnsup
-        · simp only [hu, ↓reduceIte] at hkDef
+        · simp only [hu] at hkDef
           rw [← hkDef, hmT]; simp
       | reflexive =>
         have hmT : exprMentionsConstFO T (cbs.getD (nP + n) default).1 = true := by
@@ -1348,7 +1353,7 @@ private theorem recCtorKindsAcc_isRec_iff (T : Key .anon) (lps : List LevelParam
         by_cases hu : structUsedLaterFO cty nP n = true
         · simp only [hu, ↓reduceIte] at hkDef
           exact absurd hkDef.symm hneUnsup
-        · simp only [hu, ↓reduceIte] at hkDef
+        · simp only [hu] at hkDef
           rw [← hkDef, hmT]; simp
     have hkList : kindListIsRec (k :: acc) = true ↔
         (k = .recursive ∨ k = .reflexive) ∨ kindListIsRec acc = true := by
@@ -1450,10 +1455,10 @@ theorem ctorFieldMentionsConst_eq_nativeIsRec
     dsimp only [mapRecCtorKinds] at hcls
     by_cases hneg : kindsAnyNeg [ks] = true
     · simp only [hneg, ↓reduceIte] at hcls; exact nomatch hcls
-    · simp only [hneg, ↓reduceIte] at hcls
+    · simp only [hneg] at hcls
       by_cases hunsup : kindsAnyUnsup [ks] = true
       · simp only [hunsup, ↓reduceIte] at hcls; exact nomatch hcls
-      · simp only [hunsup, ↓reduceIte] at hcls
+      · simp only [hunsup] at hcls
         obtain rfl := SilentM.ok.inj hcls
         have hnegF : kindListAnyNeg ks = false := by
           cases h : kindListAnyNeg ks with
@@ -1477,7 +1482,7 @@ theorem ctorFieldMentionsConst_eq_nativeIsRec
             rw [recCtorKindsAcc_isRec_iff T lps nP nIdx cvC.type p.1 nF [] hnegF hunsupF,
               stripPisFO_params_fields T nP nF hsp]
             simp [kindListIsRec]
-          · simp only [hnoM, ↓reduceIte] at hrc
+          · simp only [hnoM] at hrc
             obtain rfl := Option.some.inj hrc
             cases nF with
             | zero =>
@@ -1621,7 +1626,6 @@ theorem buildAssumedMutsIndCis_singleInd_default_caps_no_table
             · exact hm
           dsimp only [buildAssumedMutsIndCis.buildInds] at hb
           rw [hmod] at hb
-          dsimp only at hb
           cases hb
           intro ci hci
           rw [listReverseConstInfo, listReverseConstInfoAux_mem] at hci
@@ -1692,7 +1696,7 @@ theorem buildAssumedRecRules_native_eq_sumRulesIdx
       (Nat.succ.inj h1) (Nat.succ.inj h2)
       (fun i c' rr' rhs' hc' hrr' hrhs' => by
         have hstep := hall (i + 1) c' rr' rhs' hc' hrr' hrhs'
-        rwa [Nat.succ_add, ← Nat.add_succ] at hstep)
+        rwa [Nat.add_succ, ← Nat.succ_add] at hstep)
     rw [hrest]
     dsimp only
     rw [hnf, hBits]

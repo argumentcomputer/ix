@@ -249,7 +249,7 @@ theorem roleTable_eq_or_hashedCollision {pool : List ByteArray}
           cases hc : checkWRoleTable rt with
           | false => rw [hc] at h1; exact nomatch h1
           | true =>
-            rw [hc] at h1 h2
+            rw [hc] at h1 h2; dsimp only at h1 h2
             exact (Option.some.inj h1).symm.trans (Option.some.inj h2)
       · right
         exact ⟨byteArrayOfByteList bs₁, hsub₁ _ (mem_paramsHashedBytes_roles hmem1),
@@ -338,10 +338,10 @@ theorem runCertifiedKernelTrie_envModelT_facts (V : Type w) [SetTheory V]
       simp only [Bool.false_eq_true, ↓reduceIte] at hchk
       change (match checkDeclsTrieFinalLoop claimKernelFuel pre ev
           (mkFinalEnv (mkFinalTrie planned) 0, 0, Env.empty) ds with
-        | .error _ => .error ()
-        | .ok (ctx', limit', env') =>
-          if Nat.beq limit' (0 + planned.length) then .ok (ctx', env')
-          else .error ()) = .ok res0 at hchk
+        | SilentM.error _ => SilentM.error ()
+        | SilentM.ok (ctx', limit', env') =>
+          if Nat.beq limit' (0 + planned.length) then SilentM.ok (ctx', env')
+          else SilentM.error ()) = (SilentM.ok res0 : SilentM .anon (FinalEnv .anon × Env .anon)) at hchk
       cases hl : checkDeclsTrieFinalLoop claimKernelFuel pre ev
           (mkFinalEnv (mkFinalTrie planned) 0, 0, Env.empty) ds with
       | error _ => rw [hl] at hchk; exact nomatch hchk
@@ -369,7 +369,7 @@ theorem runCertifiedKernelTrie_envModelT_facts (V : Type w) [SetTheory V]
             fun k => ?_⟩
           rw [ht']
           exact finalFind?_eq_env_find?_of_bound hag' hlimEq k
-        · simp only [hlim, ↓reduceIte] at hchk
+        · simp only [hlim] at hchk
           exact nomatch hchk
 
 /-- Extracted semantic witness of an accepted `Binding` leaf verification at binding hash `b`. -/
@@ -562,75 +562,32 @@ private theorem prepareCheckStore_extract {s : Store} {validator : Nat} {payload
                   cases hHas : (parseOptAddrWords (parseAddrWords (parseClaimContext payload).rest).rest).hasAddr with
                   | false =>
                     rw [hHas] at hp; dsimp only at hp
-                    cases hInAsm : addrSetContains (addrSetOfDigestWordsList .empty .nil)
-                        (parseAddrWords (parseClaimContext payload).rest).addr with
-                    | true => rw [hInAsm] at hp; exact nomatch hp
-                    | false =>
-                      rw [hInAsm] at hp; dsimp only at hp
-                      cases hCol : collectStoreFuel s rt false false
-                          (addrSetOfDigestWordsList .empty .nil) .empty claimWalkFuel
-                          [.enter (parseAddrWords (parseClaimContext payload).rest).addr false false]
-                          .empty { (default : LoadedEnv) with consts := default, blobs := default, recsByMajor := default } with
-                      | none => rw [hCol] at hp; exact nomatch hp
-                      | some st1 =>
-                        rw [hCol] at hp; dsimp only at hp
-                        cases hInSt : addrSetContains st1.assumedSet
-                            (parseAddrWords (parseClaimContext payload).rest).addr with
-                        | true => rw [hInSt] at hp; exact nomatch hp
-                        | false =>
-                          rw [hInSt] at hp; dsimp only at hp
-                          cases hbd : buildDeclsFromLoaded rt blake3PureWords st1 with
-                          | none => rw [hbd] at hp; exact nomatch hp
-                          | some bRes =>
-                            obtain ⟨ds, ev, preOk⟩ := bRes
-                            rw [hbd] at hp; cases hp
-                            exact ⟨rfl, rfl, hrt, rfl, hbd⟩
+                    split at hp
+                    · exact nomatch hp
+                    · split at hp
+                      · exact nomatch hp
+                      · dsimp only at hp
+                        split at hp
+                        · exact nomatch hp
+                        · split at hp
+                          · exact nomatch hp
+                          · cases hp
+                            exact ⟨rfl, rfl, hrt, rfl, ‹buildDeclsFromLoaded _ _ _ = some _›⟩
                   | true =>
                     rw [hHas] at hp; dsimp only at hp
-                    cases hAsmOk : (loadAssumptionTreeStore s
-                        (parseOptAddrWords (parseAddrWords (parseClaimContext payload).rest).rest).addr).ok with
-                    | false => rw [hAsmOk] at hp; exact nomatch hp
-                    | true =>
-                      rw [hAsmOk] at hp; dsimp only at hp
-                      cases hInAsm : addrSetContains
-                          (addrSetOfDigestWordsList .empty (loadAssumptionTreeStore s
-                            (parseOptAddrWords (parseAddrWords (parseClaimContext payload).rest).rest).addr).leaves)
-                          (parseAddrWords (parseClaimContext payload).rest).addr with
-                      | true => rw [hInAsm] at hp; exact nomatch hp
-                      | false =>
-                        rw [hInAsm] at hp; dsimp only at hp
-                        cases hPrep : collectOwnedSetEnvStoreFuel s rt false
-                            (addrSetOfDigestWordsList .empty (loadAssumptionTreeStore s
-                              (parseOptAddrWords (parseAddrWords (parseClaimContext payload).rest).rest).addr).leaves)
-                            .empty claimWalkFuel
-                            [.enter (parseAddrWords (parseClaimContext payload).rest).addr false]
-                            .empty default with
-                        | none => rw [hPrep] at hp; exact nomatch hp
-                        | some prepRes =>
-                          obtain ⟨ownedSet, stPre⟩ := prepRes
-                          rw [hPrep] at hp; dsimp only at hp
-                          cases hCol : collectStoreFuel s rt true false
-                              (addrSetOfDigestWordsList .empty (loadAssumptionTreeStore s
-                                (parseOptAddrWords (parseAddrWords (parseClaimContext payload).rest).rest).addr).leaves)
-                              ownedSet claimWalkFuel
-                              [.enter (parseAddrWords (parseClaimContext payload).rest).addr false false]
-                              .empty { (default : LoadedEnv) with consts := stPre.consts, blobs := stPre.blobs, recsByMajor := stPre.recsByMajor } with
-                          | none => rw [hCol] at hp; exact nomatch hp
-                          | some st1 =>
-                            rw [hCol] at hp; dsimp only at hp
-                            cases hProm : promoteAssumedModeledLoopStore s rt false .empty
-                                [(parseAddrWords (parseClaimContext payload).rest).addr] 8
-                                (addrSetOfDigestWordsList .empty (loadAssumptionTreeStore s
-                                  (parseOptAddrWords (parseAddrWords (parseClaimContext payload).rest).rest).addr).leaves)
-                                ownedSet .empty stPre st1 with
-                            | none => rw [hProm] at hp; exact nomatch hp
-                            | some st =>
-                              rw [hProm] at hp; dsimp only at hp
-                              cases hInSt : addrSetContains st.assumedSet
-                                  (parseAddrWords (parseClaimContext payload).rest).addr with
-                              | true => rw [hInSt] at hp; exact nomatch hp
-                              | false =>
-                                rw [hInSt] at hp; cases hp
+                    split at hp
+                    · exact nomatch hp
+                    · split at hp
+                      · exact nomatch hp
+                      · split at hp
+                        · exact nomatch hp
+                        · split at hp
+                          · exact nomatch hp
+                          · split at hp
+                            · exact nomatch hp
+                            · split at hp
+                              · exact nomatch hp
+                              · cases hp
                                 exact ⟨rfl, rfl, hrt, rfl⟩
 
 private theorem prepareCheckEnvStore_extract {s : Store} {validator : Nat} {payload : ByteList}
@@ -698,77 +655,32 @@ private theorem prepareCheckEnvStore_extract {s : Store} {validator : Nat} {payl
                       cases hHas : (parseOptAddrWords (parseAddrWords (parseClaimContext payload).rest).rest).hasAddr with
                       | false =>
                         rw [hHas] at hp; dsimp only at hp
-                        cases hInAsm : anyDigestInSet (addrSetOfDigestWordsList .empty .nil)
-                            (digestWordsListToList (.cons hd tl)) with
-                        | true => rw [hInAsm] at hp; exact nomatch hp
-                        | false =>
-                          rw [hInAsm] at hp; dsimp only at hp
-                          cases hCol : collectStoreFuel s rt false false
-                              (addrSetOfDigestWordsList .empty .nil)
-                              (addrSetOfDigestWordsList .empty (.cons hd tl)) claimWalkFuel
-                              (mkWorkItems false (digestWordsListToList (.cons hd tl)))
-                              .empty { (default : LoadedEnv) with consts := default, blobs := default, recsByMajor := default } with
-                          | none => rw [hCol] at hp; exact nomatch hp
-                          | some st1 =>
-                            rw [hCol] at hp; dsimp only at hp
-                            cases hInSt : anyDigestInSet st1.assumedSet
-                                (digestWordsListToList (.cons hd tl)) with
-                            | true => rw [hInSt] at hp; exact nomatch hp
-                            | false =>
-                              rw [hInSt] at hp; dsimp only at hp
-                              cases hbd : buildDeclsFromLoaded rt blake3PureWords st1 with
-                              | none => rw [hbd] at hp; exact nomatch hp
-                              | some bRes =>
-                                obtain ⟨ds, ev, preOk⟩ := bRes
-                                rw [hbd] at hp; cases hp
-                                exact ⟨rfl, rfl, rfl, hd, tl, rfl, hrt, rfl, hbd⟩
+                        split at hp
+                        · exact nomatch hp
+                        · split at hp
+                          · exact nomatch hp
+                          · dsimp only at hp
+                            split at hp
+                            · exact nomatch hp
+                            · split at hp
+                              · exact nomatch hp
+                              · cases hp
+                                exact ⟨rfl, rfl, rfl, hd, tl, rfl, hrt, rfl, ‹buildDeclsFromLoaded _ _ _ = some _›⟩
                       | true =>
                         rw [hHas] at hp; dsimp only at hp
-                        cases hAsmOk : (loadAssumptionTreeStore s
-                            (parseOptAddrWords (parseAddrWords (parseClaimContext payload).rest).rest).addr).ok with
-                        | false => rw [hAsmOk] at hp; exact nomatch hp
-                        | true =>
-                          rw [hAsmOk] at hp; dsimp only at hp
-                          cases hInAsm : anyDigestInSet
-                              (addrSetOfDigestWordsList .empty (loadAssumptionTreeStore s
-                                (parseOptAddrWords (parseAddrWords (parseClaimContext payload).rest).rest).addr).leaves)
-                              (digestWordsListToList (.cons hd tl)) with
-                          | true => rw [hInAsm] at hp; exact nomatch hp
-                          | false =>
-                            rw [hInAsm] at hp; dsimp only at hp
-                            cases hPrep : collectOwnedSetEnvStoreFuel s rt true
-                                (addrSetOfDigestWordsList .empty (loadAssumptionTreeStore s
-                                  (parseOptAddrWords (parseAddrWords (parseClaimContext payload).rest).rest).addr).leaves)
-                                (addrSetOfDigestWordsList .empty (.cons hd tl)) claimWalkFuel
-                                (mkOwnedSetItems true (digestWordsListToList (.cons hd tl)))
-                                .empty default with
-                            | none => rw [hPrep] at hp; exact nomatch hp
-                            | some prepRes =>
-                              obtain ⟨ownedSet, stPre⟩ := prepRes
-                              rw [hPrep] at hp; dsimp only at hp
-                              cases hCol : collectStoreFuel s rt true true
-                                  (addrSetOfDigestWordsList .empty (loadAssumptionTreeStore s
-                                    (parseOptAddrWords (parseAddrWords (parseClaimContext payload).rest).rest).addr).leaves)
-                                  ownedSet claimWalkFuel
-                                  (mkWorkItems true (digestWordsListToList (.cons hd tl)))
-                                  .empty { (default : LoadedEnv) with consts := stPre.consts, blobs := stPre.blobs, recsByMajor := stPre.recsByMajor } with
-                              | none => rw [hCol] at hp; exact nomatch hp
-                              | some st1 =>
-                                rw [hCol] at hp; dsimp only at hp
-                                cases hProm : promoteAssumedModeledLoopStore s rt true
-                                    (addrSetOfDigestWordsList .empty (.cons hd tl))
-                                    (digestWordsListToList (.cons hd tl)) 8
-                                    (addrSetOfDigestWordsList .empty (loadAssumptionTreeStore s
-                                      (parseOptAddrWords (parseAddrWords (parseClaimContext payload).rest).rest).addr).leaves)
-                                    ownedSet .empty stPre st1 with
-                                | none => rw [hProm] at hp; exact nomatch hp
-                                | some st =>
-                                  rw [hProm] at hp; dsimp only at hp
-                                  cases hInSt : anyDigestInSet st.assumedSet
-                                      (digestWordsListToList (.cons hd tl)) with
-                                  | true => rw [hInSt] at hp; exact nomatch hp
-                                  | false =>
-                                    rw [hInSt] at hp; cases hp
+                        split at hp
+                        · exact nomatch hp
+                        · split at hp
+                          · exact nomatch hp
+                          · split at hp
+                            · exact nomatch hp
+                            · split at hp
+                              · exact nomatch hp
+                              · split at hp
+                                · exact nomatch hp
+                                · split at hp
+                                  · exact nomatch hp
+                                  · cases hp
                                     exact ⟨rfl, rfl, rfl, hd, tl, rfl, hrt, rfl⟩
 
 /-- **Unpack an accepted `IxCCAiur.IxVM.verify s.params d_s = 1` on any in-scope `Check` or
@@ -898,6 +810,7 @@ theorem verifyShard_unpack {pool : List ByteArray} {b : Address} {s : ShardLeafI
             unfold shardSeedsOf
             dsimp only
             rw [hrok, hrl]
+            rfl
           cases prep with
           | selfContained rt st seeds ds ev preOk =>
             dsimp only at hVer hbr
@@ -958,7 +871,7 @@ theorem LeafScheduleFrom.liftToPartitionFrom {n : Nat} {X₀ : Env .anon} (k : F
       funext j
       by_cases hjk : j = k
       · simp only [hjk, ↓reduceIte]
-      · simp only [hjk, ↓reduceIte]
+      · simp only [hjk]
     rw [hfun]
     exact hpart
   | @step e1 X1 e2 X2 _ hstep ih =>
@@ -1134,9 +1047,10 @@ private theorem glueShards_prefix (V : Type w) [SetTheory V]
         hCol | ⟨rtk, stk, seedsk, resk, hrtk, hSeedsSk, hExecSk⟩
       · exact Or.inl hCol
       · rcases roleTable_eq_or_hashedCollision hokSk hPart.bindOk hpSkSub hpBindSub
-            hrtk hBindW.1 with rfl | hCol
-        · have hGlueK : ShardGluesOnto V rtk stk Xk :=
-            hCoh rtk stB dsB evB preB resB hBindW kFin Xk leafSts leafSeeds
+            hrtk hBindW.1 with hrteq | hCol
+        · rw [hrteq] at hExecSk
+          have hGlueK : ShardGluesOnto V rtB stk Xk :=
+            hCoh rtB stB dsB evB preB resB hBindW kFin Xk leafSts leafSeeds
               hExtB hMk hBindSeeds hPrevSeeds stk seedsk resk hSeedsSk hExecSk
           obtain ⟨Xk', hXX', hMk', hxResk, hSeedsK, hLeafSched⟩ :=
             shardExec_glue_step V hMk hExecSk hGlueK
@@ -1152,13 +1066,13 @@ private theorem glueShards_prefix (V : Type w) [SetTheory V]
           refine Or.inr ⟨Xk', leafSts', leafSeeds', leafEnvs',
             hExtB.trans hXX', hMk', hLeafSched'.liftToPartitionFrom kFin hSched, ?_, ?_, ?_, ?_⟩
           · intro j hj
-            have hne : j ≠ kFin := fun heq => by subst heq; omega
-            simp only [leafEnvs', hne, ↓reduceIte]
+            have hne : j ≠ kFin := fun heq => by subst heq; dsimp only [kFin] at hj; omega
+            simp only [leafEnvs', hne]
             exact hEmptyTail j (Nat.le_of_succ_le hj)
           · intro j
             by_cases hjk : j = kFin
             · simp only [leafEnvs', hjk, ↓reduceIte]; exact hxResk
-            · simp only [leafEnvs', hjk, ↓reduceIte]
+            · simp only [leafEnvs', hjk]
               exact (hLeafExt j).trans (EnvExtThmBlind.of_envExt hXX')
           · intro s hs
             exact (hBindSeeds s hs).weaken hXX'
@@ -1170,7 +1084,7 @@ private theorem glueShards_prefix (V : Type w) [SetTheory V]
             · have hlt : j.1 < k := by
                 have hneVal : j.1 ≠ k := fun heq => hjk (Fin.ext heq)
                 omega
-              simp only [leafSts', leafSeeds', hjk, ↓reduceIte]
+              simp only [leafSts', leafSeeds', hjk]
               obtain ⟨hSm, hCov⟩ := hPrevSeeds j hlt
               exact ⟨hSm, fun a ha => (hCov a ha).weaken hXX'⟩
         · exact Or.inl hCol
@@ -1281,11 +1195,12 @@ theorem gluePartition_discharges_coherence (V : Type w) [SetTheory V]
       let j0 : Fin shards.length := ⟨0, hpos⟩
       obtain ⟨hSm0, hCov0⟩ := hSeeds j0
       have hNonEmptySeeds : leafSeeds j0 ≠ [] := by
+        dsimp only [j0] at hSm0
         cases hcl : (shards[0]'hpos).claim with
         | check _ _ _ =>
           rw [hcl] at hSm0
           unfold shardSeedsOf at hSm0
-          obtain rfl := Option.some.inj hSm0
+          rw [← Option.some.inj hSm0]
           exact List.cons_ne_nil _ _
         | checkEnv _ root _ =>
           rw [hcl] at hSm0
@@ -1294,12 +1209,12 @@ theorem gluePartition_discharges_coherence (V : Type w) [SetTheory V]
           cases hok : (loadAssumptionTreeStore (shards[0]'hpos).params.index (digestWordsOfAddress root)).ok with
           | false => rw [hok] at hSm0; exact nomatch hSm0
           | true =>
-            rw [hok] at hSm0
+            rw [hok] at hSm0; dsimp only at hSm0
             cases hlv : (loadAssumptionTreeStore (shards[0]'hpos).params.index (digestWordsOfAddress root)).leaves with
             | nil => rw [hlv] at hSm0; exact nomatch hSm0
             | cons _ _ =>
-              rw [hlv] at hSm0
-              obtain rfl := Option.some.inj hSm0
+              rw [hlv] at hSm0; dsimp only at hSm0
+              rw [← Option.some.inj hSm0]
               exact List.cons_ne_nil _ _
         | eval _ _ _ _ | reveal _ _ _ | contains _ _ | catalog _ | binding _ _ | compile _ =>
           rw [hcl] at hSm0; exact nomatch hSm0
