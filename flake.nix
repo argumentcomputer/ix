@@ -88,6 +88,7 @@
             ./contracts/groth16/src/IxGroth16Verifier.sol
             ./contracts/plonk/src/PlonkVerifier.sol
             ./contracts/plonk/testdata/bls12-381/Bls12381PlonkVerifier.sol
+            ./tools/formal-aiur.keys
           ];
           # Rust format, host-admission and kernel-boundary tests include
           # immutable fixtures that cleanCargoSource does not retain by extension.
