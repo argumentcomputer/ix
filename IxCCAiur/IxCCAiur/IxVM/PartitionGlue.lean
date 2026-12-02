@@ -358,8 +358,8 @@ theorem runCertifiedKernelTrie_envModelT_facts (V : Type w) [SetTheory V]
           have hnlaEnd : NoLateAux (mkFinalEnv (mkFinalTrie planned) 0).trie limit' :=
             NoLateAux.of_bound (fun _ _ _ hf => hlimEq ▸ mkFinalTrie_bound planned hf)
           obtain ⟨ht', _, _, hag', hcaps', _, _, _, hM'⟩ :=
-            checkDeclsTrieFinalLoop_envModelT hinv hag0 hnlaEnd hcaps0
-              RecCtorsResolved.empty (PrimEnableValid.empty PrimEnable.none) EnvModelT.empty hl
+            checkDeclsTrieFinalLoop_envModelT (V := V) hinv hag0 hnlaEnd hcaps0
+              RecCtorsResolved.empty (PrimEnableValid.empty PrimEnable.none) (EnvModelT.empty (V := V)) hl
           refine ⟨hM', ht'.symm ▸ hinv,
             FinalEnvAgree.of_caps (ht'.symm ▸ hinv) (ht'.symm ▸ hag') (ht'.symm ▸ hnlaEnd) hcaps',
             fun k => ?_⟩
@@ -394,70 +394,71 @@ theorem verifyBinding_unpack {pool : List ByteArray} {pB : VerifyParams}
     HashedCollision pool ∨
       ∃ rtB stB dsB evB preB resB, BindingLeafWitness pB b rtB stB dsB evB preB resB := by
   dsimp only at hVer
-  unfold IxCCAiur.IxVM.verify verifyClaimStore at hVer
-  cases hrc : pB.index.readClaim (digestWordsOfAddress (Address.blake3Pure bindRef)) with
-  | none => rw [hrc] at hVer; exact absurd_zero_eq_one hVer
-  | some claimBytes =>
-    rw [hrc] at hVer; dsimp only at hVer
-    obtain ⟨hcb, hhash⟩ := readClaim_sound hrc
-    have hclaimEq : pB.index.claim = pB.claim := rfl
-    rw [hclaimEq] at hcb; subst hcb
-    rcases claim_eq_or_hashedCollision hok.1 hpMem hrMem hhash with hEq | hCol
-    · right
-      rw [hEq] at hVer
-      obtain ⟨hhdrOk, hkind, hval, hpSpecOk, hpSpecEq, hpBindOk, hBindAddr, hBindRest⟩ :=
-        claimDe_binding_refines_wire hDe
-      have hhdrRestOk : ByteListOk (parseClaimHeader (byteListOfByteArray bindRef)).rest :=
-        (parseClaimHeader_reads (byteListOk_ofByteArray bindRef) rfl hhdrOk
-          (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr ⟨hkind, hval⟩)))))).1
-      have hpSpecRestOk : ByteListOk (parseAddrWords (parseClaimHeader (byteListOfByteArray bindRef)).rest).rest :=
-        (parseAddrWords_reads hhdrRestOk rfl hpSpecOk).2.1
-      have hdBindOk : DigestWordsOk
-          (parseAddrWords (parseAddrWords (parseClaimHeader (byteListOfByteArray bindRef)).rest).rest).addr :=
-        (parseAddrWords_reads hpSpecRestOk rfl hpBindOk).1
-      have hBindDig :
-          (parseAddrWords (parseAddrWords (parseClaimHeader (byteListOfByteArray bindRef)).rest).rest).addr =
-            digestWordsOfAddress b := by
-        rw [← hBindAddr, digestWordsOfAddress_ofDigestWords hdBindOk]
-      rw [hhdrOk, hkind] at hVer; dsimp only at hVer
-      unfold verifyBindingStore at hVer
-      rw [hval] at hVer; dsimp only at hVer
-      rw [hpSpecOk, hpSpecEq] at hVer; dsimp only at hVer
-      rw [hpBindOk, hBindRest, hBindDig] at hVer; dsimp only at hVer
-      cases hrt : loadRoleTableStore pB.index (digestWordsOfAddress b) with
-      | none => rw [hrt] at hVer; exact absurd_zero_eq_one hVer
-      | some rtB =>
-        rw [hrt] at hVer; dsimp only at hVer
-        cases hall : allRolesBoundB rtB with
-        | false => rw [hall] at hVer; exact absurd_zero_eq_one hVer
-        | true =>
-          rw [hall] at hVer; dsimp only at hVer
-          cases hcol : collectStoreFuel pB.index rtB false false .empty .empty claimWalkFuel
-              (listAppendWorkItem (mkWorkItems false (bindingAddrs rtB.bound))
-                (mkWorkItems false (collectEvProofAddrs rtB.evidence)))
-              .empty default with
-          | none => rw [hcol] at hVer; exact absurd_zero_eq_one hVer
-          | some stB =>
-            rw [hcol] at hVer; dsimp only at hVer
-            cases hbd : buildDeclsFromLoaded rtB blake3PureWords stB with
-            | none => rw [hbd] at hVer; exact absurd_zero_eq_one hVer
-            | some bRes =>
-              obtain ⟨dsB, evB, preB⟩ := bRes
-              rw [hbd] at hVer; dsimp only at hVer
-              cases hrk : runCertifiedKernelTrie preB evB dsB with
-              | none => rw [hrk] at hVer; exact absurd_zero_eq_one hVer
-              | some resB =>
-                rw [hrk] at hVer; dsimp only at hVer
-                cases hre : checkRoleEquationsPure resB.1 rtB evB with
-                | false => rw [hre] at hVer; exact absurd_zero_eq_one hVer
-                | true =>
-                  rw [hre] at hVer; dsimp only at hVer
-                  cases hss : seedsStored rtB blake3PureWords stB resB.1.trie
-                      (nonInertBindingAddrs rtB.bound) with
-                  | false => rw [hss] at hVer; exact absurd_zero_eq_one hVer
+  generalize hdDef : digestWordsOfAddress (Address.blake3Pure bindRef) = d at hVer
+  cases d with
+  | mk w0 w1 w2 w3 w4 w5 w6 w7 =>
+    dsimp only at hVer
+    unfold IxCCAiur.IxVM.verify verifyClaimStore at hVer
+    cases hrc : pB.index.readClaim ⟨w0, w1, w2, w3, w4, w5, w6, w7⟩ with
+    | none => rw [hrc] at hVer; exact absurd_zero_eq_one hVer
+    | some claimBytes =>
+      rw [hrc] at hVer; dsimp only at hVer
+      obtain ⟨hcb, hhash⟩ := readClaim_sound hrc
+      rw [← hdDef] at hhash
+      have hclaimEq : pB.index.claim = pB.claim := rfl
+      rw [hclaimEq] at hcb; subst hcb
+      rcases claim_eq_or_hashedCollision hok.1 hpMem hrMem hhash with hEq | hCol
+      · right
+        rw [hEq] at hVer
+        obtain ⟨hhdrOk, hkind, hval, hpSpecOk, hpSpecEq, hpBindOk, hBindAddr, hBindRest⟩ :=
+          claimDe_binding_refines_wire hDe
+        have hhdrRestOk : ByteListOk (parseClaimHeader (byteListOfByteArray bindRef)).rest :=
+          (parseClaimHeader_reads (byteListOk_ofByteArray bindRef) rfl hhdrOk
+            (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr ⟨hkind, hval⟩)))))).1
+        have hpSpecRestOk : ByteListOk (parseAddrWords (parseClaimHeader (byteListOfByteArray bindRef)).rest).rest :=
+          (parseAddrWords_reads hhdrRestOk rfl hpSpecOk).2.1
+        have hdBindOk : DigestWordsOk
+            (parseAddrWords (parseAddrWords (parseClaimHeader (byteListOfByteArray bindRef)).rest).rest).addr :=
+          (parseAddrWords_reads hpSpecRestOk rfl hpBindOk).1
+        have hBindDig :
+            (parseAddrWords (parseAddrWords (parseClaimHeader (byteListOfByteArray bindRef)).rest).rest).addr =
+              digestWordsOfAddress b := by
+          rw [← hBindAddr, digestWordsOfAddress_ofDigestWords hdBindOk]
+        rw [hhdrOk, hkind] at hVer; dsimp only at hVer
+        unfold verifyBindingStore at hVer
+        rw [hval, show Nat.beq 3 3 = true from rfl] at hVer; dsimp only at hVer
+        rw [hpSpecOk, hpSpecEq] at hVer; dsimp only at hVer
+        rw [hpBindOk, hBindRest, hBindDig] at hVer; dsimp only at hVer
+        cases hrt : loadRoleTableStore pB.index (digestWordsOfAddress b) with
+        | none => rw [hrt] at hVer; exact absurd_zero_eq_one hVer
+        | some rtB =>
+          rw [hrt] at hVer; dsimp only at hVer
+          cases hall : allRolesBoundB rtB with
+          | false => rw [hall] at hVer; exact absurd_zero_eq_one hVer
+          | true =>
+            rw [hall] at hVer; dsimp only at hVer
+            split at hVer
+            · exact absurd_zero_eq_one hVer
+            · rename_i stB _
+              cases hbd : buildDeclsFromLoaded rtB blake3PureWords stB with
+              | none => rw [hbd] at hVer; exact absurd_zero_eq_one hVer
+              | some bRes =>
+                obtain ⟨dsB, evB, preB⟩ := bRes
+                rw [hbd] at hVer; dsimp only at hVer
+                cases hrk : runCertifiedKernelTrie preB evB dsB with
+                | none => rw [hrk] at hVer; exact absurd_zero_eq_one hVer
+                | some resB =>
+                  rw [hrk] at hVer; dsimp only at hVer
+                  cases hre : checkRoleEquationsPure resB.1 rtB evB with
+                  | false => rw [hre] at hVer; exact absurd_zero_eq_one hVer
                   | true =>
-                    exact ⟨rtB, stB, dsB, evB, preB, resB, hrt, hall, hbd, hrk, hre, hss⟩
-    · exact Or.inl hCol
+                    rw [hre] at hVer; dsimp only at hVer
+                    cases hss : seedsStored rtB blake3PureWords stB resB.1.trie
+                        (nonInertBindingAddrs rtB.bound) with
+                    | false => rw [hss] at hVer; exact absurd_zero_eq_one hVer
+                    | true =>
+                      exact ⟨rtB, stB, dsB, evB, preB, resB, hrt, hall, hbd, hrk, hre, hss⟩
+      · exact Or.inl hCol
 
 /-- Execution witness of an accepted `Check` or `CheckEnv` shard leaf: either self-contained
 (`runCertifiedKernelTrie`) or compositional (`runInterleaved`), together with `seedsStored = true`. -/
@@ -562,13 +563,12 @@ private theorem prepareCheckStore_extract {s : Store} {validator : Nat} {payload
                     · exact nomatch hp
                     · split at hp
                       · exact nomatch hp
-                      · dsimp only at hp
-                        split at hp
+                      · split at hp
                         · exact nomatch hp
                         · split at hp
                           · exact nomatch hp
                           · cases hp
-                            exact ⟨rfl, rfl, hrt, rfl, ‹buildDeclsFromLoaded _ _ _ = some _›⟩
+                            exact ⟨rfl, rfl, rfl, rfl, ‹buildDeclsFromLoaded _ _ _ = some _›⟩
                   | true =>
                     rw [hHas] at hp; dsimp only at hp
                     split at hp
@@ -584,7 +584,7 @@ private theorem prepareCheckStore_extract {s : Store} {validator : Nat} {payload
                             · split at hp
                               · exact nomatch hp
                               · cases hp
-                                exact ⟨rfl, rfl, hrt, rfl⟩
+                                exact ⟨rfl, rfl, rfl, rfl⟩
 
 private theorem prepareCheckEnvStore_extract {s : Store} {validator : Nat} {payload : ByteList}
     {p : PreparedKernelClaim}
@@ -655,13 +655,12 @@ private theorem prepareCheckEnvStore_extract {s : Store} {validator : Nat} {payl
                         · exact nomatch hp
                         · split at hp
                           · exact nomatch hp
-                          · dsimp only at hp
-                            split at hp
+                          · split at hp
                             · exact nomatch hp
                             · split at hp
                               · exact nomatch hp
                               · cases hp
-                                exact ⟨rfl, rfl, rfl, hd, tl, rfl, hrt, rfl, ‹buildDeclsFromLoaded _ _ _ = some _›⟩
+                                exact ⟨rfl, rfl, rfl, hd, tl, rfl, rfl, rfl, ‹buildDeclsFromLoaded _ _ _ = some _›⟩
                       | true =>
                         rw [hHas] at hp; dsimp only at hp
                         split at hp
@@ -677,7 +676,7 @@ private theorem prepareCheckEnvStore_extract {s : Store} {validator : Nat} {payl
                                 · split at hp
                                   · exact nomatch hp
                                   · cases hp
-                                    exact ⟨rfl, rfl, rfl, hd, tl, rfl, hrt, rfl⟩
+                                    exact ⟨rfl, rfl, rfl, hd, tl, rfl, rfl, rfl⟩
 
 /-- **Unpack an accepted `IxCCAiur.IxVM.verify s.params d_s = 1` on any in-scope `Check` or
 `CheckEnv` shard**: either a run-scoped `HashedCollision pool` occurred on `s.params.claim`
@@ -698,147 +697,152 @@ theorem verifyShard_unpack {pool : List ByteArray} {b : Address} {s : ShardLeafI
         shardSeedsOf s.params s.claim = some seeds ∧
         ShardExec rt st seeds res := by
   dsimp only at hVer
-  unfold IxCCAiur.IxVM.verify verifyClaimStore at hVer
-  cases hrc : s.params.index.readClaim (digestWordsOfAddress (Address.blake3Pure s.claimBytes)) with
-  | none => rw [hrc] at hVer; exact absurd_zero_eq_one hVer
-  | some claimBytes =>
-    rw [hrc] at hVer; dsimp only at hVer
-    obtain ⟨hcb, hhash⟩ := readClaim_sound hrc
-    have hclaimEq : s.params.index.claim = s.params.claim := rfl
-    rw [hclaimEq] at hcb; subst hcb
-    rcases claim_eq_or_hashedCollision hok.1 hpMem hrMem hhash with hEq | hCol
-    · right
-      rw [hEq] at hVer
-      cases hcl : s.claim with
-      | check ctx target _ =>
-        rw [hcl] at hDe hScope
-        obtain ⟨hspec, hbind⟩ := hScope
-        obtain ⟨hhdrOk, hkind, hval, hpCtxOk, hBindAddr, _, hpTgtOk, hTgtAddr, _, _, _⟩ :=
-          claimDe_check_refines_wire hspec hDe
-        have hval34 : (parseClaimHeader (byteListOfByteArray s.claimBytes)).validator = 3 ∨
-            (parseClaimHeader (byteListOfByteArray s.claimBytes)).validator = 4 := by
-          rw [hval]; cases ctx.bindingAssumed <;> simp
-        have hhdrRestOk : ByteListOk (parseClaimHeader (byteListOfByteArray s.claimBytes)).rest :=
-          (parseClaimHeader_reads (byteListOk_ofByteArray s.claimBytes) rfl hhdrOk
-            (Or.inr (Or.inl ⟨hkind, hval34⟩))).1
-        obtain ⟨hdBind, _, hpCtxRestOk, _⟩ := parseClaimContext_reads hhdrRestOk rfl hpCtxOk
-        have hdTgt : DigestWordsOk
-            (parseAddrWords (parseClaimContext (parseClaimHeader (byteListOfByteArray s.claimBytes)).rest).rest).addr :=
-          (parseAddrWords_reads hpCtxRestOk rfl hpTgtOk).1
-        have hBindDig : (parseClaimContext (parseClaimHeader (byteListOfByteArray s.claimBytes)).rest).bindingAddr =
-            digestWordsOfAddress b := by
-          rw [← hbind, ← hBindAddr, digestWordsOfAddress_ofDigestWords hdBind]
-        have hTgtDig : (parseAddrWords (parseClaimContext (parseClaimHeader (byteListOfByteArray s.claimBytes)).rest).rest).addr =
-            digestWordsOfAddress target := by
-          rw [← hTgtAddr, digestWordsOfAddress_ofDigestWords hdTgt]
-        rw [hhdrOk, hkind] at hVer; dsimp only at hVer
-        unfold verifyCheckStore at hVer
-        cases hp : prepareCheckStore s.params.index
-            (parseClaimHeader (byteListOfByteArray s.claimBytes)).validator
-            (parseClaimHeader (byteListOfByteArray s.claimBytes)).rest with
-        | none => rw [hp] at hVer; exact absurd_zero_eq_one hVer
-        | some prep =>
-          have hex := prepareCheckStore_extract hp
-          rw [hp] at hVer; dsimp only at hVer hex
-          cases prep with
-          | selfContained rt st seeds ds ev preOk =>
-            dsimp only at hVer hex
-            obtain ⟨_, _, hrt, rfl, hbd⟩ := hex
-            rw [hBindDig] at hrt
-            rw [hTgtDig] at hVer
-            cases hrk : runCertifiedKernelTrie preOk ev ds with
-            | none => rw [hrk] at hVer; exact absurd_zero_eq_one hVer
-            | some res =>
-              rw [hrk] at hVer; dsimp only at hVer
-              cases hss : seedsStored rt blake3PureWords st res.1.trie [digestWordsOfAddress target] with
-              | false => rw [hss] at hVer; exact absurd_zero_eq_one hVer
-              | true =>
-                exact ⟨rt, st, [digestWordsOfAddress target], res, hrt, rfl,
-                  .selfContained ds ev preOk hbd hrk hss⟩
-          | compositional rt st seeds =>
-            dsimp only at hVer hex
-            obtain ⟨_, _, hrt, rfl⟩ := hex
-            rw [hBindDig] at hrt
-            rw [hTgtDig] at hVer
-            cases hri : runInterleaved rt blake3PureWords st with
-            | none => rw [hri] at hVer; exact absurd_zero_eq_one hVer
-            | some res =>
-              rw [hri] at hVer; dsimp only at hVer
-              cases hss : seedsStored rt blake3PureWords st res.1.trie [digestWordsOfAddress target] with
-              | false => rw [hss] at hVer; exact absurd_zero_eq_one hVer
-              | true =>
-                exact ⟨rt, st, [digestWordsOfAddress target], res, hrt, rfl,
-                  .compositional hri hss⟩
-      | checkEnv ctx root asm =>
-        rw [hcl] at hDe hScope
-        obtain ⟨hspec, hnoClass, hbind⟩ := hScope
-        obtain ⟨hhdrOk, hkind, hval, hpCtxOk, hBindAddr, _, hpRootOk, hRootAddr, _, _, _⟩ :=
-          claimDe_checkEnv_refines_wire hspec hnoClass hDe
-        have hval34 : (parseClaimHeader (byteListOfByteArray s.claimBytes)).validator = 3 ∨
-            (parseClaimHeader (byteListOfByteArray s.claimBytes)).validator = 4 := by
-          rw [hval]; cases ctx.bindingAssumed <;> simp
-        have hhdrRestOk : ByteListOk (parseClaimHeader (byteListOfByteArray s.claimBytes)).rest :=
-          (parseClaimHeader_reads (byteListOk_ofByteArray s.claimBytes) rfl hhdrOk
-            (Or.inr (Or.inr (Or.inl ⟨hkind, hval34⟩)))).1
-        obtain ⟨hdBind, _, hpCtxRestOk, _⟩ := parseClaimContext_reads hhdrRestOk rfl hpCtxOk
-        have hdRoot : DigestWordsOk
-            (parseAddrWords (parseClaimContext (parseClaimHeader (byteListOfByteArray s.claimBytes)).rest).rest).addr :=
-          (parseAddrWords_reads hpCtxRestOk rfl hpRootOk).1
-        have hBindDig : (parseClaimContext (parseClaimHeader (byteListOfByteArray s.claimBytes)).rest).bindingAddr =
-            digestWordsOfAddress b := by
-          rw [← hbind, ← hBindAddr, digestWordsOfAddress_ofDigestWords hdBind]
-        have hRootDig : (parseAddrWords (parseClaimContext (parseClaimHeader (byteListOfByteArray s.claimBytes)).rest).rest).addr =
-            digestWordsOfAddress root := by
-          rw [← hRootAddr, digestWordsOfAddress_ofDigestWords hdRoot]
-        rw [hhdrOk, hkind] at hVer; dsimp only at hVer
-        unfold verifyCheckEnvStore at hVer
-        cases hp : prepareCheckEnvStore s.params.index
-            (parseClaimHeader (byteListOfByteArray s.claimBytes)).validator
-            (parseClaimHeader (byteListOfByteArray s.claimBytes)).rest with
-        | none => rw [hp] at hVer; exact absurd_zero_eq_one hVer
-        | some prep =>
-          have hex := prepareCheckEnvStore_extract hp
-          rw [hp] at hVer; dsimp only at hVer hex
-          obtain ⟨_, _, hrok, hd, tl, hrl, hbr⟩ := hex
-          rw [hRootDig] at hrok hrl
-          have hSeedsEq : shardSeedsOf s.params (.checkEnv ctx root asm) =
-              some (digestWordsListToList (.cons hd tl)) := by
-            unfold shardSeedsOf
-            dsimp only
-            rw [hrok, hrl]
-            rfl
-          cases prep with
-          | selfContained rt st seeds ds ev preOk =>
-            dsimp only at hVer hbr
-            obtain ⟨hrt, rfl, hbd⟩ := hbr
-            rw [hBindDig] at hrt
-            cases hrk : runCertifiedKernelTrie preOk ev ds with
-            | none => rw [hrk] at hVer; exact absurd_zero_eq_one hVer
-            | some res =>
-              rw [hrk] at hVer; dsimp only at hVer
-              cases hss : seedsStored rt blake3PureWords st res.1.trie
-                  (digestWordsListToList (.cons hd tl)) with
-              | false => rw [hss] at hVer; exact absurd_zero_eq_one hVer
-              | true =>
-                exact ⟨rt, st, digestWordsListToList (.cons hd tl), res, hrt, hSeedsEq,
-                  .selfContained ds ev preOk hbd hrk hss⟩
-          | compositional rt st seeds =>
-            dsimp only at hVer hbr
-            obtain ⟨hrt, rfl⟩ := hbr
-            rw [hBindDig] at hrt
-            cases hri : runInterleaved rt blake3PureWords st with
-            | none => rw [hri] at hVer; exact absurd_zero_eq_one hVer
-            | some res =>
-              rw [hri] at hVer; dsimp only at hVer
-              cases hss : seedsStored rt blake3PureWords st res.1.trie
-                  (digestWordsListToList (.cons hd tl)) with
-              | false => rw [hss] at hVer; exact absurd_zero_eq_one hVer
-              | true =>
-                exact ⟨rt, st, digestWordsListToList (.cons hd tl), res, hrt, hSeedsEq,
-                  .compositional hri hss⟩
-      | eval _ _ _ _ | reveal _ _ _ | contains _ _ | catalog _ | binding _ _ | compile _ =>
-        rw [hcl] at hScope; exact False.elim hScope
-    · exact Or.inl hCol
+  generalize hdDef : digestWordsOfAddress (Address.blake3Pure s.claimBytes) = d at hVer
+  cases d with
+  | mk w0 w1 w2 w3 w4 w5 w6 w7 =>
+    dsimp only at hVer
+    unfold IxCCAiur.IxVM.verify verifyClaimStore at hVer
+    cases hrc : s.params.index.readClaim ⟨w0, w1, w2, w3, w4, w5, w6, w7⟩ with
+    | none => rw [hrc] at hVer; exact absurd_zero_eq_one hVer
+    | some claimBytes =>
+      rw [hrc] at hVer; dsimp only at hVer
+      obtain ⟨hcb, hhash⟩ := readClaim_sound hrc
+      rw [← hdDef] at hhash
+      have hclaimEq : s.params.index.claim = s.params.claim := rfl
+      rw [hclaimEq] at hcb; subst hcb
+      rcases claim_eq_or_hashedCollision hok.1 hpMem hrMem hhash with hEq | hCol
+      · right
+        rw [hEq] at hVer
+        cases hcl : s.claim with
+        | check ctx target _ =>
+          rw [hcl] at hDe hScope
+          obtain ⟨hspec, hbind⟩ := hScope
+          obtain ⟨hhdrOk, hkind, hval, hpCtxOk, hBindAddr, _, hpTgtOk, hTgtAddr, _, _, _⟩ :=
+            claimDe_check_refines_wire hspec hDe
+          have hval34 : (parseClaimHeader (byteListOfByteArray s.claimBytes)).validator = 3 ∨
+              (parseClaimHeader (byteListOfByteArray s.claimBytes)).validator = 4 := by
+            rw [hval]; cases ctx.bindingAssumed <;> simp
+          have hhdrRestOk : ByteListOk (parseClaimHeader (byteListOfByteArray s.claimBytes)).rest :=
+            (parseClaimHeader_reads (byteListOk_ofByteArray s.claimBytes) rfl hhdrOk
+              (Or.inr (Or.inl ⟨hkind, hval34⟩))).1
+          obtain ⟨hdBind, _, hpCtxRestOk, _⟩ := parseClaimContext_reads hhdrRestOk rfl hpCtxOk
+          have hdTgt : DigestWordsOk
+              (parseAddrWords (parseClaimContext (parseClaimHeader (byteListOfByteArray s.claimBytes)).rest).rest).addr :=
+            (parseAddrWords_reads hpCtxRestOk rfl hpTgtOk).1
+          have hBindDig : (parseClaimContext (parseClaimHeader (byteListOfByteArray s.claimBytes)).rest).bindingAddr =
+              digestWordsOfAddress b := by
+            rw [← hbind, ← hBindAddr, digestWordsOfAddress_ofDigestWords hdBind]
+          have hTgtDig : (parseAddrWords (parseClaimContext (parseClaimHeader (byteListOfByteArray s.claimBytes)).rest).rest).addr =
+              digestWordsOfAddress target := by
+            rw [← hTgtAddr, digestWordsOfAddress_ofDigestWords hdTgt]
+          rw [hhdrOk, hkind] at hVer; dsimp only at hVer
+          unfold verifyCheckStore at hVer
+          cases hp : prepareCheckStore s.params.index
+              (parseClaimHeader (byteListOfByteArray s.claimBytes)).validator
+              (parseClaimHeader (byteListOfByteArray s.claimBytes)).rest with
+          | none => rw [hp] at hVer; exact absurd_zero_eq_one hVer
+          | some prep =>
+            have hex := prepareCheckStore_extract hp
+            rw [hp] at hVer; dsimp only at hex
+            cases prep with
+            | selfContained rt st seeds ds ev preOk =>
+              dsimp only at hVer hex
+              obtain ⟨_, _, hrt, rfl, hbd⟩ := hex
+              rw [hBindDig] at hrt
+              rw [hTgtDig] at hVer
+              cases hrk : runCertifiedKernelTrie preOk ev ds with
+              | none => rw [hrk] at hVer; exact absurd_zero_eq_one hVer
+              | some res =>
+                rw [hrk] at hVer; dsimp only at hVer
+                cases hss : seedsStored rt blake3PureWords st res.1.trie [digestWordsOfAddress target] with
+                | false => rw [hss] at hVer; exact absurd_zero_eq_one hVer
+                | true =>
+                  exact ⟨rt, st, [digestWordsOfAddress target], res, hrt, rfl,
+                    .selfContained ds ev preOk hbd hrk hss⟩
+            | compositional rt st seeds =>
+              dsimp only at hVer hex
+              obtain ⟨_, _, hrt, rfl⟩ := hex
+              rw [hBindDig] at hrt
+              rw [hTgtDig] at hVer
+              cases hri : runInterleaved rt blake3PureWords st with
+              | none => rw [hri] at hVer; exact absurd_zero_eq_one hVer
+              | some res =>
+                rw [hri] at hVer; dsimp only at hVer
+                cases hss : seedsStored rt blake3PureWords st res.1.trie [digestWordsOfAddress target] with
+                | false => rw [hss] at hVer; exact absurd_zero_eq_one hVer
+                | true =>
+                  exact ⟨rt, st, [digestWordsOfAddress target], res, hrt, rfl,
+                    .compositional hri hss⟩
+        | checkEnv ctx root asm =>
+          rw [hcl] at hDe hScope
+          obtain ⟨hspec, hnoClass, hbind⟩ := hScope
+          obtain ⟨hhdrOk, hkind, hval, hpCtxOk, hBindAddr, _, hpRootOk, hRootAddr, _, _, _⟩ :=
+            claimDe_checkEnv_refines_wire hspec hnoClass hDe
+          have hval34 : (parseClaimHeader (byteListOfByteArray s.claimBytes)).validator = 3 ∨
+              (parseClaimHeader (byteListOfByteArray s.claimBytes)).validator = 4 := by
+            rw [hval]; cases ctx.bindingAssumed <;> simp
+          have hhdrRestOk : ByteListOk (parseClaimHeader (byteListOfByteArray s.claimBytes)).rest :=
+            (parseClaimHeader_reads (byteListOk_ofByteArray s.claimBytes) rfl hhdrOk
+              (Or.inr (Or.inr (Or.inl ⟨hkind, hval34⟩)))).1
+          obtain ⟨hdBind, _, hpCtxRestOk, _⟩ := parseClaimContext_reads hhdrRestOk rfl hpCtxOk
+          have hdRoot : DigestWordsOk
+              (parseAddrWords (parseClaimContext (parseClaimHeader (byteListOfByteArray s.claimBytes)).rest).rest).addr :=
+            (parseAddrWords_reads hpCtxRestOk rfl hpRootOk).1
+          have hBindDig : (parseClaimContext (parseClaimHeader (byteListOfByteArray s.claimBytes)).rest).bindingAddr =
+              digestWordsOfAddress b := by
+            rw [← hbind, ← hBindAddr, digestWordsOfAddress_ofDigestWords hdBind]
+          have hRootDig : (parseAddrWords (parseClaimContext (parseClaimHeader (byteListOfByteArray s.claimBytes)).rest).rest).addr =
+              digestWordsOfAddress root := by
+            rw [← hRootAddr, digestWordsOfAddress_ofDigestWords hdRoot]
+          rw [hhdrOk, hkind] at hVer; dsimp only at hVer
+          unfold verifyCheckEnvStore at hVer
+          cases hp : prepareCheckEnvStore s.params.index
+              (parseClaimHeader (byteListOfByteArray s.claimBytes)).validator
+              (parseClaimHeader (byteListOfByteArray s.claimBytes)).rest with
+          | none => rw [hp] at hVer; exact absurd_zero_eq_one hVer
+          | some prep =>
+            have hex := prepareCheckEnvStore_extract hp
+            rw [hp] at hVer; dsimp only at hex
+            obtain ⟨_, _, hrok, hd, tl, hrl, hbr⟩ := hex
+            rw [hRootDig] at hrok hrl
+            have hSeedsEq : shardSeedsOf s.params (.checkEnv ctx root asm) =
+                some (digestWordsListToList (.cons hd tl)) := by
+              unfold shardSeedsOf
+              dsimp only
+              rw [hrok, hrl]
+              rfl
+            cases prep with
+            | selfContained rt st seeds ds ev preOk =>
+              dsimp only at hVer hbr
+              obtain ⟨hrt, rfl, hbd⟩ := hbr
+              rw [hBindDig] at hrt
+              cases hrk : runCertifiedKernelTrie preOk ev ds with
+              | none => rw [hrk] at hVer; exact absurd_zero_eq_one hVer
+              | some res =>
+                rw [hrk] at hVer; dsimp only at hVer
+                cases hss : seedsStored rt blake3PureWords st res.1.trie
+                    (digestWordsListToList (.cons hd tl)) with
+                | false => rw [hss] at hVer; exact absurd_zero_eq_one hVer
+                | true =>
+                  exact ⟨rt, st, digestWordsListToList (.cons hd tl), res, hrt, hSeedsEq,
+                    .selfContained ds ev preOk hbd hrk hss⟩
+            | compositional rt st seeds =>
+              dsimp only at hVer hbr
+              obtain ⟨hrt, rfl⟩ := hbr
+              rw [hBindDig] at hrt
+              cases hri : runInterleaved rt blake3PureWords st with
+              | none => rw [hri] at hVer; exact absurd_zero_eq_one hVer
+              | some res =>
+                rw [hri] at hVer; dsimp only at hVer
+                cases hss : seedsStored rt blake3PureWords st res.1.trie
+                    (digestWordsListToList (.cons hd tl)) with
+                | false => rw [hss] at hVer; exact absurd_zero_eq_one hVer
+                | true =>
+                  exact ⟨rt, st, digestWordsListToList (.cons hd tl), res, hrt, hSeedsEq,
+                    .compositional hri hss⟩
+        | eval _ _ _ _ | reveal _ _ _ | contains _ _ | catalog _ | binding _ _ | compile _ =>
+          rw [hcl] at hScope; exact False.elim hScope
+      · exact Or.inl hCol
 
 /-! ## Section 3: `PartitionScheduleFrom` (Reusing `PartitionStep`) & Single-Shard Gluing -/
 
@@ -866,8 +870,8 @@ theorem LeafScheduleFrom.liftToPartitionFrom {n : Nat} {X₀ : Env .anon} (k : F
     have hfun : (fun j => if j = k then leafEnvs k else leafEnvs j) = leafEnvs := by
       funext j
       by_cases hjk : j = k
-      · simp only [hjk, ↓reduceIte]
-      · simp only [hjk]
+      · simp [hjk]
+      · simp [hjk]
     rw [hfun]
     exact hpart
   | @step e1 X1 e2 X2 _ hstep ih =>
@@ -902,7 +906,8 @@ theorem partitionScheduleFrom_envModelT (W : Type u) [SetTheory W] {n : Nat}
     | empty => exact ⟨hM0, fun _ => EnvExtThmBlind.of_envExt (envExt_empty X₀)⟩
     | step _ hstep ih => exact partition_step_envModelT hstep ih.1 ih.2
   obtain ⟨hM, hExt⟩ := hcore
-  obtain ⟨⟨mp, _⟩, _⟩ := hM
+  have hM' := hM
+  obtain ⟨⟨mp, _⟩, _⟩ := hM'
   refine ⟨hM, hExt, ⟨Ix.Kernel.Model.Model.ofEnvModelM mp⟩,
     fun c hc hty => no_constant_of_False mp c hc hty,
     fun c hc hty => no_constant_of_Empty mp c hc hty⟩
@@ -1060,7 +1065,7 @@ private theorem glueShards_prefix (V : Type w) [SetTheory V]
           let leafSeeds' : Fin shards.length → List DigestWords :=
             fun j => if j = kFin then seedsk else leafSeeds j
           refine Or.inr ⟨Xk', leafSts', leafSeeds', leafEnvs',
-            hExtB.trans hXX', hMk', hLeafSched'.liftToPartitionFrom kFin hSched, ?_, ?_, ?_, ?_⟩
+            hExtB.trans hXX', hMk', LeafScheduleFrom.liftToPartitionFrom kFin hSched hLeafSched', ?_, ?_, ?_, ?_⟩
           · intro j hj
             have hne : j ≠ kFin := fun heq => by subst heq; dsimp only [kFin] at hj; omega
             simp only [leafEnvs', hne]
