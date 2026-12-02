@@ -1,6 +1,7 @@
 import IxCCAiur.IxVM.Wire
 import IxCCAiur.IxVM.IxonWire
 import IxCCAiur.IxVM.ClaimVerify
+import IxCCAiur.IxVM.PureVerify
 import IxCCAiur.IxVM.Entry
 import IxCCAiur.CompiledCert
 import IxCCAiur.CompressionIntrinsics
@@ -572,7 +573,7 @@ private theorem planInterleavedLoopCircuit_steps_witnessed
     dsimp only at h
     have hmem : addr ∈ st.order := hsub addr List.mem_cons_self
     have hsub' : ∀ a ∈ rest, a ∈ st.order := fun a ha => hsub a (List.mem_cons_of_mem addr ha)
-    cases his : ClaimVerify.isAssumedOrOrphanRecCircuit rt st addr with
+    cases his : ClaimVerify.isAssumedStepNodeCircuit st addr with
     | true =>
       rw [his] at h; dsimp only at h
       cases hstep : ClaimVerify.stepAssumedAtCircuit rt st emitted addr acc.trie with
@@ -1027,19 +1028,27 @@ theorem verifyCheckCircuit_sound (V : Type w) [SetTheory V]
   | none => rw [hp] at h; exact absurd_zero_eq_one h
   | some p =>
     cases p with
-    | selfContained ds ev preOk =>
+    | selfContained rt st seeds ds ev preOk =>
       rw [hp] at h; dsimp only at h
       cases hk : ClaimVerify.runCertifiedKernelTrie preOk ev ds with
       | none => rw [hk] at h; exact absurd_zero_eq_one h
-      | some res => exact ⟨res.2, runCertifiedKernelTrie_bundle V hk⟩
-    | compositional rt st =>
+      | some res =>
+        rw [hk] at h; dsimp only at h
+        cases hs : ClaimVerify.seedsStoredCircuit rt st res.1.trie seeds with
+        | false => rw [hs] at h; exact absurd_zero_eq_one h
+        | true => exact ⟨res.2, runCertifiedKernelTrie_bundle V hk⟩
+    | compositional rt st seeds =>
       rw [hp] at h; dsimp only at h
       cases hk : ClaimVerify.runInterleavedCircuit rt st with
       | none => rw [hk] at h; exact absurd_zero_eq_one h
       | some res =>
-        have hstep : AssumedStepsSound V rt st :=
-          hAsm rt st (by unfold ClaimVerify.checkFrontier; rw [hp])
-        exact ⟨res.2, runInterleavedCircuit_bundle V hstep hk⟩
+        rw [hk] at h; dsimp only at h
+        cases hs : ClaimVerify.seedsStoredCircuit rt st res.1.trie seeds with
+        | false => rw [hs] at h; exact absurd_zero_eq_one h
+        | true =>
+          have hstep : AssumedStepsSound V rt st :=
+            hAsm rt st (by unfold ClaimVerify.checkFrontier; rw [hp])
+          exact ⟨res.2, runInterleavedCircuit_bundle V hstep hk⟩
 
 /-- Unconditional self-contained `Check` corollary (when `checkFrontier = none`). -/
 theorem verifyCheckCircuit_selfContained_sound (V : Type w) [SetTheory V]
@@ -1064,19 +1073,27 @@ theorem verifyCheckEnvCircuit_sound (V : Type w) [SetTheory V]
   | none => rw [hp] at h; exact absurd_zero_eq_one h
   | some p =>
     cases p with
-    | selfContained ds ev preOk =>
+    | selfContained rt st seeds ds ev preOk =>
       rw [hp] at h; dsimp only at h
       cases hk : ClaimVerify.runCertifiedKernelTrie preOk ev ds with
       | none => rw [hk] at h; exact absurd_zero_eq_one h
-      | some res => exact ⟨res.2, runCertifiedKernelTrie_bundle V hk⟩
-    | compositional rt st =>
+      | some res =>
+        rw [hk] at h; dsimp only at h
+        cases hs : ClaimVerify.seedsStoredCircuit rt st res.1.trie seeds with
+        | false => rw [hs] at h; exact absurd_zero_eq_one h
+        | true => exact ⟨res.2, runCertifiedKernelTrie_bundle V hk⟩
+    | compositional rt st seeds =>
       rw [hp] at h; dsimp only at h
       cases hk : ClaimVerify.runInterleavedCircuit rt st with
       | none => rw [hk] at h; exact absurd_zero_eq_one h
       | some res =>
-        have hstep : AssumedStepsSound V rt st :=
-          hAsm rt st (by unfold ClaimVerify.checkEnvFrontier; rw [hp])
-        exact ⟨res.2, runInterleavedCircuit_bundle V hstep hk⟩
+        rw [hk] at h; dsimp only at h
+        cases hs : ClaimVerify.seedsStoredCircuit rt st res.1.trie seeds with
+        | false => rw [hs] at h; exact absurd_zero_eq_one h
+        | true =>
+          have hstep : AssumedStepsSound V rt st :=
+            hAsm rt st (by unfold ClaimVerify.checkEnvFrontier; rw [hp])
+          exact ⟨res.2, runInterleavedCircuit_bundle V hstep hk⟩
 
 /-- Unconditional self-contained `CheckEnv` corollary (when `checkEnvFrontier = none`). -/
 theorem verifyCheckEnvCircuit_selfContained_sound (V : Type w) [SetTheory V]
@@ -1102,12 +1119,12 @@ theorem verifyEvalCircuit_sound (V : Type w) [SetTheory V]
   | some p =>
     rw [hp] at h; dsimp only at h
     cases hk0 : p.kernel with
-    | selfContained ds ev preOk =>
+    | selfContained _ _ _ ds ev preOk =>
       rw [hk0] at h; dsimp only at h
       cases hk : ClaimVerify.runCertifiedKernelTrie preOk ev ds with
       | none => rw [hk] at h; exact absurd_zero_eq_one h
       | some res => exact ⟨res.2, runCertifiedKernelTrie_bundle V hk⟩
-    | compositional rt st =>
+    | compositional rt st _ =>
       rw [hk0] at h; dsimp only at h
       cases hk : ClaimVerify.runInterleavedCircuit rt st with
       | none => rw [hk] at h; exact absurd_zero_eq_one h
@@ -1366,5 +1383,140 @@ info: 'IxCCAiur.IxVM.Soundness.aliasedTypedCert_ixvm_slice_sound' depends on axi
 info: 'IxCCAiur.IxVM.Soundness.aliasedTypedCert_ixvm_verifyClaim_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in #print axioms aliasedTypedCert_ixvm_verifyClaim_sound
+
+/-- **Self-contained pure `Store` `Check` soundness (`verifyCheckStore`)**: whenever
+`verifyCheckStore s validator payload = 1` with no assumption frontier (`checkStoreFrontier = none`),
+there exists `env` satisfying the full `IxCK` model & consistency bundle in every set theory `V`. -/
+theorem verifyCheckStore_selfContained_sound (V : Type w) [SetTheory V]
+    {s : Store} {validator : Nat} {payload : Wire.ByteList}
+    (h : verifyCheckStore s validator payload = 1)
+    (hNoAsm : checkStoreFrontier s validator payload = none) :
+    ∃ env, KernelModelBundle V env := by
+  unfold verifyCheckStore at h
+  cases hp : prepareCheckStore s validator payload with
+  | none => rw [hp] at h; exact absurd_zero_eq_one h
+  | some p =>
+    cases p with
+    | selfContained rt st seeds ds ev preOk =>
+      rw [hp] at h; dsimp only at h
+      cases hk : ClaimVerify.runCertifiedKernelTrie preOk ev ds with
+      | none => rw [hk] at h; exact absurd_zero_eq_one h
+      | some res =>
+        rw [hk] at h; dsimp only at h
+        cases hs : ClaimVerify.seedsStored rt blake3PureWords st res.1.trie seeds with
+        | false => rw [hs] at h; exact absurd_zero_eq_one h
+        | true => exact ⟨res.2, runCertifiedKernelTrie_bundle V hk⟩
+    | compositional rt st _ =>
+      have hsome : checkStoreFrontier s validator payload = some (rt, st) := by
+        unfold checkStoreFrontier; rw [hp]
+      rw [hNoAsm] at hsome; cases hsome
+
+/-- **Self-contained pure `Store` `CheckEnv` soundness (`verifyCheckEnvStore`)**. -/
+theorem verifyCheckEnvStore_selfContained_sound (V : Type w) [SetTheory V]
+    {s : Store} {validator : Nat} {payload : Wire.ByteList}
+    (h : verifyCheckEnvStore s validator payload = 1)
+    (hNoAsm : checkEnvStoreFrontier s validator payload = none) :
+    ∃ env, KernelModelBundle V env := by
+  unfold verifyCheckEnvStore at h
+  cases hp : prepareCheckEnvStore s validator payload with
+  | none => rw [hp] at h; exact absurd_zero_eq_one h
+  | some p =>
+    cases p with
+    | selfContained rt st seeds ds ev preOk =>
+      rw [hp] at h; dsimp only at h
+      cases hk : ClaimVerify.runCertifiedKernelTrie preOk ev ds with
+      | none => rw [hk] at h; exact absurd_zero_eq_one h
+      | some res =>
+        rw [hk] at h; dsimp only at h
+        cases hs : ClaimVerify.seedsStored rt blake3PureWords st res.1.trie seeds with
+        | false => rw [hs] at h; exact absurd_zero_eq_one h
+        | true => exact ⟨res.2, runCertifiedKernelTrie_bundle V hk⟩
+    | compositional rt st _ =>
+      have hsome : checkEnvStoreFrontier s validator payload = some (rt, st) := by
+        unfold checkEnvStoreFrontier; rw [hp]
+      rw [hNoAsm] at hsome; cases hsome
+
+/-- **Self-contained pure `Store` `Eval` soundness (`verifyEvalStore`)**. -/
+theorem verifyEvalStore_selfContained_sound (V : Type w) [SetTheory V]
+    {s : Store} {validator : Nat} {payload : Wire.ByteList}
+    (h : verifyEvalStore s validator payload = 1)
+    (hNoAsm : evalStoreFrontier s validator payload = none) :
+    ∃ env, KernelModelBundle V env := by
+  unfold verifyEvalStore at h
+  cases hp : prepareEvalStore s validator payload with
+  | none => rw [hp] at h; exact absurd_zero_eq_one h
+  | some p =>
+    rw [hp] at h; dsimp only at h
+    cases hk0 : p.kernel with
+    | selfContained _ _ _ ds ev preOk =>
+      rw [hk0] at h; dsimp only at h
+      cases hk : ClaimVerify.runCertifiedKernelTrie preOk ev ds with
+      | none => rw [hk] at h; exact absurd_zero_eq_one h
+      | some res => exact ⟨res.2, runCertifiedKernelTrie_bundle V hk⟩
+    | compositional rt st _ =>
+      have hsome : evalStoreFrontier s validator payload = some (rt, st) := by
+        unfold evalStoreFrontier; rw [hp]; dsimp only; rw [hk0]
+      rw [hNoAsm] at hsome; cases hsome
+
+/-- **Pure `Store` `Binding` soundness (`verifyBindingStore`)**. -/
+theorem verifyBindingStore_sound (V : Type w) [SetTheory V]
+    {s : Store} {validator : Nat} {payload : Wire.ByteList}
+    (h : verifyBindingStore s validator payload = 1) :
+    ∃ env, KernelModelBundle V env := by
+  unfold verifyBindingStore at h
+  repeat any_goals (first | split at h | exact absurd_zero_eq_one h | (dsimp only at h; split at h))
+  all_goals exact ⟨_, runCertifiedKernelTrie_bundle V ‹ClaimVerify.runCertifiedKernelTrie _ _ _ = some _›⟩
+
+/-- **Unified pure `IxCCAiur.IxVM.verify` self-contained kernel soundness**:
+whenever `IxCCAiur.IxVM.verify p d0..d7 = 1` on a self-contained kernel-checked claim
+(`Eval`, `Check`, `CheckEnv`, or `Binding`), `p.claim` hashes to `⟨d0..d7⟩`, its header
+is valid, and there exists `env` satisfying `KernelModelBundle V env` in every set theory `V`. -/
+theorem verify_selfContained_kernel_sound (V : Type w) [SetTheory V]
+    {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 : Nat}
+    (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 = 1)
+    (hKind :
+      let hdr := Wire.parseClaimHeader p.claim
+      hdr.kind = .eval ∨ hdr.kind = .check ∨ hdr.kind = .checkEnv ∨ hdr.kind = .binding)
+    (hNoAsm : claimStoreFrontier p.index d0 d1 d2 d3 d4 d5 d6 d7 = none) :
+    blake3PureWords p.claim = ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ ∧
+    (Wire.parseClaimHeader p.claim).ok = true ∧
+    ∃ env, KernelModelBundle V env := by
+  unfold IxCCAiur.IxVM.verify verifyClaimStore at h
+  cases hrc : p.index.readClaim ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ with
+  | none => rw [hrc] at h; exact absurd_zero_eq_one h
+  | some claimBytes =>
+    rw [hrc] at h; dsimp only at h
+    obtain ⟨hcb, hhash⟩ := readClaim_sound hrc
+    have hclaimEq : p.index.claim = p.claim := rfl
+    rw [hclaimEq] at hcb
+    subst hcb
+    dsimp only at hKind
+    cases hok : (Wire.parseClaimHeader p.claim).ok with
+    | false => rw [hok] at h; exact absurd_zero_eq_one h
+    | true =>
+      rw [hok] at h; dsimp only at h
+      refine ⟨hhash, rfl, ?_⟩
+      rcases hKind with hk | hk | hk | hk <;> (rw [hk] at h; dsimp only at h)
+      · exact verifyEvalStore_selfContained_sound V h (by
+          unfold claimStoreFrontier at hNoAsm
+          rw [hrc] at hNoAsm; dsimp only at hNoAsm
+          rw [hok] at hNoAsm; dsimp only at hNoAsm
+          rw [hk] at hNoAsm; exact hNoAsm)
+      · exact verifyCheckStore_selfContained_sound V h (by
+          unfold claimStoreFrontier at hNoAsm
+          rw [hrc] at hNoAsm; dsimp only at hNoAsm
+          rw [hok] at hNoAsm; dsimp only at hNoAsm
+          rw [hk] at hNoAsm; exact hNoAsm)
+      · exact verifyCheckEnvStore_selfContained_sound V h (by
+          unfold claimStoreFrontier at hNoAsm
+          rw [hrc] at hNoAsm; dsimp only at hNoAsm
+          rw [hok] at hNoAsm; dsimp only at hNoAsm
+          rw [hk] at hNoAsm; exact hNoAsm)
+      · exact verifyBindingStore_sound V h
+
+/--
+info: 'IxCCAiur.IxVM.Soundness.verify_selfContained_kernel_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms verify_selfContained_kernel_sound
 
 end IxCCAiur.IxVM.Soundness

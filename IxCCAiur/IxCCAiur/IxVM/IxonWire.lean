@@ -3370,6 +3370,11 @@ def checkWRoleTable (t : WRoleTable) : Bool :=
   checkEvEntriesValid boundSet t.evidence &&
   checkBindingsHaveEv evSet t.bound
 
+/-- True iff `t` binds all 108 roles (`0..107`) in strictly ascending order (`D5`):
+a strictly ascending list of indices `< 108` of length `108` bijects onto `0..107`. -/
+def allRolesBoundB (t : WRoleTable) : Bool :=
+  Nat.beq t.bound.length 108 && strictAscBindings 0 t.bound
+
 /-- Exact 32-byte `IxVM` role-specification digest (`KernelRoleSpec.lean:25`). -/
 def specDigestBytes : ByteList :=
   .cons 124 (.cons 137 (.cons 75 (.cons 130 (.cons 182 (.cons 185 (.cons 131 (.cons 200
