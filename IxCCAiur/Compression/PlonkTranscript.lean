@@ -695,7 +695,10 @@ theorem gammaInput_unhashed_vk {vk vk' : VerifyingKey P Q r} (h : vk.hashed = vk
   rw [h]
 
 /-- `γ_raw` (and so `β`) ignores every message after `L R O`, including the BSB22 commitments,
-although the native prover computes them before `L R O`. -/
+although the native prover computes them before `L R O`. This loses no binding: the commitment
+row forces `L(ω^(np+cci)) = hash_fr(C)` and `L` is hashed into `γ`, so replacing `C` after `γ`
+needs a second preimage of `hash_fr`; the `Qcp·Pi2` gate rows that tie `C` to the committed wires
+are checked only at `ζ`, after `α` hashes `C` directly. -/
 theorem rawGamma_ignores_later [NeZero r] {t t' : Transcript P r} (h : AgreeGamma t t') :
     rawGamma G H t = rawGamma G H t' := by
   obtain ⟨h1, h2, h3, h4, h5⟩ := h
@@ -705,7 +708,16 @@ theorem rawBeta_of_rawGamma [NeZero r] {t t' : Transcript P r} (h : rawGamma G H
     rawBeta G H t = rawBeta G H t' := by
   simp only [rawBeta, h]
 
-/-- The BSB22 challenge does not depend on the public inputs, the VK, or any other message. -/
+/-- The BSB22 challenge does not depend on the public inputs, the VK, or any other message.
+Binding still holds for the terminal circuit: the in-circuit check that uses the challenge
+(`Scs.Satisfied`: `w gamma = H (committed.map w)`) is the LogUp balance, whose event
+`ChallengeGood` is a function of the committed values only (`Aiur.Plonk.committed_binds`), and the
+committed list `commitList` contains every message cell of every table, including the root table
+whose cells `0, 1` are the two public statement limbs. Public inputs are copy-constrained to
+committed cells, so a prover cannot change them after seeing the challenge without changing `C`;
+the remaining uncommitted wires (LogUp accumulators, inverses, the `β` gadget) are chosen after
+the challenge by design and enter no message. Grinding `C` (through its free blinding
+coefficient) gives one oracle query per attempt, the usual `q·ε` bound. -/
 theorem bsbChallenge_ignores_publics [NeZero r] (t : Transcript P r) (pub : List (Fin r))
     (k : Fin t.pf.bsb.length) :
     bsbChallenge G H { t with pub := pub } k = bsbChallenge G H t k := rfl
