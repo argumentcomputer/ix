@@ -1,0 +1,223 @@
+import Ix.FormalKeyLean
+import Ix.Address.Pure
+
+/-! # Byte parity of the Lean verifying keys with Rust's (`key-parity`)
+
+`Ix.FormalKeyLean` computes the verifying keys of the certified programs in Lean. This entry
+encodes such a key (`encodeKey`) and compares the bytes with a key Rust wrote; on a mismatch it
+decodes both and reports, per differing circuit, the widths, the preprocessed shape, the lookup
+group size, the constraint degree, the lookup prefix, the node count and the first differing node,
+the constraint roots and the lookups.
+
+```
+key-parity source <ixvm|verifier|aggregation> [<rust.key>]
+key-parity ixa <package.ixa> <rust.key>
+```
+
+`source` computes the key from the program source (`FormalKeyLean.formalKey`); `ixa` from a
+compiled package (`FormalKeyLean.ixaKeyInputs`). Without a key file, `source` prints the BLAKE3
+digest of the key, which `tools/formal-aiur.keys` pins.
+-/
+
+namespace Tests.Ix.KeyParity
+
+open CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire
+open Ix.FormalKeyLean
+
+/-- A node, readably. -/
+def nodeStr : Node Goldilocks → String
+  | .const c => s!"const {c.val}"
+  | .var col =>
+    let src := match col.source with
+      | .preprocessed => "prep" | .main => "main" | .stage2 => "stage2"
+    s!"var {src}{if col.next then "'" else ""} {col.index}"
+  | .pub i => s!"pub {i}"
+  | .isFirstRow => "isFirstRow"
+  | .isLastRow => "isLastRow"
+  | .isTransition => "isTransition"
+  | .add a b => s!"add {a} {b}"
+  | .sub a b => s!"sub {a} {b}"
+  | .mul a b => s!"mul {a} {b}"
+  | .neg a => s!"neg {a}"
+
+/-- The lookups of a graph as node-id lists, multiplicity first. -/
+def lookupIds (g : Graph Goldilocks) : Array (List Nat) :=
+  g.lookups.map fun l => l.multiplicity :: l.args.toList
+
+/-- The shape of a circuit record. -/
+def shape (c : KeyCircuit) : String :=
+  s!"main {c.mainWidth} prep {c.preprocessedWidth}x{c.preprocessedHeight} \
+    group {c.lookupGroupSize} degree {c.maxConstraintDegree} prefix {c.lookupPrefixLen} \
+    nodes {c.graph.nodes.size} zeros {c.graph.zeros.size} lookups {c.graph.lookups.size}"
+
+/-- The differences between two circuit records, empty if they are equal. -/
+def circuitDiff (lean rust : KeyCircuit) : List String := Id.run do
+  let mut out := []
+  if shape lean != shape rust then
+    out := out ++ [s!"  lean: {shape lean}", s!"  rust: {shape rust}"]
+  let ln := lean.graph.nodes
+  let rn := rust.graph.nodes
+  match (List.range (min ln.size rn.size)).find? fun i => ln[i]! != rn[i]! with
+  | some i =>
+    out := out ++ [s!"  first differing node {i}: lean {nodeStr ln[i]!}, rust {nodeStr rn[i]!}"]
+  | none =>
+    if ln.size != rn.size then
+      out := out ++ [s!"  nodes agree on the common prefix of {min ln.size rn.size}"]
+  if lean.graph.zeros != rust.graph.zeros then
+    let lz := lean.graph.zeros
+    let rz := rust.graph.zeros
+    match (List.range (min lz.size rz.size)).find? fun i => lz[i]! != rz[i]! with
+    | some i => out := out ++ [s!"  zeros differ at {i}: lean {lz[i]!}, rust {rz[i]!}"]
+    | none => out := out ++ [s!"  zeros: lean {lz.size}, rust {rz.size}"]
+  let ll := lookupIds lean.graph
+  let rl := lookupIds rust.graph
+  if ll != rl then
+    match (List.range (min ll.size rl.size)).find? fun i => ll[i]! != rl[i]! with
+    | some i => out := out ++ [s!"  lookup {i}: lean {ll[i]!}, rust {rl[i]!}"]
+    | none => out := out ++ [s!"  lookups: lean {ll.size}, rust {rl.size}"]
+  return out
+
+/-- A report of the differences between two keys, the Lean circuits named by `names`. -/
+def keyDiff (names : Array String) (lean rust : Key) (limit : Nat := 12) : List String := Id.run do
+  let mut out := []
+  if lean.params != rust.params then
+    out := out ++ [s!"params: lean {repr lean.params}, rust {repr rust.params}"]
+  if lean.circuits.size != rust.circuits.size then
+    out := out ++ [s!"circuit count: lean {lean.circuits.size}, rust {rust.circuits.size}"]
+  let mut shown := 0
+  let mut differing := 0
+  for i in [0:min lean.circuits.size rust.circuits.size] do
+    let d := circuitDiff lean.circuits[i]! rust.circuits[i]!
+    unless d.isEmpty do
+      differing := differing + 1
+      if shown < limit then
+        shown := shown + 1
+        out := out ++ [s!"circuit {i} {names.getD i "?"}:"] ++ d
+  if differing > 0 then out := out ++ [s!"{differing} circuits differ"]
+  if lean.preprocessedIndices != rust.preprocessedIndices then
+    out := out ++ ["preprocessed indices differ"]
+  if decide (lean.preprocessedCommit ≠ rust.preprocessedCommit) then
+    out := out ++ ["preprocessed commitments differ"]
+  if decide (lean.vkDigest ≠ rust.vkDigest) then
+    out := out ++ ["vk digests differ"]
+  return out
+
+def hex (b : ByteArray) : String :=
+  String.join (b.toList.map fun x =>
+    let s := String.ofList (Nat.toDigits 16 x.toNat)
+    if s.length == 1 then "0" ++ s else s)
+
+/-- The BLAKE3 digest of key bytes, in hex, as `tools/formal-aiur.keys` states it. -/
+def keyDigest (bytes : ByteArray) : String := hex (Address.blake3Pure bytes).hash
+
+def timed (label : String) (x : IO α) : IO α := do
+  let t0 ← IO.monoMsNow
+  let r ← x
+  IO.eprintln s!"[key-parity] {label}: {(← IO.monoMsNow) - t0} ms"
+  return r
+
+/-- Force an `Except` computed lazily. -/
+def force (x : Unit → Except String α) : IO α := do
+  IO.ofExcept (← IO.lazyPure x)
+
+/-- Compare a Lean key with Rust's key bytes; true iff the bytes are equal. -/
+def compare (names : Array String) (lean : Key) (rustBytes : ByteArray) : IO Bool := do
+  let leanBytes := encodeKey lean
+  IO.println s!"lean key: {leanBytes.size} bytes, blake3 {keyDigest leanBytes}"
+  IO.println s!"rust key: {rustBytes.size} bytes, blake3 {keyDigest rustBytes}"
+  if leanBytes == rustBytes then
+    IO.println "BYTE-EQUAL"
+    return true
+  IO.println "KEYS DIFFER"
+  let some rust := decodeKey rustBytes
+    | IO.println "the Rust key does not decode"; return false
+  for line in keyDiff names lean rust do IO.println line
+  return false
+
+/-- The pinned key digest of each program of a pin file (`tools/formal-aiur.keys`): the third
+word of its `<program> <identity> <key> [<entry>]` line. -/
+def pinnedKeys (text : String) : Except String (List (String × String)) := do
+  let mut out := []
+  for raw in text.splitOn "\n" do
+    let line := raw.trimAscii.toString
+    if line.isEmpty || line.startsWith "#" || line.startsWith "shrinker " then continue
+    if line.startsWith "parameters " then
+      let expected :=
+        s!"parameters log_blowup {keyParams.logBlowup} num_queries {keyParams.numQueries}"
+      unless line == expected do throw s!"the pins state `{line}`, not `{expected}`"
+      continue
+    match line.splitOn " " with
+    | program :: _ :: key :: _ => out := out ++ [(program, key)]
+    | _ => throw s!"malformed pin line `{line}`"
+  return out
+
+def programOf : String → Option Program
+  | "ixvm" => some .ixvm
+  | "verifier" => some .verifier
+  | "aggregation" => some .aggregation
+  | _ => none
+
+def run : List String → IO UInt32
+  | "source" :: prog :: rest => do
+    let some p := programOf prog | IO.eprintln s!"unknown program {prog}"; return 2
+    let t0 ← IO.monoMsNow
+    let plan ← timed "plan" (force fun _ => p.plan)
+    let inputs ← timed "lower" (force fun _ => plan.keyInputs)
+    let key ← timed "key" (force fun _ => inputs.key)
+    IO.eprintln s!"[key-parity] total: {(← IO.monoMsNow) - t0} ms"
+    match rest with
+    | [rustKey] =>
+      let ok ← compare (inputs.inputs.map (·.name)).toArray key (← IO.FS.readBinFile rustKey)
+      return if ok then 0 else 1
+    | _ =>
+      let bytes := encodeKey key
+      IO.println s!"{p.name} key: {bytes.size} bytes, blake3 {keyDigest bytes}"
+      return 0
+  | "pins" :: pinFile :: progs => do
+    let pins ← IO.ofExcept (pinnedKeys (← IO.FS.readFile pinFile))
+    let progs := if progs.isEmpty then ["ixvm", "verifier", "aggregation"] else progs
+    let mut failed := false
+    for prog in progs do
+      let some p := programOf prog | IO.eprintln s!"unknown program {prog}"; return 2
+      let some pinned := pins.lookup prog
+        | IO.eprintln s!"{pinFile} pins no {prog} key"; return 1
+      let t0 ← IO.monoMsNow
+      let key ← force fun _ => formalKey p
+      let derived := keyDigest (encodeKey key)
+      IO.eprintln s!"[key-parity] {prog}: {(← IO.monoMsNow) - t0} ms"
+      if derived == pinned then
+        IO.println s!"{prog}: the Lean key is the pinned key {pinned}"
+      else
+        IO.eprintln s!"{prog}: the Lean key {derived} is not the pinned key {pinned}"
+        failed := true
+    return if failed then 1 else 0
+  | ["ixa-circuits", pkg, rustKey] => do
+    let bytes ← IO.FS.readBinFile pkg
+    let inputs ← timed "decode+lower" (force fun _ => ixaKeyInputs bytes)
+    let circuits ← timed "circuits" (force fun _ =>
+      Ix.Cert.MultiStark.KeyGraph.keyCircuitsOf Ix.Cert.MultiStark.FormalKey.toFelt keyParams.logBlowup
+        Aiur.MultiStarkSpec.goldilocksExtDegree inputs.inputs)
+    let some rust := decodeKey (← IO.FS.readBinFile rustKey)
+      | IO.println "the Rust key does not decode"; return 1
+    IO.println s!"rust params: {repr rust.params}"
+    let lean : Key := { rust with circuits := circuits.toArray }
+    let diff := keyDiff (inputs.inputs.map (·.name)).toArray lean rust
+    if diff.isEmpty then IO.println "CIRCUITS EQUAL"
+    for line in diff do IO.println line
+    return if diff.isEmpty then 0 else 1
+  | ["ixa", pkg, rustKey] => do
+    let t0 ← IO.monoMsNow
+    let bytes ← IO.FS.readBinFile pkg
+    let inputs ← timed "decode+lower" (force fun _ => ixaKeyInputs bytes)
+    let key ← timed "key" (force fun _ => inputs.key)
+    IO.eprintln s!"[key-parity] total: {(← IO.monoMsNow) - t0} ms"
+    let ok ← compare (inputs.inputs.map (·.name)).toArray key (← IO.FS.readBinFile rustKey)
+    return if ok then 0 else 1
+  | _ => do
+    IO.eprintln "usage: key-parity source <ixvm|verifier|aggregation> [<rust.key>] | \
+      key-parity ixa <package.ixa> <rust.key>"
+    return 2
+
+end Tests.Ix.KeyParity
+
+def main (args : List String) : IO UInt32 := Tests.Ix.KeyParity.run args

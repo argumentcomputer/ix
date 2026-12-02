@@ -432,6 +432,26 @@ lean_exe «formal-keys» where
   root := `Tests.FormalKeys
   supportInterpreter := true
 
+/-- The Lean computation of the certified programs' verifying keys
+(`Ix.FormalKeyLean`) and the `Ix` modules it imports. They link no Rust: a
+module's library is the last one declaring it, so these resolve here rather
+than to `Ix`, whose executables link the Rust static lib. -/
+lean_lib IxFormalKeyLean where
+  roots := #[`Ix.FormalKeyLean]
+  globs := #[`Ix.FormalKeyLean, `Ix.Address.Pure, `Ix.Aiur.Parameters,
+    `Ix.Cert.MultiStark.Air, `Ix.Cert.MultiStark.FieldModel,
+    `Ix.Cert.MultiStark.FixedTables, `Ix.Cert.MultiStark.FormalKey,
+    `Ix.Cert.MultiStark.KeyGraph,
+    `Ix.Cert.MultiStark.LookupsPlain, `Ix.Cert.MultiStark.PinnedVerifier,
+    `Ix.Cert.MultiStark.Preamble, `Ix.Cert.MultiStark.Types,
+    `Ix.Cert.MultiStark.Wire].map .one
+
+/-- Byte parity of the Lean-computed verifying keys of the certified programs
+with keys Rust wrote (`Tests/Ix/KeyParity.lean`). -/
+lean_exe «key-parity» where
+  root := `Tests.Ix.KeyParity
+  supportInterpreter := true
+
 /-- Formal-package checks (`instance-symbols`, `ixvm-source`, and formal-package
 manual runners) that import the nested `Aiur`/`IxVM`/`MultiStark` proof packages
 (and therefore Mathlib). Kept separate from `IxTests` so the Nix flake and
