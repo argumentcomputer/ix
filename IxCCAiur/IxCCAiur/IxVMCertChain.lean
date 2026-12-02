@@ -4,6 +4,8 @@ import IxCCAiur.ParamsEntrySound
 import IxCCAiur.BigNatChainBridge
 import IxCCAiur.IxVM.Soundness
 import IxCCAiur.IxVM.WireLift
+import IxCCAiur.IxVM.VerifySemantics
+import IxCCAiur.IxVM.PartitionGlue
 import IxCK.Kernel.Model.PartitionCoherence
 import IxCK.Kernel.Binding.Witness
 import Ix.Cert.Aggr.CompiledLeaf
@@ -51,8 +53,11 @@ target satisfiability witness:
    conditional on their explicit compiler, precompile-contract (`BigBoundSoundRelative`,
    `BigPtrEqClockBudgetRelative`, `U32WorldSpecBounded`), translator (`CD3RootAgreement`), and
    `hfuel` hypotheses, lift an accepted Goldilocks grouped depth-checked trace to
-   `∃ p, IxVMKernelConclusion V p (goldilocksDigestWords d0..d7)` (with `ixvmC_sound_consumer_ref`
-   binding `IxVMKernelConclusion` on `p` in BOTH branches).
+   `∃ p, IxVMKernelConclusion V p (goldilocksDigestWords d0..d7)` — directly wiring
+   `IxCCAiur.IxVM.VerifySemantics.{verify_selfContained_semantic,verify_contains_semantic}` so
+   `IxVMKernelConclusion` is strictly non-vacuous (`env.consts ≠ []` plus full claim-tied
+   semantics) at the top-level headline (with `ixvmC_sound_consumer_ref` binding
+   `IxVMKernelConclusion` on `p` in BOTH branches).
 6. **Multi-leaf gluing, compiled-leaf aggregation, & IxCK reference target witness:**
    - `ixvmC_partition_glued_sound`: connects `Ix.Kernel.PartitionSchedule` to a glued model and
      consistency;
@@ -60,6 +65,12 @@ target satisfiability witness:
      run-scoped `CompiledLeafSound cfg (IxVMLeafRunOk V) (IxVMLeafVerdict V)` and discharges
      `compiledLeaf_aggregated_root_sharded_model` with concrete `SeedStoredAt` coverage and
      `RunOrViewCollision`;
+   - `ixvmC_partition_glued_of_runOk` & `ixvmC_compiled_partition_glued_sound`: constructs
+     `IxCCAiur.IxVM.PartitionGlue.VerifiedPartition` directly from accepted compiled-circuit leaf
+     proofs (`ixvmC_sound` + `CompiledLeafCircuitWitness`) and invokes
+     `PartitionGlue.gluePartition_discharges_coherence` (universal models across every
+     `SetTheory W`, `X_final.consts ≠ []`, concrete non-vacuous `PartitionSeedCovered`, strictly
+     run-scoped `HashedCollision`);
    - `ixvmC_binding_108_nonvacuous`: re-exports `Ix.Kernel.Binding.binding_108_witness`, an IxCK
      native-rule specification satisfiability witness over synthetic addresses (does not
      instantiate `ixvmC_sound`'s compiler/circuit hypotheses).
@@ -69,7 +80,7 @@ zero `partial`, zero `unsafe`. Standard axioms `[propext, Classical.choice, Quot
 
 set_option autoImplicit false
 
-universe w
+universe w u
 
 namespace IxCC.AiurBackend.IxVMCertChain
 
@@ -154,6 +165,27 @@ theorem byteListOk_toPureVerifyParams_claim (p : ParamsEntry.VerifyParams) :
     IxCCAiur.IxVM.WireLift.ByteListOk (toPureVerifyParams p).claim :=
   IxCCAiur.IxVM.WireLift.byteListOk_ofUInt8List p.claim
 
+/-- Every byte channel (`claim`, `consts`, `blobs`, `roles`, `trees`, `advice`) of
+`toPureVerifyParams p` automatically satisfies `PartitionGlue.ParamsByteListOk` (all bytes `< 256`). -/
+theorem paramsByteListOk_toPureVerifyParams (p : ParamsEntry.VerifyParams) :
+    IxCCAiur.IxVM.PartitionGlue.ParamsByteListOk (toPureVerifyParams p) := by
+  refine ⟨IxCCAiur.IxVM.WireLift.byteListOk_ofUInt8List p.claim, ?_, ?_, ?_, ?_, ?_⟩
+  · intro kv hkv
+    obtain ⟨kv', _, rfl⟩ := List.mem_map.mp hkv
+    exact IxCCAiur.IxVM.WireLift.byteListOk_ofUInt8List kv'.2
+  · intro kv hkv
+    obtain ⟨kv', _, rfl⟩ := List.mem_map.mp hkv
+    exact IxCCAiur.IxVM.WireLift.byteListOk_ofUInt8List kv'.2
+  · intro kv hkv
+    obtain ⟨kv', _, rfl⟩ := List.mem_map.mp hkv
+    exact IxCCAiur.IxVM.WireLift.byteListOk_ofUInt8List kv'.2
+  · intro kv hkv
+    obtain ⟨kv', _, rfl⟩ := List.mem_map.mp hkv
+    exact IxCCAiur.IxVM.WireLift.byteListOk_ofUInt8List kv'.2
+  · intro kv hkv
+    obtain ⟨kv', _, rfl⟩ := List.mem_map.mp hkv
+    exact IxCCAiur.IxVM.WireLift.byteListOk_ofUInt8List kv'.2
+
 /-- `IxCC.Ixon.Address.blake3Pure` and `Address.blake3Pure` produce identical raw hash bytes. -/
 theorem ixcc_blake3Pure_hash_eq (ba : ByteArray) :
     (IxCC.Ixon.Address.blake3Pure ba).hash = (Address.blake3Pure ba).hash :=
@@ -202,6 +234,13 @@ def CollidesWith (p : IxCCAiur.IxVM.VerifyParams) (refBytes : ByteArray) : Prop 
 /-- Decoded `ByteArray` list of every prover-supplied byte blob in `p` (claim + tables). -/
 def suppliedBlobBytes (p : IxCCAiur.IxVM.VerifyParams) : List ByteArray :=
   (allSuppliedBlobs p).map IxCCAiur.IxVM.Wire.byteArrayOfByteList
+
+/-- `suppliedBlobBytes p` coincides element-for-element with `PartitionGlue.paramsHashedBytes p`. -/
+theorem suppliedBlobBytes_eq_paramsHashedBytes (p : IxCCAiur.IxVM.VerifyParams) :
+    suppliedBlobBytes p = IxCCAiur.IxVM.PartitionGlue.paramsHashedBytes p := by
+  simp only [suppliedBlobBytes, allSuppliedBlobs, IxCCAiur.IxVM.PartitionGlue.paramsHashedBytes,
+    List.map_cons, List.map_append, List.map_map]
+  rfl
 
 /-- Any collision in `CollidesWith p refBytes` witnesses a run-scoped `RunHashedCollision`
 between `suppliedBlobBytes p` and `[refBytes]` (strictly tied to the witness `p`, with no
@@ -1245,21 +1284,25 @@ theorem verify_eq_one_of_fir_run_one
   exact IxCC.Recheck.verify_of_fir_run_one hFront hsrc hexp hArgs hCD3.covered
     ⟨kSrc, vSrc, hSrcRun, hRb⟩ hrun
 
-/-- **End-to-End Semantic Conclusion (`IxVMKernelConclusion`):**
-Captures the semantic verdict established by an accepted compiled `IxVM` run on public digest
-words `d` in an arbitrary set theory `V`:
+/-- **End-to-End Non-Vacuous Semantic Conclusion (`IxVMKernelConclusion`):**
+Captures the full non-vacuous semantic verdict established by an accepted compiled `IxVM` run
+on public digest words `d` in an arbitrary set theory `V`:
 1. `p : ParamsEntry.VerifyParams` with `< 2^32` keys, `< 2^56` hints, and valid `< 256`
    claim bytes `p' := toPureVerifyParams p`;
 2. `IxCCAiur.IxVM.verify p' d.w0..d.w7 = 1`;
 3. `blake3PureWords p'.claim = d` and `(Wire.parseClaimHeader p'.claim).ok = true`;
-4. Invoking `IxCCAiur.IxVM.Soundness.verify_selfContained_kernel_sound` for self-contained
-   claims (`Eval`, `Check`, `CheckEnv`, or `Binding` with `claimStoreFrontier = none`) yields
-   an `Ix.Kernel.Env .anon` satisfying `KernelModelBundle V env`, `Nonempty (Ix.Kernel.Model V env)`,
-   `Ix.Kernel.Consistent env`, and no constant of type `Empty`.
-
-Note: deeper claim-target binding (tying `env` to the concrete constants decoded from `p'.claim`
-and `p'.index`) is handled in `IxCCAiur.IxVM.Soundness` / `VerifySemantics` and via
-`CompiledLeaf` partition coherence in Section 6. -/
+4. For every self-contained kernel-checked claim (`Eval`, `Check`, `CheckEnv`, or `Binding`
+   with `claimStoreFrontier = none`), BOTH:
+   - the full claim-tied non-vacuous semantic conclusion
+     `IxCCAiur.IxVM.VerifySemantics.VerifySelfContainedSemantic V p' d` (decoding `Ix.Claim.de`,
+     authenticating role table & assumption trees, concrete `SeedStoredInEnv` coverage,
+     `DefEq`/`GroundedEval`/`Denotes` for `Eval`, and 108-role / equation checks for `Binding`),
+   - AND a strictly non-empty (`env.consts ≠ []`) certified kernel environment `env` satisfying
+     `EnvModelT V .verified env`, `KernelModelBundle V env`, `Nonempty (Ix.Kernel.Model V env)`,
+     `Ix.Kernel.Consistent env`, and no constant of type `Empty` (ruling out `Env.empty` vacuity
+     at the top-level `ixvmC_sound` headline);
+5. For every `Contains` claim, the authenticated membership verdict
+   `IxCCAiur.IxVM.VerifySemantics.ContainsSemantic p' d`. -/
 def IxVMKernelConclusion (V : Type w) [Ix.Kernel.SetTheory V]
     (p : ParamsEntry.VerifyParams) (d : DigestWords) : Prop :=
   let p' := toPureVerifyParams p
@@ -1273,13 +1316,19 @@ def IxVMKernelConclusion (V : Type w) [Ix.Kernel.SetTheory V]
   ((let hdr := IxCCAiur.IxVM.Wire.parseClaimHeader p'.claim
     hdr.kind = .eval ∨ hdr.kind = .check ∨ hdr.kind = .checkEnv ∨ hdr.kind = .binding) →
    IxCCAiur.IxVM.claimStoreFrontier p'.index d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = none →
+   IxCCAiur.IxVM.VerifySemantics.VerifySelfContainedSemantic V p' d ∧
    ∃ env : Ix.Kernel.Env .anon,
+     env.consts ≠ [] ∧
+     Ix.Kernel.Model.EnvModelT V .verified env ∧
      IxCCAiur.IxVM.Soundness.KernelModelBundle V env ∧
      Nonempty (Ix.Kernel.Model V env) ∧
      Ix.Kernel.Consistent env ∧
-     (∀ c ∈ env.consts, c.toConstantVal.type = .const Ix.Kernel.emptyName [] → False))
+     (∀ c ∈ env.consts, c.toConstantVal.type = .const Ix.Kernel.emptyName [] → False)) ∧
+  ((IxCCAiur.IxVM.Wire.parseClaimHeader p'.claim).kind = .contains →
+   IxCCAiur.IxVM.VerifySemantics.ContainsSemantic p' d)
 
-/-- Discharge `IxVMKernelConclusion` directly from `IxCCAiur.IxVM.verify = 1`. -/
+/-- Discharge `IxVMKernelConclusion` directly from `IxCCAiur.IxVM.verify = 1` via
+`IxCCAiur.IxVM.VerifySemantics.{verify_selfContained_semantic,verify_contains_semantic}`. -/
 theorem ixvmKernelConclusion_of_verify_eq_one (V : Type w) [Ix.Kernel.SetTheory V]
     {p : ParamsEntry.VerifyParams} {d : DigestWords}
     (hdLt : digestAllLt32 d) (hKeys : p.allKeysLt32) (hHints : p.allHintsLt56)
@@ -1305,12 +1354,14 @@ theorem ixvmKernelConclusion_of_verify_eq_one (V : Type w) [Ix.Kernel.SetTheory 
     have hclaimEq : (toPureVerifyParams p).index.claim = (toPureVerifyParams p).claim := rfl
     rw [hclaimEq] at hcb
     subst hcb
-    refine ⟨hdLt, hKeys, hHints, byteListOk_toPureVerifyParams_claim p, hv, hhash, hok, ?_⟩
-    intro hKind hNoAsm
-    obtain ⟨_, _, env, hbundle⟩ :=
-      IxCCAiur.IxVM.Soundness.verify_selfContained_kernel_sound V hv hKind hNoAsm
-    have ⟨_, ⟨M, _⟩, _, hNoEmpty⟩ := hbundle
-    exact ⟨env, hbundle, ⟨M⟩, Ix.Kernel.consistent_of_model V ⟨M⟩, hNoEmpty⟩
+    refine ⟨hdLt, hKeys, hHints, byteListOk_toPureVerifyParams_claim p, hv, hhash, hok, ?_, ?_⟩
+    · intro hKind hNoAsm
+      have hSem := IxCCAiur.IxVM.VerifySemantics.verify_selfContained_semantic V hv hKind hNoAsm
+      obtain ⟨env, hNe, hEnvM, hBundle, hMod, hCons⟩ :=
+        IxCCAiur.IxVM.VerifySemantics.verifySelfContainedSemantic_nonempty_env V hSem
+      exact ⟨hSem, env, hNe, hEnvM, hBundle, hMod, hCons, hBundle.2.2.2⟩
+    · intro hCont
+      exact IxCCAiur.IxVM.VerifySemantics.verify_contains_semantic hv hCont
 
 /-! ## Section 5: Top-Level End-to-End `ixvmC_sound` Headline Theorems -/
 
@@ -2412,6 +2463,224 @@ theorem ixvmC_aggregated_root_sharded_model (V : Type w) [Ix.Kernel.SetTheory V]
       hFront hP0 hsrc hexpFront hCD3 hbud hBound hEmpty hExt)
     hPart hCoh hS t
 
+private theorem shardLeafInputs_of_runOk (V : Type w) [Ix.Kernel.SetTheory V] {b : Address}
+    {shardSpecs : List (ByteArray × Ix.Claim)}
+    (hShards : ∀ pr ∈ shardSpecs,
+      Ix.Claim.de pr.1 = .ok pr.2 ∧
+      IxCCAiur.IxVM.PartitionGlue.ShardClaimInScope b pr.2 ∧
+      ∃ blobs, IxVMLeafRunOk V (Address.blake3Pure pr.1) blobs) :
+    ∃ shards : List IxCCAiur.IxVM.PartitionGlue.ShardLeafInput,
+      shards.map (fun s => (s.claimBytes, s.claim)) = shardSpecs ∧
+      (∀ s ∈ shards,
+        IxCCAiur.IxVM.PartitionGlue.ParamsByteListOk s.params ∧
+        Ix.Claim.de s.claimBytes = .ok s.claim ∧
+        IxCCAiur.IxVM.PartitionGlue.ShardClaimInScope b s.claim ∧
+        (let d := IxCCAiur.IxVM.WireLift.digestWordsOfAddress (Address.blake3Pure s.claimBytes)
+         IxCCAiur.IxVM.verify s.params d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1) ∧
+        ∃ ps : ParamsEntry.VerifyParams,
+          s.params = toPureVerifyParams ps ∧
+          IxVMKernelConclusion V ps
+            (IxCCAiur.IxVM.WireLift.digestWordsOfAddress (Address.blake3Pure s.claimBytes))) := by
+  induction shardSpecs with
+  | nil =>
+    exact ⟨[], rfl, fun _ h => nomatch h⟩
+  | cons hd tl ih =>
+    rcases hd with ⟨cb, cl⟩
+    obtain ⟨hDe, hScope, _, pHd, _, hConcHd⟩ := hShards (cb, cl) List.mem_cons_self
+    obtain ⟨shardsTl, hMapTl, hAllTl⟩ :=
+      ih (fun pr hmem => hShards pr (List.mem_cons_of_mem (cb, cl) hmem))
+    let sHd : IxCCAiur.IxVM.PartitionGlue.ShardLeafInput :=
+      { params := toPureVerifyParams pHd, claimBytes := cb, claim := cl }
+    refine ⟨sHd :: shardsTl, by simp only [List.map_cons, sHd, hMapTl], ?_⟩
+    intro s hs
+    rcases List.mem_cons.mp hs with rfl | hmem
+    · exact ⟨paramsByteListOk_toPureVerifyParams pHd, hDe, hScope,
+        hConcHd.2.2.2.2.1, pHd, rfl, hConcHd⟩
+    · exact hAllTl s hmem
+
+/-- **Real Closed-Ordered Partition Gluing from Accepted `IxVMLeafRunOk` Witnesses (`S2`/`A3-F3`):**
+Constructs `PartitionGlue.VerifiedPartition` directly from accepted `IxVMLeafRunOk V` binding and
+shard witnesses and invokes `PartitionGlue.gluePartition_discharges_coherence`: yields either a
+strictly run-scoped `PartitionGlue.HashedCollision` over the finite partition pool or a unified
+glued kernel environment `X_final` with `allRolesBoundB rtB = true`, universal models across EVERY
+`SetTheory W` (universe `u`), `Ix.Kernel.Consistent X_final`, no `Empty`, `X_final.consts ≠ []`
+(whenever `shardSpecs ≠ []`), and concrete non-vacuous `PartitionSeedCovered` coverage of every
+claimed seed of every shard. -/
+theorem ixvmC_partition_glued_of_runOk (V : Type w) [Ix.Kernel.SetTheory V]
+    {bindRef : ByteArray} {b : Address} {shardSpecs : List (ByteArray × Ix.Claim)}
+    (hBindDe : Ix.Claim.de bindRef =
+      .ok (.binding (IxCCAiur.IxVM.WireLift.addressOfDigestWords IxCCAiur.IxVM.Wire.specDigestWords) b))
+    (hBindRun : ∃ bindBlobs, IxVMLeafRunOk V (Address.blake3Pure bindRef) bindBlobs)
+    (hShards : ∀ pr ∈ shardSpecs,
+      Ix.Claim.de pr.1 = .ok pr.2 ∧
+      IxCCAiur.IxVM.PartitionGlue.ShardClaimInScope b pr.2 ∧
+      ∃ blobs, IxVMLeafRunOk V (Address.blake3Pure pr.1) blobs)
+    (hCoh : ∀ (pBind : IxCCAiur.IxVM.VerifyParams)
+        (shards : List IxCCAiur.IxVM.PartitionGlue.ShardLeafInput),
+      shards.map (fun s => (s.claimBytes, s.claim)) = shardSpecs →
+      IxCCAiur.IxVM.PartitionGlue.VerifiedPartition pBind bindRef b shards →
+      IxCCAiur.IxVM.PartitionGlue.PartitionOrderedCoherent V pBind b shards) :
+    ∃ (pBind : ParamsEntry.VerifyParams)
+      (shards : List IxCCAiur.IxVM.PartitionGlue.ShardLeafInput),
+      shards.map (fun s => (s.claimBytes, s.claim)) = shardSpecs ∧
+      IxVMKernelConclusion V pBind
+        (IxCCAiur.IxVM.WireLift.digestWordsOfAddress (Address.blake3Pure bindRef)) ∧
+      (∀ s ∈ shards, ∃ ps : ParamsEntry.VerifyParams,
+        s.params = toPureVerifyParams ps ∧
+        IxVMKernelConclusion V ps
+          (IxCCAiur.IxVM.WireLift.digestWordsOfAddress (Address.blake3Pure s.claimBytes))) ∧
+      (IxCCAiur.IxVM.PartitionGlue.HashedCollision
+          (IxCCAiur.IxVM.PartitionGlue.partitionHashedBytes (toPureVerifyParams pBind) bindRef
+            (shards.map fun s => (s.params, s.claimBytes))) ∨
+        ∃ (rtB : IxCCAiur.IxVM.IxonWire.WRoleTable) (sts : List IxCCAiur.IxVM.ClaimVerify.LoadedEnv)
+          (X_final : Ix.Kernel.Env .anon),
+          IxCCAiur.IxVM.IxonWire.allRolesBoundB rtB = true ∧
+          (∀ (W : Type u) [Ix.Kernel.SetTheory W], Nonempty (Ix.Kernel.Model W X_final)) ∧
+          Ix.Kernel.Consistent X_final ∧
+          (∀ c ∈ X_final.consts, c.toConstantVal.type = .const Ix.Kernel.emptyName [] → False) ∧
+          (shardSpecs ≠ [] → X_final.consts ≠ []) ∧
+          (∀ (j : Fin shards.length) (seeds : List DigestWords),
+            IxCCAiur.IxVM.PartitionGlue.shardSeedsOf
+              (shards[j.1]'j.2).params (shards[j.1]'j.2).claim = some seeds →
+            ∀ a : Address, IxCCAiur.IxVM.WireLift.digestWordsOfAddress a ∈ seeds →
+              IxCCAiur.IxVM.PartitionGlue.PartitionSeedCovered rtB sts X_final a)) := by
+  obtain ⟨_, pBind, _, hConcBind⟩ := hBindRun
+  obtain ⟨shards, hMapEq, hShardFacts⟩ := shardLeafInputs_of_runOk V hShards
+  have hVerPart :
+      IxCCAiur.IxVM.PartitionGlue.VerifiedPartition (toPureVerifyParams pBind) bindRef b shards :=
+    { bindOk := paramsByteListOk_toPureVerifyParams pBind
+      bindDe := hBindDe
+      bindVer := hConcBind.2.2.2.2.1
+      shardsValid := fun s hs =>
+        let ⟨hok, hde, hsc, hver, _⟩ := hShardFacts s hs
+        ⟨hok, hde, hsc, hver⟩ }
+  have hGlue :=
+    IxCCAiur.IxVM.PartitionGlue.gluePartition_discharges_coherence.{w, u} V hVerPart
+      (hCoh (toPureVerifyParams pBind) shards hMapEq hVerPart)
+  refine ⟨pBind, shards, hMapEq, hConcBind, fun s hs => (hShardFacts s hs).2.2.2.2, ?_⟩
+  rcases hGlue with hCol | ⟨rtB, sts, X_final, hAllRoles, hUniv, hCons, hNoEmpty, hNe, hCov⟩
+  · exact Or.inl hCol
+  · refine Or.inr ⟨rtB, sts, X_final, hAllRoles, hUniv, hCons, hNoEmpty, ?_, hCov⟩
+    intro hneSpecs
+    apply hNe
+    intro hNil
+    rw [hNil, List.map_nil] at hMapEq
+    exact hneSpecs hMapEq.symm
+
+/-- **End-to-End Compiled-Circuit Closed-Ordered Partition Gluing (`ixvmC_compiled_partition_glued_sound`, `S2`/`A3-F3`):**
+Composes `compiledLeafSound_of_ixvmC` (via `ixvmC_sound` + `CompiledLeafCircuitWitness`) directly
+with `PartitionGlue.gluePartition_discharges_coherence` without any abstract
+`CompiledPartitionCoherence` assumption: from accepted compiled-circuit leaf proofs on `bindRef`
+and an ordered list of in-scope `Check`/`CheckEnv` shard claims `shardSpecs` satisfying
+`PartitionOrderedCoherent V`, constructs `PartitionGlue.VerifiedPartition` and yields either a
+run-scoped `PartitionGlue.HashedCollision` over the finite partition pool or a unified glued
+kernel environment `X_final` admitting `Ix.Kernel.Model W X_final` in EVERY `SetTheory W`
+(universe `u`), `Ix.Kernel.Consistent X_final`, no `Empty`, `X_final.consts ≠ []` (whenever
+`shardSpecs ≠ []`), and concrete non-vacuous `PartitionSeedCovered` coverage of every claimed seed. -/
+theorem ixvmC_compiled_partition_glued_sound (V : Type w) [Ix.Kernel.SetTheory V]
+    {cfg : Ix.Cert.Aggr.CompiledLeaf.CompiledLeafConfig}
+    {P0 P1 P2 P3 P4 : Program}
+    {fuelPlan : FuelErase.FuelPlan} {minFuel : Nat} {isDead : CtorKey → Nat → Bool}
+    {origOf : Array FunId}
+    (hc : FirChain P0 P1 P2 P3 P4 fuelPlan minFuel isDead origOf)
+    {cert : ShapeCert} {sched : CircuitSchedule}
+    {lp : LoweredProgram} {bigPlan : BigNatPlan}
+    {bindings : List (FunId × String)}
+    {moduleProg : Aiur.Modules.Program G}
+    {id : String → Except String Nat}
+    (prepared : Aiur.Modules.Prepared moduleProg)
+    (lw : BigLoweredWorld P4 cert sched lp bigPlan prepared.environment.source.world
+      (bindings.map Prod.fst))
+    (hbc : bigCoreProgram P4 cert bigPlan = true)
+    (hix : IxVMIOWorld prepared.environment.source.world)
+    (compiled : Aiur.Optimized.ModulesArtifact prepared)
+    (physical : Aiur.Optimized.Physical.Prepared compiled.circuit.artifact)
+    {dcfg : Aiur.Optimized.Depth.Config}
+    (certified : Aiur.Optimized.Physical.Prepared.DepthCertified compiled.circuit physical dcfg)
+    (bits : dcfg.bits ≤ 24)
+    (groupPlan : Aiur.Optimized.Grouping.Plan (Aiur.Optimized.Depth.system dcfg physical.system) id)
+    (activated : groupPlan.WellFormedActivation)
+    {external entryName : String}
+    {entry : Aiur.Modules.Selection moduleProg prepared.environment.assembly.instances}
+    (selected : prepared.find? external = some entry)
+    (hname : entry.resolved.name = qualified entryName)
+    {root : FunId} {fd : Fun} (hfun : P4.fun? root = some fd) (hsz : root < P4.size)
+    (hplan : fuelPlan.get? root = none) (hexp0 : root ∈ P0.exports)
+    (desc : ParamsDesc) (hdesc : desc.matches P4 cert root = true)
+    (hclean : paramsBigRepClean P4 cert bigPlan desc root = true)
+    (hentry : WorldHasFn prepared.environment.source.world (qualified entryName)
+      paramsEntryParamNames (Lower.qualifyExprF G (paramsEntryBody desc (funName root))))
+    (hreaders : ParamsReadersWorld prepared.environment.source.world desc)
+    {recheckCfg : IxCC.Recheck.Config} {Psrc : IxCC.Src.Program} {recheckCert : IxCC.Recheck.Cert}
+    {front : IxCC.Recheck.FrontFir} {rootIdx : Nat}
+    {rootAddr : IxCC.Ixon.Address} {srcRoot : IxCC.Src.CId}
+    (hFront : IxCC.Recheck.runFir recheckCfg Psrc recheckCert = .ok front)
+    (hP0 : front.fir = P0)
+    (hsrc : front.src.roots[rootIdx]? = some (rootAddr, srcRoot))
+    (hexpFront : front.fir.exports[rootIdx]? = some root)
+    (hCD3 : CD3RootAgreement recheckCfg Psrc recheckCert front rootIdx srcRoot desc P4)
+    {bindSlope bindSlack ptrSlope ptrSlack : Nat}
+    (hbud : BigPtrEqClockBudgetRelative P4 cert sched bigPlan ptrSlope ptrSlack)
+    (hBound : bigPlan.isEmpty = false → ∀ g chip, (g, chip) ∈ bindings →
+      BigBoundSoundRelative P4 cert bigPlan prepared.environment.source.world g chip
+        bindSlope bindSlack)
+    (hEmpty : bigPlan.isEmpty = true → bindings = [])
+    (hExt : CompiledLeafCircuitWitness cfg minFuel prepared compiled physical groupPlan entry
+      bindSlope bindSlack ptrSlope ptrSlack)
+    {bindRef : ByteArray} {b : Address} {shardSpecs : List (ByteArray × Ix.Claim)}
+    (hBindDe : Ix.Claim.de bindRef =
+      .ok (.binding (IxCCAiur.IxVM.WireLift.addressOfDigestWords IxCCAiur.IxVM.Wire.specDigestWords) b))
+    (hBindAcc : Ix.Cert.Aggr.CompiledLeaf.CompiledLeafAccepted cfg (Address.blake3Pure bindRef))
+    (hShardsAcc : ∀ pr ∈ shardSpecs,
+      Ix.Claim.de pr.1 = .ok pr.2 ∧
+      IxCCAiur.IxVM.PartitionGlue.ShardClaimInScope b pr.2 ∧
+      Ix.Cert.Aggr.CompiledLeaf.CompiledLeafAccepted cfg (Address.blake3Pure pr.1))
+    (hCoh : ∀ (pBind : IxCCAiur.IxVM.VerifyParams)
+        (shards : List IxCCAiur.IxVM.PartitionGlue.ShardLeafInput),
+      shards.map (fun s => (s.claimBytes, s.claim)) = shardSpecs →
+      IxCCAiur.IxVM.PartitionGlue.VerifiedPartition pBind bindRef b shards →
+      IxCCAiur.IxVM.PartitionGlue.PartitionOrderedCoherent V pBind b shards) :
+    ∃ (pBind : ParamsEntry.VerifyParams)
+      (shards : List IxCCAiur.IxVM.PartitionGlue.ShardLeafInput),
+      shards.map (fun s => (s.claimBytes, s.claim)) = shardSpecs ∧
+      IxVMKernelConclusion V pBind
+        (IxCCAiur.IxVM.WireLift.digestWordsOfAddress (Address.blake3Pure bindRef)) ∧
+      (∀ s ∈ shards, ∃ ps : ParamsEntry.VerifyParams,
+        s.params = toPureVerifyParams ps ∧
+        IxVMKernelConclusion V ps
+          (IxCCAiur.IxVM.WireLift.digestWordsOfAddress (Address.blake3Pure s.claimBytes))) ∧
+      (IxCCAiur.IxVM.PartitionGlue.HashedCollision
+          (IxCCAiur.IxVM.PartitionGlue.partitionHashedBytes (toPureVerifyParams pBind) bindRef
+            (shards.map fun s => (s.params, s.claimBytes))) ∨
+        ∃ (rtB : IxCCAiur.IxVM.IxonWire.WRoleTable) (sts : List IxCCAiur.IxVM.ClaimVerify.LoadedEnv)
+          (X_final : Ix.Kernel.Env .anon),
+          IxCCAiur.IxVM.IxonWire.allRolesBoundB rtB = true ∧
+          (∀ (W : Type u) [Ix.Kernel.SetTheory W], Nonempty (Ix.Kernel.Model W X_final)) ∧
+          Ix.Kernel.Consistent X_final ∧
+          (∀ c ∈ X_final.consts, c.toConstantVal.type = .const Ix.Kernel.emptyName [] → False) ∧
+          (shardSpecs ≠ [] → X_final.consts ≠ []) ∧
+          (∀ (j : Fin shards.length) (seeds : List DigestWords),
+            IxCCAiur.IxVM.PartitionGlue.shardSeedsOf
+              (shards[j.1]'j.2).params (shards[j.1]'j.2).claim = some seeds →
+            ∀ a : Address, IxCCAiur.IxVM.WireLift.digestWordsOfAddress a ∈ seeds →
+              IxCCAiur.IxVM.PartitionGlue.PartitionSeedCovered rtB sts X_final a)) := by
+  have hLeafSound := compiledLeafSound_of_ixvmC V hc prepared lw hbc hix compiled physical
+    certified bits groupPlan activated selected hname hfun hsz hplan hexp0 desc hdesc hclean
+    hentry hreaders hFront hP0 hsrc hexpFront hCD3 hbud hBound hEmpty hExt
+  have hBindRun : ∃ bindBlobs, IxVMLeafRunOk V (Address.blake3Pure bindRef) bindBlobs := by
+    obtain ⟨blobs, hRun, _⟩ := hLeafSound.sound (Address.blake3Pure bindRef) bindRef _
+      hBindAcc rfl hBindDe
+    exact ⟨blobs, hRun⟩
+  have hShardsRun : ∀ pr ∈ shardSpecs,
+      Ix.Claim.de pr.1 = .ok pr.2 ∧
+      IxCCAiur.IxVM.PartitionGlue.ShardClaimInScope b pr.2 ∧
+      ∃ blobs, IxVMLeafRunOk V (Address.blake3Pure pr.1) blobs := by
+    intro pr hpr
+    obtain ⟨hDe, hSc, hAcc⟩ := hShardsAcc pr hpr
+    obtain ⟨blobs, hRun, _⟩ := hLeafSound.sound (Address.blake3Pure pr.1) pr.1 pr.2 hAcc rfl hDe
+    exact ⟨hDe, hSc, blobs, hRun⟩
+  exact ixvmC_partition_glued_of_runOk.{w, u} V hBindDe hBindRun hShardsRun hCoh
+
 /-- **IxCK Native-Rule 108-Role Specification Satisfiability Witness (`ixvmC_binding_108_nonvacuous`):**
 Re-exports `Ix.Kernel.Binding.binding_108_witness V`: a synthetic-address witness demonstrating
 that the reference `Ix.Kernel.Binding` specification (108-role `RoleTable` + `IxCK` kernel
@@ -2505,6 +2774,14 @@ theorem ixvmC_binding_108_nonvacuous (V : Type w) [Ix.Kernel.SetTheory V] :
 /-- info: 'IxCC.AiurBackend.IxVMCertChain.ixvmC_aggregated_root_sharded_model' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms ixvmC_aggregated_root_sharded_model
+
+/-- info: 'IxCC.AiurBackend.IxVMCertChain.ixvmC_partition_glued_of_runOk' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms ixvmC_partition_glued_of_runOk
+
+/-- info: 'IxCC.AiurBackend.IxVMCertChain.ixvmC_compiled_partition_glued_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms ixvmC_compiled_partition_glued_sound
 
 /-- info: 'IxCC.AiurBackend.IxVMCertChain.ixvmC_binding_108_nonvacuous' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
