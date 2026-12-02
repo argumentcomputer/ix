@@ -477,7 +477,7 @@ def loadModelAdviceStore (s : Store) (rt : WRoleTable) (blockAddr : DigestWords)
                         match insertRecAndIotaModels mk2 indLvls recMetas pTail.recModels pTail.iotas with
                         | none => fail
                         | some mk3 =>
-                          match insertProjModelsIfPresent mk3 typeKeys ms pTail.tail with
+                          match insertProjModelsIfPresent lc.c mk3 typeKeys ms pTail.tail with
                           | none => fail
                           | some mk4 =>
                             let st2 : LoadedEnv :=

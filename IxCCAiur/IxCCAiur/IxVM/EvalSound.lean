@@ -1402,7 +1402,7 @@ private theorem planInterleavedLoopCircuit_steps_witnessed'
             planned steps hsub' hrev' h
     | false =>
       rw [his] at h; dsimp only at h
-      cases hbuild : ClaimVerify.buildOwnedDeclsAtCircuit rt st emitted addr with
+      cases hbuild : ClaimVerify.buildOwnedDeclsAtCircuit rt st emitted addr acc.trie with
       | none => rw [hbuild] at h; cases h
       | some q =>
         obtain ⟨emitted', ds, preOk⟩ := q

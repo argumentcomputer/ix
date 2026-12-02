@@ -267,6 +267,17 @@ attribute [circuit_noinline]
   IxCCAiur.IxVM.ClaimVerify.resolveEvItemsCircuit
   IxCCAiur.IxVM.ClaimVerify.resolveEvEntriesCircuit
   IxCCAiur.IxVM.ClaimVerify.buildDeclsFromLoadedCircuit
+  IxCCAiur.IxVM.ClaimVerify.listRevPrependDecl
+  IxCCAiur.IxVM.ClaimVerify.listReverseDecl
+  IxCCAiur.IxVM.ClaimVerify.isCanonicalNativeRecLC
+  IxCCAiur.IxVM.ClaimVerify.filterOwnedStandaloneRecs
+  IxCCAiur.IxVM.ClaimVerify.findFirstCanonicalAssumedRec
+  IxCCAiur.IxVM.ClaimVerify.selectStandaloneRecsForInd
+  IxCCAiur.IxVM.ClaimVerify.recKindsAllSupported
+  IxCCAiur.IxVM.ClaimVerify.normCtorListForSynth
+  IxCCAiur.IxVM.ClaimVerify.synthRecFromParts
+  IxCCAiur.IxVM.ClaimVerify.synthRecIfMissingFallback
+  IxCCAiur.IxVM.ClaimVerify.synthRecIfMissing
   IxCCAiur.IxVM.ClaimVerify.convertMutsIndBlockCircuit
   IxCCAiur.IxVM.ClaimVerify.convertMutsDefnBlockCircuit
   IxCCAiur.IxVM.ClaimVerify.convertWRec
@@ -281,6 +292,10 @@ attribute [circuit_noinline]
   IxCCAiur.IxVM.ClaimVerify.collectRecBlockMetaCircuit
   IxCCAiur.IxVM.ClaimVerify.insertSimpleModels
   IxCCAiur.IxVM.ClaimVerify.insertRecAndIotaModels
+  IxCCAiur.IxVM.ClaimVerify.nthWUniv?
+  IxCCAiur.IxVM.ClaimVerify.wUnivIsNotZero
+  IxCCAiur.IxVM.ClaimVerify.wIndTypeSortNever
+  IxCCAiur.IxVM.ClaimVerify.insertProjModelsLoop
   IxCCAiur.IxVM.ClaimVerify.insertProjModelsIfPresent
   IxCCAiur.IxVM.ClaimVerify.wExprMentionsSelfStackFuel
   IxCCAiur.IxVM.ClaimVerify.wExprHasNestedStackFuel
@@ -979,6 +994,17 @@ attribute [circuit_group "ixvm_collect"]
   IxCCAiur.IxVM.ClaimVerify.resolveEvItemsCircuit
   IxCCAiur.IxVM.ClaimVerify.resolveEvEntriesCircuit
   IxCCAiur.IxVM.ClaimVerify.buildDeclsFromLoadedCircuit
+  IxCCAiur.IxVM.ClaimVerify.listRevPrependDecl
+  IxCCAiur.IxVM.ClaimVerify.listReverseDecl
+  IxCCAiur.IxVM.ClaimVerify.isCanonicalNativeRecLC
+  IxCCAiur.IxVM.ClaimVerify.filterOwnedStandaloneRecs
+  IxCCAiur.IxVM.ClaimVerify.findFirstCanonicalAssumedRec
+  IxCCAiur.IxVM.ClaimVerify.selectStandaloneRecsForInd
+  IxCCAiur.IxVM.ClaimVerify.recKindsAllSupported
+  IxCCAiur.IxVM.ClaimVerify.normCtorListForSynth
+  IxCCAiur.IxVM.ClaimVerify.synthRecFromParts
+  IxCCAiur.IxVM.ClaimVerify.synthRecIfMissingFallback
+  IxCCAiur.IxVM.ClaimVerify.synthRecIfMissing
   IxCCAiur.IxVM.ClaimVerify.convertMutsIndBlockCircuit
   IxCCAiur.IxVM.ClaimVerify.convertMutsDefnBlockCircuit
   IxCCAiur.IxVM.ClaimVerify.listAppendConstInfo
@@ -1048,6 +1074,10 @@ attribute [circuit_group "ixvm_modeled"]
   IxCCAiur.IxVM.ClaimVerify.insertSimpleModels
   IxCCAiur.IxVM.ClaimVerify.insertOneRecIotas
   IxCCAiur.IxVM.ClaimVerify.insertRecAndIotaModels
+  IxCCAiur.IxVM.ClaimVerify.nthWUniv?
+  IxCCAiur.IxVM.ClaimVerify.wUnivIsNotZero
+  IxCCAiur.IxVM.ClaimVerify.wIndTypeSortNever
+  IxCCAiur.IxVM.ClaimVerify.insertProjModelsLoop
   IxCCAiur.IxVM.ClaimVerify.insertProjModelsIfPresent
   IxCCAiur.IxVM.ClaimVerify.insertProjModelPairsAux
   IxCCAiur.IxVM.ClaimVerify.wExprMentionsSelfStackFuel
