@@ -597,9 +597,9 @@ private theorem loadOneEvOpt_sound {s : Store} {consts : ConstTrie} {a : DigestW
       rw [hr] at h; dsimp only at h
       cases hp : parseWConstantWithRefs cBytes with
       | none => rw [hp] at h; exact nomatch h
-      | some pc' =>
+      | some _ =>
         rw [hp] at h; cases h
-        exact Or.inr ⟨cBytes, pc', hr, hp, rfl⟩
+        exact Or.inr ⟨cBytes, pc, hr, hp, rfl⟩
 
 private theorem loadOneEvDPrj_authStrict {s : Store} {rt : WRoleTable}
     {blk : DigestWords} {baseDeps : List DigestWords} {st st1 : LoadedEnv} {r : EvProofLoad}
@@ -707,7 +707,7 @@ private theorem loadOneEvConstStore_authStrict {s : Store} {rt : WRoleTable}
         split at hres; · cases hres; exact ⟨hauth, rfl⟩
         split at hres; · cases hres; exact ⟨hauth, rfl⟩
         split at hres
-        · exact loadOneEvDPrj_authStrict hres hauth rfl
+        · exact loadOneEvDPrj_authStrict (st1 := { st with blobs := _ }) hres hauth rfl
         all_goals
           cases hres
           exact ⟨hauth, rfl⟩
@@ -778,18 +778,18 @@ private theorem loadModelRecLoad_sound {s : Store} {rt : WRoleTable}
     ConstTrieAuthStrict s st1.consts ∧ st1.orderSet = st.orderSet := by
   cases hlk : constTrieLookup st.consts recBlock with
   | some existing =>
-    rw [hlk] at h
+    rw [hlk] at h; dsimp only at h
     cases hre : existing.refsExact <;> (rw [hre] at h; dsimp only at h)
     all_goals
       split at h
       · exact nomatch h
       · cases h; exact ⟨hauth, rfl⟩
   | none =>
-    rw [hlk] at h
+    rw [hlk] at h; dsimp only at h
     cases hr : s.readConst recBlock with
     | none => rw [hr] at h; exact nomatch h
     | some recBytes =>
-      rw [hr] at h
+      rw [hr] at h; dsimp only at h
       cases hp : parseWConstantWithRefs recBytes with
       | none => rw [hp] at h; exact nomatch h
       | some recPC =>
@@ -799,7 +799,7 @@ private theorem loadModelRecLoad_sound {s : Store} {rt : WRoleTable}
         split at h; · exact nomatch h
         split at h; · exact nomatch h
         cases h
-        exact ⟨recordLoadedConst_authStrict hauth ⟨recBytes, recPC, hr, hp, rfl⟩,
+        exact ⟨recordLoadedConst_mk_authStrict hauth ⟨recBytes, recPC, hr, hp, rfl⟩,
           recordLoadedConst_orderSet _ _⟩
 
 private theorem loadModelAdviceStore_authStrict {s : Store} {rt : WRoleTable}
@@ -879,7 +879,9 @@ private theorem collectOwnedNodeStore_selfContained_authStrict
             all_goals
               split at hstep
               · cases hstep; exact nomatch hok'
-              · cases hinfo : c.info <;> (rw [hinfo] at hstep; try dsimp only at hstep)
+              · cases hinfo : c.info <;>
+                  (rw [hinfo] at hstep; try dsimp only at hstep;
+                   try simp only [Bool.false_and] at hstep; try dsimp only at hstep)
                 all_goals
                   try (split at hstep <;> try dsimp only at hstep)
                 all_goals
