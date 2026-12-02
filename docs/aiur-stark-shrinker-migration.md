@@ -93,7 +93,11 @@ produces after accepting the envelope (`OuterProofInputs`):
   (8 words)]`, where the two digests are the BLAKE3 digests of the inner
   aggregate key and of the statement bytes `ix verify` recomputes from the
   local context; the envelope header must carry the same two digests. The
-  claim is assembled in Rust (`backend.claim`) from those digests.
+  claim is assembled in Rust (`backend.claim`); Lean recomputes its public
+  arguments, words 2 to 17, from the two digests `ix verify` computed and
+  requires them to match (`OuterCompact.outerClaimOk`). Words 0 and 1 (the
+  `CALL` channel and the entry function's index) are the outer program's, which
+  the shrinker key digest commits to.
 - **Recomputed in Lean:** the key's decoding and checks, the numeric and
   admissibility checks, the fixed traces' shape and root, and the verifier's
   acceptance of the compact proof for that key and claim

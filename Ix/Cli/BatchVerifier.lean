@@ -151,6 +151,16 @@ name, the outer key, the expected claim and the compact proof bytes
 (`Ix.Cert.MultiStark.OuterCompact.outerAccepts`). -/
 abbrev OuterChecker := Bool → String → ByteArray → ByteArray → ByteArray → Bool
 
+/-- The Lean claim check of an outer proof: the claims bytes, the inner aggregate key's digest and
+the statement digest (`Ix.Cert.MultiStark.OuterCompact.outerClaimOk`). -/
+abbrev OuterClaimChecker := ByteArray → ByteArray → ByteArray → Bool
+
+/-- The outer claim check this program runs, installed at startup (`installOuterClaim`). -/
+initialize outerClaimCheckerRef : IO.Ref (Option OuterClaimChecker) ← IO.mkRef none
+
+/-- Install the outer claim check this program runs. -/
+def installOuterClaim (c : OuterClaimChecker) : IO Unit := outerClaimCheckerRef.set (some c)
+
 /-- The outer verifier this program runs, installed at startup (`installOuter`). -/
 initialize outerCheckerRef : IO.Ref (Option OuterChecker) ← IO.mkRef none
 
@@ -184,13 +194,20 @@ batch keys. -/
 def outerKeyCheckVersion : String := "outer-key-checks/1"
 
 /-- **Decide acceptance of an outer proof** in `Mode.lean`, after the Rust verifier accepted it:
-the Lean outer verifier must accept the inputs the Rust verifier read, and for a transparent
-proof the outer key must pass the Lean key check on the outer fixed traces (recorded under
-`~/.ix/cache/outer-key-checks/<key>/<fixed traces>` by BLAKE3 digest, not rerun). Throws on
-rejection, naming `label`. -/
+the outer claim must carry the inner key and statement digests `ix verify` computed
+(`innerVk`, `stmt`), the Lean outer verifier must accept the inputs the Rust verifier read, and for
+a transparent proof the outer key must pass the Lean key check on the outer fixed traces
+(recorded under `~/.ix/cache/outer-key-checks/<key>/<fixed traces>` by BLAKE3 digest, not
+rerun). A check that fails or cannot run throws, naming `label`. -/
 def checkOuter (label : String) (zk : Bool) (profile : String)
-    (key claims proof fixed : ByteArray) : IO Unit := do
+    (key claims proof fixed innerVk stmt : ByteArray) : IO Unit := do
   unless (← modeRef.get) == .lean do return
+  let some claimCheck ← outerClaimCheckerRef.get
+    | throw (IO.userError s!"{label}: this program has no Lean outer claim check; \
+        pass --{rustFlag} to verify with the Rust verifier alone")
+  unless claimCheck claims innerVk stmt do
+    throw (IO.userError s!"{label}: the outer claim does not carry the inner key and statement \
+      digests ix verify computed")
   let some check ← outerCheckerRef.get
     | throw (IO.userError s!"{label}: this program has no Lean outer verifier; \
         pass --{rustFlag} to verify with the Rust verifier alone")

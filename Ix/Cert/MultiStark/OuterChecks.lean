@@ -16,7 +16,9 @@ What is computed in Lean and what is taken from Rust:
 
 * recomputed in Lean: the decoding and every check of the key, the shape check of the fixed
   traces, their root and its equality with the key's commitment, and the verifier's acceptance;
-* taken from Rust: the key bytes, the claim, and the CONTENT of the fixed traces. The checker
+* taken from Rust: the key bytes, words 0 and 1 of the claim (its public arguments, words 2 to 17,
+  are recomputed from the two digests `ix verify` computes, `OuterCompact.outerClaimOk`), and the
+  CONTENT of the fixed traces. The checker
   binds the traces to the key by recomputing the root, so traces other than those the key commits
   to are rejected; that they are the fixed tables of the recursive verifier program is the Rust
   shrinker's computation, not a Lean one.

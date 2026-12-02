@@ -24,5 +24,6 @@ def install : IO Unit := do
   Ix.Cli.BatchVerifier.installFixed Ix.Cert.MultiStark.FixedTables.programKeyCheck
   Ix.Cli.BatchVerifier.installOuter Ix.Cert.MultiStark.OuterCompact.outerAccepts
   Ix.Cli.BatchVerifier.installOuterKey Ix.Cert.MultiStark.OuterCompact.outerKeyCheck
+  Ix.Cli.BatchVerifier.installOuterClaim Ix.Cert.MultiStark.OuterCompact.outerClaimOk
 
 end Ix.Cli.BatchVerifierLean

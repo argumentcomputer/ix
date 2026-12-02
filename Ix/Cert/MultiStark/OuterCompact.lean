@@ -17,7 +17,8 @@ The profile of a preset is `outerProfile`: the preset's FRI parameters, its John
 hiding or not, no pinning, and the bounds of one proof of one claim (`outerBounds`). The key, the
 claim and the proof bytes are those the Rust verifier of the envelope read
 (`Ix.Cli.StarkShrinker.OuterInputs`): the key is derived by the Rust shrinker from the pinned
-recursive verifier package, and the claim from the envelope's statement.
+recursive verifier package, and the claim from the envelope's statement; `ix verify` recomputes the
+claim's public arguments from its own digests (`outerClaimOk`).
 The hiding key is in the layout of CertiFRI's `decodeZkKey` (`stark_key::try_to_bytes_zk`). -/
 
 namespace Ix.Cert.MultiStark.OuterCompact
@@ -56,6 +57,29 @@ def outerAccepts (zk : Bool) (profile : String) (key claims proof : ByteArray) :
     if zk then P.verifyCompactZkBytes key claims proof
     else P.verifyCompactSingleBytes key claims proof
   | none => false
+
+/-! ## The claim of an outer proof -/
+
+/-- The eight little-endian `u32` words of a 32-byte digest, as `stark_shrinker::digest_to_vals`
+reads them. -/
+def digestWords (d : ByteArray) : List Nat :=
+  (List.range 8).map fun i =>
+    (List.range 4).foldr (fun j acc => acc * 256 + (d.get! (4 * i + j)).toNat) 0
+
+/-- **The claim check of an outer proof**: the claims decode to one claim whose public arguments,
+words `2` to `17`, are the words of the inner aggregate key's digest `innerVk` and of the
+statement digest `stmt` (`stark_shrinker::public_args`), both 32 bytes. Words `0` and `1` (the
+`CALL` channel and the entry function's index) and a depth word after the arguments, if the claim
+has one, are the outer program's, which the shrinker key digest commits to; they are not
+recomputed here. -/
+def outerClaimOk (claims innerVk stmt : ByteArray) : Bool :=
+  innerVk.size == 32 && stmt.size == 32 &&
+    match CertiFri.P3.Wire.decodeClaims claims with
+    | some #[c] =>
+      (c.size == 18 || c.size == 19) &&
+        ((c.extract 2 18).toList.map fun x => x.val.toNat) ==
+          digestWords innerVk ++ digestWords stmt
+    | _ => false
 
 /-! ## The key check of an outer key -/
 

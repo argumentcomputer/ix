@@ -424,10 +424,10 @@ def verifyShrunkProofWith (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proo
     | none => verifyContext p
   let stmtBytes := vctx.statementBytes wrapper.claim
   let devKeys := p.hasFlag "dev-keys"
+  let expectedInnerVk := (Address.blake3 vctx.aggr.key).hash
+  let expectedClaim := (Address.blake3 stmtBytes).hash
   let raw ← do
     let verifierPath ← verifierArtifactPath p
-    let expectedInnerVk := (Address.blake3 vctx.aggr.key).hash
-    let expectedClaim := (Address.blake3 stmtBytes).hash
     if devKeys then
       -- The hop count comes from the header; the verifier key it implies is
       -- re-derived from the local packages, with the same package and
@@ -450,7 +450,7 @@ def verifyShrunkProofWith (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proo
   let some (banner, outer) := StarkShrinker.OuterInputs.parse raw
     | throw (IO.userError s!"shrunk STARK proof {addr}: malformed outer verifier inputs")
   BatchVerifier.checkOuter s!"shrunk STARK proof {addr}" outer.zk outer.profile outer.key
-    outer.claims outer.proof outer.fixed
+    outer.claims outer.proof outer.fixed expectedInnerVk expectedClaim
   IO.println s!"ok: shrunk Fp^3 STARK proof {addr} verifies claim {Address.blake3 (Ix.Claim.ser wrapper.claim)}"
   IO.println banner
   IO.println (if (← BatchVerifier.modeRef.get) != .lean then BatchVerifier.rustOnlyNotice
