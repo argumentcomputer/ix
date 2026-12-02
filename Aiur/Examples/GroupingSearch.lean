@@ -2013,12 +2013,23 @@ def emitPolicy (chips : Array Chip) (isPinned : Array Bool) (prefix_ : String)
 
 /-- Emit JSON vectorization plan entries `[["chip", K], ...]` for all surviving
 vectorized singletons (`members.size == 1 && vecLanes ≥ 2`), compatible with
-`ixcc-aiur --vectorize-plan`. -/
-def emitVecPlan (chips : Array Chip) (ordered : Array GroupState) : Array Json := Id.run do
+`ixcc-aiur --vectorize-plan`. When `≥ 2` `ixvm_ptreq_fast` members remain
+ungrouped singletons, excludes them from the emitted overlay because
+`IxCCAiur.Driver.sanitizeGroupPlan` re-groups leftover `ptreq_fast` singletons
+into `"ixvm_ptreq_fast"`. -/
+def emitVecPlan (chips : Array Chip) (ordered : Array GroupState)
+    (isPtreqFast : Array Bool := #[]) : Array Json := Id.run do
+  let mut ungroupedPtreq := 0
+  for g in ordered do
+    if g.members.size == 1 && isPtreqFast[g.members[0]!]?.getD false then
+      ungroupedPtreq := ungroupedPtreq + 1
+  let excludePtreq := ungroupedPtreq ≥ 2
   let mut out : Array Json := #[]
   for g in ordered do
     if g.members.size == 1 && g.vecLanes ≥ 2 then
-      out := out.push <| Json.arr #[toJson chips[g.members[0]!]!.name, toJson g.vecLanes]
+      let m := g.members[0]!
+      if !excludePtreq || !(isPtreqFast[m]?.getD false) then
+        out := out.push <| Json.arr #[toJson chips[m]!.name, toJson g.vecLanes]
   return out
 
 private def loadShapesMap (j : Json) :
@@ -2208,13 +2219,19 @@ def run (o : Options) : IO Unit := do
     activeMaxSpanPad := o.activeMaxSpanPad }
 
   -- Build GPU-pure baseline groups from `metrics.groups` (splitting any mixed
-  -- `gpu_eligible` groups immediately and excluding pinned chips).
+  -- `gpu_eligible` groups immediately and excluding pinned chips), and record
+  -- `ixvm_ptreq_fast*` members so `emitVecPlan` stays compatible with
+  -- `Driver.sanitizeGroupPlan`.
   let mut baselineGroups : Array GroupState := #[]
   let mut used : Array Bool := Array.replicate chips.size false
+  let mut isPtreqFast : Array Bool := Array.replicate chips.size false
   for g in ← IO.ofExcept (metrics.getObjValAs? (Array (String × Array String)) "groups") do
+    let isPtreqGrp := g.1.startsWith "ixvm_ptreq_fast"
     let mut members : Array Nat := #[]
     for n in g.2 do
       if let some i := indices[rep n]? then
+        if isPtreqGrp then
+          isPtreqFast := isPtreqFast.set! i true
         if !isPinned[i]! && !used[i]! && !members.contains i then
           members := members.push i
     let (gpuM, hostM) := partitionByGpuEligible chips members
@@ -2268,7 +2285,7 @@ def run (o : Options) : IO Unit := do
     emitPolicy chips isPinned o.prefix_ (!o.noC2Singles) ordered
   IO.FS.writeFile o.output ((Json.arr policy).pretty ++ "\n")
   if let some vp := o.vecOut then
-    let vecPlan := emitVecPlan chips ordered
+    let vecPlan := emitVecPlan chips ordered isPtreqFast
     IO.FS.writeFile vp ((Json.arr vecPlan).pretty ++ "\n")
   let mut circuits : Array Json := #[]
   for g in ordered do
@@ -3115,6 +3132,26 @@ private def testNewPolicyAndAggrParseArgs : Bool :=
   okMatch && badScale && badPol && badQ
 
 #guard testNewPolicyAndAggrParseArgs
+
+-- 25. `emitVecPlan` omits `ixvm_ptreq_fast` members when `≥ 2` of them remain
+--     ungrouped singletons (matching `Driver.sanitizeGroupPlan`), while keeping
+--     all other vectorized singletons intact.
+private def testEmitVecPlanExcludesPtreqPair : Bool :=
+  let mk (nm : String) : Chip := {
+    name := nm, privateColumns := 2, lifted := 0, shared := 8,
+    lookups := #[(1, 1)], constraintDegree := 2 }
+  let chips := #[mk "Prog::f40", mk "Prog::f106", mk "Prog::hot"]
+  let ordered : Array GroupState := #[
+    { alive := true, members := #[0], vecLanes := 4 },
+    { alive := true, members := #[1], vecLanes := 2 },
+    { alive := true, members := #[2], vecLanes := 4 }]
+  let vpPair := emitVecPlan chips ordered #[true, true, false]
+  let vpSingle := emitVecPlan chips ordered #[true, false, false]
+  vpPair == #[Json.arr #[toJson "Prog::hot", toJson 4]] &&
+    vpSingle == #[Json.arr #[toJson "Prog::f40", toJson 4],
+                  Json.arr #[toJson "Prog::hot", toJson 4]]
+
+#guard testEmitVecPlanExcludesPtreqPair
 
 end GroupingSearch
 
