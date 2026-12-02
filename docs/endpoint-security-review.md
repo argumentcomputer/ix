@@ -140,7 +140,9 @@ No report of either ceremony being attacked this way was found.
    113.9 bits from `d = 2^27` or `3 · 2^26`.
 
 BN254 remains limited by the field sieve at about 100 bits, so the first
-correction does not change its headline level.
+correction does not change its headline level. Both corrections, and the
+BLS12-381 headline in the CLI help and `docs/aiur-bls12-381-migration.md`,
+have been applied.
 
 ## The ceremonies compared
 
@@ -419,6 +421,144 @@ In order of importance, from CertiFRI's `TODO.md` and Ix's own docs:
    `derive_key` BLAKE3 modes are tested against vectors, not proved equal to a
    specification.
 6. **No theorem considers a quantum adversary.**
+
+## Formal status of the pairing endpoints
+
+This section records what the Lean development proves about the pairing
+endpoints, and which assumptions remain. Every assumption is a named `Prop`
+taken as a hypothesis; there are no axioms.
+
+### Probability model
+
+`Ix/Cert/Crypto/Extraction.lean` fixes the experiment: a finite sample space
+whose points fix the setup trapdoor and the random-oracle tables, with the
+uniform distribution. An adversary sees only the published setup and has
+oracle access, with a query bound. Its running time is an abstract budget,
+because running time is not definable for Lean functions.
+
+Knowledge soundness of a proof system is `KnowledgeSound K Budget ε`. It
+quantifies over algebraic adversaries, which output each group element with
+its coefficients over the setup. Each such adversary within time `t` and `q`
+queries must have an extractor that fails on an accepted proof with
+probability at most `ε t q`.
+
+### The terminal the code ships
+
+The native terminal proves `CompressFinalNarrow::verify_v1` (the default) or
+`CompressFinal::verify_v1`. It refuses deferred outputs and both accumulator
+entries. The PLONK statement is the two little-endian 128-bit halves of the
+32-byte statement digest `S`.
+
+`Ix/Cert/AiurCompression/TerminalRelation.lean` models this contract:
+
+- `terminalPublicLimbs` is the Rust split `derive_l3_public_limbs`. It is proved
+  equal to the limb packing the stage programs use and to
+  `StatementPolicy.terminalLimbs`.
+- It is proved injective.
+- `aiur_scs_terminal_binds_statement` proves that a satisfying assignment
+  carries the limbs of `S` on wires 0 and 1.
+
+The deferred-output model (`aiur_scs_outer_sound`) is kept only because older
+modules still use it. It does not describe the shipped code.
+
+### Named assumptions
+
+| Assumption | Where | Extracts | Model |
+|---|---|---|---|
+| `PlonkBsb22KnowledgeSound` | `TerminalRelation.lean` | a wire assignment satisfying the pinned SCS on `terminalPublics S` | AGM over the BN254 setup of the terminal's degree; SHA-256 as a random oracle; setup with at least one honest contributor; the BSB22 challenge modelled as the oracle on the committed values |
+| `QDlogHard` | `Ix/Cert/Crypto/KzgAgm.lean` | nothing; this is the hardness of finding `τ` from the published setup | `q`-DLOG for the setup degree |
+| `OptimalAteBilinearBN254`, `OptimalAteBilinearBLS12381` | `IxCCAiur/Compression/PairingBilinear.lean` | nothing; see below | bilinearity of the executable reduced optimal Ate map in the `G1` argument, and the nonvanishing of its Miller value |
+| `HonestAnchors` | `IxCCAiur/Compression/ShplonkAgm.lean` | nothing; see below | `e(P, [τ]₂) = e(P, [1]₂)^τ` and `e(G, [1]₂) ≠ 1` for the pinned anchors |
+
+The two pairing residuals need the divisor of the Miller function and Weil
+reciprocity, which are not in Mathlib.
+
+### Proved
+
+**KZG evaluation binding in the AGM** (`kzg_agm_binding`,
+`kzg_agm_binding_prob`, `kzg_agm_binding_qdlog`):
+
+- Suppose the verifier accepts an algebraic opening that disagrees with the
+  extracted polynomial.
+- Then `τ` is a root of a nonzero polynomial of degree at most `D + 1`.
+- An explicit root-finding reduction then outputs `τ`.
+- The batched form used by SHPLONK is `kzg_agm_linear_extract`.
+
+**Packed-SHPLONK extraction** (`verifyPacked_agm_extract`): an accepted
+`verifyPacked` run whose deferred pair passes the pairing check against honest
+anchors either makes `τ` a root of a nonzero polynomial (a `q`-DLOG solution)
+or makes the SHPLONK opening an exact polynomial identity among the extracted
+polynomials. The step from that identity to the claimed evaluations and the
+circuit witness is not proved.
+
+**Pairing arithmetic** (`millerLoop2_factor`, `millerLoop2Binary_factor`):
+
+- The joint two-pair Miller loop is the product of two single-pair loops. This
+  covers the negative-seed conjugation and the BN Frobenius lines.
+- `ateBilinearPairing` and `ateBilinearPairingBls` are `BilinearPairing`
+  instances built from the executable code. They take the residual above as a
+  hypothesis.
+- `pairingCheckAffineBN254_ate_product` and its BLS12-381 analogue show that an
+  accepted pairing check gives `e(P₀, Q₀) · e(P₁, Q₁) = 1` for the executable
+  pairing. They do not use the bilinearity residual.
+
+**Transcript** (`IxCCAiur/Compression/PlonkTranscript.lean`):
+
+- The Fiat–Shamir transcript is defined byte for byte.
+- Each challenge input is proved injective in what it hashes, with chained
+  binding up to explicit collisions.
+- `beta` hashes only the raw `gamma` digest. This is sound because no prover
+  message comes between them.
+- The BSB22 challenge hashes only the commitment. The commitment row ties
+  `L` to it, and `L` is hashed into `gamma`.
+- No exploitable weakness was found.
+
+**Reduction bias.** Reducing a 256-bit digest modulo `r` makes a challenge at
+most `6r/2^256` (BN254, a factor of about 1.14) or `3r/2^256` (BLS12-381, about
+1.36) times likelier than uniform. That costs at most 0.19 and 0.45 bits per
+challenge.
+
+### Endpoint statements
+
+`Ix/Cert/AiurCompression/EndpointSecurity.lean`:
+
+- **BN254, `bn254_terminal_endpoint_sound`.** Under `PlonkBsb22KnowledgeSound`
+  with error `t/2^100 + (q+1)n/r`: an algebraic adversary with time `t` and `q`
+  SHA-256 queries gets the verifier to accept a statement `S` for which no
+  satisfying assignment carries the limbs of `S`. It succeeds with probability
+  at most `t/2^100 + (q+1)n/r`.
+- **The second term is negligible** (`bn254_terminal_sz_term_le`): it is at
+  most `2^-160` for `n ≤ 2^28` gates and `q ≤ 2^64` queries.
+- **KZG binding, `bn254_kzg_endpoint_binding` and
+  `bls12381_kzg_endpoint_binding`.** These are bounded by `t'/2^100` and
+  `t'/2^113` under `QDlogHard` at those levels.
+- **The levels are estimates.** 100 bits comes from the field sieve and about
+  113 bits from Cheon's attack (see above); they are literature figures, not
+  theorems. They enter only through the error functions of the named
+  assumptions.
+
+### Finding: vacuous escape clauses
+
+`L3IxccCompiledEscapeBN254` and `L3IxccCompiledEscapeBLS12381`
+(`IxCCAiur/Compression/EndToEndChain.lean`) contain the disjunct "some BLAKE3
+collision exists". A BLAKE3 collision exists by pigeonhole
+(`exists_blake3Collision`). So the escape holds unconditionally, and the chain
+theorems `l3_ixcc_compiled_chain_sound_*` that conclude "escape or soundness"
+say nothing.
+
+The same pattern of a closed existential over collisions appears in:
+
+- `CompressWrapSpec.lean`: the statement-digest binding lemma, and
+  `compressWrapAccepted_statement_unique_or_collision`;
+- `KzgPairingSpec.lean`: `blake3Hash_eq_prefix_binds` and
+  `computePackedKeyDigest_binds_vk_and_fixed`.
+
+The EvalAbi binding lemmas in `IxCCAiur/IxCCAiur/EvalAbi.lean` and
+`IxCCAiur/IxCCAiur/Audit.lean` state second-preimage existentials for a fixed
+address. Those are not provably true, but they are not events of a run either.
+
+Escape clauses have to name the values the run produced, and be bounded as
+events of the experiment.
 
 ## Open items
 
