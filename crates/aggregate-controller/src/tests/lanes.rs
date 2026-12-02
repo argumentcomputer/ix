@@ -121,6 +121,7 @@ impl BackfillGate {
 /// again; `single_shard` gives the backend a one-shard final wrap.
 struct Fake {
   log: Mutex<Vec<String>>,
+  claim_order: Mutex<Vec<Address>>,
   decoded: Mutex<Vec<Vec<u8>>>,
   contend: Mutex<FxHashSet<Address>>,
   backfill_gate: Option<Arc<BackfillGate>>,
@@ -134,6 +135,7 @@ impl Fake {
   fn new() -> Self {
     Self {
       log: Mutex::new(Vec::new()),
+      claim_order: Mutex::new(Vec::new()),
       decoded: Mutex::new(Vec::new()),
       contend: Mutex::new(FxHashSet::default()),
       backfill_gate: None,
@@ -154,6 +156,7 @@ impl Fake {
 
   fn clear(&self) {
     self.log.lock().unwrap().clear();
+    self.claim_order.lock().unwrap().clear();
     self.decoded.lock().unwrap().clear();
   }
 }
@@ -216,6 +219,7 @@ impl Backend for Fake {
     _reservation: &RecordReservation,
   ) -> Result<Self::ClaimRecord, PrepareFailure> {
     self.record(format!("claim {}", owned.len()));
+    self.claim_order.lock().unwrap().push(owned[0].clone());
     if owned.len() >= self.oversized {
       return Err(PrepareFailure::OverRecordCap { bytes: 2, cap: 1 });
     }
@@ -937,6 +941,15 @@ fn joins_backfill_alongside_in_flight_claims_without_deadlock() {
     drop(state);
     assert_eq!(backend.entries("claim"), 8);
     assert_eq!(backend.entries("aggregate"), 7);
+
+    // Warm rerun verifies multi-lane background post-prove persisted every
+    // claim and aggregate cleanly.
+    backend.clear();
+    backend.backfill_gate = None;
+    let warm = Config { lanes: lanes_count, exec_jobs: 4, ..config(&dir.0) };
+    assert_eq!(lanes::run(&warm, &backend, &env, &manifest).unwrap(), root);
+    assert_eq!(backend.entries("claim"), 0);
+    assert_eq!(backend.entries("aggregate"), 0);
   }
 
   // Deterministic leaf-phase backfill: with leaves 0 and 1 already indexed and
@@ -972,4 +985,40 @@ fn joins_backfill_alongside_in_flight_claims_without_deadlock() {
   drop(state);
   assert_eq!(backend.entries("claim"), 6);
   assert_eq!(backend.entries("aggregate"), 7);
+}
+
+#[test]
+fn smallest_claim_dispatches_first_and_background_post_prove_persists() {
+  let dir = TempDir::new();
+  let (env, manifest) = environment(&[1; 8], &dir.0);
+  let mut parsed =
+    ShardManifest::from_bytes(&fs::read(&manifest).unwrap()).unwrap();
+  // Distinct predicted record sizes across 4 sibling pairs:
+  // (0,1)=35k, (2,3)=90k (heaviest), (4,5)=300 (lightest leaf 5), (6,7)=9k.
+  let sizes = [20_000, 15_000, 50_000, 40_000, 200, 100, 5_000, 4_000];
+  for (shard, bytes) in parsed.shards.iter_mut().zip(sizes) {
+    shard.measured_record_bytes = bytes;
+  }
+  fs::write(&manifest, parsed.to_bytes()).unwrap();
+  let blocks: Vec<Address> =
+    parsed.shards.iter().map(|s| s.blocks[0].clone()).collect();
+
+  let backend = Fake::new();
+  let cfg = Config { lanes: 1, exec_jobs: 1, fresh: true, ..config(&dir.0) };
+  let root = lanes::run(&cfg, &backend, &env, &manifest).unwrap();
+  assert_eq!(backend.entries("claim"), 8);
+  assert_eq!(backend.entries("aggregate"), 7);
+  // Lightest sibling pair (5, 4) dispatches first for fastest cold start,
+  // followed by remaining pairs in LPT descending order: (3, 2), (1, 0),
+  // (7, 6).
+  let expected_order: Vec<Address> =
+    [5, 4, 3, 2, 1, 0, 7, 6].into_iter().map(|i| blocks[i].clone()).collect();
+  assert_eq!(*backend.claim_order.lock().unwrap(), expected_order);
+
+  // Warm rerun reuses all 8 background-persisted claims and 7 aggregates.
+  backend.clear();
+  let warm = Config { lanes: 1, exec_jobs: 1, ..config(&dir.0) };
+  assert_eq!(lanes::run(&warm, &backend, &env, &manifest).unwrap(), root);
+  assert_eq!(backend.entries("claim"), 0);
+  assert_eq!(backend.entries("aggregate"), 0);
 }

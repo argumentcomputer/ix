@@ -1299,8 +1299,24 @@ fn prove_prepared_with(
       batch.pipelined.then_some(feed),
     )
   })?;
+  let circuits = prover.statistics();
+  let mut total_cells = 0u64;
+  let mut active_circuits = 0usize;
+  for shard in &layout.shards {
+    for (slice, circuit) in shard.circuits.iter().zip(&circuits) {
+      if slice.height > 0 {
+        active_circuits += 1;
+        let width = circuit.stage1_width
+          + circuit.stage2_width
+          + 3 * circuit.quotient_degree;
+        let h = u64::try_from(slice.height).unwrap_or(u64::MAX);
+        let w = u64::try_from(width).unwrap_or(u64::MAX);
+        total_cells = total_cells.saturating_add(h.saturating_mul(w));
+      }
+    }
+  }
   eprintln!(
-    "[lanes] {label} proof: {} trace shards, trace {:.1}s, proving {:.1}s, population stall {:.1}s{}, planned {} cells and {} rows/shard, device peak {} B",
+    "[lanes] {label} proof: {} trace shards, trace {:.1}s, proving {:.1}s, population stall {:.1}s{}, total_cells {total_cells}, active_circuits {active_circuits}, planned {} cells and {} rows/shard, device peak {} B",
     run.proof.proofs.len(),
     run.trace_seconds,
     run.proving_seconds,
@@ -2295,7 +2311,17 @@ impl Backend for Formal {
     let args = system.program().checked().field().decode(args)?;
     let batch =
       BatchProof::from_bytes(&proof.raw).map_err(|e| e.to_string())?;
-    verifier.verify_batch(entry, &args, &[], &batch)
+    let t_verify = Instant::now();
+    verifier.verify_batch(entry, &args, &[], &batch)?;
+    let batch_verify_s = t_verify.elapsed().as_secs_f64();
+    if batch_verify_s >= 0.05 {
+      eprintln!(
+        "[lanes] verify {} ({} trace shards): batch_verify_s {batch_verify_s:.3}s",
+        ProverChildKind::from(kind).label(),
+        batch.proofs.len(),
+      );
+    }
+    Ok(())
   }
 
   fn verify_on(
@@ -2821,10 +2847,16 @@ fn execute_root_wrap_with_allowed(
   outer.push(identity.function_index);
   outer.extend_from_slice(&public_args);
   let field_args = aggr.program().checked().field().decode(&public_args)?;
+  let t_verify = Instant::now();
   aggr
     .verifier()
     .verify_batch(AGGR_ENTRY, &field_args, &[], &batch)
     .map_err(|e| format!("aggregate root: {e}"))?;
+  eprintln!(
+    "[lanes] verify root input ({} trace shards): batch_verify_s {:.3}s",
+    batch.proofs.len(),
+    t_verify.elapsed().as_secs_f64(),
+  );
   let claims = serialize_claims(&[&outer]);
   let ixvm_vk_mode = if aggr.fixed_ixvm_key().is_some() {
     IxvmVkMode::FixedInCircuit
@@ -2927,10 +2959,16 @@ pub fn normalize_root_with_allowed(
     false,
     workspace,
   )?;
+  let t_verify = Instant::now();
   aggr
     .verifier()
     .verify_batch(AGGR_ENTRY, &args, &[], &normalized)
     .map_err(|e| format!("normalized root: {e}"))?;
+  eprintln!(
+    "[lanes] verify normalized root ({} trace shards): batch_verify_s {:.3}s",
+    normalized.proofs.len(),
+    t_verify.elapsed().as_secs_f64(),
+  );
   if normalized.proofs.len() != 1 {
     return Err(format!(
       "the normalized root has {} trace shards, not one",

@@ -18,17 +18,19 @@ mod limits;
 mod memory_trace;
 mod queue;
 use admission::{
-  AdmissionStats, Basis, Prediction, aggregation_prediction, claim_prediction,
+  AdmissionStats, Basis, Prediction, admission_buffer_ratio_from_env,
+  aggregation_prediction, claim_prediction, overshoot_buffer, scale_prediction,
 };
 use limits::HostBudget;
 use queue::WorkQueue;
 
 pub use limits::cell_workspace;
 
+use std::cmp::Reverse;
 use std::collections::{BTreeSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::thread;
 use std::time::Instant;
 
@@ -41,7 +43,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::backend::{Backend, BackendSlot, PrepareFailure, ProvenClaim, Run};
 use crate::discharge::{BindingProof, BindingSource, discharge, load_binding};
-use crate::plan::{FoldPolicy, PlanOp, SlotSpec, build_specs};
+use crate::plan::{
+  FoldPolicy, PlanOp, SlotSpec, build_specs, reshape_top_levels_by_cost,
+};
 use crate::prepare::{PreparedRun, prepare_run, validate_root_statement};
 use crate::protocol::ChildKind;
 use crate::store::{
@@ -186,16 +190,101 @@ enum Event<S> {
   PrepAvailable,
   PrepFailed { executor: usize, work: Work, failure: PrepareFailure, secs: f64 },
   Proving { worker: usize, work: Work },
-  Proven { worker: usize, work: Work, result: Result<Arc<S>, String> },
+  Proven {
+    worker: usize,
+    work: Work,
+    result: Result<Arc<S>, String>,
+    secs: f64,
+  },
   RootProven { worker: usize, result: Result<String, String> },
 }
 
 type BackendEvent<B> = Event<BackendSlot<B>>;
 
+struct TrimState {
+  pending: bool,
+  closed: bool,
+  trims: usize,
+  total_secs: f64,
+}
+
+/// Runs `ix_common::release_host_memory()` off the GPU proving lane thread,
+/// coalescing back-to-back trim requests so allocator purges never stall GPU
+/// proving.
+struct BackgroundTrimmer {
+  state: Mutex<TrimState>,
+  cvar: Condvar,
+}
+
+impl BackgroundTrimmer {
+  fn new() -> Self {
+    Self {
+      state: Mutex::new(TrimState {
+        pending: false,
+        closed: false,
+        trims: 0,
+        total_secs: 0.0,
+      }),
+      cvar: Condvar::new(),
+    }
+  }
+
+  fn request(&self) {
+    let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+    if !state.closed {
+      state.pending = true;
+      self.cvar.notify_one();
+    }
+  }
+
+  fn close(&self) {
+    let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+    state.closed = true;
+    self.cvar.notify_all();
+  }
+
+  fn run(&self) {
+    loop {
+      {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        while !state.pending && !state.closed {
+          state = self.cvar.wait(state).unwrap_or_else(|e| e.into_inner());
+        }
+        if state.closed {
+          return;
+        }
+        state.pending = false;
+      }
+      let t0 = Instant::now();
+      ix_common::release_host_memory();
+      let trim_s = t0.elapsed().as_secs_f64();
+      let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+      state.trims += 1;
+      state.total_secs += trim_s;
+      if trim_s >= 0.05 {
+        say(&format!("host memory trim: trim_s {trim_s:.3}s"));
+      }
+    }
+  }
+
+  fn stats(&self) -> (usize, f64) {
+    let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+    (state.trims, state.total_secs)
+  }
+}
+
+struct PostProveClaim<B: Backend> {
+  worker: usize,
+  shard: usize,
+  proven: ProvenClaim<B::Proof>,
+  secs: f64,
+}
+
 struct ShutdownRun<'a, B: Backend> {
   pool: &'a RecordPool,
   prep: &'a WorkQueue<Prep<B>>,
   items: &'a WorkQueue<Item<B>>,
+  trimmer: &'a BackgroundTrimmer,
 }
 
 impl<B: Backend> Drop for ShutdownRun<'_, B> {
@@ -203,6 +292,7 @@ impl<B: Backend> Drop for ShutdownRun<'_, B> {
     self.pool.shutdown();
     self.prep.close();
     self.items.close();
+    self.trimmer.close();
   }
 }
 
@@ -256,6 +346,7 @@ fn prepare_loop<B: Backend>(
   owned: &[Vec<Address>],
   prep: &WorkQueue<Prep<B>>,
   items: &WorkQueue<Item<B>>,
+  trimmer: &BackgroundTrimmer,
   events: &mpsc::Sender<BackendEvent<B>>,
 ) {
   while let Some(task) = prep.pop() {
@@ -324,7 +415,7 @@ fn prepare_loop<B: Backend>(
         let _ = events.send(Event::PrepAvailable);
       },
       Err(failure) => {
-        ix_common::release_host_memory();
+        trimmer.request();
         let _ = events.send(Event::PrepFailed {
           executor,
           work,
@@ -336,6 +427,51 @@ fn prepare_loop<B: Backend>(
   }
 }
 
+/// Encodes, persists, and indexes proven claims off the GPU proving lane
+/// thread so the lane immediately starts the next prepared proof with zero
+/// serialization, disk-I/O, or host-trim bubble.
+fn post_prove_loop<B: Backend>(
+  backend: &B,
+  run: Run<'_, B::Claim>,
+  leaf_slot: &[usize],
+  index_dir: Option<&Path>,
+  jobs: &mpsc::Receiver<PostProveClaim<B>>,
+  events: &mpsc::Sender<BackendEvent<B>>,
+) {
+  for PostProveClaim { worker, shard, proven, secs } in jobs {
+    let result = (|| -> Result<Arc<BackendSlot<B>>, String> {
+      let ProvenClaim { claim, claim_bytes, proof } = proven;
+      let proof_bytes = backend
+        .encode_proof(&proof)
+        .map_err(|e| format!("proof serialization: {e}"))?;
+      let wrapper = IxonProof::new(claim, proof_bytes);
+      let mut wrapper_bytes = Vec::new();
+      wrapper.put(&mut wrapper_bytes);
+      write_store(run.store_dir, &claim_bytes)?;
+      let address = write_store(run.store_dir, &wrapper_bytes)?;
+      if let Some(index_dir) = index_dir {
+        index_claim(index_dir, &claim_bytes, &address)?;
+      }
+      let inner = backend.outer_claim(ChildKind::Ixvm, &claim_bytes);
+      let claims_bytes = backend.claims_bytes(&inner);
+      Ok(Arc::new(BackendSlot::<B> {
+        kind: ChildKind::Ixvm,
+        statement: run.specs[leaf_slot[shard]].statement.clone(),
+        outer_claim: inner,
+        proof,
+        proof_address: Some(address),
+        claims_bytes,
+      }))
+    })();
+    let _ = events.send(Event::Proven {
+      worker,
+      work: Work::Claim(shard),
+      result,
+      secs,
+    });
+  }
+}
+
 /// Each job's proving rounds stay on this device; completed proofs
 /// release records and make dependent joins ready.
 fn prove_loop<B: Backend>(
@@ -344,59 +480,57 @@ fn prove_loop<B: Backend>(
   run: Run<'_, B::Claim>,
   worker: usize,
   prepared_run: &PreparedRun,
-  leaf_slot: &[usize],
-  index_dir: Option<&Path>,
   binding: Option<&BindingProof<B>>,
   items: &WorkQueue<Item<B>>,
   pool: &RecordPool,
+  post_prove: &mpsc::Sender<PostProveClaim<B>>,
+  trimmer: &BackgroundTrimmer,
   events: &mpsc::Sender<BackendEvent<B>>,
 ) {
   while let Some(item) = items.pop() {
     let _ = events.send(Event::Proving { worker, work: item.work() });
     match item {
       Item::Claim { shard, record } => {
-        let result = (|| -> Result<Arc<BackendSlot<B>>, String> {
-          let ProvenClaim { claim, claim_bytes, proof } =
-            backend.prove_claim(lane, record)?;
-          let proof_bytes = backend
-            .encode_proof(&proof)
-            .map_err(|e| format!("proof serialization: {e}"))?;
-          let wrapper = IxonProof::new(claim, proof_bytes);
-          let mut wrapper_bytes = Vec::new();
-          wrapper.put(&mut wrapper_bytes);
-          write_store(run.store_dir, &claim_bytes)?;
-          let address = write_store(run.store_dir, &wrapper_bytes)?;
-          if let Some(index_dir) = index_dir {
-            index_claim(index_dir, &claim_bytes, &address)?;
-          }
-          let inner = backend.outer_claim(ChildKind::Ixvm, &claim_bytes);
-          let claims_bytes = backend.claims_bytes(&inner);
-          Ok(Arc::new(BackendSlot::<B> {
-            kind: ChildKind::Ixvm,
-            statement: run.specs[leaf_slot[shard]].statement.clone(),
-            outer_claim: inner,
-            proof,
-            proof_address: Some(address),
-            claims_bytes,
-          }))
-        })();
-        ix_common::release_host_memory();
-        let _ = events.send(Event::Proven {
-          worker,
-          work: Work::Claim(shard),
-          result,
-        });
+        let t_prove = Instant::now();
+        let result = backend.prove_claim(lane, record);
+        let secs = t_prove.elapsed().as_secs_f64();
+        trimmer.request();
+        match result {
+          Ok(proven) => {
+            let _ =
+              post_prove.send(PostProveClaim { worker, shard, proven, secs });
+          },
+          Err(error) => {
+            let _ = events.send(Event::Proven {
+              worker,
+              work: Work::Claim(shard),
+              result: Err(error),
+              secs,
+            });
+          },
+        }
       },
       Item::Join { slot, staged } => {
+        let t_prove = Instant::now();
         let result = backend.prove_aggregate(lane, run, slot, *staged);
-        ix_common::release_host_memory();
-        let _ =
-          events.send(Event::Proven { worker, work: Work::Join(slot), result });
+        let secs = t_prove.elapsed().as_secs_f64();
+        let _ = events.send(Event::Proven {
+          worker,
+          work: Work::Join(slot),
+          result,
+          secs,
+        });
+        trimmer.request();
       },
       Item::Root { slot, staged } => {
         let result = (|| -> Result<String, String> {
           let root = backend.prove_aggregate(lane, run, slot, *staged)?;
+          let t_trim = Instant::now();
           ix_common::release_host_memory();
+          let trim_s = t_trim.elapsed().as_secs_f64();
+          if trim_s >= 0.05 {
+            say(&format!("root post-prove trim: trim_s {trim_s:.3}s"));
+          }
           validate_root_statement(prepared_run, &root.statement)?;
           let root = match binding {
             Some(binding) => {
@@ -482,11 +616,16 @@ fn prove_loop<B: Backend>(
             break;
           }
           let proof = wrapped.as_ref().unwrap_or(&root.proof);
+          let t_verify = Instant::now();
           backend
             .verify_on(lane, ChildKind::Aggr, &root.outer_claim, proof)
             .map_err(|error| {
               format!("aggregate root proof failed verification: {error}")
             })?;
+          say(&format!(
+            "root verify: batch_verify_s {:.3}s",
+            t_verify.elapsed().as_secs_f64()
+          ));
           let address = match (&wrapped, &root.proof_address) {
             (None, Some(address)) => address.clone(),
             _ => persist_wrapper(
@@ -513,6 +652,8 @@ fn composed_verdict<B: Backend>(
   prepared: &PreparedRun,
   leaves: &[Option<Arc<BackendSlot<B>>>],
 ) -> (Vec<String>, usize) {
+  let started = Instant::now();
+  let checked = leaves.iter().filter(|slot| slot.is_some()).count();
   let failures = leaves
     .par_iter()
     .enumerate()
@@ -530,6 +671,10 @@ fn composed_verdict<B: Backend>(
       })
     })
     .collect();
+  say(&format!(
+    "composed verdict ({checked} claims): batch_verify_s {:.3}s",
+    started.elapsed().as_secs_f64()
+  ));
   (failures, leaves.iter().filter(|slot| slot.is_none()).count())
 }
 
@@ -627,6 +772,27 @@ pub fn run<B: Backend>(
     },
     None => source,
   };
+  let reshape_top_levels = reshape_top_tree_levels_from_env()?;
+  if !cfg.claims_only
+    && let Some(keep_levels) = reshape_top_levels
+    && let Some(tree) = &manifest.tree
+  {
+    let leaf_cost: FxHashMap<u32, u64> = manifest
+      .shards
+      .iter()
+      .map(|shard| {
+        let pred = u64::try_from(claim_prediction(shard).bytes)
+          .unwrap_or(u64::MAX);
+        let cost = if pred > 0 { pred } else { shard.own_size.max(1) };
+        (shard.id, cost)
+      })
+      .collect();
+    manifest.tree =
+      Some(reshape_top_levels_by_cost(tree, &leaf_cost, keep_levels));
+    say(&format!(
+      "reshaped top of aggregation tree above bottom {keep_levels} level(s) by predicted leaf cost"
+    ));
+  }
   let binding = match &cfg.binding_proof {
     Some(address) if !cfg.claims_only => {
       let source = BindingSource::Stored(address.clone());
@@ -653,7 +819,12 @@ pub fn run<B: Backend>(
       &mut admission,
       &mut measured,
     )?;
+    let t_trim = Instant::now();
     ix_common::release_host_memory();
+    let trim_s = t_trim.elapsed().as_secs_f64();
+    if trim_s >= 0.05 {
+      say(&format!("pass-end host memory trim: trim_s {trim_s:.3}s"));
+    }
     // Measured records replace predictions in this run's later passes and
     // in the partition it writes, so the next run admits by them.
     for shard in &mut manifest.shards {
@@ -768,44 +939,201 @@ const fn prepared_queue_capacity(lanes: usize) -> usize {
   lanes.saturating_mul(2)
 }
 
-fn select_next_work(
+/// Default GPU proving/execution duration seeds (seconds) before the first
+/// claim or join completes in a pass, used for proactive join lookahead.
+const DEFAULT_CLAIM_PROVE_SECS: f64 = 30.0;
+const DEFAULT_JOIN_PROVE_SECS: f64 = 25.0;
+const DEFAULT_JOIN_EXEC_SECS: f64 = 55.0;
+const TIMING_EMA_ALPHA: f64 = 0.35;
+
+fn update_ema(current: f64, sample: f64, seeded: &mut bool) -> f64 {
+  let sample = sample.max(0.001);
+  if !*seeded {
+    *seeded = true;
+    sample
+  } else {
+    TIMING_EMA_ALPHA * sample + (1.0 - TIMING_EMA_ALPHA) * current
+  }
+}
+
+/// Snapshot of scheduler state for pure work selection.
+#[derive(Clone, Copy, Debug)]
+struct ScheduleState {
   claims_only: bool,
   next_claim: Option<usize>,
   all_claims_done: bool,
-  in_flight_joins: usize,
+  /// Joins currently executing on CPU or sitting in `item_queue` (excludes
+  /// joins already proving on GPU so the next join can prepare concurrently).
+  active_non_proving_joins: usize,
+  /// Total prepared items waiting in `item_queue` (claims + joins).
   prepared_waiting: usize,
+  /// Estimated GPU proving seconds currently stocked in `item_queue`.
+  prepared_gpu_secs: f64,
+  /// Estimated CPU execution seconds for one join.
+  join_exec_secs: f64,
   lane_count: usize,
   ready_join: Option<usize>,
   root_ready: bool,
-) -> Option<Work> {
-  if claims_only {
-    return next_claim.map(Work::Claim);
+}
+
+fn select_next_work(state: ScheduleState) -> Option<Work> {
+  if state.claims_only {
+    return state.next_claim.map(Work::Claim);
   }
-  if let Some(shard) = next_claim {
-    // When the GPU prepared queue is empty (hungry) and a join is ready,
-    // backfill up to `lane_count` joins so a fast join feeds the GPU instead
-    // of leaving it idle while heavier leaf claims execute.
-    if prepared_waiting == 0
-      && in_flight_joins < lane_count
-      && let Some(slot) = ready_join
+  let queue_cap = prepared_queue_capacity(state.lane_count);
+  #[allow(clippy::cast_precision_loss)]
+  let lookahead_secs = state.join_exec_secs * state.lane_count as f64;
+  if let Some(shard) = state.next_claim {
+    // Unified mixed Claim+Join lookahead: dispatch up to `lane_count`
+    // executing/queued joins whenever the GPU prepared queue is hungry
+    // (`prepared_waiting < lane_count`) OR has an open slot with fewer queued
+    // proving seconds than a join's CPU execution time. Claims keep CPU
+    // priority whenever the GPU queue is full or holds enough runway.
+    let gpu_needs_join = state.prepared_waiting < state.lane_count
+      || (state.prepared_waiting < queue_cap
+        && state.prepared_gpu_secs < lookahead_secs);
+    if gpu_needs_join
+      && state.active_non_proving_joins < state.lane_count
+      && let Some(slot) = state.ready_join
     {
       return Some(Work::Join(slot));
     }
     return Some(Work::Claim(shard));
   }
   // Once every claim has been dispatched and only tail leaves are finishing,
-  // allow up to `prepared_queue_capacity(lane_count)` joins in flight so join
-  // CPU execution overlaps GPU proving while `WorkQueue` priority still drains
-  // finished tail claims ahead of queued joins without deadlock.
-  let join_cap = prepared_queue_capacity(lane_count);
-  if let Some(slot) = ready_join
-    && (all_claims_done || in_flight_joins < join_cap)
+  // allow up to `prepared_queue_capacity(lane_count)` executing/queued joins
+  // so join CPU execution overlaps GPU proving while `WorkQueue` priority
+  // still drains finished tail claims ahead of queued joins without deadlock.
+  if let Some(slot) = state.ready_join
+    && (state.all_claims_done || state.active_non_proving_joins < queue_cap)
   {
     Some(Work::Join(slot))
-  } else if all_claims_done && root_ready {
+  } else if state.all_claims_done && state.root_ready {
     Some(Work::Root)
   } else {
     None
+  }
+}
+
+/// Tree height of every slot in a post-order plan (`0` for leaves, `1 + max`
+/// for joins), used to prioritize higher-level critical-path joins when
+/// multiple joins are ready simultaneously.
+fn slot_levels(ops: &[PlanOp]) -> Vec<usize> {
+  let mut levels = vec![0usize; ops.len()];
+  for (index, op) in ops.iter().enumerate() {
+    levels[index] = match *op {
+      PlanOp::Leaf(_) => 0,
+      PlanOp::Join(left, right) => 1 + levels[left].max(levels[right]),
+    };
+  }
+  levels
+}
+
+/// Orders un-done leaf claims for dispatch:
+/// 1. Groups sibling leaves sharing a direct parent join so sibling pairs
+///    finish close together and unlock their level-1 join immediately.
+/// 2. Places the sibling group containing the globally smallest predicted
+///    claim FIRST (lightest leaf first) to minimize cold-start latency before
+///    GPU proving begins.
+/// 3. Dispatches remaining sibling groups in descending total predicted size
+///    (Longest Processing Time first) so heavy outlier leaves finish mid-run
+///    while fast leaves finish last, breaking ties by ascending shard index so
+///    uniform-size manifests preserve exact manifest order.
+fn order_claim_queue(
+  ops: &[PlanOp],
+  claim_predictions: &[Prediction],
+  claim_done: &[bool],
+) -> VecDeque<usize> {
+  let shards = claim_done.len();
+  let mut parent_by_shard = vec![None; shards];
+  for (slot, op) in ops.iter().enumerate() {
+    if let PlanOp::Join(left, right) = *op {
+      if let PlanOp::Leaf(shard) = ops[left] {
+        parent_by_shard[shard] = Some(slot);
+      }
+      if let PlanOp::Leaf(shard) = ops[right] {
+        parent_by_shard[shard] = Some(slot);
+      }
+    }
+  }
+  let mut groups_by_parent: FxHashMap<usize, Vec<usize>> = FxHashMap::default();
+  let mut groups: Vec<Vec<usize>> = Vec::new();
+  for (shard, &done) in claim_done.iter().enumerate() {
+    if done {
+      continue;
+    }
+    match parent_by_shard[shard] {
+      Some(parent) => groups_by_parent.entry(parent).or_default().push(shard),
+      None => groups.push(vec![shard]),
+    }
+  }
+  groups.extend(groups_by_parent.into_values());
+  if groups.is_empty() {
+    return VecDeque::new();
+  }
+  for group in &mut groups {
+    group.sort_by_key(|&shard| (claim_predictions[shard].bytes, shard));
+  }
+  // Pick the group with the lightest minimum leaf (tie-break by smallest shard
+  // id) as the cold-start wave so GPU proving starts as early as possible.
+  let first_idx = groups
+    .iter()
+    .enumerate()
+    .min_by_key(|(_, group)| {
+      let first = group[0];
+      let min_shard = group.iter().copied().min().unwrap_or(first);
+      (claim_predictions[first].bytes, min_shard)
+    })
+    .map(|(idx, _)| idx)
+    .unwrap();
+  let first_group = groups.swap_remove(first_idx);
+  // Sort remaining groups in LPT order (heaviest pair first, ties by ascending
+  // minimum shard id so equal-size manifests keep exact manifest order).
+  groups.sort_by_key(|group| {
+    let total: usize = group
+      .iter()
+      .map(|&s| claim_predictions[s].bytes)
+      .fold(0usize, usize::saturating_add);
+    let min_shard = group.iter().copied().min().unwrap_or(0);
+    (Reverse(total), min_shard)
+  });
+  let mut queue = VecDeque::with_capacity(shards);
+  queue.extend(first_group);
+  for group in groups {
+    queue.extend(group);
+  }
+  queue
+}
+
+/// Optional opt-in env-var enabling top-of-tree reshaping above the bottom `k`
+/// min-cut levels (`"off"` / unset preserves the canonical manifest tree
+/// bit-for-bit).
+pub const RESHAPE_TOP_TREE_LEVELS_ENV: &str = "IX_RESHAPE_TOP_TREE_LEVELS";
+
+fn parse_reshape_top_tree_levels(
+  raw: Option<&str>,
+) -> Result<Option<usize>, String> {
+  match raw.map(str::trim).filter(|s| !s.is_empty()) {
+    None => Ok(None),
+    Some(value)
+      if value.eq_ignore_ascii_case("off")
+        || value.eq_ignore_ascii_case("none") =>
+    {
+      Ok(None)
+    },
+    Some(value) => value.parse::<usize>().map(Some).map_err(|_| {
+      format!(
+        "{RESHAPE_TOP_TREE_LEVELS_ENV} must be a non-negative integer or 'off', got {value:?}"
+      )
+    }),
+  }
+}
+
+fn reshape_top_tree_levels_from_env() -> Result<Option<usize>, String> {
+  match std::env::var(RESHAPE_TOP_TREE_LEVELS_ENV) {
+    Ok(value) => parse_reshape_top_tree_levels(Some(&value)),
+    Err(std::env::VarError::NotPresent) => parse_reshape_top_tree_levels(None),
+    Err(error) => Err(format!("{RESHAPE_TOP_TREE_LEVELS_ENV}: {error}")),
   }
 }
 
@@ -866,6 +1194,9 @@ struct Pass<B: Backend> {
   root_right: usize,
   /// The plan slot holding each manifest shard's claim.
   leaf_slot: Vec<usize>,
+  /// Tree height of each plan slot (0 for leaves, 1 + max child height for
+  /// joins).
+  slot_level: Vec<usize>,
   /// The sorted leaves of each shard's statement.
   owned: Vec<Vec<Address>>,
   store_dir: PathBuf,
@@ -877,9 +1208,10 @@ struct Pass<B: Backend> {
   /// Optional cap on concurrent executions until the first prepared item
   /// enters the prover queue, reducing Claim-0 CPU/DRAM contention at startup.
   startup_exec_cap: Option<usize>,
-  /// The record share `s` `ix shard` sizes claims for, also the overshoot
-  /// buffer admission keeps free.
+  /// The record share `s` `ix shard` sizes claims for.
   share: usize,
+  /// Calibrated overshoot buffer kept free by predicted admission.
+  buffer: usize,
   /// Executor threads that are admitted as the fixed policy admitted them,
   /// whatever their predictions: [`ixon::shard::EXECUTIONS_PER_GPU`] per
   /// lane, at most the executor threads.
@@ -956,6 +1288,8 @@ fn plan_pass<B: Backend>(
       leaf_slot[shard] = index;
     }
   }
+  let ops: Vec<PlanOp> = specs.iter().map(|spec| spec.op).collect();
+  let slot_level = slot_levels(&ops);
   let owned: Vec<Vec<Address>> = prepared
     .shards
     .iter()
@@ -1012,22 +1346,6 @@ fn plan_pass<B: Backend>(
     workspace,
     backend.resident_bytes(),
   )?;
-  // The share `ix shard` sizes claims for, from the same budget, workspace
-  // and lane count; resident memory is outside it, as `ix shard` loads no
-  // prover.
-  let ixon::shard::RecordShare { share, records: held } =
-    ixon::shard::record_share(host.limit, host.workspace, cfg.lanes);
-  // Root wraps and the binding discharge, which run once nothing else
-  // executes, are admitted with one share up front.
-  let pool = RecordPool::for_provers(
-    host.records,
-    share.clamp(1, host.records),
-    ProverBudget { trace_cells: cells, host_workspace: host.workspace },
-  )
-  .with_record_limit(record_max_bytes)
-  .with_buffer(share);
-  let guaranteed =
-    (ixon::shard::EXECUTIONS_PER_GPU * cfg.lanes).min(executions);
   let by_id: FxHashMap<u32, &ixon::shard::ShardInfo> =
     manifest.shards.iter().map(|shard| (shard.id, shard)).collect();
   let claim_predictions = prepared
@@ -1042,6 +1360,24 @@ fn plan_pass<B: Backend>(
         })
     })
     .collect::<Result<Vec<_>, String>>()?;
+  let buffer_ratio = admission_buffer_ratio_from_env()?;
+  // The share `ix shard` sizes claims for, from the same budget, workspace
+  // and lane count; resident memory is outside it, as `ix shard` loads no
+  // prover.
+  let ixon::shard::RecordShare { share, records: held } =
+    ixon::shard::record_share(host.limit, host.workspace, cfg.lanes);
+  let buffer = overshoot_buffer(share, &claim_predictions, buffer_ratio);
+  // Root wraps and the binding discharge, which run once nothing else
+  // executes, are admitted with one share up front.
+  let pool = RecordPool::for_provers(
+    host.records,
+    share.clamp(1, host.records),
+    ProverBudget { trace_cells: cells, host_workspace: host.workspace },
+  )
+  .with_record_limit(record_max_bytes)
+  .with_buffer(buffer);
+  let guaranteed =
+    (ixon::shard::EXECUTIONS_PER_GPU * cfg.lanes).min(executions);
   let startup_note = match startup_exec_cap {
     Some(cap) if cap < executions => {
       format!(" (startup cap {cap} until first prepared)")
@@ -1049,7 +1385,7 @@ fn plan_pass<B: Backend>(
     _ => String::new(),
   };
   say(&format!(
-    "host budget {} GiB process-wide ({}): {} GiB shared records, {} GiB workspace per GPU{}; record share {} GiB ({held} records held: {} executing per GPU, one queued and one proving per lane); executions admitted as the fixed policy up to {} at once, beyond that by predicted record with one share kept free for overshoot, on up to {executions} executor threads{startup_note}; {} prepared queue slots; {cells} trace cells",
+    "host budget {} GiB process-wide ({}): {} GiB shared records, {} GiB workspace per GPU{}; record share {} GiB ({held} records held: {} executing per GPU, one queued and one proving per lane); executions admitted as the fixed policy up to {} at once, beyond that by predicted record with {} GiB overshoot buffer, on up to {executions} executor threads{startup_note}; {} prepared queue slots; {cells} trace cells",
     format_gib(host.limit),
     if cfg.max_ram_bytes == 0 {
       format!("MemTotal less {}% reserved", record_pool::host::RESERVED_PERCENT)
@@ -1066,6 +1402,7 @@ fn plan_pass<B: Backend>(
     format_gib(share),
     ixon::shard::EXECUTIONS_PER_GPU,
     guaranteed,
+    format_gib(buffer),
     prepared_queue_capacity(cfg.lanes),
   ));
   say(&format!(
@@ -1080,6 +1417,7 @@ fn plan_pass<B: Backend>(
     root_left,
     root_right,
     leaf_slot,
+    slot_level,
     owned,
     store_dir,
     cache_dir,
@@ -1088,6 +1426,7 @@ fn plan_pass<B: Backend>(
     executions,
     startup_exec_cap,
     share,
+    buffer,
     guaranteed,
     claim_predictions,
     wrap_budget: Some(host.limit),
@@ -1212,12 +1551,18 @@ struct Scheduler<'a, B: Backend> {
   claim_queue: VecDeque<usize>,
   /// Joins queued or executing.
   dispatched: FxHashSet<usize>,
-  /// Joins currently executing, queued, or proving (capped at `lanes` while
-  /// claims remain queued, and `prepared_queue_capacity(lanes)` while tail
-  /// claims are finishing).
-  in_flight_joins: usize,
-  /// Prepared items waiting in `item_queue` for a GPU proving lane to pop.
-  prepared_waiting: usize,
+  /// Joins currently executing on CPU (not yet in `item_queue`).
+  executing_joins: usize,
+  /// Prepared claims waiting in `item_queue` for a GPU proving lane to pop.
+  queued_claims: usize,
+  /// Prepared joins waiting in `item_queue` for a GPU proving lane to pop.
+  queued_joins: usize,
+  claim_prove_secs: f64,
+  claim_prove_seeded: bool,
+  join_prove_secs: f64,
+  join_prove_seeded: bool,
+  join_exec_secs: f64,
+  join_exec_seeded: bool,
   root_dispatched: bool,
   free_executors: usize,
   in_flight: usize,
@@ -1256,7 +1601,9 @@ impl<'a, B: Backend> Scheduler<'a, B> {
         }
       }
     }
-    let claim_queue = (0..pass.shards()).filter(|&s| !claim_done[s]).collect();
+    let ops: Vec<PlanOp> = pass.specs.iter().map(|spec| spec.op).collect();
+    let claim_queue =
+      order_claim_queue(&ops, &pass.claim_predictions, &claim_done);
     Self {
       pass,
       manifest,
@@ -1266,8 +1613,15 @@ impl<'a, B: Backend> Scheduler<'a, B> {
       claim_done,
       claim_queue,
       dispatched: FxHashSet::default(),
-      in_flight_joins: 0,
-      prepared_waiting: 0,
+      executing_joins: 0,
+      queued_claims: 0,
+      queued_joins: 0,
+      claim_prove_secs: DEFAULT_CLAIM_PROVE_SECS,
+      claim_prove_seeded: false,
+      join_prove_secs: DEFAULT_JOIN_PROVE_SECS,
+      join_prove_seeded: false,
+      join_exec_secs: DEFAULT_JOIN_EXEC_SECS,
+      join_exec_seeded: false,
       root_dispatched: false,
       free_executors: pass.executions,
       in_flight: 0,
@@ -1279,7 +1633,11 @@ impl<'a, B: Backend> Scheduler<'a, B> {
       predictions: FxHashMap::default(),
       executing: 0,
       first_prepared: false,
-      admission: AdmissionStats { share: pass.share, ..Default::default() },
+      admission: AdmissionStats {
+        share: pass.share,
+        buffer: pass.buffer,
+        ..Default::default()
+      },
       measured: FxHashMap::default(),
     }
   }
@@ -1306,47 +1664,74 @@ impl<'a, B: Backend> Scheduler<'a, B> {
     self.failure.is_some() || self.root_address.is_some()
   }
 
-  /// The next unit an executor can take: un-dispatched claims first when the
-  /// GPU prepared queue is fed, backfilling up to one ready join per lane when
-  /// the prepared queue is empty (hungry), then up to
-  /// `prepared_queue_capacity(lanes)` joins while tail leaves finish, and
-  /// finally uncapped joins and the root once every claim is proven.
+  fn prepared_waiting(&self) -> usize {
+    self.queued_claims + self.queued_joins
+  }
+
+  fn active_non_proving_joins(&self) -> usize {
+    self.executing_joins + self.queued_joins
+  }
+
+  #[allow(clippy::cast_precision_loss)]
+  fn prepared_gpu_secs(&self) -> f64 {
+    self.queued_claims as f64 * self.claim_prove_secs
+      + self.queued_joins as f64 * self.join_prove_secs
+  }
+
+  /// The next unit an executor can take from the unified mixed Claim+Join
+  /// queue: proactively dispatches ready joins (prioritizing highest tree
+  /// level) when the GPU prepared queue is hungry or has fewer queued proving
+  /// seconds than a join's CPU execution time, while keeping claims primary
+  /// when the GPU has ample runway, then up to `prepared_queue_capacity(lanes)`
+  /// joins while tail leaves finish, and finally uncapped joins and the root.
   fn next_work(&self) -> Option<Work> {
     let pass = self.pass;
     let next_claim = self.claim_queue.front().copied();
     if pass.claims_only {
       return next_claim.map(Work::Claim);
     }
-    let can_backfill_join =
-      self.prepared_waiting == 0 && self.in_flight_joins < pass.lanes.len();
-    if next_claim.is_some() && !can_backfill_join {
+    let lane_count = pass.lanes.len();
+    let prepared_waiting = self.prepared_waiting();
+    let active_non_proving_joins = self.active_non_proving_joins();
+    let prepared_gpu_secs = self.prepared_gpu_secs();
+    #[allow(clippy::cast_precision_loss)]
+    let lookahead_secs = self.join_exec_secs * lane_count as f64;
+    let can_proactively_join = active_non_proving_joins < lane_count
+      && (prepared_waiting < lane_count
+        || (prepared_waiting < prepared_queue_capacity(lane_count)
+          && prepared_gpu_secs < lookahead_secs));
+    if next_claim.is_some() && !can_proactively_join {
       return next_claim.map(Work::Claim);
     }
     let all_claims_done = self.claim_done.iter().all(|d| *d);
-    let ready_join = (0..pass.root_slot).find(|&index| {
-      !self.retired[index]
-        && self.slots[index].is_none()
-        && !self.dispatched.contains(&index)
-        && match pass.specs[index].op {
-          PlanOp::Join(l, r) => {
-            self.slots[l].is_some() && self.slots[r].is_some()
-          },
-          PlanOp::Leaf(_) => false,
-        }
-    });
+    let ready_join = (0..pass.root_slot)
+      .filter(|&index| {
+        !self.retired[index]
+          && self.slots[index].is_none()
+          && !self.dispatched.contains(&index)
+          && match pass.specs[index].op {
+            PlanOp::Join(l, r) => {
+              self.slots[l].is_some() && self.slots[r].is_some()
+            },
+            PlanOp::Leaf(_) => false,
+          }
+      })
+      .max_by_key(|&index| (pass.slot_level[index], Reverse(index)));
     let root_ready = !self.root_dispatched
       && self.slots[pass.root_left].is_some()
       && self.slots[pass.root_right].is_some();
-    select_next_work(
-      pass.claims_only,
+    select_next_work(ScheduleState {
+      claims_only: pass.claims_only,
       next_claim,
       all_claims_done,
-      self.in_flight_joins,
-      self.prepared_waiting,
-      pass.lanes.len(),
+      active_non_proving_joins,
+      prepared_waiting,
+      prepared_gpu_secs,
+      join_exec_secs: self.join_exec_secs,
+      lane_count,
       ready_join,
       root_ready,
-    )
+    })
   }
 
   /// The plan slots `work` joins.
@@ -1369,14 +1754,29 @@ impl<'a, B: Backend> Scheduler<'a, B> {
     vec![self.slots[l].clone().unwrap(), self.slots[r].clone().unwrap()]
   }
 
-  /// The record `work` is admitted by.
+  /// The record `work` is admitted by, scaled by live actual/predicted
+  /// calibration once enough samples have completed.
   fn predict(&self, work: Work) -> Prediction {
     match (work, self.inputs(work)) {
-      (Work::Claim(shard), _) => self.pass.claim_predictions[shard],
-      (_, Some((l, r))) => aggregation_prediction(
-        self.largest_aggregation,
-        [self.slot_record[l], self.slot_record[r]],
-      ),
+      (Work::Claim(shard), _) => {
+        let base = self.pass.claim_predictions[shard];
+        if base.basis == Basis::Model {
+          scale_prediction(base, self.admission.model_calibration_factor())
+        } else {
+          base
+        }
+      },
+      (_, Some((l, r))) => {
+        let base = aggregation_prediction(
+          self.largest_aggregation,
+          [self.slot_record[l], self.slot_record[r]],
+        );
+        if base.basis == Basis::Inputs {
+          scale_prediction(base, self.admission.aggr_input_calibration_factor())
+        } else {
+          base
+        }
+      },
       (_, None) => unreachable!("an aggregation has inputs"),
     }
   }
@@ -1416,7 +1816,7 @@ impl<'a, B: Backend> Scheduler<'a, B> {
       },
       Work::Join(slot) => {
         self.dispatched.insert(slot);
-        self.in_flight_joins += 1;
+        self.executing_joins += 1;
       },
       Work::Root => self.root_dispatched = true,
     }
@@ -1442,7 +1842,18 @@ impl<'a, B: Backend> Scheduler<'a, B> {
       },
       Event::Prepared { executor, work, record_bytes, secs } => {
         self.executing -= 1;
-        self.prepared_waiting += 1;
+        match work {
+          Work::Claim(_) => {
+            self.queued_claims += 1;
+          },
+          Work::Join(_) => {
+            self.executing_joins -= 1;
+            self.queued_joins += 1;
+            self.join_exec_secs =
+              update_ema(self.join_exec_secs, secs, &mut self.join_exec_seeded);
+          },
+          Work::Root => {},
+        }
         self.first_prepared = true;
         self.executed(work, record_bytes);
         let predicted = self.predictions.remove(&work);
@@ -1470,7 +1881,7 @@ impl<'a, B: Backend> Scheduler<'a, B> {
         self.free_executors += 1;
         self.in_flight -= 1;
         if matches!(work, Work::Join(_)) {
-          self.in_flight_joins -= 1;
+          self.executing_joins -= 1;
         }
         if matches!(failure, PrepareFailure::MemoryContention) {
           self.admission.cancellations += 1;
@@ -1479,20 +1890,30 @@ impl<'a, B: Backend> Scheduler<'a, B> {
         self.prep_failed(executor, work, failure);
       },
       Event::Proving { worker, work } => {
-        self.prepared_waiting = self.prepared_waiting.saturating_sub(1);
+        match work {
+          Work::Claim(_) => {
+            self.queued_claims = self.queued_claims.saturating_sub(1);
+          },
+          Work::Join(_) => {
+            self.queued_joins = self.queued_joins.saturating_sub(1);
+          },
+          Work::Root => {},
+        }
         say(&format!(
           "worker {worker}: {} proving started at +{}s",
           self.work_name(work),
           self.elapsed(),
         ));
       },
-      Event::Proven { worker, work, result } => {
+      Event::Proven { worker, work, result, secs } => {
         self.in_flight -= 1;
-        if matches!(work, Work::Join(_)) {
-          self.in_flight_joins -= 1;
-        }
         match (work, result) {
           (Work::Claim(shard), Ok(slot)) => {
+            self.claim_prove_secs = update_ema(
+              self.claim_prove_secs,
+              secs,
+              &mut self.claim_prove_seeded,
+            );
             self.slots[self.pass.leaf_slot[shard]] = Some(slot);
             self.claim_done[shard] = true;
             say(&format!(
@@ -1503,6 +1924,11 @@ impl<'a, B: Backend> Scheduler<'a, B> {
             ));
           },
           (Work::Join(slot), Ok(proof)) => {
+            self.join_prove_secs = update_ema(
+              self.join_prove_secs,
+              secs,
+              &mut self.join_prove_seeded,
+            );
             self.slots[slot] = Some(proof);
             say(&format!(
               "worker {worker}: join {slot} published at +{}s",
@@ -1551,6 +1977,12 @@ impl<'a, B: Backend> Scheduler<'a, B> {
           Work::Join(slot) => slot,
           _ => self.pass.root_slot,
         };
+        if let Some((l, r)) = self.inputs(work)
+          && let (Some(lb), Some(rb)) =
+            (self.slot_record[l], self.slot_record[r])
+        {
+          self.admission.aggr_inputs.push((lb.max(rb), bytes));
+        }
         self.slot_record[slot] = Some(bytes);
         self.largest_aggregation =
           Some(self.largest_aggregation.map_or(bytes, |b| b.max(bytes)));
@@ -1638,15 +2070,40 @@ fn run_manifest<B: Backend>(
     memory_trace::MemoryTrace::start(&pass.pool, pass.accounted, started);
 
   let (events_tx, events_rx) = mpsc::channel::<BackendEvent<B>>();
+  let (post_prove_tx, post_prove_rx) = mpsc::channel::<PostProveClaim<B>>();
+  let trimmer = BackgroundTrimmer::new();
   let prep_queue = WorkQueue::<Prep<B>>::new(pass.executions);
   let item_queue =
     WorkQueue::<Item<B>>::new(prepared_queue_capacity(cfg.lanes));
   let outcome = thread::scope(|scope| -> Result<PassOutcome, String> {
-    let _shutdown =
-      ShutdownRun { pool: &pass.pool, prep: &prep_queue, items: &item_queue };
+    let _shutdown = ShutdownRun {
+      pool: &pass.pool,
+      prep: &prep_queue,
+      items: &item_queue,
+      trimmer: &trimmer,
+    };
+    {
+      let trimmer = &trimmer;
+      scope.spawn(move || trimmer.run());
+    }
+    {
+      let events = events_tx.clone();
+      let pass = &pass;
+      scope.spawn(move || {
+        post_prove_loop(
+          backend,
+          run,
+          &pass.leaf_slot,
+          pass.index_dir.as_deref(),
+          &post_prove_rx,
+          &events,
+        )
+      });
+    }
     for executor in 0..pass.executions {
       let events = events_tx.clone();
-      let (pass, prep, items) = (&pass, &prep_queue, &item_queue);
+      let (pass, prep, items, trimmer) =
+        (&pass, &prep_queue, &item_queue, &trimmer);
       scope.spawn(move || {
         prepare_loop(
           backend,
@@ -1658,13 +2115,15 @@ fn run_manifest<B: Backend>(
           &pass.owned,
           prep,
           items,
+          trimmer,
           &events,
         )
       });
     }
     for (worker, lane) in pass.lanes.iter().enumerate() {
       let events = events_tx.clone();
-      let (pass, items) = (&pass, &item_queue);
+      let post_prove = post_prove_tx.clone();
+      let (pass, items, trimmer) = (&pass, &item_queue, &trimmer);
       scope.spawn(move || {
         prove_loop(
           backend,
@@ -1672,15 +2131,16 @@ fn run_manifest<B: Backend>(
           run,
           worker,
           &pass.prepared,
-          &pass.leaf_slot,
-          pass.index_dir.as_deref(),
           binding,
           items,
           &pass.pool,
+          &post_prove,
+          trimmer,
           &events,
         )
       });
     }
+    drop(post_prove_tx);
     drop(events_tx);
 
     let mut scheduler =
@@ -1794,6 +2254,12 @@ fn run_manifest<B: Backend>(
       Err(failures.join("; "))
     }
   });
+  let (trims, trim_secs) = trimmer.stats();
+  if trims > 0 {
+    say(&format!(
+      "background host memory trims: {trims} ({trim_secs:.2}s total trim_s)"
+    ));
+  }
   let stats = pass.pool.stats();
   pool_stats.peak_reserved = pool_stats.peak_reserved.max(stats.peak_reserved);
   pool_stats.waits += stats.waits;
@@ -1807,8 +2273,9 @@ fn run_manifest<B: Backend>(
 #[cfg(test)]
 mod tests {
   use super::{
-    Work, WorkQueue, parse_startup_exec_jobs, prepared_queue_capacity,
-    select_next_work,
+    Basis, PlanOp, Prediction, ScheduleState, Work, WorkQueue,
+    order_claim_queue, parse_reshape_top_tree_levels, parse_startup_exec_jobs,
+    prepared_queue_capacity, select_next_work, slot_levels,
   };
 
   #[test]
@@ -1824,6 +2291,18 @@ mod tests {
     assert_eq!(parse_startup_exec_jobs(Some("unlimited"), 1, 8).unwrap(), None);
     assert!(parse_startup_exec_jobs(Some("-1"), 1, 8).is_err());
     assert!(parse_startup_exec_jobs(Some("bogus"), 1, 8).is_err());
+  }
+
+  #[test]
+  fn reshape_top_tree_levels_parser_defaults_and_overrides() {
+    assert_eq!(parse_reshape_top_tree_levels(None).unwrap(), None);
+    assert_eq!(parse_reshape_top_tree_levels(Some("")).unwrap(), None);
+    assert_eq!(parse_reshape_top_tree_levels(Some("off")).unwrap(), None);
+    assert_eq!(parse_reshape_top_tree_levels(Some("NONE")).unwrap(), None);
+    assert_eq!(parse_reshape_top_tree_levels(Some("0")).unwrap(), Some(0));
+    assert_eq!(parse_reshape_top_tree_levels(Some(" 3 ")).unwrap(), Some(3));
+    assert!(parse_reshape_top_tree_levels(Some("-1")).is_err());
+    assert!(parse_reshape_top_tree_levels(Some("abc")).is_err());
   }
 
   #[test]
@@ -1854,82 +2333,178 @@ mod tests {
     assert_eq!(dual.pop(), Some(Work::Join(5)));
   }
 
+  fn state(
+    next_claim: Option<usize>,
+    all_claims_done: bool,
+    active_non_proving_joins: usize,
+    prepared_waiting: usize,
+    prepared_gpu_secs: f64,
+    lane_count: usize,
+    ready_join: Option<usize>,
+  ) -> ScheduleState {
+    ScheduleState {
+      claims_only: false,
+      next_claim,
+      all_claims_done,
+      active_non_proving_joins,
+      prepared_waiting,
+      prepared_gpu_secs,
+      join_exec_secs: 55.0,
+      lane_count,
+      ready_join,
+      root_ready: false,
+    }
+  }
+
   #[test]
-  fn scheduler_backfills_ready_joins_when_gpu_hungry_and_caps_in_flight() {
-    // When the GPU prepared queue is already fed (`prepared_waiting > 0`),
-    // queued claims are never preempted by ready joins.
+  fn scheduler_unified_mixed_queue_proactive_lookahead_and_caps() {
+    // When GPU prepared queue already has ample proving runway (>= join exec),
+    // queued claims strictly keep CPU priority.
     assert_eq!(
-      select_next_work(false, Some(3), false, 0, 1, 1, Some(2), false),
+      select_next_work(state(Some(3), false, 0, 1, 60.0, 1, Some(2))),
       Some(Work::Claim(3))
     );
-    // When the GPU prepared queue is empty (`prepared_waiting == 0`) and a
-    // join is ready, backfill it ahead of queued claims up to `lane_count`.
+    // Proactive lookahead: even with 1 prepared claim waiting (30s GPU), if
+    // that runway is shorter than one join's CPU execution (55s) and an
+    // item_queue slot is open, start 1 ready join ahead of the next claim.
     assert_eq!(
-      select_next_work(false, Some(3), false, 0, 0, 1, Some(2), false),
+      select_next_work(state(Some(3), false, 0, 1, 30.0, 1, Some(2))),
       Some(Work::Join(2))
     );
-    // Once `lane_count` joins are already in flight during the leaf phase,
-    // resume dispatching queued claims so leaves are never starved.
+    // When the prepared queue is full (`prepared_waiting == 2 * lanes`),
+    // never dispatch a join ahead of claims even if runway is low.
     assert_eq!(
-      select_next_work(false, Some(3), false, 1, 0, 1, Some(5), false),
+      select_next_work(state(Some(3), false, 0, 2, 10.0, 1, Some(2))),
       Some(Work::Claim(3))
     );
-    // Multi-lane leaf backfill allows up to `lane_count` joins in flight.
+    // When GPU prepared queue is empty (`prepared_waiting == 0`) and a join
+    // is ready, backfill it ahead of queued claims up to `lane_count`.
     assert_eq!(
-      select_next_work(false, Some(3), false, 1, 0, 2, Some(5), false),
+      select_next_work(state(Some(3), false, 0, 0, 0.0, 1, Some(2))),
+      Some(Work::Join(2))
+    );
+    // Once `lane_count` non-proving joins are executing/queued during leaf
+    // phase, resume dispatching queued claims so leaves are never starved.
+    assert_eq!(
+      select_next_work(state(Some(3), false, 1, 0, 0.0, 1, Some(5))),
+      Some(Work::Claim(3))
+    );
+    // Multi-lane leaf lookahead allows up to `lane_count` executing/queued
+    // joins when runway < join_exec * lanes.
+    assert_eq!(
+      select_next_work(state(Some(3), false, 1, 2, 60.0, 2, Some(5))),
       Some(Work::Join(5))
     );
     assert_eq!(
-      select_next_work(false, Some(3), false, 2, 0, 2, Some(8), false),
+      select_next_work(state(Some(3), false, 2, 0, 0.0, 2, Some(8))),
+      Some(Work::Claim(3))
+    );
+    // With ample multi-lane runway (>= 110s) and >= lanes items waiting,
+    // claims keep priority.
+    assert_eq!(
+      select_next_work(state(Some(3), false, 0, 2, 120.0, 2, Some(5))),
       Some(Work::Claim(3))
     );
     // With no join ready, hungry GPU still dispatches the next queued claim.
     assert_eq!(
-      select_next_work(false, Some(3), false, 0, 0, 1, None, false),
+      select_next_work(state(Some(3), false, 0, 0, 0.0, 1, None)),
       Some(Work::Claim(3))
     );
     // Once all claims are dispatched (`next_claim == None`) and tail leaves
     // are still proving, allow up to `prepared_queue_capacity(lane_count)`
-    // joins in flight so join execution overlaps GPU proving cleanly.
+    // executing/queued joins.
     assert_eq!(
-      select_next_work(false, None, false, 0, 1, 1, Some(2), false),
+      select_next_work(state(None, false, 0, 1, 30.0, 1, Some(2))),
       Some(Work::Join(2))
     );
     assert_eq!(
-      select_next_work(false, None, false, 1, 1, 1, Some(5), false),
+      select_next_work(state(None, false, 1, 1, 30.0, 1, Some(5))),
       Some(Work::Join(5))
     );
     assert_eq!(
-      select_next_work(false, None, false, 2, 1, 1, Some(8), false),
+      select_next_work(state(None, false, 2, 1, 30.0, 1, Some(8))),
       None
     );
-    // Multi-lane tail allows up to `2 * lane_count` (= 4) joins in flight.
+    // Multi-lane tail allows up to `2 * lane_count` (= 4) joins.
     assert_eq!(
-      select_next_work(false, None, false, 3, 1, 2, Some(5), false),
+      select_next_work(state(None, false, 3, 1, 30.0, 2, Some(5))),
       Some(Work::Join(5))
     );
     assert_eq!(
-      select_next_work(false, None, false, 4, 1, 2, Some(8), false),
+      select_next_work(state(None, false, 4, 1, 30.0, 2, Some(8))),
       None
     );
     // Once all claims are proven, the join cap lifts completely.
     assert_eq!(
-      select_next_work(false, None, true, 4, 1, 1, Some(5), false),
+      select_next_work(state(None, true, 4, 1, 30.0, 1, Some(5))),
       Some(Work::Join(5))
     );
     // Root runs once all claims are proven and no joins remain.
     assert_eq!(
-      select_next_work(false, None, true, 0, 0, 1, None, true),
+      select_next_work(ScheduleState {
+        root_ready: true,
+        ..state(None, true, 0, 0, 0.0, 1, None)
+      }),
       Some(Work::Root)
     );
     // `claims_only` never dispatches joins or root even when GPU is hungry.
     assert_eq!(
-      select_next_work(true, Some(1), false, 0, 0, 1, Some(2), true),
+      select_next_work(ScheduleState {
+        claims_only: true,
+        root_ready: true,
+        ..state(Some(1), false, 0, 0, 0.0, 1, Some(2))
+      }),
       Some(Work::Claim(1))
     );
     assert_eq!(
-      select_next_work(true, None, true, 0, 0, 1, Some(2), true),
+      select_next_work(ScheduleState {
+        claims_only: true,
+        root_ready: true,
+        ..state(None, true, 0, 0, 0.0, 1, Some(2))
+      }),
       None
     );
+  }
+
+  #[test]
+  fn claim_queue_orders_lightest_pair_first_then_heavy_pairs_lpt() {
+    // 6-leaf tree: pairs (0,1), (2,3), (4,5)
+    let ops = vec![
+      PlanOp::Leaf(0),
+      PlanOp::Leaf(1),
+      PlanOp::Join(0, 1),
+      PlanOp::Leaf(2),
+      PlanOp::Leaf(3),
+      PlanOp::Join(3, 4),
+      PlanOp::Leaf(4),
+      PlanOp::Leaf(5),
+      PlanOp::Join(6, 7),
+      PlanOp::Join(2, 5),
+      PlanOp::Join(9, 8),
+    ];
+    assert_eq!(slot_levels(&ops), vec![0, 0, 1, 0, 0, 1, 0, 0, 1, 2, 3]);
+
+    // Equal predictions preserve exact manifest order 0..6.
+    let equal = vec![Prediction { bytes: 100, basis: Basis::Model }; 6];
+    let done = vec![false; 6];
+    let ordered: Vec<usize> =
+      order_claim_queue(&ops, &equal, &done).into_iter().collect();
+    assert_eq!(ordered, vec![0, 1, 2, 3, 4, 5]);
+
+    // Varied predictions: pair (4,5) has the globally lightest leaf (5, 20 B)
+    // so (5, 4) goes first for fast cold start; remaining pairs sort LPT
+    // descending: heavy pair (2,3) [500+400=900] before medium pair (0,1)
+    // [200+150=350], lighter leaf first within each pair.
+    let varied = vec![
+      Prediction { bytes: 200, basis: Basis::Model },
+      Prediction { bytes: 150, basis: Basis::Model },
+      Prediction { bytes: 500, basis: Basis::Model },
+      Prediction { bytes: 400, basis: Basis::Model },
+      Prediction { bytes: 60, basis: Basis::Model },
+      Prediction { bytes: 20, basis: Basis::Model },
+    ];
+    let ordered: Vec<usize> =
+      order_claim_queue(&ops, &varied, &done).into_iter().collect();
+    assert_eq!(ordered, vec![5, 4, 3, 2, 1, 0]);
   }
 }
