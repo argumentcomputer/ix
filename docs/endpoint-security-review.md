@@ -585,8 +585,10 @@ fixture:**
 The verifier enforces the statement digest and its limbs, the SHA-256 pin of
 the verifying key, and the anchor bytes.
 
-**Not yet run-indexed.** `L3LoweredStarkEscapeBN254` (`EndToEndChain.lean`)
-still quantifies over all executions of the stage programs.
+`L3LoweredStarkEscapeBN254` (`EndToEndChain.lean`) is indexed by one run
+`L3LoweredStarkRunBN254 acc ch`: the stage executions extracted from the outer
+witness through the chain's stage bridges. `l3_loweredStark_chain_sound_bn254`
+holds for every run, and `L3LoweredStarkRunBN254.nonempty` shows runs exist.
 
 ### Finding: vacuous escape clauses
 
@@ -616,6 +618,10 @@ events of the experiment. The binding lemmas below are stated that way:
   run `Bn254AiurRun acc gaps` (the stage executions extracted from the outer
   witness), and `aiur_compression_l3_bn254_sound` holds for every run;
   `Bn254AiurRun.nonempty` shows runs exist.
+- `IxCCAiur/Compression/EndToEndChain.lean`: `L3LoweredStarkEscapeBN254` is
+  indexed by a run `L3LoweredStarkRunBN254 acc ch` in the same way, and
+  `l3_loweredStark_chain_sound_bn254` holds for every run;
+  `L3LoweredStarkRunBN254.nonempty` shows runs exist.
 
 ## Open items
 
