@@ -230,7 +230,9 @@ event `∃ att, att.1 = generated key ∧ Outcome (verifyM att) l true l ∧ ¬ 
 over `keyedAdversary k₀ sys T adv`. That needs an all-transcripts GoodLog statement at the ideal
 level, which is a new proof, not a re-instantiation of the single-attempt hybrids.
 
-Bits in the simultaneous form, under the same conditions on `S` and with `κ` the same expression:
+The following bits are conditional on two things that no theorem provides: the simultaneous
+keyed theorem on the CertiFRI side, and the value of `δ`, which they leave out. Under the same
+conditions on `S`, and with `κ` the same expression:
 `-log2(κ) ≈ 128 - 3.32 - log2 Q`, whatever the tree. That gives 64.68 at `Q = 2^60`, 54.68 at
 `Q = 2^70` and 44.68 at `Q = 2^80`, against the per-output table above minus `d + 1`. This
 assumes the simultaneous bound keeps the per-output expression with `M₀ = NT + Q`, which is not
