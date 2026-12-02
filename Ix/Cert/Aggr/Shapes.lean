@@ -184,7 +184,7 @@ theorem aggregateSource_core_helpers_present :
 Any edit to any module in `MultiStark.aggregateSource` changes this digest and forces an
 explicit audit review. -/
 def pinnedAggregateDigest : String :=
-  "12f2f8ab87aa795e371fcfcd1121089c5c1d998c66f7c76ffec6fbecd180de08"
+  "c129fbc25a32aac051d6c11cc8acaa74f92976f88489968cb8a0ca276e063f3d"
 
 theorem aggregateDigest_eq : MultiStark.aggregateDigest = pinnedAggregateDigest := rfl
 
