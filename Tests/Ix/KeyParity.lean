@@ -163,13 +163,11 @@ def run : List String → IO UInt32
   | "source" :: prog :: rest => do
     let some p := programOf prog | IO.eprintln s!"unknown program {prog}"; return 2
     let t0 ← IO.monoMsNow
-    let plan ← timed "plan" (force fun _ => p.plan)
-    let inputs ← timed "lower" (force fun _ => plan.keyInputs)
-    let key ← timed "key" (force fun _ => inputs.key)
+    let (names, key) ← timed "key" (force fun _ => p.sourceKey)
     IO.eprintln s!"[key-parity] total: {(← IO.monoMsNow) - t0} ms"
     match rest with
     | [rustKey] =>
-      let ok ← compare (inputs.inputs.map (·.name)).toArray key (← IO.FS.readBinFile rustKey)
+      let ok ← compare names key (← IO.FS.readBinFile rustKey)
       return if ok then 0 else 1
     | _ =>
       let bytes := encodeKey key
