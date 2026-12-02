@@ -14,6 +14,7 @@ transitive project import closures of CI `leanchecker` roots and compiler/circui
 * `Tests/Fixtures/aiur-compression-closure-manifest.txt` (required) → `refinement:` filter;
 * `Tests/Fixtures/compile-correct-closure-manifest.txt` (checked when present) → `kernel:` filter;
 * `Tests/Fixtures/check-bytes-closure-manifest.txt` (checked when present) → `kernel:` filter;
+* `Tests/Fixtures/ixvm-c-closure-manifest.txt` (required) → `ixcc-aiur:` filter;
 * `Ix/Address/Admission.lean` and `Ix/KernelDisplay/Peek.lean` → `kernel:` filter;
 * `IxCC`, `IxCCAiur` (including `IxCCAiur.IxVM.{Soundness,Fixtures,Schedule}`), and
   `crates/ixvm` compiled-ABI paths → `ixcc:`, `ixcc-aiur:`, `rust:`, and `cuda:` filters.
@@ -455,6 +456,9 @@ def requiredFilterCoverage : Array (String × String) := #[
   ("IxCCAiur/IxCCAiur/IxVM/EvalSound.lean", "ixcc-aiur"),
   ("IxCCAiur/IxCCAiur/IxVM/PrimEqnsBridge.lean", "ixcc-aiur"),
   ("IxCCAiur/IxCCAiur/IxVM/WireLift.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/IxVM/VerifySemantics.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/IxVM/ConditionalSound.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/IxVM/PartitionGlue.lean", "ixcc-aiur"),
   ("IxCCAiur/IxCCAiur/IxVM/RuntimeAudit.lean", "ixcc-aiur"),
   ("IxCCAiur/IxCCAiur/IxVM/PureVerify.lean", "ixcc-aiur"),
   ("IxCCAiur/IxCCAiur/IxVM/Fixtures.lean", "ixcc-aiur"),
@@ -487,6 +491,9 @@ def requiredFilterCoverage : Array (String × String) := #[
   ("IxCCAiur/IxCCAiur/BigNatChainBridge.lean", "ixcc-aiur"),
   ("IxCCAiur/IxCCAiur/ParamsEntrySound.lean", "ixcc-aiur"),
   ("IxCCAiur/IxCCAiur/IxVMCertChain.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/CertifiedBuild.lean", "ixcc-aiur"),
+  ("IxCCAiur/IxCCAiur/ClosureManifest.lean", "ixcc-aiur"),
+  ("Tests/Fixtures/ixvm-c-closure-manifest.txt", "ixcc-aiur"),
   ("Aiur/Aiur/Optimized/Vectorize/Plan.lean", "formal"),
   ("Aiur/Aiur/Optimized/Vectorize/Plan.lean", "ixcc-aiur"),
   ("IxCCAiur/IxCCAiur/Blake3KeyedSpec.lean", "ixcc-aiur"),
@@ -641,6 +648,9 @@ def transitiveImportChecks : Array (String × String × Array String) := #[
     "IxCCAiur.IxVM.EvalSound",
     "IxCCAiur.IxVM.PrimEqnsBridge",
     "IxCCAiur.IxVM.WireLift",
+    "IxCCAiur.IxVM.VerifySemantics",
+    "IxCCAiur.IxVM.ConditionalSound",
+    "IxCCAiur.IxVM.PartitionGlue",
     "IxCCAiur.IxVM.PureVerify",
     "IxCCAiur.IxVM.Fixtures",
     "IxCCAiur.IxVM.RuntimeAudit",
@@ -667,6 +677,8 @@ def transitiveImportChecks : Array (String × String × Array String) := #[
     "IxCCAiur.BigNatChainBridge",
     "IxCCAiur.ParamsEntrySound",
     "IxCCAiur.IxVMCertChain",
+    "IxCCAiur.CertifiedBuild",
+    "IxCCAiur.ClosureManifest",
     "IxCCAiur.KernelPrimSpec",
     "IxCCAiur.KernelPrimLink",
     "IxCCAiur.BytesPrimSpec",
@@ -704,7 +716,8 @@ def manifestChecks : Array (String × String × Bool) := #[
   ("Tests/Fixtures/statement-closure-manifest.txt", "refinement", true),
   ("Tests/Fixtures/aiur-compression-closure-manifest.txt", "refinement", true),
   ("Tests/Fixtures/compile-correct-closure-manifest.txt", "kernel", true),
-  ("Tests/Fixtures/check-bytes-closure-manifest.txt", "kernel", true)]
+  ("Tests/Fixtures/check-bytes-closure-manifest.txt", "kernel", true),
+  ("Tests/Fixtures/ixvm-c-closure-manifest.txt", "ixcc-aiur", true)]
 
 def ciWorkflowPath : System.FilePath := ".github/workflows/ci.yml"
 
