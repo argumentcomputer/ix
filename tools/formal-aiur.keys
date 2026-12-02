@@ -6,9 +6,22 @@
 # `ix verify` and the aggregate acceptance check require the keys and entry
 # indices they derive to equal these, and aggregate proofs commit to the
 # IxVM and aggregation keys and entry indices.
+#
+# Each `shrinker` line: mode, outer FRI profile, hop count, lowering and the
+# IXSTARK6 v3 shrinker_vk_digest the Endpoint 1 STARK shrinker derives from
+# the verifier program in that configuration. `ix compress --stark-128[-zk]`
+# (with `--aiur-shrinker`) and `ix verify` require the derived key to equal it
+# unless --dev-keys is given; a configuration without a line is refused.
+#
 # A change means the compiled circuits changed: review it, then regenerate
 # with `lake run check-formal-keys --update` in a commit of its own.
 parameters log_blowup 2 num_queries 128
 ixvm 991272f38bd341f9beb6f05a8cc7207cf88f6e5d93ee52667750f27063be3a04 f55ddc0452b14938a10e09ed7264718a64e7d7d45d2a75d37704ba3967eaf7ab 0
 verifier 216ff47bcac05e89d7bf2dae1c09a37c17c229175e66bd60d50a089413a3f345 9a9c1559ee61c80d145f0a9d429ba8999c9fb0e5404bd81b3bd1d2b8c4c12d44
 aggregation 1c68988c61c5613ae63d3cda0ef017744fddfeef34c48508a202514e1ac217ab 900a7d9c72f0f50af3cd6e7b6049a08b2ad6511e2ae06a3b139d0abf0a236378 0
+shrinker stark-128 balanced 1 compiled-trace-v1 49fb6025b9fd9f76d76ed2341034f2c45f25b8edae8462e36639a684ef26bf50
+shrinker stark-128 fast 1 compiled-trace-v1 f0f00b61c96b8234c7c1031fed5b766b4dce457df409f074faa6fc8a2f2b9dce
+shrinker stark-128 compact 1 compiled-trace-v1 1facb07afebee2710411e973343a2bd64df3fafa34c2b8d07bbde63a7203b3a8
+shrinker stark-128-zk balanced 1 compiled-trace-v1 6a32ceeb2f034a56ba3a5a1be458bc15bc2c515fe9761b4b4b6ce92b98e30f0d
+shrinker stark-128-zk fast 1 compiled-trace-v1 54f2c69ef50fcc0a4402cad246680703d83b0d8f25654045e2b56475abdbc5a0
+shrinker stark-128-zk compact 1 compiled-trace-v1 39e906f94fcb73db0471b7f24200e13204a272bca25911f4f4fb37cbc914ba50
