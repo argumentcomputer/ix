@@ -1811,17 +1811,17 @@ theorem unfoldDefinition_hint_irrel {env₁ env₂ : Env md}
     | none =>
       cases hf2 : env₂.find? n with
       | none => rfl
-      | some _ => rw [hf1, hf2] at hk; exact nomatch hk
+      | some _ => rw [hf1, hf2] at hk; cases hk
     | some c1 =>
       cases hf2 : env₂.find? n with
-      | none => rw [hf1, hf2] at hk; exact nomatch hk
+      | none => rw [hf1, hf2] at hk; cases c1 <;> cases hk
       | some c2 =>
         rw [hf1, hf2] at hk
         cases c1 <;> cases c2 <;> dsimp only at hk ⊢
         all_goals first
           | rfl
-          | exact nomatch hk
           | (obtain ⟨rfl, rfl⟩ := hk; rfl)
+          | (cases hk; rfl)
   | _ => rfl
 
 /-- For every non-`Prop` structure (`tbl₁.structSort.evalOne ≠ 0`), `Rules.FireSem` is
@@ -2339,7 +2339,7 @@ private theorem natOpGuardInv_of_basis {env env₂ : Env md} {kind : BasisKind}
   rcases hns c (.defnInfo cv v hint) hf with hold | hres
   · exact hold
   · have hnm : cv.name = c := Ix.Kernel.Semantics.Env.find?_name hf
-    dsimp only [ConstantInfo.name] at hres
+    dsimp only [ConstantInfo.name, ConstantInfo.toConstantVal] at hres
     rw [hnm, natOp_not_reserved hc] at hres
     exact nomatch hres
 
@@ -2364,7 +2364,7 @@ theorem declRunJ_preserves_natOpGuardInv {env env₂ : Env md} {d : Declaration 
     · have hst0 : natOpStored env c = true := by
         unfold natOpStored at hst ⊢
         rw [Env.find?_cons] at hst
-        dsimp only [ConstantInfo.name] at hst
+        dsimp only [ConstantInfo.name, ConstantInfo.toConstantVal] at hst
         rw [if_neg hceq] at hst
         exact hst
       exact natOpGuard_ext hext (hnop c hc hst0)
@@ -2372,7 +2372,7 @@ theorem declRunJ_preserves_natOpGuardInv {env env₂ : Env md} {d : Declaration 
     obtain ⟨_, _, _, _, _, rfl⟩ := hrun
     refine natOpGuardInv_of_noNewNatOpDefn hnop hext fun c _ _ _ _ hf => ?_
     rw [Env.find?_cons] at hf
-    dsimp only [ConstantInfo.name] at hf
+    dsimp only [ConstantInfo.name, ConstantInfo.toConstantVal] at hf
     by_cases hceq : cv.name = c
     · rw [if_pos hceq] at hf; exact nomatch hf
     · rw [if_neg hceq] at hf; exact hf
@@ -2380,7 +2380,7 @@ theorem declRunJ_preserves_natOpGuardInv {env env₂ : Env md} {d : Declaration 
     obtain ⟨_, _, _, _, rfl⟩ := hrun
     refine natOpGuardInv_of_noNewNatOpDefn hnop hext fun c _ _ _ _ hf => ?_
     rw [Env.find?_cons] at hf
-    dsimp only [ConstantInfo.name] at hf
+    dsimp only [ConstantInfo.name, ConstantInfo.toConstantVal] at hf
     by_cases hceq : cv.name = c
     · rw [if_pos hceq] at hf; exact nomatch hf
     · rw [if_neg hceq] at hf; exact hf
@@ -2390,7 +2390,7 @@ theorem declRunJ_preserves_natOpGuardInv {env env₂ : Env md} {d : Declaration 
     · rcases hbr with ⟨_, rfl⟩ | ⟨_, _, _, _, rfl⟩
       · refine natOpGuardInv_of_noNewNatOpDefn hnop hext fun c _ _ _ _ hf => ?_
         rw [Env.find?_cons] at hf
-        dsimp only [ConstantInfo.name] at hf
+        dsimp only [ConstantInfo.name, ConstantInfo.toConstantVal] at hf
         by_cases hceq : cv.name = c
         · rw [if_pos hceq] at hf; exact nomatch hf
         · rw [if_neg hceq] at hf; exact hf
