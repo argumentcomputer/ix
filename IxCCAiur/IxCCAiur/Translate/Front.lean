@@ -13,8 +13,9 @@ open IxCC IxCC.AiurBackend
 
 namespace IxCC.AiurBackend.Translate
 
-def frontSrc (bytes : ByteArray) (equations : Lean.Json) (root : String) :
-    Except String (Src.Program × Std.HashMap String IxCC.Ixon.Address) := do
+/-- Run the driver's front half (`Driver.frontWithGuesses`) and extract the §4 name table. -/
+def frontDriver (bytes : ByteArray) (equations : Lean.Json) (root : String) :
+    Except String (Driver.Front × Std.HashMap String IxCC.Ixon.Address) := do
   let embedded? ← IxonSchedule.fromIxeBytesFast bytes
   let (baseSched, loaded) : Schedule.CircuitSchedule × Bool := match embedded? with
     | some (s, _) => (s, true)
@@ -32,14 +33,26 @@ def frontSrc (bytes : ByteArray) (equations : Lean.Json) (root : String) :
   let env ← IxCC.Ixon.V3.decodeAnonymousEnv bytes frontOpts.maxIxeBytes frontOpts.maxIxeEntries
     frontOpts.maxObjectBytes
   let named ← IxCC.Src.AutoHints.extractNamedMap env
+  return (f, named)
+
+/-- Return only the checked `Src.Program` and §4 name table from `frontDriver`. -/
+def frontSrc (bytes : ByteArray) (equations : Lean.Json) (root : String) :
+    Except String (Src.Program × Std.HashMap String IxCC.Ixon.Address) := do
+  let (f, named) ← frontDriver bytes equations root
   return (f.levels.src, named)
 
-/-- Read the closure and its sidecar and run the front half. -/
-def frontOfFiles (ixe eq root : String) :
-    IO (Src.Program × Std.HashMap String IxCC.Ixon.Address) := do
+/-- Read the closure and its sidecar and run the full driver front half (`Driver.Front`). -/
+def frontDriverOfFiles (ixe eq root : String) :
+    IO (Driver.Front × Std.HashMap String IxCC.Ixon.Address) := do
   let bytes ← IO.FS.readBinFile ixe
   let text ← IO.FS.readFile eq
   let json ← IO.ofExcept (Lean.Json.parse text)
-  IO.ofExcept (frontSrc bytes json root)
+  IO.ofExcept (frontDriver bytes json root)
+
+/-- Read the closure and its sidecar and run the front half (`Src.Program`). -/
+def frontOfFiles (ixe eq root : String) :
+    IO (Src.Program × Std.HashMap String IxCC.Ixon.Address) := do
+  let (f, named) ← frontDriverOfFiles ixe eq root
+  return (f.levels.src, named)
 
 end IxCC.AiurBackend.Translate

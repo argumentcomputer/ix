@@ -1,0 +1,64 @@
+#!/bin/bash
+# runall.sh <tag>: the whole-closure run. Builds what All.lean / RootUse.lean import, elaborates
+# All.lean (writing All.olean), elaborates RootUse.lean (instantiating CD3RootAgreement and
+# checking axiom guards), and builds + runs ixvm-translate-check-all on the exported closure.
+export PATH="$HOME/.elan/bin:$HOME/.cargo/bin:$PATH"
+DIR="$(cd "$(dirname "$0")" && pwd)"
+source "$DIR/_run.sh"
+
+W="${W:-$HOME/runs/ixvm-con-cd3-w105b}"
+R="${R:-$W/ix}"
+E="${E:-$W/out}"
+IXE="${IXE:-$E/pureVerify.ixe}"
+EQ="${EQ:-$E/pureVerify.eq.json}"
+ROOT="${ROOT:-IxCCAiur.IxVM.verify}"
+ROOT_MOD="${ROOT_MOD:-IxCCAiur.IxVM.PureVerify}"
+tag="$1"
+
+mkdir -p "$W/logs"
+cd "$R" || exit 1
+T0=$(date +%s)
+run_capped lake -d IxCCAiur build "$ROOT_MOD" IxCCAiur.Translate.PureVerifyBridge > "$W/logs/$tag.pre.out" 2>&1 || {
+  echo "rc=pre-failed pass=0" > "$W/logs/$tag.done"
+  exit 1
+}
+run_capped lake -d IxCC build IxCCTranslate.Closure.Hand >> "$W/logs/$tag.pre.out" 2>&1 || {
+  echo "rc=pre2-failed pass=0" > "$W/logs/$tag.done"
+  exit 1
+}
+T1=$(date +%s)
+OUT="$R/IxCCAiur/.lake/build/lib/lean/IxCCAiur/Translate"
+mkdir -p "$OUT"
+rm -f "$OUT/All.olean"
+run_capped lake -d IxCCAiur env lean -DmaxHeartbeats=40000000 -o "$OUT/All.olean" \
+  IxCCAiur/IxCCAiur/Translate/All.lean > "$W/logs/$tag.out" 2>&1
+rc=$?
+T2=$(date +%s)
+rc2=1
+if [ -f "$OUT/All.olean" ]; then
+  run_capped lake -d IxCCAiur env lean IxCCAiur/IxCCAiur/Translate/RootUse.lean > "$W/logs/$tag.use.out" 2>&1
+  rc2=$?
+fi
+T3=$(date +%s)
+rc3=1
+run_capped lake -d IxCCAiur build ixvm-translate-check-all > "$W/logs/$tag.check.out" 2>&1
+if [ $? = 0 ]; then
+  run_capped IxCCAiur/.lake/build/bin/ixvm-translate-check-all "$IXE" "$EQ" "$ROOT" >> "$W/logs/$tag.check.out" 2>&1
+  rc3=$?
+fi
+T4=$(date +%s)
+kern=$(cat "$W/logs/$tag.out" "$W/logs/$tag.use.out" "$W/logs/$tag.check.out" 2>/dev/null | grep -a -c "error: (kernel)" || true)
+mism=$(cat "$W/logs/$tag.out" "$W/logs/$tag.use.out" 2>/dev/null | grep -a -c "Docstring on" || true)
+guard=$(grep -c "#print axioms IxccAll.verify_eq_one" IxCCAiur/IxCCAiur/Translate/All.lean || true)
+cd3_guard=$(grep -c "#print axioms IxccAll.cd3RootAgreement" IxCCAiur/IxCCAiur/Translate/RootUse.lean || true)
+agrees_ok=$(grep -c "^agrees: true$" "$W/logs/$tag.check.out" || true)
+arity_ok=$(grep -c "^root_arity_9: true$" "$W/logs/$tag.check.out" || true)
+ctors_ok=$(grep -c "^front_ctors_ok: true$" "$W/logs/$tag.check.out" || true)
+pass=0
+if [ "$rc" = 0 ] && [ "$rc2" = 0 ] && [ "$rc3" = 0 ] && [ "$kern" = 0 ] && [ "$mism" = 0 ] \
+    && [ "$guard" -ge 1 ] && [ "$cd3_guard" -ge 1 ] \
+    && [ "$agrees_ok" -ge 1 ] && [ "$arity_ok" -ge 1 ] && [ "$ctors_ok" -ge 1 ]; then
+  pass=1
+fi
+echo "rc=$rc rc_use=$rc2 rc_check=$rc3 kernel_rejections=$kern guard_mismatches=$mism root_guard=$guard cd3_guard=$cd3_guard agrees=$agrees_ok arity9=$arity_ok ctors=$ctors_ok pass=$pass pre_secs=$(( T1-T0 )) run_secs=$(( T2-T1 )) use_secs=$(( T3-T2 )) check_secs=$(( T4-T3 )) olean_kb=$(du -sk "$OUT/All.olean" 2>/dev/null | cut -f1)" > "$W/logs/$tag.done"
+test "$pass" = 1

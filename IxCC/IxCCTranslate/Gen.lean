@@ -3294,13 +3294,20 @@ elab "ixcc_words " ns:ident : command => do
   let nsName := ns.getId
   let cids ← liftTermElabM <| Gen.loadCids nsName
   let has (n : Name) : Bool := cids.contains (n.toString (escape := false))
+  let hasWord (n : Name) : CommandElabM Bool := do
+    match cids[n.toString (escape := false)]? with
+    | none => return false
+    | some c =>
+      let (ok, _) ← liftTermElabM <| Gen.runTM nsName fun _ => Gen.hasFact "word" c
+      return ok
   let facts := mkIdent (nsName ++ `Facts)
   let relOf (ty : Name) := mkIdent (nsName ++ `rel ++ ty)
   let ofOf (ty : Name) := mkIdent (nsName ++ `hand ++ ty ++ `word_of)
   let toOf (ty : Name) := mkIdent (nsName ++ `hand ++ ty ++ `word_to)
   let rootI (n : Name) := mkIdent (`_root_ ++ n)
   unless has `BitVec.ofFin && has `Fin.mk do return
-  for ty in [`UInt8, `UInt32] do
+  let wordTypes : List Name := [`UInt8, `UInt16, `UInt32, `UInt64]
+  for ty in wordTypes do
     unless has (ty ++ `ofBitVec) do continue
     let tyI := rootI ty
     let ctorI := rootI (ty ++ `ofBitVec)
@@ -3319,9 +3326,9 @@ elab "ixcc_words " ns:ident : command => do
       exact IxCC.Translate.WordR.to_tower h))
     logInfo m!"ixcc_word_rel\t{ty}"
   -- a word to its number
-  for ty in [`UInt8, `UInt32] do
+  for ty in wordTypes do
     let f := ty ++ `toNat
-    unless has f && has (ty ++ `ofBitVec) do continue
+    unless (← hasWord f) && has (ty ++ `ofBitVec) do continue
     let fI := rootI f
     elabCommand (← `(theorem $(mkIdent (nsName ++ `hand ++ f)) (P : IxCC.Src.Program)
         (H : $facts P) :
@@ -3334,9 +3341,9 @@ elab "ixcc_words " ns:ident : command => do
           x.toBitVec.isLt, rfl⟩))
     logInfo m!"ixcc_word\t{f}"
   -- a number to a word
-  for ty in [`UInt8, `UInt32] do
+  for ty in wordTypes do
     let f := ty ++ `ofNat
-    unless has f && has (ty ++ `ofBitVec) do continue
+    unless (← hasWord f) && has (ty ++ `ofBitVec) do continue
     let fI := rootI f
     elabCommand (← `(theorem $(mkIdent (nsName ++ `hand ++ f)) (P : IxCC.Src.Program)
         (H : $facts P) :
@@ -3351,45 +3358,88 @@ elab "ixcc_words " ns:ident : command => do
           IxCC.Translate.wordValue_ofNat (w := _) hw.2.1 hw.2.2.1 hw.2.2.2.1 n
         exact ⟨r, hr, $(toOf ty) P ($fI n) r hwr⟩))
     logInfo m!"ixcc_word\t{f}"
-  -- a conversion to a wider word
-  if has `UInt8.toUInt32 && has `UInt8.ofBitVec && has `UInt32.ofBitVec then
-    let fI := rootI `UInt8.toUInt32
-    elabCommand (← `(theorem $(mkIdent (nsName ++ `hand ++ `UInt8.toUInt32))
+  -- widening conversions
+  let widenOps : List (Name × Name × Name × Name) := [
+    (`UInt8, `UInt16, `UInt8.toUInt16, `UInt8.toNat_toUInt16),
+    (`UInt8, `UInt32, `UInt8.toUInt32, `UInt8.toNat_toUInt32),
+    (`UInt8, `UInt64, `UInt8.toUInt64, `UInt8.toNat_toUInt64),
+    (`UInt16, `UInt32, `UInt16.toUInt32, `UInt16.toNat_toUInt32),
+    (`UInt16, `UInt64, `UInt16.toUInt64, `UInt16.toNat_toUInt64),
+    (`UInt32, `UInt64, `UInt32.toUInt64, `UInt32.toNat_toUInt64)]
+  for (tyFrom, tyTo, f, lem) in widenOps do
+    unless (← hasWord f) && has (tyFrom ++ `ofBitVec) && has (tyTo ++ `ofBitVec) do continue
+    let fI := rootI f
+    let lemI := rootI lem
+    elabCommand (← `(theorem $(mkIdent (nsName ++ `hand ++ f))
         (P : IxCC.Src.Program) (H : $facts P) :
-        IxCC.Translate.EvC P [] (ixcc_cid% $ns $fI) (fun fv => ∀ (x : _root_.UInt8)
-          (s : IxCC.Src.Slot), IxCC.Translate.SlotQ P ($(relOf `UInt8) P x) s →
-            IxCC.Translate.AppQ P fv s ($(relOf `UInt32) P ($fI x))) :=
+        IxCC.Translate.EvC P [] (ixcc_cid% $ns $fI) (fun fv => ∀ (x : $(rootI tyFrom))
+          (s : IxCC.Src.Slot), IxCC.Translate.SlotQ P ($(relOf tyFrom) P x) s →
+            IxCC.Translate.AppQ P fv s ($(relOf tyTo) P ($fI x))) :=
       have hw := ixcc_fact% $ns H $fI
       IxCC.Translate.EvC.word1 hw.1 rfl fun x v hv => by
         obtain ⟨r, hr, hwr⟩ := IxCC.Translate.wordValue_convert hw.2.1 hw.2.2.1 hw.2.2.2.1
-          hw.2.2.2.2 ($(ofOf `UInt8) P x v hv) x.toBitVec.isLt (by decide)
-        have e : ($fI x).toNat = x.toNat := by first | exact UInt8.toNat_toUInt32 x | simp
-        exact ⟨r, hr, $(toOf `UInt32) P ($fI x) r (by rw [e]; exact hwr)⟩))
-    logInfo m!"ixcc_word\tUInt8.toUInt32"
-  -- binary operations within a width
-  let binOps : List (Name × Name × Name × Name) := [
-    (`UInt8, `UInt8.land, `UInt8.toNat_and, ``IxCC.Src.WordOp.land),
-    (`UInt32, `UInt32.lor, `UInt32.toNat_or, ``IxCC.Src.WordOp.lor),
-    (`UInt32, `UInt32.shiftLeft, `UInt32.toNat_shiftLeft, ``IxCC.Src.WordOp.shiftLeft)]
-  for (ty, f, lem, op) in binOps do
-    let opI := mkIdent op
-    unless has f && has (ty ++ `ofBitVec) do continue
+          hw.2.2.2.2 ($(ofOf tyFrom) P x v hv) x.toBitVec.isLt (by decide)
+        have e : ($fI x).toNat = x.toNat := by first | exact $lemI x | simp
+        exact ⟨r, hr, $(toOf tyTo) P ($fI x) r (by rw [e]; exact hwr)⟩))
+    logInfo m!"ixcc_word\t{f}"
+  -- narrowing conversions
+  let narrowOps : List (Name × Name × Name × Name) := [
+    (`UInt16, `UInt8, `UInt16.toUInt8, `UInt16.toNat_toUInt8),
+    (`UInt32, `UInt8, `UInt32.toUInt8, `UInt32.toNat_toUInt8),
+    (`UInt32, `UInt16, `UInt32.toUInt16, `UInt32.toNat_toUInt16),
+    (`UInt64, `UInt8, `UInt64.toUInt8, `UInt64.toNat_toUInt8),
+    (`UInt64, `UInt16, `UInt64.toUInt16, `UInt64.toNat_toUInt16),
+    (`UInt64, `UInt32, `UInt64.toUInt32, `UInt64.toNat_toUInt32)]
+  for (tyFrom, tyTo, f, lem) in narrowOps do
+    unless (← hasWord f) && has (tyFrom ++ `ofBitVec) && has (tyTo ++ `ofBitVec) do continue
     let fI := rootI f
     let lemI := rootI lem
-    elabCommand (← `(theorem $(mkIdent (nsName ++ `hand ++ f)) (P : IxCC.Src.Program)
-        (H : $facts P) :
-        IxCC.Translate.EvC P [] (ixcc_cid% $ns $fI) (fun fv => ∀ (a : $(rootI ty))
-          (s : IxCC.Src.Slot), IxCC.Translate.SlotQ P ($(relOf ty) P a) s →
-            IxCC.Translate.AppQ P fv s (fun fv' => ∀ (b : $(rootI ty)) (s' : IxCC.Src.Slot),
-              IxCC.Translate.SlotQ P ($(relOf ty) P b) s' →
-                IxCC.Translate.AppQ P fv' s' ($(relOf ty) P ($fI a b)))) :=
+    elabCommand (← `(theorem $(mkIdent (nsName ++ `hand ++ f))
+        (P : IxCC.Src.Program) (H : $facts P) :
+        IxCC.Translate.EvC P [] (ixcc_cid% $ns $fI) (fun fv => ∀ (x : $(rootI tyFrom))
+          (s : IxCC.Src.Slot), IxCC.Translate.SlotQ P ($(relOf tyFrom) P x) s →
+            IxCC.Translate.AppQ P fv s ($(relOf tyTo) P ($fI x))) :=
       have hw := ixcc_fact% $ns H $fI
-      IxCC.Translate.EvC.word2 hw.1 rfl fun a b va vb ha hb => by
-        obtain ⟨r, hr, hwr⟩ := IxCC.Translate.wordValue_bin (op := $opI) hw.2.1 hw.2.2.1 hw.2.2.2.1 rfl
-          ($(ofOf ty) P a va ha) ($(ofOf ty) P b vb hb) a.toBitVec.isLt b.toBitVec.isLt rfl
-        have e : ($fI a b).toNat = _ := $lemI a b
-        exact ⟨r, hr, $(toOf ty) P ($fI a b) r (by rw [e]; exact hwr)⟩))
+      IxCC.Translate.EvC.word1 hw.1 rfl fun x v hv => by
+        obtain ⟨r, hr, hwr⟩ := IxCC.Translate.wordValue_convert_narrow hw.2.1 hw.2.2.1 hw.2.2.2.1
+          hw.2.2.2.2 ($(ofOf tyFrom) P x v hv) x.toBitVec.isLt (by decide)
+        have e : ($fI x).toNat = _ := $lemI x
+        exact ⟨r, hr, $(toOf tyTo) P ($fI x) r (by rw [e]; exact hwr)⟩))
     logInfo m!"ixcc_word\t{f}"
+  -- binary operations within a width
+  let binSpec : List (Name × Name × Name) := [
+    (`add, `toNat_add, ``IxCC.Src.WordOp.add),
+    (`sub, `toNat_sub, ``IxCC.Src.WordOp.sub),
+    (`mul, `toNat_mul, ``IxCC.Src.WordOp.mul),
+    (`div, `toNat_div, ``IxCC.Src.WordOp.div),
+    (`mod, `toNat_mod, ``IxCC.Src.WordOp.mod),
+    (`land, `toNat_and, ``IxCC.Src.WordOp.land),
+    (`lor, `toNat_or, ``IxCC.Src.WordOp.lor),
+    (`xor, `toNat_xor, ``IxCC.Src.WordOp.xor),
+    (`shiftLeft, `toNat_shiftLeft, ``IxCC.Src.WordOp.shiftLeft),
+    (`shiftRight, `toNat_shiftRight, ``IxCC.Src.WordOp.shiftRight)]
+  for ty in wordTypes do
+    unless has (ty ++ `ofBitVec) do continue
+    for (opName, lemSuffix, op) in binSpec do
+      let f := ty ++ opName
+      unless (← hasWord f) do continue
+      let opI := mkIdent op
+      let fI := rootI f
+      let lemI := rootI (ty ++ lemSuffix)
+      elabCommand (← `(theorem $(mkIdent (nsName ++ `hand ++ f)) (P : IxCC.Src.Program)
+          (H : $facts P) :
+          IxCC.Translate.EvC P [] (ixcc_cid% $ns $fI) (fun fv => ∀ (a : $(rootI ty))
+            (s : IxCC.Src.Slot), IxCC.Translate.SlotQ P ($(relOf ty) P a) s →
+              IxCC.Translate.AppQ P fv s (fun fv' => ∀ (b : $(rootI ty)) (s' : IxCC.Src.Slot),
+                IxCC.Translate.SlotQ P ($(relOf ty) P b) s' →
+                  IxCC.Translate.AppQ P fv' s' ($(relOf ty) P ($fI a b)))) :=
+        have hw := ixcc_fact% $ns H $fI
+        IxCC.Translate.EvC.word2 hw.1 rfl fun a b va vb ha hb => by
+          obtain ⟨r, hr, hwr⟩ := IxCC.Translate.wordValue_bin (op := $opI) hw.2.1 hw.2.2.1 hw.2.2.2.1 rfl
+            ($(ofOf ty) P a va ha) ($(ofOf ty) P b vb hb) a.toBitVec.isLt b.toBitVec.isLt rfl
+          have e : ($fI a b).toNat = _ := $lemI a b
+          exact ⟨r, hr, $(toOf ty) P ($fI a b) r (by rw [e]; exact hwr)⟩))
+      logInfo m!"ixcc_word\t{f}"
 
 open Lean.Elab.Command in
 /-- Prove the theorem of one constant at a level instance; log the result. A failure is

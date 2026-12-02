@@ -1213,6 +1213,18 @@ theorem wordValue_convert {P : Program} {w w' : Width} {cU cBV cFin cU' n : Nat}
   simp [Program.wordValue, WordOp.arity, ha, WordOp.eval, Program.wordResult, hle, hr,
     Result.ofOption]
 
+theorem wordValue_convert_narrow {P : Program} {w w' : Width} {cU cBV cFin cU' n : Nat} {v : Value}
+    (hU : P.wordCtor? w = some cU) (hB : P.known.bitVecOfFin = some cBV)
+    (hF : P.known.finMk = some cFin) (hU' : P.wordCtor? w' = some cU')
+    (h : WordR cU cBV cFin n v) (hn : n < w.size) (hgt : ¬ w.bits ≤ w'.bits) :
+    ∃ r, P.wordValue w (.convert w') [v] = .ok r ∧ WordR cU' cBV cFin (n % w'.size) r := by
+  have ha := asWord_of hU hB hF h hn
+  obtain ⟨r, hr, hw⟩ := mkWord_of hU' hB hF (n % w'.size)
+  obtain ⟨ls1, ls2, p2, ls3, p3, x, rfl⟩ := h
+  refine ⟨r, ?_, hw⟩
+  simp [Program.wordValue, WordOp.arity, ha, WordOp.eval, Program.wordResult, hgt, hr,
+    Result.ofOption]
+
 theorem wordValue_bin {P : Program} {w : Width} {op : WordOp} {cU cBV cFin a b m : Nat}
     {va vb : Value} (hU : P.wordCtor? w = some cU) (hB : P.known.bitVecOfFin = some cBV)
     (hF : P.known.finMk = some cFin) (har : op.arity = 2)
