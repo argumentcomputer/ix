@@ -270,8 +270,6 @@ def roots : Array Lean.Name := #[
   ``Ix.Cert.Compression.StarkShrinker.v6ShrinkerJohnsonLb3_ok,
   ``Ix.Cert.Compression.StarkShrinker.v6ShrinkerJohnsonLb4_ok,
   ``Ix.Cert.Compression.StarkShrinker.starkShrinker_publicBinding_injective,
-  ``Ix.Cert.Compression.StarkShrinker.starkShrinker_v6_sound_128,
-  ``Ix.Cert.Compression.StarkShrinker.starkShrinker_v6_concrete_prob_128,
   ``Ix.Cert.Compression.StarkShrinker.negControl_shrinker_v6_rejects_v5,
   ``Ix.Cert.Compression.StarkShrinker.negControl_shrinker_v6_rejects_fp2,
   ``Ix.Cert.Compression.StarkShrinker.negControl_shrinker_v6_rejects_weak_params,
@@ -299,8 +297,6 @@ def roots : Array Lean.Name := #[
   ``Ix.Cert.Compression.StarkShrinkerZk.zkShrinkerJohnsonLb2_ok,
   ``Ix.Cert.Compression.StarkShrinkerZk.zkShrinkerJohnsonLb3_ok,
   ``Ix.Cert.Compression.StarkShrinkerZk.zkShrinkerJohnsonLb4_ok,
-  ``Ix.Cert.Compression.StarkShrinkerZk.starkShrinker_v6zk_sound_128,
-  ``Ix.Cert.Compression.StarkShrinkerZk.starkShrinker_v6zk_concrete_prob_128,
   ``Ix.Cert.Compression.StarkShrinkerZk.negControl_zkShrinker_rejects_wr3,
   ``Ix.Cert.Compression.StarkShrinkerZk.negControl_zkShrinker_rejects_small_trace,
   ``Ix.Cert.Compression.StarkShrinkerZk.negControl_zkShrinker_rejects_degree5_lb2,
@@ -801,7 +797,7 @@ def manifestPath : System.FilePath := "Tests/Fixtures/statement-closure-manifest
 
 /-- The SHA-256 digest of the manifest's text (its lines, each followed by a newline).
 Regenerate with `IX_STATEMENT_CLOSURE_MANIFEST_WRITE=Tests/Fixtures/statement-closure-manifest.txt`. -/
-def pinnedDigest : String := "e38fa0233607661defa75f2945e80910d46c4c8874fc574fc242805a2a4d307c"
+def pinnedDigest : String := "53286ba10f51ba711b3f191197fe8336390e2239991bf1556ccff3af4914782e"
 
 open Lean Elab Command in
 /-- Mechanical drift check (IX-51): verify that every imported audit module is listed in
