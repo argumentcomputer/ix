@@ -1,6 +1,7 @@
 import IxCCAiur.IxVM.Wire
 import IxCCAiur.IxVM.IxonWire
 import IxCCAiur.IxVM.ClaimVerify
+import IxCCAiur.IxVM.PureVerify
 import IxCCAiur.IxVM.Soundness
 import Ix.DynamicLink.Soundness
 import IxCK.Kernel.Verify.CoreFinal
@@ -28,8 +29,7 @@ import IxCK.Kernel.Model.StoreCompanions
 
 Proves the semantic soundness of the compiled `Eval` normalizer (`ClaimVerify.evalNfFuel`),
 environment pair checker (`ClaimVerify.checkEvalEnvPair`), and `Eval` verifiers
-(`ClaimVerify.verifyEvalCircuit`, `ClaimVerify.verifyEvalPure`) without modifying
-`ClaimVerify.lean` or `Soundness.lean`.
+(`PureVerify.verifyEvalStore`, `ClaimVerify.verifyEvalCircuit`, `ClaimVerify.verifyEvalPure`).
 
 ## Structure
 1. **Erasure, Strict Structural Equality, and Binder Metadata Boundary:**
@@ -42,8 +42,8 @@ environment pair checker (`ClaimVerify.checkEvalEnvPair`), and `Eval` verifiers
    - `erasePw_eq_not_implies_exprSemEqStrict`: formal counterexample certifying that
      `a.erasePw = b.erasePw` alone does not imply `ExprSemEqStrict a b` when binder
      `PropWhen` annotations differ.
-   - Pure-`IxCK` `ExprSemEqStrict`, `defEq_of_exprSemEqStrict`, `defEq_of_exprEqFO`,
-     and `levelParamsRange_eq_of_length_eq`.
+   - Pure-`IxCK` `ExprSemEqStrict`, `defEq_of_exprSemEqStrict`, `eq_of_exprEqFO`,
+     `defEq_of_exprEqFO`, and `levelParamsRange_eq_of_length_eq`.
 2. **`evalNfFuel` Congruence Induction (`evalNfFuel_sound_aux`):**
    - Composes `Ix.Kernel.whnfFinal_sound`, `Ix.Kernel.Model.Rules.red_sound`,
      `Ix.Kernel.abstract1_instantiate1`, and `Ix.Kernel.Rules.DefEq` congruence rules
@@ -61,10 +61,13 @@ environment pair checker (`ClaimVerify.checkEvalEnvPair`), and `Eval` verifiers
    - `runCertifiedKernelTrie_full` (including `ThmTyped env` via `StoreCompanions.thmTyped_declRunJ`
      and exact bi-directional `∀ k, finalFind? ctx.trie k = env.find? k`) and
      `runInterleavedCircuit_full`.
-5. **End-to-End `checkEvalEnvPair`, `verifyEvalCircuit`, and `verifyEvalPure` Semantic Soundness:**
-   - Unconditional `EvalPairSemantic` for today's `exprErasePwEqFO` comparison;
-   - Direct semantic model equality & `GroundedEval` upgrades under `noBinders` (ground
-     outputs, zero circuit change) or `BinderPwAgree` / `nf = vOut` (ready for `exprEqFO`).
+5. **End-to-End `checkEvalEnvPair`, `verifyEvalStore`, `verifyEvalCircuit`, and `verifyEvalPure` Semantic Soundness:**
+   - `checkEvalEnvPair` compares types and normal forms with exact `exprEqFO` (`D6`), yielding
+     unconditional `EvalPairSemantic` (`typeEq : cvIn.type = cvOut.type`, `nfEq : nf = vOut`),
+     `Ix.Kernel.Rules.DefEq env 0 vIn vOut`, equal values `M.cval kIn φ = M.cval kOut φ` in
+     every set theory `V`, and monomorphic `Ix.DynamicLink.GroundedEval` directly on the shipped
+     pure `Store` verifier `PureVerify.verifyEvalStore` (used by `IxCCAiur.IxVM.verify`) as well
+     as `ClaimVerify.verifyEvalCircuit` and `ClaimVerify.verifyEvalPure`.
 -/
 
 set_option autoImplicit false
@@ -2049,7 +2052,108 @@ theorem verifyEvalPure_sound_semantic (V : Type w) [SetTheory V]
                 exact ⟨hEnv, kernelModelBundle_of_envModelT V hEnv, hTT, rt,
                   checkEvalEnvPair_sound_semantic hEnv hfa hfindEq hrc hprim hThmClosed hchkPair⟩
 
+/-- **Self-contained pure `Store` `Eval` semantic soundness (`PureVerify.verifyEvalStore`):**
+whenever `verifyEvalStore s validator payload = 1` with no assumption frontier
+(`evalStoreFrontier s validator payload = none`), there exists a prepared claim `p` and
+verified environment `env` satisfying `EnvModelT V .verified env`, `KernelModelBundle V env`,
+`ThmTyped env`, and `Nonempty (EvalPairSemantic env p.inKey p.outKey)`. -/
+theorem verifyEvalStore_selfContained_sound_semantic (V : Type w) [SetTheory V]
+    {s : Store} {validator : Nat} {payload : Wire.ByteList}
+    (h : verifyEvalStore s validator payload = 1)
+    (hNoAsm : evalStoreFrontier s validator payload = none) :
+    ∃ (p : ClaimVerify.PreparedEvalClaim) (env : Env .anon),
+      prepareEvalStore s validator payload = some p ∧
+      EnvModelT V .verified env ∧
+      KernelModelBundle V env ∧
+      ThmTyped env ∧
+      Nonempty (EvalPairSemantic env p.inKey p.outKey) := by
+  unfold verifyEvalStore at h
+  cases hp : prepareEvalStore s validator payload with
+  | none => rw [hp] at h; exact nomatch h
+  | some p =>
+    rw [hp] at h; dsimp only at h
+    cases hk0 : p.kernel with
+    | selfContained _ _ _ ds ev preOk =>
+      rw [hk0] at h; dsimp only at h
+      cases hk : ClaimVerify.runCertifiedKernelTrie preOk ev ds with
+      | none => rw [hk] at h; exact nomatch h
+      | some res =>
+        obtain ⟨ctx, env⟩ := res
+        rw [hk] at h; dsimp only at h
+        obtain ⟨hfa, hfindEq, hrc, hprim, hEnv, hTT⟩ := runCertifiedKernelTrie_full V hk
+        have hThmClosed : ∀ cv v, env.find? p.inKey = some (.thmInfo cv v) →
+            v.hasFvar = false ∧ v.looseBVarsBounded 0 = true :=
+          fun cv v hf => let ht := hTT p.inKey cv v hf; ⟨ht.1, ht.2.1⟩
+        exact ⟨p, env, rfl, hEnv, kernelModelBundle_of_envModelT V hEnv, hTT,
+          checkEvalEnvPair_sound_semantic hEnv hfa hfindEq hrc hprim hThmClosed h⟩
+    | compositional rt st _ =>
+      have hsome : evalStoreFrontier s validator payload = some (rt, st) := by
+        unfold evalStoreFrontier
+        rw [hp]
+        dsimp only
+        rw [hk0]
+      rw [hNoAsm] at hsome
+      exact nomatch hsome
+
+/-- **Unconditional end-to-end semantic model equality for self-contained `PureVerify.verifyEvalStore`:**
+directly on the shipped pure `Store` path used by `IxCCAiur.IxVM.verify`, acceptance with no
+assumption frontier yields `Ix.Kernel.Rules.DefEq env 0 hsem.vIn hsem.vOut` and a model
+`M : Ix.Kernel.Model V env` in every set theory `V` assigning equal values to `p.inKey` and
+`p.outKey`. -/
+theorem verifyEvalStore_selfContained_model_eq (V : Type w) [SetTheory V]
+    {s : Store} {validator : Nat} {payload : Wire.ByteList}
+    (h : verifyEvalStore s validator payload = 1)
+    (hNoAsm : evalStoreFrontier s validator payload = none) :
+    ∃ (p : ClaimVerify.PreparedEvalClaim) (env : Env .anon)
+      (hsem : EvalPairSemantic env p.inKey p.outKey),
+      prepareEvalStore s validator payload = some p ∧
+      EnvModelT V .verified env ∧
+      KernelModelBundle V env ∧
+      ThmTyped env ∧
+      Ix.Kernel.Rules.DefEq env 0 hsem.vIn hsem.vOut ∧
+      ∃ M : Ix.Kernel.Model V env,
+        (∀ φ : LevelParam → Nat, M.cval p.inKey φ = M.cval p.outKey φ) ∧
+        (∀ (hintIn : ReducibilityHint),
+          env.find? p.inKey = some (.defnInfo hsem.cvIn hsem.vIn hintIn) →
+          ∀ (φ : LevelParam → Nat) (ρ : BVarIdx → V),
+            Denotes M.cval env φ ρ hsem.vIn (M.cval p.inKey φ) ∧
+            Denotes M.cval env φ ρ hsem.vOut (M.cval p.inKey φ)) := by
+  obtain ⟨p, env, hp, hEnv, hB, hTT, ⟨hsem⟩⟩ :=
+    verifyEvalStore_selfContained_sound_semantic V h hNoAsm
+  obtain ⟨hdef, hmod⟩ := hsem.defEq_and_model hEnv
+  exact ⟨p, env, hsem, hp, hEnv, hB, hTT, hdef, hmod⟩
+
+/-- **Monomorphic `GroundedEval` for self-contained `PureVerify.verifyEvalStore`:**
+whenever the input constant has no universe parameters (`hsem.cvIn.levelParams = []`),
+yields `Ix.Kernel.Rules.DefEq env 0 (.const p.inKey []) (.const p.outKey [])` and
+`Ix.DynamicLink.GroundedEval env (.const p.inKey []) (.const p.outKey []) hsem.cvIn.type`. -/
+theorem verifyEvalStore_selfContained_groundedEval (V : Type w) [SetTheory V]
+    {s : Store} {validator : Nat} {payload : Wire.ByteList}
+    (h : verifyEvalStore s validator payload = 1)
+    (hNoAsm : evalStoreFrontier s validator payload = none) :
+    ∃ (p : ClaimVerify.PreparedEvalClaim) (env : Env .anon)
+      (hsem : EvalPairSemantic env p.inKey p.outKey),
+      prepareEvalStore s validator payload = some p ∧
+      EnvModelT V .verified env ∧
+      KernelModelBundle V env ∧
+      ThmTyped env ∧
+      (hsem.cvIn.levelParams = [] →
+        Ix.Kernel.Rules.DefEq env 0 (.const p.inKey []) (.const p.outKey []) ∧
+        Ix.DynamicLink.GroundedEval env (.const p.inKey []) (.const p.outKey []) hsem.cvIn.type) := by
+  obtain ⟨p, env, hp, hEnv, hB, hTT, ⟨hsem⟩⟩ :=
+    verifyEvalStore_selfContained_sound_semantic V h hNoAsm
+  exact ⟨p, env, hsem, hp, hEnv, hB, hTT, fun hlps => hsem.groundedEval_of_mono_uncond hTT hlps⟩
+
 /-- info: 'IxCCAiur.IxVM.EvalSound.verifyEvalCircuit_selfContained_model_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms verifyEvalCircuit_selfContained_model_eq
+
+/-- info: 'IxCCAiur.IxVM.EvalSound.verifyEvalStore_selfContained_sound_semantic' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms verifyEvalStore_selfContained_sound_semantic
+
+/-- info: 'IxCCAiur.IxVM.EvalSound.verifyEvalStore_selfContained_model_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms verifyEvalStore_selfContained_model_eq
+
+/-- info: 'IxCCAiur.IxVM.EvalSound.verifyEvalStore_selfContained_groundedEval' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms verifyEvalStore_selfContained_groundedEval
 
 end IxCCAiur.IxVM.EvalSound
