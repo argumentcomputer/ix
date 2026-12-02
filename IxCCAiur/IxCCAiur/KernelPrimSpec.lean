@@ -7464,7 +7464,13 @@ theorem signedNat_eq_of_toInt_eq {a b : Ix.Kernel.SignedNat}
       simp only [hma, ↓reduceIte] at heq
       cases na <;> simp at heq <;> omega
     · simp only [hma, hmb, ↓reduceIte] at heq
-      cases na <;> cases nb <;> simp at heq <;> omega
+      cases na <;> cases nb <;> simp only [Bool.false_eq_true, ↓reduceIte, Int.ofNat_eq_natCast] at heq
+      · have : ma = mb := by omega
+        subst this; rfl
+      · omega
+      · omega
+      · have : ma = mb := by omega
+        subst this; rfl
 
 omit [Field F] [DecidableEq F] in
 private theorem utf8LastCodepoint_eq_getLastD :

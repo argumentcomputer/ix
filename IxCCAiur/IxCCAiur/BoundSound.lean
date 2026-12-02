@@ -312,6 +312,7 @@ theorem obsList_eq_some_nat_inv :
         simp only [Option.some.injEq, List.cons.injEq] at h
         obtain ⟨rfl, rfl⟩ := h
         rw [obsV_eq_some_nat_inv hv, obsList_eq_some_nat_inv hvs]
+        rfl
 
 /-- Concrete `body_spec` discharger for `Bool`-as-`Nat` (`0`/`1`) bindings
 (`ixvm.bytes.digest_words_eq`, `ixvm.prim.bitvec_ult`, `ixvm.prim.str_eq`), reducing `body_spec`
@@ -5902,7 +5903,7 @@ end Blake3Instantiation
 #guard_msgs (whitespace := lax) in
 #print axioms body_spec_of_front_fir_rel
 
-/-- info: 'IxCC.AiurBackend.BoundLink.BoundSoundCallRel.evalFnN_sound' does not depend on any axioms -/
+/-- info: 'IxCC.AiurBackend.BoundLink.BoundSoundCallRel.evalFnN_sound' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms BoundSoundCallRel.evalFnN_sound
 

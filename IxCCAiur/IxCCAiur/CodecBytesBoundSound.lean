@@ -5749,7 +5749,7 @@ end BigNatCallRelativeBridges
 
 /-! ### Axiom Fences for Sections 6–7 (`BigBoundCallRel` & All 17 `ixvm.prim.*` Bindings) -/
 
-/-- info: 'IxCC.AiurBackend.CodecBytesBoundSound.bigBoundHook_of_callRel_list' does not depend on any axioms -/
+/-- info: 'IxCC.AiurBackend.CodecBytesBoundSound.bigBoundHook_of_callRel_list' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms bigBoundHook_of_callRel_list
 

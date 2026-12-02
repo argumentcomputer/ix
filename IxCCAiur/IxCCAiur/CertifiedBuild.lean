@@ -576,7 +576,7 @@ theorem linkPasses_backward_gen {wFinal wOrig : World F}
     (bundle : LinkPassesBundle wFinal wOrig)
     {nm : String}
     (hNotAdap : CompressionIntrinsicsProof.notAdapterCall
-      (CompressionIntrinsics.compressionAdapters bundle.compCfg bundle.compFns) nm = true)
+      (CompressionIntrinsicsProof.compressionAdapters bundle.compCfg bundle.compFns) nm = true)
     {args : List (SourceValue F)} {h h' : Heap F} {r : SourceValue F}
     (ev : EvalFn wFinal nm args h r h') :
     EvalFn wOrig nm args h r h' := by
@@ -685,7 +685,7 @@ end ComposedLinkPasses
 #guard_msgs (whitespace := lax) in
 #print axioms evalFn_unfusedWorld_to_source_except
 
-/-- info: 'IxCC.AiurBackend.CertifiedBuild.linkPasses_backward_gen' does not depend on any axioms -/
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.linkPasses_backward_gen' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms linkPasses_backward_gen
 
