@@ -12,7 +12,7 @@ IXE="${IXE:-$E/pureVerify.ixe}"
 EQ="${EQ:-$E/pureVerify.eq.json}"
 ROOT="${ROOT:-IxCCAiur.IxVM.verify}"
 ROOT_MOD="${ROOT_MOD:-IxCCAiur.IxVM.PureVerify}"
-ROOT_FILE="${ROOT_FILE:-IxCCAiur/IxCCAiur/IxVM/PureVerify.lean}"
+STUB="$E/ExportRoot.lean"
 tag="${1:-export}"
 
 mkdir -p "$W/logs" "$E"
@@ -30,8 +30,11 @@ if [ "$rc_ix" != 0 ]; then
   echo "rc=ix-failed($rc_ix) secs=$(( $(date +%s)-T0 ))" > "$W/logs/$tag.done"
   exit 1
 fi
+# Load the prebuilt `$ROOT_MOD.olean` verbatim via a 1-line import stub so `.match_N` and
+# `_sparseCasesOn_N` constant names match `All.lean`'s `import $ROOT_MOD` identically.
+printf 'import %s\n' "$ROOT_MOD" > "$STUB"
 run_capped env LEAN_PATH="$R/IxCCAiur/.lake/build/lib/lean:$R/IxCC/.lake/build/lib/lean${LEAN_PATH:+:$LEAN_PATH}" \
-  lake exe ix compile --no-build "$ROOT_FILE" \
+  lake exe ix compile --no-build "$STUB" \
     --consts "$ROOT" \
     --equations --word-equations \
     --out "$IXE" \

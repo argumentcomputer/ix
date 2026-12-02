@@ -197,6 +197,16 @@ theorem Ev.letE {nd : Bool} {lm : Ixon.V3.LetMode} {r : Rel} {ty v body : Term}
   rw [eval_letE, hr, if_neg Bool.false_ne_true]
   exact bind_ok_of (eval_ok_mono (by omega) he) (eval_ok_mono (by omega) heb)
 
+/-- An irrelevant `let`: binds `irr` without evaluating `v`. -/
+theorem Ev.letE_irr {nd : Bool} {lm : Ixon.V3.LetMode} {r : Rel} {ty v body : Term}
+    {q : Value → Prop} (hr : r.irrAt ls = true)
+    (hb : ∀ s, SlotQ P RAny s → Ev P ls (s :: ρ) body q) :
+    Ev P ls ρ (.letE nd lm r ty v body) q := by
+  obtain ⟨k, w, heb, hw⟩ := hb (.val (.irr (some v) ρ ls)) (SlotQ.any _)
+  refine ⟨k, w, ?_, hw⟩
+  rw [eval_letE, hr, if_pos rfl]
+  exact heb
+
 /-- β on a closure. -/
 theorem AppQ.clo {b : Binder} {d body : Term} {ρ' : Env} {ls' : Levels} {s : Slot}
     {q : Value → Prop} (hb : b.propWhen.allowsBeta ls' = true)
@@ -911,6 +921,11 @@ theorem Ev.mono {P : Program} {ls : Levels} {ρ : Env} {t : Term} {q q' : Value 
   obtain ⟨k, v, he, hv⟩ := h
   exact ⟨k, v, he, hq v hv⟩
 
+theorem EvC.mono {P : Program} {ls : Levels} {c : CId} {q q' : Value → Prop}
+    (h : EvC P ls c q) (hq : ∀ v, q v → q' v) : EvC P ls c q' := by
+  obtain ⟨k, v, he, hv⟩ := h
+  exact ⟨k, v, he, hq v hv⟩
+
 theorem AppQ.mono {P : Program} {fv : Value} {s : Slot} {q q' : Value → Prop}
     (h : AppQ P fv s q) (hq : ∀ v, q v → q' v) : AppQ P fv s q' := by
   obtain ⟨k, v, he, hv⟩ := h
@@ -925,6 +940,144 @@ theorem SlotQ.of_ev_at {P : Program} {ls : Levels} {ρ : Env} {a : Term} {q : Va
     {s : Slot} (hs : s = .name a ρ ls) (h : Ev P ls ρ a q) : SlotQ P q s := by
   subst hs
   exact SlotQ.of_ev h
+
+theorem SlotQ.of_name_var {P : Program} {ls : Levels} {ρ : Env} {i : Nat} {s : Slot}
+    {q : Value → Prop} (hget : ρ[i]? = some s) (hs : SlotQ P q s) :
+    SlotQ P q (.name (.var i) ρ ls) :=
+  SlotQ.of_ev (Ev.var hget hs)
+
+/-- F2 inductive rule for `Nat.rec`: given `zero` satisfying `Q 0` and `succ` taking any `k` and
+IH slot satisfying `Q k` to `Q (k + 1)`, firing `Nat.rec` on `.lit n` produces a value satisfying
+`Q n`. -/
+theorem fire_nat_rec {P : Program} {r ind : Nat} {rules : List Rule}
+    (hc : HasRec P r ind 0 1 2 0 rules) (hn : HasNat P ind)
+    (lsC : Levels) (Q : Nat → Value → Prop)
+    {rule0 rule1 : Rule}
+    (hrule0 : rules[0]? = some rule0)
+    (hp0 : peelLams 3 rule0.rhs = some (.var 1))
+    {us_r : List Ixon.Univ} {m0 : Mode} {r_k r_ih r0 r1 r2 r3 : Rel}
+    (hrule1 : rules[1]? = some rule1)
+    (hp1 : peelLams 4 rule1.rhs = some
+      (.app (.app (.var 1) (.var 0) .strict r_k)
+        (.app (.app (.app (.app (.const r us_r) (.var 3) m0 r0)
+          (.var 2) .byName r1) (.var 1) .byName r2) (.var 0) .strict r3)
+        .byName r_ih))
+    (hus : us_r.map (evalUniv lsC) = lsC)
+    (hrk : r_k.irrAt lsC = false) (hrih : r_ih.irrAt lsC = false)
+    (hr0 : r0.irrAt lsC = true) (hr1 : r1.irrAt lsC = false)
+    (hr2 : r2.irrAt lsC = false) (hr3 : r3.irrAt lsC = false) :
+    ∀ (n : Nat) (sMot sZero sSucc : Slot),
+      SlotQ P (Q 0) sZero →
+      SlotQ P (fun fv => ∀ (k : Nat) (sk : Slot), SlotQ P (RNat k) sk →
+        AppQ P fv sk (fun fv' => ∀ (sih : Slot), SlotQ P (Q k) sih →
+          AppQ P fv' sih (Q (k + 1)))) sSucc →
+      ∀ (sMaj : Slot), SlotQ P (RNat n) sMaj →
+      ∃ k w, fire P k (.recr r) lsC [sMot, sZero, sSucc, sMaj] = .ok w ∧ Q n w := by
+  intro n
+  induction n with
+  | zero =>
+    intro sMot sZero sSucc hZero _ sMaj hMaj
+    refine rec_fire hc (j := 0) (qs := []) (q := Q 0) lsC [sMot, sZero, sSucc, sMaj]
+      (by decide) (MajorSel.nat_zero hn hMaj) hrule0 hp0 ?_
+    exact Ev.var (i := 1) (s := sZero) rfl hZero
+  | succ k ih =>
+    intro sMot sZero sSucc hZero hSucc sMaj hMaj
+    refine rec_fire hc (j := 1) (qs := [RNat k]) (q := Q (k + 1)) lsC [sMot, sZero, sSucc, sMaj]
+      (by decide) (MajorSel.nat_succ hn hMaj) hrule1 hp1 ?_
+    intro sk hsk
+    have hRec : Ev P lsC [sk, sSucc, sZero, sMot]
+        (.app (.app (.app (.app (.const r us_r) (.var 3) m0 r0)
+          (.var 2) .byName r1) (.var 1) .byName r2) (.var 0) .strict r3) (Q k) := by
+      have h0 : Ev P lsC [sk, sSucc, sZero, sMot] (.const r us_r) (PapR (.recr r) lsC []) := by
+        have hc0 : EvC P (us_r.map (evalUniv lsC)) r (PapR (.recr r) lsC []) := by
+          rw [hus]; exact EvC.rec_pap (ls := lsC) hc
+        exact Ev.const hc0
+      have h1 : Ev P lsC [sk, sSucc, sZero, sMot]
+          (.app (.const r us_r) (.var 3) m0 r0) (PapR (.recr r) lsC [fun _ => True]) :=
+        Ev.app_irr hr0 h0 fun _ hfv =>
+          PapR.step_rec hc hfv (S := fun _ => True) True.intro (by decide)
+      have h2 : Ev P lsC [sk, sSucc, sZero, sMot]
+          (.app (.app (.const r us_r) (.var 3) m0 r0) (.var 2) .byName r1)
+          (PapR (.recr r) lsC [fun _ => True, SlotQ P (Q 0)]) :=
+        Ev.app_byName hr1 h1 fun _ hfv =>
+          PapR.step_rec hc hfv (S := SlotQ P (Q 0))
+            (SlotQ.of_name_var (i := 2) (s := sZero) rfl hZero) (by decide)
+      have h3 : Ev P lsC [sk, sSucc, sZero, sMot]
+          (.app (.app (.app (.const r us_r) (.var 3) m0 r0) (.var 2) .byName r1)
+            (.var 1) .byName r2)
+          (PapR (.recr r) lsC [fun _ => True, SlotQ P (Q 0),
+            SlotQ P (fun fv => ∀ (m : Nat) (sm : Slot), SlotQ P (RNat m) sm →
+              AppQ P fv sm (fun fv' => ∀ (sih : Slot), SlotQ P (Q m) sih →
+                AppQ P fv' sih (Q (m + 1))))]) :=
+        Ev.app_byName hr2 h2 fun _ hfv =>
+          PapR.step_rec hc hfv
+            (S := SlotQ P (fun fv => ∀ (m : Nat) (sm : Slot), SlotQ P (RNat m) sm →
+              AppQ P fv sm (fun fv' => ∀ (sih : Slot), SlotQ P (Q m) sih →
+                AppQ P fv' sih (Q (m + 1)))))
+            (SlotQ.of_name_var (i := 1) (s := sSucc) rfl hSucc) (by decide)
+      have hargK : Ev P lsC [sk, sSucc, sZero, sMot] (.var 0) (RNat k) :=
+        Ev.var (i := 0) (s := sk) rfl hsk
+      exact Ev.app_strict hr3 h3 hargK fun _ hfv _ hav =>
+        PapR.fire_rec hc hfv (S := SlotQ P (RNat k)) (SlotQ.of_val hav) (by decide)
+          fun s0 _ s1 hs1 s2 hs2 s3 hs3 => ih s0 s1 s2 hs1 hs2 s3 hs3
+    have hFn : Ev P lsC [sk, sSucc, sZero, sMot] (.var 1)
+        (fun fv => ∀ (m : Nat) (sm : Slot), SlotQ P (RNat m) sm →
+          AppQ P fv sm (fun fv' => ∀ (sih : Slot), SlotQ P (Q m) sih →
+            AppQ P fv' sih (Q (m + 1)))) :=
+      Ev.var (i := 1) (s := sSucc) rfl hSucc
+    have hAppK : Ev P lsC [sk, sSucc, sZero, sMot] (.app (.var 1) (.var 0) .strict r_k)
+        (fun fv' => ∀ (sih : Slot), SlotQ P (Q k) sih → AppQ P fv' sih (Q (k + 1))) :=
+      Ev.app_strict hrk hFn (Ev.var (i := 0) (s := sk) rfl hsk) fun _ hfv av hav =>
+        hfv k (.val av) (SlotQ.of_val hav)
+    exact Ev.app_byName hrih hAppK fun _ hfv' =>
+      hfv' _ (SlotQ.of_ev hRec)
+
+/-- Curried `EvC` rule for `Nat.rec`: supports under-saturated (`3` args), saturated (`4` args),
+and over-saturated (`≥ 5` args, e.g. function-valued motives such as `Nat.log2`) calls uniformly. -/
+theorem EvC.nat_rec {P : Program} {r ind : Nat} {rules : List Rule}
+    (hc : HasRec P r ind 0 1 2 0 rules) (hn : HasNat P ind)
+    (lsC : Levels) (Q : Nat → Value → Prop)
+    {rule0 rule1 : Rule}
+    (hrule0 : rules[0]? = some rule0)
+    (hp0 : peelLams 3 rule0.rhs = some (.var 1))
+    {us_r : List Ixon.Univ} {m0 : Mode} {r_k r_ih r0 r1 r2 r3 : Rel}
+    (hrule1 : rules[1]? = some rule1)
+    (hp1 : peelLams 4 rule1.rhs = some
+      (.app (.app (.var 1) (.var 0) .strict r_k)
+        (.app (.app (.app (.app (.const r us_r) (.var 3) m0 r0)
+          (.var 2) .byName r1) (.var 1) .byName r2) (.var 0) .strict r3)
+        .byName r_ih))
+    (hus : us_r.map (evalUniv lsC) = lsC)
+    (hrk : r_k.irrAt lsC = false) (hrih : r_ih.irrAt lsC = false)
+    (hr0 : r0.irrAt lsC = true) (hr1 : r1.irrAt lsC = false)
+    (hr2 : r2.irrAt lsC = false) (hr3 : r3.irrAt lsC = false) :
+    EvC P lsC r (fun fv0 =>
+      ∀ (sMot : Slot), SlotQ P RAny sMot →
+        AppQ P fv0 sMot (fun fv1 =>
+          ∀ (sZero : Slot), SlotQ P (Q 0) sZero →
+            AppQ P fv1 sZero (fun fv2 =>
+              ∀ (sSucc : Slot), SlotQ P (fun fv =>
+                  ∀ (k : Nat) (sk : Slot), SlotQ P (RNat k) sk →
+                    AppQ P fv sk (fun fv' => ∀ (sih : Slot), SlotQ P (Q k) sih →
+                      AppQ P fv' sih (Q (k + 1)))) sSucc →
+                AppQ P fv2 sSucc (fun fv3 =>
+                  ∀ (n : Nat) (sMaj : Slot), SlotQ P (RNat n) sMaj →
+                    AppQ P fv3 sMaj (Q n))))) := by
+  refine EvC.mono (EvC.rec_pap (ls := lsC) hc) fun _ h0 => ?_
+  intro _ _
+  refine AppQ.mono (PapR.step_rec hc h0 (S := fun _ => True) True.intro (by decide)) fun _ h1 => ?_
+  intro _ hZero
+  refine AppQ.mono (PapR.step_rec hc h1 (S := SlotQ P (Q 0)) hZero (by decide)) fun _ h2 => ?_
+  intro _ hSucc
+  refine AppQ.mono (PapR.step_rec hc h2
+    (S := SlotQ P (fun fv => ∀ (k : Nat) (sk : Slot), SlotQ P (RNat k) sk →
+      AppQ P fv sk (fun fv' => ∀ (sih : Slot), SlotQ P (Q k) sih →
+        AppQ P fv' sih (Q (k + 1))))) hSucc (by decide)) fun _ h3 => ?_
+  intro n _ hMaj
+  exact PapR.fire_rec hc h3 (S := SlotQ P (RNat n)) hMaj (by decide)
+    fun sm _ sz hz ss hs smaj hmaj =>
+      fire_nat_rec hc hn lsC Q hrule0 hp0 hrule1 hp1 hus hrk hrih hr0 hr1 hr2 hr3
+        n sm sz ss hz hs smaj hmaj
 
 /-- A β-redex with a strict relevant argument. -/
 theorem Ev.beta_strict {P : Program} {ls : Levels} {ρ : Env} {b : Binder} {d body a : Term}

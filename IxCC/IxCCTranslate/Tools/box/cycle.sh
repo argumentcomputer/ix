@@ -15,7 +15,7 @@ C="$R/IxCC/IxCCTranslate/Closure"
 mkdir -p "$W/logs" "$W/data" "$W/census" "$E"
 cd "$W" || exit 1
 if [ "${2:-}" = data ]; then
-  if [ ! -f "$IXE" ] || [ ! -f "$EQ" ]; then
+  if [ "${REEXPORT:-0}" = 1 ] || [ ! -f "$IXE" ] || [ ! -f "$EQ" ]; then
     bash "$DIR/export.sh" "$tag.export" || true
     grep -q "rc=0" "$W/logs/$tag.export.done" || { echo "rc=export-failed pass=0" > "$W/logs/$tag.done"; exit 1; }
   fi

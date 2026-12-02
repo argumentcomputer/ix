@@ -39,9 +39,7 @@ theorem IxccAll.verify_eq_one (P : IxCC.Src.Program) (H : IxccAll.Facts P)
     IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 = 1 := by
   obtain ⟨k0, h0⟩ := IxccAll.verify_run P H p vp hp d0 d1 d2 d3 d4 d5 d6 d7
   have hu := IxCC.Translate.run_unique h0 h (by intro e; cases e)
-  injection hu with hu
-  injection hu with hu
-  exact hu.symm
+  exact (IxCC.Src.Value.lit.inj (IxCC.Sem.Result.ok.inj hu)).symm
 
 /-- The constant the theorems run is the program's first root. -/
 theorem IxccAll.verify_is_root (P : IxCC.Src.Program) (H : IxccAll.Facts P) :

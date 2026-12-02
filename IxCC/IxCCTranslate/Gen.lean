@@ -338,10 +338,25 @@ def satName (ns name : Name) (lvls : List Nat) : Name :=
 def isTypeLike (A : Expr) : MetaM Bool := do
   forallTelescopeReducing (← whnf A) fun _ body => do return (← whnf body).isSort
 
+/-- The type of a relation for a type-like `x : A` (supporting higher-kinded type constructors
+such as `m : Type u → Type v`, where each type-like parameter gets its own relation binder). -/
+def relTyOfAux : Nat → Expr → Expr → MetaM Expr
+  | 0, _, x => return .forallE `x x predTy .default
+  | fuel + 1, A, x => do
+    forallTelescopeReducing (← whnf A) fun as _ => do
+      let rec go : List Expr → Array Expr → MetaM Expr
+        | [], acc => mkForallFVars acc (.forallE `x (mkAppN x as) predTy .default)
+        | a :: rest, acc => do
+          let aty ← inferType a
+          if (← isTypeLike aty) then
+            let n ← a.fvarId!.getUserName
+            withLocalDeclD (relVarName n) (← relTyOfAux fuel aty a) fun Ra =>
+              go rest ((acc.push a).push Ra)
+          else go rest (acc.push a)
+      go as.toList #[]
+
 /-- The type of a relation for a type-like `x : A`. -/
-def relTyOf (A x : Expr) : MetaM Expr := do
-  forallTelescopeReducing (← whnf A) fun as _ => do
-    mkForallFVars as (.forallE `x (mkAppN x as) predTy .default)
+def relTyOf (A x : Expr) : MetaM Expr := relTyOfAux 16 A x
 
 def isInductiveName (n : Name) : MetaM Bool := do
   return (← getEnv).find? n matches some (.inductInfo _)
@@ -359,12 +374,6 @@ structure RecFns where
   /-- `ρ ls t e xL xQ`: the value of `t` as a function at the arguments `xL`. -/
   pw : Expr → Expr → Expr → Expr → Array Expr → Array Expr → TM (Expr × Expr)
 
-/-- The relation for a type-like argument, from the relation of its values. -/
-def relOfTyArg (r : RecFns) (a : Expr) : TM Expr := do
-  let A ← whnf (← inferType a)
-  forallTelescopeReducing A fun as _ => do
-    mkLambdaFVars as (← r.relOf (mkAppN a as).headBeta)
-
 def withIHs {α : Type} : Nat → Array Expr → (Array Expr → TM α) → TM α
   | 0, acc, k => k acc
   | n + 1, acc, k => withLocalDeclD `ih predTy fun ih => withIHs n (acc.push ih) k
@@ -379,6 +388,13 @@ def withParamRels {α : Type} : List Expr → Array Expr → (Array Expr → TM 
         modify fun st => { st with rels := st.rels.insert p.fvarId! R }
         withParamRels ps ((acc.push p).push R) k
     else withParamRels ps (acc.push p) k
+
+/-- The relation for a type-like argument, from the relation of its values. -/
+def relOfTyArg (r : RecFns) (a : Expr) : TM Expr := do
+  let A ← whnf (← inferType a)
+  forallTelescopeReducing A fun as _ => do
+    withParamRels as.toList #[] fun binders => do
+      mkLambdaFVars binders (← r.relOf (mkAppN a as).headBeta)
 
 /-- The parameters of an inductive type: local variables, and `.anon` for a mode. -/
 def withIndParams {α : Type} : Nat → Expr → Array Expr → (Array Expr → TM α) → TM α
@@ -515,7 +531,12 @@ def relOfStep (r : RecFns) (τ : Expr) : TM Expr := do
     match fn with
     | .fvar id =>
       match (← get).rels[id]? with
-      | some R => return mkAppN R args
+      | some R =>
+        let mut out : Array Expr := #[]
+        for a in args do
+          out := out.push a
+          if (← isTypeLike (← inferType a)) then out := out.push (← relOfTyArg r a)
+        return mkAppN R out
       | none => failC "rel" m!"no relation for the type variable {fn}"
     | .const n us =>
       if n == ``Nat then return mkConst ``IxCC.Translate.RNat
@@ -893,7 +914,7 @@ def arrowApps (r : RecFns) (ρ ls : Expr) (hf0 t0 qf0 : Expr)
         let some qa := qa? | failC "relevance" m!"a relevant argument for an erased binder"
         pure (some (← checkArg r ρ ls a la qa))
     -- Second pass: the glue.
-    let build (fv hfv : Expr) (slot : Expr) (hslot? : Option Expr) : TM Expr := do
+    let build (_fv hfv : Expr) (slot : Expr) (hslot? : Option Expr) : TM Expr := do
       let mut ty ← forallForm (← inferType hfv)
       let mut prf := hfv
       unless ty.bindingDomain! == slotTy do
@@ -1804,6 +1825,179 @@ def synthRec (r : RecFns) (ρ ls : Expr) (head : Expr) (c : Nat) (lvls : List Le
       r.check gb'
   return (hf, q)
 
+/-- Inductive `Nat.rec`: proves `EvC.nat_rec` for `Q k v := relOf (motive k) (Nat.rec motive zero
+succ k) v`, applies `motive`, `zero`, `succ`, and passes `major` plus any extra arguments (e.g.
+for function-valued motives such as `Nat.log2`) through `arrowApps`. Returns `none` to fall back
+to `synthRec` if the motive is erased or the rules do not have `Nat.rec`'s standard shape. -/
+def synthNatRec (r : RecFns) (ρ ls : Expr) (head : Expr) (c : Nat) (lvls : List Level)
+    (args : Array (Expr × Expr × Expr)) (largs : Array Expr) (e : Expr) :
+    TM (Option (Expr × Expr)) := do
+  if args.size < 3 then return none
+  let (lMot, lZero, lSucc) := (largs[0]!, largs[1]!, largs[2]!)
+  let m0Ty := (mkApp lMot (mkNatLit 0)).headBeta
+  if (← isProp m0Ty) || (← isTypeLike m0Ty) then return none
+  let ctx ← read
+  let P := ctx.P
+  let cE := head.getArg! 0
+  let hc ← fact "rec" c
+  let fa := (← inferType hc).getAppArgs
+  let (indE, npE, nmotE, nminE, niE, rulesE) := (fa[2]!, fa[3]!, fa[4]!, fa[5]!, fa[6]!, fa[7]!)
+  unless npE.nat? == some 0 && nmotE.nat? == some 1 && nminE.nat? == some 2 && niE.nat? == some 0 do
+    return none
+  let hn := mkApp3 (mkConst ``IxCC.Translate.Facts.nat) (mkConst (ctx.ns ++ `manifest)) P ctx.H
+  unless (← isDefEq (← inferType hn) (mkApp2 (mkConst ``IxCC.Translate.HasNat) P indE)) do
+    return none
+  let some (.defnInfo rulesInfo) := (← getEnv).find? rulesE.constName! | return none
+  let rules ← listElems rulesInfo.value
+  let some rule0 := rules[0]? | return none
+  let some rule1 := rules[1]? | return none
+  let some body0 := peelSrcLamsN (rule0.getArg! 2) 3 | return none
+  unless srcVar? body0 == some 1 do return none
+  let some body1 := peelSrcLamsN (rule1.getArg! 2) 4 | return none
+  unless body1.isAppOfArity ``IxCC.Src.Term.app 4 do return none
+  let (fIh, aIh, mIh, rIh) := (body1.getArg! 0, body1.getArg! 1, body1.getArg! 2, body1.getArg! 3)
+  unless (← isByName mIh) && fIh.isAppOfArity ``IxCC.Src.Term.app 4 do return none
+  unless srcVar? (fIh.getArg! 0) == some 1 && srcVar? (fIh.getArg! 1) == some 0
+      && !(← isByName (fIh.getArg! 2)) do
+    return none
+  let rK := fIh.getArg! 3
+  unless aIh.isAppOfArity ``IxCC.Src.Term.app 4 && srcVar? (aIh.getArg! 1) == some 0
+      && !(← isByName (aIh.getArg! 2)) do
+    return none
+  let (t3, r3) := (aIh.getArg! 0, aIh.getArg! 3)
+  unless t3.isAppOfArity ``IxCC.Src.Term.app 4 && srcVar? (t3.getArg! 1) == some 1
+      && (← isByName (t3.getArg! 2)) do
+    return none
+  let (t2, r2) := (t3.getArg! 0, t3.getArg! 3)
+  unless t2.isAppOfArity ``IxCC.Src.Term.app 4 && srcVar? (t2.getArg! 1) == some 2
+      && (← isByName (t2.getArg! 2)) do
+    return none
+  let (t1, r1) := (t2.getArg! 0, t2.getArg! 3)
+  unless t1.isAppOfArity ``IxCC.Src.Term.app 4 && srcVar? (t1.getArg! 1) == some 3 do
+    return none
+  let (t0, m0, r0) := (t1.getArg! 0, t1.getArg! 2, t1.getArg! 3)
+  unless srcIsConst t0 && (t0.getArg! 0).nat? == some c do return none
+  let usR := t0.getArg! 1
+  let lsC := toExpr (← levelNats `Nat.rec lvls)
+  let (bK, hrK) ← irrAt lsC rK
+  let (bIh, hrIh) ← irrAt lsC rIh
+  let (b0, hr0) ← irrAt lsC r0
+  let (b1, hr1) ← irrAt lsC r1
+  let (b2, hr2) ← irrAt lsC r2
+  let (b3, hr3) ← irrAt lsC r3
+  unless !bK && !bIh && b0 && !b1 && !b2 && !b3 do return none
+  let husT := lsInst lsC usR
+  unless (← isDefEq husT lsC) do return none
+  let hus ← mkExpectedTypeHint (← reflOf lsC) (← mkEq husT lsC)
+  let recBase := mkApp3 (mkConst ``Nat.rec lvls) lMot lZero lSucc
+  let Q ← withLocalDeclD `k (mkConst ``Nat) fun k => do
+    let tyK := (mkApp lMot k).headBeta
+    let rk ← r.relOf tyK
+    mkLambdaFVars #[k] (mkApp rk (mkApp recBase k))
+  let ruleTy := mkConst ``IxCC.Src.Rule
+  let hEvC := apC ``IxCC.Translate.EvC.nat_rec
+    #[P, cE, indE, rulesE, hc, hn, lsC, Q, rule0, rule1,
+      ← reflOf (mkSome ruleTy rule0), ← reflOf (mkSome termTy body0),
+      usR, m0, rK, rIh, r0, r1, r2, r3,
+      ← reflOf (mkSome ruleTy rule1), ← reflOf (mkSome termTy body1),
+      hus, hrK, hrIh, hr0, hr1, hr2, hr3]
+  let q0 := (← inferType hEvC).getArg! 3
+  let hf0 := apC ``IxCC.Translate.Ev.const #[P, ls, ρ, cE, head.getArg! 1, q0, hEvC]
+  -- Arg 0: motive (irrelevant)
+  let (a0, ma0, rl0) := args[0]!
+  let (irr0, hrl0) ← irrAt ls rl0
+  unless irr0 do failC "rec" m!"a relevant motive in {e}"
+  let tA1 := mkApp4 (mkConst ``IxCC.Src.Term.app) head a0 ma0 rl0
+  let (q1, glue0) ← withLocalDeclD `fv0 valueTy fun fv0 =>
+    withLocalDeclD `hfv0 (mkApp q0 fv0).headBeta fun hfv0 => do
+      let sMot := slotVal (irrVal a0 ρ ls)
+      let prf := mkApp2 hfv0 sMot (apC ``IxCC.Translate.SlotQ.any #[P, irrVal a0 ρ ls])
+      let q1 := (← inferType prf).getArg! 3
+      return (q1, ← mkLambdaFVars #[fv0, hfv0] prf)
+  let hf1 := apC ``IxCC.Translate.Ev.app_irr #[P, ls, ρ, head, a0, ma0, rl0, q0, q1, hrl0, hf0, glue0]
+  -- Arg 1: zero minor
+  let (a1, ma1, rl1) := args[1]!
+  let (irr1, hrl1) ← irrAt ls rl1
+  if irr1 then failC "rec" m!"an irrelevant zero minor in {e}"
+  let tA2 := mkApp4 (mkConst ``IxCC.Src.Term.app) tA1 a1 ma1 rl1
+  let qZero := (mkApp Q (mkNatLit 0)).headBeta
+  let hZero ← checkArg r ρ ls a1 lZero qZero
+  let (hf2, q2) ← do
+    if (← isByName ma1) then
+      let (q2, glue1) ← withLocalDeclD `fv1 valueTy fun fv1 =>
+        withLocalDeclD `hfv1 (mkApp q1 fv1).headBeta fun hfv1 => do
+          let hs := apC ``IxCC.Translate.SlotQ.of_ev #[P, ls, ρ, a1, qZero, hZero]
+          let prf := mkApp2 hfv1 (slotName a1 ρ ls) hs
+          let q2 := (← inferType prf).getArg! 3
+          return (q2, ← mkLambdaFVars #[fv1, hfv1] prf)
+      pure (apC ``IxCC.Translate.Ev.app_byName #[P, ls, ρ, tA1, a1, rl1, q1, q2, hrl1, hf1, glue1], q2)
+    else
+      let (q2, glue1) ← withLocalDeclD `fv1 valueTy fun fv1 =>
+        withLocalDeclD `hfv1 (mkApp q1 fv1).headBeta fun hfv1 =>
+        withLocalDeclD `av1 valueTy fun av1 =>
+        withLocalDeclD `hav1 (mkApp qZero av1).headBeta fun hav1 => do
+          let hs := apC ``IxCC.Translate.SlotQ.of_val #[P, qZero, av1, hav1]
+          let prf := mkApp2 hfv1 (slotVal av1) hs
+          let q2 := (← inferType prf).getArg! 3
+          return (q2, ← mkLambdaFVars #[fv1, hfv1, av1, hav1] prf)
+      pure (apC ``IxCC.Translate.Ev.app_strict #[P, ls, ρ, tA1, a1, rl1, q1, qZero, q2, hrl1, hf1, hZero, glue1], q2)
+  -- Arg 2: succ minor (check against full arrow relation, specialize IH to `Nat.rec ... k`)
+  let (a2, ma2, rl2) := args[2]!
+  let (irr2, hrl2) ← irrAt ls rl2
+  if irr2 then failC "rec" m!"an irrelevant succ minor in {e}"
+  let tA3 := mkApp4 (mkConst ``IxCC.Src.Term.app) tA2 a2 ma2 rl2
+  let qSucc ← withLocalDeclD `fv2 valueTy fun fv2 => do
+    let ty ← forallForm (mkApp q2 fv2)
+    return ty.bindingBody!.bindingDomain!.getArg! 1
+  let lSuccTy ← withLocalDeclD `k (mkConst ``Nat) fun k => do
+    let mK := (mkApp lMot k).headBeta
+    let mS := (mkApp lMot (mkApp (mkConst ``Nat.succ) k)).headBeta
+    mkForallFVars #[k] (.forallE `ih mK mS .default)
+  let qSuccFull := mkApp (← r.relOf lSuccTy) lSucc
+  let hSuccFull ← checkArg r ρ ls a2 lSucc qSuccFull
+  let convSucc ← withLocalDeclD `fv valueTy fun fv =>
+    withLocalDeclD `hfv (mkApp qSuccFull fv).headBeta fun hfv =>
+    withLocalDeclD `k (mkConst ``Nat) fun k =>
+    withLocalDeclD `sk slotTy fun sk =>
+    withLocalDeclD `hsk (← mkSlotQ (mkApp (mkConst ``IxCC.Translate.RNat) k) sk) fun hsk => do
+      let app1 := mkApp3 hfv k sk hsk
+      let qMid := (← inferType app1).getArg! 3
+      let innerQ ← withLocalDeclD `fv' valueTy fun fv' =>
+        withLocalDeclD `sih slotTy fun sih =>
+        withLocalDeclD `hsih (← mkSlotQ (mkApp Q k) sih) fun hsih => do
+          let appRes ← mkAppQ fv' sih (mkApp Q (mkApp (mkConst ``Nat.succ) k))
+          mkLambdaFVars #[fv'] (← mkForallFVars #[sih, hsih] appRes)
+      let inner ← withLocalDeclD `fv' valueTy fun fv' =>
+        withLocalDeclD `hfv' (mkApp qMid fv').headBeta fun hfv' =>
+        withLocalDeclD `sih slotTy fun sih =>
+        withLocalDeclD `hsih (← mkSlotQ (mkApp Q k) sih) fun hsih => do
+          mkLambdaFVars #[fv', hfv', sih, hsih] (mkApp3 hfv' (mkApp recBase k) sih hsih)
+      let step := apC ``IxCC.Translate.AppQ.mono #[P, fv, sk, qMid, innerQ, app1, inner]
+      mkLambdaFVars #[fv, hfv, k, sk, hsk] step
+  let hSucc := apC ``IxCC.Translate.Ev.mono #[P, ls, ρ, a2, qSuccFull, qSucc, hSuccFull, convSucc]
+  let (hf3, q3) ← do
+    if (← isByName ma2) then
+      let (q3, glue2) ← withLocalDeclD `fv2 valueTy fun fv2 =>
+        withLocalDeclD `hfv2 (mkApp q2 fv2).headBeta fun hfv2 => do
+          let hs := apC ``IxCC.Translate.SlotQ.of_ev #[P, ls, ρ, a2, qSucc, hSucc]
+          let prf := mkApp2 hfv2 (slotName a2 ρ ls) hs
+          let q3 := (← inferType prf).getArg! 3
+          return (q3, ← mkLambdaFVars #[fv2, hfv2] prf)
+      pure (apC ``IxCC.Translate.Ev.app_byName #[P, ls, ρ, tA2, a2, rl2, q2, q3, hrl2, hf2, glue2], q3)
+    else
+      let (q3, glue2) ← withLocalDeclD `fv2 valueTy fun fv2 =>
+        withLocalDeclD `hfv2 (mkApp q2 fv2).headBeta fun hfv2 =>
+        withLocalDeclD `av2 valueTy fun av2 =>
+        withLocalDeclD `hav2 (mkApp qSucc av2).headBeta fun hav2 => do
+          let hs := apC ``IxCC.Translate.SlotQ.of_val #[P, qSucc, av2, hav2]
+          let prf := mkApp2 hfv2 (slotVal av2) hs
+          let q3 := (← inferType prf).getArg! 3
+          return (q3, ← mkLambdaFVars #[fv2, hfv2, av2, hav2] prf)
+      pure (apC ``IxCC.Translate.Ev.app_strict #[P, ls, ρ, tA2, a2, rl2, q2, qSucc, q3, hrl2, hf2, hSucc, glue2], q3)
+  if args.size == 3 then return some (hf3, q3)
+  let res ← arrowApps r ρ ls hf3 tA3 q3 (args.extract 3 args.size) (largs.extract 3 largs.size)
+  return some res
+
 /-- `Eq.rec`, a recursor of subsingleton kind: the rule runs the minor without looking at the
 major. The source side is proved for the minor's own relation; the Lean side follows by `Eq.rec`
 on the statement, which at `rfl` is that one. -/
@@ -2398,8 +2592,15 @@ def synthStep (r : RecFns) (ρ ls t e : Expr) : TM (Expr × Expr) := do
   if srcIsLetE t then
     let a := t.getAppArgs
     let (irr, hr) ← irrAt ls a[2]!
-    if irr then failC "let" m!"an irrelevant let in {e}"
     unless e.isLet do failC "lockstep" m!"a source let against {e}"
+    if irr then
+      let (hb, q) ← withLocalDeclD `s slotTy fun s => do
+        withLocalDeclD `hs (← mkSlotQ rAny s) fun hs => do
+          let ρ' ← mkAppM ``List.cons #[s, ρ]
+          let (hb, q) ← r.synth ρ' ls a[5]! (e.letBody!.instantiate1 e.letValue!)
+          return (← mkLambdaFVars #[s, hs] hb, q)
+      return (apC ``IxCC.Translate.Ev.letE_irr
+        #[P, ls, ρ, a[0]!, a[1]!, a[2]!, a[3]!, a[4]!, a[5]!, q, hr, hb], q)
     let (hv, qa) ← r.synth ρ ls a[4]! e.letValue!
     let (hb, q) ← withLocalDeclD `s slotTy fun s => do
       withLocalDeclD `hs (← mkSlotQ qa s) fun hs => do
@@ -2509,7 +2710,22 @@ def synthStep (r : RecFns) (ρ ls t e : Expr) : TM (Expr × Expr) := do
         xL xQ
       return ← funQApps r ρ ls hf tPre xQ (qf.getArg! 2) xArgs xL
     return ← synthCases r ρ ls head c args largs e t #[] #[]
-  if (← hasFact "rec" c) then return ← synthRec r ρ ls head c lvls args largs e
+  if (← hasFact "rec" c) then
+    if name == ``Nat.rec && args.size ≥ 3 then
+      if let some res ← synthNatRec r ρ ls head c lvls args largs e then
+        return res
+    let some row ← rowOf c | failC "meta" "no row"
+    let ra := row.getAppArgs
+    let sat := (ra[2]!.nat?.getD 0) + (ra[3]!.nat?.getD 0) + (ra[4]!.nat?.getD 0) + (ra[5]!.nat?.getD 0) + 1
+    if args.size > sat && sat > 0 then
+      let mut tPre := head
+      for i in [0:sat] do
+        let (a, m, rl) := args[i]!
+        tPre := mkApp4 (mkConst ``IxCC.Src.Term.app) tPre a m rl
+      let ePre := mkAppN fn (largs.extract 0 sat)
+      let (hf, qf) ← synthRec r ρ ls head c lvls (args.extract 0 sat) (largs.extract 0 sat) ePre
+      return ← arrowApps r ρ ls hf tPre qf (args.extract sat args.size) (largs.extract sat largs.size)
+    return ← synthRec r ρ ls head c lvls args largs e
   if (← hasFact "recsub" c) then return ← synthRecSub r ρ ls head c lvls args largs e t
   let ctx ← read
   let hand := ctx.ns ++ `hand ++ name
