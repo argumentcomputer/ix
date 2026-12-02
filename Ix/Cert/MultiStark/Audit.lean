@@ -727,7 +727,7 @@ info: @Ix.Cert.MultiStark.verifyBatch : (sys : Ix.Cert.MultiStark.StarkSystem) �
 #guard_msgs in #print axioms Ix.Cert.MultiStark.verifyBatchBytes
 
 -- Which verifier `verifyBatchBytes` runs, what acceptance means, the row budgets of a pinned key,
--- and the soundness statements on pinned keys (CertiFRI `aa15c6d`)
+-- and the soundness statements on pinned keys (CertiFRI `e397580`)
 /--
 info: @Ix.Cert.MultiStark.verifyBatchBytes_of_pinned : ∀ {vkBytes : ByteArray} {key : CertiFri.P3.Wire.Key},
   CertiFri.P3.Wire.decodeKey vkBytes = some key →
