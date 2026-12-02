@@ -345,9 +345,11 @@ pub fn check_with_shape(
 }
 
 /// The rule for a batch of `shards` shards under a key **without** stage-1
-/// pinning (`ProofConfig::stage_1_pinning`): exactly one shard, unless the
-/// parameters reach `MIN_PROVABLE_SECURITY_BITS_128` unique-decoding query
-/// bits.
+/// pinning (`ProofConfig::stage_1_pinning`) with these `circuits`: exactly one
+/// shard, unless the parameters reach `MIN_PROVABLE_SECURITY_BITS_128`
+/// unique-decoding query bits and the key's two lookup rounds hold at
+/// `MAX_BATCH_SHARDS` shards with list size `1`
+/// ([`crate::admission::unpinned_lookup_rounds_ok`]).
 ///
 /// Beyond the unique-decoding radius a committed stage-1 matrix may lie close
 /// to several codewords, and the shards of a batch fork after the lookup
@@ -358,10 +360,16 @@ pub fn check_with_shape(
 /// Johnson ball of the whole batch is one list, and CertiFRI proves the
 /// unpinned batch sound (`soundness_verifyBatchTensorPrunedSpongeJ1_v6_569`,
 /// `B.shards = 1`). Within the unique-decoding radius the codeword is unique,
-/// so any number of shards is covered. A pinned key needs no such rule: its
-/// batches are bounded by the row budgets instead
-/// ([`crate::admission::check_row_budget`]).
-pub fn check_unpinned_batch(
+/// so the list size is `1`, and the `β`, `γ` rounds of `Admissible.numericOk`
+/// at that list size and the full Aiur bounds cover any number of shards. A
+/// pinned key needs no such rule: its batches are bounded by the row budgets
+/// instead ([`crate::admission::check_row_budget`]).
+///
+/// The in-circuit verifier (`StarkVerifier::assert_unpinned_shards`) and the
+/// Lean verifier (`Ix.Cert.MultiStark.unpinnedShardsOk`) enforce the same
+/// rule.
+pub fn check_unpinned_batch<F: multi_stark::traits::Field>(
+  circuits: &[multi_stark::system::Circuit<F>],
   commitment: &CommitmentParameters,
   fri: &FriParameters,
   shards: usize,
@@ -383,6 +391,16 @@ pub fn check_unpinned_batch(
       fri.query_proof_of_work_bits,
       ud_mb / 1000,
       ud_mb % 1000
+    ));
+  }
+  if !crate::admission::unpinned_lookup_rounds_ok(
+    circuits,
+    commitment.log_blowup,
+  ) {
+    return Err(format!(
+      "batch of {shards} shards under a key without stage-1 pinning: the \
+       key's lookup rounds exceed the round budget at {} shards",
+      crate::admission::MAX_BATCH_SHARDS
     ));
   }
   Ok(())

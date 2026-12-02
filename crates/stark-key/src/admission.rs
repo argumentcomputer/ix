@@ -20,7 +20,9 @@
 //! (CertiFRI `Profile.oneShard`, the hypotheses of
 //! `soundness_verifyBatchTensorPrunedSpongeJ1_v6_569`), or, when its
 //! parameters reach 128 unique-decoding query bits and admit batches of any
-//! number of shards, `numericOk` at `L = 1` and the full bounds.
+//! number of shards, `numericOk` at `L = 1` and the full bounds. A batch of
+//! several shards under such a key also needs the two lookup rounds of that
+//! check ([`unpinned_lookup_rounds_ok`]), whether or not the key is accepted.
 //!
 //! A round of `x` points out of `p³` is within the per-query budget
 //! `(3/4) / 2^128` exactly when `x ≤ ROUND_BUDGET = ⌊3 p³ / 2^130⌋`. Under
@@ -99,8 +101,8 @@ pub struct Admission {
   /// bounds of one shard without messages.
   pub numeric_ok: bool,
   /// Whether the parameters reach 128 unique-decoding query bits, so that a
-  /// key without pinning admits batches of more than one shard
-  /// ([`crate::security::check_unpinned_batch`]).
+  /// key without pinning whose lookup rounds hold admits batches of more than
+  /// one shard ([`crate::security::check_unpinned_batch`]).
   pub unique_decoding_128: bool,
   /// `Admissible.pinningOk` at `L = 5` and the budgets (pinned keys).
   pub pinning_ok: bool,
@@ -269,6 +271,30 @@ fn max_lookup_len<F: multi_stark::traits::Field>(
     .flat_map(|c| c.graph.lookups.iter().map(|l| as_u128(l.args.len())))
     .max()
     .unwrap_or(0)
+}
+
+/// The `β`, `γ` lookup rounds of a key without pinning that admits batches of
+/// several shards: `Admissible.numericOk` at list size `1` and the full Aiur
+/// bounds, `2 · items ≤ ROUND_BUDGET` and `2 · items · len ≤ ROUND_BUDGET`,
+/// with `items = MAX_BATCH_SHARDS · (1 + 2^(32 − log_blowup) · lookups) +
+/// BATCH_MESSAGES`, `lookups` the lookups of all circuits and `len = max(3,
+/// longest lookup message)` (`StarkVerifier::assert_unpinned_shards`,
+/// `Ix.Cert.MultiStark.unpinnedRoundsOk`).
+pub fn unpinned_lookup_rounds_ok<F: multi_stark::traits::Field>(
+  circuits: &[Circuit<F>],
+  log_blowup: usize,
+) -> bool {
+  let max_log_degree = TWO_ADICITY.saturating_sub(log_blowup);
+  let items = sat_add(
+    sat_mul(
+      MAX_BATCH_SHARDS,
+      shard_items(circuits, max_log_degree, SHARD_CLAIMS),
+    ),
+    BATCH_MESSAGES,
+  );
+  let len = MIN_MESSAGE_LEN.max(max_lookup_len(circuits));
+  security_ok(sat_mul(2, items))
+    && security_ok(sat_mul(sat_mul(2, items), len))
 }
 
 /// `Admissible.numericOk p 3 L B sys`.
@@ -506,7 +532,8 @@ pub fn check_row_budget<'h>(
 /// **The size rule of a batch of `sys`**, read off its shard headers: under a
 /// pinned key the row budgets ([`check_row_budget`]), under a key without
 /// pinning one shard unless the parameters reach 128 unique-decoding query
-/// bits ([`crate::security::check_unpinned_batch`]).
+/// bits and the key's lookup rounds hold at `MAX_BATCH_SHARDS` shards
+/// ([`crate::security::check_unpinned_batch`]).
 pub fn check_batch<'h>(
   sys: &System<GoldilocksBlake3V6Config>,
   headers: impl IntoIterator<Item = (&'h [bool], &'h [u8])> + Clone,
@@ -519,6 +546,7 @@ pub fn check_batch<'h>(
     cap_height: sys.config.cap_height(),
   };
   crate::security::check_unpinned_batch(
+    &sys.circuits,
     &commitment,
     &sys.config.fri_parameters(),
     headers.into_iter().count(),
@@ -596,6 +624,10 @@ mod tests {
       ("four_by_1024_len48", synthetic_key(4, 1024, 48, v6, true)),
       ("unpinned_ud_160", synthetic_key(4, 256, 16, (2, 160, 20), false)),
       ("unpinned_johnson", synthetic_key(4, 256, 16, v6, false)),
+      (
+        "unpinned_ud_160_wide",
+        synthetic_key(16, 512, 32, (2, 160, 20), false),
+      ),
     ]
   }
 
@@ -648,6 +680,8 @@ mod tests {
       ("unpinned_ud_160", 65536, 30),
       ("unpinned_johnson", 1, 30),
       ("unpinned_johnson", 2, 20),
+      ("unpinned_ud_160_wide", 1, 20),
+      ("unpinned_ud_160_wide", 2, 20),
     ]
   }
 
@@ -689,6 +723,14 @@ mod tests {
     assert_eq!(verdict("unpinned_ud_160 65536 30 ").as_deref(), Some("true"));
     assert_eq!(verdict("unpinned_johnson 1 30 ").as_deref(), Some("true"));
     assert_eq!(verdict("unpinned_johnson 2 20 ").as_deref(), Some("false"));
+    assert_eq!(
+      verdict("unpinned_ud_160_wide 1 20 ").as_deref(),
+      Some("true")
+    );
+    assert_eq!(
+      verdict("unpinned_ud_160_wide 2 20 ").as_deref(),
+      Some("false")
+    );
     check_or_regen(
       &fixture_dir().join("batches.txt"),
       table.as_bytes(),

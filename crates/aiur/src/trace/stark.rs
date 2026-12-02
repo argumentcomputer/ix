@@ -1239,6 +1239,7 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       return Ok(());
     }
     stark_key::security::check_unpinned_batch(
+      &self.system.circuits,
       &self.parameters.commitment(),
       &self.parameters.fri(),
       shards,
