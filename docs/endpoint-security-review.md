@@ -537,6 +537,57 @@ challenge.
   theorems. They enter only through the error functions of the named
   assumptions.
 
+### End-to-end run-indexed chain
+
+`IxCCAiur/Compression/RunChain.lean` and `RunChainBls.lean` compose the shipped
+`verify_v1` terminal with the stage chain down to the STARK statement digest.
+
+- **What the theorems bound.**
+  - The headline theorems are `l3_run_chain_sound_bn254_bits` and
+    `l3_run_chain_sound_bls12381_bits`.
+  - Each bounds the probability that the terminal verifier accepts the
+    statement digest of a root claim while the run's chain conclusion fails.
+  - The run's chain conclusion is `L3RunConclusionBN254` or
+    `L3RunConclusionBLS12381`: stage executions, policy and anchor binding, and
+    an accepted aggregation tree bound to the claim.
+- **Failure events.** Every failure event is an event of the run: an extractor
+  failure on the composed adversary's output, a collision among the values the
+  run produced, or the run's fold challenge landing in the bad set.
+- **Named assumptions** (`ShplonkStageKs.lean`, `RunChain*.lean`):
+  - `PlonkBsb22KnowledgeSound` (and its BLS12-381 form);
+  - `Stage43KnowledgeSound` and `Stage32KnowledgeSound`, derived for BN254 from
+    `QDlogHard` and `ShplonkIopKnowledgeSound` (the SHPLONK IOP step, BLAKE3 as a
+    random oracle, error `(q+1)·d/r`);
+  - `Stage21KnowledgeSound` and `RootKnowledgeSound` (FRI, random-oracle model);
+  - BLAKE3 collision resistance on the run's values;
+  - the fold-challenge bound.
+
+| Endpoint | Bound proved (`_bits`) | Intended `kP`, `kF` | Level |
+|---|---|---|---|
+| BN254 | `3(t+q)/2^kP + 2(t+q)/2^kF + q²/2^256 + q/2^253` | 100, 128 | about 98 bits (100 − log₂ 3 − 1 for the summed terms) |
+| BLS12-381 | `3(t+q)/2^kP + 2(t+q)/2^kF + q²/2^256 + q/2^254` | 113, 128 | about 111 bits |
+
+The values of `kP` and `kF` are hypotheses on the error functions of the named
+assumptions. They come from the cryptanalytic estimates above (the field sieve
+for BN254 and Cheon's attack for BLS12-381) and from the FRI parameters; they
+are not theorems.
+
+**Hypotheses that are neither enforced by a verifier nor evaluated on a real
+fixture:**
+
+- the manifest pin (`ManifestPinned`; only a toy manifest inhabits it);
+- the compiler bridge `TerminalToStage4` (correctness of the PLONK export);
+- the time budgets;
+- the AGM representation hypotheses;
+- `HonestAnchors` (setup honesty);
+- the named cryptographic assumptions.
+
+The verifier enforces the statement digest and its limbs, the SHA-256 pin of
+the verifying key, and the anchor bytes.
+
+**Not yet run-indexed.** `L3LoweredStarkEscapeBN254` (`EndToEndChain.lean`)
+still quantifies over all executions of the stage programs.
+
 ### Finding: vacuous escape clauses
 
 `L3IxccCompiledEscapeBN254` and `L3IxccCompiledEscapeBLS12381`
