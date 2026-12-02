@@ -35,7 +35,7 @@ def compactRootProfileDesc : IO String := do
 with the heights of `layout` (`.ixl` bytes), on the device and within the RAM budget `p`
 selects, without loading or preparing `IxVM`. The prover verifies the root first
 and the normalized proof after; returns the raw normalized proof. -/
-def normalize (p : Cli.Parsed) (ctx : VerifyContext) (wrapper : Ixon.Proof) (layout : ByteArray) :
+def normalize (p : Cli.Parsed) (ctx : AggrContext) (wrapper : Ixon.Proof) (layout : ByteArray) :
     IO ByteArray := do
   let options ← hostOptions p
   FormalProver.normalizeRootAllowed ctx.aggrSystem ctx.allowed
@@ -45,7 +45,7 @@ def normalize (p : Cli.Parsed) (ctx : VerifyContext) (wrapper : Ixon.Proof) (lay
 /-- Like `normalize`, proving the single-shard wrap under the active compact
 8-ary FRI profile (`IX_COMPACT_ROOT_LB`, default `lb=2, q=108, qpow=28, mla=3,
 lfp=min(8, min_log - 1)`), returning `(compactRootVk, rawNormalizedProof)`. -/
-def normalizeCompact (p : Cli.Parsed) (ctx : VerifyContext) (wrapper : Ixon.Proof) (layout : ByteArray) :
+def normalizeCompact (p : Cli.Parsed) (ctx : AggrContext) (wrapper : Ixon.Proof) (layout : ByteArray) :
     IO (ByteArray × ByteArray) := do
   let options ← hostOptions p
   FormalProver.normalizeRootCompactAllowed ctx.aggrSystem ctx.allowed

@@ -128,17 +128,22 @@ def verifyDynamicInputs (p : Cli.Parsed) : IO UInt32 := do
           let entry ← IO.ofExcept (Ix.DynamicLink.deLinkedCircuitEntry ebytes)
           entries := entries.push entry
         pure (some entries)
+    let rawVkInputs := (p.flag? "dynamic-vk").map (·.as! (Array String)) |>.getD #[]
+    let mut validatedVks : Array Address := #[]
+    for vkInput in rawVkInputs do
+      let vkBytes ← readBytesInput vkInput
+      let vkAddr ← ClaimPolicy.validateExternalVkBytes vkBytes
+      validatedVks := validatedVks.push vkAddr
     let statement ← ClaimPolicy.admitDynamicBytes p claimBytes linkedEntries?
+      (validatedVkDigests := some validatedVks)
     let inputs := p.variableArgsAs! String
     if inputs.isEmpty then
       throw <| IO.userError "expected an IXAGGR2 aggregate proof file or store address for --dynamic-claim"
-    let ctx ← FormalAggregate.context p
+    let vctx ← FormalAggregate.verifyContext p
     let claimDigest := Address.blake3 claimBytes
     for input in inputs do
       let proofBytes ← readBytesInput input
-      let raw ← FormalAggregate.rawProof .aggr proofBytes
-      let _ ← ctx.aggrSystem.verify "MultiStark::ix_aggr"
-        ((Aggr.pubInput ctx.allowed claimBytes).map (·.val)) raw
+      FormalAggregate.verifyAggrRawBytes vctx claimBytes proofBytes
       IO.println s!"ok: aggregate proof {input} verifies dynamic claim {claimDigest}"
       IO.println statement
     return 0
@@ -150,6 +155,7 @@ def runVerifyCmd (p : Cli.Parsed) : IO UInt32 := do
   if let .error err := ClaimPolicy.ofParsedChecked p then
     IO.eprintln s!"verify: {err}"
     return 1
+  if p.hasFlag "dev-keys" then IO.eprintln StarkShrinker.devKeysWarning
   if p.hasFlag "dynamic-claim" then
     return ← verifyDynamicInputs p
   if p.hasFlag "l3-verifier" || p.hasFlag "l3-verifier-blake3" then
@@ -191,12 +197,15 @@ def verifyCmd : Cli.Cmd := `[Cli|
     "aiur-quotient-degree" : Nat; "Fixed public Aiur quotient-degree budget (default 2)."
     "aiur-artifact" : String; "Trusted exported formal IxVM artifact; otherwise compile/cache local sources."
     "aiur-artifact-digest" : String; "Refuse an IxVM artifact whose BLAKE3 digest is not this one."
+    "ixvm-vk" : String; "Raw Protocol v6 IxVM verifying key (.vk file or 64-hex store address; pinned against tools/formal-aiur.keys, zero Rust FFI)."
     "aggr-artifact" : String; "Trusted formal aggregation artifact; otherwise compile/cache local sources."
     "aggr-artifact-digest" : String; "Refuse an aggregation artifact whose BLAKE3 digest is not this one."
+    "aggr-vk" : String; "Raw Protocol v6 aggregation verifying key (.vk file or 64-hex store address; pinned against tools/formal-aiur.keys, zero Rust FFI)."
     "fixed-ixvm-vk"; "With --aggregate: verify against a table-backed fixed kind=0 IxVM verifying-key aggregation circuit (MultiStark.FixedIxvmKey) whose baked IxVM VK digest matches tools/formal-aiur.keys (or IX_AGGR_FIXED_IXVM_VK=1)."
     "verifier-artifact" : String; "Trusted formal recursive verifier artifact for IXSTARK6 proofs; otherwise compile/cache local sources."
     "verifier-artifact-digest" : String; "Refuse a recursive verifier artifact whose BLAKE3 digest is not this one."
     "dev-srs"; "Allow development compressed proofs; these are not production-secure."
+    "dev-keys"; "Accept IXSTARK6 v3 Aiur shrunk proofs made with `--dev-keys`, checking them against local IX_STARK_SHRINK_ARTIFACT / IX_COMPRESS_WRAP_ARTIFACT / IX_WIDE_EXPORT instead of tools/formal-aiur.keys. Not production-secure."
     "verifier-bundle" : String; "Explicitly trusted development final-verifier JSON. Requires --verifier-bundle-blake3 and --dev-srs; accepts proof-wrapper files or store addresses."
     "verifier-bundle-blake3" : String; "Independent BLAKE3 pin for --verifier-bundle; do not obtain it from an untrusted proof."
     "l3-verifier" : String; "Explicitly trusted Aiur L3 verifier bundle JSON (ix-l3-verifier-v1). Requires --l3-verifier-blake3; accepts proof-wrapper files or store addresses."
@@ -212,6 +221,7 @@ def verifyCmd : Cli.Cmd := `[Cli|
     "binding-env" : String; "An `.ixe` whose role binding is the claim's table, with the records it binds and its evidence theorems: the kernel admits the table over them (once per table; recorded in `~/.ix/cache/table-admission`). --ixe serves when its binding is the claim's; a catalog's pieces serve their members."
     "dynamic-claim" : String; "Path or 64-hex store address of raw dynamic claim bytes (DynamicLinkStatement 0xE8 0x0D, LinkedClaim validator 12/13, or EvalAssumedClaim validator 10/11) to admit via ClaimPolicy and verify against IXAGGR2 aggregate proof(s)."
     "linked-entry" : Array String; "Path or 64-hex store address of a canonical LinkedCircuitEntry (0xE8 0x0F) preimage required to audit a validator 12/13 LinkedClaim passed via --dynamic-claim."
+    "dynamic-vk" : Array String; "Path or 64-hex store address of the raw Protocol v6 Multi-STARK verifying key (.vk) backing an --allow-dynamic-circuit or --allow-linked-circuit entry; structurally and security-floor validated on the host before admission."
     "allow-custom-binding"; "Accept a claim relative to a role binding other than the default role table that the kernel does not admit here, or to a literal class (which no theorem covers)."
     "allow-eval-claim"; "Accept an eval claim (an output is its input's normal form), which no theorem states."
     "allow-axioms"; "Accept a claim that depends on axioms beyond the standard three."

@@ -32,7 +32,7 @@ def runLayout (p : Cli.Parsed) : IO UInt32 := do
     if proofs.isEmpty then
       throw <| IO.userError "expected at least one aggregate proof file or address"
     let headroom := ((p.flag? "headroom").map (·.as! Nat)).getD 0
-    let ctx ← FormalAggregate.verifyContext p
+    let ctx ← FormalAggregate.aggrContext p
     let mut rows := #[]
     let mut claimLen := 0
     for hex in proofs do
@@ -54,7 +54,7 @@ def runNormalize (p : Cli.Parsed) : IO UInt32 := do
   try
     let (addr, wrapper) ← loadRoot (p.positionalArg! "proof" |>.as! String)
     let out := p.positionalArg! "out" |>.as! String
-    let ctx ← FormalAggregate.verifyContext p
+    let ctx ← FormalAggregate.aggrContext p
     let layout ← Compression.releaseRootLayout ctx.aggr.key
     let envCompactRoot ← match ← IO.getEnv "IX_COMPACT_ROOT" with
       | none => pure false

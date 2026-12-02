@@ -1,4 +1,5 @@
 import Ix.Cli.FormalAggregate
+import Ix.Cli.PureStarkVerifierKernel
 
 /-! `formal-aiur-tests pins [ROOT]`: acceptance against the pinned verifying
 keys and entry indices (`tools/formal-aiur.keys`), and, given the aggregate
@@ -68,11 +69,11 @@ def run (root : String) : IO Unit := do
     catch e => throw (IO.userError s!"formal-aiur-tests pins ROOT takes an aggregate root proof \
       (IXAGGR2); {root}: {e}. For a direct IxVM proof run `formal-aiur-tests pins` without ROOT")
   let (aggrSystem, allowed) ← checkAcceptance
+  let aggr ← FormalAggregate.identity aggrSystem true
   let claim := Ix.Claim.ser wrapper.claim
   let verifies (blob : ByteArray) : IO Bool := do
-    let input := (Aggr.pubInput blob claim).map (·.val)
-    match ← (aggrSystem.verify "MultiStark::ix_aggr" input raw).toBaseIO with
-    | .ok _ => pure true
+    match ← (Ix.Cli.PureStarkVerifier.verifyAggrRawProof aggr.key blob aggr.index claim raw).toBaseIO with
+    | .ok () => pure true
     | .error _ => pure false
   unless ← verifies allowed do
     throw (IO.userError "the root does not verify under the pinned identity blob")

@@ -4,6 +4,7 @@ public import Ix.AssumptionTree
 public import Ix.ClaimContext
 public import Ix.Cli.TableAdmission
 public import Ix.DynamicLink.Codec
+public import Ix.Cert.MultiStark.StarkKey
 
 /-! # The claims `ix verify` and `ix compress` accept by default
 
@@ -513,6 +514,22 @@ def refusalEvalDischargedClaim (pol : Policy) (claim : Ix.DynamicLink.EvalDischa
     | .checkEnv root => .checkEnv claim.ctx root claim.assumptions
   refusal pol stdClaim bindingDischarged assumptionsDischarged tableAdmitted
 
+/-- Pure-Lean, zero-FFI Protocol `v6` Multi-STARK external verifying-key validator
+(`Ix.Cert.MultiStark.StarkKey.validateV6`). Enforces canonical `vk_digest`, topological DAG,
+derived `max_constraint_degree`, blowup budget, `lookup_prefix_len`, `Stage2` isolation,
+preprocessed trailer, and full Protocol `v6` security floor, returning the 32-byte BLAKE3
+content `Address` (the exact Shape-17 `ext_vk_addr` digest bound by `Aggregation.lean:1408`). -/
+def validateExternalVkBytesPure (bytes : ByteArray) : Except String Address := do
+  let digest ← Ix.Cert.MultiStark.StarkKey.validateV6 bytes
+  if digest.size != 32 then
+    throw s!"vk: unexpected digest length {digest.size} (expected 32)"
+  pure ⟨digest⟩
+
+/-- Validate raw Protocol `v6` Multi-STARK external verifying key bytes purely in Lean
+(zero Rust FFI) before admitting a Shape-17 dynamic-link or Mode-3a linked-circuit claim (B3). -/
+def validateExternalVkBytes (bytes : ByteArray) : IO Address :=
+  IO.ofExcept (validateExternalVkBytesPure bytes)
+
 /-- Why `pol` refuses a validator `12`/`13` `LinkedClaim` (`linkedCircuits ≠ none`), if it does.
 Refused by default (`pol.allowedLinkedCircuits.isEmpty`) — even when `--allow-dynamic-circuit` is
 set for Tier-1 `DynamicLinkStatement`s — unless:
@@ -522,12 +539,15 @@ set for Tier-1 `DynamicLinkStatement`s — unless:
 3. every entry `e ∈ es` binds `(e.spec, e.binding) == (claim.ctx.spec, claim.ctx.binding)`,
    uses `e.codec = .ixonAddrPair`, AND matches a Mode-3a `--allow-linked-circuit` entry pinning
    the full `(vkDigest, entryIdx, codec = ixonAddrPair, targetConst, certConst, evalType)` tuple,
+4. when `validatedVkDigests = some vks` (always enforced by `ix verify --dynamic-claim`),
+   `e.vkDigest ∈ vks` proves the raw external VK bytes passed `validateExternalVkBytes` on the host,
    and
-4. the underlying `(claim.ctx, claim.assumptions)` passes standard `ClaimPolicy` checks. -/
+5. the underlying `(claim.ctx, claim.assumptions)` passes standard `ClaimPolicy` checks. -/
 def refusalLinkedClaim (pol : Policy) (claim : Ix.DynamicLink.LinkedClaim)
     (entries : Option (Array Ix.DynamicLink.LinkedCircuitEntry) := none)
     (bindingDischarged : Bool := false) (assumptionsDischarged : Bool := false)
-    (tableAdmitted : Bool := false) : Except String (Option String) := do
+    (tableAdmitted : Bool := false)
+    (validatedVkDigests : Option (Array Address) := none) : Except String (Option String) := do
   let spec ← Ix.SpecDigest.specDigest
   if claim.ctx.spec != spec then
     return some s!"the claim names the specification set {claim.ctx.spec}, not this build's {spec}; \
@@ -558,8 +578,14 @@ def refusalLinkedClaim (pol : Policy) (claim : Ix.DynamicLink.LinkedClaim)
         uses codec {repr entry.codec}, but Mode 3a requires ixonAddrPair (1)"
     unless pol.allowsLinkedEntry entry do
       return some s!"linked circuit ({entry.vkDigest}:{entry.entryIdx}, target {entry.targetConst}, \
-        cert {entry.certConst}, evalType {entry.evalType}) is not allowlisted; pass \
-        --allow-linked-circuit {entry.vkDigest}:{entry.entryIdx}:{entry.targetConst}:{entry.certConst}:{entry.evalType} to accept it"
+        cert {entry.certConst}, evalType {entry.evalType}) is not allowlisted; \
+        audit the external verifying key out-of-band before passing \
+        --allow-linked-circuit <vk>:<entry>:<target>:<cert>:<eval-type>"
+    if let some vks := validatedVkDigests then
+      unless vks.contains entry.vkDigest do
+        return some s!"linked circuit ({entry.vkDigest}:{entry.entryIdx}) has no host-validated \
+          Protocol v6 verifying key; supply its raw .vk bytes via --dynamic-vk <path-or-addr> \
+          so the host validates structure and security floor before admission"
   let stdClaim : Ix.Claim := match claim.kind with
     | .check const => .check claim.ctx const claim.assumptions
     | .checkEnv root => .checkEnv claim.ctx root claim.assumptions
@@ -567,13 +593,15 @@ def refusalLinkedClaim (pol : Policy) (claim : Ix.DynamicLink.LinkedClaim)
 
 /-- Why `pol` refuses a standalone Tier 1 `DynamicLinkStatement` (`0xE8 0x0D`), if it does.
 Refused by default unless exact `(stmt.circuit.vkDigest, stmt.circuit.entryIdx, stmt.pubInputs.size, stmt.pubOutputs.size)`
-is allowlisted via `--allow-dynamic-circuit`, and when bridged:
+is allowlisted via `--allow-dynamic-circuit`, when `validatedVkDigests = some vks` the VK digest
+was backed by host-validated bytes (`validateExternalVkBytes`), and when bridged:
 - `bridge.spec` equals this build's spec,
 - `bridge.binding` is the default role table, kernel-admitted (`tableAdmitted`), or accepted via
   `--allow-custom-binding`, and
 - codec-specific public I/O arities hold (`ixonAddrPair`: `8 + 8`, `ixonAddrSingle`: `8 + 0`). -/
 def refusalDynamicLinkStatement (pol : Policy) (stmt : Ix.DynamicLink.DynamicLinkStatement)
-    (tableAdmitted : Bool := false) :
+    (tableAdmitted : Bool := false)
+    (validatedVkDigests : Option (Array Address) := none) :
     Except String (Option String) := do
   if let some b := stmt.bridge? then
     let spec ← Ix.SpecDigest.specDigest
@@ -598,7 +626,14 @@ def refusalDynamicLinkStatement (pol : Policy) (stmt : Ix.DynamicLink.DynamicLin
     return some s!"the dynamic-link statement uses external circuit \
       ({stmt.circuit.vkDigest}:{stmt.circuit.entryIdx} with {stmt.pubInputs.size} inputs, \
       {stmt.pubOutputs.size} outputs) which is not allowlisted; \
-      pass --allow-dynamic-circuit {stmt.circuit.vkDigest}:{stmt.circuit.entryIdx}:{stmt.pubInputs.size}:{stmt.pubOutputs.size} to accept it"
+      audit the external verifying key out-of-band before passing \
+      --allow-dynamic-circuit <vk>:<entry>:<nin>:<nout>"
+  if let some vks := validatedVkDigests then
+    unless vks.contains stmt.circuit.vkDigest do
+      return some s!"the dynamic-link statement uses external circuit \
+        ({stmt.circuit.vkDigest}:{stmt.circuit.entryIdx}) without a host-validated Protocol v6 \
+        verifying key; supply its raw .vk bytes via --dynamic-vk <path-or-addr> so the host \
+        validates structure and security floor before admission"
   return none
 
 /-- Uniform policy check over raw claim bytes covering standard `Ix.Claim` (validators `0, 3, 4, 5`),
@@ -610,7 +645,8 @@ allowlisted via `--allow-linked-circuit`. -/
 def refusalDynamicBytes (pol : Policy) (bytes : ByteArray)
     (linkedEntries : Option (Array Ix.DynamicLink.LinkedCircuitEntry) := none)
     (bindingDischarged : Bool := false) (assumptionsDischarged : Bool := false)
-    (tableAdmitted : Bool := false) : Except String (Option String) := do
+    (tableAdmitted : Bool := false)
+    (validatedVkDigests : Option (Array Address) := none) : Except String (Option String) := do
   match Ix.Claim.de bytes with
   | .ok c => refusal pol c bindingDischarged assumptionsDischarged tableAdmitted
   | .error claimErr =>
@@ -620,13 +656,14 @@ def refusalDynamicBytes (pol : Policy) (bytes : ByteArray)
     | .error _ =>
       match Ix.DynamicLink.deLinkedClaim bytes with
       | .ok lc =>
-        refusalLinkedClaim pol lc linkedEntries bindingDischarged assumptionsDischarged tableAdmitted
+        refusalLinkedClaim pol lc linkedEntries bindingDischarged assumptionsDischarged
+          tableAdmitted validatedVkDigests
       | .error _ =>
         match Ix.DynamicLink.deEvalAssumedClaim bytes with
         | .ok ec => pure (some (refusalEvalAssumedClaim ec))
         | .error _ =>
           match Ix.DynamicLink.deDynamicLink bytes with
-          | .ok dl => refusalDynamicLinkStatement pol dl tableAdmitted
+          | .ok dl => refusalDynamicLinkStatement pol dl tableAdmitted validatedVkDigests
           | .error _ => throw claimErr
 
 /-- CLI-facing admission over raw claim bytes covering standard `Ix.Claim`, Mode-2
@@ -638,7 +675,8 @@ Enforces `ofParsedChecked`, kernel `TableAdmission.standing` for custom role tab
 def admitDynamicBytes (p : Cli.Parsed) (bytes : ByteArray)
     (linkedEntries : Option (Array Ix.DynamicLink.LinkedCircuitEntry) := none)
     (bindingDischarged : Bool := false) (assumptionsDischarged : Bool := false)
-    (envs : IO (List Ixon.Env) := pure []) : IO String := do
+    (envs : IO (List Ixon.Env) := pure [])
+    (validatedVkDigests : Option (Array Address) := none) : IO String := do
   let pol ← IO.ofExcept (ofParsedChecked p)
   let ctx? : Option Ix.ClaimContext :=
     match Ix.Claim.de bytes with
@@ -667,7 +705,8 @@ def admitDynamicBytes (p : Cli.Parsed) (bytes : ByteArray)
           {if recorded then " (recorded by an earlier run)" else ""}"
       | .unestablished why => unestablished := some why
   if let some why ← IO.ofExcept
-      (refusalDynamicBytes pol bytes linkedEntries bindingDischarged assumptionsDischarged tableAdmitted) then
+      (refusalDynamicBytes pol bytes linkedEntries bindingDischarged assumptionsDischarged
+        tableAdmitted validatedVkDigests) then
     let detail := match unestablished with
       | some reason => s!" (the kernel's admission of the table is not established: {reason})"
       | none => ""

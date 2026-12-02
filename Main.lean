@@ -28,6 +28,7 @@ import Ix.Cli.ServeCmd
 import Ix.Cli.ConnectCmd
 import Ix.Runtime.Allocator
 import Ix.Cli.TableAdmissionKernel
+import Ix.Cli.PureStarkVerifierKernel
 import Ix
 
 /-! CLI entry point for the `ix` executable. -/
@@ -74,4 +75,6 @@ def main (args : List String) : IO UInt32 := do
     return 0
   -- the kernel's admission of a claim's role table, for `verify` and `compress`
   Ix.Cli.TableAdmissionKernel.install
+  -- the pure-Lean certified Protocol v6 Multi-STARK batch verifier, for `verify`
+  Ix.Cli.PureStarkVerifierKernel.install
   ixCmd.validate args

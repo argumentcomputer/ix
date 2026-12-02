@@ -222,7 +222,7 @@ private def compressProof (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proo
   -- uses, without loading or preparing IxVM; a trusted root key only replaces
   -- the verifying key the outer verifier checks.
   let tStart ← IO.monoMsNow
-  let ctx ← FormalAggregate.verifyContext p
+  let ctx ← FormalAggregate.aggrContext p
   let tCtx ← IO.monoMsNow
   IO.eprintln s!"[compress] aggregation context ready in {fmtElapsed tStart tCtx}."
   let statement := ctx.statementBytes wrapper.claim
