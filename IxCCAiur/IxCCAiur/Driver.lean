@@ -165,6 +165,14 @@ def VectorizeOptions.ungroupedSingletons (v : VectorizeOptions)
           | none => true
         if hotOk then s.insert nm else s
 
+/-- Chips explicitly targeted by `--vectorize-plan` with `lanes ≥ 2`, kept out
+of automatic leftover regrouping (`ixvm_ptreq_fast` / `c2_plan`) in
+`sanitizeGroupPlan` while still preserving explicit `--group-plan` membership so
+conflicting group/vectorize plans fail loudly. -/
+def VectorizeOptions.explicitChipNames (v : VectorizeOptions) : Std.HashSet String :=
+  v.explicit.foldl (init := {}) fun s (nm, lanes) =>
+    if lanes ≥ 2 then s.insert nm else s
+
 /-- Extract Ixon addresses carrying an explicit `@[circuit_intrinsic "..."]`
 directive so ANF inlining preserves their function boundaries for `FieldLower`. -/
 def intrinsicAddresses (sched : Schedule.CircuitSchedule) : List Ixon.Address :=
@@ -4198,7 +4206,8 @@ def sanitizeGroupPlan (entries : List String)
     (ptreqFastGroup : List String := [])
     (chipMaxDeg : Std.HashMap String Nat := {})
     (maxMemberConstraintDeg : Nat := 5)
-    (excludeChips : Std.HashSet String := {}) : List (String × List String) :=
+    (excludeChips : Std.HashSet String := {})
+    (skipAutoGroup : Std.HashSet String := {}) : List (String × List String) :=
   let chipInfo : Std.HashMap String (Nat × Nat) :=
     chips.foldl (init := {}) fun m (nm, cols, calls, mem) => m.insert nm (cols, calls + mem)
   let entrySet : Std.HashSet String :=
@@ -4236,7 +4245,7 @@ def sanitizeGroupPlan (entries : List String)
   let (leftoverPtreqRev, usedChipsPtreq) :=
     ptreqFastGroup.foldl (init := (([] : List String), usedChips0)) fun (kAcc, u) nm =>
       if chipInfo.contains nm && !entrySet.contains nm && !excludeChips.contains nm &&
-          !u.contains nm && degOk nm then
+          !skipAutoGroup.contains nm && !u.contains nm && degOk nm then
         (nm :: kAcc, u.insert nm)
       else (kAcc, u)
   let leftoverPtreq := leftoverPtreqRev.reverse
@@ -4253,7 +4262,7 @@ def sanitizeGroupPlan (entries : List String)
     fun (acc, uNames, idx) (nm, cols, calls, mem) =>
       let lk := calls + mem
       if nm.startsWith "Prog::" && !entrySet.contains nm && !excludeChips.contains nm &&
-          !usedChips.contains nm && degOk nm &&
+          !skipAutoGroup.contains nm && !usedChips.contains nm && degOk nm &&
           lk ≥ 2 && cols ≤ maxColsPerMember && lk ≤ maxGroupLookups then
         let candName := s!"Prog::c2_plan_{idx}"
         if !chipInfo.contains candName && !uNames.contains candName then
@@ -4295,6 +4304,7 @@ def compileTypedPackage (l : TypedLinked)
         (chipMaxDeg := chipMaxDegMapOf artifact.system.chips)
         (maxMemberConstraintDeg := maxPlanDeg)
         (excludeChips := vecPinned)
+        (skipAutoGroup := vectorize.explicitChipNames)
     | none =>
       let chipMetrics := chipGroupMetricsMapOf ZMod.val artifact.system.chips
       let mergedGroups0 := sched.groups.foldl (init := l.resolvedGroups) fun acc (g, cs) =>
@@ -4410,7 +4420,8 @@ def compileTypedPackageIO (l : TypedLinked)
         (ptreqFastGroup := ptreqFastMembers l.resolvedGroups)
         (chipMaxDeg := maxDegMap)
         (maxMemberConstraintDeg := maxPlanDeg)
-        (excludeChips := vecPinned))
+        (excludeChips := vecPinned)
+        (skipAutoGroup := vectorize.explicitChipNames))
     | none => do
       let chipMetrics ← chipGroupMetricsMapParIO ZMod.val artifact.system.chips
       let mergedGroups0 := sched.groups.foldl (init := l.resolvedGroups) fun acc (g, cs) =>
@@ -4534,7 +4545,8 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
           (ptreqFastGroup := ptreqFastMembers l.resolvedGroups)
           (chipMaxDeg := maxDegMap)
           (maxMemberConstraintDeg := maxPlanDeg)
-          (excludeChips := vecPinned))
+          (excludeChips := vecPinned)
+          (skipAutoGroup := vectorize.explicitChipNames))
       | none => do
         let chipMetrics ← chipGroupMetricsMapParIO ZMod.val artifact.system.chips
         let mergedGroups0 := sched.groups.foldl (init := l.resolvedGroups) fun acc (g, cs) =>
@@ -4642,7 +4654,8 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
           (ptreqFastGroup := ptreqFastMembers l.resolvedGroups)
           (chipMaxDeg := chipMaxDegMapOf artifact.system.chips)
           (maxMemberConstraintDeg := maxPlanDeg)
-          (excludeChips := vecPinned))
+          (excludeChips := vecPinned)
+          (skipAutoGroup := vectorize.explicitChipNames))
       | none => do
         let chipMetrics ← chipGroupMetricsMapParIO ZMod.val artifact.system.chips
         let mergedGroups0 := sched.groups.foldl (init := l.resolvedGroups) fun acc (g, cs) =>
