@@ -1109,6 +1109,18 @@ theorem Ev.beta_byName {P : Program} {ls : Levels} {ρ : Env} {b : Binder} {d bo
       subst hfv'
       exact AppQ.clo hb (hbody (.name a ρ ls) (SlotQ.of_ev ha))
 
+/-- A β-redex with an erased (irrelevant) argument. -/
+theorem Ev.beta_irr {P : Program} {ls : Levels} {ρ : Env} {b : Binder} {d body a : Term}
+    {m : Mode} {r : Rel} {q : Value → Prop} (hr : r.irrAt ls = true)
+    (hb : b.propWhen.allowsBeta ls = true)
+    (hbody : ∀ s, SlotQ P RAny s → Ev P ls (s :: ρ) body q) :
+    Ev P ls ρ (.app (.lam b d body) a m r) q :=
+  Ev.app_irr (qf := fun fv => fv = .clo b d body ρ ls) hr (Ev.lam rfl)
+    fun fv hfv => by
+      have hfv' : fv = .clo b d body ρ ls := hfv
+      subst hfv'
+      exact AppQ.clo hb (hbody (.val (.irr (some a) ρ ls)) (SlotQ.any _))
+
 /-! ### Slot predicates
 
 `FunQ` and `BodyOK` constrain each argument slot by a value predicate: the slot must evaluate.

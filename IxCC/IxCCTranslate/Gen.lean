@@ -1004,7 +1004,7 @@ def anyArg (r : RecFns) (ρ ls tcur a m rl la qf qn hf : Expr)
 
 /-- From the relation of a function value (`hfv : R g fv`, a `∀` over each argument, its slot and
 hypotheses) to `FunQ P qs q fv`, where the Lean arguments are `fields`. -/
-def funQOfArrow (fields qs : Array Expr) (q : Expr) : Nat → Nat → Expr → Expr → TM Expr
+def funQOfArrow (r : RecFns) (fields qs : Array Expr) (q : Expr) : Nat → Nat → Expr → Expr → TM Expr
   | 0, _, _, hfv => pure hfv
   | n + 1, j, fv, hfv => do
     let P ← cP
@@ -1020,7 +1020,9 @@ def funQOfArrow (fields qs : Array Expr) (q : Expr) : Nat → Nat → Expr → E
           ty := ty.bindingBody!.instantiate1 xj
           prf := mkApp prf xj
           if ty.isForall && isRelVarName ty.bindingName! then
-            failC "minor" "a type-like field of an unapplied minor"
+            let R ← relOfTyArg r xj
+            ty := ty.bindingBody!.instantiate1 R
+            prf := mkApp prf R
         unless ty.isForall && ty.bindingDomain! == slotTy do
           failC "shape" m!"a slot binder is expected in {ty}"
         ty := ty.bindingBody!.instantiate1 s
@@ -1039,7 +1041,7 @@ def funQOfArrow (fields qs : Array Expr) (q : Expr) : Nat → Nat → Expr → E
         let qn := ty.getArg! 3
         let cont ← withLocalDeclD `w valueTy fun w =>
           withLocalDeclD `hw (mkApp qn w).headBeta fun hw => do
-            mkLambdaFVars #[w, hw] (← funQOfArrow fields qs q n (j + 1) w hw)
+            mkLambdaFVars #[w, hw] (← funQOfArrow r fields qs q n (j + 1) w hw)
         mkLambdaFVars #[s, hs] (apC ``IxCC.Translate.AppQ.mono #[P, fv, s, qn, target, prf, cont])
 
 /-- How an argument's slot is constrained: by a value predicate, as the thunk it is, or not at
@@ -1604,7 +1606,7 @@ def synthCases (r : RecFns) (ρ ls : Expr) (head : Expr) (c : Nat)
         let conv ← withLocalDeclD `fv valueTy fun fv =>
           withLocalDeclD `hfv (mkApp qm fv).headBeta fun hfv => do
             mkLambdaFVars #[fv, hfv]
-              (← funQOfArrow fieldsX (qsArr ++ xQNow) qRes (nf + nx) 0 fv hfv)
+              (← funQOfArrow r fieldsX (qsArr ++ xQNow) qRes (nf + nx) 0 fv hfv)
         let hev := apC ``IxCC.Translate.Ev.mono #[P, ls, ρ, aj, qm, target, hmn, conv]
         let hmin := apC ``IxCC.Translate.SlotQ.of_ev_at
           #[P, ls, ρ, aj, target, sArg, hslot, hev]
@@ -2529,28 +2531,35 @@ def synthPW (r : RecFns) :
     if srcIsLam head && args.size == 1 && largs.size == 1 && fn.isLambda then
       let (a, m, rl) := args[0]!
       let (irr, hr) ← irrAt ls rl
-      unless irr do
-        let ca := head.getAppArgs
-        let betaOk ← evalBoolE (mkApp2 (mkConst ``IxCC.Src.PropWhen.allowsBeta) ls
-          (mkApp (mkConst ``IxCC.Src.Binder.propWhen) ca[0]!))
-        unless betaOk do failC "beta" m!"a λ that is a proof at these levels, for {e}"
-        let hbeta ← reflOf (boolE true)
-        let (ha, qa) ← r.synth ρ ls a largs[0]!
+      let ca := head.getAppArgs
+      let betaOk ← evalBoolE (mkApp2 (mkConst ``IxCC.Src.PropWhen.allowsBeta) ls
+        (mkApp (mkConst ``IxCC.Src.Binder.propWhen) ca[0]!))
+      unless betaOk do failC "beta" m!"a λ that is a proof at these levels, for {e}"
+      let hbeta ← reflOf (boolE true)
+      if irr then
         let hb ← withLocalDeclD `s slotTy fun s => do
-          withLocalDeclD `hs (← mkSlotQ qa s) fun hs => do
+          withLocalDeclD `hs (← mkSlotQ rAny s) fun hs => do
             let ρ' ← mkAppM ``List.cons #[s, ρ]
             let (hb, _) ← synthPW r fuel ρ' ls ca[2]! (fn.bindingBody!.instantiate1 largs[0]!) xL xQ
             mkLambdaFVars #[s, hs] hb
-        let lem := if (← isByName m) then ``IxCC.Translate.Ev.beta_byName
-          else ``IxCC.Translate.Ev.beta_strict
-        return (apC lem #[P, ls, ρ, ca[0]!, ca[1]!, ca[2]!, a, rl, qa, target, hr, hbeta, ha, hb],
-          target)
+        return (apC ``IxCC.Translate.Ev.beta_irr
+          #[P, ls, ρ, ca[0]!, ca[1]!, ca[2]!, a, m, rl, target, hr, hbeta, hb], target)
+      let (ha, qa) ← r.synth ρ ls a largs[0]!
+      let hb ← withLocalDeclD `s slotTy fun s => do
+        withLocalDeclD `hs (← mkSlotQ qa s) fun hs => do
+          let ρ' ← mkAppM ``List.cons #[s, ρ]
+          let (hb, _) ← synthPW r fuel ρ' ls ca[2]! (fn.bindingBody!.instantiate1 largs[0]!) xL xQ
+          mkLambdaFVars #[s, hs] hb
+      let lem := if (← isByName m) then ``IxCC.Translate.Ev.beta_byName
+        else ``IxCC.Translate.Ev.beta_strict
+      return (apC lem #[P, ls, ρ, ca[0]!, ca[1]!, ca[2]!, a, rl, qa, target, hr, hbeta, ha, hb],
+        target)
     -- its function relation, used at the arguments
     let (h, q) ← r.synth ρ ls t e
     if (← isDefEq q target) then return (h, target)
     let conv ← withLocalDeclD `fv valueTy fun fv =>
       withLocalDeclD `hfv (mkApp q fv).headBeta fun hfv => do
-        mkLambdaFVars #[fv, hfv] (← funQOfArrow xL xQ qRes xL.size 0 fv hfv)
+        mkLambdaFVars #[fv, hfv] (← funQOfArrow r xL xQ qRes xL.size 0 fv hfv)
     return (apC ``IxCC.Translate.Ev.mono #[P, ls, ρ, t, q, target, h, conv], target)
 
 def synthStep (r : RecFns) (ρ ls t e : Expr) : TM (Expr × Expr) := do
@@ -2653,12 +2662,19 @@ def synthStep (r : RecFns) (ρ ls t e : Expr) : TM (Expr × Expr) := do
   if srcIsLam head && args.size == 1 && fn.isLambda then
     let (a, m, rl) := args[0]!
     let (irr, hr) ← irrAt ls rl
-    if irr then failC "beta" m!"an erased argument of a β-redex in {e}"
     let ca := head.getAppArgs
     let betaOk ← evalBoolE (mkApp2 (mkConst ``IxCC.Src.PropWhen.allowsBeta) ls
       (mkApp (mkConst ``IxCC.Src.Binder.propWhen) ca[0]!))
     unless betaOk do failC "beta" m!"a λ that is a proof at these levels, for {e}"
     let hbeta ← reflOf (boolE true)
+    if irr then
+      let (hb, q) ← withLocalDeclD `s slotTy fun s => do
+        withLocalDeclD `hs (← mkSlotQ rAny s) fun hs => do
+          let ρ' ← mkAppM ``List.cons #[s, ρ]
+          let (hb, q) ← r.synth ρ' ls ca[2]! (fn.bindingBody!.instantiate1 largs[0]!)
+          return (← mkLambdaFVars #[s, hs] hb, q)
+      return (apC ``IxCC.Translate.Ev.beta_irr
+        #[P, ls, ρ, ca[0]!, ca[1]!, ca[2]!, a, m, rl, q, hr, hbeta, hb], q)
     let (ha, qa) ← r.synth ρ ls a largs[0]!
     let (hb, q) ← withLocalDeclD `s slotTy fun s => do
       withLocalDeclD `hs (← mkSlotQ qa s) fun hs => do
