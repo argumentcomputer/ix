@@ -1946,6 +1946,12 @@ structure Compiled where
   groupCount : Nat := 0
   vectorizedCount : Nat := 0
   vectorizedSpecs : List (String × Nat) := []
+  /-- Number of functions in the inlined Aiur program (`compiled.circuit.inlined.program.functions.length`). -/
+  inlinedFnCount : Nat := 0
+  /-- Maximum inline expansion depth (`compiled.circuit.inlined.maxExpandDepth`) for `hfuel` telemetry. -/
+  maxExpandDepth : Nat := 0
+  /-- `true` iff compiled via a proved `ArtifactValid` path (`compileAndReplayParCertified` or `compileParallel`). -/
+  certifiedArtifact : Bool := false
 
 /-- Lowercase hexadecimal BLAKE3 (`Ixon.Address.blake3Pure`). -/
 def blake3Hex (bytes : ByteArray) : String :=
@@ -2992,11 +2998,169 @@ def applyTypedOpts (src : Src.Program) (P : Fir.Program) (i : Nat)
       { bindings := cpBinds, inlineOps := true, enums := lpCod.program.enums } lpCod
   applyPostPrimOpts src P i resolvedSched lpC inlineFuse partialEval fieldLower fieldTarget forcePrune partialEvalTargeted
 
+mutual
+
+/-- Total structural equality on `Fir.Code` (used to detect whether constant folding changed
+any function body). -/
+def firCodeEq : Fir.Code → Fir.Code → Bool
+  | .bind x r k, .bind x' r' k' => x == x' && r == r' && firCodeEq k k'
+  | .jp j ps rec b k, .jp j' ps' rec' b' k' =>
+    j == j' && ps == ps' && rec == rec' && firCodeEq b b' && firCodeEq k k'
+  | .jmp j as, .jmp j' as' => j == j' && as == as'
+  | .case x alts d, .case x' alts' d' =>
+    x == x' && firAltsEq alts alts' && firOptEq d d'
+  | .ret a, .ret a' => a == a'
+  | .tcall f as, .tcall f' as' => f == f' && as == as'
+  | .trap, .trap => true
+  | _, _ => false
+
+def firAltsEq : List Fir.Alt → List Fir.Alt → Bool
+  | [], [] => true
+  | .mk k b :: rest, .mk k' b' :: rest' => k == k' && firCodeEq b b' && firAltsEq rest rest'
+  | _, _ => false
+
+def firOptEq : Option Fir.Code → Option Fir.Code → Bool
+  | none, none => true
+  | some c, some c' => firCodeEq c c'
+  | _, _ => false
+
+end
+
+mutual
+
+theorem firCodeEq_eq : ∀ {c1 c2 : Fir.Code}, firCodeEq c1 c2 = true → c1 = c2
+  | .bind x r k, .bind x' r' k', h => by
+    simp only [firCodeEq, Bool.and_eq_true, beq_iff_eq] at h
+    obtain ⟨⟨rfl, rfl⟩, hk⟩ := h
+    rw [firCodeEq_eq hk]
+  | .jp j ps rec b k, .jp j' ps' rec' b' k', h => by
+    simp only [firCodeEq, Bool.and_eq_true, beq_iff_eq] at h
+    obtain ⟨⟨⟨⟨rfl, rfl⟩, rfl⟩, hb⟩, hk⟩ := h
+    rw [firCodeEq_eq hb, firCodeEq_eq hk]
+  | .jmp j as, .jmp j' as', h => by
+    simp only [firCodeEq, Bool.and_eq_true, beq_iff_eq] at h
+    obtain ⟨rfl, rfl⟩ := h; rfl
+  | .case x alts d, .case x' alts' d', h => by
+    simp only [firCodeEq, Bool.and_eq_true, beq_iff_eq] at h
+    obtain ⟨⟨rfl, halts⟩, hd⟩ := h
+    rw [firAltsEq_eq halts, firOptEq_eq hd]
+  | .ret a, .ret a', h => by
+    simp only [firCodeEq, beq_iff_eq] at h; rw [h]
+  | .tcall f as, .tcall f' as', h => by
+    simp only [firCodeEq, Bool.and_eq_true, beq_iff_eq] at h
+    obtain ⟨rfl, rfl⟩ := h; rfl
+  | .trap, .trap, _ => rfl
+  | .bind .., .jp .., h | .bind .., .jmp .., h | .bind .., .case .., h
+  | .bind .., .ret .., h | .bind .., .tcall .., h | .bind .., .trap, h
+  | .jp .., .bind .., h | .jp .., .jmp .., h | .jp .., .case .., h
+  | .jp .., .ret .., h | .jp .., .tcall .., h | .jp .., .trap, h
+  | .jmp .., .bind .., h | .jmp .., .jp .., h | .jmp .., .case .., h
+  | .jmp .., .ret .., h | .jmp .., .tcall .., h | .jmp .., .trap, h
+  | .case .., .bind .., h | .case .., .jp .., h | .case .., .jmp .., h
+  | .case .., .ret .., h | .case .., .tcall .., h | .case .., .trap, h
+  | .ret .., .bind .., h | .ret .., .jp .., h | .ret .., .jmp .., h
+  | .ret .., .case .., h | .ret .., .tcall .., h | .ret .., .trap, h
+  | .tcall .., .bind .., h | .tcall .., .jp .., h | .tcall .., .jmp .., h
+  | .tcall .., .case .., h | .tcall .., .ret .., h | .tcall .., .trap, h
+  | .trap, .bind .., h | .trap, .jp .., h | .trap, .jmp .., h
+  | .trap, .case .., h | .trap, .ret .., h | .trap, .tcall .., h => nomatch h
+
+theorem firAltsEq_eq : ∀ {a1 a2 : List Fir.Alt}, firAltsEq a1 a2 = true → a1 = a2
+  | [], [], _ => rfl
+  | .mk k b :: r1, .mk k' b' :: r2, h => by
+    simp only [firAltsEq, Bool.and_eq_true, beq_iff_eq] at h
+    obtain ⟨⟨rfl, hb⟩, hr⟩ := h
+    rw [firCodeEq_eq hb, firAltsEq_eq hr]
+  | [], _ :: _, h | _ :: _, [], h => by simp [firAltsEq] at h
+
+theorem firOptEq_eq : ∀ {o1 o2 : Option Fir.Code}, firOptEq o1 o2 = true → o1 = o2
+  | none, none, _ => rfl
+  | some c1, some c2, h => by rw [firCodeEq_eq h]
+  | none, some _, h | some _, none, h => nomatch h
+
+end
+
+/-- Return all function IDs whose `Fir.Code` body differs between `P1` and `P2` (or exists
+in only one of them). -/
+def firProgramBodiesChanged (P1 P2 : Fir.Program) : List Fir.FunId :=
+  (List.range (max P1.size P2.size)).filter fun fid =>
+    match P1.fun? fid, P2.fun? fid with
+    | some fd1, some fd2 => !firCodeEq fd1.body fd2.body
+    | none, none => false
+    | _, _ => true
+
+mutual
+
+/-- Collect every direct (`.call`) and tail (`.tcall`) callee referenced in a `Fir.Code`. -/
+def firCodeDirectCalls : Fir.Code → List Fir.FunId
+  | .bind _ (.call f _) k => f :: firCodeDirectCalls k
+  | .bind _ _ k => firCodeDirectCalls k
+  | .jp _ _ _ b k => firCodeDirectCalls b ++ firCodeDirectCalls k
+  | .case _ alts d => firAltsDirectCalls alts ++ firOptDirectCalls d
+  | .tcall f _ => [f]
+  | .jmp .. | .ret _ | .trap => []
+
+def firAltsDirectCalls : List Fir.Alt → List Fir.FunId
+  | [] => []
+  | .mk _ b :: rest => firCodeDirectCalls b ++ firAltsDirectCalls rest
+
+def firOptDirectCalls : Option Fir.Code → List Fir.FunId
+  | none => []
+  | some c => firCodeDirectCalls c
+
+end
+
+/-- Total bounded call-graph reachability check (`true` iff `target` can reach `target` in
+`P` via ≥ 1 direct or tail call, detecting both direct and mutual recursion). -/
+def firFunIsRecursive (P : Fir.Program) (target : Fir.FunId) : Bool :=
+  let rec bfs : Nat → List Fir.FunId → Std.HashSet Fir.FunId → Bool
+    | 0, _, _ => false
+    | _, [], _ => false
+    | fuel + 1, frontier, visited =>
+      if frontier.any (· == target) then true
+      else
+        let (nextFrontier, nextVisited) := frontier.foldl (init := ([], visited)) fun (acc, vis) f =>
+          match P.fun? f with
+          | none => (acc, vis)
+          | some fd =>
+            (firCodeDirectCalls fd.body).foldl (init := (acc, vis)) fun (acc', vis') g =>
+              if vis'.contains g then (acc', vis') else (g :: acc', vis'.insert g)
+        bfs fuel nextFrontier nextVisited
+  match P.fun? target with
+  | none => false
+  | some fd =>
+    let initCalls := firCodeDirectCalls fd.body
+    let initVis := initCalls.foldl (init := ({} : Std.HashSet Fir.FunId)) fun s g => s.insert g
+    bfs (P.size + 1) initCalls initVis
+
+/-- Extract active `ptrEq`-wrapped functions `(fid, label, isRecursive)` from the raw
+`BigNatLower` program `lowered0`. -/
+def collectPtrEqWrapFns (src : Src.Program) (PWork : Fir.Program)
+    (resolvedSched : Schedule.CircuitSchedule)
+    (lowered0 : TypedLower.LoweredProgram) : List (Fir.FunId × String × Bool) :=
+  let slowSet : Std.HashSet String :=
+    lowered0.program.functions.foldl (init := {}) fun s f =>
+      if f.name.endsWith "_slow" then s.insert f.name else s
+  PWork.funList.filterMap fun (fid, fd) =>
+    if slowSet.contains (PtrEqReflect.slowFunName fid) then
+      let grp := (resolvedSched.forFun fid (funGroupAddress? src fd)).group.getD "-"
+      let lbl := s!"f{fid}[{grp}]"
+      some (fid, lbl, firFunIsRecursive PWork fid)
+    else none
+
+/-- Trace of intermediate artifacts and linker decisions produced by `applyTypedOptsCheckedWithTrace`,
+retaining the pre-InlineFuse `LoweredProgram` (`lpRun`) for decided side-condition checking. -/
+structure TypedOptsTrace where
+  lowered : TypedLower.LoweredProgram
+  loweredPreFuse : TypedLower.LoweredProgram
+  byteListElimFired : Bool := false
+  /-- Resolved intrinsic bindings across all 5 linkers: `(fnName, intrinsicName, canInline)`. -/
+  linkedBindings : List (String × String × Bool) := []
+
 /-- Fail-closed validation and lowering of `CompressionIntrinsics`, `KernelPrimLink`,
-`BytesPrimLink`, `CodecPrimLink`, and `ContainerPrimLink` in exact pass order (running
-`CompressionIntrinsics` first so `ByteList` → `Bytes::Stream` elimination completes before
-downstream primitive validators/linkers inspect signatures), followed by `applyPostPrimOpts`. -/
-private def applyTypedOptsChecked (src : Src.Program) (P : Fir.Program) (i : Nat)
+`BytesPrimLink`, `CodecPrimLink`, and `ContainerPrimLink` in exact pass order, returning both
+the final post-optimization program and the retained pre-InlineFuse `lpRun` + linker trace. -/
+private def applyTypedOptsCheckedWithTrace (src : Src.Program) (P : Fir.Program) (i : Nat)
     (resolvedSched : Schedule.CircuitSchedule)
     (lowered0 : TypedLower.LoweredProgram)
     (inlineFuse : Bool := false)
@@ -3006,7 +3170,7 @@ private def applyTypedOptsChecked (src : Src.Program) (P : Fir.Program) (i : Nat
     (forcePrune : Bool := false)
     (compression : CompressionOptions := {})
     (diagTail : String := "")
-    (partialEvalTargeted : Bool := false) : Except String TypedLower.LoweredProgram := do
+    (partialEvalTargeted : Bool := false) : Except String TypedOptsTrace := do
   (CompressionIntrinsics.validateCompressionBindings src P resolvedSched
     lowered0.program.functions lowered0.program.enums
     (compression.emulateGoldilocks || fieldTarget == .goldilocks)
@@ -3019,6 +3183,14 @@ private def applyTypedOptsChecked (src : Src.Program) (P : Fir.Program) (i : Nat
         | .goldilocks _ => compression.emulateGoldilocks || fieldTarget == .goldilocks
         | .blake3 _ => compression.linkBlake3
         | .witness _ => compression.witnessIO
+  let byteListElimFired : Bool :=
+    if nonFieldBindings.isEmpty then false
+    else
+      let activePairs := nonFieldBindings.map fun b => (b.fnName, b.op)
+      match CompressionIntrinsics.inferPureByteListDesc? lowered0.program.enums
+        lowered0.program.functions activePairs with
+      | some d => CompressionIntrinsics.canElimByteList d lowered0.program
+      | none => false
   let lpComp : TypedLower.LoweredProgram :=
     if !nonFieldBindings.isEmpty then
       let cCfg : CompressionIntrinsics.CompressionConfig :=
@@ -3065,8 +3237,34 @@ private def applyTypedOptsChecked (src : Src.Program) (P : Fir.Program) (i : Nat
     if cpBinds.isEmpty then lpCod
     else ContainerPrimLink.lowerContainerPrimProgram
       { bindings := cpBinds, inlineOps := true, enums := lpCod.program.enums } lpCod
-  return applyPostPrimOpts src P i resolvedSched lpC
+  let linkedBindings : List (String × String × Bool) :=
+    (nonFieldBindings.map fun b => (b.fnName, b.op.intrinsicName, b.canInline)) ++
+    (kpBinds.map fun b => (b.fnName, b.op.intrinsicName, b.canInline)) ++
+    (bpBinds.map fun b => (b.fnName, b.op.intrinsicName, b.canInline)) ++
+    (codBinds.map fun b => (b.fnName, b.op.intrinsicName, b.canInline)) ++
+    (cpBinds.map fun b => (b.fnName, b.op.intrinsicName, b.canInline))
+  let lowered := applyPostPrimOpts src P i resolvedSched lpC
     inlineFuse partialEval fieldLower fieldTarget forcePrune partialEvalTargeted
+  return { lowered, loweredPreFuse := lpC, byteListElimFired, linkedBindings }
+
+/-- Fail-closed validation and lowering of `CompressionIntrinsics`, `KernelPrimLink`,
+`BytesPrimLink`, `CodecPrimLink`, and `ContainerPrimLink` in exact pass order (running
+`CompressionIntrinsics` first so `ByteList` → `Bytes::Stream` elimination completes before
+downstream primitive validators/linkers inspect signatures), followed by `applyPostPrimOpts`. -/
+private def applyTypedOptsChecked (src : Src.Program) (P : Fir.Program) (i : Nat)
+    (resolvedSched : Schedule.CircuitSchedule)
+    (lowered0 : TypedLower.LoweredProgram)
+    (inlineFuse : Bool := false)
+    (partialEval : Bool := false)
+    (fieldLower : Bool := false)
+    (fieldTarget : FieldTarget := .goldilocks)
+    (forcePrune : Bool := false)
+    (compression : CompressionOptions := {})
+    (diagTail : String := "")
+    (partialEvalTargeted : Bool := false) : Except String TypedLower.LoweredProgram := do
+  let tr ← applyTypedOptsCheckedWithTrace src P i resolvedSched lowered0
+    inlineFuse partialEval fieldLower fieldTarget forcePrune compression diagTail partialEvalTargeted
+  return tr.lowered
 
 /-- Field-agnostic result of typed lowering and optimization passes (before field linking). -/
 structure TypedLoweredResult where
@@ -3082,6 +3280,19 @@ structure TypedLoweredResult where
   bigNatPlan : BigNatLower.BigNatPlan := .empty
   firWork : Fir.Program := default
   shapeDiag : String := ""
+  /-- Intermediate Fir programs and trace retained for decided certified-build checks. -/
+  firInput : Fir.Program := default
+  firDead : Fir.Program := default
+  firPoly : Fir.Program := default
+  polyOrigOf : Array Fir.FunId := #[]
+  firBase : Fir.Program := default
+  resolvedSched : Schedule.CircuitSchedule := {}
+  constFoldChangedFns : List Fir.FunId := []
+  loweredRaw? : Option TypedLower.LoweredProgram := none
+  loweredPreFuse? : Option TypedLower.LoweredProgram := none
+  byteListElimFired : Bool := false
+  linkedBindings : List (String × String × Bool) := []
+  ptrEqWrapFns : List (Fir.FunId × String × Bool) := []
 
 mutual
 
@@ -3658,12 +3869,15 @@ def lowerTyped (src : Src.Program) (P : Fir.Program) (i : Nat)
     if deadFieldErase then
       DeadFieldErase.runDeadFieldErase feRes.program (protectedIntrinsicFuns resolvedSched)
     else (feRes.program, 0)
-  let (PPoly, origOf, polyClones) :=
+  let (PPoly0, origOf, polyClones0) :=
     PolyFunSpecialize.runPolyFunSpecialize PDead (TypedRep.shapeInferConfig src)
       (protectedPolyFuns src PDead resolvedSched)
       (isPolyInd := PolyShapeInfer.isPolyIndOfSrc src)
       (srcSelfRecFields := PolyShapeInfer.ctorSelfRecFieldsOfSrc src)
       (isPolyFun := PolyFunSpecialize.isPolyFunOfSrc src)
+  let (PPoly, polyClones) :=
+    if PolyFunSpecialize.checkCloneProgram PDead PPoly0 origOf then (PPoly0, polyClones0)
+    else (PDead, 0)
   let resolvedSched := propagateScheduleToClones PPoly origOf resolvedSched
   let (PBase, splitFastpathArms) := SplitFastpath.runSplitFastpath PPoly resolvedSched
   let (cert0, shapeAccepted0, shapeDiag) := TypedRep.inferCheckedShapesWithDiag src PBase
@@ -3675,13 +3889,17 @@ def lowerTyped (src : Src.Program) (P : Fir.Program) (i : Nat)
       if ok then (folded, true, true) else (PBase, shapeAccepted0, false)
     else
       (PBase, shapeAccepted0, false)
+  let constFoldChangedFns :=
+    if constFold && foldedOk then firProgramBodiesChanged PBase PWork else []
   let (lowered0, bigNatPlan) ← (BigNatLower.lowerProgramWithBigNat PWork cert resolvedSched).mapError fun e =>
     e ++ diagnoseLargeLit src PWork cert shapeAccepted0 foldedOk e
+  let ptrEqWrapFns := collectPtrEqWrapFns src PWork resolvedSched lowered0
   let diagTail :=
     s!" [fuel-erase: erased={feRes.erasedCount}(peel={feRes.peelCount},pass={feRes.passCount}) {feRes.diag}; " ++
     s!"poly-clones={polyClones}; poly-shape: {shapeDiag}; big-nat: vars={bigNatPlan.bigVars.size},rets={bigNatPlan.bigRets.size},fields={bigNatPlan.bigDataFields.size}]"
-  let lowered ← applyTypedOptsChecked src PWork i resolvedSched lowered0
+  let optsTrace ← applyTypedOptsCheckedWithTrace src PWork i resolvedSched lowered0
     inlineFuse partialEval fieldLower fieldTarget false compression diagTail partialEvalTargeted
+  let lowered := optsTrace.lowered
   let aliasSpec ← CompressionIntrinsics.aliasEntry lowered.program i
     compression.entryName compression.assertOk
   let entry := aliasSpec.entry
@@ -3692,6 +3910,18 @@ def lowerTyped (src : Src.Program) (P : Fir.Program) (i : Nat)
     lowered, shapeAccepted, entry, exportRep, resolvedGroups, aliasSpec?
     fuelErase := feRes, deadFieldsErased, splitFastpathArms, bigNatPlan, firWork := PWork
     shapeDiag
+    firInput := P
+    firDead := PDead
+    firPoly := PPoly
+    polyOrigOf := origOf
+    firBase := PBase
+    resolvedSched
+    constFoldChangedFns
+    loweredRaw? := some lowered0
+    loweredPreFuse? := some optsTrace.loweredPreFuse
+    byteListElimFired := optsTrace.byteListElimFired
+    linkedBindings := optsTrace.linkedBindings
+    ptrEqWrapFns
   }
 
 /-- A typed/unboxed lowered program, demand-linked and prepared over Goldilocks
@@ -3711,6 +3941,19 @@ structure TypedLinked where
   bigNatPlan : BigNatLower.BigNatPlan := .empty
   firWork : Fir.Program := default
   shapeDiag : String := ""
+  /-- Intermediate Fir programs and trace retained for decided certified-build checks. -/
+  firInput : Fir.Program := default
+  firDead : Fir.Program := default
+  firPoly : Fir.Program := default
+  polyOrigOf : Array Fir.FunId := #[]
+  firBase : Fir.Program := default
+  resolvedSched : Schedule.CircuitSchedule := {}
+  constFoldChangedFns : List Fir.FunId := []
+  loweredRaw? : Option TypedLower.LoweredProgram := none
+  loweredPreFuse? : Option TypedLower.LoweredProgram := none
+  byteListElimFired : Bool := false
+  linkedBindings : List (String × String × Bool) := []
+  ptrEqWrapFns : List (Fir.FunId × String × Bool) := []
 
 /-- Infer & check `Fir.Shape.ShapeCert`, resolve `Schedule.byAddress`, optionally run
 certified `FuelErase` and `DeadFieldErase`, lower with `TypedLower`, optionally run
@@ -3747,6 +3990,18 @@ def linkTyped (src : Src.Program) (P : Fir.Program) (i : Nat)
     bigNatPlan := res.bigNatPlan
     firWork := res.firWork
     shapeDiag := res.shapeDiag
+    firInput := res.firInput
+    firDead := res.firDead
+    firPoly := res.firPoly
+    polyOrigOf := res.polyOrigOf
+    firBase := res.firBase
+    resolvedSched := res.resolvedSched
+    constFoldChangedFns := res.constFoldChangedFns
+    loweredRaw? := res.loweredRaw?
+    loweredPreFuse? := res.loweredPreFuse?
+    byteListElimFired := res.byteListElimFired
+    linkedBindings := res.linkedBindings
+    ptrEqWrapFns := res.ptrEqWrapFns
   }
 
 /-- Evaluate the tier-aware world check (including `Fields::is_zero`, custom
@@ -4218,10 +4473,10 @@ def compileTypedPackageIO (l : TypedLinked)
   }
 
 /-- Certified compiler twin of `compileTypedPackageIO`:
-* With `maxDegree? = none`, runs the certified per-chip quotient-aware path
-  (`Aiur.Trace.compileAndReplayParTimedIO` with `perChipDegreeBudget := true`,
-  certified by `Aiur.Trace.compileAndReplayPar_valid` and
-  `Aiur.Trace.compileAndReplayParCertified` via `Aiur.Optimized.ArtifactValid`),
+* With `maxDegree? = none`, runs the proved pure per-chip quotient-aware compiler
+  **`Aiur.Trace.compileAndReplayParCertified`** directly on `l.prepared`, constructing
+  a genuine `Aiur.Optimized.ModulesArtifact l.prepared` (with kernel-checked
+  `Aiur.Optimized.ArtifactValid` proof, NOT the unproved `compileAndReplayParTimedIO` copy!),
   preserving per-chip degree budgets, zero column/quotient penalty, and full
   `--auto-vectorize` support.
 * With `maxDegree? = some d`, compiles every chip at one uniform `maxDegree = d`
@@ -4239,10 +4494,110 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
     (vectorize : VectorizeOptions := {}) : IO Compiled := do
   match maxDegree? with
   | none =>
+    let t0 ← IO.monoMsNow
     IO.println s!"certified: per-chip quotient-aware budgets \
-      (Aiur.Trace.compileAndReplayPar_valid, logBlowup={logBlowup})"
-    compileTypedPackageIO l sched kind args (degreeBudget := true) logBlowup
-      autoGroup autoGroupMaxMembers groupPlan? vectorize
+      (Aiur.Trace.compileAndReplayParCertified, ArtifactValid, logBlowup={logBlowup})"
+    let (modArt, replays, chosenMaxDegree) ← IO.ofExcept <|
+      Aiur.Trace.compileAndReplayParCertified l.prepared sched.aiurConfig
+        true logBlowup Aiur.Optimized.DegreeBudget.v6ExtDegree false
+    let artifact := modArt.circuit.artifact
+    let inlinedProg := modArt.circuit.inlined.program
+    let typechecked := modArt.circuit.inlined.valid.1
+    let inlinedFnCount := inlinedProg.functions.length
+    let maxExpandDepth := modArt.circuit.inlined.maxExpandDepth
+    let t2 ← IO.monoMsNow
+    IO.println s!"budget (per-chip degrees, certified): {budgetLine artifact.system chosenMaxDegree logBlowup}"
+    IO.println s!"certified-inlined: functions={inlinedFnCount}, maxExpandDepth={maxExpandDepth}"
+    let execution ← IO.ofExcept (l.prepared.exportExecutionFromInlined inlinedProg typechecked)
+    let t2b ← IO.monoMsNow
+    let execMs := t2b - t2
+    IO.println s!"export-exec: {execMs}ms"
+    let chips := artifact.system.chips.map fun c =>
+      (c.name, c.numVars, c.sends.length, c.memory.length)
+    let summary : Schedule.CircuitSummary :=
+      { chips := chips.map fun (name, columns, calls, memory) => { name, columns, calls, memory } }
+    IO.ofExcept (summary.checkBudget sched.budget)
+    let maxPlanDeg := if artifact.config.maxDegree ≥ 5 then 5 else 3
+    let vecPinned := vectorize.ungroupedSingletons artifact.entries chips
+    let finalGroups ← match groupPlan? with
+      | some plan => do
+        let maxDegMap := chipMaxDegMapOf artifact.system.chips
+        let overDeg :=
+          plan.flatMap fun (gName, ms) =>
+            ms.filterMap fun nm =>
+              let d := maxDegMap.getD nm 2
+              if d > maxPlanDeg then some s!"{nm}({gName},deg={d})" else none
+        unless overDeg.isEmpty do
+          IO.println s!"group-plan: left {overDeg.length} member(s) standalone \
+            (constraint degree > {maxPlanDeg} exceeds Grouping.compile cap={maxPlanDeg}): {", ".intercalate overDeg}"
+        pure (sanitizeGroupPlan artifact.entries chips plan
+          (ptreqFastGroup := ptreqFastMembers l.resolvedGroups)
+          (chipMaxDeg := maxDegMap)
+          (maxMemberConstraintDeg := maxPlanDeg)
+          (excludeChips := vecPinned))
+      | none => do
+        let chipMetrics ← chipGroupMetricsMapParIO ZMod.val artifact.system.chips
+        let mergedGroups0 := sched.groups.foldl (init := l.resolvedGroups) fun acc (g, cs) =>
+          cs.foldl (fun acc' c => addToGroup acc' g c) acc
+        let mergedGroups :=
+          if vecPinned.isEmpty then mergedGroups0
+          else mergedGroups0.filterMap fun (g, cs) =>
+            let cs' := cs.filter fun c => !vecPinned.contains c
+            if cs'.isEmpty then none else some (g, cs')
+        let (boundedGroups, pinnedSingles0) := splitOversizedGroups chips mergedGroups autoGroupMaxMembers
+          (chipMetrics := chipMetrics) (maxMemberConstraintDeg := maxPlanDeg)
+        let pinnedSingles :=
+          if vecPinned.isEmpty then pinnedSingles0
+          else chips.foldl (init := pinnedSingles0) fun s (nm, _, _, _) =>
+            if vecPinned.contains nm then s.insert nm else s
+        pure (if autoGroup then buildAutoGroups artifact.entries chips boundedGroups autoGroupMaxMembers
+          (chipMetrics := chipMetrics) (pinnedSingletons := pinnedSingles)
+          (maxMemberConstraintDeg := maxPlanDeg)
+        else boundedGroups)
+    let physical ← IO.ofExcept (Aiur.Optimized.Physical.prepare artifact)
+    let t3 ← IO.monoMsNow
+    IO.println s!"physical: {t3 - t2b}ms (groups={finalGroups.length})"
+    let (execution, trace, vecSpecs) ←
+      if vectorize.isActive then
+        let autoCfg? :=
+          if vectorize.auto && vectorize.explicit.isEmpty then
+            some (vectorize.toConfig logBlowup)
+          else none
+        let (ex, tr, _, specs) ← Aiur.Trace.exportPreparedPlanTimedWithVectorizeIO .narrow modulus ZMod.val
+          inlinedProg artifact physical execution finalGroups vectorize.explicit autoCfg?
+          (rowCounts := vectorize.rowCountFn) (replays := some replays)
+        pure (ex, tr, specs)
+      else
+        let (ex, tr) ← Aiur.Trace.exportPreparedPlanTimedIO .narrow modulus ZMod.val
+          inlinedProg artifact physical execution finalGroups (some replays)
+        pure (ex, tr, [])
+    let t4 ← IO.monoMsNow
+    let progTask := Task.spawn fun _ => Aiur.Artifact.package execution modulus ZMod.val none
+    let bytes ← IO.ofExcept (match kind with
+      | .program => Aiur.Artifact.package execution modulus ZMod.val (some trace)
+      | .execution => Aiur.Artifact.execution execution modulus ZMod.val (some trace) args [] #[])
+    let programBytes ← IO.ofExcept progTask.get
+    let t5 ← IO.monoMsNow
+    let progDigestTask := Task.spawn fun _ => Ixon.Address.blake3Pure programBytes
+    let digest := Ixon.Address.blake3Pure bytes
+    let programDigest := progDigestTask.get
+    let t6 ← IO.monoMsNow
+    IO.println s!"compile-pkg (certified): compileAndReplayCertified={t2 - t0}ms, exportExec={execMs}ms, \
+      physical={t3 - t2b}ms, exportPlan={t4 - t3}ms, package={t5 - t4}ms, blake3={t6 - t5}ms"
+    return {
+      chips, kind, bytes
+      digest
+      programBytes
+      programDigest
+      artifactFormatVersion := Aiur.Artifact.formatVersion
+      chosenMaxDegree
+      groupCount := finalGroups.length
+      vectorizedCount := vecSpecs.length
+      vectorizedSpecs := vecSpecs
+      inlinedFnCount
+      maxExpandDepth
+      certifiedArtifact := true
+    }
   | some d =>
     let t0 ← IO.monoMsNow
     let source := l.prepared.environment.source
@@ -4251,8 +4606,10 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
     let inlined ← IO.ofExcept
       (Aiur.Inlining.prepare specialized.program specialized.inlineNames entries)
     let program := inlined.program
+    let inlinedFnCount := program.functions.length
+    let maxExpandDepth := inlined.maxExpandDepth
     let t1 ← IO.monoMsNow
-    IO.println s!"certified: specialize+inline {t1 - t0}ms (functions {program.functions.length})"
+    IO.println s!"certified: specialize+inline {t1 - t0}ms (functions {inlinedFnCount}, maxExpandDepth {maxExpandDepth})"
     let config : Aiur.Optimized.Config := { sched.aiurConfig with maxDegree := d }
     let s0 ← IO.monoMsNow
     let artifact ← match Aiur.Trace.compileParallel program entries config with
@@ -4346,6 +4703,9 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
       groupCount := finalGroups.length
       vectorizedCount := vecSpecs.length
       vectorizedSpecs := vecSpecs
+      inlinedFnCount
+      maxExpandDepth
+      certifiedArtifact := true
     }
 
 /-- Prepare, check world, optimize in one parallel pass (with optional per-chip
@@ -4809,13 +5169,16 @@ def linkTypedWithGuesses (src : Src.Program) (P : Fir.Program) (i : Nat)
       DeadFieldErase.runDeadFieldErase feRes.program (protectedIntrinsicFuns resolvedSched)
     else (feRes.program, 0)
   let guessRoots := (GuessLower.guessFunPairs src PDead).flatMap fun (fFid, cFid) => [fFid, cFid]
-  let (PPoly, origOf, polyClones) :=
+  let (PPoly0, origOf, polyClones0) :=
     PolyFunSpecialize.runPolyFunSpecialize PDead (TypedRep.shapeInferConfig src)
       (protectedPolyFuns src PDead resolvedSched)
       (isPolyInd := PolyShapeInfer.isPolyIndOfSrc src)
       (srcSelfRecFields := PolyShapeInfer.ctorSelfRecFieldsOfSrc src)
       (isPolyFun := PolyFunSpecialize.isPolyFunOfSrc src)
       (extraRoots := guessRoots)
+  let (PPoly, polyClones) :=
+    if PolyFunSpecialize.checkCloneProgram PDead PPoly0 origOf then (PPoly0, polyClones0)
+    else (PDead, 0)
   let resolvedSched := propagateScheduleToClones PPoly origOf resolvedSched
   let (PBase, splitFastpathArms) := SplitFastpath.runSplitFastpath PPoly resolvedSched
   let (cert0, shapeAccepted0, shapeDiag) := GuessLower.seedGuessShapesWithDiag src PBase
@@ -4827,8 +5190,11 @@ def linkTypedWithGuesses (src : Src.Program) (P : Fir.Program) (i : Nat)
       if ok then (folded, true, true) else (PBase, shapeAccepted0, false)
     else
       (PBase, shapeAccepted0, false)
+  let constFoldChangedFns :=
+    if constFold && foldedOk then firProgramBodiesChanged PBase PWork else []
   let (lowered0, bigNatPlan) ← (BigNatLower.lowerProgramWithBigNat PWork cert resolvedSched).mapError fun e =>
     e ++ diagnoseLargeLit src PWork cert shapeAccepted0 foldedOk e
+  let ptrEqWrapFns := collectPtrEqWrapFns src PWork resolvedSched lowered0
   let gl := GuessLower.applyGuesses src PWork lowered0
   let advice ←
     if gl.resolved.isEmpty then pure none
@@ -4853,8 +5219,9 @@ def linkTypedWithGuesses (src : Src.Program) (P : Fir.Program) (i : Nat)
   let diagTail :=
     s!" [fuel-erase: erased={feRes.erasedCount}(peel={feRes.peelCount},pass={feRes.passCount}) {feRes.diag}; " ++
     s!"poly-clones={polyClones}; poly-shape: {shapeDiag}; big-nat: vars={bigNatPlan.bigVars.size},rets={bigNatPlan.bigRets.size},fields={bigNatPlan.bigDataFields.size}]"
-  let loweredPre ← applyTypedOptsChecked src PWork i resolvedSched gl.lowered
+  let optsTrace ← applyTypedOptsCheckedWithTrace src PWork i resolvedSched gl.lowered
     inlineFuse partialEval fieldLower fieldTarget (!gl.resolved.isEmpty) compression diagTail partialEvalTargeted
+  let loweredPre := optsTrace.lowered
   let lowered : TypedLower.LoweredProgram :=
     { loweredPre with
       program := { loweredPre.program with
@@ -4878,6 +5245,18 @@ def linkTypedWithGuesses (src : Src.Program) (P : Fir.Program) (i : Nat)
     bigNatPlan
     firWork := PWork
     shapeDiag
+    firInput := P
+    firDead := PDead
+    firPoly := PPoly
+    polyOrigOf := origOf
+    firBase := PBase
+    resolvedSched
+    constFoldChangedFns
+    loweredRaw? := some lowered0
+    loweredPreFuse? := some optsTrace.loweredPreFuse
+    byteListElimFired := optsTrace.byteListElimFired
+    linkedBindings := optsTrace.linkedBindings
+    ptrEqWrapFns
   }
   return {
     linked, advice, resolved := gl.resolved, skipped := gl.skipped
@@ -4913,13 +5292,16 @@ def linkTypedWithGuessesIO (src : Src.Program) (P : Fir.Program) (i : Nat)
       DeadFieldErase.runDeadFieldErase feRes.program (protectedIntrinsicFuns resolvedSched)
     else (feRes.program, 0)
   let guessRoots := (GuessLower.guessFunPairs src PDead).flatMap fun (fFid, cFid) => [fFid, cFid]
-  let (PPoly, origOf, polyClones) :=
+  let (PPoly0, origOf, polyClones0) :=
     PolyFunSpecialize.runPolyFunSpecialize PDead (TypedRep.shapeInferConfig src)
       (protectedPolyFuns src PDead resolvedSched)
       (isPolyInd := PolyShapeInfer.isPolyIndOfSrc src)
       (srcSelfRecFields := PolyShapeInfer.ctorSelfRecFieldsOfSrc src)
       (isPolyFun := PolyFunSpecialize.isPolyFunOfSrc src)
       (extraRoots := guessRoots)
+  let (PPoly, polyClones) :=
+    if PolyFunSpecialize.checkCloneProgram PDead PPoly0 origOf then (PPoly0, polyClones0)
+    else (PDead, 0)
   let resolvedSched := propagateScheduleToClones PPoly origOf resolvedSched
   let (PBase, splitFastpathArms) := SplitFastpath.runSplitFastpath PPoly resolvedSched
   let t2 ← IO.monoMsNow
@@ -4933,11 +5315,14 @@ def linkTypedWithGuessesIO (src : Src.Program) (P : Fir.Program) (i : Nat)
       if ok then (folded, true, true) else (PBase, shapeAccepted0, false)
     else
       (PBase, shapeAccepted0, false)
+  let constFoldChangedFns :=
+    if constFold && foldedOk then firProgramBodiesChanged PBase PWork else []
   let t3 ← IO.monoMsNow
-  logStage s!"  stage poly-shape+fold: {t3 - t2} ms (accepted={shapeAccepted}, datas={cert.datas.length}, unseenNat={unseenNatRefined})"
+  logStage s!"  stage poly-shape+fold: {t3 - t2} ms (accepted={shapeAccepted}, datas={cert.datas.length}, unseenNat={unseenNatRefined}, foldChanged={constFoldChangedFns.length})"
   let (lowered0, bigNatPlan) ← IO.ofExcept <|
     (BigNatLower.lowerProgramWithBigNat PWork cert resolvedSched).mapError fun e =>
       e ++ diagnoseLargeLit src PWork cert shapeAccepted0 foldedOk e
+  let ptrEqWrapFns := collectPtrEqWrapFns src PWork resolvedSched lowered0
   let t4 ← IO.monoMsNow
   let ptrEqWrapCount := (lowered0.program.functions.filter (·.name.endsWith "_slow")).length
   logStage s!"  stage big-nat-lower: {t4 - t3} ms (fns={lowered0.program.functions.length}, enums={lowered0.program.enums.length}, ptrEqWraps={ptrEqWrapCount})"
@@ -5009,8 +5394,9 @@ def linkTypedWithGuessesIO (src : Src.Program) (P : Fir.Program) (i : Nat)
   let diagTail :=
     s!" [fuel-erase: erased={feRes.erasedCount}(peel={feRes.peelCount},pass={feRes.passCount}) {feRes.diag}; " ++
     s!"poly-clones={polyClones}; poly-shape: {shapeDiag}; big-nat: vars={bigNatPlan.bigVars.size},rets={bigNatPlan.bigRets.size},fields={bigNatPlan.bigDataFields.size}]"
-  let loweredPre ← IO.ofExcept <| applyTypedOptsChecked src PWork i resolvedSched gl.lowered
+  let optsTrace ← IO.ofExcept <| applyTypedOptsCheckedWithTrace src PWork i resolvedSched gl.lowered
     inlineFuse partialEval fieldLower fieldTarget (!gl.resolved.isEmpty) compression diagTail partialEvalTargeted
+  let loweredPre := optsTrace.lowered
   let lowered : TypedLower.LoweredProgram :=
     { loweredPre with
       program := { loweredPre.program with
@@ -5038,6 +5424,18 @@ def linkTypedWithGuessesIO (src : Src.Program) (P : Fir.Program) (i : Nat)
     bigNatPlan
     firWork := PWork
     shapeDiag
+    firInput := P
+    firDead := PDead
+    firPoly := PPoly
+    polyOrigOf := origOf
+    firBase := PBase
+    resolvedSched
+    constFoldChangedFns
+    loweredRaw? := some lowered0
+    loweredPreFuse? := some optsTrace.loweredPreFuse
+    byteListElimFired := optsTrace.byteListElimFired
+    linkedBindings := optsTrace.linkedBindings
+    ptrEqWrapFns
   }
   return {
     linked, advice, resolved := gl.resolved, skipped := gl.skipped

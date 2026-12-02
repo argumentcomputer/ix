@@ -1,4 +1,5 @@
 import IxCCAiur.Driver
+import IxCCAiur.CertifiedBuild
 import IxCCAiur.ScheduleJson
 import IxCCAiur.IxonSchedule
 
@@ -67,6 +68,7 @@ structure Options where
   constFold : Bool := true
   embeddedMeta : Bool := true
   certifiedCompile : Bool := false
+  certifiedBuild : Bool := false
   maxDegree : Option Nat := none
   dropIntrinsics : List String := []
   autoVectorize : Bool := false
@@ -98,7 +100,7 @@ def usage : String :=
 [--entry-name NAME] [--assert-ok] [--emulate-goldilocks] [--link-blake3] [--witness-io] \
 [--max-ixe-bytes N] [--max-back-work N] [--anf-inline-size N] [--anf-inline-rounds N] [--anf-max-specs N] \
 [--no-fuel-erase] [--fuel-erase-min N] [--no-dead-field-erase] [--no-const-fold] [--no-embedded-meta] [--no-inline] [--front-noinline] [--no-front-noinline] [--pair-table] [--stats] \
-[--certified-compile] [--max-degree N] [--drop-intrinsics PREFIX,PREFIX,...]"
+[--certified-compile] [--certified-build] [--max-degree N] [--drop-intrinsics PREFIX,PREFIX,...]"
 
 def parseVecSlotMode? : String → Option Aiur.Optimized.Vectorize.VectorizeSlotMode
   | "pinned" => some .pinned
@@ -121,6 +123,7 @@ def applyPreset (name : String) (o : Options) : Except String Options :=
       typed := true
       inlineFuse := true
       degreeBudget := true
+      certifiedCompile := true
       linkBlake3 := true
       witnessIO := true
       entryName := o.entryName.orElse (fun _ => some "IxVM::verify_claim")
@@ -216,6 +219,8 @@ def parse : List String → Options → Except String Options
   | "--no-const-fold" :: rest, o => parse rest { o with constFold := false }
   | "--no-embedded-meta" :: rest, o => parse rest { o with embeddedMeta := false }
   | "--certified-compile" :: rest, o => parse rest { o with certifiedCompile := true }
+  | "--certified-build" :: rest, o =>
+    parse rest { o with certifiedBuild := true, certifiedCompile := true, constFold := false }
   | "--max-degree" :: nStr :: rest, o =>
     match nStr.toNat? with
     | some n => parse rest { o with maxDegree := some n }
@@ -576,6 +581,19 @@ def runTypedWide (o : Options) (front : Driver.Front) (baseSched : Schedule.Circ
 
 def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitSchedule)
     (closureBytes : ByteArray) (equationsBytes? : Option ByteArray) : IO UInt32 := do
+  if o.certifiedBuild then
+    if o.field.isWide then
+      IO.eprintln "ixcc-aiur: --certified-build is only supported for --field goldilocks"
+      return 1
+    if o.enableGuesses then
+      IO.eprintln "ixcc-aiur: --certified-build forbids unproved --enable-guesses"
+      return 1
+    if o.partialEval || o.fieldLower then
+      IO.eprintln "ixcc-aiur: --certified-build forbids unproved --partial-eval / --field-lower"
+      return 1
+    if o.autoVectorize || o.vectorizePlan.isSome then
+      IO.eprintln "ixcc-aiur: --certified-build forbids unproved vectorization (--auto-vectorize / --vectorize-plan)"
+      return 1
   if o.field.isWide then
     return ← runTypedWide o front baseSched closureBytes equationsBytes?
   let fir := front.levels.fir
@@ -614,8 +632,10 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
     IO.println s!"big-nat: upgraded {linked.bigNatPlan.bigVars.size} vars across {bigFuns.size} fns, \
       {linked.bigNatPlan.bigRets.size} rets, {linked.bigNatPlan.bigDataFields.size} data fields"
   let ptrEqWraps := (linked.lowered.program.functions.filter (·.name.endsWith "_slow")).length
-  if ptrEqWraps > 0 then
-    IO.println s!"ptr-eq: wrapped {ptrEqWraps} reflexive equality functions"
+  if ptrEqWraps > 0 || o.certifiedBuild then
+    IO.println s!"ptr-eq: wrapped {ptrEqWraps} reflexive equality functions ({CertifiedBuild.formatPtrEqWraps linked.ptrEqWrapFns})"
+  if o.constFold || o.certifiedBuild then
+    IO.println s!"const-fold: enabled={o.constFold}, changedFns={linked.constFoldChangedFns.length} ({linked.constFoldChangedFns.take 12})"
   let nonInlCount := (linked.lowered.program.functions.filter (!·.isInline)).length
   let peLabel := if o.partialEval then (if o.partialEvalTargeted then "targeted" else "true") else "false"
   IO.println s!"lowered (typed, field {o.field.label}, inline-fuse {o.inlineFuse}, \
@@ -630,6 +650,29 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
     refuses changed bodies and a changed table {world.refuses}"
   unless world.failing.isEmpty do
     IO.println s!"world: lowered functions that differ from the prepared source: {world.failing}"
+  let certRep? : Option CertifiedBuild.CertifiedChecksReport :=
+    if o.certifiedBuild || o.witnessIO || o.linkBlake3 then
+      some (CertifiedBuild.evaluateCertifiedChecks linked o.fuelEraseMin o.inlineFuse)
+    else none
+  if let some cr := certRep? then
+    IO.println s!"certified-checks: mandatoryOk={cr.mandatoryOk}, noConstFold={cr.noConstFold} \
+      (changed={cr.constFoldChangedCount}), fuelErase={cr.fuelEraseOk}, \
+      checkClone={cr.polyCloneOk}, checkSplit={cr.splitProgramOk}, bigCore={cr.bigCoreOk}, \
+      typedWorld={cr.typedWorldFinalOk} (raw={cr.rawTypedWorldOk}), \
+      typedTier(lpRun)={cr.typedTierPreFuseOk}, inlineFuseSideCond(lpRun)={cr.inlineFuseSideCondOk}, \
+      prunedFns={cr.prunedFnsOk}, onlyPruned={cr.onlyPrunedOk}, \
+      noDollarCalls={cr.noDollarCallsOk}, progNonGeneric={cr.progNonGenericOk}, \
+      noDollarMaps={cr.noDollarMapsOk}, libNoProgCalls(strict={cr.libNoProgCallsStrictOk}, \
+      exceptWrapper={cr.libNoProgCallsExceptWrapperOk}), \
+      helpersSelfContained={cr.helpersSelfContainedOk}"
+    IO.println s!"linker-trace: byteListElim={cr.byteListElimFired}, \
+      linkedBindings={cr.totalLinkedBindings} (canInline={cr.inlinedBindingsCount}), \
+      ptrEqRecursive={cr.anyPtrEqWrapRecursive}"
+    unless cr.mandatoryOk do
+      IO.println s!"certified-checks: failed mandatory checks: {cr.failedMandatory}"
+      if o.certifiedBuild then
+        IO.eprintln s!"ixcc-aiur: --certified-build failed closed on: {cr.failedMandatory}; no package written"
+        return 1
   let arity := match o.args with
     | some ns => ns.length
     | none =>
@@ -699,13 +742,21 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
     let kind : CompiledCert.ArtifactKind := if o.execPackage then .execution else .program
     let start ← IO.monoMsNow
     let compiled ←
-      if o.certifiedCompile then
+      if o.certifiedCompile || o.certifiedBuild then
         Driver.compileTypedPackageCertifiedIO linked sched kind (o.args.getD [])
           o.maxDegree o.logBlowup o.autoGroup o.autoGroupMaxMembers groupPlan? vecOpts
       else
         Driver.compileTypedPackageIO linked sched kind (o.args.getD [])
           o.degreeBudget o.logBlowup o.autoGroup o.autoGroupMaxMembers groupPlan? vecOpts
     let elapsed := (← IO.monoMsNow) - start
+    if o.certifiedBuild && !compiled.certifiedArtifact then
+      IO.eprintln "ixcc-aiur: --certified-build requires an ArtifactValid-certified compile; no package written"
+      return 1
+    if compiled.certifiedArtifact then
+      let maxRows := CertifiedBuild.maxRowsForHfuel o.fuelEraseMin compiled.inlinedFnCount compiled.maxExpandDepth 0
+      IO.println s!"certified-compile: ArtifactValid=true, inlinedFns={compiled.inlinedFnCount}, \
+        maxExpandDepth={compiled.maxExpandDepth}, fuelEraseMin={o.fuelEraseMin}, \
+        hfuelMaxRows(B=0)={maxRows}"
     if o.degreeBudget then
       IO.println s!"degree-budget: logBlowup {o.logBlowup}, chosen maxDegree {compiled.chosenMaxDegree}"
     writePackageAndPin path closureBytes equationsBytes? front.input.names 0 linked.entry
@@ -788,7 +839,7 @@ def run (o : Options) : IO UInt32 := do
   let fir := front.levels.fir
   IO.println s!"front: roots {front.input.names}, fir functions {fir.funList.length}, \
     constructors {fir.ctors.length}, exports {fir.exports.length} ({(← IO.monoMsNow) - start} ms)"
-  if o.typed || o.enableGuesses || o.partialEval || o.fieldLower ||
+  if o.typed || o.certifiedBuild || o.enableGuesses || o.partialEval || o.fieldLower ||
      o.field != .goldilocks || o.compression.hasNonDefault then
     return ← runTyped o front baseSched bytes equationsBytes?
   let start ← IO.monoMsNow
