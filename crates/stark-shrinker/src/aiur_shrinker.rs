@@ -406,7 +406,7 @@ impl AiurKeys<'_> {
       Self::Pinned(pins) => pins.get(mode, params).copied().map(Some).ok_or_else(
         || {
           format!(
-            "tools/formal-aiur.keys pins no shrinker verifying key for {}. Generate the pins with `{PIN_UPDATE_COMMAND}`, or pass --dev-keys to use unpinned development keys",
+            "tools/formal-aiur.keys pins no shrinker verifying key for {}: the file has no `shrinker` line for this configuration. To pin the keys, run `{PIN_UPDATE_COMMAND}` (it rebuilds the formal programs; see \"Regenerating the pins\" in docs/aiur-stark-shrinker-migration.md), review the diff of tools/formal-aiur.keys and commit it. To verify without pins, pass --dev-keys (unpinned development keys)",
             configuration_label(mode, params)
           )
         },
@@ -2040,7 +2040,7 @@ pub fn read_package(
     let actual = *blake3::hash(&bytes).as_bytes();
     if &actual != expected {
       return Err(format!(
-        "package digest mismatch for {}: pinned {} != loaded {}",
+        "package digest mismatch for {}: pinned {} != loaded {}. If the program changed on purpose, regenerate tools/formal-aiur.keys with `{PIN_UPDATE_COMMAND}` (see \"Regenerating the pins\" in docs/aiur-stark-shrinker-migration.md)",
         path.display(),
         hex_digest(expected),
         hex_digest(&actual)
