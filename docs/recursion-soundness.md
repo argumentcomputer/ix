@@ -75,8 +75,19 @@ It is a hypothesis (`def … : Prop`), never an axiom. It is not provable for a 
 fixed function, and it fails for a literal uniformly random oracle against concrete hash values
 (`not_inCircuitHashesAreOracleQueries` shows a circuit table the oracle never answered forces
 `δ 0 ≥ 1`). It holds with `δ = 0` in idealised systems whose circuits answer hash evaluations
-from the oracle (`chain_inCircuit`). An attack on the deployed system that the idealised bound
-excludes refutes it.
+from the oracle (`chain_inCircuit`).
+
+**It is false for the deployed system, with `δ` close to `1`.** The deployed aggregation circuit
+computes keyed BLAKE3, so a valid aggregation witness carries child hash tables of BLAKE3 values,
+while the root is verified against the random oracle. An honest adversary proves a leaf with real
+keyed BLAKE3 (no oracle queries), aggregates it honestly (a valid witness), and proves the root
+against the oracle: the root is accepted, its witness is valid, and the child table disagrees with
+the oracle except with probability about `2^-256`. So every `δ` satisfying the hypothesis has
+`δ Q ≈ 1` once `Q` covers one honest root proof, and every bound below that adds
+`nodeBound b d · δ` (or `δ`) is at least `1` for realistic adversaries. The theorems remain
+correct implications; their conclusions carry no information about the deployed system. This is
+the known obstruction: recursion over a hash-based argument is not provable in the plain random
+oracle model, since a circuit cannot compute a random oracle.
 
 ## 5. The theorem
 
@@ -293,6 +304,11 @@ same event at any depth `d` has probability at most `κ (Q + N) + δ (Q + N)`. I
 hypothesis is not yet discharged (§6a).
 
 ## 6a. Bits at realistic tree sizes
+
+**Void.** The figures in this section omit `δ`, and `δ` is close to `1` for the deployed system
+(§4), so they are not security levels of the deployed aggregation. They are kept only as the
+value of the knowledge term `κ`. The `κ` term uses CertiFRI's non-tight keyed bound with
+`c = S + 11`; at `S = 2^16` its per-unit-work level is about 111.5 bits, not the tight form's.
 
 The per-key error, from `keyedBound P sys T Q'`, with `M₀ = (NT + Q') + (NT + N)`,
 `c = S + 11` (`S` the shard bound of the key's profile) and `SQ = S · shardQueriesPinnedSponge`:
