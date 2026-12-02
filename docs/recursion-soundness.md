@@ -180,11 +180,16 @@ root `d₀ = FixedKeygen.fixedRoot sys T` the key commits to
 keys (`twoKeySetup_keyed`, from `rootIs_keygenRoot` and `FixedKeygenEq.fixedRoot_eq`), and
 `verifyBatchBytes vkA claims proof` accepts only what `(aiurProfile kA).verifyBytesPinnedOf
 keyedDigest (encodeKey kA)` accepts, because the byte-level verifier reads key bytes only through
-`decodeKey` (`verifyBytesPinnedOf_congr_key`). The checks do not give `vkA = encodeKey kA` as
-bytes, since `decodeKey` is not proved injective; the root node of the tree therefore carries
-`encodeKey kA`, and a node whose key bytes are a different encoding of the same key is outside
-`familyIdx`. The open statement that would close this is
-`∀ b k, decodeKey b = some k → encodeKey k = b` (or the runnable `encodeKey kA == vkA`).
+`decodeKey` (`verifyBytesPinnedOf_congr_key`). The key decoder is canonical
+(`Ix.Cert.Aggr.KeyCanonical.encodeKey_of_decodeKey`: `decodeKey b = some k → encodeKey k = b`):
+integers are fixed-width, field elements are read only below the order, flags, tags and header
+constants are checked, a node constant has one tag for each range, every count is the length of
+what follows it, and `run` rejects trailing bytes. So `encodeKey kA = vkA` byte for byte, and
+`vkA = encodeKey (keyWith kA d₀)` (`vk_eq_encodeKey_keyWith`): the deployed bytes are the root
+node's key bytes and lie in the family `familyIdx` dispatches on. The in-circuit check of
+`aggr_load_sys` (BLAKE3 of the child's key bytes against the pinned IxVM or self digest, with
+no trailing bytes after `read_system`) pins the bytes as well, under collision resistance of
+BLAKE3; the canonicity theorem makes the soundness statement independent of it.
 The checker is implied by what `ix verify` runs: for a key with fixed traces
 (`noFixedOk k = false`), `ixVerifyAccepts vk claims proof` and `programFixedCheck vk source` give
 `keyChecksPinnedImported .binary vk T false true` for the fixed traces `T` of the program

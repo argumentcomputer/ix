@@ -30,10 +30,10 @@ what the pinned byte-level verifier accepts on `encodeKey kA` with keyed BLAKE3.
 against keyed BLAKE3 returns the deployed keys: on every run of `twoKeySetup` whose log agrees
 with keyed BLAKE3, the generated family members are `kA` and `kV`.
 
-The checks do not give `vkA = encodeKey kA` as bytes: `decodeKey` is not shown injective, so the
-deployed bytes and the encoding of the decoded key agree only up to `decodeKey`. The verifiers do
-not see the difference; the tree's family dispatch `familyIdx` compares a node's key bytes with
-`encodeKey (keyWith k d)`, so the root node of the tree carries `encodeKey kA`.
+The key decoder is canonical (`Ix.Cert.Aggr.KeyCanonical.encodeKey_of_decodeKey`), so
+`encodeKey kA = vkA` byte for byte: the root node of the tree, whose key bytes `encodeKey kA` are
+tested by the family dispatch `familyIdx`, carries the deployed bytes
+(`KeyCanonical.vk_eq_encodeKey_keyWith`).
 -/
 
 namespace Ix.Cert.Aggr.RecursionDeployed

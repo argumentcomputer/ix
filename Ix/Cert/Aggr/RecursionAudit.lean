@@ -2,6 +2,7 @@ import Ix.Cert.Aggr.RecursionBytes
 import Ix.Cert.Aggr.RecursionPinned
 import Ix.Cert.Aggr.RecursionIx
 import Ix.Cert.Aggr.RecursionDeployed
+import Ix.Cert.Aggr.KeyCanonical
 import Ix.Cert.Aggr.RecursionSim
 
 /-! # Recursion soundness audit surface (`Ix.Cert.Aggr.RecursionAudit`)
@@ -132,3 +133,12 @@ end LeafStatement
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.RecursionDeployed.twoKeySetup_keyed
 /-- info: 'Ix.Cert.Aggr.RecursionDeployed.ix_aggregation_sound_deployed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.RecursionDeployed.ix_aggregation_sound_deployed
+
+/-! ## The key decoder is canonical -/
+
+/-- info: 'Ix.Cert.Aggr.KeyCanonical.encodeKey_of_decodeKey' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.KeyCanonical.encodeKey_of_decodeKey
+/-- info: 'Ix.Cert.Aggr.KeyCanonical.decodeKey_injective' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.KeyCanonical.decodeKey_injective
+/-- info: 'Ix.Cert.Aggr.KeyCanonical.vk_eq_encodeKey_keyWith' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.KeyCanonical.vk_eq_encodeKey_keyWith
