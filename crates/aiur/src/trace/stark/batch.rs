@@ -17,12 +17,32 @@ pub struct StreamPlan {
   pub retention: Retention,
 }
 
-/// A streamed proof, the time its prover waited for witnesses, and whether
-/// they were built ahead of it.
+/// Per-phase wall-clock breakdown of a streamed batch proof, in seconds.
+///
+/// Emitted on stderr when `AIUR_PHASE_TIMERS` or `AIUR_POPULATION_REPORT` is
+/// set, and returned on [`Streamed`] / [`super::streaming::IncrementalRun`] so
+/// callers can attribute time across round-one commitment, round-two
+/// regeneration, shard proving, and batch self-verification.
+#[derive(Clone, Copy, Debug, Default, serde::Deserialize, serde::Serialize)]
+pub struct PhaseTimings {
+  pub round1_seconds: f64,
+  pub round2_seconds: f64,
+  pub s1_commit_r1_seconds: f64,
+  pub s1_commit_r2_seconds: f64,
+  pub shard_prove_seconds: f64,
+  pub verify_seconds: f64,
+  pub shards_total: usize,
+  pub shards_retained: usize,
+  pub shards_regenerated: usize,
+}
+
+/// A streamed proof, the time its prover waited for witnesses, whether
+/// they were built ahead of it, and per-phase prover timings.
 pub struct Streamed {
   pub proof: BatchProof,
   pub stall: std::time::Duration,
   pub pipelined: bool,
+  pub phases: PhaseTimings,
 }
 
 /// The threads that build a lane's next trace-shard witness while its
@@ -602,6 +622,21 @@ pub(super) fn verify_with_htensor_cap(
     .map_err(|e| format!("STARK batch verification failed: {e:?}"))
 }
 
+/// Internal retention and verification controls for streamed batch proving.
+#[derive(Clone, Copy, Default)]
+pub(super) struct StreamSchedule<'a> {
+  /// Per-shard flag indicating whether round one keeps that shard's `Stage1`
+  /// across the barrier. When `None`, falls back to the legacy policy
+  /// (`Retention::Retain` unless [`Backend::requires_regeneration`] holds, in
+  /// which case only shard zero is retained).
+  pub retained: Option<&'a [bool]>,
+  /// Preferred order in which round two proves retained shards (sorted by
+  /// ascending post-stage-1 extra peak so VRAM drops as early as possible).
+  pub round2_order: Option<&'a [usize]>,
+  /// Whether to run [`Backend::verify_batch`] inline before returning.
+  pub verify: bool,
+}
+
 impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
   /// Multiple GPU shards still regenerate to bound device residency. A single
   /// shard needs the same committed state in round two either way: discarding
@@ -609,6 +644,52 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
   /// memory. Lookup storage and commitment retention are independent choices.
   pub(super) fn requires_regeneration(&self, shards: usize) -> bool {
     self.gpu_lookup_only && shards > 1
+  }
+
+  /// Resolves which shards round one retains across the barrier. Shard zero
+  /// is always committed last in round one, so retaining it never increases
+  /// peak memory.
+  pub(super) fn resolve_retained_flags(
+    &self,
+    shards: usize,
+    retention: Retention,
+    override_mask: Option<&[bool]>,
+  ) -> Result<Vec<bool>, String> {
+    if let Some(mask) = override_mask {
+      if mask.len() != shards {
+        return Err("retained shard mask length mismatch".into());
+      }
+      let mut flags = mask.to_vec();
+      if let Some(first) = flags.first_mut() {
+        *first = true;
+      }
+      return Ok(flags);
+    }
+    let retain_all = !self.requires_regeneration(shards)
+      && matches!(retention, Retention::Retain);
+    let mut flags = vec![retain_all; shards];
+    if let Some(first) = flags.first_mut() {
+      *first = true;
+    }
+    Ok(flags)
+  }
+
+  /// The `(round, shard)` supplies of a streamed proof for an explicit
+  /// per-shard retention mask. Round one always commits shards last to first
+  /// (ending on shard zero so deferred host depth-range counts complete before
+  /// shard zero's fixed tables); round two re-supplies only unretained shards
+  /// in ascending shard order.
+  pub(super) fn supply_order_with_retained(
+    shards: usize,
+    retained: &[bool],
+  ) -> Vec<(usize, usize)> {
+    let mut order: Vec<_> = (0..shards).rev().map(|shard| (0, shard)).collect();
+    for (shard, &keep) in retained.iter().enumerate() {
+      if !keep {
+        order.push((1, shard));
+      }
+    }
+    order
   }
 
   /// The `(round, shard)` supplies of a streamed proof, in the order the
@@ -655,9 +736,43 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     entry: &str,
     args: &[B::Element],
     output: &[B::Element],
-    mut plan: StreamPlan,
-    mut supply: impl FnMut(usize) -> Result<PreparedWitness<Val>, String>,
+    plan: StreamPlan,
+    supply: impl FnMut(usize) -> Result<PreparedWitness<Val>, String>,
   ) -> Result<BatchProof, String> {
+    let schedule =
+      StreamSchedule { retained: None, round2_order: None, verify: true };
+    self
+      .prove_streamed_inner(entry, args, output, plan, schedule, supply)
+      .map(|(proof, _)| proof)
+  }
+
+  /// [`Self::prove_streamed`] without the trailing inline
+  /// [`Self::verify_batch`] check, allowing callers to offload verification
+  /// onto a background CPU worker off the GPU proving lane thread.
+  pub fn prove_streamed_unverified(
+    &self,
+    entry: &str,
+    args: &[B::Element],
+    output: &[B::Element],
+    plan: StreamPlan,
+    supply: impl FnMut(usize) -> Result<PreparedWitness<Val>, String>,
+  ) -> Result<BatchProof, String> {
+    let schedule =
+      StreamSchedule { retained: None, round2_order: None, verify: false };
+    self
+      .prove_streamed_inner(entry, args, output, plan, schedule, supply)
+      .map(|(proof, _)| proof)
+  }
+
+  fn prove_streamed_inner(
+    &self,
+    entry: &str,
+    args: &[B::Element],
+    output: &[B::Element],
+    mut plan: StreamPlan,
+    schedule: StreamSchedule<'_>,
+    mut supply: impl FnMut(usize) -> Result<PreparedWitness<Val>, String>,
+  ) -> Result<(BatchProof, PhaseTimings), String> {
     self.require_committed()?;
     if !self.segmented_memory || !(1..=65536).contains(&plan.shards) {
       return Err("invalid streamed batch".into());
@@ -688,12 +803,19 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
         Val::from_u64(end),
       ]));
     }
-    let order = self.supply_order(plan.shards, plan.retention);
-    let regenerated = order.len() - plan.shards;
+    let retained_flags = self.resolve_retained_flags(
+      plan.shards,
+      plan.retention,
+      schedule.retained,
+    )?;
+    let shards_retained = retained_flags.iter().filter(|&&keep| keep).count();
+    let shards_regenerated = plan.shards - shards_retained;
     let mut headers: Vec<_> = (0..plan.shards).map(|_| None).collect();
     let mut retained: Vec<_> = (0..plan.shards).map(|_| None).collect();
     let mut lookup_budget = 1u128;
-    for &(_, shard) in &order[..plan.shards] {
+    let mut s1_commit_r1_seconds = 0.0;
+    let round1_start = std::time::Instant::now();
+    for shard in (0..plan.shards).rev() {
       let witness = supply(shard)?;
       self.check_prepared_shape(&witness)?;
       for (trace, circuit) in witness.traces.iter().zip(&self.system.circuits) {
@@ -703,38 +825,111 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       if lookup_budget >= u128::from(Val::ORDER_U64) {
         return Err("batch height/lookup budget exceeds field".into());
       }
+      let s1_start = std::time::Instant::now();
       let stage = self.system.prove_stage_1(witness);
+      s1_commit_r1_seconds += s1_start.elapsed().as_secs_f64();
       let claims = if shard == 0 { vec![claim.as_slice()] } else { vec![] };
       headers[shard] = Some(stage.header(&claims));
-      if regenerated == 0 || shard == 0 {
+      if retained_flags[shard] {
         retained[shard] = Some(stage);
       }
     }
+    let round1_seconds = round1_start.elapsed().as_secs_f64();
     let headers = headers.into_iter().map(Option::unwrap).collect();
     let preamble = multi_stark::batch::BatchPreamble { headers, messages };
-    let mut proofs = Vec::new();
-    for (shard, cached) in retained.into_iter().enumerate() {
+
+    // Prove retained shards first (in the caller's peak-minimizing order so
+    // retained commitments free VRAM as early as possible), then regenerate
+    // and prove any unretained shards in ascending shard order (matching
+    // `supply_order_with_retained`).
+    let mut r2_retained = Vec::with_capacity(shards_retained);
+    let mut seen = vec![false; plan.shards];
+    if let Some(order_hint) = schedule.round2_order {
+      for &shard in order_hint {
+        if shard < plan.shards && retained_flags[shard] && !seen[shard] {
+          seen[shard] = true;
+          r2_retained.push(shard);
+        }
+      }
+    }
+    for (shard, &keep) in retained_flags.iter().enumerate() {
+      if keep && !seen[shard] {
+        seen[shard] = true;
+        r2_retained.push(shard);
+      }
+    }
+    let r2_unretained: Vec<usize> = retained_flags
+      .iter()
+      .enumerate()
+      .filter_map(|(shard, &keep)| (!keep).then_some(shard))
+      .collect();
+
+    let mut proofs: Vec<_> = (0..plan.shards).map(|_| None).collect();
+    let mut s1_commit_r2_seconds = 0.0;
+    let mut shard_prove_seconds = 0.0;
+    let round2_start = std::time::Instant::now();
+    for shard in r2_retained.into_iter().chain(r2_unretained) {
       let claims = if shard == 0 { vec![claim.as_slice()] } else { vec![] };
-      let stage = if let Some(stage) = cached {
+      let stage = if let Some(stage) = retained[shard].take() {
         stage
       } else {
         let witness = supply(shard)?;
         self.check_prepared_shape(&witness)?;
+        let s1_start = std::time::Instant::now();
         let stage = self.system.prove_stage_1(witness);
+        s1_commit_r2_seconds += s1_start.elapsed().as_secs_f64();
         if stage.header(&claims) != preamble.headers[shard] {
           return Err(format!("streamed shard {shard} changed between rounds"));
         }
         stage
       };
-      proofs.push(
-        self
-          .system
-          .prove_batch_shard(&self.key, stage, &claims, &preamble, shard),
+      let prove_start = std::time::Instant::now();
+      let shard_proof = self
+        .system
+        .prove_batch_shard(&self.key, stage, &claims, &preamble, shard);
+      shard_prove_seconds += prove_start.elapsed().as_secs_f64();
+      proofs[shard] = Some(shard_proof);
+    }
+    let round2_seconds = round2_start.elapsed().as_secs_f64();
+    let proofs = proofs.into_iter().map(Option::unwrap).collect();
+    let proof = BatchProof { preamble, proofs };
+    let verify_seconds = if schedule.verify {
+      let verify_start = std::time::Instant::now();
+      self.verify_batch(entry, args, output, &proof)?;
+      verify_start.elapsed().as_secs_f64()
+    } else {
+      0.0
+    };
+    let phases = PhaseTimings {
+      round1_seconds,
+      round2_seconds,
+      s1_commit_r1_seconds,
+      s1_commit_r2_seconds,
+      shard_prove_seconds,
+      verify_seconds,
+      shards_total: plan.shards,
+      shards_retained,
+      shards_regenerated,
+    };
+    if std::env::var_os("AIUR_PHASE_TIMERS").is_some()
+      || std::env::var_os("AIUR_POPULATION_REPORT").is_some()
+    {
+      eprintln!(
+        "[aiur/stark] phases: shards={} retained={} regen={} round1={:.3}s \
+         (s1_commit={:.3}s) round2={:.3}s (s1_recommit={:.3}s, prove={:.3}s) \
+         verify={:.3}s",
+        phases.shards_total,
+        phases.shards_retained,
+        phases.shards_regenerated,
+        phases.round1_seconds,
+        phases.s1_commit_r1_seconds,
+        phases.round2_seconds,
+        phases.s1_commit_r2_seconds,
+        phases.shard_prove_seconds,
+        phases.verify_seconds,
       );
     }
-    let proof = BatchProof { preamble, proofs };
-    self.verify_batch(entry, args, output, &proof)?;
-    Ok(proof)
+    Ok((proof, phases))
   }
 
   /// Whether [`Self::prove_streamed_scheduled`] builds the witnesses of
@@ -776,9 +971,38 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
   where
     Self: Sync,
   {
-    let order = self.supply_order(plan.shards, plan.retention);
+    let schedule =
+      StreamSchedule { retained: None, round2_order: None, verify: true };
+    self.prove_streamed_scheduled_with(
+      entry, args, output, plan, schedule, feed, supply,
+    )
+  }
+
+  #[allow(clippy::too_many_arguments)]
+  pub(super) fn prove_streamed_scheduled_with(
+    &self,
+    entry: &str,
+    args: &[B::Element],
+    output: &[B::Element],
+    plan: StreamPlan,
+    schedule: StreamSchedule<'_>,
+    feed: Option<&ShardFeed>,
+    supply: impl Fn(usize, usize) -> Result<PreparedWitness<Val>, String> + Sync,
+  ) -> Result<Streamed, String>
+  where
+    Self: Sync,
+  {
+    let retained_flags = self.resolve_retained_flags(
+      plan.shards,
+      plan.retention,
+      schedule.retained,
+    )?;
+    let order = Self::supply_order_with_retained(plan.shards, &retained_flags);
+    let schedule =
+      StreamSchedule { retained: Some(&retained_flags), ..schedule };
     let Some(feed) = feed.filter(|_| Self::pipelines(&order, feed)) else {
-      return self.supply_serially(entry, args, output, plan, order, &supply);
+      return self
+        .supply_serially(entry, args, output, plan, schedule, order, &supply);
     };
     let mut stall = std::time::Duration::ZERO;
     let (sender, receiver) = std::sync::mpsc::sync_channel(0);
@@ -793,22 +1017,29 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       }
     };
     let consume = move || {
-      let proof = self.prove_streamed(entry, args, output, plan, |shard| {
-        let start = std::time::Instant::now();
-        let (supplied, witness) = receiver
-          .recv()
-          .map_err(|e| format!("shard population worker stopped: {e}"))?;
-        stall += start.elapsed();
-        if supplied != shard {
-          return Err(format!(
-            "population worker supplied shard {supplied} for {shard}"
-          ));
-        }
-        witness
-      });
-      (proof, stall)
+      let result = self.prove_streamed_inner(
+        entry,
+        args,
+        output,
+        plan,
+        schedule,
+        |shard| {
+          let start = std::time::Instant::now();
+          let (supplied, witness) = receiver
+            .recv()
+            .map_err(|e| format!("shard population worker stopped: {e}"))?;
+          stall += start.elapsed();
+          if supplied != shard {
+            return Err(format!(
+              "population worker supplied shard {supplied} for {shard}"
+            ));
+          }
+          witness
+        },
+      );
+      (result, stall)
     };
-    let (proof, stall) = std::thread::scope(|scope| {
+    let (result, stall) = std::thread::scope(|scope| {
       let producer = scope.spawn(move || feed.install(produce));
       // Returning drops the receiver, which stops the producer at its next
       // send.
@@ -819,34 +1050,44 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
         .ok_or_else(|| "shard population worker panicked".to_owned())?;
       Ok::<_, String>(consumed)
     })?;
-    Ok(Streamed { proof: proof?, stall, pipelined: true })
+    let (proof, phases) = result?;
+    Ok(Streamed { proof, stall, pipelined: true, phases })
   }
 
+  #[allow(clippy::too_many_arguments)]
   fn supply_serially(
     &self,
     entry: &str,
     args: &[B::Element],
     output: &[B::Element],
     plan: StreamPlan,
+    schedule: StreamSchedule<'_>,
     order: Vec<(usize, usize)>,
     supply: &(impl Fn(usize, usize) -> Result<PreparedWitness<Val>, String> + Sync),
   ) -> Result<Streamed, String> {
     let mut stall = std::time::Duration::ZERO;
     let mut order = order.into_iter();
-    let proof = self.prove_streamed(entry, args, output, plan, |shard| {
-      let start = std::time::Instant::now();
-      let (round, expected) =
-        order.next().ok_or("streamed prover took an unplanned supply")?;
-      if expected != shard {
-        return Err(format!(
-          "streamed prover took shard {shard}, not {expected}"
-        ));
-      }
-      let witness = supply(round, shard);
-      stall += start.elapsed();
-      witness
-    })?;
-    Ok(Streamed { proof, stall, pipelined: false })
+    let (proof, phases) = self.prove_streamed_inner(
+      entry,
+      args,
+      output,
+      plan,
+      schedule,
+      |shard| {
+        let start = std::time::Instant::now();
+        let (round, expected) =
+          order.next().ok_or("streamed prover took an unplanned supply")?;
+        if expected != shard {
+          return Err(format!(
+            "streamed prover took shard {shard}, not {expected}"
+          ));
+        }
+        let witness = supply(round, shard);
+        stall += start.elapsed();
+        witness
+      },
+    )?;
+    Ok(Streamed { proof, stall, pipelined: false, phases })
   }
 
   fn check_prepared_shape(

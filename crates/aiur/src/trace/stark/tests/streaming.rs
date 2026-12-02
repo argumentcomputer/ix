@@ -1238,3 +1238,159 @@ fn dyadic_threshold_sweep_saves_shards_without_opening_bloat() {
     "threshold sweep must reject splits that save zero shards"
   );
 }
+
+#[test]
+fn width_priced_packer_avoids_splitting_wide_circuit_tail_when_shards_tie() {
+  let (program, artifact) = grouped();
+  let plan = TracePlan::new(&program, artifact).unwrap();
+  let mut backend = host_lookups(&plan);
+  let dynamic: Vec<usize> = (0..backend.system.circuits.len())
+    .filter(|&ci| backend.system.circuits[ci].preprocessed_height == 0)
+    .collect();
+  assert!(dynamic.len() >= 2);
+  let wide_ci = dynamic[0];
+  let narrow_ci = dynamic[1];
+  // Model a Blake3::compress-like wide circuit (~3,000 committed columns).
+  backend.system.circuits[wide_ci].main_width = 2_400;
+  backend.system.circuits[wide_ci].stage_2_width = 681;
+  let width_of = |ci: usize| -> u128 {
+    let c = &backend.system.circuits[ci];
+    (c.main_width + c.stage_2_width + 3 * c.quotient_degree()) as u128
+  };
+  let wide_w = width_of(wide_ci);
+  assert!(wide_w >= 3_000);
+  // 3 full 2^18 chunks + 80,568-row trailing piece (whose naive dyadic split
+  // `[65_536, 15_032]` saves 49,152 rows = ~152M cells > room/10 = 150M,
+  // yet adds a ~3,093-column re-opening without reducing shard count).
+  // Give `narrow_ci` enough cells so `shard_floor >= 5` and `max_parts >= 2`
+  // for `wide_ci`, ensuring Standard actually produces a 5-piece candidate
+  // that width-priced scoring rejects in favor of the 4-piece unsplit tail.
+  backend.system.circuits[narrow_ci].main_width = 400;
+  let mut rows: Vec<usize> =
+    backend.system.circuits.iter().map(|c| c.preprocessed_height).collect();
+  rows[wide_ci] = 3 * (1 << 18) + 80_568;
+  rows[narrow_ci] = 1 << 23;
+  let fixed_cost: u128 = rows
+    .iter()
+    .enumerate()
+    .filter(|&(ci, _)| backend.system.circuits[ci].preprocessed_height != 0)
+    .map(|(ci, &n)| n as u128 * width_of(ci))
+    .sum();
+  let room = 1_500_000_000u128;
+  let packed =
+    backend.packed_layout(&rows, &[], fixed_cost + room, None).unwrap();
+  backend.validate_layout(&rows, &packed).unwrap();
+  let wide_pieces =
+    packed.shards.iter().filter(|s| s.circuits[wide_ci].rows > 0).count();
+  assert_eq!(
+    wide_pieces, 4,
+    "wide circuit tail must stay unsplit (4 pieces, not 5) when splitting saves zero shards"
+  );
+}
+
+#[test]
+fn select_retained_shards_picks_peak_optimal_round2_order() {
+  use super::super::streaming::select_retained_shards;
+  // Shard 0: full shard (s1=38, extra=30, peak=68).
+  // Shard 1: small tail shard (s1=8, extra=14, peak=22).
+  // Shard 2: full shard (s1=38, extra=30, peak=68).
+  // Under a 70-unit VRAM limit: retaining [0, 1] fits with peak 68 when
+  // proving shard 1 first (held=46+14=60, then held=38+30=68), whereas
+  // proving shard 0 first would peak at 76 and adding shard 2 exceeds 70.
+  let s1 = [38u128, 8, 38];
+  let extra = [30u128, 14, 30];
+  let (mask, order) = select_retained_shards(&s1, &extra, 70);
+  assert_eq!(mask, vec![true, true, false]);
+  assert_eq!(order, vec![1, 0]);
+
+  // Under a generous limit, all shards are retained in ascending extra_peak.
+  let (all_mask, all_order) = select_retained_shards(&s1, &extra, 200);
+  assert_eq!(all_mask, vec![true, true, true]);
+  assert_eq!(all_order, vec![1, 0, 2]);
+}
+
+#[test]
+fn partial_and_full_stage1_retention_and_unverified_produce_bit_exact_proofs() {
+  use super::super::batch::StreamSchedule;
+  let (program, artifact) = grouped();
+  let plan = TracePlan::new(&program, artifact).unwrap();
+  let backend = host_lookups(&plan);
+  let record = program.execute("Grouped::run", vec![3]).unwrap();
+  let layout = backend.uniform_layout(&record, 1).unwrap();
+  let shards = layout.shards.len();
+  assert!(shards >= 3, "fixture needs >= 3 shards for partial retention test");
+  let prepared =
+    backend.prepare_incremental(&record, Some(("Grouped::run", &[3]))).unwrap();
+
+  let run_with = |mask: Vec<bool>, order: Vec<usize>, pipelined: bool| {
+    let feed = pipelined.then(|| ShardFeed::new(2).unwrap());
+    let schedule = StreamSchedule {
+      retained: Some(&mask),
+      round2_order: Some(&order),
+      verify: true,
+    };
+    backend
+      .prove_streamed_scheduled_with(
+        "Grouped::run",
+        &[3],
+        &record.output,
+        StreamPlan {
+          shards,
+          memory_intervals: layout.memory_intervals.clone(),
+          retention: Retention::Regenerate,
+        },
+        schedule,
+        feed.as_ref(),
+        |_round, shard| {
+          backend.incremental_witness(&prepared, &layout.shards[shard])
+        },
+      )
+      .unwrap()
+  };
+
+  let mut only_zero = vec![false; shards];
+  only_zero[0] = true;
+  let baseline = run_with(only_zero, vec![0], false);
+  assert_eq!(baseline.phases.shards_total, shards);
+  assert_eq!(baseline.phases.shards_retained, 1);
+  assert_eq!(baseline.phases.shards_regenerated, shards - 1);
+  let expected_bytes = baseline.proof.to_bytes().unwrap();
+
+  let mut partial = vec![false; shards];
+  partial[0] = true;
+  partial[shards - 1] = true;
+  for pipelined in [false, true] {
+    let partial_run = run_with(partial.clone(), vec![shards - 1, 0], pipelined);
+    assert_eq!(partial_run.phases.shards_retained, 2);
+    assert_eq!(partial_run.phases.shards_regenerated, shards - 2);
+    assert_eq!(partial_run.proof.to_bytes().unwrap(), expected_bytes);
+  }
+
+  let all = vec![true; shards];
+  let rev_order: Vec<usize> = (0..shards).rev().collect();
+  let full_run = run_with(all, rev_order, true);
+  assert_eq!(full_run.phases.shards_retained, shards);
+  assert_eq!(full_run.phases.shards_regenerated, 0);
+  assert_eq!(full_run.proof.to_bytes().unwrap(), expected_bytes);
+
+  // `prove_prepared_unverified` must skip inline verify (`verify_seconds == 0`)
+  // and emit a bit-identical proof that passes `verify_batch`.
+  let output = record.output.clone();
+  let host_prepared =
+    backend.prepare_host(record, "Grouped::run", &[3]).unwrap();
+  let unverified = backend
+    .prove_prepared_unverified(
+      &host_prepared,
+      &output,
+      &layout,
+      Retention::Regenerate,
+      None,
+    )
+    .unwrap();
+  assert_eq!(unverified.verify_seconds, 0.0);
+  assert_eq!(unverified.phases.verify_seconds, 0.0);
+  assert_eq!(unverified.proof.to_bytes().unwrap(), expected_bytes);
+  backend
+    .verify_batch("Grouped::run", &[3], &output, &unverified.proof)
+    .unwrap();
+}

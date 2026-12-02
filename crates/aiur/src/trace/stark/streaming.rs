@@ -138,6 +138,8 @@ pub struct CircuitPopulation {
   pub padded_cells: u64,
 }
 
+pub use super::batch::PhaseTimings;
+
 /// A proof from [`Backend::prove_incremental_timed`] and its timing.
 pub struct IncrementalRun {
   pub proof: BatchProof,
@@ -145,6 +147,10 @@ pub struct IncrementalRun {
   pub trace_seconds: f64,
   /// Proving wall time, less the time it waited for witnesses.
   pub proving_seconds: f64,
+  /// Inline batch self-verification time (zero for `prove_prepared_unverified`).
+  pub verify_seconds: f64,
+  /// Per-phase streamed proving timings.
+  pub phases: PhaseTimings,
   pub population: PopulationReport,
 }
 
@@ -273,6 +279,49 @@ fn padded(rows: usize) -> Result<usize, String> {
       .checked_next_power_of_two()
       .ok_or_else(|| "trace height overflow".into())
   }
+}
+
+/// Greedily selects shards to retain across the challenge barrier (always
+/// including shard zero, which round one commits last) and returns
+/// `(retained_mask, round2_order)` ordered by ascending `extra_peak` to
+/// minimize peak residency `max_i (extra_peak[r_i] + sum_{j >= i} s1[r_j])`.
+pub(super) fn select_retained_shards(
+  s1_vram: &[u128],
+  extra_peak: &[u128],
+  vram_limit: u128,
+) -> (Vec<bool>, Vec<usize>) {
+  let shards = s1_vram.len();
+  if shards == 0 {
+    return (Vec::new(), Vec::new());
+  }
+  let mut selected = vec![0usize];
+  let fits = |candidate: &[usize]| -> bool {
+    let mut order = candidate.to_vec();
+    order.sort_by_key(|&s| (extra_peak[s], s));
+    let mut held: u128 = order.iter().map(|&s| s1_vram[s]).sum();
+    for s in order {
+      if held.saturating_add(extra_peak[s]) > vram_limit {
+        return false;
+      }
+      held = held.saturating_sub(s1_vram[s]);
+    }
+    true
+  };
+  let mut candidates: Vec<usize> = (1..shards).collect();
+  candidates.sort_by_key(|&s| (s1_vram[s], extra_peak[s], s));
+  for s in candidates {
+    let mut trial = selected.clone();
+    trial.push(s);
+    if fits(&trial) {
+      selected = trial;
+    }
+  }
+  selected.sort_by_key(|&s| (extra_peak[s], s));
+  let mut mask = vec![false; shards];
+  for &s in &selected {
+    mask[s] = true;
+  }
+  (mask, selected)
 }
 
 impl<B: WitnessField> Backend<'_, '_, B> {
@@ -517,6 +566,10 @@ struct ShardBin {
   max_height: usize,
   /// Number of dynamic circuits active in this shard.
   active_circuits: usize,
+  /// Summed opened committed columns (`main + stage2 + 3 * quotient_degree`)
+  /// across dynamic circuits active in this shard, used to price downstream
+  /// aggregation cost accurately when evaluating split candidates.
+  opened_cols: u128,
   /// Bitmask of distinct `log2(height)` values active in this shard
   /// (including fixed tables).
   height_mask: u64,
@@ -621,6 +674,7 @@ fn pack_pieces(
           load: 0,
           max_height: ctx.fixed_max_height,
           active_circuits: 0,
+          opened_cols: 0,
           height_mask: ctx.fixed_height_mask,
           height_cols: *ctx.fixed_cols,
         });
@@ -632,6 +686,7 @@ fn pack_pieces(
     bin.load += cost;
     bin.max_height = bin.max_height.max(h);
     bin.active_circuits += 1;
+    bin.opened_cols += (w[0] + w[1] + w[2]) as u128;
     bin.height_mask |= log_bit;
     bin.height_cols[log][0] += w[0];
     bin.height_cols[log][1] += w[1];
@@ -640,14 +695,36 @@ fn pack_pieces(
   Ok(bins)
 }
 
-/// Trade-off weight between whole trace shards and extra per-circuit openings
-/// when comparing dyadic-split thresholds in `packed_layout`. Saving one trace
-/// shard (`~2.8-3.0s` on GPU) is worth up to `OPENINGS_PER_SHARD - 1` extra
-/// `(shard, circuit)` openings in `ix_aggr` (`~0.10s` per opening); a finer
-/// split threshold that saves zero shards can never win.
-const OPENINGS_PER_SHARD: usize = 20;
+/// Trade-off weights for `layout_score`, calibrated from the in-circuit
+/// aggregator's per-opening cost model (`Q3-aiur-layout.md`):
+/// - One opened base column costs `~0.10–0.15 ms` in level-1 aggregation
+///   (`~0.22 ms` after the `1.85×` tree multiplier).
+/// - Fixed per-active-circuit opening overhead (`select_rows`, `open_batch`,
+///   `ood_loop`) equals `~4–10` opened columns (`CIRCUIT_OPENING_COL_EQUIV = 8`).
+/// - One whole trace shard costs `~4.1 s` total (`~18,600` column-equivalents;
+///   rounded conservatively to `16,000` so splitting a `3,093`-column circuit
+///   like `Blake3::compress` is priced at `~3,101` column-equivalents per extra
+///   piece instead of `1` flat opening, while narrow circuits can split freely
+///   whenever doing so saves a trace shard).
+const SHARD_COL_EQUIV: u128 = 16_000;
+const CIRCUIT_OPENING_COL_EQUIV: u128 = 8;
 
-fn layout_score(bins: &[ShardBin]) -> (usize, usize, usize, usize, u128, u128) {
+/// Circuits at least this many committed columns wide (e.g. `Blake3::compress`
+/// at `3,093` columns) are also evaluated under width-protected dyadic split
+/// policies so trailing pieces are not split into extra openings unless the
+/// shard-count reduction genuinely outweighs re-opening all columns in
+/// aggregation.
+const WIDE_CIRCUIT_COLS: u128 = 512;
+const WIDE_DYADIC_MIN_SAVED_ROWS: u128 = 131_072;
+
+#[derive(Clone, Copy)]
+enum WideSplitPolicy {
+  Standard,
+  Protected,
+  UnsplitTail,
+}
+
+fn layout_score(bins: &[ShardBin]) -> (u128, usize, usize, usize, u128, u128) {
   let exceeds_trees: usize = bins
     .iter()
     .map(|b| {
@@ -661,19 +738,30 @@ fn layout_score(bins: &[ShardBin]) -> (usize, usize, usize, usize, u128, u128) {
         .count()
     })
     .sum();
-  let distinct_heights: usize =
-    bins.iter().map(|b| b.height_mask.count_ones() as usize).sum();
-  let active_openings: usize = bins.iter().map(|b| b.active_circuits).sum();
+  // In-circuit `Pcs::select_rows` walks all active circuits `M` once per
+  // distinct height `D` in the shard, so height-heterogeneity cost scales
+  // with `M * D`.
+  let weighted_height_walks: usize = bins
+    .iter()
+    .map(|b| {
+      b.active_circuits.saturating_mul(b.height_mask.count_ones() as usize)
+    })
+    .sum();
+  let active_openings: u128 =
+    bins.iter().map(|b| b.active_circuits as u128).sum();
+  let opened_cols: u128 = bins.iter().map(|b| b.opened_cols).sum();
   let sum_max_heights: u128 = bins.iter().map(|b| b.max_height as u128).sum();
   let max_load: u128 = bins.iter().map(|b| b.load).max().unwrap_or(0);
   let shards = bins.len();
-  let effective_cost =
-    shards.saturating_mul(OPENINGS_PER_SHARD).saturating_add(active_openings);
+  let effective_cost = (shards as u128)
+    .saturating_mul(SHARD_COL_EQUIV)
+    .saturating_add(opened_cols)
+    .saturating_add(active_openings.saturating_mul(CIRCUIT_OPENING_COL_EQUIV));
   (
     effective_cost,
     exceeds_trees,
     shards,
-    distinct_heights,
+    weighted_height_walks,
     sum_max_heights,
     max_load,
   )
@@ -795,77 +883,108 @@ impl<B: WitnessField> Backend<'_, '_, B> {
     };
     let mut chosen: Option<Vec<ShardBin>> = None;
     let mut first_err: Option<String> = None;
-    let mut last_pieces: Option<Vec<(u128, usize, CircuitSlice)>> = None;
-    for min_saved_cells in thresholds {
-      let mut pieces = Vec::new();
-      for (ci, &n) in rows.iter().enumerate() {
-        if self.fixed_circuit(ci) || n == 0 {
-          continue;
-        }
-        let width = self.committed_width(ci);
-        let piece_rows = piece_caps[ci];
-        let full_chunks = n / piece_rows;
-        let mut first = 0;
-        for _ in 0..full_chunks {
-          let slice =
-            CircuitSlice { first, rows: piece_rows, height: piece_rows };
-          pieces.push((piece_rows as u128 * width, ci, slice));
-          first += piece_rows;
-        }
-        let rem = n - first;
-        if rem > 0 {
-          let max_parts = shard_floor.saturating_sub(full_chunks).max(1);
-          for part in
-            dyadic_split_with_min_cells(rem, width, max_parts, min_saved_cells)?
-          {
-            let height = padded(part)?;
-            let slice = CircuitSlice { first, rows: part, height };
-            pieces.push((height as u128 * width, ci, slice));
-            first += part;
+    let mut seen_pieces: Vec<Vec<(u128, usize, CircuitSlice)>> = Vec::new();
+    let has_wide = rows.iter().enumerate().any(|(ci, &n)| {
+      !self.fixed_circuit(ci)
+        && n > 0
+        && self.committed_width(ci) >= WIDE_CIRCUIT_COLS
+    });
+    let wide_policies: &[WideSplitPolicy] = if has_wide {
+      &[
+        WideSplitPolicy::Standard,
+        WideSplitPolicy::Protected,
+        WideSplitPolicy::UnsplitTail,
+      ]
+    } else {
+      &[WideSplitPolicy::Standard]
+    };
+    for &wide_policy in wide_policies {
+      for &min_saved_cells in &thresholds {
+        let mut pieces = Vec::new();
+        for (ci, &n) in rows.iter().enumerate() {
+          if self.fixed_circuit(ci) || n == 0 {
+            continue;
+          }
+          let width = self.committed_width(ci);
+          let piece_rows = piece_caps[ci];
+          let full_chunks = n / piece_rows;
+          let mut first = 0;
+          for _ in 0..full_chunks {
+            let slice =
+              CircuitSlice { first, rows: piece_rows, height: piece_rows };
+            pieces.push((piece_rows as u128 * width, ci, slice));
+            first += piece_rows;
+          }
+          let rem = n - first;
+          if rem > 0 {
+            let max_parts = shard_floor.saturating_sub(full_chunks).max(1);
+            let is_wide = width >= WIDE_CIRCUIT_COLS;
+            let (circuit_max_parts, circuit_min_saved) = match wide_policy {
+              WideSplitPolicy::Standard => (max_parts, min_saved_cells),
+              WideSplitPolicy::Protected if is_wide => (
+                max_parts,
+                min_saved_cells
+                  .max(width.saturating_mul(WIDE_DYADIC_MIN_SAVED_ROWS)),
+              ),
+              WideSplitPolicy::Protected => (max_parts, min_saved_cells),
+              WideSplitPolicy::UnsplitTail if is_wide => (1, min_saved_cells),
+              WideSplitPolicy::UnsplitTail => (max_parts, min_saved_cells),
+            };
+            for part in dyadic_split_with_min_cells(
+              rem,
+              width,
+              circuit_max_parts,
+              circuit_min_saved,
+            )? {
+              let height = padded(part)?;
+              let slice = CircuitSlice { first, rows: part, height };
+              pieces.push((height as u128 * width, ci, slice));
+              first += part;
+            }
           }
         }
-      }
-      if last_pieces.as_deref() == Some(pieces.as_slice()) {
-        continue;
-      }
-      last_pieces = Some(pieces.clone());
+        if seen_pieces.iter().any(|prev| prev == &pieces) {
+          continue;
+        }
+        seen_pieces.push(pieces.clone());
 
-      let mut by_cost = pieces.clone();
-      by_cost.sort_by_key(|&(cost, ci, slice)| {
-        (
-          std::cmp::Reverse(cost),
-          std::cmp::Reverse(slice.height),
-          ci,
-          slice.first,
-        )
-      });
-      let mut by_height = pieces;
-      by_height.sort_by_key(|&(cost, ci, slice)| {
-        (
-          std::cmp::Reverse(slice.height),
-          std::cmp::Reverse(cost),
-          ci,
-          slice.first,
-        )
-      });
-      let candidates = [
-        pack_pieces(&by_height, &ctx, PackMode::HeightGrouped),
-        pack_pieces(&by_cost, &ctx, PackMode::HeightGrouped),
-        pack_pieces(&by_cost, &ctx, PackMode::Compact),
-      ];
-      for candidate in candidates {
-        match candidate {
-          Ok(bins) => {
-            if chosen
-              .as_ref()
-              .is_none_or(|best| layout_score(&bins) < layout_score(best))
-            {
-              chosen = Some(bins);
-            }
-          },
-          Err(err) => {
-            first_err.get_or_insert(err);
-          },
+        let mut by_cost = pieces.clone();
+        by_cost.sort_by_key(|&(cost, ci, slice)| {
+          (
+            std::cmp::Reverse(cost),
+            std::cmp::Reverse(slice.height),
+            ci,
+            slice.first,
+          )
+        });
+        let mut by_height = pieces;
+        by_height.sort_by_key(|&(cost, ci, slice)| {
+          (
+            std::cmp::Reverse(slice.height),
+            std::cmp::Reverse(cost),
+            ci,
+            slice.first,
+          )
+        });
+        let candidates = [
+          pack_pieces(&by_height, &ctx, PackMode::HeightGrouped),
+          pack_pieces(&by_cost, &ctx, PackMode::HeightGrouped),
+          pack_pieces(&by_cost, &ctx, PackMode::Compact),
+        ];
+        for candidate in candidates {
+          match candidate {
+            Ok(bins) => {
+              if chosen
+                .as_ref()
+                .is_none_or(|best| layout_score(&bins) < layout_score(best))
+              {
+                chosen = Some(bins);
+              }
+            },
+            Err(err) => {
+              first_err.get_or_insert(err);
+            },
+          }
         }
       }
     }
@@ -1319,6 +1438,31 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       retention,
       feed,
       preparation,
+      true,
+    )
+  }
+
+  /// [`Self::prove_prepared`] without the trailing inline
+  /// [`Self::verify_batch`] check, allowing callers to offload verification
+  /// onto a background CPU worker off the GPU proving lane thread.
+  pub fn prove_prepared_unverified(
+    &self,
+    prepared: &HostPrepared<B>,
+    output: &[B::Element],
+    layout: &BatchLayout,
+    retention: Retention,
+    feed: Option<&ShardFeed>,
+  ) -> Result<IncrementalRun, String> {
+    let preparation = Instant::now();
+    self.prove_from_parts(
+      &prepared.record,
+      &prepared.parts,
+      (&prepared.entry, &prepared.args, output),
+      layout,
+      retention,
+      feed,
+      preparation,
+      false,
     )
   }
 
@@ -1971,7 +2115,106 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       retention,
       feed,
       preparation,
+      true,
     )
+  }
+
+  /// Plans bounded multi-shard stage-1 retention for `layout` so small/tail
+  /// shards (or whole small multi-shard proofs) stay resident across the
+  /// challenge barrier without exceeding VRAM headroom. Returns
+  /// `(retained_mask, round2_order)`.
+  ///
+  /// Setting `AIUR_STAGE1_RETAIN_VRAM_BYTES=0` disables extra retention (only
+  /// shard zero is retained, matching baseline behavior for A/B benchmarks).
+  pub(super) fn plan_stage1_retention(
+    &self,
+    record: &Execution<B>,
+    layout: &BatchLayout,
+    retention: Retention,
+  ) -> Result<(Vec<bool>, Vec<usize>), String> {
+    let shards = layout.shards.len();
+    let base = self.resolve_retained_flags(shards, retention, None)?;
+    if shards <= 1 || !self.requires_regeneration(shards) {
+      let order: Vec<usize> = (0..shards).collect();
+      return Ok((base, order));
+    }
+    let env_budget = match std::env::var("AIUR_STAGE1_RETAIN_VRAM_BYTES") {
+      Ok(value) => {
+        let bytes = value.parse::<u64>().map_err(|_| {
+          "AIUR_STAGE1_RETAIN_VRAM_BYTES must be a non-negative integer"
+            .to_owned()
+        })?;
+        Some(bytes)
+      },
+      Err(std::env::VarError::NotPresent) => None,
+      Err(error) => {
+        return Err(format!("AIUR_STAGE1_RETAIN_VRAM_BYTES: {error}"));
+      },
+    };
+    let vram_limit = match env_budget {
+      Some(0) => return Ok((base, vec![0])),
+      Some(bytes) => u128::from(bytes),
+      None => {
+        #[cfg(feature = "cuda")]
+        {
+          let budget = gpu::memory_budget(self.device)?;
+          u128::from(budget) * 85 / 100
+        }
+        #[cfg(not(feature = "cuda"))]
+        {
+          let _ = record;
+          return Ok((base, vec![0]));
+        }
+      },
+    };
+    let terms = self.layout_terms(layout);
+    #[cfg(feature = "cuda")]
+    let shard_record_bytes = match self.device_plans_for(record) {
+      Some(p) if record.host_population.sharded() => {
+        let prefetch = record.host_population.sharded_mode()
+          != crate::execute::ShardedMode::SingleImage;
+        Some(p.shard_record_bytes_for(self, record, layout, prefetch)?)
+      },
+      Some(p) => Some(vec![p.record_bytes(self, record)?; shards]),
+      None => None,
+    };
+    #[cfg(not(feature = "cuda"))]
+    let shard_record_bytes: Option<Vec<u64>> = {
+      let _ = record;
+      None
+    };
+    let blowup = 1u128 << self.parameters.log_blowup;
+    let s1_vram: Vec<u128> = terms
+      .shards
+      .iter()
+      .map(|shard| {
+        let main_cells: u128 = shard.main.iter().map(|&(_, c)| c).sum();
+        main_cells * 8 * (blowup + 1) + shard.tallest as u128 * blowup * 64
+      })
+      .collect();
+    let extra_peak: Vec<u128> = terms
+      .shards
+      .iter()
+      .enumerate()
+      .map(|(s, shard)| {
+        let rec = shard_record_bytes
+          .as_ref()
+          .and_then(|v| v.get(s).copied())
+          .unwrap_or(0);
+        let peak = if cfg!(feature = "cuda") {
+          self.device_peak(
+            shard.committed,
+            shard.population,
+            rec,
+            shard.tallest,
+          )
+        } else {
+          shard.committed * 8 * blowup + shard.tallest as u128 * blowup * 440
+        };
+        peak.saturating_sub(s1_vram[s])
+      })
+      .collect();
+    Ok(select_retained_shards(&s1_vram, &extra_peak, vram_limit))
   }
 
   #[allow(clippy::too_many_arguments)]
@@ -1984,6 +2227,7 @@ impl<B: WitnessField> Backend<'_, '_, B> {
     retention: Retention,
     feed: Option<&ShardFeed>,
     preparation: Instant,
+    verify: bool,
   ) -> Result<IncrementalRun, String> {
     self.validate_layout(&host.rows, layout)?;
     if layout.memory_intervals != self.record_shape(record)?.memory_intervals {
@@ -2006,15 +2250,23 @@ impl<B: WitnessField> Backend<'_, '_, B> {
     let times = std::sync::Mutex::new(Vec::new());
     let host_ranges = std::sync::Mutex::new(RangeCounts::default());
     let final_counts = std::sync::Mutex::new(None);
+    let (retained_mask, round2_order) =
+      self.plan_stage1_retention(record, layout, retention)?;
     // A pipelined supply of one shard overlaps the proving of the previous
     // one, and its witness prefetches its device image: reserve that image
     // before the previous witness is handed over.
     #[cfg(feature = "cuda")]
-    let order = self.supply_order(layout.shards.len(), retention);
+    let order =
+      Self::supply_order_with_retained(layout.shards.len(), &retained_mask);
     #[cfg(feature = "cuda")]
     let pipelined = Self::pipelines(&order, feed);
     let proving = Instant::now();
-    let streamed = self.prove_streamed_scheduled(
+    let schedule = batch::StreamSchedule {
+      retained: Some(&retained_mask),
+      round2_order: Some(&round2_order),
+      verify,
+    };
+    let streamed = self.prove_streamed_scheduled_with(
       entry,
       args,
       output,
@@ -2023,6 +2275,7 @@ impl<B: WitnessField> Backend<'_, '_, B> {
         memory_intervals: layout.memory_intervals.clone(),
         retention,
       },
+      schedule,
       feed,
       |round, shard| {
         let deferred = prepared
@@ -2059,6 +2312,8 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       proof: streamed.proof,
       trace_seconds: preparation_seconds + population.population_seconds,
       proving_seconds: wall.saturating_sub(streamed.stall).as_secs_f64(),
+      verify_seconds: streamed.phases.verify_seconds,
+      phases: streamed.phases,
       population,
     })
   }
@@ -2210,7 +2465,7 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       {
         height_limit = Some(batch.max_rows / 2);
       } else {
-        limit /= 2;
+        limit = (limit * 3 / 4).min(limit.saturating_sub(1)).max(1);
       }
       previous = Some(batch);
     }

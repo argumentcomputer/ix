@@ -16,9 +16,9 @@ pub enum RetentionPolicy {
 }
 
 /// Committed cells (stage-one, stage-two and quotient columns over padded
-/// rows) per trace shard that a CUDA prover plans to unless told otherwise.
-/// Larger shards are admitted by a 96 GiB device but prove slower: their
-/// taller rows grow the opening and FRI buffers.
+/// rows) per trace shard that a CUDA prover plans to unless told otherwise
+/// (override with `AIUR_TRACE_SHARD_MAX_CELLS`; 2.0–2.1e9 fits comfortably on
+/// a 96 GiB Blackwell card once validated).
 pub const DEFAULT_DEVICE_CELLS: u64 = 1_500_000_000;
 
 /// Rows per circuit per trace shard that a cell-bounded plan stays within
@@ -1265,23 +1265,19 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       // Opening, FRI and Merkle buffers scale with the tallest LDE, even
       // when a narrow circuit consumes few committed cells.
       let opening = height as u128 * blowup * (192 + 160 + 88);
-      let lde = |cells: u128| cells * 8 * (blowup + 1);
-      // No term carries a margin. The record and its workspaces are their
-      // allocations' sizes (`gpu::DevicePlans::record_bytes`, at most 1%
-      // above the device memory an Init upload measurably takes). The
-      // fixed, opening and LDE terms are estimates that bound the measured
-      // device high-water mark from above on an RTX PRO 6000: Init claim
-      // shards of 1.5e9 cells modelled at 74.8 GB used at most 66.7 GB
-      // host-populated, and with their whole 22 GB device record every
-      // multi-stark phase admission left at least 7.2 GB free beyond its
-      // target; a 2.1e9-cell root wrap modelled at 88.1 GB used at most
-      // 71.1 GB. The stage-two (lookup) phase's temporaries are not modelled
-      // beyond the population LDEs: an aggregate shard at 2^22 rows with a
-      // 34 GB record needed 30 GB of them for one circuit, and its record
-      // was released and uploaded again.
-      let generation = population + fixed + opening + lde(population_cells);
+      // During stage-one/two generation, 1× traces coexist with `blowup`×
+      // LDEs. By quotient and FRI opening, 1× traces have been released after
+      // lookup evaluation and quotient chunks are written directly into their
+      // LDE buffers, so resident committed storage is `blowup` words per cell.
+      // This matches the measured 71.1 GB peak of a 2.1e9-cell root wrap
+      // (modelled 71.2 GB vs legacy 88.1 GB) and admits 2.0–2.1e9-cell shards
+      // cleanly on a 96 GiB device without false halving.
+      let generation_lde = |cells: u128| cells * 8 * (blowup + 1);
+      let proving_lde = |cells: u128| cells * 8 * blowup;
+      let generation =
+        population + fixed + opening + generation_lde(population_cells);
       let pinned = if gpu::release_enabled() { 0 } else { population };
-      let proving = pinned + fixed + opening + lde(cells);
+      let proving = pinned + fixed + opening + proving_lde(cells);
       generation.max(proving)
     }
     #[cfg(not(feature = "cuda"))]
