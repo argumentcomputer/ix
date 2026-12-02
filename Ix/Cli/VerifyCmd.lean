@@ -128,6 +128,7 @@ def verifyDynamicInputs (p : Cli.Parsed) : IO UInt32 := do
       BatchVerifier.check s!"aggregate proof {input}" ctx.aggr.key statementBytes raw do
         let _ ← ctx.aggrSystem.verify "MultiStark::ix_aggr"
           ((Aggr.pubInput ctx.allowed claimBytes).map (·.val)) raw
+      BatchVerifier.checkFixed "the aggregation key" ctx.aggr.key ctx.aggrSystem.fixedSource
       IO.println s!"ok: aggregate proof {input} verifies dynamic claim {claimDigest}"
       IO.println statement
     return 0

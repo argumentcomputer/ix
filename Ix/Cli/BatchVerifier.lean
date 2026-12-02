@@ -90,6 +90,35 @@ def check (label : String) (key claims proof : ByteArray) (rust : IO Unit) : IO 
       throw (IO.userError s!"{label}: verifier disagreement: the Rust verifier rejects the \
         proof ({e}), which the Lean verifier accepts")
 
+
+/-- The Lean check of a key's fixed traces against the fixed data of its program: the key
+bytes, then the program's source (`Ix.FormalProver.System.fixedSource`). -/
+abbrev FixedChecker := ByteArray → ByteArray → Bool
+
+/-- The fixed-trace check this program runs, installed at startup (`installFixed`). -/
+initialize fixedCheckerRef : IO.Ref (Option FixedChecker) ← IO.mkRef none
+
+/-- The keys whose fixed traces this process has checked. -/
+initialize fixedCheckedRef : IO.Ref (Array ByteArray) ← IO.mkRef #[]
+
+/-- Install the fixed-trace check this program runs. -/
+def installFixed (c : FixedChecker) : IO Unit := fixedCheckerRef.set (some c)
+
+/-- **Check a key's fixed traces** in `Mode.lean`: the key commits to the fixed traces of its
+program's fixed tables, or has none (`Ix.Cert.MultiStark.FixedTables.programFixedCheck`), once
+per key and process. Throws when the check fails or this program has none. -/
+def checkFixed (label : String) (key : ByteArray) (source : IO ByteArray) : IO Unit := do
+  unless (← modeRef.get) == .lean do return
+  if (← fixedCheckedRef.get).contains key then return
+  let some check ← fixedCheckerRef.get
+    | throw (IO.userError s!"{label}: this program has no Lean fixed-trace check; \
+        pass --{rustFlag} to verify with the Rust verifier alone")
+  let src ← source
+  let ok ← IO.lazyPure fun _ => check key src
+  unless ok do
+    throw (IO.userError s!"{label}: the key does not commit to the fixed traces of its program")
+  fixedCheckedRef.modify (·.push key)
+
 end Ix.Cli.BatchVerifier
 
 end

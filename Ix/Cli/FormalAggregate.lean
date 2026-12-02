@@ -149,6 +149,7 @@ def verifyAggrWrapper (ctx : VerifyContext) (wrapper : Ixon.Proof) : IO Unit := 
     ctx.aggr.key (ctx.statementBytes wrapper.claim) raw do
       let _ ← ctx.aggrSystem.verify "MultiStark::ix_aggr"
         ((Aggr.pubInput ctx.allowed (Ix.Claim.ser wrapper.claim)).map (·.val)) raw
+  BatchVerifier.checkFixed "the aggregation key" ctx.aggr.key ctx.aggrSystem.fixedSource
 
 def verifyWrapper (ctx : Context) (kind : ChildKind) (wrapper : Ixon.Proof) : IO Unit := do
   if kind == .ixvm then return ← FormalAiur.verifyWrapper ctx.ixvmSystem wrapper
