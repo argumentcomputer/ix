@@ -705,6 +705,7 @@ def isFormalOnlyModule (m : Lean.Name) : Bool :=
   m == `Ix.Cert.RecordSectionsBridge ||
   m == `Tests.FormalPackageMain ||
   m == `Tests.Ix.MultiStarkVerifier ||
+  m == `Tests.Ix.FixedTables ||
   m == `Tests.Ix.InstanceSymbols ||
   m == `Tests.Ix.VMSource ||
   m == `Tests.Ix.IxVM.SafeReferencesWalk ||
