@@ -1209,4 +1209,144 @@ private def sealedWrapTreeBlk := sealConst wrapTreeBlk
          | none => false
        okPropPlusType && okTwoTypes
 
+/-! ## Suite 33: 108-Role Binding Never-Installed Roles, Modeled `ProjRec` Rewrite & Channel-7 Witnesses -/
+
+-- 33a: All 6 never-installed roles (`58 = sorryAx`, `103..107 = trustCompiler/reduceBool/reduceNat/
+-- ofReduceBool/ofReduceNat`) are skipped by `nonInertBindingAddrs` and rejected by `addrIsInertRole`,
+-- while all 102 installed roles (`0..57`, `59..102`) are retained.
+#guard let allIdxs : List Nat := List.range 108
+       let bindings : List WRoleBinding :=
+         allIdxs.map fun i => { roleIdx := i, addr := mkTestAddr (300 + i) }
+       let byAddr : AddrNatTrie :=
+         bindings.foldl (fun acc b => addrNatInsert acc b.addr (Nat.succ b.roleIdx)) .empty
+       let rt : WRoleTable := { version := 1, bound := bindings, evidence := [], byAddr := byAddr }
+       let neverList : List Nat := [58, 103, 104, 105, 106, 107]
+       let installedList : List Nat := allIdxs.filter fun i => !(neverList.contains i)
+       let nonInert := nonInertBindingAddrs rt.bound
+       let neverOk := neverList.all fun i =>
+         roleIdxIsNeverInstalled i &&
+         addrIsInertRole rt (mkTestAddr (300 + i)) &&
+         !(nonInert.any fun a => digestWordsEq a (mkTestAddr (300 + i)))
+       let instOk := installedList.all fun i =>
+         !roleIdxIsNeverInstalled i &&
+         !addrIsInertRole rt (mkTestAddr (300 + i)) &&
+         nonInert.any fun a => digestWordsEq a (mkTestAddr (300 + i))
+       nonInert.length == 102 && neverOk && instOk
+
+-- 33b: `wProjDefnTarget?` (direct fast path + `.share` path + negative controls) and
+-- `projRecValueFO` on a mutual 1-ctor structure with both a `Type` field and a dependent `Prop` field.
+#guard let tAddr := mkTestAddr 420
+       let defnDirect : WDef :=
+         { kind := .defn, safety := .safe, assertsCode := 0, lvls := 0,
+           typ := .sort 0,
+           value := .lam (.ref 0 .nil) (.prj 0 (.prjTail 1 (.var 0))) }
+       let cDirect : WConstant :=
+         { info := .defn defnDirect, sharing := [], refs := [tAddr], univs := [.zero], binders := [] }
+       let defnShared : WDef :=
+         { kind := .defn, safety := .safe, assertsCode := 0, lvls := 0,
+           typ := .sort 0,
+           value := .lam (.ref 0 .nil) (.share 1) }
+       let cShared : WConstant :=
+         { info := .defn defnShared,
+           sharing := [.var 0, .prj 0 (.prjTail 0 (.share 0))],
+           refs := [tAddr], univs := [.zero], binders := [] }
+       let defnThm : WDef := { defnDirect with kind := .thm }
+       let defnUnsaf : WDef := { defnDirect with safety := .unsaf }
+       let defnBadVar : WDef :=
+         { defnDirect with value := .lam (.ref 0 .nil) (.prj 0 (.prjTail 0 (.var 1))) }
+       let okTargets :=
+         (match wProjDefnTarget? cDirect defnDirect with
+          | some (a, i) => digestWordsEq a tAddr && i == 1
+          | none => false) &&
+         (match wProjDefnTarget? cShared defnShared with
+          | some (a, i) => digestWordsEq a tAddr && i == 0
+          | none => false) &&
+         (wProjDefnTarget? { cDirect with info := .defn defnThm } defnThm).isNone &&
+         (wProjDefnTarget? { cDirect with info := .defn defnUnsaf } defnUnsaf).isNone &&
+         (wProjDefnTarget? { cDirect with info := .defn defnBadVar } defnBadVar).isNone
+       let kA : Ix.Kernel.Key .anon := .id (addressOfDigestWords (mkTestAddr 421))
+       let kB : Ix.Kernel.Key .anon := .id (addressOfDigestWords (mkTestAddr 422))
+       let kCtorA : Ix.Kernel.Key .anon := .id (addressOfDigestWords (mkTestAddr 423))
+       let kCtorB : Ix.Kernel.Key .anon := .id (addressOfDigestWords (mkTestAddr 424))
+       let kRecA : Ix.Kernel.Key .anon := .id (addressOfDigestWords (mkTestAddr 425))
+       let l0 : Ix.Kernel.LevelParam := 0
+       let u0 : Ix.Kernel.Level := .param l0
+       let tA : Ix.Kernel.Expr .anon := .const kA []
+       let tB : Ix.Kernel.Expr .anon := .const kB []
+       let tNat : Ix.Kernel.Expr .anon := .const Ix.Kernel.natName []
+       let recTy : Ix.Kernel.Expr .anon :=
+         .forallE (.forallE tA (.sort u0) default)
+           (.forallE (.forallE tB (.sort u0) default)
+             (.forallE
+               (.forallE tNat
+                 (.forallE (.app (.app (.app (.const Ix.Kernel.eqName [.succ .zero]) tNat) (.bvar 0)) (.bvar 0))
+                   (.app (.bvar 3) (.app (.app (.const kCtorA []) (.bvar 1)) (.bvar 0))) default) default)
+               (.forallE (.app (.bvar 1) (.const kCtorB []))
+                 (.forallE tA (.app (.bvar 4) (.bvar 0)) default) default) default) default) default
+       let tyF0 : Ix.Kernel.Expr .anon := .forallE tA tNat default
+       let valF0 : Ix.Kernel.Expr .anon := .lam tA (.proj kA 0 (.bvar 0)) default
+       let tyF1 : Ix.Kernel.Expr .anon :=
+         .forallE tA (.app (.app (.app (.const Ix.Kernel.eqName [.succ .zero]) tNat) (.bvar 0)) (.bvar 0)) default
+       let valF1 : Ix.Kernel.Expr .anon := .lam tA (.proj kA 1 (.bvar 0)) default
+       let rw0 := projRecValueFO kA [] 0 kCtorA 2 kRecA [l0] recTy 2 2 (.succ .zero) tyF0 valF0 0
+       let rw1 := projRecValueFO kA [] 0 kCtorA 2 kRecA [l0] recTy 2 2 .zero tyF1 valF1 1
+       let rwBadIdx := projRecValueFO kA [] 0 kCtorA 2 kRecA [l0] recTy 2 2 .zero tyF1 valF1 2
+       let rwBadBody := projRecValueFO kA [] 0 kCtorA 2 kRecA [l0] recTy 2 2 (.succ .zero) tyF0 (.lam tA (.bvar 0) default) 0
+       okTargets && rw0.isSome && rw1.isSome && rwBadIdx.isNone && rwBadBody.isNone
+
+-- 33c: Channel-7 `W[nW]` witness parser round-trip + positive/negative verification controls.
+#guard let wBlk := digestWordsOfByteList sealedStrictMapBlk.1
+       let wObj := digestWordsOfByteList sealedObjProp.1
+       let wIPrj := digestWordsOfByteList sealedStrictMapIPrj.1
+       let wFake := mkTestAddr 450
+       let storeW : PureStore :=
+         { roles := [(emptyRoleAddr, emptyRoleBytes)]
+           consts := [sealedObjProp, sealedStrictMapBlk, sealedStrictMapIPrj, sealedStrictMapCPrj] }
+       let rtW : WRoleTable :=
+         { version := 1, bound := [{ roleIdx := 0, addr := wObj }, { roleIdx := 42, addr := wFake }]
+           evidence := []
+           byAddr := addrNatInsert (addrNatInsert .empty wObj 1) wFake 43 }
+       let payloadHeadBytes : ByteList :=
+         prependDigestWords wFake
+           (.cons 0                                             -- nA = 0
+             (.cons 3                                           -- nW = 3
+               (prependDigestWords wObj
+                 (.cons 0                                       -- kind = 0 (basisRole)
+                   (prependDigestWords wObj
+                     (.cons 1 (.cons 1 (.cons 1                 -- kind = 1 (depPath [1])
+                       (prependDigestWords wIPrj
+                         (.cons 3 (.cons 1 (.cons 0             -- kind = 3 (memberProj [0] 0 0)
+                           (.cons 0 (.cons 0 .nil))))))))))))))
+       let pH := parseModelPayloadWitnessHead payloadHeadBytes
+       let okParse := pH.ok && pH.witnesses.length == 3
+       let okDepPos :=
+         match verifyOneModelWitnessPure storeW (hashWordsOfFn realBlake3) rtW wBlk .empty .empty
+                 (.depPath wObj [1]) with
+         | some (asm', _) => addrSetContains asm' wObj
+         | none => false
+       let okDepNegTarget :=
+         (verifyOneModelWitnessPure storeW (hashWordsOfFn realBlake3) rtW wBlk .empty .empty
+           (.depPath wFake [1])).isNone
+       let okDepNegEmpty :=
+         (verifyOneModelWitnessPure storeW (hashWordsOfFn realBlake3) rtW wBlk .empty .empty
+           (.depPath wObj [])).isNone
+       let okBasisPos :=
+         match verifyOneModelWitnessPure storeW (hashWordsOfFn realBlake3) rtW wBlk .empty .empty
+                 (.basisRole wObj) with
+         | some (asm', _) => addrSetContains asm' wObj
+         | none => false
+       let okBasisNegNonBasis :=
+         (verifyOneModelWitnessPure storeW (hashWordsOfFn realBlake3) rtW wBlk .empty .empty
+           (.basisRole wFake)).isNone
+       let okMemPos :=
+         match verifyOneModelWitnessPure storeW (hashWordsOfFn realBlake3) rtW wIPrj .empty .empty
+                 (.memberProj wIPrj [0] 0 0) with
+         | some (asm', _) => addrSetContains asm' wIPrj && addrSetContains asm' wBlk
+         | none => false
+       let okMemNegForged :=
+         (verifyOneModelWitnessPure storeW (hashWordsOfFn realBlake3) rtW wIPrj .empty .empty
+           (.memberProj wFake [0] 0 0)).isNone
+       okParse && okDepPos && okDepNegTarget && okDepNegEmpty &&
+       okBasisPos && okBasisNegNonBasis && okMemPos && okMemNegForged
+
 end IxCCAiur.IxVM.Fixtures
