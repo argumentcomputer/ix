@@ -61,8 +61,8 @@ exempt-SCC compiler/tiling/PLONK depth bridges, and negative controls:
    inhabit the complete `Bn254AiurCompressionTcbGaps` hypothesis bundle over a nontrivial pairing
    (`toyPairing_nontrivial`: `e(1, 1) ≠ 1`) with real kernel-compiled stage witnesses across all
    four stages (`GoldilocksWideStageWitness`, `Bn254GroupedWideStageWitness`,
-   `NarrowCompactStageWitness`, `PlonkSharedTerminalWitness`), AND prove `¬ Bn254AiurEscape` so
-   the main non-escape soundness conclusion is genuinely reachable.
+   `NarrowCompactStageWitness`, `PlonkSharedTerminalWitness`), AND prove that no run satisfies
+   `Bn254AiurEscape` so the main non-escape soundness conclusion is genuinely reachable.
 3. **Outer Deferred-Output PLONK SCS Relation & Negative Controls (`OuterRelation.lean`, `EndToEnd.lean`)**:
    `aiur_scs_outer_sound` models the deferred-output `ix-aiur-scs-v1` external-pairing contract
    (SHA-256 pinning of SCS and pairing parameters, `[statement_low, statement_high]` public limbs,
@@ -173,8 +173,9 @@ info: @Ix.Cert.AiurCompression.aiur_compression_l3_bn254_sound : ∀ {sha256 : L
   (gaps :
     Ix.Cert.AiurCompression.Bn254AiurCompressionTcbGaps sha256 manifest stmtPolicy rootClaimsBytes finalCfg finalHeaders
       bp vk packedCodec stmtLow stmtHigh wrapSrc wrapEntries glSrc glEntries narrowSrc narrowEntries finalSrc
-      finalEntries sem batchClaim claimsBindStmt ε),
-  Ix.Cert.AiurCompression.Bn254AiurEscape acc gaps ∨
+      finalEntries sem batchClaim claimsBindStmt ε)
+  (run : Ix.Cert.AiurCompression.Bn254AiurRun acc gaps),
+  Ix.Cert.AiurCompression.Bn254AiurEscape run ∨
     Ix.Cert.AiurCompression.FinalNarrowConfigValid finalCfg finalHeaders ∧
       manifest.glKeyAnchors = manifest.outerPairingAnchors ∧
         manifest.narrowKeyAnchors = manifest.outerPairingAnchors ∧
@@ -197,9 +198,7 @@ info: @Ix.Cert.AiurCompression.aiur_compression_l3_bn254_sound : ∀ {sha256 : L
                             gaps.NarrowExecRel finalCfg.policyDigest
                                 (stmtPolicy.terminalStatementWords manifest.rootKeyPin rootClaimsBytes) value₃ heap₃
                                 narrowPolicy w₁ cur₁ ∧
-                              narrowPolicy = manifest.policy ∧
-                                prevAcc = ⋯ ∧
-                                  Ix.Cert.AiurCompression.bn254DeferredVal bp vk.expectedSpec.anchors cur₁ = 1 ∧ ⋯
+                              narrowPolicy = manifest.policy ∧ ⋯ ∧ ⋯
 -/
 #guard_msgs (whitespace := lax) in
 #check @Ix.Cert.AiurCompression.aiur_compression_l3_bn254_sound
@@ -303,7 +302,7 @@ info: @Ix.Cert.AiurCompression.bn254AiurEscape_false_on_honest : ∀ {sha256 : L
                 gaps.GlExecRel (Ix.Cert.AiurCompression.rootStatementWords manifest.rootKeyPin rootClaimsBytes) value₂
                     heap₂ innerKeyBytes innerClaimsBytes →
                   Blake3.Pure.digest innerKeyBytes = manifest.rootKeyPin ∧ innerClaimsBytes = rootClaimsBytes) →
-          ¬Ix.Cert.AiurCompression.Bn254AiurEscape acc gaps
+          ∀ (run : Ix.Cert.AiurCompression.Bn254AiurRun acc gaps), ¬Ix.Cert.AiurCompression.Bn254AiurEscape run
 -/
 #guard_msgs (whitespace := lax) in
 #check @Ix.Cert.AiurCompression.bn254AiurEscape_false_on_honest
@@ -316,7 +315,8 @@ info: @Ix.Cert.AiurCompression.bn254AiurEscape_false_on_honest : ∀ {sha256 : L
 info: Ix.Cert.AiurCompression.Consistency.bn254AiurCompression_consistent : ∃ sha256 manifest wp rootClaimsBytes finalCfg
   finalHeaders bp vk packedCodec stmtLow stmtHigh wrapSrc wrapEntries glSrc glEntries narrowSrc narrowEntries finalSrc
   finalEntries sem batchClaim claimsBindStmt ε acc gaps,
-  (∃ P Q, bp.e P Q ≠ 1) ∧ ¬Ix.Cert.AiurCompression.Bn254AiurEscape acc gaps
+  (∃ P Q, bp.e P Q ≠ 1) ∧
+    ∀ (run : Ix.Cert.AiurCompression.Bn254AiurRun acc gaps), ¬Ix.Cert.AiurCompression.Bn254AiurEscape run
 -/
 #guard_msgs (whitespace := lax) in
 #check @Ix.Cert.AiurCompression.Consistency.bn254AiurCompression_consistent
@@ -333,7 +333,8 @@ info: 'Ix.Cert.AiurCompression.Consistency.bn254AiurCompression_consistent' depe
 info: Ix.Cert.AiurCompression.Consistency.bn254AiurCompression_singleLayer_consistent : ∃ sha256 manifest rootClaimsBytes
   finalCfg finalHeaders bp vk packedCodec stmtLow stmtHigh wrapSrc wrapEntries glSrc glEntries narrowSrc narrowEntries
   finalSrc finalEntries sem batchClaim claimsBindStmt ε acc gaps,
-  (∃ P Q, bp.e P Q ≠ 1) ∧ ¬Ix.Cert.AiurCompression.Bn254AiurEscape acc gaps
+  (∃ P Q, bp.e P Q ≠ 1) ∧
+    ∀ (run : Ix.Cert.AiurCompression.Bn254AiurRun acc gaps), ¬Ix.Cert.AiurCompression.Bn254AiurEscape run
 -/
 #guard_msgs (whitespace := lax) in
 #check @Ix.Cert.AiurCompression.Consistency.bn254AiurCompression_singleLayer_consistent
