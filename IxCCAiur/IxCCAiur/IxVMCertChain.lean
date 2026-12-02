@@ -845,9 +845,14 @@ private theorem unpack_checkInlineFuseDriverExcept_cc {skip : List String}
     h.1.1.1.1.1.1.1.2, h.1.1.1.1.1.1.2, h.1.1.1.1.1.2, h.1.1.1.1.2,
     h.1.1.1.2, h.1.1.2, h.1.2, h.2⟩
 
-private theorem contains_eq_false_of_all_not_startsWith {skip : List String} {pfx nm : String}
-    (hall : skip.all (fun s => !s.startsWith pfx) = true)
-    (hp : nm.startsWith pfx = true) : skip.contains nm = false := by
+/-- Boolean check for whether a symbol name is in the `"IxVMIO::"` module (reduces cleanly
+under `decide` in Lean 4.34+, matching `isProgQName`). -/
+def isIxVMIOQName (nm : String) : Bool :=
+  nm.toList.take 8 == "IxVMIO::".toList
+
+private theorem contains_eq_false_of_all_not_ixvmIO {skip : List String} {nm : String}
+    (hall : skip.all (fun s => !isIxVMIOQName s) = true)
+    (hp : isIxVMIOQName nm = true) : skip.contains nm = false := by
   cases hc : skip.contains nm with
   | false => rfl
   | true =>
@@ -931,46 +936,46 @@ theorem ixvmIOWorld_unfusedWorld {s : Generic.Source F} (fns : List Fn)
 whenever `skip` contains no `"IxVMIO::*"` symbol. -/
 theorem ixvmIOWorld_unfusedWorldExcept {skip : List String} {s : Generic.Source F} (fns : List Fn)
     (hlib : checkLibNoProgCallsExcept skip s = true)
-    (hskipIO : skip.all (fun nm => !nm.startsWith "IxVMIO::") = true)
+    (hskipIO : skip.all (fun nm => !isIxVMIOQName nm) = true)
     (hix : IxVMIOWorld s.world) :
     IxVMIOWorld (unfusedWorldExcept skip s.world fns) where
   bytes := witnessByteContracts_unfusedWorldExcept fns hlib hix.bytes
   u8_to_field := fun v h r h' ev =>
     hix.u8_to_field v h r h' (evalFn_unfusedWorldExcept_to_source hlib fns (by decide) ev)
   read_tail4 := worldHasFn_unfusedWorldExcept_nonProg s fns (by decide) (by decide)
-    (contains_eq_false_of_all_not_startsWith hskipIO (by decide)) hix.read_tail4
+    (contains_eq_false_of_all_not_ixvmIO hskipIO (by decide)) hix.read_tail4
   read_chunks4 := worldHasFn_unfusedWorldExcept_nonProg s fns (by decide) (by decide)
-    (contains_eq_false_of_all_not_startsWith hskipIO (by decide)) hix.read_chunks4
+    (contains_eq_false_of_all_not_ixvmIO hskipIO (by decide)) hix.read_chunks4
   read_chunks16 := worldHasFn_unfusedWorldExcept_nonProg s fns (by decide) (by decide)
-    (contains_eq_false_of_all_not_startsWith hskipIO (by decide)) hix.read_chunks16
+    (contains_eq_false_of_all_not_ixvmIO hskipIO (by decide)) hix.read_chunks16
   read_byte_stream := worldHasFn_unfusedWorldExcept_nonProg s fns (by decide) (by decide)
-    (contains_eq_false_of_all_not_startsWith hskipIO (by decide)) hix.read_byte_stream
+    (contains_eq_false_of_all_not_ixvmIO hskipIO (by decide)) hix.read_byte_stream
   read_stream := worldHasFn_unfusedWorldExcept_nonProg s fns (by decide) (by decide)
-    (contains_eq_false_of_all_not_startsWith hskipIO (by decide)) hix.read_stream
+    (contains_eq_false_of_all_not_ixvmIO hskipIO (by decide)) hix.read_stream
   read_claim := worldHasFn_unfusedWorldExcept_nonProg s fns (by decide) (by decide)
-    (contains_eq_false_of_all_not_startsWith hskipIO (by decide)) hix.read_claim
+    (contains_eq_false_of_all_not_ixvmIO hskipIO (by decide)) hix.read_claim
   read_info := worldHasFn_unfusedWorldExcept_nonProg s fns (by decide) (by decide)
-    (contains_eq_false_of_all_not_startsWith hskipIO (by decide)) hix.read_info
+    (contains_eq_false_of_all_not_ixvmIO hskipIO (by decide)) hix.read_info
   read_info_words := worldHasFn_unfusedWorldExcept_nonProg s fns (by decide) (by decide)
-    (contains_eq_false_of_all_not_startsWith hskipIO (by decide)) hix.read_info_words
+    (contains_eq_false_of_all_not_ixvmIO hskipIO (by decide)) hix.read_info_words
   read_tag := worldHasFn_unfusedWorldExcept_nonProg s fns (by decide) (by decide)
-    (contains_eq_false_of_all_not_startsWith hskipIO (by decide)) hix.read_tag
+    (contains_eq_false_of_all_not_ixvmIO hskipIO (by decide)) hix.read_tag
   read_tag_words := worldHasFn_unfusedWorldExcept_nonProg s fns (by decide) (by decide)
-    (contains_eq_false_of_all_not_startsWith hskipIO (by decide)) hix.read_tag_words
+    (contains_eq_false_of_all_not_ixvmIO hskipIO (by decide)) hix.read_tag_words
   stream_nil := worldHasFn_unfusedWorldExcept_nonProg s fns (by decide) (by decide)
-    (contains_eq_false_of_all_not_startsWith hskipIO (by decide)) hix.stream_nil
+    (contains_eq_false_of_all_not_ixvmIO hskipIO (by decide)) hix.stream_nil
   stream_cons := worldHasFn_unfusedWorldExcept_nonProg s fns (by decide) (by decide)
-    (contains_eq_false_of_all_not_startsWith hskipIO (by decide)) hix.stream_cons
+    (contains_eq_false_of_all_not_ixvmIO hskipIO (by decide)) hix.stream_cons
   stream_cons2 := worldHasFn_unfusedWorldExcept_nonProg s fns (by decide) (by decide)
-    (contains_eq_false_of_all_not_startsWith hskipIO (by decide)) hix.stream_cons2
+    (contains_eq_false_of_all_not_ixvmIO hskipIO (by decide)) hix.stream_cons2
   stream_cons4 := worldHasFn_unfusedWorldExcept_nonProg s fns (by decide) (by decide)
-    (contains_eq_false_of_all_not_startsWith hskipIO (by decide)) hix.stream_cons4
+    (contains_eq_false_of_all_not_ixvmIO hskipIO (by decide)) hix.stream_cons4
   stream_step := worldHasFn_unfusedWorldExcept_nonProg s fns (by decide) (by decide)
-    (contains_eq_false_of_all_not_startsWith hskipIO (by decide)) hix.stream_step
+    (contains_eq_false_of_all_not_ixvmIO hskipIO (by decide)) hix.stream_step
   address_to_stream := worldHasFn_unfusedWorldExcept_nonProg s fns (by decide) (by decide)
-    (contains_eq_false_of_all_not_startsWith hskipIO (by decide)) hix.address_to_stream
+    (contains_eq_false_of_all_not_ixvmIO hskipIO (by decide)) hix.address_to_stream
   stream_to_addr32 := worldHasFn_unfusedWorldExcept_nonProg s fns (by decide) (by decide)
-    (contains_eq_false_of_all_not_startsWith hskipIO (by decide)) hix.stream_to_addr32
+    (contains_eq_false_of_all_not_ixvmIO hskipIO (by decide)) hix.stream_to_addr32
 
 /-- Discharge `ParamsReadersWorld (unfusedWorld s.world fns) desc` directly from membership
 of the 6 generated reader functions in `fns` and `(fns.map (·.name)).Nodup`. -/
@@ -1122,7 +1127,7 @@ theorem paramsEntry_inlineFuse_except_big_bound_firChain (fc : FieldCompatible64
       isUnboundFnName (bindings.map Prod.fst) g.name → g ∈ lpRun.program.functions)
     (hKp : bigPlan.isEmpty = false → KernelPrimSpec.checkKernelPrimWorld sPruned = true)
     (hix : IxVMIOWorld sPruned.world)
-    (hskipIO : skip.all (fun nm => !nm.startsWith "IxVMIO::") = true)
+    (hskipIO : skip.all (fun nm => !isIxVMIOQName nm) = true)
     (hdrv : checkInlineFuseDriverExcept skip sPruned roots lpRun = true)
     (spec0 : U32WorldSpecBounded
       (unfusedWorldExcept skip sPruned.world lpRun.program.functions) u32D)
@@ -1384,6 +1389,8 @@ theorem ixvmInlineFuseClockBound_le_two_pow_55 {moduleProg : Aiur.Modules.Progra
             (compiled.circuit.inlined.maxExpandDepth + 1))) +
         (bindSlope + 1) * (8 * compiled.circuit.inlined.maxExpandDepth + 15 * u32D + 22) := by
     rw [Nat.mul_add 8, Nat.add_assoc, Nat.add_assoc, Nat.mul_add]
+    congr 2
+    omega
   rw [hexp]
   have hlinEq : (bindSlope + 1) *
       (8 * ((numRows * compiled.circuit.inlined.program.functions.length) *
@@ -1943,7 +1950,7 @@ theorem ixvmC_sound_inlineFuse_except (V : Type w) [Ix.Kernel.SetTheory V]
     (hKp : bigPlan.isEmpty = false →
       KernelPrimSpec.checkKernelPrimWorld prepared.environment.source = true)
     (hix : IxVMIOWorld prepared.environment.source.world)
-    (hskipIO : skip.all (fun nm => !nm.startsWith "IxVMIO::") = true)
+    (hskipIO : skip.all (fun nm => !isIxVMIOQName nm) = true)
     (hdrv : checkInlineFuseDriverExcept skip prepared.environment.source roots lpRun = true)
     {u32D bindSlope bindSlack ptrSlope ptrSlack : Nat}
     (spec0 : U32WorldSpecBounded
