@@ -357,8 +357,9 @@ end MonolithicExtraction
 /-- **Monolithic ROM Upgrade for `AcceptedAggrTree` (`monolithic_aggrTree_rom_sound`):**
 Conjoins the conditional single-oracle bound `(Q + M_verif) * εmax + c * N^2 / |D|` of
 `monolithic_multiNode_rom_sound` (under `hExtract`) with the 19-shape derivation invariant
-(`AggrNodeHolds sem rootStmt`) and the child-verification disjunct of
-`acceptedAggrTree_refines_derivation19`. `NodeForges` is not related to `t`. -/
+(`AggrNodeHolds sem rootStmt`) of `acceptedAggrTree_refines_derivation19`. `NodeForges` is not
+related to `t`; the probabilistic composition over the child proofs of `t` is
+`Ix.Cert.Aggr.Recursion.prob_tree_not_good_le` (`docs/recursion-soundness.md`). -/
 theorem monolithic_aggrTree_rom_sound
     {sem : _root_.Aggr.AggrSemantics _root_.Address _root_.Address Ix.DynamicLink.EvalAssumption
       _root_.Address Ix.Cert.MultiStark.K Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry}
@@ -396,13 +397,10 @@ theorem monolithic_aggrTree_rom_sound
     prob (fun b l' => ∃ k : Fin t.verificationCount, NodeForges b k l') (adv.bind verifyAll) [] ≤
       ((Q + M_verif : ℕ) : ℝ) * εmax +
         c * ((Q + M_verif : ℕ) : ℝ) ^ 2 / (Fintype.card D : ℝ) ∧
-    _root_.Aggr.AggrNodeHolds sem rootStmt ∧
-    (t.HasTreeCollision ∨
-      ∀ vp ∈ t.childProofs, ∃ proofBytes,
-        Ix.Cert.MultiStark.verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true) := by
-  obtain ⟨hDeriv, hChildOk⟩ := Ix.Cert.Aggr.acceptedAggrTree_refines_derivation19 t
+    _root_.Aggr.AggrNodeHolds sem rootStmt := by
   exact ⟨monolithic_multiNode_rom_sound hsound hε h0 hc0 hashBad hHashBad adv hadv verifyAll hver
-    NodeForges hExtract, _root_.Aggr.aggrDerivation19_invariant hDeriv, hChildOk⟩
+    NodeForges hExtract,
+    _root_.Aggr.aggrDerivation19_invariant (Ix.Cert.Aggr.acceptedAggrTree_refines_derivation19 t)⟩
 
 /-! ## 4. Concrete `GoldilocksExt3` + RFC 7693 `BLAKE2b-512` (`c = 3 / 2`) Classical 128-Bit ROM Instantiation -/
 
@@ -985,7 +983,9 @@ theorem monolithic_sponge_multiNode_rom_sound
 /-- **Monolithic Incremental-Sponge ROM Upgrade for `AcceptedAggrTree` (`c = 3 / 2`):**
 Composes `monolithic_sponge_multiNode_rom_sound` directly with 19-shape aggregation
 (`AcceptedAggrTree`), yielding log-interpreted `SpongeCommitted` extraction (`c = 3 / 2`)
-with zero `-log₂ M` penalty alongside `AggrNodeHolds sem rootStmt` and child verification! -/
+with zero `-log₂ M` penalty alongside `AggrNodeHolds sem rootStmt`. `NodeForges` is not related
+to `t`; the probabilistic composition over the child proofs of `t` is
+`Ix.Cert.Aggr.Recursion.prob_tree_not_good_le` (`docs/recursion-soundness.md`). -/
 theorem monolithic_sponge_aggrTree_rom_sound
     {sem : _root_.Aggr.AggrSemantics _root_.Address _root_.Address Ix.DynamicLink.EvalAssumption
       _root_.Address Ix.Cert.MultiStark.K Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry}
@@ -1025,13 +1025,10 @@ theorem monolithic_sponge_aggrTree_rom_sound
     prob (fun b l' => ∃ k : Fin t.verificationCount, NodeForges b k l') (adv.bind verifyAll) [] ≤
       ((Q + M_verif : ℕ) : ℝ) * εmax +
         3 * ((Q + M_verif : ℕ) : ℝ) ^ 2 / (2 * (Fintype.card D : ℝ)) ∧
-    _root_.Aggr.AggrNodeHolds sem rootStmt ∧
-    (t.HasTreeCollision ∨
-      ∀ vp ∈ t.childProofs, ∃ proofBytes,
-        Ix.Cert.MultiStark.verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true) := by
-  obtain ⟨hDeriv, hChildOk⟩ := Ix.Cert.Aggr.acceptedAggrTree_refines_derivation19 t
+    _root_.Aggr.AggrNodeHolds sem rootStmt := by
   exact ⟨monolithic_sponge_multiNode_rom_sound hrMax hsound hε h0 hM3 hM hread adv hadv verifyAll
-    hver NodeForges hExtract, _root_.Aggr.aggrDerivation19_invariant hDeriv, hChildOk⟩
+    hver NodeForges hExtract,
+    _root_.Aggr.aggrDerivation19_invariant (Ix.Cert.Aggr.acceptedAggrTree_refines_derivation19 t)⟩
 
 /-- **Direct `CertiFRI` STARK Instantiation (`monolithic_sponge_starkTensor_rom_sound`, `c = 3 / 2`):**
 Instantiates `monolithic_sponge_multiNode_rom_sound` DIRECTLY on `CertiFRI`'s concrete

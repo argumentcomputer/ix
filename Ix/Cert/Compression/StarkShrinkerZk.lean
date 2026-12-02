@@ -1263,10 +1263,7 @@ theorem starkShrinker_v6zk_sound_128
     _root_.Aggr.AggrNodeHolds sem rootStmt ∧
     stmt.vkDigest = cfg.pinnedVkDigest ∧
     (∀ i : Fin 8, GoldilocksF.ofNat (ZMod.val (outClaimDig i)) = stmt.claimDigest i) ∧
-    cfg.interiorAccumulatorsBlinded = true ∧
-    (t.HasTreeCollision ∨
-      ∀ vp ∈ t.childProofs, ∃ proofBytes,
-        Ix.Cert.MultiStark.verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true) := by
+    cfg.interiorAccumulatorsBlinded = true := by
   have hProbRaw := monolithic_multiNode_rom_sound (D := D) (c := 3 / 2)
     hsound hε h0 (by norm_num) hashBad hHashBad adv hadv verifyAll hver NodeForges hExtract
   have hDigest64 : cfg.digestBytes = 64 := hCfg.2.2.2.2.2.2.2.1
@@ -1285,12 +1282,12 @@ theorem starkShrinker_v6zk_sound_128
     rw [hCfg.2.2.2.2.2.2.1]
     exact goldilocksExt3_card_ge_two_pow_191
   have hFriSat := friVerifierCircuit_sound friBase friLayout hMerkleLen friPub wFri hFri
-  obtain ⟨hDeriv, hChildOk⟩ := Ix.Cert.Aggr.acceptedAggrTree_refines_derivation19 t
+  have hDeriv := Ix.Cert.Aggr.acceptedAggrTree_refines_derivation19 t
   exact ⟨hProb, hQuery, hSpan,
     zkShrinkerGuardrails_trace_height_ge hCfg,
     zkShrinkerGuardrails_constraintDegree_le_blowup hCfg,
     hExt, hFriSat, _root_.Aggr.aggrDerivation19_invariant hDeriv,
-    hBind.vkPinned, hBind.aggrBindsClaim, hBind.accumulatorsBlinded, hChildOk⟩
+    hBind.vkPinned, hBind.aggrBindsClaim, hBind.accumulatorsBlinded⟩
 
 /-- **Endpoint 1b Concrete `≤ 1 / 2^128` Probability Corollary (`starkShrinker_v6zk_concrete_prob_128`):**
 Under `Q + M_verif ≤ 2^127` and `((Q + M_verif : ℕ) : ℝ) * εmax ≤ (1 / 2) / 2^128` (ZERO

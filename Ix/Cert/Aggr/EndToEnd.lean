@@ -14,8 +14,6 @@ explicit `AcceptedAggrTree` witness tree down to:
   `Aiur.Modules.Prepared.depth_grouped_activated_heap_sound_goldilocks_observed`),
 - Recursive `MultiStark.recursionProgram` verification (`recursion_obs_refines_verifyBatch`),
   including every Shape `10` (`aggr_range_leaf`) shard verification,
-- the arithmetic `nodeProbs.sum ≤ M ε` (`tree_rom_error_bound`) for a caller-supplied list
-  `nodeProbs` that no hypothesis relates to an experiment or to FRI soundness,
 - Inductive 19-shape soundness (`Aggr.aggrDerivation19_checkEnv_sound`,
   `Aggr.aggrDerivation19_linked_checkEnv_sound`, `Aggr.aggrDerivation19_catalog_sound`,
   `Aggr.aggrDerivation19_dynamicLink_sound`, lifted here to `aggregated_root_catalog_sound` and
@@ -30,15 +28,15 @@ explicit `AcceptedAggrTree` witness tree down to:
   closed conditional-shard partition composition `ShardedComposedSpec` (`CircuitShardedComposed`).
 
 **Scope Honesty Note:** `aggregated_root_sound` is a **stage-isolated** composition theorem:
-`t : AcceptedAggrTree` and `nodeProbs` are passed as explicit witnesses alongside the extracted
+`t : AcceptedAggrTree` is passed as an explicit witness alongside the extracted
 `prepared.ObsFn ixAggrEntry` derivation; mechanical extraction of `AcceptedAggrTree` from
-`ObsFn ixAggrEntry` and linking `nodeProbs` to FRI soundness are not proved.
+`ObsFn ixAggrEntry` is not proved.
 
-The child-verification conjunct `t.HasTreeCollision ∨ ∀ vp ∈ t.childProofs, ∃ proofBytes,
-verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true` says that an accepting proof exists
-for each child, against the fixed hash BLAKE3. Accepting proofs of false statements exist for a
-fixed hash, so this conjunct does not imply any child statement. Turning a child the circuit
-accepted into a true child statement needs knowledge soundness and the recursion heuristic:
+The theorems here are deterministic: they say nothing about the child proofs the tree verifies.
+Against a fixed hash (BLAKE3) accepting proofs of false statements exist, so no deterministic
+statement about acceptance implies a child statement. Turning a child the circuit accepted into
+a true child statement, with an error bound summed over the tree's verifications, needs
+knowledge soundness and the recursion heuristic; that probabilistic composition is
 `Ix.Cert.Aggr.Recursion.prob_tree_not_good_le` (`docs/recursion-soundness.md`).
 
 Also includes five constructive negative controls verifying rejection of:
@@ -71,20 +69,18 @@ Given:
    deployed `MultiStark.aggregateProgram` at entry `MultiStark::ix_aggr`, satisfying sharded
    `MEMSEG = 16` interval balance, `Plan.inspectRow`, and Goldilocks field-level LogUp balance;
 2. A stage-isolated 19-shape aggregation proof tree `t : AcceptedAggrTree sem batchClaim rootStmt`
-   with `M = t.verificationCount` child verifications, and a list `nodeProbs` of `M` reals each
-   at most `ε` (not related to any experiment);
+   with `t.verificationCount` child verifications;
 
 Then:
 - Both deployed Aiur programs (`MultiStark.recursionProgram` and `MultiStark.aggregateProgram`)
   satisfy their kernel-checked AST pins;
 - The outer trace yields an observed `MultiStark::ix_aggr` derivation whose calls are carried
-  by `compiled.traceROM rom`;
-- `nodeProbs.sum ≤ (t.verificationCount : ℝ) * ε` (arithmetic on the supplied list);
+  by `compiled.traceROM rom`; and
 - The root statement satisfies `AggrNodeHolds sem rootStmt` (via `AggrDerivation19` across
-  all 19 shapes `0..18`); and
-- EITHER some recursive child verification hashed a concrete BLAKE3 collision (`t.HasTreeCollision`),
-  OR for every child of `t` some proof bytes are accepted by `Ix.Cert.MultiStark.verifyBatchBytes`
-  (an existence statement against BLAKE3, which does not imply the child's statement). -/
+  all 19 shapes `0..18`).
+
+The probabilistic composition over the child proofs of `t` is
+`Ix.Cert.Aggr.Recursion.prob_tree_not_good_le` (`docs/recursion-soundness.md`). -/
 theorem aggregated_root_sound
     -- Outer `MultiStark.aggregateProgram` trace extraction
     (prepared : Aiur.Modules.Prepared MultiStark.aggregateProgram)
@@ -136,15 +132,12 @@ theorem aggregated_root_sound
     (arguments : Aiur.DecodesValues compiled.specialized.program.enums wires
       (Aiur.entryValues [digest8SourceValue allowedDig, digest8SourceValue outClaimDig]))
     (decoded : output.decode compiled.specialized.program.enums = some result)
-    -- Stage-isolated 19-shape recursive aggregation tree & ROM error union bound
+    -- Stage-isolated 19-shape recursive aggregation tree
     {sem : AggrSemantics Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
     {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
       (Address → Prop) → (EvalAssumption → Prop) → Prop}
     {rootStmt : AggrNodeStmt Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
-    (t : AcceptedAggrTree sem batchClaim rootStmt)
-    (nodeProbs : List ℝ) {ε : ℝ}
-    (hLenProbs : nodeProbs.length = t.verificationCount)
-    (hNodeBound : ∀ p ∈ nodeProbs, p ≤ ε) :
+    (t : AcceptedAggrTree sem batchClaim rootStmt) :
     RecursionVerifierAstPinned MultiStark.recursionProgram = true ∧
     AggregateProgramAstPinned MultiStark.aggregateProgram = true ∧
     (∃ value heap calls,
@@ -152,20 +145,12 @@ theorem aggregated_root_sound
         [digest8SourceValue allowedDig, digest8SourceValue outClaimDig] value heap calls ∧
       Aiur.Represents (compiled.traceROM rom) heap value result ∧
       Aiur.Generic.SourceSemantics.CallsInROM (compiled.traceROM rom) calls) ∧
-    nodeProbs.sum ≤ (t.verificationCount : ℝ) * ε ∧
-    AggrNodeHolds sem rootStmt ∧
-    (t.HasTreeCollision ∨
-      ∀ vp ∈ t.childProofs, ∃ proofBytes,
-        verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true) := by
+    AggrNodeHolds sem rootStmt := by
   have hObs := prepared_obs_of_extracted_trace prepared compiled physical certified bits plan
     activated selected ivlsOf hdisj hrom_lt hmemseg signed rooted outside rows hrows_len
     inspected hctx hinsp hdem_lt provWeight hbal arguments decoded
-  obtain ⟨hDeriv, hChildOk⟩ := acceptedAggrTree_refines_derivation19 t
-  have hErr : nodeProbs.sum ≤ (t.verificationCount : ℝ) * ε := by
-    rw [← hLenProbs]
-    exact tree_rom_error_bound nodeProbs hNodeBound
-  exact ⟨recursionProgram_ast_pinned, aggregateProgram_ast_pinned, hObs, hErr,
-    aggrDerivation19_invariant hDeriv, hChildOk⟩
+  exact ⟨recursionProgram_ast_pinned, aggregateProgram_ast_pinned, hObs,
+    aggrDerivation19_invariant (acceptedAggrTree_refines_derivation19 t)⟩
 
 /-- **Lowered-AIR Aggregated Root Soundness (`aggregated_root_sound_of_lowered`):**
 Rewires `aggregated_root_sound` to consume `Aiur.MultiStarkBridge.LoweredSystemSatisfied`
@@ -222,15 +207,12 @@ theorem aggregated_root_sound_of_lowered
       (Aiur.Tiling.Grouped.allChips plan) callableId root (2 ^ 63) = true)
     (hctxEmpty : (Aiur.Optimized.Depth.system cfg physical.system).checkContext
       (Erasure.rawROM ⟨[]⟩) root = .ok ())
-    -- Stage-isolated 19-shape recursive aggregation tree & ROM error union bound
+    -- Stage-isolated 19-shape recursive aggregation tree
     {sem : AggrSemantics Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
     {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
       (Address → Prop) → (EvalAssumption → Prop) → Prop}
     {rootStmt : AggrNodeStmt Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
-    (t : AcceptedAggrTree sem batchClaim rootStmt)
-    (nodeProbs : List ℝ) {ε : ℝ}
-    (hLenProbs : nodeProbs.length = t.verificationCount)
-    (hNodeBound : ∀ p ∈ nodeProbs, p ≤ ε) :
+    (t : AcceptedAggrTree sem batchClaim rootStmt) :
     let rom := Aiur.MultiStarkBridge.extractWidthROM romWidths romLayout
       (Aiur.MultiStarkBridge.romTracesOf callableId plan fixedMaps logBlowup traces)
     RecursionVerifierAstPinned MultiStark.recursionProgram = true ∧
@@ -241,21 +223,13 @@ theorem aggregated_root_sound_of_lowered
         [digest8SourceValue allowedDig, digest8SourceValue outClaimDig] value heap calls ∧
       Aiur.Represents (compiled.traceROM rom) heap value result ∧
       Aiur.Generic.SourceSemantics.CallsInROM (compiled.traceROM rom) calls) ∧
-    nodeProbs.sum ≤ (t.verificationCount : ℝ) * ε ∧
-    AggrNodeHolds sem rootStmt ∧
-    (t.HasTreeCollision ∨
-      ∀ vp ∈ t.childProofs, ∃ proofBytes,
-        verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true) := by
+    AggrNodeHolds sem rootStmt := by
   obtain ⟨hRomValid, hObs⟩ := lowerFullSystem_checkDepthPlan_obs_segmented_goldilocks
     prepared compiled physical plan certOK selected signed rooted outside arguments decoded
     callableId idOk names fixedMaps romWidths hndRom logBlowup extDegree romLayout ivlsOf hdisj
     traces hsat hrowsBound hbudget hromCnt hromWidths hmemWidth hshaped hctxEmpty
-  obtain ⟨hDeriv, hChildOk⟩ := acceptedAggrTree_refines_derivation19 t
-  have hErr : nodeProbs.sum ≤ (t.verificationCount : ℝ) * ε := by
-    rw [← hLenProbs]
-    exact tree_rom_error_bound nodeProbs hNodeBound
-  exact ⟨recursionProgram_ast_pinned, aggregateProgram_ast_pinned, hRomValid, hObs, hErr,
-    aggrDerivation19_invariant hDeriv, hChildOk⟩
+  exact ⟨recursionProgram_ast_pinned, aggregateProgram_ast_pinned, hRomValid, hObs,
+    aggrDerivation19_invariant (acceptedAggrTree_refines_derivation19 t)⟩
 
 /-- **CertiFRI STARK → Aggregated Root Soundness (`aggregated_root_sound_of_certifri`):**
 Composes `loweredSystemSatisfied_of_certifri_stark` directly with `aggregated_root_sound_of_lowered`,
@@ -341,10 +315,7 @@ theorem aggregated_root_sound_of_certifri
     {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
       (Address → Prop) → (EvalAssumption → Prop) → Prop}
     {rootStmt : AggrNodeStmt Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
-    (t : AcceptedAggrTree sem batchClaim rootStmt)
-    (nodeProbs : List ℝ) {ε : ℝ}
-    (hLenProbs : nodeProbs.length = t.verificationCount)
-    (hNodeBound : ∀ p ∈ nodeProbs, p ≤ ε) :
+    (t : AcceptedAggrTree sem batchClaim rootStmt) :
     let rom := Aiur.MultiStarkBridge.extractWidthROM romWidths romLayout
       (Aiur.MultiStarkBridge.romTracesOf callableId plan fixedMaps logBlowup traces)
     RecursionVerifierAstPinned MultiStark.recursionProgram = true ∧
@@ -355,11 +326,7 @@ theorem aggregated_root_sound_of_certifri
         [digest8SourceValue allowedDig, digest8SourceValue outClaimDig] value heap calls ∧
       Aiur.Represents (compiled.traceROM rom) heap value result ∧
       Aiur.Generic.SourceSemantics.CallsInROM (compiled.traceROM rom) calls) ∧
-    nodeProbs.sum ≤ (t.verificationCount : ℝ) * ε ∧
-    AggrNodeHolds sem rootStmt ∧
-    (t.HasTreeCollision ∨
-      ∀ vp ∈ t.childProofs, ∃ proofBytes,
-        verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true) := by
+    AggrNodeHolds sem rootStmt := by
   have hsat := loweredSystemSatisfied_of_certifri_stark M ofBase embed hι h2ne callableId plan
     fixedMaps romWidths logBlowup true extDegree romLayout root
     (Aiur.MultiStarkBridge.memsegPreambleLedger romWidths ivlsOf)
@@ -368,7 +335,7 @@ theorem aggregated_root_sound_of_certifri
   exact aggregated_root_sound_of_lowered prepared compiled physical plan certOK selected
     allowedDig outClaimDig signed rooted outside arguments decoded callableId idOk names
     fixedMaps romWidths hndRom logBlowup extDegree romLayout ivlsOf hdisj traces hsat
-    hrowsBound hbudget hromCnt hromWidths hmemWidth hshaped hctxEmpty t nodeProbs hLenProbs hNodeBound
+    hrowsBound hbudget hromCnt hromWidths hmemWidth hshaped hctxEmpty t
 
 /-! ## 2. Specialized Corollaries: `CheckEnv`, `LinkedCheckEnv`, Zero-Axiom `SetTheory` Model, `Catalog`, `DynamicLink` -/
 
@@ -376,9 +343,8 @@ theorem aggregated_root_sound_of_certifri
 For any accepted 19-shape aggregation tree whose root is an assumption-free, eval-free,
 unlinked, binding-discharged `CheckEnv` (`validator ∈ {3, 5}`, `A = ∅`, `EvalA = ∅`, `Linked = ∅`,
 explicit axioms `Ax`):
-1. every subject `x ∈ S` satisfies `Valid mode.bindingOf Ax x`,
-2. **zero** Shape 18 Mode 3a external dynamic-circuit discharges occurred (`t.dynamicLinkDischarges = 0`), and
-3. either a concrete BLAKE3 collision occurred or every recursive child proof passed `verifyBatchBytes = true`! -/
+1. every subject `x ∈ S` satisfies `Valid mode.bindingOf Ax x`, and
+2. **zero** Shape 18 Mode 3a external dynamic-circuit discharges occurred (`t.dynamicLinkDischarges = 0`). -/
 theorem aggregated_root_checkEnv_sound
     {sem : AggrSemantics Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
     {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
@@ -392,15 +358,11 @@ theorem aggregated_root_checkEnv_sound
     (t : AcceptedAggrTree sem batchClaim
       (.checkEnv mode S (fun _ => False) Ax (fun _ => False) (fun _ => False))) :
     (∀ x, S x → Valid mode.bindingOf Ax x) ∧
-    t.dynamicLinkDischarges = 0 ∧
-    (t.HasTreeCollision ∨
-      ∀ vp ∈ t.childProofs, ∃ proofBytes,
-        verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true) := by
+    t.dynamicLinkDischarges = 0 := by
   have hUnl : mode.isLinked = false := by
     cases mode <;> simp [ValidatorMode.isBindingDischarged, ValidatorMode.isLinked] at hDis ⊢
-  obtain ⟨hDeriv, hChildOk⟩ := acceptedAggrTree_refines_derivation19 t
-  exact ⟨aggrDerivation19_checkEnv_sound hWf hStep hDis hDeriv,
-    acceptedAggrTree_unlinked_zero_dynamicLinkDischarges hUnl t, hChildOk⟩
+  exact ⟨aggrDerivation19_checkEnv_sound hWf hStep hDis (acceptedAggrTree_refines_derivation19 t),
+    acceptedAggrTree_unlinked_zero_dynamicLinkDischarges hUnl t⟩
 
 /-- **Mode 3a Linked `CheckEnv` Root Soundness (`aggregated_root_linked_checkEnv_sound`):**
 For an accepted 19-shape aggregation tree closing to validator `12` (`.linked b`) with `A = ∅`,
@@ -418,12 +380,8 @@ theorem aggregated_root_linked_checkEnv_sound
     {b : Address} {S Ax : Address → Prop} {Linked : LinkedCircuitEntry → Prop}
     (t : AcceptedAggrTree sem batchClaim
       (.checkEnv (.linked b) S (fun _ => False) Ax (fun _ => False) Linked)) :
-    (∀ x, S x → Valid b Ax Linked x) ∧
-    (t.HasTreeCollision ∨
-      ∀ vp ∈ t.childProofs, ∃ proofBytes,
-        verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true) := by
-  obtain ⟨hDeriv, hChildOk⟩ := acceptedAggrTree_refines_derivation19 t
-  exact ⟨aggrDerivation19_linked_checkEnv_sound hWf hStep hDeriv, hChildOk⟩
+    ∀ x, S x → Valid b Ax Linked x :=
+  aggrDerivation19_linked_checkEnv_sound hWf hStep (acceptedAggrTree_refines_derivation19 t)
 
 /-- **Conjunction of Accepted Tree Invariants and Single-Run `ComposedSpec` Model
 (`aggregated_root_checkEnv_no_axioms_model`):**
@@ -462,17 +420,13 @@ theorem aggregated_root_checkEnv_no_axioms_model (W : Type u) [Ix.Kernel.SetTheo
     (∀ x y, S x → sem.Dep x y → S y) ∧
     (∀ x, S x ↔ x ∈ seeds) ∧
     t.dynamicLinkDischarges = 0 ∧
-    (t.HasTreeCollision ∨
-      ∀ vp ∈ t.childProofs, ∃ proofBytes,
-        verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true) ∧
     (V.HashedCollision (bytesA :: bytesB :: committedFootprint) (callsA ++ callsB) ∨
       ComposedWith.{u} (fun tRole R _ => SeedsNotFalse callsA tRole R seeds) callsB b) := by
-  obtain ⟨hDeriv, hChildOk⟩ := acceptedAggrTree_refines_derivation19 t
-  obtain ⟨hChk, hCl, _⟩ := aggrDerivation19_invariant hDeriv
+  obtain ⟨hChk, hCl, _⟩ := aggrDerivation19_invariant (acceptedAggrTree_refines_derivation19 t)
   have hMod := composedModelConclusion_of_composedSpec hComp hdeB hdB hdeA hdA hsc hctx hba hseeds
   exact ⟨hChk trivial, fun x y hx hDep => (hCl x y hx hDep).elim id False.elim,
     hS, acceptedAggrTree_unlinked_zero_dynamicLinkDischarges rfl t,
-    hChildOk, composedModelConclusion_no_false W hMod⟩
+    composedModelConclusion_no_false W hMod⟩
 
 /-- **Sharded Aggregated Root Set-Theoretic Model & No-`False` Theorem
 (`aggregated_root_sharded_checkEnv_no_axioms_model`):**
@@ -484,11 +438,8 @@ by `ShardedComposedSpec` (discharged unconditionally at the circuit level by
 `IxVM.Refinement.Endpoint.circuitShardedComposed`):
 1. Every root subject `x ∈ S` satisfies `sem.Checked` and `S` is `sem.Dep`-closed;
 2. `S` coincides with the union `ShardClaimEntry.allSeeds entries` across all shards;
-3. **Zero** Shape 18 Mode 3a external dynamic-circuit discharges occurred (`t.dynamicLinkDischarges = 0`);
-4. Either a child verification in `t` (including every Shape `10` range-leaf shard verification)
-   hashed a concrete BLAKE3 collision, or every child proof in `t.childProofs` passes
-   `verifyBatchBytes = true`; AND
-5. Either the shard runs and binding run exhibited a BLAKE3 collision, OR the binding table `tRole`
+3. **Zero** Shape 18 Mode 3a external dynamic-circuit discharges occurred (`t.dynamicLinkDischarges = 0`); AND
+4. Either the shard runs and binding run exhibited a BLAKE3 collision, OR the binding table `tRole`
    admits and validates on all 77 groups and the union of all shards' claimed environments satisfies
    BOTH `ConsistentReadOver` (has an `Ix.Kernel.Model W` in every `SetTheory W`) AND
    `SeedsNotFalse` (no claimed constant across any shard has type `False`)! -/
@@ -514,9 +465,6 @@ theorem aggregated_root_sharded_checkEnv_no_axioms_model (W : Type u) [Ix.Kernel
     (∀ x y, S x → sem.Dep x y → S y) ∧
     (∀ x, S x ↔ x ∈ ShardClaimEntry.allSeeds entries) ∧
     t.dynamicLinkDischarges = 0 ∧
-    (t.HasTreeCollision ∨
-      ∀ vp ∈ t.childProofs, ∃ proofBytes,
-        verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true) ∧
     (V.HashedCollision (ShardClaimEntry.allBytes entries ++ bytesB :: committedFootprint)
         (shardCalls.flatten ++ callsB) ∨
       ComposedWith.{u}
@@ -525,11 +473,10 @@ theorem aggregated_root_sharded_checkEnv_no_axioms_model (W : Type u) [Ix.Kernel
             (ShardClaimEntry.allSeeds entries) ∧
           SeedsNotFalse shardCalls.flatten tRole R (ShardClaimEntry.allSeeds entries))
         callsB b) := by
-  obtain ⟨hDeriv, hChildOk⟩ := acceptedAggrTree_refines_derivation19 t
-  obtain ⟨hChk, hCl, _⟩ := aggrDerivation19_invariant hDeriv
+  obtain ⟨hChk, hCl, _⟩ := aggrDerivation19_invariant (acceptedAggrTree_refines_derivation19 t)
   have hMod := shardedModelConclusion_of_shardedComposedSpec hComp hdeB hdB hPart hNoBlk
   refine ⟨hChk trivial, fun x y hx hDep => (hCl x y hx hDep).elim id False.elim,
-    hS, acceptedAggrTree_unlinked_zero_dynamicLinkDischarges rfl t, hChildOk, ?_⟩
+    hS, acceptedAggrTree_unlinked_zero_dynamicLinkDischarges rfl t, ?_⟩
   rcases hMod with hCol | hOk
   · exact Or.inl hCol
   · exact Or.inr (ComposedWith.imp
@@ -563,21 +510,17 @@ theorem aggregated_root_sharded_checkEnv_seeds_inhabited
     (∀ x y, S x → sem.Dep x y → S y) ∧
     (∀ x, S x ↔ x ∈ ShardClaimEntry.allSeeds entries) ∧
     t.dynamicLinkDischarges = 0 ∧
-    (t.HasTreeCollision ∨
-      ∀ vp ∈ t.childProofs, ∃ proofBytes,
-        verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true) ∧
     (V.HashedCollision (ShardClaimEntry.allBytes entries ++ bytesB :: committedFootprint)
         (shardCalls.flatten ++ callsB) ∨
       ComposedWith.{u}
         (fun tRole R _ =>
           SeedsInhabited.{u} shardCalls.flatten tRole R (ShardClaimEntry.allSeeds entries))
         callsB b) := by
-  obtain ⟨hDeriv, hChildOk⟩ := acceptedAggrTree_refines_derivation19 t
-  obtain ⟨hChk, hCl, _⟩ := aggrDerivation19_invariant hDeriv
+  obtain ⟨hChk, hCl, _⟩ := aggrDerivation19_invariant (acceptedAggrTree_refines_derivation19 t)
   have hMod := shardedModelConclusion_of_shardedComposedSpec hComp hdeB hdB hPart hNoBlk
   exact ⟨hChk trivial, fun x y hx hDep => (hCl x y hx hDep).elim id False.elim,
     hS, acceptedAggrTree_unlinked_zero_dynamicLinkDischarges rfl t,
-    hChildOk, shardedModelConclusion_seeds_inhabited hMod⟩
+    shardedModelConclusion_seeds_inhabited hMod⟩
 
 /-- **`Catalog` Root Soundness (`aggregated_root_catalog_sound`, Shape `16`):**
 Every member `(b, S, Ax)` of an accepted `Catalog` root satisfies `Valid b Ax x` for all
@@ -592,12 +535,8 @@ theorem aggregated_root_catalog_sound
       (∀ y, sem.Dep x y → Valid b Ax y) → Valid b Ax x)
     {members : (Address × (Address → Prop) × (Address → Prop)) → Prop}
     (t : AcceptedAggrTree sem batchClaim (.catalogStmt members)) :
-    (∀ b S Ax, members (b, S, Ax) → ∀ x, S x → Valid b Ax x) ∧
-    (t.HasTreeCollision ∨
-      ∀ vp ∈ t.childProofs, ∃ proofBytes,
-        verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true) := by
-  obtain ⟨hDeriv, hChildOk⟩ := acceptedAggrTree_refines_derivation19 t
-  exact ⟨aggrDerivation19_catalog_sound hWf hStep hDeriv, hChildOk⟩
+    ∀ b S Ax, members (b, S, Ax) → ∀ x, S x → Valid b Ax x :=
+  aggrDerivation19_catalog_sound hWf hStep (acceptedAggrTree_refines_derivation19 t)
 
 /-- **Tier 1 `DynamicLink` Root Soundness & Reification (`aggregated_root_dynamicLink_sound`, Shape `17`):**
 For an accepted Shape 17 `DynamicLinkStatement` root whose `DynamicLinkValid` certifies external
@@ -615,13 +554,10 @@ theorem aggregated_root_dynamicLink_sound
     (hEnc : encode x y = s.expectedMultiStarkClaim)
     (hBridge : EvalSound accepts s.circuit.vkDigest s.circuit.entryIdx encode R)
     (t : AcceptedAggrTree sem batchClaim (.dynamicLinkStmt s)) :
-    R x y ∧
-    (t.HasTreeCollision ∨
-      ∀ vp ∈ t.childProofs, ∃ proofBytes,
-        verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true) := by
-  obtain ⟨hDeriv, hChildOk⟩ := acceptedAggrTree_refines_derivation19 t
-  have hDL : sem.DynamicLinkValid s := aggrDerivation19_dynamicLink_sound hDeriv
-  exact ⟨reify_accepted_eval_trace (hDLTrace hDL) hEnc hBridge, hChildOk⟩
+    R x y :=
+  reify_accepted_eval_trace
+    (hDLTrace (aggrDerivation19_dynamicLink_sound (acceptedAggrTree_refines_derivation19 t)))
+    hEnc hBridge
 
 /-! ## 3. Constructive Negative Controls (Shape 17 Envelope, `A7` Axioms, Shape 18 Mode 2 & Mode 3a) -/
 

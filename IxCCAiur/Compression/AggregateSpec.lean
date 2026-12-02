@@ -3868,17 +3868,14 @@ theorem verifyAggregateRoot_to_acceptedAggrTree
         Ix.Cert.Aggr.SecurityEnvelopeOk extSys.params ∧
         _root_.Address.blake3Pure (liftChild hC).vkBytes = stmtDL.circuit.vkDigest }) :
     AggregateRootAccepted allowedDigest outClaimDigest t ∧
-    ∃ tree : Ix.Cert.Aggr.AcceptedAggrTree sem batchClaim rootStmt,
-      _root_.Aggr.AggrDerivation19 sem batchClaim rootStmt ∧
-      _root_.Aggr.AggrNodeHolds sem rootStmt ∧
-      (tree.HasTreeCollision ∨
-        ∀ vp ∈ tree.childProofs, ∃ proofBytes,
-          Ix.Cert.MultiStark.verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true) := by
+    Nonempty (Ix.Cert.Aggr.AcceptedAggrTree sem batchClaim rootStmt) ∧
+    _root_.Aggr.AggrDerivation19 sem batchClaim rootStmt ∧
+    _root_.Aggr.AggrNodeHolds sem rootStmt := by
   have hacc := verifyAggregateRoot_sound allowedDigest hok
   let ptree := build hacc
   let atree := ptree.toAcceptedAggrTree liftChild liftRangeShard liftDynLink
-  obtain ⟨hDeriv, hChildOk⟩ := Ix.Cert.Aggr.acceptedAggrTree_refines_derivation19 atree
-  exact ⟨hacc, atree, hDeriv, _root_.Aggr.aggrDerivation19_invariant hDeriv, hChildOk⟩
+  have hDeriv := Ix.Cert.Aggr.acceptedAggrTree_refines_derivation19 atree
+  exact ⟨hacc, ⟨atree⟩, hDeriv, _root_.Aggr.aggrDerivation19_invariant hDeriv⟩
 
 /-! ## Section 4: Part 2 Headline — Concrete `AggrSemantics` from `ConditionalShards.lean` + `circuitComposed` + `MultiStarkBridge` → `Ix.Kernel.Model W` -/
 
@@ -4189,8 +4186,7 @@ a finite closed DAG partition `shardRuns` of conditional shard runs via
 Concludes for EVERY set theory `W : Type u` with `[Ix.Kernel.SetTheory W]`:
 1. Zero Shape 18 Mode 3a external dynamic-circuit discharges occurred (`t.dynamicLinkDischarges = 0`);
 2. Every subject `x ∈ S` satisfies `sem.Checked` and `S` is `sem.Dep`-closed;
-3. Every child proof in `t` refines cleanly (no collision ⇒ every child passes `verifyBatchBytes = true`);
-4. EITHER a concrete BLAKE3 collision occurred across the shard + binding runs, OR the binding
+3. EITHER a concrete BLAKE3 collision occurred across the shard + binding runs, OR the binding
    table admits and validates on all 77 groups and there exists a consistent kernel environment
    `env` extending `envT` covering EVERY constant in `S` together with an ACTUAL
    **`Nonempty (Ix.Kernel.Model W (claimedEnv env))`**, **`SeedsNotFalse`**, and **`SeedsInhabited`**! -/
@@ -4228,9 +4224,6 @@ theorem acceptedAggrTree_sharded_yields_kernel_model (W : Type u) [Ix.Kernel.Set
         (∀ x, S x → sem.Checked mode.bindingOf (fun _ => False) (fun _ => False) (fun _ => False) x) ∧
         (∀ x y, S x → sem.Dep x y → S y) ∧
         t.dynamicLinkDischarges = 0 ∧
-        (t.HasTreeCollision ∨
-          ∀ vp ∈ t.childProofs, ∃ proofBytes,
-            Ix.Cert.MultiStark.verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true) ∧
         (V.HashedCollision (ShardClaimEntry.allBytes entries ++ bytesB :: committedFootprint)
             (shardCalls.flatten ++ callsB) ∨
           ComposedWith.{u}
@@ -4249,8 +4242,7 @@ theorem acceptedAggrTree_sharded_yields_kernel_model (W : Type u) [Ix.Kernel.Set
     cases mode <;> simp [_root_.Aggr.ValidatorMode.isBindingDischarged, _root_.Aggr.ValidatorMode.isLinked] at hDis ⊢
   have hBindCond : mode.bindingCond sem.BindingValid := by
     cases mode <;> simp [_root_.Aggr.ValidatorMode.isBindingDischarged, _root_.Aggr.ValidatorMode.bindingCond] at hDis ⊢
-  obtain ⟨hDeriv, hChildOk⟩ := acceptedAggrTree_refines_derivation19 t
-  obtain ⟨hChk, hCl, _⟩ := _root_.Aggr.aggrDerivation19_invariant hDeriv
+  obtain ⟨hChk, hCl, _⟩ := _root_.Aggr.aggrDerivation19_invariant (acceptedAggrTree_refines_derivation19 t)
   obtain ⟨vB, hB, callsB, hObsB, hCarB, hShards⟩ :=
     circuitShardedComposed.{u} runB.compiled runB.physical runB.certified runB.bits runB.plan
       runB.activated runB.valid runB.small dB runB.signed runB.rooted runB.outside runB.bound
@@ -4258,7 +4250,7 @@ theorem acceptedAggrTree_sharded_yields_kernel_model (W : Type u) [Ix.Kernel.Set
   obtain ⟨shardCalls, hCarShards, hSpec⟩ := hShards shardRuns hSumRom
   refine ⟨callsB, shardCalls, ⟨vB, hB, hObsB, hCarB⟩, hCarShards, fun hNoBlk => ?_⟩
   refine ⟨hChk hBindCond, fun x y hx hDep => (hCl x y hx hDep).elim id False.elim,
-    acceptedAggrTree_unlinked_zero_dynamicLinkDischarges hUnl t, hChildOk, ?_⟩
+    acceptedAggrTree_unlinked_zero_dynamicLinkDischarges hUnl t, ?_⟩
   have hMod := shardedModelConclusion_of_shardedComposedSpec hSpec hdeB hdB hPart hNoBlk
   rcases shardedKernelModel_of_shardedModelConclusion hMod with hCol | hOk
   · exact Or.inl hCol
@@ -4677,9 +4669,8 @@ Whenever every user axiom `a ∈ Ax` satisfies `AxHolds b₀ a` and every commit
 1. Every subject `x ∈ S` satisfies `x ∈ seeds → ShardedKernelModel.{u}` — yielding an ACTUAL
    `Nonempty (Ix.Kernel.Model W (claimedEnv env))` (for every `[Ix.Kernel.SetTheory W]`),
    `SeedsNotFalse`, and `SeedsInhabited` (barring a BLAKE3 collision)!
-2. `S` is `Dep`-closed (`∀ x y, S x → Dep x y → S y`);
-3. Every child proof in `t` refines cleanly (`t.HasTreeCollision ∨ ∀ vp ∈ t.childProofs, ∃ proofBytes, verifyBatchBytes ... = true`); AND
-4. Every linked circuit `l ∈ Linked` is backed by an explicit `EvalAbiAllowlistEntry` (`TypedEvalAbiCert`). -/
+2. `S` is `Dep`-closed (`∀ x y, S x → Dep x y → S y`); AND
+3. Every linked circuit `l ∈ Linked` is backed by an explicit `EvalAbiAllowlistEntry` (`TypedEvalAbiCert`). -/
 theorem acceptedAggrTree_linked_evalAbi_sound (W : Type u) [Ix.Kernel.SetTheory W]
     {allCalls callsB : List (Aiur.Generic.SourceSemantics.Call IxVM.F)}
     {shardBytes : List ByteArray} {bytesB : ByteArray}
@@ -4739,12 +4730,8 @@ theorem acceptedAggrTree_linked_evalAbi_sound (W : Type u) [Ix.Kernel.SetTheory 
             SeedsInhabited.{u} allCalls tRole R seeds)
           callsB b₀) ∧
     (∀ x y, S x → Dep x y → S y) ∧
-    (∀ l, Linked l → Nonempty (EvalAbiAllowlistEntry DynamicLinkValid EvalHolds b₀ l)) ∧
-    (t.HasTreeCollision ∨
-      ∀ vp ∈ t.childProofs, ∃ proofBytes,
-        Ix.Cert.MultiStark.verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true) := by
-  obtain ⟨hDeriv, hChildOk⟩ := acceptedAggrTree_refines_derivation19 t
-  obtain ⟨hChk, hCl, _⟩ := _root_.Aggr.aggrDerivation19_invariant hDeriv
+    (∀ l, Linked l → Nonempty (EvalAbiAllowlistEntry DynamicLinkValid EvalHolds b₀ l)) := by
+  obtain ⟨hChk, hCl, _⟩ := _root_.Aggr.aggrDerivation19_invariant (acceptedAggrTree_refines_derivation19 t)
   have hBindCond : mode.bindingCond (fun b => b = b₀) := by
     rcases hLinkedMode with rfl | rfl
     · exact trivial
@@ -4758,7 +4745,7 @@ theorem acceptedAggrTree_linked_evalAbi_sound (W : Type u) [Ix.Kernel.SetTheory 
     rw [hBindOf] at hc
     exact hc hAx (fun _ h => h.elim) hAllow hxs
   refine ⟨?_, fun x y hx hDep => (hCl x y hx hDep).elim id False.elim,
-    fun l hl => allowlist.certOf (hAllow l hl), hChildOk⟩
+    fun l hl => allowlist.certOf (hAllow l hl)⟩
   intro x hx hxs
   rcases hModel x hx hxs with hCol | hOk
   · exact Or.inl hCol
@@ -5267,9 +5254,6 @@ theorem loweredSystem_compressionCert_aggregate_to_kernel_model (W : Type u) [Ix
         (∀ x, S x → sem.Checked mode.bindingOf (fun _ => False) (fun _ => False) (fun _ => False) x) ∧
         (∀ x y, S x → sem.Dep x y → S y) ∧
         t.dynamicLinkDischarges = 0 ∧
-        (t.HasTreeCollision ∨
-          ∀ vp ∈ t.childProofs, ∃ proofBytes,
-            Ix.Cert.MultiStark.verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true) ∧
         (V.HashedCollision (ShardClaimEntry.allBytes entries ++ bytesB :: committedFootprint)
             (shardCalls.flatten ++ callsB) ∨
           ComposedWith.{u}
@@ -5423,10 +5407,7 @@ theorem loweredSystem_compressionCert_linked_aggregate_to_kernel_model (W : Type
             SeedsInhabited.{u} allCalls tRole R seeds)
           callsB b₀) ∧
     (∀ x y, S x → Dep x y → S y) ∧
-    (∀ l, Linked l → Nonempty (EvalAbiAllowlistEntry DynamicLinkValid EvalHolds b₀ l)) ∧
-    (t.HasTreeCollision ∨
-      ∀ vp ∈ t.childProofs, ∃ proofBytes,
-        Ix.Cert.MultiStark.verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true)) :=
+    (∀ l, Linked l → Nonempty (EvalAbiAllowlistEntry DynamicLinkValid EvalHolds b₀ l))) :=
   ⟨loweredSystem_compressionCert_aggregateStep_goldilocks cert hAssert hsio hkio bridge
       hchkQual hnd hwrap decodeWitness href signed rooted outside arguments decoded
       callableId idOk names fixedMaps romWidths hndRom logBlowup extDegree romLayout

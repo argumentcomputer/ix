@@ -2958,8 +2958,7 @@ structure L3IxccCompiledChainBN254
       (Address → Prop) → (Ix.DynamicLink.EvalAssumption → Prop) → Prop)
     (claimsBindStmt : List UInt8 →
       _root_.Aggr.AggrNodeStmt Address Address Ix.DynamicLink.EvalAssumption Address K
-        Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry → Prop)
-    (ε : ℝ) where
+        Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry → Prop) where
   manifest_pinned : ManifestPinned sha256 manifest
   finalCfg_validated : validateFinalNarrowConfig finalCfgCert finalHeaders = .ok ()
   finalCfg_matches_manifest :
@@ -3034,12 +3033,9 @@ structure L3IxccCompiledChainBN254
         (rootWords.getD 4 0) (rootWords.getD 5 0) (rootWords.getD 6 0) (rootWords.getD 7 0)
         (ofUInt8List rootKeyB) (ofUInt8List rootClaimsBytes) (ofUInt8List rootProofB) →
       ∃ (rootStmt : _root_.Aggr.AggrNodeStmt Address Address Ix.DynamicLink.EvalAssumption Address K
-          Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry)
-        (t : AcceptedAggrTree sem batchClaim rootStmt)
-        (nodeProbs : List ℝ),
-        claimsBindStmt rootClaimsBytes rootStmt ∧
-        nodeProbs.length = t.verificationCount ∧
-        (∀ p ∈ nodeProbs, p ≤ ε)
+          Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry),
+        Nonempty (AcceptedAggrTree sem batchClaim rootStmt) ∧
+        claimsBindStmt rootClaimsBytes rootStmt
 
 /-- **Full Multi-Stage `IxCCAiur`-Compiled L3 BN254 Soundness (`l3_ixcc_compiled_chain_sound_bn254`):**
 Composes:
@@ -3068,11 +3064,10 @@ theorem l3_ixcc_compiled_chain_sound_bn254
     {claimsBindStmt : List UInt8 →
       _root_.Aggr.AggrNodeStmt Address Address Ix.DynamicLink.EvalAssumption Address K
         Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry → Prop}
-    {ε : ℝ}
     (acc : AiurScsOuterAccepted vk stmtLow stmtHigh)
     (chain : L3IxccCompiledChainBN254 sha256 manifest stmtPolicy rootClaimsBytes
       finalCfgCert finalHeaders finalCfgPure bp M vk stmtLow stmtHigh
-      sem batchClaim claimsBindStmt ε) :
+      sem batchClaim claimsBindStmt) :
     L3IxccCompiledEscapeBN254 acc ∨
       (FinalNarrowConfigValid finalCfgCert finalHeaders ∧
        manifest.glKeyAnchors = manifest.outerPairingAnchors ∧
@@ -3118,10 +3113,9 @@ theorem l3_ixcc_compiled_chain_sound_bn254
        ∃ (rootKeyBytes : List UInt8)
          (rootStmt : _root_.Aggr.AggrNodeStmt Address Address Ix.DynamicLink.EvalAssumption Address K
            Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry)
-         (t : AcceptedAggrTree sem batchClaim rootStmt)
-         (nodeProbs : List ℝ),
+         (t : AcceptedAggrTree sem batchClaim rootStmt),
          RootAggrCertified manifest.rootKeyPin rootKeyBytes rootClaimsBytes claimsBindStmt
-           rootStmt t nodeProbs ε) := by
+           rootStmt t) := by
   -- Step 1: Outer pure-Rust `plonk::native` / `IxL3PlonkVerifier.sol` soundness
   rcases aiur_scs_outer_sound acc with hColScs | hColPair | ⟨hSat, _, _, hPairOuter⟩
   · exact Or.inl (Or.inl hColScs)
@@ -3279,18 +3273,14 @@ theorem l3_ixcc_compiled_chain_sound_bn254
           ∃ (rootKeyBytes : List UInt8)
             (rootStmt : _root_.Aggr.AggrNodeStmt Address Address Ix.DynamicLink.EvalAssumption Address K
               Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry)
-            (t : AcceptedAggrTree sem batchClaim rootStmt)
-            (nodeProbs : List ℝ),
+            (t : AcceptedAggrTree sem batchClaim rootStmt),
             RootAggrCertified manifest.rootKeyPin rootKeyBytes rootClaimsBytes claimsBindStmt
-              rootStmt t nodeProbs ε := by
+              rootStmt t := by
       intro rk rp hRkPin hRkAcc
-      obtain ⟨rootStmt, t, nodeProbs, hBind, hLenP, hBoundP⟩ :=
-        chain.rootWrapToAggr rk rp hRkPin hRkAcc
-      obtain ⟨hDeriv, hChildOk⟩ := acceptedAggrTree_refines_derivation19 t
-      have hErr : nodeProbs.sum ≤ (t.verificationCount : ℝ) * ε := by
-        rw [← hLenP]; exact tree_rom_error_bound nodeProbs hBoundP
-      exact ⟨rk, rootStmt, t, nodeProbs,
-        ⟨hRkPin, hBind, hErr, _root_.Aggr.aggrDerivation19_invariant hDeriv, hChildOk⟩⟩
+      obtain ⟨rootStmt, ⟨t⟩, hBind⟩ := chain.rootWrapToAggr rk rp hRkPin hRkAcc
+      exact ⟨rk, rootStmt, t,
+        ⟨hRkPin, hBind,
+          _root_.Aggr.aggrDerivation19_invariant (acceptedAggrTree_refines_derivation19 t)⟩⟩
     -- Step 5: Branch cleanly on `stmtPolicy` (`singleLayerDirect` vs `twoLayerWrap wp`)
     cases hPolCase : stmtPolicy with
     | singleLayerDirect =>
@@ -3411,8 +3401,7 @@ structure L3IxccCompiledChainBLS12381
       (Address → Prop) → (Ix.DynamicLink.EvalAssumption → Prop) → Prop)
     (claimsBindStmt : List UInt8 →
       _root_.Aggr.AggrNodeStmt Address Address Ix.DynamicLink.EvalAssumption Address K
-        Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry → Prop)
-    (ε : ℝ) where
+        Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry → Prop) where
   manifest_pinned : ManifestPinned sha256 manifest
   finalCfg_validated : validateFinalNarrowConfig finalCfgCert finalHeaders = .ok ()
   finalCfgPure_binds_policy :
@@ -3507,12 +3496,9 @@ structure L3IxccCompiledChainBLS12381
         (rootWords.getD 4 0) (rootWords.getD 5 0) (rootWords.getD 6 0) (rootWords.getD 7 0)
         (ofUInt8List rootKeyB) (ofUInt8List rootClaimsBytes) (ofUInt8List rootProofB) →
       ∃ (rootStmt : _root_.Aggr.AggrNodeStmt Address Address Ix.DynamicLink.EvalAssumption Address K
-          Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry)
-        (t : AcceptedAggrTree sem batchClaim rootStmt)
-        (nodeProbs : List ℝ),
-        claimsBindStmt rootClaimsBytes rootStmt ∧
-        nodeProbs.length = t.verificationCount ∧
-        (∀ p ∈ nodeProbs, p ≤ ε)
+          Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry),
+        Nonempty (AcceptedAggrTree sem batchClaim rootStmt) ∧
+        claimsBindStmt rootClaimsBytes rootStmt
 
 /-- **Full Multi-Stage `IxCCAiur`-Compiled L3 BLS12-381 Subgroup-Enforced Soundness
 (`l3_ixcc_compiled_chain_sound_bls12381`):**
@@ -3546,10 +3532,9 @@ theorem l3_ixcc_compiled_chain_sound_bls12381
     {claimsBindStmt : List UInt8 →
       _root_.Aggr.AggrNodeStmt Address Address Ix.DynamicLink.EvalAssumption Address K
         Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry → Prop}
-    {ε : ℝ}
     (chain : L3IxccCompiledChainBLS12381 sha256 manifest stmtPolicy rootClaimsBytes
       finalCfgCert finalHeaders finalCfgPure bp M anchors stmtLow stmtHigh
-      sem batchClaim claimsBindStmt ε) :
+      sem batchClaim claimsBindStmt) :
     L3IxccCompiledEscapeBLS12381 anchors ∨
       (FinalNarrowConfigValid finalCfgCert finalHeaders ∧
        manifest.glKeyAnchors = manifest.outerPairingAnchors ∧
@@ -3623,10 +3608,9 @@ theorem l3_ixcc_compiled_chain_sound_bls12381
        ∃ (rootKeyBytes : List UInt8)
          (rootStmt : _root_.Aggr.AggrNodeStmt Address Address Ix.DynamicLink.EvalAssumption Address K
            Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry)
-         (t : AcceptedAggrTree sem batchClaim rootStmt)
-         (nodeProbs : List ℝ),
+         (t : AcceptedAggrTree sem batchClaim rootStmt),
          RootAggrCertified manifest.rootKeyPin rootKeyBytes rootClaimsBytes claimsBindStmt
-           rootStmt t nodeProbs ε) := by
+           rootStmt t) := by
   have hCfgValid := validateFinalNarrowConfig_ok_spec chain.finalCfg_validated
   have hChain := manifestPinned_chain_integrity chain.manifest_pinned
   -- Step 1: Terminal BLS12-381 optimal Ate pairing + Bowe subgroup check
@@ -3825,18 +3809,14 @@ theorem l3_ixcc_compiled_chain_sound_bls12381
           ∃ (rootKeyBytes : List UInt8)
             (rootStmt : _root_.Aggr.AggrNodeStmt Address Address Ix.DynamicLink.EvalAssumption Address K
               Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry)
-            (t : AcceptedAggrTree sem batchClaim rootStmt)
-            (nodeProbs : List ℝ),
+            (t : AcceptedAggrTree sem batchClaim rootStmt),
             RootAggrCertified manifest.rootKeyPin rootKeyBytes rootClaimsBytes claimsBindStmt
-              rootStmt t nodeProbs ε := by
+              rootStmt t := by
       intro rk rp hRkPin hRkAcc
-      obtain ⟨rootStmt, t, nodeProbs, hBind, hLenP, hBoundP⟩ :=
-        chain.rootWrapToAggr rk rp hRkPin hRkAcc
-      obtain ⟨hDeriv, hChildOk⟩ := acceptedAggrTree_refines_derivation19 t
-      have hErr : nodeProbs.sum ≤ (t.verificationCount : ℝ) * ε := by
-        rw [← hLenP]; exact tree_rom_error_bound nodeProbs hBoundP
-      exact ⟨rk, rootStmt, t, nodeProbs,
-        ⟨hRkPin, hBind, hErr, _root_.Aggr.aggrDerivation19_invariant hDeriv, hChildOk⟩⟩
+      obtain ⟨rootStmt, ⟨t⟩, hBind⟩ := chain.rootWrapToAggr rk rp hRkPin hRkAcc
+      exact ⟨rk, rootStmt, t,
+        ⟨hRkPin, hBind,
+          _root_.Aggr.aggrDerivation19_invariant (acceptedAggrTree_refines_derivation19 t)⟩⟩
     -- Step 5: Branch cleanly on `stmtPolicy` (isolated from `chain` to avoid dependent generalization)
     have hStage1BridgeAll := chain.stage2ToStage1
     have hTail :
@@ -3858,10 +3838,9 @@ theorem l3_ixcc_compiled_chain_sound_bls12381
          ∃ (rootKeyBytes : List UInt8)
            (rootStmt : _root_.Aggr.AggrNodeStmt Address Address Ix.DynamicLink.EvalAssumption Address K
              Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry)
-           (t : AcceptedAggrTree sem batchClaim rootStmt)
-           (nodeProbs : List ℝ),
+           (t : AcceptedAggrTree sem batchClaim rootStmt),
            RootAggrCertified manifest.rootKeyPin rootKeyBytes rootClaimsBytes claimsBindStmt
-             rootStmt t nodeProbs ε) := by
+             rootStmt t) := by
       revert hAcc₂ hStmt₂ hStage1BridgeAll
       generalize stmtPolicy = sp
       intro hAcc₂ hStmt₂ hStage1BridgeAll
@@ -3976,8 +3955,7 @@ structure L3LoweredStarkChainBN254
       (Address → Prop) → (Ix.DynamicLink.EvalAssumption → Prop) → Prop)
     (claimsBindStmt : List UInt8 →
       _root_.Aggr.AggrNodeStmt Address Address Ix.DynamicLink.EvalAssumption Address K
-        Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry → Prop)
-    (ε : ℝ) where
+        Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry → Prop) where
   manifest_pinned : ManifestPinned sha256 manifest
   finalCfg_validated : validateFinalNarrowConfig finalCfg finalHeaders = .ok ()
   finalCfg_matches_manifest :
@@ -4101,12 +4079,9 @@ structure L3LoweredStarkChainBN254
       Blake3.Pure.digest rootKeyBytes = manifest.rootKeyPin →
       RootFriAccepted rootKeyBytes rootClaimsBytes →
       ∃ (rootStmt : _root_.Aggr.AggrNodeStmt Address Address Ix.DynamicLink.EvalAssumption Address K
-          Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry)
-        (t : AcceptedAggrTree sem batchClaim rootStmt)
-        (nodeProbs : List ℝ),
-        claimsBindStmt rootClaimsBytes rootStmt ∧
-        nodeProbs.length = t.verificationCount ∧
-        (∀ p ∈ nodeProbs, p ≤ ε)
+          Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry),
+        Nonempty (AcceptedAggrTree sem batchClaim rootStmt) ∧
+        claimsBindStmt rootClaimsBytes rootStmt
 
 /-- Execution-indexed cryptographic escape predicate for `L3LoweredStarkChainBN254`. -/
 def L3LoweredStarkEscapeBN254
@@ -4126,12 +4101,11 @@ def L3LoweredStarkEscapeBN254
     {claimsBindStmt : List UInt8 →
       _root_.Aggr.AggrNodeStmt Address Address Ix.DynamicLink.EvalAssumption Address K
         Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry → Prop}
-    {ε : ℝ}
     (acc : AiurScsOuterAccepted vk stmtLow stmtHigh)
     (ch : L3LoweredStarkChainBN254 sha256 manifest stmtPolicy rootClaimsBytes
       finalCfg finalHeaders bp vk packedCodec stmtLow stmtHigh
       wrapSrc wrapEntries glSrc glEntries narrowSrc narrowEntries finalSrc finalEntries
-      sem batchClaim claimsBindStmt ε) : Prop :=
+      sem batchClaim claimsBindStmt) : Prop :=
   let glStmtWords := stmtPolicy.terminalStatementWords manifest.rootKeyPin rootClaimsBytes
   let rootWords := rootStatementWords manifest.rootKeyPin rootClaimsBytes
   Sha256Collision sha256 acc.provenScsBytes vk.scsBytes ∨
@@ -4204,12 +4178,11 @@ theorem l3_loweredStark_chain_sound_bn254
     {claimsBindStmt : List UInt8 →
       _root_.Aggr.AggrNodeStmt Address Address Ix.DynamicLink.EvalAssumption Address K
         Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry → Prop}
-    {ε : ℝ}
     (acc : AiurScsOuterAccepted vk stmtLow stmtHigh)
     (ch : L3LoweredStarkChainBN254 sha256 manifest stmtPolicy rootClaimsBytes
       finalCfg finalHeaders bp vk packedCodec stmtLow stmtHigh
       wrapSrc wrapEntries glSrc glEntries narrowSrc narrowEntries finalSrc finalEntries
-      sem batchClaim claimsBindStmt ε) :
+      sem batchClaim claimsBindStmt) :
     L3LoweredStarkEscapeBN254 acc ch ∨
       (FinalNarrowConfigValid finalCfg finalHeaders ∧
        manifest.glKeyAnchors = manifest.outerPairingAnchors ∧
@@ -4244,10 +4217,9 @@ theorem l3_loweredStark_chain_sound_bn254
            ∃ (rootKeyBytes : List UInt8)
              (rootStmt : _root_.Aggr.AggrNodeStmt Address Address Ix.DynamicLink.EvalAssumption Address K
                Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry)
-             (t : AcceptedAggrTree sem batchClaim rootStmt)
-             (nodeProbs : List ℝ),
+             (t : AcceptedAggrTree sem batchClaim rootStmt),
              RootAggrCertified manifest.rootKeyPin rootKeyBytes rootClaimsBytes claimsBindStmt
-               rootStmt t nodeProbs ε) := by
+               rootStmt t) := by
   rcases aiur_scs_outer_sound acc with hColScs | hColPair | ⟨hSat, _, _, d0, d1, hDecOuter, hPairOuter⟩
   · exact Or.inl (Or.inl hColScs)
   · exact Or.inl (Or.inr (Or.inl hColPair))
@@ -4335,18 +4307,14 @@ theorem l3_loweredStark_chain_sound_bn254
           ∃ (rootKeyBytes' : List UInt8)
             (rootStmt : _root_.Aggr.AggrNodeStmt Address Address Ix.DynamicLink.EvalAssumption Address K
               Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry)
-            (t : AcceptedAggrTree sem batchClaim rootStmt)
-            (nodeProbs : List ℝ),
+            (t : AcceptedAggrTree sem batchClaim rootStmt),
             RootAggrCertified manifest.rootKeyPin rootKeyBytes' rootClaimsBytes claimsBindStmt
-              rootStmt t nodeProbs ε := by
+              rootStmt t := by
       intro rootKeyBytes hRkPin hRkAcc
-      obtain ⟨rootStmt, t, nodeProbs, hBind, hLenP, hBoundP⟩ :=
-        ch.rootFriToAggr rootKeyBytes hRkPin hRkAcc
-      obtain ⟨hDeriv, hChildOk⟩ := acceptedAggrTree_refines_derivation19 t
-      have hErr : nodeProbs.sum ≤ (t.verificationCount : ℝ) * ε := by
-        rw [← hLenP]; exact tree_rom_error_bound nodeProbs hBoundP
-      exact ⟨rootKeyBytes, rootStmt, t, nodeProbs,
-        ⟨hRkPin, hBind, hErr, _root_.Aggr.aggrDerivation19_invariant hDeriv, hChildOk⟩⟩
+      obtain ⟨rootStmt, ⟨t⟩, hBind⟩ := ch.rootFriToAggr rootKeyBytes hRkPin hRkAcc
+      exact ⟨rootKeyBytes, rootStmt, t,
+        ⟨hRkPin, hBind,
+          _root_.Aggr.aggrDerivation19_invariant (acceptedAggrTree_refines_derivation19 t)⟩⟩
     cases stmtPolicy with
     | singleLayerDirect =>
       simp only [glStmtWords, StatementPolicy.terminalStatementWords,
@@ -4438,12 +4406,11 @@ theorem l3LoweredStarkEscapeBN254_false_on_honest
     {claimsBindStmt : List UInt8 →
       _root_.Aggr.AggrNodeStmt Address Address Ix.DynamicLink.EvalAssumption Address K
         Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry → Prop}
-    {ε : ℝ}
     (acc : AiurScsOuterAccepted vk stmtLow stmtHigh)
     (ch : L3LoweredStarkChainBN254 sha256 manifest stmtPolicy rootClaimsBytes
       finalCfg finalHeaders bp vk packedCodec stmtLow stmtHigh
       wrapSrc wrapEntries glSrc glEntries narrowSrc narrowEntries finalSrc finalEntries
-      sem batchClaim claimsBindStmt ε)
+      sem batchClaim claimsBindStmt)
     (hScs : acc.provenScsBytes = vk.scsBytes)
     (hPair : acc.provenPairingBytes = vk.pairingBytes)
     (hFinalHonest : ∀ value₄ heap₄ finalPolicy w₂ prevAcc cur₂ prevAccWords,
@@ -4599,14 +4566,13 @@ theorem l3_ixcc_compiled_chain_linked_evalAbi_sound_bn254.{u} (W : Type u) [Ix.K
       stmt = .checkEnv mode S (fun _ => False) Ax (fun _ => False) Linked)
     (hAx : ∀ a, Ax a → AxHolds b₀ a)
     (hAllow : ∀ l, Linked l → allowlist.Admits b₀ l)
-    {ε : ℝ}
     (acc : AiurScsOuterAccepted vk stmtLow stmtHigh)
     (chain : L3IxccCompiledChainBN254 sha256 manifest stmtPolicy rootClaimsBytes
       finalCfgCert finalHeaders finalCfgPure bp M vk stmtLow stmtHigh
       (AggregateSpec.ixvmShardedAggrSemantics_withEvalAbi.{u} allCalls callsB shardBytes bytesB V
         b₀ seeds Dep AxHolds EvalHolds LiteralClassOf DynamicLinkValid allowlist
         hClassAx hClassEval hClassLink shardCount shardResidual messagesAccFn hBatchSound)
-      batchClaim claimsBindStmt ε) :
+      batchClaim claimsBindStmt) :
     L3IxccCompiledEscapeBN254 acc ∨
       ((∀ x, S x → x ∈ seeds →
         V.HashedCollision (shardBytes ++ bytesB :: IxVM.Consistency.committedFootprint) (allCalls ++ callsB) ∨
@@ -4626,28 +4592,22 @@ theorem l3_ixcc_compiled_chain_linked_evalAbi_sound_bn254.{u} (W : Type u) [Ix.K
             callsB b₀) ∧
        (∀ x y, S x → Dep x y → S y) ∧
        (∀ l, Linked l → Nonempty (AggregateSpec.EvalAbiAllowlistEntry DynamicLinkValid EvalHolds b₀ l)) ∧
-       ∃ (rootKeyBytes : List UInt8)
-         (t : AcceptedAggrTree
+       ∃ rootKeyBytes : List UInt8,
+         Nonempty (AcceptedAggrTree
            (AggregateSpec.ixvmShardedAggrSemantics_withEvalAbi.{u} allCalls callsB shardBytes bytesB V
              b₀ seeds Dep AxHolds EvalHolds LiteralClassOf DynamicLinkValid allowlist
              hClassAx hClassEval hClassLink shardCount shardResidual messagesAccFn hBatchSound)
-           batchClaim (.checkEnv mode S (fun _ => False) Ax (fun _ => False) Linked))
-         (nodeProbs : List ℝ),
-         Blake3.Pure.digest rootKeyBytes = manifest.rootKeyPin ∧
-         nodeProbs.sum ≤ (t.verificationCount : ℝ) * ε ∧
-         (t.HasTreeCollision ∨
-           ∀ vp ∈ t.childProofs, ∃ proofBytes,
-             Ix.Cert.MultiStark.verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true)) := by
+           batchClaim (.checkEnv mode S (fun _ => False) Ax (fun _ => False) Linked)) ∧
+         Blake3.Pure.digest rootKeyBytes = manifest.rootKeyPin) := by
   rcases l3_ixcc_compiled_chain_sound_bn254 acc chain with hEsc | hMain
   · exact Or.inl hEsc
   · right
-    obtain ⟨_, _, _, _, _, _, _, _, rootKeyBytes, rootStmt, t, nodeProbs, hCert⟩ := hMain
+    obtain ⟨_, _, _, _, _, _, _, _, rootKeyBytes, rootStmt, t, hCert⟩ := hMain
     have hEq := hBindLinked rootStmt hCert.claims_bind_stmt
     subst hEq
-    obtain ⟨hMod, hDep, hEnt, hChild⟩ :=
+    obtain ⟨hMod, hDep, hEnt⟩ :=
       AggregateSpec.acceptedAggrTree_linked_evalAbi_sound W hLinkedMode hAx hAllow t
-    exact ⟨hMod, hDep, hEnt, rootKeyBytes, t, nodeProbs,
-      hCert.rootKey_pinned, hCert.node_err_bound, hChild⟩
+    exact ⟨hMod, hDep, hEnt, rootKeyBytes, ⟨t⟩, hCert.rootKey_pinned⟩
 
 /-- **End-to-End L3 BLS12-381 Corollary for Dynamically Linked Roots (`l3_ixcc_compiled_chain_linked_evalAbi_sound_bls12381`):**
 BLS12-381 optimal Ate pairing analogue of `l3_ixcc_compiled_chain_linked_evalAbi_sound_bn254`,
@@ -4706,13 +4666,12 @@ theorem l3_ixcc_compiled_chain_linked_evalAbi_sound_bls12381.{u} (W : Type u) [I
       stmt = .checkEnv mode S (fun _ => False) Ax (fun _ => False) Linked)
     (hAx : ∀ a, Ax a → AxHolds b₀ a)
     (hAllow : ∀ l, Linked l → allowlist.Admits b₀ l)
-    {ε : ℝ}
     (chain : L3IxccCompiledChainBLS12381 sha256 manifest stmtPolicy rootClaimsBytes
       finalCfgCert finalHeaders finalCfgPure bp M anchors stmtLow stmtHigh
       (AggregateSpec.ixvmShardedAggrSemantics_withEvalAbi.{u} allCalls callsB shardBytes bytesB V
         b₀ seeds Dep AxHolds EvalHolds LiteralClassOf DynamicLinkValid allowlist
         hClassAx hClassEval hClassLink shardCount shardResidual messagesAccFn hBatchSound)
-      batchClaim claimsBindStmt ε) :
+      batchClaim claimsBindStmt) :
     L3IxccCompiledEscapeBLS12381 anchors ∨
       ((∀ x, S x → x ∈ seeds →
         V.HashedCollision (shardBytes ++ bytesB :: IxVM.Consistency.committedFootprint) (allCalls ++ callsB) ∨
@@ -4732,28 +4691,22 @@ theorem l3_ixcc_compiled_chain_linked_evalAbi_sound_bls12381.{u} (W : Type u) [I
             callsB b₀) ∧
        (∀ x y, S x → Dep x y → S y) ∧
        (∀ l, Linked l → Nonempty (AggregateSpec.EvalAbiAllowlistEntry DynamicLinkValid EvalHolds b₀ l)) ∧
-       ∃ (rootKeyBytes : List UInt8)
-         (t : AcceptedAggrTree
+       ∃ rootKeyBytes : List UInt8,
+         Nonempty (AcceptedAggrTree
            (AggregateSpec.ixvmShardedAggrSemantics_withEvalAbi.{u} allCalls callsB shardBytes bytesB V
              b₀ seeds Dep AxHolds EvalHolds LiteralClassOf DynamicLinkValid allowlist
              hClassAx hClassEval hClassLink shardCount shardResidual messagesAccFn hBatchSound)
-           batchClaim (.checkEnv mode S (fun _ => False) Ax (fun _ => False) Linked))
-         (nodeProbs : List ℝ),
-         Blake3.Pure.digest rootKeyBytes = manifest.rootKeyPin ∧
-         nodeProbs.sum ≤ (t.verificationCount : ℝ) * ε ∧
-         (t.HasTreeCollision ∨
-           ∀ vp ∈ t.childProofs, ∃ proofBytes,
-             Ix.Cert.MultiStark.verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true)) := by
+           batchClaim (.checkEnv mode S (fun _ => False) Ax (fun _ => False) Linked)) ∧
+         Blake3.Pure.digest rootKeyBytes = manifest.rootKeyPin) := by
   rcases l3_ixcc_compiled_chain_sound_bls12381.{0} chain with hEsc | hMain
   · exact Or.inl hEsc
   · right
-    obtain ⟨_, _, _, _, _, _, _, _, rootKeyBytes, rootStmt, t, nodeProbs, hCert⟩ := hMain
+    obtain ⟨_, _, _, _, _, _, _, _, rootKeyBytes, rootStmt, t, hCert⟩ := hMain
     have hEq := hBindLinked rootStmt hCert.claims_bind_stmt
     subst hEq
-    obtain ⟨hMod, hDep, hEnt, hChild⟩ :=
+    obtain ⟨hMod, hDep, hEnt⟩ :=
       AggregateSpec.acceptedAggrTree_linked_evalAbi_sound W hLinkedMode hAx hAllow t
-    exact ⟨hMod, hDep, hEnt, rootKeyBytes, t, nodeProbs,
-      hCert.rootKey_pinned, hCert.node_err_bound, hChild⟩
+    exact ⟨hMod, hDep, hEnt, rootKeyBytes, ⟨t⟩, hCert.rootKey_pinned⟩
 
 end FullMultiStageChain
 
@@ -5029,7 +4982,7 @@ private def mkToyLoweredChainTwoLayer :
       (mkToyGlSpec toyGlWords).source [MultiStark.CompressGL.entry]
       (mkToyNarrowSpec toyPolicyWords toyGlWords).source [compressNarrowFixedEntry]
       (mkToyFinalSpec toyTwoLimbs.1 toyTwoLimbs.2).source [compressFinalNarrowEntry]
-      toySem toyBatchClaim toyClaimsBindStmt (0 : ℝ) where
+      toySem toyBatchClaim toyClaimsBindStmt where
   manifest_pinned := toyTwoGaps.manifest_pinned
   finalCfg_validated := toyTwoGaps.finalCfg_validated
   finalCfg_matches_manifest := toyTwoGaps.finalCfg_matches_manifest
@@ -5163,12 +5116,11 @@ theorem l3_ixcc_compiled_chain_consistent :
       (claimsBindStmt : List UInt8 →
         _root_.Aggr.AggrNodeStmt Address Address Ix.DynamicLink.EvalAssumption Address K
           Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry → Prop)
-      (ε : ℝ)
       (acc : AiurScsOuterAccepted vk stmtLow stmtHigh)
       (ch : L3LoweredStarkChainBN254 sha256 manifest (.twoLayerWrap wp) rootClaimsBytes
         finalCfg finalHeaders bp vk packedCodec stmtLow stmtHigh
         wrapSrc wrapEntries glSrc glEntries narrowSrc narrowEntries finalSrc finalEntries
-        sem batchClaim claimsBindStmt ε),
+        sem batchClaim claimsBindStmt),
       (∃ P Q, bp.e P Q ≠ 1) ∧ ¬ L3LoweredStarkEscapeBN254 acc ch) ∧
     (∃ (bpBls : Bls12381BilinearPairing) (anchorsBls : bpBls.G2 × bpBls.G2)
       (w₁ w₂ : BLS12381Fr) (cur₁ cur₂ : bpBls.G1 × bpBls.G1),
@@ -5187,7 +5139,7 @@ theorem l3_ixcc_compiled_chain_consistent :
       (mkToyGlSpec toyGlWords).source, [MultiStark.CompressGL.entry],
       (mkToyNarrowSpec toyPolicyWords toyGlWords).source, [compressNarrowFixedEntry],
       (mkToyFinalSpec toyTwoLimbs.1 toyTwoLimbs.2).source, [compressFinalNarrowEntry],
-      toySem, toyBatchClaim, toyClaimsBindStmt, (0 : ℝ),
+      toySem, toyBatchClaim, toyClaimsBindStmt,
       toyTwoAcc, mkToyLoweredChainTwoLayer, ⟨1, 1, toyPairing_nontrivial⟩, ?_⟩
     refine l3LoweredStarkEscapeBN254_false_on_honest toyTwoAcc mkToyLoweredChainTwoLayer rfl rfl ?_ ?_ ?_
     · rintro v4 h4 fPol w2 pAcc c2 pWords _ ⟨_, _, _, hfPol, _, hpAcc, hc2, _⟩

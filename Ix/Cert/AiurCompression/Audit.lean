@@ -169,11 +169,11 @@ info: @Ix.Cert.AiurCompression.aiur_compression_l3_bn254_sound : ∀ {sha256 : L
       Aggr.AggrNodeStmt Address Address Ix.DynamicLink.EvalAssumption Address Ix.Cert.MultiStark.K
           Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry →
         Prop}
-  {ε : ℝ} (acc : Ix.Cert.AiurCompression.AiurScsOuterAccepted vk stmtLow stmtHigh)
+  (acc : Ix.Cert.AiurCompression.AiurScsOuterAccepted vk stmtLow stmtHigh)
   (gaps :
     Ix.Cert.AiurCompression.Bn254AiurCompressionTcbGaps sha256 manifest stmtPolicy rootClaimsBytes finalCfg finalHeaders
       bp vk packedCodec stmtLow stmtHigh wrapSrc wrapEntries glSrc glEntries narrowSrc narrowEntries finalSrc
-      finalEntries sem batchClaim claimsBindStmt ε),
+      finalEntries sem batchClaim claimsBindStmt),
   Ix.Cert.AiurCompression.Bn254AiurEscape acc gaps ∨
     Ix.Cert.AiurCompression.FinalNarrowConfigValid finalCfg finalHeaders ∧
       manifest.glKeyAnchors = manifest.outerPairingAnchors ∧
@@ -198,8 +198,8 @@ info: @Ix.Cert.AiurCompression.aiur_compression_l3_bn254_sound : ∀ {sha256 : L
                                 (stmtPolicy.terminalStatementWords manifest.rootKeyPin rootClaimsBytes) value₃ heap₃
                                 narrowPolicy w₁ cur₁ ∧
                               narrowPolicy = manifest.policy ∧
-                                prevAcc = ⋯ ∧
-                                  Ix.Cert.AiurCompression.bn254DeferredVal bp vk.expectedSpec.anchors cur₁ = 1 ∧ ⋯
+                                prevAcc = Ix.Cert.AiurCompression.bn254FoldStep bp w₁ (0, 0) cur₁ ∧
+                                  Ix.Cert.AiurCompression.bn254DeferredVal bp vk.expectedSpec.anchors cur₁ = 1 ∧ ⋯ ∧ ⋯
 -/
 #guard_msgs (whitespace := lax) in
 #check @Ix.Cert.AiurCompression.aiur_compression_l3_bn254_sound
@@ -231,11 +231,11 @@ info: @Ix.Cert.AiurCompression.bn254AiurEscape_false_on_honest : ∀ {sha256 : L
       Aggr.AggrNodeStmt Address Address Ix.DynamicLink.EvalAssumption Address Ix.Cert.MultiStark.K
           Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry →
         Prop}
-  {ε : ℝ} (acc : Ix.Cert.AiurCompression.AiurScsOuterAccepted vk stmtLow stmtHigh)
+  (acc : Ix.Cert.AiurCompression.AiurScsOuterAccepted vk stmtLow stmtHigh)
   (gaps :
     Ix.Cert.AiurCompression.Bn254AiurCompressionTcbGaps sha256 manifest stmtPolicy rootClaimsBytes finalCfg finalHeaders
       bp vk packedCodec stmtLow stmtHigh wrapSrc wrapEntries glSrc glEntries narrowSrc narrowEntries finalSrc
-      finalEntries sem batchClaim claimsBindStmt ε),
+      finalEntries sem batchClaim claimsBindStmt),
   acc.provenScsBytes = vk.scsBytes →
     acc.provenPairingBytes = vk.pairingBytes →
       ∀
@@ -315,7 +315,7 @@ info: @Ix.Cert.AiurCompression.bn254AiurEscape_false_on_honest : ∀ {sha256 : L
 /--
 info: Ix.Cert.AiurCompression.Consistency.bn254AiurCompression_consistent : ∃ sha256 manifest wp rootClaimsBytes finalCfg
   finalHeaders bp vk packedCodec stmtLow stmtHigh wrapSrc wrapEntries glSrc glEntries narrowSrc narrowEntries finalSrc
-  finalEntries sem batchClaim claimsBindStmt ε acc gaps,
+  finalEntries sem batchClaim claimsBindStmt acc gaps,
   (∃ P Q, bp.e P Q ≠ 1) ∧ ¬Ix.Cert.AiurCompression.Bn254AiurEscape acc gaps
 -/
 #guard_msgs (whitespace := lax) in
@@ -332,7 +332,7 @@ info: 'Ix.Cert.AiurCompression.Consistency.bn254AiurCompression_consistent' depe
 /--
 info: Ix.Cert.AiurCompression.Consistency.bn254AiurCompression_singleLayer_consistent : ∃ sha256 manifest rootClaimsBytes
   finalCfg finalHeaders bp vk packedCodec stmtLow stmtHigh wrapSrc wrapEntries glSrc glEntries narrowSrc narrowEntries
-  finalSrc finalEntries sem batchClaim claimsBindStmt ε acc gaps,
+  finalSrc finalEntries sem batchClaim claimsBindStmt acc gaps,
   (∃ P Q, bp.e P Q ≠ 1) ∧ ¬Ix.Cert.AiurCompression.Bn254AiurEscape acc gaps
 -/
 #guard_msgs (whitespace := lax) in

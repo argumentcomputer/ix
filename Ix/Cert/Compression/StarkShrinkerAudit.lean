@@ -154,11 +154,7 @@ info: @Ix.Cert.Aggr.MonolithicRom.monolithic_aggrTree_rom_sound : ∀
                                       Ix.Cert.Aggr.MonolithicRom.MultiSupports inst tr l' ∧ ¬doomed inst (r inst) tr) →
                           CertiFri.Oracle.OracleComp.prob (fun b l' => ∃ k, NodeForges b k l') (adv.bind verifyAll) [] ≤
                               ↑(Q + M_verif) * εmax + c * ↑(Q + M_verif) ^ 2 / ↑(Fintype.card D) ∧
-                            Aggr.AggrNodeHolds sem rootStmt ∧
-                              (t.HasTreeCollision ∨
-                                ∀ vp ∈ t.childProofs,
-                                  ∃ proofBytes,
-                                    Ix.Cert.MultiStark.verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true)
+                            Aggr.AggrNodeHolds sem rootStmt
 -/
 #guard_msgs (whitespace := lax) in
 #check @Ix.Cert.Aggr.MonolithicRom.monolithic_aggrTree_rom_sound

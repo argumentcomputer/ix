@@ -470,10 +470,7 @@ theorem starkShrinker_v6_sound_128
     FriVerifierSatisfied friBase friLayout friPub wFri ∧
     _root_.Aggr.AggrNodeHolds sem rootStmt ∧
     stmt.vkDigest = cfg.pinnedVkDigest ∧
-    (∀ i : Fin 8, GoldilocksF.ofNat (ZMod.val (outClaimDig i)) = stmt.claimDigest i) ∧
-    (t.HasTreeCollision ∨
-      ∀ vp ∈ t.childProofs, ∃ proofBytes,
-        Ix.Cert.MultiStark.verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true) := by
+    (∀ i : Fin 8, GoldilocksF.ofNat (ZMod.val (outClaimDig i)) = stmt.claimDigest i) := by
   have hProbRaw := monolithic_multiNode_rom_sound (D := D) (c := 3 / 2)
     hsound hε h0 (by norm_num) hashBad hHashBad adv hadv verifyAll hver NodeForges hExtract
   have hD512 : (Fintype.card D : ℝ) = (2 : ℝ) ^ 512 := by
@@ -489,9 +486,9 @@ theorem starkShrinker_v6_sound_128
     rw [hCfg.2.1]
     exact goldilocksExt3_card_ge_two_pow_191
   have hFriSat := friVerifierCircuit_sound friBase friLayout hMerkleLen friPub wFri hFri
-  obtain ⟨hDeriv, hChildOk⟩ := Ix.Cert.Aggr.acceptedAggrTree_refines_derivation19 t
+  have hDeriv := Ix.Cert.Aggr.acceptedAggrTree_refines_derivation19 t
   exact ⟨hProb, hQuery, hExt, hFriSat, _root_.Aggr.aggrDerivation19_invariant hDeriv,
-    hBind.vkPinned, hBind.aggrBindsClaim, hChildOk⟩
+    hBind.vkPinned, hBind.aggrBindsClaim⟩
 
 /-- **Endpoint 1a Concrete `≤ 1 / 2^128` Probability Corollary (`starkShrinker_v6_concrete_prob_128`):**
 Under `Q + M_verif ≤ 2^127` and `((Q + M_verif : ℕ) : ℝ) * εmax ≤ (1 / 2) / 2^128` (zero

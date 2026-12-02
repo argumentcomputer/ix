@@ -111,12 +111,11 @@ def Bn254AiurEscape
     {claimsBindStmt : List UInt8 →
       _root_.Aggr.AggrNodeStmt Address Address Ix.DynamicLink.EvalAssumption Address K
         Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry → Prop}
-    {ε : ℝ}
     (acc : AiurScsOuterAccepted vk stmtLow stmtHigh)
     (gaps : Bn254AiurCompressionTcbGaps sha256 manifest stmtPolicy rootClaimsBytes
       finalCfg finalHeaders bp vk packedCodec stmtLow stmtHigh
       wrapSrc wrapEntries glSrc glEntries narrowSrc narrowEntries finalSrc finalEntries
-      sem batchClaim claimsBindStmt ε) : Prop :=
+      sem batchClaim claimsBindStmt) : Prop :=
   let glStmtWords := stmtPolicy.terminalStatementWords manifest.rootKeyPin rootClaimsBytes
   let rootWords := rootStatementWords manifest.rootKeyPin rootClaimsBytes
   Sha256Collision sha256 acc.provenScsBytes vk.scsBytes ∨
@@ -198,12 +197,11 @@ theorem bn254AiurEscape_false_on_honest
     {claimsBindStmt : List UInt8 →
       _root_.Aggr.AggrNodeStmt Address Address Ix.DynamicLink.EvalAssumption Address K
         Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry → Prop}
-    {ε : ℝ}
     (acc : AiurScsOuterAccepted vk stmtLow stmtHigh)
     (gaps : Bn254AiurCompressionTcbGaps sha256 manifest stmtPolicy rootClaimsBytes
       finalCfg finalHeaders bp vk packedCodec stmtLow stmtHigh
       wrapSrc wrapEntries glSrc glEntries narrowSrc narrowEntries finalSrc finalEntries
-      sem batchClaim claimsBindStmt ε)
+      sem batchClaim claimsBindStmt)
     (hScs : acc.provenScsBytes = vk.scsBytes)
     (hPair : acc.provenPairingBytes = vk.pairingBytes)
     (hFinalHonest : ∀ value₄ heap₄ finalPolicy w₂ prevAcc cur₂ prevAccWords,
@@ -340,12 +338,11 @@ theorem aiur_compression_l3_bn254_sound
     {claimsBindStmt : List UInt8 →
       _root_.Aggr.AggrNodeStmt Address Address Ix.DynamicLink.EvalAssumption Address K
         Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry → Prop}
-    {ε : ℝ}
     (acc : AiurScsOuterAccepted vk stmtLow stmtHigh)
     (gaps : Bn254AiurCompressionTcbGaps sha256 manifest stmtPolicy rootClaimsBytes
       finalCfg finalHeaders bp vk packedCodec stmtLow stmtHigh
       wrapSrc wrapEntries glSrc glEntries narrowSrc narrowEntries finalSrc finalEntries
-      sem batchClaim claimsBindStmt ε) :
+      sem batchClaim claimsBindStmt) :
     Bn254AiurEscape acc gaps ∨
       (FinalNarrowConfigValid finalCfg finalHeaders ∧
        manifest.glKeyAnchors = manifest.outerPairingAnchors ∧
@@ -384,10 +381,9 @@ theorem aiur_compression_l3_bn254_sound
            ∃ (rootKeyBytes : List UInt8)
              (rootStmt : _root_.Aggr.AggrNodeStmt Address Address Ix.DynamicLink.EvalAssumption Address K
                Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry)
-             (t : AcceptedAggrTree sem batchClaim rootStmt)
-             (nodeProbs : List ℝ),
+             (t : AcceptedAggrTree sem batchClaim rootStmt),
              RootAggrCertified manifest.rootKeyPin rootKeyBytes rootClaimsBytes claimsBindStmt
-               rootStmt t nodeProbs ε) := by
+               rootStmt t) := by
   -- Step 1: Outer `ix-aiur-scs-v1` soundness
   rcases aiur_scs_outer_sound acc with hColScs | hColPair | ⟨hSat, _, _, d0, d1, hDecOuter, hPairOuter⟩
   · exact Or.inl (Or.inl hColScs)
@@ -487,19 +483,14 @@ theorem aiur_compression_l3_bn254_sound
           ∃ (rootKeyBytes' : List UInt8)
             (rootStmt : _root_.Aggr.AggrNodeStmt Address Address Ix.DynamicLink.EvalAssumption Address K
               Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry)
-            (t : AcceptedAggrTree sem batchClaim rootStmt)
-            (nodeProbs : List ℝ),
+            (t : AcceptedAggrTree sem batchClaim rootStmt),
             RootAggrCertified manifest.rootKeyPin rootKeyBytes' rootClaimsBytes claimsBindStmt
-              rootStmt t nodeProbs ε := by
+              rootStmt t := by
       intro _ rootKeyBytes hRkPin hRkAcc
-      obtain ⟨rootStmt, t, nodeProbs, hBind, hLenP, hBoundP⟩ :=
-        gaps.rootFriToAggr rootKeyBytes hRkPin hRkAcc
-      obtain ⟨hDeriv, hChildOk⟩ := acceptedAggrTree_refines_derivation19 t
-      have hErr : nodeProbs.sum ≤ (t.verificationCount : ℝ) * ε := by
-        rw [← hLenP]
-        exact tree_rom_error_bound nodeProbs hBoundP
-      exact ⟨rootKeyBytes, rootStmt, t, nodeProbs,
-        ⟨hRkPin, hBind, hErr, _root_.Aggr.aggrDerivation19_invariant hDeriv, hChildOk⟩⟩
+      obtain ⟨rootStmt, ⟨t⟩, hBind⟩ := gaps.rootFriToAggr rootKeyBytes hRkPin hRkAcc
+      exact ⟨rootKeyBytes, rootStmt, t,
+        ⟨hRkPin, hBind,
+          _root_.Aggr.aggrDerivation19_invariant (acceptedAggrTree_refines_derivation19 t)⟩⟩
     cases stmtPolicy with
     | singleLayerDirect =>
       simp only [glStmtWords, StatementPolicy.terminalStatementWords,
@@ -742,16 +733,15 @@ theorem negControl_root_claims_bytes_bind_stmt
     {rootStmt₁ rootStmt₂ : _root_.Aggr.AggrNodeStmt Address Address Ix.DynamicLink.EvalAssumption
       Address K Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry}
     (t₁ : AcceptedAggrTree sem batchClaim rootStmt₁)
-    (t₂ : AcceptedAggrTree sem batchClaim rootStmt₂)
-    (nodeProbs₁ nodeProbs₂ : List ℝ) (ε₁ ε₂ : ℝ) :
+    (t₂ : AcceptedAggrTree sem batchClaim rootStmt₂) :
     (¬ claimsBindStmt rootClaimsBytes rootStmt₁ →
       ¬ RootAggrCertified rootKeyPin rootKeyBytes rootClaimsBytes claimsBindStmt
-          rootStmt₁ t₁ nodeProbs₁ ε₁) ∧
+          rootStmt₁ t₁) ∧
     ((∀ bs s₁ s₂, claimsBindStmt bs s₁ → claimsBindStmt bs s₂ → s₁ = s₂) →
       RootAggrCertified rootKeyPin rootKeyBytes rootClaimsBytes claimsBindStmt
-        rootStmt₁ t₁ nodeProbs₁ ε₁ →
+        rootStmt₁ t₁ →
       RootAggrCertified rootKeyPin rootKeyBytes rootClaimsBytes claimsBindStmt
-        rootStmt₂ t₂ nodeProbs₂ ε₂ →
+        rootStmt₂ t₂ →
       rootStmt₁ = rootStmt₂) :=
   ⟨fun hnot hcert => hnot hcert.claims_bind_stmt,
    fun hfun h₁ h₂ => hfun rootClaimsBytes rootStmt₁ rootStmt₂ h₁.claims_bind_stmt h₂.claims_bind_stmt⟩
