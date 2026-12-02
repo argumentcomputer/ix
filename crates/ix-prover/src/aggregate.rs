@@ -3938,9 +3938,12 @@ mod tests {
     let tampered_res = BatchProof::from_bytes(&tampered_raw)
       .map_err(|e| e.to_string())
       .and_then(|batch| {
-        grouping
-          .verifier()
-          .verify_batch("Grouped::run", &public_args, &output, &batch)
+        grouping.verifier().verify_batch(
+          "Grouped::run",
+          &public_args,
+          &output,
+          &batch,
+        )
       });
     assert!(tampered_res.is_err());
 

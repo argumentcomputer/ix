@@ -302,7 +302,7 @@ enum PostProveJob<B: Backend> {
   Claim {
     worker: usize,
     shard: usize,
-    proven: ProvenClaim<B::Proof>,
+    proven: Box<ProvenClaim<B::Proof>>,
     secs: f64,
   },
   Join {
@@ -520,7 +520,7 @@ fn post_prove_loop<B: Backend>(
       PostProveJob::Claim { worker, shard, proven, secs } => {
         let id = prepared.shards[shard].original_id;
         let result = (|| -> Result<Arc<BackendSlot<B>>, String> {
-          let ProvenClaim { claim, claim_bytes, proof } = proven;
+          let ProvenClaim { claim, claim_bytes, proof } = *proven;
           if claim_bytes != prepared.shards[shard].statement.claim_bytes {
             return Err(format!(
               "claim {id} proof claim bytes do not match expected statement"
@@ -571,7 +571,8 @@ fn post_prove_loop<B: Backend>(
       },
       PostProveJob::Join { worker, slot, proven, secs } => {
         let result = (|| -> Result<Arc<BackendSlot<B>>, String> {
-          let spec = run.specs.get(slot).ok_or("missing aggregate slot spec")?;
+          let spec =
+            run.specs.get(slot).ok_or("missing aggregate slot spec")?;
           let (proof, proof_address) = match proven {
             ProvenAggregate::Cached { proof, address } => {
               (proof, Some(address))
@@ -650,6 +651,7 @@ fn prove_loop<B: Backend>(
         trimmer.request();
         match result {
           Ok(proven) => {
+            let proven = Box::new(proven);
             let job = PostProveJob::Claim { worker, shard, proven, secs };
             let _ = post_prove.send(job);
           },
