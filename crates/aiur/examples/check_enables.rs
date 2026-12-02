@@ -425,10 +425,8 @@ fn boolean_facts(
           for &x in a1 {
             add_cover(x, b1);
           }
-          clique_if.push((
-            a1.iter().copied().collect(),
-            b1.iter().copied().collect(),
-          ));
+          clique_if
+            .push((a1.iter().copied().collect(), b1.iter().copied().collect()));
         }
       }
     }
@@ -1049,7 +1047,7 @@ fn self_test() -> Result<(), String> {
   for (name, width, constraints, enables, want) in cases {
     // Columns 0..width-1 are data or selectors, the last column the receive
     // multiplicity.
-    let recv = (width - 1) as u32;
+    let recv = u32::try_from(width - 1).expect("width fits in u32");
     let mut lookups = vec![Lookup::pull(x(recv), vec![one(), x(0)])];
     lookups.extend(enables.into_iter().map(|e| Lookup::push(e, vec![x(0)])));
     let (sys, _) = System::new(
