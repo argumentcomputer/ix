@@ -92,7 +92,7 @@ use multi_stark::{
   system::{Circuit, System, compute_vk_digest},
   types::{
     Commitment, CommitmentParameters, ExtVal3, FriParameters,
-    GoldilocksBlake3V6Config as AiurConfig, Val,
+    GoldilocksBlake3V6Config as AiurConfig, GoldilocksBlake3V6ZkConfig, Val,
   },
 };
 
@@ -629,6 +629,70 @@ pub fn try_to_bytes_named(
         buf.extend_from_slice(&v.to_le_bytes());
       },
     }
+  }
+  Ok(buf)
+}
+
+/// The protocol version a hiding key starts with: hiding keys keep the `v6`
+/// header word, which a decoder of [`KEY_LAYOUT_VERSION`] keys rejects.
+pub const ZK_KEY_PROTOCOL_VERSION: u16 = 6;
+
+/// Serialize the verifying key of a hiding (`v6-zk`) system in the layout of
+/// CertiFRI's hiding-key decoder (`CertiFriP3/WireZk.lean`, `zkKey`): the
+/// header `6, 3, 1`, the circuits' digest (in the `v6-zk` verifying-key
+/// domain, as the system carries it), the seven commitment and FRI
+/// parameters, the randomizer width and the least log trace height, then the
+/// circuits and the trailer of [`try_to_bytes`].
+pub fn try_to_bytes_zk(
+  system: &System<GoldilocksBlake3V6ZkConfig>,
+  commitment_parameters: CommitmentParameters,
+  fri_parameters: FriParameters,
+) -> Result<Vec<u8>, String> {
+  if system.config.fri_batching() != FriBatching::Tensor {
+    return Err("stark-key requires FriBatching::Tensor".into());
+  }
+  let mut buf = Vec::new();
+  let header = "zk vk header";
+  push_u16(&mut buf, usize::from(ZK_KEY_PROTOCOL_VERSION), header, "protocol_version")?;
+  push_u16(&mut buf, usize::from(EXTENSION_DEGREE), header, "extension_degree")?;
+  push_u16(&mut buf, usize::from(FRI_BATCHING_TENSOR), header, "fri_batching")?;
+  buf.extend_from_slice(&system.vk_digest);
+  for (value, field) in [
+    (commitment_parameters.log_blowup, "log_blowup"),
+    (commitment_parameters.cap_height, "cap_height"),
+    (fri_parameters.log_final_poly_len, "log_final_poly_len"),
+    (fri_parameters.max_log_arity, "max_log_arity"),
+    (fri_parameters.num_queries, "num_queries"),
+    (fri_parameters.commit_proof_of_work_bits, "commit_proof_of_work_bits"),
+    (fri_parameters.query_proof_of_work_bits, "query_proof_of_work_bits"),
+    (system.config.randomizer_width(), "randomizer_width"),
+    (system.config.min_log_degree(), "min_log_degree"),
+  ] {
+    push_u16(&mut buf, value, header, field)?;
+  }
+  push_u16(&mut buf, system.circuits.len(), header, "circuit_count")?;
+  for (ci, circuit) in system.circuits.iter().enumerate() {
+    encode_circuit(&mut buf, circuit, &circuit_label(ci, None))?;
+  }
+  match &system.preprocessed_commit {
+    None => buf.push(0),
+    Some(c) => {
+      buf.push(1);
+      push_u16(&mut buf, c.roots().len(), "zk vk trailer", "preprocessed_cap_roots")?;
+      for digest in c.roots() {
+        buf.extend_from_slice(digest);
+      }
+    },
+  }
+  for (ci, idx) in system.preprocessed_indices.iter().enumerate() {
+    let v = match idx {
+      None => NO_PREP_INDEX,
+      Some(i) => u16::try_from(*i)
+        .ok()
+        .filter(|v| *v != NO_PREP_INDEX)
+        .ok_or_else(|| format!("circuit {ci}: preprocessed_index={i} does not fit"))?,
+    };
+    buf.extend_from_slice(&v.to_le_bytes());
   }
   Ok(buf)
 }

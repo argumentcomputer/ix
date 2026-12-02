@@ -15,9 +15,10 @@ They pair those tree-level invariants with `AggregateProgramAstPinned` on
 `MultiStark.recursionProgram`, `SecurityEnvelopeOk` (query-phase floors), and explicit
 `LinkedCircuitEntry` preservation for Shape 18 Mode 3a. Per-child `verifyBatchBytes`
 acceptance in `AcceptedAggrTree` comes from the assumed `VerifiedChildProof` witness
-(and `verifyBatchBytes` itself has no soundness theorem; all `hi - lo` shard proofs verified
-by every Shape 10 range leaf are carried in `AcceptedAggrTree.rangeLeaf` and included in
-`t.childProofs` and `t.verificationCount`). Sharded `CheckEnv` roots built from closed
+(`verifyBatchBytes` has its own soundness theorems on pinned keys,
+`Ix.Cert.MultiStark.PinnedSoundness`, which this tree does not invoke; all `hi - lo` shard
+proofs verified by every Shape 10 range leaf are carried in `AcceptedAggrTree.rangeLeaf` and
+included in `t.childProofs` and `t.verificationCount`). Sharded `CheckEnv` roots built from closed
 conditional-shard DAG partitions compose to a set-theoretic `Ix.Kernel.Model W` via
 `ShardedComposedSpec` / `CircuitShardedComposed` (discharged unconditionally in
 `IxVMRefinement.Endpoint.ConditionalShards`).

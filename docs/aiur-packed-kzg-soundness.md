@@ -252,7 +252,8 @@ transcript is needed for it.
 
 **What `T` has bound.** Checked against `KzgPackedVerifier::verify`,
 `KzgPcsPacked::reduce` (the terminal's `verify_key` replays the same order),
-native `System::verify_multiple_claims` (multi-stark `bcf3fc8`),
+native `System::verify_multiple_claims` (multi-stark `bcf3fc8`, the revision
+checked; Ix now pins `aa15c6d`),
 `PackedShplonkPcs::verify` and `shplonk::challenges`: the seed (setup
 anchors, public-setup identity, trace cap, quotient budget, digest of the
 unbound key, packed tag); circuit count and shapes; activation flags; fixed

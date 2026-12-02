@@ -134,7 +134,9 @@ theorem covers the shipped Rust `multi-stark` `v6` verifier (see
    (`Ix/Cert/Compression/StarkShrinkerZk.lean`).
 7. **Stage-1 pinning of multi-shard batches** (`multi-stark`
    `ProofConfig::stage_1_pinning`, CertiFRI `CertiFri/Stark/Pinned.lean`,
-   CertiFRI `d0d12be`).
+   multi-stark `aa15c6d`; the Lean proofs pin CertiFRI `e397580`, whose Rust
+   changes over `aa15c6d` are a performance, GPU and opt-in chip sync with no
+   protocol change, so the Cargo pin stays).
 
    *Protocol.* After the batch preamble (system shape, fixed commitment,
    every shard header, the batch messages) the transcript squeezes one
@@ -187,7 +189,8 @@ theorem covers the shipped Rust `multi-stark` `v6` verifier (see
    - the key's two lookup rounds hold at `2^16` shards with list size
      `L = 1` (the `β`, `γ` rounds of `Admissible.numericOk` at the Aiur
      bounds): with `items = 2^16 · (1 + 2^maxLogDegree · lookups) + 2^17`,
-     `maxLogDegree = 32 − log_blowup`, `lookups` the lookups of all
+     `maxLogDegree = 32 − log_blowup` (the Lean verifier counts at its
+     unpinned cap `31 − log_blowup`, a weaker condition), `lookups` the lookups of all
      circuits and `len = max(3, longest lookup message)`,
 
          2 · items ≤ B   and   2 · items · len ≤ B,
@@ -204,6 +207,22 @@ theorem covers the shipped Rust `multi-stark` `v6` verifier (see
    is unique, the list size is `1`, and the lookup rounds above bound the
    batch at any number of shards up to `2^16`. Keys without the flag still
    decode: they are the keys of one-shard proofs.
+
+   *Height caps.* The largest log trace height is `32 − log_blowup` for a key
+   with the flag, `31 − log_blowup` for one without (multi-stark
+   `v6_max_log_degree`, CertiFRI `unpinnedMaxLogLdeHeight`: the one-shard
+   theorems reach 128 bits only for evaluation domains of at most `2^31`
+   points), and `31 − 1 − log_blowup` for a hiding (`v6-zk`) system, whose
+   traces are committed on a domain twice as large (multi-stark
+   `v6_zk_max_log_degree`). The Rust shape checks
+   (`check_system_shape`, `validate_preamble_with`, the hiding backend and the
+   outer shrinker backend) and the Lean verifier
+   (`StarkSystem.unpinnedMaxLogDegree`) enforce these caps. The in-circuit
+   verifier's `StarkVerifier::log_degree_ok` deliberately differs: it accepts
+   every log height up to `32`, looser than these caps. Narrowing it would
+   change the digests of the recursive verifier and aggregation programs and so
+   every key pinned on them; a proof over a cap is rejected by the Lean and
+   Rust verifiers of its key, not by the circuit.
 
    *Row budgets.* The pinned soundness theorem bounds the rounds that grow
    with the batch through the rows its headers state
@@ -453,8 +472,8 @@ Protocol `v6` `FriBatching::Tensor` (`--batching tensor`, default):
 | **`(2, 128, 0, 20)` *(v6 default)*** | 276 | 106.79 (query) | **136.08** (query) | **127.71 / 127.71** (collision) | **141.94 (query) / 145.43 (batching)** | 158.85 (lookup) | **Admitted** (`142.24b` $m\!=\!16$ Johnson) |
 | `(2, 128, 0, 28)` *(inner pow=28 cand.)* | 284 | 114.79 (query) | **138.68** (batching) | **127.71 / 127.71** (collision) | **145.76 / 149.43 (batching)** | 158.85 (lookup) | **Admitted** (`150.24b` $m\!=\!16$ Johnson) |
 | `(2, 160, 0, 20)` *(strict UD-128)* | 340 | **128.49 (query)** *(127.71 @ 32B)* | **143.20** (batching) | **127.71 / 127.71** (collision) | **151.15 / 153.62 (batching)** | 158.85 (lookup) | **Admitted** (`128.48b` UD, `172.80b` Johnson) |
-| `(3, 78, 0, 20)` *(v1 shrinker default)* | 254 | 84.75 (query) | **131.51** (query) | **127.71 / 127.71** (collision) | **135.08 / 136.68 (query)** | 158.85 (lookup) | **Admitted** (`133.49b` $m\!=\!16$ Johnson) |
-| `(4, 66, 0, 20)` *(v1 shrinker compact)* | 284 | 80.23 (query) | **137.32** (query) | **127.71 / 127.71** (collision) | **143.50 (batching) / 146.85 (query)** | 158.85 (lookup) | **Admitted** (`149.03b` $m\!=\!16$ Johnson) |
+| `(3, 78, 0, 20)` *(retired v1 shrinker default)* | 254 | 84.75 (query) | **131.51** (query) | **127.71 / 127.71** (collision) | **135.08 / 136.68 (query)** | 158.85 (lookup) | **Admitted** (`133.49b` $m\!=\!16$ Johnson) |
+| `(4, 66, 0, 20)` *(retired v1 shrinker compact)* | 284 | 80.23 (query) | **137.32** (query) | **127.71 / 127.71** (collision) | **143.50 (batching) / 146.85 (query)** | 158.85 (lookup) | **Admitted** (`149.03b` $m\!=\!16$ Johnson) |
 
 Switching `fri-security` from legacy power batching (`--batching powers`, which
 reported 138.02 / 141.91 at `(2, 128, 0, 20)` and 135.26 on the 247-circuit IxVM
@@ -688,7 +707,7 @@ about Lean models.
 | **Lean-Certified** | Goldilocks $\mathbb{F}_{p^3}$ cardinality $p^3 \ge 2^{191}$, irreducibility of $X^3 - X - 1$, exact UD `(5/8)^160 / 2^20 ≤ (3/4)/2^128` & Johnson `(33/64)^q / 2^20 ≤ (3/4)/2^128` ($q \ge 118$), 64B RFC 7693 `BLAKE2b-512` classical BCS (`255.7b`), BHT (`170.7b`), CNS (`204.8b`), & Grover (`256b`) bounds, LogUp `(W+2)L/|K|`, concrete `DynamicRom` instantiations for binary & multi-arity `Fp^3` tensor-STARKs (`soundness_dynamic_rom_starkTensor_fp3_ud`, `soundness_dynamic_rom_starkTensorMulti_fp3_ud`), negative controls rejecting $\mathbb{F}_{p^2}$, `(2,100,0,20)`, `(4,55,0,0)`, 32B digests at $N=2^{128}$ / $Q=2^{86}$, and retired 48B `BLAKE3-XOF48` for concrete 128-bit PQ (BHT/CNS/Grover lines are arithmetic inequalities and consider no quantum adversary) | `Ix/Cert/MultiStark/Audit.lean`, `Ix/Cert/MultiStark/DynamicRom.lean`, `Ix/Cert/MultiStark/Security128Audit.lean` |
 | **Lean-Certified** | Pure-Lean RFC 7693 `BLAKE2b-512` spec + 6 kernel-checked KATs, 122 keyed & `derive_key` BLAKE3 KATs, `Blake2b512Domain` `personal` & `Blake3Domain` `derive_key` mode injectivity, `card_digest64 = 2^512`; unconditional `CurveListCA` (`curveListCA_fp3`), **Tier-2 `BatchedLineListCA` (`batchedLineListCA_of_curveListCA`, `tensor2DMCA_johnson_of_curveListCA`) eliminating the `2^33`/`2^36` `htensor` cap across `kCol + kOpen ≤ 32, logMaxHeight ≤ 32`** (`rbrSound_pcsTensor_johnson_v6{,_569_1024}_full`, `rbrSound_pcsTensorMulti_{compact400KBBalanced,ultraCompact400KBZk}_full`), and unconditional `Tensor2DMCA` (`goldilocksExt3_tensor2DMCA_ud_128`, `goldilocksExt3_zk_tensor2DMCA_ud_128`); **incremental-sponge (`c = 3/2`, `SpongeCommitted`) tensor STARK soundness** (`soundness_verify{,Batch}Tensor{,MultiArity}PrunedSponge*`, collision term $3N^2/(2|D|)$ independent of shard count & rounds) in UD (including LogUp lookup balance); **DEEP-ALI Johnson STARK constraint soundness (Lemmas A–E)** over $\mathbb{F}_{p^3}$ (`soundness_verifyBatchTensorPrunedSpongeJ_v6_569` at $L=5$, `…_v6_71`, literal $\le N/2^{128}$ `…_v6_569_digest64`, `…MultiArityPrunedSpongeJ_compact400KBBalanced` at $L=8$, `…_ultraCompact400KBZk` at $L=10$, with LogUp balance documented as UD-only); and formal Protocol `v6-zk` HVZK in the ROM (with multi-arity `max_log_arity` minimum-degree floor fix) for a Lean model of `v6-zk` (`v6Zk_alg_perfect_hvzk`, `v6Zk_hvzk`, `goldilocksExt3_v6Zk_hvzk`, `goldilocksExt3_ultraCompact400KBZk_hvzk` with bound $N_{\text{RO}} \cdot L_{\text{unopened}} / |\text{Salt}|$; no hiding theorem covers the shipped Rust prover) | Upstream `CertiFRI` (`CertiFriProofs.Audit128`, `Theory.ProximityGap.TensorMCA`, `Exec.Stark.SoundnessTensorSponge`, `P3.GoldilocksExt3{,MultiArity}Soundness`, `P3.GoldilocksExt3JohnsonStark`, `Exec.Zk.V6ZkHvzk` at pinned `4f563b7`) |
 | **Lean-Certified** | Monolithic single-oracle straight-line ROM extraction across $M$-node aggregation trees (eliminating $-\log_2 M$ union-bound loss) on `SpongeInterpFlips` (`c = 3/2`, `sdoomedTensor`) as a schema that assumes round-by-round soundness (`MultiRbrSound`), $\varepsilon_{\max}$ and extraction; Shape 17 security envelope equivalence; $M \le 16{,}384$ naive union-bound "headroom" at `(2, 128, 0, 20)`; and full 19-shape pure-Lean aggregation circuit soundness (`AggregatePure` → `AggregateSpec.verifyAggregateRoot_to_acceptedAggrTree`), strict Shape 18 Mode 2/3a validator isolation, and concrete `AggrSemantics` composition (`ixvmShardedAggrSemantics`, `acceptedAggrTree_sharded_yields_kernel_model`, `loweredSystem_compressionCert_aggregate_to_kernel_model`) yielding `Ix.Kernel.Model W` from lowered Multi-STARK AIR/LogUp witnesses | `Ix/Cert/Aggr/MonolithicRom.lean`, `Ix/Cert/Aggr/Security128Audit.lean`, `IxCCAiur/Compression/{AggregatePure,AggregateSpec}.lean` |
-| **Lean-Certified** | Endpoint 1a (`v6`) & Endpoint 1b (`v6-zk`) shrinker soundness schemas (`starkShrinker_v6_sound_128`, `starkShrinker_v6zk_sound_128`: they assume `MultiRbrSound`, $\varepsilon_{\max} \le (1/2)/2^{128}$ and extraction over abstract types, and their profile requires a 64-byte digest and has no folding-arity, cap or final-length fields, so they cannot be instantiated at the shipped shrinker), 11-domain BLAKE3 injectivity, 16B salted Merkle binding (Ix's own `StarkShrinkerZk` module defines binding/guardrails only; `CertiFRI` `4f563b7` proves a Lean-model ROM HVZK theorem with bound $N_{\text{RO}} \cdot L_{\text{unopened}} / |\text{Salt}|$, while no hiding theorem covers the shipped Rust prover), $2\times$ odd-coset witness blinding, half-stride quotient telescoping, $W_R \ge 4$ span failure $< 2^{-126}$ (and $W_R = 3 > 2^{-64}$ negative control), all 4 `v6-zk` guardrails | `Ix/Cert/Compression/StarkShrinker.lean`, `StarkShrinkerZk.lean`, `StarkShrinkerAudit.lean` |
+| **Lean-Certified** | Endpoint 1a (`v6`) & Endpoint 1b (`v6-zk`) shrinker profiles, guardrails and public-input binding (no shrinker soundness theorem: the former schemas `starkShrinker_v6_sound_128` and `starkShrinker_v6zk_sound_128` assumed `MultiRbrSound` and extraction and a 64-byte digest, could not be instantiated at the shipped shrinker, and are removed), 11-domain BLAKE3 injectivity, 16B salted Merkle binding (Ix's own `StarkShrinkerZk` module defines binding/guardrails only; `CertiFRI` `4f563b7` proves a Lean-model ROM HVZK theorem with bound $N_{\text{RO}} \cdot L_{\text{unopened}} / |\text{Salt}|$, while no hiding theorem covers the shipped Rust prover), $2\times$ odd-coset witness blinding, half-stride quotient telescoping, $W_R \ge 4$ span failure $< 2^{-126}$ (and $W_R = 3 > 2^{-64}$ negative control), all 4 `v6-zk` guardrails | `Ix/Cert/Compression/StarkShrinker.lean`, `StarkShrinkerZk.lean`, `StarkShrinkerAudit.lean` |
 | **Lean-Certified** | BLS12-381 primality of $q, r$, BLS seed identities, $q \ge 2^{380}$, $r \ge 2^{254}$, $h_1 > 1$, 5×80-bit non-native $\mathbb{F}_q$ no-overflow & canonicality, 64-round Straus MSM, mandatory endomorphism `G1` subgroup check (`bls12381_endoSubgroupCheck_sound`) + torsion rejection, KZG batched Horner & folded pairing Schwartz–Zippel bounds (`≤ (m-1)/r`, `≤ 1/r`), `"ix/outer-ir/v1"` encoding injectivity, and constructive rejection of BN254 ($q < 2^{255} < 2^{380}$) & unchecked BLS12-381 cofactor. These are lemmas about Lean models: the `Ix/Cert/Compression` stage theorems quantify over arbitrary circuits and do not mention the shipped Rust circuits or keys | `Ix/Cert/Compression/Security128Audit.lean`, `Ix/Cert/Compression/Bls12381/{Field,CurveMsm,RecursiveKzg,OuterRelation,EndToEnd,Audit}.lean` |
 | **Cryptanalytic Literature Estimate (Not Lean-Certified)** | Concrete exTNFS complexity in $\mathbb{F}_{q^{12}}^*$ (BLS12-381 ~117–126b, BN254 ~100–103b), Pollard-$\rho$ & exact Cheon $q$-SDH (`113.44b` on Filecoin BLS12-381) concrete work estimates, and 0b post-quantum security (Shor) for pairing curves | Kim–Barbulescu 2016, Menezes–Sarkar–Singh 2016, Barbulescu–Duquesne 2019, Guillevic 2020, Botrel 2026, Cheon 2006 |
 | **External Cryptographic Assumption (Not Lean-Certified)** | Random Oracle / collision-resistance idealization of concrete BLAKE3 and SHA-256; AGM / $q$-SDH / Knowledge-of-Exponent knowledge soundness of KZG, PLONK, and Groth16; 1-of-$N$ honest participant assumption for Filecoin `challenge_19` and Aztec Ignition ceremonies | Standard cryptographic assumptions |

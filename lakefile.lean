@@ -16,10 +16,10 @@ require ixvm from "IxVM"
 require multiStark from "MultiStark"
 
 require certifri from git
-  "file:///home/sam/repos/CertiFRI.verified128" @ "b2dc42d702767af797e85a54c4e34d517a9b53b7"
+  "file:///home/sam/repos/CertiFRI.verified128" @ "e397580b9db6043076d044a723b8d91466ce8049"
 
 require «certifri-proofs» from git
-  "file:///home/sam/repos/CertiFRI.verified128" @ "b2dc42d702767af797e85a54c4e34d517a9b53b7" / "Proofs"
+  "file:///home/sam/repos/CertiFRI.verified128" @ "e397580b9db6043076d044a723b8d91466ce8049" / "Proofs"
 
 require LSpec from git
   "https://github.com/argumentcomputer/LSpec" @ "d8eb3e0d9a8e33fc116e6700df0418a1d8114508"
@@ -440,7 +440,8 @@ lean_lib IxFormalKeyLean where
   roots := #[`Ix.FormalKeyLean]
   globs := #[`Ix.FormalKeyLean, `Ix.Address.Pure, `Ix.Aiur.Parameters,
     `Ix.Cert.MultiStark.Air, `Ix.Cert.MultiStark.FieldModel,
-    `Ix.Cert.MultiStark.FixedTables, `Ix.Cert.MultiStark.FormalKey,
+    `Ix.Cert.MultiStark.FixedTables, `Ix.Cert.MultiStark.FixedTablesCore,
+    `Ix.Cert.MultiStark.FormalKey,
     `Ix.Cert.MultiStark.KeyInputs, `Ix.Cert.MultiStark.KeyOfPlan,
     `Ix.Cert.MultiStark.IxVMKey,
     `Ix.Cert.MultiStark.KeyGraph, `Ix.Cert.MultiStark.ExprOps,

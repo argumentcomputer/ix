@@ -339,7 +339,6 @@ fn degree(e: &Expr<Val>) -> usize {
 /// every active matrix, including height 1.
 fn check_system_shape(
   system: &System<GoldilocksBlake3V6Config>,
-  parameters: Parameters,
   active: &[bool],
   degrees: &[u8],
 ) -> Result<(), String> {
@@ -357,9 +356,10 @@ fn check_system_shape(
       continue;
     }
     let log = *degrees.next().ok_or("missing trace height")?;
-    // Goldilocks has 2-adicity 32. Include the commitment blowup.
-    if usize::from(log) + parameters.log_blowup > 32 {
-      return Err("trace domain exceeds Goldilocks capacity".into());
+    // The configuration caps trace heights: `32 - log_blowup` with stage-1
+    // pinning, `31 - log_blowup` without (`v6_max_log_degree`).
+    if usize::from(log) > system.config.max_log_degree() {
+      return Err("trace domain exceeds the configuration's height cap".into());
     }
     let height = 1u64 << log;
     if circuit.preprocessed_height != 0
@@ -1635,7 +1635,7 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
 
   /// [`check_system_shape`] of this backend's system.
   fn check_shape(&self, active: &[bool], degrees: &[u8]) -> Result<(), String> {
-    check_system_shape(&self.system, self.parameters, active, degrees)
+    check_system_shape(&self.system, active, degrees)
   }
 
   /// Prove an already prepared witness. A malformed witness may produce an
@@ -1836,8 +1836,7 @@ fn trace_shape_for(
 
 fn check_shape_for(
   circuits: &[multi_stark::system::Circuit<Val>],
-  log_blowup: usize,
-  extra_blowup_bits: usize,
+  max_log_degree: usize,
   min_log_degree: usize,
   active: &[bool],
   degrees: &[u8],
@@ -1861,10 +1860,10 @@ fn check_shape_for(
         "circuit {ci} log degree {log} is below minimum {min_log_degree}"
       ));
     }
-    // Goldilocks has 2-adicity 32. Include the commitment blowup (plus 1 for
-    // v6-zk's 2x odd-coset hiding PCS).
-    if usize::from(log) + extra_blowup_bits + log_blowup > 32 {
-      return Err("trace domain exceeds Goldilocks capacity".into());
+    if usize::from(log) > max_log_degree {
+      return Err(format!(
+        "circuit {ci} log degree {log} exceeds the height cap {max_log_degree}"
+      ));
     }
     let height = 1u64 << log;
     if circuit.preprocessed_height != 0

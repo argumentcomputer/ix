@@ -5,7 +5,7 @@
   proof against the IxVM program compiled by the verified Aiur compiler.
   Exits 0 on success, 1 with an error message otherwise.
 
-  Compressed aggregate roots verify as `IXSTARK6\0` v1/v3 shrunk STARKs,
+  Compressed aggregate roots verify as `IXSTARK6\0` v3 shrunk STARKs,
   `IXL3BN1`/`IXL3BL1` Aiur stage proofs (with `--l3-verifier`), or Aiur
   `CompressGL`/chain proofs (with `--aggregate` and `--aiur-gl`/`--aiur-chain`).
   IxVM and aggregation batch proofs are accepted when the Lean verifier
@@ -76,6 +76,7 @@ private def verifyL3Inputs (p : Cli.Parsed) : IO UInt32 := do
         IO.println s!"ok: L3 {curve} PLONK proof {addr} verifies claim {Address.blake3 claimBytes} under the Filecoin powers of tau"
       | other =>
         throw <| IO.userError s!"unsupported L3 verification setup: {other}"
+      IO.println BatchVerifier.rustOnlyNotice
       IO.println statement
     return 0
   catch error =>
@@ -127,6 +128,7 @@ def verifyDynamicInputs (p : Cli.Parsed) : IO UInt32 := do
       BatchVerifier.check s!"aggregate proof {input}" ctx.aggr.key statementBytes raw do
         let _ ← ctx.aggrSystem.verify "MultiStark::ix_aggr"
           ((Aggr.pubInput ctx.allowed claimBytes).map (·.val)) raw
+      BatchVerifier.checkFixed "the aggregation key" ctx.aggr.key ctx.aggrSystem.fixedSource
       IO.println s!"ok: aggregate proof {input} verifies dynamic claim {claimDigest}"
       IO.println statement
     return 0

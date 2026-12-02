@@ -307,10 +307,15 @@ def aiurBoundsOf (k : Key) (sys : System Goldilocks Digest) : BatchBounds :=
     rows := rowsBudget
     lookupRows := lookupRowsBudget sys (aiurSizeBounds k) }
 
+/-- **The system of a key at the pinned height cap**, whatever its pinning flag: `Key.buildSystem`
+at `twoAdicity - logBlowup`, the system `Key.toPinnedSystem` gives a key with the flag set. -/
+abbrev pinnedBuild (k : Key) : Option (System Goldilocks Digest) :=
+  k.buildSystem (Wire.twoAdicity - k.params.logBlowup)
+
 /-- The batch bounds of an Aiur key: `aiurBoundsOf` its system, `aiurSizeBounds` for a key
 without one (which `keyAdmissionOk` rejects). -/
 def aiurBounds (k : Key) : BatchBounds :=
-  match k.buildSystem with
+  match Pinned.pinnedBuild k with
   | some sys => aiurBoundsOf k sys
   | none => aiurSizeBounds k
 
@@ -332,7 +337,7 @@ def aiurProfile (k : Key) : Profile where
 bounds (`aiurBoundsOf`) `Admissible.pinningOk` at `L = 5` and `Admissible.mainWidthOk`, the
 checks the pinned soundness theorems take on the key and the bounds. -/
 def keyAdmissionOk (k : Key) : Bool :=
-  match k.buildSystem with
+  match Pinned.pinnedBuild k with
   | none => false
   | some sys =>
     sys.admissible &&
@@ -468,7 +473,7 @@ theorem circuitBudgetOk_iff {k : Key} {sys : System Goldilocks Digest} {rows loo
 
 /-- Every accepted key has room for the fixed messages in the `γ` round. -/
 theorem keyAdmissionOk_fixedItems_le {k : Key} {sys : System Goldilocks Digest}
-    (hs : k.buildSystem = some sys) (h : keyAdmissionOk k = true) :
+    (hs : Pinned.pinnedBuild k = some sys) (h : keyAdmissionOk k = true) :
     fixedItems (aiurSizeBounds k) ≤ itemsBudget sys (aiurSizeBounds k) := by
   simp only [keyAdmissionOk, hs, Bool.and_eq_true] at h
   have hl : Stark.Admissible.lenBound sys (aiurBoundsOf k sys)
@@ -747,9 +752,9 @@ theorem verifyBatchBytesPinned_messages {vkBytes claimsBytes proofBytes : ByteAr
   verifyBatchBytesPinnedWith_messages h
 
 /-- The system of a key has the key's FRI parameters. -/
-theorem buildSystem_fri {k : Key} {sys : System Goldilocks Digest} (h : k.buildSystem = some sys) :
+theorem buildSystem_fri {k : Key} {sys : System Goldilocks Digest} (h : Pinned.pinnedBuild k = some sys) :
     sys.fri = k.params.toFriParams := by
-  unfold Key.buildSystem at h
+  unfold Pinned.pinnedBuild Key.buildSystem at h
   split at h
   · exact absurd h (by simp)
   · revert h
@@ -761,7 +766,7 @@ theorem buildSystem_fri {k : Key} {sys : System Goldilocks Digest} (h : k.buildS
 
 /-- The profile of a key with system `sys` has the bounds `aiurBoundsOf`. -/
 theorem aiurProfile_bounds {key : Key} {sys : System Goldilocks Digest}
-    (hs : key.buildSystem = some sys) : (aiurProfile key).bounds = aiurBoundsOf key sys := by
+    (hs : Pinned.pinnedBuild key = some sys) : (aiurProfile key).bounds = aiurBoundsOf key sys := by
   simp [aiurProfile, aiurBounds, hs]
 
 /-- **Acceptance from its parts**: the decoded key passes Ix's key checks, the decoded batch Ix's
@@ -785,7 +790,7 @@ theorem verifyBatchBytesPinnedWith_of {vkBytes claimsBytes messagesBytes proofBy
   have hpin : key.params.stage1Pinning = true := by
     simp only [keyOk, Bool.and_eq_true] at hkey; exact hkey.1.1.1
   have hfri : sys.fri = (aiurProfile key).fri := by
-    have hb' : key.buildSystem = some sys := by simpa [Key.toPinnedSystem, hpin] using hs
+    have hb' : Pinned.pinnedBuild key = some sys := by simpa [Key.toPinnedSystem, hpin] using hs
     exact buildSystem_fri hb'
   have hpol : batchPolicyOk key messagesBytes proofBytes = true := by
     simpa [batchPolicyOk, hm, hb] using hbatch
@@ -806,7 +811,7 @@ soundness theorems take as hypotheses on the key and the bounds: `System.admissi
 `Admissible.pinningOk` at `L = 5` and `Admissible.mainWidthOk`. -/
 theorem keyOk_checks {key : Key} (h : keyOk key = true) :
     key.params.stage1Pinning = true ∧ keyFloorOk key.params = true ∧
-    ∃ sys, key.toPinnedSystem = some sys ∧ key.buildSystem = some sys ∧
+    ∃ sys, key.toPinnedSystem = some sys ∧ Pinned.pinnedBuild key = some sys ∧
       sys.fri = key.params.toFriParams ∧ sys.admissible = true ∧
       Stark.Admissible.pinningOk Goldilocks.order 3 5 (aiurProfile key).bounds sys = true ∧
       Stark.Admissible.mainWidthOk sys = true := by
@@ -814,7 +819,7 @@ theorem keyOk_checks {key : Key} (h : keyOk key = true) :
   obtain ⟨⟨⟨hpin, hfloor⟩, hadm⟩, -⟩ := h
   refine ⟨hpin, hfloor, ?_⟩
   unfold keyAdmissionOk at hadm
-  cases hs : key.buildSystem with
+  cases hs : Pinned.pinnedBuild key with
   | none => simp [hs] at hadm
   | some sys =>
     simp only [hs, Bool.and_eq_true] at hadm
@@ -854,7 +859,7 @@ theorem verifyBatchBytesPinned_rowBudget {vkBytes claimsBytes proofBytes : ByteA
     Profile.verifyBytesPinned_eq_true hv
   rw [hk] at hk'
   cases hk'
-  have hbs : key.buildSystem = some sys := by simpa [Key.toPinnedSystem, hpin] using hs
+  have hbs : Pinned.pinnedBuild key = some sys := by simpa [Key.toPinnedSystem, hpin] using hs
   simp only [Profile.pinnedPreambleChecks, Bool.and_eq_true] at hpre
   obtain ⟨hshards, -, -, -⟩ :=
     Stark.Admissible.batchCoveredOk_spec (Profile.preambleChecks_spec hpre.1).1
@@ -866,7 +871,7 @@ theorem verifyBatchBytesPinned_rowBudget {vkBytes claimsBytes proofBytes : ByteA
 `circuitBudgetOk` of the two row sums of a preamble holds exactly when the sums are within the
 row budgets of the key's profile, the comparisons of `Admissible.rowBudgetOk`. -/
 theorem circuitBudgetOk_iff_rowBudget {key : Key} {sys : System Goldilocks Digest}
-    (hs : key.buildSystem = some sys) (hadm : keyAdmissionOk key = true)
+    (hs : Pinned.pinnedBuild key = some sys) (hadm : keyAdmissionOk key = true)
     (pre : Stark.BatchPreamble Goldilocks Digest) :
     circuitBudgetOk key sys (Stark.Admissible.preambleRows (fun _ => 1) sys pre)
         (Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sys pre) = true ↔

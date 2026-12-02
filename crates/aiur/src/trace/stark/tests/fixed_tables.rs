@@ -93,6 +93,18 @@ fn claims_bytes(claims: &[Vec<Val>]) -> Vec<u8> {
   bytes
 }
 
+/// The package of a test program, at the current bytecode version: the
+/// programs of this module are written at version 1, which the Lean decoder
+/// (`Aiur.Tiling.Ixa.decodePackage`) does not read.
+fn package_of(
+  program: &CheckedProgram,
+  artifact: &TraceArtifact,
+) -> crate::artifact::Package {
+  let mut program = program.program().clone();
+  program.version = crate::bytecode::VERSION;
+  crate::artifact::Package { program, trace: Some(activate(artifact.clone())) }
+}
+
 fn fixture_path(name: &str) -> String {
   format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"))
 }
@@ -113,10 +125,7 @@ fn check_fixture(name: &str, bytes: &[u8]) {
 #[test]
 fn fixed_tables_fixtures_are_current() {
   let (program, artifact) = rich();
-  let package = crate::artifact::Package {
-    program: program.program().clone(),
-    trace: Some(activate(artifact.clone())),
-  };
+  let package = package_of(&program, &artifact);
   let plan = TracePlan::new(&program, activate(artifact)).unwrap();
   let text = dump(&plan);
   assert!(text.starts_with("aiur-fixed-tables/1\n4\n4 4\n"), "{text}");
@@ -124,10 +133,7 @@ fn fixed_tables_fixtures_are_current() {
   check_fixture("fixed-tables.txt", text.as_bytes());
 
   let (program, artifact) = fixture();
-  let package = crate::artifact::Package {
-    program: program.program().clone(),
-    trace: Some(activate(artifact.clone())),
-  };
+  let package = package_of(&program, &artifact);
   let plan = TracePlan::new(&program, activate(artifact)).unwrap();
   let backend = Backend::for_batch_verification(&plan, parameters()).unwrap();
   let key = backend.verifying_key_bytes().unwrap();

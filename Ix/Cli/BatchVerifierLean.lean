@@ -1,18 +1,29 @@
-import Ix.Cert.MultiStark.Verifier
+import Ix.Cert.MultiStark.ConsumerChecks
+import Ix.Cert.MultiStark.FixedTablesCore
+import Ix.Cert.MultiStark.OuterCompact
 import Ix.Cli.BatchVerifier
 
 /-! # The Lean batch verifier, for the command line
 
-`Ix.Cli.BatchVerifier` decides acceptance of batch proofs in `ix verify` with the Lean verifier
-it receives at startup, because `Ix.Cert.MultiStark.Verifier` is outside the module system. This
-file hands it `Ix.Cert.MultiStark.verifyBatchBytes`, the verifier of the soundness statements of
-`Ix.Cert.MultiStark.PinnedSoundness`. -/
+`Ix.Cli.BatchVerifier` decides acceptance of batch proofs in `ix verify` with the Lean checks it
+receives at startup, because `Ix.Cert.MultiStark` is outside the module system. This file hands
+it `Ix.Cert.MultiStark.Pinned.ixVerifyAccepts` (acceptance by
+`Ix.Cert.MultiStark.verifyBatchBytes` of a key that passes every key hypothesis of the
+field-balance statements, `ixVerifyAccepts_spec`) and
+`Ix.Cert.MultiStark.FixedTables.programKeyCheck` (CertiFRI's bundled key checker on the fixed
+traces of the key's program, `programKeyCheck_spec`, `Pinned.ixVerify_hypotheses`) and
+`Ix.Cert.MultiStark.OuterCompact.outerAccepts` and `outerKeyCheck` (CertiFRI's verifiers of
+compact outer proofs and its bundled checker of outer keys, `OuterCompact.outerVerify_hypotheses`). -/
 
 namespace Ix.Cli.BatchVerifierLean
 
-/-- Hand `Ix.Cert.MultiStark.verifyBatchBytes` to the command line. -/
-def install : IO Unit :=
+/-- Hand the Lean checks to the command line. -/
+def install : IO Unit := do
   Ix.Cli.BatchVerifier.install fun key claims proof =>
-    Ix.Cert.MultiStark.verifyBatchBytes key claims proof
+    Ix.Cert.MultiStark.Pinned.ixVerifyAccepts key claims proof
+  Ix.Cli.BatchVerifier.installFixed Ix.Cert.MultiStark.FixedTables.programKeyCheck
+  Ix.Cli.BatchVerifier.installOuter Ix.Cert.MultiStark.OuterCompact.outerAccepts
+  Ix.Cli.BatchVerifier.installOuterKey Ix.Cert.MultiStark.OuterCompact.outerKeyCheck
+  Ix.Cli.BatchVerifier.installOuterClaim Ix.Cert.MultiStark.OuterCompact.outerClaimOk
 
 end Ix.Cli.BatchVerifierLean

@@ -1,20 +1,16 @@
 # Endpoint 1: the Lean-compiled Aiur STARK shrinker (`IXSTARK6\0` v3)
 
-`ix compress --stark-128` / `--stark-128-zk` select the shrinker by claim:
-
-| Claim | Shrinker | Envelope |
-|---|---|---|
-| `CheckEnv` | Lean-compiled Aiur (`crates/stark-shrinker/src/aiur_shrinker.rs`) | `IXSTARK6\0` v3 |
-| `Catalog` | standalone `.ixa` Aiur (`crates/stark-shrinker/src/lib.rs`) | `IXSTARK6\0` v1 |
-
-The v3 path goes through the FFI pair `rs_stark_shrinker_shrink_aiur` /
-`rs_stark_shrinker_verify_aiur`, the v1 path through `rs_stark_shrinker_shrink`
-/ `rs_stark_shrinker_verify`. `--aiur-shrinker` is accepted for compatibility,
+`ix compress --stark-128` / `--stark-128-zk` shrink `CheckEnv` and `Catalog` roots
+with the Lean-compiled Aiur shrinker (`crates/stark-shrinker/src/aiur_shrinker.rs`)
+into `IXSTARK6\0` v3 envelopes, through the FFI pair `rs_stark_shrinker_shrink_aiur` /
+`rs_stark_shrinker_verify_aiur`. `Catalog` roots shrink only in the pinned
+configuration. `--aiur-shrinker` is accepted for compatibility,
 prints a deprecation notice and changes nothing.
 
-`ix verify` accepts v1 and v3 envelopes. There is no Plonkish shrinker and no
-verifier for `IXSTARK6\0` v2 envelopes; `ix verify` refuses them as no longer
-supported.
+`ix verify` accepts v3 envelopes only. The standalone v1 shrinker (bincode
+proofs, binary folding, FRI parameters `(3, 78, 20)` and `(4, 66, 20)`), which had
+no Lean soundness theorem, and the Plonkish v2 shrinker are retired; `ix verify`
+refuses their envelopes as no longer supported.
 
 ## Pinned verifying keys
 
@@ -61,6 +57,56 @@ lake env lean --run Scripts/CheckFormalKeys.lean            # check (CI)
 profiles on the CPU (fixed tables and their preprocessed commitments, no
 proving).
 
+The committed `tools/formal-aiur.keys` has no `shrinker` lines yet, and its
+`verifier` line (`4a8cc172…`) is not the artifact the current sources compile
+to (`c71394be…`), so every pinned-key `ix compress --stark-128[-zk]` and
+`ix verify` of an `IXSTARK6` proof is refused until the pins are regenerated.
+The update rebuilds the formal programs (a cold build of the recursive
+verifier, IxVM and aggregation artifacts) and is the maintainer's to start:
+
+```sh
+lake env lean --run Scripts/CheckFormalKeys.lean --update   # rewrites every line, shrinker lines included
+git diff tools/formal-aiur.keys                               # review: verifier identity and six shrinker keys
+lake env lean --run Scripts/CheckFormalKeys.lean            # must then pass
+```
+
+### What binds the outer key and the claim
+
+`ix verify` hands the outer proof to CertiFRI's Lean verifier
+(`Ix/Cert/MultiStark/OuterCompact.lean`) with inputs the Rust verifier
+produces after accepting the envelope (`OuterProofInputs`):
+
+- **The outer key bytes** are derived by the Rust shrinker from the recursive
+  verifier package. That package is bound by a pinned digest: its BLAKE3 must
+  equal the `verifier` pin. The derived `shrinker_vk_digest` must equal the
+  envelope header's and the `shrinker` pin. Both are equalities of digests
+  (collision resistance of BLAKE3), not recomputations in Lean; the
+  derivation from package to key is the Rust lowering.
+- **The fixed traces** of the outer system come from the Rust shrinker. Lean
+  recomputes their shape check and their root and requires the root to equal
+  the key's commitment (`outerKeyCheck`, CertiFRI's
+  `keyChecksOneShardImported`), so only the traces the key commits to pass;
+  that they are the fixed tables of the recursive verifier program is the Rust
+  computation.
+- **The claim** is the outer circuit's claim for the entry function on the
+  public arguments `[inner key digest (8 words), inner claims digest
+  (8 words)]`, where the two digests are the BLAKE3 digests of the inner
+  aggregate key and of the statement bytes `ix verify` recomputes from the
+  local context; the envelope header must carry the same two digests. The
+  claim is assembled in Rust (`backend.claim`); Lean recomputes its public
+  arguments, words 2 to 17, from the two digests `ix verify` computed and
+  requires them to match (`OuterCompact.outerClaimOk`). Words 0 and 1 (the
+  `CALL` channel and the entry function's index) are the outer program's, which
+  the shrinker key digest commits to.
+- **Recomputed in Lean:** the key's decoding and checks, the numeric and
+  admissibility checks, the fixed traces' shape and root, and the verifier's
+  acceptance of the compact proof for that key and claim
+  (`OuterCompact.outerVerify_compact_hypotheses`).
+- **Hiding proofs** are verified in Lean (`verifyCompactZkBytes`), but the
+  pinned CertiFRI has no bundled checker of hiding keys
+  (`zkKeyChecksSingleImported` is on `verified128/hiding2`), so their key
+  hypotheses are not checked and `ix verify` says so.
+
 ### Development keys (`--dev-keys`)
 
 `ix compress`, `ix prove --compress` and `ix verify` accept `--dev-keys`. Each
@@ -71,8 +117,7 @@ development; the byte is hashed into `shrinker_vk_digest`, so a development key
 never equals a pinned key for the same circuits, and changing the byte changes
 the key the verifier derives. `ix verify` without `--dev-keys` refuses such a
 proof, saying it was made with unpinned development keys. `ix verify --dev-keys`
-also accepts pinned-key proofs. `--dev-keys` does not apply to `Catalog` roots
-(v1 envelopes).
+also accepts pinned-key proofs. `--dev-keys` does not apply to `Catalog` roots.
 
 ## Pipeline
 
@@ -143,6 +188,34 @@ Security figures for these profiles are the classical query-phase estimates in
 Not measured. Any size or latency figures for the Aiur path (including those in
 earlier design notes) are projections, not results. The intended measurement is
 `ProofBreakdown::summary_line()` and wall time per profile for the same root.
+
+## Confirming a `Catalog` root shrink
+
+`Catalog` roots shrink with the pinned 1-hop v3 configuration, the one `CheckEnv`
+roots use without `--dev-keys`, in place of the retired v1 shrinker. No real
+`Catalog` root has been shrunk this way yet, so whether the run fits in memory
+is unconfirmed. The run is heavy (it proves the whole recursive verifier trace
+over the inner aggregate proof); start it on an otherwise idle machine:
+
+```sh
+/usr/bin/env time -v ix compress --stark-128 --fresh <catalog-root>
+ix verify <shrunk-proof-address>
+```
+
+`<catalog-root>` is the 64-hex-digit address of a `Catalog` aggregate root in
+the ix store (or its `Ixon.Proof` file); `ix compress` prints the address of the
+shrunk proof, which `ix verify` checks. Watch:
+
+- `Maximum resident set size` in the `time -v` report: the peak memory of the
+  shrink, against the machine's RAM;
+- the line `Shrinking catalog aggregate root … [1-hop Aiur v3, pinned keys]`,
+  which confirms the configuration, and that the derived shrinker key matches
+  its pin (a mismatch fails before proving);
+- that `ix verify` accepts with the `IXSTARK6\0` v3 banner.
+
+The outer statement of a shrunk `Catalog` root differs from the v1 one: the
+verifier checks the v3 envelope and its pinned shrinker key, not the v1
+header.
 
 ## Artifacts
 
