@@ -85,6 +85,7 @@
           compressionData = pkgs.lib.fileset.unions [
             ./crates/proof-compression/tests/fixtures
             ./crates/proof-compression/verifying-keys
+            ./contracts/groth16/src/IxGroth16Verifier.sol
             ./contracts/plonk/src/PlonkVerifier.sol
             ./contracts/plonk/testdata/bls12-381/Bls12381PlonkVerifier.sol
           ];

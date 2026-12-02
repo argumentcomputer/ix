@@ -769,6 +769,9 @@ theorem upgradeInfer (h : CapsUpgradeAt T cvS caps envₐ envᵦ) :
     .lam (fun hg => h.upgradeInfer (hty hg)) (fun hg => h.upgradeRed (hrty hg))
       (h.upgradeInfer hbo) hpw
       (fun hn => h.upgradeInfer (hbt hn)) (fun hn => h.upgradeRed (hrbt hn)) hz
+  | _, _, _, _, .lamPW hty hrty hbo hnone htspw =>
+    .lamPW (fun hg => h.upgradeInfer (hty hg)) (fun hg => h.upgradeRed (hrty hg))
+      (h.upgradeInfer hbo) hnone (by rwa [h.typeSortPW_eq])
   | _, _, _, _, .app hf hrf ha hda =>
     .app (h.upgradeInfer hf) (h.upgradeRed hrf) (h.upgradeInfer ha) (h.upgradeDefEq hda)
   | _, _, _, _, .appSkip hf hrf hnev =>
