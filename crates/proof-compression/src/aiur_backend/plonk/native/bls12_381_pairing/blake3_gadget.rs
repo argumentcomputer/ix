@@ -223,9 +223,8 @@ impl U32Word {
   pub fn rotr(&self, shift: usize) -> Self {
     let shift = shift & 31;
     if let Some(v) = self.const_val {
-      return Self::constant(
-        v.rotate_right(u32::try_from(shift).expect("shift masked to 0..32")),
-      );
+      let shift_u32 = u32::try_from(shift).expect("shift < 32");
+      return Self::constant(v.rotate_right(shift_u32));
     }
     let bits_le = core::array::from_fn(|i| self.bits_le[(i + shift) & 31]);
     Self { bits_le, const_val: None, packed: None }

@@ -11,7 +11,7 @@ use ix_proof_compression::{
     kzg_advice as wire,
   },
   kzg::VerifierParams,
-  kzg::setup::{SetupClass, SetupConfig},
+  pipeline::{SetupClass, SetupConfig},
 };
 use multi_stark::config::ProofConfig;
 use serde::{Deserialize, Serialize};

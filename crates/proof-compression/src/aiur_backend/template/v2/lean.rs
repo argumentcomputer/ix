@@ -1175,7 +1175,8 @@ fn layout_order<F: AiurField>(
     && let Some(f) =
       program.functions.iter().position(|f| f.name == super::COMPRESS)
   {
-    Some((callee[f], super::compress_stages(&program.functions[f])?))
+    let stages = super::compress_stages(&program.functions[f])?;
+    (stages > 1).then_some((callee[f], stages))
   } else {
     None
   };

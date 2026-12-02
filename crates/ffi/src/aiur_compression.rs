@@ -4,8 +4,7 @@ use ix_proof_compression::{
     compress_gl::{Capacity, Wrapper},
     kzg::VerifyingKey,
   },
-  kzg::setup::{SetupClass, SetupConfig},
-  statement::check_claim,
+  pipeline::{self, SetupClass, SetupConfig},
 };
 use lean_ffi::object::{
   LeanBorrowed, LeanByteArray, LeanIOResult, LeanOwned, LeanString,
@@ -43,7 +42,7 @@ extern "C" fn rs_aiur_compression_reset_output(
 }
 
 #[cfg_attr(not(feature = "cuda"), allow(clippy::unnecessary_wraps))]
-pub(super) fn configure_prover() -> Result<(), String> {
+pub(super) fn configure_prover(development: bool) -> Result<(), String> {
   let _ = tracing_subscriber::fmt()
     .with_env_filter(
       tracing_subscriber::EnvFilter::try_from_default_env()
@@ -53,7 +52,13 @@ pub(super) fn configure_prover() -> Result<(), String> {
     .try_init();
   #[cfg(feature = "cuda")]
   {
-    let settings = ix_proof_compression::kzg::cuda::Settings::from_env()?;
+    let config = pipeline::CompressConfig::from_env(
+      Path::new("."),
+      development,
+      pipeline::FinalOptions::default(),
+    )
+    .map_err(|e| e.to_string())?;
+    let settings = config.cuda;
     if !ix_proof_compression::kzg::cuda::configure(settings.clone())
       && ix_proof_compression::kzg::cuda::settings() != &settings
     {
@@ -64,6 +69,8 @@ pub(super) fn configure_prover() -> Result<(), String> {
     }
     eprintln!("[compress] Aiur KZG CUDA settings: {settings:?}");
   }
+  #[cfg(not(feature = "cuda"))]
+  let _ = development;
   Ok(())
 }
 
@@ -78,7 +85,7 @@ extern "C" fn rs_aiur_compression_preflight(
   development: bool,
 ) -> LeanIOResult<LeanOwned> {
   let result = (|| -> Result<&'static str, String> {
-    configure_prover()?;
+    configure_prover(development)?;
     let wrapper =
       artifact(&artifact_path.to_string(), &artifact_pin.to_string())?;
     let (key, _, class) =
@@ -134,7 +141,7 @@ pub(super) fn expected(
   claim: &[u8],
   rows: &[u8],
 ) -> Result<Statement, String> {
-  check_claim(claim, rows).map_err(|e| e.to_string())?;
+  pipeline::check_claim(claim, rows).map_err(|e| e.to_string())?;
   let rows = decode_claims(rows)?;
   if rows.len() != 1 {
     return Err("expected exactly one aggregate root claim".into());
@@ -158,7 +165,7 @@ extern "C" fn rs_aiur_compression_prepare_key(
   development: bool,
 ) -> LeanIOResult<LeanOwned> {
   let result = (|| -> Result<String, String> {
-    configure_prover()?;
+    configure_prover(development)?;
     let wrapper =
       artifact(&artifact_path.to_string(), &artifact_pin.to_string())?;
     let setup =
@@ -204,7 +211,7 @@ extern "C" fn rs_aiur_compression_run(
     if fresh {
       reset_output(out)?;
     }
-    configure_prover()?;
+    configure_prover(development)?;
     let expected = expected(vk.as_bytes(), claim.as_bytes(), rows.as_bytes())?;
     let wrapper =
       artifact(&artifact_path.to_string(), &artifact_pin.to_string())?;

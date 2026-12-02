@@ -59,6 +59,10 @@ theorem infer_reads {env : Env md} (hproj : Ix.Kernel.ProjOkT env)
     obtain ⟨ta, hta⟩ := infer_reads hproj acval φ (hs hg) rfl
     obtain ⟨ba, hba⟩ := infer_reads hproj acval φ hbt hg
     exact ⟨_, by rw [denoteMeta, hta, hba]; rfl⟩
+  | _, _, _, _, .lamPW hs _ hbt _ _, hg => by
+    obtain ⟨ta, hta⟩ := infer_reads hproj acval φ (hs hg) rfl
+    obtain ⟨ba, hba⟩ := infer_reads hproj acval φ hbt hg
+    exact ⟨_, by rw [denoteMeta, hta, hba]; rfl⟩
   | _, _, _, _, .app htf _ hta _, hg => by
     obtain ⟨fa, hfa⟩ := infer_reads hproj acval φ htf hg
     obtain ⟨aa, haa⟩ := infer_reads hproj acval φ hta hg

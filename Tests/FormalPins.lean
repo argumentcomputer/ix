@@ -2,7 +2,7 @@ import Ix.Cli.FormalAggregate
 import Ix.Cli.PureStarkVerifierKernel
 
 /-! `formal-aiur-tests pins [ROOT]`: acceptance against the pinned verifying
-keys and entry indices (`formal-aiur.keys`), and, given the aggregate
+keys and entry indices (`tools/formal-aiur.keys`), and, given the aggregate
 root proof `ROOT` (an `IXAGGR2` proof file or store address; a direct IxVM
 proof is refused), the identity blob.
 

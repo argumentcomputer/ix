@@ -59,7 +59,7 @@ struct RuntimeArtifact {
 
 fn main() {
   println!("cargo:rerun-if-changed=build.rs");
-  println!("cargo:rerun-if-changed=../../formal-aiur.keys");
+  println!("cargo:rerun-if-changed=../../tools/formal-aiur.keys");
   generate_release_pins();
   for source in SOURCES {
     println!("cargo:rerun-if-changed={source}");
@@ -357,13 +357,13 @@ fn cuda_compile_command(
 }
 
 /// Derive `RELEASE_KEYS_ROOT`, `RELEASE_ROOT_VK_BLAKE3`, and
-/// `RELEASE_STATEMENT_PREFIX` directly from `formal-aiur.keys` so the
+/// `RELEASE_STATEMENT_PREFIX` directly from `tools/formal-aiur.keys` so the
 /// Rust verifier shares one source of truth with Lean's `FormalKeys`.
 fn generate_release_pins() {
   let manifest_dir = PathBuf::from(
     env::var_os("CARGO_MANIFEST_DIR").expect("Cargo sets CARGO_MANIFEST_DIR"),
   );
-  let keys_path = manifest_dir.join("../../formal-aiur.keys");
+  let keys_path = manifest_dir.join("../../tools/formal-aiur.keys");
   let raw_bytes = std::fs::read(&keys_path).unwrap_or_else(|error| {
     panic!("failed to read {}: {error}", keys_path.display())
   });
@@ -393,7 +393,7 @@ fn generate_release_pins() {
         let key = parse_lowercase_hex32(key_hex, "ixvm key", line_no);
         let entry: u64 = entry_str.parse().unwrap_or_else(|error| {
           panic!(
-            "formal-aiur.keys:{}: invalid ixvm entry index {entry_str:?}: {error}",
+            "tools/formal-aiur.keys:{}: invalid ixvm entry index {entry_str:?}: {error}",
             line_no + 1
           )
         });
@@ -411,7 +411,7 @@ fn generate_release_pins() {
         let key = parse_lowercase_hex32(key_hex, "aggregation key", line_no);
         let entry: u64 = entry_str.parse().unwrap_or_else(|error| {
           panic!(
-            "formal-aiur.keys:{}: invalid aggregation entry index {entry_str:?}: {error}",
+            "tools/formal-aiur.keys:{}: invalid aggregation entry index {entry_str:?}: {error}",
             line_no + 1
           )
         });
@@ -449,15 +449,15 @@ fn generate_release_pins() {
     PathBuf::from(env::var_os("OUT_DIR").expect("Cargo sets OUT_DIR"));
   let dest = out_dir.join("release_pins.rs");
   let contents = format!(
-    "/// BLAKE3 root commitment to the exact `formal-aiur.keys` pin file\n\
+    "/// BLAKE3 root commitment to the exact `tools/formal-aiur.keys` pin file\n\
      /// used to derive [`RELEASE_ROOT_VK_BLAKE3`] and [`RELEASE_STATEMENT_PREFIX`].\n\
      pub const RELEASE_KEYS_ROOT: &str = \"{keys_root}\";\n\n\
      /// Serialized aggregation backend key of this release, derived at build\n\
-     /// time from `formal-aiur.keys` (`aggregation` line).\n\
+     /// time from `tools/formal-aiur.keys` (`aggregation` line).\n\
      pub const RELEASE_ROOT_VK_BLAKE3: &str = \"{aggr_key_hex}\";\n\n\
      /// Backend and entrypoint words of the aggregation program, the statement\n\
      /// prefix every compressed claim of this release carries, derived at build\n\
-     /// time from `formal-aiur.keys` (`ixvm` and `aggregation` lines).\n\
+     /// time from `tools/formal-aiur.keys` (`ixvm` and `aggregation` lines).\n\
      pub const RELEASE_STATEMENT_PREFIX: [u64; 10] = [\n\
      \x20 {}, {}, {}, {}, {}, {}, {}, {}, {}, {},\n\
      ];\n",
@@ -481,7 +481,7 @@ fn parse_lowercase_hex32(hex: &str, label: &str, line_no: usize) -> [u8; 32] {
   assert!(
     hex.len() == 64
       && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
-    "formal-aiur.keys:{}: {label} must be 64 lowercase hex characters, got {hex:?}",
+    "tools/formal-aiur.keys:{}: {label} must be 64 lowercase hex characters, got {hex:?}",
     line_no + 1
   );
   let mut out = [0u8; 32];

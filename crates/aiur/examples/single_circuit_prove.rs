@@ -535,11 +535,7 @@ fn build_hints<'a>(
   advice_raw: Option<&Program>,
   tamper_channel: Option<&str>,
 ) -> Result<
-  (
-    PreparedHints<'a, NativeField<Val>>,
-    Vec<String>,
-    Option<Arc<AtomicUsize>>,
-  ),
+  (PreparedHints<'a, NativeField<Val>>, Vec<String>, Option<Arc<AtomicUsize>>),
   String,
 > {
   let field = program.field();
@@ -552,8 +548,12 @@ fn build_hints<'a>(
   }
   let mut hint_data = embedded_hints.to_vec();
   if let Some(streams) = ixvm_io {
-    hint_data
-      .extend(register_ixvm_io(&mut channels, field, streams, read_observer)?);
+    hint_data.extend(register_ixvm_io(
+      &mut channels,
+      field,
+      streams,
+      read_observer,
+    )?);
   }
   let mut guess_channels = Vec::new();
   let mut tamper_hits = None;
@@ -4143,21 +4143,20 @@ fn main() -> Result<(), Box<dyn Error>> {
         else {
           continue;
         };
-        let (arena_offset, stream_idx, byte_idx) = match read_observer
-          .locate_stream_byte(&io.streams, channel)
-        {
-          Some(hit) => hit,
-          None if channel == 0 => (0, first_nonempty, 0),
-          None => {
-            tampered_streams.push(json!({
-              "channel": channel,
-              "label": label,
-              "rejected": false,
-              "stage": "skipped_unqueried",
-            }));
-            continue;
-          },
-        };
+        let (arena_offset, stream_idx, byte_idx) =
+          match read_observer.locate_stream_byte(&io.streams, channel) {
+            Some(hit) => hit,
+            None if channel == 0 => (0, first_nonempty, 0),
+            None => {
+              tampered_streams.push(json!({
+                "channel": channel,
+                "label": label,
+                "rejected": false,
+                "stage": "skipped_unqueried",
+              }));
+              continue;
+            },
+          };
         let mut bad_streams = io.streams.clone();
         bad_streams.0[stream_idx].values[byte_idx] ^= 1;
         let (bad_hints, _, _) = build_hints(
@@ -4237,11 +4236,13 @@ fn main() -> Result<(), Box<dyn Error>> {
                         }));
                       },
                       Ok(()) => {
-                        return Err(format!(
-                          "CONTROL FAILED: single-circuit accepted tampered \
+                        return Err(
+                          format!(
+                            "CONTROL FAILED: single-circuit accepted tampered \
                            {label} (channel {channel}, offset {arena_offset})"
-                        )
-                        .into());
+                          )
+                          .into(),
+                        );
                       },
                     }
                   },

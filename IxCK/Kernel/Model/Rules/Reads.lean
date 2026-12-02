@@ -70,6 +70,17 @@ theorem infer_reads {env : Env md} (m : EnvModel V env) (φ : LevelParam → Nat
     obtain ⟨ta, hta⟩ := infer_reads m φ (hs hg) rfl hws.1 hb.1 hLty
     obtain ⟨ba, hba⟩ := infer_reads m φ hbt hg hwo hbo hLo
     exact ⟨_, by rw [denoteMeta_lam, hta, hba]; rfl⟩
+  | _, _, _, _, .lamPW (ty := ty) (body := body) hs _ hbt _ _, hg, hws, hb, hL => by
+    simp only [Expr.WScoped] at hws
+    simp only [Expr.looseBVarsBounded, Bool.and_eq_true] at hb
+    have hLty : Expr.LeavesBounded ty := fun l hl =>
+      hL l (by simp [Expr.fvarLeaves, hl])
+    have hLbd : Expr.LeavesBounded body := fun l hl =>
+      hL l (by simp [Expr.fvarLeaves, hl])
+    obtain ⟨hwo, hbo, hLo⟩ := frame_open2 hws.1 hb.1 hws.2 hb.2 hLty hLbd
+    obtain ⟨ta, hta⟩ := infer_reads m φ (hs hg) rfl hws.1 hb.1 hLty
+    obtain ⟨ba, hba⟩ := infer_reads m φ hbt hg hwo hbo hLo
+    exact ⟨_, by rw [denoteMeta_lam, hta, hba]; rfl⟩
   | _, _, _, _, .app htf _ hta _, hg, hws, hb, hL => by
     simp only [Expr.WScoped] at hws
     simp only [Expr.looseBVarsBounded, Bool.and_eq_true] at hb

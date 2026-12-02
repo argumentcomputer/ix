@@ -189,7 +189,8 @@ impl WordHint {
           key[0], key[1]
         );
         if outputs == 0 {
-          let _ = writeln!(s, "if (!arena || offset > arena->len) {{ {fail} }}");
+          let _ =
+            writeln!(s, "if (!arena || offset > arena->len) {{ {fail} }}");
         } else {
           let _ = writeln!(
             s,
@@ -348,7 +349,12 @@ mod tests {
     assert_eq!(read1, WordHint::ArenaRead { outputs: 1 });
     assert_eq!((read1.key_width(), read1.output_width()), (2, 1));
     let mut code1 = String::new();
-    read1.emit(&["k0".into(), "k1".into()], &["o0".into()], &mut code1, "FAIL;");
+    read1.emit(
+      &["k0".into(), "k1".into()],
+      &["o0".into()],
+      &mut code1,
+      "FAIL;",
+    );
     assert!(code1.contains("arenas.arenas[channel]"), "{code1}");
     assert!(code1.contains("1ull > arena->len - offset"), "{code1}");
     assert!(code1.contains("arena->words[offset + 0u]"), "{code1}");

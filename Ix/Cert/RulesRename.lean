@@ -339,6 +339,16 @@ theorem infer_good (found : ∀ (k : Key md) (c : ConstantInfo md), env.find? k 
       rcases h' with rfl | h'
       · exact hty
       · exact hl l (by simp only [Expr.fvarLeaves, List.mem_append]; exact Or.inl h')
+  | _, _, _, _, .lamPW hs _ hbt _ _, hg, hl => by
+    have hty := infer_good found roles (hs hg) rfl
+      (fun l h => hl l (by simp only [Expr.fvarLeaves, List.mem_append]; exact Or.inl h))
+    refine ⟨hty, good_of_instantiate1 _ 0 (infer_good found roles hbt hg fun l h => ?_)⟩
+    rcases Expr.fvarLeaves_instantiate1 _ 0 h with h' | h'
+    · exact hl l (by simp only [Expr.fvarLeaves, List.mem_append]; exact Or.inr h')
+    · simp only [Expr.fvarLeaves, List.mem_cons] at h'
+      rcases h' with rfl | h'
+      · exact hty
+      · exact hl l (by simp only [Expr.fvarLeaves, List.mem_append]; exact Or.inl h')
   | _, _, _, _, .app htf _ hta _, hg, hl =>
     ⟨infer_good found roles htf hg
       (fun l h => hl l (by simp only [Expr.fvarLeaves, List.mem_append]; exact Or.inl h)),
@@ -914,6 +924,17 @@ theorem infer_rename (hR : Renaming P f env env') :
       (fun h => (infer_rename hR (hbtt (hn h)) gbt).2)
       (fun h => (red_rename hR (hv (hn h)) (infer_rename hR (hbtt (hn h)) gbt).1).2)
       (fun h => hz (hn h))
+    simpa using key
+  | _, _, _, _, .lamPW hs hu hbt hnone htspw, he => by
+    obtain ⟨gbt, ibt⟩ := infer_rename hR hbt (good_inst_fvar he.2 he.1)
+    simp only [Expr.mapKeys_instantiate1, Expr.mapKeys] at ibt
+    refine ⟨⟨he.1, Expr.Good.abstract1 gbt _ _⟩, ?_⟩
+    have key := Infer.lamPW (env := env')
+      (fun hg => (infer_rename hR (hs hg) he.1).2)
+      (fun hg => (red_rename hR (hu hg) (infer_rename hR (hs hg) he.1).1).2)
+      ibt
+      (by rw [Expr.lamPw_mapKeys]; exact hnone)
+      (by rw [typeSortPW_ren hR.rel gbt]; exact htspw)
     simpa using key
   | _, _, _, _, .app htf hw hta hd, he => by
     obtain ⟨gtf, itf⟩ := infer_rename hR htf he.1

@@ -20,15 +20,14 @@
 //! Sound, incomplete static check:
 //!  * a column is boolean if a constraint whose only column it is forces it
 //!    into {0, 1} (degree at most 3 in it, by finite differences at 0..3);
-//!  * pairwise exclusions are read off constraints `(k·Σ_A + c)(k'·Σ_B + c')`
-//!    over boolean columns, whose integer sums stay below p;
-//!  * forced zeros: a constraint `(k·Σ_A + c)(k'·Σ_A + c')` over boolean
-//!    columns whose only root in the integer range `[0, |A|]` of `Σ_A` is 0
-//!    (for example `S·(S + 1)`) sets every column of A to 0;
+//!  * pairwise exclusions, forced zeros and disjunctive covers (`x → ⋁_B y`)
+//!    are read off affine constraints `k·(Σ_A − Σ_B) + c = 0` and factored
+//!    constraints `(k·(Σ_A − Σ_B) + c)(k'·(Σ_C − Σ_D) + c') = 0` over boolean
+//!    columns whose integer sums stay below p, then closed to a fixpoint;
 //!  * an enable is proved boolean when, after closing its support under the
 //!    boolean-only constraints touching it (at most `CAP` columns), every
-//!    assignment in {0, 1} satisfying the constraints within that set (and the
-//!    exclusions and forced zeros) gives the enable the value 0 or 1.
+//!    assignment in {0, 1} satisfying the constraints and covers within that
+//!    set (and the exclusions and forced zeros) gives the enable 0 or 1.
 //!
 //! Usage: `check_enables [--self-test] ARTIFACT.ixa...`
 use aiur::{
@@ -185,108 +184,353 @@ fn affine(
   r
 }
 
-/// For an affine form `k·Σ_A x + c` with one common coefficient `k` over a
-/// non-empty A: (A, the canonical field value of `Σ_A x` at which it vanishes).
-fn uniform(form: &Affine) -> Option<(BTreeSet<u32>, u64)> {
+/// An affine form `k·(Σ_pos − Σ_neg) + c` over boolean columns (`k ≠ 0`,
+/// `pos ≠ ∅`, `pos ∩ neg = ∅`, `|pos| + |neg| + 2 < p`). It vanishes iff
+/// `Σ_pos − Σ_neg = root` in `F`.
+struct SignedUniform {
+  pos: BTreeSet<u32>,
+  neg: BTreeSet<u32>,
+  root: Val,
+}
+
+impl SignedUniform {
+  /// Both sign orientations `(A, B, r)` representing `Σ_A − Σ_B = r` with
+  /// non-empty `A`.
+  fn orientations(&self) -> Vec<(&BTreeSet<u32>, &BTreeSet<u32>, Val)> {
+    let mut out = vec![(&self.pos, &self.neg, self.root)];
+    if !self.neg.is_empty() {
+      out.push((&self.neg, &self.pos, -self.root));
+    }
+    out
+  }
+}
+
+fn signed_uniform(
+  form: &Affine,
+  boolean: &BTreeSet<u32>,
+) -> Option<SignedUniform> {
   let k = *form.0.values().next()?;
-  if form.0.values().any(|v| *v != k) {
+  let neg_k = -k;
+  let mut pos = BTreeSet::new();
+  let mut neg = BTreeSet::new();
+  for (&col, &coeff) in &form.0 {
+    if !boolean.contains(&col) {
+      return None;
+    }
+    if coeff == k {
+      pos.insert(col);
+    } else if coeff == neg_k {
+      neg.insert(col);
+    } else {
+      return None;
+    }
+  }
+  if (pos.len() as u64).saturating_add(neg.len() as u64).saturating_add(2)
+    >= Val::ORDER_U64
+  {
     return None;
   }
   let root = (-form.1) * k.inverse();
-  Some((form.0.keys().copied().collect(), root.as_canonical_u64()))
+  Some(SignedUniform { pos, neg, root })
 }
 
-/// The two uniform factors of a product constraint over boolean columns.
-fn factors(
-  g: &ConstraintGraph<Val>,
-  z: usize,
-  boolean: &BTreeSet<u32>,
-  memo: &mut HashMap<usize, Option<Affine>>,
-) -> Option<((BTreeSet<u32>, u64), (BTreeSet<u32>, u64))> {
-  let Node::Mul(a, b) = g.nodes[z] else { return None };
-  let fa = uniform(&affine(g, a.0 as usize, memo)?)?;
-  let fb = uniform(&affine(g, b.0 as usize, memo)?)?;
-  fa.0.iter().chain(&fb.0).all(|v| boolean.contains(v)).then_some((fa, fb))
+/// Strip outer negations and nonzero constant factors, preserving vanishing.
+fn strip_scale(g: &ConstraintGraph<Val>, mut id: usize) -> usize {
+  loop {
+    match &g.nodes[id] {
+      Node::Neg(a) => id = a.0 as usize,
+      Node::Mul(a, b) => {
+        if matches!(g.nodes[a.0 as usize], Node::Const(c) if c != Val::ZERO) {
+          id = b.0 as usize;
+        } else if matches!(
+          g.nodes[b.0 as usize],
+          Node::Const(c) if c != Val::ZERO
+        ) {
+          id = a.0 as usize;
+        } else {
+          return id;
+        }
+      },
+      _ => return id,
+    }
+  }
 }
 
-/// Pairs of boolean columns no satisfying row sets to 1 together, read off
-/// constraints `(k·Σ_A + c)(k'·Σ_B + c')`: `Σ_A ∈ {0, 1}` (same A, roots 0 and
-/// 1), `Σ_A = 0 ∨ Σ_B = 0` (roots 0 and 0), or `Σ_A = 0 ∨ Σ_B = 1` with
-/// `A ⊆ B`. Integer sums of booleans stay below p, so these are exact.
-fn exclusions(
+/// Global boolean facts implied by the circuit's constraints over `boolean`:
+///  * `forced`: `x ∈ forced` means `x = 0` on every satisfying row;
+///  * `excl`: symmetric `(x, y) ∈ excl` means `¬(x = 1 ∧ y = 1)`;
+///  * `covers`: `(x, B) ∈ covers` means `x = 1 → ∃ b ∈ B, b = 1`.
+struct BooleanFacts {
+  excl: HashSet<(u32, u32)>,
+  forced: BTreeSet<u32>,
+  covers: Vec<(u32, Vec<u32>)>,
+}
+
+fn is_at_most_one(
+  set: &[u32],
+  excl: &HashSet<(u32, u32)>,
+  forced: &BTreeSet<u32>,
+) -> bool {
+  let active: Vec<u32> =
+    set.iter().copied().filter(|x| !forced.contains(x)).collect();
+  for (i, &x) in active.iter().enumerate() {
+    for &y in &active[i + 1..] {
+      if !excl.contains(&(x, y)) {
+        return false;
+      }
+    }
+  }
+  true
+}
+
+fn add_excl_pair(
+  excl: &mut HashSet<(u32, u32)>,
+  forced: &mut BTreeSet<u32>,
+  x: u32,
+  y: u32,
+) {
+  if x == y {
+    forced.insert(x);
+  } else {
+    excl.insert((x, y));
+    excl.insert((y, x));
+  }
+}
+
+fn add_excl_clique(excl: &mut HashSet<(u32, u32)>, set: &BTreeSet<u32>) {
+  for &x in set {
+    for &y in set {
+      if x != y {
+        excl.insert((x, y));
+      }
+    }
+  }
+}
+
+/// Extract exclusions, forced zeros and disjunctive covers from affine and
+/// factored constraints over boolean columns, then close to a fixpoint.
+/// Integer sums of booleans stay below p (`|pos| + |neg| + 2 < p`), so all
+/// deductions over `F` match `Z`.
+fn boolean_facts(
   g: &ConstraintGraph<Val>,
   zeros: &[usize],
   boolean: &BTreeSet<u32>,
-) -> HashSet<(u32, u32)> {
-  let mut out = HashSet::new();
+) -> BooleanFacts {
+  let mut excl = HashSet::new();
+  let mut forced = BTreeSet::new();
+  let mut covers: Vec<(u32, Vec<u32>)> = vec![];
+  let mut clique_if: Vec<(Vec<u32>, Vec<u32>)> = vec![];
+  let mut pair_if: Vec<(u32, Vec<u32>, Vec<u32>)> = vec![];
   let mut memo = HashMap::new();
-  for &z in zeros {
-    let Some(((sa, ra), (sb, rb))) = factors(g, z, boolean, &mut memo) else {
-      continue;
-    };
-    if ra > 1 || rb > 1 {
+
+  let mut add_cover = |a: u32, bs: &BTreeSet<u32>| {
+    if !bs.contains(&a) {
+      covers.push((a, bs.iter().copied().collect()));
+    }
+  };
+
+  for &raw_z in zeros {
+    let z = strip_scale(g, raw_z);
+    // 1. Single affine constraint `Σ_A − Σ_B = r`.
+    if let Some(form) = affine(g, z, &mut memo)
+      && let Some(su) = signed_uniform(&form, boolean)
+    {
+      for (a, b, r) in su.orientations() {
+        if b.is_empty() {
+          if r == Val::ZERO {
+            forced.extend(a);
+          } else if r == Val::ONE {
+            add_excl_clique(&mut excl, a);
+          }
+        } else if r == Val::ZERO {
+          for &x in a {
+            add_cover(x, b);
+          }
+          clique_if
+            .push((a.iter().copied().collect(), b.iter().copied().collect()));
+        } else if r == Val::ONE && a.len() == 1 {
+          // `y − Σ_B = 1` with `y ∈ {0, 1}` and `Σ_B < p − 2` forces `B = 0`.
+          forced.extend(b);
+        }
+      }
       continue;
     }
-    if sa == sb && ra != rb {
-      for &x in &sa {
-        for &y in &sa {
-          if x != y {
-            out.insert((x, y));
+
+    // 2. Factored constraint `fa · fb = 0` over boolean columns.
+    let Node::Mul(ma, mb) = g.nodes[z] else { continue };
+    let Some(fa) = affine(g, ma.0 as usize, &mut memo)
+      .and_then(|f| signed_uniform(&f, boolean))
+    else {
+      continue;
+    };
+    let Some(fb) = affine(g, mb.0 as usize, &mut memo)
+      .and_then(|f| signed_uniform(&f, boolean))
+    else {
+      continue;
+    };
+
+    if fa.neg.is_empty() && fb.neg.is_empty() {
+      // Both uniform: `(Σ_A = ra) ∨ (Σ_B = rb)`.
+      let (sa, sb) = (&fa.pos, &fb.pos);
+      let (ra, rb) = (fa.root.as_canonical_u64(), fb.root.as_canonical_u64());
+      if sa == sb {
+        let n = sa.len() as u64;
+        let reachable: Vec<u64> =
+          [ra, rb].into_iter().filter(|r| *r <= n).collect();
+        if !reachable.is_empty() && reachable.iter().all(|r| *r == 0) {
+          forced.extend(sa);
+        }
+        if (ra == 0 && rb == 1) || (ra == 1 && rb == 0) {
+          add_excl_clique(&mut excl, sa);
+        }
+      } else if ra == 0 && rb == 0 {
+        for &x in sa {
+          for &y in sb {
+            add_excl_pair(&mut excl, &mut forced, x, y);
+          }
+        }
+      } else {
+        for (small, rs, big, rbig) in [(sa, ra, sb, rb), (sb, rb, sa, ra)] {
+          if rs == 0 && rbig == 1 {
+            if small.is_subset(big) {
+              for &x in small {
+                for &y in big {
+                  if x != y {
+                    add_excl_pair(&mut excl, &mut forced, x, y);
+                  }
+                }
+              }
+            }
+            for &x in small {
+              add_cover(x, big);
+            }
           }
         }
       }
-    } else if ra == 0 && rb == 0 && sa.is_disjoint(&sb) {
-      for &x in &sa {
-        for &y in &sb {
-          out.insert((x, y));
-          out.insert((y, x));
+      continue;
+    }
+
+    // Same signed difference in `{0, 1}`: `(Σ_B − Σ_A) · (Σ_B − Σ_A − 1) = 0`,
+    // which forces `0 ≤ Σ_A ≤ Σ_B` in `Z`.
+    for (b1, a1, r1) in fa.orientations() {
+      if a1.is_empty() {
+        continue;
+      }
+      for (b2, a2, r2) in fb.orientations() {
+        if b1 == b2
+          && a1 == a2
+          && ((r1 == Val::ZERO && r2 == Val::ONE)
+            || (r1 == Val::ONE && r2 == Val::ZERO))
+        {
+          for &x in a1 {
+            add_cover(x, b1);
+          }
+          clique_if
+            .push((a1.iter().copied().collect(), b1.iter().copied().collect()));
         }
       }
-    } else {
-      for (small, rs, big, rbig) in [(&sa, ra, &sb, rb), (&sb, rb, &sa, ra)] {
-        if rs == 0 && rbig == 1 && small.is_subset(big) {
-          for &x in small {
-            for &y in big {
-              if x != y {
-                out.insert((x, y));
-                out.insert((y, x));
-              }
+    }
+
+    // One uniform factor and one equal-sum factor:
+    // `(Σ_C = 0/1) ∨ (Σ_P = Σ_Q)`.
+    for (u, d) in [(&fa, &fb), (&fb, &fa)] {
+      if !u.neg.is_empty() || d.neg.is_empty() || d.root != Val::ZERO {
+        continue;
+      }
+      let c = &u.pos;
+      if u.root == Val::ZERO {
+        for (b, a) in [(&d.pos, &d.neg), (&d.neg, &d.pos)] {
+          let a_vec: Vec<u32> = a.iter().copied().collect();
+          let b_vec: Vec<u32> = b.iter().copied().collect();
+          for &x in a {
+            if c.contains(&x) {
+              add_cover(x, b);
+              pair_if.push((x, a_vec.clone(), b_vec.clone()));
+            }
+          }
+        }
+      } else if u.root == Val::ONE {
+        for (b, a) in [(&d.pos, &d.neg), (&d.neg, &d.pos)] {
+          if c == b {
+            for &x in a {
+              add_cover(x, b);
             }
           }
         }
       }
     }
   }
-  out
-}
 
-/// Boolean columns every satisfying row sets to 0: the columns of A for a
-/// constraint `(k·Σ_A + c)(k'·Σ_A + c')` over boolean columns whose roots in
-/// the integer range `[0, |A|]` of `Σ_A` (below p) are 0 only.
-fn forced_zeros(
-  g: &ConstraintGraph<Val>,
-  zeros: &[usize],
-  boolean: &BTreeSet<u32>,
-) -> BTreeSet<u32> {
-  let mut out = BTreeSet::new();
-  let mut memo = HashMap::new();
-  for &z in zeros {
-    let Some(((sa, ra), (sb, rb))) = factors(g, z, boolean, &mut memo) else {
-      continue;
-    };
-    let n = sa.len() as u64;
-    let reachable: Vec<u64> =
-      [ra, rb].into_iter().filter(|r| *r <= n).collect();
-    if sa == sb && !reachable.is_empty() && reachable.iter().all(|r| *r == 0) {
-      out.extend(sa);
+  covers.sort();
+  covers.dedup();
+
+  // Close forced zeros and exclusions under covers and conditional cliques.
+  loop {
+    let mut changed = false;
+    for (a, bs) in &covers {
+      if !forced.contains(a) && bs.iter().all(|b| forced.contains(b)) {
+        forced.insert(*a);
+        changed = true;
+      }
+    }
+    let mut excl_adj: HashMap<u32, Vec<u32>> = HashMap::new();
+    for &(u, v) in &excl {
+      excl_adj.entry(u).or_default().push(v);
+    }
+    for (a, bs) in &covers {
+      if forced.contains(a) {
+        continue;
+      }
+      let Some(&first) = bs.iter().find(|b| !forced.contains(b)) else {
+        continue;
+      };
+      let Some(cands) = excl_adj.get(&first) else { continue };
+      for &z in cands {
+        if forced.contains(&z) || (*a != z && excl.contains(&(*a, z))) {
+          continue;
+        }
+        if bs.iter().all(|b| forced.contains(b) || excl.contains(&(*b, z))) {
+          if *a == z {
+            changed |= forced.insert(*a);
+          } else {
+            changed |= excl.insert((*a, z));
+            changed |= excl.insert((z, *a));
+          }
+        }
+      }
+    }
+    for (set, guard) in &clique_if {
+      if is_at_most_one(guard, &excl, &forced) {
+        for (i, &x) in set.iter().enumerate() {
+          for &y in &set[i + 1..] {
+            changed |= excl.insert((x, y));
+            changed |= excl.insert((y, x));
+          }
+        }
+      }
+    }
+    for (x, peers, guard) in &pair_if {
+      if !forced.contains(x) && is_at_most_one(guard, &excl, &forced) {
+        for &y in peers {
+          if y != *x {
+            changed |= excl.insert((*x, y));
+            changed |= excl.insert((y, *x));
+          }
+        }
+      }
+    }
+    if !changed {
+      break;
     }
   }
-  out
+
+  BooleanFacts { excl, forced, covers }
 }
 
 struct Search<'g> {
   g: &'g ConstraintGraph<Val>,
   at: Vec<Vec<usize>>,
+  at_covers: Vec<Vec<(usize, Vec<usize>)>>,
   cols: Vec<u32>,
   idx: HashMap<u32, usize>,
   excl: &'g HashSet<(u32, u32)>,
@@ -312,6 +556,11 @@ impl Search<'_> {
       return Some(Outcome::Budget);
     }
     self.budget.set(self.budget.get() - 1);
+    if self.at_covers[depth].iter().any(|(ia, ibs)| {
+      assign[*ia] == 1 && ibs.iter().all(|&ib| assign[ib] == 0)
+    }) {
+      return None;
+    }
     if self.at[depth].iter().any(|&z| self.val(z, assign) != Val::ZERO) {
       return None;
     }
@@ -385,8 +634,7 @@ fn check_circuit(
         .then(|| (z, s.iter().copied().collect()))
     })
     .collect();
-  let excl = exclusions(g, &zeros, &boolean);
-  let forced = forced_zeros(g, &zeros, &boolean);
+  let facts = boolean_facts(g, &zeros, &boolean);
   let mut failures = vec![];
   let mut proven = 0usize;
   let receives = g
@@ -473,13 +721,25 @@ fn check_circuit(
         at[last].push(*z);
       }
     }
+    let mut at_covers = vec![vec![]; cols.len() + 1];
+    for (a, bs) in &facts.covers {
+      if let Some(&ia) = idx.get(a)
+        && bs.iter().all(|b| idx.contains_key(b))
+      {
+        let ibs: Vec<usize> = bs.iter().map(|b| idx[b]).collect();
+        let last =
+          ibs.iter().copied().chain(std::iter::once(ia)).max().unwrap() + 1;
+        at_covers[last].push((ia, ibs));
+      }
+    }
     let search = Search {
       g,
       at,
+      at_covers,
       cols: cols.clone(),
       idx,
-      excl: &excl,
-      forced: &forced,
+      excl: &facts.excl,
+      forced: &facts.forced,
       e: mi,
       budget: std::cell::Cell::new(BUDGET),
     };
@@ -558,55 +818,248 @@ fn self_test() -> Result<(), String> {
   };
   let x = |i: u32| Expr::main(i);
   let one = || Expr::constant(Val::ONE);
+  let two = || Expr::constant(Val::from_u64(2));
   let boolean = |i: u32| x(i) * (x(i) - one());
   let sum3 = || x(1) + x(2) + x(3);
-  // (name, constraints, enables, every enable proved boolean?)
+  let sum_range = |lo: u32, hi: u32| {
+    (lo..=hi).map(x).reduce(|a, b| a + b).expect("non-empty range")
+  };
+  let wide_bools = || -> Vec<_> { (1u32..=22).map(boolean).collect() };
+  let wide_pos = {
+    let mut cs = wide_bools();
+    let s1 = || sum_range(1, 10);
+    let s2 = || sum_range(11, 20);
+    cs.push(s1() * s2());
+    cs.push((s1() - x(21)) * (s1() - x(21) - one()));
+    cs.push(x(22) * (s2() - x(22)));
+    cs
+  };
+  let wide_neg = {
+    let mut cs = wide_bools();
+    let s1 = || sum_range(1, 10);
+    let s2 = || sum_range(11, 20);
+    cs.push((s1() - x(21)) * (s1() - x(21) - one()));
+    cs.push(x(22) * (s2() - x(22)));
+    cs
+  };
+  // (name, width, constraints, enables, every enable proved boolean?)
   let cases = vec![
-    ("boolean selector", vec![boolean(1)], vec![x(1)], true),
-    ("complement of a selector", vec![boolean(1)], vec![one() - x(1)], true),
-    ("doubled selector", vec![boolean(1)], vec![x(1) + x(1)], false),
-    ("negated selector", vec![boolean(1)], vec![-x(1)], false),
-    ("unconstrained enable", vec![], vec![x(1)], false),
+    ("boolean selector", 6, vec![boolean(1)], vec![x(1)], true),
+    ("complement of a selector", 6, vec![boolean(1)], vec![one() - x(1)], true),
+    ("doubled selector", 6, vec![boolean(1)], vec![x(1) + x(1)], false),
+    ("negated selector", 6, vec![boolean(1)], vec![-x(1)], false),
+    ("unconstrained enable", 6, vec![], vec![x(1)], false),
     (
       "exclusive pair",
+      6,
       vec![boolean(1), boolean(2), x(1) * x(2)],
       vec![x(1) + x(2)],
       true,
     ),
     (
       "non-exclusive pair",
+      6,
       vec![boolean(1), boolean(2)],
       vec![x(1) + x(2)],
       false,
     ),
     (
       "forced-zero sum S·(S + 1)",
+      6,
       vec![boolean(1), boolean(2), boolean(3), sum3() * (sum3() + one())],
       vec![x(1) + x(2)],
       true,
     ),
     (
       "sum without S·(S + 1)",
+      6,
       vec![boolean(1), boolean(2), boolean(3)],
+      vec![x(1) + x(2)],
+      false,
+    ),
+    (
+      "child implication with parent exclusion",
+      6,
+      vec![
+        boolean(1),
+        boolean(2),
+        boolean(3),
+        boolean(4),
+        x(1) * (one() - x(3)),
+        x(2) * (one() - x(4)),
+        x(3) * x(4),
+      ],
+      vec![x(1) + x(2)],
+      true,
+    ),
+    (
+      "child implication without parent exclusion",
+      6,
+      vec![
+        boolean(1),
+        boolean(2),
+        boolean(3),
+        boolean(4),
+        x(1) * (one() - x(3)),
+        x(2) * (one() - x(4)),
+      ],
+      vec![x(1) + x(2)],
+      false,
+    ),
+    (
+      "affine sum-to-parent c1 + c2 = p",
+      6,
+      vec![boolean(1), boolean(2), boolean(3), x(1) + x(2) - x(3)],
+      vec![x(1) + x(2)],
+      true,
+    ),
+    (
+      "affine sum-to-two-parents c1 + c2 = p + q",
+      6,
+      vec![
+        boolean(1),
+        boolean(2),
+        boolean(3),
+        boolean(4),
+        x(1) + x(2) - x(3) - x(4),
+      ],
+      vec![x(1) + x(2)],
+      false,
+    ),
+    (
+      "affine sum-to-one c1 + c2 + c3 = 1",
+      6,
+      vec![boolean(1), boolean(2), boolean(3), sum3() - one()],
+      vec![x(1) + x(2)],
+      true,
+    ),
+    (
+      "affine sum-to-two c1 + c2 + c3 = 2",
+      6,
+      vec![boolean(1), boolean(2), boolean(3), sum3() - two()],
+      vec![x(1) + x(2)],
+      false,
+    ),
+    (
+      "affine forced zero c1 + c2 = 0",
+      6,
+      vec![boolean(1), boolean(2), x(1) + x(2)],
+      vec![x(1) + x(1)],
+      true,
+    ),
+    (
+      "affine y - (c1 + c2) = 1 forces c1, c2 = 0",
+      6,
+      vec![boolean(1), boolean(2), boolean(3), x(3) - x(1) - x(2) - one()],
+      vec![x(1) + x(2) + x(3)],
+      true,
+    ),
+    (
+      "affine c1 + c2 - y = 1 allows c1 = c2 = y = 1",
+      6,
+      vec![boolean(1), boolean(2), boolean(3), x(1) + x(2) - x(3) - one()],
+      vec![x(1) + x(2)],
+      false,
+    ),
+    (
+      "cover exclusion across >CAP nested choice sums",
+      24,
+      wide_pos,
+      vec![x(21) + x(22)],
+      true,
+    ),
+    (
+      "nested choice sums >CAP without outer exclusion",
+      24,
+      wide_neg,
+      vec![x(21) + x(22)],
+      false,
+    ),
+    (
+      "cover forced-zero propagation",
+      6,
+      vec![
+        boolean(1),
+        boolean(2),
+        boolean(3),
+        (x(1) + x(2)) * (x(1) + x(2) + one()),
+        x(3) * (x(1) + x(2) - x(3)),
+      ],
+      vec![x(3) + x(3)],
+      true,
+    ),
+    (
+      "cover without forced-zero parents",
+      6,
+      vec![boolean(1), boolean(2), boolean(3), x(3) * (x(1) + x(2) - x(3))],
+      vec![x(3) + x(3)],
+      false,
+    ),
+    (
+      "conditional clique propagation Σ_A ≤ Σ_B",
+      6,
+      vec![
+        boolean(1),
+        boolean(2),
+        boolean(3),
+        boolean(4),
+        x(1) * x(2),
+        (x(1) + x(2) - x(3) - x(4)) * (x(1) + x(2) - x(3) - x(4) - one()),
+      ],
+      vec![x(3) + x(4)],
+      true,
+    ),
+    (
+      "difference without clique guard on Σ_B",
+      6,
+      vec![
+        boolean(1),
+        boolean(2),
+        boolean(3),
+        boolean(4),
+        (x(1) + x(2) - x(3) - x(4)) * (x(1) + x(2) - x(3) - x(4) - one()),
+      ],
+      vec![x(3) + x(4)],
+      false,
+    ),
+    (
+      "guard (1 - p)·(p - c) = 0 with p ⊥ q",
+      6,
+      vec![
+        boolean(1),
+        boolean(2),
+        boolean(3),
+        (one() - x(3)) * (x(3) - x(1)),
+        x(3) * x(2),
+      ],
+      vec![x(1) + x(2)],
+      true,
+    ),
+    (
+      "guard (1 - p)·(p - c) = 0 without p ⊥ q",
+      6,
+      vec![boolean(1), boolean(2), boolean(3), (one() - x(3)) * (x(3) - x(1))],
       vec![x(1) + x(2)],
       false,
     ),
   ];
   let mut bad = vec![];
-  for (name, constraints, enables, want) in cases {
-    // Columns 0..4 are data or selectors, column 5 the receive multiplicity.
-    let mut lookups = vec![Lookup::pull(x(5), vec![one(), x(0)])];
+  for (name, width, constraints, enables, want) in cases {
+    // Columns 0..width-1 are data or selectors, the last column the receive
+    // multiplicity.
+    let recv = u32::try_from(width - 1).expect("width fits in u32");
+    let mut lookups = vec![Lookup::pull(x(recv), vec![one(), x(0)])];
     lookups.extend(enables.into_iter().map(|e| Lookup::push(e, vec![x(0)])));
     let (sys, _) = System::new(
       GoldilocksBlake3V6Config::new(cp, fp),
       vec![CircuitInputs {
-        main_width: 6,
+        main_width: width,
         constraints,
         lookups,
         ..Default::default()
       }],
     );
-    let got = check_circuit(&sys.circuits[0].graph, 6, name);
+    let got = check_circuit(&sys.circuits[0].graph, width, name);
     if got.is_ok() != want {
       let want = if want { "proved" } else { "refused" };
       bad.push(format!("{name}: expected {want}, got {got:?}"));

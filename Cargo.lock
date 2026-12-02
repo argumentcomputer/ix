@@ -1928,6 +1928,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "stark-key",
  "stark-shrinker",
  "stark-verifier",
  "tiny-keccak",
@@ -1954,9 +1955,14 @@ dependencies = [
  "blst",
  "multi-stark",
  "num-bigint 0.4.6",
+ "p3-blake3",
+ "p3-challenger",
+ "p3-commit",
  "p3-field",
+ "p3-goldilocks",
  "p3-matrix",
  "p3-maybe-rayon",
+ "p3-symmetric",
  "p3-util",
  "rayon",
  "serde",
@@ -1968,6 +1974,7 @@ dependencies = [
  "tiny-keccak",
  "tracing",
  "tracing-subscriber",
+ "tracing-texray",
 ]
 
 [[package]]
@@ -2297,7 +2304,7 @@ dependencies = [
 [[package]]
 name = "multi-stark"
 version = "0.1.0"
-source = "git+https://github.com/argumentcomputer/CertiFRI.git?rev=b2b8b62dd2dee7388842f0b796dac0cd02cd7e05#b2b8b62dd2dee7388842f0b796dac0cd02cd7e05"
+source = "git+https://github.com/argumentcomputer/CertiFRI.git?rev=90b0ead1a8a4f797849338607305073cb2a3d124#90b0ead1a8a4f797849338607305073cb2a3d124"
 dependencies = [
  "bincode",
  "blake3",
@@ -4037,10 +4044,15 @@ name = "stark-shrinker"
 version = "0.1.0"
 dependencies = [
  "aiur",
+ "bincode",
  "blake3",
+ "ix-common",
+ "ix-proof-compression",
  "multi-stark",
  "p3-fri",
  "p3-merkle-tree",
+ "rayon",
+ "serde",
  "stark-key",
  "stark-verifier",
 ]

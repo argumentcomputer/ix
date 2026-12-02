@@ -360,7 +360,7 @@ def profileLeancArgs : Array String :=
 /-- The committed pins of the certified formal Aiur programs' identities
 and verifying keys (`Scripts/CheckFormalKeys.lean`). -/
 input_file formalAiurKeys where
-  path := "formal-aiur.keys"
+  path := "tools/formal-aiur.keys"
   text := true
 
 /-- The pins, embedded in the module `FormalAiurKeys`, which Lake rebuilds
@@ -427,7 +427,7 @@ lean_exe «formal-aggregate-tests» where
 lean_exe «formal-checks» where
   root := `Tests.FormalChecks
 /-- The pin file of the checkout's certified programs;
-`Scripts/CheckFormalKeys.lean` compares it with `formal-aiur.keys`. -/
+`Scripts/CheckFormalKeys.lean` compares it with `tools/formal-aiur.keys`. -/
 lean_exe «formal-keys» where
   root := `Tests.FormalKeys
   supportInterpreter := true
@@ -856,7 +856,7 @@ script "check-ci-filters" := do
     stdout := .inherit, stderr := .inherit }
   return ← child.wait
 
-/-- Verifying-key gate comparing `lake exe formal-keys` against `formal-aiur.keys`.
+/-- Verifying-key gate comparing `lake exe formal-keys` against `tools/formal-aiur.keys`.
 Accepts `--check` (default), `--update`, `--self-test`, or `--help`. -/
 script "check-formal-keys" (args) := do
   let child ← IO.Process.spawn {
@@ -1029,6 +1029,8 @@ def kernelReplayRoots : Array String := #[
   "IxCK.Kernel.Audit.TrieAudit",
   "IxCK.Kernel.Audit.FinalAudit",
   "IxCK.Kernel.Audit.DeclWeakenAudit",
+  "IxCK.Kernel.Audit.PartitionAudit",
+  "IxCK.Kernel.Audit.Utf8NatAudit",
   "IxCK.Kernel.Binding.Audit",
   "IxCK.Kernel.Admission.Audit",
   "Ix.Ixon.Projection.Audit", "Ix.Ixon.BlockOrder.Audit", "Ix.Ixon.Authenticated.Audit",

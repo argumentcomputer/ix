@@ -616,6 +616,49 @@ theorem prf_of_isProofFast {m : EnvModel V env} (hct : ConstType m φ)
   · -- a sort, a ∀, a literal: never a proof
     exact absurd hprop (by simp)
 
+/-- **A type whose syntactic sort datum evaluates to `0` denotes a proposition (`∈ˢ univZero`).**
+Each of the four cases of `typeSortPW` mirrors the fvar-head cases of `prf_of_isProofFast`. -/
+theorem typeSortPW_mem_univZero {m : EnvModel V env} (hct : ConstType m φ)
+    {d : Nat} {bt : Expr md} {pw : Ix.Kernel.PropWhen} {Δa : List AnnotTerm} {btA : AnnotTerm}
+    (hts : typeSortPW env.find? bt = some pw)
+    (hb0 : pwBit φ pw = 0)
+    (hCbt : CtxOk m φ d Δa bt)
+    (hbtA : denoteMeta m.acval env φ d bt = some btA)
+    (hok : Graded V Δa btA)
+    (ρ : Nat → V) (hρ : Sat V Δa ρ) : interp V ρ btA ∈ˢ (univZero : V) := by
+  rcases typeSortPW_some_inv env.find? hts with
+    ⟨_, _, _, rfl, rfl⟩ | rfl |
+    ⟨I, us', ciI, u, hfnT, hfI, hntI, hlenI, hpeel, rfl⟩ |
+    ⟨idy, _, u, hfnT, hpeel, rfl⟩
+  · -- ∀-type: the squash product at bit 0
+    obtain ⟨_, _, -, -, rfl⟩ := denoteMeta_forallE_inv hbtA
+    rw [interp_pi, hb0]
+    exact piR_zero_mem_univZero
+  · -- `Sort u`: `pwBit φ .never = 1 ≠ 0`
+    rw [pwBit_eq_zero_iff, Ix.Kernel.PropWhen.holds_never] at hb0
+    exact nomatch hb0
+  · -- constant-headed type former: the graph-regime step
+    have hz : Level.eval (Level.substFn φ ciI.toConstantVal.levelParams us') u = 0 := by
+      rw [pwBit_substPW, pwBit_eq_zero_iff, Ix.Kernel.PropWhen.zeronessOf_sound] at hb0
+      exact beq_iff_eq.mp hb0
+    rw [← univ_zero]
+    exact typeFormer_mem_univ_zero hct hfnT hfI hntI hlenI hpeel hz hbtA (hok ρ hρ)
+  · -- fvar-headed type former: the head's type is in the context
+    obtain ⟨-, -, tyyA, _, htyy, hAy, heqy, hokY⟩ :=
+      hCbt.2 _ (mem_fvarLeaves_of_getAppFn hfnT)
+    have hy : interp V ρ (.bvar (d - 1 - idy)) ∈ˢ interp V ρ tyyA := by
+      rw [interp_bvar, heqy ρ hρ]
+      exact hρ _ _ hAy
+    have hchain := neverChain_of_peel (env := env) (acval := m.acval)
+      bt.getAppArgs.length hpeel htyy
+    have hz : Level.eval φ u = 0 := by
+      rw [pwBit_eq_zero_iff, Ix.Kernel.PropWhen.zeronessOf_sound] at hb0
+      exact beq_iff_eq.mp hb0
+    rw [hz] at hchain
+    rw [← univ_zero]
+    exact mem_univ_zero_of_spine hfnT hbtA (denoteMeta_fvar _ _ _ _)
+      hchain (hokY ρ hρ) (hok ρ hρ) hy
+
 
 
 /-! ## The η-projection spelling, unfolded locally

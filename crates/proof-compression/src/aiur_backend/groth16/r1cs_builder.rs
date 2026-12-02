@@ -1112,10 +1112,11 @@ pub fn sha256_compress(
     a = new_a;
   }
 
-  let final_regs = [&a, &b, &c, &d, &e, &f, &g, &h];
-  std::array::from_fn(|k| {
-    add_mod_2_32(cs, &[&state[k].packed, &final_regs[k].packed])
-  })
+  let final_regs = [
+    &a.packed, &b.packed, &c.packed, &d.packed, &e.packed, &f.packed,
+    &g.packed, &h.packed,
+  ];
+  std::array::from_fn(|k| add_mod_2_32(cs, &[&state[k].packed, final_regs[k]]))
 }
 
 /// Pure-Rust SHA-256 block compression for computing compile-time midstates
@@ -1174,9 +1175,7 @@ pub fn sha256_midstate_host(full_blocks: &[u8]) -> [u32; 8] {
     "SHA-256 midstate input must be a multiple of 64 bytes"
   );
   let mut state = SHA256_IV;
-  let (blocks, rem) = full_blocks.as_chunks::<64>();
-  debug_assert!(rem.is_empty());
-  for block in blocks {
+  for block in full_blocks.as_chunks::<64>().0 {
     sha256_compress_host(&mut state, block);
   }
   state
@@ -1215,9 +1214,7 @@ pub fn sha256_hash_with_midstate(
   let mut state: [Sha256Word; 8] =
     std::array::from_fn(|k| Sha256Word::constant(cs, midstate[k]));
 
-  let (padded_blocks, rem) = padded.as_chunks::<64>();
-  debug_assert!(rem.is_empty());
-  for block_bytes in padded_blocks {
+  for block_bytes in padded.as_chunks::<64>().0 {
     let words: [Sha256Word; 16] = std::array::from_fn(|i| {
       let chunk: [Sha256Byte; 4] = [
         block_bytes[4 * i].clone(),

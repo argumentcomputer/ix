@@ -10,7 +10,7 @@ namespace check) on BOTH:
 1. the direct IxVM proof path (`ix verify <proof>`), and
 2. the binding-proof path (`ix verify --binding-proof <binding> <proof>`),
 failing closed before `verifyWrapper` is ever invoked whenever an artifact's
-entry index for `"IxVM::verify_claim"` differs from `formal-aiur.keys`. -/
+entry index for `"IxVM::verify_claim"` differs from `tools/formal-aiur.keys`. -/
 
 namespace Tests.Ix.FormalEntryPin
 
@@ -36,7 +36,7 @@ def run : IO UInt32 := do
   try
     let pin ← FormalKeys.pinned "ixvm"
     let some pinnedEntry := pin.entry
-      | throw (IO.userError "formal-entry-pin: formal-aiur.keys pins no ixvm entry index")
+      | throw (IO.userError "formal-entry-pin: tools/formal-aiur.keys pins no ixvm entry index")
 
     -- 1. Direct `FormalKeys.checkEntry` checks.
     FormalKeys.checkEntry "ixvm" pinnedEntry

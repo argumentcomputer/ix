@@ -1039,7 +1039,7 @@ private theorem evalExpr_lowerCall_backward {wOrig : World (ZMod p)}
         EvalExpr wOrig [] locals (qualifyExprF (ZMod p) x) h r h') xs xs')
     {h h' : Heap (ZMod p)} {r : SourceValue (ZMod p)}
     (ev : EvalExpr wOrig [] locals
-      (qualifyExprF (ZMod p) (lowerCall p bindings inlineFieldOps foldConst nm targs xs xs')) h r h') :
+      (qualifyExprF (ZMod p) (lowerCall bindings inlineFieldOps foldConst nm targs xs xs')) h r h') :
     EvalExpr wOrig [] locals (qualifyExprF (ZMod p) (.call nm targs xs)) h r h' := by
   have hfallback :
       EvalExpr wOrig [] locals (qualifyExprF (ZMod p) (.call nm targs xs')) h r h' →
@@ -1093,26 +1093,22 @@ private theorem evalExpr_lowerCall_backward {wOrig : World (ZMod p)}
           | cons _hhd htl =>
             rename_i hd hd' tl rest'
             cases hd with
-            | literal m =>
+            | literal n =>
               dsimp only at ev
-              by_cases hm : (m == p) = true
-              · simp only [hm, ↓reduceIte] at ev
-                cases hop : fieldOpExpr b.op rest' with
-                | none =>
-                  rw [hop] at ev
-                  exact hfallback ev
-                | some e =>
-                  rw [hop] at ev
-                  obtain ⟨vs, res, evaRest', hev, rfl⟩ :=
-                    evalExpr_fieldOpExpr_inv hspec.fieldsIsZero hop ev
-                  have evaRest := evalArgs_of_forall2 htl evaRest'
-                  have hfn := hbSpec.2
-                  simp only [hdrop, ↓reduceIte] at hfn
-                  simp only [qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map,
-                    List.map, map_qualifyExprF, hqn]
-                  exact .call (.cons .literal evaRest) (hfn (.field (m : ZMod p)) vs res h' hev)
-              · simp only [hm] at ev
+              cases hop : fieldOpExpr b.op rest' with
+              | none =>
+                rw [hop] at ev
                 exact hfallback ev
+              | some e =>
+                rw [hop] at ev
+                obtain ⟨vs, res, evaRest', hev, rfl⟩ :=
+                  evalExpr_fieldOpExpr_inv hspec.fieldsIsZero hop ev
+                have evaRest := evalArgs_of_forall2 htl evaRest'
+                have hfn := hbSpec.2
+                simp only [hdrop, ↓reduceIte] at hfn
+                simp only [qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map,
+                  List.map, map_qualifyExprF, hqn]
+                exact .call (.cons .literal evaRest) (hfn (.field (n : ZMod p)) vs res h' hev)
             | _ =>
               dsimp only at ev
               exact hfallback ev

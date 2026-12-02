@@ -33,7 +33,7 @@ use ix_proof_compression::{
     groth16::{
       FERMAT_MARGIN_NOTE, Groth16Accelerator, Phase2Transcript, Proof,
       SetupProvenance, build_plonk_wrapper_r1cs, claim_digest_to_public_inputs,
-      export_groth16_bundle, export_solidity_with_provenance,
+      export_solidity_with_provenance,
       load_release_aztec_ignition_phase1_prefix, plonk_wrapper_assignment,
       prove_with_accel, prove_with_blinding_accel, setup_dev_phase1_initial_pk,
       verify, verify_compressed_bytes, verify_evm_bytes,
@@ -46,6 +46,7 @@ use ix_proof_compression::{
     },
   },
   kzg::{Srs, curve::Bn254},
+  pipeline::groth16::export_groth16_bundle,
 };
 use serde::Serialize;
 use std::{env, fs, path::PathBuf, time::Instant};
@@ -154,9 +155,9 @@ fn decode_hex(s: &str) -> Result<Vec<u8>, String> {
   }
   let mut out = Vec::with_capacity(s.len() / 2);
   let bytes = s.as_bytes();
-  for pair in bytes.as_chunks::<2>().0 {
-    let hi = hex_nibble(pair[0])?;
-    let lo = hex_nibble(pair[1])?;
+  for &[hi_b, lo_b] in bytes.as_chunks::<2>().0 {
+    let hi = hex_nibble(hi_b)?;
+    let lo = hex_nibble(lo_b)?;
     out.push((hi << 4) | lo);
   }
   Ok(out)

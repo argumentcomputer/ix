@@ -140,6 +140,63 @@ module UInt32: U32Signature {
         let p3 = UInt8::xor_split4(a[3], b[3]);
         [UInt8::join4(p1, p2), UInt8::join4(p2, p3), UInt8::join4(p3, p0), UInt8::join4(p0, p1)]
     }
+    -- Fused add/XOR-rotate primitives: the byte-pair XOR/split lookup checks
+    -- that each hinted sum byte lies in `0..255`, eliminating redundant
+    -- `UInt8::range_pair` lookups on the intermediate sum.
+    inline fn add3_xor_rotr16(a: U32, b: U32, c: U32, d: U32) -> (U32, U32) {
+        let raw = hint::<[Field; 4]>("u32.add3",
+            ([UInt8::to_field(a[0]), UInt8::to_field(a[1]), UInt8::to_field(a[2]), UInt8::to_field(a[3])],
+             [UInt8::to_field(b[0]), UInt8::to_field(b[1]), UInt8::to_field(b[2]), UInt8::to_field(b[3])],
+             [UInt8::to_field(c[0]), UInt8::to_field(c[1]), UInt8::to_field(c[2]), UInt8::to_field(c[3])]));
+        let (x0, r0) = UInt8::xor_check_right(d[0], raw[0]);
+        let (x1, r1) = UInt8::xor_check_right(d[1], raw[1]);
+        let (x2, r2) = UInt8::xor_check_right(d[2], raw[2]);
+        let (x3, r3) = UInt8::xor_check_right(d[3], raw[3]);
+        let result = [r0, r1, r2, r3];
+        let carry = (compact(a) + compact(b) + compact(c) - compact(result)) / 4294967296;
+        constrain_eq!(carry * (carry - 1) * (carry - 2), 0, "u32 add3 carry");
+        (result, [x2, x3, x0, x1])
+    }
+    inline fn add3_xor_rotr8(a: U32, b: U32, c: U32, d: U32) -> (U32, U32) {
+        let raw = hint::<[Field; 4]>("u32.add3",
+            ([UInt8::to_field(a[0]), UInt8::to_field(a[1]), UInt8::to_field(a[2]), UInt8::to_field(a[3])],
+             [UInt8::to_field(b[0]), UInt8::to_field(b[1]), UInt8::to_field(b[2]), UInt8::to_field(b[3])],
+             [UInt8::to_field(c[0]), UInt8::to_field(c[1]), UInt8::to_field(c[2]), UInt8::to_field(c[3])]));
+        let (x0, r0) = UInt8::xor_check_right(d[0], raw[0]);
+        let (x1, r1) = UInt8::xor_check_right(d[1], raw[1]);
+        let (x2, r2) = UInt8::xor_check_right(d[2], raw[2]);
+        let (x3, r3) = UInt8::xor_check_right(d[3], raw[3]);
+        let result = [r0, r1, r2, r3];
+        let carry = (compact(a) + compact(b) + compact(c) - compact(result)) / 4294967296;
+        constrain_eq!(carry * (carry - 1) * (carry - 2), 0, "u32 add3 carry");
+        (result, [x1, x2, x3, x0])
+    }
+    inline fn add_xor_rotr12(c: U32, d: U32, b: U32) -> (U32, U32) {
+        let raw = hint::<[Field; 4]>("u32.add",
+            ([UInt8::to_field(c[0]), UInt8::to_field(c[1]), UInt8::to_field(c[2]), UInt8::to_field(c[3])],
+             [UInt8::to_field(d[0]), UInt8::to_field(d[1]), UInt8::to_field(d[2]), UInt8::to_field(d[3])]));
+        let (p0, r0) = UInt8::xor_split4_check_right(b[0], raw[0]);
+        let (p1, r1) = UInt8::xor_split4_check_right(b[1], raw[1]);
+        let (p2, r2) = UInt8::xor_split4_check_right(b[2], raw[2]);
+        let (p3, r3) = UInt8::xor_split4_check_right(b[3], raw[3]);
+        let result = [r0, r1, r2, r3];
+        let carry = (compact(c) + compact(d) - compact(result)) / 4294967296;
+        constrain_eq!(carry * (carry - 1), 0, "u32 add carry");
+        (result, [UInt8::join4(p1, p2), UInt8::join4(p2, p3), UInt8::join4(p3, p0), UInt8::join4(p0, p1)])
+    }
+    inline fn add_xor_rotr7(c: U32, d: U32, b: U32) -> (U32, U32) {
+        let raw = hint::<[Field; 4]>("u32.add",
+            ([UInt8::to_field(c[0]), UInt8::to_field(c[1]), UInt8::to_field(c[2]), UInt8::to_field(c[3])],
+             [UInt8::to_field(d[0]), UInt8::to_field(d[1]), UInt8::to_field(d[2]), UInt8::to_field(d[3])]));
+        let (p0, r0) = UInt8::xor_split7_check_right(b[0], raw[0]);
+        let (p1, r1) = UInt8::xor_split7_check_right(b[1], raw[1]);
+        let (p2, r2) = UInt8::xor_split7_check_right(b[2], raw[2]);
+        let (p3, r3) = UInt8::xor_split7_check_right(b[3], raw[3]);
+        let result = [r0, r1, r2, r3];
+        let carry = (compact(c) + compact(d) - compact(result)) / 4294967296;
+        constrain_eq!(carry * (carry - 1), 0, "u32 add carry");
+        (result, [UInt8::join7(p0, p1), UInt8::join7(p1, p2), UInt8::join7(p2, p3), UInt8::join7(p3, p0)])
+    }
 }
 ⟧
 

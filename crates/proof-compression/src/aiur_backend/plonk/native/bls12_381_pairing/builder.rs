@@ -350,15 +350,11 @@ impl PlonkScsBuilder {
     }
     if self.has_witness() {
       match usize::try_from(v_u64) {
-        Ok(idx) if idx < self.table_size => {
-          self.table_mults[idx] += 1;
-        },
-        _ => {
-          self.record_error(format!(
-            "LogUp range-check chunk {v_u64} exceeds table size {}",
-            self.table_size
-          ));
-        },
+        Ok(idx) if idx < self.table_size => self.table_mults[idx] += 1,
+        _ => self.record_error(format!(
+          "LogUp range-check chunk {v_u64} exceeds table size {}",
+          self.table_size
+        )),
       }
     }
     w
@@ -843,8 +839,8 @@ impl PlonkScsBuilder {
     let mut bits = Vec::with_capacity(n_bits);
     let mut terms = Vec::with_capacity(n_bits);
     let mut pow2 = Fr::ONE;
-    for b_val in bit_vals {
-      let b = self.alloc_bool(|| b_val);
+    for &bv in &bit_vals {
+      let b = self.alloc_bool(|| bv);
       bits.push(b);
       terms.push((b, pow2));
       pow2 = pow2.double();

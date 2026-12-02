@@ -245,7 +245,7 @@ pub extern "C" fn rs_env_extract(
 /// loaded ([`ixon::shard::static_seed_shards`]). Builds the static block
 /// profile ([`static_block_profile`]), then the byte-balanced min-cut over
 /// the walk-edge nets with the predicted-cost rebalance post-pass
-/// (`ixon::shard::shard_static`). Writes a `.ixes` manifest.
+/// (`ixon::shard::shard_static_with_config`). Writes a `.ixes` manifest.
 #[allow(clippy::cast_precision_loss)] // balance_pct is a small percentage
 #[unsafe(no_mangle)]
 pub extern "C" fn rs_shard_env_static(
@@ -255,12 +255,24 @@ pub extern "C" fn rs_shard_env_static(
   balance_pct: u64,
   out_path: LeanString<LeanBorrowed<'_>>,
 ) -> LeanIOResult<LeanOwned> {
+  let order = match ixon::shard::shard_order_from_env() {
+    Ok(order) => order,
+    Err(e) => {
+      return LeanIOResult::error_string(&format!("rs_shard_env_static: {e}"));
+    },
+  };
+  let env_target_shards = match ixon::shard::target_shards_from_env() {
+    Ok(n) => n,
+    Err(e) => {
+      return LeanIOResult::error_string(&format!("rs_shard_env_static: {e}"));
+    },
+  };
   let path = env_path.to_string();
   // The process budget `ix prove` would run under: `--max-ram`, otherwise
   // `MemTotal` less the host reservation. Unused when the count is fixed.
   let budget = if ram_gib > 0 {
     usize::try_from(ram_gib << 30).unwrap_or(usize::MAX)
-  } else if requested_shards > 0 {
+  } else if requested_shards > 0 || env_target_shards.is_some() {
     0
   } else {
     match aiur::trace::stark::planning::default_budget() {
@@ -297,6 +309,12 @@ pub extern "C" fn rs_shard_env_static(
   );
   let num_shards = if requested_shards > 0 {
     requested_shards
+  } else if let Some(target) = env_target_shards {
+    eprintln!(
+      "[shard] using {}={target} (order={order:?})",
+      ixon::shard::TARGET_SHARDS_ENV
+    );
+    target
   } else if cfg!(feature = "cuda") {
     // The trace-shard prover: seed against one execution's record share,
     // derived from the machine as `ix prove` derives its lanes and budget.
@@ -337,8 +355,11 @@ pub extern "C" fn rs_shard_env_static(
     );
     n
   };
-  match ixon::shard::shard_static(&profile, num_shards, balance, out_opt) {
-    Ok(report) => {
+  let config = ixon::shard::ShardPlanConfig::with_target_shards(num_shards)
+    .with_balance(balance)
+    .with_order(order);
+  match ixon::shard::shard_static_with_config(&profile, &config, out_opt) {
+    Ok((_, report)) => {
       eprintln!("[rs_shard_static]\n{report}");
       LeanIOResult::ok(LeanOwned::box_usize(0))
     },

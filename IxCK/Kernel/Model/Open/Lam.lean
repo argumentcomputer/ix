@@ -1,6 +1,7 @@
 module
 
 public import IxCK.Kernel.Model.Open.Core
+import IxCK.Kernel.Model.Open.ProofFast
 import IxCK.Kernel.Verify.Abstract
 import IxCK.Kernel.Verify.Leaves
 
@@ -152,20 +153,13 @@ theorem lam_regime {d : Nat} {ty body bt btt : Expr md} {v : Level} {mb : Binder
     cases hTv
     exact mem_univ_congr ((regime_zero_iff (hz hpw) φ).1 h0) hmem
 
-/-- **λ-inference** (`Infer.lam`): at the full grade the λ and its `∀` have graded
-denotations, the first in the second; at the io grade a graded denotation of the λ is in a
-graded denotation of the `∀`. The domain's own sort is not read: a model needs only the
-domain's denotation. -/
-theorem Infer.lam_sound {g : Grade} {d : Nat} {ty body s bt btt : Expr md} {v : Level}
+private theorem Infer.lam_sound_core {g : Grade} {d : Nat} {ty body s bt : Expr md}
     {mb : BinderMeta}
     (hs : g = .full → InferFullS M φ d ty s)
     (hbt : InferS M φ g (d + 1) (body.instantiate1 (.fvar d ty)) bt)
-    (hshape : ∀ tyI bI mbI, body = .lam tyI bI mbI →
-      ∃ btI, bt = .forallE (tyI.instantiate1 (.fvar d ty)) btI mbI)
-    (hchain : ∀ pwI, body.lamPw = some pwI → mb.pw = pwI)
-    (hbtt : body.lamPw = none → InferIOS M φ (d + 1) bt btt)
-    (hv : body.lamPw = none → RedS M φ (d + 1) btt (.sort v))
-    (hz : body.lamPw = none → Level.zeronessOf v = mb.pw) :
+    (hreg : ∀ {σ' : Nat → V} {B : V},
+      Frame (d + 1) bt → Ctx M φ σ' bt → Den M φ σ' bt B → Gr M φ σ' bt →
+      regime φ mb.pw = 0 → B ∈ˢ univ 0) :
     InferS M φ g d (.lam ty body mb) (.forallE ty (bt.abstract1 d) mb) := by
   cases g with
   | full =>
@@ -189,7 +183,7 @@ theorem Infer.lam_sound {g : Grade} {d : Nat} {ty body s bt btt : Expr md} {v : 
       · exact ⟨(x, x), fun h => absurd h hx⟩
     have hrow := fun x (hx : x ∈ˢ A) => Classical.choose_spec (hex x) hx
     have hP : regime φ mb.pw = 0 → ∀ x, x ∈ˢ A → (Classical.choose (hex x)).2 ∈ˢ univ 0 :=
-      fun h0 x hx => lam_regime hshape hchain hbtt hv hz hfbt
+      fun h0 x hx => hreg hfbt
         ((Ctx.open hp.ty.1 hp.ws hCty hCb hA hx hgty).of_subset hsubbt) (hrow x hx).2.2.1
         (hrow x hx).2.2.2.1 h0
     obtain ⟨hl, hgl, hpi, hgpi, hmem⟩ := lam_typed (F := fun x => (Classical.choose (hex x)).1)
@@ -227,11 +221,39 @@ theorem Infer.lam_sound {g : Grade} {d : Nat} {ty body s bt btt : Expr md} {v : 
           (GradedBy.open_fvarO hfresh ρ₀).2 (hgb _ hA x hx),
           Classical.choose_spec (hex x) hx⟩
       have hP : regime φ mb.pw = 0 → ∀ x, x ∈ˢ A → Classical.choose (hex x) ∈ˢ univ 0 :=
-        fun h0 x hx => lam_regime hshape hchain hbtt hv hz hfbt
+        fun h0 x hx => hreg hfbt
           ((Ctx.open hp.ty.1 hp.ws hCty hCb hA hx hgty).of_subset hsubbt) (hrow x hx).2.2.1
           (hrow x hx).2.2.2.1 h0
       obtain ⟨-, -, hpi, hgpi, hmem⟩ := lam_typed (B := fun x => Classical.choose (hex x))
         hp hround hfreshT hA hgty hrow hP
       exact ⟨_, hpi, hgpi, hmem⟩
+
+/-- **λ-inference** (`Infer.lam`): at the full grade the λ and its `∀` have graded
+denotations, the first in the second; at the io grade a graded denotation of the λ is in a
+graded denotation of the `∀`. The domain's own sort is not read: a model needs only the
+domain's denotation. -/
+theorem Infer.lam_sound {g : Grade} {d : Nat} {ty body s bt btt : Expr md} {v : Level}
+    {mb : BinderMeta}
+    (hs : g = .full → InferFullS M φ d ty s)
+    (hbt : InferS M φ g (d + 1) (body.instantiate1 (.fvar d ty)) bt)
+    (hshape : ∀ tyI bI mbI, body = .lam tyI bI mbI →
+      ∃ btI, bt = .forallE (tyI.instantiate1 (.fvar d ty)) btI mbI)
+    (hchain : ∀ pwI, body.lamPw = some pwI → mb.pw = pwI)
+    (hbtt : body.lamPw = none → InferIOS M φ (d + 1) bt btt)
+    (hv : body.lamPw = none → RedS M φ (d + 1) btt (.sort v))
+    (hz : body.lamPw = none → Level.zeronessOf v = mb.pw) :
+    InferS M φ g d (.lam ty body mb) (.forallE ty (bt.abstract1 d) mb) :=
+  Infer.lam_sound_core hs hbt fun hfbt hCbt hB hgB h0 =>
+    lam_regime hshape hchain hbtt hv hz hfbt hCbt hB hgB h0
+
+/-- **λ-inference via syntactic body-type sort datum** (`Infer.lamPW`). -/
+theorem Infer.lamPW_sound {g : Grade} {d : Nat} {ty body s bt : Expr md}
+    {mb : BinderMeta}
+    (hs : g = .full → InferFullS M φ d ty s)
+    (hbt : InferS M φ g (d + 1) (body.instantiate1 (.fvar d ty)) bt)
+    (hts : typeSortPW env.find? bt = some mb.pw) :
+    InferS M φ g d (.lam ty body mb) (.forallE ty (bt.abstract1 d) mb) :=
+  Infer.lam_sound_core hs hbt fun _ hCbt hB hgB h0 =>
+    typeSortPW_mem_univ_zero hts hCbt hB hgB h0
 
 end Ix.Kernel.Open

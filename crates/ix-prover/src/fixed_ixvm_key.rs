@@ -1,0 +1,1000 @@
+//! Detection, metadata extraction, and fail-closed verification for fixed-`kind=0`
+//! `IxVM` verifying-key aggregation programs compiled by `MultiStark.FixedIxvmKey`
+//! (`stark-export export-trace --aggregate --ixvm-vk <vk>`).
+//!
+//! A fixed-`IxVM`-VK aggregation artifact preserves the exact `MultiStark::ix_aggr`
+//! 16-word `allowed_digest || claim_digest` ABI while baking the `kind = 0` (`IxVM`)
+//! verifying key into six static `FixedIxvmKey::key_*` lookup tables and asserting
+//! `ixvm_vk_digest == DIGEST_0..7` in-circuit (`FixedIxvmKey::assert_vk_digest`).
+//! `kind = 1` (`ix_aggr` internal nodes) and Shape 17 (`aggr_dynamic_link`) still
+//! verify their verifying keys dynamically via `SystemDeserialize` / `StarkVerifier`.
+//!
+//! Nothing here weakens circuit soundness (0 TCB): in-circuit assertions still
+//! enforce `DIGEST_0..7` and every table-backed constraint/lookup check, while
+//! out-of-circuit detection lets `Formal`, `ix-prover`, and the CLI:
+//! 1. Fail closed immediately if an `aggr` artifact pins a different `IxVM` VK than
+//!    the loaded `IxVM` system (or pinned `tools/formal-aiur.keys` digest), and
+//! 2. Omit the unused IO channel 1 key 0 (`IxVM` VK bytes) stream on `kind = 0`
+//!    children while keeping channel 1 key 1 (`aggr` VK bytes) for `kind = 1`.
+
+use std::collections::{HashMap, HashSet};
+
+use aiur::bytecode::{Instruction, Program, Table};
+
+const FIXED_IXVM_PREFIX: &str = "FixedIxvmKey::";
+const VERIFY_CHILD_FIXED: &str = "Aggregation::aggr_verify_child_fixed";
+
+const MAP_NODE: &str = "FixedIxvmKey::key_node";
+const MAP_ID: &str = "FixedIxvmKey::key_id";
+const MAP_LOOKUP: &str = "FixedIxvmKey::key_lookup";
+const MAP_CIRCUIT: &str = "FixedIxvmKey::key_circuit";
+const MAP_TLIMB: &str = "FixedIxvmKey::key_tlimb";
+const MAP_PREP_CAP: &str = "FixedIxvmKey::key_prep_cap";
+
+/// All three `Aggregation` functions into which `FixedIxvmKey::assert_vk_digest`
+/// is inlined by `MultiStark.FixedIxvmKey`.
+const ASSERT_VK_DIGEST_CALLERS: [&str; 3] = [
+  VERIFY_CHILD_FIXED,
+  "Aggregation::aggr_range_leaf",
+  "Aggregation::aggr_range_root",
+];
+
+const DIGEST_MSG_PREFIX: &str = "fixed ixvm vk: digest word ";
+const DIGEST_MSG_SUFFIX: &str = " mismatch";
+
+/// Metadata extracted from a compiled `MultiStark.FixedIxvmKey` aggregation program.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FixedIxvmKeyInfo {
+  /// 32-byte BLAKE3 digest of the raw Protocol v6 `IxVM` verifying-key bytes,
+  /// decoded from `FixedIxvmKey::assert_vk_digest` (`DIGEST_0..7`).
+  pub vk_digest: [u8; 32],
+  /// 32-byte internal Multi-STARK `system.vk_digest` baked into
+  /// `FixedIxvmKey::tlimb_values[13..17]`.
+  pub system_vk_digest: [u8; 32],
+  /// Baked-in Protocol v6 parameters:
+  /// `[log_blowup, cap_height, log_final_poly_len, max_log_arity, num_queries,
+  ///   commit_pow_bits, query_pow_bits]`.
+  pub params: [u16; 7],
+  /// Number of circuits baked into `FixedIxvmKey::circuit_values`.
+  pub circuit_count: usize,
+  /// Number of flattened constraint-graph nodes baked into `FixedIxvmKey::node_values`.
+  pub node_count: usize,
+  /// Number of flattened node-id rows baked into `FixedIxvmKey::id_values`.
+  pub id_count: usize,
+  /// Number of flattened lookups baked into `FixedIxvmKey::lookup_values`.
+  pub lookup_count: usize,
+  /// Number of transcript seed/shape limbs baked into `FixedIxvmKey::tlimb_values`.
+  pub tlimb_count: usize,
+  /// Preprocessed commitment cap root baked into `FixedIxvmKey::prep_cap_values`
+  /// (`Some([u8; 32])` when `HAS_COMMIT == 1`, `None` when `HAS_COMMIT == 0`).
+  pub preprocessed_commit: Option<[u8; 32]>,
+}
+
+impl FixedIxvmKeyInfo {
+  /// Inspect `program` and extract its fixed-`IxVM`-VK metadata if it was
+  /// compiled with `MultiStark.FixedIxvmKey`.
+  ///
+  /// Returns:
+  /// - `Ok(None)` if `program` contains no `FixedIxvmKey::*` markers (standard
+  ///   dynamic-VK `ix_aggr`, `IxVM`, recursive verifier, or any other program).
+  /// - `Ok(Some(info))` if `program` is a well-formed fixed-`IxVM`-VK aggregator
+  ///   whose tables and all three `assert_vk_digest` sites are mutually consistent.
+  /// - `Err(_)` (fail-closed) if any `FixedIxvmKey` marker is present but required
+  ///   maps, table shapes, or `DIGEST_0..7` assertions are missing or inconsistent.
+  pub fn detect(program: &Program<u64>) -> Result<Option<Self>, String> {
+    let has_marker =
+      program.maps.iter().any(|m| m.name.starts_with(FIXED_IXVM_PREFIX))
+        || program.tables.iter().any(|t| t.name.starts_with(FIXED_IXVM_PREFIX))
+        || program.functions.iter().any(|f| {
+          f.name.starts_with(FIXED_IXVM_PREFIX) || f.name == VERIFY_CHILD_FIXED
+        });
+    if !has_marker {
+      return Ok(None);
+    }
+
+    let (_, node_vals) = find_indexed_map(program, MAP_NODE, None)?;
+    let (_, id_vals) = find_indexed_map(program, MAP_ID, Some(1))?;
+    let (_, lookup_vals) = find_indexed_map(program, MAP_LOOKUP, Some(3))?;
+    let (_, circuit_vals) = find_indexed_map(program, MAP_CIRCUIT, Some(13))?;
+    let (_, tlimb_vals) = find_indexed_map(program, MAP_TLIMB, Some(8))?;
+    let (_, prep_cap_vals) = find_indexed_map(program, MAP_PREP_CAP, Some(8))?;
+
+    let circuit_count = circuit_vals.rows.len();
+    let expected_tlimbs = 18usize
+      .checked_add(circuit_count.saturating_mul(7))
+      .ok_or("fixed ixvm vk: tlimb count overflow")?;
+    if tlimb_vals.rows.len() != expected_tlimbs {
+      return Err(format!(
+        "fixed ixvm vk: tlimb_values has {} rows, expected 18 + 7 * {circuit_count} = {expected_tlimbs}",
+        tlimb_vals.rows.len()
+      ));
+    }
+
+    let preprocessed_commit = match prep_cap_vals.rows.len() {
+      0 => None,
+      4 => {
+        let mut cap = [0u8; 32];
+        for (limb_idx, row) in prep_cap_vals.rows.iter().enumerate() {
+          let limb = decode_u64_limb(row, "prep_cap")?;
+          cap[limb_idx * 8..(limb_idx + 1) * 8]
+            .copy_from_slice(&limb.to_le_bytes());
+        }
+        Some(cap)
+      },
+      other => {
+        return Err(format!(
+          "fixed ixvm vk: prep_cap_values has {other} rows, expected 0 or 4"
+        ));
+      },
+    };
+
+    let mut params = [0u16; 7];
+    for (i, slot) in params.iter_mut().enumerate() {
+      let val = decode_u64_limb(&tlimb_vals.rows[4 + i], "params")?;
+      *slot = u16::try_from(val).map_err(|_err| {
+        format!("fixed ixvm vk: params[{i}] value {val} exceeds u16::MAX")
+      })?;
+    }
+
+    let mut system_vk_digest = [0u8; 32];
+    for (limb_idx, row) in tlimb_vals.rows[13..17].iter().enumerate() {
+      let limb = decode_u64_limb(row, "system_vk_digest")?;
+      system_vk_digest[limb_idx * 8..(limb_idx + 1) * 8]
+        .copy_from_slice(&limb.to_le_bytes());
+    }
+
+    let baked_circuits = decode_u64_limb(&tlimb_vals.rows[17], "circuits")?;
+    if baked_circuits != circuit_count as u64 {
+      return Err(format!(
+        "fixed ixvm vk: tlimb_values[17] circuits={baked_circuits} disagrees with circuit_values rows={circuit_count}"
+      ));
+    }
+
+    let mut canonical_words: Option<[u32; 8]> = None;
+    for caller in ASSERT_VK_DIGEST_CALLERS {
+      let words = extract_asserted_digest_words(program, caller)?;
+      match canonical_words {
+        None => canonical_words = Some(words),
+        Some(prev) if prev == words => {},
+        Some(prev) => {
+          return Err(format!(
+            "fixed ixvm vk: {caller} asserts digest {} which disagrees with {}",
+            hex_bytes(&pack_digest_words(words)),
+            hex_bytes(&pack_digest_words(prev)),
+          ));
+        },
+      }
+    }
+    let words = canonical_words
+      .ok_or("fixed ixvm vk: missing assert_vk_digest callers")?;
+    let vk_digest = pack_digest_words(words);
+
+    Ok(Some(Self {
+      vk_digest,
+      system_vk_digest,
+      params,
+      circuit_count,
+      node_count: node_vals.rows.len(),
+      id_count: id_vals.rows.len(),
+      lookup_count: lookup_vals.rows.len(),
+      tlimb_count: tlimb_vals.rows.len(),
+      preprocessed_commit,
+    }))
+  }
+
+  /// Lowercase 64-character hex representation of [`Self::vk_digest`].
+  pub fn vk_digest_hex(&self) -> String {
+    hex_bytes(&self.vk_digest)
+  }
+
+  /// Require that `expected_digest` (a 32-byte BLAKE3 digest of an `IxVM` VK)
+  /// equals [`Self::vk_digest`].
+  pub fn verify_digest(
+    &self,
+    expected_digest: &[u8; 32],
+  ) -> Result<(), String> {
+    if self.vk_digest != *expected_digest {
+      return Err(format!(
+        "fixed-IxVM-VK aggregation artifact pins IxVM VK digest {}, but expected {}",
+        hex_bytes(&self.vk_digest),
+        hex_bytes(expected_digest),
+      ));
+    }
+    Ok(())
+  }
+
+  /// Fail-closed verification that `ixvm_vk_bytes` (Protocol v6 serialized
+  /// verifying key) matches both [`Self::vk_digest`] and every baked-in table
+  /// dimension and header field (`system.vk_digest`, parameters, circuit count,
+  /// node count, id count, lookup count, and preprocessed-commit presence).
+  pub fn verify_against_vk(&self, ixvm_vk_bytes: &[u8]) -> Result<(), String> {
+    let actual_digest = *blake3::hash(ixvm_vk_bytes).as_bytes();
+    if actual_digest != self.vk_digest {
+      return Err(format!(
+        "fixed-IxVM-VK aggregation artifact pins IxVM VK digest {}, but the loaded IxVM system derives {}",
+        hex_bytes(&self.vk_digest),
+        hex_bytes(&actual_digest),
+      ));
+    }
+    let (system, cp, fp) = stark_key::from_bytes(ixvm_vk_bytes)
+      .map_err(|e| format!("fixed-IxVM-VK check: invalid IxVM VK: {e}"))?;
+    if system.vk_digest != self.system_vk_digest {
+      return Err(format!(
+        "fixed-IxVM-VK aggregation artifact internal system vk_digest {} disagrees with IxVM VK {}",
+        hex_bytes(&self.system_vk_digest),
+        hex_bytes(&system.vk_digest),
+      ));
+    }
+    let expected_params = [
+      u16::try_from(cp.log_blowup).map_err(|_err| "log_blowup overflow")?,
+      u16::try_from(cp.cap_height).map_err(|_err| "cap_height overflow")?,
+      u16::try_from(fp.log_final_poly_len)
+        .map_err(|_err| "log_final_poly_len overflow")?,
+      u16::try_from(fp.max_log_arity)
+        .map_err(|_err| "max_log_arity overflow")?,
+      u16::try_from(fp.num_queries).map_err(|_err| "num_queries overflow")?,
+      u16::try_from(fp.commit_proof_of_work_bits)
+        .map_err(|_err| "commit_pow_bits overflow")?,
+      u16::try_from(fp.query_proof_of_work_bits)
+        .map_err(|_err| "query_pow_bits overflow")?,
+    ];
+    if self.params != expected_params {
+      return Err(format!(
+        "fixed-IxVM-VK aggregation artifact parameters {:?} disagree with IxVM VK {:?}",
+        self.params, expected_params
+      ));
+    }
+    if system.circuits.len() != self.circuit_count {
+      return Err(format!(
+        "fixed-IxVM-VK aggregation artifact has {} circuits, but IxVM VK has {}",
+        self.circuit_count,
+        system.circuits.len()
+      ));
+    }
+    let actual_prep_commit = match &system.preprocessed_commit {
+      None => None,
+      Some(commit) => {
+        let [root] = commit.roots() else {
+          return Err(format!(
+            "fixed-IxVM-VK check: expected single-root preprocessed cap, got {} roots",
+            commit.roots().len()
+          ));
+        };
+        Some(*root)
+      },
+    };
+    if actual_prep_commit != self.preprocessed_commit {
+      return Err(
+        "fixed-IxVM-VK aggregation artifact preprocessed commitment disagrees with IxVM VK"
+          .into(),
+      );
+    }
+    let mut nodes = 0usize;
+    let mut ids = 0usize;
+    let mut lookups = 0usize;
+    for circuit in &system.circuits {
+      nodes += circuit.graph.nodes.len();
+      ids += circuit.graph.zeros.len();
+      lookups += circuit.graph.lookups.len();
+      for lookup in &circuit.graph.lookups {
+        ids += lookup.args.len();
+      }
+    }
+    if nodes != self.node_count
+      || ids != self.id_count
+      || lookups != self.lookup_count
+    {
+      return Err(format!(
+        "fixed-IxVM-VK aggregation tables (nodes={}, ids={}, lookups={}) disagree with IxVM VK (nodes={nodes}, ids={ids}, lookups={lookups})",
+        self.node_count, self.id_count, self.lookup_count
+      ));
+    }
+    Ok(())
+  }
+}
+
+fn find_indexed_map<'a>(
+  program: &'a Program<u64>,
+  name: &str,
+  expected_out_width: Option<usize>,
+) -> Result<(&'a Table<u64>, &'a Table<u64>), String> {
+  let map = program
+    .maps
+    .iter()
+    .find(|m| m.name == name)
+    .ok_or_else(|| format!("fixed ixvm vk: missing required map {name}"))?;
+  let input = program
+    .tables
+    .get(map.input)
+    .ok_or_else(|| format!("fixed ixvm vk: invalid input table for {name}"))?;
+  let output = program
+    .tables
+    .get(map.output)
+    .ok_or_else(|| format!("fixed ixvm vk: invalid output table for {name}"))?;
+  if input.rows.len() != output.rows.len() {
+    return Err(format!(
+      "fixed ixvm vk: map {name} input rows ({}) != output rows ({})",
+      input.rows.len(),
+      output.rows.len()
+    ));
+  }
+  for (row_idx, row) in input.rows.iter().enumerate() {
+    if row.as_slice() != [row_idx as u64] {
+      return Err(format!(
+        "fixed ixvm vk: map {name} input row {row_idx} is {row:?}, expected [{row_idx}]"
+      ));
+    }
+  }
+  if let Some(width) = expected_out_width {
+    for (row_idx, row) in output.rows.iter().enumerate() {
+      if row.len() != width {
+        return Err(format!(
+          "fixed ixvm vk: map {name} output row {row_idx} has width {}, expected {width}",
+          row.len()
+        ));
+      }
+    }
+  }
+  Ok((input, output))
+}
+
+fn decode_u64_limb(row: &[u64], label: &str) -> Result<u64, String> {
+  if row.len() != 8 {
+    return Err(format!(
+      "fixed ixvm vk: {label} limb has width {}, expected 8",
+      row.len()
+    ));
+  }
+  let mut bytes = [0u8; 8];
+  for (i, &w) in row.iter().enumerate() {
+    bytes[i] = u8::try_from(w).map_err(|_err| {
+      format!("fixed ixvm vk: {label} limb byte {i} value {w} exceeds 255")
+    })?;
+  }
+  Ok(u64::from_le_bytes(bytes))
+}
+
+fn parse_digest_word_message(msg: &str) -> Option<usize> {
+  let middle =
+    msg.strip_prefix(DIGEST_MSG_PREFIX)?.strip_suffix(DIGEST_MSG_SUFFIX)?;
+  let idx = middle.parse::<usize>().ok()?;
+  (idx < 8).then_some(idx)
+}
+
+fn extract_asserted_digest_words(
+  program: &Program<u64>,
+  func_name: &str,
+) -> Result<[u32; 8], String> {
+  let func = program
+    .functions
+    .iter()
+    .find(|f| f.name == func_name)
+    .ok_or_else(|| format!("fixed ixvm vk: missing function {func_name}"))?;
+
+  let mut merge_targets = HashSet::new();
+  for instr in &func.code {
+    match instr {
+      Instruction::Branch { otherwise, .. } => {
+        merge_targets.insert(*otherwise);
+      },
+      Instruction::Jump { target } => {
+        merge_targets.insert(*target);
+      },
+      _ => {},
+    }
+  }
+
+  let mut consts: HashMap<usize, u64> = HashMap::new();
+  let mut words: [Option<u32>; 8] = [None; 8];
+
+  for (pc, instr) in func.code.iter().enumerate() {
+    if merge_targets.contains(&pc) {
+      consts.clear();
+    }
+    match instr {
+      Instruction::Literal { dest, value } => {
+        consts.insert(*dest, *value);
+      },
+      Instruction::Copy { dest, source } => {
+        let copied: Vec<Option<u64>> =
+          source.iter().map(|s| consts.get(s).copied()).collect();
+        for (&d, val) in dest.iter().zip(copied) {
+          match val {
+            Some(v) => {
+              consts.insert(d, v);
+            },
+            None => {
+              consts.remove(&d);
+            },
+          }
+        }
+      },
+      Instruction::Neg { dest, .. }
+      | Instruction::Binary { dest, .. }
+      | Instruction::Store { dest, .. }
+      | Instruction::PtrEq { dest, .. } => {
+        consts.remove(dest);
+      },
+      Instruction::Call { dest, .. }
+      | Instruction::Load { dest, .. }
+      | Instruction::Hint { dest, .. } => {
+        for d in dest {
+          consts.remove(d);
+        }
+      },
+      Instruction::AssertEq {
+        left,
+        right,
+        message: Some(msg),
+        runtime_check,
+      } => {
+        if let Some(word_idx) = parse_digest_word_message(msg) {
+          if !runtime_check {
+            return Err(format!(
+              "fixed ixvm vk: {func_name} digest word {word_idx} assertion has runtime_check=false"
+            ));
+          }
+          let ([l], [r]) = (left.as_slice(), right.as_slice()) else {
+            return Err(format!(
+              "fixed ixvm vk: {func_name} digest word {word_idx} assertion must compare single fields"
+            ));
+          };
+          let raw = match (consts.get(l).copied(), consts.get(r).copied()) {
+            (None, Some(v)) | (Some(v), None) => v,
+            (Some(a), Some(b)) if a == b => a,
+            (Some(a), Some(b)) => {
+              return Err(format!(
+                "fixed ixvm vk: {func_name} digest word {word_idx} compares conflicting constants {a} and {b}"
+              ));
+            },
+            (None, None) => {
+              return Err(format!(
+                "fixed ixvm vk: {func_name} digest word {word_idx} assertion does not bind a constant literal"
+              ));
+            },
+          };
+          let word = u32::try_from(raw).map_err(|_err| {
+            format!(
+              "fixed ixvm vk: {func_name} digest word {word_idx} value {raw} exceeds u32::MAX"
+            )
+          })?;
+          match words[word_idx] {
+            None => words[word_idx] = Some(word),
+            Some(prev) if prev == word => {},
+            Some(prev) => {
+              return Err(format!(
+                "fixed ixvm vk: {func_name} asserts conflicting values {prev:#x} and {word:#x} for digest word {word_idx}"
+              ));
+            },
+          }
+        }
+      },
+      Instruction::Jump { .. }
+      | Instruction::Ret { .. }
+      | Instruction::Fail { .. } => {
+        consts.clear();
+      },
+      Instruction::Guard { .. }
+      | Instruction::Branch { .. }
+      | Instruction::AssertEq { message: None, .. } => {},
+    }
+  }
+
+  let mut out = [0u32; 8];
+  for (i, slot) in words.into_iter().enumerate() {
+    out[i] = slot.ok_or_else(|| {
+      format!("fixed ixvm vk: {func_name} is missing digest word {i} assertion")
+    })?;
+  }
+  Ok(out)
+}
+
+fn pack_digest_words(words: [u32; 8]) -> [u8; 32] {
+  let mut out = [0u8; 32];
+  for (i, word) in words.into_iter().enumerate() {
+    out[i * 4..(i + 1) * 4].copy_from_slice(&word.to_le_bytes());
+  }
+  out
+}
+
+fn hex_bytes(bytes: &[u8]) -> String {
+  bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::system::{ProtocolParameters, System};
+  use aiur::{
+    bytecode::{Constructor, Entry, Enum, Function, Map, Type, VERSION},
+    field::FieldBackend,
+    value::IoType,
+  };
+  use multi_stark::types::Val;
+  use std::path::Path;
+
+  const GOLDILOCKS: u64 = 0xffff_ffff_0000_0001;
+  const GROUPING_FIXTURE: &str =
+    concat!(env!("CARGO_MANIFEST_DIR"), "/../aiur/tests/fixtures/grouping.ixa");
+  const MEMORY_FIXTURE: &str =
+    concat!(env!("CARGO_MANIFEST_DIR"), "/../aiur/tests/fixtures/memory.ixa");
+
+  fn u64_limb(val: u64) -> Vec<u64> {
+    val.to_le_bytes().into_iter().map(u64::from).collect()
+  }
+
+  fn digest_limbs(bytes: &[u8; 32]) -> Vec<Vec<u64>> {
+    bytes
+      .as_chunks::<8>()
+      .0
+      .iter()
+      .map(|chunk| chunk.iter().copied().map(u64::from).collect())
+      .collect()
+  }
+
+  fn digest_words(bytes: &[u8; 32]) -> [u32; 8] {
+    let mut out = [0u32; 8];
+    for (i, chunk) in bytes.as_chunks::<4>().0.iter().enumerate() {
+      out[i] = u32::from_le_bytes(*chunk);
+    }
+    out
+  }
+
+  fn assert_digest_function(name: &str, words: [u32; 8]) -> Function<u64> {
+    let mut code = Vec::with_capacity(17);
+    for (i, &w) in words.iter().enumerate() {
+      let lit_reg = 8 + i;
+      code.push(Instruction::Literal { dest: lit_reg, value: u64::from(w) });
+      code.push(Instruction::AssertEq {
+        left: vec![i],
+        right: vec![lit_reg],
+        message: Some(format!("fixed ixvm vk: digest word {i} mismatch")),
+        runtime_check: true,
+      });
+    }
+    code.push(Instruction::Ret { value: vec![] });
+    Function {
+      name: name.to_owned(),
+      params: vec![Type::Tuple { items: vec![Type::Field; 8] }],
+      result: Type::Tuple { items: vec![] },
+      registers: 16,
+      code,
+    }
+  }
+
+  /// Build a synthetic `MultiStark.FixedIxvmKey`-shaped bytecode program whose
+  /// tables, `tlimb_values`, and `assert_vk_digest` functions match `vk_bytes`.
+  fn synthetic_fixed_program(vk_bytes: &[u8]) -> Program<u64> {
+    let vk_digest = *blake3::hash(vk_bytes).as_bytes();
+    let words = digest_words(&vk_digest);
+    let (system, cp, fp) = stark_key::from_bytes(vk_bytes).unwrap();
+
+    let mut node_rows = Vec::new();
+    let mut id_rows = Vec::new();
+    let mut lookup_rows = Vec::new();
+    let mut circuit_rows = Vec::new();
+    for (ci, circuit) in system.circuits.iter().enumerate() {
+      let node_base = node_rows.len() as u64;
+      for _ in &circuit.graph.nodes {
+        // SysNode::IsFirstRow (constructor tag 3, padded to 4 words)
+        node_rows.push(vec![3, 0, 0, 0]);
+      }
+      let zero_base = id_rows.len() as u64;
+      for z in &circuit.graph.zeros {
+        id_rows.push(vec![u64::from(z.0)]);
+      }
+      let lookup_base = lookup_rows.len() as u64;
+      for lk in &circuit.graph.lookups {
+        let arg_base = id_rows.len() as u64;
+        for a in &lk.args {
+          id_rows.push(vec![u64::from(a.0)]);
+        }
+        lookup_rows.push(vec![
+          u64::from(lk.multiplicity.0),
+          arg_base,
+          lk.args.len() as u64,
+        ]);
+      }
+      let prep_idx_plus1 = system
+        .preprocessed_indices
+        .get(ci)
+        .copied()
+        .flatten()
+        .map_or(0, |v| (v + 1) as u64);
+      circuit_rows.push(vec![
+        node_base,
+        circuit.graph.nodes.len() as u64,
+        zero_base,
+        circuit.graph.zeros.len() as u64,
+        circuit.max_constraint_degree as u64,
+        lookup_base,
+        circuit.graph.lookups.len() as u64,
+        circuit.lookup_group_size as u64,
+        circuit.main_width as u64,
+        circuit.preprocessed_width as u64,
+        circuit.preprocessed_height as u64,
+        circuit.stage_2_width as u64,
+        prep_idx_plus1,
+      ]);
+    }
+
+    let mut tlimb_rows = vec![
+      u64_limb(3),
+      u64_limb(2),
+      u64_limb(0),
+      u64_limb(1),
+      u64_limb(cp.log_blowup as u64),
+      u64_limb(cp.cap_height as u64),
+      u64_limb(fp.log_final_poly_len as u64),
+      u64_limb(fp.max_log_arity as u64),
+      u64_limb(fp.num_queries as u64),
+      u64_limb(fp.commit_proof_of_work_bits as u64),
+      u64_limb(fp.query_proof_of_work_bits as u64),
+      u64_limb(3),
+      u64_limb(2),
+    ];
+    tlimb_rows.extend(digest_limbs(&system.vk_digest));
+    tlimb_rows.push(u64_limb(system.circuits.len() as u64));
+    for circuit in &system.circuits {
+      tlimb_rows.push(u64_limb(circuit.constraint_count as u64));
+      tlimb_rows.push(u64_limb(circuit.max_constraint_degree as u64));
+      tlimb_rows.push(u64_limb(circuit.preprocessed_height as u64));
+      tlimb_rows.push(u64_limb(circuit.preprocessed_width as u64));
+      tlimb_rows.push(u64_limb(circuit.main_width as u64));
+      tlimb_rows.push(u64_limb(circuit.stage_2_width as u64));
+      tlimb_rows.push(u64_limb(circuit.lookup_group_size as u64));
+    }
+
+    let prep_cap_rows = match &system.preprocessed_commit {
+      Some(cap) => digest_limbs(&cap.roots()[0]),
+      None => Vec::new(),
+    };
+
+    let idx_rows =
+      |n: usize| (0..n).map(|i| vec![i as u64]).collect::<Vec<_>>();
+    let arr_ty = |n: usize| Type::Tuple { items: vec![Type::Field; n] };
+    let idx_ty = Type::Tuple { items: vec![Type::Field] };
+    let sys_node_ty = Type::Enum { name: "SystemDeserialize::SysNode".into() };
+
+    let tables = vec![
+      Table {
+        name: "FixedIxvmKey::node_inputs".into(),
+        r#type: idx_ty.clone(),
+        rows: idx_rows(node_rows.len()),
+      },
+      Table {
+        name: "FixedIxvmKey::node_values".into(),
+        r#type: sys_node_ty.clone(),
+        rows: node_rows,
+      },
+      Table {
+        name: "FixedIxvmKey::id_inputs".into(),
+        r#type: idx_ty.clone(),
+        rows: idx_rows(id_rows.len()),
+      },
+      Table {
+        name: "FixedIxvmKey::id_values".into(),
+        r#type: Type::Field,
+        rows: id_rows,
+      },
+      Table {
+        name: "FixedIxvmKey::lookup_inputs".into(),
+        r#type: idx_ty.clone(),
+        rows: idx_rows(lookup_rows.len()),
+      },
+      Table {
+        name: "FixedIxvmKey::lookup_values".into(),
+        r#type: arr_ty(3),
+        rows: lookup_rows,
+      },
+      Table {
+        name: "FixedIxvmKey::circuit_inputs".into(),
+        r#type: idx_ty.clone(),
+        rows: idx_rows(circuit_rows.len()),
+      },
+      Table {
+        name: "FixedIxvmKey::circuit_values".into(),
+        r#type: arr_ty(13),
+        rows: circuit_rows,
+      },
+      Table {
+        name: "FixedIxvmKey::tlimb_inputs".into(),
+        r#type: idx_ty.clone(),
+        rows: idx_rows(tlimb_rows.len()),
+      },
+      Table {
+        name: "FixedIxvmKey::tlimb_values".into(),
+        r#type: arr_ty(8),
+        rows: tlimb_rows,
+      },
+      Table {
+        name: "FixedIxvmKey::prep_cap_inputs".into(),
+        r#type: idx_ty,
+        rows: idx_rows(prep_cap_rows.len()),
+      },
+      Table {
+        name: "FixedIxvmKey::prep_cap_values".into(),
+        r#type: arr_ty(8),
+        rows: prep_cap_rows,
+      },
+    ];
+
+    let maps = vec![
+      Map {
+        name: MAP_NODE.into(),
+        params: vec![Type::Field],
+        result: sys_node_ty,
+        input: 0,
+        output: 1,
+      },
+      Map {
+        name: MAP_ID.into(),
+        params: vec![Type::Field],
+        result: Type::Field,
+        input: 2,
+        output: 3,
+      },
+      Map {
+        name: MAP_LOOKUP.into(),
+        params: vec![Type::Field],
+        result: arr_ty(3),
+        input: 4,
+        output: 5,
+      },
+      Map {
+        name: MAP_CIRCUIT.into(),
+        params: vec![Type::Field],
+        result: arr_ty(13),
+        input: 6,
+        output: 7,
+      },
+      Map {
+        name: MAP_TLIMB.into(),
+        params: vec![Type::Field],
+        result: arr_ty(8),
+        input: 8,
+        output: 9,
+      },
+      Map {
+        name: MAP_PREP_CAP.into(),
+        params: vec![Type::Field],
+        result: arr_ty(8),
+        input: 10,
+        output: 11,
+      },
+    ];
+
+    // Also include a function that calls `key_node` and `key_circuit` to test
+    // execution + `aiur-codegen` native executor generation over the fixed maps.
+    let probe_fn = Function {
+      name: "FixedIxvmKey::probe_maps".into(),
+      params: vec![Type::Field],
+      result: Type::Field,
+      registers: 19,
+      code: vec![
+        // Call `key_node` (callable index = functions.len() + 0 = 4)
+        Instruction::Call {
+          function: 4,
+          args: vec![0],
+          dest: vec![1, 2, 3, 4],
+        },
+        // Call `key_circuit` (callable index = functions.len() + 3 = 7)
+        Instruction::Call {
+          function: 7,
+          args: vec![0],
+          dest: vec![5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17],
+        },
+        Instruction::Binary {
+          dest: 18,
+          operator: aiur::bytecode::Binary::Add,
+          left: 1,
+          right: 6,
+        },
+        Instruction::Ret { value: vec![18] },
+      ],
+    };
+
+    let functions = vec![
+      assert_digest_function(ASSERT_VK_DIGEST_CALLERS[0], words),
+      assert_digest_function(ASSERT_VK_DIGEST_CALLERS[1], words),
+      assert_digest_function(ASSERT_VK_DIGEST_CALLERS[2], words),
+      probe_fn,
+    ];
+
+    let sys_node_enum = Enum {
+      name: "SystemDeserialize::SysNode".into(),
+      constructors: vec![
+        Constructor { name: "Const".into(), fields: vec![Type::Field] },
+        Constructor {
+          name: "Var".into(),
+          fields: vec![Type::Field, Type::Field, Type::Field],
+        },
+        Constructor { name: "Public".into(), fields: vec![Type::Field] },
+        Constructor { name: "IsFirstRow".into(), fields: vec![] },
+        Constructor { name: "IsLastRow".into(), fields: vec![] },
+        Constructor { name: "IsTransition".into(), fields: vec![] },
+        Constructor {
+          name: "Add".into(),
+          fields: vec![Type::Field, Type::Field],
+        },
+        Constructor {
+          name: "Sub".into(),
+          fields: vec![Type::Field, Type::Field],
+        },
+        Constructor {
+          name: "Mul".into(),
+          fields: vec![Type::Field, Type::Field],
+        },
+        Constructor { name: "Neg".into(), fields: vec![Type::Field] },
+      ],
+    };
+
+    Program {
+      version: VERSION,
+      modulus: GOLDILOCKS,
+      functions,
+      enums: vec![sys_node_enum],
+      tables,
+      maps,
+      entries: vec![
+        Entry {
+          name: ASSERT_VK_DIGEST_CALLERS[0].into(),
+          function: 0,
+          inputs: vec![IoType::Tuple { items: vec![IoType::Field; 8] }],
+          output: Some(IoType::Tuple { items: vec![] }),
+        },
+        Entry {
+          name: "FixedIxvmKey::probe_maps".into(),
+          function: 3,
+          inputs: vec![IoType::Field],
+          output: Some(IoType::Field),
+        },
+      ],
+    }
+  }
+
+  fn load_system(path: &str) -> System {
+    let program = crate::load_program(Path::new(path)).unwrap();
+    System::prepare(&program, ProtocolParameters::default()).unwrap()
+  }
+
+  #[test]
+  fn detect_returns_none_for_non_fixed_programs() {
+    for path in [GROUPING_FIXTURE, MEMORY_FIXTURE] {
+      let loaded = crate::load_program(Path::new(path)).unwrap();
+      assert_eq!(loaded.fixed_ixvm_key(), None);
+      assert_eq!(
+        FixedIxvmKeyInfo::detect(loaded.checked().program()).unwrap(),
+        None
+      );
+    }
+  }
+
+  #[test]
+  fn detect_verify_execute_and_codegen_synthetic_fixed_ixvm_program() {
+    let grouping = load_system(GROUPING_FIXTURE);
+    let memory = load_system(MEMORY_FIXTURE);
+
+    let program = synthetic_fixed_program(grouping.key());
+    let info = FixedIxvmKeyInfo::detect(&program).unwrap().unwrap();
+    let expected_digest = *blake3::hash(grouping.key()).as_bytes();
+    assert_eq!(info.vk_digest, expected_digest);
+    assert!(info.circuit_count > 0);
+    assert!(info.node_count > 0);
+    assert_eq!(info.tlimb_count, 18 + 7 * info.circuit_count);
+
+    // Honest VK & digest checks pass.
+    info.verify_digest(&expected_digest).unwrap();
+    info.verify_against_vk(grouping.key()).unwrap();
+
+    // Negative control 1: wrong kind=0 VK (different system) rejected fail-closed.
+    let err = info.verify_against_vk(memory.key()).unwrap_err();
+    assert!(err.contains("pins IxVM VK digest"), "{err}");
+
+    // Negative control 2: 1-bit flipped kind=0 digest rejected fail-closed.
+    let mut bad_digest = expected_digest;
+    bad_digest[7] ^= 1;
+    assert!(info.verify_digest(&bad_digest).is_err());
+
+    // Execute the checked bytecode: honest digest accepted, wrong digest rejected.
+    let checked = program.clone().check_field::<Val>().unwrap();
+    let hints = checked.prepare_hints(&[]).unwrap();
+    let honest_args: Vec<_> = digest_words(&expected_digest)
+      .into_iter()
+      .map(|w| checked.field().from_u64(u64::from(w)))
+      .collect();
+    hints.execute(ASSERT_VK_DIGEST_CALLERS[0], honest_args.clone()).unwrap();
+
+    let mut bad_args = honest_args;
+    bad_args[3] =
+      checked.field().from_u64(checked.field().to_u64(bad_args[3]) ^ 1);
+    let exec_err = hints
+      .execute(ASSERT_VK_DIGEST_CALLERS[0], bad_args)
+      .unwrap_err()
+      .to_string();
+    assert!(
+      exec_err.contains("fixed ixvm vk: digest word 3 mismatch"),
+      "{exec_err}"
+    );
+
+    // Execute fixed-table map lookups (`SysNode` enum + 13-field `circuit_values`).
+    let zero = checked.field().from_u64(0);
+    let probe = hints.execute("FixedIxvmKey::probe_maps", vec![zero]).unwrap();
+    assert_eq!(probe.output.len(), 1);
+
+    // Native codegen (`aiur-codegen`) compiles enum-valued + wide fixed tables cleanly.
+    let generated =
+      aiur_codegen::native_executor(&checked, "FixedAggrTest").unwrap();
+    assert!(generated.contains("struct FixedAggrTest;"));
+    assert!(generated.contains(checked.native_fingerprint()));
+    assert!(generated.contains("rt.map("));
+
+    // Also verify `memory.ixa` (exercising both `HAS_COMMIT == 0` and `1` paths).
+    let mem_program = synthetic_fixed_program(memory.key());
+    let mem_info = FixedIxvmKeyInfo::detect(&mem_program).unwrap().unwrap();
+    mem_info.verify_against_vk(memory.key()).unwrap();
+    assert!(mem_info.verify_against_vk(grouping.key()).is_err());
+    let mem_checked = mem_program.check_field::<Val>().unwrap();
+    let mem_generated =
+      aiur_codegen::native_executor(&mem_checked, "FixedAggrMemTest").unwrap();
+    assert!(mem_generated.contains("struct FixedAggrMemTest;"));
+  }
+
+  #[test]
+  fn detect_fails_closed_on_malformed_or_inconsistent_fixed_ixvm_programs() {
+    let grouping = load_system(GROUPING_FIXTURE);
+    let base = synthetic_fixed_program(grouping.key());
+
+    // 1. Missing required map (`FixedIxvmKey::key_lookup`).
+    let mut missing_map = base.clone();
+    missing_map.maps.retain(|m| m.name != MAP_LOOKUP);
+    assert!(FixedIxvmKeyInfo::detect(&missing_map).is_err());
+
+    // 2. Missing `assert_vk_digest` caller (`aggr_range_root`).
+    let mut missing_caller = base.clone();
+    missing_caller.functions.retain(|f| f.name != ASSERT_VK_DIGEST_CALLERS[2]);
+    assert!(FixedIxvmKeyInfo::detect(&missing_caller).is_err());
+
+    // 3. Disagreeing digest word between `aggr_verify_child_fixed` and `aggr_range_leaf`.
+    let mut disagree = base.clone();
+    if let Instruction::Literal { value, .. } =
+      &mut disagree.functions[1].code[6]
+    {
+      *value ^= 1;
+    }
+    let err = FixedIxvmKeyInfo::detect(&disagree).unwrap_err();
+    assert!(err.contains("disagrees"), "{err}");
+
+    // 4. Deferred (`runtime_check = false`) digest assertion must be rejected.
+    let mut deferred = base.clone();
+    if let Instruction::AssertEq { runtime_check, .. } =
+      &mut deferred.functions[0].code[1]
+    {
+      *runtime_check = false;
+    }
+    let err = FixedIxvmKeyInfo::detect(&deferred).unwrap_err();
+    assert!(err.contains("runtime_check=false"), "{err}");
+
+    // 5. Digest word exceeding u32::MAX must be rejected.
+    let mut overflow = base.clone();
+    if let Instruction::Literal { value, .. } =
+      &mut overflow.functions[0].code[0]
+    {
+      *value = u64::from(u32::MAX) + 1;
+    }
+    assert!(FixedIxvmKeyInfo::detect(&overflow).is_err());
+
+    // 6. Invalid `prep_cap_values` row count (2 instead of 0 or 4) rejected.
+    let mut bad_prep = base.clone();
+    bad_prep.tables[10].rows = vec![vec![0], vec![1]];
+    bad_prep.tables[11].rows = vec![vec![0; 8], vec![0; 8]];
+    assert!(FixedIxvmKeyInfo::detect(&bad_prep).is_err());
+
+    // 7. Tampered `tlimb_values` circuit count or `system_vk_digest` rejected.
+    let mut bad_tlimb = base;
+    bad_tlimb.tables[9].rows[13][0] ^= 1;
+    let info = FixedIxvmKeyInfo::detect(&bad_tlimb).unwrap().unwrap();
+    let err = info.verify_against_vk(grouping.key()).unwrap_err();
+    assert!(err.contains("system vk_digest"), "{err}");
+  }
+}

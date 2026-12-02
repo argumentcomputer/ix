@@ -1003,11 +1003,11 @@ fn solver_detects_unsatisfied_pre_and_post_gates() {
 
 #[test]
 fn dev_srs_never_emits_unmarked_plonk_solidity_and_ceremony_emits_clean() {
-  use crate::kzg::setup::SetupClass;
   use crate::kzg::srs::filecoin::{
     FILECOIN_PREFIX_2P8_FIXTURE, FILECOIN_PREFIX_2P8_MANIFEST_BLAKE3,
     load_filecoin_cache,
   };
+  use crate::pipeline::SetupClass;
 
   // Development BN254 SRS: marked header, renamed contract, `.DEV_INSECURE.sol`.
   let (bn_scs_bytes, _, _) = build_rich_scs::<Bn254>(0);
@@ -1498,18 +1498,26 @@ fn check_binary_witness_and_disk_artifact_tampering<C: KzgCurve>() {
   );
 
   // 6. Wrong public input arity (1 or 3 instead of 2) rejected by native & Solidity verifiers.
-  for bad_pubs in [vec![public_inputs[0]], vec![public_inputs[0], public_inputs[1], C::FR_ZERO]] {
+  for bad_pubs in [
+    vec![public_inputs[0]],
+    vec![public_inputs[0], public_inputs[1], C::FR_ZERO],
+  ] {
     assert!(verify(&vk, &vk_sha, &proof, &bad_pubs).is_err());
     assert!(
       verify_native_bytes(&vk, &vk_sha, &native_bytes, &bad_pubs).is_err()
     );
-    assert!(verify_solidity_bytes(&vk, &vk_sha, &sol_bytes, &bad_pubs).is_err());
+    assert!(
+      verify_solidity_bytes(&vk, &vk_sha, &sol_bytes, &bad_pubs).is_err()
+    );
   }
 
   // 7. Tampered prepared disk artifacts (`verifying-key.bin`, `proving-key.bin`,
   //    and `circuit.ixscs`) rejected fail-closed by `NativeProver::open`.
-  let dir = std::env::temp_dir()
-    .join(format!("ix-native-disk-tamper-{}-{}", C::NAME, std::process::id()));
+  let dir = std::env::temp_dir().join(format!(
+    "ix-native-disk-tamper-{}-{}",
+    C::NAME,
+    std::process::id()
+  ));
   let _ = fs::remove_dir_all(&dir);
   fs::create_dir_all(&dir).unwrap();
   let scs_path = dir.join("circuit.ixscs");
@@ -1525,7 +1533,9 @@ fn check_binary_witness_and_disk_artifact_tampering<C: KzgCurve>() {
   let mut bad_vk = orig_vk.clone();
   bad_vk[0] ^= 1;
   fs::write(&vk_path, &bad_vk).unwrap();
-  assert!(NativeProver::<C>::open(&prep_dir, &scs_path, &manifest, accel).is_err());
+  assert!(
+    NativeProver::<C>::open(&prep_dir, &scs_path, &manifest, accel).is_err()
+  );
   fs::write(&vk_path, &orig_vk).unwrap();
 
   // Tamper proving-key.bin
@@ -1534,14 +1544,18 @@ fn check_binary_witness_and_disk_artifact_tampering<C: KzgCurve>() {
   let mut bad_pk = orig_pk.clone();
   bad_pk[0] ^= 1;
   fs::write(&pk_path, &bad_pk).unwrap();
-  assert!(NativeProver::<C>::open(&prep_dir, &scs_path, &manifest, accel).is_err());
+  assert!(
+    NativeProver::<C>::open(&prep_dir, &scs_path, &manifest, accel).is_err()
+  );
   fs::write(&pk_path, &orig_pk).unwrap();
 
   // Tamper SCS file on disk (fails pinned scs_sha256 check)
   let mut bad_scs = scs_bytes;
   *bad_scs.last_mut().unwrap() ^= 1;
   fs::write(&scs_path, &bad_scs).unwrap();
-  assert!(NativeProver::<C>::open(&prep_dir, &scs_path, &manifest, accel).is_err());
+  assert!(
+    NativeProver::<C>::open(&prep_dir, &scs_path, &manifest, accel).is_err()
+  );
 
   let _ = fs::remove_dir_all(&dir);
 }
@@ -1556,8 +1570,10 @@ fn narrow_terminal_binary_witness_disk_artifacts_and_cross_curve_tamper() {
   let (bn_scs_bytes, bn_wires, bn_pubs) = build_rich_scs::<Bn254>(0);
   let bn_scs = ScsFile::<Bn254>::parse(&bn_scs_bytes).unwrap();
   let bn_dom = domain_size_for_scs(&bn_scs).unwrap();
-  let bn_srs =
-    Srs::<Bn254>::unsafe_dev_setup((bn_dom + 3).next_power_of_two(), b"xcurve-bn");
+  let bn_srs = Srs::<Bn254>::unsafe_dev_setup(
+    (bn_dom + 3).next_power_of_two(),
+    b"xcurve-bn",
+  );
   let bn_accel = PlonkAccelerator::<Bn254>::cpu();
   let (bn_pk, bn_vk) = setup(&bn_scs, &bn_srs, &bn_accel).unwrap();
   let (bn_proof, _) =
@@ -1575,12 +1591,7 @@ fn narrow_terminal_binary_witness_disk_artifacts_and_cross_curve_tamper() {
   let bls_accel = PlonkAccelerator::<Bls12381>::cpu();
   let (bls_pk, bls_vk) = setup(&bls_scs, &bls_srs, &bls_accel).unwrap();
   let (bls_proof, _) = prove_with_seed(
-    &bls_scs,
-    &bls_pk,
-    &bls_wires,
-    &bls_pubs,
-    &bls_accel,
-    [2; 32],
+    &bls_scs, &bls_pk, &bls_wires, &bls_pubs, &bls_accel, [2; 32],
   )
   .unwrap();
   let bls_bytes = bls_proof.to_native_bytes().unwrap();

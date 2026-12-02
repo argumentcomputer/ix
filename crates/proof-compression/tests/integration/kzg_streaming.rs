@@ -1,3 +1,5 @@
+use ix_proof_compression::foreign::KzgCircuitExt;
+
 use ix_proof_compression::kzg::KzgConfig;
 use ix_proof_compression::kzg::Scalar;
 use ix_proof_compression::kzg::Srs;
@@ -39,7 +41,7 @@ fn streamed_lookup_proof_matches_dense_and_checkpoint_roundtrip() {
     2,
   );
   let (mut system, key) =
-    System::new(config, crate::kzg_circuit_inputs(&lowered, 2));
+    System::new(config, lowered.kzg_circuit_inputs(16, 2).unwrap());
   let dense = system.prove_multiple_claims(
     &key,
     &refs,
@@ -48,7 +50,7 @@ fn streamed_lookup_proof_matches_dense_and_checkpoint_roundtrip() {
   system.verify_multiple_claims(&refs, &dense).unwrap();
   let (consumed, key) = System::new_without_preprocessed(
     system.config.clone(),
-    crate::kzg_circuit_inputs(&lowered, 2),
+    lowered.kzg_circuit_inputs(16, 2).unwrap(),
   );
   assert_eq!(consumed.preprocessed_commit, system.preprocessed_commit);
   assert!(consumed.circuits.iter().all(|c| c.preprocessed.is_none()));

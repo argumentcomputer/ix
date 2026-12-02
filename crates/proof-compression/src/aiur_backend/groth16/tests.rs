@@ -655,9 +655,9 @@ fn phase1_phase2_setup_provenance_and_negative_controls() {
   assert_eq!(prefix.g2, srs.g2);
   assert_eq!(prefix.tau_g2, srs.tau_g2);
 
-  // Export the verification bundle and check its file sizes.
+  // Also test pipeline::groth16::export_groth16_bundle artifact export.
   let out_dir = dir.join("bundle");
-  let bundle = crate::aiur_backend::groth16::export_groth16_bundle(
+  let bundle = crate::pipeline::groth16::export_groth16_bundle(
     &out_dir,
     &vk,
     &proof,
@@ -745,8 +745,11 @@ fn phase2_ceremony_extended_negative_tamper_controls() {
   let domain_size = r1cs.domain_size();
   let phase1 = Phase1Powers::from_dev_seed(domain_size, b"phase2-ext-neg");
   let pk_init = specialize_phase1_to_initial_pk(&r1cs, &phase1).unwrap();
-  let contribs =
-    [("alice", Fr::from(101u64)), ("bob", Fr::from(202u64)), ("carol", Fr::from(303u64))];
+  let contribs = [
+    ("alice", Fr::from(101u64)),
+    ("bob", Fr::from(202u64)),
+    ("carol", Fr::from(303u64)),
+  ];
   let (pk, _vk, transcript, _) =
     setup_from_phase1_phase2(&r1cs, &phase1, &contribs, false).unwrap();
   transcript.verify(&pk_init, &pk).unwrap();
@@ -790,7 +793,8 @@ fn phase2_ceremony_extended_negative_tamper_controls() {
   // 3. Broken delta_m_g2 chaining, G1/G2 delta mismatch, and tampered chain
   //    hashes / contributor_label rejected.
   let mut bad_dm = transcript.clone();
-  bad_dm.contributions[1].delta_m_g2 = shift_g2(bad_dm.contributions[1].delta_m_g2);
+  bad_dm.contributions[1].delta_m_g2 =
+    shift_g2(bad_dm.contributions[1].delta_m_g2);
   assert!(bad_dm.verify(&pk_init, &pk).is_err());
 
   let mut bad_g2 = transcript.clone();
@@ -882,6 +886,7 @@ fn phase2_ceremony_extended_negative_tamper_controls() {
   const VK_BYTES: usize = 2 * 128 + 64 + 2 * 2 * 66 * 2 * 64;
   bytes.resize(4 + dev_srs.g1.len() * 64 + VK_BYTES, 0);
   std::fs::File::create(&srs_path).unwrap().write_all(&bytes).unwrap();
-  let err = load_release_aztec_ignition_phase1_prefix(&srs_path, 8).unwrap_err();
+  let err =
+    load_release_aztec_ignition_phase1_prefix(&srs_path, 8).unwrap_err();
   assert!(err.contains("Ignition"), "unexpected error: {err}");
 }

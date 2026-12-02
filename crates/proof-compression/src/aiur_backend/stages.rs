@@ -448,7 +448,7 @@ pub struct TerminalMeta {
   pub curve: crate::kzg::Curve,
   pub vk_path: PathBuf,
   pub vk_sha256: [u8; 32],
-  pub setup: crate::kzg::setup::SetupClass,
+  pub setup: crate::pipeline::SetupClass,
   pub anchors: Vec<u8>,
 }
 
@@ -787,7 +787,7 @@ impl Stages {
       terminal_vk: handoff.key.clone(),
       anchors: meta.anchors,
     };
-    let allow_dev = meta.setup == crate::kzg::setup::SetupClass::Development;
+    let allow_dev = meta.setup == crate::pipeline::SetupClass::Development;
     let derived_stmt =
       pins.derive_statement_from_root_claims(&self.root_bytes[1])?;
     if handoff.statement != Some(derived_stmt) {
@@ -875,10 +875,12 @@ mod tests {
     use crate::aiur_backend::compress_gl::WrapPolicy;
     use stark_verifier::compress_wrap::Statement;
 
-    let byte = |i: usize| u8::try_from(i).unwrap();
-    let root_key: [u8; 32] = core::array::from_fn(|i| byte(i + 1));
-    let root_claims: [u8; 32] = core::array::from_fn(|i| byte(i + 33));
-    let wrap_key: [u8; 32] = core::array::from_fn(|i| byte(i + 65));
+    let root_key: [u8; 32] =
+      core::array::from_fn(|i| u8::try_from(i + 1).expect("0..32 fits u8"));
+    let root_claims: [u8; 32] =
+      core::array::from_fn(|i| u8::try_from(i + 33).expect("33..65 fits u8"));
+    let wrap_key: [u8; 32] =
+      core::array::from_fn(|i| u8::try_from(i + 65).expect("65..97 fits u8"));
 
     let root = Statement { key_digest: root_key, claims_digest: root_claims };
     assert_eq!(

@@ -3,6 +3,7 @@ module
 public import IxCK.Kernel.Env.KeyTrie
 public import IxCK.Kernel.Checker
 public import IxCK.Kernel.Checker.SubstFast
+public import IxCK.Kernel.Checker.Utf8Nat
 
 @[expose] public section
 
@@ -549,9 +550,15 @@ def exprAllLevelParamsDefinedGoFO (params : List LevelParam) (e : Expr md) : Boo
     | .lit _ => true
     | .proj _ _ sub => exprAllLevelParamsDefinedGoFO params sub
 
-/-- First-order `Expr.allLevelParamsDefined` (guarded by `exprHasLevelParamFO`). -/
+/-- First-order `Expr.allLevelParamsDefined` (O(1) short-circuit on
+`!exprHasLevelParamFO e` or `params = []` without calling
+`exprAllLevelParamsDefinedGoFO`). -/
 @[inline] def exprAllLevelParamsDefinedFO (params : List LevelParam) (e : Expr md) : Bool :=
-  exprAllLevelParamsDefinedGoFO params e
+  if !exprHasLevelParamFO e then true
+  else
+    match params with
+    | [] => false
+    | _ :: _ => exprAllLevelParamsDefinedGoFO params e
 
 /-- Guarded first-order `Expr.instantiateLevelParams` (O(1) subtree skip whenever
 `!exprHasLevelParamFO e`, zero `List.map` / `PropWhen.bindZ` closures). -/
@@ -814,9 +821,10 @@ def strLitToConstructorListFO : List Char → Expr md
       (.app (.const charOfNatName []) (.lit (.natVal c.toNat))))
       (strLitToConstructorListFO rest)
 
-/-- First-order `strLitToConstructor` (zero `List.foldr` closure). -/
+/-- First-order `strLitToConstructor` decoded directly from UTF-8 bytes using pure `Nat`
+arithmetic (zero `String.toList`, zero `Char`, zero `UInt32`, zero `Nat.pow`). -/
 @[inline] def strLitToConstructorFO (s : String) : Expr md :=
-  .app (.const stringOfListName []) (strLitToConstructorListFO s.toList)
+  .app (.const stringOfListName []) (strLitToConstructorListNatFO s)
 
 /-! ## First-order `RecFieldKind`, `Nat`/String literal guards, and `Eq` check -/
 

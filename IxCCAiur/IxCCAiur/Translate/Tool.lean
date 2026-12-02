@@ -10,6 +10,8 @@ open IxCC IxCC.AiurBackend
 
 def main (args : List String) : IO UInt32 := do
   let o ← IO.ofExcept (IxCC.Translate.Dump.parseArgs args {})
-  IO.eprintln "front: start (driver)"
+  let root := if o.root.isEmpty then "IxCCAiur.IxVM.verify" else o.root
+  let o := { o with root }
+  IO.eprintln s!"front: start (driver, root={root})"
   let (p, named) ← Translate.frontOfFiles o.ixe o.eq o.root
   IxCC.Translate.Dump.runOn o p named

@@ -1204,6 +1204,9 @@ theorem infer {envA env : Ix.Kernel.Env .anon} (hS : ThmSimAt envA env) :
   | _, _, _, _, .lam hs hu hbt hchain hbtt hv hz =>
     .lam (fun hg => infer hS (hs hg)) (fun hg => red hS (hu hg)) (infer hS hbt) hchain
       (fun h => infer hS (hbtt h)) (fun h => red hS (hv h)) hz
+  | _, _, _, _, .lamPW hs hu hbt hnone htspw =>
+    .lamPW (fun hg => infer hS (hs hg)) (fun hg => red hS (hu hg)) (infer hS hbt) hnone
+      (hS.typeSortPW_mono htspw)
   | _, _, _, _, .app htf hw hta hd' =>
     .app (infer hS htf) (red hS hw) (infer hS hta) (defEq hS hd')
   | _, _, _, _, .appSkip htf hw hnev =>

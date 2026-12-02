@@ -171,14 +171,15 @@ def subBorrow56Fn (usePair : Bool) : Fn :=
 
 /-- `sub_borrow_u8(x y : Field) -> (Field, Field)`: for `x, y < 256`, returns
 `(x - y, 1)` when `x ≥ y`, and `(0, 0)` when `x < y`.
-Uses `z = x - y + 256 ∈ [1, 511]` with `bytes_le` + 1 byte lookup (7× fewer lookups
-than `sub_borrow_56`). -/
+Uses `z = x - y + 256 ∈ [1, 511]` with `ixcc.divmod(z, 256)` (2 hint columns vs 8
+for `bytes_le`) and 1 byte check (7× fewer lookups than `sub_borrow_56`). -/
 def subBorrowU8Fn (usePair : Bool) : Fn :=
   { name := "sub_borrow_u8", params := [("x", .field), ("y", .field)],
     result := .tuple [.field, .field], isInline := false
     body :=
       letE "z" (addE (subE (vE "x") (vE "y")) (litE 256)) <|
-      .letValue (bytePat8 "b") (.hint (.array .field 8) (vE "z") "bytes_le") <|
+      .letValue (.tuple [.bind "b1", .bind "b0"])
+        (.hint (.tuple [.field, .field]) (.tuple [vE "z", litE 256]) "ixcc.divmod") <|
       byteCheckSeq usePair "b" 1 <|
       seqE (.builtin (.assertEq (assertion "sub_borrow_u8: b1 not boolean"))
         [mulE (vE "b1") (subE (vE "b1") (litE 1)), litE 0]) <|
@@ -188,14 +189,16 @@ def subBorrowU8Fn (usePair : Bool) : Fn :=
 
 /-- `sub_borrow_u16(x y : Field) -> (Field, Field)`: for `x, y < 65536`, returns
 `(x - y, 1)` when `x ≥ y`, and `(0, 0)` when `x < y`.
-Uses `z = x - y + 65536 ∈ [1, 131071]` with `bytes_le` + 2 byte checks (1 pair lookup
-in `u32`/`u64` mode vs 4 pair lookups for `sub_borrow_56`). -/
+Uses `z = x - y + 65536 ∈ [1, 131071]` with `u32.bytes(z)` (4 hint columns vs 8
+for `bytes_le`) and 2 byte checks (1 pair lookup in `u32`/`u64` mode vs 4 pair
+lookups for `sub_borrow_56`). -/
 def subBorrowU16Fn (usePair : Bool) : Fn :=
   { name := "sub_borrow_u16", params := [("x", .field), ("y", .field)],
     result := .tuple [.field, .field], isInline := false
     body :=
       letE "z" (addE (subE (vE "x") (vE "y")) (litE 65536)) <|
-      .letValue (bytePat8 "b") (.hint (.array .field 8) (vE "z") "bytes_le") <|
+      .letValue (.array [.bind "b0", .bind "b1", .bind "b2", .wildcard])
+        (.hint (.array .field 4) (vE "z") "u32.bytes") <|
       byteCheckSeq usePair "b" 2 <|
       seqE (.builtin (.assertEq (assertion "sub_borrow_u16: b2 not boolean"))
         [mulE (vE "b2") (subE (vE "b2") (litE 1)), litE 0]) <|
@@ -203,6 +206,28 @@ def subBorrowU16Fn (usePair : Bool) : Fn :=
       seqE (.builtin (.assertEq (assertion "sub_borrow_u16: recomposition failed"))
         [addE (vE "lo") (mulE (litE 65536) (vE "b2")), vE "z"]) <|
       .tuple [mulE (vE "b2") (vE "lo"), vE "b2"] }
+
+/-- `sub_borrow_u32(x y : Field) -> (Field, Field)`: for `x, y < 2^32`, returns
+`(x - y, 1)` when `x ≥ y`, and `(0, 0)` when `x < y`.
+Uses `z = x - y + 2^32 ∈ [1, 2^33 - 1]` with `ixcc.divmod(z, 2^32)` +
+`u32.bytes(loH)` (6 hint columns vs 8 for `bytes_le`) and 4 byte checks (2 pair
+lookups in `u32`/`u64` mode vs 4 pair lookups for `sub_borrow_56`). -/
+def subBorrowU32Fn (usePair : Bool) : Fn :=
+  { name := "sub_borrow_u32", params := [("x", .field), ("y", .field)],
+    result := .tuple [.field, .field], isInline := false
+    body :=
+      letE "z" (addE (subE (vE "x") (vE "y")) (litE 4294967296)) <|
+      .letValue (.tuple [.bind "b4", .bind "loH"])
+        (.hint (.tuple [.field, .field]) (.tuple [vE "z", litE 4294967296]) "ixcc.divmod") <|
+      .letValue (.array [.bind "b0", .bind "b1", .bind "b2", .bind "b3"])
+        (.hint (.array .field 4) (vE "loH") "u32.bytes") <|
+      byteCheckSeq usePair "b" 4 <|
+      seqE (.builtin (.assertEq (assertion "sub_borrow_u32: b4 not boolean"))
+        [mulE (vE "b4") (subE (vE "b4") (litE 1)), litE 0]) <|
+      letE "lo" (recomposeBytes "b" [0, 1, 2, 3]) <|
+      seqE (.builtin (.assertEq (assertion "sub_borrow_u32: recomposition failed"))
+        [addE (vE "lo") (mulE (litE 4294967296) (vE "b4")), vE "z"]) <|
+      .tuple [mulE (vE "b4") (vE "lo"), vE "b4"] }
 
 /-- `split_32_24(x : Field) -> (Field, Field)`: decomposes `x < 2^56` into
 `(lo < 2^32, hi < 2^24)` such that `x = lo + 2^32 * hi`. -/
@@ -926,6 +951,34 @@ private def constSubMatch (xExpr : Expr) (k : Nat) : Expr :=
   let zeroArms := (List.range k).map fun i => (.literal i, litE 0)
   matchE xExpr (zeroArms ++ [(.wildcard, subE xExpr (litE k))])
 
+/-- Resolve `(trueExpr, falseExpr)` for a boolean `target` (`enum Bool` or `Obj`). -/
+def boolPairExpr (cx : TCx) (target : Rep) : TLowerM (Expr × Expr) := do
+  match target with
+  | .enum ind =>
+    match cx.boolEnum? with
+    | some (bind, tt, ff) =>
+      if bind == ind then
+        return (.construct (enumName ind) (some []) tt [],
+                .construct (enumName ind) (some []) ff [])
+      else tLift (throw "wrapBool: enum mismatch")
+    | none => tLift (throw "wrapBool: Bool enum missing")
+  | .obj =>
+    tMark fun d => { d with needObj := true }
+    let some (tt, ff) := (Lower.Cx.mk cx.P).boolNames
+      | tLift (throw "wrapBool: Bool pins missing")
+    return (mk tt [], mk ff [])
+  | _ => tLift (throw s!"wrapBool: unexpected target rep {reprStr target}")
+
+/-- Lookup-free constant comparison returning `hitE` when `x < bound` and
+`missE` when `bound ≤ x`:
+- `bound = 0`: `seqE xExpr missE` (0 matches, 0 inverse columns, 0 lookups),
+- `bound > 0`: flat `match xExpr | 0 => hitE | ... | (bound - 1) => hitE | _ => missE`. -/
+def constCmpExpr (xExpr : Expr) (bound : Nat) (hitE missE : Expr) : Expr :=
+  if bound == 0 then seqE xExpr missE
+  else
+    let hitArms := (List.range bound).map fun i => (.literal i, hitE)
+    matchE xExpr (hitArms ++ [(.wildcard, missE)])
+
 /-- Wrap a `Field` boolean (`0` or `1`) into `target` (`enum Bool` or `Obj`). -/
 private def wrapBool (cx : TCx) (condExpr : Expr) (target : Rep) : TLowerM Expr := do
   match target with
@@ -1013,12 +1066,19 @@ def isLitNat (k : Nat) : Arg → Bool
   | .lit (.nat n) => n == k
   | _ => false
 
+/-- Extract a small natural literal `≤ maxK` from a FIR argument. -/
+def smallLitNat? (maxK : Nat) : Arg → Option Nat
+  | .lit (.nat k) => if k ≤ maxK then some k else none
+  | _ => none
+
 /-- Select the narrowest `sub_borrow_*` gadget sound for field-nat operands `ra, rb`. -/
 def subBorrowFnName (ra rb : Rep) : String :=
   if ra.isFieldNat && rb.isFieldNat && ra.fieldBound ≤ 256 && rb.fieldBound ≤ 256 then
     "sub_borrow_u8"
   else if ra.isFieldNat && rb.isFieldNat && ra.fieldBound ≤ 65536 && rb.fieldBound ≤ 65536 then
     "sub_borrow_u16"
+  else if ra.isFieldNat && rb.isFieldNat && ra.fieldBound ≤ 4294967296 && rb.fieldBound ≤ 4294967296 then
+    "sub_borrow_u32"
   else "sub_borrow_56"
 
 /-- Lower a `Nat` or fixed-width `Word` primitive into target representation `target`. -/
@@ -1150,14 +1210,28 @@ def tPrimE (cx : TCx) (vm : TVarMap) (op : Prim) (as : List Arg) (target : Rep) 
       let lt := .project (callE "UInt64::sub_with_borrow" [xb, xa]) 1
       wrapBool cx (subE (litE 1) lt) target
     else
-      let (ea, ra) ← tArgRaw cx vm a
-      let (eb, rb) ← tArgRaw cx vm b
-      let xa ← coerceE cx ra (.nat natLimit) ea
-      let xb ← coerceE cx rb (.nat natLimit) eb
-      tMark fun d => { d with needSubBorrow56 := true }
-      let sbName := subBorrowFnName ra rb
-      let ge := .project (callE sbName [xb, xa]) 1
-      wrapBool cx ge target
+      match smallLitNat? 3 b with
+      | some k =>
+        let (ea, ra) ← tArgRaw cx vm a
+        let xa ← coerceE cx ra (.nat natLimit) ea
+        let (ttE, ffE) ← boolPairExpr cx target
+        return constCmpExpr xa (k + 1) ttE ffE
+      | none =>
+        match smallLitNat? 3 a with
+        | some k =>
+          let (eb, rb) ← tArgRaw cx vm b
+          let xb ← coerceE cx rb (.nat natLimit) eb
+          let (ttE, ffE) ← boolPairExpr cx target
+          return constCmpExpr xb k ffE ttE
+        | none =>
+          let (ea, ra) ← tArgRaw cx vm a
+          let (eb, rb) ← tArgRaw cx vm b
+          let xa ← coerceE cx ra (.nat natLimit) ea
+          let xb ← coerceE cx rb (.nat natLimit) eb
+          tMark fun d => { d with needSubBorrow56 := true }
+          let sbName := subBorrowFnName ra rb
+          let ge := .project (callE sbName [xb, xa]) 1
+          wrapBool cx ge target
   | .natBlt =>
     let [a, b] := as | tLift (throw "natBlt: arity mismatch")
     if argIsW64Var vm a || argIsW64Var vm b then
@@ -1167,14 +1241,28 @@ def tPrimE (cx : TCx) (vm : TVarMap) (op : Prim) (as : List Arg) (target : Rep) 
       let lt := .project (callE "UInt64::sub_with_borrow" [xa, xb]) 1
       wrapBool cx lt target
     else
-      let (ea, ra) ← tArgRaw cx vm a
-      let (eb, rb) ← tArgRaw cx vm b
-      let xa ← coerceE cx ra (.nat natLimit) ea
-      let xb ← coerceE cx rb (.nat natLimit) eb
-      tMark fun d => { d with needSubBorrow56 := true }
-      let sbName := subBorrowFnName ra rb
-      let ge := .project (callE sbName [xa, xb]) 1
-      wrapBool cx (subE (litE 1) ge) target
+      match smallLitNat? 4 b with
+      | some k =>
+        let (ea, ra) ← tArgRaw cx vm a
+        let xa ← coerceE cx ra (.nat natLimit) ea
+        let (ttE, ffE) ← boolPairExpr cx target
+        return constCmpExpr xa k ttE ffE
+      | none =>
+        match smallLitNat? 3 a with
+        | some k =>
+          let (eb, rb) ← tArgRaw cx vm b
+          let xb ← coerceE cx rb (.nat natLimit) eb
+          let (ttE, ffE) ← boolPairExpr cx target
+          return constCmpExpr xb (k + 1) ffE ttE
+        | none =>
+          let (ea, ra) ← tArgRaw cx vm a
+          let (eb, rb) ← tArgRaw cx vm b
+          let xa ← coerceE cx ra (.nat natLimit) ea
+          let xb ← coerceE cx rb (.nat natLimit) eb
+          tMark fun d => { d with needSubBorrow56 := true }
+          let sbName := subBorrowFnName ra rb
+          let ge := .project (callE sbName [xa, xb]) 1
+          wrapBool cx (subE (litE 1) ge) target
   | .natLand | .natLor | .natXor =>
     let [a, b] := as | tLift (throw s!"{op.name}: arity mismatch")
     let (ea, ra) ← tArgRaw cx vm a
@@ -2373,7 +2461,7 @@ def demandedHelpers (d : Demand) (usePair : Bool) : List Fn :=
   (if needU56 then [checkU8Fn usePair, checkU56Fn usePair] else []) ++
   (if d.needCheckU16 then [checkU16Fn usePair] else []) ++
   (if needU24 then [checkU24Fn usePair] else []) ++
-  (if d.needSubBorrow56 then [subBorrow56Fn usePair, subBorrowU8Fn usePair, subBorrowU16Fn usePair] else []) ++
+  (if d.needSubBorrow56 then [subBorrow56Fn usePair, subBorrowU8Fn usePair, subBorrowU16Fn usePair, subBorrowU32Fn usePair] else []) ++
   (if needSplit then [split32_24Fn usePair] else []) ++
   (if d.needMul56 then [mul56Fn] else []) ++
   (if d.needDivMod56 then [divmod56Fn, divmodU8Fn usePair, divmod256_56Fn usePair, divmodSmall56Fn usePair] else []) ++

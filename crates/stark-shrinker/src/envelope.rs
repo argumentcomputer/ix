@@ -214,8 +214,9 @@ pub fn is_shrunk(bytes: &[u8]) -> bool {
 }
 
 /// Read the `IXSTARK6\0` envelope schema version (`1` = standalone `.ixa`
-/// Aiur, `3` = Lean-compiled Aiur FRI-tailored; no verifier in this crate
-/// accepts any other version).
+/// Aiur, `2` = Plonkish `FixedRoot` (`B3_All`), `3` = either Plonkish
+/// `Blake3Air` (`141`-byte header) or Lean-compiled Aiur FRI-tailored
+/// (`143`-byte header, disambiguated by [`is_aiur_wide_envelope`])).
 pub fn envelope_version(bytes: &[u8]) -> Result<u16, String> {
   if bytes.len() < ENVELOPE_MAGIC.len() + 2 {
     return Err("IXSTARK6 envelope too short to contain version".into());
@@ -227,6 +228,43 @@ pub fn envelope_version(bytes: &[u8]) -> Result<u16, String> {
     bytes[ENVELOPE_MAGIC.len()],
     bytes[ENVELOPE_MAGIC.len() + 1],
   ]))
+}
+
+/// Disambiguate a version-`3` `IXSTARK6\0` envelope between the 143-byte
+/// Lean-compiled Aiur FRI-tailored header (`true`) and the 141-byte Plonkish
+/// `Blake3Air` header (`false`).
+///
+/// The two headers have distinct lengths (`143` vs `141`) and place `proof_len`
+/// at different offsets (`135..143` vs `133..141`), while Aiur v3 carries
+/// `lowering ∈ {1, 2, 3}` at offset `19`, `log_blowup ∈ {1..=4}` at `20..22`,
+/// and `key_policy ∈ {0, 1}` at offset `134`.
+pub fn is_aiur_wide_envelope(bytes: &[u8]) -> bool {
+  if envelope_version(bytes) != Ok(AIUR_WIDE_ENVELOPE_VERSION) {
+    return false;
+  }
+  let aiur_exact = bytes.get(135..143).is_some_and(|len_bytes| {
+    (1..=3).contains(&bytes[19])
+      && bytes[134] <= 1
+      && len_bytes.try_into().ok().is_some_and(|arr: [u8; 8]| {
+        u64::from_le_bytes(arr) == (bytes.len() - 143) as u64
+      })
+  });
+  if aiur_exact {
+    return true;
+  }
+  let plonkish_exact = bytes.get(133..141).is_some_and(|len_bytes| {
+    len_bytes.try_into().ok().is_some_and(|arr: [u8; 8]| {
+      u64::from_le_bytes(arr) == (bytes.len() - 141) as u64
+    })
+  });
+  if plonkish_exact {
+    return false;
+  }
+  // Fallback for tampered/truncated v3 envelopes: check Aiur v3 structural markers.
+  bytes.len() >= 143
+    && (1..=3).contains(&bytes[19])
+    && (1..=4).contains(&u16::from_le_bytes([bytes[20], bytes[21]]))
+    && bytes[134] <= 1
 }
 
 /// Independently derive the canonical shrinker verifying-key pin committing to

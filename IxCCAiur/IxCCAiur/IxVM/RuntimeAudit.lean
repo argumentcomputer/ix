@@ -1,4 +1,5 @@
 import IxCCAiur.IxVM.Entry
+import IxCCAiur.IxVM.PureVerify
 import IxCCAiur.Driver
 import IxCK.Kernel.Audit.Runtime
 
@@ -102,10 +103,10 @@ def standaloneEntryRoots : Array Lean.Name :=
   #[``IxCCAiur.IxVM.Entry.verifyContains, ``IxCCAiur.IxVM.Entry.verifyReveal]
 
 /-- Compiled `IxVM` verifier roots invoking the certified `IxCK` kernel
-(`verifyClaimRulings`). Extend this array when a pure parameter-taking
-`IxVM.verify` entrypoint is added alongside `Entry.verifyClaim`. -/
+(`verifyClaimRulings`): both the IO-intrinsic `Entry.verifyClaim` and the pure
+parameter-taking `IxCCAiur.IxVM.verify` entrypoint. -/
 def kernelEntryRoots : Array Lean.Name :=
-  #[``IxCCAiur.IxVM.Entry.verifyClaim]
+  #[``IxCCAiur.IxVM.Entry.verifyClaim, ``IxCCAiur.IxVM.verify]
 
 /-- Typed compiler-driver roots audited under `lowerTypedRulings`. Extend this
 array when a top-level verified key-derivation `build` entry is added. -/
@@ -116,7 +117,52 @@ def compilerDriverRoots : Array Lean.Name :=
 def allAuditedRoots : Array Lean.Name :=
   standaloneEntryRoots ++ kernelEntryRoots ++ compilerDriverRoots
 
+/-- Placeholder hash and circuit-IO stubs that MUST NEVER appear in the
+transitive dependency closure of pure `IxCCAiur.IxVM.verify` (`H11`/`C3-3`). -/
+def forbiddenPureVerifyConstants : Array Lean.Name :=
+  #[``IxCCAiur.IxVM.Wire.blake3Hash,
+    ``IxCCAiur.IxVM.Wire.blake3HashWords,
+    ``IxCCAiur.IxVM.Wire.ioReadClaim,
+    ``IxCCAiur.IxVM.Wire.ioReadChannel,
+    ``IxCCAiur.IxVM.Wire.ioReadTag,
+    ``IxCCAiur.IxVM.Wire.ioReadStream,
+    ``IxCCAiur.IxVM.Wire.ioReadChannelWords,
+    ``IxCCAiur.IxVM.Wire.ioReadChannelWords9,
+    ``IxCCAiur.IxVM.Wire.ioReadTagWords,
+    ``IxCCAiur.IxVM.Wire.ioReadTagWords9,
+    ``IxCCAiur.IxVM.Wire.ioReadAuthClaim,
+    ``IxCCAiur.IxVM.Wire.ioReadAuthChannel,
+    ``IxCCAiur.IxVM.Wire.ioReadAuthChannel9,
+    ``IxCCAiur.IxVM.ClaimVerify.hashLeaf33Circuit,
+    ``IxCCAiur.IxVM.ClaimVerify.hashNode65Circuit,
+    ``IxCCAiur.IxVM.ClaimVerify.hashProjSmallCircuit,
+    ``IxCCAiur.IxVM.ClaimVerify.mutMemberProjAddrCircuit,
+    ``IxCCAiur.IxVM.ClaimVerify.mutCtorProjAddrCircuit,
+    ``IxCCAiur.IxVM.ClaimVerify.collectStandaloneRecsCircuit]
+
 end IxCCAiur.IxVM.RuntimeAudit
+
+/-! ## Pure Verifier Reachability Guard (`H11` / `C3-3`)
+
+Compile-time proof that `IxCCAiur.IxVM.verify` reaches pure `blake3PureWords`
+and has ZERO transitive references to placeholder `Wire.blake3Hash`,
+`Wire.blake3HashWords`, circuit `Wire.ioRead*` stubs, or `*Circuit` hash helpers. -/
+
+run_cmd do
+  let env ← Lean.getEnv
+  let st ← match Ix.Kernel.Audit.collect env ``IxCCAiur.IxVM.verify with
+    | .ok st => pure st
+    | .error e => Lean.throwError m!"{e}"
+  unless st.visited.contains ``IxCCAiur.IxVM.blake3PureWords do
+    Lean.throwError "sanity check failed: IxCCAiur.IxVM.verify does not reach blake3PureWords"
+  let mut leaked : Array Lean.Name := #[]
+  for forbidden in IxCCAiur.IxVM.RuntimeAudit.forbiddenPureVerifyConstants do
+    unless env.contains forbidden do
+      Lean.throwError m!"forbidden list contains unknown constant: {forbidden}"
+    if st.visited.contains forbidden then
+      leaked := leaked.push forbidden
+  unless leaked.isEmpty do
+    Lean.throwError m!"placeholder/circuit constants reached from IxCCAiur.IxVM.verify: {leaked}"
 
 /-! ## Axiom Boundary Guards
 
@@ -125,7 +171,7 @@ audited root depends on no axiom beyond `[propext, Classical.choice,
 Quot.sound]`. -/
 
 #guard_module_axioms IxCCAiur.IxVM.Wire IxCCAiur.IxVM.IxonWire
-  IxCCAiur.IxVM.ClaimVerify IxCCAiur.IxVM.Entry
+  IxCCAiur.IxVM.ClaimVerify IxCCAiur.IxVM.PureVerify IxCCAiur.IxVM.Entry
 
 run_cmd do
   let env ← Lean.getEnv

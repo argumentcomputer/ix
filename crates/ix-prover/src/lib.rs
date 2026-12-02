@@ -4,10 +4,12 @@
 //! operations: single-claim proving, verification, key identity, execution
 //! checks and proof inspection, on the program and system handles of
 //! [`system`]. The `ix` CLI links it through FFI.
+pub mod aggr_compare;
 pub mod aggregate;
 pub mod codegen;
 mod executor;
 pub mod fft_compare;
+pub mod fixed_ixvm_key;
 pub mod lazy_assumed;
 mod output;
 pub mod protocol;
@@ -41,9 +43,8 @@ pub fn load_program(path: &std::path::Path) -> Result<system::Program, String> {
   let program = system::Program::new(program, trace, digest)?;
   let guess_channels =
     aiur::library::ixcc::collect_guess_channels(program.checked())?;
-  let is_ixvm =
-    program.first_entry().ok() == Some(request::IXVM_ENTRY)
-      || !guess_channels.is_empty();
+  let is_ixvm = program.first_entry().ok() == Some(request::IXVM_ENTRY)
+    || !guess_channels.is_empty();
   if is_ixvm
     && let Ok(pin) = std::env::var("IX_AIUR_PIN")
     && !pin.is_empty()

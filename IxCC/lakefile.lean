@@ -78,12 +78,12 @@ grounding library's build. -/
 lean_lib IxCCCorrect where
   roots := #[`IxCCCorrect]
 
-/- The proof-producing translator: the relation between Lean values and SrcEval
-values, the lemmas that evaluate SrcEval one rule at a time, and the metaprogram
-that proves, per Lean constant, that the checked source program's image of it
-computes it. Imports the source evaluator; nothing in the production library
-imports it. `translate-dump` is its data tool: the checked source program of a
-closure as census tables and as Lean terms. -/
+/- The proof-producing translator (docs/certification-design.md, CD3): the relation between Lean
+values and SrcEval values, the lemmas that evaluate SrcEval one rule at a time, and the
+metaprogram that proves, per Lean constant, that the checked source program's image of it
+computes it. Imports the source evaluator and, in its generated theorem modules, the kernel's
+definitions; nothing in the production library imports it. `translate-dump` is its data tool:
+the checked source program of a closure as census tables and as Lean terms. -/
 lean_lib IxCCTranslate where
   roots := #[`IxCCTranslate]
 

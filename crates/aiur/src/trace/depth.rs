@@ -292,7 +292,11 @@ impl<W: Word> DepthPlan<W> {
   /// Columns of circuit `chip` referenced by any `Gap` slot's `enable` or
   /// `args` polynomials, or `None` when `chip` has no `Gap` slots.
   #[cfg(feature = "stark")]
-  pub(super) fn gap_columns(&self, chip: usize, width: usize) -> Option<Vec<bool>> {
+  pub(super) fn gap_columns(
+    &self,
+    chip: usize,
+    width: usize,
+  ) -> Option<Vec<bool>> {
     let fill = &self.fills[chip];
     let mut has_gap = false;
     let mut needed = vec![false; width];

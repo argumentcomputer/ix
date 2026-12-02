@@ -4,7 +4,7 @@ use ix_proof_compression::{
     compress_gl::{Capacity, Wrapper},
     kzg::VerifyingKey,
   },
-  kzg::setup::SetupConfig,
+  pipeline::SetupConfig,
 };
 use multi_stark::{
   batch::ShardInput,

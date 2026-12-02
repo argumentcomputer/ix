@@ -141,7 +141,11 @@ pub(crate) struct QueryTableTemplate {
 }
 
 impl QueryTableTemplate {
-  pub(crate) fn new(input_width: usize, narrow: &[bool], packable: bool) -> Self {
+  pub(crate) fn new(
+    input_width: usize,
+    narrow: &[bool],
+    packable: bool,
+  ) -> Self {
     let stride = narrow.len();
     let columns = if packable {
       Columns::new(narrow)

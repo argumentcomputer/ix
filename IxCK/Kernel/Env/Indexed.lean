@@ -120,38 +120,116 @@ def slotAdvanceRev? (final : FinalTrie md) (limit : Nat) (addedHeadFirst : List 
 
 /-! ## First-order `(final, limit)` environment helpers -/
 
-/-- Indexed twin of `Expr.constsResolve` (pure structural recursion, explicit 10 constructors). -/
-def constsResolveIdx (final : FinalTrie md) (limit : Nat) : Expr md → Bool
-  | .bvar _ => true
-  | .sort _ => true
+/-- Maximum installation slot required by `.lit (.natVal _)` in `final`
+(1-argument function of `final` only, memoized once per shard). -/
+def maxNatLitSlotFinal (final : FinalTrie md) : Option Nat :=
+  match final.find? natName with
+  | none => none
+  | some p0 =>
+    match final.find? natZeroName with
+    | none => none
+    | some p1 =>
+      let m1 := if Nat.ble p0.1 p1.1 then p1.1 else p0.1
+      match final.find? natSuccName with
+      | none => none
+      | some p2 => some (if Nat.ble m1 p2.1 then p2.1 else m1)
+
+/-- Maximum installation slot required by `.lit (.strVal _)` in `final`
+(1-argument function of `final` only, memoized once per shard). -/
+def maxStrLitSlotFinal (final : FinalTrie md) : Option Nat :=
+  match maxNatLitSlotFinal final with
+  | none => none
+  | some m0 =>
+    match final.find? stringName with
+    | none => none
+    | some p1 =>
+      let m1 := if Nat.ble m0 p1.1 then p1.1 else m0
+      match final.find? stringOfListName with
+      | none => none
+      | some p2 =>
+        let m2 := if Nat.ble m1 p2.1 then p2.1 else m1
+        match final.find? listName with
+        | none => none
+        | some p3 =>
+          let m3 := if Nat.ble m2 p3.1 then p3.1 else m2
+          match final.find? listNilName with
+          | none => none
+          | some p4 =>
+            let m4 := if Nat.ble m3 p4.1 then p4.1 else m3
+            match final.find? listConsName with
+            | none => none
+            | some p5 =>
+              let m5 := if Nat.ble m4 p5.1 then p5.1 else m4
+              match final.find? charName with
+              | none => none
+              | some p6 =>
+                let m6 := if Nat.ble m5 p6.1 then p6.1 else m5
+                match final.find? charOfNatName with
+                | none => none
+                | some p7 => some (if Nat.ble m6 p7.1 then p7.1 else m6)
+
+/-- Limit-free maximum constant installation slot in `e` under `final`
+(pure structural recursion, explicit 10 constructors). Because `limit` is absent
+from the recursive signature, subexpressions memoize across all declarations in
+a shard under the single immutable `FinalTrie` pointer. -/
+def maxConstSlotFinal (final : FinalTrie md) : Expr md → Option Nat
+  | .bvar _ => some 0
+  | .sort _ => some 0
   | .lit l =>
     match l with
-    | .natVal _ =>
-      (indexedFind? final limit natName).isSome &&
-        (indexedFind? final limit natZeroName).isSome &&
-        (indexedFind? final limit natSuccName).isSome
-    | .strVal _ =>
-      (indexedFind? final limit natName).isSome &&
-        (indexedFind? final limit natZeroName).isSome &&
-        (indexedFind? final limit natSuccName).isSome &&
-        (indexedFind? final limit stringName).isSome &&
-        (indexedFind? final limit stringOfListName).isSome &&
-        (indexedFind? final limit listName).isSome &&
-        (indexedFind? final limit listNilName).isSome &&
-        (indexedFind? final limit listConsName).isSome &&
-        (indexedFind? final limit charName).isSome &&
-        (indexedFind? final limit charOfNatName).isSome
-  | .const n _ => (indexedFind? final limit n).isSome
-  | .fvar _ ty => constsResolveIdx final limit ty
-  | .app f a => constsResolveIdx final limit f && constsResolveIdx final limit a
-  | .lam ty body _ => constsResolveIdx final limit ty && constsResolveIdx final limit body
-  | .forallE ty body _ => constsResolveIdx final limit ty && constsResolveIdx final limit body
+    | .natVal _ => maxNatLitSlotFinal final
+    | .strVal _ => maxStrLitSlotFinal final
+  | .const n _ =>
+    match final.find? n with
+    | none => none
+    | some p => some p.1
+  | .fvar _ ty => maxConstSlotFinal final ty
+  | .app f a =>
+    match maxConstSlotFinal final f with
+    | none => none
+    | some mf =>
+      match maxConstSlotFinal final a with
+      | none => none
+      | some ma => some (if Nat.ble mf ma then ma else mf)
+  | .lam ty body _ =>
+    match maxConstSlotFinal final ty with
+    | none => none
+    | some mt =>
+      match maxConstSlotFinal final body with
+      | none => none
+      | some mb => some (if Nat.ble mt mb then mb else mt)
+  | .forallE ty body _ =>
+    match maxConstSlotFinal final ty with
+    | none => none
+    | some mt =>
+      match maxConstSlotFinal final body with
+      | none => none
+      | some mb => some (if Nat.ble mt mb then mb else mt)
   | .letE ty val body _ =>
-    constsResolveIdx final limit ty &&
-      constsResolveIdx final limit val &&
-      constsResolveIdx final limit body
+    match maxConstSlotFinal final ty with
+    | none => none
+    | some mt =>
+      match maxConstSlotFinal final val with
+      | none => none
+      | some mv =>
+        let m1 := if Nat.ble mt mv then mv else mt
+        match maxConstSlotFinal final body with
+        | none => none
+        | some mb => some (if Nat.ble m1 mb then mb else m1)
   | .proj s _ e =>
-    (indexedFind? final limit s).isSome && constsResolveIdx final limit e
+    match final.find? s with
+    | none => none
+    | some ps =>
+      match maxConstSlotFinal final e with
+      | none => none
+      | some me => some (if Nat.ble ps.1 me then me else ps.1)
+
+/-- Indexed twin of `Expr.constsResolve`, backed by limit-free
+`maxConstSlotFinal` checked once against `limit`. -/
+def constsResolveIdx (final : FinalTrie md) (limit : Nat) (e : Expr md) : Bool :=
+  match maxConstSlotFinal final e with
+  | some m => Nat.ble m limit
+  | none => false
 
 /-- Indexed twin of `natLitSupported` (zero `Expr.decEq` / `Key.decEq`). -/
 def natLitSupportedIdx (final : FinalTrie md) (limit : Nat) : Bool :=

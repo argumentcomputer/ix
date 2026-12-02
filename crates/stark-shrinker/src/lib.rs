@@ -1,28 +1,28 @@
-//! Endpoint 1: native `Fp^3` STARK shrinkers supporting transparent
-//! `--stark-128` (Protocol `v6`) and hiding `--stark-128-zk` (Protocol
-//! `v6-zk`). Both wrap a valid Protocol `v6` inner proof (such as an `IXAGGR2`
-//! aggregate root) in an outer STARK proof produced by executing a
-//! Lean-compiled Aiur recursive verifier.
+//! Endpoint 1: Native `Fp^3` STARK Shrinker supporting both transparent
+//! `--stark-128` (Protocol `v6`) and hiding `--stark-128-zk` (Protocol `v6-zk`).
 //!
-//! - `IXSTARK6\0` v1 ([`StarkShrinker`]): one standalone outer proof of
-//!   `MultiStark::verify_multi_stark_proof` under binary-FRI parameters
-//!   ([`DEFAULT_PARAMS`] or [`COMPACT_PARAMS`]); its standalone
-//!   (non-segmented) ROM carries no cleartext `MEMSEG` count.
-//! - `IXSTARK6\0` v3 ([`AiurStarkShrinker`], [`aiur_shrinker`]): a 1- or 2-hop
-//!   pipeline whose outer proof uses [`OuterFriParams`] (8-ary FRI folding).
+//! Wraps a valid Protocol `v6` (`Fp^3`) inner proof (such as an `IXAGGR2`
+//! aggregate root) in one outer standalone `Fp^3` STARK proof of
+//! `MultiStark::verify_multi_stark_proof` using high-blowup / lower-query
+//! 128-bit parameters (`DEFAULT_PARAMS = (lb=3, q=78, qpow=20)`, 133.49b
+//! finite-`m` Johnson soundness, or `COMPACT_PARAMS = (lb=4, q=66, qpow=20)`,
+//! 149.03b finite-`m` Johnson soundness).
 //!
-//! Common properties:
 //! - Zero trusted setup (transparent).
 //! - Hash-based (BLAKE3 `derive_key`, 32-byte digests: ~128-bit classical,
 //!   ~85-bit quantum collision resistance) + `Fp^3` FRI.
 //! - Fail-closed Protocol `v6` / `Fp^3` / `FriBatching::Tensor` enforcement;
 //!   `v5` and `Fp^2` are retired and rejected.
+//! - Standalone (non-segmented) ROM eliminates cleartext `MEMSEG` count leakage
+//!   in `--stark-128-zk` proofs.
 
 pub mod aiur_shrinker;
 pub mod breakdown;
+pub mod circuit_merge;
 pub mod compact_codec;
 pub mod envelope;
 pub mod params;
+pub mod plonkish;
 
 use aiur::{
   artifact::Package,
@@ -60,9 +60,25 @@ pub use aiur_shrinker::{
 pub use envelope::{
   AIUR_WIDE_ENVELOPE_VERSION, AiurLowering, COMPACT_PARAMS,
   COMPRESS_WRAP_ENTRYPOINT, DEFAULT_PARAMS, ENVELOPE_MAGIC, HEADER_LEN,
-  envelope_version, is_shrunk,
+  envelope_version, is_aiur_wide_envelope, is_shrunk,
 };
-pub use params::{OUTER_SHAPE_LIMITS, OuterFriParams};
+pub use multi_stark::cache::CacheMode;
+pub use plonkish::{
+  CircuitStatistics, EP1_CACHE_DIR_ENV, EP1_CACHE_MODE_ENV, HopStatistics,
+  MAX_PLONKISH_HOPS, OUTER_SHAPE_LIMITS, OuterFriParams,
+  PLONKISH_BLAKE3_AIR_ENVELOPE_VERSION, PLONKISH_ENVELOPE_VERSION,
+  PLONKISH_HEADER_LEN, PlonkishCircuitVerifier, PlonkishEnvelope,
+  PlonkishHeader, PlonkishOptions, PlonkishShrinkOutput, PlonkishVerifyReport,
+  decode_single_claim_bytes, derive_circuit_hop_statistics_with_cache,
+  derive_circuit_hop_statistics_with_cache_mode,
+  derive_fixed_root_hop_statistics,
+  derive_fixed_root_hop_statistics_with_cache,
+  derive_fixed_root_hop_statistics_with_cache_mode, hash_publics,
+  peek_plonkish_header, prove_plonkish_circuit, shrink_fixed_root,
+  shrink_fixed_root_1hop, shrink_fixed_root_with_cache,
+  shrink_fixed_root_with_cache_mode, shrink_single_batch_1hop,
+  shrink_single_batch_2hop,
+};
 
 /// Convert a 32-byte BLAKE3 digest into the 8 canonical Goldilocks `u32` limb
 /// field elements expected by `MultiStark::verify_multi_stark_proof`.
@@ -970,8 +986,14 @@ mod tests {
     std::fs::write(&bad_path, b"not a valid aiur package").unwrap();
     let env = dummy_envelope(ShrinkMode::Stark128, DEFAULT_PARAMS);
     assert!(
-      verify_with_package(&bad_path, &[0x11; 32], &env, &[0x22; 32], &[0x33; 32])
-        .is_err()
+      verify_with_package(
+        &bad_path,
+        &[0x11; 32],
+        &env,
+        &[0x22; 32],
+        &[0x33; 32]
+      )
+      .is_err()
     );
     assert!(
       verify_with_package(

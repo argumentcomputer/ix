@@ -74,6 +74,16 @@ list fails just as loudly as one in a bare file.
       mention (`Role.deps`), `installAnchors`, and `Role.inert`, which
       marks them inert.
 
+  IxCK/Kernel/Binding/Spec.lean ofReduceBool, sorryAx, trustCompiler
+      NAMES ONLY: `groupOrder` enumerates all 77 role groups including the
+      inert role constructors `.sorryAx`, `.trustCompiler`, `.ofReduceBool`,
+      and `.ofReduceNat`.
+
+  IxCK/Kernel/Binding/Witness.lean ofReduceBool, sorryAx, trustCompiler
+      NAMES ONLY: synthetic 108-role non-vacuity witness constructing inert
+      `Declaration.axiomDecl` entries for `.role .sorryAx`, `.role .trustCompiler`,
+      `.role .ofReduceBool`, and `.role .ofReduceNat`.
+
   IxCK/Kernel/Basis/Names.lean  sorryAx
       NAME ONLY: `sorryAxName := roleKey .sorryAx` names the `Role.sorryAx`
       key.
@@ -312,6 +322,8 @@ def allow : List (String × List String) := [
   ("IxCK/Kernel/Units.lean", ["csimp"]),
   ("IxCK/Ixon/Codec.lean", ["csimp"]),
   ("IxCK/Kernel/Roles.lean", ["ofReduceBool", "sorryAx", "trustCompiler"]),
+  ("IxCK/Kernel/Binding/Spec.lean", ["ofReduceBool", "sorryAx", "trustCompiler"]),
+  ("IxCK/Kernel/Binding/Witness.lean", ["ofReduceBool", "sorryAx", "trustCompiler"]),
   ("IxCK/Kernel/Basis/Names.lean", ["sorryAx"]),
   ("IxCK/Kernel/Cached/ParsedC.lean", ["trustCompiler"]),
   ("IxCK/Kernel/Cached/Policy.lean", ["sorryAx", "trustCompiler"]),

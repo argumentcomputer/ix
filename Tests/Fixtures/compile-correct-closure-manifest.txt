@@ -1,6 +1,6 @@
 # definitional closure of Ix.Cert.CompileCorrect
 # lean 4.34.1 5045d0056413266e57c625dcd7c365b10e377c52
-# constants 11343
+# constants 11344
 A ad27a2569e31d0aae483b4e082259938d57343de61a37bf2e72b98b7eab89167 Init.Prelude Classical.choice
 C 005d1473302b33a631d1a3b14557fd27244f3acfd6543761ab93653c819f4261 IxCK.Ixon.Types Ixon.ConstantInfo.muts
 C 006bd95cb6939db21755835969782e8a35c0af44b894bf8cc7f06a0506c30c46 IxCK.Kernel.Expr Ix.Kernel.Literal.natVal
@@ -397,6 +397,7 @@ C 5cbdcb3a5bec770176b84ba778fdd81c832b8be601bde09dbde25253e2e2a17e Ix.Sharing.Ex
 C 5d2e15d35555c7f2baf1cb6f6f1291008ce52b1ba51701cdc659f9794ab9e54b IxCK.Kernel.Env Ix.Kernel.ProjEntry.mk
 C 5d516edadbff142955c6a2b2a29b3088f3fd0bf86e71c3adecb186d69410e7e3 IxCK.Kernel.Admission.Bytes Ix.Kernel.Admission.ByteError.mismatch
 C 5d54c585ea8ba988ac57626e105a6e3b73e8a091885a06ac9f878e9a7a5b7437 Ix.Environment Ix.DataValue.ofBool
+C 5d68f90a87d9a6988061e616fb7d4fdce67d2a371d2022efda34a316c547d9ba IxCK.Kernel.Rules.Rel Ix.Kernel.Rules.Infer.proj
 C 5d93c420808bffbb8eb4f2ff61b0e398ef360e8d48e5de83751593ed8d0b2651 IxCK.Kernel.Expr Ix.Kernel.BinderInfo.implicit
 C 5eab26a9ecbfb9629c726ce09489440543588fb6886a7cf6d040f334adddd954 IxCK.Kernel.Rules.Rel Ix.Kernel.Rules.PiRed.ofRed
 C 5ebaa1e81fc8347f19615155a1f7615852cac6a6ef7a3b679a02be43949ee173 Init.Data.Iterators.Basic Std.Iter.mk
@@ -416,7 +417,6 @@ C 61786ad40d6a5ba0738f6e344c752b8d25e90098d39575db0cf38e44473cd277 Std.Data.DHas
 C 61a3f529d56f39154588562b55d4bd4e55994dfae076111d286047d924e52aa2 IxCK.Kernel.Key Ix.Kernel.Role.andIntro
 C 61a4f15ec1947b97e5476e3d0c42b5092d3bcb39edc56b4792239e6920fdd122 Init.Data.Cast NatCast.mk
 C 622ff9333bfcf14237dbe04ba052b0884efbad84eb401adde96dd8f9c8e3511b Init.Data.String.Defs String.Slice.mk
-C 6251f3705c2970a4660c3f3087f0df931ef7623b0158e090c536c40fda085e25 IxCK.Kernel.Rules.Rel Ix.Kernel.Rules.Infer.app
 C 62878ff3af335deaf6845b8e1a9c5d58c19ed05d06abdc03cfd61e86188914bc Init.Core Equivalence.mk
 C 62b5f8409753b16141e7ec1ad36dca99848fdb280a1b0e0e5790cfbec846e7f8 IxCK.Kernel.Env Ix.Kernel.RecRuleFire.inert
 C 62dc6ba7e34bf7544917d0c4d32f0e156f1cb86061601a415ee6c59813646366 IxCK.Kernel.Rules.Rel Ix.Kernel.Rules.Red.natOp
@@ -515,6 +515,7 @@ C 7832359c954b14bfa43c647b37c5dad500a89811a47b741e1b335e49de15c7fe Ix.LeanIngres
 C 7834f54ed4ff97eeeab88b4801da99389dfebcfda4fa6c49c29f1f3327711cae IxCK.Kernel.Expr Ix.Kernel.Expr.sort
 C 7872f1d6b4426d71c006cb492a3b45affff49524d45955851dec4d0948f5c658 Ix.Sharing.Exact.Dictionary Ix.Sharing.Exact.Choice.inline
 C 788e77c1b78ff52ed67729cfa08033755ff510557b7a0e7efafa1145b52444d7 IxCK.Ixon.Types.Kinds Ix.DefKind.opaq
+C 795103194525d687995061db09a324d354e389be8b2320da9af13ba8f6a325e2 IxCK.Kernel.Rules.Rel Ix.Kernel.Rules.Infer.app
 C 79cfd1f1a257069cce7e9b53e1521ce846ee02307b92329d956928ca85bb25e1 Ix.Sharing.Exact.Basic Ix.Sharing.Exact.Resource.costEvals
 C 7a0f9b3438994f474a2f23c0e465324ae3889b0d35200a09fad11bd7a52ce4d4 IxCK.Kernel.Key Ix.Kernel.Role.quotMk
 C 7a264ae66d85ddb445d501d9d95feda8f1cb47ccfc2bcf797d305d3b73995dff IxCK.Kernel.Rules.Rel Ix.Kernel.Rules.Red.strLit
@@ -587,6 +588,7 @@ C 8871ba23f2daafb1dfd892c1e464c5614b0ab9945b855d4b1b4f687db81aabe6 IxCK.Kernel.E
 C 88b09d8a1dc22f6ad42a4f57facd89939c5055e0519797a515b57f8237e64c34 Init.Data.String.Decode ByteArray.utf8DecodeChar?.FirstByte.done
 C 89164adf40e2e5416944e26db9cafacaaf18f39013a9a9e0a7512f6c1a7b51c4 Init.Prelude HAdd.mk
 C 8974d6e5f7e49ab5408f3556be9397cae9e0fc28eb2597120bbd462980e9f1dd IxCK.Kernel.Rules.Rel Ix.Kernel.Rules.Red.rescueK
+C 8988884910b86679321ce2cbf6f3cdf95dd08b17c52e1fff40eaaba9f5ef119d IxCK.Kernel.Rules.Rel Ix.Kernel.Rules.Infer.lamPW
 C 89c771ba1a15c80a474e31d9db00e5c82845422cf7d465a4aaca47e61ecbc78a IxCK.Kernel.Key Ix.Kernel.Role.quot
 C 89ff6f2e782579e5ccd7a0fa095f02b93d0b2abca36b3c6a36155d5439cbc08c IxCK.Kernel.Denotes Ix.Kernel.Denotes.proj_fst
 C 8a03244d4e73eb4c9dc0f508fe802d61caa72d85b6b2ff6806e90406da214874 IxCK.Kernel.Env Ix.Kernel.ConstantInfo.defnInfo
@@ -698,7 +700,6 @@ C a5036c040f798b755632d67d16d05dd2ec1c2245f6420dce271381be8f23ab5c Init.Prelude 
 C a504506e724583eaff763bd593c72901ac3ac3dc8c2316fec824160ff61f36c2 Blake3 Blake3.HasherOps.mk
 C a55e267179c289a0abae7a3537c2bacf6e3afe558b0b01cbb940cc78998d1fae Init.Data.Iterators.Basic Std.Iterator.mk
 C a56152987b3cfbd97e957dbb4b9f64c8ad0df0c0eef6b693d06f270c24503388 IxCK.Kernel.Rules.Rel Ix.Kernel.Rules.Red.projArg
-C a58252933f832b9935ed6ceac2fbebbf50adb5defa570e63be3ae8ae37a86c63 IxCK.Kernel.Rules.Rel Ix.Kernel.Rules.Infer.appSkip
 C a59a77c2d3da65de4760c9a2188a9e83a9bfa8b7e993be2091ffaa1e4529c739 Init.Data.LawfulHashable LawfulHashable.mk
 C a5cd582775e32e0a4be109953e17ef1f6590ddd1af3645ba42cd539d0ed82d93 Init.Prelude HOrElse.mk
 C a637574325a3a2d234df303d80f96743e9d269cbc9466c40fe65b8c5d9ece024 Ix.Environment Ix.Int.ofNat
@@ -1042,7 +1043,6 @@ C ecd79c24f92f17bb1d388ce2d007db01c204ad6ce41fb7b05b6076921ae7f1ec IxCK.Kernel.T
 C ed22bbd3610f2b2176b20f03ac7cc7a8ecb2c08d9585f2c5bc4bb87825ca96a6 IxCK.Kernel.Env Ix.Kernel.CheckMode.verified
 C ed26e1b5e2ab6ec17d02b339fbc78ae386d1c690fd610ea8181fa9993ee59d74 IxCK.Kernel.Model.Annot.EnvModel Ix.Kernel.Model.EnvModel.mk
 C edce51f8ef79bbb01209f0c667071da166061a35a8fcfbeaa1e1fcda0165dc58 Init.WF Acc.intro
-C ee0bc8f984e4dabbd9e025954d40ce74db3012e90eed91365302e4927e7bb814 IxCK.Kernel.Rules.Rel Ix.Kernel.Rules.Infer.proj
 C ee61fe083adde92c5ccd726c9c91cecbe4a1b801304d4796562f93d1e582fddb IxCK.Kernel.Env Ix.Kernel.QuotKind.type
 C eeaf7ca5cdf253e747d054ac49e1f18b8e4e73a006988bdd9a5ad3793c8c0397 IxCK.Kernel.Term.Syntax Ix.Kernel.Term.Term.bgraph
 C eeb931186489c7ad464d0086ab2cc02830b50df052fa34264be7d0279793989e Init.Data.String.Defs _private.Init.Data.String.Defs.0.String.Pos.Raw.IsValid.mk
@@ -1071,6 +1071,7 @@ C f31b90f756c067f24513c344d3f05034db12c3c06401b13531444951ded955b2 Ix.Cert.State
 C f32d6cba17abc0bb8dc1a799383ee0bea787768eae3ce3c8af39af674624b4e3 IxCK.Kernel.Frontend.InModel.Nested Ix.Kernel.Frontend.InModel.Group.mk
 C f37388a11e5e731231405f9d0ecf78026867b2ef7860999bcc6a699eff2379cc IxCK.Kernel.Rules.Rel Ix.Kernel.Rules.DefEqList.nil
 C f3aa416b349800ca8f79fde82ea8a814b437ef3fcde02653533e39cfcf66c4d9 IxCK.Kernel.Key Ix.Kernel.Role.intMul
+C f4132381e6f4f57b046253347d4a90a6f8fd0476147f64c3f62bde0583042f75 IxCK.Kernel.Rules.Rel Ix.Kernel.Rules.Infer.appSkip
 C f46a9fe36bb153db9d7e904ae3674380302f8b5885cda7a58cfed926e51de0d8 Std.Data.DTreeMap.Internal.WF.Defs Std.DTreeMap.Internal.Impl.WF.inter
 C f485205f7c0d7dcaea46295d7204e619d87e636d8568abd05a6a00abd0f22d99 IxCK.Ixon.Types.Modes Ixon.LetMode.borrow
 C f4cea9acca135ac4dbbe83a8b7a8bbdaeb6a54ebee2adeec0f95f360e454a1e3 IxCK.Kernel.Rules.Rel Ix.Kernel.Rules.DefEq.structEta
@@ -9633,7 +9634,6 @@ I b92d97c508dd03e9fc9b89730505512354725dd0713c4723390489f802b45e5f Init.WF WellF
 I b9462eef538da22c0f27b4ad24d639adc6e2b9eb86e6a47921602a073784f750 Std.Data.DHashMap.RawDef Std.DHashMap.Raw
 I b9b644ca55659aef531c56dd09998e0e0e3bbe2d6a08b8d13ae8bde3d53aa3de Ix.Sharing.Exact.ExprCache Ix.Sharing.Exact.ExprCache.Key
 I b9edc3a9b7f285f4f652865619ac4288ff47f3d4c5131c9cf8b6642a84d93722 Init.Prelude Zero
-I b9f0894d5c9ef5aff86cdb5fa427249f37373a993b181b658537d0cee7317e7d IxCK.Kernel.Rules.Rel Ix.Kernel.Rules.Infer
 I ba446fbc15494c9b5d783c9dd7ffdcdb8c7985c402ca7a78db6c4708ec6da097 Ix.Ixon Ixon.ConstantMetaInfo
 I ba75c514719227925b63203d06665e63315b1cf1302f852dfd0697f1df378184 Init.Core Iff
 I bb3676736baf5f829b171886eca4e03af5b70f6ab3e1baa3851fe291b96b0509 Ix.GraphM Ix.GraphState
@@ -9724,6 +9724,7 @@ I e8032d2495b7ce9c423b75ece24331dcebb7b172aebcb5b873a2cac476fbc757 Init.Prelude 
 I e80c4da3436940e627575fddc9d67e4358245f9904d8fd7daa67790a4d43c8aa IxCK.Kernel.Roles Ix.Kernel.SpecKind
 I e88a1613218b3a29906b76defa354584bb09613eedc1f305fd2db973ffa5a416 IxCK.Kernel.Env Ix.Kernel.RecRuleFire
 I e89ce425ced766514dfab06200267908cd7b7a285119fede098e285ef3080498 Init.Core Singleton
+I e938b307dbc49be5492d28764f3ac790f0dd495e94d35fa631bb04230a7c1839 IxCK.Kernel.Rules.Rel Ix.Kernel.Rules.Infer
 I e93b40bf16f9e66090024d24f09df83af7bf425cac253748c53f3981eb232cdb Init.Prelude UInt8
 I e93fb8fcb77eef48b3e69c5a4bb58bf01d1c8f66e45c4d34ded6a3be929bbad7 Ix.Environment Ix.SyntaxPreresolved
 I e9bb58b386046411351d5804283aaf21ed6a31a090d49b5708dc7ddba7c3155f Init.Data.String.Pattern.Basic String.Slice.Pattern.SearchStep

@@ -1237,7 +1237,11 @@ fn active_shard_images_match_host_words_and_proofs() {
         DeviceRecord::upload_sharded(&backend, &plans, &record, 0, &layout)
           .unwrap(),
       );
-      assert_eq!(device.ranges(), whole.ranges(), "{entry} active range counts");
+      assert_eq!(
+        device.ranges(),
+        whole.ranges(),
+        "{entry} active range counts"
+      );
       if layout.shards.len() >= 2 {
         device.reserve_next(1);
         assert_eq!(device.reserved_bytes(), 0);
@@ -1612,9 +1616,7 @@ fn vectorized_device_tiles_and_sharded_proofs_match_host() {
         Retention::Regenerate,
       )
       .unwrap();
-    backend
-      .verify_batch(entry, &args, &record.output, &device_proof)
-      .unwrap();
+    backend.verify_batch(entry, &args, &record.output, &device_proof).unwrap();
     let device_bytes = device_proof.to_bytes().unwrap();
     backend.device_plans = None;
     let host_bytes = backend

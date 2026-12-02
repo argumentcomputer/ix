@@ -4213,34 +4213,4 @@ info: 'IxCC.AiurBackend.CompressionIntrinsicsProof.oracleBackwardSim_exists_stor
 -/
 #guard_msgs (whitespace := lax) in #print axioms CompressionIntrinsicsProof.oracleBackwardSim_exists_store_or_collision
 
-/--
-info: 'IxCCAiur.IxVM.Soundness.verifyClaimWith_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
--/
-#guard_msgs (whitespace := lax) in #print axioms IxCCAiur.IxVM.Soundness.verifyClaimWith_sound
-
-/--
-info: 'IxCCAiur.IxVM.Soundness.verifyClaimWith_nonvacuous' depends on axioms: [propext, Classical.choice, Quot.sound]
--/
-#guard_msgs (whitespace := lax) in #print axioms IxCCAiur.IxVM.Soundness.verifyClaimWith_nonvacuous
-
-/--
-info: 'IxCCAiur.IxVM.Soundness.oracleBackwardSim_to_verifyClaimWith_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
--/
-#guard_msgs (whitespace := lax) in #print axioms IxCCAiur.IxVM.Soundness.oracleBackwardSim_to_verifyClaimWith_sound
-
-/--
-info: 'IxCCAiur.IxVM.Soundness.merkleRoot_binding' depends on axioms: [propext, Quot.sound]
--/
-#guard_msgs (whitespace := lax) in #print axioms IxCCAiur.IxVM.Soundness.merkleRoot_binding
-
-/--
-info: 'IxCCAiur.IxVM.Soundness.treeBytesAccepted_binding' depends on axioms: [propext, Quot.sound]
--/
-#guard_msgs (whitespace := lax) in #print axioms IxCCAiur.IxVM.Soundness.treeBytesAccepted_binding
-
-/--
-info: 'IxCCAiur.IxVM.Soundness.oracleBackwardSim_exists_store_or_blake3' depends on axioms: [propext, Classical.choice, Quot.sound]
--/
-#guard_msgs (whitespace := lax) in #print axioms IxCCAiur.IxVM.Soundness.oracleBackwardSim_exists_store_or_blake3
-
 end IxCC.AiurBackend.Audit

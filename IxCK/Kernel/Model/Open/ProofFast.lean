@@ -277,4 +277,58 @@ theorem DefEq.proofFast_sound {d : Nat} {a b : Expr md} (ha : isProofFast env.fi
     (hb : isProofFast env.find? b = true) : DefEqS M φ d a b :=
   fun _ _ _ hCa hCb _ _ hx hy _ _ => (proofFast_pt ha hCa hx).trans (proofFast_pt hb hCb hy).symm
 
+/-- **A type whose syntactic sort datum evaluates to regime `0` denotes a proposition
+(`∈ˢ univ 0`).** -/
+theorem typeSortPW_mem_univ_zero {bt : Expr md} {pw : PropWhen}
+    (hts : typeSortPW env.find? bt = some pw) {σ : Nat → V} {B : V}
+    (hC : Ctx M φ σ bt) (hB : Den M φ σ bt B) (hgB : Gr M φ σ bt)
+    (h0 : regime φ pw = 0) : B ∈ˢ univ 0 := by
+  have hholds : pw.holds φ = true := by
+    cases hh : pw.holds φ with
+    | true => rfl
+    | false => simp [regime, hh] at h0
+  rcases typeSortPW_some_inv env.find? hts with
+    ⟨_, _, _, rfl, rfl⟩ | rfl | ⟨I, us', ciI, u, hfnT, hfI, -, -, hpeel, rfl⟩ |
+    ⟨idy, tyy, u, hfnT, hpeel, rfl⟩
+  · -- a `∀` read in regime `0`
+    cases hB with
+    | pi _ _ _ =>
+      rw [h0, univ_zero]
+      exact piR_zero_mem_univZero
+  · -- a sort's datum is `.never`, which never holds
+    rw [PropWhen.holds_never] at hholds
+    exact nomatch hholds
+  · -- a stored type former's instance
+    have hsp := eq_mkAppN_of_getAppFn hfnT
+    have hT' : Den M φ σ (Expr.mkAppN (.const I us') bt.getAppArgs) B := by
+      rw [← hsp]; exact hB
+    have hgT' : Gr M φ σ (Expr.mkAppN (.const I us') bt.getAppArgs) := by
+      rw [← hsp]; exact hgB
+    obtain ⟨F, vs, hF, hvs, rfl⟩ := Den.mkAppN_inv hT'
+    have hok := spineOk_of_graded hgT' hF hvs
+    obtain rfl : F = M.cval I (Level.substFn φ ciI.toConstantVal.levelParams us') := by
+      cases hF with
+      | const hf' _ => rw [hfI] at hf'; cases hf'; rfl
+    rw [Level.holds_substPW] at hholds
+    rw [hvs.length_eq] at hpeel
+    exact typeFormer_spine_univ_zero hfI hpeel (eval_eq_zero_of_holds hholds) hok
+  · -- a type headed by a free variable: the context gives its type
+    have hl' : (idy, tyy) ∈ bt.fvarLeaves :=
+      fvarLeaves_of_getAppFn hfnT (by simp [Expr.fvarLeaves])
+    obtain ⟨⟨_, hTy, hyTy⟩, -⟩ : (∃ T, Den M φ σ tyy T ∧ σ idy ∈ˢ T) ∧ Gr M φ σ tyy :=
+      hC _ hl'
+    have hsp := Expr.mkAppN_getApp bt
+    rw [hfnT] at hsp
+    have hT' : Den M φ σ (Expr.mkAppN (.fvar idy tyy) bt.getAppArgs) B := by
+      rw [hsp]; exact hB
+    have hgT' : Gr M φ σ (Expr.mkAppN (.fvar idy tyy) bt.getAppArgs) := by
+      rw [hsp]; exact hgB
+    obtain ⟨_, vs, hF, hvs, rfl⟩ := Den.mkAppN_inv hT'
+    have hok := spineOk_of_graded hgT' hF hvs
+    cases hF
+    rw [hvs.length_eq] at hpeel
+    have huniv := peel_spine_mem_univ vs hpeel hTy hyTy hok
+    rw [eval_eq_zero_of_holds hholds] at huniv
+    exact huniv
+
 end Ix.Kernel.Open

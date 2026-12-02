@@ -520,7 +520,7 @@ private theorem coreFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t) :
       inferIO := fun d e => by
         unfold inferIOFinal inferIOFast inferIOFastP
         cases e <;> simp only [hff, hnat, hstr, hfp, hasFvarFO, bvarBoundFO, fvarBoundFO,
-          Bool.not_not, ih.inferIO, ih.whnf, ih.inferIOAppSpine,
+          Bool.not_not, typeSortPWFinal_at0 hz, ih.inferIO, ih.whnf, ih.inferIOAppSpine,
           ih.inferIOForallTele, ih.inferIOLamTele] <;> close_at0
       structUnitCert := fun d a b => by
         unfold structUnitCertFinal structUnitCertFast structUnitCertFastP
@@ -584,7 +584,7 @@ private theorem coreFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t) :
         close_at0
       inferIOLamTele := fun baseDepth k e fvsRev => by
         unfold inferIOLamTeleFinal inferIOLamTeleFast inferIOLamTeleFastP
-        simp only [ih.inferIOLamTele, ih.inferIO, ih.whnf]
+        simp only [typeSortPWFinal_at0 hz, ih.inferIOLamTele, ih.inferIO, ih.whnf]
         close_at0
       defeqTele := fun d isForall a b fvsRev => by
         unfold defeqTeleFinal defeqTeleFast defeqTeleFastP
@@ -621,7 +621,7 @@ private theorem inferFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t) :
     { infer := fun d e => by
         unfold inferFinal inferFast inferFastP
         cases e <;> simp only [hff, hnat, hstr, hfp, hasFvarFO, bvarBoundFO, fvarBoundFO,
-          Bool.not_not, ih.infer, ih.inferAppSpine,
+          Bool.not_not, typeSortPWFinal_at0 hz, ih.infer, ih.inferAppSpine,
           ih.inferForallTele, ih.inferLamTele, hc.whnf, hc.defeq, hc.inferIO] <;> close_at0
       inferAppSpine := fun d fnTy subsRev args => by
         unfold inferAppSpineFinal inferAppSpineFast inferAppSpineFastP
@@ -633,7 +633,7 @@ private theorem inferFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t) :
         close_at0
       inferLamTele := fun baseDepth k e fvsRev => by
         unfold inferLamTeleFinal inferLamTeleFast inferLamTeleFastP
-        simp only [ih.infer, hc.whnf, ih.inferLamTele, hc.inferIO]
+        simp only [typeSortPWFinal_at0 hz, ih.infer, hc.whnf, ih.inferLamTele, hc.inferIO]
         close_at0 }
 
 theorem whnfFinal_at0 {t : FinalTrie md} (hz : AllZeroSlots t) (fuel d : Nat) (e : Expr md) :
@@ -4799,26 +4799,36 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
                   · (rw [if_neg hpw] <;> try rw [if_neg hpw]); exact ⟨rfl, fun _ h => nomatch h⟩
                 | none =>
                   try dsimp only
-                  obtain ⟨hbttEq, hbttRes⟩ := ih.inferIO (d + 1) bt hbtRes
-                  rw [hbttEq]
-                  cases hbtt : inferIOFastP ctx.prim fuel (mkTrieOfEnv env) 0 (d + 1) bt with
-                  | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
-                  | ok btt =>
+                  rw [typeSortPWFinal_eq hfa hbtRes, typeSortPWIdx_eq hag]
+                  cases typeSortPW env.find? bt with
+                  | some pw =>
                     try dsimp only
-                    obtain ⟨hwbEq, _⟩ := ih.whnf (d + 1) btt (hbttRes btt (hbttEq.trans hbtt))
-                    rw [hwbEq]
-                    cases hwb : whnfFastP ctx.prim fuel (mkTrieOfEnv env) 0 (d + 1) btt with
+                    by_cases hpw : pwEqFO pw mb.pw = true
+                    · (rw [if_pos hpw] <;> try rw [if_pos hpw])
+                      exact ⟨rfl, fun out h => by obtain rfl := SilentM.ok.inj h; exact hresF⟩
+                    · (rw [if_neg hpw] <;> try rw [if_neg hpw]); exact ⟨rfl, fun _ h => nomatch h⟩
+                  | none =>
+                    try dsimp only
+                    obtain ⟨hbttEq, hbttRes⟩ := ih.inferIO (d + 1) bt hbtRes
+                    rw [hbttEq]
+                    cases hbtt : inferIOFastP ctx.prim fuel (mkTrieOfEnv env) 0 (d + 1) bt with
                     | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
-                    | ok wb =>
+                    | ok btt =>
                       try dsimp only
-                      cases exprAsSort? wb with
-                      | none => exact ⟨rfl, fun _ h => nomatch h⟩
-                      | some vb =>
+                      obtain ⟨hwbEq, _⟩ := ih.whnf (d + 1) btt (hbttRes btt (hbttEq.trans hbtt))
+                      rw [hwbEq]
+                      cases hwb : whnfFastP ctx.prim fuel (mkTrieOfEnv env) 0 (d + 1) btt with
+                      | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
+                      | ok wb =>
                         try dsimp only
-                        by_cases hpw : pwEqFO (Level.zeronessOf vb) mb.pw = true
-                        · (rw [if_pos hpw] <;> try rw [if_pos hpw])
-                          exact ⟨rfl, fun out h => by obtain rfl := SilentM.ok.inj h; exact hresF⟩
-                        · (rw [if_neg hpw] <;> try rw [if_neg hpw]); exact ⟨rfl, fun _ h => nomatch h⟩
+                        cases exprAsSort? wb with
+                        | none => exact ⟨rfl, fun _ h => nomatch h⟩
+                        | some vb =>
+                          try dsimp only
+                          by_cases hpw : pwEqFO (Level.zeronessOf vb) mb.pw = true
+                          · (rw [if_pos hpw] <;> try rw [if_pos hpw])
+                            exact ⟨rfl, fun out h => by obtain rfl := SilentM.ok.inj h; exact hresF⟩
+                          · (rw [if_neg hpw] <;> try rw [if_neg hpw]); exact ⟨rfl, fun _ h => nomatch h⟩
         | proj sn i sub =>
           try dsimp only
           by_cases hreb : Nat.blt (clampDepthFO d (.proj sn i sub)) d = true
@@ -5208,7 +5218,7 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
               cases hm : matchStringOfListFO b with
               | some x =>
                 try dsimp only
-                have hscL : (strLitToConstructorListFO (md := md) s.toList).constsResolve env = true := by
+                have hscL : (strLitToConstructorListNatFO (md := md) s).constsResolve env = true := by
                   simp only [strLitToConstructorFO, Expr.constsResolve, Bool.and_eq_true] at hsc
                   exact hsc.2
                 have hx : x.constsResolve env = true := by
@@ -5243,7 +5253,7 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
               cases hm : matchStringOfListFO a with
               | some x =>
                 try dsimp only
-                have hscL : (strLitToConstructorListFO (md := md) s.toList).constsResolve env = true := by
+                have hscL : (strLitToConstructorListNatFO (md := md) s).constsResolve env = true := by
                   simp only [strLitToConstructorFO, Expr.constsResolve, Bool.and_eq_true] at hsc
                   exact hsc.2
                 have hx : x.constsResolve env = true := by
@@ -5870,29 +5880,42 @@ private theorem coreFinal_sim {env : Env md} {ctx : FinalEnv md}
             | ok bt =>
               try dsimp only
               have hbtR := hbtRes bt (hbtEq.trans hbt)
-              obtain ⟨hbttEq, hbttRes⟩ := ih.inferIO (baseDepth + k + 1) bt hbtR
-              rw [hbttEq]
-              cases hbtt : inferIOFastP ctx.prim fuel (mkTrieOfEnv env) 0 (baseDepth + k + 1) bt with
-              | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
-              | ok btt =>
+              rw [typeSortPWFinal_eq hfa hbtR, typeSortPWIdx_eq hag]
+              cases typeSortPW env.find? bt with
+              | some pw =>
                 try dsimp only
-                obtain ⟨hwbEq, _⟩ := ih.whnf (baseDepth + k + 1) btt (hbttRes btt (hbttEq.trans hbtt))
-                rw [hwbEq]
-                cases whnfFastP ctx.prim fuel (mkTrieOfEnv env) 0 (baseDepth + k + 1) btt with
+                by_cases hpw : pwEqFO pw mb.pw = true
+                · (rw [if_pos hpw] <;> try rw [if_pos hpw])
+                  refine ⟨by close_at0, fun out hout => ?_⟩
+                  obtain rfl := SilentM.ok.inj hout
+                  simp only [Expr.constsResolve, Bool.and_eq_true, abstractRangeFO_eq]
+                  exact ⟨he.1, constsResolve_abstractRange baseDepth (k + 1) bt 0 hbtR⟩
+                · (rw [if_neg hpw] <;> try rw [if_neg hpw]); exact ⟨rfl, fun _ h => nomatch h⟩
+              | none =>
+                try dsimp only
+                obtain ⟨hbttEq, hbttRes⟩ := ih.inferIO (baseDepth + k + 1) bt hbtR
+                rw [hbttEq]
+                cases hbtt : inferIOFastP ctx.prim fuel (mkTrieOfEnv env) 0 (baseDepth + k + 1) bt with
                 | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
-                | ok wb =>
+                | ok btt =>
                   try dsimp only
-                  cases exprAsSort? wb with
-                  | none => exact ⟨rfl, fun _ h => nomatch h⟩
-                  | some vb =>
+                  obtain ⟨hwbEq, _⟩ := ih.whnf (baseDepth + k + 1) btt (hbttRes btt (hbttEq.trans hbtt))
+                  rw [hwbEq]
+                  cases whnfFastP ctx.prim fuel (mkTrieOfEnv env) 0 (baseDepth + k + 1) btt with
+                  | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
+                  | ok wb =>
                     try dsimp only
-                    by_cases hpw : pwEqFO (Level.zeronessOf vb) mb.pw = true
-                    · (rw [if_pos hpw] <;> try rw [if_pos hpw])
-                      refine ⟨by close_at0, fun out hout => ?_⟩
-                      obtain rfl := SilentM.ok.inj hout
-                      simp only [Expr.constsResolve, Bool.and_eq_true, abstractRangeFO_eq]
-                      exact ⟨he.1, constsResolve_abstractRange baseDepth (k + 1) bt 0 hbtR⟩
-                    · (rw [if_neg hpw] <;> try rw [if_neg hpw]); exact ⟨rfl, fun _ h => nomatch h⟩
+                    cases exprAsSort? wb with
+                    | none => exact ⟨rfl, fun _ h => nomatch h⟩
+                    | some vb =>
+                      try dsimp only
+                      by_cases hpw : pwEqFO (Level.zeronessOf vb) mb.pw = true
+                      · (rw [if_pos hpw] <;> try rw [if_pos hpw])
+                        refine ⟨by close_at0, fun out hout => ?_⟩
+                        obtain rfl := SilentM.ok.inj hout
+                        simp only [Expr.constsResolve, Bool.and_eq_true, abstractRangeFO_eq]
+                        exact ⟨he.1, constsResolve_abstractRange baseDepth (k + 1) bt 0 hbtR⟩
+                      · (rw [if_neg hpw] <;> try rw [if_neg hpw]); exact ⟨rfl, fun _ h => nomatch h⟩
         | bvar _ | fvar _ _ | sort _ | const _ _ | app _ _ | forallE _ _ _ | letE _ _ _ _
         | lit _ | proj _ _ _ => dsimp only [exprAsLam?]; exact ⟨rfl, fun _ h => nomatch h⟩
       defeqTele := fun d isForall a b fvsRev ha hb hsubsC hsubs => by
@@ -6204,26 +6227,36 @@ private theorem inferFinal_sim {env : Env md} {ctx : FinalEnv md}
                         · (rw [if_neg hpw] <;> try rw [if_neg hpw]); exact ⟨rfl, fun _ h => nomatch h⟩
                       | none =>
                         try dsimp only
-                        obtain ⟨hbttEq, hbttRes⟩ := hc.inferIO (d + 1) bt hbtRes
-                        rw [hbttEq]
-                        cases hbtt : inferIOFastP ctx.prim fuel (mkTrieOfEnv env) 0 (d + 1) bt with
-                        | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
-                        | ok btt =>
+                        rw [typeSortPWFinal_eq hfa hbtRes, typeSortPWIdx_eq hag]
+                        cases typeSortPW env.find? bt with
+                        | some pw =>
                           try dsimp only
-                          obtain ⟨hwbEq, _⟩ := hc.whnf (d + 1) btt (hbttRes btt (hbttEq.trans hbtt))
-                          rw [hwbEq]
-                          cases whnfFastP ctx.prim fuel (mkTrieOfEnv env) 0 (d + 1) btt with
+                          by_cases hpw : pwEqFO pw mb.pw = true
+                          · (rw [if_pos hpw] <;> try rw [if_pos hpw])
+                            exact ⟨rfl, fun out h => by obtain rfl := SilentM.ok.inj h; exact hresF⟩
+                          · (rw [if_neg hpw] <;> try rw [if_neg hpw]); exact ⟨rfl, fun _ h => nomatch h⟩
+                        | none =>
+                          try dsimp only
+                          obtain ⟨hbttEq, hbttRes⟩ := hc.inferIO (d + 1) bt hbtRes
+                          rw [hbttEq]
+                          cases hbtt : inferIOFastP ctx.prim fuel (mkTrieOfEnv env) 0 (d + 1) bt with
                           | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
-                          | ok wb =>
+                          | ok btt =>
                             try dsimp only
-                            cases exprAsSort? wb with
-                            | none => exact ⟨rfl, fun _ h => nomatch h⟩
-                            | some vb =>
+                            obtain ⟨hwbEq, _⟩ := hc.whnf (d + 1) btt (hbttRes btt (hbttEq.trans hbtt))
+                            rw [hwbEq]
+                            cases whnfFastP ctx.prim fuel (mkTrieOfEnv env) 0 (d + 1) btt with
+                            | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
+                            | ok wb =>
                               try dsimp only
-                              by_cases hpw : pwEqFO (Level.zeronessOf vb) mb.pw = true
-                              · (rw [if_pos hpw] <;> try rw [if_pos hpw])
-                                exact ⟨rfl, fun out h => by obtain rfl := SilentM.ok.inj h; exact hresF⟩
-                              · (rw [if_neg hpw] <;> try rw [if_neg hpw]); exact ⟨rfl, fun _ h => nomatch h⟩
+                              cases exprAsSort? wb with
+                              | none => exact ⟨rfl, fun _ h => nomatch h⟩
+                              | some vb =>
+                                try dsimp only
+                                by_cases hpw : pwEqFO (Level.zeronessOf vb) mb.pw = true
+                                · (rw [if_pos hpw] <;> try rw [if_pos hpw])
+                                  exact ⟨rfl, fun out h => by obtain rfl := SilentM.ok.inj h; exact hresF⟩
+                                · (rw [if_neg hpw] <;> try rw [if_neg hpw]); exact ⟨rfl, fun _ h => nomatch h⟩
         | proj sn i sub =>
           try dsimp only
           by_cases hreb : Nat.blt (clampDepthFO d (.proj sn i sub)) d = true
@@ -6462,29 +6495,42 @@ private theorem inferFinal_sim {env : Env md} {ctx : FinalEnv md}
                   | ok bt =>
                     try dsimp only
                     have hbtR := hbtRes bt (hbtEq.trans hbt)
-                    obtain ⟨hbttEq, hbttRes⟩ := hc.inferIO (baseDepth + k + 1) bt hbtR
-                    rw [hbttEq]
-                    cases hbtt : inferIOFastP ctx.prim fuel (mkTrieOfEnv env) 0 (baseDepth + k + 1) bt with
-                    | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
-                    | ok btt =>
+                    rw [typeSortPWFinal_eq hfa hbtR, typeSortPWIdx_eq hag]
+                    cases typeSortPW env.find? bt with
+                    | some pw =>
                       try dsimp only
-                      obtain ⟨hwbEq, _⟩ := hc.whnf (baseDepth + k + 1) btt (hbttRes btt (hbttEq.trans hbtt))
-                      rw [hwbEq]
-                      cases whnfFastP ctx.prim fuel (mkTrieOfEnv env) 0 (baseDepth + k + 1) btt with
+                      by_cases hpw : pwEqFO pw mb.pw = true
+                      · (rw [if_pos hpw] <;> try rw [if_pos hpw])
+                        refine ⟨by close_at0, fun out hout => ?_⟩
+                        obtain rfl := SilentM.ok.inj hout
+                        simp only [Expr.constsResolve, Bool.and_eq_true, abstractRangeFO_eq]
+                        exact ⟨he.1, constsResolve_abstractRange baseDepth (k + 1) bt 0 hbtR⟩
+                      · (rw [if_neg hpw] <;> try rw [if_neg hpw]); exact ⟨rfl, fun _ h => nomatch h⟩
+                    | none =>
+                      try dsimp only
+                      obtain ⟨hbttEq, hbttRes⟩ := hc.inferIO (baseDepth + k + 1) bt hbtR
+                      rw [hbttEq]
+                      cases hbtt : inferIOFastP ctx.prim fuel (mkTrieOfEnv env) 0 (baseDepth + k + 1) bt with
                       | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
-                      | ok wb =>
+                      | ok btt =>
                         try dsimp only
-                        cases exprAsSort? wb with
-                        | none => exact ⟨rfl, fun _ h => nomatch h⟩
-                        | some vb =>
+                        obtain ⟨hwbEq, _⟩ := hc.whnf (baseDepth + k + 1) btt (hbttRes btt (hbttEq.trans hbtt))
+                        rw [hwbEq]
+                        cases whnfFastP ctx.prim fuel (mkTrieOfEnv env) 0 (baseDepth + k + 1) btt with
+                        | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
+                        | ok wb =>
                           try dsimp only
-                          by_cases hpw : pwEqFO (Level.zeronessOf vb) mb.pw = true
-                          · (rw [if_pos hpw] <;> try rw [if_pos hpw])
-                            refine ⟨by close_at0, fun out hout => ?_⟩
-                            obtain rfl := SilentM.ok.inj hout
-                            simp only [Expr.constsResolve, Bool.and_eq_true, abstractRangeFO_eq]
-                            exact ⟨he.1, constsResolve_abstractRange baseDepth (k + 1) bt 0 hbtR⟩
-                          · (rw [if_neg hpw] <;> try rw [if_neg hpw]); exact ⟨rfl, fun _ h => nomatch h⟩
+                          cases exprAsSort? wb with
+                          | none => exact ⟨rfl, fun _ h => nomatch h⟩
+                          | some vb =>
+                            try dsimp only
+                            by_cases hpw : pwEqFO (Level.zeronessOf vb) mb.pw = true
+                            · (rw [if_pos hpw] <;> try rw [if_pos hpw])
+                              refine ⟨by close_at0, fun out hout => ?_⟩
+                              obtain rfl := SilentM.ok.inj hout
+                              simp only [Expr.constsResolve, Bool.and_eq_true, abstractRangeFO_eq]
+                              exact ⟨he.1, constsResolve_abstractRange baseDepth (k + 1) bt 0 hbtR⟩
+                            · (rw [if_neg hpw] <;> try rw [if_neg hpw]); exact ⟨rfl, fun _ h => nomatch h⟩
         | bvar _ | fvar _ _ | sort _ | const _ _ | app _ _ | forallE _ _ _ | letE _ _ _ _
         | lit _ | proj _ _ _ => dsimp only [exprAsLam?]; exact ⟨rfl, fun _ h => nomatch h⟩ }
 
@@ -6796,72 +6842,79 @@ private theorem annotateFinal_sim {env : Env md} {ctx : FinalEnv md}
                       | false => exact ⟨rfl, fun _ h => nomatch h⟩
                       | true =>
                         try dsimp only
-                        have hbvR : (instantiate1FO b v 0).constsResolve env = true := by
-                          rw [instantiate1FO_eq]; exact Expr.constsResolve_instantiate1_gen he.1.2 0 he.2
+                        have hbvR : (instantiate1FO b v' 0).constsResolve env = true := by
+                          rw [instantiate1FO_eq]; exact Expr.constsResolve_instantiate1_gen hv'R 0 he.2
                         exact annotateFinal_sim hfa hwf hrc hnop fuel pre d _ hbvR
     | proj sn i pe =>
       try dsimp only
-      by_cases hreb : Nat.blt (clampDepthFO d (.proj sn i pe)) d = true
-      · simp only [hreb, ↓reduceIte]
-        obtain ⟨haEq, haRes⟩ := annotateFinal_sim hfa hwf hrc hnop fuel pre
-          (clampDepthFO d (.proj sn i pe)) (.proj sn i pe) he
-        rw [haEq]
-        refine ⟨by close_at0, fun e' h => ?_⟩
-        cases ha : annotateFastP ctx.prim fuel (mkTrieOfEnv env) 0 pre
-            (clampDepthFO d (.proj sn i pe)) (.proj sn i pe) with
-        | error _ => (try simp only [ha] at h); exact nomatch h
-        | ok o =>
-          try dsimp only
-          try simp only [ha] at h
-          split at h
-          · obtain rfl := SilentM.ok.inj h; exact haRes o (haEq.trans ha)
-          · exact nomatch h
-      · simp only [hreb, Bool.false_eq_true, ↓reduceIte]
-        simp only [Expr.constsResolve, Bool.and_eq_true] at he
-        obtain ⟨hpeEq, hpeRes⟩ := annotateFinal_sim hfa hwf hrc hnop fuel pre d pe he.2
-        rw [hpeEq]
-        cases hpe' : annotateFastP ctx.prim fuel (mkTrieOfEnv env) 0 pre d pe with
-        | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
-        | ok pe' =>
-          try dsimp only
-          have hpe'R := hpeRes pe' (hpeEq.trans hpe')
-          obtain ⟨hiEq, hiRes⟩ := hc.inferIO d pe' hpe'R
-          rw [hiEq]
-          cases hi' : inferIOFastP ctx.prim fuel (mkTrieOfEnv env) 0 d pe' with
-          | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
-          | ok tpe =>
+      by_cases hsk : (pre && !(exprMetaFO (.proj sn i pe)).hasLet &&
+          Nat.beq (exprMetaFO (.proj sn i pe)).bvarBound 0 &&
+          Nat.ble (exprMetaFO (.proj sn i pe)).fvarBound d) = true
+      · simp only [hsk, ↓reduceIte]
+        exact ⟨trivial, fun e' h => by obtain rfl := SilentM.ok.inj h; exact he⟩
+      · simp only [hsk, Bool.false_eq_true, ↓reduceIte]
+        try dsimp only
+        by_cases hreb : Nat.blt (clampDepthWithFO d (exprMetaFO (.proj sn i pe)).fvarBound (.proj sn i pe)) d = true
+        · simp only [hreb, ↓reduceIte]
+          obtain ⟨haEq, haRes⟩ := annotateFinal_sim hfa hwf hrc hnop fuel pre
+            (clampDepthWithFO d (exprMetaFO (.proj sn i pe)).fvarBound (.proj sn i pe)) (.proj sn i pe) he
+          rw [haEq]
+          refine ⟨by close_at0, fun e' h => ?_⟩
+          cases ha : annotateFastP ctx.prim fuel (mkTrieOfEnv env) 0 pre
+              (clampDepthWithFO d (exprMetaFO (.proj sn i pe)).fvarBound (.proj sn i pe)) (.proj sn i pe) with
+          | error _ => (try simp only [ha] at h); exact nomatch h
+          | ok o =>
             try dsimp only
-            obtain ⟨hwEq, hwRes⟩ := hc.whnf d tpe (hiRes tpe (hiEq.trans hi'))
-            rw [hwEq]
-            cases hw : whnfFastP ctx.prim fuel (mkTrieOfEnv env) 0 d tpe with
+            try simp only [ha] at h
+            split at h
+            · obtain rfl := SilentM.ok.inj h; exact haRes o (haEq.trans ha)
+            · exact nomatch h
+        · simp only [hreb, Bool.false_eq_true, ↓reduceIte]
+          simp only [Expr.constsResolve, Bool.and_eq_true] at he
+          obtain ⟨hpeEq, hpeRes⟩ := annotateFinal_sim hfa hwf hrc hnop fuel pre d pe he.2
+          rw [hpeEq]
+          cases hpe' : annotateFastP ctx.prim fuel (mkTrieOfEnv env) 0 pre d pe with
+          | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
+          | ok pe' =>
+            try dsimp only
+            have hpe'R := hpeRes pe' (hpeEq.trans hpe')
+            obtain ⟨hiEq, hiRes⟩ := hc.inferIO d pe' hpe'R
+            rw [hiEq]
+            cases hi' : inferIOFastP ctx.prim fuel (mkTrieOfEnv env) 0 d pe' with
             | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
-            | ok te =>
+            | ok tpe =>
               try dsimp only
-              have hteRes := hwRes te (hwEq.trans hw)
-              have hsp := collectAppSpineAcc_eq te []
-              have hfnRes : (collectAppSpineAcc te []).fn.constsResolve env = true := by
-                rw [hsp.1]; exact constsResolve_getAppFn hteRes
-              try dsimp only
-              cases hfn : (collectAppSpineAcc te []).fn with
-              | const T us =>
+              obtain ⟨hwEq, hwRes⟩ := hc.whnf d tpe (hiRes tpe (hiEq.trans hi'))
+              rw [hwEq]
+              cases hw : whnfFastP ctx.prim fuel (mkTrieOfEnv env) 0 d tpe with
+              | error _ => exact ⟨rfl, fun _ h => nomatch h⟩
+              | ok te =>
                 try dsimp only
-                rw [hfn] at hfnRes
-                dsimp only [exprAsConst?]
-                rw [hfa.findProj hfnRes, EnvAgree.findProj?_eq hag]
-                cases env.findProj? T i with
-                | none => exact ⟨rfl, fun _ h => nomatch h⟩
-                | some entry =>
+                have hteRes := hwRes te (hwEq.trans hw)
+                have hsp := collectAppSpineAcc_eq te []
+                have hfnRes : (collectAppSpineAcc te []).fn.constsResolve env = true := by
+                  rw [hsp.1]; exact constsResolve_getAppFn hteRes
+                try dsimp only
+                cases hfn : (collectAppSpineAcc te []).fn with
+                | const T us =>
                   try dsimp only
-                  by_cases hcond : (keyEqFO T sn &&
-                      Nat.beq (collectAppSpineAcc te []).args.length entry.numParams) = true
-                  · (rw [if_pos hcond] <;> try rw [if_pos hcond])
-                    refine ⟨by close_at0, fun e' h => ?_⟩
-                    obtain rfl := SilentM.ok.inj h
-                    simp only [Expr.constsResolve, Bool.and_eq_true]
-                    exact ⟨hfnRes, hpe'R⟩
-                  · (rw [if_neg hcond] <;> try rw [if_neg hcond]); exact ⟨rfl, fun _ h => nomatch h⟩
-              | bvar _ | fvar _ _ | sort _ | app _ _ | lam _ _ _ | forallE _ _ _ | letE _ _ _ _
-              | lit _ | proj _ _ _ => dsimp only [exprAsConst?]; exact ⟨rfl, fun _ h => nomatch h⟩
+                  rw [hfn] at hfnRes
+                  dsimp only [exprAsConst?]
+                  rw [hfa.findProj hfnRes, EnvAgree.findProj?_eq hag]
+                  cases env.findProj? T i with
+                  | none => exact ⟨rfl, fun _ h => nomatch h⟩
+                  | some entry =>
+                    try dsimp only
+                    by_cases hcond : (keyEqFO T sn &&
+                        Nat.beq (collectAppSpineAcc te []).args.length entry.numParams) = true
+                    · (rw [if_pos hcond] <;> try rw [if_pos hcond])
+                      refine ⟨by close_at0, fun e' h => ?_⟩
+                      obtain rfl := SilentM.ok.inj h
+                      simp only [Expr.constsResolve, Bool.and_eq_true]
+                      exact ⟨hfnRes, hpe'R⟩
+                    · (rw [if_neg hcond] <;> try rw [if_neg hcond]); exact ⟨rfl, fun _ h => nomatch h⟩
+                | bvar _ | fvar _ _ | sort _ | app _ _ | lam _ _ _ | forallE _ _ _ | letE _ _ _ _
+                | lit _ | proj _ _ _ => dsimp only [exprAsConst?]; exact ⟨rfl, fun _ h => nomatch h⟩
 
 /-! ## Part 3: Direct soundness corollaries into `Ix.Kernel.Rules` -/
 

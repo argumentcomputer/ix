@@ -174,6 +174,8 @@ theorem infer_sound (hse : StoredEnv env) {φ : LevelParam → Nat} :
     Infer.lam_sound (fun hg => infer_sound hse (hs hg)) (infer_sound hse hbt)
       (fun _ _ _ hbody => by subst hbody; exact Infer.lam_shape hbt)
       hchain (fun hn => infer_sound hse (hbtt hn)) (fun hn => red_sound hse (hv hn)) hz
+  | _, _, _, _, .lamPW hs _ hbt _ hts =>
+    Infer.lamPW_sound (fun hg => infer_sound hse (hs hg)) (infer_sound hse hbt) hts
   | _, _, _, _, .app htf hw hta hd =>
     Infer.app_sound (infer_sound hse htf) (red_sound hse hw) (infer_sound hse hta)
       (defeq_sound hse hd)

@@ -453,27 +453,170 @@ section Helpers
 
 variable {final : FinalTrie md} {limit : Nat} {env : Env md}
 
+private theorem natBle_max_eq_and (a b limit : Nat) :
+    Nat.ble (if Nat.ble a b then b else a) limit = (Nat.ble a limit && Nat.ble b limit) := by
+  rw [Bool.eq_iff_iff, Bool.and_eq_true]
+  by_cases hab : Nat.ble a b = true
+  · rw [if_pos hab]
+    have hle : a ≤ b := Nat.le_of_ble_eq_true hab
+    exact ⟨fun h => ⟨Nat.ble_eq_true_of_le (Nat.le_trans hle (Nat.le_of_ble_eq_true h)), h⟩,
+      fun h => h.2⟩
+  · rw [if_neg hab]
+    have hgt : b < a := by
+      cases h : Nat.ble a b with
+      | true => exact absurd h hab
+      | false =>
+        have hnot : ¬ a ≤ b := fun hle => by rw [Nat.ble_eq_true_of_le hle] at h; exact nomatch h
+        omega
+    exact ⟨fun h => ⟨h, Nat.ble_eq_true_of_le (Nat.le_trans (Nat.le_of_lt hgt) (Nat.le_of_ble_eq_true h))⟩,
+      fun h => h.1⟩
+
+private theorem optBle_find? (hag : EnvAgree final limit env) (k : Key md) :
+    (match final.find? k with | some p => Nat.ble p.1 limit | none => false) =
+      (env.find? k).isSome := by
+  rw [← hag k]
+  unfold indexedFind?
+  cases final.find? k with
+  | none => rfl
+  | some p =>
+    dsimp only
+    by_cases hle : p.1 ≤ limit
+    · rw [if_pos hle, Nat.ble_eq_true_of_le hle, Option.isSome_some]
+    · rw [if_neg hle, Option.isSome_none]
+      cases hb : Nat.ble p.1 limit with
+      | false => rfl
+      | true => exact absurd (Nat.le_of_ble_eq_true hb) hle
+
+private theorem maxNatLitSlotFinal_ble (hag : EnvAgree final limit env) :
+    (match maxNatLitSlotFinal final with | some m => Nat.ble m limit | none => false) =
+      ((env.find? natName).isSome &&
+       (env.find? natZeroName).isSome &&
+       (env.find? natSuccName).isSome) := by
+  unfold maxNatLitSlotFinal
+  rw [← optBle_find? hag natName, ← optBle_find? hag natZeroName, ← optBle_find? hag natSuccName]
+  cases final.find? natName with
+  | none => rfl
+  | some p0 =>
+    cases final.find? natZeroName with
+    | none => simp only [Bool.and_false, Bool.false_and]
+    | some p1 =>
+      cases final.find? natSuccName with
+      | none => simp only [Bool.and_false]
+      | some p2 =>
+        dsimp only
+        rw [natBle_max_eq_and, natBle_max_eq_and]
+
+private theorem maxStrLitSlotFinal_ble (hag : EnvAgree final limit env) :
+    (match maxStrLitSlotFinal final with | some m => Nat.ble m limit | none => false) =
+      ((env.find? natName).isSome &&
+       (env.find? natZeroName).isSome &&
+       (env.find? natSuccName).isSome &&
+       (env.find? stringName).isSome &&
+       (env.find? stringOfListName).isSome &&
+       (env.find? listName).isSome &&
+       (env.find? listNilName).isSome &&
+       (env.find? listConsName).isSome &&
+       (env.find? charName).isSome &&
+       (env.find? charOfNatName).isSome) := by
+  unfold maxStrLitSlotFinal
+  rw [← maxNatLitSlotFinal_ble hag, ← optBle_find? hag stringName,
+    ← optBle_find? hag stringOfListName, ← optBle_find? hag listName,
+    ← optBle_find? hag listNilName, ← optBle_find? hag listConsName,
+    ← optBle_find? hag charName, ← optBle_find? hag charOfNatName]
+  cases maxNatLitSlotFinal final with
+  | none => rfl
+  | some m0 =>
+    cases final.find? stringName with
+    | none => simp only [Bool.and_false, Bool.false_and]
+    | some p1 =>
+      cases final.find? stringOfListName with
+      | none => simp only [Bool.and_false, Bool.false_and]
+      | some p2 =>
+        cases final.find? listName with
+        | none => simp only [Bool.and_false, Bool.false_and]
+        | some p3 =>
+          cases final.find? listNilName with
+          | none => simp only [Bool.and_false, Bool.false_and]
+          | some p4 =>
+            cases final.find? listConsName with
+            | none => simp only [Bool.and_false, Bool.false_and]
+            | some p5 =>
+              cases final.find? charName with
+              | none => simp only [Bool.and_false, Bool.false_and]
+              | some p6 =>
+                cases final.find? charOfNatName with
+                | none => simp only [Bool.and_false]
+                | some p7 =>
+                  dsimp only
+                  repeat rw [natBle_max_eq_and]
+
 theorem constsResolveIdx_eq (hag : EnvAgree final limit env) :
     ∀ e : Expr md, constsResolveIdx final limit e = e.constsResolve env
-  | .bvar _ | .sort _ => rfl
-  | .lit (.natVal _) => by simp only [constsResolveIdx, Expr.constsResolve, hag]
-  | .lit (.strVal _) => by simp only [constsResolveIdx, Expr.constsResolve, hag]
-  | .const n _ => by simp only [constsResolveIdx, Expr.constsResolve, hag]
+  | .bvar _ | .sort _ => Nat.ble_eq_true_of_le (Nat.zero_le limit)
+  | .lit (.natVal _) => maxNatLitSlotFinal_ble hag
+  | .lit (.strVal _) => maxStrLitSlotFinal_ble hag
+  | .const n _ => by
+    unfold constsResolveIdx maxConstSlotFinal Expr.constsResolve
+    have h := optBle_find? hag n
+    cases hf : final.find? n with
+    | none => rw [hf] at h; exact h
+    | some p => rw [hf] at h; exact h
   | .fvar _ ty => constsResolveIdx_eq hag ty
   | .app f a => by
-    simp only [constsResolveIdx, Expr.constsResolve,
-      constsResolveIdx_eq hag f, constsResolveIdx_eq hag a]
+    unfold constsResolveIdx maxConstSlotFinal Expr.constsResolve
+    rw [← constsResolveIdx_eq hag f, ← constsResolveIdx_eq hag a]
+    unfold constsResolveIdx
+    cases maxConstSlotFinal final f with
+    | none => rfl
+    | some mf =>
+      cases maxConstSlotFinal final a with
+      | none => simp only [Bool.and_false]
+      | some ma => exact natBle_max_eq_and mf ma limit
   | .lam ty b _ => by
-    simp only [constsResolveIdx, Expr.constsResolve,
-      constsResolveIdx_eq hag ty, constsResolveIdx_eq hag b]
+    unfold constsResolveIdx maxConstSlotFinal Expr.constsResolve
+    rw [← constsResolveIdx_eq hag ty, ← constsResolveIdx_eq hag b]
+    unfold constsResolveIdx
+    cases maxConstSlotFinal final ty with
+    | none => rfl
+    | some mt =>
+      cases maxConstSlotFinal final b with
+      | none => simp only [Bool.and_false]
+      | some mb => exact natBle_max_eq_and mt mb limit
   | .forallE ty b _ => by
-    simp only [constsResolveIdx, Expr.constsResolve,
-      constsResolveIdx_eq hag ty, constsResolveIdx_eq hag b]
+    unfold constsResolveIdx maxConstSlotFinal Expr.constsResolve
+    rw [← constsResolveIdx_eq hag ty, ← constsResolveIdx_eq hag b]
+    unfold constsResolveIdx
+    cases maxConstSlotFinal final ty with
+    | none => rfl
+    | some mt =>
+      cases maxConstSlotFinal final b with
+      | none => simp only [Bool.and_false]
+      | some mb => exact natBle_max_eq_and mt mb limit
   | .letE ty v b _ => by
-    simp only [constsResolveIdx, Expr.constsResolve,
-      constsResolveIdx_eq hag ty, constsResolveIdx_eq hag v, constsResolveIdx_eq hag b]
+    unfold constsResolveIdx maxConstSlotFinal Expr.constsResolve
+    rw [← constsResolveIdx_eq hag ty, ← constsResolveIdx_eq hag v, ← constsResolveIdx_eq hag b]
+    unfold constsResolveIdx
+    cases maxConstSlotFinal final ty with
+    | none => rfl
+    | some mt =>
+      cases maxConstSlotFinal final v with
+      | none => simp only [Bool.and_false, Bool.false_and]
+      | some mv =>
+        cases maxConstSlotFinal final b with
+        | none => simp only [Bool.and_false]
+        | some mb =>
+          dsimp only
+          rw [natBle_max_eq_and, natBle_max_eq_and]
   | .proj s _ e => by
-    simp only [constsResolveIdx, Expr.constsResolve, hag, constsResolveIdx_eq hag e]
+    unfold constsResolveIdx maxConstSlotFinal Expr.constsResolve
+    rw [← optBle_find? hag s, ← constsResolveIdx_eq hag e]
+    unfold constsResolveIdx
+    cases final.find? s with
+    | none => rfl
+    | some ps =>
+      cases maxConstSlotFinal final e with
+      | none => simp only [Bool.and_false]
+      | some me => exact natBle_max_eq_and ps.1 me limit
 
 theorem natLitSupportedIdx_eq (hag : EnvAgree final limit env) :
     natLitSupportedIdx final limit = natLitSupported env := by

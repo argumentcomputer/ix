@@ -27,14 +27,14 @@ use lean_ffi::object::{
 };
 use records::{
   LeanAggregateConfig, LeanCatalogConfig, LeanJobOptions, LeanLaneConfig,
-  LeanLaneResult, LeanProtocolParameters,
+  LeanLaneResult, LeanNormalizeConfig, LeanProtocolParameters,
 };
 
 struct FormalEnvironment(Arc<Environment>);
 struct FormalRequest(Request);
 struct FormalRegistry(Registry);
 struct FormalProgram(Program);
-struct FormalSystem(System);
+pub(crate) struct FormalSystem(pub(crate) System);
 
 static ENVIRONMENT_CLASS: LazyLock<ExternalClass> =
   LazyLock::new(ExternalClass::register_with_drop::<FormalEnvironment>);
@@ -211,6 +211,25 @@ extern "C" fn rs_formal_program_identity(
   program: Borrowed<'_, FormalProgram>,
 ) -> LeanIOResult<LeanOwned> {
   io(|| Ok(LeanByteArray::from_bytes(program.get().0.identity())))
+}
+
+/// `Ix.FormalProver.Program.fixedIxvmKey : @& Program → IO (Option ByteArray)`:
+/// the 32-byte BLAKE3 digest of the fixed `kind = 0` IxVM verifying key baked
+/// into `program` (`MultiStark.FixedIxvmKey`), or `none` for dynamic-VK
+/// aggregation and other programs.
+#[unsafe(no_mangle)]
+extern "C" fn rs_formal_program_fixed_ixvm_key(
+  program: Borrowed<'_, FormalProgram>,
+) -> LeanIOResult<LeanOwned> {
+  io(|| {
+    Ok(records::some_or_none(
+      program
+        .get()
+        .0
+        .fixed_ixvm_key()
+        .map(|info| LeanByteArray::from_bytes(&info.vk_digest)),
+    ))
+  })
 }
 
 /// `Ix.FormalProver.Program.executor : @& Program → IO (String × String × Bool)`:
@@ -496,5 +515,159 @@ extern "C" fn rs_formal_aggregate_catalog(
       &aggr.get().0,
     )?;
     Ok(records::lean_address(&root))
+  })
+}
+
+/// `Ix.FormalProver.normalizeRoot : (ixvm aggr : @& System) →
+/// @& NormalizeConfig → (layout claim proof : @& ByteArray) → IO ByteArray`:
+/// the raw proof of one more wrap of the aggregate root `proof` of `claim`,
+/// proved at the heights of the fixed layout `layout` (`.ixl` bytes).
+#[unsafe(no_mangle)]
+extern "C" fn rs_formal_normalize_root(
+  ixvm: Borrowed<'_, FormalSystem>,
+  aggr: Borrowed<'_, FormalSystem>,
+  config: LeanNormalizeConfig<LeanBorrowed<'_>>,
+  layout: LeanByteArray<LeanBorrowed<'_>>,
+  claim: LeanByteArray<LeanBorrowed<'_>>,
+  proof: LeanByteArray<LeanBorrowed<'_>>,
+) -> LeanIOResult<LeanOwned> {
+  io(|| {
+    let _purge = crate::ScopedPurgeDelay::new(100);
+    let config = records::normalize_config(config)?;
+    let layout =
+      ix_proof_compression::pipeline::FixedRoot::from_bytes(layout.as_bytes())
+        .map_err(|e| e.to_string())?;
+    let normalized = ix_prover::aggregate::normalize_root(
+      &config,
+      &ixvm.get().0,
+      &aggr.get().0,
+      layout.log_heights(),
+      claim.as_bytes(),
+      proof.as_bytes(),
+    )?;
+    Ok(LeanByteArray::from_bytes(&normalized))
+  })
+}
+
+/// `Ix.FormalProver.normalizeRootAllowed : (aggr : @& System) →
+/// (allowed : @& ByteArray) → @& NormalizeConfig →
+/// (layout claim proof : @& ByteArray) → IO ByteArray`: like
+/// [`rs_formal_normalize_root`], taking the 80-byte `allowed` identity blob
+/// directly without loading or preparing `IxVM`.
+#[unsafe(no_mangle)]
+extern "C" fn rs_formal_normalize_root_allowed(
+  aggr: Borrowed<'_, FormalSystem>,
+  allowed: LeanByteArray<LeanBorrowed<'_>>,
+  config: LeanNormalizeConfig<LeanBorrowed<'_>>,
+  layout: LeanByteArray<LeanBorrowed<'_>>,
+  claim: LeanByteArray<LeanBorrowed<'_>>,
+  proof: LeanByteArray<LeanBorrowed<'_>>,
+) -> LeanIOResult<LeanOwned> {
+  io(|| {
+    let _purge = crate::ScopedPurgeDelay::new(100);
+    let config = records::normalize_config(config)?;
+    let layout =
+      ix_proof_compression::pipeline::FixedRoot::from_bytes(layout.as_bytes())
+        .map_err(|e| e.to_string())?;
+    let normalized = ix_prover::aggregate::normalize_root_with_allowed(
+      &config,
+      &aggr.get().0,
+      allowed.as_bytes(),
+      layout.log_heights(),
+      claim.as_bytes(),
+      proof.as_bytes(),
+    )?;
+    Ok(LeanByteArray::from_bytes(&normalized))
+  })
+}
+
+/// `Ix.FormalProver.normalizeRootCompact : (ixvm aggr : @& System) →
+/// @& NormalizeConfig → (layout claim proof : @& ByteArray) →
+/// IO (ByteArray × ByteArray)`: like [`rs_formal_normalize_root`], proving the
+/// single-shard wrap under the active compact 8-ary FRI profile
+/// (`IX_COMPACT_ROOT_LB`, default `lb=2, q=108, qpow=28, mla=3,
+/// lfp=min(8, min_log - 1)`) and returning `(compact_vk, raw_proof)`.
+#[unsafe(no_mangle)]
+extern "C" fn rs_formal_normalize_root_compact(
+  ixvm: Borrowed<'_, FormalSystem>,
+  aggr: Borrowed<'_, FormalSystem>,
+  config: LeanNormalizeConfig<LeanBorrowed<'_>>,
+  layout: LeanByteArray<LeanBorrowed<'_>>,
+  claim: LeanByteArray<LeanBorrowed<'_>>,
+  proof: LeanByteArray<LeanBorrowed<'_>>,
+) -> LeanIOResult<LeanOwned> {
+  io(|| {
+    let _purge = crate::ScopedPurgeDelay::new(100);
+    let config = records::normalize_config(config)?;
+    let layout =
+      ix_proof_compression::pipeline::FixedRoot::from_bytes(layout.as_bytes())
+        .map_err(|e| e.to_string())?;
+    let normalized = ix_prover::aggregate::normalize_root_compact(
+      &config,
+      &ixvm.get().0,
+      &aggr.get().0,
+      layout.log_heights(),
+      claim.as_bytes(),
+      proof.as_bytes(),
+    )?;
+    Ok(LeanProd::new(
+      LeanByteArray::from_bytes(&normalized.verifying_key),
+      LeanByteArray::from_bytes(&normalized.proof),
+    ))
+  })
+}
+
+/// `Ix.FormalProver.normalizeRootCompactAllowed : (aggr : @& System) →
+/// (allowed : @& ByteArray) → @& NormalizeConfig →
+/// (layout claim proof : @& ByteArray) → IO (ByteArray × ByteArray)`: like
+/// [`rs_formal_normalize_root_compact`], taking the 80-byte `allowed` identity
+/// blob directly without loading or preparing `IxVM`.
+#[unsafe(no_mangle)]
+extern "C" fn rs_formal_normalize_root_compact_allowed(
+  aggr: Borrowed<'_, FormalSystem>,
+  allowed: LeanByteArray<LeanBorrowed<'_>>,
+  config: LeanNormalizeConfig<LeanBorrowed<'_>>,
+  layout: LeanByteArray<LeanBorrowed<'_>>,
+  claim: LeanByteArray<LeanBorrowed<'_>>,
+  proof: LeanByteArray<LeanBorrowed<'_>>,
+) -> LeanIOResult<LeanOwned> {
+  io(|| {
+    let _purge = crate::ScopedPurgeDelay::new(100);
+    let config = records::normalize_config(config)?;
+    let layout =
+      ix_proof_compression::pipeline::FixedRoot::from_bytes(layout.as_bytes())
+        .map_err(|e| e.to_string())?;
+    let normalized = ix_prover::aggregate::normalize_root_compact_with_allowed(
+      &config,
+      &aggr.get().0,
+      allowed.as_bytes(),
+      layout.log_heights(),
+      claim.as_bytes(),
+      proof.as_bytes(),
+    )?;
+    Ok(LeanProd::new(
+      LeanByteArray::from_bytes(&normalized.verifying_key),
+      LeanByteArray::from_bytes(&normalized.proof),
+    ))
+  })
+}
+
+/// `Ix.FormalProver.compactRootVk : @& System → @& ByteArray → IO ByteArray`:
+/// derive the trusted compact 8-ary normalized-root verifying key bytes for
+/// `aggr` and `layout` on CPU without any proof or CUDA context.
+#[unsafe(no_mangle)]
+extern "C" fn rs_formal_compact_root_vk(
+  aggr: Borrowed<'_, FormalSystem>,
+  layout: LeanByteArray<LeanBorrowed<'_>>,
+) -> LeanIOResult<LeanOwned> {
+  io(|| {
+    let layout =
+      ix_proof_compression::pipeline::FixedRoot::from_bytes(layout.as_bytes())
+        .map_err(|e| e.to_string())?;
+    let vk = ix_prover::aggregate::compact_root_verifying_key(
+      &aggr.get().0,
+      layout.log_heights(),
+    )?;
+    Ok(LeanByteArray::from_bytes(&vk))
   })
 }

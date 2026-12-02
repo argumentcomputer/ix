@@ -26,8 +26,9 @@
 //!    multiplicities on `retain_functions` (`KeyTrie.find?`, `RoleTrie.findGo`),
 //!    keeps transitive callers memoized with read-only cache hits (zero
 //!    multiplicity writes), bypasses storage for streaming-unique helpers, and
-//!    adaptively evicts low-hit-rate (`< 3.125%`) non-reaching tables once they
-//!    reach [`ADAPTIVE_EVICT_ROWS`] rows.
+//!    adaptively clears low-hit-rate (`< 3.125%`) non-reaching tables once they
+//!    reach [`ADAPTIVE_EVICT_ROWS`] rows (resetting the window while keeping
+//!    memoization enabled so later DAG-shared subterms still hit in O(1)).
 
 use super::{
   ExecutionError, FrameDest, QueryInput, dispatch, format_assert_eq_mismatch,
@@ -51,29 +52,47 @@ pub(crate) const NO_MEMO_QUERY: usize = usize::MAX;
 /// (e.g. `collectCircuitFuel` on 3-shard `Init+Std` exceeds `1 << 20` frames).
 pub(crate) const MAX_DEMAND_FRAME_DEPTH: usize = 1 << 24;
 
-/// Minimum recorded rows before a non-reaching table is evaluated for
-/// low-hit-rate eviction when no frames of that function are active.
+/// Minimum recorded rows before a non-reaching `MemoAdaptive` table is cleared
+/// on low hit rate when no frames of that function are active.
 pub(crate) const ADAPTIVE_EVICT_ROWS: usize = 2048;
 
-/// Minimum recorded rows before a non-reaching table transitions mid-recursion
-/// to non-memoized execution (preventing deep non-TCO tail-recursive loops
-/// whose `active > 0` never drops to zero during descent from retaining
-/// millions of unique query rows).
+/// Minimum recorded rows before an in-flight `MemoAdaptive` table is cleared
+/// mid-recursion on low hit rate (preventing deep non-TCO loops whose
+/// `active > 0` never drops to zero during descent from retaining millions of
+/// unique query rows), while keeping [`CallPolicy::MemoAdaptive`] active so
+/// subsequent DAG-shared subterms still memoize in O(1).
 pub(crate) const ADAPTIVE_EVICT_ACTIVE_ROWS: usize = 16_384;
 
 /// Inverse hit-rate threshold (`hits * 32 < rows`, i.e. `< 3.125%` cache hits)
-/// below which a non-reaching table is evicted and switched to non-memoized
-/// execution.
+/// below which a `MemoAdaptive` table clears its entries and resets its window
+/// counters (keeping memoization active rather than switching to `NoMemo`).
 pub(crate) const ADAPTIVE_EVICT_INV_RATE: u64 = 32;
 
+/// Whether an idle (`active == 0`) `MemoAdaptive` table has reached
+/// [`ADAPTIVE_EVICT_ROWS`] with a low hit rate and should clear its window.
+#[inline(always)]
+pub(crate) fn should_evict_idle(table_len: usize, hits: u32) -> bool {
+  table_len >= ADAPTIVE_EVICT_ROWS
+    && u64::from(hits).saturating_mul(ADAPTIVE_EVICT_INV_RATE)
+      < table_len as u64
+}
+
 /// Whether an in-flight `MemoAdaptive` table has grown past
-/// [`ADAPTIVE_EVICT_ACTIVE_ROWS`] with a low hit rate and should switch new
-/// calls to [`CallPolicy::NoMemo`] immediately.
+/// [`ADAPTIVE_EVICT_ACTIVE_ROWS`] with a low hit rate and should clear its
+/// storage, advance its epoch, and continue memoizing in a fresh window.
 #[inline(always)]
 pub(crate) fn should_evict_active(table_len: usize, hits: u32) -> bool {
   table_len >= ADAPTIVE_EVICT_ACTIVE_ROWS
     && u64::from(hits).saturating_mul(ADAPTIVE_EVICT_INV_RATE)
       < table_len as u64
+}
+
+/// Advances a `MemoAdaptive` table's cache epoch, skipping `u32::MAX` so
+/// packed native tokens can never collide with sentinel rows.
+#[inline(always)]
+pub(crate) fn next_adaptive_epoch(epoch: u32) -> u32 {
+  let next = epoch.wrapping_add(1);
+  if next == u32::MAX { 0 } else { next }
 }
 
 /// Exclusive upper bound (`2^56`) for checked 7-byte field scalars.
@@ -126,6 +145,7 @@ pub struct DemandExecution<B: FieldBackend = PrimeField> {
 pub(crate) enum DemandIntercept {
   // BLAKE3
   Blake3Compress,
+  Blake3CompressDirect,
   Blake3HashBlocks {
     stream_cons_tag: u64,
     stream_nil_tag: u64,
@@ -462,6 +482,9 @@ fn detect_intercept<B: FieldBackend>(
     "Blake3::compress" if caps.u8_ok && in_w == 129 && out_w == 32 => {
       Some(DemandIntercept::Blake3Compress)
     },
+    "Blake3::compress" if caps.u8_ok && in_w == 106 && out_w == 32 => {
+      Some(DemandIntercept::Blake3CompressDirect)
+    },
     "Blake3::hash_blocks"
       if caps.u8_ok
         && in_w == 5
@@ -595,9 +618,7 @@ fn detect_intercept<B: FieldBackend>(
       let tag_site = io_sites.tag?;
       Some(DemandIntercept::IxvmIoReadTagWords { tag_site })
     },
-    "IxVMIO::address_to_stream"
-      if caps.u8_ok && in_w == 32 && out_w == 1 =>
-    {
+    "IxVMIO::address_to_stream" if caps.u8_ok && in_w == 32 && out_w == 1 => {
       let stream = stream_enum_layout(program, &func.result)?;
       let stream_memory_type = stream.memory_type?;
       Some(DemandIntercept::IxvmIoAddressToStream {
@@ -674,9 +695,7 @@ fn detect_intercept<B: FieldBackend>(
       }
       Some(DemandIntercept::BytesPrimAddrToDigest)
     },
-    "BytesPrim::prepend_digest"
-      if caps.u32_ok && in_w == 9 && out_w == 1 =>
-    {
+    "BytesPrim::prepend_digest" if caps.u32_ok && in_w == 9 && out_w == 1 => {
       let stream = stream_enum_layout(program, &func.result)?;
       let stream_memory_type = stream.memory_type?;
       Some(DemandIntercept::BytesPrimPrependDigest {
@@ -684,9 +703,7 @@ fn detect_intercept<B: FieldBackend>(
         stream_cons_tag: stream.cons_tag,
       })
     },
-    "BytesPrim::digest_to_stream"
-      if caps.u32_ok && in_w == 8 && out_w == 1 =>
-    {
+    "BytesPrim::digest_to_stream" if caps.u32_ok && in_w == 8 && out_w == 1 => {
       let stream = stream_enum_layout(program, &func.result)?;
       let stream_memory_type = stream.memory_type?;
       Some(DemandIntercept::BytesPrimDigestToStream {
@@ -741,9 +758,7 @@ fn detect_intercept<B: FieldBackend>(
     {
       Some(DemandIntercept::BytesPrimU64FromLe)
     },
-    "BytesPrim::u64_to_stream"
-      if caps.u56_ok && in_w == 2 && out_w == 1 =>
-    {
+    "BytesPrim::u64_to_stream" if caps.u56_ok && in_w == 2 && out_w == 1 => {
       let stream = stream_enum_layout(program, &func.result)?;
       let stream_memory_type = stream.memory_type?;
       Some(DemandIntercept::BytesPrimU64ToStream {
@@ -854,9 +869,7 @@ fn detect_intercept<B: FieldBackend>(
         stream_nil_tag: stream.nil_tag,
       })
     },
-    "IxCodec::write_u32_le"
-      if caps.u32_ok && in_w == 2 && out_w == 1 =>
-    {
+    "IxCodec::write_u32_le" if caps.u32_ok && in_w == 2 && out_w == 1 => {
       let stream = stream_enum_layout(program, &func.result)?;
       let stream_memory_type = stream.memory_type?;
       Some(DemandIntercept::IxCodecWriteU32Le {
@@ -864,9 +877,7 @@ fn detect_intercept<B: FieldBackend>(
         stream_cons_tag: stream.cons_tag,
       })
     },
-    "IxCodec::write_tag0"
-      if caps.u56_ok && in_w == 2 && out_w == 1 =>
-    {
+    "IxCodec::write_tag0" if caps.u56_ok && in_w == 2 && out_w == 1 => {
       let stream = stream_enum_layout(program, &func.result)?;
       let stream_memory_type = stream.memory_type?;
       Some(DemandIntercept::IxCodecWriteTag0 {
@@ -874,9 +885,7 @@ fn detect_intercept<B: FieldBackend>(
         stream_cons_tag: stream.cons_tag,
       })
     },
-    "IxCodec::write_tag4"
-      if caps.u56_ok && in_w == 3 && out_w == 1 =>
-    {
+    "IxCodec::write_tag4" if caps.u56_ok && in_w == 3 && out_w == 1 => {
       let stream = stream_enum_layout(program, &func.result)?;
       let stream_memory_type = stream.memory_type?;
       Some(DemandIntercept::IxCodecWriteTag4 {
@@ -914,9 +923,7 @@ fn detect_intercept<B: FieldBackend>(
     "UInt64::is_zero" if in_w == 8 && out_w == 1 => {
       Some(DemandIntercept::UInt64IsZero)
     },
-    "UInt64::eq" if in_w == 16 && out_w == 1 => {
-      Some(DemandIntercept::UInt64Eq)
-    },
+    "UInt64::eq" if in_w == 16 && out_w == 1 => Some(DemandIntercept::UInt64Eq),
     "UInt64::add" if caps.u8_ok && in_w == 16 && out_w == 9 => {
       Some(DemandIntercept::UInt64Add)
     },
@@ -1036,8 +1043,7 @@ impl DemandPlan {
         policies.push(CallPolicy::MemoRetained);
       } else if reaches_retained[fn_id] {
         policies.push(CallPolicy::MemoKeep);
-      } else if let Some(ic) =
-        detect_intercept(program, fn_id, caps, io_sites)
+      } else if let Some(ic) = detect_intercept(program, fn_id, caps, io_sites)
       {
         policies.push(CallPolicy::Intercept(ic));
       } else if is_streaming_no_memo_name(
@@ -1091,9 +1097,7 @@ impl DemandPlan {
     self
       .policies
       .iter()
-      .filter(|p| {
-        matches!(p, CallPolicy::MemoRetained | CallPolicy::MemoKeep)
-      })
+      .filter(|p| matches!(p, CallPolicy::MemoRetained | CallPolicy::MemoKeep))
       .count()
   }
 
@@ -1377,7 +1381,8 @@ fn pop_exact_bytes<const N: usize, B: FieldBackend>(
 ) -> Result<Option<([u8; N], u64)>, ()> {
   let mut buf = [0u8; N];
   for slot in &mut buf {
-    match pop_stream_byte(memory, stream_bucket, field, ptr, cons_tag, nil_tag) {
+    match pop_stream_byte(memory, stream_bucket, field, ptr, cons_tag, nil_tag)
+    {
       PopByte::Byte(b, next) => {
         *slot = b;
         ptr = next;
@@ -1401,27 +1406,56 @@ fn decode_u64_le_stream<B: FieldBackend>(
 ) -> Result<Option<(u64, u64, u64)>, ()> {
   match n {
     2 => Ok(
-      pop_exact_bytes::<2, _>(memory, stream_bucket, field, ptr, cons_tag, nil_tag)?
-        .map(|(b, rest)| (u64::from(u16::from_le_bytes(b)), 0, rest)),
+      pop_exact_bytes::<2, _>(
+        memory,
+        stream_bucket,
+        field,
+        ptr,
+        cons_tag,
+        nil_tag,
+      )?
+      .map(|(b, rest)| (u64::from(u16::from_le_bytes(b)), 0, rest)),
     ),
     3 => Ok(
-      pop_exact_bytes::<3, _>(memory, stream_bucket, field, ptr, cons_tag, nil_tag)?
-        .map(|(b, rest)| {
-          let v =
-            u64::from(b[0]) | (u64::from(b[1]) << 8) | (u64::from(b[2]) << 16);
-          (v, 0, rest)
-        }),
+      pop_exact_bytes::<3, _>(
+        memory,
+        stream_bucket,
+        field,
+        ptr,
+        cons_tag,
+        nil_tag,
+      )?
+      .map(|(b, rest)| {
+        let v =
+          u64::from(b[0]) | (u64::from(b[1]) << 8) | (u64::from(b[2]) << 16);
+        (v, 0, rest)
+      }),
     ),
     4 => Ok(
-      pop_exact_bytes::<4, _>(memory, stream_bucket, field, ptr, cons_tag, nil_tag)?
-        .map(|(b, rest)| (u64::from(u32::from_le_bytes(b)), 0, rest)),
+      pop_exact_bytes::<4, _>(
+        memory,
+        stream_bucket,
+        field,
+        ptr,
+        cons_tag,
+        nil_tag,
+      )?
+      .map(|(b, rest)| (u64::from(u32::from_le_bytes(b)), 0, rest)),
     ),
     8 => Ok(
-      pop_exact_bytes::<8, _>(memory, stream_bucket, field, ptr, cons_tag, nil_tag)?
-        .map(|(b, rest)| {
-          let lo56 = u64::from_le_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], 0]);
-          (lo56, u64::from(b[7]), rest)
-        }),
+      pop_exact_bytes::<8, _>(
+        memory,
+        stream_bucket,
+        field,
+        ptr,
+        cons_tag,
+        nil_tag,
+      )?
+      .map(|(b, rest)| {
+        let lo56 =
+          u64::from_le_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], 0]);
+        (lo56, u64::from(b[7]), rest)
+      }),
     ),
     _ => Ok(None),
   }
@@ -1448,8 +1482,14 @@ fn decode_tag_u64_add_stream<B: FieldBackend>(
   cons_tag: u64,
   nil_tag: u64,
 ) -> Result<Option<(u64, u64, u64)>, ()> {
-  let Some((b, rest)) =
-    pop_exact_bytes::<8, _>(memory, stream_bucket, field, ptr, cons_tag, nil_tag)?
+  let Some((b, rest)) = pop_exact_bytes::<8, _>(
+    memory,
+    stream_bucket,
+    field,
+    ptr,
+    cons_tag,
+    nil_tag,
+  )?
   else {
     return Ok(None);
   };
@@ -1476,16 +1516,40 @@ fn decode_tag_wide_stream<B: FieldBackend>(
   let (_, r2, r3, r4, _) = tag_rungs(h);
   match c {
     0 => Ok(
-      decode_u64_le_stream(memory, stream_bucket, field, 2, ptr, cons_tag, nil_tag)?
-        .map(|(lo, _, rest)| (r2 + lo, 0, rest)),
+      decode_u64_le_stream(
+        memory,
+        stream_bucket,
+        field,
+        2,
+        ptr,
+        cons_tag,
+        nil_tag,
+      )?
+      .map(|(lo, _, rest)| (r2 + lo, 0, rest)),
     ),
     1 => Ok(
-      decode_u64_le_stream(memory, stream_bucket, field, 3, ptr, cons_tag, nil_tag)?
-        .map(|(lo, _, rest)| (r3 + lo, 0, rest)),
+      decode_u64_le_stream(
+        memory,
+        stream_bucket,
+        field,
+        3,
+        ptr,
+        cons_tag,
+        nil_tag,
+      )?
+      .map(|(lo, _, rest)| (r3 + lo, 0, rest)),
     ),
     2 => Ok(
-      decode_u64_le_stream(memory, stream_bucket, field, 4, ptr, cons_tag, nil_tag)?
-        .map(|(lo, _, rest)| (r4 + lo, 0, rest)),
+      decode_u64_le_stream(
+        memory,
+        stream_bucket,
+        field,
+        4,
+        ptr,
+        cons_tag,
+        nil_tag,
+      )?
+      .map(|(lo, _, rest)| (r4 + lo, 0, rest)),
     ),
     3 => decode_tag_u64_add_stream(
       memory,
@@ -1513,8 +1577,11 @@ fn decode_tag_tail_stream<B: FieldBackend>(
   nil_tag: u64,
 ) -> Result<Option<(u64, u64, u64)>, ()> {
   if q < h {
-    match pop_stream_byte(memory, stream_bucket, field, ptr, cons_tag, nil_tag) {
-      PopByte::Byte(lo, rest) => Ok(Some((2 * h + 256 * q + u64::from(lo), 0, rest))),
+    match pop_stream_byte(memory, stream_bucket, field, ptr, cons_tag, nil_tag)
+    {
+      PopByte::Byte(lo, rest) => {
+        Ok(Some((2 * h + 256 * q + u64::from(lo), 0, rest)))
+      },
       PopByte::Nil => Ok(None),
       PopByte::Invalid => Err(()),
     }
@@ -1762,6 +1829,51 @@ pub(crate) fn try_intercept<B: FieldBackend>(
         m[i] = w;
       }
       let out = blake3_compress_from_stage(stage, v, m);
+      for (i, w) in out.into_iter().enumerate() {
+        for (j, b) in w.to_le_bytes().into_iter().enumerate() {
+          scratch.intercept_out[i * 4 + j] = field.from_u64(u64::from(b));
+        }
+      }
+      Ok(InterceptOutcome::Handled(32))
+    },
+    DemandIntercept::Blake3CompressDirect => {
+      let mut v = [0u32; 16];
+      let mut m = [0u32; 16];
+      for i in 0..8 {
+        let Some(w) = decode_u32_word(field, &args[i * 4..(i + 1) * 4]) else {
+          return Ok(InterceptOutcome::Fallback);
+        };
+        v[i] = w;
+      }
+      for i in 0..4 {
+        v[8 + i] = u32::from_le_bytes([
+          BLAKE3_IV_BYTES[i * 4],
+          BLAKE3_IV_BYTES[i * 4 + 1],
+          BLAKE3_IV_BYTES[i * 4 + 2],
+          BLAKE3_IV_BYTES[i * 4 + 3],
+        ]);
+      }
+      let (Some(counter_lo), Some(counter_hi), Some(block_len), Some(flags)) = (
+        decode_u32_word(field, &args[96..100]),
+        decode_u32_word(field, &args[100..104]),
+        elem_to_u8(field, args[104]),
+        elem_to_u8(field, args[105]),
+      ) else {
+        return Ok(InterceptOutcome::Fallback);
+      };
+      v[12] = counter_lo;
+      v[13] = counter_hi;
+      v[14] = u32::from(block_len);
+      v[15] = u32::from(flags);
+      for i in 0..16 {
+        let Some(w) =
+          decode_u32_word(field, &args[32 + i * 4..32 + (i + 1) * 4])
+        else {
+          return Ok(InterceptOutcome::Fallback);
+        };
+        m[i] = w;
+      }
+      let out = blake3_compress_from_stage(0, v, m);
       for (i, w) in out.into_iter().enumerate() {
         for (j, b) in w.to_le_bytes().into_iter().enumerate() {
           scratch.intercept_out[i * 4 + j] = field.from_u64(u64::from(b));
@@ -3335,7 +3447,11 @@ pub(crate) fn try_intercept<B: FieldBackend>(
       let Some(a) = decode_u64_bytes(field, &args[..8]) else {
         return Ok(InterceptOutcome::Fallback);
       };
-      encode_u64_bytes(field, a.wrapping_add(1), &mut scratch.intercept_out[..8]);
+      encode_u64_bytes(
+        field,
+        a.wrapping_add(1),
+        &mut scratch.intercept_out[..8],
+      );
       Ok(InterceptOutcome::Handled(8))
     },
     DemandIntercept::UInt64SaturatingPred => {
@@ -3408,10 +3524,7 @@ fn site_error<B: FieldBackend>(
   message: impl Into<String>,
 ) -> ExecutionError {
   ExecutionError {
-    function: program
-      .callable_name(function)
-      .unwrap_or("<unknown>")
-      .to_owned(),
+    function: program.callable_name(function).unwrap_or("<unknown>").to_owned(),
     instruction,
     resource: None,
     message: message.into(),
@@ -3421,6 +3534,9 @@ fn site_error<B: FieldBackend>(
 struct DemandFrame<'a> {
   function: usize,
   query: usize,
+  /// Adaptive cache epoch when this frame started; stale frames from a cleared
+  /// `MemoAdaptive` window skip `table.finish` on return.
+  epoch: u32,
   reg_base: usize,
   reg_end: usize,
   pc: usize,
@@ -3440,6 +3556,7 @@ struct DemandMachine<'a, 'b, B: FieldBackend> {
   policies: Vec<CallPolicy>,
   hits: Vec<u32>,
   active: Vec<u32>,
+  epochs: Vec<u32>,
   profile: bool,
   scratch: DemandScratch<B::Element>,
   record: DemandExecution<B>,
@@ -3468,7 +3585,12 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
           f.pc,
         )
       });
-    ExecutionError { function, instruction, message: message.into(), resource: None }
+    ExecutionError {
+      function,
+      instruction,
+      message: message.into(),
+      resource: None,
+    }
   }
 
   fn start_frame_memo(
@@ -3507,6 +3629,7 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
     self.frames.push(DemandFrame {
       function: function_id,
       query,
+      epoch: self.epochs[function_id],
       reg_base,
       reg_end,
       pc: 0,
@@ -3545,6 +3668,7 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
     self.frames.push(DemandFrame {
       function: function_id,
       query: NO_MEMO_QUERY,
+      epoch: 0,
       reg_base,
       reg_end,
       pc: 0,
@@ -3557,35 +3681,34 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
   fn finish_return(&mut self) -> Result<(), ExecutionError> {
     let frame = self.frames.pop().unwrap();
     if frame.query != NO_MEMO_QUERY {
-      let finished = self.record.queries.tables[frame.function]
-        .finish(frame.query, &self.arguments);
-      finished.map_err(|e| self.storage_error(&e))?;
-      match self.policies[frame.function] {
-        CallPolicy::MemoKeep => {
-          self.active[frame.function] -= 1;
-        },
-        CallPolicy::MemoAdaptive => {
-          self.active[frame.function] -= 1;
-          let table = &mut self.record.queries.tables[frame.function];
-          if self.active[frame.function] == 0
-            && table.len() >= ADAPTIVE_EVICT_ROWS
-            && u64::from(self.hits[frame.function])
-              .saturating_mul(ADAPTIVE_EVICT_INV_RATE)
-              < table.len() as u64
-          {
-            self.policies[frame.function] = CallPolicy::NoMemo;
-            table.clear_storage();
-            self.record.stats.evicted_tables += 1;
-          }
-        },
-        CallPolicy::NoMemo => {
-          self.active[frame.function] -= 1;
-          if self.active[frame.function] == 0 {
-            self.record.queries.tables[frame.function].clear_storage();
-            self.record.stats.evicted_tables += 1;
-          }
-        },
-        CallPolicy::Intercept(_) | CallPolicy::MemoRetained => {},
+      let stale =
+        matches!(self.policies[frame.function], CallPolicy::MemoAdaptive)
+          && frame.epoch != self.epochs[frame.function];
+      if !stale {
+        let finished = self.record.queries.tables[frame.function]
+          .finish(frame.query, &self.arguments);
+        finished.map_err(|e| self.storage_error(&e))?;
+        match self.policies[frame.function] {
+          CallPolicy::MemoKeep => {
+            self.active[frame.function] -= 1;
+          },
+          CallPolicy::MemoAdaptive => {
+            self.active[frame.function] -= 1;
+            let table = &mut self.record.queries.tables[frame.function];
+            if self.active[frame.function] == 0
+              && should_evict_idle(table.len(), self.hits[frame.function])
+            {
+              table.clear_storage();
+              self.hits[frame.function] = 0;
+              self.epochs[frame.function] =
+                next_adaptive_epoch(self.epochs[frame.function]);
+              self.record.stats.evicted_tables += 1;
+            }
+          },
+          CallPolicy::NoMemo
+          | CallPolicy::Intercept(_)
+          | CallPolicy::MemoRetained => {},
+        }
       }
     }
     if let Some(parent) = self.frames.last_mut() {
@@ -3653,12 +3776,22 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
       CallPolicy::MemoRetained => {
         let (hash, _) =
           self.record.queries.tables[root.function].lookup(&self.arguments);
-        self.start_frame_memo(root.function, hash, false, FrameDest::Wide(&[]))?;
+        self.start_frame_memo(
+          root.function,
+          hash,
+          false,
+          FrameDest::Wide(&[]),
+        )?;
       },
       CallPolicy::MemoKeep | CallPolicy::MemoAdaptive => {
         let (hash, _) =
           self.record.queries.tables[root.function].lookup(&self.arguments);
-        self.start_frame_memo(root.function, hash, true, FrameDest::Wide(&[]))?;
+        self.start_frame_memo(
+          root.function,
+          hash,
+          true,
+          FrameDest::Wide(&[]),
+        )?;
       },
     }
     if self.profile {
@@ -3697,9 +3830,10 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
         let stats = &mut self.record.stats;
         let arguments = &mut self.arguments;
         let record_output = &mut self.record.output;
-        let policies = &mut self.policies;
+        let policies = &self.policies;
         let hits = &mut self.hits;
         let active = &mut self.active;
+        let epochs = &mut self.epochs;
         let scratch = &mut self.scratch;
 
         let mut frame_idx = frames.len() - 1;
@@ -3788,8 +3922,8 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
               tests_len,
               otherwise_cursor,
             } => {
-              let slice = &tests_arena
-                [*tests_off as usize..*tests_off as usize + *tests_len as usize];
+              let slice = &tests_arena[*tests_off as usize
+                ..*tests_off as usize + *tests_len as usize];
               if slice.iter().all(|&(reg, value)| regs[reg as usize] == value) {
                 cursor = step.next;
               } else {
@@ -3798,26 +3932,25 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
             },
             dispatch::Action::GuardEq1 { reg, value } => {
               if regs[*reg as usize] != *value {
-                let message = match &program.execution_functions[cur_fn].code
-                  [step.pc]
-                {
-                  Instruction::Guard { message, .. } => message.as_str(),
-                  _ => "guard failed",
-                };
+                let message =
+                  match &program.execution_functions[cur_fn].code[step.pc] {
+                    Instruction::Guard { message, .. } => message.as_str(),
+                    _ => "guard failed",
+                  };
                 return Err(site_error(program, cur_fn, step.pc, message));
               }
               cursor = step.next;
             },
             dispatch::Action::GuardEqN { tests_off, tests_len } => {
-              let slice = &tests_arena
-                [*tests_off as usize..*tests_off as usize + *tests_len as usize];
-              if !slice.iter().all(|&(reg, value)| regs[reg as usize] == value) {
-                let message = match &program.execution_functions[cur_fn].code
-                  [step.pc]
-                {
-                  Instruction::Guard { message, .. } => message.as_str(),
-                  _ => "guard failed",
-                };
+              let slice = &tests_arena[*tests_off as usize
+                ..*tests_off as usize + *tests_len as usize];
+              if !slice.iter().all(|&(reg, value)| regs[reg as usize] == value)
+              {
+                let message =
+                  match &program.execution_functions[cur_fn].code[step.pc] {
+                    Instruction::Guard { message, .. } => message.as_str(),
+                    _ => "guard failed",
+                  };
                 return Err(site_error(program, cur_fn, step.pc, message));
               }
               cursor = step.next;
@@ -3826,14 +3959,13 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
               let lhs = regs[*left as usize];
               let rhs = regs[*right as usize];
               if lhs != rhs {
-                let message = match &program.execution_functions[cur_fn].code
-                  [step.pc]
-                {
-                  Instruction::AssertEq { message, .. } => {
-                    message.as_deref().unwrap_or("equality assertion failed")
-                  },
-                  _ => "equality assertion failed",
-                };
+                let message =
+                  match &program.execution_functions[cur_fn].code[step.pc] {
+                    Instruction::AssertEq { message, .. } => {
+                      message.as_deref().unwrap_or("equality assertion failed")
+                    },
+                    _ => "equality assertion failed",
+                  };
                 return Err(site_error(
                   program,
                   cur_fn,
@@ -3855,14 +3987,13 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
                 .enumerate()
                 .find(|&(_, (&l, &r))| regs[l as usize] != regs[r as usize])
               {
-                let message = match &program.execution_functions[cur_fn].code
-                  [step.pc]
-                {
-                  Instruction::AssertEq { message, .. } => {
-                    message.as_deref().unwrap_or("equality assertion failed")
-                  },
-                  _ => "equality assertion failed",
-                };
+                let message =
+                  match &program.execution_functions[cur_fn].code[step.pc] {
+                    Instruction::AssertEq { message, .. } => {
+                      message.as_deref().unwrap_or("equality assertion failed")
+                    },
+                    _ => "equality assertion failed",
+                  };
                 return Err(site_error(
                   program,
                   cur_fn,
@@ -4185,35 +4316,33 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
                     cursor = step.next;
                     continue;
                   }
-                  if should_evict_active(table.len(), hits[callee]) {
-                    policies[callee] = CallPolicy::NoMemo;
-                    if active[callee] == 0 {
-                      table.clear_storage();
-                      stats.evicted_tables += 1;
-                    }
-                    if frames.len() >= MAX_DEMAND_FRAME_DEPTH {
-                      return Err(site_error(
-                        program,
-                        cur_fn,
-                        step.pc,
-                        "demand frame depth limit exceeded",
-                      ));
-                    }
-                    NO_MEMO_QUERY
-                  } else {
-                    let outputs = table.widths().1;
-                    let query = match table.start(call_args, outputs, hash) {
-                      Ok(query) => query,
-                      Err(crate::budget::StorageError::Resource(e)) => {
-                        return Err(ExecutionError::from(e));
-                      },
-                      Err(crate::budget::StorageError::Invalid(e)) => {
-                        return Err(site_error(program, cur_fn, step.pc, e));
-                      },
-                    };
-                    active[callee] = active[callee].saturating_add(1);
-                    query
+                  if frames.len() >= MAX_DEMAND_FRAME_DEPTH {
+                    return Err(site_error(
+                      program,
+                      cur_fn,
+                      step.pc,
+                      "demand frame depth limit exceeded",
+                    ));
                   }
+                  if should_evict_active(table.len(), hits[callee]) {
+                    table.clear_storage();
+                    hits[callee] = 0;
+                    active[callee] = 0;
+                    epochs[callee] = next_adaptive_epoch(epochs[callee]);
+                    stats.evicted_tables += 1;
+                  }
+                  let outputs = table.widths().1;
+                  let query = match table.start(call_args, outputs, hash) {
+                    Ok(query) => query,
+                    Err(crate::budget::StorageError::Resource(e)) => {
+                      return Err(ExecutionError::from(e));
+                    },
+                    Err(crate::budget::StorageError::Invalid(e)) => {
+                      return Err(site_error(program, cur_fn, step.pc, e));
+                    },
+                  };
+                  active[callee] = active[callee].saturating_add(1);
+                  query
                 },
               };
 
@@ -4241,6 +4370,7 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
               frames.push(DemandFrame {
                 function: callee,
                 query,
+                epoch: epochs[callee],
                 reg_base: callee_base,
                 reg_end: callee_end,
                 pc: 0,
@@ -4295,41 +4425,39 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
               };
               let frame = frames.pop().unwrap();
               if frame.query != NO_MEMO_QUERY {
-                let table = &mut tables[cur_fn];
-                match table.finish(frame.query, ret_vals) {
-                  Ok(()) => {},
-                  Err(crate::budget::StorageError::Resource(e)) => {
-                    return Err(ExecutionError::from(e));
-                  },
-                  Err(crate::budget::StorageError::Invalid(e)) => {
-                    return Err(site_error(program, cur_fn, step.pc, e));
-                  },
-                }
-                match policies[cur_fn] {
-                  CallPolicy::MemoKeep => {
-                    active[cur_fn] -= 1;
-                  },
-                  CallPolicy::MemoAdaptive => {
-                    active[cur_fn] -= 1;
-                    if active[cur_fn] == 0
-                      && table.len() >= ADAPTIVE_EVICT_ROWS
-                      && u64::from(hits[cur_fn])
-                        .saturating_mul(ADAPTIVE_EVICT_INV_RATE)
-                        < table.len() as u64
-                    {
-                      policies[cur_fn] = CallPolicy::NoMemo;
-                      table.clear_storage();
-                      stats.evicted_tables += 1;
-                    }
-                  },
-                  CallPolicy::NoMemo => {
-                    active[cur_fn] -= 1;
-                    if active[cur_fn] == 0 {
-                      table.clear_storage();
-                      stats.evicted_tables += 1;
-                    }
-                  },
-                  CallPolicy::Intercept(_) | CallPolicy::MemoRetained => {},
+                let stale =
+                  matches!(policies[cur_fn], CallPolicy::MemoAdaptive)
+                    && frame.epoch != epochs[cur_fn];
+                if !stale {
+                  let table = &mut tables[cur_fn];
+                  match table.finish(frame.query, ret_vals) {
+                    Ok(()) => {},
+                    Err(crate::budget::StorageError::Resource(e)) => {
+                      return Err(ExecutionError::from(e));
+                    },
+                    Err(crate::budget::StorageError::Invalid(e)) => {
+                      return Err(site_error(program, cur_fn, step.pc, e));
+                    },
+                  }
+                  match policies[cur_fn] {
+                    CallPolicy::MemoKeep => {
+                      active[cur_fn] -= 1;
+                    },
+                    CallPolicy::MemoAdaptive => {
+                      active[cur_fn] -= 1;
+                      if active[cur_fn] == 0
+                        && should_evict_idle(table.len(), hits[cur_fn])
+                      {
+                        table.clear_storage();
+                        hits[cur_fn] = 0;
+                        epochs[cur_fn] = next_adaptive_epoch(epochs[cur_fn]);
+                        stats.evicted_tables += 1;
+                      }
+                    },
+                    CallPolicy::NoMemo
+                    | CallPolicy::Intercept(_)
+                    | CallPolicy::MemoRetained => {},
+                  }
                 }
               }
               if let Some(parent) = frames.last_mut() {
@@ -4447,7 +4575,9 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
                 map
                   .call(&self.arguments, &mut self.output_buffer)
                   .map(|()| write_wide(regs, dest, &self.output_buffer))
-                  .map_err(|message| site_error(program, cur_fn, pc, message))?;
+                  .map_err(|message| {
+                    site_error(program, cur_fn, pc, message)
+                  })?;
                 self.frames[frame_idx].pc = pc + 1;
                 self.frames[frame_idx].cursor = next;
                 continue;
@@ -4482,7 +4612,10 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
                     },
                     InterceptOutcome::Fallback => {
                       self.record.stats.intercept_fallbacks += 1;
-                      self.start_frame_no_memo(*function, FrameDest::Wide(dest))?;
+                      self.start_frame_no_memo(
+                        *function,
+                        FrameDest::Wide(dest),
+                      )?;
                     },
                   }
                 },
@@ -4495,7 +4628,8 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
                   if let Some(id) = found {
                     if self.active[*function] != 0 && table.count(id) == 0 {
                       return Err(
-                        self.error("recursive query is already being evaluated"),
+                        self
+                          .error("recursive query is already being evaluated"),
                       );
                     }
                     let output = table.output_in(id, &mut self.arguments);
@@ -4519,7 +4653,8 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
                   if let Some(id) = found {
                     if table.count(id) == 0 {
                       return Err(
-                        self.error("recursive query is already being evaluated"),
+                        self
+                          .error("recursive query is already being evaluated"),
                       );
                     }
                     table.bump(id).ok_or_else(|| ExecutionError {
@@ -4549,7 +4684,8 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
                   if let Some(id) = found {
                     if self.active[*function] != 0 && table.count(id) == 0 {
                       return Err(
-                        self.error("recursive query is already being evaluated"),
+                        self
+                          .error("recursive query is already being evaluated"),
                       );
                     }
                     self.hits[*function] =
@@ -4560,17 +4696,21 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
                       dest,
                       output,
                     );
-                  } else if should_evict_active(
-                    table.len(),
-                    self.hits[*function],
-                  ) {
-                    self.policies[*function] = CallPolicy::NoMemo;
-                    if self.active[*function] == 0 {
-                      table.clear_storage();
+                  } else {
+                    let table_len = table.len();
+                    if self.frames.len() >= MAX_DEMAND_FRAME_DEPTH {
+                      return Err(
+                        self.error("demand frame depth limit exceeded"),
+                      );
+                    }
+                    if should_evict_active(table_len, self.hits[*function]) {
+                      self.record.queries.tables[*function].clear_storage();
+                      self.hits[*function] = 0;
+                      self.active[*function] = 0;
+                      self.epochs[*function] =
+                        next_adaptive_epoch(self.epochs[*function]);
                       self.record.stats.evicted_tables += 1;
                     }
-                    self.start_frame_no_memo(*function, FrameDest::Wide(dest))?;
-                  } else {
                     self.start_frame_memo(
                       *function,
                       hash,
@@ -4597,11 +4737,9 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
             },
             Load { pointer, dest, .. } => {
               let address = usize::try_from(
-                field
-                  .try_to_u64(self.reg_stack[reg_base + *pointer])
-                  .map_err(|error| {
-                    self.error(format!("ROM address overflow: {error}"))
-                  })?,
+                field.try_to_u64(self.reg_stack[reg_base + *pointer]).map_err(
+                  |error| self.error(format!("ROM address overflow: {error}")),
+                )?,
               )
               .ok()
               .ok_or_else(|| self.error("ROM address overflow"))?;
@@ -4736,6 +4874,7 @@ pub(super) fn execute_demand_inner<B: FieldBackend>(
     policies: plan.policies.clone(),
     hits: vec![0; num_functions],
     active: vec![0; num_functions],
+    epochs: vec![0; num_functions],
     profile,
     scratch: DemandScratch::new(
       hints.program.field.zero(),
@@ -4827,8 +4966,88 @@ mod tests {
   }
 
   #[test]
+  fn blake3_compress_direct_intercept_matches_official_blake3_and_falls_back_on_bad_input()
+   {
+    let cv_ty = Type::Tuple { items: vec![Type::Field; 32] };
+    let block_ty = Type::Tuple { items: vec![Type::Field; 64] };
+    let counter_ty = Type::Tuple { items: vec![Type::Field; 8] };
+    let io_cv = IoType::Tuple { items: vec![IoType::Field; 32] };
+    let io_block = IoType::Tuple { items: vec![IoType::Field; 64] };
+    let io_counter = IoType::Tuple { items: vec![IoType::Field; 8] };
+    let prog = Program {
+      version: VERSION,
+      modulus: GOLDILOCKS,
+      functions: vec![Function {
+        name: "Blake3::compress".into(),
+        params: vec![
+          cv_ty.clone(),
+          block_ty,
+          counter_ty,
+          Type::Field,
+          Type::Field,
+        ],
+        result: cv_ty,
+        registers: 106,
+        code: vec![Instruction::Fail {
+          message: "blake3 compress direct fallback".into(),
+        }],
+      }],
+      enums: vec![],
+      tables: vec![],
+      maps: vec![],
+      entries: vec![Entry {
+        name: "compress".into(),
+        function: 0,
+        inputs: vec![
+          io_cv.clone(),
+          io_block,
+          io_counter,
+          IoType::Field,
+          IoType::Field,
+        ],
+        output: Some(io_cv),
+      }],
+    }
+    .check()
+    .unwrap();
+    let plan = DemandPlan::prepare(&prog, &[]);
+    assert_eq!(plan.intercept_count(), 1);
+    let hints = prog.prepare_hints(&[]).unwrap();
+
+    let mut input = [0u8; 33];
+    for (i, b) in input.iter_mut().enumerate() {
+      *b = u8::try_from((i * 17 + 3) % 256).unwrap();
+    }
+    let mut args = Vec::with_capacity(106);
+    args.extend(BLAKE3_IV_BYTES.iter().map(|&b| u64::from(b)));
+    args.extend(input.iter().map(|&b| u64::from(b)));
+    args.extend(std::iter::repeat_n(0u64, 64 - input.len()));
+    args.extend(std::iter::repeat_n(0u64, 8)); // counter = 0
+    args.push(33); // block_len
+    args.push(11); // CHUNK_START | CHUNK_END | ROOT
+
+    let expected: Vec<u64> =
+      blake3::hash(&input).as_bytes().iter().map(|&b| u64::from(b)).collect();
+    let got = hints.execute_demand("compress", args.clone(), &plan).unwrap();
+    assert_eq!(got.output, expected);
+    assert_eq!(got.stats.intercept_hits, 1);
+
+    let mut bad_len = args.clone();
+    bad_len[104] = 256;
+    assert!(hints.execute_demand("compress", bad_len, &plan).is_err());
+
+    let mut bad_flags = args.clone();
+    bad_flags[105] = 256;
+    assert!(hints.execute_demand("compress", bad_flags, &plan).is_err());
+
+    let mut bad_cv = args;
+    bad_cv[0] = 256;
+    assert!(hints.execute_demand("compress", bad_cv, &plan).is_err());
+  }
+
+  #[test]
   fn bytes_prim_blake3_intercepts_match_official_blake3_and_fallback_on_bad_input()
-  {
+   {
     let w8 = Type::Tuple { items: vec![Type::Field; 8] };
     let io_w8 = IoType::Tuple { items: vec![IoType::Field; 8] };
     let prog = Program {
@@ -5102,10 +5321,18 @@ mod tests {
         },
         Function {
           name: "Blake3::hash_blocks".into(),
-          params: vec![stream_ptr, Type::Field, u64_ptr, cv_ptr, layer_ptr.clone()],
+          params: vec![
+            stream_ptr,
+            Type::Field,
+            u64_ptr,
+            cv_ptr,
+            layer_ptr.clone(),
+          ],
           result: layer_ptr.clone(),
           registers: 5,
-          code: vec![Instruction::Fail { message: "hash_blocks fallback".into() }],
+          code: vec![Instruction::Fail {
+            message: "hash_blocks fallback".into(),
+          }],
         },
         Function {
           name: "Blake3::compress_layer".into(),
@@ -5149,9 +5376,15 @@ mod tests {
     let plan = DemandPlan::prepare(&prog, &[]);
     assert_eq!(plan.intercept_count(), 3);
 
-    for (off, len) in
-      [(0usize, 0usize), (0, 1), (5, 33), (10, 64), (3, 65), (0, 1024), (7, 2049)]
-    {
+    for (off, len) in [
+      (0usize, 0usize),
+      (0, 1),
+      (5, 33),
+      (10, 64),
+      (3, 65),
+      (0, 1024),
+      (7, 2049),
+    ] {
       let res = hints
         .execute_demand("main", vec![2, off as u64, len as u64], &plan)
         .unwrap();
@@ -5160,7 +5393,12 @@ mod tests {
         .iter()
         .map(|&b| u64::from(b))
         .collect();
-      assert_eq!(res.output, expected, "mismatch for slice {off}..{}", off + len);
+      assert_eq!(
+        res.output,
+        expected,
+        "mismatch for slice {off}..{}",
+        off + len
+      );
       assert_eq!(res.stats.intercept_hits, 3);
       assert_eq!(res.stats.intercept_fallbacks, 0);
       assert_eq!(res.queries.callable_rows(0), Some(0));
@@ -5221,10 +5459,17 @@ mod tests {
           name: "IxCodec::read_tag0".into(),
           params: vec![stream_ptr.clone()],
           result: Type::Tuple {
-            items: vec![Type::Field, Type::Field, Type::Field, stream_ptr.clone()],
+            items: vec![
+              Type::Field,
+              Type::Field,
+              Type::Field,
+              stream_ptr.clone(),
+            ],
           },
           registers: 1,
-          code: vec![Instruction::Fail { message: "read_tag0 fallback".into() }],
+          code: vec![Instruction::Fail {
+            message: "read_tag0 fallback".into(),
+          }],
         },
         // 2: IxCodec::write_tag4
         Function {
@@ -5232,7 +5477,9 @@ mod tests {
           params: vec![Type::Field, Type::Field, stream_ptr.clone()],
           result: stream_ptr.clone(),
           registers: 3,
-          code: vec![Instruction::Fail { message: "write_tag4 fallback".into() }],
+          code: vec![Instruction::Fail {
+            message: "write_tag4 fallback".into(),
+          }],
         },
         // 3: IxCodec::read_tag4
         Function {
@@ -5248,7 +5495,9 @@ mod tests {
             ],
           },
           registers: 1,
-          code: vec![Instruction::Fail { message: "read_tag4 fallback".into() }],
+          code: vec![Instruction::Fail {
+            message: "read_tag4 fallback".into(),
+          }],
         },
         // 4: BytesPrim::byte_crumbs4
         Function {
@@ -5460,13 +5709,20 @@ mod tests {
     ] {
       let res =
         hints.execute_demand("tag4_roundtrip", vec![flag, v], &plan).unwrap();
-      assert_eq!(res.output, vec![1, flag, v, 0], "tag4 mismatch ({flag}, {v})");
+      assert_eq!(
+        res.output,
+        vec![1, flag, v, 0],
+        "tag4 mismatch ({flag}, {v})"
+      );
     }
 
     // byte_crumbs4 exactness for all 256 byte values.
     for b in 0..=255u64 {
       let res = hints.execute_demand("crumbs", vec![b], &plan).unwrap();
-      assert_eq!(res.output, vec![b & 3, (b >> 2) & 3, (b >> 4) & 3, (b >> 6) & 3]);
+      assert_eq!(
+        res.output,
+        vec![b & 3, (b >> 2) & 3, (b >> 4) & 3, (b >> 6) & 3]
+      );
     }
 
     // digest_words_eq, u32_lt, addr32_roundtrip, u64_add.
@@ -5627,7 +5883,10 @@ mod tests {
     assert_eq!(demand_loc, full_loc);
     assert_eq!(demand_loc[0].2, 2500);
     assert_eq!(full.queries.callable_rows(1), Some(2500));
-    assert_eq!(demand.queries.callable_rows(1), Some(0));
+    assert_eq!(
+      demand.queries.callable_rows(1),
+      Some(2500 - ADAPTIVE_EVICT_ROWS)
+    );
     assert_eq!(demand.stats.evicted_tables, 1);
 
     let pool_full = crate::budget::RecordPool::new(1 << 24, 8);
@@ -5689,11 +5948,7 @@ mod tests {
               left: 1,
               right: 2,
             },
-            Instruction::Call {
-              function: 1,
-              args: vec![3, 4],
-              dest: vec![5],
-            },
+            Instruction::Call { function: 1, args: vec![3, 4], dest: vec![5] },
             Instruction::Ret { value: vec![5] },
           ],
         },
@@ -5704,16 +5959,8 @@ mod tests {
           registers: 5,
           code: vec![
             Instruction::Literal { dest: 1, value: 0 },
-            Instruction::Call {
-              function: 1,
-              args: vec![0, 1],
-              dest: vec![2],
-            },
-            Instruction::Call {
-              function: 1,
-              args: vec![0, 2],
-              dest: vec![3],
-            },
+            Instruction::Call { function: 1, args: vec![0, 1], dest: vec![2] },
+            Instruction::Call { function: 1, args: vec![0, 2], dest: vec![3] },
             Instruction::Call { function: 0, args: vec![3], dest: vec![4] },
             Instruction::Ret { value: vec![4] },
           ],
@@ -5738,7 +5985,197 @@ mod tests {
 
     assert_eq!(demand.output, full.output);
     assert_eq!(demand.output, vec![depth * 2]);
-    assert_eq!(demand.queries.callable_rows(1), Some(0));
-    assert_eq!(demand.stats.evicted_tables, 1);
+    let remaining = demand.queries.callable_rows(1).unwrap();
+    assert!(
+      remaining < ADAPTIVE_EVICT_ROWS,
+      "bounded window should retain < {ADAPTIVE_EVICT_ROWS} rows, \
+       got {remaining}"
+    );
+    assert_eq!(demand.stats.evicted_tables, 2);
+  }
+
+  #[test]
+  fn memo_adaptive_clear_preserves_dag_memoization_after_low_hit_stream() {
+    // fn 0: retained leaf
+    // fn 1: MemoAdaptive worker supporting:
+    //   mode=0: unique leaf (`n + 1`), clears every ADAPTIVE_EVICT_ROWS
+    //   mode=1: shared binary DAG (`f(0)=1`, `f(n)=f(n-1)+f(n-1)` == 2^n)
+    //   mode=2: deep active descent past ADAPTIVE_EVICT_ACTIVE_ROWS that runs
+    //           `mode=1, n=45` at the bottom while outer frames remain active
+    // fn 2: loop driving 20,000 unique mode=0 calls into fn 1
+    // fn 3: entry running 20k unique calls, then d=45 DAG, then 17k active
+    //       descent + d=45 DAG, passing final sum through retained fn 0.
+    let prog = Program {
+      version: VERSION,
+      modulus: GOLDILOCKS,
+      enums: vec![],
+      tables: vec![],
+      maps: vec![],
+      functions: vec![
+        Function {
+          name: "retained_leaf".into(),
+          params: vec![Type::Field],
+          result: Type::Field,
+          registers: 1,
+          code: vec![Instruction::Ret { value: vec![0] }],
+        },
+        Function {
+          name: "adaptive_dag".into(),
+          params: vec![Type::Field, Type::Field],
+          result: Type::Field,
+          registers: 8,
+          code: vec![
+            // 0: mode == 0 -> unique leaf
+            Instruction::Branch { tests: vec![(0, 0)], otherwise: 4 },
+            Instruction::Literal { dest: 2, value: 1 },
+            Instruction::Binary {
+              dest: 3,
+              operator: BinOp::Add,
+              left: 1,
+              right: 2,
+            },
+            Instruction::Ret { value: vec![3] },
+            // 4: mode == 1 -> binary DAG f(n) = f(n-1) + f(n-1)
+            Instruction::Branch { tests: vec![(0, 1)], otherwise: 14 },
+            Instruction::Branch { tests: vec![(1, 0)], otherwise: 8 },
+            Instruction::Literal { dest: 2, value: 1 },
+            Instruction::Ret { value: vec![2] },
+            Instruction::Literal { dest: 2, value: 1 },
+            Instruction::Binary {
+              dest: 3,
+              operator: BinOp::Sub,
+              left: 1,
+              right: 2,
+            },
+            Instruction::Call { function: 1, args: vec![0, 3], dest: vec![4] },
+            Instruction::Call { function: 1, args: vec![0, 3], dest: vec![5] },
+            Instruction::Binary {
+              dest: 6,
+              operator: BinOp::Add,
+              left: 4,
+              right: 5,
+            },
+            Instruction::Ret { value: vec![6] },
+            // 14: mode == 2 -> deep active descent then d=45 DAG at bottom
+            Instruction::Branch { tests: vec![(1, 0)], otherwise: 19 },
+            Instruction::Literal { dest: 2, value: 1 },
+            Instruction::Literal { dest: 3, value: 45 },
+            Instruction::Call { function: 1, args: vec![2, 3], dest: vec![4] },
+            Instruction::Ret { value: vec![4] },
+            Instruction::Literal { dest: 2, value: 1 },
+            Instruction::Binary {
+              dest: 3,
+              operator: BinOp::Sub,
+              left: 1,
+              right: 2,
+            },
+            Instruction::Call { function: 1, args: vec![0, 3], dest: vec![4] },
+            Instruction::Ret { value: vec![4] },
+          ],
+        },
+        Function {
+          name: "unique_loop".into(),
+          params: vec![Type::Field, Type::Field],
+          result: Type::Field,
+          registers: 8,
+          code: vec![
+            Instruction::Branch { tests: vec![(0, 0)], otherwise: 2 },
+            Instruction::Ret { value: vec![1] },
+            Instruction::Literal { dest: 2, value: 0 },
+            Instruction::Call { function: 1, args: vec![2, 0], dest: vec![3] },
+            Instruction::Binary {
+              dest: 4,
+              operator: BinOp::Add,
+              left: 1,
+              right: 3,
+            },
+            Instruction::Literal { dest: 5, value: 1 },
+            Instruction::Binary {
+              dest: 6,
+              operator: BinOp::Sub,
+              left: 0,
+              right: 5,
+            },
+            Instruction::Call { function: 2, args: vec![6, 4], dest: vec![7] },
+            Instruction::Ret { value: vec![7] },
+          ],
+        },
+        Function {
+          name: "main".into(),
+          params: vec![Type::Field, Type::Field, Type::Field],
+          result: Type::Field,
+          registers: 12,
+          code: vec![
+            Instruction::Literal { dest: 3, value: 0 },
+            Instruction::Call { function: 2, args: vec![0, 3], dest: vec![4] },
+            Instruction::Literal { dest: 5, value: 1 },
+            Instruction::Call { function: 1, args: vec![5, 1], dest: vec![6] },
+            Instruction::Literal { dest: 7, value: 2 },
+            Instruction::Call { function: 1, args: vec![7, 2], dest: vec![8] },
+            Instruction::Binary {
+              dest: 9,
+              operator: BinOp::Add,
+              left: 6,
+              right: 8,
+            },
+            Instruction::Binary {
+              dest: 10,
+              operator: BinOp::Add,
+              left: 9,
+              right: 4,
+            },
+            Instruction::Call { function: 0, args: vec![10], dest: vec![11] },
+            Instruction::Ret { value: vec![11] },
+          ],
+        },
+      ],
+      entries: vec![Entry {
+        name: "main".into(),
+        function: 3,
+        inputs: vec![IoType::Field, IoType::Field, IoType::Field],
+        output: Some(IoType::Field),
+      }],
+    }
+    .check()
+    .unwrap();
+
+    let unique_calls: u64 = 20_000;
+    let dag_depth: u64 = 45;
+    let active_depth: u64 = (ADAPTIVE_EVICT_ACTIVE_ROWS + 616) as u64;
+    let hints = prog.prepare_hints(&[]).unwrap();
+    let plan = DemandPlan::prepare(&prog, &[0]);
+
+    let full = hints
+      .execute("main", vec![unique_calls, dag_depth, active_depth])
+      .unwrap();
+    let start = std::time::Instant::now();
+    let demand = hints
+      .execute_demand(
+        "main",
+        vec![unique_calls, dag_depth, active_depth],
+        &plan,
+      )
+      .unwrap();
+    let elapsed = start.elapsed();
+
+    // unique_loop sums (i + 1) for i = 1..=20_000 = 20_000 * 20_003 / 2.
+    let expected_unique_sum = unique_calls * (unique_calls + 3) / 2;
+    let expected = expected_unique_sum + (1u64 << dag_depth) * 2;
+    assert_eq!(demand.output, vec![expected]);
+    assert_eq!(demand.output, full.output);
+    assert!(
+      elapsed < std::time::Duration::from_secs(5),
+      "d={dag_depth} shared binary DAG after 20k unique calls took {elapsed:?}"
+    );
+    assert!(
+      demand.stats.evicted_tables >= 10,
+      "expected bounded clears across 20k unique + 17k active calls, got {}",
+      demand.stats.evicted_tables
+    );
+    let retained_rows = demand.queries.callable_rows(1).unwrap();
+    assert!(
+      retained_rows <= ADAPTIVE_EVICT_ACTIVE_ROWS,
+      "MemoAdaptive table should stay bounded, got {retained_rows}"
+    );
   }
 }

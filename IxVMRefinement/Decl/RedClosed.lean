@@ -285,6 +285,9 @@ theorem infer_full_bclosed {md : Mode} {env : Env md} :
   | _, _, _, _, .lam hs _ hbt _ _ _ _, hg =>
     lbb_lam_iff.mpr ⟨infer_full_bclosed (hs hg) rfl,
       lbb_of_instantiate1 (k := 0) (infer_full_bclosed hbt hg)⟩
+  | _, _, _, _, .lamPW hs _ hbt _ _, hg =>
+    lbb_lam_iff.mpr ⟨infer_full_bclosed (hs hg) rfl,
+      lbb_of_instantiate1 (k := 0) (infer_full_bclosed hbt hg)⟩
   | _, _, _, _, .app htf _ hta _, hg =>
     lbb_app_iff.mpr ⟨infer_full_bclosed htf hg, infer_full_bclosed hta hg⟩
   | _, _, _, _, .appSkip .., hg => nomatch hg

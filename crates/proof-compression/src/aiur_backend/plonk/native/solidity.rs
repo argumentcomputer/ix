@@ -9,7 +9,7 @@
 
 use super::preprocess::VerifyingKey;
 use crate::kzg::curve::{Bls12381, Bn254, Curve, KzgCurve};
-use crate::kzg::setup::SetupClass;
+use crate::pipeline::SetupClass;
 use ark_ec::AffineRepr;
 use ark_ff::{BigInteger, PrimeField};
 use num_bigint::BigUint;

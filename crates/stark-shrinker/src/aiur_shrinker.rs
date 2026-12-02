@@ -22,7 +22,7 @@
 //! - **1-hop pipeline for compact / single-shard roots (`Catalog`, small tests)**:
 //!   Verifies the inner `v6` proof directly in Hop 2 (`hops = 1`) without an
 //!   intermediate normalization hop.
-//! - **Pinned keys (`AiurKeys`, `AiurPins`)**: `formal-aiur.keys` pins
+//! - **Pinned keys (`AiurKeys`, `AiurPins`)**: `tools/formal-aiur.keys` pins
 //!   one `shrinker_vk_digest` per admitted profile for a single configuration
 //!   (`PINNED_HOPS`, `PINNED_LOWERING` over the pinned recursive verifier
 //!   package). With pinned keys the prover and verifier refuse other
@@ -142,7 +142,7 @@ pub fn admitted_aiur_profile(
     })
 }
 
-/// Short name of each admitted outer FRI profile, as `formal-aiur.keys`
+/// Short name of each admitted outer FRI profile, as `tools/formal-aiur.keys`
 /// spells it.
 pub const AIUR_PROFILE_NAMES: [(&str, OuterFriParams); 3] = [
   ("balanced", AIUR_DEFAULT_PARAMS),
@@ -166,7 +166,7 @@ pub const PINNED_HOPS: u8 = 1;
 pub const PINNED_LOWERING: AiurLowering = AiurLowering::CompiledTraceV1;
 
 /// Command that regenerates (and, without `--update`, checks) the pins in
-/// `formal-aiur.keys`.
+/// `tools/formal-aiur.keys`.
 pub const PIN_UPDATE_COMMAND: &str =
   "lake env lean --run Scripts/CheckFormalKeys.lean --update";
 
@@ -176,7 +176,7 @@ pub const PIN_UPDATE_COMMAND: &str =
 /// changing the key the verifier derives.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum AiurKeyPolicy {
-  /// The key must equal the pin committed in `formal-aiur.keys`.
+  /// The key must equal the pin committed in `tools/formal-aiur.keys`.
   Pinned,
   /// Unpinned development key (`--dev-keys`), accepted only by a verifier in
   /// development mode.
@@ -211,7 +211,7 @@ pub struct AiurPin {
   pub digest: [u8; 32],
 }
 
-/// The shrinker pins of `formal-aiur.keys` (its `shrinker` lines).
+/// The shrinker pins of `tools/formal-aiur.keys` (its `shrinker` lines).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AiurPins {
   pins: Vec<AiurPin>,
@@ -386,7 +386,7 @@ impl AiurKeys<'_> {
       && (hops != PINNED_HOPS || lowering != PINNED_LOWERING)
     {
       return Err(format!(
-        "a {hops}-hop {} shrinker has no pinned verifying key: only {PINNED_HOPS}-hop {} keys are pinned in formal-aiur.keys. Pass --dev-keys to use unpinned development keys",
+        "a {hops}-hop {} shrinker has no pinned verifying key: only {PINNED_HOPS}-hop {} keys are pinned in tools/formal-aiur.keys. Pass --dev-keys to use unpinned development keys",
         lowering.as_str(),
         PINNED_LOWERING.as_str()
       ));
@@ -406,7 +406,7 @@ impl AiurKeys<'_> {
       Self::Pinned(pins) => pins.get(mode, params).copied().map(Some).ok_or_else(
         || {
           format!(
-            "formal-aiur.keys pins no shrinker verifying key for {}. Generate the pins with `{PIN_UPDATE_COMMAND}`, or pass --dev-keys to use unpinned development keys",
+            "tools/formal-aiur.keys pins no shrinker verifying key for {}. Generate the pins with `{PIN_UPDATE_COMMAND}`, or pass --dev-keys to use unpinned development keys",
             configuration_label(mode, params)
           )
         },
@@ -426,7 +426,7 @@ impl AiurKeys<'_> {
       && &pin != derived
     {
       return Err(format!(
-        "the shrinker verifying key for {} is not the pinned one: formal-aiur.keys pins {}, the local artifacts derive {}. If the circuits changed on purpose, regenerate the pins with `{PIN_UPDATE_COMMAND}`; pass --dev-keys to use unpinned development keys",
+        "the shrinker verifying key for {} is not the pinned one: tools/formal-aiur.keys pins {}, the local artifacts derive {}. If the circuits changed on purpose, regenerate the pins with `{PIN_UPDATE_COMMAND}`; pass --dev-keys to use unpinned development keys",
         configuration_label(mode, params),
         hex_digest(&pin),
         hex_digest(derived)
@@ -453,7 +453,7 @@ impl AiurKeys<'_> {
       && pin != header.shrinker_vk_digest
     {
       return Err(format!(
-        "the envelope's shrinker verifying key {} is not the one formal-aiur.keys pins for {} ({})",
+        "the envelope's shrinker verifying key {} is not the one tools/formal-aiur.keys pins for {} ({})",
         hex_digest(&header.shrinker_vk_digest),
         configuration_label(header.mode, header.params),
         hex_digest(&pin)
@@ -1153,16 +1153,18 @@ pub fn default_wide_capacities_log(
   let mut out = Vec::with_capacity(order.len());
   for &ci in &order {
     if let Some(&rom_width) = mem_by_ci.get(&ci) {
-      // Sized from `m16384w64-v3.layout.json` measurements of CompressWrap on
-      // full Init+Std/Mathlib roots (plus headroom for Hop-1 & Hop-2).
+      // Sized from `m16384w64-v5.layout.json` and Blackwell Init+Std/Mathlib
+      // `CompressWrap` / `StarkShrink` measurements (with headroom so neither
+      // `ROM:5`/`ROM:32`/`ROM:34` nor unlisted ROM widths fall back to 2^11
+      // and overflow on full roots).
       let rom_log: u8 = match rom_width {
         3 => 21,
-        10 => 20,
-        7 => 19,
-        6 | 32 => 17,
-        4 => 15,
-        34 => 14,
-        _ => 11,
+        10 | 32 => 20,
+        6 => 18,
+        4 | 5 | 34 => 17,
+        26 => 14,
+        // Covers `ROM:7` and any unlisted ROM widths (`<= 524,288` rows).
+        _ => 19,
       };
       out.push(rom_log.min(max_log));
     } else if stats[ci].preprocessed_height != 0 {
@@ -2390,7 +2392,7 @@ mod tests {
     let wrong =
       AiurPins::new(vec![AiurPin { mode, params, digest: other }]).unwrap();
     let err = admit(AiurKeys::Pinned(&wrong), &header, &key).unwrap_err();
-    assert!(err.contains("not the one formal-aiur.keys pins"), "{err}");
+    assert!(err.contains("not the one tools/formal-aiur.keys pins"), "{err}");
 
     // A configuration without a pin fails closed and names the command.
     let empty = AiurPins::default();

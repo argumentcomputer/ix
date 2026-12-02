@@ -575,6 +575,7 @@ theorem Infer.lam_inv {env : Env .anon} {g : Ix.Kernel.Rules.Grade} {d : Nat}
       t = .forallE ty (bt.abstract1 d) mb := by
   cases h with
   | lam _ _ hbt _ _ _ _ => exact ⟨_, hbt, rfl⟩
+  | lamPW _ _ hbt _ _ => exact ⟨_, hbt, rfl⟩
 
 /-! ## Section 5: `Eq.refl` interpretation and `aux` fibre disjointness -/
 

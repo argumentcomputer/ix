@@ -24,9 +24,11 @@ use aggregate_controller::{
   discharge::BindingSource,
   lanes::{self, cell_workspace},
   plan::PlanOp,
-  protocol::{ChildKind, WordIdentity, packed_digest},
+  protocol::{
+    ChildKind, WordIdentity, allowed_blob, packed_digest, serialize_claims,
+  },
   store::{load_cached, persist_cached},
-  streams::{self, Child, Keys, Streams, Transport},
+  streams::{self, Child, IxvmVkMode, Keys, Streams, Transport},
 };
 use aiur::{
   Execution,
@@ -48,7 +50,9 @@ use rustc_hash::FxHashSet;
 use crate::{
   Field, PrepFailure,
   protocol::{Kind, Options},
-  request::{IXVM_ENTRY, LazyAssumedCache, bind_advice, leaf_advice},
+  request::{
+    IXVM_ENTRY, LazyAssumedCache, LeafAdvice, bind_advice, leaf_advice,
+  },
   system::{ProtocolParameters, Prover, System},
 };
 
@@ -608,7 +612,9 @@ impl DeferredProver {
     thread::Builder::new()
       .name(format!("prover-init-{tag}-{lane}"))
       .spawn(move || Self::build_for(lane, &system, device))
-      .map_err(|e| format!("lane {lane}: failed to spawn {tag} prover init thread: {e}"))
+      .map_err(|e| {
+        format!("lane {lane}: failed to spawn {tag} prover init thread: {e}")
+      })
   }
 
   fn spawn_background(
@@ -653,12 +659,9 @@ impl DeferredProver {
     if !matches!(*guard, ProverInitState::Idle) || self.cell.get().is_some() {
       return;
     }
-    if let Ok(handle) = Self::spawn_thread(
-      self.lane,
-      self.kind,
-      self.system.clone(),
-      self.device,
-    ) {
+    if let Ok(handle) =
+      Self::spawn_thread(self.lane, self.kind, self.system.clone(), self.device)
+    {
       *guard = ProverInitState::Spawning(handle);
     }
   }
@@ -713,7 +716,10 @@ impl Drop for DeferredProver {
   }
 }
 
-fn validate_lane_device(lane: usize, device: Option<i32>) -> Result<(), String> {
+fn validate_lane_device(
+  lane: usize,
+  device: Option<i32>,
+) -> Result<(), String> {
   if device.is_some_and(|d| d < 0) {
     return Err(format!("lane {lane}: negative CUDA device"));
   }
@@ -747,6 +753,15 @@ impl Lane {
     self.provers[index(kind)].warm();
   }
 
+  /// Wait for `Ixvm` prover readiness, then start background `Aggr`
+  /// initialization so it overlaps with leaf proving instead of stalling the
+  /// first join on this lane.
+  fn ensure_ixvm_and_warm_aggr(&self) -> Result<&Prover, String> {
+    let prover = self.prover(ChildKind::Ixvm)?;
+    self.warm_prover(ChildKind::Aggr);
+    Ok(prover)
+  }
+
   /// The lane's per-device LRU cache of dynamic `ixcc-aiur` provers.
   pub fn dynamic_prover_cache(&self) -> &DynamicProverCache {
     &self.dynamic_provers
@@ -763,12 +778,28 @@ impl Lane {
   }
 }
 
+/// Select the `kind = 0` (`IxVM`) verifying-key advice mode for an aggregation
+/// system, failing closed if a fixed-`IxVM`-VK aggregation artifact was compiled
+/// for a different `IxVM` verifying key than `ixvm_key`.
+pub(crate) fn select_ixvm_vk_mode(
+  ixvm_key: &[u8],
+  fixed_ixvm_key: Option<&crate::fixed_ixvm_key::FixedIxvmKeyInfo>,
+) -> Result<IxvmVkMode, String> {
+  if let Some(fixed) = fixed_ixvm_key {
+    fixed.verify_against_vk(ixvm_key)?;
+    Ok(IxvmVkMode::FixedInCircuit)
+  } else {
+    Ok(IxvmVkMode::Dynamic)
+  }
+}
+
 /// The formal backend over the IxVM and aggregation systems the command
 /// selected, together with an LRU-bounded dynamic circuit registry for
 /// `ixcc-aiur` accelerator packages. Verification and keys come from the
 /// shared systems; each lane builds its own proving backends on its device.
 pub struct Formal {
   systems: [System; 2],
+  ixvm_vk_mode: IxvmVkMode,
   eager_prover: ChildKind,
   dynamic: DynamicCircuitRegistry,
   identity: WordIdentity,
@@ -797,6 +828,16 @@ impl Formal {
       return Err(
         "the IxVM and aggregation systems use different STARK parameters"
           .into(),
+      );
+    }
+    let ixvm_vk_mode = select_ixvm_vk_mode(ixvm.key(), aggr.fixed_ixvm_key())?;
+    if let Some(fixed) = aggr.fixed_ixvm_key() {
+      eprintln!(
+        "[lanes] fixed kind=0 IxVM VK aggregation enabled (vk_digest={}, circuits={}, nodes={}, lookups={})",
+        fixed.vk_digest_hex(),
+        fixed.circuit_count,
+        fixed.node_count,
+        fixed.lookup_count,
       );
     }
     let function_index = |system: &System, entry, arity| {
@@ -848,6 +889,7 @@ impl Formal {
     ixvm::register_compiled_trace();
     Ok(Self {
       systems: [ixvm.clone(), aggr.clone()],
+      ixvm_vk_mode,
       eager_prover: ChildKind::Ixvm,
       dynamic,
       identity,
@@ -860,6 +902,13 @@ impl Formal {
       lazy_assumed_cache,
       claim_trace_shards: AtomicUsize::new(0),
     })
+  }
+
+  /// How `kind = 0` (`IxVM`) verifying keys are supplied to `ix_aggr`
+  /// ([`IxvmVkMode::FixedInCircuit`] when the aggregation artifact bakes the
+  /// `IxVM` VK into `FixedIxvmKey` tables, [`IxvmVkMode::Dynamic`] otherwise).
+  pub fn ixvm_vk_mode(&self) -> IxvmVkMode {
+    self.ixvm_vk_mode
   }
 
   /// Select which fixed system (`Ixvm` or `Aggr`) is warmed on a background
@@ -1015,27 +1064,7 @@ impl Formal {
     args: &[u64],
     reservation: &RecordReservation,
   ) -> Result<(Vec<Element>, Execution<Field>), PrepareFailure> {
-    let program = self.systems[1].program().checked();
-    let mut builder = AdviceBuilder::new(program.field())?;
-    for (channel, key, payload) in streams.entries() {
-      builder.push_bytes(*channel, key, payload)?;
-    }
-    let advice = builder.finish();
-    reservation.reserve(advice.retained_bytes().total()).map_err(resource)?;
-    let bound = bind_advice(
-      program,
-      self.systems[1].program().prepared_advice(),
-      None,
-      Kind::Recursion,
-      AGGR_ENTRY.to_owned(),
-      args,
-      &advice,
-      reservation,
-      serde_json::Map::new(),
-    )
-    .map_err(prep_failure)?;
-    drop(advice);
-    self.execute_bound(1, bound, reservation)
+    execute_aggr_streams(&self.systems[1], streams, args, reservation)
   }
 
   fn execute_bound(
@@ -1044,24 +1073,7 @@ impl Formal {
     bound: crate::request::Bound<'_>,
     reservation: &RecordReservation,
   ) -> Result<(Vec<Element>, Execution<Field>), PrepareFailure> {
-    let (record, _) = self.systems[artifact].program().executor().execute(
-      &bound.hints,
-      &bound.entry,
-      bound.args.clone(),
-      reservation,
-    );
-    let record = record.map_err(|error| match error.resource {
-      Some(budget) => resource(budget),
-      None => PrepareFailure::Other(format!("execution failed: {error}")),
-    })?;
-    if !record.output.is_empty() {
-      return Err("verifier returned a value".into());
-    }
-    let args = bound.args.clone();
-    let charged = bound.charged;
-    drop(bound);
-    reservation.release(charged);
-    Ok((args, record))
+    execute_bound_on(&self.systems[artifact], bound, reservation)
   }
 
   /// Planner options of a proof on `lane` within a `workspace`-byte host
@@ -1167,6 +1179,60 @@ impl Formal {
   }
 }
 
+fn execute_bound_on(
+  system: &System,
+  bound: crate::request::Bound<'_>,
+  reservation: &RecordReservation,
+) -> Result<(Vec<Element>, Execution<Field>), PrepareFailure> {
+  let (record, _) = system.program().executor().execute(
+    &bound.hints,
+    &bound.entry,
+    bound.args.clone(),
+    reservation,
+  );
+  let record = record.map_err(|error| match error.resource {
+    Some(budget) => resource(budget),
+    None => PrepareFailure::Other(format!("execution failed: {error}")),
+  })?;
+  if !record.output.is_empty() {
+    return Err("verifier returned a value".into());
+  }
+  let args = bound.args.clone();
+  let charged = bound.charged;
+  drop(bound);
+  reservation.release(charged);
+  Ok((args, record))
+}
+
+fn execute_aggr_streams(
+  aggr: &System,
+  streams: &Streams<'_>,
+  args: &[u64],
+  reservation: &RecordReservation,
+) -> Result<(Vec<Element>, Execution<Field>), PrepareFailure> {
+  let program = aggr.program().checked();
+  let mut builder = AdviceBuilder::new(program.field())?;
+  for (channel, key, payload) in streams.entries() {
+    builder.push_bytes(*channel, key, payload)?;
+  }
+  let advice = builder.finish();
+  reservation.reserve(advice.retained_bytes().total()).map_err(resource)?;
+  let bound = bind_advice(
+    program,
+    aggr.program().prepared_advice(),
+    None,
+    Kind::Recursion,
+    AGGR_ENTRY.to_owned(),
+    args,
+    &advice,
+    reservation,
+    serde_json::Map::new(),
+  )
+  .map_err(prep_failure)?;
+  drop(advice);
+  execute_bound_on(aggr, bound, reservation)
+}
+
 fn prepare_host_with(
   prover: &Prover,
   record: Execution<Field>,
@@ -1233,8 +1299,24 @@ fn prove_prepared_with(
       batch.pipelined.then_some(feed),
     )
   })?;
+  let circuits = prover.statistics();
+  let mut total_cells = 0u64;
+  let mut active_circuits = 0usize;
+  for shard in &layout.shards {
+    for (slice, circuit) in shard.circuits.iter().zip(&circuits) {
+      if slice.height > 0 {
+        active_circuits += 1;
+        let width = circuit.stage1_width
+          + circuit.stage2_width
+          + 3 * circuit.quotient_degree;
+        let h = u64::try_from(slice.height).unwrap_or(u64::MAX);
+        let w = u64::try_from(width).unwrap_or(u64::MAX);
+        total_cells = total_cells.saturating_add(h.saturating_mul(w));
+      }
+    }
+  }
   eprintln!(
-    "[lanes] {label} proof: {} trace shards, trace {:.1}s, proving {:.1}s, population stall {:.1}s{}, planned {} cells and {} rows/shard, device peak {} B",
+    "[lanes] {label} proof: {} trace shards, trace {:.1}s, proving {:.1}s, population stall {:.1}s{}, total_cells {total_cells}, active_circuits {active_circuits}, planned {} cells and {} rows/shard, device peak {} B",
     run.proof.proofs.len(),
     run.trace_seconds,
     run.proving_seconds,
@@ -1483,18 +1565,17 @@ impl Backend for Formal {
           })
           .transpose()?;
         validate_lane_device(lane, device)?;
-        let make_deferred = |kind: ChildKind| -> Result<DeferredProver, String> {
-          let system = self.systems[index(kind)].clone();
-          if kind == self.eager_prover {
-            DeferredProver::spawn_background(lane, kind, system, device)
-          } else {
-            Ok(DeferredProver::lazy(lane, kind, system, device))
-          }
-        };
-        let provers = [
-          make_deferred(ChildKind::Ixvm)?,
-          make_deferred(ChildKind::Aggr)?,
-        ];
+        let make_deferred =
+          |kind: ChildKind| -> Result<DeferredProver, String> {
+            let system = self.systems[index(kind)].clone();
+            if kind == self.eager_prover {
+              DeferredProver::spawn_background(lane, kind, system, device)
+            } else {
+              Ok(DeferredProver::lazy(lane, kind, system, device))
+            }
+          };
+        let provers =
+          [make_deferred(ChildKind::Ixvm)?, make_deferred(ChildKind::Aggr)?];
         let dynamic_provers =
           DynamicProverCache::new(device, self.dynamic.capacity())?;
         let pool = rayon::ThreadPoolBuilder::new()
@@ -1530,7 +1611,7 @@ impl Backend for Formal {
     let program = self.systems[0].program().checked();
     let mut report = serde_json::Map::new();
     let assume_binding = expected.context().is_some_and(|c| c.binding_assumed);
-    let (args, advice) = leaf_advice(
+    let LeafAdvice { args, advice, scope_constants } = leaf_advice(
       env,
       WitnessRequest::ShardCheckEnv { owned, inert, assume_binding },
       expected,
@@ -1579,8 +1660,10 @@ impl Backend for Formal {
         report.clone(),
       )
       .map_err(prep_failure)?;
-      let use_fast_demand = crate::lazy_assumed::fast_demand_for_executor(
+      let use_fast_demand = crate::lazy_assumed::fast_demand_for_claim(
         self.systems[0].program().executor().is_native(),
+        owned.len(),
+        scope_constants,
       );
       if use_fast_demand {
         let pre_demand_bytes = reservation.bytes();
@@ -1714,10 +1797,11 @@ impl Backend for Formal {
           &args,
           &advice,
           reservation,
-          report,
+          report.clone(),
         )
         .map_err(prep_failure)?;
-        drop(advice);
+        let advice = use_lazy.then_some(advice);
+        let pre_lean_bytes = reservation.bytes();
         let t_lean = Instant::now();
         let (lean_res, lean_exec_name) =
           self.systems[0].program().executor().execute(
@@ -1730,13 +1814,15 @@ impl Backend for Formal {
         let total_exec_ms = demand_exec_ms + lean_exec_ms;
         match lean_res {
           Ok(lean_rec) if lean_rec.output.is_empty() => {
-            let mode = if use_lazy { "fast-demand" } else { "fast-demand->eager" };
+            let mode =
+              if use_lazy { "fast-demand" } else { "fast-demand->eager" };
             eprintln!(
               "[lanes] self-contained ch8 ({mode}): demanded {demanded_raw}/{installed_count} installed -> {closed_count} closed (pass1={demand_exec_ms:.1}ms/{demand_exec_name}/{demand_exec_bytes}B, pass2={lean_exec_ms:.1}ms/{lean_exec_name}, total={total_exec_ms:.1}ms)"
             );
             let lean_args = bound_lean.args.clone();
             let charged = bound_lean.charged;
             drop(bound_lean);
+            drop(advice);
             reservation.release(charged);
             (lean_args, lean_rec)
           },
@@ -1744,6 +1830,7 @@ impl Backend for Formal {
             let budget = error.resource.expect("checked");
             let charged = bound_lean.charged;
             drop(bound_lean);
+            drop(advice);
             reservation.release(charged);
             return Err(resource(budget));
           },
@@ -1755,12 +1842,39 @@ impl Backend for Formal {
               },
               Err(e) => e.to_string(),
             };
-            let charged = bound_lean.charged;
-            drop(bound_lean);
-            reservation.release(charged);
-            return Err(PrepareFailure::Other(format!(
-              "self-contained ch8 lean re-exec failed (demand={demand_exec_ms:.1}ms, lean={lean_exec_ms:.1}ms, total={total_exec_ms:.1}ms): {msg}"
-            )));
+            if use_lazy {
+              let lean_exec_bytes =
+                reservation.bytes().saturating_sub(pre_lean_bytes);
+              let lean_meta = bound_lean.charged.saturating_sub(advice_bytes);
+              drop(bound_lean);
+              reservation.release(lean_exec_bytes.saturating_add(lean_meta));
+              eprintln!(
+                "[lanes] self-contained ch8 lean retry -> eager (demanded {demanded_raw}/{installed_count} -> {closed_count} closed, pass1={demand_exec_ms:.1}ms, pass2={lean_exec_ms:.1}ms): {msg}"
+              );
+              let advice = advice.expect("kept for lazy retry");
+              let bound_retry = bind_advice(
+                program,
+                self.systems[0].program().prepared_advice(),
+                None,
+                Kind::Ixvm,
+                IXVM_ENTRY.to_owned(),
+                &args,
+                &advice,
+                reservation,
+                report,
+              )
+              .map_err(prep_failure)?;
+              drop(advice);
+              self.execute_bound(0, bound_retry, reservation)?
+            } else {
+              let charged = bound_lean.charged;
+              drop(bound_lean);
+              drop(advice);
+              reservation.release(charged);
+              return Err(PrepareFailure::Other(format!(
+                "self-contained ch8 lean re-exec failed (demand={demand_exec_ms:.1}ms, lean={lean_exec_ms:.1}ms, total={total_exec_ms:.1}ms): {msg}"
+              )));
+            }
           },
         }
       } else {
@@ -1828,10 +1942,10 @@ impl Backend for Formal {
             &args,
             &advice,
             reservation,
-            report,
+            report.clone(),
           )
           .map_err(prep_failure)?;
-          drop(advice);
+          let pre_lean_bytes = reservation.bytes();
           let t_lean = Instant::now();
           let (lean_res, _) = self.systems[0].program().executor().execute(
             &bound_lean.hints,
@@ -1849,6 +1963,7 @@ impl Backend for Formal {
               let lean_args = bound_lean.args.clone();
               let charged = bound_lean.charged;
               drop(bound_lean);
+              drop(advice);
               reservation.release(charged);
               (lean_args, lean_rec)
             },
@@ -1856,6 +1971,7 @@ impl Backend for Formal {
               let budget = error.resource.expect("checked");
               let charged = bound_lean.charged;
               drop(bound_lean);
+              drop(advice);
               reservation.release(charged);
               return Err(resource(budget));
             },
@@ -1867,20 +1983,42 @@ impl Backend for Formal {
                 },
                 Err(e) => e.to_string(),
               };
-              let charged = bound_lean.charged;
+              let lean_exec_bytes =
+                reservation.bytes().saturating_sub(pre_lean_bytes);
+              let lean_meta = bound_lean.charged.saturating_sub(advice_bytes);
               drop(bound_lean);
-              reservation.release(charged);
-              return Err(PrepareFailure::Other(format!(
-                "self-contained ch8 lean re-exec failed (demand={demand_exec_ms:.1}ms, lean={lean_exec_ms:.1}ms, total={total_exec_ms:.1}ms): {msg}"
-              )));
+              reservation.release(lean_exec_bytes.saturating_add(lean_meta));
+              eprintln!(
+                "[lanes] self-contained ch8 lean retry -> eager (demanded {demanded_raw}/{installed_count} -> {closed_count} closed, demand={demand_exec_ms:.1}ms, lean={lean_exec_ms:.1}ms): {msg}"
+              );
+              let bound_retry = bind_advice(
+                program,
+                self.systems[0].program().prepared_advice(),
+                None,
+                Kind::Ixvm,
+                IXVM_ENTRY.to_owned(),
+                &args,
+                &advice,
+                reservation,
+                report,
+              )
+              .map_err(prep_failure)?;
+              drop(advice);
+              self.execute_bound(0, bound_retry, reservation)?
             },
           }
         } else {
+          let owned_pct = owned
+            .len()
+            .saturating_mul(100)
+            .checked_div(scope_constants)
+            .unwrap_or(100);
           eprintln!(
-            "[lanes] self-contained ch8: demanded {}/{} installed -> {} closed (kept eager, demand={demand_exec_ms:.1}ms, total={demand_exec_ms:.1}ms)",
+            "[lanes] self-contained ch8: demanded {}/{} installed -> {} closed (kept eager, owned={}/{scope_constants}={owned_pct}%, demand={demand_exec_ms:.1}ms, total={demand_exec_ms:.1}ms)",
             extracted.demanded_raw,
             extracted.installed_count,
             extracted.needed.len(),
+            owned.len(),
           );
           let eager_args = bound_eager.args.clone();
           let charged = bound_eager.charged;
@@ -1931,8 +2069,9 @@ impl Backend for Formal {
     let shape = spec.shape.ok_or("aggregate proof slot has no shape")?;
     let keys = self.keys();
     let streams = match (spec.op, children) {
-      (PlanOp::Join(..), [left, right]) => streams::pair(
+      (PlanOp::Join(..), [left, right]) => streams::pair_with_mode(
         keys,
+        self.ixvm_vk_mode,
         shape,
         child(left),
         child(right),
@@ -1968,6 +2107,7 @@ impl Backend for Formal {
     record: ClaimRecord,
   ) -> Result<ProvenClaim<FormalProof>, String> {
     let ClaimRecord { claim, claim_bytes, prepared } = record;
+    let _ = lane.ensure_ixvm_and_warm_aggr()?;
     let proof = self.prove(lane, ChildKind::Ixvm, &prepared)?;
     drop(prepared);
     Ok(ProvenClaim { claim, claim_bytes, proof })
@@ -2027,8 +2167,9 @@ impl Backend for Formal {
     proof: &FormalProof,
     reservation: &RecordReservation,
   ) -> Result<FormalProof, String> {
-    let streams = streams::wrap(
+    let streams = streams::wrap_with_mode(
       self.keys(),
+      self.ixvm_vk_mode,
       aggregate_controller::protocol::shape_code(ChildKind::Aggr, None),
       Transport {
         kind: ChildKind::Aggr,
@@ -2059,8 +2200,9 @@ impl Backend for Formal {
     proof: &FormalProof,
     reservation: &RecordReservation,
   ) -> Result<Option<FormalProof>, String> {
-    let streams = streams::wrap(
+    let streams = streams::wrap_with_mode(
       self.keys(),
+      self.ixvm_vk_mode,
       aggregate_controller::protocol::shape_code(ChildKind::Aggr, None),
       Transport {
         kind: ChildKind::Aggr,
@@ -2096,14 +2238,17 @@ impl Backend for Formal {
     let keys = self.keys();
     let output = node.output();
     let streams = match node {
-      ExtraNode::Discharge { child, binding, output } => streams::discharge(
-        keys,
-        transport(child),
-        child.claim_bytes,
-        transport(binding),
-        binding.claim_bytes,
-        output,
-      )?,
+      ExtraNode::Discharge { child, binding, output } => {
+        streams::discharge_with_mode(
+          keys,
+          self.ixvm_vk_mode,
+          transport(child),
+          child.claim_bytes,
+          transport(binding),
+          binding.claim_bytes,
+          output,
+        )?
+      },
       ExtraNode::Catalog { shape, children, output, preimages, trees } => {
         if children.iter().any(|c| c.kind != ChildKind::Aggr) {
           return Err("a catalog join folds aggregate proofs".into());
@@ -2166,7 +2311,17 @@ impl Backend for Formal {
     let args = system.program().checked().field().decode(args)?;
     let batch =
       BatchProof::from_bytes(&proof.raw).map_err(|e| e.to_string())?;
-    verifier.verify_batch(entry, &args, &[], &batch)
+    let t_verify = Instant::now();
+    verifier.verify_batch(entry, &args, &[], &batch)?;
+    let batch_verify_s = t_verify.elapsed().as_secs_f64();
+    if batch_verify_s >= 0.05 {
+      eprintln!(
+        "[lanes] verify {} ({} trace shards): batch_verify_s {batch_verify_s:.3}s",
+        ProverChildKind::from(kind).label(),
+        batch.proofs.len(),
+      );
+    }
+    Ok(())
   }
 
   fn verify_on(
@@ -2374,6 +2529,638 @@ pub fn aggregate_catalog(
     Some(&config.expected_root),
   )?;
   store_address(root.trim())
+}
+
+/// Environment variable enabling compact 8-ary root normalization.
+pub const COMPACT_ROOT_ENV: &str = "IX_COMPACT_ROOT";
+
+/// Environment variable overriding the compact 8-ary normalized-root blowup
+/// profile (`"2"`, `"3"`, or `"4"`; default `"2"` so single-shard
+/// normalization fits cleanly in 96 GiB HBM with zero NVMe spilling).
+pub const COMPACT_ROOT_LB_ENV: &str = "IX_COMPACT_ROOT_LB";
+
+/// FRI shape limits admitted for real compact 8-ary normalized aggregate roots
+/// (`max_log_arity <= 3`, `log_final_poly_len <= 8`, `cap_height == 0`).
+pub const COMPACT_ROOT_SHAPE_LIMITS: stark_key::security::ShapeLimits =
+  stark_key::security::ShapeLimits {
+    max_log_arity: 3,
+    max_log_final_poly_len: 8,
+  };
+
+/// Admitted compact 8-ary normalized-root FRI parameter profiles (all
+/// `cap_height = 0`, `max_log_arity = 3`, `log_final_poly_len = min(8, min_log - 1)`,
+/// and verified against [`stark_key::security::check_with_shape`] for >= 128b
+/// finite-`m` Johnson and >= 80b CertiFRI unique-decoding security).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CompactRootProfile {
+  /// `lb=2, q=108, qpow=28, mla=3` (131.14b Johnson, 101.22b UD, 244b conj).
+  /// Matches `aggr`'s default `lb=2` commitment parameters so single-shard
+  /// normalization fits inside 96 GiB HBM (~71.6 GiB peak VRAM, zero NVMe
+  /// spilling) and reuses `aggr`'s compiled circuits in < 5 ms.
+  #[default]
+  Lb2,
+  /// `lb=3, q=70, qpow=28, mla=3` (129.85b Johnson, 86.10b UD, 238b conj).
+  Lb3,
+  /// `lb=4, q=58, qpow=28, mla=3` (141.39b Johnson, 80.90b UD, 260b conj;
+  /// legacy W3-15 profile).
+  Lb4,
+}
+
+impl CompactRootProfile {
+  /// All verifier-admitted compact-root profiles in preference order (`Lb2`
+  /// first because its `lb=2` verifying key derives in < 1 ms from `aggr`).
+  pub const ALL: [Self; 3] = [Self::Lb2, Self::Lb3, Self::Lb4];
+
+  pub const fn log_blowup(self) -> usize {
+    match self {
+      Self::Lb2 => 2,
+      Self::Lb3 => 3,
+      Self::Lb4 => 4,
+    }
+  }
+
+  pub const fn num_queries(self) -> usize {
+    match self {
+      Self::Lb2 => 108,
+      Self::Lb3 => 70,
+      Self::Lb4 => 58,
+    }
+  }
+
+  pub const fn query_proof_of_work_bits(self) -> usize {
+    28
+  }
+
+  pub const fn label(self) -> &'static str {
+    match self {
+      Self::Lb2 => "lb2",
+      Self::Lb3 => "lb3",
+      Self::Lb4 => "lb4",
+    }
+  }
+
+  pub fn parse(raw: &str) -> Result<Self, String> {
+    match raw.trim() {
+      "" | "2" | "lb2" => Ok(Self::Lb2),
+      "3" | "lb3" => Ok(Self::Lb3),
+      "4" | "lb4" => Ok(Self::Lb4),
+      other => Err(format!(
+        "invalid {COMPACT_ROOT_LB_ENV}={other:?}: expected 2, 3, or 4"
+      )),
+    }
+  }
+
+  pub fn from_env() -> Result<Self, String> {
+    match std::env::var(COMPACT_ROOT_LB_ENV) {
+      Ok(raw) => Self::parse(&raw),
+      Err(std::env::VarError::NotPresent) => Ok(Self::default()),
+      Err(err) => Err(format!("{COMPACT_ROOT_LB_ENV}: {err}")),
+    }
+  }
+}
+
+/// Compact 8-ary normalized root parameters for `profile` (`cap_height = 0`,
+/// `max_log_arity = 3`, `lfp = min(8, min_log - 1)`), verified against
+/// [`stark_key::security::check_with_shape`].
+pub fn compact_root_parameters_for_profile(
+  log_heights: &[u8],
+  profile: CompactRootProfile,
+) -> Result<
+  (multi_stark::types::CommitmentParameters, multi_stark::types::FriParameters),
+  String,
+> {
+  let min_log =
+    log_heights.iter().copied().min().ok_or("empty fixed root log_heights")?;
+  if min_log == 0 {
+    return Err("fixed root log_heights must be positive".into());
+  }
+  let log_final_poly_len = COMPACT_ROOT_SHAPE_LIMITS
+    .max_log_final_poly_len
+    .min(usize::from(min_log).saturating_sub(1));
+  let cp = multi_stark::types::CommitmentParameters {
+    log_blowup: profile.log_blowup(),
+    cap_height: 0,
+  };
+  let fp = multi_stark::types::FriParameters {
+    log_final_poly_len,
+    max_log_arity: COMPACT_ROOT_SHAPE_LIMITS.max_log_arity,
+    num_queries: profile.num_queries(),
+    commit_proof_of_work_bits: 0,
+    query_proof_of_work_bits: profile.query_proof_of_work_bits(),
+  };
+  stark_key::security::check_with_shape(&cp, &fp, COMPACT_ROOT_SHAPE_LIMITS)?;
+  Ok((cp, fp))
+}
+
+/// Compact 8-ary normalized root parameters for the active
+/// [`CompactRootProfile`] (`IX_COMPACT_ROOT_LB`, default `Lb2`:
+/// `lb=2, q=108, qpow=28, mla=3, lfp=min(8, min_log - 1)`).
+pub fn compact_root_parameters(
+  log_heights: &[u8],
+) -> Result<
+  (multi_stark::types::CommitmentParameters, multi_stark::types::FriParameters),
+  String,
+> {
+  compact_root_parameters_for_profile(
+    log_heights,
+    CompactRootProfile::from_env()?,
+  )
+}
+
+/// Derive the trusted compact 8-ary normalized-root verifying key bytes for
+/// `aggr` and `profile` on CPU without any proof or CUDA context.
+///
+/// When `profile`'s commitment parameters match `aggr`'s (e.g., default
+/// [`CompactRootProfile::Lb2`] with `aggr` at `lb=2`), re-encodes `aggr`'s
+/// already-compiled system directly in < 1 ms instead of rebuilding all 60
+/// aggregation circuits.
+pub fn compact_root_verifying_key_for_profile(
+  aggr: &System,
+  log_heights: &[u8],
+  profile: CompactRootProfile,
+) -> Result<Vec<u8>, String> {
+  let (cp, fp) = compact_root_parameters_for_profile(log_heights, profile)?;
+  if cp.log_blowup == aggr.parameters().log_blowup && cp.cap_height == 0 {
+    return aggr
+      .verifier()
+      .verifying_key_bytes_with_fri(fp, COMPACT_ROOT_SHAPE_LIMITS);
+  }
+  let plan = aggr.program().plan()?;
+  let verifier = aiur::trace::stark::Backend::for_batch_verification_with_fri(
+    plan,
+    cp,
+    fp,
+    COMPACT_ROOT_SHAPE_LIMITS,
+  )?;
+  verifier.verifying_key_bytes()
+}
+
+/// Derive the trusted compact 8-ary normalized-root verifying key bytes for
+/// `aggr` under the active [`CompactRootProfile`] (`IX_COMPACT_ROOT_LB`,
+/// default `Lb2`) on CPU without any proof or CUDA context.
+pub fn compact_root_verifying_key(
+  aggr: &System,
+  log_heights: &[u8],
+) -> Result<Vec<u8>, String> {
+  compact_root_verifying_key_for_profile(
+    aggr,
+    log_heights,
+    CompactRootProfile::from_env()?,
+  )
+}
+
+/// Output of [`normalize_root_compact`] / [`normalize_root_compact_with_allowed`]:
+/// the compact 8-ary verifying key bytes and the raw single-shard normalized
+/// `BatchProof` bytes verified under that key.
+pub struct NormalizedCompactRoot {
+  pub verifying_key: Vec<u8>,
+  pub proof: Vec<u8>,
+}
+
+/// `ix compress` normalization of a formal aggregate root, as configured.
+pub struct NormalizeConfig {
+  /// The CUDA device to prove on; `None` proves on the CPU.
+  pub device: Option<i32>,
+  /// Planner options; the layout comes from the normalization's heights.
+  pub options: Options,
+}
+
+fn validate_allowed_for_aggr(
+  aggr: &System,
+  aggr_index: u64,
+  allowed: &[u8],
+) -> Result<(), String> {
+  if allowed.len() != 80 {
+    return Err(format!(
+      "allowed identity blob must be 80 bytes (got {})",
+      allowed.len()
+    ));
+  }
+  let expected_aggr_digest = *blake3::hash(aggr.key()).as_bytes();
+  if allowed[40..72] != expected_aggr_digest {
+    return Err(
+      "allowed identity blob aggregation verifying-key digest mismatch".into(),
+    );
+  }
+  let allowed_aggr_index = u64::from_le_bytes(
+    allowed[72..80].try_into().expect("allowed slice length checked to be 80"),
+  );
+  if allowed_aggr_index != aggr_index {
+    return Err(format!(
+      "allowed identity blob aggregation entry index {allowed_aggr_index} \
+       does not match system entry index {aggr_index}"
+    ));
+  }
+  if let Some(fixed) = aggr.fixed_ixvm_key()
+    && allowed[0..32] != fixed.vk_digest
+  {
+    return Err(
+      "allowed identity blob IxVM verifying-key digest does not match \
+       fixed-IxVM-VK aggregation artifact"
+        .into(),
+    );
+  }
+  Ok(())
+}
+
+fn allowed_for_systems(
+  ixvm: &System,
+  aggr: &System,
+) -> Result<Vec<u8>, String> {
+  if ixvm.parameters() != aggr.parameters() {
+    return Err(
+      "the IxVM and aggregation systems use different STARK parameters".into(),
+    );
+  }
+  let _ = select_ixvm_vk_mode(ixvm.key(), aggr.fixed_ixvm_key())?;
+  let ixvm_id = ixvm.identity(IXVM_ENTRY, 8)?;
+  if ixvm_id.call_channel != FORMAL_CALL_CHANNEL {
+    return Err("claim lacks its call namespace".into());
+  }
+  let aggr_id = aggr.identity(AGGR_ENTRY, 16)?;
+  if aggr_id.call_channel != FORMAL_CALL_CHANNEL {
+    return Err("claim lacks its call namespace".into());
+  }
+  Ok(allowed_blob(
+    ixvm.key(),
+    ixvm_id.function_index,
+    aggr.key(),
+    aggr_id.function_index,
+  ))
+}
+
+fn decode_aggr_proof(bytes: &[u8]) -> Result<(&[u8], BatchProof), String> {
+  if bytes.starts_with(IXVM_MAGIC) {
+    return Err("normalization wraps an aggregate proof".into());
+  }
+  let Some(raw) = bytes.strip_prefix(AGGR_MAGIC) else {
+    return Err("not a formal Aiur proof".into());
+  };
+  let batch = BatchProof::from_bytes(raw).map_err(|e| e.to_string())?;
+  if batch.to_bytes().map_err(|e| e.to_string())? != raw {
+    return Err("noncanonical or trailing proof bytes".into());
+  }
+  Ok((raw, batch))
+}
+
+fn normalize_workspace(config: &NormalizeConfig) -> Result<usize, String> {
+  if let Some(bytes) = config.options.max_ram_bytes {
+    let n = usize::try_from(bytes)
+      .map_err(|e| format!("max_ram_bytes exceeds host address space: {e}"))?;
+    if n == 0 {
+      return Err("max_ram_bytes must be positive".into());
+    }
+    return Ok(n);
+  }
+  match std::env::var("AIUR_HOST_WORKSPACE_BYTES") {
+    Ok(value) => {
+      value.parse::<usize>().ok().filter(|&n| n > 0).ok_or_else(|| {
+        "AIUR_HOST_WORKSPACE_BYTES must be a positive integer".to_owned()
+      })
+    },
+    Err(std::env::VarError::NotPresent) => {
+      let cells = usize::try_from(planning::configured_cells()?)
+        .map_err(|e| e.to_string())?;
+      cell_workspace(cells)
+        .ok_or_else(|| "prover workspace budget overflow".to_owned())
+    },
+    Err(error) => Err(format!("AIUR_HOST_WORKSPACE_BYTES: {error}")),
+  }
+}
+
+fn execute_root_wrap_with_allowed(
+  aggr: &System,
+  allowed: &[u8],
+  claim: &[u8],
+  proof: &[u8],
+) -> Result<(Vec<u64>, Vec<Element>, Execution<Field>), String> {
+  let identity = aggr.identity(AGGR_ENTRY, 16)?;
+  if identity.call_channel != FORMAL_CALL_CHANNEL {
+    return Err("claim lacks its call namespace".into());
+  }
+  validate_allowed_for_aggr(aggr, identity.function_index, allowed)?;
+  let (raw, batch) = decode_aggr_proof(proof)?;
+  let mut public_args = packed_digest(allowed);
+  public_args.extend(packed_digest(claim));
+  let mut outer = Vec::with_capacity(2 + public_args.len());
+  outer.push(FORMAL_CALL_CHANNEL);
+  outer.push(identity.function_index);
+  outer.extend_from_slice(&public_args);
+  let field_args = aggr.program().checked().field().decode(&public_args)?;
+  let t_verify = Instant::now();
+  aggr
+    .verifier()
+    .verify_batch(AGGR_ENTRY, &field_args, &[], &batch)
+    .map_err(|e| format!("aggregate root: {e}"))?;
+  eprintln!(
+    "[lanes] verify root input ({} trace shards): batch_verify_s {:.3}s",
+    batch.proofs.len(),
+    t_verify.elapsed().as_secs_f64(),
+  );
+  let claims = serialize_claims(&[&outer]);
+  let ixvm_vk_mode = if aggr.fixed_ixvm_key().is_some() {
+    IxvmVkMode::FixedInCircuit
+  } else {
+    IxvmVkMode::Dynamic
+  };
+  let keys = Keys { allowed, ixvm: &[], aggr: aggr.key() };
+  let streams = streams::wrap_with_mode(
+    keys,
+    ixvm_vk_mode,
+    aggregate_controller::protocol::shape_code(ChildKind::Aggr, None),
+    Transport { kind: ChildKind::Aggr, proof: raw, claims: &claims },
+  );
+  let pool = record_pool::RecordPool::new(usize::MAX / 2, 16 << 20);
+  let reservation = pool
+    .try_admit()
+    .map_err(|e| format!("record admission: {e:?}"))?
+    .ok_or("record pool refused admission")?;
+  let (args, record) =
+    execute_aggr_streams(aggr, &streams, &public_args, &reservation)
+      .map_err(String::from)?;
+  drop(streams);
+  Ok((outer, args, record))
+}
+
+/// Like [`normalize_root`], taking the 80-byte `allowed` identity blob directly
+/// without loading or preparing the `IxVM` system.
+///
+/// Shape-1 (`ChildKind::Aggr`) root wrapping never verifies a `kind = 0`
+/// (`IxVM`) child; `allowed` is validated against `aggr`'s verifying key, entry
+/// index, and optional baked-in `FixedIxvmKey` digest before execution.
+pub fn normalize_root_with_allowed(
+  config: &NormalizeConfig,
+  aggr: &System,
+  allowed: &[u8],
+  log_heights: &[u8],
+  claim: &[u8],
+  proof: &[u8],
+) -> Result<Vec<u8>, String> {
+  let mut prove_options = config.options.clone();
+  prove_options.fixed_log_heights = Some(log_heights.to_vec());
+  prove_options.validate()?;
+  validate_lane_device(0, config.device)?;
+  let aggr_id = aggr.identity(AGGR_ENTRY, 16)?;
+  if aggr_id.call_channel != FORMAL_CALL_CHANNEL {
+    return Err("claim lacks its call namespace".into());
+  }
+  validate_allowed_for_aggr(aggr, aggr_id.function_index, allowed)?;
+  let workspace = normalize_workspace(config)?;
+  let threads = thread::available_parallelism().map_or(1, usize::from).max(1);
+
+  // Overlap Aggr prover setup on the target device with CPU stream execution.
+  let (prover_res, wrap_res) = thread::scope(|scope| {
+    let prover_handle = scope.spawn(|| aggr.prover(config.device));
+    let wrap_res = execute_root_wrap_with_allowed(aggr, allowed, claim, proof);
+    let prover_res = prover_handle.join().unwrap_or_else(|_panic| {
+      Err("aggr prover initialization thread panicked".into())
+    });
+    (prover_res, wrap_res)
+  });
+  let (outer, args, record) = wrap_res?;
+  let prover = prover_res?;
+  let prover_claim: Vec<u64> = prover
+    .claim(AGGR_ENTRY, &args, &[])?
+    .iter()
+    .map(PrimeField64::as_canonical_u64)
+    .collect();
+  if prover_claim != outer {
+    return Err("normalized root prover outer claim mismatch".into());
+  }
+
+  let thread_pool = rayon::ThreadPoolBuilder::new()
+    .num_threads(threads)
+    .build()
+    .map_err(|e| e.to_string())?;
+  let feed = ShardFeed::new(threads)?;
+  prove_options.device = config.device;
+  prove_options.single_shard = false;
+  prove_options.max_ram_bytes = Some(workspace as u64);
+  let prepared = thread_pool
+    .install(|| {
+      prepare_host_with(
+        &prover,
+        record,
+        AGGR_ENTRY,
+        &args,
+        &prove_options,
+        None,
+      )
+    })
+    .map_err(String::from)?;
+  let normalized = prove_prepared_with(
+    &prover,
+    &thread_pool,
+    &feed,
+    "aggregate",
+    &prepared,
+    &[],
+    &prove_options,
+    false,
+    workspace,
+  )?;
+  let t_verify = Instant::now();
+  aggr
+    .verifier()
+    .verify_batch(AGGR_ENTRY, &args, &[], &normalized)
+    .map_err(|e| format!("normalized root: {e}"))?;
+  eprintln!(
+    "[lanes] verify normalized root ({} trace shards): batch_verify_s {:.3}s",
+    normalized.proofs.len(),
+    t_verify.elapsed().as_secs_f64(),
+  );
+  if normalized.proofs.len() != 1 {
+    return Err(format!(
+      "the normalized root has {} trace shards, not one",
+      normalized.proofs.len()
+    ));
+  }
+  normalized.to_bytes().map_err(|e| e.to_string())
+}
+
+/// Wrap the aggregate root `proof` (an encoded `IXAGGR2` proof) of `claim`
+/// once more with `ix_aggr` and prove the wrap as one trace shard with every
+/// circuit active at the log2 heights `log_heights`, in system circuit
+/// order. Every root that fits those heights then has a proof of one shape,
+/// which a verifier circuit fixed in advance checks. The root is verified
+/// before it is wrapped and the wrap after it is proved; returns the raw
+/// proof of the wrap, whose outer claim is the root's.
+pub fn normalize_root(
+  config: &NormalizeConfig,
+  ixvm: &System,
+  aggr: &System,
+  log_heights: &[u8],
+  claim: &[u8],
+  proof: &[u8],
+) -> Result<Vec<u8>, String> {
+  let allowed = allowed_for_systems(ixvm, aggr)?;
+  normalize_root_with_allowed(config, aggr, &allowed, log_heights, claim, proof)
+}
+
+/// Like [`normalize_root_with_allowed`], proving the single-shard all-active
+/// wrap under compact 8-ary FRI for `profile` (`cap_height = 0, mla = 3,
+/// lfp = min(8, min_log - 1)`), without loading or preparing the `IxVM` system.
+///
+/// When `profile`'s commitment parameters match `aggr`'s (default
+/// [`CompactRootProfile::Lb2`]), reuses `aggr`'s compiled circuits directly via
+/// [`System::prover_with_fri`] (< 5 ms prover init, ~71.6 GiB peak VRAM, zero
+/// NVMe spill on 96 GiB GPUs).
+pub fn normalize_root_compact_with_profile_and_allowed(
+  config: &NormalizeConfig,
+  aggr: &System,
+  allowed: &[u8],
+  log_heights: &[u8],
+  claim: &[u8],
+  proof: &[u8],
+  profile: CompactRootProfile,
+) -> Result<NormalizedCompactRoot, String> {
+  let (cp, fp) = compact_root_parameters_for_profile(log_heights, profile)?;
+  let mut prove_options = config.options.clone();
+  prove_options.fixed_log_heights = Some(log_heights.to_vec());
+  prove_options.validate()?;
+  validate_lane_device(0, config.device)?;
+  let aggr_id = aggr.identity(AGGR_ENTRY, 16)?;
+  if aggr_id.call_channel != FORMAL_CALL_CHANNEL {
+    return Err("claim lacks its call namespace".into());
+  }
+  validate_allowed_for_aggr(aggr, aggr_id.function_index, allowed)?;
+  let workspace = normalize_workspace(config)?;
+  let threads = thread::available_parallelism().map_or(1, usize::from).max(1);
+  let reuse_aggr_circuits =
+    cp.log_blowup == aggr.parameters().log_blowup && cp.cap_height == 0;
+
+  // Overlap compact prover setup on the target device with CPU stream execution.
+  let (prover_res, wrap_res) = thread::scope(|scope| {
+    let prover_handle = scope.spawn(|| -> Result<Prover, String> {
+      if reuse_aggr_circuits {
+        aggr.prover_with_fri(fp, COMPACT_ROOT_SHAPE_LIMITS, config.device)
+      } else {
+        let plan = aggr.program().plan()?;
+        aiur::trace::stark::Backend::for_batch_on_device_with_fri(
+          plan,
+          cp,
+          fp,
+          COMPACT_ROOT_SHAPE_LIMITS,
+          config.device,
+        )
+      }
+    });
+    let wrap_res = execute_root_wrap_with_allowed(aggr, allowed, claim, proof);
+    let prover_res = prover_handle.join().unwrap_or_else(|_panic| {
+      Err("compact root prover initialization thread panicked".into())
+    });
+    (prover_res, wrap_res)
+  });
+  let (outer, args, record) = wrap_res?;
+  let compact_prover = prover_res?;
+  let verifying_key = compact_prover.verifying_key_bytes()?;
+  let compact_claim: Vec<u64> = compact_prover
+    .claim(AGGR_ENTRY, &args, &[])?
+    .iter()
+    .map(PrimeField64::as_canonical_u64)
+    .collect();
+  if compact_claim != outer {
+    return Err("compact root prover outer claim mismatch".into());
+  }
+
+  let thread_pool = rayon::ThreadPoolBuilder::new()
+    .num_threads(threads)
+    .build()
+    .map_err(|e| e.to_string())?;
+  let feed = ShardFeed::new(threads)?;
+  prove_options.device = config.device;
+  prove_options.single_shard = false;
+  prove_options.max_ram_bytes = Some(workspace as u64);
+  let prepared = thread_pool
+    .install(|| {
+      prepare_host_with(
+        &compact_prover,
+        record,
+        AGGR_ENTRY,
+        &args,
+        &prove_options,
+        None,
+      )
+    })
+    .map_err(String::from)?;
+  let normalized = prove_prepared_with(
+    &compact_prover,
+    &thread_pool,
+    &feed,
+    "compact-root",
+    &prepared,
+    &[],
+    &prove_options,
+    false,
+    workspace,
+  )?;
+  compact_prover
+    .verify_normalized(AGGR_ENTRY, &args, &[], &normalized)
+    .map_err(|e| format!("compact normalized root: {e}"))?;
+  if normalized.proofs.len() != 1 {
+    return Err(format!(
+      "the compact normalized root has {} trace shards, not one",
+      normalized.proofs.len()
+    ));
+  }
+  let raw = normalized.to_bytes().map_err(|e| e.to_string())?;
+  eprintln!(
+    "[normalize] compact 8-ary root ({}): lb={} q={} qpow={} mla={} lfp={} ({} bytes)",
+    profile.label(),
+    cp.log_blowup,
+    fp.num_queries,
+    fp.query_proof_of_work_bits,
+    fp.max_log_arity,
+    fp.log_final_poly_len,
+    raw.len(),
+  );
+  Ok(NormalizedCompactRoot { verifying_key, proof: raw })
+}
+
+/// Like [`normalize_root_compact_with_profile_and_allowed`], selecting the
+/// compact-root profile from `IX_COMPACT_ROOT_LB` (default
+/// [`CompactRootProfile::Lb2`]).
+pub fn normalize_root_compact_with_allowed(
+  config: &NormalizeConfig,
+  aggr: &System,
+  allowed: &[u8],
+  log_heights: &[u8],
+  claim: &[u8],
+  proof: &[u8],
+) -> Result<NormalizedCompactRoot, String> {
+  let profile = CompactRootProfile::from_env()?;
+  normalize_root_compact_with_profile_and_allowed(
+    config,
+    aggr,
+    allowed,
+    log_heights,
+    claim,
+    proof,
+    profile,
+  )
+}
+
+/// Like [`normalize_root`], proving the single-shard all-active wrap under the
+/// active compact 8-ary FRI profile (`IX_COMPACT_ROOT_LB`, default
+/// [`CompactRootProfile::Lb2`]: `lb=2, q=108, qpow=28, mla=3,
+/// lfp=min(8, min_log - 1)`).
+pub fn normalize_root_compact(
+  config: &NormalizeConfig,
+  ixvm: &System,
+  aggr: &System,
+  log_heights: &[u8],
+  claim: &[u8],
+  proof: &[u8],
+) -> Result<NormalizedCompactRoot, String> {
+  let allowed = allowed_for_systems(ixvm, aggr)?;
+  normalize_root_compact_with_allowed(
+    config,
+    aggr,
+    &allowed,
+    log_heights,
+    claim,
+    proof,
+  )
 }
 
 #[cfg(test)]
@@ -2588,9 +3375,8 @@ mod tests {
       let handles: Vec<_> = (0..4)
         .map(|_| {
           let lazy = Arc::clone(&lazy);
-          scope.spawn(move || {
-            lazy.get().unwrap().verifying_key_bytes().unwrap()
-          })
+          scope
+            .spawn(move || lazy.get().unwrap().verifying_key_bytes().unwrap())
         })
         .collect();
       handles.into_iter().map(|h| h.join().unwrap()).collect()
@@ -2617,5 +3403,359 @@ mod tests {
       DeferredProver::spawn_background(1, ChildKind::Ixvm, system, None)
         .unwrap();
     drop(dropped);
+  }
+
+  #[test]
+  fn aggr_prover_warms_in_background_after_ixvm_ready() {
+    let params = ProtocolParameters::default();
+    let system = load_system(GROUPING_FIXTURE, params);
+    let provers = [
+      DeferredProver::spawn_background(
+        0,
+        ChildKind::Ixvm,
+        system.clone(),
+        None,
+      )
+      .unwrap(),
+      DeferredProver::lazy(0, ChildKind::Aggr, system.clone(), None),
+    ];
+    let lane = Lane {
+      provers,
+      dynamic_provers: DynamicProverCache::new(None, 1).unwrap(),
+      pool: rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap(),
+      feed: ShardFeed::new(1).unwrap(),
+      device: None,
+    };
+
+    // Before the first claim proves, `Aggr` stays idle (zero startup contention).
+    assert!(lane.provers[index(ChildKind::Aggr)].cell.get().is_none());
+    assert!(matches!(
+      *lane.provers[index(ChildKind::Aggr)].init.lock().unwrap(),
+      ProverInitState::Idle
+    ));
+
+    // Once `Ixvm` is ready on the first claim, `Aggr` begins warming in the background.
+    let ixvm = lane.ensure_ixvm_and_warm_aggr().unwrap();
+    assert_eq!(ixvm.verifying_key_bytes().unwrap().as_slice(), system.key());
+    assert!(!matches!(
+      *lane.provers[index(ChildKind::Aggr)].init.lock().unwrap(),
+      ProverInitState::Idle
+    ));
+
+    // The warmed `Aggr` prover resolves cleanly with matching VK bytes and
+    // repeated warm calls remain idempotent.
+    let aggr = lane.prover(ChildKind::Aggr).unwrap();
+    assert_eq!(aggr.verifying_key_bytes().unwrap().as_slice(), system.key());
+    assert_eq!(
+      lane
+        .ensure_ixvm_and_warm_aggr()
+        .unwrap()
+        .verifying_key_bytes()
+        .unwrap()
+        .as_slice(),
+      system.key()
+    );
+  }
+
+  #[test]
+  fn compact_root_parameters_and_8ary_normalized_proof_roundtrip() {
+    assert_eq!(CompactRootProfile::default(), CompactRootProfile::Lb2);
+    assert_eq!(CompactRootProfile::parse("").unwrap(), CompactRootProfile::Lb2);
+    assert_eq!(
+      CompactRootProfile::parse("2").unwrap(),
+      CompactRootProfile::Lb2
+    );
+    assert_eq!(
+      CompactRootProfile::parse("lb2").unwrap(),
+      CompactRootProfile::Lb2
+    );
+    assert_eq!(
+      CompactRootProfile::parse("3").unwrap(),
+      CompactRootProfile::Lb3
+    );
+    assert_eq!(
+      CompactRootProfile::parse("lb3").unwrap(),
+      CompactRootProfile::Lb3
+    );
+    assert_eq!(
+      CompactRootProfile::parse("4").unwrap(),
+      CompactRootProfile::Lb4
+    );
+    assert_eq!(
+      CompactRootProfile::parse("lb4").unwrap(),
+      CompactRootProfile::Lb4
+    );
+    assert!(CompactRootProfile::parse("1").is_err());
+    assert!(CompactRootProfile::parse("5").is_err());
+    assert!(CompactRootProfile::parse("bogus").is_err());
+
+    assert!(
+      compact_root_parameters_for_profile(&[], CompactRootProfile::Lb2)
+        .is_err()
+    );
+    assert!(
+      compact_root_parameters_for_profile(&[0, 5], CompactRootProfile::Lb2)
+        .is_err()
+    );
+    for (profile, expected_lb, expected_q) in [
+      (CompactRootProfile::Lb2, 2usize, 108usize),
+      (CompactRootProfile::Lb3, 3, 70),
+      (CompactRootProfile::Lb4, 4, 58),
+    ] {
+      for (logs, expected_lfp) in [
+        (&[1u8][..], 0usize),
+        (&[2, 5][..], 1),
+        (&[5, 10][..], 4),
+        (&[9, 16][..], 8),
+        (&[12, 20][..], 8),
+      ] {
+        let (cp, fp) =
+          compact_root_parameters_for_profile(logs, profile).unwrap();
+        assert_eq!(cp.log_blowup, expected_lb);
+        assert_eq!(cp.cap_height, 0);
+        assert_eq!(fp.num_queries, expected_q);
+        assert_eq!(fp.commit_proof_of_work_bits, 0);
+        assert_eq!(fp.query_proof_of_work_bits, 28);
+        assert_eq!(fp.max_log_arity, 3);
+        assert_eq!(fp.log_final_poly_len, expected_lfp);
+      }
+    }
+
+    let grouping = load_system(GROUPING_FIXTURE, ProtocolParameters::default());
+    let std_vk =
+      aiur::trace::stark::VerifyingKey::from_bytes(grouping.key()).unwrap();
+    let logs: Vec<u8> = std_vk
+      .system()
+      .circuits
+      .iter()
+      .map(|c| {
+        if c.preprocessed_height != 0 {
+          u8::try_from(c.preprocessed_height.ilog2()).unwrap()
+        } else {
+          5
+        }
+      })
+      .collect();
+
+    // Every profile derives a valid compact-root VK rejected by the binary decoder.
+    for profile in CompactRootProfile::ALL {
+      let (cp, fp) =
+        compact_root_parameters_for_profile(&logs, profile).unwrap();
+      let derived_vk =
+        compact_root_verifying_key_for_profile(&grouping, &logs, profile)
+          .unwrap();
+      assert!(
+        aiur::trace::stark::VerifyingKey::from_bytes(&derived_vk).is_err()
+      );
+      let parsed_vk = aiur::trace::stark::VerifyingKey::from_bytes_with_shape(
+        &derived_vk,
+        COMPACT_ROOT_SHAPE_LIMITS,
+      )
+      .unwrap();
+      assert_eq!(parsed_vk.commitment_parameters().log_blowup, cp.log_blowup);
+      assert_eq!(parsed_vk.commitment_parameters().cap_height, cp.cap_height);
+      let parsed_fp = parsed_vk.fri_parameters();
+      assert_eq!(parsed_fp.log_final_poly_len, fp.log_final_poly_len);
+      assert_eq!(parsed_fp.max_log_arity, fp.max_log_arity);
+      assert_eq!(parsed_fp.num_queries, fp.num_queries);
+      assert_eq!(
+        parsed_fp.commit_proof_of_work_bits,
+        fp.commit_proof_of_work_bits
+      );
+      assert_eq!(
+        parsed_fp.query_proof_of_work_bits,
+        fp.query_proof_of_work_bits
+      );
+      assert_eq!(parsed_vk.clone().to_bytes(), derived_vk);
+    }
+
+    // Fast-path Lb2 VK must be byte-for-byte identical to full circuit rebuild.
+    let (cp_lb2, fp_lb2) =
+      compact_root_parameters_for_profile(&logs, CompactRootProfile::Lb2)
+        .unwrap();
+    let fast_lb2_vk = compact_root_verifying_key_for_profile(
+      &grouping,
+      &logs,
+      CompactRootProfile::Lb2,
+    )
+    .unwrap();
+    let plan = grouping.program().plan().unwrap();
+    let rebuilt_lb2_vk =
+      aiur::trace::stark::Backend::for_batch_verification_with_fri(
+        plan,
+        cp_lb2,
+        fp_lb2,
+        COMPACT_ROOT_SHAPE_LIMITS,
+      )
+      .unwrap()
+      .verifying_key_bytes()
+      .unwrap();
+    assert_eq!(fast_lb2_vk, rebuilt_lb2_vk);
+
+    // Prove a real single-shard all-active 8-ary Lb2 compact root using the
+    // fast `System::prover_with_fri` circuit-reuse path and verify it through
+    // both the prover and the independently decoded VerifyingKey.
+    let parsed_lb2_vk =
+      aiur::trace::stark::VerifyingKey::from_bytes_with_shape(
+        &fast_lb2_vk,
+        COMPACT_ROOT_SHAPE_LIMITS,
+      )
+      .unwrap();
+    let compact_prover = grouping
+      .prover_with_fri(fp_lb2, COMPACT_ROOT_SHAPE_LIMITS, None)
+      .unwrap();
+    assert_eq!(compact_prover.verifying_key_bytes().unwrap(), fast_lb2_vk);
+
+    let checked = grouping.program().checked();
+    let decoded_args = checked.field().decode(&[3]).unwrap();
+    let channels = default_ixcc_hints(checked.field()).unwrap();
+    let hints = checked.prepare_hint_channels(&[], &channels).unwrap();
+    let record_pool = record_pool::RecordPool::new(usize::MAX / 2, 16 << 20);
+    let res = record_pool.try_admit().unwrap().unwrap();
+    let (record, _) = grouping.program().executor().execute(
+      &hints,
+      "Grouped::run",
+      decoded_args.clone(),
+      &res,
+    );
+    let record = record.unwrap();
+    let output = record.output.clone();
+    let public_args = grouping
+      .program()
+      .plan()
+      .unwrap()
+      .public_args(&record, "Grouped::run", &decoded_args)
+      .unwrap();
+    let prove_options = Options {
+      fixed_log_heights: Some(logs.clone()),
+      max_ram_bytes: Some(2 << 30),
+      ..Options::default()
+    };
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(2).build().unwrap();
+    let feed = ShardFeed::new(2).unwrap();
+    let prepared = pool
+      .install(|| {
+        prepare_host_with(
+          &compact_prover,
+          record,
+          "Grouped::run",
+          &public_args,
+          &prove_options,
+          None,
+        )
+      })
+      .unwrap();
+    let proof = prove_prepared_with(
+      &compact_prover,
+      &pool,
+      &feed,
+      "compact-root-test",
+      &prepared,
+      &output,
+      &prove_options,
+      false,
+      2 << 30,
+    )
+    .unwrap();
+    assert_eq!(proof.proofs.len(), 1);
+    assert_eq!(proof.preamble.headers[0].log_degrees, logs);
+    compact_prover
+      .verify_normalized("Grouped::run", &public_args, &output, &proof)
+      .unwrap();
+    let claim =
+      compact_prover.claim("Grouped::run", &public_args, &output).unwrap();
+    parsed_lb2_vk.verify_normalized(&[claim], &proof).unwrap();
+  }
+
+  #[test]
+  fn validate_allowed_for_aggr_enforces_binding() {
+    let grouping = load_system(GROUPING_FIXTURE, ProtocolParameters::default());
+    let aggr_index = 42u64;
+    let valid = allowed_blob(b"ixvm-key", 7, grouping.key(), aggr_index);
+    validate_allowed_for_aggr(&grouping, aggr_index, &valid).unwrap();
+
+    // Wrong length rejected.
+    assert!(
+      validate_allowed_for_aggr(&grouping, aggr_index, &valid[..79]).is_err()
+    );
+    let mut too_long = valid.clone();
+    too_long.push(0);
+    assert!(
+      validate_allowed_for_aggr(&grouping, aggr_index, &too_long).is_err()
+    );
+
+    // Tampered aggr VK digest rejected.
+    let mut bad_vk = valid.clone();
+    bad_vk[40] ^= 1;
+    assert!(validate_allowed_for_aggr(&grouping, aggr_index, &bad_vk).is_err());
+
+    // Wrong aggr entry index rejected.
+    assert!(
+      validate_allowed_for_aggr(&grouping, aggr_index + 1, &valid).is_err()
+    );
+  }
+
+  #[test]
+  fn select_ixvm_vk_mode_enforces_fixed_key_binding() {
+    let params = ProtocolParameters::default();
+    let grouping = load_system(GROUPING_FIXTURE, params);
+    let memory = load_system(MEMORY_FIXTURE, params);
+
+    // Dynamic-VK aggregation (`fixed_ixvm_key == None`) selects `Dynamic`.
+    assert_eq!(
+      select_ixvm_vk_mode(grouping.key(), None).unwrap(),
+      IxvmVkMode::Dynamic
+    );
+
+    // Construct exact `FixedIxvmKeyInfo` from `grouping.key()`.
+    let (sys, cp, fp) = stark_key::from_bytes(grouping.key()).unwrap();
+    let mut nodes = 0usize;
+    let mut ids = 0usize;
+    let mut lookups = 0usize;
+    for c in &sys.circuits {
+      nodes += c.graph.nodes.len();
+      ids += c.graph.zeros.len();
+      lookups += c.graph.lookups.len();
+      for lk in &c.graph.lookups {
+        ids += lk.args.len();
+      }
+    }
+    let fixed = crate::fixed_ixvm_key::FixedIxvmKeyInfo {
+      vk_digest: *blake3::hash(grouping.key()).as_bytes(),
+      system_vk_digest: sys.vk_digest,
+      params: [
+        u16::try_from(cp.log_blowup).unwrap(),
+        u16::try_from(cp.cap_height).unwrap(),
+        u16::try_from(fp.log_final_poly_len).unwrap(),
+        u16::try_from(fp.max_log_arity).unwrap(),
+        u16::try_from(fp.num_queries).unwrap(),
+        u16::try_from(fp.commit_proof_of_work_bits).unwrap(),
+        u16::try_from(fp.query_proof_of_work_bits).unwrap(),
+      ],
+      circuit_count: sys.circuits.len(),
+      node_count: nodes,
+      id_count: ids,
+      lookup_count: lookups,
+      tlimb_count: 18 + 7 * sys.circuits.len(),
+      preprocessed_commit: sys
+        .preprocessed_commit
+        .as_ref()
+        .map(|c| c.roots()[0]),
+    };
+
+    // Matching kind=0 IxVM VK selects `FixedInCircuit`.
+    assert_eq!(
+      select_ixvm_vk_mode(grouping.key(), Some(&fixed)).unwrap(),
+      IxvmVkMode::FixedInCircuit
+    );
+
+    // Wrong kind=0 IxVM VK (`memory.key()`) must fail closed.
+    let err = select_ixvm_vk_mode(memory.key(), Some(&fixed)).unwrap_err();
+    assert!(err.contains("pins IxVM VK digest"), "{err}");
+
+    // Tampered kind=0 VK bytes must fail closed.
+    let mut tampered = grouping.key().to_vec();
+    tampered[0] ^= 1;
+    assert!(select_ixvm_vk_mode(&tampered, Some(&fixed)).is_err());
   }
 }

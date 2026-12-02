@@ -674,11 +674,13 @@ mod tests {
   #[test]
   fn advice_only_and_sharded_cache_match_full_execution_under_concurrency() {
     let (main_prog, advice_prog) = sample_guess_and_advice();
-    let shared = PreparedAdviceProgram::prepare(&main_prog, advice_prog).unwrap();
+    let shared =
+      PreparedAdviceProgram::prepare(&main_prog, advice_prog).unwrap();
     let mut channels = HintChannels::new();
     let (names, _) = shared.register_into(&mut channels, None).unwrap();
     assert_eq!(names, vec!["ixcc.guess.f1"]);
-    let hints = Arc::new(main_prog.prepare_hint_channels(&[], &channels).unwrap());
+    let hints =
+      Arc::new(main_prog.prepare_hint_channels(&[], &channels).unwrap());
 
     std::thread::scope(|scope| {
       for t in 0u64..8 {
@@ -739,9 +741,11 @@ mod tests {
   #[test]
   fn guess_cache_cap_recomputes_evicted_entries_accurately() {
     let (main_prog, advice_prog) = sample_guess_and_advice();
-    let shared = PreparedAdviceProgram::prepare(&main_prog, advice_prog).unwrap();
+    let shared =
+      PreparedAdviceProgram::prepare(&main_prog, advice_prog).unwrap();
     let mut channels = HintChannels::new();
-    let (names, _) = shared.register_into_with_cap(&mut channels, None, 2).unwrap();
+    let (names, _) =
+      shared.register_into_with_cap(&mut channels, None, 2).unwrap();
     assert_eq!(names, vec!["ixcc.guess.f1"]);
     let hints = main_prog.prepare_hint_channels(&[], &channels).unwrap();
 

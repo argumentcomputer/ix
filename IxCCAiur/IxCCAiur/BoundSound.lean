@@ -267,6 +267,231 @@ theorem body_spec_of_front_fir_obs {cfg : IxCC.Recheck.Config} {P : IxCC.Src.Pro
     IxCC.Recheck.front_fir_structured_forward hf hsrc hexp hargs hcov har hSrcRun
   exact ⟨kFir, (hinj w hObs) ▸ hFirOk⟩
 
+omit [Field F] [DecidableEq F] in
+/-- Observation injectivity for `Nat` literals (`Fir.obsV w = some (.nat n) → w = .lit (.nat n)`). -/
+theorem obsV_eq_some_nat_inv {w : IxCC.Fir.Val} {n : Nat}
+    (h : IxCC.Fir.obsV w = some (.nat n)) : w = .lit (.nat n) := by
+  cases w with
+  | lit l =>
+    cases l with
+    | nat m =>
+      simp only [IxCC.Fir.obsV, Option.some.injEq, IxCC.Sem.Obs.nat.injEq] at h
+      subst h; rfl
+    | str _ => cases h
+  | ctor ci fs =>
+    cases hck : ci.key with
+    | src cid =>
+      simp only [IxCC.Fir.obsV, hck] at h
+      cases hlo : IxCC.Fir.obsList fs with
+      | none => rw [hlo] at h; cases h
+      | some os => rw [hlo] at h; cases h
+    | clo _ _ | arr => simp [IxCC.Fir.obsV, hck] at h
+  | erased => cases h
+
+omit [Field F] [DecidableEq F] in
+/-- Observation injectivity for lists of `Nat` literals (`Fir.obsList`). -/
+theorem obsList_eq_some_nat_inv :
+    ∀ {fs : List IxCC.Fir.Val} {ns : List Nat},
+      IxCC.Fir.obsList fs = some (ns.map IxCC.Sem.Obs.nat) →
+      fs = ns.map (fun n => IxCC.Fir.Val.lit (.nat n))
+  | [], [], _ => rfl
+  | [], _ :: _, h => by simp [IxCC.Fir.obsList] at h
+  | _ :: _, [], h => by
+    simp only [IxCC.Fir.obsList] at h
+    split at h <;> cases h
+  | v :: vs, n :: ns, h => by
+    simp only [List.map_cons, IxCC.Fir.obsList] at h
+    cases hv : IxCC.Fir.obsV v with
+    | none => rw [hv] at h; cases h
+    | some ov =>
+      rw [hv] at h
+      cases hvs : IxCC.Fir.obsList vs with
+      | none => rw [hvs] at h; cases h
+      | some ovs =>
+        rw [hvs] at h
+        simp only [Option.some.injEq, List.cons.injEq] at h
+        obtain ⟨rfl, rfl⟩ := h
+        rw [obsV_eq_some_nat_inv hv, obsList_eq_some_nat_inv hvs]
+        rfl
+
+/-- Concrete `body_spec` discharger for `Bool`-as-`Nat` (`0`/`1`) bindings
+(`ixvm.bytes.digest_words_eq`, `ixvm.prim.bitvec_ult`, `ixvm.prim.str_eq`), reducing `body_spec`
+directly to a pure Lean predicate `pLean` and `IxCC.Src.run` agreement. -/
+theorem body_spec_of_front_fir_bool_nat {cfg : IxCC.Recheck.Config} {P : IxCC.Src.Program}
+    {c : IxCC.Recheck.Cert} {f : IxCC.Recheck.FrontFir}
+    (hf : IxCC.Recheck.runFir cfg P c = .ok f)
+    {idx : Nat} {addr : Ixon.Address} {root : IxCC.Src.CId} {g : FunId}
+    (hsrc : f.src.roots[idx]? = some (addr, root))
+    (hexp : f.fir.exports[idx]? = some g)
+    {α : Type} {encIn : List IxCC.Fir.Val → α → Prop} {pLean : α → Bool}
+    (htrans : ∀ vs a, encIn vs a →
+      ∃ (srcArgs : List IxCC.Src.Value) (kSrc : Nat) (vSrc : IxCC.Src.Value),
+        IxCC.Recheck.StructuredArgs f srcArgs vs ∧
+        f.CoveredFO cfg c idx vs.length ∧
+        (∀ gd, f.anf.global? g = some gd → vs.length = gd.ps.length) ∧
+        IxCC.Src.run f.src kSrc root srcArgs = .ok vSrc ∧
+        IxCC.Src.readbackAll f.src vSrc = some (.nat (if pLean a then 1 else 0))) :
+    ∀ vs a, encIn vs a →
+      ∃ k, IxCC.Fir.run f.fir k g vs = .ok (.lit (.nat (if pLean a then 1 else 0))) := by
+  intro vs a henc
+  have h := body_spec_of_front_fir_nat hf hsrc hexp
+    (firSpec := fun vs' v' => ∃ a', encIn vs' a' ∧ v' = .lit (.nat (if pLean a' then 1 else 0)))
+    (fun vs' v' ⟨a', ha', hv'⟩ => by
+      obtain ⟨srcArgs, kSrc, vSrc, hargs, hcov, har, hrun, hrb⟩ := htrans vs' a' ha'
+      exact ⟨srcArgs, if pLean a' then 1 else 0, hv', hargs, hcov, har, kSrc, vSrc, hrun, hrb⟩)
+    vs (.lit (.nat (if pLean a then 1 else 0))) ⟨a, henc, rfl⟩
+  exact h
+
+/-- Concrete `body_spec` discharger for pure `Nat`-returning Lean primitives
+(`ixvm.prim.int_nat_abs`, `ixvm.prim.bitvec_to_nat`, `ixvm.prim.str_byte_size`,
+`ixvm.prim.str_last_char`), reducing `body_spec` directly to a pure Lean function `fLean`. -/
+theorem body_spec_of_front_fir_prim_nat {cfg : IxCC.Recheck.Config} {P : IxCC.Src.Program}
+    {c : IxCC.Recheck.Cert} {f : IxCC.Recheck.FrontFir}
+    (hf : IxCC.Recheck.runFir cfg P c = .ok f)
+    {idx : Nat} {addr : Ixon.Address} {root : IxCC.Src.CId} {g : FunId}
+    (hsrc : f.src.roots[idx]? = some (addr, root))
+    (hexp : f.fir.exports[idx]? = some g)
+    {α : Type} {encIn : List IxCC.Fir.Val → α → Prop} {fLean : α → Nat}
+    (htrans : ∀ vs a, encIn vs a →
+      ∃ (srcArgs : List IxCC.Src.Value) (kSrc : Nat) (vSrc : IxCC.Src.Value),
+        IxCC.Recheck.StructuredArgs f srcArgs vs ∧
+        f.CoveredFO cfg c idx vs.length ∧
+        (∀ gd, f.anf.global? g = some gd → vs.length = gd.ps.length) ∧
+        IxCC.Src.run f.src kSrc root srcArgs = .ok vSrc ∧
+        IxCC.Src.readbackAll f.src vSrc = some (.nat (fLean a))) :
+    ∀ vs a, encIn vs a → ∃ k, IxCC.Fir.run f.fir k g vs = .ok (.lit (.nat (fLean a))) := by
+  intro vs a henc
+  exact body_spec_of_front_fir_nat hf hsrc hexp
+    (firSpec := fun vs' v' => ∃ a', encIn vs' a' ∧ v' = .lit (.nat (fLean a')))
+    (fun vs' v' ⟨a', ha', hv'⟩ => by
+      obtain ⟨srcArgs, kSrc, vSrc, hargs, hcov, har, hrun, hrb⟩ := htrans vs' a' ha'
+      exact ⟨srcArgs, fLean a', hv', hargs, hcov, har, kSrc, vSrc, hrun, hrb⟩)
+    vs (.lit (.nat (fLean a))) ⟨a, henc, rfl⟩
+
+/-- Concrete `body_spec` discharger for structured-return non-stub bindings (`ixvm.bytes.*`,
+`ixvm.codec.*`, `ixvm.map.*`, `ixvm.prim.*`, and `Blake3.Pure` once `H1` unifies on `PureVerify`),
+parameterized by the Lean specification function `fLean : α → β` and constructor/value encoder
+`encOut : β → IxCC.Fir.Val`. -/
+theorem body_spec_of_front_fir_rel {cfg : IxCC.Recheck.Config} {P : IxCC.Src.Program}
+    {c : IxCC.Recheck.Cert} {f : IxCC.Recheck.FrontFir}
+    (hf : IxCC.Recheck.runFir cfg P c = .ok f)
+    {idx : Nat} {addr : Ixon.Address} {root : IxCC.Src.CId} {g : FunId}
+    (hsrc : f.src.roots[idx]? = some (addr, root))
+    (hexp : f.fir.exports[idx]? = some g)
+    {α β : Type} {encIn : List IxCC.Fir.Val → α → Prop} {encOut : β → IxCC.Fir.Val}
+    {fLean : α → β}
+    (htrans : ∀ vs a, encIn vs a →
+      ∃ (srcArgs : List IxCC.Src.Value) (kSrc : Nat) (vSrc : IxCC.Src.Value),
+        IxCC.Recheck.StructuredArgs f srcArgs vs ∧
+        f.CoveredFO cfg c idx vs.length ∧
+        (∀ gd, f.anf.global? g = some gd → vs.length = gd.ps.length) ∧
+        IxCC.Src.run f.src kSrc root srcArgs = .ok vSrc ∧
+        (∀ w, f.srcObs vSrc = IxCC.Fir.obsV w → w = encOut (fLean a))) :
+    ∀ vs a, encIn vs a → ∃ k, IxCC.Fir.run f.fir k g vs = .ok (encOut (fLean a)) := by
+  intro vs a henc
+  exact body_spec_of_front_fir_obs hf hsrc hexp
+    (firSpec := fun vs' v' => ∃ a', encIn vs' a' ∧ v' = encOut (fLean a'))
+    (fun vs' v' ⟨a', ha', hv'⟩ => by
+      subst hv'
+      exact htrans vs' a' ha')
+    vs (encOut (fLean a)) ⟨a, henc, rfl⟩
+
+/-- Call-depth-relative specification-level link rule (`BoundSoundCallRel`, `H5` / `C3-5`):
+replaces a uniform constant clock cap `B` with a call-depth-relative budget `budget : Nat → Nat`
+(such as `fun d' => (slope + 1) * (d' + 1) + slack`), accommodating recursive bindings like
+`skipBytesN`, `parseBytesN`, `addrNatInsert`, `constTrieInsert`, and `primBytes*`. -/
+def BoundSoundCallRel (P : Program) (cert : ShapeCert) (world : World F)
+    (g : FunId) (chip : String) (budget : Nat → Nat) : Prop :=
+  ∃ (firSpec : Nat → List IxCC.Fir.Val → IxCC.Fir.Val → Prop),
+    (∀ (fd : Fun), P.fun? g = some fd →
+      ∀ (d' : Nat) (vs : List IxCC.Fir.Val) (ws : List (SourceValue F)) (h : Heap F)
+        (r : SourceValue F) (h' : Heap F),
+        TVRs P cert (scanFeatures P) h (funParamReps P cert g fd) vs ws →
+        ValsOk cert dummyEnc (cert.fn g).params vs →
+        EvalFnN world d' chip ws h r h' →
+        ∃ v, firSpec d' vs v ∧ TVR P cert (scanFeatures P) h' (funRetRep P cert g) v r) ∧
+    (∀ (d' : Nat) (vs : List IxCC.Fir.Val) (v : IxCC.Fir.Val),
+      firSpec d' vs v → ∃ k, k ≤ budget d' ∧ IxCC.Fir.evalCall P k g vs = .ok v) ∧
+    (∀ (d' : Nat) (ws : List (SourceValue F)) (h : Heap F) (r : SourceValue F) (h' : Heap F),
+      EvalFnN world d' (qualified (funName g)) ws h r h' →
+      ∃ d'', d'' ≤ d' ∧ EvalFnN world d'' chip ws h r h')
+
+/-- Lift any depth-independent `ChipSpec` into `BoundSoundCallRel` given a call-depth-relative
+`body_spec` and depth-bounded redirect. -/
+theorem BoundSoundCallRel.ofChipSpec {P : Program} {cert : ShapeCert} {world : World F}
+    {g : FunId} {chip : String} {budget : Nat → Nat}
+    {firSpec : List IxCC.Fir.Val → IxCC.Fir.Val → Prop}
+    (hchip : ChipSpec P cert world g chip firSpec)
+    (hbody : ∀ d' vs v, firSpec vs v → ∃ k, k ≤ budget d' ∧ IxCC.Fir.evalCall P k g vs = .ok v)
+    (hred : ∀ d' ws h r h',
+      EvalFnN world d' (qualified (funName g)) ws h r h' →
+      ∃ d'', d'' ≤ d' ∧ EvalFnN world d'' chip ws h r h') :
+    BoundSoundCallRel P cert world g chip budget :=
+  ⟨fun _ => firSpec,
+   fun fd hfun _ vs ws h r h' htvrs hvsOk evN =>
+     hchip.chip_spec fd hfun vs ws h r h' htvrs hvsOk evN.toEvalFn,
+   hbody, hred⟩
+
+/-- Depth-preserving redirect whenever `qualified (funName g)` prepares identically to `chip`. -/
+theorem BoundSoundCallRel.redirect_of_prepare_eq {world : World F} {g : FunId} {chip : String}
+    (hprep : ∀ args, world.prepare (qualified (funName g)) args = world.prepare chip args) :
+    ∀ d' ws h r h', EvalFnN world d' (qualified (funName g)) ws h r h' →
+      ∃ d'', d'' ≤ d' ∧ EvalFnN world d'' chip ws h r h' := by
+  intro d' ws h r h' evN
+  refine ⟨d', Nat.le_refl _, ?_⟩
+  cases evN with
+  | intro hp hb => exact .intro (by rw [← hprep]; exact hp) hb
+  | returned hp hb => exact .returned (by rw [← hprep]; exact hp) hb
+
+/-- Monotonicity of `BoundSoundCallRel` under pointwise larger call-relative budgets. -/
+theorem BoundSoundCallRel.mono_budget {P : Program} {cert : ShapeCert} {world : World F}
+    {g : FunId} {chip : String} {b₁ b₂ : Nat → Nat}
+    (hle : ∀ d, b₁ d ≤ b₂ d)
+    (hb : BoundSoundCallRel P cert world g chip b₁) :
+    BoundSoundCallRel P cert world g chip b₂ := by
+  obtain ⟨firSpec, hchip, hbody, hred⟩ := hb
+  refine ⟨firSpec, hchip, fun d' vs v hs => ?_, hred⟩
+  obtain ⟨k, hk, hcall⟩ := hbody d' vs v hs
+  exact ⟨k, hk.trans (hle d'), hcall⟩
+
+/-- Soundness step for a call-relative binding: every `EvalFnN world d'` call to `Prog::f<g>`
+simulates `Fir.evalCall P k g vs = .ok v` with `k ≤ budget d'`. -/
+theorem BoundSoundCallRel.evalFnN_sound {P : Program} {cert : ShapeCert} {world : World F}
+    {g : FunId} {chip : String} {budget : Nat → Nat}
+    (hmono : ∀ d₁ d₂, d₁ ≤ d₂ → budget d₁ ≤ budget d₂)
+    (hb : BoundSoundCallRel P cert world g chip budget) {fd : Fun} (hfun : P.fun? g = some fd)
+    {d' : Nat} {vs : List IxCC.Fir.Val} {ws : List (SourceValue F)}
+    {h h' : Heap F} {r : SourceValue F}
+    (htvrs : TVRs P cert (scanFeatures P) h (funParamReps P cert g fd) vs ws)
+    (hvsOk : ValsOk cert dummyEnc (cert.fn g).params vs)
+    (evN : EvalFnN world d' (qualified (funName g)) ws h r h') :
+    ∃ k v, k ≤ budget d' ∧ IxCC.Fir.evalCall P k g vs = .ok v ∧
+      TVR P cert (scanFeatures P) h' (funRetRep P cert g) v r := by
+  obtain ⟨_, hchip, hbody, hred⟩ := hb
+  obtain ⟨d'', hd'', evChip⟩ := hred d' ws h r h' evN
+  obtain ⟨v, hspec, htvr⟩ := hchip fd hfun d'' vs ws h r h' htvrs hvsOk evChip
+  obtain ⟨k, hk, hcall⟩ := hbody d'' vs v hspec
+  exact ⟨k, v, hk.trans (hmono d'' d' hd''), hcall, htvr⟩
+
+/-- Any `BoundSoundCallRel` forgets its clock budget to yield `BoundSound`. -/
+theorem BoundSoundCallRel.toBoundSound {P : Program} {cert : ShapeCert} {world : World F}
+    {g : FunId} {chip : String} {budget : Nat → Nat}
+    (hb : BoundSoundCallRel P cert world g chip budget) :
+    BoundSound P cert world g chip := by
+  obtain ⟨firSpec, hchip, hbody, hred⟩ := hb
+  refine ⟨fun vs v => ∃ d', firSpec d' vs v, ?_, ?_, ?_⟩
+  · intro fd hfun vs ws h r h' htvrs hvsOk ev
+    obtain ⟨d', evN⟩ := EvalFnN.ofEvalFn ev
+    obtain ⟨v, hs, htvr⟩ := hchip fd hfun d' vs ws h r h' htvrs hvsOk evN
+    exact ⟨v, ⟨d', hs⟩, htvr⟩
+  · intro vs v ⟨d', hs⟩
+    obtain ⟨k, _, hcall⟩ := hbody d' vs v hs
+    exact ⟨k, by rw [IxCC.Fir.run_eq]; exact hcall⟩
+  · intro ws h r h' ev
+    obtain ⟨d', evN⟩ := EvalFnN.ofEvalFn ev
+    obtain ⟨_, _, evChip⟩ := hred d' ws h r h' evN
+    exact evChip.toEvalFn
+
 end LinkRule
 
 /-! ## Section 2: `BoundLoweredWorld`, World Masking, and Depth-Preserving Transfer -/
@@ -936,7 +1161,9 @@ private theorem noUserCallName_subBorrowFnName (ra rb : Rep) :
   unfold subBorrowFnName
   split
   · decide
-  · split <;> decide
+  · split
+    · decide
+    · split <;> decide
 
 end NoUserCallsAndWrappers
 
@@ -2309,6 +2536,60 @@ private theorem noUserCalls_constSubMatch (fCS : Lower.Expr → Nat → Lower.Ex
   · simpa [noUserCallsArms, exprArmsCallsBool, subE, litE, noUserCallsExpr, exprCallsBool] using hx
 
 omit [Field F] [DecidableEq F] in
+private theorem noUserCalls_boolPairExpr
+    {cx : TCx} {target : Rep} {ttE ffE : Lower.Expr} {st st' : TState}
+    (h : boolPairExpr cx target st = .ok ((ttE, ffE), st')) :
+    noUserCallsExpr ttE = true ∧ noUserCallsExpr ffE = true := by
+  unfold boolPairExpr at h
+  cases target with
+  | «enum» ind =>
+    cases hbe : cx.boolEnum? with
+    | none =>
+      simp only [hbe] at h
+      exact False.elim (tLift_throw_elim h (fun x s => by cases x <;> rfl))
+    | some _ =>
+      simp only [hbe] at h
+      rcases ite_tlower_inv h with h1 | h1
+      · simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h1
+        obtain ⟨⟨rfl, rfl⟩, _⟩ := h1
+        exact ⟨rfl, rfl⟩
+      · exact False.elim (tLift_throw_elim h1 (fun x s => by cases x <;> rfl))
+  | obj =>
+    obtain ⟨_, _, _, h⟩ := tBind_step_inv h
+    cases hbn : (Lower.Cx.mk cx.P).boolNames with
+    | none =>
+      simp only [hbn] at h
+      exact False.elim (tLift_throw_elim h (fun x s => by cases x <;> rfl))
+    | some _ =>
+      simp only [hbn, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+      obtain ⟨⟨rfl, rfl⟩, _⟩ := h
+      exact ⟨by simp [noUserCallsExpr, mk, exprCallsBool, exprListCallsBool],
+             by simp [noUserCallsExpr, mk, exprCallsBool, exprListCallsBool]⟩
+  | irr | nat _ | w8 | w16 | w32 | w64 | data _ =>
+    dsimp only at h
+    exact False.elim (tLift_throw_elim h (fun x s => by cases x <;> rfl))
+
+omit [Field F] [DecidableEq F] in
+private theorem noUserCalls_constCmpExpr {xExpr hitE missE : Lower.Expr} {bound : Nat}
+    (hx : noUserCallsExpr xExpr = true)
+    (hh : noUserCallsExpr hitE = true)
+    (hm : noUserCallsExpr missE = true) :
+    noUserCallsExpr (constCmpExpr xExpr bound hitE missE) = true := by
+  unfold constCmpExpr
+  split
+  · simpa [noUserCallsExpr, seqE, exprCallsBool, Bool.and_eq_true] using ⟨hx, hm⟩
+  · simp only [noUserCallsExpr, matchE, exprCallsBool, Bool.and_eq_true]
+    refine ⟨hx, ?_⟩
+    change noUserCallsArms (((List.range bound).map fun i => (.literal i, hitE)) ++
+      [(.wildcard, missE)]) = true
+    apply noUserCallsArms_append
+    · rw [noUserCallsArms_iff]
+      intro arm harm
+      obtain ⟨_, _, rfl⟩ := List.mem_map.mp harm
+      exact hh
+    · simpa [noUserCallsArms, exprArmsCallsBool, noUserCallsExpr] using hm
+
+omit [Field F] [DecidableEq F] in
 private theorem noUserCalls_tPrimE {cx : TCx} {vm : TVarMap} {op : Prim} {as : List Arg}
     {target : Rep} {st st' : TState} {e : Lower.Expr}
     (hnoW : op.isWord = false)
@@ -2490,7 +2771,7 @@ private theorem noUserCalls_tPrimE {cx : TCx} {vm : TVarMap} {op : Prim} {as : L
         (fun _ _ _ => rfl) (fun x s => by cases x <;> rfl) (fun _ _ => rfl)
   | natBle =>
     unfold tPrimE at h
-    rcases as with _ | ⟨_, _ | ⟨_, _ | _⟩⟩ <;> dsimp only at h <;>
+    rcases as with _ | ⟨a, _ | ⟨b, _ | _⟩⟩ <;> dsimp only at h <;>
       try exact False.elim (tLift_throw_elim h (fun x s => by cases x <;> rfl))
     rcases ite_tlower_inv h with h1 | h1
     · obtain ⟨_, _, ha, h1⟩ := tBind_step_inv h1
@@ -2502,20 +2783,44 @@ private theorem noUserCalls_tPrimE {cx : TCx} {vm : TVarMap} {op : Prim} {as : L
           exprCallsBool_of_noUserCalls (noUserCalls_tArgE hb),
           show noUserCallName "UInt64::sub_with_borrow" = true by decide])
         (fun _ _ _ => rfl) (fun x s => by cases x <;> rfl) (fun _ _ => rfl)
-    · obtain ⟨⟨_, ra⟩, _, hrawA, h1⟩ := tBind_step_inv h1
-      obtain ⟨⟨_, rb⟩, _, hrawB, h1⟩ := tBind_step_inv h1
-      obtain ⟨_, _, hcoA, h1⟩ := tBind_step_inv h1
-      obtain ⟨_, _, hcoB, h1⟩ := tBind_step_inv h1
-      obtain ⟨_, _, _, h1⟩ := tBind_step_inv h1
-      exact noUserCalls_wrapBool h1 (by
-        simp [noUserCallsExpr, callE, exprCallsBool, exprListCallsBool,
-          exprCallsBool_of_noUserCalls (noUserCalls_coerceE_all hcoA (noUserCalls_tArgRaw hrawA)),
-          exprCallsBool_of_noUserCalls (noUserCalls_coerceE_all hcoB (noUserCalls_tArgRaw hrawB)),
-          noUserCallName_subBorrowFnName ra rb])
-        (fun _ _ _ => rfl) (fun x s => by cases x <;> rfl) (fun _ _ => rfl)
+    · cases hkb : smallLitNat? 3 b with
+      | some _ =>
+        simp only [hkb] at h1
+        obtain ⟨⟨_, _⟩, _, hrawA, h1⟩ := tBind_step_inv h1
+        obtain ⟨_, _, hcoA, h1⟩ := tBind_step_inv h1
+        obtain ⟨⟨_, _⟩, _, hbp, h1⟩ := tBind_step_inv h1
+        simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h1
+        obtain ⟨rfl, _⟩ := h1
+        obtain ⟨htt, hff⟩ := noUserCalls_boolPairExpr hbp
+        exact noUserCalls_constCmpExpr (noUserCalls_coerceE_all hcoA (noUserCalls_tArgRaw hrawA)) htt hff
+      | none =>
+        simp only [hkb] at h1
+        cases hka : smallLitNat? 3 a with
+        | some _ =>
+          simp only [hka] at h1
+          obtain ⟨⟨_, _⟩, _, hrawB, h1⟩ := tBind_step_inv h1
+          obtain ⟨_, _, hcoB, h1⟩ := tBind_step_inv h1
+          obtain ⟨⟨_, _⟩, _, hbp, h1⟩ := tBind_step_inv h1
+          simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h1
+          obtain ⟨rfl, _⟩ := h1
+          obtain ⟨htt, hff⟩ := noUserCalls_boolPairExpr hbp
+          exact noUserCalls_constCmpExpr (noUserCalls_coerceE_all hcoB (noUserCalls_tArgRaw hrawB)) hff htt
+        | none =>
+          simp only [hka] at h1
+          obtain ⟨⟨_, ra⟩, _, hrawA, h1⟩ := tBind_step_inv h1
+          obtain ⟨⟨_, rb⟩, _, hrawB, h1⟩ := tBind_step_inv h1
+          obtain ⟨_, _, hcoA, h1⟩ := tBind_step_inv h1
+          obtain ⟨_, _, hcoB, h1⟩ := tBind_step_inv h1
+          obtain ⟨_, _, _, h1⟩ := tBind_step_inv h1
+          exact noUserCalls_wrapBool h1 (by
+            simp [noUserCallsExpr, callE, exprCallsBool, exprListCallsBool,
+              exprCallsBool_of_noUserCalls (noUserCalls_coerceE_all hcoA (noUserCalls_tArgRaw hrawA)),
+              exprCallsBool_of_noUserCalls (noUserCalls_coerceE_all hcoB (noUserCalls_tArgRaw hrawB)),
+              noUserCallName_subBorrowFnName ra rb])
+            (fun _ _ _ => rfl) (fun x s => by cases x <;> rfl) (fun _ _ => rfl)
   | natBlt =>
     unfold tPrimE at h
-    rcases as with _ | ⟨_, _ | ⟨_, _ | _⟩⟩ <;> dsimp only at h <;>
+    rcases as with _ | ⟨a, _ | ⟨b, _ | _⟩⟩ <;> dsimp only at h <;>
       try exact False.elim (tLift_throw_elim h (fun x s => by cases x <;> rfl))
     rcases ite_tlower_inv h with h1 | h1
     · obtain ⟨_, _, ha, h1⟩ := tBind_step_inv h1
@@ -2527,17 +2832,41 @@ private theorem noUserCalls_tPrimE {cx : TCx} {vm : TVarMap} {op : Prim} {as : L
           exprCallsBool_of_noUserCalls (noUserCalls_tArgE hb),
           show noUserCallName "UInt64::sub_with_borrow" = true by decide])
         (fun _ _ _ => rfl) (fun x s => by cases x <;> rfl) (fun _ _ => rfl)
-    · obtain ⟨⟨_, ra⟩, _, hrawA, h1⟩ := tBind_step_inv h1
-      obtain ⟨⟨_, rb⟩, _, hrawB, h1⟩ := tBind_step_inv h1
-      obtain ⟨_, _, hcoA, h1⟩ := tBind_step_inv h1
-      obtain ⟨_, _, hcoB, h1⟩ := tBind_step_inv h1
-      obtain ⟨_, _, _, h1⟩ := tBind_step_inv h1
-      exact noUserCalls_wrapBool h1 (by
-        simp [noUserCallsExpr, subE, litE, callE, exprCallsBool, exprListCallsBool,
-          exprCallsBool_of_noUserCalls (noUserCalls_coerceE_all hcoA (noUserCalls_tArgRaw hrawA)),
-          exprCallsBool_of_noUserCalls (noUserCalls_coerceE_all hcoB (noUserCalls_tArgRaw hrawB)),
-          noUserCallName_subBorrowFnName ra rb])
-        (fun _ _ _ => rfl) (fun x s => by cases x <;> rfl) (fun _ _ => rfl)
+    · cases hkb : smallLitNat? 4 b with
+      | some _ =>
+        simp only [hkb] at h1
+        obtain ⟨⟨_, _⟩, _, hrawA, h1⟩ := tBind_step_inv h1
+        obtain ⟨_, _, hcoA, h1⟩ := tBind_step_inv h1
+        obtain ⟨⟨_, _⟩, _, hbp, h1⟩ := tBind_step_inv h1
+        simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h1
+        obtain ⟨rfl, _⟩ := h1
+        obtain ⟨htt, hff⟩ := noUserCalls_boolPairExpr hbp
+        exact noUserCalls_constCmpExpr (noUserCalls_coerceE_all hcoA (noUserCalls_tArgRaw hrawA)) htt hff
+      | none =>
+        simp only [hkb] at h1
+        cases hka : smallLitNat? 3 a with
+        | some _ =>
+          simp only [hka] at h1
+          obtain ⟨⟨_, _⟩, _, hrawB, h1⟩ := tBind_step_inv h1
+          obtain ⟨_, _, hcoB, h1⟩ := tBind_step_inv h1
+          obtain ⟨⟨_, _⟩, _, hbp, h1⟩ := tBind_step_inv h1
+          simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h1
+          obtain ⟨rfl, _⟩ := h1
+          obtain ⟨htt, hff⟩ := noUserCalls_boolPairExpr hbp
+          exact noUserCalls_constCmpExpr (noUserCalls_coerceE_all hcoB (noUserCalls_tArgRaw hrawB)) hff htt
+        | none =>
+          simp only [hka] at h1
+          obtain ⟨⟨_, ra⟩, _, hrawA, h1⟩ := tBind_step_inv h1
+          obtain ⟨⟨_, rb⟩, _, hrawB, h1⟩ := tBind_step_inv h1
+          obtain ⟨_, _, hcoA, h1⟩ := tBind_step_inv h1
+          obtain ⟨_, _, hcoB, h1⟩ := tBind_step_inv h1
+          obtain ⟨_, _, _, h1⟩ := tBind_step_inv h1
+          exact noUserCalls_wrapBool h1 (by
+            simp [noUserCallsExpr, subE, litE, callE, exprCallsBool, exprListCallsBool,
+              exprCallsBool_of_noUserCalls (noUserCalls_coerceE_all hcoA (noUserCalls_tArgRaw hrawA)),
+              exprCallsBool_of_noUserCalls (noUserCalls_coerceE_all hcoB (noUserCalls_tArgRaw hrawB)),
+              noUserCallName_subBorrowFnName ra rb])
+            (fun _ _ _ => rfl) (fun x s => by cases x <;> rfl) (fun _ _ => rfl)
   | natLand =>
     unfold tPrimE at h
     rcases as with _ | ⟨_, _ | ⟨_, _ | _⟩⟩ <;> dsimp only at h <;>
@@ -5561,5 +5890,21 @@ end Blake3Instantiation
 /-- info: 'IxCC.AiurBackend.BoundLink.blake3_hash_words_boundSound_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms blake3_hash_words_boundSound_of_check
+
+/-- info: 'IxCC.AiurBackend.BoundLink.body_spec_of_front_fir_bool_nat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms body_spec_of_front_fir_bool_nat
+
+/-- info: 'IxCC.AiurBackend.BoundLink.body_spec_of_front_fir_prim_nat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms body_spec_of_front_fir_prim_nat
+
+/-- info: 'IxCC.AiurBackend.BoundLink.body_spec_of_front_fir_rel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms body_spec_of_front_fir_rel
+
+/-- info: 'IxCC.AiurBackend.BoundLink.BoundSoundCallRel.evalFnN_sound' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms BoundSoundCallRel.evalFnN_sound
 
 end IxCC.AiurBackend.BoundLink

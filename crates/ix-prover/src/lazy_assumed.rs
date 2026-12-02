@@ -32,9 +32,12 @@ use aiur::{
   memory::Memory,
   query::QueryMap,
 };
-use ix_common::address::Address;
+use ix_common::{address::Address, env::DefinitionSafety};
 use ixon::{
-  constant::{BinderNode, Constant, ConstantInfo, DefKind, Inductive, MutConst},
+  constant::{
+    BinderNode, Constant, ConstantInfo, DefKind, Definition, Inductive,
+    MutConst, Recursor,
+  },
   expr::Expr,
   lazy::LazyConstant,
   role_table::{Evidence, Role, RoleTable},
@@ -59,12 +62,28 @@ pub fn auto_lazy_assumed_enabled() -> bool {
 /// codec / bytes / IO fast paths + minimal query/ROM records).
 ///
 /// Values:
-/// - unset or `"auto"`: enabled on both linked native kernels (via
-///   `NativeExecutor::execute_demand_reserved`) and bytecode-interpreter
-///   executors;
+/// - unset or `"auto"`: enabled on genuinely sparse claims (`owned /
+///   scope_constants < AUTO_FAST_DEMAND_MAX_OWNED_PCT`%, e.g. `20..=153+`
+///   shards and Mathlib), while dense/medium claims (`>= 20%` owned, e.g. 1–9
+///   shard `Init+Std` where `85%–100%` of installed constants remain closed)
+///   run 1-pass sound eager execution directly to avoid paying a second full
+///   pass;
 /// - `"0"` / `"false"` / `"off"`: disabled everywhere (full eager Pass 1);
-/// - `"1"` / `"true"` / `"force"`: explicitly enabled everywhere.
+/// - `"1"` / `"true"` / `"force"`: explicitly enabled everywhere regardless of
+///   claim density.
 pub const FAST_DEMAND_ENV: &str = "IX_FAST_DEMAND";
+
+/// Maximum `owned / scope_constants` percentage (exclusive) for which
+/// [`FastDemandMode::Auto`] selects 2-pass untrusted fast-demand + sound
+/// re-execution over 1-pass sound eager execution.
+///
+/// Empirically calibrated against Blackwell `Init+Std` A/B runs:
+/// - `1..=9` shards: `owned / scope ≈ 24%..100%` (`85.5%..100%` closed after
+///   structural closure), where 1-pass sound eager beats 2-pass fast-demand by
+///   `-38s` to `-131s` (`6sh`: `8m 25s` vs `9m 09s`, `9sh`: `8m 30s` vs `9m 08s`);
+/// - `20..=153+` shards / Mathlib: `owned / scope ≈ 1%..18%`, where fast demand
+///   cuts Pass-1 RAM ~45% and prunes substantial assumed-constant overhead.
+pub const AUTO_FAST_DEMAND_MAX_OWNED_PCT: usize = 20;
 
 /// Parsed [`FAST_DEMAND_ENV`] mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,6 +108,27 @@ impl FastDemandMode {
       Self::Auto | Self::Force => true,
     }
   }
+
+  /// Returns whether fast Pass-1 demand execution should run for a claim owning
+  /// `owned_count` constants out of `scope_constants` total constants in its
+  /// advice scope (`CONSTANT_CHANNEL`).
+  pub fn enabled_for_claim(
+    self,
+    is_native: bool,
+    owned_count: usize,
+    scope_constants: usize,
+  ) -> bool {
+    match self {
+      Self::Disabled => false,
+      Self::Force => true,
+      Self::Auto => {
+        self.enabled_for_executor(is_native)
+          && scope_constants > 0
+          && owned_count.saturating_mul(100)
+            < scope_constants.saturating_mul(AUTO_FAST_DEMAND_MAX_OWNED_PCT)
+      },
+    }
+  }
 }
 
 /// Active [`FAST_DEMAND_ENV`] mode from the process environment.
@@ -100,6 +140,17 @@ pub fn fast_demand_mode() -> FastDemandMode {
 /// executor whose native-kernel status is `is_native`.
 pub fn fast_demand_for_executor(is_native: bool) -> bool {
   fast_demand_mode().enabled_for_executor(is_native)
+}
+
+/// Returns whether untrusted fast Pass-1 demand execution should run for a
+/// claim with `owned_count` owned constants and `scope_constants` total
+/// constants in its advice scope.
+pub fn fast_demand_for_claim(
+  is_native: bool,
+  owned_count: usize,
+  scope_constants: usize,
+) -> bool {
+  fast_demand_mode().enabled_for_claim(is_native, owned_count, scope_constants)
 }
 
 /// Returns `true` for interpreter-only callers (`fft-compare`) unless
@@ -285,18 +336,22 @@ fn is_helper_fn_name(name: &str) -> bool {
   name.contains("::j") || name.ends_with("_slow")
 }
 
-fn compute_enum_widths(enums: &[Enum]) -> (FxHashMap<String, usize>, Vec<usize>) {
+fn compute_enum_widths(
+  enums: &[Enum],
+) -> (FxHashMap<String, usize>, Vec<usize>) {
   let enum_index: FxHashMap<String, usize> =
     enums.iter().enumerate().map(|(i, e)| (e.name.clone(), i)).collect();
   let mut widths = vec![0usize; enums.len()];
   let field_width = |ty: &Type, widths: &[usize]| -> usize {
-    fn go(ty: &Type, idx: &FxHashMap<String, usize>, widths: &[usize]) -> usize {
+    fn go(
+      ty: &Type,
+      idx: &FxHashMap<String, usize>,
+      widths: &[usize],
+    ) -> usize {
       match ty {
         Type::Field | Type::Ptr { .. } => 1,
         Type::Tuple { items } => items.iter().map(|t| go(t, idx, widths)).sum(),
-        Type::Enum { name } => {
-          idx.get(name).map_or(1, |&i| widths[i])
-        },
+        Type::Enum { name } => idx.get(name).map_or(1, |&i| widths[i]),
       }
     }
     go(ty, &enum_index, widths)
@@ -335,9 +390,7 @@ fn type_width_with(
     Type::Tuple { items } => {
       items.iter().map(|t| type_width_with(t, enum_index, enum_widths)).sum()
     },
-    Type::Enum { name } => {
-      enum_index.get(name).map_or(1, |&i| enum_widths[i])
-    },
+    Type::Enum { name } => enum_index.get(name).map_or(1, |&i| enum_widths[i]),
   }
 }
 
@@ -858,8 +911,8 @@ impl FinalTrieLocator {
     for _ in 0..16 {
       match ty {
         Type::Ptr { target } => {
-          let ptr = usize::try_from(field.try_to_u64(*words.first()?).ok()?)
-            .ok()?;
+          let ptr =
+            usize::try_from(field.try_to_u64(*words.first()?).ok()?).ok()?;
           let w = self.type_width(target);
           words = mem.cell_words(w, ptr)?;
           ty = target.as_ref();
@@ -1071,11 +1124,8 @@ impl FinalTrieLocator {
           let idx = usize::try_from(raw_tag).ok()?;
           (raw_tag, def.constructors.get(idx)?, words.get(1..)?)
         };
-        let live: Vec<&Type> = ctor
-          .fields
-          .iter()
-          .filter(|t| self.type_width(t) > 0)
-          .collect();
+        let live: Vec<&Type> =
+          ctor.fields.iter().filter(|t| self.type_width(t) > 0).collect();
         match live.as_slice() {
           [] => Some((tag, None)),
           [only] => {
@@ -1120,11 +1170,8 @@ impl FinalTrieLocator {
         usize::try_from(field.try_to_u64(*words.first()?).ok()?).ok()?;
       (def.constructors.get(tag)?, words.get(1..)?)
     };
-    let live_fields: Vec<&Type> = ctor
-      .fields
-      .iter()
-      .filter(|t| self.type_width(t) > 0)
-      .collect();
+    let live_fields: Vec<&Type> =
+      ctor.fields.iter().filter(|t| self.type_width(t) > 0).collect();
     match live_fields.len() {
       1 => {
         let w0 = self.type_width(live_fields[0]);
@@ -1179,7 +1226,8 @@ impl FinalTrieLocator {
     result_ty: &Type,
     out_words: &[B::Element],
   ) -> Option<bool> {
-    let (ty, words) = self.deref_and_unwrap(field, mem, result_ty, out_words)?;
+    let (ty, words) =
+      self.deref_and_unwrap(field, mem, result_ty, out_words)?;
     let Type::Enum { name } = ty else {
       return None;
     };
@@ -1201,8 +1249,12 @@ impl FinalTrieLocator {
     handle: &KeyTrieHandle,
     trie_words: &[B::Element],
   ) -> Option<Vec<B::Element>> {
-    let (ty, words) =
-      self.deref_and_unwrap(field, mem, &handle.key_find_trie_ty, trie_words)?;
+    let (ty, words) = self.deref_and_unwrap(
+      field,
+      mem,
+      &handle.key_find_trie_ty,
+      trie_words,
+    )?;
     let fields: &[Type] = match ty {
       Type::Tuple { items } => items.as_slice(),
       Type::Enum { name } => {
@@ -1325,10 +1377,8 @@ impl FinalTrieLocator {
         overlay_hits: 0,
       };
     }
-    let final_lookups: u64 = active_handles
-      .iter()
-      .map(|(_, _, n)| *n)
-      .fold(0u64, u64::saturating_add);
+    let final_lookups: u64 =
+      active_handles.iter().map(|(_, _, n)| *n).fold(0u64, u64::saturating_add);
 
     // Pass 2: learn the exact `role_enum_word -> Role::toIdx (0..107)` map
     // directly from each active handle's `RoleTrie.findGo` root calls, sharing
@@ -1407,33 +1457,40 @@ impl FinalTrieLocator {
       }
     }
 
-    // Check whether any owned declaration is an inductive block (so
-    // `checkNativeFast` / `checkModeledFO` runs on temporary overlay tries).
+    // Check whether any owned declaration is an inductive block, standalone
+    // recursor, projection into an inductive/recursor block, or projection
+    // definition targeting an assumed modeled structure (which promotes its
+    // assumed major/target block to owned, so `checkNativeFast` /
+    // `checkModeledFO` runs on temporary overlay tries).
     let has_owned_indc = owned.iter().any(|addr| {
-      env
-        .consts
-        .get(addr)
-        .and_then(|lazy| lazy.value().get().ok())
-        .is_some_and(|c| match &c.info {
-          ConstantInfo::Muts(ms) => {
-            ms.iter().any(|m| matches!(m, MutConst::Indc(_)))
-          },
+      env.consts.get(addr).and_then(|lazy| lazy.value().get().ok()).is_some_and(
+        |c| match &c.info {
+          ConstantInfo::Recr(_)
+          | ConstantInfo::IPrj(_)
+          | ConstantInfo::CPrj(_)
+          | ConstantInfo::RPrj(_) => true,
+          ConstantInfo::Muts(ms) => ms
+            .iter()
+            .any(|m| matches!(m, MutConst::Indc(_) | MutConst::Recr(_))),
           _ => false,
-        })
+        },
+      ) || !proj_defn_target_blocks(env, addr).is_empty()
     });
 
     // Pass 3: collect multiplicities on each active handle's `final_trie_words`
-    // (summing base/aux multiplicities across specialized handles, and unioning
-    // overlay hits when owned inductives are checked).
+    // (summing base/aux multiplicities across specialized handles, unioning
+    // overlay hits when owned inductives are checked, and recording all
+    // `!on_final` `Some` hits in `overlay_queried` to guide Phase-1 planning
+    // closure).
     let mut base_counts: FxHashMap<RootKey, u64> = FxHashMap::default();
     let mut aux_counts: FxHashMap<DecodedKey, u64> = FxHashMap::default();
     let mut aux_demanded: FxHashSet<RootKey> = FxHashSet::default();
     let mut direct_aux_installed: FxHashMap<RootKey, u64> =
       FxHashMap::default();
     let mut overlay_demanded: FxHashSet<RootKey> = FxHashSet::default();
+    let mut overlay_queried: FxHashSet<[u8; 32]> = FxHashSet::default();
 
-    for (pos, (h_idx, final_trie_words, _)) in
-      active_handles.iter().enumerate()
+    for (pos, (h_idx, final_trie_words, _)) in active_handles.iter().enumerate()
     {
       let handle = &self.handles[*h_idx];
       let role_map = &handle_role_maps[pos];
@@ -1458,9 +1515,6 @@ impl FinalTrieLocator {
         }
         let on_final =
           args[prefix_w..prefix_w + trie_w] == final_trie_words[..];
-        if !on_final && !has_owned_indc {
-          continue;
-        }
         let Some(key) = self.decode_key(
           field,
           memory,
@@ -1497,27 +1551,34 @@ impl FinalTrieLocator {
             },
           }
         } else {
-          // Temporary overlay trie (`checkNativeFast` / `checkModeledFO`).
-          // Exclude single-hit `CPrj`/`IPrj` lookups that `buildAssumedRecRules`
-          // performs on `acc.trie` during planning.
+          // Non-final trie hit: either a Phase-1 planning lookup on `acc.trie`
+          // (`inferStructFieldSortsAssumed`, `piResultSortAssumed`,
+          // `finalizeAssumedExpr`, `tryProjRewriteDefn`, `buildAssumedRecRules`)
+          // or a Phase-2 temporary overlay trie (`checkNativeFast` /
+          // `checkModeledFO`). Always record in `overlay_queried` so Phase-1
+          // closure can follow arbitrary-depth chains strictly within keys
+          // actually queried during Pass 1.
           let root = key.root();
-          let is_planning_ctor_probe = out.multiplicity == 1
-            && root_to_addr(&root, roles).is_some_and(|raw| {
-              Address::from_slice(&raw).ok().is_some_and(|a| {
-                env
-                  .consts
-                  .get(&a)
-                  .and_then(|l| l.value().get().ok())
-                  .is_some_and(|c| {
-                    matches!(
-                      c.info,
-                      ConstantInfo::CPrj(_) | ConstantInfo::IPrj(_)
-                    )
-                  })
-              })
-            });
-          if !is_planning_ctor_probe {
-            overlay_demanded.insert(root);
+          let resolved = root_to_addr(&root, roles);
+          if let Some(raw) = resolved {
+            overlay_queried.insert(raw);
+          }
+          if has_owned_indc {
+            // Exclude single-hit `CPrj` probes from `buildAssumedRecRules` on
+            // `acc.trie` during planning.
+            let is_planning_ctor_probe = out.multiplicity == 1
+              && resolved.is_some_and(|raw| {
+                Address::from_slice(&raw).ok().is_some_and(|a| {
+                  env
+                    .consts
+                    .get(&a)
+                    .and_then(|l| l.value().get().ok())
+                    .is_some_and(|c| matches!(c.info, ConstantInfo::CPrj(_)))
+                })
+              });
+            if !is_planning_ctor_probe {
+              overlay_demanded.insert(root);
+            }
           }
         }
       }
@@ -1553,15 +1614,37 @@ impl FinalTrieLocator {
     let mut overlay_hits = 0usize;
     for (&raw, (root, mult)) in &installed_addrs {
       let is_modeled = Address::from_slice(&raw).ok().is_some_and(|addr| {
-        env.models.records.contains_key(&addr)
-          || env.models.payloads.get(&addr).is_some_and(|v| !v.is_empty())
-          || env.models.deps.get(&addr).is_some_and(|v| !v.is_empty())
+        let addr_modeled = |a: &Address| {
+          env.models.records.contains_key(a)
+            || env.models.payloads.get(a).is_some_and(|v| !v.is_empty())
+            || env.models.deps.get(a).is_some_and(|v| !v.is_empty())
+        };
+        if addr_modeled(&addr) {
+          return true;
+        }
+        env.consts.get(&addr).and_then(|l| l.value().get().ok()).is_some_and(
+          |c| match &c.info {
+            ConstantInfo::IPrj(ip) => addr_modeled(&ip.block),
+            _ => false,
+          },
+        )
       });
-      // For a non-modeled assumed 1-ctor structure, `.projTable` is the only
-      // direct `.aux` key `ClaimVerify` installs, contributing +1 lookup via
-      // `addedNoBackAuxOneIdx`.
+      // For a non-modeled assumed 1-ctor structure (`IPrj`), `.projTable` is
+      // the only direct `.aux` key `ClaimVerify` installs, contributing +1
+      // lookup via `addedNoBackAuxOneIdx`. Suppress `aux_bump` for non-`IPrj`
+      // constants present in `env` while preserving it for synthetic/empty envs.
+      let may_have_proj_table =
+        Address::from_slice(&raw).ok().is_none_or(|addr| {
+          env
+            .consts
+            .get(&addr)
+            .and_then(|l| l.value().get().ok())
+            .is_none_or(|c| matches!(c.info, ConstantInfo::IPrj(_)))
+        });
       let aux_bump = u64::from(
-        !is_modeled && direct_aux_installed.get(root).copied() == Some(1),
+        !is_modeled
+          && may_have_proj_table
+          && direct_aux_installed.get(root).copied() == Some(1),
       );
       let rec_bump = rec_ctor_bumps.get(&raw).copied().unwrap_or(0);
       let baseline = 2u64 + aux_bump + rec_bump;
@@ -1575,7 +1658,13 @@ impl FinalTrieLocator {
     }
 
     let demanded_raw = demanded.len();
-    let needed = close_compiled_demanded(env, roles, owned, &demanded);
+    let needed = close_compiled_demanded_with_overlay(
+      env,
+      roles,
+      owned,
+      &demanded,
+      Some(&overlay_queried),
+    );
     DemandExtract {
       needed,
       demanded_raw,
@@ -1650,17 +1739,10 @@ fn compute_rec_ctor_bumps(
         (rp.block.clone(), r.rules.len())
       },
       ConstantInfo::Recr(r) => {
-        let Some(iprj_block) = c.refs.iter().find_map(|ref_addr| {
-          let rl = env.consts.get(ref_addr)?;
-          let rc = rl.value().get().ok()?;
-          match &rc.info {
-            ConstantInfo::IPrj(ip) => Some(ip.block.clone()),
-            _ => None,
-          }
-        }) else {
+        let Some(major_block) = rec_major_block_of_rec(env, &c, r) else {
           continue;
         };
-        (iprj_block, r.rules.len())
+        (major_block, r.rules.len())
       },
       _ => continue,
     };
@@ -1841,15 +1923,19 @@ fn unwrap_share<'a>(
   e
 }
 
-/// True iff an assumed 1-ctor zero-index inductive requires `FinalTrie` lookups
-/// during `ClaimVerify.buildAssumedMutsIndCisCircuit` (`Prop` structures or
-/// non-`Sort` return type aliases).
+/// True iff an assumed 1-ctor inductive requires `FinalTrie` lookups during
+/// `ClaimVerify.buildAssumedMutsIndCisCircuit` (`piResultSortAssumed` on a
+/// `def`-hidden Pi/Sort return type, or `inferStructFieldSortsAssumed` on a
+/// zero-index `Prop`-sorted structure).
 fn indc_needs_env_lookup(constant: &Constant, ind: &Inductive) -> bool {
-  if ind.ctors.len() != 1 || ind.indices != 0 {
+  if ind.ctors.len() != 1 {
     return false;
   }
+  let Some(n_binders) = ind.params.checked_add(ind.indices) else {
+    return true;
+  };
   let mut cur = unwrap_share(&constant.sharing, ind.typ.as_ref());
-  let mut rem = ind.params;
+  let mut rem = n_binders;
   while rem > 0 {
     match cur {
       Expr::All(_, body) => {
@@ -1860,12 +1946,109 @@ fn indc_needs_env_lookup(constant: &Constant, ind: &Inductive) -> bool {
     }
   }
   match cur {
-    Expr::Sort(uidx) => usize::try_from(*uidx)
-      .ok()
-      .and_then(|i| constant.univs.get(i))
-      .is_none_or(|u| univ_eval_one(u) == 0),
+    Expr::Sort(uidx) => {
+      ind.indices == 0
+        && usize::try_from(*uidx)
+          .ok()
+          .and_then(|i| constant.univs.get(i))
+          .is_none_or(|u| univ_eval_one(u) == 0)
+    },
     _ => true,
   }
+}
+
+fn expr_has_all_or_lam(
+  sharing: &[std::sync::Arc<Expr>],
+  roots: &[&Expr],
+) -> bool {
+  let mut visited = vec![false; sharing.len()];
+  let mut stack: Vec<&Expr> = roots.to_vec();
+  while let Some(e) = stack.pop() {
+    match e {
+      Expr::All(_, _) | Expr::Lam(_, _) => return true,
+      Expr::Share(idx) => {
+        if let Ok(i) = usize::try_from(*idx)
+          && let Some(slot) = visited.get_mut(i)
+          && !*slot
+        {
+          *slot = true;
+          stack.push(sharing[i].as_ref());
+        }
+      },
+      Expr::App(a, b) => {
+        stack.push(a.as_ref());
+        stack.push(b.as_ref());
+      },
+      Expr::Let(_, _, t, v, b) => {
+        stack.push(t.as_ref());
+        stack.push(v.as_ref());
+        stack.push(b.as_ref());
+      },
+      Expr::Prj(_, _, x) => stack.push(x.as_ref()),
+      Expr::Sort(_)
+      | Expr::Var(_)
+      | Expr::Ref(_, _)
+      | Expr::Rec(_, _)
+      | Expr::Nat(_)
+      | Expr::Str(_) => {},
+    }
+  }
+  false
+}
+
+fn const_has_all_or_lam(constant: &Constant) -> bool {
+  let mut roots: Vec<&Expr> = Vec::new();
+  match &constant.info {
+    ConstantInfo::Defn(d) => {
+      roots.push(d.typ.as_ref());
+      if d.kind == DefKind::Definition {
+        roots.push(d.value.as_ref());
+      }
+    },
+    ConstantInfo::Recr(r) => {
+      roots.push(r.typ.as_ref());
+      for rule in &r.rules {
+        roots.push(rule.rhs.as_ref());
+      }
+    },
+    ConstantInfo::Axio(a) => roots.push(a.typ.as_ref()),
+    ConstantInfo::Quot(q) => roots.push(q.typ.as_ref()),
+    ConstantInfo::Muts(ms) => {
+      for m in ms {
+        match m {
+          MutConst::Defn(d) => {
+            roots.push(d.typ.as_ref());
+            if d.kind == DefKind::Definition {
+              roots.push(d.value.as_ref());
+            }
+          },
+          MutConst::Indc(ind) => {
+            roots.push(ind.typ.as_ref());
+            for ctor in &ind.ctors {
+              roots.push(ctor.typ.as_ref());
+            }
+          },
+          MutConst::Recr(r) => {
+            roots.push(r.typ.as_ref());
+            for rule in &r.rules {
+              roots.push(rule.rhs.as_ref());
+            }
+          },
+        }
+      }
+    },
+    ConstantInfo::CPrj(_)
+    | ConstantInfo::RPrj(_)
+    | ConstantInfo::IPrj(_)
+    | ConstantInfo::DPrj(_) => {},
+  }
+  expr_has_all_or_lam(&constant.sharing, &roots)
+}
+
+fn const_has_undecided_or_unannot(constant: &Constant) -> bool {
+  constant.binders.iter().any(|block| {
+    block.nodes.iter().any(|n| matches!(n, BinderNode::Undecided(_)))
+  }) || (constant.binders.is_empty() && const_has_all_or_lam(constant))
 }
 
 fn is_iprj_const(env: &ixon::Env, addr: &Address) -> bool {
@@ -1876,13 +2059,252 @@ fn is_iprj_const(env: &ixon::Env, addr: &Address) -> bool {
     .is_some_and(|c| matches!(c.info, ConstantInfo::IPrj(_)))
 }
 
+/// If `d` is a safe projection definition `fun p⃗ self => .proj T i self`
+/// targeting a modeled 1-ctor zero-index structure block, return that target
+/// structure's mutual block address (mirroring `ClaimVerify.wProjDefnTarget?`
+/// and `checkProjTargetAssumedModeledCircuit`).
+fn proj_defn_target_of_def(
+  env: &ixon::Env,
+  constant: &Constant,
+  d: &Definition,
+) -> Option<Address> {
+  if d.kind != DefKind::Definition || d.safety != DefinitionSafety::Safe {
+    return None;
+  }
+  let mut cur = unwrap_share(&constant.sharing, d.value.as_ref());
+  for _ in 0..256 {
+    let Expr::Lam(_, body) = cur else {
+      break;
+    };
+    cur = unwrap_share(&constant.sharing, body.as_ref());
+  }
+  let Expr::Prj(ref_idx, fidx, inner) = cur else {
+    return None;
+  };
+  if !matches!(unwrap_share(&constant.sharing, inner.as_ref()), Expr::Var(0)) {
+    return None;
+  }
+  let iprj_addr =
+    usize::try_from(*ref_idx).ok().and_then(|i| constant.refs.get(i))?;
+  let iprj_c = env.consts.get(iprj_addr)?.value().get().ok()?;
+  let ConstantInfo::IPrj(ip) = &iprj_c.info else {
+    return None;
+  };
+  let blk = &ip.block;
+  let is_modeled = env.models.deps.get(blk).is_some_and(|v| !v.is_empty())
+    || env.models.payloads.get(blk).is_some_and(|v| !v.is_empty());
+  if !is_modeled {
+    return None;
+  }
+  let blk_c = env.consts.get(blk)?.value().get().ok()?;
+  let ConstantInfo::Muts(ms) = &blk_c.info else {
+    return None;
+  };
+  let MutConst::Indc(ind) =
+    usize::try_from(ip.idx).ok().and_then(|i| ms.get(i))?
+  else {
+    return None;
+  };
+  if ind.indices != 0 || d.lvls != ind.lvls || ind.ctors.len() != 1 {
+    return None;
+  }
+  let ct = &ind.ctors[0];
+  if ct.params != ind.params || *fidx >= ct.fields {
+    return None;
+  }
+  Some(blk.clone())
+}
+
+/// Return all assumed/modeled structure block addresses targeted by projection
+/// definitions in `addr` (singleton `Defn`, `DPrj`, or `Muts` definition
+/// block), mirroring `ClaimVerify.findAssumedModeledMajorsCircuit`.
+fn proj_defn_target_blocks(env: &ixon::Env, addr: &Address) -> Vec<Address> {
+  let Some(constant) =
+    env.consts.get(addr).and_then(|lazy| lazy.value().get().ok())
+  else {
+    return Vec::new();
+  };
+  match &constant.info {
+    ConstantInfo::Defn(d) => {
+      proj_defn_target_of_def(env, &constant, d).into_iter().collect()
+    },
+    ConstantInfo::DPrj(dp) => {
+      let Some(blk_c) =
+        env.consts.get(&dp.block).and_then(|lazy| lazy.value().get().ok())
+      else {
+        return Vec::new();
+      };
+      let ConstantInfo::Muts(ms) = &blk_c.info else {
+        return Vec::new();
+      };
+      let Some(MutConst::Defn(d)) =
+        usize::try_from(dp.idx).ok().and_then(|i| ms.get(i))
+      else {
+        return Vec::new();
+      };
+      proj_defn_target_of_def(env, &blk_c, d).into_iter().collect()
+    },
+    ConstantInfo::Muts(ms) => {
+      let mut out = Vec::new();
+      for m in ms {
+        if let MutConst::Defn(d) = m
+          && let Some(blk) = proj_defn_target_of_def(env, &constant, d)
+          && !out.contains(&blk)
+        {
+          out.push(blk);
+        }
+      }
+      out
+    },
+    _ => Vec::new(),
+  }
+}
+
+/// Collect all constants directly reachable from `addr` during Phase-1
+/// planning (`inferFinal` / `whnfFinal` / `isDefEqFinal` / `annotateFinal` /
+/// `tryProjRewriteDefn`): direct `refs`, parent block `refs` and sibling
+/// projections for projections (`DPrj`/`IPrj`/`CPrj`/`RPrj`), member
+/// projections for `Muts`, literal implicit roles, `Quot -> Eq`, and modeled
+/// projection target blocks/deps.
+fn overlay_edges_of(
+  env: &ixon::Env,
+  roles: &RoleMaps,
+  addr: &Address,
+) -> Vec<[u8; 32]> {
+  let mut out: Vec<[u8; 32]> = Vec::new();
+  let Some(constant) = env
+    .consts
+    .get(addr)
+    .and_then(|l| l.value().get().ok())
+    .or_else(|| env.models.records.get(addr).and_then(|l| l.get().ok()))
+  else {
+    return out;
+  };
+  let collect_const_edges =
+    |owner_addr: &Address, c: &Constant, out: &mut Vec<[u8; 32]>| {
+      let mut edges = Vec::new();
+      ixon::Env::closure_edges(owner_addr, c, &mut edges);
+      for e in &edges {
+        if const_exists(env, e) {
+          out.push(*e.as_bytes());
+        }
+      }
+      let (has_nat, has_str) = const_has_lits(c);
+      for &imp in lit_implicit_roles(has_nat, has_str) {
+        if let Some(&imp_raw) = roles.addr_by_role.get(&imp) {
+          out.push(imp_raw);
+        }
+      }
+      if matches!(c.info, ConstantInfo::Quot(_))
+        && let Some(&eq_raw) = roles.addr_by_role.get(&Role::Eq)
+      {
+        out.push(eq_raw);
+      }
+    };
+  let proj_block = match &constant.info {
+    ConstantInfo::DPrj(p) => Some((&p.block, false)),
+    ConstantInfo::IPrj(p) => Some((&p.block, true)),
+    ConstantInfo::CPrj(p) => Some((&p.block, true)),
+    ConstantInfo::RPrj(p) => Some((&p.block, true)),
+    _ => None,
+  };
+  if let Some((blk, include_block)) = proj_block {
+    if include_block && const_exists(env, blk) {
+      out.push(*blk.as_bytes());
+    }
+    if let Some(blk_c) = env.consts.get(blk).and_then(|l| l.value().get().ok())
+    {
+      collect_const_edges(blk, &blk_c, &mut out);
+    }
+  } else {
+    collect_const_edges(addr, &constant, &mut out);
+  }
+  for blk in proj_defn_target_blocks(env, addr) {
+    if const_exists(env, &blk) {
+      out.push(*blk.as_bytes());
+    }
+    if let Some(deps) = env.models.deps.get(&blk) {
+      for dep in deps {
+        if const_exists(env, dep) {
+          out.push(*dep.as_bytes());
+        }
+      }
+    }
+  }
+  out
+}
+
+/// Extract the major inductive block address targeted by a standalone recursor
+/// `r` (mirroring `ClaimVerify.wRecMajorIndAddr?` + `IPrj.block`).
+fn rec_major_block_of_rec(
+  env: &ixon::Env,
+  constant: &Constant,
+  r: &Recursor,
+) -> Option<Address> {
+  let major_idx = r
+    .params
+    .checked_add(r.motives)?
+    .checked_add(r.minors)?
+    .checked_add(r.indices)?;
+  let mut cur = unwrap_share(&constant.sharing, r.typ.as_ref());
+  for _ in 0..major_idx {
+    let Expr::All(_, body) = cur else {
+      return None;
+    };
+    cur = unwrap_share(&constant.sharing, body.as_ref());
+  }
+  let Expr::All(dom, _) = cur else {
+    return None;
+  };
+  let mut head = unwrap_share(&constant.sharing, dom.as_ref());
+  for _ in 0..128 {
+    let Expr::App(f, _) = head else {
+      break;
+    };
+    head = unwrap_share(&constant.sharing, f.as_ref());
+  }
+  let Expr::Ref(idx, _) = head else {
+    return None;
+  };
+  let iprj_addr =
+    usize::try_from(*idx).ok().and_then(|i| constant.refs.get(i))?;
+  let iprj_c = env.consts.get(iprj_addr)?.value().get().ok()?;
+  match &iprj_c.info {
+    ConstantInfo::IPrj(ip) => Some(ip.block.clone()),
+    _ => None,
+  }
+}
+
+/// For a standalone `Recr` or pure-recursor `Muts` block, return its major
+/// inductive block address (if any), mirroring `ClaimVerify`'s `D2′`
+/// promotion of the major block so `IxCK` kernel-checks the recursor.
+fn rec_major_block(env: &ixon::Env, addr: &Address) -> Option<Address> {
+  let constant = env.consts.get(addr)?.value().get().ok()?;
+  match &constant.info {
+    ConstantInfo::Recr(r) => rec_major_block_of_rec(env, &constant, r),
+    ConstantInfo::Muts(ms)
+      if !ms.is_empty()
+        && ms.iter().all(|m| matches!(m, MutConst::Recr(_))) =>
+    {
+      ms.iter().find_map(|m| match m {
+        MutConst::Recr(r) => rec_major_block_of_rec(env, &constant, r),
+        _ => None,
+      })
+    },
+    _ => None,
+  }
+}
+
 struct ClosureMeta {
   owner_block: Option<Address>,
   refs: Vec<Address>,
   closure_edges: Vec<Address>,
+  walk_edges: Vec<Address>,
   is_recr_or_has_recr: bool,
+  is_modeled_indc: bool,
   has_prop_struct_indc: bool,
   has_undecided_binders: bool,
+  needs_unannot_fallback: bool,
   is_unfoldable_defn: bool,
   is_dprj: bool,
   is_rprj: bool,
@@ -1895,6 +2317,7 @@ fn extract_meta(
   addr: &Address,
   lazy: &LazyConstant,
   is_model_record: bool,
+  is_modeled_indc: bool,
   want_full_edges: bool,
 ) -> ClosureMeta {
   let owner_block = check_block(addr, lazy).ok();
@@ -1903,9 +2326,12 @@ fn extract_meta(
       owner_block,
       refs: Vec::new(),
       closure_edges: Vec::new(),
+      walk_edges: Vec::new(),
       is_recr_or_has_recr: false,
+      is_modeled_indc,
       has_prop_struct_indc: false,
       has_undecided_binders: false,
+      needs_unannot_fallback: false,
       is_unfoldable_defn: false,
       is_dprj: false,
       is_rprj: false,
@@ -1928,26 +2354,32 @@ fn extract_meta(
   let has_undecided_binders = constant.binders.iter().any(|block| {
     block.nodes.iter().any(|n| matches!(n, BinderNode::Undecided(_)))
   });
+  let needs_unannot_fallback =
+    constant.binders.is_empty() && const_has_all_or_lam(&constant);
   let is_unfoldable_defn = match &constant.info {
     ConstantInfo::Defn(d) => d.kind == DefKind::Definition,
-    ConstantInfo::Muts(ms) => ms.iter().any(|m| {
-      matches!(m, MutConst::Defn(d) if d.kind == DefKind::Definition)
-    }),
+    ConstantInfo::Muts(ms) => ms
+      .iter()
+      .any(|m| matches!(m, MutConst::Defn(d) if d.kind == DefKind::Definition)),
     _ => false,
   };
   let is_dprj = matches!(&constant.info, ConstantInfo::DPrj(_));
   let is_rprj = matches!(&constant.info, ConstantInfo::RPrj(_));
   let mut closure_edges = Vec::new();
+  let mut walk_edges = Vec::new();
   let (has_nat_lit, has_str_lit) = if want_full_edges || is_model_record {
     ixon::Env::closure_edges(addr, &constant, &mut closure_edges);
+    ixon::shard_claim::walk_edges(&constant, &mut walk_edges);
     const_has_lits(&constant)
   } else {
     (false, false)
   };
   let refs = if closure_edges.is_empty()
     && (is_recr_or_has_recr
+      || is_modeled_indc
       || has_prop_struct_indc
       || has_undecided_binders
+      || needs_unannot_fallback
       || is_unfoldable_defn)
   {
     if is_unfoldable_defn && matches!(&constant.info, ConstantInfo::Muts(_)) {
@@ -1964,9 +2396,12 @@ fn extract_meta(
     owner_block,
     refs,
     closure_edges,
+    walk_edges,
     is_recr_or_has_recr,
+    is_modeled_indc,
     has_prop_struct_indc,
     has_undecided_binders,
+    needs_unannot_fallback,
     is_unfoldable_defn,
     is_dprj,
     is_rprj,
@@ -1981,14 +2416,23 @@ fn lookup_meta(
   addr: &Address,
   want_full_edges: bool,
 ) -> Option<ClosureMeta> {
+  let is_modeled_indc =
+    env.models.payloads.get(addr).is_some_and(|v| !v.is_empty())
+      || env.models.deps.get(addr).is_some_and(|v| !v.is_empty());
   if let Some(lazy) = env.consts.get(addr) {
-    return Some(extract_meta(addr, lazy.value(), false, want_full_edges));
+    return Some(extract_meta(
+      addr,
+      lazy.value(),
+      false,
+      is_modeled_indc,
+      want_full_edges,
+    ));
   }
   env
     .models
     .records
     .get(addr)
-    .map(|lazy| extract_meta(addr, lazy, true, want_full_edges))
+    .map(|lazy| extract_meta(addr, lazy, true, false, want_full_edges))
 }
 
 /// Pure structural closure of the compiled-demanded constant set `demanded`
@@ -2003,11 +2447,26 @@ pub fn close_compiled_demanded(
   owned: &[Address],
   demanded: &HashSet<[u8; 32]>,
 ) -> HashSet<[u8; 32]> {
+  close_compiled_demanded_with_overlay(env, roles, owned, demanded, None)
+}
+
+fn close_compiled_demanded_with_overlay(
+  env: &ixon::Env,
+  roles: &RoleMaps,
+  owned: &[Address],
+  demanded: &HashSet<[u8; 32]>,
+  overlay_queried: Option<&FxHashSet<[u8; 32]>>,
+) -> HashSet<[u8; 32]> {
+  let asm_set: HashSet<[u8; 32]> = ixon::shard_claim::thin_frontier(env, owned)
+    .into_iter()
+    .map(|a| *a.as_bytes())
+    .collect();
   let mut needed: HashSet<[u8; 32]> =
     HashSet::with_capacity(demanded.len() + owned.len() * 2);
   let mut queue: Vec<[u8; 32]> = Vec::with_capacity(needed.capacity());
   let mut full_ref_roots: HashSet<[u8; 32]> =
     HashSet::with_capacity(owned.len());
+  let mut native_major_roots: HashSet<[u8; 32]> = HashSet::new();
   let mut model_roots: HashSet<[u8; 32]> = HashSet::new();
   let mut ev_roots: HashSet<[u8; 32]> = HashSet::new();
 
@@ -2037,6 +2496,8 @@ pub fn close_compiled_demanded(
 
   let mut defn_queue: Vec<([u8; 32], u8)> = Vec::new();
   let mut defn_best_depth: HashMap<[u8; 32], u8> = HashMap::new();
+  let mut overlay_queue: Vec<[u8; 32]> = Vec::new();
+  let mut overlay_visited: HashSet<[u8; 32]> = HashSet::new();
   let mut expanded: HashSet<[u8; 32]> = HashSet::new();
 
   let push_needed = |raw: [u8; 32],
@@ -2071,6 +2532,13 @@ pub fn close_compiled_demanded(
       defn_queue.push((raw, depth));
     }
   };
+  let push_overlay = |raw: [u8; 32],
+                      overlay_visited: &mut HashSet<[u8; 32]>,
+                      overlay_queue: &mut Vec<[u8; 32]>| {
+    if overlay_visited.insert(raw) {
+      overlay_queue.push(raw);
+    }
+  };
 
   loop {
     while let Some(raw) = queue.pop() {
@@ -2081,6 +2549,7 @@ pub fn close_compiled_demanded(
         continue;
       };
       let is_full_root = full_ref_roots.contains(&raw);
+      let is_native_major = native_major_roots.contains(&raw);
       let is_ev_root = ev_roots.contains(&raw);
       let is_model_root = model_roots.contains(&raw);
       if (is_full_root || is_model_root || is_ev_root)
@@ -2098,13 +2567,25 @@ pub fn close_compiled_demanded(
           }
         }
       }
-      let Some(meta) =
-        lookup_meta(env, &addr, is_full_root || is_ev_root || is_model_root)
-      else {
+      let Some(meta) = lookup_meta(
+        env,
+        &addr,
+        is_full_root || is_native_major || is_ev_root || is_model_root,
+      ) else {
         continue;
       };
       let is_model = is_model_root || meta.is_model_record;
-      if let Some(block) = meta.owner_block {
+      let is_owned_class = is_full_root || is_ev_root || is_model;
+      let dprj_parent_unannot = meta.is_dprj
+        && meta.owner_block.as_ref().is_some_and(|blk| {
+          env
+            .consts
+            .get(blk)
+            .and_then(|l| l.value().get().ok())
+            .is_some_and(|c| const_has_undecided_or_unannot(&c))
+        });
+      let proj_targets = proj_defn_target_blocks(env, &addr);
+      if let Some(block) = &meta.owner_block {
         let block_raw = *block.as_bytes();
         if is_ev_root && (meta.is_dprj || meta.is_rprj) {
           promote(
@@ -2115,7 +2596,7 @@ pub fn close_compiled_demanded(
             &mut queue,
           );
         } else if is_model
-          || (is_full_root && env.models.deps.contains_key(&block))
+          || (is_full_root && env.models.deps.contains_key(block))
         {
           promote(
             block_raw,
@@ -2138,10 +2619,52 @@ pub fn close_compiled_demanded(
           push_needed(block_raw, &mut needed, &mut queue);
         }
       }
-      if is_full_root || is_ev_root || is_model {
+      if is_owned_class || is_native_major {
+        if (is_full_root || is_model)
+          && meta.is_recr_or_has_recr
+          && let Some(major_blk) = rec_major_block(env, &addr)
+          && const_exists(env, &major_blk)
+        {
+          let blk_raw = *major_blk.as_bytes();
+          let is_major_modeled = env.models.deps.contains_key(&major_blk)
+            || env
+              .models
+              .payloads
+              .get(&major_blk)
+              .is_some_and(|v| !v.is_empty());
+          let target_set = if is_major_modeled {
+            &mut model_roots
+          } else {
+            &mut native_major_roots
+          };
+          promote(blk_raw, target_set, &mut expanded, &mut needed, &mut queue);
+        }
+        if is_full_root || is_model {
+          for target_blk in &proj_targets {
+            if const_exists(env, target_blk) {
+              promote(
+                *target_blk.as_bytes(),
+                &mut model_roots,
+                &mut expanded,
+                &mut needed,
+                &mut queue,
+              );
+            }
+          }
+        }
         for &imp in lit_implicit_roles(meta.has_nat_lit, meta.has_str_lit) {
           if let Some(&imp_raw) = roles.addr_by_role.get(&imp) {
-            push_needed(imp_raw, &mut needed, &mut queue);
+            if is_owned_class && !asm_set.contains(&imp_raw) {
+              promote(
+                imp_raw,
+                &mut full_ref_roots,
+                &mut expanded,
+                &mut needed,
+                &mut queue,
+              );
+            } else {
+              push_needed(imp_raw, &mut needed, &mut queue);
+            }
           }
         }
         let abbrev_depth = if is_ev_root {
@@ -2177,8 +2700,31 @@ pub fn close_compiled_demanded(
             }
           }
         }
+        if is_owned_class {
+          for edge in &meta.walk_edges {
+            if const_exists(env, edge) {
+              let e_raw = *edge.as_bytes();
+              if !asm_set.contains(&e_raw)
+                && !env.models.records.contains_key(edge)
+              {
+                promote(
+                  e_raw,
+                  &mut full_ref_roots,
+                  &mut expanded,
+                  &mut needed,
+                  &mut queue,
+                );
+              }
+            }
+          }
+        }
       } else if meta.has_prop_struct_indc || meta.has_undecided_binders {
-        let abbrev_depth = if meta.has_prop_struct_indc { 2 } else { 0 };
+        let abbrev_depth =
+          if meta.has_prop_struct_indc || overlay_queried.is_none() {
+            2
+          } else {
+            0
+          };
         for r in &meta.refs {
           if const_exists(env, r) {
             let r_raw = *r.as_bytes();
@@ -2193,13 +2739,66 @@ pub fn close_compiled_demanded(
             }
           }
         }
-      } else if meta.is_recr_or_has_recr {
+      } else if meta.is_recr_or_has_recr || meta.is_modeled_indc {
         for r in &meta.refs {
           if is_iprj_const(env, r) {
             push_needed(*r.as_bytes(), &mut needed, &mut queue);
           }
         }
+      } else if overlay_queried.is_none() && meta.needs_unannot_fallback {
+        for r in &meta.refs {
+          if const_exists(env, r) {
+            let r_raw = *r.as_bytes();
+            push_needed(r_raw, &mut needed, &mut queue);
+            push_defn(r_raw, 2, &mut defn_best_depth, &mut defn_queue);
+          }
+        }
+      } else if overlay_queried.is_none()
+        && dprj_parent_unannot
+        && let Some(blk) = &meta.owner_block
+        && let Some(blk_c) =
+          env.consts.get(blk).and_then(|l| l.value().get().ok())
+      {
+        for r in &blk_c.refs {
+          if const_exists(env, r) {
+            let r_raw = *r.as_bytes();
+            push_needed(r_raw, &mut needed, &mut queue);
+            push_defn(r_raw, 2, &mut defn_best_depth, &mut defn_queue);
+          }
+        }
       }
+
+      // Overlay-guided Phase-1 planning closure: when an owned or assumed
+      // constant in `needed` can query `acc.trie` (`!on_final`) during Phase-1
+      // planning (`inferStructFieldSortsAssumed`, `piResultSortAssumed`,
+      // `finalizeAssumedExpr`, `tryProjRewriteDefn`, or owned inductive
+      // checking), traverse its dependency graph to arbitrary depth strictly
+      // within `overlay_queried`.
+      if overlay_queried.is_some()
+        && (is_owned_class
+          || is_native_major
+          || meta.has_prop_struct_indc
+          || meta.has_undecided_binders
+          || meta.needs_unannot_fallback
+          || dprj_parent_unannot
+          || !proj_targets.is_empty())
+      {
+        push_overlay(raw, &mut overlay_visited, &mut overlay_queue);
+      }
+    }
+
+    if let Some(oq) = overlay_queried
+      && let Some(raw) = overlay_queue.pop()
+    {
+      if let Ok(addr) = Address::from_slice(&raw) {
+        for edge_raw in overlay_edges_of(env, roles, &addr) {
+          if oq.contains(&edge_raw) {
+            push_needed(edge_raw, &mut needed, &mut queue);
+            push_overlay(edge_raw, &mut overlay_visited, &mut overlay_queue);
+          }
+        }
+      }
+      continue;
     }
 
     let Some((raw, depth)) = defn_queue.pop() else {
@@ -2374,7 +2973,11 @@ mod tests {
     // fn 2: AddrTrie.findGo(cur, k, t) -> Field (self-recursive, calls fn 1)
     let f2 = Function {
       name: "Prog::f2".into(),
-      params: vec![ty_cur_ptr.clone(), ty_list_ptr.clone(), ty_atrie_ptr.clone()],
+      params: vec![
+        ty_cur_ptr.clone(),
+        ty_list_ptr.clone(),
+        ty_atrie_ptr.clone(),
+      ],
       result: Type::Field,
       registers: 6,
       code: vec![
@@ -2673,7 +3276,7 @@ mod tests {
 
   #[test]
   fn locator_handles_byte_crumbs_adapter_id_trie_hop_mode_param_and_u8_array_address()
-  {
+   {
     let ty_u8 = Type::Enum { name: "UInt8::U8".into() };
     let ty_addr = Type::Tuple { items: vec![ty_u8; 32] };
     let ty_addr_ptr = Type::Ptr { target: Box::new(ty_addr.clone()) };
@@ -2813,7 +3416,11 @@ mod tests {
       code: vec![
         Instruction::Call { function: 2, args: vec![0], dest: vec![3] },
         Instruction::Branch { tests: vec![(3, 1)], otherwise: 3 },
-        Instruction::Call { function: 3, args: vec![0, 1, 2], dest: vec![4, 5] },
+        Instruction::Call {
+          function: 3,
+          args: vec![0, 1, 2],
+          dest: vec![4, 5],
+        },
         Instruction::Literal { dest: 6, value: 1 },
         Instruction::Ret { value: vec![6, 6] },
       ],
@@ -2831,7 +3438,11 @@ mod tests {
       registers: 6,
       code: vec![
         Instruction::Store { r#type: ty_cur, value: vec![2], dest: 3 },
-        Instruction::Call { function: 3, args: vec![3, 2, 1], dest: vec![4, 5] },
+        Instruction::Call {
+          function: 3,
+          args: vec![3, 2, 1],
+          dest: vec![4, 5],
+        },
         Instruction::Ret { value: vec![4, 5] },
       ],
     };
@@ -2844,7 +3455,11 @@ mod tests {
       code: vec![
         Instruction::Literal { dest: 3, value: 0 },
         Instruction::Branch { tests: vec![(3, 1)], otherwise: 3 },
-        Instruction::Call { function: 5, args: vec![0, 1, 2], dest: vec![4, 5] },
+        Instruction::Call {
+          function: 5,
+          args: vec![0, 1, 2],
+          dest: vec![4, 5],
+        },
         Instruction::Literal { dest: 6, value: 1 },
         Instruction::Ret { value: vec![6, 6] },
       ],
@@ -2858,7 +3473,11 @@ mod tests {
       code: vec![
         Instruction::Literal { dest: 3, value: 0 },
         Instruction::Branch { tests: vec![(3, 1)], otherwise: 3 },
-        Instruction::Call { function: 6, args: vec![0, 1, 2], dest: vec![4, 5] },
+        Instruction::Call {
+          function: 6,
+          args: vec![0, 1, 2],
+          dest: vec![4, 5],
+        },
         Instruction::Ret { value: vec![1, 2] },
       ],
     };
@@ -2881,7 +3500,11 @@ mod tests {
         },
         Instruction::Branch { tests: vec![(4, 1)], otherwise: 5 },
         Instruction::Literal { dest: 7, value: 42 },
-        Instruction::Call { function: 5, args: vec![7, 5, 1], dest: vec![8, 9] },
+        Instruction::Call {
+          function: 5,
+          args: vec![7, 5, 1],
+          dest: vec![8, 9],
+        },
         Instruction::Ret { value: vec![8, 9] },
         Instruction::Branch { tests: vec![(4, 2)], otherwise: 8 },
         Instruction::Call {
@@ -3035,8 +3658,9 @@ mod tests {
     .check_field::<Val>()
     .unwrap();
 
-    let locator = FinalTrieLocator::locate_verbose(&program)
-      .expect("locator must handle byteCrumbs4 adapter + IdTrie hop + 3-param Mode");
+    let locator = FinalTrieLocator::locate_verbose(&program).expect(
+      "locator must handle byteCrumbs4 adapter + IdTrie hop + 3-param Mode",
+    );
     assert_eq!(locator.handle_count(), 1);
     assert_eq!(locator.handles[0].key_find_fn, 7);
     assert_eq!(locator.handles[0].role_find_fn, 5);
@@ -3063,7 +3687,7 @@ mod tests {
 
   #[test]
   fn locator_handles_multiple_specialized_key_trie_pairs_and_filters_unit_tries()
-  {
+   {
     let ty_u8 = Type::Enum { name: "UInt8::U8".into() };
     let ty_addr = Type::Tuple { items: vec![ty_u8; 32] };
     let ty_addr_ptr = Type::Ptr { target: Box::new(ty_addr.clone()) };
@@ -3190,7 +3814,11 @@ mod tests {
       code: vec![
         Instruction::Call { function: 1, args: vec![0], dest: vec![3] },
         Instruction::Branch { tests: vec![(3, 1)], otherwise: 3 },
-        Instruction::Call { function: 2, args: vec![0, 1, 2], dest: vec![4, 5] },
+        Instruction::Call {
+          function: 2,
+          args: vec![0, 1, 2],
+          dest: vec![4, 5],
+        },
         Instruction::Literal { dest: 6, value: 1 },
         Instruction::Ret { value: vec![6, 6] },
       ],
@@ -3203,7 +3831,11 @@ mod tests {
       code: vec![
         Instruction::Literal { dest: 3, value: 0 },
         Instruction::Branch { tests: vec![(3, 1)], otherwise: 3 },
-        Instruction::Call { function: 3, args: vec![0, 1, 2], dest: vec![4, 5] },
+        Instruction::Call {
+          function: 3,
+          args: vec![0, 1, 2],
+          dest: vec![4, 5],
+        },
         Instruction::Literal { dest: 6, value: 1 },
         Instruction::Ret { value: vec![6, 6] },
       ],
@@ -3221,7 +3853,11 @@ mod tests {
         },
         Instruction::Branch { tests: vec![(4, 1)], otherwise: 5 },
         Instruction::Literal { dest: 7, value: 42 },
-        Instruction::Call { function: 3, args: vec![7, 5, 1], dest: vec![8, 9] },
+        Instruction::Call {
+          function: 3,
+          args: vec![7, 5, 1],
+          dest: vec![8, 9],
+        },
         Instruction::Ret { value: vec![8, 9] },
         Instruction::Store { r#type: ty_cur.clone(), value: vec![5], dest: 10 },
         Instruction::Call {
@@ -3246,7 +3882,11 @@ mod tests {
       code: vec![
         Instruction::Call { function: 1, args: vec![0], dest: vec![3] },
         Instruction::Branch { tests: vec![(3, 1)], otherwise: 3 },
-        Instruction::Call { function: 5, args: vec![0, 1, 2], dest: vec![4, 5] },
+        Instruction::Call {
+          function: 5,
+          args: vec![0, 1, 2],
+          dest: vec![4, 5],
+        },
         Instruction::Literal { dest: 6, value: 1 },
         Instruction::Ret { value: vec![6, 6] },
       ],
@@ -3264,7 +3904,11 @@ mod tests {
       code: vec![
         Instruction::Literal { dest: 3, value: 0 },
         Instruction::Branch { tests: vec![(3, 1)], otherwise: 3 },
-        Instruction::Call { function: 6, args: vec![0, 1, 2], dest: vec![4, 5] },
+        Instruction::Call {
+          function: 6,
+          args: vec![0, 1, 2],
+          dest: vec![4, 5],
+        },
         Instruction::Literal { dest: 6, value: 1 },
         Instruction::Ret { value: vec![6, 6] },
       ],
@@ -3287,7 +3931,11 @@ mod tests {
         },
         Instruction::Branch { tests: vec![(3, 1)], otherwise: 5 },
         Instruction::Literal { dest: 6, value: 42 },
-        Instruction::Call { function: 6, args: vec![6, 4, 0], dest: vec![7, 8] },
+        Instruction::Call {
+          function: 6,
+          args: vec![6, 4, 0],
+          dest: vec![7, 8],
+        },
         Instruction::Ret { value: vec![7, 8] },
         Instruction::Store { r#type: ty_cur.clone(), value: vec![4], dest: 9 },
         Instruction::Call {
@@ -3471,20 +4119,69 @@ mod tests {
     };
 
     // Split across pair A (2x) + pair B (1x) -> total 3x > 2 (demanded!)
-    call_find(&mut code, &mut next_reg, 4, &[r_zero, r_rtrie, r_atrie, k_split], 2, 2);
+    call_find(
+      &mut code,
+      &mut next_reg,
+      4,
+      &[r_zero, r_rtrie, r_atrie, k_split],
+      2,
+      2,
+    );
     call_find(&mut code, &mut next_reg, 7, &[r_rtrie, r_atrie, k_split], 2, 1);
     // Unused baseline-only on pair A (2x) -> skipped!
-    call_find(&mut code, &mut next_reg, 4, &[r_zero, r_rtrie, r_atrie, k_unused], 2, 2);
+    call_find(
+      &mut code,
+      &mut next_reg,
+      4,
+      &[r_zero, r_rtrie, r_atrie, k_unused],
+      2,
+      2,
+    );
     // Aux split across pair A (2x) + pair B (1x) -> total 3x >= 3 (promotes base!)
-    call_find(&mut code, &mut next_reg, 4, &[r_zero, r_rtrie, r_atrie, k_aux_base], 2, 2);
-    call_find(&mut code, &mut next_reg, 4, &[r_zero, r_rtrie, r_atrie, k_aux], 2, 2);
+    call_find(
+      &mut code,
+      &mut next_reg,
+      4,
+      &[r_zero, r_rtrie, r_atrie, k_aux_base],
+      2,
+      2,
+    );
+    call_find(
+      &mut code,
+      &mut next_reg,
+      4,
+      &[r_zero, r_rtrie, r_atrie, k_aux],
+      2,
+      2,
+    );
     call_find(&mut code, &mut next_reg, 7, &[r_rtrie, r_atrie, k_aux], 2, 1);
     // Non-modeled struct with empty `models.payloads` entry: 1 direct aux ->
     // baseline = 2 + 1 = 3, so 3x base + 2x aux must stay pruned!
-    call_find(&mut code, &mut next_reg, 4, &[r_zero, r_rtrie, r_atrie, k_empty_payload], 2, 3);
-    call_find(&mut code, &mut next_reg, 4, &[r_zero, r_rtrie, r_atrie, k_aux_empty], 2, 2);
+    call_find(
+      &mut code,
+      &mut next_reg,
+      4,
+      &[r_zero, r_rtrie, r_atrie, k_empty_payload],
+      2,
+      3,
+    );
+    call_find(
+      &mut code,
+      &mut next_reg,
+      4,
+      &[r_zero, r_rtrie, r_atrie, k_aux_empty],
+      2,
+      2,
+    );
     // Unit-trie key queried 5x on filtered-out pair C -> ignored!
-    call_find(&mut code, &mut next_reg, 10, &[r_zero, r_rtrie, r_atrie, k_unit_only], 1, 5);
+    call_find(
+      &mut code,
+      &mut next_reg,
+      10,
+      &[r_zero, r_rtrie, r_atrie, k_unit_only],
+      1,
+      5,
+    );
     code.push(Instruction::Ret { value: vec![] });
 
     let f11 = Function {
@@ -3642,5 +4339,622 @@ mod tests {
     assert!(!FastDemandMode::Disabled.enabled_for_executor(true));
     assert!(FastDemandMode::Force.enabled_for_executor(false));
     assert!(FastDemandMode::Force.enabled_for_executor(true));
+  }
+
+  #[test]
+  fn fast_demand_auto_density_gate_splits_dense_vs_sparse_claims() {
+    // 1..=9 shard Init+Std claims (100%, 63.5%, 36%, 24%, exact 20% boundary):
+    // Auto stays on 1-pass sound eager; Force overrides; Disabled stays off.
+    assert!(!FastDemandMode::Auto.enabled_for_claim(true, 75_000, 75_000));
+    assert!(!FastDemandMode::Auto.enabled_for_claim(true, 25_000, 39_378));
+    assert!(!FastDemandMode::Auto.enabled_for_claim(true, 9_239, 25_129));
+    assert!(!FastDemandMode::Auto.enabled_for_claim(true, 8_300, 34_000));
+    assert!(!FastDemandMode::Auto.enabled_for_claim(true, 20, 100));
+    assert!(FastDemandMode::Force.enabled_for_claim(true, 9_239, 25_129));
+    assert!(!FastDemandMode::Disabled.enabled_for_claim(true, 500, 20_000));
+
+    // Genuinely sparse claims (50-shard ~8%, 153-shard ~2.5%, exact 19%
+    // boundary, Mathlib): Auto selects 2-pass fast-demand.
+    assert!(FastDemandMode::Auto.enabled_for_claim(true, 19, 100));
+    assert!(FastDemandMode::Auto.enabled_for_claim(true, 2_000, 25_000));
+    assert!(FastDemandMode::Auto.enabled_for_claim(true, 500, 20_000));
+    assert!(FastDemandMode::Auto.enabled_for_claim(false, 500, 20_000));
+
+    // Degenerate zero-scope guard: Auto refuses, Force still forces.
+    assert!(!FastDemandMode::Auto.enabled_for_claim(true, 0, 0));
+    assert!(FastDemandMode::Force.enabled_for_claim(true, 0, 0));
+  }
+
+  #[test]
+  fn owned_standalone_recr_promotes_major_block_deps() {
+    use ixon::constant::{Axiom, Constructor, InductiveProj};
+    use std::sync::Arc;
+
+    let env = ixon::Env::default();
+    let dep_addr = Address::hash(b"ctor_field_dep");
+    let blk_addr = Address::hash(b"major_ind_block");
+    let iprj_addr = Address::hash(b"major_ind_iprj");
+    let rec_addr = Address::hash(b"owned_standalone_rec");
+
+    env.store_const(
+      dep_addr.clone(),
+      Constant::with_tables(
+        ConstantInfo::Axio(Axiom {
+          is_unsafe: false,
+          lvls: 0,
+          typ: Arc::new(Expr::Sort(0)),
+        }),
+        vec![],
+        vec![],
+        vec![Arc::new(Univ::Zero)],
+      ),
+    );
+    env.store_const(
+      blk_addr.clone(),
+      Constant::with_tables(
+        ConstantInfo::Muts(vec![MutConst::Indc(Inductive {
+          is_unsafe: false,
+          lvls: 0,
+          params: 0,
+          indices: 0,
+          typ: Arc::new(Expr::Sort(1)),
+          ctors: vec![Constructor {
+            is_unsafe: false,
+            lvls: 0,
+            cidx: 0,
+            params: 0,
+            fields: 1,
+            field_modes: ixon::FieldModes::Inherited,
+            typ: Arc::new(Expr::All(
+              Arc::new(Expr::Ref(0, vec![])),
+              Arc::new(Expr::Rec(0, vec![])),
+            )),
+          }],
+        })]),
+        vec![],
+        vec![dep_addr.clone()],
+        vec![Arc::new(Univ::Zero), Arc::new(Univ::Succ(Arc::new(Univ::Zero)))],
+      ),
+    );
+    env.store_const(
+      iprj_addr.clone(),
+      Constant::with_tables(
+        ConstantInfo::IPrj(InductiveProj { idx: 0, block: blk_addr.clone() }),
+        vec![],
+        vec![],
+        vec![],
+      ),
+    );
+    // Standalone recursor: `∀ (motive : I → Prop) (h : ...) (t : I), motive t`
+    let i_ref = Arc::new(Expr::Ref(0, vec![]));
+    let motive =
+      Arc::new(Expr::All(Arc::clone(&i_ref), Arc::new(Expr::Sort(0))));
+    let rec_typ = Arc::new(Expr::All(
+      motive,
+      Arc::new(Expr::All(
+        i_ref,
+        Arc::new(Expr::App(Arc::new(Expr::Var(1)), Arc::new(Expr::Var(0)))),
+      )),
+    ));
+    env.store_const(
+      rec_addr.clone(),
+      Constant::with_tables(
+        ConstantInfo::Recr(Recursor {
+          k: false,
+          is_unsafe: false,
+          lvls: 0,
+          params: 0,
+          indices: 0,
+          motives: 1,
+          minors: 0,
+          typ: rec_typ,
+          rules: vec![],
+        }),
+        vec![],
+        vec![iprj_addr.clone()],
+        vec![Arc::new(Univ::Zero)],
+      ),
+    );
+
+    let needed = close_compiled_demanded(
+      &env,
+      &RoleMaps::default(),
+      &[rec_addr],
+      &HashSet::new(),
+    );
+    assert!(needed.contains(iprj_addr.as_bytes()));
+    assert!(needed.contains(blk_addr.as_bytes()));
+    assert!(
+      needed.contains(dep_addr.as_bytes()),
+      "major inductive block's constructor dep must be retained when its standalone recursor is owned"
+    );
+  }
+
+  #[test]
+  fn owned_v1_impl_dep_outside_frontier_promotes_closure() {
+    use ixon::{Constant, ConstantInfo, DefKind, Definition, Expr, Univ};
+    use std::sync::Arc;
+
+    let env = ixon::Env::default();
+    let owned_lit = Address::from_slice(&[0x31u8; 32]).unwrap();
+    let blob_addr = Address::from_slice(&[0x32u8; 32]).unwrap();
+    let impl_role_addr = Address::from_slice(&[0x33u8; 32]).unwrap();
+    let impl_dep_addr = Address::from_slice(&[0x34u8; 32]).unwrap();
+
+    // `impl_dep_addr`: sub-frontier dep of the `Nat` literal's implicit role constant.
+    env.store_const(
+      impl_dep_addr.clone(),
+      Constant::with_tables(
+        ConstantInfo::Defn(Definition {
+          kind: DefKind::Definition,
+          safety: DefinitionSafety::Safe,
+          asserts: ixon::DefAsserts::default(),
+          lvls: 0,
+          typ: Arc::new(Expr::Sort(0)),
+          value: Arc::new(Expr::Sort(0)),
+        }),
+        vec![],
+        vec![],
+        vec![Arc::new(Univ::Zero)],
+      ),
+    );
+    // `impl_role_addr` (bound to Role::Nat, NOT in `owned`, NOT in `thin_frontier`).
+    env.store_const(
+      impl_role_addr.clone(),
+      Constant::with_tables(
+        ConstantInfo::Defn(Definition {
+          kind: DefKind::Definition,
+          safety: DefinitionSafety::Safe,
+          asserts: ixon::DefAsserts::default(),
+          lvls: 0,
+          typ: Arc::new(Expr::Ref(0, vec![])),
+          value: Arc::new(Expr::Ref(0, vec![])),
+        }),
+        vec![],
+        vec![impl_dep_addr.clone()],
+        vec![Arc::new(Univ::Zero)],
+      ),
+    );
+    // `owned_lit`: owned constant with a `Nat` literal, referencing only `blob_addr`.
+    env.store_const(
+      owned_lit.clone(),
+      Constant::with_tables(
+        ConstantInfo::Defn(Definition {
+          kind: DefKind::Definition,
+          safety: DefinitionSafety::Safe,
+          asserts: ixon::DefAsserts::default(),
+          lvls: 0,
+          typ: Arc::new(Expr::Sort(0)),
+          value: Arc::new(Expr::Nat(0)),
+        }),
+        vec![],
+        vec![blob_addr],
+        vec![Arc::new(Univ::Zero)],
+      ),
+    );
+
+    let mut roles = RoleMaps::default();
+    roles.addr_by_role.insert(Role::Nat, *impl_role_addr.as_bytes());
+    roles.role_by_addr.insert(*impl_role_addr.as_bytes(), Role::Nat);
+
+    let needed =
+      close_compiled_demanded(&env, &roles, &[owned_lit], &HashSet::new());
+    assert!(needed.contains(impl_role_addr.as_bytes()));
+    assert!(
+      needed.contains(impl_dep_addr.as_bytes()),
+      "non-frontier V1 implicit dep is promoted to owned-closure so its walk_edges stay needed"
+    );
+  }
+
+  #[test]
+  fn rec_ctor_bumps_uses_major_block_not_first_iprj() {
+    use ixon::{
+      Constant, ConstantInfo, Constructor, ConstructorProj, Expr, FieldModes,
+      Inductive, InductiveProj, MutConst, Recursor, RecursorRule, Univ,
+    };
+    use std::sync::Arc;
+
+    let env = ixon::Env::default();
+    let param_blk = Address::from_slice(&[0x41u8; 32]).unwrap();
+    let param_iprj = Address::from_slice(&[0x42u8; 32]).unwrap();
+    let param_cprj = Address::from_slice(&[0x43u8; 32]).unwrap();
+    let major_blk = Address::from_slice(&[0x44u8; 32]).unwrap();
+    let major_iprj = Address::from_slice(&[0x45u8; 32]).unwrap();
+    let major_cprj = Address::from_slice(&[0x46u8; 32]).unwrap();
+    let rec_addr = Address::from_slice(&[0x47u8; 32]).unwrap();
+
+    let mk_one_ctor_blk = || {
+      Constant::with_tables(
+        ConstantInfo::Muts(vec![MutConst::Indc(Inductive {
+          is_unsafe: false,
+          lvls: 0,
+          params: 0,
+          indices: 0,
+          typ: Arc::new(Expr::Sort(1)),
+          ctors: vec![Constructor {
+            is_unsafe: false,
+            lvls: 0,
+            cidx: 0,
+            params: 0,
+            fields: 0,
+            field_modes: FieldModes::Inherited,
+            typ: Arc::new(Expr::Rec(0, vec![])),
+          }],
+        })]),
+        vec![],
+        vec![],
+        vec![Arc::new(Univ::Zero), Arc::new(Univ::Succ(Arc::new(Univ::Zero)))],
+      )
+    };
+    env.store_const(param_blk.clone(), mk_one_ctor_blk());
+    env.store_const(
+      param_iprj.clone(),
+      Constant::with_tables(
+        ConstantInfo::IPrj(InductiveProj { idx: 0, block: param_blk.clone() }),
+        vec![],
+        vec![],
+        vec![],
+      ),
+    );
+    env.store_const(
+      param_cprj.clone(),
+      Constant::with_tables(
+        ConstantInfo::CPrj(ConstructorProj {
+          idx: 0,
+          cidx: 0,
+          block: param_blk.clone(),
+        }),
+        vec![],
+        vec![],
+        vec![],
+      ),
+    );
+    env.store_const(major_blk.clone(), mk_one_ctor_blk());
+    env.store_const(
+      major_iprj.clone(),
+      Constant::with_tables(
+        ConstantInfo::IPrj(InductiveProj { idx: 0, block: major_blk.clone() }),
+        vec![],
+        vec![],
+        vec![],
+      ),
+    );
+    env.store_const(
+      major_cprj.clone(),
+      Constant::with_tables(
+        ConstantInfo::CPrj(ConstructorProj {
+          idx: 0,
+          cidx: 0,
+          block: major_blk.clone(),
+        }),
+        vec![],
+        vec![],
+        vec![],
+      ),
+    );
+    // Standalone recursor with `param_iprj` at `refs[0]` and `major_iprj` at
+    // `refs[1]`: `∀ (p : Param) (motive : Major → Prop) (x : Major), motive x`.
+    let p_ref = Arc::new(Expr::Ref(0, vec![]));
+    let m_ref = Arc::new(Expr::Ref(1, vec![]));
+    let motive =
+      Arc::new(Expr::All(Arc::clone(&m_ref), Arc::new(Expr::Sort(0))));
+    let rec_typ = Arc::new(Expr::All(
+      p_ref,
+      Arc::new(Expr::All(
+        motive,
+        Arc::new(Expr::All(
+          m_ref,
+          Arc::new(Expr::App(Arc::new(Expr::Var(1)), Arc::new(Expr::Var(0)))),
+        )),
+      )),
+    ));
+    env.store_const(
+      rec_addr.clone(),
+      Constant::with_tables(
+        ConstantInfo::Recr(Recursor {
+          k: false,
+          is_unsafe: false,
+          lvls: 0,
+          params: 1,
+          indices: 0,
+          motives: 1,
+          minors: 0,
+          typ: rec_typ,
+          rules: vec![RecursorRule { fields: 0, rhs: Arc::new(Expr::Var(0)) }],
+        }),
+        vec![],
+        vec![param_iprj, major_iprj],
+        vec![Arc::new(Univ::Zero)],
+      ),
+    );
+
+    let mut installed: FxHashMap<[u8; 32], (RootKey, u64)> =
+      FxHashMap::default();
+    for a in [&rec_addr, &param_cprj, &major_cprj] {
+      let raw = *a.as_bytes();
+      installed.insert(raw, (RootKey::Id(raw), 3));
+    }
+
+    let bumps = compute_rec_ctor_bumps(&env, &installed);
+    assert_eq!(
+      bumps.get(param_cprj.as_bytes()).copied().unwrap_or(0),
+      0,
+      "parameter-type IPrj preceding major IPrj in Recr.refs must not get bumped"
+    );
+    assert_eq!(
+      bumps.get(major_cprj.as_bytes()).copied().unwrap_or(0),
+      1,
+      "major inductive's constructor must receive +1 bump"
+    );
+  }
+
+  #[test]
+  fn overlay_guided_closure_follows_deep_prop_struct_and_dprj_chain() {
+    use ixon::{
+      Axiom, Constant, ConstantInfo, Constructor, DefAsserts, DefKind,
+      Definition, DefinitionProj, Expr, FieldModes, Inductive, InductiveProj,
+      MutConst, Univ,
+    };
+    use std::sync::Arc;
+
+    let env = ixon::Env::default();
+    let prop_blk = Address::from_slice(&[0x51u8; 32]).unwrap();
+    let prop_iprj = Address::from_slice(&[0x52u8; 32]).unwrap();
+    let d1 = Address::from_slice(&[0x53u8; 32]).unwrap();
+    let d2 = Address::from_slice(&[0x54u8; 32]).unwrap();
+    let muts_blk = Address::from_slice(&[0x55u8; 32]).unwrap();
+    let d3 = Address::from_slice(&[0x56u8; 32]).unwrap();
+    let sib = Address::from_slice(&[0x57u8; 32]).unwrap();
+    let d4 = Address::from_slice(&[0x58u8; 32]).unwrap();
+    let leaf_ax = Address::from_slice(&[0x59u8; 32]).unwrap();
+    let unrelated = Address::from_slice(&[0x5au8; 32]).unwrap();
+
+    let mk_ax = || {
+      Constant::with_tables(
+        ConstantInfo::Axio(Axiom {
+          is_unsafe: false,
+          lvls: 0,
+          typ: Arc::new(Expr::Sort(0)),
+        }),
+        vec![],
+        vec![],
+        vec![Arc::new(Univ::Zero)],
+      )
+    };
+    let mk_def = |refs: Vec<Address>| {
+      Constant::with_tables(
+        ConstantInfo::Defn(Definition {
+          kind: DefKind::Definition,
+          safety: DefinitionSafety::Safe,
+          asserts: DefAsserts::default(),
+          lvls: 0,
+          typ: Arc::new(Expr::Sort(0)),
+          value: Arc::new(Expr::Ref(0, vec![])),
+        }),
+        vec![],
+        refs,
+        vec![Arc::new(Univ::Zero)],
+      )
+    };
+
+    env.store_const(leaf_ax.clone(), mk_ax());
+    env.store_const(unrelated.clone(), mk_ax());
+    env.store_const(d4.clone(), mk_def(vec![leaf_ax.clone()]));
+    env.store_const(
+      muts_blk.clone(),
+      Constant::with_tables(
+        ConstantInfo::Muts(vec![
+          MutConst::Defn(Definition {
+            kind: DefKind::Definition,
+            safety: DefinitionSafety::Safe,
+            asserts: DefAsserts::default(),
+            lvls: 0,
+            typ: Arc::new(Expr::Sort(0)),
+            value: Arc::new(Expr::Ref(0, vec![])),
+          }),
+          MutConst::Defn(Definition {
+            kind: DefKind::Definition,
+            safety: DefinitionSafety::Safe,
+            asserts: DefAsserts::default(),
+            lvls: 0,
+            typ: Arc::new(Expr::Sort(0)),
+            value: Arc::new(Expr::Ref(1, vec![])),
+          }),
+        ]),
+        vec![],
+        vec![d4.clone(), unrelated.clone()],
+        vec![Arc::new(Univ::Zero)],
+      ),
+    );
+    env.store_const(
+      d3.clone(),
+      Constant::with_tables(
+        ConstantInfo::DPrj(DefinitionProj { idx: 0, block: muts_blk.clone() }),
+        vec![],
+        vec![],
+        vec![],
+      ),
+    );
+    env.store_const(
+      sib.clone(),
+      Constant::with_tables(
+        ConstantInfo::DPrj(DefinitionProj { idx: 1, block: muts_blk.clone() }),
+        vec![],
+        vec![],
+        vec![],
+      ),
+    );
+    env.store_const(d2.clone(), mk_def(vec![d3.clone()]));
+    env.store_const(d1.clone(), mk_def(vec![d2.clone()]));
+    // Assumed Prop-sorted 1-ctor structure whose field references `d1`.
+    env.store_const(
+      prop_blk.clone(),
+      Constant::with_tables(
+        ConstantInfo::Muts(vec![MutConst::Indc(Inductive {
+          is_unsafe: false,
+          lvls: 0,
+          params: 0,
+          indices: 0,
+          typ: Arc::new(Expr::Sort(0)),
+          ctors: vec![Constructor {
+            is_unsafe: false,
+            lvls: 0,
+            cidx: 0,
+            params: 0,
+            fields: 1,
+            field_modes: FieldModes::Inherited,
+            typ: Arc::new(Expr::All(
+              Arc::new(Expr::Ref(0, vec![])),
+              Arc::new(Expr::Rec(0, vec![])),
+            )),
+          }],
+        })]),
+        vec![],
+        vec![d1.clone()],
+        vec![Arc::new(Univ::Zero)],
+      ),
+    );
+    env.store_const(
+      prop_iprj.clone(),
+      Constant::with_tables(
+        ConstantInfo::IPrj(InductiveProj { idx: 0, block: prop_blk.clone() }),
+        vec![],
+        vec![],
+        vec![],
+      ),
+    );
+
+    let demanded = HashSet::from([*prop_iprj.as_bytes()]);
+    let overlay_queried: FxHashSet<[u8; 32]> =
+      [&d1, &d2, &d3, &d4, &leaf_ax].iter().map(|a| *a.as_bytes()).collect();
+
+    let needed = close_compiled_demanded_with_overlay(
+      &env,
+      &RoleMaps::default(),
+      &[],
+      &demanded,
+      Some(&overlay_queried),
+    );
+    for expected in [&prop_iprj, &prop_blk, &d1, &d2, &d3, &d4, &leaf_ax] {
+      assert!(
+        needed.contains(expected.as_bytes()),
+        "overlay-guided closure must retain queried multi-hop dep"
+      );
+    }
+    assert!(
+      !needed.contains(unrelated.as_bytes()),
+      "unqueried ref on intermediate DPrj parent block must stay pruned"
+    );
+    assert!(
+      !needed.contains(sib.as_bytes()),
+      "unqueried sibling DPrj must stay pruned"
+    );
+    assert!(
+      !needed.contains(muts_blk.as_bytes()),
+      "DPrj parent block must not be forced into needed by overlay traversal"
+    );
+  }
+
+  #[test]
+  fn owned_proj_defn_promotes_assumed_modeled_structure_block() {
+    use ixon::{
+      Axiom, Constant, ConstantInfo, Constructor, DefAsserts, DefKind,
+      Definition, Expr, FieldModes, Inductive, InductiveProj, MutConst, Univ,
+    };
+    use std::sync::Arc;
+
+    let mut env = ixon::Env::default();
+    let dep_addr = Address::from_slice(&[0x61u8; 32]).unwrap();
+    let blk_addr = Address::from_slice(&[0x62u8; 32]).unwrap();
+    let iprj_addr = Address::from_slice(&[0x63u8; 32]).unwrap();
+    let proj_addr = Address::from_slice(&[0x64u8; 32]).unwrap();
+
+    env.store_const(
+      dep_addr.clone(),
+      Constant::with_tables(
+        ConstantInfo::Axio(Axiom {
+          is_unsafe: false,
+          lvls: 0,
+          typ: Arc::new(Expr::Sort(0)),
+        }),
+        vec![],
+        vec![],
+        vec![Arc::new(Univ::Zero)],
+      ),
+    );
+    env.store_const(
+      blk_addr.clone(),
+      Constant::with_tables(
+        ConstantInfo::Muts(vec![MutConst::Indc(Inductive {
+          is_unsafe: false,
+          lvls: 0,
+          params: 0,
+          indices: 0,
+          typ: Arc::new(Expr::Sort(1)),
+          ctors: vec![Constructor {
+            is_unsafe: false,
+            lvls: 0,
+            cidx: 0,
+            params: 0,
+            fields: 1,
+            field_modes: FieldModes::Inherited,
+            typ: Arc::new(Expr::All(
+              Arc::new(Expr::Ref(0, vec![])),
+              Arc::new(Expr::Rec(0, vec![])),
+            )),
+          }],
+        })]),
+        vec![],
+        vec![dep_addr.clone()],
+        vec![Arc::new(Univ::Zero), Arc::new(Univ::Succ(Arc::new(Univ::Zero)))],
+      ),
+    );
+    env.store_const(
+      iprj_addr.clone(),
+      Constant::with_tables(
+        ConstantInfo::IPrj(InductiveProj { idx: 0, block: blk_addr.clone() }),
+        vec![],
+        vec![],
+        vec![],
+      ),
+    );
+    env.store_const(
+      proj_addr.clone(),
+      Constant::with_tables(
+        ConstantInfo::Defn(Definition {
+          kind: DefKind::Definition,
+          safety: DefinitionSafety::Safe,
+          asserts: DefAsserts::default(),
+          lvls: 0,
+          typ: Arc::new(Expr::All(
+            Arc::new(Expr::Ref(0, vec![])),
+            Arc::new(Expr::Sort(0)),
+          )),
+          value: Arc::new(Expr::Lam(
+            Arc::new(Expr::Ref(0, vec![])),
+            Arc::new(Expr::Prj(0, 0, Arc::new(Expr::Var(0)))),
+          )),
+        }),
+        vec![],
+        vec![iprj_addr.clone()],
+        vec![Arc::new(Univ::Zero)],
+      ),
+    );
+    let mut models = ixon::model_advice::ModelAdvice::default();
+    models.payloads.insert(blk_addr.clone(), vec![1u8]);
+    env.models = Arc::new(models);
+
+    let needed = close_compiled_demanded(
+      &env,
+      &RoleMaps::default(),
+      &[proj_addr],
+      &HashSet::new(),
+    );
+    assert!(needed.contains(iprj_addr.as_bytes()));
+    assert!(needed.contains(blk_addr.as_bytes()));
+    assert!(
+      needed.contains(dep_addr.as_bytes()),
+      "assumed modeled structure block and its deps must be promoted when an owned projection defn targets it"
+    );
   }
 }

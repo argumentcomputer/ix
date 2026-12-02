@@ -79,16 +79,14 @@ impl LazyAssumedCache {
       .strip_prefix(LAZY_ASSUMED_CACHE_MAGIC)
       .ok_or("invalid lazy-assumed cache magic (expected IXLAZY1\\0)")?;
     let read_u64 = |buf: &mut &[u8]| -> Result<u64, String> {
-      let (head, tail) = buf
-        .split_first_chunk::<8>()
-        .ok_or("truncated lazy-assumed cache")?;
+      let (head, tail) =
+        buf.split_first_chunk::<8>().ok_or("truncated lazy-assumed cache")?;
       *buf = tail;
       Ok(u64::from_le_bytes(*head))
     };
     let read_hash = |buf: &mut &[u8]| -> Result<[u8; 32], String> {
-      let (head, tail) = buf
-        .split_first_chunk::<32>()
-        .ok_or("truncated lazy-assumed cache")?;
+      let (head, tail) =
+        buf.split_first_chunk::<32>().ok_or("truncated lazy-assumed cache")?;
       *buf = tail;
       Ok(*head)
     };
@@ -123,8 +121,9 @@ impl LazyAssumedCache {
   pub fn load(path: &Path) -> Result<Self, String> {
     let bytes = std::fs::read(path)
       .map_err(|e| format!("failed to read {}: {e}", path.display()))?;
-    Self::decode(&bytes)
-      .map_err(|e| format!("invalid lazy-assumed cache {}: {e}", path.display()))
+    Self::decode(&bytes).map_err(|e| {
+      format!("invalid lazy-assumed cache {}: {e}", path.display())
+    })
   }
 }
 
@@ -509,7 +508,7 @@ pub(crate) fn bind<'a>(
           }
         },
       };
-      let (args, advice) =
+      let LeafAdvice { args, advice, .. } =
         leaf_advice(env.env(), request, expected, field, charge, &mut report)?;
       (IXVM_ENTRY.to_owned(), args, Cow::Owned(advice))
     },
@@ -534,6 +533,15 @@ pub(crate) fn bind<'a>(
   )
 }
 
+/// Compact advice prepared for a leaf claim together with the `verify_claim`
+/// public arguments and the count of base constants (`CONSTANT_CHANNEL`) in
+/// the claim's advice scope.
+pub(crate) struct LeafAdvice {
+  pub args: Vec<u64>,
+  pub advice: Advice<Field>,
+  pub scope_constants: usize,
+}
+
 /// The witness of `request`, whose claim must be `expected`, as compact
 /// advice charged to `charge`, with the `verify_claim` arguments.
 pub(crate) fn leaf_advice(
@@ -543,19 +551,29 @@ pub(crate) fn leaf_advice(
   field: Field,
   charge: &impl Charge,
   report: &mut serde_json::Map<String, serde_json::Value>,
-) -> Result<(Vec<u64>, Advice<Field>), PrepFailure> {
+) -> Result<LeafAdvice, PrepFailure> {
   use serde_json::json;
   let other = PrepFailure::Other;
   let start = Instant::now();
   let witness = witness::prepare(env, request, expected)
     .map_err(|e| other(e.to_string()))?;
+  let scope_constants = witness
+    .streams
+    .iter()
+    .filter(|stream| stream.channel == witness::CONSTANT_CHANNEL)
+    .count();
   report.insert("witness_seconds".into(), json!(start.elapsed().as_secs_f64()));
   report.insert("claim_digest".into(), json!(witness.digest.hex()));
+  report.insert("scope_constants".into(), json!(scope_constants));
   let estimate = advice_size(&witness.streams);
   charge.reserve(estimate)?;
   let advice = witness_advice(field, &witness).map_err(other)?;
   settle(charge, estimate, advice.retained_bytes().total())?;
-  Ok((witness.digest_words().to_vec(), advice))
+  Ok(LeafAdvice {
+    args: witness.digest_words().to_vec(),
+    advice,
+    scope_constants,
+  })
 }
 
 /// Binds advice whose payload is already charged: checks the entrypoint,

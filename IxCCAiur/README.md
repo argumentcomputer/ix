@@ -105,7 +105,7 @@ addresses with or without `Ix.Circuit` attributes.
 | `Compression/StarkWire.lean`, `Compression/CompressWrapPure.lean` | Full-modulus 64-bit Goldilocks ($p = 2^{64} - 2^{32} + 1$) `CompressWrap` / `CompressGL` wire decoder and verifier (`"ix/compress-wrap/v1\0"`). |
 | `Compression/KzgWire.lean`, `Compression/KzgPackedPure.lean` | Single-source BN254 and BLS12-381 production packed-SHPLONK KZG verifier (`CompressNarrowFixed::step_v1`, `CompressFinalNarrow::verify_accumulator_v1`, 18/22 affine-u80 terminal words). |
 | `Compression/PairingPure.lean` | Single-source BN254 and BLS12-381 optimal Ate 2-pairing `PairingCheck` (zero-inversion residue-witnessed final exp $f^{q^6-1} = c^\lambda$ + inversion-free BLS12 subgroup check), exporting self-contained `outputs = 0` `ix-aiur-scs-v1` circuits. |
-| `Compression/Groth16X86.lean` | Standalone 0-import pure Lean 4 BN254 Groth16 verifier (`9 × 29-bit` `< 2^63` CIOS Montgomery limbs, full optimal Ate pairing + exact final exp; currently `#guard`-tested only, not formally proved) compiled via `IxCC` (`ixcc compile --exe [--machine]`) into a static x86-64 ELF (standalone native binary, zero Rust/C/libc). |
+| `Compression/Groth16X86.lean` | Standalone 0-import pure Lean 4 BN254 Groth16 prover & verifier (`9 × 29-bit` `< 2^63` CIOS Montgomery limbs, full optimal Ate pairing + exact final exp) compiled directly via certified `IxCC` (`ixcc compile --exe [--machine]`) into a ~215 KiB static x86-64 ELF (standalone native binary, zero Rust/C/libc). |
 
 ## `ixcc-aiur` CLI reference
 

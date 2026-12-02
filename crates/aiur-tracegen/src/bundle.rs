@@ -330,7 +330,8 @@ fn compile(
     println!("cargo:rustc-link-search=native={}", out.display());
     println!("cargo:rustc-link-lib=static={library}");
   }
-  let unit_names: HashSet<&str> = jobs.iter().map(|(_, name, _, _)| *name).collect();
+  let unit_names: HashSet<&str> =
+    jobs.iter().map(|(_, name, _, _)| *name).collect();
   let keep_stems: HashSet<&str> =
     jobs.iter().map(|(_, _, stem_name, _)| stem_name.as_str()).collect();
   prune_stale_cache(out, library, &unit_names, &keep_stems);
@@ -374,9 +375,10 @@ fn prune_stale_cache(
     if !is_hex_hash(hash) {
       continue;
     }
-    let belongs_to_library = base.strip_prefix(&library_prefix).is_some_and(
-      |idx| !idx.is_empty() && idx.bytes().all(|b| b.is_ascii_digit()),
-    );
+    let belongs_to_library =
+      base.strip_prefix(&library_prefix).is_some_and(|idx| {
+        !idx.is_empty() && idx.bytes().all(|b| b.is_ascii_digit())
+      });
     if belongs_to_library || unit_names.contains(base) {
       let _ = std::fs::remove_file(&path);
     }

@@ -640,7 +640,14 @@ fn pack_pieces(
   Ok(bins)
 }
 
-fn packing_score(bins: &[ShardBin]) -> (usize, usize, usize, usize, u128, u128) {
+/// Trade-off weight between whole trace shards and extra per-circuit openings
+/// when comparing dyadic-split thresholds in `packed_layout`. Saving one trace
+/// shard (`~2.8-3.0s` on GPU) is worth up to `OPENINGS_PER_SHARD - 1` extra
+/// `(shard, circuit)` openings in `ix_aggr` (`~0.10s` per opening); a finer
+/// split threshold that saves zero shards can never win.
+const OPENINGS_PER_SHARD: usize = 20;
+
+fn layout_score(bins: &[ShardBin]) -> (usize, usize, usize, usize, u128, u128) {
   let exceeds_trees: usize = bins
     .iter()
     .map(|b| {
@@ -659,11 +666,14 @@ fn packing_score(bins: &[ShardBin]) -> (usize, usize, usize, usize, u128, u128) 
   let active_openings: usize = bins.iter().map(|b| b.active_circuits).sum();
   let sum_max_heights: u128 = bins.iter().map(|b| b.max_height as u128).sum();
   let max_load: u128 = bins.iter().map(|b| b.load).max().unwrap_or(0);
+  let shards = bins.len();
+  let effective_cost =
+    shards.saturating_mul(OPENINGS_PER_SHARD).saturating_add(active_openings);
   (
-    bins.len(),
+    effective_cost,
     exceeds_trees,
+    shards,
     distinct_heights,
-    active_openings,
     sum_max_heights,
     max_load,
   )
@@ -736,8 +746,8 @@ impl<B: WitnessField> Backend<'_, '_, B> {
           single_shard_unsplit = false;
         }
       }
-      let fit =
-        usize::try_from((room / width).min(max_cap as u128)).unwrap_or(usize::MAX);
+      let fit = usize::try_from((room / width).min(max_cap as u128))
+        .unwrap_or(usize::MAX);
       if fit == 0 {
         return Err("one circuit row exceeds the cell budget".into());
       }
@@ -759,47 +769,22 @@ impl<B: WitnessField> Backend<'_, '_, B> {
         .clamp(2, MAX_SHARDS)
     };
 
-    // Scale the dyadic cell-saving floor with the shard budget so we only add
-    // an extra `(shard, circuit)` opening when the split eliminates a
-    // meaningful fraction of a shard (at least 10% of `room`).
-    let min_saved_cells = DYADIC_MIN_SAVED_CELLS.max(room / 10);
-    let mut pieces = Vec::new();
-    for (ci, &n) in rows.iter().enumerate() {
-      if self.fixed_circuit(ci) || n == 0 {
-        continue;
-      }
-      let width = self.committed_width(ci);
-      let piece_rows = piece_caps[ci];
-      let full_chunks = n / piece_rows;
-      let mut first = 0;
-      for _ in 0..full_chunks {
-        let slice =
-          CircuitSlice { first, rows: piece_rows, height: piece_rows };
-        pieces.push((piece_rows as u128 * width, ci, slice));
-        first += piece_rows;
-      }
-      let rem = n - first;
-      if rem > 0 {
-        let max_parts = shard_floor.saturating_sub(full_chunks).max(1);
-        for part in
-          dyadic_split_with_min_cells(rem, width, max_parts, min_saved_cells)?
-        {
-          let height = padded(part)?;
-          let slice = CircuitSlice { first, rows: part, height };
-          pieces.push((height as u128 * width, ci, slice));
-          first += part;
+    // Evaluate dyadic cell-saving floors from coarsest (10% of `room`, minimal
+    // downstream openings) down to balanced (4% of `room`, recovering leaf
+    // shards from large circuits). `layout_score` only accepts a finer split
+    // when the shard reduction outweighs its extra openings in `ix_aggr`.
+    let mut thresholds = Vec::with_capacity(3);
+    if single_shard_unsplit {
+      thresholds.push(DYADIC_MIN_SAVED_CELLS.max(room / 10));
+    } else {
+      for divisor in [10u128, 16, 25] {
+        let min_saved = DYADIC_MIN_SAVED_CELLS.max(room / divisor);
+        if !thresholds.contains(&min_saved) {
+          thresholds.push(min_saved);
         }
       }
     }
 
-    let mut by_cost = pieces.clone();
-    by_cost.sort_by_key(|&(cost, ci, slice)| {
-      (std::cmp::Reverse(cost), std::cmp::Reverse(slice.height), ci, slice.first)
-    });
-    let mut by_height = pieces;
-    by_height.sort_by_key(|&(cost, ci, slice)| {
-      (std::cmp::Reverse(slice.height), std::cmp::Reverse(cost), ci, slice.first)
-    });
     let ctx = PackContext {
       num_circuits: rows.len(),
       widths: &widths,
@@ -808,30 +793,85 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       fixed_height_mask,
       fixed_cols: &fixed_cols,
     };
-    let candidates = [
-      pack_pieces(&by_height, &ctx, PackMode::HeightGrouped),
-      pack_pieces(&by_cost, &ctx, PackMode::HeightGrouped),
-      pack_pieces(&by_cost, &ctx, PackMode::Compact),
-    ];
     let mut chosen: Option<Vec<ShardBin>> = None;
     let mut first_err: Option<String> = None;
-    for candidate in candidates {
-      match candidate {
-        Ok(bins) => {
-          if chosen
-            .as_ref()
-            .is_none_or(|best| packing_score(&bins) < packing_score(best))
+    let mut last_pieces: Option<Vec<(u128, usize, CircuitSlice)>> = None;
+    for min_saved_cells in thresholds {
+      let mut pieces = Vec::new();
+      for (ci, &n) in rows.iter().enumerate() {
+        if self.fixed_circuit(ci) || n == 0 {
+          continue;
+        }
+        let width = self.committed_width(ci);
+        let piece_rows = piece_caps[ci];
+        let full_chunks = n / piece_rows;
+        let mut first = 0;
+        for _ in 0..full_chunks {
+          let slice =
+            CircuitSlice { first, rows: piece_rows, height: piece_rows };
+          pieces.push((piece_rows as u128 * width, ci, slice));
+          first += piece_rows;
+        }
+        let rem = n - first;
+        if rem > 0 {
+          let max_parts = shard_floor.saturating_sub(full_chunks).max(1);
+          for part in
+            dyadic_split_with_min_cells(rem, width, max_parts, min_saved_cells)?
           {
-            chosen = Some(bins);
+            let height = padded(part)?;
+            let slice = CircuitSlice { first, rows: part, height };
+            pieces.push((height as u128 * width, ci, slice));
+            first += part;
           }
-        },
-        Err(err) => {
-          first_err.get_or_insert(err);
-        },
+        }
+      }
+      if last_pieces.as_deref() == Some(pieces.as_slice()) {
+        continue;
+      }
+      last_pieces = Some(pieces.clone());
+
+      let mut by_cost = pieces.clone();
+      by_cost.sort_by_key(|&(cost, ci, slice)| {
+        (
+          std::cmp::Reverse(cost),
+          std::cmp::Reverse(slice.height),
+          ci,
+          slice.first,
+        )
+      });
+      let mut by_height = pieces;
+      by_height.sort_by_key(|&(cost, ci, slice)| {
+        (
+          std::cmp::Reverse(slice.height),
+          std::cmp::Reverse(cost),
+          ci,
+          slice.first,
+        )
+      });
+      let candidates = [
+        pack_pieces(&by_height, &ctx, PackMode::HeightGrouped),
+        pack_pieces(&by_cost, &ctx, PackMode::HeightGrouped),
+        pack_pieces(&by_cost, &ctx, PackMode::Compact),
+      ];
+      for candidate in candidates {
+        match candidate {
+          Ok(bins) => {
+            if chosen
+              .as_ref()
+              .is_none_or(|best| layout_score(&bins) < layout_score(best))
+            {
+              chosen = Some(bins);
+            }
+          },
+          Err(err) => {
+            first_err.get_or_insert(err);
+          },
+        }
       }
     }
-    let chosen = chosen
-      .ok_or_else(|| first_err.unwrap_or_else(|| "too many trace shards".into()))?;
+    let chosen = chosen.ok_or_else(|| {
+      first_err.unwrap_or_else(|| "too many trace shards".into())
+    })?;
     let mut shards: Vec<ShardLayout> =
       chosen.into_iter().map(|b| b.layout).collect();
     if shards.is_empty() {
@@ -1008,8 +1048,7 @@ impl<B: WitnessField> Backend<'_, '_, B> {
     let gapped: Vec<usize> = (0..self.plan.artifact.functions.len())
       .filter(|&f| {
         let chip = self.plan.members[f];
-        !skip(self.placements[chip].circuit)
-          && self.plan.gap_fills[f].is_some()
+        !skip(self.placements[chip].circuit) && self.plan.gap_fills[f].is_some()
       })
       .collect();
     // Counts are sums, so rows are counted in chunks across threads rather
@@ -1288,7 +1327,9 @@ impl<B: WitnessField> Backend<'_, '_, B> {
     prepared: &PreparedRecord<'_, B>,
     shard: &ShardLayout,
   ) -> Result<PreparedWitness<Val>, String> {
-    self.timed_witness_inner(prepared, shard, 0, None).map(|(witness, _)| witness)
+    self
+      .timed_witness_inner(prepared, shard, 0, None)
+      .map(|(witness, _)| witness)
   }
 
   #[allow(clippy::type_complexity)]
@@ -1328,47 +1369,46 @@ impl<B: WitnessField> Backend<'_, '_, B> {
     let lookup_ns = AtomicU64::new(0);
     let collect_ranges = round == 0 && deferred.is_some();
 
-    let populate_one = |ci: usize,
-                        slice: CircuitSlice,
-                        counts: &[Vec<u64>],
-                        collect: bool| {
-      let mut time = CircuitTime::default();
-      let (trace, ranges) = self.populate_slice(
-        prepared,
-        shard,
-        rows.as_ref(),
-        counts,
-        ci,
-        slice,
-        collect,
-        &mut time,
-      )?;
-      let (trace, lookup) = if self.gpu_lookup_only {
-        let circuit = &self.system.circuits[ci];
-        let widths: Vec<_> =
-          circuit.graph.lookups.iter().map(|l| l.args.len()).collect();
-        let lookup = multi_stark::lookup::LookupValues::shape_only(
-          trace.height(),
-          &widths,
-        );
-        (trace, lookup)
-      } else {
-        let matrix = trace.materialize();
-        let active = if self.lookup_plans[ci].zero_row_empty {
-          slice.rows.min(matrix.height())
+    let populate_one =
+      |ci: usize, slice: CircuitSlice, counts: &[Vec<u64>], collect: bool| {
+        let mut time = CircuitTime::default();
+        let (trace, ranges) = self.populate_slice(
+          prepared,
+          shard,
+          rows.as_ref(),
+          counts,
+          ci,
+          slice,
+          collect,
+          &mut time,
+        )?;
+        let (trace, lookup) = if self.gpu_lookup_only {
+          let circuit = &self.system.circuits[ci];
+          let widths: Vec<_> =
+            circuit.graph.lookups.iter().map(|l| l.args.len()).collect();
+          let lookup = multi_stark::lookup::LookupValues::shape_only(
+            trace.height(),
+            &widths,
+          );
+          (trace, lookup)
         } else {
-          matrix.height()
+          let matrix = trace.materialize();
+          let active = if self.lookup_plans[ci].zero_row_empty {
+            slice.rows.min(matrix.height())
+          } else {
+            matrix.height()
+          };
+          let lookup_start = Instant::now();
+          let lookup = self.auxiliary_lookups_rows(ci, &matrix, active);
+          lookup_ns.fetch_add(
+            u64::try_from(lookup_start.elapsed().as_nanos())
+              .unwrap_or(u64::MAX),
+            Ordering::Relaxed,
+          );
+          (TraceSource::Host(matrix), lookup)
         };
-        let lookup_start = Instant::now();
-        let lookup = self.auxiliary_lookups_rows(ci, &matrix, active);
-        lookup_ns.fetch_add(
-          u64::try_from(lookup_start.elapsed().as_nanos()).unwrap_or(u64::MAX),
-          Ordering::Relaxed,
-        );
-        (TraceSource::Host(matrix), lookup)
+        Ok::<_, String>((ci, trace, lookup, time, ranges))
       };
-      Ok::<_, String>((ci, trace, lookup, time, ranges))
-    };
 
     let (traces, lookups, circuits) = if shard.fixed_counts
       && let Some((host_ranges, final_counts)) = deferred
@@ -1400,8 +1440,7 @@ impl<B: WitnessField> Backend<'_, '_, B> {
         .collect::<Result<Vec<_>, _>>()?;
 
       let mut combined = {
-        let mut guard =
-          host_ranges.lock().unwrap_or_else(|e| e.into_inner());
+        let mut guard = host_ranges.lock().unwrap_or_else(|e| e.into_inner());
         std::mem::take(&mut *guard)
       };
       let mut slots: Vec<Option<(TraceSource<Val>, _, CircuitTime)>> =
@@ -1567,10 +1606,8 @@ impl<B: WitnessField> Backend<'_, '_, B> {
     let filling = Instant::now();
     let mut ranges = RangeCounts::default();
     if ci < self.members.len() {
-      let members = prepared
-        .members
-        .get(ci)
-        .ok_or("prepared record grouping mismatch")?;
+      let members =
+        prepared.members.get(ci).ok_or("prepared record grouping mismatch")?;
       let lanes = self.circuit_lanes[ci];
       let real = &mut values[..slice.rows * width];
       #[cfg(feature = "parallel")]

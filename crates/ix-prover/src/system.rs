@@ -69,6 +69,7 @@ struct ProgramInner {
   prepared_advice:
     Option<Arc<aiur::library::ixcc::PreparedAdviceProgram<Field>>>,
   final_trie_locator: Option<Arc<crate::lazy_assumed::FinalTrieLocator>>,
+  fixed_ixvm_key: Option<crate::fixed_ixvm_key::FixedIxvmKeyInfo>,
 }
 
 /// A checked program with its trace artifact. Cloning shares it.
@@ -103,6 +104,8 @@ impl Program {
     let executor = Executor::select(&checked)?;
     let final_trie_locator =
       crate::lazy_assumed::FinalTrieLocator::locate(&checked).map(Arc::new);
+    let fixed_ixvm_key =
+      crate::fixed_ixvm_key::FixedIxvmKeyInfo::detect(checked.program())?;
     PROGRAMS.fetch_add(1, Ordering::Relaxed);
     Ok(Self(Arc::new(ProgramInner {
       checked,
@@ -113,6 +116,7 @@ impl Program {
       advice: None,
       prepared_advice: None,
       final_trie_locator,
+      fixed_ixvm_key,
     })))
   }
 
@@ -138,17 +142,25 @@ impl Program {
     self.0.final_trie_locator.as_deref()
   }
 
+  /// Fixed-`kind=0` `IxVM` verifying-key metadata when this program was
+  /// compiled with `MultiStark.FixedIxvmKey` (`None` for dynamic-VK
+  /// aggregation and other programs).
+  pub fn fixed_ixvm_key(
+    &self,
+  ) -> Option<&crate::fixed_ixvm_key::FixedIxvmKeyInfo> {
+    self.0.fixed_ixvm_key.as_ref()
+  }
+
   /// Attach a pre-guess `ixcc-aiur --advice-out` program to this handle,
   /// validating its field modulus and `"ixcc.guess.*"` channel bindings
   /// immediately. Shares the underlying checked program and trace plan.
   pub fn with_advice(&self, advice: aiur::Program) -> Result<Self, String> {
     let checked_adv = advice.clone().check_field::<Val>()?;
-    let prepared_advice = Arc::new(
-      aiur::library::ixcc::PreparedAdviceProgram::prepare(
+    let prepared_advice =
+      Arc::new(aiur::library::ixcc::PreparedAdviceProgram::prepare(
         &self.0.checked,
         checked_adv,
-      )?,
-    );
+      )?);
     let mut probe = aiur::hints::HintChannels::new();
     prepared_advice.register_into(&mut probe, None)?;
     let plan = self.plan()?;
@@ -161,6 +173,7 @@ impl Program {
       advice: Some(Arc::new(advice)),
       prepared_advice: Some(prepared_advice),
       final_trie_locator: self.0.final_trie_locator.clone(),
+      fixed_ixvm_key: self.0.fixed_ixvm_key.clone(),
     })))
   }
 
@@ -299,8 +312,7 @@ impl System {
   ) -> Result<Self, String> {
     let t_prepare = Instant::now();
     let plan = program.plan()?;
-    let verifier =
-      Backend::for_batch_verification(plan, parameters.into())?;
+    let verifier = Backend::for_batch_verification(plan, parameters.into())?;
     let key = verifier.verifying_key_bytes()?;
     SYSTEMS.fetch_add(1, Ordering::Relaxed);
     let entry = program.first_entry().unwrap_or("<unknown>");
@@ -319,6 +331,14 @@ impl System {
 
   pub fn program(&self) -> &Program {
     &self.0.program
+  }
+
+  /// Fixed-`kind=0` `IxVM` verifying-key metadata when this system's program
+  /// was compiled with `MultiStark.FixedIxvmKey`.
+  pub fn fixed_ixvm_key(
+    &self,
+  ) -> Option<&crate::fixed_ixvm_key::FixedIxvmKeyInfo> {
+    self.0.program.fixed_ixvm_key()
   }
 
   pub fn parameters(&self) -> ProtocolParameters {
@@ -382,6 +402,39 @@ impl System {
     let entry = self.0.program.first_entry().unwrap_or("<unknown>");
     eprintln!(
       "[prover] prover_init {entry} (device={device:?}): {} circuits in {:.1}ms",
+      prover.system().circuits.len(),
+      t_prover.elapsed().as_secs_f64() * 1_000.0,
+    );
+    Ok(prover)
+  }
+
+  /// Like [`Self::prover`], overriding the FRI parameters while keeping the
+  /// system's commitment parameters (`log_blowup`, `cap_height`) and compiled
+  /// circuits intact (e.g. compact 8-ary `lb=2` normalized roots). Enforces
+  /// [`stark_key::security::check_with_shape`].
+  pub fn prover_with_fri(
+    &self,
+    fri: multi_stark::types::FriParameters,
+    shape: stark_key::security::ShapeLimits,
+    device: Option<i32>,
+  ) -> Result<Prover, String> {
+    let t_prover = Instant::now();
+    let prover =
+      self.0.verifier.to_prover_on_device_with_fri(fri, Some(shape), device)?;
+    PROVERS.fetch_add(1, Ordering::Relaxed);
+    let expected_key =
+      self.0.verifier.verifying_key_bytes_with_fri(fri, shape)?;
+    if prover.verifying_key_bytes()? != expected_key {
+      return Err(
+        "the FRI-overridden proving key differs from the verifier's".into(),
+      );
+    }
+    let entry = self.0.program.first_entry().unwrap_or("<unknown>");
+    eprintln!(
+      "[prover] prover_init {entry} (device={device:?}, mla={}, q={}, qpow={}): {} circuits in {:.1}ms",
+      fri.max_log_arity,
+      fri.num_queries,
+      fri.query_proof_of_work_bits,
       prover.system().circuits.len(),
       t_prover.elapsed().as_secs_f64() * 1_000.0,
     );

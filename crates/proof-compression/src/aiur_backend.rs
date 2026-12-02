@@ -23,7 +23,6 @@ pub mod kzg_packed_advice;
 pub mod l3_verifier;
 #[cfg(test)]
 mod l3_verifier_test_fixture;
-pub mod native_field;
 pub mod pairing;
 pub mod plonk;
 pub mod stages;

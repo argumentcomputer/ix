@@ -1118,17 +1118,13 @@ mod tests {
       bytes_zk.len() - 32,
       bytes_zk.len() - 1,
     ] {
-      assert!(
-        decode_v6_zk(&sys_zk, &bytes_zk[..cut]).is_err(),
-        "zk cut {cut}"
-      );
+      assert!(decode_v6_zk(&sys_zk, &bytes_zk[..cut]).is_err(), "zk cut {cut}");
     }
 
     // 2. Non-canonical active bitmap padding bits (3 circuits => bits 3..7 unused)
     //    and all-zero active bitmap (no active circuits).
     for (label, is_zk) in [("v6", false), ("v6-zk", true)] {
-      let mut bad_pad =
-        if is_zk { bytes_zk.clone() } else { bytes_v6.clone() };
+      let mut bad_pad = if is_zk { bytes_zk.clone() } else { bytes_v6.clone() };
       bad_pad[1] |= 0x80; // unused top padding bit
       let err = if is_zk {
         expect_err(decode_v6_zk(&sys_zk, &bad_pad))
@@ -1212,7 +1208,11 @@ mod tests {
     //    decode + verify!
     let v6_cap_off = 1 + 1 + 3 + 3 * 24;
     let v6_ood_off = v6_cap_off + 3 * 32;
-    let v6_qpow_off = v6_rounds_off + 1 + v6_num_rounds + v6_num_rounds * 32 + v6_num_rounds * 8;
+    let v6_qpow_off = v6_rounds_off
+      + 1
+      + v6_num_rounds
+      + v6_num_rounds * 32
+      + v6_num_rounds * 8;
     let v6_final_off = v6_qpow_off + 8;
     for (name, off) in [
       ("stage1_cap", v6_cap_off),

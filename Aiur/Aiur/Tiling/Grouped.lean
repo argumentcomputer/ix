@@ -1512,8 +1512,8 @@ theorem static_of_compiled_grouped {source : Generic.Source F} {entries : List S
     Shaped.check (Depth.system cfg prepared.system) (allChips plan) idOf root bound = true ∧
       (Depth.system cfg prepared.system).checkContext (Erasure.rawROM ⟨[]⟩) root = .ok () := by
   have entry' : name ∈ compiled.artifact.entries := by
-    rw [(Optimized.compile_stages compiled.compiled).2.2.1]; exact entry
-  have entryChip := Compiled.compile_entry_chip compiled.compiled entry
+    rw [compiled.valid.entries_eq]; exact entry
+  have entryChip := compiled.valid.entry_chip entry
   have sub : ∀ c ∈ allChips plan, c ∈ (Depth.system cfg prepared.system).chips := by
     intro c hc
     rcases List.mem_append.mp hc with hc | hc

@@ -1,0 +1,2188 @@
+import IxCCAiur.IxVM.Wire
+import IxCCAiur.IxVM.IxonWire
+import IxCCAiur.IxVM.ClaimVerify
+import IxCCAiur.IxVM.PureVerify
+import IxCCAiur.IxVM.Soundness
+import IxCCAiur.IxVM.EvalSound
+import IxCCAiur.IxVM.PrimEqnsBridge
+import IxCCAiur.IxVM.WireLift
+
+/-! # Non-Vacuous End-to-End Semantic Soundness of `IxCCAiur.IxVM.verify` (`IxCCAiur.IxVM.VerifySemantics`)
+
+Closes Audit Findings `H2`, `M1`, `M2`, `M3`, `A2-F1`, `A2-F2`, `A2-F3`, `A2-F7`, `B2-1`,
+`B2-3`, and `B2-4` by proving non-vacuous, claim-tied semantic theorems directly about the
+shipped pure verifier `IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 = 1` (with zero IO
+placeholders and zero vacuous `∃ env, KernelModelBundle V env` conclusions satisfiable by
+`Env.empty`).
+
+## Structure
+1. **Radix-trie membership lemmas (`ConstTrie`, `AddrNatTrie`)**:
+   - `constTrieLookup_insert_mem` and `addrSetContains_insert_mem` (mirrors of
+     `PureVerify.blobTrieLookup_insert_mem`).
+2. **Store authentication & self-contained collector provenance**:
+   - `AuthRoleTableIn p addr rt`: BLAKE3-authenticated role table in `p.roles`, exact parse,
+     `checkWRoleTable rt = true`.
+   - `AuthATreeIn p root leaves`: Merkle-authenticated `AssumptionTree` in `p.trees`.
+   - `AuthConstStrictIn p addr`: BLAKE3-authenticated constant record in `p.consts`, parsed
+     by `parseWConstantWithRefs`.
+   - `collectStoreFuel_selfContained_authStrict`: proves every entry loaded into `st.consts`
+     and every root worklist item `.enter a _ false` during self-contained collection
+     (`useAssumed = false`) is BLAKE3-authenticated in `p.consts` and parsed by
+     `parseWConstantWithRefs`.
+3. **Non-vacuous stored-seed semantics (`SeedStoredInEnv`)**:
+   - Ties `ClaimVerify.seedsStored` directly to `env.find? (keyOfAddr rt _) = some ci`
+     (covering both direct constants and every member/constructor projection of non-empty
+     `.muts` blocks) together with BLAKE3-authenticated record provenance in `p.consts`.
+   - `not_seedStoredInEnv_empty` & `seedStoredInEnv_env_nonempty`: formal anti-vacuity proof
+     that `Env.empty` can NEVER satisfy `SeedStoredInEnv`.
+4. **Per-variant semantic soundness directly on `IxCCAiur.IxVM.verify p d0..d7 = 1`**:
+   - `verify_check_selfContained_semantic` (`Check`, `claimStoreFrontier = none`): decodes
+     via `WireLift.wireCheck_refines_claimDe` to `Ix.Claim.de = .ok (.check ctx target none)`,
+     authenticates the role table at `ctx.binding`, yields `EnvModelT` / `KernelModelBundle` /
+     `Model` / `Consistent`, and proves `SeedStoredInEnv rt p env target`.
+   - `verify_checkEnv_selfContained_semantic` (`CheckEnv`, `claimStoreFrontier = none`):
+     decodes via `WireLift.wireCheckEnv_refines_claimDe` to `Ix.Claim.de = .ok (.checkEnv ctx root none)`,
+     authenticates the role table and non-empty Merkle-authenticated leaves `seeds` of `root`,
+     yields `EnvModelT` / `KernelModelBundle` / `Model` / `Consistent`, and proves
+     `∀ a ∈ seeds, addrIsInertRole rt a = false ∧ SeedStoredInEnv rt p env a`.
+   - `verify_eval_selfContained_semantic` (`Eval`, `claimStoreFrontier = none`): decodes via
+     `WireLift.wireEval_refines_claimDe` to `Ix.Claim.de = .ok (.eval ctx inAddr outAddr none)`,
+     authenticates the role table and BOTH `inAddr`/`outAddr` in `p.consts`, yields
+     `EvalSound.EvalPairSemantic env (keyOfAddr rt inAddr) (keyOfAddr rt outAddr)`,
+     `Ix.Kernel.Rules.DefEq env 0 hsem.vIn hsem.vOut`, equal values
+     `M.cval (keyOfAddr rt inAddr) φ = M.cval (keyOfAddr rt outAddr) φ` in every set theory `V`,
+     and monomorphic `Ix.DynamicLink.GroundedEval`.
+   - `verify_binding_semantic` (`Binding`): decodes via `WireLift.wireBinding_refines_claimDe`
+     to `Ix.Claim.de = .ok (.binding specAddr tblAddr)` with `specAddr = addressOfDigestWords specDigestWords`,
+     authenticates the role table with `allRolesBoundB rt = true` (all 108 roles `0..107` and
+     `AllEqnsBound rt`), proves `SeedStoredInEnv rt p env b.addr` for every non-inert bound
+     constant, yields `checkRoleEquationsPure ctx rt ev = true`, and connects directly to
+     `Ix.Kernel.Binding.PrimEqnEnv env` and `∀ pe : PrimEnable, Ix.Kernel.PrimEnableValid pe env`
+     (plus `verify_binding_primEnableValid_weaken` for downstream typing extensions).
+   - `verify_contains_semantic` (`Contains`): decodes via `WireLift.wireContains_refines_claimDe`
+     and proves `AuthATreeIn p treeAddr leaves ∧ targetAddr ∈ leaves`.
+5. **Unified dispatch `VerifySelfContainedSemantic` & anti-vacuity (`verifySelfContainedSemantic_nonempty_env`)**:
+   - Direct drop-in non-vacuous replacement for `Soundness.verify_selfContained_kernel_sound`,
+     with a formal proof that every accepted case has a non-empty verified environment
+     (`env.consts ≠ []`).
+-/
+
+set_option autoImplicit false
+
+namespace IxCCAiur.IxVM.VerifySemantics
+
+open Ix.Kernel
+open Ix.Kernel.Semantics
+open Ix.Kernel.Model
+open Ix.Kernel.SetModel
+open IxCCAiur.IxVM
+open IxCCAiur.IxVM.Wire
+open IxCCAiur.IxVM.IxonWire
+open IxCCAiur.IxVM.ClaimVerify
+open IxCCAiur.IxVM.Soundness
+open IxCCAiur.IxVM.WireLift
+
+universe w
+
+/-! ## Section 1: `ConstTrie`, `AddrNatTrie`, and Worklist Helper Lemmas -/
+
+theorem digestWordsEq_refl (a : DigestWords) : digestWordsEq a a = true := by
+  cases a
+  simp [digestWordsEq]
+
+private theorem constBucketLookup_insert_mem (k k' : DigestWords) (v' : LoadedConst) :
+    ∀ (es : ConstBucket) {lc : LoadedConst},
+      constBucketLookup k (constBucketInsert k' v' es) = some lc →
+      (k = k' ∧ lc = v') ∨ constBucketLookup k es = some lc
+  | .nil, _, h => by
+    unfold constBucketInsert constBucketLookup at h
+    cases heq : digestWordsEq k' k with
+    | false => rw [heq] at h; exact nomatch h
+    | true =>
+      rw [heq] at h
+      cases h
+      exact Or.inl ⟨(digestWordsEq_eq_true heq).symm, rfl⟩
+  | .cons ek ev rest, _, h => by
+    unfold constBucketInsert at h
+    cases h1 : digestWordsEq ek k' with
+    | true =>
+      rw [h1] at h; dsimp only at h
+      unfold constBucketLookup at h ⊢
+      cases h2 : digestWordsEq ek k with
+      | true =>
+        rw [h2] at h
+        cases h
+        exact Or.inl ⟨(digestWordsEq_eq_true h2).symm.trans (digestWordsEq_eq_true h1), rfl⟩
+      | false =>
+        rw [h2] at h
+        exact Or.inr h
+    | false =>
+      rw [h1] at h; dsimp only at h
+      unfold constBucketLookup at h ⊢
+      cases h2 : digestWordsEq ek k with
+      | true =>
+        rw [h2] at h
+        exact Or.inr h
+      | false =>
+        rw [h2] at h
+        exact constBucketLookup_insert_mem k k' v' rest h
+
+private theorem constTrieLookupAux_insertAux_mem
+    (k k' : DigestWords) (v' : LoadedConst) (r r' : SplitRadix6) :
+    ∀ (rem depth : Nat) (t : ConstTrie) {lc : LoadedConst},
+      constTrieLookupAux k r depth (constTrieInsertAux k' v' r' rem depth t) = some lc →
+      (k = k' ∧ lc = v') ∨ constTrieLookupAux k r depth t = some lc
+  | 0, _, .empty, _, h => by
+    unfold constTrieInsertAux constTrieLookupAux at h
+    cases heq : digestWordsEq k' k with
+    | false => rw [heq] at h; exact nomatch h
+    | true => rw [heq] at h; cases h; exact Or.inl ⟨(digestWordsEq_eq_true heq).symm, rfl⟩
+  | 0, _, .leaf ek ev, _, h => by
+    unfold constTrieInsertAux at h
+    dsimp only at h
+    cases h1 : digestWordsEq ek k' with
+    | true =>
+      rw [h1] at h; dsimp only at h
+      unfold constTrieLookupAux at h
+      cases h2 : digestWordsEq ek k with
+      | false => rw [h2] at h; exact nomatch h
+      | true =>
+        rw [h2] at h; cases h
+        exact Or.inl ⟨(digestWordsEq_eq_true h2).symm.trans (digestWordsEq_eq_true h1), rfl⟩
+    | false =>
+      rw [h1] at h; dsimp only at h
+      unfold constTrieLookupAux constBucketLookup at h
+      cases h2 : digestWordsEq k' k with
+      | true => rw [h2] at h; cases h; exact Or.inl ⟨(digestWordsEq_eq_true h2).symm, rfl⟩
+      | false =>
+        rw [h2] at h; dsimp only at h
+        unfold constBucketLookup at h
+        cases h3 : digestWordsEq ek k with
+        | false => rw [h3] at h; exact nomatch h
+        | true =>
+          rw [h3] at h; cases h
+          exact Or.inr (by unfold constTrieLookupAux; rw [h3])
+  | 0, _, .bucket es, _, h => by
+    unfold constTrieInsertAux at h
+    dsimp only at h
+    unfold constTrieLookupAux at h ⊢
+    exact constBucketLookup_insert_mem k k' v' es h
+  | 0, _, .branch _ _ _ _, _, h => Or.inr h
+  | rem + 1, _, .empty, _, h => by
+    unfold constTrieInsertAux constTrieLookupAux at h
+    cases heq : digestWordsEq k' k with
+    | false => rw [heq] at h; exact nomatch h
+    | true => rw [heq] at h; cases h; exact Or.inl ⟨(digestWordsEq_eq_true heq).symm, rfl⟩
+  | rem + 1, depth, .leaf ek ev, _, h => by
+    unfold constTrieInsertAux at h
+    dsimp only at h
+    cases h1 : digestWordsEq ek k' with
+    | true =>
+      rw [h1] at h; dsimp only at h
+      unfold constTrieLookupAux at h
+      cases h2 : digestWordsEq ek k with
+      | false => rw [h2] at h; exact nomatch h
+      | true =>
+        rw [h2] at h; cases h
+        exact Or.inl ⟨(digestWordsEq_eq_true h2).symm.trans (digestWordsEq_eq_true h1), rfl⟩
+    | false =>
+      rw [h1] at h; dsimp only at h
+      cases hq' : quadAt r' depth <;> rw [hq'] at h <;> dsimp only at h <;>
+        unfold constTrieLookupAux at h <;> dsimp only at h <;>
+        cases hq : quadAt r depth <;> rw [hq] at h <;> dsimp only at h
+      all_goals
+        first
+        | (rcases constTrieLookupAux_insertAux_mem k k' v' r r' rem (Nat.succ depth) _ h with hHit | hOld
+           · exact Or.inl hHit
+           · cases heqQ : quadAt (splitRadix6Fast ek.w0) depth <;> rw [heqQ] at hOld <;>
+               dsimp only [constTrieLookupAux] at hOld ⊢ <;>
+               (first | exact Or.inr hOld | cases hOld))
+        | (cases heqQ : quadAt (splitRadix6Fast ek.w0) depth <;> rw [heqQ] at h <;>
+             dsimp only [constTrieLookupAux] at h ⊢ <;>
+             (first | exact Or.inr h | cases h))
+  | rem + 1, _, .bucket es, _, h => by
+    unfold constTrieInsertAux at h
+    dsimp only at h
+    unfold constTrieLookupAux at h ⊢
+    exact constBucketLookup_insert_mem k k' v' es h
+  | rem + 1, depth, .branch c0 c1 c2 c3, _, h => by
+    unfold constTrieInsertAux at h
+    dsimp only at h
+    cases hq' : quadAt r' depth <;> rw [hq'] at h <;> dsimp only at h <;>
+      unfold constTrieLookupAux at h ⊢ <;> dsimp only at h ⊢ <;>
+      cases hq : quadAt r depth <;> rw [hq] at h <;> dsimp only at h ⊢
+    all_goals
+      first
+      | exact constTrieLookupAux_insertAux_mem k k' v' r r' rem (Nat.succ depth) _ h
+      | exact Or.inr h
+
+private theorem constTrieLookup_eq_aux (t : ConstTrie) (k : DigestWords) :
+    constTrieLookup t k = constTrieLookupAux k (splitRadix6Fast k.w0) 0 t := by
+  cases t <;> rfl
+
+theorem constTrieLookup_insert_mem (t : ConstTrie) (k k' : DigestWords) (v' : LoadedConst)
+    {lc : LoadedConst}
+    (h : constTrieLookup (constTrieInsert t k' v') k = some lc) :
+    (k = k' ∧ lc = v') ∨ constTrieLookup t k = some lc := by
+  cases t with
+  | empty =>
+    unfold constTrieInsert constTrieLookup at h
+    dsimp only at h
+    cases heq : digestWordsEq k' k with
+    | false => rw [heq] at h; exact nomatch h
+    | true => rw [heq] at h; cases h; exact Or.inl ⟨(digestWordsEq_eq_true heq).symm, rfl⟩
+  | leaf ek ev =>
+    rw [constTrieLookup_eq_aux] at h ⊢
+    exact constTrieLookupAux_insertAux_mem k k' v' (splitRadix6Fast k.w0) (splitRadix6Fast k'.w0) 6 0
+      (.leaf ek ev) h
+  | branch c0 c1 c2 c3 =>
+    rw [constTrieLookup_eq_aux] at h ⊢
+    exact constTrieLookupAux_insertAux_mem k k' v' (splitRadix6Fast k.w0) (splitRadix6Fast k'.w0) 6 0
+      (.branch c0 c1 c2 c3) h
+  | bucket es =>
+    rw [constTrieLookup_eq_aux] at h ⊢
+    exact constTrieLookupAux_insertAux_mem k k' v' (splitRadix6Fast k.w0) (splitRadix6Fast k'.w0) 6 0
+      (.bucket es) h
+
+private theorem addrNatBucketLookup_insert_ne_zero (k k' : DigestWords) (v' : Nat) :
+    ∀ (es : AddrNatBucket),
+      addrNatBucketLookup k (addrNatBucketInsert k' v' es) ≠ 0 →
+      k = k' ∨ addrNatBucketLookup k es ≠ 0
+  | .nil, h => by
+    unfold addrNatBucketInsert addrNatBucketLookup at h
+    cases heq : digestWordsEq k' k with
+    | false => rw [heq] at h; exact absurd rfl h
+    | true => exact Or.inl (digestWordsEq_eq_true heq).symm
+  | .cons ek ev rest, h => by
+    unfold addrNatBucketInsert at h
+    cases h1 : digestWordsEq ek k' with
+    | true =>
+      rw [h1] at h; dsimp only at h
+      unfold addrNatBucketLookup at h ⊢
+      cases h2 : digestWordsEq ek k with
+      | true =>
+        exact Or.inl ((digestWordsEq_eq_true h2).symm.trans (digestWordsEq_eq_true h1))
+      | false =>
+        rw [h2] at h
+        exact Or.inr h
+    | false =>
+      rw [h1] at h; dsimp only at h
+      unfold addrNatBucketLookup at h ⊢
+      cases h2 : digestWordsEq ek k with
+      | true =>
+        rw [h2] at h
+        exact Or.inr h
+      | false =>
+        rw [h2] at h
+        exact addrNatBucketLookup_insert_ne_zero k k' v' rest h
+
+private theorem addrNatLookupAux_insertAux_ne_zero
+    (k k' : DigestWords) (v' : Nat) (r r' : SplitRadix6) :
+    ∀ (rem depth : Nat) (t : AddrNatTrie),
+      addrNatLookupAux k r depth (addrNatInsertAux k' v' r' rem depth t) ≠ 0 →
+      k = k' ∨ addrNatLookupAux k r depth t ≠ 0
+  | 0, _, .empty, h => by
+    unfold addrNatInsertAux addrNatLookupAux at h
+    cases heq : digestWordsEq k' k with
+    | false => rw [heq] at h; exact absurd rfl h
+    | true => exact Or.inl (digestWordsEq_eq_true heq).symm
+  | 0, _, .leaf ek ev, h => by
+    unfold addrNatInsertAux at h
+    dsimp only at h
+    cases h1 : digestWordsEq ek k' with
+    | true =>
+      rw [h1] at h; dsimp only at h
+      unfold addrNatLookupAux at h
+      cases h2 : digestWordsEq ek k with
+      | false => rw [h2] at h; exact absurd rfl h
+      | true => exact Or.inl ((digestWordsEq_eq_true h2).symm.trans (digestWordsEq_eq_true h1))
+    | false =>
+      rw [h1] at h; dsimp only at h
+      unfold addrNatLookupAux addrNatBucketLookup at h
+      cases h2 : digestWordsEq k' k with
+      | true => exact Or.inl (digestWordsEq_eq_true h2).symm
+      | false =>
+        rw [h2] at h; dsimp only at h
+        unfold addrNatBucketLookup at h
+        cases h3 : digestWordsEq ek k with
+        | false => rw [h3] at h; exact absurd rfl h
+        | true =>
+          rw [h3] at h
+          exact Or.inr (by unfold addrNatLookupAux; rw [h3]; exact h)
+  | 0, _, .bucket es, h => by
+    unfold addrNatInsertAux at h
+    dsimp only at h
+    unfold addrNatLookupAux at h ⊢
+    exact addrNatBucketLookup_insert_ne_zero k k' v' es h
+  | 0, _, .branch _ _ _ _, h => Or.inr h
+  | rem + 1, _, .empty, h => by
+    unfold addrNatInsertAux addrNatLookupAux at h
+    cases heq : digestWordsEq k' k with
+    | false => rw [heq] at h; exact absurd rfl h
+    | true => exact Or.inl (digestWordsEq_eq_true heq).symm
+  | rem + 1, depth, .leaf ek ev, h => by
+    unfold addrNatInsertAux at h
+    dsimp only at h
+    cases h1 : digestWordsEq ek k' with
+    | true =>
+      rw [h1] at h; dsimp only at h
+      unfold addrNatLookupAux at h
+      cases h2 : digestWordsEq ek k with
+      | false => rw [h2] at h; exact absurd rfl h
+      | true => exact Or.inl ((digestWordsEq_eq_true h2).symm.trans (digestWordsEq_eq_true h1))
+    | false =>
+      rw [h1] at h; dsimp only at h
+      cases hq' : quadAt r' depth <;> rw [hq'] at h <;> dsimp only at h <;>
+        unfold addrNatLookupAux at h <;> dsimp only at h <;>
+        cases hq : quadAt r depth <;> rw [hq] at h <;> dsimp only at h
+      all_goals
+        first
+        | (rcases addrNatLookupAux_insertAux_ne_zero k k' v' r r' rem (Nat.succ depth) _ h with hHit | hOld
+           · exact Or.inl hHit
+           · cases heqQ : quadAt (splitRadix6Fast ek.w0) depth <;> rw [heqQ] at hOld <;>
+               dsimp only [addrNatLookupAux] at hOld ⊢ <;>
+               (first | exact Or.inr hOld | exact absurd rfl hOld))
+        | (cases heqQ : quadAt (splitRadix6Fast ek.w0) depth <;> rw [heqQ] at h <;>
+             dsimp only [addrNatLookupAux] at h ⊢ <;>
+             (first | exact Or.inr h | exact absurd rfl h))
+  | rem + 1, _, .bucket es, h => by
+    unfold addrNatInsertAux at h
+    dsimp only at h
+    unfold addrNatLookupAux at h ⊢
+    exact addrNatBucketLookup_insert_ne_zero k k' v' es h
+  | rem + 1, depth, .branch c0 c1 c2 c3, h => by
+    unfold addrNatInsertAux at h
+    dsimp only at h
+    cases hq' : quadAt r' depth <;> rw [hq'] at h <;> dsimp only at h <;>
+      unfold addrNatLookupAux at h ⊢ <;> dsimp only at h ⊢ <;>
+      cases hq : quadAt r depth <;> rw [hq] at h <;> dsimp only at h ⊢
+    all_goals
+      first
+      | exact addrNatLookupAux_insertAux_ne_zero k k' v' r r' rem (Nat.succ depth) _ h
+      | exact Or.inr h
+
+private theorem addrNatLookup_eq_aux (t : AddrNatTrie) (k : DigestWords) :
+    addrNatLookup t k = addrNatLookupAux k (splitRadix6Fast k.w0) 0 t := by
+  cases t <;> rfl
+
+theorem addrSetContains_insert_mem (t : AddrNatTrie) (k k' : DigestWords)
+    (h : addrSetContains (addrSetInsert t k') k = true) :
+    k = k' ∨ addrSetContains t k = true := by
+  unfold addrSetContains at h ⊢
+  unfold addrSetInsert at h
+  have hne : addrNatLookup (addrNatInsert t k' 1) k ≠ 0 := by
+    intro h0
+    rw [h0] at h
+    exact nomatch h
+  have hdisj : k = k' ∨ addrNatLookup t k ≠ 0 := by
+    cases t with
+    | empty =>
+      unfold addrNatInsert addrNatLookup at hne
+      dsimp only at hne
+      cases heq : digestWordsEq k' k with
+      | false => rw [heq] at hne; exact absurd rfl hne
+      | true => exact Or.inl (digestWordsEq_eq_true heq).symm
+    | leaf ek ev =>
+      rw [addrNatLookup_eq_aux] at hne ⊢
+      exact addrNatLookupAux_insertAux_ne_zero k k' 1 (splitRadix6Fast k.w0) (splitRadix6Fast k'.w0) 6 0
+        (.leaf ek ev) hne
+    | branch c0 c1 c2 c3 =>
+      rw [addrNatLookup_eq_aux] at hne ⊢
+      exact addrNatLookupAux_insertAux_ne_zero k k' 1 (splitRadix6Fast k.w0) (splitRadix6Fast k'.w0) 6 0
+        (.branch c0 c1 c2 c3) hne
+    | bucket es =>
+      rw [addrNatLookup_eq_aux] at hne ⊢
+      exact addrNatLookupAux_insertAux_ne_zero k k' 1 (splitRadix6Fast k.w0) (splitRadix6Fast k'.w0) 6 0
+        (.bucket es) hne
+  rcases hdisj with rfl | hnz
+  · exact Or.inl rfl
+  · refine Or.inr ?_
+    cases hb : Nat.beq (addrNatLookup t k) 0 with
+    | false => rfl
+    | true => exact absurd (Nat.eq_of_beq_eq_true hb) hnz
+
+private theorem mem_listAppendWorkItem {xs ys : List WorkItem} {x : WorkItem} :
+    x ∈ listAppendWorkItem xs ys ↔ x ∈ xs ∨ x ∈ ys := by
+  induction xs with
+  | nil => simp [listAppendWorkItem]
+  | cons hd tl ih =>
+    simp only [listAppendWorkItem, List.mem_cons, ih, or_assoc]
+
+private theorem not_exit_mem_mkWorkItems (enf : Bool) :
+    ∀ (xs : List DigestWords) (a : DigestWords) (b : Bool),
+      WorkItem.exit a b ∉ mkWorkItems enf xs
+  | [], _, _, h => nomatch h
+  | _ :: tl, a, b, h => by
+    unfold mkWorkItems at h
+    cases h with
+    | tail _ hrest => exact not_exit_mem_mkWorkItems enf tl a b hrest
+
+private theorem not_exit_mem_mkAssumedWorkItems :
+    ∀ (xs : List DigestWords) (a : DigestWords) (b : Bool),
+      WorkItem.exit a b ∉ mkAssumedWorkItems xs
+  | [], _, _, h => nomatch h
+  | _ :: tl, a, b, h => by
+    unfold mkAssumedWorkItems at h
+    cases h with
+    | tail _ hrest => exact not_exit_mem_mkAssumedWorkItems tl a b hrest
+
+/-! ## Section 2: Store Authentication Predicates & Self-Contained Collector Provenance -/
+
+/-- A role table at `addr` is present in `p.roles`, BLAKE3-authenticated against `addr`,
+parsed exactly by `parseWRoleTableExact`, and passes `checkWRoleTable`. -/
+def AuthRoleTableIn (p : VerifyParams) (addr : DigestWords) (rt : WRoleTable) : Prop :=
+  ∃ raw : ByteList,
+    (addr, raw) ∈ p.roles ∧
+    blake3PureWords raw = addr ∧
+    parseWRoleTableExact raw = some rt ∧
+    checkWRoleTable rt = true
+
+/-- An `AssumptionTree` rooted at `root` is present in `p.trees`, carries the `0xE2` (`226`)
+tag, parses completely under `parseATreeBodyPure wireParseFuel`, Merkle-hashes to `root`,
+and has leaf addresses `leaves`. -/
+def AuthATreeIn (p : VerifyParams) (root : DigestWords) (leaves : List DigestWords) : Prop :=
+  ∃ raw body : ByteList,
+    (root, raw) ∈ p.trees ∧
+    raw = .cons 226 body ∧
+    let parsed := parseATreeBodyPure wireParseFuel body
+    parsed.ok = true ∧
+    parsed.rest = .nil ∧
+    parsed.rootHash = root ∧
+    digestWordsListToList parsed.leaves = leaves
+
+/-- A constant record at `addr` is present in `p.consts`, BLAKE3-authenticated against `addr`,
+and parses under `parseWConstantWithRefs`. -/
+def AuthConstStrictIn (p : VerifyParams) (addr : DigestWords) : Prop :=
+  ∃ raw pc,
+    (addr, raw) ∈ p.consts ∧
+    blake3PureWords raw = addr ∧
+    parseWConstantWithRefs raw = some pc
+
+theorem loadRoleTableStore_sound {p : VerifyParams} {addr : DigestWords} {rt : WRoleTable}
+    (h : loadRoleTableStore p.index addr = some rt) :
+    AuthRoleTableIn p addr rt := by
+  unfold loadRoleTableStore Store.readRole at h
+  cases hread : Store.readAuth p.index.roles addr with
+  | none => rw [hread] at h; exact nomatch h
+  | some raw =>
+    rw [hread] at h; dsimp only at h
+    obtain ⟨hlk, hhash⟩ := readAuth_sound hread
+    have hmem := index_roles_mem hlk
+    cases hp : parseWRoleTableExact raw with
+    | none => rw [hp] at h; exact nomatch h
+    | some rt' =>
+      rw [hp] at h; dsimp only at h
+      cases hchk : checkWRoleTable rt' with
+      | false => rw [hchk] at h; exact nomatch h
+      | true =>
+        rw [hchk] at h
+        cases h
+        exact ⟨raw, hmem, hhash, hp, hchk⟩
+
+theorem loadAssumptionTreeStore_sound {p : VerifyParams} {root : DigestWords}
+    {res : ParseATreeLoad}
+    (h : loadAssumptionTreeStore p.index root = res) (hok : res.ok = true) :
+    AuthATreeIn p root (digestWordsListToList res.leaves) := by
+  unfold loadAssumptionTreeStore Store.readTree at h
+  cases hlk : blobTrieLookup p.index.trees root with
+  | none => rw [hlk] at h; subst h; exact nomatch hok
+  | some raw =>
+    rw [hlk] at h; dsimp only at h
+    have hmem := index_trees_mem hlk
+    cases raw with
+    | nil => subst h; exact nomatch hok
+    | cons tag body =>
+      dsimp only at h
+      cases htag : Nat.beq tag 226 with
+      | false => rw [htag] at h; subst h; exact nomatch hok
+      | true =>
+        rw [htag] at h; dsimp only at h
+        have htagEq : tag = 226 := Nat.eq_of_beq_eq_true htag
+        subst htagEq
+        set parsed := parseATreeBodyPure wireParseFuel body
+        cases hpok : parsed.ok with
+        | false => rw [hpok] at h; subst h; exact nomatch hok
+        | true =>
+          rw [hpok] at h; dsimp only at h
+          cases hprest : parsed.rest with
+          | cons _ _ => rw [hprest] at h; subst h; exact nomatch hok
+          | nil =>
+            rw [hprest] at h; dsimp only at h
+            cases hroot : digestWordsEq parsed.rootHash root with
+            | false => rw [hroot] at h; subst h; exact nomatch hok
+            | true =>
+              rw [hroot] at h
+              subst h
+              exact ⟨.cons 226 body, body, hmem, rfl, hpok, hprest, digestWordsEq_eq_true hroot, rfl⟩
+
+theorem axiomsTreeOkStore_sound {p : VerifyParams} {axAddr : DigestWords}
+    (h : axiomsTreeOkStore p.index true axAddr = true) :
+    ∃ axLeaves, AuthATreeIn p axAddr axLeaves := by
+  unfold axiomsTreeOkStore at h
+  exact ⟨digestWordsListToList (loadAssumptionTreeStore p.index axAddr).leaves,
+    loadAssumptionTreeStore_sound rfl h⟩
+
+private def AuthConstStore (s : Store) (addr : DigestWords) : Prop :=
+  ∃ raw pc, s.readConst addr = some raw ∧ parseWConstantWithRefs raw = some pc
+
+private def AuthConstStoreEq (s : Store) (addr : DigestWords) (c : WConstant) : Prop :=
+  ∃ raw pc, s.readConst addr = some raw ∧ parseWConstantWithRefs raw = some pc ∧ pc.c = c
+
+private def ConstTrieAuthStrict (s : Store) (t : ConstTrie) : Prop :=
+  ∀ addr lc, constTrieLookup t addr = some lc → AuthConstStoreEq s addr lc.c
+
+private def VisitedAuthStrict (s : Store) (visiting : AddrNatTrie) (st : LoadedEnv) : Prop :=
+  ∀ addr, addrSetContains st.orderSet addr = true ∨ addrSetContains visiting addr = true →
+    AuthConstStore s addr
+
+private def ExitAuthStrict (s : Store) (todo : List WorkItem) : Prop :=
+  ∀ addr b, WorkItem.exit addr b ∈ todo → AuthConstStore s addr
+
+private theorem authConstStore_to_verifyParams {p : VerifyParams} {addr : DigestWords}
+    (h : AuthConstStore p.index addr) : AuthConstStrictIn p addr := by
+  obtain ⟨raw, pc, hread, hparse⟩ := h
+  obtain ⟨hlk, hhash⟩ := readAuth_sound hread
+  exact ⟨raw, pc, index_consts_mem hlk, hhash, hparse⟩
+
+private theorem recordLoadedConst_orderSet (lc : LoadedConst) (st : LoadedEnv) :
+    (recordLoadedConst lc st).orderSet = st.orderSet := by
+  unfold recordLoadedConst
+  cases constTrieLookup st.consts lc.addr <;> rfl
+
+private theorem recordLoadedConst_authStrict {s : Store} {lc : LoadedConst} {st : LoadedEnv}
+    (hauth : ConstTrieAuthStrict s st.consts)
+    (hlc : AuthConstStoreEq s lc.addr lc.c) :
+    ConstTrieAuthStrict s (recordLoadedConst lc st).consts := by
+  unfold recordLoadedConst
+  cases hlk : constTrieLookup st.consts lc.addr with
+  | some _ => exact hauth
+  | none =>
+    intro addr lc' hfind
+    rcases constTrieLookup_insert_mem st.consts addr lc.addr lc hfind with ⟨rfl, rfl⟩ | hOld
+    · exact hlc
+    · exact hauth addr lc' hOld
+
+private theorem recordLoadedConst_mk_authStrict {s : Store}
+    {addr : DigestWords} {c : WConstant} {hintTag : Nat} {usedRefs : WConstRefs}
+    {refsExact : Bool} {usedShare : Option IdxBoolTree} {st : LoadedEnv} {blobs' : BlobTrie}
+    (hauth : ConstTrieAuthStrict s st.consts)
+    (hlc : AuthConstStoreEq s addr c) :
+    ConstTrieAuthStrict s
+      (recordLoadedConst { addr, c, hintTag, usedRefs, refsExact, usedShare }
+        { st with blobs := blobs' }).consts :=
+  recordLoadedConst_authStrict (lc := { addr, c, hintTag, usedRefs, refsExact, usedShare })
+    (st := { st with blobs := blobs' }) hauth hlc
+
+private theorem loadOneEvOpt_sound {s : Store} {consts : ConstTrie} {a : DigestWords}
+    {pc : ParsedWConst} {cached : Bool}
+    (h : (match constTrieLookup consts a with
+          | some existing =>
+            some ({ c := existing.c, usedRefs := existing.usedRefs, refsExact := existing.refsExact }, true)
+          | none =>
+            match s.readConst a with
+            | none => none
+            | some cBytes =>
+              match parseWConstantWithRefs cBytes with
+              | none => none
+              | some pc' => some (pc', false)) = some (pc, cached)) :
+    cached = true ∨ AuthConstStoreEq s a pc.c := by
+  cases hlk : constTrieLookup consts a with
+  | some _ =>
+    rw [hlk] at h; cases h; exact Or.inl rfl
+  | none =>
+    rw [hlk] at h; dsimp only at h
+    cases hr : s.readConst a with
+    | none => rw [hr] at h; exact nomatch h
+    | some cBytes =>
+      rw [hr] at h; dsimp only at h
+      cases hp : parseWConstantWithRefs cBytes with
+      | none => rw [hp] at h; exact nomatch h
+      | some _ =>
+        rw [hp] at h; cases h
+        exact Or.inr ⟨cBytes, pc, hr, hp, rfl⟩
+
+private theorem loadOneEvDPrj_authStrict {s : Store} {rt : WRoleTable}
+    {blk : DigestWords} {baseDeps : List DigestWords} {st st1 : LoadedEnv} {r : EvProofLoad}
+    (hr : (let blkOpt : Option (ParsedWConst × Bool) :=
+             match constTrieLookup st1.consts blk with
+             | some existing =>
+               some ({ c := existing.c, usedRefs := existing.usedRefs, refsExact := existing.refsExact }, true)
+             | none =>
+               match s.readConst blk with
+               | none => none
+               | some blkBytes =>
+                 match parseWConstantWithRefs blkBytes with
+                 | none => none
+                 | some bpc => some (bpc, false)
+           match blkOpt with
+           | none => { ok := false, st := st1, childDeps := [] }
+           | some (bpc, blkCached) =>
+             let bc := bpc.c
+             match wConstIsUnsafe bc with
+             | true => { ok := false, st := st1, childDeps := [] }
+             | false =>
+               let bRefInfo := match bpc.refsExact with
+                 | true => bpc.usedRefs
+                 | false => usedRefIdxsOfWConst bc
+               let bRefsTree := buildIdxDigestTree bc.refs
+               match resolveRefAddrsTree bRefsTree bRefInfo.constRefs with
+               | none => { ok := false, st := st1, childDeps := [] }
+               | some bcDeps =>
+                 match resolveRefAddrsTree bRefsTree bRefInfo.blobRefs with
+                 | none => { ok := false, st := st1, childDeps := [] }
+                 | some bbDeps =>
+                   match loadBlobsStore s bbDeps st1.blobs with
+                   | none => { ok := false, st := st1, childDeps := [] }
+                   | some blobs2 =>
+                     let st2 : LoadedEnv :=
+                       match blkCached with
+                       | true => { st1 with blobs := blobs2 }
+                       | false =>
+                         recordLoadedConst
+                           { addr := blk, c := bc, hintTag := 0, usedRefs := bRefInfo, refsExact := true }
+                           { st1 with blobs := blobs2 }
+                     let bLitDeps := implicitDepsForConst rt blk bRefInfo.hasNatLit bRefInfo.hasStrLit
+                     { ok := true, st := st2,
+                       childDeps := listAppendDigestWords baseDeps (listAppendDigestWords bcDeps bLitDeps) })
+          = r)
+    (hauth1 : ConstTrieAuthStrict s st1.consts)
+    (hord1 : st1.orderSet = st.orderSet) :
+    ConstTrieAuthStrict s r.st.consts ∧ r.st.orderSet = st.orderSet := by
+  dsimp only at hr
+  split at hr; · cases hr; exact ⟨hauth1, hord1⟩
+  rename_i bpc blkCached hblkOpt
+  have hblk' := loadOneEvOpt_sound hblkOpt
+  clear hblkOpt
+  rcases bpc with ⟨_, _, bRefsExact⟩
+  cases bRefsExact <;> dsimp only at hr
+  all_goals
+    split at hr; · cases hr; exact ⟨hauth1, hord1⟩
+    split at hr; · cases hr; exact ⟨hauth1, hord1⟩
+    split at hr; · cases hr; exact ⟨hauth1, hord1⟩
+    split at hr; · cases hr; exact ⟨hauth1, hord1⟩
+    cases hr
+    rcases hblk' with rfl | hblkSelf
+    · exact ⟨hauth1, hord1⟩
+    · cases blkCached
+      · exact ⟨recordLoadedConst_mk_authStrict hauth1 hblkSelf,
+               (recordLoadedConst_orderSet _ _).trans hord1⟩
+      · exact ⟨hauth1, hord1⟩
+
+private theorem loadOneEvConstStore_authStrict {s : Store} {rt : WRoleTable}
+    {addr : DigestWords} {st : LoadedEnv}
+    (hauth : ConstTrieAuthStrict s st.consts) :
+    ConstTrieAuthStrict s (loadOneEvConstStore s rt addr st).st.consts ∧
+    (loadOneEvConstStore s rt addr st).st.orderSet = st.orderSet := by
+  suffices ∀ res, loadOneEvConstStore s rt addr st = res →
+      ConstTrieAuthStrict s res.st.consts ∧ res.st.orderSet = st.orderSet from this _ rfl
+  intro res hres
+  unfold loadOneEvConstStore at hres
+  dsimp only at hres
+  split at hres
+  · cases hres; exact ⟨hauth, rfl⟩
+  · rename_i pc alreadyCached hloaded
+    have hloaded' := loadOneEvOpt_sound hloaded
+    clear hloaded
+    rcases pc with ⟨_, _, refsExact⟩
+    cases alreadyCached
+    · rcases hloaded' with hfalse | hself
+      · exact nomatch hfalse
+      · cases refsExact <;> dsimp only at hres
+        all_goals
+          split at hres; · cases hres; exact ⟨hauth, rfl⟩
+          split at hres; · cases hres; exact ⟨hauth, rfl⟩
+          split at hres; · cases hres; exact ⟨hauth, rfl⟩
+          split at hres; · cases hres; exact ⟨hauth, rfl⟩
+          split at hres
+          · exact loadOneEvDPrj_authStrict hres
+              (recordLoadedConst_mk_authStrict hauth hself) (recordLoadedConst_orderSet _ _)
+          all_goals
+            cases hres
+            exact ⟨recordLoadedConst_mk_authStrict hauth hself, recordLoadedConst_orderSet _ _⟩
+    · clear hloaded'
+      cases refsExact <;> dsimp only at hres
+      all_goals
+        split at hres; · cases hres; exact ⟨hauth, rfl⟩
+        split at hres; · cases hres; exact ⟨hauth, rfl⟩
+        split at hres; · cases hres; exact ⟨hauth, rfl⟩
+        split at hres; · cases hres; exact ⟨hauth, rfl⟩
+        split at hres
+        · split at hres; · cases hres; exact ⟨hauth, rfl⟩
+          rename_i bpc blkCached hblkOpt
+          have hblk' := loadOneEvOpt_sound hblkOpt
+          clear hblkOpt
+          rcases bpc with ⟨_, _, bRefsExact⟩
+          cases bRefsExact <;> dsimp only at hres
+          all_goals
+            split at hres; · cases hres; exact ⟨hauth, rfl⟩
+            split at hres; · cases hres; exact ⟨hauth, rfl⟩
+            split at hres; · cases hres; exact ⟨hauth, rfl⟩
+            split at hres; · cases hres; exact ⟨hauth, rfl⟩
+            cases hres
+            rcases hblk' with rfl | hblkSelf
+            · exact ⟨hauth, rfl⟩
+            · cases blkCached
+              · exact ⟨recordLoadedConst_mk_authStrict hauth hblkSelf, recordLoadedConst_orderSet _ _⟩
+              · exact ⟨hauth, rfl⟩
+        all_goals
+          cases hres
+          exact ⟨hauth, rfl⟩
+
+private theorem loadEvProofsStore_authStrict {s : Store} {rt : WRoleTable} :
+    ∀ (ps : List DigestWords) {st : LoadedEnv},
+      ConstTrieAuthStrict s st.consts →
+      ConstTrieAuthStrict s (loadEvProofsStore s rt ps st).st.consts ∧
+      (loadEvProofsStore s rt ps st).st.orderSet = st.orderSet
+  | [], _, hauth => ⟨hauth, rfl⟩
+  | pAddr :: rest, st, hauth => by
+    unfold loadEvProofsStore
+    dsimp only
+    obtain ⟨hauth1, hord1⟩ := loadOneEvConstStore_authStrict (s := s) (rt := rt) (addr := pAddr) hauth
+    cases hok1 : (loadOneEvConstStore s rt pAddr st).ok with
+    | false => exact ⟨hauth, rfl⟩
+    | true =>
+      dsimp only
+      obtain ⟨hauth2, hord2⟩ := loadEvProofsStore_authStrict rest hauth1
+      cases hok2 : (loadEvProofsStore s rt rest (loadOneEvConstStore s rt pAddr st).st).ok with
+      | false => exact ⟨hauth, rfl⟩
+      | true => exact ⟨hauth2, hord2.trans hord1⟩
+
+private theorem loadEvProofsStore_blobs_authStrict {s : Store} {rt : WRoleTable}
+    {ps : List DigestWords} {st : LoadedEnv} {blobs' : BlobTrie}
+    (hauth : ConstTrieAuthStrict s st.consts) :
+    ConstTrieAuthStrict s (loadEvProofsStore s rt ps { st with blobs := blobs' }).st.consts ∧
+    (loadEvProofsStore s rt ps { st with blobs := blobs' }).st.orderSet = st.orderSet :=
+  @loadEvProofsStore_authStrict s rt ps { st with blobs := blobs' } hauth
+
+private theorem loadModelRecLoad_sound {s : Store} {rt : WRoleTable}
+    {recBlock : DigestWords} {st : LoadedEnv}
+    {recC : WConstant} {st1 : LoadedEnv} {recDeps : List DigestWords}
+    (hauth : ConstTrieAuthStrict s st.consts)
+    (h : (match constTrieLookup st.consts recBlock with
+          | some existing =>
+            let rRefInfo := match existing.refsExact with
+              | true => existing.usedRefs
+              | false => usedRefIdxsOfWConst existing.c
+            let rRefsTree := buildIdxDigestTree existing.c.refs
+            match resolveRefAddrsTree rRefsTree rRefInfo.constRefs with
+            | none => none
+            | some rcDeps =>
+              let rImpl := implicitDepsForConst rt recBlock rRefInfo.hasNatLit rRefInfo.hasStrLit
+              some (existing.c, st, listAppendDigestWords rcDeps rImpl)
+          | none =>
+            match s.readConst recBlock with
+            | none => none
+            | some recBytes =>
+              match parseWConstantWithRefs recBytes with
+              | none => none
+              | some recPC =>
+                let recC' := recPC.c
+                match wConstIsUnsafe recC' with
+                | true => none
+                | false =>
+                  let rRefInfo := recPC.usedRefs
+                  let rRefsTree := buildIdxDigestTree recC'.refs
+                  match resolveRefAddrsTree rRefsTree rRefInfo.constRefs with
+                  | none => none
+                  | some rcDeps =>
+                    match resolveRefAddrsTree rRefsTree rRefInfo.blobRefs with
+                    | none => none
+                    | some rbDeps =>
+                      match loadBlobsStore s rbDeps st.blobs with
+                      | none => none
+                      | some blobs' =>
+                        let recLC : LoadedConst :=
+                          { addr := recBlock, c := recC', hintTag := 0,
+                            usedRefs := rRefInfo, refsExact := true }
+                        let st1' := recordLoadedConst recLC { st with blobs := blobs' }
+                        let rImpl := implicitDepsForConst rt recBlock rRefInfo.hasNatLit rRefInfo.hasStrLit
+                        some (recC', st1', listAppendDigestWords rcDeps rImpl))
+          = some (recC, st1, recDeps)) :
+    ConstTrieAuthStrict s st1.consts ∧ st1.orderSet = st.orderSet := by
+  cases hlk : constTrieLookup st.consts recBlock with
+  | some existing =>
+    rw [hlk] at h; dsimp only at h
+    cases hre : existing.refsExact <;> (rw [hre] at h; dsimp only at h)
+    all_goals
+      split at h
+      · exact nomatch h
+      · cases h; exact ⟨hauth, rfl⟩
+  | none =>
+    rw [hlk] at h; dsimp only at h
+    cases hr : s.readConst recBlock with
+    | none => rw [hr] at h; exact nomatch h
+    | some recBytes =>
+      rw [hr] at h; dsimp only at h
+      cases hp : parseWConstantWithRefs recBytes with
+      | none => rw [hp] at h; exact nomatch h
+      | some recPC =>
+        rw [hp] at h; dsimp only at h
+        split at h; · exact nomatch h
+        split at h; · exact nomatch h
+        split at h; · exact nomatch h
+        split at h; · exact nomatch h
+        cases h
+        exact ⟨recordLoadedConst_mk_authStrict hauth ⟨recBytes, recPC, hr, hp, rfl⟩,
+          recordLoadedConst_orderSet _ _⟩
+
+private theorem loadModelAdviceStore_authStrict {s : Store} {rt : WRoleTable}
+    {blockAddr : DigestWords} {st : LoadedEnv}
+    (hauth : ConstTrieAuthStrict s st.consts) :
+    ConstTrieAuthStrict s (loadModelAdviceStore s rt blockAddr st).st.consts ∧
+    (loadModelAdviceStore s rt blockAddr st).st.orderSet = st.orderSet ∧
+    (∀ a b, WorkItem.exit a b ∉ (loadModelAdviceStore s rt blockAddr st).nextWork) := by
+  suffices ∀ res, loadModelAdviceStore s rt blockAddr st = res →
+      ConstTrieAuthStrict s res.st.consts ∧
+      res.st.orderSet = st.orderSet ∧
+      (∀ a b, WorkItem.exit a b ∉ res.nextWork) from this _ rfl
+  intro res hres
+  unfold loadModelAdviceStore at hres
+  dsimp only at hres
+  have hfail : ConstTrieAuthStrict s st.consts ∧ st.orderSet = st.orderSet ∧
+      (∀ a b, WorkItem.exit a b ∉ ([] : List WorkItem)) :=
+    ⟨hauth, rfl, fun _ _ h => nomatch h⟩
+  split at hres; · cases hres; exact hfail
+  split at hres
+  · split at hres; · cases hres; exact hfail
+    split at hres
+    · cases hres; exact hfail
+    · cases hres; exact hfail
+    · split at hres; · cases hres; exact hfail
+      split at hres; · cases hres; exact hfail
+      rename_i hrecLoad
+      obtain ⟨hauth1, hord1⟩ := loadModelRecLoad_sound hauth hrecLoad
+      repeat (first | (cases hres; exact hfail) | (split at hres <;> try dsimp only at hres))
+      cases hres
+      refine ⟨hauth1, hord1, fun a b hmem => ?_⟩
+      rcases mem_listAppendWorkItem.mp hmem with h1 | h2
+      · exact not_exit_mem_mkWorkItems false _ a b h1
+      · exact not_exit_mem_mkWorkItems false _ a b h2
+  all_goals
+    cases hres
+    exact hfail
+
+private theorem collectOwnedNodeStore_selfContained_authStrict
+    {s : Store} {rt : WRoleTable} {asmSet ownedSet : AddrNatTrie}
+    {addr : DigestWords} {pc : ParsedWConst} {alreadyCached childEnforce : Bool}
+    {st : LoadedEnv} {todo : List WorkItem}
+    (hauth : ConstTrieAuthStrict s st.consts)
+    (hself : AuthConstStoreEq s addr pc.c)
+    (hexit : ExitAuthStrict s todo)
+    (hok : (collectOwnedNodeStore s rt false asmSet ownedSet addr pc alreadyCached childEnforce st todo).ok = true) :
+    let step := collectOwnedNodeStore s rt false asmSet ownedSet addr pc alreadyCached childEnforce st todo
+    ConstTrieAuthStrict s step.st.consts ∧
+    step.st.orderSet = st.orderSet ∧
+    ExitAuthStrict s step.nextTodo ∧
+    (∀ x ∈ todo, x ∈ step.nextTodo) := by
+  suffices ∀ step,
+      collectOwnedNodeStore s rt false asmSet ownedSet addr pc alreadyCached childEnforce st todo = step →
+      step.ok = true →
+      ConstTrieAuthStrict s step.st.consts ∧
+      step.st.orderSet = st.orderSet ∧
+      ExitAuthStrict s step.nextTodo ∧
+      (∀ x ∈ todo, x ∈ step.nextTodo) from this _ rfl hok
+  rcases pc with ⟨c, _, refsExact⟩
+  intro step hstep hok'
+  unfold collectOwnedNodeStore at hstep
+  dsimp only at hstep
+  cases huns : wConstIsUnsafe c with
+  | true => rw [huns] at hstep; cases hstep; exact nomatch hok'
+  | false =>
+    rw [huns] at hstep; dsimp only at hstep
+    cases refsExact <;> dsimp only at hstep
+    all_goals
+      split at hstep
+      · cases hstep; exact nomatch hok'
+      · try dsimp only at hstep
+        split at hstep
+        · cases hstep; exact nomatch hok'
+        · split at hstep
+          · cases hstep; exact nomatch hok'
+          · rename_i blobs' _
+            try dsimp only at hstep
+            have hselfA : AuthConstStore s addr :=
+              let ⟨raw, pc', hr, hp, _⟩ := hself; ⟨raw, pc', hr, hp⟩
+            cases alreadyCached <;> try dsimp only at hstep
+            all_goals
+              split at hstep
+              · cases hstep; exact nomatch hok'
+              · cases hinfo : c.info <;>
+                  (rw [hinfo] at hstep; try dsimp only at hstep)
+                all_goals
+                  try (split at hstep <;> try dsimp only at hstep)
+                all_goals
+                  cases hstep
+                  refine ⟨?_, ?_, ?_, ?_⟩
+                  · first
+                    | exact (loadEvProofsStore_blobs_authStrict (rt := rt)
+                        (ps := evProofAddrsForDivMod rt addr) (blobs' := blobs') hauth).1
+                    | exact (loadEvProofsStore_authStrict _ (recordLoadedConst_mk_authStrict hauth hself)).1
+                  · first
+                    | exact (loadEvProofsStore_blobs_authStrict (rt := rt)
+                        (ps := evProofAddrsForDivMod rt addr) (blobs' := blobs') hauth).2
+                    | exact (loadEvProofsStore_authStrict _ (recordLoadedConst_mk_authStrict hauth hself)).2.trans
+                        (recordLoadedConst_orderSet _ _)
+                  · intro a b hmem
+                    rcases mem_listAppendWorkItem.mp hmem with h1 | hrest1
+                    · exact absurd h1 (not_exit_mem_mkWorkItems _ _ _ _)
+                    · rcases mem_listAppendWorkItem.mp hrest1 with h2 | hrest2
+                      · exact absurd h2 (not_exit_mem_mkWorkItems _ _ _ _)
+                      · rcases mem_listAppendWorkItem.mp hrest2 with h3 | hrest3
+                        · exact absurd h3 (not_exit_mem_mkWorkItems _ _ _ _)
+                        · rcases mem_listAppendWorkItem.mp hrest3 with h4 | htail
+                          · exact absurd h4 (not_exit_mem_mkWorkItems _ _ _ _)
+                          · first
+                            | (cases htail with
+                               | head => exact hselfA
+                               | tail _ htodo => exact hexit a b htodo)
+                            | (cases htail with
+                               | tail _ htail' =>
+                                 cases htail' with
+                                 | head => exact hselfA
+                                 | tail _ htodo => exact hexit a b htodo)
+                  · intro x hx
+                    refine mem_listAppendWorkItem.mpr (Or.inr
+                      (mem_listAppendWorkItem.mpr (Or.inr
+                        (mem_listAppendWorkItem.mpr (Or.inr
+                          (mem_listAppendWorkItem.mpr (Or.inr ?_)))))))
+                    first
+                    | exact List.Mem.tail _ hx
+                    | exact List.Mem.tail _ (List.Mem.tail _ hx)
+
+/-- Self-contained (`useAssumed = false`) collector authentication invariant:
+every constant stored in `st'.consts` AND every root `.enter a e false` item in `todo`
+is BLAKE3-authenticated in `s.consts` and parsed by `parseWConstantWithRefs`. -/
+private theorem collectStoreFuel_selfContained_authStrict
+    {s : Store} {rt : WRoleTable} {strictOwned : Bool} {asmSet ownedSet : AddrNatTrie} :
+    ∀ (fuel : Nat) {todo : List WorkItem} {visiting : AddrNatTrie} {st st' : LoadedEnv},
+      collectStoreFuel s rt false strictOwned asmSet ownedSet fuel todo visiting st = some st' →
+      ConstTrieAuthStrict s st.consts →
+      VisitedAuthStrict s visiting st →
+      ExitAuthStrict s todo →
+      ConstTrieAuthStrict s st'.consts ∧
+      (∀ a e, WorkItem.enter a e false ∈ todo → AuthConstStore s a)
+  | 0, _, _, _, _, h, _, _, _ => nomatch h
+  | _ + 1, [], _, _, _, h, hauth, _, _ => by
+    unfold collectStoreFuel at h
+    cases h
+    exact ⟨hauth, fun _ _ hm => nomatch hm⟩
+  | fuel + 1, item :: todo, visiting, st, st', h, hauth, hvis, hexit => by
+    unfold collectStoreFuel at h
+    cases item with
+    | exit addr isAssumed =>
+      dsimp only at h
+      have haddr : AuthConstStore s addr := hexit addr isAssumed (List.Mem.head todo)
+      have hexit' : ExitAuthStrict s todo := fun a b hm => hexit a b (List.Mem.tail _ hm)
+      cases hord : addrSetContains st.orderSet addr with
+      | true =>
+        rw [hord] at h; dsimp only at h
+        obtain ⟨hauth', hent⟩ := collectStoreFuel_selfContained_authStrict fuel h hauth hvis hexit'
+        refine ⟨hauth', fun a e hm => ?_⟩
+        cases hm with
+        | tail _ htl => exact hent a e htl
+      | false =>
+        rw [hord] at h; dsimp only at h
+        have hvis' : VisitedAuthStrict s visiting
+            { st with
+              orderSet := addrSetInsert st.orderSet addr
+              order := addr :: st.order
+              assumedSet := match isAssumed with | true => addrSetInsert st.assumedSet addr | false => st.assumedSet } := by
+          intro a ha
+          rcases ha with ho | hv
+          · rcases addrSetContains_insert_mem st.orderSet a addr ho with rfl | hOld
+            · exact haddr
+            · exact hvis a (Or.inl hOld)
+          · exact hvis a (Or.inr hv)
+        obtain ⟨hauth', hent⟩ := collectStoreFuel_selfContained_authStrict fuel h hauth hvis' hexit'
+        refine ⟨hauth', fun a e hm => ?_⟩
+        cases hm with
+        | tail _ htl => exact hent a e htl
+    | checkModel addr =>
+      dsimp only at h
+      set mStep := loadModelAdviceStore s rt addr st
+      cases hmok : mStep.ok with
+      | false => rw [hmok] at h; exact nomatch h
+      | true =>
+        rw [hmok] at h; dsimp only at h
+        obtain ⟨hauth1, hord1, hnoExit⟩ := loadModelAdviceStore_authStrict (s := s) (rt := rt) (blockAddr := addr) hauth
+        have hvis1 : VisitedAuthStrict s visiting mStep.st := by
+          intro a ha
+          rw [hord1] at ha
+          exact hvis a ha
+        have hexit1 : ExitAuthStrict s (listAppendWorkItem mStep.nextWork todo) := by
+          intro a b hm
+          rcases mem_listAppendWorkItem.mp hm with h1 | h2
+          · exact absurd h1 (hnoExit a b)
+          · exact hexit a b (List.Mem.tail _ h2)
+        obtain ⟨hauth', hent⟩ := collectStoreFuel_selfContained_authStrict fuel h hauth1 hvis1 hexit1
+        refine ⟨hauth', fun a e hm => ?_⟩
+        cases hm with
+        | tail _ htl => exact hent a e (mem_listAppendWorkItem.mpr (Or.inr htl))
+    | enter addr enforceOwned fromAssumed =>
+      dsimp only at h
+      have hexitTail : ExitAuthStrict s todo := fun a b hm => hexit a b (List.Mem.tail _ hm)
+      split at h
+      · exact nomatch h
+      · try dsimp only at h
+        cases hseen : (addrSetContains st.orderSet addr || addrSetContains visiting addr) with
+        | true =>
+          rw [hseen] at h; dsimp only at h
+          have haddr : AuthConstStore s addr := by
+            rcases (Bool.or_eq_true _ _).mp hseen with ho | hv
+            · exact hvis addr (Or.inl ho)
+            · exact hvis addr (Or.inr hv)
+          obtain ⟨hauth', hent⟩ := collectStoreFuel_selfContained_authStrict fuel h hauth hvis hexitTail
+          refine ⟨hauth', fun a e hm => ?_⟩
+          cases hm with
+          | head => exact haddr
+          | tail _ htl => exact hent a e htl
+        | false =>
+          rw [hseen] at h; dsimp only at h
+          have hstep : ∀ (pc : ParsedWConst) (alreadyCached : Bool),
+              AuthConstStoreEq s addr pc.c →
+              (let step := collectOwnedNodeStore s rt false asmSet ownedSet addr pc alreadyCached
+                (strictOwned && addrSetContains ownedSet addr) st todo
+               match step.ok with
+               | false => none
+               | true =>
+                 collectStoreFuel s rt false strictOwned asmSet ownedSet fuel
+                   step.nextTodo (addrSetInsert visiting addr) step.st) = some st' →
+              ConstTrieAuthStrict s st'.consts ∧
+              (∀ a e, WorkItem.enter a e false ∈ WorkItem.enter addr enforceOwned fromAssumed :: todo →
+                AuthConstStore s a) := by
+            intro pc alreadyCached hself hgo
+            dsimp only at hgo
+            set step := collectOwnedNodeStore s rt false asmSet ownedSet addr pc alreadyCached
+              (strictOwned && addrSetContains ownedSet addr) st todo
+            cases hsok : step.ok with
+            | false => rw [hsok] at hgo; exact nomatch hgo
+            | true =>
+              rw [hsok] at hgo; dsimp only at hgo
+              obtain ⟨hauth1, hord1, hexit1, hsub1⟩ :=
+                collectOwnedNodeStore_selfContained_authStrict hauth hself hexitTail hsok
+              have haddr : AuthConstStore s addr :=
+                let ⟨raw, pc', hr, hp, _⟩ := hself; ⟨raw, pc', hr, hp⟩
+              have hvis1 : VisitedAuthStrict s (addrSetInsert visiting addr) step.st := by
+                intro a ha
+                rw [hord1] at ha
+                rcases ha with ho | hv
+                · exact hvis a (Or.inl ho)
+                · rcases addrSetContains_insert_mem visiting a addr hv with rfl | hOld
+                  · exact haddr
+                  · exact hvis a (Or.inr hOld)
+              obtain ⟨hauth', hent⟩ := collectStoreFuel_selfContained_authStrict fuel hgo hauth1 hvis1 hexit1
+              refine ⟨hauth', fun a e hm => ?_⟩
+              cases hm with
+              | head => exact haddr
+              | tail _ htl => exact hent a e (hsub1 _ htl)
+          cases hlk : constTrieLookup st.consts addr with
+          | some existing =>
+            rw [hlk] at h; dsimp only at h
+            exact hstep { c := existing.c, usedRefs := existing.usedRefs, refsExact := existing.refsExact } true
+              (hauth addr existing hlk) h
+          | none =>
+            rw [hlk] at h; dsimp only at h
+            cases hread : s.readConst addr with
+            | none => rw [hread] at h; exact nomatch h
+            | some cBytes =>
+              rw [hread] at h; dsimp only at h
+              cases hparse : parseWConstantWithRefs cBytes with
+              | none => rw [hparse] at h; exact nomatch h
+              | some pc =>
+                rw [hparse] at h; dsimp only at h
+                exact hstep pc false ⟨cBytes, pc, hread, hparse, rfl⟩ h
+
+private theorem default_loadedEnv_authStrict (s : Store) :
+    ConstTrieAuthStrict s (default : LoadedEnv).consts :=
+  fun _ _ h => nomatch h
+
+private theorem default_loadedEnv_visitedStrict (s : Store) :
+    VisitedAuthStrict s .empty (default : LoadedEnv) := by
+  intro a ha
+  rcases ha with ho | hv
+  · exact nomatch ho
+  · exact nomatch hv
+
+/-! ## Section 3: Non-Vacuous Stored-Seed Semantics (`SeedStoredInEnv`) -/
+
+/-- Every constant covered by seed `addr` (either `addr` itself for non-`.muts` records,
+or every member projection and inductive constructor projection of a non-empty `.muts` block)
+is stored in `env` under its role-table key `keyOfAddr rt`, AND the record at `addr` is
+BLAKE3-authenticated in `p.consts` and parsed by `parseWConstantWithRefs`. -/
+def SeedStoredInEnv (rt : WRoleTable) (p : VerifyParams) (env : Env .anon)
+    (addr : DigestWords) : Prop :=
+  ∃ raw pc,
+    (addr, raw) ∈ p.consts ∧
+    blake3PureWords raw = addr ∧
+    parseWConstantWithRefs raw = some pc ∧
+    match pc.c.info with
+    | .muts ms =>
+      ms ≠ [] ∧
+      (∀ (idx : Nat) (m : WMutConst), ms[idx]? = some m →
+        (∃ ci, env.find? (keyOfAddr rt (mutMemberProjAddr blake3PureWords addr idx m)) = some ci) ∧
+        match m with
+        | .indc ind =>
+          ∀ ct ∈ ind.ctors,
+            ∃ ci, env.find? (keyOfAddr rt (mutCtorProjAddr blake3PureWords addr idx ct.cidx)) = some ci
+        | .defn _ | .recr _ => True)
+    | _ =>
+      ∃ ci, env.find? (keyOfAddr rt addr) = some ci
+
+/-- **Anti-vacuity**: `Env.empty` can NEVER satisfy `SeedStoredInEnv` for any seed. -/
+theorem not_seedStoredInEnv_empty {rt : WRoleTable} {p : VerifyParams} {addr : DigestWords} :
+    ¬ SeedStoredInEnv rt p Env.empty addr := by
+  intro ⟨_, pc, _, _, _, hstore⟩
+  cases hinfo : pc.c.info with
+  | muts ms =>
+    rw [hinfo] at hstore
+    obtain ⟨hne, hall⟩ := hstore
+    cases ms with
+    | nil => exact hne rfl
+    | cons m _ =>
+      obtain ⟨⟨_, hci⟩, _⟩ := hall 0 m rfl
+      exact nomatch hci
+  | defn _ | recr _ | axio _ | quot _ | cPrj _ _ _ | rPrj _ _ | iPrj _ _ | dPrj _ _ =>
+    rw [hinfo] at hstore
+    obtain ⟨_, hci⟩ := hstore
+    exact nomatch hci
+
+/-- Every environment witnessing `SeedStoredInEnv` is strictly non-empty (`env.consts ≠ []`). -/
+theorem seedStoredInEnv_env_nonempty {rt : WRoleTable} {p : VerifyParams} {env : Env .anon}
+    {addr : DigestWords} (h : SeedStoredInEnv rt p env addr) :
+    env.consts ≠ [] := by
+  intro hemp
+  cases env with
+  | mk consts =>
+    dsimp only at hemp
+    subst hemp
+    exact not_seedStoredInEnv_empty h
+
+private theorem seedCtorsStored_sound {rt : WRoleTable} {trie : FinalTrie .anon} {env : Env .anon}
+    {blockAddr : DigestWords} {idx : Nat}
+    (hfind : ∀ k, finalFind? trie k = env.find? k) :
+    ∀ {ctors : List WCtor},
+      seedCtorsStored rt blake3PureWords trie blockAddr idx ctors = true →
+      ∀ ct ∈ ctors,
+        ∃ ci, env.find? (keyOfAddr rt (mutCtorProjAddr blake3PureWords blockAddr idx ct.cidx)) = some ci
+  | [], _, _, hmem => nomatch hmem
+  | ct :: rest, h, ct', hmem => by
+    unfold seedCtorsStored at h
+    cases hs : (finalFind? trie (keyOfAddr rt (mutCtorProjAddr blake3PureWords blockAddr idx ct.cidx))).isSome with
+    | false => rw [hs] at h; exact nomatch h
+    | true =>
+      rw [hs] at h
+      cases hmem with
+      | head =>
+        rw [hfind] at hs
+        exact Option.isSome_iff_exists.mp hs
+      | tail _ hrest => exact seedCtorsStored_sound hfind h ct' hrest
+
+private theorem seedMutsStored_sound {rt : WRoleTable} {trie : FinalTrie .anon} {env : Env .anon}
+    {blockAddr : DigestWords}
+    (hfind : ∀ k, finalFind? trie k = env.find? k) :
+    ∀ {ms : List WMutConst} (base : Nat),
+      seedMutsStored rt blake3PureWords trie blockAddr base ms = true →
+      ∀ (i : Nat) (m : WMutConst), ms[i]? = some m →
+        (∃ ci, env.find? (keyOfAddr rt (mutMemberProjAddr blake3PureWords blockAddr (base + i) m)) = some ci) ∧
+        match m with
+        | .indc ind =>
+          ∀ ct ∈ ind.ctors,
+            ∃ ci, env.find? (keyOfAddr rt (mutCtorProjAddr blake3PureWords blockAddr (base + i) ct.cidx)) = some ci
+        | .defn _ | .recr _ => True
+  | [], _, _, _, _, hget => by simp at hget
+  | m :: rest, base, h, i, m', hget => by
+    unfold seedMutsStored at h
+    dsimp only at h
+    cases hs : (finalFind? trie (keyOfAddr rt (mutMemberProjAddr blake3PureWords blockAddr base m))).isSome with
+    | false => rw [hs] at h; exact nomatch h
+    | true =>
+      rw [hs] at h
+      cases m with
+      | indc ind =>
+        dsimp only at h
+        cases hct : seedCtorsStored rt blake3PureWords trie blockAddr base ind.ctors with
+        | false => rw [hct] at h; exact nomatch h
+        | true =>
+          rw [hct] at h
+          cases i with
+          | zero =>
+            simp only [List.getElem?_cons_zero, Option.some.injEq] at hget
+            subst hget
+            rw [Nat.add_zero]
+            rw [hfind] at hs
+            exact ⟨Option.isSome_iff_exists.mp hs, seedCtorsStored_sound hfind hct⟩
+          | succ j =>
+            simp only [List.getElem?_cons_succ] at hget
+            have ih := seedMutsStored_sound hfind (Nat.succ base) h j m' hget
+            have heq : Nat.succ base + j = base + Nat.succ j := by omega
+            rw [heq] at ih
+            exact ih
+      | defn _ | recr _ =>
+        dsimp only at h
+        cases i with
+        | zero =>
+          simp only [List.getElem?_cons_zero, Option.some.injEq] at hget
+          subst hget
+          rw [Nat.add_zero]
+          rw [hfind] at hs
+          exact ⟨Option.isSome_iff_exists.mp hs, trivial⟩
+        | succ j =>
+          simp only [List.getElem?_cons_succ] at hget
+          have ih := seedMutsStored_sound hfind (Nat.succ base) h j m' hget
+          have heq : Nat.succ base + j = base + Nat.succ j := by omega
+          rw [heq] at ih
+          exact ih
+
+private theorem seedStored_sound {rt : WRoleTable} {p : VerifyParams} {st : LoadedEnv}
+    {trie : FinalTrie .anon} {env : Env .anon} {addr : DigestWords}
+    (hauth : ConstTrieAuthStrict p.index st.consts)
+    (hfind : ∀ k, finalFind? trie k = env.find? k)
+    (hseed : seedStored rt blake3PureWords st trie addr = true) :
+    SeedStoredInEnv rt p env addr := by
+  unfold seedStored at hseed
+  cases hlk : constTrieLookup st.consts addr with
+  | none => rw [hlk] at hseed; exact nomatch hseed
+  | some lc =>
+    rw [hlk] at hseed; dsimp only at hseed
+    obtain ⟨raw, pc, hread, hparse, hceq⟩ := hauth addr lc hlk
+    obtain ⟨hbl, hhash⟩ := readAuth_sound hread
+    have hmem := index_consts_mem hbl
+    refine ⟨raw, pc, hmem, hhash, hparse, ?_⟩
+    rw [hceq]
+    cases hinfo : lc.c.info with
+    | muts ms =>
+      rw [hinfo] at hseed
+      cases ms with
+      | nil => exact nomatch hseed
+      | cons _ _ =>
+        refine ⟨by simp, fun idx m' hget => ?_⟩
+        have hs := seedMutsStored_sound hfind 0 hseed idx m' hget
+        simpa only [Nat.zero_add] using hs
+    | defn _ | recr _ | axio _ | quot _ | cPrj _ _ _ | rPrj _ _ | iPrj _ _ | dPrj _ _ =>
+      rw [hinfo] at hseed
+      rw [hfind] at hseed
+      exact Option.isSome_iff_exists.mp hseed
+
+private theorem seedsStored_sound {rt : WRoleTable} {p : VerifyParams} {st : LoadedEnv}
+    {trie : FinalTrie .anon} {env : Env .anon}
+    (hauth : ConstTrieAuthStrict p.index st.consts)
+    (hfind : ∀ k, finalFind? trie k = env.find? k) :
+    ∀ {seeds : List DigestWords},
+      seedsStored rt blake3PureWords st trie seeds = true →
+      ∀ a ∈ seeds, SeedStoredInEnv rt p env a
+  | [], _, _, hm => nomatch hm
+  | a :: rest, h, a', hm => by
+    unfold seedsStored at h
+    cases h1 : seedStored rt blake3PureWords st trie a with
+    | false => rw [h1] at h; exact nomatch h
+    | true =>
+      rw [h1] at h
+      cases hm with
+      | head => exact seedStored_sound hauth hfind h1
+      | tail _ htl => exact seedsStored_sound hauth hfind h a' htl
+
+private theorem anyAddrIsInertRole_eq_false {rt : WRoleTable} :
+    ∀ {xs : List DigestWords},
+      anyAddrIsInertRole rt xs = false →
+      ∀ a ∈ xs, addrIsInertRole rt a = false
+  | [], _, _, hm => nomatch hm
+  | a :: rest, h, a', hm => by
+    unfold anyAddrIsInertRole at h
+    cases h1 : addrIsInertRole rt a with
+    | true => rw [h1] at h; exact nomatch h
+    | false =>
+      rw [h1] at h
+      cases hm with
+      | head => exact h1
+      | tail _ htl => exact anyAddrIsInertRole_eq_false h a' htl
+
+private theorem mem_nonInertBindingAddrs :
+    ∀ {bs : List WRoleBinding} {b : WRoleBinding},
+      b ∈ bs →
+      roleIdxIsNeverInstalled b.roleIdx = false →
+      b.addr ∈ nonInertBindingAddrs bs
+  | [], _, hm, _ => nomatch hm
+  | b' :: rest, b, hm, hni => by
+    unfold nonInertBindingAddrs
+    cases hm with
+    | head =>
+      rw [hni]
+      exact List.Mem.head _
+    | tail _ htl =>
+      cases roleIdxIsNeverInstalled b'.roleIdx with
+      | true => exact mem_nonInertBindingAddrs htl hni
+      | false => exact List.Mem.tail _ (mem_nonInertBindingAddrs htl hni)
+
+private theorem digestWordsInList_mem {target : DigestWords} :
+    ∀ {xs : DigestWordsList},
+      digestWordsInList target xs = true →
+      target ∈ digestWordsListToList xs
+  | .nil, h => nomatch h
+  | .cons hd tl, h => by
+    unfold digestWordsInList at h
+    unfold digestWordsListToList
+    cases heq : digestWordsEq target hd with
+    | true =>
+      rw [digestWordsEq_eq_true heq]
+      exact List.Mem.head _
+    | false =>
+      rw [heq] at h
+      exact List.Mem.tail _ (digestWordsInList_mem h)
+
+theorem checkTrailingRest_eq_nil {validator : Nat} {rest : ByteList}
+    (hval : validator = 3 ∨ validator = 4)
+    (ht : checkTrailingRest validator rest = true) :
+    rest = .nil := by
+  rcases hval with rfl | rfl <;>
+    (unfold checkTrailingRest at ht; cases rest <;> first | rfl | exact nomatch ht)
+
+private theorem model_and_consistent_of_bundle (V : Type w) [SetTheory V]
+    {env : Env .anon} (hb : KernelModelBundle V env) :
+    Nonempty (Ix.Kernel.Model V env) ∧ Ix.Kernel.Consistent env := by
+  obtain ⟨_, ⟨M, _⟩, _, _⟩ := hb
+  exact ⟨⟨M⟩, Ix.Kernel.consistent_of_model V ⟨M⟩⟩
+
+/-! ## Section 4: Direct Per-Variant Semantic Soundness of `IxCCAiur.IxVM.verify` -/
+
+/-- Full non-vacuous semantic conclusion for an accepted self-contained `Check` claim
+under `IxCCAiur.IxVM.verify p d0..d7 = 1` (`H2` + `M1`). -/
+def CheckSelfContainedSemantic (V : Type w) [SetTheory V]
+    (p : VerifyParams) (d : DigestWords) : Prop :=
+  blake3PureWords p.claim = d ∧
+  ∃ (hdr : ClaimHeader) (pCtx : ParseClaimContext) (pTarget : ParseAddrWords)
+    (pAsm : ParseOptAddrWords) (rt : WRoleTable) (env : Env .anon),
+    parseClaimHeader p.claim = hdr ∧
+    hdr.ok = true ∧
+    hdr.kind = .check ∧
+    isCheckValidator hdr.validator = true ∧
+    parseClaimContext hdr.rest = pCtx ∧
+    pCtx.ok = true ∧
+    parseAddrWords pCtx.rest = pTarget ∧
+    pTarget.ok = true ∧
+    parseOptAddrWords pTarget.rest = pAsm ∧
+    pAsm.ok = true ∧
+    pAsm.hasAddr = false ∧
+    checkTrailingRest hdr.validator pAsm.rest = true ∧
+    (ByteListOk p.claim → (hdr.validator = 3 ∨ hdr.validator = 4) →
+      Ix.Claim.de (byteArrayOfByteList p.claim) =
+        .ok (.check
+          { spec := addressOfDigestWords specDigestWords
+            binding := addressOfDigestWords pCtx.bindingAddr
+            axioms := if pCtx.hasAxioms then some (addressOfDigestWords pCtx.axiomsAddr) else none
+            bindingAssumed := Nat.beq hdr.validator 4
+            literalClass := false }
+          (addressOfDigestWords pTarget.addr)
+          none)) ∧
+    AuthRoleTableIn p pCtx.bindingAddr rt ∧
+    (pCtx.hasAxioms = true → ∃ axLeaves, AuthATreeIn p pCtx.axiomsAddr axLeaves) ∧
+    addrIsInertRole rt pTarget.addr = false ∧
+    EnvModelT V .verified env ∧
+    KernelModelBundle V env ∧
+    Nonempty (Ix.Kernel.Model V env) ∧
+    Ix.Kernel.Consistent env ∧
+    SeedStoredInEnv rt p env pTarget.addr
+
+/-- Full non-vacuous semantic conclusion for an accepted self-contained `CheckEnv` claim
+under `IxCCAiur.IxVM.verify p d0..d7 = 1` (`H2` + `M1`). -/
+def CheckEnvSelfContainedSemantic (V : Type w) [SetTheory V]
+    (p : VerifyParams) (d : DigestWords) : Prop :=
+  blake3PureWords p.claim = d ∧
+  ∃ (hdr : ClaimHeader) (pCtx : ParseClaimContext) (pRoot : ParseAddrWords)
+    (pAsm : ParseOptAddrWords) (rt : WRoleTable) (seeds : List DigestWords) (env : Env .anon),
+    parseClaimHeader p.claim = hdr ∧
+    hdr.ok = true ∧
+    hdr.kind = .checkEnv ∧
+    isCheckValidator hdr.validator = true ∧
+    parseClaimContext hdr.rest = pCtx ∧
+    pCtx.ok = true ∧
+    parseAddrWords pCtx.rest = pRoot ∧
+    pRoot.ok = true ∧
+    parseOptAddrWords pRoot.rest = pAsm ∧
+    pAsm.ok = true ∧
+    pAsm.hasAddr = false ∧
+    checkTrailingRest hdr.validator pAsm.rest = true ∧
+    (ByteListOk p.claim → (hdr.validator = 3 ∨ hdr.validator = 4) →
+      Ix.Claim.de (byteArrayOfByteList p.claim) =
+        .ok (.checkEnv
+          { spec := addressOfDigestWords specDigestWords
+            binding := addressOfDigestWords pCtx.bindingAddr
+            axioms := if pCtx.hasAxioms then some (addressOfDigestWords pCtx.axiomsAddr) else none
+            bindingAssumed := Nat.beq hdr.validator 4
+            literalClass := false }
+          (addressOfDigestWords pRoot.addr)
+          none)) ∧
+    AuthRoleTableIn p pCtx.bindingAddr rt ∧
+    (pCtx.hasAxioms = true → ∃ axLeaves, AuthATreeIn p pCtx.axiomsAddr axLeaves) ∧
+    AuthATreeIn p pRoot.addr seeds ∧
+    seeds ≠ [] ∧
+    EnvModelT V .verified env ∧
+    KernelModelBundle V env ∧
+    Nonempty (Ix.Kernel.Model V env) ∧
+    Ix.Kernel.Consistent env ∧
+    (∀ a ∈ seeds, addrIsInertRole rt a = false ∧ SeedStoredInEnv rt p env a)
+
+/-- Full non-vacuous semantic conclusion for an accepted self-contained `Eval` claim
+under `IxCCAiur.IxVM.verify p d0..d7 = 1` (`M2` + `A2-F7` + `B2-4`). -/
+def EvalSelfContainedSemantic (V : Type w) [SetTheory V]
+    (p : VerifyParams) (d : DigestWords) : Prop :=
+  blake3PureWords p.claim = d ∧
+  ∃ (hdr : ClaimHeader) (pCtx : ParseClaimContext) (pIn pOut : ParseAddrWords)
+    (pAsm : ParseOptAddrWords) (rt : WRoleTable) (env : Env .anon)
+    (hsem : EvalSound.EvalPairSemantic env (keyOfAddr rt pIn.addr) (keyOfAddr rt pOut.addr)),
+    parseClaimHeader p.claim = hdr ∧
+    hdr.ok = true ∧
+    hdr.kind = .eval ∧
+    hdr.validator = 3 ∧
+    parseClaimContext hdr.rest = pCtx ∧
+    pCtx.ok = true ∧
+    parseAddrWords pCtx.rest = pIn ∧
+    pIn.ok = true ∧
+    parseAddrWords pIn.rest = pOut ∧
+    pOut.ok = true ∧
+    parseOptAddrWords pOut.rest = pAsm ∧
+    pAsm.ok = true ∧
+    pAsm.hasAddr = false ∧
+    pAsm.rest = .nil ∧
+    (ByteListOk p.claim →
+      Ix.Claim.de (byteArrayOfByteList p.claim) =
+        .ok (.eval
+          { spec := addressOfDigestWords specDigestWords
+            binding := addressOfDigestWords pCtx.bindingAddr
+            axioms := if pCtx.hasAxioms then some (addressOfDigestWords pCtx.axiomsAddr) else none
+            bindingAssumed := false
+            literalClass := false }
+          (addressOfDigestWords pIn.addr)
+          (addressOfDigestWords pOut.addr)
+          none)) ∧
+    AuthRoleTableIn p pCtx.bindingAddr rt ∧
+    (pCtx.hasAxioms = true → ∃ axLeaves, AuthATreeIn p pCtx.axiomsAddr axLeaves) ∧
+    AuthConstStrictIn p pIn.addr ∧
+    AuthConstStrictIn p pOut.addr ∧
+    EnvModelT V .verified env ∧
+    KernelModelBundle V env ∧
+    Nonempty (Ix.Kernel.Model V env) ∧
+    Ix.Kernel.Consistent env ∧
+    ThmTyped env ∧
+    Ix.Kernel.Rules.DefEq env 0 hsem.vIn hsem.vOut ∧
+    (∃ M : Ix.Kernel.Model V env,
+      (∀ φ : LevelParam → Nat,
+        M.cval (keyOfAddr rt pIn.addr) φ = M.cval (keyOfAddr rt pOut.addr) φ) ∧
+      (∀ (hintIn : ReducibilityHint),
+        env.find? (keyOfAddr rt pIn.addr) = some (.defnInfo hsem.cvIn hsem.vIn hintIn) →
+        ∀ (φ : LevelParam → Nat) (ρ : BVarIdx → V),
+          Denotes M.cval env φ ρ hsem.vIn (M.cval (keyOfAddr rt pIn.addr) φ) ∧
+          Denotes M.cval env φ ρ hsem.vOut (M.cval (keyOfAddr rt pIn.addr) φ))) ∧
+    (hsem.cvIn.levelParams = [] →
+      Ix.Kernel.Rules.DefEq env 0 (.const (keyOfAddr rt pIn.addr) []) (.const (keyOfAddr rt pOut.addr) []) ∧
+      Ix.DynamicLink.GroundedEval env
+        (.const (keyOfAddr rt pIn.addr) []) (.const (keyOfAddr rt pOut.addr) []) hsem.cvIn.type)
+
+/-- Full non-vacuous semantic conclusion for an accepted `Binding` claim under
+`IxCCAiur.IxVM.verify p d0..d7 = 1` (`M2` + `M3` + `B2-1` + `B2-3`). -/
+def BindingSemantic (V : Type w) [SetTheory V]
+    (p : VerifyParams) (d : DigestWords) : Prop :=
+  blake3PureWords p.claim = d ∧
+  ∃ (hdr : ClaimHeader) (pSpec pBind : ParseAddrWords) (rt : WRoleTable)
+    (ctx : FinalEnv .anon) (env : Env .anon) (ev : Evidences .anon),
+    parseClaimHeader p.claim = hdr ∧
+    hdr.ok = true ∧
+    hdr.kind = .binding ∧
+    hdr.validator = 3 ∧
+    parseAddrWords hdr.rest = pSpec ∧
+    pSpec.ok = true ∧
+    pSpec.addr = specDigestWords ∧
+    parseAddrWords pSpec.rest = pBind ∧
+    pBind.ok = true ∧
+    pBind.rest = .nil ∧
+    (ByteListOk p.claim →
+      Ix.Claim.de (byteArrayOfByteList p.claim) =
+        .ok (.binding (addressOfDigestWords specDigestWords) (addressOfDigestWords pBind.addr))) ∧
+    AuthRoleTableIn p pBind.addr rt ∧
+    allRolesBoundB rt = true ∧
+    (∀ r : Role, ∃ b ∈ rt.bound, b.roleIdx = roleIdx r) ∧
+    PrimEqnsBridge.AllEqnsBound rt ∧
+    FinalEnvAgree env ctx ∧
+    (∀ k, finalFind? ctx.trie k = env.find? k) ∧
+    EnvWF env ∧
+    RecCtorsResolved env ∧
+    NatOpGuardInv env ∧
+    EnvModelT V .verified env ∧
+    KernelModelBundle V env ∧
+    Nonempty (Ix.Kernel.Model V env) ∧
+    Ix.Kernel.Consistent env ∧
+    (∀ b ∈ rt.bound, roleIdxIsNeverInstalled b.roleIdx = false → SeedStoredInEnv rt p env b.addr) ∧
+    (checkRoleEquationsStrictFO ctx rt ev = true ∧
+     ctx.hasStr = true ∧
+     checkBindingRoleShapesFO ctx = true ∧
+     PrimEqnsBridge.checkRoleEquationsStrict ctx rt ev = true) ∧
+    (PrimEqnsBridge.BindingRoleShapes env →
+     Ix.Kernel.Binding.PrimEqnEnv env ∧ ∀ pe : PrimEnable, PrimEnableValid pe env) ∧
+    (PrimEqnsBridge.checkBindingRoleShapesMinFinal ctx = true →
+     Ix.Kernel.Binding.PrimEqnEnv env ∧ ∀ pe : PrimEnable, PrimEnableValid pe env)
+
+/-- Semantic conclusion for an accepted `Contains` claim under `IxCCAiur.IxVM.verify p d0..d7 = 1`. -/
+def ContainsSemantic (p : VerifyParams) (d : DigestWords) : Prop :=
+  blake3PureWords p.claim = d ∧
+  ∃ (hdr : ClaimHeader) (pTree pTarget : ParseAddrWords) (leaves : List DigestWords),
+    parseClaimHeader p.claim = hdr ∧
+    hdr.ok = true ∧
+    hdr.kind = .contains ∧
+    hdr.validator = 0 ∧
+    parseAddrWords hdr.rest = pTree ∧
+    pTree.ok = true ∧
+    parseAddrWords pTree.rest = pTarget ∧
+    pTarget.ok = true ∧
+    pTarget.rest = .nil ∧
+    (ByteListOk p.claim →
+      Ix.Claim.de (byteArrayOfByteList p.claim) =
+        .ok (.contains (addressOfDigestWords pTree.addr) (addressOfDigestWords pTarget.addr))) ∧
+    AuthATreeIn p pTree.addr leaves ∧
+    pTarget.addr ∈ leaves
+
+/-- **Headline Theorem 1 (`H2` + `M1`): Self-contained `Check` semantic soundness directly on
+`IxCCAiur.IxVM.verify p d0..d7 = 1`.** -/
+theorem verify_check_selfContained_semantic (V : Type w) [SetTheory V]
+    {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 : Nat}
+    (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 = 1)
+    (hKind : (parseClaimHeader p.claim).kind = .check)
+    (hNoAsm : claimStoreFrontier p.index d0 d1 d2 d3 d4 d5 d6 d7 = none) :
+    CheckSelfContainedSemantic V p ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ := by
+  unfold IxCCAiur.IxVM.verify verifyClaimStore at h
+  cases hrc : p.index.readClaim ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ with
+  | none => rw [hrc] at h; exact nomatch h
+  | some claimBytes =>
+    rw [hrc] at h; dsimp only at h
+    obtain ⟨hcb, hhash⟩ := readClaim_sound hrc
+    have hclaimEq : p.index.claim = p.claim := rfl
+    rw [hclaimEq] at hcb
+    subst hcb
+    set hdr := parseClaimHeader p.claim with hhdr
+    cases hok : hdr.ok with
+    | false => rw [hok] at h; exact nomatch h
+    | true =>
+      rw [hok] at h; dsimp only at h
+      rw [hKind] at h; dsimp only at h
+      have hNoAsmC : checkStoreFrontier p.index hdr.validator hdr.rest = none := by
+        unfold claimStoreFrontier at hNoAsm
+        rw [hrc] at hNoAsm; dsimp only at hNoAsm
+        rw [← hhdr, hok, hKind] at hNoAsm
+        exact hNoAsm
+      unfold verifyCheckStore at h
+      cases hprep : prepareCheckStore p.index hdr.validator hdr.rest with
+      | none => rw [hprep] at h; exact nomatch h
+      | some prep =>
+        rw [hprep] at h
+        cases prep with
+        | compositional rt st _ =>
+          have hsome : checkStoreFrontier p.index hdr.validator hdr.rest = some (rt, st) := by
+            unfold checkStoreFrontier; rw [hprep]
+          rw [hNoAsmC] at hsome; exact nomatch hsome
+        | selfContained rt st seeds ds ev preOk =>
+          dsimp only at h
+          cases hrun : runCertifiedKernelTrie preOk ev ds with
+          | none => rw [hrun] at h; exact nomatch h
+          | some res =>
+            obtain ⟨ctx, env⟩ := res
+            rw [hrun] at h; dsimp only at h
+            cases hseeds : seedsStored rt blake3PureWords st ctx.trie seeds with
+            | false => rw [hseeds] at h; exact nomatch h
+            | true =>
+              unfold prepareCheckStore at hprep
+              cases hval : isCheckValidator hdr.validator with
+              | false => rw [hval] at hprep; exact nomatch hprep
+              | true =>
+                rw [hval] at hprep; dsimp only at hprep
+                set pCtx := parseClaimContext hdr.rest with hpCtx
+                cases hcok : pCtx.ok with
+                | false => rw [hcok] at hprep; exact nomatch hprep
+                | true =>
+                  rw [hcok] at hprep; dsimp only at hprep
+                  set pTarget := parseAddrWords pCtx.rest with hpTarget
+                  cases htok : pTarget.ok with
+                  | false => rw [htok] at hprep; exact nomatch hprep
+                  | true =>
+                    rw [htok] at hprep; dsimp only at hprep
+                    set pAsm := parseOptAddrWords pTarget.rest with hpAsm
+                    cases haok : pAsm.ok with
+                    | false => rw [haok] at hprep; exact nomatch hprep
+                    | true =>
+                      rw [haok] at hprep; dsimp only at hprep
+                      cases htr : checkTrailingRest hdr.validator pAsm.rest with
+                      | false => rw [htr] at hprep; exact nomatch hprep
+                      | true =>
+                        rw [htr] at hprep; dsimp only at hprep
+                        cases hax : axiomsTreeOkStore p.index pCtx.hasAxioms pCtx.axiomsAddr with
+                        | false => rw [hax] at hprep; exact nomatch hprep
+                        | true =>
+                          rw [hax] at hprep; dsimp only at hprep
+                          cases hrt : loadRoleTableStore p.index pCtx.bindingAddr with
+                          | none => rw [hrt] at hprep; exact nomatch hprep
+                          | some rt' =>
+                            rw [hrt] at hprep; dsimp only at hprep
+                            cases hinert : addrIsInertRole rt' pTarget.addr with
+                            | true => rw [hinert] at hprep; exact nomatch hprep
+                            | false =>
+                              rw [hinert] at hprep; dsimp only at hprep
+                              cases hasm : pAsm.hasAddr with
+                              | true =>
+                                rw [hasm] at hprep; try dsimp only at hprep
+                                split at hprep; · exact nomatch hprep
+                                split at hprep; · exact nomatch hprep
+                                split at hprep; · exact nomatch hprep
+                                split at hprep; · exact nomatch hprep
+                                split at hprep; · exact nomatch hprep
+                                split at hprep; · exact nomatch hprep
+                                cases hprep
+                              | false =>
+                                rw [hasm] at hprep; try dsimp only at hprep
+                                split at hprep
+                                · exact nomatch hprep
+                                · split at hprep
+                                  · exact nomatch hprep
+                                  · rename_i hcol
+                                    split at hprep
+                                    · exact nomatch hprep
+                                    · split at hprep
+                                      · exact nomatch hprep
+                                      · cases hprep
+                                        obtain ⟨_, _, hfind, _, _, _, _, hEnv, _⟩ :=
+                                          PrimEqnsBridge.runCertifiedKernelTrie_facts V hrun
+                                        have hB := kernelModelBundle_of_envModelT V hEnv
+                                        obtain ⟨hMod, hCons⟩ := model_and_consistent_of_bundle V hB
+                                        obtain ⟨hAuthC, _⟩ := collectStoreFuel_selfContained_authStrict claimWalkFuel hcol
+                                          (default_loadedEnv_authStrict p.index)
+                                          (default_loadedEnv_visitedStrict p.index)
+                                          (fun _ _ hm => by cases hm with | tail _ hm' => exact nomatch hm')
+                                        have hTargetStored : SeedStoredInEnv rt p env pTarget.addr :=
+                                          seedsStored_sound hAuthC hfind hseeds pTarget.addr (List.Mem.head [])
+                                        refine ⟨hhash, hdr, pCtx, pTarget, pAsm, rt, env,
+                                          hhdr.symm, hok, hKind, hval, hpCtx.symm, hcok,
+                                          hpTarget.symm, htok, hpAsm.symm, haok, hasm, htr,
+                                          ?_, loadRoleTableStore_sound hrt, ?_, hinert,
+                                          hEnv, hB, hMod, hCons, hTargetStored⟩
+                                        · intro hByteOk hVal34
+                                          have hEnd := checkTrailingRest_eq_nil hVal34 htr
+                                          have hDe := wireCheck_refines_claimDe hByteOk hhdr.symm hok hKind hVal34
+                                            hpCtx.symm hcok hpTarget.symm htok hpAsm.symm haok hEnd
+                                          simpa only [hasm, Bool.false_eq_true, ↓reduceIte] using hDe
+                                        · intro hhasAx
+                                          rw [hhasAx] at hax
+                                          exact axiomsTreeOkStore_sound hax
+
+/-- **Headline Theorem 2 (`H2` + `M1`): Self-contained `CheckEnv` semantic soundness directly on
+`IxCCAiur.IxVM.verify p d0..d7 = 1`.** -/
+theorem verify_checkEnv_selfContained_semantic (V : Type w) [SetTheory V]
+    {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 : Nat}
+    (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 = 1)
+    (hKind : (parseClaimHeader p.claim).kind = .checkEnv)
+    (hNoAsm : claimStoreFrontier p.index d0 d1 d2 d3 d4 d5 d6 d7 = none) :
+    CheckEnvSelfContainedSemantic V p ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ := by
+  unfold IxCCAiur.IxVM.verify verifyClaimStore at h
+  cases hrc : p.index.readClaim ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ with
+  | none => rw [hrc] at h; exact nomatch h
+  | some claimBytes =>
+    rw [hrc] at h; dsimp only at h
+    obtain ⟨hcb, hhash⟩ := readClaim_sound hrc
+    have hclaimEq : p.index.claim = p.claim := rfl
+    rw [hclaimEq] at hcb
+    subst hcb
+    set hdr := parseClaimHeader p.claim with hhdr
+    cases hok : hdr.ok with
+    | false => rw [hok] at h; exact nomatch h
+    | true =>
+      rw [hok] at h; dsimp only at h
+      rw [hKind] at h; dsimp only at h
+      have hNoAsmC : checkEnvStoreFrontier p.index hdr.validator hdr.rest = none := by
+        unfold claimStoreFrontier at hNoAsm
+        rw [hrc] at hNoAsm; dsimp only at hNoAsm
+        rw [← hhdr, hok, hKind] at hNoAsm
+        exact hNoAsm
+      unfold verifyCheckEnvStore at h
+      cases hprep : prepareCheckEnvStore p.index hdr.validator hdr.rest with
+      | none => rw [hprep] at h; exact nomatch h
+      | some prep =>
+        rw [hprep] at h
+        cases prep with
+        | compositional rt st _ =>
+          have hsome : checkEnvStoreFrontier p.index hdr.validator hdr.rest = some (rt, st) := by
+            unfold checkEnvStoreFrontier; rw [hprep]
+          rw [hNoAsmC] at hsome; exact nomatch hsome
+        | selfContained rt st seeds ds ev preOk =>
+          dsimp only at h
+          cases hrun : runCertifiedKernelTrie preOk ev ds with
+          | none => rw [hrun] at h; exact nomatch h
+          | some res =>
+            obtain ⟨ctx, env⟩ := res
+            rw [hrun] at h; dsimp only at h
+            cases hseeds : seedsStored rt blake3PureWords st ctx.trie seeds with
+            | false => rw [hseeds] at h; exact nomatch h
+            | true =>
+              unfold prepareCheckEnvStore at hprep
+              cases hval : isCheckValidator hdr.validator with
+              | false => rw [hval] at hprep; exact nomatch hprep
+              | true =>
+                rw [hval] at hprep; dsimp only at hprep
+                set pCtx := parseClaimContext hdr.rest with hpCtx
+                cases hcok : pCtx.ok with
+                | false => rw [hcok] at hprep; exact nomatch hprep
+                | true =>
+                  rw [hcok] at hprep; dsimp only at hprep
+                  set pRoot := parseAddrWords pCtx.rest with hpRoot
+                  cases hrok : pRoot.ok with
+                  | false => rw [hrok] at hprep; exact nomatch hprep
+                  | true =>
+                    rw [hrok] at hprep; dsimp only at hprep
+                    set pAsm := parseOptAddrWords pRoot.rest with hpAsm
+                    cases haok : pAsm.ok with
+                    | false => rw [haok] at hprep; exact nomatch hprep
+                    | true =>
+                      rw [haok] at hprep; dsimp only at hprep
+                      cases htr : checkTrailingRest hdr.validator pAsm.rest with
+                      | false => rw [htr] at hprep; exact nomatch hprep
+                      | true =>
+                        rw [htr] at hprep; dsimp only at hprep
+                        cases hax : axiomsTreeOkStore p.index pCtx.hasAxioms pCtx.axiomsAddr with
+                        | false => rw [hax] at hprep; exact nomatch hprep
+                        | true =>
+                          rw [hax] at hprep; dsimp only at hprep
+                          cases hrt : loadRoleTableStore p.index pCtx.bindingAddr with
+                          | none => rw [hrt] at hprep; exact nomatch hprep
+                          | some rt' =>
+                            rw [hrt] at hprep; dsimp only at hprep
+                            set rootRes := loadAssumptionTreeStore p.index pRoot.addr with hrootRes
+                            cases hrootOk : rootRes.ok with
+                            | false => rw [hrootOk] at hprep; exact nomatch hprep
+                            | true =>
+                              rw [hrootOk] at hprep; dsimp only at hprep
+                              cases hleaves : rootRes.leaves with
+                              | nil => rw [hleaves] at hprep; exact nomatch hprep
+                              | cons hdLeaf tlLeaf =>
+                                rw [hleaves] at hprep; dsimp only at hprep
+                                set ownedList := digestWordsListToList (.cons hdLeaf tlLeaf)
+                                cases hinert : anyAddrIsInertRole rt' ownedList with
+                                | true => rw [hinert] at hprep; exact nomatch hprep
+                                | false =>
+                                  rw [hinert] at hprep; dsimp only at hprep
+                                  cases hasm : pAsm.hasAddr with
+                                  | true =>
+                                    rw [hasm] at hprep; try dsimp only at hprep
+                                    split at hprep; · exact nomatch hprep
+                                    split at hprep; · exact nomatch hprep
+                                    split at hprep; · exact nomatch hprep
+                                    split at hprep; · exact nomatch hprep
+                                    split at hprep; · exact nomatch hprep
+                                    split at hprep; · exact nomatch hprep
+                                    cases hprep
+                                  | false =>
+                                    rw [hasm] at hprep; try dsimp only at hprep
+                                    split at hprep
+                                    · exact nomatch hprep
+                                    · split at hprep
+                                      · exact nomatch hprep
+                                      · rename_i hcol
+                                        split at hprep
+                                        · exact nomatch hprep
+                                        · split at hprep
+                                          · exact nomatch hprep
+                                          · have hprep' := Option.some.inj hprep
+                                            injection hprep' with hrtEq hstEq hseedsEq _ _ _
+                                            rw [hrtEq] at hcol hrt hinert
+                                            rw [hstEq] at hcol
+                                            rw [← hseedsEq] at hseeds
+                                            obtain ⟨_, _, hfind, _, _, _, _, hEnv, _⟩ :=
+                                              PrimEqnsBridge.runCertifiedKernelTrie_facts V hrun
+                                            have hB := kernelModelBundle_of_envModelT V hEnv
+                                            obtain ⟨hMod, hCons⟩ := model_and_consistent_of_bundle V hB
+                                            obtain ⟨hAuthC, _⟩ := collectStoreFuel_selfContained_authStrict claimWalkFuel hcol
+                                              (default_loadedEnv_authStrict p.index)
+                                              (default_loadedEnv_visitedStrict p.index)
+                                              (fun a b hm => absurd hm (not_exit_mem_mkWorkItems false ownedList a b))
+                                            have hAuthTree : AuthATreeIn p pRoot.addr ownedList := by
+                                              have ht := loadAssumptionTreeStore_sound hrootRes.symm hrootOk
+                                              rw [hleaves] at ht
+                                              exact ht
+                                            have hSeedsNe : ownedList ≠ [] := by
+                                              change hdLeaf :: digestWordsListToList tlLeaf ≠ []
+                                              simp
+                                            have hAllStored := seedsStored_sound hAuthC hfind hseeds
+                                            have hAllNonInert := anyAddrIsInertRole_eq_false hinert
+                                            refine ⟨hhash, hdr, pCtx, pRoot, pAsm, rt, ownedList, env,
+                                              hhdr.symm, hok, hKind, hval, hpCtx.symm, hcok,
+                                              hpRoot.symm, hrok, hpAsm.symm, haok, hasm, htr,
+                                              ?_, loadRoleTableStore_sound hrt, ?_, hAuthTree, hSeedsNe,
+                                              hEnv, hB, hMod, hCons,
+                                              fun a ha => ⟨hAllNonInert a ha, hAllStored a ha⟩⟩
+                                            · intro hByteOk hVal34
+                                              have hEnd := checkTrailingRest_eq_nil hVal34 htr
+                                              have hDe := wireCheckEnv_refines_claimDe hByteOk hhdr.symm hok hKind hVal34
+                                                hpCtx.symm hcok hpRoot.symm hrok hpAsm.symm haok hEnd
+                                              simpa only [hasm, Bool.false_eq_true, ↓reduceIte] using hDe
+                                            · intro hhasAx
+                                              rw [hhasAx] at hax
+                                              exact axiomsTreeOkStore_sound hax
+
+/-- **Headline Theorem 3 (`M2` + `A2-F7` + `B2-4`): Self-contained `Eval` semantic soundness
+directly on `IxCCAiur.IxVM.verify p d0..d7 = 1`.** -/
+theorem verify_eval_selfContained_semantic (V : Type w) [SetTheory V]
+    {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 : Nat}
+    (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 = 1)
+    (hKind : (parseClaimHeader p.claim).kind = .eval)
+    (hNoAsm : claimStoreFrontier p.index d0 d1 d2 d3 d4 d5 d6 d7 = none) :
+    EvalSelfContainedSemantic V p ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ := by
+  unfold IxCCAiur.IxVM.verify verifyClaimStore at h
+  cases hrc : p.index.readClaim ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ with
+  | none => rw [hrc] at h; exact nomatch h
+  | some claimBytes =>
+    rw [hrc] at h; dsimp only at h
+    obtain ⟨hcb, hhash⟩ := readClaim_sound hrc
+    have hclaimEq : p.index.claim = p.claim := rfl
+    rw [hclaimEq] at hcb
+    subst hcb
+    set hdr := parseClaimHeader p.claim with hhdr
+    cases hok : hdr.ok with
+    | false => rw [hok] at h; exact nomatch h
+    | true =>
+      rw [hok] at h; dsimp only at h
+      rw [hKind] at h; dsimp only at h
+      have hNoAsmE : evalStoreFrontier p.index hdr.validator hdr.rest = none := by
+        unfold claimStoreFrontier at hNoAsm
+        rw [hrc] at hNoAsm; dsimp only at hNoAsm
+        rw [← hhdr, hok, hKind] at hNoAsm
+        exact hNoAsm
+      unfold verifyEvalStore at h
+      cases hprep : prepareEvalStore p.index hdr.validator hdr.rest with
+      | none => rw [hprep] at h; exact nomatch h
+      | some pe =>
+        rw [hprep] at h; dsimp only at h
+        cases hk0 : pe.kernel with
+        | compositional rt st _ =>
+          have hsome : evalStoreFrontier p.index hdr.validator hdr.rest = some (rt, st) := by
+            unfold evalStoreFrontier; rw [hprep]; dsimp only; rw [hk0]
+          rw [hNoAsmE] at hsome; exact nomatch hsome
+        | selfContained rt st _ ds ev preOk =>
+          rw [hk0] at h; dsimp only at h
+          cases hrun : runCertifiedKernelTrie preOk ev ds with
+          | none => rw [hrun] at h; exact nomatch h
+          | some res =>
+            obtain ⟨ctx, env⟩ := res
+            rw [hrun] at h; dsimp only at h
+            unfold prepareEvalStore at hprep
+            cases hval : Nat.beq hdr.validator 3 with
+            | false => rw [hval] at hprep; exact nomatch hprep
+            | true =>
+              rw [hval] at hprep; dsimp only at hprep
+              have hvalEq : hdr.validator = 3 := Nat.eq_of_beq_eq_true hval
+              set pCtx := parseClaimContext hdr.rest with hpCtx
+              cases hcok : pCtx.ok with
+              | false => rw [hcok] at hprep; exact nomatch hprep
+              | true =>
+                rw [hcok] at hprep; dsimp only at hprep
+                set pIn := parseAddrWords pCtx.rest with hpIn
+                cases hiok : pIn.ok with
+                | false => rw [hiok] at hprep; exact nomatch hprep
+                | true =>
+                  rw [hiok] at hprep; dsimp only at hprep
+                  set pOut := parseAddrWords pIn.rest with hpOut
+                  cases hook : pOut.ok with
+                  | false => rw [hook] at hprep; exact nomatch hprep
+                  | true =>
+                    rw [hook] at hprep; dsimp only at hprep
+                    set pAsm := parseOptAddrWords pOut.rest with hpAsm
+                    cases haok : pAsm.ok with
+                    | false => rw [haok] at hprep; exact nomatch hprep
+                    | true =>
+                      rw [haok] at hprep; dsimp only at hprep
+                      cases hprest : pAsm.rest with
+                      | cons _ _ => rw [hprest] at hprep; exact nomatch hprep
+                      | nil =>
+                        rw [hprest] at hprep; dsimp only at hprep
+                        cases hax : axiomsTreeOkStore p.index pCtx.hasAxioms pCtx.axiomsAddr with
+                        | false => rw [hax] at hprep; exact nomatch hprep
+                        | true =>
+                          rw [hax] at hprep; dsimp only at hprep
+                          cases hrt : loadRoleTableStore p.index pCtx.bindingAddr with
+                          | none => rw [hrt] at hprep; exact nomatch hprep
+                          | some rt' =>
+                            rw [hrt] at hprep; dsimp only at hprep
+                            cases hasm : pAsm.hasAddr with
+                            | true =>
+                              rw [hasm] at hprep; try dsimp only at hprep
+                              split at hprep; · exact nomatch hprep
+                              split at hprep; · exact nomatch hprep
+                              split at hprep; · exact nomatch hprep
+                              split at hprep; · exact nomatch hprep
+                              split at hprep; · exact nomatch hprep
+                              split at hprep; · exact nomatch hprep
+                              cases hprep
+                              dsimp only at hk0
+                              cases hk0
+                            | false =>
+                              rw [hasm] at hprep; try dsimp only at hprep
+                              split at hprep
+                              · exact nomatch hprep
+                              · split at hprep
+                                · exact nomatch hprep
+                                · rename_i hcol
+                                  split at hprep
+                                  · exact nomatch hprep
+                                  · split at hprep
+                                    · exact nomatch hprep
+                                    · cases hprep
+                                      dsimp only at hk0 h
+                                      cases hk0
+                                      obtain ⟨hfa, hfindEq, hrc, hprim, hEnv, hTT⟩ :=
+                                        EvalSound.runCertifiedKernelTrie_full V hrun
+                                      have hB := kernelModelBundle_of_envModelT V hEnv
+                                      obtain ⟨hMod, hCons⟩ := model_and_consistent_of_bundle V hB
+                                      have hThmClosed : ∀ cv v, env.find? (keyOfAddr rt pIn.addr) = some (.thmInfo cv v) →
+                                          v.hasFvar = false ∧ v.looseBVarsBounded 0 = true :=
+                                        fun cv v hf => let ht := hTT (keyOfAddr rt pIn.addr) cv v hf; ⟨ht.1, ht.2.1⟩
+                                      obtain ⟨hsem⟩ := EvalSound.checkEvalEnvPair_sound_semantic
+                                        hEnv hfa hfindEq hrc hprim hThmClosed h
+                                      obtain ⟨hdef, hmodEq⟩ := hsem.defEq_and_model hEnv
+                                      obtain ⟨_, hEnt⟩ := collectStoreFuel_selfContained_authStrict claimWalkFuel hcol
+                                        (default_loadedEnv_authStrict p.index)
+                                        (default_loadedEnv_visitedStrict p.index)
+                                        (fun _ _ hm => by
+                                          cases hm with
+                                          | tail _ hm1 =>
+                                            cases hm1 with
+                                            | tail _ hm2 => exact nomatch hm2)
+                                      have hAuthIn : AuthConstStrictIn p pIn.addr :=
+                                        authConstStore_to_verifyParams (hEnt pIn.addr false (List.Mem.head _))
+                                      have hAuthOut : AuthConstStrictIn p pOut.addr :=
+                                        authConstStore_to_verifyParams (hEnt pOut.addr false (List.Mem.tail _ (List.Mem.head _)))
+                                      refine ⟨hhash, hdr, pCtx, pIn, pOut, pAsm, rt, env, hsem,
+                                        hhdr.symm, hok, hKind, hvalEq, hpCtx.symm, hcok,
+                                        hpIn.symm, hiok, hpOut.symm, hook, hpAsm.symm, haok, hasm, hprest,
+                                        ?_, loadRoleTableStore_sound hrt, ?_, hAuthIn, hAuthOut,
+                                        hEnv, hB, hMod, hCons, hTT, hdef, hmodEq,
+                                        fun hlps => hsem.groundedEval_of_mono_uncond hTT hlps⟩
+                                      · intro hByteOk
+                                        have hDe := wireEval_refines_claimDe hByteOk hhdr.symm hok hKind hvalEq
+                                          hpCtx.symm hcok hpIn.symm hiok hpOut.symm hook hpAsm.symm haok hprest
+                                        simpa only [hasm, Bool.false_eq_true, ↓reduceIte] using hDe
+                                      · intro hhasAx
+                                        rw [hhasAx] at hax
+                                        exact axiomsTreeOkStore_sound hax
+
+/-- **Headline Theorem 4 (`M2` + `M3` + `B2-1` + `B2-3`): `Binding` semantic soundness directly
+on `IxCCAiur.IxVM.verify p d0..d7 = 1`.** -/
+theorem verify_binding_semantic (V : Type w) [SetTheory V]
+    {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 : Nat}
+    (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 = 1)
+    (hKind : (parseClaimHeader p.claim).kind = .binding) :
+    BindingSemantic V p ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ := by
+  unfold IxCCAiur.IxVM.verify verifyClaimStore at h
+  cases hrc : p.index.readClaim ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ with
+  | none => rw [hrc] at h; exact nomatch h
+  | some claimBytes =>
+    rw [hrc] at h; dsimp only at h
+    obtain ⟨hcb, hhash⟩ := readClaim_sound hrc
+    have hclaimEq : p.index.claim = p.claim := rfl
+    rw [hclaimEq] at hcb
+    subst hcb
+    set hdr := parseClaimHeader p.claim with hhdr
+    cases hok : hdr.ok with
+    | false => rw [hok] at h; exact nomatch h
+    | true =>
+      rw [hok] at h; dsimp only at h
+      rw [hKind] at h; dsimp only at h
+      obtain ⟨hvalEq, pSpec, pBind, rt, st, _, ev, _, ctx, env,
+        hpSpec, hSpecOk, hSpecAddr, hpBind, hBindOk, hBindRest, hrt, hallB,
+        hallR, hallE, hcol, _, _, _, hfa, hfind, hwf, _, hrcEnv, hnop, hEnv, _,
+        hchk, hseeds, hPrimPred, hPrimExec⟩ :=
+        PrimEqnsBridge.verifyBindingStore_semantic_bridge V h
+      have hB := kernelModelBundle_of_envModelT V hEnv
+      obtain ⟨hMod, hCons⟩ := model_and_consistent_of_bundle V hB
+      obtain ⟨hAuthC, _⟩ := collectStoreFuel_selfContained_authStrict claimWalkFuel hcol
+        (default_loadedEnv_authStrict p.index)
+        (default_loadedEnv_visitedStrict p.index)
+        (fun a b hm => by
+          rcases mem_listAppendWorkItem.mp hm with h1 | h2
+          · exact absurd h1 (not_exit_mem_mkWorkItems false _ a b)
+          · exact absurd h2 (not_exit_mem_mkWorkItems false _ a b))
+      have hAllSeeds := seedsStored_sound hAuthC hfind hseeds
+      refine ⟨hhash, hdr, pSpec, pBind, rt, ctx, env, ev,
+        hhdr.symm, hok, hKind, hvalEq, hpSpec, hSpecOk, hSpecAddr,
+        hpBind, hBindOk, hBindRest, ?_, loadRoleTableStore_sound hrt, hallB,
+        hallR, hallE, hfa, hfind, hwf, hrcEnv, hnop, hEnv, hB, hMod, hCons,
+        fun b hb hni => hAllSeeds b.addr (mem_nonInertBindingAddrs hb hni),
+        hchk, hPrimPred, hPrimExec⟩
+      intro hByteOk
+      have hSpecEq : digestWordsEq pSpec.addr specDigestWords = true := by
+        rw [hSpecAddr]; exact digestWordsEq_refl specDigestWords
+      exact wireBinding_refines_claimDe hByteOk hhdr.symm hok hKind hvalEq
+        hpSpec hSpecOk hSpecEq hpBind hBindOk hBindRest
+
+/-- Downstream composition (`M3` / `B2-3`): any verified typing environment `envT` extending a
+`PrimEqnEnv`-certified Binding environment `envB` (`EnvExt envB envT`) inherits
+`Ix.Kernel.PrimEnableValid pe envT` for every `PrimEnable` configuration `pe`. -/
+theorem verify_binding_primEnableValid_weaken {envB envT : Env .anon}
+    (hpe : Ix.Kernel.Binding.PrimEqnEnv envB)
+    (hext : EnvExt envB envT) (pe : PrimEnable) :
+    PrimEnableValid pe envT :=
+  PrimEqnsBridge.primEnableValid_of_primEqnEnv_weaken hpe hext pe
+
+/-- **Headline Theorem 5: `Contains` semantic soundness directly on
+`IxCCAiur.IxVM.verify p d0..d7 = 1`.** -/
+theorem verify_contains_semantic
+    {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 : Nat}
+    (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 = 1)
+    (hKind : (parseClaimHeader p.claim).kind = .contains) :
+    ContainsSemantic p ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ := by
+  unfold IxCCAiur.IxVM.verify verifyClaimStore at h
+  cases hrc : p.index.readClaim ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ with
+  | none => rw [hrc] at h; exact nomatch h
+  | some claimBytes =>
+    rw [hrc] at h; dsimp only at h
+    obtain ⟨hcb, hhash⟩ := readClaim_sound hrc
+    have hclaimEq : p.index.claim = p.claim := rfl
+    rw [hclaimEq] at hcb
+    subst hcb
+    set hdr := parseClaimHeader p.claim with hhdr
+    cases hok : hdr.ok with
+    | false => rw [hok] at h; exact nomatch h
+    | true =>
+      rw [hok] at h; dsimp only at h
+      rw [hKind] at h; dsimp only at h
+      unfold verifyContainsStore at h
+      cases hval : Nat.beq hdr.validator 0 with
+      | false => rw [hval] at h; exact nomatch h
+      | true =>
+        rw [hval] at h; dsimp only at h
+        have hvalEq : hdr.validator = 0 := Nat.eq_of_beq_eq_true hval
+        set pTree := parseAddrWords hdr.rest with hpTree
+        cases htok : pTree.ok with
+        | false => rw [htok] at h; exact nomatch h
+        | true =>
+          rw [htok] at h; dsimp only at h
+          set pTarget := parseAddrWords pTree.rest with hpTarget
+          cases htgok : pTarget.ok with
+          | false => rw [htgok] at h; exact nomatch h
+          | true =>
+            rw [htgok] at h; dsimp only at h
+            cases hrest : pTarget.rest with
+            | cons _ _ => rw [hrest] at h; exact nomatch h
+            | nil =>
+              rw [hrest] at h; dsimp only at h
+              set tRes := loadAssumptionTreeStore p.index pTree.addr with htRes
+              cases htrok : tRes.ok with
+              | false => rw [htrok] at h; exact nomatch h
+              | true =>
+                rw [htrok] at h; dsimp only at h
+                cases hmem : digestWordsInList pTarget.addr tRes.leaves with
+                | false => rw [hmem] at h; exact nomatch h
+                | true =>
+                  refine ⟨hhash, hdr, pTree, pTarget, digestWordsListToList tRes.leaves,
+                    hhdr.symm, hok, hKind, hvalEq, hpTree.symm, htok,
+                    hpTarget.symm, htgok, hrest, ?_,
+                    loadAssumptionTreeStore_sound htRes.symm htrok,
+                    digestWordsInList_mem hmem⟩
+                  intro hByteOk
+                  exact wireContains_refines_claimDe hByteOk hhdr.symm hok hKind hvalEq
+                    hpTree.symm htok hpTarget.symm htgok hrest
+
+/-! ## Section 5: Unified Dispatch & Anti-Vacuity Certification -/
+
+/-- Unified non-vacuous semantic conclusion across all four self-contained kernel-checked
+claim variants (`Check`, `CheckEnv`, `Eval`, `Binding`) directly about `IxCCAiur.IxVM.verify`.
+Drop-in non-vacuous replacement for `Soundness.verify_selfContained_kernel_sound`'s existential
+`∃ env, KernelModelBundle V env`. -/
+inductive VerifySelfContainedSemantic (V : Type w) [SetTheory V]
+    (p : VerifyParams) (d : DigestWords) : Prop where
+  | check : CheckSelfContainedSemantic V p d → VerifySelfContainedSemantic V p d
+  | checkEnv : CheckEnvSelfContainedSemantic V p d → VerifySelfContainedSemantic V p d
+  | eval : EvalSelfContainedSemantic V p d → VerifySelfContainedSemantic V p d
+  | binding : BindingSemantic V p d → VerifySelfContainedSemantic V p d
+
+/-- **Unified Non-Vacuous Headline Theorem (`H2` + `M1` + `M2` + `M3`):**
+whenever `IxCCAiur.IxVM.verify p d0..d7 = 1` on a self-contained kernel-checked claim
+(`Eval`, `Check`, `CheckEnv`, or `Binding`) with `claimStoreFrontier = none`, the full
+claim-tied semantic conclusion `VerifySelfContainedSemantic V p ⟨d0..d7⟩` holds in every
+set theory `V`. -/
+theorem verify_selfContained_semantic (V : Type w) [SetTheory V]
+    {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 : Nat}
+    (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 = 1)
+    (hKind :
+      let hdr := parseClaimHeader p.claim
+      hdr.kind = .eval ∨ hdr.kind = .check ∨ hdr.kind = .checkEnv ∨ hdr.kind = .binding)
+    (hNoAsm : claimStoreFrontier p.index d0 d1 d2 d3 d4 d5 d6 d7 = none) :
+    VerifySelfContainedSemantic V p ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ := by
+  rcases hKind with hk | hk | hk | hk
+  · exact .eval (verify_eval_selfContained_semantic V h hk hNoAsm)
+  · exact .check (verify_check_selfContained_semantic V h hk hNoAsm)
+  · exact .checkEnv (verify_checkEnv_selfContained_semantic V h hk hNoAsm)
+  · exact .binding (verify_binding_semantic V h hk)
+
+/-- **Formal Anti-Vacuity Certification (`A2-F1`):**
+every case of `VerifySelfContainedSemantic V p d` yields a certified environment `env` that is
+strictly non-empty (`env.consts ≠ []`), proving `Env.empty` can never witness any accepted
+self-contained `Check`, `CheckEnv`, `Eval`, or `Binding` claim. -/
+theorem verifySelfContainedSemantic_nonempty_env (V : Type w) [SetTheory V]
+    {p : VerifyParams} {d : DigestWords}
+    (h : VerifySelfContainedSemantic V p d) :
+    ∃ env : Env .anon,
+      env.consts ≠ [] ∧
+      EnvModelT V .verified env ∧
+      KernelModelBundle V env ∧
+      Nonempty (Ix.Kernel.Model V env) ∧
+      Ix.Kernel.Consistent env := by
+  cases h with
+  | check hc =>
+    obtain ⟨_, _, _, _, _, _, env, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hEnv, hB, hM, hC, hSeed⟩ := hc
+    exact ⟨env, seedStoredInEnv_env_nonempty hSeed, hEnv, hB, hM, hC⟩
+  | checkEnv hce =>
+    obtain ⟨_, _, _, _, _, _, seeds, env, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hNe, hEnv, hB, hM, hC, hAll⟩ := hce
+    cases seeds with
+    | nil => exact absurd rfl hNe
+    | cons s0 _ =>
+      exact ⟨env, seedStoredInEnv_env_nonempty (hAll s0 (List.Mem.head _)).2, hEnv, hB, hM, hC⟩
+  | eval he =>
+    obtain ⟨_, _, _, _, _, _, _, env, hsem, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hEnv, hB, hM, hC, _, _, _, _⟩ := he
+    have hne : env.consts ≠ [] := by
+      intro hemp
+      cases env with
+      | mk consts =>
+        dsimp only at hemp
+        subst hemp
+        exact nomatch hsem.findOut
+    exact ⟨env, hne, hEnv, hB, hM, hC⟩
+  | binding hb =>
+    obtain ⟨_, _, _, _, rt, _, env, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hallR, _, _, _, _, _, _, hEnv, hB, hM, hC, hSeeds, _, _, _⟩ := hb
+    obtain ⟨bNat, hbNat, hidxNat⟩ := hallR .nat
+    have hni : roleIdxIsNeverInstalled bNat.roleIdx = false := by
+      rw [hidxNat]; decide
+    exact ⟨env, seedStoredInEnv_env_nonempty (hSeeds bNat hbNat hni), hEnv, hB, hM, hC⟩
+
+/-! ## Section 6: Axiom Audit Fences -/
+
+/-- info: 'IxCCAiur.IxVM.VerifySemantics.verify_check_selfContained_semantic' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verify_check_selfContained_semantic
+
+/-- info: 'IxCCAiur.IxVM.VerifySemantics.verify_checkEnv_selfContained_semantic' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verify_checkEnv_selfContained_semantic
+
+/-- info: 'IxCCAiur.IxVM.VerifySemantics.verify_eval_selfContained_semantic' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verify_eval_selfContained_semantic
+
+/-- info: 'IxCCAiur.IxVM.VerifySemantics.verify_binding_semantic' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verify_binding_semantic
+
+/-- info: 'IxCCAiur.IxVM.VerifySemantics.verify_contains_semantic' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verify_contains_semantic
+
+/-- info: 'IxCCAiur.IxVM.VerifySemantics.verify_selfContained_semantic' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verify_selfContained_semantic
+
+/-- info: 'IxCCAiur.IxVM.VerifySemantics.verifySelfContainedSemantic_nonempty_env' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verifySelfContainedSemantic_nonempty_env
+
+end IxCCAiur.IxVM.VerifySemantics

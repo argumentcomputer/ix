@@ -881,7 +881,7 @@ theorem verifyFriTensorWith_refines_verifyWithTensor
   rw [verifyFriTensorWith_eq_certifri_parts hvals] at hv
   dsimp only at hv
   simp only [Bool.and_eq_true] at hv
-  obtain ⟨⟨⟨⟨⟨⟨_htCapV, hpowV⟩, hindSzV⟩, hindLtV⟩, hInV⟩, hResV⟩, hComV⟩ := hv
+  obtain ⟨⟨⟨⟨⟨hpowV, hindSzV⟩, hindLtV⟩, hInV⟩, hResV⟩, hComV⟩ := hv
   have hResAll := Array.all_eq_true.mp hResV
   unfold Fri.verifyWithTensor
   dsimp only
@@ -896,8 +896,7 @@ theorem verifyFriTensorWith_refines_verifyWithTensor
     unfold Fri.checkQueryTensor
     dsimp only at hqV ⊢
     rw [hqW, Bool.true_and]
-    simp only [Bool.and_eq_true] at hqV ⊢
-    exact ⟨⟨hqV.1.1.2, hqV.1.2⟩, hqV.2⟩
+    exact hqV
   · rw [Array.map_ofFn] at hComV ⊢
     exact hComV
 

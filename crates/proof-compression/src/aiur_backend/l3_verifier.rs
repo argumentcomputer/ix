@@ -30,11 +30,13 @@
 use super::{
   AiurCurve, compress_gl::WrapPolicy, pairing::final_program, plonk::native,
 };
-use crate::kzg::{
-  Curve, CurveScalar, KzgCurve,
-  curve::{Bls12381 as Bls12381Curve, Bn254 as Bn254Curve},
-  setup::SetupClass,
-  srs::{filecoin::filecoin_anchors, ignition::ignition_parameters},
+use crate::{
+  kzg::{
+    Curve, CurveScalar, KzgCurve,
+    curve::{Bls12381 as Bls12381Curve, Bn254 as Bn254Curve},
+    srs::filecoin::filecoin_anchors,
+  },
+  pipeline::{SetupClass, ignition_parameters},
 };
 use multi_stark::{p3_field::PrimeField64, types::Val};
 use serde::{Deserialize, Serialize};
@@ -441,7 +443,7 @@ pub fn ceremony_anchors(
 ) -> Result<Vec<u8>, String> {
   match (setup, curve) {
     (SetupClass::Ignition, Curve::Bn254) => {
-      let params = ignition_parameters();
+      let params = ignition_parameters().map_err(|e| e.to_string())?;
       Ok(Bn254Curve::encode_plonk_anchors(
         &params.g1[0],
         &params.g2,
@@ -530,18 +532,18 @@ impl L3VerifierPins {
     )?;
     if !allow_development {
       let expected_root_vk = parse_hex_32(
-        crate::statement::RELEASE_ROOT_VK_BLAKE3,
+        crate::pipeline::statement::RELEASE_ROOT_VK_BLAKE3,
         "compiled-in RELEASE_ROOT_VK_BLAKE3",
       )?;
       if self.root_vk_blake3 != expected_root_vk {
         return Err(format!(
           "L3 root_vk_blake3 {} differs from this release's compiled-in aggregation key {}; pass --dev-srs only for custom/dev bundles",
           encode_hex(&self.root_vk_blake3),
-          crate::statement::RELEASE_ROOT_VK_BLAKE3,
+          crate::pipeline::statement::RELEASE_ROOT_VK_BLAKE3,
         ));
       }
       if self.root_statement_prefix
-        != crate::statement::RELEASE_STATEMENT_PREFIX
+        != crate::pipeline::statement::RELEASE_STATEMENT_PREFIX
       {
         return Err(
           "L3 root_statement_prefix differs from this release's compiled-in aggregation prefix; pass --dev-srs only for custom/dev bundles"
@@ -902,7 +904,7 @@ mod tests {
     }
   }
 
-  /// The statement prefix of the release-0.5 aggregation backend.
+  /// Release-0.5 `STATEMENT_PREFIX` from `pipeline/verifying_keys.rs`.
   const RELEASE_05_PREFIX: [u64; 10] = [
     1, 0, 2736370005, 1983549104, 896032380, 1564468090, 1137178757,
     4223943773, 1723211272, 3024343524,
@@ -1114,7 +1116,7 @@ mod tests {
   fn pins_and_bundle_enforce_trust_policy_and_ceremony_anchors() {
     let dev_srs = Srs::<Bn254Curve>::unsafe_dev_setup(16, b"l3-pins-policy");
     let dev_fixture = fx::NativeL3Fixture::<Bn254Curve>::new(&dev_srs);
-    let ignition_params = ignition_parameters();
+    let ignition_params = ignition_parameters().unwrap();
     let ignition_anchors =
       ceremony_anchors(SetupClass::Ignition, Curve::Bn254).unwrap();
     assert_eq!(ignition_anchors.len(), Bn254Curve::PLONK_ANCHOR_BYTES);
@@ -1132,7 +1134,7 @@ mod tests {
     let vk_sha256: [u8; 32] = Sha256::digest(&vk).into();
 
     let release_root_vk = parse_hex_32(
-      crate::statement::RELEASE_ROOT_VK_BLAKE3,
+      crate::pipeline::statement::RELEASE_ROOT_VK_BLAKE3,
       "compiled-in RELEASE_ROOT_VK_BLAKE3",
     )
     .unwrap();
@@ -1140,7 +1142,8 @@ mod tests {
       curve: Curve::Bn254,
       setup: SetupClass::Ignition,
       root_vk_blake3: release_root_vk,
-      root_statement_prefix: crate::statement::RELEASE_STATEMENT_PREFIX,
+      root_statement_prefix:
+        crate::pipeline::statement::RELEASE_STATEMENT_PREFIX,
       wrap_policy: sample_wrap_policy(0x22),
       terminal_vk_sha256: vk_sha256,
       terminal_vk: vk.clone(),
@@ -1371,9 +1374,11 @@ mod tests {
     setup_class: SetupClass,
   ) {
     let fixture = fx::NativeL3Fixture::<C>::new(srs);
-    let root_vk =
-      parse_hex_32(crate::statement::RELEASE_ROOT_VK_BLAKE3, "root_vk")
-        .unwrap();
+    let root_vk = parse_hex_32(
+      crate::pipeline::statement::RELEASE_ROOT_VK_BLAKE3,
+      "root_vk",
+    )
+    .unwrap();
     let rogue_root_vk =
       parse_hex_32(fx::ROGUE_ROOT_KEY_HEX, "rogue_root_vk").unwrap();
     let wrap_policy = WrapPolicy {
@@ -1391,7 +1396,8 @@ mod tests {
       curve: C::CURVE,
       setup: setup_class,
       root_vk_blake3: root_vk,
-      root_statement_prefix: crate::statement::RELEASE_STATEMENT_PREFIX,
+      root_statement_prefix:
+        crate::pipeline::statement::RELEASE_STATEMENT_PREFIX,
       wrap_policy: wrap_policy.clone(),
       terminal_vk_sha256: fixture.vk_sha256,
       terminal_vk: fixture.vk_bytes.clone(),
@@ -1577,9 +1583,11 @@ mod tests {
     use ark_ec::{CurveGroup, PrimeGroup};
 
     let fixture = fx::NativeL3Fixture::<C>::new(srs);
-    let root_vk =
-      parse_hex_32(crate::statement::RELEASE_ROOT_VK_BLAKE3, "root_vk")
-        .unwrap();
+    let root_vk = parse_hex_32(
+      crate::pipeline::statement::RELEASE_ROOT_VK_BLAKE3,
+      "root_vk",
+    )
+    .unwrap();
     let wrap_policy = WrapPolicy {
       artifact_blake3: encode_hex(&[0x11; 32]),
       key_blake3: fx::WRAP_KEY_HEX.to_owned(),
@@ -1590,7 +1598,8 @@ mod tests {
       curve: C::CURVE,
       setup: setup_class,
       root_vk_blake3: root_vk,
-      root_statement_prefix: crate::statement::RELEASE_STATEMENT_PREFIX,
+      root_statement_prefix:
+        crate::pipeline::statement::RELEASE_STATEMENT_PREFIX,
       wrap_policy,
       terminal_vk_sha256: fixture.vk_sha256,
       terminal_vk: fixture.vk_bytes.clone(),
@@ -1715,7 +1724,10 @@ mod tests {
   #[test]
   fn l3_verifier_deep_tamper_controls_both_curves_and_bundle_schema() {
     let bn_srs = Srs::<Bn254Curve>::unsafe_dev_setup(16, b"l3-deep-bn254");
-    check_l3_deep_tamper_controls::<Bn254Curve>(&bn_srs, SetupClass::Development);
+    check_l3_deep_tamper_controls::<Bn254Curve>(
+      &bn_srs,
+      SetupClass::Development,
+    );
 
     let fixture_dir =
       Path::new(env!("CARGO_MANIFEST_DIR")).join(FILECOIN_PREFIX_2P8_FIXTURE);
@@ -1725,15 +1737,20 @@ mod tests {
       16,
     )
     .unwrap();
-    check_l3_deep_tamper_controls::<Bls12381Curve>(&bls_srs, SetupClass::Filecoin);
+    check_l3_deep_tamper_controls::<Bls12381Curve>(
+      &bls_srs,
+      SetupClass::Filecoin,
+    );
 
     // Cross-curve `IXNPPR01` proof (BN254 proof stuffed inside BLS12-381 `IXL3`
     // envelope) and BLS12-381 torsion point `(0, 2)` rejected fail-closed.
     let bn_fx = fx::NativeL3Fixture::<Bn254Curve>::new(&bn_srs);
     let bls_fx = fx::NativeL3Fixture::<Bls12381Curve>::new(&bls_srs);
-    let root_vk =
-      parse_hex_32(crate::statement::RELEASE_ROOT_VK_BLAKE3, "root_vk")
-        .unwrap();
+    let root_vk = parse_hex_32(
+      crate::pipeline::statement::RELEASE_ROOT_VK_BLAKE3,
+      "root_vk",
+    )
+    .unwrap();
     let wrap_policy = WrapPolicy {
       artifact_blake3: encode_hex(&[0x11; 32]),
       key_blake3: fx::WRAP_KEY_HEX.to_owned(),
@@ -1744,7 +1761,8 @@ mod tests {
       curve: Curve::Bls12381,
       setup: SetupClass::Filecoin,
       root_vk_blake3: root_vk,
-      root_statement_prefix: crate::statement::RELEASE_STATEMENT_PREFIX,
+      root_statement_prefix:
+        crate::pipeline::statement::RELEASE_STATEMENT_PREFIX,
       wrap_policy,
       terminal_vk_sha256: bls_fx.vk_sha256,
       terminal_vk: bls_fx.vk_bytes.clone(),
@@ -1769,7 +1787,8 @@ mod tests {
     let bls_args = derive_l3_public_inputs_for::<Bls12381Curve>(&bn_stmt);
     let bls_raw = bls_fx.prove([bls_args[0].0, bls_args[1].0], [0x66u8; 32]);
     let mut bls_proof =
-      native::NativeProof::<Bls12381Curve>::from_native_bytes(&bls_raw).unwrap();
+      native::NativeProof::<Bls12381Curve>::from_native_bytes(&bls_raw)
+        .unwrap();
     let torsion = ark_bls12_381::G1Affine::new_unchecked(
       ark_bls12_381::Fq::from(0u64),
       ark_bls12_381::Fq::from(2u64),
@@ -1802,7 +1821,10 @@ mod tests {
     // Both terminal_vk_hex and terminal_vk_path set.
     let mut both_vk = base_bundle.clone();
     both_vk.terminal_vk_path = Some(PathBuf::from("vk.bin"));
-    check_bundle_rejected(&serde_json::to_vec(&both_vk).unwrap(), "both VK fields");
+    check_bundle_rejected(
+      &serde_json::to_vec(&both_vk).unwrap(),
+      "both VK fields",
+    );
 
     // Neither terminal_vk_hex nor terminal_vk_path set.
     let mut neither_vk = base_bundle.clone();

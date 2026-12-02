@@ -193,9 +193,8 @@ fn put_bin_str(s: &str, ctx: &str, buf: &mut Vec<u8>) -> Result<(), String> {
 
 fn get_bin_str(ctx: &str, buf: &mut &[u8]) -> Result<String, String> {
   let len_u64 = get_u64(buf)?;
-  let len = usize::try_from(len_u64).map_err(|e| {
-    format!("circuit_meta: {ctx} string length overflow: {e}")
-  })?;
+  let len = usize::try_from(len_u64)
+    .map_err(|e| format!("circuit_meta: {ctx} string length overflow: {e}"))?;
   if len > buf.len() {
     return Err(format!(
       "circuit_meta: {ctx} string length {len} exceeds remaining {} bytes",
@@ -496,7 +495,9 @@ fn put_budget(b: &CircuitBudget, buf: &mut Vec<u8>) {
 fn get_budget(buf: &mut &[u8]) -> Result<CircuitBudget, String> {
   let mask = get_u8(buf)?;
   if mask >= 32 {
-    return Err(format!("circuit_meta: reserved bits set in budget mask {mask}"));
+    return Err(format!(
+      "circuit_meta: reserved bits set in budget mask {mask}"
+    ));
   }
   let max_chips = if (mask & 1) != 0 { Some(get_u64(buf)?) } else { None };
   let max_columns = if (mask & 2) != 0 { Some(get_u64(buf)?) } else { None };
@@ -574,12 +575,8 @@ impl CircuitMeta {
   where
     F: Fn(&Address) -> bool,
   {
-    let by_address: Vec<(Address, CircuitFnSchedule)> = self
-      .by_address
-      .iter()
-      .filter(|(addr, _)| keep(addr))
-      .cloned()
-      .collect();
+    let by_address: Vec<(Address, CircuitFnSchedule)> =
+      self.by_address.iter().filter(|(addr, _)| keep(addr)).cloned().collect();
     let guesses: Vec<CircuitGuessMeta> = self
       .guesses
       .iter()
@@ -906,9 +903,8 @@ impl CircuitMeta {
       ));
     }
     let payload_len_u64 = get_u64(buf)?;
-    let payload_len = usize::try_from(payload_len_u64).map_err(|e| {
-      format!("circuit_meta: section length overflow: {e}")
-    })?;
+    let payload_len = usize::try_from(payload_len_u64)
+      .map_err(|e| format!("circuit_meta: section length overflow: {e}"))?;
     if payload_len > buf.len() {
       return Err(format!(
         "circuit_meta: section length {payload_len} exceeds remaining {} bytes",
@@ -1032,7 +1028,8 @@ mod tests {
       0x1A, // rangeCheck=pairTable(2) | filterJp(8) | demandLink(16)
       0x40, // inlineMaxNodes = 64
       0x04, 0x6D, // aiurConfig: maxDegree=4, bits=0x6D
-      0x15, 0x10, 0x40, 0x80, 0x48, // budget: chips=16, calls=64, totalCols=200
+      0x15, 0x10, 0x40, 0x80,
+      0x48, // budget: chips=16, calls=64, totalCols=200
     ]);
     // byAddress (2 entries)
     out.push(0x02);
@@ -1072,7 +1069,10 @@ mod tests {
     cm.put_section(&mut buf).unwrap();
     let expected = expected_golden_section_bytes();
     assert_eq!(expected.len(), 239);
-    assert_eq!(buf, expected, "§7 wire bytes must match cross-language golden vector");
+    assert_eq!(
+      buf, expected,
+      "§7 wire bytes must match cross-language golden vector"
+    );
     let mut slice: &[u8] = &buf;
     let decoded = CircuitMeta::get_opt_section(&mut slice).unwrap().unwrap();
     assert!(slice.is_empty());
@@ -1201,10 +1201,8 @@ mod tests {
     assert_eq!(&meta_bytes[1..33], &plain_bytes[1..33]);
 
     // Env::put_file produces byte-identical output to Env::put
-    let tmp = std::env::temp_dir().join(format!(
-      "ixon_circuit_meta_test_{}.ixe",
-      std::process::id()
-    ));
+    let tmp = std::env::temp_dir()
+      .join(format!("ixon_circuit_meta_test_{}.ixe", std::process::id()));
     let written = env_meta.put_file(&tmp).unwrap();
     let file_bytes = std::fs::read(&tmp).unwrap();
     let _ = std::fs::remove_file(&tmp);

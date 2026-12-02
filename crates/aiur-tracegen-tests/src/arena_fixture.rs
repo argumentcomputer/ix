@@ -1,7 +1,9 @@
 // Minimal program and trace artifact reading one value (`ixvm.io.read`) and
 // a pair (`ixvm.io.read2`) from device advice arenas.
 use aiur::{
-  bytecode::{CheckedProgram, Entry, Function, Instruction, Program, Type, VERSION},
+  bytecode::{
+    CheckedProgram, Entry, Function, Instruction, Program, Type, VERSION,
+  },
   trace::{
     Action, Chip, ChipDepth, ColumnWrite, FunctionPlan, Polynomial,
     PopulationStep, TraceArtifact,

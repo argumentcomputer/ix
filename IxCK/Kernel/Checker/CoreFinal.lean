@@ -280,7 +280,7 @@ def strLitDefEqStepLFinal (ctx : FinalEnv md) (st : String) (b' : Expr md) :
     | some eStr' => some ⟨eStr', b'⟩
     | none =>
       match matchStringOfListFO b' with
-      | some x => some ⟨strLitToConstructorListFO st.toList, x⟩
+      | some x => some ⟨strLitToConstructorListNatFO st, x⟩
       | none => none
   else none
 
@@ -292,7 +292,7 @@ def strLitDefEqStepRFinal (ctx : FinalEnv md) (a' : Expr md) (st : String) :
     | some eStr' => some ⟨a', eStr'⟩
     | none =>
       match matchStringOfListFO a' with
-      | some x => some ⟨x, strLitToConstructorListFO st.toList⟩
+      | some x => some ⟨x, strLitToConstructorListNatFO st⟩
       | none => none
   else none
 
@@ -1336,18 +1336,23 @@ def inferIOFinal : Nat → FinalEnv md → Nat → Expr md → SilentM md (Expr 
             if pwEqFO mb.pw pwI then .ok (.forallE ty (abstract1FO bt depth 0) mb)
             else .error ()
           | none =>
-            match inferIOFinal fuel ctx (depth + 1) bt with
-            | .error _ => .error ()
-            | .ok btt =>
-              match whnfFinal fuel ctx (depth + 1) btt with
+            match typeSortPWFinal ctx bt with
+            | some pw =>
+              if pwEqFO pw mb.pw then .ok (.forallE ty (abstract1FO bt depth 0) mb)
+              else .error ()
+            | none =>
+              match inferIOFinal fuel ctx (depth + 1) bt with
               | .error _ => .error ()
-              | .ok wb =>
-                match exprAsSort? wb with
-                | none => .error ()
-                | some vb =>
-                  if pwEqFO (Level.zeronessOf vb) mb.pw then
-                    .ok (.forallE ty (abstract1FO bt depth 0) mb)
-                  else .error ()
+              | .ok btt =>
+                match whnfFinal fuel ctx (depth + 1) btt with
+                | .error _ => .error ()
+                | .ok wb =>
+                  match exprAsSort? wb with
+                  | none => .error ()
+                  | some vb =>
+                    if pwEqFO (Level.zeronessOf vb) mb.pw then
+                      .ok (.forallE ty (abstract1FO bt depth 0) mb)
+                    else .error ()
     | .app f a =>
       let k := clampDepthFO depth e
       if Nat.blt k depth then
@@ -1951,18 +1956,24 @@ def inferIOLamTeleFinal : Nat → FinalEnv md → Nat → Nat → Expr md → Li
             (instantiateListClosedFO p.body fvsRev' 0) with
         | .error _ => .error ()
         | .ok bt =>
-          match inferIOFinal fuel ctx (curDepth + 1) bt with
-          | .error _ => .error ()
-          | .ok btt =>
-            match whnfFinal fuel ctx (curDepth + 1) btt with
+          match typeSortPWFinal ctx bt with
+          | some pw =>
+            if pwEqFO pw p.bmeta.pw then
+              .ok (.forallE p.ty (abstractRangeFO bt baseDepth (k + 1) 0) p.bmeta)
+            else .error ()
+          | none =>
+            match inferIOFinal fuel ctx (curDepth + 1) bt with
             | .error _ => .error ()
-            | .ok wb =>
-              match exprAsSort? wb with
-              | none => .error ()
-              | some vb =>
-                if pwEqFO (Level.zeronessOf vb) p.bmeta.pw then
-                  .ok (.forallE p.ty (abstractRangeFO bt baseDepth (k + 1) 0) p.bmeta)
-                else .error ()
+            | .ok btt =>
+              match whnfFinal fuel ctx (curDepth + 1) btt with
+              | .error _ => .error ()
+              | .ok wb =>
+                match exprAsSort? wb with
+                | none => .error ()
+                | some vb =>
+                  if pwEqFO (Level.zeronessOf vb) p.bmeta.pw then
+                    .ok (.forallE p.ty (abstractRangeFO bt baseDepth (k + 1) 0) p.bmeta)
+                  else .error ()
 
 /-- Telescope-batched definitional equality for consecutive `∀` or `λ` binders
 (one bulk `instantiateListClosedFO` per domain and body). -/
@@ -2108,18 +2119,23 @@ def inferFinal : Nat → FinalEnv md → Nat → Expr md → SilentM md (Expr md
                   if pwEqFO mb.pw pwI then .ok (.forallE ty (abstract1FO bt depth 0) mb)
                   else .error ()
                 | none =>
-                  match inferIOFinal fuel ctx (depth + 1) bt with
-                  | .error _ => .error ()
-                  | .ok btt =>
-                    match whnfFinal fuel ctx (depth + 1) btt with
+                  match typeSortPWFinal ctx bt with
+                  | some pw =>
+                    if pwEqFO pw mb.pw then .ok (.forallE ty (abstract1FO bt depth 0) mb)
+                    else .error ()
+                  | none =>
+                    match inferIOFinal fuel ctx (depth + 1) bt with
                     | .error _ => .error ()
-                    | .ok wb =>
-                      match exprAsSort? wb with
-                      | none => .error ()
-                      | some vb =>
-                        if pwEqFO (Level.zeronessOf vb) mb.pw then
-                          .ok (.forallE ty (abstract1FO bt depth 0) mb)
-                        else .error ()
+                    | .ok btt =>
+                      match whnfFinal fuel ctx (depth + 1) btt with
+                      | .error _ => .error ()
+                      | .ok wb =>
+                        match exprAsSort? wb with
+                        | none => .error ()
+                        | some vb =>
+                          if pwEqFO (Level.zeronessOf vb) mb.pw then
+                            .ok (.forallE ty (abstract1FO bt depth 0) mb)
+                          else .error ()
     | .app f a =>
       let k := clampDepthFO depth e
       if Nat.blt k depth then
@@ -2264,18 +2280,24 @@ def inferLamTeleFinal : Nat → FinalEnv md → Nat → Nat → Expr md → List
                   (instantiateListClosedFO p.body fvsRev' 0) with
               | .error _ => .error ()
               | .ok bt =>
-                match inferIOFinal fuel ctx (curDepth + 1) bt with
-                | .error _ => .error ()
-                | .ok btt =>
-                  match whnfFinal fuel ctx (curDepth + 1) btt with
+                match typeSortPWFinal ctx bt with
+                | some pw =>
+                  if pwEqFO pw p.bmeta.pw then
+                    .ok (.forallE p.ty (abstractRangeFO bt baseDepth (k + 1) 0) p.bmeta)
+                  else .error ()
+                | none =>
+                  match inferIOFinal fuel ctx (curDepth + 1) bt with
                   | .error _ => .error ()
-                  | .ok wb =>
-                    match exprAsSort? wb with
-                    | none => .error ()
-                    | some vb =>
-                      if pwEqFO (Level.zeronessOf vb) p.bmeta.pw then
-                        .ok (.forallE p.ty (abstractRangeFO bt baseDepth (k + 1) 0) p.bmeta)
-                      else .error ()
+                  | .ok btt =>
+                    match whnfFinal fuel ctx (curDepth + 1) btt with
+                    | .error _ => .error ()
+                    | .ok wb =>
+                      match exprAsSort? wb with
+                      | none => .error ()
+                      | some vb =>
+                        if pwEqFO (Level.zeronessOf vb) p.bmeta.pw then
+                          .ok (.forallE p.ty (abstractRangeFO bt baseDepth (k + 1) 0) p.bmeta)
+                        else .error ()
 
 end
 
@@ -2421,34 +2443,39 @@ def annotateFinal : Nat → FinalEnv md → Bool → Nat → Expr md → SilentM
                     | .ok bde =>
                       match bde with
                       | true =>
-                        annotateFinal fuel ctx preAnnotated depth (instantiate1FO b v 0)
+                        annotateFinal fuel ctx preAnnotated depth (instantiate1FO b v' 0)
                       | false => .error ()
     | .proj sn i pe =>
-      let k := clampDepthFO depth e
-      if Nat.blt k depth then
-        match annotateFinal fuel ctx preAnnotated k e with
-        | .ok out => if fvarBoundDeepLeFO k out then .ok out else .error ()
-        | .error _ => .error ()
+      let me := exprMetaFO e
+      if preAnnotated && !me.hasLet && Nat.beq me.bvarBound 0 &&
+          Nat.ble me.fvarBound depth then
+        .ok e
       else
-        match annotateFinal fuel ctx preAnnotated depth pe with
-        | .error _ => .error ()
-        | .ok pe' =>
-          match inferIOFinal fuel ctx depth pe' with
+        let k := clampDepthWithFO depth me.fvarBound e
+        if Nat.blt k depth then
+          match annotateFinal fuel ctx preAnnotated k e with
+          | .ok out => if fvarBoundDeepLeFO k out then .ok out else .error ()
           | .error _ => .error ()
-          | .ok tpe =>
-            match whnfFinal fuel ctx depth tpe with
+        else
+          match annotateFinal fuel ctx preAnnotated depth pe with
+          | .error _ => .error ()
+          | .ok pe' =>
+            match inferIOFinal fuel ctx depth pe' with
             | .error _ => .error ()
-            | .ok te =>
-              let sp := collectAppSpineAcc te []
-              match exprAsConst? sp.fn with
-              | none => .error ()
-              | some hd =>
-                match finalFindProj? ctx.trie hd.name i with
-                | some entry =>
-                  if keyEqFO hd.name sn && Nat.beq sp.args.length entry.numParams then
-                    .ok (.proj hd.name i pe')
-                  else .error ()
+            | .ok tpe =>
+              match whnfFinal fuel ctx depth tpe with
+              | .error _ => .error ()
+              | .ok te =>
+                let sp := collectAppSpineAcc te []
+                match exprAsConst? sp.fn with
                 | none => .error ()
+                | some hd =>
+                  match finalFindProj? ctx.trie hd.name i with
+                  | some entry =>
+                    if keyEqFO hd.name sn && Nat.beq sp.args.length entry.numParams then
+                      .ok (.proj hd.name i pe')
+                    else .error ()
+                  | none => .error ()
 
 /-- `.pass` wrapper: ensure `e` head-normalizes to a sort. -/
 def ensureSortFinal (fuel : Nat) (ctx : FinalEnv md) (depth : Nat)

@@ -1126,8 +1126,8 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
               if let Some(profile) = profile.as_deref_mut() {
                 profile.operation("branch");
               }
-              let slice = &tests_arena
-                [*tests_off as usize..*tests_off as usize + *tests_len as usize];
+              let slice = &tests_arena[*tests_off as usize
+                ..*tests_off as usize + *tests_len as usize];
               if slice.iter().all(|&(reg, value)| regs[reg as usize] == value) {
                 cursor = step.next;
               } else {
@@ -1140,12 +1140,11 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
                 profile.operation("guard");
               }
               if regs[*reg as usize] != *value {
-                let message = match &program.execution_functions[cur_fn].code
-                  [step.pc]
-                {
-                  Instruction::Guard { message, .. } => message.as_str(),
-                  _ => "guard failed",
-                };
+                let message =
+                  match &program.execution_functions[cur_fn].code[step.pc] {
+                    Instruction::Guard { message, .. } => message.as_str(),
+                    _ => "guard failed",
+                  };
                 return Err(site_error(program, cur_fn, step.pc, message));
               }
               cursor = step.next;
@@ -1155,15 +1154,15 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
               if let Some(profile) = profile.as_deref_mut() {
                 profile.operation("guard");
               }
-              let slice = &tests_arena
-                [*tests_off as usize..*tests_off as usize + *tests_len as usize];
-              if !slice.iter().all(|&(reg, value)| regs[reg as usize] == value) {
-                let message = match &program.execution_functions[cur_fn].code
-                  [step.pc]
-                {
-                  Instruction::Guard { message, .. } => message.as_str(),
-                  _ => "guard failed",
-                };
+              let slice = &tests_arena[*tests_off as usize
+                ..*tests_off as usize + *tests_len as usize];
+              if !slice.iter().all(|&(reg, value)| regs[reg as usize] == value)
+              {
+                let message =
+                  match &program.execution_functions[cur_fn].code[step.pc] {
+                    Instruction::Guard { message, .. } => message.as_str(),
+                    _ => "guard failed",
+                  };
                 return Err(site_error(program, cur_fn, step.pc, message));
               }
               cursor = step.next;
@@ -1176,14 +1175,13 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
               let lhs = regs[*left as usize];
               let rhs = regs[*right as usize];
               if lhs != rhs {
-                let message = match &program.execution_functions[cur_fn].code
-                  [step.pc]
-                {
-                  Instruction::AssertEq { message, .. } => {
-                    message.as_deref().unwrap_or("equality assertion failed")
-                  },
-                  _ => "equality assertion failed",
-                };
+                let message =
+                  match &program.execution_functions[cur_fn].code[step.pc] {
+                    Instruction::AssertEq { message, .. } => {
+                      message.as_deref().unwrap_or("equality assertion failed")
+                    },
+                    _ => "equality assertion failed",
+                  };
                 return Err(site_error(
                   program,
                   cur_fn,
@@ -1209,14 +1207,13 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
                 .enumerate()
                 .find(|&(_, (&l, &r))| regs[l as usize] != regs[r as usize])
               {
-                let message = match &program.execution_functions[cur_fn].code
-                  [step.pc]
-                {
-                  Instruction::AssertEq { message, .. } => {
-                    message.as_deref().unwrap_or("equality assertion failed")
-                  },
-                  _ => "equality assertion failed",
-                };
+                let message =
+                  match &program.execution_functions[cur_fn].code[step.pc] {
+                    Instruction::AssertEq { message, .. } => {
+                      message.as_deref().unwrap_or("equality assertion failed")
+                    },
+                    _ => "equality assertion failed",
+                  };
                 return Err(site_error(
                   program,
                   cur_fn,
@@ -1854,11 +1851,9 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
             },
             Load { pointer, dest, .. } => {
               let address = usize::try_from(
-                field
-                  .try_to_u64(self.reg_stack[reg_base + *pointer])
-                  .map_err(|error| {
-                    self.error(format!("ROM address overflow: {error}"))
-                  })?,
+                field.try_to_u64(self.reg_stack[reg_base + *pointer]).map_err(
+                  |error| self.error(format!("ROM address overflow: {error}")),
+                )?,
               )
               .ok()
               .ok_or_else(|| self.error("ROM address overflow"))?;

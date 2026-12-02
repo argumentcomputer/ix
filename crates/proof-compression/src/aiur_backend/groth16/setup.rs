@@ -618,12 +618,13 @@ pub fn load_aztec_ignition_phase1_prefix(
 }
 
 /// Load an Aztec Ignition Phase-1 prefix and additionally pin its `(G1, τG1, G2,
-/// τG2)` anchors against the pinned Aztec Ignition parameters.
+/// τG2)` anchors against the release's bundled Aztec Ignition parameters.
 pub fn load_release_aztec_ignition_phase1_prefix(
   path: &Path,
   domain_size: usize,
 ) -> Result<IgnitionPhase1Prefix, String> {
-  let release = crate::kzg::srs::ignition::ignition_parameters();
+  let release = crate::pipeline::groth16::release_ignition_parameters()
+    .map_err(|e| format!("failed to load release Ignition parameters: {e}"))?;
   let prefix =
     load_aztec_ignition_phase1_prefix(path, domain_size, release.public_setup)?;
   if prefix.tau_g1[0] != release.g1[0]
@@ -632,7 +633,7 @@ pub fn load_release_aztec_ignition_phase1_prefix(
     || prefix.tau_g2 != release.tau_g2
   {
     return Err(
-      "Phase-1 SRS anchors do not match the pinned Aztec Ignition ceremony"
+      "Phase-1 SRS anchors do not match the bundled Aztec Ignition release ceremony"
         .into(),
     );
   }
@@ -841,7 +842,7 @@ impl Phase1Powers {
     let pows2 = powers_of(r2, n);
     let g1_comb = KzgBn254::cpu_msm(&self.tau_g1[..n], &pows2);
     let g2_comb = G2Projective::msm(&self.tau_g2[..n], &pows2)
-      .map_err(|e| format!("G2 MSM error in Phase-1 validation: {e}"))?;
+      .map_err(|err| format!("G2 MSM error in Phase-1 validation ({err})"))?;
     if !Bn254::multi_pairing(
       [g1, (-g1_comb).into_affine()],
       [g2_comb.into_affine(), g2],
@@ -935,9 +936,8 @@ fn ifft_g1(
   let log_n = n.ilog2();
   let mut a: Vec<G1Projective> = (0..n)
     .map(|i| {
-      let rev =
-        u32::try_from(i).expect("domain index fits in u32").reverse_bits()
-          >> (32 - log_n);
+      let rev = u32::try_from(i).expect("domain fits u32").reverse_bits()
+        >> (32 - log_n);
       G1Projective::from(monomial[rev as usize])
     })
     .collect();
@@ -979,9 +979,8 @@ fn ifft_g2(
   let log_n = n.ilog2();
   let mut a: Vec<G2Projective> = (0..n)
     .map(|i| {
-      let rev =
-        u32::try_from(i).expect("domain index fits in u32").reverse_bits()
-          >> (32 - log_n);
+      let rev = u32::try_from(i).expect("domain fits u32").reverse_bits()
+        >> (32 - log_n);
       G2Projective::from(monomial[rev as usize])
     })
     .collect();

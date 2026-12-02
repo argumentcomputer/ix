@@ -222,7 +222,7 @@ def registry : List Entry := [
     return 0),
 
   .runner "compression-release" (.ci .bindingProof) (do
-    Tests.CompressionCli.runBlsRelease
+    Tests.CompressionCli.runRelease
     return 0),
 
   -- `ix prove-binding`, shard proofs that assume the binding, and their

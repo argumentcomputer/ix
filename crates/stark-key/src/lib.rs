@@ -195,10 +195,7 @@ impl CircuitWireStats {
       out.push(format!("lookups={} > {u16_max}", self.lookups));
     }
     if self.max_lookup_args > u16_max {
-      out.push(format!(
-        "max_lookup_args={} > {u16_max}",
-        self.max_lookup_args
-      ));
+      out.push(format!("max_lookup_args={} > {u16_max}", self.max_lookup_args));
     }
     if self.max_col_index > u16_max {
       out.push(format!("col_index={} > {u16_max}", self.max_col_index));
@@ -241,8 +238,8 @@ pub fn circuit_wire_stats(
               .max(usize::try_from(col.index).unwrap_or(usize::MAX));
           },
           Node::Public(i) => {
-            max_public_index = max_public_index
-              .max(usize::try_from(*i).unwrap_or(usize::MAX));
+            max_public_index =
+              max_public_index.max(usize::try_from(*i).unwrap_or(usize::MAX));
           },
           Node::Add(a, b) | Node::Sub(a, b) | Node::Mul(a, b) => {
             max_node_id = max_node_id.max(a.0).max(b.0);
@@ -337,7 +334,8 @@ pub fn check_wire_limits(
     );
   }
   if total > shown {
-    let _ = write!(msg, "\n  ... and {} more overflowing circuit(s)", total - shown);
+    let _ =
+      write!(msg, "\n  ... and {} more overflowing circuit(s)", total - shown);
   }
   Err(msg)
 }
@@ -394,7 +392,11 @@ fn push_node_id(
   field: &str,
 ) -> Result<(), String> {
   let id_u16 = u16::try_from(id.0).map_err(|_err| {
-    format!("{context}: {field} NodeId={} exceeds u16::MAX ({})", id.0, u16::MAX)
+    format!(
+      "{context}: {field} NodeId={} exceeds u16::MAX ({})",
+      id.0,
+      u16::MAX
+    )
   })?;
   buf.extend_from_slice(&id_u16.to_le_bytes());
   Ok(())
@@ -548,14 +550,49 @@ pub fn try_to_bytes_named(
   }
   check_wire_limits(system, circuit_names)?;
   let mut buf = Vec::new();
-  push_u16(&mut buf, usize::from(PROTOCOL_VERSION), "vk header", "protocol_version")?;
-  push_u16(&mut buf, usize::from(EXTENSION_DEGREE), "vk header", "extension_degree")?;
-  push_u16(&mut buf, usize::from(FRI_BATCHING_TENSOR), "vk header", "fri_batching")?;
+  push_u16(
+    &mut buf,
+    usize::from(PROTOCOL_VERSION),
+    "vk header",
+    "protocol_version",
+  )?;
+  push_u16(
+    &mut buf,
+    usize::from(EXTENSION_DEGREE),
+    "vk header",
+    "extension_degree",
+  )?;
+  push_u16(
+    &mut buf,
+    usize::from(FRI_BATCHING_TENSOR),
+    "vk header",
+    "fri_batching",
+  )?;
   buf.extend_from_slice(&system.vk_digest);
-  push_u16(&mut buf, commitment_parameters.log_blowup, "vk header", "log_blowup")?;
-  push_u16(&mut buf, commitment_parameters.cap_height, "vk header", "cap_height")?;
-  push_u16(&mut buf, fri_parameters.log_final_poly_len, "vk header", "log_final_poly_len")?;
-  push_u16(&mut buf, fri_parameters.max_log_arity, "vk header", "max_log_arity")?;
+  push_u16(
+    &mut buf,
+    commitment_parameters.log_blowup,
+    "vk header",
+    "log_blowup",
+  )?;
+  push_u16(
+    &mut buf,
+    commitment_parameters.cap_height,
+    "vk header",
+    "cap_height",
+  )?;
+  push_u16(
+    &mut buf,
+    fri_parameters.log_final_poly_len,
+    "vk header",
+    "log_final_poly_len",
+  )?;
+  push_u16(
+    &mut buf,
+    fri_parameters.max_log_arity,
+    "vk header",
+    "max_log_arity",
+  )?;
   push_u16(&mut buf, fri_parameters.num_queries, "vk header", "num_queries")?;
   push_u16(
     &mut buf,
@@ -578,7 +615,12 @@ pub fn try_to_bytes_named(
     None => buf.push(0),
     Some(c) => {
       buf.push(1);
-      push_u16(&mut buf, c.roots().len(), "vk trailer", "preprocessed_cap_roots")?;
+      push_u16(
+        &mut buf,
+        c.roots().len(),
+        "vk trailer",
+        "preprocessed_cap_roots",
+      )?;
       for digest in c.roots() {
         buf.extend_from_slice(digest);
       }
@@ -986,17 +1028,31 @@ pub type Decoded = (System<AiurConfig>, CommitmentParameters, FriParameters);
 /// every byte is consumed and that the parameters meet the security floor
 /// ([`security::check`]).
 pub fn from_bytes(bytes: &[u8]) -> Result<Decoded, String> {
-  decode(bytes, true)
+  decode(bytes, Some(security::ShapeLimits::BINARY))
+}
+
+/// Deserialize a `System<AiurConfig>` from [`to_bytes`] output, enforcing the
+/// Protocol v6 128-bit security floor under an explicit FRI shape limit
+/// ([`security::check_with_shape`]), such as compact 8-ary normalized roots
+/// (`max_log_arity <= 3`, `log_final_poly_len <= 8`, `cap_height == 0`).
+pub fn from_bytes_with_shape(
+  bytes: &[u8],
+  shape: security::ShapeLimits,
+) -> Result<Decoded, String> {
+  decode(bytes, Some(shape))
 }
 
 /// [`from_bytes`] without the security floor, for tests whose toy keys keep
 /// recursive circuits small. A verifier must never trust a key decoded this way.
 #[doc(hidden)]
 pub fn from_bytes_below_floor(bytes: &[u8]) -> Result<Decoded, String> {
-  decode(bytes, false)
+  decode(bytes, None)
 }
 
-fn decode(bytes: &[u8], floor: bool) -> Result<Decoded, String> {
+fn decode(
+  bytes: &[u8],
+  floor: Option<security::ShapeLimits>,
+) -> Result<Decoded, String> {
   let mut r = Seg { buf: bytes, pos: 0 };
   let protocol_version = r.u16()?;
   if protocol_version != PROTOCOL_VERSION {
@@ -1029,8 +1085,8 @@ fn decode(bytes: &[u8], floor: bool) -> Result<Decoded, String> {
     commit_proof_of_work_bits: r.u16()? as usize,
     query_proof_of_work_bits: r.u16()? as usize,
   };
-  if floor {
-    security::check(&commitment_parameters, &fri_parameters)?;
+  if let Some(shape) = floor {
+    security::check_with_shape(&commitment_parameters, &fri_parameters, shape)?;
   } else {
     // The waiver lifts the security floor only. Proof-of-work counts above
     // the cap would abort the verifier's grinding check (`sample_bits`), and

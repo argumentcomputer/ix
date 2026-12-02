@@ -903,12 +903,10 @@ fn dyadic_split_eliminates_padding_waste_without_splitting_small_circuits() {
   let two_way = dyadic_split((1 << 20) + 51_424, 500, 3).unwrap();
   assert_eq!(two_way, vec![1 << 20, 51_424]);
   // Large 3-way split: 2^20 + 2^18 + 10_000 (~63% of 2^21) -> [2^20, 2^18, 10_000].
-  let three_way =
-    dyadic_split((1 << 20) + (1 << 18) + 10_000, 500, 3).unwrap();
+  let three_way = dyadic_split((1 << 20) + (1 << 18) + 10_000, 500, 3).unwrap();
   assert_eq!(three_way, vec![1 << 20, 1 << 18, 10_000]);
   // Lookahead 3-way split: 2^20 + 2^19 + 10_000 (~75.5% of 2^21) -> [2^20, 2^19, 10_000].
-  let lookahead =
-    dyadic_split((1 << 20) + (1 << 19) + 10_000, 500, 3).unwrap();
+  let lookahead = dyadic_split((1 << 20) + (1 << 19) + 10_000, 500, 3).unwrap();
   assert_eq!(lookahead, vec![1 << 20, 1 << 19, 10_000]);
   // High fill (87.5% of 2^21) stays a single slice.
   let high_fill = (1 << 20) + (1 << 19) + (1 << 18);
@@ -966,10 +964,9 @@ fn wide_same_height_circuits_stay_grouped_within_one_mib_leaf_cap() {
   let limit = fixed_cost + ab_cost.max(c_cost);
   let packed = backend.packed_layout(&rows, &[], limit, None).unwrap();
   assert_eq!(packed.shards.len(), 2);
-  let paired = packed
-    .shards
-    .iter()
-    .any(|s| s.circuits[a].height == (1 << 12) && s.circuits[b].height == (1 << 12));
+  let paired = packed.shards.iter().any(|s| {
+    s.circuits[a].height == (1 << 12) && s.circuits[b].height == (1 << 12)
+  });
   assert!(
     paired,
     "wide same-height circuits summing 6,000 cols should stay in one shard under the 1 MiB cap"
@@ -1019,17 +1016,17 @@ fn dyadic_packed_layout_reduces_padded_cells_and_preserves_single_shard() {
     .map(|&ci| cost(ci, rows[ci].next_power_of_two()))
     .max()
     .unwrap();
-  let multi_limit =
-    fixed_cost + (unsplit_dynamic / 2).max(max_single_unsplit);
+  let multi_limit = fixed_cost + (unsplit_dynamic / 2).max(max_single_unsplit);
   let packed = backend.packed_layout(&rows, &[], multi_limit, None).unwrap();
   backend.validate_layout(&rows, &packed).unwrap();
-  assert_eq!(packed, backend.packed_layout(&rows, &[], multi_limit, None).unwrap());
+  assert_eq!(
+    packed,
+    backend.packed_layout(&rows, &[], multi_limit, None).unwrap()
+  );
   let dyadic_dynamic: u128 = packed
     .shards
     .iter()
-    .flat_map(|s| {
-      dynamic.iter().map(|&ci| cost(ci, s.circuits[ci].height))
-    })
+    .flat_map(|s| dynamic.iter().map(|&ci| cost(ci, s.circuits[ci].height)))
     .sum();
   // Dyadic slicing must eliminate >35% of the unsplit padded committed cells.
   assert!(
@@ -1045,11 +1042,8 @@ fn dyadic_packed_layout_reduces_padded_cells_and_preserves_single_shard() {
   // Tiny non-power-of-two circuits stay unsplit even in multi-shard layouts.
   rows[dynamic[0]] = 5;
   let mixed = backend.packed_layout(&rows, &[], multi_limit, None).unwrap();
-  let tiny_slices = mixed
-    .shards
-    .iter()
-    .filter(|s| s.circuits[dynamic[0]].rows > 0)
-    .count();
+  let tiny_slices =
+    mixed.shards.iter().filter(|s| s.circuits[dynamic[0]].rows > 0).count();
   assert_eq!(tiny_slices, 1, "tiny circuit should not be dyadically split");
 }
 
@@ -1073,12 +1067,8 @@ fn height_grouped_packing_keeps_short_shards_from_inheriting_tall_heights() {
   let wide = *dynamic.last().unwrap();
   let tall_h = 1usize << 18;
   let short_h = 1usize << 12;
-  let mut rows: Vec<usize> = backend
-    .system
-    .circuits
-    .iter()
-    .map(|c| c.preprocessed_height)
-    .collect();
+  let mut rows: Vec<usize> =
+    backend.system.circuits.iter().map(|c| c.preprocessed_height).collect();
   rows[narrow] = tall_h;
   rows[mid] = tall_h;
   rows[wide] = short_h;
@@ -1095,11 +1085,7 @@ fn height_grouped_packing_keeps_short_shards_from_inheriting_tall_heights() {
   let packed = backend.packed_layout(&rows, &[], limit, None).unwrap();
   assert_eq!(packed.shards.len(), 2);
   let shard_max_dyn = |shard: &ShardLayout| -> usize {
-    dynamic
-      .iter()
-      .map(|&ci| shard.circuits[ci].height)
-      .max()
-      .unwrap_or(0)
+    dynamic.iter().map(|&ci| shard.circuits[ci].height).max().unwrap_or(0)
   };
   let mut max_heights: Vec<usize> =
     packed.shards.iter().map(shard_max_dyn).collect();
@@ -1129,11 +1115,8 @@ fn non_uniform_dyadic_slices_prove_and_verify_including_rom_memseg() {
     } else if n >= 3 {
       // Split into two unequal dyadic heights (e.g. `4 + 1` or `2 + 1` or
       // `n/2 + (n - n/2)` with a strict power-of-two height asymmetry).
-      let first_len = if n.is_power_of_two() {
-        (n / 2).max(2)
-      } else {
-        1usize << n.ilog2()
-      };
+      let first_len =
+        if n.is_power_of_two() { (n / 2).max(2) } else { 1usize << n.ilog2() };
       let first_len = if first_len == n { n - 1 } else { first_len };
       let second_len = n - first_len;
       shard0[ci] = CircuitSlice {
@@ -1172,7 +1155,86 @@ fn non_uniform_dyadic_slices_prove_and_verify_including_rom_memseg() {
       Retention::Regenerate,
     )
     .unwrap();
-  backend
-    .verify_batch("Grouped::run", &[3], &record.output, &proof)
-    .unwrap();
+  backend.verify_batch("Grouped::run", &[3], &record.output, &proof).unwrap();
+}
+
+#[test]
+fn dyadic_threshold_sweep_saves_shards_without_opening_bloat() {
+  let (program, artifact) = grouped();
+  let plan = TracePlan::new(&program, artifact).unwrap();
+  let backend = host_lookups(&plan);
+  let width_of = |ci: usize| -> u128 {
+    let c = &backend.system.circuits[ci];
+    (c.main_width + c.stage_2_width + 3 * c.quotient_degree()) as u128
+  };
+  let mut dynamic: Vec<usize> = (0..backend.system.circuits.len())
+    .filter(|&ci| backend.system.circuits[ci].preprocessed_height == 0)
+    .collect();
+  assert!(dynamic.len() >= 2);
+  dynamic.sort_by_key(|&ci| width_of(ci));
+  let (c0, c1) = (dynamic[0], *dynamic.last().unwrap());
+  let (w0, w1) = (width_of(c0), width_of(c1));
+
+  // Build `c0` with `2^19 + 4_096` rows and `c1` with two full power-of-two
+  // chunks `2 * h1`, sizing `h1` so `cost_h1 in [5, 10) * cost0_unsplit`.
+  // Then for both `room_tight` and `room_slack`, `saved0 / room` is guaranteed
+  // in `(4.47%, 8.95%)`, strictly inside `(room / 25 = 4%, room / 10 = 10%)`.
+  let p0 = 1usize << 19;
+  let tail0 = 4_096usize;
+  let rows0 = p0 + tail0;
+  let cost0_unsplit = (p0 * 2) as u128 * w0;
+  let cost0_part0 = p0 as u128 * w0;
+  let saved0 = (p0 - tail0) as u128 * w0;
+  let mut h1 = 1usize;
+  while (h1 as u128) * w1 < 5 * cost0_unsplit {
+    h1 <<= 1;
+  }
+  let cost_h1 = h1 as u128 * w1;
+  let room_tight = cost_h1 + cost0_part0;
+  let room_slack = cost_h1 + cost0_unsplit;
+  assert!(saved0 > 2_000_000);
+  assert!(saved0 > room_tight / 25 && saved0 < room_tight / 10);
+  assert!(saved0 > room_slack / 25 && saved0 < room_slack / 10);
+  assert!(room_slack < 2 * cost_h1);
+
+  let mut rows: Vec<usize> =
+    backend.system.circuits.iter().map(|c| c.preprocessed_height).collect();
+  rows[c0] = rows0;
+  rows[c1] = 2 * h1;
+  let fixed_cost: u128 = rows
+    .iter()
+    .enumerate()
+    .filter(|&(ci, _)| backend.system.circuits[ci].preprocessed_height != 0)
+    .map(|(ci, &n)| n as u128 * width_of(ci))
+    .sum();
+
+  // Case 1 (shard-saving): unsplit `c0` cannot fit beside `h1` in either shard
+  // (needs 3 shards), whereas splitting `c0` at `room / 25` packs `c0`'s two
+  // pieces into the 2 shards holding `c1` (2 shards total).
+  let tight =
+    backend.packed_layout(&rows, &[], fixed_cost + room_tight, None).unwrap();
+  backend.validate_layout(&rows, &tight).unwrap();
+  assert_eq!(
+    tight.shards.len(),
+    2,
+    "finer threshold should save a full shard (3 -> 2)"
+  );
+  let c0_tight_slices =
+    tight.shards.iter().filter(|s| s.circuits[c0].rows > 0).count();
+  assert_eq!(c0_tight_slices, 2);
+
+  // Case 2 (zero-bloat rejection): widen `room` just enough for unsplit `c0`
+  // to fit beside `h1` in shard 0 (`2` shards either way, while `saved0` is
+  // still strictly in `(room / 25, room / 10)`). Splitting `c0` saves 0 shards
+  // and adds 1 opening, so `layout_score` must keep `c0` unsplit (1 slice).
+  let slack =
+    backend.packed_layout(&rows, &[], fixed_cost + room_slack, None).unwrap();
+  backend.validate_layout(&rows, &slack).unwrap();
+  assert_eq!(slack.shards.len(), 2);
+  let c0_slack_slices =
+    slack.shards.iter().filter(|s| s.circuits[c0].rows > 0).count();
+  assert_eq!(
+    c0_slack_slices, 1,
+    "threshold sweep must reject splits that save zero shards"
+  );
 }

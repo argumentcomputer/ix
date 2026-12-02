@@ -2,6 +2,7 @@ import Ix.FormalProver
 import Ix.FormalCompiler.Identity
 import IxVM.Package
 import MultiStark.Package
+import MultiStark.FixedIxvmKey
 
 /-!
 The certified Aiur compiler linked into `ix`. On a cache miss a command
@@ -37,6 +38,25 @@ reaches, programs and function groups included. -/
 def identity : String :=
   compiler_identity% [Ix.FormalCompiler.compile] []
 
-initialize FormalProver.compilerRef.set (some { identity, digest, compile })
+/-- Identity digest of a fixed-`IxVM`-VK aggregation program specialized to `vkBytes`. -/
+def fixedIxvmDigest (vkBytes : ByteArray) : Except String String :=
+  MultiStark.FixedIxvmKey.aggregateDigestWithIxvmKey vkBytes
+
+/-- Compile a fixed-`IxVM`-VK aggregation package specialized to `vkBytes`. -/
+def compileFixedIxvm (vkBytes : ByteArray) : IO ByteArray :=
+  MultiStark.FixedIxvmKey.compileAggregateWithIxvmKeyPackage vkBytes
+
+/-- Separate compiler identity for fixed-`IxVM`-VK aggregation so `identity`
+and existing `.lake/aiur` cache keys for `ixvm`/`verifier`/`aggregation` stay
+unchanged. -/
+def fixedIxvmIdentity : String :=
+  compiler_identity% [Ix.FormalCompiler.compileFixedIxvm] []
+
+initialize FormalProver.compilerRef.set (some {
+  identity, digest, compile
+  fixedIxvmIdentity := some fixedIxvmIdentity
+  fixedIxvmDigest
+  compileFixedIxvm
+})
 
 end Ix.FormalCompiler
