@@ -131,7 +131,7 @@ theorem covers the shipped Rust `multi-stark` `v6` verifier (see
    (`Ix/Cert/Compression/StarkShrinkerZk.lean`).
 7. **Stage-1 pinning of multi-shard batches** (`multi-stark`
    `ProofConfig::stage_1_pinning`, CertiFRI `CertiFri/Stark/Pinned.lean`,
-   CertiFRI `836e28d`).
+   CertiFRI `d599fe5`).
 
    *Protocol.* After the batch preamble (system shape, fixed commitment,
    every shard header, the batch messages) the transcript squeezes one
@@ -177,13 +177,30 @@ theorem covers the shipped Rust `multi-stark` `v6` verifier (see
    (`Backend::prove`, `prove_streaming`) return an error for one.
 
    *The unpinned-batch rule.* A batch under a key without the flag is
-   accepted only with exactly one shard, unless the key's parameters reach
-   `128.000` unique-decoding query bits
-   (`stark_key::security::check_unpinned_batch`). CertiFRI proves the unpinned
-   one-shard batch sound (`soundness_verifyBatchTensorPrunedSpongeJ1_v6_569`,
-   `B.shards = 1`, `maxLogDegree + 2 ≤ 31`); within the unique-decoding
-   radius the codeword is unique and any number of shards is covered. Keys
-   without the flag still decode: they are the keys of one-shard proofs.
+   accepted only with exactly one shard, unless both
+   - the key's parameters reach `128.000` unique-decoding query bits,
+     `ud_millibits(log_blowup) · num_queries + 1000 · query_pow_bits ≥
+     128000`, and
+   - the key's two lookup rounds hold at `2^16` shards with list size
+     `L = 1` (the `β`, `γ` rounds of `Admissible.numericOk` at the Aiur
+     bounds): with `items = 2^16 · (1 + 2^maxLogDegree · lookups) + 2^17`,
+     `maxLogDegree = 32 − log_blowup`, `lookups` the lookups of all
+     circuits and `len = max(3, longest lookup message)`,
+
+         2 · items ≤ B   and   2 · items · len ≤ B,
+
+     `B = ⌊3p³ / 2^130⌋ = 13835058045618487300`.
+
+   The in-circuit verifier (`StarkVerifier::assert_unpinned_shards`), the
+   Lean verifier (`Ix.Cert.MultiStark.unpinnedShardsOk`) and `stark_key`
+   (`stark_key::security::check_unpinned_batch`, used by
+   `admission::check_batch` and the prover's planner) enforce this same rule.
+   CertiFRI proves the unpinned one-shard batch sound
+   (`soundness_verifyBatchTensorPrunedSpongeJ1_v6_569`, `B.shards = 1`,
+   `maxLogDegree + 2 ≤ 31`); within the unique-decoding radius the codeword
+   is unique, the list size is `1`, and the lookup rounds above bound the
+   batch at any number of shards up to `2^16`. Keys without the flag still
+   decode: they are the keys of one-shard proofs.
 
    *Row budgets.* The pinned soundness theorem bounds the rounds that grow
    with the batch through the rows its headers state
@@ -241,10 +258,49 @@ theorem covers the shipped Rust `multi-stark` `v6` verifier (see
      (`vectors.txt`: each key's budgets and acceptance; `batches.txt`: row
      sums and the batch verdict, including batches over the lookup-row budget
      and over the largest trace height, and unpinned batches of one and two
-     shards). `Tests/Fixtures/MultiStark` holds pinned wire fixtures (the
+     shards, including `unpinned_ud_160_wide`, which reaches `128`
+     unique-decoding bits but whose lookup rounds exceed the budget). `Tests/Fixtures/MultiStark` holds pinned wire fixtures (the
      two-circuit system, `two_shard`, `prep_first`, `memseg_two_shard`), the
      unpinned one-shard `single_no_prep`, and `unpinned_two_shard`, which
      multi-stark accepts and every Aiur verifier must reject.
+
+   *The statement of a batch.* Claims and batch messages both enter the
+   lookup sum, so a batch proves balance against them only once the verifier
+   fixes both (CertiFRI `Profile.verifyBytesPinned vk claims messages proof`,
+   multi-stark `System::verify_batch_statement`). An Aiur batch's messages
+   are the `MEMSEG` closure pairs of the memory segments the execution used;
+   their boundaries depend on the execution, so no caller can compute them.
+   Every verifier therefore takes the proof's own messages, admits them by
+   the closure-pair policy (`validate_preamble`, `Pinned.messagesOk`,
+   `assert_closure_pairs`), and verifies the batch against exactly those:
+   Rust through `verify_batch_statement`, the Lean wrapper through
+   `Pinned.proofMessagesBytes` (`Pinned.verifyBatchBytesPinnedWith` takes
+   caller-fixed messages), the in-circuit verifier by reading them from the
+   proof. The Aiur profile runs no statement checks (CertiFRI
+   `Profile.statementChecks`, `Model.statementOk`: every claim and message on
+   a channel of the key with its arity): they serve only the integer-balance
+   statements below, which no Aiur key meets, and a claim of an entry function
+   whose call lookup is merged into a function group has a non-constant tag,
+   so the check is not known to pass on honest IxVM statements.
+
+   *Which soundness statement applies.* CertiFRI's generated-key statements
+   (`verifyBytesPinned_soundness_v6_569_keyed_checked` for keys with fixed
+   traces, `_noFixed` for keys without; Ix
+   `Pinned.soundness_verifyBatchBytes_pinned_keyed`, `_noFixed`, every
+   accepted key being of one of the two kinds, `Pinned.keyOk_cases`) conclude
+   integer balance and fixed columns equal to the key's fixed traces, with a
+   leading term `5 (Q + 2 N_T + N) / 2^128` independent of the shard bound.
+   Their key checks split into `Pinned.keyedBaseOk` (template `Key.check`,
+   `admissible`, `pinningOk`, `mainWidthOk`), which every Aiur key passes, and
+   `Pinned.keyedBalanceOk` (`Model.balanceKeyOk`: one arity per channel tag
+   and a constant tag on every lookup), which the IxVM, recursive verifier and
+   aggregation keys fail (call channel `1` with one arity per function, ROM
+   channel `2` with one per width, function groups' lookups with a
+   non-constant first argument). For those keys the fixed-key statement
+   (`Pinned.soundness_verifyBatchBytes_pinned_v6_569`) is the one that
+   applies, with leading term `(S + 11)(Q + N) / 2^128`. Every Aiur key
+   checked passes `constraintsPlainOk` (no constraint reads the lookup trace
+   or a public value).
 
 ---
 

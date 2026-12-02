@@ -4,8 +4,10 @@ import Ix.Cert.MultiStark.Preamble
 
 /-! # The pinned Multi-STARK batch verifier (`Ix.Cert.MultiStark.PinnedVerifier`)
 
-`Pinned.verifyBatchBytesPinned vkBytes claimsBytes proofBytes` decides whether `proofBytes` is an
-Aiur batch proof under stage-1 pinning of the claims `claimsBytes` for the verifying key `vkBytes`.
+`Pinned.verifyBatchBytesPinnedWith vkBytes claimsBytes messagesBytes proofBytes` decides whether
+`proofBytes` is an Aiur batch proof under stage-1 pinning of the claims `claimsBytes` and the
+batch messages `messagesBytes` for the verifying key `vkBytes`; `Pinned.verifyBatchBytesPinned`
+takes the messages from the proof (`proofMessagesBytes`, see "The expected messages" below).
 It is CertiFRI's pinned byte-level verifier (`CertiFri.Stark.Profile.verifyBytesPinned`) under the
 Aiur profile of the key (`aiurProfile`), together with the checks Ix makes on Aiur batches that a
 CertiFRI profile does not express. `Ix.Cert.MultiStark.verifyBatchBytes` runs it on every key
@@ -20,11 +22,13 @@ eighth is the pinning flag), the recomputed `vk_digest`, every circuit record, t
 trailer, and proof-of-work bits at most `32`. `Key.toPinnedSystem` requires the pinning flag and
 cap height `0`. The profile fixes the FRI parameters to the key's, the batch bounds
 (`aiurBounds`: size bounds and the key's row budgets), the transparent shape (`zk := false`),
-rejection of inactive fixed tables, and stage-1 pinning. The pinned byte verifier checks the row
-budgets on the batch's headers (`Admissible.rowBudgetOk`), the pinned STARK verifier
-(`Stark.verifyBatchTensorPinned`) checks every shard's shape, the pinning point and the values
-claimed there, the transcript, the openings, the constraints and the batch's lookup balance, and
-the byte verifier compares the claims the batch carries with the expected ones.
+rejection of inactive fixed tables, stage-1 pinning and the statement checks. The pinned byte
+verifier checks the row budgets on the batch's headers (`Admissible.rowBudgetOk`), the pinned
+STARK verifier (`Stark.verifyBatchTensorPinned`) checks every shard's shape, the pinning point
+and the values claimed there, the transcript, the openings, the constraints and the batch's
+lookup balance, and the byte verifier compares the claims and the messages the batch carries with
+the expected ones (`carriesStatement`) and checks that every claim and message is on a channel
+of the key with its arity, every message of multiplicity `±1` (`Model.statementOk`).
 
 ## What Ix adds
 
@@ -33,7 +37,8 @@ the byte verifier compares the claims the batch carries with the expected ones.
 * `keyAdmissionOk`: at the key's bounds, the checks the pinned soundness theorems take on the key
   and the bounds: `System.admissible`, `Admissible.pinningOk` at `L = 5` and
   `Admissible.mainWidthOk`.
-* `batchPolicyOk`: the `MEMSEG = 16` closure pairs of the batch messages (`memsegOk`), the
+* `Key.wireOk`: every field of the key fits its wire width.
+* `batchPolicyOk`: the `MEMSEG = 16` closure pairs of the expected messages (`messagesOk`), the
   weighted row bound `MAX_BATCH_ROWS` over all shards (`batchRowsOk`), and zero proof-of-work
   witnesses when the key asks for no grinding (`powWitnessesOk`). The last one is a
   malleability rule: at zero bits the witness is not absorbed, so any value verifies.
@@ -309,7 +314,10 @@ def aiurBounds (k : Key) : BatchBounds :=
 
 /-- **The Aiur profile of a pinned key**: its FRI parameters, the Aiur batch bounds with the
 key's row budgets, Johnson list size `5`, transparent proofs, inactive fixed tables rejected, and
-stage-1 pinning. -/
+stage-1 pinning. The statement checks (`Profile.statementChecks`, `Model.statementOk`) are off:
+they serve only CertiFRI's integer-balance statements, whose key check `Model.balanceKeyOk`
+fails on Aiur keys (see `keyedOk`), and a claim of an entry function whose call lookup is merged
+into a function group is on no channel `keyChans` reads. -/
 def aiurProfile (k : Key) : Profile where
   fri := k.params.toFriParams
   bounds := aiurBounds k
@@ -478,10 +486,77 @@ def keyFloorOk (p : KeyParams) : Bool :=
   Aiur.meetsSecurityFloor ⟨p.logBlowup, p.capHeight⟩
     ⟨p.logFinalPolyLen, p.maxLogArity, p.numQueries, p.commitPowBits, p.queryPowBits⟩
 
-/-- The key checks of the pinned verifier: the pinning flag, the Aiur security floor, and key
-acceptance at the key's bounds. They read the key only, never the batch. -/
+/-- The key checks of the pinned verifier: the pinning flag, the Aiur security floor, key
+acceptance at the key's bounds, and the wire widths (`Key.wireOk`: every field fits the width
+the encoder writes it in, so the key reads back from its encoding). They read the key only,
+never the batch. -/
 def keyOk (k : Key) : Bool :=
-  k.params.stage1Pinning && keyFloorOk k.params && keyAdmissionOk k
+  k.params.stage1Pinning && keyFloorOk k.params && keyAdmissionOk k && k.wireOk
+
+/-! ## The checks of the generated-key soundness statements
+
+CertiFRI's soundness statements for generated keys are about the family of keys a key describes.
+A key with fixed traces commits to them by one root, and its family is the key with that root
+replaced by any `d` (`keyWith`), the root of fixed traces `T` computed inside the experiment
+(`verifyBytesPinned_soundness_v6_569_keyed_checked`); a key without fixed traces is its own
+family (`verifyBytesPinned_soundness_v6_569_noFixed`). Every pinned key that passes `Key.check`
+is of one of the two kinds (`PinnedKeyCoverage.Key.pinned_cases`).
+
+Their hypotheses are runnable checks, in two parts. `keyedBaseOk` (with `keyOk`) is what every
+Aiur key passes: the template's `Key.check` for a key with fixed traces, and `System.admissible`,
+`Admissible.pinningOk` at `L = 5` and `Admissible.mainWidthOk` on the system of its family at the
+bounds of its profile. `keyedBalanceOk` is the integer-balance check `Model.balanceKeyOk`, which
+needs every lookup to send on a channel (a constant first argument) with one arity per tag; it
+fails on the IxVM, recursive verifier and aggregation keys, whose call channel (`1`) has one
+arity per function, whose ROM channel (`2`) has one per width, and whose function groups send
+lookups with a non-constant first argument. The verifier runs neither. -/
+
+/-- The template of a key's family: the key with the default one-root commitment. -/
+def templateKey (k : Key) : Key :=
+  { k with preprocessedCommit := some #[default] }
+
+/-- The key has no fixed trace: no circuit of its pinned system has a position under the
+commitment. -/
+def noFixedOk (k : Key) : Bool :=
+  match k.toPinnedSystem with
+  | some sys => sys.preprocessedIndices.all Option.isNone
+  | none => false
+
+/-- The system of a key's family at the default root: the key's own system for a key without
+fixed traces, the template's otherwise. -/
+def familySystem (k : Key) : Option (System Goldilocks Digest) :=
+  if noFixedOk k then k.toPinnedSystem else (templateKey k).toPinnedSystem
+
+/-- **The checks of the generated-key statements that every Aiur key passes**: a key with fixed
+traces has a template that passes `Key.check`, and the system of its family passes, at the bounds
+of the key's profile, `System.admissible`, `Admissible.pinningOk` at `L = 5` and
+`Admissible.mainWidthOk`. -/
+def keyedBaseOk (k : Key) : Bool :=
+  (noFixedOk k || (templateKey k).check) &&
+    match familySystem k with
+    | none => false
+    | some sys =>
+      sys.admissible && Stark.Admissible.pinningOk Goldilocks.order 3 5 (aiurProfile k).bounds sys
+        && Stark.Admissible.mainWidthOk sys
+
+/-- **The integer-balance check of the generated-key statements**: `Model.balanceKeyOk` on the
+system of the key's family at the bounds of its profile. -/
+def keyedBalanceOk (k : Key) : Bool :=
+  match familySystem k with
+  | none => false
+  | some sys => Stark.Model.balanceKeyOk Goldilocks.order (aiurProfile k).bounds sys
+
+/-- The statement checks of CertiFRI's integer-balance statements on decoded bytes
+(`Model.statementOk`): every claim and message on a channel of the key with its arity, every
+message of multiplicity `±1`. The Aiur profile does not run them; a caller that wants the
+integer-balance conclusion runs them on the statement it accepted. -/
+def statementOkBytes (vkBytes claimsBytes messagesBytes : ByteArray) : Bool :=
+  match decodeKey vkBytes, Wire.decodeClaims claimsBytes, Wire.decodeMessages messagesBytes with
+  | some key, some cs, some ms =>
+    match key.toPinnedSystem with
+    | some sys => Stark.Model.statementOk sys cs ms
+    | none => false
+  | _, _, _ => false
 
 /-! ## The checks on the batch -/
 
@@ -515,17 +590,22 @@ def keyRomWidths (k : Key) : Array Nat :=
     | some w => if out.contains w then out else out.push w
     | none => out
 
-/-- The batch messages are closure pairs (`checkClosurePairs`), no more pairs than shards times
-`MEMSEG` widths of the key, each at a width of the key. -/
-def memsegOk (k : Key) (pre : Stark.BatchPreamble Goldilocks Digest) : Bool :=
+/-- **The message policy of Aiur batches**: the messages of a batch of `shards` shards are
+closure pairs (`checkClosurePairs`), no more pairs than shards times `MEMSEG` widths of the key,
+each at a width of the key. -/
+def messagesOk (k : Key) (shards : Nat) (msgs : Array (Stark.BatchMessage Goldilocks)) : Bool :=
   let widths := keyRomWidths k
-  let numPairs := pre.messages.size / 2
-  checkClosurePairs (pre.messages.map fun m => { args := m.args, multiplicity := m.multiplicity })
-    && decide (numPairs ≤ pre.headers.size * widths.size)
+  let numPairs := msgs.size / 2
+  checkClosurePairs (msgs.map fun m => { args := m.args, multiplicity := m.multiplicity })
+    && decide (numPairs ≤ shards * widths.size)
     && (List.range numPairs).all fun i =>
-      match pre.messages[2 * i]?.bind (·.args[1]?) with
+      match msgs[2 * i]?.bind (·.args[1]?) with
       | some w => widths.contains w.toNat
       | none => false
+
+/-- The messages of a preamble pass the message policy (`messagesOk`). -/
+def memsegOk (k : Key) (pre : Stark.BatchPreamble Goldilocks Digest) : Bool :=
+  messagesOk k pre.headers.size pre.messages
 
 /-- The weighted rows of one shard: `2 ^ k` times the row weight of every active circuit, `k`
 its log trace height. -/
@@ -543,41 +623,104 @@ def powWitnessesOk (p : KeyParams) (b : Batch) : Bool :=
     (p.commitPowBits != 0 || proof.openingProof.commitPowWitnesses.all (· == Goldilocks.zero))
       && (p.queryPowBits != 0 || proof.openingProof.queryPowWitness == Goldilocks.zero)
 
-/-- The batch checks Ix makes beyond the profile: `memsegOk`, `batchRowsOk`,
-`powWitnessesOk`, on the batch of `proofBytes` decoded with its values at `z₀`. -/
-def batchPolicyOk (k : Key) (proofBytes : ByteArray) : Bool :=
-  match decodeBatchPinned proofBytes with
-  | some pb => memsegOk k pb.batch.preamble && batchRowsOk k pb.batch.preamble
-      && powWitnessesOk k.params pb.batch
-  | none => false
+/-- The batch checks Ix makes beyond the profile: the message policy (`messagesOk`) on the
+expected messages `messagesBytes`, and `batchRowsOk` and `powWitnessesOk` on the batch of
+`proofBytes` decoded with its values at `z₀`. -/
+def batchPolicyOk (k : Key) (messagesBytes proofBytes : ByteArray) : Bool :=
+  match Wire.decodeMessages messagesBytes, decodeBatchPinned proofBytes with
+  | some msgs, some pb => messagesOk k pb.batch.preamble.headers.size msgs
+      && batchRowsOk k pb.batch.preamble && powWitnessesOk k.params pb.batch
+  | _, _ => false
+
+/-! ## The expected messages
+
+The messages of an Aiur batch are the `MEMSEG` closure pairs `(-1, [16, w, a])`,
+`(+1, [16, w, b])` of the memory segments the execution used. Their boundaries depend on the
+execution, not on the public claim, so no caller can compute them: the caller learns them from
+the proof (`Wire.pinnedBatchMessagesOf`), the message policy (`messagesOk`) decides which are
+admissible, and acceptance is a statement about exactly those messages. The pinned byte-level
+verifier compares them with the messages of the batch and balances the batch against them. -/
+
+/-- The messages a pinned batch proof carries, encoded as the expected messages of the byte-level
+verifier; empty bytes, from which no messages decode, if the proof does not decode. -/
+def proofMessagesBytes (proofBytes : ByteArray) : ByteArray :=
+  match Wire.pinnedBatchMessagesOf proofBytes with
+  | some msgs => Wire.encodeMessages msgs
+  | none => ByteArray.empty
 
 /-! ## The verifier -/
 
-/-- **The pinned batch verifier.** The key decodes, carries the pinning flag and passes Ix's key
-checks, the batch passes Ix's batch checks, and CertiFRI's pinned byte-level verifier accepts
-under the key's Aiur profile. -/
-def verifyBatchBytesPinned (vkBytes claimsBytes proofBytes : ByteArray) : Bool :=
+/-- **The pinned batch verifier for a statement**: accept `proofBytes` as a proof of the claims
+`claimsBytes` and the batch messages `messagesBytes` for the key `vkBytes`. The key decodes,
+carries the pinning flag and passes Ix's key checks, the expected messages pass the message
+policy and the batch Ix's batch checks, and CertiFRI's pinned byte-level verifier accepts under
+the key's Aiur profile, which requires the batch to carry exactly the expected claims and
+messages (as `multi_stark::System::verify_batch_statement`). -/
+def verifyBatchBytesPinnedWith (vkBytes claimsBytes messagesBytes proofBytes : ByteArray) :
+    Bool :=
   match decodeKey vkBytes with
   | none => false
   | some key =>
-    keyOk key && batchPolicyOk key proofBytes
-      && (aiurProfile key).verifyBytesPinned vkBytes claimsBytes proofBytes
+    keyOk key && batchPolicyOk key messagesBytes proofBytes
+      && (aiurProfile key).verifyBytesPinned vkBytes claimsBytes messagesBytes proofBytes
 
-/-- **What acceptance means**: the key decodes, carries the pinning flag and passes Ix's key
-checks, the batch passes Ix's batch checks, and CertiFRI's pinned byte-level verifier accepts
-under the key's Aiur profile. -/
-theorem verifyBatchBytesPinned_eq_true {vkBytes claimsBytes proofBytes : ByteArray}
-    (h : verifyBatchBytesPinned vkBytes claimsBytes proofBytes = true) :
-    ∃ key, decodeKey vkBytes = some key ∧ key.params.stage1Pinning = true ∧
-      keyFloorOk key.params = true ∧ keyAdmissionOk key = true ∧
-      batchPolicyOk key proofBytes = true ∧
-      (aiurProfile key).verifyBytesPinned vkBytes claimsBytes proofBytes = true := by
-  unfold verifyBatchBytesPinned at h
+/-- **The pinned batch verifier**: `verifyBatchBytesPinnedWith` at the messages the proof
+carries (`proofMessagesBytes`), which the message policy admits or rejects. -/
+def verifyBatchBytesPinned (vkBytes claimsBytes proofBytes : ByteArray) : Bool :=
+  verifyBatchBytesPinnedWith vkBytes claimsBytes (proofMessagesBytes proofBytes) proofBytes
+
+/-- **What acceptance of a statement means**: the key decodes, carries the pinning flag and
+passes Ix's key checks, the expected messages and the batch pass Ix's checks, and CertiFRI's
+pinned byte-level verifier accepts the claims and the messages under the key's Aiur profile. -/
+theorem verifyBatchBytesPinnedWith_eq_true
+    {vkBytes claimsBytes messagesBytes proofBytes : ByteArray}
+    (h : verifyBatchBytesPinnedWith vkBytes claimsBytes messagesBytes proofBytes = true) :
+    ∃ key, decodeKey vkBytes = some key ∧ keyOk key = true ∧
+      batchPolicyOk key messagesBytes proofBytes = true ∧
+      (aiurProfile key).verifyBytesPinned vkBytes claimsBytes messagesBytes proofBytes = true := by
+  unfold verifyBatchBytesPinnedWith at h
   cases hk : decodeKey vkBytes with
   | none => simp [hk] at h
   | some key =>
-    simp only [hk, keyOk, Bool.and_eq_true] at h
-    exact ⟨key, rfl, h.1.1.1.1, h.1.1.1.2, h.1.1.2, h.1.2, h.2⟩
+    simp only [hk, Bool.and_eq_true] at h
+    exact ⟨key, rfl, h.1.1, h.1.2, h.2⟩
+
+/-- **What acceptance means**: as `verifyBatchBytesPinnedWith_eq_true`, at the messages the proof
+carries. -/
+theorem verifyBatchBytesPinned_eq_true {vkBytes claimsBytes proofBytes : ByteArray}
+    (h : verifyBatchBytesPinned vkBytes claimsBytes proofBytes = true) :
+    ∃ key, decodeKey vkBytes = some key ∧ keyOk key = true ∧
+      batchPolicyOk key (proofMessagesBytes proofBytes) proofBytes = true ∧
+      (aiurProfile key).verifyBytesPinned vkBytes claimsBytes (proofMessagesBytes proofBytes)
+        proofBytes = true :=
+  verifyBatchBytesPinnedWith_eq_true h
+
+/-- **The messages of an accepted statement pass the message policy**: if the pinned verifier
+accepts the messages `messagesBytes`, they decode to the messages `msgs` the batch carries, and
+`msgs` passes `messagesOk` for the batch's number of shards. -/
+theorem verifyBatchBytesPinnedWith_messages
+    {vkBytes claimsBytes messagesBytes proofBytes : ByteArray}
+    (h : verifyBatchBytesPinnedWith vkBytes claimsBytes messagesBytes proofBytes = true) :
+    ∃ key pb, decodeKey vkBytes = some key ∧ decodeBatchPinned proofBytes = some pb ∧
+      Wire.decodeMessages messagesBytes = some pb.batch.preamble.messages ∧
+      messagesOk key pb.batch.preamble.headers.size pb.batch.preamble.messages = true := by
+  obtain ⟨key, hk, -, hpol, hv⟩ := verifyBatchBytesPinnedWith_eq_true h
+  obtain ⟨-, -, key', sys, expected, msgs, pb, hk', -, -, -, -, hm, hb, -, -, -, hms, -⟩ :=
+    Profile.verifyBytesPinned_eq_true hv
+  rw [hk] at hk'
+  cases hk'
+  subst hms
+  simp only [batchPolicyOk, hm, hb, Bool.and_eq_true] at hpol
+  exact ⟨key, pb, hk, hb, hm, hpol.1.1⟩
+
+/-- **The statement of a batch the pinned verifier accepts**: the messages it is accepted for are
+the messages the batch carries, and they pass the message policy. -/
+theorem verifyBatchBytesPinned_messages {vkBytes claimsBytes proofBytes : ByteArray}
+    (h : verifyBatchBytesPinned vkBytes claimsBytes proofBytes = true) :
+    ∃ key pb, decodeKey vkBytes = some key ∧ decodeBatchPinned proofBytes = some pb ∧
+      Wire.decodeMessages (proofMessagesBytes proofBytes) = some pb.batch.preamble.messages ∧
+      messagesOk key pb.batch.preamble.headers.size pb.batch.preamble.messages = true :=
+  verifyBatchBytesPinnedWith_messages h
 
 /-- The system of a key has the key's FRI parameters. -/
 theorem buildSystem_fri {k : Key} {sys : System Goldilocks Digest} (h : k.buildSystem = some sys) :
@@ -600,32 +743,37 @@ theorem aiurProfile_bounds {key : Key} {sys : System Goldilocks Digest}
 /-- **Acceptance from its parts**: the decoded key passes Ix's key checks, the decoded batch Ix's
 batch checks and the profile's pinned preamble checks (size bounds and row budgets), CertiFRI's
 pinned STARK verifier accepts it from the key's initial state, and it carries the expected
-claims. -/
-theorem verifyBatchBytesPinned_of {vkBytes claimsBytes proofBytes : ByteArray} {key : Key}
-    {sys : System Goldilocks Digest} {expected : Array (Array Goldilocks)} {pb : PinnedBatch}
+claims and the expected messages. -/
+theorem verifyBatchBytesPinnedWith_of {vkBytes claimsBytes messagesBytes proofBytes : ByteArray}
+    {key : Key} {sys : System Goldilocks Digest} {expected : Array (Array Goldilocks)}
+    {msgs : Array (Stark.BatchMessage Goldilocks)} {pb : PinnedBatch}
     (hk : decodeKey vkBytes = some key) (hkey : keyOk key = true)
     (hs : key.toPinnedSystem = some sys) (hc : Wire.decodeClaims claimsBytes = some expected)
+    (hm : Wire.decodeMessages messagesBytes = some msgs)
     (hb : decodeBatchPinned proofBytes = some pb)
-    (hbatch : (memsegOk key pb.batch.preamble && batchRowsOk key pb.batch.preamble
-      && powWitnessesOk key.params pb.batch) = true)
+    (hbatch : (messagesOk key pb.batch.preamble.headers.size msgs
+      && batchRowsOk key pb.batch.preamble && powWitnessesOk key.params pb.batch) = true)
     (hpre : (aiurProfile key).pinnedPreambleChecks sys pb.batch = true)
     (hv : (aiurProfile key).verifyBatchPinned (P3.v6BatchInit key) sys pb = true)
-    (hcl : batchClaims pb.batch = expected) :
-    verifyBatchBytesPinned vkBytes claimsBytes proofBytes = true := by
+    (hcl : batchClaims pb.batch = expected) (hml : pb.batch.preamble.messages = msgs)
+    (hst : (aiurProfile key).statementAdmitted sys expected msgs = true) :
+    verifyBatchBytesPinnedWith vkBytes claimsBytes messagesBytes proofBytes = true := by
   have hpin : key.params.stage1Pinning = true := by
-    simp only [keyOk, Bool.and_eq_true] at hkey; exact hkey.1.1
+    simp only [keyOk, Bool.and_eq_true] at hkey; exact hkey.1.1.1
   have hfri : sys.fri = (aiurProfile key).fri := by
     have hb' : key.buildSystem = some sys := by simpa [Key.toPinnedSystem, hpin] using hs
     exact buildSystem_fri hb'
-  have hpol : batchPolicyOk key proofBytes = true := by
-    simpa [batchPolicyOk, hb] using hbatch
-  have hbytes : (aiurProfile key).verifyBytesPinned vkBytes claimsBytes proofBytes = true := by
+  have hpol : batchPolicyOk key messagesBytes proofBytes = true := by
+    simpa [batchPolicyOk, hm, hb] using hbatch
+  have hbytes : (aiurProfile key).verifyBytesPinned vkBytes claimsBytes messagesBytes proofBytes
+      = true := by
     have hzk : (aiurProfile key).zk = false := rfl
     have hp : (aiurProfile key).stage1Pinning = true := rfl
     unfold Profile.verifyBytesPinned
     simp only [hzk, hp, Bool.not_true, Bool.or_false, Bool.false_eq_true, ↓reduceIte, hk, hs,
-      hfri, ne_eq, not_true_eq_false, hc, hb, hpre, hv, hcl, decide_true, Bool.and_self]
-  simp [verifyBatchBytesPinned, hk, hkey, hpol, hbytes]
+      hfri, ne_eq, not_true_eq_false, hc, hm, hb, hpre, hv, carriesStatement, hcl, hml,
+      decide_true, Bool.and_self, hst]
+  simp [verifyBatchBytesPinnedWith, hk, hkey, hpol, hbytes]
 
 /-- **What acceptance says about the key**: if the pinned verifier accepts any batch for a key,
 the key carries the pinning flag, passes the Aiur security floor, and its pinned system has the
@@ -639,7 +787,7 @@ theorem keyOk_checks {key : Key} (h : keyOk key = true) :
       Stark.Admissible.pinningOk Goldilocks.order 3 5 (aiurProfile key).bounds sys = true ∧
       Stark.Admissible.mainWidthOk sys = true := by
   simp only [keyOk, Bool.and_eq_true] at h
-  obtain ⟨⟨hpin, hfloor⟩, hadm⟩ := h
+  obtain ⟨⟨⟨hpin, hfloor⟩, hadm⟩, -⟩ := h
   refine ⟨hpin, hfloor, ?_⟩
   unfold keyAdmissionOk at hadm
   cases hs : key.buildSystem with
@@ -655,10 +803,10 @@ theorem keyOk_checks {key : Key} (h : keyOk key = true) :
 theorem verifyBatchBytesPinned_keyOk {vkBytes claimsBytes proofBytes : ByteArray}
     (h : verifyBatchBytesPinned vkBytes claimsBytes proofBytes = true) {key : Key}
     (hk : decodeKey vkBytes = some key) : keyOk key = true := by
-  obtain ⟨key', hk', hpin, hfloor, hadm, -, -⟩ := verifyBatchBytesPinned_eq_true h
+  obtain ⟨key', hk', hkey, -, -⟩ := verifyBatchBytesPinned_eq_true h
   rw [hk] at hk'
   cases hk'
-  simp [keyOk, hpin, hfloor, hadm]
+  exact hkey
 
 /-- **An accepted batch is within the key's budgets**: the batch has at most `MAX_BATCH_SHARDS`
 shards, every log trace height of its headers is at most the system's largest, and the trace
@@ -673,10 +821,12 @@ theorem verifyBatchBytesPinned_rowBudget {vkBytes claimsBytes proofBytes : ByteA
       Stark.Admissible.preambleRows (fun _ => 1) sys pb.batch.preamble ≤ rowsBudget ∧
       Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sys pb.batch.preamble
         ≤ lookupRowsBudget sys (aiurSizeBounds key) := by
-  obtain ⟨key', hk', hpin, -, -, -, hv⟩ := verifyBatchBytesPinned_eq_true h
+  obtain ⟨key', hk', hkey, -, hv⟩ := verifyBatchBytesPinned_eq_true h
   rw [hk] at hk'
   cases hk'
-  obtain ⟨-, -, key', sys, expected, pb, hk', -, hs, -, -, hb, hpre, -, -⟩ :=
+  have hpin : key.params.stage1Pinning = true := by
+    simp only [keyOk, Bool.and_eq_true] at hkey; exact hkey.1.1.1
+  obtain ⟨-, -, key', sys, expected, -, pb, hk', -, hs, -, -, -, hb, hpre, -, -⟩ :=
     Profile.verifyBytesPinned_eq_true hv
   rw [hk] at hk'
   cases hk'

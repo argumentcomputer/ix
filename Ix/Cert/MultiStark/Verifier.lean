@@ -927,18 +927,21 @@ theorem verifyBatchBytesUnpinned_eq_true {vkBytes claimsBytes proofBytes : ByteA
   · cases h
 
 /-- **Acceptance with pinning**: on a key with the pinning flag set, `verifyBatchBytes` accepts
-exactly when Ix's key and batch checks hold and CertiFRI's pinned byte verifier accepts under
-the key's Aiur profile. -/
+exactly when Ix's key checks hold, the messages the proof carries (`Pinned.proofMessagesBytes`)
+and the batch pass Ix's batch checks, and CertiFRI's pinned byte verifier accepts the claims and
+those messages under the key's Aiur profile. -/
 theorem verifyBatchBytes_pinned_eq_true {vkBytes claimsBytes proofBytes : ByteArray}
     {maxLogDeg? : Option Nat} {key : CertiFri.P3.Wire.Key}
     (hk : CertiFri.P3.Wire.decodeKey vkBytes = some key) (hpin : key.params.stage1Pinning = true)
     (h : verifyBatchBytes vkBytes claimsBytes proofBytes maxLogDeg? = true) :
-    Pinned.keyOk key = true ∧ Pinned.batchPolicyOk key proofBytes = true ∧
-      (Pinned.aiurProfile key).verifyBytesPinned vkBytes claimsBytes proofBytes = true := by
+    Pinned.keyOk key = true ∧
+      Pinned.batchPolicyOk key (Pinned.proofMessagesBytes proofBytes) proofBytes = true ∧
+      (Pinned.aiurProfile key).verifyBytesPinned vkBytes claimsBytes
+        (Pinned.proofMessagesBytes proofBytes) proofBytes = true := by
   rw [verifyBatchBytes_of_pinned hk hpin] at h
-  obtain ⟨key', hk', -, -, -, hpol, hv⟩ := Pinned.verifyBatchBytesPinned_eq_true h
+  obtain ⟨key', hk', hkey, hpol, hv⟩ := Pinned.verifyBatchBytesPinned_eq_true h
   rw [hk] at hk'
   cases hk'
-  exact ⟨Pinned.verifyBatchBytesPinned_keyOk h hk, hpol, hv⟩
+  exact ⟨hkey, hpol, hv⟩
 
 end Ix.Cert.MultiStark

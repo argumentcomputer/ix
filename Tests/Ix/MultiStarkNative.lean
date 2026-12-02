@@ -1,5 +1,6 @@
 import Lean.Elab.Term
 import Ix.Cert.MultiStark.Verifier
+import CertiFri.Stark.ConstraintsPlain
 
 /-! # The Ix batch verifier on the `Tests/Fixtures/MultiStark` fixtures
 
@@ -173,7 +174,7 @@ def acceptedChanges (changes : List (String × Bool)) : List String :=
 #guard !verify twoShard
 #guard match decodeKey twoShard.system with
   | some k => { Pinned.aiurProfile k with rejectInactivePreprocessed := false }.verifyBytesPinned
-      twoShard.system twoShard.claims twoShard.proof
+      twoShard.system twoShard.claims (Pinned.proofMessagesBytes twoShard.proof) twoShard.proof
   | none => false
 
 -- `unpinned_two_shard` (like `two_shard`, its second shard leaves the fixed table inactive):
@@ -221,6 +222,64 @@ def keyChecks (f : Fixture) : Option (Bool × Bool × Bool × Bool × Bool) := d
     Admissible.mainWidthOk sys, Admissible.openingOk 3 sys, Pinned.keyOk k)
 
 #guard pinned.all fun (_, f) => keyChecks f == some (true, true, true, true, true)
+
+/-- The wire-width check, whether the key has no fixed trace (`Pinned.noFixedOk`), the checks of
+the generated-key statements every Aiur key passes (`Pinned.keyedBaseOk`), the integer-balance
+check (`Pinned.keyedBalanceOk`), `constraintsPlainOk`, and whether the key bytes are the
+encoding of the decoded key. -/
+def keyedChecks (f : Fixture) : Option (Bool × Bool × Bool × Bool × Bool × Bool) := do
+  let k ← decodeKey f.system
+  let sys ← k.toPinnedSystem
+  pure (k.wireOk, Pinned.noFixedOk k, Pinned.keyedBaseOk k, Pinned.keyedBalanceOk k,
+    Admissible.constraintsPlainOk sys, encodeKey k == f.system)
+
+-- The fixtures with a fixed table are keyed keys, `memseg_two_shard` has none; all pass every
+-- check of the generated-key statements.
+#guard [groupedPrep, twoShard, prepFirst].all fun f =>
+  keyedChecks f == some (true, false, true, true, true, true)
+#guard keyedChecks memsegTwoShard == some (true, true, true, true, true, true)
+
+-- The statement checks hold on the statements of the accepted fixtures, read from their bytes.
+#guard acceptedPinned.all fun (_, f) =>
+  Pinned.statementOkBytes f.system f.claims (Pinned.proofMessagesBytes f.proof)
+
+/-! ## The statement: claims and messages -/
+
+/-- The claims and messages of a fixture, and `Model.statementOk` on them. -/
+def statementOf (f : Fixture) : Option Bool := do
+  let k ← decodeKey f.system
+  let sys ← k.toPinnedSystem
+  let cs ← Wire.decodeClaims f.claims
+  let ms ← Wire.pinnedBatchMessagesOf f.proof
+  pure (Model.statementOk sys cs ms)
+
+#guard acceptedPinned.all fun (_, f) => statementOf f == some true
+
+-- The messages of `memseg_two_shard` are one closure pair, read from the proof.
+#guard (Wire.pinnedBatchMessagesOf memsegTwoShard.proof).map (·.size) == some 2
+
+-- With the messages the proof carries the statement verifier accepts; with other messages
+-- (none, the pair swapped, a changed boundary, undecodable bytes) it rejects.
+#guard Pinned.verifyBatchBytesPinnedWith memsegTwoShard.system memsegTwoShard.claims
+  (Pinned.proofMessagesBytes memsegTwoShard.proof) memsegTwoShard.proof
+
+def memsegMessageChanges : List ByteArray :=
+  match Wire.pinnedBatchMessagesOf memsegTwoShard.proof with
+  | some ms =>
+    [Wire.encodeMessages #[], Wire.encodeMessages ms.reverse,
+     Wire.encodeMessages (ms.modify 1 fun m =>
+       { m with args := m.args.modify 2 (· + Goldilocks.one) }),
+     ByteArray.empty]
+  | none => []
+
+#guard memsegMessageChanges.length == 4
+#guard memsegMessageChanges.all fun m =>
+  !Pinned.verifyBatchBytesPinnedWith memsegTwoShard.system memsegTwoShard.claims m
+    memsegTwoShard.proof
+
+-- A batch without messages is not accepted for the closure pair of `memseg_two_shard`.
+#guard !Pinned.verifyBatchBytesPinnedWith groupedPrep.system groupedPrep.claims
+  (Pinned.proofMessagesBytes memsegTwoShard.proof) groupedPrep.proof
 
 /-! ## Row budgets and batch decisions against `stark_key::admission` -/
 
