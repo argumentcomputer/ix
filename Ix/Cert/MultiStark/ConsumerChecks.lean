@@ -18,6 +18,8 @@ soundness theorems; `ixVerify_hypotheses` states that an accepted batch has that
 return `true`.
 -/
 
+set_option autoImplicit false
+
 namespace Ix.Cert.MultiStark.Pinned
 
 open CertiFri CertiFri.P3
@@ -71,7 +73,8 @@ key's program passes (`FixedTables.programKeyCheck`), the key decodes with stage
 `verifyBatchBytes` accepts, and CertiFRI's bundled checker returns `true` under the key's Aiur
 profile at the binary preset, with balance in the field and plain constraints: either
 `keyChecksPinnedNoFixed` for a key without fixed traces, or `keyChecksPinnedImported` on the
-bytes and the fixed traces of the program. CertiFRI's `_checked` theorems
+bytes and the fixed traces `FixedTables.fixedTrace sys src.fixedTables` of the program's source
+`src` on the key's pinned system `sys`. CertiFRI's `_checked` theorems
 (`KeyChecked.verifyBytesPinned_soundness_v6_569_imported_plain_field_base_tight_checked`,
 `_noFixed_plain_field_base_checked`) take exactly that checker, and
 `verifyBatchBytes_pinnedOf` reduces acceptance by `verifyBatchBytes` to the byte-level verifier
@@ -82,17 +85,20 @@ theorem ixVerify_hypotheses {vkBytes claimsBytes proofBytes sourceBytes : ByteAr
     ∃ key, decodeKey vkBytes = some key ∧
       verifyBatchBytes vkBytes claimsBytes proofBytes = true ∧
       key.params.stage1Pinning = true ∧
-      ((aiurProfile key).keyChecksPinnedNoFixed .binary key false true = true ∨
-        ∃ T : FixedKeygen.FixedTrace Goldilocks,
-          (aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true) := by
+      ((noFixedOk key = true ∧
+          (aiurProfile key).keyChecksPinnedNoFixed .binary key false true = true) ∨
+        (noFixedOk key = false ∧ ∃ sys src, FixedTables.Source.ofBytes sourceBytes = some src ∧
+          key.toPinnedSystem = some sys ∧
+          (aiurProfile key).keyChecksPinnedImported .binary vkBytes
+            (FixedTables.fixedTrace sys src.fixedTables) false true = true)) := by
   obtain ⟨key, hk, hv, hkey, -⟩ := ixVerifyAccepts_spec h
   obtain ⟨hpin, -⟩ := keyOk_checks hkey
   refine ⟨key, hk, hv, hpin, ?_⟩
   obtain ⟨key', hk', hcase⟩ := FixedTables.programKeyCheck_spec hf
   rw [hk] at hk'
   cases hk'
-  rcases hcase with ⟨-, hnf⟩ | ⟨-, sys, src, -, -, himp⟩
-  · exact Or.inl hnf
-  · exact Or.inr ⟨_, himp⟩
+  rcases hcase with ⟨hn, hnf⟩ | ⟨hn, sys, src, hsrc, hs, himp⟩
+  · exact Or.inl ⟨hn, hnf⟩
+  · exact Or.inr ⟨hn, sys, src, hsrc, hs, himp⟩
 
 end Ix.Cert.MultiStark.Pinned

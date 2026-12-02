@@ -65,21 +65,22 @@ theorem keyChecksPinnedImported_false_false {P : Profile} {pre : CertiFri.Stark.
 
 /-- **`ix verify` establishes the imported-key checker.** If `ixVerifyAccepts` accepts a batch on
 `vk`, the key check of the program passes (`FixedTables.programKeyCheck`, which runs CertiFRI's
-bundled checker), and the decoded key `key` has fixed traces, then for the fixed traces `T` of
-the program CertiFRI's checker `Profile.keyChecksPinnedImported .binary vk T false true` holds
-at the key's Aiur profile: the other case of the bundled check, `keyChecksPinnedNoFixed`,
-requires a system with no fixed trace. -/
+bundled checker), and the decoded key `key` has fixed traces, then the program source decodes to
+`src`, the key has pinned system `sys`, and CertiFRI's checker
+`Profile.keyChecksPinnedImported .binary vk T false true` holds at the key's Aiur profile for the
+fixed traces `T = fixedTrace sys src.fixedTables` of the program. -/
 theorem keyChecksPinnedImported_of_ixVerify
     {vk claimsBytes proofBytes sourceBytes : ByteArray} {key : Key}
     (hdec : decodeKey vk = some key) (h : ixVerifyAccepts vk claimsBytes proofBytes = true)
     (hf : FixedTables.programKeyCheck vk sourceBytes = true) (hfix : noFixedOk key = false) :
-    ∃ T : FixedTrace Goldilocks,
-      (aiurProfile key).keyChecksPinnedImported .binary vk T false true = true := by
+    ∃ (sys : System Goldilocks Digest) (src : FixedTables.Source),
+      FixedTables.Source.ofBytes sourceBytes = some src ∧ key.toPinnedSystem = some sys ∧
+      (aiurProfile key).keyChecksPinnedImported .binary vk
+        (FixedTables.fixedTrace sys src.fixedTables) false true = true := by
   obtain ⟨key', hk, -, -, hcase⟩ := ixVerify_hypotheses h hf
   obtain rfl : key' = key := Option.some.inj (hk.symm.trans hdec)
-  rcases hcase with hnf | hT
-  · obtain ⟨sys, hs, -, -, hnone, -⟩ := CertiFri.P3.KeyChecked.keyChecksPinnedNoFixed_spec hnf
-    simp [noFixedOk, hs, hnone] at hfix
+  rcases hcase with ⟨hnf, -⟩ | ⟨-, hT⟩
+  · rw [hfix] at hnf; cases hnf
   · exact hT
 
 /-- **The family hypotheses from the imported-key checker.** If `vk` decodes to `k` and

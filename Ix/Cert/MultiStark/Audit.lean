@@ -1077,13 +1077,17 @@ info: @Ix.Cert.MultiStark.Pinned.ixVerify_hypotheses : ∀ {vkBytes claimsBytes 
         CertiFri.P3.Wire.decodeKey vkBytes = some key ∧
           Ix.Cert.MultiStark.verifyBatchBytes vkBytes claimsBytes proofBytes = true ∧
             key.params.stage1Pinning = true ∧
-              ((Ix.Cert.MultiStark.Pinned.aiurProfile key).keyChecksPinnedNoFixed CertiFri.Stark.Preset.binary key false
-                    true =
-                  true ∨
-                ∃ T,
-                  (Ix.Cert.MultiStark.Pinned.aiurProfile key).keyChecksPinnedImported CertiFri.Stark.Preset.binary
-                      vkBytes T false true =
-                    true)
+              (Ix.Cert.MultiStark.Pinned.noFixedOk key = true ∧
+                  (Ix.Cert.MultiStark.Pinned.aiurProfile key).keyChecksPinnedNoFixed CertiFri.Stark.Preset.binary key
+                      false true =
+                    true ∨
+                Ix.Cert.MultiStark.Pinned.noFixedOk key = false ∧
+                  ∃ sys src,
+                    Ix.Cert.MultiStark.FixedTables.Source.ofBytes sourceBytes = some src ∧
+                      key.toPinnedSystem = some sys ∧
+                        (Ix.Cert.MultiStark.Pinned.aiurProfile key).keyChecksPinnedImported CertiFri.Stark.Preset.binary
+                            vkBytes (Ix.Cert.MultiStark.FixedTables.fixedTrace sys src.fixedTables) false true =
+                          true)
 -/
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.MultiStark.Pinned.ixVerify_hypotheses
 

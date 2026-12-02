@@ -38,6 +38,8 @@ The computation itself, without Mathlib, is in `Ix.Cert.MultiStark.FixedTablesCo
 (`programKeyCheck_spec`).
 -/
 
+set_option autoImplicit false
+
 namespace Ix.Cert.MultiStark.FixedTables
 
 open CertiFri CertiFri.P3 CertiFri.Stark

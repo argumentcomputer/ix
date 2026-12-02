@@ -66,6 +66,8 @@ them, `verifyBatchBytesPinned_rowBudget` that accepted batches are within them, 
 the same check.
 -/
 
+set_option autoImplicit false
+
 namespace Ix.Cert.MultiStark.Pinned
 
 open CertiFri CertiFri.P3
@@ -519,7 +521,10 @@ bounds of its profile. The field-balance statements add `keyedPlainOk`
 constant first argument) with one arity per tag; it fails on the IxVM, recursive verifier and
 aggregation keys, whose call channel (`1`) has one arity per function, whose ROM channel (`2`)
 has one per width, and whose function groups send lookups with a non-constant first argument.
-The verifier runs none of them. -/
+`verifyBatchBytes` runs none of them. `ix verify` runs `keyOk`, `keyedBaseOk`, `keyedPlainOk`
+and the production parameters on every batch key (`ConsumerChecks.ixVerifyAccepts`, through
+`Ix.Cli.BatchVerifier.check`), and CertiFRI's bundled checker (`FixedTables.programKeyCheck`,
+through `BatchVerifier.checkFixed`); it runs neither `keyedWeightOk` nor `keyedBalanceOk`. -/
 
 /-- The template of a key's family: the key with the default one-root commitment. -/
 def templateKey (k : Key) : Key :=

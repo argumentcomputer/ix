@@ -464,10 +464,12 @@ end LeafStatement
     Ix.Cert.MultiStark.Pinned.ixVerifyAccepts vk claimsBytes proofBytes = true →
       Ix.Cert.MultiStark.FixedTables.programKeyCheck vk sourceBytes = true →
         Ix.Cert.MultiStark.Pinned.noFixedOk key = false →
-          ∃ T,
-            (Ix.Cert.MultiStark.Pinned.aiurProfile key).keyChecksPinnedImported CertiFri.Stark.Preset.binary vk T false
-                true =
-              true -/
+          ∃ sys src,
+            Ix.Cert.MultiStark.FixedTables.Source.ofBytes sourceBytes = some src ∧
+              key.toPinnedSystem = some sys ∧
+                (Ix.Cert.MultiStark.Pinned.aiurProfile key).keyChecksPinnedImported CertiFri.Stark.Preset.binary vk
+                    (Ix.Cert.MultiStark.FixedTables.fixedTrace sys src.fixedTables) false true =
+                  true -/
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.Aggr.RecursionDeployed.keyChecksPinnedImported_of_ixVerify
 /-- info: @Ix.Cert.Aggr.Recursion.prob_tree_not_good_le_sim_after : ∀ {X : Type} {Y : X → Type} [inst : DecidableEq X]
   {Node : Type} [inst_1 : (x : X) → Fintype (Y x)] (R : Ix.Cert.Aggr.Recursion.RecSystem Y Node) {b : ℕ},
