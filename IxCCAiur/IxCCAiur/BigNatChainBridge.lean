@@ -2643,7 +2643,7 @@ def romValDepthBound (rom : Aiur.ROM F) : Nat :=
 private theorem foldl_max_ge_init {α : Type} (f : α → Nat) :
     ∀ (xs : List α) (init : Nat), init ≤ xs.foldl (fun acc x => Nat.max acc (f x)) init
   | [], _ => Nat.le_refl _
-  | _ :: xs, init => Nat.le_trans (Nat.le_max_left _ _) (foldl_max_ge_init f xs _)
+  | _ :: xs, _ => Nat.le_trans (Nat.le_max_left _ _) (foldl_max_ge_init f xs _)
 
 private theorem foldl_max_ge_mem {α : Type} (f : α → Nat) :
     ∀ {xs : List α} (init : Nat) {x : α}, x ∈ xs →
@@ -2764,10 +2764,10 @@ private theorem RepDepths.ptr_unique {rom : Aiur.ROM F} (valid : rom.Valid) {h�
       exact congrArg (· + 1) (ih contents₂)
     | field | tuple | construct => cases hv
   | nil =>
-    intro _ _ _ _ hd₂
+    rename_i hd₂
     cases hd₂; rfl
   | cons _ _ ih1 ih2 =>
-    intro _ _ _ _ hd₂
+    rename_i hd₂
     cases hd₂ with
     | cons h1 h2 => rw [ih1 h1, ih2 h2]
 
@@ -2819,16 +2819,18 @@ private theorem RepDepths.ptr_add_seen_le {rom : Aiur.ROM F} (valid : rom.Valid)
     simp only [List.length_cons] at hih
     omega
   | nil =>
-    intro seen hnd hsub _
+    rename_i seen hnd hsub _
     have hlen := nodup_subset_length_le hnd hsub
     omega
-  | cons _ _ ih1 ih2 =>
-    intro seen hnd hsub hge
+  | @cons _ _ _ _ p₁ _ p₂ _ _ _ ih1 ih2 =>
+    rename_i seen hnd hsub hge
     have h1 := ih1 seen hnd hsub (fun e he h' s' p' c' hd' =>
       Nat.le_trans (Nat.le_max_left _ _) (hge e he h' s' p' c' hd'))
     have h2 := ih2 seen hnd hsub (fun e he h' s' p' c' hd' =>
       Nat.le_trans (Nat.le_max_right _ _) (hge e he h' s' p' c' hd'))
-    omega
+    cases Nat.le_total p₁ p₂ with
+    | inl hle => rw [Nat.max_eq_right hle]; exact h2
+    | inr hle => rw [Nat.max_eq_left hle]; exact h1
 
 private theorem RepDepths.ctor_le_inline_add_ptr {rom : Aiur.ROM F} {heap : Heap F} :
     ∀ {s : SourceValue F} {v : Aiur.Value F} {p c : Nat},
@@ -2846,13 +2848,17 @@ private theorem RepDepths.ctor_le_inline_add_ptr {rom : Aiur.ROM F} {heap : Heap
     simp only [aiurValInlineDepth, Nat.zero_add, Nat.add_mul, Nat.one_mul]
     omega
   | nil => exact Nat.zero_le _
-  | @cons _ _ _ _ p₁ _ p₂ _ _ _ ih1 ih2 =>
+  | @cons _ v _ vs p₁ _ p₂ _ _ _ ih1 ih2 =>
     simp only [aiurValListInlineDepth]
+    have hl1 : aiurValInlineDepth v ≤ Nat.max (aiurValInlineDepth v) (aiurValListInlineDepth vs) :=
+      Nat.le_max_left _ _
+    have hl2 : aiurValListInlineDepth vs ≤ Nat.max (aiurValInlineDepth v) (aiurValListInlineDepth vs) :=
+      Nat.le_max_right _ _
     have hm1 : p₁ * romMaxInlineDepth rom ≤ Nat.max p₁ p₂ * romMaxInlineDepth rom :=
       Nat.mul_le_mul_right _ (Nat.le_max_left _ _)
     have hm2 : p₂ * romMaxInlineDepth rom ≤ Nat.max p₁ p₂ * romMaxInlineDepth rom :=
       Nat.mul_le_mul_right _ (Nat.le_max_right _ _)
-    omega
+    exact Nat.max_le.mpr ⟨by omega, by omega⟩
 
 variable [Field F] [DecidableEq F]
 
@@ -2871,31 +2877,32 @@ private theorem BVR_firValCtorDepth_le_repCtor {P : Program} {e be : String}
     intro _ _ _ _; exact Nat.zero_le _
   | ctor _ _ _ _ ih =>
     intro _ _ _ hrep
-    generalize hw : SourceValue.construct _ _ _ = w0 at hrep
+    generalize hw : (Aiur.Value.construct _ _ _ : SourceValue F) = w0 at hrep
     cases hrep with
     | construct items =>
-      cases hw
+      obtain ⟨_, _, rfl⟩ := Aiur.Value.construct.inj hw
       have hle := ih items
       simp only [firValCtorDepth]
       omega
     | field | tuple | ptr => cases hw
   | nil =>
-    intro _ _ _ _; exact Nat.zero_le _
+    exact Nat.zero_le _
   | cons atAddr _ _ ihHead ihTail =>
-    intro _ _ _ hrep
+    rename_i hrep
     cases hrep with
     | cons hHead hTail =>
-      generalize hw : SourceValue.ptr _ _ = w0 at hHead
+      generalize hw : (Aiur.Value.ptr _ _ : SourceValue F) = w0 at hHead
       cases hHead with
       | ptr source _ contents =>
-        cases hw
+        obtain ⟨_, rfl⟩ := Aiur.Value.ptr.inj hw
         have hH := Aiur.heap_get_of_prefix hpref source
         rw [atAddr, Option.some.injEq] at hH
         subst hH
         have h1 := ihHead contents
         have h2 := ihTail hTail
         simp only [firValCtorDepthList]
-        omega
+        exact Nat.max_le.mpr ⟨Nat.le_trans h1 (Nat.le_max_left _ _),
+          Nat.le_trans h2 (Nat.le_max_right _ _)⟩
       | field | tuple | construct => cases hw
 
 omit [DecidableEq F] in
@@ -2914,33 +2921,33 @@ private theorem BTVR_firValCtorDepth_le_repCtor {P : Program} {cert : ShapeCert}
     intro _ _ _ _; exact Nat.zero_le _
   | enumVal _ _ _ _ _ =>
     intro _ _ _ hrep
-    generalize hw : SourceValue.construct _ _ [] = w0 at hrep
+    generalize hw : (Aiur.Value.construct _ _ [] : SourceValue F) = w0 at hrep
     cases hrep with
-    | construct _ => cases hw; simp only [firValCtorDepth, firValCtorDepthList]; omega
+    | construct _ => simp only [firValCtorDepth, firValCtorDepthList]; omega
     | field | tuple | ptr => cases hw
   | dataVal _ _ _ _ _ _ _ _ ih =>
     intro _ _ _ hrep
-    generalize hw : SourceValue.construct _ _ _ = w0 at hrep
+    generalize hw : (Aiur.Value.construct _ _ _ : SourceValue F) = w0 at hrep
     cases hrep with
     | construct items =>
-      cases hw
+      obtain ⟨_, _, rfl⟩ := Aiur.Value.construct.inj hw
       have hle := ih items
       simp only [firValCtorDepth]
       omega
     | field | tuple | ptr => cases hw
   | dataPtrVal _ atAddr _ _ _ _ _ _ _ ih =>
     intro _ _ _ hrep
-    generalize hw : SourceValue.ptr _ _ = w0 at hrep
+    generalize hw : (Aiur.Value.ptr _ _ : SourceValue F) = w0 at hrep
     cases hrep with
     | ptr source _ contents =>
-      cases hw
+      obtain ⟨_, rfl⟩ := Aiur.Value.ptr.inj hw
       have hH := Aiur.heap_get_of_prefix hpref source
       rw [atAddr, Option.some.injEq] at hH
       subst hH
-      generalize hw2 : SourceValue.construct _ _ _ = w1 at contents
+      generalize hw2 : (Aiur.Value.construct _ _ _ : SourceValue F) = w1 at contents
       cases contents with
       | construct items =>
-        cases hw2
+        obtain ⟨_, _, rfl⟩ := Aiur.Value.construct.inj hw2
         have hle := ih items
         simp only [firValCtorDepth]
         omega
@@ -2950,30 +2957,32 @@ private theorem BTVR_firValCtorDepth_le_repCtor {P : Program} {cert : ShapeCert}
     intro _ _ _ hrep
     exact BVR_firValCtorDepth_le_repCtor hpref hbvr hrep
   | nil =>
-    intro _ _ _ _; exact Nat.zero_le _
+    exact Nat.zero_le _
   | consInline _ _ _ ihHead ihTail =>
-    intro _ _ _ hrep
+    rename_i hrep
     cases hrep with
     | cons hHead hTail =>
       have h1 := ihHead hHead
       have h2 := ihTail hTail
       simp only [firValCtorDepthList]
-      omega
+      exact Nat.max_le.mpr ⟨Nat.le_trans h1 (Nat.le_max_left _ _),
+        Nat.le_trans h2 (Nat.le_max_right _ _)⟩
   | consPtr _ atAddr _ _ ihHead ihTail =>
-    intro _ _ _ hrep
+    rename_i hrep
     cases hrep with
     | cons hHead hTail =>
-      generalize hw : SourceValue.ptr _ _ = w0 at hHead
+      generalize hw : (Aiur.Value.ptr _ _ : SourceValue F) = w0 at hHead
       cases hHead with
       | ptr source _ contents =>
-        cases hw
+        obtain ⟨_, rfl⟩ := Aiur.Value.ptr.inj hw
         have hH := Aiur.heap_get_of_prefix hpref source
         rw [atAddr, Option.some.injEq] at hH
         subst hH
         have h1 := ihHead contents
         have h2 := ihTail hTail
         simp only [firValCtorDepthList]
-        omega
+        exact Nat.max_le.mpr ⟨Nat.le_trans h1 (Nat.le_max_left _ _),
+          Nat.le_trans h2 (Nat.le_max_right _ _)⟩
       | field | tuple | construct => cases hw
 
 omit [DecidableEq F] in
@@ -3003,7 +3012,7 @@ theorem btvr_firValCtorDepth_le_romValDepthBound {P : Program} {cert : ShapeCert
       rw [List.getElem?_take_of_lt (Nat.lt_succ_self addr)]
       exact atAddr
     have hrdPtr : RepDepths rom (H.take (addr + 1))
-        (.ptr (SourceValue.construct (dataQName d) (ctorNameOf idx c.key) ws).type addr)
+        (.ptr (Aiur.Value.construct (dataQName d) (ctorNameOf idx c.key) ws : SourceValue F).type addr)
         (.ptr encoded.type address) (p + 1) depC :=
       .ptr hatTake hcell hrd
     have hptrBound : p + 1 ≤ rom.entries.length := by
@@ -3300,9 +3309,11 @@ theorem prepared_depth_grouped_activated_heap_sound_certified_bounded_cells
     (by simpa only [compiled.circuit.valid.entries_eq] using hmem) signed hderPhys
   have hderOrig := compiled.circuit.artifact.dedup_derives_bounded_backward
     (by simpa only [compiled.circuit.valid.entries_eq] using hmem) hderArt
-  have hentry := (compiled.circuit.inlined.valid.2.2 entry.resolved.name hmem).2
+  have hentry : Aiur.checkEntry compiled.circuit.inlined.program entry.resolved.name = .ok () :=
+    (compiled.circuit.inlined.valid.2.2 entry.resolved.name hmem).2
   have hmodel := compiled.circuit.valid.semanticModel
-  have publicArgs := hmodel.publicArguments hentry hderOrig.toDerives
+  have publicArgs := hmodel.publicArguments
+    (message := ⟨entry.resolved.name, wires, output⟩) hentry hderOrig.toDerives
   have encodedFree : ∀ value ∈ Aiur.entryValues args, value.pointerFree = true := by
     intro value member
     have typeMember : value.type ∈ wires.map Aiur.WireValue.type := by

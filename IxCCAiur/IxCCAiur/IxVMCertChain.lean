@@ -1384,8 +1384,6 @@ theorem ixvmInlineFuseClockBound_le_two_pow_55 {moduleProg : Aiur.Modules.Progra
             (compiled.circuit.inlined.maxExpandDepth + 1))) +
         (bindSlope + 1) * (8 * compiled.circuit.inlined.maxExpandDepth + 15 * u32D + 22) := by
     rw [Nat.mul_add 8, Nat.add_assoc, Nat.add_assoc, Nat.mul_add]
-    congr 2
-    omega
   rw [hexp]
   have hlinEq : (bindSlope + 1) *
       (8 * ((numRows * compiled.circuit.inlined.program.functions.length) *
