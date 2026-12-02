@@ -532,18 +532,18 @@ impl L3VerifierPins {
     )?;
     if !allow_development {
       let expected_root_vk = parse_hex_32(
-        crate::pipeline::verifying_keys::ROOT_VK_BLAKE3,
-        "compiled-in ROOT_VK_BLAKE3",
+        crate::pipeline::statement::RELEASE_ROOT_VK_BLAKE3,
+        "compiled-in RELEASE_ROOT_VK_BLAKE3",
       )?;
       if self.root_vk_blake3 != expected_root_vk {
         return Err(format!(
           "L3 root_vk_blake3 {} differs from this release's compiled-in aggregation key {}; pass --dev-srs only for custom/dev bundles",
           encode_hex(&self.root_vk_blake3),
-          crate::pipeline::verifying_keys::ROOT_VK_BLAKE3,
+          crate::pipeline::statement::RELEASE_ROOT_VK_BLAKE3,
         ));
       }
       if self.root_statement_prefix
-        != crate::pipeline::verifying_keys::STATEMENT_PREFIX
+        != crate::pipeline::statement::RELEASE_STATEMENT_PREFIX
       {
         return Err(
           "L3 root_statement_prefix differs from this release's compiled-in aggregation prefix; pass --dev-srs only for custom/dev bundles"
@@ -1134,15 +1134,16 @@ mod tests {
     let vk_sha256: [u8; 32] = Sha256::digest(&vk).into();
 
     let release_root_vk = parse_hex_32(
-      crate::pipeline::verifying_keys::ROOT_VK_BLAKE3,
-      "compiled-in ROOT_VK_BLAKE3",
+      crate::pipeline::statement::RELEASE_ROOT_VK_BLAKE3,
+      "compiled-in RELEASE_ROOT_VK_BLAKE3",
     )
     .unwrap();
     let pins = L3VerifierPins {
       curve: Curve::Bn254,
       setup: SetupClass::Ignition,
       root_vk_blake3: release_root_vk,
-      root_statement_prefix: crate::pipeline::verifying_keys::STATEMENT_PREFIX,
+      root_statement_prefix:
+        crate::pipeline::statement::RELEASE_STATEMENT_PREFIX,
       wrap_policy: sample_wrap_policy(0x22),
       terminal_vk_sha256: vk_sha256,
       terminal_vk: vk.clone(),
@@ -1373,9 +1374,11 @@ mod tests {
     setup_class: SetupClass,
   ) {
     let fixture = fx::NativeL3Fixture::<C>::new(srs);
-    let root_vk =
-      parse_hex_32(crate::pipeline::verifying_keys::ROOT_VK_BLAKE3, "root_vk")
-        .unwrap();
+    let root_vk = parse_hex_32(
+      crate::pipeline::statement::RELEASE_ROOT_VK_BLAKE3,
+      "root_vk",
+    )
+    .unwrap();
     let rogue_root_vk =
       parse_hex_32(fx::ROGUE_ROOT_KEY_HEX, "rogue_root_vk").unwrap();
     let wrap_policy = WrapPolicy {
@@ -1393,7 +1396,8 @@ mod tests {
       curve: C::CURVE,
       setup: setup_class,
       root_vk_blake3: root_vk,
-      root_statement_prefix: crate::pipeline::verifying_keys::STATEMENT_PREFIX,
+      root_statement_prefix:
+        crate::pipeline::statement::RELEASE_STATEMENT_PREFIX,
       wrap_policy: wrap_policy.clone(),
       terminal_vk_sha256: fixture.vk_sha256,
       terminal_vk: fixture.vk_bytes.clone(),
@@ -1569,5 +1573,279 @@ mod tests {
     )
     .unwrap();
     check_native_plonk_l3_controls::<Bls12381Curve>(&srs, SetupClass::Filecoin);
+  }
+
+  fn check_l3_deep_tamper_controls<C: AiurCurve>(
+    srs: &Srs<C>,
+    setup_class: SetupClass,
+  ) {
+    use crate::kzg::curve::{G1AffineOf, G1ProjectiveOf};
+    use ark_ec::{CurveGroup, PrimeGroup};
+
+    let fixture = fx::NativeL3Fixture::<C>::new(srs);
+    let root_vk =
+      parse_hex_32(crate::pipeline::statement::RELEASE_ROOT_VK_BLAKE3, "root_vk")
+        .unwrap();
+    let wrap_policy = WrapPolicy {
+      artifact_blake3: encode_hex(&[0x11; 32]),
+      key_blake3: fx::WRAP_KEY_HEX.to_owned(),
+      layout_blake3: encode_hex(&[0x33; 32]),
+      claim_prefix: [1, 0],
+    };
+    let pins = L3VerifierPins {
+      curve: C::CURVE,
+      setup: setup_class,
+      root_vk_blake3: root_vk,
+      root_statement_prefix: crate::pipeline::statement::RELEASE_STATEMENT_PREFIX,
+      wrap_policy,
+      terminal_vk_sha256: fixture.vk_sha256,
+      terminal_vk: fixture.vk_bytes.clone(),
+      anchors: fixture.anchors.clone(),
+    };
+    let stmt = pins.derive_statement(fx::CLAIM_BYTES).unwrap();
+    let args = derive_l3_public_inputs_for::<C>(&stmt);
+    let raw_proof = fixture.prove([args[0].0, args[1].0], [0x44u8; 32]);
+    let decoded = native::NativeProof::<C>::from_native_bytes(&raw_proof)
+      .expect("decode honest native proof");
+    let wrap_env = |proof: Vec<u8>| {
+      L3ProofEnvelope {
+        curve: C::CURVE,
+        terminal_vk_sha256: fixture.vk_sha256,
+        proof,
+      }
+      .encode()
+      .unwrap()
+    };
+    let honest_env = wrap_env(raw_proof.clone());
+    assert_eq!(
+      verify_l3_proof_with_options(fx::CLAIM_BYTES, &honest_env, &pins, true)
+        .unwrap(),
+      setup_class
+    );
+
+    let shift_g1 = |p: G1AffineOf<C>| -> G1AffineOf<C> {
+      (G1ProjectiveOf::<C>::from(p) + G1ProjectiveOf::<C>::generator())
+        .into_affine()
+    };
+
+    // 1. Mutating every cryptographic proof component fails verification through
+    //    `verify_l3_proof_with_options`.
+    let mutations: [(&str, Box<dyn Fn(&mut native::NativeProof<C>)>); 9] = [
+      ("lro[0]", Box::new(|p| p.lro[0] = shift_g1(p.lro[0]))),
+      ("z", Box::new(|p| p.z = shift_g1(p.z))),
+      ("h[0]", Box::new(|p| p.h[0] = shift_g1(p.h[0]))),
+      (
+        "bsb22[0]",
+        Box::new(|p| p.bsb22_commitments[0] = shift_g1(p.bsb22_commitments[0])),
+      ),
+      ("w_zeta", Box::new(|p| p.w_zeta = shift_g1(p.w_zeta))),
+      ("w_zeta_omega", Box::new(|p| p.w_zeta_omega = shift_g1(p.w_zeta_omega))),
+      ("claimed[0]", Box::new(|p| p.claimed_values[0] += C::FR_ONE)),
+      ("claimed[1]", Box::new(|p| p.claimed_values[1] += C::FR_ONE)),
+      ("z_shifted_eval", Box::new(|p| p.z_shifted_eval += C::FR_ONE)),
+    ];
+    for (name, mutate) in mutations {
+      let mut bad = decoded.clone();
+      mutate(&mut bad);
+      let env = wrap_env(bad.to_native_bytes().unwrap());
+      assert!(
+        verify_l3_proof_with_options(fx::CLAIM_BYTES, &env, &pins, true)
+          .is_err(),
+        "{}: L3 accepted mutated {name}",
+        C::NAME
+      );
+    }
+
+    // 2. Truncated and trailing-byte native proof payloads fail closed.
+    let trunc_env = wrap_env(raw_proof[..raw_proof.len() - 1].to_vec());
+    assert!(
+      verify_l3_proof_with_options(fx::CLAIM_BYTES, &trunc_env, &pins, true)
+        .is_err()
+    );
+    let mut ext_proof = raw_proof.clone();
+    ext_proof.push(0);
+    let ext_env = wrap_env(ext_proof);
+    assert!(
+      verify_l3_proof_with_options(fx::CLAIM_BYTES, &ext_env, &pins, true)
+        .is_err()
+    );
+
+    // 3. Forged / different-circuit VK substituted into pins with matching
+    //    SHA-256 and matching envelope header MUST still fail verification!
+    let mut forged_vk = fixture.vk.clone();
+    forged_vk.ql = shift_g1(forged_vk.ql);
+    let forged_vk_bytes = forged_vk.to_bytes().unwrap();
+    let forged_vk_sha256: [u8; 32] = Sha256::digest(&forged_vk_bytes).into();
+    let forged_pins = L3VerifierPins {
+      terminal_vk_sha256: forged_vk_sha256,
+      terminal_vk: forged_vk_bytes,
+      ..pins.clone()
+    };
+    let forged_env = L3ProofEnvelope {
+      curve: C::CURVE,
+      terminal_vk_sha256: forged_vk_sha256,
+      proof: raw_proof,
+    }
+    .encode()
+    .unwrap();
+    assert!(
+      verify_l3_proof_with_options(
+        fx::CLAIM_BYTES,
+        &forged_env,
+        &forged_pins,
+        true
+      )
+      .is_err(),
+      "{}: L3 accepted proof under forged VK with matching SHA-256",
+      C::NAME
+    );
+
+    // 4. End-to-end production `verify_l3_proof` (`allow_development = false`)
+    //    must reject a ceremony bundle carrying non-release root VK or prefix.
+    if setup_class != SetupClass::Development {
+      let mut non_release_vk_pins = pins.clone();
+      non_release_vk_pins.root_vk_blake3[0] ^= 1;
+      assert!(
+        verify_l3_proof(fx::CLAIM_BYTES, &honest_env, &non_release_vk_pins)
+          .is_err()
+      );
+      let mut non_release_prefix_pins = pins;
+      non_release_prefix_pins.root_statement_prefix[1] ^= 1;
+      assert!(
+        verify_l3_proof(fx::CLAIM_BYTES, &honest_env, &non_release_prefix_pins)
+          .is_err()
+      );
+    }
+  }
+
+  #[test]
+  fn l3_verifier_deep_tamper_controls_both_curves_and_bundle_schema() {
+    let bn_srs = Srs::<Bn254Curve>::unsafe_dev_setup(16, b"l3-deep-bn254");
+    check_l3_deep_tamper_controls::<Bn254Curve>(&bn_srs, SetupClass::Development);
+
+    let fixture_dir =
+      Path::new(env!("CARGO_MANIFEST_DIR")).join(FILECOIN_PREFIX_2P8_FIXTURE);
+    let bls_srs = load_filecoin_cache(
+      &fixture_dir,
+      FILECOIN_PREFIX_2P8_MANIFEST_BLAKE3,
+      16,
+    )
+    .unwrap();
+    check_l3_deep_tamper_controls::<Bls12381Curve>(&bls_srs, SetupClass::Filecoin);
+
+    // Cross-curve `IXNPPR01` proof (BN254 proof stuffed inside BLS12-381 `IXL3`
+    // envelope) and BLS12-381 torsion point `(0, 2)` rejected fail-closed.
+    let bn_fx = fx::NativeL3Fixture::<Bn254Curve>::new(&bn_srs);
+    let bls_fx = fx::NativeL3Fixture::<Bls12381Curve>::new(&bls_srs);
+    let root_vk =
+      parse_hex_32(crate::pipeline::statement::RELEASE_ROOT_VK_BLAKE3, "root_vk")
+        .unwrap();
+    let wrap_policy = WrapPolicy {
+      artifact_blake3: encode_hex(&[0x11; 32]),
+      key_blake3: fx::WRAP_KEY_HEX.to_owned(),
+      layout_blake3: encode_hex(&[0x33; 32]),
+      claim_prefix: [1, 0],
+    };
+    let bls_pins = L3VerifierPins {
+      curve: Curve::Bls12381,
+      setup: SetupClass::Filecoin,
+      root_vk_blake3: root_vk,
+      root_statement_prefix: crate::pipeline::statement::RELEASE_STATEMENT_PREFIX,
+      wrap_policy,
+      terminal_vk_sha256: bls_fx.vk_sha256,
+      terminal_vk: bls_fx.vk_bytes.clone(),
+      anchors: bls_fx.anchors.clone(),
+    };
+    let bn_stmt = bls_pins.derive_statement(fx::CLAIM_BYTES).unwrap();
+    let bn_args = derive_l3_public_inputs_for::<Bn254Curve>(&bn_stmt);
+    let bn_proof = bn_fx.prove([bn_args[0].0, bn_args[1].0], [0x55u8; 32]);
+    let cross_curve_env = L3ProofEnvelope {
+      curve: Curve::Bls12381,
+      terminal_vk_sha256: bls_fx.vk_sha256,
+      proof: bn_proof,
+    }
+    .encode()
+    .unwrap();
+    assert!(
+      verify_l3_proof(fx::CLAIM_BYTES, &cross_curve_env, &bls_pins).is_err(),
+      "BLS12-381 L3 verifier accepted BN254 IXNPPR01 payload"
+    );
+
+    // BLS12-381 torsion point (0, 2) serialized into native proof rejected.
+    let bls_args = derive_l3_public_inputs_for::<Bls12381Curve>(&bn_stmt);
+    let bls_raw = bls_fx.prove([bls_args[0].0, bls_args[1].0], [0x66u8; 32]);
+    let mut bls_proof =
+      native::NativeProof::<Bls12381Curve>::from_native_bytes(&bls_raw).unwrap();
+    let torsion = ark_bls12_381::G1Affine::new_unchecked(
+      ark_bls12_381::Fq::from(0u64),
+      ark_bls12_381::Fq::from(2u64),
+    );
+    assert!(torsion.is_on_curve());
+    assert!(!torsion.is_in_correct_subgroup_assuming_on_curve());
+    bls_proof.lro[0] = torsion;
+    let torsion_env = L3ProofEnvelope {
+      curve: Curve::Bls12381,
+      terminal_vk_sha256: bls_fx.vk_sha256,
+      proof: bls_proof.to_native_bytes().unwrap(),
+    }
+    .encode()
+    .unwrap();
+    assert!(
+      verify_l3_proof(fx::CLAIM_BYTES, &torsion_env, &bls_pins).is_err(),
+      "BLS12-381 L3 verifier accepted torsion G1 point"
+    );
+
+    // Bundle schema negative controls (checked under valid BLAKE3 pin).
+    let base_bundle = bls_pins.to_bundle(None);
+    let check_bundle_rejected = |json_bytes: &[u8], label: &str| {
+      let pin = *blake3::hash(json_bytes).as_bytes();
+      assert!(
+        L3VerifierBundle::from_pinned_bytes(json_bytes, &pin, None).is_err(),
+        "bundle schema accepted {label}"
+      );
+    };
+
+    // Both terminal_vk_hex and terminal_vk_path set.
+    let mut both_vk = base_bundle.clone();
+    both_vk.terminal_vk_path = Some(PathBuf::from("vk.bin"));
+    check_bundle_rejected(&serde_json::to_vec(&both_vk).unwrap(), "both VK fields");
+
+    // Neither terminal_vk_hex nor terminal_vk_path set.
+    let mut neither_vk = base_bundle.clone();
+    neither_vk.terminal_vk_hex = None;
+    check_bundle_rejected(
+      &serde_json::to_vec(&neither_vk).unwrap(),
+      "missing VK fields",
+    );
+
+    // Unsupported format.
+    let mut bad_fmt = base_bundle.clone();
+    bad_fmt.format = "ix-l3-verifier-v99".into();
+    check_bundle_rejected(&serde_json::to_vec(&bad_fmt).unwrap(), "bad format");
+
+    // Groth16 setup rejected for L3 PLONK.
+    let mut groth16_setup = base_bundle.clone();
+    groth16_setup.setup = "groth16".into();
+    check_bundle_rejected(
+      &serde_json::to_vec(&groth16_setup).unwrap(),
+      "groth16 setup",
+    );
+
+    // Unknown JSON field rejected via deny_unknown_fields.
+    let mut val = serde_json::to_value(&base_bundle).unwrap();
+    val["unexpected_field"] = serde_json::json!(true);
+    check_bundle_rejected(
+      &serde_json::to_vec(&val).unwrap(),
+      "unknown JSON field",
+    );
+
+    // Cross-curve VK bytes inside BLS12-381 bundle rejected eagerly.
+    let mut cross_vk = base_bundle;
+    cross_vk.terminal_vk_hex = Some(encode_hex(&bn_fx.vk_bytes));
+    cross_vk.terminal_vk_sha256 = encode_hex(&bn_fx.vk_sha256);
+    check_bundle_rejected(
+      &serde_json::to_vec(&cross_vk).unwrap(),
+      "BN254 VK in BLS12-381 bundle",
+    );
   }
 }

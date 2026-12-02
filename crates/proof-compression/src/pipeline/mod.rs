@@ -38,8 +38,11 @@ pub(crate) mod verifying_keys;
 pub use verifying_keys::release_root_layout;
 mod setup;
 pub use setup::{SetupClass, SetupConfig};
-mod statement;
-pub use statement::backend_prefix;
+pub(crate) mod statement;
+pub use statement::{
+  RELEASE_KEYS_ROOT, RELEASE_ROOT_VK_BLAKE3, RELEASE_STATEMENT_PREFIX,
+  backend_prefix, backend_prefix_from_digests,
+};
 pub(crate) mod storage;
 mod wrap;
 
