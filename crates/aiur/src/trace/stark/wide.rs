@@ -773,7 +773,6 @@ impl<'p, 'a, B: WitnessField> WideBackend<'p, 'a, B> {
     }
     check_system_shape(
       &self.system,
-      self.parameters(),
       &vec![true; log_heights.len()],
       log_heights,
     )?;

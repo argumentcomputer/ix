@@ -339,7 +339,6 @@ fn degree(e: &Expr<Val>) -> usize {
 /// every active matrix, including height 1.
 fn check_system_shape(
   system: &System<GoldilocksBlake3V6Config>,
-  parameters: Parameters,
   active: &[bool],
   degrees: &[u8],
 ) -> Result<(), String> {
@@ -357,9 +356,10 @@ fn check_system_shape(
       continue;
     }
     let log = *degrees.next().ok_or("missing trace height")?;
-    // Goldilocks has 2-adicity 32. Include the commitment blowup.
-    if usize::from(log) + parameters.log_blowup > 32 {
-      return Err("trace domain exceeds Goldilocks capacity".into());
+    // The configuration caps trace heights: `32 - log_blowup` with stage-1
+    // pinning, `31 - log_blowup` without (`v6_max_log_degree`).
+    if usize::from(log) > system.config.max_log_degree() {
+      return Err("trace domain exceeds the configuration's height cap".into());
     }
     let height = 1u64 << log;
     if circuit.preprocessed_height != 0
@@ -1635,7 +1635,7 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
 
   /// [`check_system_shape`] of this backend's system.
   fn check_shape(&self, active: &[bool], degrees: &[u8]) -> Result<(), String> {
-    check_system_shape(&self.system, self.parameters, active, degrees)
+    check_system_shape(&self.system, active, degrees)
   }
 
   /// Prove an already prepared witness. A malformed witness may produce an
