@@ -2533,7 +2533,7 @@ def readSysParams (s : ByteList) : ParseSysParams :=
       rest := r7.rest }
 
 /-- Exact `SystemDeserialize::read_system` with trailing-byte rejection.
-Checks `proto_ver == 6`, `ext_deg == 3`, `fri_batching == 1`, constructs exact
+Checks the key layout `proto_ver == 7`, `ext_deg == 3`, `fri_batching == 1`, constructs exact
 `seed_head ++ shape_body` transcript limbs, and rejects any trailing bytes. -/
 @[circuit_noinline]
 def readSystem (s : ByteList) : ParseSysKey :=
@@ -2545,7 +2545,7 @@ def readSystem (s : ByteList) : ParseSysKey :=
   let rParams := readSysParams rVk.rest
   let rn := readU16Limb rParams.rest
   let hdrOk := rProto.ok * rExt.ok * rBatch.ok * rVk.ok * rParams.ok * rn.ok
-  if hdrOk == 0 || rProto.val != 6 || rExt.val != 3 || rBatch.val != 1 then bad
+  if hdrOk == 0 || rProto.val != 7 || rExt.val != 3 || rBatch.val != 1 then bad
   else
     let rCircs := readSysCircuitsN rn.rest rn.val
     let rCommit := readOptCommit rCircs.rest
@@ -3120,11 +3120,12 @@ def encodeOptIdxsOnto (ois : OptIdxList) (tail : ByteList) : ByteList :=
     | .someIdx idx => encodeU16LEOnto idx (encodeOptIdxsOnto rest tail)
 termination_by structural ois
 
-/-- Canonical binary encoding of a Protocol `v6` `SysKey` (`proto_ver=6, ext_deg=3, fri_batching=1`). -/
+/-- Canonical binary encoding of a Protocol `v6` `SysKey` in key layout `7` (`proto_ver=7, ext_deg=3,
+fri_batching=1`). -/
 def encodeSystem (vkDigest : DigestBytes) (params : SysParams) (circuits : SysCircuitList)
     (commit : OptCommit) (prepIndices : OptIdxList) : ByteList :=
   let n := sysCircuitListLen circuits
-  encodeU16LEOnto 6
+  encodeU16LEOnto 7
     (encodeU16LEOnto 3
       (encodeU16LEOnto 1
         (digestBytesOnto vkDigest
@@ -3445,6 +3446,7 @@ private def sampleSysBytes : ByteList := mkPinTestSysBytes 0
 
 #guard (readSystem sampleSysBytes).ok == 1
 #guard (readSystem (.cons 5 (match sampleSysBytes with | .nil => .nil | .cons _ t => t))).ok == 0  -- bad proto_ver
+#guard (readSystem (.cons 6 (match sampleSysBytes with | .nil => .nil | .cons _ t => t))).ok == 0  -- v6 key layout
 #guard (readSystem (byteListAppend sampleSysBytes (.cons 0 .nil))).ok == 0                          -- trailing byte
 
 -- Stage-1 pinning flag: `0` or `1` only; under pinning the seed carries one more limb, `1`

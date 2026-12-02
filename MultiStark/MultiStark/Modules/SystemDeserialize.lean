@@ -339,7 +339,7 @@ module SystemDeserialize {
 
   inline fn read_system(i: Bytes::Stream) -> (Sys, Bytes::Stream) {
       let (proto_ver, i0) = read_vk_u16(i);
-      assert_eq!(proto_ver, 6, "vk: only Protocol v6 is accepted");
+      assert_eq!(proto_ver, 7, "vk: only key layout 7 (Protocol v6 with the pinning flag) is accepted");
       let (ext_deg, i1) = read_vk_u16(i0);
       assert_eq!(ext_deg, 3, "vk: only Fp^3 cubic extension (degree 3) is accepted");
       let (fri_batching, i2) = read_vk_u16(i1);

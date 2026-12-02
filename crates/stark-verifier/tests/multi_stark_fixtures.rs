@@ -167,7 +167,7 @@ fn wire_verify_system(
   expected_fp: FriParameters,
 ) -> Result<(), String> {
   let mut c = WireCursor::new(bytes);
-  assert_eq!(c.read_u16_le()?, usize::from(stark_key::PROTOCOL_VERSION));
+  assert_eq!(c.read_u16_le()?, usize::from(stark_key::KEY_LAYOUT_VERSION));
   assert_eq!(c.read_u16_le()?, usize::from(stark_key::EXTENSION_DEGREE));
   assert_eq!(c.read_u16_le()?, usize::from(stark_key::FRI_BATCHING_TENSOR));
   assert_eq!(c.read_digest()?, expected_system.vk_digest);

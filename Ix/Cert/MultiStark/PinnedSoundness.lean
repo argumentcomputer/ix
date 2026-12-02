@@ -11,7 +11,7 @@ import CertiFriProofs.P3.PinnedKeyCoverage
 
 Random-oracle soundness statements for `Ix.Cert.MultiStark.verifyBatchBytes`, the Lean verifier
 Ix runs, on keys with stage-1 pinning at the production parameters (`logBlowup 2`, at least `128`
-queries, query proof of work `20`), each CertiFRI's statement (CertiFRI `469f2ca`) instantiated
+queries, query proof of work `20`), each CertiFRI's statement (CertiFRI `d0d12be`) instantiated
 at the key's Aiur profile (`Pinned.aiurProfile`).
 
 ## The statement a pinned batch is accepted for

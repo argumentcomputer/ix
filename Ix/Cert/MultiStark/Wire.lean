@@ -7,7 +7,7 @@ import CertiFriP3.DomainSep
 Exact, Mathlib-free binary decoders matching Protocol `v6` (`Fp^3`, `FriBatching::Tensor`):
 1. `StarkSystem.fromBytes` — full parity with `crates/stark-key/src/lib.rs` (v6 dense format)
    for keys without stage-1 pinning:
-   - strict `proto_ver == 6`, `ext_deg == 3`, `fri_batching == 1`, exact EOF;
+   - strict key layout `proto_ver == 7`, `ext_deg == 3`, `fri_batching == 1`, exact EOF;
    - the eighth header parameter, the stage-1 pinning flag, is `0` (`rawKeyFlagWord`); keys with
      the flag set are verified by `Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned`;
    - canonical `ConstSmall`/`ConstBig` field encodings (rejecting `ConstBig ≤ 0xFFFF` and `≥ p`);
@@ -603,8 +603,8 @@ private def readSysCircuit : DecodeM SysCircuit := do
 
 private def readStarkSystemRaw : DecodeM StarkSystem := do
   let protoVer ← readU16LE
-  unless protoVer == 6 do
-    throw s!"vk: only Protocol v6 is accepted, got {protoVer}"
+  unless protoVer == 7 do
+    throw s!"vk: only key layout 7 (Protocol v6 with the pinning flag) is accepted, got {protoVer}"
   let extDeg ← readU16LE
   unless extDeg == 3 do
     throw s!"vk: only Fp^3 cubic extension (degree 3) is accepted, got {extDeg}"
@@ -677,11 +677,11 @@ theorem StarkSystem.fromBytes_sound {bytes : ByteArray} {sys : StarkSystem}
   subst h2
   exact validateStarkSystemStructural_sound hv
 
-/-- Serialize a `StarkSystem` in the Protocol `v6` dense verifying-key wire format
+/-- Serialize a `StarkSystem` in the Protocol `v6` dense verifying-key wire format, key layout `7`
 (`crates/stark-key/src/lib.rs`, `to_bytes`). -/
 def StarkSystem.toBytes (sys : StarkSystem) : ByteArray := Id.run do
   let mut buf := ByteArray.empty
-  buf := pushU16LE buf 6
+  buf := pushU16LE buf 7
   buf := pushU16LE buf 3
   buf := pushU16LE buf 1
   buf := buf ++ sys.vkDigest.toBytes
@@ -795,6 +795,15 @@ private def readFriProof : DecodeM (FriProof F EF D (PrunedPaths D) (PrunedPaths
     queryPowWitness
   }
 
+/-- The opened values of the fixed traces: absent, or present with at least one matrix. A present
+round of no matrices would be a second encoding of the absent one; multi-stark's verifier rejects
+it (`None` exactly when the key has no fixed traces), and so does CertiFRI's decoder
+(`Wire.preprocessedRound`). -/
+private def readPreprocessedRound : DecodeM (Option OpenedRound) := do
+  match ← readOption readOpenedRound with
+  | some r => if r.isEmpty then throw "proof: empty fixed-trace openings" else pure (some r)
+  | none => pure none
+
 private def readShardProof : DecodeM ShardProof := do
   let active ← readVec readBool
   let stage1Trace ← readMerkleCap
@@ -805,7 +814,7 @@ private def readShardProof : DecodeM ShardProof := do
   let logDegrees := (← readVec readU8).map UInt8.toNat
   let openingProof ← readFriProof
   let quotientOpenedValues ← readOpenedRound
-  let preprocessedOpenedValues ← readOption readOpenedRound
+  let preprocessedOpenedValues ← readPreprocessedRound
   let stage1OpenedValues ← readOpenedRound
   let stage2OpenedValues ← readOpenedRound
   pure {

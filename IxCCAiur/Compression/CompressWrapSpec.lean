@@ -2406,7 +2406,7 @@ private theorem readSysParams_append (s extra : ByteList) (hok : (readSysParams 
 
 /-- **Headline Wire & Structural VK Soundness (`readSystem`)**:
 acceptance implies complete consumption (`rest = .nil`), `< 256` validity of all bytes,
-exact Protocol `v6` / `ext_deg = 3` / `fri_batching = 1` magic header, full structural
+exact key layout `7` (Protocol `v6`) / `ext_deg = 3` / `fri_batching = 1` magic header, full structural
 verifying-key well-formedness (`SysKeyWellFormed`: `prepWidth = 0 ↔ prepHeight = 0`,
 power-of-two `prepHeight`, `1 ≤ lookupGroupSize ≤ 8`, DAG acyclicity, `NoCommit ⇒ NoIdx`,
 monotonic `OptIdx` ranking), automatic byte-length bound `≤ 1024 * 2^64`, and strict
@@ -2415,7 +2415,7 @@ theorem readSystem_sound (s : ByteList) (hok : (readSystem s).ok = 1) :
     let r := readSystem s
     r.rest = .nil ∧
     ValidBytes s ∧
-    (readU16LE s).val = 6 ∧
+    (readU16LE s).val = 7 ∧
     (readU16LE (readU16LE s).rest).val = 3 ∧
     (readU16LE (readU16LE (readU16LE s).rest).rest).val = 1 ∧
     SysKeyWellFormed r.val ∧
@@ -2437,12 +2437,12 @@ theorem readSystem_sound (s : ByteList) (hok : (readSystem s).ok = 1) :
     readLeNatAux_ok_zero_or_one 2 rParams.rest 1 0
   generalize hrN : readU16Limb rParams.rest = rn at hN01
   set hdrOk := rProto.ok * rExt.ok * rBatch.ok * rVk.ok * rParams.ok * rn.ok
-  by_cases hbad1 : ((hdrOk == 0) || (rProto.val != 6) || (rExt.val != 3) || (rBatch.val != 1)) = true
+  by_cases hbad1 : ((hdrOk == 0) || (rProto.val != 7) || (rExt.val != 3) || (rBatch.val != 1)) = true
   · have hEq : (readSystem s).ok = 0 := by
       unfold readSystem; dsimp only
       rw [hrP, hrE, hrB, hrV, hrPa, hrN, ite_eq_left hbad1]
     rw [hEq] at hok; cases hok
-  · have hbad1F : ((hdrOk == 0) || (rProto.val != 6) || (rExt.val != 3) || (rBatch.val != 1)) = false :=
+  · have hbad1F : ((hdrOk == 0) || (rProto.val != 7) || (rExt.val != 3) || (rBatch.val != 1)) = false :=
       Bool.eq_false_iff.mpr hbad1
     have hbad1F' := hbad1F
     simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne, bne_eq_false_iff_eq] at hbad1F'
@@ -8917,7 +8917,7 @@ structure CompressWrapAccepted
   sys_ok : (readSystem keyBytes).ok = 1
   sys_rest_nil : (readSystem keyBytes).rest = .nil
   sys_header_pin :
-    (readU16LE keyBytes).val = 6 ∧
+    (readU16LE keyBytes).val = 7 ∧
     (readU16LE (readU16LE keyBytes).rest).val = 3 ∧
     (readU16LE (readU16LE (readU16LE keyBytes).rest).rest).val = 1
   sys_wf : SysKeyWellFormed (readSystem keyBytes).val

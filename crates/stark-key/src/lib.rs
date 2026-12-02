@@ -24,7 +24,8 @@
 //!
 //! ```text
 //! GLOBAL HEADER
-//!   u16 LE       protocol_version = 6  (fail-closed; rejects v5!)
+//!   u16 LE       key_layout_version = 7 (fail-closed; rejects the v6 layout
+//!                without the pinning flag, and v5)
 //!   u16 LE       extension_degree = 3  (Fp[X]/(X^3 - X - 1); rejects Fp^2!)
 //!   u16 LE       fri_batching = 1      (1 = Tensor; rejects Horner!)
 //!   32 bytes     vk_digest             (BLAKE3 derive_key("multi-stark/v6/vk"),
@@ -95,8 +96,12 @@ use multi_stark::{
   },
 };
 
-/// Wire protocol version required by production Ix (Protocol v6).
-pub const PROTOCOL_VERSION: u16 = 6;
+/// Version of the key layout, the first `u16` of a key: the Protocol v6 header
+/// with the stage-1 pinning flag as an eighth parameter. A key of the earlier
+/// layout (`6`, seven parameters) has its circuit count where this layout has
+/// the flag; the version check rejects it instead of reading it shifted. The
+/// version is bound neither into `vk_digest` nor into the challenger seed.
+pub const KEY_LAYOUT_VERSION: u16 = 7;
 /// Wire extension degree required by production Ix (Fp^3 = Fp[X]/(X^3 - X - 1)).
 pub const EXTENSION_DEGREE: u16 = 3;
 /// Wire FRI batching tag required by production Ix (`FriBatching::Tensor`).
@@ -558,7 +563,12 @@ pub fn try_to_bytes_named(
   }
   check_wire_limits(system, circuit_names)?;
   let mut buf = Vec::new();
-  push_u16(&mut buf, usize::from(PROTOCOL_VERSION), "vk header", "protocol_version")?;
+  push_u16(
+    &mut buf,
+    usize::from(KEY_LAYOUT_VERSION),
+    "vk header",
+    "key_layout_version",
+  )?;
   push_u16(&mut buf, usize::from(EXTENSION_DEGREE), "vk header", "extension_degree")?;
   push_u16(&mut buf, usize::from(FRI_BATCHING_TENSOR), "vk header", "fri_batching")?;
   buf.extend_from_slice(&system.vk_digest);
@@ -1015,10 +1025,10 @@ pub fn from_bytes_below_floor(bytes: &[u8]) -> Result<Decoded, String> {
 
 fn decode(bytes: &[u8], floor: bool) -> Result<Decoded, String> {
   let mut r = Seg { buf: bytes, pos: 0 };
-  let protocol_version = r.u16()?;
-  if protocol_version != PROTOCOL_VERSION {
+  let layout_version = r.u16()?;
+  if layout_version != KEY_LAYOUT_VERSION {
     return Err(format!(
-      "unsupported protocol_version {protocol_version}: Protocol v{PROTOCOL_VERSION} (Fp^3) required"
+      "unsupported key_layout_version {layout_version}: layout {KEY_LAYOUT_VERSION} (Protocol v6, Fp^3, pinning flag) required"
     ));
   }
   let extension_degree = r.u16()?;
@@ -1365,15 +1375,38 @@ mod tests {
     bytes
   }
 
+  /// A key of the v6 layout: version `6` and seven parameters, the pinning
+  /// flag absent.
+  fn legacy_v6_layout() -> Vec<u8> {
+    let mut bytes = encoded();
+    bytes[0..2].copy_from_slice(&6u16.to_le_bytes());
+    let flag = PARAM_HEADER_OFFSET + 2 * PINNING_FIELD;
+    bytes.drain(flag..flag + 2);
+    bytes
+  }
+
+  #[test]
+  fn rejects_the_v6_key_layout() {
+    let bytes = legacy_v6_layout();
+    let err = from_bytes(&bytes).err().expect("accepted a v6-layout key");
+    assert!(err.contains("key_layout_version"), "{err}");
+    assert!(from_bytes_below_floor(&bytes).is_err());
+    // Read as layout 7, its circuit count would be taken for the flag.
+    let mut relabeled = bytes;
+    relabeled[0..2].copy_from_slice(&KEY_LAYOUT_VERSION.to_le_bytes());
+    assert!(from_bytes(&relabeled).is_err());
+  }
+
   #[test]
   fn rejects_v5_fp2_horner_and_forged_vk_digest() {
-    // Reject protocol_version != 6 (including legacy v5 keys starting with log_blowup 1..4).
-    for v in [0u16, 1, 2, 3, 4, 5, 7] {
+    // Reject a key layout other than 7 (including the v6 layout, and legacy v5
+    // keys starting with log_blowup 1..4).
+    for v in [0u16, 1, 2, 3, 4, 5, 6, 8] {
       let mut bytes = encoded();
       bytes[0..2].copy_from_slice(&v.to_le_bytes());
       let err =
-        from_bytes(&bytes).err().expect("accepted wrong protocol_version");
-      assert!(err.contains("protocol_version"), "{err}");
+        from_bytes(&bytes).err().expect("accepted wrong key_layout_version");
+      assert!(err.contains("key_layout_version"), "{err}");
       assert!(from_bytes_below_floor(&bytes).is_err());
     }
     // Reject extension_degree != 3 (no Fp^2 downgrade!).
@@ -1464,7 +1497,7 @@ mod tests {
     let put_u32 = |b: &mut Vec<u8>, v: usize| {
       push_u32(b, v, "test", "field").unwrap();
     };
-    put_u16(&mut buf, usize::from(PROTOCOL_VERSION));
+    put_u16(&mut buf, usize::from(KEY_LAYOUT_VERSION));
     put_u16(&mut buf, usize::from(EXTENSION_DEGREE));
     put_u16(&mut buf, usize::from(FRI_BATCHING_TENSOR));
     let digest_offset = buf.len();

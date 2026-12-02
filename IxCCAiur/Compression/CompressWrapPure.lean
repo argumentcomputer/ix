@@ -2941,8 +2941,8 @@ def smokeKeyBytes : ByteList :=
       (u64BytesOnto (u64BytesOfU32 2)
         (u64BytesOnto (u64BytesOfU32 3)
           (u64BytesOnto (u64BytesOfU32 4) paramsAndRest)))
-  -- proto_ver=6, ext_deg=3, fri_batching=1
-  .cons 6 (.cons 0 (.cons 3 (.cons 0 (.cons 1 (.cons 0 vkAndRest)))))
+  -- proto_ver=7 (key layout), ext_deg=3, fri_batching=1
+  .cons 7 (.cons 0 (.cons 3 (.cons 0 (.cons 1 (.cons 0 vkAndRest)))))
 
 /-- Build canonical serialized `Claims` byte stream (`24` bytes = count `1`, len `1`,
 word `claimVal`) for `< 2^32` `claimVal`. -/
@@ -3541,9 +3541,10 @@ private def fxPinnedWith (pinned : OpenedRound) : RealFixture :=
   fxBinary.stmt.w4 fxBinary.stmt.w5 fxBinary.stmt.w6 fxBinary.stmt.w7
   fxBinary.keyBytes fxBinary.claimsBytes fxBinary.proofBytes == 0
 
--- 4. Bad magic (`proto_ver != 6`) rejected (even with recomputed statement digest!)
+-- 4. Bad magic (`proto_ver != 7`, here the v6 key layout) rejected (even with recomputed
+-- statement digest!)
 private def badMagicKey : ByteList :=
-  match fxBinary.keyBytes with | .nil => .nil | .cons _ rest => .cons 7 rest
+  match fxBinary.keyBytes with | .nil => .nil | .cons _ rest => .cons 6 rest
 private def badMagicStmt : Digest32Words := computeStatementDigest badMagicKey fxBinary.claimsBytes
 #guard verifyRootBytesWithFloor 0 0 0 0 0 0 0 0 0
   badMagicStmt.w0 badMagicStmt.w1 badMagicStmt.w2 badMagicStmt.w3

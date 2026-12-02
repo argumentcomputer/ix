@@ -360,7 +360,11 @@ module Pcs {
   fn pcs_check_witness(input: Bytes::Stream, witness: UInt64::U64, bits: Field) -> (Bytes::Stream, Bytes::Stream) {
       assert_eq!(Goldilocks::gl_lt_p(witness), 1);
       match bits {
-        0 => {  (input, (&(Lists::Node::Nil))) } ,
+        0 => {
+          -- At zero bits the witness is neither absorbed nor checked: only `0`, what grinding
+          -- returns, is a canonical encoding (multi-stark `pow_witnesses_admissible`).
+          assert_eq!(UInt64::is_zero(witness), 1);
+          (input, (&(Lists::Node::Nil))) } ,
         _ => {
           let (pbits, i1, o1) = Transcript::ch_sample_bits(StarkVerifier::snoc_b8(input, witness), (&(Lists::Node::Nil)), bits);
           assert_eq!(bits_to_num(pbits), 0);

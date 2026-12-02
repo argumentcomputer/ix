@@ -22,7 +22,7 @@ BLAKE3 `derive_key`, `FriBatching::Tensor`, `vk_digest`) binary fixtures coverin
    its fixed table at another height, each rejected
 
 For every accepted fixture, verifies genuine proof acceptance AND rejection of tampered
-proof tail, tampered proof header, tampered claims, truncated proof, Protocol `v5` /
+proof tail, tampered proof header, tampered claims, truncated proof, the `v6` key layout, Protocol `v5` /
 $\mathbb{F}_{p^2}$ / `FriBatching::Horner` header downgrade attacks, and a stage-1 pinning flag
 other than `0` or `1`. Every fixture but `single_no_prep` is stage-1 pinned; for those the
 verifier also rejects a changed value at `z₀`, the key with its pinning flag cleared, and the
@@ -57,6 +57,12 @@ private def pinFlag (sys : ByteArray) : Nat :=
 /-- The key with its stage-1 pinning flag replaced by `flag`. -/
 private def withPinFlag (sys : ByteArray) (flag : UInt16) : ByteArray :=
   setU16LE sys pinFlagOffset flag
+
+/-- The key in the layout of version `6`: version `6` and seven parameters, without the pinning
+flag, as keys were written before layout `7`. -/
+private def legacyV6Layout (sys : ByteArray) : ByteArray :=
+  let v6 := setU16LE sys 0 6
+  v6.extract 0 pinFlagOffset ++ v6.extract (pinFlagOffset + 2) v6.size
 
 private def readU64At (bs : ByteArray) (i : Nat) : Option Nat :=
   if i + 8 ≤ bs.size then
@@ -221,7 +227,7 @@ private def rawSingleNodeConstBigKey (rawVal : Nat) (canonicalVk : Bool) : ByteA
     else
       default
   let mut buf := ByteArray.empty
-  buf := pushU16LE buf 6
+  buf := pushU16LE buf 7 -- key layout
   buf := pushU16LE buf 3
   buf := pushU16LE buf 1
   buf := buf ++ digest.toBytes
@@ -306,6 +312,8 @@ def decoderParitySuite : IO (List TestSeq) := do
   -- 2. Header downgrades, vk_digest mismatch, and transcript binding
   tests := tests ++ test "negative: Protocol v5 header rejected by fromBytes"
     (expectErr (StarkSystem.fromBytes (setU16LE baseFloorBytes 0 5)) "Protocol v6")
+  tests := tests ++ test "negative: v6 key layout (no pinning flag) rejected by fromBytes"
+    (expectErr (StarkSystem.fromBytes (legacyV6Layout baseFloorBytes)) "key layout 7")
   tests := tests ++ test "negative: Fp^2 extension_degree rejected by fromBytes"
     (expectErr (StarkSystem.fromBytes (setU16LE baseFloorBytes 2 2)) "cubic extension")
   tests := tests ++ test "negative: FriBatching::Horner tag rejected by fromBytes"
@@ -646,6 +654,9 @@ def suite : IO (List TestSeq) := do
       let v5Sys := setU16LE sys 0 5
       tests := tests ++ test s!"{name}: Protocol v5 downgrade rejected fail-closed"
         (!(← checkProof system v5Sys clm prf))
+      -- Negative control 5b: a key in the v6 layout, without the pinning flag, rejected
+      tests := tests ++ test s!"{name}: v6 key layout rejected fail-closed"
+        (!(← checkProof system (legacyV6Layout sys) clm prf))
       -- Negative control 6: Fp^2 (extension_degree = 2) header downgrade rejected fail-closed
       let fp2Sys := setU16LE sys 2 2
       tests := tests ++ test s!"{name}: Fp^2 (ext_degree=2) downgrade rejected fail-closed"
