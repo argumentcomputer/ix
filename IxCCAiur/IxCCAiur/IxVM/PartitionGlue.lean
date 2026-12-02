@@ -376,7 +376,9 @@ def BindingLeafWitness (pB : VerifyParams) (b : Address)
   allRolesBoundB rtB = true ∧
   buildDeclsFromLoaded rtB blake3PureWords stB = some (dsB, evB, preB) ∧
   runCertifiedKernelTrie preB evB dsB = some resB ∧
-  checkRoleEquationsPure resB.1 rtB evB = true ∧
+  (checkRoleEquationsStrictFO resB.1 rtB evB = true ∧
+   resB.1.hasStr = true ∧
+   checkBindingRoleShapesFO resB.1 = true) ∧
   seedsStored rtB blake3PureWords stB resB.1.trie (nonInertBindingAddrs rtB.bound) = true
 
 /-- Unpack an accepted `IxCCAiur.IxVM.verify pB dB = 1` on a `Binding` claim:
@@ -453,19 +455,28 @@ theorem verifyBinding_unpack {pool : List ByteArray} {pB : VerifyParams}
                 | none => rw [hrk] at hVer; exact absurd_zero_eq_one hVer
                 | some resB =>
                   rw [hrk] at hVer; dsimp only at hVer
-                  cases hre : checkRoleEquationsPure resB.1 rtB evB with
+                  cases hre : checkRoleEquationsStrictFO resB.1 rtB evB with
                   | false => rw [hre] at hVer; exact absurd_zero_eq_one hVer
                   | true =>
                     rw [hre] at hVer; dsimp only at hVer
-                    cases hss : seedsStored rtB blake3PureWords stB resB.1.trie
-                        (nonInertBindingAddrs rtB.bound) with
-                    | false => rw [hss] at hVer; exact absurd_zero_eq_one hVer
+                    cases hstr : resB.1.hasStr with
+                    | false => rw [hstr] at hVer; exact absurd_zero_eq_one hVer
                     | true =>
-                      exact ⟨rtB, stB, dsB, evB, preB, resB, hrt, hall, hbd, hrk, hre, hss⟩
+                      rw [hstr] at hVer; dsimp only at hVer
+                      cases hsh : checkBindingRoleShapesFO resB.1 with
+                      | false => rw [hsh] at hVer; exact absurd_zero_eq_one hVer
+                      | true =>
+                        rw [hsh] at hVer; dsimp only at hVer
+                        cases hss : seedsStored rtB blake3PureWords stB resB.1.trie
+                            (nonInertBindingAddrs rtB.bound) with
+                        | false => rw [hss] at hVer; exact absurd_zero_eq_one hVer
+                        | true =>
+                          exact ⟨rtB, stB, dsB, evB, preB, resB, hrt, hall, hbd, hrk,
+                            ⟨hre, hstr, hsh⟩, hss⟩
       · exact Or.inl hCol
 
 /-- Execution witness of an accepted `Check` or `CheckEnv` shard leaf: either self-contained
-(`runCertifiedKernelTrie`) or compositional (`runInterleaved`), together with `seedsStored = true`. -/
+(`runCertifiedKernelTrie`) or compositional (`runInterleavedWith`), together with `seedsStored = true`. -/
 inductive ShardExec (rt : WRoleTable) (st : LoadedEnv) (seeds : List DigestWords)
     (res : FinalEnv .anon × Env .anon) : Prop where
   | selfContained (ds : List (Declaration .anon)) (ev : Evidences .anon) (preOk : Bool)
@@ -473,8 +484,8 @@ inductive ShardExec (rt : WRoleTable) (st : LoadedEnv) (seeds : List DigestWords
       (hrun : runCertifiedKernelTrie preOk ev ds = some res)
       (hseeds : seedsStored rt blake3PureWords st res.1.trie seeds = true) :
       ShardExec rt st seeds res
-  | compositional
-      (hrun : runInterleaved rt blake3PureWords st = some res)
+  | compositional (allowNativePrims : Bool)
+      (hrun : runInterleavedWith allowNativePrims rt blake3PureWords st = some res)
       (hseeds : seedsStored rt blake3PureWords st res.1.trie seeds = true) :
       ShardExec rt st seeds res
 
@@ -768,7 +779,9 @@ theorem verifyShard_unpack {pool : List ByteArray} {b : Address} {s : ShardLeafI
               obtain ⟨_, _, hrt, rfl⟩ := hex
               rw [hBindDig] at hrt
               rw [hTgtDig] at hVer
-              cases hri : runInterleaved rt blake3PureWords st with
+              cases hri : runInterleavedWith
+                  (validatorAllowsNativePrims (parseClaimHeader (byteListOfByteArray s.claimBytes)).validator)
+                  rt blake3PureWords st with
               | none => rw [hri] at hVer; exact absurd_zero_eq_one hVer
               | some res =>
                 rw [hri] at hVer; dsimp only at hVer
@@ -776,7 +789,7 @@ theorem verifyShard_unpack {pool : List ByteArray} {b : Address} {s : ShardLeafI
                 | false => rw [hss] at hVer; exact absurd_zero_eq_one hVer
                 | true =>
                   exact ⟨rt, st, [digestWordsOfAddress target], res, hrt, rfl,
-                    .compositional hri hss⟩
+                    .compositional _ hri hss⟩
         | checkEnv ctx root asm =>
           rw [hcl] at hDe hScope
           obtain ⟨hspec, hnoClass, hbind⟩ := hScope
@@ -833,7 +846,9 @@ theorem verifyShard_unpack {pool : List ByteArray} {b : Address} {s : ShardLeafI
               dsimp only at hVer hbr
               obtain ⟨hrt, rfl⟩ := hbr
               rw [hBindDig] at hrt
-              cases hri : runInterleaved rt blake3PureWords st with
+              cases hri : runInterleavedWith
+                  (validatorAllowsNativePrims (parseClaimHeader (byteListOfByteArray s.claimBytes)).validator)
+                  rt blake3PureWords st with
               | none => rw [hri] at hVer; exact absurd_zero_eq_one hVer
               | some res =>
                 rw [hri] at hVer; dsimp only at hVer
@@ -842,7 +857,7 @@ theorem verifyShard_unpack {pool : List ByteArray} {b : Address} {s : ShardLeafI
                 | false => rw [hss] at hVer; exact absurd_zero_eq_one hVer
                 | true =>
                   exact ⟨rt, st, digestWordsListToList (.cons hd tl), res, hrt, hSeedsEq,
-                    .compositional hri hss⟩
+                    .compositional _ hri hss⟩
         | eval _ _ _ _ | reveal _ _ _ | contains _ _ | catalog _ | binding _ _ | compile _ =>
           rw [hcl] at hScope; exact False.elim hScope
       · exact Or.inl hCol
@@ -923,11 +938,14 @@ def ShardGluesOnto (V : Type w) [SetTheory V]
     (rt : WRoleTable) (st : LoadedEnv) (X : Env .anon) : Prop :=
   (∀ ds ev preOk, buildDeclsFromLoaded rt blake3PureWords st = some (ds, ev, preOk) →
     SelfContainedLeafCoherent V ds X) ∧
-  (∀ planned steps,
+  (∀ allowNativePrims planned steps,
     planInterleavedLoop rt blake3PureWords st (resolveEvEntries rt blake3PureWords st rt.evidence).2
       .empty { trie := KeyTrie.empty, env := Env.empty, revPlanned := [] } [] st.order =
       some (planned, steps) →
-    InterleavedLeafCoherent V rt blake3PureWords st X (primEnableForPlan (mkFinalTrie planned) steps))
+    InterleavedLeafCoherent V rt blake3PureWords st X
+      (match allowNativePrims with
+       | true => primEnableForPlan (mkFinalTrie planned) steps
+       | false => PrimEnable.none))
 
 /-- **Single-shard gluing step**: glues either a self-contained or a compositional `ShardExec`
 onto `X`, producing `X'` with `EnvExt X X'`, `EnvModelT V .verified X'`, `EnvExtThmBlind res.2 X'`,
@@ -949,8 +967,8 @@ theorem shardExec_glue_step (V : Type w) [SetTheory V]
     obtain ⟨X', hXX', hM', hx', _, _, hFindEq, hsched⟩ :=
       runCertifiedKernelTrie_leafSchedule V hM (hGlue.1 ds ev preOk hbuild) hrun
     exact ⟨X', hXX', hM', hx', seedsStored_to_glued hFindEq hx' hseeds, hsched⟩
-  | compositional hrun hseeds =>
-    exact runInterleaved_conditional_sound_with_seeds V hM hGlue.2 hrun hseeds
+  | compositional allowNativePrims hrun hseeds =>
+    exact runInterleavedWith_conditional_sound_with_seeds V hM (hGlue.2 allowNativePrims) hrun hseeds
 
 /-! ## Section 4: Closed-Ordered-Partition Induction (`S2`, `A3-F3`) -/
 

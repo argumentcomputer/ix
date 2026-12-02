@@ -667,22 +667,26 @@ theorem finalFind?_eq_env_find?_of_bound {planned : List (ConstantInfo .anon)}
     have hle : c ≤ limit' := hlim ▸ mkFinalTrie_bound planned hf
     simp only [hle, ↓reduceIte]
 
-/-- **Per-leaf conditional soundness directly for `ClaimVerify.runInterleaved`** (`S1`, `A3-F4`, `S5`):
+/-- **Per-leaf conditional soundness directly for `ClaimVerify.runInterleavedWith`** (`S1`, `A3-F4`, `S5`):
 Given a glued environment `X` satisfying `EnvModelT V .verified X` and per-leaf coherence
-`InterleavedLeafCoherent` (for the planned `primEnableForPlan`), an accepted
-`runInterleaved rt hashWordsFn st = some res` produces a concrete `LeafScheduleFrom` extending
-`X` to `X'` with `EnvExt X X'`, `EnvModelT V .verified X'`, `EnvExtThmBlind res.2 X'`, and
-exact final-trie lookup agreement `∀ k, finalFind? res.1.trie k = res.2.find? k`. -/
-theorem runInterleaved_conditional_sound (V : Type w) [SetTheory V]
-    {rt : WRoleTable} {hashWordsFn : ByteList → DigestWords}
+`InterleavedLeafCoherent` (with native prims gated by `allowNativePrims`), an accepted
+`runInterleavedWith allowNativePrims rt hashWordsFn st = some res` produces a concrete
+`LeafScheduleFrom` extending `X` to `X'` with `EnvExt X X'`, `EnvModelT V .verified X'`,
+`EnvExtThmBlind res.2 X'`, and exact final-trie lookup agreement
+`∀ k, finalFind? res.1.trie k = res.2.find? k`. -/
+theorem runInterleavedWith_conditional_sound (V : Type w) [SetTheory V]
+    {allowNativePrims : Bool} {rt : WRoleTable} {hashWordsFn : ByteList → DigestWords}
     {st : LoadedEnv} {X : Env .anon} {res : FinalEnv .anon × Env .anon}
     (hM : EnvModelT V .verified X)
     (hLeaf : ∀ planned steps,
       planInterleavedLoop rt hashWordsFn st (resolveEvEntries rt hashWordsFn st rt.evidence).2
         .empty { trie := KeyTrie.empty, env := Env.empty, revPlanned := [] } [] st.order =
         some (planned, steps) →
-      InterleavedLeafCoherent V rt hashWordsFn st X (primEnableForPlan (mkFinalTrie planned) steps))
-    (h : runInterleaved rt hashWordsFn st = some res) :
+      InterleavedLeafCoherent V rt hashWordsFn st X
+        (match allowNativePrims with
+         | true => primEnableForPlan (mkFinalTrie planned) steps
+         | false => PrimEnable.none))
+    (h : runInterleavedWith allowNativePrims rt hashWordsFn st = some res) :
     ∃ X',
       EnvExt X X' ∧
       EnvModelT V .verified X' ∧
@@ -691,7 +695,7 @@ theorem runInterleaved_conditional_sound (V : Type w) [SetTheory V]
       FinalEnvAgree res.2 res.1 ∧
       (∀ k, finalFind? res.1.trie k = res.2.find? k) ∧
       LeafScheduleFrom Env.empty X res.2 X' := by
-  unfold runInterleaved at h
+  unfold runInterleavedWith at h
   dsimp only at h
   cases hplan : planInterleavedLoop rt hashWordsFn st
       (resolveEvEntries rt hashWordsFn st rt.evidence).2 .empty
@@ -700,7 +704,9 @@ theorem runInterleaved_conditional_sound (V : Type w) [SetTheory V]
   | some ps =>
     obtain ⟨planned, steps⟩ := ps
     rw [hplan] at h; dsimp only at h
-    let p := primEnableForPlan (mkFinalTrie planned) steps
+    let p := match allowNativePrims with
+      | true => primEnableForPlan (mkFinalTrie planned) steps
+      | false => PrimEnable.none
     cases hexec : execInterleavedFinalLoop (resolveEvEntries rt hashWordsFn st rt.evidence).1
         (mkFinalEnvWithPrim p (mkFinalTrie planned) 0, 0, Env.empty) steps with
     | none => rw [hexec] at h; exact nomatch h
@@ -736,6 +742,28 @@ theorem runInterleaved_conditional_sound (V : Type w) [SetTheory V]
         intro k
         rw [ht']
         exact finalFind?_eq_env_find?_of_bound hag' hlimEq k
+
+/-- **Per-leaf conditional soundness directly for `ClaimVerify.runInterleaved`** (`S1`, `A3-F4`, `S5`):
+`allowNativePrims = true` specialization of `runInterleavedWith_conditional_sound`. -/
+theorem runInterleaved_conditional_sound (V : Type w) [SetTheory V]
+    {rt : WRoleTable} {hashWordsFn : ByteList → DigestWords}
+    {st : LoadedEnv} {X : Env .anon} {res : FinalEnv .anon × Env .anon}
+    (hM : EnvModelT V .verified X)
+    (hLeaf : ∀ planned steps,
+      planInterleavedLoop rt hashWordsFn st (resolveEvEntries rt hashWordsFn st rt.evidence).2
+        .empty { trie := KeyTrie.empty, env := Env.empty, revPlanned := [] } [] st.order =
+        some (planned, steps) →
+      InterleavedLeafCoherent V rt hashWordsFn st X (primEnableForPlan (mkFinalTrie planned) steps))
+    (h : runInterleaved rt hashWordsFn st = some res) :
+    ∃ X',
+      EnvExt X X' ∧
+      EnvModelT V .verified X' ∧
+      EnvExtThmBlind res.2 X' ∧
+      FinalTrieInv res.1.trie ∧
+      FinalEnvAgree res.2 res.1 ∧
+      (∀ k, finalFind? res.1.trie k = res.2.find? k) ∧
+      LeafScheduleFrom Env.empty X res.2 X' :=
+  runInterleavedWith_conditional_sound V (allowNativePrims := true) hM hLeaf h
 
 private theorem addedRecCtorsOkIdx_empty_false (final : FinalTrie .anon) :
     (!addedRecCtorsOkIdx final (Env.empty (md := .anon)).consts.length
@@ -990,11 +1018,38 @@ theorem seedsStored_to_glued {rt : WRoleTable} {hashWordsFn : ByteList → Diges
             exact ha
       · exact seedsStored_to_glued hEq hx h s hrest
 
-/-- **Headline per-leaf conditional soundness with seed coverage (`runInterleaved` + `seedsStored`)**:
-given a glued `X` with `EnvModelT V .verified X`, an accepted `runInterleaved rt blake3PureWords st = some res`
-passing `seedsStored rt blake3PureWords st res.1.trie seeds = true` produces a `LeafScheduleFrom`
+/-- **Headline per-leaf conditional soundness with seed coverage (`runInterleavedWith` + `seedsStored`)**:
+given a glued `X` with `EnvModelT V .verified X`, an accepted
+`runInterleavedWith allowNativePrims rt blake3PureWords st = some res` passing
+`seedsStored rt blake3PureWords st res.1.trie seeds = true` produces a `LeafScheduleFrom`
 extending `X` to `X'` with `EnvExt X X'`, `EnvModelT V .verified X'`, `EnvExtThmBlind res.2 X'`,
 AND every seed `s ∈ seeds` stored in `X'`! -/
+theorem runInterleavedWith_conditional_sound_with_seeds (V : Type w) [SetTheory V]
+    {allowNativePrims : Bool} {rt : WRoleTable} {st : LoadedEnv} {seeds : List DigestWords}
+    {X : Env .anon} {res : FinalEnv .anon × Env .anon}
+    (hM : EnvModelT V .verified X)
+    (hLeaf : ∀ planned steps,
+      planInterleavedLoop rt blake3PureWords st (resolveEvEntries rt blake3PureWords st rt.evidence).2
+        .empty { trie := KeyTrie.empty, env := Env.empty, revPlanned := [] } [] st.order =
+        some (planned, steps) →
+      InterleavedLeafCoherent V rt blake3PureWords st X
+        (match allowNativePrims with
+         | true => primEnableForPlan (mkFinalTrie planned) steps
+         | false => PrimEnable.none))
+    (hRun : runInterleavedWith allowNativePrims rt blake3PureWords st = some res)
+    (hSeeds : seedsStored rt blake3PureWords st res.1.trie seeds = true) :
+    ∃ X',
+      EnvExt X X' ∧
+      EnvModelT V .verified X' ∧
+      EnvExtThmBlind res.2 X' ∧
+      (∀ s ∈ seeds, SeedStoredInEnv rt blake3PureWords st X' s) ∧
+      LeafScheduleFrom Env.empty X res.2 X' := by
+  obtain ⟨X', hXX', hM', hx', _, _, hFindEq, hsched⟩ :=
+    runInterleavedWith_conditional_sound V hM hLeaf hRun
+  exact ⟨X', hXX', hM', hx', seedsStored_to_glued hFindEq hx' hSeeds, hsched⟩
+
+/-- **Headline per-leaf conditional soundness with seed coverage (`runInterleaved` + `seedsStored`)**:
+`allowNativePrims = true` specialization of `runInterleavedWith_conditional_sound_with_seeds`. -/
 theorem runInterleaved_conditional_sound_with_seeds (V : Type w) [SetTheory V]
     {rt : WRoleTable} {st : LoadedEnv} {seeds : List DigestWords}
     {X : Env .anon} {res : FinalEnv .anon × Env .anon}
@@ -1011,10 +1066,8 @@ theorem runInterleaved_conditional_sound_with_seeds (V : Type w) [SetTheory V]
       EnvModelT V .verified X' ∧
       EnvExtThmBlind res.2 X' ∧
       (∀ s ∈ seeds, SeedStoredInEnv rt blake3PureWords st X' s) ∧
-      LeafScheduleFrom Env.empty X res.2 X' := by
-  obtain ⟨X', hXX', hM', hx', _, _, hFindEq, hsched⟩ :=
-    runInterleaved_conditional_sound V hM hLeaf hRun
-  exact ⟨X', hXX', hM', hx', seedsStored_to_glued hFindEq hx' hSeeds, hsched⟩
+      LeafScheduleFrom Env.empty X res.2 X' :=
+  runInterleavedWith_conditional_sound_with_seeds V (allowNativePrims := true) hM hLeaf hRun hSeeds
 
 /-! ## Section 5: Builder-Level Five-Kind Coherence (`S4`, `A3-F6`)
 
@@ -1150,32 +1203,36 @@ theorem buildAssumedOneMutsDefnCis_thm_coherent
     exact ⟨(fun _ h => nomatch h), (fun _ h => nomatch h), (fun _ h => nomatch h)⟩
   | none =>
     rw [hlk, hblk] at hb; dsimp only at hb
-    rw [hmuts] at hb; dsimp only at hb
-    rw [hnth] at hb; dsimp only at hb
-    cases hrec : buildRecurKeysForIdxs rt hashWordsFn st.modelKeys blockAddr idx ms _ _ with
-    | none => rw [hrec] at hb; exact nomatch hb
-    | some rk =>
-      rw [hrec] at hb; dsimp only at hb
-      cases hfin : finalizeAssumedExpr trie _ with
-      | none => rw [hfin] at hb; exact nomatch hb
-      | some tyA =>
-        rw [hfin] at hb; dsimp only at hb
-        rw [hkind] at hb; dsimp only at hb
-        cases hb
-        obtain ⟨jv, hX⟩ := hOwn tyA rfl
-        refine ⟨?_, ?_, ?_⟩
-        · intro ci hci
-          simp only [List.mem_cons, List.not_mem_nil, or_false] at hci
-          subst hci
-          exact ⟨.thmInfo ⟨keyOfAddrWith rt st.modelKeys addr, levelParamsRange d.lvls, tyA⟩ jv,
-            hX, k1_thm_placeholder_coherent _ (.sort .zero) jv⟩
-        · intro ci hci _ _ hEq
-          simp only [List.mem_cons, List.not_mem_nil, or_false] at hci
-          subst hci; exact nomatch hEq
-        · intro ci hci T _ _ _
-          simp only [List.mem_cons, List.not_mem_nil, or_false] at hci
-          subst hci
-          exact hNotPt T
+    cases huns : wConstIsUnsafe blkLC.c with
+    | true => rw [huns] at hb; exact nomatch hb
+    | false =>
+      rw [huns] at hb; dsimp only at hb
+      rw [hmuts] at hb; dsimp only at hb
+      rw [hnth] at hb; dsimp only at hb
+      cases hrec : buildRecurKeysForIdxs rt hashWordsFn st.modelKeys blockAddr idx ms _ _ with
+      | none => rw [hrec] at hb; exact nomatch hb
+      | some rk =>
+        rw [hrec] at hb; dsimp only at hb
+        cases hfin : finalizeAssumedExpr trie _ with
+        | none => rw [hfin] at hb; exact nomatch hb
+        | some tyA =>
+          rw [hfin] at hb; dsimp only at hb
+          rw [hkind] at hb; dsimp only at hb
+          cases hb
+          obtain ⟨jv, hX⟩ := hOwn tyA rfl
+          refine ⟨?_, ?_, ?_⟩
+          · intro ci hci
+            simp only [List.mem_cons, List.not_mem_nil, or_false] at hci
+            subst hci
+            exact ⟨.thmInfo ⟨keyOfAddrWith rt st.modelKeys addr, levelParamsRange d.lvls, tyA⟩ jv,
+              hX, k1_thm_placeholder_coherent _ (.sort .zero) jv⟩
+          · intro ci hci _ _ hEq
+            simp only [List.mem_cons, List.not_mem_nil, or_false] at hci
+            subst hci; exact nomatch hEq
+          · intro ci hci T _ _ _
+            simp only [List.mem_cons, List.not_mem_nil, or_false] at hci
+            subst hci
+            exact hNotPt T
 
 /-! ### Kind 2 & Kind 3: Inductive Blocks (`buildAssumedMutsIndCis`), Single-Ctor `isRec` & `IndCaps` -/
 

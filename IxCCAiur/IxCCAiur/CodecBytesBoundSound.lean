@@ -4489,17 +4489,18 @@ theorem BigBoundCallRel.evalFnN_sound {P : Program} {cert : ShapeCert} {plan : B
   obtain ⟨k, hk, hcall⟩ := hbody d'' vs v hspec
   exact ⟨k, v, hk.trans (hmono d'' d' hd''), hcall, hbtvr⟩
 
-/-- Assemble `BigNatWholeProof.BigBoundHook P cert plan world (bindings.map Prod.fst) (some B)`
-directly from a per-binding list of `BigBoundCallRel` proofs with call-relative budget `d' + 1 + B`. -/
+/-- Assemble `BigNatWholeProof.BigBoundHook P cert plan world (bindings.map Prod.fst) (some (slope, slack))`
+directly from a per-binding list of `BigBoundCallRel` proofs with call-relative budget
+`(slope + 1) * (d' + 1) + slack`. -/
 theorem bigBoundHook_of_callRel_list {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
-    {world : World F} {bindings : List (FunId × String)} {B : Nat}
+    {world : World F} {bindings : List (FunId × String)} {slope slack : Nat}
     (hAll : ∀ g chip, (g, chip) ∈ bindings →
-      BigBoundCallRel P cert plan world g chip (fun d' => (d' + 1) + B)) :
-    BigBoundHook P cert plan world (bindings.map Prod.fst) (some B) := by
+      BigBoundCallRel P cert plan world g chip (fun d' => (slope + 1) * (d' + 1) + slack)) :
+    BigBoundHook P cert plan world (bindings.map Prod.fst) (some (slope, slack)) := by
   intro f hf fd hfun _ d' vs ws h r h' hbtvrs hvsOk evN
   obtain ⟨⟨g, chip⟩, hmem, rfl⟩ := List.mem_map.mp hf
   exact (hAll g chip hmem).evalFnN_sound
-    (fun _ _ hle => Nat.add_le_add_right (Nat.add_le_add_right hle 1) B)
+    (fun _ _ hle => Nat.add_le_add_right (Nat.mul_le_mul_left (slope + 1) (Nat.add_le_add_right hle 1)) slack)
     hfun hbtvrs hvsOk evN
 
 /-- Assemble `BigNatWholeProof.BigBoundHook` in unbounded mode (`oB = none`) from arbitrary

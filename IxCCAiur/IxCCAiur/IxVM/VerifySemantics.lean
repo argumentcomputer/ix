@@ -884,14 +884,17 @@ private theorem collectOwnedNodeStore_selfContained_authStrict
   rcases pc with ⟨c, _, refsExact⟩
   intro step hstep hok'
   unfold collectOwnedNodeStore at hstep
-  cases refsExact <;> dsimp only at hstep
-  all_goals
-    split at hstep
-    · cases hstep; exact nomatch hok'
-    · try dsimp only at hstep
+  dsimp only at hstep
+  cases huns : wConstIsUnsafe c with
+  | true => rw [huns] at hstep; cases hstep; exact nomatch hok'
+  | false =>
+    rw [huns] at hstep; dsimp only at hstep
+    cases refsExact <;> dsimp only at hstep
+    all_goals
       split at hstep
       · cases hstep; exact nomatch hok'
-      · split at hstep
+      · try dsimp only at hstep
+        split at hstep
         · cases hstep; exact nomatch hok'
         · split at hstep
           · cases hstep; exact nomatch hok'
@@ -904,8 +907,7 @@ private theorem collectOwnedNodeStore_selfContained_authStrict
               split at hstep
               · cases hstep; exact nomatch hok'
               · cases hinfo : c.info <;>
-                  (rw [hinfo] at hstep; try dsimp only at hstep;
-                   try simp only [Bool.false_and] at hstep; try dsimp only at hstep)
+                  (rw [hinfo] at hstep; try dsimp only at hstep)
                 all_goals
                   try (split at hstep <;> try dsimp only at hstep)
                 all_goals
@@ -927,25 +929,22 @@ private theorem collectOwnedNodeStore_selfContained_authStrict
                       · exact absurd h2 (not_exit_mem_mkWorkItems _ _ _ _)
                       · rcases mem_listAppendWorkItem.mp hrest2 with h3 | hrest3
                         · exact absurd h3 (not_exit_mem_mkWorkItems _ _ _ _)
-                        · rcases mem_listAppendWorkItem.mp hrest3 with h4 | hrest4
+                        · rcases mem_listAppendWorkItem.mp hrest3 with h4 | htail
                           · exact absurd h4 (not_exit_mem_mkWorkItems _ _ _ _)
-                          · rcases mem_listAppendWorkItem.mp hrest4 with h5 | htail
-                            · exact absurd h5 (not_exit_mem_mkAssumedWorkItems _ _ _)
-                            · first
-                              | (cases htail with
+                          · first
+                            | (cases htail with
+                               | head => exact hselfA
+                               | tail _ htodo => exact hexit a b htodo)
+                            | (cases htail with
+                               | tail _ htail' =>
+                                 cases htail' with
                                  | head => exact hselfA
                                  | tail _ htodo => exact hexit a b htodo)
-                              | (cases htail with
-                                 | tail _ htail' =>
-                                   cases htail' with
-                                   | head => exact hselfA
-                                   | tail _ htodo => exact hexit a b htodo)
                   · intro x hx
                     refine mem_listAppendWorkItem.mpr (Or.inr
                       (mem_listAppendWorkItem.mpr (Or.inr
                         (mem_listAppendWorkItem.mpr (Or.inr
-                          (mem_listAppendWorkItem.mpr (Or.inr
-                            (mem_listAppendWorkItem.mpr (Or.inr ?_)))))))))
+                          (mem_listAppendWorkItem.mpr (Or.inr ?_)))))))
                     first
                     | exact List.Mem.tail _ hx
                     | exact List.Mem.tail _ (List.Mem.tail _ hx)
@@ -1512,14 +1511,13 @@ def BindingSemantic (V : Type w) [SetTheory V]
     Nonempty (Ix.Kernel.Model V env) ∧
     Ix.Kernel.Consistent env ∧
     (∀ b ∈ rt.bound, roleIdxIsNeverInstalled b.roleIdx = false → SeedStoredInEnv rt p env b.addr) ∧
-    checkRoleEquationsPure ctx rt ev = true ∧
-    (ctx.hasStr = true →
-     PrimEqnsBridge.BindingRoleShapes env →
-     PrimEqnsBridge.EqnCheckSideCond ctx env →
+    (checkRoleEquationsStrictFO ctx rt ev = true ∧
+     ctx.hasStr = true ∧
+     checkBindingRoleShapesFO ctx = true ∧
+     PrimEqnsBridge.checkRoleEquationsStrict ctx rt ev = true) ∧
+    (PrimEqnsBridge.BindingRoleShapes env →
      Ix.Kernel.Binding.PrimEqnEnv env ∧ ∀ pe : PrimEnable, PrimEnableValid pe env) ∧
-    (ctx.hasStr = true →
-     PrimEqnsBridge.checkBindingRoleShapesMinFinal ctx = true →
-     PrimEqnsBridge.checkRoleEquationsStrict ctx rt ev = true →
+    (PrimEqnsBridge.checkBindingRoleShapesMinFinal ctx = true →
      Ix.Kernel.Binding.PrimEqnEnv env ∧ ∀ pe : PrimEnable, PrimEnableValid pe env)
 
 /-- Semantic conclusion for an accepted `Contains` claim under `IxCCAiur.IxVM.verify p d0..d7 = 1`. -/
