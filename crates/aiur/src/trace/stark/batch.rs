@@ -274,6 +274,26 @@ impl VerifyingKey {
 /// `Ix.Cert.MultiStark.Preamble`.
 pub const MAX_CLOSURE_PAIRS: usize = 65536;
 
+/// Whether `args` is on a channel of the key with its arity: some lookup of
+/// some circuit has the constant node `args[0]` as its first argument and
+/// `args.len()` arguments. An empty `args` is on no channel. This is CertiFRI's
+/// `argsArityOk (keyChans sys)`, the claim half of `statementOk`, matched by
+/// `StarkVerifier::assert_claims_on_chans`.
+pub fn on_key_channel(system: &System<GoldilocksBlake3V6Config>, args: &[Val]) -> bool {
+  use multi_stark::graph::Node;
+  let Some(tag) = args.first() else {
+    return false;
+  };
+  system.circuits.iter().any(|circuit| {
+    circuit.graph.lookups.iter().any(|lookup| {
+      lookup.args.len() == args.len()
+        && lookup.args.first().is_some_and(|id| {
+          matches!(circuit.graph.nodes.get(id.0 as usize), Some(Node::Const(c)) if c == tag)
+        })
+    })
+  })
+}
+
 /// Extract the ROM payload width from a segmented `<ROM:w>` circuit's
 /// `MEMSEG = 16` lookup (`args = [Const(16), Const(w), ...]`).
 pub fn circuit_memseg_width(circuit: &Circuit<Val>) -> Option<u64> {
@@ -420,6 +440,9 @@ fn validate_preamble_with<C: AsRef<[Val]>>(
     .eq(claims.iter().map(C::as_ref))
   {
     return Err("batch public claims mismatch".into());
+  }
+  if !claims.iter().all(|c| on_key_channel(system, c.as_ref())) {
+    return Err("batch public claim on no channel of the key".into());
   }
   let mut rom_widths: Vec<u64> =
     system.circuits.iter().filter_map(circuit_memseg_width).collect();
