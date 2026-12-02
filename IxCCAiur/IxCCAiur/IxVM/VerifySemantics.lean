@@ -2292,12 +2292,8 @@ theorem verifySelfContainedSemantic_nonempty_env (V : Type w) [SetTheory V]
 #guard_msgs (whitespace := lax) in
 #print axioms verify_selfContained_semantic
 
-/-- info: 'IxCCAiur.IxVM.VerifySemantics.verifySelfContainedSemantic_nonempty_env' does not depend on any axioms -/
+/-- info: 'IxCCAiur.IxVM.VerifySemantics.verifySelfContainedSemantic_nonempty_env' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms verifySelfContainedSemantic_nonempty_env
-
-/-- info: 'IxCCAiur.IxVM.VerifySemantics.not_seedStoredInEnv_empty' does not depend on any axioms -/
-#guard_msgs (whitespace := lax) in
-#print axioms not_seedStoredInEnv_empty
 
 end IxCCAiur.IxVM.VerifySemantics

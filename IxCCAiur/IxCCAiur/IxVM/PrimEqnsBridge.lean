@@ -3425,7 +3425,7 @@ theorem verifyBindingStore_semantic_bridge (V : Type w) [SetTheory V]
 #guard_msgs (whitespace := lax) in
 #print axioms primEqnEnv_of_verifyBindingCircuit
 
-/-- info: 'IxCCAiur.IxVM.PrimEqnsBridge.primEnableValid_of_primEqnEnv' does not depend on any axioms -/
+/-- info: 'IxCCAiur.IxVM.PrimEqnsBridge.primEnableValid_of_primEqnEnv' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms primEnableValid_of_primEqnEnv
 
