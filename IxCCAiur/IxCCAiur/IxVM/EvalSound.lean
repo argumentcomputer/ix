@@ -1429,20 +1429,20 @@ private theorem planInterleavedLoopCircuit_steps_witnessed'
               (.owned (d :: ds') (ClaimVerify.effPreForDecls preOk evPreOk (d :: ds')) :: revSteps)
               planned steps hsub' hrev' h
 
-/-- Full soundness package for `ClaimVerify.runInterleavedCircuit` (given `AssumedStepsSound`):
+/-- Full soundness package for `ClaimVerify.runInterleavedCircuitWith` (given `AssumedStepsSound`):
 yields `FinalEnvAgree`, exact bi-directional `finalFind? ctx.trie k = env.find? k`,
 `RecCtorsResolved`, `PrimEnableValid`, and `EnvModelT V .verified env`. -/
-theorem runInterleavedCircuit_full (V : Type w) [SetTheory V]
-    {rt : IxonWire.WRoleTable} {st : ClaimVerify.LoadedEnv}
+theorem runInterleavedCircuitWith_full (V : Type w) [SetTheory V]
+    {allowNativePrims : Bool} {rt : IxonWire.WRoleTable} {st : ClaimVerify.LoadedEnv}
     {ctx : FinalEnv .anon} {env : Env .anon}
     (hAsm : AssumedStepsSound V rt st)
-    (h : ClaimVerify.runInterleavedCircuit rt st = some (ctx, env)) :
+    (h : ClaimVerify.runInterleavedCircuitWith allowNativePrims rt st = some (ctx, env)) :
     FinalEnvAgree env ctx ∧
     (∀ k, finalFind? ctx.trie k = env.find? k) ∧
     RecCtorsResolved env ∧
     PrimEnableValid ctx.prim env ∧
     EnvModelT V .verified env := by
-  unfold ClaimVerify.runInterleavedCircuit at h
+  unfold ClaimVerify.runInterleavedCircuitWith at h
   dsimp only at h
   cases hplan : ClaimVerify.planInterleavedLoopCircuit rt st
       (ClaimVerify.resolveEvEntriesCircuit rt st rt.evidence).2 .empty
@@ -1454,7 +1454,10 @@ theorem runInterleavedCircuit_full (V : Type w) [SetTheory V]
     dsimp only at h
     cases hexec : ClaimVerify.execInterleavedFinalLoop
         (ClaimVerify.resolveEvEntriesCircuit rt st rt.evidence).1
-        (mkFinalEnvWithPrim (ClaimVerify.primEnableForPlan (mkFinalTrie planned) steps)
+        (mkFinalEnvWithPrim
+          (match allowNativePrims with
+           | true => ClaimVerify.primEnableForPlan (mkFinalTrie planned) steps
+           | false => PrimEnable.none)
           (mkFinalTrie planned) 0, 0, Env.empty) steps with
     | none => rw [hexec] at h; exact nomatch h
     | some fin =>
@@ -1471,7 +1474,9 @@ theorem runInterleavedCircuit_full (V : Type w) [SetTheory V]
           planInterleavedLoopCircuit_steps_witnessed' st.order .empty
             { trie := KeyTrie.empty, env := Env.empty, revPlanned := [] } [] planned steps
             (fun _ ha => ha) (fun _ hm => nomatch hm) hplan
-        let p := ClaimVerify.primEnableForPlan (mkFinalTrie planned) steps
+        let p := match allowNativePrims with
+          | true => ClaimVerify.primEnableForPlan (mkFinalTrie planned) steps
+          | false => PrimEnable.none
         have hinv : FinalTrieInv (mkFinalEnvWithPrim p (mkFinalTrie planned) 0).trie :=
           mkFinalTrie_inv planned
         have hag0 : EnvAgree (mkFinalEnvWithPrim p (mkFinalTrie planned) 0).trie 0 Env.empty :=
@@ -1490,6 +1495,19 @@ theorem runInterleavedCircuit_full (V : Type w) [SetTheory V]
           rw [htrie] at hfk
           exact hlimEq ▸ mkFinalTrie_bound planned hfk
         exact ⟨hfa', hfindEq, hrc', hprim', hm'⟩
+
+/-- Legacy 2-arg alias for `runInterleavedCircuitWith_full` (`allowNativePrims = true`). -/
+theorem runInterleavedCircuit_full (V : Type w) [SetTheory V]
+    {rt : IxonWire.WRoleTable} {st : ClaimVerify.LoadedEnv}
+    {ctx : FinalEnv .anon} {env : Env .anon}
+    (hAsm : AssumedStepsSound V rt st)
+    (h : ClaimVerify.runInterleavedCircuit rt st = some (ctx, env)) :
+    FinalEnvAgree env ctx ∧
+    (∀ k, finalFind? ctx.trie k = env.find? k) ∧
+    RecCtorsResolved env ∧
+    PrimEnableValid ctx.prim env ∧
+    EnvModelT V .verified env :=
+  runInterleavedCircuitWith_full V hAsm h
 
 /-! ## Section 5: Semantic Soundness for `checkEvalEnvPair`, `verifyEvalCircuit`, and `verifyEvalPure` -/
 
@@ -1837,7 +1855,7 @@ theorem verifyEvalCircuit_sound_semantic (V : Type w) [SetTheory V]
     (hAsmThmClosed : ∀ rt st seeds ctx env p,
       ClaimVerify.prepareEvalCircuit validator payload = some p →
       p.kernel = .compositional rt st seeds →
-      ClaimVerify.runInterleavedCircuit rt st = some (ctx, env) →
+      ClaimVerify.runInterleavedCircuitWith (ClaimVerify.validatorAllowsNativePrims validator) rt st = some (ctx, env) →
       ∀ cv v, env.find? p.inKey = some (.thmInfo cv v) →
         v.hasFvar = false ∧ v.looseBVarsBounded 0 = true) :
     ∃ (p : ClaimVerify.PreparedEvalClaim) (env : Env .anon),
@@ -1866,14 +1884,14 @@ theorem verifyEvalCircuit_sound_semantic (V : Type w) [SetTheory V]
           checkEvalEnvPair_sound_semantic hEnv hfa hfindEq hrc hprim hThmClosed h⟩
     | compositional rt st seeds =>
       rw [hk0] at h; dsimp only at h
-      cases hk : ClaimVerify.runInterleavedCircuit rt st with
+      cases hk : ClaimVerify.runInterleavedCircuitWith (ClaimVerify.validatorAllowsNativePrims validator) rt st with
       | none => rw [hk] at h; exact nomatch h
       | some res =>
         obtain ⟨ctx, env⟩ := res
         rw [hk] at h; dsimp only at h
         have hstep : AssumedStepsSound V rt st :=
           hAsm rt st (by unfold ClaimVerify.evalFrontier; rw [hp]; dsimp only; rw [hk0])
-        obtain ⟨hfa, hfindEq, hrc, hprim, hEnv⟩ := runInterleavedCircuit_full V hstep hk
+        obtain ⟨hfa, hfindEq, hrc, hprim, hEnv⟩ := runInterleavedCircuitWith_full V hstep hk
         have hThmClosed := hAsmThmClosed rt st seeds ctx env p hp hk0 hk
         exact ⟨p, env, rfl, hEnv, kernelModelBundle_of_envModelT V hEnv,
           checkEvalEnvPair_sound_semantic hEnv hfa hfindEq hrc hprim hThmClosed h⟩

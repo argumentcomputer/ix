@@ -858,16 +858,16 @@ theorem execInterleavedFinalLoop_envModelT (V : Type w) [SetTheory V]
         exact ⟨ht2.trans ht1, hp2.trans hp1, Nat.le_trans hle1 hle2, ht1 ▸ hag2,
           hcaps2, hrc2, hfa2, hprim2, hm2⟩
 
-/-- **Unified interleaved compositional soundness (`3.6`)**: given `AssumedStepsSound V rt st`,
-any accepted `ClaimVerify.runInterleavedCircuit rt st = some res` establishes the full `IxCK`
-model & consistency soundness bundle `KernelModelBundle V res.2` in every set theory `V`. -/
-theorem runInterleavedCircuit_bundle (V : Type w) [SetTheory V]
-    {rt : IxonWire.WRoleTable} {st : ClaimVerify.LoadedEnv}
+/-- **Unified interleaved compositional soundness (`3.6`, `V1`)**: given `AssumedStepsSound V rt st`,
+any accepted `ClaimVerify.runInterleavedCircuitWith allowNativePrims rt st = some res` establishes
+the full `IxCK` model & consistency soundness bundle `KernelModelBundle V res.2` in every set theory `V`. -/
+theorem runInterleavedCircuitWith_bundle (V : Type w) [SetTheory V]
+    {allowNativePrims : Bool} {rt : IxonWire.WRoleTable} {st : ClaimVerify.LoadedEnv}
     {res : FinalEnv .anon × Env .anon}
     (hAsm : AssumedStepsSound V rt st)
-    (h : ClaimVerify.runInterleavedCircuit rt st = some res) :
+    (h : ClaimVerify.runInterleavedCircuitWith allowNativePrims rt st = some res) :
     KernelModelBundle V res.2 := by
-  unfold ClaimVerify.runInterleavedCircuit at h
+  unfold ClaimVerify.runInterleavedCircuitWith at h
   dsimp only at h
   cases hplan : ClaimVerify.planInterleavedLoopCircuit rt st
       (ClaimVerify.resolveEvEntriesCircuit rt st rt.evidence).2 .empty
@@ -879,7 +879,10 @@ theorem runInterleavedCircuit_bundle (V : Type w) [SetTheory V]
     dsimp only at h
     cases hexec : ClaimVerify.execInterleavedFinalLoop
         (ClaimVerify.resolveEvEntriesCircuit rt st rt.evidence).1
-        (mkFinalEnvWithPrim (ClaimVerify.primEnableForPlan (mkFinalTrie planned) steps)
+        (mkFinalEnvWithPrim
+          (match allowNativePrims with
+           | true => ClaimVerify.primEnableForPlan (mkFinalTrie planned) steps
+           | false => PrimEnable.none)
           (mkFinalTrie planned) 0, 0, Env.empty) steps with
     | none => rw [hexec] at h; exact nomatch h
     | some fin =>
@@ -896,7 +899,9 @@ theorem runInterleavedCircuit_bundle (V : Type w) [SetTheory V]
           planInterleavedLoopCircuit_steps_witnessed st.order .empty
             { trie := KeyTrie.empty, env := Env.empty, revPlanned := [] } [] planned steps
             (fun _ ha => ha) (fun _ hm => nomatch hm) hplan
-        let p := ClaimVerify.primEnableForPlan (mkFinalTrie planned) steps
+        let p := match allowNativePrims with
+          | true => ClaimVerify.primEnableForPlan (mkFinalTrie planned) steps
+          | false => PrimEnable.none
         have hinv : FinalTrieInv (mkFinalEnvWithPrim p (mkFinalTrie planned) 0).trie :=
           mkFinalTrie_inv planned
         have hag0 : EnvAgree (mkFinalEnvWithPrim p (mkFinalTrie planned) 0).trie 0 Env.empty :=
@@ -909,6 +914,15 @@ theorem runInterleavedCircuit_bundle (V : Type w) [SetTheory V]
           hinv hag0 hnlaEnd hcaps0 RecCtorsResolved.empty (PrimEnableValid.empty p)
           EnvModelT.empty hexec
         exact kernelModelBundle_of_envModelT V hm'
+
+/-- Legacy 2-arg alias for `runInterleavedCircuitWith_bundle` (`allowNativePrims = true`). -/
+theorem runInterleavedCircuit_bundle (V : Type w) [SetTheory V]
+    {rt : IxonWire.WRoleTable} {st : ClaimVerify.LoadedEnv}
+    {res : FinalEnv .anon × Env .anon}
+    (hAsm : AssumedStepsSound V rt st)
+    (h : ClaimVerify.runInterleavedCircuit rt st = some res) :
+    KernelModelBundle V res.2 :=
+  runInterleavedCircuitWith_bundle V hAsm h
 
 /-- **Compositional assumption-frontier soundness (`3.6`)**: given any
 authenticated frontier environment `env₀` with `EnvModelT V .verified env₀`,
@@ -1039,7 +1053,7 @@ theorem verifyCheckCircuit_sound (V : Type w) [SetTheory V]
         | true => exact ⟨res.2, runCertifiedKernelTrie_bundle V hk⟩
     | compositional rt st seeds =>
       rw [hp] at h; dsimp only at h
-      cases hk : ClaimVerify.runInterleavedCircuit rt st with
+      cases hk : ClaimVerify.runInterleavedCircuitWith (ClaimVerify.validatorAllowsNativePrims validator) rt st with
       | none => rw [hk] at h; exact absurd_zero_eq_one h
       | some res =>
         rw [hk] at h; dsimp only at h
@@ -1048,7 +1062,7 @@ theorem verifyCheckCircuit_sound (V : Type w) [SetTheory V]
         | true =>
           have hstep : AssumedStepsSound V rt st :=
             hAsm rt st (by unfold ClaimVerify.checkFrontier; rw [hp])
-          exact ⟨res.2, runInterleavedCircuit_bundle V hstep hk⟩
+          exact ⟨res.2, runInterleavedCircuitWith_bundle V hstep hk⟩
 
 /-- Unconditional self-contained `Check` corollary (when `checkFrontier = none`). -/
 theorem verifyCheckCircuit_selfContained_sound (V : Type w) [SetTheory V]
@@ -1084,7 +1098,7 @@ theorem verifyCheckEnvCircuit_sound (V : Type w) [SetTheory V]
         | true => exact ⟨res.2, runCertifiedKernelTrie_bundle V hk⟩
     | compositional rt st seeds =>
       rw [hp] at h; dsimp only at h
-      cases hk : ClaimVerify.runInterleavedCircuit rt st with
+      cases hk : ClaimVerify.runInterleavedCircuitWith (ClaimVerify.validatorAllowsNativePrims validator) rt st with
       | none => rw [hk] at h; exact absurd_zero_eq_one h
       | some res =>
         rw [hk] at h; dsimp only at h
@@ -1093,7 +1107,7 @@ theorem verifyCheckEnvCircuit_sound (V : Type w) [SetTheory V]
         | true =>
           have hstep : AssumedStepsSound V rt st :=
             hAsm rt st (by unfold ClaimVerify.checkEnvFrontier; rw [hp])
-          exact ⟨res.2, runInterleavedCircuit_bundle V hstep hk⟩
+          exact ⟨res.2, runInterleavedCircuitWith_bundle V hstep hk⟩
 
 /-- Unconditional self-contained `CheckEnv` corollary (when `checkEnvFrontier = none`). -/
 theorem verifyCheckEnvCircuit_selfContained_sound (V : Type w) [SetTheory V]
@@ -1126,12 +1140,12 @@ theorem verifyEvalCircuit_sound (V : Type w) [SetTheory V]
       | some res => exact ⟨res.2, runCertifiedKernelTrie_bundle V hk⟩
     | compositional rt st _ =>
       rw [hk0] at h; dsimp only at h
-      cases hk : ClaimVerify.runInterleavedCircuit rt st with
+      cases hk : ClaimVerify.runInterleavedCircuitWith (ClaimVerify.validatorAllowsNativePrims validator) rt st with
       | none => rw [hk] at h; exact absurd_zero_eq_one h
       | some res =>
         have hstep : AssumedStepsSound V rt st :=
           hAsm rt st (by unfold ClaimVerify.evalFrontier; rw [hp]; dsimp only; rw [hk0])
-        exact ⟨res.2, runInterleavedCircuit_bundle V hstep hk⟩
+        exact ⟨res.2, runInterleavedCircuitWith_bundle V hstep hk⟩
 
 /-- Unconditional self-contained `Eval` corollary (when `evalFrontier = none`). -/
 theorem verifyEvalCircuit_selfContained_sound (V : Type w) [SetTheory V]
