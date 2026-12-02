@@ -3,6 +3,13 @@ import IxCCAiur.Compression.WireBridge.Differences
 import IxCCAiur.Compression.WireBridge.ClaimsBound
 import IxCCAiur.Compression.WireBridge.Compose
 import IxCCAiur.Compression.WireBridge.ComposePolicy
+import IxCCAiur.Compression.WireBridge.MmcsExt3
+import IxCCAiur.Compression.WireBridge.FriFold
+import IxCCAiur.Compression.WireBridge.Transcript
+import IxCCAiur.Compression.WireBridge.Pins
+import IxCCAiur.Compression.WireBridge.FixedActive
+import IxCCAiur.Compression.WireBridge.Accumulator
+import IxCCAiur.Compression.WireBridge.ShapeChecks
 
 /-! # The mirror's verifier against CertiFRI's (`WireBridge`)
 
@@ -26,6 +33,20 @@ accepts:
   and the decoded batch passes Ix's message policy and weighted-row bound
   (`verifyRootBytesWithFloor_pinned_policy`, `WireBridge.ComposePolicy`).
 
+The MMCS openings (`WireBridge.MmcsPath`, `MmcsHash`, `MmcsOpening`, `MmcsExt3`): whatever the
+mirror's `mmcsVerifyMulti` accepts, CertiFRI's certified check `Merkle.verifyOpenings` accepts with
+some paths under the pinned verifier's hasher (`mmcsVerifyMulti_verifyOpenings`), so the mirror's
+openings are bound to their commitment (`mmcsVerifyMulti_binding`); rows of cubic-extension
+elements reduce to their base coordinates (`verifyOpenings_ext3`).
+
+The FRI folds (`WireBridge.FriFold`): on canonical values the mirror's `friFold2`, `friFold4`,
+`friFold8` are CertiFRI's `foldRow` and `foldRowMulti` at `domainPoint`, and a query's fold loop
+`verifyQueryMulti` ends on `foldChainMulti` (`verifyQueryMulti_foldChainMulti`), checked against the
+final polynomial by Horner's rule at the same point (`evalFinalPoly_eq_horner`,
+`xFinal_eq_domainPoint`). The mirror folds by `2`, `4` or `8` only (`mirrorArity4Ok_eq`) and has no
+check that a constant final polynomial's last reduced opening is zero (`mirrorConstFinalOk_eq`,
+`certiFriConstOk_eq`).
+
 Where the two verifiers differ, a concrete input shows it and a runnable check covers it:
 
 * `WireBridge.Differences`: a key and a batch the mirror's decoders accept and CertiFRI's reject;
@@ -33,6 +54,10 @@ Where the two verifiers differ, a concrete input shows it and a runnable check c
   mirror does not (`preambleCoveredOk_two_claims`);
 * `WireBridge.MessagePolicy`: past the last node the mirror reads the constant `0`, CertiFRI no
   node (`lookupWidth_differs`); `Pinned.keyOk` excludes such keys (`argsIn_of_keyOk`).
+* `WireBridge.MmcsOpening`: the mirror's MMCS check does not check row widths, and so cannot
+  tell apart two splittings of one height's words among its matrices (`MPath_split`), which
+  `Merkle.widthsMatch` does (`widthsMatch_split`); and its tree depth is its caller's `logMax`, not
+  the tallest matrix (`leafHashAt_of_lt`; runnable check `depthOk`, `depthOk_iff`).
 -/
 
 set_option autoImplicit false
@@ -70,5 +95,117 @@ namespace WireBridge
 /-- info: 'WireBridge.lookupWidth_differs' depends on axioms: [propext] -/
 #guard_msgs (whitespace := lax) in
 #print axioms lookupWidth_differs
+
+/-! ### MMCS (`WireBridge.MmcsPath`, `MmcsHash`, `MmcsOpening`, `MmcsExt3`) -/
+
+/-- info: 'WireBridge.v6MerkleCompress_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms v6MerkleCompress_eq
+
+/-- info: 'WireBridge.v6MerkleLeafHashChecked_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms v6MerkleLeafHashChecked_eq
+
+/-- info: 'WireBridge.mmcsVerifyMulti_paths' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms mmcsVerifyMulti_paths
+
+/-- info: 'WireBridge.MPath_climb' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms MPath_climb
+
+/-- info: 'WireBridge.mmcsVerifyMulti_verifyOpenings' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms mmcsVerifyMulti_verifyOpenings
+
+/-- info: 'WireBridge.mmcsVerifyMulti_binding' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms mmcsVerifyMulti_binding
+
+/-- info: 'WireBridge.verifyOpenings_ext3' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verifyOpenings_ext3
+
+/-- info: 'WireBridge.MPath_split' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms MPath_split
+
+/-- info: 'WireBridge.widthsMatch_split' depends on axioms: [propext] -/
+#guard_msgs (whitespace := lax) in
+#print axioms widthsMatch_split
+
+/-- info: 'WireBridge.leafHashAt_of_lt' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms leafHashAt_of_lt
+
+/-- info: 'WireBridge.depthOk_iff' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms depthOk_iff
+
+/-! ### FRI folding (`WireBridge.FriFold`) -/
+
+/-- info: 'WireBridge.friFold2_eq_foldRow' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms friFold2_eq_foldRow
+
+/-- info: 'WireBridge.friFold4_eq_foldRowMulti' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms friFold4_eq_foldRowMulti
+
+/-- info: 'WireBridge.friFold8_eq_foldRowMulti' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms friFold8_eq_foldRowMulti
+
+/-- info: 'WireBridge.evalFinalPoly_eq_horner' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms evalFinalPoly_eq_horner
+
+/-- info: 'WireBridge.xFinal_eq_domainPoint' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms xFinal_eq_domainPoint
+
+/-- info: 'WireBridge.verifyQueryMulti_foldChainMulti' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verifyQueryMulti_foldChainMulti
+
+/-- info: 'WireBridge.mirrorArity4Ok_eq' depends on axioms: [propext] -/
+#guard_msgs (whitespace := lax) in
+#print axioms mirrorArity4Ok_eq
+
+/-- info: 'WireBridge.readSystem_transcript' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms readSystem_transcript
+
+/-- info: 'WireBridge.pinnedFiatShamir_bridge' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms pinnedFiatShamir_bridge
+
+/-- info: 'WireBridge.pinnedFiatShamir_of_bytes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms pinnedFiatShamir_of_bytes
+
+/-- info: 'WireBridge.shardFiatShamir_bridge' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms shardFiatShamir_bridge
+
+/-- info: 'WireBridge.pinsOk_bridge_preamble' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms pinsOk_bridge_preamble
+
+/-- info: 'WireBridge.pinningPointOk_bridge' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms pinningPointOk_bridge
+
+/-- info: 'WireBridge.fixedActiveOk_of_verifyShards' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms fixedActiveOk_of_verifyShards
+
+/-- info: 'WireBridge.claimsAcc_bridge' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms claimsAcc_bridge
+
+/-- info: 'WireBridge.messagesAcc_bridge' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms messagesAcc_bridge
 
 end WireBridge
