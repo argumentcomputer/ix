@@ -22,6 +22,9 @@ key consumer on their keys, with CertiFRI's bundled key checker.
 `IX_OUTER_PROOFS=<dir>` runs CertiFRI's compact verifiers (`OuterCompact.outerAccepts`) on the
 outer proofs in `<dir>` (`stark_shrinker` test `export_small_outer_proofs`), and on each with one
 proof byte changed.
+
+`IX_OUTER_KEYS=<dir>` runs CertiFRI's bundled checker of transparent outer keys on the real outer
+keys and fixed traces in `<dir>` (`stark_shrinker` test `export_outer_keys_to_dir`).
 -/
 
 namespace Tests.Ix.FixedTables
@@ -112,7 +115,8 @@ def checkProgram (label : String) (package dump : System.FilePath) (key? : Optio
       let t2 ← IO.monoMsNow
       let ok ← IO.lazyPure fun _ =>
         (Pinned.aiurProfile key).keyChecksPinnedImported .binary keyBytes T false true
-      IO.println s!"[fixed-tables] {label}: keyChecksPinnedImported {ok} in {(← IO.monoMsNow) - t2} ms"
+      IO.println s!"[fixed-tables] {label}: keyChecksPinnedImported {ok} in \
+        {(← IO.monoMsNow) - t2} ms"
       unless ok do failures := failures.push s!"{label}: CertiFRI's key checker rejects the key"
   return failures
 
@@ -138,8 +142,25 @@ def checkOuterProofs (dir : System.FilePath) : IO (Array String) := do
       OuterCompact.outerAccepts o.zk o.profile o.key o.claims tampered
     IO.println s!"[fixed-tables] {entry.fileName}: zk {o.zk} profile {o.profile} accepts {ok}, \
       tampered accepts {bad}, {(← IO.monoMsNow) - t0} ms"
+    let keyOk ← IO.lazyPure fun _ => OuterCompact.outerKeyCheck o.zk o.profile o.key o.fixed
+    IO.println s!"[fixed-tables] {entry.fileName}: outerKeyCheck {keyOk}"
     unless ok do failures := failures.push s!"{entry.fileName}: the Lean outer verifier rejects"
     if bad then failures := failures.push s!"{entry.fileName}: a tampered proof is accepted"
+  return failures
+
+/-- The real outer keys in `dir` (`stark_shrinker` test `export_outer_keys_to_dir`:
+`<mode>-<profile>.key.bin` and `.fixed.bin`): CertiFRI's bundled checker of transparent outer
+keys (`OuterCompact.outerKeyCheck`) on each transparent key and its fixed traces. -/
+def checkOuterKeys (dir : System.FilePath) : IO (Array String) := do
+  let mut failures := #[]
+  for profile in ["balanced", "fast", "compact"] do
+    let stem := s!"stark-128-{profile}"
+    let key ← IO.FS.readBinFile (dir / s!"{stem}.key.bin")
+    let fixed ← IO.FS.readBinFile (dir / s!"{stem}.fixed.bin")
+    let t0 ← IO.monoMsNow
+    let ok ← IO.lazyPure fun _ => OuterCompact.outerKeyCheck false profile key fixed
+    IO.println s!"[fixed-tables] {stem}: outerKeyCheck {ok} in {(← IO.monoMsNow) - t0} ms"
+    unless ok do failures := failures.push s!"{stem}: CertiFRI's outer key checker rejects the key"
   return failures
 
 def run : IO UInt32 := do
@@ -154,6 +175,8 @@ def run : IO UInt32 := do
     failures := failures ++ (← checkProgram pkg pkg dump (some key) true (checker := true))
   if let some dir := (← IO.getEnv "IX_OUTER_PROOFS") then
     failures := failures ++ (← checkOuterProofs dir)
+  if let some dir := (← IO.getEnv "IX_OUTER_KEYS") then
+    failures := failures ++ (← checkOuterKeys dir)
   for f in failures do IO.eprintln s!"[fixed-tables] {f}"
   return if failures.isEmpty then 0 else 1
 

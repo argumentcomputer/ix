@@ -57,6 +57,52 @@ lake env lean --run Scripts/CheckFormalKeys.lean            # check (CI)
 profiles on the CPU (fixed tables and their preprocessed commitments, no
 proving).
 
+The committed `tools/formal-aiur.keys` has no `shrinker` lines yet, and its
+`verifier` line (`4a8cc172…`) is not the artifact the current sources compile
+to (`c71394be…`), so every pinned-key `ix compress --stark-128[-zk]` and
+`ix verify` of an `IXSTARK6` proof is refused until the pins are regenerated.
+The update rebuilds the formal programs (a cold build of the recursive
+verifier, IxVM and aggregation artifacts) and is the maintainer's to start:
+
+```sh
+lake env lean --run Scripts/CheckFormalKeys.lean --update   # rewrites every line, shrinker lines included
+git diff tools/formal-aiur.keys                               # review: verifier identity and six shrinker keys
+lake env lean --run Scripts/CheckFormalKeys.lean            # must then pass
+```
+
+### What binds the outer key and the claim
+
+`ix verify` hands the outer proof to CertiFRI's Lean verifier
+(`Ix/Cert/MultiStark/OuterCompact.lean`) with inputs the Rust verifier
+produces after accepting the envelope (`OuterProofInputs`):
+
+- **The outer key bytes** are derived by the Rust shrinker from the recursive
+  verifier package. That package is bound by a pinned digest: its BLAKE3 must
+  equal the `verifier` pin. The derived `shrinker_vk_digest` must equal the
+  envelope header's and the `shrinker` pin. Both are equalities of digests
+  (collision resistance of BLAKE3), not recomputations in Lean; the
+  derivation from package to key is the Rust lowering.
+- **The fixed traces** of the outer system come from the Rust shrinker. Lean
+  recomputes their shape check and their root and requires the root to equal
+  the key's commitment (`outerKeyCheck`, CertiFRI's
+  `keyChecksOneShardImported`), so only the traces the key commits to pass;
+  that they are the fixed tables of the recursive verifier program is the Rust
+  computation.
+- **The claim** is the outer circuit's claim for the entry function on the
+  public arguments `[inner key digest (8 words), inner claims digest
+  (8 words)]`, where the two digests are the BLAKE3 digests of the inner
+  aggregate key and of the statement bytes `ix verify` recomputes from the
+  local context; the envelope header must carry the same two digests. The
+  claim is assembled in Rust (`backend.claim`) from those digests.
+- **Recomputed in Lean:** the key's decoding and checks, the numeric and
+  admissibility checks, the fixed traces' shape and root, and the verifier's
+  acceptance of the compact proof for that key and claim
+  (`OuterCompact.outerVerify_compact_hypotheses`).
+- **Hiding proofs** are verified in Lean (`verifyCompactZkBytes`), but the
+  pinned CertiFRI has no bundled checker of hiding keys
+  (`zkKeyChecksSingleImported` is on `verified128/hiding2`), so their key
+  hypotheses are not checked and `ix verify` says so.
+
 ### Development keys (`--dev-keys`)
 
 `ix compress`, `ix prove --compress` and `ix verify` accept `--dev-keys`. Each

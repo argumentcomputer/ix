@@ -12,7 +12,8 @@ it `Ix.Cert.MultiStark.Pinned.ixVerifyAccepts` (acceptance by
 field-balance statements, `ixVerifyAccepts_spec`) and
 `Ix.Cert.MultiStark.FixedTables.programKeyCheck` (CertiFRI's bundled key checker on the fixed
 traces of the key's program, `programKeyCheck_spec`, `Pinned.ixVerify_hypotheses`) and
-`Ix.Cert.MultiStark.OuterCompact.outerAccepts` (CertiFRI's verifiers of compact outer proofs). -/
+`Ix.Cert.MultiStark.OuterCompact.outerAccepts` and `outerKeyCheck` (CertiFRI's verifiers of
+compact outer proofs and its bundled checker of outer keys, `OuterCompact.outerVerify_hypotheses`). -/
 
 namespace Ix.Cli.BatchVerifierLean
 
@@ -22,5 +23,6 @@ def install : IO Unit := do
     Ix.Cert.MultiStark.Pinned.ixVerifyAccepts key claims proof
   Ix.Cli.BatchVerifier.installFixed Ix.Cert.MultiStark.FixedTables.programKeyCheck
   Ix.Cli.BatchVerifier.installOuter Ix.Cert.MultiStark.OuterCompact.outerAccepts
+  Ix.Cli.BatchVerifier.installOuterKey Ix.Cert.MultiStark.OuterCompact.outerKeyCheck
 
 end Ix.Cli.BatchVerifierLean

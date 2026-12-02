@@ -171,13 +171,17 @@ opaque verifyAiurInputsRaw
 /-- What an independent verifier of an accepted `IXSTARK6\0` v3 outer proof reads: whether it
 is hiding, the outer FRI profile's name (`balanced`, `fast`, `compact`), the outer verifying key
 in CertiFRI's byte layout, derived by the Rust shrinker from the pinned package, the expected
-claim (CertiFRI's claims encoding) and the compact proof bytes of the envelope. -/
+claim (CertiFRI's claims encoding), the compact proof bytes of the envelope and the outer
+system's fixed traces. -/
 structure OuterInputs where
   zk : Bool
   profile : String
   key : ByteArray
   claims : ByteArray
   proof : ByteArray
+  /-- The outer system's fixed traces, from the Rust shrinker
+  (`stark_shrinker::fixed_trace_bytes`). -/
+  fixed : ByteArray
 
 private def readU32 (b : ByteArray) (pos : Nat) : Option Nat :=
   if pos + 4 ≤ b.size then
@@ -197,10 +201,11 @@ def OuterInputs.parse (b : ByteArray) : Option (String × OuterInputs) := do
   let (key, p2) ← readPart b p1
   let (claims, p3) ← readPart b p2
   let (proof, p4) ← readPart b p3
-  if p4 != b.size then none
+  let (fixed, p5) ← readPart b p4
+  if p5 != b.size then none
   let banner ← String.fromUTF8? banner
   let profile ← String.fromUTF8? profile
-  return (banner, { zk, profile, key, claims, proof })
+  return (banner, { zk, profile, key, claims, proof, fixed })
 
 /-- The `shrinker` lines of `tools/formal-aiur.keys`, derived from the
 recursive verifier artifact `outerArtifact` (which must hash to

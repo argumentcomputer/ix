@@ -57,4 +57,110 @@ def outerAccepts (zk : Bool) (profile : String) (key claims proof : ByteArray) :
     else P.verifyCompactSingleBytes key claims proof
   | none => false
 
+/-! ## The key check of an outer key -/
+
+open CertiFri.P3 CertiFri.P3.Wire
+
+/-- The preset of the bundled key checkers an outer FRI preset is proved at. -/
+def outerPreset : String → Option Preset
+  | "balanced" => some .balanced
+  | "fast" => some .fast
+  | "compact" => some .ultraZk
+  | _ => none
+
+/-- The `u32` at byte `pos`, little-endian. -/
+private def readU32 (b : ByteArray) (pos : Nat) : Option Nat :=
+  if pos + 4 ≤ b.size then
+    some ((List.range 4).foldr (fun i acc => acc * 256 + (b.get! (pos + i)).toNat) 0)
+  else none
+
+/-- The `u64` at byte `pos`, little-endian. -/
+private def readU64 (b : ByteArray) (pos : Nat) : Option Nat :=
+  if pos + 8 ≤ b.size then
+    some ((List.range 8).foldr (fun i acc => acc * 256 + (b.get! (pos + i)).toNat) 0)
+  else none
+
+/-- The rows of one fixed trace from byte `pos`: `rows` rows of `width` canonical values. -/
+private def readRows (b : ByteArray) (rows width : Nat) (pos : Nat) :
+    Option (Array (Array Goldilocks) × Nat) := do
+  let mut out : Array (Array Goldilocks) := Array.mkEmpty rows
+  let mut p := pos
+  for _ in [0:rows] do
+    let mut row : Array Goldilocks := Array.mkEmpty width
+    for _ in [0:width] do
+      let v ← readU64 b p
+      if Goldilocks.order ≤ v then none
+      row := row.push (Goldilocks.ofNat v)
+      p := p + 8
+    out := out.push row
+  return (out, p)
+
+/-- **The fixed traces of an outer system** from their bytes (`stark_shrinker::fixed_trace_bytes`):
+the circuit count, then per circuit its row count, its width and its rows of canonical values. -/
+def fixedTraceOfBytes (b : ByteArray) : Option (FixedKeygen.FixedTrace Goldilocks) := do
+  let n ← readU32 b 0
+  let mut T : FixedKeygen.FixedTrace Goldilocks := Array.mkEmpty n
+  let mut p := 4
+  for _ in [0:n] do
+    let rows ← readU32 b p
+    let width ← readU32 b (p + 4)
+    let (t, p') ← readRows b rows width (p + 8)
+    T := T.push t
+    p := p'
+  if p != b.size then none
+  return T
+
+/-- **The key check of an outer key**: CertiFRI's bundled checker of the one-shard theorems
+under the profile of the named preset, with balance in the field and plain constraints:
+`Profile.keyChecksOneShardImported` on the key bytes and the outer system's fixed traces, which
+recomputes the key's root from them, or `keyChecksOneShardNoFixed` for a key without a commitment
+to fixed traces. Hiding keys have no bundled checker on the pinned CertiFRI and fail it. -/
+def outerKeyCheck (zk : Bool) (profile : String) (key fixed : ByteArray) : Bool :=
+  !zk &&
+    match outerProfile false profile, outerPreset profile, decodeKey key with
+    | some P, some pre, some k =>
+      if k.preprocessedCommit.isNone then P.keyChecksOneShardNoFixed pre k true
+      else
+        match fixedTraceOfBytes fixed with
+        | some T => P.keyChecksOneShardImported pre key T false true
+        | none => false
+    | _, _, _ => false
+
+/-- **What `ix verify` establishes of a transparent outer proof**: when the Lean verifier accepts
+it (`outerAccepts`) and the outer key passes `outerKeyCheck`, the profile is that of a preset,
+`Profile.verifyCompactSingleBytes` accepts, and CertiFRI's bundled checker returns `true` on the
+key, either `keyChecksOneShardImported` on the fixed traces the Rust shrinker handed over or
+`keyChecksOneShardNoFixed`. CertiFRI's `keyChecksOneShardImported_spec` turns the checker into the
+key hypotheses of its compact single-proof theorems. -/
+theorem outerVerify_hypotheses {profile : String} {key claims proof fixed : ByteArray}
+    (h : outerAccepts false profile key claims proof = true)
+    (hk : outerKeyCheck false profile key fixed = true) :
+    ∃ P pre k, outerProfile false profile = some P ∧ outerPreset profile = some pre ∧
+      decodeKey key = some k ∧ P.verifyCompactSingleBytes key claims proof = true ∧
+      (P.keyChecksOneShardNoFixed pre k true = true ∨
+        ∃ T, fixedTraceOfBytes fixed = some T ∧
+          P.keyChecksOneShardImported pre key T false true = true) := by
+  unfold outerAccepts at h
+  unfold outerKeyCheck at hk
+  simp only [Bool.not_false, Bool.true_and] at hk
+  cases hP : outerProfile false profile with
+  | none => simp [hP] at h
+  | some P =>
+    simp only [hP, Bool.false_eq_true, ↓reduceIte] at h
+    cases hpre : outerPreset profile with
+    | none => simp [hP, hpre] at hk
+    | some pre =>
+      cases hd : decodeKey key with
+      | none => simp [hP, hpre, hd] at hk
+      | some k =>
+        simp only [hP, hpre, hd] at hk
+        refine ⟨P, pre, k, rfl, rfl, rfl, h, ?_⟩
+        split at hk
+        · exact Or.inl hk
+        · cases hT : fixedTraceOfBytes fixed with
+          | none => simp [hT] at hk
+          | some T =>
+            simp only [hT] at hk
+            exact Or.inr ⟨T, rfl, hk⟩
+
 end Ix.Cert.MultiStark.OuterCompact

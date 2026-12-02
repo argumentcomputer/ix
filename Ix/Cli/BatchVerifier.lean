@@ -136,7 +136,8 @@ def checkFixed (label : String) (key : ByteArray) (source : IO ByteArray) : IO U
   unless recorded do
     let ok ← IO.lazyPure fun _ => check key src
     unless ok do
-      throw (IO.userError s!"{label}: the key fails CertiFRI's key checks for its program's fixed traces")
+      throw (IO.userError s!"{label}: the key fails CertiFRI's key checks for its program's \
+        fixed traces")
     try
       if let some dir := path.parent then IO.FS.createDirAll dir
       let tmp := path.withExtension s!"tmp.{← IO.Process.getPID}"
@@ -156,17 +157,39 @@ initialize outerCheckerRef : IO.Ref (Option OuterChecker) ← IO.mkRef none
 /-- Install the outer verifier this program runs. -/
 def installOuter (c : OuterChecker) : IO Unit := outerCheckerRef.set (some c)
 
-/-- What `ix verify` prints after the Lean verifier accepted an outer proof that the Rust
-verifier accepted first. -/
+/-- The Lean key check of an outer key: hiding or not, the outer FRI profile's name, the key
+and the outer system's fixed traces (`Ix.Cert.MultiStark.OuterCompact.outerKeyCheck`). -/
+abbrev OuterKeyChecker := Bool → String → ByteArray → ByteArray → Bool
+
+/-- The outer key check this program runs, installed at startup (`installOuterKey`). -/
+initialize outerKeyCheckerRef : IO.Ref (Option OuterKeyChecker) ← IO.mkRef none
+
+/-- Install the outer key check this program runs. -/
+def installOuterKey (c : OuterKeyChecker) : IO Unit := outerKeyCheckerRef.set (some c)
+
+/-- What `ix verify` prints after the Lean verifier and the Lean key check accepted a transparent
+outer proof that the Rust verifier accepted first. -/
 def outerLeanNotice : String :=
-  "  note: the Lean verifier CertiFRI `verifyCompactSingleBytes` / `verifyCompactZkBytes` \
-  accepted the outer proof, on the outer key the Rust shrinker derived from the pinned package"
+  "  note: CertiFRI's Lean verifier `verifyCompactSingleBytes` accepted the outer proof, and \
+  its bundled key checker the outer key and fixed traces the Rust shrinker derived from the \
+  pinned package"
+
+/-- What `ix verify` prints after the Lean verifier accepted a hiding outer proof. -/
+def outerZkNotice : String :=
+  "  note: CertiFRI's Lean verifier `verifyCompactZkBytes` accepted the outer proof; the pinned \
+  CertiFRI has no bundled checker of hiding keys, so the outer key's hypotheses are unchecked"
+
+/-- The version the cache of passed outer key checks records, as `fixedCheckVersion` does for
+batch keys. -/
+def outerKeyCheckVersion : String := "outer-key-checks/1"
 
 /-- **Decide acceptance of an outer proof** in `Mode.lean`, after the Rust verifier accepted it:
-the Lean outer verifier must accept the inputs the Rust verifier read. Throws on rejection,
-naming `label`. -/
-def checkOuter (label : String) (zk : Bool) (profile : String) (key claims proof : ByteArray) :
-    IO Unit := do
+the Lean outer verifier must accept the inputs the Rust verifier read, and for a transparent
+proof the outer key must pass the Lean key check on the outer fixed traces (recorded under
+`~/.ix/cache/outer-key-checks/<key>/<fixed traces>` by BLAKE3 digest, not rerun). Throws on
+rejection, naming `label`. -/
+def checkOuter (label : String) (zk : Bool) (profile : String)
+    (key claims proof fixed : ByteArray) : IO Unit := do
   unless (← modeRef.get) == .lean do return
   let some check ← outerCheckerRef.get
     | throw (IO.userError s!"{label}: this program has no Lean outer verifier; \
@@ -175,6 +198,27 @@ def checkOuter (label : String) (zk : Bool) (profile : String) (key claims proof
   unless ok do
     throw (IO.userError s!"{label}: verifier disagreement: the Lean outer verifier rejects the \
       proof, which the Rust verifier accepts")
+  if zk then return
+  let some keyCheck ← outerKeyCheckerRef.get
+    | throw (IO.userError s!"{label}: this program has no Lean outer key check; \
+        pass --{rustFlag} to verify with the Rust verifier alone")
+  let home ← StoreIO.toIO Store.getHomeDir
+  let path := home / ".ix" / "cache" / "outer-key-checks" / toString (Address.blake3 key) /
+    toString (Address.blake3 fixed)
+  let recorded ← try
+      pure ((← IO.FS.readFile path).trimAscii.toString == outerKeyCheckVersion)
+    catch _ => pure false
+  unless recorded do
+    let ok ← IO.lazyPure fun _ => keyCheck zk profile key fixed
+    unless ok do
+      throw (IO.userError s!"{label}: the outer key fails CertiFRI's key checks for its \
+        fixed traces")
+    try
+      if let some dir := path.parent then IO.FS.createDirAll dir
+      let tmp := path.withExtension s!"tmp.{← IO.Process.getPID}"
+      IO.FS.writeFile tmp s!"{outerKeyCheckVersion}\n"
+      IO.FS.rename tmp path
+    catch _ => pure ()
 
 end Ix.Cli.BatchVerifier
 

@@ -450,11 +450,11 @@ def verifyShrunkProofWith (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proo
   let some (banner, outer) := StarkShrinker.OuterInputs.parse raw
     | throw (IO.userError s!"shrunk STARK proof {addr}: malformed outer verifier inputs")
   BatchVerifier.checkOuter s!"shrunk STARK proof {addr}" outer.zk outer.profile outer.key
-    outer.claims outer.proof
+    outer.claims outer.proof outer.fixed
   IO.println s!"ok: shrunk Fp^3 STARK proof {addr} verifies claim {Address.blake3 (Ix.Claim.ser wrapper.claim)}"
   IO.println banner
-  IO.println (if (← BatchVerifier.modeRef.get) == .lean then BatchVerifier.outerLeanNotice
-    else BatchVerifier.rustOnlyNotice)
+  IO.println (if (← BatchVerifier.modeRef.get) != .lean then BatchVerifier.rustOnlyNotice
+    else if outer.zk then BatchVerifier.outerZkNotice else BatchVerifier.outerLeanNotice)
   IO.println statement
   return 0
 

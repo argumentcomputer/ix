@@ -1828,6 +1828,10 @@ impl AiurStarkShrinkerVerifier {
       key_bytes: backend.verifying_key_bytes()?,
       claims_bytes: stark_verifier::claims_bytes(&[expected_claim]),
       proof_bytes: envelope.proof_bytes.clone(),
+      fixed_bytes: fixed_trace_bytes(
+        backend.num_circuits(),
+        backend.fixed_traces(),
+      )?,
     };
     Ok((report, inputs))
   }
@@ -1844,12 +1848,42 @@ pub struct OuterProofInputs {
   pub key_bytes: Vec<u8>,
   pub claims_bytes: Vec<u8>,
   pub proof_bytes: Vec<u8>,
+  /// The outer system's fixed traces ([`fixed_trace_bytes`]).
+  pub fixed_bytes: Vec<u8>,
+}
+
+/// The fixed traces of a system of `circuits` circuits, one per circuit: the
+/// circuit count, then per circuit its row count and width (both `0` for a
+/// circuit without a fixed trace) and its rows of canonical values, all
+/// little-endian (`u32` counts, `u64` values).
+pub fn fixed_trace_bytes(
+  circuits: usize,
+  fixed: &[(usize, multi_stark::p3_matrix::dense::RowMajorMatrix<Val>)],
+) -> Result<Vec<u8>, String> {
+  let count = |n: usize| {
+    u32::try_from(n).map_err(|e| format!("fixed trace size {n}: {e}"))
+  };
+  let mut out = count(circuits)?.to_le_bytes().to_vec();
+  for ci in 0..circuits {
+    match fixed.iter().find(|(i, _)| *i == ci) {
+      None => out.extend_from_slice(&[0; 8]),
+      Some((_, t)) => {
+        let rows = t.values.len().checked_div(t.width).unwrap_or(0);
+        out.extend_from_slice(&count(rows)?.to_le_bytes());
+        out.extend_from_slice(&count(t.width)?.to_le_bytes());
+        for v in &t.values {
+          out.extend_from_slice(&v.as_canonical_u64().to_le_bytes());
+        }
+      },
+    }
+  }
+  Ok(out)
 }
 
 impl OuterProofInputs {
   /// The inputs as one byte string: the hiding flag (one byte), then the
-  /// profile name, the key, the claims and the proof, each after its length as
-  /// a little-endian `u32`.
+  /// profile name, the key, the claims, the proof and the fixed traces, each
+  /// after its length as a little-endian `u32`.
   pub fn to_bytes(&self) -> Result<Vec<u8>, String> {
     let mut out = vec![u8::from(self.zk)];
     for part in [
@@ -1857,6 +1891,7 @@ impl OuterProofInputs {
       &self.key_bytes,
       &self.claims_bytes,
       &self.proof_bytes,
+      &self.fixed_bytes,
     ] {
       let len = u32::try_from(part.len())
         .map_err(|e| format!("outer proof input too long: {e}"))?;
@@ -2265,6 +2300,7 @@ pub struct OuterKeyExport {
   pub params: OuterFriParams,
   pub shrinker_vk_digest: [u8; 32],
   pub key_bytes: Vec<u8>,
+  pub circuits: usize,
   pub fixed: Vec<(usize, multi_stark::p3_matrix::dense::RowMajorMatrix<Val>)>,
   pub shape: String,
 }
@@ -2297,6 +2333,7 @@ pub fn export_outer_keys(
         params,
         shrinker_vk_digest: outer.vk_digest,
         key_bytes: outer.backend.verifying_key_bytes()?,
+        circuits: outer.backend.num_circuits(),
         fixed: outer.backend.fixed_traces().to_vec(),
         shape: outer.backend.shape_report()?,
       })
@@ -3276,7 +3313,7 @@ mod tests {
   /// key bytes (`<mode>-<profile>.key.bin`), the shape and digests
   /// (`.shape.txt`) and the fixed traces (`.fixed.txt`: per circuit a line
   /// `circuit <index> rows <height> width <width>`, then one line of values per
-  /// row). Ignored: it builds six outer systems of the recursive verifier.
+  /// row; `.fixed.bin`: [`fixed_trace_bytes`]). Ignored: it builds six outer systems of the recursive verifier.
   #[test]
   #[ignore = "set IX_OUTER_PACKAGE and IX_OUTER_KEYS_OUT"]
   fn export_outer_keys_to_dir() {
@@ -3325,6 +3362,11 @@ mod tests {
         }
       }
       std::fs::write(out.join(format!("{stem}.fixed.txt")), fixed).unwrap();
+      std::fs::write(
+        out.join(format!("{stem}.fixed.bin")),
+        fixed_trace_bytes(e.circuits, &e.fixed).unwrap(),
+      )
+      .unwrap();
       println!(
         "{stem}: {} key bytes, {} fixed traces",
         e.key_bytes.len(),
@@ -3414,6 +3456,7 @@ mod tests {
       .unwrap(),
       claims_bytes: claims_bytes.clone(),
       proof_bytes: compact_codec::encode_v6(&sys, &proof).unwrap(),
+      fixed_bytes: fixed_trace_bytes(sys.circuits.len(), &[]).unwrap(),
     };
     std::fs::write(
       out.join("stark-128-fast.inputs.bin"),
@@ -3449,6 +3492,7 @@ mod tests {
       .unwrap(),
       claims_bytes,
       proof_bytes: compact_codec::encode_v6_zk(&sys_zk, &proof_zk).unwrap(),
+      fixed_bytes: fixed_trace_bytes(sys_zk.circuits.len(), &[]).unwrap(),
     };
     std::fs::write(
       out.join("stark-128-zk-fast.inputs.bin"),

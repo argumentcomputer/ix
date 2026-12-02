@@ -1252,15 +1252,11 @@ impl WideOuterSystem {
     )?;
     let blowup = 1usize << config.commitment.log_blowup;
     let device = if config.keep_prover_key { config.device } else { None };
-    let fixed: Vec<(usize, RowMajorMatrix<Val>)> = if config.keep_prover_key {
-      inputs
-        .iter()
-        .enumerate()
-        .filter_map(|(ci, input)| input.preprocessed.clone().map(|t| (ci, t)))
-        .collect()
-    } else {
-      Vec::new()
-    };
+    let fixed: Vec<(usize, RowMajorMatrix<Val>)> = inputs
+      .iter()
+      .enumerate()
+      .filter_map(|(ci, input)| input.preprocessed.clone().map(|t| (ci, t)))
+      .collect();
     if config.is_zk {
       let ext_degree =
         multi_stark::system::extension_params::<GoldilocksBlake3V6ZkConfig>()
@@ -1889,8 +1885,7 @@ impl<'p, 'a, B: WitnessField> WideOuterBackend<'p, 'a, B> {
     self.system.key_bytes(&self.config)
   }
 
-  /// The fixed traces of the outer system, by circuit index. Kept only by a
-  /// backend built with `keep_prover_key`; empty otherwise.
+  /// The fixed traces of the outer system, by circuit index.
   pub fn fixed_traces(&self) -> &[(usize, RowMajorMatrix<Val>)] {
     self.system.fixed_traces()
   }
