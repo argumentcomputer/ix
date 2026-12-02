@@ -103,14 +103,25 @@ same way for `circuitItems_eq_compiledCircuitItems`.
 from (`FixedTables.Source.fixedTables`) to the lowered fixed-table circuits
 (`lowerFixedTables (fixedMapsOfBytecode b)`): same groups in the same order, same shapes, same
 column offsets, and the lowered lookups evaluate on the fixed rows to the map claims
-(`fixedTablesValid_ofBytecode`). That theorem keeps three hypotheses: `Source.shapeOk` (a runtime
-check), `Source.ClaimsCovered` (the bytecode's tables are the source system's `mapClaims`; no
-proof connects them yet) and that the traces' fixed rows are the committed fixed rows.
+(`fixedTablesValid_ofBytecode`).
+
+For the IxVM key, `keyOfPlan` runs the two checks that theorem needs, fail-closed, against the
+consumer's system `Depth.system cert.cfg cert.prepared.system`: `Source.shapeOk` and
+`claimsCoveredB` (every fixed-table row is an encoded map claim of that system). From them,
+`formalKeyOfCert_fixedTableSem` (`Ix/Cert/MultiStark/CertFixedTables.lean`) concludes the bridge's
+`FixedTableSem sys T (Depth.system …) callableId nFn (lowerFixedTables fixedMaps 2)` with
+`T = fixedTrace sys (fixedSourceOf ZMod.val bc).fixedTables`, together with a disjunction about
+the commitment: either `key.preprocessedCommit = some #[fixedRoot sys T]`, or the key has no
+fixed-table commitment and every lowered fixed table has height `0` (then `FixedTableSem` holds
+vacuously). `formalKeyOfCert` does not itself require a commitment. A consumer that needs the
+first disjunct takes `key.preprocessedCommit.isSome = true` as one explicit check on the key; it
+holds for the real IxVM key, which commits to its fixed tables, and `Tests/Ix/KeyParity.lean`
+evaluates it whenever it computes that key.
 
 ## Not covered
 
 The plan's own certificates (`checkDepthPlan`, enables, distinct names), which the exporter runs
-and fails closed on; `Source.ClaimsCovered` above; and the parameters' admissibility
+and fails closed on; and the parameters' admissibility
 (`keyedBaseOk`, `keyedPlainOk`, `queryPowBits = 20`), which are separate runtime checks.
 
 ## Regenerating the pins
