@@ -59,7 +59,10 @@ Key architectural guarantees:
    - `l3_ixcc_compiled_chain_sound_bn254` and `l3_ixcc_compiled_chain_sound_bls12381` compose
      all four `IxCCAiur`-compiled lowered-STARK stages with outer PLONK / pairing verification,
      `ManifestPinned`, `StatementPolicy` (`twoLayerWrap` and `singleLayerDirect`), `DeferredFold`,
-     and `RootAggrCertified`.
+     and `RootAggrCertified`. Their escape predicates contain the unindexed disjunct
+     `∃ a b, Blake3Collision a b`, which holds because BLAKE3 has collisions by counting; so these
+     two theorems, and the `_linked_evalAbi_sound` forms built on them, hold with that disjunct
+     and carry no information about a chain.
    - `l3_loweredStark_chain_sound_bn254` establishes the unified lowered-STARK multi-stage chain
      theorem (with `l3_ixcc_statement_binding_unique` for cross-chain statement uniqueness),
      constructively proved satisfiable and non-vacuous in `l3_ixcc_compiled_chain_consistent`
@@ -2919,7 +2922,10 @@ theorem loweredStark_twoStage_kzgPacked_deferred_fold_sound_bls12381
 2. Concrete BLAKE3 collision (`KzgBlake3Collision`) on Stage 4 / Stage 3 `IXAUKG01` policy bytes;
 3. Concrete BLAKE3 collision (`Blake3Collision`) on Stage 2 / Stage 1 `"ix/compress-wrap/v1\0"`
    preimage or claims bytes;
-4. Stage 4 bad folding challenge `w₂` in an algebraic bad set of size `≤ 1` out of `bn254FrModulus`. -/
+4. Stage 4 bad folding challenge `w₂` in an algebraic bad set of size `≤ 1` out of `bn254FrModulus`.
+
+The third disjunct is not indexed by the run: `∃ a b : List UInt8, Blake3Collision a b` holds
+because BLAKE3 has collisions by counting, so this predicate is true for every `acc`. -/
 def L3IxccCompiledEscapeBN254
     {sha256 : List UInt8 → List UInt8}
     {bp : BilinearPairing}
@@ -3368,7 +3374,10 @@ theorem l3_ixcc_compiled_chain_sound_bn254
 2. Concrete BLAKE3 collision (`Blake3Collision`) on Stage 2 / Stage 1 `"ix/compress-wrap/v1\0"`
    preimage or claims bytes;
 3. Stage 4 bad folding challenge `w₂` in an algebraic bad set of size `≤ 1` out of
-   `bls12381FrModulus` (`≤ 2^{-254}`). -/
+   `bls12381FrModulus` (`≤ 2^{-254}`).
+
+The second disjunct is not indexed by the run: `∃ a b : List UInt8, Blake3Collision a b` holds
+because BLAKE3 has collisions by counting, so this predicate is true for every `acc`. -/
 def L3IxccCompiledEscapeBLS12381
     {bp : Bls12381BilinearPairing} (anchors : bp.G2 × bp.G2) : Prop :=
   (∃ a b : KzgWire.ByteList, KzgBlake3Collision a b) ∨

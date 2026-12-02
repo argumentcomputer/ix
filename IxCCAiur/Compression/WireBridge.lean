@@ -10,6 +10,8 @@ import IxCCAiur.Compression.WireBridge.Pins
 import IxCCAiur.Compression.WireBridge.FixedActive
 import IxCCAiur.Compression.WireBridge.Accumulator
 import IxCCAiur.Compression.WireBridge.ShapeChecks
+import IxCCAiur.Compression.WireBridge.OodLoop
+import IxCCAiur.Compression.WireBridge.AcceptBatch
 
 /-! # The mirror's verifier against CertiFRI's (`WireBridge`)
 
@@ -58,6 +60,28 @@ Where the two verifiers differ, a concrete input shows it and a runnable check c
   tell apart two splittings of one height's words among its matrices (`MPath_split`), which
   `Merkle.widthsMatch` does (`widthsMatch_split`); and its tree depth is its caller's `logMax`, not
   the tallest matrix (`leafHashAt_of_lt`; runnable check `depthOk`, `depthOk_iff`).
+
+The out-of-domain checks (`WireBridge.OodEval`, `OodSel`, `OodAlg`, `OodLogup`, `OodCert`,
+`OodGroups`, `Ood`, `OodLoop`): the mirror's constraint composition of a circuit is CertiFRI's fold
+with `α` of the constraint values followed by the lookup constraint values
+(`oodComposition_bridge`); the mirror adds one lookup at a time, CertiFRI one group at a time
+(`logupConstraintValues_fold`), and the two last-row terms are the same element. So the mirror's
+quotient identity gives CertiFRI's `circuitOk` (`circuitOk_bridge`), and an accepting `oodLoop`
+gives `constraintsOk` (`constraintsOk_bridge`), for circuits whose operations read earlier nodes,
+with a lookup group size at least `1` and a constraint degree at most `33`, up to which the
+mirror's table of quotient chunks is CertiFRI's `nextPowerOfTwo` rule (`quotientDegreeOf_eq`).
+
+The whole verifier (`WireBridge.Accept`, `AcceptCore`, `AcceptShard`, `AcceptBatch`):
+`verifyBatchBytesPinned_of_obligations` concludes acceptance by `Pinned.verifyBatchBytesPinned`
+from the root verifier's acceptance, under a key that `decodeKey` accepts and `Pinned.keyOk`
+passes, given the claims bound `preambleClaimsOk`, the shape of the key's circuits, and
+`BatchObligations`: the lengths of the challenger buffers, the sum of the residuals, and per shard
+the alignment of the fixed rows (`PrepAligned`) and the conjuncts of `shardOkPinned` that read
+the proof's shape and its opening proof (`shapeOk`, `zetaOk`, `pinningPointOk`, `tensorCapOk`, the
+PCS check). The rest is proved: decoders, claims, batch policy and preamble checks
+(`verifyBatchBytesPinned_of_root`), the transcript, the claimed values at `z₀`, the messages'
+lookup sum, and per shard the header, the claims' lookup sum and the constraint checks
+(`shardOkPinned_of_verifyShard`, `constraintsOk_of_verifyShard`).
 -/
 
 set_option autoImplicit false
@@ -207,5 +231,49 @@ namespace WireBridge
 /-- info: 'WireBridge.messagesAcc_bridge' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms messagesAcc_bridge
+
+/-! ### Out-of-domain checks (`WireBridge.Ood*`) -/
+
+/-- info: 'WireBridge.logupConstraintValues_fold' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms logupConstraintValues_fold
+
+/-- info: 'WireBridge.quotientDegreeOf_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms quotientDegreeOf_eq
+
+/-- info: 'WireBridge.oodComposition_bridge' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms oodComposition_bridge
+
+/-- info: 'WireBridge.circuitOk_bridge' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms circuitOk_bridge
+
+/-- info: 'WireBridge.constraintsOk_bridge' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms constraintsOk_bridge
+
+/-! ### The whole verifier (`WireBridge.Accept*`) -/
+
+/-- info: 'WireBridge.verifyBatchBytesPinned_of_root' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verifyBatchBytesPinned_of_root
+
+/-- info: 'WireBridge.constraintsOk_of_verifyShard' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms constraintsOk_of_verifyShard
+
+/-- info: 'WireBridge.shardOkPinned_of_verifyShard' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms shardOkPinned_of_verifyShard
+
+/-- info: 'WireBridge.verifyBatchPinned_of_root' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verifyBatchPinned_of_root
+
+/-- info: 'WireBridge.verifyBatchBytesPinned_of_obligations' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verifyBatchBytesPinned_of_obligations
 
 end WireBridge
