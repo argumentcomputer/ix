@@ -1104,12 +1104,12 @@ def run (logs : System.FilePath) : IO Nat := do
     let some cand := Cfg.Rc.generate prog own.bodies
       | throw (IO.userError "FAIL RcLowerTest 9: Cfg.Rc.generate returned none")
     let cfg9 : Rt.Config := { names }
-    let rawL ← match Cfg.Rc.ArrayPublic.lower cfg9 prog own.bodies cand own.borrows own.uniqs with
+    let rawL ← match Cfg.Rc.ArrayNative.lower cfg9 prog own.bodies cand own.borrows own.uniqs with
+      | .ok l => pure l
+      | .error e => throw (IO.userError s!"FAIL RcLowerTest 9 ArrayNative.lower: {e}")
+    let inlL ← match Cfg.Rc.ArrayPublic.lower cfg9 prog own.bodies cand own.borrows own.uniqs with
       | .ok l => pure l
       | .error e => throw (IO.userError s!"FAIL RcLowerTest 9 ArrayPublic.lower: {e}")
-    let inlL ← match Cfg.Rc.ArrayInline.lowerPublic cfg9 prog own.bodies cand own.borrows own.uniqs with
-      | .ok l => pure l
-      | .error e => throw (IO.userError s!"FAIL RcLowerTest 9 ArrayInline.lowerPublic: {e}")
     let l9 : Cfg.Rc.Native.Layout := ⟨cand.base.size, cand.base.ctors.filter (fun c => c.arity > 0)⟩
     let rcEnv := l9.arrEnv {}
     let xv ← match Xv.Select.select inlL.runtime.program with
@@ -1130,7 +1130,7 @@ def run (logs : System.FilePath) : IO Nat := do
     let art ← match Backend.finish allocated.program.main stacked program exports provenance with
       | .ok a => pure a
       | .error e => throw (IO.userError s!"FAIL RcLowerTest 9 Backend.finish: {reprStr e}")
-    pure (rawL.runtime.program, inlL.runtime.program, art)
+    pure (rawL.program, inlL.runtime.program, art)
   let countCalls (F : Lir.Func) (target : Lir.FunId) : Nat :=
     F.blocks.foldl (init := 0) fun acc b =>
       acc + b.body.foldl (init := 0) fun a s =>

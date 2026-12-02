@@ -110,14 +110,12 @@ def record (root : System.FilePath) (spec binding : Address) : IO Unit := do
 
 /-! ## The standing of a claim's table -/
 
-/-- An environment read from an `.ixe` file, as it was compiled, with every
-record checked against the depth limit before any constant decoding. -/
+/-- An environment read from an `.ixe` file in pure Lean (`Ixon.deEnvVerifiedLazy`),
+checking every record against `Ixon.loadMaxDepth` and authenticating the root before
+any constant decoding. -/
 def readEnv (path : String) : IO Ixon.Env := do
-  match Ixon.deEnvAnon (← IO.FS.readBinFile path) with
-  | .ok env =>
-    match env.checkDepthWithin Ixon.loadMaxDepth with
-    | .ok () => pure env
-    | .error e => throw (IO.userError s!"{path}: {e}")
+  match Ixon.deEnvVerifiedLazy (← IO.FS.readBinFile path) Ixon.loadMaxDepth with
+  | .ok parts => pure parts.env
   | .error e => throw (IO.userError s!"{path}: {e}")
 
 /-- `envs`, then the environment `--binding-env` names, if any. -/

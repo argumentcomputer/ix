@@ -77,6 +77,7 @@ import Tests.Ix.Catalog
 import Tests.Ix.ClaimPolicy
 import Tests.Ix.ClaimPolicyCli
 import Tests.Ix.FormalEntryPin
+import Tests.Ix.PureVerifyCli
 import Tests.Ix.Kernel.NatLiteralMemo
 import Tests.Ix.CatalogDedup
 import Tests.Ix.ImportIxe
@@ -108,6 +109,8 @@ def registry : List Entry := [
   .suite "catalog" .primary Tests.Ix.Catalog.suite,
   .suiteIO "claim-policy" .primary Tests.ClaimPolicy.suite,
   .runner "formal-entry-pin" .primary Tests.Ix.FormalEntryPin.run,
+  .runner "pure-verify-cli" .primary Tests.Ix.PureVerifyCli.run,
+  .runner "pure-verify-live" (.manual "live Protocol v6 ix prove + pure-Lean ix verify --ixvm-vk tamper suite") Tests.Ix.PureVerifyCli.runLive,
   .runner "nat-literal-memo" .primary Tests.Ix.Kernel.NatLiteralMemo.run,
   .suite "import-ixe" .primary Tests.Ix.ImportIxe.suite,
   .suite "lean-export" .primary Tests.Ix.LeanExport.suite,
@@ -219,7 +222,7 @@ def registry : List Entry := [
     return 0),
 
   .runner "compression-release" (.ci .bindingProof) (do
-    Tests.CompressionCli.runRelease
+    Tests.CompressionCli.runBlsRelease
     return 0),
 
   -- `ix prove-binding`, shard proofs that assume the binding, and their

@@ -15,6 +15,7 @@ public import Ix.Benchmark.Results
 public import Ix.TracingTexray
 public import Ix.FormalProver
 public import Ix.Cli.FormalKeys
+public import Ix.Cli.PureStarkVerifier
 
 /-! Application bridge to the separate Aiur/IxVM packages. This module reuses
 Ix's claim and witness construction, not the legacy evaluator or compiler.
@@ -471,10 +472,134 @@ def checkPinnedIxvmSystem (system : FormalProver.System) : IO Unit := do
   let (key, index, channel) ← system.identity false
   checkPinnedIxvmIdentity key index channel
 
+/-- Verify an `IXAIUR2` IxVM proof wrapper purely in Lean using `StarkKey.validateV6`
+and `Ix.Cert.MultiStark.verifyBatchBytesTensorCapped` (zero Rust FFI). -/
+def verifyWrapperPure (vkBytes : ByteArray) (entryIndex : Nat) (wrapper : Ixon.Proof) : IO Unit :=
+  PureStarkVerifier.verifyIxvmProof vkBytes entryIndex wrapper
+
+/-- Verify an `IXAIUR2` IxVM proof wrapper against `system`'s derived verifying key
+and entry index purely in Lean (zero `rs_formal_system_verify` FFI). -/
 def verifyWrapper (system : FormalProver.System) (wrapper : Ixon.Proof) : IO Unit := do
-  let digest := Address.blake3 (Ix.Claim.ser wrapper.claim)
-  let _ ← system.verify "IxVM::verify_claim"
-    ((packedDigestKey digest).map (·.val)) wrapper.proof
+  let (key, index, channel) ← system.identity false
+  unless channel == Aiur.functionChannel.n do
+    throw (IO.userError s!"unexpected formal call namespace: expected {Aiur.functionChannel.n}, got {channel}")
+  verifyWrapperPure key index wrapper
+
+private def readVkInput (input : String) : IO ByteArray := do
+  if ← System.FilePath.pathExists input then
+    IO.FS.readBinFile input
+  else if let some addr := Address.fromString input then
+    let bytes ← StoreIO.toIO (Store.read addr)
+    let actual := Address.blake3 bytes
+    unless actual == addr do
+      throw (IO.userError s!"verifying key store object {addr} hashes to {actual}")
+    pure bytes
+  else
+    throw (IO.userError s!"cannot find verifying key file or store address '{input}'")
+
+private def vkFlagAndEnv : FormalProver.Target → String × String
+  | .ixvm => ("ixvm-vk", "IX_IXVM_VK")
+  | .verifier => ("verifier-vk", "IX_VERIFIER_VK")
+  | .aggregation => ("aggr-vk", "IX_AGGR_VK")
+
+private def isValidPinnedVk (pinKey : String) (bytes : ByteArray) : Bool :=
+  FormalKeys.keyDigest bytes == pinKey && (Ix.Cert.MultiStark.StarkKey.validateV6 bytes).isOk
+
+private def tryLoadCachedVk (name pinKey : String) : IO (Option ByteArray) := do
+  if let some root ← (try some <$> repoRoot catch _ => pure none) then
+    let cachedPath := root / ".lake" / "aiur" / s!"{name}-{pinKey}.vk"
+    if ← cachedPath.pathExists then
+      try
+        let bytes ← IO.FS.readBinFile cachedPath
+        if isValidPinnedVk pinKey bytes then
+          return some bytes
+      catch _ => pure ()
+  if let some addr := Address.fromString pinKey then
+    try
+      let bytes ← StoreIO.toIO (Store.read addr)
+      if isValidPinnedVk pinKey bytes then
+        return some bytes
+    catch _ => pure ()
+  return none
+
+private def cacheVkBestEffort (name pinKey : String) (vkBytes : ByteArray) : IO Unit := do
+  try
+    let root ← repoRoot
+    let cacheDir := root / ".lake" / "aiur"
+    IO.FS.createDirAll cacheDir
+    let dest := cacheDir / s!"{name}-{pinKey}.vk"
+    if ← dest.pathExists then return
+    let pid ← IO.Process.getPID
+    let tmp := cacheDir / s!"{name}-{pinKey}.vk.tmp.{pid}"
+    IO.FS.writeBinFile tmp vkBytes
+    IO.FS.rename tmp dest
+  catch _ => pure ()
+
+/-- Load the pinned Protocol `v6` verifying key, entry function index, and call namespace
+for `target` (`.ixvm` or `.aggregation`).
+
+Resolution order (pure-Lean zero-FFI whenever `.vk` bytes are available):
+1. Explicit `--ixvm-vk` / `IX_IXVM_VK` (or `--aggr-vk` / `IX_AGGR_VK`), verified against
+   `formal-aiur.keys` and `Ix.Cert.MultiStark.StarkKey.validateV6`.
+2. When no explicit `--aiur-artifact` / `IX_AIUR_ARTIFACT` (or `--aggr-artifact` /
+   `IX_AGGR_ARTIFACT`) override is supplied: cached `.lake/aiur/<name>-<pin>.vk` or the
+   local Ix store (`~/.ix/store/<pin>`).
+3. When an explicit `.ixa` override is supplied: admit the artifact via `targetPath`, and
+   if its BLAKE3 content digest equals `pin.identity`, reuse a verified sibling `<art>.vk`
+   or cached `.vk`.
+4. Fallback (first run when only `.ixa` exists, or unpinned custom `.ixa` rejection):
+   derive the verifying key once from the `.ixa` system, enforce `formal-aiur.keys` and
+   `StarkKey.validateV6`, and atomically cache `<name>-<pin>.vk` for zero-FFI reuse. -/
+def loadPinnedVk (p : Cli.Parsed) (target : FormalProver.Target) :
+    IO (ByteArray × Nat × Nat) := do
+  let name := generatedName target
+  let pin ← FormalKeys.pinned name
+  let some pinnedEntry := pin.entry
+    | throw (IO.userError s!"formal-aiur.keys pins no entry index for {name}")
+  let (vkFlag, vkEnv) := vkFlagAndEnv target
+  let explicitVk? ← match (p.flag? vkFlag).map (·.as! String) with
+    | some v => pure (some v)
+    | none =>
+      match ← IO.getEnv vkEnv with
+      | some v => pure (if v.isEmpty then none else some v)
+      | none => pure none
+  if let some vkInput := explicitVk? then
+    let vkBytes ← readVkInput vkInput
+    FormalKeys.check name vkBytes
+    FormalKeys.checkEntry name pinnedEntry
+    if let .error err := Ix.Cert.MultiStark.StarkKey.validateV6 vkBytes then
+      throw (IO.userError s!"{name} verifying key failed pure-Lean v6 validation: {err}")
+    return (vkBytes, pinnedEntry, Aiur.functionChannel.n)
+  let (artFlag, artEnv) := selection target
+  let hasExplicitArt := (p.flag? artFlag).isSome ||
+    ((← IO.getEnv artEnv).map (!·.isEmpty)).getD false
+  if !hasExplicitArt then
+    if let some cached ← tryLoadCachedVk name pin.key then
+      return (cached, pinnedEntry, Aiur.functionChannel.n)
+  else
+    let artPath ← targetPath p target
+    let artBytes ← IO.FS.readBinFile artPath
+    if FormalKeys.keyDigest artBytes == pin.identity then
+      let sidecar : System.FilePath := artPath ++ ".vk"
+      if ← sidecar.pathExists then
+        let vkBytes ← IO.FS.readBinFile sidecar
+        if isValidPinnedVk pin.key vkBytes then
+          return (vkBytes, pinnedEntry, Aiur.functionChannel.n)
+      if let some cached ← tryLoadCachedVk name pin.key then
+        return (cached, pinnedEntry, Aiur.functionChannel.n)
+  -- Fallback: derive once from the selected `.ixa` artifact, check pins, and cache `.vk`.
+  let registry ← FormalProver.Registry.new
+  let selected ← select p registry target
+  let system ← selected.system
+  let (key, index, channel) ← system.identity (target == .aggregation)
+  unless channel == Aiur.functionChannel.n do
+    throw (IO.userError s!"unexpected formal call namespace: expected {Aiur.functionChannel.n}, got {channel}")
+  FormalKeys.checkEntry name index
+  FormalKeys.check name key
+  if let .error err := Ix.Cert.MultiStark.StarkKey.validateV6 key then
+    throw (IO.userError s!"{name} verifying key failed pure-Lean v6 validation: {err}")
+  cacheVkBestEffort name pin.key key
+  return (key, index, channel)
 
 /-- Read a persisted proof wrapper from the store at `addr`, checking that its
 bytes hash to `addr` before decoding. -/
@@ -792,7 +917,8 @@ def verifyWith {Sys : Type} (p : Cli.Parsed)
   let mut tableEnvs : List Ixon.Env := []
   match ixe, manifest with
   | some ixe, some manifest =>
-    let env ← IO.ofExcept (withDefaultRoleBinding (← IO.ofExcept (Ixon.deEnvAnon (← IO.FS.readBinFile ixe))))
+    let parts ← IO.ofExcept (Ixon.deEnvVerifiedLazy (← IO.FS.readBinFile ixe))
+    let env ← IO.ofExcept (withDefaultRoleBinding parts.env)
     let ctx ← IO.ofExcept (Ix.ClaimContext.ofEnv env assumeBinding)
     envCtx? := some ctx
     tableEnvs := [env]
@@ -917,12 +1043,9 @@ def verify (p : Cli.Parsed)
     IO UInt32 :=
   verifyWith p verifyShrunk
     (fun p => do
-      let registry ← FormalProver.Registry.new
-      let system ← (← artifact p registry).system
-      FormalKeys.checkSystem "ixvm" system
-      let (key, index, channel) ← system.identity false
-      pure (system, key, index, channel))
-    verifyWrapper
+      let (key, index, channel) ← loadPinnedVk p .ixvm
+      pure ((key, index), key, index, channel))
+    (fun (key, index) wrapper => verifyWrapperPure key index wrapper)
 
 end Ix.Cli.FormalAiur
 end

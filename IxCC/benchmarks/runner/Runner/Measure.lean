@@ -293,7 +293,7 @@ def measureEntry (manifest : Manifest) (out : FilePath) (cpu blocks : Nat) (only
           results := results.push (row, plan, ns, heap)
         let (sib, others) := busyBetween cpu sibs controller t0 (← cpuTimes)
         let quiet := (gate.getD {}).quiet sib others
-        let valid := gate.isNone || quiet || attempt + 1 ≥ (gate.getD {}).attempts
+        let valid := gate.isNone || quiet
         let reason := if quiet then "" else
           s!"siblings busy {(sib * 1000).round / 10}%, {others} other CPUs over half busy"
         for (row, plan, ns, heap) in results do
@@ -304,9 +304,9 @@ def measureEntry (manifest : Manifest) (out : FilePath) (cpu blocks : Nat) (only
             ("loadavg", Json.str load), ("waited_s", toJson waited),
             ("sibling_busy", toJson sib), ("other_busy_cpus", toJson others), ("quiet", toJson quiet),
             ("valid", toJson valid), ("reason", Json.str reason)])
-        -- an invalid attempt is kept, and the block runs again
-        if valid then break
-        invalid := invalid + 1
+        -- an invalid attempt is kept with valid=false (never silently promoted to valid=true)
+        if !valid then invalid := invalid + 1
+        if valid || attempt + 1 ≥ (gate.getD {}).attempts then break
         attempt := attempt + 1
     IO.println s!"measured {fixture.name}: {blocks} blocks × {rows.length} rows"
   IO.FS.writeFile (out / "entry-samples.json") ((Json.mkObj [

@@ -48,8 +48,9 @@ static Expr *inc_expr(Expr *e) {
 }
 
 static void dec_expr(Expr *e) {
+  Expr *stack_buf[64];
+  Expr **work = stack_buf;
   size_t cap = 64, len = 0;
-  Expr **work = NULL;
   while (e != NULL) {
     if (e->rc > 1) {
       e->rc--;
@@ -61,13 +62,19 @@ static void dec_expr(Expr *e) {
     Expr *b = e->b;
     free(e);
     if (a && b) {
-      if (!work) {
-        work = (Expr **)malloc(cap * sizeof(Expr *));
-        if (!work) abort();
-      } else if (len == cap) {
-        cap *= 2;
-        work = (Expr **)realloc(work, cap * sizeof(Expr *));
-        if (!work) abort();
+      if (len == cap) {
+        size_t new_cap = cap * 2;
+        if (work == stack_buf) {
+          Expr **heap_work = (Expr **)malloc(new_cap * sizeof(Expr *));
+          if (!heap_work) abort();
+          for (size_t i = 0; i < len; i++) heap_work[i] = stack_buf[i];
+          work = heap_work;
+        } else {
+          Expr **heap_work = (Expr **)realloc(work, new_cap * sizeof(Expr *));
+          if (!heap_work) abort();
+          work = heap_work;
+        }
+        cap = new_cap;
       }
       work[len++] = a;
       e = b;
@@ -80,7 +87,7 @@ static void dec_expr(Expr *e) {
       e = work[--len];
     }
   }
-  free(work);
+  if (work != stack_buf) free(work);
 }
 
 static Expr *mk_val(uint64_t v) { return alloc_expr(E_VAL, v, NULL, NULL); }

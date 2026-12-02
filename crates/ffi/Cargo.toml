@@ -23,7 +23,6 @@ rayon = { workspace = true }
 rustc-hash = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
-stark-key = { workspace = true }
 stark-shrinker = { workspace = true }
 stark-verifier = { path = "../stark-verifier" }
 tiny-keccak = { workspace = true }

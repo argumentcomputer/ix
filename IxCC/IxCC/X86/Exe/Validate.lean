@@ -57,6 +57,90 @@ def expectedProgramsFor (segments : List (Nat × Nat)) (p : Placement) : List Re
 def expectedPrograms (L : Layout) (p : Placement) : List Read.ProgramHeader :=
   expectedProgramsFor L.segments p
 
+/-- Membership characterization for `programHeadersFor`, encapsulating its internal
+`++` layout (including the optional read-only `.rodata` `PT_LOAD` header). -/
+theorem programHeadersFor_mem_iff {segments : List (Nat × Nat)} {p : Placement}
+    {h : Nat × Nat × Nat × Nat × Nat × Nat × Nat} :
+    h ∈ programHeadersFor segments p ↔
+      h = (1, 5, 0, fileBase, p.fileSize, p.fileSize, 0x1000) ∨
+      (p.hasRodata = true ∧ h = (1, 4, p.rodataOffset, rodataBase, p.rodataSize, p.rodataSize, 0x1000)) ∨
+      (∃ seg ∈ segments, h = (1, 6, 0, seg.1, 0, seg.2, 0x1000)) ∨
+      h = (4, 4, p.noteOffset, fileBase + p.noteOffset, p.noteSize, p.noteSize, 4) ∨
+      h = (0x6474e551, 6, 0, 0, 0, 0, 16) := by
+  unfold programHeadersFor
+  have hseg : (∃ a b, (a, b) ∈ segments ∧ (1, 6, 0, a, 0, b, 0x1000) = h) ↔
+      (∃ a b, (a, b) ∈ segments ∧ h = (1, 6, 0, a, 0, b, 0x1000)) := by
+    constructor <;> rintro ⟨a, b, hab, rfl⟩ <;> exact ⟨a, b, hab, rfl⟩
+  cases hro : p.hasRodata <;>
+    simp [List.mem_append, List.mem_cons, List.mem_map, hseg]
+
+/-- The file `PT_LOAD` (`PF_R | PF_X`) program header is always in `expectedProgramsFor`. -/
+theorem expectedProgramsFor_file_mem {segments : List (Nat × Nat)} {p : Placement} :
+    (⟨1, 5, 0, fileBase, fileBase, p.fileSize, p.fileSize, 0x1000⟩ : Read.ProgramHeader) ∈
+      expectedProgramsFor segments p :=
+  List.mem_map.mpr ⟨(1, 5, 0, fileBase, p.fileSize, p.fileSize, 0x1000),
+    programHeadersFor_mem_iff.mpr (.inl rfl), rfl⟩
+
+/-- Every zero-filled RW segment `(address, size) ∈ segments` appears as a `PT_LOAD`
+(`PF_R | PF_W`, `fileSize = 0`) header in `expectedProgramsFor`. -/
+theorem expectedProgramsFor_segment_mem {segments : List (Nat × Nat)} {p : Placement}
+    {address size : Nat} (hseg : (address, size) ∈ segments) :
+    (⟨1, 6, 0, address, address, 0, size, 0x1000⟩ : Read.ProgramHeader) ∈
+      expectedProgramsFor segments p :=
+  List.mem_map.mpr ⟨(1, 6, 0, address, 0, size, 0x1000),
+    programHeadersFor_mem_iff.mpr (.inr (.inr (.inl ⟨(address, size), hseg, rfl⟩))), rfl⟩
+
+/-- Filtering `expectedProgramsFor segments p` to zero-filled `PT_LOAD` headers (`kind = 1`
+and `fileSize = 0`) recovers `segments` verbatim, regardless of whether `.rodata` is present. -/
+theorem programHeadersFor_zeroFilled_filter {segments : List (Nat × Nat)} {p : Placement}
+    (hpos : 0 < p.fileSize) :
+    ((expectedProgramsFor segments p).filter fun ph => ph.kind == 1 && ph.fileSize == 0).map
+      (fun ph => (ph.address, ph.memorySize)) = segments := by
+  unfold expectedProgramsFor programHeadersFor
+  have h0 : ((1 : Nat) == 1 && p.fileSize == 0) = false := by
+    simp [Nat.ne_of_gt hpos]
+  have hnote : ((4 : Nat) == 1 && p.noteSize == 0) = false := by simp
+  have hstack : ((0x6474e551 : Nat) == 1 && (0 : Nat) == 0) = false := by decide
+  have hro :
+      (((if p.hasRodata then [(1, 4, p.rodataOffset, rodataBase, p.rodataSize, p.rodataSize, 0x1000)] else []).map
+        fun (kind, flags, offset, address, fileSize, memorySize, alignment) =>
+          (⟨kind, flags, offset, address, address, fileSize, memorySize, alignment⟩ : Read.ProgramHeader)).filter
+        fun ph => ph.kind == 1 && ph.fileSize == 0) = [] := by
+    cases h : p.hasRodata with
+    | false => rfl
+    | true =>
+      have hroPos : 0 < p.rodataSize := of_decide_eq_true h
+      simp [Nat.ne_of_gt hroPos]
+  simp only [List.map_append, List.filter_append, List.map_cons, List.map_nil, List.filter_cons,
+    List.filter_nil, h0, hnote, hstack, hro, Bool.false_eq_true, ↓reduceIte,
+    List.nil_append, List.append_nil, List.map_map]
+  induction segments with
+  | nil => rfl
+  | cons seg rest ih =>
+    rcases seg with ⟨a, sz⟩
+    simp only [List.map_cons, List.filter_cons, Function.comp_apply, beq_self_eq_true,
+      Bool.and_self, ↓reduceIte]
+    exact congrArg ((a, sz) :: ·) ih
+
+/-- Characterization of zero-filled `PT_LOAD` headers (`kind = 1`, `fileSize = 0`) in
+`expectedProgramsFor segments p`. -/
+theorem expectedProgramsFor_zeroFilled_mem {segments : List (Nat × Nat)} {p : Placement}
+    (hpos : 0 < p.fileSize) {ph : Read.ProgramHeader} :
+    (ph ∈ expectedProgramsFor segments p ∧ ph.kind = 1 ∧ ph.fileSize = 0) ↔
+      ∃ seg ∈ segments, ph = ⟨1, 6, 0, seg.1, seg.1, 0, seg.2, 0x1000⟩ := by
+  constructor
+  · rintro ⟨hmem, hk, hfs⟩
+    obtain ⟨h, hmem', rfl⟩ := List.mem_map.mp hmem
+    rcases programHeadersFor_mem_iff.mp hmem' with rfl | ⟨hro, rfl⟩ | ⟨⟨a, s⟩, hseg, rfl⟩ | rfl | rfl
+    · simp only at hfs; omega
+    · have hroPos : 0 < p.rodataSize := of_decide_eq_true hro
+      simp only at hfs; omega
+    · exact ⟨(a, s), hseg, rfl⟩
+    · simp only at hk; omega
+    · simp only at hk; omega
+  · rintro ⟨⟨a, s⟩, hseg, rfl⟩
+    exact ⟨expectedProgramsFor_segment_mem hseg, rfl, rfl⟩
+
 /-- The bytes `[lo, hi)` of the file are zero. -/
 def zerosBetween (bytes : ByteArray) (lo hi : Nat) : Bool :=
   (List.range (hi - lo)).all fun i => bytes[lo + i]? == some 0

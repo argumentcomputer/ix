@@ -141,10 +141,14 @@ def rowDefs : List RowDef := [
     note := "the Koka twin, Koka 3.2.2, koka -O2 (Perceus RC + FBIP)" }]
 
 def defaultRows : List String :=
-  ["ixcc", "ixcc-opt", "ixcc-rc", "ixcc-rc-opt", "ixcc-bignat", "ixcc-bignat-opt",
-   "lean-clang", "clang-O2", "gcc-O2", "compcert", "ocaml", "oxcaml", "cakeml", "koka"]
+  ["ixcc-rc-opt", "ixcc-rc", "ixcc-off-opt", "ixcc-bignat", "ixcc-bignat-opt",
+   "lean-clang", "clang-O2", "clang-O3", "gcc-O2", "gcc-O3",
+   "compcert", "ocaml", "oxcaml", "cakeml", "koka"]
 
 def rowDef? (name : String) : Option RowDef := rowDefs.find? (·.name == name)
+
+def isUnstratifiedAutoRow (row : String) : Bool :=
+  row == "ixcc" || row == "ixcc-opt"
 
 def isCTwinRow (row : String) : Bool :=
   row.startsWith "clang-" || row.startsWith "gcc-"
@@ -156,7 +160,7 @@ def k5PureBignumRows : List String :=
   ["ixcc-bignat", "ixcc-bignat-opt", "cakeml"]
 
 /-- Relative path to the intrusive-RC C++ sibling for fixtures that provide one
-(mirroring `BenchK45.rcTwinRelPath?`). Enabled with `--rc-twins`. -/
+(mirroring `BenchK45.rcTwinRelPath?`). Enabled by default (`--no-rc-twins` opts out). -/
 def rcTwinRelPath? (f : Fixture) : Option FilePath :=
   match f.name with
   | "nqueens" => some (FilePath.mk "nqueens/nqueens_rc.cpp")
@@ -176,14 +180,14 @@ structure POpts where
   fixtures : Option (List String) := none
   rows : List String := defaultRows
   suite : String := "all"
-  baseRow : String := "ixcc"
+  baseRow : String := "ixcc-rc-opt"
   closures : Option FilePath := none
   ixcc : String := "../../.lake/build/bin/ixcc"
   ix : String := "../../../.lake/build/bin/ix"
   bignatLib : Option String := none
   oxcaml : Option FilePath := none
-  rcTwins : Bool := false
-  fairBigDiv : Bool := false
+  rcTwins : Bool := true
+  fairBigDiv : Bool := true
   embedCert : Bool := true
   certMode : String := "01"
   stack : Nat := 4294967296
@@ -369,6 +373,10 @@ structure Rec where
   textBytes : Option Nat := none
   fileBytes : Option Nat := none
   embedCert : Bool := false
+  certPath : Option String := none
+  closurePath : Option String := none
+  equationsPath : Option String := none
+  objSha256 : Option String := none
   artifact : String := ""
   deriving Inhabited
 
@@ -383,7 +391,9 @@ def Rec.json (r : Rec) : Json := Json.mkObj [
   ("env", Json.mkObj (r.env.map fun (k, v) => (k, Json.str v))), ("unset", toJson r.unset),
   ("commands", Json.arr (r.commands.map toJson)), ("compile_ms", optJ r.compileMs),
   ("sha256", optJ r.sha256), ("text_bytes", optJ r.textBytes), ("file_bytes", optJ r.fileBytes),
-  ("embed_cert", toJson r.embedCert), ("artifact", .str r.artifact)]
+  ("embed_cert", toJson r.embedCert), ("cert_path", optJ r.certPath),
+  ("closure_path", optJ r.closurePath), ("equations_path", optJ r.equationsPath),
+  ("obj_sha256", optJ r.objSha256), ("artifact", .str r.artifact)]
 
 def Rec.parse (j : Json) : Except String Rec := do
   let s (k : String) : Except String String := (j.getObjValD k).getStr?
@@ -404,6 +414,10 @@ def Rec.parse (j : Json) : Except String Rec := do
     textBytes := numOpt "text_bytes",
     fileBytes := numOpt "file_bytes",
     embedCert := (j.getObjValD "embed_cert").getBool?.toOption.getD false,
+    certPath := (s "cert_path").toOption,
+    closurePath := (s "closure_path").toOption,
+    equationsPath := (s "equations_path").toOption,
+    objSha256 := (s "obj_sha256").toOption,
     artifact := (s "artifact").toOption.getD "" }
 
 def Rec.runEnv (r : Rec) : Array (String × Option String) :=
@@ -497,55 +511,71 @@ def buildIxcc (c : Ctx) (rd : RowDef) (flags : List String) (bignat : Bool) (f :
   let od := objDir c rd.name f
   IO.FS.createDirAll od
   let obj := od / s!"{f.name}.o"
+  let certFile := od / s!"{f.name}.cert.json"
   let bin := binOf c "process" rd.name f
   IO.FS.createDirAll (bin.parent.getD c.out)
-  for p in [obj, bin] do unlinkIfExists p
+  for p in [obj, certFile, bin] do unlinkIfExists p
   let macro? := harnessMacro? f
-  let eqFlags := if ← eqs.pathExists then ["--equations", eqs.toString] else []
+  let eqExists ← eqs.pathExists
+  let eqFlags := if eqExists then ["--equations", eqs.toString] else []
   let libFlags := if bignat then (match c.o.bignatLib with | some l => ["--bignat-lib", l] | none => []) else []
   let wantEmbed := macro?.isNone && !rd.diagnostic && c.o.embedCert
-  let mkArgs (embed : Bool) : List String :=
+  let wantEmitCert := macro?.isSome && macro? != some "RET_UNSUPPORTED" && !rd.diagnostic && c.o.embedCert
+  let mkArgs (embed emitCert : Bool) : List String :=
     let exeFlags :=
       if macro?.isNone then
         ["--exe", bin.toString, "--stack", toString c.o.stack, "--region", toString c.o.region] ++
         (if embed then ["--embed-cert", "--cert-mode", c.o.certMode] else [])
+      else if emitCert then
+        ["--emit-cert", certFile.toString]
       else []
     ["compile", closure.toString] ++ eqFlags ++ ["--root", f.entryName, "-o", obj.toString] ++
       exeFlags ++ flags ++ libFlags ++ ["--stats"]
-  let runCompile (embed : Bool) := do
-    let args := mkArgs embed
+  let runCompile (embed emitCert : Bool) := do
+    let args := mkArgs embed emitCert
     let (o, ms) ← timed (exec c.o.ixcc args (env := #[("IX_BIGNAT_LIB", c.o.bignatLib)]))
     return (o, ms, args)
-  let (o1, ms1, args1) ← runCompile wantEmbed
-  -- Graceful fallback if an older ixcc binary rejects `--embed-cert` / `--cert-mode` (exit 2)
-  let (o, ms, args, didEmbed) ←
-    if wantEmbed && o1.exitCode == 2 && (hasSubstr o1.stderr "embed-cert" || hasSubstr o1.stderr "cert-mode") then
-      let (o2, ms2, args2) ← runCompile false
-      pure (o2, ms2, args2, false)
+  let (o1, ms1, args1) ← runCompile wantEmbed wantEmitCert
+  -- Graceful fallback if an older ixcc binary rejects `--embed-cert` / `--cert-mode` / `--emit-cert` (exit 2)
+  let (o, ms, args, didEmbed, didEmitCert) ←
+    if (wantEmbed || wantEmitCert) && o1.exitCode == 2 &&
+        (hasSubstr o1.stderr "embed-cert" || hasSubstr o1.stderr "cert-mode" || hasSubstr o1.stderr "emit-cert") then
+      let (o2, ms2, args2) ← runCompile false false
+      pure (o2, ms2, args2, false, false)
     else
-      pure (o1, ms1, args1, wantEmbed && o1.exitCode == 0)
+      pure (o1, ms1, args1, wantEmbed && o1.exitCode == 0, wantEmitCert && o1.exitCode == 0)
   IO.FS.writeFile (od / "compile.stdout") o.stdout
   IO.FS.writeFile (od / "compile.stderr") o.stderr
+  let closureReal ← try pure (some (← IO.FS.realPath closure).toString) catch _ => pure none
+  let eqsReal ← if eqExists then (try pure (some (← IO.FS.realPath eqs).toString) catch _ => pure none) else pure none
+  let certReal ← if didEmitCert && (← certFile.pathExists) then
+      try pure (some (← IO.FS.realPath certFile).toString) catch _ => pure none
+    else pure none
+  let objSha ← if o.exitCode == 0 && (← obj.pathExists) then
+      try pure (some (← sha256File obj)) catch _ => pure none
+    else pure none
   let rec0 : Rec := { base with
     commands := #[c.o.ixcc :: args], compileMs := some ms,
-    textBytes := ← textBytes obj, embedCert := didEmbed }
+    textBytes := ← textBytes obj, embedCert := didEmbed,
+    certPath := certReal, closurePath := closureReal, equationsPath := eqsReal, objSha256 := objSha }
   let status := match o.exitCode with
     | 0 => "built" | 1 => "declined" | 6 => "declined (kernel limit)" | 3 => "rejected"
     | 2 => "failed (usage)" | _ => s!"failed (exit {o.exitCode})"
   if o.exitCode != 0 then
-    return [{ rec0 with status, detail := firstLines o.stderr 20, embedCert := false }]
+    return [{ rec0 with status, detail := firstLines o.stderr 20, embedCert := false, certPath := none }]
   let process ← match macro? with
     | none =>
       let art := if didEmbed then s!"standalone --exe --embed-cert (mode {c.o.certMode})" else "standalone --exe"
       finish { rec0 with artifact := art } bin
     | some "RET_UNSUPPORTED" =>
-      pure { rec0 with status := "unsupported", detail := s!"no harness decoder for {resultType f}", embedCert := false }
+      pure { rec0 with status := "unsupported", detail := s!"no harness decoder for {resultType f}", embedCert := false, certPath := none }
     | some m => attempt rec0 do
       let cmds ← IO.mkRef rec0.commands
       let harness ← IO.FS.realPath (comparisonsDir / "ixcc_harness.c")
       let _ ← step cmds c.gcc (["-O2"] ++ omitFpFlags ++ [s!"-D{m}", harness.toString, obj.toString,
         "-o", bin.toString]) (env := unhardened)
-      finish { rec0 with commands := ← cmds.get, artifact := s!"ixcc_harness.c -D{m}", embedCert := false } bin
+      let art := if certReal.isSome then s!"ixcc_harness.c -D{m} (+ --emit-cert)" else s!"ixcc_harness.c -D{m}"
+      finish { rec0 with commands := ← cmds.get, artifact := art, embedCert := false } bin
   let mut recs := [process]
   -- K1 entry profile: the object with the runner's driver and ixcc adapter
   if isK1 f then
@@ -986,16 +1016,20 @@ def cmdCheck (manifest : Manifest) (out : FilePath) (o : POpts) : IO Unit := do
   let mut failures := 0
   for r in recs do
     let f ← fixtureOf manifest r.fixture
-    -- Verify binary SHA-256 against build.json when recorded, and run `ixcc verify-exe`
-    -- on every standalone certified `ixcc` executable built with `--embed-cert`.
+    -- Verify binary SHA-256 against build.json when recorded, run `ixcc verify-exe`
+    -- on standalone certified `ixcc` executables (`--embed-cert`), and run
+    -- `ixcc check-cert` (+ object SHA-256 verification) on `.o`-harnessed certified
+    -- `ixcc` fixtures (`--emit-cert`) so 100% of certified rows are verified.
     let mut certGateOk := true
     let mut certGateWhy := ""
+    let mut certKind : Option String := none
     if let (some bin, some wantSha) := (r.binary, r.sha256) then
       let gotSha ← sha256File bin
       unless gotSha == wantSha do
         certGateOk := false
         certGateWhy := s!"binary SHA-256 mismatch (expected {wantSha}, got {gotSha})"
     if certGateOk && r.embedCert && r.profile == "process" then
+      certKind := some "verify-exe"
       if let some bin := r.binary then
         let vout ← exec o.ixcc ["verify-exe", bin]
         if vout.exitCode != 0 then
@@ -1003,6 +1037,33 @@ def cmdCheck (manifest : Manifest) (out : FilePath) (o : POpts) : IO Unit := do
           certGateWhy := s!"ixcc verify-exe failed (exit {vout.exitCode}): {firstLines (vout.stderr ++ vout.stdout) 6}"
         else
           IO.println s!"{r.fixture} {r.row} verify-exe: ok"
+    else if certGateOk && r.certPath.isSome && r.profile == "process" then
+      certKind := some "check-cert"
+      let some certPath := r.certPath | pure ()
+      let closurePath := r.closurePath.getD ((closuresDir o out) / s!"{r.fixture}.ixe").toString
+      let eqFlags := match r.equationsPath with
+        | some ep => ["--equations", ep]
+        | none => []
+      let tmpDir := out / "tmp"
+      IO.FS.createDirAll tmpDir
+      let checkObj := tmpDir / s!"check-cert.{r.row}.{r.fixture}.o"
+      unlinkIfExists checkObj
+      let vargs := ["check-cert", closurePath] ++ eqFlags ++
+        ["--root", f.entryName, "--cert", certPath, "-o", checkObj.toString]
+      let vout ← exec o.ixcc vargs
+      if vout.exitCode != 0 then
+        unlinkIfExists checkObj
+        certGateOk := false
+        certGateWhy := s!"ixcc check-cert failed (exit {vout.exitCode}): {firstLines (vout.stderr ++ vout.stdout) 6}"
+      else
+        if let some wantObjSha := r.objSha256 then
+          let gotObjSha ← sha256File checkObj
+          unless gotObjSha == wantObjSha do
+            certGateOk := false
+            certGateWhy := s!"ixcc check-cert object SHA-256 mismatch (expected {wantObjSha}, got {gotObjSha})"
+        unlinkIfExists checkObj
+        if certGateOk then
+          IO.println s!"{r.fixture} {r.row} check-cert: ok"
     let expected ← IO.FS.readFile (fixturesRoot / f.expected)
     let sizes := [("test", f.testArgs, some expected)] ++
       (if o.bench then [("bench", f.benchArgs, f.benchExpected)] else [])
@@ -1013,7 +1074,10 @@ def cmdCheck (manifest : Manifest) (out : FilePath) (o : POpts) : IO Unit := do
         IO.eprintln s!"{r.fixture} {r.row} {r.profile} {size}: {certGateWhy}"
         results := results.push (Json.mkObj [("fixture", .str r.fixture), ("row", .str r.row),
           ("profile", .str r.profile), ("size", .str size), ("ok", toJson false),
-          ("verify_exe_ok", toJson false), ("why", .str certGateWhy),
+          ("verify_exe_ok", if certKind == some "verify-exe" then toJson false else .null),
+          ("check_cert_ok", if certKind == some "check-cert" then toJson false else .null),
+          ("cert_verified", toJson false),
+          ("why", .str certGateWhy),
           ("wall_ms", .null), ("maxrss_kib", .null)])
         continue
       let args := if r.profile == "entry" then ["1", "1"] ++ args else args
@@ -1032,7 +1096,9 @@ def cmdCheck (manifest : Manifest) (out : FilePath) (o : POpts) : IO Unit := do
         IO.eprintln s!"{r.fixture} {r.row} {r.profile} {size}: {why}"
       results := results.push (Json.mkObj [("fixture", .str r.fixture), ("row", .str r.row),
         ("profile", .str r.profile), ("size", .str size), ("ok", toJson ok),
-        ("verify_exe_ok", if r.embedCert && r.profile == "process" then toJson true else .null),
+        ("verify_exe_ok", if certKind == some "verify-exe" then toJson true else .null),
+        ("check_cert_ok", if certKind == some "check-cert" then toJson true else .null),
+        ("cert_verified", if certKind.isSome then toJson true else .null),
         ("why", .str why),
         ("wall_ms", toJson (x.wallNs.toFloat / 1e6)), ("maxrss_kib", toJson x.maxrssKib)])
       IO.println s!"{r.fixture} {r.row} {r.profile} {size}: {if ok then "ok" else "FAIL"} ({fmt (x.wallNs.toFloat / 1e6) 1} ms, {x.maxrssKib} KiB)"
@@ -1183,7 +1249,7 @@ def cmdMeasure (manifest : Manifest) (out : FilePath) (o : POpts) : IO Unit := d
           results := results.push (r, x, ns)
         let (sib, others) := busyBetween o.cpu sibs controller c0 (← cpuTimes)
         let quiet := (o.gate.getD {}).quiet sib others
-        let valid := o.gate.isNone || quiet || attemptNo + 1 ≥ (o.gate.getD {}).attempts
+        let valid := o.gate.isNone || quiet
         for (r, x, ns) in results do
           appendLine h (Json.mkObj [("kind", .str "sample"), ("session", toJson session),
             ("fixture", .str r.fixture), ("rung", .str r.rung), ("row", .str r.row), ("block", toJson block),
@@ -1191,8 +1257,9 @@ def cmdMeasure (manifest : Manifest) (out : FilePath) (o : POpts) : IO Unit := d
             ("sibling_busy", toJson sib), ("other_busy_cpus", toJson others), ("waited_s", toJson waited),
             ("loadavg", .str load), ("ns_per_call", optJ ns), ("launch", x.raw),
             ("plan", planJson (planOf r))])
-        if valid then break
-        invalid := invalid + 1
+        -- Disturbed attempts remain logged with valid=false (never silently promoted to valid=true)
+        if !valid then invalid := invalid + 1
+        if valid || attemptNo + 1 ≥ (o.gate.getD {}).attempts then break
         attemptNo := attemptNo + 1
     let elapsed := ((← IO.monoNanosNow) - t0).toFloat / 1e9
     IO.println s!"block {block + 1}/{o.blocks} done ({fmt elapsed 0} s elapsed, {invalid} disturbed attempts so far)"
@@ -1340,6 +1407,59 @@ def reportProfile (manifest : Manifest) (out : FilePath) (profile : String) (bas
         table := table ++ [(rung, row, some (g, lo, hi), nHave, eligible.size)]
         rungJsons := rungJsons.push (rungJson rung row (some (g, lo, hi)) nHave eligible.size excluded)
     md := md ++ s!"| {rung} | " ++ " | ".intercalate cells.toList ++ " |\n"
+  -- Strict common-intersection pairwise geometric means (`rowA / rowB`) over the exact set of
+  -- eligible fixtures where BOTH peers have valid paired samples in the same (session, block).
+  let mut pairwiseJsons : Array Json := #[]
+  if rows.length ≥ 2 then
+    md := md ++ "\n### Strict common-intersection geometric means per peer pair (`row / col`)\n\n"
+    md := md ++ "Each cell `(row, col)` is the geometric mean of paired per-block ratios `row / col` (> 1: `col` is faster) computed strictly over the exact fixture intersection where **both** peers have valid paired samples (excluding `sum-loop` whenever either peer is Clang/GCC); `(n)` is the common-intersection fixture count. Intervals (95% hierarchical bootstrap over blocks) reflect measurement uncertainty.\n\n"
+    md := md ++ "| Row \\ Col | " ++ " | ".intercalate rows ++ " |\n|---|" ++ "".intercalate (rows.map fun _ => "---:|") ++ "\n"
+    for rowA in rows do
+      let mut cells : Array String := #[]
+      for rowB in rows do
+        if rowA == rowB then
+          cells := cells.push "1.00×"
+        else
+          let eligible := fixtures.filter fun f => !excludedFromGeomean f.name rowA && !excludedFromGeomean f.name rowB
+          let groups := eligible.map fun f => pairedRatios ss f.name rowA rowB
+          let nHave := (groups.filter (!·.isEmpty)).size
+          if nHave == 0 then
+            cells := cells.push "—"
+          else
+            let (g, lo, hi) := geomeanBootstrap groups
+            cells := cells.push s!"{fmtRatio g}× ({nHave})"
+            pairwiseJsons := pairwiseJsons.push (Json.mkObj [
+              ("scope", .str "all"), ("row_a", .str rowA), ("row_b", .str rowB),
+              ("geomean", toJson g), ("low", toJson lo), ("high", toJson hi),
+              ("common_fixtures", toJson nHave)])
+      md := md ++ s!"| `{rowA}` | " ++ " | ".intercalate cells.toList ++ " |\n"
+    for rung in rungs do
+      let inRung := fixtures.filter (·.rung == rung)
+      if inRung.isEmpty then continue
+      let activeRows := rows.filter fun rw =>
+        inRung.any fun f => ss.any fun s => s.valid && s.fixture == f.name && s.row == rw
+      if activeRows.length < 2 then continue
+      md := md ++ s!"\n#### {rung} strict common-intersection pairwise geomeans (`row / col`)\n\n"
+      md := md ++ "| Row \\ Col | " ++ " | ".intercalate activeRows ++ " |\n|---|" ++ "".intercalate (activeRows.map fun _ => "---:|") ++ "\n"
+      for rowA in activeRows do
+        let mut cells : Array String := #[]
+        for rowB in activeRows do
+          if rowA == rowB then
+            cells := cells.push "1.00×"
+          else
+            let eligible := inRung.filter fun f => !excludedFromGeomean f.name rowA && !excludedFromGeomean f.name rowB
+            let groups := eligible.map fun f => pairedRatios ss f.name rowA rowB
+            let nHave := (groups.filter (!·.isEmpty)).size
+            if nHave == 0 then
+              cells := cells.push "—"
+            else
+              let (g, lo, hi) := geomeanBootstrap groups
+              cells := cells.push s!"{fmtRatio g}× [{fmtRatio lo}, {fmtRatio hi}] ({nHave})"
+              pairwiseJsons := pairwiseJsons.push (Json.mkObj [
+                ("scope", .str rung), ("row_a", .str rowA), ("row_b", .str rowB),
+                ("geomean", toJson g), ("low", toJson lo), ("high", toJson hi),
+                ("common_fixtures", toJson nHave)])
+        md := md ++ s!"| `{rowA}` | " ++ " | ".intercalate cells.toList ++ " |\n"
   -- K5 stratification: GMP-assembly peers vs verified pure bignums
   if profile == "process" && fixtures.any (·.rung == "K5") then
     let k5Fixtures := fixtures.filter (·.rung == "K5")
@@ -1364,7 +1484,7 @@ def reportProfile (manifest : Manifest) (out : FilePath) (profile : String) (bas
           if parts.isEmpty then "—" else "; ".intercalate parts
         md := md ++ s!"| {f.name} | {fmtGroup purePresent} | {fmtGroup gmpPresent} |\n"
   let json := Json.mkObj [("profile", .str profile), ("base", .str base), ("fixtures", Json.arr fixtureJson),
-    ("rungs", Json.arr rungJsons)]
+    ("rungs", Json.arr rungJsons), ("pairwise_common_intersection", Json.arr pairwiseJsons)]
   return (md, json, table)
 
 def texRatio (v : Option (Float × Float × Float)) (nHave total : Nat) : String :=
@@ -1385,35 +1505,62 @@ def cmdReport (manifest : Manifest) (out : FilePath) (o : POpts) : IO Unit := do
   for r in recs.filter (·.status != "built") do
     statusMd := statusMd ++ s!"| {r.fixture} | {r.row} | {r.profile} | {r.status} | {((r.detail.splitOn "\n").headD "").replace "|" "\\|"} |\n"
   let sizeMd := Id.run do
-    let mut s := "## Code size and compile time (process programs)\n\nNote: `ixcc` `.text` includes IxCC's entire LIR runtime (`rt_rc_*`, `rt_bignat_*`) linked inside `f.o`, whereas `lean-clang` `.text` measures `f.o` alone (excluding shared `libleanrt`).\n\n| Fixture | Row | `.text` B | file B | compile ms | `--embed-cert` |\n|---|---|---:|---:|---:|---|\n"
+    let mut s := "## Code size and compile time (process programs)\n\nNote: `ixcc` `.text` includes IxCC's entire LIR runtime (`rt_rc_*`, `rt_bignat_*`) linked inside `f.o`, whereas `lean-clang` `.text` measures `f.o` alone (excluding shared `libleanrt`).\n\n| Fixture | Row | `.text` B | file B | compile ms | cert verification |\n|---|---|---:|---:|---:|---|\n"
     for r in (recs.filter fun r => r.status == "built" && r.profile == "process") do
-      s := s ++ s!"| {r.fixture} | {r.row} | {(r.textBytes.map toString).getD "—"} | {(r.fileBytes.map toString).getD "—"} | {(r.compileMs.map (fmt · 0)).getD "—"} | {if r.embedCert then "yes" else "no"} |\n"
+      let certCol :=
+        if r.embedCert then "verify-exe"
+        else if r.certPath.isSome then "check-cert"
+        else "no"
+      s := s ++ s!"| {r.fixture} | {r.row} | {(r.textBytes.map toString).getD "—"} | {(r.fileBytes.map toString).getD "—"} | {(r.compileMs.map (fmt · 0)).getD "—"} | {certCol} |\n"
     return s
   let build ← readJson (out / "build.json")
+  let ff := build.getObjValD "fairness_flags"
+  let rcTwinsEnabled := (ff.getObjValD "rc_twins").getBool?.toOption.getD false
+  let fairBigDivEnabled := (ff.getObjValD "fair_big_div").getBool?.toOption.getD false
+  let mut fairnessWarnings : List String := []
+  if !rcTwinsEnabled then
+    fairnessWarnings := fairnessWarnings ++ ["`--rc-twins` was DISABLED during build (C++ `nqueens.cpp`/`cfold.cpp` leak memory without freeing)"]
+  if !fairBigDivEnabled then
+    fairnessWarnings := fairnessWarnings ++ ["`--fair-big-div` was DISABLED during build (`big_div.c` uses 1-call `mpz_tdiv_qr` instead of 2-call `mpz_tdiv_q`+`mpz_tdiv_r`)"]
+  if isUnstratifiedAutoRow base then
+    fairnessWarnings := fairnessWarnings ++ [s!"base row `{base}` uses unstratified `--rc auto` (may mix RC and immortal bump fallback); use `--base ixcc-rc-opt` for publication headline tables"]
+  let warningBannerMd :=
+    if fairnessWarnings.isEmpty then ""
+    else "> [!WARNING]\n> **Fairness / Methodology Stamp:**\n" ++
+      "".intercalate (fairnessWarnings.map fun w => s!"> - {w}\n") ++ "\n"
   let rowsMd := Id.run do
     let mut s := "## Rows\n\n| Row | Diagnostic | Memory policy | Definition |\n|---|---|---|---|\n"
     for rd in rowDefs do
       s := s ++ s!"| `{rd.name}` | {if rd.diagnostic then "yes" else ""} | {rd.memoryPolicy} | {rd.note} |\n"
     return s
   let fairnessMd := "## Fairness & Methodology Notes\n\n" ++
-    "- **Memory management:** Never compare immortal bump allocation (`ixcc-off`, `ixcc-bignat`, or `--rc auto` fallbacks) against RC/GC peers without pairing certified `ixcc-rc` / `ixcc-rc-opt` and inspecting the Peak RSS table above.\n" ++
-    "- **C++ twins (`--rc-twins`):** Upstream `nqueens.cpp` and `cfold.cpp` do not free memory; pass `--rc-twins` to build intrusive-RC recycling C++ controls (`nqueens_rc.cpp`, `cfold_rc.cpp`). CompCert uses pure-C99 intrusive-RC twins on K2–K3 (`nqueens.c`, `rbmap.c`, `const_fold.c`).\n" ++
+    "- **Certified-RC headline row:** Certified `ixcc-rc-opt` (`--rc on --opt`, verified via `ixcc verify-exe` on standalone binaries and `ixcc check-cert` on `.o`-harnessed fixtures) is the primary headline row; never mix immortal `--rc off` fallbacks and `--rc on` in one unstratified `--rc auto` headline geomean. Pair immortal rows (`ixcc-off`, `ixcc-off-opt`, `ixcc-bignat`) with the Peak RSS table above.\n" ++
+    "- **C++ & CompCert twins (`--rc-twins` default ON):** Upstream `nqueens.cpp` and `cfold.cpp` do not free memory; `--rc-twins` (default ON; `--no-rc-twins` to opt out) builds intrusive-RC recycling C++ controls (`nqueens_rc.cpp`, `cfold_rc.cpp`). CompCert uses pure-C99 intrusive-RC twins on K2–K3 (`nqueens.c`, `rbmap.c` with genuine `rc == 1` reuse checks, `const_fold.c`, `deriv.c` with 64-entry stack drop buffer).\n" ++
+    "- **Clang/GCC optimization parity:** Both `-O2` and `-O3` rows (`clang-O2`, `clang-O3`, `gcc-O2`, `gcc-O3`) are built and reported alongside `leanc -O3` and `ocamlopt -O3`.\n" ++
     "- **`sum-loop` closed-form collapse:** Excluded from Clang/GCC geometric means because Clang/GCC fold the loop to O(1) closed-form arithmetic.\n" ++
     "- **K1 startup bias:** `paper-table.tex` computes K1 headline geometric means **strictly from the `entry` profile** (never falling back to process-profile `tak`/`gcd`/`even-odd`).\n" ++
-    "- **K5 bignum stratification:** K5 separates GMP-assembly peers (`lean-clang`, C, `compcert`, `ocaml`, `oxcaml`) from verified pure bignums (`ixcc-bignat`, `cakeml`). Upstream `big_div.c` uses fused `mpz_tdiv_qr` vs 2-call `div`+`mod`; pass `--fair-big-div` to select the 2-call `mpz_tdiv_q` + `mpz_tdiv_r` twin.\n" ++
+    "- **K5 bignum stratification (`--fair-big-div` default ON):** K5 separates GMP-assembly peers (`lean-clang`, C, `compcert`, `ocaml`, `oxcaml`) from verified pure bignums (`ixcc-bignat`, `cakeml`). `--fair-big-div` (default ON; `--no-fair-big-div` to opt out) selects the 2-call `mpz_tdiv_q` + `mpz_tdiv_r` twin matching Lean/IxCC/OCaml/CakeML.\n" ++
     "- **Peer harness asymmetries:** OCaml's K1 entry harness calls through an indirect closure (`Sys.opaque_identity`) and boxes `Int64` in `gcd`; CakeML v3479 boxes every `Word64` op (`blake3`) and uses `--gc=simple` (heap-size sensitive, configured in `twins/cakeml/env.json`).\n"
   IO.FS.writeFile (out / "report.md") (s!"# IxCC peer comparison\n\nRepository `{(build.getObjValD "repository").getStr?.toOption.getD "?"}`; base row `{base}`; versions and fairness flags in `build.json`.\n\n" ++
-    rowsMd ++ "\n" ++ fairnessMd ++ "\n" ++ pmd ++ "\n" ++ emd ++ "\n" ++ statusMd ++ "\n" ++ sizeMd)
-  IO.FS.writeFile (out / "report.json") ((Json.mkObj [("format", .str "ixcc/bench-peers-report/2"),
+    warningBannerMd ++ rowsMd ++ "\n" ++ fairnessMd ++ "\n" ++ pmd ++ "\n" ++ emd ++ "\n" ++ statusMd ++ "\n" ++ sizeMd)
+  IO.FS.writeFile (out / "report.json") ((Json.mkObj [("format", .str "ixcc/bench-peers-report/3"),
     ("base", .str base),
-    ("fairness_flags", build.getObjValD "fairness_flags"),
+    ("fairness_flags", ff),
+    ("fairness_warnings", toJson fairnessWarnings),
     ("process", pjson), ("entry", ejson), ("build", build.getObjValD "versions")]).pretty ++ "\n")
   -- Panel A: rung geometric means of peer / base.
+  -- Primary certified-RC headline row is `ixcc-rc-opt` (never unstratified `--rc auto`).
+  -- Includes both -O2 and -O3 for Clang and GCC.
   -- K1 comes STRICTLY from the entry profile (never falling back to startup-biased process K1).
-  let paperRows := [base, "ixcc-rc", "ixcc-opt", "compcert", "cakeml", "koka", "lean-clang", "ocaml", "oxcaml", "gcc-O2", "clang-O2"]
-    |>.eraseDups
+  let paperRows := [base, "ixcc-rc", "compcert", "cakeml", "koka", "lean-clang", "ocaml", "oxcaml",
+    "gcc-O2", "gcc-O3", "clang-O2", "clang-O3"] |>.eraseDups
   let mut tex := s!"% generated by bench-peers report: rung geometric means of row / {base} (> 1: {base} faster)\n"
+  tex := tex ++ "% Primary certified-RC headline row: ixcc-rc-opt; includes -O2 and -O3 for Clang/GCC.\n"
   tex := tex ++ "% K1 strictly from entry profile; sum-loop excluded from Clang/GCC geomeans.\n"
+  tex := tex ++ s!"% Fairness flags: rc_twins={rcTwinsEnabled}, fair_big_div={fairBigDivEnabled}\n"
+  for w in fairnessWarnings do
+    tex := tex ++ s!"% WARNING: {w}\n"
+  tex := tex ++ "% Columns: " ++ ", ".intercalate paperRows ++ "\n"
   for rung in rungs do
     let table := if rung == "K1" then etable else ptable
     let cells := paperRows.map fun row =>
@@ -1432,7 +1579,8 @@ def usage : String :=
    \n\
    freeze    OUT [--ix PATH] [--closures DIR] [--fixtures a,b] [--suite core|extended|all]\n\
    build     OUT [--rows r,s] [--fixtures a,b] [--suite core|extended|all] [--closures DIR]\n\
-   \x20          [--ixcc PATH] [--bignat-lib FILE] [--oxcaml DIR] [--rc-twins] [--fair-big-div]\n\
+   \x20          [--ixcc PATH] [--bignat-lib FILE] [--oxcaml DIR]\n\
+   \x20          [--rc-twins | --no-rc-twins] [--fair-big-div | --no-fair-big-div]\n\
    \x20          [--embed-cert | --no-embed-cert] [--cert-mode 01|02] [--stack BYTES] [--region BYTES]\n\
    check     OUT [--bench] [--check-cpu N] [--bench-limit S] [--ixcc PATH] [--rows ..] [--fixtures ..] [--suite ..]\n\
    calibrate OUT [--cpu N] [--target-ms T] [--rows ..] [--fixtures ..] [--suite ..]\n\
@@ -1441,9 +1589,11 @@ def usage : String :=
    report    OUT [--base ROW] [--suite core|extended|all]\n\
    \n\
    Rows: " ++ ", ".intercalate (rowDefs.map (·.name)) ++ "\n\
-   Default rows: " ++ ",".intercalate defaultRows
+   Default rows: " ++ ",".intercalate defaultRows ++ "\n\
+   Default base: ixcc-rc-opt (fairness flags --rc-twins and --fair-big-div default ON)"
 
-def boolFlags : List String := ["bench", "rc-twins", "fair-big-div", "embed-cert", "no-embed-cert"]
+def boolFlags : List String :=
+  ["bench", "rc-twins", "no-rc-twins", "fair-big-div", "no-fair-big-div", "embed-cert", "no-embed-cert"]
 
 def parseArgs : List String → Except String (List (String × String) × List String)
   | [] => .ok ([], [])
@@ -1475,7 +1625,7 @@ def main (args : List String) : IO UInt32 := do
         | some x => pure x
         | none => throw (IO.userError s!"--{n} expects a number, got {v}")
     let known := ["fixtures", "rows", "suite", "base", "closures", "ixcc", "ix", "bignat-lib", "oxcaml",
-      "rc-twins", "fair-big-div", "embed-cert", "no-embed-cert", "cert-mode",
+      "rc-twins", "no-rc-twins", "fair-big-div", "no-fair-big-div", "embed-cert", "no-embed-cert", "cert-mode",
       "stack", "region", "cpu", "check-cpu", "blocks", "timeout", "bench",
       "gate", "gate-wait", "gate-attempts", "target-ms", "bench-limit", "profile"]
     for (n, _) in opts do
@@ -1490,19 +1640,21 @@ def main (args : List String) : IO UInt32 := do
     let rows := (get "rows").map (·.splitOn ",") |>.getD defaultRows
     for r in rows do
       if (rowDef? r).isNone then throw (IO.userError s!"unknown row {r}\n{usage}")
-    let baseRow := (get "base").getD "ixcc"
+    let baseRow := (get "base").getD "ixcc-rc-opt"
     if (rowDef? baseRow).isNone then throw (IO.userError s!"unknown --base row {baseRow}\n{usage}")
     let certMode := (get "cert-mode").getD "01"
     unless certMode == "01" || certMode == "02" do
       throw (IO.userError s!"unknown --cert-mode '{certMode}' (expected 01|02)")
     let embedCert := if (get "no-embed-cert").isSome then false else true
+    let rcTwins := if (get "no-rc-twins").isSome then false else true
+    let fairBigDiv := if (get "no-fair-big-div").isSome then false else true
     let o : POpts := {
       fixtures := (get "fixtures").map (·.splitOn ","), rows, suite, baseRow
       closures := (get "closures").map FilePath.mk
       ixcc := (get "ixcc").getD "../../.lake/build/bin/ixcc"
       ix := (get "ix").getD "../../../.lake/build/bin/ix"
       bignatLib := get "bignat-lib", oxcaml := (get "oxcaml").map FilePath.mk
-      rcTwins := (get "rc-twins").isSome, fairBigDiv := (get "fair-big-div").isSome
+      rcTwins, fairBigDiv
       embedCert, certMode
       stack := ← nat "stack" 4294967296, region := ← nat "region" 34359738368
       cpu := ← nat "cpu" 2, checkCpu := ← nat "check-cpu" 63, blocks := ← nat "blocks" 10

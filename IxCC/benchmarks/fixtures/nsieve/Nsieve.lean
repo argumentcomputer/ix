@@ -1,11 +1,17 @@
-/-! K4 `nsieve`: standalone total CLBG Sieve of Eratosthenes over `Array UInt8`.
+/-! K4 `nsieve`: standalone total CLBG Sieve of Eratosthenes over packed `ByteArray`.
 
 For `n >= 2`, counts primes below `10000 * 2^n`, `10000 * 2^(n-1)`, and
 `10000 * 2^(n-2)`, returning `c0 * 1000000007 + c1 * 1000003 + c2`. -/
 
 namespace NsieveBench
 
-def markMultiples (m step : Nat) : Nat → Array UInt8 → Nat → Array UInt8
+def mkFlags (m : Nat) : ByteArray := Id.run do
+  let mut flags := ByteArray.emptyWithCapacity m
+  for _ in [0:m] do
+    flags := flags.push (1 : UInt8)
+  return flags
+
+def markMultiples (m step : Nat) : Nat → ByteArray → Nat → ByteArray
   | 0, flags, _ => flags
   | fuel + 1, flags, j =>
     if j < m then
@@ -13,12 +19,12 @@ def markMultiples (m step : Nat) : Nat → Array UInt8 → Nat → Array UInt8
     else
       flags
 
-def sieveLoop (m : Nat) : Nat → Array UInt8 → Nat → Nat → Nat
+def sieveLoop (m : Nat) : Nat → ByteArray → Nat → Nat → Nat
   | 0, _, _, count => count
   | fuel + 1, flags, i, count =>
     if i < m then
-      if flags[i]! != 0 then
-        let flags' := markMultiples m i (m / i + 1) flags (i + i)
+      if flags.get! i != 0 then
+        let flags' := markMultiples m i m flags (i + i)
         sieveLoop m fuel flags' (i + 1) (count + 1)
       else
         sieveLoop m fuel flags (i + 1) count
@@ -28,7 +34,7 @@ def sieveLoop (m : Nat) : Nat → Array UInt8 → Nat → Nat → Nat
 def nsieve (m : Nat) : Nat :=
   if m ≤ 2 then 0
   else
-    let flags := Array.replicate m (1 : UInt8)
+    let flags := mkFlags m
     sieveLoop m m flags 2 0
 
 def pow2 : Nat → Nat

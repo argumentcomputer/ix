@@ -1,4 +1,5 @@
 import IxCC.Cfg.Rc.Proof.Array.ControlSteps
+import IxCC.Cfg.Rc.Proof.Array.Inline
 import IxCC.Cfg.Rc.Proof.Physical.PublicInit
 import IxCC.Cfg.Rc.Proof.Physical.PublicEval
 import IxCC.Cfg.Rc.Proof.Native.HeapInit
@@ -141,7 +142,7 @@ theorem public_physical_arr {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Cod
       ∀ clock, ArrPhysicalAtClock F P config pairs main clock borrows bodies uniqs ll := by
   obtain ⟨original, native, _, _⟩ := arrayPublic_lower_parts accepted
   obtain ⟨main, pairs, functions, _, hnoArr, hnoZ, hnoS, hll, hlm, switches, entry, _, consuming,
-    lowering, _⟩ := arrayNative_lower_parts native
+    lowering, _⟩ := arrayInline_lowerNative_parts native
   have adm : ArrCodeAdmission F bodies P config pairs functions borrows uniqs ll :=
     ⟨checked, hnoArr, hnoZ, hnoS, hll, hlm, consuming, lowering, switches⟩
   exact ⟨main, pairs, functions, adm, entry, checked_physical_arr adm main⟩
@@ -156,9 +157,11 @@ theorem arr_accepted_init {config : Rt.Config} {F : Fir.Program}
     lowered.runtime.program.funcs[lowered.runtime.init]? = some Rt.Procs.cxInit := by
   obtain ⟨original, native, rfl, _⟩ := arrayPublic_lower_parts accepted
   obtain ⟨main, pairs, funcs, _, _, _, _, _, _, _, _, _, _, _, hlen, hprog, hinit, _⟩ :=
-    arrayNative_lower_parts native
+    arrayInline_lowerNative_parts native
   have lookup : original.program.funcs[original.init]? = some Rt.Procs.cxInit := by
     rw [hprog, hinit]
+    have hge : (layoutOf P).sourceCount ≤ (layoutOf P).init := by
+      simp only [Layout.init, Layout.incProc]; omega
     have hraw : (ArrayNative.rawProgram (layoutOf P) funcs main ll).funcs[(layoutOf P).init]? =
         some Rt.Procs.cxInit := by
       have h1 := arrRaw_init (l := layoutOf P) (funcs := funcs) hlen main ll
@@ -172,7 +175,12 @@ theorem arr_accepted_init {config : Rt.Config} {F : Fir.Program}
       rw [rawPublicArrProgram, Array.getElem?_push_lt hlt] at h1
       rw [Array.getElem?_eq_getElem hlt]
       exact h1
-    simp only [Lir.Program.splitCriticalEdges_eq, Array.getElem?_map, hraw, Option.map_some,
+    have hinl : (ArrayInline.inlineProgram (layoutOf P)
+        (ArrayNative.rawProgram (layoutOf P) funcs main ll)).funcs[(layoutOf P).init]? =
+        some Rt.Procs.cxInit := by
+      rw [ArrayInline.inlineProgram_get_ge (layoutOf P) _ hge]
+      exact hraw
+    simp only [Lir.Program.splitCriticalEdges_eq, Array.getElem?_map, hinl, Option.map_some,
       Public.Spec.cxInit_split]
   exact (Public.Spec.assemble_existing original (layoutOf P)
     (Array.getElem?_eq_some_iff.mp lookup).1).trans lookup
@@ -223,23 +231,24 @@ theorem arr_public_drop_sound {config : Rt.Config} {F : Fir.Program}
           clock [word] memory context = .ok ([1], mem') := by
   obtain ⟨original, native, hlowEq, _⟩ := arrayPublic_lower_parts accepted
   obtain ⟨main', pairs', funcs', _, _, _, _, _, _, _, _, _, hca', hfn', hlen, hprog, _⟩ :=
-    arrayNative_lower_parts native
+    arrayInline_lowerNative_parts native
   rw [hca] at hca'; cases hca'
   rw [hfn] at hfn'; cases hfn'
   have hdropIdx : lowered.drop = (ArrayNative.rawProgram (layoutOf P) funcs main' ll).funcs.size := by
     rw [hlowEq]
-    simp [Public.Spec.assemble, hprog, Lir.Program.splitCriticalEdges_eq]
-  let srcLp := arrSourceStage P (arrRawSource config P pairs) lowered.drop ll
-  have hlenSrc := arr_source_stage_len P (arrRawSource config P pairs)
-  have hdropRaw : srcLp.funcs[lowered.drop]? = some (Public.dropWrapper (layoutOf P).decProc) := by
-    have hsz : (ArrayNative.rawProgram (layoutOf P)
-        (List.map (arrRawSource config P pairs) (List.range P.base.size)) lowered.drop ll).funcs.size =
-        (ArrayNative.rawProgram (layoutOf P) funcs main' ll).funcs.size := by
-      simp [ArrayNative.rawProgram, hlen]
-    rw [hdropIdx, ← hsz]
-    exact arrRaw_drop hlenSrc lowered.drop ll
-  have hprocRaw : srcLp.funcs[(layoutOf P).decProc]? = some Rt.Rc.Gen.decArr :=
-    arrRaw_dec_proc hlenSrc lowered.drop ll
+    simp [Public.Spec.assemble, hprog, Lir.Program.splitCriticalEdges_eq, ArrayInline.inlineProgram]
+  let rawDrop := rawPublicArrProgram (layoutOf P) funcs lowered.drop ll
+  let inlDrop := ArrayInline.inlineProgram (layoutOf P) rawDrop
+  have hdropGe : (layoutOf P).sourceCount ≤ lowered.drop := by
+    rw [hdropIdx]; simp only [layoutOf, ArrayNative.rawProgram, List.size_toArray, List.length_append]; omega
+  have hdecGe : (layoutOf P).sourceCount ≤ (layoutOf P).decProc := by
+    simp only [Layout.decProc, Layout.incProc]; omega
+  have hdropRaw : inlDrop.funcs[lowered.drop]? = some (Public.dropWrapper (layoutOf P).decProc) := by
+    rw [ArrayInline.inlineProgram_get_ge (layoutOf P) rawDrop hdropGe, hdropIdx]
+    exact arrRaw_drop hlen lowered.drop ll
+  have hprocRaw : inlDrop.funcs[(layoutOf P).decProc]? = some Rt.Rc.Gen.decArr := by
+    rw [ArrayInline.inlineProgram_get_ge (layoutOf P) rawDrop hdecGe]
+    exact arrRaw_dec_proc hlen lowered.drop ll
   have hreadySplit : UnifiedAllocatorReady H addresses memory
       (fun k => external k + refsIn k [value]) context base bump limit slots lists := by
     refine heap.ready.congr_external ?_
@@ -264,40 +273,42 @@ theorem arr_public_drop_sound {config : Rt.Config} {F : Fir.Program}
   let fDrop0 : Lir.Frame := { fn := lowered.drop, label := 0, pos := 0, env := wEnv }
   let fDrop1 : Lir.Frame := { fn := lowered.drop, label := 0, pos := 1, env := wEnv }
   let fDec : Lir.Frame := { fn := (layoutOf P).decProc, label := 0, pos := 0, env := decArrEnv word }
-  have henterWrap : Lir.enter srcLp lowered.drop [word] = some fDrop0 := by
+  have henterWrap : Lir.enter inlDrop lowered.drop [word] = some fDrop0 := by
     simp [Lir.enter, hdropRaw, Public.dropWrapper, decrementWrapper, Lir.bindParams, wEnv, fDrop0]
-  have hinitState : Lir.State.initial srcLp [word] memory context =
+  have hinitState : Lir.State.initial inlDrop [word] memory context =
       some { mem := memory, ctx := context, stack := [fDrop0] } := by
     simp only [Lir.State.initial]
-    rw [show srcLp.main = lowered.drop from rfl, henterWrap]; rfl
-  have henterProc : Lir.enter srcLp (layoutOf P).decProc [word] = some fDec := by
+    rw [show inlDrop.main = lowered.drop from rfl, henterWrap]; rfl
+  have henterProc : Lir.enter inlDrop (layoutOf P).decProc [word] = some fDec := by
     simp [Lir.enter, hprocRaw, Rt.Rc.Gen.decArr, Lir.bindParams, decArrEnv, fDec]
   have hw0 : wEnv[0]? = some word := by simp [wEnv]
-  have hcall : Lir.step srcLp { mem := memory, ctx := context, stack := [fDrop0] } =
+  have hcall : Lir.step inlDrop { mem := memory, ctx := context, stack := [fDrop0] } =
       .next { mem := memory, ctx := context, stack := [fDec, fDrop1] } true := by
     have hblk : (Public.dropWrapper (layoutOf P).decProc).blocks[0]? =
         some { body := #[.call [] (layoutOf P).decProc [.v 0]], term := .ret [.imm 1] } := rfl
     exact Lir.step_call hdropRaw hblk (by simp [fDrop0]) rfl
       (by simp [Lir.evalArgs, Lir.Arg.eval, fDrop0, hw0]) henterProc
   have hprocStar := hret0 fDrop1 [] rfl
-  have hdone : Lir.step srcLp { mem := mem', ctx := context, stack := [fDrop1] } =
+  have hdone : Lir.step inlDrop { mem := mem', ctx := context, stack := [fDrop1] } =
       .done [1] mem' := by
     have hblk : (Public.dropWrapper (layoutOf P).decProc).blocks[0]? =
         some { body := #[.call [] (layoutOf P).decProc [.v 0]], term := .ret [.imm 1] } := rfl
     exact Lir.step_ret_done hdropRaw hblk rfl rfl (by simp [Lir.evalArgs, Lir.Arg.eval])
-  have hstar : Sem.Star (Lir.semStep srcLp)
+  have hstar : Sem.Star (Lir.semStep inlDrop)
       { mem := memory, ctx := context, stack := [fDrop0] } (1 + charges)
       { mem := mem', ctx := context, stack := [fDrop1] } :=
     (Sem.Star.single (Lir.semStep_next.mpr hcall)).trans hprocStar
   intro clock hclk
-  have hreaches : Sem.Reaches (Lir.semStep srcLp)
+  have hreaches : Sem.Reaches (Lir.semStep inlDrop)
       { mem := memory, ctx := context, stack := [fDrop0] } clock (.ok ([1], mem')) :=
     Sem.Reaches.of_final hstar (Lir.semStep_done.mpr hdone ▸ .done) hclk
-  have hsrcEval : Lir.eval srcLp clock [word] memory context = .ok ([1], mem') :=
+  have hinlEval : Lir.eval inlDrop clock [word] memory context = .ok ([1], mem') :=
     (Lir.runs_eval hinitState).eq hreaches
-  have htr := arr_accepted_eval_transfer accepted hca hfn lowered.drop [word] memory context clock
-    (by rw [hsrcEval]; intro h; cases h)
-  exact htr.trans hsrcEval
+  have hsplit : { lowered.runtime.program with main := lowered.drop } = inlDrop.splitCriticalEdges :=
+    ArrayInline.arr_inlined_program_eq accepted hca hfn lowered.drop
+  have htr := program_eval_transfer (hsplit ▸ Public.Spec.program_split inlDrop)
+    clock [word] memory context (by rw [hinlEval]; intro h; cases h)
+  exact htr.trans hinlEval
 
 /-! ## Section 3: Entry Simulation (`arr_public_entry_eval_sim`) & Object Soundness (`arr_object_call_sound`) -/
 
@@ -490,11 +501,13 @@ theorem arr_public_entry_eval_sim
       context base bump limit regionBytes slots lists) :
     let raw := arrSourceStage P (arrRawSource config P pairs) root ll
     Sem.Sim (ArrReturnedOutput P pairs raw H addresses external context base limit regionBytes)
-      Nat.succ (fun clock => Fir.run F clock root logical)
+      (ArrayInline.arrInlineEntryClock lowered.runtime.program)
+      (fun clock => Fir.run F clock root logical)
       (fun clock => Lir.eval { lowered.runtime.program with main := root } clock words memory context) :=
-  eval_transfer_sim
-    (arr_accepted_eval_transfer accepted admission.consuming admission.lowering root words memory context)
+  (Sem.Sim.comp (Lir.eval_mono _ words memory context)
     (arr_entry_eval_sim admission sourceLookup den balance hbrw huniq represented compatible arity heap)
+    (ArrayInline.arr_inlined_eval_sim accepted admission.consuming admission.lowering root words memory context)).mono
+    (by rintro _ _ ⟨_, hret, rfl⟩; exact hret)
 
 /-- Behavioral refinement corollary (`Sem.Behaviour.Refines`) for `ArrayPublic.lower`. -/
 theorem arr_public_entry_eval_refines
@@ -557,7 +570,8 @@ theorem arr_object_call_sound
       (fun lv objOut => ∃ lirOut,
         ArrReturnedOutput P pairs raw H addresses external context base limit regionBytes lv lirOut ∧
         X86.ObjectEval.Lifted Backend.StackFinal lirOut objOut)
-      (fun k => (art.stacked.program.blocks.size + 1) * (k + 1) + 1)
+      (fun k => ArrayInline.arrInlineEntryClock lowered.runtime.program
+        ((art.stacked.program.blocks.size + 1) * (k + 1)))
       (fun clock => Fir.run F clock root logical)
       (X86.ObjectEval.call art.object sym baseAddr core₀ flags) := by
   have hfront := arr_public_entry_eval_sim admission accepted sourceLookup den balance hbrw huniq
@@ -569,3 +583,15 @@ theorem arr_object_call_sound
 end EntrySim
 
 end IxCC.Cfg.Rc.Proof.Array
+
+namespace IxCC.Cfg.Rc.ArrayInline
+
+/-- Alias exporting `arr_public_entry_eval_sim` under `IxCC.Cfg.Rc.ArrayInline` for
+`ArrayInline.lowerPublic` (`= ArrayPublic.lower`). -/
+abbrev arr_inlined_entry_eval_sim := @IxCC.Cfg.Rc.Proof.Array.arr_public_entry_eval_sim
+
+/-- Alias exporting `arr_object_call_sound` under `IxCC.Cfg.Rc.ArrayInline` for
+`ArrayInline.lowerPublic` (`= ArrayPublic.lower`). -/
+abbrev arr_inlined_object_call_sound := @IxCC.Cfg.Rc.Proof.Array.arr_object_call_sound
+
+end IxCC.Cfg.Rc.ArrayInline

@@ -10174,6 +10174,7 @@
   {"path": "IxCC/Cfg/Rc/Proof/Array/Sound.lean",
    "imports":
    ["IxCC.Cfg.Rc.Proof.Array.ControlSteps",
+    "IxCC.Cfg.Rc.Proof.Array.Inline",
     "IxCC.Cfg.Rc.Proof.Physical.PublicInit",
     "IxCC.Cfg.Rc.Proof.Physical.PublicEval",
     "IxCC.Cfg.Rc.Proof.Native.HeapInit",
@@ -10184,7 +10185,7 @@
    "imports":
    ["IxCC.Cfg.Rc.ArrayInline",
     "IxCC.Cfg.Rc.Proof.Inline",
-    "IxCC.Cfg.Rc.Proof.Array.Sound"]},
+    "IxCC.Cfg.Rc.Proof.Array.Activation"]},
   "IxCC.Cfg.Rc.Proof.Array.ControlSteps":
   {"path": "IxCC/Cfg/Rc/Proof/Array/ControlSteps.lean",
    "imports":
@@ -10294,7 +10295,7 @@
   {"path": "IxCC/Cfg/Rc/Bounds.lean", "imports": ["IxCC.Cfg.Rc.Lower"]},
   "IxCC.Cfg.Rc.ArrayPublic":
   {"path": "IxCC/Cfg/Rc/ArrayPublic.lean",
-   "imports": ["IxCC.Cfg.Rc.ArrayNative", "IxCC.Cfg.Rc.Public"]},
+   "imports": ["IxCC.Cfg.Rc.ArrayInline"]},
   "IxCC.Cfg.Rc.ArrayNative":
   {"path": "IxCC/Cfg/Rc/ArrayNative.lean",
    "imports":

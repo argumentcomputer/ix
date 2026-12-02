@@ -43,6 +43,25 @@ static Tree *mk_node(uint8_t color, Tree *l, uint64_t k, uint8_t v, Tree *r, Tre
   return t;
 }
 
+static Tree *inc_tree(Tree *t) {
+  if (t) t->rc++;
+  return t;
+}
+
+static void dec_tree(Tree *t) {
+  while (t) {
+    if (t->rc > 1) {
+      t->rc--;
+      return;
+    }
+    Tree *l = t->left;
+    Tree *r = t->right;
+    free(t);
+    dec_tree(l);
+    t = r;
+  }
+}
+
 static bool is_red(const Tree *t) {
   return t != NULL && t->color == COLOR_RED;
 }
@@ -50,91 +69,168 @@ static bool is_red(const Tree *t) {
 static Tree *balance1(uint64_t kv, uint8_t vv, Tree *t, Tree *node, Tree *outer_reuse) {
   if (!node) {
     if (outer_reuse) free(outer_reuse);
+    dec_tree(t);
     return NULL;
   }
-  Tree *l = node->left;
-  Tree *r = node->right;
+  Tree *l, *r, *node_reuse;
   uint64_t ky = node->key;
   uint8_t vy = node->val;
+  if (node->rc == 1) {
+    l = node->left;
+    r = node->right;
+    node_reuse = node;
+  } else {
+    l = inc_tree(node->left);
+    r = inc_tree(node->right);
+    node->rc--;
+    node_reuse = NULL;
+  }
   if (l && l->color == COLOR_RED) {
-    Tree *ll = l->left;
-    Tree *r1 = l->right;
+    Tree *ll, *r1, *l_reuse;
     uint64_t kx = l->key;
     uint8_t vx = l->val;
-    Tree *b_left = mk_node(COLOR_BLACK, ll, kx, vx, r1, l);
+    if (l->rc == 1) {
+      ll = l->left;
+      r1 = l->right;
+      l_reuse = l;
+    } else {
+      ll = inc_tree(l->left);
+      r1 = inc_tree(l->right);
+      l->rc--;
+      l_reuse = NULL;
+    }
+    Tree *b_left = mk_node(COLOR_BLACK, ll, kx, vx, r1, l_reuse);
     Tree *b_right = mk_node(COLOR_BLACK, r, kv, vv, t, outer_reuse);
-    return mk_node(COLOR_RED, b_left, ky, vy, b_right, node);
+    return mk_node(COLOR_RED, b_left, ky, vy, b_right, node_reuse);
   }
   if (r && r->color == COLOR_RED) {
-    Tree *l2 = r->left;
-    Tree *rr = r->right;
+    Tree *l2, *rr, *r_reuse;
     uint64_t kx = r->key;
     uint8_t vx = r->val;
-    Tree *b_left = mk_node(COLOR_BLACK, l, ky, vy, l2, node);
+    if (r->rc == 1) {
+      l2 = r->left;
+      rr = r->right;
+      r_reuse = r;
+    } else {
+      l2 = inc_tree(r->left);
+      rr = inc_tree(r->right);
+      r->rc--;
+      r_reuse = NULL;
+    }
+    Tree *b_left = mk_node(COLOR_BLACK, l, ky, vy, l2, node_reuse);
     Tree *b_right = mk_node(COLOR_BLACK, rr, kv, vv, t, outer_reuse);
-    return mk_node(COLOR_RED, b_left, kx, vx, b_right, r);
+    return mk_node(COLOR_RED, b_left, kx, vx, b_right, r_reuse);
   }
-  Tree *red_left = mk_node(COLOR_RED, l, ky, vy, r, node);
+  Tree *red_left = mk_node(COLOR_RED, l, ky, vy, r, node_reuse);
   return mk_node(COLOR_BLACK, red_left, kv, vv, t, outer_reuse);
 }
 
 static Tree *balance2(Tree *t, uint64_t kv, uint8_t vv, Tree *node, Tree *outer_reuse) {
   if (!node) {
     if (outer_reuse) free(outer_reuse);
+    dec_tree(t);
     return NULL;
   }
-  Tree *l = node->left;
-  Tree *r = node->right;
+  Tree *l, *r, *node_reuse;
   uint64_t ky = node->key;
   uint8_t vy = node->val;
+  if (node->rc == 1) {
+    l = node->left;
+    r = node->right;
+    node_reuse = node;
+  } else {
+    l = inc_tree(node->left);
+    r = inc_tree(node->right);
+    node->rc--;
+    node_reuse = NULL;
+  }
   if (l && l->color == COLOR_RED) {
-    Tree *ll = l->left;
-    Tree *r1 = l->right;
+    Tree *ll, *r1, *l_reuse;
     uint64_t kx = l->key;
     uint8_t vx = l->val;
+    if (l->rc == 1) {
+      ll = l->left;
+      r1 = l->right;
+      l_reuse = l;
+    } else {
+      ll = inc_tree(l->left);
+      r1 = inc_tree(l->right);
+      l->rc--;
+      l_reuse = NULL;
+    }
     Tree *b_left = mk_node(COLOR_BLACK, t, kv, vv, ll, outer_reuse);
-    Tree *b_right = mk_node(COLOR_BLACK, r1, ky, vy, r, node);
-    return mk_node(COLOR_RED, b_left, kx, vx, b_right, l);
+    Tree *b_right = mk_node(COLOR_BLACK, r1, ky, vy, r, node_reuse);
+    return mk_node(COLOR_RED, b_left, kx, vx, b_right, l_reuse);
   }
   if (r && r->color == COLOR_RED) {
-    Tree *l2 = r->left;
-    Tree *rr = r->right;
+    Tree *l2, *rr, *r_reuse;
     uint64_t kx = r->key;
     uint8_t vx = r->val;
+    if (r->rc == 1) {
+      l2 = r->left;
+      rr = r->right;
+      r_reuse = r;
+    } else {
+      l2 = inc_tree(r->left);
+      rr = inc_tree(r->right);
+      r->rc--;
+      r_reuse = NULL;
+    }
     Tree *b_left = mk_node(COLOR_BLACK, t, kv, vv, l, outer_reuse);
-    Tree *b_right = mk_node(COLOR_BLACK, l2, kx, vx, rr, r);
-    return mk_node(COLOR_RED, b_left, ky, vy, b_right, node);
+    Tree *b_right = mk_node(COLOR_BLACK, l2, kx, vx, rr, r_reuse);
+    return mk_node(COLOR_RED, b_left, ky, vy, b_right, node_reuse);
   }
-  Tree *red_right = mk_node(COLOR_RED, l, ky, vy, r, node);
+  Tree *red_right = mk_node(COLOR_RED, l, ky, vy, r, node_reuse);
   return mk_node(COLOR_BLACK, t, kv, vv, red_right, outer_reuse);
 }
 
 static Tree *ins(uint64_t kx, uint8_t vx, Tree *t) {
   if (!t) return mk_node(COLOR_RED, NULL, kx, vx, NULL, NULL);
   uint8_t c = t->color;
-  Tree *a = t->left;
-  Tree *b = t->right;
   uint64_t ky = t->key;
   uint8_t vy = t->val;
+  Tree *a, *b, *reuse;
+  if (t->rc == 1) {
+    a = t->left;
+    b = t->right;
+    reuse = t;
+  } else {
+    a = inc_tree(t->left);
+    b = inc_tree(t->right);
+    t->rc--;
+    reuse = NULL;
+  }
   if (c == COLOR_RED) {
-    if (kx < ky) return mk_node(COLOR_RED, ins(kx, vx, a), ky, vy, b, t);
-    if (kx == ky) return mk_node(COLOR_RED, a, kx, vx, b, t);
-    return mk_node(COLOR_RED, a, ky, vy, ins(kx, vx, b), t);
+    if (kx < ky) return mk_node(COLOR_RED, ins(kx, vx, a), ky, vy, b, reuse);
+    if (kx == ky) return mk_node(COLOR_RED, a, kx, vx, b, reuse);
+    return mk_node(COLOR_RED, a, ky, vy, ins(kx, vx, b), reuse);
   }
   if (kx < ky) {
-    if (is_red(a)) return balance1(ky, vy, b, ins(kx, vx, a), t);
-    return mk_node(COLOR_BLACK, ins(kx, vx, a), ky, vy, b, t);
+    if (is_red(a)) return balance1(ky, vy, b, ins(kx, vx, a), reuse);
+    return mk_node(COLOR_BLACK, ins(kx, vx, a), ky, vy, b, reuse);
   }
-  if (kx == ky) return mk_node(COLOR_BLACK, a, kx, vx, b, t);
-  if (is_red(b)) return balance2(a, ky, vy, ins(kx, vx, b), t);
-  return mk_node(COLOR_BLACK, a, ky, vy, ins(kx, vx, b), t);
+  if (kx == ky) return mk_node(COLOR_BLACK, a, kx, vx, b, reuse);
+  if (is_red(b)) return balance2(a, ky, vy, ins(kx, vx, b), reuse);
+  return mk_node(COLOR_BLACK, a, ky, vy, ins(kx, vx, b), reuse);
+}
+
+static Tree *set_black(Tree *t) {
+  if (!t) return NULL;
+  if (t->rc == 1) {
+    t->color = COLOR_BLACK;
+    return t;
+  }
+  Tree *l = inc_tree(t->left);
+  Tree *r = inc_tree(t->right);
+  uint64_t k = t->key;
+  uint8_t v = t->val;
+  t->rc--;
+  return mk_node(COLOR_BLACK, l, k, v, r, NULL);
 }
 
 static Tree *insert(uint64_t k, uint8_t v, Tree *t) {
-  bool was_red = is_red(t);
-  Tree *r = ins(k, v, t);
-  if (was_red && r) r->color = COLOR_BLACK;
-  return r;
+  if (is_red(t)) return set_black(ins(k, v, t));
+  return ins(k, v, t);
 }
 
 static Tree *mk_map(uint64_t n) {
@@ -155,15 +251,6 @@ static uint64_t fold_count(const Tree *t, uint64_t acc) {
   return acc;
 }
 
-static void free_tree(Tree *t) {
-  while (t) {
-    free_tree(t->left);
-    Tree *r = t->right;
-    free(t);
-    t = r;
-  }
-}
-
 int main(int argc, char **argv) {
   if (argc < 2) {
     fprintf(stderr, "usage: rbmap N\n");
@@ -177,7 +264,7 @@ int main(int argc, char **argv) {
   }
   Tree *m = mk_map((uint64_t)n);
   uint64_t ans = fold_count(m, 0);
-  free_tree(m);
+  dec_tree(m);
   printf("%" PRIu64 "\n", ans);
   return 0;
 }

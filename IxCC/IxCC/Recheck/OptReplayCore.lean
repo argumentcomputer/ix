@@ -658,8 +658,8 @@ def RcOptArtifact.toRecheckArtifact (a : RcOptArtifact) : Recheck.Artifact :=
     backend := a.backend
     roots := a.roots }
 
-/-- Plain-RC unified clobber environment applying `c.allowRbp` (`envUnified`: full
-caller-saved clobbers on array-using programs, `layout.env` on array-free programs). -/
+/-- Plain-RC unified clobber environment applying `c.allowRbp` (`envUnified`: tight per-proc
+`layout.arrEnv` on array-using programs, `layout.env` on array-free programs). -/
 def rcOptEnv (cfg : Config) (f : RcReplay.Front) (c : Recheck.Cert) : Xv.Xl.Env :=
   { f.envUnified cfg.env with allowRbp := c.allowRbp }
 
@@ -859,7 +859,8 @@ private def finishPlainRcOptWith (cfg : Config) (front : RcReplay.ProducedFir)
   let layout : Cfg.Rc.Native.Layout :=
     ⟨candidate.base.size, candidate.base.ctors.filter (fun c => c.arity > 0)⟩
   let rcEnv : Xv.Xl.Env :=
-    if front.fir.hasArrPrim then cfg.env else { layout.env cfg.env with allowRbp := cfg.env.allowRbp }
+    if front.fir.hasArrPrim then { layout.arrEnv cfg.env with allowRbp := cfg.env.allowRbp }
+    else { layout.env cfg.env with allowRbp := cfg.env.allowRbp }
   let (xv, _) ← (Xv.Select.run optLir).mapError Err.ofSelect
   let allocated ← (Xv.Alloc.runProducer rcEnv xv).mapError fun message =>
     { stage := .alloc, code := "alloc.fallback", message }

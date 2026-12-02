@@ -114,13 +114,11 @@ def verifyDynamicInputs (p : Cli.Parsed) : IO UInt32 := do
     let inputs := p.variableArgsAs! String
     if inputs.isEmpty then
       throw <| IO.userError "expected an IXAGGR2 aggregate proof file or store address for --dynamic-claim"
-    let ctx ← FormalAggregate.context p
+    let vctx ← FormalAggregate.verifyContext p
     let claimDigest := Address.blake3 claimBytes
     for input in inputs do
       let proofBytes ← readBytesInput input
-      let raw ← FormalAggregate.rawProof .aggr proofBytes
-      let _ ← ctx.aggrSystem.verify "MultiStark::ix_aggr"
-        ((Aggr.pubInput ctx.allowed claimBytes).map (·.val)) raw
+      FormalAggregate.verifyAggrRawBytes vctx claimBytes proofBytes
       IO.println s!"ok: aggregate proof {input} verifies dynamic claim {claimDigest}"
       IO.println statement
     return 0
@@ -172,8 +170,10 @@ def verifyCmd : Cli.Cmd := `[Cli|
     "aiur-quotient-degree" : Nat; "Fixed public Aiur quotient-degree budget (default 2)."
     "aiur-artifact" : String; "Trusted exported formal IxVM artifact; otherwise compile/cache local sources."
     "aiur-artifact-digest" : String; "Refuse an IxVM artifact whose BLAKE3 digest is not this one."
+    "ixvm-vk" : String; "Raw Protocol v6 IxVM verifying key (.vk file or 64-hex store address; pinned against formal-aiur.keys, zero Rust FFI)."
     "aggr-artifact" : String; "Trusted formal aggregation artifact; otherwise compile/cache local sources."
     "aggr-artifact-digest" : String; "Refuse an aggregation artifact whose BLAKE3 digest is not this one."
+    "aggr-vk" : String; "Raw Protocol v6 aggregation verifying key (.vk file or 64-hex store address; pinned against formal-aiur.keys, zero Rust FFI)."
     "verifier-artifact" : String; "Trusted formal recursive verifier artifact for IXSTARK6 proofs; otherwise compile/cache local sources."
     "verifier-artifact-digest" : String; "Refuse a recursive verifier artifact whose BLAKE3 digest is not this one."
     "dev-srs"; "Allow development compressed proofs; these are not production-secure."

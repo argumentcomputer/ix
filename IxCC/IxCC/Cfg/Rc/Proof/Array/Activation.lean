@@ -1405,15 +1405,109 @@ theorem listLayoutMatches_spec {P : Program} {pairs : List (Nat × Cfg.Fun)} {ll
     · exact ⟨⟨hnilTab, hnilNotNat, hnt ▸ htags.1⟩, by simp [Fir.CtorInfo.fieldless, Fir.CtorInfo.arity, hn0, hns0]⟩
     · exact ⟨⟨hconsTab, hconsNotNat, hct ▸ htags.2⟩, by simp [Fir.CtorInfo.fieldless, Fir.CtorInfo.arity, hc2, hcs0]⟩
 
+theorem arrayInline_lowerNative_parts {config : Rt.Config} {F : Fir.Program}
+    {bodies : Src.NatMap Own.Plain.Code} {P : Program} {lowered : Rt.Lowered}
+    {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs} {ll : ListLayout}
+    (accepted : ArrayInline.lowerNative config F bodies P borrows uniqs ll = .ok lowered) :
+    ∃ main pairs funcs,
+      checkScopedProgram F bodies P borrows uniqs = true ∧
+      !P.base.ctors.any (·.key == .arr) = true ∧
+      P.base.known.natZero ≠ some .arr ∧ P.base.known.natSucc ≠ some .arr ∧
+      ll.ok = true ∧
+      ((!F.hasToList && (Fir.listCtors P.base.ctors P.base.known).isNone) ||
+        ArrayNative.listLayoutMatches P.base.ctors P.base.known ll) = true ∧
+      Rt.checkSwitches P.base = .ok () ∧
+      P.base.exports.head? = some main ∧
+      (layoutOf P).ctors.all (fun c => (Rt.Rc.CellLayout.ofFields c.arity c.tag).ok) = true ∧
+      ArrayNative.consumeAll P = .ok pairs ∧
+      Rt.Lower.functions (arrTablesOf P pairs) (consumed P pairs) (rootsOf config P)
+        (List.range P.base.size) = .ok funcs ∧
+      funcs.length = P.base.size ∧
+      lowered.program =
+        (ArrayInline.inlineProgram (layoutOf P)
+          (ArrayNative.rawProgram (layoutOf P) funcs main ll)).splitCriticalEdges ∧
+      lowered.init = (layoutOf P).init ∧
+      lowered.natPow = (layoutOf P).init + 1 ∧
+      lowered.natGcd = (layoutOf P).init + 2 ∧
+      lowered.roots = rootsOf config P ∧
+      lowered.program.check = .ok () := by
+  unfold ArrayInline.lowerNative at accepted
+  cases hsc : checkScopedProgram F bodies P borrows uniqs with
+  | false => simp [hsc, bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at accepted
+  | true =>
+    simp only [hsc, ↓reduceIte, bind, Except.bind, pure, Except.pure] at accepted
+    cases hraw : (P.raw.vars.toList.isEmpty && P.raw.rets.isEmpty) with
+    | false => simp [hraw, throw, throwThe, MonadExceptOf.throw] at accepted
+    | true =>
+      simp only [hraw, ↓reduceIte] at accepted
+      cases hna : (!P.base.ctors.any (·.key == .arr)) with
+      | false => simp [hna, throw, throwThe, MonadExceptOf.throw] at accepted
+      | true =>
+        simp only [hna, ↓reduceIte] at accepted
+        cases hkn : (P.base.known.natZero != some .arr && P.base.known.natSucc != some .arr) with
+        | false => simp [hkn, throw, throwThe, MonadExceptOf.throw] at accepted
+        | true =>
+          simp only [hkn, ↓reduceIte] at accepted
+          simp only [Bool.and_eq_true, bne_iff_ne] at hkn
+          cases hll : ll.ok with
+          | false => simp [hll, throw, throwThe, MonadExceptOf.throw] at accepted
+          | true =>
+            simp only [hll, ↓reduceIte] at accepted
+            cases hlm : ((!F.hasToList && (Fir.listCtors P.base.ctors P.base.known).isNone) ||
+                ArrayNative.listLayoutMatches P.base.ctors P.base.known ll) with
+            | false => simp [hlm, throw, throwThe, MonadExceptOf.throw] at accepted
+            | true =>
+              simp only [hlm, ↓reduceIte] at accepted
+              cases hsw : Rt.checkSwitches P.base with
+              | error _ => simp [hsw, Except.mapError] at accepted
+              | ok u =>
+                cases u
+                simp only [hsw, Except.mapError] at accepted
+                cases hm : P.base.exports.head? with
+                | none => simp [hm, throw, throwThe, MonadExceptOf.throw] at accepted
+                | some main =>
+                  simp only [hm] at accepted
+                  split at accepted
+                  · next hokProp =>
+                    have hok : ((layoutOf P).ctors.all fun c => (CellLayout.ofFields c.arity c.tag).ok) = true := hokProp
+                    cases hca : ArrayNative.consumeAll P with
+                    | error _ => simp [hca] at accepted
+                    | ok pairs =>
+                      simp only [hca] at accepted
+                      split at accepted
+                      · cases accepted
+                      · next funcs hmapOk =>
+                        split at hmapOk
+                        · cases hmapOk
+                        · next hfn' =>
+                          cases hmapOk
+                          have hfn : Rt.Lower.functions (arrTablesOf P pairs) (consumed P pairs)
+                              (rootsOf config P) (List.range P.base.size) = .ok funcs := by
+                            simpa [arrTablesOf, consumed, rootsOf, layoutOf, List.map_map] using hfn'
+                          split at accepted
+                          · cases accepted
+                          · next u' hchk' =>
+                            cases u'
+                            simp only [Except.ok.injEq] at accepted
+                            subst lowered
+                            have hchk : (ArrayInline.inlineProgram (layoutOf P)
+                                (ArrayNative.rawProgram (layoutOf P) funcs main ll)).splitCriticalEdges.check = .ok () :=
+                              hchk'
+                            have hlen : funcs.length = P.base.size := by
+                              simpa using (Rt.Proof.functions_spec hfn).1
+                            exact ⟨main, pairs, funcs, rfl, by simpa using hna, hkn.1, hkn.2, rfl,
+                              rfl, rfl, rfl, hok, rfl, hfn, hlen, rfl, rfl, rfl, rfl, rfl, hchk⟩
+                  · cases accepted
+
 theorem arrayPublic_lower_parts {config : Rt.Config} {F : Fir.Program}
     {bodies : Src.NatMap Own.Plain.Code} {P : Program} {lowered : Public.Lowered}
     {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs} {ll : ListLayout}
     (accepted : ArrayPublic.lower config F bodies P borrows uniqs ll = .ok lowered) :
-    ∃ original, ArrayNative.lower config F bodies P borrows uniqs ll = .ok original ∧
+    ∃ original, ArrayInline.lowerNative config F bodies P borrows uniqs ll = .ok original ∧
       lowered = Public.Spec.assemble original (layoutOf P) ∧
       lowered.runtime.program.check = .ok () := by
-  unfold ArrayPublic.lower at accepted
-  cases hn : ArrayNative.lower config F bodies P borrows uniqs ll with
+  unfold ArrayPublic.lower ArrayInline.lowerPublic at accepted
+  cases hn : ArrayInline.lowerNative config F bodies P borrows uniqs ll with
   | error _ => simp [hn, bind, Except.bind] at accepted
   | ok original =>
     simp only [hn, bind, Except.bind, pure, Except.pure] at accepted
@@ -1555,43 +1649,23 @@ theorem arrSource_pruned_split {config : Rt.Config} {P : Program}
       · rw [rawPublicArrProgram_get, length, ite_eq_right hf]; exact lookup
       · simpa [arrSourceSplitLabels, hf] using Lir.funcSim_refl source
 
-/-- Same-clock non-stuck preservation from `arrSourceStage` to the final `ArrayPublic.lower`
-program (composing source pruning, source critical-edge split, and whole-program split). -/
-theorem arr_accepted_eval_transfer {config : Rt.Config} {F : Fir.Program}
-    {bodies : Src.NatMap Own.Plain.Code} {P : Program} {lowered : Public.Lowered}
-    {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs} {ll : ListLayout}
-    {pairs : List (Nat × Cfg.Fun)} {funcs : List Lir.Func}
-    (accepted : ArrayPublic.lower config F bodies P borrows uniqs ll = .ok lowered)
-    (hca : ArrayNative.consumeAll P = .ok pairs)
+/-- Same-clock non-stuck preservation from `arrSourceStage` to `rawPublicArrProgram`
+(composing source pruning and source critical-edge split). -/
+theorem arr_raw_eval_transfer {config : Rt.Config} {P : Program}
+    {pairs : List (Nat × Cfg.Fun)} {funcs : List Lir.Func} {ll : ListLayout}
     (hfn : Rt.Lower.functions (arrTablesOf P pairs) (consumed P pairs) (rootsOf config P)
       (List.range P.base.size) = .ok funcs)
     (root : Nat) (words : List Lir.Word) (memory : X86.Memory) (context : Lir.Word)
     (clock : Nat)
     (regular : Lir.eval (arrSourceStage P (arrRawSource config P pairs) root ll)
       clock words memory context ≠ .stuck) :
-    Lir.eval { lowered.runtime.program with main := root } clock words memory context =
+    Lir.eval (rawPublicArrProgram (layoutOf P) funcs root ll) clock words memory context =
       Lir.eval (arrSourceStage P (arrRawSource config P pairs) root ll)
         clock words memory context := by
-  obtain ⟨original, native, rfl, _⟩ := arrayPublic_lower_parts accepted
-  obtain ⟨main', pairs', funcs', _, _, _, _, _, _, _, _, _, hca', hfn', _, hprog, _⟩ :=
-    arrayNative_lower_parts native
-  rw [hca] at hca'; cases hca'
-  rw [hfn] at hfn'; cases hfn'
   have h1 := program_eval_transfer (arrSource_raw_pruned hfn root ll) clock words memory context regular
   have h2 := program_eval_transfer (arrSource_pruned_split hfn root ll) clock words memory context
     (by rw [h1]; exact regular)
-  have hsplit : { (Public.Spec.assemble original (layoutOf P)).runtime.program with main := root } =
-      (rawPublicArrProgram (layoutOf P) funcs root ll).splitCriticalEdges := by
-    have hbase : original.program = (ArrayNative.rawProgram (layoutOf P) funcs main' ll).splitCriticalEdges := hprog
-    have hdropSplit : (Public.dropWrapper (layoutOf P).decProc).splitCriticalEdges =
-        Public.dropWrapper (layoutOf P).decProc :=
-      Public.Spec.drop_split (layoutOf P).decProc
-    simp only [Public.Spec.assemble, rawPublicArrProgram, hbase, Lir.Program.splitCriticalEdges_eq,
-      ArrayNative.rawProgram, Array.map_push, hdropSplit]
-  have h3 := program_eval_transfer
-    (hsplit ▸ Public.Spec.program_split (rawPublicArrProgram (layoutOf P) funcs root ll))
-    clock words memory context (by rw [h2, h1]; exact regular)
-  exact h3.trans (h2.trans h1)
+  exact h2.trans h1
 
 /-! ## Section 5: Array-Native Cursor, Frame, Heap, Activation, and Result Relations -/
 
@@ -2052,7 +2126,7 @@ theorem ArrCodeAdmission.of_public {config : Rt.Config} {F : Fir.Program}
       P.base.exports.head? = some main := by
   obtain ⟨original, native, _, _⟩ := arrayPublic_lower_parts accepted
   obtain ⟨main, pairs, functions, hsc, hna, hnz, hns, hll, hlm, hsw, hmain, _, hca, hfn, _⟩ :=
-    arrayNative_lower_parts native
+    arrayInline_lowerNative_parts native
   exact ⟨main, pairs, functions, ⟨hsc, hna, hnz, hns, hll, hlm, hca, hfn, hsw⟩, hmain⟩
 
 /-- Inductive simulation hypothesis at a source clock on the certified RC array route. -/

@@ -51,29 +51,29 @@ def aggrIdentity (p : Cli.Parsed) (registry : FormalProver.Registry) :
   let aggr ← identity aggrSystem true
   return (selected, aggrSystem, aggr)
 
-/-- Aggregation-only verification context: loads and checks only the
-aggregation STARK system, reading the pinned IxVM verifying-key digest and
-entry index directly from `FormalKeys` without compiling or loading IxVM. -/
+/-- Pure-Lean aggregation verification context: carries only the pinned aggregation
+verifying key, entry index, and digest-bound identity blob (`allowed`), requiring
+neither the IxVM nor aggregation Rust STARK systems. -/
 structure VerifyContext where
-  aggrArtifact : String
-  aggrSystem : FormalProver.System
   aggr : Identity
   allowed : ByteArray
 
 def VerifyContext.ofContext (ctx : Context) : VerifyContext :=
-  { aggrArtifact := ctx.aggrArtifact, aggrSystem := ctx.aggrSystem,
-    aggr := ctx.aggr, allowed := ctx.allowed }
+  { aggr := ctx.aggr, allowed := ctx.allowed }
 
 def VerifyContext.statementBytes (ctx : VerifyContext) (claim : Ix.Claim) : ByteArray :=
   MultiStark.serializeClaims #[Aggr.aggregateOuterClaim ctx.allowed ctx.aggr.index claim]
 
-/-- Load only the aggregation system and bind `allowed` against the pinned IxVM
-key digest & entry index (`FormalKeys.pinnedAllowedForAggr`). -/
+/-- Load only the pinned aggregation verifying key (`FormalAiur.loadPinnedVk`) and bind
+`allowed` against the pinned IxVM & aggregation key digests and entry indices
+(`FormalKeys.pinnedAllowedForAggr`). Runs 100% purely in Lean (zero Rust FFI) whenever
+the `.vk` bytes are supplied or cached. -/
 def verifyContext (p : Cli.Parsed) : IO VerifyContext := do
-  let registry ← FormalProver.Registry.new
-  let (aggrSelected, aggrSystem, aggr) ← aggrIdentity p registry
-  let allowed ← FormalKeys.pinnedAllowedForAggr aggr.key aggr.index
-  return { aggrArtifact := aggrSelected.path, aggrSystem, aggr, allowed }
+  let (key, index, channel) ← FormalAiur.loadPinnedVk p .aggregation
+  unless channel == Aiur.functionChannel.n do
+    throw (IO.userError s!"unexpected formal call namespace: expected {Aiur.functionChannel.n}, got {channel}")
+  let allowed ← FormalKeys.pinnedAllowedForAggr key index
+  return { aggr := { key, index }, allowed }
 
 /-- The certified IxVM and aggregation systems of the command, whose keys
 must be the pinned ones (`FormalKeys.pinnedAllowed`); the identity blob is
@@ -136,22 +136,30 @@ batch claim. -/
 def statementBytes (ctx : Keys) (claim : Ix.Claim) : ByteArray :=
   MultiStark.serializeClaims #[outerClaim ctx .aggr claim]
 
+/-- Verify an `IXAGGR2` proof payload against arbitrary raw output statement bytes
+(`Ix.Claim.ser` or `--dynamic-claim` statement bytes) purely in Lean using
+`StarkKey.validateV6` and `Ix.Cert.MultiStark.verifyBatchBytesTensorCapped`
+(zero `rs_formal_system_verify` FFI). -/
+def verifyAggrRawBytes (ctx : VerifyContext) (outClaimBytes proofBytes : ByteArray) : IO Unit := do
+  let raw ← rawProof .aggr proofBytes
+  PureStarkVerifier.verifyAggrRawProof ctx.aggr.key ctx.allowed ctx.aggr.index outClaimBytes raw
+
 def verifyAggrWrapper (ctx : VerifyContext) (wrapper : Ixon.Proof) : IO Unit := do
   match wrapper.claim with
   | .checkEnv .. | .catalog _ => pure ()
   | _ => throw (IO.userError "aggregate must carry CheckEnv or Catalog")
-  let raw ← rawProof .aggr wrapper.proof
-  let _ ← ctx.aggrSystem.verify "MultiStark::ix_aggr"
-    ((Aggr.pubInput ctx.allowed (Ix.Claim.ser wrapper.claim)).map (·.val)) raw
+  verifyAggrRawBytes ctx (Ix.Claim.ser wrapper.claim) wrapper.proof
 
 def verifyWrapper (ctx : Context) (kind : ChildKind) (wrapper : Ixon.Proof) : IO Unit := do
-  if kind == .ixvm then return ← FormalAiur.verifyWrapper ctx.ixvmSystem wrapper
+  if kind == .ixvm then
+    return ← FormalAiur.verifyWrapperPure ctx.ixvm.key ctx.ixvm.index wrapper
   verifyAggrWrapper (VerifyContext.ofContext ctx) wrapper
 
 def manifest (p : Cli.Parsed) (override : Option String := none) : IO (Ixon.Env × Ix.Shard.IxesManifestView × Array Nat) := do
   let some envPath := (p.flag? "ixe").map (·.as! String) | throw (IO.userError "aggregate requires --ixe")
   let some path := override.orElse (fun _ => (p.flag? "ixes").map (·.as! String)) | throw (IO.userError "aggregate requires --ixes")
-  let env ← IO.ofExcept (IxVM.ClaimHarness.withDefaultRoleBinding (← IO.ofExcept (Ixon.deEnvAnon (← IO.FS.readBinFile envPath))))
+  let parts ← IO.ofExcept (Ixon.deEnvVerifiedLazy (← IO.FS.readBinFile envPath))
+  let env ← IO.ofExcept (IxVM.ClaimHarness.withDefaultRoleBinding parts.env)
   let (view, counts) ← manifestOf env path
   return (env, view, counts)
 
@@ -252,7 +260,7 @@ private def bindingProof (p : Cli.Parsed) (ctx : Context) (env : Ixon.Env) (pers
   let expected := Ix.Claim.binding envCtx.spec envCtx.binding
   unless wrapper.claim == expected do
     throw (IO.userError s!"binding proof {path} states {wrapper.claim}, expected {expected}")
-  FormalAiur.verifyWrapper ctx.ixvmSystem wrapper
+  FormalAiur.verifyWrapperPure ctx.ixvm.key ctx.ixvm.index wrapper
   let bytes := Ixon.Proof.ser wrapper
   unless persist do return some (Address.admissionHash bytes, bytes)
   let _ ← StoreIO.toIO (Store.write (Ix.Claim.ser wrapper.claim))
@@ -462,7 +470,8 @@ def expectedClaimForVerify (p : Cli.Parsed) : IO (Option Ix.Claim × List Ixon.E
   | none, none => pure ((none : Option Ix.Claim), ([] : List Ixon.Env))
   | none, some _ => throw (IO.userError "--ixes requires --ixe")
   | some path, none => do
-    let env ← IO.ofExcept (IxVM.ClaimHarness.withDefaultRoleBinding (← IO.ofExcept (Ixon.deEnvAnon (← IO.FS.readBinFile path))))
+    let parts ← IO.ofExcept (Ixon.deEnvVerifiedLazy (← IO.FS.readBinFile path))
+    let env ← IO.ofExcept (IxVM.ClaimHarness.withDefaultRoleBinding parts.env)
     let some subjects := IxVM.ClaimHarness.envCanonicalTree env | throw (IO.userError "empty environment")
     let envCtx ← IO.ofExcept (Ix.ClaimContext.ofEnv env false)
     let statement : CheckEnvTrees := { ctx := envCtx, subjects, assumptions := none }

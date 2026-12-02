@@ -60,10 +60,7 @@ theorem LoadedFile.toLoaded {f : Frame} {object : ByteArray} (c : Checked f obje
     have hmem : (⟨1, 5, 0, fileBase, fileBase, c.plan.placement.fileSize,
         c.plan.placement.fileSize, 0x1000⟩ : Read.ProgramHeader) ∈ view.programs := by
       rw [hprog]
-      unfold expectedProgramsFor programHeadersFor
-      exact List.mem_map.mpr ⟨(1, 5, 0, fileBase, c.plan.placement.fileSize,
-        c.plan.placement.fileSize, 0x1000),
-        List.mem_append.mpr (.inl (List.mem_append.mpr (.inl (List.mem_singleton.mpr rfl)))), rfl⟩
+      exact expectedProgramsFor_file_mem
     have hb : s.core.memory.bytes (UInt64.ofNat (fileBase + i)) = c.bytes[0 + i]! :=
       hbytes _ hmem rfl i hi'
     rwa [Nat.zero_add] at hb
@@ -73,10 +70,7 @@ theorem LoadedFile.toLoaded {f : Frame} {object : ByteArray} (c : Checked f obje
     have hmem : (⟨1, 6, 0, address, address, 0, size, 0x1000⟩ : Read.ProgramHeader) ∈
         view.programs := by
       rw [hprog]
-      unfold expectedProgramsFor programHeadersFor
-      exact List.mem_map.mpr ⟨(1, 6, 0, address, 0, size, 0x1000),
-        List.mem_append.mpr (.inl (List.mem_append.mpr (.inr
-          (List.mem_map.mpr ⟨(address, size), hseg, rfl⟩)))), rfl⟩
+      exact expectedProgramsFor_segment_mem hseg
     exact ha.1 _ hmem rfl
 
 /-! ## The claim's target is the program's first root -/

@@ -46,6 +46,7 @@ int main(int argc, char **argv) {
   uint64_t c0 = nsieve(10000ULL << n0);
   uint64_t c1 = nsieve(10000ULL << (n0 - 1));
   uint64_t c2 = nsieve(10000ULL << (n0 - 2));
-  printf("%" PRIu64 "\n", c0 * 1000000007ULL + c1 * 1000003ULL + c2);
+  uint64_t ans = c0 * UINT64_C(1000000007) + c1 * UINT64_C(1000003) + c2;
+  printf("%" PRIu64 "\n", ans);
   return 0;
 }

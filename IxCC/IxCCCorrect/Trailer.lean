@@ -83,44 +83,14 @@ private theorem expectedProgramsFor_head {segs : List (Nat × Nat)} {p : Placeme
 private theorem expectedProgramsFor_zeroFilled_filter {segs : List (Nat × Nat)} {p : Placement}
     (hpos : 0 < p.fileSize) :
     ((expectedProgramsFor segs p).filter fun ph => ph.kind == 1 && ph.fileSize == 0).map
-      (fun ph => (ph.address, ph.memorySize)) = segs := by
-  unfold expectedProgramsFor programHeadersFor
-  simp only [List.map_append, List.map_cons, List.map_nil, List.filter_append, List.filter_cons,
-    List.filter_nil, List.map_map]
-  have h0 : ((1 : Nat) == 1 && p.fileSize == 0) = false := by
-    simp [Nat.ne_of_gt hpos]
-  have hnote : ((4 : Nat) == 1 && p.noteSize == 0) = false := by simp
-  have hstack : ((0x6474e551 : Nat) == 1 && (0 : Nat) == 0) = false := by decide
-  rw [h0, hnote, hstack]
-  simp only [Bool.false_eq_true, ↓reduceIte]
-  induction segs with
-  | nil => rfl
-  | cons seg rest ih =>
-    rcases seg with ⟨a, sz⟩
-    simp only [List.map_cons, List.filter_cons, Function.comp_apply, beq_self_eq_true,
-      Bool.and_self, ↓reduceIte]
-    exact congrArg ((a, sz) :: ·) ih
+      (fun ph => (ph.address, ph.memorySize)) = segs :=
+  X86.Exe.programHeadersFor_zeroFilled_filter hpos
 
 private theorem expectedProgramsFor_zeroFilled_mem {segs : List (Nat × Nat)} {p : Placement}
     (hpos : 0 < p.fileSize) {ph : Read.ProgramHeader} :
     (ph ∈ expectedProgramsFor segs p ∧ ph.kind = 1 ∧ ph.fileSize = 0) ↔
-      ∃ seg ∈ segs, ph = ⟨1, 6, 0, seg.1, seg.1, 0, seg.2, 0x1000⟩ := by
-  constructor
-  · rintro ⟨hmem, hk, hfs⟩
-    unfold expectedProgramsFor programHeadersFor at hmem
-    simp only [List.map_append, List.map_cons, List.map_nil, List.map_map, Function.comp_apply,
-      List.mem_append, List.mem_cons, List.not_mem_nil, or_false, List.mem_map] at hmem
-    rcases hmem with (rfl | ⟨⟨a, s⟩, hseg, rfl⟩) | (rfl | rfl)
-    · simp only at hfs; omega
-    · exact ⟨(a, s), hseg, rfl⟩
-    · simp only at hk; omega
-    · simp only at hk; omega
-  · rintro ⟨⟨a, s⟩, hseg, rfl⟩
-    refine ⟨?_, rfl, rfl⟩
-    unfold expectedProgramsFor programHeadersFor
-    exact List.mem_map.mpr ⟨(1, 6, 0, a, 0, s, 0x1000),
-      List.mem_append.mpr (.inl (List.mem_append.mpr (.inr
-        (List.mem_map.mpr ⟨(a, s), hseg, rfl⟩)))), rfl⟩
+      ∃ seg ∈ segs, ph = ⟨1, 6, 0, seg.1, seg.1, 0, seg.2, 0x1000⟩ :=
+  X86.Exe.expectedProgramsFor_zeroFilled_mem hpos
 
 private theorem certified_layout_check {inp : X86.Exe.Input} (ce : X86.Exe.Certified inp) :
     inp.layout.check = true := by
@@ -300,11 +270,8 @@ private theorem outsideLoads_implies_parts {f : Frame} {object : ByteArray} (c :
   · intro hh
     have hmem0 : (⟨1, 5, 0, fileBase, fileBase, c.plan.placement.fileSize,
         c.plan.placement.fileSize, 0x1000⟩ : Read.ProgramHeader) ∈
-        expectedProgramsFor f.segments c.plan.placement := by
-      unfold expectedProgramsFor programHeadersFor
-      exact List.mem_map.mpr ⟨(1, 5, 0, fileBase, c.plan.placement.fileSize,
-        c.plan.placement.fileSize, 0x1000),
-        List.mem_append.mpr (.inl (List.mem_append.mpr (.inl (List.mem_singleton.mpr rfl)))), rfl⟩
+        expectedProgramsFor f.segments c.plan.placement :=
+      X86.Exe.expectedProgramsFor_file_mem
     have hout0 := h _ hmem0 rfl
     dsimp only at hout0
     unfold HeaderAddr at hh
@@ -353,10 +320,7 @@ theorem loadedFile_trailer_to_core {f : Frame} {object : ByteArray}
   have hmem0 : (⟨1, 5, 0, fileBase, fileBase, c.plan.placement.fileSize,
       c.plan.placement.fileSize, 0x1000⟩ : Read.ProgramHeader) ∈ view.programs := by
     rw [hprog', hprog0]
-    unfold expectedProgramsFor programHeadersFor
-    exact List.mem_map.mpr ⟨(1, 5, 0, fileBase, c.plan.placement.fileSize,
-      c.plan.placement.fileSize, 0x1000),
-      List.mem_append.mpr (.inl (List.mem_append.mpr (.inl (List.mem_singleton.mpr rfl)))), rfl⟩
+    exact X86.Exe.expectedProgramsFor_file_mem
   have hfit : fileBase + c.bytes.size < 2 ^ 64 := by
     have hlt40 := (checkTrailer_sizes hchk).2.1
     have hfb : fileBase = 4194304 := rfl

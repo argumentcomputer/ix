@@ -67,18 +67,17 @@ def fact : Nat → Nat
   | 0 => 1
   | n + 1 => (n + 1) * fact n
 
+def resetCount : Nat → Array UInt32 → Array UInt32
+  | 0, count => count
+  | 1, count => count
+  | r + 2, count => resetCount (r + 1) (count.set! (r + 1) (UInt32.ofNat (r + 2)))
+
 def runLoop (n : Nat) :
     Nat → Array UInt32 → Array UInt32 → Array UInt32 → Nat → Nat → Nat → Nat → Bool → Nat × Nat × Nat
   | 0, _, _, _, _, maxFlips, posSum, negSum, _ => (maxFlips, posSum, negSum)
   | fuel + 1, perm, perm1, count, r, maxFlips, posSum, negSum, isEven =>
-    let (count', r') := Id.run do
-      let mut c := count
-      let mut rr := r
-      for _ in [0:n] do
-        if rr > 1 then
-          c := c.set! (rr - 1) (UInt32.ofNat rr)
-          rr := rr - 1
-      return (c, rr)
+    let count' := resetCount r count
+    let r' := if r > 1 then 1 else r
     let (perm', flips) :=
       if perm1[0]!.toNat == 0 then (perm, 0)
       else

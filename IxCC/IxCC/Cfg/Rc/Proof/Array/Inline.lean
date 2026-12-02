@@ -1,6 +1,6 @@
 import IxCC.Cfg.Rc.ArrayInline
 import IxCC.Cfg.Rc.Proof.Inline
-import IxCC.Cfg.Rc.Proof.Array.Sound
+import IxCC.Cfg.Rc.Proof.Array.Activation
 
 /-! # Semantic Preservation of Certified RC Array Inline Fast Paths (`Cfg.Rc.ArrayInline`)
 
@@ -3291,5 +3291,161 @@ theorem rawPublicArrProgram_arrRuntimeFuncs {l : Layout} {funcs : List Lir.Func}
   · simpa [wrapperFns, ArrayNative.arrayProcs, arrBaseProcs] using hbase 6 (by omega)
   · simpa [wrapperFns, ArrayNative.arrayProcs, arrBaseProcs] using hbase 7 (by omega)
   · simp [IxCC.Cfg.Rc.Proof.Array.rawPublicArrProgram, ArrayNative.rawProgram, hlen]
+
+/-- `inlineFunc` preserves `params` and calling convention `conv` verbatim. -/
+theorem inlineFunc_params_conv (l : Layout) (F : Lir.Func) :
+    (inlineFunc l F).params = F.params ∧ (inlineFunc l F).conv = F.conv :=
+  ⟨rfl, rfl⟩
+
+/-- Clock-weakened form of `inlineProgram_sim` for any upper bound `f`. -/
+theorem inlineProgram_sim_clock {l : Layout} {raw : Lir.Program} (hr : ArrRuntimeFuncs l raw)
+    (args : List Lir.Word) (mem : X86.Memory) (ctx : Lir.Word)
+    {f : Nat → Nat} (hf : ∀ k, k + 3 * Lir.fuelFor (inlineProgram l raw) k ≤ f k) :
+    Sem.Sim Eq f
+      (fun k => Lir.eval raw k args mem ctx)
+      (fun k => Lir.eval (inlineProgram l raw) k args mem ctx) :=
+  let hsim := inlineProgram_sim hr args mem ctx
+  { forward := hsim.forward
+    timeout := fun k hk => by
+      apply hsim.timeout k
+      by_cases h0 : Lir.eval raw (k + 3 * Lir.fuelFor (inlineProgram l raw) k) args mem ctx = .timeout
+      · exact h0
+      · have heq := Lir.eval_mono raw args mem ctx (hf k) h0
+        dsimp only at heq
+        rw [hk] at heq
+        exact absurd heq.symm h0 }
+
+/-- Pushing `Public.dropWrapper` commutes with `inlineProgram l` whenever `l.sourceCount ≤ p.funcs.size`. -/
+theorem inlineProgram_push_ge (l : Layout) (p : Lir.Program) (f : Lir.Func)
+    (hle : l.sourceCount ≤ p.funcs.size) :
+    inlineProgram l { p with funcs := p.funcs.push f } =
+      { inlineProgram l p with funcs := (inlineProgram l p).funcs.push f } := by
+  unfold inlineProgram
+  congr 1
+  apply Array.ext
+  · simp
+  · intro i hi1 hi2
+    simp only [Array.getElem_mapIdx]
+    by_cases hlt : i < p.funcs.size
+    · rw [Array.getElem_push_lt hlt, Array.getElem_push_lt (by simpa using hlt)]
+      simp only [Array.getElem_mapIdx]
+    · have hiEq : i = p.funcs.size := by simp at hi1; omega
+      subst hiEq
+      have hsz : (p.funcs.mapIdx fun i F => if i < l.sourceCount then inlineFunc l F else F).size = p.funcs.size :=
+        Array.size_mapIdx
+      rw [Array.getElem_push_eq]
+      simp only [Array.getElem_push, hsz, Nat.lt_irrefl, ↓reduceDIte, Nat.not_lt.mpr hle, ↓reduceIte]
+
+/-- Accepted `ArrayPublic.lower` (`= ArrayInline.lowerPublic`) program with `main := root`
+equals `(inlineProgram (layoutOf P) (rawPublicArrProgram (layoutOf P) funcs root ll)).splitCriticalEdges`. -/
+theorem arr_inlined_program_eq {config : Rt.Config} {F : Fir.Program}
+    {bodies : Src.NatMap Own.Plain.Code} {P : Program} {lowered : Public.Lowered}
+    {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs} {ll : ListLayout}
+    {pairs : List (Nat × Cfg.Fun)} {funcs : List Lir.Func}
+    (accepted : ArrayPublic.lower config F bodies P borrows uniqs ll = .ok lowered)
+    (hca : ArrayNative.consumeAll P = .ok pairs)
+    (hfn : Rt.Lower.functions (IxCC.Cfg.Rc.Proof.Array.arrTablesOf P pairs)
+      (IxCC.Cfg.Rc.Native.Spec.consumed P pairs) (IxCC.Cfg.Rc.Native.Spec.rootsOf config P)
+      (List.range P.base.size) = .ok funcs) (root : Nat) :
+    { lowered.runtime.program with main := root } =
+      (inlineProgram (IxCC.Cfg.Rc.Native.Spec.layoutOf P)
+        (IxCC.Cfg.Rc.Proof.Array.rawPublicArrProgram (IxCC.Cfg.Rc.Native.Spec.layoutOf P) funcs root ll)).splitCriticalEdges := by
+  obtain ⟨original, native, rfl, _⟩ := IxCC.Cfg.Rc.Proof.Array.arrayPublic_lower_parts accepted
+  obtain ⟨main', pairs', funcs', _, _, _, _, _, _, _, _, _, hca', hfn', hlen, hprog, _⟩ :=
+    IxCC.Cfg.Rc.Proof.Array.arrayInline_lowerNative_parts native
+  rw [hca] at hca'; cases hca'
+  rw [hfn] at hfn'; cases hfn'
+  have hle : (IxCC.Cfg.Rc.Native.Spec.layoutOf P).sourceCount ≤
+      (ArrayNative.rawProgram (IxCC.Cfg.Rc.Native.Spec.layoutOf P) funcs root ll).funcs.size := by
+    simp only [IxCC.Cfg.Rc.Native.Spec.layoutOf, ArrayNative.rawProgram, List.size_toArray,
+      List.length_append]
+    omega
+  have hpush := inlineProgram_push_ge (IxCC.Cfg.Rc.Native.Spec.layoutOf P)
+    (ArrayNative.rawProgram (IxCC.Cfg.Rc.Native.Spec.layoutOf P) funcs root ll)
+    (Public.dropWrapper (IxCC.Cfg.Rc.Native.Spec.layoutOf P).decProc) hle
+  have hdropSplit : (Public.dropWrapper (IxCC.Cfg.Rc.Native.Spec.layoutOf P).decProc).splitCriticalEdges =
+      Public.dropWrapper (IxCC.Cfg.Rc.Native.Spec.layoutOf P).decProc :=
+    Public.Spec.drop_split (IxCC.Cfg.Rc.Native.Spec.layoutOf P).decProc
+  have hrawMain : inlineProgram (IxCC.Cfg.Rc.Native.Spec.layoutOf P)
+      (ArrayNative.rawProgram (IxCC.Cfg.Rc.Native.Spec.layoutOf P) funcs root ll) =
+      { inlineProgram (IxCC.Cfg.Rc.Native.Spec.layoutOf P)
+          (ArrayNative.rawProgram (IxCC.Cfg.Rc.Native.Spec.layoutOf P) funcs main' ll) with main := root } := rfl
+  simp only [IxCC.Cfg.Rc.Proof.Array.rawPublicArrProgram]
+  rw [hpush, hrawMain]
+  simp only [Public.Spec.assemble, hprog, Lir.Program.splitCriticalEdges_eq, Array.map_push, hdropSplit]
+
+/-- **End-to-end LIR stage simulation from `arrSourceStage` to accepted `ArrayPublic.lower`**
+(`ArrayInline.lowerPublic`): composes source pruning, source critical-edge splitting,
+`ArrayInline.inlineProgram_sim`, and whole-program critical-edge splitting under
+`arrInlineClock lowered.runtime.program`. -/
+theorem arr_inlined_eval_sim {config : Rt.Config} {F : Fir.Program}
+    {bodies : Src.NatMap Own.Plain.Code} {P : Program} {lowered : Public.Lowered}
+    {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs} {ll : ListLayout}
+    {pairs : List (Nat × Cfg.Fun)} {funcs : List Lir.Func}
+    (accepted : ArrayPublic.lower config F bodies P borrows uniqs ll = .ok lowered)
+    (hca : ArrayNative.consumeAll P = .ok pairs)
+    (hfn : Rt.Lower.functions (IxCC.Cfg.Rc.Proof.Array.arrTablesOf P pairs)
+      (IxCC.Cfg.Rc.Native.Spec.consumed P pairs) (IxCC.Cfg.Rc.Native.Spec.rootsOf config P)
+      (List.range P.base.size) = .ok funcs)
+    (root : Nat) (words : List Lir.Word) (memory : X86.Memory) (context : Lir.Word) :
+    Sem.Sim Eq (arrInlineClock lowered.runtime.program)
+      (fun clock => Lir.eval (IxCC.Cfg.Rc.Proof.Array.arrSourceStage P
+        (IxCC.Cfg.Rc.Proof.Array.arrRawSource config P pairs) root ll) clock words memory context)
+      (fun clock => Lir.eval { lowered.runtime.program with main := root } clock words memory context) := by
+  have hlen : funcs.length = (IxCC.Cfg.Rc.Native.Spec.layoutOf P).sourceCount := by
+    simpa [IxCC.Cfg.Rc.Native.Spec.layoutOf] using (Rt.Proof.functions_spec hfn).1
+  let raw := IxCC.Cfg.Rc.Proof.Array.rawPublicArrProgram (IxCC.Cfg.Rc.Native.Spec.layoutOf P) funcs root ll
+  let inl := inlineProgram (IxCC.Cfg.Rc.Native.Spec.layoutOf P) raw
+  have hsplit : { lowered.runtime.program with main := root } = inl.splitCriticalEdges :=
+    arr_inlined_program_eq accepted hca hfn root
+  have hr : ArrRuntimeFuncs (IxCC.Cfg.Rc.Native.Spec.layoutOf P) raw :=
+    rawPublicArrProgram_arrRuntimeFuncs hlen root ll
+  have hfuel : ∀ k, k + 3 * Lir.fuelFor inl k ≤ arrInlineClock lowered.runtime.program k := fun k => by
+    have hle : Lir.fuelFor inl k ≤ Lir.fuelFor lowered.runtime.program k := by
+      have h1 := IxCC.Cfg.Rc.Inline.fuelFor_le_split inl k
+      rw [← hsplit] at h1
+      exact h1
+    exact Nat.add_le_add_left (Nat.mul_le_mul_left 3 hle) k
+  have hsimInl := inlineProgram_sim_clock hr words memory context hfuel
+  have simOfTransfer : ∀ {A B : Lir.Program},
+      (∀ clock, Lir.eval A clock words memory context ≠ .stuck →
+        Lir.eval B clock words memory context = Lir.eval A clock words memory context) →
+      Sem.Sim Eq id
+        (fun clock => Lir.eval A clock words memory context)
+        (fun clock => Lir.eval B clock words memory context) := fun htr =>
+    { forward := fun clock regular =>
+        ⟨clock, by
+          cases hA : Lir.eval _ clock words memory context with
+          | stuck => exact .stuck
+          | ok v =>
+            rw [htr clock (by rw [hA]; intro h; cases h), hA]
+            exact .ok rfl
+          | resource r =>
+            rw [htr clock (by rw [hA]; intro h; cases h), hA]
+            exact .resource r
+          | trap =>
+            rw [htr clock (by rw [hA]; intro h; cases h), hA]
+            exact .trap
+          | timeout => exact absurd hA regular⟩
+      timeout := fun clock timedOut => by
+        dsimp only [id] at timedOut
+        exact .inl ((htr clock (by rw [timedOut]; intro h; cases h)).trans timedOut) }
+  have hsimSplit : Sem.Sim Eq id
+      (fun clock => Lir.eval inl clock words memory context)
+      (fun clock => Lir.eval { lowered.runtime.program with main := root } clock words memory context) := by
+    rw [hsplit]
+    exact simOfTransfer fun clock hne =>
+      IxCC.Cfg.Rc.Native.Spec.program_eval_transfer
+        (Public.Spec.program_split inl) clock words memory context hne
+  have hsimRaw : Sem.Sim Eq id
+      (fun clock => Lir.eval (IxCC.Cfg.Rc.Proof.Array.arrSourceStage P
+        (IxCC.Cfg.Rc.Proof.Array.arrRawSource config P pairs) root ll) clock words memory context)
+      (fun clock => Lir.eval raw clock words memory context) :=
+    simOfTransfer fun clock hne =>
+      IxCC.Cfg.Rc.Proof.Array.arr_raw_eval_transfer hfn root words memory context clock hne
+  have h12 := (Sem.Sim.comp (Lir.eval_mono inl words memory context) hsimRaw hsimInl).mono
+    (by rintro _ _ ⟨_, rfl, rfl⟩; rfl)
+  exact (Sem.Sim.comp (Lir.eval_mono { lowered.runtime.program with main := root } words memory context) h12 hsimSplit).mono
+    (by rintro _ _ ⟨_, rfl, rfl⟩; rfl)
 
 end IxCC.Cfg.Rc.ArrayInline
