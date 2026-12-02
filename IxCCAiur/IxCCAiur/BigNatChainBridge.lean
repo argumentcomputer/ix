@@ -2822,14 +2822,16 @@ private theorem RepDepths.ptr_add_seen_le {rom : Aiur.ROM F} (valid : rom.Valid)
     rename_i seen hnd hsub _
     have hlen := nodup_subset_length_le hnd hsub
     omega
-  | cons _ _ ih1 ih2 =>
+  | @cons _ _ _ _ p₁ _ p₂ _ _ _ ih1 ih2 =>
     rename_i seen hnd hsub hge
     have h1 := ih1 seen hnd hsub (fun e he h' s' p' c' hd' =>
       Nat.le_trans (Nat.le_max_left _ _) (hge e he h' s' p' c' hd'))
     have h2 := ih2 seen hnd hsub (fun e he h' s' p' c' hd' =>
       Nat.le_trans (Nat.le_max_right _ _) (hge e he h' s' p' c' hd'))
-    unfold Nat.max
-    split <;> first | exact h1 | exact h2
+    have hmax : Nat.max p₁ p₂ ≤ rom.entries.length - seen.length :=
+      Nat.max_le.mpr ⟨by omega, by omega⟩
+    have hseen : seen.length ≤ rom.entries.length := by omega
+    omega
 
 private theorem RepDepths.ctor_le_inline_add_ptr {rom : Aiur.ROM F} {heap : Heap F} :
     ∀ {s : SourceValue F} {v : Aiur.Value F} {p c : Nat},
