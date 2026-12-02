@@ -132,10 +132,12 @@ proof or a witness:
   outside the depth names, decodes to `[digestValue d]`, output decodes, trimmed encoding equal
   to the claim, `Shaped.check` and the context check.
 
-The key-graph agreement (`KeyGraphSem`) is proved on the key-graph branch for the Lean-computed
-key (`keyGraphSem_of_refines`), and the fixed-table and plan facts there for the key computed
-from a certified compilation; the root-message facts remain to be proved. Until they are
-assembled into a proof of `IxVMLink` for the deployed key, the theorem is conditional on it.
+For the key Lean computes from a certified compilation of `IxVM.source`
+(`FormalKey.buildExported`, `FormalKey.formalKeyOfCert`), `ixvmLink_formalKey`
+(`LinkFormalKey.lean`) proves `IxVMLink` and the commitment `hroot` from the key-graph theorems,
+given `key.preprocessedCommit.isSome` (a runnable check) and the root-message facts
+(`RootFacts`), which remain to be proved. That the deployed key bytes are the bytes of this
+Lean-computed key is an evaluated fact (see `docs/key-provenance.md`), not a kernel theorem.
 
 ## Not covered
 
