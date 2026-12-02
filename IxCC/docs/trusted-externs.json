@@ -1660,7 +1660,7 @@
       "fixtures/ownership/verdicts.json": "de721fd66014894ced6c5552e615394c86f4c03bd032c1aca65ecbf55448ad57",
       "fixtures/x86/hw_diff_harness.c": "39e0c301496321e1ce1b2821b3fd80cabd42812d7afee73da8dee9d80e24d9c9",
       "fixtures/x86/native_harness.c": "60ca740c5e7b28450cf4df18960c0732bd9cf3496b4e6572469f8eb4e8579aa1",
-      "lakefile.lean": "7dcdde5da12f4af5724b006c8b99cf5b1bc05a307860f32e444877e57cc0d9cc",
+      "lakefile.lean": "7423c7f158e34fb5c4644cedd3c5d615902cd68d6988f87c7dd20af58d863c4a",
       "lake-manifest.json": "cde6efd06948f02c5452a56924e6557bfdf1b85f103e0498eb67d2c3410148ec",
       "lean-toolchain": "d5edba4e4b8faad9c1baeadb265716d20d03be4d1a2647dc5e35b0c0325bea7b",
       "nix/build.nix": "5389011bf9e68e30b07b266b5a4edde51873ec1ceeff3415ca2cf3b0722ba4bd",
@@ -3310,10 +3310,27 @@
       "IxCC/Recheck/OptReplayCore.lean": "85744a6d0c75a3162dc176ffc606340cc2e3f5f86ea11f89727485f504a6d706",
       "IxCC/Recheck/BigNatReplayCore.lean": "a2be9b90b8a3989e0a68bf548c5208becf7eac1d12327033521bed44b87019e6",
       "IxCCTranslate.lean": "88315247ad06bbcb5ce855c7ac417af8b71dff99e17981ba0c769b380a2fdedb",
-      "IxCCTranslate/Core.lean": "414847fb98e67ec26f1b301724eae596c382ae7ec050fadcf40d7dc16c22f8c8",
-      "IxCCTranslate/Gen.lean": "6aa6c367a61c47ee8028ade09b2c809d8afb3567d87888f2cb4aa174808fefc8",
+      "IxCCTranslate/Core.lean": "850d640321c5fea83327cb255dba1faa3527e18bfbc07049e22caba5a2495ee3",
+      "IxCCTranslate/Gen.lean": "d44f18bcfb8225d0cecc3877d7138056a6a5aa6bf5abb9811e7252da0fa92d31",
       "IxCCTranslate/Tools/Dump.lean": "dc109c964c08fa71caf9a8a7d7270f3924402d663521e480ce2ab07b449c305f",
-      "IxCCTranslate/Tools/DumpMain.lean": "d4056734818684a96996f7276223f5b4b69caabf210175e702559f828e24ce1a"
+      "IxCCTranslate/Tools/DumpMain.lean": "d4056734818684a96996f7276223f5b4b69caabf210175e702559f828e24ce1a",
+      "IxCCTranslate/Tools/census.py": "2d55fc407eeb0d160dbd46c18ac70ed37746c6fc9094cfc1620604935c32b0cf",
+      "IxCCTranslate/Tools/box/wait.sh": "280000c331860a969400c9dbf1faf0e57c65b6443015376f7dbecb587eda3ad3",
+      "IxCCTranslate/Tools/box/runone.sh": "b1c9951e29ca3bca3fb6c057f1bdc9f3245f0dfd4ca5da915aeb3e5e479bebbd",
+      "IxCCTranslate/Tools/box/runall.sh": "e16ea3ac6b1b3b0392649a0f70e89ec245d6b4704c270873e5b5eb77288dabcf",
+      "IxCCTranslate/Tools/box/roots.py": "31a57b2bf0bfd5ac2e6ee2e0196a2c145253149d9768fc4f1d51bab880a60339",
+      "IxCCTranslate/Tools/box/mkall.sh": "7c0c1084ca1bee3f5b94b61116469cbbcee603bc493ee02fe2cbcf9fbd8743b5",
+      "IxCCTranslate/Tools/box/launch.sh": "3dc9b2e8ae2e7ba5a6afeccd056f17d71a545557af5ed05731db778cf5caf9d4",
+      "IxCCTranslate/Tools/box/gaps.py": "c318979e1472f1fc755ba505cf92269a12b609bb492f0379c397a649c87a3308",
+      "IxCCTranslate/Tools/box/export.sh": "95c2dbff8cc35113f86950af22a92f310365958ed00ae72cef7460be15ba77f8",
+      "IxCCTranslate/Tools/box/dump.sh": "747222891e9db7bebe364abe94fbcd73881210fb639009735fb633f0811b0ea4",
+      "IxCCTranslate/Tools/box/cycle.sh": "7b3533157bb01c736e052bf54f68f0207a56cee0c9277f8a13b5bebd0b7b9080",
+      "IxCCTranslate/Tools/box/classify.py": "f1c1c0410346314f96215281c097e4f53b59ad7c393826bc0e46d74a4eaa8c12",
+      "IxCCTranslate/Tools/box/build.sh": "f366a1600f6396c833b829ff268f791b36c170895a11a9a026de70558f01fc1b",
+      "IxCCTranslate/Tools/box/_run.sh": "13d196da732442e404d154704d6f81e62d1e158d12964c522a2e86ea3ee3c879",
+      "IxCCTranslate/Tools/box/RootUse.lean.in": "12a13273fcd6c1e925356da895409b5cc929a5266225eaed89ba866442e9e269",
+      "IxCCTranslate/Tools/box/Root.lean.in": "456a2bbc9db8caa413ec9331f55f7803fbe88902f7d0b73240661b3a51463179",
+      "IxCCTranslate/Tools/box/CheckAll.lean.in": "807fa29ad7b92b2ef935084e069887bf0db5ab43c4143353952058ff4be39d7c"
     },
     "repository_files": {
       ".github/workflows/ixcc.yml": "4ec34825052ad4e92ba580335e1f23471683050e9d1784ce8f3a41f490171db2"
@@ -4364,7 +4381,7 @@
         "IxCK/Kernel/Verify/Subst.lean",
         "IxCK/Kernel/Verify/Tier.lean"
       ],
-      "closure_blake3": "9a63c80b67296e60ffb38ae2be74111093039931fbba77ac903237cb8c619b1d",
+      "closure_blake3": "159782b72fef88f6b0dc29d406804a2ea3c78cf8b02528e2b8bc6289f2e3a919",
       "semantics_assumed": "Nothing beyond what Lean checks: these files are the kernel's proofs about the executable kernel the ix-kernel entry records (IxCK.Kernel.Admission.TierTheorems and its imports: checkBytesTieredUsing_ok and checkConstantsTiered_ok, an accept of the tiered entry is checkConstantsWith's accept of the partition's logical records; checkConstantsWith_has_model, the accepted logical environment has a model in every set theory; with the model, semantics and verification trees they rest on). The target statements (IxCCCorrect) cite them where a statement needs the kernel's acceptance to give a model (the uniqueness of the answer, Admits from an accept), and Lean checks them when IxCCCorrect builds. No module of production or of the shared program build imports them, so nothing of them runs in the compiler; the grounding build's suites, which import IxCCCorrect, link their compiled code.",
       "proof_effect": "No IxCC theorem is weakened. The target statements' theorems that use these files keep their exact axiom fences (IxCCCorrect/Fence.lean) on the standard three axioms, so an axiom, sorry or native-evaluation axiom anywhere in the files they reach would change a fence and fail the grounding build. Production's import closure is unchanged (ix-kernel's recorded closure): check-build-graph refuses an import of the target statements from production or from a program of the shared build, and this audit refuses an import of an imported_modules module from any library but the importers.",
       "trust_basis": [

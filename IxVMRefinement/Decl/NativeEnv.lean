@@ -1232,7 +1232,7 @@ theorem infer_openPisAtFvars_sorts {env : Ix.Kernel.Env .anon} :
           rw [show d + 1 + i' = d + (i' + 1) by omega] at hinf' hred'
           exact ⟨fv, sdom', u', hfv, hinf', hred'⟩
       · exact nomatch hop
-    | sort | fvar _ | const _ _ _ | natLit _ | strLit _ | lam _ _ _ _ _ _ _
+    | sort | fvar _ | const _ _ _ | natLit _ | strLit _ | lam _ _ _ _ _ _ _ | lamPW _ _ _ _ _
     | app _ _ _ _ | proj _ _ _ _ _ _ _ =>
       simp [Ix.Kernel.openPisAtFvars] at hop
 
