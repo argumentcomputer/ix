@@ -4305,8 +4305,6 @@ def declsNeedEvPreOk : List (Declaration .anon) → Bool
 /-- Effective `preAnnotated` flag for owned declaration batch `ds`: only gates on `evPreOk`
 when `ds` contains a `natDivModNames` definition, preventing a missing evidence `BinderBlock`
 from tainting every other declaration in the shard. -/
-/-- Effective `preAnnotated` flag for declaration list `ds` (used by `buildDeclsFromLoaded*`
-below `planDeclsFinalFrom` and `planInterleavedLoop*`). -/
 def effPreForDecls (preOk evPreOk : Bool) (ds : List (Declaration .anon)) : Bool :=
   match preOk with
   | false => false
