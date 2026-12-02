@@ -126,6 +126,14 @@ with `NS` the query bound of the key generation, `N` that of the tree's verifier
 preamble: every constraint holds, the fixed columns are the fixed traces, and the lookup messages
 balance in the field against the claims.
 
+This is an AIR-level statement over the cubic extension (`Fp3`): there exist trace polynomials
+over `GoldilocksExt3`. It is not yet the base-field statement that the IxVM bridge (C6) consumes.
+`BatchStatementHoldsFieldPlainBase` is available for the keyed soundness forms at bc090cb. Its
+knowledge forms with a base-field valid predicate (`…_keyed_checked_unique_plain_field_base`,
+`ExtractedFieldPlainBaseValidBytes`) are on CertiFRI batch5a bb9b5c1. Switching `LeafHolds` to the
+base-field statement means pinning bb9b5c1 and instantiating the knowledge hypothesis with those
+theorems.
+
 | Hypothesis | Kind |
 |---|---|
 | `InCircuitHashesAreOracleQueriesAfter (twoKeySetup …) R δ` | Named assumption |
@@ -194,6 +202,39 @@ Outside the conditions above, the bits are
 `S_A = S_V = S`, the quadratic term equals the linear one when `2 (S + 11)^2 2^160 / 2^255 =
 10 · 2^80 / 2^128`, i.e. `(S + 11)^2 = 5 · 2^47`, `S ≈ 2^24.7`. The recursion heuristic adds
 `nodeBound b d · δ (NS + (Q + N))`; `δ` is not bounded by any theorem.
+
+### The node factor comes from the per-output statement, not from the protocol
+
+`nodeBound b d` multiplies `κ` because `KnowledgeSound` bounds one output of one adversary, so
+the tree theorem applies it once per node position. The random-oracle arguments behind CertiFRI's
+statements go through one bad event of the log. Outside it, every proof whose verification the log
+answers entirely, and which is accepted, has a valid extracted witness; the union is over oracle
+queries, not over proofs.
+
+`Ix.Cert.Aggr.RecursionSim` states that form and composes it:
+
+* `KnowledgeSoundSim` / `KnowledgeSoundSimAfter`: the probability that the final log of any
+  computation with at most `N` queries holds an accepted, fully logged verification with an
+  invalid witness is at most `κ N`.
+* `InCircuitHashesAreOracleQueriesSim(After)`: the recursion heuristic as one event of the log,
+  with error `δ N`. In this model `δ` is also stated once over the log, so it has no node factor
+  either.
+* `prob_tree_not_good_le_sim(_after)`: Pr[root accepted ∧ some node at any depth has an invalid
+  witness] ≤ `κ (Q + N) + δ (Q + N)`. There is no depth, no arity and no node factor. The children's
+  verifications are charged through the log: a child counts only once every query of its
+  verification has been made, so those queries are among the `Q`.
+* `knowledgeSound_of_sim`: the simultaneous form implies the per-output form at `κ (Q + N)`.
+
+CertiFRI proves only the per-output form today. The simultaneous keyed statement it needs is the
+event `∃ att, att.1 = generated key ∧ Outcome (verifyM att) l true l ∧ ¬ ExtractedFieldPlainBaseValidBytes … l att.1 att.2`
+over `keyedAdversary k₀ sys T adv`. That needs an all-transcripts GoodLog statement at the ideal
+level, which is a new proof, not a re-instantiation of the single-attempt hybrids.
+
+Bits in the simultaneous form, under the same conditions on `S` and with `κ` the same expression:
+`-log2(κ) ≈ 128 - 3.32 - log2 Q`, whatever the tree. That gives 64.68 at `Q = 2^60`, 54.68 at
+`Q = 2^70` and 44.68 at `Q = 2^80`, against the per-output table above minus `d + 1`. This
+assumes the simultaneous bound keeps the per-output expression with `M₀ = NT + Q`, which is not
+yet proved.
 ## 7. Source refinement of the deployed Aiur programs
 
 C3 and C4 need: an accepting run of `MultiStark::ix_aggr` (and of the child verification inside
