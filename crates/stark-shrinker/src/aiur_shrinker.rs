@@ -1160,10 +1160,10 @@ pub fn default_wide_capacities_log(
       let rom_log: u8 = match rom_width {
         3 => 21,
         10 | 32 => 20,
-        7 => 19,
         6 => 18,
         4 | 5 | 34 => 17,
         26 => 14,
+        // Covers `ROM:7` and any unlisted ROM widths (`<= 524,288` rows).
         _ => 19,
       };
       out.push(rom_log.min(max_log));

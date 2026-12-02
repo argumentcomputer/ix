@@ -377,32 +377,33 @@ fn accumulate_small_window(
   num_buckets: usize,
 ) -> G1Projective {
   let wp = WindowParams::new(w, c, num_windows);
-  let accumulate_chunk =
-    |local: &mut [G1Projective], g_chunk: &[GlvScalar], b_chunk: &[G1Affine]| {
-      for (g, base) in g_chunk.iter().zip(b_chunk) {
-        let mag1 = g.k1 & MAG_MASK;
-        if mag1 != 0 {
-          let d = wp.digit(mag1);
-          if d != 0 {
-            let neg = ((g.k1 & SIGN_BIT) != 0) ^ (d < 0);
-            let bucket = usize::try_from(d.unsigned_abs()).unwrap() - 1;
-            let pt = if neg { -*base } else { *base };
-            local[bucket] += pt;
-          }
-        }
-        let mag2 = g.k2 & MAG_MASK;
-        if mag2 != 0 {
-          let d = wp.digit(mag2);
-          if d != 0 {
-            let neg = ((g.k2 & SIGN_BIT) != 0) ^ (d < 0);
-            let bucket = usize::try_from(d.unsigned_abs()).unwrap() - 1;
-            let qx = base.x * BETA;
-            let qy = if neg { -base.y } else { base.y };
-            local[bucket] += G1Affine::new_unchecked(qx, qy);
-          }
+  let accumulate_chunk = |local: &mut [G1Projective],
+                          g_chunk: &[GlvScalar],
+                          b_chunk: &[G1Affine]| {
+    for (g, base) in g_chunk.iter().zip(b_chunk) {
+      let mag1 = g.k1 & MAG_MASK;
+      if mag1 != 0 {
+        let d = wp.digit(mag1);
+        if d != 0 {
+          let neg = ((g.k1 & SIGN_BIT) != 0) ^ (d < 0);
+          let bucket = usize::try_from(d.unsigned_abs()).unwrap() - 1;
+          let pt = if neg { -*base } else { *base };
+          local[bucket] += pt;
         }
       }
-    };
+      let mag2 = g.k2 & MAG_MASK;
+      if mag2 != 0 {
+        let d = wp.digit(mag2);
+        if d != 0 {
+          let neg = ((g.k2 & SIGN_BIT) != 0) ^ (d < 0);
+          let bucket = usize::try_from(d.unsigned_abs()).unwrap() - 1;
+          let qx = base.x * BETA;
+          let qy = if neg { -base.y } else { base.y };
+          local[bucket] += G1Affine::new_unchecked(qx, qy);
+        }
+      }
+    }
+  };
   #[cfg(feature = "parallel")]
   let buckets = {
     let n = bases.len();

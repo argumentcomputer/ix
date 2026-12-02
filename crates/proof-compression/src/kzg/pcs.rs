@@ -2335,7 +2335,10 @@ mod tests {
     let honest_vals = values[0][0][0].clone();
     verifier
       .verify(
-        vec![(commitment.clone(), vec![(domain, vec![(z, honest_vals.clone())])])],
+        vec![(
+          commitment.clone(),
+          vec![(domain, vec![(z, honest_vals.clone())])],
+        )],
         &proof,
         &mut KzgTranscript::<C>::default(),
       )
@@ -2361,7 +2364,10 @@ mod tests {
     let bad_witness = KzgProof(vec![shift_g1(proof.0[0])]);
     assert!(matches!(
       verifier.verify(
-        vec![(commitment.clone(), vec![(domain, vec![(z, honest_vals.clone())])])],
+        vec![(
+          commitment.clone(),
+          vec![(domain, vec![(z, honest_vals.clone())])]
+        )],
         &bad_witness,
         &mut KzgTranscript::<C>::default(),
       ),
@@ -2385,7 +2391,10 @@ mod tests {
     diverged.observe_challenge(CurveScalar::<C>::from_u8(99));
     assert!(matches!(
       verifier.verify(
-        vec![(commitment.clone(), vec![(domain, vec![(z, honest_vals.clone())])])],
+        vec![(
+          commitment.clone(),
+          vec![(domain, vec![(z, honest_vals.clone())])]
+        )],
         &proof,
         &mut diverged,
       ),
@@ -2396,7 +2405,10 @@ mod tests {
     //    oversized domain.log_size.
     assert!(matches!(
       verifier.verify(
-        vec![(commitment.clone(), vec![(domain, vec![(z, honest_vals.clone())])])],
+        vec![(
+          commitment.clone(),
+          vec![(domain, vec![(z, honest_vals.clone())])]
+        )],
         &KzgProof(vec![]),
         &mut KzgTranscript::<C>::default(),
       ),
@@ -2483,7 +2495,8 @@ mod tests {
       vec![(&bls_data, vec![vec![z_bls]])],
       &mut KzgTranscript::<Bls12381>::default(),
     );
-    let bls_ver = KzgPcs::<Bls12381>::verifier_only(bls_pcs.verifier.clone(), 2);
+    let bls_ver =
+      KzgPcs::<Bls12381>::verifier_only(bls_pcs.verifier.clone(), 2);
     let mut bad_bls_comm = bls_comm.clone();
     bad_bls_comm.0[0][0] = torsion_bls;
     assert!(matches!(

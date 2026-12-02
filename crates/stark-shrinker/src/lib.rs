@@ -986,8 +986,14 @@ mod tests {
     std::fs::write(&bad_path, b"not a valid aiur package").unwrap();
     let env = dummy_envelope(ShrinkMode::Stark128, DEFAULT_PARAMS);
     assert!(
-      verify_with_package(&bad_path, &[0x11; 32], &env, &[0x22; 32], &[0x33; 32])
-        .is_err()
+      verify_with_package(
+        &bad_path,
+        &[0x11; 32],
+        &env,
+        &[0x22; 32],
+        &[0x33; 32]
+      )
+      .is_err()
     );
     assert!(
       verify_with_package(

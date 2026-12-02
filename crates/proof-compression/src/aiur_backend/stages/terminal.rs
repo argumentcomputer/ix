@@ -1833,7 +1833,12 @@ mod tests {
       publics: 2,
       cells: 2,
       outputs: vec![],
-      tables: vec![Table { name: "root".into(), cell_base: 0, rows: 1, width: 2 }],
+      tables: vec![Table {
+        name: "root".into(),
+        cell_base: 0,
+        rows: 1,
+        width: 2,
+      }],
     };
     let fake_bytes = serde_json::to_vec(&fake_inputs).unwrap();
     fs::write(dir.join("inputs.json"), &fake_bytes).unwrap();
@@ -1853,7 +1858,8 @@ mod tests {
       outputs: 0,
       commits: 1,
     };
-    let err = read_verified_native_inputs(&dir, &fake_manifest, &scs).unwrap_err();
+    let err =
+      read_verified_native_inputs(&dir, &fake_manifest, &scs).unwrap_err();
     assert!(err.contains("SCS input layout"), "unexpected error: {err}");
     let _ = fs::remove_dir_all(&dir);
   }

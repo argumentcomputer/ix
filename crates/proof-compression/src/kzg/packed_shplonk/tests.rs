@@ -354,10 +354,14 @@ fn check_packed_shplonk_negative_tamper<C: KzgCurve>() {
     vec![(&data, vec![vec![z]])],
     &mut PackedTranscript(KzgTranscript::<C>::default()),
   );
-  let verifier =
-    PackedShplonkPcs::<C>::verifier_only(VerifierParams::<C>::from_srs(&srs), 2);
-  let honest_rounds =
-    vec![(commitment.clone(), vec![(domain, vec![(z, opened[0][0][0].clone())])])];
+  let verifier = PackedShplonkPcs::<C>::verifier_only(
+    VerifierParams::<C>::from_srs(&srs),
+    2,
+  );
+  let honest_rounds = vec![(
+    commitment.clone(),
+    vec![(domain, vec![(z, opened[0][0][0].clone())])],
+  )];
   verifier
     .verify(
       honest_rounds.clone(),
@@ -421,10 +425,7 @@ fn check_packed_shplonk_negative_tamper<C: KzgCurve>() {
       .verify(
         vec![(
           commitment,
-          vec![(
-            domain,
-            vec![(z, opened[0][0][0].clone()), (z, alt_vals)],
-          )],
+          vec![(domain, vec![(z, opened[0][0][0].clone()), (z, alt_vals)],)],
         )],
         &proof,
         &mut PackedTranscript(KzgTranscript::<C>::default()),
