@@ -102,6 +102,17 @@ produces after accepting the envelope (`OuterProofInputs`):
   admissibility checks, the fixed traces' shape and root, and the verifier's
   acceptance of the compact proof for that key and claim
   (`OuterCompact.outerVerify_compact_hypotheses`).
+- **What is proved:** the outer proof is verified natively, so CertiFRI's
+  random-oracle theorems apply to it directly. `OuterCompact.outerVerify_sound`
+  (`Ix/Cert/MultiStark/OuterSound.lean`) goes from "the Lean outer verifier
+  and the outer key check accepted" to the field-balance base statement of the
+  outer system (the recursive verifier's circuit) with the bound
+  `tightBound 1 N_T N SQ Q W`, for transparent proofs. What that says about
+  the inner aggregate proof is the in-circuit verification the outer circuit
+  performs, which only the recursive-composition heuristic covers
+  (`docs/recursion-soundness.md` on the recursion branch). Hiding proofs end
+  in the hypotheses of CertiFRI's hiding imported-key theorems
+  (`outerVerify_zk_hypotheses`).
 - **Hiding proofs** are verified in Lean (`verifyCompactZkBytes`), and their
   keys pass CertiFRI's `zkKeyChecksSingleImported` on the same fixed traces,
   which recomputes their hiding root (`OuterCompact.outerZkKeyCheck`,
