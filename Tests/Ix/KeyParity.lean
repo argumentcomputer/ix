@@ -165,6 +165,13 @@ def run : List String → IO UInt32
     let t0 ← IO.monoMsNow
     let (names, key) ← timed "key" (force fun _ => p.sourceKey)
     IO.eprintln s!"[key-parity] total: {(← IO.monoMsNow) - t0} ms"
+    -- `formalKeyOfCert_fixedTableSem_of_isSome` takes this check as its runnable hypothesis.
+    if prog == "ixvm" then
+      let committed := key.preprocessedCommit.isSome
+      IO.println s!"ixvm key preprocessedCommit.isSome: {committed}"
+      unless committed do
+        IO.eprintln "the IxVM key commits to no fixed trace"
+        return 1
     match rest with
     | [rustKey] =>
       let ok ← compare names key (← IO.FS.readBinFile rustKey)

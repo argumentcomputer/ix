@@ -1,6 +1,6 @@
 import Ix.Cert.MultiStark.KeyGraphLink
 import Ix.Cert.MultiStark.FixedTablesLowering
-import Std.Data.HashSet
+import Ix.Cert.MultiStark.KeyInputs
 
 /-! # The fixed traces of a Lean-computed key against the lowered fixed tables
 
@@ -86,25 +86,6 @@ open FixedTables (Source fixedMapsOfBytecode)
 
 /-! ## The claims check -/
 
-/-- The call tuple of map `mi` on row `src` of its tables: callable `fnCount + mi`, the input
-row, then the output row. -/
-def _root_.Ix.Cert.MultiStark.FixedTables.Source.claimTuple (s : Source)
-    (fnCount mi src : Nat) : List Fp :=
-  ((callTag : Nat) : Fp) :: ((fnCount + mi : Nat) : Fp) ::
-    ((s.row (s.maps.getD mi (0, 0)).1 src).toList ++
-      (s.row (s.maps.getD mi (0, 0)).2 src).toList).map (fun n : Nat => (n : Fp))
-
-/-- **The claims check**: every call tuple of every map, on every row of its input table, is an
-encoded map claim of `source`, looked up in a hash set of the encoded claims. -/
-def _root_.Ix.Cert.MultiStark.FixedTables.Source.claimsCoveredB (s : Source) (fnCount : Nat)
-    (source : Aiur.Circuit.System Fp)
-    (callableId : String → Nat) : Bool :=
-  let claims : Std.HashSet (List Fp) :=
-    Std.HashSet.ofList (source.mapClaims.map (Aiur.Tiling.Bridge.encode callableId))
-  (List.range s.maps.size).all fun mi =>
-    (List.range (s.rowCount (s.maps.getD mi (0, 0)).1)).all fun src =>
-      claims.contains (s.claimTuple fnCount mi src)
-
 theorem _root_.Ix.Cert.MultiStark.FixedTables.Source.claimsCoveredB_spec {s : Source}
     {fnCount : Nat}
     {source : Aiur.Circuit.System Fp}
@@ -118,19 +99,6 @@ theorem _root_.Ix.Cert.MultiStark.FixedTables.Source.claimsCoveredB_spec {s : So
   simpa [Source.claimTuple] using hc
 
 /-! ## Bytecode over a field -/
-
-/-- A bytecode program over the naturals with the fixed data of `bc`, its table values read
-through `enc`; the function bodies are dropped. -/
-def natView {F : Type} (enc : F → Nat) (bc : Aiur.Execution.Bytecode F) :
-    Aiur.Execution.Bytecode Nat where
-  functions := bc.functions.map fun f =>
-    { name := f.name, params := f.params, result := f.result, registers := f.registers,
-      code := #[] }
-  enums := bc.enums
-  tables := bc.tables.map fun t =>
-    { name := t.name, type := t.type, rows := t.rows.map (·.map enc) }
-  maps := bc.maps
-  entries := bc.entries
 
 theorem natView_functions_length {F : Type} (enc : F → Nat) (bc : Aiur.Execution.Bytecode F) :
     (natView enc bc).functions.length = bc.functions.length := by
@@ -173,6 +141,32 @@ theorem _root_.Ix.Cert.MultiStark.FixedTables.Source.ofBytecode_natView {F : Typ
       { tables := bc.tables.toArray.map fun t => t.rows.toArray.map fun r => (r.map enc).toArray
         maps := bc.maps.toArray.map fun m => (m.input, m.output) } := by
   simp [Source.ofBytecode, natView]
+
+/-- The fixed data `fixedSourceOf enc bc` is the source of `natView enc bc`. -/
+theorem fixedSourceOf_eq_natView {F : Type} (enc : F → Nat) (bc : Aiur.Execution.Bytecode F) :
+    fixedSourceOf enc bc = Source.ofBytecode (natView enc bc) := by
+  rw [Source.ofBytecode_natView]
+  rfl
+
+theorem forall₂_eq_map {α β : Type} {R : α → β → Prop} {g : α → β}
+    (hR : ∀ a b, R a b → b = g a) :
+    ∀ {xs : List α} {ys : List β}, List.Forall₂ R xs ys → ys = xs.map g
+  | [], [], .nil => rfl
+  | _ :: _, _ :: _, .cons h t => by
+    rw [List.map_cons, hR _ _ h, forall₂_eq_map hR t]
+
+/-- The fixed-map metadata `fixedMapsOf bc` computes, when it succeeds, is
+`fixedMapsOfBytecode bc`. -/
+theorem fixedMapsOf_ok {F : Type} {bc : Aiur.Execution.Bytecode F} {ms : List FixedMapMeta}
+    (h : fixedMapsOf bc = .ok ms) : ms = fixedMapsOfBytecode bc := by
+  unfold fixedMapsOf at h
+  unfold fixedMapsOfBytecode
+  refine forall₂_eq_map ?_ (mapM_except_forall₂ _ h)
+  rintro ⟨m, mi⟩ y hy
+  dsimp only at hy
+  repeat (split at hy <;> (try (cases hy; done)))
+  cases hy
+  simp_all [FixedTables.fixedMapMeta]
 
 /-! ## Lists -/
 
@@ -691,5 +685,41 @@ theorem fixedTableSem_of_formalKey_natView {F : Type} (enc : F → Nat)
     (by rwa [fixedMapsOfBytecode_natView]) hsys hshape
     (by rwa [natView_functions_length])
   rwa [fixedMapsOfBytecode_natView] at h
+
+/-- **The commitment, in the terms of `FixedTableSem`.** A key with pinned system `sys` that
+commits to nothing exactly when none of its circuits has a fixed trace (`formalKeyOf_commit`), and
+whose fixed tables satisfy `FixedTableSem`, either commits to the root `r` or has no lowered fixed
+table with rows. -/
+theorem commit_of_fixedTableSem {key : Key} {sys : System Goldilocks Digest}
+    {T : CertiFri.Exec.Stark.FixedTrace Goldilocks} {source : Aiur.Circuit.System Fp}
+    {callableId : String → Nat} {nFn : Nat} {tbls : List (CircuitInput Fp)} {r : Digest}
+    (hcommit : (key.circuits.all (·.preprocessedHeight == 0) = true ∧
+        key.preprocessedCommit = none) ∨
+      (key.circuits.all (·.preprocessedHeight == 0) = false ∧
+        key.preprocessedCommit = some #[r]))
+    (hsys : key.toPinnedSystem = some sys)
+    (hsem : FixedTableSem sys T source callableId nFn tbls) :
+    key.preprocessedCommit = some #[r] ∨
+      (key.preprocessedCommit = none ∧
+        ∀ (i : Nat) (hi : i < tbls.length), (tbls[i]'hi).preprocessed.height = 0) := by
+  rcases hcommit with ⟨hall, hnone⟩ | ⟨-, hsome⟩
+  · refine Or.inr ⟨hnone, fun i hi => ?_⟩
+    apply Nat.eq_zero_of_not_pos
+    intro hpos
+    have hh := (hsem i hi hpos).2.1
+    obtain ⟨hsc, -, -⟩ := toPinnedSystem_fields hsys
+    rw [hsc, Array.getD_eq_getD_getElem?, Array.getElem?_map] at hh
+    cases hget : key.circuits[nFn + i]? with
+    | none =>
+      rw [hget, Option.map_none, Option.getD_none] at hh
+      exact absurd hh (Nat.lt_irrefl 0)
+    | some c =>
+      rw [hget] at hh
+      have hmem : c ∈ key.circuits := Array.mem_of_getElem? hget
+      have := Array.all_eq_true'.mp hall c hmem
+      simp only [Option.map_some, Option.getD_some, KeyCircuit.toCircuit] at hh
+      simp only [beq_iff_eq] at this
+      omega
+  · exact Or.inl hsome
 
 end Ix.Cert.MultiStark.FormalKey

@@ -1,12 +1,15 @@
 import Ix.Cert.MultiStark.FormalKey
 import Aiur.Execution.Bytecode
+import Aiur.MultiStarkBridge
+import Std.Data.HashSet
 
 /-! # The lowering data of a bytecode program
 
 What the batch backend reads from a program's execution bytecode besides its circuits: the
 key parameters of a batch backend (`batchKeyParams`), the callable numbering (functions, then
 maps), the fixed-map metadata (`tables.rs`), the ROM widths (`rom.rs`, `Rom::new`) and the fixed
-tables.
+tables; the claims check of the fixed tables against a system (`Source.claimsCoveredB`), and the
+view of a bytecode program over a field as one over the naturals (`natView`).
 -/
 
 namespace Ix.Cert.MultiStark.FormalKey
@@ -71,5 +74,36 @@ def romWidthsOf {F : Type} (bc : Bytecode F) (usesMemory : Bool) : List Nat :=
 def fixedSourceOf {F : Type} (encode : F → Nat) (bc : Bytecode F) : FixedTables.Source where
   tables := bc.tables.toArray.map fun t => t.rows.toArray.map fun r => (r.map encode).toArray
   maps := bc.maps.toArray.map fun m => (m.input, m.output)
+
+/-- The call tuple of map `mi` on row `src` of its tables: callable `fnCount + mi`, the input
+row, then the output row. -/
+def _root_.Ix.Cert.MultiStark.FixedTables.Source.claimTuple (s : FixedTables.Source)
+    (fnCount mi src : Nat) : List Fp :=
+  ((callTag : Nat) : Fp) :: ((fnCount + mi : Nat) : Fp) ::
+    ((s.row (s.maps.getD mi (0, 0)).1 src).toList ++
+      (s.row (s.maps.getD mi (0, 0)).2 src).toList).map (fun n : Nat => (n : Fp))
+
+/-- **The claims check**: every call tuple of every map, on every row of its input table, is an
+encoded map claim of `source`, looked up in a hash set of the encoded claims. -/
+def _root_.Ix.Cert.MultiStark.FixedTables.Source.claimsCoveredB (s : FixedTables.Source)
+    (fnCount : Nat) (source : Aiur.Circuit.System Fp) (callableId : String → Nat) : Bool :=
+  let claims : Std.HashSet (List Fp) :=
+    Std.HashSet.ofList (source.mapClaims.map (Aiur.Tiling.Bridge.encode callableId))
+  (List.range s.maps.size).all fun mi =>
+    (List.range (s.rowCount (s.maps.getD mi (0, 0)).1)).all fun src =>
+      claims.contains (s.claimTuple fnCount mi src)
+
+/-- A bytecode program over the naturals with the fixed data of `bc`, its table values read
+through `enc`; the function bodies are dropped. -/
+def natView {F : Type} (enc : F → Nat) (bc : Aiur.Execution.Bytecode F) :
+    Aiur.Execution.Bytecode Nat where
+  functions := bc.functions.map fun f =>
+    { name := f.name, params := f.params, result := f.result, registers := f.registers,
+      code := #[] }
+  enums := bc.enums
+  tables := bc.tables.map fun t =>
+    { name := t.name, type := t.type, rows := t.rows.map (·.map enc) }
+  maps := bc.maps
+  entries := bc.entries
 
 end Ix.Cert.MultiStark.FormalKey

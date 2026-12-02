@@ -68,15 +68,6 @@ theorem length_fixedMapsOfBytecode {F : Type} (bc : Aiur.Execution.Bytecode F) :
 
 /-! ## The source of a bytecode program -/
 
-/-- Row `r` of table `t` (empty when either is missing). -/
-def Source.row (s : Source) (t r : Nat) : Array Nat := (s.tables.getD t #[]).getD r #[]
-
-/-- Every table a map names has, up to the row count of the map's input table, rows of the width
-of its first row. -/
-def Source.shapeOk (s : Source) : Bool :=
-  s.maps.all fun (i, o) => [i, o].all fun t =>
-    (List.range (s.rowCount i)).all fun r => (s.row t r).size == s.tableWidth t
-
 /-- The default table of `fixedMapMeta`. -/
 abbrev emptyTable : Aiur.Execution.Table Nat := ⟨"", .tuple [], []⟩
 

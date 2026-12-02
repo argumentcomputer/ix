@@ -7,11 +7,12 @@ import Aiur.MultiStarkBridge
 `keyOfPlan bc callableId plan` is the verifying key of the batch backend (`batchKeyParams`,
 segmented vectorized ROM) for the grouping plan `plan` of a program with execution bytecode `bc`:
 `formalKeyOf` of `lowerFullInputs callableId plan (fixedMapsOf bc) (romWidthsOfPlan bc plan)`,
-with the fixed tables of `bc`. It fails closed unless the key and the plan pass `planKeyCheck`,
-a decision procedure for the static facts a consumer of the key needs about the plan: distinct
-circuit names, booleanity of the enables, distinct ROM widths and memory widths below `2 ^ 63`,
-every `MEMSEG` width of the key among the ROM widths, and the ROM circuits of the key carrying
-at least the vectorized lane count of their width (`KeyOfPlanSpec`).
+with the fixed tables of `bc`. It fails closed unless the fixed tables pass `fixedTablesCheck`
+against the plan's system and the key and the plan pass `planKeyCheck`, a decision procedure for
+the static facts a consumer of the key needs about the plan: distinct circuit names, booleanity
+of the enables, distinct ROM widths and memory widths below `2 ^ 63`, every `MEMSEG` width of the
+key among the ROM widths, and the ROM circuits of the key carrying at least the vectorized lane
+count of their width (`KeyOfPlanSpec`).
 
 `exportSelection` and `singletonC2Profitable` are the exporter's choice of function groups
 (`Trace.exportTraceSection`): the chips each group names, and whether a one-chip group pays off.
@@ -81,8 +82,17 @@ def planKeyCheck (key : Key) (plan : Grouping.Plan source id) (romWidths : List 
       decide (romLayoutLanes .vectorized (romWidths.getD j 0) ≤
         keyCircuitRowWeight (key.circuits.getD (romBase + j) default))
 
+/-- **The check of the fixed tables of a program against a system**: every table a map names has
+rows of its width (`Source.shapeOk`), and every call tuple of every map is an encoded map claim of
+`system` under `callableId` (`Source.claimsCoveredB`). -/
+def fixedTablesCheck (bc : Bytecode Fp) (system : Circuit.System Fp) (callableId : String → Nat) :
+    Bool :=
+  let s := fixedSourceOf ZMod.val bc
+  s.shapeOk && s.claimsCoveredB bc.functions.length system callableId
+
 /-- **The verifying key of a plan** at the batch backend's parameters, failing closed unless
-`planKeyCheck` passes. -/
+`planKeyCheck` and the check of the fixed tables against the plan's system (`fixedTablesCheck`)
+pass. -/
 def keyOfPlan (bc : Bytecode Fp) (callableId : String → Nat) (plan : Grouping.Plan source id) :
     Except String Key := do
   let fixedMaps ← fixedMapsOf bc
@@ -92,7 +102,8 @@ def keyOfPlan (bc : Bytecode Fp) (callableId : String → Nat) (plan : Grouping.
   let key ← formalKeyOf batchKeyParams
     (functions ++ fixed ++ lowerRomCircuitsWithLayout (F := Fp) romWidths true .vectorized)
     (fixedSourceOf ZMod.val bc).fixedTables
-  if planKeyCheck key plan romWidths (functions.length + fixed.length) then pure key
-  else throw "the key and the plan fail planKeyCheck"
+  if planKeyCheck key plan romWidths (functions.length + fixed.length) &&
+      fixedTablesCheck bc source callableId then pure key
+  else throw "the key and the plan fail planKeyCheck or fixedTablesCheck"
 
 end Ix.Cert.MultiStark.FormalKey

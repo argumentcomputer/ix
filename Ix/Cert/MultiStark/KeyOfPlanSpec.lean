@@ -1,5 +1,6 @@
 import Ix.Cert.MultiStark.KeyOfPlan
 import Ix.Cert.MultiStark.FormalKeySem
+import Ix.Cert.MultiStark.FixedTableLink
 
 /-! # The facts of a key computed by `keyOfPlan`
 
@@ -8,6 +9,8 @@ key needs about the grouping plan it was computed from, at the batch backend's l
 parameters: the facts `planKeyCheck` decides (`planKeyCheck_sound`) and the refinement of the
 lowered system by the key graph (`formalKeyOf_refines_lowerFullSystem`). `keyOfPlan_spec`: a key
 computed by `keyOfPlan` has them, with the fixed-map metadata and the ROM widths of the bytecode.
+`keyOfPlan_fixedTableSem`: its fixed traces satisfy `FixedTableSem` for the plan's system, from
+the fixed-table checks `keyOfPlan` runs (`fixedTablesCheck`).
 -/
 
 namespace Ix.Cert.MultiStark.FormalKey
@@ -78,8 +81,56 @@ theorem keyOfPlan_spec {bc : Bytecode Fp} {callableId : String → Nat}
       split at h
       · rename_i hc
         cases h
-        exact planKeyCheck_sound hc (formalKeyOf_refines_lowerFullSystem
-          (params := batchKeyParams) (segmented := true) (romLayout := .vectorized) hk)
+        exact planKeyCheck_sound ((Bool.and_eq_true _ _).mp hc).1
+          (formalKeyOf_refines_lowerFullSystem
+            (params := batchKeyParams) (segmented := true) (romLayout := .vectorized) hk)
+      · cases h
+
+/-- **The fixed traces of a key computed by `keyOfPlan`.** With `sys` the key's pinned system and
+`T = fixedTrace sys tables` the fixed traces of the bytecode's fixed tables, the key commits to
+the root of `T`, or to nothing when no lowered fixed table has rows, and `T` satisfies
+`FixedTableSem` for the plan's system `source`, the callable numbering, the function circuits of
+the plan and the lowered fixed tables of the bytecode's fixed-map metadata. -/
+theorem keyOfPlan_fixedTableSem {bc : Bytecode Fp} {callableId : String → Nat}
+    {plan : Grouping.Plan source id} {key : Key}
+    {sys : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest}
+    (h : keyOfPlan bc callableId plan = .ok key) (hsys : key.toPinnedSystem = some sys) :
+    ∃ fixedMaps, fixedMapsOf bc = .ok fixedMaps ∧
+      (key.preprocessedCommit = some #[CertiFri.P3.FixedKeygen.fixedRoot sys
+          (FixedTables.fixedTrace sys (fixedSourceOf ZMod.val bc).fixedTables)] ∨
+        (key.preprocessedCommit = none ∧
+          ∀ (i : Nat) (hi : i < (lowerFixedTables (F := Fp) fixedMaps 2).length),
+            ((lowerFixedTables (F := Fp) fixedMaps 2)[i]'hi).preprocessed.height = 0)) ∧
+      FixedTableSem sys (FixedTables.fixedTrace sys (fixedSourceOf ZMod.val bc).fixedTables)
+        source callableId (lowerPlanFunctionsOrdered callableId plan).length
+        (lowerFixedTables (F := Fp) fixedMaps 2) := by
+  unfold keyOfPlan at h
+  cases hfm : fixedMapsOf bc with
+  | error e => simp only [hfm, bind, Except.bind] at h; cases h
+  | ok fixedMaps =>
+    simp only [hfm, bind, Except.bind] at h
+    refine ⟨fixedMaps, rfl, ?_⟩
+    have hfmEq := fixedMapsOf_ok hfm
+    cases hk : formalKeyOf batchKeyParams
+        (lowerPlanFunctionsOrdered callableId plan ++
+            lowerFixedTables (F := Fp) fixedMaps batchKeyParams.logBlowup ++
+          lowerRomCircuitsWithLayout (F := Fp) (romWidthsOfPlan bc plan) true .vectorized)
+        (fixedSourceOf ZMod.val bc).fixedTables with
+    | error e => simp only [hk] at h; cases h
+    | ok k =>
+      simp only [hk] at h
+      split at h
+      · rename_i hc
+        cases h
+        have hft := ((Bool.and_eq_true _ _).mp hc).2
+        simp only [fixedTablesCheck, Bool.and_eq_true] at hft
+        have hcom := formalKeyOf_commit hk hsys
+        subst hfmEq
+        rw [fixedSourceOf_eq_natView] at hk hft hcom ⊢
+        have hsem := fixedTableSem_of_formalKey_natView (romWidths := romWidthsOfPlan bc plan)
+          (lb := 2) (segmented := true) (romLayout := .vectorized) ZMod.val bc source hk hsys
+          hft.1 hft.2
+        exact ⟨commit_of_fixedTableSem hcom hsys hsem, hsem⟩
       · cases h
 
 end Ix.Cert.MultiStark.FormalKey
