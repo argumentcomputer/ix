@@ -109,7 +109,8 @@ impl Fixture {
       .roles
       .first()
       .ok_or("IxVM fixture has no role-table entry for Check claim")?;
-    let target = if invalid { &self.invalid_proof.address } else { &self.address };
+    let target =
+      if invalid { &self.invalid_proof.address } else { &self.address };
     let mut claim_bytes = Vec::with_capacity(101);
     // TagN(4) flag=14, size=4 (0xE4 = 228), format=4, validator=3 (Check).
     claim_bytes.extend_from_slice(&[228, 4, 3]);
@@ -136,7 +137,8 @@ impl Fixture {
       key: args.clone(),
       values: claim_bytes.into_iter().map(u64::from).collect(),
     });
-    for entry in self.constants.iter().chain(std::iter::once(&self.invalid_proof))
+    for entry in
+      self.constants.iter().chain(std::iter::once(&self.invalid_proof))
     {
       let key = entry.address_words();
       streams.push(Stream {

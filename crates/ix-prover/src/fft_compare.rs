@@ -10,7 +10,9 @@
 //! projects full-environment proving time by proving and verifying `K`
 //! representative shards (`--prove-sample K`).
 
-use crate::request::{Environment, IXVM_ENTRY, LazyAssumedCache, witness_advice};
+use crate::request::{
+  Environment, IXVM_ENTRY, LazyAssumedCache, witness_advice,
+};
 use aiur::{
   artifact::{Digest, Package},
   bytecode::CheckedProgram,
@@ -137,9 +139,7 @@ fn parse_shard_range(raw: &str) -> Result<(u32, u32), String> {
     }
     return Ok((lo, end - 1));
   }
-  Err(format!(
-    "invalid --shard-range {raw:?}: expected LO..HI or LO..=HI"
-  ))
+  Err(format!("invalid --shard-range {raw:?}: expected LO..HI or LO..=HI"))
 }
 
 fn parse_config(
@@ -411,7 +411,8 @@ fn verify_pin_with_control(
   ) {
     Ok(_) => {
       return Err(
-        "CONTROL FAILED: check_pin_bytes accepted mutated package_blake3".into(),
+        "CONTROL FAILED: check_pin_bytes accepted mutated package_blake3"
+          .into(),
       );
     },
     Err(err) => err,
@@ -562,9 +563,8 @@ fn release_host_memory() {
       fn malloc_trim(pad: usize) -> i32;
     }
     static TRIM_LOCK: Mutex<()> = Mutex::new(());
-    let _guard = TRIM_LOCK
-      .lock()
-      .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _guard =
+      TRIM_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     // RTLD_DEFAULT is NULL on glibc Linux. If mimalloc is linked dynamically,
     // ask it to purge abandoned arenas before trimming glibc heaps.
     let mi_collect =
@@ -800,7 +800,11 @@ struct NameIndex {
 impl NameIndex {
   const MAX_ALIASES: usize = 4;
 
-  fn push_capped(map: &mut HashMap<[u8; 32], Vec<String>>, key: [u8; 32], name: String) {
+  fn push_capped(
+    map: &mut HashMap<[u8; 32], Vec<String>>,
+    key: [u8; 32],
+    name: String,
+  ) {
     let slot = map.entry(key).or_default();
     if slot.len() < Self::MAX_ALIASES && !slot.iter().any(|s| s == &name) {
       slot.push(name);
@@ -907,8 +911,7 @@ impl NameIndex {
     if let Some(names) = self.by_block.get(raw)
       && !names.is_empty()
     {
-      let head: Vec<&str> =
-        names.iter().take(2).map(String::as_str).collect();
+      let head: Vec<&str> = names.iter().take(2).map(String::as_str).collect();
       let suffix = if names.len() > 2 {
         format!(", +{}", names.len() - 2)
       } else {
@@ -1229,10 +1232,7 @@ fn run_compiled_shard(
     Some(Arc::clone(&eager_obs)),
   )
   .map_err(|e| {
-    format!(
-      "shard {}: compiled eager hint prep failed: {e}",
-      comp_ctx.shard_id
-    )
+    format!("shard {}: compiled eager hint prep failed: {e}", comp_ctx.shard_id)
   })?;
   let (extracted, demand_exec_ms) = if comp_ctx.fast_demand {
     let t_demand = Instant::now();
@@ -1442,7 +1442,8 @@ fn run_compiled_shard(
   comp_run.demand_exec_ms = demand_exec_ms;
   comp_run.exec_ms = demand_exec_ms + comp_run.lean_exec_ms;
   if let Err(err) = comp_run.outcome {
-    comp_run.outcome = Err(format!("self-contained ch8 lean pass failed: {err}"));
+    comp_run.outcome =
+      Err(format!("self-contained ch8 lean pass failed: {err}"));
   }
   Ok((comp_run, lazy_assumed_addrs))
 }
@@ -1473,7 +1474,9 @@ fn execute_shard(
   let claim_witness =
     match build_shard_witness(pre, env.env(), env.inert(), &owned) {
       Ok(w) => w,
-      Err(WitnessError::EmptyOwned) => return Ok(ShardExecStatus::SkippedEmpty),
+      Err(WitnessError::EmptyOwned) => {
+        return Ok(ShardExecStatus::SkippedEmpty);
+      },
       Err(err) => {
         return Err(format!("shard {}: witness error: {err}", task.shard_id));
       },
@@ -1557,11 +1560,13 @@ fn execute_shard(
     ch2_constants: compiled_ch2_constants,
   } = comp_run;
   if !continue_on_error && let Err(err) = &comp_ok {
-    return Err(format!("shard {}: compiled exec failed: {err}", task.shard_id));
+    return Err(format!(
+      "shard {}: compiled exec failed: {err}",
+      task.shard_id
+    ));
   }
 
-  let decl_sample =
-    names.sample_decl_names(task.blocks.as_deref(), &owned, 4);
+  let decl_sample = names.sample_decl_names(task.blocks.as_deref(), &owned, 4);
 
   match (comp_ok, hand_ok) {
     (
@@ -1593,13 +1598,15 @@ fn execute_shard(
       lazy_assumed_addrs,
       decl_sample,
     }))),
-    (comp_res, hand_res) => Ok(ShardExecStatus::Failed(Box::new(ShardFailRow {
-      shard_id: task.shard_id,
-      owned_constants: owned.len(),
-      claim_digest,
-      compiled_error: comp_res.err(),
-      handwritten_error: hand_res.err(),
-    }))),
+    (comp_res, hand_res) => {
+      Ok(ShardExecStatus::Failed(Box::new(ShardFailRow {
+        shard_id: task.shard_id,
+        owned_constants: owned.len(),
+        claim_digest,
+        compiled_error: comp_res.err(),
+        handwritten_error: hand_res.err(),
+      })))
+    },
   }
 }
 
@@ -1628,7 +1635,9 @@ fn execute_drill_block(
   let claim_witness =
     match build_shard_witness(pre, env.env(), env.inert(), &owned) {
       Ok(w) => w,
-      Err(WitnessError::EmptyOwned) => return Ok(DrillBlockStatus::SkippedEmpty),
+      Err(WitnessError::EmptyOwned) => {
+        return Ok(DrillBlockStatus::SkippedEmpty);
+      },
       Err(err) => {
         return Err(format!(
           "drill shard {shard_id} block {}: witness error: {err}",
@@ -1663,8 +1672,11 @@ fn execute_drill_block(
     Some(Arc::clone(&hand_obs)),
   )?;
   let t1 = Instant::now();
-  let hand_res =
-    execute_hints_with_budget(&hand_hints, args.clone(), drill_block_budget_bytes);
+  let hand_res = execute_hints_with_budget(
+    &hand_hints,
+    args.clone(),
+    drill_block_budget_bytes,
+  );
   let handwritten_exec_ms = t1.elapsed().as_secs_f64() * 1_000.0;
   let hand_ok = match hand_res {
     Ok(rec) if !rec.output.is_empty() => {
@@ -1719,10 +1731,10 @@ fn execute_drill_block(
     (Ok((mut compiled_fft, _, _, _)), Ok(mut handwritten_fft)) => {
       compact_fft_summary(&mut compiled_fft, 5);
       compact_fft_summary(&mut handwritten_fft, 5);
-      let mem_str = process_memory_gib().map_or_else(
-        String::new,
-        |(rss, hwm)| format!(" rss={rss:.1}G/{hwm:.1}G"),
-      );
+      let mem_str = process_memory_gib()
+        .map_or_else(String::new, |(rss, hwm)| {
+          format!(" rss={rss:.1}G/{hwm:.1}G")
+        });
       eprintln!(
         "[fft-compare] [drill s{shard_id}] DONE {label}: comp={compiled_exec_ms:.1}ms (dem={compiled_demand_exec_ms:.1}ms+lean={compiled_lean_exec_ms:.1}ms) hw={handwritten_exec_ms:.1}ms ch2={compiled_ch2_constants}/{handwritten_ch2_constants}{mem_str}"
       );
@@ -1881,10 +1893,8 @@ fn prove_side(
       "shard {shard_id} ({label}): trace exceeds default memory budget"
     ));
   }
-  let layout = batch
-    .layout
-    .as_ref()
-    .ok_or("proving plan has no incremental layout")?;
+  let layout =
+    batch.layout.as_ref().ok_or("proving plan has no incremental layout")?;
   let stats = backend.execution_statistics(&record);
   let fft = FftSummary::from_layout(&stats, layout);
   let run = backend.prove_incremental_timed(
@@ -2036,11 +2046,7 @@ fn write_top_circuits_md(
   }
 }
 
-fn write_vk_audit_md(
-  md: &mut String,
-  label: &str,
-  audit: &VkSideAudit,
-) {
+fn write_vk_audit_md(md: &mut String, label: &str, audit: &VkSideAudit) {
   let u16_max = usize::from(u16::MAX);
   let _ = writeln!(
     md,
@@ -2254,32 +2260,20 @@ fn shard_row_json(r: &ShardExecRow) -> Value {
     json!(r.handwritten_fft.full_domain_butterflies),
   );
   map.insert("compiled_lde_cells".into(), json!(r.compiled_fft.lde_cells));
-  map.insert(
-    "handwritten_lde_cells".into(),
-    json!(r.handwritten_fft.lde_cells),
-  );
-  map.insert(
-    "compiled_stage1_words".into(),
-    json!(r.compiled_fft.stage1_words),
-  );
+  map
+    .insert("handwritten_lde_cells".into(), json!(r.handwritten_fft.lde_cells));
+  map
+    .insert("compiled_stage1_words".into(), json!(r.compiled_fft.stage1_words));
   map.insert(
     "handwritten_stage1_words".into(),
     json!(r.handwritten_fft.stage1_words),
   );
-  map.insert(
-    "compiled_demand_exec_ms".into(),
-    json!(r.compiled_demand_exec_ms),
-  );
-  map.insert(
-    "compiled_lean_exec_ms".into(),
-    json!(r.compiled_lean_exec_ms),
-  );
+  map
+    .insert("compiled_demand_exec_ms".into(), json!(r.compiled_demand_exec_ms));
+  map.insert("compiled_lean_exec_ms".into(), json!(r.compiled_lean_exec_ms));
   map.insert("compiled_exec_ms".into(), json!(r.compiled_exec_ms));
   map.insert("handwritten_exec_ms".into(), json!(r.handwritten_exec_ms));
-  map.insert(
-    "compiled_ch2_constants".into(),
-    json!(r.compiled_ch2_constants),
-  );
+  map.insert("compiled_ch2_constants".into(), json!(r.compiled_ch2_constants));
   map.insert(
     "handwritten_ch2_constants".into(),
     json!(r.handwritten_ch2_constants),
@@ -2419,7 +2413,10 @@ fn calibration_report_json(cal: &CalibrationReport, top: usize) -> Value {
   })
 }
 
-fn aggregate_ratios_json(comp_agg: &FftSummary, hand_agg: &FftSummary) -> Value {
+fn aggregate_ratios_json(
+  comp_agg: &FftSummary,
+  hand_agg: &FftSummary,
+) -> Value {
   json!({
     "total_fft_butterflies": ratio_u128(
       comp_agg.total_fft_butterflies,
@@ -2609,19 +2606,12 @@ fn write_drill_reports_md(
       rep.wall_seconds,
     );
     if !rep.failed.is_empty() {
-      let _ = writeln!(
-        md,
-        "**Failed Blocks ({}):**\n",
-        rep.failed.len()
-      );
+      let _ = writeln!(md, "**Failed Blocks ({}):**\n", rep.failed.len());
       let _ = writeln!(
         md,
         "| Declaration / Block | Address | Kind | Modeled | Owned | Compiled Error | Hand-written Error |"
       );
-      let _ = writeln!(
-        md,
-        "| --- | --- | --- | --- | ---: | --- | --- |"
-      );
+      let _ = writeln!(md, "| --- | --- | --- | --- | ---: | --- | --- |");
       for f in &rep.failed {
         let _ = writeln!(
           md,
@@ -2772,10 +2762,10 @@ fn render_markdown(
       guess_channels.len()
     );
   }
-  let manifest_desc = cfg
-    .manifest
-    .as_deref()
-    .map_or_else(|| "none (single whole-env CheckEnv shard)".into(), |p| format!("`{p}`"));
+  let manifest_desc = cfg.manifest.as_deref().map_or_else(
+    || "none (single whole-env CheckEnv shard)".into(),
+    |p| format!("`{p}`"),
+  );
   let _ = writeln!(
     md,
     "- **Environment:** `{}` ({total_env_constants} constants), **Manifest:** {manifest_desc}, **assume_binding:** `{}`, **lazy_assumed (ch 8):** `{}`",
@@ -2884,7 +2874,8 @@ fn render_markdown(
     rows.iter().map(|r| r.compiled_exec_ms).sum::<f64>() / 1_000.0;
   let hand_exec_s: f64 =
     rows.iter().map(|r| r.handwritten_exec_ms).sum::<f64>() / 1_000.0;
-  let exec_ratio = if hand_exec_s > 0.0 { comp_exec_s / hand_exec_s } else { 0.0 };
+  let exec_ratio =
+    if hand_exec_s > 0.0 { comp_exec_s / hand_exec_s } else { 0.0 };
 
   let _ = writeln!(md, "### 1. Aggregate MultiSTARK v6 FFT/NTT & Trace Cost\n");
   let _ = writeln!(
@@ -3063,10 +3054,8 @@ fn render_markdown(
     let min_b = rows[by_comp_fft[n - 1]].compiled_fft.total_fft_butterflies;
 
     let show = n.min(10);
-    let _ = writeln!(
-      md,
-      "\n### 4. Heaviest {show} Shards by Compiled FFT Cost\n"
-    );
+    let _ =
+      writeln!(md, "\n### 4. Heaviest {show} Shards by Compiled FFT Cost\n");
     let _ = writeln!(
       md,
       "Compiled per-shard FFT distribution across {n} shard(s): min **{:.2} M-bfly**, p50 **{:.2} M-bfly**, p90 **{:.2} M-bfly**, max **{:.2} M-bfly**.\n",
@@ -3118,14 +3107,18 @@ fn render_markdown(
     let outlier_limit = cfg.top.min(rows.len());
     write_outlier_shards_md(
       &mut md,
-      &format!("4b. Top {outlier_limit} Outlier Shards by Worst Ratio (Comp / Hand)"),
+      &format!(
+        "4b. Top {outlier_limit} Outlier Shards by Worst Ratio (Comp / Hand)"
+      ),
       rows,
       &by_ratio,
       outlier_limit,
     );
     write_outlier_shards_md(
       &mut md,
-      &format!("4c. Top {outlier_limit} Outlier Shards by Worst FFT Delta (Comp - Hand)"),
+      &format!(
+        "4c. Top {outlier_limit} Outlier Shards by Worst FFT Delta (Comp - Hand)"
+      ),
       rows,
       &by_delta,
       outlier_limit,
@@ -3199,7 +3192,10 @@ fn render_markdown(
     let _ = writeln!(
       md,
       "- **Projected Prove Time Ratio (Compiled / Hand-written):** **{proj_ratio:.2}x** (exact FFT butterfly ratio: **{:.2}x**)",
-      ratio_u128(comp_agg.total_fft_butterflies, hand_agg.total_fft_butterflies),
+      ratio_u128(
+        comp_agg.total_fft_butterflies,
+        hand_agg.total_fft_butterflies
+      ),
     );
   }
 
@@ -3269,20 +3265,16 @@ fn write_grouping_profile(
     }
   }
 
-  let map_names: HashSet<&str> = compiled
-    .program
-    .program()
-    .maps
-    .iter()
-    .map(|m| m.name.as_str())
-    .collect();
+  let map_names: HashSet<&str> =
+    compiled.program.program().maps.iter().map(|m| m.name.as_str()).collect();
   let gpu_eligible = trace_chip_gpu_eligible(&compiled.trace, &map_names);
   let chips_metrics: Vec<_> = compiled
     .trace
     .chips
     .par_iter()
     .map(|chip| {
-      let (nodes, zeros) = vk_by_name.get(&chip.name).copied().unwrap_or((0, 0));
+      let (nodes, zeros) =
+        vk_by_name.get(&chip.name).copied().unwrap_or((0, 0));
       let eligible = gpu_eligible.get(&chip.name).copied().unwrap_or(true);
       chip_grouping_metrics_with_gpu(chip, nodes, zeros, eligible)
     })
@@ -3307,8 +3299,10 @@ fn write_grouping_profile(
     .functions
     .iter()
     .map(|f| {
-      let chip =
-        fn_plan_by_name.get(f.name.as_str()).copied().unwrap_or(f.name.as_str());
+      let chip = fn_plan_by_name
+        .get(f.name.as_str())
+        .copied()
+        .unwrap_or(f.name.as_str());
       let chip_idx = chip_index_by_name.get(chip).copied();
       (f.name.as_str(), chip, chip_idx)
     })
@@ -3475,15 +3469,17 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
     None => (None, None, Vec::new()),
   };
 
-  let compiled_plan = TracePlan::new(&compiled.program, compiled.trace.clone())?;
+  let compiled_plan =
+    TracePlan::new(&compiled.program, compiled.trace.clone())?;
   let hand_plan =
     TracePlan::new(&handwritten.program, handwritten.trace.clone())?;
   let params = Parameters::default();
-  let compiled_stats_backend = Backend::for_statistics_with_lookup_group_policy(
-    &compiled_plan,
-    params,
-    cfg.lookup_group_policy,
-  )?;
+  let compiled_stats_backend =
+    Backend::for_statistics_with_lookup_group_policy(
+      &compiled_plan,
+      params,
+      cfg.lookup_group_policy,
+    )?;
   let hand_stats_backend = Backend::for_statistics_with_lookup_group_policy(
     &hand_plan,
     params,
@@ -3589,8 +3585,7 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
   // Validate every requested `--drill-shard` exists and capture its block list.
   let mut drill_targets: Vec<(u32, Vec<Address>)> = Vec::new();
   for &drill_id in &cfg.drill_shards {
-    let Some(task) =
-      all_manifest_tasks.iter().find(|t| t.shard_id == drill_id)
+    let Some(task) = all_manifest_tasks.iter().find(|t| t.shard_id == drill_id)
     else {
       return Err(format!(
         "--drill-shard {drill_id} not found in manifest/environment"
@@ -3831,10 +3826,11 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
 
   let (statuses, drill_reports) = match cfg.jobs {
     Some(threads) => {
-      let pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(threads)
-        .build()
-        .map_err(|e| format!("failed to build rayon thread pool: {e}"))?;
+      let pool =
+        rayon::ThreadPoolBuilder::new()
+          .num_threads(threads)
+          .build()
+          .map_err(|e| format!("failed to build rayon thread pool: {e}"))?;
       pool.install(run_sweep_and_drill)?
     },
     None => run_sweep_and_drill()?,
@@ -3873,9 +3869,8 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
     return Err("fft-compare found 0 non-empty claimable shards".into());
   }
 
-  let final_progress = progress
-    .into_inner()
-    .unwrap_or_else(std::sync::PoisonError::into_inner);
+  let final_progress =
+    progress.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
   let comp_agg = final_progress.comp_agg.finish();
   let hand_agg = final_progress.hand_agg.finish();
   drop(compiled_stats_backend);
@@ -3889,7 +3884,9 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
         .compiled_fft
         .total_fft_butterflies
         .cmp(&executed_rows[b].1.compiled_fft.total_fft_butterflies)
-        .then_with(|| executed_rows[a].1.shard_id.cmp(&executed_rows[b].1.shard_id))
+        .then_with(|| {
+          executed_rows[a].1.shard_id.cmp(&executed_rows[b].1.shard_id)
+        })
     });
     let sample_positions =
       pick_representative_indices(&ranked, cfg.prove_sample);
@@ -4087,8 +4084,8 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
       ms_per_gbfly(sum_hand_prove_ms, sum_hand_bfly);
     let compiled_projected_seconds =
       giga(comp_agg.total_fft_butterflies) * (compiled_ms_per_gbfly / 1_000.0);
-    let handwritten_projected_seconds =
-      giga(hand_agg.total_fft_butterflies) * (handwritten_ms_per_gbfly / 1_000.0);
+    let handwritten_projected_seconds = giga(hand_agg.total_fft_butterflies)
+      * (handwritten_ms_per_gbfly / 1_000.0);
 
     Some(CalibrationReport {
       device: options.device,
@@ -4177,9 +4174,8 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
       .iter()
       .map(|rep| drill_report_json(rep, cfg.drill_top))
       .collect();
-    let cal_json = calibration
-      .as_ref()
-      .map(|cal| calibration_report_json(cal, cfg.top));
+    let cal_json =
+      calibration.as_ref().map(|cal| calibration_report_json(cal, cfg.top));
     let shards_json: Vec<Value> =
       rows_only.iter().map(shard_row_json).collect();
     let failed_shards_json: Vec<Value> =
@@ -4271,7 +4267,9 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<(), String> {
     fs::write(report_path, encoded).map_err(|e| e.to_string())?;
   }
 
-  if !cfg.continue_on_error && (!failed_rows.is_empty() || drill_failed_blocks > 0) {
+  if !cfg.continue_on_error
+    && (!failed_rows.is_empty() || drill_failed_blocks > 0)
+  {
     let ids: Vec<String> =
       failed_rows.iter().map(|f| f.shard_id.to_string()).collect();
     return Err(format!(
@@ -4591,13 +4589,9 @@ mod tests {
     models.deps.insert(block_addr.clone(), vec![model_dep_addr.clone()]);
     env.models = Arc::new(models);
 
-    let table_bytes = RoleTable {
-      version: 5,
-      bound: vec![],
-      evidence: vec![],
-    }
-    .to_bytes()
-    .unwrap();
+    let table_bytes = RoleTable { version: 5, bound: vec![], evidence: vec![] }
+      .to_bytes()
+      .unwrap();
     env.role_binding = Some(RoleBinding {
       address: Address::hash(&table_bytes),
       bytes: Arc::from(table_bytes),
@@ -4672,7 +4666,10 @@ mod tests {
     let (decoded, meta) = decode_models_bytes("test.ixm", &bytes).unwrap();
     assert_eq!(meta.payloads, 1);
     assert_eq!(meta.records, 0);
-    assert_eq!(decoded.payloads.get(&addr).map(Vec::as_slice), Some(&b"mdl"[..]));
+    assert_eq!(
+      decoded.payloads.get(&addr).map(Vec::as_slice),
+      Some(&b"mdl"[..])
+    );
 
     let env = Environment::new(ixon::Env::new()).with_models(Arc::new(decoded));
     assert_eq!(env.env().models.payloads.len(), 1);
@@ -4696,7 +4693,8 @@ mod tests {
     let circuits: Vec<CircuitFftCost> = (0..10)
       .map(|i| mk_circuit(i, u128::try_from(1000 - i * 50).unwrap()))
       .collect();
-    let total_bfly: u128 = circuits.iter().map(|c| c.total_fft_butterflies).sum();
+    let total_bfly: u128 =
+      circuits.iter().map(|c| c.total_fft_butterflies).sum();
     let mut comp = FftSummary {
       log_blowup: 1,
       extension_degree: 3,

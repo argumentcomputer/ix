@@ -84,9 +84,7 @@ impl DirectHint {
       "u32.bytes" if *key_type == Type::Field && is_field_tuple(r#type, 4) => {
         Self::U32Bytes
       },
-      "u32.sub"
-        if is_field_tuple(key_type, 2) && is_field_tuple(r#type, 4) =>
-      {
+      "u32.sub" if is_field_tuple(key_type, 2) && is_field_tuple(r#type, 4) => {
         Self::U32Sub
       },
       "u32.add"
@@ -1208,9 +1206,8 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
     output: &mut [B::Element; M],
   ) -> Result<Option<usize>, Failed> {
     if self.demand.is_some() {
-      return self.begin_or_read_demand::<N, M>(
-        caller, pc, function, args, output,
-      );
+      return self
+        .begin_or_read_demand::<N, M>(caller, pc, function, args, output);
     }
     enum Step {
       Cached(usize, u64),
@@ -2368,10 +2365,9 @@ impl<'a, B: FieldBackend<Word = u64>> Runtime<'a, B> {
   ) -> Result<[B::Element; N], Failed> {
     if let Some(arenas) = self.io_arenas {
       let fd = self.program.field;
-      if let (Ok(channel), Ok(offset)) = (
-        usize::try_from(fd.to_u64(key[0])),
-        usize::try_from(fd.to_u64(key[1])),
-      ) && let Some(row) = arenas.read::<B, N>(fd, channel, offset)
+      if let (Ok(channel), Ok(offset)) =
+        (usize::try_from(fd.to_u64(key[0])), usize::try_from(fd.to_u64(key[1])))
+        && let Some(row) = arenas.read::<B, N>(fd, channel, offset)
       {
         return Ok(row);
       }
@@ -3379,7 +3375,7 @@ mod tests {
 
   #[test]
   fn direct_hint_match_instruction_accepts_exact_contracts_and_rejects_mismatches()
-  {
+   {
     let prog = hint_program_all_direct();
     let expected = [
       (DirectHint::U32Bytes, 1, 4, "hint_u32_bytes"),
@@ -3440,7 +3436,8 @@ mod tests {
 
   #[test]
   fn direct_hint_fast_paths_match_interpreter_across_edge_cases() {
-    let checked = hint_program_all_direct().check_field::<Goldilocks>().unwrap();
+    let checked =
+      hint_program_all_direct().check_field::<Goldilocks>().unwrap();
     let field = NativeField::<Goldilocks>::new();
     let f = |v: u64| field.from_u64(v);
     let max_f = Goldilocks::ORDER_U64 - 1;
@@ -3451,7 +3448,10 @@ mod tests {
     crate::library::ixcc::register(&mut channels, field).unwrap();
     let hints = checked.prepare_hint_channels(&[], &channels).unwrap();
     let mask = compute_direct_hints(&checked, &hints.bindings.sites);
-    assert_eq!(mask, 0xff, "all 8 direct hints should be enabled on Goldilocks");
+    assert_eq!(
+      mask, 0xff,
+      "all 8 direct hints should be enabled on Goldilocks"
+    );
 
     // 0: u32.bytes (including > 2^32 truncation and max field element).
     for x in [
@@ -3466,9 +3466,8 @@ mod tests {
     ] {
       let key = [f(x)];
       let interp = hints.execute("u32_bytes", key.to_vec());
-      let direct = eval_runtime_hint(&hints, mask, |rt| {
-        rt.hint_u32_bytes(0, 0, &key)
-      });
+      let direct =
+        eval_runtime_hint(&hints, mask, |rt| rt.hint_u32_bytes(0, 0, &key));
       assert_same_hint_result(&format!("u32.bytes({x:#x})"), &interp, &direct);
     }
 
@@ -3669,7 +3668,8 @@ mod tests {
 
   #[test]
   fn direct_hint_falls_back_on_override_unbound_data_and_prime_field() {
-    let checked = hint_program_all_direct().check_field::<Goldilocks>().unwrap();
+    let checked =
+      hint_program_all_direct().check_field::<Goldilocks>().unwrap();
     let field = NativeField::<Goldilocks>::new();
     let f = |v: u64| field.from_u64(v);
 
@@ -3678,10 +3678,14 @@ mod tests {
     crate::library::u32::register(&mut channels, field).unwrap();
     crate::library::u64::register(&mut channels, field).unwrap();
     crate::library::ixcc::register_divmod(&mut channels, field).unwrap();
-    crate::library::ixcc::register_divmod64_with(&mut channels, field, |x, y| {
-      let (q, r) = crate::library::ixcc::divmod_u64(x, y);
-      (q.wrapping_add(1), r)
-    })
+    crate::library::ixcc::register_divmod64_with(
+      &mut channels,
+      field,
+      |x, y| {
+        let (q, r) = crate::library::ixcc::divmod_u64(x, y);
+        (q.wrapping_add(1), r)
+      },
+    )
     .unwrap();
     let hints = checked.prepare_hint_channels(&[], &channels).unwrap();
     let mask = compute_direct_hints(&checked, &hints.bindings.sites);
@@ -3692,9 +3696,8 @@ mod tests {
       f(u64::from(if i < 8 { xb[i] } else { yb[i - 8] }))
     });
     let interp = hints.execute("ixcc_divmod64", key16.to_vec());
-    let direct = eval_runtime_hint(&hints, mask, |rt| {
-      rt.hint_ixcc_divmod64(7, 0, &key16)
-    });
+    let direct =
+      eval_runtime_hint(&hints, mask, |rt| rt.hint_ixcc_divmod64(7, 0, &key16));
     assert_eq!(direct.as_deref().unwrap(), [f(6), f(0), f(2), f(0)].as_slice());
     assert_same_hint_result("override divmod64", &interp, &direct);
 
@@ -3735,8 +3738,10 @@ mod tests {
     crate::library::u32::register(&mut pf_channels, pf).unwrap();
     crate::library::u64::register(&mut pf_channels, pf).unwrap();
     crate::library::ixcc::register(&mut pf_channels, pf).unwrap();
-    let pf_hints = prime_checked.prepare_hint_channels(&[], &pf_channels).unwrap();
-    let pf_mask = compute_direct_hints(&prime_checked, &pf_hints.bindings.sites);
+    let pf_hints =
+      prime_checked.prepare_hint_channels(&[], &pf_channels).unwrap();
+    let pf_mask =
+      compute_direct_hints(&prime_checked, &pf_hints.bindings.sites);
     assert_eq!(pf_mask, 0);
     let pf_key = [47u64, 9u64];
     let interp = pf_hints.execute("ixcc_divmod", pf_key.to_vec());
@@ -3832,7 +3837,8 @@ mod tests {
 
     // 1. Compact Advice with both Bytes (ch 0) and Words (ch 1) arenas.
     let mut builder = AdviceBuilder::new(field).unwrap();
-    let payload: Vec<u8> = (0u8..80).map(|i| i.wrapping_mul(3).wrapping_add(7)).collect();
+    let payload: Vec<u8> =
+      (0u8..80).map(|i| i.wrapping_mul(3).wrapping_add(7)).collect();
     builder.push_bytes(0, &[1], &payload).unwrap();
     let words: Vec<u64> = (0..16).map(|i| 1000 + i * 17).collect();
     builder.push_words(1, &[2], &words).unwrap();
@@ -3842,34 +3848,54 @@ mod tests {
     advice.register_read::<1>("ixvm.io.read", true, &mut channels).unwrap();
     advice.register_read::<1>("stark.io.read1", false, &mut channels).unwrap();
     advice.register_read::<8>("stark.io.read8", false, &mut channels).unwrap();
-    advice.register_read::<64>("stark.io.read64", false, &mut channels).unwrap();
+    advice
+      .register_read::<64>("stark.io.read64", false, &mut channels)
+      .unwrap();
     let hints = checked.prepare_hint_channels(&[], &channels).unwrap();
     let arenas = compute_direct_io_arenas(&checked, &hints.bindings.sites);
-    assert!(arenas.is_some(), "unobserved shared Advice should enable direct IO");
+    assert!(
+      arenas.is_some(),
+      "unobserved shared Advice should enable direct IO"
+    );
 
     for (ch, off) in [(0u64, 0u64), (0, 79), (1, 5), (0, 80), (9, 0)] {
       let key = [f(ch), f(off)];
       let interp = hints.execute("ixvm_read", key.to_vec());
-      let direct = eval_runtime_hint_with_io(&hints, 0, arenas.as_ref(), |rt| {
-        rt.hint_io_read::<1>(0, 0, &key)
-      });
-      assert_same_hint_result(&format!("ixvm.io.read({ch},{off})"), &interp, &direct);
+      let direct =
+        eval_runtime_hint_with_io(&hints, 0, arenas.as_ref(), |rt| {
+          rt.hint_io_read::<1>(0, 0, &key)
+        });
+      assert_same_hint_result(
+        &format!("ixvm.io.read({ch},{off})"),
+        &interp,
+        &direct,
+      );
     }
     for (ch, off) in [(0u64, 0u64), (0, 72), (0, 73), (1, 8), (1, 9)] {
       let key = [f(ch), f(off)];
       let interp = hints.execute("stark_read8", key.to_vec());
-      let direct = eval_runtime_hint_with_io(&hints, 0, arenas.as_ref(), |rt| {
-        rt.hint_io_read::<8>(2, 0, &key)
-      });
-      assert_same_hint_result(&format!("stark.io.read8({ch},{off})"), &interp, &direct);
+      let direct =
+        eval_runtime_hint_with_io(&hints, 0, arenas.as_ref(), |rt| {
+          rt.hint_io_read::<8>(2, 0, &key)
+        });
+      assert_same_hint_result(
+        &format!("stark.io.read8({ch},{off})"),
+        &interp,
+        &direct,
+      );
     }
     for (ch, off) in [(0u64, 0u64), (0, 16), (0, 17)] {
       let key = [f(ch), f(off)];
       let interp = hints.execute("stark_read64", key.to_vec());
-      let direct = eval_runtime_hint_with_io(&hints, 0, arenas.as_ref(), |rt| {
-        rt.hint_io_read::<64>(3, 0, &key)
-      });
-      assert_same_hint_result(&format!("stark.io.read64({ch},{off})"), &interp, &direct);
+      let direct =
+        eval_runtime_hint_with_io(&hints, 0, arenas.as_ref(), |rt| {
+          rt.hint_io_read::<64>(3, 0, &key)
+        });
+      assert_same_hint_result(
+        &format!("stark.io.read64({ch},{off})"),
+        &interp,
+        &direct,
+      );
     }
 
     // 2. Reference io::Arenas also enables direct IO and matches interpreter.
@@ -3880,10 +3906,18 @@ mod tests {
     }]);
     let ref_arenas = streams.prepare(field).unwrap();
     let mut ref_channels = HintChannels::new();
-    ref_arenas.register_read::<1>("ixvm.io.read", true, &mut ref_channels).unwrap();
-    ref_arenas.register_read::<1>("stark.io.read1", false, &mut ref_channels).unwrap();
-    ref_arenas.register_read::<8>("stark.io.read8", false, &mut ref_channels).unwrap();
-    ref_arenas.register_read::<64>("stark.io.read64", false, &mut ref_channels).unwrap();
+    ref_arenas
+      .register_read::<1>("ixvm.io.read", true, &mut ref_channels)
+      .unwrap();
+    ref_arenas
+      .register_read::<1>("stark.io.read1", false, &mut ref_channels)
+      .unwrap();
+    ref_arenas
+      .register_read::<8>("stark.io.read8", false, &mut ref_channels)
+      .unwrap();
+    ref_arenas
+      .register_read::<64>("stark.io.read64", false, &mut ref_channels)
+      .unwrap();
     let ref_hints = checked.prepare_hint_channels(&[], &ref_channels).unwrap();
     let ref_direct =
       compute_direct_io_arenas(&checked, &ref_hints.bindings.sites);
@@ -3907,9 +3941,15 @@ mod tests {
         &mut obs_channels,
       )
       .unwrap();
-    advice.register_read::<1>("stark.io.read1", false, &mut obs_channels).unwrap();
-    advice.register_read::<8>("stark.io.read8", false, &mut obs_channels).unwrap();
-    advice.register_read::<64>("stark.io.read64", false, &mut obs_channels).unwrap();
+    advice
+      .register_read::<1>("stark.io.read1", false, &mut obs_channels)
+      .unwrap();
+    advice
+      .register_read::<8>("stark.io.read8", false, &mut obs_channels)
+      .unwrap();
+    advice
+      .register_read::<64>("stark.io.read64", false, &mut obs_channels)
+      .unwrap();
     let obs_hints = checked.prepare_hint_channels(&[], &obs_channels).unwrap();
     let obs_arenas =
       compute_direct_io_arenas(&checked, &obs_hints.bindings.sites);
@@ -3933,11 +3973,20 @@ mod tests {
     pf_builder.push_bytes(0, &[1], &payload).unwrap();
     let pf_advice = pf_builder.finish();
     let mut pf_channels = HintChannels::new();
-    pf_advice.register_read::<1>("ixvm.io.read", true, &mut pf_channels).unwrap();
-    pf_advice.register_read::<1>("stark.io.read1", false, &mut pf_channels).unwrap();
-    pf_advice.register_read::<8>("stark.io.read8", false, &mut pf_channels).unwrap();
-    pf_advice.register_read::<64>("stark.io.read64", false, &mut pf_channels).unwrap();
-    let pf_hints = prime_checked.prepare_hint_channels(&[], &pf_channels).unwrap();
+    pf_advice
+      .register_read::<1>("ixvm.io.read", true, &mut pf_channels)
+      .unwrap();
+    pf_advice
+      .register_read::<1>("stark.io.read1", false, &mut pf_channels)
+      .unwrap();
+    pf_advice
+      .register_read::<8>("stark.io.read8", false, &mut pf_channels)
+      .unwrap();
+    pf_advice
+      .register_read::<64>("stark.io.read64", false, &mut pf_channels)
+      .unwrap();
+    let pf_hints =
+      prime_checked.prepare_hint_channels(&[], &pf_channels).unwrap();
     let pf_arenas =
       compute_direct_io_arenas(&prime_checked, &pf_hints.bindings.sites);
     assert!(pf_arenas.is_none());
@@ -3999,10 +4048,8 @@ mod tests {
       if k == 80 {
         continue;
       }
-      let row = rt
-        .begin_or_read::<1, 1>(0, 0, 0, &[f(k)], &mut out)
-        .unwrap()
-        .unwrap();
+      let row =
+        rt.begin_or_read::<1, 1>(0, 0, 0, &[f(k)], &mut out).unwrap().unwrap();
       rt.finish::<1>(0, row, 0, &[f(k * 10)]).unwrap();
     }
     // Looking up 80 via begin_or_read hits, reads 800, bumps count, and
@@ -4026,11 +4073,7 @@ mod tests {
     STACK_USE.set(StackUse { top, limit, lowest: top, segments: 0 });
     #[inline(never)]
     fn recurse(n: usize) -> usize {
-      if n == 0 {
-        0
-      } else {
-        grow(65536, || 1 + recurse(n - 1))
-      }
+      if n == 0 { 0 } else { grow(65536, || 1 + recurse(n - 1)) }
     }
     assert_eq!(recurse(16), 16);
     assert!(stack_bytes() > 0);
@@ -4128,10 +4171,8 @@ mod tests {
     assert_eq!(plan.intercept_count(), 2);
 
     let hints = checked.prepare_hints(&[]).unwrap();
-    let mut queries = crate::query::QueryMap::from_templates(
-      &checked.query_templates,
-      field,
-    );
+    let mut queries =
+      crate::query::QueryMap::from_templates(&checked.query_templates, field);
     queries.bind_maps_uncounted(&hints.maps);
     let memory =
       crate::memory::Memory::from_layout_demand(checked.memory_layout.clone());
@@ -4344,10 +4385,8 @@ mod tests {
     let f = |v: u64| field.from_u64(v);
     let plan = DemandPlan::prepare(&checked, &[0]);
     let hints = checked.prepare_hints(&[]).unwrap();
-    let mut queries = crate::query::QueryMap::from_templates(
-      &checked.query_templates,
-      field,
-    );
+    let mut queries =
+      crate::query::QueryMap::from_templates(&checked.query_templates, field);
     queries.bind_maps_uncounted(&hints.maps);
     let memory =
       crate::memory::Memory::from_layout_demand(checked.memory_layout.clone());

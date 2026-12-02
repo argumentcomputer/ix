@@ -107,10 +107,7 @@ fn cpu_verification_ignores_gpu_prover_environment() {
       multi_stark::batch::Retention::Regenerate,
     )
     .unwrap();
-  assert_eq!(
-    shape_only_proof.to_bytes().unwrap(),
-    proof.to_bytes().unwrap()
-  );
+  assert_eq!(shape_only_proof.to_bytes().unwrap(), proof.to_bytes().unwrap());
   let key =
     VerifyingKey::from_bytes(&backend.verifying_key_bytes().unwrap()).unwrap();
   key.verify(&[backend.claim("root", &[3], &[9]).unwrap()], &proof).unwrap();

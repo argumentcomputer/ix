@@ -91,8 +91,7 @@ pub fn fri_opening_bytes(
   let queries = u128::try_from(num_queries).ok()?;
   let q_mult = if is_zk { d.checked_mul(2)? } else { d };
   let q_cols = q.checked_mul(q_mult)?;
-  let s2_col_bytes =
-    queries.checked_add(d.checked_mul(2)?)?.checked_mul(8)?;
+  let s2_col_bytes = queries.checked_add(d.checked_mul(2)?)?.checked_mul(8)?;
   let q_col_bytes = queries.checked_add(d)?.checked_mul(8)?;
   s2.checked_mul(s2_col_bytes)?.checked_add(q_cols.checked_mul(q_col_bytes)?)
 }
@@ -134,11 +133,8 @@ impl FftCost {
     }
     let log_q = u128::from(quotient.ilog2());
     let log_b = u128::from(blowup.ilog2());
-    let q_mult = if is_zk {
-      (degree as u128).checked_mul(2)?
-    } else {
-      degree as u128
-    };
+    let q_mult =
+      if is_zk { (degree as u128).checked_mul(2)? } else { degree as u128 };
     let qd = (quotient as u128).checked_mul(q_mult)?;
     let b = blowup as u128;
     let trace = (b + 1).checked_mul(stage2 as u128)?;
@@ -858,7 +854,7 @@ mod tests {
 
   #[test]
   fn fri_aware_retune_packs_mid_lookup_circuits_without_regressing_ties_and_verifies_end_to_end()
-  {
+   {
     let make_config = || {
       GoldilocksBlake3V6Config::new(
         CommitmentParameters { log_blowup: 2, cap_height: 0 },
@@ -878,7 +874,9 @@ mod tests {
     };
     let quad_lookups = |count| {
       (0..count)
-        .map(|_| Lookup::push(Expr::main(0), vec![Expr::main(1) * Expr::main(2)]))
+        .map(|_| {
+          Lookup::push(Expr::main(0), vec![Expr::main(1) * Expr::main(2)])
+        })
         .collect()
     };
     let inputs = || {

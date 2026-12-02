@@ -65,9 +65,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
       "--compact-root" => compact_root = true,
       "--compact-root-lb" => {
         i += 1;
-        let val = args
-          .get(i)
-          .ok_or("--compact-root-lb requires 2, 3, or 4")?;
+        let val = args.get(i).ok_or("--compact-root-lb requires 2, 3, or 4")?;
         compact_root_lb = val.parse::<usize>()?;
         if !(2..=4).contains(&compact_root_lb) {
           return Err(
@@ -84,9 +82,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
       "--verify-derive" => verify_derive = true,
       "--max-log-height" => {
         i += 1;
-        let val = args
-          .get(i)
-          .ok_or("--max-log-height requires an integer argument")?;
+        let val =
+          args.get(i).ok_or("--max-log-height requires an integer argument")?;
         max_log_height = Some(val.parse::<u32>()?);
       },
       "--cache-dir" => {
@@ -96,14 +93,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
       },
       "--cache-mode" => {
         i += 1;
-        let val = args
-          .get(i)
-          .ok_or("--cache-mode requires `full` or `compact`")?;
-        cache_mode = Some(
-          CacheMode::from_env_str(val).ok_or_else(|| {
-            format!("invalid --cache-mode `{val}` (expected `full` or `compact`)")
-          })?,
-        );
+        let val =
+          args.get(i).ok_or("--cache-mode requires `full` or `compact`")?;
+        cache_mode = Some(CacheMode::from_env_str(val).ok_or_else(|| {
+          format!("invalid --cache-mode `{val}` (expected `full` or `compact`)")
+        })?);
       },
       "--prove-root-dir" => {
         i += 1;

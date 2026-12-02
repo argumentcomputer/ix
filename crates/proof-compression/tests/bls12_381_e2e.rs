@@ -12,8 +12,8 @@
 //!    and `(4, y)` torsion points.
 //! 3. **Terminal PLONK-SCS Stage (`NativeProver<Bls12381>`, `outputs == 0`) &
 //!    `Bls12381PlonkVerifier.sol` Export**: a fixed 32-byte test digest
-//!    supplies two public limbs for a self-contained sum-check `WidePackage`
-//!    + `ScsFile<Bls12381>`, proved and verified on CPU under both a dev SRS and
+//!    supplies two public limbs for a self-contained sum-check `WidePackage` +
+//!    `ScsFile<Bls12381>`, proved and verified on CPU under both a dev SRS and
 //!    the checked-in Filecoin `challenge_19` SRS fixture, asserting exact proof
 //!    sizes (`749 B` native / `1,184 B` EVM EIP-2537), exporting
 //!    `Bls12381PlonkVerifier.sol`, and rejecting tampered statements, tampered
@@ -935,7 +935,8 @@ fn bls12_381_filecoin_srs_loader_config_and_cheon_qsdh_pin() {
   );
   // Check exact bit security: 0.5 * (log2(r) - log2(D)) = 113.4375... (113.44b).
   let r_bits = 254.857_097_7_f64;
-  let d_bits = (FILECOIN_CHEON_MAX_DIVISOR as f64).log2();
+  let d_bits =
+    f64::from(u32::try_from(FILECOIN_CHEON_MAX_DIVISOR).expect("u32")).log2();
   let cheon_bits = 0.5 * (r_bits - d_bits);
   assert!(
     (cheon_bits - 113.44).abs() < 0.01,

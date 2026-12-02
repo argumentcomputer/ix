@@ -533,7 +533,13 @@ fn deferred_depth_ranges_match_eager_single_and_multi_shard_proofs() {
     let host = batch.prepare_host(record.clone(), entry, &[x]).unwrap();
     for pass in 0..2 {
       let actual = batch
-        .prove_prepared(&host, &record.output, &layout, Retention::Regenerate, None)
+        .prove_prepared(
+          &host,
+          &record.output,
+          &layout,
+          Retention::Regenerate,
+          None,
+        )
         .unwrap()
         .proof
         .to_bytes()
@@ -544,7 +550,8 @@ fn deferred_depth_ranges_match_eager_single_and_multi_shard_proofs() {
   // Standalone `prepare_incremental` (using pruned `gap_fills` + `count_gaps`)
   // must produce identical fixed-table counts for arbitrary-order shard builds.
   let layout = batch.uniform_layout(&record, 4).unwrap();
-  let prepared = batch.prepare_incremental(&record, Some((entry, &[x]))).unwrap();
+  let prepared =
+    batch.prepare_incremental(&record, Some((entry, &[x]))).unwrap();
   let mut shard0 =
     batch.incremental_witness(&prepared, &layout.shards[0]).unwrap();
   let range16 = batch

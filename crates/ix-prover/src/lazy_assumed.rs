@@ -336,18 +336,22 @@ fn is_helper_fn_name(name: &str) -> bool {
   name.contains("::j") || name.ends_with("_slow")
 }
 
-fn compute_enum_widths(enums: &[Enum]) -> (FxHashMap<String, usize>, Vec<usize>) {
+fn compute_enum_widths(
+  enums: &[Enum],
+) -> (FxHashMap<String, usize>, Vec<usize>) {
   let enum_index: FxHashMap<String, usize> =
     enums.iter().enumerate().map(|(i, e)| (e.name.clone(), i)).collect();
   let mut widths = vec![0usize; enums.len()];
   let field_width = |ty: &Type, widths: &[usize]| -> usize {
-    fn go(ty: &Type, idx: &FxHashMap<String, usize>, widths: &[usize]) -> usize {
+    fn go(
+      ty: &Type,
+      idx: &FxHashMap<String, usize>,
+      widths: &[usize],
+    ) -> usize {
       match ty {
         Type::Field | Type::Ptr { .. } => 1,
         Type::Tuple { items } => items.iter().map(|t| go(t, idx, widths)).sum(),
-        Type::Enum { name } => {
-          idx.get(name).map_or(1, |&i| widths[i])
-        },
+        Type::Enum { name } => idx.get(name).map_or(1, |&i| widths[i]),
       }
     }
     go(ty, &enum_index, widths)
@@ -386,9 +390,7 @@ fn type_width_with(
     Type::Tuple { items } => {
       items.iter().map(|t| type_width_with(t, enum_index, enum_widths)).sum()
     },
-    Type::Enum { name } => {
-      enum_index.get(name).map_or(1, |&i| enum_widths[i])
-    },
+    Type::Enum { name } => enum_index.get(name).map_or(1, |&i| enum_widths[i]),
   }
 }
 
@@ -909,8 +911,8 @@ impl FinalTrieLocator {
     for _ in 0..16 {
       match ty {
         Type::Ptr { target } => {
-          let ptr = usize::try_from(field.try_to_u64(*words.first()?).ok()?)
-            .ok()?;
+          let ptr =
+            usize::try_from(field.try_to_u64(*words.first()?).ok()?).ok()?;
           let w = self.type_width(target);
           words = mem.cell_words(w, ptr)?;
           ty = target.as_ref();
@@ -1122,11 +1124,8 @@ impl FinalTrieLocator {
           let idx = usize::try_from(raw_tag).ok()?;
           (raw_tag, def.constructors.get(idx)?, words.get(1..)?)
         };
-        let live: Vec<&Type> = ctor
-          .fields
-          .iter()
-          .filter(|t| self.type_width(t) > 0)
-          .collect();
+        let live: Vec<&Type> =
+          ctor.fields.iter().filter(|t| self.type_width(t) > 0).collect();
         match live.as_slice() {
           [] => Some((tag, None)),
           [only] => {
@@ -1171,11 +1170,8 @@ impl FinalTrieLocator {
         usize::try_from(field.try_to_u64(*words.first()?).ok()?).ok()?;
       (def.constructors.get(tag)?, words.get(1..)?)
     };
-    let live_fields: Vec<&Type> = ctor
-      .fields
-      .iter()
-      .filter(|t| self.type_width(t) > 0)
-      .collect();
+    let live_fields: Vec<&Type> =
+      ctor.fields.iter().filter(|t| self.type_width(t) > 0).collect();
     match live_fields.len() {
       1 => {
         let w0 = self.type_width(live_fields[0]);
@@ -1230,7 +1226,8 @@ impl FinalTrieLocator {
     result_ty: &Type,
     out_words: &[B::Element],
   ) -> Option<bool> {
-    let (ty, words) = self.deref_and_unwrap(field, mem, result_ty, out_words)?;
+    let (ty, words) =
+      self.deref_and_unwrap(field, mem, result_ty, out_words)?;
     let Type::Enum { name } = ty else {
       return None;
     };
@@ -1252,8 +1249,12 @@ impl FinalTrieLocator {
     handle: &KeyTrieHandle,
     trie_words: &[B::Element],
   ) -> Option<Vec<B::Element>> {
-    let (ty, words) =
-      self.deref_and_unwrap(field, mem, &handle.key_find_trie_ty, trie_words)?;
+    let (ty, words) = self.deref_and_unwrap(
+      field,
+      mem,
+      &handle.key_find_trie_ty,
+      trie_words,
+    )?;
     let fields: &[Type] = match ty {
       Type::Tuple { items } => items.as_slice(),
       Type::Enum { name } => {
@@ -1376,10 +1377,8 @@ impl FinalTrieLocator {
         overlay_hits: 0,
       };
     }
-    let final_lookups: u64 = active_handles
-      .iter()
-      .map(|(_, _, n)| *n)
-      .fold(0u64, u64::saturating_add);
+    let final_lookups: u64 =
+      active_handles.iter().map(|(_, _, n)| *n).fold(0u64, u64::saturating_add);
 
     // Pass 2: learn the exact `role_enum_word -> Role::toIdx (0..107)` map
     // directly from each active handle's `RoleTrie.findGo` root calls, sharing
@@ -1464,21 +1463,18 @@ impl FinalTrieLocator {
     // assumed major/target block to owned, so `checkNativeFast` /
     // `checkModeledFO` runs on temporary overlay tries).
     let has_owned_indc = owned.iter().any(|addr| {
-      env
-        .consts
-        .get(addr)
-        .and_then(|lazy| lazy.value().get().ok())
-        .is_some_and(|c| match &c.info {
+      env.consts.get(addr).and_then(|lazy| lazy.value().get().ok()).is_some_and(
+        |c| match &c.info {
           ConstantInfo::Recr(_)
           | ConstantInfo::IPrj(_)
           | ConstantInfo::CPrj(_)
           | ConstantInfo::RPrj(_) => true,
-          ConstantInfo::Muts(ms) => {
-            ms.iter().any(|m| matches!(m, MutConst::Indc(_) | MutConst::Recr(_)))
-          },
+          ConstantInfo::Muts(ms) => ms
+            .iter()
+            .any(|m| matches!(m, MutConst::Indc(_) | MutConst::Recr(_))),
           _ => false,
-        })
-        || !proj_defn_target_blocks(env, addr).is_empty()
+        },
+      ) || !proj_defn_target_blocks(env, addr).is_empty()
     });
 
     // Pass 3: collect multiplicities on each active handle's `final_trie_words`
@@ -1494,8 +1490,7 @@ impl FinalTrieLocator {
     let mut overlay_demanded: FxHashSet<RootKey> = FxHashSet::default();
     let mut overlay_queried: FxHashSet<[u8; 32]> = FxHashSet::default();
 
-    for (pos, (h_idx, final_trie_words, _)) in
-      active_handles.iter().enumerate()
+    for (pos, (h_idx, final_trie_words, _)) in active_handles.iter().enumerate()
     {
       let handle = &self.handles[*h_idx];
       let role_map = &handle_role_maps[pos];
@@ -1640,9 +1635,11 @@ impl FinalTrieLocator {
       // constants present in `env` while preserving it for synthetic/empty envs.
       let may_have_proj_table =
         Address::from_slice(&raw).ok().is_none_or(|addr| {
-          env.consts.get(&addr).and_then(|l| l.value().get().ok()).is_none_or(
-            |c| matches!(c.info, ConstantInfo::IPrj(_)),
-          )
+          env
+            .consts
+            .get(&addr)
+            .and_then(|l| l.value().get().ok())
+            .is_none_or(|c| matches!(c.info, ConstantInfo::IPrj(_)))
         });
       let aux_bump = u64::from(
         !is_modeled
@@ -2215,8 +2212,7 @@ fn overlay_edges_of(
     if include_block && const_exists(env, blk) {
       out.push(*blk.as_bytes());
     }
-    if let Some(blk_c) =
-      env.consts.get(blk).and_then(|l| l.value().get().ok())
+    if let Some(blk_c) = env.consts.get(blk).and_then(|l| l.value().get().ok())
     {
       collect_const_edges(blk, &blk_c, &mut out);
     }
@@ -2287,7 +2283,8 @@ fn rec_major_block(env: &ixon::Env, addr: &Address) -> Option<Address> {
   match &constant.info {
     ConstantInfo::Recr(r) => rec_major_block_of_rec(env, &constant, r),
     ConstantInfo::Muts(ms)
-      if !ms.is_empty() && ms.iter().all(|m| matches!(m, MutConst::Recr(_))) =>
+      if !ms.is_empty()
+        && ms.iter().all(|m| matches!(m, MutConst::Recr(_))) =>
     {
       ms.iter().find_map(|m| match m {
         MutConst::Recr(r) => rec_major_block_of_rec(env, &constant, r),
@@ -2361,9 +2358,9 @@ fn extract_meta(
     constant.binders.is_empty() && const_has_all_or_lam(&constant);
   let is_unfoldable_defn = match &constant.info {
     ConstantInfo::Defn(d) => d.kind == DefKind::Definition,
-    ConstantInfo::Muts(ms) => ms.iter().any(|m| {
-      matches!(m, MutConst::Defn(d) if d.kind == DefKind::Definition)
-    }),
+    ConstantInfo::Muts(ms) => ms
+      .iter()
+      .any(|m| matches!(m, MutConst::Defn(d) if d.kind == DefKind::Definition)),
     _ => false,
   };
   let is_dprj = matches!(&constant.info, ConstantInfo::DPrj(_));
@@ -2419,12 +2416,9 @@ fn lookup_meta(
   addr: &Address,
   want_full_edges: bool,
 ) -> Option<ClosureMeta> {
-  let is_modeled_indc = env
-    .models
-    .payloads
-    .get(addr)
-    .is_some_and(|v| !v.is_empty())
-    || env.models.deps.get(addr).is_some_and(|v| !v.is_empty());
+  let is_modeled_indc =
+    env.models.payloads.get(addr).is_some_and(|v| !v.is_empty())
+      || env.models.deps.get(addr).is_some_and(|v| !v.is_empty());
   if let Some(lazy) = env.consts.get(addr) {
     return Some(extract_meta(
       addr,
@@ -2643,13 +2637,7 @@ fn close_compiled_demanded_with_overlay(
           } else {
             &mut native_major_roots
           };
-          promote(
-            blk_raw,
-            target_set,
-            &mut expanded,
-            &mut needed,
-            &mut queue,
-          );
+          promote(blk_raw, target_set, &mut expanded, &mut needed, &mut queue);
         }
         if is_full_root || is_model {
           for target_blk in &proj_targets {
@@ -2731,13 +2719,12 @@ fn close_compiled_demanded_with_overlay(
           }
         }
       } else if meta.has_prop_struct_indc || meta.has_undecided_binders {
-        let abbrev_depth = if meta.has_prop_struct_indc
-          || overlay_queried.is_none()
-        {
-          2
-        } else {
-          0
-        };
+        let abbrev_depth =
+          if meta.has_prop_struct_indc || overlay_queried.is_none() {
+            2
+          } else {
+            0
+          };
         for r in &meta.refs {
           if const_exists(env, r) {
             let r_raw = *r.as_bytes();
@@ -2986,7 +2973,11 @@ mod tests {
     // fn 2: AddrTrie.findGo(cur, k, t) -> Field (self-recursive, calls fn 1)
     let f2 = Function {
       name: "Prog::f2".into(),
-      params: vec![ty_cur_ptr.clone(), ty_list_ptr.clone(), ty_atrie_ptr.clone()],
+      params: vec![
+        ty_cur_ptr.clone(),
+        ty_list_ptr.clone(),
+        ty_atrie_ptr.clone(),
+      ],
       result: Type::Field,
       registers: 6,
       code: vec![
@@ -3285,7 +3276,7 @@ mod tests {
 
   #[test]
   fn locator_handles_byte_crumbs_adapter_id_trie_hop_mode_param_and_u8_array_address()
-  {
+   {
     let ty_u8 = Type::Enum { name: "UInt8::U8".into() };
     let ty_addr = Type::Tuple { items: vec![ty_u8; 32] };
     let ty_addr_ptr = Type::Ptr { target: Box::new(ty_addr.clone()) };
@@ -3425,7 +3416,11 @@ mod tests {
       code: vec![
         Instruction::Call { function: 2, args: vec![0], dest: vec![3] },
         Instruction::Branch { tests: vec![(3, 1)], otherwise: 3 },
-        Instruction::Call { function: 3, args: vec![0, 1, 2], dest: vec![4, 5] },
+        Instruction::Call {
+          function: 3,
+          args: vec![0, 1, 2],
+          dest: vec![4, 5],
+        },
         Instruction::Literal { dest: 6, value: 1 },
         Instruction::Ret { value: vec![6, 6] },
       ],
@@ -3443,7 +3438,11 @@ mod tests {
       registers: 6,
       code: vec![
         Instruction::Store { r#type: ty_cur, value: vec![2], dest: 3 },
-        Instruction::Call { function: 3, args: vec![3, 2, 1], dest: vec![4, 5] },
+        Instruction::Call {
+          function: 3,
+          args: vec![3, 2, 1],
+          dest: vec![4, 5],
+        },
         Instruction::Ret { value: vec![4, 5] },
       ],
     };
@@ -3456,7 +3455,11 @@ mod tests {
       code: vec![
         Instruction::Literal { dest: 3, value: 0 },
         Instruction::Branch { tests: vec![(3, 1)], otherwise: 3 },
-        Instruction::Call { function: 5, args: vec![0, 1, 2], dest: vec![4, 5] },
+        Instruction::Call {
+          function: 5,
+          args: vec![0, 1, 2],
+          dest: vec![4, 5],
+        },
         Instruction::Literal { dest: 6, value: 1 },
         Instruction::Ret { value: vec![6, 6] },
       ],
@@ -3470,7 +3473,11 @@ mod tests {
       code: vec![
         Instruction::Literal { dest: 3, value: 0 },
         Instruction::Branch { tests: vec![(3, 1)], otherwise: 3 },
-        Instruction::Call { function: 6, args: vec![0, 1, 2], dest: vec![4, 5] },
+        Instruction::Call {
+          function: 6,
+          args: vec![0, 1, 2],
+          dest: vec![4, 5],
+        },
         Instruction::Ret { value: vec![1, 2] },
       ],
     };
@@ -3493,7 +3500,11 @@ mod tests {
         },
         Instruction::Branch { tests: vec![(4, 1)], otherwise: 5 },
         Instruction::Literal { dest: 7, value: 42 },
-        Instruction::Call { function: 5, args: vec![7, 5, 1], dest: vec![8, 9] },
+        Instruction::Call {
+          function: 5,
+          args: vec![7, 5, 1],
+          dest: vec![8, 9],
+        },
         Instruction::Ret { value: vec![8, 9] },
         Instruction::Branch { tests: vec![(4, 2)], otherwise: 8 },
         Instruction::Call {
@@ -3647,8 +3658,9 @@ mod tests {
     .check_field::<Val>()
     .unwrap();
 
-    let locator = FinalTrieLocator::locate_verbose(&program)
-      .expect("locator must handle byteCrumbs4 adapter + IdTrie hop + 3-param Mode");
+    let locator = FinalTrieLocator::locate_verbose(&program).expect(
+      "locator must handle byteCrumbs4 adapter + IdTrie hop + 3-param Mode",
+    );
     assert_eq!(locator.handle_count(), 1);
     assert_eq!(locator.handles[0].key_find_fn, 7);
     assert_eq!(locator.handles[0].role_find_fn, 5);
@@ -3675,7 +3687,7 @@ mod tests {
 
   #[test]
   fn locator_handles_multiple_specialized_key_trie_pairs_and_filters_unit_tries()
-  {
+   {
     let ty_u8 = Type::Enum { name: "UInt8::U8".into() };
     let ty_addr = Type::Tuple { items: vec![ty_u8; 32] };
     let ty_addr_ptr = Type::Ptr { target: Box::new(ty_addr.clone()) };
@@ -3802,7 +3814,11 @@ mod tests {
       code: vec![
         Instruction::Call { function: 1, args: vec![0], dest: vec![3] },
         Instruction::Branch { tests: vec![(3, 1)], otherwise: 3 },
-        Instruction::Call { function: 2, args: vec![0, 1, 2], dest: vec![4, 5] },
+        Instruction::Call {
+          function: 2,
+          args: vec![0, 1, 2],
+          dest: vec![4, 5],
+        },
         Instruction::Literal { dest: 6, value: 1 },
         Instruction::Ret { value: vec![6, 6] },
       ],
@@ -3815,7 +3831,11 @@ mod tests {
       code: vec![
         Instruction::Literal { dest: 3, value: 0 },
         Instruction::Branch { tests: vec![(3, 1)], otherwise: 3 },
-        Instruction::Call { function: 3, args: vec![0, 1, 2], dest: vec![4, 5] },
+        Instruction::Call {
+          function: 3,
+          args: vec![0, 1, 2],
+          dest: vec![4, 5],
+        },
         Instruction::Literal { dest: 6, value: 1 },
         Instruction::Ret { value: vec![6, 6] },
       ],
@@ -3833,7 +3853,11 @@ mod tests {
         },
         Instruction::Branch { tests: vec![(4, 1)], otherwise: 5 },
         Instruction::Literal { dest: 7, value: 42 },
-        Instruction::Call { function: 3, args: vec![7, 5, 1], dest: vec![8, 9] },
+        Instruction::Call {
+          function: 3,
+          args: vec![7, 5, 1],
+          dest: vec![8, 9],
+        },
         Instruction::Ret { value: vec![8, 9] },
         Instruction::Store { r#type: ty_cur.clone(), value: vec![5], dest: 10 },
         Instruction::Call {
@@ -3858,7 +3882,11 @@ mod tests {
       code: vec![
         Instruction::Call { function: 1, args: vec![0], dest: vec![3] },
         Instruction::Branch { tests: vec![(3, 1)], otherwise: 3 },
-        Instruction::Call { function: 5, args: vec![0, 1, 2], dest: vec![4, 5] },
+        Instruction::Call {
+          function: 5,
+          args: vec![0, 1, 2],
+          dest: vec![4, 5],
+        },
         Instruction::Literal { dest: 6, value: 1 },
         Instruction::Ret { value: vec![6, 6] },
       ],
@@ -3876,7 +3904,11 @@ mod tests {
       code: vec![
         Instruction::Literal { dest: 3, value: 0 },
         Instruction::Branch { tests: vec![(3, 1)], otherwise: 3 },
-        Instruction::Call { function: 6, args: vec![0, 1, 2], dest: vec![4, 5] },
+        Instruction::Call {
+          function: 6,
+          args: vec![0, 1, 2],
+          dest: vec![4, 5],
+        },
         Instruction::Literal { dest: 6, value: 1 },
         Instruction::Ret { value: vec![6, 6] },
       ],
@@ -3899,7 +3931,11 @@ mod tests {
         },
         Instruction::Branch { tests: vec![(3, 1)], otherwise: 5 },
         Instruction::Literal { dest: 6, value: 42 },
-        Instruction::Call { function: 6, args: vec![6, 4, 0], dest: vec![7, 8] },
+        Instruction::Call {
+          function: 6,
+          args: vec![6, 4, 0],
+          dest: vec![7, 8],
+        },
         Instruction::Ret { value: vec![7, 8] },
         Instruction::Store { r#type: ty_cur.clone(), value: vec![4], dest: 9 },
         Instruction::Call {
@@ -4083,20 +4119,69 @@ mod tests {
     };
 
     // Split across pair A (2x) + pair B (1x) -> total 3x > 2 (demanded!)
-    call_find(&mut code, &mut next_reg, 4, &[r_zero, r_rtrie, r_atrie, k_split], 2, 2);
+    call_find(
+      &mut code,
+      &mut next_reg,
+      4,
+      &[r_zero, r_rtrie, r_atrie, k_split],
+      2,
+      2,
+    );
     call_find(&mut code, &mut next_reg, 7, &[r_rtrie, r_atrie, k_split], 2, 1);
     // Unused baseline-only on pair A (2x) -> skipped!
-    call_find(&mut code, &mut next_reg, 4, &[r_zero, r_rtrie, r_atrie, k_unused], 2, 2);
+    call_find(
+      &mut code,
+      &mut next_reg,
+      4,
+      &[r_zero, r_rtrie, r_atrie, k_unused],
+      2,
+      2,
+    );
     // Aux split across pair A (2x) + pair B (1x) -> total 3x >= 3 (promotes base!)
-    call_find(&mut code, &mut next_reg, 4, &[r_zero, r_rtrie, r_atrie, k_aux_base], 2, 2);
-    call_find(&mut code, &mut next_reg, 4, &[r_zero, r_rtrie, r_atrie, k_aux], 2, 2);
+    call_find(
+      &mut code,
+      &mut next_reg,
+      4,
+      &[r_zero, r_rtrie, r_atrie, k_aux_base],
+      2,
+      2,
+    );
+    call_find(
+      &mut code,
+      &mut next_reg,
+      4,
+      &[r_zero, r_rtrie, r_atrie, k_aux],
+      2,
+      2,
+    );
     call_find(&mut code, &mut next_reg, 7, &[r_rtrie, r_atrie, k_aux], 2, 1);
     // Non-modeled struct with empty `models.payloads` entry: 1 direct aux ->
     // baseline = 2 + 1 = 3, so 3x base + 2x aux must stay pruned!
-    call_find(&mut code, &mut next_reg, 4, &[r_zero, r_rtrie, r_atrie, k_empty_payload], 2, 3);
-    call_find(&mut code, &mut next_reg, 4, &[r_zero, r_rtrie, r_atrie, k_aux_empty], 2, 2);
+    call_find(
+      &mut code,
+      &mut next_reg,
+      4,
+      &[r_zero, r_rtrie, r_atrie, k_empty_payload],
+      2,
+      3,
+    );
+    call_find(
+      &mut code,
+      &mut next_reg,
+      4,
+      &[r_zero, r_rtrie, r_atrie, k_aux_empty],
+      2,
+      2,
+    );
     // Unit-trie key queried 5x on filtered-out pair C -> ignored!
-    call_find(&mut code, &mut next_reg, 10, &[r_zero, r_rtrie, r_atrie, k_unit_only], 1, 5);
+    call_find(
+      &mut code,
+      &mut next_reg,
+      10,
+      &[r_zero, r_rtrie, r_atrie, k_unit_only],
+      1,
+      5,
+    );
     code.push(Instruction::Ret { value: vec![] });
 
     let f11 = Function {
@@ -4342,7 +4427,8 @@ mod tests {
     );
     // Standalone recursor: `∀ (motive : I → Prop) (h : ...) (t : I), motive t`
     let i_ref = Arc::new(Expr::Ref(0, vec![]));
-    let motive = Arc::new(Expr::All(Arc::clone(&i_ref), Arc::new(Expr::Sort(0))));
+    let motive =
+      Arc::new(Expr::All(Arc::clone(&i_ref), Arc::new(Expr::Sort(0))));
     let rec_typ = Arc::new(Expr::All(
       motive,
       Arc::new(Expr::All(
@@ -4550,7 +4636,8 @@ mod tests {
     // `refs[1]`: `∀ (p : Param) (motive : Major → Prop) (x : Major), motive x`.
     let p_ref = Arc::new(Expr::Ref(0, vec![]));
     let m_ref = Arc::new(Expr::Ref(1, vec![]));
-    let motive = Arc::new(Expr::All(Arc::clone(&m_ref), Arc::new(Expr::Sort(0))));
+    let motive =
+      Arc::new(Expr::All(Arc::clone(&m_ref), Arc::new(Expr::Sort(0))));
     let rec_typ = Arc::new(Expr::All(
       p_ref,
       Arc::new(Expr::All(

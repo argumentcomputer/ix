@@ -219,17 +219,23 @@ fn native_demand_matches_interpreter_demand_and_eager_coverage() {
             let rows_a: Vec<_> = a
               .queries
               .callable_iter(fn_id)
-              .map(|(k, v)| (k.into_owned(), v.output.into_owned(), v.multiplicity))
+              .map(|(k, v)| {
+                (k.into_owned(), v.output.into_owned(), v.multiplicity)
+              })
               .collect();
             let rows_b: Vec<_> = b
               .queries
               .callable_iter(fn_id)
-              .map(|(k, v)| (k.into_owned(), v.output.into_owned(), v.multiplicity))
+              .map(|(k, v)| {
+                (k.into_owned(), v.output.into_owned(), v.multiplicity)
+              })
               .collect();
             let rows_e: Vec<_> = e
               .queries
               .callable_iter(fn_id)
-              .map(|(k, v)| (k.into_owned(), v.output.into_owned(), v.multiplicity))
+              .map(|(k, v)| {
+                (k.into_owned(), v.output.into_owned(), v.multiplicity)
+              })
               .collect();
             assert_eq!(
               rows_a, rows_b,
@@ -244,7 +250,10 @@ fn native_demand_matches_interpreter_demand_and_eager_coverage() {
         },
         (Err(a), Err(b), Err(e)) => {
           assert!(same_error(&a, &b), "{entry}({x}): demand {a} vs {b}");
-          assert!(same_error(&b, &e), "{entry}({x}): demand vs eager {b} vs {e}");
+          assert!(
+            same_error(&b, &e),
+            "{entry}({x}): demand vs eager {b} vs {e}"
+          );
           failures += 1;
         },
         (a, b, e) => panic!(

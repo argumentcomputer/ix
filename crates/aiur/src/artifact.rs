@@ -1348,8 +1348,7 @@ fn trace<F: WireField>(
   })?;
   let chips = r.list(|r| chip(r, &mut p))?;
   let groups = r.list(|r| group(r, &mut p))?;
-  let vectorized =
-    if version >= 4 { r.list(vectorized_chip)? } else { vec![] };
+  let vectorized = if version >= 4 { r.list(vectorized_chip)? } else { vec![] };
   Ok(TraceArtifact {
     version,
     modulus,

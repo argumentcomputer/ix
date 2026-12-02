@@ -1011,21 +1011,20 @@ fn run(config: &Config) -> Result<serde_json::Value, Box<dyn Error>> {
       else {
         continue;
       };
-      let (arena_offset, stream_idx, byte_idx) = match read_observer
-        .locate_stream_byte(&io.streams, channel)
-      {
-        Some(hit) => hit,
-        None if channel == 0 => (0, first_nonempty, 0),
-        None => {
-          stream_rejections.push(json!({
-            "channel": channel,
-            "label": label,
-            "rejected": false,
-            "stage": "skipped_unqueried",
-          }));
-          continue;
-        },
-      };
+      let (arena_offset, stream_idx, byte_idx) =
+        match read_observer.locate_stream_byte(&io.streams, channel) {
+          Some(hit) => hit,
+          None if channel == 0 => (0, first_nonempty, 0),
+          None => {
+            stream_rejections.push(json!({
+              "channel": channel,
+              "label": label,
+              "rejected": false,
+              "stage": "skipped_unqueried",
+            }));
+            continue;
+          },
+        };
       let mut bad_streams = io.streams.clone();
       bad_streams.0[stream_idx].values[byte_idx] ^= 1;
       let mut bad_channels = HintChannels::new();
@@ -1064,7 +1063,8 @@ fn run(config: &Config) -> Result<serde_json::Value, Box<dyn Error>> {
         },
         Ok(bad_record) => {
           let bad_out = bad_record.output.clone();
-          let bad_public_args = plan.public_args(&bad_record, entry, &address)?;
+          let bad_public_args =
+            plan.public_args(&bad_record, entry, &address)?;
           let check_err = plan
             .generate_reference(&bad_record, entry, &bad_public_args, true)
             .and_then(|reference| {

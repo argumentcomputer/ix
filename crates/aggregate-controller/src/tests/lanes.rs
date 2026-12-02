@@ -98,11 +98,9 @@ impl BackfillGate {
       return;
     }
     let state = self.state.lock().unwrap();
-    let _ = self.cvar.wait_timeout_while(
-      state,
-      Duration::from_secs(5),
-      |s| !s.join_started,
-    );
+    let _ = self
+      .cvar
+      .wait_timeout_while(state, Duration::from_secs(5), |s| !s.join_started);
   }
 
   fn note_join(&self, claims_so_far: usize) {
@@ -949,11 +947,8 @@ fn joins_backfill_alongside_in_flight_claims_without_deadlock() {
   let parsed =
     ShardManifest::from_bytes(&fs::read(&manifest).unwrap()).unwrap();
   let mut backend = Fake::new();
-  let pre = Config {
-    claims_only: true,
-    select: Some(vec![0, 1]),
-    ..config(&dir.0)
-  };
+  let pre =
+    Config { claims_only: true, select: Some(vec![0, 1]), ..config(&dir.0) };
   lanes::run(&pre, &backend, &env, &manifest).unwrap();
   backend.clear();
 

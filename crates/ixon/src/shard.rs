@@ -3385,14 +3385,16 @@ impl ShardOrder {
   pub fn parse(raw: Option<&str>) -> Result<Self, String> {
     match raw.map(str::trim).filter(|s| !s.is_empty()) {
       None => Ok(Self::SmallestFirst),
-      Some(value) if value.eq_ignore_ascii_case("smallest-first")
-        || value.eq_ignore_ascii_case("smallest_first")
-        || value.eq_ignore_ascii_case("smallest") =>
+      Some(value)
+        if value.eq_ignore_ascii_case("smallest-first")
+          || value.eq_ignore_ascii_case("smallest_first")
+          || value.eq_ignore_ascii_case("smallest") =>
       {
         Ok(Self::SmallestFirst)
       },
-      Some(value) if value.eq_ignore_ascii_case("bisection")
-        || value.eq_ignore_ascii_case("legacy") =>
+      Some(value)
+        if value.eq_ignore_ascii_case("bisection")
+          || value.eq_ignore_ascii_case("legacy") =>
       {
         Ok(Self::Bisection)
       },
@@ -5441,10 +5443,7 @@ mod tests {
   /// - blocks `0..8` are shared core/base declarations (referenced widely);
   /// - remaining blocks form `clusters` uneven modules with heavy intra-module
   ///   edges and sparse cross-module references, mimicking Init+Std.
-  fn layered_modules_profile(
-    n_blocks: u32,
-    clusters: u32,
-  ) -> BlockProfile {
+  fn layered_modules_profile(n_blocks: u32, clusters: u32) -> BlockProfile {
     let mut b = ProfileBuilder::new();
     let core_n = 8u32.min(n_blocks);
     for i in 0..n_blocks {
@@ -5552,7 +5551,10 @@ mod tests {
     let decoded = ShardManifest::from_bytes(&ordered.to_bytes()).unwrap();
     assert_eq!(decoded, ordered);
     let second_perm = ordered.order_smallest_first();
-    assert_eq!(second_perm, (0..ordered.shards.len() as u32).collect::<Vec<_>>());
+    assert_eq!(
+      second_perm,
+      (0..ordered.shards.len() as u32).collect::<Vec<_>>()
+    );
 
     // Tree-less fallback sorts strictly ascending and respects measured record.
     let mut no_tree = base.clone();
@@ -5670,7 +5672,10 @@ mod tests {
     assert!(table.contains("c0_rec(GiB)"));
     assert!(table.contains("ch8_consts"));
     for k in counts {
-      assert!(table.contains(&format!("{k:>6} |")), "missing row for {k}:\n{table}");
+      assert!(
+        table.contains(&format!("{k:>6} |")),
+        "missing row for {k}:\n{table}"
+      );
     }
   }
 

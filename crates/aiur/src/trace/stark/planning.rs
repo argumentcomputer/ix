@@ -850,8 +850,7 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       }
       let plan_marginal = eval_plan(&model, &admitted_marginal)?;
 
-      let ok_cells =
-        admitted_cells.iter().any(|&on| on) && keeps(&plan_cells);
+      let ok_cells = admitted_cells.iter().any(|&on| on) && keeps(&plan_cells);
       let ok_marginal =
         admitted_marginal.iter().any(|&on| on) && keeps(&plan_marginal);
       match (ok_cells, ok_marginal) {

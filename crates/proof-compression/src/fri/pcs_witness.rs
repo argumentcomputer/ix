@@ -115,10 +115,7 @@ fn validate(
     let expected_siblings = (1usize << expected_log_arity) - 1;
     if usize::from(opening.log_arity) != expected_log_arity
       || opening.sibling_values.len() != shape.queries
-      || opening
-        .sibling_values
-        .iter()
-        .any(|row| row.len() != expected_siblings)
+      || opening.sibling_values.iter().any(|row| row.len() != expected_siblings)
     {
       return Err("FRI opening shape mismatch".into());
     }
@@ -178,8 +175,7 @@ fn fold_fri_group_native(
       let twiddle = if rem == 1 {
         half_val
       } else {
-        omega_inv
-          .exp_u64(u64::try_from(reverse_bits_len(j, rem - 1)).unwrap())
+        omega_inv.exp_u64(u64::try_from(reverse_bits_len(j, rem - 1)).unwrap())
           * half_val
       };
       next.push((lo + hi).halve() + (lo - hi) * (beta_scaled * twiddle));

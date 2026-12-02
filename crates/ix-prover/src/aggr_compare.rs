@@ -167,17 +167,15 @@ fn make_leaf(out_dir: &Path) -> Result<(), String> {
   std::fs::create_dir_all(out_dir).map_err(|e| e.to_string())?;
   let (cp, fp) = (Parameters::DEFAULT.commitment(), Parameters::DEFAULT.fri());
 
-  let build = |prep_val: u64, subtract_one: bool| -> Result<(Vec<u8>, Vec<u8>, Vec<u8>), String> {
+  let build = |prep_val: u64,
+               subtract_one: bool|
+   -> Result<(Vec<u8>, Vec<u8>, Vec<u8>), String> {
     let x = Expr::main(0);
     let y = Expr::main(1);
     let sel = Expr::main(2);
     let one = Expr::constant(Val::ONE);
-    let mut message = vec![
-      one.clone(),
-      Expr::constant(Val::ZERO),
-      x.clone(),
-      y.clone(),
-    ];
+    let mut message =
+      vec![one.clone(), Expr::constant(Val::ZERO), x.clone(), y.clone()];
     message.resize(10, Expr::constant(Val::ZERO));
     let prep_factor = if subtract_one {
       Expr::preprocessed(0) - one.clone()
@@ -205,14 +203,7 @@ fn make_leaf(out_dir: &Path) -> Result<(), String> {
     let claims = vec![claim];
     let witness = SystemWitness::from_stage_1(
       vec![RowMajorMatrix::new(
-        vec![
-          xv,
-          yv,
-          Val::ONE,
-          Val::from_u64(4),
-          Val::from_u64(16),
-          Val::ZERO,
-        ],
+        vec![xv, yv, Val::ONE, Val::from_u64(4), Val::from_u64(16), Val::ZERO],
         3,
       )],
       &system,
@@ -222,9 +213,9 @@ fn make_leaf(out_dir: &Path) -> Result<(), String> {
       vec![ShardInput { claims: claims.clone(), witness }],
       vec![],
     );
-    system
-      .verify_batch(&proof)
-      .map_err(|e| format!("synthetic leaf failed native verification: {e:?}"))?;
+    system.verify_batch(&proof).map_err(|e| {
+      format!("synthetic leaf failed native verification: {e:?}")
+    })?;
     let vk = stark_key::to_bytes(&system, cp, fp);
     let claims_bytes = stark_verifier::claims_bytes(&claims);
     let proof_bytes = proof.to_bytes().map_err(|e| e.to_string())?;
@@ -476,16 +467,17 @@ fn run_compare(cfg: &CompareConfig) -> Result<(), String> {
     .ok_or("record pool refused admission")?;
 
   // 2. Honest Shape-0 (kind=0) execution on BOTH fixed-VK and dynamic-VK.
-  let fixed_keys = Keys {
-    allowed: &fixed_allowed,
-    ixvm: &ixvm_vk,
-    aggr: fixed_sys.key(),
-  };
+  let fixed_keys =
+    Keys { allowed: &fixed_allowed, ixvm: &ixvm_vk, aggr: fixed_sys.key() };
   let fixed_streams = streams::wrap_with_mode(
     fixed_keys,
     IxvmVkMode::FixedInCircuit,
     0,
-    Transport { kind: ChildKind::Ixvm, proof: leaf_proof, claims: &leaf_claims },
+    Transport {
+      kind: ChildKind::Ixvm,
+      proof: leaf_proof,
+      claims: &leaf_claims,
+    },
   );
   // Confirm channel 1 key 0 was omitted in FixedInCircuit mode.
   if fixed_streams.entries().iter().any(|(c, _, _)| *c == 1) {
@@ -498,16 +490,17 @@ fn run_compare(cfg: &CompareConfig) -> Result<(), String> {
   let fixed_metrics =
     metrics_from_exec(&fixed_sys, &fixed_rec, fixed_exec, fixed_ms);
 
-  let dyn_keys = Keys {
-    allowed: &dyn_allowed,
-    ixvm: &ixvm_vk,
-    aggr: dyn_sys.key(),
-  };
+  let dyn_keys =
+    Keys { allowed: &dyn_allowed, ixvm: &ixvm_vk, aggr: dyn_sys.key() };
   let dyn_streams = streams::wrap_with_mode(
     dyn_keys,
     IxvmVkMode::Dynamic,
     0,
-    Transport { kind: ChildKind::Ixvm, proof: leaf_proof, claims: &leaf_claims },
+    Transport {
+      kind: ChildKind::Ixvm,
+      proof: leaf_proof,
+      claims: &leaf_claims,
+    },
   );
   let (dyn_rec, dyn_exec, dyn_ms) =
     execute_aggr(&dyn_sys, &dyn_streams, &dyn_pub, &reservation)?;
@@ -522,7 +515,11 @@ fn run_compare(cfg: &CompareConfig) -> Result<(), String> {
     Keys { allowed: &bad_allowed, ixvm: &ixvm_vk, aggr: fixed_sys.key() },
     IxvmVkMode::FixedInCircuit,
     0,
-    Transport { kind: ChildKind::Ixvm, proof: leaf_proof, claims: &leaf_claims },
+    Transport {
+      kind: ChildKind::Ixvm,
+      proof: leaf_proof,
+      claims: &leaf_claims,
+    },
   );
   let neg_wrong_k0_digest = match execute_aggr(
     &fixed_sys,
@@ -607,18 +604,19 @@ fn run_compare(cfg: &CompareConfig) -> Result<(), String> {
   let neg_wrong_k0_proof = if let (Some(wp), Some(wc)) =
     (&cfg.wrong_proof, &cfg.wrong_claims)
   {
-    let wp_raw = std::fs::read(wp)
-      .map_err(|e| format!("read {}: {e}", wp.display()))?;
+    let wp_raw =
+      std::fs::read(wp).map_err(|e| format!("read {}: {e}", wp.display()))?;
     let wp_bytes = wp_raw.strip_prefix(IXVM_MAGIC).unwrap_or(&wp_raw);
-    let wc_bytes = std::fs::read(wc)
-      .map_err(|e| format!("read {}: {e}", wc.display()))?;
+    let wc_bytes =
+      std::fs::read(wc).map_err(|e| format!("read {}: {e}", wc.display()))?;
     let wrong_k0_streams = streams::wrap_with_mode(
       fixed_keys,
       IxvmVkMode::FixedInCircuit,
       0,
       Transport { kind: ChildKind::Ixvm, proof: wp_bytes, claims: &wc_bytes },
     );
-    match execute_aggr(&fixed_sys, &wrong_k0_streams, &fixed_pub, &reservation) {
+    match execute_aggr(&fixed_sys, &wrong_k0_streams, &fixed_pub, &reservation)
+    {
       Ok(_) => {
         return Err(
           "CONTROL FAILED: fixed ix_aggr accepted proof from wrong kind=0 VK"
@@ -871,8 +869,14 @@ fn run_compare(cfg: &CompareConfig) -> Result<(), String> {
       pct(c.total_fft_butterflies, dyn_metrics.fft.total_fft_butterflies),
     );
   }
-  println!("  negative controls    : ALL PASSED (wrong kind=0 VK digest, tampered kind=0 proof, tampered kind=0 claim, wrong kind=1 VK{})",
-    if neg_wrong_k0_proof.is_some() { ", wrong kind=0 child proof" } else { "" });
+  println!(
+    "  negative controls    : ALL PASSED (wrong kind=0 VK digest, tampered kind=0 proof, tampered kind=0 claim, wrong kind=1 VK{})",
+    if neg_wrong_k0_proof.is_some() {
+      ", wrong kind=0 child proof"
+    } else {
+      ""
+    }
+  );
 
   let exec_json = |m: &ExecMetrics, p: Option<&ProveMetrics>| -> Value {
     let mut obj = json!({
@@ -959,10 +963,8 @@ mod tests {
 
   #[test]
   fn make_leaf_produces_natively_verified_distinct_vks_for_same_claim() {
-    let dir = std::env::temp_dir().join(format!(
-      "ix-prover-aggr-compare-leaf-test-{}",
-      std::process::id()
-    ));
+    let dir = std::env::temp_dir()
+      .join(format!("ix-prover-aggr-compare-leaf-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     make_leaf(&dir).unwrap();
     let vk = std::fs::read(dir.join("ixvm.vk")).unwrap();

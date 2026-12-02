@@ -760,10 +760,7 @@ pub(crate) fn prepare<B: FieldBackend>(
               )
             },
             Instruction::AssertEq {
-              left,
-              right,
-              runtime_check: true,
-              ..
+              left, right, runtime_check: true, ..
             } if left.len() == right.len() && !left.is_empty() => {
               if let ([l], [r]) = (left.as_slice(), right.as_slice()) {
                 u32::try_from(*l)

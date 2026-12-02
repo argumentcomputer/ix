@@ -91,7 +91,8 @@ const POLY_MUL: u32 = 4;
 /// hints of [`crate::trace::DEVICE_HINTS`] (`HINT_ARENA_READ` in
 /// `cuda/population.cu`).
 const HINT_ARENA_READ: u32 = 8;
-const _: () = assert!(crate::trace::DEVICE_HINTS.len() == HINT_ARENA_READ as usize);
+const _: () =
+  assert!(crate::trace::DEVICE_HINTS.len() == HINT_ARENA_READ as usize);
 
 /// The depth column word of a circuit without one.
 const NO_COLUMN: u32 = u32::MAX;
@@ -1619,12 +1620,8 @@ impl DevicePlans {
         }
       },
     };
-    model.shards = Some(ShardModel {
-      image,
-      kind,
-      shards: layout.shards.len(),
-      prefetch,
-    });
+    model.shards =
+      Some(ShardModel { image, kind, shards: layout.shards.len(), prefetch });
     Ok(model)
   }
 
@@ -2311,7 +2308,9 @@ impl RecordModel {
       .per_shard_bytes(admitted)
       .into_iter()
       .map(|bytes| {
-        u64::try_from(bytes + arenas).unwrap_or(u64::MAX).saturating_add(scratch)
+        u64::try_from(bytes + arenas)
+          .unwrap_or(u64::MAX)
+          .saturating_add(scratch)
       })
       .collect();
     Some(per_shard)
@@ -2368,7 +2367,10 @@ impl RecordModel {
             }
           }
           MarginalKind::ShardedRefs {
-            table_counts: vec![vec![0; shards.image.tables.len()]; shards.shards],
+            table_counts: vec![
+              vec![0; shards.image.tables.len()];
+              shards.shards
+            ],
             slot_refs: vec![vec![0; shards.image.callees.len()]; shards.shards],
             table_slots,
             active_shards,
@@ -2384,7 +2386,10 @@ impl RecordModel {
             }
           }
           MarginalKind::ShardedActive {
-            callee_refs: vec![vec![0; shards.image.tables.len()]; shards.shards],
+            callee_refs: vec![
+              vec![0; shards.image.tables.len()];
+              shards.shards
+            ],
             slot_refs: vec![vec![0; shards.image.callees.len()]; shards.shards],
             member_spans: vec![
               vec![None; shards.image.tables.len()];
@@ -2866,9 +2871,8 @@ impl Image {
       for (member, m) in circuit.members.iter().enumerate() {
         let TableImage { stride, .. } = self.tables[m.table];
         let count = slices[m.table].len();
-        let offset = offsets
-          .and_then(|o| o.get(ci)?.get(member).copied())
-          .unwrap_or(0);
+        let offset =
+          offsets.and_then(|o| o.get(ci)?.get(member).copied()).unwrap_or(0);
         let (rows, multiplicities, depths): (
           *const u64,
           *const u64,
@@ -3033,7 +3037,9 @@ impl Sharding {
   ) -> Self {
     match RefSharding::new(image, plans, backend, record) {
       Ok(refs) => Self::Refs(refs),
-      Err(_) => Self::Active(ActiveSharding::new(image, plans, backend, record)),
+      Err(_) => {
+        Self::Active(ActiveSharding::new(image, plans, backend, record))
+      },
     }
   }
 
@@ -3246,7 +3252,9 @@ impl Image {
     include: impl Fn(usize) -> bool + Sync,
   ) -> Result<ShardRows, String> {
     match sharding {
-      Sharding::Refs(refs) => self.shard_rows_refs(refs, record, shard, include),
+      Sharding::Refs(refs) => {
+        self.shard_rows_refs(refs, record, shard, include)
+      },
       Sharding::Active(active) => {
         self.shard_rows_active(active, record, shard, include)
       },
@@ -3456,7 +3464,11 @@ impl Image {
     let slices: Vec<TableSlice> = ids
       .into_iter()
       .map(|ids| {
-        if ids.is_empty() { TableSlice::Empty } else { TableSlice::Gathered(ids) }
+        if ids.is_empty() {
+          TableSlice::Empty
+        } else {
+          TableSlice::Gathered(ids)
+        }
       })
       .collect();
     let bytes = self.bytes_for_slices(&slices, &indexed)?;
@@ -4629,10 +4641,10 @@ impl DeviceRecord {
     let resident = state.resident.as_ref().expect("resident record");
     let mut circuit = resident.circuits[ci].ok_or("not a device circuit")?;
     let lanes = u64::from(circuit.lanes.max(1));
-    let slice_end = (base.checked_add(real_rows).ok_or("device slice overflow")?
-      as u64)
-      .checked_mul(lanes)
-      .ok_or("device slice overflow")?;
+    let slice_end =
+      (base.checked_add(real_rows).ok_or("device slice overflow")? as u64)
+        .checked_mul(lanes)
+        .ok_or("device slice overflow")?;
     circuit.real = circuit.real.min(slice_end);
     if let Some(selection) = &self.compiled
       && selection.covers(ci)
@@ -4874,9 +4886,15 @@ fn fill_table_range<B: WitnessField>(
       },
       // Packed rows with field-element columns are unpacked row by row.
       Stored::Mixed => {
-        batch.write_gathered(&buffers.rows, len, stride, parallel, |i, out| {
-          table.row_words(start + i, out);
-        })?;
+        batch.write_gathered(
+          &buffers.rows,
+          len,
+          stride,
+          parallel,
+          |i, out| {
+            table.row_words(start + i, out);
+          },
+        )?;
       },
     }
     // SAFETY: the buffer holds `len * stride` words.
@@ -4892,9 +4910,15 @@ fn fill_table_range<B: WitnessField>(
     )?;
   }
   // Counts and heights are `u32`s, below the field characteristic.
-  batch.write_gathered(&buffers.multiplicities, len, 1, parallel, |i, out| {
-    out[0] = table.count(start + i);
-  })?;
+  batch.write_gathered(
+    &buffers.multiplicities,
+    len,
+    1,
+    parallel,
+    |i, out| {
+      out[0] = table.count(start + i);
+    },
+  )?;
   if let Some(depths) = &buffers.depths {
     if table.depths_len() < end {
       return Err("query record is missing depth heights".into());
@@ -4929,17 +4953,23 @@ fn upload_rom<B: WitnessField>(
   }
   let invalid = std::sync::atomic::AtomicU8::new(0);
   if width > 0 {
-    batch.write_gathered(&buffers.rows, count, width, parallel, |address, out| {
-      if let Some(entry) = bucket.get(address) {
-        if entry.address != address {
-          invalid.fetch_or(1, Ordering::Relaxed);
+    batch.write_gathered(
+      &buffers.rows,
+      count,
+      width,
+      parallel,
+      |address, out| {
+        if let Some(entry) = bucket.get(address) {
+          if entry.address != address {
+            invalid.fetch_or(1, Ordering::Relaxed);
+          } else {
+            out.copy_from_slice(&B::words(entry.cell.value));
+          }
         } else {
-          out.copy_from_slice(&B::words(entry.cell.value));
+          invalid.fetch_or(4, Ordering::Relaxed);
         }
-      } else {
-        invalid.fetch_or(4, Ordering::Relaxed);
-      }
-    })?;
+      },
+    )?;
   }
   batch.write_gathered(
     &buffers.multiplicities,

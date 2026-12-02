@@ -289,7 +289,9 @@ mod tests {
     assert_eq!(registers, [5, 2]);
     assert_eq!(counts[7], u64::MAX);
     assert!(
-      call(&mut registers, Some(&mut [])).unwrap_err().contains("out of bounds")
+      call(&mut registers, Some(&mut []))
+        .unwrap_err()
+        .contains("out of bounds")
     );
     assert_eq!(registers, [5, 2]);
     // Uncounted evaluation skips multiplicity updates while preserving outputs.
@@ -350,9 +352,13 @@ mod tests {
 
     // ixcc.divmod including Lean y == 0 convention (0, x).
     let mut out2 = [field.zero(); 2];
-    DirectHintKind::IxccDivMod.eval_slice(field, &[f(47), f(9)], &mut out2).unwrap();
+    DirectHintKind::IxccDivMod
+      .eval_slice(field, &[f(47), f(9)], &mut out2)
+      .unwrap();
     assert_eq!(out2, [f(5), f(2)]);
-    DirectHintKind::IxccDivMod.eval_slice(field, &[f(47), f(0)], &mut out2).unwrap();
+    DirectHintKind::IxccDivMod
+      .eval_slice(field, &[f(47), f(0)], &mut out2)
+      .unwrap();
     assert_eq!(out2, [f(0), f(47)]);
 
     // ixcc.divmod64 on full 64-bit values + y == 0 + invalid byte >= 256.
@@ -377,14 +383,13 @@ mod tests {
       *slot = f(0);
     }
     DirectHintKind::IxccDivMod64.eval_slice(field, &key16, &mut out4).unwrap();
-    assert_eq!(
-      out4,
-      [f(0), f(0), f(x & 0xffff_ffff), f(x >> 32)]
-    );
+    assert_eq!(out4, [f(0), f(0), f(x & 0xffff_ffff), f(x >> 32)]);
     // Byte >= 256 fails loudly.
     key16[3] = f(256);
     assert!(
-      DirectHintKind::IxccDivMod64.eval_slice(field, &key16, &mut out4).is_err()
+      DirectHintKind::IxccDivMod64
+        .eval_slice(field, &key16, &mut out4)
+        .is_err()
     );
   }
 }

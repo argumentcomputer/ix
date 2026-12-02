@@ -79,16 +79,14 @@ impl LazyAssumedCache {
       .strip_prefix(LAZY_ASSUMED_CACHE_MAGIC)
       .ok_or("invalid lazy-assumed cache magic (expected IXLAZY1\\0)")?;
     let read_u64 = |buf: &mut &[u8]| -> Result<u64, String> {
-      let (head, tail) = buf
-        .split_first_chunk::<8>()
-        .ok_or("truncated lazy-assumed cache")?;
+      let (head, tail) =
+        buf.split_first_chunk::<8>().ok_or("truncated lazy-assumed cache")?;
       *buf = tail;
       Ok(u64::from_le_bytes(*head))
     };
     let read_hash = |buf: &mut &[u8]| -> Result<[u8; 32], String> {
-      let (head, tail) = buf
-        .split_first_chunk::<32>()
-        .ok_or("truncated lazy-assumed cache")?;
+      let (head, tail) =
+        buf.split_first_chunk::<32>().ok_or("truncated lazy-assumed cache")?;
       *buf = tail;
       Ok(*head)
     };
@@ -123,8 +121,9 @@ impl LazyAssumedCache {
   pub fn load(path: &Path) -> Result<Self, String> {
     let bytes = std::fs::read(path)
       .map_err(|e| format!("failed to read {}: {e}", path.display()))?;
-    Self::decode(&bytes)
-      .map_err(|e| format!("invalid lazy-assumed cache {}: {e}", path.display()))
+    Self::decode(&bytes).map_err(|e| {
+      format!("invalid lazy-assumed cache {}: {e}", path.display())
+    })
   }
 }
 

@@ -6,8 +6,8 @@ use multi_stark::p3_matrix::dense::RowMajorMatrix;
 use multi_stark::plonkish::{Circuit, CircuitBuilder};
 use multi_stark::system::{CircuitInputs, ProverKey, System, SystemWitness};
 use multi_stark::types::{
-  CommitmentParameters, ExtVal3, FriParameters, GoldilocksBlake3V6Config as Config,
-  Val,
+  CommitmentParameters, ExtVal3, FriParameters,
+  GoldilocksBlake3V6Config as Config, Val,
 };
 use p3_symmetric::MerkleCap;
 
@@ -193,8 +193,8 @@ fn check_good_and_tampered(
     let last_round = rounds - 1;
     let last_r_sib = bad_sibling_count(&inputs.shape, last_round) - 1;
     let mut bad = good.clone();
-    bad.proof.opening_proof.commit_phase_openings[last_round].sibling_values[0]
-      [last_r_sib] += ExtVal3::ONE;
+    bad.proof.opening_proof.commit_phase_openings[last_round].sibling_values
+      [0][last_r_sib] += ExtVal3::ONE;
     assert_rejected("final-round FRI sibling", bad);
   }
 
@@ -263,10 +263,7 @@ fn fri_log_arity_schedule_matches_p3_fri_across_profiles() {
   assert_eq!(compute_fri_log_arities(&[12], 8, 2), vec![2, 2]);
   assert_eq!(compute_fri_log_arities(&[12], 10, 3), vec![2]);
   assert_eq!(compute_fri_log_arities(&[16], 10, 3), vec![3, 3]);
-  assert_eq!(
-    compute_fri_log_arities(&[12, 10, 9], 2, 3),
-    vec![2, 1, 3, 3, 1]
-  );
+  assert_eq!(compute_fri_log_arities(&[12, 10, 9], 2, 3), vec![2, 1, 3, 3, 1]);
   assert_eq!(compute_fri_log_arities(&[12, 10, 9], 8, 3), vec![2, 1, 1]);
   assert_eq!(compute_fri_log_arities(&[13, 10, 9], 8, 3), vec![3, 1, 1]);
   assert_eq!(compute_fri_log_arities(&[5, 4, 2], 2, 3), vec![1, 2]);
@@ -303,10 +300,8 @@ fn multi_arity_and_final_poly_roundtrips_accept_and_reject_tampering() {
 
     let mut b = CircuitBuilder::new();
     b.enable_compact_blake3();
-    let claim_wires = vec![vec![
-      b.public_input("claim[0][0]"),
-      b.public_input("claim[0][1]"),
-    ]];
+    let claim_wires =
+      vec![vec![b.public_input("claim[0][0]"), b.public_input("claim[0][1]")]];
     let bytes = ByteGadgets::new(&mut b);
     let inputs =
       constrain_fixed_verifier(&mut b, &bytes, &system, &shape, claim_wires);

@@ -618,9 +618,7 @@ fn detect_intercept<B: FieldBackend>(
       let tag_site = io_sites.tag?;
       Some(DemandIntercept::IxvmIoReadTagWords { tag_site })
     },
-    "IxVMIO::address_to_stream"
-      if caps.u8_ok && in_w == 32 && out_w == 1 =>
-    {
+    "IxVMIO::address_to_stream" if caps.u8_ok && in_w == 32 && out_w == 1 => {
       let stream = stream_enum_layout(program, &func.result)?;
       let stream_memory_type = stream.memory_type?;
       Some(DemandIntercept::IxvmIoAddressToStream {
@@ -697,9 +695,7 @@ fn detect_intercept<B: FieldBackend>(
       }
       Some(DemandIntercept::BytesPrimAddrToDigest)
     },
-    "BytesPrim::prepend_digest"
-      if caps.u32_ok && in_w == 9 && out_w == 1 =>
-    {
+    "BytesPrim::prepend_digest" if caps.u32_ok && in_w == 9 && out_w == 1 => {
       let stream = stream_enum_layout(program, &func.result)?;
       let stream_memory_type = stream.memory_type?;
       Some(DemandIntercept::BytesPrimPrependDigest {
@@ -707,9 +703,7 @@ fn detect_intercept<B: FieldBackend>(
         stream_cons_tag: stream.cons_tag,
       })
     },
-    "BytesPrim::digest_to_stream"
-      if caps.u32_ok && in_w == 8 && out_w == 1 =>
-    {
+    "BytesPrim::digest_to_stream" if caps.u32_ok && in_w == 8 && out_w == 1 => {
       let stream = stream_enum_layout(program, &func.result)?;
       let stream_memory_type = stream.memory_type?;
       Some(DemandIntercept::BytesPrimDigestToStream {
@@ -764,9 +758,7 @@ fn detect_intercept<B: FieldBackend>(
     {
       Some(DemandIntercept::BytesPrimU64FromLe)
     },
-    "BytesPrim::u64_to_stream"
-      if caps.u56_ok && in_w == 2 && out_w == 1 =>
-    {
+    "BytesPrim::u64_to_stream" if caps.u56_ok && in_w == 2 && out_w == 1 => {
       let stream = stream_enum_layout(program, &func.result)?;
       let stream_memory_type = stream.memory_type?;
       Some(DemandIntercept::BytesPrimU64ToStream {
@@ -877,9 +869,7 @@ fn detect_intercept<B: FieldBackend>(
         stream_nil_tag: stream.nil_tag,
       })
     },
-    "IxCodec::write_u32_le"
-      if caps.u32_ok && in_w == 2 && out_w == 1 =>
-    {
+    "IxCodec::write_u32_le" if caps.u32_ok && in_w == 2 && out_w == 1 => {
       let stream = stream_enum_layout(program, &func.result)?;
       let stream_memory_type = stream.memory_type?;
       Some(DemandIntercept::IxCodecWriteU32Le {
@@ -887,9 +877,7 @@ fn detect_intercept<B: FieldBackend>(
         stream_cons_tag: stream.cons_tag,
       })
     },
-    "IxCodec::write_tag0"
-      if caps.u56_ok && in_w == 2 && out_w == 1 =>
-    {
+    "IxCodec::write_tag0" if caps.u56_ok && in_w == 2 && out_w == 1 => {
       let stream = stream_enum_layout(program, &func.result)?;
       let stream_memory_type = stream.memory_type?;
       Some(DemandIntercept::IxCodecWriteTag0 {
@@ -897,9 +885,7 @@ fn detect_intercept<B: FieldBackend>(
         stream_cons_tag: stream.cons_tag,
       })
     },
-    "IxCodec::write_tag4"
-      if caps.u56_ok && in_w == 3 && out_w == 1 =>
-    {
+    "IxCodec::write_tag4" if caps.u56_ok && in_w == 3 && out_w == 1 => {
       let stream = stream_enum_layout(program, &func.result)?;
       let stream_memory_type = stream.memory_type?;
       Some(DemandIntercept::IxCodecWriteTag4 {
@@ -937,9 +923,7 @@ fn detect_intercept<B: FieldBackend>(
     "UInt64::is_zero" if in_w == 8 && out_w == 1 => {
       Some(DemandIntercept::UInt64IsZero)
     },
-    "UInt64::eq" if in_w == 16 && out_w == 1 => {
-      Some(DemandIntercept::UInt64Eq)
-    },
+    "UInt64::eq" if in_w == 16 && out_w == 1 => Some(DemandIntercept::UInt64Eq),
     "UInt64::add" if caps.u8_ok && in_w == 16 && out_w == 9 => {
       Some(DemandIntercept::UInt64Add)
     },
@@ -1059,8 +1043,7 @@ impl DemandPlan {
         policies.push(CallPolicy::MemoRetained);
       } else if reaches_retained[fn_id] {
         policies.push(CallPolicy::MemoKeep);
-      } else if let Some(ic) =
-        detect_intercept(program, fn_id, caps, io_sites)
+      } else if let Some(ic) = detect_intercept(program, fn_id, caps, io_sites)
       {
         policies.push(CallPolicy::Intercept(ic));
       } else if is_streaming_no_memo_name(
@@ -1114,9 +1097,7 @@ impl DemandPlan {
     self
       .policies
       .iter()
-      .filter(|p| {
-        matches!(p, CallPolicy::MemoRetained | CallPolicy::MemoKeep)
-      })
+      .filter(|p| matches!(p, CallPolicy::MemoRetained | CallPolicy::MemoKeep))
       .count()
   }
 
@@ -1400,7 +1381,8 @@ fn pop_exact_bytes<const N: usize, B: FieldBackend>(
 ) -> Result<Option<([u8; N], u64)>, ()> {
   let mut buf = [0u8; N];
   for slot in &mut buf {
-    match pop_stream_byte(memory, stream_bucket, field, ptr, cons_tag, nil_tag) {
+    match pop_stream_byte(memory, stream_bucket, field, ptr, cons_tag, nil_tag)
+    {
       PopByte::Byte(b, next) => {
         *slot = b;
         ptr = next;
@@ -1424,27 +1406,56 @@ fn decode_u64_le_stream<B: FieldBackend>(
 ) -> Result<Option<(u64, u64, u64)>, ()> {
   match n {
     2 => Ok(
-      pop_exact_bytes::<2, _>(memory, stream_bucket, field, ptr, cons_tag, nil_tag)?
-        .map(|(b, rest)| (u64::from(u16::from_le_bytes(b)), 0, rest)),
+      pop_exact_bytes::<2, _>(
+        memory,
+        stream_bucket,
+        field,
+        ptr,
+        cons_tag,
+        nil_tag,
+      )?
+      .map(|(b, rest)| (u64::from(u16::from_le_bytes(b)), 0, rest)),
     ),
     3 => Ok(
-      pop_exact_bytes::<3, _>(memory, stream_bucket, field, ptr, cons_tag, nil_tag)?
-        .map(|(b, rest)| {
-          let v =
-            u64::from(b[0]) | (u64::from(b[1]) << 8) | (u64::from(b[2]) << 16);
-          (v, 0, rest)
-        }),
+      pop_exact_bytes::<3, _>(
+        memory,
+        stream_bucket,
+        field,
+        ptr,
+        cons_tag,
+        nil_tag,
+      )?
+      .map(|(b, rest)| {
+        let v =
+          u64::from(b[0]) | (u64::from(b[1]) << 8) | (u64::from(b[2]) << 16);
+        (v, 0, rest)
+      }),
     ),
     4 => Ok(
-      pop_exact_bytes::<4, _>(memory, stream_bucket, field, ptr, cons_tag, nil_tag)?
-        .map(|(b, rest)| (u64::from(u32::from_le_bytes(b)), 0, rest)),
+      pop_exact_bytes::<4, _>(
+        memory,
+        stream_bucket,
+        field,
+        ptr,
+        cons_tag,
+        nil_tag,
+      )?
+      .map(|(b, rest)| (u64::from(u32::from_le_bytes(b)), 0, rest)),
     ),
     8 => Ok(
-      pop_exact_bytes::<8, _>(memory, stream_bucket, field, ptr, cons_tag, nil_tag)?
-        .map(|(b, rest)| {
-          let lo56 = u64::from_le_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], 0]);
-          (lo56, u64::from(b[7]), rest)
-        }),
+      pop_exact_bytes::<8, _>(
+        memory,
+        stream_bucket,
+        field,
+        ptr,
+        cons_tag,
+        nil_tag,
+      )?
+      .map(|(b, rest)| {
+        let lo56 =
+          u64::from_le_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], 0]);
+        (lo56, u64::from(b[7]), rest)
+      }),
     ),
     _ => Ok(None),
   }
@@ -1471,8 +1482,14 @@ fn decode_tag_u64_add_stream<B: FieldBackend>(
   cons_tag: u64,
   nil_tag: u64,
 ) -> Result<Option<(u64, u64, u64)>, ()> {
-  let Some((b, rest)) =
-    pop_exact_bytes::<8, _>(memory, stream_bucket, field, ptr, cons_tag, nil_tag)?
+  let Some((b, rest)) = pop_exact_bytes::<8, _>(
+    memory,
+    stream_bucket,
+    field,
+    ptr,
+    cons_tag,
+    nil_tag,
+  )?
   else {
     return Ok(None);
   };
@@ -1499,16 +1516,40 @@ fn decode_tag_wide_stream<B: FieldBackend>(
   let (_, r2, r3, r4, _) = tag_rungs(h);
   match c {
     0 => Ok(
-      decode_u64_le_stream(memory, stream_bucket, field, 2, ptr, cons_tag, nil_tag)?
-        .map(|(lo, _, rest)| (r2 + lo, 0, rest)),
+      decode_u64_le_stream(
+        memory,
+        stream_bucket,
+        field,
+        2,
+        ptr,
+        cons_tag,
+        nil_tag,
+      )?
+      .map(|(lo, _, rest)| (r2 + lo, 0, rest)),
     ),
     1 => Ok(
-      decode_u64_le_stream(memory, stream_bucket, field, 3, ptr, cons_tag, nil_tag)?
-        .map(|(lo, _, rest)| (r3 + lo, 0, rest)),
+      decode_u64_le_stream(
+        memory,
+        stream_bucket,
+        field,
+        3,
+        ptr,
+        cons_tag,
+        nil_tag,
+      )?
+      .map(|(lo, _, rest)| (r3 + lo, 0, rest)),
     ),
     2 => Ok(
-      decode_u64_le_stream(memory, stream_bucket, field, 4, ptr, cons_tag, nil_tag)?
-        .map(|(lo, _, rest)| (r4 + lo, 0, rest)),
+      decode_u64_le_stream(
+        memory,
+        stream_bucket,
+        field,
+        4,
+        ptr,
+        cons_tag,
+        nil_tag,
+      )?
+      .map(|(lo, _, rest)| (r4 + lo, 0, rest)),
     ),
     3 => decode_tag_u64_add_stream(
       memory,
@@ -1536,8 +1577,11 @@ fn decode_tag_tail_stream<B: FieldBackend>(
   nil_tag: u64,
 ) -> Result<Option<(u64, u64, u64)>, ()> {
   if q < h {
-    match pop_stream_byte(memory, stream_bucket, field, ptr, cons_tag, nil_tag) {
-      PopByte::Byte(lo, rest) => Ok(Some((2 * h + 256 * q + u64::from(lo), 0, rest))),
+    match pop_stream_byte(memory, stream_bucket, field, ptr, cons_tag, nil_tag)
+    {
+      PopByte::Byte(lo, rest) => {
+        Ok(Some((2 * h + 256 * q + u64::from(lo), 0, rest)))
+      },
       PopByte::Nil => Ok(None),
       PopByte::Invalid => Err(()),
     }
@@ -3403,7 +3447,11 @@ pub(crate) fn try_intercept<B: FieldBackend>(
       let Some(a) = decode_u64_bytes(field, &args[..8]) else {
         return Ok(InterceptOutcome::Fallback);
       };
-      encode_u64_bytes(field, a.wrapping_add(1), &mut scratch.intercept_out[..8]);
+      encode_u64_bytes(
+        field,
+        a.wrapping_add(1),
+        &mut scratch.intercept_out[..8],
+      );
       Ok(InterceptOutcome::Handled(8))
     },
     DemandIntercept::UInt64SaturatingPred => {
@@ -3476,10 +3524,7 @@ fn site_error<B: FieldBackend>(
   message: impl Into<String>,
 ) -> ExecutionError {
   ExecutionError {
-    function: program
-      .callable_name(function)
-      .unwrap_or("<unknown>")
-      .to_owned(),
+    function: program.callable_name(function).unwrap_or("<unknown>").to_owned(),
     instruction,
     resource: None,
     message: message.into(),
@@ -3540,7 +3585,12 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
           f.pc,
         )
       });
-    ExecutionError { function, instruction, message: message.into(), resource: None }
+    ExecutionError {
+      function,
+      instruction,
+      message: message.into(),
+      resource: None,
+    }
   }
 
   fn start_frame_memo(
@@ -3726,12 +3776,22 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
       CallPolicy::MemoRetained => {
         let (hash, _) =
           self.record.queries.tables[root.function].lookup(&self.arguments);
-        self.start_frame_memo(root.function, hash, false, FrameDest::Wide(&[]))?;
+        self.start_frame_memo(
+          root.function,
+          hash,
+          false,
+          FrameDest::Wide(&[]),
+        )?;
       },
       CallPolicy::MemoKeep | CallPolicy::MemoAdaptive => {
         let (hash, _) =
           self.record.queries.tables[root.function].lookup(&self.arguments);
-        self.start_frame_memo(root.function, hash, true, FrameDest::Wide(&[]))?;
+        self.start_frame_memo(
+          root.function,
+          hash,
+          true,
+          FrameDest::Wide(&[]),
+        )?;
       },
     }
     if self.profile {
@@ -3862,8 +3922,8 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
               tests_len,
               otherwise_cursor,
             } => {
-              let slice = &tests_arena
-                [*tests_off as usize..*tests_off as usize + *tests_len as usize];
+              let slice = &tests_arena[*tests_off as usize
+                ..*tests_off as usize + *tests_len as usize];
               if slice.iter().all(|&(reg, value)| regs[reg as usize] == value) {
                 cursor = step.next;
               } else {
@@ -3872,26 +3932,25 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
             },
             dispatch::Action::GuardEq1 { reg, value } => {
               if regs[*reg as usize] != *value {
-                let message = match &program.execution_functions[cur_fn].code
-                  [step.pc]
-                {
-                  Instruction::Guard { message, .. } => message.as_str(),
-                  _ => "guard failed",
-                };
+                let message =
+                  match &program.execution_functions[cur_fn].code[step.pc] {
+                    Instruction::Guard { message, .. } => message.as_str(),
+                    _ => "guard failed",
+                  };
                 return Err(site_error(program, cur_fn, step.pc, message));
               }
               cursor = step.next;
             },
             dispatch::Action::GuardEqN { tests_off, tests_len } => {
-              let slice = &tests_arena
-                [*tests_off as usize..*tests_off as usize + *tests_len as usize];
-              if !slice.iter().all(|&(reg, value)| regs[reg as usize] == value) {
-                let message = match &program.execution_functions[cur_fn].code
-                  [step.pc]
-                {
-                  Instruction::Guard { message, .. } => message.as_str(),
-                  _ => "guard failed",
-                };
+              let slice = &tests_arena[*tests_off as usize
+                ..*tests_off as usize + *tests_len as usize];
+              if !slice.iter().all(|&(reg, value)| regs[reg as usize] == value)
+              {
+                let message =
+                  match &program.execution_functions[cur_fn].code[step.pc] {
+                    Instruction::Guard { message, .. } => message.as_str(),
+                    _ => "guard failed",
+                  };
                 return Err(site_error(program, cur_fn, step.pc, message));
               }
               cursor = step.next;
@@ -3900,14 +3959,13 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
               let lhs = regs[*left as usize];
               let rhs = regs[*right as usize];
               if lhs != rhs {
-                let message = match &program.execution_functions[cur_fn].code
-                  [step.pc]
-                {
-                  Instruction::AssertEq { message, .. } => {
-                    message.as_deref().unwrap_or("equality assertion failed")
-                  },
-                  _ => "equality assertion failed",
-                };
+                let message =
+                  match &program.execution_functions[cur_fn].code[step.pc] {
+                    Instruction::AssertEq { message, .. } => {
+                      message.as_deref().unwrap_or("equality assertion failed")
+                    },
+                    _ => "equality assertion failed",
+                  };
                 return Err(site_error(
                   program,
                   cur_fn,
@@ -3929,14 +3987,13 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
                 .enumerate()
                 .find(|&(_, (&l, &r))| regs[l as usize] != regs[r as usize])
               {
-                let message = match &program.execution_functions[cur_fn].code
-                  [step.pc]
-                {
-                  Instruction::AssertEq { message, .. } => {
-                    message.as_deref().unwrap_or("equality assertion failed")
-                  },
-                  _ => "equality assertion failed",
-                };
+                let message =
+                  match &program.execution_functions[cur_fn].code[step.pc] {
+                    Instruction::AssertEq { message, .. } => {
+                      message.as_deref().unwrap_or("equality assertion failed")
+                    },
+                    _ => "equality assertion failed",
+                  };
                 return Err(site_error(
                   program,
                   cur_fn,
@@ -4368,8 +4425,9 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
               };
               let frame = frames.pop().unwrap();
               if frame.query != NO_MEMO_QUERY {
-                let stale = matches!(policies[cur_fn], CallPolicy::MemoAdaptive)
-                  && frame.epoch != epochs[cur_fn];
+                let stale =
+                  matches!(policies[cur_fn], CallPolicy::MemoAdaptive)
+                    && frame.epoch != epochs[cur_fn];
                 if !stale {
                   let table = &mut tables[cur_fn];
                   match table.finish(frame.query, ret_vals) {
@@ -4517,7 +4575,9 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
                 map
                   .call(&self.arguments, &mut self.output_buffer)
                   .map(|()| write_wide(regs, dest, &self.output_buffer))
-                  .map_err(|message| site_error(program, cur_fn, pc, message))?;
+                  .map_err(|message| {
+                    site_error(program, cur_fn, pc, message)
+                  })?;
                 self.frames[frame_idx].pc = pc + 1;
                 self.frames[frame_idx].cursor = next;
                 continue;
@@ -4552,7 +4612,10 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
                     },
                     InterceptOutcome::Fallback => {
                       self.record.stats.intercept_fallbacks += 1;
-                      self.start_frame_no_memo(*function, FrameDest::Wide(dest))?;
+                      self.start_frame_no_memo(
+                        *function,
+                        FrameDest::Wide(dest),
+                      )?;
                     },
                   }
                 },
@@ -4565,7 +4628,8 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
                   if let Some(id) = found {
                     if self.active[*function] != 0 && table.count(id) == 0 {
                       return Err(
-                        self.error("recursive query is already being evaluated"),
+                        self
+                          .error("recursive query is already being evaluated"),
                       );
                     }
                     let output = table.output_in(id, &mut self.arguments);
@@ -4589,7 +4653,8 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
                   if let Some(id) = found {
                     if table.count(id) == 0 {
                       return Err(
-                        self.error("recursive query is already being evaluated"),
+                        self
+                          .error("recursive query is already being evaluated"),
                       );
                     }
                     table.bump(id).ok_or_else(|| ExecutionError {
@@ -4619,7 +4684,8 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
                   if let Some(id) = found {
                     if self.active[*function] != 0 && table.count(id) == 0 {
                       return Err(
-                        self.error("recursive query is already being evaluated"),
+                        self
+                          .error("recursive query is already being evaluated"),
                       );
                     }
                     self.hits[*function] =
@@ -4671,11 +4737,9 @@ impl<'a, B: FieldBackend> DemandMachine<'a, '_, B> {
             },
             Load { pointer, dest, .. } => {
               let address = usize::try_from(
-                field
-                  .try_to_u64(self.reg_stack[reg_base + *pointer])
-                  .map_err(|error| {
-                    self.error(format!("ROM address overflow: {error}"))
-                  })?,
+                field.try_to_u64(self.reg_stack[reg_base + *pointer]).map_err(
+                  |error| self.error(format!("ROM address overflow: {error}")),
+                )?,
               )
               .ok()
               .ok_or_else(|| self.error("ROM address overflow"))?;
@@ -4903,7 +4967,7 @@ mod tests {
 
   #[test]
   fn blake3_compress_direct_intercept_matches_official_blake3_and_falls_back_on_bad_input()
-  {
+   {
     let cv_ty = Type::Tuple { items: vec![Type::Field; 32] };
     let block_ty = Type::Tuple { items: vec![Type::Field; 64] };
     let counter_ty = Type::Tuple { items: vec![Type::Field; 8] };
@@ -4983,7 +5047,7 @@ mod tests {
 
   #[test]
   fn bytes_prim_blake3_intercepts_match_official_blake3_and_fallback_on_bad_input()
-  {
+   {
     let w8 = Type::Tuple { items: vec![Type::Field; 8] };
     let io_w8 = IoType::Tuple { items: vec![IoType::Field; 8] };
     let prog = Program {
@@ -5257,10 +5321,18 @@ mod tests {
         },
         Function {
           name: "Blake3::hash_blocks".into(),
-          params: vec![stream_ptr, Type::Field, u64_ptr, cv_ptr, layer_ptr.clone()],
+          params: vec![
+            stream_ptr,
+            Type::Field,
+            u64_ptr,
+            cv_ptr,
+            layer_ptr.clone(),
+          ],
           result: layer_ptr.clone(),
           registers: 5,
-          code: vec![Instruction::Fail { message: "hash_blocks fallback".into() }],
+          code: vec![Instruction::Fail {
+            message: "hash_blocks fallback".into(),
+          }],
         },
         Function {
           name: "Blake3::compress_layer".into(),
@@ -5304,9 +5376,15 @@ mod tests {
     let plan = DemandPlan::prepare(&prog, &[]);
     assert_eq!(plan.intercept_count(), 3);
 
-    for (off, len) in
-      [(0usize, 0usize), (0, 1), (5, 33), (10, 64), (3, 65), (0, 1024), (7, 2049)]
-    {
+    for (off, len) in [
+      (0usize, 0usize),
+      (0, 1),
+      (5, 33),
+      (10, 64),
+      (3, 65),
+      (0, 1024),
+      (7, 2049),
+    ] {
       let res = hints
         .execute_demand("main", vec![2, off as u64, len as u64], &plan)
         .unwrap();
@@ -5315,7 +5393,12 @@ mod tests {
         .iter()
         .map(|&b| u64::from(b))
         .collect();
-      assert_eq!(res.output, expected, "mismatch for slice {off}..{}", off + len);
+      assert_eq!(
+        res.output,
+        expected,
+        "mismatch for slice {off}..{}",
+        off + len
+      );
       assert_eq!(res.stats.intercept_hits, 3);
       assert_eq!(res.stats.intercept_fallbacks, 0);
       assert_eq!(res.queries.callable_rows(0), Some(0));
@@ -5376,10 +5459,17 @@ mod tests {
           name: "IxCodec::read_tag0".into(),
           params: vec![stream_ptr.clone()],
           result: Type::Tuple {
-            items: vec![Type::Field, Type::Field, Type::Field, stream_ptr.clone()],
+            items: vec![
+              Type::Field,
+              Type::Field,
+              Type::Field,
+              stream_ptr.clone(),
+            ],
           },
           registers: 1,
-          code: vec![Instruction::Fail { message: "read_tag0 fallback".into() }],
+          code: vec![Instruction::Fail {
+            message: "read_tag0 fallback".into(),
+          }],
         },
         // 2: IxCodec::write_tag4
         Function {
@@ -5387,7 +5477,9 @@ mod tests {
           params: vec![Type::Field, Type::Field, stream_ptr.clone()],
           result: stream_ptr.clone(),
           registers: 3,
-          code: vec![Instruction::Fail { message: "write_tag4 fallback".into() }],
+          code: vec![Instruction::Fail {
+            message: "write_tag4 fallback".into(),
+          }],
         },
         // 3: IxCodec::read_tag4
         Function {
@@ -5403,7 +5495,9 @@ mod tests {
             ],
           },
           registers: 1,
-          code: vec![Instruction::Fail { message: "read_tag4 fallback".into() }],
+          code: vec![Instruction::Fail {
+            message: "read_tag4 fallback".into(),
+          }],
         },
         // 4: BytesPrim::byte_crumbs4
         Function {
@@ -5615,13 +5709,20 @@ mod tests {
     ] {
       let res =
         hints.execute_demand("tag4_roundtrip", vec![flag, v], &plan).unwrap();
-      assert_eq!(res.output, vec![1, flag, v, 0], "tag4 mismatch ({flag}, {v})");
+      assert_eq!(
+        res.output,
+        vec![1, flag, v, 0],
+        "tag4 mismatch ({flag}, {v})"
+      );
     }
 
     // byte_crumbs4 exactness for all 256 byte values.
     for b in 0..=255u64 {
       let res = hints.execute_demand("crumbs", vec![b], &plan).unwrap();
-      assert_eq!(res.output, vec![b & 3, (b >> 2) & 3, (b >> 4) & 3, (b >> 6) & 3]);
+      assert_eq!(
+        res.output,
+        vec![b & 3, (b >> 2) & 3, (b >> 4) & 3, (b >> 6) & 3]
+      );
     }
 
     // digest_words_eq, u32_lt, addr32_roundtrip, u64_add.
@@ -5847,11 +5948,7 @@ mod tests {
               left: 1,
               right: 2,
             },
-            Instruction::Call {
-              function: 1,
-              args: vec![3, 4],
-              dest: vec![5],
-            },
+            Instruction::Call { function: 1, args: vec![3, 4], dest: vec![5] },
             Instruction::Ret { value: vec![5] },
           ],
         },
@@ -5862,16 +5959,8 @@ mod tests {
           registers: 5,
           code: vec![
             Instruction::Literal { dest: 1, value: 0 },
-            Instruction::Call {
-              function: 1,
-              args: vec![0, 1],
-              dest: vec![2],
-            },
-            Instruction::Call {
-              function: 1,
-              args: vec![0, 2],
-              dest: vec![3],
-            },
+            Instruction::Call { function: 1, args: vec![0, 1], dest: vec![2] },
+            Instruction::Call { function: 1, args: vec![0, 2], dest: vec![3] },
             Instruction::Call { function: 0, args: vec![3], dest: vec![4] },
             Instruction::Ret { value: vec![4] },
           ],
@@ -5958,16 +6047,8 @@ mod tests {
               left: 1,
               right: 2,
             },
-            Instruction::Call {
-              function: 1,
-              args: vec![0, 3],
-              dest: vec![4],
-            },
-            Instruction::Call {
-              function: 1,
-              args: vec![0, 3],
-              dest: vec![5],
-            },
+            Instruction::Call { function: 1, args: vec![0, 3], dest: vec![4] },
+            Instruction::Call { function: 1, args: vec![0, 3], dest: vec![5] },
             Instruction::Binary {
               dest: 6,
               operator: BinOp::Add,
@@ -5979,11 +6060,7 @@ mod tests {
             Instruction::Branch { tests: vec![(1, 0)], otherwise: 19 },
             Instruction::Literal { dest: 2, value: 1 },
             Instruction::Literal { dest: 3, value: 45 },
-            Instruction::Call {
-              function: 1,
-              args: vec![2, 3],
-              dest: vec![4],
-            },
+            Instruction::Call { function: 1, args: vec![2, 3], dest: vec![4] },
             Instruction::Ret { value: vec![4] },
             Instruction::Literal { dest: 2, value: 1 },
             Instruction::Binary {
@@ -5992,11 +6069,7 @@ mod tests {
               left: 1,
               right: 2,
             },
-            Instruction::Call {
-              function: 1,
-              args: vec![0, 3],
-              dest: vec![4],
-            },
+            Instruction::Call { function: 1, args: vec![0, 3], dest: vec![4] },
             Instruction::Ret { value: vec![4] },
           ],
         },
@@ -6009,11 +6082,7 @@ mod tests {
             Instruction::Branch { tests: vec![(0, 0)], otherwise: 2 },
             Instruction::Ret { value: vec![1] },
             Instruction::Literal { dest: 2, value: 0 },
-            Instruction::Call {
-              function: 1,
-              args: vec![2, 0],
-              dest: vec![3],
-            },
+            Instruction::Call { function: 1, args: vec![2, 0], dest: vec![3] },
             Instruction::Binary {
               dest: 4,
               operator: BinOp::Add,
@@ -6027,11 +6096,7 @@ mod tests {
               left: 0,
               right: 5,
             },
-            Instruction::Call {
-              function: 2,
-              args: vec![6, 4],
-              dest: vec![7],
-            },
+            Instruction::Call { function: 2, args: vec![6, 4], dest: vec![7] },
             Instruction::Ret { value: vec![7] },
           ],
         },
@@ -6042,23 +6107,11 @@ mod tests {
           registers: 12,
           code: vec![
             Instruction::Literal { dest: 3, value: 0 },
-            Instruction::Call {
-              function: 2,
-              args: vec![0, 3],
-              dest: vec![4],
-            },
+            Instruction::Call { function: 2, args: vec![0, 3], dest: vec![4] },
             Instruction::Literal { dest: 5, value: 1 },
-            Instruction::Call {
-              function: 1,
-              args: vec![5, 1],
-              dest: vec![6],
-            },
+            Instruction::Call { function: 1, args: vec![5, 1], dest: vec![6] },
             Instruction::Literal { dest: 7, value: 2 },
-            Instruction::Call {
-              function: 1,
-              args: vec![7, 2],
-              dest: vec![8],
-            },
+            Instruction::Call { function: 1, args: vec![7, 2], dest: vec![8] },
             Instruction::Binary {
               dest: 9,
               operator: BinOp::Add,

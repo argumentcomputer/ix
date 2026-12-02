@@ -422,7 +422,9 @@ impl<'a> VerifierPlan<'a> {
       .checked_add(fri.log_final_poly_len)
       .ok_or(VerifierError::Profile("final FRI height overflow"))?;
     if log_final_height > lde_log {
-      return Err(VerifierError::Profile("final FRI height exceeds LDE domain"));
+      return Err(VerifierError::Profile(
+        "final FRI height exceeds LDE domain",
+      ));
     }
     if fri.log_final_poly_len > 0 {
       let min_log = profile

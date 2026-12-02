@@ -348,13 +348,7 @@ fn verify_fixed_root_bytes_with_compact_admitting(
     PlonkishOptions::default()
   };
   let verifier = PlonkishCircuitVerifier::derive_fixed_root_with_cache_mode(
-    &inner_key,
-    &layout,
-    mode,
-    params,
-    options,
-    cache_dir,
-    cache_mode,
+    &inner_key, &layout, mode, params, options, cache_dir, cache_mode,
   )?;
   if verifier.num_outer_circuits() != 1 {
     return Err(format!(
@@ -883,9 +877,8 @@ mod tests {
 
     let channel = Val::from_u64(MEMSEG);
     let build_inputs = || {
-      [(2usize, 64usize), (1, 32)]
-        .into_iter()
-        .map(|(width, height)| CircuitInputs {
+      [(2usize, 64usize), (1, 32)].into_iter().map(|(width, height)| {
+        CircuitInputs {
           main_width: width + 3,
           preprocessed: Some(RowMajorMatrix::new_col(vec![Val::ZERO; height])),
           lookups: vec![
@@ -911,7 +904,8 @@ mod tests {
             ),
           ],
           ..Default::default()
-        })
+        }
+      })
     };
 
     let std_cp = CommitmentParameters { log_blowup: 4, cap_height: 0 };
@@ -975,7 +969,13 @@ mod tests {
     let proof_bytes = proof.to_bytes().unwrap();
     let claim_bytes =
       stark_verifier::claims_bytes(std::slice::from_ref(&expected));
-    (std_vk_bytes, compact_vk_bytes, layout.to_bytes(), proof_bytes, claim_bytes)
+    (
+      std_vk_bytes,
+      compact_vk_bytes,
+      layout.to_bytes(),
+      proof_bytes,
+      claim_bytes,
+    )
   }
 
   #[test]

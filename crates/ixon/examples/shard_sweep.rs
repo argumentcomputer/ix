@@ -109,9 +109,8 @@ fn parse_args() -> Result<CliArgs, String> {
       },
       "--balance" => {
         let raw = args.next().ok_or("--balance requires a value")?;
-        balance = raw
-          .parse()
-          .map_err(|e| format!("invalid --balance '{raw}': {e}"))?;
+        balance =
+          raw.parse().map_err(|e| format!("invalid --balance '{raw}': {e}"))?;
       },
       "--no-rebalance" => {
         rebalance = false;
@@ -189,7 +188,10 @@ fn run() -> Result<(), String> {
         Some((gib * (1u64 << 30) as f64).round().max(1.0) as u64);
     }
     let resolved = cfg.resolve_num_shards(&profile);
-    println!("threshold resolved to {resolved} shard(s), order={:?}:", cli.order);
+    println!(
+      "threshold resolved to {resolved} shard(s), order={:?}:",
+      cli.order
+    );
     let (manifest, _) = build_static_manifest(&profile, &cfg);
     let metrics = measure_partition_overhead(&profile, &manifest);
     print!("{}", format_partition_sweep(&[metrics]));
@@ -214,7 +216,11 @@ fn run() -> Result<(), String> {
       manifest.order_smallest_first();
     }
     let metrics = measure_partition_overhead(&profile, &manifest);
-    order_deltas.push((metrics.nonempty_shards, bi_c0, metrics.claim0_predicted_record_bytes));
+    order_deltas.push((
+      metrics.nonempty_shards,
+      bi_c0,
+      metrics.claim0_predicted_record_bytes,
+    ));
     results.push((manifest, metrics));
   }
   let metrics: Vec<_> = results.iter().map(|(_, m)| m.clone()).collect();

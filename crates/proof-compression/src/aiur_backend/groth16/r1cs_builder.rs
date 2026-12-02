@@ -1113,12 +1113,10 @@ pub fn sha256_compress(
   }
 
   let final_regs = [
-    &a.packed, &b.packed, &c.packed, &d.packed,
-    &e.packed, &f.packed, &g.packed, &h.packed,
+    &a.packed, &b.packed, &c.packed, &d.packed, &e.packed, &f.packed,
+    &g.packed, &h.packed,
   ];
-  std::array::from_fn(|k| {
-    add_mod_2_32(cs, &[&state[k].packed, final_regs[k]])
-  })
+  std::array::from_fn(|k| add_mod_2_32(cs, &[&state[k].packed, final_regs[k]]))
 }
 
 /// Pure-Rust SHA-256 block compression for computing compile-time midstates

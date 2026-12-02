@@ -30,9 +30,7 @@ use multi_stark::{
   p3_matrix::{Matrix, dense::RowMajorMatrix},
   plonkish::{Assignment, Circuit, CircuitBuilder},
   system::{CircuitInputs, System, SystemWitness},
-  types::{
-    CommitmentParameters, FriParameters, GoldilocksBlake3V6Config, Val,
-  },
+  types::{CommitmentParameters, FriParameters, GoldilocksBlake3V6Config, Val},
 };
 use stark_shrinker::{
   OuterFriParams, PlonkishCircuitVerifier, PlonkishEnvelope, PlonkishOptions,
@@ -173,9 +171,8 @@ fn build_blake3_fixture(
 
   for (idx, &len) in lengths.iter().enumerate() {
     let domain = domains[idx % domains.len()];
-    let input: Vec<ByteValue> = (0..len)
-      .map(|i| bytes.input(&mut b, &format!("c{idx}_b{i}")))
-      .collect();
+    let input: Vec<ByteValue> =
+      (0..len).map(|i| bytes.input(&mut b, &format!("c{idx}_b{i}"))).collect();
     let digest = blake3_domain(&mut b, &bytes, domain, &input);
     for byte in digest {
       b.expose_public(byte.value());
@@ -185,7 +182,8 @@ fn build_blake3_fixture(
       let mut pair = Vec::with_capacity(64);
       pair.extend_from_slice(&prev);
       pair.extend_from_slice(&digest);
-      let node = blake3_domain(&mut b, &bytes, Blake3Domain::MerkleCompress, &pair);
+      let node =
+        blake3_domain(&mut b, &bytes, Blake3Domain::MerkleCompress, &pair);
       for byte in node {
         b.expose_public(byte.value());
       }
@@ -306,7 +304,11 @@ fn blake3_air_merge_and_horizontal_pack_differential_and_tamper() {
         compact_layout.b3_height(),
       );
       if pack {
-        assert_eq!(defs.len(), 1, "horizontally packed system must have 1 circuit");
+        assert_eq!(
+          defs.len(),
+          1,
+          "horizontally packed system must have 1 circuit"
+        );
       } else {
         assert_eq!(defs.len(), compiled_air.main_heights().len() + 2);
       }
@@ -319,22 +321,24 @@ fn blake3_air_merge_and_horizontal_pack_differential_and_tamper() {
 
       // Single-cell tamper check on the horizontally packed 1-circuit trace.
       if pack && align_arity == 3 {
-        let comp_width: usize = compiled_air.main_heights().len() * compiled_air.main_width();
+        let comp_width: usize =
+          compiled_air.main_heights().len() * compiled_air.main_width();
         let air_col_offset = comp_width;
         let packed_w = traces[0].width();
         assert_eq!(packed_w, comp_width + BLAKE3_AIR_MAIN_WIDTH + 1);
         for &(row, local_col) in &[
-          (0usize, 0usize),    // state word 0 on row 0
-          (0, 64),             // msg word 0 on row 0
-          (0, 80),             // G-lane a0 on row 0
-          (1, 16),             // diagonal half-round state on row 1
-          (14, 80),            // finalize output on row 14
-          (15, 208),           // obuf[0] on row 15
-          (15, 220),           // output bridge byte on row 15
-          (16, 216),           // input bridge byte on comp 1 row 0
+          (0usize, 0usize), // state word 0 on row 0
+          (0, 64),          // msg word 0 on row 0
+          (0, 80),          // G-lane a0 on row 0
+          (1, 16),          // diagonal half-round state on row 1
+          (14, 80),         // finalize output on row 14
+          (15, 208),        // obuf[0] on row 15
+          (15, 220),        // output bridge byte on row 15
+          (16, 216),        // input bridge byte on comp 1 row 0
         ] {
           let mut bad = traces.clone();
-          bad[0].values[row * packed_w + air_col_offset + local_col] += Val::ONE;
+          bad[0].values[row * packed_w + air_col_offset + local_col] +=
+            Val::ONE;
           let (bad_rows, residual) =
             check_global_relations(&defs, &bad, &air_claims);
           assert!(

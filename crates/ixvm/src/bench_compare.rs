@@ -105,7 +105,8 @@ fn parse_config(
       "--controls" => controls = true,
       "--wrap-check" => wrap_check = true,
       "--ix-prover-bin" => {
-        ix_prover_bin = Some(raw.next().ok_or("--ix-prover-bin requires PATH")?);
+        ix_prover_bin =
+          Some(raw.next().ok_or("--ix-prover-bin requires PATH")?);
       },
       "--single-circuit" => {
         let layout = raw
@@ -121,7 +122,8 @@ fn parse_config(
           Some(raw.next().ok_or("--single-circuit-bin requires PATH")?);
       },
       "--exec-samples" => {
-        let s = raw.next().ok_or("--exec-samples requires a positive integer")?;
+        let s =
+          raw.next().ok_or("--exec-samples requires a positive integer")?;
         exec_samples = s
           .parse::<usize>()
           .map_err(|e| format!("invalid --exec-samples {s:?}: {e}"))?;
@@ -252,7 +254,8 @@ fn verify_pin_with_control(
   ) {
     Ok(_) => {
       return Err(
-        "CONTROL FAILED: check_pin_bytes accepted mutated package_blake3".into(),
+        "CONTROL FAILED: check_pin_bytes accepted mutated package_blake3"
+          .into(),
       );
     },
     Err(err) => err,
@@ -272,14 +275,16 @@ pub(super) fn resolve_sibling_bin(
   if let Some(path) = explicit {
     let p = PathBuf::from(path);
     if !p.exists() {
-      return Err(format!("{label} binary not found at {}", p.display()).into());
+      return Err(
+        format!("{label} binary not found at {}", p.display()).into(),
+      );
     }
     return Ok(p);
   }
   let exe = std::env::current_exe()?;
-  let dir = exe
-    .parent()
-    .ok_or_else(|| format!("cannot determine directory of {}", exe.display()))?;
+  let dir = exe.parent().ok_or_else(|| {
+    format!("cannot determine directory of {}", exe.display())
+  })?;
   let mut candidate = dir.to_path_buf();
   for part in relative {
     candidate.push(part);
@@ -340,7 +345,8 @@ fn run_exec_case(
     info_observer,
     ..ixvm::AdviceConfig::default()
   };
-  let prepared = ixvm::prepare_streams_with(program, &invocation.streams, &cfg)?;
+  let prepared =
+    ixvm::prepare_streams_with(program, &invocation.streams, &cfg)?;
   let start = Instant::now();
   let res = prepared.hints.execute(&invocation.entry, args.clone());
   let cold_ms = start.elapsed().as_secs_f64() * 1_000.0;
@@ -488,7 +494,8 @@ fn prove_one(
 ) -> Result<ProveSideResult, Box<dyn Error>> {
   let args = program.field().decode(&invocation.args)?;
   let divmod64_counter = run_controls.then(|| Arc::new(AtomicUsize::new(0)));
-  let read_observer = run_controls.then(|| Arc::new(ReadChannelObserver::new()));
+  let read_observer =
+    run_controls.then(|| Arc::new(ReadChannelObserver::new()));
   let cfg = ixvm::AdviceConfig {
     program: advice_program,
     tamper_channel: None,
@@ -498,13 +505,16 @@ fn prove_one(
     needed_assumed,
     info_observer: None,
   };
-  let prepared = ixvm::prepare_streams_with(program, &invocation.streams, &cfg)?;
+  let prepared =
+    ixvm::prepare_streams_with(program, &invocation.streams, &cfg)?;
   let guess_channels = prepared.guess_channels;
   let start = Instant::now();
   let record = prepared.hints.execute(&invocation.entry, args.clone())?;
   let exec_ms = start.elapsed().as_secs_f64() * 1_000.0;
   if !record.output.is_empty() {
-    return Err(format!("{impl_label}: claim verifier returned a value").into());
+    return Err(
+      format!("{impl_label}: claim verifier returned a value").into(),
+    );
   }
   let divmod64_calls =
     divmod64_counter.as_ref().map_or(0, |c| c.load(Ordering::Relaxed));
@@ -578,7 +588,9 @@ fn prove_one(
   };
 
   let wrap_check = match wrap_check_bin {
-    Some(bin) => Some(run_wrap_check(bin, &vk_path, &claims_path, &proof_path)?),
+    Some(bin) => {
+      Some(run_wrap_check(bin, &vk_path, &claims_path, &proof_path)?)
+    },
     None => None,
   };
 
@@ -710,7 +722,10 @@ fn render_markdown(
   let compiled_hex = compiled.digest.to_string();
   let hand_hex = handwritten.digest.to_string();
 
-  let _ = writeln!(md, "## IxVM Compiled vs Hand-Written Benchmark & Parity Report\n");
+  let _ = writeln!(
+    md,
+    "## IxVM Compiled vs Hand-Written Benchmark & Parity Report\n"
+  );
   let _ = writeln!(
     md,
     "- **Compiled `.ixa`:** `{}` ({:.2} MB, blake3 `{}`)",
@@ -737,7 +752,8 @@ fn render_markdown(
   }
   if let Some(dig) = advice_digest {
     let adv_hex = dig.to_string();
-    let _ = writeln!(md, "- **Advice `.ixa`:** blake3 `{}`", short_hex(&adv_hex));
+    let _ =
+      writeln!(md, "- **Advice `.ixa`:** blake3 `{}`", short_hex(&adv_hex));
   }
   let _ = writeln!(
     md,
@@ -819,7 +835,10 @@ fn render_markdown(
   }
 
   if !proved.is_empty() {
-    let _ = writeln!(md, "\n### 2. Multi-Chip STARK Prove / Verify / Negative Controls / CompressWrap\n");
+    let _ = writeln!(
+      md,
+      "\n### 2. Multi-Chip STARK Prove / Verify / Negative Controls / CompressWrap\n"
+    );
     let _ = writeln!(
       md,
       "| Case | Impl | Active Circuits | Active S1 Cols | S1 Words | FFT (M-bfly) | LDE (M-cells) | Exec (ms) | Trace (ms) | Prove (ms) | ms/G-bfly | Verify (ms) | Proof (MB) | Controls | CompressWrap |"
@@ -840,7 +859,9 @@ fn render_markdown(
           None => "-".to_owned(),
         };
         let wrap = match &side.wrap_check {
-          Some(w) if w["verified"].as_bool() == Some(true) => "PASS (3/3)".to_owned(),
+          Some(w) if w["verified"].as_bool() == Some(true) => {
+            "PASS (3/3)".to_owned()
+          },
           Some(_) => "FAIL".to_owned(),
           None => "-".to_owned(),
         };
@@ -969,7 +990,10 @@ fn render_markdown(
 
   let has_sc = proved.iter().any(|p| p.single_circuit.is_some());
   if has_sc {
-    let _ = writeln!(md, "\n### 3. Endpoint 1 Formally Certified Single-Circuit STARK (`single_circuit_prove`)\n");
+    let _ = writeln!(
+      md,
+      "\n### 3. Endpoint 1 Formally Certified Single-Circuit STARK (`single_circuit_prove`)\n"
+    );
     let _ = writeln!(
       md,
       "| Case | Geometry (rows x main x fixed x s2) | Prove (ms) | Verify (ms) | Proof (MB) | Pin | Controls |"
@@ -1336,10 +1360,7 @@ mod tests {
   fn parse_config_validates_required_inputs() {
     assert!(parse_config(Vec::<String>::new().into_iter()).is_err());
     assert!(
-      parse_config(
-        ["a.ixa", "b.ixa"].into_iter().map(str::to_owned)
-      )
-      .is_err()
+      parse_config(["a.ixa", "b.ixa"].into_iter().map(str::to_owned)).is_err()
     );
     let cfg = parse_config(
       [

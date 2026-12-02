@@ -11,8 +11,9 @@ use multi_stark::batch::Retention;
 fn vectorized_depth_k2_and_k4_prove_verify_and_shard() {
   let (program, scalar_trace) = depth::depth_fixture();
   let scalar_plan = TracePlan::new(&program, scalar_trace.clone()).unwrap();
-  let scalar_fp =
-    crate::trace::describe::compiled_fingerprint(&scalar_plan.describe().unwrap());
+  let scalar_fp = crate::trace::describe::compiled_fingerprint(
+    &scalar_plan.describe().unwrap(),
+  );
 
   let mut vec_trace = scalar_trace;
   vec_trace.version = 4;
@@ -94,8 +95,8 @@ fn vectorized_depth_k2_and_k4_prove_verify_and_shard() {
   // lane 0 active, lanes 1..4 zeroed) and `Depth::even` (row 3: lane 0 active,
   // lane 1 zeroed).
   let fib_w = chip_width("Depth::fib");
-  let fib_last = &direct.traces[fib_ci].values
-    [3 * (4 * (fib_w + 1))..4 * (4 * (fib_w + 1))];
+  let fib_last =
+    &direct.traces[fib_ci].values[3 * (4 * (fib_w + 1))..4 * (4 * (fib_w + 1))];
   assert_eq!(fib_last[fib_w - 1], Val::ONE);
   assert!(fib_last[fib_w..4 * fib_w].iter().all(|&v| v == Val::ZERO));
   assert_ne!(fib_last[4 * fib_w], Val::ZERO);
@@ -103,12 +104,12 @@ fn vectorized_depth_k2_and_k4_prove_verify_and_shard() {
 
   // Standalone prove + verify under both materialized lookups (`LOOKUPS = true`)
   // and trace-only lookups (`LOOKUPS = false`), verifying byte-exact parity.
-  let mut standalone_mat = Backend::new_below_floor(&plan, toy_parameters()).unwrap();
+  let mut standalone_mat =
+    Backend::new_below_floor(&plan, toy_parameters()).unwrap();
   standalone_mat.gpu_lookup_only = false;
   let mat_witness = standalone_mat.generate(&record, entry, &[x]).unwrap();
-  let mat_proof = standalone_mat
-    .prove(entry, &[x], &record.output, mat_witness)
-    .unwrap();
+  let mat_proof =
+    standalone_mat.prove(entry, &[x], &record.output, mat_witness).unwrap();
   standalone_mat.verify(entry, &[x], &record.output, &mat_proof).unwrap();
   let mut standalone_trace_only =
     Backend::new_below_floor(&plan, toy_parameters()).unwrap();
@@ -136,7 +137,14 @@ fn vectorized_depth_k2_and_k4_prove_verify_and_shard() {
   let full_witness = batch_mat.generate(&record, entry, &[x]).unwrap();
   let stage1 = batch.generate_stage_1(&record, entry, &[x]).unwrap();
   let batch_proof = batch_mat
-    .prove_batch(entry, &[x], &record.output, full_witness, 2, Retention::Retain)
+    .prove_batch(
+      entry,
+      &[x],
+      &record.output,
+      full_witness,
+      2,
+      Retention::Retain,
+    )
     .unwrap();
   let stage1_proof = batch
     .prove_batch_stage_1(
@@ -148,10 +156,7 @@ fn vectorized_depth_k2_and_k4_prove_verify_and_shard() {
       Retention::Retain,
     )
     .unwrap();
-  assert_eq!(
-    batch_proof.to_bytes().unwrap(),
-    stage1_proof.to_bytes().unwrap()
-  );
+  assert_eq!(batch_proof.to_bytes().unwrap(), stage1_proof.to_bytes().unwrap());
   batch.verify_batch(entry, &[x], &record.output, &batch_proof).unwrap();
 
   let layout = batch.uniform_layout(&record, 2).unwrap();
@@ -167,10 +172,9 @@ fn vectorized_depth_k2_and_k4_prove_verify_and_shard() {
     )
     .unwrap();
   batch.verify_batch(entry, &[x], &record.output, &streamed).unwrap();
-  let vk = VerifyingKey::from_bytes_below_floor(
-    &batch.verifying_key_bytes().unwrap(),
-  )
-  .unwrap();
+  let vk =
+    VerifyingKey::from_bytes_below_floor(&batch.verifying_key_bytes().unwrap())
+      .unwrap();
   let claim = batch.claim(entry, &[x], &record.output).unwrap();
   vk.verify(&[claim], &streamed).unwrap();
 
@@ -206,7 +210,8 @@ fn vectorized_rom_access_chip_proves_and_verifies() {
     VectorizedChip { chip: "leaf".into(), lanes: 4 },
   ];
   let plan = TracePlan::new(&program, artifact).unwrap();
-  let backend = Backend::for_batch_below_floor(&plan, toy_parameters()).unwrap();
+  let backend =
+    Backend::for_batch_below_floor(&plan, toy_parameters()).unwrap();
   assert_eq!(backend.circuit_lanes(0), 2);
   assert_eq!(backend.circuit_lanes(1), 4);
   assert_eq!(batch::circuit_row_weight(&backend.system.circuits[0]), 2);

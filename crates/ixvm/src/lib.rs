@@ -2,7 +2,9 @@
 //! field-specific hint algorithms; these are supplied by the embedding program.
 use aiur::{
   FxHashMap,
-  artifact::{self, Digest, EXECUTION_MAGIC, ExecutionPackage, PACKAGE_MAGIC, Package},
+  artifact::{
+    self, Digest, EXECUTION_MAGIC, ExecutionPackage, PACKAGE_MAGIC, Package,
+  },
   bytecode::{CheckedProgram, Program},
   field::FieldBackend,
   hints::{HintChannels, HintEntry, PreparedHints},
@@ -206,7 +208,13 @@ pub fn prepare_advice_with_shared<'a, B: FieldBackend<Word = u64>>(
   advice: &Advice<B>,
   shared_advice: Option<&PreparedAdviceProgram<B>>,
 ) -> Result<PreparedHints<'a, B>, String> {
-  prepare_advice_with_shared_and_lazy(program, advice, shared_advice, None, None)
+  prepare_advice_with_shared_and_lazy(
+    program,
+    advice,
+    shared_advice,
+    None,
+    None,
+  )
 }
 
 /// Like [`prepare_advice_with_shared`], additionally attaching an optional
@@ -302,41 +310,36 @@ fn register_tag_channel<'a, B: FieldBackend>(
   let ch8 = field.from_u64(LAZY_ASSUMED_CHANNEL);
   let zero = field.zero();
   let one = field.one();
-  channels.insert(
-    "ixvm.io.tag",
-    key_type,
-    Type::Field,
-    move |key, output| {
-      if key.len() != 33 {
-        return Err("invalid ixvm.io.tag key length".into());
-      }
-      if key[0] == ch8 {
-        output[0] = match &needed_assumed {
-          None => {
-            let addr_elems: [B::Element; 32] =
-              std::array::from_fn(|i| key[i + 1]);
-            static_tags.get(&(key[0], addr_elems)).copied().unwrap_or(zero)
-          },
-          Some(needed) => {
-            let addr = decode_address_bytes(field, &key[1..33])?;
-            if addr == LAZY_ASSUMED_SENTINEL || !needed.contains(&addr) {
-              one
-            } else {
-              zero
-            }
-          },
-        };
-        return Ok(());
-      }
-      let addr_elems: [B::Element; 32] = std::array::from_fn(|i| key[i + 1]);
-      let val = static_tags
-        .get(&(key[0], addr_elems))
-        .copied()
-        .ok_or("missing hint data")?;
-      output[0] = val;
-      Ok(())
-    },
-  )
+  channels.insert("ixvm.io.tag", key_type, Type::Field, move |key, output| {
+    if key.len() != 33 {
+      return Err("invalid ixvm.io.tag key length".into());
+    }
+    if key[0] == ch8 {
+      output[0] = match &needed_assumed {
+        None => {
+          let addr_elems: [B::Element; 32] =
+            std::array::from_fn(|i| key[i + 1]);
+          static_tags.get(&(key[0], addr_elems)).copied().unwrap_or(zero)
+        },
+        Some(needed) => {
+          let addr = decode_address_bytes(field, &key[1..33])?;
+          if addr == LAZY_ASSUMED_SENTINEL || !needed.contains(&addr) {
+            one
+          } else {
+            zero
+          }
+        },
+      };
+      return Ok(());
+    }
+    let addr_elems: [B::Element; 32] = std::array::from_fn(|i| key[i + 1]);
+    let val = static_tags
+      .get(&(key[0], addr_elems))
+      .copied()
+      .ok_or("missing hint data")?;
+    output[0] = val;
+    Ok(())
+  })
 }
 
 fn register_observed_info_channel<'a, B: FieldBackend>(
@@ -371,28 +374,23 @@ fn register_observed_info_channel<'a, B: FieldBackend>(
     info_map.insert(map_key, out);
   }
   let ch2 = field.from_u64(2);
-  channels.insert(
-    "ixvm.io.info",
-    key_type,
-    out_type,
-    move |key, output| {
-      if key.len() != 33 {
-        return Err("invalid ixvm.io.info key length".into());
-      }
-      let addr_elems: [B::Element; 32] = std::array::from_fn(|i| key[i + 1]);
-      let val = info_map
-        .get(&(key[0], addr_elems))
-        .copied()
-        .ok_or("missing hint data")?;
-      if key[0] == ch2 {
-        let addr = decode_address_bytes(field, &key[1..33])?;
-        observer.record_ch2(addr);
-      }
-      output[0] = val[0];
-      output[1] = val[1];
-      Ok(())
-    },
-  )
+  channels.insert("ixvm.io.info", key_type, out_type, move |key, output| {
+    if key.len() != 33 {
+      return Err("invalid ixvm.io.info key length".into());
+    }
+    let addr_elems: [B::Element; 32] = std::array::from_fn(|i| key[i + 1]);
+    let val = info_map
+      .get(&(key[0], addr_elems))
+      .copied()
+      .ok_or("missing hint data")?;
+    if key[0] == ch2 {
+      let addr = decode_address_bytes(field, &key[1..33])?;
+      observer.record_ch2(addr);
+    }
+    output[0] = val[0];
+    output[1] = val[1];
+    Ok(())
+  })
 }
 
 fn register_ixcc_word_hints<B: FieldBackend>(
@@ -406,10 +404,14 @@ fn register_ixcc_word_hints<B: FieldBackend>(
     (None, None) => aiur::library::ixcc::register_divmod64(channels, field),
     (override_fn, Some(counter)) => {
       let answer = override_fn.unwrap_or(divmod_u64);
-      aiur::library::ixcc::register_divmod64_with(channels, field, move |x, y| {
-        counter.fetch_add(1, Ordering::Relaxed);
-        answer(x, y)
-      })
+      aiur::library::ixcc::register_divmod64_with(
+        channels,
+        field,
+        move |x, y| {
+          counter.fetch_add(1, Ordering::Relaxed);
+          answer(x, y)
+        },
+      )
     },
     (Some(answer), None) => {
       aiur::library::ixcc::register_divmod64_with(channels, field, answer)

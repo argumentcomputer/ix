@@ -337,7 +337,8 @@ pub struct PreparedHints<'a, B: FieldBackend = PrimeField> {
   pub(crate) program: &'a CheckedProgram<B>,
   pub(crate) bindings: Arc<BoundHints<B::Element, B::Word>>,
   pub(crate) maps: Vec<Arc<crate::maps::PreparedMap<B>>>,
-  pub(crate) dispatch: Arc<crate::execute::dispatch::DispatchProgram<B::Element>>,
+  pub(crate) dispatch:
+    Arc<crate::execute::dispatch::DispatchProgram<B::Element>>,
 }
 
 /// Owned counterpart of [`PreparedHints`] holding an [`Arc<CheckedProgram>`],

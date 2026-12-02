@@ -717,32 +717,6 @@ theorem find_nonDefn {envA env : Ix.Kernel.Env .anon} (h : ThmSimAt envA env)
   · exact hf'
   · exact absurd heq (hnd cv v)
 
-theorem headTypePW_mono {envA env : Ix.Kernel.Env .anon} (h : ThmSimAt envA env)
-    {e : KExpr} {n : Nat} {pw : Ix.Kernel.PropWhen}
-    (hfw : Ix.Kernel.headTypePW envA.find? e n = some pw) :
-    Ix.Kernel.headTypePW env.find? e n = some pw := by
-  cases e with
-  | const I us =>
-    simp only [Ix.Kernel.headTypePW] at hfw ⊢
-    cases hf : envA.find? I with
-    | none => simp [hf] at hfw
-    | some ciA =>
-      rcases h.find_sim hf with hf' | ⟨cv, val, rfl, _, _, _, _, hf'⟩
-      · simpa [hf, hf'] using hfw
-      · simpa [hf, hf', Ix.Kernel.ConstantInfo.isTowerEntry, Ix.Kernel.ConstantInfo.toConstantVal] using hfw
-  | fvar _ _ => exact hfw
-  | bvar _ | sort _ | app _ _ | lam _ _ _ | forallE _ _ _ | letE _ _ _ _ | lit _ | proj _ _ _ => exact hfw
-
-theorem typeSortPW_mono {envA env : Ix.Kernel.Env .anon} (h : ThmSimAt envA env)
-    {T : KExpr} {pw : Ix.Kernel.PropWhen}
-    (hfw : Ix.Kernel.typeSortPW envA.find? T = some pw) :
-    Ix.Kernel.typeSortPW env.find? T = some pw := by
-  cases T with
-  | forallE _ _ _ => exact hfw
-  | sort _ => exact hfw
-  | bvar _ | fvar _ _ | const _ _ | app _ _ | lam _ _ _ | letE _ _ _ _ | lit _ | proj _ _ _ =>
-    exact h.headTypePW_mono hfw
-
 theorem find_projShape {envA env : Ix.Kernel.Env .anon} (h : ThmSimAt envA env)
     {k : KKey} {ciA : Ix.Kernel.ConstantInfo .anon}
     (hf : envA.find? k = some ciA) (hsh : k.isProjFnShape = true) :

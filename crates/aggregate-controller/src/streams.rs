@@ -613,14 +613,15 @@ mod tests {
         .map(|(_, k, _)| k[0])
         .collect()
     };
-    let non_vk_entries = |streams: &Streams<'_>| -> Vec<(u64, Vec<u64>, Vec<u8>)> {
-      streams
-        .entries()
-        .iter()
-        .filter(|(c, _, _)| *c != 1)
-        .map(|(c, k, p)| (*c, k.clone(), p.to_vec()))
-        .collect()
-    };
+    let non_vk_entries =
+      |streams: &Streams<'_>| -> Vec<(u64, Vec<u64>, Vec<u8>)> {
+        streams
+          .entries()
+          .iter()
+          .filter(|(c, _, _)| *c != 1)
+          .map(|(c, k, p)| (*c, k.clone(), p.to_vec()))
+          .collect()
+      };
 
     // Wrap shape 0 (Ixvm): FixedInCircuit omits channel 1 key 0; Dynamic keeps it.
     let ixvm_t =
@@ -648,18 +649,10 @@ mod tests {
       (ChildKind::Aggr, ChildKind::Aggr, vec![1], vec![1]),
     ] {
       let shape = crate::protocol::structural_shape_code(lk, rk);
-      let lc = Child {
-        kind: lk,
-        statement: &left,
-        proof: b"lp",
-        claims: b"lc",
-      };
-      let rc = Child {
-        kind: rk,
-        statement: &right,
-        proof: b"rp",
-        claims: b"rc",
-      };
+      let lc =
+        Child { kind: lk, statement: &left, proof: b"lp", claims: b"lc" };
+      let rc =
+        Child { kind: rk, statement: &right, proof: b"rp", claims: b"rc" };
       let dyn_p = pair_with_mode(
         keys,
         IxvmVkMode::Dynamic,

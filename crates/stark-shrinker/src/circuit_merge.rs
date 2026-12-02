@@ -580,8 +580,7 @@ impl MergedLayout {
       &definitions[air_idx + 1..air_idx + 5],
       table_height,
     )?;
-    let table_def =
-      build_blake3_air_unified_table_circuit(ns_val, table_prep);
+    let table_def = build_blake3_air_unified_table_circuit(ns_val, table_prep);
 
     // Move `Blake3Air` out without cloning its preprocessed matrix, and drop
     // the 5 unmerged table definitions immediately.
@@ -892,11 +891,7 @@ fn remap_expr(
           );
         },
       };
-      Ok(Expr::Var(ColRef {
-        source: *source,
-        offset: *offset,
-        index: new_idx,
-      }))
+      Ok(Expr::Var(ColRef { source: *source, offset: *offset, index: new_idx }))
     },
     Expr::Add(a, b) => Ok(Expr::Add(
       Box::new(remap_expr(a, main_offset, prep_offset)?),

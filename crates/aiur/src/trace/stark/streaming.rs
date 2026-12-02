@@ -746,8 +746,8 @@ impl<B: WitnessField> Backend<'_, '_, B> {
           single_shard_unsplit = false;
         }
       }
-      let fit =
-        usize::try_from((room / width).min(max_cap as u128)).unwrap_or(usize::MAX);
+      let fit = usize::try_from((room / width).min(max_cap as u128))
+        .unwrap_or(usize::MAX);
       if fit == 0 {
         return Err("one circuit row exceeds the cell budget".into());
       }
@@ -869,8 +869,9 @@ impl<B: WitnessField> Backend<'_, '_, B> {
         }
       }
     }
-    let chosen = chosen
-      .ok_or_else(|| first_err.unwrap_or_else(|| "too many trace shards".into()))?;
+    let chosen = chosen.ok_or_else(|| {
+      first_err.unwrap_or_else(|| "too many trace shards".into())
+    })?;
     let mut shards: Vec<ShardLayout> =
       chosen.into_iter().map(|b| b.layout).collect();
     if shards.is_empty() {
@@ -1047,8 +1048,7 @@ impl<B: WitnessField> Backend<'_, '_, B> {
     let gapped: Vec<usize> = (0..self.plan.artifact.functions.len())
       .filter(|&f| {
         let chip = self.plan.members[f];
-        !skip(self.placements[chip].circuit)
-          && self.plan.gap_fills[f].is_some()
+        !skip(self.placements[chip].circuit) && self.plan.gap_fills[f].is_some()
       })
       .collect();
     // Counts are sums, so rows are counted in chunks across threads rather
@@ -1327,7 +1327,9 @@ impl<B: WitnessField> Backend<'_, '_, B> {
     prepared: &PreparedRecord<'_, B>,
     shard: &ShardLayout,
   ) -> Result<PreparedWitness<Val>, String> {
-    self.timed_witness_inner(prepared, shard, 0, None).map(|(witness, _)| witness)
+    self
+      .timed_witness_inner(prepared, shard, 0, None)
+      .map(|(witness, _)| witness)
   }
 
   #[allow(clippy::type_complexity)]
@@ -1367,47 +1369,46 @@ impl<B: WitnessField> Backend<'_, '_, B> {
     let lookup_ns = AtomicU64::new(0);
     let collect_ranges = round == 0 && deferred.is_some();
 
-    let populate_one = |ci: usize,
-                        slice: CircuitSlice,
-                        counts: &[Vec<u64>],
-                        collect: bool| {
-      let mut time = CircuitTime::default();
-      let (trace, ranges) = self.populate_slice(
-        prepared,
-        shard,
-        rows.as_ref(),
-        counts,
-        ci,
-        slice,
-        collect,
-        &mut time,
-      )?;
-      let (trace, lookup) = if self.gpu_lookup_only {
-        let circuit = &self.system.circuits[ci];
-        let widths: Vec<_> =
-          circuit.graph.lookups.iter().map(|l| l.args.len()).collect();
-        let lookup = multi_stark::lookup::LookupValues::shape_only(
-          trace.height(),
-          &widths,
-        );
-        (trace, lookup)
-      } else {
-        let matrix = trace.materialize();
-        let active = if self.lookup_plans[ci].zero_row_empty {
-          slice.rows.min(matrix.height())
+    let populate_one =
+      |ci: usize, slice: CircuitSlice, counts: &[Vec<u64>], collect: bool| {
+        let mut time = CircuitTime::default();
+        let (trace, ranges) = self.populate_slice(
+          prepared,
+          shard,
+          rows.as_ref(),
+          counts,
+          ci,
+          slice,
+          collect,
+          &mut time,
+        )?;
+        let (trace, lookup) = if self.gpu_lookup_only {
+          let circuit = &self.system.circuits[ci];
+          let widths: Vec<_> =
+            circuit.graph.lookups.iter().map(|l| l.args.len()).collect();
+          let lookup = multi_stark::lookup::LookupValues::shape_only(
+            trace.height(),
+            &widths,
+          );
+          (trace, lookup)
         } else {
-          matrix.height()
+          let matrix = trace.materialize();
+          let active = if self.lookup_plans[ci].zero_row_empty {
+            slice.rows.min(matrix.height())
+          } else {
+            matrix.height()
+          };
+          let lookup_start = Instant::now();
+          let lookup = self.auxiliary_lookups_rows(ci, &matrix, active);
+          lookup_ns.fetch_add(
+            u64::try_from(lookup_start.elapsed().as_nanos())
+              .unwrap_or(u64::MAX),
+            Ordering::Relaxed,
+          );
+          (TraceSource::Host(matrix), lookup)
         };
-        let lookup_start = Instant::now();
-        let lookup = self.auxiliary_lookups_rows(ci, &matrix, active);
-        lookup_ns.fetch_add(
-          u64::try_from(lookup_start.elapsed().as_nanos()).unwrap_or(u64::MAX),
-          Ordering::Relaxed,
-        );
-        (TraceSource::Host(matrix), lookup)
+        Ok::<_, String>((ci, trace, lookup, time, ranges))
       };
-      Ok::<_, String>((ci, trace, lookup, time, ranges))
-    };
 
     let (traces, lookups, circuits) = if shard.fixed_counts
       && let Some((host_ranges, final_counts)) = deferred
@@ -1439,8 +1440,7 @@ impl<B: WitnessField> Backend<'_, '_, B> {
         .collect::<Result<Vec<_>, _>>()?;
 
       let mut combined = {
-        let mut guard =
-          host_ranges.lock().unwrap_or_else(|e| e.into_inner());
+        let mut guard = host_ranges.lock().unwrap_or_else(|e| e.into_inner());
         std::mem::take(&mut *guard)
       };
       let mut slots: Vec<Option<(TraceSource<Val>, _, CircuitTime)>> =
@@ -1606,10 +1606,8 @@ impl<B: WitnessField> Backend<'_, '_, B> {
     let filling = Instant::now();
     let mut ranges = RangeCounts::default();
     if ci < self.members.len() {
-      let members = prepared
-        .members
-        .get(ci)
-        .ok_or("prepared record grouping mismatch")?;
+      let members =
+        prepared.members.get(ci).ok_or("prepared record grouping mismatch")?;
       let lanes = self.circuit_lanes[ci];
       let real = &mut values[..slice.rows * width];
       #[cfg(feature = "parallel")]

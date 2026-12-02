@@ -612,7 +612,9 @@ impl DeferredProver {
     thread::Builder::new()
       .name(format!("prover-init-{tag}-{lane}"))
       .spawn(move || Self::build_for(lane, &system, device))
-      .map_err(|e| format!("lane {lane}: failed to spawn {tag} prover init thread: {e}"))
+      .map_err(|e| {
+        format!("lane {lane}: failed to spawn {tag} prover init thread: {e}")
+      })
   }
 
   fn spawn_background(
@@ -657,12 +659,9 @@ impl DeferredProver {
     if !matches!(*guard, ProverInitState::Idle) || self.cell.get().is_some() {
       return;
     }
-    if let Ok(handle) = Self::spawn_thread(
-      self.lane,
-      self.kind,
-      self.system.clone(),
-      self.device,
-    ) {
+    if let Ok(handle) =
+      Self::spawn_thread(self.lane, self.kind, self.system.clone(), self.device)
+    {
       *guard = ProverInitState::Spawning(handle);
     }
   }
@@ -717,7 +716,10 @@ impl Drop for DeferredProver {
   }
 }
 
-fn validate_lane_device(lane: usize, device: Option<i32>) -> Result<(), String> {
+fn validate_lane_device(
+  lane: usize,
+  device: Option<i32>,
+) -> Result<(), String> {
   if device.is_some_and(|d| d < 0) {
     return Err(format!("lane {lane}: negative CUDA device"));
   }
@@ -1547,18 +1549,17 @@ impl Backend for Formal {
           })
           .transpose()?;
         validate_lane_device(lane, device)?;
-        let make_deferred = |kind: ChildKind| -> Result<DeferredProver, String> {
-          let system = self.systems[index(kind)].clone();
-          if kind == self.eager_prover {
-            DeferredProver::spawn_background(lane, kind, system, device)
-          } else {
-            Ok(DeferredProver::lazy(lane, kind, system, device))
-          }
-        };
-        let provers = [
-          make_deferred(ChildKind::Ixvm)?,
-          make_deferred(ChildKind::Aggr)?,
-        ];
+        let make_deferred =
+          |kind: ChildKind| -> Result<DeferredProver, String> {
+            let system = self.systems[index(kind)].clone();
+            if kind == self.eager_prover {
+              DeferredProver::spawn_background(lane, kind, system, device)
+            } else {
+              Ok(DeferredProver::lazy(lane, kind, system, device))
+            }
+          };
+        let provers =
+          [make_deferred(ChildKind::Ixvm)?, make_deferred(ChildKind::Aggr)?];
         let dynamic_provers =
           DynamicProverCache::new(device, self.dynamic.capacity())?;
         let pool = rayon::ThreadPoolBuilder::new()
@@ -1797,7 +1798,8 @@ impl Backend for Formal {
         let total_exec_ms = demand_exec_ms + lean_exec_ms;
         match lean_res {
           Ok(lean_rec) if lean_rec.output.is_empty() => {
-            let mode = if use_lazy { "fast-demand" } else { "fast-demand->eager" };
+            let mode =
+              if use_lazy { "fast-demand" } else { "fast-demand->eager" };
             eprintln!(
               "[lanes] self-contained ch8 ({mode}): demanded {demanded_raw}/{installed_count} installed -> {closed_count} closed (pass1={demand_exec_ms:.1}ms/{demand_exec_name}/{demand_exec_bytes}B, pass2={lean_exec_ms:.1}ms/{lean_exec_name}, total={total_exec_ms:.1}ms)"
             );
@@ -2598,17 +2600,11 @@ pub fn compact_root_parameters_for_profile(
   log_heights: &[u8],
   profile: CompactRootProfile,
 ) -> Result<
-  (
-    multi_stark::types::CommitmentParameters,
-    multi_stark::types::FriParameters,
-  ),
+  (multi_stark::types::CommitmentParameters, multi_stark::types::FriParameters),
   String,
 > {
-  let min_log = log_heights
-    .iter()
-    .copied()
-    .min()
-    .ok_or("empty fixed root log_heights")?;
+  let min_log =
+    log_heights.iter().copied().min().ok_or("empty fixed root log_heights")?;
   if min_log == 0 {
     return Err("fixed root log_heights must be positive".into());
   }
@@ -2636,13 +2632,13 @@ pub fn compact_root_parameters_for_profile(
 pub fn compact_root_parameters(
   log_heights: &[u8],
 ) -> Result<
-  (
-    multi_stark::types::CommitmentParameters,
-    multi_stark::types::FriParameters,
-  ),
+  (multi_stark::types::CommitmentParameters, multi_stark::types::FriParameters),
   String,
 > {
-  compact_root_parameters_for_profile(log_heights, CompactRootProfile::from_env()?)
+  compact_root_parameters_for_profile(
+    log_heights,
+    CompactRootProfile::from_env()?,
+  )
 }
 
 /// Derive the trusted compact 8-ary normalized-root verifying key bytes for
@@ -2721,9 +2717,7 @@ fn validate_allowed_for_aggr(
     );
   }
   let allowed_aggr_index = u64::from_le_bytes(
-    allowed[72..80]
-      .try_into()
-      .expect("allowed slice length checked to be 80"),
+    allowed[72..80].try_into().expect("allowed slice length checked to be 80"),
   );
   if allowed_aggr_index != aggr_index {
     return Err(format!(
@@ -2743,7 +2737,10 @@ fn validate_allowed_for_aggr(
   Ok(())
 }
 
-fn allowed_for_systems(ixvm: &System, aggr: &System) -> Result<Vec<u8>, String> {
+fn allowed_for_systems(
+  ixvm: &System,
+  aggr: &System,
+) -> Result<Vec<u8>, String> {
   if ixvm.parameters() != aggr.parameters() {
     return Err(
       "the IxVM and aggregation systems use different STARK parameters".into(),
@@ -2790,13 +2787,11 @@ fn normalize_workspace(config: &NormalizeConfig) -> Result<usize, String> {
     return Ok(n);
   }
   match std::env::var("AIUR_HOST_WORKSPACE_BYTES") {
-    Ok(value) => value
-      .parse::<usize>()
-      .ok()
-      .filter(|&n| n > 0)
-      .ok_or_else(|| {
+    Ok(value) => {
+      value.parse::<usize>().ok().filter(|&n| n > 0).ok_or_else(|| {
         "AIUR_HOST_WORKSPACE_BYTES must be a positive integer".to_owned()
-      }),
+      })
+    },
     Err(std::env::VarError::NotPresent) => {
       let cells = usize::try_from(planning::configured_cells()?)
         .map_err(|e| e.to_string())?;
@@ -3342,9 +3337,8 @@ mod tests {
       let handles: Vec<_> = (0..4)
         .map(|_| {
           let lazy = Arc::clone(&lazy);
-          scope.spawn(move || {
-            lazy.get().unwrap().verifying_key_bytes().unwrap()
-          })
+          scope
+            .spawn(move || lazy.get().unwrap().verifying_key_bytes().unwrap())
         })
         .collect();
       handles.into_iter().map(|h| h.join().unwrap()).collect()
@@ -3378,8 +3372,13 @@ mod tests {
     let params = ProtocolParameters::default();
     let system = load_system(GROUPING_FIXTURE, params);
     let provers = [
-      DeferredProver::spawn_background(0, ChildKind::Ixvm, system.clone(), None)
-        .unwrap(),
+      DeferredProver::spawn_background(
+        0,
+        ChildKind::Ixvm,
+        system.clone(),
+        None,
+      )
+      .unwrap(),
       DeferredProver::lazy(0, ChildKind::Aggr, system.clone(), None),
     ];
     let lane = Lane {
@@ -3424,17 +3423,26 @@ mod tests {
   fn compact_root_parameters_and_8ary_normalized_proof_roundtrip() {
     assert_eq!(CompactRootProfile::default(), CompactRootProfile::Lb2);
     assert_eq!(CompactRootProfile::parse("").unwrap(), CompactRootProfile::Lb2);
-    assert_eq!(CompactRootProfile::parse("2").unwrap(), CompactRootProfile::Lb2);
+    assert_eq!(
+      CompactRootProfile::parse("2").unwrap(),
+      CompactRootProfile::Lb2
+    );
     assert_eq!(
       CompactRootProfile::parse("lb2").unwrap(),
       CompactRootProfile::Lb2
     );
-    assert_eq!(CompactRootProfile::parse("3").unwrap(), CompactRootProfile::Lb3);
+    assert_eq!(
+      CompactRootProfile::parse("3").unwrap(),
+      CompactRootProfile::Lb3
+    );
     assert_eq!(
       CompactRootProfile::parse("lb3").unwrap(),
       CompactRootProfile::Lb3
     );
-    assert_eq!(CompactRootProfile::parse("4").unwrap(), CompactRootProfile::Lb4);
+    assert_eq!(
+      CompactRootProfile::parse("4").unwrap(),
+      CompactRootProfile::Lb4
+    );
     assert_eq!(
       CompactRootProfile::parse("lb4").unwrap(),
       CompactRootProfile::Lb4
@@ -3443,8 +3451,14 @@ mod tests {
     assert!(CompactRootProfile::parse("5").is_err());
     assert!(CompactRootProfile::parse("bogus").is_err());
 
-    assert!(compact_root_parameters_for_profile(&[], CompactRootProfile::Lb2).is_err());
-    assert!(compact_root_parameters_for_profile(&[0, 5], CompactRootProfile::Lb2).is_err());
+    assert!(
+      compact_root_parameters_for_profile(&[], CompactRootProfile::Lb2)
+        .is_err()
+    );
+    assert!(
+      compact_root_parameters_for_profile(&[0, 5], CompactRootProfile::Lb2)
+        .is_err()
+    );
     for (profile, expected_lb, expected_q) in [
       (CompactRootProfile::Lb2, 2usize, 108usize),
       (CompactRootProfile::Lb3, 3, 70),
@@ -3457,7 +3471,8 @@ mod tests {
         (&[9, 16][..], 8),
         (&[12, 20][..], 8),
       ] {
-        let (cp, fp) = compact_root_parameters_for_profile(logs, profile).unwrap();
+        let (cp, fp) =
+          compact_root_parameters_for_profile(logs, profile).unwrap();
         assert_eq!(cp.log_blowup, expected_lb);
         assert_eq!(cp.cap_height, 0);
         assert_eq!(fp.num_queries, expected_q);
@@ -3491,7 +3506,9 @@ mod tests {
       let derived_vk =
         compact_root_verifying_key_for_profile(&grouping, &logs, profile)
           .unwrap();
-      assert!(aiur::trace::stark::VerifyingKey::from_bytes(&derived_vk).is_err());
+      assert!(
+        aiur::trace::stark::VerifyingKey::from_bytes(&derived_vk).is_err()
+      );
       let parsed_vk = aiur::trace::stark::VerifyingKey::from_bytes_with_shape(
         &derived_vk,
         COMPACT_ROOT_SHAPE_LIMITS,
@@ -3620,10 +3637,14 @@ mod tests {
     validate_allowed_for_aggr(&grouping, aggr_index, &valid).unwrap();
 
     // Wrong length rejected.
-    assert!(validate_allowed_for_aggr(&grouping, aggr_index, &valid[..79]).is_err());
+    assert!(
+      validate_allowed_for_aggr(&grouping, aggr_index, &valid[..79]).is_err()
+    );
     let mut too_long = valid.clone();
     too_long.push(0);
-    assert!(validate_allowed_for_aggr(&grouping, aggr_index, &too_long).is_err());
+    assert!(
+      validate_allowed_for_aggr(&grouping, aggr_index, &too_long).is_err()
+    );
 
     // Tampered aggr VK digest rejected.
     let mut bad_vk = valid.clone();
@@ -3631,7 +3652,9 @@ mod tests {
     assert!(validate_allowed_for_aggr(&grouping, aggr_index, &bad_vk).is_err());
 
     // Wrong aggr entry index rejected.
-    assert!(validate_allowed_for_aggr(&grouping, aggr_index + 1, &valid).is_err());
+    assert!(
+      validate_allowed_for_aggr(&grouping, aggr_index + 1, &valid).is_err()
+    );
   }
 
   #[test]
@@ -3676,7 +3699,10 @@ mod tests {
       id_count: ids,
       lookup_count: lookups,
       tlimb_count: 18 + 7 * sys.circuits.len(),
-      preprocessed_commit: sys.preprocessed_commit.as_ref().map(|c| c.roots()[0]),
+      preprocessed_commit: sys
+        .preprocessed_commit
+        .as_ref()
+        .map(|c| c.roots()[0]),
     };
 
     // Matching kind=0 IxVM VK selects `FixedInCircuit`.

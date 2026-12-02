@@ -82,14 +82,12 @@ impl FixedIxvmKeyInfo {
   /// - `Err(_)` (fail-closed) if any `FixedIxvmKey` marker is present but required
   ///   maps, table shapes, or `DIGEST_0..7` assertions are missing or inconsistent.
   pub fn detect(program: &Program<u64>) -> Result<Option<Self>, String> {
-    let has_marker = program
-      .maps
-      .iter()
-      .any(|m| m.name.starts_with(FIXED_IXVM_PREFIX))
-      || program.tables.iter().any(|t| t.name.starts_with(FIXED_IXVM_PREFIX))
-      || program.functions.iter().any(|f| {
-        f.name.starts_with(FIXED_IXVM_PREFIX) || f.name == VERIFY_CHILD_FIXED
-      });
+    let has_marker =
+      program.maps.iter().any(|m| m.name.starts_with(FIXED_IXVM_PREFIX))
+        || program.tables.iter().any(|t| t.name.starts_with(FIXED_IXVM_PREFIX))
+        || program.functions.iter().any(|f| {
+          f.name.starts_with(FIXED_IXVM_PREFIX) || f.name == VERIFY_CHILD_FIXED
+        });
     if !has_marker {
       return Ok(None);
     }
@@ -167,8 +165,8 @@ impl FixedIxvmKeyInfo {
         },
       }
     }
-    let words =
-      canonical_words.ok_or("fixed ixvm vk: missing assert_vk_digest callers")?;
+    let words = canonical_words
+      .ok_or("fixed ixvm vk: missing assert_vk_digest callers")?;
     let vk_digest = pack_digest_words(words);
 
     Ok(Some(Self {
@@ -191,7 +189,10 @@ impl FixedIxvmKeyInfo {
 
   /// Require that `expected_digest` (a 32-byte BLAKE3 digest of an `IxVM` VK)
   /// equals [`Self::vk_digest`].
-  pub fn verify_digest(&self, expected_digest: &[u8; 32]) -> Result<(), String> {
+  pub fn verify_digest(
+    &self,
+    expected_digest: &[u8; 32],
+  ) -> Result<(), String> {
     if self.vk_digest != *expected_digest {
       return Err(format!(
         "fixed-IxVM-VK aggregation artifact pins IxVM VK digest {}, but expected {}",
@@ -354,7 +355,8 @@ fn decode_u64_limb(row: &[u64], label: &str) -> Result<u64, String> {
 }
 
 fn parse_digest_word_message(msg: &str) -> Option<usize> {
-  let middle = msg.strip_prefix(DIGEST_MSG_PREFIX)?.strip_suffix(DIGEST_MSG_SUFFIX)?;
+  let middle =
+    msg.strip_prefix(DIGEST_MSG_PREFIX)?.strip_suffix(DIGEST_MSG_SUFFIX)?;
   let idx = middle.parse::<usize>().ok()?;
   (idx < 8).then_some(idx)
 }
@@ -420,7 +422,12 @@ fn extract_asserted_digest_words(
           consts.remove(d);
         }
       },
-      Instruction::AssertEq { left, right, message: Some(msg), runtime_check } => {
+      Instruction::AssertEq {
+        left,
+        right,
+        message: Some(msg),
+        runtime_check,
+      } => {
         if let Some(word_idx) = parse_digest_word_message(msg) {
           if !runtime_check {
             return Err(format!(
@@ -476,9 +483,7 @@ fn extract_asserted_digest_words(
   let mut out = [0u32; 8];
   for (i, slot) in words.into_iter().enumerate() {
     out[i] = slot.ok_or_else(|| {
-      format!(
-        "fixed ixvm vk: {func_name} is missing digest word {i} assertion"
-      )
+      format!("fixed ixvm vk: {func_name} is missing digest word {i} assertion")
     })?;
   }
   Ok(out)
@@ -645,7 +650,8 @@ mod tests {
       None => Vec::new(),
     };
 
-    let idx_rows = |n: usize| (0..n).map(|i| vec![i as u64]).collect::<Vec<_>>();
+    let idx_rows =
+      |n: usize| (0..n).map(|i| vec![i as u64]).collect::<Vec<_>>();
     let arr_ty = |n: usize| Type::Tuple { items: vec![Type::Field; n] };
     let idx_ty = Type::Tuple { items: vec![Type::Field] };
     let sys_node_ty = Type::Enum { name: "SystemDeserialize::SysNode".into() };
@@ -767,7 +773,11 @@ mod tests {
       registers: 19,
       code: vec![
         // Call `key_node` (callable index = functions.len() + 0 = 4)
-        Instruction::Call { function: 4, args: vec![0], dest: vec![1, 2, 3, 4] },
+        Instruction::Call {
+          function: 4,
+          args: vec![0],
+          dest: vec![1, 2, 3, 4],
+        },
         // Call `key_circuit` (callable index = functions.len() + 3 = 7)
         Instruction::Call {
           function: 7,
@@ -896,9 +906,8 @@ mod tests {
     hints.execute(ASSERT_VK_DIGEST_CALLERS[0], honest_args.clone()).unwrap();
 
     let mut bad_args = honest_args;
-    bad_args[3] = checked.field().from_u64(
-      checked.field().to_u64(bad_args[3]) ^ 1,
-    );
+    bad_args[3] =
+      checked.field().from_u64(checked.field().to_u64(bad_args[3]) ^ 1);
     let exec_err = hints
       .execute(ASSERT_VK_DIGEST_CALLERS[0], bad_args)
       .unwrap_err()

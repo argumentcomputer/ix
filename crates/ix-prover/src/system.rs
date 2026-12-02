@@ -156,12 +156,11 @@ impl Program {
   /// immediately. Shares the underlying checked program and trace plan.
   pub fn with_advice(&self, advice: aiur::Program) -> Result<Self, String> {
     let checked_adv = advice.clone().check_field::<Val>()?;
-    let prepared_advice = Arc::new(
-      aiur::library::ixcc::PreparedAdviceProgram::prepare(
+    let prepared_advice =
+      Arc::new(aiur::library::ixcc::PreparedAdviceProgram::prepare(
         &self.0.checked,
         checked_adv,
-      )?,
-    );
+      )?);
     let mut probe = aiur::hints::HintChannels::new();
     prepared_advice.register_into(&mut probe, None)?;
     let plan = self.plan()?;
@@ -313,8 +312,7 @@ impl System {
   ) -> Result<Self, String> {
     let t_prepare = Instant::now();
     let plan = program.plan()?;
-    let verifier =
-      Backend::for_batch_verification(plan, parameters.into())?;
+    let verifier = Backend::for_batch_verification(plan, parameters.into())?;
     let key = verifier.verifying_key_bytes()?;
     SYSTEMS.fetch_add(1, Ordering::Relaxed);
     let entry = program.first_entry().unwrap_or("<unknown>");

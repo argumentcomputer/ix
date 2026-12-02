@@ -349,10 +349,8 @@ fn channel8_probe_program() -> Program {
   let addr32 = Type::Tuple { items: vec![Type::Field; 32] };
   let addr_key = Type::Tuple { items: vec![Type::Field, addr32] };
 
-  let mut code = vec![Instruction::Literal {
-    dest: 3,
-    value: ixvm::LAZY_ASSUMED_CHANNEL,
-  }];
+  let mut code =
+    vec![Instruction::Literal { dest: 3, value: ixvm::LAZY_ASSUMED_CHANNEL }];
   for r in 4..36 {
     code.push(Instruction::Literal { dest: r, value: 0 });
   }
@@ -486,8 +484,8 @@ fn channel8_lazy_assumed_hints_and_info_key_observer() {
     Stream { channel: 3, key: to_key(addr_a), values: vec![99] },
     Stream { channel: 4, key: to_key(addr_b), values: vec![0xEE] },
   ]);
-  let advice = aiur::library::advice::Advice::from_streams(field, &streams)
-    .unwrap();
+  let advice =
+    aiur::library::advice::Advice::from_streams(field, &streams).unwrap();
 
   // 1. Unhinted default (`needed_assumed: None`): sentinel & all ch8 queries
   //    return 0 (disabled / eager fallback), while InfoKeyObserver records
@@ -495,9 +493,8 @@ fn channel8_lazy_assumed_hints_and_info_key_observer() {
   let info_obs = Arc::new(ixvm::InfoKeyObserver::new());
   let unhinted_args = field.decode(&[0, 0, 0]).unwrap();
   let unhinted = ixvm::prepare_streams(&prog, &streams).unwrap();
-  let rec = unhinted
-    .execute("IxVM::verify_claim", unhinted_args.clone())
-    .unwrap();
+  let rec =
+    unhinted.execute("IxVM::verify_claim", unhinted_args.clone()).unwrap();
   assert!(rec.output.is_empty());
 
   let observed_hints = ixvm::prepare_advice_with_shared_and_lazy(
@@ -508,9 +505,8 @@ fn channel8_lazy_assumed_hints_and_info_key_observer() {
     Some(Arc::clone(&info_obs)),
   )
   .unwrap();
-  let rec = observed_hints
-    .execute("IxVM::verify_claim", unhinted_args)
-    .unwrap();
+  let rec =
+    observed_hints.execute("IxVM::verify_claim", unhinted_args).unwrap();
   assert!(rec.output.is_empty());
   assert_eq!(info_obs.len(), 1);
   let captured = info_obs.snapshot_ch2();
@@ -540,9 +536,8 @@ fn channel8_lazy_assumed_hints_and_info_key_observer() {
     None,
   )
   .unwrap();
-  let rec = shared_hinted
-    .execute("IxVM::verify_claim", hinted_args.clone())
-    .unwrap();
+  let rec =
+    shared_hinted.execute("IxVM::verify_claim", hinted_args.clone()).unwrap();
   assert!(rec.output.is_empty());
 
   // 3. Negative control (0 TCB): omitting `addr_a` from the allowlist tells
@@ -560,8 +555,5 @@ fn channel8_lazy_assumed_hints_and_info_key_observer() {
     .execute("IxVM::verify_claim", hinted_args)
     .unwrap_err()
     .to_string();
-  assert!(
-    err.contains("ch8 needed addr mismatch"),
-    "unexpected error: {err}"
-  );
+  assert!(err.contains("ch8 needed addr mismatch"), "unexpected error: {err}");
 }

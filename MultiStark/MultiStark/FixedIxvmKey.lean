@@ -4,7 +4,6 @@ import MultiStark.FunctionGroups
 import MultiStark.Modules.FixedIxvmKey
 import Aiur.Artifact
 import Aiur.Trace.Export
-import Blake3.Rust
 import Blake3.Pure
 
 /-! # Export-Time Fixed `IxVM` Verifying-Key Table Builder (`MultiStark.FixedIxvmKey`)
@@ -607,9 +606,9 @@ def aggregateSourceWithIxvmKeyFromDigest (vkBytes digestBytes : ByteArray) :
 def aggregateSourceWithIxvmKeyPure (vkBytes : ByteArray) : Except String (Modules.Program Nat) :=
   aggregateSourceWithIxvmKeyFromDigest vkBytes (Blake3.Pure.hash vkBytes).val
 
-/-- Export-time variant computing the BLAKE3 digest via `Blake3.Rust.hash`. -/
+/-- Export-time variant computing the BLAKE3 digest via `Blake3.Pure.hash`. -/
 def aggregateSourceWithIxvmKey (vkBytes : ByteArray) : Except String (Modules.Program Nat) :=
-  aggregateSourceWithIxvmKeyFromDigest vkBytes (Blake3.Rust.hash vkBytes).val
+  aggregateSourceWithIxvmKeyFromDigest vkBytes (Blake3.Pure.hash vkBytes).val
 
 /-- Goldilocks-instantiated aggregator program specialized to `(vkBytes, digestBytes)`. -/
 def aggregateProgramWithIxvmKeyFromDigest (vkBytes digestBytes : ByteArray) :
@@ -632,7 +631,7 @@ def fixedTemplateDigest : String :=
 
 /-- Lowercase hex BLAKE3 digest of raw bytes. -/
 private def bytesHexDigest (bytes : ByteArray) : String :=
-  String.join ((Blake3.Rust.hash bytes).val.toList.map fun b =>
+  String.join ((Blake3.Pure.hash bytes).val.toList.map fun b =>
     let digits := Nat.toDigits 16 b.toNat
     String.ofList (if digits.length < 2 then '0' :: digits else digits))
 

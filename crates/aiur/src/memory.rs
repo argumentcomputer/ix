@@ -237,11 +237,8 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
         .map(|b| b.words.capacity_bytes() + b.cells.capacity_bytes())
         .sum::<usize>()
       + self.buckets.capacity() * size_of::<Bucket<F>>();
-    let index = self
-      .buckets
-      .iter()
-      .map(|b| b.index.allocated_bytes())
-      .sum::<usize>();
+    let index =
+      self.buckets.iter().map(|b| b.index.allocated_bytes()).sum::<usize>();
     (payload, vectors, index)
   }
 
@@ -366,7 +363,11 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
 
   /// Directly fetch the payload words at `address` in resolved `bucket`.
   #[inline(always)]
-  pub(crate) fn bucket_words(&self, bucket: usize, address: usize) -> Option<&[F]> {
+  pub(crate) fn bucket_words(
+    &self,
+    bucket: usize,
+    address: usize,
+  ) -> Option<&[F]> {
     let b = &self.buckets[bucket];
     (address < b.words.len()).then(|| b.words.row(address))
   }
@@ -537,15 +538,14 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
     let index = self.slots.len();
     let entry = self
       .budget
-      .row(
-        index,
-        size_of_val(words) + size_of::<Slot>() + 2 * size_of::<u32>(),
-      )
+      .row(index, size_of_val(words) + size_of::<Slot>() + 2 * size_of::<u32>())
       .map_err(|e| InternBumpError::Storage(e.into()))?;
     let bucket = &mut self.buckets[bucket_id];
     let address = bucket.cells.len();
     if W::from(address as u64) >= modulus {
-      return Err(InternBumpError::Storage("ROM exceeds field capacity".into()));
+      return Err(InternBumpError::Storage(
+        "ROM exceeds field capacity".into(),
+      ));
     }
     bucket
       .words
@@ -607,7 +607,9 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
       .row(address, size_of_val(words))
       .map_err(|e| InternBumpError::Storage(e.into()))?;
     if W::from(address as u64) >= modulus {
-      return Err(InternBumpError::Storage("ROM exceeds field capacity".into()));
+      return Err(InternBumpError::Storage(
+        "ROM exceeds field capacity".into(),
+      ));
     }
     bucket
       .words

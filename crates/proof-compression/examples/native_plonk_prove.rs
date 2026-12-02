@@ -942,7 +942,13 @@ fn run_bls12_381_terminal_measurement(
 
   // Filecoin challenge_19 Cheon q-SDH effective security bits: 0.5 * (log2(r) - log2(D)).
   let fr_bits = 254.857_022_141_668_9_f64;
-  let cheon_bits = 0.5 * (fr_bits - (FILECOIN_CHEON_MAX_DIVISOR as f64).log2());
+  let cheon_div =
+    f64::from(u32::try_from(FILECOIN_CHEON_MAX_DIVISOR).expect("u32"));
+  let cheon_bits = 0.5 * (fr_bits - cheon_div.log2());
+  let max_deg =
+    f64::from(u32::try_from(FILECOIN_PUBLIC_MAX_DEGREE).expect("u32"));
+  let dom_f64 = f64::from(u32::try_from(domain).expect("u32"));
+  let headroom = max_deg / dom_f64;
 
   if let Some(dir) = out_dir {
     fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -993,7 +999,7 @@ fn run_bls12_381_terminal_measurement(
       "srs_provenance": "Srs::unsafe_dev_setup (local DEV SRS; known trapdoor; NOT Filecoin challenge_19 ceremony)",
       "filecoin_public_max_degree": FILECOIN_PUBLIC_MAX_DEGREE,
       "filecoin_max_trace_len": FILECOIN_MAX_TRACE_LEN,
-      "filecoin_headroom_factor": (FILECOIN_PUBLIC_MAX_DEGREE as f64) / (domain as f64),
+      "filecoin_headroom_factor": headroom,
       "filecoin_cheon_max_divisor": FILECOIN_CHEON_MAX_DIVISOR,
       "filecoin_cheon_security_bits": (cheon_bits * 100.0).round() / 100.0,
       "wires": scs.wires,
@@ -1035,7 +1041,7 @@ fn run_bls12_381_terminal_measurement(
     min_rows,
     domain.ilog2(),
     domain,
-    (FILECOIN_PUBLIC_MAX_DEGREE as f64) / (domain as f64),
+    headroom,
     cheon_bits,
     scs_ms,
     witness_ms,

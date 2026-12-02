@@ -1940,13 +1940,9 @@ fn g1_affine_add(
   // 2. λ * (x2 - x1) - (y2 - y1) == 0 (mod q)
   let e_sl: [Wire; 9] = core::array::from_fn(|k| cs.mul(el.evals[k], edx[k]));
   let mut cols_sl = toom5_interp_7(cs, &e_sl);
-  for ((dst, &y2i), &y1i) in
-    cols_sl.iter_mut().zip(&y2.limbs).zip(&y1.limbs)
-  {
-    *dst = cs.lin_comb(
-      &[(*dst, Fr::ONE), (y2i, -Fr::ONE), (y1i, Fr::ONE)],
-      Fr::ZERO,
-    );
+  for ((dst, &y2i), &y1i) in cols_sl.iter_mut().zip(&y2.limbs).zip(&y1.limbs) {
+    *dst = cs
+      .lin_comb(&[(*dst, Fr::ONE), (y2i, -Fr::ONE), (y1i, Fr::ONE)], Fr::ZERO);
   }
   let ldx_r = cs.mul(lam.mod_r, dx_r);
   let sl_r = cs.lin_comb(
@@ -1969,13 +1965,9 @@ fn g1_affine_add(
   let e_l2: [Wire; 9] =
     core::array::from_fn(|k| cs.mul(el.evals[k], el.evals[k]));
   let mut cols_x3 = toom5_interp_7(cs, &e_l2);
-  for ((dst, &x1i), &x2i) in
-    cols_x3.iter_mut().zip(&x1.limbs).zip(&x2.limbs)
-  {
-    *dst = cs.lin_comb(
-      &[(*dst, Fr::ONE), (x1i, -Fr::ONE), (x2i, -Fr::ONE)],
-      Fr::ZERO,
-    );
+  for ((dst, &x1i), &x2i) in cols_x3.iter_mut().zip(&x1.limbs).zip(&x2.limbs) {
+    *dst = cs
+      .lin_comb(&[(*dst, Fr::ONE), (x1i, -Fr::ONE), (x2i, -Fr::ONE)], Fr::ZERO);
   }
   let l2_r = cs.mul(lam.mod_r, lam.mod_r);
   let x3_r = cs.lin_comb(

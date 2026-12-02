@@ -1039,8 +1039,7 @@ fn blake3_air_packed_candidate(
       cap = cap.saturating_mul(2).min(max_h);
     }
   }
-  let packed_est =
-    circuit.multi_stark_layout_with_max_height(comp_cap).ok()?;
+  let packed_est = circuit.multi_stark_layout_with_max_height(comp_cap).ok()?;
   let n_comp = packed_est.main_heights.len();
   let comp_max_h = packed_est.main_heights.iter().copied().max().unwrap_or(0);
   let packed_h = comp_max_h.max(base_h);
@@ -1127,11 +1126,8 @@ fn plan_blake3_air_hop(
       .map_err(|e| format!("hop {hop} table merge failed: {e}"))?;
     let schema = ClaimSchema::from_lowered(&compiled, public_count)?;
     let raw_defs = compiled.circuit_inputs();
-    let align_arity = if options.align_heights_to_fri_arity {
-      params.max_log_arity
-    } else {
-      1
-    };
+    let align_arity =
+      if options.align_heights_to_fri_arity { params.max_log_arity } else { 1 };
     let (mut definitions, merged) = MergedLayout::try_merge(
       &compiled,
       raw_defs,
@@ -1550,8 +1546,10 @@ fn prove_intermediate_hop(
   device: Option<i32>,
   cache: Option<&ProverKeyCache>,
   caller_key: Option<&[u8]>,
-) -> Result<(Circuit<Val>, Assignment<Val>, [u8; 32], Option<Vec<[u8; 32]>>), String>
-{
+) -> Result<
+  (Circuit<Val>, Assignment<Val>, [u8; 32], Option<Vec<[u8; 32]>>),
+  String,
+> {
   hop_params.check_for_mode(ShrinkMode::Stark128, device)?;
   let claims = schema.materialize(expected_publics)?;
   let config = GoldilocksBlake3V6Config::with_device(
@@ -1615,9 +1613,8 @@ fn prove_intermediate_hop(
       "hop {hop} proof profile mismatch (active/log_degrees)"
     ));
   }
-  let (next_circuit, inputs) =
-    build_plan_circuit(&plan, stmt_schema, options)
-      .map_err(|e| format!("hop {} {e}", hop + 1))?;
+  let (next_circuit, inputs) = build_plan_circuit(&plan, stmt_schema, options)
+    .map_err(|e| format!("hop {} {e}", hop + 1))?;
   let expanded = plan
     .expand_witness(ProofEnvelope::Ordinary { proof: &proof, claims: &claims })
     .map_err(|e| format!("hop {} witness expansion failed: {e}", hop + 1))?;
@@ -2824,7 +2821,9 @@ impl PlonkishCircuitVerifier {
       || h.blake3_air != self.blake3_air
       || h.hops != self.hops
     {
-      return Err("envelope encoding/backend/hops mismatch with verifier".into());
+      return Err(
+        "envelope encoding/backend/hops mismatch with verifier".into(),
+      );
     }
     if h.shrinker_vk_digest != self.vk_digest {
       return Err("shrinker VK digest mismatch".into());
@@ -5519,22 +5518,23 @@ mod tests {
     let _ = std::fs::remove_dir_all(&cache_root);
     std::fs::create_dir_all(&cache_root).unwrap();
 
-    let snapshot_cache = |dir: &Path| -> Vec<(String, u64, std::time::SystemTime)> {
-      let mut entries: Vec<_> = std::fs::read_dir(dir)
-        .unwrap()
-        .map(|entry| {
-          let entry = entry.unwrap();
-          let meta = entry.metadata().unwrap();
-          (
-            entry.file_name().to_string_lossy().into_owned(),
-            meta.len(),
-            meta.modified().unwrap(),
-          )
-        })
-        .collect();
-      entries.sort_by(|a, b| a.0.cmp(&b.0));
-      entries
-    };
+    let snapshot_cache =
+      |dir: &Path| -> Vec<(String, u64, std::time::SystemTime)> {
+        let mut entries: Vec<_> = std::fs::read_dir(dir)
+          .unwrap()
+          .map(|entry| {
+            let entry = entry.unwrap();
+            let meta = entry.metadata().unwrap();
+            (
+              entry.file_name().to_string_lossy().into_owned(),
+              meta.len(),
+              meta.modified().unwrap(),
+            )
+          })
+          .collect();
+        entries.sort_by(|a, b| a.0.cmp(&b.0));
+        entries
+      };
 
     for mode in [ShrinkMode::Stark128, ShrinkMode::Stark128Zk] {
       let mode_cache = cache_root.join(mode.protocol_name());
@@ -5745,16 +5745,17 @@ mod tests {
       assert_eq!(out_warm.trace_dimensions, out_cold.trace_dimensions);
       assert_eq!(snapshot_cache(&mode_cache), cold_files);
 
-      let ver_warm = PlonkishCircuitVerifier::derive_fixed_root_with_cache_mode(
-        &inner_vk,
-        &fixed,
-        mode,
-        outer_params,
-        air_opts,
-        Some(&mode_cache),
-        Some(CacheMode::CompactNoLde),
-      )
-      .unwrap();
+      let ver_warm =
+        PlonkishCircuitVerifier::derive_fixed_root_with_cache_mode(
+          &inner_vk,
+          &fixed,
+          mode,
+          outer_params,
+          air_opts,
+          Some(&mode_cache),
+          Some(CacheMode::CompactNoLde),
+        )
+        .unwrap();
       assert_eq!(*ver_warm.vk_digest(), out_cold.vk_digest);
       assert_eq!(snapshot_cache(&mode_cache), cold_files);
 

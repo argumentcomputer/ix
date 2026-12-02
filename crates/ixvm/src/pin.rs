@@ -2,7 +2,9 @@
 //! `"ixcc-aiur-pin/1"`) against raw `.ixa` artifact bytes before decoding for
 //! execution or proving.
 use aiur::{
-  artifact::{Digest, EXECUTION_MAGIC, ExecutionPackage, PACKAGE_MAGIC, Package},
+  artifact::{
+    Digest, EXECUTION_MAGIC, ExecutionPackage, PACKAGE_MAGIC, Package,
+  },
   bytecode::Program,
 };
 use serde::Serialize;
@@ -97,9 +99,8 @@ pub fn check_pin_bytes(
     let actual_len = u64::try_from(file.len())
       .map_err(|e| format!("artifact length overflow: {e}"))?;
     if actual_len != expected_len {
-      mismatches.push(format!(
-        "package_bytes: file {actual_len}, pin {expected_len}"
-      ));
+      mismatches
+        .push(format!("package_bytes: file {actual_len}, pin {expected_len}"));
     }
   }
   let entry = match pin.get("entry") {
@@ -199,7 +200,11 @@ mod tests {
     }
   }
 
-  fn make_pin(pkg_bytes: &[u8], prog: &Program, entry: &str) -> serde_json::Value {
+  fn make_pin(
+    pkg_bytes: &[u8],
+    prog: &Program,
+    entry: &str,
+  ) -> serde_json::Value {
     let prog_bytes = program_only(prog);
     json!({
       "format": FORMAT,

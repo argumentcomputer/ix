@@ -162,9 +162,7 @@ fn check_rejected_run(
             .and_then(|run| backend.verify_batch(entry, args, &[], &run.proof));
           match res {
             Err(err) => Ok(("stark_verify".to_owned(), err, invoked)),
-            Ok(()) => {
-              Err(format!("CONTROL FAILED: accepted {label}").into())
-            },
+            Ok(()) => Err(format!("CONTROL FAILED: accepted {label}").into()),
           }
         },
       }
@@ -242,21 +240,20 @@ pub(crate) fn run_prove_controls(
     else {
       continue;
     };
-    let (arena_offset, stream_idx, byte_idx) = match read_observer
-      .locate_stream_byte(streams, channel)
-    {
-      Some(hit) => hit,
-      None if channel == 0 => (0, first_nonempty, 0),
-      None => {
-        tampered_streams.push(json!({
-          "channel": channel,
-          "label": label,
-          "rejected": false,
-          "stage": "skipped_unqueried",
-        }));
-        continue;
-      },
-    };
+    let (arena_offset, stream_idx, byte_idx) =
+      match read_observer.locate_stream_byte(streams, channel) {
+        Some(hit) => hit,
+        None if channel == 0 => (0, first_nonempty, 0),
+        None => {
+          tampered_streams.push(json!({
+            "channel": channel,
+            "label": label,
+            "rejected": false,
+            "stage": "skipped_unqueried",
+          }));
+          continue;
+        },
+      };
     let mut bad = streams.clone();
     bad.0[stream_idx].values[byte_idx] ^= 1;
     let (stage, error, _) = check_rejected_run(
@@ -496,8 +493,12 @@ fn run_vk_audit(
     );
     if !overflowing.is_empty() {
       println!("\n### Overflowing Circuits ({})\n", overflowing.len());
-      println!("| Index | Circuit | Main W | Nodes | Zeros | Lookup Prefix | Lookups | Max Deg | Violations |");
-      println!("| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |");
+      println!(
+        "| Index | Circuit | Main W | Nodes | Zeros | Lookup Prefix | Lookups | Max Deg | Violations |"
+      );
+      println!(
+        "| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |"
+      );
       for s in &overflowing {
         println!(
           "| {} | `{}` | {} | {} | {} | {} | {} | {} | {} |",
@@ -515,8 +516,12 @@ fn run_vk_audit(
     }
     let show = stats.len().min(top);
     println!("\n### Top {show} Circuits by Largest `u16` Wire Field\n");
-    println!("| # | Index | Circuit | Main W | Nodes | Zeros | Lookup Prefix | Lookups | Max Deg | Status |");
-    println!("| ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |");
+    println!(
+      "| # | Index | Circuit | Main W | Nodes | Zeros | Lookup Prefix | Lookups | Max Deg | Status |"
+    );
+    println!(
+      "| ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |"
+    );
     for (rank, s) in stats.iter().take(show).enumerate() {
       let status = if s.violations().is_empty() { "OK" } else { "OVERFLOW" };
       println!(
@@ -567,8 +572,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     return Ok(());
   }
   if cli.get(1).is_some_and(|s| s == "extract-case") {
-    let cases_path =
-      cli.get(2).ok_or("usage: ixvm-proof extract-case CASES.ixt [LABEL OUT.ixi]")?;
+    let cases_path = cli
+      .get(2)
+      .ok_or("usage: ixvm-proof extract-case CASES.ixt [LABEL OUT.ixi]")?;
     let cases = load_cases(cases_path.as_ref())?;
     if cli.len() == 3 {
       for c in &cases {
@@ -576,10 +582,12 @@ fn main() -> Result<(), Box<dyn Error>> {
       }
       return Ok(());
     }
-    let label =
-      cli.get(3).ok_or("usage: ixvm-proof extract-case CASES.ixt LABEL OUT.ixi")?;
-    let out =
-      cli.get(4).ok_or("usage: ixvm-proof extract-case CASES.ixt LABEL OUT.ixi")?;
+    let label = cli
+      .get(3)
+      .ok_or("usage: ixvm-proof extract-case CASES.ixt LABEL OUT.ixi")?;
+    let out = cli
+      .get(4)
+      .ok_or("usage: ixvm-proof extract-case CASES.ixt LABEL OUT.ixi")?;
     let found = cases
       .iter()
       .find(|c| c.label == *label)
@@ -750,22 +758,22 @@ fn main() -> Result<(), Box<dyn Error>> {
         };
         let functions = if collect_function_stats {
           result.as_ref().ok().map(|record| {
-          let mut rows: std::collections::BTreeMap<usize, (u64, u64)> =
-            std::collections::BTreeMap::new();
-          for (key, output) in record.queries.iter() {
-            let entry = rows.entry(key.function).or_default();
-            entry.0 += 1;
-            entry.1 += output.multiplicity.saturating_sub(1);
-          }
-          let list: Vec<_> = rows
-            .into_iter()
-            .map(|(f, (r, h))| {
-              json!({"name": program.callable_name(f).unwrap_or("?"),
+            let mut rows: std::collections::BTreeMap<usize, (u64, u64)> =
+              std::collections::BTreeMap::new();
+            for (key, output) in record.queries.iter() {
+              let entry = rows.entry(key.function).or_default();
+              entry.0 += 1;
+              entry.1 += output.multiplicity.saturating_sub(1);
+            }
+            let list: Vec<_> = rows
+              .into_iter()
+              .map(|(f, (r, h))| {
+                json!({"name": program.callable_name(f).unwrap_or("?"),
                 "rows": r, "cache_hits": h})
-            })
-            .collect();
-          Value::Array(list)
-        })
+              })
+              .collect();
+            Value::Array(list)
+          })
         } else {
           None
         };

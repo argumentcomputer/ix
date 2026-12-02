@@ -634,8 +634,7 @@ fn fold_fri_group(
       let twiddle = if rem == 1 {
         half_val
       } else {
-        omega_inv
-          .exp_u64(u64::try_from(reverse_bits_len(j, rem - 1)).unwrap())
+        omega_inv.exp_u64(u64::try_from(reverse_bits_len(j, rem - 1)).unwrap())
           * half_val
       };
       let neg_twiddle = -twiddle;
@@ -883,7 +882,8 @@ pub(super) fn constrain_pcs(
         &query.fri_paths[round],
         &BTreeMap::new(),
       );
-      folded = fold_fri_group(b, evals, cur_log_height, parent_bits, beta_steps);
+      folded =
+        fold_fri_group(b, evals, cur_log_height, parent_bits, beta_steps);
       cur_log_height -= log_arity;
       bit_offset += log_arity;
       if let Some(reduced) = reductions.get(&cur_log_height) {

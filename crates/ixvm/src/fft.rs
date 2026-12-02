@@ -612,10 +612,7 @@ pub fn function_plan_gpu_eligible(
   plan: &FunctionPlan<u64>,
   map_names: &HashSet<&str>,
 ) -> bool {
-  plan
-    .steps
-    .iter()
-    .all(|step| action_gpu_eligible(&step.action, map_names))
+  plan.steps.iter().all(|step| action_gpu_eligible(&step.action, map_names))
 }
 
 /// Map each chip name in `trace` to whether every function targeting that chip
@@ -677,7 +674,9 @@ fn poly_degree(p: &Polynomial<u64>) -> usize {
     Polynomial::Add(xs) | Polynomial::Sub(xs) => {
       poly_degree(&xs[0]).max(poly_degree(&xs[1]))
     },
-    Polynomial::Mul(xs) => poly_degree(&xs[0]).saturating_add(poly_degree(&xs[1])),
+    Polynomial::Mul(xs) => {
+      poly_degree(&xs[0]).saturating_add(poly_degree(&xs[1]))
+    },
   }
 }
 
@@ -700,13 +699,19 @@ fn poly_hash(p: &Polynomial<u64>) -> u64 {
       u64::try_from(*v).unwrap_or(u64::MAX).wrapping_mul(MIX) ^ 2
     },
     Polynomial::Add(xs) => {
-      poly_hash(&xs[0]).rotate_left(13) ^ poly_hash(&xs[1]).wrapping_mul(MIX) ^ 3
+      poly_hash(&xs[0]).rotate_left(13)
+        ^ poly_hash(&xs[1]).wrapping_mul(MIX)
+        ^ 3
     },
     Polynomial::Sub(xs) => {
-      poly_hash(&xs[0]).rotate_left(17) ^ poly_hash(&xs[1]).wrapping_mul(MIX) ^ 4
+      poly_hash(&xs[0]).rotate_left(17)
+        ^ poly_hash(&xs[1]).wrapping_mul(MIX)
+        ^ 4
     },
     Polynomial::Mul(xs) => {
-      poly_hash(&xs[0]).rotate_left(23) ^ poly_hash(&xs[1]).wrapping_mul(MIX) ^ 5
+      poly_hash(&xs[0]).rotate_left(23)
+        ^ poly_hash(&xs[1]).wrapping_mul(MIX)
+        ^ 5
     },
   }
 }
@@ -749,7 +754,10 @@ fn simp_mul(a: Polynomial<u64>, b: Polynomial<u64>) -> Polynomial<u64> {
   }
 }
 
-fn erase_priv(p: &Polynomial<u64>, priv_cols: &HashSet<usize>) -> Polynomial<u64> {
+fn erase_priv(
+  p: &Polynomial<u64>,
+  priv_cols: &HashSet<usize>,
+) -> Polynomial<u64> {
   match p {
     Polynomial::Const(c) => Polynomial::Const(*c % GOLDILOCKS_P),
     Polynomial::Var(v) => {
@@ -806,8 +814,10 @@ fn select_argument_aux(
       }
     },
     Polynomial::Add(xs) => {
-      let (ea, sa, ba) = select_argument_aux(selector, priv_cols, extra, &xs[0]);
-      let (eb, sb, bb) = select_argument_aux(selector, priv_cols, extra, &xs[1]);
+      let (ea, sa, ba) =
+        select_argument_aux(selector, priv_cols, extra, &xs[0]);
+      let (eb, sb, bb) =
+        select_argument_aux(selector, priv_cols, extra, &xs[1]);
       let e = simp_add(ea, eb);
       let s = simp_add(sa, sb);
       if e == Polynomial::Const(0) {
@@ -828,8 +838,10 @@ fn select_argument_aux(
       }
     },
     Polynomial::Sub(xs) => {
-      let (ea, sa, ba) = select_argument_aux(selector, priv_cols, extra, &xs[0]);
-      let (eb, sb, bb) = select_argument_aux(selector, priv_cols, extra, &xs[1]);
+      let (ea, sa, ba) =
+        select_argument_aux(selector, priv_cols, extra, &xs[0]);
+      let (eb, sb, bb) =
+        select_argument_aux(selector, priv_cols, extra, &xs[1]);
       let e = simp_sub(ea, eb);
       let s = simp_sub(sa, sb);
       if e == Polynomial::Const(0) {
@@ -850,8 +862,10 @@ fn select_argument_aux(
       }
     },
     Polynomial::Mul(xs) => {
-      let (ea, sa, ba) = select_argument_aux(selector, priv_cols, extra, &xs[0]);
-      let (eb, sb, bb) = select_argument_aux(selector, priv_cols, extra, &xs[1]);
+      let (ea, sa, ba) =
+        select_argument_aux(selector, priv_cols, extra, &xs[0]);
+      let (eb, sb, bb) =
+        select_argument_aux(selector, priv_cols, extra, &xs[1]);
       let e = simp_mul(ea, eb);
       let s = simp_mul(sa.clone(), sb.clone());
       if e == Polynomial::Const(0) {
@@ -895,10 +909,18 @@ fn supports_avoiding(
 ) -> Vec<Vec<usize>> {
   match p {
     Polynomial::Const(c) => {
-      if *c % GOLDILOCKS_P == 0 { Vec::new() } else { vec![Vec::new()] }
+      if *c % GOLDILOCKS_P == 0 {
+        Vec::new()
+      } else {
+        vec![Vec::new()]
+      }
     },
     Polynomial::Var(v) => {
-      if skip.contains(v) { Vec::new() } else { vec![vec![*v]] }
+      if skip.contains(v) {
+        Vec::new()
+      } else {
+        vec![vec![*v]]
+      }
     },
     Polynomial::Add(xs) | Polynomial::Sub(xs) => {
       let mut out = supports_avoiding(skip, &xs[0]);
@@ -973,11 +995,8 @@ fn compute_cap_metrics(
   let mut priv_cols: HashSet<usize> = HashSet::new();
   priv_cols.insert(selector);
 
-  let mut required: Vec<&Polynomial<u64>> = chip
-    .constraints
-    .iter()
-    .filter(|c| poly_degree(c) > threshold)
-    .collect();
+  let mut required: Vec<&Polynomial<u64>> =
+    chip.constraints.iter().filter(|c| poly_degree(c) > threshold).collect();
   required.extend(required_enables.iter().copied());
 
   let mut terms: Vec<Vec<usize>> = Vec::new();
@@ -1173,8 +1192,13 @@ pub fn chip_grouping_metrics_with_gpu(
     required_enables.push(&m.enable);
   }
 
-  let base =
-    compute_cap_metrics(chip, &provided, &all_args, &required_enables, base_cap);
+  let base = compute_cap_metrics(
+    chip,
+    &provided,
+    &all_args,
+    &required_enables,
+    base_cap,
+  );
   let cap5 = if max_raw_deg == 3 {
     compute_cap_metrics(chip, &provided, &all_args, &required_enables, 5)
   } else {
@@ -1291,10 +1315,7 @@ mod tests {
     assert_eq!(hot.s1_fft_ops, 20 * 5 * 128 * 7);
     assert_eq!(hot.s2_fft_ops, 12 * 5 * 128 * 7);
     assert_eq!(hot.q_fft_ops, 3 * (256 * 8) + 6 * 5 * 128 * 7);
-    assert_eq!(
-      hot.full_domain_fft_ops,
-      (20 + 12 + 6) * (128 * 7 + 512 * 9)
-    );
+    assert_eq!(hot.full_domain_fft_ops, (20 + 12 + 6) * (128 * 7 + 512 * 9));
     assert_eq!(hot.lde_cells, 512 * (20 + 12 + 6));
     assert_eq!(hot.stage1_words, 128 * 20);
     assert_eq!(hot.stage2_words, 128 * 12);

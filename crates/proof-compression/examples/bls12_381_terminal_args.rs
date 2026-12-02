@@ -207,7 +207,8 @@ fn main() {
   payload.extend_from_slice(&policy);
   payload.extend_from_slice(&root);
   payload.extend_from_slice(&key);
-  payload.extend_from_slice(&(stage as u32).to_le_bytes());
+  let stage_u32 = u32::try_from(stage).expect("stage fits u32");
+  payload.extend_from_slice(&stage_u32.to_le_bytes());
   g1_bytes(&a, &mut payload);
   g1_bytes(&b, &mut payload);
   let binding = *blake3::hash(&payload).as_bytes();
