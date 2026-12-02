@@ -6,6 +6,7 @@ import CertiFriProofs.P3.VerifyBytesPinnedKeyedField
 import CertiFriProofs.P3.VerifyBytesPinnedNoFixedField
 import CertiFriProofs.Exec.Stark.StatementFieldTrim
 import CertiFriProofs.P3.PinnedKeyCoverage
+import CertiFriProofs.P3.Goldilocks
 
 /-! # Soundness of the Ix batch verifier on pinned keys (`Ix.Cert.MultiStark.PinnedSoundness`)
 
@@ -496,6 +497,44 @@ theorem intBalancedTrim_of_field {key : Key} {sys : System Goldilocks Digest}
   have : CharP Fp3Model Goldilocks.order := CertiFri.P3.Exec.charP_fp3Model
   obtain ⟨w, hw⟩ := h
   exact ⟨w, hw, hw.intBalancedTrim (keyedWeightOk_spec hfam hW) hu⟩
+
+/-- In Goldilocks, `m + 1 = 0` is `m = -1`. -/
+theorem eq_neg_one_of_add_one {m : Goldilocks} (h : m.add Goldilocks.one = Goldilocks.zero) :
+    m = -1 := by
+  have h1 : Goldilocks.toZMod (m + 1) = Goldilocks.toZMod 0 := congrArg Goldilocks.toZMod h
+  rw [Goldilocks.toZMod_add, Goldilocks.toZMod_one, Goldilocks.toZMod_zero] at h1
+  have h2 : Goldilocks.toZMod m = Goldilocks.toZMod (-1) := by
+    rw [Goldilocks.toZMod_neg, Goldilocks.toZMod_one]
+    exact eq_neg_of_add_eq_zero_left h1
+  exact of_decide_eq_true ((Goldilocks.beq_iff_toZMod m (-1)).mpr h2)
+
+/-- **The batch messages the message policy admits have multiplicity `±1`**: the closure pairs
+of `messagesOk` are pulls of multiplicity `-1` and pushes of multiplicity `1`. -/
+theorem messagesUnitOk_of_messagesOk {key : Key} {shards : Nat}
+    {msgs : Array (Stark.BatchMessage Goldilocks)} (h : messagesOk key shards msgs = true) :
+    messagesUnitOk msgs = true := by
+  simp only [messagesOk, Bool.and_eq_true] at h
+  have hc := checkClosurePairs_multiplicities h.1.1
+  unfold messagesUnitOk
+  rw [Array.all_eq_true]
+  intro i hi
+  show (msgs[i].multiplicity == 1 || msgs[i].multiplicity == -1) = true
+  rw [Bool.or_eq_true]
+  rcases hc i (by simpa using hi) with hm | hm
+  · simp only [Array.getElem_map] at hm
+    exact Or.inr (decide_eq_true (eq_neg_one_of_add_one hm))
+  · simp only [Array.getElem_map] at hm
+    exact Or.inl (decide_eq_true hm)
+
+/-- **An accepted pinned batch has unit messages**: the hypothesis `messagesUnitOk` of
+`tableBalanceFp_of_field` and `intBalancedTrim_of_field` holds for the preamble of every batch
+`verifyBatchBytesPinned` accepts. -/
+theorem messagesUnitOk_of_verifyBatchBytesPinned {vkBytes claimsBytes proofBytes : ByteArray}
+    (h : verifyBatchBytesPinned vkBytes claimsBytes proofBytes = true) :
+    ∃ pb, Wire.decodeBatchPinned proofBytes = some pb ∧
+      messagesUnitOk pb.batch.preamble.messages = true := by
+  obtain ⟨_, pb, -, hb, -, hm⟩ := verifyBatchBytesPinned_messages h
+  exact ⟨pb, hb, messagesUnitOk_of_messagesOk hm⟩
 
 end Counting
 
