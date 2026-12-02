@@ -139,6 +139,34 @@ Not measured. Any size or latency figures for the Aiur path (including those in
 earlier design notes) are projections, not results. The intended measurement is
 `ProofBreakdown::summary_line()` and wall time per profile for the same root.
 
+## Confirming a `Catalog` root shrink
+
+`Catalog` roots shrink with the pinned 1-hop v3 configuration, the one `CheckEnv`
+roots use without `--dev-keys`, in place of the retired v1 shrinker. No real
+`Catalog` root has been shrunk this way yet, so whether the run fits in memory
+is unconfirmed. The run is heavy (it proves the whole recursive verifier trace
+over the inner aggregate proof); start it on an otherwise idle machine:
+
+```sh
+/usr/bin/env time -v ix compress --stark-128 --fresh <catalog-root>
+ix verify <shrunk-proof-address>
+```
+
+`<catalog-root>` is the 64-hex-digit address of a `Catalog` aggregate root in
+the ix store (or its `Ixon.Proof` file); `ix compress` prints the address of the
+shrunk proof, which `ix verify` checks. Watch:
+
+- `Maximum resident set size` in the `time -v` report: the peak memory of the
+  shrink, against the machine's RAM;
+- the line `Shrinking catalog aggregate root … [1-hop Aiur v3, pinned keys]`,
+  which confirms the configuration, and that the derived shrinker key matches
+  its pin (a mismatch fails before proving);
+- that `ix verify` accepts with the `IXSTARK6\0` v3 banner.
+
+The outer statement of a shrunk `Catalog` root differs from the v1 one: the
+verifier checks the v3 envelope and its pinned shrinker key, not the v1
+header.
+
 ## Artifacts
 
 Without `--dev-keys` the outer package is the recursive verifier artifact,
