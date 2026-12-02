@@ -60,6 +60,8 @@ def circuitDiff (lean rust : KeyCircuit) : List String := Id.run do
   match (List.range (min ln.size rn.size)).find? fun i => ln[i]! != rn[i]! with
   | some i =>
     out := out ++ [s!"  first differing node {i}: lean {nodeStr ln[i]!}, rust {nodeStr rn[i]!}"]
+    for j in [i - min i 6:min (i + 6) (min ln.size rn.size)] do
+      out := out ++ [s!"    {j}: lean {nodeStr ln[j]!} | rust {nodeStr rn[j]!}"]
   | none =>
     if ln.size != rn.size then
       out := out ++ [s!"  nodes agree on the common prefix of {min ln.size rn.size}"]

@@ -12,7 +12,7 @@ program) this module computes its verifying key from the program source, with no
    compiled program, its depth configuration and package bytecode (`Trace.exportBytecode`), the
    activated depth system `Depth.system cfg physical.system`, and the checked function groups
    selected from the program's function-group list, as a `Grouping.Plan` over that system;
-2. `ExportPlan.inputs` lowers it as `aiur::trace::stark` does for a batch backend
+2. `ExportPlan.keyInputs` lowers it as `aiur::trace::stark` does for a batch backend
    (`Backend::for_batch_verification`): function circuits in chip order
    (`lowerPlanFunctionsOrdered`), fixed tables, and segmented, vectorized ROM circuits
    (`FormalKey.lowerFullInputs`), with Rust's callable numbering (functions, then maps), fixed-map

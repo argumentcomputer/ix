@@ -441,7 +441,7 @@ lean_lib IxFormalKeyLean where
   globs := #[`Ix.FormalKeyLean, `Ix.Address.Pure, `Ix.Aiur.Parameters,
     `Ix.Cert.MultiStark.Air, `Ix.Cert.MultiStark.FieldModel,
     `Ix.Cert.MultiStark.FixedTables, `Ix.Cert.MultiStark.FormalKey,
-    `Ix.Cert.MultiStark.KeyGraph,
+    `Ix.Cert.MultiStark.KeyGraph, `Ix.Cert.MultiStark.ExprOps,
     `Ix.Cert.MultiStark.LookupsPlain, `Ix.Cert.MultiStark.PinnedVerifier,
     `Ix.Cert.MultiStark.Preamble, `Ix.Cert.MultiStark.Types,
     `Ix.Cert.MultiStark.Wire].map .one
