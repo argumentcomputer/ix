@@ -8434,7 +8434,9 @@ theorem readSystem_ok_zero_or_one (s : ByteList) :
   apply ite_proj_zero_or_one _ ParseSysKey.ok _ _ (Or.inl rfl)
   cases (readOptIdxN _ _ _ _).rest with
   | cons _ _ => exact Or.inl rfl
-  | nil => exact Or.inr rfl
+  | nil =>
+    dsimp only
+    exact ite_proj_zero_or_one _ ParseSysKey.ok _ _ (Or.inl rfl) (Or.inr rfl)
 
 theorem readClaims_ok_zero_or_one (s : ByteList) :
     (readClaims s).ok = 0 ∨ (readClaims s).ok = 1 := by
