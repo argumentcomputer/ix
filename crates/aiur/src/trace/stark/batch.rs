@@ -233,7 +233,7 @@ impl VerifyingKey {
     claim: &[Val],
     preamble: &multi_stark::batch::BatchPreamble<GoldilocksBlake3V6Config>,
   ) -> Result<(), String> {
-    validate_preamble(&self.system, self.cp.log_blowup, &[claim], preamble)
+    validate_preamble(&self.system, &[claim], preamble)
   }
   /// Validate a single-shard normalized root preamble (`FixedRoot`), where
   /// each ROM width in `system` has exactly one `[0, end)` closure pair
@@ -245,7 +245,6 @@ impl VerifyingKey {
   ) -> Result<(), String> {
     validate_preamble_with(
       &self.system,
-      self.cp.log_blowup,
       &[claim],
       preamble,
       true,
@@ -396,16 +395,14 @@ pub(super) fn circuit_row_weight(circuit: &Circuit<Val>) -> u64 {
 
 fn validate_preamble<C: AsRef<[Val]>>(
   system: &System<GoldilocksBlake3V6Config>,
-  log_blowup: usize,
   claims: &[C],
   preamble: &multi_stark::batch::BatchPreamble<GoldilocksBlake3V6Config>,
 ) -> Result<(), String> {
-  validate_preamble_with(system, log_blowup, claims, preamble, false)
+  validate_preamble_with(system, claims, preamble, false)
 }
 
 fn validate_preamble_with<C: AsRef<[Val]>>(
   system: &System<GoldilocksBlake3V6Config>,
-  log_blowup: usize,
   claims: &[C],
   preamble: &multi_stark::batch::BatchPreamble<GoldilocksBlake3V6Config>,
   allow_normalized_empty: bool,
@@ -442,8 +439,8 @@ fn validate_preamble_with<C: AsRef<[Val]>>(
         continue;
       }
       let log = *degrees.next().ok_or("missing trace height")?;
-      if usize::from(log) + log_blowup > 32 {
-        return Err("trace domain exceeds Goldilocks capacity".into());
+      if usize::from(log) > system.config.max_log_degree() {
+        return Err("trace height exceeds the configuration's height cap".into());
       }
       let height = 1u128 << log;
       if circuit.preprocessed_height != 0
@@ -562,7 +559,6 @@ pub(super) fn verify_with_htensor_cap(
   }
   validate_preamble_with(
     system,
-    log_blowup,
     claims,
     &proof.preamble,
     allow_normalized_empty,

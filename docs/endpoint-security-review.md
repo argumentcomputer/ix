@@ -405,11 +405,11 @@ In order of importance, from CertiFRI's `TODO.md` and Ix's own docs:
 2. **System-size hypotheses are unchecked.** The Johnson instances assume
    bounds on `L · constraintBound` and `L · zetaBound + cosetBound` that are
    not verified for IxVM or the shrinker.
-3. **Ix's shrinker soundness theorems are schemas.**
-   `starkShrinker_v6_sound_128` and its zero-knowledge counterpart assume
-   round-by-round soundness and extraction, and their profile requires a
-   64-byte digest, so they cannot be instantiated at the shipped shrinker. The
-   aggregation theorem (`monolithic_aggrTree_rom_sound`) has the same form.
+3. **Ix states no shrinker soundness theorem.** The former schemas
+   `starkShrinker_v6_sound_128` and `starkShrinker_v6zk_sound_128` assumed
+   round-by-round soundness and extraction and a 64-byte digest, could not be
+   instantiated at the shipped shrinker, and are removed. The aggregation
+   theorem (`monolithic_aggrTree_rom_sound`) has that schematic form.
 4. **The Rust verifier is not the Lean verifier.** The two are connected by
    tests. There is no decoder for the production proof format, and
    `validate_preamble` is not modelled.

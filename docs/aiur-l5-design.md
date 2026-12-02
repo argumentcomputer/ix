@@ -240,7 +240,7 @@ logic itself (templates, numbering, periodic shards, compact tables, copy
 labels) is field-agnostic. The `ts = tag + 4·sub` packing and labels below
 2^62 fit under `p ≈ 2^64`; the exporter's bound check is `≤ 2^63`.
 
-**multi-stark (pinned `bcf3fc8`)** has preprocessed traces, LogUp and the
+**multi-stark (at `bcf3fc8`, when this was written; Ix now pins `aa15c6d`)** has preprocessed traces, LogUp and the
 batch protocol (`multi_stark::batch`) on Goldilocks. Missing for a
 multi-shard narrow layout:
 - **Shared fixed slots** (`System::new_shared`, fork `formal-aiur/shared-fixed`

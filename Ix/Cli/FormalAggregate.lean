@@ -149,6 +149,7 @@ def verifyAggrWrapper (ctx : VerifyContext) (wrapper : Ixon.Proof) : IO Unit := 
     ctx.aggr.key (ctx.statementBytes wrapper.claim) raw do
       let _ ← ctx.aggrSystem.verify "MultiStark::ix_aggr"
         ((Aggr.pubInput ctx.allowed (Ix.Claim.ser wrapper.claim)).map (·.val)) raw
+  BatchVerifier.checkFixed "the aggregation key" ctx.aggr.key ctx.aggrSystem.fixedSource
 
 def verifyWrapper (ctx : Context) (kind : ChildKind) (wrapper : Ixon.Proof) : IO Unit := do
   if kind == .ixvm then return ← FormalAiur.verifyWrapper ctx.ixvmSystem wrapper
@@ -405,15 +406,17 @@ def verifyShrunkProofWith (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proo
   match wrapper.claim with
   | .checkEnv .. | .catalog _ => pure ()
   | _ => throw (IO.userError s!"shrunk STARK proof {addr} must bundle a CheckEnv or Catalog claim")
-  let ver ← match StarkShrinker.envelopeVersion wrapper.proof with
-    | some 3 => pure (3 : UInt16)
+  match StarkShrinker.envelopeVersion wrapper.proof with
+    | some 3 => pure ()
     | some 2 =>
       throw (IO.userError s!"shrunk STARK proof {addr} is an IXSTARK6 v2 (Plonkish) envelope, \
         which is no longer supported; shrink the aggregate root again with --stark-128 or \
         --stark-128-zk")
-    | some 1 => pure (1 : UInt16)
+    | some 1 =>
+      throw (IO.userError s!"shrunk STARK proof {addr} is an IXSTARK6 v1 (standalone shrinker) \
+        envelope, which is no longer supported; shrink the aggregate root again")
     | some v =>
-      throw (IO.userError s!"unsupported IXSTARK6 envelope version {v} in shrunk STARK proof {addr} (expected 1 or 3)")
+      throw (IO.userError s!"unsupported IXSTARK6 envelope version {v} in shrunk STARK proof {addr} (expected 3)")
     | none =>
       throw (IO.userError s!"truncated or malformed IXSTARK6 envelope header in shrunk STARK proof {addr}")
   let vctx ← match vctx? with
@@ -421,38 +424,37 @@ def verifyShrunkProofWith (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proo
     | none => verifyContext p
   let stmtBytes := vctx.statementBytes wrapper.claim
   let devKeys := p.hasFlag "dev-keys"
-  let banner ← if ver == 3 then
-      let verifierPath ← verifierArtifactPath p
-      let expectedInnerVk := (Address.blake3 vctx.aggr.key).hash
-      let expectedClaim := (Address.blake3 stmtBytes).hash
-      if devKeys then
-        -- The hop count comes from the header; the verifier key it implies is
-        -- re-derived from the local packages, with the same package and
-        -- lowering resolution as `ix compress --dev-keys`.
-        let twoHop := StarkShrinker.aiurEnvelopeHops wrapper.proof == some 2
-        let (outerPath, hop1Path, hop1Layout) ←
-          StarkShrinker.resolveAiurArtifacts verifierPath twoHop
-        let root? ← try some <$> repoRoot catch _ => pure none
-        let (wideBin, wideCache) ← StarkShrinker.resolveWideExport root?
-        StarkShrinker.verifyAiurRaw outerPath ByteArray.empty hop1Path hop1Layout
-          wrapper.proof expectedInnerVk expectedClaim wideBin wideCache
-          StarkShrinker.pinText true
-      else
-        -- The pinned configuration over the pinned recursive verifier
-        -- artifact; the key it derives must equal its `shrinker` pin.
-        StarkShrinker.noteIgnoredDevVariables
-        StarkShrinker.verifyAiurRaw verifierPath (← StarkShrinker.pinnedVerifierDigest) "" ""
-          wrapper.proof expectedInnerVk expectedClaim "" ""
-          StarkShrinker.pinText false
+  let expectedInnerVk := (Address.blake3 vctx.aggr.key).hash
+  let expectedClaim := (Address.blake3 stmtBytes).hash
+  let raw ← do
+    let verifierPath ← verifierArtifactPath p
+    if devKeys then
+      -- The hop count comes from the header; the verifier key it implies is
+      -- re-derived from the local packages, with the same package and
+      -- lowering resolution as `ix compress --dev-keys`.
+      let twoHop := StarkShrinker.aiurEnvelopeHops wrapper.proof == some 2
+      let (outerPath, hop1Path, hop1Layout) ←
+        StarkShrinker.resolveAiurArtifacts verifierPath twoHop
+      let root? ← try some <$> repoRoot catch _ => pure none
+      let (wideBin, wideCache) ← StarkShrinker.resolveWideExport root?
+      StarkShrinker.verifyAiurInputsRaw outerPath ByteArray.empty hop1Path hop1Layout
+        wrapper.proof expectedInnerVk expectedClaim wideBin wideCache
+        StarkShrinker.pinText true
     else
-      let verifierPath ← verifierArtifactPath p
-      let pinnedDigest ← StarkShrinker.pinnedVerifierDigest
-      let expectedInnerVk := (Address.blake3 vctx.aggr.key).hash
-      let expectedClaim := (Address.blake3 stmtBytes).hash
-      StarkShrinker.verifyRaw verifierPath pinnedDigest wrapper.proof
-        expectedInnerVk expectedClaim
+      -- The pinned configuration over the pinned recursive verifier
+      -- artifact; the key it derives must equal its `shrinker` pin.
+      StarkShrinker.noteIgnoredDevVariables
+      StarkShrinker.verifyAiurInputsRaw verifierPath (← StarkShrinker.pinnedVerifierDigest) "" ""
+        wrapper.proof expectedInnerVk expectedClaim "" ""
+        StarkShrinker.pinText false
+  let some (banner, outer) := StarkShrinker.OuterInputs.parse raw
+    | throw (IO.userError s!"shrunk STARK proof {addr}: malformed outer verifier inputs")
+  BatchVerifier.checkOuter s!"shrunk STARK proof {addr}" outer.zk outer.profile outer.key
+    outer.claims outer.proof outer.fixed expectedInnerVk expectedClaim
   IO.println s!"ok: shrunk Fp^3 STARK proof {addr} verifies claim {Address.blake3 (Ix.Claim.ser wrapper.claim)}"
   IO.println banner
+  IO.println (if (← BatchVerifier.modeRef.get) != .lean then BatchVerifier.rustOnlyNotice
+    else if outer.zk then BatchVerifier.outerZkNotice else BatchVerifier.outerLeanNotice)
   IO.println statement
   return 0
 
@@ -529,6 +531,7 @@ def verify (p : Cli.Parsed) : IO UInt32 := do
         let opts ← AiurCompression.options p
         let vctx ← getVerifyCtx
         AiurCompression.verifyProof opts addr wrapper vctx.aggr.key (vctx.statementBytes wrapper.claim) (p.hasFlag "dev-srs") statement
+        IO.println BatchVerifier.rustOnlyNotice
       else
         Compression.refuse addr wrapper.proof
     else

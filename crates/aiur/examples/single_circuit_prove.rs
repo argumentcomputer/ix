@@ -3626,10 +3626,12 @@ fn main() -> Result<(), Box<dyn Error>> {
   validate_fixed_matrix(&layout, &fixed)?;
 
   let log_height = usize::try_from(layout.rows.ilog2())?;
-  if log_height + cli.log_blowup > 32 {
+  let max_log_height =
+    multi_stark::types::v6_max_log_degree(cli.log_blowup, false);
+  if log_height > max_log_height {
     return Err(
       format!(
-        "domain 2^({log_height} + {}) exceeds Goldilocks 2-adicity 32",
+        "trace height 2^{log_height} exceeds the unpinned v6 cap 2^{max_log_height} at log_blowup {}",
         cli.log_blowup
       )
       .into(),

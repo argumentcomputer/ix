@@ -1,8 +1,6 @@
 //! Zero-panic Lean FFI bridge for Endpoint 1 native `Fp^3` STARK shrinking
 //! (`--stark-128` transparent `v6` and `--stark-128-zk` hiding `v6-zk`).
 //!
-//! - `rs_stark_shrinker_shrink` / `rs_stark_shrinker_verify`: the standalone
-//!   `.ixa` Aiur shrinker (`IXSTARK6\0` v1).
 //! - `rs_stark_shrinker_shrink_aiur` / `rs_stark_shrinker_verify_aiur`: the
 //!   Lean-compiled Aiur shrinker (`IXSTARK6\0` v3), checked against the
 //!   `shrinker` pins of `tools/formal-aiur.keys` unless development keys are
@@ -13,12 +11,11 @@ use lean_ffi::object::{
 };
 use stark_shrinker::{
   AIUR_COMPACT_PARAMS, AIUR_DEFAULT_PARAMS, AIUR_FAST_PARAMS, AiurKeys,
-  AiurPackages, AiurPins, AiurProveConfig, AiurShrinkerOptions, COMPACT_PARAMS,
-  CompiledVerifier, DEFAULT_PARAMS, Hop1Layout, InnerProof, OuterFriParams,
-  StarkShrinker, WideExportTool, derive_aiur_pins,
-  envelope::{ENVELOPE_VERSION, ShrinkMode, envelope_version},
+  AiurPackages, AiurPins, AiurProveConfig, AiurShrinkVerifyReport,
+  AiurShrinkerOptions, Hop1Layout, InnerProof, OuterFriParams,
+  OuterProofInputs, WideExportTool, derive_aiur_pins, envelope::ShrinkMode,
   read_package, shrink_aiur_1hop_with_package, shrink_aiur_2hop_with_packages,
-  verify_aiur_with_package, verify_v1_pinned,
+  verify_aiur_with_package_inputs,
 };
 use stark_verifier::compress_wrap::{LayoutConfig, Statement, WideExporter};
 use std::path::{Path, PathBuf};
@@ -31,26 +28,6 @@ fn parse_digest32(
   slice.try_into().map_err(|err| {
     format!("{label} must be exactly 32 bytes (got {}): {err}", slice.len())
   })
-}
-
-fn load_pinned_verifier(
-  verifier_artifact: &LeanString<LeanBorrowed<'_>>,
-  expected_artifact_digest: &LeanByteArray<LeanBorrowed<'_>>,
-) -> Result<CompiledVerifier, String> {
-  let expected = parse_digest32(
-    "expected verifier artifact digest",
-    expected_artifact_digest,
-  )?;
-  let path = verifier_artifact.to_string();
-  let compiled = CompiledVerifier::from_package_path(Path::new(&path))?;
-  if compiled.artifact_digest() != &expected {
-    return Err(format!(
-      "verifier artifact digest mismatch: pinned {} != loaded {}",
-      blake3::Hash::from_bytes(expected).to_hex(),
-      blake3::Hash::from_bytes(*compiled.artifact_digest()).to_hex()
-    ));
-  }
-  Ok(compiled)
 }
 
 /// Read the `.ixa` package at `path` once, checking those bytes against
@@ -305,70 +282,140 @@ extern "C" fn rs_stark_shrinker_verify_aiur(
   pins: LeanString<LeanBorrowed<'_>>,
   dev_keys: bool,
 ) -> LeanIOResult<LeanOwned> {
-  let result = (|| -> Result<String, String> {
-    let hop1_str = hop1_artifact.to_string();
-    let layout_str = hop1_layout_path.to_string();
-    let wide_bin = wide_export_bin.to_string();
-    let wide_cache = wide_export_cache.to_string();
-    require_dev_keys_for_custom_inputs(
-      dev_keys,
-      &[
-        ("Hop-1 artifact", &hop1_str),
-        ("Hop-1 layout", &layout_str),
-        ("wide_export binary", &wide_bin),
-        ("wide_export cache", &wide_cache),
-      ],
-    )?;
-    let pins = load_pins(&pins.to_string(), dev_keys)?;
-    let expected = Statement {
-      key_digest: parse_digest32(
-        "expected inner VK digest",
-        &expected_inner_vk_digest,
-      )?,
-      claims_digest: parse_digest32(
-        "expected claim digest",
-        &expected_claim_digest,
-      )?,
-    };
-    let outer = read_pinned_package(
-      "outer",
-      Path::new(&outer_artifact.to_string()),
-      expected_outer_digest.as_bytes(),
-      dev_keys,
-    )?;
-    let hop1 = if hop1_str.is_empty() {
-      None
-    } else {
-      Some(
-        read_package(Path::new(&hop1_str), None)
-          .map_err(|e| format!("Hop-1 artifact: {e}"))?,
-      )
-    };
-    let hop1_layout = load_hop1_layout(&layout_str)?;
-    let exporter_tool = if dev_keys {
-      resolve_wide_exporter(&wide_bin, &wide_cache)?
-    } else {
-      None
-    };
-    let report = verify_aiur_with_package(
-      AiurPackages {
-        outer: &outer,
-        hop1: hop1.as_deref(),
-        hop1_layout: hop1_layout.as_ref(),
-      },
-      envelope.as_bytes(),
-      None,
-      &expected,
-      &AiurShrinkerOptions::default(),
-      exporter_tool.as_ref().map(|tool| tool as &dyn WideExporter),
-      keys_of(pins.as_ref()),
-    )?;
-    Ok(report.banner())
-  })();
-  match result {
-    Ok(banner) => LeanIOResult::ok(LeanString::new(&banner)),
+  match verify_aiur_inputs(
+    &outer_artifact,
+    &expected_outer_digest,
+    &hop1_artifact,
+    &hop1_layout_path,
+    &envelope,
+    &expected_inner_vk_digest,
+    &expected_claim_digest,
+    &wide_export_bin,
+    &wide_export_cache,
+    &pins,
+    dev_keys,
+  ) {
+    Ok((report, _)) => LeanIOResult::ok(LeanString::new(&report.banner())),
     Err(err) => LeanIOResult::error_string(&err),
   }
+}
+
+/// [`rs_stark_shrinker_verify_aiur`], returning the banner and what an
+/// independent verifier of the outer proof reads, as one byte string: the
+/// banner after its length as a little-endian `u32`, then
+/// `OuterProofInputs::to_bytes`.
+#[unsafe(no_mangle)]
+extern "C" fn rs_stark_shrinker_verify_aiur_inputs(
+  outer_artifact: LeanString<LeanBorrowed<'_>>,
+  expected_outer_digest: LeanByteArray<LeanBorrowed<'_>>,
+  hop1_artifact: LeanString<LeanBorrowed<'_>>,
+  hop1_layout_path: LeanString<LeanBorrowed<'_>>,
+  envelope: LeanByteArray<LeanBorrowed<'_>>,
+  expected_inner_vk_digest: LeanByteArray<LeanBorrowed<'_>>,
+  expected_claim_digest: LeanByteArray<LeanBorrowed<'_>>,
+  wide_export_bin: LeanString<LeanBorrowed<'_>>,
+  wide_export_cache: LeanString<LeanBorrowed<'_>>,
+  pins: LeanString<LeanBorrowed<'_>>,
+  dev_keys: bool,
+) -> LeanIOResult<LeanOwned> {
+  let result = verify_aiur_inputs(
+    &outer_artifact,
+    &expected_outer_digest,
+    &hop1_artifact,
+    &hop1_layout_path,
+    &envelope,
+    &expected_inner_vk_digest,
+    &expected_claim_digest,
+    &wide_export_bin,
+    &wide_export_cache,
+    &pins,
+    dev_keys,
+  )
+  .and_then(|(report, inputs)| {
+    let banner = report.banner();
+    let len = u32::try_from(banner.len())
+      .map_err(|e| format!("banner too long: {e}"))?;
+    let mut out = len.to_le_bytes().to_vec();
+    out.extend_from_slice(banner.as_bytes());
+    out.extend_from_slice(&inputs.to_bytes()?);
+    Ok(out)
+  });
+  match result {
+    Ok(bytes) => LeanIOResult::ok(LeanByteArray::from_bytes(bytes.as_slice())),
+    Err(err) => LeanIOResult::error_string(&err),
+  }
+}
+
+fn verify_aiur_inputs(
+  outer_artifact: &LeanString<LeanBorrowed<'_>>,
+  expected_outer_digest: &LeanByteArray<LeanBorrowed<'_>>,
+  hop1_artifact: &LeanString<LeanBorrowed<'_>>,
+  hop1_layout_path: &LeanString<LeanBorrowed<'_>>,
+  envelope: &LeanByteArray<LeanBorrowed<'_>>,
+  expected_inner_vk_digest: &LeanByteArray<LeanBorrowed<'_>>,
+  expected_claim_digest: &LeanByteArray<LeanBorrowed<'_>>,
+  wide_export_bin: &LeanString<LeanBorrowed<'_>>,
+  wide_export_cache: &LeanString<LeanBorrowed<'_>>,
+  pins: &LeanString<LeanBorrowed<'_>>,
+  dev_keys: bool,
+) -> Result<(AiurShrinkVerifyReport, OuterProofInputs), String> {
+  let hop1_str = hop1_artifact.to_string();
+  let layout_str = hop1_layout_path.to_string();
+  let wide_bin = wide_export_bin.to_string();
+  let wide_cache = wide_export_cache.to_string();
+  require_dev_keys_for_custom_inputs(
+    dev_keys,
+    &[
+      ("Hop-1 artifact", &hop1_str),
+      ("Hop-1 layout", &layout_str),
+      ("wide_export binary", &wide_bin),
+      ("wide_export cache", &wide_cache),
+    ],
+  )?;
+  let pins = load_pins(&pins.to_string(), dev_keys)?;
+  let expected = Statement {
+    key_digest: parse_digest32(
+      "expected inner VK digest",
+      expected_inner_vk_digest,
+    )?,
+    claims_digest: parse_digest32(
+      "expected claim digest",
+      expected_claim_digest,
+    )?,
+  };
+  let outer = read_pinned_package(
+    "outer",
+    Path::new(&outer_artifact.to_string()),
+    expected_outer_digest.as_bytes(),
+    dev_keys,
+  )?;
+  let hop1 = if hop1_str.is_empty() {
+    None
+  } else {
+    Some(
+      read_package(Path::new(&hop1_str), None)
+        .map_err(|e| format!("Hop-1 artifact: {e}"))?,
+    )
+  };
+  let hop1_layout = load_hop1_layout(&layout_str)?;
+  let exporter_tool = if dev_keys {
+    resolve_wide_exporter(&wide_bin, &wide_cache)?
+  } else {
+    None
+  };
+  verify_aiur_with_package_inputs(
+    AiurPackages {
+      outer: &outer,
+      hop1: hop1.as_deref(),
+      hop1_layout: hop1_layout.as_ref(),
+    },
+    envelope.as_bytes(),
+    None,
+    &expected,
+    &AiurShrinkerOptions::default(),
+    exporter_tool.as_ref().map(|tool| tool as &dyn WideExporter),
+    keys_of(pins.as_ref()),
+  )
 }
 
 /// The `shrinker` lines of `tools/formal-aiur.keys`: the key of the pinned
@@ -391,91 +438,6 @@ extern "C" fn rs_stark_shrinker_aiur_pins(
   })();
   match result {
     Ok(lines) => LeanIOResult::ok(LeanString::new(&lines)),
-    Err(err) => LeanIOResult::error_string(&err),
-  }
-}
-
-/// Shrink an inner Protocol `v6` proof (e.g., an `IXAGGR2` aggregate root) into
-/// a self-verified `IXSTARK6\0` v1 envelope using `--stark-128`
-/// (`is_zk = false`) or `--stark-128-zk` (`is_zk = true`).
-///
-/// Logs the honest trust/ZK metadata banner to stderr and returns the canonical
-/// `IXSTARK6\0` envelope bytes.
-#[unsafe(no_mangle)]
-extern "C" fn rs_stark_shrinker_shrink(
-  verifier_artifact: LeanString<LeanBorrowed<'_>>,
-  expected_artifact_digest: LeanByteArray<LeanBorrowed<'_>>,
-  inner_vk: LeanByteArray<LeanBorrowed<'_>>,
-  inner_claims: LeanByteArray<LeanBorrowed<'_>>,
-  inner_proof: LeanByteArray<LeanBorrowed<'_>>,
-  is_zk: bool,
-  compact: bool,
-  has_device: bool,
-  device: u32,
-) -> LeanIOResult<LeanOwned> {
-  let result = (|| -> Result<Vec<u8>, String> {
-    let compiled =
-      load_pinned_verifier(&verifier_artifact, &expected_artifact_digest)?;
-    let device = device_index(has_device, device)?;
-    let mode =
-      if is_zk { ShrinkMode::Stark128Zk } else { ShrinkMode::Stark128 };
-    let params = if compact { COMPACT_PARAMS } else { DEFAULT_PARAMS };
-    let plan = compiled.trace_plan()?;
-    let shrinker = StarkShrinker::new(&compiled, &plan, mode, params, device)?;
-    let output = shrinker.shrink(
-      inner_vk.as_bytes(),
-      inner_claims.as_bytes(),
-      inner_proof.as_bytes(),
-    )?;
-    eprintln!("{}", output.report.banner());
-    Ok(output.envelope_bytes)
-  })();
-  match result {
-    Ok(bytes) => LeanIOResult::ok(LeanByteArray::from_bytes(bytes.as_slice())),
-    Err(err) => LeanIOResult::error_string(&err),
-  }
-}
-
-/// Independently verify an `IXSTARK6\0` v1 Aiur shrunk proof envelope against
-/// the pinned `MultiStark::verify_multi_stark_proof` package
-/// `verifier_artifact` (which must hash to `expected_artifact_digest`),
-/// `expected_inner_vk_digest`, and `expected_claim_digest`, returning the
-/// formatted honest trust & ZK banner. v3 envelopes are verified by
-/// `rs_stark_shrinker_verify_aiur`.
-#[unsafe(no_mangle)]
-extern "C" fn rs_stark_shrinker_verify(
-  verifier_artifact: LeanString<LeanBorrowed<'_>>,
-  expected_artifact_digest: LeanByteArray<LeanBorrowed<'_>>,
-  envelope: LeanByteArray<LeanBorrowed<'_>>,
-  expected_inner_vk_digest: LeanByteArray<LeanBorrowed<'_>>,
-  expected_claim_digest: LeanByteArray<LeanBorrowed<'_>>,
-) -> LeanIOResult<LeanOwned> {
-  let result = (|| -> Result<String, String> {
-    let envelope_bytes = envelope.as_bytes();
-    let version = envelope_version(envelope_bytes)?;
-    if version != ENVELOPE_VERSION {
-      return Err(format!(
-        "unsupported IXSTARK6 envelope version {version} for the v1 verifier (expected {ENVELOPE_VERSION})"
-      ));
-    }
-    let expected_inner =
-      parse_digest32("expected inner VK digest", &expected_inner_vk_digest)?;
-    let expected_claim =
-      parse_digest32("expected claim digest", &expected_claim_digest)?;
-    let compiled =
-      load_pinned_verifier(&verifier_artifact, &expected_artifact_digest)?;
-    // Mode and parameters must be a shipped v1 profile; the backend is built
-    // from that constant, not from the envelope.
-    let report = verify_v1_pinned(
-      &compiled,
-      envelope_bytes,
-      &expected_inner,
-      &expected_claim,
-    )?;
-    Ok(report.banner())
-  })();
-  match result {
-    Ok(banner) => LeanIOResult::ok(LeanString::new(&banner)),
     Err(err) => LeanIOResult::error_string(&err),
   }
 }

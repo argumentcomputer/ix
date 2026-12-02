@@ -1765,6 +1765,24 @@ impl AiurStarkShrinkerVerifier {
     expected_inner_vk_digest: &[u8; 32],
     expected_claim_digest: &[u8; 32],
   ) -> Result<AiurShrinkVerifyReport, String> {
+    self
+      .verify_with_inputs(
+        envelope_bytes,
+        expected_inner_vk_digest,
+        expected_claim_digest,
+      )
+      .map(|(report, _)| report)
+  }
+
+  /// [`Self::verify`], also returning what an independent verifier of the
+  /// outer proof reads: the outer key in CertiFRI's byte layout, the expected
+  /// claim, the compact proof bytes and the profile.
+  pub fn verify_with_inputs(
+    &self,
+    envelope_bytes: &[u8],
+    expected_inner_vk_digest: &[u8; 32],
+    expected_claim_digest: &[u8; 32],
+  ) -> Result<(AiurShrinkVerifyReport, OuterProofInputs), String> {
     let t0 = Instant::now();
     let envelope = AiurShrinkEnvelope::from_bytes(envelope_bytes)?;
     let h = &envelope.header;
@@ -1797,13 +1815,90 @@ impl AiurStarkShrinkerVerifier {
       decode_outer_proof(backend, self.mode, &envelope.proof_bytes)?;
     backend.verify_claim(&expected_claim, &proof)?;
     let verify_ms = t0.elapsed().as_secs_f64() * 1000.0;
-    Ok(AiurShrinkVerifyReport::build(
+    let report = AiurShrinkVerifyReport::build(
       h,
       envelope_bytes.len(),
       verify_ms,
       active_circuits,
       backend.num_circuits(),
-    ))
+    );
+    let inputs = OuterProofInputs {
+      zk: self.mode.is_zk(),
+      profile: aiur_profile_name(self.params).unwrap_or("").to_owned(),
+      key_bytes: backend.verifying_key_bytes()?,
+      claims_bytes: stark_verifier::claims_bytes(&[expected_claim]),
+      proof_bytes: envelope.proof_bytes.clone(),
+      fixed_bytes: fixed_trace_bytes(
+        backend.num_circuits(),
+        backend.fixed_traces(),
+      )?,
+    };
+    Ok((report, inputs))
+  }
+}
+
+/// What an independent verifier of a v3 outer proof reads, after the Rust
+/// verifier accepted it: whether it is hiding, the outer FRI profile's name
+/// ([`AIUR_PROFILE_NAMES`]), the outer verifying key in CertiFRI's byte layout
+/// (derived from the pinned package), the expected claim
+/// (`stark_verifier::claims_bytes`) and the compact proof bytes of the envelope.
+pub struct OuterProofInputs {
+  pub zk: bool,
+  pub profile: String,
+  pub key_bytes: Vec<u8>,
+  pub claims_bytes: Vec<u8>,
+  pub proof_bytes: Vec<u8>,
+  /// The outer system's fixed traces ([`fixed_trace_bytes`]).
+  pub fixed_bytes: Vec<u8>,
+}
+
+/// The fixed traces of a system of `circuits` circuits, one per circuit: the
+/// circuit count, then per circuit its row count and width (both `0` for a
+/// circuit without a fixed trace) and its rows of canonical values, all
+/// little-endian (`u32` counts, `u64` values).
+pub fn fixed_trace_bytes(
+  circuits: usize,
+  fixed: &[(usize, multi_stark::p3_matrix::dense::RowMajorMatrix<Val>)],
+) -> Result<Vec<u8>, String> {
+  let count = |n: usize| {
+    u32::try_from(n).map_err(|e| format!("fixed trace size {n}: {e}"))
+  };
+  let mut out = count(circuits)?.to_le_bytes().to_vec();
+  for ci in 0..circuits {
+    match fixed.iter().find(|(i, _)| *i == ci) {
+      None => out.extend_from_slice(&[0; 8]),
+      Some((_, t)) => {
+        let rows = t.values.len().checked_div(t.width).unwrap_or(0);
+        out.extend_from_slice(&count(rows)?.to_le_bytes());
+        out.extend_from_slice(&count(t.width)?.to_le_bytes());
+        for v in &t.values {
+          out.extend_from_slice(&v.as_canonical_u64().to_le_bytes());
+        }
+      },
+    }
+  }
+  Ok(out)
+}
+
+impl OuterProofInputs {
+  /// The inputs as one byte string: the hiding flag (one byte), then the
+  /// profile name, the key, the claims, the proof and the fixed traces, each
+  /// after its length as a little-endian `u32`.
+  pub fn to_bytes(&self) -> Result<Vec<u8>, String> {
+    let mut out = vec![u8::from(self.zk)];
+    for part in [
+      self.profile.as_bytes(),
+      &self.key_bytes,
+      &self.claims_bytes,
+      &self.proof_bytes,
+      &self.fixed_bytes,
+    ] {
+      let len = u32::try_from(part.len())
+        .map_err(|e| format!("outer proof input too long: {e}"))?;
+      out.extend_from_slice(&len.to_le_bytes());
+      out.extend_from_slice(part);
+    }
+    Ok(out)
   }
 }
 
@@ -2100,6 +2195,29 @@ pub fn verify_aiur_with_package(
   exporter: Option<&dyn WideExporter>,
   keys: AiurKeys<'_>,
 ) -> Result<AiurShrinkVerifyReport, String> {
+  verify_aiur_with_package_inputs(
+    packages,
+    envelope_bytes,
+    expected_mode,
+    expected,
+    options,
+    exporter,
+    keys,
+  )
+  .map(|(report, _)| report)
+}
+
+/// [`verify_aiur_with_package`], also returning the inputs of an independent
+/// verifier of the outer proof ([`AiurStarkShrinkerVerifier::verify_with_inputs`]).
+pub fn verify_aiur_with_package_inputs(
+  packages: AiurPackages<'_>,
+  envelope_bytes: &[u8],
+  expected_mode: Option<ShrinkMode>,
+  expected: &Statement,
+  options: &AiurShrinkerOptions,
+  exporter: Option<&dyn WideExporter>,
+  keys: AiurKeys<'_>,
+) -> Result<(AiurShrinkVerifyReport, OuterProofInputs), String> {
   let header = peek_aiur_header(envelope_bytes)?;
   if let Some(mode) = expected_mode
     && header.mode != mode
@@ -2143,7 +2261,11 @@ pub fn verify_aiur_with_package(
     header.key_policy,
   )?;
   keys.check_derived(mode, params, verifier.vk_digest())?;
-  verifier.verify(envelope_bytes, &expected.key_digest, &expected.claims_digest)
+  verifier.verify_with_inputs(
+    envelope_bytes,
+    &expected.key_digest,
+    &expected.claims_digest,
+  )
 }
 
 /// The pins of the pinned configuration for every admitted profile, derived
@@ -2167,6 +2289,56 @@ pub fn derive_aiur_pins(
     pins.push(AiurPin { mode, params, digest: *verifier.vk_digest() });
   }
   AiurPins::new(pins)
+}
+
+/// The outer system of one admitted profile, for consumers that check its key
+/// outside Ix: the verifying key in CertiFRI's byte layout
+/// ([`aiur::trace::stark::wide::WideOuterBackend::verifying_key_bytes`]), its
+/// fixed traces by circuit index, and its shape.
+pub struct OuterKeyExport {
+  pub mode: ShrinkMode,
+  pub params: OuterFriParams,
+  pub shrinker_vk_digest: [u8; 32],
+  pub key_bytes: Vec<u8>,
+  pub circuits: usize,
+  pub fixed: Vec<(usize, multi_stark::p3_matrix::dense::RowMajorMatrix<Val>)>,
+  pub shape: String,
+}
+
+/// The outer systems of every admitted profile ([`AIUR_PROFILES`]) in the
+/// pinned configuration (one hop, compiled-trace lowering) over the outer
+/// package. Builds each system on the CPU without proving; the fixed traces
+/// are kept, as a prover keeps them.
+pub fn export_outer_keys(
+  outer_package: &[u8],
+  options: &AiurShrinkerOptions,
+) -> Result<Vec<OuterKeyExport>, String> {
+  AIUR_PROFILES
+    .iter()
+    .map(|&(mode, params)| {
+      let outer = OuterCircuit::build(
+        Package::decode(outer_package)?,
+        OuterTarget {
+          mode,
+          params,
+          hop1_pin: None,
+          key_policy: AiurKeyPolicy::Pinned,
+        },
+        options,
+        OuterRole::Prover { device: None },
+        None,
+      )?;
+      Ok(OuterKeyExport {
+        mode,
+        params,
+        shrinker_vk_digest: outer.vk_digest,
+        key_bytes: outer.backend.verifying_key_bytes()?,
+        circuits: outer.backend.num_circuits(),
+        fixed: outer.backend.fixed_traces().to_vec(),
+        shape: outer.backend.shape_report()?,
+      })
+    })
+    .collect()
 }
 
 #[cfg(test)]
@@ -3134,5 +3306,198 @@ mod tests {
         rep.banner()
       );
     }
+  }
+
+  /// Writes the outer systems of every admitted profile over the package
+  /// `IX_OUTER_PACKAGE` to the directory `IX_OUTER_KEYS_OUT`: per profile the
+  /// key bytes (`<mode>-<profile>.key.bin`), the shape and digests
+  /// (`.shape.txt`) and the fixed traces (`.fixed.txt`: per circuit a line
+  /// `circuit <index> rows <height> width <width>`, then one line of values per
+  /// row; `.fixed.bin`: [`fixed_trace_bytes`]). Ignored: it builds six outer systems of the recursive verifier.
+  #[test]
+  #[ignore = "set IX_OUTER_PACKAGE and IX_OUTER_KEYS_OUT"]
+  fn export_outer_keys_to_dir() {
+    use std::fmt::Write as _;
+    let package = std::env::var("IX_OUTER_PACKAGE").expect("IX_OUTER_PACKAGE");
+    let out = PathBuf::from(
+      std::env::var("IX_OUTER_KEYS_OUT").expect("IX_OUTER_KEYS_OUT"),
+    );
+    std::fs::create_dir_all(&out).unwrap();
+    let bytes = std::fs::read(&package).unwrap();
+    let package_digest = blake3::hash(&bytes);
+    let exports =
+      export_outer_keys(&bytes, &AiurShrinkerOptions::default()).unwrap();
+    for e in exports {
+      let profile = aiur_profile_name(e.params).unwrap();
+      let mode = e.mode.cli_flag().trim_start_matches("--");
+      let stem = format!("{mode}-{profile}");
+      std::fs::write(out.join(format!("{stem}.key.bin")), &e.key_bytes)
+        .unwrap();
+      let mut shape = String::new();
+      writeln!(shape, "package {package} blake3 {package_digest}").unwrap();
+      writeln!(shape, "params {:?}", e.params).unwrap();
+      writeln!(
+        shape,
+        "shrinker_vk_digest {}",
+        hex_digest(&e.shrinker_vk_digest)
+      )
+      .unwrap();
+      writeln!(
+        shape,
+        "key bytes {} blake3 {}",
+        e.key_bytes.len(),
+        blake3::hash(&e.key_bytes)
+      )
+      .unwrap();
+      shape.push_str(&e.shape);
+      std::fs::write(out.join(format!("{stem}.shape.txt")), shape).unwrap();
+      let mut fixed = String::new();
+      for (ci, t) in &e.fixed {
+        let rows = t.values.len() / t.width;
+        writeln!(fixed, "circuit {ci} rows {rows} width {}", t.width).unwrap();
+        for row in t.values.chunks(t.width) {
+          let line: Vec<String> =
+            row.iter().map(|v| v.as_canonical_u64().to_string()).collect();
+          writeln!(fixed, "{}", line.join(" ")).unwrap();
+        }
+      }
+      std::fs::write(out.join(format!("{stem}.fixed.txt")), fixed).unwrap();
+      std::fs::write(
+        out.join(format!("{stem}.fixed.bin")),
+        fixed_trace_bytes(e.circuits, &e.fixed).unwrap(),
+      )
+      .unwrap();
+      println!(
+        "{stem}: {} key bytes, {} fixed traces",
+        e.key_bytes.len(),
+        e.fixed.len()
+      );
+    }
+  }
+
+  /// Writes a transparent and a hiding outer proof of a small two-circuit
+  /// system at the shipped fast profile ([`AIUR_FAST_PARAMS`]), in the inputs
+  /// an independent verifier reads ([`OuterProofInputs`]), to the directory
+  /// `IX_OUTER_PROOF_OUT` (`stark-128-fast.inputs.bin`,
+  /// `stark-128-zk-fast.inputs.bin`). Ignored: it grinds 24 bits twice.
+  #[test]
+  #[ignore = "set IX_OUTER_PROOF_OUT"]
+  fn export_small_outer_proofs() {
+    let out = PathBuf::from(
+      std::env::var("IX_OUTER_PROOF_OUT").expect("IX_OUTER_PROOF_OUT"),
+    );
+    std::fs::create_dir_all(&out).unwrap();
+    let params = AIUR_FAST_PARAMS;
+    let max_log = 14usize;
+    let inputs = || {
+      let x = Expr::main(0);
+      let y = Expr::main(1);
+      let one = Expr::constant(Val::ONE);
+      let c0 = CircuitInputs {
+        main_width: 3,
+        constraints: vec![x.clone() * x.clone() - y.clone()],
+        lookups: vec![Lookup::pull(
+          Expr::main(2),
+          vec![one.clone(), Expr::constant(Val::ZERO), x.clone(), y.clone()],
+        )],
+        ..Default::default()
+      };
+      let c1 = CircuitInputs {
+        main_width: 2,
+        constraints: vec![Expr::main(0) - Expr::main(1)],
+        lookups: vec![Lookup::push(
+          Expr::constant(Val::ZERO),
+          vec![one, Expr::constant(Val::ZERO), Expr::main(0), Expr::main(1)],
+        )],
+        ..Default::default()
+      };
+      vec![c0, c1]
+    };
+    let traces = |c0_rows: usize, c1_rows: usize| {
+      let mut t0 = Val::zero_vec(c0_rows * 3);
+      t0[0] = Val::from_u64(5);
+      t0[1] = Val::from_u64(25);
+      t0[2] = Val::ONE;
+      let mut t1 = Val::zero_vec(c1_rows * 2);
+      t1[0] = Val::from_u64(7);
+      t1[1] = Val::from_u64(7);
+      vec![RowMajorMatrix::new(t0, 3), RowMajorMatrix::new(t1, 2)]
+    };
+    let claim = vec![Val::ONE, Val::ZERO, Val::from_u64(5), Val::from_u64(25)];
+    let claims_bytes =
+      stark_verifier::claims_bytes(std::slice::from_ref(&claim));
+
+    let c0_log = align_log_height(
+      9,
+      min_outer_log_height(params.fri(), false),
+      max_log,
+      3,
+    );
+    let (sys, pk) = System::new_without_preprocessed(
+      GoldilocksBlake3V6Config::with_device(
+        params.commitment(),
+        params.fri(),
+        FriBatching::Tensor,
+        None,
+      ),
+      inputs(),
+    );
+    let stage1 = sys.prove_stage_1_streaming(traces(1 << c0_log, 1 << max_log));
+    let proof = sys.prove_committed(&pk, &[claim.as_slice()], stage1);
+    sys.verify(&claim, &proof).unwrap();
+    let v6 = OuterProofInputs {
+      zk: false,
+      profile: "fast".into(),
+      key_bytes: stark_key::try_to_bytes(
+        &sys,
+        params.commitment(),
+        params.fri(),
+      )
+      .unwrap(),
+      claims_bytes: claims_bytes.clone(),
+      proof_bytes: compact_codec::encode_v6(&sys, &proof).unwrap(),
+      fixed_bytes: fixed_trace_bytes(sys.circuits.len(), &[]).unwrap(),
+    };
+    std::fs::write(
+      out.join("stark-128-fast.inputs.bin"),
+      v6.to_bytes().unwrap(),
+    )
+    .unwrap();
+
+    let zk_log =
+      align_log_height(8, min_outer_log_height(params.fri(), true), max_log, 3);
+    let (sys_zk, pk_zk) = System::new_without_preprocessed(
+      GoldilocksBlake3V6ZkConfig::with_options(
+        params.commitment(),
+        params.fri(),
+        FriBatching::Tensor,
+        ZK_RANDOMIZER_WIDTH,
+        None,
+      ),
+      inputs(),
+    );
+    let stage1_zk =
+      sys_zk.prove_stage_1_streaming(traces(1 << zk_log, 1 << max_log));
+    let proof_zk =
+      sys_zk.prove_committed(&pk_zk, &[claim.as_slice()], stage1_zk);
+    sys_zk.verify(&claim, &proof_zk).unwrap();
+    let zk = OuterProofInputs {
+      zk: true,
+      profile: "fast".into(),
+      key_bytes: stark_key::try_to_bytes_zk(
+        &sys_zk,
+        params.commitment(),
+        params.fri(),
+      )
+      .unwrap(),
+      claims_bytes,
+      proof_bytes: compact_codec::encode_v6_zk(&sys_zk, &proof_zk).unwrap(),
+      fixed_bytes: fixed_trace_bytes(sys_zk.circuits.len(), &[]).unwrap(),
+    };
+    std::fs::write(
+      out.join("stark-128-zk-fast.inputs.bin"),
+      zk.to_bytes().unwrap(),
+    )
+    .unwrap();
   }
 }
