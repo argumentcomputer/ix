@@ -577,8 +577,13 @@ pub(super) fn verify_with_htensor_cap(
     )
     .map_err(|e| format!("shard {shard_idx}: {e}"))?;
   }
+  // The batch messages are the `MEMSEG` closure pairs of the memory segments
+  // the execution used: no caller can compute their boundaries, so the
+  // statement takes the proof's own messages once `validate_preamble_with`
+  // has admitted them, and the batch is balanced against exactly those.
+  let claims: Vec<&[Val]> = claims.iter().map(Vec::as_slice).collect();
   system
-    .verify_batch(proof)
+    .verify_batch_statement(&claims, &proof.preamble.messages, proof)
     .map_err(|e| format!("STARK batch verification failed: {e:?}"))
 }
 
