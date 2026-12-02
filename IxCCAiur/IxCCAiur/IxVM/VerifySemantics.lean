@@ -707,7 +707,23 @@ private theorem loadOneEvConstStore_authStrict {s : Store} {rt : WRoleTable}
         split at hres; · cases hres; exact ⟨hauth, rfl⟩
         split at hres; · cases hres; exact ⟨hauth, rfl⟩
         split at hres
-        · exact loadOneEvDPrj_authStrict (st1 := { st with blobs := _ }) hres hauth rfl
+        · split at hres; · cases hres; exact ⟨hauth, rfl⟩
+          rename_i bpc blkCached hblkOpt
+          have hblk' := loadOneEvOpt_sound hblkOpt
+          clear hblkOpt
+          rcases bpc with ⟨_, _, bRefsExact⟩
+          cases bRefsExact <;> dsimp only at hres
+          all_goals
+            split at hres; · cases hres; exact ⟨hauth, rfl⟩
+            split at hres; · cases hres; exact ⟨hauth, rfl⟩
+            split at hres; · cases hres; exact ⟨hauth, rfl⟩
+            split at hres; · cases hres; exact ⟨hauth, rfl⟩
+            cases hres
+            rcases hblk' with rfl | hblkSelf
+            · exact ⟨hauth, rfl⟩
+            · cases blkCached
+              · exact ⟨recordLoadedConst_mk_authStrict hauth hblkSelf, recordLoadedConst_orderSet _ _⟩
+              · exact ⟨hauth, rfl⟩
         all_goals
           cases hres
           exact ⟨hauth, rfl⟩
@@ -730,6 +746,13 @@ private theorem loadEvProofsStore_authStrict {s : Store} {rt : WRoleTable} :
       cases hok2 : (loadEvProofsStore s rt rest (loadOneEvConstStore s rt pAddr st).st).ok with
       | false => exact ⟨hauth, rfl⟩
       | true => exact ⟨hauth2, hord2.trans hord1⟩
+
+private theorem loadEvProofsStore_blobs_authStrict {s : Store} {rt : WRoleTable}
+    {ps : List DigestWords} {st : LoadedEnv} {blobs' : BlobTrie}
+    (hauth : ConstTrieAuthStrict s st.consts) :
+    ConstTrieAuthStrict s (loadEvProofsStore s rt ps { st with blobs := blobs' }).st.consts ∧
+    (loadEvProofsStore s rt ps { st with blobs := blobs' }).st.orderSet = st.orderSet :=
+  @loadEvProofsStore_authStrict s rt ps { st with blobs := blobs' } hauth
 
 private theorem loadModelRecLoad_sound {s : Store} {rt : WRoleTable}
     {recBlock : DigestWords} {st : LoadedEnv}
@@ -872,7 +895,8 @@ private theorem collectOwnedNodeStore_selfContained_authStrict
         · cases hstep; exact nomatch hok'
         · split at hstep
           · cases hstep; exact nomatch hok'
-          · try dsimp only at hstep
+          · rename_i blobs' _
+            try dsimp only at hstep
             have hselfA : AuthConstStore s addr :=
               let ⟨raw, pc', hr, hp, _⟩ := hself; ⟨raw, pc', hr, hp⟩
             cases alreadyCached <;> try dsimp only at hstep
@@ -888,10 +912,12 @@ private theorem collectOwnedNodeStore_selfContained_authStrict
                   cases hstep
                   refine ⟨?_, ?_, ?_, ?_⟩
                   · first
-                    | exact (loadEvProofsStore_authStrict (st := { st with blobs := _ }) _ hauth).1
+                    | exact (loadEvProofsStore_blobs_authStrict (rt := rt)
+                        (ps := evProofAddrsForDivMod rt addr) (blobs' := blobs') hauth).1
                     | exact (loadEvProofsStore_authStrict _ (recordLoadedConst_mk_authStrict hauth hself)).1
                   · first
-                    | exact (loadEvProofsStore_authStrict (st := { st with blobs := _ }) _ hauth).2
+                    | exact (loadEvProofsStore_blobs_authStrict (rt := rt)
+                        (ps := evProofAddrsForDivMod rt addr) (blobs' := blobs') hauth).2
                     | exact (loadEvProofsStore_authStrict _ (recordLoadedConst_mk_authStrict hauth hself)).2.trans
                         (recordLoadedConst_orderSet _ _)
                   · intro a b hmem
