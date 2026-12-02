@@ -2364,36 +2364,33 @@ theorem declRunJ_preserves_natOpGuardInv {env env₂ : Env md} {d : Declaration 
     · have hst0 : natOpStored env c = true := by
         unfold natOpStored at hst ⊢
         rw [Env.find?_cons] at hst
-        simp only [ConstantInfo.name, ConstantInfo.toConstantVal] at hst
-        rw [if_neg hceq] at hst
-        exact hst
+        split at hst
+        · next heq => exact absurd heq hceq
+        · exact hst
       exact natOpGuard_ext hext (hnop c hc hst0)
-  | thmDecl cv _ =>
+  | thmDecl _ _ =>
     obtain ⟨_, _, _, _, _, rfl⟩ := hrun
-    refine natOpGuardInv_of_noNewNatOpDefn hnop hext fun c _ _ _ _ hf => ?_
+    refine natOpGuardInv_of_noNewNatOpDefn hnop hext fun _ _ _ _ _ hf => ?_
     rw [Env.find?_cons] at hf
-    simp only [ConstantInfo.name, ConstantInfo.toConstantVal] at hf
-    by_cases hceq : cv.name = c
-    · rw [if_pos hceq] at hf; exact nomatch hf
-    · rw [if_neg hceq] at hf; exact hf
-  | opaqueDecl cv _ =>
+    split at hf
+    · exact nomatch hf
+    · exact hf
+  | opaqueDecl _ _ =>
     obtain ⟨_, _, _, _, rfl⟩ := hrun
-    refine natOpGuardInv_of_noNewNatOpDefn hnop hext fun c _ _ _ _ hf => ?_
+    refine natOpGuardInv_of_noNewNatOpDefn hnop hext fun _ _ _ _ _ hf => ?_
     rw [Env.find?_cons] at hf
-    simp only [ConstantInfo.name, ConstantInfo.toConstantVal] at hf
-    by_cases hceq : cv.name = c
-    · rw [if_pos hceq] at hf; exact nomatch hf
-    · rw [if_neg hceq] at hf; exact hf
-  | axiomDecl cv =>
+    split at hf
+    · exact nomatch hf
+    · exact hf
+  | axiomDecl _ =>
     rcases hrun with ⟨_, rfl⟩ | ⟨_, _, hbr⟩
     · exact hnop
     · rcases hbr with ⟨_, rfl⟩ | ⟨_, _, _, _, rfl⟩
-      · refine natOpGuardInv_of_noNewNatOpDefn hnop hext fun c _ _ _ _ hf => ?_
+      · refine natOpGuardInv_of_noNewNatOpDefn hnop hext fun _ _ _ _ _ hf => ?_
         rw [Env.find?_cons] at hf
-        simp only [ConstantInfo.name, ConstantInfo.toConstantVal] at hf
-        by_cases hceq : cv.name = c
-        · rw [if_pos hceq] at hf; exact nomatch hf
-        · rw [if_neg hceq] at hf; exact hf
+        split at hf
+        · exact nomatch hf
+        · exact hf
       · exact hnop
   | basisDecl _ => exact natOpGuardInv_of_basis hnop hrun
   | quotDecl k _ =>
