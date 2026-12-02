@@ -20,8 +20,8 @@ use rustc_hash::FxHashSet;
 
 use super::{shard, store_axiom};
 use crate::{
-  Backend, BackendSlot, ExtraNode, Identity, PrepareFailure, ProvenClaim, Run,
-  aggregate,
+  Backend, BackendSlot, ExtraNode, Identity, PrepareFailure, ProvenAggregate,
+  ProvenClaim, Run, aggregate,
   discharge::{BindingSource, binding_claim},
   lanes::{self, Config},
   plan::PlanOp,
@@ -124,6 +124,9 @@ struct Fake {
   claim_order: Mutex<Vec<Address>>,
   decoded: Mutex<Vec<Vec<u8>>>,
   contend: Mutex<FxHashSet<Address>>,
+  tamper_claim: Mutex<FxHashSet<Address>>,
+  tamper_join: Mutex<FxHashSet<usize>>,
+  tampered_keys: Mutex<Vec<Address>>,
   backfill_gate: Option<Arc<BackfillGate>>,
   oversized: usize,
   root_shards: usize,
@@ -138,6 +141,9 @@ impl Fake {
       claim_order: Mutex::new(Vec::new()),
       decoded: Mutex::new(Vec::new()),
       contend: Mutex::new(FxHashSet::default()),
+      tamper_claim: Mutex::new(FxHashSet::default()),
+      tamper_join: Mutex::new(FxHashSet::default()),
+      tampered_keys: Mutex::new(Vec::new()),
       backfill_gate: None,
       oversized: usize::MAX,
       root_shards: 1,
@@ -158,6 +164,7 @@ impl Fake {
     self.log.lock().unwrap().clear();
     self.claim_order.lock().unwrap().clear();
     self.decoded.lock().unwrap().clear();
+    self.tampered_keys.lock().unwrap().clear();
   }
 }
 
@@ -190,7 +197,7 @@ impl Identity for Fake {
 impl Backend for Fake {
   type Lane = usize;
   type Proof = FakeProof;
-  type ClaimRecord = (ixon::Claim, Vec<u8>);
+  type ClaimRecord = (ixon::Claim, Vec<u8>, Address);
   type Staged = Staged;
   type Binding = ();
 
@@ -236,7 +243,11 @@ impl Backend for Fake {
     if &statement.claim != expected {
       return Err("the claim differs from the controller's statement".into());
     }
-    Ok((statement.claim.clone(), statement.claim_bytes.clone()))
+    Ok((
+      statement.claim.clone(),
+      statement.claim_bytes.clone(),
+      owned[0].clone(),
+    ))
   }
 
   fn execute_aggregate(
@@ -283,9 +294,14 @@ impl Backend for Fake {
   fn prove_claim(
     &self,
     _lane: &usize,
-    (claim, claim_bytes): Self::ClaimRecord,
+    (claim, claim_bytes, first_block): Self::ClaimRecord,
   ) -> Result<ProvenClaim<FakeProof>, String> {
-    let outer = self.outer_claim(ChildKind::Ixvm, &claim_bytes);
+    let outer = if self.tamper_claim.lock().unwrap().contains(&first_block) {
+      self.tampered_keys.lock().unwrap().push(Address::hash(&claim_bytes));
+      vec![0xdead_beef]
+    } else {
+      self.outer_claim(ChildKind::Ixvm, &claim_bytes)
+    };
     Ok(ProvenClaim {
       claim,
       claim_bytes,
@@ -326,6 +342,32 @@ impl Backend for Fake {
       proof_address,
       claims_bytes: self.claims_bytes(&spec.outer_claim),
     }))
+  }
+
+  fn prove_aggregate_unverified(
+    &self,
+    _lane: &usize,
+    run: Run<'_, Vec<u64>>,
+    slot: usize,
+    staged: Staged,
+  ) -> Result<ProvenAggregate<FakeProof>, String> {
+    let spec = &run.specs[slot];
+    match staged {
+      Staged::Cached(proof, address) => {
+        Ok(ProvenAggregate::Cached { proof, address })
+      },
+      Staged::Executed => {
+        let shards =
+          if slot + 1 == run.specs.len() { self.root_shards } else { 1 };
+        let outer = if self.tamper_join.lock().unwrap().contains(&slot) {
+          self.tampered_keys.lock().unwrap().push(spec.cache_key.clone());
+          vec![0xdead_beef]
+        } else {
+          spec.outer_claim.clone()
+        };
+        Ok(ProvenAggregate::Unverified(FakeProof { outer, shards }))
+      },
+    }
   }
 
   fn wrap_root(
@@ -1021,4 +1063,48 @@ fn smallest_claim_dispatches_first_and_background_post_prove_persists() {
   assert_eq!(lanes::run(&warm, &backend, &env, &manifest).unwrap(), root);
   assert_eq!(backend.entries("claim"), 0);
   assert_eq!(backend.entries("aggregate"), 0);
+}
+
+#[test]
+fn tampered_claim_proof_fails_closed_before_persisting_or_joining() {
+  let dir = TempDir::new();
+  let (env, manifest) = environment(&[1, 1], &dir.0);
+  let parsed =
+    ShardManifest::from_bytes(&fs::read(&manifest).unwrap()).unwrap();
+  let backend = Fake::new();
+  let block = parsed.shards[0].blocks[0].clone();
+  backend.tamper_claim.lock().unwrap().insert(block);
+  let cfg = Config { lanes: 2, exec_jobs: 2, fresh: true, ..config(&dir.0) };
+  let error = lanes::run(&cfg, &backend, &env, &manifest).unwrap_err();
+  assert!(error.contains("failed verification"), "{error}");
+  // Tampered leaf proof must NEVER unlock its parent join or reach the shard
+  // proof index.
+  assert_eq!(backend.entries("aggregate"), 0);
+  let tampered = backend.tampered_keys.lock().unwrap().clone();
+  assert_eq!(tampered.len(), 1);
+  let index_entry =
+    dir.0.join("cache").join("formal-shard-proofs").join(tampered[0].hex());
+  assert!(!index_entry.exists());
+}
+
+#[test]
+fn tampered_join_proof_fails_closed_before_caching_or_root() {
+  let dir = TempDir::new();
+  let (env, manifest) = environment(&[1, 1, 1, 1], &dir.0);
+  let backend = Fake::new();
+  // Post-order 4-leaf plan: leaves 0, 1 -> join 2; leaves 3, 4 -> join 5;
+  // root join(2, 5) -> slot 6.
+  backend.tamper_join.lock().unwrap().insert(2);
+  let cfg = Config { lanes: 2, exec_jobs: 2, fresh: true, ..config(&dir.0) };
+  let error = lanes::run(&cfg, &backend, &env, &manifest).unwrap_err();
+  assert!(error.contains("failed verification"), "{error}");
+  // Tampered join proof must NEVER be persisted to the aggregate cache or
+  // consumed by the root join.
+  assert_eq!(backend.entries("aggregate 6"), 0);
+  assert_eq!(backend.entries("wrap"), 0);
+  let tampered = backend.tampered_keys.lock().unwrap().clone();
+  assert_eq!(tampered.len(), 1);
+  let cache_entry =
+    dir.0.join("cache").join("aggregate").join(tampered[0].hex());
+  assert!(!cache_entry.exists());
 }

@@ -30,7 +30,11 @@ use std::cmp::Reverse;
 use std::collections::{BTreeSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Condvar, Mutex, mpsc};
+use std::sync::{
+  Arc, Condvar, Mutex,
+  atomic::{AtomicBool, Ordering},
+  mpsc,
+};
 use std::thread;
 use std::time::Instant;
 
@@ -41,7 +45,9 @@ use rayon::prelude::*;
 use record_pool::{PoolStats, ProverBudget, RecordPool, RecordReservation};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::backend::{Backend, BackendSlot, PrepareFailure, ProvenClaim, Run};
+use crate::backend::{
+  Backend, BackendSlot, PrepareFailure, ProvenAggregate, ProvenClaim, Run,
+};
 use crate::discharge::{BindingProof, BindingSource, discharge, load_binding};
 use crate::plan::{
   FoldPolicy, PlanOp, SlotSpec, build_specs, reshape_top_levels_by_cost,
@@ -49,8 +55,8 @@ use crate::plan::{
 use crate::prepare::{PreparedRun, prepare_run, validate_root_statement};
 use crate::protocol::ChildKind;
 use crate::store::{
-  decode_wrapper, index_claim, load_cached, persist_wrapper, read_store,
-  write_store,
+  decode_wrapper, index_claim, load_cached, persist_cached, persist_wrapper,
+  read_store, write_store,
 };
 use crate::{format_gib, panic_text};
 
@@ -292,11 +298,51 @@ impl BackgroundTrimmer {
   }
 }
 
-struct PostProveClaim<B: Backend> {
-  worker: usize,
-  shard: usize,
-  proven: ProvenClaim<B::Proof>,
-  secs: f64,
+enum PostProveJob<B: Backend> {
+  Claim {
+    worker: usize,
+    shard: usize,
+    proven: ProvenClaim<B::Proof>,
+    secs: f64,
+  },
+  Join {
+    worker: usize,
+    slot: usize,
+    proven: ProvenAggregate<B::Proof>,
+    secs: f64,
+  },
+}
+
+#[derive(Default)]
+struct PostProveStatsInner {
+  claims: usize,
+  joins: usize,
+  verify_secs: f64,
+  persist_secs: f64,
+}
+
+#[derive(Default)]
+struct PostProveStats(Mutex<PostProveStatsInner>);
+
+impl PostProveStats {
+  fn record_claim(&self, verify_s: f64, persist_s: f64) {
+    let mut inner = self.0.lock().unwrap_or_else(|e| e.into_inner());
+    inner.claims += 1;
+    inner.verify_secs += verify_s;
+    inner.persist_secs += persist_s;
+  }
+
+  fn record_join(&self, verify_s: f64, persist_s: f64) {
+    let mut inner = self.0.lock().unwrap_or_else(|e| e.into_inner());
+    inner.joins += 1;
+    inner.verify_secs += verify_s;
+    inner.persist_secs += persist_s;
+  }
+
+  fn snapshot(&self) -> (usize, usize, f64, f64) {
+    let inner = self.0.lock().unwrap_or_else(|e| e.into_inner());
+    (inner.claims, inner.joins, inner.verify_secs, inner.persist_secs)
+  }
 }
 
 struct ShutdownRun<'a, B: Backend> {
@@ -304,10 +350,12 @@ struct ShutdownRun<'a, B: Backend> {
   prep: &'a WorkQueue<Prep<B>>,
   items: &'a WorkQueue<Item<B>>,
   trimmer: &'a BackgroundTrimmer,
+  aborted: &'a AtomicBool,
 }
 
 impl<B: Backend> Drop for ShutdownRun<'_, B> {
   fn drop(&mut self) {
+    self.aborted.store(true, Ordering::Release);
     self.pool.shutdown();
     self.prep.close();
     self.items.close();
@@ -446,53 +494,139 @@ fn prepare_loop<B: Backend>(
   }
 }
 
-/// Encodes, persists, and indexes proven claims off the GPU proving lane
-/// thread so the lane immediately starts the next prepared proof with zero
-/// serialization, disk-I/O, or host-trim bubble.
+/// Verifies, encodes, persists, and indexes proven claims and joins off the
+/// GPU proving lane thread so the lane immediately starts the next prepared
+/// proof with zero CPU-verify, serialization, disk-I/O, or host-trim bubble.
+///
+/// Strict fail-closed invariant: every unverified proof MUST pass
+/// [`Backend::verify`] BEFORE it is written to store/cache/index or published
+/// to the scheduler for downstream joins.
 fn post_prove_loop<B: Backend>(
   backend: &B,
   run: Run<'_, B::Claim>,
+  prepared: &PreparedRun,
   leaf_slot: &[usize],
   index_dir: Option<&Path>,
-  jobs: &mpsc::Receiver<PostProveClaim<B>>,
+  jobs: &mpsc::Receiver<PostProveJob<B>>,
+  aborted: &AtomicBool,
+  stats: &PostProveStats,
   events: &mpsc::Sender<BackendEvent<B>>,
 ) {
-  for PostProveClaim { worker, shard, proven, secs } in jobs {
-    let result = (|| -> Result<Arc<BackendSlot<B>>, String> {
-      let ProvenClaim { claim, claim_bytes, proof } = proven;
-      let proof_bytes = backend
-        .encode_proof(&proof)
-        .map_err(|e| format!("proof serialization: {e}"))?;
-      let wrapper = IxonProof::new(claim, proof_bytes);
-      let mut wrapper_bytes = Vec::new();
-      wrapper.put(&mut wrapper_bytes);
-      write_store(run.store_dir, &claim_bytes)?;
-      let address = write_store(run.store_dir, &wrapper_bytes)?;
-      if let Some(index_dir) = index_dir {
-        index_claim(index_dir, &claim_bytes, &address)?;
-      }
-      let inner = backend.outer_claim(ChildKind::Ixvm, &claim_bytes);
-      let claims_bytes = backend.claims_bytes(&inner);
-      Ok(Arc::new(BackendSlot::<B> {
-        kind: ChildKind::Ixvm,
-        statement: run.specs[leaf_slot[shard]].statement.clone(),
-        outer_claim: inner,
-        proof,
-        proof_address: Some(address),
-        claims_bytes,
-      }))
-    })();
-    let _ = events.send(Event::Proven {
-      worker,
-      work: Work::Claim(shard),
-      result,
-      secs,
-    });
+  for job in jobs {
+    if aborted.load(Ordering::Acquire) {
+      break;
+    }
+    match job {
+      PostProveJob::Claim { worker, shard, proven, secs } => {
+        let id = prepared.shards[shard].original_id;
+        let result = (|| -> Result<Arc<BackendSlot<B>>, String> {
+          let ProvenClaim { claim, claim_bytes, proof } = proven;
+          if claim_bytes != prepared.shards[shard].statement.claim_bytes {
+            return Err(format!(
+              "claim {id} proof claim bytes do not match expected statement"
+            ));
+          }
+          let inner = backend.outer_claim(ChildKind::Ixvm, &claim_bytes);
+          let t_verify = Instant::now();
+          backend.verify(ChildKind::Ixvm, &inner, &proof).map_err(|error| {
+            format!("claim {id} proof failed verification: {error}")
+          })?;
+          let verify_s = t_verify.elapsed().as_secs_f64();
+          let t_persist = Instant::now();
+          let proof_bytes = backend
+            .encode_proof(&proof)
+            .map_err(|e| format!("proof serialization: {e}"))?;
+          let wrapper = IxonProof::new(claim, proof_bytes);
+          let mut wrapper_bytes = Vec::new();
+          wrapper.put(&mut wrapper_bytes);
+          write_store(run.store_dir, &claim_bytes)?;
+          let address = write_store(run.store_dir, &wrapper_bytes)?;
+          if let Some(index_dir) = index_dir {
+            index_claim(index_dir, &claim_bytes, &address)?;
+          }
+          let persist_s = t_persist.elapsed().as_secs_f64();
+          stats.record_claim(verify_s, persist_s);
+          if verify_s + persist_s >= 0.05 {
+            say(&format!(
+              "post-prove claim {id} ({} trace shards): batch_verify_s {verify_s:.3}s, persist_s {persist_s:.3}s",
+              backend.trace_shards(&proof),
+            ));
+          }
+          let claims_bytes = backend.claims_bytes(&inner);
+          Ok(Arc::new(BackendSlot::<B> {
+            kind: ChildKind::Ixvm,
+            statement: run.specs[leaf_slot[shard]].statement.clone(),
+            outer_claim: inner,
+            proof,
+            proof_address: Some(address),
+            claims_bytes,
+          }))
+        })();
+        let _ = events.send(Event::Proven {
+          worker,
+          work: Work::Claim(shard),
+          result,
+          secs,
+        });
+      },
+      PostProveJob::Join { worker, slot, proven, secs } => {
+        let result = (|| -> Result<Arc<BackendSlot<B>>, String> {
+          let spec = run.specs.get(slot).ok_or("missing aggregate slot spec")?;
+          let (proof, proof_address) = match proven {
+            ProvenAggregate::Cached { proof, address } => {
+              (proof, Some(address))
+            },
+            ProvenAggregate::Unverified(proof) => {
+              let t_verify = Instant::now();
+              backend
+                .verify(ChildKind::Aggr, &spec.outer_claim, &proof)
+                .map_err(|error| {
+                  format!("join {slot} proof failed verification: {error}")
+                })?;
+              let verify_s = t_verify.elapsed().as_secs_f64();
+              let t_persist = Instant::now();
+              let address = persist_cached(
+                run.store_dir,
+                run.cache_dir,
+                run.write_outputs,
+                slot,
+                spec,
+                || backend.encode_proof(&proof),
+              )?;
+              let persist_s = t_persist.elapsed().as_secs_f64();
+              stats.record_join(verify_s, persist_s);
+              if verify_s + persist_s >= 0.05 {
+                say(&format!(
+                  "post-prove join {slot} ({} trace shards): batch_verify_s {verify_s:.3}s, persist_s {persist_s:.3}s",
+                  backend.trace_shards(&proof),
+                ));
+              }
+              (proof, address)
+            },
+          };
+          Ok(Arc::new(BackendSlot::<B> {
+            kind: ChildKind::Aggr,
+            statement: spec.statement.clone(),
+            outer_claim: spec.outer_claim.clone(),
+            proof,
+            proof_address,
+            claims_bytes: backend.claims_bytes(&spec.outer_claim),
+          }))
+        })();
+        let _ = events.send(Event::Proven {
+          worker,
+          work: Work::Join(slot),
+          result,
+          secs,
+        });
+      },
+    }
   }
 }
 
 /// Each job's proving rounds stay on this device; completed proofs
-/// release records and make dependent joins ready.
+/// release records and hand off verification/persistence so dependent joins
+/// only unlock after native verification passes.
 fn prove_loop<B: Backend>(
   backend: &B,
   lane: &B::Lane,
@@ -502,7 +636,7 @@ fn prove_loop<B: Backend>(
   binding: Option<&BindingProof<B>>,
   items: &WorkQueue<Item<B>>,
   pool: &RecordPool,
-  post_prove: &mpsc::Sender<PostProveClaim<B>>,
+  post_prove: &mpsc::Sender<PostProveJob<B>>,
   trimmer: &BackgroundTrimmer,
   events: &mpsc::Sender<BackendEvent<B>>,
 ) {
@@ -511,13 +645,13 @@ fn prove_loop<B: Backend>(
     match item {
       Item::Claim { shard, record } => {
         let t_prove = Instant::now();
-        let result = backend.prove_claim(lane, record);
+        let result = backend.prove_claim_unverified(lane, record);
         let secs = t_prove.elapsed().as_secs_f64();
         trimmer.request();
         match result {
           Ok(proven) => {
-            let _ =
-              post_prove.send(PostProveClaim { worker, shard, proven, secs });
+            let job = PostProveJob::Claim { worker, shard, proven, secs };
+            let _ = post_prove.send(job);
           },
           Err(error) => {
             let _ = events.send(Event::Proven {
@@ -531,15 +665,24 @@ fn prove_loop<B: Backend>(
       },
       Item::Join { slot, staged } => {
         let t_prove = Instant::now();
-        let result = backend.prove_aggregate(lane, run, slot, *staged);
+        let result =
+          backend.prove_aggregate_unverified(lane, run, slot, *staged);
         let secs = t_prove.elapsed().as_secs_f64();
-        let _ = events.send(Event::Proven {
-          worker,
-          work: Work::Join(slot),
-          result,
-          secs,
-        });
         trimmer.request();
+        match result {
+          Ok(proven) => {
+            let job = PostProveJob::Join { worker, slot, proven, secs };
+            let _ = post_prove.send(job);
+          },
+          Err(error) => {
+            let _ = events.send(Event::Proven {
+              worker,
+              work: Work::Join(slot),
+              result: Err(error),
+              secs,
+            });
+          },
+        }
       },
       Item::Root { slot, staged } => {
         let result = (|| -> Result<String, String> {
@@ -2089,8 +2232,9 @@ fn run_manifest<B: Backend>(
     memory_trace::MemoryTrace::start(&pass.pool, pass.accounted, started);
 
   let (events_tx, events_rx) = mpsc::channel::<BackendEvent<B>>();
-  let (post_prove_tx, post_prove_rx) = mpsc::channel::<PostProveClaim<B>>();
   let trimmer = BackgroundTrimmer::new();
+  let post_prove_stats = PostProveStats::default();
+  let aborted = AtomicBool::new(false);
   let prep_queue = WorkQueue::<Prep<B>>::new(pass.executions);
   let item_queue =
     WorkQueue::<Item<B>>::new(prepared_queue_capacity(cfg.lanes));
@@ -2100,24 +2244,11 @@ fn run_manifest<B: Backend>(
       prep: &prep_queue,
       items: &item_queue,
       trimmer: &trimmer,
+      aborted: &aborted,
     };
     {
       let trimmer = &trimmer;
       scope.spawn(move || trimmer.run());
-    }
-    {
-      let events = events_tx.clone();
-      let pass = &pass;
-      scope.spawn(move || {
-        post_prove_loop(
-          backend,
-          run,
-          &pass.leaf_slot,
-          pass.index_dir.as_deref(),
-          &post_prove_rx,
-          &events,
-        )
-      });
     }
     for executor in 0..pass.executions {
       let events = events_tx.clone();
@@ -2140,8 +2271,25 @@ fn run_manifest<B: Backend>(
       });
     }
     for (worker, lane) in pass.lanes.iter().enumerate() {
+      let (post_prove_tx, post_prove_rx) = mpsc::channel::<PostProveJob<B>>();
+      {
+        let events = events_tx.clone();
+        let (pass, aborted, stats) = (&pass, &aborted, &post_prove_stats);
+        scope.spawn(move || {
+          post_prove_loop(
+            backend,
+            run,
+            &pass.prepared,
+            &pass.leaf_slot,
+            pass.index_dir.as_deref(),
+            &post_prove_rx,
+            aborted,
+            stats,
+            &events,
+          )
+        });
+      }
       let events = events_tx.clone();
-      let post_prove = post_prove_tx.clone();
       let (pass, items, trimmer) = (&pass, &item_queue, &trimmer);
       scope.spawn(move || {
         prove_loop(
@@ -2153,13 +2301,12 @@ fn run_manifest<B: Backend>(
           binding,
           items,
           &pass.pool,
-          &post_prove,
+          &post_prove_tx,
           trimmer,
           &events,
         )
       });
     }
-    drop(post_prove_tx);
     drop(events_tx);
 
     let mut scheduler =
@@ -2273,6 +2420,13 @@ fn run_manifest<B: Backend>(
       Err(failures.join("; "))
     }
   });
+  let (verified_claims, verified_joins, verify_secs, persist_secs) =
+    post_prove_stats.snapshot();
+  if verified_claims + verified_joins > 0 {
+    say(&format!(
+      "background post-prove: {verified_claims} claims, {verified_joins} joins verified ({verify_secs:.2}s total batch_verify_s, {persist_secs:.2}s total persist_s)"
+    ));
+  }
   let (trims, trim_secs) = trimmer.stats();
   if trims > 0 {
     say(&format!(

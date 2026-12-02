@@ -20,7 +20,7 @@ use std::{
 
 use aggregate_controller::{
   Backend, BackendSlot, ChildProof, ExtraNode, Identity, PrepareFailure,
-  ProvenClaim, Run, catalog,
+  ProvenAggregate, ProvenClaim, Run, catalog,
   discharge::BindingSource,
   lanes::{self, cell_workspace},
   plan::PlanOp,
@@ -1146,7 +1146,18 @@ impl Formal {
     kind: ChildKind,
     prepared: &HostPrepared<Field>,
   ) -> Result<FormalProof, String> {
-    self.prove_within(lane, kind, prepared, false, self.workspace)
+    self.prove_within_mode(lane, kind, prepared, false, self.workspace, true)
+  }
+
+  /// [`Self::prove`] without trailing inline `verify_batch`, so callers can
+  /// offload CPU verification onto a background worker off the GPU lane.
+  fn prove_unverified(
+    &self,
+    lane: &Lane,
+    kind: ChildKind,
+    prepared: &HostPrepared<Field>,
+  ) -> Result<FormalProof, String> {
+    self.prove_within_mode(lane, kind, prepared, false, self.workspace, false)
   }
 
   /// [`Self::prove`] within a `workspace`-byte host budget, as one trace
@@ -1159,9 +1170,21 @@ impl Formal {
     single_shard: bool,
     workspace: usize,
   ) -> Result<FormalProof, String> {
+    self.prove_within_mode(lane, kind, prepared, single_shard, workspace, true)
+  }
+
+  fn prove_within_mode(
+    &self,
+    lane: &Lane,
+    kind: ChildKind,
+    prepared: &HostPrepared<Field>,
+    single_shard: bool,
+    workspace: usize,
+    verify: bool,
+  ) -> Result<FormalProof, String> {
     let prover = lane.prover(kind)?;
     let options = self.lane_options(lane, single_shard, workspace);
-    let proof = prove_prepared_with(
+    let proof = prove_prepared_with_verify(
       prover,
       &lane.pool,
       &lane.feed,
@@ -1171,6 +1194,7 @@ impl Formal {
       &options,
       single_shard,
       workspace,
+      verify,
     )?;
     if matches!(kind, ChildKind::Ixvm) {
       self.claim_trace_shards.fetch_add(proof.proofs.len(), Ordering::Relaxed);
@@ -1268,6 +1292,33 @@ fn prove_prepared_with(
   single_shard: bool,
   workspace: usize,
 ) -> Result<BatchProof, String> {
+  prove_prepared_with_verify(
+    prover,
+    pool,
+    feed,
+    label,
+    prepared,
+    output,
+    options,
+    single_shard,
+    workspace,
+    true,
+  )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn prove_prepared_with_verify(
+  prover: &Prover,
+  pool: &rayon::ThreadPool,
+  feed: &ShardFeed,
+  label: &str,
+  prepared: &HostPrepared<Field>,
+  output: &[Element],
+  options: &Options,
+  single_shard: bool,
+  workspace: usize,
+  verify: bool,
+) -> Result<BatchProof, String> {
   let record = prepared.record();
   let budget = workspace as u64;
   let batch = prover.plan_record(record, options, 0)?;
@@ -1291,13 +1342,23 @@ fn prove_prepared_with(
     .as_ref()
     .ok_or("the proving plan has no incremental layout")?;
   let run = pool.install(|| {
-    prover.prove_prepared(
-      prepared,
-      output,
-      layout,
-      batch.retention(),
-      batch.pipelined.then_some(feed),
-    )
+    if verify {
+      prover.prove_prepared(
+        prepared,
+        output,
+        layout,
+        batch.retention(),
+        batch.pipelined.then_some(feed),
+      )
+    } else {
+      prover.prove_prepared_unverified(
+        prepared,
+        output,
+        layout,
+        batch.retention(),
+        batch.pipelined.then_some(feed),
+      )
+    }
   })?;
   let circuits = prover.statistics();
   let mut total_cells = 0u64;
@@ -1315,8 +1376,13 @@ fn prove_prepared_with(
       }
     }
   }
+  let verify_note = if verify {
+    format!("batch_verify_s {:.3}s", run.verify_seconds)
+  } else {
+    "verify offloaded".to_string()
+  };
   eprintln!(
-    "[lanes] {label} proof: {} trace shards, trace {:.1}s, proving {:.1}s, population stall {:.1}s{}, total_cells {total_cells}, active_circuits {active_circuits}, planned {} cells and {} rows/shard, device peak {} B",
+    "[lanes] {label} proof: {} trace shards, trace {:.1}s, proving {:.1}s, population stall {:.1}s{}, {verify_note}, total_cells {total_cells}, active_circuits {active_circuits}, planned {} cells and {} rows/shard, device peak {} B",
     run.proof.proofs.len(),
     run.trace_seconds,
     run.proving_seconds,
@@ -2113,6 +2179,18 @@ impl Backend for Formal {
     Ok(ProvenClaim { claim, claim_bytes, proof })
   }
 
+  fn prove_claim_unverified(
+    &self,
+    lane: &Lane,
+    record: ClaimRecord,
+  ) -> Result<ProvenClaim<FormalProof>, String> {
+    let ClaimRecord { claim, claim_bytes, prepared } = record;
+    let _ = lane.ensure_ixvm_and_warm_aggr()?;
+    let proof = self.prove_unverified(lane, ChildKind::Ixvm, &prepared)?;
+    drop(prepared);
+    Ok(ProvenClaim { claim, claim_bytes, proof })
+  }
+
   fn prove_aggregate(
     &self,
     lane: &Lane,
@@ -2157,6 +2235,38 @@ impl Backend for Formal {
       proof_address,
       claims_bytes: self.identity.claims_bytes(&spec.outer_claim),
     }))
+  }
+
+  fn prove_aggregate_unverified(
+    &self,
+    lane: &Lane,
+    run: Run<'_, Vec<u64>>,
+    slot: usize,
+    staged: Staged,
+  ) -> Result<ProvenAggregate<FormalProof>, String> {
+    let spec = run.specs.get(slot).ok_or("missing aggregate slot spec")?;
+    match staged {
+      Staged::Cached(proof, address) => {
+        Ok(ProvenAggregate::Cached { proof, address })
+      },
+      Staged::Executed(prepared) => {
+        let proof = self.prove_unverified(lane, ChildKind::Aggr, &prepared)?;
+        let args = prepared.args().to_vec();
+        drop(prepared);
+        let outer: Vec<u64> = lane
+          .prover(ChildKind::Aggr)?
+          .claim(AGGR_ENTRY, &args, &[])?
+          .iter()
+          .map(PrimeField64::as_canonical_u64)
+          .collect();
+        if outer != spec.outer_claim {
+          return Err(
+            "aggregate prover returned an unexpected outer claim".into(),
+          );
+        }
+        Ok(ProvenAggregate::Unverified(proof))
+      },
+    }
   }
 
   fn wrap_root(
@@ -3757,5 +3867,92 @@ mod tests {
     let mut tampered = grouping.key().to_vec();
     tampered[0] ^= 1;
     assert!(select_ixvm_vk_mode(&tampered, Some(&fixed)).is_err());
+  }
+
+  #[test]
+  fn prove_prepared_unverified_and_background_verify_fail_closed() {
+    let grouping = load_system(GROUPING_FIXTURE, ProtocolParameters::default());
+    let prover = grouping.prover(None).unwrap();
+    let checked = grouping.program().checked();
+    let decoded_args = checked.field().decode(&[3]).unwrap();
+    let channels = default_ixcc_hints(checked.field()).unwrap();
+    let hints = checked.prepare_hint_channels(&[], &channels).unwrap();
+    let record_pool = record_pool::RecordPool::new(usize::MAX / 2, 16 << 20);
+    let res = record_pool.try_admit().unwrap().unwrap();
+    let (record, _) = grouping.program().executor().execute(
+      &hints,
+      "Grouped::run",
+      decoded_args.clone(),
+      &res,
+    );
+    let record = record.unwrap();
+    let output = record.output.clone();
+    let public_args = grouping
+      .program()
+      .plan()
+      .unwrap()
+      .public_args(&record, "Grouped::run", &decoded_args)
+      .unwrap();
+    let prove_options =
+      Options { max_ram_bytes: Some(2 << 30), ..Options::default() };
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(2).build().unwrap();
+    let feed = ShardFeed::new(2).unwrap();
+    let prepared = pool
+      .install(|| {
+        prepare_host_with(
+          &prover,
+          record,
+          "Grouped::run",
+          &public_args,
+          &prove_options,
+          None,
+        )
+      })
+      .unwrap();
+    let proof = prove_prepared_with_verify(
+      &prover,
+      &pool,
+      &feed,
+      "unverified-test",
+      &prepared,
+      &output,
+      &prove_options,
+      false,
+      2 << 30,
+      false,
+    )
+    .unwrap();
+    // Valid proof passes offloaded CPU batch verification before and after
+    // `FormalProof` serialization round-trip.
+    let formal = FormalProof::new(ChildKind::Ixvm, &proof).unwrap();
+    let decoded = BatchProof::from_bytes(&formal.raw).unwrap();
+    grouping
+      .verifier()
+      .verify_batch("Grouped::run", &public_args, &output, &decoded)
+      .unwrap();
+
+    // Tampering serialized proof bytes must fail closed.
+    let mut tampered_raw = formal.raw.to_vec();
+    let mid = tampered_raw.len() / 2;
+    tampered_raw[mid] ^= 0xff;
+    let tampered_res = BatchProof::from_bytes(&tampered_raw)
+      .map_err(|e| e.to_string())
+      .and_then(|batch| {
+        grouping
+          .verifier()
+          .verify_batch("Grouped::run", &public_args, &output, &batch)
+      });
+    assert!(tampered_res.is_err());
+
+    // Valid proof against mismatched public args must fail closed in
+    // `verify_batch`.
+    let mut wrong_args = public_args.clone();
+    wrong_args[0] = checked.field().decode(&[999]).unwrap()[0];
+    assert!(
+      grouping
+        .verifier()
+        .verify_batch("Grouped::run", &wrong_args, &output, &decoded)
+        .is_err()
+    );
   }
 }
