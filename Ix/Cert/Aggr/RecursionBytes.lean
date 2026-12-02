@@ -1,6 +1,8 @@
 import Ix.Cert.Aggr.Recursion
 import CertiFriProofs.P3.ByteLink
 
+set_option autoImplicit false
+
 /-! # CertiFRI's byte-level verifiers as recursive-system verifiers (`Ix.Cert.Aggr.RecursionBytes`)
 
 CertiFRI states the soundness and knowledge-soundness theorems of its byte-level verifiers

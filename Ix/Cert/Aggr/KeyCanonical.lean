@@ -3,6 +3,8 @@ import CertiFriProofs.P3.KeyChecks
 import CertiFriProofs.P3.VerifyBytesPinnedBaseImported
 import Mathlib.Tactic.IntervalCases
 
+set_option autoImplicit false
+
 /-! # The key decoder is canonical (`Ix.Cert.Aggr.KeyCanonical`)
 
 CertiFRI proves that `Wire.decodeKey` reads back what `Wire.encodeKey` writes

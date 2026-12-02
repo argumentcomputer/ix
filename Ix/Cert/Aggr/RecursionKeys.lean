@@ -1,6 +1,8 @@
 import Ix.Cert.Aggr.RecursionBytes
 import CertiFriProofs.P3.ByteLinkPinnedFixed
 
+set_option autoImplicit false
+
 /-! # Several verifying keys and keys generated with the oracle (`Ix.Cert.Aggr.RecursionKeys`)
 
 A recursive tree mixes proofs under several verifying keys (the aggregation key at internal

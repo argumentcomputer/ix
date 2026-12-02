@@ -2,6 +2,8 @@ import Ix.Cert.Aggr.RecursionPinned
 import Ix.Cert.Aggr.Shapes
 import CertiFriProofs.P3.KeyChecks
 
+set_option autoImplicit false
+
 /-! # Soundness of Ix aggregation (`Ix.Cert.Aggr.RecursionIx`)
 
 `ix_aggregation_sound` is `Ix.Cert.Aggr.RecursionPinned.ix_tree_not_good_le` for an aggregation

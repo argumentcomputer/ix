@@ -1,5 +1,7 @@
 import Ix.Cert.Aggr.RecursionKeys
 
+set_option autoImplicit false
+
 /-! # Simultaneous knowledge soundness and recursive proof trees (`Ix.Cert.Aggr.RecursionSim`)
 
 `KnowledgeSound` bounds, for one output of one adversary, the event that the verifier accepts it

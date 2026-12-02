@@ -1,6 +1,8 @@
 import CertiFriProofs.Theory.Oracle.Prob
 import CertiFriProofs.Theory.Oracle.Replay
 
+set_option autoImplicit false
+
 /-! # Knowledge soundness of recursive proof trees in the random-oracle model (`Ix.Cert.Aggr.Recursion`)
 
 A recursive proof system verifies, inside the circuit of a parent proof, the proofs of its

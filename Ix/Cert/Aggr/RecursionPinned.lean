@@ -2,6 +2,8 @@ import Ix.Cert.Aggr.RecursionKeys
 import Ix.Cert.MultiStark.PinnedSoundness
 import CertiFriProofs.P3.SetupKeyedExtractBase
 
+set_option autoImplicit false
+
 /-! # Recursive knowledge soundness of Ix's pinned verifier on two generated keys
 (`Ix.Cert.Aggr.RecursionPinned`)
 
