@@ -11,6 +11,7 @@ import IxCCAiur.BytesPrimLink
 import IxCCAiur.CodecPrimLink
 import IxCCAiur.ContainerPrimLink
 import IxCCAiur.BigNatLower
+import IxCCAiur.ParamsEntrySound
 import IxCCAiur.FuelErase
 import IxCCAiur.DeadFieldErase
 import IxCCAiur.SplitFastpath
@@ -1967,10 +1968,12 @@ def blake3Hex (bytes : ByteArray) : String :=
 
 /-- JSON pin (`PACKAGE.ixa.pin.json`, format `"ixcc-aiur-pin/1"`) recording the
 closure/equations digests, roots, export index, entry, arguments, program-only
-digest (`program_blake3`), and full package digest (`package_blake3`) checked by
+digest (`program_blake3`), full package digest (`package_blake3`), and build-provenance
+flags (`certified_build`, `certified_artifact`, `const_fold`, `vectorized`) checked by
 `ixcc_prove --pin`. -/
 def pinJson (closure : ByteArray) (equations? : Option ByteArray) (roots : List String)
-    (exportIdx : Nat) (entry : String) (args : List Nat) (c : Compiled) : Lean.Json :=
+    (exportIdx : Nat) (entry : String) (args : List Nat) (c : Compiled)
+    (certifiedBuild : Bool := false) (constFold : Bool := true) : Lean.Json :=
   Lean.Json.mkObj [
     ("format", "ixcc-aiur-pin/1"),
     ("closure_blake3", blake3Hex closure),
@@ -1985,7 +1988,12 @@ def pinJson (closure : ByteArray) (equations? : Option ByteArray) (roots : List 
     ("program_bytes", c.programBytes.size),
     ("program_blake3", c.programDigest.toHex),
     ("package_bytes", c.bytes.size),
-    ("package_blake3", c.digest.toHex)]
+    ("package_blake3", c.digest.toHex),
+    ("certified_build", certifiedBuild),
+    ("certified_artifact", c.certifiedArtifact),
+    ("const_fold", constFold),
+    ("vectorized", c.vectorizedCount > 0),
+    ("vectorized_count", c.vectorizedCount)]
 
 /-- Compile `l` once (`compileOptimized` or quotient-aware `DegreeBudget.compileQuotientAware`
 + parallel `Trace.exportPlanPar`), returning chip stats, the serialized `.ixa` artifact,
@@ -2885,8 +2893,9 @@ private def applyPostPrimOpts (src : Src.Program) (P : Fir.Program) (i : Nat)
     (fieldLower : Bool := false)
     (fieldTarget : FieldTarget := .goldilocks)
     (forcePrune : Bool := false)
-    (partialEvalTargeted : Bool := false) : TypedLower.LoweredProgram :=
-  let entryRoot := entryName i
+    (partialEvalTargeted : Bool := false)
+    (entryRootOverride? : Option String := none) : TypedLower.LoweredProgram :=
+  let entryRoot := entryRootOverride?.getD (entryName i)
   let lp0 : TypedLower.LoweredProgram :=
     if fieldLower then
       let explicit := resolveIntrinsicBindings src P resolvedSched lpPre.program.functions
@@ -3088,6 +3097,327 @@ theorem firOptEq_eq : ∀ {o1 o2 : Option Fir.Code}, firOptEq o1 o2 = true → o
 
 end
 
+/-- Total proved-injective equality on `Fir.Fun`. -/
+def firFunEq (f1 f2 : Fir.Fun) : Bool :=
+  (f1.key == f2.key) &&
+  (f1.params == f2.params) &&
+  firCodeEq f1.body f2.body &&
+  (f1.result == f2.result) &&
+  (f1.contracts == f2.contracts) &&
+  (f1.letContracts == f2.letContracts) &&
+  (f1.vars == f2.vars) &&
+  (f1.joins == f2.joins)
+
+theorem firFunEq_eq {f1 f2 : Fir.Fun} (h : firFunEq f1 f2 = true) : f1 = f2 := by
+  cases f1; cases f2
+  simp only [firFunEq, Bool.and_eq_true, beq_iff_eq] at h
+  obtain ⟨⟨⟨⟨⟨⟨⟨rfl, rfl⟩, hbody⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩ := h
+  rw [firCodeEq_eq hbody]
+
+/-- Total proved-injective equality on `Option Fir.Fun`. -/
+def firFunOptEq : Option Fir.Fun → Option Fir.Fun → Bool
+  | none, none => true
+  | some f1, some f2 => firFunEq f1 f2
+  | _, _ => false
+
+theorem firFunOptEq_eq : ∀ {o1 o2 : Option Fir.Fun}, firFunOptEq o1 o2 = true → o1 = o2
+  | none, none, _ => rfl
+  | some _, some _, h => congrArg some (firFunEq_eq h)
+  | none, some _, h | some _, none, h => nomatch h
+
+/-- Total proved-injective structural equality on `Src.NatMap Fir.Fun`. -/
+def firNatMapEq : Src.NatMap Fir.Fun → Src.NatMap Fir.Fun → Bool
+  | .leaf, .leaf => true
+  | .node v1 z1 o1, .node v2 z2 o2 =>
+    firFunOptEq v1 v2 && firNatMapEq z1 z2 && firNatMapEq o1 o2
+  | _, _ => false
+
+theorem firNatMapEq_eq : ∀ {m1 m2 : Src.NatMap Fir.Fun}, firNatMapEq m1 m2 = true → m1 = m2
+  | .leaf, .leaf, _ => rfl
+  | .node _ _ _, .node _ _ _, h => by
+    simp only [firNatMapEq, Bool.and_eq_true] at h
+    rw [firFunOptEq_eq h.1.1, firNatMapEq_eq h.1.2, firNatMapEq_eq h.2]
+  | .leaf, .node _ _ _, h | .node _ _ _, .leaf, h => nomatch h
+
+/-- Total proved-injective equality on `Lam.Known`. -/
+def lamKnownEq (k1 k2 : Lam.Known) : Bool :=
+  (k1.natZero == k2.natZero) &&
+  (k1.natSucc == k2.natSucc) &&
+  (k1.boolFalse == k2.boolFalse) &&
+  (k1.boolTrue == k2.boolTrue) &&
+  (k1.listNil == k2.listNil) &&
+  (k1.listCons == k2.listCons)
+
+theorem lamKnownEq_eq {k1 k2 : Lam.Known} (h : lamKnownEq k1 k2 = true) : k1 = k2 := by
+  cases k1; cases k2
+  simp only [lamKnownEq, Bool.and_eq_true, beq_iff_eq] at h
+  obtain ⟨⟨⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩ := h
+  rfl
+
+/-- Total proved-injective equality on `Fir.Program` (used by `--certified-build` to
+formally verify identity/checker stages of `FirPassCompose.FirChain` and `PWork = PBase`). -/
+def firProgramEq (P1 P2 : Fir.Program) : Bool :=
+  firNatMapEq P1.funs P2.funs &&
+  (P1.size == P2.size) &&
+  (P1.exports == P2.exports) &&
+  (P1.ctors == P2.ctors) &&
+  lamKnownEq P1.known P2.known
+
+theorem firProgramEq_eq {P1 P2 : Fir.Program} (h : firProgramEq P1 P2 = true) : P1 = P2 := by
+  cases P1; cases P2
+  simp only [firProgramEq, Bool.and_eq_true, beq_iff_eq] at h
+  obtain ⟨⟨⟨⟨hm, rfl⟩, rfl⟩, rfl⟩, hk⟩ := h
+  rw [firNatMapEq_eq hm, lamKnownEq_eq hk]
+
+/-- Run `DeadFieldErase.runDeadFieldErase` while retaining the exact `isDead` predicate
+used so `--certified-build` can formally verify `FirChain.dead`. -/
+private def runDeadFieldEraseWithPred (P : Fir.Program)
+    (protectedFuns : Std.HashSet Fir.FunId := {}) :
+    Fir.Program × Nat × (IxCC.Key.CtorKey → Nat → Bool) :=
+  let (PDead, count) := DeadFieldErase.runDeadFieldErase P protectedFuns
+  if count == 0 then
+    (PDead, 0, fun _ _ => false)
+  else
+    let dead := DeadFieldErase.planDeadFields P protectedFuns
+    let isDead : IxCC.Key.CtorKey → Nat → Bool := fun k idx =>
+      match k with
+      | .src cid => dead.contains (cid, idx)
+      | _ => false
+    (PDead, count, isDead)
+
+/-- Local `Prog` function name used for the structured-parameter entry wrapper
+(`ParamsEntry.paramsEntryFn`) so the raw export `main<i>` stays intact in `lpRun` (`hRunSub`). -/
+def paramsEntryName (i : Nat) : String :=
+  s!"params_main{i}"
+
+private def findCtorIdxByKey (P : Fir.Program) (k : IxCC.Key.CtorKey) (arity : Nat) :
+    Option (Nat × String) :=
+  (P.ctors.zipIdx.find? fun (e, _) => e.key == k && e.arity == arity).map fun (e, idx) =>
+    (idx, ctorNameOf idx e.key)
+
+private def inferByteListLayout? (P : Fir.Program) (cert : Fir.Shape.ShapeCert)
+    (d : Nat) : Option ParamsEntry.ByteListLayoutDesc := do
+  let D ← cert.data? d
+  let (kNil, _) ← D.ctors.find? fun (_, fl) => fl.isEmpty
+  let (kCons, _) ← D.ctors.find? fun (_, fl) => fl.length == 2
+  let (idxNil, nilCtor) ← findCtorIdxByKey P kNil 0
+  let (idxCons, consCtor) ← findCtorIdxByKey P kCons 2
+  pure { dataId := d, idxNil, idxCons, nilCtor, consCtor }
+
+private def inferDigestLayout? (P : Fir.Program) (cert : Fir.Shape.ShapeCert)
+    (feat : TypedRep.Features) (d : Nat) : Option ParamsEntry.DigestLayoutDesc := do
+  let D ← cert.data? d
+  let (kMk, _) ← D.ctors.find? fun (_, fl) => fl.length == 8
+  let (idxMk, mkCtor) ← findCtorIdxByKey P kMk 8
+  pure {
+    dataId := d
+    idxMk
+    mkCtor
+    isPtr := TypedRep.dataIsPtr P cert feat d
+  }
+
+private def inferPairLayout? (P : Fir.Program) (cert : Fir.Shape.ShapeCert)
+    (feat : TypedRep.Features) (d : Nat) :
+    Option (ParamsEntry.PairLayoutDesc × IxCC.Shape.Shape × IxCC.Shape.Shape) := do
+  let D ← cert.data? d
+  let (kMk, fl) ← D.ctors.find? fun (_, fl) => fl.length == 2
+  match fl with
+  | [shFst, shSnd] =>
+    let (idxMk, mkCtor) ← findCtorIdxByKey P kMk 2
+    pure ({
+      dataId := d
+      idxMk
+      mkCtor
+      isPtr := TypedRep.dataIsPtr P cert feat d
+      fstNeedsPtr := TypedRep.dataFieldNeedsPtr P cert feat d (TypedRep.repOf P cert feat shFst)
+      sndNeedsPtr := TypedRep.dataFieldNeedsPtr P cert feat d (TypedRep.repOf P cert feat shSnd)
+    }, shFst, shSnd)
+  | _ => none
+
+private def inferListLayout? (P : Fir.Program) (cert : Fir.Shape.ShapeCert)
+    (feat : TypedRep.Features) (d : Nat) :
+    Option (ParamsEntry.ListLayoutDesc × IxCC.Shape.Shape) := do
+  let D ← cert.data? d
+  let (kNil, _) ← D.ctors.find? fun (_, fl) => fl.isEmpty
+  let (kCons, fl) ← D.ctors.find? fun (_, fl) => fl.length == 2
+  match fl with
+  | [shHd, shTl] =>
+    let (idxNil, nilCtor) ← findCtorIdxByKey P kNil 0
+    let (idxCons, consCtor) ← findCtorIdxByKey P kCons 2
+    pure ({
+      dataId := d
+      idxNil
+      idxCons
+      nilCtor
+      consCtor
+      isPtr := TypedRep.dataIsPtr P cert feat d
+      headNeedsPtr := TypedRep.dataFieldNeedsPtr P cert feat d (TypedRep.repOf P cert feat shHd)
+      tailNeedsPtr := TypedRep.dataFieldNeedsPtr P cert feat d (TypedRep.repOf P cert feat shTl)
+    }, shHd)
+  | _ => none
+
+/-- Infer and self-verify a `ParamsEntry.ParamsDesc` for a 9-argument pure verifier root
+`root(p : VerifyParams, d0..d7 : Nat) -> Nat` from `(P, cert)`. Guaranteed by construction
+to return `some desc` only when `desc.matches P cert root = true`. -/
+def inferParamsDesc? (P : Fir.Program) (cert : Fir.Shape.ShapeCert)
+    (root : Fir.FunId) : Option ParamsEntry.ParamsDesc := do
+  let feat := TypedRep.scanFeatures P
+  let _ ← P.fun? root
+  let fsh := cert.fn root
+  match fsh.params with
+  | [.data dParams, _, _, _, _, _, _, _, _] =>
+    let DParams ← cert.data? dParams
+    let (kParams, flParams) ← DParams.ctors.find? fun (_, fl) => fl.length == 7
+    match flParams with
+    | [.data dBytes, .data dBytesList, sBlobs, sRoles, sTrees, .data dTagsList, sAdvice] =>
+      let (idxParams, mkParams) ← findCtorIdxByKey P kParams 7
+      let bytes ← inferByteListLayout? P cert dBytes
+      let (bytesList, shBP) ← inferListLayout? P cert feat dBytesList
+      let (tagsList, shTP) ← inferListLayout? P cert feat dTagsList
+      match shBP, shTP with
+      | .data dBP, .data dTP =>
+        let (bytesPair, shDig, _) ← inferPairLayout? P cert feat dBP
+        let (tagsPair, _, _) ← inferPairLayout? P cert feat dTP
+        match shDig with
+        | .data dDig =>
+          let digest ← inferDigestLayout? P cert feat dDig
+          let params : ParamsEntry.ParamsStructLayoutDesc := {
+            dataId := dParams
+            idxMk := idxParams
+            mkCtor := mkParams
+            isPtr := TypedRep.dataIsPtr P cert feat dParams
+            claimNeedsPtr := TypedRep.dataFieldNeedsPtr P cert feat dParams (TypedRep.repOf P cert feat (.data dBytes))
+            constsNeedsPtr := TypedRep.dataFieldNeedsPtr P cert feat dParams (TypedRep.repOf P cert feat (.data dBytesList))
+            blobsNeedsPtr := TypedRep.dataFieldNeedsPtr P cert feat dParams (TypedRep.repOf P cert feat sBlobs)
+            rolesNeedsPtr := TypedRep.dataFieldNeedsPtr P cert feat dParams (TypedRep.repOf P cert feat sRoles)
+            treesNeedsPtr := TypedRep.dataFieldNeedsPtr P cert feat dParams (TypedRep.repOf P cert feat sTrees)
+            hintsNeedsPtr := TypedRep.dataFieldNeedsPtr P cert feat dParams (TypedRep.repOf P cert feat (.data dTagsList))
+            adviceNeedsPtr := TypedRep.dataFieldNeedsPtr P cert feat dParams (TypedRep.repOf P cert feat sAdvice)
+          }
+          let desc : ParamsEntry.ParamsDesc :=
+            { bytes, digest, bytesPair, bytesList, tagsPair, tagsList, params }
+          if desc.matches P cert root then some desc else none
+        | _ => none
+      | _, _ => none
+    | _ => none
+  | _ => none
+
+/-- Append the 6 certified `ParamsEntry` readers and `paramsEntryFn` to `lp` without modifying
+any existing function in `lp.program.functions` (preserving `hRunSub`). -/
+def appendParamsEntryFns (desc : ParamsEntry.ParamsDesc) (entryLocal : String)
+    (root : Fir.FunId) (lp : TypedLower.LoweredProgram) : TypedLower.LoweredProgram :=
+  let extraFns : List Fn := [
+    WitnessIO.streamToDataByteListFn desc.byteListDesc,
+    ParamsEntry.checkU32Fn,
+    ParamsEntry.readDigestFn desc,
+    ParamsEntry.readKeyedBytesFn desc,
+    ParamsEntry.readKeyedTagsFn desc,
+    ParamsEntry.readParamsFn desc,
+    ParamsEntry.paramsEntryFn desc entryLocal (funName root)
+  ]
+  let existingNames := lp.program.functions.map (·.name)
+  let freshFns := extraFns.filter fun f => !existingNames.contains f.name
+  { lp with
+    program := { lp.program with functions := lp.program.functions ++ freshFns } }
+
+/-- Generalization of `CompressionIntrinsics.aliasEntry` targeting an arbitrary local `Prog`
+function `targetLocal` (used by `--params-entry` to wrap `Prog::params_main<i>(d0..d7) -> ()`
+under `IxVM::verify_claim(d0..d7) -> ()` with `assertOk := false`). -/
+def aliasEntryForName (prog : Aiur.Generic.Program Nat) (targetLocal : String)
+    (entryName? : Option String := none) (assertOk : Bool := false) :
+    Except String CompressionIntrinsics.AliasSpec := do
+  let targetQ := qualified targetLocal
+  let some origFn := prog.functions.find? (·.name == targetLocal)
+    | throw s!"aliasEntryForName: missing entry function '{targetQ}'"
+  unless origFn.typeParams.isEmpty do
+    throw s!"aliasEntryForName: entry '{targetQ}' must be monomorphic"
+  let paramNames := origFn.params.map Prod.fst
+  unless allDistinct paramNames do
+    throw s!"aliasEntryForName: entry '{targetQ}' has duplicate parameter names"
+  if assertOk && origFn.result != .field then
+    throw s!"aliasEntryForName: --assert-ok requires '{targetQ}' to return Field, got {reprStr origFn.result}"
+  match entryName?, assertOk with
+  | none, false =>
+    return {
+      entry := targetQ
+      modName := moduleName
+      fnName := targetLocal
+      targetEntry := targetQ
+      paramNames
+      assertOk := false
+      hasWrapper := false
+      prog
+      extraModule? := none
+    }
+  | _, _ =>
+    let parsed : CompressionIntrinsics.ParsedEntryName ← match entryName? with
+      | some raw => CompressionIntrinsics.parseEntryName raw
+      | none => pure { modName := "Verify", fnName := targetLocal }
+    if parsed.modName == moduleName then
+      if parsed.fnName == targetLocal then
+        if assertOk then
+          throw s!"aliasEntryForName: --assert-ok cannot overwrite '{targetQ}' in place"
+        else
+          return {
+            entry := targetQ
+            modName := moduleName
+            fnName := targetLocal
+            targetEntry := targetQ
+            paramNames
+            assertOk := false
+            hasWrapper := false
+            prog
+            extraModule? := none
+          }
+      else
+        if (Aiur.Modules.memberNames prog).contains parsed.fnName then
+          throw s!"aliasEntryForName: '{parsed.qualified}' collides with an existing member of '{moduleName}'"
+        let wrapperFn : Fn := {
+          name := parsed.fnName
+          typeParams := []
+          params := origFn.params
+          result := if assertOk then .tuple [] else origFn.result
+          body := CompressionIntrinsics.aliasEntryBody targetLocal paramNames assertOk
+          isInline := false
+        }
+        return {
+          entry := parsed.qualified
+          modName := parsed.modName
+          fnName := parsed.fnName
+          targetEntry := targetQ
+          paramNames
+          assertOk
+          hasWrapper := true
+          prog := { prog with functions := prog.functions ++ [wrapperFn] }
+          extraModule? := none
+        }
+    else
+      let qualifiedParams := origFn.params.map fun (n, t) => (n, CompressionIntrinsics.qualifyProgTy t)
+      let qualifiedResult := if assertOk then .tuple [] else CompressionIntrinsics.qualifyProgTy origFn.result
+      let wrapperFn : Fn := {
+        name := parsed.fnName
+        typeParams := []
+        params := qualifiedParams
+        result := qualifiedResult
+        body := CompressionIntrinsics.aliasEntryBody targetQ paramNames assertOk
+        isInline := false
+      }
+      let wrapperMod : Aiur.Modules.Module Nat := {
+        name := parsed.modName
+        body := .definitions { program := { functions := [wrapperFn] } }
+      }
+      return {
+        entry := parsed.qualified
+        modName := parsed.modName
+        fnName := parsed.fnName
+        targetEntry := targetQ
+        paramNames
+        assertOk
+        hasWrapper := true
+        prog
+        extraModule? := some wrapperMod
+      }
+
 /-- Return all function IDs whose `Fir.Code` body differs between `P1` and `P2` (or exists
 in only one of them). -/
 def firProgramBodiesChanged (P1 P2 : Fir.Program) : List Fir.FunId :=
@@ -3162,12 +3492,21 @@ structure TypedOptsTrace where
   lowered : TypedLower.LoweredProgram
   loweredPreFuse : TypedLower.LoweredProgram
   byteListElimFired : Bool := false
+  opaqueContainerElimFired : Bool := false
   /-- Resolved intrinsic bindings across all 5 linkers: `(fnName, intrinsicName, canInline)`. -/
   linkedBindings : List (String × String × Bool) := []
+  /-- Exact `Fir.FunId`s bound by the 5 linkers (for `hRunSub` / `checkRunSub`). -/
+  boundFunIds : List Fir.FunId := []
+  /-- True iff certified linking (`inlineOps := false`, no whole-program type erasure) ran. -/
+  certifiedLinkMode : Bool := false
 
 /-- Fail-closed validation and lowering of `CompressionIntrinsics`, `KernelPrimLink`,
 `BytesPrimLink`, `CodecPrimLink`, and `ContainerPrimLink` in exact pass order, returning both
-the final post-optimization program and the retained pre-InlineFuse `lpRun` + linker trace. -/
+the final post-optimization program and the retained pre-InlineFuse `lpRun` + linker trace.
+When `certifiedLink = true` (enabled by `--certified-build`), all 5 linkers run with
+`inlineOps := false` and no whole-program `ByteList`/`OpaqueContainer` type erasure, keeping
+every unbound function from `lowered0` verbatim in `loweredPreFuse` (`LinkPasses.certifiedLinkFns_hRunSub`)
+and retaining `lowered0.tier` (`hRunTier`). -/
 private def applyTypedOptsCheckedWithTrace (src : Src.Program) (P : Fir.Program) (i : Nat)
     (resolvedSched : Schedule.CircuitSchedule)
     (lowered0 : TypedLower.LoweredProgram)
@@ -3178,7 +3517,11 @@ private def applyTypedOptsCheckedWithTrace (src : Src.Program) (P : Fir.Program)
     (forcePrune : Bool := false)
     (compression : CompressionOptions := {})
     (diagTail : String := "")
-    (partialEvalTargeted : Bool := false) : Except String TypedOptsTrace := do
+    (partialEvalTargeted : Bool := false)
+    (certifiedLink : Bool := false)
+    (paramsAppend? : Option (ParamsEntry.ParamsDesc × String × Fir.FunId) := none) :
+    Except String TypedOptsTrace := do
+  let inlineOps := !certifiedLink
   (CompressionIntrinsics.validateCompressionBindings src P resolvedSched
     lowered0.program.functions lowered0.program.enums
     (compression.emulateGoldilocks || fieldTarget == .goldilocks)
@@ -3192,7 +3535,7 @@ private def applyTypedOptsCheckedWithTrace (src : Src.Program) (P : Fir.Program)
         | .blake3 _ => compression.linkBlake3
         | .witness _ => compression.witnessIO
   let byteListElimFired : Bool :=
-    if nonFieldBindings.isEmpty then false
+    if certifiedLink || nonFieldBindings.isEmpty then false
     else
       let activePairs := nonFieldBindings.map fun b => (b.fnName, b.op)
       match CompressionIntrinsics.inferPureByteListDesc? lowered0.program.enums
@@ -3208,9 +3551,15 @@ private def applyTypedOptsCheckedWithTrace (src : Src.Program) (P : Fir.Program)
           enableGoldilocks := compression.emulateGoldilocks || fieldTarget == .goldilocks
           enableBlake3 := compression.linkBlake3
           enableWitnessIO := compression.witnessIO
-          inlineOps := true
+          inlineOps
           pruneRoots := none }
-      CompressionIntrinsics.lowerCompressionProgram cCfg lowered0
+      if certifiedLink then
+        let fns' := CompressionIntrinsics.lowerCompressionOps cCfg lowered0.program.functions
+        { lowered0 with
+          program := { lowered0.program with functions := fns' }
+          tier := lowered0.tier }
+      else
+        CompressionIntrinsics.lowerCompressionProgram cCfg lowered0
     else
       lowered0
   (KernelPrimLink.validateKernelPrimBindings src P resolvedSched
@@ -3219,41 +3568,94 @@ private def applyTypedOptsCheckedWithTrace (src : Src.Program) (P : Fir.Program)
     lpComp.program.functions lpComp.program.enums
   let lpK : TypedLower.LoweredProgram :=
     if kpBinds.isEmpty then lpComp
-    else KernelPrimLink.lowerKernelPrimProgram
-      { bindings := kpBinds, enums := lpComp.program.enums } lpComp
+    else
+      let kCfg : KernelPrimLink.KernelPrimConfig :=
+        { bindings := kpBinds, inlineOps, enums := lpComp.program.enums, pruneRoots := none }
+      if certifiedLink then
+        let fns' := KernelPrimLink.lowerKernelPrimOps kCfg lpComp.program.functions
+        { lpComp with
+          program := { lpComp.program with functions := fns' }
+          tier := lowered0.tier }
+      else
+        KernelPrimLink.lowerKernelPrimProgram kCfg lpComp
   (BytesPrimLink.validateBytesPrimBindings src P resolvedSched
     lpK.program.functions lpK.program.enums).mapError (· ++ diagTail)
   let bpBinds := BytesPrimLink.resolveBytesPrimBindings src P resolvedSched
     lpK.program.functions lpK.program.enums
   let lpB : TypedLower.LoweredProgram :=
     if bpBinds.isEmpty then lpK
-    else BytesPrimLink.lowerBytesPrimProgram
-      { bindings := bpBinds, inlineOps := true, enums := lpK.program.enums } lpK
+    else
+      let bCfg : BytesPrimLink.BytesPrimConfig :=
+        { bindings := bpBinds, inlineOps, enums := lpK.program.enums, pruneRoots := none }
+      if certifiedLink then
+        let fns' := BytesPrimLink.lowerBytesPrimOps bCfg lpK.program.functions
+        { lpK with
+          program := { lpK.program with functions := fns' }
+          tier := lowered0.tier }
+      else
+        BytesPrimLink.lowerBytesPrimProgram bCfg lpK
   (CodecPrimLink.validateCodecPrimBindings src P resolvedSched
     lpB.program.functions lpB.program.enums (splitTagToU32 := true)).mapError (· ++ diagTail)
   let codBinds := CodecPrimLink.resolveCodecPrimBindings src P resolvedSched
     lpB.program.functions lpB.program.enums (splitTagToU32 := true)
   let lpCod : TypedLower.LoweredProgram :=
     if codBinds.isEmpty then lpB
-    else CodecPrimLink.lowerCodecPrimProgram
-      { bindings := codBinds, enums := lpB.program.enums, splitTagToU32 := true, inlineOps := true } lpB
+    else
+      let codCfg : CodecPrimLink.CodecPrimConfig :=
+        { bindings := codBinds, enums := lpB.program.enums, splitTagToU32 := true,
+          inlineOps, pruneRoots := none }
+      if certifiedLink then
+        let fns' := CodecPrimLink.lowerCodecPrimOps codCfg lpB.program.functions
+        { lpB with
+          program := { lpB.program with functions := fns' }
+          tier := lowered0.tier }
+      else
+        CodecPrimLink.lowerCodecPrimProgram codCfg lpB
   (ContainerPrimLink.validateContainerPrimBindings src P resolvedSched
     lpCod.program.functions lpCod.program.enums).mapError (· ++ diagTail)
   let cpBinds := ContainerPrimLink.resolveContainerPrimBindings src P resolvedSched
     lpCod.program.functions lpCod.program.enums
   let lpC : TypedLower.LoweredProgram :=
     if cpBinds.isEmpty then lpCod
-    else ContainerPrimLink.lowerContainerPrimProgram
-      { bindings := cpBinds, inlineOps := true, enums := lpCod.program.enums } lpCod
+    else
+      let contCfg : ContainerPrimLink.ContainerPrimConfig :=
+        { bindings := cpBinds, inlineOps, enums := lpCod.program.enums, pruneRoots := none }
+      if certifiedLink then
+        let fns' := ContainerPrimLink.lowerContainerPrimOps contCfg lpCod.program.functions
+        { lpCod with
+          program := { lpCod.program with functions := fns' }
+          tier := lowered0.tier }
+      else
+        ContainerPrimLink.lowerContainerPrimProgram contCfg lpCod
+  let opaqueContainerElimFired : Bool :=
+    !certifiedLink && (lpC.program.enums != lpCod.program.enums)
   let linkedBindings : List (String × String × Bool) :=
     (nonFieldBindings.map fun b => (b.fnName, b.op.intrinsicName, b.canInline)) ++
     (kpBinds.map fun b => (b.fnName, b.op.intrinsicName, b.canInline)) ++
     (bpBinds.map fun b => (b.fnName, b.op.intrinsicName, b.canInline)) ++
     (codBinds.map fun b => (b.fnName, b.op.intrinsicName, b.canInline)) ++
     (cpBinds.map fun b => (b.fnName, b.op.intrinsicName, b.canInline))
-  let lowered := applyPostPrimOpts src P i resolvedSched lpC
-    inlineFuse partialEval fieldLower fieldTarget forcePrune partialEvalTargeted
-  return { lowered, loweredPreFuse := lpC, byteListElimFired, linkedBindings }
+  let boundNameSet : Std.HashSet String :=
+    linkedBindings.foldl (init := {}) fun s (nm, _, _) => s.insert nm
+  let boundFunIds : List Fir.FunId :=
+    P.funList.filterMap fun (fid, _) =>
+      if boundNameSet.contains (funName fid) then some fid else none
+  let (lpRun, entryRootOverride?) : TypedLower.LoweredProgram × Option String :=
+    match paramsAppend? with
+    | some (desc, entryLocal, root) =>
+      (appendParamsEntryFns desc entryLocal root lpC, some entryLocal)
+    | none => (lpC, none)
+  let lowered := applyPostPrimOpts src P i resolvedSched lpRun
+    inlineFuse partialEval fieldLower fieldTarget forcePrune partialEvalTargeted entryRootOverride?
+  return {
+    lowered
+    loweredPreFuse := lpRun
+    byteListElimFired
+    opaqueContainerElimFired
+    linkedBindings
+    boundFunIds
+    certifiedLinkMode := certifiedLink
+  }
 
 /-- Fail-closed validation and lowering of `CompressionIntrinsics`, `KernelPrimLink`,
 `BytesPrimLink`, `CodecPrimLink`, and `ContainerPrimLink` in exact pass order (running
@@ -3291,6 +3693,7 @@ structure TypedLoweredResult where
   /-- Intermediate Fir programs and trace retained for decided certified-build checks. -/
   firInput : Fir.Program := default
   firDead : Fir.Program := default
+  deadIsDead : IxCC.Key.CtorKey → Nat → Bool := fun _ _ => false
   firPoly : Fir.Program := default
   polyOrigOf : Array Fir.FunId := #[]
   firBase : Fir.Program := default
@@ -3299,7 +3702,12 @@ structure TypedLoweredResult where
   loweredRaw? : Option TypedLower.LoweredProgram := none
   loweredPreFuse? : Option TypedLower.LoweredProgram := none
   byteListElimFired : Bool := false
+  opaqueContainerElimFired : Bool := false
   linkedBindings : List (String × String × Bool) := []
+  boundFunIds : List Fir.FunId := []
+  certifiedLinkMode : Bool := false
+  paramsDesc? : Option ParamsEntry.ParamsDesc := none
+  paramsEntryName? : Option String := none
   ptrEqWrapFns : List (Fir.FunId × String × Bool) := []
 
 mutual
@@ -3868,15 +4276,17 @@ def lowerTyped (src : Src.Program) (P : Fir.Program) (i : Nat)
     (fuelEraseMin : Nat := FuelErase.depthRowBound)
     (deadFieldErase : Bool := true)
     (constFold : Bool := true)
-    (partialEvalTargeted : Bool := false) : Except String TypedLoweredResult := do
+    (partialEvalTargeted : Bool := false)
+    (certifiedLink : Bool := false)
+    (paramsEntry : Bool := false) : Except String TypedLoweredResult := do
   let resolvedSched := resolveSchedule src P sched
   let feRes : FuelErase.FuelEraseResult :=
     if fuelErase then FuelErase.runFuelErase src P resolvedSched fuelEraseMin false
     else { program := P, plan := .leaf, erasedCount := 0, peelCount := 0, passCount := 0, exact2Pow39 := true }
-  let (PDead, deadFieldsErased) :=
+  let (PDead, deadFieldsErased, deadIsDead) :=
     if deadFieldErase then
-      DeadFieldErase.runDeadFieldErase feRes.program (protectedIntrinsicFuns resolvedSched)
-    else (feRes.program, 0)
+      runDeadFieldEraseWithPred feRes.program (protectedIntrinsicFuns resolvedSched)
+    else (feRes.program, 0, fun _ _ => false)
   let (PPoly0, origOf, polyClones0) :=
     PolyFunSpecialize.runPolyFunSpecialize PDead (TypedRep.shapeInferConfig src)
       (protectedPolyFuns src PDead resolvedSched)
@@ -3902,14 +4312,30 @@ def lowerTyped (src : Src.Program) (P : Fir.Program) (i : Nat)
   let (lowered0, bigNatPlan) ← (BigNatLower.lowerProgramWithBigNat PWork cert resolvedSched).mapError fun e =>
     e ++ diagnoseLargeLit src PWork cert shapeAccepted0 foldedOk e
   let ptrEqWrapFns := collectPtrEqWrapFns src PWork resolvedSched lowered0
+  let paramsAppend? : Option (ParamsEntry.ParamsDesc × String × Fir.FunId) ←
+    if paramsEntry then
+      let some root := PWork.exports[i]?
+        | throw s!"params-entry: missing export index {i}"
+      let some desc := inferParamsDesc? PWork cert root
+        | throw s!"params-entry: export {i} (f{root}) does not match VerifyParams(p, d0..d7) -> Nat shape"
+      pure (some (desc, paramsEntryName i, root))
+    else
+      pure none
+  let paramsDesc? := paramsAppend?.map (·.1)
+  let paramsEntryName? := paramsAppend?.map (·.2.1)
   let diagTail :=
     s!" [fuel-erase: erased={feRes.erasedCount}(peel={feRes.peelCount},pass={feRes.passCount}) {feRes.diag}; " ++
     s!"poly-clones={polyClones}; poly-shape: {shapeDiag}; big-nat: vars={bigNatPlan.bigVars.size},rets={bigNatPlan.bigRets.size},fields={bigNatPlan.bigDataFields.size}]"
   let optsTrace ← applyTypedOptsCheckedWithTrace src PWork i resolvedSched lowered0
     inlineFuse partialEval fieldLower fieldTarget false compression diagTail partialEvalTargeted
+    certifiedLink paramsAppend?
   let lowered := optsTrace.lowered
-  let aliasSpec ← CompressionIntrinsics.aliasEntry lowered.program i
-    compression.entryName compression.assertOk
+  let aliasSpec ← match paramsEntryName? with
+    | some pEntry =>
+      aliasEntryForName lowered.program pEntry compression.entryName false
+    | none =>
+      CompressionIntrinsics.aliasEntry lowered.program i
+        compression.entryName compression.assertOk
   let entry := aliasSpec.entry
   let aliasSpec? := if aliasSpec.hasWrapper then some aliasSpec else none
   let exportRep := lowered.exportReps[i]?.getD .obj
@@ -3920,6 +4346,7 @@ def lowerTyped (src : Src.Program) (P : Fir.Program) (i : Nat)
     shapeDiag
     firInput := P
     firDead := PDead
+    deadIsDead
     firPoly := PPoly
     polyOrigOf := origOf
     firBase := PBase
@@ -3928,7 +4355,12 @@ def lowerTyped (src : Src.Program) (P : Fir.Program) (i : Nat)
     loweredRaw? := some lowered0
     loweredPreFuse? := some optsTrace.loweredPreFuse
     byteListElimFired := optsTrace.byteListElimFired
+    opaqueContainerElimFired := optsTrace.opaqueContainerElimFired
     linkedBindings := optsTrace.linkedBindings
+    boundFunIds := optsTrace.boundFunIds
+    certifiedLinkMode := optsTrace.certifiedLinkMode
+    paramsDesc?
+    paramsEntryName?
     ptrEqWrapFns
   }
 
@@ -3952,6 +4384,7 @@ structure TypedLinked where
   /-- Intermediate Fir programs and trace retained for decided certified-build checks. -/
   firInput : Fir.Program := default
   firDead : Fir.Program := default
+  deadIsDead : IxCC.Key.CtorKey → Nat → Bool := fun _ _ => false
   firPoly : Fir.Program := default
   polyOrigOf : Array Fir.FunId := #[]
   firBase : Fir.Program := default
@@ -3960,7 +4393,12 @@ structure TypedLinked where
   loweredRaw? : Option TypedLower.LoweredProgram := none
   loweredPreFuse? : Option TypedLower.LoweredProgram := none
   byteListElimFired : Bool := false
+  opaqueContainerElimFired : Bool := false
   linkedBindings : List (String × String × Bool) := []
+  boundFunIds : List Fir.FunId := []
+  certifiedLinkMode : Bool := false
+  paramsDesc? : Option ParamsEntry.ParamsDesc := none
+  paramsEntryName? : Option String := none
   ptrEqWrapFns : List (Fir.FunId × String × Bool) := []
 
 /-- Infer & check `Fir.Shape.ShapeCert`, resolve `Schedule.byAddress`, optionally run
@@ -3977,9 +4415,11 @@ def linkTyped (src : Src.Program) (P : Fir.Program) (i : Nat)
     (fuelEraseMin : Nat := FuelErase.depthRowBound)
     (deadFieldErase : Bool := true)
     (constFold : Bool := true)
-    (partialEvalTargeted : Bool := false) : Except String TypedLinked := do
+    (partialEvalTargeted : Bool := false)
+    (certifiedLink : Bool := false)
+    (paramsEntry : Bool := false) : Except String TypedLinked := do
   let res ← lowerTyped src P i sched inlineFuse partialEval fieldLower .goldilocks compression
-    fuelErase fuelEraseMin deadFieldErase constFold partialEvalTargeted
+    fuelErase fuelEraseMin deadFieldErase constFold partialEvalTargeted certifiedLink paramsEntry
   let program := linkedProgramWithAllPrims F
     (compression.toLinkConfig res.aliasSpec?) res.lowered
   let prepared ← Aiur.Modules.prepare program [res.entry]
@@ -4000,6 +4440,7 @@ def linkTyped (src : Src.Program) (P : Fir.Program) (i : Nat)
     shapeDiag := res.shapeDiag
     firInput := res.firInput
     firDead := res.firDead
+    deadIsDead := res.deadIsDead
     firPoly := res.firPoly
     polyOrigOf := res.polyOrigOf
     firBase := res.firBase
@@ -4008,7 +4449,12 @@ def linkTyped (src : Src.Program) (P : Fir.Program) (i : Nat)
     loweredRaw? := res.loweredRaw?
     loweredPreFuse? := res.loweredPreFuse?
     byteListElimFired := res.byteListElimFired
+    opaqueContainerElimFired := res.opaqueContainerElimFired
     linkedBindings := res.linkedBindings
+    boundFunIds := res.boundFunIds
+    certifiedLinkMode := res.certifiedLinkMode
+    paramsDesc? := res.paramsDesc?
+    paramsEntryName? := res.paramsEntryName?
     ptrEqWrapFns := res.ptrEqWrapFns
   }
 
@@ -4608,7 +5054,7 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
       vectorizedSpecs := vecSpecs
       inlinedFnCount
       maxExpandDepth
-      certifiedArtifact := true
+      certifiedArtifact := vecSpecs.isEmpty && !vectorize.isActive
     }
   | some d =>
     let t0 ← IO.monoMsNow
@@ -4718,7 +5164,7 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
       vectorizedSpecs := vecSpecs
       inlinedFnCount
       maxExpandDepth
-      certifiedArtifact := true
+      certifiedArtifact := vecSpecs.isEmpty && !vectorize.isActive
     }
 
 /-- Prepare, check world, optimize in one parallel pass (with optional per-chip
