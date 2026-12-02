@@ -707,7 +707,7 @@ info: Ix.Cert.MultiStarkRefinement.mutated_drop_closure_pairs_unsound : Ix.Cert.
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.MultiStarkRefinement.mutated_drop_ext_is_zero_fails_pin
 /-- info: 'Ix.Cert.MultiStarkRefinement.mutated_drop_ext_is_zero_unsound' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.MultiStarkRefinement.mutated_drop_ext_is_zero_unsound
-/-- info: 'Ix.Cert.MultiStarkRefinement.mutated_drop_closure_pairs_unsound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStarkRefinement.mutated_drop_closure_pairs_unsound' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.MultiStarkRefinement.mutated_drop_closure_pairs_unsound
 
 -- 6. Strict nonzero-inverse guards, strict closure-pair inequality, and vectorized ROM lanes
