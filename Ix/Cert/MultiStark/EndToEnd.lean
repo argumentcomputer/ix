@@ -34,18 +34,17 @@ certification stack alongside the Mathlib-free executable verifier
    (`ixvm_circuit_sound_of_extracted_trace`).
 
 ## Current Scope & Remaining Inter-Stage Bridges
-- **Horner-vs-tensor batching & shipped `v6` verifier gap:** `CertiFRI`'s proved
-  `Fri.verify` soundness theorems (`goldilocks_pruned_fri_soundness`, `CertiFriProofs.Audit128`)
-  cover Horner-batched, binary-folding FRI over a 64-byte `Digest64` type (or plain unkeyed
-  BLAKE3 in the quadratic-extension model), whereas the shipped Protocol `v6` verifier uses
-  multilinear tensor batching (`FriBatching::Tensor`), cubic extension `Fp^3`, and 32-byte
-  `BLAKE3 derive_key` digests. No soundness theorem covers the shipped tensor-batched `v6`
-  verifier.
-- **Executable verifier ↔ ROM model gap:** No theorem here yet bridges the executable
-  `Ix.Cert.MultiStark.{verifyBatch, verifyBatchBytes}` / `shardFriChallenges` BLAKE3 transcript
-  (which omits observing `points`) to `goldilocks_pruned_fri_soundness` (which uses CertiFRI's
-  standalone `freeChallenger` ROM) or to `soundness_dynamic_rom` (which is parameterized by an
-  abstract `RbrSound` predicate not yet instantiated to the full multi-shard verifier).
+- **Soundness of the executable verifier:** the theorems of this file
+  (`goldilocks_pruned_fri_soundness`, over CertiFRI's standalone `freeChallenger` model) are not
+  about `Ix.Cert.MultiStark.verifyBatchBytes`. Random-oracle soundness of `verifyBatchBytes` on
+  pinned keys (keyed BLAKE3 with domain separation, tensor batching, `Fp^3`) is in
+  `Ix.Cert.MultiStark.PinnedSoundness`, from CertiFRI's byte-level statements. Those are
+  soundness statements (a witness exists); knowledge soundness with a straight-line extractor is
+  not at the pinned CertiFRI commit.
+- **Recursion:** none of these statements is about a proof verified inside an Aiur circuit,
+  which evaluates BLAKE3 rather than querying an oracle. The composition through recursive
+  circuits and the assumption it needs are in `Ix.Cert.Aggr.Recursion`
+  (`docs/recursion-soundness.md`).
 - **Extracted-trace entry point:** `ixvm_circuit_sound_of_extracted_trace` starts from
   already-extracted trace hypotheses (`rom`, `rows`, `inspected`, `hbal`, `hmemseg`) rather
   than extracting those trace polynomials cryptographically from `verifyBatchBytes` acceptance.

@@ -1,0 +1,67 @@
+import Ix.Cert.Aggr.RecursionBytes
+
+/-! # Recursion soundness audit surface (`Ix.Cert.Aggr.RecursionAudit`)
+
+Pins the statement of the named recursion assumption (`InCircuitHashesAreOracleQueries`), the
+statement of the composition theorem (`prob_tree_not_good_le`), and the axioms of every theorem
+of `Ix.Cert.Aggr.Recursion` and `Ix.Cert.Aggr.RecursionBytes`: `[propext, Classical.choice,
+Quot.sound]` at most, no `sorry`, no custom axiom, no `native_decide`.
+-/
+
+/-- info: def Ix.Cert.Aggr.Recursion.InCircuitHashesAreOracleQueries : {X : Type} →
+  {Y : X → Type} →
+    [DecidableEq X] →
+      {Node : Type} → [(x : X) → Fintype (Y x)] → Ix.Cert.Aggr.Recursion.RecSystem Y Node → (ℕ → ℝ) → Prop :=
+fun {X} {Y} [DecidableEq X] {Node} [(x : X) → Fintype (Y x)] R δ =>
+  ∀ (A : Type) (adv : CertiFri.Oracle.OracleComp Y A) (Q : ℕ),
+    adv.QueryBound Q →
+      ∀ (out : A → Node),
+        CertiFri.Oracle.OracleComp.prob
+            (fun r l =>
+              Ix.Cert.Aggr.Recursion.Accepts R.verifier l (out r.1) ∧
+                R.Good l (out r.1) ∧
+                  ∃ c ∈ R.children l (out r.1), ¬Ix.Cert.Aggr.Recursion.CallsLogged (R.calls l (out r.1) c) l)
+            (Ix.Cert.Aggr.Recursion.experiment R.verifier adv out) [] ≤
+          δ Q -/
+#guard_msgs (whitespace := lax) in #print Ix.Cert.Aggr.Recursion.InCircuitHashesAreOracleQueries
+
+/-- info: @Ix.Cert.Aggr.Recursion.prob_tree_not_good_le : ∀ {X : Type} {Y : X → Type} [inst : DecidableEq X] {Node : Type}
+  [inst_1 : (x : X) → Fintype (Y x)] [∀ (x : X), Nonempty (Y x)] [Inhabited Node]
+  (R : Ix.Cert.Aggr.Recursion.RecSystem Y Node) {b : ℕ},
+  Ix.Cert.Aggr.Recursion.CircuitVerifies R b →
+    ∀ {κ δ : ℕ → ℝ},
+      Ix.Cert.Aggr.Recursion.KnowledgeSound R.verifier R.Good κ →
+        Ix.Cert.Aggr.Recursion.InCircuitHashesAreOracleQueries R δ →
+          ∀ {A : Type} (adv : CertiFri.Oracle.OracleComp Y A) {Q : ℕ},
+            adv.QueryBound Q →
+              ∀ (root : A → Node) (d : ℕ),
+                CertiFri.Oracle.OracleComp.prob
+                    (fun r l =>
+                      r.2 = true ∧
+                        ∃ p,
+                          p.length ≤ d ∧
+                            ∃ n, Ix.Cert.Aggr.Recursion.nodeAt R.children l (root r.1) p = some n ∧ ¬R.Good l n)
+                    (Ix.Cert.Aggr.Recursion.experiment R.verifier adv root) [] ≤
+                  ↑(Ix.Cert.Aggr.Recursion.nodeBound b d) * (κ (Q + R.verifier.queries) + δ (Q + R.verifier.queries)) -/
+#guard_msgs (whitespace := lax) in #check @Ix.Cert.Aggr.Recursion.prob_tree_not_good_le
+
+/-- info: 'Ix.Cert.Aggr.Recursion.prob_tree_not_good_le' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.Recursion.prob_tree_not_good_le
+/-- info: 'Ix.Cert.Aggr.Recursion.prob_tree_not_holds_le' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.Recursion.prob_tree_not_holds_le
+/-- info: 'Ix.Cert.Aggr.Recursion.prob_le_experiment_logged' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.Recursion.prob_le_experiment_logged
+/-- info: 'Ix.Cert.Aggr.Recursion.exists_bad_of_not_good' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.Recursion.exists_bad_of_not_good
+/-- info: 'Ix.Cert.Aggr.Recursion.prob_logged' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.Recursion.prob_logged
+/-- info: 'Ix.Cert.Aggr.Recursion.length_paths' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.Recursion.length_paths
+/-- info: 'Ix.Cert.Aggr.Recursion.chain_tree_bound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.Recursion.chain_tree_bound
+/-- info: 'Ix.Cert.Aggr.Recursion.not_inCircuitHashesAreOracleQueries' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.Recursion.not_inCircuitHashesAreOracleQueries
+/-- info: 'Ix.Cert.Aggr.Recursion.experiment_ofComputes' does not depend on any axioms -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.Recursion.experiment_ofComputes
+/-- info: 'Ix.Cert.Aggr.Recursion.accepts_ofComputes' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.Recursion.accepts_ofComputes

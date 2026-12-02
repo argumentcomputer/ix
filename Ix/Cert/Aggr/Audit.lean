@@ -14,8 +14,12 @@ They pair those tree-level invariants with `AggregateProgramAstPinned` on
 `MultiStark.aggregateProgram`, `RecursionVerifierAstPinned` on
 `MultiStark.recursionProgram`, `SecurityEnvelopeOk` (query-phase floors), and explicit
 `LinkedCircuitEntry` preservation for Shape 18 Mode 3a. Per-child `verifyBatchBytes`
-acceptance in `AcceptedAggrTree` comes from the assumed `VerifiedChildProof` witness
-(and `verifyBatchBytes` itself has no soundness theorem; all `hi - lo` shard proofs verified
+acceptance in `AcceptedAggrTree` comes from the assumed `VerifiedChildProof` witness, and is an
+existence statement (`∃ proofBytes, verifyBatchBytes … = true`) against BLAKE3 that does not
+imply the child's statement. `verifyBatchBytes` on pinned keys has random-oracle soundness
+theorems (`Ix.Cert.MultiStark.Pinned`); composing them through the recursive circuit needs the
+recursion heuristic (`Ix.Cert.Aggr.Recursion`, `docs/recursion-soundness.md`). All `hi - lo`
+shard proofs verified
 by every Shape 10 range leaf are carried in `AcceptedAggrTree.rangeLeaf` and included in
 `t.childProofs` and `t.verificationCount`). Sharded `CheckEnv` roots built from closed
 conditional-shard DAG partitions compose to a set-theoretic `Ix.Kernel.Model W` via

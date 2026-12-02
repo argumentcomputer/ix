@@ -447,12 +447,12 @@ theorem securityEnvelopeOk_iff (p : StarkParams) :
       hud, hj⟩
     exact ⟨hc, hfl, hma, hlb1, hlb4, hnq, hcp, hqp, hsec, hud, hj⟩
 
-/-! ## 4. Real-Valued Multi-Node ROM Tree Soundness Union Bound -/
+/-! ## 4. Sum of a List of Per-Node Bounds -/
 
-/-- **Union Bound over an `M`-Node Aggregation Tree (`tree_rom_error_bound`):**
-Given a finite list of `M` recursive verification nodes whose individual ROM soundness failure
-probabilities `p_i` each satisfy `p_i ≤ ε` (with `0 ≤ ε`), the union bound `∑_{i} p_i` is at
-most `(M : ℝ) * ε`! -/
+/-- **Sum of `M` reals each at most `ε` (`tree_rom_error_bound`):** `∑ p_i ≤ M ε`. This is the
+arithmetic step of a union bound; the `p_i` are not tied to any experiment here. The
+probabilistic composition over an aggregation tree is
+`Ix.Cert.Aggr.Recursion.prob_tree_not_good_le`. -/
 theorem tree_rom_error_bound (probs : List ℝ) {ε : ℝ} (hbound : ∀ p ∈ probs, p ≤ ε) :
     probs.sum ≤ (probs.length : ℝ) * ε := by
   induction probs with

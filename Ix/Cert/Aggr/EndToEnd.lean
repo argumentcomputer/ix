@@ -14,7 +14,8 @@ explicit `AcceptedAggrTree` witness tree down to:
   `Aiur.Modules.Prepared.depth_grouped_activated_heap_sound_goldilocks_observed`),
 - Recursive `MultiStark.recursionProgram` verification (`recursion_obs_refines_verifyBatch`),
   including every Shape `10` (`aggr_range_leaf`) shard verification,
-- Multi-node ROM tree error union bound (`tree_rom_error_bound`),
+- the arithmetic `nodeProbs.sum ≤ M ε` (`tree_rom_error_bound`) for a caller-supplied list
+  `nodeProbs` that no hypothesis relates to an experiment or to FRI soundness,
 - Inductive 19-shape soundness (`Aggr.aggrDerivation19_checkEnv_sound`,
   `Aggr.aggrDerivation19_linked_checkEnv_sound`, `Aggr.aggrDerivation19_catalog_sound`,
   `Aggr.aggrDerivation19_dynamicLink_sound`, lifted here to `aggregated_root_catalog_sound` and
@@ -31,7 +32,14 @@ explicit `AcceptedAggrTree` witness tree down to:
 **Scope Honesty Note:** `aggregated_root_sound` is a **stage-isolated** composition theorem:
 `t : AcceptedAggrTree` and `nodeProbs` are passed as explicit witnesses alongside the extracted
 `prepared.ObsFn ixAggrEntry` derivation; mechanical extraction of `AcceptedAggrTree` from
-`ObsFn ixAggrEntry` and linking `nodeProbs` to FRI soundness remain tracked follow-up bridges.
+`ObsFn ixAggrEntry` and linking `nodeProbs` to FRI soundness are not proved.
+
+The child-verification conjunct `t.HasTreeCollision ∨ ∀ vp ∈ t.childProofs, ∃ proofBytes,
+verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true` says that an accepting proof exists
+for each child, against the fixed hash BLAKE3. Accepting proofs of false statements exist for a
+fixed hash, so this conjunct does not imply any child statement. Turning a child the circuit
+accepted into a true child statement needs knowledge soundness and the recursion heuristic:
+`Ix.Cert.Aggr.Recursion.prob_tree_not_good_le` (`docs/recursion-soundness.md`).
 
 Also includes five constructive negative controls verifying rejection of:
 1. Weak Shape 17 security envelopes (`< 220` conjectured security bits),
@@ -63,21 +71,20 @@ Given:
    deployed `MultiStark.aggregateProgram` at entry `MultiStark::ix_aggr`, satisfying sharded
    `MEMSEG = 16` interval balance, `Plan.inspectRow`, and Goldilocks field-level LogUp balance;
 2. A stage-isolated 19-shape aggregation proof tree `t : AcceptedAggrTree sem batchClaim rootStmt`
-   whose `M = t.verificationCount` recursive Multi-STARK child verifications have per-node
-   ROM failure probabilities `nodeProbs` each bounded by `ε`;
+   with `M = t.verificationCount` child verifications, and a list `nodeProbs` of `M` reals each
+   at most `ε` (not related to any experiment);
 
 Then:
 - Both deployed Aiur programs (`MultiStark.recursionProgram` and `MultiStark.aggregateProgram`)
   satisfy their kernel-checked AST pins;
 - The outer trace yields an observed `MultiStark::ix_aggr` derivation whose calls are carried
   by `compiled.traceROM rom`;
-- The cumulative ROM error bound across all `M` recursive verifications satisfies
-  `nodeProbs.sum ≤ (t.verificationCount : ℝ) * ε`;
+- `nodeProbs.sum ≤ (t.verificationCount : ℝ) * ε` (arithmetic on the supplied list);
 - The root statement satisfies `AggrNodeHolds sem rootStmt` (via `AggrDerivation19` across
   all 19 shapes `0..18`); and
 - EITHER some recursive child verification hashed a concrete BLAKE3 collision (`t.HasTreeCollision`),
-  OR every recursive child verification in `t` passes the certified out-of-circuit verifier
-  `Ix.Cert.MultiStark.verifyBatchBytes = true`! -/
+  OR for every child of `t` some proof bytes are accepted by `Ix.Cert.MultiStark.verifyBatchBytes`
+  (an existence statement against BLAKE3, which does not imply the child's statement). -/
 theorem aggregated_root_sound
     -- Outer `MultiStark.aggregateProgram` trace extraction
     (prepared : Aiur.Modules.Prepared MultiStark.aggregateProgram)
