@@ -877,43 +877,60 @@ theorem runInterleavedCircuitWith_bundle (V : Type w) [SetTheory V]
     obtain ⟨planned, steps⟩ := ps
     rw [hplan] at h
     dsimp only at h
-    cases hexec : ClaimVerify.execInterleavedFinalLoop
-        (ClaimVerify.resolveEvEntriesCircuit rt st rt.evidence).1
-        (mkFinalEnvWithPrim
-          (match allowNativePrims with
-           | true => ClaimVerify.primEnableForPlan (mkFinalTrie planned) steps
-           | false => PrimEnable.none)
-          (mkFinalTrie planned) 0, 0, Env.empty) steps with
-    | none => rw [hexec] at h; exact nomatch h
-    | some fin =>
-      obtain ⟨ctx', limit', env'⟩ := fin
-      rw [hexec] at h
-      dsimp only at h
-      cases hlim : Nat.beq limit' planned.length with
-      | false => rw [hlim] at h; exact nomatch h
-      | true =>
-        rw [hlim] at h
-        cases h
-        have hlimEq : limit' = planned.length := (natBeq_eq_true limit' planned.length).mp hlim
-        have hwit : StepsAssumedWitnessed rt st steps :=
-          planInterleavedLoopCircuit_steps_witnessed st.order .empty
-            { trie := KeyTrie.empty, env := Env.empty, revPlanned := [] } [] planned steps
-            (fun _ ha => ha) (fun _ hm => nomatch hm) hplan
-        let p := match allowNativePrims with
-          | true => ClaimVerify.primEnableForPlan (mkFinalTrie planned) steps
-          | false => PrimEnable.none
-        have hinv : FinalTrieInv (mkFinalEnvWithPrim p (mkFinalTrie planned) 0).trie :=
-          mkFinalTrie_inv planned
-        have hag0 : EnvAgree (mkFinalEnvWithPrim p (mkFinalTrie planned) 0).trie 0 Env.empty :=
-          mkFinalTrie_agree planned
-        have hcaps0 : FinalCapsMatch (mkFinalEnvWithPrim p (mkFinalTrie planned) 0) Env.empty :=
-          FinalCapsMatch.mkFinalEnvWithPrim (prim := p) hag0
-        have hnlaEnd : NoLateAux (mkFinalEnvWithPrim p (mkFinalTrie planned) 0).trie limit' :=
-          NoLateAux.of_bound (fun _ _ _ hf => hlimEq ▸ mkFinalTrie_bound planned hf)
-        obtain ⟨_, _, _, _, _, _, _, _, hm'⟩ := execInterleavedFinalLoop_envModelT V hAsm steps hwit
-          hinv hag0 hnlaEnd hcaps0 RecCtorsResolved.empty (PrimEnableValid.empty p)
-          EnvModelT.empty hexec
-        exact kernelModelBundle_of_envModelT V hm'
+    have hcore (p : PrimEnable) (ctx' : FinalEnv .anon) (limit' : Nat) (env' : Env .anon)
+        (hexec : ClaimVerify.execInterleavedFinalLoop
+          (ClaimVerify.resolveEvEntriesCircuit rt st rt.evidence).1
+          (mkFinalEnvWithPrim p (mkFinalTrie planned) 0, 0, Env.empty) steps =
+          some (ctx', limit', env'))
+        (hlim : Nat.beq limit' planned.length = true) :
+        KernelModelBundle V env' := by
+      have hlimEq : limit' = planned.length := (natBeq_eq_true limit' planned.length).mp hlim
+      have hwit : StepsAssumedWitnessed rt st steps :=
+        planInterleavedLoopCircuit_steps_witnessed st.order .empty
+          { trie := KeyTrie.empty, env := Env.empty, revPlanned := [] } [] planned steps
+          (fun _ ha => ha) (fun _ hm => nomatch hm) hplan
+      have hinv : FinalTrieInv (mkFinalEnvWithPrim p (mkFinalTrie planned) 0).trie :=
+        mkFinalTrie_inv planned
+      have hag0 : EnvAgree (mkFinalEnvWithPrim p (mkFinalTrie planned) 0).trie 0 Env.empty :=
+        mkFinalTrie_agree planned
+      have hcaps0 : FinalCapsMatch (mkFinalEnvWithPrim p (mkFinalTrie planned) 0) Env.empty :=
+        FinalCapsMatch.mkFinalEnvWithPrim (prim := p) hag0
+      have hnlaEnd : NoLateAux (mkFinalEnvWithPrim p (mkFinalTrie planned) 0).trie limit' :=
+        NoLateAux.of_bound (fun _ _ _ hf => hlimEq ▸ mkFinalTrie_bound planned hf)
+      obtain ⟨_, _, _, _, _, _, _, _, hm'⟩ := execInterleavedFinalLoop_envModelT V hAsm steps hwit
+        hinv hag0 hnlaEnd hcaps0 RecCtorsResolved.empty (PrimEnableValid.empty p)
+        EnvModelT.empty hexec
+      exact kernelModelBundle_of_envModelT V hm'
+    cases allowNativePrims <;> dsimp only at h
+    · cases hexec : ClaimVerify.execInterleavedFinalLoop
+          (ClaimVerify.resolveEvEntriesCircuit rt st rt.evidence).1
+          (mkFinalEnvWithPrim PrimEnable.none (mkFinalTrie planned) 0, 0, Env.empty) steps with
+      | none => rw [hexec] at h; exact nomatch h
+      | some fin =>
+        obtain ⟨ctx', limit', env'⟩ := fin
+        rw [hexec] at h
+        dsimp only at h
+        cases hlim : Nat.beq limit' planned.length with
+        | false => rw [hlim] at h; exact nomatch h
+        | true =>
+          rw [hlim] at h
+          cases h
+          exact hcore PrimEnable.none ctx' limit' env' hexec hlim
+    · cases hexec : ClaimVerify.execInterleavedFinalLoop
+          (ClaimVerify.resolveEvEntriesCircuit rt st rt.evidence).1
+          (mkFinalEnvWithPrim (ClaimVerify.primEnableForPlan (mkFinalTrie planned) steps)
+            (mkFinalTrie planned) 0, 0, Env.empty) steps with
+      | none => rw [hexec] at h; exact nomatch h
+      | some fin =>
+        obtain ⟨ctx', limit', env'⟩ := fin
+        rw [hexec] at h
+        dsimp only at h
+        cases hlim : Nat.beq limit' planned.length with
+        | false => rw [hlim] at h; exact nomatch h
+        | true =>
+          rw [hlim] at h
+          cases h
+          exact hcore (ClaimVerify.primEnableForPlan (mkFinalTrie planned) steps) ctx' limit' env' hexec hlim
 
 /-- Legacy 2-arg alias for `runInterleavedCircuitWith_bundle` (`allowNativePrims = true`). -/
 theorem runInterleavedCircuit_bundle (V : Type w) [SetTheory V]
