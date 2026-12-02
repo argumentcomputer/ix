@@ -2822,15 +2822,14 @@ private theorem RepDepths.ptr_add_seen_le {rom : Aiur.ROM F} (valid : rom.Valid)
     rename_i seen hnd hsub _
     have hlen := nodup_subset_length_le hnd hsub
     omega
-  | @cons _ _ _ _ p₁ _ p₂ _ _ _ ih1 ih2 =>
+  | cons _ _ ih1 ih2 =>
     rename_i seen hnd hsub hge
     have h1 := ih1 seen hnd hsub (fun e he h' s' p' c' hd' =>
       Nat.le_trans (Nat.le_max_left _ _) (hge e he h' s' p' c' hd'))
     have h2 := ih2 seen hnd hsub (fun e he h' s' p' c' hd' =>
       Nat.le_trans (Nat.le_max_right _ _) (hge e he h' s' p' c' hd'))
-    cases Nat.le_total p₁ p₂ with
-    | inl hle => rw [Nat.max_eq_right hle]; exact h2
-    | inr hle => rw [Nat.max_eq_left hle]; exact h1
+    unfold Nat.max
+    split <;> first | exact h1 | exact h2
 
 private theorem RepDepths.ctor_le_inline_add_ptr {rom : Aiur.ROM F} {heap : Heap F} :
     ∀ {s : SourceValue F} {v : Aiur.Value F} {p c : Nat},
@@ -3024,8 +3023,14 @@ theorem btvr_firValCtorDepth_le_romValDepthBound {P : Program} {cert : ShapeCert
         (.ptr (.enum (dataQName d)) addr) :=
       .dataPtrVal hptr atAddr hdata hctor atIdx keyEq arityEq flLen fields
     have hpref : H.take (addr + 1) <+: H := ⟨H.drop (addr + 1), List.take_append_drop (addr + 1) H⟩
+    have htyEq : (Aiur.Value.construct (dataQName d) (ctorNameOf idx c.key) ws : SourceValue F).type =
+        .enum (dataQName d) := by rw [Aiur.Value.type]
+    have hrdPtr' : RepDepths rom (H.take (addr + 1))
+        (.ptr (.enum (dataQName d)) addr)
+        (.ptr encoded.type address) (p + 1) depC :=
+      htyEq ▸ hrdPtr
     have hfirLe : firValCtorDepth (.ctor c fs) ≤ depC :=
-      BTVR_firValCtorDepth_le_repCtor hpref hbtvr' hrdPtr
+      BTVR_firValCtorDepth_le_repCtor hpref hbtvr' hrdPtr'
     have hmul : (p + 1) * romMaxInlineDepth rom ≤ rom.entries.length * romMaxInlineDepth rom :=
       Nat.mul_le_mul_right _ hptrBound
     exact Nat.le_trans hfirLe (Nat.le_trans hctorBound hmul)
