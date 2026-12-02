@@ -8,7 +8,9 @@ Mechanically pins (via `#guard_msgs` on `#check` and `#print axioms`) the 128-bi
 post-quantum Shape 17 security envelope predicate (`SecurityEnvelope128Ok`), its
 monotonic upgrade over the `v5` envelope (`SecurityEnvelopeOk`), its exact
 equivalence with `Ix.Cert.MultiStark.Security128.Security128Profile` /
-`Aiur.meetsSecurityFloor128*`, the shared-log monolithic ROM aggregation bound
+`Aiur.meetsSecurityFloor128*`, the batch rules of the verifier (`BatchRules128Ok`: row budgets
+for keys with stage-1 pinning, `unpinnedShardsOk` for keys without), the shared-log monolithic
+ROM aggregation bound
 (`Q + M`, no `M * Q` blowup, over 64-byte RFC 7693 `BLAKE2b-512` `2 ^ 512`), the
 `M ≤ 16384` naive union-bound headroom theorem at `(2, 128, 0, 20)`, and
 constructive negative controls rejecting `Fp^2`, `v5` protocol, 32B `BLAKE3-256`
@@ -41,7 +43,12 @@ def minSecurity128Millibits : Nat := Aiur.minProvableSecurityBits128 * 1000
 * Strictly implies the existing `v5` Shape 17 envelope (`SecurityEnvelopeOk p`);
 * Meets the 128-bit UD floor (`udQueryMillibits ≥ 128000`) when `requireUd = true`,
   or the 128-bit finite-`m` (`m = 16`) Johnson floor (`johnsonMillibits ≥ 128000`)
-  when `requireUd = false`. -/
+  when `requireUd = false`.
+
+The parameters alone do not decide how many shards a batch may have. Under a key with stage-1
+pinning the batch is bounded by the key's row budgets at either floor; under a key without it,
+several shards need the UD floor and the key's lookup rounds at `2^16` shards
+(`BatchRules128Ok`, `verifyBatchBytes_batchRules128Ok`). -/
 def SecurityEnvelope128Ok (extensionDegree protocolVersion digestBytes : Nat)
     (p : StarkParams) (requireUd : Bool) : Prop :=
   Aiur.extensionDegreeV6 ≤ extensionDegree ∧
@@ -178,6 +185,44 @@ theorem v6_shape17_envelopes_ok :
          (securityEnvelope128Ok_iff_profile ..).mpr h2,
          (securityEnvelope128Ok_iff_profile ..).mpr h3⟩
 
+/-- **The batch rules of the verifier** for a verifying key `vkBytes` and a batch `proofBytes`:
+* a key without stage-1 pinning (Ix's decoder `StarkSystem.fromBytes` accepts it) admits a batch
+  of one shard, or of several when its parameters reach `128` unique-decoding bits and its lookup
+  rounds hold at `2^16` shards with list size `1` (`unpinnedShardsOk`);
+* a key with it (CertiFRI's decoder accepts it with the flag) passes Ix's key checks
+  `Pinned.keyOk`, and the batch has at most `2^16` shards, log trace heights at most the
+  system's largest, and row sums over its pairs (shard, active circuit) within the row budget
+  `Pinned.rowsBudget` and the key's lookup-row budget `Pinned.lookupRowsBudget`. -/
+def BatchRules128Ok (vkBytes proofBytes : ByteArray) : Prop :=
+  (∃ sys batch, StarkSystem.fromBytes vkBytes = .ok sys ∧
+      BatchProof.fromBytes proofBytes = .ok batch ∧
+      unpinnedShardsOk sys batch.preamble.headers.size = true) ∨
+    (∃ key, CertiFri.P3.Wire.decodeKey vkBytes = some key ∧ key.params.stage1Pinning = true ∧
+      Pinned.keyOk key = true ∧
+      ∃ sys pb, key.toPinnedSystem = some sys ∧
+        CertiFri.P3.Wire.decodeBatchPinned proofBytes = some pb ∧
+        pb.batch.preamble.headers.size ≤ MAX_BATCH_SHARDS ∧
+        (∀ hdr ∈ pb.batch.preamble.headers, ∀ k ∈ hdr.logDegrees, k ≤ sys.maxLogDegree) ∧
+        CertiFri.Stark.Admissible.preambleRows (fun _ => 1) sys pb.batch.preamble ≤
+          Pinned.rowsBudget ∧
+        CertiFri.Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sys
+            pb.batch.preamble ≤ Pinned.lookupRowsBudget sys (Pinned.aiurSizeBounds key))
+
+/-- Every batch `verifyBatchBytes` accepts satisfies the batch rules. -/
+theorem verifyBatchBytes_batchRules128Ok {vkBytes claimsBytes proofBytes : ByteArray}
+    {maxLogDeg? : Option Nat}
+    (h : verifyBatchBytes vkBytes claimsBytes proofBytes maxLogDeg? = true) :
+    BatchRules128Ok vkBytes proofBytes := by
+  rcases verifyBatchBytes_eq_true h with ⟨-, -, hu⟩ | ⟨-, hp⟩
+  · obtain ⟨sys, batch, -, -, hsys, -, hb, -, -, hshards⟩ := verifyBatchBytesUnpinned_eq_true hu
+    refine Or.inl ⟨sys, batch, hsys, hb, ?_⟩
+    simp only [unpinnedShardsOk, Bool.or_eq_true, beq_iff_eq, Bool.and_eq_true]
+    exact hshards
+  · obtain ⟨key, hk, hkey, -, -⟩ := Pinned.verifyBatchBytesPinned_eq_true hp
+    have hpin : key.params.stage1Pinning = true := by
+      simp only [Pinned.keyOk, Bool.and_eq_true] at hkey; exact hkey.1.1.1
+    exact Or.inr ⟨key, hk, hpin, hkey, Pinned.verifyBatchBytesPinned_rowBudget hp hk⟩
+
 /-! ## 2. Monolithic Shared-Log ROM & Tree Union-Bound Headroom Theorems -/
 
 /-- **Monolithic Shared-Log Aggregation ROM Bound (`aggr_shared_log_rom_bound_128`):**
@@ -307,6 +352,14 @@ end Ix.Cert.Aggr.Security128
 /-- info: Ix.Cert.Aggr.Security128.v6_shape17_envelopes_ok : Ix.Cert.Aggr.Security128.SecurityEnvelope128Ok 3 6 64 Ix.Cert.MultiStark.Security128.v6Ud160Params true ∧ Ix.Cert.Aggr.Security128.SecurityEnvelope128Ok 3 6 64 Ix.Cert.MultiStark.Security128.v6Johnson118Params false ∧ Ix.Cert.Aggr.Security128.SecurityEnvelope128Ok 3 6 64 Ix.Cert.MultiStark.Security128.v6Johnson128Params false -/
 #guard_msgs (whitespace := lax) in
 #check @Ix.Cert.Aggr.Security128.v6_shape17_envelopes_ok
+
+/-- info: @Ix.Cert.Aggr.Security128.verifyBatchBytes_batchRules128Ok : ∀ {vkBytes claimsBytes proofBytes : ByteArray} {maxLogDeg? : Option ℕ}, Ix.Cert.MultiStark.verifyBatchBytes vkBytes claimsBytes proofBytes maxLogDeg? = true → Ix.Cert.Aggr.Security128.BatchRules128Ok vkBytes proofBytes -/
+#guard_msgs (whitespace := lax) in
+#check @Ix.Cert.Aggr.Security128.verifyBatchBytes_batchRules128Ok
+
+/-- info: 'Ix.Cert.Aggr.Security128.verifyBatchBytes_batchRules128Ok' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.Security128.verifyBatchBytes_batchRules128Ok
 
 /-- info: @Ix.Cert.Aggr.Security128.aggr_shared_log_rom_bound_128 : ∀ {Q M : ℕ}, Q + M ≤ 2 ^ 128 → ∀ {εmax : ℝ}, εmax ≤ 3 / 4 / 2 ^ 128 → ↑(Q + M) * εmax + 3 * ↑(Q + M) ^ 2 / (2 * 2 ^ 512) ≤ ↑(Q + M) / 2 ^ 128 -/
 #guard_msgs (whitespace := lax) in
