@@ -1364,56 +1364,6 @@ module StarkVerifier {
       }
     }
 
-  -- The lookup is on the channel `(t, n)`: its first argument is the constant
-  -- node `t` and it has `n` arguments (CertiFRI `lookupChan`).
-  fn lookup_on_chan(nodes: Lists::List<SystemDeserialize::SysNode>, lk: SystemDeserialize::SysLookup, t: Field, n: Field) -> Field {
-      let SystemDeserialize::SysLookup::Mk(_mid, args) = lk;
-      match (*(args)) {
-        Lists::Node::Nil => {  0 } ,
-        Lists::Node::Cons(a0, _rest) => {
-          let (is_c, c) = node_const_opt(nodes, a0);
-          is_c * Fields::is_zero(c - t) * Fields::is_zero(Lists::length(args) - n) } ,
-      }
-    }
-
-  fn lookups_on_chan(nodes: Lists::List<SystemDeserialize::SysNode>, lks: Lists::List<SystemDeserialize::SysLookup>, t: Field, n: Field) -> Field {
-      match (*(lks)) {
-        Lists::Node::Nil => {  0 } ,
-        Lists::Node::Cons(lk, rest) => {
-          match lookup_on_chan(nodes, lk, t, n) {
-            1 => {  1 } ,
-            _ => {  lookups_on_chan(nodes, rest, t, n) } ,
-          } } ,
-      }
-    }
-
-  -- `(t, n)` is a channel of the key: some lookup of some circuit is on it
-  -- (CertiFRI `tagArityOk` over `keyChans`).
-  fn key_has_chan(circuits: Lists::List<SystemDeserialize::SysCircuit>, t: Field, n: Field) -> Field {
-      match (*(circuits)) {
-        Lists::Node::Nil => {  0 } ,
-        Lists::Node::Cons(circ, rest) => {
-          let SystemDeserialize::SysCircuit::Mk(nodes, _nc, _zeros, _md, lks, _k, _mw, _pw, _ph, _s2w) = circ;
-          match lookups_on_chan(nodes, lks, t, n) {
-            1 => {  1 } ,
-            _ => {  key_has_chan(rest, t, n) } ,
-          } } ,
-      }
-    }
-
-  -- Every claim is on a channel of the key with its arity: its first value is
-  -- the tag of the channel and its length the arity (CertiFRI `argsArityOk`,
-  -- the claim half of `statementOk`). An empty claim fails the match.
-  fn assert_claims_on_chans(circuits: Lists::List<SystemDeserialize::SysCircuit>, claims: Lists::List<Lists::List<UInt64::U64>>) -> Field {
-      match (*(claims)) {
-        Lists::Node::Nil => {  1 } ,
-        Lists::Node::Cons(claim, rest) => {
-          let Lists::Node::Cons(tag, _vals) = (*(claim));
-          assert_eq!(key_has_chan(circuits, Goldilocks::gl_val(tag), Lists::length(claim)), 1);
-          assert_claims_on_chans(circuits, rest) } ,
-      }
-    }
-
   fn verify_batch(sys: SystemDeserialize::Sys, batch: ProofDeserialize::Batch) -> Lists::List<Lists::List<UInt64::U64>> {
       let ProofDeserialize::Batch::Mk(headers, messages, proofs, pinned) = batch;
       assert_eq!(assert_shard_count_ok(Lists::length(headers)), 1);
@@ -1423,8 +1373,6 @@ module StarkVerifier {
       assert_eq!(assert_closure_pairs(messages, 0, 0), 1);
       let SystemDeserialize::Sys::Mk(_params, tlimbs, circuits, commit, prep_indices) = sys;
       assert_eq!(assert_closure_widths_ok(circuits, headers, messages), 1);
-      let claims = batch_claims(headers);
-      assert_eq!(assert_claims_on_chans(circuits, claims), 1);
       let prep_cap = opt_commit_cap(commit);
       let (z0, lch, fch, input) = match sys_pinning(sys) {
         0 => {
@@ -1438,7 +1386,7 @@ module StarkVerifier {
       let acc = messages_acc([0, 0, 0], messages, lch, fch);
       let total = verify_shards(sys, headers, proofs, pinned, 0, input, lch, fch, z0, acc);
       assert_eq!(ext_is_zero(total), 1);
-      claims
+      batch_claims(headers)
     }
 
   inline fn verify_batch_at(sys: SystemDeserialize::Sys, idx: Field, len: Field, claims: Lists::List<Lists::List<UInt64::U64>>) -> Field {

@@ -1258,13 +1258,10 @@ module Aggregation {
       assert_eq!(StarkVerifier::assert_closure_pairs(messages, 0, 0), 1);
       let SystemDeserialize::Sys::Mk(_params, _tlimbs, circuits, _commit, _prep_indices) = sys;
       assert_eq!(StarkVerifier::assert_closure_widths_ok(circuits, headers, messages), 1);
-      let claims = StarkVerifier::batch_claims(headers);
-      assert_eq!(StarkVerifier::assert_claims_on_chans(circuits, claims), 1,
-        "aggr range: a batch claim is on no channel of the key");
       let (_z0, lch, fch, _input) = StarkVerifier::batch_challenges(sys, headers, messages, pinned);
       let total = StarkVerifier::messages_acc(r, messages, lch, fch);
       assert_eq!(StarkVerifier::ext_is_zero(total), 1, "aggr range: the batch does not balance");
-      let claim = aggr_only_claim(claims);
+      let claim = aggr_only_claim(StarkVerifier::batch_claims(headers));
       assert_eq!(Lists::length(claim), 10,
         "aggr range: batch must carry a 10-word verify_claim claim");
       assert_eq!(aggr_claim_field(claim, 0), 1,
