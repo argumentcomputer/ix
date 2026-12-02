@@ -1870,9 +1870,6 @@ def tPrimBigE (cx : BigCx) (vm : BVarMap) (op : Prim) (as : List Arg)
     else if as.any (isObjArg vm) then
       let [a, b] := as | bLift (throw s!"{op.name}: arity mismatch")
       match op, b with
-      | .natSub, .lit (.nat 0) =>
-        let xa ← tArgBigE cx vm a (.base .obj)
-        coerceBigE cx (.base .obj) target xa
       | .natSub, .lit (.nat 1) =>
         bMarkKlimbsToObj
         bMarkState fun s => { s with needObjNatPred := true }

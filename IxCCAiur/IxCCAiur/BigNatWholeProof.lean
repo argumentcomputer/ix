@@ -2117,14 +2117,10 @@ def bigAllowedPrim : Prim → Bool
   | _ => true
 
 /-- Right-hand side check: allowed primitive (with `< 2^56` literal operands in `UInt8.{land,lor,xor}`
-when lowered through `TypedLower`, and `.natSub [.var y, 0]` on an `.obj`-rep variable requiring
-`(fsh.var y).le .nat` so the `BigNatLower` `x - 0` fast path cannot omit a `Nat` tag check)
-and `fast.ctorEntry?` matching `Lower.ctorEntry?`. -/
-def bigAllowedRhs (P : Program) (fast : FastRepEnv) (fsh : FunShapes) : Rhs → Bool
+when lowered through `TypedLower`) and `fast.ctorEntry?` matching `Lower.ctorEntry?`. -/
+def bigAllowedRhs (P : Program) (fast : FastRepEnv) : Rhs → Bool
   | .prim (.word .w8 .land) as | .prim (.word .w8 .lor) as | .prim (.word .w8 .xor) as =>
     as.all fun a => match a with | .lit (.nat n) => decide (n < natLimit) | _ => true
-  | .prim .natSub [.var y, .lit (.nat 0)] =>
-    !(fast.repOf (fsh.var y) == .obj) || (fsh.var y).le .nat
   | .prim op _ => bigAllowedPrim op
   | .ctor c _ => fast.ctorEntry? P c.key == ctorEntry? P c.key
   | .proj _ c _ => fast.ctorEntry? P c == ctorEntry? P c
@@ -2135,7 +2131,7 @@ mutual
 def codeBigOk (P : Program) (cert : ShapeCert) (feat : Features) (fast : FastRepEnv)
     (fsh : FunShapes) : Code → Bool
   | .bind x r k =>
-    bigAllowedRhs P fast fsh r &&
+    bigAllowedRhs P fast r &&
     (fast.repOf (fsh.var x) == repOf P cert feat (fsh.var x)) &&
     isNatCoreRep (repOf P cert feat (fsh.var x)) &&
     codeBigOk P cert feat fast fsh k
@@ -4672,10 +4668,9 @@ private theorem tPrimBigE_natPredAddSub_spec {cx : BigCx} {vm : BVarMap} {op : P
                 (fun _ => ⟨TStateLe.refl _, by constructor <;> first | exact id | (intro _; rfl)⟩)
             | nat nb => cases nb with
               | zero =>
-                obtain ⟨xa, s1, hxa, hco⟩ := bBind_step_inv hprim
-                obtain ⟨hle1, hcl1⟩ := tArgBigE_spec hxa
-                obtain ⟨hle2, hcl2⟩ := coerceBigE_spec hco
-                exact ⟨hle1.trans hle2, fun hvm ht hd => hcl2 rfl ht hd (hcl1 hvm rfl hd)⟩
+                exact tPrimBigE_obj2_spec hprim rfl (fun _ => rfl) (fun _ => rfl) (fun _ _ => rfl)
+                  (fun _ => by constructor <;> first | exact id | (intro _; rfl)) (fun _ _ => rfl)
+                  (fun _ => ⟨TStateLe.refl _, by constructor <;> first | exact id | (intro _; rfl)⟩)
               | succ mb => cases mb with
                 | zero =>
                   obtain ⟨_, s1, h1, hprim⟩ := bBind_step_inv hprim
@@ -5172,9 +5167,9 @@ private theorem stepDownBigNat_poly_spec {cx : BigCx}
       exact ⟨hle, fun ht hd => hcl rfl ht hd rfl⟩)
 
 theorem tRhsBigE_spec {cx : BigCx} {vm : BVarMap} {nz : List Var} {offs : OffMap}
-    {loaded : LoadedMap} {fsh : FunShapes} {r : Rhs} {target : BigRep}
+    {loaded : LoadedMap} {r : Rhs} {target : BigRep}
     {st st' : BState} {res : Lower.Expr} {xOff? : Option (String × Nat)}
-    (hallow : bigAllowedRhs cx.base.P cx.fast fsh r = true)
+    (hallow : bigAllowedRhs cx.base.P cx.fast r = true)
     (hrhs : tRhsBigE cx vm nz offs loaded r target st = .ok ((res, xOff?), st')) :
     BStateLe st st' ∧
     ((∀ p ∈ vm, isBigCoreRep p.2.2 = true) → isBigCoreRep target = true →
@@ -14534,8 +14529,6 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
     {st st' : BState} {res : Lower.Expr}
     {ρ : Env} {locals : Environment F Nat} {h h' : Heap F} {r : SourceValue F}
     (hallow : bigAllowedPrim op = true)
-    (hObjSub0Nat : op = .natSub → ∀ a v1, as = [a, .lit (.nat 0)] →
-      isObjArgPub vm a = true → a.eval ρ = some v1 → ∃ n, v1 = .lit (.nat n))
     (hvmCore : ∀ p ∈ vm, isBigCoreRep p.2.2 = true)
     (hlocVm : AllLocalLt st.base.nextLocal (vm.map fun p => p.2.1))
     (htCore : isBigCoreRep target = true)
@@ -15299,8 +15292,7 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
       · exact False.elim (except_err_elim hprim rfl)
     · rename_i hNotBig
       split at hprim
-      · rename_i hObj
-        rcases as with _ | ⟨a, _ | ⟨b, _ | ⟨_, _⟩⟩⟩
+      · rcases as with _ | ⟨a, _ | ⟨b, _ | ⟨_, _⟩⟩⟩
         · exact False.elim (except_err_elim hprim rfl)
         · exact False.elim (except_err_elim hprim rfl)
         · have hObjSub : ∀ {b0 : Arg} {fK2O fO2K : BLowerM Unit}
@@ -15339,27 +15331,7 @@ theorem eval_tPrimBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule
           | lit lb => cases lb with
             | str _ => exact hObjSub hprim (fun _ => rfl) (fun _ => rfl) (fun _ _ => rfl) (fun _ _ => rfl) hTarget
             | nat nb => cases nb with
-              | zero =>
-                obtain ⟨xa, s1, hxa, hco⟩ := bBind_step_inv hprim
-                have hleCo := (coerceBigE_spec hco).1
-                refine eval_coerceBigE fc lw ps hbc hwf hco rfl htCore hdem hfl ev
-                  (Q := fun v => Fir.evalRhs P ρ (.prim .natSub [a, .lit (.nat 0)]) = .ok v)
-                  (fun w0 hm evXa => ?_) hTarget
-                obtain ⟨v1, haEv, hb1, ext1⟩ := eval_tArgBigE fc lw ps hbc hwf hxa hvmCore rfl
-                  (hleCo.base.demand.trans hdem) (hleCo.flags.trans hfl) henv evXa (fun _ _ => trivial)
-                cases BTVR_obj_inv hb1 with
-                | @nat n hn =>
-                  exact ⟨.lit (.nat n), by simpa [Nat.sub_zero] using evalRhs_natSub (P := P) haEv (b := .lit (.nat 0)) rfl, .obj (.nat hn), ext1⟩
-                | @natBig n p hp =>
-                  exact ⟨.lit (.nat n), by simpa [Nat.sub_zero] using evalRhs_natSub (P := P) haEv (b := .lit (.nat 0)) rfl, .obj (.natBig hp), ext1⟩
-                | erased | str _ | ctor _ _ _ _ =>
-                  have hObjA : isObjArgPub vm a = true := by
-                    have h0 : isObjArgPub vm (.lit (.nat 0)) = false := rfl
-                    have h1 : [a, .lit (.nat 0)].any (isObjArgPub vm) = true := hObj
-                    simp only [List.any_cons, List.any_nil, h0, Bool.or_false] at h1
-                    exact h1
-                  obtain ⟨_, hNatEq⟩ := hObjSub0Nat rfl a _ rfl hObjA haEv
-                  cases hNatEq
+              | zero => exact hObjSub hprim (fun _ => rfl) (fun _ => rfl) (fun _ _ => rfl) (fun _ _ => rfl) hTarget
               | succ mb => cases mb with
                 | zero =>
                   obtain ⟨_, s1, hm1, hprim⟩ := bBind_step_inv hprim
@@ -17009,7 +16981,7 @@ theorem eval_tRhsBigE_noncall {P : Program} {cert : ShapeCert} {sched : CircuitS
     {vm : BVarMap} {nz : List Var} {offs : OffMap} {loaded : LoadedMap} {rhs : Rhs}
     {st st' : BState} {res : Lower.Expr} {xOff? : Option (String × Nat)}
     {ρ : Env} {locals : Environment F Nat} {h h' : Heap F} {r : SourceValue F}
-    (hallow : bigAllowedRhs P (bigFast P cert) (cert.fn fid) rhs = true)
+    (hallow : bigAllowedRhs P (bigFast P cert) rhs = true)
     (hRhsOk : Fir.Shape.RhsOk P cert (cert.fn fid) rhs ((cert.fn fid).var xBind))
     (hEnvOk : Fir.Shape.EnvOk cert dummyEnc (cert.fn fid) ρ)
     (hvmCore : ∀ p ∈ vm, isBigCoreRep p.2.2 = true)
@@ -18110,31 +18082,6 @@ theorem eval_tRhsBigE_noncall {P : Program} {cert : ShapeCert} {sched : CircuitS
       | word w wop => cases w <;> cases wop <;> simp [bigAllowedRhs, bigAllowedPrim] at hallow ⊢
       | arr _ => simp [bigAllowedRhs, bigAllowedPrim] at hallow
       | _ => rfl
-    have hObjSub0Nat : op = .natSub → ∀ a v1, as = [a, .lit (.nat 0)] →
-        isObjArgPub vm a = true → a.eval ρ = some v1 → ∃ n, v1 = .lit (.nat n) := by
-      intro hop a v1 has hObjA haEv
-      subst hop; subst has
-      cases a with
-      | lit _ | erased => simp [isObjArgPub] at hObjA
-      | var y =>
-        simp only [isObjArgPub] at hObjA
-        cases hly : vm.lookup y with
-        | none => simp [hly] at hObjA
-        | some nr =>
-          rcases nr with ⟨ny, ry⟩
-          simp only [hly] at hObjA
-          cases ry with
-          | bigNat => simp at hObjA
-          | base rb =>
-            cases rb with
-            | obj =>
-              have ⟨hrepV, _⟩ := hvmRep y ny (.base .obj) hly
-              have hfastObj : (bigFast P cert).repOf ((cert.fn fid).var y) = .obj := varBigRep_eq_base_inv hrepV.symm
-              simp only [bigAllowedRhs, hfastObj, beq_self_eq_true, Bool.not_true, Bool.false_or] at hallow
-              have hvok : Fir.Shape.ValOk cert dummyEnc ((cert.fn fid).var y) v1 := hEnvOk y v1 haEv
-              have hvNat := Fir.Proof.Shape.leSound dummyEnc cert _ .nat v1 hallow hvok
-              cases hvNat with | nat n => exact ⟨n, rfl⟩
-            | irr | nat _ | w8 | w16 | w32 | w64 | «enum» _ | data _ => simp at hObjA
     have hfallback :
         tPrimBigE cx vm op as target st = .ok (res, st') → xOff? = none →
         ∃ v, Fir.evalRhs P ρ (.prim op as) = .ok v ∧
@@ -18148,7 +18095,7 @@ theorem eval_tRhsBigE_noncall {P : Program} {cert : ShapeCert} {sched : CircuitS
                 n + d < natLimit ∧ w = .field ((n + d : Nat) : F)) := by
       intro hp hnone
       obtain ⟨v, hvEval, hbtvr, ext⟩ :=
-        eval_tPrimBigE fc lw ps hbc hwf hallowP hObjSub0Nat hvmCore hlocVm htCore hp hdem hfl henv ev hTargetOfRhs
+        eval_tPrimBigE fc lw ps hbc hwf hallowP hvmCore hlocVm htCore hp hdem hfl henv ev hTargetOfRhs
       exact ⟨v, hvEval, Fir.Proof.Shape.rhsSound hwf hEnvOk hRhsOk hvEval, hbtvr, ext,
         fun _ _ ho => by rw [hnone] at ho; cases ho⟩
     unfold tRhsBigE at hrhs
