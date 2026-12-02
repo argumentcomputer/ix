@@ -1821,7 +1821,7 @@ theorem unfoldDefinition_hint_irrel {env₁ env₂ : Env md}
         all_goals first
           | rfl
           | (obtain ⟨rfl, rfl⟩ := hk; rfl)
-          | (cases hk; rfl)
+          | (cases hk; try rfl)
   | _ => rfl
 
 /-- For every non-`Prop` structure (`tbl₁.structSort.evalOne ≠ 0`), `Rules.FireSem` is
@@ -2364,7 +2364,7 @@ theorem declRunJ_preserves_natOpGuardInv {env env₂ : Env md} {d : Declaration 
     · have hst0 : natOpStored env c = true := by
         unfold natOpStored at hst ⊢
         rw [Env.find?_cons] at hst
-        dsimp only [ConstantInfo.name, ConstantInfo.toConstantVal] at hst
+        simp only [ConstantInfo.name, ConstantInfo.toConstantVal] at hst
         rw [if_neg hceq] at hst
         exact hst
       exact natOpGuard_ext hext (hnop c hc hst0)
@@ -2372,7 +2372,7 @@ theorem declRunJ_preserves_natOpGuardInv {env env₂ : Env md} {d : Declaration 
     obtain ⟨_, _, _, _, _, rfl⟩ := hrun
     refine natOpGuardInv_of_noNewNatOpDefn hnop hext fun c _ _ _ _ hf => ?_
     rw [Env.find?_cons] at hf
-    dsimp only [ConstantInfo.name, ConstantInfo.toConstantVal] at hf
+    simp only [ConstantInfo.name, ConstantInfo.toConstantVal] at hf
     by_cases hceq : cv.name = c
     · rw [if_pos hceq] at hf; exact nomatch hf
     · rw [if_neg hceq] at hf; exact hf
@@ -2380,7 +2380,7 @@ theorem declRunJ_preserves_natOpGuardInv {env env₂ : Env md} {d : Declaration 
     obtain ⟨_, _, _, _, rfl⟩ := hrun
     refine natOpGuardInv_of_noNewNatOpDefn hnop hext fun c _ _ _ _ hf => ?_
     rw [Env.find?_cons] at hf
-    dsimp only [ConstantInfo.name, ConstantInfo.toConstantVal] at hf
+    simp only [ConstantInfo.name, ConstantInfo.toConstantVal] at hf
     by_cases hceq : cv.name = c
     · rw [if_pos hceq] at hf; exact nomatch hf
     · rw [if_neg hceq] at hf; exact hf
@@ -2390,7 +2390,7 @@ theorem declRunJ_preserves_natOpGuardInv {env env₂ : Env md} {d : Declaration 
     · rcases hbr with ⟨_, rfl⟩ | ⟨_, _, _, _, rfl⟩
       · refine natOpGuardInv_of_noNewNatOpDefn hnop hext fun c _ _ _ _ hf => ?_
         rw [Env.find?_cons] at hf
-        dsimp only [ConstantInfo.name, ConstantInfo.toConstantVal] at hf
+        simp only [ConstantInfo.name, ConstantInfo.toConstantVal] at hf
         by_cases hceq : cv.name = c
         · rw [if_pos hceq] at hf; exact nomatch hf
         · rw [if_neg hceq] at hf; exact hf
