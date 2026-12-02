@@ -24,10 +24,9 @@ the commitment carries the `k`-th group with rows (`fixedTrace`).
 
 ## The check
 
-`fixedCheck key T`: the template system of the key (`Pinned.templateKey`) accepts `T`
-(`fixedTraceOk`) and the key commits to it (`fixedRoot sys T` is the key's root). It gives the
-hypotheses `hs` and `hT` of `Pinned.soundness_verifyBatchBytes_pinned_keyed_field`, for a key
-that is the member of its family at the root of `T` (`fixedCheck_spec`).
+`fixedCheck key T`: the pinned system of the key accepts `T` (`fixedTraceOk`) and the key
+commits to it (`fixedRoot sys T` is the key's root). It gives the hypotheses `hks`, `hT` and
+`hroot` of `Pinned.soundness_verifyBatchBytes_imported_field_base_tight` (`fixedCheck_spec`).
 
 `fixedRoot` computes the low-degree extension of each column by a radix-2 transform on its
 coset.
@@ -47,19 +46,19 @@ def Source.ofBytecode (b : Aiur.Execution.Bytecode Nat) : Source where
   tables := b.tables.toArray.map fun t => t.rows.toArray.map List.toArray
   maps := b.maps.toArray.map fun m => (m.input, m.output)
 
-/-- **The check of a key consumer**: the key commits to one root `d₀`, its template system accepts
+/-- **The check of a key consumer**: the key commits to one root `d₀`, its pinned system accepts
 the fixed traces `T` (`fixedTraceOk`), and `d₀` is their root. -/
 def fixedCheck (key : Key) (T : FixedKeygen.FixedTrace Goldilocks) : Bool :=
-  match key.preprocessedCommit, (Pinned.templateKey key).toPinnedSystem with
+  match key.preprocessedCommit, key.toPinnedSystem with
   | some cap, some sys =>
     cap.size == 1 && Exec.Stark.fixedTraceOk sys T && cap[0]? == some (FixedKeygen.fixedRoot sys T)
   | _, _ => false
 
-/-- What `fixedCheck` says: the template's pinned system `sys`, the shape check of `T`, and a
+/-- What `fixedCheck` says: the key's pinned system `sys`, the shape check of `T`, and a
 one-root commitment that is the root of `T`. -/
 theorem fixedCheck_spec {key : Key} {T : FixedKeygen.FixedTrace Goldilocks}
     (h : fixedCheck key T = true) :
-    ∃ sys, (Pinned.templateKey key).toPinnedSystem = some sys ∧
+    ∃ sys, key.toPinnedSystem = some sys ∧
       Exec.Stark.fixedTraceOk sys T = true ∧
       key.preprocessedCommit = some #[FixedKeygen.fixedRoot sys T] := by
   unfold fixedCheck at h
@@ -88,17 +87,17 @@ theorem fixedTraceOkExec_eq {D : Type} (sys : System Goldilocks D)
 theorem fixedCheckExec_eq (key : Key) (T : FixedKeygen.FixedTrace Goldilocks) :
     fixedCheckExec key T = fixedCheck key T := by
   simp only [fixedCheckExec, fixedCheck, fixedTraceOkExec_eq]
-  cases key.preprocessedCommit <;> cases (Pinned.templateKey key).toPinnedSystem <;> rfl
+  cases key.preprocessedCommit <;> cases key.toPinnedSystem <;> rfl
 
 /-- **What the fixed-trace check of `ix verify` establishes**: the key decodes, and either has no
-fixed trace or commits by one root to fixed traces `T` that its template system accepts, the
+fixed trace or commits by one root to fixed traces `T` that its pinned system accepts, the
 traces computed from the program's fixed tables. -/
 theorem programFixedCheck_spec {keyBytes sourceBytes : ByteArray}
     (h : programFixedCheck keyBytes sourceBytes = true) :
     ∃ key, Wire.decodeKey keyBytes = some key ∧
       (Pinned.noFixedOk key = true ∨
         ∃ sys src, Source.ofBytes sourceBytes = some src ∧
-          (Pinned.templateKey key).toPinnedSystem = some sys ∧
+          key.toPinnedSystem = some sys ∧
           Exec.Stark.fixedTraceOk sys (fixedTrace sys src.fixedTables) = true ∧
           key.preprocessedCommit =
             some #[FixedKeygen.fixedRoot sys (fixedTrace sys src.fixedTables)]) := by
@@ -115,7 +114,7 @@ theorem programFixedCheck_spec {keyBytes sourceBytes : ByteArray}
       · exact Or.inl hnf
       · right
         simp only [hnf, Bool.false_eq_true, ↓reduceIte] at h
-        cases hs : (Pinned.templateKey key).toPinnedSystem with
+        cases hs : key.toPinnedSystem with
         | none => simp [hs] at h
         | some sys =>
           simp only [hs] at h

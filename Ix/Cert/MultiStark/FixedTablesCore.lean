@@ -90,10 +90,10 @@ def fixedTraceOkExec {D : Type} (sys : System Goldilocks D)
             row.size == (sys.circuits.getD ci default).preprocessedWidth
       else (FixedKeygen.fixedRows T ci).isEmpty
 
-/-- **The check of a key consumer**: the key commits to one root `d₀`, its template system accepts
+/-- **The check of a key consumer**: the key commits to one root `d₀`, its pinned system accepts
 the fixed traces `T` (`fixedTraceOkExec`), and `d₀` is their root. -/
 def fixedCheckExec (key : Key) (T : FixedKeygen.FixedTrace Goldilocks) : Bool :=
-  match key.preprocessedCommit, (Pinned.templateKey key).toPinnedSystem with
+  match key.preprocessedCommit, key.toPinnedSystem with
   | some cap, some sys =>
     cap.size == 1 && fixedTraceOkExec sys T && cap[0]? == some (FixedKeygen.fixedRoot sys T)
   | _, _ => false
@@ -143,7 +143,7 @@ def programFixedCheck (keyBytes sourceBytes : ByteArray) : Bool :=
   | some key, some src =>
     if Pinned.noFixedOk key then true
     else
-      match (Pinned.templateKey key).toPinnedSystem with
+      match key.toPinnedSystem with
       | some sys => fixedCheckExec key (fixedTrace sys src.fixedTables)
       | none => false
   | _, _ => false

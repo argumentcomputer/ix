@@ -1057,7 +1057,7 @@ info: @Ix.Cert.MultiStark.FixedTables.programFixedCheck_spec : ∀ {keyBytes sou
         (Ix.Cert.MultiStark.Pinned.noFixedOk key = true ∨
           ∃ sys src,
             Ix.Cert.MultiStark.FixedTables.Source.ofBytes sourceBytes = some src ∧
-              (Ix.Cert.MultiStark.Pinned.templateKey key).toPinnedSystem = some sys ∧
+              key.toPinnedSystem = some sys ∧
                 CertiFri.Exec.Stark.fixedTraceOk sys (Ix.Cert.MultiStark.FixedTables.fixedTrace sys src.fixedTables) =
                     true ∧
                   key.preprocessedCommit =
@@ -1066,6 +1066,8 @@ info: @Ix.Cert.MultiStark.FixedTables.programFixedCheck_spec : ∀ {keyBytes sou
                           (Ix.Cert.MultiStark.FixedTables.fixedTrace sys src.fixedTables)])
 -/
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.MultiStark.FixedTables.programFixedCheck_spec
+
+#check @Ix.Cert.MultiStark.Pinned.ixVerify_hypotheses
 
 /--
 info: @Ix.Cert.MultiStark.Pinned.tableBalanceFp_of_field : ∀ {key : CertiFri.P3.Wire.Key}

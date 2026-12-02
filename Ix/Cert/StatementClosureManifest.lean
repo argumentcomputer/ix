@@ -86,6 +86,7 @@ def roots : Array Lean.Name := #[
   ``Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_noFixed_field_tight,
   ``Ix.Cert.MultiStark.Pinned.ixVerifyAccepts_spec,
   ``Ix.Cert.MultiStark.FixedTables.programFixedCheck_spec,
+  ``Ix.Cert.MultiStark.Pinned.ixVerify_hypotheses,
   ``Ix.Cert.MultiStark.Pinned.tableBalanceFp_of_field,
   ``Ix.Cert.MultiStark.Pinned.intBalancedTrim_of_field,
   ``Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_keyed,

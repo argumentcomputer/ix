@@ -1,4 +1,5 @@
 import Ix.Cert.MultiStark.Verifier
+import Ix.Cert.MultiStark.FixedTables
 
 /-! # What `ix verify` checks of a pinned batch (`Ix.Cert.MultiStark.ConsumerChecks`)
 
@@ -10,9 +11,12 @@ production parameters (`logBlowup = 2`, at least `128` queries, query proof of w
 accepts and the key passes all of them (`fieldHypothesesOk`), so the statements apply to every
 batch it accepts (`ixVerifyAccepts_spec`).
 
-The generated-key statements also take fixed traces `T` of which the key's commitment is the
-root. `ixVerifyAccepts` does not compute them; `ix verify` runs that check separately, on the
-fixed traces of the key's program (`Ix.Cert.MultiStark.FixedTables.programFixedCheck_spec`).
+The statement for a key with fixed traces (`soundness_verifyBatchBytes_imported_field_base_tight`)
+also takes fixed traces `T` that the key's pinned system accepts and of which the key's
+commitment is the root. `ix verify` checks them separately on the fixed traces of the key's
+program (`FixedTables.programFixedCheck`); with both checks, `ixVerify_hypotheses` gives every
+hypothesis of that statement, or of `soundness_verifyBatchBytes_pinned_noFixed_field_tight` for a
+key without fixed traces.
 -/
 
 namespace Ix.Cert.MultiStark.Pinned
@@ -62,5 +66,38 @@ theorem ixVerifyAccepts_spec {vkBytes claimsBytes proofBytes : ByteArray}
   | some key =>
     simp only [hd] at hk
     exact ⟨key, rfl, hv, fieldHypothesesOk_spec hk⟩
+
+/-- **The hypotheses `ix verify` establishes**: when `ixVerifyAccepts` accepts and the fixed-trace
+check of the key's program passes, the key decodes, `verifyBatchBytes` accepts, the key passes
+`keyOk`, `keyedBaseOk`, `keyedPlainOk` and the production parameters, its pinned system is `sys`,
+and either it has no fixed trace (the hypotheses of
+`soundness_verifyBatchBytes_pinned_noFixed_field_tight`) or `sys` accepts the fixed traces `T` of
+the program and the key commits to their root (with the others, the hypotheses of
+`soundness_verifyBatchBytes_imported_field_base_tight`). -/
+theorem ixVerify_hypotheses {vkBytes claimsBytes proofBytes sourceBytes : ByteArray}
+    (h : ixVerifyAccepts vkBytes claimsBytes proofBytes = true)
+    (hf : FixedTables.programFixedCheck vkBytes sourceBytes = true) :
+    ∃ key sys, decodeKey vkBytes = some key ∧
+      verifyBatchBytes vkBytes claimsBytes proofBytes = true ∧
+      keyOk key = true ∧ keyedBaseOk key = true ∧ keyedPlainOk key = true ∧
+      key.params.logBlowup = 2 ∧ 128 ≤ key.params.numQueries ∧
+      key.params.queryPowBits = 20 ∧ key.toPinnedSystem = some sys ∧
+      (noFixedOk key = true ∨
+        (noFixedOk key = false ∧ ∃ T : FixedKeygen.FixedTrace Goldilocks,
+          Exec.Stark.fixedTraceOk sys T = true ∧
+          key.preprocessedCommit = some #[FixedKeygen.fixedRoot sys T])) := by
+  obtain ⟨key, hk, hv, hkey, hbase, hplain, hbl, hqn, hqpow⟩ := ixVerifyAccepts_spec h
+  obtain ⟨-, -, sys, hs, -⟩ := keyOk_checks hkey
+  refine ⟨key, sys, hk, hv, hkey, hbase, hplain, hbl, hqn, hqpow, hs, ?_⟩
+  obtain ⟨key', hk', hcase⟩ := FixedTables.programFixedCheck_spec hf
+  rw [hk] at hk'
+  cases hk'
+  rcases hcase with hnf | ⟨sys', src, -, hs', hT, hroot⟩
+  · exact Or.inl hnf
+  · rw [hs] at hs'
+    cases hs'
+    by_cases hnf : noFixedOk key = true
+    · exact Or.inl hnf
+    · exact Or.inr ⟨by simpa using hnf, _, hT, hroot⟩
 
 end Ix.Cert.MultiStark.Pinned

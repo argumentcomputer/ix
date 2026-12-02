@@ -10,7 +10,7 @@ import Aiur.Tiling.Ixa
 * `crates/aiur/tests/fixtures/fixed-tables.{ixa,txt}`: maps sharing an input table, two row
   counts padded to powers of two, a unit table of one row and a map of empty tables;
 * `crates/aiur/tests/fixtures/fixed-tables-key.{ixa,txt,vk}`: a program with one fixed table and
-  its batch verifying key, on which the key consumer's check runs: the template system accepts
+  its batch verifying key, on which the key consumer's check runs: the key's pinned system accepts
   the fixed traces (`fixedTraceOk`) and the key's commitment is their root (`fixedRoot`).
 
 `IX_FIXED_TABLES_REAL=<package.ixa>:<tables.txt>:<key.vk>[,…]` compares the tables of other
@@ -86,8 +86,8 @@ def checkProgram (label : String) (package dump : System.FilePath) (key? : Optio
   if let some keyPath := key? then
     let some key := CertiFri.P3.Wire.decodeKey (← IO.FS.readBinFile keyPath)
       | return failures.push s!"{label}: the key does not decode"
-    let some sys := (Pinned.templateKey key).toPinnedSystem
-      | return failures.push s!"{label}: the key's template has no pinned system"
+    let some sys := key.toPinnedSystem
+      | return failures.push s!"{label}: the key has no pinned system"
     let T := fixedTrace sys tables
     let shape := Exec.Stark.fixedTraceOk sys T
     IO.println s!"[fixed-tables] {label}: fixedTraceOk {shape}"
