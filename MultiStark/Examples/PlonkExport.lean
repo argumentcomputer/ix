@@ -13,7 +13,7 @@ import Aiur.Plonk.BetaGadget
 /-!
 # `plonk_export`: the terminal's sparse R1CS as an `ix-aiur-scs-v1` file
 
-`plonk_export terminal.ixa schema.json out.ixscs [nocheck] [selector-maps] [--bn254|--bls12-381]`
+`plonk_export terminal.ixa schema.json out.ixscs [nocheck] [selector-maps] [--bn254|--bls12-381|--curve bn254|bls12-381]`
 builds the stage as `plonk_check_stage` does (`WideIxa.stageOf` at the
 entry `Schema.entryOf` resolves from the schema's `callable`, the root table
 last: `rootAir k n` with `CALL` and the entry id `k` as circuit constants, its
@@ -398,16 +398,75 @@ def runFor (p : Nat) [Fact (Nat.Prime p)] (args : List String) (check sharedMaps
   say s!"wrote {path}: {size} bytes; root constants CALL {Bridge.CALL}, entry id {entryId.val}; publics {publics} (root cells 0..{publics - 1}), outputs {nOutputs}, wires {nWires}, gates {nGates}, commits {ncommit}, γ {γw}, β {βw}; SCS constraints with the commitment rows: {nGates + ncommit + 1}; {(← IO.monoMsNow) - t0} ms"
   return 0
 
+/-- The scalar modulus recorded in an `.ixa` package header, read without
+decoding the rest of the package. -/
+def peekIxaModulus (bytes : ByteArray) : Except String Nat :=
+  let get : Aiur.Ixon.GetM Nat := do
+    let magic ← Aiur.Ixon.getRaw 8
+    unless magic.data == Aiur.Artifact.packageMagic.data do Aiur.Ixon.fail "not an Aiur package"
+    let version ← Aiur.Ixon.getNat
+    unless version == 2 || version == 3 do Aiur.Ixon.fail s!"unsupported package version {version}"
+    let bv ← Aiur.Ixon.getNat
+    unless bv == Aiur.Execution.bytecodeVersion do Aiur.Ixon.fail s!"unsupported bytecode version {bv}"
+    Ixa.getScalar (version == 3)
+  match get.run { bytes } with
+  | .ok m _ => .ok m
+  | .error e _ => .error e
+
+/-- The canonical curve name (`bn254` or `bls12-381`) of a `--curve` value or
+a schema's `curve` / `field` entry. -/
+def normalizeCurve (s : String) : Except String String :=
+  match s with
+  | "bn254" => .ok "bn254"
+  | "bls12-381" | "bls12_381" | "bls12381" => .ok "bls12-381"
+  | other => .error s!"unsupported curve {other}; expected bn254 or bls12-381"
+
+/-- The options after the three positional paths: `nocheck`, `selector-maps`
+and at most one curve selection (`--bn254`, `--bls12-381`, `--curve C` or
+`--curve=C`). -/
+def parseOptions : List String → Bool → Bool → Option String →
+    Except String (Bool × Bool × Option String)
+  | [], check, sharedMaps, curve => pure (check, sharedMaps, curve)
+  | "nocheck" :: rest, _, sharedMaps, curve => parseOptions rest false sharedMaps curve
+  | "selector-maps" :: rest, check, _, curve => parseOptions rest check false curve
+  | "--curve" :: c :: rest, check, sharedMaps, curve => do
+      parseOptions rest check sharedMaps (← selectCurve curve (← normalizeCurve c))
+  | ["--curve"], _, _, _ => throw "--curve needs a value (bn254 or bls12-381)"
+  | o :: rest, check, sharedMaps, curve =>
+      if o == "--bn254" || o == "--bls12-381" then do
+        parseOptions rest check sharedMaps (← selectCurve curve (o.drop 2).toString)
+      else if o.startsWith "--curve=" then do
+        parseOptions rest check sharedMaps (← selectCurve curve (← normalizeCurve (o.drop 8).toString))
+      else throw s!"unknown option {o}"
+where
+  selectCurve (current : Option String) (c : String) : Except String (Option String) :=
+    match current with
+    | some d => if d == c then pure (some c) else throw "conflicting curve selections"
+    | none => pure (some c)
+
+/-- The curve is the command line's, else the schema's `curve` or `field`
+entry, else the one whose scalar modulus the package header records (BN254
+when the header cannot be read, so that decoding reports the error). -/
 def run (args : List String) : IO UInt32 := do
-  let opts := args.drop 3
-  for o in opts do
-    unless o == "nocheck" || o == "selector-maps" || o == "--bn254" || o == "--bls12-381" do
-      throw (IO.userError s!"unknown option {o}")
-  if opts.contains "--bn254" && opts.contains "--bls12-381" then
-    throw (IO.userError "cannot specify both --bn254 and --bls12-381")
-  let check := !opts.contains "nocheck"
-  let sharedMaps := !opts.contains "selector-maps"
-  if opts.contains "--bls12-381" then
+  let (check, sharedMaps, curveArg) ← IO.ofExcept (parseOptions (args.drop 3) true true none)
+  unless args.length ≥ 3 do
+    throw (IO.userError "usage: plonk_export terminal.ixa schema.json out.ixscs [nocheck] [selector-maps] [--bn254|--bls12-381|--curve bn254|bls12-381]")
+  let mut curve := curveArg
+  if curve.isNone then
+    let j ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile args[1]!))
+    if let some c := (j.getObjValAs? String "curve").toOption <|> (j.getObjValAs? String "field").toOption then
+      curve := some (← IO.ofExcept (normalizeCurve c))
+  if curve.isNone then
+    let bytes ← IO.FS.readBinFile args[0]!
+    curve := match peekIxaModulus bytes with
+      | .ok m =>
+        if m == Aiur.Library.Field.BLS12381.modulus then some "bls12-381"
+        else if m == Aiur.Library.Field.BN254.modulus then some "bn254"
+        else none
+      | .error _ => some "bn254"
+    if curve.isNone then
+      throw (IO.userError "unsupported .ixa scalar modulus; pass --bn254 or --bls12-381")
+  if curve == some "bls12-381" then
     runFor Aiur.Library.Field.BLS12381.modulus args check sharedMaps
   else
     runFor Aiur.Library.Field.BN254.modulus args check sharedMaps
