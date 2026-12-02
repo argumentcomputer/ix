@@ -22,6 +22,7 @@
 -/
 module
 public import Cli
+public import Ix.Store
 
 public section
 
@@ -104,9 +105,23 @@ initialize fixedCheckedRef : IO.Ref (Array ByteArray) ← IO.mkRef #[]
 /-- Install the fixed-trace check this program runs. -/
 def installFixed (c : FixedChecker) : IO Unit := fixedCheckerRef.set (some c)
 
+/-- The fixed-trace check whose answers the cache holds. Change it whenever the check's answers
+may change, so that older entries are no longer read. -/
+def fixedCheckVersion : String := "fixed-traces/1"
+
+/-- The record of a passed fixed-trace check: `~/.ix/cache/fixed-traces/<key>/<source>`, by the
+BLAKE3 digests of the key and of the program's fixed data. It is the local user's own record of
+an earlier run, as the table-admission cache is, not evidence a proof carries. -/
+def fixedCachePath (key source : ByteArray) : IO System.FilePath := do
+  let home ← StoreIO.toIO Store.getHomeDir
+  return home / ".ix" / "cache" / "fixed-traces" / toString (Address.blake3 key) /
+    toString (Address.blake3 source)
+
 /-- **Check a key's fixed traces** in `Mode.lean`: the key commits to the fixed traces of its
-program's fixed tables, or has none (`Ix.Cert.MultiStark.FixedTables.programFixedCheck`), once
-per key and process. Throws when the check fails or this program has none. -/
+program's fixed tables, or has none (`Ix.Cert.MultiStark.FixedTables.programFixedCheck`). The
+check costs seconds on the IxVM and aggregation keys, so a pass is recorded (`fixedCachePath`)
+and not rerun for the same key and program, in this process or a later one. Throws when the
+check fails or this program has none. -/
 def checkFixed (label : String) (key : ByteArray) (source : IO ByteArray) : IO Unit := do
   unless (← modeRef.get) == .lean do return
   if (← fixedCheckedRef.get).contains key then return
@@ -114,9 +129,20 @@ def checkFixed (label : String) (key : ByteArray) (source : IO ByteArray) : IO U
     | throw (IO.userError s!"{label}: this program has no Lean fixed-trace check; \
         pass --{rustFlag} to verify with the Rust verifier alone")
   let src ← source
-  let ok ← IO.lazyPure fun _ => check key src
-  unless ok do
-    throw (IO.userError s!"{label}: the key does not commit to the fixed traces of its program")
+  let path ← fixedCachePath key src
+  let recorded ← try
+      pure ((← IO.FS.readFile path).trimAscii.toString == fixedCheckVersion)
+    catch _ => pure false
+  unless recorded do
+    let ok ← IO.lazyPure fun _ => check key src
+    unless ok do
+      throw (IO.userError s!"{label}: the key does not commit to the fixed traces of its program")
+    try
+      if let some dir := path.parent then IO.FS.createDirAll dir
+      let tmp := path.withExtension s!"tmp.{← IO.Process.getPID}"
+      IO.FS.writeFile tmp s!"{fixedCheckVersion}\n"
+      IO.FS.rename tmp path
+    catch _ => pure ()
   fixedCheckedRef.modify (·.push key)
 
 end Ix.Cli.BatchVerifier
