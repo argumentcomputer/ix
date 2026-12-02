@@ -46,6 +46,7 @@ inductive ArrSite where
   | arrSize (dst arr : Lir.VReg)
   | arrGet (dst arr : Lir.VReg) (idx : Lir.Arg)
   | arrSet (dst arr : Lir.VReg) (idx val : Lir.Arg)
+  | arrPush (dst arr : Lir.VReg) (val : Lir.Arg)
   deriving DecidableEq, Repr
 
 /-- Classify a LIR statement in an array-route source function as an inlinable RC or array
@@ -77,6 +78,10 @@ def classify (l : Layout) (s : Lir.Stmt) : Option ArrSite :=
       match as with
       | [.v arr, idx, val] => some (.arrSet dst arr idx val)
       | _ => none
+    else if f == arrOpWrapperId l 5 then
+      match as with
+      | [.v arr, val] => some (.arrPush dst arr val)
+      | _ => none
     else none
   | _ => none
 
@@ -87,6 +92,7 @@ def siteExtra : ArrSite → Nat
   | .arrSize .. => 2
   | .arrGet .. => 4
   | .arrSet .. => 7
+  | .arrPush .. => 5
 
 def siteTemps : ArrSite → Nat
   | .inc .. => 2
@@ -95,6 +101,7 @@ def siteTemps : ArrSite → Nat
   | .arrSize .. => 3
   | .arrGet .. => 3
   | .arrSet .. => 6
+  | .arrPush .. => 6
 
 def stmtExtra (l : Layout) (s : Lir.Stmt) : Nat :=
   match classify l s with
@@ -277,6 +284,43 @@ def stepSingle (l : Layout) (cold : Bool) (s : Lir.Stmt) (cur : Lir.Label) (next
         term := .trap
         cold := true }
     ([b0, b1, b2, b3, b4, b5, b6], joinLbl, nextTmp + 6, [dst], [])
+  | some (.arrPush dst arr val) =>
+    let tVal := nextTmp
+    let tSz := nextTmp + 1
+    let tCap := nextTmp + 2
+    let tRc := nextTmp + 3
+    let tNewSz := nextTmp + 4
+    let tRes := nextTmp + 5
+    let slowLbl := cur + 4
+    let joinLbl := cur + 5
+    let b0 : Lir.Block :=
+      { params
+        body := (Lir.Stmt.assign tVal (.arg val) :: acc).reverse.toArray
+        term := .br .tnz .w64 (.v arr) (.imm 1) ⟨slowLbl, []⟩ ⟨cur + 1, []⟩
+        cold }
+    let b1 : Lir.Block :=
+      { body := #[
+          Lir.Stmt.assign tSz (.load .w64 .zero (cellAddr arr 8)),
+          Lir.Stmt.assign tCap (.load .w64 .zero (cellAddr arr 16)),
+          Lir.Stmt.assign tRc (.load .w32 .zero (cellAddr arr 4))]
+        term := .br .eq .w32 (.v tRc) (.imm 0) ⟨cur + 2, []⟩ ⟨slowLbl, []⟩
+        cold }
+    let b2 : Lir.Block :=
+      { body := #[]
+        term := .br .ult .w64 (.v tSz) (.v tCap) ⟨cur + 3, []⟩ ⟨slowLbl, []⟩
+        cold }
+    let b3 : Lir.Block :=
+      { body := #[
+          Lir.Stmt.store .w64 (elemAddr arr tSz) (.v tVal),
+          Lir.Stmt.assign tNewSz (.bin .add .w64 (.v tSz) (.imm 1)),
+          Lir.Stmt.store .w64 (cellAddr arr 8) (.v tNewSz)]
+        term := .jump ⟨joinLbl, [.v arr]⟩
+        cold }
+    let b4 : Lir.Block :=
+      { body := #[Lir.Stmt.call [tRes] (arrOpWrapperId l 5) [.v arr, .v tVal]]
+        term := .jump ⟨joinLbl, [.v tRes]⟩
+        cold := true }
+    ([b0, b1, b2, b3, b4], joinLbl, nextTmp + 6, [dst], [])
 
 def expandStmts (l : Layout) (rel : Lir.Label → Lir.Label) (term : Lir.Term) (cold : Bool)
     (stmts : List Lir.Stmt) (cur : Lir.Label) (nextTmp : Lir.VReg) (params : List Lir.VReg)

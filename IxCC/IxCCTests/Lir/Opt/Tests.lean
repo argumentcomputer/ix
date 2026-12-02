@@ -619,6 +619,55 @@ def unitStructural : IO Unit := do
       | .ok () => pure ()
   expectOk "ifconv-ovf-full" pIfOvfAsc [[1], [2], [6], [27], [0x7fffffffffffffff]]
 
+  -- 5f. Odd-fixnum entry function versioning (`versionOddFuncSite`) on an RC-tagged scalar recursion
+  let pOddFn := mkProg <| mkFunc [0] 1 #[
+    { params := [], body := #[], term := .br .ule .w64 (.v 0) (.imm 3) ⟨1, []⟩ ⟨2, []⟩ },
+    { params := [], body := #[], term := .ret [.v 0] },
+    { params := [], body := #[.assign 1 (.bin .sub .w64 (.v 0) (.imm 2))],
+      term := .br .tnz .w64 (.v 1) (.imm 1) ⟨3, []⟩ ⟨4, []⟩ },
+    { params := [], body := #[], term := .jump ⟨5, []⟩ },
+    { params := [], body := #[.assign 2 (.load .w32 .zero { base := some (.v 1), disp := 4 })],
+      term := .jump ⟨5, []⟩ },
+    { params := [], body := #[.call [3] 0 [.v 1]], term := .ret [.v 3] }
+  ]
+  match versionOddFuncSite pOddFn 0 [0] with
+  | none => throw (IO.userError "[version-odd-func] versionOddFuncSite returned none!")
+  | some q =>
+      unless q.wellFormed do throw (IO.userError s!"[version-odd-func] ill-formed: {q.check}")
+      match evalEqual pOddFn q [[1], [3], [5], [11], [21]] (clock := 2000) with
+      | .error e => throw (IO.userError s!"[version-odd-func] {e}")
+      | .ok () => pure ()
+  expectOk "version-odd-func-full" pOddFn [[1], [3], [5], [11], [21]]
+    fun q => do
+      -- Hot path should have zero RC header loads (`load.32 [_ + 4]`) after odd-entry versioning + GVN!
+      let hotLoads := q.funcs[0]!.blocks.foldl (init := 0) fun acc blk =>
+        if blk.cold then acc
+        else acc + blk.body.foldl (init := 0) fun c s =>
+          match s with | .assign _ (.load .w32 _ _) => c + 1 | _ => c
+      unless hotLoads == 0 do
+        throw s!"expected 0 hot RC loads after versionOddFunc + GVN, got {hotLoads}"
+
+  -- 5g. Forward parameterless jump-block coalescing (`mergeJumpSite` + `mergeJumpAt`)
+  let pMergeJmp := mkProg <| mkFunc [0] 1 #[
+    { params := [], body := #[.assign 1 (.bin .add .w64 (.v 0) (.imm 2))], term := .jump ⟨1, []⟩ },
+    { params := [], body := #[], term := .jump ⟨2, []⟩ },
+    { params := [], body := #[.assign 2 (.bin .add .w64 (.v 1) (.imm 4))], term := .ret [.v 2] }
+  ]
+  match mergeJumpSite pMergeJmp 0 0 1 with
+  | none => throw (IO.userError "[merge-jump] mergeJumpSite returned none!")
+  | some q =>
+      match evalEqual pMergeJmp q [[1], [7], [41]] (clock := 200) with
+      | .error e => throw (IO.userError s!"[merge-jump] {e}")
+      | .ok () => pure ()
+  let qMerged := mergeJumpAt pMergeJmp 0
+  unless qMerged.wellFormed do
+    throw (IO.userError s!"[merge-jump-at] ill-formed: {qMerged.check}")
+  unless qMerged.funcs[0]!.blocks.size == 1 do
+    throw (IO.userError s!"[merge-jump-at] expected 1 collapsed block, got {qMerged.funcs[0]!.blocks.size}")
+  match evalEqual pMergeJmp qMerged [[1], [7], [41]] (clock := 200) with
+  | .error e => throw (IO.userError s!"[merge-jump-at] {e}")
+  | .ok () => pure ()
+
 /-! ## 2. Negative-control unsound mutant suite -/
 
 def negativeControls : IO Nat := do
@@ -909,6 +958,16 @@ def negativeControls : IO Nat := do
   ]
   if (ifConvDiamondSite pBadIfConv 0 0).isSome then
     throw (IO.userError "[NEGATIVE CONTROL FAILED: bad-ifconv-store] ifConvDiamondSite accepted impure store!")
+  count := count + 1
+
+  -- M22: Structural precondition rejection — `mergeJumpSite` rejects clock-changing merge (`a < e.target ≤ b`)!
+  let pBadMerge := mkProg <| mkFunc [0] 1 #[
+    { params := [], body := #[], term := .jump ⟨2, []⟩ },
+    { params := [], body := #[], term := .ret [.v 0] },
+    { params := [], body := #[], term := .jump ⟨1, []⟩ }
+  ]
+  if (mergeJumpSite pBadMerge 0 0 2).isSome then
+    throw (IO.userError "[NEGATIVE CONTROL FAILED: bad-merge-clock] mergeJumpSite accepted clock-changing merge!")
   count := count + 1
 
   pure count

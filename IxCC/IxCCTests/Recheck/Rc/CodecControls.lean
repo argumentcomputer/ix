@@ -1,4 +1,5 @@
 import IxCC.Own.Plain.Certificate
+import IxCC.Own.Plain.Live
 
 set_option autoImplicit false
 namespace IxCCTests.Recheck.Rc.CodecControls
@@ -109,5 +110,23 @@ def syntheticControls : IO Unit := do
   match Own.Plain.Certificate.ofText F "{" with
   | .error _ => IO.println "PASS refusal malformed-json"
   | .ok _ => throw (IO.userError "malformed JSON accepted")
+  -- Deep straight-line chain (> maxJsonDepth = 512) must encode via flat `"seq"` and pass
+  -- `Src.Hints.checkJsonText` + `Own.Plain.Certificate.ofText` cleanly (prevents blake3 hang).
+  let mut deepBody : Fir.Code := .ret (.var 700)
+  for k in List.range 700 do
+    let v := 700 - k
+    deepBody := .bind v (.prim .natAdd [.var (v - 1), .lit (.nat 1)]) deepBody
+  let deepFd : Fir.Fun := { key := default, params := [(0, .tobj)], body := deepBody, vars := 701 }
+  let deepF : Fir.Program := {
+    funs := .node (some deepFd) .leaf .leaf
+    size := 1, exports := [0], ctors := [], known := {} }
+  let deepBodies := Own.Plain.Live.liveMap deepF
+  let deepText := Own.Plain.Certificate.toText deepBodies
+  match Src.Hints.checkJsonText deepText with
+  | .ok () => pure ()
+  | .error e => throw (IO.userError s!"deep flat seq certificate failed checkJsonText: {e}")
+  match Own.Plain.Certificate.ofText deepF deepText with
+  | .ok _ => IO.println "PASS acceptance deep-flat-seq (700 straight-line bindings under maxJsonDepth)"
+  | .error e => throw (IO.userError s!"deep flat seq certificate refused by ofText: {e}")
 
 end IxCCTests.Recheck.Rc.CodecControls

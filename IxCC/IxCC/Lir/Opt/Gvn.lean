@@ -773,22 +773,43 @@ private def inferBlockParities (F : Func) : Array (List PFact) :=
     let mergeIn : List ((Label × Nat) × Src.NatMap Parity) → Src.NatMap Parity
       | [] => .leaf
       | (_, m) :: rest => rest.foldl (fun acc (_, m') => meetMap acc m') m
+    let rec markAndOdd (fuel : Nat) (pm : Src.NatMap Parity)
+        (andPairs : Src.NatMap (VReg × VReg)) (x : VReg) : Src.NatMap Parity :=
+      match fuel with
+      | 0 => pm
+      | fuel' + 1 =>
+          match andPairs.get? x with
+          | some (x1, x2) =>
+              let pm1 := (pm.insert x1 ((pm.getD x1 .unknown).meet .odd)).insert x2
+                ((pm.getD x2 .unknown).meet .odd)
+              markAndOdd fuel' (markAndOdd fuel' pm1 andPairs x1) andPairs x2
+          | none => pm
     let refineBr (pm : Src.NatMap Parity) (andPairs : Src.NatMap (VReg × VReg))
         (c : Cond) (w : Width) (a b : Arg) (res : Bool) : Src.NatMap Parity :=
       let applySide (x : VReg) (c' : Cond) (k : Word) : Src.NatMap Parity :=
         let p := parityFromCondImm w c' k res
         let pm1 := if p == .unknown then pm else pm.insert x ((pm.getD x .unknown).meet p)
         if w == .w64 && k == 1 && ((if res then c' else condNegate c') == .tnz) then
-          match andPairs.get? x with
-          | some (x1, x2) =>
-              (pm1.insert x1 ((pm1.getD x1 .unknown).meet .odd)).insert x2
-                ((pm1.getD x2 .unknown).meet .odd)
-          | none => pm1
+          markAndOdd 8 pm1 andPairs x
         else pm1
       match a, b with
       | .v x, .imm k => applySide x c k
       | .imm k, .v x => applySide x (condSwap c) k
       | _, _ => pm
+    let evalBrParity (pm : Src.NatMap Parity) (c : Cond) (w : Width) (a b : Arg) : Option Bool :=
+      let checkSide (p : Parity) (c' : Cond) (k : Word) : Option Bool :=
+        if w == .w64 && k == 1 then
+          match c', p with
+          | .tnz, .odd => some true
+          | .tnz, .even => some false
+          | .tz, .even => some true
+          | .tz, .odd => some false
+          | _, _ => none
+        else none
+      match a, b with
+      | .v x, .imm k => checkSide (pm.getD x .unknown) c k
+      | .imm k, .v x => checkSide (pm.getD x .unknown) (condSwap c) k
+      | _, _ => none
     let initBlocks : Array (Option (Src.NatMap Parity)) := (Array.replicate n none).set! 0 (some .leaf)
     let initEdges : Array (List ((Label × Nat) × Src.NatMap Parity)) := Array.replicate n []
     let pass (bs : Array (Option (Src.NatMap Parity)))
@@ -803,18 +824,23 @@ private def inferBlockParities (F : Func) : Array (List PFact) :=
                   | .assign x (.bin .and .w64 (.v r1) (.v r2)) => ap.insert x (r1, r2)
                   | _ => ap
                 (stepStmt pm s, ap')
-            let outs : List (Edge × Src.NatMap Parity) := match blk.term with
-              | .jump e => [(e, pm1)]
+            let outs : List (Nat × Edge × Src.NatMap Parity) := match blk.term with
+              | .jump e => [(0, e, pm1)]
               | .br c w a b t f =>
-                  [(t, refineBr pm1 andPairs c w a b true), (f, refineBr pm1 andPairs c w a b false)]
+                  match evalBrParity pm1 c w a b with
+                  | some true => [(0, t, refineBr pm1 andPairs c w a b true)]
+                  | some false => [(1, f, refineBr pm1 andPairs c w a b false)]
+                  | none =>
+                      [(0, t, refineBr pm1 andPairs c w a b true),
+                       (1, f, refineBr pm1 andPairs c w a b false)]
               | .brOvf o x a b ok ovf =>
                   let px := match o with
                     | .addC | .subB => (pArg pm1 a).xor (pArg pm1 b)
                     | .mulOvf => (pArg pm1 a).mul (pArg pm1 b)
                   let pm2 := if px == .unknown then pm1 else pm1.insert x px
-                  [(ok, pm2), (ovf, pm2)]
+                  [(0, ok, pm2), (1, ovf, pm2)]
               | _ => []
-            outs.zipIdx.foldl (init := (cur, edges, ch)) fun (cAcc, eAcc, chAcc) ((e, pmEdge), eIdx) =>
+            outs.foldl (init := (cur, edges, ch)) fun (cAcc, eAcc, chAcc) (eIdx, e, pmEdge) =>
               match F.blocks[e.target]? with
               | none => (cAcc, eAcc, chAcc)
               | some tBlk =>

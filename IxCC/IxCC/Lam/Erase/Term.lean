@@ -232,13 +232,63 @@ def ruleShape (r : CId) (q : Profile) (rule : Rule) : Option (Nat × List Mode) 
     if rl.irrP q then Mode.strict else if m == .byName then .name else .strict
   return (pos - (np + nmot), modes)
 
-/-- The dispatch modes of minor `j` of recursor `r` at `q` (`[]` when no rule
-of `r` dispatches it). -/
-def minorSig (r : CId) (q : Profile) (j : Nat) : List Mode :=
-  ((I.rulesOf r).findSome? fun rule =>
+/-- The direct dispatch modes of minor `j` of recursor `r` at `q`, from `r`'s own rules. -/
+def directMinorSig (r : CId) (q : Profile) (j : Nat) : Option (List Mode) :=
+  (I.rulesOf r).findSome? fun rule =>
     match ruleShape I r q rule with
     | some (j', ms) => if j' == j then some ms else none
-    | none => none).getD []
+    | none => none
+
+/-- Scan a recursor rule body (at binder depth `d`, accumulated spine arguments `args`) for
+saturated or partial recursor applications that forward de Bruijn variable `minorVar + d`
+as a minor argument `j'` of recursor `r'` at profile `I.profileOf r' q us`. -/
+def findForwardedMinor (q : Profile) (minorVar : Nat) :
+    Nat → Src.Term → List Src.Term → List (CId × Profile × Nat)
+  | d, .app f a _ _, args =>
+    findForwardedMinor q minorVar d f (a :: args) ++ findForwardedMinor q minorVar d a []
+  | d, .const r' us, args =>
+    match I.decl? r' with
+    | some (.recr _ _ _ np' nmot' nmin' _ _ _ _) =>
+      let q' := I.profileOf r' q us
+      (List.range nmin').filterMap fun j' =>
+        match args[np' + nmot' + j']? with
+        | some (.var v) => if v == minorVar + d then some (r', q', j') else none
+        | _ => none
+    | _ => []
+  | d, .lam _ _ b, _ => findForwardedMinor q minorVar (d + 1) b []
+  | d, .letE _ _ _ _ v b, _ =>
+    findForwardedMinor q minorVar d v [] ++ findForwardedMinor q minorVar (d + 1) b []
+  | d, .proj _ _ e, _ => findForwardedMinor q minorVar d e []
+  | _, _, _ => []
+
+/-- Resolve the dispatch modes of minor `j` of recursor `r` at `q`: directly from `r`'s own
+rules, or by following forwarded minor arguments into sibling recursors of a mutual/nested
+block (bounded by `fuel`). -/
+def minorSigAux : Nat → CId → Profile → Nat → Option (List Mode)
+  | 0, _, _, _ => none
+  | fuel + 1, r, q, j =>
+    match directMinorSig I r q j with
+    | some ms => some ms
+    | none =>
+      match I.decl? r with
+      | some (.recr _ _ _ np nmot nmin _ _ rules _) =>
+        if j < nmin then
+          let candidates := rules.flatMap fun rule =>
+            let total := np + nmot + nmin + rule.fields
+            let (n, body) := peelUpTo total rule.rhs
+            if n == total then
+              findForwardedMinor I q (total - 1 - (np + nmot + j)) 0 body []
+            else []
+          candidates.findSome? fun (r', q', j') =>
+            if r' == r && q' == q && j' == j then none
+            else minorSigAux fuel r' q' j'
+        else none
+      | _ => none
+
+/-- The dispatch modes of minor `j` of recursor `r` at `q` (`[]` when no rule
+of `r` or its forwarded mutual/nested sibling recursors dispatches it). -/
+def minorSig (r : CId) (q : Profile) (j : Nat) : List Mode :=
+  (minorSigAux I 8 r q j).getD []
 
 def hasName (ms : List Mode) : Bool := ms.any (· == .name)
 

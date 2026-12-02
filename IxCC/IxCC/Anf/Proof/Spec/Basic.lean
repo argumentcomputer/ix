@@ -493,14 +493,72 @@ end
 
 /-! ## Lists of levels -/
 
-theorem mem_dedup_aux : ∀ (xs acc : List Nat) (y : Nat),
-    y ∈ xs.foldl (fun acc x => if acc.contains x then acc else x :: acc) acc ↔ y ∈ acc ∨ y ∈ xs
-  | [], acc, y => by simp
-  | x :: xs, acc, y => by
-    rw [List.foldl_cons, mem_dedup_aux xs _ y]
+private theorem natMap_get?_parts_eq {α : Type} (m : Src.NatMap α) (k : Nat) :
+    m.get? k = if k == 0 then m.parts.1 else if k % 2 == 0 then m.parts.2.1.get? (k / 2)
+      else m.parts.2.2.get? (k / 2) := by
+  cases m <;> simp [Src.NatMap.get?, Src.NatMap.parts]
+
+private theorem natMap_get?_setF_some :
+    ∀ (fuel : Nat) (m : Src.NatMap Unit) (k k' : Nat),
+      k < fuel →
+      ((Src.NatMap.setF fuel m k (some ())).get? k').isSome = true →
+      k' = k ∨ (m.get? k').isSome = true
+  | 0, _, _, _, h, _ => False.elim (Nat.not_lt_zero _ h)
+  | fuel + 1, m, k, k', h, hs => by
+    unfold Src.NatMap.setF at hs
+    rw [natMap_get?_parts_eq m k']
+    generalize m.parts = p at hs ⊢
+    rcases p with ⟨v, z, o⟩
+    dsimp only at hs ⊢
+    cases hk : (k == 0)
+    · have hk0 : k ≠ 0 := by intro e; rw [e] at hk; cases hk
+      cases he : (k % 2 == 0)
+      · have hko : k % 2 ≠ 0 := by intro e; rw [e] at he; cases he
+        simp only [hk, he, Bool.false_eq_true, ↓reduceIte, Src.NatMap.get?] at hs
+        cases hk' : (k' == 0)
+        · simp only [hk', Bool.false_eq_true, ↓reduceIte] at hs ⊢
+          cases he' : (k' % 2 == 0)
+          · simp only [he', Bool.false_eq_true, ↓reduceIte] at hs ⊢
+            have hk'o : k' % 2 ≠ 0 := by intro e; rw [e] at he'; cases he'
+            rcases natMap_get?_setF_some fuel o (k / 2) (k' / 2) (by omega) hs with hdiv | ho
+            · exact .inl (by omega)
+            · exact .inr ho
+          · simp only [he', ↓reduceIte] at hs ⊢
+            exact .inr hs
+        · simp only [hk', ↓reduceIte] at hs ⊢
+          exact .inr hs
+      · have hke : k % 2 = 0 := beq_iff_eq.1 he
+        simp only [hk, he, Bool.false_eq_true, ↓reduceIte, Src.NatMap.get?] at hs
+        cases hk' : (k' == 0)
+        · simp only [hk', Bool.false_eq_true, ↓reduceIte] at hs ⊢
+          cases he' : (k' % 2 == 0)
+          · simp only [he', Bool.false_eq_true, ↓reduceIte] at hs ⊢
+            exact .inr hs
+          · simp only [he', ↓reduceIte] at hs ⊢
+            have hk'e : k' % 2 = 0 := beq_iff_eq.1 he'
+            rcases natMap_get?_setF_some fuel z (k / 2) (k' / 2) (by omega) hs with hdiv | hz
+            · exact .inl (by omega)
+            · exact .inr hz
+        · simp only [hk', ↓reduceIte] at hs ⊢
+          exact .inr hs
+    · have hk0 : k = 0 := beq_iff_eq.1 hk
+      simp only [hk, ↓reduceIte, Src.NatMap.get?] at hs
+      cases hk' : (k' == 0)
+      · simp only [hk', Bool.false_eq_true, ↓reduceIte] at hs ⊢
+        exact .inr hs
+      · have hk'0 : k' = 0 := beq_iff_eq.1 hk'
+        exact .inl (hk'0.trans hk0.symm)
+
+theorem mem_dedup_aux : ∀ (xs : List Nat) (seen : Src.NatSet) (acc : List Nat) (y : Nat),
+    (∀ z, seen.contains z = true → z ∈ acc) →
+    (y ∈ dedupGo seen acc xs ↔ y ∈ acc ∨ y ∈ xs)
+  | [], _, acc, y, _ => by simp [dedupGo]
+  | x :: xs, seen, acc, y, hinv => by
+    unfold dedupGo
     split
     · next hc =>
-      simp only [List.contains_iff_mem] at hc
+      rw [mem_dedup_aux xs seen acc y hinv]
+      have hx : x ∈ acc := hinv x hc
       constructor
       · rintro (h | h)
         · exact .inl h
@@ -508,9 +566,16 @@ theorem mem_dedup_aux : ∀ (xs acc : List Nat) (y : Nat),
       · rintro (h | h)
         · exact .inl h
         · rcases List.mem_cons.1 h with rfl | h
-          · exact .inl hc
+          · exact .inl hx
           · exact .inr h
-    · simp only [List.mem_cons]
+    · have hinv' : ∀ z, (seen.insert x).contains z = true → z ∈ x :: acc := by
+        intro z hz
+        simp only [Src.NatSet.insert, Src.NatMap.insert, Src.NatMap.contains] at hz
+        rcases natMap_get?_setF_some (x + 1) seen x z (Nat.lt_succ_self x) hz with rfl | hs
+        · exact List.mem_cons_self
+        · exact List.mem_cons_of_mem _ (hinv z hs)
+      rw [mem_dedup_aux xs (seen.insert x) (x :: acc) y hinv']
+      simp only [List.mem_cons]
       constructor
       · rintro ((rfl | h) | h)
         · exact .inr (.inl rfl)
@@ -523,7 +588,7 @@ theorem mem_dedup_aux : ∀ (xs acc : List Nat) (y : Nat),
 
 theorem mem_dedup {xs : List Nat} {y : Nat} : y ∈ dedup xs ↔ y ∈ xs := by
   unfold dedup
-  rw [List.mem_reverse, mem_dedup_aux]
+  rw [mem_dedup_aux xs .leaf [] y (fun _ hz => by simp [Src.NatMap.contains, Src.NatMap.get?] at hz)]
   simp
 
 theorem mem_insertSorted {x y : Nat} : ∀ {ys : List Nat}, y ∈ insertSorted x ys ↔ y = x ∨ y ∈ ys

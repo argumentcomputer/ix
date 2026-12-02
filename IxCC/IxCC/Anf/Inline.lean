@@ -143,6 +143,60 @@ def recursive (P : Program) : Std.HashSet GlobalId := Id.run do
 
 mutual
 
+/-- Whether `e` has a higher-order interface with respect to its enclosing function's
+parameters: either it applies a parameter (or a method projected from one), or it returns
+a local closure / dictionary containing a closure. Unlike `hasFnOrApp`, closed first-order
+functions with internal `Id.run do` / `for` loops or un-shrunk local closures return
+`false`, preventing unbounded inlining of large functions into callers. -/
+def hasHoInterfaceExp (pEnv fEnv : List Bool) : Exp → Bool
+  | .bind _ b e =>
+    let (appliesParam, pVal, fVal) := hasHoInterfaceBind pEnv fEnv b
+    appliesParam || hasHoInterfaceExp (pVal :: pEnv) (fVal :: fEnv) e
+  | .join n _ b e =>
+    hasHoInterfaceExp (List.replicate n false ++ pEnv) (List.replicate n false ++ fEnv) b ||
+    hasHoInterfaceExp pEnv fEnv e
+  | .case _ alts d =>
+    hasHoInterfaceAlts pEnv fEnv alts || hasHoInterfaceOpt pEnv fEnv d
+  | .tick e => hasHoInterfaceExp pEnv fEnv e
+  | .ret (.var i) => fEnv.getD i false
+  | .jump .. | .ret _ | .trap => false
+
+def hasHoInterfaceBind (pEnv fEnv : List Bool) : Bind → Bool × Bool × Bool
+  | .atom (.var i) => (false, pEnv.getD i false, fEnv.getD i false)
+  | .proj _ _ (.var i) => (false, pEnv.getD i false, fEnv.getD i false)
+  | .con _ as =>
+    let pAny := as.any fun | .var i => pEnv.getD i false | _ => false
+    let fAny := as.any fun | .var i => fEnv.getD i false | _ => false
+    (false, pAny, fAny)
+  | .app (.var i) _ =>
+    let hit := pEnv.getD i false
+    (hit, hit, false)
+  | .fn ps b =>
+    let hit := hasHoInterfaceExp (List.replicate ps.length false ++ pEnv)
+      (List.replicate ps.length false ++ fEnv) b
+    (hit, false, true)
+  | _ => (false, false, false)
+
+def hasHoInterfaceAlts (pEnv fEnv : List Bool) : List Alt → Bool
+  | [] => false
+  | .mk _ n b :: as =>
+    hasHoInterfaceExp (List.replicate n false ++ pEnv) (List.replicate n false ++ fEnv) b ||
+    hasHoInterfaceAlts pEnv fEnv as
+
+def hasHoInterfaceOpt (pEnv fEnv : List Bool) : Option Exp → Bool
+  | none => false
+  | some e => hasHoInterfaceExp pEnv fEnv e
+
+end
+
+/-- Whether `gd` has a higher-order interface (applies a parameter/dictionary method or
+returns a local closure/dictionary of closures). -/
+def hasHoInterface (gd : GDef) : Bool :=
+  let n := gd.ps.length
+  hasHoInterfaceExp (List.replicate n true) (List.replicate n false) gd.body
+
+mutual
+
 /-- Whether `e` contains a local `.fn` or higher-order `.app`. -/
 def hasFnOrApp : Exp → Bool
   | .bind _ b e => bindHasFnOrApp b || hasFnOrApp e
@@ -213,7 +267,8 @@ def expandNoInline (B : Budgets) (P : Program) : List Key.GKey :=
 def inlinable (B : Budgets) (recs : Std.HashSet GlobalId) (gd : GDef) (g : GlobalId) : Bool :=
   !isNoInlineKey B.noInline gd.key &&
   !recs.contains g &&
-  (gd.ps.isEmpty || gd.body.nodes ≤ B.size || hasFnOrApp gd.body ||
+  (gd.ps.isEmpty || gd.body.nodes ≤ B.size ||
+    (if B.size ≤ 48 then hasHoInterface gd && gd.body.nodesLe 1024 else hasFnOrApp gd.body) ||
     (match gd.key with
      | .byName .. | .wrapper .. => true
      | _ => false))

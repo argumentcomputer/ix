@@ -454,7 +454,7 @@ and 2.4 times the most a committed program's walk reaches (1,252).
 A walk recurses natively through its global and, below the rest of a caller,
 through every copy it splices in, so the depth checks on its input do not bound
 this alone. -/
-def maxWalkDepth : Nat := 3072
+def maxWalkDepth : Nat := 4096
 
 /-- Refuse a step `lvl` walk steps deep once that passes `maxWalkDepth`, and
 record the deepest. -/

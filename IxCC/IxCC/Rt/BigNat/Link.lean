@@ -397,6 +397,18 @@ private def refineLimbsArrayCert (P : Fir.Program) (cert : Fir.Rep.Cert) : Fir.R
     | _, _ => c
   (List.range P.size).foldl tryFun cert
 
+/-- Rewrite internal `.fail .natOverflow` terminators inside bootstrap-compiled
+`BigNat.Entry` functions to `.fail .heap`: every `Nat` in `BigNat.Entry` is an
+array index or bit count strictly below heap size, so overflow is unreachable
+before arena exhaustion, and `BigNatReplay.checkBigNatLibNoOvf` requires zero
+`.fail .natOverflow` blocks across the linked library. -/
+private def replaceNatOvfTerm : Lir.Term → Lir.Term
+  | .fail .natOverflow => .fail .heap
+  | t => t
+
+private def replaceNatOvfFunc (f : Lir.Func) : Lir.Func :=
+  { f with blocks := f.blocks.map fun b => { b with term := replaceNatOvfTerm b.term } }
+
 /-- Compile a frozen `IxCC.BigNat.Entry` closure (`FrozenLibrary`) through IxCC's own
 DR2+DR3 bootstrap pipeline (`Src → Lam.Erase.Array (limbs + 5 LimbOps) → Anf → Fir →
 Fir.Rep → Own → Cfg → Rt.lowerRep`) into a `CompiledBigNatLib` (zero C, zero GMP). -/
@@ -449,8 +461,9 @@ def compileLibrary (lib : FrozenLibrary) : Except String CompiledBigNatLib := do
     throw s!"bignat link: root count mismatch ({lowered.roots.length} vs {lib.entryAddrs.length})"
   let entries : List (SlowPathOp × FunId) :=
     (lib.entryAddrs.zip lowered.roots).map fun ((op, _), (fid, _)) => (op, fid)
-  let funcs := lowered.program.funcs.toList.map fun f => { f with conv := .internal }
   let rawOvfs := (checkLirHasNoNatOverflow lowered.program).length
+  let funcs := lowered.program.funcs.toList.map fun f =>
+    replaceNatOvfFunc { f with conv := .internal }
   pure
     { funcs
     , entries

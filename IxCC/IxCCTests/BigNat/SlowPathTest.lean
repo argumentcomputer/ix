@@ -1284,6 +1284,35 @@ def testMulAddCarry64 (cnt : IO.Ref Nat) : IO Unit := do
   assertCheck (Lir.Opt.check p3 p3') "Lir.Opt.check accepts fused 3-stmt mulAddCarry64" cnt
   assertCheck (Lir.Opt.check p5 p5') "Lir.Opt.check accepts fused 5-stmt mulAddCarry64" cnt
 
+/-- Regression test: `Fir.Rep.infer` populates join-point parameter reps and seeds
+forward callees so pure-Nat programs with parameterized join points pass `Fir.Rep.check`. -/
+private def testFirRepInferJoins (cnt : IO.Ref Nat) : IO Unit := do
+  let f0 : Fir.Fun :=
+    { key := .const 0 []
+      params := [(0, .tobj)]
+      body :=
+        .jp 0 [1, 2] false
+          (.bind 3 (.call 1 [.var 1, .var 2]) (.ret (.var 3)))
+          (.jmp 0 [.var 0, .lit (.nat 1)])
+      result := .shared
+      vars := 4
+      joins := 1 }
+  let f1 : Fir.Fun :=
+    { key := .const 1 []
+      params := [(0, .tobj), (1, .tobj)]
+      body := .bind 2 (.prim .natAdd [.var 0, .var 1]) (.ret (.var 2))
+      result := .shared
+      vars := 3
+      joins := 0 }
+  let P : Fir.Program :=
+    { funs := (Src.NatMap.leaf.insert 0 f0).insert 1 f1
+      size := 2
+      exports := [0]
+      ctors := []
+      known := {} }
+  let rep := Fir.Rep.infer P
+  assertCheck (Fir.Rep.check P rep) "Fir.Rep.infer accepts parameterized join points and forward calls" cnt
+
 def run : IO Nat := do
   let cnt ← IO.mkRef 0
   testEntryMatrix cnt
@@ -1293,6 +1322,7 @@ def run : IO Nat := do
   testAuditRegressions cnt
   testCertifiedBigNatReplay cnt
   testMulAddCarry64 cnt
+  testFirRepInferJoins cnt
   cnt.get
 
 end IxCCTests.BigNat.SlowPathTest

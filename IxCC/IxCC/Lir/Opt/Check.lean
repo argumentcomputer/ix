@@ -963,14 +963,18 @@ private def buildEdgeInv (F : Func) (domDefs : Array Src.NatSet) (L : Label)
     | false, true => true
     | true, false => false
     | _, _ => a < b
+  let orderedDefs := defList.mergeSort ltOrder
+  let findRep (e : SymExpr) (x : VReg) : Option VReg :=
+    orderedDefs.find? fun x0 => ltOrder x0 x && (srcLookup srcEnv1 x0).norm == e
   let srcEq := defList.filterMap fun x =>
     let sx := (srcLookup srcEnv1 x).norm
     match sx with
     | .imm k => some (x, SymExpr.imm k)
-    | _ =>
-        match defList.find? fun x0 => ltOrder x0 x && (srcLookup srcEnv1 x0).norm == sx with
-        | some x0 => some (x, SymExpr.reg x0)
-        | none => none
+    | .bin .add .w64 base (.imm k) =>
+        match findRep base x with
+        | some x0 => some (x, SymExpr.bin .add .w64 (.reg x0) (.imm k))
+        | none => (findRep sx x).map fun x0 => (x, SymExpr.reg x0)
+    | _ => (findRep sx x).map fun x0 => (x, SymExpr.reg x0)
   -- Build `facts`: rewrite each fact into post-edge registers and keep only total facts
   -- entailed by `condFromFacts facts`, plus inductive LSB parity facts for `defList`.
   let carriedFacts := facts.filterMap fun f =>
@@ -1041,15 +1045,18 @@ private def buildAfterCallInv (st : SegState) (rs : List VReg) : BlockInv :=
       | some e => if e.isTotal && e.isMemFree && e.vars.all (fun v => !rs.contains v && st.srcDef.contains v)
                   then some (y, e) else none
       | none => none
+  let findRep (e : SymExpr) (x : VReg) : Option VReg :=
+    defList.find? fun x0 => x0 < x && (srcLookup st.srcEnv x0).norm == e
   let srcEq := defList.filterMap fun x =>
     let sx := (srcLookup st.srcEnv x).norm
     match sx with
     | .imm k => some (x, SymExpr.imm k)
-    | _ =>
-        match defList.find? fun x0 => x0 < x && (srcLookup st.srcEnv x0).norm == sx with
-        | some x0 => some (x, SymExpr.reg x0)
-        | none => none
-  let facts := dedupList <| st.facts.filterMap fun f =>
+    | .bin .add .w64 base (.imm k) =>
+        match findRep base x with
+        | some x0 => some (x, SymExpr.bin .add .w64 (.reg x0) (.imm k))
+        | none => (findRep sx x).map fun x0 => (x, SymExpr.reg x0)
+    | _ => (findRep sx x).map fun x0 => (x, SymExpr.reg x0)
+  let carriedFacts := st.facts.filterMap fun f =>
     match rewriteExpr 4 f.lhs, rewriteExpr 4 f.rhs with
     | some l', some r' =>
         let ln := l'.norm; let rn := r'.norm
@@ -1060,6 +1067,16 @@ private def buildAfterCallInv (st : SegState) (rs : List VReg) : BlockInv :=
           some { f with lhs := ln, rhs := rn }
         else none
     | _, _ => none
+  let parityFacts := defList.filterMap fun x =>
+    let sx := (srcLookup st.srcEnv x).norm
+    let cand? : Option PFact := match parityOf st.facts sx with
+      | .odd => some { cond := .tnz, width := .w64, lhs := .reg x, rhs := .imm 1, result := true }
+      | .even => some { cond := .tz, width := .w64, lhs := .reg x, rhs := .imm 1, result := true }
+      | .unknown => none
+    match cand? with
+    | some f => if condFromFacts st.facts f.cond f.width sx (.imm 1) == some true then some f else none
+    | none => none
+  let facts := dedupList (carriedFacts ++ parityFacts)
   { srcDef, tgtOf := retTgt ++ keptTgt, srcEq, facts }
 
 /-- Advance along a single outgoing edge `(e1, e2)` during untrusted plan inference,

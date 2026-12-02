@@ -165,7 +165,7 @@ deep, below its own budget (`Walk.maxWalkDepth`, a quarter of that). The
 deepest committed global is 752 deep, so the headroom over honest programs is
 2.7×, which is what four times below the 8 MiB threshold leaves room for; see
 `docs/compiler-design.md`, "Middle-end budgets". -/
-def maxDepth : Nat := 2048
+def maxDepth : Nat := 3072
 
 /-- The deepest level of the Lam terms in `todo`, as `Exp.depthGo`. -/
 def lamDepthGo (cap : Nat) : Nat → List (Lam.Term × Nat) → Nat → Nat

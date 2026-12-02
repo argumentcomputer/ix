@@ -1198,8 +1198,60 @@ def run (logs : System.FilePath) : IO Nat := do
     match pK.check with
     | .ok () => n9b := n9b + 1
     | .error e => throw (IO.userError s!"FAIL RcLowerTest 9 packed kind {reprStr k} Lir.Program.check: {e}")
-  total := total + n9a + n9o + n9b + 1
-  IO.println s!"PASS RcLowerTest 9/9: ArrayInline fast paths (native x86-64 + Layout.arrEnv + 0 wrapper calls) & packed ElemKind RC wrappers [{n9a + n9o + n9b + 1} assertions]"
+  -- 9d: `Own.Plain.Live.liveMapArr` infers interprocedural `@borrowed` on read-only array helper
+  -- and `@unique` on mutating array helper, passes `Certificate.admit`, and runs natively via `ArrayInline`!
+  -- f1(arr, idx): read-only helper returning arr.size + arr[idx] (infers @borrowed + epoch-borrowed arrGet!)
+  let f1ReadBody : Fir.Code :=
+    .bind 2 (.prim (.arr .size) [.var 0]) <|
+    .bind 3 (.prim (.arr .get) [.var 0, .var 1]) <|
+    .bind 4 (.prim .natAdd [.var 2, .var 3]) <|
+    .ret (.var 4)
+  -- f2(arr, idx, val): mutating helper returning arr.set idx val (should infer @unique on arr + ret!)
+  let f2MutBody : Fir.Code :=
+    .bind 3 (.prim (.arr .set) [.var 0, .var 1, .var 2]) <|
+    .ret (.var 3)
+  -- f0(n): exported driver: builds arr of size n+1 via replicate, mutates via f2, reads via f1
+  let f0DriverBody : Fir.Code :=
+    .bind 1 (.prim .natAdd [.var 0, .lit (.nat 1)]) <|
+    .bind 2 (.prim (.arr .replicate) [.var 1, .lit (.nat 7)]) <|
+    .bind 3 (.call 2 [.var 2, .lit (.nat 0), .var 0]) <|
+    .bind 4 (.call 1 [.var 3, .lit (.nat 0)]) <|
+    .ret (.var 4)
+  let progArrBorrowUniq : Fir.Program :=
+    { funs := Src.NatMap.ofList
+        [(0, mkFun 0 [0] f0DriverBody),
+         (1, mkFun 1 [0, 1] f1ReadBody),
+         (2, mkFun 2 [0, 1, 2] f2MutBody)]
+      size := 3, exports := [0], ctors := testCtors, known := testKnown }
+  let (arrB, arrBorrows, arrUniqs) := Own.Plain.Live.liveMapArr progArrBorrowUniq
+  unless arrBorrows.getD 1 [] == [true, true] do
+    throw (IO.userError s!"FAIL RcLowerTest 9d: expected f1 read-only array helper to infer @borrowed [true, true], got {reprStr (arrBorrows.getD 1 [])}")
+  unless (arrUniqs.getD 2 ([], false)) == ([true, false, false], true) ||
+      ((arrUniqs.getD 2 ([], false)).1.getD 0 false && (arrUniqs.getD 2 ([], false)).2) do
+    throw (IO.userError s!"FAIL RcLowerTest 9d: expected f2 mutating array helper to infer @unique on arr param + return, got {reprStr (arrUniqs.getD 2 ([], false))}")
+  let ownJ9d := Own.Plain.Certificate.encodeFull progArrBorrowUniq arrB arrBorrows arrUniqs
+  match Own.Plain.Certificate.admit progArrBorrowUniq ownJ9d with
+  | .ok _ => pure ()
+  | .error e => throw (IO.userError s!"FAIL RcLowerTest 9d: Certificate.admit refused liveMapArr: {e}")
+  let (_, _, buArt) ← compileInlined progArrBorrowUniq ["inl_arr_bu"]
+  let buExe := logs / "rc-arr-inline-bu"
+  match TestShell.writeExe mem ["cx_init", "cx_drop", "cx_inl_arr_bu"] buArt.object with
+  | .error err => throw (IO.userError s!"FAIL TestShell.writeExe(rc-arr-inline-bu): {err}")
+  | .ok exeBytes =>
+    IO.FS.writeBinFile buExe exeBytes
+    IO.setAccessRights buExe { user := { read := true, write := true, execution := true } }
+  let n9d ← Session.withSession buExe (seconds := some 30) fun s => do
+    let h : Harness := { s, base := mem.base, assertions := ← IO.mkRef 0 }
+    require h mem.ok "arr-inline-bu: guarded native stack & region"
+    let _ ← freshArena h
+    for n in [0, 1, 10, 42] do
+      let exp ← evalFirNat progArrBorrowUniq 0 [n]
+      let (rax, rdx) ← invoke h 2 [n]
+      require h (rax == 0 && rdx % 2 == 1 && rdx / 2 == exp)
+        s!"inl_arr_bu({n}): native={rdx / 2} == Fir.run={exp}"
+    h.assertions.get
+  total := total + n9a + n9o + n9b + n9d + 4
+  IO.println s!"PASS RcLowerTest 9/9: ArrayInline fast paths (incl. arrPush + liveMapArr @borrowed/@unique) & packed ElemKind RC wrappers [{n9a + n9o + n9b + n9d + 4} assertions]"
 
   IO.println s!"PASS RcLowerTest: {total} total end-to-end certified RC array assertions"
   return total

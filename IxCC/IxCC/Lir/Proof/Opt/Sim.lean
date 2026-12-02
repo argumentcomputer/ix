@@ -2,6 +2,8 @@ import IxCC.Lir.Opt.Driver
 import IxCC.Lir.Proof.Opt.Seg
 import IxCC.Lir.Proof.Opt.Inline
 import IxCC.Lir.Proof.Opt.Unroll
+import IxCC.Lir.Proof.Opt.VersionFunc
+import IxCC.Lir.Proof.Opt.MergeJump
 import IxCC.Lir.Proof.Opt.IfConv
 import IxCC.Lir.Proof.Run
 import IxCC.Sem.Forward
@@ -2089,6 +2091,86 @@ theorem inlineHelpersLoop_sim : ∀ (fuel : Nat) (p : Program)
             (sim_eq_comp (eval_mono _ args mem ctx) h1 (sim_eq_comp (eval_mono _ args mem ctx) h2 h3))
         · exact sim_refl_clock (eval_mono p args mem ctx) (inlineClock_ge (fuel + 1))
 
+theorem mergeJumpFuncLoop_sim : ∀ (fuel : Nat) (p : Program) (fi : FunId)
+    (args : List Word) (mem : X86.Memory) (ctx : Word),
+    Sem.Sim Eq id
+      (fun k => eval p k args mem ctx)
+      (fun k => eval (mergeJumpFuncLoop fuel p fi) k args mem ctx)
+  | 0, p, _, args, mem, ctx => Sem.Sim.refl (fun _ => rfl) _
+  | fuel + 1, p, fi, args, mem, ctx => by
+      unfold mergeJumpFuncLoop
+      split
+      · exact Sem.Sim.refl (fun _ => rfl) _
+      · split
+        · exact Sem.Sim.refl (fun _ => rfl) _
+        · rename_i _ a b _
+          cases hm : mergeJumpSite p fi a b with
+          | none => exact Sem.Sim.refl (fun _ => rfl) _
+          | some p1 =>
+              exact sim_eq_comp (eval_mono _ args mem ctx)
+                (mergeJumpSite_sim hm args mem ctx)
+                (mergeJumpFuncLoop_sim fuel p1 fi args mem ctx)
+
+theorem mergeJumpAt_wellFormed {p : Program} {fi : FunId} (hwf : p.wellFormed = true) :
+    (mergeJumpAt p fi).wellFormed = true := by
+  unfold mergeJumpAt; dsimp only
+  split
+  · exact hwf
+  · by_cases hq : (runLocalAt (mergeJumpFuncLoop mergeJumpFuel p fi) fi).wellFormed = true
+    · simp [hwf, hq]
+    · simp [hwf, hq]
+
+theorem mergeJumpAt_sim (p : Program) (fi : FunId)
+    (args : List Word) (mem : X86.Memory) (ctx : Word) :
+    Sem.Sim Eq id
+      (fun k => eval p k args mem ctx)
+      (fun k => eval (mergeJumpAt p fi) k args mem ctx) := by
+  unfold mergeJumpAt; dsimp only
+  split
+  · exact Sem.Sim.refl (fun _ => rfl) _
+  · split
+    · exact sim_eq_comp (eval_mono _ args mem ctx)
+        (mergeJumpFuncLoop_sim mergeJumpFuel p fi args mem ctx)
+        (runLocalAt_sim _ fi args mem ctx)
+    · exact Sem.Sim.refl (fun _ => rfl) _
+
+theorem versionOddFuncLoop_wellFormed : ∀ (fuel : Nat) (doneFns : Src.NatSet) {p : Program},
+    p.wellFormed = true → (versionOddFuncLoop fuel doneFns p).wellFormed = true
+  | 0, _, _, hwf => hwf
+  | fuel + 1, doneFns, p, hwf => by
+      unfold versionOddFuncLoop
+      split
+      · exact hwf
+      · rename_i fi oddParams _
+        dsimp only
+        split
+        · exact versionOddFuncLoop_wellFormed fuel (doneFns.insert fi)
+            (mergeJumpAt_wellFormed (runLocalAt_wellFormed (versionOddFuncSiteChecked_wellFormed hwf)))
+        · exact hwf
+
+theorem versionOddFuncLoop_sim : ∀ (fuel : Nat) (doneFns : Src.NatSet) (p : Program)
+    (args : List Word) (mem : X86.Memory) (ctx : Word),
+    Sem.Sim Eq id
+      (fun k => eval p k args mem ctx)
+      (fun k => eval (versionOddFuncLoop fuel doneFns p) k args mem ctx)
+  | 0, _, p, args, mem, ctx => Sem.Sim.refl (fun _ => rfl) _
+  | fuel + 1, doneFns, p, args, mem, ctx => by
+      unfold versionOddFuncLoop
+      split
+      · exact Sem.Sim.refl (fun _ => rfl) _
+      · rename_i fi oddParams _
+        dsimp only
+        split
+        · have h1 := versionOddFuncSiteChecked_sim p fi oddParams args mem ctx
+          have h2 := runLocalAt_sim (versionOddFuncSiteChecked p fi oddParams).1 fi args mem ctx
+          have h2m := mergeJumpAt_sim (runLocalAt (versionOddFuncSiteChecked p fi oddParams).1 fi) fi args mem ctx
+          have h3 := versionOddFuncLoop_sim fuel (doneFns.insert fi)
+            (mergeJumpAt (runLocalAt (versionOddFuncSiteChecked p fi oddParams).1 fi) fi) args mem ctx
+          exact sim_eq_comp (eval_mono _ args mem ctx) h1
+            (sim_eq_comp (eval_mono _ args mem ctx) h2
+              (sim_eq_comp (eval_mono _ args mem ctx) h2m h3))
+        · exact Sem.Sim.refl (fun _ => rfl) _
+
 theorem versionOddLoop_wellFormed : ∀ (fuel : Nat) (doneFns : Src.NatSet) {p : Program},
     p.wellFormed = true → (versionOddLoop fuel doneFns p).wellFormed = true
   | 0, _, _, hwf => hwf
@@ -2100,7 +2182,7 @@ theorem versionOddLoop_wellFormed : ∀ (fuel : Nat) (doneFns : Src.NatSet) {p :
         dsimp only
         split
         · exact versionOddLoop_wellFormed fuel (doneFns.insert fi)
-            (runLocalAt_wellFormed (versionOddLoopSiteChecked_wellFormed hwf))
+            (mergeJumpAt_wellFormed (runLocalAt_wellFormed (versionOddLoopSiteChecked_wellFormed hwf)))
         · exact hwf
 
 theorem versionOddLoop_sim : ∀ (fuel : Nat) (doneFns : Src.NatSet) (p : Program)
@@ -2118,10 +2200,12 @@ theorem versionOddLoop_sim : ∀ (fuel : Nat) (doneFns : Src.NatSet) (p : Progra
         split
         · have h1 := versionOddLoopSiteChecked_sim p fi h idxs outers args mem ctx
           have h2 := runLocalAt_sim (versionOddLoopSiteChecked p fi h idxs outers).1 fi args mem ctx
+          have h2m := mergeJumpAt_sim (runLocalAt (versionOddLoopSiteChecked p fi h idxs outers).1 fi) fi args mem ctx
           have h3 := versionOddLoop_sim fuel (doneFns.insert fi)
-            (runLocalAt (versionOddLoopSiteChecked p fi h idxs outers).1 fi) args mem ctx
+            (mergeJumpAt (runLocalAt (versionOddLoopSiteChecked p fi h idxs outers).1 fi) fi) args mem ctx
           exact sim_eq_comp (eval_mono _ args mem ctx) h1
-            (sim_eq_comp (eval_mono _ args mem ctx) h2 h3)
+            (sim_eq_comp (eval_mono _ args mem ctx) h2
+              (sim_eq_comp (eval_mono _ args mem ctx) h2m h3))
         · exact Sem.Sim.refl (fun _ => rfl) _
 
 theorem ifConvDiamondStep_wellFormed {p : Program} {fi : FunId} {b : Label}
@@ -2191,7 +2275,8 @@ theorem inlineSelfLoop_wellFormed : ∀ (fuel : Nat) {p : Program},
       · rename_i fi blk pos _
         dsimp only
         split
-        · exact inlineSelfLoop_wellFormed fuel (runLocalAt_wellFormed (inlineCallSiteChecked_wellFormed hwf))
+        · exact inlineSelfLoop_wellFormed fuel
+            (mergeJumpAt_wellFormed (runLocalAt_wellFormed (inlineCallSiteChecked_wellFormed hwf)))
         · exact hwf
 
 theorem inlineSelfLoop_sim : ∀ (fuel : Nat) (p : Program)
@@ -2209,9 +2294,13 @@ theorem inlineSelfLoop_sim : ∀ (fuel : Nat) (p : Program)
         split
         · have h1 := inlineCallSiteChecked_sim p fi blk pos args mem ctx
           have h2 := runLocalAt_sim (inlineCallSiteChecked p fi blk pos).1 fi args mem ctx
-          have h3 := inlineSelfLoop_sim fuel (runLocalAt (inlineCallSiteChecked p fi blk pos).1 fi) args mem ctx
+          have h2m := mergeJumpAt_sim (runLocalAt (inlineCallSiteChecked p fi blk pos).1 fi) fi args mem ctx
+          have h3 := inlineSelfLoop_sim fuel
+            (mergeJumpAt (runLocalAt (inlineCallSiteChecked p fi blk pos).1 fi) fi) args mem ctx
           exact sim_clock_le (eval_mono p args mem ctx) (fun k => by simp only [inlineClock, id]; exact Nat.le_refl _)
-            (sim_eq_comp (eval_mono _ args mem ctx) h1 (sim_eq_comp (eval_mono _ args mem ctx) h2 h3))
+            (sim_eq_comp (eval_mono _ args mem ctx) h1
+              (sim_eq_comp (eval_mono _ args mem ctx) h2
+                (sim_eq_comp (eval_mono _ args mem ctx) h2m h3)))
         · exact sim_refl_clock (eval_mono p args mem ctx) (inlineClock_ge (fuel + 1))
 
 theorem unrollLoop_wellFormed : ∀ (fuel : Nat) (doneFns : Src.NatSet) {p : Program},
@@ -2267,7 +2356,8 @@ theorem run_wellFormed {p : Program} (hwf : p.wellFormed = true) :
   unfold Lir.Opt.run
   exact unrollLoop_wellFormed _ _ (inlineSelfLoop_wellFormed _
     (ifConvLoop_wellFormed _ (versionOddLoop_wellFormed _ _
-      (inlineHelpersLoop_wellFormed _ (inlineTailLoop_wellFormed _ (runLocal_wellFormed hwf))))))
+      (inlineHelpersLoop_wellFormed _ (inlineTailLoop_wellFormed _
+        (versionOddFuncLoop_wellFormed _ _ (runLocal_wellFormed hwf)))))))
 
 /-- **End-to-end clocked simulation for `Lir.Opt.run`** (with composed clock map `runClock`). -/
 theorem run_sim (p : Program) (args : List Word) (mem : X86.Memory) (ctx : Word) :
@@ -2275,13 +2365,15 @@ theorem run_sim (p : Program) (args : List Word) (mem : X86.Memory) (ctx : Word)
   unfold Lir.Opt.run
   dsimp only
   let p1 := runLocal p
-  let p2 := inlineTailLoop tailInlineFuel p1
+  let p1v := versionOddFuncLoop versionOddFuncFuel .leaf p1
+  let p2 := inlineTailLoop tailInlineFuel p1v
   let p3 := inlineHelpersLoop helperInlineFuel p2
   let p4 := versionOddLoop versionOddFuel .leaf p3
   let p5 := ifConvLoop ifConvFuel p4
   let p6 := inlineSelfLoop selfInlineFuel p5
   have h1 := runLocal_sim p args mem ctx
-  have h2 := inlineTailLoop_sim tailInlineFuel p1 args mem ctx
+  have h1v := versionOddFuncLoop_sim versionOddFuncFuel .leaf p1 args mem ctx
+  have h2 := inlineTailLoop_sim tailInlineFuel p1v args mem ctx
   have h3 := inlineHelpersLoop_sim helperInlineFuel p2 args mem ctx
   have h4 := versionOddLoop_sim versionOddFuel .leaf p3 args mem ctx
   have h5 := ifConvLoop_sim ifConvFuel p4 args mem ctx
@@ -2289,11 +2381,12 @@ theorem run_sim (p : Program) (args : List Word) (mem : X86.Memory) (ctx : Word)
   have h7 := unrollLoop_sim unrollFuel .leaf p6 args mem ctx
   exact sim_clock_le (eval_mono p args mem ctx) (fun k => by simp only [runClock, id]; exact Nat.le_refl _)
     (sim_eq_comp (eval_mono _ args mem ctx) h1
-      (sim_eq_comp (eval_mono _ args mem ctx) h2
-        (sim_eq_comp (eval_mono _ args mem ctx) h3
-          (sim_eq_comp (eval_mono _ args mem ctx) h4
-            (sim_eq_comp (eval_mono _ args mem ctx) h5
-              (sim_eq_comp (eval_mono _ args mem ctx) h6 h7))))))
+      (sim_eq_comp (eval_mono _ args mem ctx) h1v
+        (sim_eq_comp (eval_mono _ args mem ctx) h2
+          (sim_eq_comp (eval_mono _ args mem ctx) h3
+            (sim_eq_comp (eval_mono _ args mem ctx) h4
+              (sim_eq_comp (eval_mono _ args mem ctx) h5
+                (sim_eq_comp (eval_mono _ args mem ctx) h6 h7)))))))
 
 /-- **End-to-end behaviour refinement for `Lir.Opt.run`.** -/
 theorem run_refines (p : Program) (args : List Word) (mem : X86.Memory) (ctx : Word) :
@@ -2490,6 +2583,30 @@ private theorem inlineCallSiteChecked_sameIface (p : Program) (fi : FunId) (blk 
       · exact inlineCallSite_sameIface h
       · exact SameIface.refl p
 
+private theorem versionOddFuncSite_sameIface {p q : Program} {fi : FunId}
+    {oddParams : List VReg} (h : versionOddFuncSite p fi oddParams = some q) : SameIface p q := by
+  unfold versionOddFuncSite at h
+  cases hpfi : p.funcs[fi]? with
+  | none => simp [hpfi] at h
+  | some F =>
+      simp only [hpfi] at h
+      split at h
+      · cases h
+        exact sameIface_of_set hpfi rfl rfl rfl
+      · cases h
+
+private theorem versionOddFuncSiteChecked_sameIface (p : Program) (fi : FunId)
+    (oddParams : List VReg) :
+    SameIface p (versionOddFuncSiteChecked p fi oddParams).1 := by
+  unfold versionOddFuncSiteChecked
+  cases h : versionOddFuncSite p fi oddParams with
+  | none => exact SameIface.refl p
+  | some q =>
+      dsimp only
+      split
+      · exact versionOddFuncSite_sameIface h
+      · exact SameIface.refl p
+
 private theorem versionOddLoopSite_sameIface {p q : Program} {fi : FunId} {hLbl : Label}
     {idxs : List Nat} {outers : List VReg}
     (h : versionOddLoopSite p fi hLbl idxs outers = some q) : SameIface p q := by
@@ -2627,6 +2744,63 @@ private theorem inlineHelpersLoop_sameIface : ∀ (fuel : Nat) (p : Program),
             (runLocalAt_sameIface _ fi)).trans (inlineHelpersLoop_sameIface fuel _)
         · exact SameIface.refl p
 
+private theorem mergeJumpSite_sameIface {p q : Program} {fi : FunId} {a b : Label}
+    (h : mergeJumpSite p fi a b = some q) : SameIface p q := by
+  unfold mergeJumpSite at h
+  cases hpfi : p.funcs[fi]? with
+  | none => simp [hpfi] at h
+  | some F =>
+      simp only [hpfi] at h
+      cases hmode : mergeJumpMode F a b with
+      | none => simp [hmode] at h
+      | some clearB =>
+          simp only [hmode] at h; cases h
+          have hc : (buildMergedJumpFunc F a b clearB).conv = F.conv := by
+            unfold buildMergedJumpFunc; cases F.blocks[a]? <;> cases F.blocks[b]? <;> rfl
+          have hp : (buildMergedJumpFunc F a b clearB).params = F.params := by
+            unfold buildMergedJumpFunc; cases F.blocks[a]? <;> cases F.blocks[b]? <;> rfl
+          have hr : (buildMergedJumpFunc F a b clearB).results = F.results := by
+            unfold buildMergedJumpFunc; cases F.blocks[a]? <;> cases F.blocks[b]? <;> rfl
+          exact sameIface_of_set hpfi hc hp hr
+
+private theorem mergeJumpFuncLoop_sameIface : ∀ (fuel : Nat) (p : Program) (fi : FunId),
+    SameIface p (mergeJumpFuncLoop fuel p fi)
+  | 0, p, _ => SameIface.refl p
+  | fuel + 1, p, fi => by
+      unfold mergeJumpFuncLoop
+      split
+      · exact SameIface.refl p
+      · split
+        · exact SameIface.refl p
+        · rename_i _ a b _
+          cases hm : mergeJumpSite p fi a b with
+          | none => exact SameIface.refl p
+          | some p1 =>
+              exact (mergeJumpSite_sameIface hm).trans (mergeJumpFuncLoop_sameIface fuel p1 fi)
+
+private theorem mergeJumpAt_sameIface (p : Program) (fi : FunId) : SameIface p (mergeJumpAt p fi) := by
+  unfold mergeJumpAt; dsimp only
+  split
+  · exact SameIface.refl p
+  · split
+    · exact (mergeJumpFuncLoop_sameIface mergeJumpFuel p fi).trans (runLocalAt_sameIface _ fi)
+    · exact SameIface.refl p
+
+private theorem versionOddFuncLoop_sameIface : ∀ (fuel : Nat) (doneFns : Src.NatSet) (p : Program),
+    SameIface p (versionOddFuncLoop fuel doneFns p)
+  | 0, _, p => SameIface.refl p
+  | fuel + 1, doneFns, p => by
+      unfold versionOddFuncLoop
+      split
+      · exact SameIface.refl p
+      · rename_i fi oddParams _
+        dsimp only
+        split
+        · exact (((versionOddFuncSiteChecked_sameIface p fi oddParams).trans
+            (runLocalAt_sameIface _ fi)).trans (mergeJumpAt_sameIface _ fi)).trans
+            (versionOddFuncLoop_sameIface fuel (doneFns.insert fi) _)
+        · exact SameIface.refl p
+
 private theorem versionOddLoop_sameIface : ∀ (fuel : Nat) (doneFns : Src.NatSet) (p : Program),
     SameIface p (versionOddLoop fuel doneFns p)
   | 0, _, p => SameIface.refl p
@@ -2637,8 +2811,9 @@ private theorem versionOddLoop_sameIface : ∀ (fuel : Nat) (doneFns : Src.NatSe
       · rename_i fi hLbl idxs outers _
         dsimp only
         split
-        · exact ((versionOddLoopSiteChecked_sameIface p fi hLbl idxs outers).trans
-            (runLocalAt_sameIface _ fi)).trans (versionOddLoop_sameIface fuel (doneFns.insert fi) _)
+        · exact (((versionOddLoopSiteChecked_sameIface p fi hLbl idxs outers).trans
+            (runLocalAt_sameIface _ fi)).trans (mergeJumpAt_sameIface _ fi)).trans
+            (versionOddLoop_sameIface fuel (doneFns.insert fi) _)
         · exact SameIface.refl p
 
 private theorem ifConvLoop_sameIface : ∀ (fuel : Nat) (p : Program),
@@ -2664,8 +2839,9 @@ private theorem inlineSelfLoop_sameIface : ∀ (fuel : Nat) (p : Program),
       · rename_i fi blk pos _
         dsimp only
         split
-        · exact ((inlineCallSiteChecked_sameIface p fi blk pos).trans
-            (runLocalAt_sameIface _ fi)).trans (inlineSelfLoop_sameIface fuel _)
+        · exact (((inlineCallSiteChecked_sameIface p fi blk pos).trans
+            (runLocalAt_sameIface _ fi)).trans (mergeJumpAt_sameIface _ fi)).trans
+            (inlineSelfLoop_sameIface fuel _)
         · exact SameIface.refl p
 
 private theorem unrollLoop_sameIface : ∀ (fuel : Nat) (doneFns : Src.NatSet) (p : Program),
@@ -2687,7 +2863,8 @@ private theorem unrollLoop_sameIface : ∀ (fuel : Nat) (doneFns : Src.NatSet) (
 /-- `Lir.Opt.run` preserves `main`, `funcs.size`, and every function's calling
 convention, parameter list, and result count. -/
 theorem run_sameIface (p : Program) : SameIface p (Lir.Opt.run p) :=
-  ((((((runLocal_sameIface p).trans (inlineTailLoop_sameIface _ _)).trans
+  (((((((runLocal_sameIface p).trans (versionOddFuncLoop_sameIface _ _ _)).trans
+    (inlineTailLoop_sameIface _ _)).trans
     (inlineHelpersLoop_sameIface _ _)).trans (versionOddLoop_sameIface _ _ _)).trans
     (ifConvLoop_sameIface _ _)).trans (inlineSelfLoop_sameIface _ _)).trans
     (unrollLoop_sameIface _ _ _)
@@ -2886,6 +3063,37 @@ private theorem inlineCallSiteChecked_withMain {p : Program} {g : FunId}
       simp only [Option.map_some, hwf1, hwf2]
       split <;> rfl
 
+private theorem versionOddFuncSite_withMain (p : Program) (g fi : FunId)
+    (oddParams : List VReg) :
+    versionOddFuncSite { p with main := g } fi oddParams =
+      (versionOddFuncSite p fi oddParams).map fun q => { q with main := g } := by
+  cases p with
+  | mk funcs main =>
+      unfold versionOddFuncSite
+      dsimp only
+      cases funcs[fi]? with
+      | none => rfl
+      | some F =>
+          dsimp only
+          split <;> rfl
+
+private theorem versionOddFuncSiteChecked_withMain {p : Program} {g : FunId}
+    (hm : p.main < p.funcs.size) (hg : g < p.funcs.size) (fi : FunId)
+    (oddParams : List VReg) :
+    versionOddFuncSiteChecked { p with main := g } fi oddParams =
+      ({ (versionOddFuncSiteChecked p fi oddParams).1 with main := g },
+       (versionOddFuncSiteChecked p fi oddParams).2) := by
+  unfold versionOddFuncSiteChecked
+  rw [versionOddFuncSite_withMain]
+  cases h : versionOddFuncSite p fi oddParams with
+  | none => rfl
+  | some q =>
+      have hsi := versionOddFuncSite_sameIface h
+      have hwf1 := program_wellFormed_withMain hm hg
+      have hwf2 := program_wellFormed_withMain (p := q) (by rw [hsi.1, hsi.2.1]; exact hm) (by rw [hsi.2.1]; exact hg)
+      simp only [Option.map_some, hwf1, hwf2]
+      split <;> rfl
+
 private theorem versionOddLoopSite_withMain (p : Program) (g fi : FunId) (hLbl : Label)
     (idxs : List Nat) (outers : List VReg) :
     versionOddLoopSite { p with main := g } fi hLbl idxs outers =
@@ -3004,6 +3212,10 @@ private theorem unrollLoopSiteChecked_withMain {p : Program} {g : FunId}
       simp only [Option.map_some, hwf1, hwf2]
       split <;> rfl
 
+private theorem findNextVersionOddFuncSite_withMain (doneFns : Src.NatSet) (p : Program) (g : FunId) :
+    findNextVersionOddFuncSite doneFns { p with main := g } = findNextVersionOddFuncSite doneFns p := by
+  cases p; unfold findNextVersionOddFuncSite; rfl
+
 private theorem findNextTailHelperSite_withMain (p : Program) (g : FunId) :
     findNextTailHelperSite { p with main := g } = findNextTailHelperSite p := by
   cases p; unfold findNextTailHelperSite findTailHelperSite; rfl
@@ -3027,6 +3239,101 @@ private theorem findNextIfConvSite_withMain (p : Program) (g : FunId) :
 private theorem findNextUnrollSite_withMain (doneFns : Src.NatSet) (p : Program) (g : FunId) :
     findNextUnrollSite doneFns { p with main := g } = findNextUnrollSite doneFns p := by
   cases p; unfold findNextUnrollSite; rfl
+
+private theorem mergeJumpSite_withMain (p : Program) (g fi : FunId) (a b : Label) :
+    mergeJumpSite { p with main := g } fi a b =
+      (mergeJumpSite p fi a b).map fun q => { q with main := g } := by
+  cases p with
+  | mk funcs main =>
+      unfold mergeJumpSite; dsimp only
+      cases funcs[fi]? with
+      | none => rfl
+      | some F =>
+          dsimp only
+          cases mergeJumpMode F a b <;> rfl
+
+private theorem mergeJumpFuncLoop_withMain : ∀ (fuel : Nat) (p : Program) (g fi : FunId),
+    mergeJumpFuncLoop fuel { p with main := g } fi = { mergeJumpFuncLoop fuel p fi with main := g }
+  | 0, _, _, _ => rfl
+  | fuel + 1, p, g, fi => by
+      unfold mergeJumpFuncLoop
+      cases hpfi : p.funcs[fi]? with
+      | none => simp
+      | some F =>
+          simp only
+          cases findMergeJumpSite F with
+          | none => rfl
+          | some ab =>
+              dsimp only
+              rw [mergeJumpSite_withMain]
+              cases mergeJumpSite p fi ab.1 ab.2 with
+              | none => rfl
+              | some p1 => exact mergeJumpFuncLoop_withMain fuel p1 g fi
+
+private theorem mergeJumpAt_withMain {p : Program} {g : FunId}
+    (hm : p.main < p.funcs.size) (hg : g < p.funcs.size) (fi : FunId) :
+    mergeJumpAt { p with main := g } fi = { mergeJumpAt p fi with main := g } := by
+  unfold mergeJumpAt; dsimp only
+  rw [mergeJumpFuncLoop_withMain mergeJumpFuel p g fi]
+  have hsi0 := mergeJumpFuncLoop_sameIface mergeJumpFuel p fi
+  have hm0 : (mergeJumpFuncLoop mergeJumpFuel p fi).main < (mergeJumpFuncLoop mergeJumpFuel p fi).funcs.size := by
+    rw [hsi0.1, hsi0.2.1]; exact hm
+  have hg0 : g < (mergeJumpFuncLoop mergeJumpFuel p fi).funcs.size := by
+    rw [hsi0.2.1]; exact hg
+  have heq : (({ mergeJumpFuncLoop mergeJumpFuel p fi with main := g } : Program) == { p with main := g }) =
+      (mergeJumpFuncLoop mergeJumpFuel p fi == p) := by
+    cases hq0 : mergeJumpFuncLoop mergeJumpFuel p fi with
+    | mk qf qm =>
+        cases hp : p with
+        | mk pf pm =>
+            have hmain : qm = pm := by
+              have := hsi0.1; rw [hq0, hp] at this; exact this
+            subst hmain
+            simp [BEq.beq]
+  rw [heq]
+  split
+  · rfl
+  · rw [runLocalAt_withMain hm0 hg0 fi]
+    have hsi1 := runLocalAt_sameIface (mergeJumpFuncLoop mergeJumpFuel p fi) fi
+    have hwf1 := program_wellFormed_withMain hm hg
+    have hwf2 := program_wellFormed_withMain (p := runLocalAt (mergeJumpFuncLoop mergeJumpFuel p fi) fi)
+      (by rw [hsi1.1, hsi1.2.1]; exact hm0) (by rw [hsi1.2.1]; exact hg0)
+    simp only [hwf1, hwf2]
+    split <;> rfl
+
+private theorem versionOddFuncLoop_withMain : ∀ (fuel : Nat) (doneFns : Src.NatSet) {p : Program} {g : FunId},
+    p.main < p.funcs.size → g < p.funcs.size →
+    versionOddFuncLoop fuel doneFns { p with main := g } = { versionOddFuncLoop fuel doneFns p with main := g }
+  | 0, _, _, _, _, _ => rfl
+  | fuel + 1, doneFns, p, g, hm, hg => by
+      unfold versionOddFuncLoop
+      rw [findNextVersionOddFuncSite_withMain]
+      cases findNextVersionOddFuncSite doneFns p with
+      | none => rfl
+      | some site =>
+          obtain ⟨fi, oddParams⟩ := site
+          dsimp only
+          rw [versionOddFuncSiteChecked_withMain hm hg fi oddParams]
+          dsimp only
+          split
+          · have hsi1 := versionOddFuncSiteChecked_sameIface p fi oddParams
+            have hm1 : (versionOddFuncSiteChecked p fi oddParams).1.main <
+                       (versionOddFuncSiteChecked p fi oddParams).1.funcs.size := by
+              rw [hsi1.1, hsi1.2.1]; exact hm
+            have hg1 : g < (versionOddFuncSiteChecked p fi oddParams).1.funcs.size := by
+              rw [hsi1.2.1]; exact hg
+            rw [runLocalAt_withMain hm1 hg1 fi]
+            have hsi2 := runLocalAt_sameIface (versionOddFuncSiteChecked p fi oddParams).1 fi
+            have hm2 : (runLocalAt (versionOddFuncSiteChecked p fi oddParams).1 fi).main <
+                       (runLocalAt (versionOddFuncSiteChecked p fi oddParams).1 fi).funcs.size := by
+              rw [hsi2.1, hsi2.2.1]; exact hm1
+            have hg2 : g < (runLocalAt (versionOddFuncSiteChecked p fi oddParams).1 fi).funcs.size := by
+              rw [hsi2.2.1]; exact hg1
+            rw [mergeJumpAt_withMain hm2 hg2 fi]
+            have hsi3 := mergeJumpAt_sameIface (runLocalAt (versionOddFuncSiteChecked p fi oddParams).1 fi) fi
+            exact versionOddFuncLoop_withMain fuel (doneFns.insert fi)
+              (by rw [hsi3.1, hsi3.2.1]; exact hm2) (by rw [hsi3.2.1]; exact hg2)
+          · rfl
 
 private theorem inlineTailLoop_withMain : ∀ (fuel : Nat) {p : Program} {g : FunId},
     p.main < p.funcs.size → g < p.funcs.size →
@@ -3103,8 +3410,15 @@ private theorem versionOddLoop_withMain : ∀ (fuel : Nat) (doneFns : Src.NatSet
               rw [hsi1.2.1]; exact hg
             rw [runLocalAt_withMain hm1 hg1 fi]
             have hsi2 := runLocalAt_sameIface (versionOddLoopSiteChecked p fi hLbl idxs outers).1 fi
+            have hm2 : (runLocalAt (versionOddLoopSiteChecked p fi hLbl idxs outers).1 fi).main <
+                       (runLocalAt (versionOddLoopSiteChecked p fi hLbl idxs outers).1 fi).funcs.size := by
+              rw [hsi2.1, hsi2.2.1]; exact hm1
+            have hg2 : g < (runLocalAt (versionOddLoopSiteChecked p fi hLbl idxs outers).1 fi).funcs.size := by
+              rw [hsi2.2.1]; exact hg1
+            rw [mergeJumpAt_withMain hm2 hg2 fi]
+            have hsi3 := mergeJumpAt_sameIface (runLocalAt (versionOddLoopSiteChecked p fi hLbl idxs outers).1 fi) fi
             exact versionOddLoop_withMain fuel (doneFns.insert fi)
-              (by rw [hsi2.1, hsi2.2.1]; exact hm1) (by rw [hsi2.2.1]; exact hg1)
+              (by rw [hsi3.1, hsi3.2.1]; exact hm2) (by rw [hsi3.2.1]; exact hg2)
           · rfl
 
 private theorem ifConvLoop_withMain : ∀ (fuel : Nat) {p : Program} {g : FunId},
@@ -3149,8 +3463,15 @@ private theorem inlineSelfLoop_withMain : ∀ (fuel : Nat) {p : Program} {g : Fu
               rw [hsi1.2.1]; exact hg
             rw [runLocalAt_withMain hm1 hg1 fi]
             have hsi2 := runLocalAt_sameIface (inlineCallSiteChecked p fi blk pos).1 fi
+            have hm2 : (runLocalAt (inlineCallSiteChecked p fi blk pos).1 fi).main <
+                       (runLocalAt (inlineCallSiteChecked p fi blk pos).1 fi).funcs.size := by
+              rw [hsi2.1, hsi2.2.1]; exact hm1
+            have hg2 : g < (runLocalAt (inlineCallSiteChecked p fi blk pos).1 fi).funcs.size := by
+              rw [hsi2.2.1]; exact hg1
+            rw [mergeJumpAt_withMain hm2 hg2 fi]
+            have hsi3 := mergeJumpAt_sameIface (runLocalAt (inlineCallSiteChecked p fi blk pos).1 fi) fi
             exact inlineSelfLoop_withMain fuel
-              (by rw [hsi2.1, hsi2.2.1]; exact hm1) (by rw [hsi2.2.1]; exact hg1)
+              (by rw [hsi3.1, hsi3.2.1]; exact hm2) (by rw [hsi3.2.1]; exact hg2)
           · rfl
 
 private theorem unrollLoop_withMain : ∀ (fuel : Nat) (doneFns : Src.NatSet) {p : Program} {g : FunId},
@@ -3189,7 +3510,8 @@ theorem run_withMain {p : Program} {g : FunId}
   unfold Lir.Opt.run
   dsimp only
   let p1 := runLocal p
-  let p2 := inlineTailLoop tailInlineFuel p1
+  let p1v := versionOddFuncLoop versionOddFuncFuel .leaf p1
+  let p2 := inlineTailLoop tailInlineFuel p1v
   let p3 := inlineHelpersLoop helperInlineFuel p2
   let p4 := versionOddLoop versionOddFuel .leaf p3
   let p5 := ifConvLoop ifConvFuel p4
@@ -3198,10 +3520,14 @@ theorem run_withMain {p : Program} {g : FunId}
   have hs1 := runLocal_sameIface p
   have hm1 : p1.main < p1.funcs.size := by rw [hs1.1, hs1.2.1]; exact hm
   have hg1 : g < p1.funcs.size := by rw [hs1.2.1]; exact hg
-  have h2 := inlineTailLoop_withMain tailInlineFuel hm1 hg1
-  have hs2 := inlineTailLoop_sameIface tailInlineFuel p1
-  have hm2 : p2.main < p2.funcs.size := by rw [hs2.1, hs2.2.1]; exact hm1
-  have hg2 : g < p2.funcs.size := by rw [hs2.2.1]; exact hg1
+  have h1v := versionOddFuncLoop_withMain versionOddFuncFuel .leaf hm1 hg1
+  have hs1v := versionOddFuncLoop_sameIface versionOddFuncFuel .leaf p1
+  have hm1v : p1v.main < p1v.funcs.size := by rw [hs1v.1, hs1v.2.1]; exact hm1
+  have hg1v : g < p1v.funcs.size := by rw [hs1v.2.1]; exact hg1
+  have h2 := inlineTailLoop_withMain tailInlineFuel hm1v hg1v
+  have hs2 := inlineTailLoop_sameIface tailInlineFuel p1v
+  have hm2 : p2.main < p2.funcs.size := by rw [hs2.1, hs2.2.1]; exact hm1v
+  have hg2 : g < p2.funcs.size := by rw [hs2.2.1]; exact hg1v
   have h3 := inlineHelpersLoop_withMain helperInlineFuel hm2 hg2
   have hs3 := inlineHelpersLoop_sameIface helperInlineFuel p2
   have hm3 : p3.main < p3.funcs.size := by rw [hs3.1, hs3.2.1]; exact hm2
@@ -3219,7 +3545,7 @@ theorem run_withMain {p : Program} {g : FunId}
   have hm6 : p6.main < p6.funcs.size := by rw [hs6.1, hs6.2.1]; exact hm5
   have hg6 : g < p6.funcs.size := by rw [hs6.2.1]; exact hg5
   have h7 := unrollLoop_withMain unrollFuel .leaf hm6 hg6
-  rw [h1, h2, h3, h4, h5, h6, h7]
+  rw [h1, h1v, h2, h3, h4, h5, h6, h7]
 
 /-- **Multi-entry clocked simulation for `Lir.Opt.run`**: holds at any valid entry
 function `g` (`cx_init` or any exported root) with clock map `Lir.Opt.runClock`. -/

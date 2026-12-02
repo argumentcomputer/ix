@@ -885,11 +885,10 @@ def finishPlainRcOptCert (cfg : Config) (front : RcReplay.ProducedFir) (withPlan
             message := "own.cert.check: ownership proposal or source domain refused" }
   let enriched := Own.Plain.enrichFirContracts front.src front.fir
   if front.fir.hasArrPrim then
-    let bodies := RcReplay.ArrLive.placeArrMap front.fir
-    let arrOwn : Own.Plain.Program := { source := enriched, bodies }
+    let (bodies, borrows, uniqs, ownJson) := RcReplay.ArrLive.proposeArrOwn front.fir
+    let arrOwn : Own.Plain.Program := { source := enriched, bodies, borrows, uniqs }
     (Own.Plain.Certificate.checkBudget Anf.maxCapturedWork bodies).mapError fun message =>
       { stage := .cert, code := "own.plain", message }
-    let ownJson := Own.Plain.Certificate.encode bodies
     unless RcReplay.ownJsonFitsLimits ownJson do
       throw { stage := .cert, code := "cert.parse",
               message := "array ownership exceeds certificate text/depth limits" }
@@ -938,7 +937,13 @@ def finishPlainRcOptCert (cfg : Config) (front : RcReplay.ProducedFir) (withPlan
         let canonicalOwn : Own.Plain.Program :=
           { source := enriched
             bodies := enriched.funs.map fun fd => Own.Plain.lowerCode (fd.params.map (·.1)) [] fd.body }
-        finishPlainRcOptWith cfg front canonicalOwn none withPlan
+        (Own.Plain.Certificate.checkBudget Anf.maxCapturedWork canonicalOwn.bodies).mapError fun message =>
+          { stage := .cert, code := "own.plain", message }
+        let ownJson := Own.Plain.Certificate.encode canonicalOwn.bodies
+        unless RcReplay.ownJsonFitsLimits ownJson do
+          throw { stage := .cert, code := "cert.parse",
+                  message := "canonical ownership exceeds certificate text/depth limits" }
+        finishPlainRcOptWith cfg front canonicalOwn (some ownJson) withPlan
 
 /-- Untrusted producer for plain-RC certified `--opt` replay, returning the read-back
 certificate text, front-end witness, and allocation outcomes. -/
