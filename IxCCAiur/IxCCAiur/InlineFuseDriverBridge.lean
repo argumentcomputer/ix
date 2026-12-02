@@ -1328,11 +1328,11 @@ theorem stripBogusProgDollarAndSkip_prepare_nonProg (skip : List String) (w : Wo
   | none => rfl
   | some key =>
     dsimp only
-    cases hsk : skip.contains key.name with
+    cases skip.contains key.name with
     | true =>
-      simp only [hsk, Bool.or_true, ↓reduceIte]
+      simp only [Bool.or_true, ↓reduceIte]
     | false =>
-      simp only [hsk, Bool.false_eq_true, ↓reduceIte, Bool.or_false]
+      simp only [Bool.false_eq_true, ↓reduceIte, Bool.or_false]
       by_cases hdol : nm.toList.head? = some '$'
       · simp only [hdol, decide_true, Bool.true_and]
       · have hof' := ofSymbol_toOption_of_noDollar hdol
@@ -2761,7 +2761,7 @@ private theorem evalExprN_let_tuple2_wild_inv {world : World F} {d : Nat} {types
     | field _ | ptr _ _ | construct _ _ _ =>
       simp [World.matchPattern, matchPatternWith] at hm
 
-omit [Field F] [DecidableEq F] in
+omit [DecidableEq F] in
 private theorem qualifyExprF_letValue' (p : Lower.Pat) (x b : Lower.Expr) :
     qualifyExprF F (.letValue p x b) =
       .letValue (qualifyPatF F p) (qualifyExprF F x) (qualifyExprF F b) := by
