@@ -273,9 +273,9 @@ pub(super) fn memory_budget(device: i32) -> Result<u64, String> {
   )?;
   let total = total as u64;
   let reserve = match std::env::var("MULTI_STARK_CUDA_MIN_FREE_BYTES") {
-    Ok(value) => value.parse::<u64>().map_err(|_| {
+    Ok(value) => value.parse::<u64>().map_err(|e| {
       format!(
-        "MULTI_STARK_CUDA_MIN_FREE_BYTES must be a byte count, not {value:?}"
+        "MULTI_STARK_CUDA_MIN_FREE_BYTES must be a byte count, not {value:?}: {e}"
       )
     })?,
     Err(_) => 0,
@@ -885,7 +885,7 @@ unsafe impl Send for Workspace {}
 impl Workspace {
   fn new(device: i32, capacity: u64) -> Result<Self, String> {
     let bytes = usize::try_from(capacity.saturating_mul(8))
-      .map_err(|_| "population scratch size overflow")?;
+      .map_err(|e| format!("population scratch size overflow: {e}"))?;
     let scratch = Buffer::new(device, bytes)?;
     let error = Buffer::new(device, size_of::<AiurPopulationError>())?;
     // Synchronize once so stream-ordered allocations are safe to reuse or drop
@@ -941,14 +941,17 @@ pub(super) struct DevicePlans {
 }
 
 fn map_kind(name: &str) -> Option<u32> {
-  crate::trace::DEVICE_MAPS.iter().position(|&m| m == name).map(|i| i as u32)
+  crate::trace::DEVICE_MAPS
+    .iter()
+    .position(|&m| m == name)
+    .and_then(|i| u32::try_from(i).ok())
 }
 
 fn hint_kind(channel: &str) -> Option<u32> {
   crate::trace::DEVICE_HINTS
     .iter()
     .position(|&h| h == channel)
-    .map(|i| i as u32)
+    .and_then(|i| u32::try_from(i).ok())
 }
 
 /// The device kind of a hint step: a word hint, or an arena read for a
@@ -2520,8 +2523,10 @@ impl Image {
         };
         Ok((
           table_of[&source],
-          u32::try_from(inputs).map_err(|_| "callee width overflow")?,
-          u32::try_from(outputs).map_err(|_| "callee width overflow")?,
+          u32::try_from(inputs)
+            .map_err(|e| format!("callee width overflow: {e}"))?,
+          u32::try_from(outputs)
+            .map_err(|e| format!("callee width overflow: {e}"))?,
         ))
       })
       .collect::<Result<_, String>>()?;
@@ -2542,7 +2547,7 @@ impl Image {
           table: table_of[&Source::Function(f)],
           code_offset: offsets[f],
           code_len: u32::try_from(program.code.len())
-            .map_err(|_| "device plan too long")?,
+            .map_err(|e| format!("device plan too long: {e}"))?,
           scratch: program.scratch,
           inputs: program.inputs,
           outputs: program.outputs,
@@ -2552,7 +2557,8 @@ impl Image {
         scratch = scratch.max(program.scratch);
       }
       let lanes = backend.circuit_lanes[ci];
-      let real = usize::try_from(first).map_err(|_| "row count overflow")?;
+      let real = usize::try_from(first)
+        .map_err(|e| format!("row count overflow: {e}"))?;
       let phys_rows = real.div_ceil(lanes);
       heights[ci] = if phys_rows == 0 {
         0
@@ -2563,7 +2569,7 @@ impl Image {
         members,
         real: first,
         width: u32::try_from(backend.system.circuits[ci].main_width)
-          .map_err(|_| "circuit width overflow")?,
+          .map_err(|e| format!("circuit width overflow: {e}"))?,
         scratch,
         lanes: u32::try_from(lanes)
           .map_err(|e| format!("circuit lanes overflow: {e}"))?,
@@ -2671,7 +2677,8 @@ impl Image {
         );
       }
     }
-    u64::try_from(bytes).map_err(|_| "device record size overflow".into())
+    u64::try_from(bytes)
+      .map_err(|e| format!("device record size overflow: {e}"))
   }
 
   /// Allocates the record on `device`, filling each query table's rows,
@@ -2795,6 +2802,8 @@ impl Image {
     let mut callees = Vec::with_capacity(self.callees.len());
     for (slot, &(table, inputs, outputs)) in self.callees.iter().enumerate() {
       let TableImage { stride, .. } = self.tables[table];
+      let stride = u32::try_from(stride)
+        .map_err(|e| format!("callee stride overflow: {e}"))?;
       let count = slices[table].len();
       if count == 0 || indexed.is_some_and(|idx| !idx[slot]) {
         callees.push(AiurCallee {
@@ -2807,13 +2816,13 @@ impl Image {
           mask: 0,
           inputs,
           outputs,
-          stride: stride as u32,
+          stride,
         });
         continue;
       }
       let size = Self::index_slots(count)?;
-      let mask =
-        u32::try_from(size - 1).map_err(|_| "callee index overflow")?;
+      let mask = u32::try_from(size - 1)
+        .map_err(|e| format!("callee index overflow: {e}"))?;
       let buffers =
         &tables[table].as_ref().expect("non-empty table uploaded").buffers;
       if indexes[slot].is_none() {
@@ -2826,7 +2835,7 @@ impl Image {
               buffers.rows.as_ptr(),
               count as u64,
               inputs,
-              stride as u32,
+              stride,
               index.as_ptr(),
               mask,
             )
@@ -2846,7 +2855,7 @@ impl Image {
         mask,
         inputs,
         outputs,
-        stride: stride as u32,
+        stride,
       });
     }
     let callee_buffer = batch.upload(&callees)?;
@@ -2870,6 +2879,8 @@ impl Image {
       let start = members_all.len();
       for (member, m) in circuit.members.iter().enumerate() {
         let TableImage { stride, .. } = self.tables[m.table];
+        let stride = u32::try_from(stride)
+          .map_err(|e| format!("member stride overflow: {e}"))?;
         let count = slices[m.table].len();
         let offset =
           offsets.and_then(|o| o.get(ci)?.get(member).copied()).unwrap_or(0);
@@ -2903,12 +2914,12 @@ impl Image {
           scratch: m.scratch,
           inputs: m.inputs,
           outputs: m.outputs,
-          stride: stride as u32,
+          stride,
           pad: 0,
         });
       }
       let member_count = u32::try_from(circuit.members.len())
-        .map_err(|_| "too many circuit members")?;
+        .map_err(|e| format!("too many circuit members: {e}"))?;
       member_spans.push(Some((start, member_count)));
     }
     let members_buffer = batch.upload(&members_all)?;
@@ -3191,7 +3202,7 @@ impl RefSharding {
     mut visit: impl FnMut(usize, usize),
   ) {
     let bits = self.row_bits[f];
-    let mask = ((1u64 << bits) - 1) as u32;
+    let mask = u32::try_from((1u64 << bits) - 1).expect("row_bits <= 32");
     let rows = blocks.start << crate::refs::BLOCK_SHIFT
       ..blocks.end << crate::refs::BLOCK_SHIFT;
     for &reference in refs.block_refs(blocks) {
@@ -3233,8 +3244,12 @@ impl Marks {
     let mut ids = vec![];
     for (w, word) in self.0.iter().enumerate() {
       let mut bits = word.load(Ordering::Relaxed);
+      if bits == 0 {
+        continue;
+      }
+      let base = u32::try_from(w * 64).expect("row index exceeds u32");
       while bits != 0 {
-        ids.push((w * 64) as u32 + bits.trailing_zeros());
+        ids.push(base + bits.trailing_zeros());
         bits &= bits - 1;
       }
     }
@@ -3454,9 +3469,12 @@ impl Image {
           .members
           .iter()
           .map(|m| {
-            let lo = slice_lo.saturating_sub(m.first as usize) as u32;
-            let position = ids[m.table].partition_point(|&id| id < lo) as u32;
-            u64::from(lo - position.min(lo))
+            let lo = slice_lo.saturating_sub(m.first as usize);
+            let position = match u32::try_from(lo) {
+              Ok(lo_u32) => ids[m.table].partition_point(|&id| id < lo_u32),
+              Err(_) => ids[m.table].len(),
+            };
+            lo.saturating_sub(position) as u64
           })
           .collect()
       })
