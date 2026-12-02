@@ -447,7 +447,9 @@ theorem btvrDataFields_of_tvr_closed {P : Program} {cert : ShapeCert} {plan : Bi
     have hneeds : bigDataFieldNeedsPtr (bigFast P cert) d
         (bigDataFieldRep plan (bigFast P cert) d ci fi sh) =
         dataFieldNeedsPtr P cert (scanFeatures P) d (repOf P cert (scanFeatures P) sh) := by
-      rw [hbigRep, bigDataFieldNeedsPtr, ← hrepEq, hptrEq]
+      rw [hbigRep]
+      simp only [bigDataFieldNeedsPtr]
+      rw [← hptrEq, hrepEq]
     exact .consInline (hneeds.trans hnp)
       (hbigRep ▸ btvr_of_tvr_closed hclean hshClean hd)
       (btvrDataFields_of_tvr_closed hclean hdMem hD hci hdrop' tl)
@@ -472,7 +474,9 @@ theorem btvrDataFields_of_tvr_closed {P : Program} {cert : ShapeCert} {plan : Bi
     have hneeds : bigDataFieldNeedsPtr (bigFast P cert) d
         (bigDataFieldRep plan (bigFast P cert) d ci fi sh) =
         dataFieldNeedsPtr P cert (scanFeatures P) d (repOf P cert (scanFeatures P) sh) := by
-      rw [hbigRep, bigDataFieldNeedsPtr, ← hrepEq, hptrEq]
+      rw [hbigRep]
+      simp only [bigDataFieldNeedsPtr]
+      rw [← hptrEq, hrepEq]
     exact .consPtr (hneeds.trans hp) hat
       (hbigRep ▸ btvr_of_tvr_closed hclean hshClean hd)
       (btvrDataFields_of_tvr_closed hclean hdMem hD hci hdrop' tl)
@@ -487,7 +491,7 @@ private theorem btvrs_of_tvrs_closed {P : Program} {cert : ShapeCert} {plan : Bi
       TVRs P cert (scanFeatures P) h rs vs ws →
       BTVRs P cert plan (bigFast P cert) h (rs.map BigRep.base) vs ws
   | [], [], [], _, .nil => .nil
-  | r :: rs, _ :: _, _ :: _, hcl, .cons hd tl =>
+  | r :: _rs, _ :: _, _ :: _, hcl, .cons hd tl =>
     .cons (btvr_of_tvr_closed hclean (hcl r List.mem_cons_self) hd)
       (btvrs_of_tvrs_closed hclean (fun r' hr' => hcl r' (List.mem_cons_of_mem _ hr')) tl)
 
@@ -515,7 +519,7 @@ theorem paramsAndDigest_to_btvrs_valsOk {P : Program} {cert : ShapeCert} {plan :
   dsimp only at hclean
   rw [hfun] at hclean
   simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq] at hclean
-  obtain ⟨⟨⟨hDidsClean, hParamAll⟩, hNotBigRet⟩, hRetRepEq⟩ := hclean
+  obtain ⟨hDidsClean, ⟨hParamAll, hNotBigRet⟩, hRetRepEq⟩ := hclean
   have hParamEq :
       paramBigReps cert plan (bigFast P cert) root fd =
         ((fd.params.map Prod.fst).map fun x =>
@@ -634,7 +638,7 @@ theorem btvr_fieldNat_eq_one {P : Program} {cert : ShapeCert} {plan : BigNatPlan
       rename_i b' n
       cases hbr
       injection hw with hF
-      have hnLt : n < natLimit := Nat.lt_of_lt_of_le hsmall (Nat.min_le_right b' natLimit)
+      have hnLt : n < natLimit := Nat.lt_of_lt_of_le hsmall (Nat.min_le_right b natLimit)
       have hn1 : n = 1 := fc.natCast_inj56 hnLt h1Lt (hF.symm.trans h1Cast)
       subst hn1
       rfl
@@ -923,7 +927,7 @@ theorem paramsEntry_inlineFuse_big_bound_firChain (fc : FieldCompatible64 F)
   have hentryOrig : WorldHasFn (unfusedWorld sPruned.world lpRun.program.functions)
       (qualified entryName) paramsEntryParamNames
       (Lower.qualifyExprF F (paramsEntryBody desc (funName root))) := by
-    simpa [paramsEntryFn, paramsEntryParamNames] using
+    simpa [unfusedWorld, paramsEntryFn, paramsEntryParamNames] using
       overlayWorld_hasFns (stripProgWorld sPruned.world) hndRun _ hEntryMem
   have hfoEntry : ∀ pr ∈ (paramsEntryFn desc entryName (funName root)).params,
       isFieldOnlyTy pr.2 = true := by
@@ -962,7 +966,7 @@ theorem paramsEntry_inlineFuse_big_bound_firChain (fc : FieldCompatible64 F)
         have hv1 : v = .lit (.nat 1) := tvr_fieldNat_eq_one_cc fc hRetFn htvr
         subst hv1
         exact ⟨k, hrun4⟩
-      · have blw := lwOrig.toBoundLoweredWorld hemp hClosed
+      · have blw := BigNatChainBridge.BigLoweredWorld.toBoundLoweredWorld lwOrig hemp hClosed
         obtain ⟨k, v, hrun4, htvr⟩ :=
           typed_backward_sound_bound fc blw hBoundE hnc hfun hsz htvrs hvalsOk evRoot.toEvalFn
         have hv1 : v = .lit (.nat 1) := tvr_fieldNat_eq_one_cc fc hRetFn htvr
@@ -1083,7 +1087,7 @@ theorem ixvmKernelConclusion_of_verify_eq_one (V : Type w) [Ix.Kernel.SetTheory 
     intro hKind hNoAsm
     obtain ⟨_, _, env, hbundle⟩ :=
       IxCCAiur.IxVM.Soundness.verify_selfContained_kernel_sound V hv hKind hNoAsm
-    obtain ⟨_, ⟨M, _⟩, _, hNoEmpty⟩ := hbundle
+    have ⟨_, ⟨M, _⟩, _, hNoEmpty⟩ := hbundle
     exact ⟨env, hbundle, ⟨M⟩, Ix.Kernel.consistent_of_model V ⟨M⟩, hNoEmpty⟩
 
 /-! ## Section 5: Top-Level End-to-End `ixvmC_sound` Headline Theorems -/
