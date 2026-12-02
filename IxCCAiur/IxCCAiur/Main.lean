@@ -69,6 +69,8 @@ structure Options where
   embeddedMeta : Bool := true
   certifiedCompile : Bool := false
   certifiedBuild : Bool := false
+  certifiedLink : Bool := false
+  paramsEntry : Bool := false
   maxDegree : Option Nat := none
   dropIntrinsics : List String := []
   autoVectorize : Bool := false
@@ -100,7 +102,7 @@ def usage : String :=
 [--entry-name NAME] [--assert-ok] [--emulate-goldilocks] [--link-blake3] [--witness-io] \
 [--max-ixe-bytes N] [--max-back-work N] [--anf-inline-size N] [--anf-inline-rounds N] [--anf-max-specs N] \
 [--no-fuel-erase] [--fuel-erase-min N] [--no-dead-field-erase] [--no-const-fold] [--no-embedded-meta] [--no-inline] [--front-noinline] [--no-front-noinline] [--pair-table] [--stats] \
-[--certified-compile] [--certified-build] [--max-degree N] [--drop-intrinsics PREFIX,PREFIX,...]"
+[--certified-compile] [--certified-build] [--certified-link] [--params-entry] [--max-degree N] [--drop-intrinsics PREFIX,PREFIX,...]"
 
 def parseVecSlotMode? : String → Option Aiur.Optimized.Vectorize.VectorizeSlotMode
   | "pinned" => some .pinned
@@ -220,7 +222,9 @@ def parse : List String → Options → Except String Options
   | "--no-embedded-meta" :: rest, o => parse rest { o with embeddedMeta := false }
   | "--certified-compile" :: rest, o => parse rest { o with certifiedCompile := true }
   | "--certified-build" :: rest, o =>
-    parse rest { o with certifiedBuild := true, certifiedCompile := true, constFold := false }
+    parse rest { o with certifiedBuild := true, certifiedCompile := true, certifiedLink := true, constFold := false }
+  | "--certified-link" :: rest, o => parse rest { o with certifiedLink := true }
+  | "--params-entry" :: rest, o => parse rest { o with paramsEntry := true, typed := true }
   | "--max-degree" :: nStr :: rest, o =>
     match nStr.toNat? with
     | some n => parse rest { o with maxDegree := some n }
@@ -287,7 +291,8 @@ def printChipStats (chips : List (String × Nat × Nat × Nat)) (ms : Nat) : IO 
 def writePackageAndPin (path : String) (closureBytes : ByteArray)
     (equationsBytes? : Option ByteArray) (roots : List String) (exportIdx : Nat)
     (entry : String) (args : List Nat) (compiled : Driver.Compiled)
-    (compileMs : Nat) (showStats : Bool) : IO Unit := do
+    (compileMs : Nat) (showStats : Bool)
+    (certifiedBuild : Bool := false) (constFold : Bool := true) : IO Unit := do
   if showStats then
     printChipStats compiled.chips compileMs
   Aiur.Artifact.write path compiled.bytes
@@ -298,10 +303,13 @@ def writePackageAndPin (path : String) (closureBytes : ByteArray)
     chips {compiled.chips.length}{grpStr}{vecStr}, blake3 {compiled.digest} ({compileMs} ms)"
   let pinStart ← IO.monoMsNow
   let pin := Driver.pinJson closureBytes equationsBytes? roots exportIdx entry args compiled
+    certifiedBuild constFold
   let pinPath := s!"{path}.pin.json"
   IO.FS.writeFile pinPath (pin.pretty ++ "\n")
   IO.println s!"pin: {pinPath}, program {compiled.programBytes.size} bytes, \
-    program_blake3 {compiled.programDigest}, package_blake3 {compiled.digest} \
+    program_blake3 {compiled.programDigest}, package_blake3 {compiled.digest}, \
+    certified_build {certifiedBuild}, certified_artifact {compiled.certifiedArtifact}, \
+    const_fold {constFold}, vectorized {compiled.vectorizedCount > 0} \
     ({(← IO.monoMsNow) - pinStart} ms)"
 
 /-- Write `PATH.demand.json` (`Driver.demandAdviceJson`): which compiled functions the
@@ -466,7 +474,7 @@ def runTypedWide (o : Options) (front : Driver.Front) (baseSched : Schedule.Circ
         res.linked.bigNatPlan, res.foldedFir, res.linked.shapeDiag)
     else
       let res ← IO.ofExcept (Driver.lowerTyped front.levels.src fir 0 sched
-        o.inlineFuse o.partialEval o.fieldLower o.field comp o.fuelErase o.fuelEraseMin o.deadFieldErase o.constFold o.partialEvalTargeted)
+        o.inlineFuse o.partialEval o.fieldLower o.field comp o.fuelErase o.fuelEraseMin o.deadFieldErase o.constFold o.partialEvalTargeted o.certifiedLink o.paramsEntry)
       pure (res.lowered, none, res.shapeAccepted, res.entry, res.exportRep,
         res.resolvedGroups, res.aliasSpec?, res.fuelErase, res.deadFieldsErased, res.splitFastpathArms,
         res.bigNatPlan, res.firWork, res.shapeDiag)
@@ -568,7 +576,7 @@ def runTypedWide (o : Options) (front : Driver.Front) (baseSched : Schedule.Circ
     if o.degreeBudget then
       IO.println s!"degree-budget: logBlowup {o.logBlowup}, chosen maxDegree {compiled.chosenMaxDegree}"
     writePackageAndPin path closureBytes equationsBytes? front.input.names 0 entry
-      (o.args.getD []) compiled elapsed o.stats
+      (o.args.getD []) compiled elapsed o.stats o.certifiedBuild o.constFold
   else if o.stats then
     let start ← IO.monoMsNow
     let (chips, chosenMaxDeg) ← IO.ofExcept (Driver.typedChipStatsForField o.field lowered 0 sched
@@ -615,7 +623,7 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
       pure (res.linked, res.advice, res.foldedFir)
     else
       let linked ← IO.ofExcept (Driver.linkTyped front.levels.src fir 0 sched
-        o.inlineFuse o.partialEval o.fieldLower comp o.fuelErase o.fuelEraseMin o.deadFieldErase o.constFold o.partialEvalTargeted)
+        o.inlineFuse o.partialEval o.fieldLower comp o.fuelErase o.fuelEraseMin o.deadFieldErase o.constFold o.partialEvalTargeted o.certifiedLink o.paramsEntry)
       pure (linked, none, linked.firWork)
   if o.fuelErase then
     let diagSuffix := if linked.fuelErase.diag.isEmpty then "" else s!" [{linked.fuelErase.diag}]"
@@ -651,23 +659,40 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
   unless world.failing.isEmpty do
     IO.println s!"world: lowered functions that differ from the prepared source: {world.failing}"
   let certRep? : Option CertifiedBuild.CertifiedChecksReport :=
-    if o.certifiedBuild || o.witnessIO || o.linkBlake3 then
-      some (CertifiedBuild.evaluateCertifiedChecks linked o.fuelEraseMin o.inlineFuse)
+    if o.certifiedBuild || o.witnessIO || o.linkBlake3 || o.paramsEntry then
+      some (CertifiedBuild.evaluateCertifiedChecks linked o.fuelEraseMin o.inlineFuse 0)
     else none
   if let some cr := certRep? then
     IO.println s!"certified-checks: mandatoryOk={cr.mandatoryOk}, noConstFold={cr.noConstFold} \
       (changed={cr.constFoldChangedCount}), fuelErase={cr.fuelEraseOk}, \
-      checkClone={cr.polyCloneOk}, checkSplit={cr.splitProgramOk}, bigCore={cr.bigCoreOk}, \
+      deadFieldErase={cr.deadFieldEraseOk}, checkClone={cr.polyCloneOk}, \
+      checkSplit={cr.splitProgramOk}, bigCore={cr.bigCoreOk}, \
       typedWorld={cr.typedWorldFinalOk} (raw={cr.rawTypedWorldOk}), \
-      typedTier(lpRun)={cr.typedTierPreFuseOk}, inlineFuseSideCond(lpRun)={cr.inlineFuseSideCondOk}, \
+      runTierEq={cr.runTierEqOk}, runSub={cr.runSubOk}, \
+      kernelPrimWorld={cr.kernelPrimWorldOk}, emptyBindings={cr.emptyBindingsOk}, \
+      p4Root={cr.p4RootOk}, skipNonProg={cr.skipNonProgOk}, skipNonIxVMIO={cr.skipNonIxVMIOOk}, \
+      noCallsToSkip={cr.noCallsToSkipOk}, typedTier(lpRun)={cr.typedTierPreFuseOk}, \
+      inlineFuseSideCond(lpRun)={cr.inlineFuseSideCondOk}, \
       prunedFns={cr.prunedFnsOk}, onlyPruned={cr.onlyPrunedOk}, \
       noDollarCalls={cr.noDollarCallsOk}, progNonGeneric={cr.progNonGenericOk}, \
       noDollarMaps={cr.noDollarMapsOk}, libNoProgCalls(strict={cr.libNoProgCallsStrictOk}, \
       exceptWrapper={cr.libNoProgCallsExceptWrapperOk}), \
-      helpersSelfContained={cr.helpersSelfContainedOk}"
-    IO.println s!"linker-trace: byteListElim={cr.byteListElimFired}, \
+      helpersSelfContained={cr.helpersSelfContainedOk}, \
+      paramsEntry(active={cr.paramsEntryActive},matches={cr.paramsDescMatchesOk},clean={cr.paramsBigRepCleanOk},fnsOrReaders={cr.paramsFnsOrReadersOk})"
+    IO.println s!"linker-trace: certifiedLink={cr.certifiedLinkMode}, \
+      byteListElim={cr.byteListElimFired}, opaqueContainerElim={cr.opaqueContainerElimFired}, \
       linkedBindings={cr.totalLinkedBindings} (canInline={cr.inlinedBindingsCount}), \
-      ptrEqRecursive={cr.anyPtrEqWrapRecursive}"
+      boundFids={linked.boundFunIds.length}, ptrEqRecursive={cr.anyPtrEqWrapRecursive}"
+    if !cr.bigCoreOk then
+      IO.println s!"bigCore-diag: {CertifiedBuild.diagnoseBigCoreProgram linked.firWork linked.lowered.cert linked.bigNatPlan}"
+    if o.inlineFuse && !cr.inlineFuseSideCondOk then
+      let lpRun := linked.loweredPreFuse?.getD linked.lowered
+      IO.println s!"inlineFuseSideCond-diag: {CertifiedBuild.diagnoseInlineFuseSideCond lpRun.program.enums lpRun.program.functions}"
+    if o.inlineFuse && !cr.runSubOk then
+      if let some lpOrig := linked.loweredRaw? then
+        let lpRun := linked.loweredPreFuse?.getD linked.lowered
+        let missing := LinkPasses.missingUnboundFns lpOrig lpRun linked.boundFunIds
+        IO.println s!"runSub-diag: missing unbound fns ({missing.length}): {missing.take 16}"
     unless cr.mandatoryOk do
       IO.println s!"certified-checks: failed mandatory checks: {cr.failedMandatory}"
       if o.certifiedBuild then
@@ -753,14 +778,26 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
       IO.eprintln "ixcc-aiur: --certified-build requires an ArtifactValid-certified compile; no package written"
       return 1
     if compiled.certifiedArtifact then
-      let maxRows := CertifiedBuild.maxRowsForHfuel o.fuelEraseMin compiled.inlinedFnCount compiled.maxExpandDepth 0
-      IO.println s!"certified-compile: ArtifactValid=true, inlinedFns={compiled.inlinedFnCount}, \
-        maxExpandDepth={compiled.maxExpandDepth}, fuelEraseMin={o.fuelEraseMin}, \
-        hfuelMaxRows(B=0)={maxRows}"
+      let maxRows :=
+        if o.inlineFuse then
+          CertifiedBuild.maxRowsForInlineFuseHfuel o.fuelEraseMin
+            compiled.inlinedFnCount compiled.maxExpandDepth 0
+        else
+          CertifiedBuild.maxRowsForGroupedHfuel o.fuelEraseMin
+            compiled.inlinedFnCount compiled.maxExpandDepth
+      let static55 := CertifiedBuild.checkStaticHfuel55 o.inlineFuse o.fuelEraseMin
+        compiled.inlinedFnCount compiled.maxExpandDepth
+      IO.println s!"certified-compile: ArtifactValid=true, inlineFuse={o.inlineFuse}, \
+        inlinedFns={compiled.inlinedFnCount}, maxExpandDepth={compiled.maxExpandDepth}, \
+        fuelEraseMin={o.fuelEraseMin}, hfuelMaxRows(slopes=0,u32D=0)={maxRows}, \
+        staticHfuel55(slopes=0,u32D=0)={static55}"
+    else if (o.certifiedCompile || o.certifiedBuild) && compiled.vectorizedCount > 0 then
+      IO.println s!"certified-compile: ArtifactValid=false \
+        (vectorized chips={compiled.vectorizedCount}; no bounded vectorized soundness headline)"
     if o.degreeBudget then
       IO.println s!"degree-budget: logBlowup {o.logBlowup}, chosen maxDegree {compiled.chosenMaxDegree}"
     writePackageAndPin path closureBytes equationsBytes? front.input.names 0 linked.entry
-      (o.args.getD []) compiled elapsed o.stats
+      (o.args.getD []) compiled elapsed o.stats o.certifiedBuild o.constFold
     if let some vecPath := o.vecOut then
       let vecBytes ← IO.ofExcept (Aiur.Trace.encodeVectorizationEntries compiled.vectorizedSpecs)
       Aiur.Artifact.write vecPath vecBytes
@@ -896,7 +933,7 @@ def run (o : Options) : IO UInt32 := do
     if o.degreeBudget then
       IO.println s!"degree-budget: logBlowup {o.logBlowup}, chosen maxDegree {compiled.chosenMaxDegree}"
     writePackageAndPin path bytes equationsBytes? front.input.names 0 linked.entry
-      (o.args.getD []) compiled elapsed o.stats
+      (o.args.getD []) compiled elapsed o.stats o.certifiedBuild o.constFold
   else if o.stats then
     let start ← IO.monoMsNow
     let chips ← IO.ofExcept (Driver.chipStats linked {} o.degreeBudget o.logBlowup)
