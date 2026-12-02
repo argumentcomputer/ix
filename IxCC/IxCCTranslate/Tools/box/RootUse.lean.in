@@ -88,7 +88,9 @@ theorem rel_encHints (P : Program) (l : List (Wire.DigestWords × Nat)) :
       (IxccAll.rel.Prod P Wire.DigestWords (IxccAll.rel.IxCCAiur.IxVM.Wire.DigestWords P)
         Nat RNat)
       l (encList pureVerifyCIds (encProd pureVerifyCIds (encDigestWords pureVerifyCIds) Value.lit) l) :=
-  rel_encList P _ _ (fun p => rel_encProd P _ _ _ _ (rel_encDigestWords P) (fun _ => rfl) p) l
+  rel_encList P _ _
+    (fun p => rel_encProd P (IxccAll.rel.IxCCAiur.IxVM.Wire.DigestWords P) RNat
+      (encDigestWords pureVerifyCIds) Value.lit (rel_encDigestWords P) (fun _ => rfl) p) l
 
 theorem rel_encVerifyParams (P : Program) (p : VerifyParams) :
     IxccAll.rel.IxCCAiur.IxVM.VerifyParams P p (encVerifyParams pureVerifyCIds p) := by
