@@ -427,7 +427,7 @@ theorem verifyBinding_unpack {pool : List ByteArray} {pB : VerifyParams}
         rw [hhdrOk, hkind] at hVer; dsimp only at hVer
         unfold verifyBindingStore at hVer
         rw [hval, show Nat.beq 3 3 = true from rfl] at hVer; dsimp only at hVer
-        rw [hpSpecOk, hpSpecEq] at hVer; dsimp only at hVer
+        rw [hpSpecOk, hpSpecEq] at hVer
         rw [hpBindOk, hBindRest, hBindDig] at hVer; dsimp only at hVer
         cases hrt : loadRoleTableStore pB.index (digestWordsOfAddress b) with
         | none => rw [hrt] at hVer; exact absurd_zero_eq_one hVer
@@ -517,7 +517,7 @@ private theorem prepareCheckStore_extract {s : Store} {validator : Nat} {payload
           loadRoleTableStore s pCtx.bindingAddr = some rt ∧
           seeds = [pTarget.addr] ∧
           buildDeclsFromLoaded rt blake3PureWords st = some (ds, ev, preOk)
-      | .compositional rt st seeds =>
+      | .compositional rt _st seeds =>
           loadRoleTableStore s pCtx.bindingAddr = some rt ∧
           seeds = [pTarget.addr] := by
   unfold prepareCheckStore at hp
@@ -599,7 +599,7 @@ private theorem prepareCheckEnvStore_extract {s : Store} {validator : Nat} {payl
             loadRoleTableStore s pCtx.bindingAddr = some rt ∧
             seeds = digestWordsListToList (.cons h t) ∧
             buildDeclsFromLoaded rt blake3PureWords st = some (ds, ev, preOk)
-        | .compositional rt st seeds =>
+        | .compositional rt _st seeds =>
             loadRoleTableStore s pCtx.bindingAddr = some rt ∧
             seeds = digestWordsListToList (.cons h t) := by
   unfold prepareCheckEnvStore at hp
@@ -810,7 +810,6 @@ theorem verifyShard_unpack {pool : List ByteArray} {b : Address} {s : ShardLeafI
               unfold shardSeedsOf
               dsimp only
               rw [hrok, hrl]
-              rfl
             cases prep with
             | selfContained rt st seeds ds ev preOk =>
               dsimp only at hVer hbr
