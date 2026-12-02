@@ -704,7 +704,7 @@ theorem runInterleavedWith_conditional_sound (V : Type w) [SetTheory V]
   | some ps =>
     obtain ⟨planned, steps⟩ := ps
     rw [hplan] at h; dsimp only at h
-    let p := match allowNativePrims with
+    set p := match allowNativePrims with
       | true => primEnableForPlan (mkFinalTrie planned) steps
       | false => PrimEnable.none
     cases hexec : execInterleavedFinalLoop (resolveEvEntries rt hashWordsFn st rt.evidence).1
