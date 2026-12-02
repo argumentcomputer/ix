@@ -345,7 +345,7 @@ on acceptance. When `allowBelowFloor = false` and `allowInactivePrep = false`
 (production defaults), enforces both the full Aiur 128-bit security floor and
 active-preprocessed-circuit parity; the waivers are strictly for test-harness fixtures. -/
 def verifyBatchWithFloor (sys : StarkSystem) (batch : BatchProof)
-    (maxLogDeg : Nat := 32 - sys.params.logBlowup)
+    (maxLogDeg : Nat := sys.unpinnedMaxLogDegree)
     (allowBelowFloor : Bool := false)
     (allowInactivePrep : Bool := false) : Option (Array (Array F)) := do
   if !validatePreambleWithFloor sys batch maxLogDeg allowBelowFloor allowInactivePrep then none
@@ -364,7 +364,7 @@ def verifyBatchWithFloor (sys : StarkSystem) (batch : BatchProof)
 /-- Verify a full `BatchProof` against `sys` under production security-floor and
 active-preprocessed enforcement, returning the concatenated public claims on acceptance. -/
 def verifyBatch (sys : StarkSystem) (batch : BatchProof)
-    (maxLogDeg : Nat := 32 - sys.params.logBlowup) : Option (Array (Array F)) :=
+    (maxLogDeg : Nat := sys.unpinnedMaxLogDegree) : Option (Array (Array F)) :=
   verifyBatchWithFloor sys batch maxLogDeg false false
 
 /-- The parameters reach `128` provable unique-decoding query bits
@@ -385,10 +385,10 @@ def messageLenMax (sys : StarkSystem) : Nat :=
   sys.circuits.foldl (fun acc c => c.lookups.foldl (fun a l => max a l.args.size) acc) 3
 
 /-- The lookup messages of a batch of `MAX_BATCH_SHARDS` shards at the largest trace height
-`2^(32 - logBlowup)` with every circuit active, one claim per shard, and the
-`2 · MAX_CLOSURE_PAIRS` closure messages: `2^16 · (1 + 2^maxLogDegree · lookups) + 2^17`. -/
+`2^(31 - logBlowup)` (`StarkSystem.unpinnedMaxLogDegree`) with every circuit active, one claim per
+shard, and the `2 · MAX_CLOSURE_PAIRS` closure messages: `2^16 · (1 + 2^maxLogDegree · lookups) + 2^17`. -/
 def unpinnedItems (sys : StarkSystem) : Nat :=
-  MAX_BATCH_SHARDS * (1 + 2 ^ (32 - sys.params.logBlowup) * lookupsTotal sys) +
+  MAX_BATCH_SHARDS * (1 + 2 ^ sys.unpinnedMaxLogDegree * lookupsTotal sys) +
     2 * MAX_CLOSURE_PAIRS
 
 /-- The `β`, `γ` lookup rounds of CertiFRI's `Admissible.numericOk` at list size `1` and the
@@ -418,7 +418,7 @@ def verifyBatchBytesWithFloor (vkBytes claimsBytes proofBytes : ByteArray)
     (allowInactivePrep : Bool := false) : Bool :=
   match StarkSystem.fromBytes vkBytes, decodeClaims claimsBytes, BatchProof.fromBytes proofBytes with
   | .ok sys, .ok expectedClaims, .ok batch =>
-    let maxLog := maxLogDeg?.getD (32 - sys.params.logBlowup)
+    let maxLog := maxLogDeg?.getD sys.unpinnedMaxLogDegree
     match verifyBatchWithFloor sys batch maxLog allowBelowFloor allowInactivePrep with
     | some foundClaims =>
       foundClaims == expectedClaims && unpinnedShardsOk sys batch.preamble.headers.size
@@ -482,7 +482,7 @@ def shardTensorChallengeCapOk (sys : StarkSystem) (p : ShardProof) : Bool :=
 /-- Production batch verifier with explicit Tier-2 tensor challenge cap enforcement
 (`kCol + kOpen ≤ 32` for every shard, matching `CertiFri.Stark.tensorCapOk`). -/
 def verifyBatchTensorCapped (sys : StarkSystem) (batch : BatchProof)
-    (maxLogDeg : Nat := 32 - sys.params.logBlowup) : Option (Array (Array F)) :=
+    (maxLogDeg : Nat := sys.unpinnedMaxLogDegree) : Option (Array (Array F)) :=
   if batch.proofs.all (shardTensorChallengeCapOk sys) then
     verifyBatch sys batch maxLogDeg
   else
@@ -495,7 +495,7 @@ def verifyBatchBytesTensorCappedUnpinned (vkBytes claimsBytes proofBytes : ByteA
     (maxLogDeg? : Option Nat := none) : Bool :=
   match StarkSystem.fromBytes vkBytes, decodeClaims claimsBytes, BatchProof.fromBytes proofBytes with
   | .ok sys, .ok expectedClaims, .ok batch =>
-    let maxLog := maxLogDeg?.getD (32 - sys.params.logBlowup)
+    let maxLog := maxLogDeg?.getD sys.unpinnedMaxLogDegree
     match verifyBatchTensorCapped sys batch maxLog with
     | some foundClaims =>
       foundClaims == expectedClaims && unpinnedShardsOk sys batch.preamble.headers.size
@@ -911,7 +911,7 @@ theorem verifyBatchBytesUnpinned_eq_true {vkBytes claimsBytes proofBytes : ByteA
     (h : verifyBatchBytesUnpinned vkBytes claimsBytes proofBytes maxLogDeg? = true) :
     ∃ sys batch expected found, StarkSystem.fromBytes vkBytes = .ok sys ∧
       decodeClaims claimsBytes = .ok expected ∧ BatchProof.fromBytes proofBytes = .ok batch ∧
-      verifyBatch sys batch (maxLogDeg?.getD (32 - sys.params.logBlowup)) = some found ∧
+      verifyBatch sys batch (maxLogDeg?.getD sys.unpinnedMaxLogDegree) = some found ∧
       (found == expected) = true ∧
       (batch.preamble.headers.size = 1 ∨
         (udBits128Ok sys.params = true ∧ unpinnedRoundsOk sys = true)) := by

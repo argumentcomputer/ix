@@ -7,12 +7,14 @@ import CertiFriProofs.P3.VerifyBytesPinnedNoFixedField
 import CertiFriProofs.Exec.Stark.StatementFieldTrim
 import CertiFriProofs.P3.PinnedKeyCoverage
 import CertiFriProofs.P3.Goldilocks
+import CertiFriProofs.P3.VerifyBytesPinnedKeyedTight
+import CertiFriProofs.P3.VerifyBytesPinnedTight
 
 /-! # Soundness of the Ix batch verifier on pinned keys (`Ix.Cert.MultiStark.PinnedSoundness`)
 
 Random-oracle soundness statements for `Ix.Cert.MultiStark.verifyBatchBytes`, the Lean verifier
 Ix runs, on keys with stage-1 pinning at the production parameters (`logBlowup 2`, at least `128`
-queries, query proof of work `20`), each CertiFRI's statement (CertiFRI `d0d12be`) instantiated
+queries, query proof of work `20`), each CertiFRI's statement (CertiFRI `bc090cb`) instantiated
 at the key's Aiur profile (`Pinned.aiurProfile`).
 
 ## The statement a pinned batch is accepted for
@@ -158,18 +160,18 @@ theorem templateKey_eq (key : Key) : templateKey key = keyWith key default := rf
 /-- The Aiur profile reads the circuits and parameters of a key, never its commitment: every
 member of the family of a key with a system has the key's profile. -/
 theorem aiurProfile_keyWith {key : Key} {sys : System Goldilocks Digest}
-    (hs : key.buildSystem = some sys) (d : Digest) :
+    (hs : Pinned.pinnedBuild key = some sys) (d : Digest) :
     aiurProfile (keyWith key d) = aiurProfile key := by
   have hcap : key.params.capHeight = 0 := by
-    unfold Key.buildSystem at hs
+    unfold Pinned.pinnedBuild Key.buildSystem at hs
     by_cases h : key.params.capHeight = 0
     · exact h
     · simp [h] at hs
-  have hs' : ∃ c, key.buildSystem = some
+  have hs' : ∃ c, Pinned.pinnedBuild key = some
       { circuits := key.circuits.map Wire.KeyCircuit.toCircuit, preprocessedCommit := c,
         preprocessedIndices := key.preprocessedIndices, fri := key.params.toFriParams,
         maxLogDegree := Wire.twoAdicity - key.params.logBlowup } := by
-    unfold Key.buildSystem at hs ⊢
+    unfold Pinned.pinnedBuild Key.buildSystem at hs ⊢
     cases hp : key.preprocessedCommit with
     | none => exact ⟨none, by simp [hcap]⟩
     | some cap =>
@@ -180,11 +182,11 @@ theorem aiurProfile_keyWith {key : Key} {sys : System Goldilocks Digest}
         | nil => exact ⟨some x, by simp [hcap, hl]⟩
         | cons y ys => simp [hcap, hp, hl] at hs
   obtain ⟨c, hs'⟩ := hs'
-  have hd : (keyWith key d).buildSystem = some
+  have hd : Pinned.pinnedBuild (keyWith key d) = some
       { circuits := key.circuits.map Wire.KeyCircuit.toCircuit, preprocessedCommit := some d,
         preprocessedIndices := key.preprocessedIndices, fri := key.params.toFriParams,
         maxLogDegree := Wire.twoAdicity - key.params.logBlowup } := by
-    simp [Key.buildSystem, keyWith, hcap]
+    simp [Pinned.pinnedBuild, Key.buildSystem, keyWith, hcap]
   simp only [aiurProfile, aiurBounds, hs', hd]
   rfl
 
@@ -409,6 +411,125 @@ theorem soundness_verifyBatchBytes_pinned_noFixed_field {vkBytes : ByteArray} {k
   refine ⟨fun claimsBytes proofBytes maxLogDeg? h => verifyBatchBytes_pinnedOf hdec hpin h, ?_⟩
   exact VerifyBytesPinnedNoFixed.verifyBytesPinned_soundness_v6_569_noFixed_plain_field hw hck hs
     hnf' (aiurProfile_multiArity hfloor) hbl hqn hqpow
+    (by have := (keyFloorOk_spec hfloor).2; show key.params.commitPowBits ≤ 64; omega)
+    hadm hpinOk hmainOk hpl s₀
+
+/-! ## The field-balance statements at the tight bound, with base-field tables
+
+CertiFRI's base-field statements at the tight bound (CertiFRI `b2dc42d`): the event is that an
+accepted batch fails `BatchStatementHoldsFieldPlainBase` (the plain field statement, with
+base-field tables for the stage-1 tuples), and the bound `tightBound S N_T N SQ Q W` charges the
+adversary by its transcript load `W` instead of the shard bound:
+`(5 M₀ + SQ) / 2 ^ 128 + 3 (M + SQ + N_T) ^ 2 / 2 ^ 257 + (M₀ (M₀ - 1) + M₀) / 2 ^ 256
++ M (M + 1) / 2 ^ 257`, `M₀ = (N_T + Q) + (N_T + N)`, `M = (2 N_T + N)(S + 10) + W + 9 Q`.
+Every adversary with at most `Q` queries has load at most `Q (S + 1)`. The hypotheses are those of
+`soundness_verifyBatchBytes_pinned_keyed_field` and `_noFixed_field`. -/
+
+open CertiFri.P3.TranscriptSim CertiFri.P3.TightBound in
+/-- **Field-balance soundness of `verifyBatchBytes` for pinned keys generated from fixed traces,
+with base-field tables, at the tight bound.** The hypotheses of
+`soundness_verifyBatchBytes_pinned_keyed_field`; the bound `tightBound`. -/
+theorem soundness_verifyBatchBytes_pinned_keyed_field_tight {key : Key}
+    {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
+    (hkey : keyOk key = true) (hbase : keyedBaseOk key = true)
+    (hplain : keyedPlainOk key = true) (hfix : noFixedOk key = false)
+    (hs : (templateKey key).toPinnedSystem = some sys) (hT : fixedTraceOk sys T = true)
+    (hbl : key.params.logBlowup = 2) (hqn : 128 ≤ key.params.numQueries)
+    (hqpow : key.params.queryPowBits = 20) (s₀ : Digest) :
+    (∀ (d : Digest) (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
+        verifyBatchBytes (encodeKey (keyWith key d)) claimsBytes proofBytes maxLogDeg? = true →
+          (aiurProfile key).verifyBytesPinnedOf keyedDigest (encodeKey (keyWith key d))
+            claimsBytes (proofMessagesBytes proofBytes) proofBytes = true) ∧
+      let P := aiurProfile key
+      let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries P.bounds.shards
+      let NT := fixedRootQueries GoldilocksExt3.starkModel sys T
+      let SQ := P.bounds.shards * shardQueriesPinnedSponge sys P.bounds.toBounds 32
+      ∃ verifyM, ComputesByteVerifier (fixedCheckOf P key sys T) (NT + N) verifyM ∧
+        ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q W : ℕ),
+          (∀ vk, (adv vk).QueryBound Q) →
+          (∀ vk, (adv vk).QueryCost (transcriptLoad .v6Batch (P.bounds.shards + 1)) W) →
+          ∀ output : A → ByteArray × ByteArray × ByteArray,
+            prob (fun out l =>
+                (∃ G : DomainSep.KeyedInput → Digest, (∀ x y, l.dlookup x = some y → G x = y) ∧
+                  P.verifyBytesPinnedOf G (encodeKey (keyWith key out.1.1)) (output out.1.2).1
+                    (output out.1.2).2.1 (output out.1.2).2.2 = true) ∧
+                ¬ BatchStatementHoldsFieldPlainBase GoldilocksExt3.starkModel sys T
+                  Goldilocks.toZMod P.bounds (pinnedBatchOf (output out.1.2).2.2).batch.preamble)
+              (byteExperiment verifyM (keyedAdversary key sys T adv)
+                fun p => (p.1, pinnedBatchOf (output p.2).2.2)) [] ≤
+              tightBound P.bounds.shards NT N SQ Q W := by
+  obtain ⟨hpin, hfloor, _, -, hbs, -, -, -, -⟩ := keyOk_checks hkey
+  have hw : key.wireOk = true := by
+    simp only [keyOk, Bool.and_eq_true] at hkey; exact hkey.2
+  have hfam : familySystem key = some sys := by simp [familySystem, hfix, hs]
+  simp only [keyedBaseOk, hfix, Bool.false_or, hfam, Bool.and_eq_true] at hbase
+  obtain ⟨hck, ⟨hadm, hpinOk⟩, hmainOk⟩ := hbase
+  have hpl : Stark.Admissible.constraintsPlainOk sys = true := by
+    simpa [keyedPlainOk, hfam] using hplain
+  refine ⟨fun d claimsBytes proofBytes maxLogDeg? h => ?_, ?_⟩
+  · have hdec := VerifyBytesPinnedKeyed.decodeKey_keyWith (Wire.Key.wireOk_spec hw) hck d
+    have h' := verifyBatchBytes_pinnedOf hdec (by simpa [keyWith] using hpin) h
+    rwa [aiurProfile_keyWith hbs d] at h'
+  · exact VerifyBytesPinnedKeyed.verifyBytesPinned_soundness_v6_569_keyed_plain_field_base_tight
+      hw hck hs hT (aiurProfile_multiArity hfloor) hbl hqn hqpow
+      (by have := (keyFloorOk_spec hfloor).2; show key.params.commitPowBits ≤ 64; omega)
+      hadm hpinOk hmainOk hpl s₀
+
+open CertiFri.P3.TranscriptSim CertiFri.P3.TightBound in
+/-- **Field-balance soundness of `verifyBatchBytes` for pinned keys without fixed traces, with
+base-field tables, at the tight bound.** The hypotheses of
+`soundness_verifyBatchBytes_pinned_noFixed_field`; the bound `tightBound S 0 N SQ Q W`. -/
+theorem soundness_verifyBatchBytes_pinned_noFixed_field_tight {vkBytes : ByteArray} {key : Key}
+    {sys : System Goldilocks Digest}
+    (hk : decodeKey vkBytes = some key) (hkey : keyOk key = true)
+    (hbase : keyedBaseOk key = true) (hplain : keyedPlainOk key = true)
+    (hnf : noFixedOk key = true) (hs : key.toPinnedSystem = some sys)
+    (hbl : key.params.logBlowup = 2) (hqn : 128 ≤ key.params.numQueries)
+    (hqpow : key.params.queryPowBits = 20) (s₀ : Digest) :
+    (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
+        verifyBatchBytes (encodeKey key) claimsBytes proofBytes maxLogDeg? = true →
+          (aiurProfile key).verifyBytesPinnedOf keyedDigest (encodeKey key) claimsBytes
+            (proofMessagesBytes proofBytes) proofBytes = true) ∧
+      let P := aiurProfile key
+      let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries P.bounds.shards
+      let SQ := P.bounds.shards * shardQueriesPinnedSponge sys P.bounds.toBounds 32
+      ∃ verifyM, ComputesByteVerifier (fun G pb => P.pinnedBatchCheckOf key sys G pb) N verifyM ∧
+        ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q W : ℕ),
+          (∀ vk, (adv vk).QueryBound Q) →
+          (∀ vk, (adv vk).QueryCost (transcriptLoad .v6Batch (P.bounds.shards + 1)) W) →
+          ∀ output : A → ByteArray × ByteArray × ByteArray,
+            prob (fun out l =>
+                (∃ G : DomainSep.KeyedInput → Digest, (∀ x y, l.dlookup x = some y → G x = y) ∧
+                  P.verifyBytesPinnedOf G (encodeKey key) (output out.1).1 (output out.1).2.1
+                    (output out.1).2.2 = true) ∧
+                ¬ BatchStatementHoldsFieldPlainBase GoldilocksExt3.starkModel sys
+                  (VerifyBytesPinnedNoFixed.emptyTrace sys) Goldilocks.toZMod P.bounds
+                  (pinnedBatchOf (output out.1).2.2).batch.preamble)
+              (byteExperiment verifyM (adv (encodeKey key)) fun a => pinnedBatchOf (output a).2.2)
+                [] ≤
+              tightBound P.bounds.shards 0 N SQ Q W := by
+  obtain ⟨hpin, hfloor, -, -, -, -, -, -, -⟩ := keyOk_checks hkey
+  have hw : key.wireOk = true := by
+    simp only [keyOk, Bool.and_eq_true] at hkey; exact hkey.2
+  have hck : key.check = true := by
+    unfold decodeKey at hk
+    split at hk
+    · split at hk
+      · rename_i hc; cases hk; exact hc
+      · cases hk
+    · cases hk
+  have hfam : familySystem key = some sys := by simp [familySystem, hnf, hs]
+  simp only [keyedBaseOk, hnf, Bool.true_or, hfam, Bool.true_and, Bool.and_eq_true] at hbase
+  obtain ⟨⟨hadm, hpinOk⟩, hmainOk⟩ := hbase
+  have hpl : Stark.Admissible.constraintsPlainOk sys = true := by
+    simpa [keyedPlainOk, hfam] using hplain
+  have hnf' : sys.preprocessedIndices.all Option.isNone = true := by
+    simpa [noFixedOk, hs] using hnf
+  have hdec : decodeKey (encodeKey key) = some key :=
+    Wire.decodeKey_encodeKey key (Wire.Key.wireOk_spec hw) hck
+  refine ⟨fun claimsBytes proofBytes maxLogDeg? h => verifyBatchBytes_pinnedOf hdec hpin h, ?_⟩
+  exact VerifyBytesPinnedNoFixed.verifyBytesPinned_soundness_v6_569_noFixed_plain_field_base_tight
+    hw hck hs hnf' (aiurProfile_multiArity hfloor) hbl hqn hqpow
     (by have := (keyFloorOk_spec hfloor).2; show key.params.commitPowBits ≤ 64; omega)
     hadm hpinOk hmainOk hpl s₀
 

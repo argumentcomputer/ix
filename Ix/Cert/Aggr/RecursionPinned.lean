@@ -5,10 +5,6 @@ import CertiFriProofs.P3.VerifyBytesPinnedExtractBinField
 /-! # Recursive knowledge soundness of Ix's pinned verifier on two generated keys
 (`Ix.Cert.Aggr.RecursionPinned`)
 
-**This file needs a CertiFRI pin that contains `CertiFriProofs.P3.VerifyBytesPinnedExtractBinField`
-(the byte-level knowledge theorems). It does not build at the CertiFRI commit Ix pins in
-`lakefile.lean`, and no compiling module imports it. Nothing in it is checked until then.**
-
 CertiFRI declarations used, beyond those `Ix.Cert.Aggr.RecursionKeys` uses
 (`keygenRoot`, `keyWith`, `fixedCheckOf`, `ComputesByteVerifier`, `Profile.verifyBytesPinnedOf`,
 `pinnedBatchOf`, `queryBound_keygenRootComp`):

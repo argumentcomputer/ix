@@ -469,7 +469,7 @@ theorem verifyBatchBytesUnpinned_refines_verifyBatchTensor
     (h : verifyBatchBytesUnpinned vkBytes claimsBytes proofBytes maxLogDeg? = true) :
     ∃ sys batch expected found, StarkSystem.fromBytes vkBytes = .ok sys ∧
       decodeClaims claimsBytes = .ok expected ∧ BatchProof.fromBytes proofBytes = .ok batch ∧
-      verifyBatch sys batch (maxLogDeg?.getD (32 - sys.params.logBlowup)) = some found ∧
+      verifyBatch sys batch (maxLogDeg?.getD sys.unpinnedMaxLogDegree) = some found ∧
       (found == expected) = true ∧
       (batch.preamble.headers.size = 1 ∨
         (udBits128Ok sys.params = true ∧ unpinnedRoundsOk sys = true)) ∧
@@ -515,7 +515,7 @@ theorem verifyBatchBytesTensorCappedUnpinned_refines_verifyBatchTensor
     (h : verifyBatchBytesTensorCappedUnpinned vkBytes claimsBytes proofBytes maxLogDeg? = true) :
     ∃ sys batch expected found, StarkSystem.fromBytes vkBytes = .ok sys ∧
       decodeClaims claimsBytes = .ok expected ∧ BatchProof.fromBytes proofBytes = .ok batch ∧
-      verifyBatchTensorCapped sys batch (maxLogDeg?.getD (32 - sys.params.logBlowup)) = some found ∧
+      verifyBatchTensorCapped sys batch (maxLogDeg?.getD sys.unpinnedMaxLogDegree) = some found ∧
       (found == expected) = true ∧
       (batch.preamble.headers.size = 1 ∨
         (udBits128Ok sys.params = true ∧ unpinnedRoundsOk sys = true)) ∧

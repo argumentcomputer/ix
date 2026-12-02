@@ -262,9 +262,9 @@ per-shard activation/degree counts, active fixed-table requirements (rejecting i
 preprocessed circuits unless `allowInactivePrep = true` in a raw `multi-stark` test harness),
 `MEMSEG` closure pairs, and closure-pair ROM widths + shard-proportional pair count bound all hold.
 When `allowBelowFloor = false` (default), also enforces the full Aiur security floor
-(`checkSystem`). Optional `maxLogDeg` caps trace log-degree (default `32 - logBlowup`). -/
+(`checkSystem`). Optional `maxLogDeg` caps trace log-degree (default `StarkSystem.unpinnedMaxLogDegree`, `31 - logBlowup`). -/
 def validatePreambleWithFloor (sys : StarkSystem) (batch : BatchProof)
-    (maxLogDeg : Nat := 32 - sys.params.logBlowup)
+    (maxLogDeg : Nat := sys.unpinnedMaxLogDegree)
     (allowBelowFloor : Bool := false)
     (allowInactivePrep : Bool := false) : Bool :=
   let headers := batch.preamble.headers
@@ -308,7 +308,7 @@ def validatePreambleWithFloor (sys : StarkSystem) (batch : BatchProof)
 /-- Production batch preamble validation (strictly enforcing the Aiur security floor
 and rejecting inactive preprocessed circuits). -/
 def validatePreamble (sys : StarkSystem) (batch : BatchProof)
-    (maxLogDeg : Nat := 32 - sys.params.logBlowup) : Bool :=
+    (maxLogDeg : Nat := sys.unpinnedMaxLogDegree) : Bool :=
   validatePreambleWithFloor sys batch maxLogDeg false false
 
 end Ix.Cert.MultiStark

@@ -125,7 +125,7 @@ theorem prepared_obs_of_extracted_trace
 `MultiStark::verify_multi_stark_proof(systemDigest, claimsDigest)`:
 the observed run's BLAKE3 calls and verifier checks decode `(sbytes, cbytes, proofBytes)` into
 `(sys, expectedClaims, batch)` satisfying `WireDecodingWitness` and `BatchVerifyWitness`
-at default `maxLogDeg = 32 - sys.params.logBlowup`. -/
+at default `maxLogDeg = sys.unpinnedMaxLogDegree`. -/
 structure RecursionExecutionRefines
     (calls : List (Aiur.Generic.SourceSemantics.Call Fp))
     (systemDigest claimsDigest : Fin 8 → Fp) where
@@ -137,7 +137,7 @@ structure RecursionExecutionRefines
   batch : BatchProof
   wire : WireDecodingWitness calls systemDigest claimsDigest
     sbytes cbytes proofBytes sys expectedClaims batch
-  verify : BatchVerifyWitness sys batch (32 - sys.params.logBlowup) expectedClaims
+  verify : BatchVerifyWitness sys batch sys.unpinnedMaxLogDegree expectedClaims
   /-- The run accepted a batch of several shards under a key without stage-1 pinning only at
   `128` unique-decoding bits with the key's lookup rounds within the budget at `2^16` shards
   (`StarkVerifier::assert_row_budget`, `assert_unpinned_shards`). -/
@@ -213,14 +213,14 @@ theorem recursion_obs_refines_verifyBatch
         (∀ w, DisjointIntervals (extractWidthIntervals w batch.preamble.messages.toList)) := by
   rcases wire_decoding_authentic_or_collision href.wire with hcol | ⟨_, _, hsys, hcl, hbat⟩
   · exact Or.inl hcol
-  · have hvb : verifyBatch href.sys href.batch (32 - href.sys.params.logBlowup) =
+  · have hvb : verifyBatch href.sys href.batch href.sys.unpinnedMaxLogDegree =
         some href.expectedClaims :=
       verifyBatch_of_witness href.verify
     have hvbb : verifyBatchBytes vkBytes claimsBytes href.proofBytes = true := by
       rw [verifyBatchBytes_of_fromBytes_ok hsys]
       unfold verifyBatchBytesUnpinned verifyBatchBytesWithFloor
       rw [hsys, hcl, hbat]
-      have hvb' : verifyBatchWithFloor href.sys href.batch (32 - href.sys.params.logBlowup) false false =
+      have hvb' : verifyBatchWithFloor href.sys href.batch href.sys.unpinnedMaxLogDegree false false =
           some href.expectedClaims := hvb
       simp only [Option.getD_none, hvb', beq_self_eq_true, href.shards, Bool.and_self]
     exact Or.inr ⟨href.proofBytes, href.sys, href.expectedClaims, href.batch,

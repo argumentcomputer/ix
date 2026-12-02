@@ -1,11 +1,14 @@
 import Ix.Cert.Aggr.RecursionBytes
+import Ix.Cert.Aggr.RecursionPinned
+import Ix.Cert.Aggr.RecursionIx
 
 /-! # Recursion soundness audit surface (`Ix.Cert.Aggr.RecursionAudit`)
 
 Pins the statement of the named recursion assumption (`InCircuitHashesAreOracleQueries`), the
-statement of the composition theorem (`prob_tree_not_good_le`), and the axioms of every theorem
-of `Ix.Cert.Aggr.Recursion` and `Ix.Cert.Aggr.RecursionBytes`: `[propext, Classical.choice,
-Quot.sound]` at most, no `sorry`, no custom axiom, no `native_decide`.
+statement of the composition theorem (`prob_tree_not_good_le`), and the axioms of the theorems
+of `Ix.Cert.Aggr.Recursion`, `RecursionBytes`, `RecursionKeys`, `RecursionPinned` and
+`RecursionIx`: `[propext, Classical.choice, Quot.sound]` at most, no `sorry`, no custom
+axiom, no `native_decide`.
 -/
 
 /-- info: def Ix.Cert.Aggr.Recursion.InCircuitHashesAreOracleQueries : {X : Type} →
@@ -65,3 +68,22 @@ fun {X} {Y} [DecidableEq X] {Node} [(x : X) → Fintype (Y x)] R δ =>
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.Recursion.experiment_ofComputes
 /-- info: 'Ix.Cert.Aggr.Recursion.accepts_ofComputes' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.Recursion.accepts_ofComputes
+
+/-! ## Keys generated with the oracle, the two-key tree, and the Ix-level theorem -/
+
+/-- info: 'Ix.Cert.Aggr.Recursion.prob_tree_not_good_le_after' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.Recursion.prob_tree_not_good_le_after
+/-- info: 'Ix.Cert.Aggr.Recursion.knowledgeSoundAfter_fixedNode' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.Recursion.knowledgeSoundAfter_fixedNode
+/-- info: 'Ix.Cert.Aggr.RecursionPinned.keyedKnowledgeBound_v6_569' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.RecursionPinned.keyedKnowledgeBound_v6_569
+/-- info: 'Ix.Cert.Aggr.RecursionPinned.knowledgeSoundAfter_keyed_v6_569' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.RecursionPinned.knowledgeSoundAfter_keyed_v6_569
+/-- info: 'Ix.Cert.Aggr.RecursionPinned.twoKey_tree_not_good_le' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.RecursionPinned.twoKey_tree_not_good_le
+/-- info: 'Ix.Cert.Aggr.RecursionPinned.ix_tree_not_good_le' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.RecursionPinned.ix_tree_not_good_le
+/-- info: 'Ix.Cert.Aggr.RecursionIx.circuitVerifies_of_aggregateSourceRefines' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.RecursionIx.circuitVerifies_of_aggregateSourceRefines
+/-- info: 'Ix.Cert.Aggr.RecursionIx.ix_aggregation_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.RecursionIx.ix_aggregation_sound

@@ -2,8 +2,17 @@
 
 What the aggregated proof establishes, which steps of that claim are proved, and the one
 assumption recursion rests on. The Lean statements are in `Ix/Cert/Aggr/Recursion.lean`
-(composition), `Ix/Cert/Aggr/RecursionBytes.lean` (CertiFRI's verifiers in that model) and
+(composition), `Ix/Cert/Aggr/RecursionBytes.lean` (CertiFRI's verifiers in that model),
+`Ix/Cert/Aggr/RecursionKeys.lean` (several keys, keys generated with the oracle),
+`Ix/Cert/Aggr/RecursionPinned.lean` (the two-key tree of the pinned verifier),
+`Ix/Cert/Aggr/RecursionIx.lean` (the Ix-level theorem `ix_aggregation_sound`) and
 `Ix/Cert/Aggr/RecursionAudit.lean` (pinned statements and axioms).
+
+**CertiFRI pin.** `lakefile.lean` requires `certifri` and `certifri-proofs` from the local URL
+`file:///home/sam/repos/CertiFRI.verified128` at commit
+`bc090cbcfbb63757fe69bf41a705768756feceb6`. That URL is for development only: once the commit is
+pushed, both requires must return to `https://github.com/argumentcomputer/CertiFRI` at the same
+commit (and `lake update certifri certifri-proofs` rerun, for the root and `IxCCAiur` manifests).
 
 ## 1. The statement the pipeline accepts
 
@@ -18,7 +27,7 @@ the root statement assembled from them by the 19 aggregation shapes holds.
 
 | | Claim | Status |
 |---|---|---|
-| C1 | Acceptance of the root proof implies, in the random-oracle model, a valid witness (trace) for the aggregation key, read off the oracle log by a straight-line extractor | Soundness (a witness exists) is proved at the pinned CertiFRI commit (`Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_keyed_field`). Knowledge soundness with a straight-line extractor is proved only on the CertiFRI branches `verified128/xmulti`, `xone`, `extract` (`verifyBytesPinned_knowledgeField_*`), not at the pinned commit `d0d12be`. |
+| C1 | Acceptance of the root proof implies, in the random-oracle model, a valid witness (trace) for the aggregation key, read off the oracle log by a straight-line extractor | Soundness (a witness exists) is proved at the pinned CertiFRI commit (`Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_keyed_field`). Knowledge soundness with a straight-line extractor for a key generated first is proved at the pinned commit `bc090cb` (`verifyBytesPinned_knowledgeField_v6_569_keyed_checked_unique`, used in `Ix.Cert.Aggr.RecursionPinned`). For the IxVM key, generated second, it is the open Prop `VmKeyedBound`. |
 | C2 | A valid witness is an observed execution of `ix_aggr` | Proved from the lowered-system hypotheses (`Ix.Cert.Aggr.aggregated_root_sound_of_certifri`). |
 | C3 | That execution is a tree of the 19 shapes, with the child proofs each node verified (`AcceptedAggrTree`) | Not proved. `AcceptedAggrTree` is supplied by the caller in every `aggregated_root_*` theorem. |
 | C4 | Each in-circuit verification is a run of the Lean verifier on the child's bytes, with the circuit's BLAKE3 evaluations as answers, up to a BLAKE3 collision among the run's own inputs | Proved from `RecursionExecutionRefines` (`recursion_obs_refines_verifyBatch`); deriving that witness from the circuit (`RecursionSourceSound`) is not proved. |
@@ -89,19 +98,102 @@ the adversary plus one verification; on the event bounded, the children's verifi
 oracle queries. For `b = 2`, a tree of depth `d` costs `d + 1` bits against the single-proof
 bound.
 
-## 6. Hypotheses of the headline theorem, for the Ix instantiation
+## 6. The Ix-level theorem and its hypotheses
 
-| Hypothesis | Status |
+`Ix.Cert.Aggr.RecursionIx.ix_aggregation_sound`, for an aggregation key `kA` (program
+`MultiStark.aggregateProgram`, entry `MultiStark::ix_aggr`, digest `pinnedAggregateDigest` of
+`Ix/Cert/Aggr/Shapes.lean`) and an IxVM key `kV`, both with fixed traces:
+
+* `MultiStark.aggregateDigest = pinnedAggregateDigest`;
+* on the bytes of every member `keyWith k d` of either key's family, `verifyBatchBytes` accepts
+  only what `(aiurProfile k).verifyBytesPinnedOf keyedDigest` accepts, at the messages the proof
+  carries (`verifyBatchBytes_pinnedOf`);
+* there are computations `vA`, `vV` of the two node checks such that, for the recursive system
+  `R = twoKeyRecSystem (aiurProfile kA) (aiurProfile kV) kA kV proofMessagesBytes hvA hvV
+  children calls`, every adversary that runs after the generation of the two keys
+  (`twoKeySetup`), reads both roots and makes at most `Q` queries, every root output and every
+  depth `d`:
+
+```
+Pr[root accepted ∧ ∃ IxVM node n at depth ≤ d of the extracted tree, ¬ LeafHolds kV sysV TV n]
+  ≤ nodeBound b d · (∑ i, twoKeyErr i (NS + ((NS + (Q + N)) + N)) + δ (NS + (Q + N)))
+```
+
+with `NS` the query bound of the key generation, `N` that of the tree's verifier,
+`twoKeyErr true = keyedBound (aiurProfile kA) sysA TA (…)` (CertiFRI's keyed knowledge bound of
+`verifyBytesPinned_knowledgeField_v6_569_keyed_checked_unique`) and `twoKeyErr false = κV (…)`.
+`LeafHolds` is `BatchStatementHoldsField` of the IxVM key's fixed traces at the leaf's decoded
+preamble: every constraint holds, the fixed columns are the fixed traces, and the lookup messages
+balance in the field against the claims.
+
+| Hypothesis | Kind |
 |---|---|
-| `InCircuitHashesAreOracleQueries R δ` | The named assumption. |
-| `KnowledgeSound R.verifier R.Good κ` | Proved by CertiFRI on branches `verified128/xmulti` (pinned keys without fixed traces, binary and EP1) and `verified128/extract`/`xone`; not at the commit Ix pins (`d0d12be`, soundness only). `RomVerifier.ofComputes`, `experiment_ofComputes` and `accepts_ofComputes` match the shape exactly. None of the three categories until the pin moves. |
-| `CircuitVerifies R b`, `verifies` | Follows from C2–C4 for the aggregation circuit. C3 (`AcceptedAggrTree` from the execution) and `RecursionSourceSound` are not proved. None of the three categories. |
-| `CircuitVerifies R b`, `arity` | Enforced by the aggregation circuit's shapes (at most two child proofs per node, `hi - lo` shard proofs per range leaf); not derived here from the circuit. None of the three categories. |
-| `adv.QueryBound Q` | The adversary class; part of the statement. |
+| `InCircuitHashesAreOracleQueriesAfter (twoKeySetup …) R δ` | Named assumption |
+| `∀ k, (adv k).QueryBound Q` | Adversary class |
+| `keyOk kA`, `keyOk kV` | Runnable check: `Pinned.keyOk`, which `verifyBatchBytes` runs on every key |
+| `keyedBaseOk kA`, `keyedBaseOk kV` | Runnable check: `Pinned.keyedBaseOk` |
+| `noFixedOk kA = false`, `noFixedOk kV = false` | Runnable check: `Pinned.noFixedOk` |
+| `(templateKey kA).toPinnedSystem = some sysA`, same for `kV` | Runnable check: `Key.toPinnedSystem` on `Pinned.templateKey` |
+| `fixedTraceOk sysA TA` | Runnable check: `FixedKey.fixedTraceOk` |
+| `kA.params.logBlowup = 2`, `128 ≤ kA.params.numQueries`, `kA.params.queryPowBits = 20` | Runnable check: field reads of `Key.params` |
+| `AggregateSourceRefines preparedA preparedR (IsAggrNode kA kV) R argsOf childrenOf callsOf b` | Open named Prop |
+| `RecursionSourceSound preparedR` | Open named Prop (`Ix/Cert/MultiStarkRefinement/EndToEnd.lean`) |
+| `VmKeyedBound (aiurProfile kV) kV sysA sysV TA TV κV` | Open named Prop |
 
-No `RecSystem` instance for Ix's keys is built: `Good`, `children` and `calls` for the
-aggregation key need C3 and C4 as functions of the extracted trace.
+`AggregateSourceRefines` states that a valid witness of an aggregation node is an accepting
+execution of `MultiStark::ix_aggr` on the public inputs of its claims, that the node's children,
+their hash tables and the arity bound `b` are functions of that execution's calls
+(`childrenOf`, `callsOf`), that nodes under no aggregation key have no children, and that, given
+`RecursionSourceSound`, each child verification answered from its hash table is an accepting run
+of the tree's verifier. Together they give `CircuitVerifies R b`
+(`circuitVerifies_of_aggregateSourceRefines`). CertiFRI's keyed theorem for the aggregation key
+(generated first) and `VmKeyedBound` for the IxVM key (generated second) give the
+knowledge-soundness instance of the dispatching verifier (`twoKey_tree_not_good_le`).
+`VmKeyedBound` is CertiFRI's keyed statement for the experiment in which the aggregation key's
+generation runs before the IxVM key's; its expected error is
+`κV = keyedBound (aiurProfile kV) sysV TV ∘ (NT_A + ·)`.
 
+## 6a. Bits at realistic tree sizes
+
+The per-key error, from `keyedBound P sys T Q'`, with `M₀ = (NT + Q') + (NT + N)`,
+`c = S + 11` (`S` the shard bound of the key's profile) and `SQ = S · shardQueriesPinnedSponge`:
+
+```
+keyedBound = (5 M₀ + SQ) / 2^128 + 3 (c M₀ + SQ + NT)^2 / 2^257
+           + (M₀ (M₀ - 1) + M₀) / 2^256 + c M₀ (c M₀ + 1) / 2^257
+```
+
+In the tree bound, `Q'` is the adversary's `Q` plus a sum `L` of query bounds of the key
+generation and of node verifications (`NS`, `N`, `NT`, `nodeQueries`). `L` does not grow with
+`Q`; for `L ≤ 2^50` and `Q ≥ 2^60`, replacing `M₀` by `Q` changes the figures below by less than
+`log2(1 + 2^-10) < 0.002` bits. With `x = c Q`, the two quadratic terms are at most
+`4 (x + SQ + NT)^2 / 2^257`, about `c^2 Q^2 / 2^255`, and the third is `Q^2 / 2^256`.
+
+Taking `κV` at its expected value (the same expression for the IxVM key), the sum over the two
+keys is
+
+```
+κ ≈ (10 Q + SQ_A + SQ_V) / 2^128 + ((S_A + 11)^2 + (S_V + 11)^2) Q^2 / 2^255 + 2 Q^2 / 2^256
+```
+
+The linear term `10 Q / 2^128` dominates when `SQ_A + SQ_V ≪ 10 Q` and
+`(S + 11)^2 ≪ 10 · 2^127 / Q` for both keys: at `Q = 2^80`, that is `S ≪ 2^25`; at `Q = 2^60`,
+`S ≪ 2^35`. Under these conditions `log2 κ ≈ log2 10 + log2 Q - 128`, with
+`log2 10 = 3.32`. For `b = 2`, `nodeBound 2 d = 2^(d+1) - 1`, whose `log2` is `d + 1` to two
+decimals for `d ≥ 10` (`log2 2047 = 10.9993`). The bits are
+`-log2(nodeBound 2 d · κ) ≈ 128 - 3.32 - log2 Q - (d + 1)`, not counting `δ`:
+
+| `d` (`nodeBound`) | `Q = 2^60` | `Q = 2^70` | `Q = 2^80` |
+|---|---|---|---|
+| 10 (`2^11 - 1`) | 128 - 3.32 - 60 - 11 = 53.68 | 43.68 | 33.68 |
+| 20 (`2^21 - 1`) | 43.68 | 33.68 | 23.68 |
+| 30 (`2^31 - 1`) | 33.68 | 23.68 | 13.68 |
+
+Outside the conditions above, the bits are
+`-log2((2^(d+1) - 1) · (κ + δ))` with `κ` from the displayed sum: for example, at `Q = 2^80` and
+`S_A = S_V = S`, the quadratic term equals the linear one when `2 (S + 11)^2 2^160 / 2^255 =
+10 · 2^80 / 2^128`, i.e. `(S + 11)^2 = 5 · 2^47`, `S ≈ 2^24.7`. The recursion heuristic adds
+`nodeBound b d · δ (NS + (Q + N))`; `δ` is not bounded by any theorem.
 ## 7. Source refinement of the deployed Aiur programs
 
 C3 and C4 need: an accepting run of `MultiStark::ix_aggr` (and of the child verification inside

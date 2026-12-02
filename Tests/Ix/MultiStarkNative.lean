@@ -317,7 +317,7 @@ def vectorOk : List String → Bool
   | [name, rowsS, lookupS, admS] =>
     match keyOf name, rowsS.toNat?, lookupS.toNat? with
     | some k, some r, some lr =>
-      match k.buildSystem with
+      match Pinned.pinnedBuild k with
       | some sys =>
         let B := Pinned.aiurBoundsOf k sys
         B.rows == r && B.lookupRows == lr &&
@@ -334,7 +334,7 @@ def batchOk : List String → Bool
   | [name, shardsS, ldS, rowsS, lookupS, okS] =>
     match keyOf name, shardsS.toNat?, ldS.toNat?, rowsS.toNat?, lookupS.toNat? with
     | some k, some s, some ld, some r, some lr =>
-      match k.buildSystem with
+      match Pinned.pinnedBuild k with
       | some sys =>
         let lookups := (k.circuits.toList.map fun c => c.graph.lookups.size).sum
         let rowsOk := r == s * k.circuits.size * 2 ^ ld && lr == s * lookups * 2 ^ ld
