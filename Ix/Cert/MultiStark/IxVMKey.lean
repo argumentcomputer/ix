@@ -3,46 +3,81 @@ import IxVM.CompiledCert
 
 /-! # The IxVM verifying key computed from a compiled certificate
 
-`formalKeyOfCert cert ex` is the verifying key of the batch backend for the certified grouping
-plan `cert.plan` of `IxVM.source` (`keyOfPlan`), where `ex` is the execution export of
-`IxVM.source` at `IxVM.entry`, from which `CompiledCert.build` takes its bytecode: the depth
-bytecode `Trace.depthBytecode cert.cfg ex.bytecode` (`certBytecode`). The callable numbering is
-that bytecode's (`callableIndexOf`), and the computation fails closed unless `IxVM.entry` has
-number `entryIndex`.
+`buildExported groups` builds a `CompiledCert` of `IxVM.source` at `IxVM.entry` whose grouping
+plan is the exporter's (`Trace.exportTraceSection`): the groups `exportSelection` chooses, each
+compiled with the artifact's degree bound, one-chip groups kept only when
+`singletonC2Profitable`, and the remaining chips single (`Grouping.preparePlan`). As
+`CompiledCert.build`, it compiles the source with `compileOptimized`, numbers callables by the
+depth bytecode of the execution export, and fails closed unless `checkPlanCertificate` and
+`Physical.Prepared.checkDepthPlan` pass.
 
-`formalKeyOfCert_spec`: for a certificate built by `CompiledCert.build`, the callable numbering
-`id` it groups by agrees with `callableIndexOf` wherever it succeeds, `IxVM.entry` has number
-`entryIndex`, and the key satisfies `PlanKeyFacts` with `cert.plan`, which includes the
-refinement of `lowerFullSystem (callableIndexOf _) cert.plan fixedMaps romWidths 2 true 3
-.vectorized` by the key graph.
+`formalKeyOfCert cert ex` is the verifying key of the batch backend for `cert.plan`
+(`keyOfPlan`), where `ex` is the execution export of `IxVM.source` at `IxVM.entry`, with the
+callable numbering of the depth bytecode `Trace.depthBytecode cert.cfg ex.bytecode`
+(`certBytecode`). It fails closed unless `IxVM.entry` has number `entryIndex`.
 -/
 
 namespace Ix.Cert.MultiStark.FormalKey
 
-open Aiur Aiur.Execution Aiur.Optimized
+open Aiur Aiur.Execution Aiur.Optimized Aiur.Optimized.Grouping Aiur.MultiStarkSpec
 open CertiFri.P3.Wire (Key)
 
 /-- The callable number of `IxVM.entry` in the pinned IxVM key. -/
 def entryIndex : Nat := 0
 
-/-- The bytecode `CompiledCert.build` takes callable numbers from: the depth bytecode of the
-execution export `ex`. -/
-def certBytecode {id : String → Except String Nat} (cert : IxVM.CompiledCert id)
-    (ex : Execution.Export IxVM.F) : Bytecode IxVM.F :=
-  Trace.depthBytecode cert.cfg ex.bytecode
-
-/-- The callable numbering `CompiledCert.build` groups by: positions among the callables of `bc`,
+/-- The callable numbering a certificate groups by: positions among the callables of `bc`,
 failing for an unknown name. -/
 def buildIdOf (bc : Bytecode IxVM.F) (name : String) : Except String Nat :=
   if (callableNamesOf bc).contains name then pure ((callableNamesOf bc).idxOf name)
   else throw s!"unknown grouped callable {name}"
 
-theorem buildIdOf_ok {bc : Bytecode IxVM.F} {x : String} {n : Nat}
-    (h : buildIdOf bc x = .ok n) : n = callableIndexOf bc x := by
-  unfold buildIdOf at h
-  split at h
-  · cases h; rfl
-  · cases h
+/-- **A certificate of `IxVM.source` with the exporter's grouping plan**, failing closed unless
+the plan certificate and the depth plan checks pass. -/
+def buildExported (groups : List (String × List String) := IxVM.functionGroups) :
+    Except String (Σ id : String → Except String Nat, IxVM.CompiledCert id) := do
+  let exported ← IxVM.source.exportExecution [IxVM.entry]
+  let specialized ← Generic.specialize IxVM.source [IxVM.entry]
+  let compiled ← specialized.compileOptimized {}
+  let prepared ← Physical.prepare compiled.artifact
+  let (cfg, measures) ← Trace.depthConfig IxVM.modulus compiled.inlined.program prepared
+  let bytecode := Trace.depthBytecode cfg exported.bytecode
+  let system := Depth.system cfg prepared.system
+  let id : String → Except String Nat := buildIdOf bytecode
+  let selected := exportSelection system prepared.representative compiled.artifact.entries groups
+  let packedOpt ← selected.mapM fun (name, chips) => do
+    let res ← Grouping.compile name id chips (maxDegree := compiled.artifact.config.maxDegree)
+    match chips, res with
+    | [c], res =>
+      if singletonC2Profitable c res.layout then
+        return some (⟨[c], res⟩ : Grouping.Packed IxVM.F id)
+      else
+        return none
+    | cs, res => return some (⟨cs, res⟩ : Grouping.Packed IxVM.F id)
+  let plan ← Grouping.preparePlan system id (packedOpt.filterMap fun p => p)
+  if hPlan : checkPlanCertificate system plan.singles plan.groups = true then
+    if hDepth : prepared.checkDepthPlan compiled.inlined.program cfg measures
+        (⟨plan.singles, plan.groups, checkPlanCertificate_sound hPlan⟩ :
+          Grouping.Plan system id) = true then
+      return ⟨id, {
+        specialized, compiled, prepared, cfg, measures
+        singles := plan.singles
+        groups := plan.groups
+        planCertChecked := hPlan
+        depthPlanChecked := hDepth
+        artifactPin := { programDigest := IxVM.programDigest, planVersion := Trace.planVersion }
+        digestMatch := rfl
+        versionMatch := rfl
+      }⟩
+    else
+      throw "buildExported: Physical.Prepared.checkDepthPlan failed"
+  else
+    throw "buildExported: checkPlanCertificate failed"
+
+/-- The bytecode a certificate numbers callables by: the depth bytecode of the execution
+export `ex`. -/
+def certBytecode {id : String → Except String Nat} (cert : IxVM.CompiledCert id)
+    (ex : Execution.Export IxVM.F) : Bytecode IxVM.F :=
+  Trace.depthBytecode cert.cfg ex.bytecode
 
 /-- **The IxVM verifying key of a compiled certificate**, failing closed unless `IxVM.entry` has
 callable number `entryIndex` or `keyOfPlan` fails. -/
@@ -52,47 +87,10 @@ def formalKeyOfCert {id : String → Except String Nat} (cert : IxVM.CompiledCer
   if callableIndexOf bc IxVM.entry = entryIndex then keyOfPlan bc (callableIndexOf bc) cert.plan
   else .error s!"IxVM.entry is not callable {entryIndex}"
 
-/-- The callable numbering of a certificate built by `CompiledCert.build` is `buildIdOf` of the
-depth bytecode of the execution export. -/
-theorem build_id {groups : List (String × List String)} {pk : Bool}
-    {id : String → Except String Nat} {cert : IxVM.CompiledCert id}
-    (h : IxVM.CompiledCert.build groups pk = .ok ⟨id, cert⟩) :
-    ∃ ex, IxVM.source.exportExecution [IxVM.entry] = .ok ex ∧
-      id = buildIdOf (certBytecode cert ex) := by
-  unfold IxVM.CompiledCert.build at h
-  simp only [bind, Except.bind] at h
-  split at h
-  · cases h
-  rename_i ex hex
-  refine ⟨ex, hex, ?_⟩
-  repeat (split at h <;> (try (cases h; done)))
-  all_goals (cases h; rfl)
-
-/-- **The IxVM key of a built certificate and its facts**: the callable numbering `id` of the
-certificate agrees with `callableIndexOf` of the certificate's bytecode wherever it succeeds,
-`IxVM.entry` has number `entryIndex`, and the key satisfies `PlanKeyFacts` with `cert.plan`, the
-fixed-map metadata and the ROM widths of the bytecode. -/
-theorem formalKeyOfCert_spec {groups : List (String × List String)} {pk : Bool}
-    {id : String → Except String Nat} {cert : IxVM.CompiledCert id}
-    {ex : Execution.Export IxVM.F} {key : Key}
-    (hb : IxVM.CompiledCert.build groups pk = .ok ⟨id, cert⟩)
-    (hex : IxVM.source.exportExecution [IxVM.entry] = .ok ex)
-    (hk : formalKeyOfCert cert ex = .ok key) :
-    (∀ x n, id x = .ok n → n = callableIndexOf (certBytecode cert ex) x) ∧
-      callableIndexOf (certBytecode cert ex) IxVM.entry = entryIndex ∧
-      ∃ fixedMaps, fixedMapsOf (certBytecode cert ex) = .ok fixedMaps ∧
-        PlanKeyFacts key cert.plan (callableIndexOf (certBytecode cert ex)) fixedMaps
-          (romWidthsOfPlan (certBytecode cert ex) cert.plan) := by
-  obtain ⟨ex', hex', hid⟩ := build_id hb
-  rw [hex] at hex'
-  cases hex'
-  unfold formalKeyOfCert at hk
-  dsimp only at hk
-  split at hk
-  · rename_i hentry
-    exact ⟨fun x n h => buildIdOf_ok (hid ▸ h), hentry, keyOfPlan_spec hk⟩
-  · cases hk
+/-- The circuit inputs `formalKeyOfCert` keys (`planInputs`). -/
+def certInputs {id : String → Except String Nat} (cert : IxVM.CompiledCert id)
+    (ex : Execution.Export IxVM.F) : Except String (List (CircuitInput IxVM.F)) :=
+  let bc := certBytecode cert ex
+  planInputs bc (callableIndexOf bc) cert.plan
 
 end Ix.Cert.MultiStark.FormalKey
-
-#print axioms Ix.Cert.MultiStark.FormalKey.formalKeyOfCert_spec
