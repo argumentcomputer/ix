@@ -567,13 +567,19 @@ private theorem loadOneEvConstStore_authStrict {s : Store} {rt : WRoleTable}
     (hauth : ConstTrieAuthStrict s st.consts) :
     ConstTrieAuthStrict s (loadOneEvConstStore s rt addr st).st.consts ∧
     (loadOneEvConstStore s rt addr st).st.orderSet = st.orderSet := by
-  unfold loadOneEvConstStore
-  dsimp only
-  cases constTrieLookup st.consts addr with
+  suffices ∀ res, loadOneEvConstStore s rt addr st = res →
+      ConstTrieAuthStrict s res.st.consts ∧ res.st.orderSet = st.orderSet from this _ rfl
+  intro res hres
+  unfold loadOneEvConstStore at hres
+  dsimp only at hres
+  cases hlk : constTrieLookup st.consts addr with
   | some _ =>
-    dsimp only
-    repeat (first | exact ⟨hauth, rfl⟩ | (split <;> try dsimp only))
+    rw [hlk] at hres; dsimp only at hres
+    repeat (first
+      | (cases hres; exact ⟨hauth, rfl⟩)
+      | (split at hres <;> try dsimp only at hres))
     all_goals
+      cases hres
       first
       | exact ⟨hauth, rfl⟩
       | (have hreadB := ‹s.readConst _ = some _›
@@ -581,22 +587,23 @@ private theorem loadOneEvConstStore_authStrict {s : Store} {rt : WRoleTable}
          exact ⟨recordLoadedConst_authStrict hauth ⟨_, _, hreadB, hparseB, rfl⟩,
            recordLoadedConst_orderSet _ _⟩)
   | none =>
-    dsimp only
+    rw [hlk] at hres; dsimp only at hres
     cases hread : s.readConst addr with
-    | none => exact ⟨hauth, rfl⟩
+    | none => rw [hread] at hres; cases hres; exact ⟨hauth, rfl⟩
     | some cBytes =>
-      dsimp only
+      rw [hread] at hres; dsimp only at hres
       cases hparse : parseWConstantWithRefs cBytes with
-      | none => exact ⟨hauth, rfl⟩
+      | none => rw [hparse] at hres; cases hres; exact ⟨hauth, rfl⟩
       | some pc =>
+        rw [hparse] at hres; dsimp only at hres
         have hself : AuthConstStoreEq s addr pc.c := ⟨cBytes, pc, hread, hparse, rfl⟩
         clear hread hparse
-        dsimp only
         repeat (first
-          | exact ⟨hauth, rfl⟩
-          | exact ⟨recordLoadedConst_authStrict hauth hself, recordLoadedConst_orderSet _ _⟩
-          | (split <;> try dsimp only))
+          | (cases hres; exact ⟨hauth, rfl⟩)
+          | (cases hres; exact ⟨recordLoadedConst_authStrict hauth hself, recordLoadedConst_orderSet _ _⟩)
+          | (split at hres <;> try dsimp only at hres))
         all_goals
+          cases hres
           first
           | exact ⟨hauth, rfl⟩
           | exact ⟨recordLoadedConst_authStrict hauth hself, recordLoadedConst_orderSet _ _⟩
@@ -631,13 +638,19 @@ private theorem loadModelAdviceStore_authStrict {s : Store} {rt : WRoleTable}
     ConstTrieAuthStrict s (loadModelAdviceStore s rt blockAddr st).st.consts ∧
     (loadModelAdviceStore s rt blockAddr st).st.orderSet = st.orderSet ∧
     (∀ a b, WorkItem.exit a b ∉ (loadModelAdviceStore s rt blockAddr st).nextWork) := by
-  unfold loadModelAdviceStore
-  dsimp only
+  suffices ∀ res, loadModelAdviceStore s rt blockAddr st = res →
+      ConstTrieAuthStrict s res.st.consts ∧
+      res.st.orderSet = st.orderSet ∧
+      (∀ a b, WorkItem.exit a b ∉ res.nextWork) from this _ rfl
+  intro res hres
+  unfold loadModelAdviceStore at hres
+  dsimp only at hres
   have hfail : ConstTrieAuthStrict s st.consts ∧ st.orderSet = st.orderSet ∧
       (∀ a b, WorkItem.exit a b ∉ ([] : List WorkItem)) :=
     ⟨hauth, rfl, fun _ _ h => nomatch h⟩
-  repeat (first | exact hfail | (split <;> try dsimp only))
+  repeat (first | (cases hres; exact hfail) | (split at hres <;> try dsimp only at hres))
   all_goals
+    cases hres
     first
     | exact hfail
     | (refine ⟨hauth, rfl, fun a b hmem => ?_⟩
@@ -665,95 +678,77 @@ private theorem collectOwnedNodeStore_selfContained_authStrict
     step.st.orderSet = st.orderSet ∧
     ExitAuthStrict s step.nextTodo ∧
     (∀ x ∈ todo, x ∈ step.nextTodo) := by
-  unfold collectOwnedNodeStore at hok ⊢
-  dsimp only at hok ⊢
-  cases hu : wConstIsUnsafe pc.c with
-  | true => rw [hu] at hok; exact nomatch hok
-  | false =>
-    rw [hu] at hok; try dsimp only at hok ⊢
-    set refInfo := match pc.refsExact with | true => pc.usedRefs | false => usedRefIdxsOfWConst pc.c
-    set refsTree := buildIdxDigestTree pc.c.refs
-    cases hc : resolveRefAddrsTree refsTree refInfo.constRefs with
-    | none => rw [hc] at hok; exact nomatch hok
-    | some cDeps =>
-      rw [hc] at hok; try dsimp only at hok ⊢
-      cases hb : resolveRefAddrsTree refsTree refInfo.blobRefs with
-      | none => rw [hb] at hok; exact nomatch hok
-      | some bDeps =>
-        rw [hb] at hok; try dsimp only at hok ⊢
-        cases hbl : loadBlobsStore s bDeps st.blobs with
-        | none => rw [hbl] at hok; exact nomatch hok
-        | some blobs' =>
-          rw [hbl] at hok; try dsimp only at hok ⊢
-          set st1 : LoadedEnv :=
-            match alreadyCached with
-            | true => { st with blobs := blobs' }
-            | false =>
-              let hintTag := constHintTagStore s addr pc.c.info
-              recordLoadedConst
-                { addr, c := pc.c, hintTag, usedRefs := refInfo, refsExact := true }
-                { st with blobs := blobs' }
-          have hauth1 : ConstTrieAuthStrict s st1.consts := by
-            cases alreadyCached
-            · exact recordLoadedConst_authStrict hauth hself
-            · exact hauth
-          have hord1 : st1.orderSet = st.orderSet := by
-            cases alreadyCached
-            · exact recordLoadedConst_orderSet _ _
-            · rfl
-          set evLoad := loadEvProofsStore s rt (evProofAddrsForDivMod rt addr) st1
-          cases hev : evLoad.ok with
-          | false => rw [hev] at hok; exact nomatch hok
-          | true =>
-            rw [hev] at hok; try dsimp only at hok ⊢
-            obtain ⟨hauth2, hord2⟩ := loadEvProofsStore_authStrict (s := s) (rt := rt)
-              (evProofAddrsForDivMod rt addr) hauth1
+  suffices ∀ step,
+      collectOwnedNodeStore s rt false asmSet ownedSet addr pc alreadyCached childEnforce st todo = step →
+      step.ok = true →
+      ConstTrieAuthStrict s step.st.consts ∧
+      step.st.orderSet = st.orderSet ∧
+      ExitAuthStrict s step.nextTodo ∧
+      (∀ x ∈ todo, x ∈ step.nextTodo) from this _ rfl hok
+  rcases pc with ⟨c, usedRefs, refsExact⟩
+  intro step hstep hok'
+  unfold collectOwnedNodeStore at hstep
+  cases refsExact <;> dsimp only at hstep
+  all_goals
+    split at hstep
+    · cases hstep; exact nomatch hok'
+    · dsimp only at hstep
+      split at hstep
+      · cases hstep; exact nomatch hok'
+      · split at hstep
+        · cases hstep; exact nomatch hok'
+        · split at hstep
+          · cases hstep; exact nomatch hok'
+          · dsimp only at hstep
             have hselfA : AuthConstStore s addr :=
               let ⟨raw, pc', hr, hp, _⟩ := hself; ⟨raw, pc', hr, hp⟩
-            cases hinfo : pc.c.info <;>
-              (try dsimp only;
-               refine ⟨hauth2, hord2.trans hord1, ?_, ?_⟩)
+            cases alreadyCached <;> dsimp only at hstep
             all_goals
-              first
-              | (intro a b hmem
-                 rcases mem_listAppendWorkItem.mp hmem with h1 | hrest1
-                 · exact absurd h1 (not_exit_mem_mkWorkItems _ _ _ _)
-                 · rcases mem_listAppendWorkItem.mp hrest1 with h2 | hrest2
-                   · exact absurd h2 (not_exit_mem_mkWorkItems _ _ _ _)
-                   · rcases mem_listAppendWorkItem.mp hrest2 with h3 | hrest3
-                     · exact absurd h3 (not_exit_mem_mkWorkItems _ _ _ _)
-                     · rcases mem_listAppendWorkItem.mp hrest3 with h4 | hrest4
-                       · exact absurd h4 (not_exit_mem_mkWorkItems _ _ _ _)
-                       · rcases mem_listAppendWorkItem.mp hrest4 with h5 | htail
-                         · exact absurd h5 (not_exit_mem_mkAssumedWorkItems _ _ _)
-                         · first
-                           | (cases htail with
-                              | head => exact hselfA
-                              | tail _ htodo => exact hexit a b htodo)
-                           | (cases hmut : mutsHasIndc _ with
-                              | true =>
-                                rw [hmut] at htail
-                                cases htail with
-                                | tail _ htail' =>
-                                  cases htail' with
+              split at hstep
+              · cases hstep; exact nomatch hok'
+              · cases hinfo : c.info <;> (rw [hinfo] at hstep; try dsimp only at hstep)
+                all_goals
+                  try (split at hstep <;> try dsimp only at hstep)
+                all_goals
+                  cases hstep
+                  first
+                  | (obtain ⟨hauth2, hord2⟩ := loadEvProofsStore_authStrict (s := s) (rt := rt)
+                       (evProofAddrsForDivMod rt addr) hauth
+                     refine ⟨hauth2, hord2, ?_, ?_⟩)
+                  | (obtain ⟨hauth2, hord2⟩ := loadEvProofsStore_authStrict (s := s) (rt := rt)
+                       (evProofAddrsForDivMod rt addr) (recordLoadedConst_authStrict hauth hself)
+                     refine ⟨hauth2, hord2.trans (recordLoadedConst_orderSet _ _), ?_, ?_⟩)
+                all_goals
+                  first
+                  | (intro a b hmem
+                     rcases mem_listAppendWorkItem.mp hmem with h1 | hrest1
+                     · exact absurd h1 (not_exit_mem_mkWorkItems _ _ _ _)
+                     · rcases mem_listAppendWorkItem.mp hrest1 with h2 | hrest2
+                       · exact absurd h2 (not_exit_mem_mkWorkItems _ _ _ _)
+                       · rcases mem_listAppendWorkItem.mp hrest2 with h3 | hrest3
+                         · exact absurd h3 (not_exit_mem_mkWorkItems _ _ _ _)
+                         · rcases mem_listAppendWorkItem.mp hrest3 with h4 | hrest4
+                           · exact absurd h4 (not_exit_mem_mkWorkItems _ _ _ _)
+                           · rcases mem_listAppendWorkItem.mp hrest4 with h5 | htail
+                             · exact absurd h5 (not_exit_mem_mkAssumedWorkItems _ _ _)
+                             · first
+                               | (cases htail with
                                   | head => exact hselfA
-                                  | tail _ htodo => exact hexit a b htodo
-                              | false =>
-                                rw [hmut] at htail
-                                cases htail with
-                                | head => exact hselfA
-                                | tail _ htodo => exact hexit a b htodo))
-              | (intro x hx
-                 refine mem_listAppendWorkItem.mpr (Or.inr
-                   (mem_listAppendWorkItem.mpr (Or.inr
-                     (mem_listAppendWorkItem.mpr (Or.inr
+                                  | tail _ htodo => exact hexit a b htodo)
+                               | (cases htail with
+                                  | tail _ htail' =>
+                                    cases htail' with
+                                    | head => exact hselfA
+                                    | tail _ htodo => exact hexit a b htodo))
+                  | (intro x hx
+                     refine mem_listAppendWorkItem.mpr (Or.inr
                        (mem_listAppendWorkItem.mpr (Or.inr
-                         (mem_listAppendWorkItem.mpr (Or.inr ?_)))))))))
-                 first
-                 | exact List.Mem.tail _ hx
-                 | (cases mutsHasIndc _ with
-                    | true => exact List.Mem.tail _ (List.Mem.tail _ hx)
-                    | false => exact List.Mem.tail _ hx))
+                         (mem_listAppendWorkItem.mpr (Or.inr
+                           (mem_listAppendWorkItem.mpr (Or.inr
+                             (mem_listAppendWorkItem.mpr (Or.inr ?_)))))))))
+                     first
+                     | exact List.Mem.tail _ hx
+                     | exact List.Mem.tail _ (List.Mem.tail _ hx))
 
 /-- Self-contained (`useAssumed = false`) collector authentication invariant:
 every constant stored in `st'.consts` AND every root `.enter a e false` item in `todo`
@@ -1385,6 +1380,7 @@ theorem verify_check_selfContained_semantic (V : Type w) [SetTheory V]
             unfold checkStoreFrontier; rw [hprep]
           rw [hNoAsmC] at hsome; exact nomatch hsome
         | selfContained rt st seeds ds ev preOk =>
+          dsimp only at h
           cases hrun : runCertifiedKernelTrie preOk ev ds with
           | none => rw [hrun] at h; exact nomatch h
           | some res =>
@@ -1432,40 +1428,42 @@ theorem verify_check_selfContained_semantic (V : Type w) [SetTheory V]
                               cases hasm : pAsm.hasAddr with
                               | true =>
                                 rw [hasm] at hprep; try dsimp only at hprep
-                                repeat (first | exact nomatch hprep | (split at hprep <;> try dsimp only at hprep))
+                                repeat (first | contradiction | (split at hprep <;> try dsimp only at hprep))
                               | false =>
                                 rw [hasm] at hprep; try dsimp only at hprep
                                 split at hprep
                                 · exact nomatch hprep
-                                · have hcol := ‹collectStoreFuel _ _ false _ _ _ _ _ _ _ = some _›
-                                  split at hprep
+                                · split at hprep
                                   · exact nomatch hprep
-                                  · split at hprep
+                                  · rename_i hcol
+                                    split at hprep
                                     · exact nomatch hprep
-                                    · cases hprep
-                                      obtain ⟨_, _, hfind, _, _, _, _, hEnv, _⟩ :=
-                                        PrimEqnsBridge.runCertifiedKernelTrie_facts V hrun
-                                      have hB := kernelModelBundle_of_envModelT V hEnv
-                                      obtain ⟨hMod, hCons⟩ := model_and_consistent_of_bundle V hB
-                                      obtain ⟨hAuthC, _⟩ := collectStoreFuel_selfContained_authStrict claimWalkFuel hcol
-                                        (default_loadedEnv_authStrict p.index)
-                                        (default_loadedEnv_visitedStrict p.index)
-                                        (fun _ _ hm => by cases hm with | tail _ hm' => exact nomatch hm')
-                                      have hTargetStored : SeedStoredInEnv rt p env pTarget.addr :=
-                                        seedsStored_sound hAuthC hfind hseeds pTarget.addr (List.Mem.head [])
-                                      refine ⟨hhash, hdr, pCtx, pTarget, pAsm, rt, env,
-                                        hhdr.symm, hok, hKind, hval, hpCtx.symm, hcok,
-                                        hpTarget.symm, htok, hpAsm.symm, haok, hasm, htr,
-                                        ?_, loadRoleTableStore_sound hrt, ?_, hinert,
-                                        hEnv, hB, hMod, hCons, hTargetStored⟩
-                                      · intro hByteOk hVal34
-                                        have hEnd := checkTrailingRest_eq_nil hVal34 htr
-                                        have hDe := wireCheck_refines_claimDe hByteOk hhdr.symm hok hKind hVal34
-                                          hpCtx.symm hcok hpTarget.symm htok hpAsm.symm haok hEnd
-                                        simpa only [hasm, Bool.false_eq_true, ↓reduceIte] using hDe
-                                      · intro hhasAx
-                                        rw [hhasAx] at hax
-                                        exact axiomsTreeOkStore_sound hax
+                                    · split at hprep
+                                      · exact nomatch hprep
+                                      · cases hprep
+                                        obtain ⟨_, _, hfind, _, _, _, _, hEnv, _⟩ :=
+                                          PrimEqnsBridge.runCertifiedKernelTrie_facts V hrun
+                                        have hB := kernelModelBundle_of_envModelT V hEnv
+                                        obtain ⟨hMod, hCons⟩ := model_and_consistent_of_bundle V hB
+                                        obtain ⟨hAuthC, _⟩ := collectStoreFuel_selfContained_authStrict claimWalkFuel hcol
+                                          (default_loadedEnv_authStrict p.index)
+                                          (default_loadedEnv_visitedStrict p.index)
+                                          (fun _ _ hm => by cases hm with | tail _ hm' => exact nomatch hm')
+                                        have hTargetStored : SeedStoredInEnv rt p env pTarget.addr :=
+                                          seedsStored_sound hAuthC hfind hseeds pTarget.addr (List.Mem.head [])
+                                        refine ⟨hhash, hdr, pCtx, pTarget, pAsm, rt, env,
+                                          hhdr.symm, hok, hKind, hval, hpCtx.symm, hcok,
+                                          hpTarget.symm, htok, hpAsm.symm, haok, hasm, htr,
+                                          ?_, loadRoleTableStore_sound hrt, ?_, hinert,
+                                          hEnv, hB, hMod, hCons, hTargetStored⟩
+                                        · intro hByteOk hVal34
+                                          have hEnd := checkTrailingRest_eq_nil hVal34 htr
+                                          have hDe := wireCheck_refines_claimDe hByteOk hhdr.symm hok hKind hVal34
+                                            hpCtx.symm hcok hpTarget.symm htok hpAsm.symm haok hEnd
+                                          simpa only [hasm, Bool.false_eq_true, ↓reduceIte] using hDe
+                                        · intro hhasAx
+                                          rw [hhasAx] at hax
+                                          exact axiomsTreeOkStore_sound hax
 
 /-- **Headline Theorem 2 (`H2` + `M1`): Self-contained `CheckEnv` semantic soundness directly on
 `IxCCAiur.IxVM.verify p d0..d7 = 1`.** -/
@@ -1506,6 +1504,7 @@ theorem verify_checkEnv_selfContained_semantic (V : Type w) [SetTheory V]
             unfold checkEnvStoreFrontier; rw [hprep]
           rw [hNoAsmC] at hsome; exact nomatch hsome
         | selfContained rt st seeds ds ev preOk =>
+          dsimp only at h
           cases hrun : runCertifiedKernelTrie preOk ev ds with
           | none => rw [hrun] at h; exact nomatch h
           | some res =>
@@ -1563,14 +1562,14 @@ theorem verify_checkEnv_selfContained_semantic (V : Type w) [SetTheory V]
                                   cases hasm : pAsm.hasAddr with
                                   | true =>
                                     rw [hasm] at hprep; try dsimp only at hprep
-                                    repeat (first | exact nomatch hprep | (split at hprep <;> try dsimp only at hprep))
+                                    repeat (first | contradiction | (split at hprep <;> try dsimp only at hprep))
                                   | false =>
                                     rw [hasm] at hprep; try dsimp only at hprep
                                     split at hprep
                                     · exact nomatch hprep
                                     · split at hprep
                                       · exact nomatch hprep
-                                      · have hcol := ‹collectStoreFuel _ _ false _ _ _ _ _ _ _ = some _›
+                                      · rename_i hcol
                                         split at hprep
                                         · exact nomatch hprep
                                         · split at hprep
@@ -1695,56 +1694,58 @@ theorem verify_eval_selfContained_semantic (V : Type w) [SetTheory V]
                             | true =>
                               rw [hasm] at hprep; try dsimp only at hprep
                               repeat (first
-                                | exact nomatch hprep
-                                | (cases hprep; exact nomatch hk0)
+                                | contradiction
+                                | (cases hprep; contradiction)
                                 | (split at hprep <;> try dsimp only at hprep))
                             | false =>
                               rw [hasm] at hprep; try dsimp only at hprep
                               split at hprep
                               · exact nomatch hprep
-                              · have hcol := ‹collectStoreFuel _ _ false _ _ _ _ _ _ _ = some _›
-                                split at hprep
+                              · split at hprep
                                 · exact nomatch hprep
-                                · split at hprep
+                                · rename_i hcol
+                                  split at hprep
                                   · exact nomatch hprep
-                                  · cases hprep
-                                    dsimp only at hk0 h
-                                    cases hk0
-                                    obtain ⟨hfa, hfindEq, hrc, hprim, hEnv, hTT⟩ :=
-                                      EvalSound.runCertifiedKernelTrie_full V hrun
-                                    have hB := kernelModelBundle_of_envModelT V hEnv
-                                    obtain ⟨hMod, hCons⟩ := model_and_consistent_of_bundle V hB
-                                    have hThmClosed : ∀ cv v, env.find? (keyOfAddr rt pIn.addr) = some (.thmInfo cv v) →
-                                        v.hasFvar = false ∧ v.looseBVarsBounded 0 = true :=
-                                      fun cv v hf => let ht := hTT (keyOfAddr rt pIn.addr) cv v hf; ⟨ht.1, ht.2.1⟩
-                                    obtain ⟨hsem⟩ := EvalSound.checkEvalEnvPair_sound_semantic
-                                      hEnv hfa hfindEq hrc hprim hThmClosed h
-                                    obtain ⟨hdef, hmodEq⟩ := hsem.defEq_and_model hEnv
-                                    obtain ⟨_, hEnt⟩ := collectStoreFuel_selfContained_authStrict claimWalkFuel hcol
-                                      (default_loadedEnv_authStrict p.index)
-                                      (default_loadedEnv_visitedStrict p.index)
-                                      (fun _ _ hm => by
-                                        cases hm with
-                                        | tail _ hm1 =>
-                                          cases hm1 with
-                                          | tail _ hm2 => exact nomatch hm2)
-                                    have hAuthIn : AuthConstStrictIn p pIn.addr :=
-                                      authConstStore_to_verifyParams (hEnt pIn.addr false (List.Mem.head _))
-                                    have hAuthOut : AuthConstStrictIn p pOut.addr :=
-                                      authConstStore_to_verifyParams (hEnt pOut.addr false (List.Mem.tail _ (List.Mem.head _)))
-                                    refine ⟨hhash, hdr, pCtx, pIn, pOut, pAsm, rt, env, hsem,
-                                      hhdr.symm, hok, hKind, hvalEq, hpCtx.symm, hcok,
-                                      hpIn.symm, hiok, hpOut.symm, hook, hpAsm.symm, haok, hasm, hprest,
-                                      ?_, loadRoleTableStore_sound hrt, ?_, hAuthIn, hAuthOut,
-                                      hEnv, hB, hMod, hCons, hTT, hdef, hmodEq,
-                                      fun hlps => hsem.groundedEval_of_mono_uncond hTT hlps⟩
-                                    · intro hByteOk
-                                      have hDe := wireEval_refines_claimDe hByteOk hhdr.symm hok hKind hvalEq
-                                        hpCtx.symm hcok hpIn.symm hiok hpOut.symm hook hpAsm.symm haok hprest
-                                      simpa only [hasm, Bool.false_eq_true, ↓reduceIte] using hDe
-                                    · intro hhasAx
-                                      rw [hhasAx] at hax
-                                      exact axiomsTreeOkStore_sound hax
+                                  · split at hprep
+                                    · exact nomatch hprep
+                                    · cases hprep
+                                      dsimp only at hk0 h
+                                      cases hk0
+                                      obtain ⟨hfa, hfindEq, hrc, hprim, hEnv, hTT⟩ :=
+                                        EvalSound.runCertifiedKernelTrie_full V hrun
+                                      have hB := kernelModelBundle_of_envModelT V hEnv
+                                      obtain ⟨hMod, hCons⟩ := model_and_consistent_of_bundle V hB
+                                      have hThmClosed : ∀ cv v, env.find? (keyOfAddr rt pIn.addr) = some (.thmInfo cv v) →
+                                          v.hasFvar = false ∧ v.looseBVarsBounded 0 = true :=
+                                        fun cv v hf => let ht := hTT (keyOfAddr rt pIn.addr) cv v hf; ⟨ht.1, ht.2.1⟩
+                                      obtain ⟨hsem⟩ := EvalSound.checkEvalEnvPair_sound_semantic
+                                        hEnv hfa hfindEq hrc hprim hThmClosed h
+                                      obtain ⟨hdef, hmodEq⟩ := hsem.defEq_and_model hEnv
+                                      obtain ⟨_, hEnt⟩ := collectStoreFuel_selfContained_authStrict claimWalkFuel hcol
+                                        (default_loadedEnv_authStrict p.index)
+                                        (default_loadedEnv_visitedStrict p.index)
+                                        (fun _ _ hm => by
+                                          cases hm with
+                                          | tail _ hm1 =>
+                                            cases hm1 with
+                                            | tail _ hm2 => exact nomatch hm2)
+                                      have hAuthIn : AuthConstStrictIn p pIn.addr :=
+                                        authConstStore_to_verifyParams (hEnt pIn.addr false (List.Mem.head _))
+                                      have hAuthOut : AuthConstStrictIn p pOut.addr :=
+                                        authConstStore_to_verifyParams (hEnt pOut.addr false (List.Mem.tail _ (List.Mem.head _)))
+                                      refine ⟨hhash, hdr, pCtx, pIn, pOut, pAsm, rt, env, hsem,
+                                        hhdr.symm, hok, hKind, hvalEq, hpCtx.symm, hcok,
+                                        hpIn.symm, hiok, hpOut.symm, hook, hpAsm.symm, haok, hasm, hprest,
+                                        ?_, loadRoleTableStore_sound hrt, ?_, hAuthIn, hAuthOut,
+                                        hEnv, hB, hMod, hCons, hTT, hdef, hmodEq,
+                                        fun hlps => hsem.groundedEval_of_mono_uncond hTT hlps⟩
+                                      · intro hByteOk
+                                        have hDe := wireEval_refines_claimDe hByteOk hhdr.symm hok hKind hvalEq
+                                          hpCtx.symm hcok hpIn.symm hiok hpOut.symm hook hpAsm.symm haok hprest
+                                        simpa only [hasm, Bool.false_eq_true, ↓reduceIte] using hDe
+                                      · intro hhasAx
+                                        rw [hhasAx] at hax
+                                        exact axiomsTreeOkStore_sound hax
 
 /-- **Headline Theorem 4 (`M2` + `M3` + `B2-1` + `B2-3`): `Binding` semantic soundness directly
 on `IxCCAiur.IxVM.verify p d0..d7 = 1`.** -/
