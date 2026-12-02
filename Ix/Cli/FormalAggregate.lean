@@ -497,8 +497,9 @@ def verifyShrunkProofWith (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proo
         | throw (IO.userError s!"Plonkish v2 shrunk STARK proof {addr} requires a CheckEnv claim")
       pure (2 : UInt16)
     | some 3 =>
-      let .checkEnv .. := wrapper.claim
-        | throw (IO.userError s!"v3 shrunk STARK proof {addr} requires a CheckEnv claim")
+      if !StarkShrinker.isAiurWideEnvelope wrapper.proof then
+        let .checkEnv .. := wrapper.claim
+          | throw (IO.userError s!"Plonkish v3 (Blake3Air) shrunk STARK proof {addr} requires a CheckEnv claim")
       pure (3 : UInt16)
     | some 1 => pure (1 : UInt16)
     | some v =>

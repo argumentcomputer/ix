@@ -163,8 +163,10 @@ def preflight (p : Cli.Parsed) (opts : Options) : IO String := do
       return s!"Endpoint 1 native Fp^3 STARK shrinker (--stark-128-zk, Protocol v6-zk, zero-knowledge by design; CertiFRI proves Lean-model ROM HVZK while no hiding property is proved for the shipped Rust prover, transparent, {paramsDesc}{extraDesc})"
     else
       return s!"Endpoint 1 native Fp^3 STARK shrinker (--stark-128, Protocol v6, transparent NON-ZK, {paramsDesc}{extraDesc})"
-  if opts.compact || opts.aiurShrinker || opts.devKeys then
-    throw <| IO.userError "--compact, --aiur-shrinker and --dev-keys require --stark-128 or --stark-128-zk"
+  if opts.compact then
+    throw <| IO.userError "--compact requires --stark-128 or --stark-128-zk"
+  if opts.aiurShrinker || opts.devKeys then
+    throw <| IO.userError "--aiur-shrinker and --dev-keys require --stark-128 or --stark-128-zk"
   if opts.blake3Air || opts.compactRoot || opts.ep1CacheDir.isSome || opts.ep1CacheMode.isSome then
     throw <| IO.userError "--blake3-air, --compact-root, --ep1-cache-dir and --ep1-cache-mode require --stark-128 or --stark-128-zk"
   if opts.aiur.isSome && (opts.finalProof != 0 || opts.rootVk.isSome || opts.devFinalSrs || opts.curve != "bn254") then

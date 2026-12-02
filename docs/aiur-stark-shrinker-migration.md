@@ -1,20 +1,23 @@
-# Endpoint 1: the Lean-compiled Aiur STARK shrinker (`IXSTARK6\0` v3)
+# Endpoint 1: Side-by-Side Plonkish EP1-Turbo & Lean-Compiled Aiur STARK Shrinker (`IXSTARK6\0`)
 
-`ix compress --stark-128` / `--stark-128-zk` select the shrinker by claim:
+`ix compress --stark-128` / `--stark-128-zk` support both Endpoint 1 shrinkers
+side-by-side:
 
-| Claim | Shrinker | Envelope |
+| Claim & Flag | Shrinker | Envelope |
 |---|---|---|
-| `CheckEnv` | Lean-compiled Aiur (`crates/stark-shrinker/src/aiur_shrinker.rs`) | `IXSTARK6\0` v3 |
+| `CheckEnv` (default) | 1-circuit Plonkish `FixedRoot` EP1-Turbo (`crates/stark-shrinker/src/plonkish.rs`; add `--blake3-air --compact-root --ep1-cache-mode compact` for v3 `Blake3Air`) | `IXSTARK6\0` v2 (`B3_All`) or v3 (`Blake3Air`, 141-byte header) |
+| `CheckEnv` + `--aiur-shrinker` | Lean-compiled Aiur (`crates/stark-shrinker/src/aiur_shrinker.rs`) | `IXSTARK6\0` v3 (143-byte header) |
 | `Catalog` | standalone `.ixa` Aiur (`crates/stark-shrinker/src/lib.rs`) | `IXSTARK6\0` v1 |
 
-The v3 path goes through the FFI pair `rs_stark_shrinker_shrink_aiur` /
-`rs_stark_shrinker_verify_aiur`, the v1 path through `rs_stark_shrinker_shrink`
-/ `rs_stark_shrinker_verify`. `--aiur-shrinker` is accepted for compatibility,
-prints a deprecation notice and changes nothing.
+The Lean-compiled Aiur v3 path goes through `rs_stark_shrinker_shrink_aiur` /
+`rs_stark_shrinker_verify_aiur`, the Plonkish v2/v3 path through
+`rs_stark_shrinker_shrink_fixed_root_with_options` /
+`rs_stark_shrinker_verify_fixed_root_with_system`, and the standalone v1 path
+through `rs_stark_shrinker_shrink` / `rs_stark_shrinker_verify`.
 
-`ix verify` accepts v1 and v3 envelopes. There is no Plonkish shrinker and no
-verifier for `IXSTARK6\0` v2 envelopes; `ix verify` refuses them as no longer
-supported.
+`ix verify` dispatches all three automatically (`envelopeVersion` +
+`isAiurWideEnvelope` disambiguating the 143-byte Aiur v3 header from the
+141-byte Plonkish v3 header).
 
 ## Pinned verifying keys
 
@@ -197,6 +200,6 @@ export IX_WIDE_EXPORT_CACHE=$PWD/.lake/aiur/wide-export-cache
 export IX_COMPRESS_WRAP_ARTIFACT=$PWD/.lake/aiur/compress-wrap.ixa
 export IX_STARK_SHRINK_ARTIFACT=$PWD/.lake/aiur/stark-shrink.ixa
 
-ix compress --stark-128-zk --dev-keys --gpu-device 0 <root>
+ix compress --stark-128-zk --aiur-shrinker --dev-keys --gpu-device 0 <root>
 ix verify --aggregate --dev-keys <shrunk-addr>
 ```
