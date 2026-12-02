@@ -6,9 +6,10 @@ use std::{
   fs,
   path::{Path, PathBuf},
   sync::{
-    Arc, Mutex,
+    Arc, Condvar, Mutex,
     atomic::{AtomicU64, Ordering},
   },
+  time::Duration,
 };
 
 use ix_common::address::Address;
@@ -66,6 +67,54 @@ enum Staged {
   Executed,
 }
 
+struct BackfillState {
+  join_started: bool,
+  claims_at_first_join: Option<usize>,
+}
+
+/// Holds selected claim executions until the first aggregation join executes
+/// (or a safety timeout expires), verifying joins backfill alongside in-flight
+/// claims without deadlock.
+struct BackfillGate {
+  hold_claims: FxHashSet<Address>,
+  state: Mutex<BackfillState>,
+  cvar: Condvar,
+}
+
+impl BackfillGate {
+  fn new(hold_claims: FxHashSet<Address>) -> Self {
+    Self {
+      hold_claims,
+      state: Mutex::new(BackfillState {
+        join_started: false,
+        claims_at_first_join: None,
+      }),
+      cvar: Condvar::new(),
+    }
+  }
+
+  fn wait_if_held(&self, first: &Address) {
+    if !self.hold_claims.contains(first) {
+      return;
+    }
+    let state = self.state.lock().unwrap();
+    let _ = self.cvar.wait_timeout_while(
+      state,
+      Duration::from_secs(5),
+      |s| !s.join_started,
+    );
+  }
+
+  fn note_join(&self, claims_so_far: usize) {
+    let mut state = self.state.lock().unwrap();
+    if !state.join_started {
+      state.join_started = true;
+      state.claims_at_first_join = Some(claims_so_far);
+      self.cvar.notify_all();
+    }
+  }
+}
+
 /// Proves by naming the outer claim. Every execution is logged; a claim's
 /// execution over `oversized` or more constants exceeds the record ceiling,
 /// and the first execution of a claim whose first constant is in `contend`
@@ -76,6 +125,7 @@ struct Fake {
   log: Mutex<Vec<String>>,
   decoded: Mutex<Vec<Vec<u8>>>,
   contend: Mutex<FxHashSet<Address>>,
+  backfill_gate: Option<Arc<BackfillGate>>,
   oversized: usize,
   root_shards: usize,
   stuck_at_two: bool,
@@ -88,6 +138,7 @@ impl Fake {
       log: Mutex::new(Vec::new()),
       decoded: Mutex::new(Vec::new()),
       contend: Mutex::new(FxHashSet::default()),
+      backfill_gate: None,
       oversized: usize::MAX,
       root_shards: 1,
       stuck_at_two: false,
@@ -173,6 +224,9 @@ impl Backend for Fake {
     if self.contend.lock().unwrap().remove(&owned[0]) {
       return Err(PrepareFailure::MemoryContention);
     }
+    if let Some(gate) = &self.backfill_gate {
+      gate.wait_if_held(&owned[0]);
+    }
     let subjects =
       SubjectTree::canonical(owned.to_vec(), ShardSet::singleton(0, 1))?;
     let ctx = expected.context().ok_or("expected a CheckEnv claim")?;
@@ -215,6 +269,10 @@ impl Backend for Fake {
       )
     {
       return Ok(Staged::Cached(proof, address));
+    }
+    if let Some(gate) = &self.backfill_gate {
+      let claims = self.entries("claim");
+      gate.note_join(claims);
     }
     self.record(format!("aggregate {slot} shape {}", spec.shape.unwrap()));
     Ok(Staged::Executed)
@@ -846,4 +904,77 @@ fn a_binding_proof_in_memory_discharges_without_writing() {
   let error =
     aggregate::run(&stored, &backend, &env, &manifest, "").err().unwrap();
   assert!(error.contains("read"), "{error}");
+}
+
+#[test]
+fn joins_backfill_alongside_in_flight_claims_without_deadlock() {
+  // Multi-threaded fresh runs on 1 and 2 lanes: hold slow leaf claims until
+  // a ready join executes alongside them, verifying joins run without waiting
+  // for every claim to finish and never deadlock.
+  for (lanes_count, hold_ids) in
+    [(1usize, [2usize, 3].as_slice()), (2usize, [2, 3, 6, 7].as_slice())]
+  {
+    let dir = TempDir::new();
+    let (env, manifest) = environment(&[1; 8], &dir.0);
+    let parsed =
+      ShardManifest::from_bytes(&fs::read(&manifest).unwrap()).unwrap();
+    let hold: FxHashSet<Address> =
+      hold_ids.iter().map(|&i| parsed.shards[i].blocks[0].clone()).collect();
+    let gate = Arc::new(BackfillGate::new(hold));
+    let mut backend = Fake::new();
+    backend.backfill_gate = Some(Arc::clone(&gate));
+    let cfg = Config {
+      lanes: lanes_count,
+      exec_jobs: 4,
+      fresh: true,
+      ..config(&dir.0)
+    };
+    let root = lanes::run(&cfg, &backend, &env, &manifest).unwrap();
+    assert!(!root.is_empty());
+    let state = gate.state.lock().unwrap();
+    assert!(
+      state.join_started,
+      "lanes={lanes_count}: expected ready join to backfill before timeout"
+    );
+    drop(state);
+    assert_eq!(backend.entries("claim"), 8);
+    assert_eq!(backend.entries("aggregate"), 7);
+  }
+
+  // Deterministic leaf-phase backfill: with leaves 0 and 1 already indexed and
+  // claims 2..8 queued (`next_claim.is_some()`), the ready (0, 1) join must
+  // dispatch ahead of queued claims 3..8 when the GPU prepared queue is empty.
+  let dir = TempDir::new();
+  let (env, manifest) = environment(&[1; 8], &dir.0);
+  let parsed =
+    ShardManifest::from_bytes(&fs::read(&manifest).unwrap()).unwrap();
+  let mut backend = Fake::new();
+  let pre = Config {
+    claims_only: true,
+    select: Some(vec![0, 1]),
+    ..config(&dir.0)
+  };
+  lanes::run(&pre, &backend, &env, &manifest).unwrap();
+  backend.clear();
+
+  let hold: FxHashSet<Address> =
+    [parsed.shards[2].blocks[0].clone()].into_iter().collect();
+  let gate = Arc::new(BackfillGate::new(hold));
+  backend.backfill_gate = Some(Arc::clone(&gate));
+  let cfg = Config { lanes: 1, exec_jobs: 2, ..config(&dir.0) };
+  let root = lanes::run(&cfg, &backend, &env, &manifest).unwrap();
+  assert!(!root.is_empty());
+  let state = gate.state.lock().unwrap();
+  assert!(
+    state.join_started,
+    "expected ready join to backfill ahead of queued claims"
+  );
+  assert!(
+    state.claims_at_first_join.is_some_and(|n| n <= 1),
+    "expected ready join before queued claims 3..8, saw {:?} claims",
+    state.claims_at_first_join
+  );
+  drop(state);
+  assert_eq!(backend.entries("claim"), 6);
+  assert_eq!(backend.entries("aggregate"), 7);
 }
