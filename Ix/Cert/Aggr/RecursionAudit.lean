@@ -82,10 +82,14 @@ fun {X} {Y} [DecidableEq X] {Node} [(x : X) → Fintype (Y x)] R δ =>
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.RecursionPinned.knowledgeSoundAfter_keyed_v6_569
 /-- info: 'Ix.Cert.Aggr.RecursionPinned.twoKey_tree_not_good_le' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.RecursionPinned.twoKey_tree_not_good_le
+/-- info: 'Ix.Cert.Aggr.RecursionPinned.vmKeyedBound_v6_569' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.RecursionPinned.vmKeyedBound_v6_569
 /-- info: 'Ix.Cert.Aggr.RecursionPinned.ix_tree_not_good_le' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.RecursionPinned.ix_tree_not_good_le
 /-- info: 'Ix.Cert.Aggr.RecursionIx.circuitVerifies_of_aggregateSourceRefines' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.RecursionIx.circuitVerifies_of_aggregateSourceRefines
+/-- info: 'Ix.Cert.Aggr.RecursionIx.checked_hyps' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.RecursionIx.checked_hyps
 /-- info: 'Ix.Cert.Aggr.RecursionIx.ix_aggregation_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.RecursionIx.ix_aggregation_sound
 /-- info: 'Ix.Cert.Aggr.Recursion.prob_tree_not_good_le_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/

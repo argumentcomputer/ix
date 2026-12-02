@@ -1,15 +1,16 @@
 import Ix.Cert.Aggr.RecursionPinned
 import Ix.Cert.Aggr.Shapes
+import CertiFriProofs.P3.KeyChecks
 
 /-! # Soundness of Ix aggregation (`Ix.Cert.Aggr.RecursionIx`)
 
 `ix_aggregation_sound` is `Ix.Cert.Aggr.RecursionPinned.ix_tree_not_good_le` for an aggregation
 key `kA` (the program `MultiStark.aggregateProgram`, entry `MultiStark::ix_aggr`, digest
 `pinnedAggregateDigest`) and an IxVM key `kV`, both with fixed traces. Its hypotheses on the keys
-are runnable checks, those of
-`Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_keyed_field` except `keyedPlainOk`;
-the recursive system's children, hash tables and arity come from the aggregator's executions
-(`AggregateSourceRefines`), and the IxVM key's knowledge bound is `VmKeyedBound`.
+are runnable checks: `Pinned.keyOk` and CertiFRI's key checker of generated keys
+(`Profile.keyChecksPinned` at the binary preset), which gives every hypothesis of CertiFRI's keyed
+and two-key knowledge theorems (`checked_hyps`). The recursive system's children, hash tables and
+arity come from the aggregator's executions (`AggregateSourceRefines`).
 
 ## The statement
 
@@ -22,14 +23,14 @@ Pr[the root is accepted ∧ some IxVM node at depth ≤ d of the extracted tree 
 ```
 
 with `κ = ∑ i, twoKeyErr i (NS + ((NS + (Q + N_D)) + N_D))` (CertiFRI's keyed knowledge bound of
-the aggregation key, and `κV` of the IxVM key), `δ` the error of the recursion heuristic at
-`NS + (Q + N_D)`, `NS` the query bound of the key generation and `N_D` that of the tree's verifier.
-The verifier of the experiment is the pinned byte-level verifier of each key's Aiur profile with
-the oracle for keyed BLAKE3; `verifyBatchBytes` on the key's bytes accepts only what that verifier
-accepts with keyed BLAKE3 (`Pinned.verifyBatchBytes_pinnedOf`), the first conjuncts of the
-theorem. The statement of an IxVM node is `BatchStatementHoldsField` for the IxVM key's fixed
-traces at its decoded preamble (`LeafHolds`): every constraint holds, the fixed columns are the
-fixed traces, and the lookup messages balance in the field against the claims.
+the aggregation key, and its two-key bound `vmKeyedErr` of the IxVM key), `δ` the error of the
+recursion heuristic at `NS + (Q + N_D)`, `NS` the query bound of the key generation and `N_D` that
+of the tree's verifier. The verifier of the experiment is the pinned byte-level verifier of each
+key's Aiur profile with the oracle for keyed BLAKE3; `verifyBatchBytes` on the key's bytes accepts
+only what that verifier accepts with keyed BLAKE3 (`Pinned.verifyBatchBytes_pinnedOf`), the first
+conjuncts of the theorem. The statement of an IxVM node is `BatchStatementHoldsField` for the IxVM
+key's fixed traces at its decoded preamble (`LeafHolds`): every constraint holds, the fixed
+columns are the fixed traces, and the lookup messages balance in the field against the claims.
 
 ## Hypotheses
 
@@ -38,18 +39,15 @@ fixed traces, and the lookup messages balance in the field against the claims.
 | `InCircuitHashesAreOracleQueriesAfter (twoKeySetup …) R δ` | The named assumption |
 | `∀ k, (adv k).QueryBound Q` | Adversary class |
 | `keyOk kA`, `keyOk kV` | Runnable: `Pinned.keyOk`, run by `verifyBatchBytes` on every key |
-| `keyedBaseOk kA`, `keyedBaseOk kV` | Runnable: `Pinned.keyedBaseOk` |
-| `noFixedOk kA = false`, `noFixedOk kV = false` | Runnable: `Pinned.noFixedOk` |
-| `(templateKey k).toPinnedSystem = some sys` | Runnable: `Key.toPinnedSystem` of `Pinned.templateKey` |
-| `fixedTraceOk sysA TA` | Runnable: `FixedKey.fixedTraceOk` |
-| `logBlowup = 2`, `128 ≤ numQueries`, `queryPowBits = 20` on both keys | Runnable: field reads of `Key.params` |
+| `(aiurProfile k).keyChecksPinned .binary k T false false` for `(kA, TA)`, `(kV, TV)` | Runnable: CertiFRI's `Profile.keyChecksPinned` |
+| `(templateKey k).toPinnedSystem = some sys` for `(kA, sysA)`, `(kV, sysV)` | Runnable: `Key.toPinnedSystem` of `Pinned.templateKey` |
 | `AggregateSourceRefines …` | Open named Prop |
 | `RecursionSourceSound preparedR` | Open named Prop |
-| `VmKeyedBound (aiurProfile kV) kV sysA sysV TA TV κV` | Open named Prop |
 
 `AggregateSourceRefines` and `RecursionSourceSound` give `CircuitVerifies`
-(`circuitVerifies_of_aggregateSourceRefines`); CertiFRI's keyed theorem and `VmKeyedBound` give
-the knowledge-soundness instance of the tree's verifier (`twoKey_tree_not_good_le`).
+(`circuitVerifies_of_aggregateSourceRefines`); CertiFRI's keyed theorem for the aggregation key
+and its two-key theorem for the IxVM key give the knowledge-soundness instance of the tree's
+verifier (`ix_tree_not_good_le`).
 -/
 
 namespace Ix.Cert.Aggr.RecursionIx
@@ -140,52 +138,52 @@ theorem leafHolds_of_good {PA : Profile} {kA kV : Key} {sysA sysV : System Goldi
     (hG : twoKeyGood PA (aiurProfile kV) kA kV sysA sysV TA TV l n) : LeafHolds kV sysV TV n :=
   by unfold LeafHolds BatchStatementHoldsField; exact ⟨_, (hG false hV).1⟩
 
-/-- The checks of the field-balance statements on a key with fixed traces give the hypotheses of
-CertiFRI's keyed knowledge theorem on its template. -/
-theorem keyed_hyps {key : Key} {sys : System Goldilocks Digest} (hkey : keyOk key = true)
-    (hbase : keyedBaseOk key = true) (hfix : noFixedOk key = false)
+/-- **CertiFRI's key checker of a generated key gives the hypotheses of its keyed knowledge
+theorems.** `Profile.keyChecksPinned .binary key T false false` at the key's Aiur profile, with
+`sys` the pinned system of the key's template, gives the hypotheses of
+`verifyBytesPinned_knowledgeField_v6_569_keyed_checked_unique` (and of its two-key form) on the
+template `key`, the system `sys` and the fixed traces `T`. -/
+theorem checked_hyps {key : Key} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
+    (hchk : (aiurProfile key).keyChecksPinned .binary key T false false = true)
     (hs : (templateKey key).toPinnedSystem = some sys) :
     key.wireOk = true ∧ (keyWith key default).check = true ∧
-      (keyWith key default).toPinnedSystem = some sys ∧
-      (aiurProfile key).multiArity = false ∧ (aiurProfile key).fri.commitPowBits ≤ 64 ∧
-      sys.admissible = true ∧
+      (keyWith key default).toPinnedSystem = some sys ∧ fixedTraceOk sys T = true ∧
+      (aiurProfile key).multiArity = false ∧ (aiurProfile key).fri.logBlowup = 2 ∧
+      128 ≤ (aiurProfile key).fri.numQueries ∧ (aiurProfile key).fri.queryPowBits = 20 ∧
+      (aiurProfile key).fri.commitPowBits ≤ 64 ∧ sys.admissible = true ∧
       CertiFri.Stark.Admissible.pinningOk Goldilocks.order 3 5 (aiurProfile key).bounds sys =
         true ∧
       CertiFri.Stark.Admissible.mainWidthOk sys = true := by
-  obtain ⟨-, hfloor, -⟩ := keyOk_checks hkey
-  have hw : key.wireOk = true := by
-    simp only [keyOk, Bool.and_eq_true] at hkey; exact hkey.2
-  have hfam : familySystem key = some sys := by simp [familySystem, hfix, hs]
-  simp only [keyedBaseOk, hfix, Bool.false_or, hfam, Bool.and_eq_true] at hbase
-  obtain ⟨hck, ⟨hadm, hpinOk⟩, hmainOk⟩ := hbase
-  exact ⟨hw, hck, hs, aiurProfile_multiArity hfloor,
-    by have := (keyFloorOk_spec hfloor).2; show key.params.commitPowBits ≤ 64; omega,
-    hadm, hpinOk, hmainOk⟩
+  obtain ⟨sys', hks', hw, hck, hT, hsys⟩ := CertiFri.P3.KeyChecked.keyChecksPinned_spec hchk
+  have hks : (keyWith key default).toPinnedSystem = some sys := hs
+  obtain rfl : sys' = sys := Option.some.inj (hks'.symm.trans hks)
+  obtain ⟨-, hfri, hadm, hpin, hmain, -, -⟩ := CertiFri.P3.KeyChecked.pinnedSysOk_spec hsys
+  obtain ⟨hma, hbl, hqn, hqpow, hcpow⟩ := CertiFri.Stark.Preset.friOk_binary hfri
+  exact ⟨hw, hck, hks, hT, hma, hbl, hqn, hqpow, hcpow, hadm, hpin, hmain⟩
 
 /-- `verifyBatchBytes` on the bytes of a member of a key's family accepts only what the pinned
 byte-level verifier of the key's Aiur profile accepts with keyed BLAKE3. -/
-theorem verifyBatchBytes_family {key : Key} {sys : System Goldilocks Digest}
-    (hkey : keyOk key = true) (hbase : keyedBaseOk key = true) (hfix : noFixedOk key = false)
-    (hs : (templateKey key).toPinnedSystem = some sys) (d : Digest)
+theorem verifyBatchBytes_family {key : Key} (hkey : keyOk key = true)
+    (hw : key.wireOk = true) (hck : (keyWith key default).check = true) (d : Digest)
     (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat)
     (h : verifyBatchBytes (encodeKey (keyWith key d)) claimsBytes proofBytes maxLogDeg? = true) :
     (aiurProfile key).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest
       (encodeKey (keyWith key d)) claimsBytes (proofMessagesBytes proofBytes) proofBytes =
         true := by
   obtain ⟨hpin, -, _, -, hbs, -, -, -, -⟩ := keyOk_checks hkey
-  obtain ⟨hw, hck, -⟩ := keyed_hyps hkey hbase hfix hs
   have hdec := VerifyBytesPinnedKeyed.decodeKey_keyWith (Key.wireOk_spec hw) hck d
   have h' := verifyBatchBytes_pinnedOf hdec (by simpa [keyWith] using hpin) h
   rwa [aiurProfile_keyWith hbs d] at h'
 
 /-- **Soundness of Ix aggregation.**
 
-`kA` is the aggregation key and `kV` the IxVM key, both with fixed traces; their hypotheses are
-runnable checks (`keyOk`, `keyedBaseOk`, `noFixedOk`, the templates'
-pinned systems `sysA`, `sysV`, `fixedTraceOk` of the aggregation key's fixed traces `TA`, and the
-production parameters `logBlowup 2`, at least `128` queries, query proof of work `20`), and
-`VmKeyedBound` is CertiFRI's keyed knowledge bound `κV` for the IxVM key generated after the
-aggregation key. Then:
+`kA` is the aggregation key and `kV` the IxVM key, both with fixed traces `TA`, `TV`; their
+hypotheses are runnable checks: `keyOk` (the verifier's key checks), CertiFRI's key checker
+`Profile.keyChecksPinned .binary k T false false` at the key's Aiur profile (the template's wire
+and key checks, the shape of the fixed traces, the binary preset's parameters `logBlowup 2`, at
+least `128` queries, query proof of work `20`, commit proof of work at most `64`, and the
+admissibility, pinning and main-width checks of the template's system), and the templates'
+pinned systems `sysA`, `sysV`. Then:
 
 * the aggregation program is the one whose digest is pinned (`pinnedAggregateDigest`);
 * on the bytes of every member of either key's family, `verifyBatchBytes` accepts only what the
@@ -199,19 +197,19 @@ aggregation key. Then:
   every depth `d`, the probability that the root is accepted while some IxVM node at depth at most
   `d` of the extracted tree has a false statement (`¬ LeafHolds`) is at most
   `nodeBound b d · (∑ i, twoKeyErr i (NS + ((NS + (Q + N)) + N)) + δ (NS + (Q + N)))`, `NS` the
-  query bound of the key generation and `N` that of the tree's verifier.
+  query bound of the key generation, `N` that of the tree's verifier, and the IxVM key's error
+  `vmKeyedErr` from CertiFRI's two-key theorem.
 
 The hypotheses are listed in the module docstring, each as the named assumption, the adversary
 class, a runnable check, or an open named Prop. -/
 theorem ix_aggregation_sound {kA kV : Key} {sysA sysV : System Goldilocks Digest}
     {TA TV : FixedTrace Goldilocks}
-    (hkeyA : keyOk kA = true) (hbaseA : keyedBaseOk kA = true) (hfixA : noFixedOk kA = false)
-    (hsA : (templateKey kA).toPinnedSystem = some sysA) (hTA : fixedTraceOk sysA TA = true)
-    (hblA : kA.params.logBlowup = 2) (hqnA : 128 ≤ kA.params.numQueries)
-    (hqpowA : kA.params.queryPowBits = 20)
-    (hkeyV : keyOk kV = true) (hbaseV : keyedBaseOk kV = true) (hfixV : noFixedOk kV = false)
-    (hsV : (templateKey kV).toPinnedSystem = some sysV) (s₀ : Digest) {κV : ℕ → ℝ}
-    (hVM : VmKeyedBound (aiurProfile kV) kV sysA sysV TA TV κV) :
+    (hkeyA : keyOk kA = true)
+    (hchkA : (aiurProfile kA).keyChecksPinned .binary kA TA false false = true)
+    (hsA : (templateKey kA).toPinnedSystem = some sysA)
+    (hkeyV : keyOk kV = true)
+    (hchkV : (aiurProfile kV).keyChecksPinned .binary kV TV false false = true)
+    (hsV : (templateKey kV).toPinnedSystem = some sysV) (s₀ : Digest) :
     MultiStark.aggregateDigest = pinnedAggregateDigest ∧
     (∀ (d : Digest) (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
       verifyBatchBytes (encodeKey (keyWith kA d)) claimsBytes proofBytes maxLogDeg? = true →
@@ -251,16 +249,19 @@ theorem ix_aggregation_sound {kA kV : Key} {sysA sysV : System Goldilocks Digest
                 ¬ LeafHolds kV sysV TV n)
             (experiment R.verifier (afterSetup (twoKeySetup sysA TA sysV TV) adv) root) [] ≤
             (nodeBound b d : ℝ) *
-              ((∑ i, twoKeyErr (aiurProfile kA) (aiurProfile kV) sysA sysV TA TV κV i
+              ((∑ i, twoKeyErr (aiurProfile kA) (aiurProfile kV) sysA sysV TA TV
+                    (vmKeyedErr (aiurProfile kV) sysA sysV TA TV) i
                   (NS + ((NS + (Q + R.verifier.queries)) + R.verifier.queries))) +
                 δ (NS + (Q + R.verifier.queries))) := by
-  obtain ⟨hwA, hckA, hksA, hmaA, hcpowA, hadmA, hpinOkA, hmainOkA⟩ :=
-    keyed_hyps hkeyA hbaseA hfixA hsA
-  obtain ⟨hwV, hckV, hksV, -⟩ := keyed_hyps hkeyV hbaseV hfixV hsV
-  refine ⟨aggregateDigest_eq, verifyBatchBytes_family hkeyA hbaseA hfixA hsA,
-    verifyBatchBytes_family hkeyV hbaseV hfixV hsV, ?_⟩
+  obtain ⟨hwA, hckA, hksA, hTA, hmaA, hblA, hqnA, hqpowA, hcpowA, hadmA, hpinOkA, hmainOkA⟩ :=
+    checked_hyps hchkA hsA
+  obtain ⟨hwV, hckV, hksV, hTV, hmaV, hblV, hqnV, hqpowV, hcpowV, hadmV, hpinOkV, hmainOkV⟩ :=
+    checked_hyps hchkV hsV
+  refine ⟨aggregateDigest_eq, verifyBatchBytes_family hkeyA hwA hckA,
+    verifyBatchBytes_family hkeyV hwV hckV, ?_⟩
   obtain ⟨vA, hvA, vV, hvV, H⟩ := ix_tree_not_good_le hwA hckA hksA hTA hmaA hblA hqnA hqpowA
-    hcpowA hadmA hpinOkA hmainOkA s₀ hwV hckV hksV hVM
+    hcpowA hadmA hpinOkA hmainOkA s₀ hwV hckV hksV hTV hmaV hblV hqnV hqpowV hcpowV hadmV hpinOkV
+    hmainOkV
   refine ⟨vA, hvA, vV, hvV, ?_⟩
   intro preparedA preparedR argsOf childrenOf callsOf children calls b R hAgg hRec δ hH A adv Q hQ
     root d _
