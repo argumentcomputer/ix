@@ -371,7 +371,9 @@ with `ClaimsFor idx dd` and `¬ ConsumerHolds dd`, or some `binding` child and t
 `¬ Consumer2 dA dB`. The first term is CertiFRI's knowledge error of the root (proved in the
 random-oracle model; `rootKnowledge_of_treeBound` reads it off the tree bound at depth `0` with no
 children). `κ` is the assumed soundness error of the IxVM verifier instantiated with keyed BLAKE3.
-There is no node factor and no recursion-heuristic `δ`. `VmChildHolds` is CertiFRI's base-field
+There is no node factor and no recursion-heuristic `δ`. `ix_aggregation_consumer_sound_pcd_formal` is the same
+statement for the Lean-computed IxVM key, with the link from runnable checks
+(`ixvmLink_formalKey_of_checks`) and the entry index `FormalKey.entryIndex`. `VmChildHolds` is CertiFRI's base-field
 statement of an IxVM child; the facts the bridge needs besides it (heights, two-adicity, budget,
 claims, policy) come, as in §6b, from the in-circuit acceptance and `ChildPolicyRefines`.
 
