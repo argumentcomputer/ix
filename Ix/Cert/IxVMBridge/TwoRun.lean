@@ -1,5 +1,7 @@
 import CertiFriProofs.P3.VerifyBytesPinnedKeyedTight
 
+set_option autoImplicit false
+
 /-! # Two accepted batches in one experiment
 
 A statement about two proofs (a `binding` proof and a typing proof, `IxVM.Consistency.ComposedSpec`)

@@ -1,5 +1,7 @@
 import Ix.Cert.IxVMBridge.Sharded
 
+set_option autoImplicit false
+
 /-! # The memo check from a sharded lowered system
 
 `Aiur.MultiStarkBridge.lowerFullSystem_satisfied_implies_checkMemo` derives

@@ -1,5 +1,7 @@
 import Ix.Cert.IxVMBridge.KeySem
 
+set_option autoImplicit false
+
 /-! # From the CertiFRI batch statement to the sharded Aiur statement
 
 `CertiFri.Exec.Stark.BatchStatementHoldsFieldPlainBase` gives, for an accepted batch, base-field

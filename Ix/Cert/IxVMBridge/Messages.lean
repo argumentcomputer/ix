@@ -1,6 +1,8 @@
 import Ix.Cert.IxVMBridge.Defs
 import Ix.Cert.MultiStark.PinnedVerifier
 
+set_option autoImplicit false
+
 /-! # The message policy as a `MEMSEG` boundary ledger
 
 The message policy of Aiur batches (`Ix.Cert.MultiStark.Pinned.messagesOk`) accepts the batch

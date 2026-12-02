@@ -1,5 +1,7 @@
 import Ix.Cert.IxVMBridge.Sharded
 
+set_option autoImplicit false
+
 /-! # ROM validity of a sharded lowered system
 
 The sharded form of `Aiur.MultiStarkBridge.extractWidthROM_valid_segmented_zmod`: a lowered

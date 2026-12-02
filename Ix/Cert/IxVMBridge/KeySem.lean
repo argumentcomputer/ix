@@ -1,5 +1,7 @@
 import Ix.Cert.IxVMBridge.Defs
 
+set_option autoImplicit false
+
 /-! # The semantic link between a verifying key and a lowered Aiur system
 
 A CertiFRI verifying key (`CertiFri.Stark.System Goldilocks Digest`) describes each circuit by a

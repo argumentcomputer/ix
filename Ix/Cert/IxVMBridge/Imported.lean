@@ -1,6 +1,8 @@
 import Ix.Cert.MultiStark.PinnedSoundness
 import CertiFriProofs.P3.VerifyBytesPinnedKeyedTight
 
+set_option autoImplicit false
+
 /-! # Soundness of `verifyBatchBytes` for an imported pinned key, with base-field tables
 
 `Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_keyed_field` is about a key generated

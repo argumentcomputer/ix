@@ -1,6 +1,8 @@
 import Ix.Cert.IxVMBridge.Defs
 import Ix.Cert.MultiStark.PinnedVerifier
 
+set_option autoImplicit false
+
 /-! # Row, ROM-entry and lookup budgets of the sharded traces of a batch
 
 `shardTraces sys pre t n` has one trace of `2 ^ k` rows per pair `q` of `shardPairs pre`

@@ -1,5 +1,7 @@
 import Aiur.MultiStarkBridge
 
+set_option autoImplicit false
+
 /-! # Lowered Aiur systems proved over several shards
 
 `Aiur.MultiStarkBridge.LoweredSystemSatisfied` describes a lowered system with one trace per

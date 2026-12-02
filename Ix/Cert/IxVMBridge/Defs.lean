@@ -2,6 +2,8 @@ import Ix.Cert.MultiStark.GraphAirBridge
 import Ix.Cert.IxVMBridge.Sharded
 import CertiFriProofs.Exec.Stark.BaseFieldStatement
 
+set_option autoImplicit false
+
 /-! # Base-field views of a batch preamble and of its stage-1 tables
 
 The CertiFRI statements are about a `BatchPreamble Goldilocks Digest` and, in their base-field

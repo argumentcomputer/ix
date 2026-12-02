@@ -4,6 +4,8 @@ import CertiFriProofs.P3.Goldilocks
 import Ix.IxVM.Refinement.Statement
 import Ix.Cert.MultiStark.FieldModel
 
+set_option autoImplicit false
+
 /-! # The claims bytes `ix verify` passes for an IxVM claim proof
 
 `ix verify` checks an IxVM proof of `claim` against the claims bytes
