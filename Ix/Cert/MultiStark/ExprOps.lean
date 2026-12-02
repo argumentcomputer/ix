@@ -71,6 +71,7 @@ section Eval
 
 variable (mainRow nextRow prepRow : Nat → F) (isFirst isLast isTrans : F)
 
+omit [DecidableEq F] in
 theorem AirExpr.eval_negOp (a : AirExpr F) :
     a.negOp.eval mainRow nextRow prepRow isFirst isLast isTrans =
       -(a.eval mainRow nextRow prepRow isFirst isLast isTrans) := by
