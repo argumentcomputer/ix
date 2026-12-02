@@ -4,6 +4,7 @@ import Ix.Cert.MultiStark.PinnedSoundness
 import Ix.Cert.MultiStark.ConsumerChecks
 import Ix.Cert.MultiStark.FixedTables
 import Ix.Cert.MultiStark.OuterChecks
+import Ix.Cert.MultiStark.OuterZkChecks
 
 /-! # Multi-STARK Soundness Audit Surface (`Ix.Cert.MultiStark.Audit`)
 
@@ -1077,13 +1078,17 @@ info: @Ix.Cert.MultiStark.Pinned.ixVerify_hypotheses : ∀ {vkBytes claimsBytes 
         CertiFri.P3.Wire.decodeKey vkBytes = some key ∧
           Ix.Cert.MultiStark.verifyBatchBytes vkBytes claimsBytes proofBytes = true ∧
             key.params.stage1Pinning = true ∧
-              ((Ix.Cert.MultiStark.Pinned.aiurProfile key).keyChecksPinnedNoFixed CertiFri.Stark.Preset.binary key false
-                    true =
-                  true ∨
-                ∃ T,
-                  (Ix.Cert.MultiStark.Pinned.aiurProfile key).keyChecksPinnedImported CertiFri.Stark.Preset.binary
-                      vkBytes T false true =
-                    true)
+              (Ix.Cert.MultiStark.Pinned.noFixedOk key = true ∧
+                  (Ix.Cert.MultiStark.Pinned.aiurProfile key).keyChecksPinnedNoFixed CertiFri.Stark.Preset.binary key
+                      false true =
+                    true ∨
+                Ix.Cert.MultiStark.Pinned.noFixedOk key = false ∧
+                  ∃ sys src,
+                    Ix.Cert.MultiStark.FixedTables.Source.ofBytes sourceBytes = some src ∧
+                      key.toPinnedSystem = some sys ∧
+                        (Ix.Cert.MultiStark.Pinned.aiurProfile key).keyChecksPinnedImported CertiFri.Stark.Preset.binary
+                            vkBytes (Ix.Cert.MultiStark.FixedTables.fixedTrace sys src.fixedTables) false true =
+                          true)
 -/
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.MultiStark.Pinned.ixVerify_hypotheses
 
@@ -1130,6 +1135,31 @@ info: @Ix.Cert.MultiStark.OuterCompact.outerVerify_compact_hypotheses : ∀ {pro
                                         k.preprocessedCommit = some #[CertiFri.P3.FixedKeygen.fixedRoot sys T])
 -/
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.MultiStark.OuterCompact.outerVerify_compact_hypotheses
+
+/--
+info: @Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_checker : ∀ {profile : String} {key claims proof fixed : ByteArray},
+  Ix.Cert.MultiStark.OuterCompact.outerAccepts true profile key claims proof = true →
+    Ix.Cert.MultiStark.OuterCompact.outerKeyChecks true profile key fixed = true →
+      ∃ P pre T,
+        Ix.Cert.MultiStark.OuterCompact.outerProfile true profile = some P ∧
+          Ix.Cert.MultiStark.OuterCompact.outerHidingPreset profile = some pre ∧
+            Ix.Cert.MultiStark.OuterCompact.fixedTraceOfBytes fixed = some T ∧
+              P.verifyCompactZkBytes key claims proof = true ∧ P.zkKeyChecksSingleImported pre key T false true = true
+-/
+#guard_msgs (whitespace := lax) in #check @Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_checker
+
+/--
+info: @Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_hypotheses : ∀ {profile : String} {key claims proof fixed : ByteArray},
+  Ix.Cert.MultiStark.OuterCompact.outerAccepts true profile key claims proof = true →
+    Ix.Cert.MultiStark.OuterCompact.outerKeyChecks true profile key fixed = true →
+      ∃ P pre T k sys,
+        Ix.Cert.MultiStark.OuterCompact.outerProfile true profile = some P ∧
+          Ix.Cert.MultiStark.OuterCompact.outerHidingPreset profile = some pre ∧
+            Ix.Cert.MultiStark.OuterCompact.fixedTraceOfBytes fixed = some T ∧
+              P.verifyCompactZkBytes key claims proof = true ∧
+                CertiFri.P3.ZkKeyChecksSound.ZkImportedHyps P pre key k sys T false true
+-/
+#guard_msgs (whitespace := lax) in #check @Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_hypotheses
 
 /--
 info: @Ix.Cert.MultiStark.Pinned.tableBalanceFp_of_field : ∀ {key : CertiFri.P3.Wire.Key}

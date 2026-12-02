@@ -89,6 +89,8 @@ def roots : Array Lean.Name := #[
   ``Ix.Cert.MultiStark.Pinned.ixVerify_hypotheses,
   ``Ix.Cert.MultiStark.OuterCompact.outerVerify_hypotheses,
   ``Ix.Cert.MultiStark.OuterCompact.outerVerify_compact_hypotheses,
+  ``Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_checker,
+  ``Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_hypotheses,
   ``Ix.Cert.MultiStark.Pinned.tableBalanceFp_of_field,
   ``Ix.Cert.MultiStark.Pinned.intBalancedTrim_of_field,
   ``Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_keyed,
@@ -799,7 +801,7 @@ def manifestPath : System.FilePath := "Tests/Fixtures/statement-closure-manifest
 
 /-- The SHA-256 digest of the manifest's text (its lines, each followed by a newline).
 Regenerate with `IX_STATEMENT_CLOSURE_MANIFEST_WRITE=Tests/Fixtures/statement-closure-manifest.txt`. -/
-def pinnedDigest : String := "790ee70565584fe84e9b2bcdd65dcd7fb31987ab026a0197ac0854f565ee2a36"
+def pinnedDigest : String := "a251c8c903098459db0139e3489f3196d52384464a5de908ef8e8a306d4a5a7d"
 
 open Lean Elab Command in
 /-- Mechanical drift check (IX-51): verify that every imported audit module is listed in

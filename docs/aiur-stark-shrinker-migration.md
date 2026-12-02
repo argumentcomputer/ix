@@ -102,10 +102,10 @@ produces after accepting the envelope (`OuterProofInputs`):
   admissibility checks, the fixed traces' shape and root, and the verifier's
   acceptance of the compact proof for that key and claim
   (`OuterCompact.outerVerify_compact_hypotheses`).
-- **Hiding proofs** are verified in Lean (`verifyCompactZkBytes`), but the
-  pinned CertiFRI has no bundled checker of hiding keys
-  (`zkKeyChecksSingleImported` is on `verified128/hiding2`), so their key
-  hypotheses are not checked and `ix verify` says so.
+- **Hiding proofs** are verified in Lean (`verifyCompactZkBytes`), and their
+  keys pass CertiFRI's `zkKeyChecksSingleImported` on the same fixed traces,
+  which recomputes their hiding root (`OuterCompact.outerZkKeyCheck`,
+  `outerVerify_zk_hypotheses`).
 
 ### Development keys (`--dev-keys`)
 

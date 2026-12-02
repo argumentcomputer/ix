@@ -1,6 +1,6 @@
 import Ix.Cert.MultiStark.FixedTables
 import Aiur.Tiling.Ixa
-import Ix.Cert.MultiStark.OuterCompact
+import Ix.Cert.MultiStark.OuterZkCompact
 import Ix.Cli.StarkShrinker
 import Ix.Cli.BatchVerifier
 
@@ -24,8 +24,8 @@ key consumer on their keys, with CertiFRI's bundled key checker.
 outer proofs in `<dir>` (`stark_shrinker` test `export_small_outer_proofs`), and on each with one
 proof byte changed.
 
-`IX_OUTER_KEYS=<dir>` runs CertiFRI's bundled checker of transparent outer keys on the real outer
-keys and fixed traces in `<dir>` (`stark_shrinker` test `export_outer_keys_to_dir`).
+`IX_OUTER_KEYS=<dir>` runs CertiFRI's bundled checkers of outer keys on the real transparent and
+hiding outer keys and fixed traces in `<dir>` (`stark_shrinker` test `export_outer_keys_to_dir`).
 -/
 
 namespace Tests.Ix.FixedTables
@@ -60,6 +60,26 @@ def parseDump (s : String) : Except String (Array (Nat × Nat × Array (Array Na
 def tablesOf (bytes : ByteArray) : Except String (Array Table) := do
   let pkg ← Aiur.Tiling.Ixa.decodePackage (F := Nat) Goldilocks.order bytes
   return (Source.ofBytecode pkg.program.bytecode).fixedTables
+
+/-- The source of a compiled package. -/
+def sourceOf (bytes : ByteArray) : Except String Source := do
+  let pkg ← Aiur.Tiling.Ixa.decodePackage (F := Nat) Goldilocks.order bytes
+  return Source.ofBytecode pkg.program.bytecode
+
+/-- A source in the little-endian `u64` encoding `Source.ofBytes` reads (the encoding of
+`Ix.FormalProver.System.fixedSource`). -/
+def sourceBytes (s : Source) : ByteArray := Id.run do
+  let u64 (n : Nat) : ByteArray :=
+    ⟨(List.range 8).toArray.map fun i => UInt8.ofNat (n >>> (8 * i))⟩
+  let mut out := u64 s.tables.size
+  for t in s.tables do
+    let width := (t.getD 0 #[]).size
+    out := out ++ u64 t.size ++ u64 width
+    for row in t do
+      for v in row do out := out ++ u64 v
+  out := out ++ u64 s.maps.size
+  for (i, o) in s.maps do out := out ++ u64 i ++ u64 o
+  return out
 
 /-- The cells where the mirror and Rust's dump differ, at most `limit` of them. -/
 def differences (mine : Array Table) (rust : Array (Nat × Nat × Array (Array Nat)))
@@ -119,6 +139,11 @@ def checkProgram (label : String) (package dump : System.FilePath) (key? : Optio
       IO.println s!"[fixed-tables] {label}: keyChecksPinnedImported {ok} in \
         {(← IO.monoMsNow) - t2} ms"
       unless ok do failures := failures.push s!"{label}: CertiFRI's key checker rejects the key"
+      let src ← IO.ofExcept (sourceOf (← IO.FS.readBinFile package))
+      let t3 ← IO.monoMsNow
+      let pkc ← IO.lazyPure fun _ => programKeyCheck keyBytes (sourceBytes src)
+      IO.println s!"[fixed-tables] {label}: programKeyCheck {pkc} in {(← IO.monoMsNow) - t3} ms"
+      unless pkc do failures := failures.push s!"{label}: ix verify's key check rejects the key"
   return failures
 
 /-- The outer proofs in `dir` (`*.inputs.bin`: the inputs of `stark_shrinker::OuterProofInputs`
@@ -143,8 +168,8 @@ def checkOuterProofs (dir : System.FilePath) : IO (Array String) := do
       OuterCompact.outerAccepts o.zk o.profile o.key o.claims tampered
     IO.println s!"[fixed-tables] {entry.fileName}: zk {o.zk} profile {o.profile} accepts {ok}, \
       tampered accepts {bad}, {(← IO.monoMsNow) - t0} ms"
-    let keyOk ← IO.lazyPure fun _ => OuterCompact.outerKeyCheck o.zk o.profile o.key o.fixed
-    IO.println s!"[fixed-tables] {entry.fileName}: outerKeyCheck {keyOk}"
+    let keyOk ← IO.lazyPure fun _ => OuterCompact.outerKeyChecks o.zk o.profile o.key o.fixed
+    IO.println s!"[fixed-tables] {entry.fileName}: outerKeyChecks {keyOk}"
     unless ok do failures := failures.push s!"{entry.fileName}: the Lean outer verifier rejects"
     if bad then failures := failures.push s!"{entry.fileName}: a tampered proof is accepted"
   return failures
@@ -165,35 +190,36 @@ def checkOuterClaim : IO (Array String) := do
   return if ok && !other then #[] else #["the outer claim check does not bind the digests"]
 
 /-- The real outer keys in `dir` (`stark_shrinker` test `export_outer_keys_to_dir`:
-`<mode>-<profile>.key.bin` and `.fixed.bin`): CertiFRI's bundled checker of transparent outer
-keys (`OuterCompact.outerKeyCheck`) on each transparent key and its fixed traces. -/
+`<mode>-<profile>.key.bin` and `.fixed.bin`): CertiFRI's bundled checkers of outer
+keys (`OuterCompact.outerKeyChecks`) on each transparent and hiding key and its fixed traces. -/
 def checkOuterKeys (dir : System.FilePath) : IO (Array String) := do
   let mut failures := #[]
-  for profile in ["balanced", "fast", "compact"] do
-    let stem := s!"stark-128-{profile}"
+  let keys := [false, true].flatMap fun zk => ["balanced", "fast", "compact"].map (zk, ·)
+  for (zk, profile) in keys do
+    let stem := s!"stark-128{if zk then "-zk" else ""}-{profile}"
     let key ← IO.FS.readBinFile (dir / s!"{stem}.key.bin")
     let fixed ← IO.FS.readBinFile (dir / s!"{stem}.fixed.bin")
     let t0 ← IO.monoMsNow
-    let ok ← IO.lazyPure fun _ => OuterCompact.outerKeyCheck false profile key fixed
-    IO.println s!"[fixed-tables] {stem}: outerKeyCheck {ok} in {(← IO.monoMsNow) - t0} ms"
+    let ok ← IO.lazyPure fun _ => OuterCompact.outerKeyChecks zk profile key fixed
+    IO.println s!"[fixed-tables] {stem}: outerKeyChecks {ok} in {(← IO.monoMsNow) - t0} ms"
     unless ok do failures := failures.push s!"{stem}: CertiFRI's outer key checker rejects the key"
     -- `ix verify` fails closed: fixed traces other than those the key commits to, and a program
     -- without the key check, are refused before anything is accepted.
     Ix.Cli.BatchVerifier.modeRef.set .lean
     Ix.Cli.BatchVerifier.installOuter fun _ _ _ _ _ => true
     Ix.Cli.BatchVerifier.installOuterClaim fun _ _ _ => true
-    Ix.Cli.BatchVerifier.installOuterKey OuterCompact.outerKeyCheck
+    Ix.Cli.BatchVerifier.installOuterKey OuterCompact.outerKeyChecks
     let mid := 4 + (fixed.size - 4) / 2
     let tampered := fixed.set! mid (fixed.get! mid ^^^ 1)
     let refused ← try
-        Ix.Cli.BatchVerifier.checkOuter stem false profile key .empty .empty tampered .empty .empty
+        Ix.Cli.BatchVerifier.checkOuter stem zk profile key .empty .empty tampered .empty .empty
         pure false
       catch _ => pure true
     IO.println s!"[fixed-tables] {stem}: ix verify refuses changed fixed traces {refused}"
     unless refused do failures := failures.push s!"{stem}: changed fixed traces are accepted"
     Ix.Cli.BatchVerifier.outerKeyCheckerRef.set none
     let refusedNone ← try
-        Ix.Cli.BatchVerifier.checkOuter stem false profile key .empty .empty fixed .empty .empty
+        Ix.Cli.BatchVerifier.checkOuter stem zk profile key .empty .empty fixed .empty .empty
         pure false
       catch _ => pure true
     IO.println s!"[fixed-tables] {stem}: ix verify refuses without a key check {refusedNone}"

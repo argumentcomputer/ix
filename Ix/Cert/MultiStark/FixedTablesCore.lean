@@ -11,6 +11,8 @@ consumer's check (`fixedCheckExec`) and the key check of `ix verify` (`programKe
 bundled checker). `Ix.Cert.MultiStark.FixedTables`
 proves them equal to the checks the soundness statements name. -/
 
+set_option autoImplicit false
+
 namespace Ix.Cert.MultiStark.FixedTables
 
 open CertiFri CertiFri.P3 CertiFri.Stark

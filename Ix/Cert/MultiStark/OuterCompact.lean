@@ -11,7 +11,9 @@ recursive verifier's execution, under the single-proof transcript
 (`CertiFriP3/Compact.lean`) and, for hiding proofs, `Profile.verifyCompactZkBytes`
 (`CertiFriP3/CompactZk.lean`) decode those bytes and verify them under the single-proof
 transcript. `outerAccepts` runs them under the profile of each outer FRI preset the shrinker
-admits, so that `ix verify` decides acceptance of an outer proof with a Lean verifier.
+admits, so that `ix verify` decides acceptance of an outer proof with a Lean verifier. This file
+and `OuterChecks` state what an accepted proof gives (`outerVerify_hypotheses`,
+`outerVerify_compact_hypotheses`); no soundness statement about the outer proof is made here.
 
 The profile of a preset is `outerProfile`: the preset's FRI parameters, its Johnson list bound,
 hiding or not, no pinning, and the bounds of one proof of one claim (`outerBounds`). The key, the
@@ -20,6 +22,8 @@ claim and the proof bytes are those the Rust verifier of the envelope read
 recursive verifier package, and the claim from the envelope's statement; `ix verify` recomputes the
 claim's public arguments from its own digests (`outerClaimOk`).
 The hiding key is in the layout of CertiFRI's `decodeZkKey` (`stark_key::try_to_bytes_zk`). -/
+
+set_option autoImplicit false
 
 namespace Ix.Cert.MultiStark.OuterCompact
 
@@ -138,7 +142,8 @@ def fixedTraceOfBytes (b : ByteArray) : Option (FixedKeygen.FixedTrace Goldilock
 under the profile of the named preset, with balance in the field and plain constraints:
 `Profile.keyChecksOneShardImported` on the key bytes and the outer system's fixed traces, which
 recomputes the key's root from them, or `keyChecksOneShardNoFixed` for a key without a commitment
-to fixed traces. Hiding keys have no bundled checker on the pinned CertiFRI and fail it. -/
+to fixed traces. Hiding keys fail it; theirs is
+`outerZkKeyCheck` (`OuterZkCompact`). -/
 def outerKeyCheck (zk : Bool) (profile : String) (key fixed : ByteArray) : Bool :=
   !zk &&
     match outerProfile false profile, outerPreset profile, decodeKey key with
