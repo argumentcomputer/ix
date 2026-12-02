@@ -236,13 +236,12 @@ theorem checkClosurePairs_multiplicities {messages : Array BatchMessage}
         messages[k].multiplicity = Goldilocks.one := by
   intro k hk
   unfold checkClosurePairs at h
-  by_cases hbad : (messages.size % 2 != 0 || messages.size > 2 * MAX_CLOSURE_PAIRS) = true
-  · rw [if_pos hbad] at h
-    cases h
-  · have heven : messages.size % 2 = 0 := by
-      by_contra hne
-      exact hbad (by simp [hne])
-    rw [if_neg hbad] at h
+  split at h
+  · cases h
+  · rename_i hbad
+    have heven : messages.size % 2 = 0 := by
+      simp only [Bool.or_eq_true, bne_iff_ne, ne_eq, decide_eq_true_eq, not_or] at hbad
+      omega
     have hall := closurePairsFrom_multiplicities (messages.size / 2) 0 0 0 false h (k / 2)
       (Nat.zero_le _) (by omega)
     rcases Nat.mod_two_eq_zero_or_one k with hk2 | hk2
