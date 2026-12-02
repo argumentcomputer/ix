@@ -377,7 +377,7 @@ def verifyBatchRequiredCalls : List String :=
   ["assert_shard_count_ok", "assert_batch_bounds", "assert_row_budget",
    "assert_closure_pairs", "assert_closure_widths_ok", "sys_pinning",
    "Transcript::batch_fiat_shamir", "pins_ok", "Transcript::pinned_fiat_shamir", "messages_acc",
-   "verify_shards", "ext_is_zero", "batch_claims"]
+   "verify_shards", "ext_is_zero", "batch_claims", "assert_claims_on_chans"]
 
 /-- Required calls inside `StarkVerifier::verify_shard`. -/
 def verifyShardRequiredCalls : List String :=
