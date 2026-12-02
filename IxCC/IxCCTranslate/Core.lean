@@ -978,12 +978,14 @@ theorem fire_nat_rec {P : Program} {r ind : Nat} {rules : List Rule}
   | zero =>
     intro sMot sZero sSucc hZero _ sMaj hMaj
     refine rec_fire hc (j := 0) (qs := []) (q := Q 0) lsC [sMot, sZero, sSucc, sMaj]
-      (by decide) (MajorSel.nat_zero hn hMaj) hrule0 hp0 ?_
+      (by simp only [List.length_cons, List.length_nil]; decide)
+      (MajorSel.nat_zero hn hMaj) hrule0 hp0 ?_
     exact Ev.var (i := 1) (s := sZero) rfl hZero
   | succ k ih =>
     intro sMot sZero sSucc hZero hSucc sMaj hMaj
     refine rec_fire hc (j := 1) (qs := [RNat k]) (q := Q (k + 1)) lsC [sMot, sZero, sSucc, sMaj]
-      (by decide) (MajorSel.nat_succ hn hMaj) hrule1 hp1 ?_
+      (by simp only [List.length_cons, List.length_nil]; decide)
+      (MajorSel.nat_succ hn hMaj) hrule1 hp1 ?_
     intro sk hsk
     have hRec : Ev P lsC [sk, sSucc, sZero, sMot]
         (.app (.app (.app (.app (.const r us_r) (.var 3) m0 r0)
@@ -1014,11 +1016,13 @@ theorem fire_nat_rec {P : Program} {r ind : Nat} {rules : List Rule}
             (S := SlotQ P (fun fv => ∀ (m : Nat) (sm : Slot), SlotQ P (RNat m) sm →
               AppQ P fv sm (fun fv' => ∀ (sih : Slot), SlotQ P (Q m) sih →
                 AppQ P fv' sih (Q (m + 1)))))
-            (SlotQ.of_name_var (i := 1) (s := sSucc) rfl hSucc) (by decide)
+            (SlotQ.of_name_var (i := 1) (s := sSucc) rfl hSucc)
+            (by simp only [List.length_cons, List.length_nil]; decide)
       have hargK : Ev P lsC [sk, sSucc, sZero, sMot] (.var 0) (RNat k) :=
         Ev.var (i := 0) (s := sk) rfl hsk
       exact Ev.app_strict hr3 h3 hargK fun _ hfv _ hav =>
-        PapR.fire_rec hc hfv (S := SlotQ P (RNat k)) (SlotQ.of_val hav) (by decide)
+        PapR.fire_rec hc hfv (S := SlotQ P (RNat k)) (SlotQ.of_val hav)
+          (by simp only [List.length_cons, List.length_nil]; decide)
           fun s0 _ s1 hs1 s2 hs2 s3 hs3 => ih s0 s1 s2 hs1 hs2 s3 hs3
     have hFn : Ev P lsC [sk, sSucc, sZero, sMot] (.var 1)
         (fun fv => ∀ (m : Nat) (sm : Slot), SlotQ P (RNat m) sm →
@@ -1072,9 +1076,11 @@ theorem EvC.nat_rec {P : Program} {r ind : Nat} {rules : List Rule}
   refine AppQ.mono (PapR.step_rec hc h2
     (S := SlotQ P (fun fv => ∀ (k : Nat) (sk : Slot), SlotQ P (RNat k) sk →
       AppQ P fv sk (fun fv' => ∀ (sih : Slot), SlotQ P (Q k) sih →
-        AppQ P fv' sih (Q (k + 1))))) hSucc (by decide)) fun _ h3 => ?_
+        AppQ P fv' sih (Q (k + 1))))) hSucc
+    (by simp only [List.length_cons, List.length_nil]; decide)) fun _ h3 => ?_
   intro n _ hMaj
-  exact PapR.fire_rec hc h3 (S := SlotQ P (RNat n)) hMaj (by decide)
+  exact PapR.fire_rec hc h3 (S := SlotQ P (RNat n)) hMaj
+    (by simp only [List.length_cons, List.length_nil]; decide)
     fun sm _ sz hz ss hs smaj hmaj =>
       fire_nat_rec hc hn lsC Q hrule0 hp0 hrule1 hp1 hus hrk hrih hr0 hr1 hr2 hr3
         n sm sz ss hz hs smaj hmaj
