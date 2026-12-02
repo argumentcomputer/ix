@@ -1807,16 +1807,21 @@ theorem unfoldDefinition_hint_irrel {env₁ env₂ : Env md}
   | const n _ =>
     dsimp only
     have hk := h n
-    cases hf1 : env₁.find? n <;> cases hf2 : env₂.find? n <;> rw [hf1, hf2] at hk
-    · rfl
-    · cases hk
-    · cases hk
-    · rename_i c1 c2
-      cases c1 <;> cases c2
-      all_goals first
-        | rfl
-        | (cases hk; rfl)
-        | (obtain ⟨rfl, rfl⟩ := hk; rfl)
+    cases hf1 : env₁.find? n with
+    | none =>
+      cases hf2 : env₂.find? n with
+      | none => rfl
+      | some _ => rw [hf1, hf2] at hk; exact nomatch hk
+    | some c1 =>
+      cases hf2 : env₂.find? n with
+      | none => rw [hf1, hf2] at hk; exact nomatch hk
+      | some c2 =>
+        rw [hf1, hf2] at hk
+        cases c1 <;> cases c2 <;> dsimp only at hk ⊢
+        all_goals first
+          | rfl
+          | exact nomatch hk
+          | (obtain ⟨rfl, rfl⟩ := hk; rfl)
   | _ => rfl
 
 /-- For every non-`Prop` structure (`tbl₁.structSort.evalOne ≠ 0`), `Rules.FireSem` is
@@ -1828,12 +1833,14 @@ theorem fireSem_nonProp_guards_irrel {tbl₁ tbl₂ : ProjTable md}
     Rules.FireSem (tbl₁.entry i) us ↔ Rules.FireSem (tbl₂.entry i) us := by
   constructor
   · intro _ hstruct
-    have h0 := Level.isEquiv_sound (by simpa [ProjTable.entry, hss] using hstruct) (fun _ => 1)
+    have h0 := Level.isEquiv_sound (by simpa [ProjTable.entry, ← hss] using hstruct) (fun _ => 1)
     rw [← Level.evalOne_eq] at h0
+    dsimp only [Level.eval] at h0
     exact absurd h0 hnz
   · intro _ hstruct
     have h0 := Level.isEquiv_sound (by simpa [ProjTable.entry] using hstruct) (fun _ => 1)
     rw [← Level.evalOne_eq] at h0
+    dsimp only [Level.eval] at h0
     exact absurd h0 hnz
 
 /-- Coherence of a prepended `added` constant list (produced by a re-checked / idempotent owned
@@ -2079,14 +2086,6 @@ theorem envWF_installIdempSpec_of_coherent {env X : Env md} {cis : List (Constan
   · obtain ⟨cX, hcX, hcEq⟩ := hcoh.coherent c hnew
     exact constWF_of_constCoherent_resolves hwfX hcX hcEq (hres c hnew)
 
-theorem constsResolve_piResult {env : Env md} :
-    ∀ {e : Expr md}, e.constsResolve env = true → e.piResult.constsResolve env = true
-  | .forallE _ b _, h => by
-    simp only [Expr.constsResolve, Bool.and_eq_true] at h
-    exact constsResolve_piResult h.2
-  | .bvar _, h | .fvar _ _, h | .sort _, h | .const _ _, h | .app _ _, h
-  | .lam _ _ _, h | .letE _ _ _ _, h | .lit _, h | .proj _ _ _, h => h
-
 /-- `RecCtorsStored` transfers from `X` to any leaf `env` satisfying `EnvExtThmBlind env X`,
 `EnvWF env`, and `RecCtorsResolved env`. -/
 theorem recCtorsStored_of_envExtThmBlind {env X : Env md}
@@ -2107,7 +2106,7 @@ theorem recCtorsStored_of_envExtThmBlind {env X : Env md}
     have htyRes : cvj.type.constsResolve env = true :=
       (hwf _ (List.mem_of_find?_eq_some hctorE)).2.2.1
     have hfnRes : (cvj.type.piResult).getAppFn.constsResolve env = true :=
-      constsResolve_getAppFn (constsResolve_piResult htyRes)
+      constsResolve_getAppFn (constsResolve_piResult cvj.type htyRes)
     rw [hhead] at hfnRes
     exact hx.find?_isSome_eq_nonThm hTX rfl hfnRes
   refine ⟨⟨cvj, hctorE, hpl, hnest, hne, htele⟩, ?_, ?_⟩
@@ -2294,8 +2293,14 @@ private theorem natOp_not_reserved {c : Key md} (hc : c ∈ natOpNames ∨ c ∈
   have hall2 : (natDivModNames (md := md)).all (fun k => !reservedBasisNames.contains k) = true := by
     cases md <;> decide
   rcases hc with h | h
-  · exact (Bool.not_eq_true _).mp (List.all_eq_true.mp hall1 c h)
-  · exact (Bool.not_eq_true _).mp (List.all_eq_true.mp hall2 c h)
+  · have h1 := List.all_eq_true.mp hall1 c h
+    cases hb : reservedBasisNames.contains c with
+    | false => rfl
+    | true => rw [hb] at h1; exact nomatch h1
+  · have h2 := List.all_eq_true.mp hall2 c h
+    cases hb : reservedBasisNames.contains c with
+    | false => rfl
+    | true => rw [hb] at h2; exact nomatch h2
 
 private theorem natOp_is_role {c : Key md} (hc : c ∈ natOpNames ∨ c ∈ natDivModNames) :
     keyIsRole c = true := by
@@ -2334,7 +2339,7 @@ private theorem natOpGuardInv_of_basis {env env₂ : Env md} {kind : BasisKind}
   rcases hns c (.defnInfo cv v hint) hf with hold | hres
   · exact hold
   · have hnm : cv.name = c := Ix.Kernel.Semantics.Env.find?_name hf
-    dsimp only at hres
+    dsimp only [ConstantInfo.name] at hres
     rw [hnm, natOp_not_reserved hc] at hres
     exact nomatch hres
 
@@ -2345,8 +2350,8 @@ theorem declRunJ_preserves_natOpGuardInv {env env₂ : Env md} {d : Declaration 
     NatOpGuardInv env₂ := by
   have hext : EnvExt env env₂ := declRunJ_envExt_routes hrun
   cases d with
-  | defnDecl cv value hint =>
-    obtain ⟨type', value', _, _, rfl, hnat, hdm⟩ := hrun
+  | defnDecl cv _ _ =>
+    obtain ⟨_, _, _, _, rfl, hnat, hdm⟩ := hrun
     intro c hc hst
     by_cases hceq : cv.name = c
     · subst hceq
@@ -2358,42 +2363,47 @@ theorem declRunJ_preserves_natOpGuardInv {env env₂ : Env md} {d : Declaration 
         exact hdiv.1.1.1.1
     · have hst0 : natOpStored env c = true := by
         unfold natOpStored at hst ⊢
-        rw [Env.find?_cons, if_neg hceq] at hst
+        rw [Env.find?_cons] at hst
+        dsimp only [ConstantInfo.name] at hst
+        rw [if_neg hceq] at hst
         exact hst
       exact natOpGuard_ext hext (hnop c hc hst0)
-  | thmDecl cv value =>
-    obtain ⟨type', value', _, _, _, rfl⟩ := hrun
-    refine natOpGuardInv_of_noNewNatOpDefn hnop hext fun c _ cv' v' h' hf => ?_
+  | thmDecl cv _ =>
+    obtain ⟨_, _, _, _, _, rfl⟩ := hrun
+    refine natOpGuardInv_of_noNewNatOpDefn hnop hext fun c _ _ _ _ hf => ?_
     rw [Env.find?_cons] at hf
+    dsimp only [ConstantInfo.name] at hf
     by_cases hceq : cv.name = c
     · rw [if_pos hceq] at hf; exact nomatch hf
     · rw [if_neg hceq] at hf; exact hf
-  | opaqueDecl cv value =>
-    obtain ⟨type', value', _, _, rfl⟩ := hrun
-    refine natOpGuardInv_of_noNewNatOpDefn hnop hext fun c _ cv' v' h' hf => ?_
+  | opaqueDecl cv _ =>
+    obtain ⟨_, _, _, _, rfl⟩ := hrun
+    refine natOpGuardInv_of_noNewNatOpDefn hnop hext fun c _ _ _ _ hf => ?_
     rw [Env.find?_cons] at hf
+    dsimp only [ConstantInfo.name] at hf
     by_cases hceq : cv.name = c
     · rw [if_pos hceq] at hf; exact nomatch hf
     · rw [if_neg hceq] at hf; exact hf
   | axiomDecl cv =>
-    rcases hrun with ⟨_, rfl⟩ | ⟨type', _, hbr⟩
+    rcases hrun with ⟨_, rfl⟩ | ⟨_, _, hbr⟩
     · exact hnop
     · rcases hbr with ⟨_, rfl⟩ | ⟨_, _, _, _, rfl⟩
-      · refine natOpGuardInv_of_noNewNatOpDefn hnop hext fun c _ cv' v' h' hf => ?_
+      · refine natOpGuardInv_of_noNewNatOpDefn hnop hext fun c _ _ _ _ hf => ?_
         rw [Env.find?_cons] at hf
+        dsimp only [ConstantInfo.name] at hf
         by_cases hceq : cv.name = c
         · rw [if_pos hceq] at hf; exact nomatch hf
         · rw [if_neg hceq] at hf; exact hf
       · exact hnop
-  | basisDecl kind => exact natOpGuardInv_of_basis hnop hrun
+  | basisDecl _ => exact natOpGuardInv_of_basis hnop hrun
   | quotDecl k _ =>
     cases k with
     | type => exact natOpGuardInv_of_basis hnop hrun
     | ctor | lift | ind | sound => subst hrun; exact hnop
-  | indDecl block nP =>
+  | indDecl block _ =>
     simp only [DeclRunJ] at hrun
     cases hpin : basisPinHit block with
-    | some kind => rw [hpin] at hrun; exact natOpGuardInv_of_basis hnop hrun
+    | some _ => rw [hpin] at hrun; exact natOpGuardInv_of_basis hnop hrun
     | none =>
       rw [hpin] at hrun
       refine natOpGuardInv_of_noNewNatOpDefn hnop hext fun c hc cv v hint hf => ?_
@@ -2416,18 +2426,18 @@ theorem declRunJ_preserves_natOpGuardInv {env env₂ : Env md} {d : Declaration 
         rcases hns c (.defnInfo cv v hint) hf with hold | hno
         · exact hold
         · exact absurd rfl (hno cv v hint)
-      · obtain ⟨ws, f, _, _, rfl, _⟩ := hT
+      · obtain ⟨ws, _, _, _, rfl, _⟩ := hT
         have hf' : (⟨(twinRecs ws ++ twinModels ws) ++ env.consts⟩ : Env md).find? c =
             some (.defnInfo cv v hint) := by
           simpa [List.append_assoc] using hf
         rcases env_find?_append_mem hf' with hold | ⟨hmem, hnm⟩
         · exact hold
         · rcases List.mem_append.mp hmem with hrec | hmod
-          · obtain ⟨w, _, heq⟩ := List.mem_map.mp hrec
+          · obtain ⟨_, _, heq⟩ := List.mem_map.mp hrec
             exact nomatch heq
           · obtain ⟨w, _, hw⟩ := List.mem_filterMap.mp hmod
             unfold TwinRecPart.modelInfo? at hw
-            obtain ⟨⟨cvm, mval, mh⟩, _, heq⟩ := Option.map_eq_some_iff.mp hw
+            obtain ⟨⟨_, _, _⟩, _, heq⟩ := Option.map_eq_some_iff.mp hw
             have hnmEq : (ConstantInfo.defnInfo cv v hint).name = auxKey w.cvW.name .model := by
               rw [← heq]; rfl
             have hcEq : c = auxKey w.cvW.name .model := hnm.symm.trans hnmEq
