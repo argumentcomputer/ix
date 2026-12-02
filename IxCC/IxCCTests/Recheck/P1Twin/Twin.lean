@@ -182,6 +182,8 @@ partial def tEvalConst (x : TCx) (k : Nat) (ls : Levels) (c : CId) : IO (Result 
   match p.table.resolveOf c with
   | some (.prim op) => tHeadValue x k ls (.prim op)
   | some (.word w op _) => tHeadValue x k ls (.word w op)
+  | some (.array op _) => tHeadValue x k ls (.array op)
+  | some (.limb op _) => tHeadValue x k ls (.limb op)
   | some (.csimp g vs _) =>
     match k with
     | 0 => pure .timeout
@@ -449,6 +451,26 @@ partial def tFire (x : TCx) (k : Nat) (h : Head) (ls : Levels) (args : List Slot
     | .resource r => pure (.resource r)
     | .trap => pure .trap
     | .stuck => pure .stuck
+  | .array op =>
+    match Program.arrayForceSlots op args with
+    | some (sα, toForce) =>
+      match ← tForceAll x k toForce with
+      | .ok vs => pure (p.arrayValue op ls sα vs)
+      | .timeout => pure .timeout
+      | .resource r => pure (.resource r)
+      | .trap => pure .trap
+      | .stuck => pure .stuck
+    | none => pure .stuck
+  | .limb op =>
+    match Program.limbForceSlots op args with
+    | some toForce =>
+      match ← tForceAll x k toForce with
+      | .ok vs => pure (p.limbValue op vs)
+      | .timeout => pure .timeout
+      | .resource r => pure (.resource r)
+      | .trap => pure .trap
+      | .stuck => pure .stuck
+    | none => pure .stuck
 
 partial def tForce (x : TCx) (k : Nat) (s : Slot) : IO (Result Value) := do
   x.visit (.force k s) []

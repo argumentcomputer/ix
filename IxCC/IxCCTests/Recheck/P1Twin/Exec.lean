@@ -103,7 +103,7 @@ def instAt (x : ECx) (c : CId) (ls : Levels) : Bool :=
 
 def headConst? : Head → Option CId
   | .ctor c | .quotMk c | .quotLift c | .recr c | .cases c => some c
-  | .prim _ | .word .. => none
+  | .prim _ | .word .. | .array _ | .limb _ => none
 
 def headSeenB (x : ECx) (ls : Levels) (h : Head) : Bool :=
   (match headConst? h with
@@ -114,14 +114,26 @@ def headSeenB (x : ECx) (ls : Levels) (h : Head) : Bool :=
         match x.p.table.resolveOf c with
         | some (.word w' op' _) => w' == w && op' == op
         | _ => false
+    | .array op => !x.en .seenWord || x.ch.reached.any fun c =>
+        match x.p.table.resolveOf c with
+        | some (.array op' _) => op' == op
+        | _ => false
+    | .limb op => !x.en .seenWord || x.ch.reached.any fun c =>
+        match x.p.table.resolveOf c with
+        | some (.limb op' _) => op' == op
+        | _ => false
     | _ => true)
 
 def headIgnoresB (ann : Ann) (h : Head) (ls : Levels) (j : Nat) : Bool :=
-  match headConst? h with
-  | some c => match ann.constRel? c with
-    | some cr => (cr.params[j]?.map (·.irrAt ls)).getD false
+  match h with
+  | .array op => !headReadsWith (fun _ => none) (fun _ => none) (.array op) j
+  | .limb op => !headReadsWith (fun _ => none) (fun _ => none) (.limb op) j
+  | _ =>
+    match headConst? h with
+    | some c => match ann.constRel? c with
+      | some cr => (cr.params[j]?.map (·.irrAt ls)).getD false
+      | none => false
     | none => false
-  | none => false
 
 def markerB : Slot → Bool
   | .val (.irr ..) => true
@@ -597,6 +609,8 @@ def children (p : Program) (more : List Term.Arg) : Call → List (String × Cal
     match p.table.resolveOf c with
     | some (.prim op) => [("prim", .headValue k ls (.prim op), [])]
     | some (.word w op _) => [("word", .headValue k ls (.word w op), [])]
+    | some (.array op _) => [("array", .headValue k ls (.array op), [])]
+    | some (.limb op _) => [("limb", .headValue k ls (.limb op), [])]
     | some (.csimp g vs _) => match k with
       | k + 1 => [("csimp", .eval k ls [] (.const g vs), [])]
       | 0 => []
@@ -689,6 +703,12 @@ def children (p : Program) (more : List Term.Arg) : Call → List (String × Cal
       | 0 => []
     | .prim _ => [("primArgs", .forceAll k args, [])]
     | .word .. => [("wordArgs", .forceAll k args, [])]
+    | .array op => match Program.arrayForceSlots op args with
+      | some (_, toForce) => [("arrayArgs", .forceAll k toForce, [])]
+      | none => []
+    | .limb op => match Program.limbForceSlots op args with
+      | some toForce => [("limbArgs", .forceAll k toForce, [])]
+      | none => []
   | .force k s =>
     match s, k with
     | .name t ρ ls, k + 1 => [("forceName", .eval k ls ρ t, [])]
@@ -724,6 +744,7 @@ def caseOf (p : Program) : Call → String
       | some .ordinary => "F2 recr" | some (.subsingleton ..) => "F3 recr subsingleton"
       | some .empty => "F4 recr empty" | none => "F2 recr (no kind)"
     | .cases _ => "F5 cases" | .prim _ => "F6 prim" | .word .. => "F6w word"
+    | .array _ => "F6a array" | .limb _ => "F6l limb"
     | .quotMk _ => "F7 Quot.mk" | .quotLift _ => "F8 Quot.lift"
   | .force .. => "force"
   | .forceAll .. => "forceAll"
