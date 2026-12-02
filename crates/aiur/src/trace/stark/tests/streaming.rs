@@ -1250,9 +1250,14 @@ fn width_priced_packer_avoids_splitting_wide_circuit_tail_when_shards_tie() {
   assert!(dynamic.len() >= 2);
   let wide_ci = dynamic[0];
   let narrow_ci = dynamic[1];
-  // Model a Blake3::compress-like wide circuit (~3,000 committed columns).
+  // Model a Blake3::compress-like wide circuit (~3,000 committed columns),
+  // and give `narrow_ci` enough cells so `shard_floor >= 5` and
+  // `max_parts >= 2` for `wide_ci`, ensuring Standard actually produces a
+  // 5-piece candidate that width-priced scoring rejects in favor of the
+  // 4-piece unsplit tail.
   backend.system.circuits[wide_ci].main_width = 2_400;
   backend.system.circuits[wide_ci].stage_2_width = 681;
+  backend.system.circuits[narrow_ci].main_width = 400;
   let width_of = |ci: usize| -> u128 {
     let c = &backend.system.circuits[ci];
     (c.main_width + c.stage_2_width + 3 * c.quotient_degree()) as u128
@@ -1262,10 +1267,6 @@ fn width_priced_packer_avoids_splitting_wide_circuit_tail_when_shards_tie() {
   // 3 full 2^18 chunks + 80,568-row trailing piece (whose naive dyadic split
   // `[65_536, 15_032]` saves 49,152 rows = ~152M cells > room/10 = 150M,
   // yet adds a ~3,093-column re-opening without reducing shard count).
-  // Give `narrow_ci` enough cells so `shard_floor >= 5` and `max_parts >= 2`
-  // for `wide_ci`, ensuring Standard actually produces a 5-piece candidate
-  // that width-priced scoring rejects in favor of the 4-piece unsplit tail.
-  backend.system.circuits[narrow_ci].main_width = 400;
   let mut rows: Vec<usize> =
     backend.system.circuits.iter().map(|c| c.preprocessed_height).collect();
   rows[wide_ci] = 3 * (1 << 18) + 80_568;
