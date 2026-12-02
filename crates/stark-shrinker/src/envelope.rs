@@ -11,8 +11,13 @@ use stark_key::security::min_zk_log_degree_for_arity;
 /// `IXAIUR2\0`, `IXAGGR2\0`, and KZG/Groth16 (`IXCMP*`/`IXBN*`) payloads.
 pub const ENVELOPE_MAGIC: &[u8; 9] = b"IXSTARK6\0";
 
-/// Envelope schema version.
+/// Envelope schema version for v1 ungrouped standalone Aiur proofs.
 pub const ENVELOPE_VERSION: u16 = 1;
+
+/// Envelope schema version for v3 Lean-compiled Aiur FRI-tailored proofs
+/// (`WideExport` / `lean-wide-v1` or standalone `.ixa` with `OuterFriParams`,
+/// FRI-arity height alignment, and `compact-v1` wire encoding).
+pub const AIUR_WIDE_ENVELOPE_VERSION: u16 = 3;
 
 /// Retired `v5` (`Fp^2`) is rejected fail-closed; only Protocol `v6` (`Fp^3`)
 /// and `v6-zk` (`Fp^3` hiding) are admitted.
@@ -24,8 +29,54 @@ pub const EXTENSION_DEGREE: u16 = 3;
 /// `FriBatching::Tensor` wire tag. Horner batching (`0`) is rejected fail-closed.
 pub const FRI_BATCHING_TENSOR: u8 = 1;
 
-/// Recursive verifier entrypoint wrapped by the shrinker.
+/// Recursive verifier entrypoint wrapped by the v1 standalone shrinker.
 pub const ENTRYPOINT: &str = "MultiStark::verify_multi_stark_proof";
+
+/// Statement-digest entrypoint wrapped by the v3 Lean-compiled Aiur shrinker
+/// (`CompressWrap::verify_root(0^8, statement_digest)`).
+pub const COMPRESS_WRAP_ENTRYPOINT: &str = "CompressWrap::verify_root";
+
+/// Aiur circuit-lowering identifier carried in v3 `IXSTARK6\0` headers and
+/// bound into the independent shrinker VK digest.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum AiurLowering {
+  /// Lean-exported `WideExport` (`lean-wide-v1`) circuits with FRI-tailored
+  /// function grouping and fixed scalar ROM tables (zero `MEMSEG` leakage).
+  LeanWideV1 = 1,
+  /// Standalone Lean-compiled `.ixa` circuits lowered via non-segmented ROMs
+  /// (zero `MEMSEG` leakage), used for unit tests or when `wide_export` is not
+  /// supplied.
+  CompiledTraceV1 = 2,
+  /// Reserved for optional medium-width Goldilocks `TilingExport2` (`W = 32..64`,
+  /// 3 circuits total) once GPU-benchmarked against grouped `LeanWideV1`.
+  LeanTiling2V1 = 3,
+}
+
+impl AiurLowering {
+  pub const fn tag(self) -> u8 {
+    self as u8
+  }
+
+  pub fn from_tag(tag: u8) -> Result<Self, String> {
+    match tag {
+      1 => Ok(Self::LeanWideV1),
+      2 => Ok(Self::CompiledTraceV1),
+      3 => Ok(Self::LeanTiling2V1),
+      other => Err(format!(
+        "unsupported IXSTARK6 v3 Aiur lowering tag {other} (expected 1=lean-wide-v1, 2=compiled-trace-v1, 3=lean-tiling2-v1)"
+      )),
+    }
+  }
+
+  pub const fn as_str(self) -> &'static str {
+    match self {
+      Self::LeanWideV1 => "lean-wide-v1",
+      Self::CompiledTraceV1 => "compiled-trace-v1",
+      Self::LeanTiling2V1 => "lean-tiling2-v1",
+    }
+  }
+}
 
 /// Domain separation context for independent shrinker verifying-key pinning.
 const SHRINKER_VK_CONTEXT: &str = "ix/stark-shrinker/v1/vk";
@@ -162,10 +213,63 @@ pub fn is_shrunk(bytes: &[u8]) -> bool {
   bytes.starts_with(ENVELOPE_MAGIC)
 }
 
+/// Read the `IXSTARK6\0` envelope schema version (`1` = standalone `.ixa`
+/// Aiur, `2` = Plonkish `FixedRoot` (`B3_All`), `3` = either Plonkish
+/// `Blake3Air` (`141`-byte header) or Lean-compiled Aiur FRI-tailored
+/// (`143`-byte header, disambiguated by [`is_aiur_wide_envelope`])).
+pub fn envelope_version(bytes: &[u8]) -> Result<u16, String> {
+  if bytes.len() < ENVELOPE_MAGIC.len() + 2 {
+    return Err("IXSTARK6 envelope too short to contain version".into());
+  }
+  if !is_shrunk(bytes) {
+    return Err("invalid magic: expected IXSTARK6\\0 envelope".into());
+  }
+  Ok(u16::from_le_bytes([
+    bytes[ENVELOPE_MAGIC.len()],
+    bytes[ENVELOPE_MAGIC.len() + 1],
+  ]))
+}
+
+/// Disambiguate a version-`3` `IXSTARK6\0` envelope between the 143-byte
+/// Lean-compiled Aiur FRI-tailored header (`true`) and the 141-byte Plonkish
+/// `Blake3Air` header (`false`).
+///
+/// The two headers have distinct lengths (`143` vs `141`) and place `proof_len`
+/// at different offsets (`135..143` vs `133..141`), while Aiur v3 carries
+/// `lowering ∈ {1, 2, 3}` at offset `19`, `log_blowup ∈ {1..=4}` at `20..22`,
+/// and `key_policy ∈ {0, 1}` at offset `134`.
+pub fn is_aiur_wide_envelope(bytes: &[u8]) -> bool {
+  if envelope_version(bytes) != Ok(AIUR_WIDE_ENVELOPE_VERSION) {
+    return false;
+  }
+  let aiur_exact = bytes.get(135..143).is_some_and(|len_bytes| {
+    (1..=3).contains(&bytes[19])
+      && bytes[134] <= 1
+      && len_bytes.try_into().ok().is_some_and(|arr: [u8; 8]| {
+        u64::from_le_bytes(arr) == (bytes.len() - 143) as u64
+      })
+  });
+  if aiur_exact {
+    return true;
+  }
+  let plonkish_exact = bytes.get(133..141).is_some_and(|len_bytes| {
+    len_bytes.try_into().ok().is_some_and(|arr: [u8; 8]| {
+      u64::from_le_bytes(arr) == (bytes.len() - 141) as u64
+    })
+  });
+  if plonkish_exact {
+    return false;
+  }
+  // Fallback for tampered/truncated v3 envelopes: check Aiur v3 structural markers.
+  bytes.len() >= 143
+    && (1..=3).contains(&bytes[19])
+    && (1..=4).contains(&u16::from_le_bytes([bytes[20], bytes[21]]))
+    && bytes[134] <= 1
+}
+
 /// Independently derive the canonical shrinker verifying-key pin committing to
 /// mode, protocol parameters, ZK parameters, entrypoint identity, `system.vk_digest`,
 /// and the preprocessed Merkle cap root(s).
-#[allow(clippy::too_many_arguments)]
 pub fn compute_shrinker_vk_digest(
   mode: ShrinkMode,
   params: Parameters,

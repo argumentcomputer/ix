@@ -44,8 +44,9 @@ def runProveCmd (p : Cli.Parsed) : IO UInt32 := do
   let compress? ← match (p.flag? "compress").map (·.as! String) with
     | none =>
       if p.hasFlag "dev-kzg-srs" || p.hasFlag "dev-final-srs" || p.hasFlag "compression-out"
-          || p.hasFlag "curve" || p.hasFlag "bn254" || p.hasFlag "bls12-381" then
-        IO.eprintln "--dev-kzg-srs, --dev-final-srs, --compression-out, --curve, --bn254 and --bls12-381 require --compress"; return 1
+          || p.hasFlag "curve" || p.hasFlag "bn254" || p.hasFlag "bls12-381"
+          || p.hasFlag "aiur-shrinker" || p.hasFlag "dev-keys" then
+        IO.eprintln "--dev-kzg-srs, --dev-final-srs, --compression-out, --curve, --bn254, --bls12-381, --aiur-shrinker and --dev-keys require --compress"; return 1
       pure none
     | some output =>
       if !canCompress then
@@ -59,6 +60,8 @@ def runProveCmd (p : Cli.Parsed) : IO UInt32 := do
         let opts : Ix.Cli.CompressCmd.Options := {
           curve
           finalProof
+          aiurShrinker := p.hasFlag "aiur-shrinker"
+          devKeys := p.hasFlag "dev-keys"
           fresh
           out := (p.flag? "compression-out").map (·.as! String)
           devKzgSrs := p.hasFlag "dev-kzg-srs"
@@ -127,6 +130,8 @@ def proveCmd : Cli.Cmd := `[Cli|
     "compression-out" : String; "With --compress: directory for compression stage files; --fresh replaces prior stages there."
     "dev-kzg-srs";      "With --compress: generate local development inner KZG parameters. Final Groth16/PLONK proofs also require --dev-final-srs."
     "dev-final-srs"; "With --compress groth16 or plonk: generate and cache local development final keys. With --dev-kzg-srs, no Ignition parameters are required."
+    "aiur-shrinker"; "With --compress stark-128 / stark-128-zk: select the Lean-compiled Aiur shrinker (IXSTARK6 v3) instead of the default Plonkish FixedRoot EP1-Turbo shrinker."
+    "dev-keys"; "With --compress --aiur-shrinker: shrink with unpinned development keys, as `ix compress --aiur-shrinker --dev-keys` does; only `ix verify --dev-keys` accepts the result."
     "max-ram" : Nat;    "Aiur: the whole process's RAM budget in GiB, across all --jobs or --lanes (default: MemTotal less 20%). Pass it only to prove under less, such as a harness's cgroup limit."
 
   ARGS:

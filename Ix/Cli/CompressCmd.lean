@@ -18,6 +18,8 @@ structure Options where
   curve : String := "bn254"
   finalProof : UInt8 := 0
   compact : Bool := false
+  aiurShrinker : Bool := false
+  devKeys : Bool := false
   blake3Air : Bool := false
   compactRoot : Bool := false
   ep1CacheDir : Option String := none
@@ -119,6 +121,20 @@ def preflight (p : Cli.Parsed) (opts : Options) : IO String := do
     let envCompactRoot ← parseBoolEnv "IX_COMPACT_ROOT"
     let useBlake3Air := opts.blake3Air || envBlake3Air
     let useCompactRoot := opts.compactRoot || envCompactRoot
+    if opts.aiurShrinker then
+      if opts.blake3Air || opts.compactRoot || opts.ep1CacheDir.isSome || opts.ep1CacheMode.isSome then
+        throw <| IO.userError "--blake3-air, --compact-root, --ep1-cache-dir and --ep1-cache-mode are for the Plonkish shrinker (incompatible with --aiur-shrinker)"
+      let paramsDesc := if opts.compact then
+        "Lean-compiled Aiur ULTRA_COMPACT_400KB_ZK (lb=4, q=55, qpow=30, mla=3, lfp=8, 137.53b classical Johnson query-phase estimate)"
+      else
+        "Lean-compiled Aiur COMPACT_400KB_BALANCED (lb=4, q=58, qpow=28, mla=3, lfp=8, 141.39b classical Johnson query-phase estimate)"
+      let keysDesc := if opts.devKeys then ", unpinned development keys (--dev-keys)" else ", pinned keys"
+      if opts.finalProof == 4 then
+        return s!"Endpoint 1 Lean-compiled Aiur Fp^3 STARK shrinker (--stark-128-zk --aiur-shrinker, Protocol v6-zk, transparent, {paramsDesc}{keysDesc})"
+      else
+        return s!"Endpoint 1 Lean-compiled Aiur Fp^3 STARK shrinker (--stark-128 --aiur-shrinker, Protocol v6, transparent NON-ZK, {paramsDesc}{keysDesc})"
+    if opts.devKeys then
+      throw <| IO.userError "--dev-keys requires --aiur-shrinker with --stark-128 or --stark-128-zk"
     if useCompactRoot && opts.rootVk.isSome then
       throw <| IO.userError "--compact-root cannot be combined with --root-vk"
     match opts.ep1CacheMode with
@@ -147,8 +163,8 @@ def preflight (p : Cli.Parsed) (opts : Options) : IO String := do
       return s!"Endpoint 1 native Fp^3 STARK shrinker (--stark-128-zk, Protocol v6-zk, zero-knowledge by design; CertiFRI proves Lean-model ROM HVZK while no hiding property is proved for the shipped Rust prover, transparent, {paramsDesc}{extraDesc})"
     else
       return s!"Endpoint 1 native Fp^3 STARK shrinker (--stark-128, Protocol v6, transparent NON-ZK, {paramsDesc}{extraDesc})"
-  if opts.compact then
-    throw <| IO.userError "--compact requires --stark-128 or --stark-128-zk"
+  if opts.compact || opts.aiurShrinker || opts.devKeys then
+    throw <| IO.userError "--compact, --aiur-shrinker and --dev-keys require --stark-128 or --stark-128-zk"
   if opts.blake3Air || opts.compactRoot || opts.ep1CacheDir.isSome || opts.ep1CacheMode.isSome then
     throw <| IO.userError "--blake3-air, --compact-root, --ep1-cache-dir and --ep1-cache-mode require --stark-128 or --stark-128-zk"
   if opts.aiur.isSome && (opts.finalProof != 0 || opts.rootVk.isSome || opts.devFinalSrs || opts.curve != "bn254") then
@@ -226,32 +242,64 @@ private def compressProof (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proo
       | none => (false, (0 : UInt32))
     let proof ← match wrapper.claim with
       | .checkEnv .. => do
-        if useCompactRoot && opts.rootVk.isSome then
-          throw <| IO.userError "--compact-root cannot be combined with --root-vk"
-        let layout ← Compression.releaseRootLayout vk
-        let tNormStart ← IO.monoMsNow
-        let (rootVk, root) ← if useCompactRoot then do
-            let desc ← FormalCompress.compactRootProfileDesc
-            IO.eprintln s!"Normalizing aggregate root {addr} with compact 8-ary FRI ({desc}) for Plonkish STARK shrinking."
-            FormalCompress.normalizeCompact p ctx wrapper layout
-          else do
-            IO.eprintln s!"Normalizing aggregate root {addr} for Plonkish STARK shrinking."
-            let root ← FormalCompress.normalize p ctx wrapper layout
-            pure (vk, root)
-        let tNormEnd ← IO.monoMsNow
-        IO.eprintln s!"[compress] normalized root in {fmtElapsed tNormStart tNormEnd}."
-        Compression.releaseGpuMemory
-        IO.eprintln s!"Shrinking aggregate root {addr} with {setup}."
-        let tShrinkStart ← IO.monoMsNow
-        let envBytes ← StarkShrinker.shrinkFixedRootWithOptionsRaw rootVk layout root statement
-          (opts.ep1CacheDir.getD "") (opts.ep1CacheMode.getD "")
-          isZk opts.compact useBlake3Air useCompactRoot hasDevice deviceU32
-        let tShrinkEnd ← IO.monoMsNow
-        IO.eprintln s!"[compress] shrunk root in {fmtElapsed tShrinkStart tShrinkEnd} (total {fmtElapsed tStart tShrinkEnd})."
-        pure envBytes
+        if opts.aiurShrinker then
+          let verifierPath ← FormalAiur.verifierArtifactPath p
+          let pinnedDigest ← StarkShrinker.pinnedVerifierDigest
+          let rawAggr ← FormalAggregate.rawProof .aggr wrapper.proof
+          let (outerPath, outerDigest, hop1Path, hop1Layout, wideBin, wideCache) ←
+            if opts.devKeys then
+              IO.eprintln StarkShrinker.devKeysWarning
+              let root? ← try some <$> FormalAiur.repoRoot catch _ => pure none
+              let (wideBin, wideCache) ← StarkShrinker.resolveWideExport root?
+              let (outerPath, hop1Path, hop1Layout) ←
+                StarkShrinker.resolveAiurArtifacts verifierPath true
+              pure (outerPath, ByteArray.empty, hop1Path, hop1Layout, wideBin, wideCache)
+            else
+              StarkShrinker.noteIgnoredDevVariables
+              pure (verifierPath, pinnedDigest, "", "", "", "")
+          Compression.releaseGpuMemory
+          let hopsLabel := if hop1Path.isEmpty then "1-hop Aiur v3"
+            else "2-hop Aiur v3 (CompressWrap -> StarkShrink)"
+          let keysLabel := if opts.devKeys then "unpinned development keys" else "pinned keys"
+          IO.eprintln s!"Shrinking aggregate root {addr} with {setup} [{hopsLabel}, {keysLabel}]."
+          let tShrinkStart ← IO.monoMsNow
+          let envBytes ← StarkShrinker.shrinkAiurRaw
+            outerPath outerDigest hop1Path hop1Layout
+            vk statement rawAggr
+            isZk opts.compact hasDevice deviceU32
+            wideBin wideCache StarkShrinker.pinText opts.devKeys
+          let tShrinkEnd ← IO.monoMsNow
+          IO.eprintln s!"[compress] shrunk root (Aiur v3) in {fmtElapsed tShrinkStart tShrinkEnd} (total {fmtElapsed tStart tShrinkEnd})."
+          pure envBytes
+        else
+          if useCompactRoot && opts.rootVk.isSome then
+            throw <| IO.userError "--compact-root cannot be combined with --root-vk"
+          let layout ← Compression.releaseRootLayout vk
+          let tNormStart ← IO.monoMsNow
+          let (rootVk, root) ← if useCompactRoot then do
+              let desc ← FormalCompress.compactRootProfileDesc
+              IO.eprintln s!"Normalizing aggregate root {addr} with compact 8-ary FRI ({desc}) for Plonkish STARK shrinking."
+              FormalCompress.normalizeCompact p ctx wrapper layout
+            else do
+              IO.eprintln s!"Normalizing aggregate root {addr} for Plonkish STARK shrinking."
+              let root ← FormalCompress.normalize p ctx wrapper layout
+              pure (vk, root)
+          let tNormEnd ← IO.monoMsNow
+          IO.eprintln s!"[compress] normalized root in {fmtElapsed tNormStart tNormEnd}."
+          Compression.releaseGpuMemory
+          IO.eprintln s!"Shrinking aggregate root {addr} with {setup}."
+          let tShrinkStart ← IO.monoMsNow
+          let envBytes ← StarkShrinker.shrinkFixedRootWithOptionsRaw rootVk layout root statement
+            (opts.ep1CacheDir.getD "") (opts.ep1CacheMode.getD "")
+            isZk opts.compact useBlake3Air useCompactRoot hasDevice deviceU32
+          let tShrinkEnd ← IO.monoMsNow
+          IO.eprintln s!"[compress] shrunk root in {fmtElapsed tShrinkStart tShrinkEnd} (total {fmtElapsed tStart tShrinkEnd})."
+          pure envBytes
       | .catalog _ => do
         if opts.blake3Air || opts.compactRoot then
           throw <| IO.userError "--blake3-air and --compact-root require an aggregate CheckEnv proof (not Catalog)"
+        if opts.devKeys then
+          throw <| IO.userError "--dev-keys applies only to CheckEnv roots (IXSTARK6 v3); Catalog roots shrink with the standalone v1 shrinker against the pinned verifier artifact"
         let verifierPath ← FormalAiur.verifierArtifactPath p
         let pinnedDigest ← StarkShrinker.pinnedVerifierDigest
         let rawAggr ← FormalAggregate.rawProof .aggr wrapper.proof
@@ -329,6 +377,8 @@ def runCompressCmd (p : Cli.Parsed) : IO UInt32 := do
       curve
       finalProof
       compact := p.hasFlag "compact"
+      aiurShrinker := p.hasFlag "aiur-shrinker"
+      devKeys := p.hasFlag "dev-keys"
       blake3Air := p.hasFlag "blake3-air"
       compactRoot := p.hasFlag "compact-root"
       ep1CacheDir := (p.flag? "ep1-cache-dir").map (·.as! String)
@@ -406,7 +456,9 @@ def compressCmd : Cli.Cmd := `[Cli|
     "groth16"; "Add a final Groth16 proof using the selected curve and prepared, independently admitted circuit keys."
     "stark-128"; "Endpoint 1: shrink into a compact (~361 KiB) transparent 1-circuit Plonkish Protocol v6 (Fp^3) STARK (zero trusted setup, NON-ZK). 128-bit classical by the query-phase estimate, not proved for this verifier; about 85-bit post-quantum collision resistance with 32-byte BLAKE3."
     "stark-128-zk"; "Endpoint 1: shrink into a compact (~405 KiB) 1-circuit Plonkish Protocol v6-zk (Fp^3) STARK (zero trusted setup), blinded by design; CertiFRI proves an ROM HVZK theorem for a Lean v6-zk model, while no hiding property is proved for the shipped Rust prover. Security level as --stark-128."
-    "compact"; "With --stark-128 or --stark-128-zk: use 1-circuit Plonkish ULTRA_COMPACT_400KB_ZK (lb=4, q=55, qpow=30, mla=3, lfp=8, ~344-389 KiB; default COMPACT_400KB_BALANCED lb=4, q=58, qpow=28, mla=3, lfp=8, ~361-405 KiB)."
+    "compact"; "With --stark-128 or --stark-128-zk: use ULTRA_COMPACT_400KB_ZK (lb=4, q=55, qpow=30, mla=3, lfp=8; default COMPACT_400KB_BALANCED lb=4, q=58, qpow=28, mla=3, lfp=8)."
+    "aiur-shrinker"; "With --stark-128 or --stark-128-zk on CheckEnv roots: select the Lean-compiled Aiur FRI-tailored STARK shrinker (IXSTARK6 v3 143-byte header, zero hand-written Rust circuits) instead of the default Plonkish FixedRoot EP1-Turbo shrinker."
+    "dev-keys"; "With --aiur-shrinker: shrink with unpinned development keys (honouring IX_STARK_SHRINK_ARTIFACT / IX_COMPRESS_WRAP_ARTIFACT / IX_WIDE_EXPORT); proofs are marked as development proofs and only `ix verify --dev-keys` accepts them."
     "blake3-air"; "With --stark-128 or --stark-128-zk: use the native 16-row Blake3Air chip (3-hop Endpoint 1, ~6x faster; emits IXSTARK6 v3). Also enabled by IX_EP1_BLAKE3_AIR=1."
     "compact-root"; "With --stark-128 or --stark-128-zk: normalize the aggregate root with compact 8-ary FRI (default lb=2, q=108, qpow=28, mla=3, lfp=min(8, min_log - 1), zero HBM spill on 96 GiB GPUs; override via IX_COMPACT_ROOT_LB=2|3|4). Also enabled by IX_COMPACT_ROOT=1."
     "ep1-cache-dir" : String; "With --stark-128 or --stark-128-zk: persistent ProverKeyCache directory across recursive hops (overrides IX_EP1_CACHE_DIR / MULTI_STARK_PREPROC_CACHE_DIR)."

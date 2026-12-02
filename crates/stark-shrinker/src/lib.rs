@@ -16,10 +16,12 @@
 //! - Standalone (non-segmented) ROM eliminates cleartext `MEMSEG` count leakage
 //!   in `--stark-128-zk` proofs.
 
+pub mod aiur_shrinker;
 pub mod breakdown;
 pub mod circuit_merge;
 pub mod compact_codec;
 pub mod envelope;
+pub mod params;
 pub mod plonkish;
 
 use aiur::{
@@ -41,8 +43,24 @@ use multi_stark::{
 };
 use std::{path::Path, time::Instant};
 
+pub use aiur_shrinker::{
+  AIUR_CODEC_COMPACT_V1, AIUR_COMPACT_PARAMS, AIUR_DEFAULT_PARAMS,
+  AIUR_FAST_PARAMS, AIUR_PROFILE_NAMES, AIUR_PROFILES, AIUR_WIDE_HEADER_LEN,
+  AiurEntrypoint, AiurKeyPolicy, AiurKeys, AiurPackages, AiurPin, AiurPins,
+  AiurProveConfig, AiurShrinkEnvelope, AiurShrinkHeader, AiurShrinkOutput,
+  AiurShrinkVerifyReport, AiurShrinkerOptions, AiurStarkShrinker,
+  AiurStarkShrinkerVerifier, AiurVkPreimage, Hop1Layout, Hop1Pin, InnerProof,
+  MAX_AIUR_HOPS, PIN_UPDATE_COMMAND, PINNED_HOPS, PINNED_LOWERING,
+  WideExportTool, admitted_aiur_profile, aiur_profile_name,
+  compute_aiur_shrinker_vk_digest, default_wide_capacities_log,
+  derive_aiur_pins, derive_hop1_pin, peek_aiur_header, read_package,
+  shrink_aiur_1hop_with_package, shrink_aiur_2hop_with_packages,
+  verify_aiur_with_package,
+};
 pub use envelope::{
-  COMPACT_PARAMS, DEFAULT_PARAMS, ENVELOPE_MAGIC, HEADER_LEN, is_shrunk,
+  AIUR_WIDE_ENVELOPE_VERSION, AiurLowering, COMPACT_PARAMS,
+  COMPRESS_WRAP_ENTRYPOINT, DEFAULT_PARAMS, ENVELOPE_MAGIC, HEADER_LEN,
+  envelope_version, is_aiur_wide_envelope, is_shrunk,
 };
 pub use multi_stark::cache::CacheMode;
 pub use plonkish::{
@@ -952,6 +970,36 @@ mod tests {
         assert!(err.contains("not an admitted"), "{err}");
       }
     }
+  }
+
+  #[test]
+  fn compiled_verifier_and_verify_with_package_reject_corrupted_and_wrong_digest()
+   {
+    assert!(CompiledVerifier::from_package_bytes(&[]).is_err());
+    assert!(CompiledVerifier::from_package_bytes(b"IXAIUR-truncated").is_err());
+    assert!(CompiledVerifier::from_package_bytes(&[0xff; 64]).is_err());
+
+    let dir = std::env::temp_dir()
+      .join(format!("ix-stark-shrinker-pkg-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let bad_path = dir.join("corrupt.ixa");
+    std::fs::write(&bad_path, b"not a valid aiur package").unwrap();
+    let env = dummy_envelope(ShrinkMode::Stark128, DEFAULT_PARAMS);
+    assert!(
+      verify_with_package(&bad_path, &[0x11; 32], &env, &[0x22; 32], &[0x33; 32])
+        .is_err()
+    );
+    assert!(
+      verify_with_package(
+        &dir.join("missing.ixa"),
+        &[0x11; 32],
+        &env,
+        &[0x22; 32],
+        &[0x33; 32]
+      )
+      .is_err()
+    );
+    let _ = std::fs::remove_dir_all(&dir);
   }
 
   #[test]
