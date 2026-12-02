@@ -143,7 +143,7 @@ pub(crate) struct WidthCells<'a, F> {
 }
 
 impl<'a, F: Copy + Eq + Hash + Send + Sync> WidthCells<'a, F> {
-  #[cfg_attr(not(feature = "stark"), allow(dead_code))]
+  #[cfg(feature = "stark")]
   pub(crate) fn len(&self) -> usize {
     self.bucket.map_or(0, |bucket| bucket.words.len())
   }
@@ -578,7 +578,7 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
   /// Intern `words` into an already-resolved width bucket without allocating
   /// `slots` or per-cell multiplicity counters (demand-only pass).
   #[inline(always)]
-  pub(crate) fn intern_demand_bucket<W: Word>(
+  fn intern_demand_bucket<W: Word>(
     &mut self,
     bucket_id: usize,
     words: &[F],
