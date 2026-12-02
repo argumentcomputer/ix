@@ -729,7 +729,7 @@ def processEq (g : MVarId) (h : FVarId) : MetaM (Option MVarId) := do
     let ctorBoth ← do
       if (← isCtorHead a') then isCtorHead b' else pure false
     let simpleBoth ← do
-      if (a'.isFVar || b'.isFVar || ctorBoth) && (← isSimpleExpr 4 a') then isSimpleExpr 4 b'
+      if (a'.isFVar || b'.isFVar || ctorBoth) && (← isSimpleExpr 32 a') then isSimpleExpr 32 b'
       else pure false
     return some (a'.isFVar, b'.isFVar, isRefl, ctorBoth, simpleBoth)
   let some (aFVar, bFVar, isRefl, ctorBoth, simpleBoth) := info? | return some g
@@ -824,10 +824,10 @@ def provePre (ty0 : Expr) : TM Expr := timed "side condition" <| do
             return ← mkExpectedTypeHint (← mkEqSymm decl.toExpr) ty0
   -- Last resort: default-transparency reflexivity only when both sides are lightweight
   if let some (_, a, b) := ty.eq? then
-    if (← isSimpleExpr 4 a) && (← isSimpleExpr 4 b) then
+    if (← isSimpleExpr 32 a) && (← isSimpleExpr 32 b) then
       if (← isDefEq a b) then return ← mkExpectedTypeHint (← reflOf a) ty
   if ty.isAppOfArity ``HEq 4 then
-    if (← isSimpleExpr 4 (ty.getArg! 1)) && (← isSimpleExpr 4 (ty.getArg! 3)) then
+    if (← isSimpleExpr 32 (ty.getArg! 1)) && (← isSimpleExpr 32 (ty.getArg! 3)) then
       if (← isDefEq (ty.getArg! 1) (ty.getArg! 3)) then
         return ← mkExpectedTypeHint (← mkHEqRefl (ty.getArg! 1)) ty
   failC "pre" m!"cannot prove the side condition {ty}"
@@ -1437,7 +1437,7 @@ def closeByContra (g : MVarId) : TM Bool := timed "excluded-case check" <| g.wit
       if let some (_, a, b) := pty.eq? then
         let eqOk ← do
           if (← withReducibleAndInstances (isDefEq a b)) then pure true
-          else if (← isSimpleExpr 4 a) && (← isSimpleExpr 4 b) then isDefEq a b
+          else if (← isSimpleExpr 32 a) && (← isSimpleExpr 32 b) then isDefEq a b
           else pure false
         if eqOk then
           if (← isDefEq hp (← mkEqRefl a)) then
