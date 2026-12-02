@@ -3145,11 +3145,17 @@ private def testEmitVecPlanExcludesPtreqPair : Bool :=
     { alive := true, members := #[0], vecLanes := 4 },
     { alive := true, members := #[1], vecLanes := 2 },
     { alive := true, members := #[2], vecLanes := 4 }]
+  let orderedGrouped : Array GroupState := #[
+    { alive := true, members := #[0], vecLanes := 4 },
+    { alive := true, members := #[1, 2], vecLanes := 1 }]
   let vpPair := emitVecPlan chips ordered #[true, true, false]
   let vpSingle := emitVecPlan chips ordered #[true, false, false]
+  let vpGrouped := emitVecPlan chips orderedGrouped #[true, true, false]
   vpPair == #[Json.arr #[toJson "Prog::hot", toJson 4]] &&
     vpSingle == #[Json.arr #[toJson "Prog::f40", toJson 4],
-                  Json.arr #[toJson "Prog::hot", toJson 4]]
+                  Json.arr #[toJson "Prog::f106", toJson 2],
+                  Json.arr #[toJson "Prog::hot", toJson 4]] &&
+    vpGrouped == #[Json.arr #[toJson "Prog::f40", toJson 4]]
 
 #guard testEmitVecPlanExcludesPtreqPair
 
