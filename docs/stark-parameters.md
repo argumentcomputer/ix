@@ -92,7 +92,10 @@ theorem covers the shipped Rust `multi-stark` `v6` verifier (see
      pairwise distinct in Lean (`CertiFri.P3.Blake3Domain.mode_injective`,
      `v6Zk_keyWords_ne_nonZk`, `Ix.Cert.Compression.StarkShrinker.Blake3Domain.*`).
 4. **`vk_digest` and key header binding:** The dense `stark-key` v6 wire format
-   (`crates/stark-key/src/lib.rs`) writes `protocol_version = 6`,
+   (`crates/stark-key/src/lib.rs`) writes the key layout version `7`
+   (`KEY_LAYOUT_VERSION`: the Protocol v6 header with the pinning flag; keys of
+   the earlier layout `6`, without the flag, are rejected; the version is bound
+   neither into `vk_digest` nor into the challenger seed),
    `extension_degree = 3`, `fri_batching = 1`, the 32-byte `vk_digest`
    (`BLAKE3 derive_key("multi-stark/v6/vk")` over all compiled circuits), and
    all seven commitment/FRI parameters into the header, followed by the
@@ -131,7 +134,7 @@ theorem covers the shipped Rust `multi-stark` `v6` verifier (see
    (`Ix/Cert/Compression/StarkShrinkerZk.lean`).
 7. **Stage-1 pinning of multi-shard batches** (`multi-stark`
    `ProofConfig::stage_1_pinning`, CertiFRI `CertiFri/Stark/Pinned.lean`,
-   CertiFRI `d599fe5`).
+   CertiFRI `d0d12be`).
 
    *Protocol.* After the batch preamble (system shape, fixed commitment,
    every shard header, the batch messages) the transcript squeezes one
@@ -283,24 +286,48 @@ theorem covers the shipped Rust `multi-stark` `v6` verifier (see
    whose call lookup is merged into a function group has a non-constant tag,
    so the check is not known to pass on honest IxVM statements.
 
-   *Which soundness statement applies.* CertiFRI's generated-key statements
-   (`verifyBytesPinned_soundness_v6_569_keyed_checked` for keys with fixed
-   traces, `_noFixed` for keys without; Ix
-   `Pinned.soundness_verifyBatchBytes_pinned_keyed`, `_noFixed`, every
-   accepted key being of one of the two kinds, `Pinned.keyOk_cases`) conclude
-   integer balance and fixed columns equal to the key's fixed traces, with a
-   leading term `5 (Q + 2 N_T + N) / 2^128` independent of the shard bound.
-   Their key checks split into `Pinned.keyedBaseOk` (template `Key.check`,
-   `admissible`, `pinningOk`, `mainWidthOk`), which every Aiur key passes, and
+   *Which soundness statement applies.* The main statements are CertiFRI's
+   field-balance statements for generated keys
+   (`verifyBytesPinned_soundness_v6_569_keyed_plain_field` for keys with fixed
+   traces, `_noFixed_plain_field` for keys without; Ix
+   `Pinned.soundness_verifyBatchBytes_pinned_keyed_field`, `_noFixed_field`,
+   every accepted key being of one of the two kinds, `Pinned.keyOk_cases`).
+   They conclude `BatchStatementHoldsFieldPlain`: fixed columns equal to the
+   key's fixed traces, every constraint on every row, and lookup balance in
+   the field by fingerprint polynomial across all shards, with a leading term
+   `5 (Q + 2 N_T + N) / 2^128` independent of the shard bound. They are about
+   the Aiur profile the verifier runs, and their key checks are `Pinned.keyOk`,
+   `Pinned.keyedBaseOk` (template `Key.check`, `admissible`, `pinningOk`,
+   `mainWidthOk`) and `Pinned.keyedPlainOk` (`constraintsPlainOk`: no
+   constraint reads the lookup trace or a public value), which the IxVM,
+   recursive verifier and aggregation keys pass. Under the weight check
+   `Pinned.keyedWeightOk` (`Model.balanceKeyOk'`, which those keys pass too)
+   and batch messages of multiplicity `±1`, the field balance becomes a count
+   over the integers by fingerprint polynomial
+   (`Pinned.tableBalanceFp_of_field`) and integer balance of the messages up
+   to trailing zeros (`Pinned.intBalancedTrim_of_field`): grouped circuits pad
+   the call of a short function with zeros up to the arity of the group, so a
+   message and the same message followed by zeros are counted as one.
+
+   The integer-balance statements (`Pinned.soundness_verifyBatchBytes_pinned_keyed`,
+   `_noFixed`) conclude balance message by message, but need
    `Pinned.keyedBalanceOk` (`Model.balanceKeyOk`: one arity per channel tag
    and a constant tag on every lookup), which the IxVM, recursive verifier and
    aggregation keys fail (call channel `1` with one arity per function, ROM
    channel `2` with one per width, function groups' lookups with a
-   non-constant first argument). For those keys the fixed-key statement
-   (`Pinned.soundness_verifyBatchBytes_pinned_v6_569`) is the one that
-   applies, with leading term `(S + 11)(Q + N) / 2^128`. Every Aiur key
-   checked passes `constraintsPlainOk` (no constraint reads the lookup trace
-   or a public value).
+   non-constant first argument). The fixed-key statement
+   (`Pinned.soundness_verifyBatchBytes_pinned_v6_569`), with leading term
+   `(S + 11)(Q + N) / 2^128`, applies to every accepted key under
+   `Pinned.keyOk` alone.
+
+   *Which verifier runs.* `ix verify` decides acceptance of IxVM and
+   aggregation batch proofs with the Lean verifier
+   `Ix.Cert.MultiStark.verifyBatchBytes` (`Ix.Cli.BatchVerifier`), the
+   verifier of these statements, and requires the Rust verifier to agree;
+   `--rust-verifier` lets the Rust verifier alone decide. The generated-key
+   statements take the fixed traces as a hypothesis: `Ix.Cert.MultiStark.FixedTables`
+   computes them from the compiled program and `fixedCheck` checks that the
+   key commits to them.
 
 ---
 
