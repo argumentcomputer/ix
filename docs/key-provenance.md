@@ -39,8 +39,19 @@ This note states exactly what is proved about the verifying keys of the certifie
    bytes the prover library derives). The kernel cannot check this equation: the term is the whole
    IxVM key and `native_decide` is not used.
 
+   Recomputing the IxVM key from source in Lean (plan export, lowering, graph compilation, fixed
+   root) takes minutes, so it runs once per pin change in CI, not in every `ix verify`.
+
 4. **At verification time.** `ix verify` requires `BLAKE3(keyBytes) = pin` for the key it verifies
    against and decodes those bytes with `decodeKey`.
+
+## Rust's frontend folds
+
+multi-stark's frontend `Expr` operators fold constants while a circuit is built
+(`multi-stark/src/expr.rs`), so the graph compiler interns the leaves of the folded expression,
+not of the tree the lowering describes. `compileGraph` therefore compiles `AirExpr.ofOps e`
+(`Ix/Cert/MultiStark/ExprOps.lean`) for every constraint and lookup expression; the refinement
+theorem still concerns `lowerFullSystem`, through `eval_map_ofOps`.
 
 ## Trust boundary
 
@@ -54,6 +65,15 @@ under exactly these facts, none of them proved in the kernel:
 | `BLAKE3(keyBytes) = pin` for the bytes `ix verify` uses | runtime check in `ix verify` |
 | `BLAKE3(a) = BLAKE3(b) → a = b` on these inputs | assumption: collision resistance of BLAKE3 |
 | The compiled Lean code computes what the Lean definitions denote | assumption: Lean compiler and runtime (the same trust as running the Lean verifier) |
+
+The first two rows hold only once the pins in `tools/formal-aiur.keys` are regenerated for the
+current key layout and programs. Until then `check-formal-keys` fails, and the theorem says
+nothing about keys that are verified against those pins.
+
+The Lean side of the gate is
+`lake env lean --run Tests/Ix/KeyParity.lean pins tools/formal-aiur.keys`. For one program,
+use `… source <ixvm|verifier|aggregation> [rust.key]`, or compare a package against a Rust key
+with `… ixa <pkg.ixa> <rust.key>`.
 
 The Rust key builder is outside the boundary: its output is used only after its digest equals
 the digest of the Lean key. A Rust key that differs from the Lean key in any byte fails the pin.
