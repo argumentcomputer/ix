@@ -767,6 +767,76 @@ fn recompute_degrees(nodes: &[Node<Val>]) -> Result<Vec<u32>, String> {
   Ok(degrees)
 }
 
+
+/// The quotient of a circuit fits in its chunks for every trace height
+/// `n = 2^k`, `k <= Val::TWO_ADICITY` (multi-stark `ConstraintGraph::quotient_fits`,
+/// CertiFRI `Graph.quotientFits`). The recorded `max_constraint_degree` counts
+/// the transition selector as degree zero; on the trace domain it is the
+/// polynomial `X - g^-1` of degree one, so this check uses the true degrees:
+/// columns and the first-row and last-row selectors of degree `n - 1`, the
+/// transition selector of degree one. Every zero, and for every lookup group
+/// the product of its messages with a difference of the lookup trace and, for
+/// each lookup, its multiplicity times the other messages, has degree below
+/// `(quotient_degree + 1) * n`.
+fn check_quotient_fits(
+  nodes: &[Node<Val>],
+  zeros: &[NodeId],
+  lookups: &[Lookup<NodeId>],
+  max_constraint_degree: usize,
+  lookup_group_size: usize,
+) -> Result<(), String> {
+  let quotient_degree =
+    (max_constraint_degree.max(2) - 1).next_power_of_two() as u128;
+  let size = lookup_group_size.max(1);
+  let groups = lookups.len().div_ceil(size).max(1);
+  for k in 0..=Val::TWO_ADICITY {
+    let n = 1u128 << k;
+    let mut degs: Vec<u128> = Vec::with_capacity(nodes.len());
+    for node in nodes {
+      let d = match *node {
+        Node::Const(_) | Node::Public(_) => 0,
+        Node::Var(_) | Node::IsFirstRow | Node::IsLastRow => n - 1,
+        Node::IsTransition => 1,
+        Node::Add(a, b) | Node::Sub(a, b) => {
+          degs[a.0 as usize].max(degs[b.0 as usize])
+        },
+        Node::Mul(a, b) => {
+          degs[a.0 as usize].saturating_add(degs[b.0 as usize])
+        },
+        Node::Neg(a) => degs[a.0 as usize],
+      };
+      degs.push(d);
+    }
+    let cap = (quotient_degree + 1) * n;
+    let too_large = |what: &str| {
+      Err(format!(
+        "{what} does not fit {quotient_degree} quotient chunks at trace height 2^{k}"
+      ))
+    };
+    if zeros.iter().any(|z| degs[z.0 as usize] >= cap) {
+      return too_large("a constraint");
+    }
+    for g in 0..groups {
+      let start = (g * size).min(lookups.len());
+      let end = ((g + 1) * size).min(lookups.len());
+      let group = &lookups[start..end];
+      let arg_degs: Vec<u128> = group
+        .iter()
+        .map(|l| l.args.iter().map(|a| degs[a.0 as usize]).max().unwrap_or(0))
+        .collect();
+      let s = arg_degs.iter().fold(0u128, |acc, d| acc.saturating_add(*d));
+      if s.saturating_add(n - 1) >= cap {
+        return too_large("a lookup group");
+      }
+      for (l, m) in group.iter().zip(&arg_degs) {
+        if degs[l.multiplicity.0 as usize].saturating_add(s - m) >= cap {
+          return too_large("a lookup multiplicity");
+        }
+      }
+    }
+  }
+  Ok(())
+}
 fn decode_circuit(seg: &mut Seg<'_>) -> Result<Circuit<Val>, String> {
   let main_width = seg.u16()? as usize;
   let preprocessed_width = seg.u16()? as usize;
@@ -904,6 +974,13 @@ fn decode_circuit(seg: &mut Seg<'_>) -> Result<Circuit<Val>, String> {
       "max_constraint_degree {max_constraint_degree} does not match derived {expected_max_degree}"
     ));
   }
+  check_quotient_fits(
+    &nodes,
+    &zeros,
+    &lookups,
+    max_constraint_degree,
+    lookup_group_size,
+  )?;
   let graph = ConstraintGraph {
     nodes,
     degrees,
