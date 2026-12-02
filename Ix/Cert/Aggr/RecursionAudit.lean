@@ -6,6 +6,9 @@ import Ix.Cert.Aggr.KeyCanonical
 import Ix.Cert.Aggr.RecursionSim
 import Ix.Cert.Aggr.RecursionConsumer
 
+set_option pp.deepTerms true
+set_option pp.maxSteps 100000000
+
 set_option autoImplicit false
 
 /-! # Recursion soundness audit surface (`Ix.Cert.Aggr.RecursionAudit`)
@@ -410,7 +413,21 @@ end LeafStatement
                                                                       CertiFri.Exec.Stark.fixedRootQueries
                                                                         CertiFri.P3.GoldilocksExt3.starkModel
                                                                         (sysV.withFixedCommit default) TV;
-                                                                  CertiFri.Oracle.OracleComp.prob (fun r l => ⋯)
+                                                                  CertiFri.Oracle.OracleComp.prob
+                                                                      (fun r l =>
+                                                                        r.2 = true ∧
+                                                                          ∃ p,
+                                                                            p.length ≤ d ∧
+                                                                              ∃ n,
+                                                                                Ix.Cert.Aggr.Recursion.nodeAt R.children
+                                                                                      l (root r.1) p =
+                                                                                    some n ∧
+                                                                                  Ix.Cert.Aggr.RecursionIx.IsVmNode kA
+                                                                                      kV n ∧
+                                                                                    ¬Ix.Cert.Aggr.RecursionIx.LeafHolds
+                                                                                        kV
+                                                                                        (sysV.withFixedCommit default)
+                                                                                        TV n)
                                                                       (Ix.Cert.Aggr.Recursion.experiment R.verifier
                                                                         (Ix.Cert.Aggr.Recursion.afterSetup
                                                                           (Ix.Cert.Aggr.RecursionPinned.twoKeySetup
@@ -420,7 +437,21 @@ end LeafStatement
                                                                         root)
                                                                       [] ≤
                                                                     ↑(Ix.Cert.Aggr.Recursion.nodeBound b d) *
-                                                                      (⋯ + δ (NS + (Q + R.verifier.queries))) -/
+                                                                      (∑ i,
+                                                                          Ix.Cert.Aggr.RecursionPinned.twoKeyErr
+                                                                            (Ix.Cert.MultiStark.Pinned.aiurProfile kA)
+                                                                            (Ix.Cert.MultiStark.Pinned.aiurProfile kV)
+                                                                            (sysA.withFixedCommit default)
+                                                                            (sysV.withFixedCommit default) TA TV
+                                                                            (Ix.Cert.Aggr.RecursionPinned.vmKeyedErr
+                                                                              (Ix.Cert.MultiStark.Pinned.aiurProfile kV)
+                                                                              (sysA.withFixedCommit default)
+                                                                              (sysV.withFixedCommit default) TA TV)
+                                                                            i
+                                                                            (NS +
+                                                                              (NS + (Q + R.verifier.queries) +
+                                                                                R.verifier.queries)) +
+                                                                        δ (NS + (Q + R.verifier.queries))) -/
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.Aggr.RecursionDeployed.ix_aggregation_sound_deployed
 /-- info: @Ix.Cert.Aggr.RecursionDeployed.keyChecksPinnedImported_of_ixVerify : ∀
   {vk claimsBytes proofBytes sourceBytes : ByteArray} {key : CertiFri.P3.Wire.Key},
@@ -834,3 +865,165 @@ fun d =>
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.Aggr.RecursionConsumer.ix_aggregation_consumer_sound_formal
 /-- info: 'Ix.Cert.Aggr.RecursionConsumer.ix_aggregation_consumer_sound_formal' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.RecursionConsumer.ix_aggregation_consumer_sound_formal
+
+/-! ## Signatures of the IxVM bridge theorems the consumer statement uses -/
+
+/-- info: @Ix.Cert.IxVMBridge.ixvm_two_run_soundness_end_to_end : ∀ {vkBytes : ByteArray} {key : CertiFri.P3.Wire.Key}
+  {sys : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest}
+  {T : CertiFri.Exec.Stark.FixedTrace CertiFri.P3.Goldilocks} {idx : ℕ} (L : Ix.Cert.IxVMBridge.IxVMLink key sys T idx),
+  CertiFri.P3.Wire.decodeKey vkBytes = some key →
+    Ix.Cert.MultiStark.Pinned.keyOk key = true →
+      Ix.Cert.MultiStark.Pinned.keyedBaseOk key = true →
+        Ix.Cert.MultiStark.Pinned.keyedPlainOk key = true →
+          Ix.Cert.MultiStark.Pinned.noFixedOk key = false →
+            key.toPinnedSystem = some sys →
+              CertiFri.Exec.Stark.fixedTraceOk sys T = true →
+                key.preprocessedCommit = some #[CertiFri.P3.FixedKeygen.fixedRoot sys T] →
+                  key.params.logBlowup = 2 →
+                    128 ≤ key.params.numQueries →
+                      key.params.queryPowBits = 20 →
+                        ∀ (s₀ : CertiFri.P3.Digest),
+                          (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option ℕ),
+                              Ix.Cert.MultiStark.verifyBatchBytes vkBytes claimsBytes proofBytes maxLogDeg? = true →
+                                Ix.Cert.MultiStark.Pinned.batchPolicyOk key
+                                      (Ix.Cert.MultiStark.Pinned.proofMessagesBytes proofBytes) proofBytes =
+                                    true ∧
+                                  (Ix.Cert.MultiStark.Pinned.aiurProfile key).verifyBytesPinnedOf
+                                      CertiFri.P3.Encoding.keyedDigest vkBytes claimsBytes
+                                      (Ix.Cert.MultiStark.Pinned.proofMessagesBytes proofBytes) proofBytes =
+                                    true) ∧
+                            (∀ (G : CertiFri.P3.DomainSep.KeyedInput → CertiFri.P3.Digest)
+                                (claimsBytes messagesBytes proofBytes : ByteArray),
+                                (Ix.Cert.MultiStark.Pinned.aiurProfile key).verifyBytesPinnedOf G vkBytes claimsBytes
+                                    messagesBytes proofBytes =
+                                  (Ix.Cert.MultiStark.Pinned.aiurProfile key).verifyBytesPinnedOf G
+                                    (CertiFri.P3.Wire.encodeKey key) claimsBytes messagesBytes proofBytes) ∧
+                              CertiFri.P3.ByteLinkPinnedFixed.keyWith key (CertiFri.P3.FixedKeygen.fixedRoot sys T) =
+                                  key ∧
+                                have P := Ix.Cert.MultiStark.Pinned.aiurProfile key;
+                                have N := CertiFri.P3.ByteQueries.pinnedBatchQueries sys.fri.numQueries P.bounds.shards;
+                                have NT :=
+                                  CertiFri.Exec.Stark.fixedRootQueries CertiFri.P3.GoldilocksExt3.starkModel sys T;
+                                have SQ :=
+                                  P.bounds.shards *
+                                    CertiFri.Exec.Stark.shardQueriesPinnedSponge sys P.bounds.toBounds 32;
+                                ∃ verifyM,
+                                  CertiFri.P3.ByteLink.ComputesByteVerifier
+                                      (CertiFri.P3.ByteLinkPinnedFixed.fixedCheckOf P key sys T) (NT + N) verifyM ∧
+                                    ∀ (A : Type)
+                                      (adv : ByteArray → CertiFri.Oracle.OracleComp CertiFri.P3.ByteOracle.ByteAns A)
+                                      (Q W : ℕ),
+                                      (∀ (vk : ByteArray), (adv vk).QueryBound Q) →
+                                        (∀ (vk : ByteArray),
+                                            CertiFri.Oracle.OracleComp.QueryCost
+                                              (CertiFri.P3.TranscriptSim.transcriptLoad CertiFri.P3.DomainSep.v6Batch
+                                                (P.bounds.shards + 1))
+                                              (adv vk) W) →
+                                          ∀ (outB outA : A → ByteArray × ByteArray × ByteArray),
+                                            CertiFri.Oracle.OracleComp.prob
+                                                (fun out l =>
+                                                  Ix.Cert.IxVMBridge.AcceptedIn key l out.1.1 (outB out.1.2.1) ∧
+                                                    Ix.Cert.IxVMBridge.AcceptedIn key l out.1.1 (outA out.1.2.1) ∧
+                                                      ∃ dB dA,
+                                                        Ix.Cert.IxVMBridge.ClaimsFor idx dB (outB out.1.2.1).1 ∧
+                                                          Ix.Cert.IxVMBridge.ClaimsFor idx dA (outA out.1.2.1).1 ∧
+                                                            ¬Ix.Cert.IxVMBridge.Consumer2 dA dB)
+                                                (Ix.Cert.IxVMBridge.twoBatchExperiment verifyM key sys T adv outB outA)
+                                                [] ≤
+                                              CertiFri.P3.TightBound.tightBound P.bounds.shards NT N SQ Q W +
+                                                CertiFri.P3.TightBound.tightBound P.bounds.shards NT N SQ (Q + (NT + N))
+                                                  (W + (NT + N) * (P.bounds.shards + 1)) -/
+#guard_msgs (whitespace := lax) in #check @Ix.Cert.IxVMBridge.ixvm_two_run_soundness_end_to_end
+/-- info: @Ix.Cert.IxVMBridge.ixvmLink_formalKey : ∀ {groups : List (String × List String)} {id : String → Except String ℕ}
+  {cert : IxVM.CompiledCert id} {ex : Aiur.Execution.Export IxVM.F} {key : CertiFri.P3.Wire.Key}
+  {sys : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest},
+  Ix.Cert.MultiStark.FormalKey.buildExported groups = Except.ok ⟨id, cert⟩ →
+    IxVM.source.exportExecution [IxVM.entry] = Except.ok ex →
+      Ix.Cert.MultiStark.FormalKey.formalKeyOfCert cert ex = Except.ok key →
+        key.toPinnedSystem = some sys →
+          key.preprocessedCommit.isSome = true →
+            ∀
+              (R :
+                Ix.Cert.IxVMBridge.RootFacts cert
+                  (Ix.Cert.MultiStark.FormalKey.callableIndexOf (Ix.Cert.MultiStark.FormalKey.certBytecode cert ex))
+                  Ix.Cert.MultiStark.FormalKey.entryIndex),
+              have T :=
+                Ix.Cert.MultiStark.FixedTables.fixedTrace sys
+                  (Ix.Cert.MultiStark.FormalKey.fixedSourceOf ZMod.val
+                      (Ix.Cert.MultiStark.FormalKey.certBytecode cert ex)).fixedTables;
+              key.preprocessedCommit = some #[CertiFri.P3.FixedKeygen.fixedRoot sys T] ∧
+                Nonempty (Ix.Cert.IxVMBridge.IxVMLink key sys T Ix.Cert.MultiStark.FormalKey.entryIndex) -/
+#guard_msgs (whitespace := lax) in #check @Ix.Cert.IxVMBridge.ixvmLink_formalKey
+/-- info: @Ix.Cert.IxVMBridge.ixvmLink_formalKey_of_checks : ∀ {groups : List (String × List String)}
+  {id : String → Except String ℕ} {cert : IxVM.CompiledCert id} {ex : Aiur.Execution.Export IxVM.F}
+  {key : CertiFri.P3.Wire.Key} {sys : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest},
+  Ix.Cert.MultiStark.FormalKey.buildExported groups = Except.ok ⟨id, cert⟩ →
+    IxVM.source.exportExecution [IxVM.entry] = Except.ok ex →
+      Ix.Cert.MultiStark.FormalKey.formalKeyOfCert cert ex = Except.ok key →
+        key.toPinnedSystem = some sys →
+          key.preprocessedCommit.isSome = true →
+            Ix.Cert.IxVMBridge.rootChecksB cert
+                  (Ix.Cert.MultiStark.FormalKey.callableIndexOf (Ix.Cert.MultiStark.FormalKey.certBytecode cert ex))
+                  Ix.Cert.MultiStark.FormalKey.entryIndex =
+                true →
+              have T :=
+                Ix.Cert.MultiStark.FixedTables.fixedTrace sys
+                  (Ix.Cert.MultiStark.FormalKey.fixedSourceOf ZMod.val
+                      (Ix.Cert.MultiStark.FormalKey.certBytecode cert ex)).fixedTables;
+              key.preprocessedCommit = some #[CertiFri.P3.FixedKeygen.fixedRoot sys T] ∧
+                Nonempty (Ix.Cert.IxVMBridge.IxVMLink key sys T Ix.Cert.MultiStark.FormalKey.entryIndex) -/
+#guard_msgs (whitespace := lax) in #check @Ix.Cert.IxVMBridge.ixvmLink_formalKey_of_checks
+/-- info: @Ix.Cert.IxVMBridge.consumer_of_fieldPlainBase : ∀ {key : CertiFri.P3.Wire.Key}
+  {sys : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest}
+  {T : CertiFri.Exec.Stark.FixedTrace CertiFri.P3.Goldilocks} {idx : ℕ} (L : Ix.Cert.IxVMBridge.IxVMLink key sys T idx)
+  {B : CertiFri.Stark.BatchBounds} {pre : CertiFri.Stark.BatchPreamble CertiFri.P3.Goldilocks CertiFri.P3.Digest}
+  {d : Ix.Cert.IxVMBridge.Digest8},
+  CertiFri.Exec.Stark.BatchStatementHoldsFieldPlainBase CertiFri.P3.GoldilocksExt3.starkModel sys T
+      CertiFri.P3.Goldilocks.toZMod B pre →
+    Ix.Cert.MultiStark.Pinned.messagesOk key pre.headers.size pre.messages = true →
+      Ix.Cert.MultiStark.Pinned.batchRowsOk key pre = true →
+        (∀ q ∈ CertiFri.Exec.Stark.shardPairs pre,
+            (sys.circuits.getD q.2.2.1 default).preprocessedHeight = 0 ∨
+              2 ^ q.2.1.logDegrees.getD q.2.2.2 0 = (sys.circuits.getD q.2.2.1 default).preprocessedHeight) →
+          (∀ q ∈ CertiFri.Exec.Stark.shardPairs pre,
+              q.2.1.logDegrees.getD q.2.2.2 0 ≤ CertiFri.TwoAdicOps.twoAdicity CertiFri.P3.Goldilocks) →
+            CertiFri.Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sys pre + 1 < 2 ^ 63 →
+              Ix.Cert.IxVMBridge.batchClaimsFp pre = [Ix.Cert.IxVMBridge.claimFp idx d] →
+                ∀ (P : List (Aiur.Generic.SourceSemantics.Call IxVM.F) → Ix.Cert.IxVMBridge.Digest8 → Prop),
+                  IxVM.Refinement.CircuitSound P →
+                    ∃ value heap calls,
+                      Aiur.Generic.SourceSemantics.ObsFn IxVM.source.world IxVM.Refinement.verifyClaim
+                          [IxVM.Refinement.digestValue d] [] value heap calls ∧
+                        P calls d -/
+#guard_msgs (whitespace := lax) in #check @Ix.Cert.IxVMBridge.consumer_of_fieldPlainBase
+/-- info: @Ix.Cert.IxVMBridge.consumer2_of_fieldPlainBase : ∀ {key : CertiFri.P3.Wire.Key}
+  {sys : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest}
+  {T : CertiFri.Exec.Stark.FixedTrace CertiFri.P3.Goldilocks} {idx : ℕ} (L : Ix.Cert.IxVMBridge.IxVMLink key sys T idx),
+  IxVM.Consistency.CircuitComposed →
+    ∀ {B : CertiFri.Stark.BatchBounds}
+      {preB preA : CertiFri.Stark.BatchPreamble CertiFri.P3.Goldilocks CertiFri.P3.Digest}
+      {dB dA : Ix.Cert.IxVMBridge.Digest8},
+      CertiFri.Exec.Stark.BatchStatementHoldsFieldPlainBase CertiFri.P3.GoldilocksExt3.starkModel sys T
+          CertiFri.P3.Goldilocks.toZMod B preB →
+        CertiFri.Exec.Stark.BatchStatementHoldsFieldPlainBase CertiFri.P3.GoldilocksExt3.starkModel sys T
+            CertiFri.P3.Goldilocks.toZMod B preA →
+          Ix.Cert.MultiStark.Pinned.messagesOk key preB.headers.size preB.messages = true ∧
+              Ix.Cert.MultiStark.Pinned.batchRowsOk key preB = true ∧
+                (∀ q ∈ CertiFri.Exec.Stark.shardPairs preB,
+                    (sys.circuits.getD q.2.2.1 default).preprocessedHeight = 0 ∨
+                      2 ^ q.2.1.logDegrees.getD q.2.2.2 0 = (sys.circuits.getD q.2.2.1 default).preprocessedHeight) ∧
+                  (∀ q ∈ CertiFri.Exec.Stark.shardPairs preB,
+                      q.2.1.logDegrees.getD q.2.2.2 0 ≤ CertiFri.TwoAdicOps.twoAdicity CertiFri.P3.Goldilocks) ∧
+                    CertiFri.Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sys preB + 1 < 2 ^ 63 ∧
+                      Ix.Cert.IxVMBridge.batchClaimsFp preB = [Ix.Cert.IxVMBridge.claimFp idx dB] →
+            Ix.Cert.MultiStark.Pinned.messagesOk key preA.headers.size preA.messages = true ∧
+                Ix.Cert.MultiStark.Pinned.batchRowsOk key preA = true ∧
+                  (∀ q ∈ CertiFri.Exec.Stark.shardPairs preA,
+                      (sys.circuits.getD q.2.2.1 default).preprocessedHeight = 0 ∨
+                        2 ^ q.2.1.logDegrees.getD q.2.2.2 0 = (sys.circuits.getD q.2.2.1 default).preprocessedHeight) ∧
+                    (∀ q ∈ CertiFri.Exec.Stark.shardPairs preA,
+                        q.2.1.logDegrees.getD q.2.2.2 0 ≤ CertiFri.TwoAdicOps.twoAdicity CertiFri.P3.Goldilocks) ∧
+                      CertiFri.Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sys preA + 1 < 2 ^ 63 ∧
+                        Ix.Cert.IxVMBridge.batchClaimsFp preA = [Ix.Cert.IxVMBridge.claimFp idx dA] →
+              Ix.Cert.IxVMBridge.Consumer2 dA dB -/
+#guard_msgs (whitespace := lax) in #check @Ix.Cert.IxVMBridge.consumer2_of_fieldPlainBase
