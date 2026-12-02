@@ -366,20 +366,22 @@ def selectBsr64 (x : VReg) (a : Lir.Arg) : SelM (List (Inst VReg)) := do
   return pre ++ [.op (row .bsr .w64 .RM) [x] [.r a', .r a']]
 
 /-- Multi-result 64-bit limb primitives (`mulWide64`, `divWide64`,
-`addCarry64`, `subBorrow64`) — zero heap allocation. -/
+`addCarry64`, `subBorrow64`, `mulAddCarry64`) — zero heap allocation. -/
+def selectMulWide (i : Nat) (lo hi : VReg) (a b : Lir.Arg) : SelM (List (Inst VReg)) := do
+  if let (.v a', .v b') := (a, b) then
+    if let some m ← sinkLoad? b' i 8 then
+      fire "limb.mulWide.load"
+      return [.op (X86.Op.mulM .w64) [lo, hi] [.m m, .r a']]
+    if let some m ← sinkLoad? a' i 8 then
+      fire "limb.mulWide.load"
+      return [.op (X86.Op.mulM .w64) [lo, hi] [.m m, .r b']]
+  let (a', preA) ← argReg a
+  let (b', preB) ← argReg b
+  fire "limb.mulWide"
+  return preA ++ preB ++ [.op (X86.Op.mulM .w64) [lo, hi] [.r b', .r a']]
+
 def selectLimb (i : Nat) (r1 r2 : VReg) : Lir.LimbOp → SelM (List (Inst VReg))
-  | .mulWide64 a b => do
-      if let (.v a', .v b') := (a, b) then
-        if let some m ← sinkLoad? b' i 8 then
-          fire "limb.mulWide.load"
-          return [.op (X86.Op.mulM .w64) [r1, r2] [.m m, .r a']]
-        if let some m ← sinkLoad? a' i 8 then
-          fire "limb.mulWide.load"
-          return [.op (X86.Op.mulM .w64) [r1, r2] [.m m, .r b']]
-      let (a', preA) ← argReg a
-      let (b', preB) ← argReg b
-      fire "limb.mulWide"
-      return preA ++ preB ++ [.op (X86.Op.mulM .w64) [r1, r2] [.r b', .r a']]
+  | .mulWide64 a b => selectMulWide i r1 r2 a b
   | .divWide64 hi lo d => do
       let (hi', preHi) ← argReg hi
       let (lo', preLo) ← argReg lo
@@ -550,6 +552,34 @@ def selectLimb (i : Nat) (r1 r2 : VReg) : Lir.LimbOp → SelM (List (Inst VReg))
                 .fused (row .cmp .w64 .MR) [.r a', .r b'] (row .adc .w64 .MI8) [b1] [.r z0, .i 0],
                 .fused (row .cmp .w64 .MR) [.r z0, .r c'] (row .sbb .w64 .MI8) [r1] [.r d1, .i 0],
                 .fused (row .cmp .w64 .MR) [.r d1, .r r1] (row .adc .w64 .MI8) [r2] [.r b1, .i 0]]
+  | .mulAddCarry64 a b acc carry => do
+      if acc == .imm 0 && carry == .imm 0 then
+        fire "limb.mulAddCarry.zero"
+        selectMulWide i r1 r2 a b
+      else if acc == .imm 0 || carry == .imm 0 then
+        let addend := if carry == .imm 0 then acc else carry
+        let (x', preX) ← argReg addend
+        let pLo ← fresh
+        let pHi ← fresh
+        let mulIs ← selectMulWide i pLo pHi a b
+        fire "limb.mulAddCarry.one"
+        return preX ++ mulIs ++ [
+          .op leaRow [r1] [.m { base := some (.r pLo), index := some (x', .one) }],
+          .fused (row .cmp .w64 .MR) [.r r1, .r pLo] (row .adc .w64 .MI8) [r2] [.r pHi, .i 0]]
+      else
+        let (acc', preAcc) ← argReg acc
+        let (c', preC) ← argReg carry
+        let pLo ← fresh
+        let pHi ← fresh
+        let s1 ← fresh
+        let h1 ← fresh
+        let mulIs ← selectMulWide i pLo pHi a b
+        fire "limb.mulAddCarry"
+        return preAcc ++ preC ++ mulIs ++ [
+          .op leaRow [s1] [.m { base := some (.r pLo), index := some (acc', .one) }],
+          .fused (row .cmp .w64 .MR) [.r s1, .r pLo] (row .adc .w64 .MI8) [h1] [.r pHi, .i 0],
+          .op leaRow [r1] [.m { base := some (.r s1), index := some (c', .one) }],
+          .fused (row .cmp .w64 .MR) [.r r1, .r s1] (row .adc .w64 .MI8) [r2] [.r h1, .i 0]]
 
 def selectAssign (i : Nat) (x : VReg) : Lir.Rhs → SelM (List (Inst VReg))
   | .arg (.v a) => do

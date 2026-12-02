@@ -197,6 +197,10 @@ theorem limb_eval_agreeBelow {off : VReg} {ρ₁ ρ₂ : Env}
       simp only [LimbOp.uses, listLt_append] at hop
       simp only [LimbOp.eval, arg_eval_agreeBelow h hop.1.1, arg_eval_agreeBelow h hop.1.2,
         arg_eval_agreeBelow h hop.2]
+  | mulAddCarry64 a b acc carry =>
+      simp only [LimbOp.uses, listLt_append] at hop
+      simp only [LimbOp.eval, arg_eval_agreeBelow h hop.1.1.1, arg_eval_agreeBelow h hop.1.1.2,
+        arg_eval_agreeBelow h hop.1.2, arg_eval_agreeBelow h hop.2]
 
 theorem stmt_exec_agreeBelow {off : VReg} {ρ₁ ρ₂ ρ₁' : Env} {mem mem' : X86.Memory} {ctx : Word}
     (h : EnvAgreeBelow off ρ₁ ρ₂) {s : Stmt} (hs : listLt off s.uses = true)
@@ -349,6 +353,12 @@ theorem shiftLimb_eval {off : VReg} {ρ₁ ρ₂ : Env} (h : EnvShiftIncl off ρ
       obtain ⟨v1, h1, v2, h2, v3, h3, ho⟩ := hop
       simp only [shiftLimb, LimbOp.eval, Option.bind_eq_bind, shiftArg_eval h h1, shiftArg_eval h h2,
         shiftArg_eval h h3, Option.bind_some]
+      exact ho
+  | mulAddCarry64 a b acc carry =>
+      simp only [LimbOp.eval, Option.bind_eq_bind, Option.bind_eq_some_iff] at hop
+      obtain ⟨v1, h1, v2, h2, v3, h3, v4, h4, ho⟩ := hop
+      simp only [shiftLimb, LimbOp.eval, Option.bind_eq_bind, shiftArg_eval h h1, shiftArg_eval h h2,
+        shiftArg_eval h h3, shiftArg_eval h h4, Option.bind_some]
       exact ho
 
 theorem shiftStmt_exec {off : VReg} {ρC ρP ρ₂ ρC' : Env} {mem mem' : X86.Memory} {ctx : Word}

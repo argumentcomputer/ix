@@ -214,6 +214,7 @@ def limbOpJson : Lir.LimbOp → Json
   | .divWide64 hi lo d => arr [str "dw", argJson hi, argJson lo, argJson d]
   | .addCarry64 a b c => arr [str "ac", argJson a, argJson b, argJson c]
   | .subBorrow64 a b c => arr [str "sb", argJson a, argJson b, argJson c]
+  | .mulAddCarry64 a b acc carry => arr [str "mac", argJson a, argJson b, argJson acc, argJson carry]
 
 def limbOp? (j : Json) : Dec Lir.LimbOp := do
   match ← getArr j with
@@ -221,6 +222,8 @@ def limbOp? (j : Json) : Dec Lir.LimbOp := do
   | [.str "dw", hi, lo, d] => return .divWide64 (← arg? hi) (← arg? lo) (← arg? d)
   | [.str "ac", a, b, c] => return .addCarry64 (← arg? a) (← arg? b) (← arg? c)
   | [.str "sb", a, b, c] => return .subBorrow64 (← arg? a) (← arg? b) (← arg? c)
+  | [.str "mac", a, b, acc, carry] =>
+      return .mulAddCarry64 (← arg? a) (← arg? b) (← arg? acc) (← arg? carry)
   | _ => throw s!"bad Lir.LimbOp {j.compress}"
 
 def rhsJson : Lir.Rhs → Json

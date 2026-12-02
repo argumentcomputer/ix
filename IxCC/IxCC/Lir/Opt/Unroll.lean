@@ -70,6 +70,9 @@ def loopMapLimb (clonedDefs : Src.NatSet) (off c : Nat) : LimbOp → LimbOp
   | .subBorrow64 a b bin =>
       .subBorrow64 (loopMapArg clonedDefs off c a) (loopMapArg clonedDefs off c b)
         (loopMapArg clonedDefs off c bin)
+  | .mulAddCarry64 a b acc carry =>
+      .mulAddCarry64 (loopMapArg clonedDefs off c a) (loopMapArg clonedDefs off c b)
+        (loopMapArg clonedDefs off c acc) (loopMapArg clonedDefs off c carry)
 
 def loopMapStmt (clonedDefs : Src.NatSet) (off c : Nat) : Stmt → Stmt
   | .assign x r => .assign (loopMapReg clonedDefs off c x) (loopMapRhs clonedDefs off c r)

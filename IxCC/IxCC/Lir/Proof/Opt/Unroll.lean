@@ -1072,6 +1072,13 @@ private theorem loopMapLimb_eval {clonedDefs : Src.NatSet} {off c : Nat} {av : S
         loopMapArg_eval h hlt.1.1 (fun x hx => hav x (by simp [LimbOp.uses, hx])),
         loopMapArg_eval h hlt.1.2 (fun x hx => hav x (by simp [LimbOp.uses, hx])),
         loopMapArg_eval h hlt.2 (fun x hx => hav x (by simp [LimbOp.uses, hx]))]
+  | mulAddCarry64 a b acc carry =>
+      simp only [LimbOp.uses, listLt_append] at hlt
+      simp only [loopMapLimb, LimbOp.eval,
+        loopMapArg_eval h hlt.1.1.1 (fun x hx => hav x (by simp [LimbOp.uses, hx])),
+        loopMapArg_eval h hlt.1.1.2 (fun x hx => hav x (by simp [LimbOp.uses, hx])),
+        loopMapArg_eval h hlt.1.2 (fun x hx => hav x (by simp [LimbOp.uses, hx])),
+        loopMapArg_eval h hlt.2 (fun x hx => hav x (by simp [LimbOp.uses, hx]))]
 
 private theorem loopMapStmt_exec {clonedDefs : Src.NatSet} {off c : Nat} {av : Src.NatSet}
     {ρ₁ ρ₂ ρ₁' : Env} {mem mem' : X86.Memory} {ctx : Word}

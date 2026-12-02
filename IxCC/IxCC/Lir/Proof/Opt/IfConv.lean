@@ -180,6 +180,12 @@ theorem isHoistableStmt_exec {s : Stmt} (hh : isHoistableStmt s = true)
             obtain ⟨vb, hb⟩ := harg b (fun u hu => hdef u (by simp [Stmt.uses, LimbOp.uses, hu]))
             obtain ⟨vc, hc⟩ := harg c (fun u hu => hdef u (by simp [Stmt.uses, LimbOp.uses, hu]))
             exact ⟨_, _, by simp only [LimbOp.eval, ha, hb, hc, Option.bind_eq_bind, Option.bind_some]; rfl⟩
+        | mulAddCarry64 a b acc carry =>
+            obtain ⟨va, ha⟩ := harg a (fun u hu => hdef u (by simp [Stmt.uses, LimbOp.uses, hu]))
+            obtain ⟨vb, hb⟩ := harg b (fun u hu => hdef u (by simp [Stmt.uses, LimbOp.uses, hu]))
+            obtain ⟨vacc, hacc⟩ := harg acc (fun u hu => hdef u (by simp [Stmt.uses, LimbOp.uses, hu]))
+            obtain ⟨vc, hc⟩ := harg carry (fun u hu => hdef u (by simp [Stmt.uses, LimbOp.uses, hu]))
+            exact ⟨_, _, by simp only [LimbOp.eval, ha, hb, hacc, hc, Option.bind_eq_bind, Option.bind_some]; rfl⟩
       obtain ⟨v1, v2, hv⟩ := hop
       refine ⟨(ρ.insert r1 v1).insert r2 v2, by simp [Stmt.exec, hv], ?_, ?_⟩
       · intro d hd
@@ -472,6 +478,13 @@ theorem loopMapStmt_exec_agree {defs : Src.NatSet} {off k : Nat} {ρ₁ ρ₂ ρ
             obtain ⟨va, ha, vb, hb, vc, hc, he⟩ := hop
             exact ⟨va, loopMapArg_eval (fun u hu => hagree u (by simp [Stmt.uses, LimbOp.uses, hu])) ha,
               vb, loopMapArg_eval (fun u hu => hagree u (by simp [Stmt.uses, LimbOp.uses, hu])) hb,
+              vc, loopMapArg_eval (fun u hu => hagree u (by simp [Stmt.uses, LimbOp.uses, hu])) hc, he⟩
+        | mulAddCarry64 a b acc carry =>
+            simp only [loopMapLimb, LimbOp.eval, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at hop ⊢
+            obtain ⟨va, ha, vb, hb, vacc, hacc, vc, hc, he⟩ := hop
+            exact ⟨va, loopMapArg_eval (fun u hu => hagree u (by simp [Stmt.uses, LimbOp.uses, hu])) ha,
+              vb, loopMapArg_eval (fun u hu => hagree u (by simp [Stmt.uses, LimbOp.uses, hu])) hb,
+              vacc, loopMapArg_eval (fun u hu => hagree u (by simp [Stmt.uses, LimbOp.uses, hu])) hacc,
               vc, loopMapArg_eval (fun u hu => hagree u (by simp [Stmt.uses, LimbOp.uses, hu])) hc, he⟩
       have hm1 : loopMapReg defs off k r1 = k * off + r1 :=
         loopMapReg_mem_pos hk (hdefs r1 (by simp [Stmt.defs]))
@@ -2090,6 +2103,15 @@ private theorem stmt_exec_uses_defs_isSome {ρ ρ' : Env} {mem mem' : X86.Memory
             · exact arg_eval_isSome h1 x ha
             · exact arg_eval_isSome h2 x hb
             · exact arg_eval_isSome h3 x hc
+        | mulAddCarry64 a b acc carry =>
+            simp only [LimbOp.eval, Option.bind_eq_bind, Option.bind_eq_some_iff] at hv
+            obtain ⟨_, h1, _, h2, _, h3, _, h4, _⟩ := hv
+            simp only [LimbOp.uses, List.mem_append] at hu
+            rcases hu with ((ha | hb) | hacc) | hc
+            · exact arg_eval_isSome h1 x ha
+            · exact arg_eval_isSome h2 x hb
+            · exact arg_eval_isSome h3 x hacc
+            · exact arg_eval_isSome h4 x hc
       · exact env_isSome_insert (by simp)
       · simp
   | store w m a =>
@@ -2439,6 +2461,15 @@ private theorem ifConv_outer_exec_stmt {off : VReg} {tDefs fDefs : Src.NatSet}
               ifConv_outer_eval_arg hag (fun u hu => hok u (by simp [Stmt.uses, LimbOp.uses, hu])) h1,
               ifConv_outer_eval_arg hag (fun u hu => hok u (by simp [Stmt.uses, LimbOp.uses, hu])) h2,
               ifConv_outer_eval_arg hag (fun u hu => hok u (by simp [Stmt.uses, LimbOp.uses, hu])) h3,
+              Option.bind_some]; exact ho
+        | mulAddCarry64 a b acc carry =>
+            simp only [LimbOp.eval, Option.bind_eq_bind, Option.bind_eq_some_iff] at hv
+            obtain ⟨v1', h1, v2', h2, v3', h3, v4', h4, ho⟩ := hv
+            simp only [LimbOp.eval, Option.bind_eq_bind,
+              ifConv_outer_eval_arg hag (fun u hu => hok u (by simp [Stmt.uses, LimbOp.uses, hu])) h1,
+              ifConv_outer_eval_arg hag (fun u hu => hok u (by simp [Stmt.uses, LimbOp.uses, hu])) h2,
+              ifConv_outer_eval_arg hag (fun u hu => hok u (by simp [Stmt.uses, LimbOp.uses, hu])) h3,
+              ifConv_outer_eval_arg hag (fun u hu => hok u (by simp [Stmt.uses, LimbOp.uses, hu])) h4,
               Option.bind_some]; exact ho
       exact ⟨(ρ₂.insert r1 v1).insert r2 v2, by simp [Stmt.exec, hv2],
         envAgreeOuter_insert (envAgreeOuter_insert hag r1 v1) r2 v2⟩

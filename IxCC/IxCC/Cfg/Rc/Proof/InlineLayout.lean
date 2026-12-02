@@ -92,6 +92,9 @@ theorem le_limbOpMax (op : Lir.LimbOp) (acc : Nat) : acc ≤ limbOpMax op acc :=
     exact Nat.le_trans (le_argMax a acc) (Nat.le_trans (le_argMax b _) (le_argMax c _))
   | subBorrow64 a b c =>
     exact Nat.le_trans (le_argMax a acc) (Nat.le_trans (le_argMax b _) (le_argMax c _))
+  | mulAddCarry64 a b x c =>
+    exact Nat.le_trans (le_argMax a acc)
+      (Nat.le_trans (le_argMax b _) (Nat.le_trans (le_argMax x _) (le_argMax c _)))
 
 theorem le_rhsMax (r : Lir.Rhs) (acc : Nat) : acc ≤ rhsMax r acc := by
   cases r with
@@ -184,6 +187,7 @@ private theorem stmtMax_mono (st : Lir.Stmt) {a b : Nat} (h : a ≤ b) :
     | divWide64 y z w => exact argMax_mono w (argMax_mono z (argMax_mono y h1))
     | addCarry64 y z w => exact argMax_mono w (argMax_mono z (argMax_mono y h1))
     | subBorrow64 y z w => exact argMax_mono w (argMax_mono z (argMax_mono y h1))
+    | mulAddCarry64 y z u w => exact argMax_mono w (argMax_mono u (argMax_mono z (argMax_mono y h1)))
   | store _ m y => exact argMax_mono y (addrMax_mono m h)
   | call rs _ as => exact argsMax_mono as (maxList_mono rs h)
 
@@ -405,6 +409,11 @@ theorem limbOp_eval {bound : Nat} {e₁ e₂ : Lir.Env} (h : AgreeBelow bound e�
     obtain ⟨hc, h1⟩ := arg_lt_of_chain hop
     obtain ⟨hb, ha⟩ := arg_lt_of_chain h1
     simp only [Lir.LimbOp.eval, arg_eval h ha, arg_eval h hb, arg_eval h hc]
+  | mulAddCarry64 a b x c =>
+    obtain ⟨hc, h1⟩ := arg_lt_of_chain hop
+    obtain ⟨hx, h2⟩ := arg_lt_of_chain h1
+    obtain ⟨hb, ha⟩ := arg_lt_of_chain h2
+    simp only [Lir.LimbOp.eval, arg_eval h ha, arg_eval h hb, arg_eval h hx, arg_eval h hc]
 
 private theorem rhsMax_zero_le (r : Lir.Rhs) (acc : Nat) : rhsMax r 0 ≤ rhsMax r acc := by
   cases r with
@@ -424,6 +433,8 @@ private theorem limbOpMax_zero_le (op : Lir.LimbOp) (acc : Nat) :
   | divWide64 hi lo d => exact argMax_mono d (argMax_mono lo (argMax_mono hi (Nat.zero_le _)))
   | addCarry64 a b c => exact argMax_mono c (argMax_mono b (argMax_mono a (Nat.zero_le _)))
   | subBorrow64 a b c => exact argMax_mono c (argMax_mono b (argMax_mono a (Nat.zero_le _)))
+  | mulAddCarry64 a b x c =>
+    exact argMax_mono c (argMax_mono x (argMax_mono b (argMax_mono a (Nat.zero_le _))))
 
 theorem stmt_exec {bound : Nat} {e₁ e₂ : Lir.Env} (h : AgreeBelow bound e₁ e₂) {s : Lir.Stmt}
     (hs : stmtMax s 0 < bound) (mem : X86.Memory) (ctx : Lir.Word) :

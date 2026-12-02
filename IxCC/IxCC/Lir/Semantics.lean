@@ -201,6 +201,13 @@ def LimbOp.eval (ρ : Env) : LimbOp → Option (Word × Word)
       let diff := va - vb - UInt64.ofNat bin
       let bout : Word := if va.toNat < vb.toNat + bin then 1 else 0
       some (diff, bout)
+  | .mulAddCarry64 a b acc carry => do
+      let va ← a.eval ρ
+      let vb ← b.eval ρ
+      let vacc ← acc.eval ρ
+      let vcarry ← carry.eval ρ
+      let total := va.toNat * vb.toNat + vacc.toNat + vcarry.toNat
+      some (UInt64.ofNat total, UInt64.ofNat (total / 2 ^ 64))
 
 /-- One local statement. Calls are not local (`step` runs them), so a call
 here is `none`, as is every stuck case. -/

@@ -59,7 +59,7 @@ def isHoistableStmt : Stmt → Bool
       | .bsr64 _ | .load .. => false
   | .limb _ _ op =>
       match op with
-      | .mulWide64 .. | .addCarry64 .. | .subBorrow64 .. => true
+      | .mulWide64 .. | .addCarry64 .. | .subBorrow64 .. | .mulAddCarry64 .. => true
       | .divWide64 .. => false
   | .store .. | .call .. => false
 
@@ -98,6 +98,8 @@ def substLimb (env : Src.NatMap Arg) : LimbOp → LimbOp
   | .divWide64 hi lo d => .divWide64 (substArg env hi) (substArg env lo) (substArg env d)
   | .addCarry64 a b c => .addCarry64 (substArg env a) (substArg env b) (substArg env c)
   | .subBorrow64 a b c => .subBorrow64 (substArg env a) (substArg env b) (substArg env c)
+  | .mulAddCarry64 a b acc carry =>
+      .mulAddCarry64 (substArg env a) (substArg env b) (substArg env acc) (substArg env carry)
 
 def substStmt (env : Src.NatMap Arg) : Stmt → Stmt
   | .assign x r => .assign x (substRhs env r)

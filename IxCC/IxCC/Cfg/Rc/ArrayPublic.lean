@@ -10,6 +10,31 @@ and provides `Cfg.Rc.Public.lowerUnified`, which dispatches:
 
 set_option autoImplicit false
 
+namespace IxCC.Cfg.Rc.Native
+
+/-- Exact caller-saved clobber sets for the certified RC array route (`Gen.decArr` +
+`Rt.Rc.Array.Ops` + tagged-ABI wrappers): preserves all tight core RC clobbers from
+`Layout.clobbers` and adds minimal caller-saved clobber sets for leaf/read-only array runtime
+procedures (`arrClassFor`, `arrClassWords`, `Ops.size`, `Ops.get`, `Ops.allocCell`,
+`wrapEmpty`, `wrapSize`, `wrapGet`). Validated mechanically by `Xv.Validate` / `Xv.Stacking`. -/
+def Layout.arrClobbers (l : Layout) (base : Xv.Xl.Env) (fn : Lir.FunId) : List X86.GPR :=
+  let b := ArrayNative.arrBase l
+  if fn == b + 0 then [.rax, .rcx, .rdx, .rsi, .rdi]           -- arrClassFor (leaf, bsr + shl cl)
+  else if fn == b + 1 then [.rax, .rcx, .rdx, .rsi]            -- arrClassWords (leaf, shl cl)
+  else if fn == b + 5 then [.rax]                              -- Ops.size (1-load leaf)
+  else if fn == b + 6 then [.rax, .rcx, .rdx]                  -- Ops.get (bounds-checked load leaf)
+  else if fn == b + 13 then [.rax, .rcx, .rdx]                 -- Ops.allocCell (leaf allocator)
+  else if fn == ArrayNative.arrOpWrapperId l 0 then [.rax]     -- wrapEmpty
+  else if fn == ArrayNative.arrOpWrapperId l 2 then [.rax, .rcx, .r11] -- wrapSize
+  else if fn == ArrayNative.arrOpWrapperId l 3 then [.rax, .rcx, .rdx, .rsi, .r11] -- wrapGet
+  else l.clobbers base fn
+
+/-- Clobber environment for the certified RC array route. -/
+def Layout.arrEnv (l : Layout) (base : Xv.Xl.Env) : Xv.Xl.Env :=
+  { base with clobbers := l.arrClobbers base }
+
+end IxCC.Cfg.Rc.Native
+
 namespace IxCC.Cfg.Rc.ArrayPublic
 
 open IxCC.Cfg.Rc.Native

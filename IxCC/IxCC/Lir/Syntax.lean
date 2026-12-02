@@ -86,6 +86,8 @@ inductive LimbOp where
   | addCarry64 (a b c : Arg)
   /-- `(diff, bout)` of `a - b - (c != 0 ? 1 : 0)` with `bout ∈ {0, 1}` via `sbb`. -/
   | subBorrow64 (a b c : Arg)
+  /-- `(lo, hi)` of `a * b + acc + carry` (exact 128-bit result since `(2^64-1)^2 + 2*(2^64-1) = 2^128-1`). -/
+  | mulAddCarry64 (a b acc carry : Arg)
   deriving DecidableEq, Repr, Inhabited
 
 inductive Rhs where
@@ -194,6 +196,7 @@ def LimbOp.uses : LimbOp → List VReg
   | .divWide64 hi lo d => hi.uses ++ lo.uses ++ d.uses
   | .addCarry64 a b c => a.uses ++ b.uses ++ c.uses
   | .subBorrow64 a b c => a.uses ++ b.uses ++ c.uses
+  | .mulAddCarry64 a b acc carry => a.uses ++ b.uses ++ acc.uses ++ carry.uses
 
 def Stmt.uses : Stmt → List VReg
   | .assign _ r => r.uses

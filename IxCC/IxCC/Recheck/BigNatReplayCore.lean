@@ -73,6 +73,7 @@ private def encLimbOp : Lir.LimbOp → String
   | .divWide64 hi lo d => s!"dw({encArg hi},{encArg lo},{encArg d})"
   | .addCarry64 a b c => s!"ac({encArg a},{encArg b},{encArg c})"
   | .subBorrow64 a b c => s!"sb({encArg a},{encArg b},{encArg c})"
+  | .mulAddCarry64 a b acc c => s!"mac({encArg a},{encArg b},{encArg acc},{encArg c})"
 
 private def encRhs : Lir.Rhs → String
   | .arg a => s!"a({encArg a})"
@@ -489,6 +490,7 @@ private def limbOpJson : Lir.LimbOp → Json
   | .divWide64 hi lo d => arr [str "dw", argJson hi, argJson lo, argJson d]
   | .addCarry64 a b c => arr [str "ac", argJson a, argJson b, argJson c]
   | .subBorrow64 a b c => arr [str "sb", argJson a, argJson b, argJson c]
+  | .mulAddCarry64 a b acc c => arr [str "mac", argJson a, argJson b, argJson acc, argJson c]
 
 private def limbOpJson? (j : Json) : Dec Lir.LimbOp := do
   match ← getArr j with
@@ -496,6 +498,8 @@ private def limbOpJson? (j : Json) : Dec Lir.LimbOp := do
   | [.str "dw", hi, lo, d] => return .divWide64 (← argJson? hi) (← argJson? lo) (← argJson? d)
   | [.str "ac", a, b, c] => return .addCarry64 (← argJson? a) (← argJson? b) (← argJson? c)
   | [.str "sb", a, b, c] => return .subBorrow64 (← argJson? a) (← argJson? b) (← argJson? c)
+  | [.str "mac", a, b, acc, c] =>
+    return .mulAddCarry64 (← argJson? a) (← argJson? b) (← argJson? acc) (← argJson? c)
   | _ => throw s!"bad Lir.LimbOp: {j.compress}"
 
 private def rhsJson : Lir.Rhs → Json

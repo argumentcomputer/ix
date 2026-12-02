@@ -658,6 +658,21 @@ private def optStmt (sc : GvnScope) (sg : SegOpt) (fresh : VReg) (s : Stmt) :
             let eb := (argToSym (symOf sc) b).norm
             let ec := (argToSym (symOf sc) c).norm
             ((SymExpr.subBLo ea eb ec).norm, (SymExpr.subBHi ea eb ec).norm)
+        | .mulAddCarry64 a b acc carry =>
+            let ea := (argToSym (symOf sc) a).norm
+            let eb := (argToSym (symOf sc) b).norm
+            let eacc := (argToSym (symOf sc) acc).norm
+            let ecarry := (argToSym (symOf sc) carry).norm
+            let pLo := mkBin .mul .w64 ea eb
+            let pHi := (SymExpr.mulHi ea eb).norm
+            let s1 := (SymExpr.addCLo pLo eacc (.imm 0)).norm
+            let c1 := (SymExpr.addCHi pLo eacc (.imm 0)).norm
+            if ecarry == SymExpr.imm 0 then
+              (s1, mkBin .add .w64 pHi c1)
+            else
+              let lo := (SymExpr.addCLo s1 ecarry (.imm 0)).norm
+              let c2 := (SymExpr.addCHi s1 ecarry (.imm 0)).norm
+              (lo, mkBin .add .w64 (mkBin .add .w64 pHi c1) c2)
       -- Check if BOTH outputs are already known (constants or GVN hits)
       let res1? : Option Arg := match e1 with
         | .imm k => some (.imm k)
@@ -1108,11 +1123,78 @@ def pruneUnreachable (F : Func) : Func :=
         else none
       { F with blocks := kept.toArray }
 
-/-- Combined GVN + DSE + DCE + unreachable-block pruning pass on one function. -/
+/-! ## Fused `mulAddCarry64` peephole -/
+
+/-- Count total uses of every virtual register across a function. -/
+private def countUses (F : Func) : Src.NatMap Nat :=
+  let inc (m : Src.NatMap Nat) (x : VReg) : Src.NatMap Nat :=
+    m.insert x (m.getD x 0 + 1)
+  F.blocks.foldl (init := .leaf) fun m blk =>
+    let m1 := blk.term.uses.foldl inc m
+    let m2 := blk.term.edgeUses.foldl inc m1
+    blk.body.foldl (init := m2) fun acc st => st.uses.foldl inc acc
+
+private def isAddPair (u v : Arg) (x y : VReg) : Bool :=
+  (u == .v x && v == .v y) || (u == .v y && v == .v x)
+
+private def argUsesReg (a : Arg) (x : VReg) : Bool :=
+  a == .v x
+
+/-- Fuse canonical `mulWide64 + addCarry64(_, _, 0) + add` (3-stmt half-form) and
+`mulWide64 + 2×addCarry64(_, _, 0) + 2×add` (5-stmt full `BigNat.LimbOps.mulAddCarry64` form)
+into a single `.limb lo hi (.mulAddCarry64 a b acc carry)` statement whenever intermediates are
+single-use. Certified directly by `Lir.Opt.check` via `mulAddCarrySym`. -/
+def fuseMulAddCarryStmts (uses : Src.NatMap Nat) : List Stmt → List Stmt
+  | .limb pLo pHi (.mulWide64 a b) ::
+    .limb s1 c1 (.addCarry64 (.v pLo') acc (.imm 0)) ::
+    .limb lo c2 (.addCarry64 (.v s1') carry (.imm 0)) ::
+    .assign h1 (.bin .add .w64 u1 v1) ::
+    .assign hi (.bin .add .w64 u2 v2) :: rest =>
+      if pLo' == pLo && s1' == s1 && carry != .imm 0 &&
+          isAddPair u1 v1 pHi c1 && isAddPair u2 v2 h1 c2 &&
+          pLo != pHi && s1 != c1 && lo != c2 && lo != hi &&
+          pLo != s1 && pLo != c1 && pHi != s1 && pHi != c1 &&
+          !argUsesReg acc pLo && !argUsesReg acc pHi &&
+          !argUsesReg carry pLo && !argUsesReg carry pHi &&
+          !argUsesReg carry s1 && !argUsesReg carry c1 &&
+          uses.getD pLo 0 == 1 && uses.getD pHi 0 == 1 &&
+          uses.getD s1 0 == 1 && uses.getD c1 0 == 1 &&
+          uses.getD c2 0 == 1 && uses.getD h1 0 == 1 then
+        .limb lo hi (.mulAddCarry64 a b acc carry) :: fuseMulAddCarryStmts uses rest
+      else
+        .limb pLo pHi (.mulWide64 a b) ::
+          fuseMulAddCarryStmts uses
+            (.limb s1 c1 (.addCarry64 (.v pLo') acc (.imm 0)) ::
+             .limb lo c2 (.addCarry64 (.v s1') carry (.imm 0)) ::
+             .assign h1 (.bin .add .w64 u1 v1) ::
+             .assign hi (.bin .add .w64 u2 v2) :: rest)
+  | .limb pLo pHi (.mulWide64 a b) ::
+    .limb lo c1 (.addCarry64 (.v pLo') acc (.imm 0)) ::
+    .assign hi (.bin .add .w64 u1 v1) :: rest =>
+      if pLo' == pLo && isAddPair u1 v1 pHi c1 &&
+          pLo != pHi && lo != c1 && lo != hi &&
+          !argUsesReg acc pLo && !argUsesReg acc pHi &&
+          uses.getD pLo 0 == 1 && uses.getD pHi 0 == 1 && uses.getD c1 0 == 1 then
+        .limb lo hi (.mulAddCarry64 a b acc (.imm 0)) :: fuseMulAddCarryStmts uses rest
+      else
+        .limb pLo pHi (.mulWide64 a b) ::
+          fuseMulAddCarryStmts uses
+            (.limb lo c1 (.addCarry64 (.v pLo') acc (.imm 0)) ::
+             .assign hi (.bin .add .w64 u1 v1) :: rest)
+  | s :: rest => s :: fuseMulAddCarryStmts uses rest
+  | [] => []
+
+/-- Run `mulAddCarry64` fusion across all blocks of `F`. -/
+def fuseMulAddCarryFunc (F : Func) : Func :=
+  let uses := countUses F
+  { F with blocks := F.blocks.map fun blk => { blk with body := (fuseMulAddCarryStmts uses blk.body.toList).toArray } }
+
+/-- Combined GVN + DSE + DCE + `mulAddCarry64` fusion + unreachable-block pruning pass on one function. -/
 def gvnFunc (F : Func) : Func :=
   let F1 := gvnPassFunc F
   let F2 := pruneUnreachable F1
   let F3 := dseFunc F2
-  dceFunc F3
+  let F4 := dceFunc F3
+  fuseMulAddCarryFunc F4
 
 end IxCC.Lir.Opt

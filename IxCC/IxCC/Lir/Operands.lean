@@ -273,6 +273,13 @@ theorem LimbOp.eval_congr {op : LimbOp} {ρ ρ' : Env} (h : Agree op.uses ρ ρ'
       rw [Arg.eval_congr h'.append_left.append_left,
         Arg.eval_congr h'.append_left.append_right,
         Arg.eval_congr h'.append_right]
+  | mulAddCarry64 a b acc carry =>
+      have h' : Agree (((a.uses ++ b.uses) ++ acc.uses) ++ carry.uses) ρ ρ' := h
+      simp only [LimbOp.eval]
+      rw [Arg.eval_congr h'.append_left.append_left.append_left,
+        Arg.eval_congr h'.append_left.append_left.append_right,
+        Arg.eval_congr h'.append_left.append_right,
+        Arg.eval_congr h'.append_right]
 
 /-- The frame lemma for local statements: a statement's result
 depends only on its uses, and it changes only its definitions. -/
