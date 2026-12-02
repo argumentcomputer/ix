@@ -8,27 +8,37 @@ import IxCC.Ixon.PureHash
 Pure, total, Mathlib-free, IO-placeholder-free verifier over an explicit first-order
 parameter record `VerifyParams` (per `SOUNDNESS-REPORT.md` §4.1 and `rework/A2-statement-pack.md` §1):
 
-* **Zero IO placeholders / zero Channel 8 flags:** Every frame supplied by the prover
-  enters as first-order Lean data (`VerifyParams`), indexed once into path-compressed
-  radix tries (`Store`) with zero upfront hashing. Authentication (`Store.readAuth`,
-  `Store.readClaim`) runs pure total `Blake3.Pure.hash` (`blake3PureWords`) on first use;
-  absence of an assumed constant (`Store.absent`) replaces Channel 8 skip hints.
+* **Zero IO placeholders / zero placeholder BLAKE3 / zero Channel 8 flags:** Every frame
+  supplied by the prover enters as first-order Lean data (`VerifyParams`), indexed once into
+  path-compressed radix tries (`Store`) with zero upfront hashing. Authentication (`Store.readAuth`,
+  `Store.readClaim`) and all projection hashing (`H11`/`C3-3`) run pure total `Blake3.Pure.hash`
+  (`blake3PureWords`) with zero transitive references to `Wire.blake3Hash*` or `Wire.ioRead*`
+  (asserted at compile time in `RuntimeAudit.lean`). Absence of an assumed constant (`Store.absent`)
+  replaces Channel 8 skip hints.
 * **Shared certified core:** Reuses `IxCCAiur.IxVM.Wire`, `IxCCAiur.IxVM.IxonWire`,
   `IxCCAiur.IxVM.ClaimVerify` (`parseClaimContext`, `parseRevealInfo`, `verifyRevealStreamWith`,
-  `buildDeclsFromLoaded`, `runCertifiedKernelTrie`, `runInterleaved`, `seedsStored`,
-  `checkEvalEnvPair`, `checkRoleEquationsPure`, `nonInertBindingAddrs`, `allRolesBoundB`,
-  `isAssumedStepNode`, `buildOwnedDeclsAt`), and unmodified `Ix.Kernel`.
-* **All Stage-1 soundness fixes enforced uniformly:**
-  - `D2′`: owned standalone `.recr` and pure-recursor `.muts` blocks over an assumed
-    major inductive block are rejected (`buildOwnedDeclsAt` inside `runInterleaved`).
+  `buildDeclsFromLoaded`, `runCertifiedKernelTrie`, `runInterleavedWith`, `validatorAllowsNativePrims`,
+  `seedsStored`, `checkEvalEnvPair`, `checkRoleEquationsStrictFO`, `checkBindingRoleShapesFO`,
+  `nonInertBindingAddrs`, `allRolesBoundB`, `isAssumedStepNode`, `buildOwnedDeclsAt`), and
+  unmodified `Ix.Kernel`.
+* **Soundness fixes enforced uniformly:**
+  - `H11`/`C3-3`: zero placeholder BLAKE3 reachable from `IxCCAiur.IxVM.verify`.
+  - `V1`/`R2-1`: native `Int`/`BitVec`/`String` ops in `runInterleavedWith` are gated by
+    `validatorAllowsNativePrims validator` (enabled only for assumed-binding validators `4`/`11`,
+    forced to `PrimEnable.none` for validated validators `3`/`10`).
+  - `V3`/`V4`/`D2′`: owned standalone `.recr`, pure-recursor `.muts`, and owned projections
+    (`.iPrj`/`.cPrj`/`.rPrj`/`.dPrj`) never install unchecked from an assumed block; non-modeled
+    1-inductive blocks without inline recursors promote cleanly to owned and run through unmodified
+    `IxCK.checkNativeFast`, while all other assumed blocks fail closed (`buildOwnedDeclsAt`).
+  - `V5`: assumed constants and lazily loaded parent blocks reject unsafe/partial records
+    (`wConstIsUnsafe`) and inert/never-installed roles (`addrIsInertRole`, `anyCiNeverInstalled`).
   - `D2`: strict `seedsStored` check under `keyOfAddr rt` after kernel verification.
-  - `V1–V4`: Property-P `fromAssumed` worklist enforcement — no edge out of an
-    owned-class node (`ownerDeps`, `cDeps`, `implDeps`, `evLoad.childDeps`, `recDeps`,
-    advice deps) can ever classify a non-`asmSet` constant as assumed.
-  - `D5`: `allRolesBoundB rt` (all 108 roles `0..107`) enforced on `Binding` claims.
+  - `D5`/`B2-6`: `allRolesBoundB rt` (all 108 roles `0..107`), `checkRoleEquationsStrictFO`,
+    `res.1.hasStr`, and `checkBindingRoleShapesFO` enforced on `Binding` claims.
   - `D6`: `checkEvalEnvPair` compares types and normal forms with exact `exprEqFO`.
-  - `K2`/`K3`: assumed 0/≥2-ctor and modeled inductive blocks install `{}` caps and
-    no projection table (`buildAssumedMutsIndCis`).
+  - `K2`/`K3`/`A3-F6`: assumed inductive blocks fail closed on unknown 1-ctor result sorts,
+    guard `paramsBlind` by `!blockIsModeled`, and install `{}` caps with no projection table on
+    0/≥2-ctor and modeled blocks (`buildAssumedMutsIndCis`).
 * **Pure store lemmas:** `blobTrieLookup_insert_mem`, `index_*_mem`, `readAuth_sound`,
   `readClaim_sound`, and `readHint_lt` (strictly `[propext, Classical.choice, Quot.sound]`). -/
 
@@ -671,6 +681,9 @@ def collectAssumedNodeStore (s : Store) (rt : WRoleTable) (ownedSet : AddrNatTri
     (st : LoadedEnv) (todo : List WorkItem) : CollectNodeStep :=
   let c := pc.c
   let fail : CollectNodeStep := { ok := false, st := st, nextTodo := todo }
+  match addrIsInertRole rt addr || wConstIsUnsafe c with
+  | true => fail
+  | false =>
   match c.info with
   | .quot _ =>
     let eqDeps := lookupRoleListAddrs rt [.eq]
@@ -702,6 +715,9 @@ def collectAssumedNodeStore (s : Store) (rt : WRoleTable) (ownedSet : AddrNatTri
       match loadBlockCachedStore s st blockAddr with
       | none => fail
       | some (blkC, st0) =>
+        match wConstIsUnsafe blkC with
+        | true => fail
+        | false =>
         match blkC.info with
         | .muts ms =>
           match mutsHasIndc ms with
@@ -729,6 +745,9 @@ def collectAssumedNodeStore (s : Store) (rt : WRoleTable) (ownedSet : AddrNatTri
       match loadBlockCachedStore s st blockAddr with
       | none => fail
       | some (blkC, st0) =>
+        match wConstIsUnsafe blkC with
+        | true => fail
+        | false =>
         match blkC.info with
         | .muts ms =>
           match nthMutConst? idx ms with
@@ -816,7 +835,7 @@ def collectAssumedNodeStore (s : Store) (rt : WRoleTable) (ownedSet : AddrNatTri
       | false => usedRefIdxsOfWConst c
     finishAssumedRefsStore s rt addr c alreadyCached refInfo c.refs [] st todo
 
-def collectOwnedNodeStore (s : Store) (rt : WRoleTable) (useAssumed : Bool) (asmSet ownedSet : AddrNatTrie)
+def collectOwnedNodeStore (s : Store) (rt : WRoleTable) (_useAssumed : Bool) (_asmSet _ownedSet : AddrNatTrie)
     (addr : DigestWords) (pc : ParsedWConst) (alreadyCached childEnforce : Bool)
     (st : LoadedEnv) (todo : List WorkItem) : CollectNodeStep :=
   let c := pc.c
@@ -857,57 +876,12 @@ def collectOwnedNodeStore (s : Store) (rt : WRoleTable) (useAssumed : Bool) (asm
             let tailTodo := match isIndMuts with
               | true => .checkModel addr :: .exit addr false :: todo
               | false => .exit addr false :: todo
-            let extraRecOpt : Option (LoadedEnv × List DigestWords) :=
-              match c.info with
-              | .rPrj idx blockAddr =>
-                match useAssumed && !addrSetContains ownedSet blockAddr &&
-                      !addrSetContains evLoad.st.adviceSet blockAddr &&
-                      (addrSetContains asmSet blockAddr || addrSetContains evLoad.st.assumedSet blockAddr) with
-                | false => some (evLoad.st, [])
-                | true =>
-                  match basisKindOfRoleAddr? rt addr with
-                  | some _ => some (evLoad.st, [])
-                  | none =>
-                    match loadBlockCachedStore s evLoad.st blockAddr with
-                    | none => none
-                    | some (blkC, stB) =>
-                      match blkC.info with
-                      | .muts ms =>
-                        match mutsHasIndc ms with
-                        | false => some (stB, [])
-                        | true =>
-                          match nthMutConst? idx ms with
-                          | some (.recr r) =>
-                            let rawTree := buildRawWExprTree blkC.sharing
-                            let rInfo := (collectWRecFollowShare rawTree
-                              { refs := emptyWConstRefs, visitedShare := .empty } r).refs
-                            let bRefsTree := buildIdxDigestTree blkC.refs
-                            match resolveRefAddrsTree bRefsTree rInfo.constRefs with
-                            | none => none
-                            | some rcDeps =>
-                              match resolveRefAddrsTree bRefsTree rInfo.blobRefs with
-                              | none => none
-                              | some rbDeps =>
-                                match loadBlobsStore s rbDeps stB.blobs with
-                                | none => none
-                                | some blobsR =>
-                                  let rImpl := implicitDepsForAssumedConst rt addr rInfo.hasNatLit rInfo.hasStrLit
-                                  some ({ stB with blobs := blobsR }, listAppendDigestWords rcDeps rImpl)
-                          | some (.indc _) | some (.defn _) | none => none
-                      | .defn _ | .recr _ | .axio _ | .quot _ | .cPrj .. | .rPrj .. | .iPrj .. | .dPrj .. =>
-                        some (stB, [])
-              | .defn _ | .recr _ | .axio _ | .quot _ | .cPrj .. | .iPrj .. | .dPrj .. | .muts _ =>
-                some (evLoad.st, [])
-            match extraRecOpt with
-            | none => fail
-            | some (stFin, extraDeps) =>
-              let nextTodo :=
-                listAppendWorkItem (mkWorkItems childEnforce ownerDeps)
-                  (listAppendWorkItem (mkWorkItems childEnforce cDeps)
-                    (listAppendWorkItem (mkWorkItems false implDeps)
-                      (listAppendWorkItem (mkWorkItems false evLoad.childDeps)
-                        (listAppendWorkItem (mkAssumedWorkItems extraDeps) tailTodo))))
-              { ok := true, st := stFin, nextTodo := nextTodo }
+            let nextTodo :=
+              listAppendWorkItem (mkWorkItems childEnforce ownerDeps)
+                (listAppendWorkItem (mkWorkItems childEnforce cDeps)
+                  (listAppendWorkItem (mkWorkItems false implDeps)
+                    (listAppendWorkItem (mkWorkItems false evLoad.childDeps) tailTodo)))
+            { ok := true, st := evLoad.st, nextTodo := nextTodo }
 
 /-- Unified post-order DFS collector over pure `Store`:
 uses `s.absent addr` for assumed-node absence (no Channel 8 flags) and enforces Property P
@@ -1517,7 +1491,7 @@ def checkStoreFrontier (s : Store) (validator : Nat) (payload : ByteList) :
   | some (.compositional rt st _) => some (rt, st)
   | some (.selfContained ..) | none => none
 
-/-- Variant 4 (`Check`) verifier over `Store` (`D2′`, `D2`, `V1–V4`, `K2`, `K3`). -/
+/-- Variant 4 (`Check`) verifier over `Store` (`D2′`, `D2`, `V1`, `V3–V5`, `K2`, `K3`). -/
 def verifyCheckStore (s : Store) (validator : Nat) (payload : ByteList) : Nat :=
   match prepareCheckStore s validator payload with
   | none => 0
@@ -1529,7 +1503,7 @@ def verifyCheckStore (s : Store) (validator : Nat) (payload : ByteList) : Nat :=
       | false => 0
     | none => 0
   | some (.compositional rt st seeds) =>
-    match runInterleaved rt blake3PureWords st with
+    match runInterleavedWith (validatorAllowsNativePrims validator) rt blake3PureWords st with
     | some res =>
       match seedsStored rt blake3PureWords st res.1.trie seeds with
       | true => 1
@@ -1629,7 +1603,7 @@ def checkEnvStoreFrontier (s : Store) (validator : Nat) (payload : ByteList) :
   | some (.compositional rt st _) => some (rt, st)
   | some (.selfContained ..) | none => none
 
-/-- Variant 5 (`CheckEnv`) verifier over `Store` (`D2′`, `D2`, `V1–V4`, `K2`, `K3`). -/
+/-- Variant 5 (`CheckEnv`) verifier over `Store` (`D2′`, `D2`, `V1`, `V3–V5`, `K2`, `K3`). -/
 def verifyCheckEnvStore (s : Store) (validator : Nat) (payload : ByteList) : Nat :=
   match prepareCheckEnvStore s validator payload with
   | none => 0
@@ -1641,7 +1615,7 @@ def verifyCheckEnvStore (s : Store) (validator : Nat) (payload : ByteList) : Nat
       | false => 0
     | none => 0
   | some (.compositional rt st seeds) =>
-    match runInterleaved rt blake3PureWords st with
+    match runInterleavedWith (validatorAllowsNativePrims validator) rt blake3PureWords st with
     | some res =>
       match seedsStored rt blake3PureWords st res.1.trie seeds with
       | true => 1
@@ -1742,7 +1716,7 @@ def evalStoreFrontier (s : Store) (validator : Nat) (payload : ByteList) :
     | .selfContained .. => none
   | none => none
 
-/-- Variant 3 (`Eval`, `validator == 3`) verifier over `Store` (`D6` exact `exprEqFO`). -/
+/-- Variant 3 (`Eval`, `validator == 3`) verifier over `Store` (`D6` exact `exprEqFO`, `V1`). -/
 def verifyEvalStore (s : Store) (validator : Nat) (payload : ByteList) : Nat :=
   match prepareEvalStore s validator payload with
   | none => 0
@@ -1753,11 +1727,12 @@ def verifyEvalStore (s : Store) (validator : Nat) (payload : ByteList) : Nat :=
       | none => 0
       | some res => checkEvalEnvPair res.1 p.inKey p.outKey
     | .compositional rt st _ =>
-      match runInterleaved rt blake3PureWords st with
+      match runInterleavedWith (validatorAllowsNativePrims validator) rt blake3PureWords st with
       | none => 0
       | some res => checkEvalEnvPair res.1 p.inKey p.outKey
 
-/-- Variant 10 (`Binding`, `validator == 3`) verifier over `Store` (`D5` 108 roles + `D2` seeds). -/
+/-- Variant 10 (`Binding`, `validator == 3`) verifier over `Store` (`D5` 108 roles,
+`B2-6`/`#2920` strict role equations + `hasStr` + `checkBindingRoleShapesFO`, `D2` seeds). -/
 def verifyBindingStore (s : Store) (validator : Nat) (payload : ByteList) : Nat :=
   match Nat.beq validator 3 with
   | false => 0
@@ -1792,12 +1767,18 @@ def verifyBindingStore (s : Store) (validator : Nat) (payload : ByteList) : Nat 
                   match runCertifiedKernelTrie preOk ev ds with
                   | none => 0
                   | some res =>
-                    match checkRoleEquationsPure res.1 rt ev with
+                    match checkRoleEquationsStrictFO res.1 rt ev with
                     | false => 0
                     | true =>
-                      match seedsStored rt blake3PureWords st res.1.trie (nonInertBindingAddrs rt.bound) with
-                      | true => 1
+                      match res.1.hasStr with
                       | false => 0
+                      | true =>
+                        match checkBindingRoleShapesFO res.1 with
+                        | false => 0
+                        | true =>
+                          match seedsStored rt blake3PureWords st res.1.trie (nonInertBindingAddrs rt.bound) with
+                          | true => 1
+                          | false => 0
 
 /-- Deterministic assumption-frontier extractor over pure `Store`. -/
 def claimStoreFrontier (s : Store) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat) :
