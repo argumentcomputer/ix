@@ -64,6 +64,22 @@ private def legacyV6Layout (sys : ByteArray) : ByteArray :=
   let v6 := setU16LE sys 0 6
   v6.extract 0 pinFlagOffset ++ v6.extract (pinFlagOffset + 2) v6.size
 
+/-- The circuit count of a key (the `u16` after the eight parameters). -/
+private def circuitCount (sys : ByteArray) : Nat :=
+  (sys.get! (pinFlagOffset + 2)).toNat ||| ((sys.get! (pinFlagOffset + 3)).toNat <<< 8)
+
+/-- The offset of the fixed-trace commitment's tag, before one `u16` index per circuit. -/
+private def commitTagOffset (sys : ByteArray) : Nat := sys.size - 2 * circuitCount sys - 1
+
+/-- Whether the key has no fixed-trace commitment (its commitment tag is `0`). -/
+private def hasNoCommit (sys : ByteArray) : Bool := sys.get! (commitTagOffset sys) == 0
+
+/-- A key without fixed traces given a one-root fixed-trace commitment: no circuit has a fixed
+trace, so the commitment opens nothing. -/
+private def withEmptyCommit (sys : ByteArray) : ByteArray :=
+  let t := commitTagOffset sys
+  sys.extract 0 t ++ ⟨#[1, 1, 0]⟩ ++ ⟨Array.replicate 32 7⟩ ++ sys.extract (t + 1) sys.size
+
 private def readU64At (bs : ByteArray) (i : Nat) : Option Nat :=
   if i + 8 ≤ bs.size then
     some <| (List.range 8).foldl (fun acc k => acc ||| ((bs.get! (i + k)).toNat <<< (8 * k))) 0
@@ -314,6 +330,9 @@ def decoderParitySuite : IO (List TestSeq) := do
     (expectErr (StarkSystem.fromBytes (setU16LE baseFloorBytes 0 5)) "Protocol v6")
   tests := tests ++ test "negative: v6 key layout (no pinning flag) rejected by fromBytes"
     (expectErr (StarkSystem.fromBytes (legacyV6Layout baseFloorBytes)) "key layout 7")
+  tests := tests ++ test "negative: fixed-trace commitment with no fixed trace rejected by fromBytes"
+    (expectErr (StarkSystem.fromBytes (withEmptyCommit baseFloorBytes))
+      "commitment present with no preprocessed circuits")
   tests := tests ++ test "negative: Fp^2 extension_degree rejected by fromBytes"
     (expectErr (StarkSystem.fromBytes (setU16LE baseFloorBytes 2 2)) "cubic extension")
   tests := tests ++ test "negative: FriBatching::Horner tag rejected by fromBytes"
@@ -657,6 +676,10 @@ def suite : IO (List TestSeq) := do
       -- Negative control 5b: a key in the v6 layout, without the pinning flag, rejected
       tests := tests ++ test s!"{name}: v6 key layout rejected fail-closed"
         (!(← checkProof system (legacyV6Layout sys) clm prf))
+      -- Negative control 5c: a fixed-trace commitment on a key with no fixed trace
+      if hasNoCommit sys then
+        tests := tests ++ test s!"{name}: fixed-trace commitment with no fixed trace rejected"
+          (!(← checkProof system (withEmptyCommit sys) clm prf))
       -- Negative control 6: Fp^2 (extension_degree = 2) header downgrade rejected fail-closed
       let fp2Sys := setU16LE sys 2 2
       tests := tests ++ test s!"{name}: Fp^2 (ext_degree=2) downgrade rejected fail-closed"

@@ -1467,6 +1467,7 @@ structure SysKeyWellFormed (sys : SysKey) : Prop where
   noCommit_implies_noIdx : sys.prepCommit = .noCommit → OptIdxAllNone sys.prepIndices
   someCommit_cap_len : ∀ cap, sys.prepCommit = .someCommit cap → digestBytesListLen cap = 1
   prepIndices_ranked : OptIdxRanked 0 sys.prepIndices
+  trailer_ok : trailerOk sys.prepCommit sys.circuits sys.prepIndices ≠ 0
 
 private theorem prod_ne_zero {a b : Nat} (h : a * b ≠ 0) : a ≠ 0 ∧ b ≠ 0 :=
   not_or.mp (mt mul_eq_zero.mpr h)
@@ -2486,6 +2487,16 @@ theorem readSystem_sound (s : ByteList) (hok : (readSystem s).ok = 1) :
             rw [hrI, ite_eq_right (by rw [beq_iff_eq]; exact hbad2), hrest]
         rw [hEq] at hok; cases hok
       | nil =>
+        have hbad3 : (trailerOk rCommit.val rCircs.val rIdxs.val == 0) = false := by
+          cases hb : (trailerOk rCommit.val rCircs.val rIdxs.val == 0)
+          · rfl
+          · have hEq : (readSystem s).ok = 0 := by
+              unfold readSystem; dsimp only
+              rw [hrP, hrE, hrB, hrV, hrPa, hrN, ite_eq_right hbad1, hrC, hrCo]
+              cases hcv : rCommit.val <;> simp only [hasCommit, hcv] at hrI hb ⊢ <;>
+                rw [hrI, ite_eq_right (by rw [beq_iff_eq]; exact hbad2), hrest] <;> dsimp only <;>
+                rw [ite_eq_left hb]
+            rw [hEq] at hok; cases hok
         have hSysEq : readSystem s =
             { ok := 1
               val :=
@@ -2506,8 +2517,9 @@ theorem readSystem_sound (s : ByteList) (hok : (readSystem s).ok = 1) :
               rest := .nil } := by
           unfold readSystem; dsimp only
           rw [hrP, hrE, hrB, hrV, hrPa, hrN, ite_eq_right hbad1, hrC, hrCo]
-          cases hcv : rCommit.val <;> simp only [hasCommit, hcv] at hrI ⊢ <;>
-            rw [hrI, ite_eq_right (by rw [beq_iff_eq]; exact hbad2), hrest]
+          cases hcv : rCommit.val <;> simp only [hasCommit, hcv] at hrI hbad3 ⊢ <;>
+            rw [hrI, ite_eq_right (by rw [beq_iff_eq]; exact hbad2), hrest] <;> dsimp only <;>
+            rw [ite_eq_right (by rw [hbad3]; decide)]
         obtain ⟨cP, lP, vP, sP, _, _, _⟩ := readU16LE_sound s hP1
         obtain ⟨cE, lE, vE, sE, _, _, _⟩ := readU16LE_sound rProto.rest hE1
         obtain ⟨cB, lB, vB, sB, _, _, _⟩ := readU16LE_sound rExt.rest hB1
@@ -2541,10 +2553,12 @@ theorem readSystem_sound (s : ByteList) (hok : (readSystem s).ok = 1) :
           omega
         have hwfKey : SysKeyWellFormed (readSystem s).val := by
           rw [hSysEq]
-          refine ⟨hCwf, by rw [hILen, hCLen], ?_, hCapLen, hIRank⟩
-          intro hnc
-          dsimp only at hnc
-          exact hINone (by dsimp only [hasCommit]; rw [hnc])
+          refine ⟨hCwf, by rw [hILen, hCLen], ?_, hCapLen, hIRank, ?_⟩
+          · intro hnc
+            dsimp only at hnc
+            exact hINone (by dsimp only [hasCommit]; rw [hnc])
+          · dsimp only
+            exact beq_eq_false_iff_ne.mp hbad3
         refine ⟨by rw [hSysEq], hvS, hProto6, hExt3, hBatch1, hwfKey, hlenS, ?_⟩
         intro extra hextra
         unfold readSystem; dsimp only

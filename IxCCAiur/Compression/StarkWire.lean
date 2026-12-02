@@ -2496,6 +2496,43 @@ def readOptIdxN (s : ByteList) (hasCommit : Nat) : Nat → Nat → ParseOptIdxs
       { ok := 0, val := .nil, rest := .nil }
 termination_by structural n => n
 
+/-- The per-circuit trailer check of `SystemDeserialize::trailer_ranked`: a circuit has a
+preprocessed index exactly when it has a fixed trace (`prepHeight ≠ 0`), and there is one index
+per circuit. -/
+@[circuit_noinline]
+def trailerShapeOk (cs : SysCircuitList) (idxs : OptIdxList) : Nat :=
+  match cs with
+  | .nil =>
+    match idxs with
+    | .nil => 1
+    | .cons _ _ => 0
+  | .cons c rest =>
+    match idxs with
+    | .nil => 0
+    | .cons i irest =>
+      match i with
+      | .noIdx => if c.prepHeight == 0 then trailerShapeOk rest irest else 0
+      | .someIdx _ => if c.prepHeight == 0 then 0 else trailerShapeOk rest irest
+termination_by structural cs
+
+/-- The number of circuits with a preprocessed index (`SystemDeserialize::trailer_ranked`). -/
+@[circuit_noinline]
+def rankedCount (idxs : OptIdxList) : Nat :=
+  match idxs with
+  | .nil => 0
+  | .cons .noIdx rest => rankedCount rest
+  | .cons (.someIdx _) rest => rankedCount rest + 1
+termination_by structural idxs
+
+/-- The trailer checks `SystemDeserialize::read_system` makes after `read_opt_idx_n`
+(`trailer_ranked` and the commitment assertion): `trailerShapeOk`, and a present commitment has
+at least one circuit with a preprocessed index. `1` when they pass, `0` otherwise. -/
+@[circuit_noinline]
+def trailerOk (commit : OptCommit) (cs : SysCircuitList) (idxs : OptIdxList) : Nat :=
+  match commit with
+  | .noCommit => trailerShapeOk cs idxs
+  | .someCommit _ => if rankedCount idxs == 0 then 0 else trailerShapeOk cs idxs
+
 /-- The transcript seed limbs of the stage-1 pinning flag: the `u64` `1` under pinning, none
 without (`SystemDeserialize::read_sys_params`). -/
 @[circuit_inline]
@@ -2533,7 +2570,8 @@ def readSysParams (s : ByteList) : ParseSysParams :=
       rest := r7.rest }
 
 /-- Exact `SystemDeserialize::read_system` with trailing-byte rejection.
-Checks the key layout `proto_ver == 7`, `ext_deg == 3`, `fri_batching == 1`, constructs exact
+Checks the key layout `proto_ver == 7`, `ext_deg == 3`, `fri_batching == 1`, the trailer
+(`trailerOk`), constructs exact
 `seed_head ++ shape_body` transcript limbs, and rejects any trailing bytes. -/
 @[circuit_noinline]
 def readSystem (s : ByteList) : ParseSysKey :=
@@ -2559,6 +2597,7 @@ def readSystem (s : ByteList) : ParseSysKey :=
       match rIdxs.rest with
       | .cons _ _ => bad
       | .nil =>
+        if trailerOk rCommit.val rCircs.val rIdxs.val == 0 then bad else
         let l0 := u64Zero
         let l1 : U64Bytes := { b0 := 1, b1 := 0, b2 := 0, b3 := 0, b4 := 0, b5 := 0, b6 := 0, b7 := 0 }
         let l2 : U64Bytes := { b0 := 2, b1 := 0, b2 := 0, b3 := 0, b4 := 0, b5 := 0, b6 := 0, b7 := 0 }
@@ -3495,6 +3534,10 @@ private def samplePrepCap : DigestBytesList :=
 #guard (readSystem (mkPrepTestSysBytes 1 3 (.someCommit samplePrepCap) (.someIdx 0))).ok == 0 -- non-pow2 prepHeight
 #guard (readSystem (mkPrepTestSysBytes 1 4 .noCommit (.someIdx 0))).ok == 0               -- SomeIdx without commit
 #guard (readSystem (mkPrepTestSysBytes 1 4 (.someCommit samplePrepCap) (.someIdx 0))).ok == 1 -- valid preprocessed key
+-- The trailer (`trailerOk`): a commitment with no circuit that has a fixed trace, and a fixed trace
+-- without a preprocessed index
+#guard (readSystem (mkPrepTestSysBytes 0 0 (.someCommit samplePrepCap) .noIdx)).ok == 0
+#guard (readSystem (mkPrepTestSysBytes 1 4 (.someCommit samplePrepCap) .noIdx)).ok == 0
 
 private def sampleClaimsBytes : ByteList :=
   encodeClaims (.cons (.cons (u64BytesOfNat 42) (.cons (u64BytesOfNat (glPrime - 1)) .nil)) .nil)

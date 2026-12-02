@@ -313,6 +313,30 @@ module SystemDeserialize {
       }
     }
 
+  -- The number of circuits with a preprocessed index. A circuit has one exactly when it has a
+  -- fixed trace (`preprocessed_height > 0`), as `stark-key`, `StarkSystem.fromBytes` and
+  -- CertiFRI's `Key.trailerOk` require.
+  fn trailer_ranked(circuits: Lists::List<SysCircuit>, indices: Lists::List<OptIdx>) -> Field {
+      match (*(circuits)) {
+        Lists::Node::Nil => {
+          let Lists::Node::Nil = (*(indices));
+          0 } ,
+        Lists::Node::Cons(circ, crest) => {
+          let &Lists::Node::Cons(oi, irest) = indices;
+          let SysCircuit::Mk(_nodes, _nc, _zeros, _md, _lks, _k, _mw, _pw, ph, _s2w) = circ;
+          match oi {
+            OptIdx::NoIdx => {
+              assert_eq!(Fields::is_zero(ph), 1,
+                "vk: a circuit with a fixed trace has no preprocessed index");
+              trailer_ranked(crest, irest) } ,
+            OptIdx::SomeIdx(_v) => {
+              assert_eq!(Fields::is_zero(ph), 0,
+                "vk: a preprocessed index on a circuit without a fixed trace");
+              1 + trailer_ranked(crest, irest) } ,
+          } } ,
+      }
+    }
+
   inline fn read_sys_params(i: Bytes::Stream) -> (SysParams, Lists::List<UInt64::U64>, Bytes::Stream) {
       let (p0, l0, j0) = read_vk_u16_limb(i);
       let (p1, l1, j1) = read_vk_u16_limb(j0);
@@ -354,6 +378,9 @@ module SystemDeserialize {
         OptCommit::SomeCommit(_c) => {  1 } ,
       };
       let (indices, j4) = read_opt_idx_n(j3, n, 0, has_commit);
+      let ranked = trailer_ranked(circuits, indices);
+      assert_eq!(has_commit * Fields::is_zero(ranked), 0,
+        "vk: preprocessed commitment present with no preprocessed circuits");
       let l_zero = [UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0];
       let l_one = [UInt8::BYTE_1, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0];
       let l_two = [UInt8::BYTE_2, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0];
