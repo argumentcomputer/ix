@@ -15,6 +15,8 @@ public import Ix.Benchmark.Results
 public import Ix.TracingTexray
 public import Ix.FormalProver
 public import Ix.Cli.FormalKeys
+public import Ix.Cli.BatchVerifier
+public import Ix.MultiStark.Wire
 
 /-! Application bridge to the separate Aiur/IxVM packages. This module reuses
 Ix's claim and witness construction, not the legacy evaluator or compiler.
@@ -471,10 +473,27 @@ def checkPinnedIxvmSystem (system : FormalProver.System) : IO Unit := do
   let (key, index, channel) ← system.identity false
   checkPinnedIxvmIdentity key index channel
 
+/-- The prefix of an IxVM claim proof; the batch proof follows it. -/
+def ixvmProofMagic : ByteArray := "IXAIUR2\x00".toUTF8
+
+/-- The public claim of an IxVM proof of `claim`: the call of `IxVM::verify_claim` (entry
+function `index`) on the packed digest of the claim's bytes, serialized as one batch claim. -/
+def ixvmClaimsBytes (index : Nat) (claim : Ix.Claim) : ByteArray :=
+  MultiStark.serializeClaims
+    #[Aiur.buildClaim index (packedDigestKey (Address.blake3 (Ix.Claim.ser claim))) #[]]
+
+/-- Verify an IxVM claim proof against `system`. The verifier `Ix.Cli.BatchVerifier.check`
+selects decides: the Lean verifier on the system's key, the claim's public claim and the batch
+proof, cross-checked by the prover library's verifier, or the latter alone. -/
 def verifyWrapper (system : FormalProver.System) (wrapper : Ixon.Proof) : IO Unit := do
   let digest := Address.blake3 (Ix.Claim.ser wrapper.claim)
-  let _ ← system.verify "IxVM::verify_claim"
-    ((packedDigestKey digest).map (·.val)) wrapper.proof
+  let rust : IO Unit := do
+    let _ ← system.verify "IxVM::verify_claim" ((packedDigestKey digest).map (·.val)) wrapper.proof
+  unless wrapper.proof.extract 0 ixvmProofMagic.size == ixvmProofMagic do
+    throw (IO.userError "not a formal Aiur proof")
+  let (key, index, _) ← system.identity false
+  BatchVerifier.check s!"IxVM proof of claim {digest}" key (ixvmClaimsBytes index wrapper.claim)
+    (wrapper.proof.extract ixvmProofMagic.size wrapper.proof.size) rust
 
 /-- Read a persisted proof wrapper from the store at `addr`, checking that its
 bytes hash to `addr` before decoding. -/

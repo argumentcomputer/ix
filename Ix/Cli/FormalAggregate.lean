@@ -136,13 +136,19 @@ batch claim. -/
 def statementBytes (ctx : Keys) (claim : Ix.Claim) : ByteArray :=
   MultiStark.serializeClaims #[outerClaim ctx .aggr claim]
 
+/-- Verify an aggregation proof of `wrapper.claim`. The verifier `Ix.Cli.BatchVerifier.check`
+selects decides: the Lean verifier on the aggregation key, the root statement
+(`VerifyContext.statementBytes`) and the batch proof, cross-checked by the prover library's
+verifier, or the latter alone. -/
 def verifyAggrWrapper (ctx : VerifyContext) (wrapper : Ixon.Proof) : IO Unit := do
   match wrapper.claim with
   | .checkEnv .. | .catalog _ => pure ()
   | _ => throw (IO.userError "aggregate must carry CheckEnv or Catalog")
   let raw ← rawProof .aggr wrapper.proof
-  let _ ← ctx.aggrSystem.verify "MultiStark::ix_aggr"
-    ((Aggr.pubInput ctx.allowed (Ix.Claim.ser wrapper.claim)).map (·.val)) raw
+  BatchVerifier.check s!"aggregation proof of claim {Address.blake3 (Ix.Claim.ser wrapper.claim)}"
+    ctx.aggr.key (ctx.statementBytes wrapper.claim) raw do
+      let _ ← ctx.aggrSystem.verify "MultiStark::ix_aggr"
+        ((Aggr.pubInput ctx.allowed (Ix.Claim.ser wrapper.claim)).map (·.val)) raw
 
 def verifyWrapper (ctx : Context) (kind : ChildKind) (wrapper : Ixon.Proof) : IO Unit := do
   if kind == .ixvm then return ← FormalAiur.verifyWrapper ctx.ixvmSystem wrapper

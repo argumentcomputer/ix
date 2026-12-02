@@ -28,6 +28,7 @@ import Ix.Cli.ServeCmd
 import Ix.Cli.ConnectCmd
 import Ix.Runtime.Allocator
 import Ix.Cli.TableAdmissionKernel
+import Ix.Cli.BatchVerifierLean
 import Ix
 
 /-! CLI entry point for the `ix` executable. -/
@@ -74,4 +75,6 @@ def main (args : List String) : IO UInt32 := do
     return 0
   -- the kernel's admission of a claim's role table, for `verify` and `compress`
   Ix.Cli.TableAdmissionKernel.install
+  -- the Lean batch verifier, which decides acceptance in `verify`
+  Ix.Cli.BatchVerifierLean.install
   ixCmd.validate args

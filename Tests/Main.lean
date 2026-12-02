@@ -82,6 +82,7 @@ import Tests.Ix.CatalogDedup
 import Tests.Ix.ImportIxe
 import Tests.Ix.TruthMinesRecords
 import Tests.Registry
+import Tests.Ix.LeanBatchVerifier
 import Ix.Common
 import Ix.Meta
 
@@ -108,6 +109,8 @@ def registry : List Entry := [
   .suite "catalog" .primary Tests.Ix.Catalog.suite,
   .suiteIO "claim-policy" .primary Tests.ClaimPolicy.suite,
   .runner "formal-entry-pin" .primary Tests.Ix.FormalEntryPin.run,
+  -- the Lean batch verifier `ix verify` decides with, compiled, on the pinned fixtures
+  .runner "lean-batch-verifier" .primary Tests.Ix.LeanBatchVerifier.run,
   .runner "nat-literal-memo" .primary Tests.Ix.Kernel.NatLiteralMemo.run,
   .suite "import-ixe" .primary Tests.Ix.ImportIxe.suite,
   .suite "lean-export" .primary Tests.Ix.LeanExport.suite,
@@ -293,6 +296,7 @@ def required : List (String × String) := [
   ("ground-unit", "primary"),
   ("prim-addrs", "primary"),
   ("io-ingress", "primary"),
+  ("lean-batch-verifier", "primary"),
   ("role-table-wire", "primary"),
   ("exact-sharing", "primary"),
   ("ixon-reject-parity", "primary"),
