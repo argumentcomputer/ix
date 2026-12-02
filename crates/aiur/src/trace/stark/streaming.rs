@@ -920,15 +920,15 @@ impl<B: WitnessField> Backend<'_, '_, B> {
             let max_parts = shard_floor.saturating_sub(full_chunks).max(1);
             let is_wide = width >= WIDE_CIRCUIT_COLS;
             let (circuit_max_parts, circuit_min_saved) = match wide_policy {
-              WideSplitPolicy::Standard => (max_parts, min_saved_cells),
               WideSplitPolicy::Protected if is_wide => (
                 max_parts,
                 min_saved_cells
                   .max(width.saturating_mul(WIDE_DYADIC_MIN_SAVED_ROWS)),
               ),
-              WideSplitPolicy::Protected => (max_parts, min_saved_cells),
               WideSplitPolicy::UnsplitTail if is_wide => (1, min_saved_cells),
-              WideSplitPolicy::UnsplitTail => (max_parts, min_saved_cells),
+              WideSplitPolicy::Standard
+              | WideSplitPolicy::Protected
+              | WideSplitPolicy::UnsplitTail => (max_parts, min_saved_cells),
             };
             for part in dyadic_split_with_min_cells(
               rem,
@@ -2140,9 +2140,8 @@ impl<B: WitnessField> Backend<'_, '_, B> {
     }
     let env_budget = match std::env::var("AIUR_STAGE1_RETAIN_VRAM_BYTES") {
       Ok(value) => {
-        let bytes = value.parse::<u64>().map_err(|_| {
-          "AIUR_STAGE1_RETAIN_VRAM_BYTES must be a non-negative integer"
-            .to_owned()
+        let bytes = value.parse::<u64>().map_err(|error| {
+          format!("AIUR_STAGE1_RETAIN_VRAM_BYTES must be a non-negative integer: {error}")
         })?;
         Some(bytes)
       },

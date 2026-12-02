@@ -23,7 +23,7 @@ pub struct StreamPlan {
 /// set, and returned on [`Streamed`] / [`super::streaming::IncrementalRun`] so
 /// callers can attribute time across round-one commitment, round-two
 /// regeneration, shard proving, and batch self-verification.
-#[derive(Clone, Copy, Debug, Default, serde::Deserialize, serde::Serialize)]
+#[derive(Clone, Copy, Debug, Default, serde::Deserialize, Serialize)]
 pub struct PhaseTimings {
   pub round1_seconds: f64,
   pub round2_seconds: f64,
