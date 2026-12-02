@@ -11,6 +11,10 @@ structure-valued hypotheses of `Ix.Cert.Crypto.Extraction` and `Ix.Cert.Crypto.K
 * `knowledgeSound_of_never_accepts`: a proof system whose verifier never accepts is knowledge
   sound with error `0` against every budget; so `KnowledgeSound` is satisfiable for any budget.
 * `qdlogHard_one`: `QDlogHard` holds with error `1` for every budget, so it is satisfiable.
+* `knowledgeSoundAgainst_of_never_accepts`, `knowledgeSoundAgainst_one` and
+  `knowledgeSoundAgainst_honest` (`Extraction`) show `KnowledgeSoundAgainst` satisfiable;
+  `not_knowledgeSoundAgainst_alwaysAccept` shows it refutable: for the never-reject verifier
+  `alwaysAcceptSpec`, the class of all adversaries and any error below `1` it is false.
 
 These models show consistency only. The cryptographic content of `KnowledgeSound` and
 `QDlogHard` lies in the budget: with the budget that admits every function, `QDlogHard` with an
@@ -51,6 +55,33 @@ theorem knowledgeSound_of_never_accepts {Ω : Type} [Fintype Ω] (K : KsSpec Ω)
     prob_mono fun ω h => hK ω _ _ h.1
   refine this.trans (le_of_eq ?_)
   simp [prob]
+
+/-- A proof system whose verifier never accepts is knowledge sound with error `0` against
+every adversary class. -/
+theorem knowledgeSoundAgainst_of_never_accepts {Ω : Type} [Fintype Ω] (K : KsSpec Ω)
+    (hK : ∀ ω x π, ¬ K.verify ω x π) (Wit : K.Wit) (𝒜 : K.Adv → Prop) :
+    KnowledgeSoundAgainst K 𝒜 0 :=
+  fun _ _ _ => ⟨fun _ => Wit, (prob_eq_zero_of_forall_not fun ω h => hK ω _ _ h.1).le⟩
+
+/-- The never-reject verifier: every proof of every statement is accepted, and no statement
+has a witness. -/
+def alwaysAcceptSpec (Ω : Type) (S : Setting Ω) : KsSpec Ω where
+  setting := S
+  Stmt := Unit
+  Proof := Unit
+  Rep := Unit
+  Wit := Unit
+  verify _ _ _ := True
+  repValid _ _ := True
+  rel _ _ _ := False
+
+/-- `KnowledgeSoundAgainst` is refutable: against the class of all adversaries the
+never-reject verifier is not knowledge sound with any error below `1`. -/
+theorem not_knowledgeSoundAgainst_alwaysAccept {Ω : Type} [Fintype Ω] [Nonempty Ω]
+    (S : Setting Ω) {ε : ℝ} (hε : ε < 1) :
+    ¬ KnowledgeSoundAgainst (alwaysAcceptSpec Ω S) (fun _ => True) ε :=
+  not_knowledgeSoundAgainst_of_false_accept _ (Adversary.const ((), (), ())) (fun _ => trivial)
+    (fun _ => trivial) (fun _ _ h => h) hε
 
 /-- `QDlogHard` with error `1` holds for every budget. -/
 theorem qdlogHard_one {Ω : Type} [Fintype Ω] {F : Type} [Field F] {S : Setting Ω}

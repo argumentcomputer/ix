@@ -57,3 +57,25 @@ info: 'Ix.Cert.AiurCompression.EndpointSecurity.bls12381_kzg_endpoint_binding' d
 info: 'Ix.Cert.Crypto.knowledgeSound_of_never_accepts' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs in #print axioms Ix.Cert.Crypto.knowledgeSound_of_never_accepts
+
+/--
+info: 'Ix.Cert.Crypto.knowledgeSoundAgainst_of_never_accepts' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in #print axioms Ix.Cert.Crypto.knowledgeSoundAgainst_of_never_accepts
+
+/--
+info: 'Ix.Cert.Crypto.knowledgeSoundAgainst_honest' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in #print axioms Ix.Cert.Crypto.knowledgeSoundAgainst_honest
+
+/--
+info: 'Ix.Cert.Crypto.not_knowledgeSoundAgainst_alwaysAccept' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in #print axioms Ix.Cert.Crypto.not_knowledgeSoundAgainst_alwaysAccept
+
+/--
+info: 'Ix.Cert.AiurCompression.not_plonkBsb22KnowledgeSound_of_false_accept' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+-/
+#guard_msgs in #print axioms Ix.Cert.AiurCompression.not_plonkBsb22KnowledgeSound_of_false_accept

@@ -10,8 +10,9 @@ import Mathlib.Tactic.Linarith
 
 The probability space of a non-interactive argument with a trusted setup and random oracles is
 a finite set `Ω` with the uniform distribution: a sample point fixes the setup trapdoor (the
-KZG secret `τ`) and the random-oracle tables (SHA-256, BLAKE3) on a bounded input domain.
-Everything here is stated for an arbitrary finite `Ω`.
+KZG secret `τ`) and, for statements in the random-oracle model, oracle tables on a bounded
+input domain. A verifier that evaluates a concrete hash (BLAKE3, SHA-256) does not read the
+oracle tables. Everything here is stated for an arbitrary finite `Ω`.
 
 * `prob E` is the uniform probability of an event `E : Ω → Prop`.
 * `OracleComp Q R α` is a computation that queries an oracle `Q → R` adaptively; `QueryBounded`
@@ -24,10 +25,16 @@ Everything here is stated for an arbitrary finite `Ω`.
   (algebraic group model: every group element an adversary outputs is accompanied by its
   coefficients over the published setup elements, and `repValid` says the coefficients are
   correct), witnesses, verifier and relation.
-* `KnowledgeSound K Budget ε` is the knowledge-soundness assumption: every algebraic adversary
-  within time `t` and `q` oracle queries has an extractor `E`, reading only the adversary's
-  output and representations, such that the probability that the verifier accepts while `E`
-  fails to produce a valid witness is at most `ε t q`.
+* `KnowledgeSound K Budget ε` is knowledge soundness in the random-oracle model: every
+  algebraic adversary within time `t` and `q` oracle queries has an extractor `E`, reading only
+  the adversary's output and representations, such that the probability that the verifier
+  accepts while `E` fails to produce a valid witness is at most `ε t q`. It is meaningful only
+  when the verifier's hash is the oracle `ro ω`: an adversary that evaluates a concrete hash
+  itself makes no oracle queries, so an error that vanishes with `q` is refuted for it.
+* `KnowledgeSoundAgainst K 𝒜 ε` is knowledge soundness against an abstract adversary class
+  `𝒜` (read: adversaries within a time bound) with a fixed error `ε`. It carries no query
+  count and is the form used for verifiers that evaluate a concrete hash, where it is a
+  heuristic assumption about that verifier rather than a consequence of an idealised model.
 
 `prob_and_not_le` and `prob_and_not_trans` are the two facts used to compose such statements:
 a deterministic implication between witnesses transfers the bound, and bounds add along a
@@ -213,6 +220,101 @@ theorem KnowledgeSound.consequence {Ω : Type} [Fintype Ω] {K : KsSpec Ω}
   obtain ⟨E, hE⟩ := hKS t q A hB hQ hAlg
   exact (prob_and_not_le (A := fun ω => K.verify ω (A.output ω).1 (A.output ω).2.1)
     (B := fun ω => K.rel ω (A.output ω).1 (E (A.output ω))) fun ω h => hC ω _ h).trans hE
+
+/-! ## Knowledge soundness against an adversary class -/
+
+/-- Adversaries against the argument `K`: they output a statement, a proof and its
+representations. -/
+abbrev KsSpec.Adv {Ω : Type} (K : KsSpec Ω) : Type :=
+  Adversary K.setting (K.Stmt × K.Proof × K.Rep)
+
+/-- **Knowledge soundness of `K` against the adversary class `𝒜` with error `ε`.** Every
+algebraic adversary in `𝒜` has an extractor, reading only the adversary's output and
+representations, such that the probability that the verifier accepts while the extracted
+witness fails the relation is at most `ε`. The class is abstract; its intended reading is a
+bound on running time. -/
+def KnowledgeSoundAgainst {Ω : Type} [Fintype Ω] (K : KsSpec Ω) (𝒜 : K.Adv → Prop) (ε : ℝ) :
+    Prop :=
+  ∀ A : K.Adv, 𝒜 A → K.Algebraic A → ∃ E : K.Stmt × K.Proof × K.Rep → K.Wit,
+    prob (K.FailEvent A E) ≤ ε
+
+/-- Use of `KnowledgeSoundAgainst`: any consequence `C` of a valid witness holds on the
+adversary's accepted outputs except with probability `ε`. -/
+theorem KnowledgeSoundAgainst.consequence {Ω : Type} [Fintype Ω] {K : KsSpec Ω}
+    {𝒜 : K.Adv → Prop} {ε : ℝ} (hKS : KnowledgeSoundAgainst K 𝒜 ε)
+    (A : K.Adv) (hA : 𝒜 A) (hAlg : K.Algebraic A)
+    (C : Ω → Prop) (hC : ∀ ω w, K.rel ω (A.output ω).1 w → C ω) :
+    prob (fun ω => K.verify ω (A.output ω).1 (A.output ω).2.1 ∧ ¬ C ω) ≤ ε := by
+  obtain ⟨E, hE⟩ := hKS A hA hAlg
+  exact (prob_and_not_le (A := fun ω => K.verify ω (A.output ω).1 (A.output ω).2.1)
+    (B := fun ω => K.rel ω (A.output ω).1 (E (A.output ω))) fun ω h => hC ω _ h).trans hE
+
+/-- A smaller class and a larger error preserve the statement. -/
+theorem KnowledgeSoundAgainst.mono {Ω : Type} [Fintype Ω] {K : KsSpec Ω}
+    {𝒜 𝒜' : K.Adv → Prop} {ε ε' : ℝ} (hKS : KnowledgeSoundAgainst K 𝒜 ε)
+    (h𝒜 : ∀ A, 𝒜' A → 𝒜 A) (hε : ε ≤ ε') : KnowledgeSoundAgainst K 𝒜' ε' :=
+  fun A hA hAlg => (hKS A (h𝒜 A hA) hAlg).imp fun _ h => h.trans hε
+
+/-- An adversary whose statements carry a witness that a function of its output finds on
+every sample point: the class of honest provers for `K`. -/
+def KsSpec.HonestAdversary {Ω : Type} (K : KsSpec Ω) (A : K.Adv) : Prop :=
+  ∃ E : K.Stmt × K.Proof × K.Rep → K.Wit, ∀ ω, K.rel ω (A.output ω).1 (E (A.output ω))
+
+theorem prob_eq_zero_of_forall_not {Ω : Type} [Fintype Ω] {E : Ω → Prop} (h : ∀ ω, ¬ E ω) :
+    prob E = 0 := by
+  have : ({ω | E ω} : Set Ω) = ∅ := Set.eq_empty_iff_forall_notMem.mpr h
+  simp [prob, this]
+
+theorem prob_eq_one_of_forall {Ω : Type} [Fintype Ω] [Nonempty Ω] {E : Ω → Prop}
+    (h : ∀ ω, E ω) : prob E = 1 := by
+  have : ({ω | E ω} : Set Ω) = Set.univ := Set.eq_univ_iff_forall.mpr h
+  have hpos : (0 : ℝ) < Fintype.card Ω := by exact_mod_cast Fintype.card_pos
+  simp only [prob, this, Set.ncard_univ, Nat.card_eq_fintype_card]
+  exact div_self hpos.ne'
+
+/-- Every argument is knowledge sound with error `1` against every class, provided witnesses
+exist. -/
+theorem knowledgeSoundAgainst_one {Ω : Type} [Fintype Ω] (K : KsSpec Ω) (w : K.Wit)
+    (𝒜 : K.Adv → Prop) : KnowledgeSoundAgainst K 𝒜 1 :=
+  fun _ _ _ => ⟨fun _ => w, prob_le_one _⟩
+
+/-- Every argument is knowledge sound with error `0` against its honest provers. -/
+theorem knowledgeSoundAgainst_honest {Ω : Type} [Fintype Ω] (K : KsSpec Ω) :
+    KnowledgeSoundAgainst K K.HonestAdversary 0 := by
+  rintro A ⟨E, hE⟩ _
+  exact ⟨E, (prob_eq_zero_of_forall_not fun ω h => h.2 (hE ω)).le⟩
+
+/-- **Refutability.** If an algebraic adversary makes the verifier accept, on every sample
+point, a statement that has no witness, then `K` is not knowledge sound with any error below
+`1` against the class of all adversaries. -/
+theorem not_knowledgeSoundAgainst_of_false_accept {Ω : Type} [Fintype Ω] [Nonempty Ω]
+    (K : KsSpec Ω) (A : K.Adv) (hAlg : K.Algebraic A)
+    (hacc : ∀ ω, K.verify ω (A.output ω).1 (A.output ω).2.1)
+    (hnw : ∀ ω w, ¬ K.rel ω (A.output ω).1 w) {ε : ℝ} (hε : ε < 1) :
+    ¬ KnowledgeSoundAgainst K (fun _ => True) ε := by
+  intro hKS
+  obtain ⟨E, hE⟩ := hKS A trivial hAlg
+  have h1 : prob (K.FailEvent A E) = 1 :=
+    prob_eq_one_of_forall fun ω => ⟨hacc ω, hnw ω _⟩
+  linarith
+
+/-- An event bound against an adversary class fails for the class of all adversaries, with
+any error below `1`, as soon as some adversary produces the event on every sample point. -/
+theorem not_eventBound_of_forall {Ω : Type} [Fintype Ω] [Nonempty Ω] {S : Setting Ω}
+    {Out : Type} (Bad : Ω → Out → Prop) (B : Adversary S Out) (hB : ∀ ω, Bad ω (B.output ω))
+    {ε : ℝ} (hε : ε < 1) :
+    ¬ ∀ B' : Adversary S Out, True → prob (fun ω => Bad ω (B'.output ω)) ≤ ε := by
+  intro h
+  have h1 := h B trivial
+  rw [prob_eq_one_of_forall hB] at h1
+  linarith
+
+/-- The adversary that ignores the setup and outputs `o`. -/
+def Adversary.const {Ω : Type} {S : Setting Ω} {Out : Type} (o : Out) : Adversary S Out :=
+  ⟨fun _ => .pure o⟩
+
+@[simp] theorem Adversary.output_const {Ω : Type} {S : Setting Ω} {Out : Type} (o : Out)
+    (ω : Ω) : (Adversary.const (S := S) o).output ω = o := rfl
 
 /-! ## Collisions of a fixed compressing function
 

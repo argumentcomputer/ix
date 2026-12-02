@@ -29,14 +29,15 @@ This module states that contract:
   two `verify_v1` entries).
 * `terminalKsSpec` is the PLONK + BSB22 argument for that circuit as a `KsSpec`: the statement
   is `S`, the verifier is the native verifier run on `terminalPublics S`, and the relation is
-  satisfaction of the SCS with the BSB22 challenge wire equal to the oracle on the committed
-  values. `PlonkBsb22KnowledgeSound` is the named assumption that this argument is knowledge
-  sound.
+  satisfaction of the SCS with the BSB22 challenge wire equal to the hash-to-field of the
+  committed values. `PlonkBsb22KnowledgeSound` is the named heuristic assumption that this
+  argument, with its concrete SHA-256 transcript, is knowledge sound against an adversary
+  class.
 * `aiur_scs_terminal_binds_statement` (deterministic): a satisfying assignment carries the two
   limbs of `S` on wires `0` and `1`, and the limbs determine `S`.
-* `aiur_scs_terminal_sound` (probabilistic): under `PlonkBsb22KnowledgeSound`, an accepted
-  terminal proof for `S` comes with a satisfying assignment whose public wires are the limbs
-  of `S`, except with probability `ε t q`.
+* `aiur_scs_terminal_sound` (probabilistic): under `PlonkBsb22KnowledgeSound` for an adversary
+  class `𝒜` and error `ε`, an accepted terminal proof for `S` comes with a satisfying
+  assignment whose public wires are the limbs of `S`, except with probability `ε`.
 
 The deferred-output model (`OuterRelation.lean`, `aiur_scs_outer_sound`) is kept for the
 modules that still depend on it; it describes a contract the shipped code refuses.
@@ -197,17 +198,18 @@ theorem aiur_scs_terminal_binds_chain (spec : AiurScsTerminalSpec) (pol : Statem
 
 /-! ## The named knowledge-soundness assumption for the terminal argument
 
-Probability is over a finite sample space `Ω` that fixes the KZG trapdoor of the setup and the
-random-oracle tables; the adversary sees the setup `Srs` (the published powers of `τ` in `G1`
-up to the degree the terminal uses and `[1]₂, [τ]₂`) and queries the oracle. -/
+Probability is over a finite sample space `Ω` that fixes the KZG trapdoor of the setup; the
+adversary sees the setup `Srs` (the published powers of `τ` in `G1` up to the degree the
+terminal uses and `[1]₂, [τ]₂`). The verifier evaluates the concrete SHA-256 of the deployed
+code, so no oracle table enters the experiment. -/
 
 /-- Parameters of the terminal argument in a sample space `Ω`:
-* `setting`: what the adversary sees (setup and oracle interface);
+* `setting`: what the adversary sees (the setup);
 * `Rep`: the algebraic representations accompanying a proof (for each `G1` element of the
   proof, its coefficient vector over the published `G1` powers);
 * `repValid ω o`: the representations are correct for the setup of `ω`;
-* `plonkVerify ω vkBytes publics proof`: the native verifier (`verify_native_bytes`) with
-  SHA-256 replaced by the oracle of `ω`, run with the pinned key bytes;
+* `plonkVerify ω vkBytes publics proof`: the native verifier (`verify_native_bytes`) with its
+  concrete SHA-256 transcript, run with the pinned key bytes against the setup of `ω`;
 * `bsb22 ω`: the BSB22 commitment challenge as a function of the committed wire values. -/
 structure TerminalArgument (Ω : Type) where
   setting : Setting Ω
@@ -230,51 +232,70 @@ def terminalKsSpec {Ω : Type} {sha256 : List UInt8 → List UInt8}
   repValid := arg.repValid
   rel ω S w := key.spec.scs.Satisfied w (terminalPublics S) (arg.bsb22 ω)
 
-/-- **Named assumption: knowledge soundness of the terminal PLONK + BSB22 argument.**
+/-- **Named assumption (heuristic assumption about the concrete-hash verifier): knowledge
+soundness of the terminal PLONK + BSB22 argument.**
 
 For the pinned SCS `key.spec.scs`, its verifying key `key.vkBytes` (computed from the SCS on the
-setup by trusted key generation), and the native verifier: every algebraic adversary running in
-time `t` (`Budget t`) with at most `q` SHA-256 oracle queries has an extractor such that the
-probability that the verifier accepts its proof for a statement `S` while the extracted wire
-assignment does not satisfy the SCS on `terminalPublics S` is at most `ε t q`.
+setup by trusted key generation) and the native verifier with its concrete SHA-256 transcript:
+every algebraic adversary in the class `𝒜` has an extractor such that the probability that the
+verifier accepts its proof for a statement `S` while the extracted wire assignment does not
+satisfy the SCS on `terminalPublics S` is at most `ε`.
 
-Model: algebraic group model over the BN254 `G1` setup of the degree the terminal circuit uses,
-SHA-256 (transcript, BSB22 hash-to-field) as a random oracle, and a setup produced by a
-ceremony with at least one honest contributor (so the trapdoor is uniform and unknown).
-Standard proofs (PLONK, Gabizon–Williamson–Ciobotaru, and the AGM analysis of KZG) give
-`ε t q ≤ ε_{q-DLOG}(t') + O((q + 1) · n / r)` for an `n`-gate circuit, where
-`ε_{q-DLOG}` is the advantage against `q`-DLOG for the setup degree; the BSB22 challenge is
-modelled here as the oracle on the committed values. -/
+The class `𝒜` is abstract (intended reading: running time at most `t`) and `ε` is a fixed real.
+Setting: algebraic group model over the BN254 `G1` setup of the degree the terminal circuit
+uses, and a setup produced by a ceremony with at least one honest contributor. The PLONK
+analysis (Gabizon–Williamson–Ciobotaru, with the AGM analysis of KZG) bounds the error by the
+`q`-DLOG advantage plus a polynomial-identity term `(t + 1) · n / r` for an `n`-gate circuit
+when SHA-256 is idealised; for the deployed SHA-256 that figure is a heuristic estimate. -/
 def PlonkBsb22KnowledgeSound {Ω : Type} [Fintype Ω] {sha256 : List UInt8 → List UInt8}
     (key : AiurScsTerminalKey sha256) (arg : TerminalArgument Ω)
-    (Budget : ℕ → ((terminalKsSpec key arg).setting.SRS →
-      OracleComp (terminalKsSpec key arg).setting.Q (terminalKsSpec key arg).setting.R
-        (Vector UInt8 32 × List UInt8 × arg.Rep)) → Prop)
-    (ε : ℕ → ℕ → ℝ) : Prop :=
-  KnowledgeSound (terminalKsSpec key arg) Budget ε
+    (𝒜 : (terminalKsSpec key arg).Adv → Prop) (ε : ℝ) : Prop :=
+  KnowledgeSoundAgainst (terminalKsSpec key arg) 𝒜 ε
 
 /-- **Terminal soundness for the shipped contract (`aiur_scs_terminal_sound`).** Under
-`PlonkBsb22KnowledgeSound`, for every algebraic adversary within budget, the probability that
-the terminal verifier accepts its proof for a statement `S` while there is no wire assignment
-that satisfies the pinned SCS with wires `0` and `1` equal to the two limbs of `S` is at most
-`ε t q`. -/
+`PlonkBsb22KnowledgeSound` for the class `𝒜` and error `ε`, for every algebraic adversary in
+`𝒜`, the probability that the terminal verifier accepts its proof for a statement `S` while
+there is no wire assignment that satisfies the pinned SCS with wires `0` and `1` equal to the
+two limbs of `S` is at most `ε`. -/
 theorem aiur_scs_terminal_sound {Ω : Type} [Fintype Ω] {sha256 : List UInt8 → List UInt8}
     {key : AiurScsTerminalKey sha256} {arg : TerminalArgument Ω}
-    {Budget : ℕ → ((terminalKsSpec key arg).setting.SRS →
-      OracleComp (terminalKsSpec key arg).setting.Q (terminalKsSpec key arg).setting.R
-        (Vector UInt8 32 × List UInt8 × arg.Rep)) → Prop}
-    {ε : ℕ → ℕ → ℝ} (hKS : PlonkBsb22KnowledgeSound key arg Budget ε)
-    {t q : ℕ} (A : Adversary arg.setting (Vector UInt8 32 × List UInt8 × arg.Rep))
-    (hB : Budget t A.run) (hQ : ∀ s, (A.run s).QueryBounded q)
+    {𝒜 : (terminalKsSpec key arg).Adv → Prop} {ε : ℝ}
+    (hKS : PlonkBsb22KnowledgeSound key arg 𝒜 ε)
+    (A : Adversary arg.setting (Vector UInt8 32 × List UInt8 × arg.Rep)) (hA : 𝒜 A)
     (hAlg : ∀ ω, arg.repValid ω (A.output ω)) :
     prob (fun ω =>
       arg.plonkVerify ω key.vkBytes (terminalPublics (A.output ω).1) (A.output ω).2.1 ∧
       ¬ ∃ w : Nat → BN254Fr,
         key.spec.scs.Satisfied w (terminalPublics (A.output ω).1) (arg.bsb22 ω) ∧
         w 0 = ((terminalPublicLimbs (A.output ω).1).1 : BN254Fr) ∧
-        w 1 = ((terminalPublicLimbs (A.output ω).1).2 : BN254Fr)) ≤ ε t q :=
-  KnowledgeSound.consequence (K := terminalKsSpec key arg) hKS A hB hQ hAlg _ fun _ w hw =>
+        w 1 = ((terminalPublicLimbs (A.output ω).1).2 : BN254Fr)) ≤ ε :=
+  KnowledgeSoundAgainst.consequence (K := terminalKsSpec key arg) hKS A hA hAlg _ fun _ w hw =>
     ⟨w, hw, (aiur_scs_terminal_binds_statement key.spec hw).1,
       (aiur_scs_terminal_binds_statement key.spec hw).2.1⟩
+
+/-- Non-vacuity: `PlonkBsb22KnowledgeSound` holds with error `1` for every class. -/
+theorem plonkBsb22KnowledgeSound_one {Ω : Type} [Fintype Ω] {sha256 : List UInt8 → List UInt8}
+    (key : AiurScsTerminalKey sha256) (arg : TerminalArgument Ω)
+    (𝒜 : (terminalKsSpec key arg).Adv → Prop) : PlonkBsb22KnowledgeSound key arg 𝒜 1 :=
+  knowledgeSoundAgainst_one _ (fun _ => 0) 𝒜
+
+/-- Non-vacuity: `PlonkBsb22KnowledgeSound` holds with error `0` for the honest provers. -/
+theorem plonkBsb22KnowledgeSound_honest {Ω : Type} [Fintype Ω]
+    {sha256 : List UInt8 → List UInt8} (key : AiurScsTerminalKey sha256)
+    (arg : TerminalArgument Ω) :
+    PlonkBsb22KnowledgeSound key arg (terminalKsSpec key arg).HonestAdversary 0 :=
+  knowledgeSoundAgainst_honest _
+
+/-- Refutability: if an algebraic adversary gets the verifier to accept, on every sample point,
+a statement for which no assignment satisfies the SCS, then `PlonkBsb22KnowledgeSound` fails
+for the class of all adversaries and every error below `1`. -/
+theorem not_plonkBsb22KnowledgeSound_of_false_accept {Ω : Type} [Fintype Ω] [Nonempty Ω]
+    {sha256 : List UInt8 → List UInt8} (key : AiurScsTerminalKey sha256)
+    (arg : TerminalArgument Ω) (A : Adversary arg.setting (Vector UInt8 32 × List UInt8 × arg.Rep))
+    (hAlg : ∀ ω, arg.repValid ω (A.output ω))
+    (hacc : ∀ ω, arg.plonkVerify ω key.vkBytes (terminalPublics (A.output ω).1) (A.output ω).2.1)
+    (hnw : ∀ ω w, ¬ key.spec.scs.Satisfied w (terminalPublics (A.output ω).1) (arg.bsb22 ω))
+    {ε : ℝ} (hε : ε < 1) : ¬ PlonkBsb22KnowledgeSound key arg (fun _ => True) ε :=
+  not_knowledgeSoundAgainst_of_false_accept (terminalKsSpec key arg) A hAlg hacc hnw hε
 
 end Ix.Cert.AiurCompression

@@ -19,12 +19,12 @@ functions of the named assumptions. `levelError b t = t / 2^b` is the advantage 
 attacker against a problem at `b` bits.
 
 * `bn254_terminal_endpoint_sound`: for the shipped terminal (`verify_v1`, two public limbs of
-  the statement digest `S`), under `PlonkBsb22KnowledgeSound` with error
-  `levelError 100 t + (q + 1)·n / r`, an algebraic adversary with time `t` and `q` SHA-256
-  queries makes the verifier accept a statement `S` for which no satisfying assignment of the
-  pinned SCS carries the limbs of `S` with probability at most that error.
+  the statement digest `S`), under the heuristic assumption `PlonkBsb22KnowledgeSound` for an
+  adversary class `𝒜` with the error estimate `levelError 100 t + (t + 1)·n / r`, an algebraic
+  adversary in `𝒜` makes the verifier accept a statement `S` for which no satisfying
+  assignment of the pinned SCS carries the limbs of `S` with probability at most that error.
   `bn254_terminal_sz_term_le` bounds the second term by `2^{-160}` for `n ≤ 2^28` gates and
-  `q ≤ 2^64` queries, so the first term dominates.
+  `t ≤ 2^64`, so the first term dominates.
 * `bn254_kzg_endpoint_binding` and `bls12381_kzg_endpoint_binding`: KZG evaluation binding of
   the setup in the algebraic group model, proved (`Ix.Cert.Crypto.KzgAgm`), with error the
   `q`-DLOG advantage at 100 and 113 bits respectively.
@@ -39,20 +39,23 @@ open Ix.Cert.Crypto.KzgAgm
 /-- Advantage of a time-`t` attacker against a problem with `b` bits of security. -/
 noncomputable def levelError (b t : ℕ) : ℝ := (t : ℝ) / 2 ^ b
 
-/-- Error of the BN254 terminal argument: the setup assumption at 100 bits plus the PLONK
-polynomial-identity term for `n` gates and `q` oracle queries. -/
-noncomputable def bn254TerminalError (n t q : ℕ) : ℝ :=
-  levelError 100 t + ((q : ℝ) + 1) * (n : ℝ) / (bn254FrModulus : ℝ)
+/-- Heuristic error estimate for the BN254 terminal argument against adversaries of running
+time `t`: the setup assumption at 100 bits plus the PLONK polynomial-identity term for `n`
+gates, with `t` hash evaluations in place of oracle queries. It is the value the error of
+`PlonkBsb22KnowledgeSound` would have if SHA-256 behaved as a random oracle; it is not a
+consequence of any model the deployed verifier satisfies. -/
+noncomputable def bn254TerminalHeuristicError (n t : ℕ) : ℝ :=
+  levelError 100 t + ((t : ℝ) + 1) * (n : ℝ) / (bn254FrModulus : ℝ)
 
-/-- **BN254 terminal endpoint.** -/
+/-- **BN254 terminal endpoint.** Under `PlonkBsb22KnowledgeSound` for the class `𝒜` and the
+error `bn254TerminalHeuristicError n t`, an algebraic adversary in `𝒜` gets the verifier to
+accept a statement `S` for which no satisfying assignment carries the limbs of `S` with
+probability at most `t / 2^100 + (t + 1) · n / r`. -/
 theorem bn254_terminal_endpoint_sound {Ω : Type} [Fintype Ω] {sha256 : List UInt8 → List UInt8}
     {key : AiurScsTerminalKey sha256} {arg : TerminalArgument Ω}
-    {Budget : ℕ → ((terminalKsSpec key arg).setting.SRS →
-      OracleComp (terminalKsSpec key arg).setting.Q (terminalKsSpec key arg).setting.R
-        (Vector UInt8 32 × List UInt8 × arg.Rep)) → Prop}
-    {n : ℕ} (hKS : PlonkBsb22KnowledgeSound key arg Budget (bn254TerminalError n))
-    {t q : ℕ} (A : Adversary arg.setting (Vector UInt8 32 × List UInt8 × arg.Rep))
-    (hB : Budget t A.run) (hQ : ∀ s, (A.run s).QueryBounded q)
+    {𝒜 : (terminalKsSpec key arg).Adv → Prop} {n t : ℕ}
+    (hKS : PlonkBsb22KnowledgeSound key arg 𝒜 (bn254TerminalHeuristicError n t))
+    (A : Adversary arg.setting (Vector UInt8 32 × List UInt8 × arg.Rep)) (hA : 𝒜 A)
     (hAlg : ∀ ω, arg.repValid ω (A.output ω)) :
     prob (fun ω =>
       arg.plonkVerify ω key.vkBytes (terminalPublics (A.output ω).1) (A.output ω).2.1 ∧
@@ -60,11 +63,11 @@ theorem bn254_terminal_endpoint_sound {Ω : Type} [Fintype Ω] {sha256 : List UI
         key.spec.scs.Satisfied w (terminalPublics (A.output ω).1) (arg.bsb22 ω) ∧
         w 0 = ((terminalPublicLimbs (A.output ω).1).1 : BN254Fr) ∧
         w 1 = ((terminalPublicLimbs (A.output ω).1).2 : BN254Fr)) ≤
-      (t : ℝ) / 2 ^ 100 + ((q : ℝ) + 1) * (n : ℝ) / (bn254FrModulus : ℝ) :=
-  aiur_scs_terminal_sound hKS A hB hQ hAlg
+      (t : ℝ) / 2 ^ 100 + ((t : ℝ) + 1) * (n : ℝ) / (bn254FrModulus : ℝ) :=
+  aiur_scs_terminal_sound hKS A hA hAlg
 
-/-- The polynomial-identity term is negligible at the terminal's size: at most `2^{-160}` for
-`n ≤ 2^28` gates and `q ≤ 2^64` oracle queries. -/
+/-- The polynomial-identity term of the heuristic estimate is negligible at the terminal's
+size: at most `2^{-160}` for `n ≤ 2^28` gates and `q ≤ 2^64` hash evaluations. -/
 theorem bn254_terminal_sz_term_le {n q : ℕ} (hn : n ≤ 2 ^ 28) (hq : q ≤ 2 ^ 64) :
     ((q : ℝ) + 1) * (n : ℝ) / (bn254FrModulus : ℝ) ≤ 1 / 2 ^ 160 := by
   have hr : (2 : ℝ) ^ 253 ≤ (bn254FrModulus : ℝ) := by
