@@ -193,7 +193,9 @@ fn grinding_matches_native_including_zero_bit_noop_and_twenty_bits() {
     }
     let mut witness = circuit.witness();
     witness.set(pow, wrong).unwrap();
-    assert_eq!(witness.generate().is_ok(), bits == 0);
+    // Both invalid nonces (`bits > 0`) and nonzero witnesses (`bits == 0`,
+    // which must carry canonical zero) are rejected fail-closed.
+    assert!(witness.generate().is_err());
   }
 }
 
