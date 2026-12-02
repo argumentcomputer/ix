@@ -82,6 +82,11 @@ def roots : Array Lean.Name := #[
   ``Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned_messages,
   ``Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_keyed_field,
   ``Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_noFixed_field,
+  ``Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_keyed_field_tight,
+  ``Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_noFixed_field_tight,
+  ``Ix.Cert.MultiStark.Pinned.ixVerifyAccepts_spec,
+  ``Ix.Cert.MultiStark.FixedTables.programFixedCheck_spec,
+  ``Ix.Cert.MultiStark.Pinned.ixVerify_hypotheses,
   ``Ix.Cert.MultiStark.Pinned.tableBalanceFp_of_field,
   ``Ix.Cert.MultiStark.Pinned.intBalancedTrim_of_field,
   ``Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_keyed,
@@ -796,7 +801,7 @@ def manifestPath : System.FilePath := "Tests/Fixtures/statement-closure-manifest
 
 /-- The SHA-256 digest of the manifest's text (its lines, each followed by a newline).
 Regenerate with `IX_STATEMENT_CLOSURE_MANIFEST_WRITE=Tests/Fixtures/statement-closure-manifest.txt`. -/
-def pinnedDigest : String := "8b292611c6ddff1d2ad9272c8fcfba0ead1a45acd695c90bb7a85a49af429b1d"
+def pinnedDigest : String := "e38fa0233607661defa75f2945e80910d46c4c8874fc574fc242805a2a4d307c"
 
 open Lean Elab Command in
 /-- Mechanical drift check (IX-51): verify that every imported audit module is listed in

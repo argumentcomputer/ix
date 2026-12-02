@@ -1,6 +1,6 @@
-# definitional closure of Ix.Cert.MultiStark.goldilocksFieldModel, Ix.Cert.MultiStark.goldilocksWellFormed, Ix.Cert.MultiStark.blake3_eq_pure, Ix.Cert.MultiStark.hashPair_eq_pure, Ix.Cert.MultiStark.baseHasher_hashRows_eq_pure, Ix.Cert.MultiStark.extHasher_hashRows_eq_pure, Ix.Cert.MultiStark.ext3Hasher_hashRows_eq_pure, Ix.Cert.MultiStark.fractionLE_projectQueryIndex, Ix.Cert.MultiStark.settles_of_depends_on_digests, Ix.Cert.MultiStark.soundness_dynamic_rom, Ix.Cert.MultiStark.fractionLE_zeta_in_domain_or_shift, Ix.Cert.MultiStark.fractionLE_zeta_ood, Ix.Cert.MultiStark.fractionLE_logup_beta, Ix.Cert.MultiStark.fractionLE_logup_pair, Ix.Cert.MultiStark.soundness_pruned_uniqueDecoding, Ix.Cert.MultiStark.goldilocks_pruned_fri_soundness, Ix.Cert.MultiStark.basePoly_of_eval_c1_c2_zero, Ix.Cert.MultiStark.decodeMarginOff_blowup2_all_heights, Ix.Cert.MultiStark.eval_decodeOff_of_claimsHoldOff, Ix.Cert.MultiStark.prob_zeta_in_domain_or_shift_le, Ix.Cert.MultiStark.not_mem_coset_mul_of_mem_subgroup, Ix.Cert.MultiStark.eval_isFirstPoly_on_domain, Ix.Cert.MultiStark.eval_isLastPoly_on_domain, Ix.Cert.MultiStark.card_horner_bad_le, Ix.Cert.MultiStark.card_logup_beta_bad_le, Ix.Cert.MultiStark.card_logup_pair_bad_le, Ix.Cert.MultiStark.memseg_balance_implies_unique, Ix.Cert.MultiStark.plan_checkMemo_of_field_balance, Ix.Cert.MultiStark.prepared_eval_of_extracted_trace, Ix.Cert.MultiStark.ixvm_circuit_sound_of_extracted_trace, Ix.Cert.MultiStark.card_logup_pair_bad_or_zero_denom_le, Ix.Cert.MultiStark.fractionLE_logup_pair_or_zero_denom, Ix.Cert.MultiStark.vectorized_rom_widthROM_valid, Ix.Cert.MultiStark.checkParams, Ix.Cert.MultiStark.validatePreamble, Ix.Cert.MultiStark.verifyBatch, Ix.Cert.MultiStark.verifyBatchBytes, Ix.Cert.MultiStark.verifyBatchBytes_of_pinned, Ix.Cert.MultiStark.verifyBatchBytes_of_fromBytes_ok, Ix.Cert.MultiStark.verifyBatchBytes_eq_true, Ix.Cert.MultiStark.verifyBatchBytesUnpinned_eq_true, Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned_eq_true, Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned_rowBudget, Ix.Cert.MultiStark.Pinned.circuitBudgetOk_iff_rowBudget, Ix.Cert.MultiStark.Pinned.le_aiurBoundsOf, Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_v6_569, Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned_messages, Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_keyed_field, Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_noFixed_field, Ix.Cert.MultiStark.Pinned.tableBalanceFp_of_field, Ix.Cert.MultiStark.Pinned.intBalancedTrim_of_field, Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_keyed, Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_noFixed, Ix.Cert.MultiStark.Pinned.keyOk_cases, Ix.Cert.MultiStark.Pinned.verifyBatchBytes_statementOf, Ix.Cert.MultiStark.checkLookupsPlain, Ix.Cert.MultiStark.computeVkDigest, Ix.Cert.MultiStark.checkSystem, Ix.Cert.MultiStark.checkLookupsPlain_sound, Ix.Cert.MultiStarkRefinement.recursionSource_core_functions_present, Ix.Cert.MultiStarkRefinement.recursionSource_ast_pinned, Ix.Cert.MultiStarkRefinement.recursionProgram_ast_pinned, Ix.Cert.MultiStarkRefinement.recursionSource_ood_loop_binds_fixed_heights, Ix.Cert.MultiStarkRefinement.packDigest8_inj, Ix.Cert.MultiStarkRefinement.glLtPModel_eq_one_iff, Ix.Cert.MultiStarkRefinement.gl_to_bytes_unique, Ix.Cert.MultiStarkRefinement.gl_inverse_spec, Ix.Cert.MultiStarkRefinement.eg_inverse_spec, Ix.Cert.MultiStarkRefinement.ext_is_zero_iff, Ix.Cert.MultiStarkRefinement.triple_mul_refines, Ix.Cert.MultiStarkRefinement.two_adic_gen_refines, Ix.Cert.MultiStarkRefinement.quotient_degree_of_refines, Ix.Cert.MultiStarkRefinement.rows_pop_canonical_eq, Ix.Cert.MultiStarkRefinement.goldilocks_inv_two_eq, Ix.Cert.MultiStarkRefinement.eg_div_base_eq, Ix.Cert.MultiStarkRefinement.roFoldHorner_refines_tail, Ix.Cert.MultiStarkRefinement.bucket_finalize_distributes, Ix.Cert.MultiStarkRefinement.lookup_groups_count_refines, Ix.Cert.MultiStarkRefinement.wire_decoding_authentic_or_collision, Ix.Cert.MultiStarkRefinement.ch_sample_field_accept_iff, Ix.Cert.MultiStarkRefinement.assert_shard_count_ok_sound, Ix.Cert.MultiStarkRefinement.at_most_row_bound_sound, Ix.Cert.MultiStarkRefinement.bytes8LeModel_eq_one_iff, Ix.Cert.MultiStarkRefinement.closurePairsAccepted_disjoint, Ix.Cert.MultiStarkRefinement.verifyShard_of_witness, Ix.Cert.MultiStarkRefinement.verifyBatch_of_witness, Ix.Cert.MultiStarkRefinement.prepared_obs_of_extracted_trace, Ix.Cert.MultiStarkRefinement.recursion_obs_refines_verifyBatch, Ix.Cert.MultiStarkRefinement.recursionProgram_refines_multiStark_verify, Ix.Cert.MultiStarkRefinement.recursive_step_to_ixvm_circuit_sound, Ix.Cert.MultiStarkRefinement.mutated_drop_ext_is_zero_fails_pin, Ix.Cert.MultiStarkRefinement.mutated_drop_fixed_height_fails_pins, Ix.Cert.MultiStarkRefinement.mutated_drop_security_floor_fails_pin, Ix.Cert.MultiStarkRefinement.mutated_drop_prep_commit_guard_fails_pin, Ix.Cert.MultiStarkRefinement.mutated_drop_ext_is_zero_unsound, Ix.Cert.MultiStarkRefinement.mutated_drop_closure_pairs_unsound, Ix.Cert.MultiStarkRefinement.goldilocksLibrary_nonzero_inverses_pinned, Ix.Cert.MultiStarkRefinement.gl_inv_nonzero_spec, Ix.Cert.MultiStarkRefinement.eg_inv_nonzero_spec, Ix.Cert.MultiStarkRefinement.eg_div_nonzero_spec, Ix.Cert.MultiStarkRefinement.bytes8LeModel_eq_zero_iff, Ix.Cert.MultiStarkRefinement.rom_lanes_of_refines, Ix.Cert.Aggr.aggregateSource_exact_19_shape_arms, Ix.Cert.Aggr.aggregateSource_discharge_eval_exact_arms, Ix.Cert.Aggr.aggregateSource_bridge_cert_exact_arms, Ix.Cert.Aggr.aggregateSource_eval_assumed_exact_arms, Ix.Cert.Aggr.aggregateSource_parse_eval_absent, Ix.Cert.Aggr.aggregateSource_security_envelope_literals_pinned, Ix.Cert.Aggr.aggregateSource_core_helpers_present, Ix.Cert.Aggr.aggregateDigest_eq, Ix.Cert.Aggr.aggregateSource_ast_pinned, Ix.Cert.Aggr.aggregateProgram_ast_pinned, Ix.Cert.Aggr.aggr_range_telescoping, Ix.Cert.Aggr.securityEnvelopeOk_iff, Ix.Cert.Aggr.tree_rom_error_bound, Ix.Cert.Aggr.tree_rom_error_merge, Ix.Cert.Aggr.evalLeafSound_of_eqProof, Ix.Cert.Aggr.evalLeafSound_of_closedDefEq, Ix.Cert.Aggr.evalLeafSound_of_dynamicLink, Ix.Cert.Aggr.conditionalChecked_mono_ax, Ix.Cert.Aggr.conditionalChecked_discharge_eval, Ix.Cert.Aggr.conditionalChecked_unconditional, Ix.Cert.Aggr.conditionalCheckedWithLinks_discharge_via_link, Ix.Cert.Aggr.conditionalCheckedWithLinks_unconditional, Ix.Cert.Aggr.composedModelConclusion_of_composedSpec, Ix.Cert.Aggr.composedModelConclusion_no_false, Ix.Cert.Aggr.acceptedAggrTree_refines_derivation19, Ix.Cert.Aggr.acceptedAggrTree_unlinked_zero_dynamicLinkDischarges, Ix.Cert.Aggr.aggregated_root_sound, Ix.Cert.Aggr.aggregated_root_checkEnv_sound, Ix.Cert.Aggr.aggregated_root_checkEnv_no_axioms_model, Ix.Cert.Aggr.aggregated_root_linked_checkEnv_sound, Ix.Cert.Aggr.aggregated_root_catalog_sound, Ix.Cert.Aggr.aggregated_root_dynamicLink_sound, Ix.Cert.Aggr.negative_control_weak_security_envelope, Ix.Cert.Aggr.negative_control_deceptive_high_blowup_envelope, Ix.Cert.Aggr.negative_control_a7_dropped_axiom, Ix.Cert.Aggr.negative_control_shape18_undischarged_eval, Ix.Cert.Aggr.negative_control_mode3a_cannot_erase_linked, Ix.Cert.Aggr.AcceptedAggrTree.rangeLeaf, Ix.Cert.Aggr.rangeLeaf_childProofs, Ix.Cert.Aggr.rangeLeaf_verificationCount, Ix.Cert.Aggr.shardedModelConclusion_of_shardedComposedSpec, Ix.Cert.Aggr.shardedModelConclusion_has_model, Ix.Cert.Aggr.shardedModelConclusion_no_false, Ix.Cert.Aggr.shardedModelConclusion_seeds_inhabited, Ix.Cert.Aggr.shardedModelConclusion_selfHashed, Ix.Cert.Aggr.aggregated_root_sharded_checkEnv_no_axioms_model, Ix.Cert.Aggr.aggregated_root_sharded_checkEnv_seeds_inhabited, Ix.Cert.Compression.Plonkish.lowerToMultiStarkSharded_sound, Ix.Cert.Compression.Foreign.bn254FrModulus_prime, Ix.Cert.Compression.Foreign.foreign_compile_sound, Ix.Cert.Compression.Foreign.foreign_compile_sound_lifted, Ix.Cert.Compression.FriVerifier.friVerifierCircuit_sound, Ix.Cert.Compression.FriVerifier.foreign_friVerifier_sound, Ix.Cert.Compression.NativeCurveMsm.bn254G1, Ix.Cert.Compression.NativeCurveMsm.bn254_affineAddSpec_eq, Ix.Cert.Compression.NativeCurveMsm.bn254_affineDoubleSpec_eq, Ix.Cert.Compression.NativeCurveMsm.bn254_sameX_neY_imp_neg, Ix.Cert.Compression.NativeCurveMsm.msm_sound, Ix.Cert.Compression.RecursiveKzg.kzg_batched_horner_bad_card, Ix.Cert.Compression.NativeField.fq_canonical_lt_q_sound, Ix.Cert.Compression.RecursiveKzg.kzg_pairing_sound_at_bn254G1, Ix.Cert.Compression.RecursiveKzg.recursiveKzgCircuit_sound, Ix.Cert.Compression.OuterRelation.empty_program_digest_matches_rust_go, Ix.Cert.Compression.OuterRelation.allOps_golden_digest_matches_rust_go, Ix.Cert.Compression.OuterRelation.gnark_outer_relation_sound, Ix.Cert.Compression.OuterRelation.folded_pairing_bad_card, Ix.Cert.Compression.OuterRelation.foldedPairingCheck_bad_card, Ix.Cert.Compression.OuterRelation.gnark_folded_pairing_sound, Ix.Cert.Compression.compression_pipeline_sound, Ix.Cert.Compression.compression_pipeline_folded_pairing_sound, Ix.Cert.Compression.Bls12381.Field.bls12381FrModulus_prime, Ix.Cert.Compression.Bls12381.Field.bls12381FqModulus_prime, Ix.Cert.Compression.Bls12381.Field.bls12381_paired_limb_no_overflow, Ix.Cert.Compression.Bls12381.Field.bls12381_fq_relation_five_pairs_sound, Ix.Cert.Compression.Bls12381.Field.bls12381_fq_canonical_lt_q_sound, Ix.Cert.Compression.Bls12381.Field.bls12381_foreign_compile_sound_lifted, Ix.Cert.Compression.Bls12381.Field.bls12381_foreign_friVerifier_sound, Ix.Cert.Compression.Bls12381.CurveMsm.bls12381G1, Ix.Cert.Compression.Bls12381.CurveMsm.bls12381_affineAddSpec_eq, Ix.Cert.Compression.Bls12381.CurveMsm.bls12381_affineDoubleSpec_eq, Ix.Cert.Compression.Bls12381.CurveMsm.bls12381_sameX_neY_imp_neg, Ix.Cert.Compression.Bls12381.CurveMsm.bls12381_msm_sound, Ix.Cert.Compression.Bls12381.CurveMsm.bls12381_endoSubgroupCheck_sound, Ix.Cert.Compression.Bls12381.CurveMsm.bls12381_affineSubgroupSpec_sound, Ix.Cert.Compression.Bls12381.CurveMsm.bls12381Generator_inPrimeSubgroup, Ix.Cert.Compression.Bls12381.CurveMsm.bls12381_msm_inPrimeSubgroup, Ix.Cert.Compression.Bls12381.CurveMsm.three_dvd_bls12381G1Cofactor, Ix.Cert.Compression.Bls12381.CurveMsm.bls12381_torsionPoint_not_inPrimeSubgroup, Ix.Cert.Compression.Bls12381.CurveMsm.bls12381_torsionPoint_fails_endoCheck, Ix.Cert.Compression.Bls12381.RecursiveKzg.bls12381_kzg_batched_horner_bad_card, Ix.Cert.Compression.Bls12381.RecursiveKzg.bls12381G1_smul_inj_fr, Ix.Cert.Compression.Bls12381.RecursiveKzg.bls12381_kzg_pairing_sound_at_bls12381G1, Ix.Cert.Compression.Bls12381.RecursiveKzg.bls12381_kzg_pairingCheck_rejects_torsion, Ix.Cert.Compression.Bls12381.RecursiveKzg.bls12381_pairing_msm_sound, Ix.Cert.Compression.Bls12381.RecursiveKzg.bls12381_recursiveKzgCircuit_sound, Ix.Cert.Compression.Bls12381.OuterRelation.bls12381_empty_program_digest_matches_rust_go, Ix.Cert.Compression.Bls12381.OuterRelation.Bls12381OuterProgram.encode_injective, Ix.Cert.Compression.Bls12381.OuterRelation.bls12381_gnark_outer_relation_sound, Ix.Cert.Compression.Bls12381.OuterRelation.bls12381_folded_pairing_bad_card, Ix.Cert.Compression.Bls12381.OuterRelation.bls12381_foldedPairingCheck_bad_card, Ix.Cert.Compression.Bls12381.OuterRelation.bls12381_foldedPairingCheck_rejects_nonSubgroup, Ix.Cert.Compression.Bls12381.OuterRelation.bls12381_gnark_folded_pairing_sound, Ix.Cert.Compression.Bls12381.EndToEnd.bls12381_stageBindings_digest_injective, Ix.Cert.Compression.Bls12381.EndToEnd.bls12381_compression_pipeline_sound, Ix.Cert.Compression.Bls12381.EndToEnd.bls12381_compression_pipeline_folded_pairing_sound, Ix.Cert.Compression.Bls12381.EndToEnd.bls12381_rejects_nonSubgroup_torsion_point, Ix.Cert.Compression.Bls12381.EndToEnd.bls12381_profile_rejects_bn254, Ix.Cert.Compression.Bls12381.EndToEnd.bls12381_profile_rejects_missing_cofactor_check, Ix.Cert.Aggr.MonolithicRom.monolithic_doomed_of_supports, Ix.Cert.Aggr.MonolithicRom.monolithic_multiNode_rom_sound, Ix.Cert.Aggr.MonolithicRom.monolithic_multiNode_rom_sound_collision, Ix.Cert.Aggr.MonolithicRom.monolithic_aggrTree_rom_sound, Ix.Cert.Aggr.MonolithicRom.goldilocksExt3_card_ge_two_pow_191, Ix.Cert.Aggr.MonolithicRom.monolithic_goldilocksExt3_blake2b512_rate_128, Ix.Cert.Aggr.MonolithicRom.monolithic_goldilocksExt3_blake2b512_concrete_prob_128, Ix.Cert.Aggr.MonolithicRom.monolithic_goldilocksExt3_field_128, Ix.Cert.Aggr.MonolithicRom.monolithic_strictly_tighter_than_union_bound, Ix.Cert.Aggr.MonolithicRom.monolithic_beats_union_bound_2_pow_20, Ix.Cert.Aggr.MonolithicRom.negControl_fp2_below_128, Ix.Cert.Aggr.MonolithicRom.negControl_digest32_saturates_at_2_128, Ix.Cert.Compression.StarkShrinker.Blake3Domain.keyWords_injective, Ix.Cert.Compression.StarkShrinker.Blake3Domain.context_injective, Ix.Cert.Compression.StarkShrinker.Blake3Domain.v6_keyWords_ne_nonV6, Ix.Cert.Compression.StarkShrinker.Blake3Domain.v6Zk_keyWords_ne_nonZk, Ix.Cert.Compression.StarkShrinker.starkShrinker_query_soundness_128, Ix.Cert.Compression.StarkShrinker.v6ShrinkerUd128_ok, Ix.Cert.Compression.StarkShrinker.v6ShrinkerJohnsonLb2_ok, Ix.Cert.Compression.StarkShrinker.v6ShrinkerJohnsonLb3_ok, Ix.Cert.Compression.StarkShrinker.v6ShrinkerJohnsonLb4_ok, Ix.Cert.Compression.StarkShrinker.starkShrinker_publicBinding_injective, Ix.Cert.Compression.StarkShrinker.starkShrinker_v6_sound_128, Ix.Cert.Compression.StarkShrinker.starkShrinker_v6_concrete_prob_128, Ix.Cert.Compression.StarkShrinker.negControl_shrinker_v6_rejects_v5, Ix.Cert.Compression.StarkShrinker.negControl_shrinker_v6_rejects_fp2, Ix.Cert.Compression.StarkShrinker.negControl_shrinker_v6_rejects_weak_params, Ix.Cert.Compression.StarkShrinker.negControl_shrinker_v6_rejects_vk_mismatch, Ix.Cert.Compression.StarkShrinker.negControl_shrinker_v6_rejects_claim_mismatch, Ix.Cert.Compression.StarkShrinkerZk.salted_merkle_binding_of_no_collision, Ix.Cert.Compression.StarkShrinkerZk.v6Zk_preprocessed_salt_context_distinct, Ix.Cert.Compression.StarkShrinkerZk.v6Zk_domains_disjoint_from_v6_and_plain, Ix.Cert.Compression.StarkShrinkerZk.zk_oddCoset_blinding_agrees_on_trace, Ix.Cert.Compression.StarkShrinkerZk.zk_oddCoset_blinding_natDegree_lt, Ix.Cert.Compression.StarkShrinkerZk.zk_quotient_telescoping_sum, Ix.Cert.Compression.StarkShrinkerZk.zk_blindedSlice_natDegree_lt, Ix.Cert.Compression.StarkShrinkerZk.zk_quotient_degree_lt, Ix.Cert.Compression.StarkShrinkerZk.Fp3Model.card_fp3Model, Ix.Cert.Compression.StarkShrinkerZk.Fp3Model.mul_adjugate, Ix.Cert.Compression.StarkShrinkerZk.Fp3Model.cubicTrinomial_no_root, Ix.Cert.Compression.StarkShrinkerZk.fp3_tensor4_spans_of_not_base, Ix.Cert.Compression.StarkShrinkerZk.fp3_tensor4_span_failure_prob_le, Ix.Cert.Compression.StarkShrinkerZk.fp3_tensor4_span_failure_lt_two_neg_126, Ix.Cert.Compression.StarkShrinkerZk.negControl_fp3_tensor3_span_failure_ge, Ix.Cert.Compression.StarkShrinkerZk.zkShrinkerGuardrails_trace_height_ge, Ix.Cert.Compression.StarkShrinkerZk.zkShrinkerGuardrails_constraintDegree_le_blowup, Ix.Cert.Compression.StarkShrinkerZk.zkShrinkerGuardrails_domains_disjoint_from_nonZk, Ix.Cert.Compression.StarkShrinkerZk.zkShrinkerUd128_ok, Ix.Cert.Compression.StarkShrinkerZk.zkShrinkerJohnsonLb2_ok, Ix.Cert.Compression.StarkShrinkerZk.zkShrinkerJohnsonLb3_ok, Ix.Cert.Compression.StarkShrinkerZk.zkShrinkerJohnsonLb4_ok, Ix.Cert.Compression.StarkShrinkerZk.starkShrinker_v6zk_sound_128, Ix.Cert.Compression.StarkShrinkerZk.starkShrinker_v6zk_concrete_prob_128, Ix.Cert.Compression.StarkShrinkerZk.negControl_zkShrinker_rejects_wr3, Ix.Cert.Compression.StarkShrinkerZk.negControl_zkShrinker_rejects_small_trace, Ix.Cert.Compression.StarkShrinkerZk.negControl_zkShrinker_rejects_degree5_lb2, Ix.Cert.Compression.StarkShrinkerZk.negControl_zkShrinker_rejects_cross_mode_replay, Ix.Cert.Compression.StarkShrinkerZk.negControl_zkShrinker_rejects_unblinded_accumulators, Aiur.derivation_sound, Aiur.compiler_sound, Aiur.evaluation_complete, Aiur.compiler_correct, Aiur.memo_acyclic_sound, Aiur.compiler_heap_complete, Aiur.compiler_heap_complete_finite, Aiur.compiler_run_complete, Aiur.memo_run_complete, Aiur.compiler_heap_sound, Aiur.compiler_entry_sound, Aiur.memo_acyclic_heap_sound, Aiur.checker_sound, Aiur.checker_heap_sound, Aiur.checker_run_complete, Aiur.checkerMemo_run_complete, Aiur.checkerMemo_acyclic_heap_sound, Aiur.Generic.Specialized.native_entry_iff, Aiur.Generic.Specialized.native_evalCall_iff, Aiur.Generic.Specialized.heap_complete, Aiur.Generic.Specialized.heap_sound, Aiur.Generic.Specialized.memo_acyclic_heap_sound, Aiur.Generic.Specialized.checker_heap_sound, Aiur.Generic.Specialized.checkerMemo_acyclic_heap_sound, Aiur.Generic.Compiled.native_entry_iff, Aiur.Generic.Compiled.heap_complete, Aiur.Generic.Compiled.heap_sound, Aiur.Generic.Compiled.checker_heap_sound, Aiur.Generic.Compiled.checkerMemo_acyclic_heap_sound, Aiur.Generic.Compiled.check_sound, Aiur.Generic.Compiled.checkMemo_acyclic_sound, Aiur.Optimized.GenericArtifact.native_entry_iff, Aiur.Optimized.GenericArtifact.heap_complete, Aiur.Optimized.GenericArtifact.heap_sound, Aiur.Optimized.GenericArtifact.checker_heap_sound, Aiur.Optimized.GenericArtifact.checkerMemo_acyclic_heap_sound, Aiur.Optimized.GenericArtifact.check_sound, Aiur.Optimized.ModulesArtifact.check_complete, Aiur.Optimized.ModulesArtifact.checkMemo_complete, Aiur.Optimized.ModulesArtifact.check_sound, Aiur.Optimized.ModulesArtifact.checkMemo_acyclic_sound, Aiur.Optimized.ModulesArtifact.physical_heap_sound, Aiur.Optimized.ModulesArtifact.grouped_heap_sound, Aiur.Optimized.ModulesArtifact.grouped_activated_heap_sound, Aiur.Optimized.Physical.Prepared.derives_iff, Aiur.Optimized.Physical.Prepared.entry_sound, Aiur.Optimized.Physical.Prepared.native_heap_sound, Aiur.Optimized.Physical.Prepared.grouped_native_heap_sound, Aiur.Optimized.Physical.Prepared.grouped_activated_native_heap_sound, Aiur.Optimized.Grouping.Plan.localRule_iff, Aiur.Optimized.Grouping.Plan.derives_sound, Aiur.Optimized.Grouping.Plan.derives_complete, Aiur.Optimized.Grouping.Plan.derives_iff, Aiur.Optimized.Grouping.Plan.activatedLocalRule_iff, Aiur.Optimized.Grouping.Plan.activatedDerives_sound, Aiur.Optimized.Grouping.Plan.activatedDerives_iff, Aiur.Optimized.Activation.active_rule_iff, Aiur.Optimized.Activation.activeRule_iff, Aiur.Modules.Prepared.physical_heap_sound, Aiur.Modules.Prepared.grouped_heap_sound, Aiur.Modules.Prepared.grouped_activated_heap_sound, Aiur.Circuit.CycleLength.no_cycle, Aiur.Circuit.MemoDerivation.acyclic_of_steps, Aiur.Circuit.MemoDerivation.exists_of_balance, Aiur.Optimized.Depth.compileChip_localRule, Aiur.Optimized.Depth.compileChip_lift, Aiur.Optimized.Depth.rangeClaim, Aiur.Optimized.Depth.derives_erase, Aiur.Optimized.Depth.acyclic, Aiur.Optimized.Depth.checkMemo_sound, Aiur.Optimized.Depth.goldilocks_characteristic, Aiur.Optimized.Grouping.Plan.checkMemo_rules, Aiur.Optimized.Grouping.Plan.checkMemo_graph, Aiur.Optimized.Depth.plan_checkMemo_sound, Aiur.Optimized.Physical.Prepared.depth_native_heap_sound, Aiur.Optimized.Physical.Prepared.depth_grouped_activated_heap_sound, Aiur.Modules.Prepared.depth_grouped_activated_heap_sound, Aiur.Modules.Prepared.depth_grouped_activated_heap_sound_goldilocks, Aiur.ROMEvalCall.realizeCells, Aiur.Generic.SourceSemantics.ObsFn.erase, Aiur.Generic.SourceSemantics.EvalFn.observe, Aiur.Generic.SourceSemantics.ObsFn.represented, Aiur.Generic.SourceSemantics.ObsFn.callsInROM, Aiur.Generic.Source.world_preparesFromArgs, Aiur.Optimized.Physical.Prepared.native_heap_sound_observed, Aiur.Optimized.ModulesArtifact.grouped_activated_heap_sound_observed, Aiur.Modules.Prepared.grouped_activated_heap_sound_observed, Aiur.Modules.Prepared.depth_grouped_activated_heap_sound_observed, Aiur.Modules.Prepared.depth_grouped_activated_heap_sound_goldilocks_observed, Aiur.Optimized.Physical.Prepared.grouped_activated_native_heap_sound_observed, Aiur.Optimized.Physical.Prepared.depth_grouped_activated_native_heap_sound_observed, Aiur.Optimized.Physical.Prepared.depth_grouped_activated_native_heap_sound_goldilocks_observed, Aiur.Library.Carry.recover, Aiur.Library.Carry.fullRows_iff, Aiur.Library.Carry.mapEntries_iff, Aiur.Library.U8.nat_xor_and_sum, Aiur.Library.U8.nat_xor_or_sum, Aiur.Library.U8.xor_and_sum, Aiur.Library.U8.xor_or_sum, Aiur.Library.U8.and_field, Aiur.Library.U8.or_field, Aiur.Library.U8Facts.xor_lt_256, Aiur.Library.U8Facts.xor_and_identity, Aiur.Library.U8Facts.xor_or_identity, Aiur.Library.U8Facts.land_128_div, Aiur.Library.U32.add_check_iff, Aiur.Library.U32.add3_check_iff, Aiur.Library.U32.add_words_check_iff, Aiur.Library.U32.add3_words_check_iff, Aiur.Library.U32.sub_sound, Aiur.Library.U32.compare_fields_sound, Aiur.Library.U32.Goldilocks.modulus_prime, Aiur.Library.U32.Goldilocks.compatible, Aiur.Library.U64.is_zero_sound, Aiur.Library.U64.eq_sound, Aiur.Library.U64.add_sound, Aiur.Library.U64.wrapping_succ_sound, Aiur.Library.U64.wrapping_succ_bytes_sound, Aiur.Library.U64.saturating_pred_sound, Aiur.Library.U64.to_field_sound, Aiur.Library.U64.sub_with_borrow_sound, Aiur.Library.U64.mul_column_sound, Aiur.Library.U64.mul_sound, Aiur.Library.U64.and_sound, Aiur.Library.U64.or_sound, Aiur.Library.U64.xor_sound, Aiur.Library.U64.from_field_sound, Aiur.Library.U64.from_field_unique, Aiur.Library.U64.Goldilocks.compatible, Aiur.Library.Blake3.iv_spec, Aiur.Library.Blake3.rotr8_spec, Aiur.Library.Blake3.rotr16_spec, Aiur.Library.Blake3.xor_spec, Aiur.Library.Blake3.xor_rotr12_spec, Aiur.Library.Blake3.xor_rotr7_spec, Aiur.Library.Blake3.g_function_spec, Aiur.Library.Blake3.g_spec, Aiur.Library.Blake3.round_spec, Aiur.Library.Blake3.permute_spec, Aiur.Library.Blake3.compress_inner_i_spec, Aiur.Library.Blake3.counter_split_spec, Aiur.Library.Blake3.compress_spec, Aiur.Library.Blake3.pad_block_spec, Aiur.Library.Blake3.bytes_to_block_spec, Aiur.Library.Blake3.chunk_single_root_spec, Aiur.Library.Blake3.next_layer_pair_spec, Aiur.Library.Blake3.compress_layer_two_spec, Aiur.Library.Blake3.compress_layer_step_spec, Aiur.Library.Blake3.digest_bytes_spec, Aiur.Library.Blake3.cvBytes_inj, Aiur.Library.Blake3.pack_digest_inj, Aiur.Library.Blake3.address_to_fields_inj, Aiur.Library.Blake3.verify_bytes_against_iff, Aiur.Library.Blake3.Goldilocks.u64_compatible, Blake3.Pure.mergeLevels_chunkOutputs, Blake3.Pure.digest_eq_mergeLevels, Aiur.Library.Blake3.compress_layer_spec, Aiur.Library.Blake3.hashBlocks_chunks, Aiur.Library.Blake3.hash_model_spec, Aiur.Library.Blake3.verify_bytes_against_model_iff, Aiur.Heap.Extends.refl, Aiur.Heap.Extends.trans, Aiur.Heap.Extends.length_le, Aiur.Heap.Extends.getElem?_eq, Aiur.Heap.Extends.loadValue_eq, Aiur.EvalExpr.heap_extends, Aiur.EvalArgs.heap_extends, Aiur.EvalFn.heap_extends, Aiur.Generic.SourceSemantics.EvalExpr.heap_extends, Aiur.Generic.SourceSemantics.EvalArgs.heap_extends, Aiur.Generic.SourceSemantics.EvalExit.heap_extends, Aiur.Generic.SourceSemantics.EvalFn.heap_extends, Aiur.Generic.SourceSemantics.EvalArgsExit.heap_extends, Aiur.Generic.SourceSemantics.EvalList.heap_extends, Aiur.Generic.SourceSemantics.EvalFields.heap_extends, Aiur.Generic.SourceSemantics.EvalPath.heap_extends, Aiur.HeapMono.const, Aiur.HeapMono.and, Aiur.HeapMono.or, Aiur.HeapMono.ex, Aiur.HeapMono.all, Aiur.HeapMono.derefTyped, Aiur.HeapMono.deref, Aiur.Represents.heapMono, Aiur.RepLinkedList.mono, Aiur.HeapMono.repLinkedList, Aiur.RepBinaryTree.mono, Aiur.HeapMono.repBinaryTree, Aiur.Library.repU8_heapMono, Aiur.Library.repU8_inj, Aiur.Library.repU32_heapMono, Aiur.Library.repU64_heapMono, Aiur.Library.RepOption.mono, Aiur.Library.repOption_heapMono, Aiur.Library.List.repList_heapMono, Aiur.Library.List.repList_inj, Aiur.Library.List.allocNil_extends, Aiur.Library.List.allocNil_rep, Aiur.Library.List.allocCons_extends, Aiur.Library.List.allocCons_rep, Aiur.Library.List.allocValues_extends, Aiur.Library.List.allocValues_rep, Aiur.Library.List.is_empty_spec, Aiur.Library.List.is_empty_one_iff, Aiur.Library.List.is_empty_zero_iff, Aiur.Library.List.reverse_acc_spec, Aiur.Library.List.reverse_spec, Aiur.Library.List.snoc_spec, Aiur.Library.List.Word.checked_depth_succ_sound, Aiur.Library.List.Word.depth_checked_iff, Aiur.Library.List.Word.depth_checked_some_iff, Aiur.Library.List.Word.length_u64_spec, Aiur.Library.List.Word.length_u64_toNat_of_lt, Aiur.Library.List.Word.length_u64_of_depth_checked, Aiur.Library.List.Word.lookup_u64_spec, Aiur.Library.List.Word.lookup_u64_rep, Aiur.Library.Bytes.repAddress_heapMono, Aiur.Library.Bytes.repAddressRef_heapMono, Aiur.Library.Bytes.repByteStream_heapMono, Aiur.Library.Bytes.repAddress_inj, Aiur.Library.Bytes.repAddressRef_inj, Aiur.Library.Bytes.repByteStream_inj, Aiur.Library.Bytes.address_eq_spec, Aiur.Library.Bytes.address_eq_one_iff, Aiur.Library.Bytes.address_eq_zero_iff, Aiur.Library.Bytes.read_byte_stream_length, Aiur.Library.Bytes.read_byte_stream_getElem, Aiur.Library.Bytes.alloc_byte_stream_extends, Aiur.Library.Bytes.alloc_byte_stream_rep, Aiur.Library.Bytes.read_byte_stream_spec, Aiur.Library.Bytes.read_finite_byte_stream_spec, Aiur.evalExpr_literal_iff, Aiur.evalExpr_var_iff, Aiur.evalExpr_tuple_iff, Aiur.evalExpr_construct_iff, Aiur.evalExpr_project_iff, Aiur.evalExpr_letValue_iff, Aiur.evalExpr_store_iff, Aiur.evalExpr_load_iff, Aiur.evalExpr_hint_iff, Aiur.evalExpr_neg_iff, Aiur.evalExpr_assertEq_iff, Aiur.evalExpr_binary_iff, Aiur.evalExpr_call_iff, Aiur.evalFn_iff, Aiur.evalExpr_call_function_iff, Aiur.evalExpr_call_table_iff, Aiur.evalExpr_matchValue_iff, Aiur.evalArgs_nil_iff, Aiur.evalArgs_cons_iff, Aiur.evalExpr_let_hint_invariance, Aiur.evalFn_hint_invariance, Aiur.Generic.SourceSemantics.evalExpr_literal_iff, Aiur.Generic.SourceSemantics.evalExpr_var_iff, Aiur.Generic.SourceSemantics.evalExpr_tuple_iff, Aiur.Generic.SourceSemantics.evalExpr_array_iff, Aiur.Generic.SourceSemantics.evalExpr_let_iff, Aiur.Generic.SourceSemantics.evalExpr_store_iff, Aiur.Generic.SourceSemantics.evalExpr_load_iff, Aiur.Generic.SourceSemantics.evalExpr_hint_iff, Aiur.Generic.SourceSemantics.evalExpr_builtin_iff, Aiur.Generic.SourceSemantics.evalArgs_nil_iff, Aiur.Generic.SourceSemantics.evalArgs_cons_iff, Aiur.Generic.SourceSemantics.evalExpr_assertEq_iff, Aiur.Generic.SourceSemantics.evalExpr_binary_iff, Aiur.Generic.SourceSemantics.evalExpr_neg_iff, Aiur.Generic.SourceSemantics.evalExpr_block_iff, Aiur.Generic.SourceSemantics.evalExpr_call_iff, Aiur.Generic.SourceSemantics.evalExpr_matchValue_iff, Aiur.Generic.SourceSemantics.evalFn_step_iff, Aiur.Generic.SourceSemantics.evalExpr_let_hint_invariance, Aiur.Modules.Prepared.evalFn_iff, Aiur.Library.RBTreeMap.LawfulCmp.cmp_refl, Aiur.Library.RBTreeMap.LawfulCmp.lt_irrefl, Aiur.Library.RBTreeMap.LawfulCmp.gt_irrefl, Aiur.Library.RBTreeMap.LawfulCmp.lt_asymm, Aiur.Library.RBTreeMap.LawfulCmp.lt_ne, Aiur.Library.RBTreeMap.LawfulCmp.gt_of_lt, Aiur.Library.RBTreeMap.LawfulCmp.lt_of_gt, Aiur.Library.RBTreeMap.LawfulCmp.trichotomous, Aiur.Library.RBTreeMap.lawfulCmp_nat, Aiur.Library.RBTreeMap.canonOrdThen_assoc, Aiur.Library.RBTreeMap.lexCmpNat_append, Aiur.Library.RBTreeMap.lawfulCmp_lexCmpNat, Aiur.Library.RBTreeMap.compare_chunkVal_eq_lexCmpNat, Aiur.Library.RBTreeMap.lawfulCmp_canonAddrCmp, Aiur.Library.RBTreeMap.canon_addr_cmp_refl, Aiur.Library.RBTreeMap.canon_addr_cmp_eq_iff, Aiur.Library.RBTreeMap.canon_addr_cmp_irrefl, Aiur.Library.RBTreeMap.canon_addr_cmp_trans, Aiur.Library.RBTreeMap.canon_addr_cmp_asymm, Aiur.Library.RBTreeMap.canon_addr_cmp_trichotomous, Aiur.Library.RBTreeMap.canon_addr_cmp_gt_iff, Aiur.Library.RBTreeMap.RBTree.ofBinaryTree_toBinaryTree, Aiur.Library.RBTreeMap.RBTree.toBinaryTree_ofBinaryTree, Aiur.Library.RBTreeMap.RepRBTreePtr.mono, Aiur.Library.RBTreeMap.HeapMono.repRBTreePtr, Aiur.Library.RBTreeMap.balanceFix_cases, Aiur.Library.RBTreeMap.AllKeys.imp, Aiur.Library.RBTreeMap.allKeys_balanceFix, Aiur.Library.RBTreeMap.allKeys_balance, Aiur.Library.RBTreeMap.allKeys_ins, Aiur.Library.RBTreeMap.rbtree_bst_balance, Aiur.Library.RBTreeMap.rbtree_bst_ins, Aiur.Library.RBTreeMap.rbtree_bst_insert, Aiur.Library.RBTreeMap.balance_lookup_eq, Aiur.Library.RBTreeMap.ins_lookup_eq, Aiur.Library.RBTreeMap.rbtree_get_insert, Aiur.Library.RBTreeMap.rbtree_get_insert_self, Aiur.Library.RBTreeMap.rbtree_get_insert_ne, Aiur.Library.RBTreeMap.mem_toList_imp_allKeys, Aiur.Library.RBTreeMap.allKeys_iff_forall_mem_toList, Aiur.Library.RBTreeMap.rbtreeGet_eq_some_iff_mem_toList, Aiur.Library.RBTreeMap.rbtreeGet_eq_none_iff_forall_ne, Aiur.Library.RBTreeMap.toList_buildBalancedTree, Aiur.Library.RBTreeMap.bst_buildBalancedTree, Aiur.Library.RBTreeMap.role_tree_get_eq_some_iff, Aiur.Library.RBTreeMap.role_tree_get_eq_none_iff, Aiur.Library.IxVMRep.nat_lt_256_inj, Aiur.Library.IxVMRep.repU32_det, Aiur.Library.IxVMRep.repU64_det, Aiur.Library.IxVMRep.repAddress_det, Aiur.Library.IxVMRep.repAddressRef_det, Aiur.Library.IxVMRep.repOption_det, Aiur.Library.IxVMRep.repLinkedList_det, Aiur.Library.IxVMRep.repList_det, Aiur.Library.IxVMRep.repBinaryTree_det, Aiur.Library.IxVMRep.repRBTreePtr_det, Aiur.Library.IxVMRep.RepIxVMUniv.mono, Aiur.Library.IxVMRep.HeapMono.repIxVMUniv, Aiur.Library.IxVMRep.RepIxVMUniv.det, Aiur.Library.IxVMRep.RepIxVMIExpr.mono, Aiur.Library.IxVMRep.HeapMono.repIxVMIExpr, Aiur.Library.IxVMRep.RepIxVMIExpr.det, Aiur.Library.IxVMRep.RepIxVMKUniv.mono, Aiur.Library.IxVMRep.repIxVMKUniv_heapMono₂, Aiur.Library.IxVMRep.HeapMono.repIxVMKUniv, Aiur.Library.IxVMRep.RepIxVMKUniv.det, Aiur.Library.IxVMRep.RepIxVMKExpr.mono, Aiur.Library.IxVMRep.HeapMono.repIxVMKExpr, Aiur.Library.IxVMRep.RepIxVMKExpr.det, Aiur.Library.IxVMRep.RepRoleEvidence.mono, Aiur.Library.IxVMRep.repRoleEvidence_heapMono₂, Aiur.Library.IxVMRep.RepRoleEvidence.det, Aiur.Library.IxVMRep.IxVMRoleTable.ext, Aiur.Library.IxVMRep.repRoleAddrLabel_heapMono₂, Aiur.Library.IxVMRep.repRoleAddrLabel_det, Aiur.Library.IxVMRep.RepRoleCtx.mono, Aiur.Library.IxVMRep.HeapMono.repRoleCtx, Aiur.Library.IxVMRep.RepRoleCtx.det, Aiur.Library.IxVMRep.ingress_verify_stream_sound, Aiur.Library.IxVMRep.repTag4_heapMono₂, Aiur.Library.IxVMRep.repTag4_inj, Aiur.Library.IxVMRep.tag_header_split_unique, Aiur.Library.IxVMRep.tagn4_header_split_unique, Aiur.Library.IxVMRep.tagn2_header_split_unique, Aiur.Library.IxVMRep.u64ValLeBytes_lt, Aiur.Library.IxVMRep.toNat_u64OfLeBytes, Aiur.Library.IxVMRep.u64OfLeBytes_nil, Aiur.Library.IxVMRep.u64OfLeBytes_singleton, Aiur.Library.IxVMRep.u64OfLeBytes_pair, Aiur.Library.IxVMRep.tagn_tail_two_byte_spec, Aiur.MultiStarkSpec.checkMemo_of_inspected_field_balance, Aiur.MultiStarkSpec.depth_sound_of_inspected_field_balance_goldilocks, Aiur.MultiStarkBridge.circuitRowSatisfied_retune_compile_iff, Aiur.MultiStarkBridge.circuitRowLedger_retune_compile_eq, Aiur.MultiStarkBridge.batch_stage2_logup_eq_trimmed_sum, Aiur.MultiStarkBridge.trimmed_ledger_zero_of_logup_sum, Aiur.MultiStarkBridge.card_stage2_logup_bad_beta_le, Aiur.MultiStarkBridge.checkEnables_implies_unit_weight, Aiur.MultiStarkBridge.extractWidthROM_valid_unsegmented, Aiur.MultiStarkBridge.extractWidthROM_valid_segmented_zmod, Aiur.MultiStarkBridge.lowerFullSystem_row_implies_inspectRow, Aiur.MultiStarkBridge.lowerFullSystem_satisfied_implies_checkMemo, Aiur.MultiStarkBridge.lowerFullSystem_checkDepthPlan_checkMemo_unsegmented_goldilocks, Aiur.MultiStarkBridge.lowerFullSystem_checkDepthPlan_eval_goldilocks, Aiur.MultiStarkBridge.lowerFullSystem_checkDepthPlan_eval_segmented_goldilocks, Aiur.MultiStarkBridge.lowerFullSystem_stage2_checkDepthPlan_eval_goldilocks
+# definitional closure of Ix.Cert.MultiStark.goldilocksFieldModel, Ix.Cert.MultiStark.goldilocksWellFormed, Ix.Cert.MultiStark.blake3_eq_pure, Ix.Cert.MultiStark.hashPair_eq_pure, Ix.Cert.MultiStark.baseHasher_hashRows_eq_pure, Ix.Cert.MultiStark.extHasher_hashRows_eq_pure, Ix.Cert.MultiStark.ext3Hasher_hashRows_eq_pure, Ix.Cert.MultiStark.fractionLE_projectQueryIndex, Ix.Cert.MultiStark.settles_of_depends_on_digests, Ix.Cert.MultiStark.soundness_dynamic_rom, Ix.Cert.MultiStark.fractionLE_zeta_in_domain_or_shift, Ix.Cert.MultiStark.fractionLE_zeta_ood, Ix.Cert.MultiStark.fractionLE_logup_beta, Ix.Cert.MultiStark.fractionLE_logup_pair, Ix.Cert.MultiStark.soundness_pruned_uniqueDecoding, Ix.Cert.MultiStark.goldilocks_pruned_fri_soundness, Ix.Cert.MultiStark.basePoly_of_eval_c1_c2_zero, Ix.Cert.MultiStark.decodeMarginOff_blowup2_all_heights, Ix.Cert.MultiStark.eval_decodeOff_of_claimsHoldOff, Ix.Cert.MultiStark.prob_zeta_in_domain_or_shift_le, Ix.Cert.MultiStark.not_mem_coset_mul_of_mem_subgroup, Ix.Cert.MultiStark.eval_isFirstPoly_on_domain, Ix.Cert.MultiStark.eval_isLastPoly_on_domain, Ix.Cert.MultiStark.card_horner_bad_le, Ix.Cert.MultiStark.card_logup_beta_bad_le, Ix.Cert.MultiStark.card_logup_pair_bad_le, Ix.Cert.MultiStark.memseg_balance_implies_unique, Ix.Cert.MultiStark.plan_checkMemo_of_field_balance, Ix.Cert.MultiStark.prepared_eval_of_extracted_trace, Ix.Cert.MultiStark.ixvm_circuit_sound_of_extracted_trace, Ix.Cert.MultiStark.card_logup_pair_bad_or_zero_denom_le, Ix.Cert.MultiStark.fractionLE_logup_pair_or_zero_denom, Ix.Cert.MultiStark.vectorized_rom_widthROM_valid, Ix.Cert.MultiStark.checkParams, Ix.Cert.MultiStark.validatePreamble, Ix.Cert.MultiStark.verifyBatch, Ix.Cert.MultiStark.verifyBatchBytes, Ix.Cert.MultiStark.verifyBatchBytes_of_pinned, Ix.Cert.MultiStark.verifyBatchBytes_of_fromBytes_ok, Ix.Cert.MultiStark.verifyBatchBytes_eq_true, Ix.Cert.MultiStark.verifyBatchBytesUnpinned_eq_true, Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned_eq_true, Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned_rowBudget, Ix.Cert.MultiStark.Pinned.circuitBudgetOk_iff_rowBudget, Ix.Cert.MultiStark.Pinned.le_aiurBoundsOf, Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_v6_569, Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned_messages, Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_keyed_field, Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_noFixed_field, Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_keyed_field_tight, Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_noFixed_field_tight, Ix.Cert.MultiStark.Pinned.ixVerifyAccepts_spec, Ix.Cert.MultiStark.FixedTables.programFixedCheck_spec, Ix.Cert.MultiStark.Pinned.ixVerify_hypotheses, Ix.Cert.MultiStark.Pinned.tableBalanceFp_of_field, Ix.Cert.MultiStark.Pinned.intBalancedTrim_of_field, Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_keyed, Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_noFixed, Ix.Cert.MultiStark.Pinned.keyOk_cases, Ix.Cert.MultiStark.Pinned.verifyBatchBytes_statementOf, Ix.Cert.MultiStark.checkLookupsPlain, Ix.Cert.MultiStark.computeVkDigest, Ix.Cert.MultiStark.checkSystem, Ix.Cert.MultiStark.checkLookupsPlain_sound, Ix.Cert.MultiStarkRefinement.recursionSource_core_functions_present, Ix.Cert.MultiStarkRefinement.recursionSource_ast_pinned, Ix.Cert.MultiStarkRefinement.recursionProgram_ast_pinned, Ix.Cert.MultiStarkRefinement.recursionSource_ood_loop_binds_fixed_heights, Ix.Cert.MultiStarkRefinement.packDigest8_inj, Ix.Cert.MultiStarkRefinement.glLtPModel_eq_one_iff, Ix.Cert.MultiStarkRefinement.gl_to_bytes_unique, Ix.Cert.MultiStarkRefinement.gl_inverse_spec, Ix.Cert.MultiStarkRefinement.eg_inverse_spec, Ix.Cert.MultiStarkRefinement.ext_is_zero_iff, Ix.Cert.MultiStarkRefinement.triple_mul_refines, Ix.Cert.MultiStarkRefinement.two_adic_gen_refines, Ix.Cert.MultiStarkRefinement.quotient_degree_of_refines, Ix.Cert.MultiStarkRefinement.rows_pop_canonical_eq, Ix.Cert.MultiStarkRefinement.goldilocks_inv_two_eq, Ix.Cert.MultiStarkRefinement.eg_div_base_eq, Ix.Cert.MultiStarkRefinement.roFoldHorner_refines_tail, Ix.Cert.MultiStarkRefinement.bucket_finalize_distributes, Ix.Cert.MultiStarkRefinement.lookup_groups_count_refines, Ix.Cert.MultiStarkRefinement.wire_decoding_authentic_or_collision, Ix.Cert.MultiStarkRefinement.ch_sample_field_accept_iff, Ix.Cert.MultiStarkRefinement.assert_shard_count_ok_sound, Ix.Cert.MultiStarkRefinement.at_most_row_bound_sound, Ix.Cert.MultiStarkRefinement.bytes8LeModel_eq_one_iff, Ix.Cert.MultiStarkRefinement.closurePairsAccepted_disjoint, Ix.Cert.MultiStarkRefinement.verifyShard_of_witness, Ix.Cert.MultiStarkRefinement.verifyBatch_of_witness, Ix.Cert.MultiStarkRefinement.prepared_obs_of_extracted_trace, Ix.Cert.MultiStarkRefinement.recursion_obs_refines_verifyBatch, Ix.Cert.MultiStarkRefinement.recursionProgram_refines_multiStark_verify, Ix.Cert.MultiStarkRefinement.recursive_step_to_ixvm_circuit_sound, Ix.Cert.MultiStarkRefinement.mutated_drop_ext_is_zero_fails_pin, Ix.Cert.MultiStarkRefinement.mutated_drop_fixed_height_fails_pins, Ix.Cert.MultiStarkRefinement.mutated_drop_security_floor_fails_pin, Ix.Cert.MultiStarkRefinement.mutated_drop_prep_commit_guard_fails_pin, Ix.Cert.MultiStarkRefinement.mutated_drop_ext_is_zero_unsound, Ix.Cert.MultiStarkRefinement.mutated_drop_closure_pairs_unsound, Ix.Cert.MultiStarkRefinement.goldilocksLibrary_nonzero_inverses_pinned, Ix.Cert.MultiStarkRefinement.gl_inv_nonzero_spec, Ix.Cert.MultiStarkRefinement.eg_inv_nonzero_spec, Ix.Cert.MultiStarkRefinement.eg_div_nonzero_spec, Ix.Cert.MultiStarkRefinement.bytes8LeModel_eq_zero_iff, Ix.Cert.MultiStarkRefinement.rom_lanes_of_refines, Ix.Cert.Aggr.aggregateSource_exact_19_shape_arms, Ix.Cert.Aggr.aggregateSource_discharge_eval_exact_arms, Ix.Cert.Aggr.aggregateSource_bridge_cert_exact_arms, Ix.Cert.Aggr.aggregateSource_eval_assumed_exact_arms, Ix.Cert.Aggr.aggregateSource_parse_eval_absent, Ix.Cert.Aggr.aggregateSource_security_envelope_literals_pinned, Ix.Cert.Aggr.aggregateSource_core_helpers_present, Ix.Cert.Aggr.aggregateDigest_eq, Ix.Cert.Aggr.aggregateSource_ast_pinned, Ix.Cert.Aggr.aggregateProgram_ast_pinned, Ix.Cert.Aggr.aggr_range_telescoping, Ix.Cert.Aggr.securityEnvelopeOk_iff, Ix.Cert.Aggr.tree_rom_error_bound, Ix.Cert.Aggr.tree_rom_error_merge, Ix.Cert.Aggr.evalLeafSound_of_eqProof, Ix.Cert.Aggr.evalLeafSound_of_closedDefEq, Ix.Cert.Aggr.evalLeafSound_of_dynamicLink, Ix.Cert.Aggr.conditionalChecked_mono_ax, Ix.Cert.Aggr.conditionalChecked_discharge_eval, Ix.Cert.Aggr.conditionalChecked_unconditional, Ix.Cert.Aggr.conditionalCheckedWithLinks_discharge_via_link, Ix.Cert.Aggr.conditionalCheckedWithLinks_unconditional, Ix.Cert.Aggr.composedModelConclusion_of_composedSpec, Ix.Cert.Aggr.composedModelConclusion_no_false, Ix.Cert.Aggr.acceptedAggrTree_refines_derivation19, Ix.Cert.Aggr.acceptedAggrTree_unlinked_zero_dynamicLinkDischarges, Ix.Cert.Aggr.aggregated_root_sound, Ix.Cert.Aggr.aggregated_root_checkEnv_sound, Ix.Cert.Aggr.aggregated_root_checkEnv_no_axioms_model, Ix.Cert.Aggr.aggregated_root_linked_checkEnv_sound, Ix.Cert.Aggr.aggregated_root_catalog_sound, Ix.Cert.Aggr.aggregated_root_dynamicLink_sound, Ix.Cert.Aggr.negative_control_weak_security_envelope, Ix.Cert.Aggr.negative_control_deceptive_high_blowup_envelope, Ix.Cert.Aggr.negative_control_a7_dropped_axiom, Ix.Cert.Aggr.negative_control_shape18_undischarged_eval, Ix.Cert.Aggr.negative_control_mode3a_cannot_erase_linked, Ix.Cert.Aggr.AcceptedAggrTree.rangeLeaf, Ix.Cert.Aggr.rangeLeaf_childProofs, Ix.Cert.Aggr.rangeLeaf_verificationCount, Ix.Cert.Aggr.shardedModelConclusion_of_shardedComposedSpec, Ix.Cert.Aggr.shardedModelConclusion_has_model, Ix.Cert.Aggr.shardedModelConclusion_no_false, Ix.Cert.Aggr.shardedModelConclusion_seeds_inhabited, Ix.Cert.Aggr.shardedModelConclusion_selfHashed, Ix.Cert.Aggr.aggregated_root_sharded_checkEnv_no_axioms_model, Ix.Cert.Aggr.aggregated_root_sharded_checkEnv_seeds_inhabited, Ix.Cert.Compression.Plonkish.lowerToMultiStarkSharded_sound, Ix.Cert.Compression.Foreign.bn254FrModulus_prime, Ix.Cert.Compression.Foreign.foreign_compile_sound, Ix.Cert.Compression.Foreign.foreign_compile_sound_lifted, Ix.Cert.Compression.FriVerifier.friVerifierCircuit_sound, Ix.Cert.Compression.FriVerifier.foreign_friVerifier_sound, Ix.Cert.Compression.NativeCurveMsm.bn254G1, Ix.Cert.Compression.NativeCurveMsm.bn254_affineAddSpec_eq, Ix.Cert.Compression.NativeCurveMsm.bn254_affineDoubleSpec_eq, Ix.Cert.Compression.NativeCurveMsm.bn254_sameX_neY_imp_neg, Ix.Cert.Compression.NativeCurveMsm.msm_sound, Ix.Cert.Compression.RecursiveKzg.kzg_batched_horner_bad_card, Ix.Cert.Compression.NativeField.fq_canonical_lt_q_sound, Ix.Cert.Compression.RecursiveKzg.kzg_pairing_sound_at_bn254G1, Ix.Cert.Compression.RecursiveKzg.recursiveKzgCircuit_sound, Ix.Cert.Compression.OuterRelation.empty_program_digest_matches_rust_go, Ix.Cert.Compression.OuterRelation.allOps_golden_digest_matches_rust_go, Ix.Cert.Compression.OuterRelation.gnark_outer_relation_sound, Ix.Cert.Compression.OuterRelation.folded_pairing_bad_card, Ix.Cert.Compression.OuterRelation.foldedPairingCheck_bad_card, Ix.Cert.Compression.OuterRelation.gnark_folded_pairing_sound, Ix.Cert.Compression.compression_pipeline_sound, Ix.Cert.Compression.compression_pipeline_folded_pairing_sound, Ix.Cert.Compression.Bls12381.Field.bls12381FrModulus_prime, Ix.Cert.Compression.Bls12381.Field.bls12381FqModulus_prime, Ix.Cert.Compression.Bls12381.Field.bls12381_paired_limb_no_overflow, Ix.Cert.Compression.Bls12381.Field.bls12381_fq_relation_five_pairs_sound, Ix.Cert.Compression.Bls12381.Field.bls12381_fq_canonical_lt_q_sound, Ix.Cert.Compression.Bls12381.Field.bls12381_foreign_compile_sound_lifted, Ix.Cert.Compression.Bls12381.Field.bls12381_foreign_friVerifier_sound, Ix.Cert.Compression.Bls12381.CurveMsm.bls12381G1, Ix.Cert.Compression.Bls12381.CurveMsm.bls12381_affineAddSpec_eq, Ix.Cert.Compression.Bls12381.CurveMsm.bls12381_affineDoubleSpec_eq, Ix.Cert.Compression.Bls12381.CurveMsm.bls12381_sameX_neY_imp_neg, Ix.Cert.Compression.Bls12381.CurveMsm.bls12381_msm_sound, Ix.Cert.Compression.Bls12381.CurveMsm.bls12381_endoSubgroupCheck_sound, Ix.Cert.Compression.Bls12381.CurveMsm.bls12381_affineSubgroupSpec_sound, Ix.Cert.Compression.Bls12381.CurveMsm.bls12381Generator_inPrimeSubgroup, Ix.Cert.Compression.Bls12381.CurveMsm.bls12381_msm_inPrimeSubgroup, Ix.Cert.Compression.Bls12381.CurveMsm.three_dvd_bls12381G1Cofactor, Ix.Cert.Compression.Bls12381.CurveMsm.bls12381_torsionPoint_not_inPrimeSubgroup, Ix.Cert.Compression.Bls12381.CurveMsm.bls12381_torsionPoint_fails_endoCheck, Ix.Cert.Compression.Bls12381.RecursiveKzg.bls12381_kzg_batched_horner_bad_card, Ix.Cert.Compression.Bls12381.RecursiveKzg.bls12381G1_smul_inj_fr, Ix.Cert.Compression.Bls12381.RecursiveKzg.bls12381_kzg_pairing_sound_at_bls12381G1, Ix.Cert.Compression.Bls12381.RecursiveKzg.bls12381_kzg_pairingCheck_rejects_torsion, Ix.Cert.Compression.Bls12381.RecursiveKzg.bls12381_pairing_msm_sound, Ix.Cert.Compression.Bls12381.RecursiveKzg.bls12381_recursiveKzgCircuit_sound, Ix.Cert.Compression.Bls12381.OuterRelation.bls12381_empty_program_digest_matches_rust_go, Ix.Cert.Compression.Bls12381.OuterRelation.Bls12381OuterProgram.encode_injective, Ix.Cert.Compression.Bls12381.OuterRelation.bls12381_gnark_outer_relation_sound, Ix.Cert.Compression.Bls12381.OuterRelation.bls12381_folded_pairing_bad_card, Ix.Cert.Compression.Bls12381.OuterRelation.bls12381_foldedPairingCheck_bad_card, Ix.Cert.Compression.Bls12381.OuterRelation.bls12381_foldedPairingCheck_rejects_nonSubgroup, Ix.Cert.Compression.Bls12381.OuterRelation.bls12381_gnark_folded_pairing_sound, Ix.Cert.Compression.Bls12381.EndToEnd.bls12381_stageBindings_digest_injective, Ix.Cert.Compression.Bls12381.EndToEnd.bls12381_compression_pipeline_sound, Ix.Cert.Compression.Bls12381.EndToEnd.bls12381_compression_pipeline_folded_pairing_sound, Ix.Cert.Compression.Bls12381.EndToEnd.bls12381_rejects_nonSubgroup_torsion_point, Ix.Cert.Compression.Bls12381.EndToEnd.bls12381_profile_rejects_bn254, Ix.Cert.Compression.Bls12381.EndToEnd.bls12381_profile_rejects_missing_cofactor_check, Ix.Cert.Aggr.MonolithicRom.monolithic_doomed_of_supports, Ix.Cert.Aggr.MonolithicRom.monolithic_multiNode_rom_sound, Ix.Cert.Aggr.MonolithicRom.monolithic_multiNode_rom_sound_collision, Ix.Cert.Aggr.MonolithicRom.monolithic_aggrTree_rom_sound, Ix.Cert.Aggr.MonolithicRom.goldilocksExt3_card_ge_two_pow_191, Ix.Cert.Aggr.MonolithicRom.monolithic_goldilocksExt3_blake2b512_rate_128, Ix.Cert.Aggr.MonolithicRom.monolithic_goldilocksExt3_blake2b512_concrete_prob_128, Ix.Cert.Aggr.MonolithicRom.monolithic_goldilocksExt3_field_128, Ix.Cert.Aggr.MonolithicRom.monolithic_strictly_tighter_than_union_bound, Ix.Cert.Aggr.MonolithicRom.monolithic_beats_union_bound_2_pow_20, Ix.Cert.Aggr.MonolithicRom.negControl_fp2_below_128, Ix.Cert.Aggr.MonolithicRom.negControl_digest32_saturates_at_2_128, Ix.Cert.Compression.StarkShrinker.Blake3Domain.keyWords_injective, Ix.Cert.Compression.StarkShrinker.Blake3Domain.context_injective, Ix.Cert.Compression.StarkShrinker.Blake3Domain.v6_keyWords_ne_nonV6, Ix.Cert.Compression.StarkShrinker.Blake3Domain.v6Zk_keyWords_ne_nonZk, Ix.Cert.Compression.StarkShrinker.starkShrinker_query_soundness_128, Ix.Cert.Compression.StarkShrinker.v6ShrinkerUd128_ok, Ix.Cert.Compression.StarkShrinker.v6ShrinkerJohnsonLb2_ok, Ix.Cert.Compression.StarkShrinker.v6ShrinkerJohnsonLb3_ok, Ix.Cert.Compression.StarkShrinker.v6ShrinkerJohnsonLb4_ok, Ix.Cert.Compression.StarkShrinker.starkShrinker_publicBinding_injective, Ix.Cert.Compression.StarkShrinker.starkShrinker_v6_sound_128, Ix.Cert.Compression.StarkShrinker.starkShrinker_v6_concrete_prob_128, Ix.Cert.Compression.StarkShrinker.negControl_shrinker_v6_rejects_v5, Ix.Cert.Compression.StarkShrinker.negControl_shrinker_v6_rejects_fp2, Ix.Cert.Compression.StarkShrinker.negControl_shrinker_v6_rejects_weak_params, Ix.Cert.Compression.StarkShrinker.negControl_shrinker_v6_rejects_vk_mismatch, Ix.Cert.Compression.StarkShrinker.negControl_shrinker_v6_rejects_claim_mismatch, Ix.Cert.Compression.StarkShrinkerZk.salted_merkle_binding_of_no_collision, Ix.Cert.Compression.StarkShrinkerZk.v6Zk_preprocessed_salt_context_distinct, Ix.Cert.Compression.StarkShrinkerZk.v6Zk_domains_disjoint_from_v6_and_plain, Ix.Cert.Compression.StarkShrinkerZk.zk_oddCoset_blinding_agrees_on_trace, Ix.Cert.Compression.StarkShrinkerZk.zk_oddCoset_blinding_natDegree_lt, Ix.Cert.Compression.StarkShrinkerZk.zk_quotient_telescoping_sum, Ix.Cert.Compression.StarkShrinkerZk.zk_blindedSlice_natDegree_lt, Ix.Cert.Compression.StarkShrinkerZk.zk_quotient_degree_lt, Ix.Cert.Compression.StarkShrinkerZk.Fp3Model.card_fp3Model, Ix.Cert.Compression.StarkShrinkerZk.Fp3Model.mul_adjugate, Ix.Cert.Compression.StarkShrinkerZk.Fp3Model.cubicTrinomial_no_root, Ix.Cert.Compression.StarkShrinkerZk.fp3_tensor4_spans_of_not_base, Ix.Cert.Compression.StarkShrinkerZk.fp3_tensor4_span_failure_prob_le, Ix.Cert.Compression.StarkShrinkerZk.fp3_tensor4_span_failure_lt_two_neg_126, Ix.Cert.Compression.StarkShrinkerZk.negControl_fp3_tensor3_span_failure_ge, Ix.Cert.Compression.StarkShrinkerZk.zkShrinkerGuardrails_trace_height_ge, Ix.Cert.Compression.StarkShrinkerZk.zkShrinkerGuardrails_constraintDegree_le_blowup, Ix.Cert.Compression.StarkShrinkerZk.zkShrinkerGuardrails_domains_disjoint_from_nonZk, Ix.Cert.Compression.StarkShrinkerZk.zkShrinkerUd128_ok, Ix.Cert.Compression.StarkShrinkerZk.zkShrinkerJohnsonLb2_ok, Ix.Cert.Compression.StarkShrinkerZk.zkShrinkerJohnsonLb3_ok, Ix.Cert.Compression.StarkShrinkerZk.zkShrinkerJohnsonLb4_ok, Ix.Cert.Compression.StarkShrinkerZk.starkShrinker_v6zk_sound_128, Ix.Cert.Compression.StarkShrinkerZk.starkShrinker_v6zk_concrete_prob_128, Ix.Cert.Compression.StarkShrinkerZk.negControl_zkShrinker_rejects_wr3, Ix.Cert.Compression.StarkShrinkerZk.negControl_zkShrinker_rejects_small_trace, Ix.Cert.Compression.StarkShrinkerZk.negControl_zkShrinker_rejects_degree5_lb2, Ix.Cert.Compression.StarkShrinkerZk.negControl_zkShrinker_rejects_cross_mode_replay, Ix.Cert.Compression.StarkShrinkerZk.negControl_zkShrinker_rejects_unblinded_accumulators, Aiur.derivation_sound, Aiur.compiler_sound, Aiur.evaluation_complete, Aiur.compiler_correct, Aiur.memo_acyclic_sound, Aiur.compiler_heap_complete, Aiur.compiler_heap_complete_finite, Aiur.compiler_run_complete, Aiur.memo_run_complete, Aiur.compiler_heap_sound, Aiur.compiler_entry_sound, Aiur.memo_acyclic_heap_sound, Aiur.checker_sound, Aiur.checker_heap_sound, Aiur.checker_run_complete, Aiur.checkerMemo_run_complete, Aiur.checkerMemo_acyclic_heap_sound, Aiur.Generic.Specialized.native_entry_iff, Aiur.Generic.Specialized.native_evalCall_iff, Aiur.Generic.Specialized.heap_complete, Aiur.Generic.Specialized.heap_sound, Aiur.Generic.Specialized.memo_acyclic_heap_sound, Aiur.Generic.Specialized.checker_heap_sound, Aiur.Generic.Specialized.checkerMemo_acyclic_heap_sound, Aiur.Generic.Compiled.native_entry_iff, Aiur.Generic.Compiled.heap_complete, Aiur.Generic.Compiled.heap_sound, Aiur.Generic.Compiled.checker_heap_sound, Aiur.Generic.Compiled.checkerMemo_acyclic_heap_sound, Aiur.Generic.Compiled.check_sound, Aiur.Generic.Compiled.checkMemo_acyclic_sound, Aiur.Optimized.GenericArtifact.native_entry_iff, Aiur.Optimized.GenericArtifact.heap_complete, Aiur.Optimized.GenericArtifact.heap_sound, Aiur.Optimized.GenericArtifact.checker_heap_sound, Aiur.Optimized.GenericArtifact.checkerMemo_acyclic_heap_sound, Aiur.Optimized.GenericArtifact.check_sound, Aiur.Optimized.ModulesArtifact.check_complete, Aiur.Optimized.ModulesArtifact.checkMemo_complete, Aiur.Optimized.ModulesArtifact.check_sound, Aiur.Optimized.ModulesArtifact.checkMemo_acyclic_sound, Aiur.Optimized.ModulesArtifact.physical_heap_sound, Aiur.Optimized.ModulesArtifact.grouped_heap_sound, Aiur.Optimized.ModulesArtifact.grouped_activated_heap_sound, Aiur.Optimized.Physical.Prepared.derives_iff, Aiur.Optimized.Physical.Prepared.entry_sound, Aiur.Optimized.Physical.Prepared.native_heap_sound, Aiur.Optimized.Physical.Prepared.grouped_native_heap_sound, Aiur.Optimized.Physical.Prepared.grouped_activated_native_heap_sound, Aiur.Optimized.Grouping.Plan.localRule_iff, Aiur.Optimized.Grouping.Plan.derives_sound, Aiur.Optimized.Grouping.Plan.derives_complete, Aiur.Optimized.Grouping.Plan.derives_iff, Aiur.Optimized.Grouping.Plan.activatedLocalRule_iff, Aiur.Optimized.Grouping.Plan.activatedDerives_sound, Aiur.Optimized.Grouping.Plan.activatedDerives_iff, Aiur.Optimized.Activation.active_rule_iff, Aiur.Optimized.Activation.activeRule_iff, Aiur.Modules.Prepared.physical_heap_sound, Aiur.Modules.Prepared.grouped_heap_sound, Aiur.Modules.Prepared.grouped_activated_heap_sound, Aiur.Circuit.CycleLength.no_cycle, Aiur.Circuit.MemoDerivation.acyclic_of_steps, Aiur.Circuit.MemoDerivation.exists_of_balance, Aiur.Optimized.Depth.compileChip_localRule, Aiur.Optimized.Depth.compileChip_lift, Aiur.Optimized.Depth.rangeClaim, Aiur.Optimized.Depth.derives_erase, Aiur.Optimized.Depth.acyclic, Aiur.Optimized.Depth.checkMemo_sound, Aiur.Optimized.Depth.goldilocks_characteristic, Aiur.Optimized.Grouping.Plan.checkMemo_rules, Aiur.Optimized.Grouping.Plan.checkMemo_graph, Aiur.Optimized.Depth.plan_checkMemo_sound, Aiur.Optimized.Physical.Prepared.depth_native_heap_sound, Aiur.Optimized.Physical.Prepared.depth_grouped_activated_heap_sound, Aiur.Modules.Prepared.depth_grouped_activated_heap_sound, Aiur.Modules.Prepared.depth_grouped_activated_heap_sound_goldilocks, Aiur.ROMEvalCall.realizeCells, Aiur.Generic.SourceSemantics.ObsFn.erase, Aiur.Generic.SourceSemantics.EvalFn.observe, Aiur.Generic.SourceSemantics.ObsFn.represented, Aiur.Generic.SourceSemantics.ObsFn.callsInROM, Aiur.Generic.Source.world_preparesFromArgs, Aiur.Optimized.Physical.Prepared.native_heap_sound_observed, Aiur.Optimized.ModulesArtifact.grouped_activated_heap_sound_observed, Aiur.Modules.Prepared.grouped_activated_heap_sound_observed, Aiur.Modules.Prepared.depth_grouped_activated_heap_sound_observed, Aiur.Modules.Prepared.depth_grouped_activated_heap_sound_goldilocks_observed, Aiur.Optimized.Physical.Prepared.grouped_activated_native_heap_sound_observed, Aiur.Optimized.Physical.Prepared.depth_grouped_activated_native_heap_sound_observed, Aiur.Optimized.Physical.Prepared.depth_grouped_activated_native_heap_sound_goldilocks_observed, Aiur.Library.Carry.recover, Aiur.Library.Carry.fullRows_iff, Aiur.Library.Carry.mapEntries_iff, Aiur.Library.U8.nat_xor_and_sum, Aiur.Library.U8.nat_xor_or_sum, Aiur.Library.U8.xor_and_sum, Aiur.Library.U8.xor_or_sum, Aiur.Library.U8.and_field, Aiur.Library.U8.or_field, Aiur.Library.U8Facts.xor_lt_256, Aiur.Library.U8Facts.xor_and_identity, Aiur.Library.U8Facts.xor_or_identity, Aiur.Library.U8Facts.land_128_div, Aiur.Library.U32.add_check_iff, Aiur.Library.U32.add3_check_iff, Aiur.Library.U32.add_words_check_iff, Aiur.Library.U32.add3_words_check_iff, Aiur.Library.U32.sub_sound, Aiur.Library.U32.compare_fields_sound, Aiur.Library.U32.Goldilocks.modulus_prime, Aiur.Library.U32.Goldilocks.compatible, Aiur.Library.U64.is_zero_sound, Aiur.Library.U64.eq_sound, Aiur.Library.U64.add_sound, Aiur.Library.U64.wrapping_succ_sound, Aiur.Library.U64.wrapping_succ_bytes_sound, Aiur.Library.U64.saturating_pred_sound, Aiur.Library.U64.to_field_sound, Aiur.Library.U64.sub_with_borrow_sound, Aiur.Library.U64.mul_column_sound, Aiur.Library.U64.mul_sound, Aiur.Library.U64.and_sound, Aiur.Library.U64.or_sound, Aiur.Library.U64.xor_sound, Aiur.Library.U64.from_field_sound, Aiur.Library.U64.from_field_unique, Aiur.Library.U64.Goldilocks.compatible, Aiur.Library.Blake3.iv_spec, Aiur.Library.Blake3.rotr8_spec, Aiur.Library.Blake3.rotr16_spec, Aiur.Library.Blake3.xor_spec, Aiur.Library.Blake3.xor_rotr12_spec, Aiur.Library.Blake3.xor_rotr7_spec, Aiur.Library.Blake3.g_function_spec, Aiur.Library.Blake3.g_spec, Aiur.Library.Blake3.round_spec, Aiur.Library.Blake3.permute_spec, Aiur.Library.Blake3.compress_inner_i_spec, Aiur.Library.Blake3.counter_split_spec, Aiur.Library.Blake3.compress_spec, Aiur.Library.Blake3.pad_block_spec, Aiur.Library.Blake3.bytes_to_block_spec, Aiur.Library.Blake3.chunk_single_root_spec, Aiur.Library.Blake3.next_layer_pair_spec, Aiur.Library.Blake3.compress_layer_two_spec, Aiur.Library.Blake3.compress_layer_step_spec, Aiur.Library.Blake3.digest_bytes_spec, Aiur.Library.Blake3.cvBytes_inj, Aiur.Library.Blake3.pack_digest_inj, Aiur.Library.Blake3.address_to_fields_inj, Aiur.Library.Blake3.verify_bytes_against_iff, Aiur.Library.Blake3.Goldilocks.u64_compatible, Blake3.Pure.mergeLevels_chunkOutputs, Blake3.Pure.digest_eq_mergeLevels, Aiur.Library.Blake3.compress_layer_spec, Aiur.Library.Blake3.hashBlocks_chunks, Aiur.Library.Blake3.hash_model_spec, Aiur.Library.Blake3.verify_bytes_against_model_iff, Aiur.Heap.Extends.refl, Aiur.Heap.Extends.trans, Aiur.Heap.Extends.length_le, Aiur.Heap.Extends.getElem?_eq, Aiur.Heap.Extends.loadValue_eq, Aiur.EvalExpr.heap_extends, Aiur.EvalArgs.heap_extends, Aiur.EvalFn.heap_extends, Aiur.Generic.SourceSemantics.EvalExpr.heap_extends, Aiur.Generic.SourceSemantics.EvalArgs.heap_extends, Aiur.Generic.SourceSemantics.EvalExit.heap_extends, Aiur.Generic.SourceSemantics.EvalFn.heap_extends, Aiur.Generic.SourceSemantics.EvalArgsExit.heap_extends, Aiur.Generic.SourceSemantics.EvalList.heap_extends, Aiur.Generic.SourceSemantics.EvalFields.heap_extends, Aiur.Generic.SourceSemantics.EvalPath.heap_extends, Aiur.HeapMono.const, Aiur.HeapMono.and, Aiur.HeapMono.or, Aiur.HeapMono.ex, Aiur.HeapMono.all, Aiur.HeapMono.derefTyped, Aiur.HeapMono.deref, Aiur.Represents.heapMono, Aiur.RepLinkedList.mono, Aiur.HeapMono.repLinkedList, Aiur.RepBinaryTree.mono, Aiur.HeapMono.repBinaryTree, Aiur.Library.repU8_heapMono, Aiur.Library.repU8_inj, Aiur.Library.repU32_heapMono, Aiur.Library.repU64_heapMono, Aiur.Library.RepOption.mono, Aiur.Library.repOption_heapMono, Aiur.Library.List.repList_heapMono, Aiur.Library.List.repList_inj, Aiur.Library.List.allocNil_extends, Aiur.Library.List.allocNil_rep, Aiur.Library.List.allocCons_extends, Aiur.Library.List.allocCons_rep, Aiur.Library.List.allocValues_extends, Aiur.Library.List.allocValues_rep, Aiur.Library.List.is_empty_spec, Aiur.Library.List.is_empty_one_iff, Aiur.Library.List.is_empty_zero_iff, Aiur.Library.List.reverse_acc_spec, Aiur.Library.List.reverse_spec, Aiur.Library.List.snoc_spec, Aiur.Library.List.Word.checked_depth_succ_sound, Aiur.Library.List.Word.depth_checked_iff, Aiur.Library.List.Word.depth_checked_some_iff, Aiur.Library.List.Word.length_u64_spec, Aiur.Library.List.Word.length_u64_toNat_of_lt, Aiur.Library.List.Word.length_u64_of_depth_checked, Aiur.Library.List.Word.lookup_u64_spec, Aiur.Library.List.Word.lookup_u64_rep, Aiur.Library.Bytes.repAddress_heapMono, Aiur.Library.Bytes.repAddressRef_heapMono, Aiur.Library.Bytes.repByteStream_heapMono, Aiur.Library.Bytes.repAddress_inj, Aiur.Library.Bytes.repAddressRef_inj, Aiur.Library.Bytes.repByteStream_inj, Aiur.Library.Bytes.address_eq_spec, Aiur.Library.Bytes.address_eq_one_iff, Aiur.Library.Bytes.address_eq_zero_iff, Aiur.Library.Bytes.read_byte_stream_length, Aiur.Library.Bytes.read_byte_stream_getElem, Aiur.Library.Bytes.alloc_byte_stream_extends, Aiur.Library.Bytes.alloc_byte_stream_rep, Aiur.Library.Bytes.read_byte_stream_spec, Aiur.Library.Bytes.read_finite_byte_stream_spec, Aiur.evalExpr_literal_iff, Aiur.evalExpr_var_iff, Aiur.evalExpr_tuple_iff, Aiur.evalExpr_construct_iff, Aiur.evalExpr_project_iff, Aiur.evalExpr_letValue_iff, Aiur.evalExpr_store_iff, Aiur.evalExpr_load_iff, Aiur.evalExpr_hint_iff, Aiur.evalExpr_neg_iff, Aiur.evalExpr_assertEq_iff, Aiur.evalExpr_binary_iff, Aiur.evalExpr_call_iff, Aiur.evalFn_iff, Aiur.evalExpr_call_function_iff, Aiur.evalExpr_call_table_iff, Aiur.evalExpr_matchValue_iff, Aiur.evalArgs_nil_iff, Aiur.evalArgs_cons_iff, Aiur.evalExpr_let_hint_invariance, Aiur.evalFn_hint_invariance, Aiur.Generic.SourceSemantics.evalExpr_literal_iff, Aiur.Generic.SourceSemantics.evalExpr_var_iff, Aiur.Generic.SourceSemantics.evalExpr_tuple_iff, Aiur.Generic.SourceSemantics.evalExpr_array_iff, Aiur.Generic.SourceSemantics.evalExpr_let_iff, Aiur.Generic.SourceSemantics.evalExpr_store_iff, Aiur.Generic.SourceSemantics.evalExpr_load_iff, Aiur.Generic.SourceSemantics.evalExpr_hint_iff, Aiur.Generic.SourceSemantics.evalExpr_builtin_iff, Aiur.Generic.SourceSemantics.evalArgs_nil_iff, Aiur.Generic.SourceSemantics.evalArgs_cons_iff, Aiur.Generic.SourceSemantics.evalExpr_assertEq_iff, Aiur.Generic.SourceSemantics.evalExpr_binary_iff, Aiur.Generic.SourceSemantics.evalExpr_neg_iff, Aiur.Generic.SourceSemantics.evalExpr_block_iff, Aiur.Generic.SourceSemantics.evalExpr_call_iff, Aiur.Generic.SourceSemantics.evalExpr_matchValue_iff, Aiur.Generic.SourceSemantics.evalFn_step_iff, Aiur.Generic.SourceSemantics.evalExpr_let_hint_invariance, Aiur.Modules.Prepared.evalFn_iff, Aiur.Library.RBTreeMap.LawfulCmp.cmp_refl, Aiur.Library.RBTreeMap.LawfulCmp.lt_irrefl, Aiur.Library.RBTreeMap.LawfulCmp.gt_irrefl, Aiur.Library.RBTreeMap.LawfulCmp.lt_asymm, Aiur.Library.RBTreeMap.LawfulCmp.lt_ne, Aiur.Library.RBTreeMap.LawfulCmp.gt_of_lt, Aiur.Library.RBTreeMap.LawfulCmp.lt_of_gt, Aiur.Library.RBTreeMap.LawfulCmp.trichotomous, Aiur.Library.RBTreeMap.lawfulCmp_nat, Aiur.Library.RBTreeMap.canonOrdThen_assoc, Aiur.Library.RBTreeMap.lexCmpNat_append, Aiur.Library.RBTreeMap.lawfulCmp_lexCmpNat, Aiur.Library.RBTreeMap.compare_chunkVal_eq_lexCmpNat, Aiur.Library.RBTreeMap.lawfulCmp_canonAddrCmp, Aiur.Library.RBTreeMap.canon_addr_cmp_refl, Aiur.Library.RBTreeMap.canon_addr_cmp_eq_iff, Aiur.Library.RBTreeMap.canon_addr_cmp_irrefl, Aiur.Library.RBTreeMap.canon_addr_cmp_trans, Aiur.Library.RBTreeMap.canon_addr_cmp_asymm, Aiur.Library.RBTreeMap.canon_addr_cmp_trichotomous, Aiur.Library.RBTreeMap.canon_addr_cmp_gt_iff, Aiur.Library.RBTreeMap.RBTree.ofBinaryTree_toBinaryTree, Aiur.Library.RBTreeMap.RBTree.toBinaryTree_ofBinaryTree, Aiur.Library.RBTreeMap.RepRBTreePtr.mono, Aiur.Library.RBTreeMap.HeapMono.repRBTreePtr, Aiur.Library.RBTreeMap.balanceFix_cases, Aiur.Library.RBTreeMap.AllKeys.imp, Aiur.Library.RBTreeMap.allKeys_balanceFix, Aiur.Library.RBTreeMap.allKeys_balance, Aiur.Library.RBTreeMap.allKeys_ins, Aiur.Library.RBTreeMap.rbtree_bst_balance, Aiur.Library.RBTreeMap.rbtree_bst_ins, Aiur.Library.RBTreeMap.rbtree_bst_insert, Aiur.Library.RBTreeMap.balance_lookup_eq, Aiur.Library.RBTreeMap.ins_lookup_eq, Aiur.Library.RBTreeMap.rbtree_get_insert, Aiur.Library.RBTreeMap.rbtree_get_insert_self, Aiur.Library.RBTreeMap.rbtree_get_insert_ne, Aiur.Library.RBTreeMap.mem_toList_imp_allKeys, Aiur.Library.RBTreeMap.allKeys_iff_forall_mem_toList, Aiur.Library.RBTreeMap.rbtreeGet_eq_some_iff_mem_toList, Aiur.Library.RBTreeMap.rbtreeGet_eq_none_iff_forall_ne, Aiur.Library.RBTreeMap.toList_buildBalancedTree, Aiur.Library.RBTreeMap.bst_buildBalancedTree, Aiur.Library.RBTreeMap.role_tree_get_eq_some_iff, Aiur.Library.RBTreeMap.role_tree_get_eq_none_iff, Aiur.Library.IxVMRep.nat_lt_256_inj, Aiur.Library.IxVMRep.repU32_det, Aiur.Library.IxVMRep.repU64_det, Aiur.Library.IxVMRep.repAddress_det, Aiur.Library.IxVMRep.repAddressRef_det, Aiur.Library.IxVMRep.repOption_det, Aiur.Library.IxVMRep.repLinkedList_det, Aiur.Library.IxVMRep.repList_det, Aiur.Library.IxVMRep.repBinaryTree_det, Aiur.Library.IxVMRep.repRBTreePtr_det, Aiur.Library.IxVMRep.RepIxVMUniv.mono, Aiur.Library.IxVMRep.HeapMono.repIxVMUniv, Aiur.Library.IxVMRep.RepIxVMUniv.det, Aiur.Library.IxVMRep.RepIxVMIExpr.mono, Aiur.Library.IxVMRep.HeapMono.repIxVMIExpr, Aiur.Library.IxVMRep.RepIxVMIExpr.det, Aiur.Library.IxVMRep.RepIxVMKUniv.mono, Aiur.Library.IxVMRep.repIxVMKUniv_heapMono₂, Aiur.Library.IxVMRep.HeapMono.repIxVMKUniv, Aiur.Library.IxVMRep.RepIxVMKUniv.det, Aiur.Library.IxVMRep.RepIxVMKExpr.mono, Aiur.Library.IxVMRep.HeapMono.repIxVMKExpr, Aiur.Library.IxVMRep.RepIxVMKExpr.det, Aiur.Library.IxVMRep.RepRoleEvidence.mono, Aiur.Library.IxVMRep.repRoleEvidence_heapMono₂, Aiur.Library.IxVMRep.RepRoleEvidence.det, Aiur.Library.IxVMRep.IxVMRoleTable.ext, Aiur.Library.IxVMRep.repRoleAddrLabel_heapMono₂, Aiur.Library.IxVMRep.repRoleAddrLabel_det, Aiur.Library.IxVMRep.RepRoleCtx.mono, Aiur.Library.IxVMRep.HeapMono.repRoleCtx, Aiur.Library.IxVMRep.RepRoleCtx.det, Aiur.Library.IxVMRep.ingress_verify_stream_sound, Aiur.Library.IxVMRep.repTag4_heapMono₂, Aiur.Library.IxVMRep.repTag4_inj, Aiur.Library.IxVMRep.tag_header_split_unique, Aiur.Library.IxVMRep.tagn4_header_split_unique, Aiur.Library.IxVMRep.tagn2_header_split_unique, Aiur.Library.IxVMRep.u64ValLeBytes_lt, Aiur.Library.IxVMRep.toNat_u64OfLeBytes, Aiur.Library.IxVMRep.u64OfLeBytes_nil, Aiur.Library.IxVMRep.u64OfLeBytes_singleton, Aiur.Library.IxVMRep.u64OfLeBytes_pair, Aiur.Library.IxVMRep.tagn_tail_two_byte_spec, Aiur.MultiStarkSpec.checkMemo_of_inspected_field_balance, Aiur.MultiStarkSpec.depth_sound_of_inspected_field_balance_goldilocks, Aiur.MultiStarkBridge.circuitRowSatisfied_retune_compile_iff, Aiur.MultiStarkBridge.circuitRowLedger_retune_compile_eq, Aiur.MultiStarkBridge.batch_stage2_logup_eq_trimmed_sum, Aiur.MultiStarkBridge.trimmed_ledger_zero_of_logup_sum, Aiur.MultiStarkBridge.card_stage2_logup_bad_beta_le, Aiur.MultiStarkBridge.checkEnables_implies_unit_weight, Aiur.MultiStarkBridge.extractWidthROM_valid_unsegmented, Aiur.MultiStarkBridge.extractWidthROM_valid_segmented_zmod, Aiur.MultiStarkBridge.lowerFullSystem_row_implies_inspectRow, Aiur.MultiStarkBridge.lowerFullSystem_satisfied_implies_checkMemo, Aiur.MultiStarkBridge.lowerFullSystem_checkDepthPlan_checkMemo_unsegmented_goldilocks, Aiur.MultiStarkBridge.lowerFullSystem_checkDepthPlan_eval_goldilocks, Aiur.MultiStarkBridge.lowerFullSystem_checkDepthPlan_eval_segmented_goldilocks, Aiur.MultiStarkBridge.lowerFullSystem_stage2_checkDepthPlan_eval_goldilocks
 # lean 4.34.1 5045d0056413266e57c625dcd7c365b10e377c52
-# constants 18042
+# constants 18138
 A 9621fee63c7d437a10ee5f45ae077be28cb85829549d0c395b090d6aa554a3ad Init.Prelude Quot.sound
 A ad27a2569e31d0aae483b4e082259938d57343de61a37bf2e72b98b7eab89167 Init.Prelude Classical.choice
 C 000092deaa1f800b77f3d95ab2bc15eb032abdcce65353ed8f1f8bfbf3c03908 Ix.Cert.Compression.StarkShrinker Ix.Cert.Compression.StarkShrinker.Blake3Domain.transcriptSingle
@@ -131,6 +131,7 @@ C 141d70049074adaa93b659f8c5f3ea651069636facd952ab0dfcc2b79c164dc6 Aiur.Inlining
 C 1442aef06a758ce2b33a570d126b2a535fdce02647742e53ece8c63d0beeb02f Aiur.Optimized.Grouping.Plan Aiur.Optimized.Grouping.Packed.mk
 C 1446d3a5ccf7129e5f6e180d602e4fc3e7878c57da2168c583d6f60102d1b730 IxCK.Kernel.Env Ix.Kernel.ReducibilityHint.opaque
 C 1448624a7b9c93ed8b069016f2d9a925196d79bebc705861755a6d5a46df2fd3 IxCK.Kernel.Env Ix.Kernel.ConstantInfo.axiomInfo
+C 1493518af9d3e80fa9c72f42e39cb24937385491b077cd4058792ba673baa67a Ix.Cert.MultiStarkRefinement.EndToEnd Ix.Cert.MultiStarkRefinement.RecursionExecutionRefines.mk
 C 149d01ccd52bb4ef9248c349d00040403e919ca866438c4577cee6d06edc3c2c Aiur.AST Aiur.Pattern.tuple
 C 14d90eb064bb1ec09f4eaa317a544f27fa58157d0ef6eb6794c25f3cc8a61fb0 Aiur.Declarations Aiur.DeclError.duplicateEnum
 C 14f16f3c68c3d47fa318ce1efad7662ca0f36f087d81c3dec1990c90a19f2d50 IxCK.Kernel.Rules.Rel Ix.Kernel.Rules.Red.deltaThm
@@ -331,6 +332,7 @@ C 307731a09baafd4a3b0f2690cf7083fe4e4b5cf553d4f00ed7cff73f69b6a681 Aiur.Generic.
 C 30a0fde00007c809dba02c1ac53eb80eb8930774cbb388f4265752d0fe7afe73 Aiur.Optimized.LinearNormalization Aiur.Optimized.LinearNormalization.Affine.mk
 C 30d9b3e7d2d12750b24ebff9e215daef076874e02766b1894231215eeb417b45 Aiur.Library.IxVMRep Aiur.Library.IxVMRep.IxVMKUniv.zero
 C 311ba286054f67eb27fe3db3a99f12716c3a4237d7f4e345411cc200b8515ef8 Aiur.AST Aiur.Expr.literal
+C 31269383743efbf6223670e592d798e36adb187e2257ce01a8055ac09db1b62c Ix.Cert.MultiStark.FixedTablesCore Ix.Cert.MultiStark.FixedTables.Table.mk
 C 312a2bacc829b4727831cd11c9af82e443181e577d5ba114c4a6138a14c166d3 IxCK.Kernel.Key Ix.Kernel.Role.trustCompiler
 C 3170406e6e03d14cf64660c2919fc8824087cbabab3c7def3e769aa6013ae611 CertiFri.Params CertiFri.FriParams.mk
 C 31980f0f2a5dc47eb3ca7485210ad0805b6ef0b59bed13cc6bedd6e60af5416f Ix.Cert.Compression.StarkShrinker Ix.Cert.Compression.StarkShrinker.Blake3Domain.zkMerkleLeaf
@@ -683,6 +685,7 @@ C 5eff0b3c70b11f588cb14fda2d8b92ad2342f13acebc943493a0c6b4aac7f8fe Ix.Cert.Compr
 C 5eff985ef6cb769859f9c5c3c6022f5599d7e33ecc93f2000dd3024cf59979de Aiur.Optimized.EndToEnd Aiur.Optimized.Grouping.Plan.ActivatedDerives.node
 C 5f87bd57f8d507e8dae859a7e7726dfdf9cea12c813d6d5a97eb20f060509239 CertiFriP3.DomainSep CertiFri.P3.Blake3Domain.zkVerifyingKey
 C 5fcd0a82622df2fab772a826c84df94862d14b01f49ee9915429909600d3099a IxCK.Kernel.Denotes Ix.Kernel.Denotes.bvar
+C 5fe25c44334e8bc9392abe8d51bd169d70e422958155b563b4ec41ca898e1edd CertiFriP3.FixedKeygen CertiFri.P3.FixedKeygen.RowsMatrix.mk
 C 5fea2924f309727239549cc046ec26664ec8bb036bac3ebbe1d278390849fb12 Aiur.AST Aiur.Function.mk
 C 5fefb2143d250633f9f7fbcb4fcd1f57a1cdd40f2a2d0532612a748f544e3e26 Ix.DynamicLink.Spec Ix.DynamicLink.CodecTag.custom
 C 60033336e7b80624baba53d6645653d78525d8af6cd678b93bcd33e96d956c55 Aiur.Tiling.Enables Aiur.Tiling.Bridge.RootCond.var
@@ -1052,6 +1055,7 @@ C 93aa2610685d7deb00ae21097daf6f5a9db40dd31144db503528e7eab3dda07c Ix.Cert.Compr
 C 93ade1b76bc85d097cc6e918270ff90b290b83e20a2bcb6896ca6fd856bd9e7e Ix.Cert.MultiStark.PrunedSoundness Ix.Cert.MultiStark.PrunedAttempt.mk
 C 93afd1b1bf255058f9369cc790939adca9c8406dd0a5cf5b51fd1e5fbecb35fe Aiur.Runtime Aiur.EvalError.noMatchingArm
 C 93b2a7d48cfabb427e695fd8ef50791fd3e4a9f0fb0ee5f481d681ecb2b66fd4 Aiur.Modules.Rewrite Aiur.Modules.Access.table
+C 93bffca76dfecada0b8384ce373ab647a8b4c98a08a3c83410d501d5d8d583ce Ix.Cert.MultiStark.FixedTablesCore Ix.Cert.MultiStark.FixedTables.Source.mk
 C 9401ca310ca0eb45c27e6a07a614097917b5d627c123e12148d6b6e1526e059c Mathlib.Algebra.GroupWithZero.Hom MonoidWithZeroHom.mk
 C 9417e842a7db862dbc77c04d654842331899ae2ea822474c19240137a4286d0c Ix.IxVM.Consistency.Statement IxVM.Consistency.Annotates.letE
 C 9435ea9345c26b8a030d880a3c9eeef14cbd80ed0553084c829102b2a94aba4e Ix.Ixon Ixon.ExprMetaData.ref
@@ -1584,7 +1588,6 @@ C dbd214d01ab7500fd1fa441c137369399330ebc588a7ef4de72e8f3d6ddbdd12 Aiur.AST Aiur
 C dc074a34c7f1333231a97de10ad053723856e77bdc60342c822f52e1c55be597 Mathlib.Algebra.Order.GroupWithZero.Defs MulPosStrictMono.mk
 C dc0887d5fc0877ab3c7fe365dfc0e41104d67dd331751dcebf86bea61e21fc03 Mathlib.Algebra.Group.DivInvMonoid ZSMul.mk
 C dc5282703f308b818744a8443a6db64a2218a95ee185890fc7374b77288541ee Ix.Cert.Aggr.ConditionalShard Ix.Cert.Aggr.EvalLeafSound.mk
-C dc62bb24b0599fb0c4237f1736bc7a4a857592c221863a483563028f66b7dc1c Ix.Cert.MultiStarkRefinement.EndToEnd Ix.Cert.MultiStarkRefinement.RecursionExecutionRefines.mk
 C dc678a1dde864cf683cf055294d87d1e543fd715b031dde49b5d2ba6cb5ee93a Init.Data.Rat.Basic Rat.mk'
 C dc8e55505add9ece25a9ea0b138b991cdc4469e1c949b65d40cadc8607811dd1 IxCK.Kernel.Name Ix.Kernel.Name.anonymous
 C dceae9cf543ad4035c8aace1c93d659396dafbe7e3fb06b5c6d587b2dab04743 IxCK.Kernel.Denotes Ix.Kernel.Denotes.strLit
@@ -1945,6 +1948,7 @@ D 02c3504a6a1aea900f352c641916e0b5ba79bf2e330bf749b4280fe011ea6e88 Init.Prelude 
 D 02d1fad7626685871cb51c340cc3f805e3cc7ccf42e117375780e4ed1ce76155 Ix.Cert.MultiStarkRefinement.MutationControl Ix.Cert.MultiStarkRefinement.exprArmsReplace.match_1
 D 02e2d34ea87a547ced68dad8a5fa7ef8e9a31396a862ee6a7d989eeec9b1af45 Ix.IxVM.Consistency.Statement IxVM.Consistency.isModelAux
 D 02f0029df92d7bf9008edcd309964b77fbb3ed3c2de8a5980ad94392393cb033 Aiur.MultiStarkBridge Aiur.MultiStarkBridge.systemLookupBudget
+D 02f00a7ce5cd2cdcfda3d15694f781f213bbb9eff09dacbb8583d6d37c59c8a6 CertiFriP3.FixedKeygen CertiFri.P3.FixedKeygen.Tree.nodeFrom.match_1
 D 02f819a8485ff42318e1f2442642392ed0bbc70a9accea3098484c3eeba48152 Aiur.Circuit.Basic Aiur.Circuit.Chip.wellFormed
 D 0303de3dde3332660ed34e2acd38fd3e3bc361d53fa7deb7593b223800459a69 CertiFriProofs.Exec.Stark.SoundnessPinnedBatch CertiFri.Exec.Stark.pinnedChalsOf
 D 030a2958b51c00ee7cae37792e7317272a37a3c4a9ae2a3aa54110846e221dd7 Aiur.Generic.Elaborate _private.Aiur.Generic.Elaborate.0.Aiur.Generic.inferRecordHead.match_9
@@ -2178,6 +2182,7 @@ D 08320a550e18f998261926f5b98641f17b6f67a6c3cd7fa3bcb428fae50d682e Aiur.Inlining
 D 0839764aeae4f3988a7c5377c2e484615122b92f5c1f08b13fb0b0518ebdd126 CertiFriP3.Wire CertiFri.P3.Wire.KeyCircuit.graph
 D 083ba083a8d33bfe25076b93148dab68f8c93df0b9a4693452708d5626830710 IxVM.Program IxVM.KernelInfer.peel_n_alls_whnf
 D 08458a4bc6d79115f2316358f648d35fa355883aab2a0dd5e1558eb848910317 IxCK.Kernel.Env Ix.Kernel.projTableName
+D 084a2619418256a3926c076f4bcda026d77d9742ea7e308673fc17012cd3fd58 Ix.Cert.MultiStark.Types Ix.Cert.MultiStark.StarkSystem.unpinnedMaxLogDegree
 D 08578d1c618fe804fbf84c29536b1427f9e72e75c02f477d5dd95053e82ca065 CertiFriProofs.Theory.Compiled.Verifier CertiFri.Compiled.Params.decidablePowPasses._f
 D 085ac1529cf61a53291eff4bc7227d52d2573685d2814887c01696101158fd35 Aiur.Modules.AST Aiur.Modules.instReprRef.repr.match_1
 D 085f5842ad3e053a4f33b1d91367d13e83a54c2c6a0e5ebcebefef12cdf8b1fe Ix.Cert.Compression.Bls12381.RecursiveKzg Ix.Cert.Compression.Bls12381.RecursiveKzg.Bls12381FiveChannelLayout.transcriptCalls
@@ -2229,6 +2234,7 @@ D 0985befeb17bb7e1337519b7d558bfb450f873a020d2720cdb41f68e687254e8 IxCK.Kernel.R
 D 09866fbdea0327f21e429040cbde87eae2a268eeaa8fb660483e917dabfd8025 CertiFri.TensorBatching CertiFri.Fri.sampleExtMany.match_5
 D 09890fc3a2d634ac5bb0fdf53b4dc079aac4d9e1a0d327754650c0a3d93320aa CertiFriP3.DomainSep CertiFri.P3.v6ZkMerkleLeafKey
 D 098bee81fe44ab1f718d36feda49f22a3d8fa1a26700e048485f609ea929d291 Aiur.Generic.Lower Aiur.Generic.Expr.lower
+D 098dd852e79bc83df3434ca453e8a9453eb612c92d94ed22df26acbe74fbdfb3 Ix.Cert.MultiStark.FixedTablesCore Ix.Cert.MultiStark.FixedTables.Source.tableWidth
 D 098f452be6605c45de4efb652770fa607f1f612fa9d9f7b347c91f34dd897348 CertiFri.Verifier CertiFri.Fri.foldChain.match_1
 D 09a6efbd0db668befa7fdd8bd282a81066a29bbb8317b4c1ddb0a123896b9dc2 CertiFri.Stark.Pinned CertiFri.Stark.openingClaimsPinned
 D 09ad8101afdeab8cccfd762780e0f574e459c3be0d1c6105d7670c5a6816b36a IxVM.Program IxVM.KernelDefEq.leading_foralls
@@ -2351,6 +2357,7 @@ D 0c532c1070b7121f659db66ba09239af8f81cb1973392ce663fc0efdc6de4b9c IxCK.Kernel.A
 D 0c609aeb830a94497952e68a58ab1aa80738ce5e297dc3e35ae6e6853b9d9f18 Aiur.Circuit.CycleLength Aiur.Circuit.MemoDerivation.rows
 D 0c6df9bc47cbc66bb4859bf48bf2aef57c2421e9a1a4fd4cb959279c1026e67c Init.Core Task.get
 D 0c708ef8f18cb57b9863a79f23e1837272c71290561b95db8562a66390602426 Aiur.Tiling.Enables Aiur.Tiling.Bridge.planDfsOrder.match_15
+D 0c7f857c0e7244ad41e67fc225186115abdf6b29290ad0ffa5aa3df5155dbb05 Ix.Cert.MultiStark.ConsumerChecks Ix.Cert.MultiStark.Pinned.ixVerifyAccepts
 D 0c8531283deb16b0268fb113f172d8d82c6f046ed5fe0e3e2683bbe264b10239 Std.Data.DHashMap.Internal.Defs _private.Std.Data.DHashMap.Internal.Defs.0.Std.DHashMap.Internal.Raw₀.Const.modify.match_3
 D 0c8736ff59cffdcf226562f76440134c7922b51d845aa8a5b432ad853e94cc40 Mathlib.Algebra.Group.Monoid NPow.ofPow
 D 0c8e4d08e8269fb977501190d3736558fb0829b0f50ef6fc6b40b85c4d5d4e72 Init.Data.List.Basic List.lookup
@@ -2496,6 +2503,7 @@ D 0fe74307e7af4ae2b58dc5799ce70b8ec2c8b57c43eb651a74d7d548a9418ec5 Init.Prelude 
 D 0fe75fa15b2c6137f86d2096147a59cdbc62e2fdb38c5335ac785854f0ae0006 Init.Core instDecidableEqProd
 D 0fee3c14719b8aa9de21e3b25e2f89a7cc3b3c707c32e212822b18f214c3f2da Init.Data.Iterators.Basic Std.PlausibleIterStep
 D 0ff13c72297f5aea38b6682f0b697044fc9d7d3ede1cf65c9e32a77e2720c703 IxCK.Ixon.Types Ixon.ConstantInfo.casesOn
+D 0ff672a43765b40fc8450f2ff42ee9e930ac266edaa401b023458b1c9cb69907 Ix.Cert.MultiStark.FixedTablesCore Ix.Cert.MultiStark.FixedTables.fixedCheckExec._sparseCasesOn_1
 D 0ff6737dc16f65f042a0ab37184a1e47dfea7b160dfa675c7ba1109051ba68d7 CertiFri.Params CertiFri.FriParams.logBlowup
 D 0ffdbc307532f72e2bf770293e76ca1319ea9b8cc924fc66ed18553431397466 IxCK.Kernel.Rules.Rel Ix.Kernel.Rules.natOffsetOf._sparseCasesOn_1
 D 1007f04214f45c618e33858db28ffb6c5612152cec3a2cf6c40fe07753ab5025 Aiur.Generic.Consts Aiur.Generic.Consts.substitute
@@ -2560,6 +2568,7 @@ D 11599dba5c481e1ab40a340d6416a2110c85a645cbf574da271483a7449daf72 Aiur.Circuit.
 D 115ff4b3538991474ef03c51034824d5b3b9ca2b4482273cf411643db25a8e0f CertiFriP3.VerifyBytes CertiFri.Stark.Profile.multiArity
 D 11636fe0fbf577473bd42e9f241d243d72a4162903d4d90a28b50902a5827f7c Aiur.MultiStarkSpec Aiur.MultiStarkSpec.nextPow2
 D 116ea0183329b8d51c757cfb0cbb527df3546f00cf787569a1b5eb8b7f8d3776 IxCK.Kernel.Ixon.Reader Ix.Kernel.Reader.convUniv._f
+D 1171ed2943efc813bd25ebd6347eb280b814a2fb91a896f1167da4f12278ed50 CertiFriProofs.Theory.Oracle.QueryCost CertiFri.Oracle.OracleComp.QueryCost
 D 117ca8c86f7e3b29e736f647b4c1e17e13185cf961d5f17e41fd67fdbf2e424e IxCK.Kernel.Basis.Names Ix.Kernel.punitName
 D 1181c87aa581be34f3ab6239880ba57fbe42f285ac783bb3552d5c0629bbd75b Ix.Cert.Compression.StarkShrinkerZk Ix.Cert.Compression.StarkShrinkerZk.StarkShrinkerZkConfig.vkDomain
 D 1190496e0accbfb8c121299a35486c55ba9dc795f5ae317bdd78116b1a8a8711 IxCK.Kernel.Basis.Builder Ix.Kernel.BasisDSL.ap4
@@ -2641,11 +2650,11 @@ D 13253672387dca4f4a6b8894ad390758e752ec63d759eb9fc3dcf1788f8e4c25 Mathlib.Algeb
 D 132a84369efedb1085f283f5959968c68a4f4a2616fa0e230d09e7e7f7ba332b IxCK.Kernel.Key Ix.Kernel.Derived.projTable.elim
 D 132eaa7c057bcd51a8eca63b1efa62b8cdd6995376cdccbfb77277c93d2ee15f Init.Data.UInt.Basic instAndOpUSize
 D 1331247b70b6fe56d7d751ed9a8d966575180bb962f7c476d2b5d1e861659816 Ix.Cert.Compression.Bls12381.CurveMsm Ix.Cert.Compression.Bls12381.CurveMsm.Bls12381AffineAddSpec
-D 133a2738aca8d72413a02f051cb2f2007130db3869f76a65aade9f24a8b4dda4 Ix.Cert.MultiStark.Preamble Ix.Cert.MultiStark.validatePreamble
 D 133eafc2d285aa04cd64c7a7ff0436ddd1bf252de3cec6db497249027b50ce09 Aiur.Generic.Runtime Aiur.Generic.prepare
 D 13453dc671b604084088d972b0002e2c681fadb8951a1eeec5d1351e4cfd8e6e Aiur.Circuit.Compile Aiur.Circuit.Compiler.boolean
 D 1347ab84d063eba87e557ce9a846430d8944e5e30a4c53a7e258833c0ab96fe5 IxCK.Kernel.Roles Ix.Kernel.natDecLtEqns
 D 134856716a716f5c779c6c7fec573c0be82f9c08550638866cc298060860a668 Aiur.Generic.AST Aiur.Generic.Symbol.expect.match_1
+D 135165bc8bc2a0f069afa09626eb80ad28c8c18e6f32bd58cbab22a5f6ff1220 CertiFriP3.FixedKeygen CertiFri.P3.FixedKeygen.prefixProds.go
 D 1351761487da06afbf88aa6f53cfc1c4d0ca05a07a048b6f79dbb8429448b235 Ix.IxVM.Consistency.TableValid IxVM.Consistency.modelRead
 D 135605f3fe4e2db10a445be0e875ebcb975c3b4c9a472ab02226f6e22d246760 IxCK.Kernel.Roles Ix.Kernel.natCmpSpecTy
 D 1356e8ad6999eafb547a83bcf31ad987c63c4621bd37e45a782b371a6c7ba9b4 Aiur.Circuit.Basic Aiur.Circuit.instBEqSend.beq
@@ -3024,6 +3033,7 @@ D 1c1608ec565c96eecf9bb8ce80464eea87f1c57992620b32a3ce31a6302d4694 Aiur.Generic.
 D 1c1c66ad574d4f676820a90101c43f425f8985fdab6d2002eea67f2541d1a41f Init.Data.List.Basic List.zipWith.match_1
 D 1c22f8e244d9c18c044ff32cfd166eeb0d54f31a68b32be5f7b32498e42daae9 Ix.Claim _private.Ix.Claim.0.Ix.getDefAsserts.match_1
 D 1c2a7cfb8138d78a54cd1f39efacaaeef5aeeee9a8e45b5e025c3f5680c5e5d9 Ix.IxVM.Consistency.TableValid IxVM.Consistency.AgreesCommitted
+D 1c2e24924db98a8e97954cdacb4c1142a87ca6a483b5641514cfb558dca45217 CertiFriP3.FixedKeygen CertiFri.P3.FixedKeygen.FixedTrace
 D 1c38c8f46a17ac2f99c01fba93900450f6959bab81b39585e08f43c8e2c8dbcc IxVM.Program IxVM.KernelCheck.check_positivity_fields
 D 1c3fa219b65b8c0118992db0ec4e1e0b741cdac04a2c29c3962296d115288f7b IxVM.Program IxVM.KernelClaim.check_opt_quot_kind
 D 1c4217debef01b66da8a125b95a3e2fc48fb474c8247289906aa29f264c700a3 Aiur.Circuit.Compile Aiur.Circuit.Compiler.validateConstructors.match_1
@@ -3080,6 +3090,7 @@ D 1d1fc770f3fbbe103c178ace43e97ce96a12e6817954e0fcc2fe9502d9959217 CertiFriProof
 D 1d258684366f1c813c687ead3573e69fc06e38b0e6dc0f9602bb37e7173945b3 Aiur.AST Aiur.Ty.listDecEq.match_1
 D 1d259fb01a08f7d0d6d78826599f0e21a9cafa33b28f9552064c696041b61489 Mathlib.Algebra.Group.Units.Defs Units.instMulOneClass
 D 1d26f8a433a4553949ca0a51e5edee9a395d50dc96bcf1dfd71bf7479e4b55f4 IxCK.Kernel.Expr Ix.Kernel.Expr.mkBvar
+D 1d2856ce781812ae21bac83201c13730d6a8655549f08433d28bb29c9167b0cc CertiFriP3.FixedKeygen CertiFri.P3.FixedKeygen.RowsMatrix.width
 D 1d2af4e77b7bbcdb620e89b7f696dd81bcf4e02e7b89c972f948094a5b5d9906 Blake3.Pure Blake3.Pure.NativeInput
 D 1d35ccb356bf75df8a23d09ad4ff65dba809a8ff68119ffce8bfdb8e0bac6c4c Aiur.MultiStarkSpec Aiur.MultiStarkSpec.lowerPlanFunctionsOrdered.match_3
 D 1d37c918bccd3ca84db32c15637bafbe08d2d3d7aa735b7ca48c6e151587e163 IxCK.Kernel.Key Ix.Kernel.Mode.Id
@@ -3189,6 +3200,7 @@ D 1fcbe85c58a278758a6fc85c8cdcbdb835107610093a36d25ce366327eb9bc98 IxVM.Program 
 D 1fd6205f578b628aa7e155fcb7e7e1518d8935c8df96e748307971c6b209fec0 CertiFriProofs.Exec.Stark.JohnsonBall CertiFri.Exec.Stark.circWord.match_1
 D 1fd6e04ba502af13f8a6abae00d94d071a42f15240ebcc4f800c3e62bee69c4a Aiur.Tiling.Enables _private.Aiur.Tiling.Enables.0.Aiur.Tiling.Bridge.insertImplSet
 D 1fdabd8b00ca336346e62bce0d9d261e53eeb343f0dcbe575a15846e8a7a028b Ix.Aggr.Verification _private.Ix.Aggr.Verification.0.Aggr.ValidatorMode.isBindingDischarged._sparseCasesOn_1
+D 1fe0a92738a296ad7f4e2d738bba862805f9def6ece27e96b8c5a5565c0b8ca5 CertiFriP3.FixedKeygen CertiFri.P3.FixedKeygen.root
 D 1fe5708cf211b794912c47a448646118cf57c4eaf85ffd57d16ba9cfdf03842e Init.Data.List.Basic List.Pairwise.casesOn
 D 1fe7f16d0c07709aa11f3c4c453051acfee4d74590564d1b8833852d9be4be96 Aiur.WireRelation Aiur.DecodesValues
 D 1febd21ae63344b0de3c9ad5c2e22f489ad8fbb24c820ccc3aef326cdf4035b9 Aiur.Tiling.Enables Aiur.Tiling.Bridge.isSubsetSorted._f
@@ -3327,6 +3339,7 @@ D 230947fe09dfce743a891739fd5026325d8953f5bdf29e95eb6621ebfde55ac6 IxVM.Program 
 D 231dd0acfdb70d38a295f51d71687ef6d6d0a5143235acc1e29772b49dd4b65b IxVM.Program IxVM.KernelRoleSpec.role_propext
 D 23209d8703a5dc46468ca1a876d3b89826fe56f9eba35df54cb8596359569a4d Ix.Cert.MultiStarkRefinement.ProgramPin Ix.Cert.MultiStarkRefinement.exprArmsAssertCount
 D 23266e4f523416e1375369c97c3c793ab2f6f64c9ff73b7acb984b1697721f21 Aiur.Optimized.Grouping.Exclusions Aiur.Optimized.Grouping.extractParents.match_1
+D 2329b84e1c9a83694bd8095048b5e86309c25583b826426b88214032f8f54ea5 CertiFriP3.FixedKeygen CertiFri.P3.FixedKeygen.prefixProds.go._f
 D 232e6ef79dd74e5d09f4be4a23422b1722af47608e41d37e3f73b63a9e87a3a2 Init.Data.String.Pattern.Pred String.Slice.Pattern.CharPred.instToForwardSearcherForallCharBoolDefaultForwardSearcher
 D 232e7bf70283160aaf733ac5696df0e13f8f2f40159844ef28484d4a065a5c72 CertiFriP3.DomainSep CertiFri.P3.DomainSep.standard
 D 2337171882aa32837e7f0297e3296503e546c71cfc8f3b4ffbf279c2e1375c4f Aiur.Tiling.Enables _private.Aiur.Tiling.Enables.0.Aiur.Tiling.Bridge.coalesceTerms.match_1
@@ -3453,6 +3466,7 @@ D 261c5d057a0cc05c67d16234ffc27c621380bc54a5859e3aed23f2a1c274bea3 Aiur.Optimize
 D 26212454f35ebadbe9072ae3b13f8386513a2a004a387799e12690a1ef9a0b68 CertiFriProofs.P3.GoldilocksExt3 CertiFri.P3.goldilocksBase_refines_fp3
 D 2627c447727369daad7ddf6ad4cf00be0ee75fd43c37075ddf8dccaba4fa023a IxVM.Program IxVM.KernelModeled.peers_agree
 D 263a4b38507f28bcd84b1c2c29919a0bca3dd20d242c4a82c99af22355caf4e1 IxVM.Program IxVM.KernelCheck.aux_already_in
+D 2642cd2df19b5b7d6c14616426e702139abebc22566bae534168b821ba2eb3c0 CertiFriP3.FixedKeygen CertiFri.P3.FixedKeygen.baryBasis
 D 2646a40d40a8ce8b4bdcf24904807fd2985b322e99f20938e6af57bfd298e698 Init.Prelude UInt32.casesOn
 D 265eec09b859f700f09664d95f6dea929ead35261edf570347a307cfbc638c92 Aiur.Tiling.Enables _private.Aiur.Tiling.Enables.0.Aiur.Tiling.Bridge.buildSignedCertRec.match_30
 D 2668ed2610f1b42ba466633d28e33f414c44c1fba8b4e6a145718ad42570bf83 Aiur.Generic.LoweringTypes Aiur.Generic.LocalTypes
@@ -3500,6 +3514,7 @@ D 279bc3b5cd61073e1cbf71921d651a6f08fb7344756fb821fe1cabae613a49d8 Std.Data.DHas
 D 279e892683a8047338d5af3391036ce1192d73580b91e0f12fbdb13a8313c041 Mathlib.Algebra.Polynomial.Basic Polynomial.semiring
 D 27a1b4584d91e87fc9136a744f771a69ca6a2e158a1f98572f26169b8ee329db CertiFriP3.GoldilocksExt3 CertiFri.P3.GoldilocksExt3.c2
 D 27a24f0c580f8dbacabd3cd45dee238f713928bb21fb5855a227393fe27ea069 Aiur.Optimized.LookupGuards Aiur.Optimized.LookupMerging.wireShape
+D 27a84b6cb187e7042f9959f94e1e06a480084b09c18b7f9ad360abbed7e1556b CertiFriProofs.Exec.Stark.BaseFieldStatement CertiFri.Exec.Stark.tableRow
 D 27af6d006af7d83533e3157e5e1fd7bbd808af1d982e7df697dad5148fd01db3 Aiur.Tiling.Poly Aiur.Tiling.Poly.mul
 D 27b3bc6ae8db90a17ac4d2c0de672248c0816658ea0104f13a2c12fc8e47433d IxCK.Kernel.Expr Ix.Kernel.Level.below
 D 27c1a84c1f960dc17ed082790608d25aa3cb53f8b64c04a1bdce5adda2969a59 IxCK.Kernel.Ixon.RoleTable Ix.Kernel.RoleTable.decEvidences
@@ -3626,6 +3641,7 @@ D 2a631d92e708414887b9f5ceb34acb15219e03124b7be97a6f57eb9b3d87fe05 IxVM.Program 
 D 2a63946595a3842dca03b23225b4f18696434476c99c9893ea2ece6c8633ab28 IxCK.Kernel.Basis.Quot Ix.Kernel.quotIndRaw
 D 2a7180ec4a1e4bed616f2783feedda25d3f1dbb09455ad774974f46858583381 IxVM.Program IxVM.KernelCheck.is_unsafe_ci
 D 2a73f1025d8a0962de7b4585cb552194810d18d0913ffa48bed676ffffe511ed CertiFri.Stark.Verifier CertiFri.Stark.secondMessage
+D 2a76ee77aecebdc01eac99abc327e79961d018ef8a2c30d6444955773a69f07f CertiFriP3.FixedKeygen CertiFri.P3.FixedKeygen.fixedRoot
 D 2a779921f61357386c418c516d36927eca2e810795f18126e899233f3ec5c2a2 Aiur.Optimized.AliasCertificate Aiur.Optimized.Alias.checkedResolve
 D 2a856d142b4d19cfcad4f22b5fb10f2cb9aca82eacff2dda4f9988bee00a43f9 CertiFriP3.Hashers CertiFri.P3.Hashers.ext3RowBlock
 D 2a8a142d4225e7e077f4a3722e55c12874c9f8959992850d3ff08ee123b26dbe IxVM.Program IxVM.KernelInfer.k_infer_app_spine_loop
@@ -3702,6 +3718,7 @@ D 2c48813d40f03edc3df56aea60f498abf42f913d37f7d8ce0476acc30e9edb8b Init.Control.
 D 2c4a92b87d23c8d7c5cc821ebbc16f41f82b4ebfabe46fc0429918c98b04096b Aiur.Generic.AST Aiur.Generic.Symbol.parseString._f
 D 2c4d3d7de95dc576a9f9092bc018eb3a42e99a8b6663cfd55e1428176b9c7f75 Init.Data.String.Basic String.extract
 D 2c532c069ecb22c8edcbabf11205daff65da095a867116dc6b21657a04e93156 IxCK.Kernel.CoreDefs Ix.Kernel.recFireComparands
+D 2c5838e41c47bf269ad573222fa047e3213cc0e632a97af13dc120c16e5ddd96 CertiFriP3.FixedKeygen CertiFri.P3.FixedKeygen.RowsMatrix.logHeight
 D 2c590d33809ae3e5fee24df348098b90a8ba696a634f97e642013f5b7eb65bd9 Ix.Cert.MultiStark.LookupsPlain Ix.Cert.MultiStark.GraphNode.childrenInRange._sparseCasesOn_1
 D 2c59863cb54bc889427015f026cb4ca5d08e76fe041bb5a5dbadd79a24d25416 IxCK.Address.Core instToStringAddress
 D 2c67291c6ce943306c3da3816b434fb93da7d58856096d05dfc7f13c6dc99276 IxCK.Kernel.Basis.Builder Ix.Kernel.BasisDSL.cnst
@@ -3785,6 +3802,7 @@ D 2e44cc23e1b5162518e95ca3c4e03edc21c51d6af2f6e36a6903e9d2d561e99f Aiur.Tiling.E
 D 2e47c53a48d213a556a11501de47d466b72aec6ff32a0d0f16408c5fd2484b95 CertiFriP3.Blake3 CertiFri.P3.Blake3.flagParent
 D 2e4da30a4e2dc096d6ba58db4b74ffecb7353f15da41f042a32d551a0bfe4f83 Ix.Cert.MultiStarkRefinement.MutationControl Ix.Cert.MultiStarkRefinement.exprListReplace.match_1
 D 2e4db1c4f4dd6104acf77da45bd90608af3cde19e9d06da9974e9cd223551922 Ix.Cert.MultiStark.Wire _private.Ix.Cert.MultiStark.Wire.0.Ix.Cert.MultiStark.checkPreprocessedTrailer.match_1
+D 2e4df89842ad886b6b0e67799d00cdae8d9faddd82d31e7a8a20db4867d1191c CertiFriP3.Wire CertiFri.P3.Wire.Key.buildSystem
 D 2e50449451e46a747c855f0df4b5ac31f47c30711e92add386d92c6fbb8d22a4 Std.Data.DHashMap.Raw Std.DHashMap.Raw.emptyWithCapacity
 D 2e5b301c097a5459463476ec3911f8ff8f9d86e6122f3fc0f4e0a40097385cd8 Ix.Cert.MultiStark.Transcript Ix.Cert.MultiStark.observeCap?
 D 2e6a97cdbfba115eb2b2d1e4c220a4816931b958cb13abce605f307578d7bd1c Aiur.Generic.Elaborate _private.Aiur.Generic.Elaborate.0.Aiur.Generic.Inference.solutions
@@ -3858,7 +3876,6 @@ D 300c8eafb8cf48eea09befa97f348e0a49ccb5e2652346ea0bcea3e4bb2feb43 IxVM.Program 
 D 301d29ad6716d13de572df0c7be3e9c15b0e7af62cd0cbc6204ca54d3a2c905b Aiur.Optimized.Grouping.Layout Aiur.Optimized.Grouping.Member.source
 D 30211b0046b8cdd59a23e323ac3502116129d49a661f84095c97c3cd10377023 Aiur.Tiling.Enables Aiur.Tiling.Bridge.Facts.directList
 D 302881a1b26b5e808dd52c4d5b157a82647b9f17cf7d24de912127178aad3a98 MultiStark.Program MultiStark.recursionProgram
-D 3032c928c982beda04be99c87e20d870a24f73528171e4a5ae4aceb2854a043b Ix.Cert.MultiStark.Verifier Ix.Cert.MultiStark.verifyBatchBytesWithFloor
 D 3044231e31b34434a5040a5880e62bdc1575a173200ee0fae07f4b0ce556751f Init.Data.List.Basic List.eraseDupsBy.loop
 D 30481f879cbdd16a2e53c0743a0f9d8cfb28a2a38e9cc5476bad5614224bd142 Ix.IxVM.Consistency.TableValid IxVM.Consistency.keptRole
 D 30486772d81b95a054759203310566d00c17c466849bb0d9f753478a3b4d00e1 CertiFriP3.Blake3 CertiFri.P3.Blake3.hashBlocks
@@ -4124,7 +4141,6 @@ D 36164b78007f399ce15700452814df23c40b2f0b8e9b5b2090ec8b7adf06fb1a Aiur.Optimize
 D 36171c76c570a8b75b866d031431bc9bf8964d3678b83e1c6dedf798391cd1ad Mathlib.Order.Defs.PartialOrder PartialOrder.toPreorder
 D 3617480872d3a4de561c5abdb4d78978dc01223dab59b4f7819a7a05f5c76969 CertiFriP3.Wire CertiFri.P3.Wire.Key.preprocessedIndices
 D 3623ae20397ca945c65e8d244a93dcd16e87c1137e662480c0f87ad52e2f1d5f Init.Data.String.Decode ByteArray.utf8DecodeChar?.assemble₄
-D 362e41a6aad75d6fe10ccc4555f9e7dee3db2709834623a1692cd4f81d9db071 CertiFriP3.Wire CertiFri.P3.Wire.Key.buildSystem
 D 362f5c94abf0e3fb9851176c29b2a53171f4fd89209f6d9aaad8603a0df38372 Init.Data.String.Decode ByteArray.utf8DecodeChar?.verify₄
 D 3631a0ec57d9ca9185b64a23982bf2b9d6d9d455784010790c550415ae9a3578 CertiFriP3.Blake3 CertiFri.P3.Blake3.State.v11
 D 3644a2f8582dfaccda9b2840b95994344a5f5ee76cffb032c1d505dc37097326 Ix.Cert.Aggr.Shapes Ix.Cert.Aggr.AcceptedAggrTree.dynamicLinkDischarges._f
@@ -4321,7 +4337,9 @@ D 3a9ee8d247f05bb17edfbfc3e077576a3af5251aa69889312ff3c161750d8d22 Aiur.Circuit.
 D 3aa1f40a26340fbb95d3403820cb8628b5d98c0f25dd6ab4a4235eb39d2b5a1d Aiur.Tiling.Enables _private.Aiur.Tiling.Enables.0.Aiur.Tiling.Bridge.recordLinearFacts.match_1
 D 3aa2bd56e08c909ba38e753e5778d1f05c84fcf7e71134fbd1a63f09b59fa47a IxCK.Kernel.CoreDefs Ix.Kernel.natDivModNames
 D 3aa398e406e09c21143c66e58da03ca7ee424f05074c3ddedb08c1508ee3d27a Init.Data.List.Basic List.zipWith
+D 3ab163aac019234f8a31593226a6b479e74f866083048fd260b1496b47b53a9f Ix.Cert.MultiStark.FixedTablesCore Ix.Cert.MultiStark.FixedTables.Source.ofBytes
 D 3ab5a2c36a564e6ebd593d5de0bd358cec01cc4e9825d968c8b5e4476b295753 Mathlib.Algebra.Field.Defs Field.toDivisionRing
+D 3abb26406d07e703687ea3bc4f1be323cbd08febf99fd65d332bc9b8e0dbe54b Ix.Cert.MultiStark.FixedTablesCore Ix.Cert.MultiStark.FixedTables.fixedCheckExec
 D 3abdb6a273197aa8babad3369aac87e1f9e56638d818facdfb9d29e0b3d20e48 Mathlib.Data.Finsupp.Defs Finsupp.mapRange
 D 3acbec174634476906d7fce7b1521f69ebf2c6499ec914c597c11ae29bf22845 Mathlib.Algebra.Order.CauSeq.Completion CauSeq.Completion.instNegCauchy
 D 3ad38ac61f588bb88ec1e3b16651777552951b71b746e2933924fcf76f8e010a CertiFriProofs.Theory.Basic CertiFri.LdtInstance.degree
@@ -4343,7 +4361,6 @@ D 3b403f6cb7ad51687e2e092f712e6ee24200d7b29e7806c997070f56288644fb Ix.Cert.Multi
 D 3b490fc5c6dd269822264381cebe29be6b55e376f5926d702a0702c9cbe01f86 Ix.Cert.Compression.Bls12381.OuterRelation Ix.Cert.Compression.Bls12381.OuterRelation.Bls12381OuterInstruction.casesOn
 D 3b5449716618ecc109872549a9f411134499346d13788ace2fc0f4948dcb4cab IxVM.Program IxVM.KernelCheck.spec_params_zeta_eq
 D 3b5c7867887e5eed5b589ba12c1bd35ec29746efc33b17e9d5481edc569370f7 Mathlib.Algebra.GroupWithZero.Hom MonoidWithZeroHom.toZeroHom
-D 3b62de8f6602ee342d0a6dcae6ef2aef8e12d228eb1bb79d9507b173d0cac9d5 Ix.Cert.MultiStark.Verifier Ix.Cert.MultiStark.verifyBatch
 D 3b654e027a3a0a1332c2c7945515371572af88f9b23191ef4af4fcda90bcaadd Init.Data.Range.Basic _private.Init.Data.Range.Basic.0.Std.Legacy.Range.forIn'.loop
 D 3b756b947988b380f917be38f220c66c03617ec772e47385f31d828105e12716 IxCK.Kernel.Env Ix.Kernel.ProjTable.off
 D 3b79587cb1cfe7daba350b898cbf7f482a78dacf5cfacd33146d11531b637afa CertiFriProofs.P3.ByteQueries CertiFri.P3.ByteQueries.friByteQueries
@@ -4358,6 +4375,7 @@ D 3bae7bd260f4a27766781a1e9dab4247ed018b6f953889979f4945649ea55f65 Aiur.Typechec
 D 3bc0b342e1780bda1aeba65b1968561f7c65effffa898379155f46cc0a3cda9b Init.Data.Int.Basic Int.instDecidableEq
 D 3bcaaa494f97ba2ff2c89af8bce9a71ef5280b0e626fd3fdf106cfe713ba9f80 Ix.IxVM.Consistency.TableValid IxVM.Consistency.standardAxioms
 D 3bcaaf051cc10e205eeed4bbeaf184bf5751a561e3eab71d0eaa5ae3b78315f9 Ix.Cert.MultiStark.Types Ix.Cert.MultiStark.BatchProof.preamble
+D 3bcaea771e7ae4c725f7526749b6b54b8c56ee2d3e8fe4d0332355d8d6640c08 Ix.Cert.MultiStark.FixedTablesCore Ix.Cert.MultiStark.FixedTables.Source.columns.match_1
 D 3bd102a99b8b94ec51404ab0d50e31665f372cb44869a8b535f9753d3c3caa53 IxVM.Program IxVM.KernelRoleSpec.role_type
 D 3bd28c0693899980d55db17b5b87c2aa2ec884433a93fc804ea7f0423a031608 IxVM.Program IxVM.KernelSubst.subst_const
 D 3bd558f32a3c1ec65d465ece03d6f7f818a8eb905f1667127f7358bf4326aabe CertiFriProofs.Theory.Stark.Graph CertiFri.Stark.Model.sweep
@@ -4519,6 +4537,7 @@ D 3ebc12839743525b99193ce1cbff46fa5e1295c6dedb2f25bf5608e898e88b07 IxCK.Kernel.K
 D 3ec204efd92a8baa02f38dd06142878f450053d7978a507cba934ae69a2befb4 Init.Prelude Nat.brecOn.go
 D 3ec837d4e5c235eadbe5cca90a451c2be7dfc05ac5fb55b7251e59e9d04059f3 Init.Data.String.Basic String.Slice.copy
 D 3ec8daa4ac6b3294758f87d0b01f45cb7a73d467f13f55971d0de8c931b65395 Init.Prelude And.casesOn
+D 3ed3b6c28bf7560aeabd59e5422836be50f86667b1a452a483798b2e53126d51 Ix.Cert.MultiStark.Preamble Ix.Cert.MultiStark.validatePreambleWithFloor
 D 3ed914ee67a8629436abc7ef83ee0810b655d7d7c4a511654b6933c92d4c0342 Aiur.Modules.AST Aiur.Modules.Program.map
 D 3edf728f2ddee7a083c20dbee6449a968bf9a5f278d92b6fb07f2797fba27c81 Init.Data.Fin.Basic Fin.instAdd
 D 3eefea1020e298583b985c7d9fd6719a86392f4f98efbe3aac5d20730bb3fb2b Ix.Cert.MultiStarkRefinement.MutationControl Ix.Cert.MultiStarkRefinement.exprReplace._f
@@ -4703,6 +4722,7 @@ D 43527a8dd7fbcbd8014ae6e31d9008e312eb6b04a6b79c085d46a5a5d2cd75df Aiur.Optimize
 D 4356b2d7ae48c2f1702c5e81a7412b7705c6a0446450913bcf3795ae8580e612 Aiur.Circuit.Erasure Aiur.Circuit.Erasure.system
 D 435709c658579151037e143b5e225f83ff30c41f3b09c5c0a35ae6f115f273c3 Init.Prelude instHashableString
 D 435baea48c496d235ba924bb8512f23e56880b3c463fcdb285deb002c8944280 Aiur.Generic.Specialize Aiur.Generic.Specialized.checkEntry
+D 4361b6b76a5f5c4b37ffbd74d38564f863d5803a682e15d58e9237777e6d054a CertiFriP3.FixedKeygen CertiFri.P3.FixedKeygen.prodTo
 D 4361bbae1b87abc7a11b693d80ef327450e4d90534af09a23b2fbe4834b3a713 IxVM.Program IxVM.KernelKlimbs.klimbs_is_zero
 D 4369ba29ffb9a30e23b0fb0d45fe3b3e2d2a1e481dcd8531a278d054aef62292 Init.Data.Int.Basic Int.natAbs
 D 436e6f265aa5d568452ebf0d25bf89f838ee2fc9902f61c9a9552e1c766208ed IxCK.Kernel.ExprOps Ix.Kernel.Expr.hasFvar._f
@@ -4717,6 +4737,7 @@ D 43a2235bf832e9c487ca0c8ed6d7104b311b8e64e404c4fea2891330ee701a77 Aiur.Optimize
 D 43a904c7032d95b8f3cf0c42fd6351e8f8492f19c1f8fbb649902b6cd980d748 Mathlib.Data.ENat.Monoid instCommSemiringENat._aux_2
 D 43a9f22a5ed2e4814da4fb4e543d53d6e209240e4f867e2cd71354898ae8a5c6 Ix.Cert.MultiStark.LookupsPlain Ix.Cert.MultiStark.checkLookupPrefix
 D 43aa71ec0d2d4118ea60574b2169e5f6ed964b72a167570bfa35d7f125da8599 Ix.Cert.Compression.Bls12381.RecursiveKzg Ix.Cert.Compression.Bls12381.RecursiveKzg.Bls12381FiveChannelLayout.vanishingWire
+D 43ac9013010a20493f7323aa20fc23fcc2d2c959e9f74c1984d304ad78a7429e Ix.Cert.MultiStark.Verifier Ix.Cert.MultiStark.verifyBatch
 D 43ae179f4cb3ade6adb284840ce31ad1be8b6b974c1f7bba198163a3176f1a6b Aiur.Tiling.Enables _private.Aiur.Tiling.Enables.0.Aiur.Tiling.Bridge.buildSignedCertRec.match_3
 D 43af180d3d38ff77487f998a592a85a8647a4a2a4544410e8f6de7b4a8b844a8 CertiFriP3.GoldilocksExt3 CertiFri.P3.instDecidableEqGoldilocksExt3.decEq.match_1
 D 43b9a7169ccad8197980eb74eeb86f0d2487513fc9fd95d77542df90b4d309e3 Ix.Cert.MultiStark.PrunedSoundness Ix.Cert.MultiStark.walkM._f
@@ -5081,6 +5102,7 @@ D 4ba916a480b25ed25bacbbb6f9b6deaba4a555ffc703b94cec28ad03e5f1af75 Aiur.Generic.
 D 4bad1b42f0d5b2233d95678131591bc9fe0cf026d28bce53f2325e192a363201 Aiur.Circuit.Compile Aiur.Circuit.Compiler.constrainWords
 D 4bae5c023b14abcd2b88ad1f9f7ab08f61e3fd16f57e9fae11c0b5633b3c72cf IxCK.Ixon.Codec _private.IxCK.Ixon.Codec.0.Ixon.getConstantInfo.match_1
 D 4bbaeb4732a783c20dcc9040c1132f1439d2e233f908d9ba9ba779edede5a0cc CertiFri.Field CertiFri.fieldOfNatBits._f
+D 4bc4d17e2cf7e638cf08a938e8fcfe16ef0d68b7c3fd22a238a6f2ee772dc0a7 CertiFriP3.FixedKeygen CertiFri.P3.FixedKeygen.othersProds
 D 4bcf7745153d0a1bd3d6955b35ebcc495bfea2d1248dce8c99dfa8d267f418cf CertiFriProofs.Exec.Stark.SoundnessPinnedBatch CertiFri.Exec.Stark.PAttemptPruned
 D 4bd5715978b859f0a6fe2e2bfd12719368fb3454bf6c251859d2952571feaac0 Aiur.Optimized.AliasCertificate Aiur.Optimized.Alias.Certificate.match_1
 D 4be10b6ef85e964a56c4213cb46b7325992056c74f2ae7061735ea33031f1f0a Aiur.Generic.SourceSemantics Aiur.Generic.SourceSemantics.matchPatternWith.match_16
@@ -5119,6 +5141,7 @@ D 4c9094f2acf4d37ae98fc7adc29292af599e42fa5830283e17f9b1fb05793cb1 Aiur.Generic.
 D 4c986328f5561c06f9536b50c5127264fa52de05020e17de7fcd6fde793da1ee IxVM.Program IxVM.KernelModeled.check_modeled_positivity
 D 4c9f909ab77c05bbf25c1ea25ce2eb67294a15bd89eb32561332739e079b5b5d IxVM.Program IxVM.KernelCheck.extract_aux_occ_us
 D 4ca1e1e95c52b8de38ecbaaf86b20e0f1e3bf68c251e53a024d30b69ce7944e9 Mathlib.Data.SetLike.Basic SetLike.coe
+D 4ca2544d715e29adacc175d5a25b321d31505fb79db616884d70c2f714d42a75 CertiFriP3.FixedKeygen CertiFri.P3.FixedKeygen.npow.match_1
 D 4ca66d6f489f60f0b778f6a1e58405e7c44db08c7b1dfab2db9fa95fef86b1d1 Aiur.Generic.PatternLowering Aiur.Generic.PatternLowering.matchArms.match_1
 D 4cb80821482a1612020864ace7bf0ab791df40e27b07925c20f85431ebfa7613 Aiur.Tiling.Basic Aiur.Tiling.Ledger
 D 4cc256cff7c670f89cf51b0e5acd610c63605de5ee8f0202eac6a29e2bfb3124 Ix.Cert.Compression.Plonkish Ix.Cert.Compression.Plonkish.Blake3Constraint.outputWires
@@ -5181,6 +5204,7 @@ D 4e17e021272359b07fa1f76c59f9a3981fdd63ee1524b33a8bf320fe10b23b64 CertiFriP3.Wi
 D 4e2fe8809f66390482b43c9316d2955a7536102c396d122ac5d066ef336111e9 IxCK.Kernel.Expr Ix.Kernel.BinderMeta.leanNever
 D 4e390b056912aa1f98a9470d41cdcfaf9f438be1f68876351092655954323420 CertiFri.TensorBatching CertiFri.Fri.tensorWeightsList
 D 4e39a23e2b25d7bf25591855645308a8f181b680ddbe77a92a5b959626e717de Mathlib.AlgebraicGeometry.EllipticCurve.Affine.Point WeierstrassCurve.Affine.Point.instZero
+D 4e3acffa79a6b99a9ea9b22475107bb84cce32633976b2d85d4607d30d9c5238 CertiFriProofs.Theory.Oracle.QueryCost CertiFri.Oracle.OracleComp.QueryCost.match_1
 D 4e4278d9c44ae080fb1d48e6293caaede33ca90226aa27d2be75474aa6697b32 Ix.SpecDigest.Schedule Ix.SpecDigest.groupNeeds
 D 4e45649e9b1eecdecd8c8b7195335c8d73e38e1e19d6ec1b8c8a117102d5d972 Mathlib.Data.ZMod.Basic ZMod.instInv
 D 4e51dac138b65f5c470ef392ad4b61938315e3fc34f8aaf5c852a715375dc7e2 CertiFriProofs.P3.GoldilocksExt3 CertiFri.P3.Fp3Model.instSub
@@ -5230,7 +5254,6 @@ D 4f5597f2ca7ce41133955ce7e7cb9a7b69920ba72e8fba77063eecc6cb5cb56d Std.Data.DHas
 D 4f58ee89f46b09907bab85bbdabab966709ca1687a77ce23929d22f0479600e0 IxCK.Kernel.PropRead Ix.Kernel.headTypePW
 D 4f5cffd7444447fc84ff6a18197a5eb0e4fb5b935e500ae8d3a4be2f9f080016 IxCK.Ixon.Codec _private.IxCK.Ixon.Codec.0.Ixon.Expr.collectLamBinders.match_1
 D 4f6ae899ad287a15b2486c68e78393f92af4cf822c1391338a2179628259d78f IxCK.Kernel.Roles Ix.Kernel.trueIntroName
-D 4f74e6a2efbfcdb0c6a4c637941f3fdc1e86aa5047d97d81f4dccdf13918ec88 CertiFriP3.Wire CertiFri.P3.Wire.Key.toPinnedSystem
 D 4f7abd47ccc016638dabf1417df6113203267a317f075324718516cb1b8b7354 IxVM.Program IxVM.KernelCheck.expr_mentions_block
 D 4f7c41d96db402e5339be6fc3e61435bb3fb52f4f2e5c728e6b8595e735e4ee6 Aiur.Generic.AST Aiur.Generic.Ty.nodes
 D 4f8025a7c3c579ca5f89367e7e1b79b2c0127cc1ffd567e712a4fafd2283205b CertiFriP3.Wire CertiFri.P3.Wire.KeyParams.queryPowBits
@@ -5491,6 +5514,7 @@ D 54f2f35745108bcb1e41028bdafef21473fb2e965d323fae415b1c9bbba785c9 Ix.Cert.Compr
 D 54f3fb235105915734f01d3d18414d082c34b74e5ff45803494655045efd92a5 IxCK.Ixon.Types.Modes Ixon.FieldMode.ofCode?
 D 54f7327940bfa342195b1111f98464da208cf3c76310687ad7cb44c4d6181d2d IxVM.Program IxVM.UInt32.add
 D 54fe33d65ccf5dd0bfe633888a6714f42e10dcf156e5f2b3cd6b5fbc51e0f5d7 Ix.Cert.Compression.StarkShrinker Ix.Cert.Compression.StarkShrinker.Blake3Domain.isZk._sparseCasesOn_1
+D 5500c1b5e10a39b5a56fd886b83b9ff644cd28b50aa675421e0d9e8018be36ac CertiFriProofs.P3.TightBoundDefs CertiFri.P3.TightBound.tightQueries
 D 55056e453a7234a0ac2052823be670262b2ff0721251676a949e38611ddbf6ff CertiFri.Verifier CertiFri.Fri.openingRefs.go
 D 550702654066c7962aaabab12cd15e1d2703221682dda2cadd88875a7087d9b7 Mathlib.Algebra.MonoidAlgebra.Defs AddMonoidAlgebra.nonUnitalSemiring
 D 550b60e972c7b0d258665b8b9b50b133fff1676f6c48a6e2acaa6a754a26b397 Aiur.Tiling.Enables _private.Aiur.Tiling.Enables.0.Aiur.Tiling.Bridge.recordHalfGuard
@@ -5518,6 +5542,7 @@ D 558dcce84f0d990efe56f3969cfd406757ea3b7f3afe7710041917d520b12f42 Mathlib.Algeb
 D 558f4b28bb2e89ab02483ab460cc622db0d86d3b5438c09fd6ab7d3d42fb121f Ix.Cert.MultiStark.PinnedVerifier Ix.Cert.MultiStark.Pinned.keyCircuitMemsegWidth?.match_1
 D 55960294ed3d2e8906a3825f4818308ddf07a526ed171c944d2e9f5d57769d64 Aiur.Optimized.Grouping.Exclusions Aiur.Optimized.Grouping.ExclCtx.bools
 D 559dfeaf1daca83392c960aa4d0d9714d6229a138ab55c189510a9f1cd7a6067 IxVM.Program IxVM.IxonSerialize.put_tagn2
+D 559ea170cec3f92a3b20b4c67f587d642e9ebff04328073e159b216124a36f9c CertiFriP3.FixedKeygen CertiFri.P3.FixedKeygen.RowsMatrix.row
 D 559fc5df4e91769e851469aa5536a59c771e0f34b3e7361fff37d4763859cc18 Aiur.Declarations Aiur.instReprDeclError.repr
 D 55a1777f0193a49ee3edb1555122beda261c13b8ee2dbf444ce3187fba2207ce Ix.Cert.Compression.NativeCurveMsm Ix.Cert.Compression.NativeCurveMsm.BN254G1.add
 D 55ae77518380ebb52431324813e7c4397f69e964853858738ddbe787a1f76671 Init.Data.List.Basic List.Mem.casesOn
@@ -5570,6 +5595,7 @@ D 56adf80245e09a770d89928882d68f97e8833105d22b2c8dca34d90cb387e47d Aiur.Tiling.P
 D 56b0be31cbfd84ba2328e16d6adddca2cbd5db696e5d76db16e15d8e1226ab3f IxVM.Program IxVM.IxonDeserialize.get_constant_info_by_variant
 D 56b4d63ddf1e7ac80b0afb8706e301295721a0012e30cadd44f5c042b4cc44a9 Ix.IxVM.Consistency.StatementRel IxVM.Consistency.QuotReads
 D 56c0d0b57c0d79d9b7787aa5bc21f90f50d6967b56789b59a16e94f40da7274c CertiFriP3.Digest CertiFri.P3.instInhabitedDigest
+D 56c1dbdafc047ce489d56822d227bb70c0d5da2b66f7421a2d55249beda28a5b CertiFriProofs.P3.ByteLinkHybridCost CertiFri.P3.ByteLinkHybrid.hybridLossCost
 D 56c2d61f839158b9d9d3d0495654421b620affdf99d4de40172b0a71151fbc7e Mathlib.Algebra.Group.Monoid npowRecAuto
 D 56c5d7f4681a562ca7a4114667131065d3d49549acb960ffad9a0b1dc93f6c27 CertiFriP3.Goldilocks CertiFri.P3.Goldilocks.instInhabited
 D 56c9af5c5dd701a6ea5175162472b6c6bb7e7f531c3b49098891a4556adbe918 Mathlib.Algebra.GroupWithZero.Defs CommGroupWithZero.toGroupWithZero
@@ -5612,7 +5638,6 @@ D 577cbdcf70583bbb25b725494716cc1877a0024bf50e28794bd6209619b9d52a Init.Data.Ite
 D 577d0878250d8dffbfe846fba00ac0fef69b485e56ea990423f792c71d9bd8c3 Aiur.Circuit.Basic Aiur.Circuit.System.inspectRows
 D 577ed351c3b1406a2ebe507100f4a26deada30216998ed4a620281e3522df92e IxVM.Program IxVM.IxonSerialize.put_inductive
 D 577f693c80c260c52c7de544dd7db03b8b71e09b8da11fb2125b64ed1a6ba9d5 Aiur.Tiling.Enables _private.Aiur.Tiling.Enables.0.Aiur.Tiling.Bridge.guardValid
-D 578880d984e372ff5d2755ebfb45669037fdf273029ee960b13df59bec8a7afb Ix.Cert.MultiStark.Preamble Ix.Cert.MultiStark.validatePreambleWithFloor
 D 578a071d1639ab54a7ac82728d32f6278b2c84e2a909bed087468574ece7fa19 Ix.Cert.Compression.NativeCurveMsm Ix.Cert.Compression.NativeCurveMsm.AffineDoubleSpec
 D 578fd91197b18b2ba45b95d12e1ba1258760a7897d4770a9ffc18817cfbdfd2c Init.Prelude HAdd.hAdd
 D 57a276f65fe61d5b3333b4bbe818bb66ec99272dd28294c8d8310d1aa7d4fdc1 CertiFriProofs.P3.ByteQueriesPinned CertiFri.P3.ByteQueries.pinnedBatchQueries
@@ -5639,6 +5664,7 @@ D 5824f318aa17546e98308d946a7817bbcaa0427622e2865546ff47cb376a531a CertiFri.Veri
 D 582c6f27a639c20be24e928e611025334b3c4588ada3333d4d61e9b6c13418aa Aiur.Tiling.Enables Aiur.Tiling.Bridge.certCollectBranches._f
 D 582d6ba1cafa861ba3144bd21d09efd3ddd3a8c64354122e583cf3e27c781164 IxCK.Kernel.Roles Ix.Kernel.Evidence.isDefeqKind
 D 582edcddce61d27c393f64b945f7ad5428a4fb76f23e0bb8799b13224d06f39c Ix.Cert.MultiStark.PinnedVerifier Ix.Cert.MultiStark.Pinned.lookupRowsBudget
+D 5856e5e91e27b75ba60d428565333909ba494e26914ce9a622beb4976a66a78b Ix.Cert.MultiStark.FixedTablesCore Ix.Cert.MultiStark.FixedTables.Source.columns
 D 585b34e5af1802892c1bd9aa96c2313fc4272b9311f9a8f2a06d7d43a9e55968 IxCK.Kernel.Expr Ix.Kernel.Literal._sizeOf_inst
 D 585e84956c94221362e8ab43ee5e0e2187bbfffa666f41b4b9395c170b2c53bd Init.SizeOf List._sizeOf_inst
 D 5864ed36e6359620d292e78d9675b30ec7bf530c5169766c6e89cece3fba932c IxVM.Program IxVM.KernelCheck.compare_rules
@@ -5798,6 +5824,7 @@ D 5c12780da89651f78f99bca3b56fba2e52ec348d4a0a65bc909751951eecc313 IxCK.Kernel.C
 D 5c1a4583707a9a03e86f141214bd7fabad1427b74b3fb62ea1d7107c5a12d5b4 Aiur.Scalar.Circuit.Basic Aiur.Scalar.Circuit.ArithExpr.below
 D 5c39f6cac5f21fb7b8c7f2bb3d9fceaccb5d7dfaf228318fabba2c41ca9dcac2 Init.Data.List.Basic List.splitAt
 D 5c415c3cc32c28490d63a2c977c342847c198622a04a82dcad4653f914d70772 Init.Prelude instOfNatNat
+D 5c5273155983014b99d7a673098f583ae91cce4b78fdcd4fed056241800b7bcc CertiFriP3.FixedKeygen CertiFri.P3.FixedKeygen.cosetLde
 D 5c5a1b097c3a7fe9da18358a86ba9cd5e92372b62085da95b6dd81b05f2bf638 Aiur.Tiling.Enables Aiur.Tiling.Bridge.boolExpr
 D 5c6291ce6343ea38e66e841335aff4e224c0f51802cbe0b2318efbeb15464a9c Ix.Cert.MultiStark.PrunedSoundness Ix.Cert.MultiStark.mapM_oc
 D 5c6498cae7e9b8f4a328d4574f90c529dd88f86a7cb1557a3554835126564c0c CertiFriP3.Goldilocks CertiFri.P3.Goldilocks.twoAdicGenerator.match_1
@@ -5859,6 +5886,7 @@ D 5d84a2d658e628a4c17c295a6748df99fcc3203b0eacff42d07000575a6c4f94 CertiFriP3.Ch
 D 5d87be4fc59f94ec291ebba115ef0b9d95841707f20159176972d8689ef28a77 Aiur.MultiStarkSpec Aiur.MultiStarkSpec.AirExpr.fold.match_1
 D 5d90666a2d4bc7ae513aaf47132e0563f4d26b741d1113104062e71029930886 Std.Data.DHashMap.Internal.AssocList.Basic Std.DHashMap.Internal.AssocList.below
 D 5d9a39b2b4af4601ed1d5b7e1f16aae260c6a540559d62a857085bf5b3b803b9 IxCK.Kernel.Roles Ix.Kernel.eqSides.match_1
+D 5d9de8b7eb2479eb370ff191202036892f496e8e61c79a0cfb4278e4886a8800 CertiFriP3.FixedKeygen CertiFri.P3.FixedKeygen.Tree.nodeFrom
 D 5d9fdeffbf9f1f2560c9181985490334d2dbeb8d1ca91eb47f7933a1e168dce8 Init.Prelude XorOp.xor
 D 5da525bf7190a6aa501f624a894988f48373c3e89c85565f7ddb2fb756ae82e1 Aiur.Generic.PatternLowering Aiur.Generic.PatternLowering.bindUsers
 D 5dabfa9a39f745ccc58bf745b53bef4a35167248f8bb8e34ae3133b758ec02bb Ix.Cert.MultiStark.Air Ix.Cert.MultiStark.oodFold
@@ -6001,6 +6029,7 @@ D 611ec82af270e358e2f2dcc1e929d4ff6a44c23e0c58c70ab2c1b9dda7b30d95 Aiur.Tiling.E
 D 6122397d161c97cacc7c24de52783a19516dcacc85bd66c974ab2d326c1284d8 Init.Core Quotient.liftOn₂
 D 6125d9200d5a243d3579a1cb7c1fd26ebc2fd6e63e9c63899815814563b1f7d0 Init.Data.String.Basic String.Slice.Pos.next
 D 61283eb4eb4502d1b3c37801fc84f6f0ca527a75be8e194267792240df044ae9 IxCK.Kernel.Basis.Builder Ix.Kernel.BasisDSL.lmI
+D 612ce2617ada7ad6fed28c82ec771f2ba69bb09463bbeef107b05e2b43665bf7 Ix.Cert.MultiStark.Preamble Ix.Cert.MultiStark.validatePreamble
 D 612dd3a88f3f0d5ed5d3d27cee39d288e9b6e2fc6466bd16593c8178d9aa4c99 CertiFri.Stark.Statement CertiFri.Stark.Model.lookupWeights
 D 6130e2cc69dba45a983d3b5cd77ad6edee24962fd2e0c9d07dc06403c42b6511 Aiur.MultiStarkSpec Aiur.MultiStarkSpec.AirExpr.ctorIdx
 D 6133930379d91449de39978dda57061aaf5d254140d7706ddf09a6652c00b055 IxVM.Program IxVM.KernelNatPrim.walk_char_list_bytes
@@ -6027,6 +6056,7 @@ D 61aa9af5fe9f22cdcb7ce964eb3f6658e30c57caa0cc894d6de86555a2463ca9 Mathlib.Data.
 D 61aba5543892a7bd8fb1cefabe31e43e1aa64ee2a0e8084dbaae999b86823966 Aiur.Tiling.Enables _private.Aiur.Tiling.Enables.0.Aiur.Tiling.Bridge.diffBoolOf
 D 61b1fcd1636311ceb52e9d6a69202755460e9938abe7387acf55dca7cfa1c87f Mathlib.Algebra.Ring.Defs Semiring.toNonAssocSemiring
 D 61bed7d9ab7340044f7b034a2e61f9630f5edd1d18d6956edd0328aa24bb4fe9 Aiur.Scalar.Circuit.Basic Aiur.Scalar.Circuit.ArithExpr.var.noConfusion
+D 61c67a9ee8fc15a812879a4deb23ca2a4b942eba85ad699513195113854f6e53 Ix.Cert.MultiStark.FixedTablesCore Ix.Cert.MultiStark.FixedTables.Source.fixedTables
 D 61cb8c22e57d494354e2e5a42c8d8e06233ec6528c3c42e0b4bcb51f05a03e08 Init.Control.Basic Alternative.failure
 D 61d45b053b441a3fcd6ff9fbef0d2585f55acb24b7e6408be2b070c67e90770f Aiur.Optimized.Compile Aiur.Optimized.Compiler.validateList.match_1
 D 61d540e1f16a678284997a81e82ebad129f9da204892068f10011014ea7f348e Aiur.Optimized.Basic Aiur.Optimized.ScopedChip.cells
@@ -6171,7 +6201,6 @@ D 6526d254f158ef39f45e5387bbf1e5696cee03dd55a3d45416ff1c383c6b4470 Ix.Cert.Aggr.
 D 652e102ec6defbdab7eadbbc84f9d497d8957fc13cf6aa5e5f96a70b216a60b5 Aiur.Optimized.Depth.Basic Aiur.Optimized.Depth.gapExpr
 D 653835ccb9ec2f70520356bd5fa56559314d7edc870938d11907e51ab0d0576d Aiur.Circuit.Basic Aiur.Circuit.MemoryLookup.enable
 D 6538d99300462238b5274fe5ed1ffacbdae600c67d115f530a4d7d032b3f4c13 Aiur.Generic.Runtime Aiur.Generic.constantExpr.match_1
-D 653f67d9801d6013fbb45a14790655b22efdaaa0ec6abaa2b28a6249140ea36b Ix.Cert.MultiStark.PinnedVerifier Ix.Cert.MultiStark.Pinned.keyAdmissionOk
 D 6545e6c284a61553bbfbac78bdb44ae0b25fab468c15aeb60449dd8f28feaafb IxCK.Ixon.Types Ixon.Constant.info
 D 655435e48f71f240c02f875e52b99471bcf9733fa32c541a757c9a31d57c4eb5 Aiur.Generic.SourceSemantics Aiur.Generic.SourceSemantics.matchListWith.match_1
 D 6559a222082e5890979bf4fedbf848e18f78d49456d2306603463673219105aa IxVM.Program IxVM.KernelWhnf.red_beta
@@ -6315,6 +6344,7 @@ D 68dfaaa65b7690ffa2edc9f8ed17e2fbe7176b5c6f6fffaac3e045df61eb1ba4 Aiur.Runtime 
 D 68e1aeee656f8c07d927477b8413ae6bd200a83536840d911a18cf2cfe607606 Aiur.Scalar.Circuit.Basic Aiur.Scalar.Circuit.ArithExpr.brecOn.go
 D 68e7c85426685ccacb7297869d432a7339d7f2fe77fd2b72baae24403aa91e5d CertiFriP3.Wire CertiFri.P3.Wire.maxPowBits
 D 68ec7d5caad4cd4392c616fbcd4c40336a59359352b024b5551368d184378926 CertiFriProofs.Theory.PcsRbr CertiFri.PcsRbr.Chal
+D 68fc27ba82f6b94692e75b5516d6056f09d756667a37376975d9e555e3b12aa0 Ix.Cert.MultiStark.FixedTablesCore Ix.Cert.MultiStark.FixedTables.Source.columns.match_3
 D 68fd27ff11b3b2144ff8198c067d6324cb9e5ce7475ae831c5539e8c6137b245 CertiFri.Poly CertiFri.horner
 D 6900365eee0827445a8a1d14b3a811df56dd721423caefd2daf7307e18b2369c IxVM.Program IxVM.KernelCheck.muts_has_kind
 D 690ead9e48ef3624ad39b56da4dd54bb0c32eb613adc26cb4356bb7a4a9773a6 CertiFriProofs.Exec.Stark.SpongeGoodLogTensor CertiFri.Exec.Stark.splitToSponge
@@ -6357,6 +6387,7 @@ D 69c9e8b24dedb8fc99a576e29825b92d56fc0154e9da3cc35108cb067d650892 IxVM.Program 
 D 69d25096eeb374a0cb88a1faafdfdda03bcfe8a4054be8071c8a803477f1e452 Aiur.Tiling.Enables _private.Aiur.Tiling.Enables.0.Aiur.Tiling.Bridge.mergeSortTerms
 D 69dfafdcc357cee5fd8af62bff9ab3cd300805443f15258eed2f14f4d8a7da6b Ix.Cert.MultiStarkRefinement.FieldBridge Ix.Cert.MultiStarkRefinement.isZeroFp
 D 69ec99921ce099adba5705837ad71d323660c419caab54888f3cd79d456123ab CertiFri.Stark.Statement CertiFri.Stark.Model.bound₂
+D 69fea00f06bc1abd8f65085b6583bf3c65e88b425cc657d890bb66cb7d6037c6 CertiFriP3.FixedKeygen CertiFri.P3.FixedKeygen.fixedLog
 D 6a07b73d69098a269286a9efa77262e1bc249c5c035731cfa251dd622133811e Mathlib.Logic.Equiv.Defs Equiv.arrowCongr
 D 6a129df12cd30f5dcb4479f07974092d795d62f1827a421c54ef34952fcdef73 Init.Data.UInt.BasicAux Nat.toUSize
 D 6a14ef2942fa03ecd53c1c3833029cdc5a7b91a58363d22c727becb4fac2535c Init.Prelude instLTFin
@@ -6373,6 +6404,7 @@ D 6a53400abc8498b8dedfd54979a4b624c6223dbc187dfa62d1e013c13eb78096 Ix.Cert.Compr
 D 6a66efd39e1956a5b2d5cb24ac092d6c25f4754e775ebbe2d0fa5b0e37a99172 IxVM.Program IxVM.KernelCheck.nat_list_struct_eq
 D 6a68ed126a85fe6c76b5cb76f7bd2b876e35185cc7cb599474d369507f9efcd1 IxVM.Program IxVM.KernelClaim.check_ctor_entry
 D 6a71e1975a7edc2b824a3f127b37c799b5ea7d43ae5012769e1a1b229fcbe904 CertiFriProofs.Merkle.Tree CertiFri.Merkle.Tree.injectAt
+D 6a72af684a3dd96c7eb238c985954f5f50c8c4024178624589ba6caf476022c9 CertiFriP3.FixedKeygen CertiFri.P3.FixedKeygen.prefixProds
 D 6a74be55d2983b00308987db644f88f46edf92a776c3e446950f66561acd44c0 Ix.IxVM.Consistency.StatementRel IxVM.Consistency.headKey.match_1
 D 6a784dfc3d3f984b12358e411e4a69e8cc8e3fb8c39fc7d1c3b368bd57f361a2 Aiur.Optimized.Grouping.Exclusions Aiur.Optimized.Grouping.ExclCtx.isBoolWith._f
 D 6a7e0353b7cfbfe42787e804f66eaa1c4c8a6435921d3aee99aa93b9a190e887 Ix.Cert.MultiStark.DynamicRom Ix.Cert.MultiStark.projectQueryIndex
@@ -6399,6 +6431,7 @@ D 6ae9a437be36a60a56006273a23b7b9d33f1376c1d94d97287641dd959764a64 Init.Prelude 
 D 6af37af60bda4491c60f918edd91ac42de6e466dedd4198f58bcb86f4b56b68e IxCK.Kernel.Expr Ix.Kernel.BinderMeta._sizeOf_1
 D 6af7e8efa89f71cb3262f16be3ed13448274e20a1d712a606408fb06275fa2cd IxCK.Kernel.Roles Ix.Kernel.stringToByteArrayEqns
 D 6afa74791c21d9c0f0412ae0747893d1189103b68bf1be1c31b26da2721fb180 Ix.Cert.MultiStarkRefinement.ProgramPin Ix.Cert.MultiStarkRefinement.isIsZeroOfPh._sparseCasesOn_3
+D 6b00dbd09cb84f18a8be49c1eae27bcc5ac91e3068af8f918854ec6b93d295b9 CertiFriP3.FixedKeygen CertiFri.P3.FixedKeygen.fixedRootWith
 D 6b04dad9d918c83a6942b750c3fbffb86b8959126d0620a5deeb185dd543aabe Init.Data.String.Bootstrap String.instInhabited
 D 6b1099ee4e778baca00bd95fc4948f6e99c76bfcbdee2d4f3e1a3501025be96e IxVM.Program IxVM.IxonDeserialize.get_address_list
 D 6b12de18ed631bc70940c7107d242a5d9d10439063d6c47bfdd967e99f28bf13 Mathlib.Algebra.GroupWithZero.Action.Defs DistribMulAction.toMulAction
@@ -6455,7 +6488,6 @@ D 6c03dd78c23bf5c9f230a0610a62086fc51b9f00bbe36ef39a7ce42f6b1179f4 CertiFriProof
 D 6c07b63a78b2929d93b878a14e044d376538470460629224bbc8ce8b7198c009 IxVM.Program IxVM.KernelWhnf.whnf_nd
 D 6c0a2a2d918d107379681af2ec8066e393694d6635bcc6c7ed923473166a1b15 Mathlib.Data.List.Sigma List.dlookup.match_1
 D 6c138e98f49c6665e80807927b74b25a68fe399613975d359b4a03db9d5fc8b9 CertiFriProofs.Exec.Setup CertiFri.Exec.extsIn.match_1
-D 6c1b6266e02a6e509fabc427f94739a31057fc7eb1738d4393d90be19fa3ce50 Ix.Cert.MultiStark.PinnedVerifier Ix.Cert.MultiStark.Pinned.aiurBounds
 D 6c1c445d947d3ee1399bd3be93a1e7a470eb9ff65f951ca72639f3c2b355548e Aiur.Tiling.Enables _private.Aiur.Tiling.Enables.0.Aiur.Tiling.Bridge.checkDirectBoolMap
 D 6c1d17a1da99b5952f0aefcf97c87c267134ac90a776b0544d29492352f8afcf Aiur.Tiling.Enables _private.Aiur.Tiling.Enables.0.Aiur.Tiling.Bridge.PreState.mulAffs
 D 6c3418d42c8e02c82a2dc951e9bd2be58420b244c10ac5d7de2117e39cb4ab2e Aiur.Generic.PatternLowering Aiur.Generic.PatternLowering.choiceBody
@@ -6559,6 +6591,7 @@ D 6e6c52f8fc23e9800447ff8b852ae38dd2222d40444dd8e68e6fac9997e04da3 Ix.Claim Ix.C
 D 6e6cf9391c4261e5d98d32f1830ba54cb9ce53bfa4d4b764cc98219abb932423 CertiFriP3.Challenger CertiFri.P3.ChallengerState.sampleExt?.match_1
 D 6e70c40c11542ae033bb29be7801077eaf3198dbab3733b5abe31963212831be IxVM.Program IxVM.UInt32.compact_from_field
 D 6e71251af9783cb9988c8baf42de9d333f59e71e3bd8481c95a83307242b8e08 Aiur.Generic.ControlLower Aiur.Generic.ControlLower.fresh
+D 6e71466f9cd977fa05801a43b73623803a5c97735e4303fc8742721fe5879189 CertiFriP3.FixedKeygen CertiFri.P3.FixedKeygen.nttGo
 D 6e746d1f7f8ac360310d9ef6a25ee12999b879dddf7b4beba43b962da421aedf Aiur.Optimized.Dedup _private.Aiur.Optimized.Dedup.0.Aiur.Optimized.Dedup.partitionFast.match_1
 D 6e7e6c586a3447dfe562eecd58fb620aabcc8196e76427aa69df9d3e3459dd9d IxVM.Program IxVM.KernelClaim.assert_safe_refs_except
 D 6e82600526d5341bb8174ef43ac49ebbaaf4e36d87392a2fa093027ab03a8fe0 Aiur.Tiling.Enables _private.Aiur.Tiling.Enables.0.Aiur.Tiling.Bridge.recordMixedPair.match_1
@@ -6575,6 +6608,7 @@ D 6ebb26b2b38ec0eb4805722cc6364afc1874190fb6f3a20ee3e0e2e784100ce1 Ix.Cert.Compr
 D 6ec8f1c371e8803307a23f8ea64a71a02d4788abbdb646c0e85dc65b95661fc6 CertiFriProofs.Theory.Compiled.Read CertiFri.Compiled.Slot.batch
 D 6ecc8ce41ae3ab832f6c71f126ed421e9398ffc663cad0429d72c4613d609da4 Aiur.Wire Aiur.Layout.decodeConstructor.match_3
 D 6ecd1d3669cc215cc690c67b0505a53a2a1a854e4ce6ed8e15f0731a1a0f5f95 Mathlib.Algebra.Ring.Defs CommSemiring.toCommMonoid
+D 6edda3df513af9705dd7bd973d14d6a40bd7148ac1f8b48e49c04107423c16ef CertiFriP3.FixedKeygen CertiFri.P3.FixedKeygen.fixedRows
 D 6ee28e2d567270df530517c655803ee29eafa8fe93e364f345f21120b870366a Init.Data.Format.Basic Std.Format.instAppend
 D 6efd7cf3ebeba5ea914f015f2e40f9f0a851ab878bc2f50633e71d48c95f48d5 IxCK.Kernel.Level Ix.Kernel.Level.leqCore._mutual
 D 6f01c12fc09bb2eada01107cdd506958028ca106a79fa7ccf224442e09862ded CertiFriProofs.Theory.Compiled.Verifier CertiFri.Compiled.hornerEval
@@ -6940,6 +6974,7 @@ D 774439ac84762db9b6b6715013461d52260b13ca357bce8a02163684302aa30c Aiur.Library.
 D 77446195c703da2e0b9bc4db74c0315c287075a731fb0cafd8300b0705782dcc IxCK.Kernel.Roles Ix.Kernel.eqSides._sparseCasesOn_1
 D 77529ff07a04ebf402bb91b09633f090cc568ab29c7e7ceec4629122a0176c3d IxCK.Kernel.Env Ix.Kernel.IndCaps.sortZ
 D 775b6f0d46becac4c8e9e5302f0e532c69321ce66920cab44c63ac4a6aecec61 Aiur.Tiling.Enables _private.Aiur.Tiling.Enables.0.Aiur.Tiling.Bridge.recordSemiUniPair
+D 775e481748b65f847144e17c8052eb285135e5a7c6c676682ee13ac43e9ace22 CertiFriP3.FixedKeygen CertiFri.P3.FixedKeygen.prodTo._f
 D 7764d1c5e0b2aaff92be5037abd3dfed65e28edd5394f210fea836f760af09f1 Init.Data.Array.QSort.Basic Array.qsort._auto_1
 D 7764deae25095226d9b040c54d425204fd33cf7a181114827d9f372ea8779214 Init.Data.String.Slice _private.Init.Data.String.Slice.0.String.Slice.contains._sparseCasesOn_1
 D 7767911b412a24198ebd2b59392324a512db1e7585ca46db118bb605b6b874fa Aiur.Optimized.ControlCertificate Aiur.Optimized.Control.instDecidableParentChecked
@@ -7023,6 +7058,7 @@ D 78f6b43490d06a7f9ebfdabf5925c1a99d222e97e6aee2d5aeddb7ddc3cdba4c IxCK.Kernel.L
 D 78fd16867b8a2cfefb8112bd34751b7b83e4c6d34fd56f606c07d0aed2e659dc Aiur.Library.U64.Correctness Aiur.Library.U64.saturatingPredBytes
 D 78fd9a37482622c4938193f1970b95788742d73f73244cb607443a2f2fb20bc7 Ix.Cert.Compression.Plonkish Ix.Cert.Compression.Plonkish.ShardedSystem.mergedTable
 D 78fe1ddd88fc4ec90540116659973ddc0029a7d9d63bfe3ec5a038b4f4dfc6eb CertiFriP3.Wire CertiFri.P3.Wire.maxNodeDegree
+D 790847bca5775790a5ddf22b34073e16bc15c640a7dab61ba6f8db0e1a1700b8 CertiFriP3.FixedKeygen CertiFri.P3.FixedKeygen.fixedMats
 D 7917aaa708914446ef08e56be96def22578bd55a9d04fd0d41195f1e61e59cca Init.Data.String.Basic String.Pos.Raw.isValidForSlice
 D 7918d0f9f0fb3ba2992390791f4501efb91ac83103afb4bbcdcc6ab8945d4bc5 Ix.Cert.Compression.FriVerifier Ix.Cert.Compression.FriVerifier.constrainFriFolds._f
 D 79259655f308840763a4bc4616ad2500c89268e6abf4c23b8fcea376a396656f Aiur.Optimized.Dedup Aiur.Optimized.Dedup.signatureWithIndex.match_1
@@ -7112,7 +7148,6 @@ D 7b683c4505fbfaff9007994fef30cfbea4c0604357c39351f084e31da0d08ed6 IxVM.Program 
 D 7b74ad748fc253975773a2fbf25b70b5960705a6449cbeb98d9e1a1e76f150ea Ix.Cert.Compression.RecursiveKzg Ix.Cert.Compression.RecursiveKzg.FiveChannelLayout.vanishingWire
 D 7b8b21ff838ded44ca6759c430d2fbe8f6763810bc9320054d5317f174fd6946 Aiur.Tiling.Enables Aiur.Tiling.Bridge.SignedGroups.ofList.match_1
 D 7b91da92703958d238f2eef30b0322c5c285cc60008672fffbb474ceff63378f Init.Prelude List.below
-D 7b9327a8cff6faebcd0e2a9d44402db491bed411fb6d6429428d9c8e1a0df23f Ix.Cert.MultiStark.Verifier Ix.Cert.MultiStark.verifyBatchWithFloor
 D 7b98e8b31b4ad7e7e66060ed22a5e4c05c14d560fd821789de31bba2cb9edb02 IxCK.Address.Core _private.IxCK.Address.Core.0.hexOfNat.match_1
 D 7ba43ed0724dfc0f78f19c86b687774663d46aa04ee8d8bc3aea5e2c12674685 Aiur.Generic.AST Aiur.Generic.Symbol.parseTy.match_7
 D 7ba58f4ba18a96cb1355a8a73947fb5f5467988c79f87c92eed9f0cf7701659c Ix.Cert.MultiStark.Wire Ix.Cert.MultiStark.vkDigestPreimage.match_5
@@ -7242,6 +7277,7 @@ D 7ee42864ff1668e18127a3a55f16c33b567085401632f7f91da704473489a374 Ix.IxVM.Consi
 D 7ee43b9cb7531a84e5ed803706e5b436f4ce37c901b16568c5a819470fff2ad5 Aiur.MultiStarkSpec Aiur.MultiStarkSpec.vecActive
 D 7ef49462ea9dc057bee7af7d6f07262983cb7e78e9abc9d3c9086458242d23c9 Mathlib.Algebra.Ring.Rat Rat.commRing
 D 7ef4ec212caab666ed7fb1bbaa1198e4773cc757e1129630e68d96c1b89225d0 CertiFri.Verifier CertiFri.Fri.transcriptTail
+D 7ef75b7b1ad920630033ebab52cc7fbb2a9c243bec5b2e435614bfc3fde25b4b Ix.Cert.MultiStark.FixedTablesCore Ix.Cert.MultiStark.FixedTables.fixedTrace.match_1
 D 7f0a47015b1bc053d869d1f9364c6a35824f574ab7ef02c604322012906efbe5 Init.Prelude Option.noConfusion
 D 7f2064e0679f7d888a3818a095df5fa611405f13f446c9964f6e368ee4f38d65 IxCK.Kernel.Basis.Builder Ix.Kernel.BasisDSL.srt
 D 7f2c2d10246de15a34613d4955acc064df3315d88354f683eab64731e46db133 IxCK.Kernel.Roles Ix.Kernel.Role.inert._sparseCasesOn_1
@@ -7253,6 +7289,7 @@ D 7f4b1cd0abf0a7a028797f6b7132292ce255a83c5cb7f4cf9a2813a9899398d0 Aiur.Circuit.
 D 7f4e718a95eaffffca6591fa1077dcab693900a440f37f9ce484a7588d65cd92 Aiur.Generic.Elaborate _private.Aiur.Generic.Elaborate.0.Aiur.Generic.inferRecordHead.match_7
 D 7f56776e19ba76677e7dea4562934f0e745620730c16a409169037f6d534d25f IxVM.Program IxVM.IxonDeserialize.get_u64_le
 D 7f5c7a1801867d4bc229fd852c9054255f7c4146584cd468ca36f02b3bf2c282 Aiur.Generic.Consts Aiur.Generic.Consts.dependencies
+D 7f5d821daf3b66505c49715d6f247ece64b4110763215c1683481ff4590f1ab6 Ix.Cert.MultiStark.FixedTablesCore Ix.Cert.MultiStark.FixedTables.programFixedCheck.match_3
 D 7f5e4a308b1f80c7e030dff174ff3eca11f78bc521d3e15dc31b45240b6ba2ea Aiur.Modules.Resolution Aiur.Modules.Bindings
 D 7f61dd0683bd7c0c3996fc856e4b6132b1a6e729e10fac10304fdbc0a35cad81 Mathlib.Algebra.MonoidAlgebra.Defs AddMonoidAlgebra.instDecidableEq
 D 7f6202f815e66e8903de666051de7c5f26c323d666da66a0399c9d8b07c4da6d Ix.Cert.Compression.Plonkish Ix.Cert.Compression.Plonkish.Circuit.numWires
@@ -7280,6 +7317,7 @@ D 7fba917459d6af6c7b76a5a2a56922cdcf4d2367212c6a68416d633960601af3 IxCK.Kernel.S
 D 7fc010905692168221ae15b0d59d8b190a01948b74aeb1e53d9ec9761a50c477 IxVM.Program IxVM.KernelRoleSpec.op_certificate
 D 7fc328395ffd338f2eadc37897cb3a45499d306bc1b69fbd9b8c9c4b17aeec3d Aiur.MultiStarkSpec Aiur.MultiStarkSpec.sortKeyLe
 D 7fc43a5d1948523ac32244bba6688050714b6669a457d2462fd531cb7fcebd85 Aiur.Circuit.Accumulator Aiur.Circuit.Accumulator
+D 7fc9897235e2d2c4c6611d37a8e64edc5d4487ad49b5e8cf39c8d227d2447692 CertiFriP3.FixedKeygen CertiFri.P3.FixedKeygen.sumTo._f
 D 7fcea0b3313b2f19db1c4d73d2745e4de4629dd517c928721c261171563181de CertiFriProofs.Exec.Stark.JohnsonLookups CertiFri.Exec.Stark.msgItems
 D 7fd836a3d63891cef778494e6a3bdbb810764ecb9616494b2424d1d47418026c Mathlib.Algebra.Ring.Hom.Defs RingHom.comp
 D 7fe3d9354f88a5149100fbac1c75e8c7f33f2805106c1e82f4ac69ca074ab744 Init.Data.String.Defs String.instInhabitedPos_1
@@ -7379,6 +7417,7 @@ D 824177c0e196f785e5719a88ce14324febbd5cbd11ebdc4606be3d8398e1e813 Mathlib.Data.
 D 8244e31a7d925ae6d2cc6c8147a0e67a455bf59977a555004e746925505d4bac Mathlib.Algebra.Ring.Defs NonUnitalCommRing.toNonUnitalRing
 D 82665e609e08877517683fc7aed57081ed05f2cf59a57938381cb59b40d9185b Aiur.Optimized.Compile Aiur.Optimized.Compiler.lower.match_12
 D 82695184ab890ccb7d25c4fb8cec5d1c57ab39ef53ff3bee2f44110677979281 Ix.Cert.Compression.Plonkish Ix.Cert.Compression.Plonkish.chunkGates.loop._sparseCasesOn_1
+D 826ab9ac08ee5450456ef7cee9e89f390a57c44f4b9e2b6ca1c544b2b9641195 Ix.Cert.MultiStark.FixedTablesCore Ix.Cert.MultiStark.FixedTables.Table.height
 D 826d8e577654a26085c5bf3f8194014adc68dfc0b40b67a66f38245dc3f94f02 Aiur.Library.RBTreeMap.Correctness Aiur.Library.RBTreeMap.buildBalancedTree
 D 826e2c2b5c6dc268a327812abdb24c7d236e1f07d5e06839efdd42418967c869 Aiur.AST Aiur.Pattern.ctorIdx
 D 826ee4a75b83ba0b625ceea2ef77205d9ff32462fafdf1195427db8d2006f6b3 Mathlib.Algebra.Group.Action.Pi Pi.mulAction
@@ -7429,6 +7468,7 @@ D 833205d81fdb0906f80fd228cb6efde0de6e721126f9d3e0dffe3343c94032b1 IxVM.Program 
 D 83360f18499cd10c0aa5f79fe5832d13d2b4a248afa9b14f3b128d060f6c8e63 IxVM.Program IxVM.KernelModeled.member_val
 D 833738f2f8063a132d21f67a629f3053bb1e58cf69e7df87e470e893861d3223 CertiFri.Verifier CertiFri.Fri.inputChecks._sparseCasesOn_1
 D 835024eb704ffa988e51c7da9257354047834a403c1db042a2f13144c8bada80 Aiur.Generic.ControlLower Aiur.Generic.ControlLower.names.match_1
+D 835210526f9e61f313c682dc5e5f5a06d46a8472159a09f940c620dfa58065e8 CertiFriP3.FixedKeygen CertiFri.P3.FixedKeygen.Tree.injectAt
 D 8357bfa3f75614a19807f658c5b08812438b87ab0d485919de492fa503d94ec8 Std.Data.DHashMap.RawDef Std.DHashMap.Raw.size
 D 835afb3d839c3d5190072723a43d1a974527f5e301ecb7e023219cb437675fc0 Ix.IxVM.Consistency.Statement IxVM.Consistency.usedRefIdxs
 D 835eba6f2559710276f24b178ad9cca0518ebc0472b720d237298f6fab0293b3 Aiur.Optimized.Depth.Basic Aiur.Optimized.Depth.limbChecks._f
@@ -7536,6 +7576,7 @@ D 8587694889e0ef87feb3f5a1270c45e7322182a9431c4a3e4feecac67f0b4aa3 IxVM.Program 
 D 858d5efcc2b1683b29b88dd98174601a9a9b392f9389c0fa0729e34fc4c4fc3f IxVM.Program IxVM.KernelNatPrim.try_int_int_arg_prim
 D 859051372b2ca72140313703e734118deffaed77cd8b2cd9bacfcf5d704b9aae Ix.Cert.MultiStark.Air Ix.Cert.MultiStark.messagesAccumulator?
 D 85988f4432ccaac406efaaeca8c9f2256d8e5f6e25b07eeb265a3cd1ce3dcb3f Aiur.Generic.SourceSemantics Aiur.Generic.SourceSemantics.selectArm.match_1
+D 859a54f1830beaf15aeeb7a6305a2f4e4241c90ab3489a80f40f85be0e4df1dd Init.Data.Array.Basic Array.findIdx?.loop
 D 85a000fd8067670ab81f7c18aa189eff4494b92c05a48dac681bc224d636d054 CertiFriP3.GoldilocksExt CertiFri.P3.GoldilocksExt.c1
 D 85a84cafe65de124b7179c2e65089771cc15bb0ca99ff9900338fe9e925b5f8f Aiur.Optimized.Propagation _private.Aiur.Optimized.Propagation.0.Aiur.Optimized.Propagation.resolveEntries.match_1
 D 85a8c8f71b893dea9cc3e543138f12ed67d304c97e8815de71b243afe2e1f863 Ix.Claim _private.Ix.Claim.0.Ix.getTagN0Value
@@ -7551,6 +7592,7 @@ D 8609011983e9f344112164f4f84a604e165240ca55ed333b7aad93aa1050e271 Aiur.Optimize
 D 86104bdc96199d1b0c7b51c9847000a51d55c821e2588d07a7a7848a23962dc3 Init.Prelude EStateM.seqRight
 D 86159b728144281d3ce4923859e8c989a1de34b21c522c78069a0471eefb6797 Aiur.Optimized.ControlCertificate Aiur.Optimized.Control.Choice.Checked
 D 861b88c687075e95fd89039a4b286dba091ad214f483e372c68eeab0d52968e6 Mathlib.Algebra.Group.DivInvMonoid InvOneClass.toInv
+D 86277527ffb3f72e4565a2ba879372af179b1057b8fe88ed7b71ecdaf54e300f Ix.Cert.MultiStark.FixedTablesCore Ix.Cert.MultiStark.FixedTables.Source.groups.match_1
 D 8627a466cf905a9aa356e1fb722f59f4096a98e57b0f7a3794120eaf6bfb2984 Mathlib.Algebra.Order.Group.Multiset Multiset.instAddCancelCommMonoid
 D 862a29baca37b4b0492ed8a4b53d3a23a308276a81267c947e56411cc35cd383 IxCK.Ixon.Types Ixon.Constant.FLAG
 D 862f203a9cf3820413a5002cd01a310cc59c7d36dd71567662d81fcc1bef9355 Ix.Cert.Compression.OuterRelation Ix.Cert.Compression.OuterRelation.encodeScalarBE32
@@ -7633,6 +7675,7 @@ D 881f89b425dd1ad14017e7dbc313a2dfe7bfd8dd6879285e572c9e6bae4ac63d IxCK.Ixon.Typ
 D 88205833b360e6222303edf835a3436938db82fd03c6371bd0e67a0ab6977306 Std.Data.DHashMap.Basic Std.DHashMap.Const.insertManyIfNewUnit
 D 88294480c853f301c4ff1dd092324d2bd3e67ead41123db532ba7526c62916c7 CertiFriProofs.Theory.Oracle.MerkleOpens CertiFri.Oracle.MerkleRO.Dig.casesOn
 D 88334c6d130af44fec884dfb901cbc83c81ff207bbf7f9522afbd3639fe4c7a8 IxCK.Ixon.Types Ixon.Inductive.indices
+D 8838f43c9217d9958c9635cd08c60e70b0d2a898c1a277ae3e33f633749666f4 Ix.Cert.MultiStark.PinnedVerifier Ix.Cert.MultiStark.Pinned.aiurBounds
 D 883f6e19f6bbf3bf45ad603f7a6d205e541dca70c13919376f599892c17dc7dc Init.Data.UInt.Basic UInt64.mod
 D 883fb6bebb4bd76fd745247432b0acbf95dbdc9283cb55861d8a9cb5b3fee676 Init.Data.UInt.Basic instOrOpUInt64
 D 884a90873e5786d0d789a5a0b1ff7d27d3c91b7f34d1b64cbaabe7c9649d7695 Aiur.Optimized.Basic Aiur.Optimized.ScopedChip.roles
@@ -7742,6 +7785,7 @@ D 8b2fc4dfcab9953afffe4f2d856dc77b3a0afc97501053e65f56e9964a06ecdc IxVM.Program 
 D 8b3785f4a6865388e2b0b52524edfe1da545d9b204519420b4d926406359f85c Mathlib.Basic.Real.Basic Real.casesOn
 D 8b3cf0fa87d6e5e79ff37686b0c50362b680881f6b2aa9217a55b98786c542e5 Aiur.Generic.Aliases _private.Aiur.Generic.Aliases.0.Aiur.Generic.Aliases.resolve.match_1
 D 8b54fd1c5c093b6e64af452079e952bc6d21130ff7e1590065af536608c4e373 IxCK.Ixon.Types Ixon.BinderBlock.nodes
+D 8b601fbeea27fe341399b690d651089511f65eb8e56219f6dc160dac02c87621 Ix.Cert.MultiStark.FixedTablesCore Ix.Cert.MultiStark.FixedTables.Source.groups
 D 8b60a484626b254490a1982d1d83eadcdb014ff7da244140659f1b8c1f5767fe Init.Data.Vector.Basic Vector.get
 D 8b769b7df5d025e6409267f5e4707979b906bec616c6398bc004ba731707616b Ix.Cert.Compression.Foreign Ix.Cert.Compression.Foreign.allReferencedWires
 D 8b7c4ea97483f8250ec91783e4028c3af24a7093bf7baa34b2a04153f54872d2 Aiur.Runtime Aiur.lookupMap.match_5
@@ -7750,6 +7794,7 @@ D 8b860f5c1e3aa276293c21cdf3eb15248bf0d51c3f3fef5cde15f011c98b41d4 CertiFri.Star
 D 8b876d6f1ae077883d9ac0ba9bb70fea4467420dd53c7f8246568e5e19b92c35 Aiur.Generic.Elaborate _private.Aiur.Generic.Elaborate.0.Aiur.Generic.inferRecordHead
 D 8b87e78e725ef36e4f479125464a295c1f43d5c0aeda9d9f268d68b4f308710a IxVM.Program IxVM.KernelLevels.level_max
 D 8b8c9857e5847fe9cba2f0259ad91141a194aaaa355b5ddc67ecfbad9dc58dc6 Ix.Cert.Compression.Bls12381.OuterRelation Ix.Cert.Compression.Bls12381.OuterRelation.Bls12381BilinearPairing.GT
+D 8b8daa723c0c10bc929201f11daf2d3065841f1d93151eb4e07622ba1e64c580 CertiFriP3.FixedKeygen CertiFri.P3.FixedKeygen.fixedMatrix
 D 8b977455f52bb2aa1cb9b2811d3a6b3f90f2e8473e36cd297f2c753ae915d8a5 IxCK.Kernel.Admission Ix.Kernel.Admission.Binding.address
 D 8b9ca55c080538b7c445c89ad62559325e96cce16722337f18c78cc7ff2f138f Ix.Cert.Compression.Bls12381.RecursiveKzg Ix.Cert.Compression.Bls12381.RecursiveKzg.Bls12381FiveChannelSatisfied
 D 8ba175c9d04688c41235f5cd3d31b9ed8ed3f98247b15096a9a4a8974c8e794e Init.Data.Int.Basic Int.instLEInt
@@ -7759,6 +7804,7 @@ D 8bb9876a3baa3aa6ca39d31b2ed55e74b62a11ebff0e211386cbfdc065e89511 Aiur.Tiling.E
 D 8bba3cdc37f315687c5a626aa0af9019773786f17649133dceb4d187a4950c9f Ix.Cert.MultiStarkRefinement.FieldBridge Ix.Cert.MultiStarkRefinement.roFoldHorner.match_1
 D 8bc457b23138fb57d783a7ca0f140c4fbf6e831b4a15a42363fab04680559250 Aiur.Circuit.Compile Aiur.Circuit.Compiler.lowerPattern._sparseCasesOn_1
 D 8bc4fde0f7e1783bbb01460214c7aac31c78b9bdb17ced492f74b6c89983baf3 Mathlib.Data.Set.Defs Set.instLE
+D 8bc54fc502c76ec399c84e297061856ae407f641971ce46eb7ccf76fb9b1232b Init.Data.Array.Basic Array.zipIdx
 D 8bc65e27bfbee4e5ad85e31786b60eaae7b259050600052c5cb6597fa1cde420 IxVM.Program IxVM.KernelLevels.nlvars_subsume
 D 8bc6e908c5e50e56fb05f186f4a8a01e51b3bbd15395fe3562cac878e793d8dc Aiur.Circuit.Erasure Aiur.Circuit.Erasure.readWords._f
 D 8bd428af056958ea282af4d71c258a74c3fd8d01c4d2f81e1f57faad7fe3f166 Ix.Cert.Compression.Plonkish Ix.Cert.Compression.Plonkish.chunkGates.loop
@@ -7841,6 +7887,7 @@ D 8decb5cf471520b0d8bdef6eea22903dda7c2874fde352c03cf4f1d944a71f09 IxCK.Kernel.S
 D 8df09b140c9c770bae02a41bff5aeb5ba95cf82aeaf0e159baa81decb53b87ba Aiur.Circuit.Accumulator Aiur.Circuit.Accumulator.isZero
 D 8df850f9096c9f3ed1381435efff7ca50913354207eec097c93304b0579826ad IxVM.Program IxVM.KernelLevels.level_inst_params
 D 8e04f10cde99b6e66bff8b721affc76a2de1d5d659a3b534447875e6db1a967c Init.Data.String.Basic ByteArray.validateUTF8.go
+D 8e05a83936b059ef29d11712ae6654033fd3812fbca745de8adb08d13b4702fe CertiFriP3.FixedKeygen CertiFri.P3.FixedKeygen.batchInv
 D 8e08837176c3fc586ce34b455f1129969da84f78fb4ea4d8d52426a95f36e76c IxVM.Program IxVM.KernelRoles.load_eval_assumptions
 D 8e12d0a4dfba7c18d86ce63c177752730f52f779029efe3af3d1f97379b8595d Aiur.Optimized.LinearNormalization Aiur.Optimized.LinearNormalization.Terms.add.match_1
 D 8e13af0614019143eae79ca2e787e02aaf86dda26ea41526afc190d540d0a6ce IxVM.Program IxVM.KernelCheck.collect_spine_zeta_acc
@@ -7875,6 +7922,7 @@ D 8eb08b154f5c3ef77c488cbb501fbd36c36dd8427705c48245559f3ac449804a Aiur.Tiling.E
 D 8eb4e6ee8e2091441c759a672406d1378a7dd2903df373e8996b293e8ce8f3e4 IxCK.Ixon.Codec Ixon.getU8
 D 8ec2105cad6e6eeaf76907fde6932a040d0d301c69d08b1ffe662b4e4623b65e Ix.IxVM.Consistency.StatementRel IxVM.Consistency.DefnShape.match_1
 D 8ed36cd00e1b152e034d85d44f33915675694c8cbce07f9b62822837fe068e3d Aiur.Tiling.Enables Aiur.Tiling.Bridge.peelScale._f
+D 8ed3eba93b5db48053ad08d1e2a3ae68368af658cc6e46bb712f7448507d012e Ix.Cert.MultiStark.FixedTablesCore Ix.Cert.MultiStark.FixedTables.programFixedCheck
 D 8ed42fa347a7d8b09969e481149a47bfd6bc864e313ec491469ba14c0c95a5db CertiFriProofs.Exec.Setup CertiFri.Exec.FieldModel.leafWidth
 D 8ed9c7e0dad190e99f26e8c7b4a3de6d486180e0410687fa8a9e194a298e1912 Aiur.Generic.AST Aiur.Generic.Symbol.parseString._sparseCasesOn_1
 D 8ede34212b748066bc5e76c01cb46a035e22ec5408c5611ad9d232e40098b799 Aiur.HeapMono Aiur.Deref
@@ -7972,6 +8020,7 @@ D 90ac018206e4c6bee74d92c9432d5929205c3c9f98332e4032ea4b91548580b5 Aiur.Optimize
 D 90b396aa6c39cb0723f0323324394aa2bb00e9ac4eec5ceb1bc496007e89289b CertiFriP3.Wire CertiFri.P3.Wire.encNode
 D 90ba6878cc128dffe5e959120f3f171629f2be236707a1382d0e5674e65eb345 Aiur.Tiling.Enables Aiur.Tiling.Bridge.fastNodup
 D 90bcc149d4fab80ec6030b6e5c486ec7c0fcdf1dffe4b2991ff898be2559077d Aiur.Circuit.MemoDerivation Aiur.Circuit.MemoDerivation.size
+D 90c33fb9500a27bf420210807f9afa10dc0920dec8cf2d0b403d4f843d84c07a Init.Data.Array.Basic Array.findIdx?
 D 90c526df916c2ca3602bf20b6efda5b69f4933371f6f5dc25938cb5217425cbb Ix.Cert.MultiStarkRefinement.ProgramPin Ix.Cert.MultiStarkRefinement.packDigest8
 D 90cc73ab165bfab1b132d292c7ce062028a0395b3abe6fc3d90d5435599f6322 Aiur.Generic.AST Aiur.Generic.Pattern.beq
 D 90dbf5d3a5ac1394424445ccc7ecd3d4f27d0f406394b342c54544f92460e8d5 Init.Prelude Subtype.casesOn
@@ -8024,6 +8073,7 @@ D 9185048d475cb27823b5322243530b6f4a4fe3082663ae911fdec5c72951ed27 Init.Data.Lis
 D 91881b1ad7e30bd5c1b516858f9a774420eed14d3b64472d63363e400072c5b5 IxCK.Ixon.Codec Ixon.getMutConst
 D 91928227a8e850d589613776435914b360317b7b1746205d7ac81042875fd87e Mathlib.Algebra.Order.CauSeq.Basic IsCauSeq
 D 9192af16205ca576e825990ee85f22ad778d8b53c993c67c855a4044dae3f474 IxCK.Kernel.Roles Ix.Kernel.specEqn
+D 9192c2484aa99b88ad3b80f0110f15dac564ba0909542af4b908ff5926f9ecba CertiFriP3.FixedKeygen CertiFri.P3.FixedKeygen.Tree.nodeFrom._f
 D 91936544e25a15e846c66990a4a85ec60fca6bb7dc770210ab07f23c7b18dc9b CertiFriP3.Wire CertiFri.P3.Wire.encDigest
 D 919aae55c3c42cf24bff1c3a29c6b248579a4a3b05b968a01bfa2853b8dca5f7 Mathlib.Algebra.Order.CauSeq.Completion CauSeq.Completion.instZeroCauchy
 D 919b322cff8b2382eef0df370f78c8265e64e00d92909cc31eb8bba8e035ba7b Aiur.Generic.PatternLowering Aiur.Generic.PatternLowering.patternNames
@@ -8313,6 +8363,7 @@ D 9837ba625db139d0b568b3b67317a62ee4fceaa45f647bd3630b95c70a971b06 CertiFri.Veri
 D 983d39c43b10a922c83034f4aa568903ba7293f5e35735642e8f759c5865b965 IxVM.Program IxVM.KernelDefEq.try_eta_expand
 D 984163e776034898ee0116db5b97e18a917cc6e63ecaf61b19108f819ef620b6 CertiFri.Stark.Admissible CertiFri.Stark.Admissible.hasFixed
 D 984280b712226e547f0522a8ebfff8b19ebc264328a72a31f4519ad733b45b48 IxVM.Program IxVM.KernelModeled.struct_eq_tele
+D 98452399c0c58ab07193a0f6847621689feaa5bace2a6d469ccc55240846fc34 Ix.Cert.MultiStark.FixedTablesCore Ix.Cert.MultiStark.FixedTables.fixedTrace
 D 9846e8005c81910b84ea53ab68e7e94addfaf5ef2e2fbcd92b5aee6225668552 Aiur.MultiStarkSpec _private.Aiur.MultiStarkSpec.0.Aiur.MultiStarkSpec.addPlainCandidate
 D 985192a2594b8e8a8f8f068f3066288343bd7439804cf412dc857e38f140b478 CertiFriP3.Goldilocks CertiFri.P3.Goldilocks.twoAdicGenerators
 D 986177e3943de7cf752469fad047a4ab557d627d599b2990e746840ad2de78b7 Ix.Cert.MultiStark.Preamble Ix.Cert.MultiStark.circuitMemsegWidth?
@@ -8346,6 +8397,7 @@ D 990b10d639699d1eefae1336a02df1df2bb18e8f17759491fd297cb34e2cc370 CertiFriP3.Wi
 D 991f8c2005c5e781190d041c2296ab46b16c91d9b812cb887e013dfc05193713 Aiur.Optimized.LookupMemory Aiur.Optimized.LookupMerging.Payload.emitMemory
 D 99230d6f650f5c565e93b68f3bd61b5d925a2c03a4e97be59b0b267fe9341ebe IxVM.Program IxVM.KernelKlimbs.divmod_256
 D 9934bcf060b8eaab74d48d0af379758ed3973579a7c7dc0ada1acabb5af129db Init.Data.Array.Basic Array.forIn'.loop.match_3
+D 9938032d450aac03bca0a36b42729c84c263d81a2c34e5dd242c8d54fdcd773d CertiFriP3.Wire CertiFri.P3.Wire.Key.toPinnedSystem
 D 9939bfdee1ecf2bd160f2df98152c5053dea59ac937be3f3a14c444f52a8ee66 IxCK.Kernel.ExprOps Ix.Kernel.Expr.looseBVarsBounded
 D 993e4488ee2396c64c88502418fa20ebfb8dcbdd9e7277724bb57e5209d29b04 Aiur.Tiling.Enables _private.Aiur.Tiling.Enables.0.Aiur.Tiling.Bridge.liftVarToClique.match_1
 D 994d8ccfd55d9a55da52588965edb4eec5f6e9f819ff0120dc84f42200d1747c Mathlib.Logic.Equiv.Defs Equiv.right_inv._autoParam
@@ -8531,6 +8583,7 @@ D 9d59bce71ed82d8b7c67a14aed826c07d9858804f3ed9f0a240349ad5826931a Aiur.Generic.
 D 9d5c73af5a5712aaf0a1dac7468a59322a11641e3a2484dfb402a87e599dc4cb Aiur.Optimized.Compile Aiur.Optimized.Compiler.failure
 D 9d5d70b1f63fe393e9589ecfcfb1a65a80c197249994273bc38f23a6f3fd2816 IxVM.Program IxVM.KernelModeled.last_binder_dom
 D 9d6517a34bd7b10cc6ff0372141db3b98b28f67fa21c277bee098fc13311f8f6 Ix.Cert.MultiStark.Wire Ix.Cert.MultiStark.StarkSystem.fromBytes.match_1
+D 9d76d1a24349e735aeb86136f58ada311884923f7699ce96b029536d65b5635f Ix.Cert.MultiStark.FixedTablesCore Ix.Cert.MultiStark.FixedTables.Source.tables
 D 9d77cff3cb41608b12cbd0d26fe73ef578fcdae7a1c9cf4697372801384ed6e7 Aiur.Generic.LoweringChecks Aiur.Generic.PatternLowering.decidableLetSafe
 D 9d7b77ae372ca37eefb6cd81ed19abfc28b4dfffe58a193c4281bfe7b7df6a42 Init.Prelude instDecidableEqFin
 D 9d83c77c76adf292c585623049cd8583be9a2bf882343788d6f5d547abbfdfeb IxVM.Program IxVM.KernelCheck.apply_ihs_full
@@ -8554,6 +8607,7 @@ D 9ddf1e5b7b8dbc5359a36d227f2118339c85167c242b5606357a671c608a6793 IxVM.Static I
 D 9de9a0d56b597acae4405bdaf5802568a5c59655f0562f1c495d474f349b8a5b IxVM.Program IxVM.Blake3.finish
 D 9dea258f5db4a6fd026e3ad893cac0a6dd14498ae888cf0ed3bf36d66480ace5 IxCK.Kernel.Key Ix.Kernel.Derived.projModel.elim
 D 9df56c9ae8eb050ba6736b6d70cf1300dc8c3b765f25bb3cebeeda5a93e895a1 IxCK.Kernel.Denotes Ix.Kernel.NatLitLaw
+D 9dfa4a0fa6760473e239bc4b03946e879caa16586be2449a7b78f80211ee1fbf CertiFriProofs.P3.TranscriptSimCost CertiFri.P3.TranscriptSim.transcriptLoad
 D 9dfd5ca003ac33af666f63edfcd63107e03b2d656ef310e37e66a0e238dc447d Aiur.Circuit.Basic Aiur.Circuit.encodeMapEntry
 D 9dff2fe525cb72bf3fc604e678cf3da825b1ad727eb8f8a0c20643c39ffb20d9 Std.Data.DHashMap.RawDef Std.DHashMap.Raw.buckets
 D 9e0355e48ad06eccc44a8cd26666c8f38e46af6d63b4bb22edfac427ae231927 Aiur.Optimized.Compile Aiur.Optimized.Compiler.getScope
@@ -8659,6 +8713,7 @@ D a08b584bc88d1084ad427439e808d1f7b22b373591797930fcd9d36cd5664d5c Init.Data.Arr
 D a09086f8cfa5f783c17aabd5dd4a26266e816cde1e29aa29911af2b58be7e802 Init.Data.Fin.Basic Fin.cast
 D a09f74ccb45634229fb51d764ebe1662d53e50338b44533d7072ae1e71ee29e5 IxVM.Program IxVM.KernelCheck.check_modeled_ctors
 D a0a132b9e46cad39758c281e81de89f6a93d7d438db3148fa949994e47a5d845 IxCK.Kernel.CoreDefs Ix.Kernel.natShiftRightName
+D a0a464ad29e8b6001f97e43b2ed94dcfe1407ab391ffe6a29f2d678140b36de7 CertiFriProofs.P3.TightBoundDefs CertiFri.P3.TightBound.tightBound
 D a0b228f9dba83b3dd3e041acb6ee81335da14d8c912892306ae56a53362c7dd4 IxVM.Program IxVM.KernelRoles.validate_op_equations
 D a0b633d3c8c43ea32be58bea5ba9797674602c4aa800eb41e862a97771e2362a IxCK.Kernel.Basis.Eq Ix.Kernel.eqRecMotive
 D a0bb7dd05c7ff8d48957a779cc5276eb7e43d637962fffa56afcac1ff2be08c8 IxCK.Kernel.Key Ix.Kernel.Derived.model.elim
@@ -8743,6 +8798,7 @@ D a27f171677610c205cd31b29a730a5df8abb55dcf58a53723253668535aafce9 IxCK.Ixon.Typ
 D a2806b88853036ddb9fcbc8cbf6fb578f48524e443ce1357ff91b0015e37c1f2 Aiur.AST Aiur.instDecidableEqValue
 D a28b6ab47aab6559a896ae95988fea3108af070135f7f604c0d243133da9e627 IxVM.Program IxVM.KernelWhnf.prim_family
 D a294bdd8f9086a614e849a0a3527a1ae195b2997c5f621691253c41f2d1d811b Aiur.Scalar.Circuit.Degree Aiur.Scalar.Circuit.ArithExpr.degree._f
+D a294f9f5f00eba110b1bb64050059f2dd0a394dac84ee84b32fc2589482d81a9 Ix.Cert.MultiStark.FixedTablesCore Ix.Cert.MultiStark.FixedTables.Source.maps
 D a298e2fb92a995d67a1d7545f107f1fa0441cdd091b6a78ea0f6c0b6fb42e78d CertiFriP3.Wire CertiFri.P3.Wire.preprocessedRound
 D a2a31a83a868a6ad6c8a8438c1714023712ea02f769a7b993f57c1ffa0cf2ca6 Ix.SpecDigest.Schedule Ix.SpecDigest.groups
 D a2a5bc5c674f88cdbcd00bef71eddfefbb67f23e4992a66b4d2e17de30ae8fcf IxVM.Program IxVM.KernelClaim.const_idxs_ctors
@@ -8851,6 +8907,7 @@ D a4d443fd665d35e1d883b46595924bb911117a37eb30c50684511b87f0566bcf CertiFriProof
 D a4d61d3cc65d36a4269b4df2a55dd25dad2e6c24ee3a418e33b5f8f7e4d6495c Ix.Cert.Compression.Plonkish Ix.Cert.Compression.Plonkish.Gate.eval
 D a4d7116fe728e6fccbab1c6509ecd7e6ff9f5f8d2b50315d5a9fb8565af8d4be Aiur.Optimized.Grouping.Certificate Aiur.Optimized.Grouping.Member.hasCompacted
 D a4d85f26181b9ea31c88e1969b33c96fc11f9b5480ae9660a8aa0803e68d0a22 CertiFri.Stark.Graph CertiFri.Stark.RowValues.preprocessedNext
+D a4e350e1f64205452a32128e092eb821195f9f05705d0882e33cc8270106b923 CertiFriP3.FixedKeygen CertiFri.P3.FixedKeygen.powers
 D a4e96dc48cc215f1d909e09c066e6e1e0735cc598ee92337a96e7e223aad3b00 Mathlib.Algebra.Polynomial.Basic Polynomial.instAdd
 D a4ec99a6c44c4073898a990624eae3d8cc36d6ba33a18d8fdc97457402c66f84 Aiur.Optimized.PhysicalSemantics Aiur.Circuit.Chip.LocalRule
 D a4f27fca1e43fbc323fb1ba67fff38b3935fd90b0c114afc8ec5c7cfb437b2fa IxVM.Program IxVM.IxonDeserialize.get_binder_node
@@ -8929,6 +8986,7 @@ D a61620a0e7107348aad055a57c537b5105761662b6f8de746e69d8cc3b15819d Aiur.Optimize
 D a6172de7064962c23f57bb1fcf62e050568e9da57091b207a6a30d33d78d6b64 Ix.Cert.MultiStark.PrunedSoundness Ix.Cert.MultiStark.ascendM.match_7
 D a61b5a48793595fbbbf4559c3df1779b52d9be67009507357788e257ba0f005e Aiur.Generic.Elaborate _private.Aiur.Generic.Elaborate.0.Aiur.Generic.finishExpr._sparseCasesOn_1
 D a6227a6bc366608e333bdb9754ef46013c0b4bb40dc22365c9b9883a27394e36 Aiur.Generic.AST Aiur.Generic.Program.findStruct?
+D a62b44fee748ddc5117f74259981d6ef776affd53e7f8af8760f2efe929bd1ff Ix.Cert.MultiStark.FixedTablesCore Ix.Cert.MultiStark.FixedTables.fixedTraceOkExec
 D a62dbf47cb471f450f9f69009db14ebf0af25b536c1231224e3fb20ac8afe5d9 Ix.Cert.MultiStarkRefinement.FieldBridge Ix.Cert.MultiStarkRefinement.twoAdicGenStep.match_1
 D a6322a5d94cc4714078ce8e46467a20b310ec8be5fbb78c9d771d72db0ec4244 Init.Data.Format.Basic _private.Init.Data.Format.Basic.0.Std.Format.instMonadPrettyFormatStateMState.match_1
 D a63dc0261adbae32e0995d75cc9056583bf5dea9b72cc97a8ee7d36eae68be4f Aiur.Tiling.Enables _private.Aiur.Tiling.Enables.0.Aiur.Tiling.Bridge.splitVarCoeff
@@ -8986,6 +9044,7 @@ D a7610a96a8646dcd21e2d1390ddcfd408c856fe4074725a11d3f50b4eb7cb734 Ix.Aggr.Verif
 D a76b668604aac1841bf626133412fd8ecbf7cb8477d4977fcf96ee29ee3299ab IxVM.Program IxVM.KernelGuard.signature_pair
 D a76b88aad873e9f0dbbe01ae09ac0746fbf68f12b4f4d1959f6f3e403d5c7ad4 Aiur.Circuit.Balance Aiur.Circuit.RuleClaims
 D a772eab65d81ef08e278ccf21b410c2e480078fe213e9f9c267b390e4b6b328c Ix.IxVM.Refinement.Statement IxVM.Refinement.Hashed
+D a774466cf42727c4a548db543f0e2944be8e0625c94784eac3a85407653f9e16 Ix.Cert.MultiStark.Verifier Ix.Cert.MultiStark.verifyBatchBytesWithFloor
 D a7767ce6b558adafcac50e7aadbd237cc8aabb9263d1e7e6e6a9536ca768ef62 Aiur.Generic.Elaborate Aiur.Generic.inspectPattern.match_1
 D a7770f3624e682ebf570f8adb6f1c5f9621b1ba73f8cc03c984b2c67e5ffa458 Ix.Cert.MultiStark.LookupsPlain Ix.Cert.MultiStark.checkLookupPrefix.match_1
 D a78a7b0ee2e6e4d20019836cdf1095b1b6daed7f3e6093fa9776d664117a4d50 IxVM.Program IxVM.WordLists.depth_checked
@@ -9133,6 +9192,7 @@ D aa889e46efe362e55fc2029a7f24774f3ce12735124385901935972f0fd225c4 Init.Data.Lis
 D aa92650a905915aa18136765fd22dc08ba18b1efcdae2a9ec7eb899221e7f99c IxCK.Kernel.Ixon.Reader Ix.Kernel.Reader.resolveSource
 D aa9c449293280edae4901c090c8378ed031704093b0de1d2e71e07cef81eef19 IxCK.Kernel.Expr Ix.Kernel.instDecidableEqLevel.decEq._f
 D aaa3640dc07e0e723f46a36968ab20511c8167254fc9f3e8c2df09e2524ba8e3 Aiur.TableUniqueness Aiur.tableRowKey._sparseCasesOn_1
+D aabae177c084c5d9cd20f33f096ca739cd4b516368ca3091735563da656f5837 CertiFriP3.FixedKeygen CertiFri.P3.FixedKeygen.Tree.groupAt
 D aacd8c5ca37771fca4e565e9fbdde8b4c5de584d5a816605d0729475dfc0e48b Aiur.Memory.Partition Aiur.WidthROM.entries
 D aad01684227c5c9de6480da1746ae48a6dc976f3621bbde6381e4d0875248eb9 Aiur.Tiling.Poly Aiur.Tiling.Poly
 D aad0a1a23b9238f2fbf1c22eb7c519f225e6036f5749575c6fa106ad63279ab7 Aiur.Optimized.Grouping.Layout Aiur.Optimized.Grouping.Lookup.args
@@ -9613,6 +9673,7 @@ D b5d247dbc216fe54625a6c3996dfb99670bad2a28e9b878545fcee08c43b87c1 Mathlib.Data.
 D b5d41be9a095ee0c3d9a34d50ed6d5397b8a888ebbede27883427ca18e1ea775 CertiFri.Schedule CertiFri.logArityForRound
 D b5d5989678f401029b0539b152a67356eb760d710490fdeadee81aed0bf293bd Aiur.Optimized.BranchOutputs Aiur.Optimized.LookupMerging.outputFacts.match_3
 D b5d71705457f82e08ae1a05ed7d9c9944ec1edd011e9523091b1ac68a0aa5aee CertiFri.Stark.Statement CertiFri.Stark.Model.boolColOf
+D b5daf6e11de8cb17fc2844da169fd5e05800799d9592dc171a9176f9b1380f94 Ix.Cert.MultiStark.FixedTablesCore Ix.Cert.MultiStark.FixedTables.Source.fixedTables.match_1
 D b5deba91267c19e0884729b8a85c6e0a75fb8ed54e063b84416df93e03ab8719 CertiFriP3.Wire CertiFri.P3.Wire.commitPhaseStep
 D b5e67a639c00f6273894c13964ce647df2e33c94221c39cee2113c5758b90667 CertiFriP3.Wire CertiFri.P3.Wire.shardProof
 D b5e8b6dda25758cbe9b89490218025a874c46708ced3014735146d6ae72ec0f6 CertiFriP3.Hashers CertiFri.P3.Hashers.extRowBlock
@@ -9683,6 +9744,7 @@ D b78b34bcf328618967ece48e8f8534a07d0271b1b214a84a3f55943c614941a6 Mathlib.Algeb
 D b78f670875194ed5e47d601d81a6cf3f8443a363f442e748ad94216dc765953b IxVM.Program IxVM.KernelClaim.assert_claimable
 D b79658106289f5e5f38b534b3e25b6515cdef71d92fe70ed7350fb286d52079a IxVM.Program IxVM.KernelModeled.muts_recr_count
 D b79798935b31b5f95452033e3a686d3498fc5f68029a37b6af7c59e6e919de76 IxVM.Program IxVM.KernelCheck.check_large_prop_ctor
+D b79e76d993ca7dd425cddd204cafd9f8e0dfada8fed6a8e2f0bf5d6f6810d3b9 CertiFriProofs.Exec.Stark.BaseFieldStatement CertiFri.Exec.Stark.StageOneTables
 D b7a67a48f478aa433ba4bb251901a48e4c14a80ad733d746c5a95e64619df420 Ix.Cert.MultiStark.Verifier Ix.Cert.MultiStark.buildPcsInputs?
 D b7aabe41043ffb10d728e8984ce44fbe521e79a7a07580379e16ed1697f4af01 Init.Data.Range.Basic Std.Legacy.Range.start
 D b7ab811f8d0032055748326cb58f6240453d85ed7d2f2744c44a2d62219bdaa2 Aiur.Optimized.Depth.Basic Aiur.Optimized.Depth.rangeNames
@@ -9818,6 +9880,7 @@ D baaaee504cfd07b1ab23d762b43251c00ce656b6602ab616d983ddceef17c91c IxVM.Program 
 D baaf06445697fbb1e323b5a20ad7bbe6f2866f1848b25996d209c10e979a7d60 CertiFriP3.Hashers CertiFri.P3.Hashers.ext3WordOrZero.match_1
 D bab015ead6db842c1a66ed82523a5529199c0a1020b8749a0a05cca1267831e9 Aiur.Optimized.BranchOutputs _private.Aiur.Optimized.BranchOutputs.0.Aiur.Optimized.LookupMerging.outputDefinitionPlanned.match_3
 D bab4eceb730843111d9f9e15e151a43162bfb1d3a6adb067ccdd92aebc139cdf Ix.Cert.MultiStarkRefinement.ProgramPin Ix.Cert.MultiStarkRefinement.isHeightOfLogDegree
+D bab96e651799ab8a376e234eb046cb734e3b438f7253d901186f191fae67150b Ix.Cert.MultiStark.PinnedVerifier Ix.Cert.MultiStark.Pinned.pinnedBuild
 D bac4418c736ad0ed463b806a47d547820cfcd0935074360c72cab718e4e5a4cd Aiur.Library.List.Correctness Aiur.Library.List.Word.lengthU64._f
 D bac6a51ad061514e8ee5fea65feece283aa3b01ea1dc2c548ce96f5ac4d481ba Ix.Cert.Compression.StarkShrinker Ix.Cert.Compression.StarkShrinker.StarkShrinkerV6Config.queryPowBits
 D bac8c11da407bc9a59b0c70499fc2e635fb5870706add2e87541ba0ac260f377 CertiFriP3.Wire CertiFri.P3.Wire.pinnedBatchMessagesOf
@@ -9847,6 +9910,7 @@ D bb6fe3169d08cc23e93a0803ac2a1e508b326ce4636f16167dc26785014c3791 Mathlib.Algeb
 D bb7bc8953aaef0ee48745ccd1d658dafefa3de8a4a38acd224a1a81040bd868a Mathlib.Algebra.Group.Hom.Defs MonoidHom.toOneHom
 D bb8afe64be783c6686e5aaacecdfe518729cb189d60d285316ebb4ffa7c65b8e CertiFriP3.Wire CertiFri.P3.Wire.keyCircuit
 D bb94d27abf1b69c4a5fa0fb2f7f2a6368d872dc51fb8434df61a6f1466fb583f IxCK.Kernel.Roles Ix.Kernel.natDecSpecTy
+D bb9b6af06a29f266daa02a86494e76bb70e84cf2124b347891ca28babf422a26 CertiFriP3.FixedKeygen CertiFri.P3.FixedKeygen.nttGo._f
 D bb9bfc6a89b704063f6a6fd50c3245348640a9b5256d50c9cb1387bb418fc9dd Ix.Cert.Aggr.MonolithicRom Ix.Cert.Aggr.MonolithicRom.instDecidableEqMultiQuery.match_1
 D bbab94b022e02b8114fc261b2d0fbd8b824df6ca7e8fdd112b8b79c64f1ab95c Aiur.Generic.Consts Aiur.Generic.Consts.lookup.match_1
 D bbb1e9a5d87ec7d8e41c699ca5a35529aaad232cdbb9e19f43695660fbbf0e7e Aiur.Runtime Aiur.checkEntry
@@ -9886,6 +9950,7 @@ D bc74f1fe67ed7c7e6b76780e8897bba4704387487171ebb614941d0179389f5a Aiur.Tiling.E
 D bc76fa529da9ffcd9cca8f78b9b7f7688de9b5302fc35d03672899876bbce9f1 CertiFriP3.DomainSep CertiFri.P3.DomainSep.leafKey
 D bc7c0a393733a384a3e341d24a775c16ebadf6e7ca23bd104f8bf65c9eb791a4 Init.Prelude Nat.pow.match_1
 D bc8737e51897d77988db80a110997d8763a8cd5867c5902548e5b8ac15e23232 Aiur.Generic.Consts Aiur.Generic.Consts.resolveDeclarations
+D bc8bbfd2964970ffb4485e5ec197df7e3f393e2f07fde71abfc6b05ec1f89c75 CertiFriProofs.Theory.Oracle.QueryCost CertiFri.Oracle.OracleComp.QueryCost._f
 D bc8f75eefc85dfde86eb2f79a79f194d3784949109b6931af71b27891d7c4cf4 Aiur.Generic.Elaborate _private.Aiur.Generic.Elaborate.0.Aiur.Generic.inferPattern
 D bc9465215e832d8a96f0dda740a1675cbebf106c119eb3bdcd60c5a57539bab1 Aiur.Optimized.LinearNormalization Aiur.Optimized.LinearNormalization.Terms.add._unary
 D bc9a02468b1c455a7e6c8876f0ba5ff8a74e5d5fe217975ef893c9a131f4103c Std.Data.DHashMap.Basic Std.DHashMap.insertIfNew
@@ -9961,6 +10026,7 @@ D be29d4111c0f6c62eea471737897ab15c5a8f500ea57827d983b0f93d306e0d0 IxVM.Program 
 D be33cdb3360670bec39d906f02d2a673bd10e7aac2b5ddb44138b684b6e89fa8 Aiur.Optimized.Depth.Basic Aiur.Optimized.Depth.Config.recursive
 D be34fdf2362c7523cf7ab01f5c2d1a8ae45673394a3c3a6dce7181cf50f037e2 Mathlib.Algebra.Polynomial.Eval.Defs Polynomial.map
 D be3945e1a86060695088b82f4f41ee9985bfe9499aac7bd1d2689af7a1948233 Aiur.Modules.Link Aiur.Modules.Environment.assembly
+D be3e1ca083708d47abc5e55839d0c908a7c2652352237fc7790511a9ff258186 CertiFriProofs.Exec.Stark.BaseFieldStatement CertiFri.Exec.Stark.BatchStatementHoldsFieldPlainBase
 D be476769ddefad78852768074164b66313eae8753b892c78705993ac71400a19 IxVM.Program IxVM.KernelKlimbs.klimbs_normalize
 D be5182673c5df954119b5ef7d9107992a4e19999e7e81a21f0d315576031ddd7 IxCK.Kernel.Key Ix.Kernel.Derived.pack.elim
 D be5a31e5c0ed869c43cc6c46fa3a0267be46aa29122df4a80aec5ff73772010c IxVM.Program IxVM.KernelWhnf.whnf_nd_const_head
@@ -10105,6 +10171,7 @@ D c1a6f098132fd7cc5b1185ec28c83cc61bc1ac2f2c1783b92ffa9e1b6fe227ce Aiur.Generic.
 D c1bc9fb87c66bbc82d80c30063750fc28cbac1895f8b613a17f60d3356de1fd4 Aiur.MultiStarkSpec Aiur.MultiStarkSpec.lookupGroups
 D c1bec1f5f055b3008f373f171a51ac7499bc7853f1f3edc7362729798873a031 IxVM.Program IxVM.KernelInfer.proj_shape_ok
 D c1c099f30e2b3f974acf6ad6289bf658069e2750743cbb860f3bc4bdc14bb8ff Ix.Aggr.Verification Aggr.rangeSum
+D c1c32406f6a2393b338ae67b4b21143db5090d98e00bab175000a43b9d79351f Ix.Cert.MultiStark.Verifier Ix.Cert.MultiStark.verifyBatchWithFloor
 D c1c990a3554b436c0fa53830fda6185fd8f804252d600bca0ff59f18443c95ff Mathlib.Algebra.Group.Semigroup AddSemigroup.toAdd
 D c1cab3913329bcce8d6dd27a13a5b63a6d675e2e959bbb51d132dd034618b3b4 Init.Data.Repr _private.Init.Data.Repr.0.Char.quoteCore.smallCharToHex
 D c1cb0bdb270878a535a3a5806343f7f6e18d4d197f0b5ff4eba8216b62e89b3c IxCK.Kernel.Roles Ix.Kernel.bitVecUltEqns
@@ -10357,6 +10424,7 @@ D c7a439010450ab3528156ae7817632d490b5126dfc68b90ce05bf8f3771af982 CertiFriP3.Di
 D c7a7241aac505ed33fc013a6a6db3918ac523b2011e8cc30600a7eaacea18cfe Ix.IxVM.Consistency.StatementRel IxVM.Consistency.ctorAddr
 D c7a82eaeac7b055feb600ff23b9c160e6223bff832a41b93a5b12cf614fceab2 Aiur.Optimized.Layout Aiur.Optimized.ColumnLayout.column
 D c7af873ec6deb755e45649bb95d2c6918ec6e88c6ef1f045e9a0b2bef86f9d1a Std.Data.DHashMap.Internal.Defs Std.DHashMap.Internal.Raw₀.Const.getThenInsertIfNew?
+D c7b654455771094af47c1967462bacdf7f59cb3937582d3aeb691f218ae795fa Ix.Cert.MultiStark.PinnedVerifier Ix.Cert.MultiStark.Pinned.keyAdmissionOk
 D c7b9585870d9340b2b5836d494370f2477ddfb9c715284e9c06dd139c12afdc0 CertiFri.Verifier CertiFri.Fri.OpeningRef.logHeight
 D c7ccd656b18f0b23fd9ed87c6bcc7b9f846dc5def0320531f933f213ef93d631 Aiur.Tiling.Enables _private.Aiur.Tiling.Enables.0.Aiur.Tiling.Bridge.buildSignedCertRec.match_36
 D c7cd8e4bfca187e6ffde8ccd9673687098bd1514a681ea30d0d067c54e131e9b Aiur.Scalar.Circuit.Basic Aiur.Scalar.Circuit.ArithExpr.inBounds._f
@@ -10394,6 +10462,7 @@ D c84fae038aaece5ea45c84d4a68c8745d50c72070f75cec2f57c4db6f944ace0 Aiur.Generic.
 D c85694ffb1b84ff37c75697fae7836b6f65494799bc7afb5fdcfdbf378a6f4f0 Init.Data.List.Basic List.dropLast._f
 D c859d1b351fc2d92f9987801a1c6bfef27b66157345a8005f761a7975a101853 Init.Data.String.Defs _private.Init.Data.String.Defs.0.String.intercalate.go._f
 D c860116ec8076518cb04329a8864b0bcb45b86bac8bef3d9dc08a1f38805bdf2 Init.GetElem List.instGetElem?NatLtLength
+D c8610732768ab6dcf0d833b20281c64789ec59983552b3792de431ba99d7daba CertiFriP3.FixedKeygen CertiFri.P3.FixedKeygen.sumTo
 D c873c14a8a283383742b9ea5d1c8eacb701d5169fd7275f13f7070faaac9b194 Ix.Cert.MultiStark.Preamble Ix.Cert.MultiStark.romLanes
 D c874bb6c1709202010821495343b30dcbc0c868fe252adc8769076c73f186575 IxCK.Ixon.Codec Ixon.getRecursorProj
 D c874ffe178b76c8fdbd3322b6259d12eca5edfc559eccb356e608ff135bac464 Ix.Cert.MultiStarkRefinement.ProgramPin Ix.Cert.MultiStarkRefinement.exprMatchLitArms._sparseCasesOn_1
@@ -10600,10 +10669,10 @@ D cd5ddeb6634e068e76a48913a3414fc58fce2c2af915537a8eb8db9542944ff6 IxCK.Kernel.L
 D cd63d2672005f2fa4f9f5446010f6dde3c96df2310f4b2356388ea3bf4298c3c Mathlib.Algebra.MonoidAlgebra.Defs AddMonoidAlgebra.nonUnitalNonAssocRing
 D cd6a03c240110728af87fa46ca354a223b601a47d18edf30bce310825952c60e Std.Data.DHashMap.Internal.AssocList.Basic Std.DHashMap.Internal.AssocList.erase._f
 D cd71feebdd42771d5ec5413465cf56fd494fccd006027b5ce5ed0444f39e9807 Init.Data.Array.Basic Array.isEqv
+D cd750de42fc471884041c8346a5cfc5579de0610bbf4809e301da0399a11f2b9 CertiFriP3.FixedKeygen CertiFri.P3.FixedKeygen.baryWeights
 D cd80f3d8653a4af053522d98e4c85d669cceacb43efed3541f897afbe7a42c2c Ix.Cert.MultiStark.Types Ix.Cert.MultiStark.SysCircuit.zeros
 D cd846c6e7671e3be73d43b6d109412b4d4db017bc990e4566c6f814b2675cc6c Init.Prelude SMul.smul
 D cd8a00f24e59d2d314313c1d31009bf95f3a9ab11ec5ef2236442e5f547c7d97 Init.Data.Int.Basic Int.add.match_1
-D cd90be3a68b1524853fa8f648aca60b49bb411d89d8bc9151d58ad122e751258 Ix.Cert.MultiStark.Verifier Ix.Cert.MultiStark.unpinnedItems
 D cd93aba21bf67e25f2a6447e7b45f194eedc0abebec197ab53f64b8453afb219 Ix.SpecDigest.Schedule Ix.SpecDigest.groupOf
 D cd946a6f5af1d4e4b64b7e4ac8d065e326657e29d2a4480393e5f221a3fff18a Std.Data.DHashMap.Internal.AssocList.Basic Std.DHashMap.Internal.AssocList.getEntry?._f
 D cd988d133dd53e2bc1dc1706c0216751b08bc0cae43125a93343f67e1f2467f7 IxCK.Kernel.CoreDefs Ix.Kernel.stringTyOk
@@ -10651,6 +10720,7 @@ D cee1a023600e505ac4e859db45cd705d7ded6397fb6fc16c961aaf8fe87cfa73 Aiur.Optimize
 D cee3e59d6c1b4a73b7a3695f1a0543a6a8dcc9e8ce60e9b6b527f3079a1c9f94 Ix.Cert.Compression.Foreign Ix.Cert.Compression.Foreign.universalGateOffset
 D cee9561e6915131836c13f7f6427f3965b49819063e06ff2400900196b295095 Ix.Claim Ix.RevealConstructorInfo.get
 D ceef6e15d2b8f6189235943f46d96cc68a48dab3457e157c19853daacef20107 Init.Prelude ShiftLeft.shiftLeft
+D cefc202081cd4ba24764ce6a7456b0222fbf4e48f79deb44482f84eae0fee799 Ix.Cert.MultiStark.ConsumerChecks Ix.Cert.MultiStark.Pinned.ixVerifyAccepts.match_1
 D cf07857fffd90dcaa9ad76d34fdc3685cb8a5ef66ea406b5f512d4edf4223813 Aiur.Optimized.Grouping.Memo Aiur.Optimized.Grouping.Plan.checkMemo.match_1
 D cf0ae075122dfdc3cfddad4b45a829aabd9c80b6999dc1bc95bfbc814a0efbcd Ix.IxVM.Consistency.StatementRel IxVM.Consistency.binderDom._sparseCasesOn_1
 D cf0c10226a268b44a8628b3b481a90f3edc5ec1de5e4f507e26753d2edd44d2d Mathlib.Data.ZMod.Defs ZMod.match_1
@@ -10775,6 +10845,7 @@ D d16a0d05a8fbcb82149ccf63abf301674586e57a1a0965857e8b75db9fe60a95 Mathlib.Algeb
 D d17cd120a3c82725cb1e3d81f9af8b949b62f988013970f944eedc0f4db5966e Init.Data.List.Basic List.decidableBEx.match_3
 D d17f409980a950b1358910a9fb00ed9355ec4ee5204170a6145463d21a9ead62 Aiur.Tiling.Enables _private.Aiur.Tiling.Enables.0.Aiur.Tiling.Bridge.checkVirtualComposite.match_1
 D d182493b5c28bd923cb691c2d470ccdddd30caedc1cbca82c970f3016d427090 Ix.Cert.Compression.Bls12381.OuterRelation Ix.Cert.Compression.Bls12381.OuterRelation.Bls12381BilinearPairing.gtCommGroup
+D d182e565fcd38cb9547401388a107089ee51b245790446a6c14c9c76d17a9056 Ix.Cert.MultiStark.FixedTablesCore _private.Ix.Cert.MultiStark.FixedTablesCore.0.Ix.Cert.MultiStark.FixedTables.readU64
 D d182ee09e7dfae50d86005700a9c426678a4f2933954069e2d9b80b005b015fd Ix.Cert.MultiStark.LookupsPlain Ix.Cert.MultiStark.LOOKUP_NUM_PUBLICS
 D d192c9e148136f7f4be7a1f13370efc91537cde5b6303aff74c12147060f4dc1 Aiur.Optimized.Program Aiur.Optimized.ModulesArtifact.check
 D d19848f46abec3c2fee6261ca3fba87c9b1fcc3081ae722565edc2389f0d7ef3 Mathlib.Algebra.Polynomial.Basic Polynomial.ring
@@ -10797,6 +10868,7 @@ D d20d5ad0ca546382f8a75e83d9ee0c26359dc3c8dbad0720f4011a58871a504b IxCK.Ixon.Typ
 D d217f1fe01003502e43b358c922864798043abd14bdb32bd237eafee146f08b9 IxCK.Kernel.Basis.Names Ix.Kernel.emptyRecName
 D d223d5bbcdffb003b8360103ef2d38a6822988e48c6b53435d29334c68de71e4 Aiur.Generic.AST Aiur.Generic.FieldRef.name
 D d22a5ff75ba259a361aec61350a0d1dc405d15a1b37694ea7b8280f09b1fb06a IxCK.Kernel.Denotes Ix.Kernel.projChainKey
+D d22fd4e3e9ae8f689657918808adf6805361b5db7d5e1ac3b62b2faf18379e1a Ix.Cert.MultiStark.FixedTablesCore Ix.Cert.MultiStark.FixedTables.fixedCheckExec.match_1
 D d23d28e48318d06023ebeae4f4b17e0cbfd176d311c1611a193cc316611ef1c2 CertiFriProofs.Theory.Oracle.FiatShamir CertiFri.Oracle.FSAnswer.match_1
 D d241679f48533286c24f5e1329dc6d9fc36390fb9797360c1bc7b2e529e4e558 Init.Data.List.Basic List.eraseDups
 D d244a3035d91d8cbc0ff014383e443f7147c985476bb2887649af5ff972778fc Aiur.Scalar.Circuit.Basic Aiur.Scalar.Circuit.instBEqArithExpr.beq.match_1
@@ -10845,6 +10917,7 @@ D d31ca507b37bec12ef4ad0b2942c33b2290daaec2b493b4ad06dc355e8cd3d95 IxVM.Program 
 D d330f30b341f00a224201fe352046bbc8d311c01396dc7c8a1919665a39fa416 Aiur.Optimized.ScopedPropagation Aiur.Optimized.ScopedPropagation.Fact.value
 D d331d4157bb1b51c6d2f012049a2cfdb66a94750c48fb40d4aea73de2a066b0c IxCK.Kernel.Roles Ix.Kernel.divModSpec
 D d334e72e770600e50b7b69f1f6ed239bcd0e391706f0cd5ddc652b7814d66187 IxCK.Kernel.Roles Ix.Kernel.intBmodEqns
+D d340b0442ccad0601d63aadc0e1c16bc2b915c1fc54e506018444f7ee2007e49 CertiFriP3.FixedKeygen CertiFri.P3.FixedKeygen.dims
 D d342cc687ae2eb9c6414c6f214391455b9e0950db70e2884b7660d3cc6e7dd35 CertiFri.Verifier CertiFri.Fri.pointRefs
 D d3433e937ca278ec21c3be479f3b2225a0632d34598408f73610529464ccecef Ix.Claim Ix.Claim.VALIDATOR_ERASED_LEAN_ASSUMED
 D d34803241c62bcd4519a76c32d1518ba34cf45786257168be1435dca19f3c083 Aiur.Optimized.Dedup Aiur.Optimized.Dedup.compute
@@ -10886,6 +10959,7 @@ D d4051c7667aec09f832174c27182a3298d59d722922a22676a0b91755069bea8 Aiur.Generic.
 D d40c852c45bc09c2c07315c13eaabbb19f90974fa7913df3d4579e089f670fa6 Init.Data.Option.Basic Option.elim
 D d4183dfde415a2e1e3cc3551952c66d217f48fa7c101123c6c241327327559b8 MultiStark.Modules.StarkIO MultiStark.Source.starkIO
 D d420f51b23a0d3d8558c9cd39f9fafdd2bfbcdfa429a05aeddbf8f97a3375699 IxCK.Ixon.Codec Ixon.getAxiom
+D d428a10afb7387584a41d5f84ebec6090fea37b0b155492944a4b19a1d20884b Ix.Cert.MultiStark.Verifier Ix.Cert.MultiStark.unpinnedItems
 D d436d21be55f2953ebacaee5aaa2ce897b7835a0943f40e2f23a7a3b66ced021 Aiur.Typecheck Aiur.CheckError.match_on_same_ctor._@.Aiur.Typecheck.2989163562._hygCtx._hyg.381
 D d43706bed9c926869b1c00e04bed65eea67963a294c5d55fd4e46c02a3cc5f9c IxCK.Kernel.Expr Ix.Kernel.Expr.below
 D d439e1886f383cb336423c2e3a9ce07486c111e5ae939196f334eef20bd7e051 Aiur.Declarations Aiur.Layout._sizeOf_1
@@ -10900,6 +10974,7 @@ D d44f112a38b8a0d71584778ba78aa8388bfb33ae68acc00b3ca708cb30dcf38d Ix.Cert.Aggr.
 D d45421f25ef6eff963c88cb578a9e16ec587e5d03434b6ced0cf258049c216f6 Mathlib.Data.ENat.Basic instAddENat._aux_1
 D d45eec15fa006fb41cd28c62bfdcbb64ba0df60aef1b4b0988d8d055e6028cd0 Aiur.Optimized.LookupGuards Aiur.Optimized.LookupMerging.Guard.scopes
 D d465036050b7ebae412cf6e466027b10296a01ad9413e3502291332067916676 Aiur.Optimized.Depth.Basic Aiur.Optimized.Depth.rangeUnits
+D d4657a6cde289ae45f168419e9a5e3568fea3938d38a34514d254e7dea585153 Ix.Cert.MultiStark.FixedTablesCore Ix.Cert.MultiStark.FixedTables.Source.groups.match_3
 D d467848097877dab2f7f8b39ebdb9852730fd7df234de7207e10dce3549f710c CertiFri.TensorBatching CertiFri.Fri.reducedOpeningTensor.match_1
 D d46943e221f549349b81675dc7ba9e1463300bbf46015949e24a7d97f2f73b8a Mathlib.Algebra.Group.Monoid AddZeroClass.toAddZero
 D d46ed73fe284db8e68662977d851bf81bbf493d8719549a4271e547ba4709013 Init.Data.List.Basic List.modifyTailIdx.go
@@ -11371,6 +11446,7 @@ D debd42a726499c91b3f8eeb968a6f1c0f4351070742d6829485ffdf66b94f8ea Aiur.Circuit.
 D dec0d7d771a2526f4e46182f1608db5ebd31189ffc3e7b9fd92a3e6705c69d50 IxVM.Program IxVM.KernelNatPrim.char_lit_codepoint_syn
 D dec21a9971943dec5531bb98b02641a8c325680592dd77512199f4efb4c9d79d IxVM.Program IxVM.KernelDefEq.try_unfold_proj_app
 D dec249f0b7eb445944322dc8ef041ecb6ffd17788b1a0f6aa3147bddba599cec IxVM.Program IxVM.KernelCheck.check_rec_header_lets
+D dec976dd06e2e9f2123385a18e04bf8a37cd8f9382ddcb273312fc6cefbd9c1d CertiFriP3.FixedKeygen CertiFri.P3.FixedKeygen.baryMatrix
 D ded7f51490f853e7a64dd819c497b45ba4377cf53157e16fb9c334b9003e0cd1 Aiur.Library.RBTreeMap.Correctness Aiur.Library.RBTreeMap.AllKeys
 D deddefb763caf023cb6119ecabf80077bfaebea41796c453ebeae3dba79b8fb6 IxCK.Kernel.Basis.Names Ix.Kernel.eqRecName
 D dee1b99a7320732db1814ed8b5deb0f3b5a6b604823c9e036839cec06fc74022 Std.Data.DHashMap.Internal.Defs Std.DHashMap.Internal.Raw₀.insert
@@ -11424,6 +11500,7 @@ D dfe8860ead723b10c950baa2df2c2db88a09d206401880368b86c19262646023 IxVM.Program 
 D dff3674ef0d921501793c4a949ed82533a155c16f9e7175f82ad99105babc0f9 Init.Data.UInt.Basic UInt64.land
 D dff7e54eaabc136e402965cd73ae7e0be6f65f882a48ecdd02592fa64fef2530 Init.Prelude Nat.decEq.match_1
 D e003c88b5fb67b4cb326b35a534b21f9a505b95b183cbeba54fe6336826bf1d2 Aiur.Tiling.Enables Aiur.Tiling.Bridge.SignedBranches.casesOn
+D e015a29aba60deea247d9867a9fc979e4b24a5ae650579498b4fe5cb6da78599 Ix.Cert.MultiStark.FixedTablesCore Ix.Cert.MultiStark.FixedTables.Source.rowCount
 D e015eea508e3ff649fb2a9c4bd5dc1168ce506a065b3fd758bf5a7d8893dac5f Aiur.Optimized.LookupGuards Aiur.Optimized.LookupMerging.Guard.join
 D e01a5f98bf3192399286041e8399ffbd13c0fdcb4ee6381771bf20351382ed99 Aiur.Wire Aiur.instBEqWireValue
 D e026c70d7d86e226171cd006225d64990038cd52b9f4126c078b45b0f692bbdf CertiFriP3.Wire CertiFri.P3.Wire.KeyParams.wireOk
@@ -11587,6 +11664,7 @@ D e3da0233159c53f15aa3360f36aeafaa67336770a4f49c73d9d68e8edab161f4 Ix.Cert.Compr
 D e3dc68f75d1d1d3e1695049647b0a6b2e6aa9d011166ac4e032843f06fd09baa Ix.Cert.Compression.Plonkish Ix.Cert.Compression.Plonkish.Gate.k
 D e3dfa381ce2fc31f5e249928a97e0312f27425368828c5199f04a5ad9d56b20a IxCK.Kernel.Basis.Names Ix.Kernel.listName
 D e3e6570e11dfececd55c1cd610914164251ae41acaeef5923ce7a890af97a27c Aiur.Optimized.Depth.Structural Aiur.Optimized.Depth.Structural.isStep
+D e3e7cee2cefbe27483e34800a105200649d211467ceb6a97eb604c249caf90c0 Ix.Cert.MultiStark.ConsumerChecks Ix.Cert.MultiStark.Pinned.fieldHypothesesOk
 D e3ea1cdda7ededf99c1cb8d8ae0468ebd15fc6a037d61194deb0d707cf6ad4de CertiFriProofs.Exec.Setup CertiFri.Exec.modelParams
 D e3f415be543d8f80060519552ade8f26361cfaa6e23f1bbf65ee226ca4f986eb IxCK.Kernel.ExprOps Ix.Kernel.Expr.mkAppN._f
 D e3f4b6181b88392dee386bdf9edd9595ad46dfab8168b04bd3c241d25c1db521 Ix.Aggr.Verification Aggr.ValidatorMode.bindingOf
@@ -11863,9 +11941,11 @@ D e988e0b8dc602754a65aed7f3a347b18090282a0d62d97b633fbda5604f3ff0d IxCK.Ixon.Typ
 D e9a3e3b905dd75efe0437d3a54421c6f5588b91cc0a2b97b74bbe3ae05a1923d Aiur.Optimized.Grouping.Exclusions _private.Aiur.Optimized.Grouping.Exclusions.0.Aiur.Optimized.Grouping.isComplementExcl
 D e9a4365621133d07c08c911ca64ed2ec134fb2f9259577387afda1fba932e269 Ix.Aggr.Verification _private.Ix.Aggr.Verification.0.Aggr.instReprValidatorMode.repr.match_1
 D e9a71b4dafb57c3b15e64b654c91fef076979f025c930316d07ece257f1f10fd Init.Prelude Array.get!Internal
+D e9abca24cae9eafc40c64671ed94401216a83edf494d26c3c8b5c0ed84f28ea3 CertiFriProofs.Exec.Stark.BaseFieldStatement CertiFri.Exec.Stark.TuplesBase
 D e9ada94af4eb77978c159ee6459d09a4340301fb3628eb097fdd2b14ead06586 Aiur.Generic.Elaborate _private.Aiur.Generic.Elaborate.0.Aiur.Generic.infer._sparseCasesOn_29
 D e9b2960d957aefda889a964c84f0c64afa378639cb585dbeed613fd14c128cef Aiur.Circuit.MemoDerivation Aiur.Circuit.MemoDerivation.node
 D e9b532480d3d00fa720494e24350ae1f3023fba3c43d8887cbfe935510c8eeb6 Mathlib.Data.Fintype.Basic Fin.fintype
+D e9b55f6871c2f7868f8df7ff3ad41e9ae99a24b8bba7a8c213f99455a590e356 Ix.Cert.MultiStark.FixedTablesCore Ix.Cert.MultiStark.FixedTables.Table.rows
 D e9bf0923ddc6d9aace876e326a5dcc67c5807a6885dedbae2fe4b4c493e60eca IxVM.Program IxVM.IxonSerialize.pack_def_kind_safety
 D e9c2bdaf7ac8046698766831f35d4d2cdc8721c31d10f298065ff44cdf9d8118 Std.Data.DHashMap.Internal.AssocList.Basic Std.DHashMap.Internal.AssocList.foldlM._f
 D e9d009d1e0d7834d8014803c7cfaaf2b6c75625364c9c1185d072e45f5647d6c Aiur.Generic.Lower Aiur.Generic.UpdateLowering.component
@@ -11878,6 +11958,7 @@ D e9ecc4db6c5d70c96998160f4127347288725af1d6b21a24b228b8e14ab61cdb Blake3.Pure B
 D e9f262dacd05d142d9ab922a4499a35c6d282b183069e481edcb8049cdaab036 Aiur.Library.U8 _private.Aiur.Library.U8.0.Aiur.Library.U8.literal
 D e9f3ab6398b46ff49551d3bd6adb5417a78b865d58b6461d0d1e9b9eca65bd5e Init.Data.String.Basic ByteArray.utf8Decode?
 D e9f5c1982666c0e52cd2ebd7fdd17454c9efc41a99fade0656b26fd0e002bca1 Ix.Aiur.Parameters Aiur.FriParameters.numQueries
+D e9f83be408286eaa01815fccce46a207a02dcf8acf9078b90515c1be67ce1203 CertiFriP3.FixedKeygen CertiFri.P3.FixedKeygen.nttGo.match_1
 D e9ff74968d688030d48a0a65353addd756f2db20f121f4b874f32b7d902baed7 CertiFriProofs.P3.GoldilocksExt3 CertiFri.P3.Fp3Model.embedHom
 D e9ffde95f4588f3ffb154b2d9cded8961f622bee286f48b5923a83d7d2d6c6c0 Aiur.Circuit.Basic Aiur.Circuit.Send.enable
 D ea01e06332e81cae1e96296259037b390f381cf04f55c68ccfb440fe7f55c40a Ix.Cert.Compression.Plonkish Ix.Cert.Compression.Plonkish.Blake3Constraint.inputWires
@@ -12247,6 +12328,7 @@ D f2032285f9c5ecbe89c9d1bb8899392827d8d1afefcadd65ea3220fa049b5278 CertiFri.Mult
 D f203e8b56b16c341d5df234ce9b02f11d7694f3574b8cedd9e94af5ec530e54c IxVM.Program IxVM.KernelRoleSpec.role_quot_sound
 D f2046da34a0380ecd069a600149dcfbd71c378359ac0079c44705c784ce7edc3 IxCK.Address.Core _private.IxCK.Address.Core.0.instDecidableEqAddress.decEq.match_1
 D f206c138168fd9d2a55fdf00ce3d780ee166ac08d1af301cfe229bf43870a213 Init.Data.Ord.Basic instOrdNat
+D f20dd818a255b69de5453e77aa17b2805bf6a40692b74941e4422b9f4b78ada0 Ix.Cert.MultiStark.FixedTablesCore Ix.Cert.MultiStark.FixedTables.programFixedCheck.match_1
 D f2189076cb8c5bc44293fea5f40b84f0f1f4720a4636b7384a5662ad4f448e82 Init.Prelude List.flatten.match_1
 D f2191ffb295551f868764651db88aa8b16ea7e1a7ccd212d3361da05cd3a46d5 Mathlib.Algebra.Group.Monoid MulOneClass.toOne
 D f225563b1f70f705c3cc2a69f4e273f8c74bababfda258aecac8aaa11ed1771b Ix.IxVM.Consistency.StatementRel IxVM.Consistency.SeedConstant
@@ -12280,6 +12362,7 @@ D f2e7772d11079b6141120d0dcf3d0dcb312684e64edf8e452ebac00bba0ccf57 Aiur.MultiSta
 D f2e93aa93586471d494ba8eea41d475bf2342e81a879435d052263d883299de3 Init.Data.Rat.Basic Rat.num
 D f2eddca5ef688c08ecc5436c2c24cd363b462b587f3f9b6e4500ac722125d2ab IxVM.Program IxVM.KernelModeled.container_recs_refs
 D f2feeb62861a405a2223a8a0101a33f17c82dada228a9aa7d78d18788b9da78c Ix.IxVM.Consistency.TableValid IxVM.Consistency.preludeRoles
+D f30c715cfe34a69271a0befa0c08c86dd684b12f9dfa7172da2c640a822a0ee0 CertiFriP3.FixedKeygen CertiFri.P3.FixedKeygen.prefixProds.go.match_1
 D f311e72b9f1b3681efa673b35d8c05d3e4d0c08a95b487b9e4a4163e15400831 Aiur.Generic.SourceSemantics Aiur.Generic.SourceSemantics.instanceName
 D f313452034ad8b4861716cc6ec7368053a8f78e4b4eee6fc995aa9e5aca6f6b4 Aiur.Tiling.Enables _private.Aiur.Tiling.Enables.0.Aiur.Tiling.Bridge.maxVarAffList._f
 D f314965dd4a1115c135a0cbffc7def2f978d4c161c419847cfdc919c5613cba5 Mathlib.Data.Multiset.Defs Multiset.decidableEq
@@ -12486,6 +12569,7 @@ D f775368e042c460f1662525b2e92bb4b73354faf28d826e72dd1fdb1f937d215 Aiur.Optimize
 D f77a1e0b575b0412c2a1e115aa23b2b03890943cce7906833bdeb861f3dc6295 Init.Core Quotient.lift₂
 D f77d73170f2fbddc1005f1e068cd58c8c4c3cf2ada42758349d2feaee1337562 IxVM.Program IxVM.KernelCheck.validate_univ_params_seen
 D f78180bffac129821b2b70d058ac7b2ee6c52bff65fd9052bccd01011a01e258 Aiur.Wire Aiur.Layout.decodeList.match_1
+D f790277750d962d90f72822247d1d1be8a16fc9014b7d286d1c241c159ef8eaa Ix.Cert.MultiStark.ConsumerChecks Ix.Cert.MultiStark.Pinned.productionParamsOk
 D f7952dc659ec0a14d0ea4ddd6a958c77f37084d7d24bcb1da4b61c0e6c79ce4b CertiFri.TensorBatching CertiFri.Fri.tensorStep
 D f79a96331069cfb9a53e1acc49d07fd26d34b0b1c0ace3749d1070128e47acbd CertiFri.Merkle CertiFri.Merkle.climb
 D f7a1d0a2e388d9c8c6a5f3546c12432d0dd2dd028762b3308e3927be70ab4773 CertiFri.MultiArity CertiFri.Fri.siblingsMulti.match_1
@@ -12914,6 +12998,7 @@ I 0c6510c862c7bab9bbb7cb6254efbfefbc4f132a56a56af06da91da4e8063183 Aiur.MultiSta
 I 0d832bda92fb1aafdc8d41cb82d28b845948a738cae0465bf9f31af54f372b36 Ix.Ixon Ixon.AuxLayout
 I 0d964060a2363a16961fee0c9bd25c5d5f4bdb3e9da0933cfbe0615ced460949 CertiFri.Field CertiFri.TwoAdicOps
 I 0da25bd5ccd8d817dd5870e54a9639d27aeac101a501334176160b1e244f1aa1 CertiFriProofs.Theory.Oracle.FiatShamir CertiFri.Oracle.Transcript
+I 0eed2552ebd892cac090ac73701e33363ba154ed7a829fe509399824778f4124 CertiFriP3.FixedKeygen CertiFri.P3.FixedKeygen.RowsMatrix
 I 0f0816cfaa31836f0211366ffa315c082179ecefa3edfdb7722973f2c757a1bf Init.Data.String.Defs String.Slice.Pos
 I 0f5ada1c4fb1b112909be861fae8138f01a0f896075eecf9bf791d131647f449 Init.Prelude PUnit
 I 0f5fedfdeeae18f2d54621e7db2b32016d69c6368126a226d254f0d94e56f30b Std.Data.DHashMap.Internal.AssocList.Basic Std.DHashMap.Internal.AssocList
@@ -13238,6 +13323,7 @@ I 74f391ecf29439e12ad8b674f4145b7a8ac3d249befba74de53d20d97474f1e3 Init.Prelude 
 I 756999c865d8b7d901a01a3bae6247b99a52c0f26bc48bb7cd7694350998da7c Ix.Cert.MultiStark.Types Ix.Cert.MultiStark.ColSource
 I 7594aca760f04f8d0c16838970d85352e34ee2a2d7df1c79f043e41f4e6b6467 Aiur.AST Aiur.Ty
 I 7599e4b7afde6c8b1198aac6d99326a5edc49b4f2c61ab8685efd2da086a8daa Mathlib.Algebra.Group.DivInvMonoid ZPow
+I 75e7ff8774f3f231fcacdc98aa96640993f182c8421c769d4082ca511cfd63b8 Ix.Cert.MultiStark.FixedTablesCore Ix.Cert.MultiStark.FixedTables.Table
 I 75eccaceed7b319594b8f5d052680f58fdc1f05a92b98696a4968be147c926d5 Ix.Claim Ix.RevealConstructorInfo
 I 761eb5dae14060c4d166314a7847ea58adad35d7f04821800193c82d0f8b889d Mathlib.Algebra.Ring.Defs CommSemiring
 I 76bcbfa4b4e570cbc30c0a1478b844d5564a961e94af71f24b4bb72645380d64 IxCK.Kernel.Denotes Ix.Kernel.Denotes
@@ -13598,6 +13684,7 @@ I dee17a33ef9470af56cd6714792aff838b813e997551a5b4b437ecf2dca2b4c4 Mathlib.Algeb
 I df63d43ef51fa604810a27256cc440f1698ef7274d71ddac13a8415766457e2f Ix.Cert.Compression.StarkShrinkerZk Ix.Cert.Compression.StarkShrinkerZk.Fp3Model
 I dfb3010b54c73e5d0658bb275b34ca672c583229231b4013be95f313a54b2bef Aiur.Optimized.Grouping.Packets Aiur.Optimized.Grouping.Checked
 I dfc120f7053e96b0d08a790f412e7541e8007b72e34eb8c7980bba39ed470ce6 Mathlib.Order.Lattice DistribLattice
+I e0c2c2493cce5dbd9f032f14c0b3430468ab50c2b1630da0f2f140576f417995 Ix.Cert.MultiStark.FixedTablesCore Ix.Cert.MultiStark.FixedTables.Source
 I e0c40c6c32e5633b4de682890086208c2652055e8d8f9d32f30670585bc72a9e Aiur.Modules.Link Aiur.Modules.NameDenotes
 I e1a4e0a66f08cf30fbbcff7faa867ee9bbba9c167513c83b3d3c93ea6ab45d41 Ix.Cert.MultiStark.Types Ix.Cert.MultiStark.RowOffset
 I e1fb80c8073e5eb6b7a485f712ff0c97bda71ee8a2ce6bcedd7c484d02ce2d2e Ix.Cert.Aggr.ConditionalShard Ix.Cert.Aggr.ShardClaimEntry
@@ -14011,6 +14098,7 @@ T 04c74684c59c475c1c6f70fe3a0cb4a392f938d82eb3131fb6684780a2409df6 Aiur.Generic.
 T 04ce2b06d19f967069010ad48eeed717218d3bc6c480212ad4007438f3a61b49 Aiur.Generic.LoweringChecks Aiur.Generic.PatternLowering.decidableLetSafe._unary._proof_44
 T 04d11d9309d80cd7253a4c88e9331e57826b487770c319bf827a7e031bd53f51 Aiur.Generic.Preparation Aiur.Generic.Preparation.pattern._unary._proof_3
 T 04dd0108d279da3cdae903e8d4448780827d90ca4bf7574dc858b994fad8a611 Aiur.AST Aiur.Pattern.decEq._mutual._proof_24
+T 04f7d28b4bd62d13cbc77e7667aa42da0cf4050cd1e15a1cc68dfba32496d893 Ix.Cert.MultiStark.PinnedVerifier Ix.Cert.MultiStark.Pinned.circuitBudgetOk_iff_rowBudget
 T 050380422c568756c8ca6efd1094a677e689c1eb50fdf999869cdeeaecb05edd Ix.Cert.Aggr.EndToEnd Ix.Cert.Aggr.aggregated_root_linked_checkEnv_sound
 T 0506906482044f8a46cf985d389bc81b8b2cf60b9ac7abbb3e6ee459b556cc59 Aiur.AST Aiur.instDecidableEqEnumDecl.decEq._proof_1
 T 050fedb19e4d441b3b0e3a405741b33f373ffdc60764512b8949ef4b31a57b71 Init.Data.Nat.Gcd _private.Init.Data.Nat.Gcd.0.Nat.gcd._unary._proof_1
@@ -14270,7 +14358,6 @@ T 14f7052a049a12929b2e569c96bb1519ad38091afbaefa73b326f3ed3d0fbde4 Ix.Cert.Multi
 T 151caf2c49f66cd61ea1b8c2de7340bab6bdf820abe43477bb81dce5a093b27d Aiur.AST Aiur.Pattern.decEq._mutual._proof_33
 T 152c0eb10a9447f15f3735824ae85f66772038103cee10cb052c2bd10f5ae501 IxCK.Kernel.Key Ix.Kernel.instDecidableEqDerived.decEq._proof_12
 T 152fda5fbb1cfa635b8fff16e378f7a4b21a07bf7bc05fc2e3e50866f0039d87 Aiur.Generic.Aliases Aiur.Generic.Aliases.expandPattern._proof_3
-T 153a03ad7f19b5cbeb6b17f8816f1dd09b60328230dd9a18b36c2e65122be64c Ix.Cert.MultiStarkRefinement.EndToEnd Ix.Cert.MultiStarkRefinement.recursionProgram_refines_multiStark_verify
 T 1541ac2fbab555c2ed60dfa33708ea339199012d01c5cb47b9a075825830e254 Aiur.Optimized.Propagation _private.Aiur.Optimized.Propagation.0.Aiur.Optimized.Propagation.extractLinear._proof_2
 T 155cd8d7f0cb00b9049b013c165f5ac06c50185e5ae0aae8e038d846f7e84f30 Mathlib.Algebra.Ring.Hom.Defs RingHom.map_add'
 T 156847aa125df2916c00c2bdeebff3ed4e1838608a85babb1bd5b52bea172ed8 IxCK.Kernel.Expr Ix.Kernel.instDecidableEqExpr.decEq._proof_6
@@ -14446,6 +14533,7 @@ T 201d60c46bed97f237724f743cee6561717e70e9127fc0fab1a91685947d5030 Init.Data.Rat
 T 202a1011cf30be081315ec913d3dcecbf39480e97509cc6030c159ed733781d6 Mathlib.Data.ZMod.Defs ZMod.commRing._proof_7
 T 202bc0fae5ee6348f5054d1d24ac410e91e75bcf565d7a65e8bb70056f9d9682 Aiur.Generic.PatternChecks Aiur.Generic.checkLoadPatterns._proof_4
 T 2031cb7e7bd3be73ed59432698aafa14573d1d930bc95facdd1dc96d79c7ac51 Aiur.Typecheck Aiur.inferType._mutual._proof_21
+T 203d94a9ab8af4395acb0555145359b48800223bd4caeb43ebcb31d5a779f478 CertiFriProofs.P3.ByteLinkHybridCost CertiFri.P3.ByteLinkHybrid.hybridLossCost._proof_1
 T 2044ef309eb8aa9a759f93d7318510df382ade74b0a26eeaf0f0178cc64e782d IxCK.Kernel.Level Ix.Kernel.Level.leqCore._mutual._proof_6
 T 205484ddade2da6ea01524f853467fc53168f6680db028d55a6835ae2a2bf939 Aiur.CheckerCorrectness Aiur.checkerMemo_run_complete
 T 2057d731d07b073356924b21ab42d06ecfddf143af8025165fe6dab0e7b59724 Mathlib.Algebra.Ring.Defs Distrib.rightDistribClass
@@ -14540,6 +14628,7 @@ T 260f4a775484bec710eed7f5730c04db70dad8fe2b762a0eab369a3f49ce96e8 CertiFri.Chal
 T 262ea55f9afdf65d1ceaf1aec98a5859156b0d73ca7af794d9d3a982e20cffb5 Mathlib.SetTheory.Cardinal.Order Cardinal.commSemiring._proof_1
 T 2636844fc0f1e9cb2833a3c8ec2a51b2b7c73fa81a055f0f37f46df33bc66060 Init.Data.NeZero instNeZeroNatHAdd_1
 T 264bcd38b59a499181b6e697bb4b886aa7807e4f727388b14d92533de93989de Aiur.Inlining.Tree Aiur.Inlining.Tree.Safe._proof_8
+T 2650b3178cfa11399115443eb14f517970ba224c96c6837ccc39bd5497087fd8 Ix.Cert.MultiStark.FixedTables Ix.Cert.MultiStark.FixedTables.programFixedCheck_spec
 T 26660d32c8e18a1ed6f82a34719e1646bd011e200d3a3dca86500476a8ad5148 Aiur.Typecheck Aiur.instDecidableEqCheckError.decEq._proof_67
 T 266f6d0ee4b73f40d299e0f209fdb1b3a6ef09cb0012fb71903ad6c50e335f05 Aiur.Generic.Elaborate Aiur.Generic.sourceCalls._proof_2
 T 267c25dec28129646d3922429aeaa30533d6ccbf14ba3e0a714d6f1a8f2b04f2 Aiur.HeapMono Aiur.Generic.SourceSemantics.EvalList.heap_extends
@@ -14728,7 +14817,6 @@ T 329d95f1c6f1edc47187da4fb21c7f10523bfbae73566123a1eab5912af6994a Aiur.Generic.
 T 32a3227993899e8ada302bb0087637e029efeece1036ce37e1e4a2be016af933 Mathlib.Algebra.MonoidAlgebra.Defs AddMonoidAlgebra.addCommGroup._proof_6
 T 32b18bab988c977f36fe4e26bf59afcf4c055ca8759055e462219e7fe57fc015 Ix.Cert.Aggr.Shapes Ix.Cert.Aggr.kResidualMonoid._proof_1
 T 32b861d20a0a5632b975fc578a471278c910133b3c6208b76cb15528829fa1c5 Mathlib.Algebra.Group.Nat.Defs Nat.instAddCancelCommMonoid._proof_1
-T 32d384c42d8503b85981963f2533f7f5ec703c64d1c8c2c0e0c022308c35f776 Ix.Cert.MultiStark.Verifier Ix.Cert.MultiStark.verifyBatchBytesUnpinned_eq_true
 T 32f99be0725b21039440dc7c59eb7e6d55d6d7a2633c27c763d1dc0fae36f615 Init.Core Quot.hrecOn._proof_1
 T 331b70952fcd3a79ace9fa2f0ee762b1de48ebaeba6a460534786ba0d443f6a4 Mathlib.Algebra.Polynomial.Basic Polynomial.distribMulAction._proof_2
 T 3320b95f93d6794922677c2185f52096c0da0a9af7d452fa0f91f8098a408607 Aiur.Generic.Aliases Aiur.Generic.Aliases.checkExprTypes._proof_4
@@ -15059,6 +15147,7 @@ T 4723e07293cbb0cdb9600a825498e0070abae63a79d8f655fed2b4b7b3066cb7 Aiur.Generic.
 T 47255cc2ba294efdb9f6f29cc11e1cd8b05a0cc03b48598121998301cd5c879e IxCK.Kernel.Level Ix.Kernel.Level.leqCore._mutual._proof_4
 T 4727d69f565167aa197b9a1ef7dbdb8c12c69ecb56be1c03c57ac8649004206b Aiur.Optimized.LookupGuards Aiur.Optimized.LookupMerging.Context.guard_boolean
 T 472a3b1ffc0e8d12b426b2e6e9acab7964cc1e6aca6cc0b29a86d6c5b2909b24 Init.Data.Option.Basic Option.instDecidableEq._proof_2
+T 473d7508dd118af44f1d16f2ea5b2c829cd3f3254372f71f99688ebc229fea9e Ix.Cert.MultiStarkRefinement.EndToEnd Ix.Cert.MultiStarkRefinement.recursionProgram_refines_multiStark_verify
 T 475c3b654efded3406e5ffb393e291c8eee42131963b7ffc22322544c2d69752 Aiur.Optimized.AllocationCertificate Aiur.Optimized.Allocation.instDecidableCertificate._proof_1
 T 475d07a566c91ce08c343c0f98de0ba48766b9d61b305589c4239850ca0b163e Aiur.Generic.SourceSimulation Aiur.Generic.SourceSemantics.inScope._proof_15
 T 47644c1a64cf571b5ddd57834c129873f1cff7698f930b328d2e6198386fec03 Init.Data.Fin.Basic Fin.castLE._proof_1
@@ -15117,6 +15206,7 @@ T 4a0e8ee55ebe65ca53151d6b883f0758bfdb0e5deba5b24bef5a47d0bb9d8ccb Init.Data.Ran
 T 4a0fadc4ff289b1a5224bfb2ce2cd9db5d5f606ad84ac311efdfa8d2f8b1a367 Aiur.Generic.PatternLowering Aiur.Generic.PatternLowering.exprNames._proof_18
 T 4a10111bb122c3a980cd2c30b3b8650bcf837563707ba196815e56ab4309834e Ix.Cert.MultiStarkRefinement.FieldBridge Ix.Cert.MultiStarkRefinement.glValModel._proof_4
 T 4a2b63da1557bab1c49beff0b14dd29208aabb17b0af670927eaedc073312237 Mathlib.Algebra.Ring.Defs CommSemiring.toNonUnitalCommSemiring._proof_2
+T 4a37cb7499c5e37bad81cb3acb32dd3fb1d1642eddd78388f9e2e49bdcd40c57 Init.Data.Array.Basic Array.findIdx?.loop._proof_1
 T 4a521a01239608235486b5c86f5b82e0b285eb279998e171716ffdc48fea2215 Aiur.Library.U8Facts Aiur.Library.U8Facts.xor_lt_256
 T 4a521a09a159d6dda6335332e66b5f789f5b069f4828a5415d7b9d3771024727 Aiur.Library.List.Correctness Aiur.Library.repU64_heapMono
 T 4a5233b8127cb2d808e1f3ae316cc20d7fa30187dee8b812621feb4edc3eeb23 Aiur.Generic.Elaborate Aiur.Generic.sourceCalls._proof_16
@@ -15435,6 +15525,7 @@ T 5d09513264c070b9e7c9f063cd771ef7e8204965a85303fc71700fb1c61a2887 Blake3.Pure B
 T 5d15c09dd2dcf3eef69c14ff77396e844a7ae61f206302845a23b138f5d89771 Aiur.Generic.Consts Aiur.Generic.Consts.checkBody._proof_7
 T 5d2190375b5511d0fe0c543cd48993b46fd3404155f5d7b770767683b35179d9 Aiur.Generic.AST Aiur.Generic.Pattern.bindingNames._proof_5
 T 5d33e21b83082fe5f41a262064809d10dab7b04cbab471fdd3823e1f9762d302 Aiur.Generic.Elaborate _private.Aiur.Generic.Elaborate.0.Aiur.Generic.finishExpr._proof_22
+T 5d5331f6ef69caf5273a673955fd72a9e76bf9e478603fb3a3bc26e02823d46e Ix.Cert.MultiStark.ConsumerChecks Ix.Cert.MultiStark.Pinned.ixVerify_hypotheses
 T 5d5b65fb5ed2242ce29d648e52af5122c07e18b1b0961720ca44d1471bdfc1bb Aiur.Typecheck Aiur.instDecidableEqCheckError.decEq._proof_57
 T 5d716a96526b7b3559af35b1a95d9970a1de8046cb2350ee9111636745590f73 Mathlib.Algebra.Group.Units.Defs Units.instDivInvMonoid._proof_3
 T 5d9934fb80691933b3785e984147c5ce44b77bacc9f7413f4c144c5cba1c2c7a Ix.Cert.Compression.NativeCurveMsm Ix.Cert.Compression.NativeCurveMsm.bn254G1._proof_8
@@ -15457,7 +15548,6 @@ T 5e53401cec207f7179463463e94f07657422b9d840bc20d581ba7d330055d2f1 Init.Prelude 
 T 5e801c37e3619733bd8b8ee5b35a5f8b46e71426c02bbc0dde2425054efed181 Ix.Cert.MultiStark.PlanBridge Ix.Cert.MultiStark.prepared_eval_of_extracted_trace
 T 5e904b2c7ccc96d00429d3ed6425431f201a7935ace8c885387e9487f482c74f Mathlib.Algebra.Group.Hom.Defs ZeroHomClass.map_zero
 T 5e90e5d4fa5dd9f88bd0abeeb23fe29a7945c8663e29d66985ef5d1f84b9013a Mathlib.Algebra.Ring.Hom.Defs RingHom.comp._proof_2
-T 5e922f8f8b8e8d70e1add8e36057c71e5aa46d82be78fd12c8578ac37207cbc1 Ix.Cert.MultiStark.PinnedVerifier Ix.Cert.MultiStark.Pinned.circuitBudgetOk_iff_rowBudget
 T 5e97825855ad12f5cb4e0e1c9c70d0869a4293027a979c8d54a36fcae9319865 Init.Data.Range.Basic _private.Init.Data.Range.Basic.0.Std.Legacy.Range.forIn'._proof_2
 T 5eab536f7a53cbc46e94f5d89b0875969d12ea92d395a0788346631575867e92 Aiur.AST Aiur.Pattern.decEq._mutual._proof_5
 T 5ed008056e7b578e715aad2fb0099a52f3bc1d13eedce3889d1eb0e143863fba CertiFriP3.DomainSep CertiFri.P3.DomainSep.v6Batch._proof_4
@@ -15768,7 +15858,6 @@ T 7157398965daa50cb2fd8743533711578313061107f2fb4bed5e998e963c931a Aiur.Optimize
 T 716bff04fd826af091d61451a38f8c4d5065c0cb51d4d0027c3a9349140e0c00 Aiur.Optimized.ConstraintElimination _private.Aiur.Optimized.ConstraintElimination.0.Aiur.Optimized.ConstraintElimination.runReuseBatch._proof_3
 T 7180be8a9d6760de7c3833fc8b0fc9bdb3f00847a27a368ccea159b4792eb02c Aiur.Modules.Rewrite Aiur.Modules.reexpr._unary._proof_1
 T 7196dbc90a1b6a740f1fb24bc5155a0ef0addb5248dbacad033e823c69a205fc IxCK.Kernel.Name Ix.Kernel.instDecidableEqName.decEq._proof_3
-T 71991e4b918b92969728a221448dcd1bdcd19cdd047d94390bada5b634f0a11a Ix.Cert.MultiStarkRefinement.EndToEnd Ix.Cert.MultiStarkRefinement.recursion_obs_refines_verifyBatch
 T 71a01ff16fe67cd9ae94ec3e48a7932402f9450d9f1f14ceb4a26e718883f21e Aiur.AST Aiur.Value.decEq._mutual._proof_27
 T 71ad2b4fbac91a21790eaa3b2bb13dc4fadfbc9be7b55da087b68d1b7b6b9e48 Aiur.Inlining.Tree Aiur.Inlining.Tree.source._proof_17
 T 71bc8b58355ee31cf58dede53ba499dd2aa2c076d5d53b739bc6f57587bfc50b IxCK.Ixon.Codec _private.IxCK.Ixon.Codec.0.Ixon.putUniv._proof_2
@@ -15780,6 +15869,7 @@ T 71f41213f9a1edd12217f7d249c8e85405e96ad99a02b73bfbe7828b585c7422 CertiFriProof
 T 7202af82968775addd9e18b11ccb442e3414e07acfac264bc895293446e60cb8 Mathlib.Algebra.Module.Pi Pi.module._proof_2
 T 720b2bbac0656cda079d4309da4d1021e577c39774b36b05c54fd4aed11d8a59 Ix.Cert.MultiStarkRefinement.ProgramPin Ix.Cert.MultiStarkRefinement.goldilocksLibrary_nonzero_inverses_pinned
 T 72104fc62c1601ba8192dfed2737723ffc8e5c976b505ec6256e56713bd7f572 Aiur.Optimized.ConstraintElimination _private.Aiur.Optimized.ConstraintElimination.0.Aiur.Optimized.ConstraintElimination.runReuseBatch._proof_2
+T 7233dcd98e53dedbae7fab4a1aa604799393387d1d153fa83b15279c2cf97e12 Ix.Cert.MultiStark.PinnedSoundness Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_noFixed_field_tight
 T 72527749e30fe372669f8c37ce8db09c134e6df4a5991cad284fa1214f6b7fac Aiur.Generic.PatternChecks Aiur.Generic.checkLoadPatterns._proof_8
 T 72595c33707cb973d64dc0a5f2eb9be6944aa690e459d6f31d954e7a6dde1901 Mathlib.Algebra.Order.Ring.Unbundled.Rat Rat.linearOrder._proof_3
 T 725bf4720af2425ddb485063e071df7a28511e13369be9b0d8b4e5bbea1e9e3c Init.Core LawfulBEq.eq_of_beq
@@ -16022,6 +16112,7 @@ T 822c248507c07b46ab070656c57a3a01aad19dc0e10c1d117d2633fd670cf35c Ix.Cert.Compr
 T 824755a1cb2627c635fe3a9057b02270ef361b6ab9c6a0d9ef696acacf9a9d64 Blake3.Pure Blake3.Pure.round._proof_28
 T 82488f4a8f2931c8087fb4526e909ca3f11e6150a680a3985a1492ecba147ef3 Aiur.Inlining.Scope Aiur.Inlining.hasScope._unary._proof_6
 T 824a59e1e3ff5df6d2d422cbcf07718bee1ec3e3c24609e9d46337bf4cfdbebb Ix.Cert.Compression.StarkShrinkerZk Ix.Cert.Compression.StarkShrinkerZk.Fp3Model.instCommRing._proof_20
+T 824bdf076185d5e4f5757af9edd6f9ea74a5aed6309f0bde02c742b58d576151 CertiFriProofs.P3.TightBoundDefs CertiFri.P3.TightBound.tightBound._proof_1
 T 826b73a42506d038039862020bd65e4644187390f3f25b6ec24f190a4510ec09 CertiFriProofs.Exec.Setup CertiFri.Exec.modelParams._proof_5
 T 8283fb6d86bc0c3aaf6a0c1c8db836278222f2d3ceaeb86b7f3eab7daea56011 Aiur.Generic.Aliases Aiur.Generic.Aliases.expandExpr._proof_15
 T 829749ebb2c6b671931e86f772d5992023f30fe736c4a8f8607960271d4e228e Mathlib.Algebra.Field.ZMod ZMod.instField._proof_1
@@ -16108,6 +16199,7 @@ T 87b6e3d8235462715a2afefd812bbf153b617d9803f97ac4c6ff19e0d0d38768 Init.Data.Rat
 T 87bc31397c33d9dfe5eb957c578320db9ca00ffdaa68a1714ab44746f2cd6250 Aiur.Generic.LoweringChecks Aiur.Generic.decidableLowerSafe._proof_20
 T 87da930e2b8b6683b7e988598de659d6404585e3dbdd308745cc7ce319ad77e9 Aiur.Generic.Lower Aiur.Generic.Expr.lower._proof_23
 T 87fc4244e273a2d48289d99983a1b1d88ab976bc14c7c2fd614cce0deb669e87 IxCK.Kernel.ExprOps Ix.Kernel.Expr.fvarLeaves._proof_8
+T 87fe64af43986e2317c06e6c5501bbeb9326ff4e175559b44b709b73c9310fd2 Ix.Cert.MultiStarkRefinement.EndToEnd Ix.Cert.MultiStarkRefinement.recursion_obs_refines_verifyBatch
 T 8817b578ac68ace73f213c84b8c882f88091d7d77e80d6c5d8a2518dd2b61064 Ix.Cert.Compression.Bls12381.CurveMsm Ix.Cert.Compression.Bls12381.CurveMsm.bls12381G1._proof_9
 T 881d7e1fc2820ae9e2395cb9822eb44477593faa814eff089b75c76432be7876 Aiur.Library.Blake3.Correctness Aiur.Library.Blake3.permute._proof_25
 T 8823c8cf4ecc9a0dcd9cf8e2788b196e544d88fc3248a0117d230eda3de44f3c Mathlib.Algebra.Order.CauSeq.Basic IsCauSeq.const
@@ -16247,6 +16339,7 @@ T 90c2bc91d92029e8f1f81c1385701fe31d0102747d10dd8a4a281b92ebe1667f Aiur.AST Aiur
 T 90c42e6a285166eeede2f24654d8af633d2eebfbe96fcd01f8c3d214fb2c61b6 Aiur.Generic.AST Aiur.Generic.Pattern.map._proof_5
 T 90e5a98f3ce8fe34bf02b4026ff7b982a31d1b260a3d058e4217175601069433 Aiur.Generic.AST Aiur.Generic.Ty.decEq._mutual._proof_5
 T 90f0446451d04eb2e72165f9481fee12c887eca264c31c933a94f270f1db0a52 Aiur.Optimized.LookupMerging Aiur.Optimized.LookupMerging.merge._proof_4
+T 90f205faf2571cdb27ccbe3762284c363a66c58b269d84d2ed3a18a99f71b870 Ix.Cert.MultiStark.PinnedSoundness Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_keyed_field_tight
 T 90ff13caefb96639b6d5f9cc11c154133d8de04fbbf733223fb01806b4dc2a9a Aiur.Inlining.Scope Aiur.Inlining.hasScope._unary._proof_10
 T 910f201503bc10bac0acf8d9f20b3f574fb113a6ade53883dc62fbfa3845bae9 Aiur.Inlining.Tree Aiur.Inlining.Tree.Safe._proof_2
 T 912685ee7940da956102dd4eacdffebb6a6180dc11670a8287da7726e2f099dd Ix.Cert.Compression.Bls12381.RecursiveKzg Ix.Cert.Compression.Bls12381.RecursiveKzg.bls12381_recursiveKzgCircuit_sound
@@ -16564,6 +16657,7 @@ T a36b7b242a81289b281ed13cbefd4d22c30d854c84008a014499aa9e4975961c Aiur.Declarat
 T a3899d921232c52384411b09ca1cd5bb6e4afc7f707f9158fe26e75317a17b10 Aiur.Library.Bytes.Correctness Aiur.Library.Bytes.limb2._proof_11
 T a38bc55336e2d1d4691d440e546d718cc20ac55e3e7959f9b013a6c90e023915 Aiur.Wire Aiur.Layout.decode._mutual._proof_6
 T a3b19f00fa58431483ebfd115fcf29e0fe1e558bdd403d59169c747313d55c18 Mathlib.Algebra.Group.Finsupp Finsupp.instAddMonoid._proof_4
+T a3b35027d457664171df42e01ffe8fe04e07025224dce5d67c21fcf83ff347f4 CertiFriProofs.P3.TightBoundDefs CertiFri.P3.TightBound.tightBound._proof_2
 T a3b3b0eff00e5494b1fd4b8dfb32b66bdc54c6767878a038c2dd062d2fd65753 Aiur.Generic.AST Aiur.Generic.Pattern.map._proof_2
 T a3bd9f9f17df78da04984cfe42eddaa0cc337e277c1e9ce6b24dcc4cb3427311 Init.Data.String.Basic String.Slice.Pos.next._proof_1
 T a3d184cf09621effbcbc2f573067cf85056cdcd6bcc674a331bf6ab5592ad7e0 Aiur.Library.Blake3.Correctness Aiur.Library.Blake3.permute_spec._proof_1
@@ -17868,6 +17962,7 @@ T f536b34e74f681fad6d2a5cce78777095848b831dee277ed02e93c442786ab70 Aiur.Generic.
 T f546c2dc3364e84401349edb208941fd8e1e8752167e939016c4171b436c5219 Aiur.Typecheck Aiur.instDecidableEqCheckError.decEq._proof_53
 T f5568752da12da22610bd170a51c976104b30936cd4ba8a260f838c15aacd70d Mathlib.Algebra.Ring.Defs MulZeroClass.negZeroClass._proof_1
 T f55b76d9906f44344862ac63de42dbb7ce8147a7085ae77bb38ae26b60004126 CertiFriProofs.P3.DigestCard CertiFri.P3.digestEquivFun._proof_2
+T f55e1bbe9d374e0400a45f585f422cd7a86f0ab98ad8b76378f52d9cfba70353 Ix.Cert.MultiStark.Verifier Ix.Cert.MultiStark.verifyBatchBytesUnpinned_eq_true
 T f5967521a476243af21298578443af504320241d8f664e18a0cd99149e7ac279 Mathlib.Algebra.Group.Fin.Basic Fin.addCommMonoid._proof_2
 T f5a252bae577748b189bd01c6800240fd37a1aea8b4b89c485074717678fb8c7 Ix.Cert.Compression.StarkShrinkerZk Ix.Cert.Compression.StarkShrinkerZk.Fp3Model.instCommRing._proof_12
 T f5ae0a58031a8ed6c0ff795adc1b24bdff3c92a369deaa4bab7bbfc7c1d157a9 Aiur.Optimized.DedupCertificate instDecidableEqChip.decEq._proof_8
@@ -18024,6 +18119,7 @@ T feafc0ceb697509eddf6dad7cf5759d5ef524eaf28e09d5da039eb425af6d26c Init.SimpLemm
 T fecbb714ce87bc3a84300976a1fae671b6a251e6ad8643f4b6b1b9dd3a9d65a1 Aiur.Generic.Elaborate _private.Aiur.Generic.Elaborate.0.Aiur.Generic.finishExpr._proof_13
 T feeb3e0da4c5078c1020334bf4d20c593bbe870e2104372a471137889bc78e93 Aiur.Typecheck Aiur.instDecidableEqCheckError.decEq._proof_31
 T ff11f7006acbabe1bccfa64fe35194273b5bae5ad4f0372675e4312cfc2e015e IxCK.Kernel.Expr Ix.Kernel.instDecidableEqExpr.decEq._proof_3
+T ff1271d27c684c9454984e30ada9dd74a9f2a44d2ba65cd435822225ffbd4400 Ix.Cert.MultiStark.ConsumerChecks Ix.Cert.MultiStark.Pinned.ixVerifyAccepts_spec
 T ff1b8b39df4db2839416daa91221ca43f0e285b5dae50aca6de9d0fb49a72281 Aiur.AST Aiur.Value.decEq._mutual._proof_31
 T ff298d6fe013ec6522416ed532c9814f414cb690305d5e48cad58127f884bf52 Mathlib.AlgebraicGeometry.EllipticCurve.Affine.Formula WeierstrassCurve.Affine.nonsingular_add
 T ff2e50f704067d2aba9de429ec1673f153150580b4ae9192ad8ee8c56e78d84e Aiur.Generic.Consts Aiur.Generic.Consts.expandExpr._unary._proof_12

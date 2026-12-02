@@ -14,7 +14,7 @@ import CertiFriProofs.P3.VerifyBytesPinnedTight
 
 Random-oracle soundness statements for `Ix.Cert.MultiStark.verifyBatchBytes`, the Lean verifier
 Ix runs, on keys with stage-1 pinning at the production parameters (`logBlowup 2`, at least `128`
-queries, query proof of work `20`), each CertiFRI's statement (CertiFRI `bc090cb`) instantiated
+queries, query proof of work `20`), each CertiFRI's statement (CertiFRI `4331894`) instantiated
 at the key's Aiur profile (`Pinned.aiurProfile`).
 
 ## The statement a pinned batch is accepted for
@@ -423,7 +423,8 @@ adversary by its transcript load `W` instead of the shard bound:
 `(5 M₀ + SQ) / 2 ^ 128 + 3 (M + SQ + N_T) ^ 2 / 2 ^ 257 + (M₀ (M₀ - 1) + M₀) / 2 ^ 256
 + M (M + 1) / 2 ^ 257`, `M₀ = (N_T + Q) + (N_T + N)`, `M = (2 N_T + N)(S + 10) + W + 9 Q`.
 Every adversary with at most `Q` queries has load at most `Q (S + 1)`. The hypotheses are those of
-`soundness_verifyBatchBytes_pinned_keyed_field` and `_noFixed_field`. -/
+`soundness_verifyBatchBytes_pinned_keyed_field` and `_noFixed_field`, which `ix verify` checks
+(`ixVerifyAccepts_spec`, `FixedTables.programFixedCheck_spec`). -/
 
 open CertiFri.P3.TranscriptSim CertiFri.P3.TightBound in
 /-- **Field-balance soundness of `verifyBatchBytes` for pinned keys generated from fixed traces,

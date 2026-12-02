@@ -29,7 +29,7 @@ profile, together with constructive negative controls rejecting `Fp^2`,
   concrete 128-bit PQ because BLAKE3's 256-bit internal `cv` caps concrete BHT
   collision resistance at `85.3b` on every `> 64`-byte input.
 
-### Direct Unconditional `CertiFRI` Wiring (pinned `CertiFRI` `bc090cb`)
+### Direct Unconditional `CertiFRI` Wiring (pinned `CertiFRI` `4331894`)
 Imports `CertiFriProofs.Audit128` and `CertiFriProofs.Exec.SoundnessTensorSponge` directly
 and locks:
 - RFC 7693 `BLAKE2b-512` kernel-checked KATs, `Blake2b512Domain` / `Blake3Domain` injectivity,
@@ -558,7 +558,7 @@ end Ix.Cert.MultiStark.Security128
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.goldilocks_pruned_fri_soundness
 
-/-! ## 5. Direct Upstream `CertiFRI` (`bc090cb`) Unconditional 128-Bit Theorem & Axiom Locks -/
+/-! ## 5. Direct Upstream `CertiFRI` (`4331894`) Unconditional 128-Bit Theorem & Axiom Locks -/
 
 /-- info: CertiFri.P3.Exec.curveListCA_fp3 : CertiFri.CurveListCA CertiFri.P3.Fp3Model CertiFri.CurveListCAProof.curveListThreshold -/
 #guard_msgs (whitespace := lax) in
@@ -822,7 +822,7 @@ end Ix.Cert.MultiStark.Security128
 #guard_msgs (whitespace := lax) in
 #print axioms CertiFri.P3.Exec.goldilocksExt3_v6Zk_hvzk_with_tensor4_span
 
-/-! ## 6. Soundness of the Ix verifier on pinned keys (CertiFRI `bc090cb`)
+/-! ## 6. Soundness of the Ix verifier on pinned keys (CertiFRI `4331894`)
 
 `Ix.Cert.MultiStark.verifyBatchBytes` runs CertiFRI's pinned byte verifier
 `Profile.verifyBytesPinned` under the key's Aiur profile on every key with stage-1 pinning
@@ -846,11 +846,12 @@ by its transcript load `W` (at most `Q (S + 1)`), with leading term `(5 M₀ + S
 bound with `(S + 11) M₀` in place of the transcript load. Their hypotheses on the key are the
 runnable `Pinned.keyOk`, `Pinned.keyedBaseOk`, `Pinned.keyedPlainOk`
 (`Admissible.constraintsPlainOk`) and the production parameters, which the IxVM, recursive
-verifier and aggregation keys pass; `T` is a hypothesis with the runnable check `fixedTraceOk`.
-Under the weight check `Pinned.keyedWeightOk` (`Model.balanceKeyOk'`) and batch messages of
-multiplicity `±1`, the field balance is a count over the integers
-(`Pinned.tableBalanceFp_of_field`) and integer balance of the messages up to trailing zeros
-(`Pinned.intBalancedTrim_of_field`).
+verifier and aggregation keys pass and `ix verify` checks (`Pinned.ixVerifyAccepts_spec`); `T` is
+a hypothesis with the runnable check `fixedTraceOk`, which `ix verify` runs on the fixed traces of
+the key's program (`FixedTables.programFixedCheck_spec`). Under the weight check
+`Pinned.keyedWeightOk` (`Model.balanceKeyOk'`) and batch messages of multiplicity `±1`, the
+field balance is a count over the integers (`Pinned.tableBalanceFp_of_field`) and integer balance
+of the messages up to trailing zeros (`Pinned.intBalancedTrim_of_field`).
 
 `Pinned.soundness_verifyBatchBytes_pinned_v6_569` is the secondary statement, about a key fixed
 in advance: it instantiates CertiFRI's `VerifyBytesPinnedSound.verifyBytesPinned_soundness_v6_569_final`

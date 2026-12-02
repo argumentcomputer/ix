@@ -1,5 +1,4 @@
-import Ix.Cert.MultiStark.PinnedVerifier
-import CertiFriP3.FixedKeygen
+import Ix.Cert.MultiStark.FixedTablesCore
 import CertiFriProofs.Exec.Stark.FixedKey
 import Aiur.Execution.Bytecode
 
@@ -25,13 +24,16 @@ the commitment carries the `k`-th group with rows (`fixedTrace`).
 
 ## The check
 
-`fixedCheck key T`: the template system of the key (`Pinned.templateKey`) accepts `T`
-(`fixedTraceOk`) and the key commits to it (`fixedRoot sys T` is the key's root). It gives the
-hypotheses `hs` and `hT` of `Pinned.soundness_verifyBatchBytes_pinned_keyed_field`, for a key
-that is the member of its family at the root of `T` (`fixedCheck_spec`).
+`fixedCheck key T`: the pinned system of the key accepts `T` (`fixedTraceOk`) and the key
+commits to it (`fixedRoot sys T` is the key's root). It gives the hypotheses `hks`, `hT` and
+`hroot` of `Pinned.soundness_verifyBatchBytes_imported_field_base_tight` (`fixedCheck_spec`).
 
 `fixedRoot` computes the low-degree extension of each column by a radix-2 transform on its
 coset.
+
+The computation itself, without Mathlib, is in `Ix.Cert.MultiStark.FixedTablesCore`, where
+`ix verify` runs it (`programFixedCheck`); this file proves it equal to the checks the
+statements name (`fixedTraceOkExec_eq`, `fixedCheckExec_eq`, `programFixedCheck_spec`).
 -/
 
 namespace Ix.Cert.MultiStark.FixedTables
@@ -39,82 +41,24 @@ namespace Ix.Cert.MultiStark.FixedTables
 open CertiFri CertiFri.P3 CertiFri.Stark
 open CertiFri.P3.Wire (Key)
 
-/-- The fixed data of a compiled Aiur program: the rows of every table, and the input and output
-table of every map. -/
-structure Source where
-  tables : Array (Array (Array Nat))
-  maps : Array (Nat × Nat)
-
-/-- One fixed-table circuit: its height, its fixed width and its rows (none for height `0`). -/
-structure Table where
-  height : Nat
-  width : Nat
-  rows : Array (Array Goldilocks)
-  deriving Inhabited
-
 /-- The source of an Aiur bytecode program over the naturals. -/
 def Source.ofBytecode (b : Aiur.Execution.Bytecode Nat) : Source where
   tables := b.tables.toArray.map fun t => t.rows.toArray.map List.toArray
   maps := b.maps.toArray.map fun m => (m.input, m.output)
 
-/-- The row count of table `t`. -/
-def Source.rowCount (s : Source) (t : Nat) : Nat := (s.tables.getD t #[]).size
-
-/-- The width of table `t`: the length of its first row. -/
-def Source.tableWidth (s : Source) (t : Nat) : Nat := ((s.tables.getD t #[]).getD 0 #[]).size
-
-/-- The groups of maps: the input table of the first map of the group, and the maps. -/
-def Source.groups (s : Source) : Array (Nat × Array Nat) :=
-  s.maps.zipIdx.foldl (init := #[]) fun gs (m, id) =>
-    match gs.findIdx? (fun g => s.rowCount g.1 == s.rowCount m.1) with
-    | some i => gs.modify i fun g => (g.1, g.2.push id)
-    | none => gs.push (m.1, #[id])
-
-/-- The tables of a group, each once, in the order its maps name them, with the first column of
-each: the columns start at `1`, after the constant column. -/
-def Source.columns (s : Source) (maps : Array Nat) : Array (Nat × Nat) × Nat :=
-  maps.foldl (init := (#[], 1)) fun (cols, width) mi =>
-    let (i, o) := s.maps.getD mi (0, 0)
-    [i, o].foldl (init := (cols, width)) fun (cols, width) t =>
-      if cols.any (·.1 == t) then (cols, width) else (cols.push (t, width), width + s.tableWidth t)
-
-/-- **The fixed tables of a program**, one per group of maps, in circuit order. -/
-def Source.fixedTables (s : Source) (minHeight : Nat := 0) : Array Table :=
-  s.groups.map fun (input, maps) =>
-    let real := s.rowCount input
-    if real == 0 then { height := 0, width := 0, rows := #[] }
-    else
-      let height := max real.nextPowerOfTwo minHeight
-      let (cols, width) := s.columns maps
-      let rows := (Array.range height).map fun r =>
-        let src := if r < real then r else 0
-        cols.foldl (init := #[Goldilocks.ofNat 1]) fun row (t, _) =>
-          row ++ (((s.tables.getD t #[]).getD src #[]).map Goldilocks.ofNat)
-      { height, width, rows }
-
-/-- **The fixed traces of a system** from the fixed tables: the `k`-th circuit with a position
-under the commitment has the `k`-th table with rows; every other circuit has none. -/
-def fixedTrace {D : Type} (sys : System Goldilocks D) (tables : Array Table) :
-    FixedKeygen.FixedTrace Goldilocks :=
-  let filled := tables.filter (·.height != 0)
-  ((List.range sys.circuits.size).foldl (init := (#[], 0)) fun (T, k) ci =>
-    if (sys.preprocessedIndices.getD ci none).isSome then
-      (T.push ((filled.getD k { height := 0, width := 0, rows := #[] }).rows), k + 1)
-    else (T.push #[], k)).1
-
-/-- **The check of a key consumer**: the key commits to one root `d₀`, its template system accepts
+/-- **The check of a key consumer**: the key commits to one root `d₀`, its pinned system accepts
 the fixed traces `T` (`fixedTraceOk`), and `d₀` is their root. -/
 def fixedCheck (key : Key) (T : FixedKeygen.FixedTrace Goldilocks) : Bool :=
-  match key.preprocessedCommit, (Pinned.templateKey key).toPinnedSystem with
+  match key.preprocessedCommit, key.toPinnedSystem with
   | some cap, some sys =>
     cap.size == 1 && Exec.Stark.fixedTraceOk sys T && cap[0]? == some (FixedKeygen.fixedRoot sys T)
   | _, _ => false
 
-/-- What `fixedCheck` says: the template's pinned system `sys`, the shape check of `T`, and a
+/-- What `fixedCheck` says: the key's pinned system `sys`, the shape check of `T`, and a
 one-root commitment that is the root of `T`. -/
 theorem fixedCheck_spec {key : Key} {T : FixedKeygen.FixedTrace Goldilocks}
     (h : fixedCheck key T = true) :
-    ∃ sys, (Pinned.templateKey key).toPinnedSystem = some sys ∧
+    ∃ sys, key.toPinnedSystem = some sys ∧
       Exec.Stark.fixedTraceOk sys T = true ∧
       key.preprocessedCommit = some #[FixedKeygen.fixedRoot sys T] := by
   unfold fixedCheck at h
@@ -133,5 +77,51 @@ theorem fixedCheck_spec {key : Key} {T : FixedKeygen.FixedTrace Goldilocks}
       rw [Array.getElem?_eq_getElem hi] at hroot
       simpa using hroot
   · cases h
+
+/-- The runnable shape check is CertiFRI's `fixedTraceOk`. -/
+theorem fixedTraceOkExec_eq {D : Type} (sys : System Goldilocks D)
+    (T : FixedKeygen.FixedTrace Goldilocks) :
+    fixedTraceOkExec sys T = Exec.Stark.fixedTraceOk sys T := rfl
+
+/-- The runnable consumer check is `fixedCheck`. -/
+theorem fixedCheckExec_eq (key : Key) (T : FixedKeygen.FixedTrace Goldilocks) :
+    fixedCheckExec key T = fixedCheck key T := by
+  simp only [fixedCheckExec, fixedCheck, fixedTraceOkExec_eq]
+  cases key.preprocessedCommit <;> cases key.toPinnedSystem <;> rfl
+
+/-- **What the fixed-trace check of `ix verify` establishes**: the key decodes, and either has no
+fixed trace or commits by one root to fixed traces `T` that its pinned system accepts, the
+traces computed from the program's fixed tables. -/
+theorem programFixedCheck_spec {keyBytes sourceBytes : ByteArray}
+    (h : programFixedCheck keyBytes sourceBytes = true) :
+    ∃ key, Wire.decodeKey keyBytes = some key ∧
+      (Pinned.noFixedOk key = true ∨
+        ∃ sys src, Source.ofBytes sourceBytes = some src ∧
+          key.toPinnedSystem = some sys ∧
+          Exec.Stark.fixedTraceOk sys (fixedTrace sys src.fixedTables) = true ∧
+          key.preprocessedCommit =
+            some #[FixedKeygen.fixedRoot sys (fixedTrace sys src.fixedTables)]) := by
+  unfold programFixedCheck at h
+  cases hk : Wire.decodeKey keyBytes with
+  | none => simp [hk] at h
+  | some key =>
+    cases hsrc : Source.ofBytes sourceBytes with
+    | none => simp [hk, hsrc] at h
+    | some src =>
+      simp only [hk, hsrc] at h
+      refine ⟨key, rfl, ?_⟩
+      by_cases hnf : Pinned.noFixedOk key = true
+      · exact Or.inl hnf
+      · right
+        simp only [hnf, Bool.false_eq_true, ↓reduceIte] at h
+        cases hs : key.toPinnedSystem with
+        | none => simp [hs] at h
+        | some sys =>
+          simp only [hs] at h
+          rw [fixedCheckExec_eq] at h
+          obtain ⟨sys', hs', hT, hc⟩ := fixedCheck_spec h
+          rw [hs] at hs'
+          cases hs'
+          exact ⟨sys, src, rfl, rfl, hT, hc⟩
 
 end Ix.Cert.MultiStark.FixedTables

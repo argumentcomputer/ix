@@ -1,6 +1,8 @@
 import Ix.Cert.MultiStark.EndToEnd
 import Ix.Cert.MultiStark.Verifier
 import Ix.Cert.MultiStark.PinnedSoundness
+import Ix.Cert.MultiStark.ConsumerChecks
+import Ix.Cert.MultiStark.FixedTables
 
 /-! # Multi-STARK Soundness Audit Surface (`Ix.Cert.MultiStark.Audit`)
 
@@ -725,7 +727,7 @@ info: @Ix.Cert.MultiStark.verifyBatch : (sys : Ix.Cert.MultiStark.StarkSystem) �
 #guard_msgs in #print axioms Ix.Cert.MultiStark.verifyBatchBytes
 
 -- Which verifier `verifyBatchBytes` runs, what acceptance means, the row budgets of a pinned key,
--- and the soundness statements on pinned keys (CertiFRI `bc090cb`)
+-- and the soundness statements on pinned keys (CertiFRI `4331894`)
 /--
 info: @Ix.Cert.MultiStark.verifyBatchBytes_of_pinned : ∀ {vkBytes : ByteArray} {key : CertiFri.P3.Wire.Key},
   CertiFri.P3.Wire.decodeKey vkBytes = some key →
@@ -1033,6 +1035,59 @@ info: @Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_noFixed_field
                                       CertiFri.P3.TightBound.tightBound P.bounds.shards 0 N SQ Q W
 -/
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_noFixed_field_tight
+
+/--
+info: @Ix.Cert.MultiStark.Pinned.ixVerifyAccepts_spec : ∀ {vkBytes claimsBytes proofBytes : ByteArray},
+  Ix.Cert.MultiStark.Pinned.ixVerifyAccepts vkBytes claimsBytes proofBytes = true →
+    ∃ key,
+      CertiFri.P3.Wire.decodeKey vkBytes = some key ∧
+        Ix.Cert.MultiStark.verifyBatchBytes vkBytes claimsBytes proofBytes = true ∧
+          Ix.Cert.MultiStark.Pinned.keyOk key = true ∧
+            Ix.Cert.MultiStark.Pinned.keyedBaseOk key = true ∧
+              Ix.Cert.MultiStark.Pinned.keyedPlainOk key = true ∧
+                key.params.logBlowup = 2 ∧ 128 ≤ key.params.numQueries ∧ key.params.queryPowBits = 20
+-/
+#guard_msgs (whitespace := lax) in #check @Ix.Cert.MultiStark.Pinned.ixVerifyAccepts_spec
+
+/--
+info: @Ix.Cert.MultiStark.FixedTables.programFixedCheck_spec : ∀ {keyBytes sourceBytes : ByteArray},
+  Ix.Cert.MultiStark.FixedTables.programFixedCheck keyBytes sourceBytes = true →
+    ∃ key,
+      CertiFri.P3.Wire.decodeKey keyBytes = some key ∧
+        (Ix.Cert.MultiStark.Pinned.noFixedOk key = true ∨
+          ∃ sys src,
+            Ix.Cert.MultiStark.FixedTables.Source.ofBytes sourceBytes = some src ∧
+              key.toPinnedSystem = some sys ∧
+                CertiFri.Exec.Stark.fixedTraceOk sys (Ix.Cert.MultiStark.FixedTables.fixedTrace sys src.fixedTables) =
+                    true ∧
+                  key.preprocessedCommit =
+                    some
+                      #[CertiFri.P3.FixedKeygen.fixedRoot sys
+                          (Ix.Cert.MultiStark.FixedTables.fixedTrace sys src.fixedTables)])
+-/
+#guard_msgs (whitespace := lax) in #check @Ix.Cert.MultiStark.FixedTables.programFixedCheck_spec
+
+/--
+info: @Ix.Cert.MultiStark.Pinned.ixVerify_hypotheses : ∀ {vkBytes claimsBytes proofBytes sourceBytes : ByteArray},
+  Ix.Cert.MultiStark.Pinned.ixVerifyAccepts vkBytes claimsBytes proofBytes = true →
+    Ix.Cert.MultiStark.FixedTables.programFixedCheck vkBytes sourceBytes = true →
+      ∃ key sys,
+        CertiFri.P3.Wire.decodeKey vkBytes = some key ∧
+          Ix.Cert.MultiStark.verifyBatchBytes vkBytes claimsBytes proofBytes = true ∧
+            Ix.Cert.MultiStark.Pinned.keyOk key = true ∧
+              Ix.Cert.MultiStark.Pinned.keyedBaseOk key = true ∧
+                Ix.Cert.MultiStark.Pinned.keyedPlainOk key = true ∧
+                  key.params.logBlowup = 2 ∧
+                    128 ≤ key.params.numQueries ∧
+                      key.params.queryPowBits = 20 ∧
+                        key.toPinnedSystem = some sys ∧
+                          (Ix.Cert.MultiStark.Pinned.noFixedOk key = true ∨
+                            Ix.Cert.MultiStark.Pinned.noFixedOk key = false ∧
+                              ∃ T,
+                                CertiFri.Exec.Stark.fixedTraceOk sys T = true ∧
+                                  key.preprocessedCommit = some #[CertiFri.P3.FixedKeygen.fixedRoot sys T])
+-/
+#guard_msgs (whitespace := lax) in #check @Ix.Cert.MultiStark.Pinned.ixVerify_hypotheses
 
 /--
 info: @Ix.Cert.MultiStark.Pinned.tableBalanceFp_of_field : ∀ {key : CertiFri.P3.Wire.Key}
