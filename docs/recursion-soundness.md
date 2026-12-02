@@ -102,15 +102,155 @@ bound.
 No `RecSystem` instance for Ix's keys is built: `Good`, `children` and `calls` for the
 aggregation key need C3 and C4 as functions of the extracted trace.
 
-## 7. Older statements
+## 7. Source refinement of the deployed Aiur programs
+
+C3 and C4 need: an accepting run of `MultiStark::ix_aggr` (and of the child verification inside
+it) evaluates the pure mirror of each function it calls. The programs are the Aiur modules of
+`MultiStark/MultiStark/Program.lean`. Status per module, counting `inline fn`:
+
+| Module | Aiur functions | Pure mirror | Mirror theorems | Source refinement proved |
+|---|---|---|---|---|
+| ProofDeserialize | 51 | `StarkWire.readBatchProof` family | `readBatchProof_sound` | 0 |
+| SystemDeserialize | 23 | `StarkWire.readSystem` | `readSystem_sound` | 0 |
+| StarkVerifier: claims | 3 | `StarkWire.readClaims` | `readClaims_sound` | 0 |
+| Transcript | 8 | `CompressWrapPure.chSample*`, `*FiatShamir` | `chSample*_eq_sample*` | 0 |
+| StarkHash (keyed BLAKE3) | 15 | `StarkWire.blake3HashBytesWithCv`, Merkle hashes | `blake3HashBytes_eq_pure` | 0 |
+| Mmcs | 8 | `CompressWrapPure.mmcsVerifyMulti` | `mmcsVerifyMulti_sound` | 0 |
+| Pcs / FRI | 72 | `CompressWrapPure.pcsFriVerify` | `pcsFriVerify_sound` | 0 |
+| StarkVerifier: AIR, LogUp, closure, budgets, batch | 105 | `CompressWrapPure.verifyBatch`, `verifyShard`, `oodLoop` | `verifyBatch_sound`, `verifyShard_sound` | 0 |
+| StarkIO | 1 | — | — | 0 |
+| Recursion entry | 1 | `Ix.Cert.MultiStark.verifyBatchBytes` | — | 0 (`RecursionSourceSound` is a hypothesis) |
+| Aggregation (shapes, sets, child verification) | 102 | `AggregatePure` (helpers name for name) | `verifyAggregateStep_sound`, `verifyChildDigest_sound` | 0 |
+| Aggregate entry | 1 | `AggregatePure.verifyAggregateStep` | — | 0 |
+
+Source refinement: 0 of 392 functions proved.
+
+Further gaps:
+
+* The IxCCAiur mirrors are not connected to `Ix.Cert.MultiStark.verifyBatchBytes`, the verifier
+  whose soundness is proved.
+* `AggregatePure` is not a faithful mirror of the deployed aggregator:
+  * it verifies children through a compress-wrap statement digest that the deployed
+    `aggr_verify_child` does not compute;
+  * it recurses over a whole tree, where the program verifies one step.
+* `verifyAggregateRoot_to_acceptedAggrTree` takes `build`, `liftChild`, `liftRangeShard` and
+  `liftDynLink` as free functions.
+* No `CompressionCert` instance exists, and `VerifyAggregateStepEvalSound` is a free hypothesis
+  about an IxCC-compiled world rather than about `Source.aggregate`.
+
+Route chosen: direct source semantics of the deployed modules, through mirrors generated with
+the generic `Aiur.Generic.Derive.deriveMirrors`/`deriveObs` machinery that IxVM uses, then
+mirror-to-`StarkWire`/`CompressWrapPure` equalities, then a bridge to `verifyBatchBytes`. The
+`CompressionCert` route belongs to the IxCC compilation of `AggregatePure`, not to the deployed
+program, and does not reach `ix_aggr`.
+
+## 8. Compiling the verifier and aggregator with IxCC
+
+Under this design, the verifier and aggregator are Lean programs compiled to Aiur by IxCC. Only
+precompiles stay hand-written in Aiur: byte reads from advice, BLAKE3 and keyed BLAKE3,
+Goldilocks and ext3 arithmetic, the Merkle path check, and the FRI fold. Per-function refinement
+of the hand-written high-level Aiur functions (§7) is then unnecessary.
+
+### What IxCC delivers today
+
+The headline is `CompressionCert.accepted_assertOk_source`
+(IxCCAiur/IxCCAiur/CompressionIntrinsicsProof.lean), with the siblings `accepted_witness_*` and
+`compressionCert_*_{goldilocks,bn254,bls12381}`. Its conclusion is that IxCC's source evaluator
+(`Sem.Lang.run` on the `Src.Program` rebuilt from the Ixon closure) returns `1`. That is a
+statement about the evaluator, not about the Lean function itself.
+
+| Hypothesis | Status |
+|---|---|
+| `FieldCompatible64`, `characteristic` | proved per field |
+| `Recheck.runFir … = .ok f`, `checkTypedWorld`, `f.Covered`, `checkShape` | runnable checks |
+| `cert : CompressionCert` | assumed; no value is constructed anywhere, tests included |
+| `CompressionCert` field `compEq` | a definitional equation with no check behind it |
+| `CompressionCert` fields `artifactBytes` / `digestEq` | not tied to the compiled artifact |
+| `CompressionCert` Bool-check fields (`lowered`, `natCoreOk`, `compressionWorldOk`, `depthPlanOk`) | runnable checks |
+| `bridge : CompressionLowerBridge` | assumed; never constructed |
+| trace facts (`valid`, `signed`, `rooted`, `checked`, …) | supplied by STARK extraction |
+
+The x86 side (`Compiler.compile_sound`, IxCC/IxCCCorrect/Today.lean) is safety-only, with the
+weaknesses Today.lean lists.
+
+### Chain a compiled verifier or aggregator certificate needs
+
+| Link | Status |
+|---|---|
+| accepted proof → extracted rows | proved (CertiFRI, random-oracle model) |
+| rows → `checkMemo`, `rom.Valid` | proved |
+| `checkMemo` → `EvalFn` at the entry | proved, given `cert` |
+| witness wrapper → inner check on byte streams | proved, given `StarkIOWorld` / `KzgIOWorld` |
+| world after intrinsic lowering → world before it | assumed (`CompressionLowerBridge.backward`) |
+| driver passes (InlineFuse, PartialEval, FieldLower, GuessLower, FuelErase, BigNatLower) | not composed; the cert pins the `TypedLower` output, not the deployed artifact |
+| Aiur `EvalFn` → `Sem.Lang.run` | proved only for flat `Nat` arguments below `2^56`; for byte-stream arguments the free hypotheses `VerifyRootEvalSound` / `VerifyAggregateStepEvalSound` stand in |
+| `Src.Program` → the Lean function | not done for StarkWire / CompressWrapPure |
+| pure mirror → `verifyBatchBytes` | decoders and row budget proved (WireBridge); transcript, MMCS, FRI, AIR and LogUp in progress |
+
+### How precompiles enter
+
+1. A Lean function tagged `@[circuit_intrinsic]` is bound to a `CompressionOp`. The families are
+   field, Goldilocks (add … extInv), BLAKE3 (compress, hash, words, packDigest), and witness I/O.
+2. `lowerCompressionProgram` replaces the function's body with a call to a library Aiur function.
+3. The precompile must provide two things:
+   * `CompressionBindingSpec`: the library `EvalFn` refines `EvalFn` of the Lean body. This is the
+     boundary "Lean function with a proved Aiur spec".
+   * A library world contract (`GoldilocksContracts`, `Blake3Contracts`,
+     `Blake3KeyedContracts.ofCheck*`, `StarkIOWorld`), bundled in `CompressionIntrinsicWorld`.
+4. The Merkle path, FRI fold and single ext3 operations have no `CompressionOp` yet. Each needs a
+   new case, a backward lemma and a world check.
+
+### Which Lean function to compile
+
+`Ix.Cert.MultiStark.verifyBatchBytes`, the function CertiFRI's theorems are about, is outside
+IxCC's input language today:
+
+* `ByteArray` / `Array` (`Fir.lower` refuses array primitives);
+* typeclass-generic field and extension code, and structures with function fields;
+* `UInt64` / `UInt32` (`natCoreProgram` requires no word primitives);
+* `Except String`.
+
+The pure mirror (`CompressWrapPure.verifyRootBytesWithFloor`) was written for IxCC:
+
+* monomorphic `ByteList`/`Nat` ADTs, fuel-bounded recursion, no arrays or typeclasses;
+* but it uses `UInt32`/`UInt64` in StarkWire, so `natCoreOk` fails and a `CompressionCert` for
+  it is uninhabitable at HEAD;
+* its decoders accept more than CertiFRI's (WireBridge/Differences.lean);
+* `AggregatePure.verifyAggregateStep` takes a structured witness with no byte decoder, and does
+  not match the deployed aggregation step.
+
+Recommendation: compile the mirror, after removing its word primitives, and close the gap with a
+proved equality to `verifyBatchBytes` on the inputs both accept (the WireBridge, all ten
+components) plus runnable canonicality checks (`BatchCanonical`). Compiling `verifyBatchBytes`
+itself would need array, word, typeclass and `Except` support in IxCC first.
+
+### Vacuous or unsatisfiable patterns in the IxCC route
+
+* `compressionCert_aggregateStep_accepted`: `decodeWitness` is free. With
+  `decodeWitness := fun _ => goodW`, `href` holds and the conclusion says nothing about the trace.
+* `CompressionBindingSpec`, `.witness` case, and `KernelPrimBindingSpec.scalarNat`: they require
+  `EvalFn` for every result and every heap extension. With `EvalFn.deterministic` on hint-free
+  bodies this is unsatisfiable.
+* IxVM placeholder intrinsics: `IxVM.Wire.blake3Hash bs := bs` and one-byte I/O stubs make a
+  `.blake3` binding unsatisfiable. `aliasedTypedCert_ixvm_verifyClaim_sound` concerns those stubs,
+  and its `∃ env, KernelModelBundle` does not bind `env` to the digest.
+* `artifactBytes` / `digestEq` in `CompressionCert`, `TypedCert` and `AliasedTypedCert` hold for
+  any bytes.
+* `VerifyRootEvalSound`, `VerifyAggregateStepEvalSound` and `RecursionSourceSound` are free
+  "Sound" propositions with no instance.
+* `CompressionCert` for StarkWire is uninhabitable today (`natCoreOk`), so every theorem over it
+  is vacuous for that program.
+
+## 9. Older statements
 
 * `Ix.Cert.Aggr.MonolithicRom` bounds forgery over one shared oracle under the hypothesis
   `hExtract`, which asserts that a forgery yields an oracle-supported transcript that is not
   doomed. That hypothesis carries the whole extraction argument and is free; the
   `starkTensor` instance also needs `shards ≤ 2`. Its bounds are conditional on `hExtract`.
-* `aggregated_root_sound*` (`Ix.Cert.Aggr.EndToEnd`) take a list `nodeProbs` with no relation to
-  any experiment; `nodeProbs.sum ≤ M ε` is arithmetic.
-* Collision disjuncts in the `Aggr` files (`HasTreeCollision`, `MultiStarkCollision`,
+* `aggregated_root_sound*` (`Ix.Cert.Aggr.EndToEnd`) and `acceptedAggrTree_refines_derivation19`
+  are deterministic statements about one accepted tree. They say nothing about whether the child
+  proofs carry true statements; that composition is `prob_tree_not_good_le`.
+* Collision disjuncts in the `Aggr` files (`MultiStarkCollision`,
   `View.HashedCollision`, `GenuineCollision`) range over byte strings the run hashed or the view
   holds, so they are not true by counting. They are statements about one execution, not events of
   an experiment, and no probability is attached to them. `View.HashedCollision` with a view that
