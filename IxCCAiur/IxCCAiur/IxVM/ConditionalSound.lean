@@ -707,20 +707,27 @@ theorem runInterleavedWith_conditional_sound (V : Type w) [SetTheory V]
     let p := match allowNativePrims with
       | true => primEnableForPlan (mkFinalTrie planned) steps
       | false => PrimEnable.none
+    have h' : (match execInterleavedFinalLoop (resolveEvEntries rt hashWordsFn st rt.evidence).1
+          (mkFinalEnvWithPrim p (mkFinalTrie planned) 0, 0, Env.empty) steps with
+        | none => none
+        | some (ctx', limit', env') =>
+          match Nat.beq limit' planned.length with
+          | true => some (ctx', env')
+          | false => none) = some res := by
+      cases allowNativePrims <;> exact h
+    have hLeafP : InterleavedLeafCoherent V rt hashWordsFn st X p := by
+      cases allowNativePrims <;> exact hLeaf planned steps hplan
     cases hexec : execInterleavedFinalLoop (resolveEvEntries rt hashWordsFn st rt.evidence).1
         (mkFinalEnvWithPrim p (mkFinalTrie planned) 0, 0, Env.empty) steps with
-    | none =>
-      have hexec0 := hexec; dsimp only [p] at hexec0
-      rw [hexec0] at h; exact nomatch h
+    | none => rw [hexec] at h'; exact nomatch h'
     | some fin =>
       obtain ⟨ctx', limit', env'⟩ := fin
-      have hexec0 := hexec; dsimp only [p] at hexec0
-      rw [hexec0] at h; dsimp only at h
+      rw [hexec] at h'; dsimp only at h'
       cases hlim : Nat.beq limit' planned.length with
-      | false => rw [hlim] at h; exact nomatch h
+      | false => rw [hlim] at h'; exact nomatch h'
       | true =>
-        rw [hlim] at h
-        cases h
+        rw [hlim] at h'
+        cases h'
         have hlimEq : limit' = planned.length := (natBeq_eq_true limit' planned.length).mp hlim
         obtain ⟨hwitA, hwitO⟩ := planInterleavedLoop_steps_witnessed st.order .empty
           { trie := KeyTrie.empty, env := Env.empty, revPlanned := [] } [] planned steps
@@ -738,7 +745,7 @@ theorem runInterleavedWith_conditional_sound (V : Type w) [SetTheory V]
         have hprim0 : (mkFinalEnvWithPrim p (mkFinalTrie planned) 0).prim = p := rfl
         have hExt0 : EnvExtThmBlind Env.empty X := EnvExtThmBlind.of_envExt (envExt_empty X)
         obtain ⟨X', ht', _, _, hag', _, _, hfa', hXX', hM', hx', hsched⟩ :=
-          execInterleavedFinalLoop_leafSchedule (hLeaf planned steps hplan) steps hprim0
+          execInterleavedFinalLoop_leafSchedule hLeafP steps hprim0
             hwitA hwitO hinv hwfT hag0 hnlaEnd hcaps0 StoreInv.empty RecCtorsResolved.empty
             NatOpGuardInv.empty (PrimEnableValidND.empty p) (EnvExt.refl X) hM hExt0 hexec
         refine ⟨X', hXX', hM', hx', ht'.symm ▸ hinv, hfa', ?_, hsched⟩

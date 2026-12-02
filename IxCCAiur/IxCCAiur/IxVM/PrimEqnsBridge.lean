@@ -3354,7 +3354,7 @@ private theorem checkOneRoleEqDefeqStrict_of_FO {ctx : FinalEnv .anon}
                       | true =>
                         dsimp only at h ⊢
                         cases hv : eq.vars with
-                        | nil => rw [hv] at h; rfl
+                        | nil => rw [hv] at h
                         | cons _ _ =>
                           rw [hv] at h; dsimp only at h ⊢
                           simpa only [outerLamPwOkFO_eq] using h
