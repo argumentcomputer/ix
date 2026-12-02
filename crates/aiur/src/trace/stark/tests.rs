@@ -305,13 +305,16 @@ fn sliced_lookup_writer_matches_graph_and_retained_proof() {
       [MEMSEG, 1, (rom_lanes(1) + 2) as u64].map(Val::from_u64).to_vec(),
     ),
   ];
-  let reference = backend.system.prove_batch_with(
-    &backend.key,
-    &[vec![claim]],
-    messages,
-    Retention::Retain,
-    |_| SystemWitness::from_stage_1(traces.clone(), &backend.system),
-  );
+  let reference = backend
+    .system
+    .prove_batch_with(
+      &backend.key,
+      &[vec![claim]],
+      messages,
+      Retention::Retain,
+      |_| SystemWitness::from_stage_1(traces.clone(), &backend.system),
+    )
+    .unwrap();
   for retention in [Retention::Retain, Retention::Regenerate] {
     let proof = backend
       .prove_batch_stage_1("root", &[3], &[9], traces.clone(), 4, retention)

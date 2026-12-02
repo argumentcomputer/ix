@@ -2188,7 +2188,15 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       .iter()
       .map(|shard| {
         let main_cells: u128 = shard.main.iter().map(|&(_, c)| c).sum();
-        main_cells * 8 * (blowup + 1) + shard.tallest as u128 * blowup * 64
+        let lookup_main_cells: u128 = shard
+          .main
+          .iter()
+          .filter(|&&(ci, _)| self.system.circuits[ci].num_lookups > 0)
+          .map(|&(_, c)| c)
+          .sum();
+        main_cells * 8 * blowup
+          + lookup_main_cells * 8
+          + shard.tallest as u128 * blowup * 64
       })
       .collect();
     let extra_peak: Vec<u128> = terms

@@ -34,6 +34,7 @@ pub struct PhaseTimings {
   pub shards_total: usize,
   pub shards_retained: usize,
   pub shards_regenerated: usize,
+  pub stage1_trees_reused: usize,
 }
 
 /// A streamed proof, the time its prover waited for witnesses, whether
@@ -812,6 +813,9 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     let shards_regenerated = plan.shards - shards_retained;
     let mut headers: Vec<_> = (0..plan.shards).map(|_| None).collect();
     let mut retained: Vec<_> = (0..plan.shards).map(|_| None).collect();
+    let mut retained_trees: Vec<
+      Option<multi_stark::config::RetainedStage1Tree>,
+    > = (0..plan.shards).map(|_| None).collect();
     let mut lookup_budget = 1u128;
     let mut s1_commit_r1_seconds = 0.0;
     let round1_start = std::time::Instant::now();
@@ -826,17 +830,25 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
         return Err("batch height/lookup budget exceeds field".into());
       }
       let s1_start = std::time::Instant::now();
-      let stage = self.system.prove_stage_1(witness);
+      let stage = if retained_flags[shard] {
+        self.system.prove_stage_1(witness)
+      } else {
+        self.system.prove_stage_1_header_only(witness)
+      };
       s1_commit_r1_seconds += s1_start.elapsed().as_secs_f64();
       let claims = if shard == 0 { vec![claim.as_slice()] } else { vec![] };
       headers[shard] = Some(stage.header(&claims));
       if retained_flags[shard] {
         retained[shard] = Some(stage);
+      } else {
+        retained_trees[shard] = self.system.extract_stage_1_tree(&stage);
       }
     }
     let round1_seconds = round1_start.elapsed().as_secs_f64();
     let headers = headers.into_iter().map(Option::unwrap).collect();
     let preamble = multi_stark::batch::BatchPreamble { headers, messages };
+    let transcript = self.system.batch_transcript(&preamble);
+    let pins = multi_stark::pinning::BatchPins::default();
 
     // Prove retained shards first (in the caller's peak-minimizing order so
     // retained commitments free VRAM as early as possible), then regenerate
@@ -867,6 +879,7 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     let mut proofs: Vec<_> = (0..plan.shards).map(|_| None).collect();
     let mut s1_commit_r2_seconds = 0.0;
     let mut shard_prove_seconds = 0.0;
+    let mut stage1_trees_reused = 0usize;
     let round2_start = std::time::Instant::now();
     for shard in r2_retained.into_iter().chain(r2_unretained) {
       let claims = if shard == 0 { vec![claim.as_slice()] } else { vec![] };
@@ -875,8 +888,13 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       } else {
         let witness = supply(shard)?;
         self.check_prepared_shape(&witness)?;
+        let retained_tree = retained_trees[shard].take();
+        if retained_tree.is_some() {
+          stage1_trees_reused += 1;
+        }
         let s1_start = std::time::Instant::now();
-        let stage = self.system.prove_stage_1(witness);
+        let stage =
+          self.system.prove_stage_1_with_retained_tree(witness, retained_tree);
         s1_commit_r2_seconds += s1_start.elapsed().as_secs_f64();
         if stage.header(&claims) != preamble.headers[shard] {
           return Err(format!("streamed shard {shard} changed between rounds"));
@@ -886,13 +904,14 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       let prove_start = std::time::Instant::now();
       let shard_proof = self
         .system
-        .prove_batch_shard(&self.key, stage, &claims, &preamble, shard);
+        .prove_batch_shard(&self.key, stage, &claims, &transcript, &pins, shard)
+        .map_err(|e| format!("streamed shard {shard} proving failed: {e:?}"))?;
       shard_prove_seconds += prove_start.elapsed().as_secs_f64();
       proofs[shard] = Some(shard_proof);
     }
     let round2_seconds = round2_start.elapsed().as_secs_f64();
     let proofs = proofs.into_iter().map(Option::unwrap).collect();
-    let proof = BatchProof { preamble, proofs };
+    let proof = BatchProof { preamble, pinned: Vec::new(), proofs };
     let verify_seconds = if schedule.verify {
       let verify_start = std::time::Instant::now();
       self.verify_batch(entry, args, output, &proof)?;
@@ -910,17 +929,19 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       shards_total: plan.shards,
       shards_retained,
       shards_regenerated,
+      stage1_trees_reused,
     };
     if std::env::var_os("AIUR_PHASE_TIMERS").is_some()
       || std::env::var_os("AIUR_POPULATION_REPORT").is_some()
     {
       eprintln!(
-        "[aiur/stark] phases: shards={} retained={} regen={} round1={:.3}s \
-         (s1_commit={:.3}s) round2={:.3}s (s1_recommit={:.3}s, prove={:.3}s) \
-         verify={:.3}s",
+        "[aiur/stark] phases: shards={} retained={} regen={} trees_reused={} \
+         round1={:.3}s (s1_commit={:.3}s) round2={:.3}s (s1_recommit={:.3}s, \
+         prove={:.3}s) verify={:.3}s",
         phases.shards_total,
         phases.shards_retained,
         phases.shards_regenerated,
+        phases.stage1_trees_reused,
         phases.round1_seconds,
         phases.s1_commit_r1_seconds,
         phases.round2_seconds,
@@ -1409,12 +1430,9 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     let mut supplied = vec![0u8; shards];
     let fixed_cells: Vec<_> = traces.iter().map(|t| t.values.len()).collect();
     let mut traces = traces;
-    let proof = self.system.prove_batch_with(
-      &self.key,
-      &claims,
-      messages,
-      retention,
-      |shard| {
+    let proof = self
+      .system
+      .prove_batch_with(&self.key, &claims, messages, retention, |shard| {
         #[cfg(feature = "trace-profile")]
         let profile = super::profile::Span::new("shard_copy", 0);
         supplied[shard] += 1;
@@ -1435,8 +1453,8 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
           );
         }
         PreparedWitness::from(self.witness_from_main(sliced))
-      },
-    );
+      })
+      .map_err(|e| format!("batch proving failed: {e:?}"))?;
     self.verify_batch(entry, args, output, &proof)?;
     Ok(proof)
   }
