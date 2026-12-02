@@ -3914,7 +3914,7 @@ mod tests {
         ConstantInfo::Defn(Definition {
           kind: DefKind::Definition,
           safety: ix_common::env::DefinitionSafety::Safe,
-          hints: ix_common::env::ReducibilityHints::Regular(1),
+          asserts: ixon::DefAsserts::default(),
           lvls: 0,
           typ: Arc::new(Expr::Sort(0)),
           value: Arc::new(Expr::Sort(0)),
@@ -3931,7 +3931,7 @@ mod tests {
         ConstantInfo::Defn(Definition {
           kind: DefKind::Definition,
           safety: ix_common::env::DefinitionSafety::Safe,
-          hints: ix_common::env::ReducibilityHints::Regular(1),
+          asserts: ixon::DefAsserts::default(),
           lvls: 0,
           typ: Arc::new(Expr::Ref(0, vec![])),
           value: Arc::new(Expr::Ref(0, vec![])),
@@ -3948,7 +3948,7 @@ mod tests {
         ConstantInfo::Defn(Definition {
           kind: DefKind::Definition,
           safety: ix_common::env::DefinitionSafety::Safe,
-          hints: ix_common::env::ReducibilityHints::Regular(1),
+          asserts: ixon::DefAsserts::default(),
           lvls: 0,
           typ: Arc::new(Expr::Sort(0)),
           value: Arc::new(Expr::Nat(0)),
