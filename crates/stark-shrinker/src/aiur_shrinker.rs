@@ -2955,6 +2955,181 @@ mod tests {
       bd_v6.summary_line(),
       bd_zk.summary_line()
     );
+
+    // 4. Full v3 envelope + AiurKeys + cross-mode re-header tamper matrix.
+    let inner_vk_digest = [0x22; 32];
+    let claim_digest = [0x33; 32];
+    let pinned_v6 = synthetic_key(
+      ShrinkMode::Stark128,
+      AIUR_FAST_PARAMS,
+      AiurKeyPolicy::Pinned,
+      &sys_v6.vk_digest,
+    );
+    let pinned_zk = synthetic_key(
+      ShrinkMode::Stark128Zk,
+      AIUR_FAST_PARAMS,
+      AiurKeyPolicy::Pinned,
+      &sys_zk.vk_digest,
+    );
+    assert_ne!(pinned_v6, pinned_zk);
+    let pins = AiurPins::new(vec![
+      AiurPin {
+        mode: ShrinkMode::Stark128,
+        params: AIUR_FAST_PARAMS,
+        digest: pinned_v6,
+      },
+      AiurPin {
+        mode: ShrinkMode::Stark128Zk,
+        params: AIUR_FAST_PARAMS,
+        digest: pinned_zk,
+      },
+    ])
+    .unwrap();
+    let keys = AiurKeys::Pinned(&pins);
+
+    // Build canonical v3 envelopes carrying the real compact-v1 payloads.
+    let make_env = |mode: ShrinkMode,
+                    key_policy: AiurKeyPolicy,
+                    vk_digest: [u8; 32],
+                    proof_bytes: Vec<u8>| {
+      let header = AiurShrinkHeader {
+        mode,
+        params: AIUR_FAST_PARAMS,
+        hops: PINNED_HOPS,
+        lowering: PINNED_LOWERING,
+        zk_randomizer_width: u16::try_from(mode.expected_randomizer_width())
+          .unwrap(),
+        min_log_degree: u16::try_from(mode.expected_min_log_degree(
+          AIUR_FAST_PARAMS.num_queries,
+          AIUR_FAST_PARAMS.max_log_arity,
+        ))
+        .unwrap(),
+        shrinker_vk_digest: vk_digest,
+        inner_vk_digest,
+        claim_digest,
+        key_policy,
+        proof_len: u64::try_from(proof_bytes.len()).unwrap(),
+      };
+      AiurShrinkEnvelope { header, proof_bytes }.to_bytes().unwrap()
+    };
+
+    let env_v6 = make_env(
+      ShrinkMode::Stark128,
+      AiurKeyPolicy::Pinned,
+      pinned_v6,
+      compact_v6.clone(),
+    );
+    let env_zk = make_env(
+      ShrinkMode::Stark128Zk,
+      AiurKeyPolicy::Pinned,
+      pinned_zk,
+      compact_zk.clone(),
+    );
+
+    // Header admission passes on honest pinned envelopes.
+    let h_v6 = peek_aiur_header(&env_v6).unwrap();
+    let h_zk = peek_aiur_header(&env_zk).unwrap();
+    admit(keys, &h_v6, &pinned_v6).unwrap();
+    admit(keys, &h_zk, &pinned_zk).unwrap();
+
+    // Re-header raw compact-v1 v6 proof as v6-zk (with valid pinned v6-zk VK!)
+    // and vice versa: header passes, but compact_codec decode MUST fail!
+    let forged_as_zk = make_env(
+      ShrinkMode::Stark128Zk,
+      AiurKeyPolicy::Pinned,
+      pinned_zk,
+      compact_v6,
+    );
+    admit(keys, &peek_aiur_header(&forged_as_zk).unwrap(), &pinned_zk).unwrap();
+    assert!(
+      compact_codec::decode_v6_zk(
+        &sys_zk,
+        &AiurShrinkEnvelope::from_bytes(&forged_as_zk).unwrap().proof_bytes
+      )
+      .is_err(),
+      "v6-zk decoder accepted re-headered raw v6 compact-v1 proof"
+    );
+
+    let forged_as_v6 = make_env(
+      ShrinkMode::Stark128,
+      AiurKeyPolicy::Pinned,
+      pinned_v6,
+      compact_zk,
+    );
+    admit(keys, &peek_aiur_header(&forged_as_v6).unwrap(), &pinned_v6).unwrap();
+    assert!(
+      compact_codec::decode_v6(
+        &sys_v6,
+        &AiurShrinkEnvelope::from_bytes(&forged_as_v6).unwrap().proof_bytes
+      )
+      .is_err(),
+      "v6 decoder accepted re-headered raw v6-zk compact-v1 proof"
+    );
+
+    // proof_len mismatch in envelope builder and wire bytes rejected.
+    let mut bad_len_env = AiurShrinkEnvelope::from_bytes(&env_v6).unwrap();
+    bad_len_env.header.proof_len += 1;
+    assert!(bad_len_env.to_bytes().is_err());
+
+    // verify_aiur_with_package fails closed on LeanWideV1 without exporter and
+    // on truncated/corrupted outer `.ixa` package bytes.
+    let stmt =
+      Statement { key_digest: inner_vk_digest, claims_digest: claim_digest };
+    let opts = AiurShrinkerOptions::default();
+    let lean_wide_env = dummy_v3_envelope(
+      ShrinkMode::Stark128,
+      AIUR_FAST_PARAMS,
+      1,
+      AiurLowering::LeanWideV1,
+    );
+    let err_no_exp = verify_aiur_with_package(
+      AiurPackages { outer: b"not-an-ixa", hop1: None, hop1_layout: None },
+      &lean_wide_env,
+      None,
+      &stmt,
+      &opts,
+      None,
+      AiurKeys::Development,
+    )
+    .unwrap_err();
+    assert!(err_no_exp.contains("wide_export"), "{err_no_exp}");
+
+    let err_corrupt_pkg = verify_aiur_with_package(
+      AiurPackages { outer: b"truncated-ixa", hop1: None, hop1_layout: None },
+      &env_v6,
+      Some(ShrinkMode::Stark128),
+      &stmt,
+      &opts,
+      None,
+      keys,
+    )
+    .unwrap_err();
+    assert!(!err_corrupt_pkg.is_empty());
+  }
+
+  #[test]
+  fn v3_verifier_admits_only_the_shipped_profiles() {
+    for mode in [ShrinkMode::Stark128, ShrinkMode::Stark128Zk] {
+      for params in [AIUR_DEFAULT_PARAMS, AIUR_FAST_PARAMS, AIUR_COMPACT_PARAMS]
+      {
+        let h = synthetic_header(mode, params, AiurKeyPolicy::Pinned, [0; 32]);
+        assert_eq!(
+          admitted_aiur_profile(&h, &AIUR_PROFILES).unwrap(),
+          (mode, params)
+        );
+      }
+      // Floor-passing but unadmitted profiles MUST be rejected fail-closed.
+      for params in [
+        OuterFriParams::CUDA_COMPACT_128,
+        OuterFriParams { num_queries: 59, ..AIUR_DEFAULT_PARAMS },
+        OuterFriParams { query_proof_of_work_bits: 32, ..AIUR_FAST_PARAMS },
+      ] {
+        params.check().unwrap();
+        let h = synthetic_header(mode, params, AiurKeyPolicy::Pinned, [0; 32]);
+        let err = admitted_aiur_profile(&h, &AIUR_PROFILES).unwrap_err();
+        assert!(err.contains("not an admitted"), "{err}");
+      }
+    }
   }
 
   fn build_tiny_inner_v6_proof() -> (Vec<u8>, Vec<u8>, Vec<u8>) {

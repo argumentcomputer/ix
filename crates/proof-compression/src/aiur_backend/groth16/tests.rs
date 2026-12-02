@@ -729,3 +729,159 @@ fn dev_phase1_initial_pk_supports_verified_phase2_transcript() {
   verify_evm_bytes(&pk.vk, &publics, &proof.to_evm_bytes())
     .expect("verify 256B evm proof");
 }
+
+#[test]
+fn phase2_ceremony_extended_negative_tamper_controls() {
+  use super::setup::{
+    Phase1Powers, Phase2Transcript, load_release_aztec_ignition_phase1_prefix,
+    setup_from_phase1_phase2, specialize_phase1_to_initial_pk,
+    verify_external_phase2_ceremony,
+  };
+  use crate::kzg::Srs;
+  use ark_ff::Zero;
+  use std::io::Write;
+
+  let r1cs = fermat_demo_r1cs();
+  let domain_size = r1cs.domain_size();
+  let phase1 = Phase1Powers::from_dev_seed(domain_size, b"phase2-ext-neg");
+  let pk_init = specialize_phase1_to_initial_pk(&r1cs, &phase1).unwrap();
+  let contribs =
+    [("alice", Fr::from(101u64)), ("bob", Fr::from(202u64)), ("carol", Fr::from(303u64))];
+  let (pk, _vk, transcript, _) =
+    setup_from_phase1_phase2(&r1cs, &phase1, &contribs, false).unwrap();
+  transcript.verify(&pk_init, &pk).unwrap();
+
+  let shift_g1 = |p: ark_bn254::G1Affine| {
+    (G1Projective::from(p) + G1Projective::generator()).into_affine()
+  };
+  let shift_g2 = |p: G2Affine| {
+    (G2Projective::from(p) + G2Projective::generator()).into_affine()
+  };
+
+  // 1. Zero contribution scalar refused.
+  let mut zero_pk = pk_init.clone();
+  let mut zero_tr = Phase2Transcript::new(&pk_init);
+  assert!(zero_tr.contribute(&mut zero_pk, Fr::zero(), "zero").is_err());
+
+  // 2. Tampered h_query (single element AND linear-cancellation attack) rejected.
+  let mut bad_h = pk.clone();
+  bad_h.h_query[0] = shift_g1(bad_h.h_query[0]);
+  assert!(transcript.verify(&pk_init, &bad_h).is_err());
+  if pk.h_query.len() >= 2 {
+    let mut bad_h_lin = pk.clone();
+    let mut h = blake3::Hasher::new();
+    h.update(b"ix/groth16/bn254/phase2-bind/v1");
+    h.update(&transcript.final_digest());
+    h.update(&0u64.to_le_bytes());
+    let mut wide = [0u8; 64];
+    h.finalize_xof().fill(&mut wide);
+    let r_stale = Fr::from_le_bytes_mod_order(&wide);
+    let x = G1Projective::generator();
+    bad_h_lin.h_query[0] =
+      (G1Projective::from(bad_h_lin.h_query[0]) + x * r_stale).into_affine();
+    bad_h_lin.h_query[1] =
+      (G1Projective::from(bad_h_lin.h_query[1]) - x).into_affine();
+    assert!(
+      transcript.verify(&pk_init, &bad_h_lin).is_err(),
+      "linear-cancellation tampering of h_query must be rejected"
+    );
+  }
+
+  // 3. Broken delta_m_g2 chaining, G1/G2 delta mismatch, and tampered chain
+  //    hashes / contributor_label rejected.
+  let mut bad_dm = transcript.clone();
+  bad_dm.contributions[1].delta_m_g2 = shift_g2(bad_dm.contributions[1].delta_m_g2);
+  assert!(bad_dm.verify(&pk_init, &pk).is_err());
+
+  let mut bad_g2 = transcript.clone();
+  bad_g2.contributions[1].delta_g2_after =
+    shift_g2(bad_g2.contributions[1].delta_g2_after);
+  assert!(bad_g2.verify(&pk_init, &pk).is_err());
+
+  let mut bad_prev = transcript.clone();
+  bad_prev.contributions[1].prev_digest[0] ^= 1;
+  assert!(bad_prev.verify(&pk_init, &pk).is_err());
+
+  let mut bad_next = transcript.clone();
+  bad_next.contributions[1].next_digest[0] ^= 1;
+  assert!(bad_next.verify(&pk_init, &pk).is_err());
+
+  let mut bad_label = transcript.clone();
+  bad_label.contributions[1].contributor_label = "mallory".into();
+  assert!(bad_label.verify(&pk_init, &pk).is_err());
+
+  // 4. Tampering any immutable Phase-1 proving key element rejected.
+  let mut bad_ic = pk.clone();
+  bad_ic.vk.ic[0] = shift_g1(bad_ic.vk.ic[0]);
+  assert!(transcript.verify(&pk_init, &bad_ic).is_err());
+
+  let mut bad_alpha = pk.clone();
+  bad_alpha.vk.alpha_g1 = shift_g1(bad_alpha.vk.alpha_g1);
+  assert!(transcript.verify(&pk_init, &bad_alpha).is_err());
+
+  let mut bad_beta2 = pk.clone();
+  bad_beta2.vk.beta_g2 = shift_g2(bad_beta2.vk.beta_g2);
+  assert!(transcript.verify(&pk_init, &bad_beta2).is_err());
+
+  let mut bad_a = pk.clone();
+  bad_a.a_query[0] = shift_g1(bad_a.a_query[0]);
+  assert!(transcript.verify(&pk_init, &bad_a).is_err());
+
+  let mut bad_b2 = pk.clone();
+  bad_b2.b_g2_query[0] = shift_g2(bad_b2.b_g2_query[0]);
+  assert!(transcript.verify(&pk_init, &bad_b2).is_err());
+
+  // 5. verify_external_phase2_ceremony provenance matrix: BOTH phase1.is_ceremony
+  //    AND external_ceremony_attested must be true to clear `is_development()`.
+  let dev_p1_attested =
+    verify_external_phase2_ceremony(&r1cs, &phase1, &pk, &transcript, true)
+      .unwrap();
+  assert!(
+    dev_p1_attested.is_development(),
+    "dev Phase-1 with external_ceremony_attested=true must stay development"
+  );
+  let mut cer_p1 = phase1;
+  cer_p1.is_ceremony = true;
+  let cer_p1_unattested =
+    verify_external_phase2_ceremony(&r1cs, &cer_p1, &pk, &transcript, false)
+      .unwrap();
+  assert!(
+    cer_p1_unattested.is_development(),
+    "ceremony Phase-1 with external_ceremony_attested=false must stay development"
+  );
+
+  // 6. load_release_aztec_ignition_phase1_prefix refuses a valid-progression
+  //    dev SRS whose anchors differ from pinned Aztec Ignition.
+  let dev_srs = Srs::<crate::kzg::curve::Bn254>::unsafe_dev_setup(
+    16,
+    b"not-ignition-phase1",
+  );
+  let dir = crate::test_support::TempDir::new("groth16-release-p1-neg");
+  let srs_path = dir.join("dev-srs.bin");
+  let mut bytes =
+    u32::try_from(dev_srs.g1.len()).unwrap().to_be_bytes().to_vec();
+  for p in &dev_srs.g1 {
+    for v in [p.x, p.y] {
+      let raw = v.into_bigint().to_bytes_be();
+      bytes.resize(bytes.len() + 32 - raw.len(), 0);
+      bytes.extend_from_slice(&raw);
+    }
+  }
+  for p in [dev_srs.g2, dev_srs.tau_g2] {
+    for v in [p.x.c1, p.x.c0, p.y.c1, p.y.c0] {
+      let raw = v.into_bigint().to_bytes_be();
+      bytes.resize(bytes.len() + 32 - raw.len(), 0);
+      bytes.extend_from_slice(&raw);
+    }
+  }
+  for v in [dev_srs.g1[0].x, dev_srs.g1[0].y] {
+    let raw = v.into_bigint().to_bytes_be();
+    bytes.resize(bytes.len() + 32 - raw.len(), 0);
+    bytes.extend_from_slice(&raw);
+  }
+  const VK_BYTES: usize = 2 * 128 + 64 + 2 * 2 * 66 * 2 * 64;
+  bytes.resize(4 + dev_srs.g1.len() * 64 + VK_BYTES, 0);
+  std::fs::File::create(&srs_path).unwrap().write_all(&bytes).unwrap();
+  let err = load_release_aztec_ignition_phase1_prefix(&srs_path, 8).unwrap_err();
+  assert!(err.contains("Ignition"), "unexpected error: {err}");
+}

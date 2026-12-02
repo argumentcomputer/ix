@@ -3,6 +3,7 @@ import IxCCAiur.IxVM.IxonWire
 import IxCK.Kernel.Checker
 import IxCK.Kernel.Checker.Silent
 import IxCK.Kernel.Checker.FinalCheck
+import Blake3.Pure
 
 /-! # Full Single-Source `IxVM::verify_claim` Verifier (`IxCCAiur.IxVM.ClaimVerify`)
 
@@ -8535,5 +8536,1320 @@ def verifyBindingPure (store : PureStore) (hashFn : ByteList → ByteList)
   effPreForDecls true false [dDiv] == false &&
   effPreForDecls true true [dDiv] == true &&
   effPreForDecls false true [dOther] == false
+
+
+/-! ## Section 8: Authenticated Witness Store (`AuthStore`) & Oracle-Indexed `verifyClaimWith`
+
+Provides the **non-vacuous**, cryptographically authenticated semantic counterpart of
+`verifyClaimCircuit` using real pure-Lean `Blake3.Pure.digest` (`blake3PureWords`) and
+an explicit authenticated witness store `AuthStore` across all 7 host I/O channels
+(`0`=claim, `1`=trees, `2`=consts, `3`=tags, `4`=blobs, `6`=roles, `7`=models).
+
+Unlike the dummy Fir elaboration anchors in `Wire.lean:1230-1305` (which are rewritten
+away by `CompressionIntrinsics.lowerCompressionProgram`), `verifyClaimWith S d0..d7`:
+* looks up the claim bytes at `S.claim ⟨d0..d7⟩` and checks `blake3PureWords claimBytes = ⟨d0..d7⟩`;
+* authenticates every role table (`S.roles`), constant (`S.consts`), literal blob (`S.blobs`),
+  and Merkle assumption tree (`S.trees`) under real `Blake3.Pure.digest`;
+* dispatches all 6 valid claim variants (`Eval`, `Check`, `CheckEnv`, `Reveal`, `Contains`,
+  `Binding`) with 100% algorithmic parity with `verifyClaimCircuit`;
+* is constructively satisfiable (`verifyClaimWith S d0..d7 = 1` inhabited in `Soundness.lean`
+  and tested on real `IxonFixtures` in `Fixtures.lean`). -/
+
+/-- Real pure-Lean 32-byte BLAKE3 digest of a `ByteList` via `Blake3.Pure.digest`. -/
+def blake3PureBytes (bs : ByteList) : ByteList :=
+  byteListOfUInt8List (Blake3.Pure.digest (byteListToUInt8List bs)).toList
+
+/-- Real pure-Lean 8-word little-endian BLAKE3 digest of a `ByteList`. -/
+def blake3PureWords (bs : ByteList) : DigestWords :=
+  digestWordsOfByteList (blake3PureBytes bs)
+
+theorem blake3PureWords_allLt32 (bs : ByteList) : (blake3PureWords bs).allLt32 :=
+  parseAddrWords_ofUInt8List_allLt32 (Blake3.Pure.digest (byteListToUInt8List bs)).toList
+
+/-- **Authenticated witness store (`AuthStore`)** for `IxVM::verify_claim`:
+maps each 8-word `DigestWords` key to witness bytes/tags across all 7 host channels,
+carrying real `Blake3.Pure.digest` authenticity invariants (`claimAuth`, `constAuth`,
+`blobAuth`, `roleAuth`) and `< 2^56` range bounds on channel-3 reducibility tags. -/
+structure AuthStore where
+  claim  : DigestWords → Option ByteList
+  trees  : DigestWords → Option ByteList
+  consts : DigestWords → Option ByteList
+  tags   : DigestWords → Nat
+  blobs  : DigestWords → Option ByteList
+  roles  : DigestWords → Option ByteList
+  models : DigestWords → Option ByteList
+  claimAuth : ∀ k bs, claim k = some bs → blake3PureWords bs = k
+  constAuth : ∀ k bs, consts k = some bs → blake3PureWords bs = k
+  blobAuth  : ∀ k bs, blobs k = some bs → blake3PureWords bs = k
+  roleAuth  : ∀ k bs, roles k = some bs → blake3PureWords bs = k
+  tagBound  : ∀ k, tags k < 2 ^ 56
+
+/-- The empty `AuthStore`. -/
+def AuthStore.empty : AuthStore where
+  claim := fun _ => none
+  trees := fun _ => none
+  consts := fun _ => none
+  tags := fun _ => 0
+  blobs := fun _ => none
+  roles := fun _ => none
+  models := fun _ => none
+  claimAuth := fun _ _ h => nomatch h
+  constAuth := fun _ _ h => nomatch h
+  blobAuth := fun _ _ h => nomatch h
+  roleAuth := fun _ _ h => nomatch h
+  tagBound := fun _ => by decide
+
+/-- Lookup in a finite `DigestWords × ByteList` association list. -/
+def assocLookupBytes (k : DigestWords) : List (DigestWords × ByteList) → Option ByteList
+  | [] => none
+  | (a, v) :: rest => if digestWordsEq a k then some v else assocLookupBytes k rest
+
+/-- Authenticated lookup in a finite `DigestWords × ByteList` list: returns `some bs`
+only when `blake3PureWords bs = k`. -/
+def assocLookupAuth (k : DigestWords) (xs : List (DigestWords × ByteList)) : Option ByteList :=
+  match assocLookupBytes k xs with
+  | none => none
+  | some bs => if digestWordsEq (blake3PureWords bs) k then some bs else none
+
+theorem assocLookupAuth_sound {k : DigestWords} {xs : List (DigestWords × ByteList)}
+    {bs : ByteList} (h : assocLookupAuth k xs = some bs) :
+    blake3PureWords bs = k := by
+  unfold assocLookupAuth at h
+  cases hl : assocLookupBytes k xs with
+  | none => rw [hl] at h; cases h
+  | some v =>
+    rw [hl] at h
+    dsimp only at h
+    cases heq : digestWordsEq (blake3PureWords v) k with
+    | false => rw [heq] at h; cases h
+    | true =>
+      rw [heq] at h
+      simp only [↓reduceIte, Option.some.injEq] at h
+      subst h
+      exact (digestWordsEq_iff (blake3PureWords v) k).mp heq
+
+/-- Bounded `< 2^56` lookup in a finite `DigestWords × Nat` tag list. -/
+def assocLookupTagBounded (k : DigestWords) : List (DigestWords × Nat) → Nat
+  | [] => 0
+  | (a, v) :: rest =>
+    if digestWordsEq a k then
+      if v < 2 ^ 56 then v else 0
+    else assocLookupTagBounded k rest
+
+theorem assocLookupTagBounded_lt (k : DigestWords) :
+    ∀ xs : List (DigestWords × Nat), assocLookupTagBounded k xs < 2 ^ 56
+  | [] => by simp [assocLookupTagBounded]
+  | (a, v) :: rest => by
+    unfold assocLookupTagBounded
+    split
+    · split
+      · assumption
+      · decide
+    · exact assocLookupTagBounded_lt k rest
+
+/-- Build an authenticated `AuthStore` from finite association lists (filtering every
+hash-addressed channel through `blake3PureWords` and clamping tags `< 2^56`). -/
+def AuthStore.ofFinite
+    (claims trees consts blobs roles models : List (DigestWords × ByteList) := [])
+    (tags : List (DigestWords × Nat) := []) : AuthStore where
+  claim := fun k => assocLookupAuth k claims
+  trees := fun k => assocLookupBytes k trees
+  consts := fun k => assocLookupAuth k consts
+  tags := fun k => assocLookupTagBounded k tags
+  blobs := fun k => assocLookupAuth k blobs
+  roles := fun k => assocLookupAuth k roles
+  models := fun k => assocLookupBytes k models
+  claimAuth := fun _ _ h => assocLookupAuth_sound h
+  constAuth := fun _ _ h => assocLookupAuth_sound h
+  blobAuth := fun _ _ h => assocLookupAuth_sound h
+  roleAuth := fun _ _ h => assocLookupAuth_sound h
+  tagBound := fun k => assocLookupTagBounded_lt k tags
+
+/-- Convert a `PureStore` (together with an optional claim key/bytes pair) into an
+authenticated `AuthStore` verified under real `Blake3.Pure.digest`. -/
+def AuthStore.ofPureStore (ps : PureStore) (claimEntry? : Option (DigestWords × ByteList) := none) :
+    AuthStore :=
+  let liftBytes (xs : List (ByteList × ByteList)) : List (DigestWords × ByteList) :=
+    xs.map fun (k, v) => (digestWordsOfByteList k, v)
+  let liftTags (xs : List (ByteList × Nat)) : List (DigestWords × Nat) :=
+    xs.map fun (k, v) => (digestWordsOfByteList k, v)
+  let claims := match claimEntry? with
+    | some e => [e]
+    | none => [(blake3PureWords ps.claimBytes, ps.claimBytes)]
+  AuthStore.ofFinite
+    (claims := claims)
+    (trees := liftBytes ps.trees)
+    (consts := liftBytes ps.consts)
+    (blobs := liftBytes ps.blobs)
+    (roles := liftBytes ps.roles)
+    (models := liftBytes ps.models)
+    (tags := liftTags ps.tags)
+
+/-! ### 8.1 Authenticated Merkle `AssumptionTree` & `Contains` (Variant 7) -/
+
+/-- Structural binary Merkle tree for Ixon `AssumptionTree` blobs (`0`=leaf, `1`=pad, `2`=node). -/
+inductive AssumptionMerkleTree where
+  | leaf (addr : DigestWords)
+  | pad
+  | node (left right : AssumptionMerkleTree)
+  deriving BEq, DecidableEq, Repr
+
+/-- Pure BLAKE3 Merkle root of an `AssumptionMerkleTree` (`0x00 || leaf32`,
+`0^32` for pad, `0x01 || left32 || right32` for internal nodes). -/
+def merkleRootBlake3Pure : AssumptionMerkleTree → DigestWords
+  | .leaf a => blake3PureWords (.cons 0 (digestWordsToByteList a))
+  | .pad => zeroDigestWords
+  | .node l r =>
+    blake3PureWords (.cons 1 (prependDigestWords (merkleRootBlake3Pure l)
+      (digestWordsToByteList (merkleRootBlake3Pure r))))
+
+/-- Ordered list of leaf addresses stored in an `AssumptionMerkleTree`. -/
+def AssumptionMerkleTree.leaves : AssumptionMerkleTree → List DigestWords
+  | .leaf a => [a]
+  | .pad => []
+  | .node l r => l.leaves ++ r.leaves
+
+/-- Real pure-Lean BLAKE3 leaf hash (`0x00 || addr32`). -/
+def hashLeaf33Pure (a : DigestWords) : DigestWords :=
+  blake3PureWords (.cons 0 (digestWordsToByteList a))
+
+/-- Real pure-Lean BLAKE3 internal node hash (`0x01 || l32 || r32`). -/
+def hashNode65Pure (l r : DigestWords) : DigestWords :=
+  blake3PureWords (.cons 1 (prependDigestWords l (digestWordsToByteList r)))
+
+/-- Oracle-indexed `AssumptionTree` body parser using real `Blake3.Pure.digest`
+(100% algorithmic mirror of `parseATreeBodyCircuit`). -/
+def parseATreeBodyPure : Nat → ByteList → ParseATreeWords
+  | 0, s => { ok := false, rootHash := zeroDigestWords, leaves := .nil, rest := s }
+  | fuel + 1, s =>
+    let fail : ParseATreeWords := { ok := false, rootHash := zeroDigestWords, leaves := .nil, rest := s }
+    match s with
+    | .nil => fail
+    | .cons tag rest =>
+      match Nat.beq tag 0 with
+      | true =>
+        let pA := parseAddrWords rest
+        match pA.ok with
+        | false => fail
+        | true =>
+          let h := hashLeaf33Pure pA.addr
+          { ok := true, rootHash := h, leaves := .cons pA.addr .nil, rest := pA.rest }
+      | false =>
+        match Nat.beq tag 1 with
+        | true => { ok := true, rootHash := zeroDigestWords, leaves := .nil, rest := rest }
+        | false =>
+          match Nat.beq tag 2 with
+          | false => fail
+          | true =>
+            let pL := parseATreeBodyPure fuel rest
+            match pL.ok with
+            | false => fail
+            | true =>
+              let pR := parseATreeBodyPure fuel pL.rest
+              match pR.ok with
+              | false => fail
+              | true =>
+                let h := hashNode65Pure pL.rootHash pR.rootHash
+                { ok := true, rootHash := h,
+                  leaves := digestWordsListAppend pL.leaves pR.leaves, rest := pR.rest }
+
+/-- Every successful `parseATreeBodyPure` parse witnesses a concrete `AssumptionMerkleTree`
+whose pure BLAKE3 Merkle root equals `rootHash` and whose leaves match `leaves`. -/
+theorem parseATreeBodyPure_merkle :
+    ∀ (fuel : Nat) (s : ByteList),
+      (parseATreeBodyPure fuel s).ok = true →
+      ∃ t : AssumptionMerkleTree,
+        merkleRootBlake3Pure t = (parseATreeBodyPure fuel s).rootHash ∧
+        t.leaves = digestWordsListToList (parseATreeBodyPure fuel s).leaves
+  | 0, s, h => by simp [parseATreeBodyPure] at h
+  | fuel + 1, s, h => by
+    unfold parseATreeBodyPure at h ⊢
+    cases s with
+    | nil => simp at h
+    | cons tag rest =>
+      dsimp only at h ⊢
+      cases ht0 : Nat.beq tag 0 with
+      | true =>
+        simp only [ht0] at h ⊢
+        cases ha : (parseAddrWords rest).ok with
+        | false => simp [ha] at h
+        | true =>
+          simp only [ha] at h ⊢
+          exact ⟨.leaf (parseAddrWords rest).addr, rfl, rfl⟩
+      | false =>
+        simp only [ht0] at h ⊢
+        cases ht1 : Nat.beq tag 1 with
+        | true =>
+          simp only [ht1] at h ⊢
+          exact ⟨.pad, rfl, rfl⟩
+        | false =>
+          simp only [ht1] at h ⊢
+          cases ht2 : Nat.beq tag 2 with
+          | false => simp [ht2] at h
+          | true =>
+            simp only [ht2] at h ⊢
+            cases hl : (parseATreeBodyPure fuel rest).ok with
+            | false => simp [hl] at h
+            | true =>
+              simp only [hl] at h ⊢
+              cases hr : (parseATreeBodyPure fuel (parseATreeBodyPure fuel rest).rest).ok with
+              | false => simp [hr] at h
+              | true =>
+                simp only [hr] at h ⊢
+                obtain ⟨tL, hrL, hlL⟩ := parseATreeBodyPure_merkle fuel rest hl
+                obtain ⟨tR, hrR, hlR⟩ := parseATreeBodyPure_merkle fuel (parseATreeBodyPure fuel rest).rest hr
+                refine ⟨.node tL tR, ?_, ?_⟩
+                · simp only [merkleRootBlake3Pure, hashNode65Pure, hrL, hrR]
+                · simp only [AssumptionMerkleTree.leaves, hlL, hlR, digestWordsListToList_append]
+
+/-- Load and authenticate a channel-1 `AssumptionTree` from `S : AuthStore`
+(exact mirror of `loadAssumptionTreeCircuit`). -/
+def loadAssumptionTreeWith (S : AuthStore) (rootAddr : DigestWords) : ParseATreeLoad :=
+  match S.trees rootAddr with
+  | none => { ok := false, leaves := .nil }
+  | some rawBytes =>
+    match rawBytes with
+    | .nil => { ok := false, leaves := .nil }
+    | .cons tag rest =>
+      match Nat.beq tag 226 with
+      | false => { ok := false, leaves := .nil }
+      | true =>
+        let p := parseATreeBodyPure wireParseFuel rest
+        match p.ok with
+        | false => { ok := false, leaves := .nil }
+        | true =>
+          match p.rest with
+          | .cons _ _ => { ok := false, leaves := .nil }
+          | .nil =>
+            match digestWordsEq p.rootHash rootAddr with
+            | true => { ok := true, leaves := p.leaves }
+            | false => { ok := false, leaves := .nil }
+
+/-- Oracle-indexed Variant 7 (`Contains`) verifier over `S : AuthStore`. -/
+def verifyContainsWith (S : AuthStore) (validator : Nat) (payload : ByteList) : Nat :=
+  match Nat.beq validator 0 with
+  | false => 0
+  | true =>
+    let pTree := parseAddrWords payload
+    match pTree.ok with
+    | false => 0
+    | true =>
+      let pTarget := parseAddrWords pTree.rest
+      match pTarget.ok with
+      | false => 0
+      | true =>
+        match pTarget.rest with
+        | .cons _ _ => 0
+        | .nil =>
+          let tRes := loadAssumptionTreeWith S pTree.addr
+          match tRes.ok with
+          | false => 0
+          | true =>
+            match digestWordsInList pTarget.addr tRes.leaves with
+            | true => 1
+            | false => 0
+
+/-! ### 8.2 Authenticated `Reveal` (Variant 6) -/
+
+/-- Oracle-indexed Variant 6 (`Reveal`) verifier over `S : AuthStore` using real
+`blake3PureWords` (exact mirror of `verifyRevealCircuit`). -/
+def verifyRevealWith (S : AuthStore) (validator : Nat) (payload : ByteList) : Nat :=
+  match Nat.beq validator 0 with
+  | false => 0
+  | true =>
+    let pComm := parseAddrWords payload
+    match pComm.ok with
+    | false => 0
+    | true =>
+      let pInfo := parseRevealInfo pComm.rest
+      match pInfo.ok with
+      | false => 0
+      | true =>
+        let pBind := parseOptAddrWords pInfo.rest
+        match pBind.ok with
+        | false => 0
+        | true =>
+          match pBind.rest with
+          | .cons _ _ => 0
+          | .nil =>
+            match S.consts pComm.addr with
+            | none => 0
+            | some cBytes =>
+              match digestWordsEq (blake3PureWords cBytes) pComm.addr with
+              | false => 0
+              | true =>
+                match verifyRevealStreamWith blake3PureWords cBytes pInfo.val pBind.hasAddr pBind.addr with
+                | true => 1
+                | false => 0
+
+/-! ### 8.3 Authenticated Collector & Kernel-Checked Variants (`Check`, `CheckEnv`, `Eval`, `Binding`) -/
+
+/-- Load and authenticate a channel-6 `RoleTable` from `S : AuthStore`. -/
+def loadRoleTableWith (S : AuthStore) (bindingAddr : DigestWords) : Option WRoleTable :=
+  match S.roles bindingAddr with
+  | none => none
+  | some bs =>
+    match digestWordsEq (blake3PureWords bs) bindingAddr with
+    | false => none
+    | true =>
+      match parseWRoleTableExact bs with
+      | none => none
+      | some rt =>
+        match checkWRoleTable rt with
+        | true => some rt
+        | false => none
+
+/-- Authenticate optional user-axioms tree on channel 1 via `S : AuthStore`. -/
+def axiomsTreeOkWith (S : AuthStore) (hasAxioms : Bool) (axiomsAddr : DigestWords) : Bool :=
+  match hasAxioms with
+  | false => true
+  | true => (loadAssumptionTreeWith S axiomsAddr).ok
+
+def constHintTagWith (S : AuthStore) (addr : DigestWords) : WConstInfo → Nat
+  | .defn d =>
+    match d.kind with
+    | .defn => S.tags addr
+    | .opaq => 0
+    | .thm => 0
+  | .recr _ | .axio _ | .quot _ | .cPrj .. | .rPrj .. | .iPrj .. | .dPrj .. | .muts _ => 0
+
+def loadBlobsWith (S : AuthStore) : List DigestWords → BlobTrie → Option BlobTrie
+  | [], acc => some acc
+  | a :: rest, acc =>
+    match blobTrieLookup acc a with
+    | some _ => loadBlobsWith S rest acc
+    | none =>
+      match S.blobs a with
+      | none => none
+      | some bs =>
+        match digestWordsEq (blake3PureWords bs) a with
+        | false => none
+        | true => loadBlobsWith S rest (blobTrieInsert acc a bs)
+
+def loadOneEvConstWith (S : AuthStore) (rt : WRoleTable) (addr : DigestWords)
+    (st : LoadedEnv) : EvProofLoad :=
+  let loadedOpt : Option (WConstant × Bool) :=
+    match constTrieLookup st.consts addr with
+    | some existing => some (existing.c, true)
+    | none =>
+      match S.consts addr with
+      | none => none
+      | some cBytes =>
+        match digestWordsEq (blake3PureWords cBytes) addr with
+        | false => none
+        | true =>
+          match parseWConstantExact cBytes with
+          | none => none
+          | some c => some (c, false)
+  match loadedOpt with
+  | none => { ok := false, st := st, childDeps := [] }
+  | some (c, alreadyCached) =>
+    match wConstIsUnsafe c with
+    | true => { ok := false, st := st, childDeps := [] }
+    | false =>
+      let refInfo := usedRefIdxsOfWConst c
+      let refsTree := buildIdxDigestTree c.refs
+      match resolveRefAddrsTree refsTree refInfo.constRefs with
+      | none => { ok := false, st := st, childDeps := [] }
+      | some cDeps =>
+        match resolveRefAddrsTree refsTree refInfo.blobRefs with
+        | none => { ok := false, st := st, childDeps := [] }
+        | some bDeps =>
+          match loadBlobsWith S bDeps st.blobs with
+          | none => { ok := false, st := st, childDeps := [] }
+          | some blobs' =>
+            let st1 : LoadedEnv :=
+              match alreadyCached with
+              | true => { st with blobs := blobs' }
+              | false =>
+                let hintTag := constHintTagWith S addr c.info
+                recordLoadedConst { addr, c, hintTag } { st with blobs := blobs' }
+            let litDeps := implicitDepsForConst rt addr refInfo.hasNatLit refInfo.hasStrLit
+            let baseDeps := listAppendDigestWords cDeps litDeps
+            match c.info with
+            | .dPrj _ blk =>
+              let blkOpt : Option (WConstant × Bool) :=
+                match constTrieLookup st1.consts blk with
+                | some existing => some (existing.c, true)
+                | none =>
+                  match S.consts blk with
+                  | none => none
+                  | some blkBytes =>
+                    match digestWordsEq (blake3PureWords blkBytes) blk with
+                    | false => none
+                    | true =>
+                      match parseWConstantExact blkBytes with
+                      | none => none
+                      | some bc => some (bc, false)
+              match blkOpt with
+              | none => { ok := false, st := st1, childDeps := [] }
+              | some (bc, blkCached) =>
+                match wConstIsUnsafe bc with
+                | true => { ok := false, st := st1, childDeps := [] }
+                | false =>
+                  let bRefInfo := usedRefIdxsOfWConst bc
+                  let bRefsTree := buildIdxDigestTree bc.refs
+                  match resolveRefAddrsTree bRefsTree bRefInfo.constRefs with
+                  | none => { ok := false, st := st1, childDeps := [] }
+                  | some bcDeps =>
+                    match resolveRefAddrsTree bRefsTree bRefInfo.blobRefs with
+                    | none => { ok := false, st := st1, childDeps := [] }
+                    | some bbDeps =>
+                      match loadBlobsWith S bbDeps st1.blobs with
+                      | none => { ok := false, st := st1, childDeps := [] }
+                      | some blobs2 =>
+                        let st2 : LoadedEnv :=
+                          match blkCached with
+                          | true => { st1 with blobs := blobs2 }
+                          | false =>
+                            recordLoadedConst { addr := blk, c := bc, hintTag := 0 }
+                              { st1 with blobs := blobs2 }
+                        let bLitDeps := implicitDepsForConst rt blk bRefInfo.hasNatLit bRefInfo.hasStrLit
+                        { ok := true, st := st2,
+                          childDeps := listAppendDigestWords baseDeps (listAppendDigestWords bcDeps bLitDeps) }
+            | .defn _ | .recr _ | .axio _ | .quot _ | .cPrj .. | .rPrj .. | .iPrj .. | .muts _ =>
+              { ok := true, st := st1, childDeps := baseDeps }
+
+def loadEvProofsWith (S : AuthStore) (rt : WRoleTable) : List DigestWords → LoadedEnv → EvProofLoad
+  | [], st => { ok := true, st := st, childDeps := [] }
+  | pAddr :: rest, st =>
+    let r1 := loadOneEvConstWith S rt pAddr st
+    match r1.ok with
+    | false => { ok := false, st := st, childDeps := [] }
+    | true =>
+      let r2 := loadEvProofsWith S rt rest r1.st
+      match r2.ok with
+      | false => { ok := false, st := st, childDeps := [] }
+      | true => { ok := true, st := r2.st, childDeps := listAppendDigestWords r1.childDeps r2.childDeps }
+
+def loadModelAdviceWith (S : AuthStore) (rt : WRoleTable) (blockAddr : DigestWords)
+    (st : LoadedEnv) : ModelAdviceStep :=
+  let fail : ModelAdviceStep := { ok := false, st := st, nextWork := [] }
+  match constTrieLookup st.consts blockAddr with
+  | none => fail
+  | some lc =>
+    match lc.c.info with
+    | .muts ms =>
+      match blockIsModeled blake3PureWords st blockAddr lc.c ms with
+      | false => { ok := true, st := st, nextWork := [] }
+      | true =>
+        match S.models blockAddr with
+        | none => fail
+        | some .nil => fail
+        | some payloadBytes =>
+          let pHead := parseModelPayloadHead payloadBytes
+          match pHead.ok with
+          | false => fail
+          | true =>
+            let recBlock := pHead.recBlock
+            let recLoad : Option (WConstant × LoadedEnv × List DigestWords) :=
+              match constTrieLookup st.consts recBlock with
+              | some existing =>
+                let rRefInfo := usedRefIdxsOfWConst existing.c
+                let rRefsTree := buildIdxDigestTree existing.c.refs
+                match resolveRefAddrsTree rRefsTree rRefInfo.constRefs with
+                | none => none
+                | some rcDeps =>
+                  let rImpl := implicitDepsForConst rt recBlock rRefInfo.hasNatLit rRefInfo.hasStrLit
+                  some (existing.c, st, listAppendDigestWords rcDeps rImpl)
+              | none =>
+                match S.consts recBlock with
+                | none => none
+                | some recBytes =>
+                  match digestWordsEq (blake3PureWords recBytes) recBlock with
+                  | false => none
+                  | true =>
+                    match parseWConstantExact recBytes with
+                    | none => none
+                    | some recC =>
+                      match wConstIsUnsafe recC with
+                      | true => none
+                      | false =>
+                        let rRefInfo := usedRefIdxsOfWConst recC
+                        let rRefsTree := buildIdxDigestTree recC.refs
+                        match resolveRefAddrsTree rRefsTree rRefInfo.constRefs with
+                        | none => none
+                        | some rcDeps =>
+                          match resolveRefAddrsTree rRefsTree rRefInfo.blobRefs with
+                          | none => none
+                          | some rbDeps =>
+                            match loadBlobsWith S rbDeps st.blobs with
+                            | none => none
+                            | some blobs' =>
+                              let recLC : LoadedConst := { addr := recBlock, c := recC, hintTag := 0 }
+                              let st1 := recordLoadedConst recLC { st with blobs := blobs' }
+                              let rImpl := implicitDepsForConst rt recBlock rRefInfo.hasNatLit rRefInfo.hasStrLit
+                              some (recC, st1, listAppendDigestWords rcDeps rImpl)
+            match recLoad with
+            | none => fail
+            | some (recC, st1, recDeps) =>
+              match findFirstIndc 0 ms with
+              | none => fail
+              | some (_, firstInd) =>
+                let indLvls := firstInd.lvls
+                match collectRecBlockMeta rt blake3PureWords recBlock indLvls recC with
+                | none => fail
+                | some recMetas =>
+                  let (typeKeys, ctorKeys) := collectBlockTypeAndCtorKeysAux rt blake3PureWords blockAddr 0 ms
+                  let pTail := parseModelPayloadTail typeKeys.length ctorKeys.length
+                    recMetas.length (sumModelRecRules recMetas) pHead.tail
+                  match pTail.ok with
+                  | false => fail
+                  | true =>
+                    match insertSimpleModels st1.modelKeys typeKeys pTail.typeModels with
+                    | none => fail
+                    | some mk1 =>
+                      match insertSimpleModels mk1 ctorKeys pTail.ctorModels with
+                      | none => fail
+                      | some mk2 =>
+                        match insertRecAndIotaModels mk2 indLvls recMetas pTail.recModels pTail.iotas with
+                        | none => fail
+                        | some mk3 =>
+                          match insertProjModelsIfPresent mk3 typeKeys ms pTail.tail with
+                          | none => fail
+                          | some mk4 =>
+                            let st2 : LoadedEnv :=
+                              { st1 with
+                                adviceSet := addrSetInsertList st1.adviceSet pHead.advice
+                                modelKeys := mk4
+                                modelRecBlocks := addrDigestInsert st1.modelRecBlocks blockAddr recBlock }
+                            let nextW := listAppendWorkItem (mkWorkItems false recDeps)
+                              (mkWorkItems false pHead.advice)
+                            { ok := true, st := st2, nextWork := nextW }
+    | _ => { ok := true, st := st, nextWork := [] }
+
+def collectOwnedSetWithFuel (S : AuthStore) (rt : WRoleTable) (asmSet : AddrNatTrie) :
+    Nat → List DigestWords → AddrNatTrie → LoadedEnv → Option (AddrNatTrie × LoadedEnv)
+  | 0, _, _, _ => none
+  | _, [], ownedSet, st => some (ownedSet, st)
+  | fuel + 1, addr :: todo, ownedSet, st =>
+    match addrSetContains asmSet addr || addrSetContains ownedSet addr with
+    | true => collectOwnedSetWithFuel S rt asmSet fuel todo ownedSet st
+    | false =>
+      let loadedOpt : Option (WConstant × Bool) :=
+        match constTrieLookup st.consts addr with
+        | some existing => some (existing.c, true)
+        | none =>
+          match S.consts addr with
+          | none => none
+          | some cBytes =>
+            match digestWordsEq (blake3PureWords cBytes) addr with
+            | false => none
+            | true =>
+              match parseWConstantExact cBytes with
+              | none => none
+              | some c => some (c, false)
+      match loadedOpt with
+      | none => none
+      | some (c, alreadyCached) =>
+        match wConstIsUnsafe c with
+        | true => none
+        | false =>
+          let refInfo := usedRefIdxsOfWConst c
+          let refsTree := buildIdxDigestTree c.refs
+          match resolveRefAddrsTree refsTree refInfo.constRefs with
+          | none => none
+          | some cDeps =>
+            let st1 : LoadedEnv :=
+              match alreadyCached with
+              | true => st
+              | false =>
+                let hintTag := constHintTagWith S addr c.info
+                recordLoadedConst { addr, c, hintTag } st
+            let ownerDeps := constOwnerDeps c.info
+            let implDeps := implicitDepsForConst rt addr refInfo.hasNatLit refInfo.hasStrLit
+            let nextTodo := listAppendDigestWords ownerDeps
+              (listAppendDigestWords cDeps (listAppendDigestWords implDeps todo))
+            collectOwnedSetWithFuel S rt asmSet fuel nextTodo (addrSetInsert ownedSet addr) st1
+
+def loadBlockCachedWith (S : AuthStore) (st : LoadedEnv) (blockAddr : DigestWords) :
+    Option (WConstant × LoadedEnv) :=
+  match constTrieLookup st.consts blockAddr with
+  | some existing => some (existing.c, st)
+  | none =>
+    match S.consts blockAddr with
+    | none => none
+    | some blkBytes =>
+      match digestWordsEq (blake3PureWords blkBytes) blockAddr with
+      | false => none
+      | true =>
+        match parseWConstantExact blkBytes with
+        | none => none
+        | some blkC =>
+          some (blkC, recordLoadedConst { addr := blockAddr, c := blkC, hintTag := 0 } st)
+
+def finishAssumedRefsWith (S : AuthStore) (rt : WRoleTable) (addr : DigestWords) (c : WConstant)
+    (alreadyCached : Bool) (refInfo : WConstRefs) (refs : List DigestWords)
+    (ownerDeps : List DigestWords) (st : LoadedEnv) (todo : List WorkItem) : CollectNodeStep :=
+  let fail : CollectNodeStep := { ok := false, st := st, nextTodo := todo }
+  let refsTree := buildIdxDigestTree refs
+  match resolveRefAddrsTree refsTree refInfo.constRefs with
+  | none => fail
+  | some cDeps =>
+    match resolveRefAddrsTree refsTree refInfo.blobRefs with
+    | none => fail
+    | some bDeps =>
+      match loadBlobsWith S bDeps st.blobs with
+      | none => fail
+      | some blobs' =>
+        let st1 : LoadedEnv :=
+          match alreadyCached with
+          | true => { st with blobs := blobs' }
+          | false =>
+            let hintTag := constHintTagWith S addr c.info
+            recordLoadedConst { addr, c, hintTag } { st with blobs := blobs' }
+        let implDeps := implicitDepsForAssumedConst rt addr refInfo.hasNatLit refInfo.hasStrLit
+        let nextTodo :=
+          listAppendWorkItem (mkWorkItems false ownerDeps)
+            (listAppendWorkItem (mkWorkItems false cDeps)
+              (listAppendWorkItem (mkWorkItems false implDeps)
+                (.exit addr true :: todo)))
+        { ok := true, st := st1, nextTodo := nextTodo }
+
+def collectAssumedNodeWith (S : AuthStore) (rt : WRoleTable) (ownedSet : AddrNatTrie)
+    (addr : DigestWords) (c : WConstant) (alreadyCached : Bool)
+    (st : LoadedEnv) (todo : List WorkItem) : CollectNodeStep :=
+  let fail : CollectNodeStep := { ok := false, st := st, nextTodo := todo }
+  let emptyRefs : WConstRefs :=
+    { constRefs := [], constRefSet := .empty, blobRefs := [], blobRefSet := .empty,
+      hasNatLit := false, hasStrLit := false }
+  match c.info with
+  | .quot _ =>
+    let eqDeps := lookupRoleListAddrs rt [.eq]
+    { ok := true, st := cacheAssumedSelf alreadyCached addr c st,
+      nextTodo := listAppendWorkItem (mkWorkItems false eqDeps) (.exit addr true :: todo) }
+  | .axio _ =>
+    match isQuotSoundKey (keyOfAddr rt addr) with
+    | true =>
+      let eqDeps := lookupRoleListAddrs rt [.eq]
+      { ok := true, st := cacheAssumedSelf alreadyCached addr c st,
+        nextTodo := listAppendWorkItem (mkWorkItems false eqDeps) (.exit addr true :: todo) }
+    | false =>
+      finishAssumedRefsWith S rt addr c alreadyCached (usedRefIdxsOfAssumedWConst c) c.refs [] st todo
+  | .iPrj _ blockAddr =>
+    { ok := true, st := cacheAssumedSelf alreadyCached addr c st,
+      nextTodo := .enter blockAddr false :: .exit addr true :: todo }
+  | .cPrj _ _ blockAddr =>
+    { ok := true, st := cacheAssumedSelf alreadyCached addr c st,
+      nextTodo := .enter blockAddr false :: .exit addr true :: todo }
+  | .rPrj idx blockAddr =>
+    match basisKindOfRoleAddr? rt addr with
+    | some _ =>
+      { ok := true, st := cacheAssumedSelf alreadyCached addr c st,
+        nextTodo := .enter blockAddr false :: .exit addr true :: todo }
+    | none =>
+      match loadBlockCachedWith S st blockAddr with
+      | none => fail
+      | some (blkC, st0) =>
+        match blkC.info with
+        | .muts ms =>
+          match mutsHasIndc ms with
+          | false =>
+            { ok := true, st := cacheAssumedSelf alreadyCached addr c st0,
+              nextTodo := .enter blockAddr false :: .exit addr true :: todo }
+          | true =>
+            match nthMutConst? idx ms with
+            | some (.recr r) =>
+              let rawTree := buildRawWExprTree blkC.sharing
+              let fs0 : FollowShareRefs := { refs := emptyRefs, visitedShare := .empty }
+              let refInfo := (collectWRecFollowShare rawTree fs0 r).refs
+              finishAssumedRefsWith S rt addr c alreadyCached refInfo blkC.refs [blockAddr] st0 todo
+            | some (.indc _) | some (.defn _) | none => fail
+        | .defn _ | .recr _ | .axio _ | .quot _ | .cPrj .. | .rPrj .. | .iPrj .. | .dPrj .. =>
+          { ok := true, st := cacheAssumedSelf alreadyCached addr c st0,
+            nextTodo := .enter blockAddr false :: .exit addr true :: todo }
+  | .dPrj idx blockAddr =>
+    match addrSetContains ownedSet blockAddr || addrSetContains st.adviceSet blockAddr with
+    | true =>
+      { ok := true, st := cacheAssumedSelf alreadyCached addr c st,
+        nextTodo := .enter blockAddr false :: .exit addr true :: todo }
+    | false =>
+      match loadBlockCachedWith S st blockAddr with
+      | none => fail
+      | some (blkC, st0) =>
+        match blkC.info with
+        | .muts ms =>
+          match nthMutConst? idx ms with
+          | some (.defn d) =>
+            let rawTree := buildRawWExprTree blkC.sharing
+            let fs0 : FollowShareRefsRecur :=
+              { refs := emptyRefs, recurIdxs := [], recurSet := .empty, visitedShare := .empty }
+            let fs1 := collectWExprRefsAndRecurFollowShareFuel rawTree wExprDepthFuel fs0 d.typ
+            let fs := match d.kind with
+              | .defn => collectWExprRefsAndRecurFollowShareFuel rawTree wExprDepthFuel fs1 d.value
+              | .thm | .opaq => fs1
+            let refsTree := buildIdxDigestTree blkC.refs
+            match resolveRefAddrsTree refsTree fs.refs.constRefs with
+            | none => fail
+            | some cDeps =>
+              match resolveRefAddrsTree refsTree fs.refs.blobRefs with
+              | none => fail
+              | some bDeps =>
+                match loadBlobsWith S bDeps st0.blobs with
+                | none => fail
+                | some blobs' =>
+                  match resolveRecurSiblingAddrs blake3PureWords blockAddr idx ms fs.recurIdxs with
+                  | none => fail
+                  | some recurDeps =>
+                    let st1 : LoadedEnv :=
+                      match d.kind with
+                      | .defn =>
+                        let hintTag := S.tags addr
+                        recordLoadedConst { addr, c, hintTag } { st0 with blobs := blobs' }
+                      | .thm | .opaq =>
+                        match alreadyCached with
+                        | true => { st0 with blobs := blobs' }
+                        | false => recordLoadedConst { addr, c, hintTag := 0 } { st0 with blobs := blobs' }
+                    let implDeps := implicitDepsForAssumedConst rt addr fs.refs.hasNatLit fs.refs.hasStrLit
+                    let nextTodo :=
+                      listAppendWorkItem (mkWorkItems false cDeps)
+                        (listAppendWorkItem (mkWorkItems false recurDeps)
+                          (listAppendWorkItem (mkWorkItems false implDeps)
+                            (.exit addr true :: todo)))
+                    { ok := true, st := st1, nextTodo := nextTodo }
+          | some (.indc _) | some (.recr _) | none => fail
+        | .defn _ | .recr _ | .axio _ | .quot _ | .cPrj .. | .rPrj .. | .iPrj .. | .dPrj .. => fail
+  | .muts ms =>
+    match mutsHasIndc ms with
+    | false =>
+      finishAssumedRefsWith S rt addr c alreadyCached (usedRefIdxsOfAssumedWConst c) c.refs [] st todo
+    | true =>
+      match findFirstIndc 0 ms with
+      | none => fail
+      | some (firstPos, firstInd) =>
+        let firstKey := keyOfAddr rt (mutMemberProjAddr blake3PureWords addr firstPos (.indc firstInd))
+        match basisKindOfKey? firstKey with
+        | some _ =>
+          { ok := true, st := cacheAssumedSelf alreadyCached addr c st, nextTodo := .exit addr true :: todo }
+        | none =>
+          let rawTree := buildRawWExprTree c.sharing
+          let fs0 : FollowShareRefs := { refs := emptyRefs, visitedShare := .empty }
+          let refInfo := (collectWIndMutsOnlyRefs rawTree fs0 ms).refs
+          finishAssumedRefsWith S rt addr c alreadyCached refInfo c.refs [] st todo
+  | .defn _ | .recr _ =>
+    finishAssumedRefsWith S rt addr c alreadyCached (usedRefIdxsOfAssumedWConst c) c.refs [] st todo
+
+def collectOwnedNodeWith (S : AuthStore) (rt : WRoleTable) (useAssumed : Bool)
+    (ownedSet : AddrNatTrie) (addr : DigestWords) (c : WConstant)
+    (alreadyCached childEnforce : Bool) (st : LoadedEnv) (todo : List WorkItem) : CollectNodeStep :=
+  let fail : CollectNodeStep := { ok := false, st := st, nextTodo := todo }
+  match wConstIsUnsafe c with
+  | true => fail
+  | false =>
+    let refInfo := usedRefIdxsOfWConst c
+    let refsTree := buildIdxDigestTree c.refs
+    match resolveRefAddrsTree refsTree refInfo.constRefs with
+    | none => fail
+    | some cDeps =>
+      match resolveRefAddrsTree refsTree refInfo.blobRefs with
+      | none => fail
+      | some bDeps =>
+        match loadBlobsWith S bDeps st.blobs with
+        | none => fail
+        | some blobs' =>
+          let st1 : LoadedEnv :=
+            match alreadyCached with
+            | true => { st with blobs := blobs' }
+            | false =>
+              let hintTag := constHintTagWith S addr c.info
+              recordLoadedConst { addr, c, hintTag } { st with blobs := blobs' }
+          let evLoad := loadEvProofsWith S rt (evProofAddrsForDivMod rt addr) st1
+          match evLoad.ok with
+          | false => fail
+          | true =>
+            let ownerDeps := constOwnerDeps c.info
+            let implDeps := implicitDepsForConst rt addr refInfo.hasNatLit refInfo.hasStrLit
+            let isIndMuts := match c.info with
+              | .muts ms => mutsHasIndc ms
+              | _ => false
+            let tailTodo := match isIndMuts with
+              | true => .checkModel addr :: .exit addr false :: todo
+              | false => .exit addr false :: todo
+            let extraRecOpt : Option (LoadedEnv × List DigestWords) :=
+              match c.info with
+              | .rPrj idx blockAddr =>
+                match useAssumed && !addrSetContains ownedSet blockAddr &&
+                      !addrSetContains evLoad.st.adviceSet blockAddr with
+                | false => some (evLoad.st, [])
+                | true =>
+                  match basisKindOfRoleAddr? rt addr with
+                  | some _ => some (evLoad.st, [])
+                  | none =>
+                    match loadBlockCachedWith S evLoad.st blockAddr with
+                    | none => none
+                    | some (blkC, stB) =>
+                      match blkC.info with
+                      | .muts ms =>
+                        match mutsHasIndc ms with
+                        | false => some (stB, [])
+                        | true =>
+                          match nthMutConst? idx ms with
+                          | some (.recr r) =>
+                            let emptyRefs : WConstRefs :=
+                              { constRefs := [], constRefSet := .empty, blobRefs := [],
+                                blobRefSet := .empty, hasNatLit := false, hasStrLit := false }
+                            let rawTree := buildRawWExprTree blkC.sharing
+                            let rInfo := (collectWRecFollowShare rawTree { refs := emptyRefs, visitedShare := .empty } r).refs
+                            let bRefsTree := buildIdxDigestTree blkC.refs
+                            match resolveRefAddrsTree bRefsTree rInfo.constRefs with
+                            | none => none
+                            | some rcDeps =>
+                              match resolveRefAddrsTree bRefsTree rInfo.blobRefs with
+                              | none => none
+                              | some rbDeps =>
+                                match loadBlobsWith S rbDeps stB.blobs with
+                                | none => none
+                                | some blobsR =>
+                                  let rImpl := implicitDepsForAssumedConst rt addr rInfo.hasNatLit rInfo.hasStrLit
+                                  some ({ stB with blobs := blobsR }, listAppendDigestWords rcDeps rImpl)
+                          | some (.indc _) | some (.defn _) | none => none
+                      | .defn _ | .recr _ | .axio _ | .quot _ | .cPrj .. | .rPrj .. | .iPrj .. | .dPrj .. =>
+                        some (stB, [])
+              | .defn _ | .recr _ | .axio _ | .quot _ | .cPrj .. | .iPrj .. | .dPrj .. | .muts _ =>
+                some (evLoad.st, [])
+            match extraRecOpt with
+            | none => fail
+            | some (stFin, extraDeps) =>
+              let nextTodo :=
+                listAppendWorkItem (mkWorkItems childEnforce ownerDeps)
+                  (listAppendWorkItem (mkWorkItems childEnforce cDeps)
+                    (listAppendWorkItem (mkWorkItems false implDeps)
+                      (listAppendWorkItem (mkWorkItems false evLoad.childDeps)
+                        (listAppendWorkItem (mkWorkItems false extraDeps) tailTodo))))
+              { ok := true, st := stFin, nextTodo := nextTodo }
+
+def collectWithFuel (S : AuthStore) (rt : WRoleTable) (useAssumed strictOwned : Bool)
+    (asmSet ownedSet : AddrNatTrie) :
+    Nat → List WorkItem → AddrNatTrie → LoadedEnv → Option LoadedEnv
+  | 0, _, _, _ => none
+  | _, [], _, st => some { st with order := listReverseDigestWords st.order }
+  | fuel + 1, item :: todo, visiting, st =>
+    match item with
+    | .exit addr isAssumed =>
+      match addrSetContains st.orderSet addr with
+      | true => collectWithFuel S rt useAssumed strictOwned asmSet ownedSet fuel todo visiting st
+      | false =>
+        let assumed' := match isAssumed with
+          | true => addrSetInsert st.assumedSet addr
+          | false => st.assumedSet
+        collectWithFuel S rt useAssumed strictOwned asmSet ownedSet fuel todo visiting
+          { st with orderSet := addrSetInsert st.orderSet addr,
+                    order := addr :: st.order,
+                    assumedSet := assumed' }
+    | .checkModel addr =>
+      let mStep := loadModelAdviceWith S rt addr st
+      match mStep.ok with
+      | false => none
+      | true =>
+        collectWithFuel S rt useAssumed strictOwned asmSet ownedSet fuel
+          (listAppendWorkItem mStep.nextWork todo) visiting mStep.st
+    | .enter addr enforceOwned =>
+      let inAsm := addrSetContains asmSet addr
+      let inOwned := addrSetContains ownedSet addr
+      let inOwnedOrAdv := inOwned || addrSetContains st.adviceSet addr
+      let ownedOk :=
+        match enforceOwned with
+        | false => true
+        | true =>
+          match inAsm with
+          | true => true
+          | false => inOwnedOrAdv
+      match ownedOk with
+      | false => none
+      | true =>
+        match addrSetContains st.orderSet addr || addrSetContains visiting addr with
+        | true =>
+          collectWithFuel S rt useAssumed strictOwned asmSet ownedSet fuel todo visiting st
+        | false =>
+          let isAssumed0 :=
+            match useAssumed with
+            | false => false
+            | true => !inOwnedOrAdv
+          let loadedOpt : Option (WConstant × Bool) :=
+            match constTrieLookup st.consts addr with
+            | some existing => some (existing.c, true)
+            | none =>
+              match S.consts addr with
+              | none => none
+              | some cBytes =>
+                match digestWordsEq (blake3PureWords cBytes) addr with
+                | false => none
+                | true =>
+                  match parseWConstantExact cBytes with
+                  | none => none
+                  | some c => some (c, false)
+          match loadedOpt with
+          | none => none
+          | some (c, alreadyCached) =>
+            let isAssumed :=
+              match isAssumed0 with
+              | false => false
+              | true =>
+                match ownerInAdvice st.adviceSet c.info with
+                | true => false
+                | false => true
+            let visiting' := addrSetInsert visiting addr
+            match isAssumed with
+            | true =>
+              let step := collectAssumedNodeWith S rt ownedSet addr c alreadyCached st todo
+              match step.ok with
+              | false => none
+              | true =>
+                collectWithFuel S rt useAssumed strictOwned asmSet ownedSet fuel
+                  step.nextTodo visiting' step.st
+            | false =>
+              let childEnforce := strictOwned && inOwned
+              let step := collectOwnedNodeWith S rt useAssumed ownedSet addr c alreadyCached childEnforce st todo
+              match step.ok with
+              | false => none
+              | true =>
+                collectWithFuel S rt useAssumed strictOwned asmSet ownedSet fuel
+                  step.nextTodo visiting' step.st
+
+/-- Prepare a Variant 4 (`Check`) claim against `S : AuthStore`. -/
+def prepareCheckWith (S : AuthStore) (validator : Nat) (payload : ByteList) :
+    Option PreparedKernelClaim :=
+  match isCheckValidator validator with
+  | false => none
+  | true =>
+    let pCtx := parseClaimContext payload
+    match pCtx.ok with
+    | false => none
+    | true =>
+      let pTarget := parseAddrWords pCtx.rest
+      match pTarget.ok with
+      | false => none
+      | true =>
+        let pAsm := parseOptAddrWords pTarget.rest
+        match pAsm.ok with
+        | false => none
+        | true =>
+          match checkTrailingRest validator pAsm.rest with
+          | false => none
+          | true =>
+            match axiomsTreeOkWith S pCtx.hasAxioms pCtx.axiomsAddr with
+            | false => none
+            | true =>
+              match loadRoleTableWith S pCtx.bindingAddr with
+              | none => none
+              | some rt =>
+                match addrIsInertRole rt pTarget.addr with
+                | true => none
+                | false =>
+                  let asmRes : ParseATreeLoad :=
+                    match pAsm.hasAddr with
+                    | true => loadAssumptionTreeWith S pAsm.addr
+                    | false => { ok := true, leaves := .nil }
+                  match asmRes.ok with
+                  | false => none
+                  | true =>
+                    let asmSet := addrSetOfDigestWordsList .empty asmRes.leaves
+                    match addrSetContains asmSet pTarget.addr with
+                    | true => none
+                    | false =>
+                      let prepOwned : Option (AddrNatTrie × LoadedEnv) :=
+                        match pAsm.hasAddr with
+                        | false => some (.empty, default)
+                        | true =>
+                          collectOwnedSetWithFuel S rt asmSet claimWalkFuel [pTarget.addr] .empty default
+                      match prepOwned with
+                      | none => none
+                      | some (ownedSet, st0) =>
+                        match collectWithFuel S rt pAsm.hasAddr false asmSet ownedSet claimWalkFuel
+                                [.enter pTarget.addr false] .empty st0 with
+                        | none => none
+                        | some st =>
+                          match addrSetContains st.assumedSet pTarget.addr with
+                          | true => none
+                          | false =>
+                            match pAsm.hasAddr with
+                            | false =>
+                              match buildDeclsFromLoaded rt blake3PureWords st with
+                              | none => none
+                              | some (ds, ev, preOk) => some (.selfContained ds ev preOk)
+                            | true => some (.compositional rt st)
+
+/-- Assumption-frontier extractor for `verifyCheckWith`. -/
+def checkFrontierWith (S : AuthStore) (validator : Nat) (payload : ByteList) :
+    Option (WRoleTable × LoadedEnv) :=
+  match prepareCheckWith S validator payload with
+  | some (.compositional rt st) => some (rt, st)
+  | some (.selfContained _ _ _) | none => none
+
+/-- Oracle-indexed Variant 4 (`Check`) verifier over `S : AuthStore`. -/
+def verifyCheckWith (S : AuthStore) (validator : Nat) (payload : ByteList) : Nat :=
+  match prepareCheckWith S validator payload with
+  | none => 0
+  | some (.selfContained ds ev preOk) =>
+    match runCertifiedKernelTrie preOk ev ds with
+    | some _ => 1
+    | none => 0
+  | some (.compositional rt st) =>
+    match runInterleaved rt blake3PureWords st with
+    | some _ => 1
+    | none => 0
+
+/-- Prepare a Variant 5 (`CheckEnv`) claim against `S : AuthStore`. -/
+def prepareCheckEnvWith (S : AuthStore) (validator : Nat) (payload : ByteList) :
+    Option PreparedKernelClaim :=
+  match isCheckValidator validator with
+  | false => none
+  | true =>
+    let pCtx := parseClaimContext payload
+    match pCtx.ok with
+    | false => none
+    | true =>
+      let pRoot := parseAddrWords pCtx.rest
+      match pRoot.ok with
+      | false => none
+      | true =>
+        let pAsm := parseOptAddrWords pRoot.rest
+        match pAsm.ok with
+        | false => none
+        | true =>
+          match checkTrailingRest validator pAsm.rest with
+          | false => none
+          | true =>
+            match axiomsTreeOkWith S pCtx.hasAxioms pCtx.axiomsAddr with
+            | false => none
+            | true =>
+              match loadRoleTableWith S pCtx.bindingAddr with
+              | none => none
+              | some rt =>
+                let rootRes := loadAssumptionTreeWith S pRoot.addr
+                match rootRes.ok with
+                | false => none
+                | true =>
+                  match rootRes.leaves with
+                  | .nil => none
+                  | ownedLeaves =>
+                    let ownedList := digestWordsListToList ownedLeaves
+                    match anyAddrIsInertRole rt ownedList with
+                    | true => none
+                    | false =>
+                      let asmRes : ParseATreeLoad :=
+                        match pAsm.hasAddr with
+                        | true => loadAssumptionTreeWith S pAsm.addr
+                        | false => { ok := true, leaves := .nil }
+                      match asmRes.ok with
+                      | false => none
+                      | true =>
+                        let asmSet := addrSetOfDigestWordsList .empty asmRes.leaves
+                        match anyDigestInSet asmSet ownedList with
+                        | true => none
+                        | false =>
+                          let ownedSet := addrSetOfDigestWordsList .empty ownedLeaves
+                          match collectWithFuel S rt pAsm.hasAddr pAsm.hasAddr asmSet ownedSet claimWalkFuel
+                                  (mkWorkItems pAsm.hasAddr ownedList) .empty default with
+                          | none => none
+                          | some st =>
+                            match anyDigestInSet st.assumedSet ownedList with
+                            | true => none
+                            | false =>
+                              match pAsm.hasAddr with
+                              | false =>
+                                match buildDeclsFromLoaded rt blake3PureWords st with
+                                | none => none
+                                | some (ds, ev, preOk) => some (.selfContained ds ev preOk)
+                              | true => some (.compositional rt st)
+
+/-- Assumption-frontier extractor for `verifyCheckEnvWith`. -/
+def checkEnvFrontierWith (S : AuthStore) (validator : Nat) (payload : ByteList) :
+    Option (WRoleTable × LoadedEnv) :=
+  match prepareCheckEnvWith S validator payload with
+  | some (.compositional rt st) => some (rt, st)
+  | some (.selfContained _ _ _) | none => none
+
+/-- Oracle-indexed Variant 5 (`CheckEnv`) verifier over `S : AuthStore`. -/
+def verifyCheckEnvWith (S : AuthStore) (validator : Nat) (payload : ByteList) : Nat :=
+  match prepareCheckEnvWith S validator payload with
+  | none => 0
+  | some (.selfContained ds ev preOk) =>
+    match runCertifiedKernelTrie preOk ev ds with
+    | some _ => 1
+    | none => 0
+  | some (.compositional rt st) =>
+    match runInterleaved rt blake3PureWords st with
+    | some _ => 1
+    | none => 0
+
+/-- Prepare a Variant 3 (`Eval`) claim against `S : AuthStore`. -/
+def prepareEvalWith (S : AuthStore) (validator : Nat) (payload : ByteList) :
+    Option PreparedEvalClaim :=
+  match Nat.beq validator 3 with
+  | false => none
+  | true =>
+    let pCtx := parseClaimContext payload
+    match pCtx.ok with
+    | false => none
+    | true =>
+      let pIn := parseAddrWords pCtx.rest
+      match pIn.ok with
+      | false => none
+      | true =>
+        let pOut := parseAddrWords pIn.rest
+        match pOut.ok with
+        | false => none
+        | true =>
+          let pAsm := parseOptAddrWords pOut.rest
+          match pAsm.ok with
+          | false => none
+          | true =>
+            match pAsm.rest with
+            | .cons _ _ => none
+            | .nil =>
+              match axiomsTreeOkWith S pCtx.hasAxioms pCtx.axiomsAddr with
+              | false => none
+              | true =>
+                match loadRoleTableWith S pCtx.bindingAddr with
+                | none => none
+                | some rt =>
+                  let asmRes : ParseATreeLoad :=
+                    match pAsm.hasAddr with
+                    | true => loadAssumptionTreeWith S pAsm.addr
+                    | false => { ok := true, leaves := .nil }
+                  match asmRes.ok with
+                  | false => none
+                  | true =>
+                    let asmSet := addrSetOfDigestWordsList .empty asmRes.leaves
+                    match addrSetContains asmSet pIn.addr || addrSetContains asmSet pOut.addr with
+                    | true => none
+                    | false =>
+                      let prepOwned : Option (AddrNatTrie × LoadedEnv) :=
+                        match pAsm.hasAddr with
+                        | false => some (.empty, default)
+                        | true =>
+                          collectOwnedSetWithFuel S rt asmSet claimWalkFuel
+                            [pIn.addr, pOut.addr] .empty default
+                      match prepOwned with
+                      | none => none
+                      | some (ownedSet, st0) =>
+                        match collectWithFuel S rt pAsm.hasAddr false asmSet ownedSet claimWalkFuel
+                                [.enter pIn.addr false, .enter pOut.addr false] .empty st0 with
+                        | none => none
+                        | some st =>
+                          match addrSetContains st.assumedSet pIn.addr ||
+                                addrSetContains st.assumedSet pOut.addr with
+                          | true => none
+                          | false =>
+                            let inKey := keyOfAddr rt pIn.addr
+                            let outKey := keyOfAddr rt pOut.addr
+                            match pAsm.hasAddr with
+                            | false =>
+                              match buildDeclsFromLoaded rt blake3PureWords st with
+                              | none => none
+                              | some (ds, ev, preOk) =>
+                                some { kernel := .selfContained ds ev preOk, inKey, outKey }
+                            | true =>
+                              some { kernel := .compositional rt st, inKey, outKey }
+
+/-- Assumption-frontier extractor for `verifyEvalWith`. -/
+def evalFrontierWith (S : AuthStore) (validator : Nat) (payload : ByteList) :
+    Option (WRoleTable × LoadedEnv) :=
+  match prepareEvalWith S validator payload with
+  | some p =>
+    match p.kernel with
+    | .compositional rt st => some (rt, st)
+    | .selfContained _ _ _ => none
+  | none => none
+
+/-- Oracle-indexed Variant 3 (`Eval`) verifier over `S : AuthStore`. -/
+def verifyEvalWith (S : AuthStore) (validator : Nat) (payload : ByteList) : Nat :=
+  match prepareEvalWith S validator payload with
+  | none => 0
+  | some p =>
+    match p.kernel with
+    | .selfContained ds ev preOk =>
+      match runCertifiedKernelTrie preOk ev ds with
+      | none => 0
+      | some res => checkEvalEnvPair res.1 p.inKey p.outKey
+    | .compositional rt st =>
+      match runInterleaved rt blake3PureWords st with
+      | none => 0
+      | some res => checkEvalEnvPair res.1 p.inKey p.outKey
+
+/-- Oracle-indexed Variant 10 (`Binding`) verifier over `S : AuthStore`. -/
+def verifyBindingWith (S : AuthStore) (validator : Nat) (payload : ByteList) : Nat :=
+  match Nat.beq validator 3 with
+  | false => 0
+  | true =>
+    let pSpec := parseAddrWords payload
+    match pSpec.ok && digestWordsEq pSpec.addr specDigestWords with
+    | false => 0
+    | true =>
+      let pBind := parseAddrWords pSpec.rest
+      match pBind.ok with
+      | false => 0
+      | true =>
+        match pBind.rest with
+        | .cons _ _ => 0
+        | .nil =>
+          match loadRoleTableWith S pBind.addr with
+          | none => 0
+          | some rt =>
+            let roleAddrs := bindingAddrs rt.bound
+            let evAddrs := collectEvProofAddrs rt.evidence
+            match collectWithFuel S rt false false .empty .empty claimWalkFuel
+                    (listAppendWorkItem (mkWorkItems false roleAddrs) (mkWorkItems false evAddrs))
+                    .empty default with
+            | none => 0
+            | some st =>
+              match buildDeclsFromLoaded rt blake3PureWords st with
+              | none => 0
+              | some (ds, ev, preOk) =>
+                match runCertifiedKernelTrie preOk ev ds with
+                | none => 0
+                | some res =>
+                  match checkRoleEquationsPure res.1 rt ev with
+                  | true => 1
+                  | false => 0
+
+/-- Assumption-frontier extractor for `verifyClaimWith`. -/
+def claimFrontierWith (S : AuthStore) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat) :
+    Option (WRoleTable × LoadedEnv) :=
+  let claimKey : DigestWords :=
+    { w0 := d0, w1 := d1, w2 := d2, w3 := d3, w4 := d4, w5 := d5, w6 := d6, w7 := d7 }
+  match S.claim claimKey with
+  | none => none
+  | some claimBytes =>
+    match digestWordsEq (blake3PureWords claimBytes) claimKey with
+    | false => none
+    | true =>
+      let hdr := parseClaimHeader claimBytes
+      match hdr.ok with
+      | false => none
+      | true =>
+        match hdr.kind with
+        | .eval => evalFrontierWith S hdr.validator hdr.rest
+        | .check => checkFrontierWith S hdr.validator hdr.rest
+        | .checkEnv => checkEnvFrontierWith S hdr.validator hdr.rest
+        | .reveal | .contains | .binding | .retired | .unknown => none
+
+/-- **Non-vacuous oracle-indexed `IxVM::verify_claim` (`verifyClaimWith`)**:
+authenticates the claim stream at `S.claim ⟨d0..d7⟩` under real `Blake3.Pure.digest`
+(`blake3PureWords`), parses the exact TagN(4) header, and dispatches all 6 valid claim
+variants (`Eval`, `Check`, `CheckEnv`, `Reveal`, `Contains`, `Binding`) against `S`,
+rejecting Variant 9 (`retired`) and all malformed/unauthenticated claims with `0`. -/
+def verifyClaimWith (S : AuthStore) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat) : Nat :=
+  let claimKey : DigestWords :=
+    { w0 := d0, w1 := d1, w2 := d2, w3 := d3, w4 := d4, w5 := d5, w6 := d6, w7 := d7 }
+  match S.claim claimKey with
+  | none => 0
+  | some claimBytes =>
+    match digestWordsEq (blake3PureWords claimBytes) claimKey with
+    | false => 0
+    | true =>
+      let hdr := parseClaimHeader claimBytes
+      match hdr.ok with
+      | false => 0
+      | true =>
+        match hdr.kind with
+        | .eval => verifyEvalWith S hdr.validator hdr.rest
+        | .check => verifyCheckWith S hdr.validator hdr.rest
+        | .checkEnv => verifyCheckEnvWith S hdr.validator hdr.rest
+        | .reveal => verifyRevealWith S hdr.validator hdr.rest
+        | .contains => verifyContainsWith S hdr.validator hdr.rest
+        | .binding => verifyBindingWith S hdr.validator hdr.rest
+        | .retired | .unknown => 0
 
 end IxCCAiur.IxVM.ClaimVerify

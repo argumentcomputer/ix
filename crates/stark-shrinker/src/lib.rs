@@ -957,6 +957,36 @@ mod tests {
   }
 
   #[test]
+  fn compiled_verifier_and_verify_with_package_reject_corrupted_and_wrong_digest()
+   {
+    assert!(CompiledVerifier::from_package_bytes(&[]).is_err());
+    assert!(CompiledVerifier::from_package_bytes(b"IXAIUR-truncated").is_err());
+    assert!(CompiledVerifier::from_package_bytes(&[0xff; 64]).is_err());
+
+    let dir = std::env::temp_dir()
+      .join(format!("ix-stark-shrinker-pkg-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let bad_path = dir.join("corrupt.ixa");
+    std::fs::write(&bad_path, b"not a valid aiur package").unwrap();
+    let env = dummy_envelope(ShrinkMode::Stark128, DEFAULT_PARAMS);
+    assert!(
+      verify_with_package(&bad_path, &[0x11; 32], &env, &[0x22; 32], &[0x33; 32])
+        .is_err()
+    );
+    assert!(
+      verify_with_package(
+        &dir.join("missing.ixa"),
+        &[0x11; 32],
+        &env,
+        &[0x22; 32],
+        &[0x33; 32]
+      )
+      .is_err()
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+  }
+
+  #[test]
   fn end_to_end_stark128_and_stark128_zk_roundtrip_and_negative_controls() {
     let Some(pkg_path) = find_verifier_package() else {
       eprintln!(

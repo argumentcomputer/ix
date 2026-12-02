@@ -332,3 +332,183 @@ fn bls12_381_packed_shplonk_streaming_matches_portable_and_captures_pair() {
   };
   assert_eq!(prove(true), prove(false));
 }
+
+fn check_packed_shplonk_negative_tamper<C: KzgCurve>() {
+  use multi_stark::traits::Pcs;
+  type F<C> = CurveScalar<C>;
+
+  let srs = Arc::new(Srs::<C>::unsafe_dev_setup(16, b"packed-shplonk-tamper"));
+  let pcs = PackedShplonkPcs::<C>::new(srs.clone(), 16, 2);
+  let domain = pcs.natural_domain_for_degree(8);
+  let (commitment, data) = pcs.commit(vec![(
+    domain,
+    RowMajorMatrix::new(
+      (0..8)
+        .flat_map(|i| [F::<C>::from_u8(i + 1), F::<C>::from_u8(2 * i + 3)])
+        .collect(),
+      2,
+    ),
+  )]);
+  let z = F::<C>::from_u8(19);
+  let (opened, proof) = pcs.open(
+    vec![(&data, vec![vec![z]])],
+    &mut PackedTranscript(KzgTranscript::<C>::default()),
+  );
+  let verifier =
+    PackedShplonkPcs::<C>::verifier_only(VerifierParams::<C>::from_srs(&srs), 2);
+  let honest_rounds =
+    vec![(commitment.clone(), vec![(domain, vec![(z, opened[0][0][0].clone())])])];
+  verifier
+    .verify(
+      honest_rounds.clone(),
+      &proof,
+      &mut PackedTranscript(KzgTranscript::<C>::default()),
+    )
+    .expect("honest packed SHPLONK opening verifies");
+
+  // 1. Non-unit coset shift (both non-zero != 1 and zero) rejected fail-closed.
+  for bad_shift in [F::<C>::from_u8(7), F::<C>::ZERO] {
+    let shifted = Radix2Coset { shift: bad_shift, ..domain };
+    assert!(
+      verifier
+        .verify(
+          vec![(
+            commitment.clone(),
+            vec![(shifted, vec![(z, opened[0][0][0].clone())])],
+          )],
+          &proof,
+          &mut PackedTranscript(KzgTranscript::<C>::default()),
+        )
+        .is_err(),
+      "non-unit domain.shift must be rejected"
+    );
+  }
+
+  // 2. Tampered SHPLONK opening witnesses w1 and w2 fail pairing verification.
+  let shift_g1 = |p: G1AffineOf<C>| {
+    use ark_ec::{CurveGroup, PrimeGroup};
+    (G1ProjectiveOf::<C>::from(p) + G1ProjectiveOf::<C>::generator())
+      .into_affine()
+  };
+  let mut bad_w1 = proof.clone();
+  bad_w1.opening.w1 = shift_g1(bad_w1.opening.w1);
+  assert!(
+    verifier
+      .verify(
+        honest_rounds.clone(),
+        &bad_w1,
+        &mut PackedTranscript(KzgTranscript::<C>::default()),
+      )
+      .is_err()
+  );
+  let mut bad_w2 = proof.clone();
+  bad_w2.opening.w2 = shift_g1(bad_w2.opening.w2);
+  assert!(
+    verifier
+      .verify(
+        honest_rounds.clone(),
+        &bad_w2,
+        &mut PackedTranscript(KzgTranscript::<C>::default()),
+      )
+      .is_err()
+  );
+
+  // 3. Conflicting repeated packed evaluation at the same point rejected.
+  let mut alt_vals = opened[0][0][0].clone();
+  alt_vals[0] += F::<C>::ONE;
+  assert!(
+    verifier
+      .verify(
+        vec![(
+          commitment,
+          vec![(
+            domain,
+            vec![(z, opened[0][0][0].clone()), (z, alt_vals)],
+          )],
+        )],
+        &proof,
+        &mut PackedTranscript(KzgTranscript::<C>::default()),
+      )
+      .is_err()
+  );
+}
+
+#[test]
+fn packed_shplonk_verify_negative_tamper_both_curves_and_bls_torsion() {
+  use crate::kzg::Bls12381;
+  use multi_stark::traits::Pcs;
+
+  check_packed_shplonk_negative_tamper::<Bn254>();
+  check_packed_shplonk_negative_tamper::<Bls12381>();
+
+  // BLS12-381 torsion point (0, 2) on y^2 = x^3 + 4 outside prime-order G1
+  // must be rejected in packs, w1, and w2.
+  let torsion = ark_bls12_381::G1Affine::new_unchecked(
+    ark_bls12_381::Fq::from(0u64),
+    ark_bls12_381::Fq::from(2u64),
+  );
+  assert!(torsion.is_on_curve());
+  assert!(!torsion.is_in_correct_subgroup_assuming_on_curve());
+
+  let srs = Arc::new(Srs::<Bls12381>::unsafe_dev_setup(
+    16,
+    b"packed-shplonk-bls-torsion",
+  ));
+  let pcs = PackedShplonkPcs::<Bls12381>::new(srs.clone(), 16, 2);
+  let domain = pcs.natural_domain_for_degree(8);
+  let (commitment, data) = pcs.commit(vec![(
+    domain,
+    RowMajorMatrix::new_col(
+      (0..8).map(|i| CurveScalar::<Bls12381>::from_u8(i + 1)).collect(),
+    ),
+  )]);
+  let z = CurveScalar::<Bls12381>::from_u8(13);
+  let (opened, proof) = pcs.open(
+    vec![(&data, vec![vec![z]])],
+    &mut PackedTranscript(KzgTranscript::<Bls12381>::default()),
+  );
+  let verifier = PackedShplonkPcs::<Bls12381>::verifier_only(
+    VerifierParams::<Bls12381>::from_srs(&srs),
+    2,
+  );
+  let honest = vec![(
+    commitment.clone(),
+    vec![(domain, vec![(z, opened[0][0][0].clone())])],
+  )];
+
+  let mut bad_comm = commitment;
+  bad_comm.packs[0] = torsion;
+  assert!(
+    verifier
+      .verify(
+        vec![(bad_comm, vec![(domain, vec![(z, opened[0][0][0].clone())])])],
+        &proof,
+        &mut PackedTranscript(KzgTranscript::<Bls12381>::default()),
+      )
+      .is_err()
+  );
+
+  let mut bad_w1 = proof.clone();
+  bad_w1.opening.w1 = torsion;
+  assert!(
+    verifier
+      .verify(
+        honest.clone(),
+        &bad_w1,
+        &mut PackedTranscript(KzgTranscript::<Bls12381>::default()),
+      )
+      .is_err()
+  );
+
+  let mut bad_w2 = proof;
+  bad_w2.opening.w2 = torsion;
+  assert!(
+    verifier
+      .verify(
+        honest,
+        &bad_w2,
+        &mut PackedTranscript(KzgTranscript::<Bls12381>::default()),
+      )
+      .is_err()
+  );
+}

@@ -558,22 +558,75 @@ mod tests {
 
   #[test]
   fn aiur_ffi_custom_inputs_and_pins_require_dev_keys_or_parse() {
-    let inputs = [("Hop-1 artifact", ""), ("wide_export binary", "/x/wide")];
-    let err = require_dev_keys_for_custom_inputs(false, &inputs).unwrap_err();
-    assert!(err.contains("wide_export binary /x/wide"), "{err}");
-    assert!(err.contains("--dev-keys"), "{err}");
-    require_dev_keys_for_custom_inputs(true, &inputs).unwrap();
-    require_dev_keys_for_custom_inputs(false, &[("Hop-1 artifact", "")])
-      .unwrap();
+    // Each of the 4 custom inputs must be refused individually when dev_keys = false.
+    let all_custom = [
+      ("Hop-1 artifact", "/tmp/hop1.ixa"),
+      ("Hop-1 layout", "/tmp/hop1.layout.json"),
+      ("wide_export binary", "/x/wide"),
+      ("wide_export cache", "/x/cache"),
+    ];
+    for &(label, val) in &all_custom {
+      let err =
+        require_dev_keys_for_custom_inputs(false, &[(label, val)]).unwrap_err();
+      assert!(err.contains(label) && err.contains(val), "{err}");
+      assert!(err.contains("--dev-keys"), "{err}");
+      require_dev_keys_for_custom_inputs(true, &[(label, val)]).unwrap();
+    }
+    require_dev_keys_for_custom_inputs(true, &all_custom).unwrap();
+    require_dev_keys_for_custom_inputs(
+      false,
+      &[
+        ("Hop-1 artifact", ""),
+        ("Hop-1 layout", ""),
+        ("wide_export binary", ""),
+        ("wide_export cache", ""),
+      ],
+    )
+    .unwrap();
 
-    // Development keys never read the pin file; pinned keys refuse a
-    // malformed one.
-    assert!(load_pins("shrinker garbage", true).unwrap().is_none());
-    assert!(load_pins("shrinker garbage", false).is_err());
+    // Development keys never read the pin file; pinned keys refuse malformed,
+    // 2-hop, lean-wide-v1, uppercase, and duplicate pin lines.
+    let digest = "ab".repeat(32);
+    for bad_pins in [
+      "shrinker garbage".to_owned(),
+      format!("shrinker stark-128 balanced 2 compiled-trace-v1 {digest}"),
+      format!("shrinker stark-128 balanced 1 lean-wide-v1 {digest}"),
+      format!(
+        "shrinker stark-128 balanced 1 compiled-trace-v1 {}",
+        "AB".repeat(32)
+      ),
+      format!(
+        "shrinker stark-128 fast 1 compiled-trace-v1 {digest}\nshrinker stark-128 fast 1 compiled-trace-v1 {digest}"
+      ),
+    ] {
+      assert!(load_pins(&bad_pins, true).unwrap().is_none(), "{bad_pins}");
+      assert!(load_pins(&bad_pins, false).is_err(), "{bad_pins}");
+    }
     let pins = load_pins("# none\n", false).unwrap().unwrap();
     assert!(pins.is_empty());
     assert!(matches!(keys_of(Some(&pins)), AiurKeys::Pinned(_)));
     assert!(matches!(keys_of(None), AiurKeys::Development));
+
+    // load_hop1_layout & resolve_wide_exporter fail closed on missing/corrupt inputs.
+    assert!(load_hop1_layout("").unwrap().is_none());
+    let dir = std::env::temp_dir()
+      .join(format!("ix-ffi-shrinker-neg-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let bad_layout = dir.join("bad-layout.json");
+    std::fs::write(&bad_layout, b"{truncated json").unwrap();
+    assert!(load_hop1_layout(bad_layout.to_str().unwrap()).is_err());
+    assert!(
+      load_hop1_layout(dir.join("missing.json").to_str().unwrap()).is_err()
+    );
+    let err_bin = match resolve_wide_exporter(
+      dir.join("missing-wide-export").to_str().unwrap(),
+      dir.to_str().unwrap(),
+    ) {
+      Ok(_) => panic!("missing wide_export binary must fail"),
+      Err(err) => err,
+    };
+    assert!(err_bin.contains("wide_export binary not found"), "{err_bin}");
+    let _ = std::fs::remove_dir_all(&dir);
   }
 
   #[test]
@@ -656,14 +709,62 @@ mod tests {
       "tampered vk_digest must be rejected"
     );
     // Below-floor parameters (weak num_queries=16, query_pow=0) must be rejected.
-    let (system, cp, mut weak_fp) =
+    let (system, cp, fp) =
       stark_key::from_bytes(&vk_bytes).expect("decode fixture VK");
+    let mut weak_fp = fp;
     weak_fp.num_queries = 16;
     weak_fp.query_proof_of_work_bits = 0;
     let weak_bytes = stark_key::to_bytes(&system, cp, weak_fp);
     assert!(
       validate_external_vk_v6(&weak_bytes).is_err(),
       "below-floor VK must be rejected by production validate_external_vk_v6"
+    );
+
+    // Truncated and trailing-byte VKs must be rejected fail-closed.
+    assert!(
+      validate_external_vk_v6(&vk_bytes[..vk_bytes.len() - 1]).is_err(),
+      "truncated v6 VK must be rejected"
+    );
+    let mut extended = vk_bytes.clone();
+    extended.push(0);
+    assert!(
+      validate_external_vk_v6(&extended).is_err(),
+      "trailing byte on v6 VK must be rejected"
+    );
+
+    // Protocol v5 downgrade, Fp^2 extension downgrade, Horner batching downgrade,
+    // tampered preprocessed trailer, and bad FRI shape must all be rejected.
+    let mut v5 = vk_bytes.clone();
+    v5[8..10].copy_from_slice(&5u16.to_le_bytes());
+    assert!(
+      validate_external_vk_v6(&v5).is_err(),
+      "Protocol v5 VK downgrade must be rejected"
+    );
+    let mut fp2 = vk_bytes.clone();
+    fp2[10..12].copy_from_slice(&2u16.to_le_bytes());
+    assert!(
+      validate_external_vk_v6(&fp2).is_err(),
+      "Fp^2 VK downgrade must be rejected"
+    );
+    let mut tampered_tail = vk_bytes.clone();
+    *tampered_tail.last_mut().unwrap() ^= 1;
+    assert!(
+      validate_external_vk_v6(&tampered_tail).is_err(),
+      "tampered preprocessed trailer/root must be rejected"
+    );
+    let mut bad_cp = cp;
+    bad_cp.cap_height = 1;
+    let bad_cap_bytes = stark_key::to_bytes(&system, bad_cp, fp);
+    assert!(
+      validate_external_vk_v6(&bad_cap_bytes).is_err(),
+      "non-zero cap_height VK must be rejected"
+    );
+    let mut bad_fp = fp;
+    bad_fp.max_log_arity = 0;
+    let bad_arity_bytes = stark_key::to_bytes(&system, cp, bad_fp);
+    assert!(
+      validate_external_vk_v6(&bad_arity_bytes).is_err(),
+      "max_log_arity=0 VK must be rejected"
     );
   }
 }

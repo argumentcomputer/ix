@@ -10,18 +10,9 @@ pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 pub const WORDS: usize = 18;
 pub type Statement = [u64; WORDS];
 
-/// Serialized aggregation backend key of this release: the formal aggregation
-/// program under `aiur::trace::stark::Parameters::DEFAULT`.
-pub const RELEASE_ROOT_VK_BLAKE3: &str =
-  "e28ef326f80704567ddd29fd1367f21318335626c1b692b9588ee3ae7605175d";
-
-/// Backend and entrypoint words of the aggregation program, the statement
-/// prefix every compressed claim of this release carries
-/// ([`backend_prefix`] of the IxVM and aggregation keys).
-pub const RELEASE_STATEMENT_PREFIX: [u64; 10] = [
-  1, 0, 1356735494, 692968066, 1454347276, 1702626110, 2840773149, 3210035201,
-  3362587675, 2485232118,
-];
+// `RELEASE_KEYS_ROOT`, `RELEASE_ROOT_VK_BLAKE3`, and `RELEASE_STATEMENT_PREFIX`,
+// generated at build time directly from `tools/formal-aiur.keys` (`build.rs`).
+include!(concat!(env!("OUT_DIR"), "/release_pins.rs"));
 
 /// Where the packed claim digest sits in the statement.
 const CLAIM_DIGEST: std::ops::Range<usize> = 10..18;
@@ -89,6 +80,27 @@ pub fn check_claim(claim: &[u8], statement: &[u8]) -> Result<Statement> {
   Ok(words)
 }
 
+/// The ten words every statement of an aggregation backend begins with, given
+/// the BLAKE3 digests of the IxVM and aggregation verifying keys and their
+/// entrypoint indices (matching `Aggr.allowedOfDigests` in Lean).
+pub fn backend_prefix_from_digests(
+  ixvm_key_digest: &[u8; 32],
+  ixvm_index: u64,
+  aggr_key_digest: &[u8; 32],
+  aggr_index: u64,
+) -> [u64; 10] {
+  let mut blob = Vec::with_capacity(80);
+  blob.extend_from_slice(ixvm_key_digest);
+  blob.extend_from_slice(&ixvm_index.to_le_bytes());
+  blob.extend_from_slice(aggr_key_digest);
+  blob.extend_from_slice(&aggr_index.to_le_bytes());
+  let mut prefix = [0; 10];
+  prefix[0] = 1;
+  prefix[1] = aggr_index;
+  prefix[2..].copy_from_slice(&packed(blake3::hash(&blob).as_bytes()));
+  prefix
+}
+
 /// The ten words every statement of an aggregation backend begins with, as
 /// `Aiur.buildClaim` and `Aggr.pubInput` lay them out: the call channel (1),
 /// the `ix_aggr` function index, and the packed digest of the backend
@@ -101,16 +113,12 @@ pub fn backend_prefix(
   aggr_key: &[u8],
   aggr_index: u64,
 ) -> [u64; 10] {
-  let mut blob = Vec::with_capacity(80);
-  blob.extend_from_slice(blake3::hash(ixvm_key).as_bytes());
-  blob.extend_from_slice(&ixvm_index.to_le_bytes());
-  blob.extend_from_slice(blake3::hash(aggr_key).as_bytes());
-  blob.extend_from_slice(&aggr_index.to_le_bytes());
-  let mut prefix = [0; 10];
-  prefix[0] = 1;
-  prefix[1] = aggr_index;
-  prefix[2..].copy_from_slice(&packed(blake3::hash(&blob).as_bytes()));
-  prefix
+  backend_prefix_from_digests(
+    blake3::hash(ixvm_key).as_bytes(),
+    ixvm_index,
+    blake3::hash(aggr_key).as_bytes(),
+    aggr_index,
+  )
 }
 
 /// A statement for `claim` behind the given backend and entrypoint words.
@@ -143,6 +151,39 @@ mod tests {
     let mut noncanonical = bytes.clone();
     noncanonical[16..24].copy_from_slice(&u64::MAX.to_le_bytes());
     assert!(from_claims_bytes(&noncanonical).is_err());
+
+    // Zero claim count, wrong word count (17/19), trailing byte, and exact
+    // Goldilocks modulus ORDER_U64 at every statement word must fail closed.
+    let mut zero_count = bytes.clone();
+    zero_count[0..8].copy_from_slice(&0u64.to_le_bytes());
+    assert!(from_claims_bytes(&zero_count).is_err());
+
+    for bad_words in [17u64, 19u64] {
+      let mut bad_len = bytes.clone();
+      bad_len[8..16].copy_from_slice(&bad_words.to_le_bytes());
+      assert!(from_claims_bytes(&bad_len).is_err());
+    }
+
+    let mut trailing = bytes.clone();
+    trailing.push(0);
+    assert!(from_claims_bytes(&trailing).is_err());
+
+    for word_idx in 0..WORDS {
+      let mut boundary = bytes.clone();
+      let off = 16 + word_idx * 8;
+      boundary[off..off + 8]
+        .copy_from_slice(&multi_stark::types::Val::ORDER_U64.to_le_bytes());
+      assert!(
+        from_claims_bytes(&boundary).is_err(),
+        "word {word_idx} == ORDER_U64 must be rejected"
+      );
+    }
+
+    // Single-bit flip in the packed claim digest inside serialized statement
+    // fails check_claim.
+    let mut flipped_digest = bytes;
+    flipped_digest[16 + 10 * 8] ^= 1;
+    assert!(check_claim(b"claim", &flipped_digest).is_err());
   }
 
   #[test]
@@ -152,5 +193,71 @@ mod tests {
     assert_ne!(prefix, backend_prefix(b"ixvm", 4, b"aggr", 293));
     assert_ne!(prefix, backend_prefix(b"ixvm", 3, b"other", 293));
     assert!(prefix[2..].iter().all(|&word| u32::try_from(word).is_ok()));
+  }
+
+  /// Drift guard: verify at test time that the build-time generated
+  /// `RELEASE_KEYS_ROOT`, `RELEASE_ROOT_VK_BLAKE3`, and
+  /// `RELEASE_STATEMENT_PREFIX` match `tools/formal-aiur.keys` directly.
+  #[test]
+  fn release_pins_match_formal_aiur_keys_file() {
+    let keys_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+      .join("../../tools/formal-aiur.keys");
+    let raw = std::fs::read(&keys_path).expect("read tools/formal-aiur.keys");
+    assert_eq!(
+      RELEASE_KEYS_ROOT,
+      blake3::hash(&raw).to_hex().as_str(),
+      "RELEASE_KEYS_ROOT drifted from tools/formal-aiur.keys"
+    );
+
+    let text = std::str::from_utf8(&raw).expect("UTF-8 formal-aiur.keys");
+    let mut ixvm = None;
+    let mut aggr = None;
+    for raw_line in text.lines() {
+      let line = raw_line.trim();
+      if line.is_empty() || line.starts_with('#') {
+        continue;
+      }
+      let parts: Vec<&str> = line.split_whitespace().collect();
+      match parts.as_slice() {
+        ["ixvm", _id, key, entry] => {
+          let digest = *blake3::Hash::from_hex(key)
+            .expect("valid ixvm key hex")
+            .as_bytes();
+          let idx: u64 = entry.parse().expect("valid ixvm entry");
+          assert!(ixvm.replace((digest, idx)).is_none(), "duplicate ixvm");
+        },
+        ["aggregation", _id, key, entry] => {
+          let digest = *blake3::Hash::from_hex(key)
+            .expect("valid aggregation key hex")
+            .as_bytes();
+          let idx: u64 = entry.parse().expect("valid aggregation entry");
+          assert!(
+            aggr.replace((key.to_owned(), digest, idx)).is_none(),
+            "duplicate aggregation"
+          );
+        },
+        _ => {},
+      }
+    }
+
+    let (ixvm_key, ixvm_idx) = ixvm.expect("missing ixvm line");
+    let (aggr_hex, aggr_key, aggr_idx) =
+      aggr.expect("missing aggregation line");
+    assert_eq!(
+      RELEASE_ROOT_VK_BLAKE3, aggr_hex,
+      "RELEASE_ROOT_VK_BLAKE3 drifted from tools/formal-aiur.keys"
+    );
+    assert_eq!(
+      RELEASE_STATEMENT_PREFIX,
+      backend_prefix_from_digests(&ixvm_key, ixvm_idx, &aggr_key, aggr_idx),
+      "RELEASE_STATEMENT_PREFIX drifted from tools/formal-aiur.keys"
+    );
+    assert_eq!(RELEASE_STATEMENT_PREFIX[0], 1);
+    assert_eq!(RELEASE_STATEMENT_PREFIX[1], aggr_idx);
+    assert!(
+      RELEASE_STATEMENT_PREFIX[2..]
+        .iter()
+        .all(|&word| u32::try_from(word).is_ok())
+    );
   }
 }

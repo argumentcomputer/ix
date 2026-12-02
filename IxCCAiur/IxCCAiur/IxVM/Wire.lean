@@ -1211,12 +1211,20 @@ def parseOptAddr (s : ByteList) : ParseOptAddr :=
 
 /-! ## Section 5: Circuit Intrinsic Boundaries (Wired Post-Hoc in `Schedule.lean`)
 
-These 6 functions match the exact C5 `@[circuit_intrinsic "..."]` signatures
-lowered by `IxCCAiur` into `IxVMIO::*` (checked host hint streams on channels
-`0, 1, 2, 3, 4, 6, 7`) and `Blake3::*` (certified by `IxCCAiur.Blake3Spec`).
-Each Lean body is kept minimal, pure, first-order, and uses every parameter so
-relevance analysis preserves the full signature while avoiding ANF bloat; pure
-Lean `#guard` tests parameterize witness I/O and BLAKE3 separately. -/
+These 10 functions match the exact C5 `@[circuit_intrinsic "..."]` signatures
+lowered by `IxCCAiur` (`CompressionIntrinsics.lowerCompressionProgram`) into
+`IxVMIO::*` (checked host hint streams on channels `0, 1, 2, 3, 4, 6, 7`) and
+`Blake3::*` (certified by `IxCCAiur.Blake3Spec`).
+
+**IMPORTANT (Soundness Boundary)**: Each Lean body below is a minimal, pure,
+first-order **Fir elaboration anchor ONLY** (using every parameter so relevance
+analysis preserves the full signature while avoiding ANF bloat). The compiled
+circuit replaces every call to these functions with real `IxVMIO::*` and
+`Blake3::*` gadgets via `CompressionIntrinsics.lowerCompressionProgram`.
+Non-vacuous semantic soundness (`IxCCAiur.IxVM.Soundness.verifyClaimWith_sound`
+and `OracleBackwardSim`) is stated over `ClaimVerify.AuthStore` and
+`ClaimVerify.verifyClaimWith` using real `Blake3.Pure.digest` — NEVER over these
+dummy anchor bodies. -/
 
 /-- `@[circuit_intrinsic "ixvm.io.read_claim"]`: query `ixvm.io.claim([d0..d7])`
 and stream byte-checked claim bytes from channel `0`. -/
@@ -1341,5 +1349,125 @@ def ioReadAuthChannel (channel : Nat) (key : DigestWords) : ByteList :=
 -- Variant 9 (retired resource-v1): TagN4 flag=14, val=9 = 8 + 0*256 + 1 -> [0xE8, 0x01] -> rejected!
 #guard (parseClaimHeader (byteListOfNatList [0xE8, 0x01, 4, 2])).ok == false
 #guard (parseClaimHeader (byteListOfNatList [0xE8, 0x01, 4, 2])).kind == .retired
+
+/-! ## Section 7: Pure Algebraic Lemmas for `DigestWords` & `ByteList` -/
+
+/-- All 8 words of a `DigestWords` fit strictly below `2^32`. -/
+def DigestWords.allLt32 (d : DigestWords) : Prop :=
+  d.w0 < 4294967296 ∧ d.w1 < 4294967296 ∧ d.w2 < 4294967296 ∧ d.w3 < 4294967296 ∧
+  d.w4 < 4294967296 ∧ d.w5 < 4294967296 ∧ d.w6 < 4294967296 ∧ d.w7 < 4294967296
+
+theorem digestWordsEq_iff (a b : DigestWords) :
+    digestWordsEq a b = true ↔ a = b := by
+  cases a; cases b
+  unfold digestWordsEq
+  simp only [Bool.and_eq_true, Nat.beq_eq, DigestWords.mk.injEq]
+  exact ⟨fun ⟨⟨⟨⟨⟨⟨⟨h0, h1⟩, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩ =>
+      ⟨h0, h1, h2, h3, h4, h5, h6, h7⟩,
+    fun ⟨h0, h1, h2, h3, h4, h5, h6, h7⟩ =>
+      ⟨⟨⟨⟨⟨⟨⟨h0, h1⟩, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩⟩
+
+theorem digestWordsEq_self (a : DigestWords) : digestWordsEq a a = true :=
+  (digestWordsEq_iff a a).mpr rfl
+
+theorem digestWordsListToList_append (xs ys : DigestWordsList) :
+    digestWordsListToList (digestWordsListAppend xs ys) =
+      digestWordsListToList xs ++ digestWordsListToList ys := by
+  induction xs with
+  | nil => rfl
+  | cons h t ih =>
+    simp only [digestWordsListAppend, digestWordsListToList, List.cons_append, ih]
+
+theorem digestWordsInList_iff (a : DigestWords) (xs : DigestWordsList) :
+    digestWordsInList a xs = true ↔ a ∈ digestWordsListToList xs := by
+  induction xs with
+  | nil =>
+    simp only [digestWordsInList, digestWordsListToList, List.not_mem_nil, Bool.false_eq_true]
+  | cons h t ih =>
+    simp only [digestWordsInList, digestWordsListToList, List.mem_cons]
+    cases heq : digestWordsEq a h with
+    | true =>
+      have hEq := (digestWordsEq_iff a h).mp heq
+      simp [hEq]
+    | false =>
+      have hNe : a ≠ h := fun h' => by
+        rw [(digestWordsEq_iff a h).mpr h'] at heq
+        exact nomatch heq
+      simp [hNe, ih]
+
+theorem packWordLE_lt_u32 {b0 b1 b2 b3 : Nat}
+    (h0 : b0 < 256) (h1 : b1 < 256) (h2 : b2 < 256) (h3 : b3 < 256) :
+    packWordLE b0 b1 b2 b3 < 4294967296 := by
+  unfold packWordLE
+  omega
+
+theorem popWordLE_prependWordLE {w : Nat} (hw : w < 4294967296) (rest : ByteList) :
+    popWordLE (prependWordLE w rest) = { ok := true, word := w, rest := rest } := by
+  unfold prependWordLE splitWord4 popWordLE packWordLE
+  dsimp only
+  congr 1
+  change w % 256 + 256 * (w / 256 % 256 + 256 * (w / 256 / 256 % 256 +
+      256 * (w / 256 / 256 / 256 % 256))) = w
+  omega
+
+theorem parseAddrWords_prependDigestWords {d : DigestWords} (hd : d.allLt32) (rest : ByteList) :
+    parseAddrWords (prependDigestWords d rest) = { ok := true, addr := d, rest := rest } := by
+  rcases d with ⟨w0, w1, w2, w3, w4, w5, w6, w7⟩
+  rcases hd with ⟨h0, h1, h2, h3, h4, h5, h6, h7⟩
+  simp only [parseAddrWords, prependDigestWords,
+    popWordLE_prependWordLE h0, popWordLE_prependWordLE h1, popWordLE_prependWordLE h2,
+    popWordLE_prependWordLE h3, popWordLE_prependWordLE h4, popWordLE_prependWordLE h5,
+    popWordLE_prependWordLE h6, popWordLE_prependWordLE h7]
+
+theorem parseAddrWords_digestWordsToByteList {d : DigestWords} (hd : d.allLt32) :
+    parseAddrWords (digestWordsToByteList d) = { ok := true, addr := d, rest := .nil } :=
+  parseAddrWords_prependDigestWords hd .nil
+
+theorem byteListToUInt8List_ofUInt8List (bs : List UInt8) :
+    byteListToUInt8List (byteListOfUInt8List bs) = bs := by
+  induction bs with
+  | nil => rfl
+  | cons b rest ih =>
+    simp only [byteListOfUInt8List, byteListToUInt8List, UInt8.ofNat_toNat, ih]
+
+theorem popWordLE_ofUInt8List_lt : ∀ (bs : List UInt8),
+    (popWordLE (byteListOfUInt8List bs)).word < 4294967296
+  | b0 :: b1 :: b2 :: b3 :: _ => by
+    simp only [byteListOfUInt8List, popWordLE]
+    exact packWordLE_lt_u32 b0.toNat_lt b1.toNat_lt b2.toNat_lt b3.toNat_lt
+  | [] | [_] | [_, _] | [_, _, _] => by
+    simp [byteListOfUInt8List, popWordLE]
+
+theorem parseAddrWords_ofUInt8List_allLt32 (bs : List UInt8) :
+    (parseAddrWords (byteListOfUInt8List bs)).addr.allLt32 := by
+  have hpop : ∀ l : List UInt8,
+      (popWordLE (byteListOfUInt8List l)).word < 4294967296 ∧
+      ∃ l', (popWordLE (byteListOfUInt8List l)).rest = byteListOfUInt8List l' := by
+    intro l
+    match l with
+    | b0 :: b1 :: b2 :: b3 :: rest =>
+      exact ⟨packWordLE_lt_u32 b0.toNat_lt b1.toNat_lt b2.toNat_lt b3.toNat_lt, rest, rfl⟩
+    | [] => exact ⟨by simp [byteListOfUInt8List, popWordLE], [], rfl⟩
+    | [b0] => exact ⟨by simp [byteListOfUInt8List, popWordLE], [b0], rfl⟩
+    | [b0, b1] => exact ⟨by simp [byteListOfUInt8List, popWordLE], [b0, b1], rfl⟩
+    | [b0, b1, b2] => exact ⟨by simp [byteListOfUInt8List, popWordLE], [b0, b1, b2], rfl⟩
+  obtain ⟨hw0, l1, hl1⟩ := hpop bs
+  obtain ⟨hw1, l2, hl2⟩ := hpop l1
+  obtain ⟨hw2, l3, hl3⟩ := hpop l2
+  obtain ⟨hw3, l4, hl4⟩ := hpop l3
+  obtain ⟨hw4, l5, hl5⟩ := hpop l4
+  obtain ⟨hw5, l6, hl6⟩ := hpop l5
+  obtain ⟨hw6, l7, hl7⟩ := hpop l6
+  obtain ⟨hw7, _, _⟩ := hpop l7
+  unfold parseAddrWords
+  dsimp only
+  rw [hl1, hl2, hl3, hl4, hl5, hl6, hl7]
+  cases hok : (popWordLE (byteListOfUInt8List l7)).ok with
+  | true =>
+    simpa [DigestWords.allLt32] using ⟨hw0, hw1, hw2, hw3, hw4, hw5, hw6, hw7⟩
+  | false =>
+    simp only [DigestWords.allLt32, zeroDigestWords]
+    exact ⟨by decide, by decide, by decide, by decide,
+           by decide, by decide, by decide, by decide⟩
 
 end IxCCAiur.IxVM.Wire

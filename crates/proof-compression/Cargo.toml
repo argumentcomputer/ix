@@ -33,6 +33,9 @@ p3-matrix = { git = "https://github.com/Plonky3/Plonky3", rev = "3152b14a89067c8
 p3-maybe-rayon = { git = "https://github.com/Plonky3/Plonky3", rev = "3152b14a89067c83775a8076cc262ffc48a1fd7c" }
 p3-util = { git = "https://github.com/Plonky3/Plonky3", rev = "3152b14a89067c83775a8076cc262ffc48a1fd7c" }
 
+[build-dependencies]
+blake3 = { workspace = true }
+
 [dev-dependencies]
 rayon = { workspace = true }
 

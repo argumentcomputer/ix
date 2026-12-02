@@ -1778,5 +1778,84 @@ mod tests {
       )
       .is_err()
     );
+
+    // Narrow-terminal witness layout negative controls:
+    // under-capacity table, bad format, and missing circuit feed must fail closed.
+    let scs_bytes = build_unit_matching_scs::<Bn254Curve>(4);
+    let scs = ScsFile::<Bn254Curve>::parse(&scs_bytes).unwrap();
+    let good_inputs = scs.to_inputs();
+    let compiler = Compiler::new(&plan).unwrap();
+
+    // Execution requiring 8 rows cannot fit in a 4-row prepared SCS table.
+    assert!(
+      scs::Witness::new_fitting(
+        &plan,
+        compiler,
+        &[8],
+        entry,
+        good_inputs.clone(),
+      )
+      .is_err()
+    );
+
+    // Bad inputs.json format string rejected.
+    let mut bad_fmt = good_inputs.clone();
+    bad_fmt.format = "ix-aiur-scs-inputs-v99".into();
+    assert!(
+      scs::Witness::new_fitting(
+        &plan,
+        Compiler::new(&plan).unwrap(),
+        &[1],
+        entry,
+        bad_fmt,
+      )
+      .is_err()
+    );
+
+    // Missing table feed (drops Prog::check_unit) rejected.
+    let mut missing_table = good_inputs;
+    missing_table.tables.pop();
+    assert!(
+      scs::Witness::new_fitting(
+        &plan,
+        Compiler::new(&plan).unwrap(),
+        &[1],
+        entry,
+        missing_table,
+      )
+      .is_err()
+    );
+
+    // `read_verified_native_inputs` rejects a manifest whose inputs.json has
+    // a matching SHA-256 yet disagrees with the pinned SCS layout.
+    let dir = temp_dir("inputs-layout-mismatch");
+    let fake_inputs = scs::Inputs {
+      format: scs::INPUTS_FORMAT.into(),
+      publics: 2,
+      cells: 2,
+      outputs: vec![],
+      tables: vec![Table { name: "root".into(), cell_base: 0, rows: 1, width: 2 }],
+    };
+    let fake_bytes = serde_json::to_vec(&fake_inputs).unwrap();
+    fs::write(dir.join("inputs.json"), &fake_bytes).unwrap();
+    let fake_manifest = native::PreparedManifest {
+      format: native::NATIVE_MANIFEST_FORMAT.into(),
+      curve: "bn254".into(),
+      scs_sha256: scs.sha256_hex(),
+      vk_sha256: "00".repeat(32),
+      pk_sha256: "00".repeat(32),
+      inputs_sha256: crate::aiur_backend::stages::sha256_hex(&fake_bytes),
+      solidity_file: "PlonkVerifier.DEV_INSECURE.sol".into(),
+      solidity_sha256: "00".repeat(32),
+      srs_blake3: "dev".into(),
+      domain: 16,
+      gates: 5,
+      public_inputs: 2,
+      outputs: 0,
+      commits: 1,
+    };
+    let err = read_verified_native_inputs(&dir, &fake_manifest, &scs).unwrap_err();
+    assert!(err.contains("SCS input layout"), "unexpected error: {err}");
+    let _ = fs::remove_dir_all(&dir);
   }
 }

@@ -1387,3 +1387,209 @@ fn parse_hex_digest_rejects_utf8_non_ascii_and_plus_sign() {
   assert_eq!(parsed[0], 0xab);
   assert_eq!(parsed[31], 0xcd);
 }
+
+fn check_binary_witness_and_disk_artifact_tampering<C: KzgCurve>() {
+  use super::solver::parse_binary_witness;
+
+  let (scs_bytes, input_wires, public_inputs) = build_rich_scs::<C>(0);
+  let scs = ScsFile::<C>::parse(&scs_bytes).unwrap();
+  let domain = domain_size_for_scs(&scs).unwrap();
+  let srs_len = (domain + 3).next_power_of_two();
+  let srs = Srs::<C>::unsafe_dev_setup(srs_len, b"ix-native-witness-tamper");
+  let accel = PlonkAccelerator::<C>::cpu();
+  let (pk, vk) = setup(&scs, &srs, &accel).unwrap();
+  let vk_sha = vk.sha256();
+
+  let wrapped: Vec<CurveScalar<C>> =
+    input_wires.iter().copied().map(CurveScalar::new).collect();
+  let good_witness =
+    serialize_binary_witness::<C>(scs.publics, &wrapped).unwrap();
+
+  // Baseline valid binary witness parses and proves cleanly.
+  let parsed =
+    parse_binary_witness::<C>(&good_witness, scs.publics, scs.cells).unwrap();
+  assert_eq!(parsed, input_wires);
+  let (proof, _) =
+    prove_binary_witness(&scs, &pk, &good_witness, &public_inputs, &accel)
+      .unwrap();
+  let native_bytes = proof.to_native_bytes().unwrap();
+  let sol_bytes = proof.marshal_solidity();
+  verify_native_bytes(&vk, &vk_sha, &native_bytes, &public_inputs).unwrap();
+
+  // 1. Truncated header (< 12 bytes) and empty witness rejected.
+  for cut in [0usize, 4, 11] {
+    assert!(
+      parse_binary_witness::<C>(&good_witness[..cut], scs.publics, scs.cells)
+        .is_err()
+    );
+    assert!(
+      prove_binary_witness(
+        &scs,
+        &pk,
+        &good_witness[..cut],
+        &public_inputs,
+        &accel
+      )
+      .is_err()
+    );
+  }
+
+  // 2. Truncated wire payload and trailing byte rejected.
+  for cut in [12usize, good_witness.len() - 32, good_witness.len() - 1] {
+    assert!(
+      prove_binary_witness(
+        &scs,
+        &pk,
+        &good_witness[..cut],
+        &public_inputs,
+        &accel
+      )
+      .is_err(),
+      "{}: accepted truncated witness ({cut})",
+      C::NAME
+    );
+  }
+  let mut trailing = good_witness.clone();
+  trailing.push(0);
+  assert!(
+    prove_binary_witness(&scs, &pk, &trailing, &public_inputs, &accel).is_err()
+  );
+
+  // 3. Header count mismatches (`pub + sec != total`, wrong `publics`, wrong `total`).
+  let mut bad_sum = good_witness.clone();
+  bad_sum[4..8].copy_from_slice(&99u32.to_be_bytes());
+  assert!(
+    prove_binary_witness(&scs, &pk, &bad_sum, &public_inputs, &accel).is_err()
+  );
+  let mut bad_pub_hdr = good_witness.clone();
+  bad_pub_hdr[0..4].copy_from_slice(&1u32.to_be_bytes());
+  assert!(
+    prove_binary_witness(&scs, &pk, &bad_pub_hdr, &public_inputs, &accel)
+      .is_err()
+  );
+
+  // 4. Non-canonical field scalar (`Fr::MODULUS` and `0xff..ff`) in witness wire rejected.
+  let r_be = C::Fr::MODULUS.to_bytes_be();
+  let mut mod_word = [0u8; 32];
+  mod_word[32 - r_be.len()..].copy_from_slice(&r_be);
+  for bad_word in [mod_word, [0xffu8; 32]] {
+    let mut non_canon = good_witness.clone();
+    // Wire 2 is first private witness wire `x`.
+    let off = 12 + 2 * 32;
+    non_canon[off..off + 32].copy_from_slice(&bad_word);
+    assert!(
+      prove_binary_witness(&scs, &pk, &non_canon, &public_inputs, &accel)
+        .is_err(),
+      "{}: accepted non-canonical witness wire",
+      C::NAME
+    );
+  }
+
+  // 5. Corrupted private witness wire (`x -> x + 1`) fails pre-commitment gate solve.
+  let mut bad_priv = wrapped;
+  bad_priv[2] = CurveScalar::new(bad_priv[2].0 + C::FR_ONE);
+  let bad_priv_bytes =
+    serialize_binary_witness::<C>(scs.publics, &bad_priv).unwrap();
+  assert!(
+    prove_binary_witness(&scs, &pk, &bad_priv_bytes, &public_inputs, &accel)
+      .is_err(),
+    "{}: proved corrupted private witness",
+    C::NAME
+  );
+
+  // 6. Wrong public input arity (1 or 3 instead of 2) rejected by native & Solidity verifiers.
+  for bad_pubs in [vec![public_inputs[0]], vec![public_inputs[0], public_inputs[1], C::FR_ZERO]] {
+    assert!(verify(&vk, &vk_sha, &proof, &bad_pubs).is_err());
+    assert!(
+      verify_native_bytes(&vk, &vk_sha, &native_bytes, &bad_pubs).is_err()
+    );
+    assert!(verify_solidity_bytes(&vk, &vk_sha, &sol_bytes, &bad_pubs).is_err());
+  }
+
+  // 7. Tampered prepared disk artifacts (`verifying-key.bin`, `proving-key.bin`,
+  //    and `circuit.ixscs`) rejected fail-closed by `NativeProver::open`.
+  let dir = std::env::temp_dir()
+    .join(format!("ix-native-disk-tamper-{}-{}", C::NAME, std::process::id()));
+  let _ = fs::remove_dir_all(&dir);
+  fs::create_dir_all(&dir).unwrap();
+  let scs_path = dir.join("circuit.ixscs");
+  fs::write(&scs_path, &scs_bytes).unwrap();
+  let prep_dir = dir.join("prepared");
+  let manifest =
+    prepare_to_dir(&scs_path, &srs, "dev-srs-blake3", &prep_dir, &accel)
+      .unwrap();
+
+  // Tamper verifying-key.bin
+  let vk_path = prep_dir.join("verifying-key.bin");
+  let orig_vk = fs::read(&vk_path).unwrap();
+  let mut bad_vk = orig_vk.clone();
+  bad_vk[0] ^= 1;
+  fs::write(&vk_path, &bad_vk).unwrap();
+  assert!(NativeProver::<C>::open(&prep_dir, &scs_path, &manifest, accel).is_err());
+  fs::write(&vk_path, &orig_vk).unwrap();
+
+  // Tamper proving-key.bin
+  let pk_path = prep_dir.join("proving-key.bin");
+  let orig_pk = fs::read(&pk_path).unwrap();
+  let mut bad_pk = orig_pk.clone();
+  bad_pk[0] ^= 1;
+  fs::write(&pk_path, &bad_pk).unwrap();
+  assert!(NativeProver::<C>::open(&prep_dir, &scs_path, &manifest, accel).is_err());
+  fs::write(&pk_path, &orig_pk).unwrap();
+
+  // Tamper SCS file on disk (fails pinned scs_sha256 check)
+  let mut bad_scs = scs_bytes;
+  *bad_scs.last_mut().unwrap() ^= 1;
+  fs::write(&scs_path, &bad_scs).unwrap();
+  assert!(NativeProver::<C>::open(&prep_dir, &scs_path, &manifest, accel).is_err());
+
+  let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn narrow_terminal_binary_witness_disk_artifacts_and_cross_curve_tamper() {
+  check_binary_witness_and_disk_artifact_tampering::<Bn254>();
+  check_binary_witness_and_disk_artifact_tampering::<Bls12381>();
+
+  // Cross-curve `IXNPPR01` proof rejection (BN254 proof passed to BLS12-381
+  // verifier and vice versa).
+  let (bn_scs_bytes, bn_wires, bn_pubs) = build_rich_scs::<Bn254>(0);
+  let bn_scs = ScsFile::<Bn254>::parse(&bn_scs_bytes).unwrap();
+  let bn_dom = domain_size_for_scs(&bn_scs).unwrap();
+  let bn_srs =
+    Srs::<Bn254>::unsafe_dev_setup((bn_dom + 3).next_power_of_two(), b"xcurve-bn");
+  let bn_accel = PlonkAccelerator::<Bn254>::cpu();
+  let (bn_pk, bn_vk) = setup(&bn_scs, &bn_srs, &bn_accel).unwrap();
+  let (bn_proof, _) =
+    prove_with_seed(&bn_scs, &bn_pk, &bn_wires, &bn_pubs, &bn_accel, [1; 32])
+      .unwrap();
+  let bn_bytes = bn_proof.to_native_bytes().unwrap();
+
+  let (bls_scs_bytes, bls_wires, bls_pubs) = build_rich_scs::<Bls12381>(0);
+  let bls_scs = ScsFile::<Bls12381>::parse(&bls_scs_bytes).unwrap();
+  let bls_dom = domain_size_for_scs(&bls_scs).unwrap();
+  let bls_srs = Srs::<Bls12381>::unsafe_dev_setup(
+    (bls_dom + 3).next_power_of_two(),
+    b"xcurve-bls",
+  );
+  let bls_accel = PlonkAccelerator::<Bls12381>::cpu();
+  let (bls_pk, bls_vk) = setup(&bls_scs, &bls_srs, &bls_accel).unwrap();
+  let (bls_proof, _) = prove_with_seed(
+    &bls_scs,
+    &bls_pk,
+    &bls_wires,
+    &bls_pubs,
+    &bls_accel,
+    [2; 32],
+  )
+  .unwrap();
+  let bls_bytes = bls_proof.to_native_bytes().unwrap();
+
+  assert!(
+    verify_native_bytes(&bls_vk, &bls_vk.sha256(), &bn_bytes, &bls_pubs)
+      .is_err()
+  );
+  assert!(
+    verify_native_bytes(&bn_vk, &bn_vk.sha256(), &bls_bytes, &bn_pubs).is_err()
+  );
+}
