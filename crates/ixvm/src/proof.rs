@@ -1232,7 +1232,7 @@ fn parse_ixvm_pin(contents: &str, source: &str) -> Result<IxvmPin, String> {
 }
 
 fn locate_default_keys_file() -> Option<std::path::PathBuf> {
-  let rel = std::path::Path::new("tools/formal-aiur.keys");
+  let rel = std::path::Path::new("formal-aiur.keys");
   if rel.is_file() {
     return Some(rel.to_path_buf());
   }
@@ -1245,7 +1245,7 @@ fn locate_default_keys_file() -> Option<std::path::PathBuf> {
     }
   }
   let manifest_fallback = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-    .join("../../tools/formal-aiur.keys");
+    .join("../../formal-aiur.keys");
   if manifest_fallback.is_file() {
     return Some(manifest_fallback);
   }
@@ -1267,7 +1267,7 @@ fn resolve_verify_pin(mode: &VerifyPinMode) -> Result<Option<IxvmPin>, String> {
     },
     VerifyPinMode::DefaultKeys => {
       let path = locate_default_keys_file().ok_or_else(|| {
-        "cannot locate tools/formal-aiur.keys to verify artifact digest pin \
+        "cannot locate formal-aiur.keys to verify artifact digest pin \
          (pass --keys PATH, --artifact-digest HEX, or --allow-unpinned)"
           .to_owned()
       })?;

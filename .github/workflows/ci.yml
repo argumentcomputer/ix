@@ -91,6 +91,7 @@ jobs:
               - 'rustfmt.toml'
               - '.github/valgrind.supp'
               - 'Tests/Fixtures/**'
+              - 'formal-aiur.keys'
             contracts:
               - 'contracts/**'
             cuda:
@@ -119,7 +120,7 @@ jobs:
               - 'Scripts/SourceHygiene.lean'
               - 'Scripts/CheckCiFilters.lean'
               - 'Scripts/FriSecurity.lean'
-              - 'tools/formal-aiur.keys'
+              - 'formal-aiur.keys'
               - '.github/fixtures/**'
             kernel:
               # The bootstrap check runs `ix compile`, so everything `ix` is built
@@ -133,7 +134,7 @@ jobs:
               - 'MultiStark/**'
               - 'FormalAiurKeys.lean'
               - 'FormalCodegen.lean'
-              - 'tools/formal-aiur.keys'
+              - 'formal-aiur.keys'
               - 'Models/SetTheory/**'
               - 'IxSharingVerify.lean'
               - 'IxSharingVerify/**'
@@ -213,7 +214,7 @@ jobs:
               - 'IxVMRefinement/**'
               - 'FormalAiurKeys.lean'
               - 'FormalCodegen.lean'
-              - 'tools/formal-aiur.keys'
+              - 'formal-aiur.keys'
               - 'Scripts/CheckFormal.lean'
               - 'Scripts/FriSecurity.lean'
               - 'Tests/Formal*.lean'

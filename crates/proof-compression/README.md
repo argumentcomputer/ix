@@ -94,7 +94,7 @@ normalize the formal aggregate root (an `IXAGGR2` proof) using the versioned
 default layout covers `Nat.add_comm`, `Init+Std`, and full `Mathlib` 4.34.1
 roots with one more doubling of every circuit (`--headroom 1`). Its root
 verifier is the formal Protocol `v6` aggregation key pinned in
-`tools/formal-aiur.keys` (`RELEASE_ROOT_VK_BLAKE3`, derived at build time in
+`formal-aiur.keys` (`RELEASE_ROOT_VK_BLAKE3`, derived at build time in
 `build.rs`).
 The default rejects another backend key, and normalization rejects executions
 that exceed the fixed bounds before allocating traces. A larger supported

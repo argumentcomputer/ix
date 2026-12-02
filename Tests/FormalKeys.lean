@@ -4,7 +4,7 @@ import Ix.Cli.FormalKeys
 import Ix.Cli.FormalAggregate
 import Ix.Cli.StarkShrinker
 
-/-! `formal-keys`: the pin file (`tools/formal-aiur.keys`) of the checkout's
+/-! `formal-keys`: the pin file (`formal-aiur.keys`) of the checkout's
 certified IxVM, recursive verifier and aggregation programs, on stdout. Each
 program comes from the artifact cache, misses compiling in process; its key is
 derived under the default STARK parameters, and the IxVM and aggregation

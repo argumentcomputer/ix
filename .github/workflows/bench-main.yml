@@ -70,7 +70,7 @@ jobs:
               - 'Main.lean'
               - 'FormalAiurKeys.lean'
               - 'FormalCodegen.lean'
-              - 'tools/formal-aiur.keys'
+              - 'formal-aiur.keys'
               - 'Aiur/**'
               - 'IxVM/**'
               - 'MultiStark/**'

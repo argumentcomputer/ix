@@ -5,7 +5,7 @@
 //!   `.ixa` Aiur shrinker (`IXSTARK6\0` v1).
 //! - `rs_stark_shrinker_shrink_aiur` / `rs_stark_shrinker_verify_aiur`: the
 //!   Lean-compiled Aiur shrinker (`IXSTARK6\0` v3), checked against the
-//!   `shrinker` pins of `tools/formal-aiur.keys` unless development keys are
+//!   `shrinker` pins of `formal-aiur.keys` unless development keys are
 //!   requested; `rs_stark_shrinker_aiur_pins` derives those pins.
 
 use lean_ffi::object::{
@@ -79,7 +79,7 @@ fn read_pinned_package(
     .map_err(|e| format!("{label} artifact: {e}"))
 }
 
-/// The shrinker pins of the pin file text `pins` (`tools/formal-aiur.keys`),
+/// The shrinker pins of the pin file text `pins` (`formal-aiur.keys`),
 /// or `None` with development keys, in which case they are not read.
 fn load_pins(pins: &str, dev_keys: bool) -> Result<Option<AiurPins>, String> {
   if dev_keys {
@@ -87,7 +87,7 @@ fn load_pins(pins: &str, dev_keys: bool) -> Result<Option<AiurPins>, String> {
   }
   AiurPins::parse(pins)
     .map(Some)
-    .map_err(|e| format!("tools/formal-aiur.keys: {e}"))
+    .map_err(|e| format!("formal-aiur.keys: {e}"))
 }
 
 fn keys_of(pins: Option<&AiurPins>) -> AiurKeys<'_> {
@@ -187,7 +187,7 @@ fn load_hop1_layout(path: &str) -> Result<Option<Hop1Layout>, String> {
 /// Without `dev_keys`, the shrink runs in the pinned configuration (1 hop,
 /// `compiled-trace-v1`) over `outer_artifact`, which must hash to
 /// `expected_outer_digest`, and the derived key must equal its `shrinker` pin
-/// in `pins` (the text of `tools/formal-aiur.keys`) before anything is proved;
+/// in `pins` (the text of `formal-aiur.keys`) before anything is proved;
 /// `hop1_artifact`, `hop1_layout_path` and the exporter must be empty.
 ///
 /// With `dev_keys`, the pins are not read, an empty `expected_outer_digest`
@@ -287,7 +287,7 @@ extern "C" fn rs_stark_shrinker_shrink_aiur(
 /// (`AIUR_PROFILES`). Without `dev_keys`, the envelope must be a pinned-key
 /// proof of the pinned configuration, `outer_artifact` must hash to
 /// `expected_outer_digest`, and the key derived from it must equal its
-/// `shrinker` pin in `pins` (the text of `tools/formal-aiur.keys`); the Hop-1
+/// `shrinker` pin in `pins` (the text of `formal-aiur.keys`); the Hop-1
 /// and exporter arguments must be empty. With `dev_keys` the pins are not
 /// read and the packages, layout and exporter are used as given (an empty
 /// `expected_outer_digest` leaves the outer package unpinned).
@@ -371,7 +371,7 @@ extern "C" fn rs_stark_shrinker_verify_aiur(
   }
 }
 
-/// The `shrinker` lines of `tools/formal-aiur.keys`: the key of the pinned
+/// The `shrinker` lines of `formal-aiur.keys`: the key of the pinned
 /// shrinker configuration for every admitted profile, derived from
 /// `outer_artifact`, which must hash to `expected_outer_digest`. CPU-only;
 /// builds each profile's outer system without proving.

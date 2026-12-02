@@ -7,7 +7,7 @@
   `CheckEnv` roots shrink with the Lean-compiled Aiur shrinker
   (`shrinkAiurRaw` / `verifyAiurRaw`, `IXSTARK6\0` v3) and `Catalog` roots with
   the standalone `.ixa` Aiur shrinker (`shrinkRaw` / `verifyRaw`, v1). v3 keys
-  are checked against the `shrinker` pins of `tools/formal-aiur.keys` unless
+  are checked against the `shrinker` pins of `formal-aiur.keys` unless
   `--dev-keys` is given.
 -/
 module
@@ -45,11 +45,11 @@ def aiurEnvelopeHops (proof : ByteArray) : Option UInt8 :=
   if envelopeVersion proof == some 3 then proof.data[magic.size + 9]? else none
 
 /-- Return the 32-byte BLAKE3 content digest pinned for `verifier` in
-`tools/formal-aiur.keys`. -/
+`formal-aiur.keys`. -/
 def pinnedVerifierDigest : IO ByteArray := do
   let pin ← FormalKeys.pinned "verifier"
   let some addr := Address.fromString pin.identity
-    | throw (IO.userError s!"malformed verifier artifact pin in tools/formal-aiur.keys: {pin.identity}")
+    | throw (IO.userError s!"malformed verifier artifact pin in formal-aiur.keys: {pin.identity}")
   return addr.hash
 
 /-- `(wideExportBin, wideExportCache)` for Lean `WideExport` (`lean-wide-v1`)
@@ -80,7 +80,7 @@ private def nonEmptyEnv (name : String) : IO (Option String) := do
 /-- The one line `--dev-keys` prints on stderr. -/
 def devKeysWarning : String :=
   "WARNING: --dev-keys: the shrinker verifying keys are not checked against \
-    tools/formal-aiur.keys; proofs made this way are marked as development \
+    formal-aiur.keys; proofs made this way are marked as development \
     proofs and only `ix verify --dev-keys` accepts them"
 
 /-- `(outerArtifact, hop1Artifact, hop1Layout)` for the Aiur v3 shrinker with
@@ -124,7 +124,7 @@ def noteIgnoredDevVariables : IO Unit := do
     IO.eprintln s!"note: ignoring {", ".intercalate set.toList} without --dev-keys: \
       the shrinker runs in its pinned configuration"
 
-/-- The text the shrinker pins are read from (`tools/formal-aiur.keys`). -/
+/-- The text the shrinker pins are read from (`formal-aiur.keys`). -/
 def pinText : String := Ix.FormalAiurKeys.text
 
 /-- Shrink an inner Protocol `v6` proof (`CheckEnv` or `Catalog`) into a
@@ -159,7 +159,7 @@ opaque verifyAiurRaw
   (wideExportBin wideExportCache : @& String)
   (pins : @& String) (devKeys : Bool) : IO String
 
-/-- The `shrinker` lines of `tools/formal-aiur.keys`, derived from the
+/-- The `shrinker` lines of `formal-aiur.keys`, derived from the
 recursive verifier artifact `outerArtifact` (which must hash to
 `expectedOuterDigest`): one key of the pinned configuration per admitted
 `(mode, profile)`. Builds each outer system on the CPU without proving. -/

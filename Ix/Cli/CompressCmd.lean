@@ -146,7 +146,7 @@ def readStageEnvelope (summary out curve : String) : IO (Lean.Json × ByteArray)
 `CheckEnv` root with the Lean-compiled Aiur shrinker (v3), a `Catalog` root
 with the standalone `.ixa` Aiur shrinker (v1). The v3 shrink runs in its
 pinned configuration over the pinned recursive verifier artifact and checks
-its key against `tools/formal-aiur.keys`; with `devKeys` it instead takes
+its key against `formal-aiur.keys`; with `devKeys` it instead takes
 packages and lowering from the environment (`StarkShrinker.resolveAiurArtifacts`,
 `StarkShrinker.resolveWideExport`; two hops when a `CompressWrap` package is
 configured) and marks the proof as a development proof. -/
@@ -303,10 +303,10 @@ def compressCmd : Cli.Cmd := `[Cli|
     "curve" : String; "Pairing curve backend: bn254 (default, ~100b classical / 0b PQ, Ignition SRS) or bls12-381 (~126–128b classical / 0b PQ, EIP-2537, Filecoin challenge_19 SRS). With --aiur-stages it must match the manifest's curve."
     "bn254"; "Use the BN254 pairing curve backend (default, ~100b classical / 0b PQ, Ignition SRS)."
     "bls12-381"; "Use the BLS12-381 pairing curve backend (~126–128b classical / 0b PQ, EIP-2537, Filecoin challenge_19 SRS); only with --aiur-stages."
-    "stark-128"; "Endpoint 1: shrink into a compact (~361-405 KiB) transparent Protocol v6 (Fp^3) STARK (zero trusted setup, NON-ZK): CheckEnv roots with the Lean-compiled Aiur shrinker (IXSTARK6 v3), Catalog roots with the standalone .ixa Aiur shrinker (IXSTARK6 v1). 128-bit classical by the query-phase estimate, not proved for this verifier; about 85-bit post-quantum collision resistance with 32-byte BLAKE3. CheckEnv roots shrink in one hop over the recursive verifier artifact with compiled-trace lowering, and the derived shrinker key must equal its pin in tools/formal-aiur.keys (--dev-keys lifts this)."
+    "stark-128"; "Endpoint 1: shrink into a compact (~361-405 KiB) transparent Protocol v6 (Fp^3) STARK (zero trusted setup, NON-ZK): CheckEnv roots with the Lean-compiled Aiur shrinker (IXSTARK6 v3), Catalog roots with the standalone .ixa Aiur shrinker (IXSTARK6 v1). 128-bit classical by the query-phase estimate, not proved for this verifier; about 85-bit post-quantum collision resistance with 32-byte BLAKE3. CheckEnv roots shrink in one hop over the recursive verifier artifact with compiled-trace lowering, and the derived shrinker key must equal its pin in formal-aiur.keys (--dev-keys lifts this)."
     "stark-128-zk"; "Endpoint 1: as --stark-128 with Protocol v6-zk (Fp^3, zero trusted setup), blinded by design; CertiFRI proves an ROM HVZK theorem for a Lean v6-zk model, while no hiding property is proved for the shipped Rust prover. Security level as --stark-128."
     "compact"; "With --stark-128 or --stark-128-zk: use ULTRA_COMPACT_400KB_ZK (lb=4, q=55, qpow=30, mla=3, lfp=8) instead of COMPACT_400KB_BALANCED (lb=4, q=58, qpow=28, mla=3, lfp=8; IX_AIUR_SHRINK_FAST_POW=1 selects COMPACT_400KB_FAST lb=4, q=62, qpow=24)."
-    "dev-keys"; "With --stark-128 / --stark-128-zk on a CheckEnv root: do not check the shrinker key against tools/formal-aiur.keys, honour IX_STARK_SHRINK_ARTIFACT / IX_COMPRESS_WRAP_ARTIFACT / IX_COMPRESS_WRAP_LAYOUT (2 hops when one is set) and IX_WIDE_EXPORT / IX_WIDE_EXPORT_CACHE or the checkout's MultiStark wide_export, and mark the proof as a development proof, which only `ix verify --dev-keys` accepts."
+    "dev-keys"; "With --stark-128 / --stark-128-zk on a CheckEnv root: do not check the shrinker key against formal-aiur.keys, honour IX_STARK_SHRINK_ARTIFACT / IX_COMPRESS_WRAP_ARTIFACT / IX_COMPRESS_WRAP_LAYOUT (2 hops when one is set) and IX_WIDE_EXPORT / IX_WIDE_EXPORT_CACHE or the checkout's MultiStark wide_export, and mark the proof as a development proof, which only `ix verify --dev-keys` accepts."
     "aiur-shrinker"; "Deprecated and ignored: --stark-128 / --stark-128-zk always use the Aiur shrinker."
     "binding-env" : String; "An `.ixe` whose role binding is the claim's table, with the records it binds and its evidence theorems: the kernel admits the table over them (once per table; recorded in `~/.ix/cache/table-admission`)."
     "allow-custom-binding"; "Compress a claim relative to a role binding other than the default role table that the kernel does not admit here, or to a literal class (which no theorem covers)."

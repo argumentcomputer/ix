@@ -457,7 +457,7 @@ def rejectFlags (p : Cli.Parsed) (flags : Array String) : IO Unit := do
       throw (IO.userError s!"--{flag} is not supported")
 
 /-- Check that an IxVM verifying key, entry function index (`IxVM::verify_claim`),
-and call namespace match `tools/formal-aiur.keys` (IX-54). -/
+and call namespace match `formal-aiur.keys` (IX-54). -/
 def checkPinnedIxvmIdentity (key : ByteArray) (index : Nat) (channel : Nat) : IO Unit := do
   unless channel == Aiur.functionChannel.n do
     throw (IO.userError s!"unexpected formal call namespace: expected {Aiur.functionChannel.n}, got {channel}")
@@ -465,7 +465,7 @@ def checkPinnedIxvmIdentity (key : ByteArray) (index : Nat) (channel : Nat) : IO
   FormalKeys.check "ixvm" key
 
 /-- Check that `system` derives both the pinned IxVM verifying key and the pinned
-entry function index (`IxVM::verify_claim`) from `tools/formal-aiur.keys` (IX-54). -/
+entry function index (`IxVM::verify_claim`) from `formal-aiur.keys` (IX-54). -/
 def checkPinnedIxvmSystem (system : FormalProver.System) : IO Unit := do
   FormalKeys.checkSystem "ixvm" system
   let (key, index, channel) ← system.identity false

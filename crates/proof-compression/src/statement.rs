@@ -11,7 +11,7 @@ pub const WORDS: usize = 18;
 pub type Statement = [u64; WORDS];
 
 // `RELEASE_KEYS_ROOT`, `RELEASE_ROOT_VK_BLAKE3`, and `RELEASE_STATEMENT_PREFIX`,
-// generated at build time directly from `tools/formal-aiur.keys` (`build.rs`).
+// generated at build time directly from `formal-aiur.keys` (`build.rs`).
 include!(concat!(env!("OUT_DIR"), "/release_pins.rs"));
 
 /// Where the packed claim digest sits in the statement.
@@ -197,16 +197,16 @@ mod tests {
 
   /// Drift guard: verify at test time that the build-time generated
   /// `RELEASE_KEYS_ROOT`, `RELEASE_ROOT_VK_BLAKE3`, and
-  /// `RELEASE_STATEMENT_PREFIX` match `tools/formal-aiur.keys` directly.
+  /// `RELEASE_STATEMENT_PREFIX` match `formal-aiur.keys` directly.
   #[test]
   fn release_pins_match_formal_aiur_keys_file() {
     let keys_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-      .join("../../tools/formal-aiur.keys");
-    let raw = std::fs::read(&keys_path).expect("read tools/formal-aiur.keys");
+      .join("../../formal-aiur.keys");
+    let raw = std::fs::read(&keys_path).expect("read formal-aiur.keys");
     assert_eq!(
       RELEASE_KEYS_ROOT,
       blake3::hash(&raw).to_hex().as_str(),
-      "RELEASE_KEYS_ROOT drifted from tools/formal-aiur.keys"
+      "RELEASE_KEYS_ROOT drifted from formal-aiur.keys"
     );
 
     let text = std::str::from_utf8(&raw).expect("UTF-8 formal-aiur.keys");
@@ -245,12 +245,12 @@ mod tests {
       aggr.expect("missing aggregation line");
     assert_eq!(
       RELEASE_ROOT_VK_BLAKE3, aggr_hex,
-      "RELEASE_ROOT_VK_BLAKE3 drifted from tools/formal-aiur.keys"
+      "RELEASE_ROOT_VK_BLAKE3 drifted from formal-aiur.keys"
     );
     assert_eq!(
       RELEASE_STATEMENT_PREFIX,
       backend_prefix_from_digests(&ixvm_key, ixvm_idx, &aggr_key, aggr_idx),
-      "RELEASE_STATEMENT_PREFIX drifted from tools/formal-aiur.keys"
+      "RELEASE_STATEMENT_PREFIX drifted from formal-aiur.keys"
     );
     assert_eq!(RELEASE_STATEMENT_PREFIX[0], 1);
     assert_eq!(RELEASE_STATEMENT_PREFIX[1], aggr_idx);

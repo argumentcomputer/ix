@@ -390,7 +390,7 @@ def runPipeline (p : Cli.Parsed) (onRoot : Address → IO Unit := fun _ => pure 
 pinned aggregate key and statement (a v3 Lean-compiled Aiur envelope, or a v1
 standalone `.ixa` Aiur envelope), then print the honest trust/ZK metadata
 banner and claim statement. A v3 envelope's shrinker key must equal its pin in
-`tools/formal-aiur.keys`, and development proofs are refused, unless
+`formal-aiur.keys`, and development proofs are refused, unless
 `--dev-keys` is given. v2 (Plonkish `FixedRoot`) envelopes are refused:
 no verifier for them exists. Does not load or compile the IxVM system when
 `vctx?` is `none`. -/

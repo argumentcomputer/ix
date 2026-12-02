@@ -133,19 +133,19 @@ inductive Step where
 fixed table at its table's height), the documented IxVM shard height: an upper bound on
 the columns, constraints and lookup rows of any IxVM shard of that height. Written by
 `cargo run --release -p aiur --features stark --example artifact_statistics -- IXVM.ixa 23`
-for the artifact pinned in `tools/formal-aiur.keys` (its BLAKE3 is the file's
-`artifact_blake3`, checked against `tools/formal-aiur.keys` by `checkIxvmGateFixturePin`);
+for the artifact pinned in `formal-aiur.keys` (its BLAKE3 is the file's
+`artifact_blake3`, checked against `formal-aiur.keys` by `checkIxvmGateFixturePin`);
 regenerate it when that pin changes. -/
 def ixvmGateInstance : String := "Tests/Fixtures/fri-security/ixvm-2p23.json"
 
 /-- Repository-relative path to the formal Aiur artifact/VK pin file. -/
-def formalKeysPath : String := "tools/formal-aiur.keys"
+def formalKeysPath : String := "formal-aiur.keys"
 
 def isLowerHex64 (s : String) : Bool :=
   s.length == 64 && s.toList.all fun c =>
     ('0' ≤ c && c ≤ '9') || ('a' ≤ c && c ≤ 'f')
 
-/-- Extract the pinned `artifact_blake3` (column 2) for `program` from `tools/formal-aiur.keys`. -/
+/-- Extract the pinned `artifact_blake3` (column 2) for `program` from `formal-aiur.keys`. -/
 def parsePinnedProgramDigest (keysText : String) (program : String) : Except String String := do
   for rawLine in keysText.splitOn "\n" do
     let line := rawLine.trimAscii.toString
@@ -170,7 +170,7 @@ def parseFixtureArtifactDigest (jsonText : String) : Except String String := do
   return digest
 
 /-- Verify that `ixvmGateInstance` was generated from the exact IxVM artifact pinned in
-`tools/formal-aiur.keys` (IX-20 drift gate). -/
+`formal-aiur.keys` (IX-20 drift gate). -/
 def checkIxvmGateFixturePin (cwd : FilePath) : IO (Except String Unit) := do
   let keysFile := cwd / formalKeysPath
   let fixtureFile := cwd / ixvmGateInstance
@@ -666,7 +666,7 @@ def runProveAndVerify (cwd : FilePath) (sysroot : String) (proveLog : FilePath)
   if rc1 != 0 then return rc1
   if rc2 != 0 then return rc2
   -- Acceptance against the pinned verifying keys and entry indices
-  -- (`tools/formal-aiur.keys`): the pins are accepted, and keys other than the pins and
+  -- (`formal-aiur.keys`): the pins are accepted, and keys other than the pins and
   -- other entry indices are refused. `ix prove Nat.add_comm` proves a direct IxVM claim
   -- (`IXAIUR2`), which `ix verify` checked above against the pinned key; the identity-blob
   -- half (`formal-aiur-tests pins ROOT`) runs right after the structural `IXAGGR2` aggregate
@@ -674,7 +674,7 @@ def runProveAndVerify (cwd : FilePath) (sysroot : String) (proveLog : FilePath)
   runExec cwd sysroot "lake" #["env", ".lake/build/bin/formal-aiur-tests", "pins"] env
 
 /-- Run the self-tested 128-bit `fri-security` gate (verifying first that `ixvmGateInstance`'s
-`artifact_blake3` equals the pinned `ixvm` digest in `tools/formal-aiur.keys`, then running the
+`artifact_blake3` equals the pinned `ixvm` digest in `formal-aiur.keys`, then running the
 positive `Fp^3` profiles and sub-128-bit negative controls). -/
 def runSecurity128Gate (cwd : FilePath) (sysroot : String)
     (env : Array (String × Option String)) : IO UInt32 := do

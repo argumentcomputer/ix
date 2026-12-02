@@ -77,7 +77,7 @@ jobs:
               - 'IxVM/**'
               - 'MultiStark/**'
               - 'FormalAiurKeys.lean'
-              - 'tools/formal-aiur.keys'
+              - 'formal-aiur.keys'
               - 'c/**'
               - 'crates/**'
               - 'contracts/plonk/**'

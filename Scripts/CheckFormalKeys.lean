@@ -3,11 +3,11 @@ import Lean
 /-! # Verifying-key gate (`Scripts/CheckFormalKeys.lean`)
 
 Fails when the certified formal Aiur programs' keys differ from the committed pins
-in `tools/formal-aiur.keys`. Replaces `tools/check-formal-keys.sh`.
+in `formal-aiur.keys`. Replaces `tools/check-formal-keys.sh`.
 
 ## What it protects
 
-`tools/formal-aiur.keys` pins, for the IxVM, recursive verifier, and aggregation
+`formal-aiur.keys` pins, for the IxVM, recursive verifier, and aggregation
 programs, the program identity (the content digest of the compiled artifact) and
 the BLAKE3 digest of the verifying key under the default STARK parameters.
 `ix verify` and the aggregate acceptance check (`Ix.Cli.FormalAggregate.context`,
@@ -40,11 +40,11 @@ namespace CheckFormalKeys
 
 open System
 
-def pinRelPath : FilePath := "tools" / "formal-aiur.keys"
+def pinRelPath : FilePath := "formal-aiur.keys"
 
 def usage : String :=
   "usage: lake env lean --run Scripts/CheckFormalKeys.lean [--check | --update | --self-test | --help]\n\n" ++
-  "Verifying-key gate comparing `lake exe formal-keys` output against `tools/formal-aiur.keys`."
+  "Verifying-key gate comparing `lake exe formal-keys` output against `formal-aiur.keys`."
 
 inductive Mode where
   | check
@@ -93,7 +93,7 @@ def ensure (cond : Bool) (msg : String) : IO Unit :=
 
 /-- Environment overrides that must never leak into `formal-keys` derivation
 (a developer shell with custom `IX_*_ARTIFACT` or `IX_FORMAL_KEYS` overrides
-would otherwise poison `tools/formal-aiur.keys`). -/
+would otherwise poison `formal-aiur.keys`). -/
 def scrubbedEnvVars : Array String := #[
   "IX_AIUR_ARTIFACT",
   "IX_AIUR_ARTIFACT_DIGEST",
@@ -108,7 +108,7 @@ def scrubbedEnvVars : Array String := #[
 equal to the toolchain sysroot, which differs from an outer shell where
 `LEAN_SYSROOT` is unset and would invalidate `rustInputDeps` / `lean-ffi`.
 Clear it for child `lake` calls when `lake env` injected it, and always scrub
-artifact/key override env vars so dev shells never poison `tools/formal-aiur.keys`. -/
+artifact/key override env vars so dev shells never poison `formal-aiur.keys`. -/
 def lakeChildEnv : IO (Array (String × Option String)) := do
   let mut env : Array (String × Option String) := scrubbedEnvVars.map (·, none)
   if (← IO.getEnv "LEAN_RECURSION_COUNT").isSome then
