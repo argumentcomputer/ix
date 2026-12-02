@@ -21,6 +21,15 @@ This note states exactly what is proved about the verifying keys of the certifie
    It fails closed unless the key passes `Key.check`, `Key.wireOk` and, with fixed traces,
    `FixedTables.fixedCheck`.
 
+   For IxVM the key is computed from a certified compilation: `IxVMKey.buildExported` builds an
+   `IxVM.CompiledCert` whose plan is the exporter's grouping (plan certificate and depth plan
+   checked fail-closed), and `formalKeyOfCert cert ex` keys `cert.plan`. It also fails closed
+   unless the entry function has index `entryIndex` and the plan facts the IxVM bridge consumes
+   hold (`planKeyCheck`: distinct circuit names, ROM widths distinct and below `2 ^ 63`, memory
+   widths below `2 ^ 63`, boolean lookup enables, the key's `MEMSEG` widths among the ROM
+   widths, ROM lane weights). `formalKeyOfCert_spec` turns a successful computation into those
+   facts plus `KeyGraphRefinesLowering key (lowerFullSystem … cert.plan …)`.
+
 2. **Kernel-checked: the computed key refines the lowering.**
    `formalKeyOf_refines_lowerFullSystem : formalKeyOf params (lowerFullInputs …) tables = .ok k →
    KeyGraphRefinesLowering k (lowerFullSystem … params.logBlowup segmented goldilocksExtDegree …)`.
