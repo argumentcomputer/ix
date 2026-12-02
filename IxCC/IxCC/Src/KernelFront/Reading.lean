@@ -303,77 +303,140 @@ def corr (keys : Array KKey) (lps : List Nat) : Nat → Term → KTerm → Nat �
     | .strLit s, .lit (.strVal s') => if s == s' then pure budget else mismatch
     | _, _ => mismatch
 
+private def termSame : Term → Term → Bool
+  | .var i, .var j => decide (i = j)
+  | .sort u, .sort v => decide (u = v)
+  | .const c us, .const d vs => decide (c = d) && decide (us = vs)
+  | .app f a m r, .app f' a' m' r' =>
+    decide (m = m') && decide (r = r') && termSame f f' && termSame a a'
+  | .lam b d body, .lam b' d' body' =>
+    decide (b = b') && termSame d d' && termSame body body'
+  | .pi b d c, .pi b' d' c' =>
+    decide (b = b') && termSame d d' && termSame c c'
+  | .letE nd lm r ty v body, .letE nd' lm' r' ty' v' body' =>
+    decide (nd = nd') && decide (lm = lm') && decide (r = r') &&
+    termSame ty ty' && termSame v v' && termSame body body'
+  | .proj s i e, .proj s' i' e' =>
+    decide (s = s') && decide (i = i') && termSame e e'
+  | .natLit n, .natLit m => decide (n = m)
+  | .strLit s, .strLit s' => decide (s = s')
+  | _, _ => false
+
+private theorem termSame_refl : ∀ t : Term, termSame t t = true
+  | .var _ => by simp [termSame]
+  | .sort _ => by simp [termSame]
+  | .const _ _ => by simp [termSame]
+  | .app f a _ _ => by simp [termSame, termSame_refl f, termSame_refl a]
+  | .lam _ d body => by simp [termSame, termSame_refl d, termSame_refl body]
+  | .pi _ d c => by simp [termSame, termSame_refl d, termSame_refl c]
+  | .letE _ _ _ ty v body => by
+    simp [termSame, termSame_refl ty, termSame_refl v, termSame_refl body]
+  | .proj _ _ e => by simp [termSame, termSame_refl e]
+  | .natLit _ => by simp [termSame]
+  | .strLit _ => by simp [termSame]
+
+private def termPtrEq (a b : Term) : Bool :=
+  withPtrEq a b (fun _ => termSame a b) (fun h => by subst h; exact termSame_refl a)
+
+/-- Per-root share memo for `corrRecLoop`, keyed by `(shareIndex, variant)` and
+storing the verified `(t, k, height)` triple so DAG-shared subterms are checked
+once in O(1) on subsequent pointer-identical visits. -/
+private abbrev CorrMemo := Std.HashMap (UInt64 × UInt64) (Term × KTerm × Nat)
+
 private def corrRecLoop (keys : Array KKey) (lps : List Nat) (rec : RecRoot) :
-    Nat → RecBlock → Nat → _root_.Ixon.Expr → Term → KTerm → Nat → Except String (Nat × Nat)
+    Nat → RecBlock → Nat → _root_.Ixon.Expr → Term → KTerm → Nat →
+      StateT CorrMemo (Except String) (Nat × Nat × Nat)
   | 0, _, _, _, _, _, _ => throw "the term is deeper than the comparison's depth budget"
   | fuel + 1, blk, ord, e, t, k, budget => do
     match e with
     | .share i =>
-      if rec.binderful[i.toNat]?.getD false then
-        let some node := blk.nodes[ord]?
-          | throw s!"missing binder share node at ({blk.shared}, {blk.index}, {blk.variant}, {ord})"
-        let .share variant := node
-          | throw s!"expected share node at ({blk.shared}, {blk.index}, {blk.variant}, {ord})"
+      let isBinderful := rec.binderful[i.toNat]?.getD false
+      let (variant, nextOrd) ← if isBinderful then do
+          let some node := blk.nodes[ord]?
+            | throw s!"missing binder share node at ({blk.shared}, {blk.index}, {blk.variant}, {ord})"
+          let .share v := node
+            | throw s!"expected share node at ({blk.shared}, {blk.index}, {blk.variant}, {ord})"
+          pure (v, ord + 1)
+        else
+          pure (0, ord)
+      let key : UInt64 × UInt64 := (i, variant)
+      let memo ← get
+      let hit? : Option Nat :=
+        match memo.get? key with
+        | some (t₀, k₀, subH) => if termPtrEq t t₀ && k == k₀ then some subH else none
+        | none => none
+      if let some subH := hit? then do
+        if subH > fuel then
+          throw "the term is deeper than the comparison's depth budget"
+        if budget == 0 then
+          throw "the term exceeds the comparison's node budget"
+        pure (budget - 1, nextOrd, subH + 1)
+      else do
         let some expansion := rec.constant.sharing[i.toNat]?
           | throw s!"share index {i} out of range"
-        let some subNodes := rec.constant.blockNodes? true i variant
-          | throw s!"missing binder block for share ({i}, {variant})"
-        let (budget', subEnd) ← corrRecLoop keys lps rec fuel
+        let subNodes ← if isBinderful then
+            match rec.constant.blockNodes? true i variant with
+            | some ns => pure ns
+            | none => throw s!"missing binder block for share ({i}, {variant})"
+          else
+            pure #[]
+        let (budget', subEnd, subH) ← corrRecLoop keys lps rec fuel
           { shared := true, index := i, variant, nodes := subNodes } 0 expansion t k budget
-        unless subEnd == subNodes.size do
-          throw s!"share block ({i}, {variant}) consumed {subEnd} of {subNodes.size} nodes"
-        pure (budget', ord + 1)
-      else
-        let some expansion := rec.constant.sharing[i.toNat]?
-          | throw s!"share index {i} out of range"
-        let (budget', _) ← corrRecLoop keys lps rec fuel
-          { shared := true, index := i, variant := 0, nodes := #[] } 0 expansion t k budget
-        pure (budget', ord)
+        if isBinderful then
+          unless subEnd == subNodes.size do
+            throw s!"share block ({i}, {variant}) consumed {subEnd} of {subNodes.size} nodes"
+        modify (·.insert key (t, k, subH))
+        pure (budget', nextOrd, subH + 1)
     | _ =>
       if budget == 0 then throw "the term exceeds the comparison's node budget"
       let budget := budget - 1
-      let mismatch : Except String (Nat × Nat) :=
+      let mismatch : StateT CorrMemo (Except String) (Nat × Nat × Nat) :=
         throw s!"a Src {srcHead t} node meets a kernel {kHead k} node"
       match t, k, e with
       | .var i, .bvar j, .var vi =>
-        if i == j && vi.toNat == i then pure (budget, ord) else mismatch
+        if i == j && vi.toNat == i then pure (budget, ord, 1) else mismatch
       | .sort u, .sort l, .sort _ =>
-        if levelCorr lps u l then pure (budget, ord) else mismatch
+        if levelCorr lps u l then pure (budget, ord, 1) else mismatch
       | .const c us, .const n ls, .ref _ _ | .const c us, .const n ls, .recur _ _ =>
         if keys[c]? == some n && us.length == ls.length &&
-            (us.zip ls).all (fun (u, l) => levelCorr lps u l) then pure (budget, ord)
+            (us.zip ls).all (fun (u, l) => levelCorr lps u l) then pure (budget, ord, 1)
         else throw s!"constant {c} or its universes differ from the kernel's {n}"
       | .app f a _ _, .app f' a', .app ef ea => do
-        let (b, ord1) ← corrRecLoop keys lps rec fuel blk ord ef f f' budget
-        corrRecLoop keys lps rec fuel blk ord1 ea a a' b
+        let (b, ord1, hf) ← corrRecLoop keys lps rec fuel blk ord ef f f' budget
+        let (b2, ord2, ha) ← corrRecLoop keys lps rec fuel blk ord1 ea a a' b
+        pure (b2, ord2, max hf ha + 1)
       | .lam b d body, .lam d' body' _, .lam ed eb => do
         -- O(1) lookup of `rec.constant.binderModeAt? ⟨blk.shared, blk.index, blk.variant, ord⟩`
         let some mode := (blk.nodes[ord]?).bind (·.mode?)
           | throw s!"missing λ binder mode at ({blk.shared}, {blk.index}, {blk.variant}, {ord})"
         unless lamBinderMatches b mode do throw "a λ binder's contract differs"
-        let (n, ord1) ← corrRecLoop keys lps rec fuel blk (ord + 1) ed d d' budget
-        corrRecLoop keys lps rec fuel blk ord1 eb body body' n
+        let (n, ord1, hd) ← corrRecLoop keys lps rec fuel blk (ord + 1) ed d d' budget
+        let (n2, ord2, hb) ← corrRecLoop keys lps rec fuel blk ord1 eb body body' n
+        pure (n2, ord2, max hd hb + 1)
       | .pi b d c, .forallE d' c' _, .all ed ec => do
         -- O(1) lookup of `rec.constant.binderModeAt? ⟨blk.shared, blk.index, blk.variant, ord⟩`
         let some mode := (blk.nodes[ord]?).bind (·.mode?)
           | throw s!"missing Π binder mode at ({blk.shared}, {blk.index}, {blk.variant}, {ord})"
         unless piBinderMatches b mode do throw "a Π binder's contracts differ"
-        let (n, ord1) ← corrRecLoop keys lps rec fuel blk (ord + 1) ed d d' budget
-        corrRecLoop keys lps rec fuel blk ord1 ec c c' n
+        let (n, ord1, hd) ← corrRecLoop keys lps rec fuel blk (ord + 1) ed d d' budget
+        let (n2, ord2, hc) ← corrRecLoop keys lps rec fuel blk ord1 ec c c' n
+        pure (n2, ord2, max hd hc + 1)
       | .letE nonDep1 lm1 _ ty v body, .letE ty' v' body' lm, .letE nonDep2 lm2 ety ev eb => do
         unless nonDep1 == lm.nonDep && letContractMatches nonDep1 lm1 nonDep2 lm2 do
           throw "a let's contract differs"
-        let (n, ord1) ← corrRecLoop keys lps rec fuel blk ord ety ty ty' budget
-        let (n, ord2) ← corrRecLoop keys lps rec fuel blk ord1 ev v v' n
-        corrRecLoop keys lps rec fuel blk ord2 eb body body' n
+        let (n, ord1, hty) ← corrRecLoop keys lps rec fuel blk ord ety ty ty' budget
+        let (n, ord2, hv) ← corrRecLoop keys lps rec fuel blk ord1 ev v v' n
+        let (n, ord3, hb) ← corrRecLoop keys lps rec fuel blk ord2 eb body body' n
+        pure (n, ord3, max hty (max hv hb) + 1)
       | .proj s i e1, .proj n j e', .prj _ field ev =>
-        if keys[s]? == some n && i == j && field.toNat == i then
-          corrRecLoop keys lps rec fuel blk ord ev e1 e' budget
+        if keys[s]? == some n && i == j && field.toNat == i then do
+          let (b, ord1, he) ← corrRecLoop keys lps rec fuel blk ord ev e1 e' budget
+          pure (b, ord1, he + 1)
         else throw s!"projection {s}.{i} differs from the kernel's {n}.{j}"
       | .natLit n, .lit (.natVal m), .nat _ =>
-        if n == m then pure (budget, ord) else mismatch
+        if n == m then pure (budget, ord, 1) else mismatch
       | .strLit s, .lit (.strVal s'), .str _ =>
-        if s == s' then pure (budget, ord) else mismatch
+        if s == s' then pure (budget, ord, 1) else mismatch
       | _, _, _ => mismatch
 
 /-- **A Src term corresponds to both the kernel term and the accepted v5 record**
@@ -383,8 +446,8 @@ v5 binder-data section and `.letE` headers. -/
 def corrRec (keys : Array KKey) (lps : List Nat) (rec : RecRoot)
     (fuel : Nat) (t : Term) (k : KTerm) (budget : Nat) : Except String Nat := do
   let nodes := (rec.constant.blockNodes? false rec.rootIdx 0).getD #[]
-  let (budget', endOrd) ← corrRecLoop keys lps rec fuel
-    { shared := false, index := rec.rootIdx, variant := 0, nodes } 0 rec.expr t k budget
+  let ((budget', endOrd, _), _) ← (corrRecLoop keys lps rec fuel
+    { shared := false, index := rec.rootIdx, variant := 0, nodes } 0 rec.expr t k budget).run {}
   unless endOrd == nodes.size do
     throw s!"binder block {rec.rootIdx} consumed {endOrd} of {nodes.size} nodes"
   pure budget'

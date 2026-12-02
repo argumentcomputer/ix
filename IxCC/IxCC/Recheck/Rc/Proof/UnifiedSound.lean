@@ -579,13 +579,17 @@ private theorem arrConsumed_params {P : Cfg.Rc.Program} {layout : Layout} {fd ac
 
 private theorem arrAssembled_function {original : Rt.Lowered} {layout : Layout}
     {functions : List Lir.Func} {main f : Nat} {ll : ListLayout} {function : Lir.Func}
-    (program : original.program = (Cfg.Rc.ArrayNative.rawProgram layout functions main ll).splitCriticalEdges)
+    (hlt : f < layout.sourceCount)
+    (program : original.program =
+      (Cfg.Rc.ArrayInline.inlineProgram layout
+        (Cfg.Rc.ArrayNative.rawProgram layout functions main ll)).splitCriticalEdges)
     (lookup : (Cfg.Rc.ArrayNative.rawProgram layout functions main ll).funcs[f]? = some function) :
     (Cfg.Rc.Public.Spec.assemble original layout).runtime.program.funcs[f]? =
-      some function.splitCriticalEdges := by
-  have actual : original.program.funcs[f]? = some function.splitCriticalEdges := by
+      some (Cfg.Rc.ArrayInline.inlineFunc layout function).splitCriticalEdges := by
+  have actual : original.program.funcs[f]? =
+      some (Cfg.Rc.ArrayInline.inlineFunc layout function).splitCriticalEdges := by
     rw [program]
-    simp [Lir.Program.splitCriticalEdges_eq, lookup]
+    simp [Lir.Program.splitCriticalEdges_eq, Cfg.Rc.ArrayInline.inlineProgram_get_lt layout _ hlt, lookup]
   exact (Cfg.Rc.Public.Spec.assemble_existing original layout
     (Array.getElem?_eq_some_iff.mp actual).1).trans actual
 
@@ -601,7 +605,7 @@ theorem arr_public_root {config : Rt.Config} {F : Fir.Program}
       fn ≠ lowered.runtime.init ∧ fn ≠ lowered.drop := by
   obtain ⟨original, native, rfl, _⟩ := arrayPublic_lower_parts accepted
   obtain ⟨main, pairs, functions, _, _, _, _, _, _, _, _, _, consuming, lowering, length, program,
-    init, _, _, roots, _⟩ := arrayNative_lower_parts native
+    init, _, _, roots, _⟩ := arrayInline_lowerNative_parts native
   obtain ⟨fd, actual, fdLookup, consumed, actualLookup⟩ := arrConsumeAll_entry consuming range
   obtain ⟨actual', function, actualLookup', loweredFunction, functionLookup⟩ :=
     (Rt.Proof.functions_spec lowering).2 (i := fn) (f := fn) (by simp [range])
@@ -622,10 +626,11 @@ theorem arr_public_root {config : Rt.Config} {F : Fir.Program}
     simp only [Cfg.Rc.ArrayNative.rawProgram, List.getElem?_toArray, List.append_assoc,
       List.getElem?_append_left hltFn]
     exact functionLookup
-  have final := arrAssembled_function program raw
-  refine ⟨fd, function.splitCriticalEdges, fdLookup, final, ?_, ?_, ?_, ?_⟩
-  · exact (Rt.Proof.split_params_conv function).2.trans (conv.trans convention)
-  · rw [(Rt.Proof.split_params_conv function).1]
+  have final := arrAssembled_function range program raw
+  have hpc := Cfg.Rc.ArrayInline.inlineFunc_params_conv (layoutOf P) function
+  refine ⟨fd, (Cfg.Rc.ArrayInline.inlineFunc (layoutOf P) function).splitCriticalEdges, fdLookup, final, ?_, ?_, ?_, ?_⟩
+  · exact (Rt.Proof.split_params_conv _).2.trans (hpc.2.trans (conv.trans convention))
+  · rw [(Rt.Proof.split_params_conv _).1, hpc.1]
     change function.params.length = fd.params.length
     rw [params, arrConsumed_params consumed]
   · change fn ≠ original.init
@@ -633,8 +638,10 @@ theorem arr_public_root {config : Rt.Config} {F : Fir.Program}
     simp only [layoutOf, Layout.init, Layout.incProc]
     omega
   · change fn ≠ original.program.funcs.size
-    have splitLookup : original.program.funcs[fn]? = some function.splitCriticalEdges := by
-      rw [program]; simp [Lir.Program.splitCriticalEdges_eq, raw]
+    have splitLookup : original.program.funcs[fn]? =
+        some (Cfg.Rc.ArrayInline.inlineFunc (layoutOf P) function).splitCriticalEdges := by
+      rw [program]
+      simp [Lir.Program.splitCriticalEdges_eq, Cfg.Rc.ArrayInline.inlineProgram_get_lt (layoutOf P) _ range, raw]
     exact Nat.ne_of_lt (Array.getElem?_eq_some_iff.mp splitLookup).1
 
 theorem arr_public_init {config : Rt.Config} {F : Fir.Program}
@@ -646,7 +653,7 @@ theorem arr_public_init {config : Rt.Config} {F : Fir.Program}
       lowered.runtime.init ≠ lowered.drop := by
   obtain ⟨original, native, rfl, _⟩ := arrayPublic_lower_parts accepted
   obtain ⟨main, pairs, functions, _, _, _, _, _, _, _, _, _, _, _, length, program,
-    init, _⟩ := arrayNative_lower_parts native
+    init, _⟩ := arrayInline_lowerNative_parts native
   have hinit := arr_accepted_init accepted
   have hltRaw : (layoutOf P).init <
       (Cfg.Rc.ArrayNative.rawProgram (layoutOf P) functions main ll).funcs.size := by
@@ -659,7 +666,7 @@ theorem arr_public_init {config : Rt.Config} {F : Fir.Program}
     omega
   have hltInit : original.init < original.program.funcs.size := by
     rw [program, init, Lir.Program.splitCriticalEdges_eq]
-    simpa using hltRaw
+    simpa [Cfg.Rc.ArrayInline.inlineProgram] using hltRaw
   exact ⟨Rt.Procs.cxInit, hinit, rfl, rfl, Nat.ne_of_lt hltInit⟩
 
 theorem arr_public_roots {config : Rt.Config} {F : Fir.Program}
@@ -669,7 +676,7 @@ theorem arr_public_roots {config : Rt.Config} {F : Fir.Program}
     lowered.runtime.roots.map Prod.fst = P.base.exports := by
   obtain ⟨original, native, rfl, _⟩ := arrayPublic_lower_parts accepted
   obtain ⟨main, pairs, functions, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, roots, _⟩ :=
-    arrayNative_lower_parts native
+    arrayInline_lowerNative_parts native
   change original.roots.map Prod.fst = _
   rw [roots]
   simp [Cfg.Rc.Native.Spec.rootsOf, List.map_map, Function.comp_def]
@@ -737,15 +744,16 @@ private theorem arrHeapState_numeric_roots {P : Cfg.Rc.Program} {pairs : List (N
     simp [Own.Rc.holdRoots, Own.Rc.refsIn, h0]
   exact ⟨heap.ready.congr_external hext, heap.ordered, heap.compatible, heap.extent⟩
 
-/-- Clock scaling function for unified loaded calls: `Nat.succ` on array-using programs and
-`Cfg.Rc.Inline.inlineEntryClock` on array-free programs. -/
+/-- Clock scaling function for unified loaded calls: `Cfg.Rc.ArrayInline.arrInlineEntryClock` on
+array-using programs and `Cfg.Rc.Inline.inlineEntryClock` on array-free programs. -/
 def unifiedEntryClock (f : Front) : Nat → Nat :=
-  if f.fir.hasArrPrim then Nat.succ else Cfg.Rc.Inline.inlineEntryClock f.lowered.program
+  if f.fir.hasArrPrim then Cfg.Rc.ArrayInline.arrInlineEntryClock f.lowered.program
+  else Cfg.Rc.Inline.inlineEntryClock f.lowered.program
 
 theorem unifiedEntryClock_pos (f : Front) (k : Nat) : 0 < unifiedEntryClock f k := by
   unfold unifiedEntryClock
   split
-  · exact Nat.succ_pos k
+  · simp [Cfg.Rc.ArrayInline.arrInlineEntryClock]
   · simp [Cfg.Rc.Inline.inlineEntryClock]
 
 theorem loaded_call_sim_unified {cfg : Config} {P : Src.Program} {cert : Cert} {ll : ListLayout}
@@ -933,13 +941,13 @@ section UnifiedBack
 def emittedConfigUnified (cfg : Config) (f : Front) (c : Recheck.Cert) : Backend.Config :=
   { Recheck.backendConfig (finalConfig cfg f) f.lowered
       ((f.src.roots.head?.map (·.1)).getD default) c with
-    reps := f.reps, env := f.envUnified (finalConfig cfg f).env }
+    reps := f.reps, env := f.envUnified (Recheck.replayEnv (finalConfig cfg f) c) }
 
 theorem runUnified_parts {cfg : Config} {P : Src.Program} {c : Cert} {ll : ListLayout}
     {a : Artifact} (accepted : runUnified cfg P c ll = .ok a) :
     runFrontUnified cfg P c ll = .ok a.front ∧ ∃ xv : Xv.VProgram, ∃ xl : Xv.LProgram,
       Xv.Select.select a.front.lowered.program = .ok xv ∧
-      Xv.Validate.run (a.front.envUnified cfg.env) xv c.base.alloc = .ok xl ∧
+      Xv.Validate.run (a.front.envUnified (Recheck.replayEnv cfg c.base)) xv c.base.alloc = .ok xl ∧
       Backend.emit xl (emittedConfigUnified cfg a.front c.base) = .ok a.backend ∧
       Backend.SymbolsApart a.backend := by
   unfold runUnified at accepted
@@ -952,7 +960,12 @@ theorem runUnified_parts {cfg : Config} {P : Src.Program} {c : Cert} {ll : ListL
     | error e => simp [hs] at accepted
     | ok xv =>
       simp only [hs] at accepted
-      cases hv : Xv.Validate.program (f.envUnified cfg.env) xv c.base.alloc with
+      have hrenv : Recheck.replayEnv
+          { cfg with provenance := some (cfg.provenance.getD
+              (.ixir1Policy ((f.src.roots.head?.map (·.1)).getD default) 3 1)) } c.base =
+          Recheck.replayEnv cfg c.base := rfl
+      rw [hrenv] at accepted
+      cases hv : Xv.Validate.program (f.envUnified (Recheck.replayEnv cfg c.base)) xv c.base.alloc with
       | error e => simp [hv] at accepted
       | ok u =>
         simp only [hv] at accepted
@@ -965,7 +978,7 @@ theorem runUnified_parts {cfg : Config} {P : Src.Program} {c : Cert} {ll : ListL
             have hl' : Backend.lay xl
                 { Recheck.backendConfig (finalConfig cfg f) f.lowered
                     ((f.src.roots.head?.map (·.1)).getD default) c.base with
-                  reps := f.reps, env := f.envUnified cfg.env } = .error e := hl
+                  reps := f.reps, env := f.envUnified (Recheck.replayEnv cfg c.base) } = .error e := hl
             simp only [finalConfig] at hl'
             rw [hl'] at accepted; cases accepted
           | ok tuple =>
@@ -973,7 +986,7 @@ theorem runUnified_parts {cfg : Config} {P : Src.Program} {c : Cert} {ll : ListL
             have hl' : Backend.lay xl
                 { Recheck.backendConfig (finalConfig cfg f) f.lowered
                     ((f.src.roots.head?.map (·.1)).getD default) c.base with
-                  reps := f.reps, env := f.envUnified cfg.env } = .ok (stacked, program, exports) := hl
+                  reps := f.reps, env := f.envUnified (Recheck.replayEnv cfg c.base) } = .ok (stacked, program, exports) := hl
             simp only [finalConfig] at hl'
             rw [hl'] at accepted
             simp only at accepted
@@ -1008,7 +1021,7 @@ theorem runUnified_root {cfg : Config} {P : Src.Program} {c : Cert} {ll : ListLa
     {a : Artifact} (accepted : runUnified cfg P c ll = .ok a)
     {xv : Xv.VProgram} {xl : Xv.LProgram}
     (selected : Xv.Select.select a.front.lowered.program = .ok xv)
-    (validated : Xv.Validate.run (a.front.envUnified cfg.env) xv c.base.alloc = .ok xl)
+    (validated : Xv.Validate.run (a.front.envUnified (Recheck.replayEnv cfg c.base)) xv c.base.alloc = .ok xl)
     {r fn : Nat} {symbol : String} (root : a.front.lowered.roots[r]? = some (fn, symbol)) :
     ∃ xf, xl.funcs[fn]? = some xf ∧ xf.conv = .sysvExport symbol ∧
       xf.params.length = Recheck.cfgParams a.front.cfg.base fn ∧
@@ -1031,7 +1044,7 @@ theorem runUnified_init {cfg : Config} {P : Src.Program} {c : Cert} {ll : ListLa
     {a : Artifact} (accepted : runUnified cfg P c ll = .ok a)
     {xv : Xv.VProgram} {xl : Xv.LProgram}
     (selected : Xv.Select.select a.front.lowered.program = .ok xv)
-    (validated : Xv.Validate.run (a.front.envUnified cfg.env) xv c.base.alloc = .ok xl) :
+    (validated : Xv.Validate.run (a.front.envUnified (Recheck.replayEnv cfg c.base)) xv c.base.alloc = .ok xl) :
     ∃ xf, xl.funcs[a.front.lowered.init]? = some xf ∧
       xf.conv = .sysvExport Rt.Procs.initSymbol ∧ xf.params.length = 2 ∧
       (emittedConfigUnified cfg a.front c.base).reps a.front.lowered.init = some [.word, .word] := by
@@ -1088,7 +1101,12 @@ theorem runUnified_roots {cfg : Config} {P : Src.Program} {c : Cert} {ll : ListL
     | error e => simp [hs] at accepted
     | ok xv =>
       simp only [hs] at accepted
-      cases hv : Xv.Validate.program (f.envUnified cfg.env) xv c.base.alloc with
+      have hrenv : Recheck.replayEnv
+          { cfg with provenance := some (cfg.provenance.getD
+              (.ixir1Policy ((f.src.roots.head?.map (·.1)).getD default) 3 1)) } c.base =
+          Recheck.replayEnv cfg c.base := rfl
+      rw [hrenv] at accepted
+      cases hv : Xv.Validate.program (f.envUnified (Recheck.replayEnv cfg c.base)) xv c.base.alloc with
       | error e => simp [hv] at accepted
       | ok u =>
         simp only [hv] at accepted
@@ -1101,7 +1119,7 @@ theorem runUnified_roots {cfg : Config} {P : Src.Program} {c : Cert} {ll : ListL
             have hl' : Backend.lay xl
                 { Recheck.backendConfig (finalConfig cfg f) f.lowered
                     ((f.src.roots.head?.map (·.1)).getD default) c.base with
-                  reps := f.reps, env := f.envUnified cfg.env } = .error e := hl
+                  reps := f.reps, env := f.envUnified (Recheck.replayEnv cfg c.base) } = .error e := hl
             simp only [finalConfig] at hl'
             rw [hl'] at accepted; cases accepted
           | ok tuple =>
@@ -1109,7 +1127,7 @@ theorem runUnified_roots {cfg : Config} {P : Src.Program} {c : Cert} {ll : ListL
             have hl' : Backend.lay xl
                 { Recheck.backendConfig (finalConfig cfg f) f.lowered
                     ((f.src.roots.head?.map (·.1)).getD default) c.base with
-                  reps := f.reps, env := f.envUnified cfg.env } = .ok (stacked, program, exports) := hl
+                  reps := f.reps, env := f.envUnified (Recheck.replayEnv cfg c.base) } = .ok (stacked, program, exports) := hl
             simp only [finalConfig] at hl'
             rw [hl'] at accepted
             simp only at accepted

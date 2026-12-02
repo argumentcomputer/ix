@@ -55,6 +55,7 @@ def limbOpMax (op : Lir.LimbOp) (acc : Nat) : Nat :=
   | .divWide64 hi lo d => argMax d (argMax lo (argMax hi acc))
   | .addCarry64 a b c => argMax c (argMax b (argMax a acc))
   | .subBorrow64 a b c => argMax c (argMax b (argMax a acc))
+  | .mulAddCarry64 a b x c => argMax c (argMax x (argMax b (argMax a acc)))
 
 def rhsMax (r : Lir.Rhs) (acc : Nat) : Nat :=
   match r with

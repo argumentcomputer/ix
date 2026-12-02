@@ -1539,4 +1539,64 @@ theorem exec_fusedCarry (isSub : Bool) {ρ : Env} {mem : X86.Memory} {ctx : Word
   · row_simp [hmem, (Option.some.inj hrs).symm, X86.Table.sbbDesc, X86.Table.carryArithDesc,
       X86.Table.sbbSem, hcf, UInt64.sub_zero]
 
+/-- Fused `cmp u, v` + `adc/sbb x, rhs` (64-bit `.MR`, `x` tied to `src`):
+computes `src + rhs + CF` or `src - rhs - CF` where `CF = (u < v)`. -/
+theorem exec_fusedCarryMR (isSub : Bool) {ρ : Env} {mem : X86.Memory} {ctx : Word}
+    {u v x src rhs : VReg} {vu vv vs vr : Word}
+    (hu : ρ[u]? = some vu) (hv : ρ[v]? = some vv) (hs : ρ[src]? = some vs) (hr : ρ[rhs]? = some vr) :
+    Inst.exec ρ mem ctx
+      (.fused { mn := .cmp, w := .w64, form := .MR } [.r u, .r v]
+        { mn := if isSub then .sbb else .adc, w := .w64, form := .MR } [x] [.r src, .r rhs]) =
+      some (ρ.insert x (if isSub then vs - vr - (if vu < vv then 1 else 0) else vs + vr + (if vu < vv then 1 else 0)), mem) := by
+  have hpb : bindRow { mn := .cmp, w := .w64, form := .MR } [] [.r u, .r v] =
+      some [.input (X86.Table.rmSlot .w64 .read) (.r u), .input (X86.Table.regSlot .w64 .read) (.r v)] := rfl
+  have hcb : bindRow { mn := if isSub then .sbb else .adc, w := .w64, form := .MR } [x] [.r src, .r rhs] =
+      some [.tied (X86.Table.rmSlot .w64 .readWrite) src x, .input (X86.Table.regSlot .w64 .read) (.r rhs)] := by
+    cases isSub <;> rfl
+  obtain ⟨pR, cR, pargs, cargs, core, hpm, hcm, hass, hpsl, hcsl, hmem, hctx, htk, huse, -, hrun⟩ :=
+    parts2_run (ρ := ρ) (mem := mem) (ctx := ctx)
+      (p := { mn := .cmp, w := .w64, form := .MR })
+      (c := { mn := if isSub then .sbb else .adc, w := .w64, form := .MR })
+      (pb := [.input (X86.Table.rmSlot .w64 .read) (.r u), .input (X86.Table.regSlot .w64 .read) (.r v)])
+      (cb := [.tied (X86.Table.rmSlot .w64 .readWrite) src x, .input (X86.Table.regSlot .w64 .read) (.r rhs)])
+      (by simp [Bound.need, XArg.regs]) (by simp [Bound.fixed?])
+      (by
+        intro y hy
+        simp only [Bound.uses, XArg.regs, List.cons_append, List.nil_append, List.flatMap_cons, List.flatMap_nil,
+          List.append_nil, List.mem_cons, List.not_mem_nil, or_false] at hy
+        rcases hy with rfl | rfl | rfl | rfl
+        · exact ⟨vu, hu⟩
+        · exact ⟨vv, hv⟩
+        · exact ⟨vs, hs⟩
+        · exact ⟨vr, hr⟩)
+  have hpu : ∀ q ∈ pR.flatMap Bound.uses, ρ[q.1]? = some (core.readReg q.2) :=
+    fun q hq => huse q (by simp only [List.flatMap_append, List.mem_append]; exact .inl hq)
+  obtain ⟨hpx, hpd⟩ := fused_prod .cmp (w := .w64) (s₁ := X86.Table.rmSlot .w64 .read)
+    (s₂ := X86.Table.regSlot .w64 .read) (.inl rfl) rfl rfl hpm hpsl hmem hctx hpu
+    (by simpa [XArg.valIn] using hu) (by simpa [XArg.valIn] using hv)
+  simp only [List.map_eq_cons_iff, List.map_eq_nil_iff, Bound.map_fst_eq_tied, Bound.map_fst_eq_input_r] at hcm
+  obtain ⟨_, _, rfl, ⟨rs, rx, rfl⟩, _, _, rfl, ⟨rr, rfl⟩, rfl⟩ := hcm
+  have hrx : rs = rx := hass (.tied (X86.Table.rmSlot .w64 .readWrite) (src, rs) (x, rx)) (by simp)
+  subst hrx
+  simp [slotArgs, Bound.isSlot, Bound.map, Bound.machine, XArg.map, List.filter_cons, List.mapM_cons] at hcsl
+  subst hcsl
+  have hrs := huse (src, rs) (by simp [Bound.uses])
+  have hrr := huse (rhs, rr) (by simp [Bound.uses, XArg.regs])
+  rw [hs] at hrs
+  rw [hr] at hrr
+  have hcf : ((Prod.cmp.flags .w64 vu vv).restrict [.cf]).carry = some (decide (vu < vv)) := by
+    have htest : (Prod.cmp.flags .w64 vu vv).test .unsignedLt = some (decide (vu < vv)) := by
+      simpa [Prod.flags, Lir.Ovf.eval] using Select.sub_borrow vu vv
+    simpa [X86.ByteEval.Flags.restrict, X86.ByteEval.Flags.test] using htest
+  dsimp only [Prod.mnemonic] at hpx
+  rw [Inst.exec, hpb, hcb]
+  simp only [Option.bind_eq_bind, Option.bind_some, hrun, hpx]
+  simp only [List.flatMap_append, hpd, List.flatMap_cons, List.flatMap_nil, List.nil_append, List.append_nil,
+    Bound.defs]
+  cases isSub
+  · row_simp [hmem, (Option.some.inj hrs).symm, (Option.some.inj hrr).symm, X86.Table.adcDesc,
+      X86.Table.carryArithDesc, X86.Table.adcSem, hcf]
+  · row_simp [hmem, (Option.some.inj hrs).symm, (Option.some.inj hrr).symm, X86.Table.sbbDesc,
+      X86.Table.carryArithDesc, X86.Table.sbbSem, hcf]
+
 end IxCC.Xv

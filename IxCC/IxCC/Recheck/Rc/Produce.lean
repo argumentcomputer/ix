@@ -684,11 +684,14 @@ private def finishPlainRcArrayCert (cfg : Config) (front : ProducedFir)
     fun message => { stage := .rt, code := "rc.lower", message }
   let reps : Lir.FunId → Option (List Xv.Stacking.ArgRep) :=
     (⟨lowered.runtime, lowered.drop⟩ : Cfg.Rc.Public.Lowered).reps
+  let layout : Cfg.Rc.Native.Layout :=
+    ⟨candidate.base.size, candidate.base.ctors.filter (fun c => c.arity > 0)⟩
+  let rcEnv := layout.arrEnv cfg.env
   let (xv, _) ← (Xv.Select.run lowered.runtime.program).mapError Err.ofSelect
-  let allocated ← (Xv.Alloc.runProducer cfg.env xv).mapError fun message =>
+  let allocated ← (Xv.Alloc.runProducer rcEnv xv).mapError fun message =>
     { stage := .alloc, code := "alloc.fallback", message }
   let frames := Xv.Stacking.produce allocated.program
-  let stacked ← (Xv.Stacking.run allocated.program frames reps cfg.env).mapError
+  let stacked ← (Xv.Stacking.run allocated.program frames reps rcEnv).mapError
     (Err.ofBackend ∘ .stacking)
   let order := X86.Layout.Order.produce (X86.Layout.tunnel stacked.program) stacked.shape
   let base : Recheck.Cert :=

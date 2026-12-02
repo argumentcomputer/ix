@@ -44,8 +44,19 @@ namespace IxCC.X86.Exe
 /-- Where the file is mapped. -/
 def fileBase : Nat := 0x400000
 
+/-- Fixed page-aligned virtual address where an object's `.rodata` section (compiled-in
+VK digests, SRS anchors, static `ByteArray`/`String`/`BigNat` cells) is mapped strictly
+read-only (`PF_R`, non-writable and non-executable). Strictly between `fileBase` (4 MiB)
+and `dataBase` (256 MiB), leaving 124 MiB for the RX image and 128 MiB for `.rodata`. -/
+def rodataBase : Nat := 0x08000000
+
 /-- Where the zero-filled segment (the stack, then the region) starts. -/
 def dataBase : Nat := 0x10000000
+
+theorem rodataBase_aligned_page : rodataBase % 0x1000 = 0 := by decide
+theorem rodataBase_aligned_8 : rodataBase % 8 = 0 := by decide
+theorem fileBase_lt_rodataBase : fileBase < rodataBase := by decide
+theorem rodataBase_lt_dataBase : rodataBase < dataBase := by decide
 
 /-- The part of the stack the budget leaves for the export wrapper's frame and
 the largest frameless leaf's slack, as the native suites' test executables

@@ -184,11 +184,9 @@ def tests : IO Unit := do
   check "bsr .w64 .RM returns highest set bit index and clears ZF"
     (bsrNzOk && Encode.encodeOp bsrOp [.reg .rax, .reg .rbx] == ByteArray.mk #[0x48, 0x0f, 0xbd, 0xc3])
   let bsrZeroOk := match bsrOp.exec [.reg .rax, .reg .rbx] (baseCore.setReg .rbx 0) sampleFlags with
-    | .ok (c, f) =>
-        c.readReg .rax == 0x0123456789abcdef && f.zero == some true &&
-        f.carry == none && f.sign == none && f.overflow == none
-    | .error _ => false
-  check "bsr .w64 .RM preserves dst and sets ZF on zero input" bsrZeroOk
+    | .error (.semantic (.undefinedCondition .eq)) => true
+    | _ => false
+  check "bsr .w64 .RM faults on zero input (SDM undefined dst)" bsrZeroOk
   -- 6. Short rel8 jumps/branches and multi-byte canonical NOPs
   check "jmp rel8 encodes to EB ib"
     (Encode.encodeOp Op.jmpRel8 [.imm (signExtend8 5)] == ByteArray.mk #[0xeb, 0x05])

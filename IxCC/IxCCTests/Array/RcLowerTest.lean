@@ -1,4 +1,6 @@
 import IxCC.Recheck.Rc.Produce
+import IxCC.Cfg.Rc.ArrayInline
+import IxCC.Rt.Rc.Array.Wrappers
 import IxCC.Fir.Semantics
 import IxCC.Anf.Semantics
 import IxCCTests.Exe.Session
@@ -1088,6 +1090,116 @@ def run (logs : System.FilePath) : IO Nat := do
     h.assertions.get
   total := total + n8a + n8b + 1
   IO.println s!"PASS RcLowerTest 8/8: Anf -> Fir.lowerArr -> produceArrAnf -> ELF64 -> native x86-64 [{n8a + n8b + 1} assertions]"
+
+  -- Test 9: Certified inline array fast paths (`Cfg.Rc.ArrayInline.lowerPublic` + `Layout.arrEnv`)
+  -- and packed `ElemKind` RC wrappers (`Rt.Rc.Array.arrBaseProcsK` / `arrWrapperFuncsK`)!
+  let compileInlined (prog : Fir.Program) (names : List String) :
+      IO (Lir.Program × Lir.Program × Backend.Artifact) := do
+    let (cert, _) ← match Recheck.RcReplay.produceArrFir { names } prog with
+      | .ok r => pure r
+      | .error e => throw (IO.userError s!"FAIL RcLowerTest 9 produceArrFir: {e.render}")
+    let own ← match Own.Plain.Certificate.admit prog cert.own with
+      | .ok a => pure a
+      | .error e => throw (IO.userError s!"FAIL RcLowerTest 9 admit: {e}")
+    let some cand := Cfg.Rc.generate prog own.bodies
+      | throw (IO.userError "FAIL RcLowerTest 9: Cfg.Rc.generate returned none")
+    let cfg9 : Rt.Config := { names }
+    let rawL ← match Cfg.Rc.ArrayNative.lower cfg9 prog own.bodies cand own.borrows own.uniqs with
+      | .ok l => pure l
+      | .error e => throw (IO.userError s!"FAIL RcLowerTest 9 ArrayNative.lower: {e}")
+    let inlL ← match Cfg.Rc.ArrayPublic.lower cfg9 prog own.bodies cand own.borrows own.uniqs with
+      | .ok l => pure l
+      | .error e => throw (IO.userError s!"FAIL RcLowerTest 9 ArrayPublic.lower: {e}")
+    let l9 : Cfg.Rc.Native.Layout := ⟨cand.base.size, cand.base.ctors.filter (fun c => c.arity > 0)⟩
+    let rcEnv := l9.arrEnv {}
+    let xv ← match Xv.Select.select inlL.runtime.program with
+      | .ok vp => pure vp
+      | .error e => throw (IO.userError s!"FAIL RcLowerTest 9 Xv.Select.select: {reprStr e}")
+    let allocated ← match Xv.Alloc.runProducer rcEnv xv with
+      | .ok xp => pure xp
+      | .error e => throw (IO.userError s!"FAIL RcLowerTest 9 Xv.Alloc: {e}")
+    match Xv.Validate.program rcEnv xv allocated.outs with
+    | .ok () => pure ()
+    | .error e => throw (IO.userError s!"FAIL RcLowerTest 9 Xv.Validate (Layout.arrEnv): {reprStr e}")
+    let provenance : X86.ELF.Provenance := .ixir1Policy default 3 1
+    let backendCfg : Backend.Config :=
+      { inlL.runtime.config provenance with reps := inlL.reps, env := rcEnv }
+    let (stacked, program, exports) ← match Backend.lay allocated.program backendCfg with
+      | .ok la => pure la
+      | .error e => throw (IO.userError s!"FAIL RcLowerTest 9 Backend.lay: {reprStr e}")
+    let art ← match Backend.finish allocated.program.main stacked program exports provenance with
+      | .ok a => pure a
+      | .error e => throw (IO.userError s!"FAIL RcLowerTest 9 Backend.finish: {reprStr e}")
+    pure (rawL.program, inlL.runtime.program, art)
+  let countCalls (F : Lir.Func) (target : Lir.FunId) : Nat :=
+    F.blocks.foldl (init := 0) fun acc b =>
+      acc + b.body.foldl (init := 0) fun a s =>
+        match s with
+        | .call _ g _ => if g == target then a + 1 else a
+        | _ => a
+  -- 9a: `progLifecycle` via `ArrayInline.lowerPublic` + `Layout.arrEnv`
+  let (inlRaw, inlOpt, inlArt) ← compileInlined progLifecycle ["inl_lifecycle", "inl_pop_edge"]
+  let lCore : Cfg.Rc.Native.Layout := ⟨progLifecycle.size, progLifecycle.ctors.filter (fun c => c.arity > 0)⟩
+  let emptyId := Cfg.Rc.ArrayNative.arrOpWrapperId lCore 0
+  let sizeId  := Cfg.Rc.ArrayNative.arrOpWrapperId lCore 2
+  let getId   := Cfg.Rc.ArrayNative.arrOpWrapperId lCore 3
+  let rawFastCalls := countCalls inlRaw.funcs[0]! emptyId + countCalls inlRaw.funcs[0]! sizeId + countCalls inlRaw.funcs[0]! getId
+  let inlFastCalls := countCalls inlOpt.funcs[0]! emptyId + countCalls inlOpt.funcs[0]! sizeId + countCalls inlOpt.funcs[0]! getId
+  unless rawFastCalls > 0 && inlFastCalls == 0 do
+    throw (IO.userError s!"FAIL RcLowerTest 9: expected ArrayInline to eliminate empty/size/get wrapper calls (raw={rawFastCalls}, inl={inlFastCalls})")
+  let inlExe := logs / "rc-arr-inline-core"
+  match TestShell.writeExe mem ["cx_init", "cx_drop", "cx_inl_lifecycle", "cx_inl_pop_edge"] inlArt.object with
+  | .error err => throw (IO.userError s!"FAIL TestShell.writeExe(rc-arr-inline-core): {err}")
+  | .ok exeBytes =>
+    IO.FS.writeBinFile inlExe exeBytes
+    IO.setAccessRights inlExe { user := { read := true, write := true, execution := true } }
+  let n9a ← Session.withSession inlExe (seconds := some 30) fun s => do
+    let h : Harness := { s, base := mem.base, assertions := ← IO.mkRef 0 }
+    require h mem.ok "arr-inline-core: guarded native stack & region"
+    let _ ← freshArena h
+    for n in [0, 1, 5, 17, 40] do
+      let exp ← evalFirNat progLifecycle 0 [n]
+      let (rax, rdx) ← invoke h 2 [n]
+      require h (rax == 0 && rdx % 2 == 1 && rdx / 2 == exp)
+        s!"inl_lifecycle({n}): native={rdx / 2} == Fir.run={exp}"
+    let expPop ← evalFirNat progLifecycle 1 []
+    let (raxP, rdxP) ← invoke h 3 []
+    require h (raxP == 0 && rdxP % 2 == 1 && rdxP / 2 == expPop)
+      s!"inl_pop_edge(): native={rdxP / 2} == Fir.run={expPop}"
+    h.assertions.get
+  -- 9b: `progOobTraps` via `ArrayInline.lowerPublic` verifying native OOB trap status 4
+  let (_, _, oobInlArt) ← compileInlined progOobTraps ["inl_oob_get", "inl_oob_set"]
+  let oobInlExe := logs / "rc-arr-inline-oob"
+  match TestShell.writeExe mem ["cx_init", "cx_drop", "cx_inl_oob_get", "cx_inl_oob_set"] oobInlArt.object with
+  | .error err => throw (IO.userError s!"FAIL TestShell.writeExe(rc-arr-inline-oob): {err}")
+  | .ok exeBytes =>
+    IO.FS.writeBinFile oobInlExe exeBytes
+    IO.setAccessRights oobInlExe { user := { read := true, write := true, execution := true } }
+  let n9o ← Session.withSession oobInlExe (seconds := some 30) fun s => do
+    let h : Harness := { s, base := mem.base, assertions := ← IO.mkRef 0 }
+    require h mem.ok "arr-inline-oob: guarded native stack & region"
+    let _ ← freshArena h
+    let (raxG, _) ← invoke h 2 [3]
+    require h (raxG == 4) s!"inl_oob_get(3): native trap status 4 (got {raxG})"
+    let (raxS, _) ← invoke h 3 [3]
+    require h (raxS == 4) s!"inl_oob_set(3): native trap status 4 (got {raxS})"
+    h.assertions.get
+  -- 9c: Packed `ElemKind` RC wrappers (`arrBaseProcsK` + `arrWrapperFuncsK`) well-formedness check
+  let mut n9b : Nat := 0
+  let packedKinds : List Rt.Rc.Array.ElemKind := [.boxed, .packed .w8, .packed .w16, .packed .w32, .packed .w64]
+  let lPack : Cfg.Rc.Native.Layout := ⟨0, [{ key := kPair, tag := 2, arity := 2 }]⟩
+  for k in packedKinds do
+    let baseProcs := Rt.Rc.Array.arrBaseProcsK (Cfg.Rc.ArrayNative.opsFns lPack) k (lPack.allocProc 0)
+    let wrapFns := Rt.Rc.Array.arrWrapperFuncsK (Cfg.Rc.ArrayNative.wrapperFns lPack) k
+    let pBoxed := Cfg.Rc.ArrayNative.rawProgram lPack [] 0
+    -- Splice packed procs/wrappers into the exact array slots `[arrBase lPack ..]` and verify `Lir.Program.check`!
+    let pre := pBoxed.funcs.extract 0 (Cfg.Rc.ArrayNative.arrBase lPack)
+    let pK : Lir.Program := ({ funcs := pre ++ baseProcs.toArray ++ wrapFns.toArray, main := lPack.init } : Lir.Program).splitCriticalEdges
+    match pK.check with
+    | .ok () => n9b := n9b + 1
+    | .error e => throw (IO.userError s!"FAIL RcLowerTest 9 packed kind {reprStr k} Lir.Program.check: {e}")
+  total := total + n9a + n9o + n9b + 1
+  IO.println s!"PASS RcLowerTest 9/9: ArrayInline fast paths (native x86-64 + Layout.arrEnv + 0 wrapper calls) & packed ElemKind RC wrappers [{n9a + n9o + n9b + 1} assertions]"
 
   IO.println s!"PASS RcLowerTest: {total} total end-to-end certified RC array assertions"
   return total

@@ -540,30 +540,70 @@ def ctxOfArtifact (art : Recheck.Artifact)
     frames := frames?.getD (Xv.Stacking.produce art.xl)
     lam := some art.lam }
 
-/-- Build a `CheckCtx` for a plain-RC `Recheck.RcReplay.Artifact` and its
-frame layouts (identifying all RC, allocation, and Track A4 reset/reuse
-runtime procedures from `art.front.layout` and `art.front.drop`). -/
-def ctxOfRcArtifact (art : Recheck.RcReplay.Artifact)
-    (frames : List Xv.Stacking.FrameLayout) : CheckCtx :=
-  let layout := art.front.layout
+/-- Exact `(rcProcs, allocProcs)` runtime `Lir.FunId` lists for a plain-RC
+`Recheck.RcReplay.Front`:
+* When `front.fir.hasArrPrim = true`, `Cfg.Rc.ArrayNative.rawProgram` installs
+  `arrayProcs` starting at `arrBase layout = layout.init + 3` and emits NO
+  `isUniqueProc` or Track A4 `reset*`/`reuse*` wrappers. Pure read-only array
+  helpers (`classFor`, `classWords`, `copy`, `size`, `get`, `wrapEmpty`,
+  `wrapSize`, `wrapGet`) are kept out of both sets, while RC/allocating array
+  procedures and wrappers are listed at their exact `ArrayNative` indices.
+* When `front.fir.hasArrPrim = false`, uses the native layout including
+  `layout.isUniqueProc` and Track A4 `reset*`/`reuse*` wrappers. -/
+def rcProcIds (front : Recheck.RcReplay.Front) : List Lir.FunId × List Lir.FunId :=
+  let layout := front.layout
   let ctorIdxs := List.range layout.ctors.length
-  let rcProcs :=
-    [layout.incWrapper, layout.decWrapper, layout.incProc, layout.decProc,
-     art.front.drop, layout.isUniqueProc] ++
-    ctorIdxs.flatMap fun i =>
-      [layout.resetWrapper i, layout.resetUWrapper i,
-       layout.reuseWrapper i, layout.reuseUWrapper i]
-  let allocProcs :=
-    ctorIdxs.flatMap fun i =>
-      [layout.allocProc i, layout.allocWrapper i,
-       layout.reuseWrapper i, layout.reuseUWrapper i]
-  { cfg := art.front.cfg.base
-    rcActions := some art.front.cfg.actions
+  if front.fir.hasArrPrim then
+    let ops := Cfg.Rc.ArrayNative.opsFns layout
+    let wf := Cfg.Rc.ArrayNative.wrapperFns layout
+    -- Supported array op wrappers that perform RC or allocation (excluding pure
+    -- `empty` = 0, `size` = 2, `get` = 3).
+    let mutArrWrappers : List Lir.FunId :=
+      [1, 4, 5, 6, 7, 8, 9, 10, 11].map (Cfg.Rc.ArrayNative.arrOpWrapperId layout)
+    let rcProcs :=
+      [layout.incWrapper, layout.decWrapper, layout.incProc, layout.decProc,
+       front.drop, ops.incs,
+       wf.set, wf.push, wf.pop, wf.extract, wf.copySlice, wf.ofList, wf.toList] ++
+      mutArrWrappers
+    let allocProcs :=
+      (ctorIdxs.flatMap fun i => [layout.allocProc i, layout.allocWrapper i]) ++
+      [ops.alloc, wf.set, wf.push, wf.pop, wf.extract, wf.copySlice,
+       wf.ofList, wf.consCell, wf.toList] ++
+      mutArrWrappers
+    (rcProcs, allocProcs)
+  else
+    let rcProcs :=
+      [layout.incWrapper, layout.decWrapper, layout.incProc, layout.decProc,
+       front.drop, layout.isUniqueProc] ++
+      ctorIdxs.flatMap fun i =>
+        [layout.resetWrapper i, layout.resetUWrapper i,
+         layout.reuseWrapper i, layout.reuseUWrapper i]
+    let allocProcs :=
+      ctorIdxs.flatMap fun i =>
+        [layout.allocProc i, layout.allocWrapper i,
+         layout.reuseWrapper i, layout.reuseUWrapper i]
+    (rcProcs, allocProcs)
+
+/-- Build a `CheckCtx` for a plain-RC `Recheck.RcReplay.Front` paired with a
+target `Lir.Program` (`front.lowered.program` or an optimized `optLir`) and
+frame layouts, dispatching on `front.fir.hasArrPrim` via `rcProcIds`. -/
+def ctxOfRcFront (front : Recheck.RcReplay.Front) (lir : Lir.Program)
+    (frames : List Xv.Stacking.FrameLayout) : CheckCtx :=
+  let (rcProcs, allocProcs) := rcProcIds front
+  { cfg := front.cfg.base
+    rcActions := some front.cfg.actions
     rcProcs
     allocProcs
-    lir := art.front.lowered.program
+    lir
     frames
-    lam := some art.front.lam }
+    lam := some front.lam }
+
+/-- Build a `CheckCtx` for a plain-RC `Recheck.RcReplay.Artifact` and its
+frame layouts (identifying all RC, allocation, and array/reuse runtime
+procedures via `rcProcIds`). -/
+def ctxOfRcArtifact (art : Recheck.RcReplay.Artifact)
+    (frames : List Xv.Stacking.FrameLayout) : CheckCtx :=
+  ctxOfRcFront art.front art.front.lowered.program frames
 
 /-- Enforce `asserts` on a Phase 1 `Recheck.Artifact`. -/
 def checkArtifact (asserts : NatMap _root_.Ixon.DefAsserts) (art : Recheck.Artifact)

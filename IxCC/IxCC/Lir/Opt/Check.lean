@@ -170,6 +170,21 @@ def stepSrcRhs (st : SegState) : Rhs → SymExpr × SegState
       let ea := (argToSym (srcLookup st.srcEnv) a).norm
       ((SymExpr.bsr64 ea).norm, { st with safeBsrs := ea :: st.safeBsrs })
 
+/-- Canonical symbolic `(lo, hi)` of `mulAddCarry64 a b acc carry`, matching both the 3-stmt
+`mulWide64 + addCarry64(_, _, 0) + add` idiom (when `ecarry == .imm 0`) and the 5-stmt
+`mulWide64 + 2×addCarry64(_, _, 0) + 2×add` idiom (`BigNat.LimbOps.mulAddCarry64`). -/
+def mulAddCarrySym (ea eb eacc ecarry : SymExpr) : SymExpr × SymExpr :=
+  let pLo := mkBin .mul .w64 ea eb
+  let pHi := (SymExpr.mulHi ea eb).norm
+  let s1 := (SymExpr.addCLo pLo eacc (.imm 0)).norm
+  let c1 := (SymExpr.addCHi pLo eacc (.imm 0)).norm
+  if ecarry == .imm 0 then
+    (s1, mkBin .add .w64 pHi c1)
+  else
+    let lo := (SymExpr.addCLo s1 ecarry (.imm 0)).norm
+    let c2 := (SymExpr.addCHi s1 ecarry (.imm 0)).norm
+    (lo, mkBin .add .w64 (mkBin .add .w64 pHi c1) c2)
+
 def stepSrcLimb (st : SegState) : LimbOp → SymExpr × SymExpr × SegState
   | .mulWide64 a b =>
       let ea := (argToSym (srcLookup st.srcEnv) a).norm
@@ -191,6 +206,13 @@ def stepSrcLimb (st : SegState) : LimbOp → SymExpr × SymExpr × SegState
       let eb := (argToSym (srcLookup st.srcEnv) b).norm
       let ec := (argToSym (srcLookup st.srcEnv) c).norm
       ((SymExpr.subBLo ea eb ec).norm, (SymExpr.subBHi ea eb ec).norm, st)
+  | .mulAddCarry64 a b acc carry =>
+      let ea := (argToSym (srcLookup st.srcEnv) a).norm
+      let eb := (argToSym (srcLookup st.srcEnv) b).norm
+      let eacc := (argToSym (srcLookup st.srcEnv) acc).norm
+      let ecarry := (argToSym (srcLookup st.srcEnv) carry).norm
+      let (lo, hi) := mulAddCarrySym ea eb eacc ecarry
+      (lo, hi, st)
 
 /-- Symbolically step one non-call source statement. -/
 def stepSrcStmt (st : SegState) : Stmt → SegState
@@ -344,6 +366,13 @@ def stepTgtStmt (st : SegState) : Stmt → Option SegState
           let ea' := ea.norm; let eb' := eb.norm; let ec' := ec.norm
           some { st with
             tgtEnv := (st.tgtEnv.insert r1 (SymExpr.subBLo ea' eb' ec').norm).insert r2 (SymExpr.subBHi ea' eb' ec').norm }
+      | .mulAddCarry64 a b acc carry => do
+          let ea ← evalTgtArg st.tgtEnv a
+          let eb ← evalTgtArg st.tgtEnv b
+          let eacc ← evalTgtArg st.tgtEnv acc
+          let ecarry ← evalTgtArg st.tgtEnv carry
+          let (lo, hi) := mulAddCarrySym ea.norm eb.norm eacc.norm ecarry.norm
+          some { st with tgtEnv := (st.tgtEnv.insert r1 lo).insert r2 hi }
   | .store w m a => do
       let (addr, ca) ← evalTgtAddr st.tgtEnv m
       let val ← evalTgtArg st.tgtEnv a
@@ -410,6 +439,13 @@ def stepTotalTgtStmt (tgtEnv : Src.NatMap SymExpr) : Stmt → Option (Src.NatMap
           let ec ← evalTgtArg tgtEnv c
           let ea' := ea.norm; let eb' := eb.norm; let ec' := ec.norm
           some ((tgtEnv.insert r1 (SymExpr.subBLo ea' eb' ec').norm).insert r2 (SymExpr.subBHi ea' eb' ec').norm)
+      | .mulAddCarry64 a b acc carry => do
+          let ea ← evalTgtArg tgtEnv a
+          let eb ← evalTgtArg tgtEnv b
+          let eacc ← evalTgtArg tgtEnv acc
+          let ecarry ← evalTgtArg tgtEnv carry
+          let (lo, hi) := mulAddCarrySym ea.norm eb.norm eacc.norm ecarry.norm
+          some ((tgtEnv.insert r1 lo).insert r2 hi)
       | .divWide64 .. => none
   | .store .. | .call .. => none
 

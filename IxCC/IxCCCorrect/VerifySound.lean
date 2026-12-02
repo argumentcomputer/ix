@@ -101,8 +101,7 @@ theorem layoutIs_of_certified {claim : Claim} {inp : X86.Exe.Input}
     exact readParse_size_pos hparse
   refine ⟨hlay ▸ hchk, view, hparse, ?_⟩
   rw [hprogs, hlay]
-  have hne : (ce.plan.placement.fileSize == 0) = false := beq_false_of_ne (Nat.ne_of_gt hpos)
-  simp [expectedPrograms, expectedProgramsFor, programHeadersFor, Layout.segments, hne]
+  exact X86.Exe.programHeadersFor_zeroFilled_filter hpos
 
 /-- **`Exe.build a claim.layout` establishes `LayoutIs claim ce.bytes`.** -/
 theorem layoutIs_of_build {claim : Claim} {a : Recheck.Artifact}

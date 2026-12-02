@@ -14,3 +14,8 @@ lean_exe runner where
 
 lean_exe «bench-k45» where
   root := `BenchK45
+
+/- The peer-compiler comparison (`../comparisons/README.md`): IxCC against
+CompCert, CakeML, OCaml, OxCaml, Koka, Lean, GCC and Clang on the K1–K5 fixtures. -/
+lean_exe «bench-peers» where
+  root := `Peers

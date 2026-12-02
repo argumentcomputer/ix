@@ -1459,6 +1459,197 @@ theorem stepSrcRhs_sound {st : SegState} {ρ₁₀ ρ₁ ρ₂ : Env} {mem₀ me
       · exact ⟨va, hea, hlta, hnz⟩
       · exact h.safeBsrsOk e' he'
 
+private theorem mulAddCarry64_lo_hi (va vb vacc vcarry : Word) :
+    let total := va.toNat * vb.toNat + vacc.toNat + vcarry.toNat
+    let pLo := va * vb
+    let pHi := UInt64.ofNat ((va.toNat * vb.toNat) / 2 ^ 64)
+    let s1 := pLo + vacc
+    let c1 : Word := if 2 ^ 64 ≤ pLo.toNat + vacc.toNat then 1 else 0
+    let lo := s1 + vcarry
+    let c2 : Word := if 2 ^ 64 ≤ s1.toNat + vcarry.toNat then 1 else 0
+    lo = UInt64.ofNat total ∧ pHi + c1 + c2 = UInt64.ofNat (total / 2 ^ 64) := by
+  intro total pLo pHi s1 c1 lo c2
+  have hva : va.toNat < 2 ^ 64 := va.toBitVec.isLt
+  have hvb : vb.toNat < 2 ^ 64 := vb.toBitVec.isLt
+  have hvacc : vacc.toNat < 2 ^ 64 := vacc.toBitVec.isLt
+  have hvcarry : vcarry.toNat < 2 ^ 64 := vcarry.toBitVec.isLt
+  have hpLo : pLo.toNat = (va.toNat * vb.toNat) % 2 ^ 64 := by
+    simp [pLo, UInt64.toNat_mul]
+  have hprod : va.toNat * vb.toNat ≤ (2 ^ 64 - 1) * (2 ^ 64 - 1) :=
+    Nat.mul_le_mul (by omega) (by omega)
+  have hpHi_lt : (va.toNat * vb.toNat) / 2 ^ 64 < 2 ^ 64 := by
+    rw [Nat.div_lt_iff_lt_mul (by decide : 0 < 2 ^ 64)]
+    omega
+  have hpHi : pHi.toNat = (va.toNat * vb.toNat) / 2 ^ 64 := by
+    simp [pHi, UInt64.toNat_ofNat', Nat.mod_eq_of_lt hpHi_lt]
+  have hmul : pLo.toNat + pHi.toNat * 2 ^ 64 = va.toNat * vb.toNat := by
+    rw [hpLo, hpHi]
+    have hdm := Nat.div_add_mod (va.toNat * vb.toNat) (2 ^ 64)
+    have hcomm : (va.toNat * vb.toNat) / 2 ^ 64 * 2 ^ 64 = 2 ^ 64 * ((va.toNat * vb.toNat) / 2 ^ 64) :=
+      Nat.mul_comm _ _
+    omega
+  have hs1_eq : s1.toNat + c1.toNat * 2 ^ 64 = pLo.toNat + vacc.toNat := by
+    have hlt : pLo.toNat < 2 ^ 64 := pLo.toBitVec.isLt
+    simp only [s1, c1, UInt64.toNat_add]
+    split <;> rename_i h
+    · have hmod : (pLo.toNat + vacc.toNat) % 2 ^ 64 = pLo.toNat + vacc.toNat - 2 ^ 64 := by omega
+      simp [hmod]; omega
+    · rw [Nat.mod_eq_of_lt (by omega)]; simp
+  have hlo_eq : lo.toNat + c2.toNat * 2 ^ 64 = s1.toNat + vcarry.toNat := by
+    have hlt : s1.toNat < 2 ^ 64 := s1.toBitVec.isLt
+    simp only [lo, c2, UInt64.toNat_add]
+    split <;> rename_i h
+    · have hmod : (s1.toNat + vcarry.toNat) % 2 ^ 64 = s1.toNat + vcarry.toNat - 2 ^ 64 := by omega
+      simp [hmod]; omega
+    · rw [Nat.mod_eq_of_lt (by omega)]; simp
+  have htot : lo.toNat + (pHi.toNat + c1.toNat + c2.toNat) * 2 ^ 64 = total := by
+    have hdist : (pHi.toNat + c1.toNat + c2.toNat) * 2 ^ 64 =
+        pHi.toNat * 2 ^ 64 + c1.toNat * 2 ^ 64 + c2.toNat * 2 ^ 64 := by
+      rw [Nat.add_mul, Nat.add_mul]
+    rw [hdist]
+    have h1 : lo.toNat + (pHi.toNat * 2 ^ 64 + c1.toNat * 2 ^ 64 + c2.toNat * 2 ^ 64) =
+        (lo.toNat + c2.toNat * 2 ^ 64) + c1.toNat * 2 ^ 64 + pHi.toNat * 2 ^ 64 := by
+      rw [Nat.add_comm (pHi.toNat * 2 ^ 64) (c1.toNat * 2 ^ 64),
+          Nat.add_assoc (c1.toNat * 2 ^ 64) (pHi.toNat * 2 ^ 64),
+          Nat.add_comm (pHi.toNat * 2 ^ 64) (c2.toNat * 2 ^ 64),
+          ← Nat.add_assoc (c1.toNat * 2 ^ 64) (c2.toNat * 2 ^ 64),
+          Nat.add_comm (c1.toNat * 2 ^ 64) (c2.toNat * 2 ^ 64),
+          Nat.add_assoc (c2.toNat * 2 ^ 64) (c1.toNat * 2 ^ 64),
+          ← Nat.add_assoc lo.toNat (c2.toNat * 2 ^ 64),
+          ← Nat.add_assoc (lo.toNat + c2.toNat * 2 ^ 64)]
+    have h2 : (s1.toNat + vcarry.toNat) + c1.toNat * 2 ^ 64 + pHi.toNat * 2 ^ 64 =
+        (s1.toNat + c1.toNat * 2 ^ 64) + pHi.toNat * 2 ^ 64 + vcarry.toNat := by
+      rw [Nat.add_right_comm s1.toNat vcarry.toNat (c1.toNat * 2 ^ 64),
+          Nat.add_right_comm (s1.toNat + c1.toNat * 2 ^ 64) vcarry.toNat (pHi.toNat * 2 ^ 64)]
+    have h3 : (pLo.toNat + vacc.toNat) + pHi.toNat * 2 ^ 64 + vcarry.toNat =
+        (pLo.toNat + pHi.toNat * 2 ^ 64) + vacc.toNat + vcarry.toNat := by
+      rw [Nat.add_right_comm pLo.toNat vacc.toNat (pHi.toNat * 2 ^ 64)]
+    rw [h1, hlo_eq, h2, hs1_eq, h3, hmul]
+  have hbound : total < 2 ^ 64 * 2 ^ 64 := by
+    change va.toNat * vb.toNat + vacc.toNat + vcarry.toNat < 2 ^ 64 * 2 ^ 64
+    omega
+  have hhi_lt : pHi.toNat + c1.toNat + c2.toNat < 2 ^ 64 := by
+    match Nat.lt_or_ge (pHi.toNat + c1.toNat + c2.toNat) (2 ^ 64) with
+    | .inl h => exact h
+    | .inr h =>
+      have hge := Nat.mul_le_mul_right (2 ^ 64) h
+      omega
+  have hlo_lt : lo.toNat < 2 ^ 64 := lo.toBitVec.isLt
+  have hlo_mod : total % 2 ^ 64 = lo.toNat := by
+    rw [← htot, Nat.add_mul_mod_self_right, Nat.mod_eq_of_lt hlo_lt]
+  have hhi_div : total / 2 ^ 64 = pHi.toNat + c1.toNat + c2.toNat := by
+    rw [← htot, Nat.add_mul_div_right _ _ (by decide : 0 < 2 ^ 64), Nat.div_eq_of_lt hlo_lt, Nat.zero_add]
+  constructor
+  · apply UInt64.toNat_inj.mp
+    simp [UInt64.toNat_ofNat', hlo_mod]
+  · apply UInt64.toNat_inj.mp
+    have h1 : (pHi + c1).toNat = pHi.toNat + c1.toNat := by
+      rw [UInt64.toNat_add, Nat.mod_eq_of_lt (by omega)]
+    have h2 : (pHi + c1 + c2).toNat = pHi.toNat + c1.toNat + c2.toNat := by
+      rw [UInt64.toNat_add, h1, Nat.mod_eq_of_lt hhi_lt]
+    rw [h2, hhi_div]
+    exact (Nat.mod_eq_of_lt hhi_lt).symm.trans UInt64.toNat_ofNat'.symm
+
+private theorem mulAddCarrySym_eval {ρ : Env} {ctx : Word} {snaps : MemSnaps}
+    {ea eb eacc ecarry : SymExpr} {va vb vacc vcarry : Word}
+    (hea : ea.eval ρ ctx snaps = some va) (heb : eb.eval ρ ctx snaps = some vb)
+    (heacc : eacc.eval ρ ctx snaps = some vacc) (hec : ecarry.eval ρ ctx snaps = some vcarry) :
+    let total := va.toNat * vb.toNat + vacc.toNat + vcarry.toNat
+    (mulAddCarrySym ea eb eacc ecarry).1.eval ρ ctx snaps = some (UInt64.ofNat total) ∧
+    (mulAddCarrySym ea eb eacc ecarry).2.eval ρ ctx snaps = some (UInt64.ofNat (total / 2 ^ 64)) := by
+  dsimp only
+  have ⟨hlo, hhi⟩ := mulAddCarry64_lo_hi va vb vacc vcarry
+  have hpLo : (mkBin .mul .w64 ea eb).eval ρ ctx snaps = some (va * vb) :=
+    mkBin_sound (o := .mul) (w := .w64) (v := va * vb) hea heb
+      (by simp [BinOp.eval, X86.Encode.truncate64])
+  have hpHi : (SymExpr.mulHi ea eb).norm.eval ρ ctx snaps =
+      some (UInt64.ofNat ((va.toNat * vb.toNat) / 2 ^ 64)) :=
+    SymExpr.norm_sound (by simp [SymExpr.eval, hea, heb])
+  have hs1 : (SymExpr.addCLo (mkBin .mul .w64 ea eb) eacc (.imm 0)).norm.eval ρ ctx snaps =
+      some (va * vb + vacc) :=
+    SymExpr.norm_sound (by simp [SymExpr.eval, hpLo, heacc])
+  have hc1 : (SymExpr.addCHi (mkBin .mul .w64 ea eb) eacc (.imm 0)).norm.eval ρ ctx snaps =
+      some (if 2 ^ 64 ≤ (va * vb).toNat + vacc.toNat then 1 else 0) :=
+    SymExpr.norm_sound (by simp [SymExpr.eval, hpLo, heacc])
+  unfold mulAddCarrySym
+  split
+  · rename_i hz
+    have hzeq : ecarry = .imm 0 := by simpa [beq_iff_eq] using hz
+    subst hzeq
+    simp only [SymExpr.eval, Option.some.injEq] at hec
+    subst hec
+    have hlo0 : va * vb + vacc = UInt64.ofNat (va.toNat * vb.toNat + vacc.toNat + (0 : Word).toNat) := by
+      rw [← UInt64.add_zero (va * vb + vacc)]; exact hlo
+    have hhi0 : UInt64.ofNat ((va.toNat * vb.toNat) / 2 ^ 64) +
+        (if 2 ^ 64 ≤ (va * vb).toNat + vacc.toNat then 1 else 0) =
+        UInt64.ofNat ((va.toNat * vb.toNat + vacc.toNat + (0 : Word).toNat) / 2 ^ 64) := by
+      have hltS : (va * vb + vacc).toNat < 2 ^ 64 := (va * vb + vacc).toBitVec.isLt
+      have hc2z : (if 2 ^ 64 ≤ (va * vb + vacc).toNat + (0 : Word).toNat then (1 : Word) else 0) = 0 := by
+        simp only [UInt64.toNat_zero, Nat.add_zero]
+        rw [if_neg (by omega)]
+      rw [hc2z, UInt64.add_zero] at hhi
+      exact hhi
+    have hsum := mkBin_sound (o := .add) (w := .w64)
+      (v := UInt64.ofNat ((va.toNat * vb.toNat) / 2 ^ 64) +
+        (if 2 ^ 64 ≤ (va * vb).toNat + vacc.toNat then 1 else 0))
+      hpHi hc1 (by simp [BinOp.eval, X86.Encode.truncate64])
+    refine ⟨?_, ?_⟩
+    · rw [← hlo0]; exact hs1
+    · rw [← hhi0]; exact hsum
+  · have hloS : (SymExpr.addCLo (SymExpr.addCLo (mkBin .mul .w64 ea eb) eacc (.imm 0)).norm ecarry (.imm 0)).norm.eval ρ ctx snaps =
+        some (va * vb + vacc + vcarry) :=
+      SymExpr.norm_sound (by simp [SymExpr.eval, hs1, hec])
+    have hc2S : (SymExpr.addCHi (SymExpr.addCLo (mkBin .mul .w64 ea eb) eacc (.imm 0)).norm ecarry (.imm 0)).norm.eval ρ ctx snaps =
+        some (if 2 ^ 64 ≤ (va * vb + vacc).toNat + vcarry.toNat then 1 else 0) :=
+      SymExpr.norm_sound (by simp [SymExpr.eval, hs1, hec])
+    have hsum1 := mkBin_sound (o := .add) (w := .w64)
+      (v := UInt64.ofNat ((va.toNat * vb.toNat) / 2 ^ 64) +
+        (if 2 ^ 64 ≤ (va * vb).toNat + vacc.toNat then 1 else 0))
+      hpHi hc1 (by simp [BinOp.eval, X86.Encode.truncate64])
+    have hsum2 := mkBin_sound (o := .add) (w := .w64)
+      (v := (UInt64.ofNat ((va.toNat * vb.toNat) / 2 ^ 64) +
+        (if 2 ^ 64 ≤ (va * vb).toNat + vacc.toNat then 1 else 0)) +
+        (if 2 ^ 64 ≤ (va * vb + vacc).toNat + vcarry.toNat then 1 else 0))
+      hsum1 hc2S (by simp [BinOp.eval, X86.Encode.truncate64])
+    refine ⟨?_, ?_⟩
+    · rw [← hlo]; exact hloS
+    · rw [← hhi]; exact hsum2
+
+private theorem mulAddCarrySym_snapsLt {n : Nat} {ea eb eacc ecarry : SymExpr}
+    (hlta : ea.snapsLt n) (hltb : eb.snapsLt n) (hltacc : eacc.snapsLt n) (hltc : ecarry.snapsLt n) :
+    (mulAddCarrySym ea eb eacc ecarry).1.snapsLt n ∧
+    (mulAddCarrySym ea eb eacc ecarry).2.snapsLt n := by
+  have hltLo := mkBin_snapsLt (o := .mul) (w := .w64) hlta hltb
+  have hltHi := SymExpr.norm_snapsLt (e := .mulHi ea eb) ⟨hlta, hltb⟩
+  have hlts1 := SymExpr.norm_snapsLt (e := .addCLo (mkBin .mul .w64 ea eb) eacc (.imm 0))
+    ⟨hltLo, hltacc, trivial⟩
+  have hltc1 := SymExpr.norm_snapsLt (e := .addCHi (mkBin .mul .w64 ea eb) eacc (.imm 0))
+    ⟨hltLo, hltacc, trivial⟩
+  unfold mulAddCarrySym
+  split
+  · exact ⟨hlts1, mkBin_snapsLt (o := .add) (w := .w64) hltHi hltc1⟩
+  · have hltLoS := SymExpr.norm_snapsLt
+      (e := .addCLo (SymExpr.addCLo (mkBin .mul .w64 ea eb) eacc (.imm 0)).norm ecarry (.imm 0))
+      ⟨hlts1, hltc, trivial⟩
+    have hltc2S := SymExpr.norm_snapsLt
+      (e := .addCHi (SymExpr.addCLo (mkBin .mul .w64 ea eb) eacc (.imm 0)).norm ecarry (.imm 0))
+      ⟨hlts1, hltc, trivial⟩
+    exact ⟨hltLoS, mkBin_snapsLt (o := .add) (w := .w64) (mkBin_snapsLt (o := .add) (w := .w64) hltHi hltc1) hltc2S⟩
+
+private theorem mulAddCarrySym_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {n : Nat}
+    {ea eb eacc ecarry : SymExpr} {va vb vacc vcarry : Word}
+    (hea : ea.eval ρ ctx snaps = some va) (heb : eb.eval ρ ctx snaps = some vb)
+    (heacc : eacc.eval ρ ctx snaps = some vacc) (hec : ecarry.eval ρ ctx snaps = some vcarry)
+    (hlta : ea.snapsLt n) (hltb : eb.snapsLt n) (hltacc : eacc.snapsLt n) (hltc : ecarry.snapsLt n) :
+    let total := va.toNat * vb.toNat + vacc.toNat + vcarry.toNat
+    (mulAddCarrySym ea eb eacc ecarry).1.eval ρ ctx snaps = some (UInt64.ofNat total) ∧
+    (mulAddCarrySym ea eb eacc ecarry).2.eval ρ ctx snaps = some (UInt64.ofNat (total / 2 ^ 64)) ∧
+    (mulAddCarrySym ea eb eacc ecarry).1.snapsLt n ∧
+    (mulAddCarrySym ea eb eacc ecarry).2.snapsLt n :=
+  let ⟨h1, h2⟩ := mulAddCarrySym_eval hea heb heacc hec
+  let ⟨h3, h4⟩ := mulAddCarrySym_snapsLt hlta hltb hltacc hltc
+  ⟨h1, h2, h3, h4⟩
+
 theorem stepSrcLimb_sound {st : SegState} {ρ₁₀ ρ₁ ρ₂ : Env} {mem₀ mem₁ mem₂ : X86.Memory}
     {ctx : Word} {snaps : MemSnaps} {op : LimbOp} {v1 v2 : Word}
     (h : SegInv st ρ₁₀ mem₀ ρ₁ mem₁ ρ₂ mem₂ ctx snaps)
@@ -1529,6 +1720,19 @@ theorem stepSrcLimb_sound {st : SegState} {ρ₁₀ ρ₁ ρ₂ : Env} {mem₀ m
         SymExpr.norm_sound (by simp [SymExpr.eval, hea, heb, hec]),
         SymExpr.norm_sound (by simp [SymExpr.eval, hea, heb, hec]),
         SymExpr.norm_snapsLt ⟨hlta, hltb, hltc⟩, SymExpr.norm_snapsLt ⟨hlta, hltb, hltc⟩⟩
+  | mulAddCarry64 a b acc carry =>
+      simp only [LimbOp.eval, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq, Prod.mk.injEq] at hop
+      obtain ⟨va, ha, vb, hb, vacc, hacc, vc, hc, rfl, rfl⟩ := hop
+      have hea := SymExpr.norm_sound (argToSym_eval h.srcEnvEval ha)
+      have heb := SymExpr.norm_sound (argToSym_eval h.srcEnvEval hb)
+      have heacc := SymExpr.norm_sound (argToSym_eval h.srcEnvEval hacc)
+      have hec := SymExpr.norm_sound (argToSym_eval h.srcEnvEval hc)
+      have hlta := SymExpr.norm_snapsLt (argToSym_snapsLt h.srcEnvLt a)
+      have hltb := SymExpr.norm_snapsLt (argToSym_snapsLt h.srcEnvLt b)
+      have hltacc := SymExpr.norm_snapsLt (argToSym_snapsLt h.srcEnvLt acc)
+      have hltc := SymExpr.norm_snapsLt (argToSym_snapsLt h.srcEnvLt carry)
+      have ⟨h1, h2, h3, h4⟩ := mulAddCarrySym_sound hea heb heacc hec hlta hltb hltacc hltc
+      exact ⟨h, h1, h2, h3, h4⟩
 
 theorem stepSrcStmt_sound {st : SegState} {ρ₁₀ ρ₁ ρ₁' ρ₂ : Env} {mem₀ mem₁ mem₁' mem₂ : X86.Memory}
     {ctx : Word} {snaps : MemSnaps} {s : Stmt}
@@ -2023,6 +2227,24 @@ theorem stepTgtStmt_sound {st st' : SegState} {ρ₁₀ ρ₁ ρ₂ : Env} {mem�
               (by simp [SymExpr.eval, SymExpr.norm_sound heva, SymExpr.norm_sound hevb, SymExpr.norm_sound hevc, bin]))
             (SymExpr.norm_snapsLt ⟨hlta, hltb, hltc⟩)
           exact ⟨_, mem₂, snaps, by simp [Stmt.exec, LimbOp.eval, hva, hvb, hvc, bin], h2⟩
+      | mulAddCarry64 a b acc carry =>
+          simp only [stepTgtStmt, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at hstep
+          obtain ⟨ea, hea, eb, heb, eacc, heacc, ec, hec, rfl⟩ := hstep
+          obtain ⟨va, hva, heva⟩ := evalTgtArg_sound h.tgtEnvEval hea
+          obtain ⟨vb, hvb, hevb⟩ := evalTgtArg_sound h.tgtEnvEval heb
+          obtain ⟨vacc, hvacc, hevacc⟩ := evalTgtArg_sound h.tgtEnvEval heacc
+          obtain ⟨vc, hvc, hevc⟩ := evalTgtArg_sound h.tgtEnvEval hec
+          have hlta := SymExpr.norm_snapsLt (evalTgtArg_snapsLt h.tgtEnvLt hea)
+          have hltb := SymExpr.norm_snapsLt (evalTgtArg_snapsLt h.tgtEnvLt heb)
+          have hltacc := SymExpr.norm_snapsLt (evalTgtArg_snapsLt h.tgtEnvLt heacc)
+          have hltc := SymExpr.norm_snapsLt (evalTgtArg_snapsLt h.tgtEnvLt hec)
+          have ⟨hs1, hs2, hlt1, hlt2⟩ := mulAddCarrySym_sound (SymExpr.norm_sound heva)
+            (SymExpr.norm_sound hevb) (SymExpr.norm_sound hevacc) (SymExpr.norm_sound hevc)
+            hlta hltb hltacc hltc
+          let total := va.toNat * vb.toNat + vacc.toNat + vc.toNat
+          have h1 := segInv_insert_tgt (y := r1) (v := UInt64.ofNat total) h hs1 hlt1
+          have h2 := segInv_insert_tgt (y := r2) (v := UInt64.ofNat (total / 2 ^ 64)) h1 hs2 hlt2
+          exact ⟨_, mem₂, snaps, by simp [Stmt.exec, LimbOp.eval, hva, hvb, hvacc, hvc, total], h2⟩
   | store w m a =>
       simp only [stepTgtStmt, Option.bind_eq_bind, Option.bind_eq_some_iff] at hstep
       obtain ⟨⟨addr, ca⟩, haddr_eq, val, hval_eq, hrest⟩ := hstep
@@ -2222,6 +2444,19 @@ theorem stepTotalTgtStmt_sound {ρ₁₀ ρ₂ : Env} {mem : X86.Memory} {ctx : 
             (SymExpr.norm_sound (e := .subBHi ea.norm eb.norm ec.norm)
               (by simp [SymExpr.eval, SymExpr.norm_sound heva, SymExpr.norm_sound hevb, SymExpr.norm_sound hevc, bin]))
           exact ⟨_, by simp [Stmt.exec, LimbOp.eval, hva, hvb, hvc, bin], h2⟩
+      | mulAddCarry64 a b acc carry =>
+          simp only [stepTotalTgtStmt, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at hstep
+          obtain ⟨ea, hea, eb, heb, eacc, heacc, ec, hec, rfl⟩ := hstep
+          obtain ⟨va, hva, heva⟩ := evalTgtArg_sound htgt hea
+          obtain ⟨vb, hvb, hevb⟩ := evalTgtArg_sound htgt heb
+          obtain ⟨vacc, hvacc, hevacc⟩ := evalTgtArg_sound htgt heacc
+          obtain ⟨vc, hvc, hevc⟩ := evalTgtArg_sound htgt hec
+          have ⟨hs1, hs2⟩ := mulAddCarrySym_eval (SymExpr.norm_sound heva)
+            (SymExpr.norm_sound hevb) (SymExpr.norm_sound hevacc) (SymExpr.norm_sound hevc)
+          let total := va.toNat * vb.toNat + vacc.toNat + vc.toNat
+          have h1 := hins _ _ r1 (UInt64.ofNat total) _ htgt hs1
+          have h2 := hins _ _ r2 (UInt64.ofNat (total / 2 ^ 64)) _ h1 hs2
+          exact ⟨_, by simp [Stmt.exec, LimbOp.eval, hva, hvb, hvacc, hvc, total], h2⟩
       | divWide64 _ _ _ => simp [stepTotalTgtStmt] at hstep
   | store _ _ _ => simp [stepTotalTgtStmt] at hstep
   | call _ _ _ => simp [stepTotalTgtStmt] at hstep

@@ -265,8 +265,11 @@ structure Ctx where
 every kernel evaluates. -/
 abbrev ShareCache := NatMap (Term × Nat)
 
-/-- The share cache's key of `(sharingIndex, variant)` (injective: the variant is below `2^64`). -/
-def shareKey (k : UInt64 × UInt64) : Nat := k.1.toNat * 18446744073709551616 + k.2.toNat
+/-- The share cache's key of `(sharingIndex, variant)` (injective: `sharingIndex` is below `2^64`).
+Putting `variant` in the high 64 bits keeps keys unboxed scalars whenever `variant == 0`
+(the common binder-free `.share` case), avoiding GMP bignum allocations on every lookup. -/
+def shareKey (k : UInt64 × UInt64) : Nat :=
+  if k.2 == 0 then k.1.toNat else k.2.toNat * 18446744073709551616 + k.1.toNat
 
 abbrev ConvM := StateT ShareCache (Except String)
 

@@ -96,11 +96,12 @@ representation. A returned pointer must never be tagged as a Nat argument. -/
 def backTyped (cfg : Config) (f : Front) (root : Ixon.Address) (c : Recheck.Cert) :
     Except Err (Xv.VProgram × Xv.LProgram × Xv.Stacking.Stacked × X86.Program ×
       List (String × X86.BlockId)) := do
+  let rcEnv := f.env (Recheck.replayEnv cfg c)
   let xv ← (Xv.Select.select f.lowered.program).mapError Err.ofSelect
-  (Xv.Validate.program (f.env cfg.env) xv c.alloc).mapError Err.ofValidate
+  (Xv.Validate.program rcEnv xv c.alloc).mapError Err.ofValidate
   let xl ← (Xv.Alloc.applyProgram xv c.alloc).mapError fun message =>
     { stage := .alloc, code := "alloc.apply", message }
-  let backendCfg := { Recheck.backendConfig cfg f.lowered root c with reps := f.reps, env := f.env cfg.env }
+  let backendCfg := { Recheck.backendConfig cfg f.lowered root c with reps := f.reps, env := rcEnv }
   let (stacked, program, exports) ← (Backend.lay xl backendCfg).mapError Err.ofBackend
   return (xv, xl, stacked, program, exports)
 
@@ -152,10 +153,10 @@ def ArrFirFront.reps (f : ArrFirFront) : Lir.FunId → Option (List Xv.Stacking.
 def ArrFirFront.layout (f : ArrFirFront) : Cfg.Rc.Native.Layout :=
   ⟨f.cfg.base.size, f.cfg.base.ctors.filter (fun c => c.arity > 0)⟩
 
-/-- On the array route, `Gen.decArr` and the boxed array runtime procedures use the default
-full caller-saved clobber environment `base`; array-free programs retain `layout.env base`. -/
+/-- On the array route, `Gen.decArr` and the boxed array runtime procedures use the tight
+per-procedure clobber environment `layout.arrEnv base`; array-free programs retain `layout.env base`. -/
 def ArrFirFront.env (f : ArrFirFront) (base : Xv.Xl.Env) : Xv.Xl.Env :=
-  if f.fir.hasArrPrim then base else f.layout.env base
+  if f.fir.hasArrPrim then f.layout.arrEnv base else f.layout.env base
 
 /-- Checked end-to-end artifact for FIR-level certified RC compilation. -/
 structure ArrFirArtifact where
@@ -204,10 +205,10 @@ def runArrFir (cfg : Config) (fir : Fir.Program) (c : ArrFirCert)
   let backend ← (Backend.finish xl.main stacked program exports provenance).mapError Err.ofBackend
   return { front := f, xv, xl, stacked, program, exports, backend }
 
-/-- Unified clobber environment for `Front`: uses `base` on array-using programs and preserves
-`layout.env base` identically on array-free programs. -/
+/-- Unified clobber environment for `Front`: uses tight per-proc `layout.arrEnv base` on
+array-using programs and preserves `layout.env base` identically on array-free programs. -/
 def Front.envUnified (f : Front) (base : Xv.Xl.Env) : Xv.Xl.Env :=
-  if f.fir.hasArrPrim then base else f.layout.env base
+  if f.fir.hasArrPrim then f.layout.arrEnv base else f.layout.env base
 
 /-- Source-level unified plain-RC front replay (`Fir.lowerArr` + `Cfg.Rc.Public.lowerUnified`).
 Identical to `runFront` on all array-free programs (`Fir.Proof.lowerArr_eq_lower_of_arrFree`). -/
@@ -239,7 +240,7 @@ def runUnified (cfg : Config) (P : Src.Program) (c : Cert)
   let root := (f.src.roots.head?.map (·.1)).getD default
   let provenance := cfg.provenance.getD (.ixir1Policy root 3 1)
   let cfg := { cfg with provenance := some provenance }
-  let rcEnv := f.envUnified cfg.env
+  let rcEnv := f.envUnified (Recheck.replayEnv cfg c.base)
   let xv ← (Xv.Select.select f.lowered.program).mapError Err.ofSelect
   (Xv.Validate.program rcEnv xv c.base.alloc).mapError Err.ofValidate
   let xl ← (Xv.Alloc.applyProgram xv c.base.alloc).mapError fun message =>

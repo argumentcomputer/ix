@@ -70,6 +70,9 @@ def loopMapLimb (clonedDefs : Src.NatSet) (off c : Nat) : LimbOp → LimbOp
   | .subBorrow64 a b bin =>
       .subBorrow64 (loopMapArg clonedDefs off c a) (loopMapArg clonedDefs off c b)
         (loopMapArg clonedDefs off c bin)
+  | .mulAddCarry64 a b acc carry =>
+      .mulAddCarry64 (loopMapArg clonedDefs off c a) (loopMapArg clonedDefs off c b)
+        (loopMapArg clonedDefs off c acc) (loopMapArg clonedDefs off c carry)
 
 def loopMapStmt (clonedDefs : Src.NatSet) (off c : Nat) : Stmt → Stmt
   | .assign x r => .assign (loopMapReg clonedDefs off c x) (loopMapRhs clonedDefs off c r)
@@ -595,17 +598,13 @@ def findVersionOddLoopSite (F : Func) : Option (Label × List Nat × List VReg) 
   let n := F.blocks.size
   if n ≤ 1 || n > 80 then none
   else
-    -- Prefer innermost hot loops first (or all loops without stores)
+    -- Prefer innermost hot loops first (including tight array/limb loops with stores)
     (List.range n).reverse.findSome? fun h =>
       match classifyLoopExits F h with
       | none => none
       | some (nodes, leafExits, nonLeafExits) =>
           let loopStmts := nodes.foldl (fun acc b => acc + (F.blocks[b]?.map (·.body.size)).getD 0) 0
-          let hasStore := nodes.any fun b =>
-            match F.blocks[b]? with
-            | some blk => blk.body.any fun | .store .. => true | _ => false
-            | none => false
-          if nodes.length > 24 || loopStmts > 64 || hasStore then none
+          if nodes.length > 24 || loopStmts > 64 then none
           else
             let off := nextFreshVReg F
             let availMap := computeLoopAvail F h nodes leafExits
@@ -624,7 +623,8 @@ def findVersionOddLoopSite (F : Func) : Option (Label × List Nat × List VReg) 
                     some (h, paramIdxs, outerRegs)
                   else none
 
-/-- Find an eligible tight scalar natural loop `(h, U)` in `F` for bounded `U`-way unrolling. -/
+/-- Find an eligible tight call-free natural loop `(h, U)` in `F` for bounded `U`-way unrolling
+(including tight array and BigNat limb loops containing `.store`). -/
 def findUnrollLoopSite (F : Func) : Option (Label × Nat) :=
   let n := F.blocks.size
   if n ≤ 1 || n > 100 then none
@@ -640,11 +640,11 @@ def findUnrollLoopSite (F : Func) : Option (Label × Nat) :=
               if hBlk.cold then none
               else
                 let loopStmts := nodes.foldl (fun acc b => acc + (F.blocks[b]?.map (·.body.size)).getD 0) 0
-                let hasCallOrStore := nodes.any fun b =>
+                let hasCall := nodes.any fun b =>
                   match F.blocks[b]? with
-                  | some blk => blk.body.any fun | .call .. | .store .. => true | _ => false
+                  | some blk => blk.body.any fun | .call .. => true | _ => false
                   | none => false
-                if hasCallOrStore || nodes.length > 6 || loopStmts > 18 then none
+                if hasCall || nodes.length > 6 || loopStmts > 18 then none
                 else
                   let U := if nodes.length ≤ 5 && loopStmts ≤ 12 then 4 else 2
                   let extra := nonLeafExits.length + (U - 1) * (nodes.length + leafExits.length + nonLeafExits.length)

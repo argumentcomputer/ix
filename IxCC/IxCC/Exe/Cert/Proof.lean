@@ -68,7 +68,8 @@ private theorem requireBool_eq {c : Bool} {e : Err} (hc : c = true) :
   rw [hc]; rfl
 
 theorem verifyProgramAny_target {cfg : Recheck.Config} {P : Src.Program} {c : CompileClaim}
-    {certText : String} (h : verifyProgramAny cfg P c certText = true) :
+    {certText : String} {bigNatTrust : BigNatTrust}
+    (h : verifyProgramAny cfg P c certText bigNatTrust = true) :
     ∃ rootId, P.roots.head? = some (c.target, rootId) := by
   unfold verifyProgramAny at h
   rw [Bool.and_eq_true] at h
@@ -82,11 +83,76 @@ theorem verifyProgramAny_target {cfg : Recheck.Config} {P : Src.Program} {c : Co
     · exact ⟨rootId, by rw [eq_of_beq ht]⟩
     · simp [ht] at h
 
+/-- **Fail-closed default**: with empty `BigNatTrust` (`expectedDigest? = none`,
+`trustedLib? = none`), `resolveBigNatLib` rejects EVERY BigNat certificate. -/
+theorem resolveBigNatLib_empty_error (cert : BigNatReplay.BigNatReplayCert) :
+    ∃ e, resolveBigNatLib {} cert = .error e :=
+  ⟨_, rfl⟩
+
+/-- **No self-authentication**: whenever `resolveBigNatLib trust cert = .ok lib`,
+the verifier supplied a non-empty trust anchor (`trust.expectedDigest?` or
+`trust.trustedLib?`), pinning `cert.bigNatLibDigest` to the verifier's anchor. -/
+theorem resolveBigNatLib_pinned {trust : BigNatTrust} {cert : BigNatReplay.BigNatReplayCert}
+    {lib : Rt.BigNat.CompiledBigNatLib}
+    (h : resolveBigNatLib trust cert = .ok lib) :
+    (∃ expectedDig, trust.expectedDigest? = some expectedDig ∧
+      cert.bigNatLibDigest = expectedDig) ∨
+    (∃ extLib, trust.trustedLib? = some extLib ∧ lib = extLib ∧
+      cert.bigNatLibDigest = BigNatReplay.bigNatLibDigest extLib) := by
+  unfold resolveBigNatLib at h
+  cases htl : trust.trustedLib? with
+  | none =>
+    cases hed : trust.expectedDigest? with
+    | none => simp [htl, hed] at h
+    | some expectedDig =>
+      simp only [htl, hed] at h
+      split at h
+      · cases h
+      · rename_i hne
+        have heq : cert.bigNatLibDigest = expectedDig := by
+          cases hb : (cert.bigNatLibDigest == expectedDig) with
+          | true => exact beq_iff_eq.mp hb
+          | false => simp [bne, hb] at hne
+        exact .inl ⟨expectedDig, rfl, heq⟩
+  | some extLib =>
+    cases hed : trust.expectedDigest? with
+    | none =>
+      simp only [htl, hed] at h
+      split at h
+      · cases h
+      · rename_i hne
+        have heq : cert.bigNatLibDigest = BigNatReplay.bigNatLibDigest extLib := by
+          cases hb : (cert.bigNatLibDigest == BigNatReplay.bigNatLibDigest extLib) with
+          | true => exact beq_iff_eq.mp hb
+          | false => simp [bne, hb] at hne
+        cases hcl : cert.lib with
+        | none =>
+          simp only [hcl, Except.ok.injEq] at h
+          exact .inr ⟨extLib, rfl, h.symm, heq⟩
+        | some embLib =>
+          simp only [hcl] at h
+          split at h
+          · simp only [Except.ok.injEq] at h
+            exact .inr ⟨extLib, rfl, h.symm, heq⟩
+          · cases h
+    | some expectedDig =>
+      simp only [htl, hed] at h
+      split at h
+      · cases h
+      · split at h
+        · cases h
+        · rename_i _ hne
+          have heq : cert.bigNatLibDigest = expectedDig := by
+            cases hb : (cert.bigNatLibDigest == expectedDig) with
+            | true => exact beq_iff_eq.mp hb
+            | false => simp [bne, hb] at hne
+          exact .inl ⟨expectedDig, rfl, heq⟩
+
 private theorem verifyCertSinglePass_immortal_iff {cfg : Recheck.Config} {inp : Recheck.Input}
     {claim : CompileClaim} {certText : String} {limits : Ix.Kernel.Admission.Limits}
-    {a : Recheck.Artifact} (hpol : claim.policy = .immortal) :
-    verifyCertSinglePass cfg inp claim certText limits = .ok a ↔
-      verifyCertMultiPass cfg inp claim certText limits = .ok a := by
+    {bigNatTrust : BigNatTrust} {a : Recheck.Artifact} (hpol : claim.policy = .immortal) :
+    verifyCertSinglePass cfg inp claim certText limits bigNatTrust = .ok a ↔
+      verifyCertMultiPass cfg inp claim certText limits bigNatTrust = .ok a := by
   cases hbn : BigNatReplay.isBigNatCertText certText with
   | true =>
     constructor
@@ -97,8 +163,7 @@ private theorem verifyCertSinglePass_immortal_iff {cfg : Recheck.Config} {inp : 
       simp only [hbn, ↓reduceIte] at h
       obtain ⟨cert, hcertM, h⟩ := except_bind_ok h
       have hcert := except_mapError_ok hcertM
-      obtain ⟨lib, hlibE, h⟩ := except_bind_ok h
-      have hlib := optionToExcept_ok hlibE
+      obtain ⟨lib, hlib, h⟩ := except_bind_ok h
       obtain ⟨cl, hclM, h⟩ := except_bind_ok h
       have hcl := except_mapError_ok hclM
       obtain ⟨_, hrelU, h⟩ := except_bind_ok h
@@ -116,7 +181,7 @@ private theorem verifyCertSinglePass_immortal_iff {cfg : Recheck.Config} {inp : 
         rw [except_bind_eq rfl, except_bind_eq hcl]; rfl
       have hrel' : checkCertCanonicalRelevance cfg inp .immortal certText = true := by
         unfold checkCertCanonicalRelevance; simp only [hbn, ↓reduceIte, hcert]; exact hrel
-      have hass' : checkCertDefAsserts cfg inp .immortal certText = true := by
+      have hass' : checkCertDefAsserts cfg inp .immortal certText bigNatTrust = true := by
         unfold checkCertDefAsserts
         cases he : (inp.kernel.rd.assertsMap inp.program).toList.isEmpty with
         | true => rfl
@@ -124,12 +189,12 @@ private theorem verifyCertSinglePass_immortal_iff {cfg : Recheck.Config} {inp : 
           simp only [he, Bool.false_or] at hass
           simp only [Bool.false_eq_true, ↓reduceIte, hbn, hcert, hlib, hrun]
           exact hass
-      have hrep : replayArtifact cfg inp.program .immortal certText = .ok bnArt.toRecheckArtifact := by
+      have hrep : replayArtifact cfg inp.program .immortal certText bigNatTrust = .ok bnArt.toRecheckArtifact := by
         unfold replayArtifact; simp only [hbn, ↓reduceIte]
         rw [except_bind_eq (except_mapError_eq hcert),
-          except_bind_eq (optionToExcept_eq hlib),
+          except_bind_eq hlib,
           except_bind_eq hrun]; rfl
-      have hvp : verifyProgramAny cfg inp.program claim certText = true := by
+      have hvp : verifyProgramAny cfg inp.program claim certText bigNatTrust = true := by
         unfold verifyProgramAny
         unfold checkBigNatClaimFields at hfld
         rw [hpol]
@@ -172,8 +237,7 @@ private theorem verifyCertSinglePass_immortal_iff {cfg : Recheck.Config} {inp : 
       simp only [hbn, ↓reduceIte] at hrep
       obtain ⟨cert, hcertM, hrep'⟩ := except_bind_ok hrep
       have hcert := except_mapError_ok hcertM
-      obtain ⟨lib, hlibE, hrep''⟩ := except_bind_ok hrep'
-      have hlib := optionToExcept_ok hlibE
+      obtain ⟨lib, hlib, hrep''⟩ := except_bind_ok hrep'
       obtain ⟨bnArt, hrun, hpure⟩ := except_bind_ok hrep''
       cases hpure
       have hclEx : ∃ cl', CompileClaim.checkSeedClosure inp claim.target cert.base.table limits = .ok cl' := by
@@ -214,7 +278,7 @@ private theorem verifyCertSinglePass_immortal_iff {cfg : Recheck.Config} {inp : 
               simp only [ht, ↓reduceIte, hbn, hcert, hlib, hrun] at hvp ⊢
               exact hvp
       rw [except_bind_eq (except_mapError_eq hcert),
-        except_bind_eq (optionToExcept_eq hlib),
+        except_bind_eq hlib,
         except_bind_eq (except_mapError_eq hcl),
         except_bind_eq (requireBool_eq hrel'),
         except_bind_eq hrun,
@@ -250,7 +314,7 @@ private theorem verifyCertSinglePass_immortal_iff {cfg : Recheck.Config} {inp : 
         have hrel' : checkCertCanonicalRelevance cfg inp .immortal certText = true := by
           unfold checkCertCanonicalRelevance
           simp only [hbn, Bool.false_eq_true, ↓reduceIte, hopt, hcert]; exact hrel
-        have hass' : checkCertDefAsserts cfg inp .immortal certText = true := by
+        have hass' : checkCertDefAsserts cfg inp .immortal certText bigNatTrust = true := by
           unfold checkCertDefAsserts
           cases he : (inp.kernel.rd.assertsMap inp.program).toList.isEmpty with
           | true => rfl
@@ -258,10 +322,10 @@ private theorem verifyCertSinglePass_immortal_iff {cfg : Recheck.Config} {inp : 
             simp only [he, Bool.false_or] at hass
             simp only [Bool.false_eq_true, ↓reduceIte, hbn, hopt, hcert, hrun]
             exact hass
-        have hrep : replayArtifact cfg inp.program .immortal certText = .ok optArt.toRecheckArtifact := by
+        have hrep : replayArtifact cfg inp.program .immortal certText bigNatTrust = .ok optArt.toRecheckArtifact := by
           unfold replayArtifact; simp only [hbn, Bool.false_eq_true, ↓reduceIte, hopt]
           rw [except_bind_eq (except_mapError_eq hcert), except_bind_eq hrun]; rfl
-        have hvp : verifyProgramAny cfg inp.program claim certText = true := by
+        have hvp : verifyProgramAny cfg inp.program claim certText bigNatTrust = true := by
           unfold verifyProgramAny
           unfold checkOptImmortalClaimFields at hfld
           rw [hpol]
@@ -377,7 +441,7 @@ private theorem verifyCertSinglePass_immortal_iff {cfg : Recheck.Config} {inp : 
         have hrel' : checkCertCanonicalRelevance cfg inp .immortal certText = true := by
           unfold checkCertCanonicalRelevance CompileClaim.checkCertCanonicalRelevance
           simp only [hbn, hopt, Bool.false_eq_true, ↓reduceIte, hcert]; exact hrel
-        have hass' : checkCertDefAsserts cfg inp .immortal certText = true := by
+        have hass' : checkCertDefAsserts cfg inp .immortal certText bigNatTrust = true := by
           unfold checkCertDefAsserts CompileClaim.checkCertDefAsserts
           cases he : (inp.kernel.rd.assertsMap inp.program).toList.isEmpty with
           | true => rfl
@@ -385,10 +449,10 @@ private theorem verifyCertSinglePass_immortal_iff {cfg : Recheck.Config} {inp : 
             simp only [he, Bool.false_or] at hass
             simp only [Bool.false_eq_true, ↓reduceIte, hbn, hopt, hcert, hrun]
             exact hass
-        have hrep : replayArtifact cfg inp.program .immortal certText = .ok a := by
+        have hrep : replayArtifact cfg inp.program .immortal certText bigNatTrust = .ok a := by
           unfold replayArtifact; simp only [hbn, hopt, Bool.false_eq_true, ↓reduceIte]
           rw [except_bind_eq hcert]; exact hrun
-        have hvp : verifyProgramAny cfg inp.program claim certText = true := by
+        have hvp : verifyProgramAny cfg inp.program claim certText bigNatTrust = true := by
           unfold verifyProgramAny
           unfold checkImmortalClaimFields at hfld
           rw [hpol]
@@ -477,9 +541,9 @@ private theorem verifyCertSinglePass_immortal_iff {cfg : Recheck.Config} {inp : 
 
 private theorem verifyCertSinglePass_zeroRc_iff {cfg : Recheck.Config} {inp : Recheck.Input}
     {claim : CompileClaim} {certText : String} {limits : Ix.Kernel.Admission.Limits}
-    {a : Recheck.Artifact} (hpol : claim.policy = .zeroRc) :
-    verifyCertSinglePass cfg inp claim certText limits = .ok a ↔
-      verifyCertMultiPass cfg inp claim certText limits = .ok a := by
+    {bigNatTrust : BigNatTrust} {a : Recheck.Artifact} (hpol : claim.policy = .zeroRc) :
+    verifyCertSinglePass cfg inp claim certText limits bigNatTrust = .ok a ↔
+      verifyCertMultiPass cfg inp claim certText limits bigNatTrust = .ok a := by
   cases hopt : OptReplay.isOptCertText certText with
   | true =>
     constructor
@@ -510,7 +574,7 @@ private theorem verifyCertSinglePass_zeroRc_iff {cfg : Recheck.Config} {inp : Re
         rw [except_bind_eq rfl, except_bind_eq hcl]; rfl
       have hrel' : checkCertCanonicalRelevance cfg inp .zeroRc certText = true := by
         unfold checkCertCanonicalRelevance; simp only [hopt, ↓reduceIte, hcert]; exact hrel
-      have hass' : checkCertDefAsserts cfg inp .zeroRc certText = true := by
+      have hass' : checkCertDefAsserts cfg inp .zeroRc certText bigNatTrust = true := by
         unfold checkCertDefAsserts
         cases he : (inp.kernel.rd.assertsMap inp.program).toList.isEmpty with
         | true => rfl
@@ -518,12 +582,12 @@ private theorem verifyCertSinglePass_zeroRc_iff {cfg : Recheck.Config} {inp : Re
           simp only [he, Bool.false_or] at hass
           simp only [Bool.false_eq_true, ↓reduceIte, hopt, hcert, hrun]
           exact hass
-      have hrep : replayArtifact cfg inp.program .zeroRc certText = .ok optArt.toRecheckArtifact := by
+      have hrep : replayArtifact cfg inp.program .zeroRc certText bigNatTrust = .ok optArt.toRecheckArtifact := by
         unfold replayArtifact
         simp only [hopt, ↓reduceIte]
         rw [except_bind_eq (except_mapError_eq hcert), except_bind_eq hrunW]
         simp only [hsel, ↓reduceIte]; rfl
-      have hvp : verifyProgramAny cfg inp.program claim certText = true := by
+      have hvp : verifyProgramAny cfg inp.program claim certText bigNatTrust = true := by
         unfold verifyProgramAny
         unfold checkOptImmortalClaimFields at hfld
         rw [hpol]
@@ -659,7 +723,7 @@ private theorem verifyCertSinglePass_zeroRc_iff {cfg : Recheck.Config} {inp : Re
       have hrel' : checkCertCanonicalRelevance cfg inp .zeroRc certText = true := by
         unfold checkCertCanonicalRelevance CompileClaim.checkCertCanonicalRelevance
         simp only [hopt, Bool.false_eq_true, ↓reduceIte, hcert]; exact hrel
-      have hass' : checkCertDefAsserts cfg inp .zeroRc certText = true := by
+      have hass' : checkCertDefAsserts cfg inp .zeroRc certText bigNatTrust = true := by
         unfold checkCertDefAsserts CompileClaim.checkCertDefAsserts
         cases he : (inp.kernel.rd.assertsMap inp.program).toList.isEmpty with
         | true => rfl
@@ -667,12 +731,12 @@ private theorem verifyCertSinglePass_zeroRc_iff {cfg : Recheck.Config} {inp : Re
           simp only [he, Bool.false_or] at hass
           simp only [Bool.false_eq_true, ↓reduceIte, hopt, hcert, hrun]
           exact hass
-      have hrep : replayArtifact cfg inp.program .zeroRc certText = .ok a := by
+      have hrep : replayArtifact cfg inp.program .zeroRc certText bigNatTrust = .ok a := by
         unfold replayArtifact
         simp only [hopt, Bool.false_eq_true, ↓reduceIte]
         rw [except_bind_eq hcert, except_bind_eq hrunW]
         simp only [hsel, ↓reduceIte]; rfl
-      have hvp : verifyProgramAny cfg inp.program claim certText = true := by
+      have hvp : verifyProgramAny cfg inp.program claim certText bigNatTrust = true := by
         unfold verifyProgramAny
         unfold checkImmortalClaimFields at hfld
         rw [hpol]
@@ -780,9 +844,9 @@ private theorem verifyCertSinglePass_zeroRc_iff {cfg : Recheck.Config} {inp : Re
 
 private theorem verifyCertSinglePass_plainRc_iff {cfg : Recheck.Config} {inp : Recheck.Input}
     {claim : CompileClaim} {certText : String} {limits : Ix.Kernel.Admission.Limits}
-    {a : Recheck.Artifact} (hpol : claim.policy = .plainRc) :
-    verifyCertSinglePass cfg inp claim certText limits = .ok a ↔
-      verifyCertMultiPass cfg inp claim certText limits = .ok a := by
+    {bigNatTrust : BigNatTrust} {a : Recheck.Artifact} (hpol : claim.policy = .plainRc) :
+    verifyCertSinglePass cfg inp claim certText limits bigNatTrust = .ok a ↔
+      verifyCertMultiPass cfg inp claim certText limits bigNatTrust = .ok a := by
   cases hopt : OptReplay.isRcOptCertText certText with
   | true =>
     constructor
@@ -810,7 +874,7 @@ private theorem verifyCertSinglePass_plainRc_iff {cfg : Recheck.Config} {inp : R
         rw [except_bind_eq rfl, except_bind_eq hcl]; rfl
       have hrel' : checkCertCanonicalRelevance cfg inp .plainRc certText = true := by
         unfold checkCertCanonicalRelevance; simp only [hopt, ↓reduceIte, hcert]; exact hrel
-      have hass' : checkCertDefAsserts cfg inp .plainRc certText = true := by
+      have hass' : checkCertDefAsserts cfg inp .plainRc certText bigNatTrust = true := by
         unfold checkCertDefAsserts
         cases he : (inp.kernel.rd.assertsMap inp.program).toList.isEmpty with
         | true => rfl
@@ -818,10 +882,10 @@ private theorem verifyCertSinglePass_plainRc_iff {cfg : Recheck.Config} {inp : R
           simp only [he, Bool.false_or] at hass
           simp only [Bool.false_eq_true, ↓reduceIte, hopt, hcert, hrunR]
           exact hass
-      have hrep : replayArtifact cfg inp.program .plainRc certText = .ok rcOptArt.toRecheckArtifact := by
+      have hrep : replayArtifact cfg inp.program .plainRc certText bigNatTrust = .ok rcOptArt.toRecheckArtifact := by
         unfold replayArtifact; simp only [hopt, ↓reduceIte]
         rw [except_bind_eq (except_mapError_eq hcert), except_bind_eq hrunR]; rfl
-      have hvp : verifyProgramAny cfg inp.program claim certText = true := by
+      have hvp : verifyProgramAny cfg inp.program claim certText bigNatTrust = true := by
         unfold verifyProgramAny
         unfold checkRcOptClaimFields at hfld
         rw [hpol]
@@ -938,7 +1002,7 @@ private theorem verifyCertSinglePass_plainRc_iff {cfg : Recheck.Config} {inp : R
       have hrel' : checkCertCanonicalRelevance cfg inp .plainRc certText = true := by
         unfold checkCertCanonicalRelevance CompileClaim.checkCertCanonicalRelevance
         simp only [hopt, Bool.false_eq_true, ↓reduceIte, hcert]; exact hrel
-      have hass' : checkCertDefAsserts cfg inp .plainRc certText = true := by
+      have hass' : checkCertDefAsserts cfg inp .plainRc certText bigNatTrust = true := by
         unfold checkCertDefAsserts CompileClaim.checkCertDefAsserts
         cases he : (inp.kernel.rd.assertsMap inp.program).toList.isEmpty with
         | true => rfl
@@ -946,10 +1010,10 @@ private theorem verifyCertSinglePass_plainRc_iff {cfg : Recheck.Config} {inp : R
           simp only [he, Bool.false_or] at hass
           simp only [Bool.false_eq_true, ↓reduceIte, hopt, hcert, hrunR]
           exact hass
-      have hrep : replayArtifact cfg inp.program .plainRc certText = .ok a := by
+      have hrep : replayArtifact cfg inp.program .plainRc certText bigNatTrust = .ok a := by
         unfold replayArtifact; simp only [hopt, Bool.false_eq_true, ↓reduceIte]
         rw [except_bind_eq (except_mapError_eq hcert), except_bind_eq hrunR]; exact hto
-      have hvp : verifyProgramAny cfg inp.program claim certText = true := by
+      have hvp : verifyProgramAny cfg inp.program claim certText bigNatTrust = true := by
         unfold verifyProgramAny
         unfold checkPlainRcClaimFields at hfld
         rw [hpol]
@@ -1044,9 +1108,9 @@ private theorem verifyCertSinglePass_plainRc_iff {cfg : Recheck.Config} {inp : R
 (`verifyCertMultiPass`), across both standard and certified `--opt` certificates. -/
 theorem verifyCertSinglePass_ok_iff {cfg : Recheck.Config} {inp : Recheck.Input}
     {claim : CompileClaim} {certText : String} {limits : Ix.Kernel.Admission.Limits}
-    {a : Recheck.Artifact} :
-    verifyCertSinglePass cfg inp claim certText limits = .ok a ↔
-      verifyCertMultiPass cfg inp claim certText limits = .ok a := by
+    {bigNatTrust : BigNatTrust} {a : Recheck.Artifact} :
+    verifyCertSinglePass cfg inp claim certText limits bigNatTrust = .ok a ↔
+      verifyCertMultiPass cfg inp claim certText limits bigNatTrust = .ok a := by
   cases hpol : claim.policy with
   | immortal => exact verifyCertSinglePass_immortal_iff hpol
   | zeroRc => exact verifyCertSinglePass_zeroRc_iff hpol
@@ -1054,9 +1118,10 @@ theorem verifyCertSinglePass_ok_iff {cfg : Recheck.Config} {inp : Recheck.Input}
 
 private theorem verifyExePayload_body_sound
     {payload : Payload} {claim : CompileClaim} {inp : Recheck.Input}
-    {certText : String} {a : Recheck.Artifact} {expectedCore : ByteArray}
+    {certText : String} {bigNatTrust : BigNatTrust} {a : Recheck.Artifact}
+    {expectedCore : ByteArray}
     (hsingle : verifyCertSinglePass (Recheck.Config.forInput { names := payload.rootNames } inp)
-      inp claim certText Src.KernelFront.defaultLimits = .ok a)
+      inp claim certText Src.KernelFront.defaultLimits bigNatTrust = .ok a)
     (hcore : rebuildExpectedCore a payload.exeKind { stack := payload.stack, region := payload.region } =
       .ok expectedCore) :
     let selCfg : Recheck.Config := { names := payload.rootNames }
@@ -1070,8 +1135,8 @@ private theorem verifyExePayload_body_sound
       CompileClaim.tableRestrictsDefault inp.kernel.acc.table cl.defTable = true ∧
       CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs = .ok () ∧
       checkCertCanonicalRelevance cfg inp claim.policy certText = true ∧
-      checkCertDefAsserts cfg inp claim.policy certText = true ∧
-      verifyProgramAny cfg inp.program claim certText = true ∧
+      checkCertDefAsserts cfg inp claim.policy certText bigNatTrust = true ∧
+      verifyProgramAny cfg inp.program claim certText bigNatTrust = true ∧
       (((claim.policy == .immortal) && BigNatReplay.isBigNatCertText certText) = false →
         (claim.policy = .immortal ∨ claim.policy = .zeroRc) →
         (∃ cert, Recheck.Cert.ofText certText = .ok cert ∧ Recheck.run cfg inp.program cert = .ok a) ∨
@@ -1081,7 +1146,7 @@ private theorem verifyExePayload_body_sound
       (((claim.policy == .immortal) && BigNatReplay.isBigNatCertText certText) = true →
         claim.policy = .immortal ∧
         ∃ cert lib bnArt, BigNatReplay.BigNatReplayCert.ofText certText = .ok cert ∧
-          cert.lib = some lib ∧
+          resolveBigNatLib bigNatTrust cert = .ok lib ∧
           BigNatReplay.run cfg lib inp.program cert = .ok bnArt ∧
           bnArt.toRecheckArtifact = a) ∧
       (claim.policy = .plainRc →
@@ -1168,7 +1233,7 @@ private theorem verifyExePayload_body_sound
   have hBigNatRun : ((claim.policy == .immortal) && BigNatReplay.isBigNatCertText certText) = true →
       claim.policy = .immortal ∧
       ∃ cert lib bnArt, BigNatReplay.BigNatReplayCert.ofText certText = .ok cert ∧
-        cert.lib = some lib ∧
+        resolveBigNatLib bigNatTrust cert = .ok lib ∧
         BigNatReplay.run (Recheck.Config.forInput { names := payload.rootNames } inp) lib inp.program cert = .ok bnArt ∧
         bnArt.toRecheckArtifact = a := by
     intro hbn
@@ -1183,10 +1248,10 @@ private theorem verifyExePayload_body_sound
     rw [hp] at ha
     simp only [hbn, ↓reduceIte] at ha
     obtain ⟨cert, hcertM, ha'⟩ := except_bind_ok ha
-    obtain ⟨lib, hlibE, ha''⟩ := except_bind_ok ha'
+    obtain ⟨lib, hlib, ha''⟩ := except_bind_ok ha'
     obtain ⟨bnArt, hrun, hpure⟩ := except_bind_ok ha''
     cases hpure
-    exact ⟨hp, cert, lib, bnArt, except_mapError_ok hcertM, optionToExcept_ok hlibE, hrun, rfl⟩
+    exact ⟨hp, cert, lib, bnArt, except_mapError_ok hcertM, hlib, hrun, rfl⟩
   have hRcRun : claim.policy = .plainRc →
       (∃ cert rcArt, Recheck.RcReplay.Cert.ofText certText = .ok cert ∧
         Recheck.RcReplay.runUnified (Recheck.Config.forInput { names := payload.rootNames } inp) inp.program cert = .ok rcArt ∧
@@ -1244,8 +1309,8 @@ and ends flush at EOF. In Mode `0x02`, additionally binds `decodeMode02Payload`,
 `coreHash`, `claimEnvAddr`, `roleTableAddr`, `targetAddr`, `layout`, and exact
 static `QualityMetrics`. -/
 theorem verifyExeBytes_sound {exeBytes : ByteArray} {extEnv? extEq? : Option ByteArray}
-    {v : VerifiedExe}
-    (h : verifyExeBytes exeBytes extEnv? extEq? Src.KernelFront.defaultLimits = .ok v) :
+    {bigNatTrust : BigNatTrust} {v : VerifiedExe}
+    (h : verifyExeBytes exeBytes extEnv? extEq? Src.KernelFront.defaultLimits bigNatTrust = .ok v) :
     ∃ (payloadBytes : ByteArray) (payload : Payload) (envBytes : ByteArray)
       (equations : Lean.Json) (certText : String) (inp : Recheck.Input)
       (tc : Src.Table.TableCert)
@@ -1257,6 +1322,8 @@ theorem verifyExeBytes_sound {exeBytes : ByteArray} {extEnv? extEq? : Option Byt
       ((v.certMode = modeRecheck ∧ Payload.decode payloadBytes = .ok payload) ∨
        (v.certMode = modeSuccinct ∧ ∃ m02,
           decodeMode02Payload payloadBytes = .ok m02 ∧
+          m02.certKind = .soundness ∧
+          m02.proofBytes.isEmpty = true ∧
           Payload.decode m02.bundleBytes = .ok payload ∧
           v.mode02? = some m02 ∧
           v.coreHash? = some m02.coreHash ∧
@@ -1277,8 +1344,8 @@ theorem verifyExeBytes_sound {exeBytes : ByteArray} {extEnv? extEq? : Option Byt
       CompileClaim.tableRestrictsDefault inp.kernel.acc.table cl.defTable = true ∧
       CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs = .ok () ∧
       checkCertCanonicalRelevance cfg inp v.claim.policy certText = true ∧
-      checkCertDefAsserts cfg inp v.claim.policy certText = true ∧
-      verifyProgramAny cfg inp.program v.claim certText = true ∧
+      checkCertDefAsserts cfg inp v.claim.policy certText bigNatTrust = true ∧
+      verifyProgramAny cfg inp.program v.claim certText bigNatTrust = true ∧
       checkTrailer expectedCore payloadBytes exeBytes = true ∧
       zeroShdr (exeBytes.extract 0 expectedCore.size) = expectedCore ∧
       (∀ i, expectedCore.size ≤ i → i < X86.Exe.alignUp expectedCore.size certPageSize →
@@ -1296,7 +1363,7 @@ theorem verifyExeBytes_sound {exeBytes : ByteArray} {extEnv? extEq? : Option Byt
       (v.isBigNat = true →
         v.claim.policy = .immortal ∧
         ∃ cert lib bnArt, BigNatReplay.BigNatReplayCert.ofText certText = .ok cert ∧
-          cert.lib = some lib ∧
+          resolveBigNatLib bigNatTrust cert = .ok lib ∧
           BigNatReplay.run cfg lib inp.program cert = .ok bnArt ∧
           bnArt.toRecheckArtifact = a) ∧
       (v.claim.policy = .plainRc →
@@ -1352,6 +1419,14 @@ theorem verifyExeBytes_sound {exeBytes : ByteArray} {extEnv? extEq? : Option Byt
     · -- Mode 0x02 (`modeSuccinct`)
       obtain ⟨m02, hm02M, h⟩ := except_bind_ok h
       have hm02 := except_mapError_ok hm02M
+      obtain ⟨_, hkindU, h⟩ := except_bind_ok h
+      have hkindEq : m02.certKind = .soundness := by
+        have hk := requireBool_ok hkindU
+        cases hm : m02.certKind with
+        | soundness => rfl
+        | production => rw [hm] at hk; cases hk
+      obtain ⟨_, hproofU, h⟩ := except_bind_ok h
+      have hproofEmpty : m02.proofBytes.isEmpty = true := requireBool_ok hproofU
       obtain ⟨payload, hdecM, h⟩ := except_bind_ok h
       have hdec := except_mapError_ok hdecM
       obtain ⟨claim, hclmE, h⟩ := except_bind_ok h
@@ -1386,7 +1461,7 @@ theorem verifyExeBytes_sound {exeBytes : ByteArray} {extEnv? extEq? : Option Byt
       rw [hroleEq] at hroleSome hm02Hdr
       exact ⟨payloadBytes, payload, envBytes, equations, certText, inp, tc, cl, a, expectedCore,
         hext,
-        .inr ⟨rfl, m02, hm02, hdec, rfl, rfl, congrArg some hmetEq.symm, hroleSome, hm02Hdr⟩,
+        .inr ⟨rfl, m02, hm02, hkindEq, hproofEmpty, hdec, rfl, rfl, congrArg some hmetEq.symm, hroleSome, hm02Hdr⟩,
         hclm, hing, henvRoot, hroleAddr, hkf4, hacc, hrest, hmod,
         hrel, hass, hvp, hchk,
         checkTrailer_core_eq hchk, checkTrailer_sled_int3 hchk,
@@ -1394,18 +1469,39 @@ theorem verifyExeBytes_sound {exeBytes : ByteArray} {extEnv? extEq? : Option Byt
         hImmRun, hBigNatRun, hRcRun, hPlain, hMachine⟩
     · cases h
 
+/-- **Fail-closed default**: with default empty `bigNatTrust := {}`, `verifyExeBytes`
+NEVER accepts a BigNat executable (`v.isBigNat = false`). -/
+theorem verifyExeBytes_default_noBigNat {exeBytes : ByteArray}
+    {extEnv? extEq? : Option ByteArray} {v : VerifiedExe}
+    (h : verifyExeBytes exeBytes extEnv? extEq? Src.KernelFront.defaultLimits = .ok v) :
+    v.isBigNat = false := by
+  cases hbn : v.isBigNat with
+  | false => rfl
+  | true =>
+    obtain ⟨_, _, _, _, _, _, _, _, _, _,
+      -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -,
+      -, hBigNatRun, -, -, -⟩ := verifyExeBytes_sound h
+    obtain ⟨_, cert, lib, _, _, hres, -, -⟩ := hBigNatRun hbn
+    obtain ⟨e, herr⟩ := resolveBigNatLib_empty_error cert
+    rw [herr] at hres
+    cases hres
+
 /-- **Mode `0x02` soundness corollary of `verifyExeBytes`**: when `verifyExeBytes`
 accepts a Mode `0x02` executable (`v.certMode = modeSuccinct`), the decoded
-`CertMode02Payload` binds `coreHash`, `claimEnvAddr`, `roleTableAddr`,
-`targetAddr`, `layout`, and exact static `QualityMetrics` (`MetricsMatch`). -/
+`CertMode02Payload` enforces `m02.certKind = .soundness`, `m02.proofBytes.isEmpty = true`
+(fail closed until cryptographic proof verification is wired in), and binds
+`coreHash`, `claimEnvAddr`, `roleTableAddr`, `targetAddr`, `layout`, and exact
+static `QualityMetrics` (`MetricsMatch`). -/
 theorem verifyExeBytes_mode02_sound {exeBytes : ByteArray} {extEnv? extEq? : Option ByteArray}
-    {v : VerifiedExe}
-    (h : verifyExeBytes exeBytes extEnv? extEq? Src.KernelFront.defaultLimits = .ok v)
+    {bigNatTrust : BigNatTrust} {v : VerifiedExe}
+    (h : verifyExeBytes exeBytes extEnv? extEq? Src.KernelFront.defaultLimits bigNatTrust = .ok v)
     (hmode : v.certMode = modeSuccinct) :
     ∃ (payloadBytes : ByteArray) (m02 : CertMode02Payload) (a : Recheck.Artifact)
       (expectedCore : ByteArray),
       extractTrailer exeBytes = .ok (v.coreSize, payloadBytes) ∧
       decodeMode02Payload payloadBytes = .ok m02 ∧
+      m02.certKind = .soundness ∧
+      m02.proofBytes.isEmpty = true ∧
       v.mode02? = some m02 ∧
       checkTrailer expectedCore payloadBytes exeBytes = true ∧
       m02.coreHash = Ixon.Address.blake3Pure (zeroShdr expectedCore) ∧
@@ -1418,24 +1514,30 @@ theorem verifyExeBytes_mode02_sound {exeBytes : ByteArray} {extEnv? extEq? : Opt
   obtain ⟨payloadBytes, _, _, _, _, _, _, _, a, expectedCore,
     hext, hmodes, -, -, -, -, -, -, -, -, -, -, -, hchk, -, -, -, -, -, -, -, -, -⟩ :=
     verifyExeBytes_sound h
-  rcases hmodes with ⟨h01, _⟩ | ⟨_, m02, hdec, -, hm02, -, -, hrole, hhdr⟩
+  rcases hmodes with ⟨h01, _⟩ | ⟨_, m02, hdec, hkind, hproof, -, hm02, -, -, hrole, hhdr⟩
   · rw [hmode] at h01; cases h01
   · obtain ⟨hcoreH, henv, -, htgt, hlay, hmet⟩ := IxCC.checkMode02Header_ok hhdr
     have htier : policyTierOf v.claim.policy = 0 ∨ policyTierOf v.claim.policy = 1 := by
       cases v.claim.policy <;> simp [policyTierOf]
-    exact ⟨payloadBytes, m02, a, expectedCore, hext, hdec, hm02, hchk,
+    exact ⟨payloadBytes, m02, a, expectedCore, hext, hdec, hkind, hproof, hm02, hchk,
       hcoreH, henv, hrole, htgt, hlay, hmet, ⟨policyTierOf v.claim.policy, htier, hmet⟩⟩
 
-/-- **Certified `--bignat` executable soundness corollary of `verifyExeBytes`**:
-when `verifyExeBytes` accepts a certified `--bignat` executable (`v.isBigNat = true`,
-Mode `0x01` or `0x02`), composes `verifyExeBytes_sound` with `BigNatReplay.run_sound`,
-establishing `KF-4` + `SP-0` + `N5` kernel acceptance, hardened `.ix.cert` trailer
-invariants, BLAKE3 library digest binding, certified provenance (ZERO
-`uncertifiedPolicyBit`), `Src → Fir` refinement and `Fir.Rep` soundness (when
-`cert.rep.hasArrays = false`), zero-`natOverflow`, and `Backend.call_sim_export`. -/
+/-- **`--bignat` partial-replay executable soundness corollary of `verifyExeBytes`**:
+when `verifyExeBytes` accepts a `--bignat` executable (`v.isBigNat = true`,
+Mode `0x01` or `0x02`) under verifier-supplied `bigNatTrust`, composes
+`verifyExeBytes_sound` with `resolveBigNatLib_pinned` and `BigNatReplay.run_sound`,
+establishing:
+1. `KF-4` + `SP-0` + `N5` kernel acceptance;
+2. **Verifier-pinned BigNat library authentication** (`resolveBigNatLib bigNatTrust cert = .ok lib`,
+   so `bigNatTrust` MUST have supplied a matching `expectedDigest?` or `trustedLib?`);
+3. **Honest partial-replay provenance** (`Recheck.provenanceCovered = false`, `uncertifiedPolicyBit`
+   set until `Fir/Cfg → Lir` semantic refinement through `Rt.BigNat.lowerRepBig` is proved);
+4. `Src → Fir` refinement and `Fir.Rep` soundness (when `cert.rep.hasArrays = false`);
+5. **Unconditional zero-`natOverflow`** (no unchecked `LirFuncNoOvf` hypothesis on `lib.funcs`);
+6. Hardened `.ix.cert` trailer invariants. -/
 theorem verifyExeBytes_bignat_sound {exeBytes : ByteArray} {extEnv? extEq? : Option ByteArray}
-    {v : VerifiedExe}
-    (h : verifyExeBytes exeBytes extEnv? extEq? Src.KernelFront.defaultLimits = .ok v)
+    {bigNatTrust : BigNatTrust} {v : VerifiedExe}
+    (h : verifyExeBytes exeBytes extEnv? extEq? Src.KernelFront.defaultLimits bigNatTrust = .ok v)
     (hbn : v.isBigNat = true) :
     v.claim.policy = .immortal ∧
     ∃ (payloadBytes : ByteArray) (inp : Recheck.Input) (tc : Src.Table.TableCert)
@@ -1447,17 +1549,20 @@ theorem verifyExeBytes_bignat_sound {exeBytes : ByteArray} {extEnv? extEq? : Opt
         Src.KernelFront.defaultLimits cl.records cl.blobs cl.hints.lookup = .ok cl.env ∧
       CompileClaim.tableRestrictsDefault inp.kernel.acc.table cl.defTable = true ∧
       CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs = .ok () ∧
-      cert.lib = some lib ∧
+      resolveBigNatLib bigNatTrust cert = .ok lib ∧
+      ((∃ expectedDig, bigNatTrust.expectedDigest? = some expectedDig ∧
+          cert.bigNatLibDigest = expectedDig) ∨
+       (∃ extLib, bigNatTrust.trustedLib? = some extLib ∧ lib = extLib ∧
+          cert.bigNatLibDigest = BigNatReplay.bigNatLibDigest extLib)) ∧
       BigNatReplay.run cfg lib inp.program cert = .ok bnArt ∧
       BigNatReplay.bigNatLibDigest lib = cert.bigNatLibDigest ∧
-      Recheck.provenanceCovered (BigNatReplay.bigNatProvenance cfg bnArt.front cert.optLir.isSome) = true ∧
+      Recheck.provenanceCovered (BigNatReplay.bigNatProvenance cfg bnArt.front cert.optLir.isSome) = false ∧
       (cert.rep.hasArrays = false →
         Sem.RefinesOn (bnArt.front.Covered cert.base)
           (⟨bnArt.front.src, bnArt.front.checked⟩ : Lam.Erase.Proof.CheckedProgram) bnArt.front.fir ∧
         Fir.Rep.check bnArt.front.fir cert.rep = true) ∧
       bnArt.front.lowered.program.wellFormed = true ∧
-      ((∀ fn ∈ lib.funcs, Rt.BigNat.LirFuncNoOvf fn) →
-        Rt.BigNat.LirProgramNoOvf bnArt.front.lowered.program ∧
+      (Rt.BigNat.LirProgramNoOvf bnArt.front.lowered.program ∧
         ∀ g k args mem ctx,
           Lir.eval { bnArt.front.lowered.program with main := g } k args mem ctx ≠ .resource .natOverflow) ∧
       checkTrailer expectedCore payloadBytes exeBytes = true ∧
@@ -1469,10 +1574,11 @@ theorem verifyExeBytes_bignat_sound {exeBytes : ByteArray} {extEnv? extEq? : Opt
     -, hBigNatRun, -, -, -⟩ := verifyExeBytes_sound h
   obtain ⟨hpol, cert, lib, bnArt, -, hlib, hrun, -⟩ := hBigNatRun hbn
   obtain ⟨hdig, hprov, -, hfir, hwf, hnoOvf, -⟩ := BigNatReplay.run_sound hrun
+  have hpin := resolveBigNatLib_pinned hlib
   have hprovNone : (Recheck.Config.forInput { names := v.rootNames } inp).provenance = none := by
     unfold Recheck.Config.forInput
     split <;> rfl
   exact ⟨hpol, payloadBytes, inp, tc, cl, cert, lib, bnArt, expectedCore,
-    hacc, hrest, hmod, hlib, hrun, hdig, hprov hprovNone, hfir, hwf, hnoOvf, hchk, hcore, hsled⟩
+    hacc, hrest, hmod, hlib, hpin, hrun, hdig, hprov hprovNone, hfir, hwf, hnoOvf, hchk, hcore, hsled⟩
 
 end IxCC.Exe.Cert

@@ -114,7 +114,7 @@ def Certified.checked {input : X86.Exe.Input} (ce : Certified input) :
   ⟨ce.bytes, ce.plan, by
     obtain ⟨parts, hp, hq, hf⟩ := ce.valid
     obtain ⟨_, _, _, hpf⟩ := plan_parts hq
-    exact ⟨parts, hp, hpf, ⟨hf.header, hf.size, hf.gaps, hf.text, hf.data, hf.shell, hf.calls, hf.lands⟩⟩⟩
+    exact ⟨parts, hp, hpf, ⟨hf.header, hf.size, hf.gaps, hf.text, hf.rodata, hf.data, hf.shell, hf.calls, hf.lands⟩⟩⟩
 
 /-- Key numerical and slice facts of a certified plain executable. -/
 structure PlainFileFacts {input : X86.Exe.Input} (ce : Certified input) : Prop where
@@ -151,9 +151,18 @@ theorem plainFileFacts {input : X86.Exe.Input} (ce : Certified input) : PlainFil
   obtain ⟨_, hdsize, hdata⟩ := slice_getElem? hf.data
   have hd : dataBase = 268435456 := rfl
   have hfb : fileBase = 4194304 := rfl
-  have h1 := le_alignUp (ce.plan.placement.textOffset + ce.plan.placement.textSize) 8 (by decide)
+  have h1a : ce.plan.placement.textOffset + ce.plan.placement.textSize ≤ ce.plan.placement.rodataOffset := by
+    rw [hp.rodataOffset]; unfold rodataOffsetFor
+    split
+    · exact le_alignUp _ 0x1000 (by decide)
+    · exact Nat.le_refl _
+  have h1b : ce.plan.placement.rodataOffset + ce.plan.placement.rodataSize ≤ ce.plan.placement.dataOffset := by
+    rw [hp.dataOffset]; unfold dataOffsetFor
+    split
+    · exact le_alignUp _ 0x1000 (by decide)
+    · exact le_alignUp _ 8 (by decide)
+  have h1 : ce.plan.placement.textOffset + ce.plan.placement.textSize ≤ ce.plan.placement.dataOffset := by omega
   have h2 := le_alignUp (ce.plan.placement.dataOffset + ce.plan.placement.dataSize) 16 (by decide)
-  rw [← hp.dataOffset] at h1
   rw [← hp.shellOffset] at h2
   refine ⟨har, hres, hL, hf.size, ?_, h1, h2, ⟨parsed, hparse, htsize, htext⟩, ⟨hdsize, hdata⟩,
     by omega, by omega, by omega⟩

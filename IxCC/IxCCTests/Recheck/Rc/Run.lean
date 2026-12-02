@@ -1,3 +1,4 @@
+import IxCC.Recheck.DefAsserts
 import IxCCTests.Recheck.Rc.CodecIO
 import IxCCTests.Recheck.Rc.ReplayIO
 import IxCCTests.Recheck.Rc.FreshIO
@@ -81,6 +82,58 @@ def verifyContractsAndPolicy : IO Unit := do
   | .plainRc .. | .immortal .. =>
     throw (IO.userError "gcd produceAuto did not select .zeroRc")
   IO.println "PASS contract-aware canonicalForSrc (.borrow/.unique), selectPolicy, and single-pass produceAuto"
+
+  -- M-4 regression: plain-RC cert produced with `allowRbp := true` MUST replay under
+  -- both `RcReplay.run` and `RcReplay.runUnified` even when verifier passes `allowRbp := false`
+  -- (and vice versa for `allowRbp := false` cert under `allowRbp := true` verifier)!
+  let cfg14 : Recheck.Config := { cfg with env := { allowRbp := true } }
+  let cfg13 : Recheck.Config := { cfg with env := { allowRbp := false } }
+  let (cert14, art14) ← IO.ofExcept ((Recheck.RcReplay.produce cfg14 input).mapError (·.message))
+  unless cert14.base.allowRbp == true do
+    throw (IO.userError "M-4: expected produce with allowRbp=true to record cert.base.allowRbp=true")
+  let art14From13 ← IO.ofExcept ((Recheck.RcReplay.run cfg13 input.program cert14).mapError (·.message))
+  unless art14From13.backend.object == art14.backend.object do
+    throw (IO.userError "M-4: RcReplay.run under cfg.env.allowRbp=false diverged on allowRbp=true cert")
+  let art14UniFrom13 ← IO.ofExcept ((Recheck.RcReplay.runUnified cfg13 input.program cert14).mapError (·.message))
+  unless art14UniFrom13.backend.object == art14.backend.object do
+    throw (IO.userError "M-4: RcReplay.runUnified under cfg.env.allowRbp=false diverged on allowRbp=true cert")
+  let (cert13, art13) ← IO.ofExcept ((Recheck.RcReplay.produce cfg13 input).mapError (·.message))
+  unless cert13.base.allowRbp == false do
+    throw (IO.userError "M-4: expected produce with allowRbp=false to record cert.base.allowRbp=false")
+  let art13From14 ← IO.ofExcept ((Recheck.RcReplay.runUnified cfg14 input.program cert13).mapError (·.message))
+  unless art13From14.backend.object == art13.backend.object do
+    throw (IO.userError "M-4: RcReplay.runUnified under cfg.env.allowRbp=true diverged on allowRbp=false cert")
+  IO.println "PASS M-4: RcReplay.run and runUnified honor cert.base.allowRbp across cfg.env.allowRbp"
+
+  -- M-1 regression: `DefAsserts.rcProcIds` branches on `front.fir.hasArrPrim` so read-only
+  -- array helpers (`classFor`/`classWords`/`copy`/`size`/`get`/`wrapEmpty`/`wrapSize`/`wrapGet`)
+  -- never collide with `isUniqueProc`/`reset*`/`reuse*` on array-using plain-RC programs!
+  let arrFir : Fir.Program :=
+    { art14.front.fir with
+      funs := art14.front.fir.funs.insert 0
+        { key := .const 0 [], params := [(0, .tobj)], vars := 2
+          body := .bind 1 (.prim (.arr .size) [.var 0]) (.ret (.var 1)) }
+      size := max art14.front.fir.size 1 }
+  unless arrFir.hasArrPrim do
+    throw (IO.userError "M-1 setup: synthetic arrFir must have hasArrPrim = true")
+  let arrFront : Recheck.RcReplay.Front := { art14.front with fir := arrFir }
+  let (arrRcProcs, arrAllocProcs) := Recheck.DefAsserts.rcProcIds arrFront
+  let lay := arrFront.layout
+  let ops := Cfg.Rc.ArrayNative.opsFns lay
+  let wf := Cfg.Rc.ArrayNative.wrapperFns lay
+  let pureIds : List Lir.FunId :=
+    [ops.classFor, ops.classWords, ops.copy, wf.size, wf.get,
+     Cfg.Rc.ArrayNative.arrOpWrapperId lay 0,
+     Cfg.Rc.ArrayNative.arrOpWrapperId lay 2,
+     Cfg.Rc.ArrayNative.arrOpWrapperId lay 3]
+  for pid in pureIds do
+    if arrRcProcs.contains pid || arrAllocProcs.contains pid then
+      throw (IO.userError s!"M-1: pure array helper FunId {pid} misclassified in rcProcs/allocProcs")
+  unless arrRcProcs.contains ops.incs && arrRcProcs.contains wf.set &&
+      arrAllocProcs.contains ops.alloc && arrAllocProcs.contains wf.consCell &&
+      arrAllocProcs.contains wf.push do
+    throw (IO.userError "M-1: mutating/allocating array procs missing from rcProcIds")
+  IO.println "PASS M-1: DefAsserts.rcProcIds separates pure vs RC/alloc ArrayNative FunIds cleanly"
 
 def run (args : List String) : IO Unit := do
   Fixtures.verify

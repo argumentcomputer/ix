@@ -325,6 +325,7 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
   let m2PageEnd := X86.Exe.alignUp vFibM2.coreSize certPageSize
   let m2Probes : List (String × Nat) := [
     ("m02 bad mode 0x03", m2PageEnd + 8),
+    ("m02 production certKind (M-6 fail closed)", m2PageEnd + 9),
     ("m02 invalid reserved byte", m2PageEnd + 11),
     ("m02 tampered coreHash", m2PageEnd + 12),
     ("m02 tampered claimEnvAddr", m2PageEnd + 44),
@@ -344,6 +345,16 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
     let b := fibM2Bytes.get! off
     let mutImg := fibM2Bytes.set! off (b ^^^ 0x01)
     expectRefused a s!"fib_opt_m02_cert: {tag}" mutImg
+  -- M-6 explicit envelope negative controls: valid trailer with certKind=.production OR non-empty proofBytes!
+  let some fibM2Payload := vFibM2.mode02?
+    | throw (IO.userError "fib_opt_m02_cert: missing decoded mode02 payload")
+  let fibM2Core := zeroShdr (fibM2Bytes.extract 0 vFibM2.coreSize)
+  let m2ProdPayload := { fibM2Payload with certKind := .production }
+  let m2ProdImg ← IO.ofExcept ((attachTrailer fibM2Core (encodeMode02Payload m2ProdPayload)).mapError (·.render))
+  expectRefused a "M-6: mode 0x02 certKind=.production refused fail-closed" m2ProdImg
+  let m2NonEmptyProofPayload := { fibM2Payload with proofBytes := ByteArray.mk #[0xDE, 0xAD, 0xBE, 0xEF] }
+  let m2NonEmptyProofImg ← IO.ofExcept ((attachTrailer fibM2Core (encodeMode02Payload m2NonEmptyProofPayload)).mapError (·.render))
+  expectRefused a "M-6: mode 0x02 non-empty proofBytes refused fail-closed" m2NonEmptyProofImg
   -- Plain-RC + --opt + Mode 0x02
   let fibRcM2Exe := work / "fib_rc_opt_m02_cert"
   let cm2Rc ← IxCC.Cli.main ["compile", s!"{fx}/fib.ixe", "--equations", s!"{fx}/fib.equations.json",
@@ -378,61 +389,125 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
       rawNatOverflowCount := 0 }
   let bnLibPath := work / "exe-test-bignat-lib.json"
   IO.FS.writeFile bnLibPath (BigNatReplay.Codec.compiledLibFileJson bnTestLib).compress
-  -- 8a. Mode `0x01` certified `--bignat`
+  let bnDig := BigNatReplay.bigNatLibDigest bnTestLib
+  let bnTrustDig : BigNatTrust := { expectedDigest? := some bnDig }
+  let bnTrustLib : BigNatTrust := { trustedLib? := some bnTestLib }
+  -- 8a. Mode `0x01` `--bignat`: fails closed without trust anchor, succeeds with pinned digest / lib
   let fibBnExe := work / "fib_bignat_cert"
   let cBn1 ← IxCC.Cli.main ["compile", s!"{fx}/fib.ixe", "--equations", s!"{fx}/fib.equations.json",
     "--bignat", "--bignat-lib", bnLibPath.toString, "--exe", fibBnExe.toString, "--embed-cert"]
   expectEq a cBn1 0 "ixcc compile --bignat --exe --embed-cert (fib)"
   let fibBnBytes ← IO.FS.readBinFile fibBnExe
-  let vFibBn ← match verifyExeBytes fibBnBytes with
+  -- C-1 fail-closed default: without verifier-supplied trust anchor, verifyExeBytes & verify-exe MUST reject!
+  expectRefused a "C-1: fib_bignat_cert refused by verifyExeBytes with default empty BigNatTrust" fibBnBytes
+  let vcBn1NoTrust ← IxCC.Cli.main ["verify-exe", fibBnExe.toString]
+  expectEq a vcBn1NoTrust 3 "C-1: ixcc verify-exe without --bignat-lib/--expect-bignat-digest exits 3"
+  -- Verifier-pinned acceptance via --expect-bignat-digest and via --bignat-lib:
+  let vFibBn ← match verifyExeBytes fibBnBytes none none Src.KernelFront.defaultLimits bnTrustDig with
     | .ok v => pure v
-    | .error e => throw (IO.userError s!"verifyExeBytes (fib --bignat): {e.render}")
-  expect a (vFibBn.isBigNat && vFibBn.claim.policy == .immortal && vFibBn.certMode == modeRecheck)
+    | .error e => throw (IO.userError s!"verifyExeBytes pinned-digest (fib --bignat): {e.render}")
+  expect a (vFibBn.isBigNat && vFibBn.claim.policy == .immortal && vFibBn.certMode == modeRecheck &&
+      vFibBn.bigNatLibDigest? == some bnDig)
     s!"fib --bignat verified flags (isBigNat={vFibBn.isBigNat}, policy={repr vFibBn.claim.policy})"
+  let _ ← match verifyExeBytes fibBnBytes none none Src.KernelFront.defaultLimits bnTrustLib with
+    | .ok v => pure v
+    | .error e => throw (IO.userError s!"verifyExeBytes pinned-lib (fib --bignat): {e.render}")
   checkHardenedLayout a "fib_bignat_cert" fibBnBytes vFibBn.coreSize
-  let vcBn1 ← IxCC.Cli.main ["verify-exe", fibBnExe.toString]
-  expectEq a vcBn1 0 "ixcc verify-exe (fib --bignat)"
+  let vcBn1Dig ← IxCC.Cli.main ["verify-exe", fibBnExe.toString, "--expect-bignat-digest", bnDig.toHex]
+  expectEq a vcBn1Dig 0 "ixcc verify-exe --expect-bignat-digest (fib --bignat)"
+  let vcBn1Lib ← IxCC.Cli.main ["verify-exe", fibBnExe.toString, "--bignat-lib", bnLibPath.toString]
+  expectEq a vcBn1Lib 0 "ixcc verify-exe --bignat-lib (fib --bignat)"
   let nBnTamper ← tamperControls a "fib_bignat_cert" fibBnBytes vFibBn
-  -- Targeted BigNat certificate tamper controls inside `.ix.cert`
+  -- Targeted BigNat certificate tamper controls inside `.ix.cert` (tested WITH valid trust anchor!)
   let (_, bnPayBytes) ← IO.ofExcept ((extractTrailer fibBnBytes).mapError (·.render))
   let bnPay ← IO.ofExcept ((Payload.decode bnPayBytes).mapError (·.render))
   let bnCoreBytes := zeroShdr (fibBnBytes.extract 0 vFibBn.coreSize)
   let bnCertStr := String.fromUTF8! bnPay.certBytes
   let bnCertParsed ← IO.ofExcept (BigNatReplay.BigNatReplayCert.ofText bnCertStr)
-  -- Tamper A: strip embedded `lib` from certified BigNat payload -> rejected fail-closed!
+  -- Tamper A: strip embedded `lib` from certified BigNat payload -> rejected under digest-only trust!
   let noLibCert := { bnCertParsed with lib := none }
   let noLibPay := { bnPay with certBytes := noLibCert.toFile.toUTF8 }
   let noLibImg ← IO.ofExcept ((attachTrailer bnCoreBytes noLibPay.encode).mapError (·.render))
-  expectRefused a "fib_bignat_cert: stripped embedded lib" noLibImg
-  -- Tamper B: mutate embedded `lib.smallTag` while keeping `bigNatLibDigest` -> rejected (`bignat.digest`)!
+  expect a (!(verifyExeBytes noLibImg none none Src.KernelFront.defaultLimits bnTrustDig).isOk)
+    "fib_bignat_cert: stripped embedded lib refused under digest-only trust"
+  -- Tamper B: mutate embedded `lib.smallTag` while keeping `bigNatLibDigest` -> rejected under BOTH trust modes!
   let mutLibCert := { bnCertParsed with
     lib := bnCertParsed.lib.map fun (l : IxCC.Rt.BigNat.CompiledBigNatLib) => { l with smallTag := l.smallTag + 1 } }
   let mutLibPay := { bnPay with certBytes := mutLibCert.toFile.toUTF8 }
   let mutLibImg ← IO.ofExcept ((attachTrailer bnCoreBytes mutLibPay.encode).mapError (·.render))
-  expectRefused a "fib_bignat_cert: mutated embedded lib smallTag" mutLibImg
-  -- Tamper C: mutate `bigNatLibDigest` -> rejected (`bignat.digest`)!
+  expect a (!(verifyExeBytes mutLibImg none none Src.KernelFront.defaultLimits bnTrustDig).isOk)
+    "fib_bignat_cert: mutated embedded lib smallTag refused under digest trust"
+  expect a (!(verifyExeBytes mutLibImg none none Src.KernelFront.defaultLimits bnTrustLib).isOk)
+    "fib_bignat_cert: mutated embedded lib smallTag refused under lib trust"
+  -- Tamper C: mutate `bigNatLibDigest` -> rejected under BOTH trust modes!
   let badDig : Ixon.Address := Ixon.Address.ofFn fun i =>
     if i.val == 0 then bnCertParsed.bigNatLibDigest.get i ^^^ 1 else bnCertParsed.bigNatLibDigest.get i
   let badDigCert := { bnCertParsed with bigNatLibDigest := badDig }
   let badDigPay := { bnPay with certBytes := badDigCert.toFile.toUTF8 }
   let badDigImg ← IO.ofExcept ((attachTrailer bnCoreBytes badDigPay.encode).mapError (·.render))
-  expectRefused a "fib_bignat_cert: mutated bigNatLibDigest" badDigImg
-  -- 8b. Mode `0x02` certified `--bignat --opt`
+  expect a (!(verifyExeBytes badDigImg none none Src.KernelFront.defaultLimits bnTrustDig).isOk)
+    "fib_bignat_cert: mutated bigNatLibDigest refused under digest trust"
+  expect a (!(verifyExeBytes badDigImg none none Src.KernelFront.defaultLimits bnTrustLib).isOk)
+    "fib_bignat_cert: mutated bigNatLibDigest refused under lib trust"
+  -- C-1 FORGERY REGRESSION TEST: attacker crafts malicious `evilLib` with matching self-referential
+  -- `evilDig := bigNatLibDigest evilLib` and builds a completely valid trailered executable!
+  let evilLib : IxCC.Rt.BigNat.CompiledBigNatLib :=
+    { bnTestLib with
+      funcs := bnCoreOps.map fun (op, arity) =>
+        { name := s!"evil_bn_{op.key}", params := List.range arity, results := 1
+        , blocks := #[{ term := .ret [.imm 0xBAD] }], conv := .internal } }
+  let evilLibPath := work / "evil-bignat-lib.json"
+  IO.FS.writeFile evilLibPath (BigNatReplay.Codec.compiledLibFileJson evilLib).compress
+  let forgedExe := work / "fib_forged_bignat_cert"
+  let forgedCertPath := work / "fib_forged_bignat.cert.json"
+  let cEvil ← IxCC.Cli.main ["compile", s!"{fx}/fib.ixe", "--equations", s!"{fx}/fib.equations.json",
+    "--bignat", "--bignat-lib", evilLibPath.toString,
+    "--exe", forgedExe.toString, "--embed-cert", "--emit-cert", forgedCertPath.toString]
+  expectEq a cEvil 0 "C-1 setup: attacker builds self-consistent forged BigNat exe with evilLib"
+  let forgedBytes ← IO.FS.readBinFile forgedExe
+  -- 1. Unpinned `verifyExeBytes` and `verify-exe` MUST REJECT forged exe!
+  expectRefused a "C-1 forgery: evilLib exe rejected by default verifyExeBytes" forgedBytes
+  let vcEvilDefault ← IxCC.Cli.main ["verify-exe", forgedExe.toString]
+  expectEq a vcEvilDefault 3 "C-1 forgery: evilLib exe rejected by default ixcc verify-exe (exit 3)"
+  -- 2. Verifier pinning the REAL digest/lib MUST REJECT forged exe!
+  expect a (!(verifyExeBytes forgedBytes none none Src.KernelFront.defaultLimits bnTrustDig).isOk)
+    "C-1 forgery: evilLib exe rejected by verifyExeBytes with real pinned digest"
+  expect a (!(verifyExeBytes forgedBytes none none Src.KernelFront.defaultLimits bnTrustLib).isOk)
+    "C-1 forgery: evilLib exe rejected by verifyExeBytes with real trusted lib"
+  let vcEvilPinDig ← IxCC.Cli.main ["verify-exe", forgedExe.toString, "--expect-bignat-digest", bnDig.toHex]
+  expectEq a vcEvilPinDig 3 "C-1 forgery: evilLib exe rejected by ixcc verify-exe --expect-bignat-digest REAL"
+  let vcEvilPinLib ← IxCC.Cli.main ["verify-exe", forgedExe.toString, "--bignat-lib", bnLibPath.toString]
+  expectEq a vcEvilPinLib 3 "C-1 forgery: evilLib exe rejected by ixcc verify-exe --bignat-lib REAL"
+  -- 3. `check-cert` MUST REJECT forged cert both without flags AND with real `--bignat-lib` / `--expect-bignat-digest`!
+  let ccEvilDefault ← IxCC.Cli.main ["check-cert", s!"{fx}/fib.ixe", "--equations", s!"{fx}/fib.equations.json",
+    "--cert", forgedCertPath.toString]
+  expectEq a ccEvilDefault 3 "C-1 forgery: evilLib cert rejected by unpinned ixcc check-cert (exit 3)"
+  let ccEvilPinLib ← IxCC.Cli.main ["check-cert", s!"{fx}/fib.ixe", "--equations", s!"{fx}/fib.equations.json",
+    "--cert", forgedCertPath.toString, "--bignat-lib", bnLibPath.toString]
+  expectEq a ccEvilPinLib 3 "C-1 forgery: evilLib cert rejected by ixcc check-cert --bignat-lib REAL"
+  let ccEvilPinDig ← IxCC.Cli.main ["check-cert", s!"{fx}/fib.ixe", "--equations", s!"{fx}/fib.equations.json",
+    "--cert", forgedCertPath.toString, "--expect-bignat-digest", bnDig.toHex]
+  expectEq a ccEvilPinDig 3 "C-1 forgery: evilLib cert rejected by ixcc check-cert --expect-bignat-digest REAL"
+  -- 8b. Mode `0x02` `--bignat --opt`
   let fibBnOptM2Exe := work / "fib_bignat_opt_m02_cert"
   let cBn2 ← IxCC.Cli.main ["compile", s!"{fx}/fib.ixe", "--equations", s!"{fx}/fib.equations.json",
     "--bignat", "--opt", "--bignat-lib", bnLibPath.toString,
     "--exe", fibBnOptM2Exe.toString, "--embed-cert", "--cert-mode", "02"]
   expectEq a cBn2 0 "ixcc compile --bignat --opt --exe --embed-cert --cert-mode 02 (fib)"
   let fibBnOptM2Bytes ← IO.FS.readBinFile fibBnOptM2Exe
-  let vFibBnOptM2 ← match verifyExeBytes fibBnOptM2Bytes with
+  expectRefused a "C-1: fib_bignat_opt_m02_cert refused by default verifyExeBytes" fibBnOptM2Bytes
+  let vFibBnOptM2 ← match verifyExeBytes fibBnOptM2Bytes none none Src.KernelFront.defaultLimits bnTrustDig with
     | .ok v => pure v
     | .error e => throw (IO.userError s!"verifyExeBytes mode 0x02 (fib --bignat --opt): {e.render}")
   expect a (vFibBnOptM2.isBigNat && vFibBnOptM2.certMode == modeSuccinct &&
-      vFibBnOptM2.coreHash?.isSome && vFibBnOptM2.metrics?.isSome)
-    "fib --bignat --opt mode 0x02 verified with isBigNat, coreHash, and metrics"
+      vFibBnOptM2.coreHash?.isSome && vFibBnOptM2.metrics?.isSome &&
+      vFibBnOptM2.bigNatLibDigest? == some bnDig)
+    "fib --bignat --opt mode 0x02 verified with isBigNat, coreHash, metrics, and pinned digest"
   checkHardenedLayout a "fib_bignat_opt_m02_cert" fibBnOptM2Bytes vFibBnOptM2.coreSize
-  let vcBn2 ← IxCC.Cli.main ["verify-exe", fibBnOptM2Exe.toString]
-  expectEq a vcBn2 0 "ixcc verify-exe mode 0x02 (fib --bignat --opt)"
+  let vcBn2NoTrust ← IxCC.Cli.main ["verify-exe", fibBnOptM2Exe.toString]
+  expectEq a vcBn2NoTrust 3 "C-1: ixcc verify-exe mode 0x02 without trust anchor exits 3"
+  let vcBn2 ← IxCC.Cli.main ["verify-exe", fibBnOptM2Exe.toString, "--expect-bignat-digest", bnDig.toHex]
+  expectEq a vcBn2 0 "ixcc verify-exe mode 0x02 --expect-bignat-digest (fib --bignat --opt)"
   let bnM2PageEnd := X86.Exe.alignUp vFibBnOptM2.coreSize certPageSize
   for (tag, off) in [
       ("bn-m02 tampered coreHash", bnM2PageEnd + 12),
@@ -440,12 +515,14 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
       ("bn-m02 tampered bundle byte", bnM2PageEnd + 210),
       ("bn-m02 tampered core byte", vFibBnOptM2.coreSize / 2)] do
     let b := fibBnOptM2Bytes.get! off
-    expectRefused a s!"fib_bignat_opt_m02_cert: {tag}" (fibBnOptM2Bytes.set! off (b ^^^ 0x01))
+    expect a (!(verifyExeBytes (fibBnOptM2Bytes.set! off (b ^^^ 0x01)) none none
+        Src.KernelFront.defaultLimits bnTrustDig).isOk)
+      s!"fib_bignat_opt_m02_cert: {tag}"
   if o.run then
     runChecked a "fib_bignat_cert 25" fibBnExe ["25"] 0 "75025\n" ""
     runChecked a "fib_bignat_opt_m02_cert 25" fibBnOptM2Exe ["25"] 0 "75025\n" ""
-  out := out.push s!"certified --bignat (Mode 01 & --opt Mode 02): core {vFibBn.coreSize}/{vFibBnOptM2.coreSize} B, \
-    {nBnTamper + 7} tamper controls refused"
+  out := out.push s!"lib-pinned --bignat (Mode 01 & --opt Mode 02) + C-1 forgery & M-6 controls: \
+    core {vFibBn.coreSize}/{vFibBnOptM2.coreSize} B, {nBnTamper + 18} negative controls refused"
   return out
 
 end IxCCTests.Exe.Cert

@@ -1,0 +1,67 @@
+(* IxCC benchmark twin, CakeML v3479: fixture `queue`, rung K2.
+
+   Upstream: CakeML compiler/benchmarks/cakeml_benchmarks/cakeml/queue.cml
+   (CakeML/cakeml 530c7deec135ad421cce7ca768eed2f5801261b2; BSD-3-Clause,
+   see IxCC/benchmarks/fixtures/LICENSES/cakeml-LICENSE), vendored in
+   IxCC/benchmarks/fixtures/queue/upstream/queue.cml. Modified for IxCC as
+   listed below. Its Lean port is fixtures/queue/Queue.lean (Queue.Q,
+   empty, isEmpty, reverseAux, reverse, checkf, snoc, head, tail,
+   useQueue, runQueue, `entry`), which is the upstream program clause for
+   clause.
+
+   Numbers: `int` throughout (Lean `Nat`), exact.
+
+   Changes from upstream (the definitions are verbatim):
+   1. `val test = run_queue 5000000` is replaced by `entry`, with the size
+      from the command line (bench argument 5000000, the upstream value),
+      and the upstream commented-out I/O by printing `entry n` and a
+      newline, as the Lean `main`.
+   2. `entry n = run_queue n handle Bind => 0`. Upstream `head` and `tail`
+      have no case for an empty front list and raise Bind there; the Lean
+      port returns `default` (0) from `head` and the queue from `tail`
+      instead. `use_queue n` leaves n elements in the queue, so for n > 0
+      neither missing case is reached in either program, and for n = 0
+      only `head empty` is, where the handler gives Lean's 0.
+
+   I/O: ./queue N prints `entry N`. Build (from
+   IxCC/benchmarks/comparisons):
+     $BENCH_CAKE --target=x64 --reg_alg=2 --gc=simple < twins/queue/queue.cml > queue.S
+     $BENCH_GCC -O2 -o queue queue.S $BENCH_CAKE_FFI -lm *)
+
+(*
+  A simple queue datastructure used for benchmarking
+*)
+datatype 'a q = QUEUE ('a list) ('a list);
+val empty = QUEUE [] [];
+fun is_empty q =
+  case q
+  of QUEUE [] xs => True
+  |  _ => False;
+fun reverse_aux l acc =
+  case l
+  of [] => acc
+  |  x::xs => (reverse_aux xs (x::acc));
+fun reverse xs = reverse_aux xs [];
+fun checkf q =
+  case q
+  of QUEUE [] xs => (QUEUE(reverse xs) [])
+  |  _ => q;
+fun snoc q x = case q of QUEUE f r => (checkf (QUEUE f (x::r)));
+fun head q = case q of QUEUE(x::f) r => x;
+fun tail q = case q of QUEUE(x::f) r => (checkf (QUEUE f r));
+fun use_queue n q =
+  if (n = 0)
+  then q
+  else (use_queue (n - 1) (tail (snoc (snoc q (n - 1)) (n - 1))));
+fun run_queue n = head (use_queue n empty);
+
+(* IxCC: the benchmark entry and main (change 1 and 2 above). *)
+fun entry n = run_queue n handle Bind => 0;
+
+val _ =
+  case CommandLine.arguments () of
+    [s] =>
+      (case Int.fromNatString s of
+         Some n => let val r = entry n in TextIO.print (Int.toString r ^ "\n") end
+       | None => (TextIO.print_err "usage: queue N\n"; Runtime.exit 1))
+  | _ => (TextIO.print_err "usage: queue N\n"; Runtime.exit 1);

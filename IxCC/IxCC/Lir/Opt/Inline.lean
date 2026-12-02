@@ -52,6 +52,8 @@ def shiftLimb (off : VReg) : LimbOp → LimbOp
   | .divWide64 hi lo d => .divWide64 (shiftArg off hi) (shiftArg off lo) (shiftArg off d)
   | .addCarry64 a b c => .addCarry64 (shiftArg off a) (shiftArg off b) (shiftArg off c)
   | .subBorrow64 a b c => .subBorrow64 (shiftArg off a) (shiftArg off b) (shiftArg off c)
+  | .mulAddCarry64 a b acc carry =>
+      .mulAddCarry64 (shiftArg off a) (shiftArg off b) (shiftArg off acc) (shiftArg off carry)
 
 def shiftStmt (off : VReg) : Stmt → Stmt
   | .assign x r => .assign (off + x) (shiftRhs off r)

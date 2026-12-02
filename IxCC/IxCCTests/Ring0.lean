@@ -287,6 +287,8 @@ def runRing0Tests : IO Unit := do
     (sip1Zero.verifyProgram gcdInp.program)
   check "sip1 (gcd zeroRc) verifyBytes accepts valid claim"
     (sip1Zero.verifyBytes gcdBytes gcdJson)
+  check "M-5: sip1 (gcd zeroRc) verifyBytes rejects tampered certText (KF-4/Stage A/EM-0)"
+    (!( { sip1Zero with certText := gcdZeroCert ++ " bogus" }.verifyBytes gcdBytes gcdJson ))
   check "sip1 (gcd zeroRc) verifyProgram rejects tampered elfHash"
     (!( { sip1Zero with claim := { gcdZeroClaim with elfHash := badAddr } }.verifyProgram gcdInp.program ))
   check "sip1 (gcd zeroRc) verifyProgram rejects non-canonical driver (misaligned region)"

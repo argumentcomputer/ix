@@ -48,8 +48,8 @@ structure Config where
   /-- The calling convention's clobber sets, which allocation assumes and
   stacking checks. -/
   env : Xl.Env := {}
-  /-- Code-layout optimization controls (`relaxShort` enabled by default). -/
-  layoutOpts : X86.Layout.LayoutOpts := { relaxShort := true }
+  /-- Code-layout optimization controls (`relaxShort` and 16-byte `alignLoops` enabled by default). -/
+  layoutOpts : X86.Layout.LayoutOpts := { relaxShort := true, alignLoops := true }
 
 inductive Error where
   | select (why : String)
@@ -117,15 +117,15 @@ encoding (`EncodeCompact.encodeKWith`) with E2's kernel-reducible stream check
 and the ELF writer with its validator (`ELF.writeCheckedK`).
 `main` is the function whose wrapper is the entry symbol.
 
-When `plan?` is `none`, defaults to monotonic `rel8` relaxation
-(`X86.Layout.planForProgram program { relaxShort := true }`), which coincides
-definitionally with `layWith`'s plan under the default `layoutOpts`. -/
+When `plan?` is `none`, defaults to monotonic `rel8` relaxation plus 16-byte loop
+header alignment (`X86.Layout.planForProgram program { relaxShort := true, alignLoops := true }`),
+which coincides definitionally with `layWith`'s plan under the default `layoutOpts`. -/
 def finish (main : Lir.FunId) (stacked : Stacking.Stacked) (program : X86.Program)
     (exports : List (String × X86.BlockId)) (provenance : X86.ELF.Provenance)
     (plan? : Option X86.Compact.EncodingPlan := none) :
     Except Error Artifact := do
   let checked ← program.checkK.mapError .check
-  let plan := plan?.getD (X86.Layout.planForProgramK program { relaxShort := true })
+  let plan := plan?.getD (X86.Layout.planForProgramK program { relaxShort := true, alignLoops := true })
   let stream ← (X86.StreamCompact.encodeKWith checked plan).mapError .stream
   let some entry := stacked.exports.find? (·.fn == main) | throw (.stacking .noEntry)
   let object ← (X86.ELF.writeCheckedK

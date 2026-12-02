@@ -72,13 +72,16 @@ theorem sbbSem_ok (width : Width) (input : SemIn) (safe : input.flags.carry.isSo
   | [left, right] => simp [sbbSem, hcf]
   | [] | [_] | _ :: _ :: _ :: _ => exact ⟨_, rfl⟩
 
-theorem bsrSem_ok (width : Width) (input : SemIn) : ∃ out, bsrSem width input = .ok out := by
+theorem bsrSem_ok (width : Width) (input : SemIn) (safe : bsrSafe width input = true) :
+    ∃ out, bsrSem width input = .ok out := by
   obtain ⟨args, flags⟩ := input
-  match args with
-  | [oldDst, src] =>
-      simp only [bsrSem]
-      split <;> exact ⟨_, rfl⟩
-  | [] | [_] | _ :: _ :: _ :: _ => exact ⟨_, rfl⟩
+  match args, safe with
+  | [oldDst, src], safe =>
+      simp only [bsrSafe, bne_iff_ne, ne_eq] at safe
+      have hnz : ((width.truncate src).toNat == 0) = false := beq_false_of_ne safe
+      simp only [bsrSem, hnz, Bool.false_eq_true, ↓reduceIte]
+      exact ⟨_, rfl⟩
+  | [], _ | [_], _ | _ :: _ :: _ :: _, _ => exact ⟨_, rfl⟩
 
 theorem mulSem_ok (width : Width) (input : SemIn) : ∃ out, mulSem width input = .ok out := by
   unfold mulSem
@@ -166,7 +169,7 @@ theorem Op.safe_ok (o : Op) (input : SemIn) (safe : (desc o).safe input = true) 
   | rol | ror =>
       cases hform : o.form <;> simp only [desc, hmn, hform, rotateDesc] at safe ⊢ <;> exact rotateSem_ok _ _ _
   | bswap => simp only [desc, hmn, bswapDesc] at safe ⊢; exact bswapSem_ok _ _
-  | bsr => simp only [desc, hmn, bsrDesc] at safe ⊢; exact bsrSem_ok _ _
+  | bsr => simp only [desc, hmn, bsrDesc] at safe ⊢; exact bsrSem_ok _ _ safe
   | mov =>
       cases hform : o.form <;> simp only [desc, hmn, hform, movDesc] at safe ⊢ <;> exact moveSem_ok _
   | movzx => simp only [desc, hmn, movzxDesc] at safe ⊢; exact zeroExtendSem_ok _ _

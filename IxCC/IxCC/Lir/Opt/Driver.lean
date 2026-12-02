@@ -85,19 +85,19 @@ def selfInlineFuel : Nat := 6
 def unrollFuel : Nat := 4
 def selfInlineMaxBlocks : Nat := 96
 
-private def findNextTailHelperSite (p : Program) : Option (FunId × Label) :=
+def findNextTailHelperSite (p : Program) : Option (FunId × Label) :=
   (List.range p.funcs.size).findSome? fun fi =>
     (findTailHelperSite p fi).map fun b => (fi, b)
 
-private def findNextHelperSite (p : Program) : Option (FunId × Nat × Nat) :=
+def findNextHelperSite (p : Program) : Option (FunId × Nat × Nat) :=
   (List.range p.funcs.size).findSome? fun fi =>
     (findHelperCallSite p fi).map fun (b, pos) => (fi, b, pos)
 
-private def findNextSelfSite (p : Program) (pickLast : Bool := false) : Option (FunId × Nat × Nat) :=
+def findNextSelfSite (p : Program) (pickLast : Bool := false) : Option (FunId × Nat × Nat) :=
   (List.range p.funcs.size).findSome? fun fi =>
     (findSelfCallSite p fi selfInlineMaxBlocks pickLast).map fun (b, pos) => (fi, b, pos)
 
-private def findNextVersionOddSite (doneFns : Src.NatSet) (p : Program) :
+def findNextVersionOddSite (doneFns : Src.NatSet) (p : Program) :
     Option (FunId × Label × List Nat × List Lir.VReg) :=
   (List.range p.funcs.size).findSome? fun fi =>
     if doneFns.contains fi then none
@@ -105,13 +105,13 @@ private def findNextVersionOddSite (doneFns : Src.NatSet) (p : Program) :
     | none => none
     | some F => (findVersionOddLoopSite F).map fun (h, idxs, outers) => (fi, h, idxs, outers)
 
-private def findNextIfConvSite (p : Program) : Option (FunId × Label) :=
+def findNextIfConvSite (p : Program) : Option (FunId × Label) :=
   (List.range p.funcs.size).findSome? fun fi =>
     match p.funcs[fi]? with
     | none => none
     | some F => (findIfConvDiamondSite F).map fun b => (fi, b)
 
-private def findNextUnrollSite (doneFns : Src.NatSet) (p : Program) :
+def findNextUnrollSite (doneFns : Src.NatSet) (p : Program) :
     Option (FunId × Label × Nat) :=
   (List.range p.funcs.size).findSome? fun fi =>
     if doneFns.contains fi then none

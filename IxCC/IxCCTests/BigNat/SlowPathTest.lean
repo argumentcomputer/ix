@@ -10,6 +10,10 @@ import IxCC.Rt.Rc.Array.Procs
 import IxCC.Rt.Readback.Array
 import IxCC.Lir.Semantics
 import IxCC.Lir.WellFormed
+import IxCC.Lir.Opt.Gvn
+import IxCC.Lir.Opt.Check
+import IxCC.Xv.Select.Driver
+import IxCC.Xv.Semantics
 import IxCC.X86.ELFRodata
 import IxCC.X86.ELFWriteK
 import IxCC.X86.ELFValidate
@@ -1010,19 +1014,20 @@ def testCertifiedBigNatReplay (cnt : IO.Ref Nat) : IO Unit := do
     assertCheck (cert.optPlan.isSome == (useOpt && withPlan))
       s!"BigNatReplay[{label}]: cert.optPlan matches withPlan flag" cnt
 
-    -- Certified provenance (lowering = 4, passPolicy ∈ {1, 2}, ZERO uncertifiedPolicyBit!)
+    -- Honest partial-replay provenance (lowering = 4, passPolicy ∈ {1, 2} ||| uncertifiedPolicyBit)
     let prov := Recheck.BigNatReplay.bigNatProvenance cfg art.front cert.optLir.isSome
-    assertCheck (Recheck.provenanceCovered prov)
-      s!"BigNatReplay[{label}]: certified provenanceCovered == true (no uncertifiedPolicyBit)" cnt
+    assertCheck (!Recheck.provenanceCovered prov)
+      s!"BigNatReplay[{label}]: partial-replay provenanceCovered == false (uncertifiedPolicyBit set)" cnt
     match prov with
     | .ixir1Policy _ low pol =>
-      assertCheck (low == Recheck.bigNatLowering && pol == wantPolicy &&
-          (pol &&& Recheck.uncertifiedPolicyBit) == 0)
+      assertCheck (low == Recheck.bigNatLowering &&
+          pol == (wantPolicy ||| Recheck.uncertifiedPolicyBit) &&
+          (pol &&& Recheck.uncertifiedPolicyBit) == Recheck.uncertifiedPolicyBit)
         s!"BigNatReplay[{label}]: provenance lowering={low} policy={pol}" cnt
     | _ =>
       assertCheck false s!"BigNatReplay[{label}]: expected ixir1Policy provenance" cnt
     assertCheck (containsBytes art.object prov.bytes)
-      s!"BigNatReplay[{label}]: ELF .note embeds certified provenance bytes" cnt
+      s!"BigNatReplay[{label}]: ELF .note embeds partial-replay provenance bytes" cnt
 
     -- Independent ELF.check & ELF.checkK acceptance (with exact certified provenance!)
     let elfInp : ELF.Input :=
@@ -1148,6 +1153,137 @@ def testCertifiedBigNatReplay (cnt : IO.Ref Nat) : IO Unit := do
   | .ok _ =>
     assertCheck false "BigNatReplay tamper 8 (mutated embedded lib): unexpectedly accepted" cnt
 
+  -- Tamper 9: CompiledBigNatLib containing `.fail .natOverflow` -> rejected ("bignat.no_ovf")
+  let ovfFuncs := match lib.funcs with
+    | f0 :: rest => { f0 with blocks := #[{ term := .fail .natOverflow }] } :: rest
+    | [] => []
+  let ovfLib := { lib with funcs := ovfFuncs }
+  let ovfCert := { unoptCert with bigNatLibDigest := Recheck.BigNatReplay.bigNatLibDigest ovfLib }
+  assertCheck (!Recheck.BigNatReplay.checkBigNatLibNoOvf ovfLib)
+    "BigNatReplay tamper 9a (checkBigNatLibNoOvf detects .fail .natOverflow)" cnt
+  match Recheck.BigNatReplay.run cfg ovfLib inp.program ovfCert with
+  | .error e =>
+    assertCheck (e.code == "bignat.no_ovf")
+      s!"BigNatReplay tamper 9b (lib with .fail .natOverflow): got {e.code}" cnt
+  | .ok _ =>
+    assertCheck false "BigNatReplay tamper 9b (lib with .fail .natOverflow): unexpectedly accepted" cnt
+
+  -- Tamper 10: `isBigNatCertText` rejects nested-field format spoofing (no raw substring bypass)
+  assertCheck (!Recheck.BigNatReplay.isBigNatCertText
+      "{\"nested\":{\"format\":\"ixcc/bignat-cert/1\"}}")
+    "BigNatReplay tamper 10a (isBigNatCertText rejects nested object format field)" cnt
+  assertCheck (!Recheck.BigNatReplay.isBigNatCertText
+      "{\"note\":\"\\\"format\\\":\\\"ixcc/bignat-cert/1\\\"\"}")
+    "BigNatReplay tamper 10b (isBigNatCertText rejects escaped string format substring)" cnt
+
+/-! ## Part 6: Proved Fused `mulAddCarry64` (`Lir.eval`, `Gvn` Fusion, `Lir.Opt.check`, `Xv.Select`) -/
+
+def testMulAddCarry64 (cnt : IO.Ref Nat) : IO Unit := do
+  -- Helper: build a 1-function Lir.Program returning [lo, hi] from `.mulAddCarry64 a b acc carry`
+  let mkMacProg (params : List Lir.VReg) (a b acc carry : Lir.Arg) : Lir.Program :=
+    { funcs := #[
+        { name := "mac", params, results := 2
+          blocks := #[{
+            body := #[.limb 10 11 (.mulAddCarry64 a b acc carry)]
+            term := .ret [.v 10, .v 11] }]
+          conv := .internal }]
+      main := 0 }
+  let max64 : Word := 0xFFFFFFFFFFFFFFFF
+  let cases : List (Word × Word × Word × Word) :=
+    [ (0, 0, 0, 0)
+    , (7, 11, 0, 0)
+    , (max64, 1, 1, 0)
+    , (max64, 1, 0, 1)
+    , (max64, 1, 1, 1)
+    , (max64, 2, max64, max64)
+    , (max64, max64, 0, 0)
+    , (max64, max64, max64, 0)
+    , (max64, max64, 0, max64)
+    , (max64, max64, max64, max64)
+    , (0x123456789ABCDEF0, 0xFEDCBA9876543210, 0xCAFEBABEDEADBEEF, 0x0123456789ABCDEF) ]
+  let emptyMem : X86.Memory := { bytes := fun _ => 0, readable := fun _ => false, writable := fun _ => false }
+  -- 1. General 4-register case (7-insn Xv lowering) + Lir.eval == Xv.eval == mathematical spec
+  let pGen := mkMacProg [0, 1, 2, 3] (.v 0) (.v 1) (.v 2) (.v 3)
+  assertCheck (pGen.check.isOk) "mulAddCarry64: pGen Lir.Program.check" cnt
+  let vGen ← match Xv.Select.select pGen with
+    | .ok vp => pure vp
+    | .error e => throw (IO.userError s!"FAIL SlowPathTest: Xv.Select.select pGen: {reprStr e}")
+  for (a, b, acc, carry) in cases do
+    let total := a.toNat * b.toNat + acc.toNat + carry.toNat
+    let expLo := UInt64.ofNat (total % 2 ^ 64)
+    let expHi := UInt64.ofNat (total / 2 ^ 64)
+    let lOut := Lir.eval pGen 100 [a, b, acc, carry] emptyMem 0
+    let xOut := Xv.eval vGen 100 [a, b, acc, carry] emptyMem 0
+    match lOut, xOut with
+    | .ok ([lo, hi], _), .ok ([xlo, xhi], _) =>
+      assertCheck (lo == expLo && hi == expHi)
+        s!"mulAddCarry64 Lir.eval ({a},{b},{acc},{carry}): got ({lo},{hi}), exp ({expLo},{expHi})" cnt
+      assertCheck (xlo == expLo && xhi == expHi)
+        s!"mulAddCarry64 Xv.eval ({a},{b},{acc},{carry}): got ({xlo},{xhi}), exp ({expLo},{expHi})" cnt
+    | _, _ =>
+      throw (IO.userError s!"FAIL SlowPathTest: mulAddCarry64 unexpected outcome ({renderOutcome lOut}, {renderOutcome xOut})")
+  -- 2. Specialized 4-insn (`carry = 0`) and 1-insn (`acc = 0, carry = 0`) shapes
+  let pNoCarry := mkMacProg [0, 1, 2] (.v 0) (.v 1) (.v 2) (.imm 0)
+  let pPureMul := mkMacProg [0, 1] (.v 0) (.v 1) (.imm 0) (.imm 0)
+  let vNoCarry ← match Xv.Select.select pNoCarry with
+    | .ok vp => pure vp
+    | .error e => throw (IO.userError s!"FAIL SlowPathTest: Xv.Select.select pNoCarry: {reprStr e}")
+  let vPureMul ← match Xv.Select.select pPureMul with
+    | .ok vp => pure vp
+    | .error e => throw (IO.userError s!"FAIL SlowPathTest: Xv.Select.select pPureMul: {reprStr e}")
+  for (a, b, acc, _) in cases do
+    let totalNC := a.toNat * b.toNat + acc.toNat
+    let lNC := Lir.eval pNoCarry 100 [a, b, acc] emptyMem 0
+    let xNC := Xv.eval vNoCarry 100 [a, b, acc] emptyMem 0
+    match lNC, xNC with
+    | .ok ([lo, hi], _), .ok ([xlo, xhi], _) =>
+      assertCheck (lo == UInt64.ofNat (totalNC % 2 ^ 64) && hi == UInt64.ofNat (totalNC / 2 ^ 64) &&
+          xlo == lo && xhi == hi) "mulAddCarry64 (carry=0) Lir==Xv==spec" cnt
+    | _, _ => throw (IO.userError "FAIL SlowPathTest: mulAddCarry64 (carry=0) outcome")
+    let totalPM := a.toNat * b.toNat
+    let lPM := Lir.eval pPureMul 100 [a, b] emptyMem 0
+    let xPM := Xv.eval vPureMul 100 [a, b] emptyMem 0
+    match lPM, xPM with
+    | .ok ([lo, hi], _), .ok ([xlo, xhi], _) =>
+      assertCheck (lo == UInt64.ofNat (totalPM % 2 ^ 64) && hi == UInt64.ofNat (totalPM / 2 ^ 64) &&
+          xlo == lo && xhi == hi) "mulAddCarry64 (acc=0,carry=0) Lir==Xv==spec" cnt
+    | _, _ => throw (IO.userError "FAIL SlowPathTest: mulAddCarry64 (acc=0,carry=0) outcome")
+  -- 3. Gvn fusion peephole (3-stmt carry=0 & 5-stmt full chain) + `Lir.Opt.check` acceptance!
+  let f3 : Lir.Func :=
+    { name := "mac_chain3", params := [0, 1, 2], results := 2
+      blocks := #[{
+        body := #[
+          .limb 10 11 (.mulWide64 (.v 0) (.v 1)),
+          .limb 12 13 (.addCarry64 (.v 10) (.v 2) (.imm 0)),
+          .assign 14 (.bin .add .w64 (.v 11) (.v 13))]
+        term := .ret [.v 12, .v 14] }]
+      conv := .internal }
+  let f5 : Lir.Func :=
+    { name := "mac_chain5", params := [0, 1, 2, 3], results := 2
+      blocks := #[{
+        body := #[
+          .limb 10 11 (.mulWide64 (.v 0) (.v 1)),
+          .limb 12 13 (.addCarry64 (.v 10) (.v 2) (.imm 0)),
+          .assign 14 (.bin .add .w64 (.v 11) (.v 13)),
+          .limb 15 16 (.addCarry64 (.v 12) (.v 3) (.imm 0)),
+          .assign 17 (.bin .add .w64 (.v 14) (.v 16))]
+        term := .ret [.v 15, .v 17] }]
+      conv := .internal }
+  let hasMac (F : Lir.Func) : Bool :=
+    F.blocks.any fun b => b.body.any fun
+      | .limb _ _ (.mulAddCarry64 ..) => true
+      | _ => false
+  let f3' := Lir.Opt.fuseMulAddCarryFunc f3
+  let f5' := Lir.Opt.fuseMulAddCarryFunc f5
+  assertCheck (hasMac f3') "Gvn.fuseMulAddCarryFunc fuses 3-stmt chain into .mulAddCarry64" cnt
+  assertCheck (hasMac f5') "Gvn.fuseMulAddCarryFunc fuses 5-stmt chain into .mulAddCarry64" cnt
+  let p3 : Lir.Program := { funcs := #[f3], main := 0 }
+  let p3' : Lir.Program := { funcs := #[f3'], main := 0 }
+  let p5 : Lir.Program := { funcs := #[f5], main := 0 }
+  let p5' : Lir.Program := { funcs := #[f5'], main := 0 }
+  assertCheck (Lir.Opt.check p3 p3') "Lir.Opt.check accepts fused 3-stmt mulAddCarry64" cnt
+  assertCheck (Lir.Opt.check p5 p5') "Lir.Opt.check accepts fused 5-stmt mulAddCarry64" cnt
+
 def run : IO Nat := do
   let cnt ← IO.mkRef 0
   testEntryMatrix cnt
@@ -1156,6 +1292,7 @@ def run : IO Nat := do
   testLirDispatch ro cnt
   testAuditRegressions cnt
   testCertifiedBigNatReplay cnt
+  testMulAddCarry64 cnt
   cnt.get
 
 end IxCCTests.BigNat.SlowPathTest

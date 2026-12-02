@@ -74,6 +74,7 @@ def LimbOp.text : LimbOp → String
   | .divWide64 hi lo d => s!"divWide.64 {hi.text}:{lo.text}, {d.text}"
   | .addCarry64 a b c => s!"addCarry.64 {a.text}, {b.text}, {c.text}"
   | .subBorrow64 a b c => s!"subBorrow.64 {a.text}, {b.text}, {c.text}"
+  | .mulAddCarry64 a b acc carry => s!"mulAddCarry.64 {a.text}, {b.text}, {acc.text}, {carry.text}"
 
 def Stmt.text : Stmt → String
   | .assign x r => s!"{VReg.text x} = {r.text}"

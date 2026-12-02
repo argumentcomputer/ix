@@ -393,4 +393,155 @@ def arrBaseProcs (t : Ops.Fns) (consCellFn : FunId) (ll : ListLayout := {}) : Li
 theorem arrBaseProcs_length (t : Ops.Fns) (consCellFn : FunId) (ll : ListLayout := {}) :
     (arrBaseProcs t consCellFn ll).length = 15 := rfl
 
+/-! ## ElemKind-Parametric Certified RC Array Wrappers (DR3 Packed `UInt8`/`UInt16`/`UInt32`/`UInt64` + Boxed)
+
+Generalizes the 12 certified RC array wrappers and 15 base runtime procedures over any
+`k : ElemKind` (`.boxed`, `.packed .w8`, `.packed .w16`, `.packed .w32`, `.packed .w64`).
+For `.packed w`:
+* Elements are unboxed `w`-bit values (`k.scan = 0`, never incremented or decremented).
+* `Ops.set` and `Ops.pop` return 1 result (the updated array) with zero element-drop calls.
+* Releasing any packed array cell via `Gen.decArr` takes the O(1) leaf fast path (`scan = 0`,
+  block 5 → block 11) and returns the cell directly to its size-class free list.
+* For `k = .boxed`, every `K`-generalized wrapper and `arrBaseProcsK` coincides identically
+  with the existing boxed definitions (`rfl`). -/
+
+/-- Name suffix for ElemKind-parametric wrappers (empty for `.boxed` so `.boxed` is identical). -/
+def wrapKindSuffix : ElemKind → String
+  | .boxed => ""
+  | .packed .w8 => "_u8"
+  | .packed .w16 => "_u16"
+  | .packed .w32 => "_u32"
+  | .packed .w64 => "_u64"
+
+/-- ElemKind-parametric `arrReplicate(n, v) -> a`:
+* For `.boxed`, identical to `wrapReplicate t` (counts `v` via `inc`/`dec`).
+* For `.packed w`, fills raw `w`-bit element `v` into slots `0 ..< n` with zero RC calls on `v`. -/
+def wrapReplicateK (t : ArrWrapperFns) (k : ElemKind) : Func :=
+  if k.isBoxed then wrapReplicate t else
+  { name := s!"rt_rc_arr_replicate{wrapKindSuffix k}"
+    params := [0, 1]
+    results := 1
+    blocks := #[
+      -- 0: untag n, branch on n == 0
+      { body := #[.assign 2 (.bin .shr .w64 (v 0) (i 1))]
+        term := .br .eq .w64 (v 2) (i 0) (to 1) (to 2) },
+      -- 1: n == 0 -> return empty immediate 1 (packed v is uncounted)
+      { term := .ret [i 1] },
+      -- 2: n > 0 -> alloc packed cell of capacity n, loop j = 0 ..< n
+      { body := #[.call [3] t.ops.alloc [v 2]]
+        term := .jump (to 3 [i 0]) },
+      -- 3: loop header j = v4 < n
+      { params := [4]
+        term := .br .ult .w64 (v 4) (v 2) (to 4) (to 5) },
+      -- 4: store raw w-bit v at [j], j := j + 1
+      { body := #[
+          .store k.width (Ops.elemAt k 3 4) (v 1),
+          .assign 5 (.bin .add .w64 (v 4) (i 1))]
+        term := .jump (to 3 [v 5]) },
+      -- 5: set size = n, return cell
+      { body := #[.store .w64 (cellAddr 3 8) (v 2)]
+        term := .ret [v 3] }] }
+
+/-- ElemKind-parametric `arrSet(a, idx, val) -> a'`:
+* For `.boxed`, identical to `wrapSet t` (calls 2-result `Ops.set .boxed` and drops overwritten element).
+* For `.packed w`, calls 1-result `Ops.set (.packed w)` with zero element-drop call. -/
+def wrapSetK (t : ArrWrapperFns) (k : ElemKind) : Func :=
+  if k.isBoxed then wrapSet t else
+  { name := s!"rt_rc_arr_set{wrapKindSuffix k}"
+    params := [0, 1, 2]
+    results := 1
+    blocks := #[
+      { term := .br .tnz .w64 (v 0) (i 1) (to 1) (to 2) },
+      { term := .trap, cold := true },
+      { body := #[
+          .assign 3 (.bin .shr .w64 (v 1) (i 1)),
+          .call [4] t.set [v 0, v 3, v 2]]
+        term := .ret [v 4] }] }
+
+/-- ElemKind-parametric `arrPush(a, val) -> a'`:
+* For `.boxed`, identical to `wrapPush t`.
+* For `.packed w`, stores raw `w`-bit `val` at `cellAddr 2 24` when growing from empty immediate `1`. -/
+def wrapPushK (t : ArrWrapperFns) (k : ElemKind) : Func :=
+  if k.isBoxed then wrapPush t else
+  { name := s!"rt_rc_arr_push{wrapKindSuffix k}"
+    params := [0, 1]
+    results := 1
+    blocks := #[
+      { term := .br .tnz .w64 (v 0) (i 1) (to 1) (to 2) },
+      { body := #[
+          .call [2] t.ops.alloc [i 1],
+          .store k.width (cellAddr 2 24) (v 1),
+          .store .w64 (cellAddr 2 8) (i 1)]
+        term := .ret [v 2] },
+      { body := #[.call [3] t.push [v 0, v 1]]
+        term := .ret [v 3] }] }
+
+/-- ElemKind-parametric `arrPop(a) -> a'`:
+* For `.boxed`, identical to `wrapPop t` (drops popped element via `decArr`).
+* For `.packed w`, size 1 recycles the leaf cell in O(1) via `Gen.decArr`; size ≥ 2 calls
+  1-result `Ops.pop (.packed w)` with zero element-drop call. -/
+def wrapPopK (t : ArrWrapperFns) (k : ElemKind) : Func :=
+  if k.isBoxed then wrapPop t else
+  { name := s!"rt_rc_arr_pop{wrapKindSuffix k}"
+    params := [0]
+    results := 1
+    blocks := #[
+      { term := .br .tnz .w64 (v 0) (i 1) (to 1) (to 2) },
+      { term := .ret [i 1] },
+      { body := #[.call [1] t.size [v 0]]
+        term := .br .eq .w64 (v 1) (i 1) (to 3) (to 4) },
+      { body := #[.call [] t.ops.dec [v 0]]
+        term := .ret [i 1] },
+      { body := #[.call [2] t.pop [v 0]]
+        term := .ret [v 2] }] }
+
+/-- ElemKind-parametric wrapper `Lir.Func` for a `Src.ArrOp`. -/
+def arrOpWrapperFuncK (t : ArrWrapperFns) (k : ElemKind) (ll : ListLayout := {}) :
+    Src.ArrOp → Option Func
+  | .empty => some wrapEmpty
+  | .replicate => some (wrapReplicateK t k)
+  | .size => some (wrapSize t)
+  | .get => some (wrapGet t)
+  | .set => some (wrapSetK t k)
+  | .push => some (wrapPushK t k)
+  | .pop => some (wrapPopK t k)
+  | .append => some (wrapAppend t)
+  | .extract => some (wrapExtract t)
+  | .copySlice => some (wrapCopySlice t)
+  | .ofList => some (wrapOfList t)
+  | .toList => some (wrapToList t ll)
+
+/-- All 12 ElemKind-parametric wrapper functions in `supportedArrOps` order. -/
+def arrWrapperFuncsK (t : ArrWrapperFns) (k : ElemKind) (ll : ListLayout := {}) : List Func :=
+  [ wrapEmpty, wrapReplicateK t k, wrapSize t, wrapGet t, wrapSetK t k,
+    wrapPushK t k, wrapPopK t k, wrapAppend t, wrapExtract t, wrapCopySlice t,
+    wrapOfList t, wrapToList t ll ]
+
+/-- The 15 underlying `Ops` procedures instantiated at element kind `k` (`.boxed` or `.packed w`). -/
+def arrBaseProcsK (t : Ops.Fns) (k : ElemKind) (consCellFn : FunId) (ll : ListLayout := {}) :
+    List Func :=
+  [ arrClassFor, arrClassWords,
+    Ops.alloc t k, Ops.copy k, Ops.incs t,
+    Ops.size, Ops.get k, Ops.set t k, Ops.push t k,
+    Ops.pop t k, Ops.extract t k, Ops.copySlice t k,
+    Ops.ofList t k, Ops.allocCell ListLayout.consCls ll.consHeader,
+    Ops.toList t k consCellFn ll.nilWord ]
+
+theorem arrWrapperFuncsK_boxed (t : ArrWrapperFns) (ll : ListLayout := {}) :
+    arrWrapperFuncsK t .boxed ll = arrWrapperFuncs t ll := rfl
+
+theorem arrBaseProcsK_boxed (t : Ops.Fns) (consCellFn : FunId) (ll : ListLayout := {}) :
+    arrBaseProcsK t .boxed consCellFn ll = arrBaseProcs t consCellFn ll := rfl
+
+theorem arrWrapperFuncsK_length (t : ArrWrapperFns) (k : ElemKind) (ll : ListLayout := {}) :
+    (arrWrapperFuncsK t k ll).length = supportedArrOps.length := rfl
+
+theorem arrBaseProcsK_length (t : Ops.Fns) (k : ElemKind) (consCellFn : FunId) (ll : ListLayout := {}) :
+    (arrBaseProcsK t k consCellFn ll).length = 15 := rfl
+
+theorem arrWrapperFuncsK_getElem? (t : ArrWrapperFns) (k : ElemKind) (ll : ListLayout := {})
+    {op : Src.ArrOp} {idx : Nat} (h : arrOpIndex op = some idx) :
+    (arrWrapperFuncsK t k ll)[idx]? = arrOpWrapperFuncK t k ll op := by
+  cases op <;> simp [arrOpIndex] at h <;> subst h <;> rfl
+
 end IxCC.Rt.Rc.Array
