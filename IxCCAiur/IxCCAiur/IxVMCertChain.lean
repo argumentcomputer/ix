@@ -525,14 +525,15 @@ theorem paramsAndDigest_to_btvrs_valsOk {P : Program} {cert : ShapeCert} {plan :
         ((fd.params.map Prod.fst).map fun x =>
           repOf P cert (scanFeatures P) ((cert.fn root).var x)).map BigRep.base := by
     unfold paramBigReps
-    rw [List.map_map]
+    simp only [List.map_map]
     apply List.map_congr_left
-    intro x hx
-    have hxClean := List.all_eq_true.mp hParamAll x hx
+    intro pr hpr
+    have hx : pr.1 ∈ fd.params.map Prod.fst := List.mem_map.mpr ⟨pr, hpr, rfl⟩
+    have hxClean := List.all_eq_true.mp hParamAll pr.1 hx
     simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq] at hxClean
     dsimp only [Function.comp]
     rw [hxClean.2]
-    cases repOf P cert (scanFeatures P) ((cert.fn root).var x) with
+    cases repOf P cert (scanFeatures P) ((cert.fn root).var pr.1) with
     | nat _ => simp [hxClean.1]
     | _ => rfl
   have hCleanParams : ∀ r ∈ ((fd.params.map Prod.fst).map fun x =>
@@ -546,7 +547,9 @@ theorem paramsAndDigest_to_btvrs_valsOk {P : Program} {cert : ShapeCert} {plan :
     have hMapEq : ((fd.params.map Prod.fst).map fun x =>
         repOf P cert (scanFeatures P) ((cert.fn root).var x)) =
         (cert.fn root).params.map (repOf P cert (scanFeatures P)) := by
-      rw [← hVarEq, List.map_map]; rfl
+      rw [← hVarEq]
+      simp only [List.map_map]
+      rfl
     rw [hMapEq]
     cases hps : (cert.fn root).params with
     | nil => rw [hps] at hMatch; cases hMatch
