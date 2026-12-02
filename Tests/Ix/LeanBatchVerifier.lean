@@ -13,7 +13,9 @@ run takes:
   key in the layout of version `6` (no pinning flag);
 * `two_shard`, whose second shard leaves a fixed table inactive, is rejected;
 * the claims the command line serializes (`MultiStark.serializeClaims`) are the bytes the
-  verifier reads (`CertiFri.P3.Wire.decodeClaims`) for every fixture.
+  verifier reads (`CertiFri.P3.Wire.decodeClaims`) for every fixture;
+* the command line's encoding of a public claim (`Aiur.buildClaim`) is Rust's
+  (`Backend::claim`) on a small Aiur program.
 
 Further triples `key:claims:proof` in `IX_LEAN_VERIFY_EXTRA` (separated by `,`) are verified and
 timed as well; each must be accepted.
@@ -54,8 +56,27 @@ def reserialized (claims : ByteArray) : Option ByteArray :=
   (CertiFri.P3.Wire.decodeClaims claims).map fun cs =>
     MultiStark.serializeClaims (cs.map fun c => c.map fun g => .ofNat g.toNat)
 
+/-- The public claim Rust's `Backend::claim` builds for `root(3) = 9` of a small Aiur program,
+serialized as the verifiers read it (`crates/aiur/tests/fixtures/fixed-tables-key.claims`). -/
+def rustClaimPath : System.FilePath := "crates/aiur/tests/fixtures/fixed-tables-key.claims"
+
+/-- **The claim encoding of the command line**: `MultiStark.serializeClaims
+#[Aiur.buildClaim index args output]`, as `ix verify` encodes the claim of an IxVM proof
+(`FormalAiur.ixvmClaimsBytes`, with `args` the packed claim digest and no output), is the
+encoding of Rust's claim `[CALL, index, args…, output…]`, the entry index taken from it as
+`ix verify` takes it from Rust's identity. -/
+def claimEncodingOk : IO Bool := do
+  let rust ← IO.FS.readBinFile rustClaimPath
+  let some #[c] := CertiFri.P3.Wire.decodeClaims rust | return false
+  let some index := c[1]? | return false
+  let mine := MultiStark.serializeClaims #[Aiur.buildClaim index.toNat #[.ofNat 3] #[.ofNat 9]]
+  return mine == rust
+
 def run : IO UInt32 := do
   let mut failures : Array String := #[]
+  unless (← claimEncodingOk) do
+    failures := failures.push
+      s!"the command line's claim encoding differs from Rust's ({rustClaimPath})"
   for (name, dir, expected) in fixtures do
     let key ← IO.FS.readBinFile (dir / "system.bin")
     let claims ← IO.FS.readBinFile (dir / "claims.bin")

@@ -3,9 +3,10 @@
 //!
 //! `tests/fixtures/fixed-tables.ixa` is [`rich`]'s package, and
 //! `tests/fixtures/fixed-tables.txt` its fixed tables;
-//! `tests/fixtures/fixed-tables-key.ixa`, `fixed-tables-key.txt` and
-//! `fixed-tables-key.vk` are [`fixture`]'s package, fixed tables and
-//! batch verifying key. Set `AIUR_WRITE_FIXTURES=1` to rewrite them.
+//! `tests/fixtures/fixed-tables-key.ixa`, `fixed-tables-key.txt`,
+//! `fixed-tables-key.vk` and `fixed-tables-key.claims` are [`fixture`]'s
+//! package, fixed tables, batch verifying key and the serialized public claim
+//! of `root(3) = 9`. Set `AIUR_WRITE_FIXTURES=1` to rewrite them.
 //!
 //! `AIUR_DUMP_FIXED_TABLES=<package.ixa>:<out.txt>` writes the fixed tables
 //! of another compiled package, such as the IxVM program, in the same format.
@@ -79,6 +80,19 @@ fn rich() -> (CheckedProgram, TraceArtifact) {
   (p.check().unwrap(), artifact)
 }
 
+/// Batch claims as the verifiers read them (`stark_verifier::claims_bytes`):
+/// the claim count, then each claim's length and words, all `u64` LE.
+fn claims_bytes(claims: &[Vec<Val>]) -> Vec<u8> {
+  let mut bytes = (claims.len() as u64).to_le_bytes().to_vec();
+  for claim in claims {
+    bytes.extend_from_slice(&(claim.len() as u64).to_le_bytes());
+    for word in claim {
+      bytes.extend_from_slice(&word.as_canonical_u64().to_le_bytes());
+    }
+  }
+  bytes
+}
+
 fn fixture_path(name: &str) -> String {
   format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"))
 }
@@ -115,13 +129,16 @@ fn fixed_tables_fixtures_are_current() {
     trace: Some(activate(artifact.clone())),
   };
   let plan = TracePlan::new(&program, activate(artifact)).unwrap();
-  let key = Backend::for_batch_verification(&plan, parameters())
-    .unwrap()
-    .verifying_key_bytes()
-    .unwrap();
+  let backend = Backend::for_batch_verification(&plan, parameters()).unwrap();
+  let key = backend.verifying_key_bytes().unwrap();
+  // The public claim of `root(3) = 9` and the entry index a verifier reads
+  // from the claim of zero arguments, as `ix-prover`'s `identity` does.
+  let claim = backend.claim("root", &[3], &[9]).unwrap();
+  assert_eq!(claim[..2], backend.claim("root", &[0], &[0]).unwrap()[..2]);
   check_fixture("fixed-tables-key.ixa", &package.encode());
   check_fixture("fixed-tables-key.txt", dump(&plan).as_bytes());
   check_fixture("fixed-tables-key.vk", &key);
+  check_fixture("fixed-tables-key.claims", &claims_bytes(&[claim]));
 }
 
 #[test]

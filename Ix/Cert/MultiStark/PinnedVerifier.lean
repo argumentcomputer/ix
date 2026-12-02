@@ -855,8 +855,9 @@ theorem verifyBatchBytesPinned_rowBudget {vkBytes claimsBytes proofBytes : ByteA
   rw [hk] at hk'
   cases hk'
   have hbs : key.buildSystem = some sys := by simpa [Key.toPinnedSystem, hpin] using hs
-  simp only [Profile.pinnedPreambleChecks, Profile.preambleChecks, Bool.and_eq_true] at hpre
-  obtain ⟨hshards, -, -, -⟩ := Stark.Admissible.batchCoveredOk_spec hpre.1.1
+  simp only [Profile.pinnedPreambleChecks, Bool.and_eq_true] at hpre
+  obtain ⟨hshards, -, -, -⟩ :=
+    Stark.Admissible.batchCoveredOk_spec (Profile.preambleChecks_spec hpre.1).1
   obtain ⟨hlog, hrows, hlk⟩ := Stark.Admissible.rowBudgetOk_spec hpre.2
   rw [aiurProfile_bounds hbs] at hshards hrows hlk
   exact ⟨sys, pb, hs, hb, hshards, hlog, hrows, hlk⟩
