@@ -10074,6 +10074,99 @@ theorem lookup_bvmToTvmPub (vm : BVarMap) (x : Var) :
     | false => exact ih
     | true => rfl
 
+/-- **Call-depth-relative Fir clock bound (`RelClockBound`):**
+- `none`: unconstrained (`True`), used for unbounded backward simulation.
+- `some (slope, slack)`: `k ≤ (slope + 1) * d + slack`.
+Generalizes `TypedBackward.ClockBound (some B)` (`slope = 0`, `k ≤ d + B`) so recursive
+precompile bindings (e.g., `addrNatInsert`, `skipBytesN`, `blake3Hash`) are satisfiable with
+finite `slope` instead of requiring an unsatisfiable uniform `B`. -/
+def RelClockBound (oB : Option (Nat × Nat)) (d k : Nat) : Prop :=
+  match oB with
+  | none => True
+  | some (slope, slack) => k ≤ (slope + 1) * d + slack
+
+theorem RelClockBound.zero {oB : Option (Nat × Nat)} {d : Nat} : RelClockBound oB d 0 := by
+  cases oB with
+  | none => trivial
+  | some ss => exact Nat.zero_le _
+
+theorem RelClockBound.of_le_slack {slope slack k : Nat} (h : k ≤ slack) :
+    RelClockBound (some (slope, slack)) 0 k := by
+  simpa [RelClockBound] using h
+
+theorem RelClockBound.mono_bound {oB : Option (Nat × Nat)} {d₁ d₂ k : Nat}
+    (hle : d₁ ≤ d₂) (h : RelClockBound oB d₁ k) : RelClockBound oB d₂ k := by
+  cases oB with
+  | none => trivial
+  | some ss =>
+    dsimp only [RelClockBound] at h ⊢
+    exact Nat.le_trans h (Nat.add_le_add_right (Nat.mul_le_mul_left (ss.1 + 1) hle) ss.2)
+
+theorem RelClockBound.max {oB : Option (Nat × Nat)} {d k₁ k₂ : Nat}
+    (h₁ : RelClockBound oB d k₁) (h₂ : RelClockBound oB d k₂) :
+    RelClockBound oB d (Nat.max k₁ k₂) := by
+  cases oB with
+  | none => trivial
+  | some ss =>
+    dsimp only [RelClockBound] at h₁ h₂ ⊢
+    exact Nat.max_le.mpr ⟨h₁, h₂⟩
+
+theorem RelClockBound.succ {oB : Option (Nat × Nat)} {d k : Nat}
+    (h : RelClockBound oB d k) : RelClockBound oB (d + 1) (k + 1) := by
+  cases oB with
+  | none => trivial
+  | some ss =>
+    dsimp only [RelClockBound] at h ⊢
+    rw [Nat.mul_add, Nat.mul_one]
+    omega
+
+theorem RelClockBound.succ_of_lt {oB : Option (Nat × Nat)} {d₁ d₂ k : Nat}
+    (hlt : d₁ < d₂) (h : RelClockBound oB d₁ k) : RelClockBound oB d₂ (k + 1) :=
+  (h.succ).mono_bound hlt
+
+theorem RelClockBound.of_clockBound {B d k : Nat} (h : ClockBound (some B) d k) :
+    RelClockBound (some (0, B)) d k := by
+  simpa [ClockBound, RelClockBound] using h
+
+theorem RelClockBound.mono_params {s₁ s₂ b₁ b₂ d k : Nat}
+    (hs : s₁ ≤ s₂) (hb : b₁ ≤ b₂) (h : RelClockBound (some (s₁, b₁)) d k) :
+    RelClockBound (some (s₂, b₂)) d k := by
+  dsimp only [RelClockBound] at h ⊢
+  have hm : (s₁ + 1) * d ≤ (s₂ + 1) * d := Nat.mul_le_mul_right d (Nat.add_le_add_right hs 1)
+  omega
+
+/-- Ambient upper-heap relation threaded through backward simulation so active `ptrEq` wrappers
+can bound constructor depth via the final trace ROM heap without restricting intermediate heaps. -/
+def HeapBelow {F : Type} (oH : Option (Heap F)) (h : Heap F) : Prop :=
+  match oH with
+  | none => True
+  | some H => Heap.Extends h H
+
+theorem HeapBelow.none {F : Type} (h : Heap F) : HeapBelow (none : Option (Heap F)) h := trivial
+
+theorem HeapBelow.refl {F : Type} (H : Heap F) : HeapBelow (some H) H := Heap.Extends.refl H
+
+theorem HeapBelow.of_extends {F : Type} {oH : Option (Heap F)} {h₁ h₂ : Heap F}
+    (ext : Heap.Extends h₁ h₂) (hb : HeapBelow oH h₂) : HeapBelow oH h₁ := by
+  cases oH with
+  | none => trivial
+  | some H => exact ext.trans hb
+
+mutual
+
+/-- Structural constructor depth of a `Fir.Val` (counting `.ctor` layers only; `.lit (.nat n)`
+and `.lit (.str _)` have depth `0` since `natBeq`/`natBle` compare them in O(1) Fir steps). -/
+def firValCtorDepth : Fir.Val → Nat
+  | .erased => 0
+  | .lit _ => 0
+  | .ctor _ fs => 1 + firValCtorDepthList fs
+
+def firValCtorDepthList : List Fir.Val → Nat
+  | [] => 0
+  | v :: vs => Nat.max (firValCtorDepth v) (firValCtorDepthList vs)
+
+end
+
 variable {F : Type} [Field F]
 
 /-- BigNat-aware lexical environment relation. Intentionally omits a fixed `rep_eq` field so
@@ -10400,12 +10493,13 @@ theorem BLoadedRel.insert {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
     refine ⟨ny, vyVal, nd, hvm, hptrY, hρY, ?_, hnd⟩
     simp only [List.find?_cons, hneVxB]; exact hloc
 
-/-- Depth-indexed BigNat-aware join-point stack relation with optional Fir clock bound `oB`. -/
+/-- Depth-indexed BigNat-aware join-point stack relation with optional ambient heap `oH` and
+relative Fir clock bound `oB`. -/
 inductive BJEnvRel (P : Program) (cert : ShapeCert) (plan : BigNatPlan) (fast : FastRepEnv)
-    (world : World F) [DecidableEq F] (oB : Option Nat) :
+    (world : World F) [DecidableEq F] (oH : Option (Heap F)) (oB : Option (Nat × Nat)) :
     Nat → Heap F → FunId → List BJEntry → List Fir.JEntry → Environment F Nat → Prop where
   | nil {d : Nat} {h : Heap F} {fid : FunId} {locals : Environment F Nat} :
-      BJEnvRel P cert plan fast world oB d h fid [] [] locals
+      BJEnvRel P cert plan fast world oH oB d h fid [] [] locals
   | cons {d : Nat} {h : Heap F} {fid : FunId} {ji : BJEntry} {jrest : List BJEntry}
       {je : Fir.JEntry} {Jrest : List Fir.JEntry} {locals localsDef : Environment F Nat}
       (idEq : ji.id = je.id)
@@ -10422,19 +10516,21 @@ inductive BJEnvRel (P : Program) (cert : ShapeCert) (plan : BigNatPlan) (fast : 
           BTVRs P cert plan fast h1 ji.paramReps vs ws →
           Fir.Shape.ValsOk cert dummyEnc ((cert.fn fid).join je.id) vs →
           EvalFnN world d' (qualified ji.fnName) (capWs ++ ws) h1 r h2 →
-          ∃ k v, ClockBound oB d' k ∧
+          HeapBelow oH h2 →
+          ∃ k v, RelClockBound oB d' k ∧
             Fir.eval P k (Fir.bindAll je.env je.params vs) (je.after Jrest) je.body = .ok v ∧
             BTVR P cert plan fast h2 (retBigRep cert plan fast fid) v r)
-      (tail : BJEnvRel P cert plan fast world oB d h fid jrest Jrest locals) :
-      BJEnvRel P cert plan fast world oB d h fid (ji :: jrest) (je :: Jrest) locals
+      (tail : BJEnvRel P cert plan fast world oH oB d h fid jrest Jrest locals) :
+      BJEnvRel P cert plan fast world oH oB d h fid (ji :: jrest) (je :: Jrest) locals
 
 variable [DecidableEq F]
 
 theorem BJEnvRel.extend {P : Program} {cert : ShapeCert} {plan : BigNatPlan} {fast : FastRepEnv}
-    {world : World F} {oB : Option Nat} {d : Nat} {h h' : Heap F} (ext : Heap.Extends h h')
+    {world : World F} {oH : Option (Heap F)} {oB : Option (Nat × Nat)} {d : Nat} {h h' : Heap F}
+    (ext : Heap.Extends h h')
     {fid : FunId} {jenv : List BJEntry} {J : List Fir.JEntry} {locals : Environment F Nat}
-    (hr : BJEnvRel P cert plan fast world oB d h fid jenv J locals) :
-    BJEnvRel P cert plan fast world oB d h' fid jenv J locals := by
+    (hr : BJEnvRel P cert plan fast world oH oB d h fid jenv J locals) :
+    BJEnvRel P cert plan fast world oH oB d h' fid jenv J locals := by
   induction hr with
   | nil => exact .nil
   | cons idEq fnQual pOk pRep rEq retEq ca snd _ ih =>
@@ -10442,11 +10538,11 @@ theorem BJEnvRel.extend {P : Program} {cert : ShapeCert} {plan : BigNatPlan} {fa
       (fun d' hd' h1 ext1 => snd d' hd' h1 (ext.trans ext1)) ih
 
 theorem BJEnvRel.mono_depth {P : Program} {cert : ShapeCert} {plan : BigNatPlan} {fast : FastRepEnv}
-    {world : World F} {oB : Option Nat} {d₁ d₂ : Nat} (hle : d₁ ≤ d₂)
+    {world : World F} {oH : Option (Heap F)} {oB : Option (Nat × Nat)} {d₁ d₂ : Nat} (hle : d₁ ≤ d₂)
     {h : Heap F} {fid : FunId} {jenv : List BJEntry} {J : List Fir.JEntry}
     {locals : Environment F Nat}
-    (hr : BJEnvRel P cert plan fast world oB d₂ h fid jenv J locals) :
-    BJEnvRel P cert plan fast world oB d₁ h fid jenv J locals := by
+    (hr : BJEnvRel P cert plan fast world oH oB d₂ h fid jenv J locals) :
+    BJEnvRel P cert plan fast world oH oB d₁ h fid jenv J locals := by
   induction hr with
   | nil => exact .nil
   | cons idEq fnQual pOk pRep rEq retEq ca snd _ ih =>
@@ -10454,12 +10550,12 @@ theorem BJEnvRel.mono_depth {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
       (fun d' hd' => snd d' (Nat.lt_of_lt_of_le hd' hle)) ih
 
 theorem BJEnvRel.cons_unused {P : Program} {cert : ShapeCert} {plan : BigNatPlan} {fast : FastRepEnv}
-    {world : World F} {oB : Option Nat} {d : Nat} {h : Heap F} {fid : FunId}
-    {jenv : List BJEntry} {J : List Fir.JEntry} {locals : Environment F Nat}
+    {world : World F} {oH : Option (Heap F)} {oB : Option (Nat × Nat)} {d : Nat} {h : Heap F}
+    {fid : FunId} {jenv : List BJEntry} {J : List Fir.JEntry} {locals : Environment F Nat}
     {nx : String} {wx : SourceValue F}
     (hfresh : nx ∉ jenv.flatMap (fun je => je.capVars.map Prod.fst))
-    (hr : BJEnvRel P cert plan fast world oB d h fid jenv J locals) :
-    BJEnvRel P cert plan fast world oB d h fid jenv J ((nx, wx) :: locals) := by
+    (hr : BJEnvRel P cert plan fast world oH oB d h fid jenv J locals) :
+    BJEnvRel P cert plan fast world oH oB d h fid jenv J ((nx, wx) :: locals) := by
   induction hr with
   | nil => exact .nil
   | cons idEq fnQual pOk pRep rEq retEq ca snd _ ih =>
@@ -10467,23 +10563,24 @@ theorem BJEnvRel.cons_unused {P : Program} {cert : ShapeCert} {plan : BigNatPlan
     exact .cons idEq fnQual pOk pRep rEq retEq (ca.cons_unused hfresh.1) snd (ih hfresh.2)
 
 theorem BJEnvRel.of_capZip {P : Program} {cert : ShapeCert} {plan : BigNatPlan} {fast : FastRepEnv}
-    {world : World F} {oB : Option Nat} {d : Nat} {h : Heap F} {fid : FunId}
-    {jenv : List BJEntry} {J : List Fir.JEntry} {locals : Environment F Nat}
+    {world : World F} {oH : Option (Heap F)} {oB : Option (Nat × Nat)} {d : Nat} {h : Heap F}
+    {fid : FunId} {jenv : List BJEntry} {J : List Fir.JEntry} {locals : Environment F Nat}
     {capNames : List String} {capVals : List (SourceValue F)}
     (hnd : capNames.Nodup) (hcap : Backward.EvalCapArgs locals capNames capVals)
-    (hr : BJEnvRel P cert plan fast world oB d h fid jenv J locals) :
-    BJEnvRel P cert plan fast world oB d h fid jenv J (capNames.zip capVals) := by
+    (hr : BJEnvRel P cert plan fast world oH oB d h fid jenv J locals) :
+    BJEnvRel P cert plan fast world oH oB d h fid jenv J (capNames.zip capVals) := by
   induction hr with
   | nil => exact .nil
   | cons idEq fnQual pOk pRep rEq retEq ca snd _ ih =>
     exact .cons idEq fnQual pOk pRep rEq retEq (ca.of_capZip hnd hcap) snd (ih hcap)
 
 theorem BJEnvRel.append_right {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
-    {fast : FastRepEnv} {world : World F} {oB : Option Nat} {d : Nat} {h : Heap F} {fid : FunId}
+    {fast : FastRepEnv} {world : World F} {oH : Option (Heap F)} {oB : Option (Nat × Nat)}
+    {d : Nat} {h : Heap F} {fid : FunId}
     {jenv : List BJEntry} {J : List Fir.JEntry} {base extra : Environment F Nat}
     (hdisj : ∀ p ∈ extra, p.1 ∉ jenv.flatMap (fun je => je.capVars.map Prod.fst))
-    (hr : BJEnvRel P cert plan fast world oB d h fid jenv J base) :
-    BJEnvRel P cert plan fast world oB d h fid jenv J (base ++ extra) := by
+    (hr : BJEnvRel P cert plan fast world oH oB d h fid jenv J base) :
+    BJEnvRel P cert plan fast world oH oB d h fid jenv J (base ++ extra) := by
   induction hr with
   | nil => exact .nil
   | cons idEq fnQual pOk pRep rEq retEq ca snd _ ih =>
@@ -10493,9 +10590,10 @@ theorem BJEnvRel.append_right {P : Program} {cert : ShapeCert} {plan : BigNatPla
       (ih (fun p hp hm => hdisj p hp (List.mem_append_right _ hm)))
 
 theorem BJEnvRel.find_lookup {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
-    {fast : FastRepEnv} {world : World F} {oB : Option Nat} {d : Nat} {h : Heap F} {fid : FunId}
+    {fast : FastRepEnv} {world : World F} {oH : Option (Heap F)} {oB : Option (Nat × Nat)}
+    {d : Nat} {h : Heap F} {fid : FunId}
     {jenv : List BJEntry} {J : List Fir.JEntry} {locals : Environment F Nat}
-    (hr : BJEnvRel P cert plan fast world oB d h fid jenv J locals)
+    (hr : BJEnvRel P cert plan fast world oH oB d h fid jenv J locals)
     {j : JoinId} {ji : BJEntry} (hfind : jenv.find? (·.id == j) = some ji) :
     ∃ je Jrest localsDef,
       Fir.lookupJ j J = some (je, Jrest) ∧
@@ -10511,7 +10609,8 @@ theorem BJEnvRel.find_lookup {P : Program} {cert : ShapeCert} {plan : BigNatPlan
           BTVRs P cert plan fast h1 ji.paramReps vs ws →
           Fir.Shape.ValsOk cert dummyEnc ((cert.fn fid).join j) vs →
           EvalFnN world d' (qualified ji.fnName) (capWs ++ ws) h1 r h2 →
-          ∃ k v, ClockBound oB d' k ∧
+          HeapBelow oH h2 →
+          ∃ k v, RelClockBound oB d' k ∧
             Fir.eval P k (Fir.bindAll je.env je.params vs) (je.after Jrest) je.body = .ok v ∧
             BTVR P cert plan fast h2 (retBigRep cert plan fast fid) v r) := by
   induction hr with
@@ -10813,7 +10912,7 @@ variable {F : Type} [Field F] [DecidableEq F]
 /-- Backward simulation of `TypedLower.coerceE` directly on `BTVR` and `BigLoweredWorld`
 for any `isNatCoreRep` source and target representations (excluding `.obj → .w8`/`.w16`,
 which `BigNatLower.coerceBigE` lowers via `obj_to_field` + `check_u8`/`check_u16`). -/
-theorem eval_coerceE_base {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
+theorem eval_coerceE_base_ext {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
     {lp : LoweredProgram} {plan : BigNatPlan} {world : World F} {boundFids : List FunId}
     (fc : FieldCompatible64 F) (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan)
@@ -10826,7 +10925,7 @@ theorem eval_coerceE_base {P : Program} {cert : ShapeCert} {sched : CircuitSched
     (hNotObjW : fromR = .obj → toR ≠ .w8 ∧ toR ≠ .w16)
     (hdem : DemandLe st'.demand lp.demand)
     (ev : EvalExprN world dDepth [] locals (qualifyExprF F res) h r h')
-    (he : ∀ w0 hm, EvalExprN world dDepth [] locals (qualifyExprF F e) h w0 hm →
+    (he : ∀ w0 hm, Heap.Extends hm h' → EvalExprN world dDepth [] locals (qualifyExprF F e) h w0 hm →
       ∃ v, Q v ∧ BTVR P cert plan (bigFast P cert) hm (.base fromR) v w0 ∧ Heap.Extends h hm)
     (hTarget : ∀ v, Q v → BCoerceTargetOk P cert (scanFeatures P) (.base toR) v) :
     ∃ v, Q v ∧ BTVR P cert plan (bigFast P cert) h' (.base toR) v r ∧ Heap.Extends h h' := by
@@ -10841,7 +10940,7 @@ theorem eval_coerceE_base {P : Program} {cert : ShapeCert} {sched : CircuitSched
     obtain ⟨rfl, rfl⟩ := hco
     have hfrEq : fromR = toR := beq_iff_eq.mp heq
     subst hfrEq
-    exact he r h' ev
+    exact he r h' (Heap.Extends.refl _) ev
   · simp only [heq, Bool.false_eq_true, ↓reduceIte] at hco
     have go : ∀ (fromR toR : Rep)
         {fL : {α : Type} → Except String α → TLowerM α}
@@ -10934,7 +11033,7 @@ theorem eval_coerceE_base {P : Program} {cert : ShapeCert} {sched : CircuitSched
         isNatCoreRep fromR = true →
         isNatCoreRep toR = true →
         (fromR = .obj → toR ≠ .w8 ∧ toR ≠ .w16) →
-        (∀ w0 hm, EvalExprN world dDepth [] locals (qualifyExprF F e) h w0 hm →
+        (∀ w0 hm, Heap.Extends hm h' → EvalExprN world dDepth [] locals (qualifyExprF F e) h w0 hm →
           ∃ v, Q v ∧ BTVR P cert plan fast hm (.base fromR) v w0 ∧ Heap.Extends h hm) →
         (∀ v, Q v → BCoerceTargetOk P cert feat (.base toR) v) →
         ∃ v, Q v ∧ BTVR P cert plan fast h' (.base toR) v r ∧ Heap.Extends h h' := by
@@ -10951,7 +11050,7 @@ theorem eval_coerceE_base {P : Program} {cert : ShapeCert} {sched : CircuitSched
         simp only [seqE, erasedE, mk, qualifyExprF, qualifyExpr, qualifyPat, hqObj,
           Option.map_some, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map] at ev
         obtain ⟨w0, hm, evE, evEr⟩ := evalExprN_let_wildcard_inv ev
-        obtain ⟨v, hvQ, hb, ext1⟩ := he w0 hm evE
+        obtain ⟨v, hvQ, hb, ext1⟩ := he w0 hm evEr.heap_extends evE
         obtain ⟨rfl, rfl⟩ := BTVR_irr_inv hb
         obtain ⟨ws, hargs, rfl⟩ := evalExprN_construct_inv evEr
         cases hargs
@@ -10963,7 +11062,7 @@ theorem eval_coerceE_base {P : Program} {cert : ShapeCert} {sched : CircuitSched
             (simp only [hab, ↓reduceIte, pure, StateT.pure, Except.pure, Except.ok.injEq,
               Prod.mk.injEq] at h0; exact h0.1.symm)
         subst hres
-        obtain ⟨v, hvQ, hb, ext⟩ := he r h' ev
+        obtain ⟨v, hvQ, hb, ext⟩ := he r h' (Heap.Extends.refl _) ev
         obtain ⟨n, hmin, rfl, rfl⟩ := BTVR_nat_inv hb
         have hn : n < natLimit := (Nat.lt_min.mp hmin).2
         exact ⟨.lit (.nat n), hvQ, .nat ((hTarget _ hvQ).nat_bound hn), ext⟩
@@ -10972,7 +11071,7 @@ theorem eval_coerceE_base {P : Program} {cert : ShapeCert} {sched : CircuitSched
         by_cases ha : a ≤ 256
         · simp only [ha, ↓reduceIte, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h0
           obtain ⟨rfl, rfl⟩ := h0
-          obtain ⟨v, hvQ, hb, ext⟩ := he r h' ev
+          obtain ⟨v, hvQ, hb, ext⟩ := he r h' (Heap.Extends.refl _) ev
           obtain ⟨n, hmin, rfl, rfl⟩ := BTVR_nat_inv hb
           have hsm : n < a := (Nat.lt_min.mp hmin).1
           exact ⟨.lit (.nat n), hvQ, .w8 (by omega), ext⟩
@@ -10983,7 +11082,7 @@ theorem eval_coerceE_base {P : Program} {cert : ShapeCert} {sched : CircuitSched
           simp only [letE, seqE, callE, vE, qualifyExprF, qualifyExpr, qualifyPat, hqU8,
             Option.map_some, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map] at ev
           obtain ⟨w0, hm, evE, evBody⟩ := evalExprN_let_bind_inv ev
-          obtain ⟨v, hvQ, hb, ext1⟩ := he w0 hm evE
+          obtain ⟨v, hvQ, hb, ext1⟩ := he w0 hm evBody.heap_extends evE
           obtain ⟨n, hmin, rfl, rfl⟩ := BTVR_nat_inv hb
           have hn : n < natLimit := (Nat.lt_min.mp hmin).2
           obtain ⟨_, hm2, evChk, evRet⟩ := evalExprN_let_wildcard_inv evBody
@@ -11006,7 +11105,7 @@ theorem eval_coerceE_base {P : Program} {cert : ShapeCert} {sched : CircuitSched
         by_cases ha : a ≤ 65536
         · simp only [ha, ↓reduceIte, pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h0
           obtain ⟨rfl, rfl⟩ := h0
-          obtain ⟨v, hvQ, hb, ext⟩ := he r h' ev
+          obtain ⟨v, hvQ, hb, ext⟩ := he r h' (Heap.Extends.refl _) ev
           obtain ⟨n, hmin, rfl, rfl⟩ := BTVR_nat_inv hb
           have hsm : n < a := (Nat.lt_min.mp hmin).1
           exact ⟨.lit (.nat n), hvQ, .w16 (by omega), ext⟩
@@ -11017,7 +11116,7 @@ theorem eval_coerceE_base {P : Program} {cert : ShapeCert} {sched : CircuitSched
           simp only [letE, seqE, callE, vE, qualifyExprF, qualifyExpr, qualifyPat, hqU16,
             Option.map_some, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map] at ev
           obtain ⟨w0, hm, evE, evBody⟩ := evalExprN_let_bind_inv ev
-          obtain ⟨v, hvQ, hb, ext1⟩ := he w0 hm evE
+          obtain ⟨v, hvQ, hb, ext1⟩ := he w0 hm evBody.heap_extends evE
           obtain ⟨n, hmin, rfl, rfl⟩ := BTVR_nat_inv hb
           have hn : n < natLimit := (Nat.lt_min.mp hmin).2
           obtain ⟨_, hm2, evChk, evRet⟩ := evalExprN_let_wildcard_inv evBody
@@ -11045,20 +11144,20 @@ theorem eval_coerceE_base {P : Program} {cert : ShapeCert} {sched : CircuitSched
         obtain ⟨ws, hargs, rfl⟩ := evalExprN_construct_inv ev
         cases hargs with | cons evE htl =>
         cases htl
-        obtain ⟨v, hvQ, hb, ext1⟩ := he _ h' evE
+        obtain ⟨v, hvQ, hb, ext1⟩ := he _ h' (Heap.Extends.refl _) evE
         obtain ⟨n, hmin, rfl, rfl⟩ := BTVR_nat_inv hb
         have hn : n < natLimit := (Nat.lt_min.mp hmin).2
         exact ⟨.lit (.nat n), hvQ, .obj (.nat hn), ext1⟩
       · -- .w8, .nat b
         simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h0
         obtain ⟨rfl, rfl⟩ := h0
-        obtain ⟨v, hvQ, hb, ext⟩ := he r h' ev
+        obtain ⟨v, hvQ, hb, ext⟩ := he r h' (Heap.Extends.refl _) ev
         obtain ⟨n, hn8, rfl, rfl⟩ := BTVR_w8_inv hb
         exact ⟨.lit (.nat n), hvQ, .nat ((hTarget _ hvQ).nat_bound (lt_trans hn8 (by decide))), ext⟩
       · -- .w8, .w16
         simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h0
         obtain ⟨rfl, rfl⟩ := h0
-        obtain ⟨v, hvQ, hb, ext⟩ := he r h' ev
+        obtain ⟨v, hvQ, hb, ext⟩ := he r h' (Heap.Extends.refl _) ev
         obtain ⟨n, hn8, rfl, rfl⟩ := BTVR_w8_inv hb
         exact ⟨.lit (.nat n), hvQ, .w16 (by omega), ext⟩
       · -- .w8, .obj
@@ -11071,13 +11170,13 @@ theorem eval_coerceE_base {P : Program} {cert : ShapeCert} {sched : CircuitSched
         obtain ⟨ws, hargs, rfl⟩ := evalExprN_construct_inv ev
         cases hargs with | cons evE htl =>
         cases htl
-        obtain ⟨v, hvQ, hb, ext1⟩ := he _ h' evE
+        obtain ⟨v, hvQ, hb, ext1⟩ := he _ h' (Heap.Extends.refl _) evE
         obtain ⟨n, hn8, rfl, rfl⟩ := BTVR_w8_inv hb
         exact ⟨.lit (.nat n), hvQ, .obj (.nat (lt_trans hn8 (by decide))), ext1⟩
       · -- .w16, .nat b
         simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h0
         obtain ⟨rfl, rfl⟩ := h0
-        obtain ⟨v, hvQ, hb, ext⟩ := he r h' ev
+        obtain ⟨v, hvQ, hb, ext⟩ := he r h' (Heap.Extends.refl _) ev
         obtain ⟨n, hn16, rfl, rfl⟩ := BTVR_w16_inv hb
         exact ⟨.lit (.nat n), hvQ, .nat ((hTarget _ hvQ).nat_bound (lt_trans hn16 (by decide))), ext⟩
       · -- .w16, .obj
@@ -11090,7 +11189,7 @@ theorem eval_coerceE_base {P : Program} {cert : ShapeCert} {sched : CircuitSched
         obtain ⟨ws, hargs, rfl⟩ := evalExprN_construct_inv ev
         cases hargs with | cons evE htl =>
         cases htl
-        obtain ⟨v, hvQ, hb, ext1⟩ := he _ h' evE
+        obtain ⟨v, hvQ, hb, ext1⟩ := he _ h' (Heap.Extends.refl _) evE
         obtain ⟨n, hn16, rfl, rfl⟩ := BTVR_w16_inv hb
         exact ⟨.lit (.nat n), hvQ, .obj (.nat (lt_trans hn16 (by decide))), ext1⟩
       · -- .enum ind, .obj
@@ -11108,7 +11207,7 @@ theorem eval_coerceE_base {P : Program} {cert : ShapeCert} {sched : CircuitSched
           obtain ⟨rfl, rfl⟩ := h0
           simp only [matchE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at ev
           obtain ⟨w0, hm, bs, body, evE, hsel, evB⟩ := evalExprN_match_inv ev
-          obtain ⟨v, hvQ, hb, ext1⟩ := he w0 hm evE
+          obtain ⟨v, hvQ, hb, ext1⟩ := he w0 hm evB.heap_extends evE
           obtain ⟨ks', c, idx, entry, hE', hmemC, hget, hkey, har, rfl, rfl⟩ := BTVR_enum_inv hb
           have hksEq : ks = ks' := Option.some.inj (hE.symm.trans hE')
           subst hksEq
@@ -11184,7 +11283,7 @@ theorem eval_coerceE_base {P : Program} {cert : ShapeCert} {sched : CircuitSched
           simp only [callE, qualifyExprF, qualifyExpr, hqD, Option.map_some,
             Aiur.Generic.Expr.map, List.map] at ev
           obtain ⟨d', w0, hm, _, evE, evCal⟩ := evalExprN_call1_inv ev
-          obtain ⟨v, hvQ, hb, ext1⟩ := he w0 hm evE
+          obtain ⟨v, hvQ, hb, ext1⟩ := he w0 hm evCal.heap_extends evE
           have hvf : fast.validDataArr.getD d false = true := (fastRepEnvOk_validData hfok d).trans hv
           obtain ⟨hbObj, ext2⟩ := (eval_bigDataCoerce_N fc lw ps hbc hwf hdemDC d').1 d w0 r hm h' v hvf hb evCal
           exact ⟨v, hvQ, hbObj, ext1.trans ext2⟩
@@ -11198,7 +11297,7 @@ theorem eval_coerceE_base {P : Program} {cert : ShapeCert} {sched : CircuitSched
         simp only [matchE, pC, qualifyExprF, qualifyExpr, qualifyPat, qualifyTy, objTy, hqObj,
           Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map] at ev
         obtain ⟨w0, hm, bs, body, evE, hsel, evB⟩ := evalExprN_match_inv ev
-        obtain ⟨v, hvQ, hb, ext1⟩ := he w0 hm evE
+        obtain ⟨v, hvQ, hb, ext1⟩ := he w0 hm evB.heap_extends evE
         have hvr := BTVR_obj_inv hb
         have hcn := constructorName_objQName
         cases hvr with
@@ -11220,7 +11319,7 @@ theorem eval_coerceE_base {P : Program} {cert : ShapeCert} {sched : CircuitSched
         simp only [matchE, pN, vE, qualifyExprF, qualifyExpr, qualifyPat, qualifyTy, objTy, hqObj,
           Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map] at ev
         obtain ⟨w0, hm, bs, body, evE, hsel, evB⟩ := evalExprN_match_inv ev
-        obtain ⟨v, hvQ, hb, ext1⟩ := he w0 hm evE
+        obtain ⟨v, hvQ, hb, ext1⟩ := he w0 hm evB.heap_extends evE
         have hvr := BTVR_obj_inv hb
         have hcn := constructorName_objQName
         cases hvr with
@@ -11261,7 +11360,7 @@ theorem eval_coerceE_base {P : Program} {cert : ShapeCert} {sched : CircuitSched
           obtain ⟨rfl, rfl⟩ := h0
           simp only [matchE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at ev
           obtain ⟨w0, hm, bs, body, evE, hsel, evB⟩ := evalExprN_match_inv ev
-          obtain ⟨v, hvQ, hb, ext1⟩ := he w0 hm evE
+          obtain ⟨v, hvQ, hb, ext1⟩ := he w0 hm evB.heap_extends evE
           have hvr := BTVR_obj_inv hb
           have hselInv : ∀ (l : List CtorKey) (sa sb : TState) (as0 : List (Lower.Pat × Lower.Expr))
               (bs0 : Environment F Nat) (b0 : Aiur.Generic.Expr F),
@@ -11353,7 +11452,7 @@ theorem eval_coerceE_base {P : Program} {cert : ShapeCert} {sched : CircuitSched
           simp only [callE, qualifyExprF, qualifyExpr, hqD, Option.map_some,
             Aiur.Generic.Expr.map, List.map] at ev
           obtain ⟨d', w0, hm, _, evE, evCal⟩ := evalExprN_call1_inv ev
-          obtain ⟨v, hvQ, hb, ext1⟩ := he w0 hm evE
+          obtain ⟨v, hvQ, hb, ext1⟩ := he w0 hm evCal.heap_extends evE
           have hvf : fast.validDataArr.getD d false = true := (fastRepEnvOk_validData hfok d).trans hv
           obtain ⟨hbD, ext2⟩ := (eval_bigDataCoerce_N fc lw ps hbc hwf hdemDC d').2 d w0 r hm h' v hvf hb
             (hTarget v hvQ) evCal
@@ -11362,9 +11461,29 @@ theorem eval_coerceE_base {P : Program} {cert : ShapeCert} {sched : CircuitSched
           simp [hvf, hfL, throw, throwThe, MonadExceptOf.throw] at h0
     exact go fromR toR hco (fun _ _ => rfl) (fun _ => rfl) (fun _ _ => rfl) hcf hct hNotObjW he hTarget
 
+theorem eval_coerceE_base {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
+    {lp : LoweredProgram} {plan : BigNatPlan} {world : World F} {boundFids : List FunId}
+    (fc : FieldCompatible64 F) (lw : BigLoweredWorld P cert sched lp plan world boundFids)
+    (ps : BigProgramState P cert sched lp plan)
+    (hbc : bigCoreProgram P cert plan = true) (hwf : cert.WF)
+    {fromR toR : Rep} {e : Lower.Expr} {st st' : TState} {res : Lower.Expr}
+    {dDepth : Nat} {locals : Environment F Nat} {h h' : Heap F} {r : SourceValue F}
+    {Q : Fir.Val → Prop}
+    (hco : TypedLower.coerceE { P, cert, feat := scanFeatures P, sched } fromR toR e st = .ok (res, st'))
+    (hcf : isNatCoreRep fromR = true) (hct : isNatCoreRep toR = true)
+    (hNotObjW : fromR = .obj → toR ≠ .w8 ∧ toR ≠ .w16)
+    (hdem : DemandLe st'.demand lp.demand)
+    (ev : EvalExprN world dDepth [] locals (qualifyExprF F res) h r h')
+    (he : ∀ w0 hm, EvalExprN world dDepth [] locals (qualifyExprF F e) h w0 hm →
+      ∃ v, Q v ∧ BTVR P cert plan (bigFast P cert) hm (.base fromR) v w0 ∧ Heap.Extends h hm)
+    (hTarget : ∀ v, Q v → BCoerceTargetOk P cert (scanFeatures P) (.base toR) v) :
+    ∃ v, Q v ∧ BTVR P cert plan (bigFast P cert) h' (.base toR) v r ∧ Heap.Extends h h' :=
+  eval_coerceE_base_ext fc lw ps hbc hwf hco hcf hct hNotObjW hdem ev (fun w0 hm _ evE => he w0 hm evE) hTarget
+
 /-- Full backward simulation of `BigNatLower.coerceBigE` for all `isBigCoreRep` pairs
-(covering `.bigNat ↔ .base _`, `.obj ↔ .nat/.w8/.w16/.data`, and all base coercions). -/
-theorem eval_coerceBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
+(covering `.bigNat ↔ .base _`, `.obj ↔ .nat/.w8/.w16/.data`, and all base coercions),
+providing `Heap.Extends hm h'` to the inner expression hypothesis `he`. -/
+theorem eval_coerceBigE_ext {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
     {lp : LoweredProgram} {plan : BigNatPlan} {world : World F} {boundFids : List FunId}
     (fc : FieldCompatible64 F) (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan)
@@ -11377,7 +11496,7 @@ theorem eval_coerceBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedul
     (hcf : isBigCoreRep fromR = true) (hct : isBigCoreRep toR = true)
     (hdem : DemandLe st'.base.demand lp.demand) (hfl : BFlagsLe st' ps.stFinal)
     (ev : EvalExprN world dDepth [] locals (qualifyExprF F res) h r h')
-    (he : ∀ w0 hm, EvalExprN world dDepth [] locals (qualifyExprF F e) h w0 hm →
+    (he : ∀ w0 hm, Heap.Extends hm h' → EvalExprN world dDepth [] locals (qualifyExprF F e) h w0 hm →
       ∃ v, Q v ∧ BTVR P cert plan (bigFast P cert) hm fromR v w0 ∧ Heap.Extends h hm)
     (hTarget : ∀ v, Q v → BCoerceTargetOk P cert (scanFeatures P) toR v) :
     ∃ v, Q v ∧ BTVR P cert plan (bigFast P cert) h' toR v r ∧ Heap.Extends h h' := by
@@ -11391,7 +11510,7 @@ theorem eval_coerceBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedul
     obtain ⟨rfl, rfl⟩ := hco
     have hfrEq : fromR = toR := beq_iff_eq.mp heq
     subst hfrEq
-    exact he r h' ev
+    exact he r h' (Heap.Extends.refl _) ev
   · simp only [heq, Bool.false_eq_true, ↓reduceIte] at hco
     have hMarkObj2F : ∀ {fM : BLowerM Unit} {s0 s1 : BState},
         fM s0 = .ok ((), s1) →
@@ -11430,7 +11549,7 @@ theorem eval_coerceBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedul
           simp only [callE, qualifyExprF, qualifyExpr, hqK2F, Option.map_some,
             Aiur.Generic.Expr.map, List.map] at ev
           obtain ⟨_, vp, hm, _, evE, cal⟩ := evalExprN_call1_inv ev
-          obtain ⟨v, hvQ, hb, ext1⟩ := he vp hm evE
+          obtain ⟨v, hvQ, hb, ext1⟩ := he vp hm cal.heap_extends evE
           obtain ⟨n, rfl, hp⟩ := BTVR_bigNat_inv hb
           obtain ⟨ext2, hn, rfl⟩ := kp.klimbs_to_field n vp hm _ _ hp cal.toEvalFn
           exact ⟨.lit (.nat n), hvQ, .nat ((hTarget _ hvQ).nat_bound hn), ext1.trans ext2⟩
@@ -11455,7 +11574,7 @@ theorem eval_coerceBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedul
             Option.map_some, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map] at ev
           obtain ⟨w0, hm, evK2F, evBody⟩ := evalExprN_let_bind_inv ev
           obtain ⟨_, vp, hm0, _, evE, calK⟩ := evalExprN_call1_inv evK2F
-          obtain ⟨v, hvQ, hb, ext1⟩ := he vp hm0 evE
+          obtain ⟨v, hvQ, hb, ext1⟩ := he vp hm0 (calK.heap_extends.trans evBody.heap_extends) evE
           obtain ⟨n, rfl, hp⟩ := BTVR_bigNat_inv hb
           obtain ⟨ext2, hn, rfl⟩ := kp.klimbs_to_field n vp hm0 _ _ hp calK.toEvalFn
           obtain ⟨_, hm2, evChk, evRet⟩ := evalExprN_let_wildcard_inv evBody
@@ -11493,7 +11612,7 @@ theorem eval_coerceBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedul
             Option.map_some, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map] at ev
           obtain ⟨w0, hm, evK2F, evBody⟩ := evalExprN_let_bind_inv ev
           obtain ⟨_, vp, hm0, _, evE, calK⟩ := evalExprN_call1_inv evK2F
-          obtain ⟨v, hvQ, hb, ext1⟩ := he vp hm0 evE
+          obtain ⟨v, hvQ, hb, ext1⟩ := he vp hm0 (calK.heap_extends.trans evBody.heap_extends) evE
           obtain ⟨n, rfl, hp⟩ := BTVR_bigNat_inv hb
           obtain ⟨ext2, hn, rfl⟩ := kp.klimbs_to_field n vp hm0 _ _ hp calK.toEvalFn
           obtain ⟨_, hm2, evChk, evRet⟩ := evalExprN_let_wildcard_inv evBody
@@ -11519,7 +11638,7 @@ theorem eval_coerceBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedul
           simp only [callE, qualifyExprF, qualifyExpr, hqK2O, Option.map_some,
             Aiur.Generic.Expr.map, List.map] at ev
           obtain ⟨_, vp, hm, _, evE, cal⟩ := evalExprN_call1_inv ev
-          obtain ⟨v, hvQ, hb, ext1⟩ := he vp hm evE
+          obtain ⟨v, hvQ, hb, ext1⟩ := he vp hm cal.heap_extends evE
           obtain ⟨n, rfl, hp⟩ := BTVR_bigNat_inv hb
           obtain ⟨rfl, hbvr⟩ := eval_klimbsToObj kp
             (ps.hasKlimbsSingleToObj lw (Or.inl hneedK2O))
@@ -11539,7 +11658,7 @@ theorem eval_coerceBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedul
           simp only [callE, qualifyExprF, qualifyExpr, hqF2K, Option.map_some,
             Aiur.Generic.Expr.map, List.map] at ev
           obtain ⟨_, vf, hm, _, evE, cal⟩ := evalExprN_call1_inv ev
-          obtain ⟨v, hvQ, hb, ext1⟩ := he vf hm evE
+          obtain ⟨v, hvQ, hb, ext1⟩ := he vf hm cal.heap_extends evE
           obtain ⟨n, _, hn, rfl, rfl⟩ := hb.fieldNat_inv rfl
           obtain ⟨ext2, n', hn', hfeq, hlimbs⟩ := kp.klimbs_of_field _ _ _ _ cal.toEvalFn
           have hnn : n = n' := fc.natCast_inj56 hn hn' (Value.field.inj hfeq)
@@ -11554,7 +11673,7 @@ theorem eval_coerceBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedul
           simp only [callE, qualifyExprF, qualifyExpr, hqO2K, Option.map_some,
             Aiur.Generic.Expr.map, List.map] at ev
           obtain ⟨_, vo, hm, _, evE, cal⟩ := evalExprN_call1_inv ev
-          obtain ⟨v, hvQ, hb, ext1⟩ := he vo hm evE
+          obtain ⟨v, hvQ, hb, ext1⟩ := he vo hm cal.heap_extends evE
           obtain ⟨n, rfl, ext2, hlimbs⟩ := eval_objToKlimbs fc kp
             (ps.hasObjToKlimbs lw (Or.inl hneedO2K)) (BTVR_obj_inv hb) cal.toEvalFn
           exact ⟨.lit (.nat n), hvQ, .bigNat hlimbs, ext1.trans ext2⟩
@@ -11569,7 +11688,7 @@ theorem eval_coerceBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedul
           | irr | nat _ | w8 | w16 | «enum» _ | data _ | obj =>
             dsimp only at hco
             obtain ⟨b', hm, rfl⟩ := liftBase_ok_inv hco (fun _ _ => rfl)
-            exact eval_coerceE_base fc lw ps hbc hwf hm hcfB hctB (fun h0 => by cases h0) hdem ev he hTarget
+            exact eval_coerceE_base_ext fc lw ps hbc hwf hm hcfB hctB (fun h0 => by cases h0) hdem ev he hTarget
         | data d =>
           cases r2 with
           | obj =>
@@ -11590,7 +11709,7 @@ theorem eval_coerceBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedul
               simp only [callE, qualifyExprF, qualifyExpr, hqD, Option.map_some,
                 Aiur.Generic.Expr.map, List.map] at ev
               obtain ⟨d', w0, hm, _, evE, cal⟩ := evalExprN_call1_inv ev
-              obtain ⟨v, hvQ, hb, ext1⟩ := he w0 hm evE
+              obtain ⟨v, hvQ, hb, ext1⟩ := he w0 hm cal.heap_extends evE
               obtain ⟨hbObj, ext2⟩ := (eval_bigDataCoerce_N fc lw ps hbc hwf hdemDC d').1 d w0 r hm h' v hv hb cal
               exact ⟨v, hvQ, hbObj, ext1.trans ext2⟩
             · simp only [hv, Bool.false_eq_true, ↓reduceIte] at hco
@@ -11599,14 +11718,14 @@ theorem eval_coerceBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedul
           | irr | nat _ | w8 | w16 | «enum» _ | data _ =>
             dsimp only at hco
             obtain ⟨b', hm, rfl⟩ := liftBase_ok_inv hco (fun _ _ => rfl)
-            exact eval_coerceE_base fc lw ps hbc hwf hm hcfB hctB (fun h0 => by cases h0) hdem ev he hTarget
+            exact eval_coerceE_base_ext fc lw ps hbc hwf hm hcfB hctB (fun h0 => by cases h0) hdem ev he hTarget
         | obj =>
           cases r2 with
           | w32 | w64 => simp [isNatCoreRep] at hctB
           | irr | «enum» _ | obj =>
             dsimp only at hco
             obtain ⟨b', hm, rfl⟩ := liftBase_ok_inv hco (fun _ _ => rfl)
-            exact eval_coerceE_base fc lw ps hbc hwf hm hcfB hctB (fun _ => ⟨by simp, by simp⟩) hdem ev he hTarget
+            exact eval_coerceE_base_ext fc lw ps hbc hwf hm hcfB hctB (fun _ => ⟨by simp, by simp⟩) hdem ev he hTarget
           | nat b =>
             obtain ⟨_, s1, hm1, hco⟩ := bBind_step_inv hco
             simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hco
@@ -11616,7 +11735,7 @@ theorem eval_coerceBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedul
             simp only [callE, qualifyExprF, qualifyExpr, hqO2F, Option.map_some,
               Aiur.Generic.Expr.map, List.map] at ev
             obtain ⟨_, vo, hm, _, evE, cal⟩ := evalExprN_call1_inv ev
-            obtain ⟨v, hvQ, hb, ext1⟩ := he vo hm evE
+            obtain ⟨v, hvQ, hb, ext1⟩ := he vo hm cal.heap_extends evE
             obtain ⟨n, rfl, hn, rfl, ext2⟩ := eval_objToField kp
               (ps.hasObjToField lw (Or.inl hneedO2F)) (BTVR_obj_inv hb) cal.toEvalFn
             exact ⟨.lit (.nat n), hvQ, .nat ((hTarget _ hvQ).nat_bound hn), ext1.trans ext2⟩
@@ -11644,7 +11763,7 @@ theorem eval_coerceBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedul
               Option.map_some, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map] at ev
             obtain ⟨w0, hm, evO2F, evBody⟩ := evalExprN_let_bind_inv ev
             obtain ⟨_, vo, hm0, _, evE, calO⟩ := evalExprN_call1_inv evO2F
-            obtain ⟨v, hvQ, hb, ext1⟩ := he vo hm0 evE
+            obtain ⟨v, hvQ, hb, ext1⟩ := he vo hm0 (calO.heap_extends.trans evBody.heap_extends) evE
             obtain ⟨n, rfl, hn, rfl, ext2⟩ := eval_objToField kp
               (ps.hasObjToField lw (Or.inl hneedO2F)) (BTVR_obj_inv hb) calO.toEvalFn
             obtain ⟨_, hm2, evChk, evRet⟩ := evalExprN_let_wildcard_inv evBody
@@ -11685,7 +11804,7 @@ theorem eval_coerceBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedul
               Option.map_some, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map] at ev
             obtain ⟨w0, hm, evO2F, evBody⟩ := evalExprN_let_bind_inv ev
             obtain ⟨_, vo, hm0, _, evE, calO⟩ := evalExprN_call1_inv evO2F
-            obtain ⟨v, hvQ, hb, ext1⟩ := he vo hm0 evE
+            obtain ⟨v, hvQ, hb, ext1⟩ := he vo hm0 (calO.heap_extends.trans evBody.heap_extends) evE
             obtain ⟨n, rfl, hn, rfl, ext2⟩ := eval_objToField kp
               (ps.hasObjToField lw (Or.inl hneedO2F)) (BTVR_obj_inv hb) calO.toEvalFn
             obtain ⟨_, hm2, evChk, evRet⟩ := evalExprN_let_wildcard_inv evBody
@@ -11720,12 +11839,33 @@ theorem eval_coerceBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedul
               simp only [callE, qualifyExprF, qualifyExpr, hqD, Option.map_some,
                 Aiur.Generic.Expr.map, List.map] at ev
               obtain ⟨d', w0, hm, _, evE, cal⟩ := evalExprN_call1_inv ev
-              obtain ⟨v, hvQ, hb, ext1⟩ := he w0 hm evE
+              obtain ⟨v, hvQ, hb, ext1⟩ := he w0 hm cal.heap_extends evE
               obtain ⟨hbD, ext2⟩ := (eval_bigDataCoerce_N fc lw ps hbc hwf hdemDC d').2 d w0 r hm h' v hv hb
                 (hTarget v hvQ) cal
               exact ⟨v, hvQ, hbD, ext1.trans ext2⟩
             · simp only [hv, Bool.false_eq_true, ↓reduceIte] at hco
               exact False.elim (except_err_elim hco rfl)
+
+/-- Full backward simulation of `BigNatLower.coerceBigE` for all `isBigCoreRep` pairs
+(covering `.bigNat ↔ .base _`, `.obj ↔ .nat/.w8/.w16/.data`, and all base coercions). -/
+theorem eval_coerceBigE {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
+    {lp : LoweredProgram} {plan : BigNatPlan} {world : World F} {boundFids : List FunId}
+    (fc : FieldCompatible64 F) (lw : BigLoweredWorld P cert sched lp plan world boundFids)
+    (ps : BigProgramState P cert sched lp plan)
+    (hbc : bigCoreProgram P cert plan = true) (hwf : cert.WF)
+    {fromR toR : BigRep} {e : Lower.Expr} {st st' : BState} {res : Lower.Expr}
+    {dDepth : Nat} {locals : Environment F Nat} {h h' : Heap F} {r : SourceValue F}
+    {Q : Fir.Val → Prop}
+    (hco : coerceBigE { base := { P, cert, feat := scanFeatures P, sched }, bigPlan := plan, fast := bigFast P cert }
+      fromR toR e st = .ok (res, st'))
+    (hcf : isBigCoreRep fromR = true) (hct : isBigCoreRep toR = true)
+    (hdem : DemandLe st'.base.demand lp.demand) (hfl : BFlagsLe st' ps.stFinal)
+    (ev : EvalExprN world dDepth [] locals (qualifyExprF F res) h r h')
+    (he : ∀ w0 hm, EvalExprN world dDepth [] locals (qualifyExprF F e) h w0 hm →
+      ∃ v, Q v ∧ BTVR P cert plan (bigFast P cert) hm fromR v w0 ∧ Heap.Extends h hm)
+    (hTarget : ∀ v, Q v → BCoerceTargetOk P cert (scanFeatures P) toR v) :
+    ∃ v, Q v ∧ BTVR P cert plan (bigFast P cert) h' toR v r ∧ Heap.Extends h h' :=
+  eval_coerceBigE_ext fc lw ps hbc hwf hco hcf hct hdem hfl ev (fun w0 hm _ evE => he w0 hm evE) hTarget
 
 /-- Backward simulation of `BigNatLower.tArgBigRaw`. -/
 theorem eval_tArgBigRaw {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
@@ -19480,10 +19620,99 @@ theorem bigPtrEqClockBudget_mono {P : Program} {cert : ShapeCert} {sched : Circu
   obtain ⟨k, ci, hk, hcall, hkey⟩ := h w hw pfxVals v₁ v₂ hpfx hvs hkeq
   exact ⟨k, ci, hk.trans hle, hcall, hkey⟩
 
+/-- **Value-depth-relative Fir clock budget for certified `ptrEq` reflexivity short-circuits
+(`BigPtrEqClockBudgetRelative`):**
+Every wrapped candidate `w ∈ activePtrEqWraps P cert sched plan` finishes its reflexivity call
+`Fir.evalCall P k w.fid (pfxVals ++ [v₁, v₂])` within `ptrSlope * firValCtorDepth v₁ + ptrSlack`
+Fir clock steps on every shape-valid key-equivalent pair `(v₁, v₂)`.
+Unlike a uniform constant `B`, this is satisfiable for recursive structural equality functions
+(`levelEqFO`, `exprEqFO`, `listEqFO`), and holds trivially with `(0, 0)` whenever
+`activePtrEqWraps P cert sched plan = []`. -/
+def BigPtrEqClockBudgetRelative (P : Program) (cert : ShapeCert) (sched : CircuitSchedule)
+    (plan : BigNatPlan) (ptrSlope ptrSlack : Nat) : Prop :=
+  ∀ w ∈ activePtrEqWraps P cert sched plan, ∀ pfxVals v₁ v₂,
+    pfxVals.length = w.prefixLen →
+    ValsOk cert dummyEnc (cert.fn w.fid).params (pfxVals ++ [v₁, v₂]) →
+    PtrEqReflect.FirValKeyEq v₁ v₂ →
+    ∃ k ci, k ≤ ptrSlope * firValCtorDepth v₁ + ptrSlack ∧
+      Fir.evalCall P k w.fid (pfxVals ++ [v₁, v₂]) = .ok (.ctor ci []) ∧
+      ci.key = w.trueCtor
+
+omit [Field F] [DecidableEq F] in
+theorem bigPtrEqClockBudgetRelative_of_wraps_nil {P : Program} {cert : ShapeCert}
+    {sched : CircuitSchedule} {plan : BigNatPlan}
+    (hwraps : activePtrEqWraps P cert sched plan = []) :
+    BigPtrEqClockBudgetRelative P cert sched plan 0 0 := by
+  intro w hw
+  simp [hwraps] at hw
+
+omit [Field F] [DecidableEq F] in
+theorem bigPtrEqClockBudgetRelative_of_uniform {P : Program} {cert : ShapeCert}
+    {sched : CircuitSchedule} {plan : BigNatPlan} {B : Nat}
+    (h : BigPtrEqClockBudget P cert sched plan (some B)) :
+    BigPtrEqClockBudgetRelative P cert sched plan 0 B := by
+  intro w hw pfxVals v₁ v₂ hpfx hvs hkeq
+  obtain ⟨k, ci, hk, hcall, hkey⟩ := h w hw pfxVals v₁ v₂ hpfx hvs hkeq
+  exact ⟨k, ci, by simpa using hk, hcall, hkey⟩
+
+omit [Field F] [DecidableEq F] in
+theorem bigPtrEqClockBudgetRelative_mono {P : Program} {cert : ShapeCert}
+    {sched : CircuitSchedule} {plan : BigNatPlan} {s₁ s₂ b₁ b₂ : Nat}
+    (hs : s₁ ≤ s₂) (hb : b₁ ≤ b₂)
+    (h : BigPtrEqClockBudgetRelative P cert sched plan s₁ b₁) :
+    BigPtrEqClockBudgetRelative P cert sched plan s₂ b₂ := by
+  intro w hw pfxVals v₁ v₂ hpfx hvs hkeq
+  obtain ⟨k, ci, hk, hcall, hkey⟩ := h w hw pfxVals v₁ v₂ hpfx hvs hkeq
+  have hm : s₁ * firValCtorDepth v₁ ≤ s₂ * firValCtorDepth v₁ :=
+    Nat.mul_le_mul_right _ hs
+  exact ⟨k, ci, by omega, hcall, hkey⟩
+
+/-- Heap-scoped `ptrEq` clock budget for `BigNatLower`: when `oB = some (_, slack)`, every
+active `ptrEq` wrapper terminates within `slack` Fir steps on any `BTVR`-represented pair whose
+heap satisfies `HeapBelow oH h`. Derived automatically from `BigPtrEqClockBudgetRelative` plus
+an upper bound on `firValCtorDepth` over the final heap `H`. -/
+def BigPtrEqClockBudgetOn (P : Program) (cert : ShapeCert) (sched : CircuitSchedule)
+    (plan : BigNatPlan) (oH : Option (Heap F)) (oB : Option (Nat × Nat)) : Prop :=
+  match oB with
+  | none => True
+  | some (_, slack) =>
+    ∀ w ∈ activePtrEqWraps P cert sched plan, ∀ h pfxVals v₁ v₂ w₁,
+      HeapBelow oH h →
+      BTVR P cert plan (bigFast P cert) h (.base (.data w.dataId)) v₁ w₁ →
+      pfxVals.length = w.prefixLen →
+      ValsOk cert dummyEnc (cert.fn w.fid).params (pfxVals ++ [v₁, v₂]) →
+      PtrEqReflect.FirValKeyEq v₁ v₂ →
+      ∃ k ci, k ≤ slack ∧ Fir.evalCall P k w.fid (pfxVals ++ [v₁, v₂]) = .ok (.ctor ci []) ∧
+        ci.key = w.trueCtor
+
+omit [DecidableEq F] in
+theorem bigPtrEqClockBudgetOn_none (P : Program) (cert : ShapeCert) (sched : CircuitSchedule)
+    (plan : BigNatPlan) (oH : Option (Heap F)) :
+    BigPtrEqClockBudgetOn P cert sched plan oH none := trivial
+
+omit [DecidableEq F] in
+theorem bigPtrEqClockBudgetOn_of_wraps_nil {P : Program} {cert : ShapeCert}
+    {sched : CircuitSchedule} {plan : BigNatPlan} {oH : Option (Heap F)}
+    {slope slack : Nat}
+    (hwraps : activePtrEqWraps P cert sched plan = []) :
+    BigPtrEqClockBudgetOn P cert sched plan oH (some (slope, slack)) := by
+  intro w hw
+  simp [hwraps] at hw
+
+omit [DecidableEq F] in
+theorem bigPtrEqClockBudgetOn_of_uniform {P : Program} {cert : ShapeCert}
+    {sched : CircuitSchedule} {plan : BigNatPlan} {oH : Option (Heap F)}
+    {B slope slack : Nat} (hle : B ≤ slack)
+    (h : BigPtrEqClockBudget P cert sched plan (some B)) :
+    BigPtrEqClockBudgetOn P cert sched plan oH (some (slope, slack)) := by
+  intro w hw _ pfxVals v₁ v₂ _ _ _ hpfx hvs hkeq
+  obtain ⟨k, ci, hk, hcall, hkey⟩ := h w hw pfxVals v₁ v₂ hpfx hvs hkeq
+  exact ⟨k, ci, hk.trans hle, hcall, hkey⟩
+
 /-- Bound-function soundness hook for external precompile bindings (`f ∈ boundFids`) with
-optional Fir clock bound `oB`. Vacuously holds for `boundFids = []`. -/
+optional relative Fir clock bound `oB`. Vacuously holds for `boundFids = []`. -/
 def BigBoundHook (P : Program) (cert : ShapeCert) (plan : BigNatPlan) (world : World F)
-    (boundFids : List FunId) (oB : Option Nat) : Prop :=
+    (boundFids : List FunId) (oB : Option (Nat × Nat)) : Prop :=
   ∀ f ∈ boundFids, ∀ (fd : Fun),
     P.fun? f = some fd → f < P.size →
     ∀ (d' : Nat) (vs : List Fir.Val) (ws : List (SourceValue F))
@@ -19491,32 +19720,34 @@ def BigBoundHook (P : Program) (cert : ShapeCert) (plan : BigNatPlan) (world : W
       BTVRs P cert plan (bigFast P cert) h (paramBigReps cert plan (bigFast P cert) f fd) vs ws →
       ValsOk cert dummyEnc (cert.fn f).params vs →
       EvalFnN world d' (qualified (funName f)) ws h r h' →
-      ∃ k v, ClockBound oB (d' + 1) k ∧ Fir.evalCall P k f vs = .ok v ∧
+      ∃ k v, RelClockBound oB (d' + 1) k ∧ Fir.evalCall P k f vs = .ok v ∧
         BTVR P cert plan (bigFast P cert) h' (retBigRep cert plan (bigFast P cert) f) v r
 
 theorem bigBoundHook_nil (P : Program) (cert : ShapeCert) (plan : BigNatPlan)
-    (world : World F) (oB : Option Nat) :
+    (world : World F) (oB : Option (Nat × Nat)) :
     BigBoundHook P cert plan world [] oB :=
   fun _ h => nomatch h
 
 /-- Depth-indexed BigNat-aware function soundness invariant (calls at depths `< d`) with
-optional Fir clock bound `oB`. -/
+optional ambient heap `oH` and relative Fir clock bound `oB`. -/
 def BFunSoundN (P : Program) (cert : ShapeCert) (plan : BigNatPlan) (fast : FastRepEnv)
-    (world : World F) (oB : Option Nat) (d : Nat) : Prop :=
+    (world : World F) (oH : Option (Heap F)) (oB : Option (Nat × Nat)) (d : Nat) : Prop :=
   ∀ d' < d, ∀ (f : FunId) (fd : Fun),
     P.fun? f = some fd → f < P.size →
     ∀ (vs : List Fir.Val) (ws : List (SourceValue F)) (h : Heap F) (r : SourceValue F) (h' : Heap F),
       BTVRs P cert plan fast h (paramBigReps cert plan fast f fd) vs ws →
       ValsOk cert dummyEnc (cert.fn f).params vs →
       EvalFnN world d' (qualified (funName f)) ws h r h' →
-      ∃ k v, ClockBound oB (d' + 1) k ∧ Fir.evalCall P k f vs = .ok v ∧
+      HeapBelow oH h' →
+      ∃ k v, RelClockBound oB (d' + 1) k ∧ Fir.evalCall P k f vs = .ok v ∧
         BTVR P cert plan fast h' (retBigRep cert plan fast f) v r
 
 /-- Depth-indexed inductive invariant for BigNat-lowered `Fir.Code` backward simulation with
-optional Fir clock bound `oB`. -/
+optional ambient heap `oH` and relative Fir clock bound `oB`. -/
 def BCodeSoundAt (P : Program) (cert : ShapeCert) (sched : CircuitSchedule)
     (lp : LoweredProgram) (plan : BigNatPlan) (world : World F)
-    (ps : BigProgramState P cert sched lp plan) (oB : Option Nat) (d : Nat) : Prop :=
+    (ps : BigProgramState P cert sched lp plan) (oH : Option (Heap F))
+    (oB : Option (Nat × Nat)) (d : Nat) : Prop :=
   ∀ (fid : FunId) (retR : BigRep)
     (vm : BVarMap) (jenv : List BJEntry) (nz : List Var) (offs : OffMap) (loaded : LoadedMap)
     (c : Code) (st st' : BState) (e : Lower.Expr)
@@ -19549,12 +19780,13 @@ def BCodeSoundAt (P : Program) (cert : ShapeCert) (sched : CircuitSchedule)
         (qualifyExprF F (Peephole.rewriteExpr g.body))) →
     EnvOk cert dummyEnc (cert.fn fid) ρ →
     BEnvRel P cert plan fast h vm ρ locals →
-    BJEnvRel P cert plan fast world oB d h fid jenv J locals →
+    BJEnvRel P cert plan fast world oH oB d h fid jenv J locals →
     NzRel ρ nz →
     OffsRel ρ locals offs →
     BLoadedRel P cert plan fast h ρ vm locals loaded →
     EvalExprN world d [] locals (qualifyExprF F e) h r h' →
-    ∃ k v, ClockBound oB d k ∧ Fir.eval P k ρ J c = .ok v ∧
+    HeapBelow oH h' →
+    ∃ k v, RelClockBound oB d k ∧ Fir.eval P k ρ J c = .ok v ∧
       BTVR P cert plan fast h' retR v r
 
 omit [Field F] [DecidableEq F] in
@@ -19635,23 +19867,54 @@ private theorem buildPtrEqWraps_mem_inv {P : Program} {cert : ShapeCert}
                 | _ => simp [hra, hrb] at hsome
               | _ => simp [hra] at hsome
 
+omit [DecidableEq F] in
+theorem bigPtrEqClockBudgetOn_of_relative {P : Program} {cert : ShapeCert}
+    {sched : CircuitSchedule} {plan : BigNatPlan}
+    {H : Heap F} {ptrSlope ptrSlack valCap slope slack : Nat}
+    (hne : plan.isEmpty = false)
+    (hrel : BigPtrEqClockBudgetRelative P cert sched plan ptrSlope ptrSlack)
+    (hcap : ∀ (d : Nat) (v : Fir.Val) (w : SourceValue F),
+      (bigFast P cert).isPtrData d = true →
+      BTVR P cert plan (bigFast P cert) H (.base (.data d)) v w →
+      firValCtorDepth v ≤ valCap)
+    (hle : ptrSlope * valCap + ptrSlack ≤ slack) :
+    BigPtrEqClockBudgetOn P cert sched plan (some H) (some (slope, slack)) := by
+  intro w hw h pfxVals v₁ v₂ w₁ hBelow hbtvr hpfx hvs hkeq
+  have hwBig : w ∈ bigPtrEqWraps P cert sched := by
+    simpa [activePtrEqWraps, hne] using hw
+  have hptr : (bigFast P cert).isPtrData w.dataId = true := by
+    unfold bigPtrEqWraps at hwBig
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, hptr, _⟩ :=
+      buildPtrEqWraps_mem_inv hwBig
+    exact hptr
+  have hdep : firValCtorDepth v₁ ≤ valCap :=
+    hcap w.dataId v₁ w₁ hptr (hbtvr.extend hBelow)
+  obtain ⟨k, ci, hk, hcall, hkey⟩ := hrel w hw pfxVals v₁ v₂ hpfx hvs hkeq
+  have hmul : ptrSlope * firValCtorDepth v₁ ≤ ptrSlope * valCap :=
+    Nat.mul_le_mul_left ptrSlope hdep
+  exact ⟨k, ci, by omega, hcall, hkey⟩
+
 /-- Per-wrapper clock budget for `eval_bigPtrEqWrapperBody_sound`. -/
-def bigPtrEqWrapBudget (P : Program) (cert : ShapeCert) (w : PtrEqWrapSpec)
-    (oB : Option Nat) : Prop :=
+def bigPtrEqWrapBudget (P : Program) (cert : ShapeCert) (plan : BigNatPlan) (fast : FastRepEnv)
+    (w : PtrEqWrapSpec) (oH : Option (Heap F)) (oB : Option (Nat × Nat)) : Prop :=
   match oB with
   | none => True
-  | some B =>
-    ∀ pfxVals va vb, pfxVals.length = w.prefixLen →
+  | some (_, slack) =>
+    ∀ h pfxVals va vb w1,
+      HeapBelow oH h →
+      BTVR P cert plan fast h (.base (.data w.dataId)) va w1 →
+      pfxVals.length = w.prefixLen →
       ValsOk cert dummyEnc (cert.fn w.fid).params (pfxVals ++ [va, vb]) →
       PtrEqReflect.FirValKeyEq va vb →
-      ∃ k ci, k ≤ B ∧ Fir.evalCall P k w.fid (pfxVals ++ [va, vb]) = .ok (.ctor ci []) ∧
+      ∃ k ci, k ≤ slack ∧ Fir.evalCall P k w.fid (pfxVals ++ [va, vb]) = .ok (.ctor ci []) ∧
         ci.key = w.trueCtor
 
 /-- Operational soundness of `TypedLower.ptrEqWrapperBody` under `BTVR` and `BigNatLower`'s
-`buildPtrEqWraps`, with optional Fir clock bound `oB`. -/
+`buildPtrEqWraps`, with optional ambient heap `oH` and relative Fir clock bound `oB`. -/
 theorem eval_bigPtrEqWrapperBody_sound
     (fc : FieldCompatible F) {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
-    {plan : BigNatPlan} {fast : FastRepEnv} {world : World F} {oB : Option Nat} {d : Nat}
+    {plan : BigNatPlan} {fast : FastRepEnv} {world : World F}
+    {oH : Option (Heap F)} {oB : Option (Nat × Nat)} {d : Nat}
     {w : PtrEqWrapSpec} {pfxNames : List String} {p0 p1 : String}
     {pfxVs : List Fir.Val} {v1 v2 : Fir.Val}
     {pfxWs : List (SourceValue F)} {w1 w2 r : SourceValue F} {h h' : Heap F}
@@ -19660,7 +19923,8 @@ theorem eval_bigPtrEqWrapperBody_sound
       (fun s => match fast.repOf s with | .data d => some d | _ => none)
       (fun s => match fast.repOf s with | .enum ind => some ind | _ => none)
       (PtrEqReflect.discoverPtrEqCands P cert))
-    (hbud : bigPtrEqWrapBudget P cert w oB)
+    (hbud : bigPtrEqWrapBudget P cert plan fast w oH oB)
+    (hBelow : HeapBelow oH h)
     (hpnsNd : (pfxNames ++ [p0, p1]).Nodup)
     (hpfxVLen : pfxVs.length = w.prefixLen)
     (hpfxWLen : pfxNames.length = pfxWs.length)
@@ -19669,7 +19933,7 @@ theorem eval_bigPtrEqWrapperBody_sound
     (hvsOk : ValsOk cert dummyEnc (cert.fn w.fid).params (pfxVs ++ [v1, v2]))
     (ev : EvalExprN world d [] ((pfxNames ++ [p0, p1]).zip (pfxWs ++ [w1, w2]))
       (qualifyExprF F (ptrEqWrapperBody w (pfxNames ++ [p0, p1]) p0 p1)) h r h') :
-    (h' = h ∧ ∃ k v, ClockBound oB 0 k ∧ Fir.evalCall P k w.fid (pfxVs ++ [v1, v2]) = .ok v ∧
+    (h' = h ∧ ∃ k v, RelClockBound oB 0 k ∧ Fir.evalCall P k w.fid (pfxVs ++ [v1, v2]) = .ok v ∧
       BTVR P cert plan fast h' (.base (.enum w.retEnumId)) v r) ∨
     (∃ d'', d'' < d ∧
       EvalFnN world d'' (qualified (slowFunName w.fid)) (pfxWs ++ [w1, w2]) h r h') := by
@@ -19720,10 +19984,10 @@ theorem eval_bigPtrEqWrapperBody_sound
       refine ⟨rfl, k, .ctor ci [], trivial, hwFid.symm ▸ hcall, ?_⟩
       rw [hwNm, ← hkci]
       exact .enumVal henum (hkci.symm ▸ htcMem) hatIdx (hentryKey.trans hkci.symm) har0
-    | some B =>
+    | some ss =>
       dsimp only [bigPtrEqWrapBudget] at hbud
-      obtain ⟨k, ci, hkB, hcall, hkci⟩ := hbud pfxVs v1 v2 hpfxVLen hvsOk hkeq
-      refine ⟨rfl, k, .ctor ci [], ClockBound.of_le_slack hkB, hcall, ?_⟩
+      obtain ⟨k, ci, hkB, hcall, hkci⟩ := hbud h pfxVs v1 v2 w1 hBelow hbtvr1 hpfxVLen hvsOk hkeq
+      refine ⟨rfl, k, .ctor ci [], RelClockBound.of_le_slack hkB, hcall, ?_⟩
       have hkci' : ci.key = cand.trueCtor := hkci.trans hwTc
       rw [hwNm, ← hkci']
       exact .enumVal henum (hkci'.symm ▸ htcMem) hatIdx (hentryKey.trans hkci'.symm) har0
@@ -19736,18 +20000,19 @@ theorem eval_bigPtrEqWrapperBody_sound
       (fun p hp => find?_zip_of_nodup hpnsNd hp) evArgs
     exact ⟨d'', hd'', evSlow⟩
 
-/-- Derive `BFunSoundN` at depth `d` from `∀ d' < d, BCodeSoundAt ... oB d'`, supporting
-both optional Fir clock bounds `oB` and external bound precompiles `boundFids` via `hBound`. -/
+/-- Derive `BFunSoundN` at depth `d` from `∀ d' < d, BCodeSoundAt ... oH oB d'`, supporting
+ambient heap `oH`, relative Fir clock bounds `oB`, and external bound precompiles `boundFids` via `hBound`. -/
 theorem bFunSoundN_of_bCodeSound {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
     {lp : LoweredProgram} {plan : BigNatPlan} {world : World F} {boundFids : List FunId}
     (fc : FieldCompatible64 F) (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan)
-    (hbc : bigCoreProgram P cert plan = true) {oB : Option Nat}
-    (hbud : BigPtrEqClockBudget P cert sched plan oB)
+    (hbc : bigCoreProgram P cert plan = true)
+    {oH : Option (Heap F)} {oB : Option (Nat × Nat)}
+    (hbud : BigPtrEqClockBudgetOn P cert sched plan oH oB)
     (hBound : BigBoundHook P cert plan world boundFids oB) {d : Nat}
-    (hCode : ∀ d' < d, BCodeSoundAt P cert sched lp plan world ps oB d') :
-    BFunSoundN P cert plan (bigFast P cert) world oB d := by
-  intro d' hd' f fd hfun hsz vs ws h r h' hbtvrs hvsOk evFn
+    (hCode : ∀ d' < d, BCodeSoundAt P cert sched lp plan world ps oH oB d') :
+    BFunSoundN P cert plan (bigFast P cert) world oH oB d := by
+  intro d' hd' f fd hfun hsz vs ws h r h' hbtvrs hvsOk evFn hBelow
   by_cases hb : f ∈ boundFids
   · exact hBound f hb fd hfun hsz d' vs ws h r h' hbtvrs hvsOk evFn
   · have hchk := bigCoreProgram_checked hbc
@@ -19820,21 +20085,22 @@ theorem bFunSoundN_of_bCodeSound {P : Program} {cert : ShapeCert} {sched : Circu
     have hnz : NzRel (Fir.bindAll .leaf psNames vs) [] := fun _ hx => by cases hx
     have hRunBody : ∀ (dBody : Nat), dBody < d →
         EvalExprN world dBody [] (pns.zip ws) (qualifyExprF F body) h r h' →
-        ∃ k v, ClockBound oB (dBody + 1) k ∧ Fir.evalCall P k f vs = .ok v ∧
+        HeapBelow oH h' →
+        ∃ k v, RelClockBound oB (dBody + 1) k ∧ Fir.evalCall P k f vs = .ok v ∧
           BTVR P cert plan fast h' (retBigRep cert plan fast f) v r := by
-      intro dBody hdBody evBody
+      intro dBody hdBody evBody hBelowBody
       obtain ⟨k, v, hk, heval, hbtvr⟩ := hCode dBody hdBody f (retBigRep cert plan fast f)
         (bBindVmPub [] psNames (pns.zip paramReps)) [] [] initOffs [] fd.body stIn stOut body
         (Fir.bindAll .leaf psNames vs) [] (pns.zip ws) h r h'
         rfl hrepRet hretCore hbodyOk hcodeNd hcodeBigOk hvmCore hvmRep (fun _ hm => by cases hm)
-        hcode hdemLp hflLp hlocVm hlocJ hlocOffs hlocLoaded hwfLifted hEnvOk henv .nil hnz hoffs .nil evBody
+        hcode hdemLp hflLp hlocVm hlocJ hlocOffs hlocLoaded hwfLifted hEnvOk henv .nil hnz hoffs .nil evBody hBelowBody
       refine ⟨k + 1, v, hk.succ, ?_, hbtvr⟩
       rw [Fir.evalCall_of P (k + 1) hfun]
       simp only [Fir.callFun, hvslen, ↓reduceIte, Sem.later]
       exact heval
     rcases hwfMain with hwfDirect | ⟨w, p0, p1, _, hpnsDrop, hwMem, hwFid, hwfWrap, hwfSlow⟩
     · obtain ⟨_, evBody⟩ := evalFnN_rewritten_clean_inv hwfDirect hbodyClean evFn
-      exact hRunBody d' hd' evBody
+      exact hRunBody d' hd' evBody hBelow
     · obtain ⟨_, evWrap⟩ :=
         evalFnN_rewritten_clean_inv hwfWrap (isCleanNoU32_ptrEqWrapperBody w pns p0 p1) evFn
       obtain ⟨cand, fd', pa, pb, _, _, _, _, hfun', hlen', hdrop', hra, hrb, hrr, _, _, _, _, _,
@@ -19881,34 +20147,37 @@ theorem bFunSoundN_of_bCodeSound {P : Program} {cert : ShapeCert} {sched : Circu
               ((pns.take w.prefixLen ++ [p0, p1]).zip (ws.take w.prefixLen ++ [w1, w2]))
               (qualifyExprF F (ptrEqWrapperBody w (pns.take w.prefixLen ++ [p0, p1]) p0 p1)) h r h' := by
             rw [hpnsSplit, hwsSplit]; exact evWrap
-          have hbudW : bigPtrEqWrapBudget P cert w oB := by
+          have hbudW : bigPtrEqWrapBudget P cert plan fast w oH oB := by
             cases oB with
             | none => trivial
-            | some B =>
+            | some ss =>
               have hwAct : w ∈ activePtrEqWraps P cert sched plan := by
                 simp only [activePtrEqWraps, ps.planNe, Bool.false_eq_true, ↓reduceIte]
                 exact hwMem
               exact hbud w hwAct
           have hres := eval_bigPtrEqWrapperBody_sound fc.toFieldCompatible hchk hdn ps.namesNd
-            hwMem hbudW hpnsNd' hpfxVLen hpfxWLen hbtvr1 hbtvr2 hvsOk' evWrap'
+            hwMem hbudW (hBelow.of_extends evWrap'.heap_extends) hpnsNd' hpfxVLen hpfxWLen
+            hbtvr1 hbtvr2 hvsOk' evWrap'
           rcases hres with ⟨_, k, v, hk0, hcall, hbtvrRet⟩ | ⟨d'', hd'', evSlow⟩
           · exact ⟨k, v, hk0.mono_bound (Nat.zero_le _),
               by rw [← hwFid, ← hvsSplit]; exact hcall, by rw [hretW]; exact hbtvrRet⟩
           · rw [hwsSplit] at evSlow
             obtain ⟨_, evBody⟩ := evalFnN_rewritten_clean_inv hwfSlow hbodyClean (hwFid ▸ evSlow)
-            obtain ⟨k, v, hk, hcall, hbtvrRet⟩ := hRunBody d'' (Nat.lt_trans hd'' hd') evBody
+            obtain ⟨k, v, hk, hcall, hbtvrRet⟩ := hRunBody d'' (Nat.lt_trans hd'' hd') evBody hBelow
             exact ⟨k, v, hk.mono_bound (by omega), hcall, hbtvrRet⟩
 
 /-- **Master Backward Simulation Theorem for `BigNatLower.tCodeBigE`** across all call depths `d`,
-parameterized by optional Fir clock bound `oB` and external bound precompiles `boundFids`. -/
+parameterized by ambient heap `oH`, relative Fir clock bound `oB`, and external bound precompiles
+`boundFids`. -/
 theorem eval_tCodeBigE_sound_N {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
     {lp : LoweredProgram} {plan : BigNatPlan} {world : World F} {boundFids : List FunId}
     (fc : FieldCompatible64 F) (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan)
-    (hbc : bigCoreProgram P cert plan = true) {oB : Option Nat}
-    (hbud : BigPtrEqClockBudget P cert sched plan oB)
+    (hbc : bigCoreProgram P cert plan = true)
+    {oH : Option (Heap F)} {oB : Option (Nat × Nat)}
+    (hbud : BigPtrEqClockBudgetOn P cert sched plan oH oB)
     (hBound : BigBoundHook P cert plan world boundFids oB) :
-    ∀ d : Nat, BCodeSoundAt P cert sched lp plan world ps oB d := by
+    ∀ d : Nat, BCodeSoundAt P cert sched lp plan world ps oH oB d := by
   have hchk := bigCoreProgram_checked hbc
   have hwf := hchk.wf
   set feat := scanFeatures P
@@ -19917,7 +20186,7 @@ theorem eval_tCodeBigE_sound_N {P : Program} {cert : ShapeCert} {sched : Circuit
   intro d
   induction d using Nat.strongRecOn with
   | _ d ihD =>
-    have hFunSound : BFunSoundN P cert plan fast world oB d :=
+    have hFunSound : BFunSoundN P cert plan fast world oH oB d :=
       bFunSoundN_of_bCodeSound fc lw ps hbc hbud hBound ihD
     have bySize : ∀ (n : Nat) (c : Code), c.size = n →
         ∀ fid retR vm jenv nz offs loaded st st' e ρ J locals h r h',
@@ -19945,19 +20214,20 @@ theorem eval_tCodeBigE_sound_N {P : Program} {cert : ShapeCert} {sched : Circuit
               (qualifyExprF F (Peephole.rewriteExpr g.body))) →
           EnvOk cert dummyEnc (cert.fn fid) ρ →
           BEnvRel P cert plan fast h vm ρ locals →
-          BJEnvRel P cert plan fast world oB d h fid jenv J locals →
+          BJEnvRel P cert plan fast world oH oB d h fid jenv J locals →
           NzRel ρ nz →
           OffsRel ρ locals offs →
           BLoadedRel P cert plan fast h ρ vm locals loaded →
           EvalExprN world d [] locals (qualifyExprF F e) h r h' →
-          ∃ k v, ClockBound oB d k ∧ Fir.eval P k ρ J c = .ok v ∧
+          HeapBelow oH h' →
+          ∃ k v, RelClockBound oB d k ∧ Fir.eval P k ρ J c = .ok v ∧
             BTVR P cert plan fast h' retR v r := by
       intro n
       induction n using Nat.strongRecOn with
       | _ n ihS =>
         intro c hcsz fid retR vm jenv nz offs loaded st st' e ρ J locals h r h'
           hretEq hrepRet hretCore hCodeOk hcpNd hbigOk hvmCore hvmRep hjCore hcode hdemLp hflLp
-          hlocVm hlocJ hlocOffs hlocLoaded hLifted hEnvOk henv hjenv hnz hoffs hloaded ev
+          hlocVm hlocJ hlocOffs hlocLoaded hLifted hEnvOk henv hjenv hnz hoffs hloaded ev hBelow
         cases c with
         | bind x rhs k =>
           cases hCodeOk with
@@ -19993,11 +20263,11 @@ theorem eval_tCodeBigE_sound_N {P : Program} {cert : ShapeCert} {sched : Circuit
                   AllLocalLt sPre.base.nextLocal (offs.map fun p => p.2.1) →
                   AllLocalLt sPre.base.nextLocal (ld0.map fun p => p.2.1) →
                   BEnvRel P cert plan fast h vm ρ loc0 →
-                  BJEnvRel P cert plan fast world oB d h fid jenv J loc0 →
+                  BJEnvRel P cert plan fast world oH oB d h fid jenv J loc0 →
                   OffsRel ρ loc0 offs →
                   BLoadedRel P cert plan fast h ρ vm loc0 ld0 →
                   EvalExprN world d [] loc0 (qualifyExprF F (letE (localName s2.base.nextLocal) re ke)) h r h' →
-                  ∃ k' v', ClockBound oB d k' ∧ Fir.eval P k' ρ J (.bind x rhs k) = .ok v' ∧
+                  ∃ k' v', RelClockBound oB d k' ∧ Fir.eval P k' ρ J (.bind x rhs k) = .ok v' ∧
                     BTVR P cert plan fast h' retR v' r := by
               intro sPre loc0 ld0 re xOff? s2 s4 ke hrhs hk hs4Eq
                 hlocVm0 hlocJ0 hlocOffs0 hlocLoaded0 henv0 hjenv0 hoffs0 hloaded0 evLet
@@ -20096,11 +20366,11 @@ theorem eval_tCodeBigE_sound_N {P : Program} {cert : ShapeCert} {sched : Circuit
                           exact BCoerceTargetOk.of_valOk_var hv (hgParamInfo p (List.mem_of_getElem? hpGet)).1
                       have hleCo := (coerceBigE_spec hco).1
                       obtain ⟨v1, ⟨vs, hvs, k1, hk1, hcall1, hv1Ok⟩, hbtvr1, ext12⟩ :=
-                        eval_coerceBigE fc lw ps hbc hwf hco hgRetCore hrxCore hdemS2 hflS2 evRhs
+                        eval_coerceBigE_ext fc lw ps hbc hwf hco hgRetCore hrxCore hdemS2 hflS2 evRhs
                           (Q := fun v => ∃ vs, Fir.evalArgs ρ as = some vs ∧
-                            ∃ k1, ClockBound oB d k1 ∧ Fir.evalCall P k1 g vs = .ok v ∧
+                            ∃ k1, RelClockBound oB d k1 ∧ Fir.evalCall P k1 g vs = .ok v ∧
                               ValOk cert dummyEnc ((cert.fn fid).var x) v)
-                          (fun w0 hm0 evCall => by
+                          (fun w0 hm0 extHm0 evCall => by
                             simp only [callE, qualifyExprF, qualifyExpr, Lower.qualifyName_funName,
                               Option.map_some, Aiur.Generic.Expr.map, List.map_map] at evCall
                             obtain ⟨d', ws, hm1, hd', hargsEv, hcal⟩ := evalExprN_call_inv evCall
@@ -20112,6 +20382,7 @@ theorem eval_tCodeBigE_sound_N {P : Program} {cert : ShapeCert} {sched : Circuit
                                 (hleCo.base.demand.trans hdemS2) (hleCo.flags.trans hflS2) henv0 hargsEv'
                             obtain ⟨k1, v1, hk1, hcall1, hbtvr1⟩ :=
                               hFunSound d' hd' g gd hfun hsz vs ws hm1 w0 hm0 hbtvrs hvsOk hcal
+                                (hBelow.of_extends (extHm0.trans evK.heap_extends))
                             have hv1Ok := hRetImp v1 (evalCall_valOk_b hchk hsz hvsOk hcall1)
                             exact ⟨v1, ⟨vs, hvs, k1, hk1.mono_bound hd', hcall1, hv1Ok⟩,
                               hbtvr1, ext1.trans hcal.heap_extends⟩)
@@ -20130,7 +20401,7 @@ theorem eval_tCodeBigE_sound_N {P : Program} {cert : ShapeCert} {sched : Circuit
                         ihS k.size hkSize k rfl fid retR _ jenv _ _ _ _ s4 ke
                           (ρ.insert x v1) J ((localName s2b.base.nextLocal, w1) :: loc0) hm r h'
                           hretEq hrepRet hretCore hkOk hcpNd hkBigOk hvmCore' hvmRep' hjCore hk hdemLp hflLp
-                          hlocVm' hlocJ' hlocOffs' hlocLoaded' hLifted hEnvOk' henv' hjenv' hnz' hoffs' hloaded' evK
+                          hlocVm' hlocJ' hlocOffs' hlocLoaded' hLifted hEnvOk' henv' hjenv' hnz' hoffs' hloaded' evK hBelow
                       refine ⟨max k1 k2, v2, hk1.max hk2, ?_, hbtvr2⟩
                       rw [Fir.eval_bindCall, hvs]
                       simp only [Sem.Result.ofOption, Sem.Result.bind_ok]
@@ -20170,7 +20441,7 @@ theorem eval_tCodeBigE_sound_N {P : Program} {cert : ShapeCert} {sched : Circuit
                     ihS k.size hkSize k rfl fid retR _ jenv _ _ _ _ s4 ke
                       (ρ.insert x v1) J ((localName s2.base.nextLocal, w1) :: loc0) hm r h'
                       hretEq hrepRet hretCore hkOk hcpNd hkBigOk hvmCore' hvmRep' hjCore hk hdemLp hflLp
-                      hlocVm' hlocJ' hlocOffs' hlocLoaded' hLifted hEnvOk' henv' hjenv' hnz' hoffs' hloaded' evK;
+                      hlocVm' hlocJ' hlocOffs' hlocLoaded' hLifted hEnvOk' henv' hjenv' hnz' hoffs' hloaded' evK hBelow;
                    refine ⟨k2, v2, hk2, ?_, hbtvr2⟩;
                    rw [Fir.eval_bindRhs P k2 ρ J x rhs k hnotCall, hEvalRhs];
                    exact heval2)
@@ -20311,7 +20582,7 @@ theorem eval_tCodeBigE_sound_N {P : Program} {cert : ShapeCert} {sched : Circuit
                     p ∈ (vm.map fun (q : Var × String × BigRep) => q.2) ++ jenv.flatMap BJEntry.capVars) →
                 (∀ vm psV nrs, fBV vm psV nrs = bBindVmPub vm psV nrs) →
                 (∀ g' s, fE g' s = .ok ((), { s with base := { s.base with lifted := s.base.lifted ++ [g'] } })) →
-                ∃ kOut vOut, ClockBound oB d kOut ∧ Fir.eval P kOut ρ J (.jp j psVars isRec body k) = .ok vOut ∧
+                ∃ kOut vOut, RelClockBound oB d kOut ∧ Fir.eval P kOut ρ J (.jp j psVars isRec body k) = .ok vOut ∧
                   BTVR P cert plan fast h' retR vOut r := by
               intro fCap fBV fE capVars jpName paramReps pns0 ji bodyVm bodyJenv bodyNz bodyOffs
                 liftedFn hbody' hemit' hk' hCap hBV hEmit
@@ -20426,13 +20697,14 @@ theorem eval_tCodeBigE_sound_N {P : Program} {cert : ShapeCert} {sched : Circuit
                     BTVRs P cert plan fast h1 ji.paramReps vs ws →
                     ValsOk cert dummyEnc ((cert.fn fid).join j) vs →
                     EvalFnN world m (qualified ji.fnName) (capWs ++ ws) h1 r1 h2 →
-                    ∃ k' v', ClockBound oB m k' ∧
+                    HeapBelow oH h2 →
+                    ∃ k' v', RelClockBound oB m k' ∧
                       Fir.eval P k' (Fir.bindAll ρ psVars vs) (je.after J) body = .ok v' ∧
                       BTVR P cert plan fast h2 (retBigRep cert plan fast fid) v' r1 := by
                 intro m
                 induction m using Nat.strongRecOn with
                 | _ m ihM =>
-                  intro hmLt h1 ext1 capWs vs ws r1 h2 hcapDef hbtvrs hvsOk evJp
+                  intro hmLt h1 ext1 capWs vs ws r1 h2 hcapDef hbtvrs hvsOk evJp hBelow2
                   obtain ⟨_, evBody⟩ := evalFnN_rewritten_clean_inv hwfJp hbodyClean evJp
                   have hcapLen : capWs.length = (capVars.map Prod.fst).length := hcapDef.length_eq
                   have hzipEq : (capVars.map Prod.fst ++ pns0).zip (capWs ++ ws) =
@@ -20452,11 +20724,11 @@ theorem eval_tCodeBigE_sound_N {P : Program} {cert : ShapeCert} {sched : Circuit
                   have hdisjJExtra : ∀ p ∈ pns0.zip ws,
                       p.1 ∉ jenv.flatMap (fun je => je.capVars.map Prod.fst) :=
                     fun p hp => hpnsNotInJ p.1 (List.of_mem_zip hp).1
-                  have hjenvBase : BJEnvRel P cert plan fast world oB m h1 fid jenv J
+                  have hjenvBase : BJEnvRel P cert plan fast world oH oB m h1 fid jenv J
                       ((capVars.map Prod.fst).zip capWs ++ pns0.zip ws) :=
                     (((hjenv.extend ext1).mono_depth (Nat.le_of_lt hmLt)).of_capZip hcapNodup hcapDef).append_right
                       hdisjJExtra
-                  have hjenvBody : BJEnvRel P cert plan fast world oB m h1 fid bodyJenv (je.after J)
+                  have hjenvBody : BJEnvRel P cert plan fast world oH oB m h1 fid bodyJenv (je.after J)
                       ((capVars.map Prod.fst).zip capWs ++ pns0.zip ws) := by
                     dsimp only [bodyJenv]
                     cases hrec : isRec with
@@ -20469,9 +20741,9 @@ theorem eval_tCodeBigE_sound_N {P : Program} {cert : ShapeCert} {sched : Circuit
                           (fun p hp => hpnsNotInCap p.1 (List.of_mem_zip hp).1)
                       refine .cons rfl (Lower.qualifyName_jpFunName fid st.base.nextJp) hpsOk
                         (fun p hp => (hpsInfo p hp).1) rfl hretEq hcaRec ?_ hjenvBase
-                      intro m' hm' h1' ext1' capWs' vs' ws' r1' h2' hcapDef' hbtvrs' hvsOk' evRec
+                      intro m' hm' h1' ext1' capWs' vs' ws' r1' h2' hcapDef' hbtvrs' hvsOk' evRec hBelow2'
                       have hres := ihM m' hm' (Nat.lt_trans hm' hmLt) h1' (ext1.trans ext1')
-                        capWs' vs' ws' r1' h2' hcapDef' hbtvrs' hvsOk' evRec
+                        capWs' vs' ws' r1' h2' hcapDef' hbtvrs' hvsOk' evRec hBelow2'
                       simpa [je, Fir.JEntry.after, hrec] using hres
                   have hEnvOkBody : EnvOk cert dummyEnc (cert.fn fid) (Fir.bindAll ρ psVars vs) :=
                     Fir.Proof.Shape.envOk_bindAll psVars ((cert.fn fid).join j) vs ρ hEnvOk hpsOk hvsOk
@@ -20486,7 +20758,7 @@ theorem eval_tCodeBigE_sound_N {P : Program} {cert : ShapeCert} {sched : Circuit
                     ((capVars.map Prod.fst).zip capWs ++ pns0.zip ws) h1 r1 h2
                     hretEq hrepRet hretCore hbodyOk hcpNd.1.2 hbodyBigOk hbodyVmCore hbodyVmRep hjCoreBody
                     hbody' hdem6 hfl6 hlocVmBody hlocJBody hlocOffsBody hlocLoadedBody hwfLiftedBody
-                    hEnvOkBody henvBody hjenvBody hnzBody hoffsBody .nil evBody
+                    hEnvOkBody henvBody hjenvBody hnzBody hoffsBody .nil evBody hBelow2
                   exact ⟨k', v', hk', hevB, hretEq ▸ hbtvrB⟩
               have hst6Ge : st.base.nextLocal ≤ s6.base.nextLocal :=
                 Nat.le_trans (Nat.le_trans hlePre.base.nextLocal (Nat.le_add_right _ _)) hle6.base.nextLocal
@@ -20499,14 +20771,14 @@ theorem eval_tCodeBigE_sound_N {P : Program} {cert : ShapeCert} {sched : Circuit
                 · exact hlocJ.mono hst6Ge s h2
               have hlocOffsK : AllLocalLt s6.base.nextLocal (offs.map fun p => p.2.1) := hlocOffs.mono hst6Ge
               have hlocLoadedK : AllLocalLt s6.base.nextLocal (loaded.map fun p => p.2.1) := hlocLoaded.mono hst6Ge
-              have hjenvK : BJEnvRel P cert plan fast world oB d h fid (ji :: jenv) (je :: J) locals :=
+              have hjenvK : BJEnvRel P cert plan fast world oH oB d h fid (ji :: jenv) (je :: J) locals :=
                 .cons rfl (Lower.qualifyName_jpFunName fid st.base.nextJp) hpsOk
                   (fun p hp => (hpsInfo p hp).1) rfl hretEq (CapAgree.refl _ locals) jiSound hjenv
               have hkSize : k.size < n := by rw [← hcsz]; simp [Code.size]
               obtain ⟨kOut, vOut, hkOut, hevalK, hbtvrOut⟩ := ihS k.size hkSize k rfl fid retR vm
                 (ji :: jenv) nz offs loaded _ st' e ρ (je :: J) locals h r h'
                 hretEq hrepRet hretCore hkOk hcpNd.2 hkBigOk hvmCore hvmRep hjCoreCons
-                hk' hdemLp hflLp hlocVmK hlocJK hlocOffsK hlocLoadedK hLifted hEnvOk henv hjenvK hnz hoffs hloaded ev
+                hk' hdemLp hflLp hlocVmK hlocJK hlocOffsK hlocLoadedK hLifted hEnvOk henv hjenvK hnz hoffs hloaded ev hBelow
               exact ⟨kOut, vOut, hkOut, by rw [Fir.eval_jp]; exact hevalK, hbtvrOut⟩
             exact hCapSpec hbody hemit hk
               (collectBigJpCaptures_poly _ (fun _ _ _ _ _ _ => rfl) (fun _ _ _ _ _ _ => ⟨_, rfl⟩))
@@ -20564,7 +20836,7 @@ theorem eval_tCodeBigE_sound_N {P : Program} {cert : ShapeCert} {sched : Circuit
                   rw [hRepsEq, List.length_map] at h1
                   omega
                 obtain ⟨k1, v1, hk1, heval1, hbtvr1⟩ :=
-                  hJSound d' hd' hm ext1 capWs vs argWs r h' hcapDef hbtvrs hvsOk hcal
+                  hJSound d' hd' hm ext1 capWs vs argWs r h' hcapDef hbtvrs hvsOk hcal hBelow
                 refine ⟨k1 + 1, v1, hk1.succ_of_lt hd', ?_, hretEq ▸ hbtvr1⟩
                 rw [Fir.eval_jmp, hlookJ, hvs]
                 simp only [Sem.Result.ofOption, Sem.Result.bind_ok, Fir.jumpTo, hvslen, ↓reduceIte]
@@ -20603,11 +20875,11 @@ theorem eval_tCodeBigE_sound_N {P : Program} {cert : ShapeCert} {sched : Circuit
                     AllLocalLt s0.base.nextLocal (offs.map fun p => p.2.1) →
                     AllLocalLt s0.base.nextLocal (ld0.map fun p => p.2.1) →
                     BEnvRel P cert plan fast h vm ρ loc0 →
-                    BJEnvRel P cert plan fast world oB d h fid jenv J loc0 →
+                    BJEnvRel P cert plan fast world oH oB d h fid jenv J loc0 →
                     OffsRel ρ loc0 offs →
                     BLoadedRel P cert plan fast h ρ vm loc0 ld0 →
                     EvalExprN world d [] loc0 (qualifyExprF F ce) h r h' →
-                    ∃ k' v', ClockBound oB d k' ∧ Fir.eval P k' ρ J (.case x alts dOpt) = .ok v' ∧
+                    ∃ k' v', RelClockBound oB d k' ∧ Fir.eval P k' ρ J (.case x alts dOpt) = .ok v' ∧
                       BTVR P cert plan fast h' retR v' r := by
                 intro scrutNm ld0 s0 s1 s2 altEs dE ce loc0 wx vx
                   halts hdOpt hcase hρx hlocx hbtvrX
@@ -20633,7 +20905,7 @@ theorem eval_tCodeBigE_sound_N {P : Program} {cert : ShapeCert} {sched : Circuit
                   fun g hg => hlifS2 g (hleOpt.base.lifted g hg)
                 have hLocPres :
                     BEnvRel P cert plan fast h vm ρ loc' ∧
-                    BJEnvRel P cert plan fast world oB d h fid jenv J loc' ∧
+                    BJEnvRel P cert plan fast world oH oB d h fid jenv J loc' ∧
                     OffsRel ρ loc' offs ∧
                     BLoadedRel P cert plan fast h ρ vm loc' ld0 := by
                   rcases hlocRel with rfl | ⟨_, kq, wq, hkqGe, rfl⟩
@@ -20692,7 +20964,7 @@ theorem eval_tCodeBigE_sound_N {P : Program} {cert : ShapeCert} {sched : Circuit
                     hretEq hrepRet hretCore (hbOk hAltsOk) (hbNd hcpNd.1) hbBig hvmCore hvmRep hjCore
                     hbCode (hdemB.trans hdemS1) (hflB.trans hflS1) (hlocVm0.mono hleA) (hlocJ0.mono hleA)
                     (hlocOffs0.mono hleA) (hlocLoaded0.mono hleA) (fun g hg => hlifS1 g (hlifB g hg))
-                    hEnvOk henv' hjenv' hnzB hoffs' hloaded' evBe
+                    hEnvOk henv' hjenv' hnzB hoffs' hloaded' evBe hBelow
                   refine ⟨k1, v1, hk1, ?_, hbtvr1⟩
                   rw [Fir.eval_case, hρx]
                   simp only [Sem.Result.ofOption, Sem.Result.bind_ok, hasCtor]
@@ -20715,7 +20987,7 @@ theorem eval_tCodeBigE_sound_N {P : Program} {cert : ShapeCert} {sched : Circuit
                         hcodeD hdemS2 hflS2
                         (hlocVm0.mono hleAlts.base.nextLocal) (hlocJ0.mono hleAlts.base.nextLocal)
                         (hlocOffs0.mono hleAlts.base.nextLocal) (hlocLoaded0.mono hleAlts.base.nextLocal) hlifS2
-                        hEnvOk henv' hjenv' hnz hoffs' hloaded' evBe
+                        hEnvOk henv' hjenv' hnz hoffs' hloaded' evBe hBelow
                       refine ⟨k1, v1, hk1, ?_, hbtvr1⟩
                       rw [Fir.eval_case, hρx]
                       simp only [Sem.Result.ofOption, Sem.Result.bind_ok, hasCtor]
@@ -20802,7 +21074,7 @@ theorem eval_tCodeBigE_sound_N {P : Program} {cert : ShapeCert} {sched : Circuit
             obtain ⟨v1, haEv, hbtvr1, _⟩ :=
               eval_tArgBigE fc lw ps hbc hwf hcode hvmCore hretCore hdemLp hflLp henv ev
                 (fun v hv => hretEq ▸ BCoerceTargetOk.of_valOk_ret (Fir.Proof.Shape.argSound hEnvOk hArgOk hv) hrepRet)
-            exact ⟨0, v1, ClockBound.zero, by simp [Fir.eval_ret, haEv, Sem.Result.ofOption], hbtvr1⟩
+            exact ⟨0, v1, RelClockBound.zero, by simp [Fir.eval_ret, haEv, Sem.Result.ofOption], hbtvr1⟩
         | tcall g as =>
           cases hCodeOk with
           | tcall hArgsOk hRetLe =>
@@ -20844,11 +21116,11 @@ theorem eval_tCodeBigE_sound_N {P : Program} {cert : ShapeCert} {sched : Circuit
                       exact BCoerceTargetOk.of_valOk_var hv (hgParamInfo p (List.mem_of_getElem? hpGet)).1
                   have hleCo := (coerceBigE_spec hco).1
                   obtain ⟨v1, ⟨vs, hvs, k1, hk1, hcall1, hv1Ok⟩, hbtvr1, _⟩ :=
-                    eval_coerceBigE fc lw ps hbc hwf hco hgRetCore hretCore hdemLp hflLp ev
+                    eval_coerceBigE_ext fc lw ps hbc hwf hco hgRetCore hretCore hdemLp hflLp ev
                       (Q := fun v => ∃ vs, Fir.evalArgs ρ as = some vs ∧
-                        ∃ k1, ClockBound oB d k1 ∧ Fir.evalCall P k1 g vs = .ok v ∧
+                        ∃ k1, RelClockBound oB d k1 ∧ Fir.evalCall P k1 g vs = .ok v ∧
                           ValOk cert dummyEnc (cert.fn fid).ret v)
-                      (fun w0 hm0 evCall => by
+                      (fun w0 hm0 extHm0 evCall => by
                         simp only [callE, qualifyExprF, qualifyExpr, Lower.qualifyName_funName,
                           Option.map_some, Aiur.Generic.Expr.map, List.map_map] at evCall
                         obtain ⟨d', ws, hm1, hd', hargsEv, hcal⟩ := evalExprN_call_inv evCall
@@ -20860,6 +21132,7 @@ theorem eval_tCodeBigE_sound_N {P : Program} {cert : ShapeCert} {sched : Circuit
                             (hleCo.base.demand.trans hdemLp) (hleCo.flags.trans hflLp) henv hargsEv'
                         obtain ⟨k1, v1, hk1, hcall1, hbtvr1⟩ :=
                           hFunSound d' hd' g gd hfun hsz vs ws hm1 w0 hm0 hbtvrs hvsOk hcal
+                            (hBelow.of_extends extHm0)
                         have hv1Ok := Fir.Proof.Shape.leSound dummyEnc cert _ _ _ hRetLe
                           (evalCall_valOk_b hchk hsz hvsOk hcall1)
                         exact ⟨v1, ⟨vs, hvs, k1, hk1.mono_bound hd', hcall1, hv1Ok⟩,
@@ -21147,12 +21420,12 @@ theorem typed_backward_sound_big_nonempty {P : Program} {cert : ShapeCert} {sche
       BTVR P cert plan (bigFast P cert) h' (retBigRep cert plan (bigFast P cert) f) v r := by
   obtain ⟨ps⟩ := bigProgramState_of_lowered lw.lowered hne
   obtain ⟨d, evN⟩ := EvalFnN.ofEvalFn ev
-  have hbud := bigPtrEqClockBudget_none P cert sched plan
+  have hbud := bigPtrEqClockBudgetOn_none P cert sched plan (none : Option (Heap F))
   have hBound := bigBoundHook_nil P cert plan world none
   obtain ⟨k, v, _, hcall, hbtvr⟩ :=
     bFunSoundN_of_bCodeSound fc lw ps hbc hbud hBound
       (fun d' _ => eval_tCodeBigE_sound_N fc lw ps hbc hbud hBound d')
-      d (Nat.lt_succ_self d) f fd hfun hsz vs ws h r h' hbtvrs hvsOk evN
+      d (Nat.lt_succ_self d) f fd hfun hsz vs ws h r h' hbtvrs hvsOk evN (HeapBelow.none _)
   exact ⟨k, v, by rw [Fir.run_eq]; exact hcall, hbtvr⟩
 
 /-- **Unified BigNat Whole-Program Backward Simulation Theorem (Empty + Non-Empty Plans):**
