@@ -1384,9 +1384,10 @@ info: 'IxCCAiur.IxVM.Soundness.aliasedTypedCert_ixvm_verifyClaim_sound' depends 
 -/
 #guard_msgs (whitespace := lax) in #print axioms aliasedTypedCert_ixvm_verifyClaim_sound
 
-/-- **Self-contained pure `Store` `Check` soundness (`verifyCheckStore`)**: whenever
-`verifyCheckStore s validator payload = 1` with no assumption frontier (`checkStoreFrontier = none`),
-there exists `env` satisfying the full `IxCK` model & consistency bundle in every set theory `V`. -/
+/-- Minimal existential `Check` wrapper on `verifyCheckStore` (backward-compatibility helper).
+For the full non-vacuous claim-tied semantic conclusion (decoded `Ix.Claim.de`, authenticated
+role table, and `SeedStoredInEnv` proving `env.consts ≠ []`), see
+`IxCCAiur.IxVM.VerifySemantics.verify_check_selfContained_semantic`. -/
 theorem verifyCheckStore_selfContained_sound (V : Type w) [SetTheory V]
     {s : Store} {validator : Nat} {payload : Wire.ByteList}
     (h : verifyCheckStore s validator payload = 1)
@@ -1467,10 +1468,12 @@ theorem verifyBindingStore_sound (V : Type w) [SetTheory V]
   repeat any_goals (first | split at h | exact absurd_zero_eq_one h | (dsimp only at h; split at h))
   all_goals exact ⟨_, runCertifiedKernelTrie_bundle V ‹ClaimVerify.runCertifiedKernelTrie _ _ _ = some _›⟩
 
-/-- **Unified pure `IxCCAiur.IxVM.verify` self-contained kernel soundness**:
-whenever `IxCCAiur.IxVM.verify p d0..d7 = 1` on a self-contained kernel-checked claim
-(`Eval`, `Check`, `CheckEnv`, or `Binding`), `p.claim` hashes to `⟨d0..d7⟩`, its header
-is valid, and there exists `env` satisfying `KernelModelBundle V env` in every set theory `V`. -/
+/-- Minimal existential wrapper on `IxCCAiur.IxVM.verify` (backward-compatibility helper; note
+that `∃ env, KernelModelBundle V env` alone is satisfied by `Env.empty`). For the full
+non-vacuous claim-tied semantic conclusion across `Check`, `CheckEnv`, `Eval`, and `Binding`
+(decoded `Ix.Claim.de`, authenticated role table & records, `SeedStoredInEnv`, `EvalPairSemantic`
+with `DefEq` & model equality, 108-role `allRolesBoundB`, and `PrimEqnEnv → PrimEnableValid`),
+see `IxCCAiur.IxVM.VerifySemantics.verify_selfContained_semantic`. -/
 theorem verify_selfContained_kernel_sound (V : Type w) [SetTheory V]
     {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 : Nat}
     (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 = 1)
