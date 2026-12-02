@@ -93,9 +93,9 @@ def checkInlineFuseDriverForEntry (sPruned : Generic.Source F) (roots : List Str
   checkHelpersSelfContained lpOrig.program.functions
 
 omit [Field F] [DecidableEq F] in
-private mutual
+mutual
 
-theorem exprCallsBool_and {α : Type} {p q : String → Bool} :
+private theorem exprCallsBool_and {α : Type} {p q : String → Bool} :
     ∀ {e : Aiur.Generic.Expr α},
       exprCallsBool p e = true → exprCallsBool q e = true →
       exprCallsBool (fun nm => p nm && q nm) e = true
@@ -121,7 +121,7 @@ theorem exprCallsBool_and {α : Type} {p q : String → Bool} :
     exact ⟨exprCallsBool_and hp.1 hq.1, exprArmsCallsBool_and hp.2 hq.2⟩
 termination_by e _ _ => sizeOf e
 
-theorem exprListCallsBool_and {α : Type} {p q : String → Bool} :
+private theorem exprListCallsBool_and {α : Type} {p q : String → Bool} :
     ∀ {xs : List (Aiur.Generic.Expr α)},
       exprListCallsBool p xs = true → exprListCallsBool q xs = true →
       exprListCallsBool (fun nm => p nm && q nm) xs = true
@@ -131,7 +131,7 @@ theorem exprListCallsBool_and {α : Type} {p q : String → Bool} :
     exact ⟨exprCallsBool_and hp.1 hq.1, exprListCallsBool_and hp.2 hq.2⟩
 termination_by xs _ _ => sizeOf xs
 
-theorem exprArmsCallsBool_and {α : Type} {p q : String → Bool} :
+private theorem exprArmsCallsBool_and {α : Type} {p q : String → Bool} :
     ∀ {arms : List (Aiur.Generic.Pattern α × Aiur.Generic.Expr α)},
       exprArmsCallsBool p arms = true → exprArmsCallsBool q arms = true →
       exprArmsCallsBool (fun nm => p nm && q nm) arms = true
@@ -276,12 +276,12 @@ theorem evalFn_unfusedWorld_to_source_except {s : Generic.Source F}
     EvalFn s.world nm args h r h' := by
   have evStrip : EvalFn (stripProgWorld s.world) nm args h r h' :=
     evalFn_transfer_closed (P := IsPureLibSymbol entryWrappers)
-      (sameAuxWorld_overlayWorld (stripProgWorld s.world) fns).symm
+      (sameAuxWorld_overlayWorld (stripProgWorld s.world) fns)
       (fun m a _ hm hp => by
-        rw [unfusedWorld, overlayWorld_prepare_nonProg (stripProgWorld s.world) fns hm.1 a] at hp
+        rw [overlayWorld_prepare_nonProg (stripProgWorld s.world) fns hm.1 a] at hp
         exact hp)
       (fun m a ts locs body hm hp => by
-        rw [unfusedWorld, overlayWorld_prepare_nonProg (stripProgWorld s.world) fns hm.1 a] at hp
+        rw [overlayWorld_prepare_nonProg (stripProgWorld s.world) fns hm.1 a] at hp
         exact stripProgWorld_body_pureLib hndCalls hlib hm hp)
       hlibSym ev
   exact evalFn_of_worldSub (worldSub_stripProgWorld s.world) evStrip
@@ -615,7 +615,7 @@ theorem linkPasses_backward
     {xs : List F} (hlen : xs.length = f.params.length)
     (hNotAdap : ∀ {enums active fns objBL},
       CompressionIntrinsicsProof.notAdapterCall
-        (CompressionIntrinsicsProof.demandedAdapterFns enums active fns objBL)
+        (CompressionIntrinsics.demandedAdapterFns enums active fns objBL)
         (qualified f.name) = true)
     (hZeroCopy : ∀ d,
       CompressionIntrinsics.canElimByteList d lp.program = true →
