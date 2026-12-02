@@ -2611,7 +2611,7 @@ end BigInlineFuse
 
 section ROMPigeonholeAndCells
 
-variable {F : Type} [Field F] [DecidableEq F]
+variable {F : Type}
 
 mutual
 
@@ -2640,13 +2640,11 @@ contributing at most `romMaxInlineDepth rom` inline constructor layers. -/
 def romValDepthBound (rom : Aiur.ROM F) : Nat :=
   rom.entries.length * romMaxInlineDepth rom
 
-omit [Field F] [DecidableEq F] in
 private theorem foldl_max_ge_init {α : Type} (f : α → Nat) :
     ∀ (xs : List α) (init : Nat), init ≤ xs.foldl (fun acc x => Nat.max acc (f x)) init
   | [], _ => Nat.le_refl _
   | _ :: xs, init => Nat.le_trans (Nat.le_max_left _ _) (foldl_max_ge_init f xs _)
 
-omit [Field F] [DecidableEq F] in
 private theorem foldl_max_ge_mem {α : Type} (f : α → Nat) :
     ∀ {xs : List α} (init : Nat) {x : α}, x ∈ xs →
       f x ≤ xs.foldl (fun acc y => Nat.max acc (f y)) init
@@ -2657,13 +2655,11 @@ private theorem foldl_max_ge_mem {α : Type} (f : α → Nat) :
     · exact Nat.le_trans (Nat.le_max_right _ _) (foldl_max_ge_init f ys _)
     · exact foldl_max_ge_mem f _ hmem
 
-omit [Field F] [DecidableEq F] in
 theorem aiurValInlineDepth_le_romMaxInlineDepth {rom : Aiur.ROM F}
     {addr : F} {enc : Aiur.Value F} (hcell : (addr, enc) ∈ rom.entries) :
     aiurValInlineDepth enc ≤ romMaxInlineDepth rom :=
   foldl_max_ge_mem (fun p : F × Aiur.Value F => aiurValInlineDepth p.2) 0 hcell
 
-omit [Field F] [DecidableEq F] in
 private theorem nodup_subset_length_le {α : Type} :
     ∀ {l₁ l₂ : List α}, l₁.Nodup → (∀ x ∈ l₁, x ∈ l₂) → l₁.length ≤ l₂.length := by
   classical
@@ -2716,7 +2712,6 @@ private inductive RepDepthsList (rom : Aiur.ROM F) (heap : Heap F) :
 
 end
 
-omit [Field F] [DecidableEq F] in
 private theorem RepDepths.of_represents {rom : Aiur.ROM F} {heap : Heap F}
     {s : SourceValue F} {v : Aiur.Value F} (hrep : Aiur.Represents rom heap s v) :
     ∃ p c, RepDepths rom heap s v p c := by
@@ -2732,7 +2727,6 @@ private theorem RepDepths.of_represents {rom : Aiur.ROM F} {heap : Heap F}
     obtain ⟨p₂, c₂, h₂⟩ := ih2
     exact ⟨Nat.max p₁ p₂, Nat.max c₁ c₂, .cons h₁ h₂⟩
 
-omit [Field F] [DecidableEq F] in
 private theorem RepDepths.ptr_unique {rom : Aiur.ROM F} (valid : rom.Valid) {h₁ : Heap F} :
     ∀ {s₁ : SourceValue F} {v : Aiur.Value F} {p₁ c₁ : Nat},
       RepDepths rom h₁ s₁ v p₁ c₁ →
@@ -2777,7 +2771,6 @@ private theorem RepDepths.ptr_unique {rom : Aiur.ROM F} (valid : rom.Valid) {h�
     cases hd₂ with
     | cons h1 h2 => rw [ih1 h1, ih2 h2]
 
-omit [Field F] [DecidableEq F] in
 private theorem RepDepths.ptr_add_seen_le {rom : Aiur.ROM F} (valid : rom.Valid) {heap : Heap F} :
     ∀ {s : SourceValue F} {v : Aiur.Value F} {p c : Nat},
       RepDepths rom heap s v p c →
@@ -2837,7 +2830,6 @@ private theorem RepDepths.ptr_add_seen_le {rom : Aiur.ROM F} (valid : rom.Valid)
       Nat.le_trans (Nat.le_max_right _ _) (hge e he h' s' p' c' hd'))
     omega
 
-omit [Field F] [DecidableEq F] in
 private theorem RepDepths.ctor_le_inline_add_ptr {rom : Aiur.ROM F} {heap : Heap F} :
     ∀ {s : SourceValue F} {v : Aiur.Value F} {p c : Nat},
       RepDepths rom heap s v p c →
@@ -2861,6 +2853,8 @@ private theorem RepDepths.ctor_le_inline_add_ptr {rom : Aiur.ROM F} {heap : Heap
     have hm2 : p₂ * romMaxInlineDepth rom ≤ Nat.max p₁ p₂ * romMaxInlineDepth rom :=
       Nat.mul_le_mul_right _ (Nat.le_max_right _ _)
     omega
+
+variable [Field F] [DecidableEq F]
 
 omit [DecidableEq F] in
 private theorem BVR_firValCtorDepth_le_repCtor {P : Program} {e be : String}
@@ -3000,7 +2994,7 @@ theorem btvr_firValCtorDepth_le_romValDepthBound {P : Program} {cert : ShapeCert
   cases hbtvr with
   | dataVal hnoPtr =>
     cases hbr; rw [hptr] at hnoPtr; cases hnoPtr
-  | @dataPtrVal d' ci D c fl idx entry fs ws addr _ atAddr hdata hctor atIdx keyEq arityEq flLen fields =>
+  | @dataPtrVal _ _ _ c _ idx _ fs ws addr _ atAddr hdata hctor atIdx keyEq arityEq flLen fields =>
     cases hbr
     obtain ⟨address, encoded, hcell, hrep⟩ := hheap addr _ (Nat.zero_le addr) atAddr
     obtain ⟨p, depC, hrd⟩ := RepDepths.of_represents hrep

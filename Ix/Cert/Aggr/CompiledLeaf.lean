@@ -2147,8 +2147,8 @@ theorem negControl_runHashedCollision_singleton (b : ByteArray) :
     ¬ RunHashedCollision [b] [b] := by
   intro ⟨a, ha, c, hc, hne, _⟩
   simp only [List.mem_singleton] at ha
-  simp only [List.cons_append, List.nil_append, List.mem_cons, List.mem_singleton] at hc
-  rcases hc with rfl | rfl <;> exact hne ha
+  simp only [List.mem_append, List.mem_singleton, or_self] at hc
+  exact hne (ha.trans hc.symm)
 
 /-- **Negative Control 5 (`S3` / `A3-F1` non-vacuity of `RunOrViewCollision`):**
 An empty hashed-blob trace can NEVER witness a `RunOrViewCollision` for any view `V`. -/

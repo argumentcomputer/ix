@@ -104,6 +104,36 @@ theorem exprListCallsSatisfy_iff {P : String → Prop} {types : Types}
 
 mutual
 
+private theorem exprCallsSatisfy_true (types : Types) :
+    ∀ (e : Aiur.Generic.Expr F), exprCallsSatisfy (fun _ => True) types e
+  | .literal _ | .var _ | .global _ _ => trivial
+  | .tuple xs | .array xs | .construct _ _ _ xs | .constructAs _ _ _ xs
+  | .record _ xs | .update _ xs | .builtin _ xs => exprListCallsSatisfy_true types xs
+  | .repeat v _ | .index v _ | .slice v _ _ | .member v _ | .project v _
+  | .store v | .load v | .hint _ v _ | .neg v | .control _ v => exprCallsSatisfy_true types v
+  | .letValue _ v b => ⟨exprCallsSatisfy_true types v, exprCallsSatisfy_true types b⟩
+  | .binary _ l r => ⟨exprCallsSatisfy_true types l, exprCallsSatisfy_true types r⟩
+  | .call _ _ xs => ⟨trivial, exprListCallsSatisfy_true types xs⟩
+  | .matchValue s arms => ⟨exprCallsSatisfy_true types s, exprArmsCallsSatisfy_true types arms⟩
+termination_by e => sizeOf e
+
+private theorem exprListCallsSatisfy_true (types : Types) :
+    ∀ (xs : List (Aiur.Generic.Expr F)), exprListCallsSatisfy (fun _ => True) types xs
+  | [] => trivial
+  | x :: xs => ⟨exprCallsSatisfy_true types x, exprListCallsSatisfy_true types xs⟩
+termination_by xs => sizeOf xs
+
+private theorem exprArmsCallsSatisfy_true (types : Types) :
+    ∀ (arms : List (Aiur.Generic.Pattern F × Aiur.Generic.Expr F)),
+      exprArmsCallsSatisfy (fun _ => True) types arms
+  | [] => trivial
+  | (_, b) :: rest => ⟨exprCallsSatisfy_true types b, exprArmsCallsSatisfy_true types rest⟩
+termination_by arms => sizeOf arms
+
+end
+
+mutual
+
 theorem exprCallsSatisfy_mono {P Q : String → Prop} {types : Types}
     (himp : ∀ x, P x → Q x) :
     ∀ {e : Aiur.Generic.Expr F}, exprCallsSatisfy P types e → exprCallsSatisfy Q types e
@@ -707,36 +737,6 @@ theorem evalArgsExitN_transfer_closed {w1 w2 : World F} {P : String → Prop}
 
 end
 
-mutual
-
-private theorem exprCallsSatisfy_true (types : Types) :
-    ∀ (e : Aiur.Generic.Expr F), exprCallsSatisfy (fun _ => True) types e
-  | .literal _ | .var _ | .global _ _ => trivial
-  | .tuple xs | .array xs | .construct _ _ _ xs | .constructAs _ _ _ xs
-  | .record _ xs | .update _ xs | .builtin _ xs => exprListCallsSatisfy_true types xs
-  | .repeat v _ | .index v _ | .slice v _ _ | .member v _ | .project v _
-  | .store v | .load v | .hint _ v _ | .neg v | .control _ v => exprCallsSatisfy_true types v
-  | .letValue _ v b => ⟨exprCallsSatisfy_true types v, exprCallsSatisfy_true types b⟩
-  | .binary _ l r => ⟨exprCallsSatisfy_true types l, exprCallsSatisfy_true types r⟩
-  | .call _ _ xs => ⟨trivial, exprListCallsSatisfy_true types xs⟩
-  | .matchValue s arms => ⟨exprCallsSatisfy_true types s, exprArmsCallsSatisfy_true types arms⟩
-termination_by e => sizeOf e
-
-private theorem exprListCallsSatisfy_true (types : Types) :
-    ∀ (xs : List (Aiur.Generic.Expr F)), exprListCallsSatisfy (fun _ => True) types xs
-  | [] => trivial
-  | x :: xs => ⟨exprCallsSatisfy_true types x, exprListCallsSatisfy_true types xs⟩
-termination_by xs => sizeOf xs
-
-private theorem exprArmsCallsSatisfy_true (types : Types) :
-    ∀ (arms : List (Aiur.Generic.Pattern F × Aiur.Generic.Expr F)),
-      exprArmsCallsSatisfy (fun _ => True) types arms
-  | [] => trivial
-  | (_, b) :: rest => ⟨exprCallsSatisfy_true types b, exprArmsCallsSatisfy_true types rest⟩
-termination_by arms => sizeOf arms
-
-end
-
 /-- Exact-depth `WorldSub` transfer for `EvalFnN`. -/
 theorem evalFnN_of_worldSub {w1 w2 : World F} (hsub : WorldSub w1 w2)
     {d : Nat} {nm : String} {args : List (SourceValue F)} {h h' : Heap F} {r : SourceValue F}
@@ -756,12 +756,17 @@ theorem pruneUnreachable_overlay_backward_N {wPruned : World F}
     {d : Nat} {nm : String} {args : List (SourceValue F)} {h h' : Heap F} {r : SourceValue F}
     (ev : EvalFnN wPruned d nm args h r h') :
     EvalFnN (overlayWorld wPruned fns) d nm args h r h' := by
-  have hsub : WorldSub wPruned (overlayWorld wPruned fns) :=
-    pruneUnreachable_worldSub
-      (sameAuxWorld_overlayWorld wPruned fns).symm
-      hPrunedHas hOnlyPruned
-      (overlayWorld_providesFns wPruned hnd)
-      (fun nm' a hnot => (overlayWorld_prepare_other wPruned fns hnot a).symm)
+  have hsub : WorldSub wPruned (overlayWorld wPruned fns) := by
+    refine pruneUnreachable_worldSub (sameAuxWorld_overlayWorld wPruned fns).symm
+      hPrunedHas (overlayWorld_providesFns wPruned hnd) ?_
+    intro nm' args' res hnot hprep
+    have hnotFns : ∀ f ∈ fns, qualified f.name ≠ nm' := by
+      intro f hf heq
+      subst heq
+      have hnotMem : f ∉ pruneUnreachable roots fns := fun hm => hnot f hm rfl
+      exact hOnlyPruned f hf hnotMem args' res hprep
+    rw [overlayWorld_prepare_other wPruned fns hnotFns]
+    exact hprep
   exact evalFnN_of_worldSub hsub ev
 
 end EvalTransfer
@@ -1280,9 +1285,18 @@ theorem worldSub_stripProgAndSkipWorld (skip : List String) (w : World F) :
   | some key =>
     rw [hof] at hprep
     dsimp only at hprep
-    by_cases hp : (isProgQName key.name || skip.contains key.name) = true
-    · simp [hp] at hprep
-    · simp [hp] at hprep; exact hprep
+    cases h1 : isProgQName key.name with
+    | true =>
+      simp only [h1, Bool.true_or, ↓reduceIte] at hprep
+      cases hprep
+    | false =>
+      cases h2 : skip.contains key.name with
+      | true =>
+        simp only [h2, Bool.or_true, ↓reduceIte] at hprep
+        cases hprep
+      | false =>
+        simp only [h1, h2, Bool.or_false, Bool.false_eq_true, ↓reduceIte] at hprep
+        exact hprep
 
 omit [Field F] [DecidableEq F] in
 private theorem ofSymbol_toOption_of_noDollar {nm : String}
@@ -1301,7 +1315,7 @@ theorem stripBogusProgDollarAndSkip_prepare_of_noDollar_notSkipped (skip : List 
     (hns : skip.contains nm = false) (args : List (SourceValue F)) :
     (stripBogusProgDollarAndSkip skip w).prepare nm args = w.prepare nm args := by
   simp only [stripBogusProgDollarAndSkip, ofSymbol_toOption_of_noDollar hnd, hns,
-    Bool.false_eq_true, ↓reduceIte, hnd, Bool.false_and]
+    Bool.false_eq_true, ↓reduceIte, decide_eq_false hnd, Bool.false_and]
 
 omit [DecidableEq F] in
 theorem stripBogusProgDollarAndSkip_prepare_nonProg (skip : List String) (w : World F)
@@ -1314,16 +1328,17 @@ theorem stripBogusProgDollarAndSkip_prepare_nonProg (skip : List String) (w : Wo
   | none => rfl
   | some key =>
     dsimp only
-    by_cases hsk : skip.contains key.name = true
-    · simp [hsk]
-    · have hskF : skip.contains key.name = false := Bool.eq_false_iff.mpr hsk
-      simp only [hskF, Bool.false_eq_true, ↓reduceIte, Bool.or_false]
+    cases hsk : skip.contains key.name with
+    | true =>
+      simp only [hsk, Bool.or_true, ↓reduceIte]
+    | false =>
+      simp only [hsk, Bool.false_eq_true, ↓reduceIte, Bool.or_false]
       by_cases hdol : nm.toList.head? = some '$'
       · simp only [hdol, decide_true, Bool.true_and]
       · have hof' := ofSymbol_toOption_of_noDollar hdol
         rw [hof'] at hof
         cases hof
-        simp [hdol, hnp]
+        simp only [decide_eq_false hdol, Bool.false_and, hnp, Bool.false_eq_true, ↓reduceIte]
 
 omit [DecidableEq F] in
 theorem stripBogusProgDollarAndSkip_worldHasFns {skip : List String} (w : World F) {fns : List Fn}
@@ -1370,11 +1385,13 @@ private theorem nonBogusNotSkipped_instanceName {skip : List String} (types : Ty
   set targs := (ts.getD []).map (Aiur.Generic.Ty.subst types)
   cases ht : targs with
   | nil =>
+    rw [ht] at hof
     have hsym : (Instance.mk name []).symbol = name := by simp [Instance.symbol]
     rw [hsym, ofSymbol_toOption_of_noDollar hnd] at hof
     cases hof
     exact hns
   | cons t rest =>
+    rw [ht] at hof
     have hne : (Instance.mk name (t :: rest)).types ≠ [] := by simp
     have hof2 := Instance.ofSymbol_symbol_of_ne_nil ⟨name, t :: rest⟩ hne
     rw [hof2] at hof
@@ -1983,50 +2000,50 @@ private theorem stripProgAndSkipWorld_body_noProgCalls {skip : List String} {s :
       exact exprCallsSatisfy_constantExpr _ [] cv
   | some key =>
     rw [hof] at hprep
-    by_cases hp : (isProgQName key.name || skip.contains key.name) = true
-    · simp [hp] at hprep
-    · have hpf : isProgQName key.name = false := by
-        cases h1 : isProgQName key.name with
-        | false => rfl
-        | true => exact False.elim (hp (by simp [h1]))
-      have hsf0 : skip.contains key.name = false := by
-        cases h2 : skip.contains key.name with
-        | false => rfl
-        | true => exact False.elim (hp (by simp [h2]))
-      simp only [hpf, hsf0, Bool.or_false, Bool.false_eq_true, ↓reduceIte] at hprep
-      simp only [Source.world, sourceWorld] at hprep
-      cases hsf : s.program.sourceFunction? m with
-      | none =>
-        rw [hsf] at hprep
-        simp only [bind, Except.bind] at hprep
-        cases hlm : lookupMap s.tables m a with
-        | error _ => rw [hlm] at hprep; cases hprep
-        | ok cv =>
-          rw [hlm] at hprep
-          simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hprep
-          obtain ⟨rfl, _, rfl⟩ := hprep
-          exact exprCallsSatisfy_constantExpr _ [] cv
-      | some sf =>
-        rw [hsf] at hprep
-        simp only [SourceFunction.prepare] at hprep
-        split at hprep
-        · simp only [Except.ok.injEq, Prod.mk.injEq] at hprep
-          obtain ⟨rfl, _, rfl⟩ := hprep
-          obtain ⟨key', sfn, tenv, hof', hfn, _, hsfEq⟩ := sourceFunction?_eq_some hsf
-          rw [hof] at hof'
-          cases hof'
-          subst hsfEq
-          have hmem := List.mem_of_find?_eq_some hfn
-          have hname : sfn.name = key.name := by simpa using List.find?_some hfn
-          have hall := List.all_eq_true.mp hlib sfn hmem
-          rw [hname, hpf, hsf0] at hall
-          simp only [Bool.false_or] at hall
-          exact exprCallsSatisfy_of_bool
-            (fun _ cts hcb => by
-              simp only [Bool.and_eq_true, Bool.not_eq_true'] at hcb
-              exact isProgQName_instanceName_false tenv cts hcb.1)
-            hall
-        · cases hprep
+    cases hpf : isProgQName key.name with
+    | true =>
+      simp only [hpf, Bool.true_or, ↓reduceIte] at hprep
+      cases hprep
+    | false =>
+      cases hsf0 : skip.contains key.name with
+      | true =>
+        simp only [hsf0, Bool.or_true, ↓reduceIte] at hprep
+        cases hprep
+      | false =>
+        simp only [hpf, hsf0, Bool.or_false, Bool.false_eq_true, ↓reduceIte] at hprep
+        simp only [Source.world, sourceWorld] at hprep
+        cases hsf : s.program.sourceFunction? m with
+        | none =>
+          rw [hsf] at hprep
+          simp only [bind, Except.bind] at hprep
+          cases hlm : lookupMap s.tables m a with
+          | error _ => rw [hlm] at hprep; cases hprep
+          | ok cv =>
+            rw [hlm] at hprep
+            simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hprep
+            obtain ⟨rfl, _, rfl⟩ := hprep
+            exact exprCallsSatisfy_constantExpr _ [] cv
+        | some sf =>
+          rw [hsf] at hprep
+          simp only [SourceFunction.prepare] at hprep
+          split at hprep
+          · simp only [Except.ok.injEq, Prod.mk.injEq] at hprep
+            obtain ⟨rfl, _, rfl⟩ := hprep
+            obtain ⟨key', sfn, tenv, hof', hfn, _, hsfEq⟩ := sourceFunction?_eq_some hsf
+            rw [hof] at hof'
+            cases hof'
+            subst hsfEq
+            have hmem := List.mem_of_find?_eq_some hfn
+            have hname : sfn.name = key.name := by simpa using List.find?_some hfn
+            have hall := List.all_eq_true.mp hlib sfn hmem
+            rw [hname, hpf, hsf0] at hall
+            simp only [Bool.false_or] at hall
+            exact exprCallsSatisfy_of_bool
+              (fun _ cts hcb => by
+                simp only [Bool.and_eq_true, Bool.not_eq_true'] at hcb
+                exact isProgQName_instanceName_false tenv cts hcb.1)
+              hall
+          · cases hprep
 
 theorem libSelfContainedN_unfusedWorldExcept {skip : List String} {s : Generic.Source F}
     (hlib : checkLibNoProgCallsExcept skip s = true) (fns : List Fn) :
@@ -2744,6 +2761,7 @@ private theorem evalExprN_let_tuple2_wild_inv {world : World F} {d : Nat} {types
     | field _ | ptr _ _ | construct _ _ _ =>
       simp [World.matchPattern, matchPatternWith] at hm
 
+omit [Field F] [DecidableEq F] in
 private theorem qualifyExprF_letValue' (p : Lower.Pat) (x b : Lower.Expr) :
     qualifyExprF F (.letValue p x b) =
       .letValue (qualifyPatF F p) (qualifyExprF F x) (qualifyExprF F b) := by
@@ -2940,13 +2958,28 @@ private theorem find?_eq_of_nodup' {fns : List Fn} (hnd : (fns.map (·.name)).No
   | cons hd tl ih =>
     simp only [List.map_cons, List.nodup_cons] at hnd
     rcases List.mem_cons.mp hf with rfl | htl
-    · simp [List.find?_cons]
+    · simp
     · have hne : hd.name ≠ f.name := fun heq => hnd.1 (heq ▸ List.mem_map.mpr ⟨f, htl, rfl⟩)
       have hqne : qualified hd.name ≠ qualified f.name := fun h => hne (qualified_inj h)
       simp only [List.find?_cons, beq_false_of_ne hqne]
       exact ih hnd.2 htl
 
 section TransferTypedN
+
+set_option linter.unusedSectionVars false
+
+private theorem transfer_matchPattern' {w1 w2 : World F} (haux : SameAuxWorld w1 w2)
+    {h : Heap F} {p : Lower.Pat} {v : SourceValue F} {bs : Environment F Nat}
+    (hm : w1.matchPattern [] h (qualifyPatF F p) v = .ok (some bs)) :
+    w2.matchPattern [] h (qualifyPatF F p) v = .ok (some bs) := by
+  rw [← haux.matchPattern_eq]; exact hm
+
+private theorem transfer_selectArm' {w1 w2 : World F} (haux : SameAuxWorld w1 w2)
+    {h : Heap F} {v : SourceValue F} {arms : List (Aiur.Generic.Pattern F × Aiur.Generic.Expr F)}
+    {res : Environment F Nat × Aiur.Generic.Expr F}
+    (hsel : SourceSemantics.selectArm w1 [] h v arms = .ok (some res)) :
+    SourceSemantics.selectArm w2 [] h v arms = .ok (some res) := by
+  rw [← haux.selectArm_eq]; exact hsel
 
 variable {w1 w2 : World F} {sigs : FnSigs} {enums : List Aiur.Generic.EnumDecl} {d D : Nat}
   (haux : SameAuxWorld w1 w2)
@@ -3165,8 +3198,7 @@ private theorem evalExprN_transfer_typed_N :
     | letValue evX hm evB =>
       obtain ⟨evX2, hokX⟩ := evalExprN_transfer_typed_N hx henv evX
       have hext := evX2.heap_extends
-      have hm2 : w2.matchPattern [] _ _ _ = .ok (some _) := by
-        rw [← haux.matchPattern_eq]; exact hm
+      have hm2 := transfer_matchPattern' haux hm
       have hbs := patHasTy_matchPattern hp hokX hm2
       have henvB := envOk_append hbs (henv.mono hext hext.length_le)
       obtain ⟨evB2, hokB⟩ := evalExprN_transfer_typed_N hb henvB evB
@@ -3177,8 +3209,7 @@ private theorem evalExprN_transfer_typed_N :
     | matchValue evS hsel evB =>
       obtain ⟨evS2, hokS⟩ := evalExprN_transfer_typed_N hs henv evS
       have hext := evS2.heap_extends
-      have hsel2 : SourceSemantics.selectArm w2 [] _ _ _ = .ok (some (_, _)) := by
-        rw [← haux.selectArm_eq]; exact hsel
+      have hsel2 := transfer_selectArm' haux hsel
       have hsel2' := hsel2
       rw [map_qualifyArmsF] at hsel2'
       obtain ⟨p, b, hmem, rfl, hm⟩ := selectArm_map_inv hsel2'
@@ -3797,7 +3828,7 @@ private theorem evalExprN_extractU32Const?_mk {world : World F} {enums : List Ai
         Bool.and_true, decide_eq_true_eq] at hlb
       exact .call hu32D (.cons .literal .nil)
         (by simpa [instanceName, Instance.symbol] using spec.u32_of_field_mk_N n _ h hlb hw)
-    · simp only [literalsBounded, allLitsLt, beq_self_eq_true, Bool.true_or, ↓reduceIte,
+    · simp only [literalsBounded, allLitsLt, beq_self_eq_true, Bool.or_true, ↓reduceIte,
         Bool.and_true, decide_eq_true_eq] at hlb
       exact .call hu32D (.cons .literal .nil)
         (by simpa [instanceName, Instance.symbol, show qualifyName "Prog::u32_of_field" = qualified "u32_of_field" from rfl] using
@@ -5576,7 +5607,7 @@ private theorem evalExprN_peephole_backward {world : World F} {enums : List Aiur
     (henv : EnvOk enums h h.length Γ locals)
     (ev : EvalExprN world D [] locals (qualifyExprF F (Peephole.rewriteExpr e)) h r h') :
     EvalExprN world D [] locals (qualifyExprF F e) h r h' := by
-  have htyExt := hasTy_to_sigsWithU32OfField hty
+  have htyExt := hasTy_to_sigsWithU32OfField hSigs hty
   have hlbFused := literalsBounded_fuseExpr [] hlb
   have htyFused := hasTy_fuseExpr hSigs [] htyExt
   have evFused : EvalExprN world D [] locals (qualifyExprF F (Peephole.fuseExpr [] e)) h r h' :=
@@ -6745,6 +6776,7 @@ private theorem simpArms_eq_map' (fuel : Nat) (a : AliasMap) (c : CtorMap) (m : 
   | nil => rw [simpArms]; rfl
   | cons hd tl ih => rcases hd with ⟨p, b⟩; simp [simpArms, ih]
 
+set_option maxHeartbeats 1600000 in
 mutual
 
 private theorem evalExprN_simpExpr_backward {world : World F} {enums : List Aiur.Generic.EnumDecl}
@@ -7379,29 +7411,38 @@ private theorem inlineMapValid_filter' {world : World F} {sigs : FnSigs}
           exact ih hnd.2 htl
     exact h.mem nm callee hlkOrig
 
-private theorem buildInlineMap_nodup' {fns : List Fn} (hnd : (fns.map (·.name)).Nodup) :
-    ((buildInlineMap fns).map Prod.fst).Nodup := by
-  unfold buildInlineMap
-  dsimp only
-  induction fns with
+private theorem filterMap_name_nodup {xs : List Fn} (g : Fn → Option (String × Fn))
+    (hg : ∀ f k v, g f = some (k, v) → k = f.name)
+    (hnd : (xs.map (·.name)).Nodup) :
+    ((xs.filterMap g).map Prod.fst).Nodup := by
+  induction xs with
   | nil => exact .nil
   | cons f tl ih =>
     simp only [List.map_cons, List.nodup_cons] at hnd
     simp only [List.filterMap_cons]
-    split
-    · exact ih hnd.2
-    · next b hb =>
-      split at hb
-      · simp only [Option.some.injEq] at hb; subst hb
-        simp only [List.map_cons, List.nodup_cons]
-        refine ⟨fun hmem => ?_, ih hnd.2⟩
-        obtain ⟨q, hq, hq1⟩ := List.mem_map.mp hmem
-        obtain ⟨g, hg, hfm⟩ := List.mem_filterMap.mp hq
-        split at hfm
-        · simp only [Option.some.injEq] at hfm; subst hfm; dsimp only at hq1
-          exact hnd.1 (hq1 ▸ List.mem_map.mpr ⟨g, hg, rfl⟩)
-        · cases hfm
-      · cases hb
+    cases hgf : g f with
+    | none => exact ih hnd.2
+    | some kv =>
+      rcases kv with ⟨k, v⟩
+      have hk := hg f k v hgf
+      subst hk
+      simp only [List.map_cons, List.nodup_cons]
+      refine ⟨fun hmem => ?_, ih hnd.2⟩
+      obtain ⟨q, hq, hq1⟩ := List.mem_map.mp hmem
+      obtain ⟨f', hf', hgf'⟩ := List.mem_filterMap.mp hq
+      rcases q with ⟨qk, qv⟩
+      dsimp only at hq1
+      have hqk := hg f' qk qv hgf'
+      have hnm : f'.name = f.name := hqk.symm.trans hq1
+      exact hnd.1 (hnm ▸ List.mem_map.mpr ⟨f', hf', rfl⟩)
+
+private theorem buildInlineMap_nodup' {fns : List Fn} (hnd : (fns.map (·.name)).Nodup) :
+    ((buildInlineMap fns).map Prod.fst).Nodup := by
+  unfold buildInlineMap
+  exact filterMap_name_nodup _ (fun f k v h => by
+    split at h
+    · simp only [Option.some.injEq, Prod.mk.injEq] at h; exact h.1.symm
+    · cases h) hnd
 
 private def inlineFoldStep' (imap : List (String × Fn)) (st : List Fn × Nat) (f : Fn) : List Fn × Nat :=
   let imapHere := imap.filter fun p => p.1 != f.name
@@ -7513,6 +7554,7 @@ private theorem inlineAndFoldOnce_backward_N {wOpt wOrig : World F}
       obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hf'
       have hi' : i < fns.length := hrelSim.length_eq ▸ hi
       have h1' := (List.forall₂_iff_get.mp hrelSim).2 i hi' hi
+      simp only [List.get_eq_getElem] at h1'
       have hfg : fns[i] = f := by
         have ha := find?_eq_of_nodup' hok.nodup hf
         have hb := find?_eq_of_nodup' hok.nodup (List.getElem_mem hi')
