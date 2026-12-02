@@ -1153,16 +1153,18 @@ pub fn default_wide_capacities_log(
   let mut out = Vec::with_capacity(order.len());
   for &ci in &order {
     if let Some(&rom_width) = mem_by_ci.get(&ci) {
-      // Sized from `m16384w64-v3.layout.json` measurements of CompressWrap on
-      // full Init+Std/Mathlib roots (plus headroom for Hop-1 & Hop-2).
+      // Sized from `m16384w64-v5.layout.json` and Blackwell Init+Std/Mathlib
+      // `CompressWrap` / `StarkShrink` measurements (with headroom so neither
+      // `ROM:5`/`ROM:32`/`ROM:34` nor unlisted ROM widths fall back to 2^11
+      // and overflow on full roots).
       let rom_log: u8 = match rom_width {
         3 => 21,
-        10 => 20,
+        10 | 32 => 20,
         7 => 19,
-        6 | 32 => 17,
-        4 => 15,
-        34 => 14,
-        _ => 11,
+        6 => 18,
+        4 | 5 | 34 => 17,
+        26 => 14,
+        _ => 19,
       };
       out.push(rom_log.min(max_log));
     } else if stats[ci].preprocessed_height != 0 {
