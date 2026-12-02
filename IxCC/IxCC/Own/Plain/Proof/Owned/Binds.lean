@@ -80,7 +80,7 @@ theorem OwnedPre.toState (pre : OwnedPre functions H external live Γ ρf ρo ow
     pre.uniqOk, pre.rsetOk, pre.privBound, pre.privNoEdge, pre.privNoVar, pre.privNoSlot,
     pre.stack, pre.scope⟩
 
-/-- Locations owned uniquely by surviving `@unique` variables or live reset slots of `pre`. -/
+/-- Locations owned uniquely by surviving `@[unique]` variables or live reset slots of `pre`. -/
 def OwnedPre.localPriv (pre : OwnedPre functions H external live Γ ρf ρo owned lex Δ Jf Jo
     borrows uniqs retUniq ctors K priv slots slotVals) (l : Nat) : Prop :=
   priv l ∨

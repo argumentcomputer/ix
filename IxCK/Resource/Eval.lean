@@ -15,7 +15,7 @@ references to heap cells; a reference carries the capability it was issued
 * **Borrows as regions.** Entering a call, a closure, a `let` or a case
   alternative opens a region; a value bound at a borrowed binder is confined to
   it, and a value read out of a confined container is confined with it (a leaf
-  or a `@shared` field excepted). A value confined to a region that is closing,
+  or a `@[shared]` field excepted). A value confined to a region that is closing,
   returned or let-bound past it, is `borrowEscape`, and so is the unique transfer
   of a value confined to an open region, except into a borrowed binder.
 * **Erasure.** Evaluating a binding of mode `erased`, or projecting an erased
@@ -271,7 +271,7 @@ def Cell.setSlot : Cell → Nat → Val → Cell
 /-- **The ownership closure**: the slots of a cell that a unique transfer of the
 cell transfers with it. Deep: a constructor's `inherited` fields, a closure's
 captures, a partial application's arguments, a once view's target. It stops at
-`@shared` fields, immediates and leaves (`renew`). One definition, so a
+`@[shared]` fields, immediates and leaves (`renew`). One definition, so a
 different closure (a spine rule, say) is a change here. -/
 def ownedSlots (P : Prog) : Cell → List Nat
   | .ctor r fields =>
@@ -338,7 +338,7 @@ def ret (P : Prog) (fuel s cur : Nat) (r : ResultMode) (c : Cls) (v : Val) : M V
     pure (renameTaint s cur v)
 
 /-- A value read out of a container confined to `t`: confined with it, unless
-the field is `@shared` (`inherit = false`). A leaf read out of a container is a
+the field is `@[shared]` (`inherit = false`). A leaf read out of a container is a
 counted reference of its own, confined to nothing. -/
 def readOut (inherit : Bool) (t : List Nat) (v : Val) : M Val := do
   if ← isLeaf v then

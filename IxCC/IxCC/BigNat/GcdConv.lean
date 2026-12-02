@@ -22,13 +22,13 @@ namespace IxCC.BigNat
 /-! ### Euclidean Greatest Common Divisor (`gcd`) -/
 
 /-- Multi-precision greatest common divisor matching `Nat.gcd` via 128-bit Lehmer GCD
-(`@borrowed a`, `@borrowed b`). -/
+(`@[borrowed] a`, `@[borrowed] b`). -/
 @[inline] def gcd (a b : Array UInt64) : Array UInt64 :=
   gcdLehmer a b
 
 /-! ### Single-Limb Multiply-Add (`mulAdd1`) -/
 
-/-- Linear multiply-add loop: computes `a * m + carry` (`@borrowed a`, `@unique acc`,
+/-- Linear multiply-add loop: computes `a * m + carry` (`@[borrowed] a`, `@[unique] acc`,
 structural recursion on `rem`, single `addCarry64` per limb). -/
 def mulAdd1Loop (a : Array UInt64) (m : UInt64) (i : Nat) (carry : UInt64)
     (acc : Array UInt64) : Nat → Array UInt64

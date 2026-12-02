@@ -20,8 +20,8 @@ opaque opaqueIdentity (x : Nat) : Nat := x
 @[no_alloc, bounded_stack] def importedAsserts (x : Nat) : Nat := x + 1
 
 structure ImportedShared where
-  @shared label : Nat
-  @erased proof : True
+  @[shared] label : Nat
+  @[erased] proof : True
   body : Nat
 
 open Lean Ix.Compile in

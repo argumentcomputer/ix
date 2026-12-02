@@ -122,7 +122,7 @@ def argOk (P : Prog) (h : Heap) (p : Param) (a : Val) : Bool :=
 
 /-- `OwnTree`: no location is held by two distinct owned slots inside `v`'s
 ownership closure (a leaf location excepted), nor reachable through any non-owned
-(`@shared`) field of a constructor cell in `v`'s ownership closure. -/
+(`@[shared]`) field of a constructor cell in `v`'s ownership closure. -/
 def ownTree (P : Prog) (h : Heap) (v : Val) : Bool := Id.run do
   let owned := (ownSet P h walkFuel v).eraseDups
   let mut seen : List (Nat × Nat × Nat) := []  -- (target, holder, slot)

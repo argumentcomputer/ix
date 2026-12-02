@@ -245,12 +245,12 @@ def modeBijectionTests : TestSeq := Id.run do
     test "a borrow flag cannot annotate a function binder"
       (expectError (resolveTelescope source #[{ unique with mode := .borrowed, isBorrow := true }])
         (.borrowOnNonLet `identity typeSite)) ++
-    test "constructor fieldModes and erased field resolve cleanly and reject @erased + @shared conflict"
+    test "constructor fieldModes and erased field resolve cleanly and reject @[erased] + @[shared] conflict"
       (match ctorShared.resolve ctor with
         | .ok r => r.fieldModeAt 0 == .shared && r.fieldModeAt 1 == .inherited &&
           r.modeAt ⟨.type, [.binderBody]⟩ == .erased
         | .error _ => false) ++
-    test "constructor rejects field that is both @erased and @shared"
+    test "constructor rejects field that is both @[erased] and @[shared]"
       (expectError (ctorConflict.resolve ctor) (.erasedSharedField `MyBox.mk 0)) ++
     test "fieldMode on non-constructor is rejected"
       (expectError (({ source, fieldModes := #[{ fieldIndex := 0, mode := .shared }] } : SourceContract).resolve source)

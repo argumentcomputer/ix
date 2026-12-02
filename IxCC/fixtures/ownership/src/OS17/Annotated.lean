@@ -7,4 +7,4 @@ from probe `P05Push`. Written for IxCC (Apache-2.0 OR MIT). The
 pinned ix rejects it; its verdict is recorded in `fixtures/ownership/verdicts.json`.
 -/
 
-def push (@unique acc : List Nat) (x : Nat) : @unique List Nat := x :: acc
+def push (@[unique] acc : List Nat) (x : Nat) : @[unique] List Nat := x :: acc

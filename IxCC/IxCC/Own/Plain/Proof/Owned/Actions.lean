@@ -5,7 +5,7 @@ import IxCC.Own.Plain.Proof.Owned.Binds
 `inc x 1` adds a token: `inc_root` (owned: the token's own count; borrowed: the projected cell's
 live edge, kept as `BorrowVal`; immediate: a no-op). `dec x` takes one and is a release:
 `dropAll_retaining` keeps the value of every remaining token, nothing stays epoch-borrowed, and
-surviving `@unique` variables, live reset slots, and `priv` locations stay untouched. -/
+surviving `@[unique]` variables, live reset slots, and `priv` locations stay untouched. -/
 
 set_option autoImplicit false
 

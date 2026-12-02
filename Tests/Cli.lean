@@ -100,8 +100,8 @@ private def Tests.Cli.testCompileContracts : IO Unit := do
        import Tests.Ix.SourceContract.Imported\n\
        open scoped Ix.Modes\n\
        inductive CliBox | mk (a b : Nat)\n\
-       def cliLocal (@borrowed x : CliBox) : @borrowed CliBox := x\n\
-       def cliEscape (@borrowed x : CliBox) : CliBox := x\n"
+       def cliLocal (@[borrowed] x : CliBox) : @[borrowed] CliBox := x\n\
+       def cliEscape (@[borrowed] x : CliBox) : CliBox := x\n"
     let compile := fun name flags => IO.Process.output {
       cmd := ix.toString
       args := #["compile", source.toString, "--no-build", "--consts", name,
@@ -508,7 +508,7 @@ private def Tests.Cli.testKernelLimits : IO Unit := do
        open scoped Ix.Modes\n\
        def cliLvl.{u, v} : Sort (max (u + 2) (v + 2)) := Sort (max (v + 1) (u + 1))\n\
        inductive CliBox | mk (a b : Nat)\n\
-       def cliLocal (@borrowed x : CliBox) : @borrowed CliBox := let _ := cliLvl.{0, 0}; x\n"
+       def cliLocal (@[borrowed] x : CliBox) : @[borrowed] CliBox := let _ := cliLvl.{0, 0}; x\n"
     let compile := fun (flags : Array String) (vars : Array (String × Option String)) =>
       Tests.Cli.runEnv ix.toString (#["compile", contracts.toString, "--no-build", "--consts",
         "cliLocal", "--out", (dir / "contracts.ixe").toString] ++ flags) vars

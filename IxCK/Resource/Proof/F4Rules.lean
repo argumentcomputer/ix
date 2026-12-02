@@ -1278,7 +1278,7 @@ private theorem bindAt_val_flat (P : Prog) (fuel s : Nat) (m : BinderMode) (v : 
       dsimp only
       exact htail p₂.1 p₂.2
 
-/-- Helper: when `bindAt` binds at a `@once` mode with class `.val`, it does not transfer and
+/-- Helper: when `bindAt` binds at a `@[once]` mode with class `.val`, it does not transfer and
 directly wraps `base` (with `SameLoc v base`) in a fresh `.once` cell at `st.heap.objs.size`. -/
 theorem bindAt_once_val_sameLoc {P : Prog} {fuel s : Nat} {m : BinderMode} {v : Val} {st : St}
     (hm : m.usage = .once) (hdl : DeepLive st.heap v) :

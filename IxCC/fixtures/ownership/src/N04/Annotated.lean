@@ -7,8 +7,8 @@ from probe `N04FreezeThenUnique`. Written for IxCC (Apache-2.0 OR MIT). The
 pinned ix rejects it; its verdict is recorded in `fixtures/ownership/verdicts.json`.
 -/
 
-def take (@unique xs : List Nat) : @unique List Nat := xs
+def take (@[unique] xs : List Nat) : @[unique] List Nat := xs
 
-def freezeThenTake (@unique xs : List Nat) : @unique List Nat :=
+def freezeThenTake (@[unique] xs : List Nat) : @[unique] List Nat :=
   let n := xs.length
   if n == 0 then take xs else take xs

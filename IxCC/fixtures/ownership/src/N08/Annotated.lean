@@ -7,4 +7,4 @@ from probe `N08ErasedUsed`. Written for IxCC (Apache-2.0 OR MIT). The
 pinned ix rejects it; its verdict is recorded in `fixtures/ownership/verdicts.json`.
 -/
 
-def useErased (@erased n : Nat) : Nat := n + 1
+def useErased (@[erased] n : Nat) : Nat := n + 1

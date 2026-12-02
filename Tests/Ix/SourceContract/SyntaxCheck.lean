@@ -35,7 +35,7 @@ section ScopedInactive
 
 run_cmd do
   -- Without `open scoped Ix.Modes`, mode-annotated `def` must NOT parse as SourceSyntax.declaration.
-  if (Parser.runParserCategory (← getEnv) `command "def inactiveUnique (@unique x : Nat) : Nat := x").isOk then
+  if (Parser.runParserCategory (← getEnv) `command "def inactiveUnique (@[unique] x : Nat) : Nat := x").isOk then
     throwError "mode-annotated def parsed without `open scoped Ix.Modes`"
 end ScopedInactive
 
@@ -67,6 +67,7 @@ run_cmd do
     ``Tests.Ix.SourceContract.SyntaxFixture.onceBorrowedRev,
     ``Tests.Ix.SourceContract.SyntaxFixture.multiName,
     ``Tests.Ix.SourceContract.SyntaxFixture.multiNameResult,
+    ``Tests.Ix.SourceContract.SyntaxFixture.whitespaceMultiline,
     ``Tests.Ix.SourceContract.SyntaxFixture.localResult,
     ``Tests.Ix.SourceContract.SyntaxFixture.uniqueResult,
     ``Tests.Ix.SourceContract.SyntaxFixture.localUniqueResult,
@@ -216,16 +217,23 @@ run_cmd do
   let axU ← getContract ``Tests.Ix.SourceContract.SyntaxFixture.axiomUnique
   unless axU.modeAt ⟨.type, []⟩ == .unique && axU.resultAt ⟨.type, []⟩ == .unique do
     throwError "axiom mode annotation failed"
+  let wsMulti ← getContract ``Tests.Ix.SourceContract.SyntaxFixture.whitespaceMultiline
+  unless wsMulti.modeAt ⟨.type, []⟩ == .uniqueBorrowed &&
+      wsMulti.modeAt ⟨.type, [.binderBody]⟩ == .uniqueBorrowed &&
+      wsMulti.modeAt ⟨.type, [.binderBody, .binderBody]⟩ == .erased &&
+      wsMulti.modeAt ⟨.type, [.binderBody, .binderBody, .binderBody]⟩ == .borrowed &&
+      wsMulti.resultAt ⟨.type, [.binderBody, .binderBody, .binderBody]⟩ == .uniqueBorrowed do
+    throwError "whitespace/multiline @[...] mode annotations failed"
   let prec ← getContract ``Tests.Ix.SourceContract.SyntaxFixture.arrowPrecedence
   unless prec.resultAt ⟨.type, []⟩ == .unique &&
       prec.resultAt ⟨.type, [.binderBody]⟩ == .shared do
-    throwError "A → @unique B → C precedence was wrong"
+    throwError "A → @[unique] B → C precedence was wrong"
   let chain ← getContract ``Tests.Ix.SourceContract.SyntaxFixture.arrowChain
   unless chain.modeAt ⟨.type, []⟩ == .borrowed &&
       chain.resultAt ⟨.type, []⟩ == .unique &&
       chain.modeAt ⟨.type, [.binderBody]⟩ == .many &&
       chain.resultAt ⟨.type, [.binderBody]⟩ == .borrowed do
-    throwError "(@borrowed x : Nat) → @unique Nat → @borrowed Nat failed"
+    throwError "(@[borrowed] x : Nat) → @[unique] Nat → @[borrowed] Nat failed"
   for name in #[``Tests.Ix.SourceContract.SyntaxFixture.dependentArrow,
       ``Tests.Ix.SourceContract.SyntaxFixture.quantified] do
     let c ← getContract name
@@ -246,17 +254,17 @@ run_cmd do
       throwError "nested lambda annotation was lost on {name}"
   let lamNoTy ← getContract ``Tests.Ix.SourceContract.SyntaxFixture.lambdaNoType
   unless lamNoTy.binders.any (fun b => b.kind == .lam && b.mode == .unique) do
-    throwError "fun (@unique x) without `: T` failed"
+    throwError "fun (@[unique] x) without `: T` failed"
   let lamMulti ← getContract ``Tests.Ix.SourceContract.SyntaxFixture.lambdaMultiNoType
   unless lamMulti.modeAt ⟨.body, []⟩ == .unique &&
       lamMulti.modeAt ⟨.body, [.binderBody]⟩ == .unique do
-    throwError "fun (@unique x y) without `: T` failed"
+    throwError "fun (@[unique] x y) without `: T` failed"
   let lamLeak ← getContract ``Tests.Ix.SourceContract.SyntaxFixture.lambdaZeroLeak
   unless lamLeak.binders.size == 2 &&
       lamLeak.modeAt ⟨.type, []⟩ == .unique &&
       lamLeak.modeAt ⟨.body, []⟩ == .unique &&
       !lamLeak.binders.any (·.kind == .letE) do
-    throwError "fun (@unique x) leaked annotation onto inner plain let"
+    throwError "fun (@[unique] x) leaked annotation onto inner plain let"
 
   -- `let` and `do`-block `let` (all 8 modes, with and without `: T`)
   let localLet ← getContract ``Tests.Ix.SourceContract.SyntaxFixture.localLet
@@ -265,7 +273,7 @@ run_cmd do
   let localLetNoTy ← getContract ``Tests.Ix.SourceContract.SyntaxFixture.localLetNoType
   unless localLetNoTy.binders.size == 1 &&
       localLetNoTy.binders[0]!.kind == .letE && localLetNoTy.binders[0]!.mode == .unique do
-    throwError "untyped let @unique leaked onto inner plain let"
+    throwError "untyped let @[unique] leaked onto inner plain let"
   let allLet ← getContract ``Tests.Ix.SourceContract.SyntaxFixture.letAllModes
   for expected in [Ixon.BinderMode.borrowed, .unique, .uniqueBorrowed, .once, .onceBorrowed, .erased] do
     unless allLet.binders.any (fun b => b.kind == .letE && !b.isBorrow && b.mode == expected) do
@@ -276,15 +284,15 @@ run_cmd do
       ``Tests.Ix.SourceContract.SyntaxFixture.doBlockBorrowEscape] do
     let loan ← getContract name
     unless loan.binders.any (fun b => b.kind == .letE && b.isBorrow && b.mode == .borrowed) do
-      throwError "let @borrow failed on {name}"
+      throwError "let @[borrow] failed on {name}"
   let doAll ← getContract ``Tests.Ix.SourceContract.SyntaxFixture.doBlockAllModes
   for expected in [Ixon.BinderMode.borrowed, .unique, .uniqueBorrowed, .once, .onceBorrowed, .erased] do
     unless doAll.binders.any (fun b => b.kind == .letE && !b.isBorrow && b.mode == expected) do
       throwError "doBlockAllModes missing value let mode {repr expected}"
   unless doAll.binders.any (fun b => b.kind == .letE && b.isBorrow && b.mode == .borrowed) do
-    throwError "doBlockAllModes missing @borrow"
+    throwError "doBlockAllModes missing @[borrow]"
 
-  -- Structure & inductive fields (`@shared`, `@erased`)
+  -- Structure & inductive fields (`@[shared]`, `@[erased]`)
   let sb ← getContract ``Tests.Ix.SourceContract.SyntaxFixture.SharedBox.mk
   unless sb.fieldModeAt 0 == .shared && sb.fieldModeAt 1 == .inherited && sb.fieldModeAt 2 == .inherited &&
       sb.modeAt ⟨.type, [.binderBody, .binderBody]⟩ == .erased do
@@ -296,22 +304,22 @@ run_cmd do
   unless sd.fieldModeAt 0 == .shared && sd.fieldModeAt 1 == .shared && sd.fieldModeAt 2 == .shared do
     throwError "SharedDefault.mk field modes wrong: {repr sd.fieldModes}"
   let es ← getContract ``Tests.Ix.SourceContract.SyntaxFixture.ExtShared.mk
-  -- field 0 is toBasePair, field 1 is tag (@shared), field 2 is witness (@erased)
+  -- field 0 is toBasePair, field 1 is tag (@[shared]), field 2 is witness (@[erased])
   unless es.fieldModeAt 0 == .inherited && es.fieldModeAt 1 == .shared &&
       es.modeAt ⟨.type, [.binderBody, .binderBody]⟩ == .erased do
     throwError "ExtShared.mk field modes wrong: {repr es.fieldModes} / {repr es.binders}"
   let ml ← getContract ``Tests.Ix.SourceContract.SyntaxFixture.ModeList.cons
-  -- param 0 is α, field 0 is head (@shared), field 1 is proof (@erased), field 2 is tail
+  -- param 0 is α, field 0 is head (@[shared]), field 1 is proof (@[erased]), field 2 is tail
   unless ml.fieldModeAt 0 == .shared && ml.fieldModeAt 1 == .inherited &&
       ml.modeAt ⟨.type, [.binderBody, .binderBody]⟩ == .erased do
     throwError "ModeList.cons field modes wrong: {repr ml.fieldModes} / {repr ml.binders}"
   let mt ← getContract ``Tests.Ix.SourceContract.SyntaxFixture.ModeTree.node
-  -- param 0 is α, field 0 is label (@shared), field 1 is proof (@erased)
+  -- param 0 is α, field 0 is label (@[shared]), field 1 is proof (@[erased])
   unless mt.fieldModeAt 0 == .shared && mt.fieldModeAt 1 == .inherited &&
       mt.modeAt ⟨.type, [.binderBody, .binderBody]⟩ == .erased do
     throwError "ModeTree.node field modes wrong: {repr mt.fieldModes} / {repr mt.binders}"
   let ai ← getContract ``Tests.Ix.SourceContract.SyntaxFixture.ArrowInd.mk
-  -- field 0 is Nat, field 1 is x (@shared), field 2 is h (@erased)
+  -- field 0 is Nat, field 1 is x (@[shared]), field 2 is h (@[erased])
   unless ai.fieldModeAt 0 == .inherited && ai.fieldModeAt 1 == .shared &&
       ai.modeAt ⟨.type, [.binderBody, .binderBody]⟩ == .erased do
     throwError "ArrowInd.mk field modes wrong: {repr ai.fieldModes} / {repr ai.binders}"
@@ -370,105 +378,110 @@ run_cmd do
 section NegativeTests
 open scoped Ix.Modes
 
--- Verify space after `@` is rejected
+-- Verify retired syntax, mid-group annotations, and space between `@` and `[` are rejected
 run_cmd do
   for text in [
       "def bad (@ unique x : Nat) : Nat := x",
-      "def bad (@ borrowed x : Nat) : Nat := x",
+      "def bad (@ [unique] x : Nat) : Nat := x",
+      "def bad (@unique x : Nat) : Nat := x",
+      "def bad (@borrowed x : Nat) : Nat := x",
+      "def bad (a @[unique] b : Nat) : Nat := a + b",
       "def bad (! x : Nat) : Nat := x",
-      "def bad (~1 x : Nat) : Nat := x"] do
+      "def bad (~1 x : Nat) : Nat := x",
+      "def bad (0 x : Nat) : Nat := 0",
+      "def bad (& x : Nat) : Nat := x"] do
     if (Parser.runParserCategory (← getEnv) `command text).isOk then
       throwError "invalid binder spelling was accepted: {text}"
 
-/-- error: @erased cannot be combined with other mode annotations -/
+/-- error: @[erased] cannot be combined with other mode annotations -/
 #guard_msgs in
-def badErasedUnique (@erased @unique x : Nat) : Nat := x
+def badErasedUnique (@[erased, unique] x : Nat) : Nat := x
 
-/-- error: @erased cannot be combined with other mode annotations -/
+/-- error: @[erased] cannot be combined with other mode annotations -/
 #guard_msgs in
-def badUniqueErased (@unique @erased x : Nat) : Nat := x
+def badUniqueErased (@[unique] @[erased] x : Nat) : Nat := x
 
-/-- error: @erased cannot be combined with other mode annotations -/
+/-- error: @[erased] cannot be combined with other mode annotations -/
 #guard_msgs in
-def badErasedBorrowed (@erased @borrowed x : Nat) : Nat := x
+def badErasedBorrowed (@[erased, borrowed] x : Nat) : Nat := x
 
-/-- error: @erased cannot be combined with other mode annotations -/
+/-- error: @[erased] cannot be combined with other mode annotations -/
 #guard_msgs in
-def badErasedOnce (@erased @once x : Nat) : Nat := x
+def badErasedOnce (@[erased, once] x : Nat) : Nat := x
 
-/-- error: @once cannot be combined with @unique -/
+/-- error: @[once] cannot be combined with @[unique] -/
 #guard_msgs in
-def badOnceUnique (@once @unique x : Nat) : Nat := x
+def badOnceUnique (@[once, unique] x : Nat) : Nat := x
 
-/-- error: @once cannot be combined with @unique -/
+/-- error: @[once] cannot be combined with @[unique] -/
 #guard_msgs in
-def badUniqueOnce (@unique @once x : Nat) : Nat := x
+def badUniqueOnce (@[unique] @[once] x : Nat) : Nat := x
 
-/-- error: duplicate @unique mode annotation -/
+/-- error: duplicate @[unique] mode annotation -/
 #guard_msgs in
-def badDupUnique (@unique @unique x : Nat) : Nat := x
+def badDupUnique (@[unique, unique] x : Nat) : Nat := x
 
-/-- error: duplicate @borrowed mode annotation -/
+/-- error: duplicate @[borrowed] mode annotation -/
 #guard_msgs in
-def badDupBorrowed (@borrowed @borrowed x : Nat) : Nat := x
+def badDupBorrowed (@[borrowed] @[borrowed] x : Nat) : Nat := x
 
-/-- error: duplicate @once mode annotation -/
+/-- error: duplicate @[once] mode annotation -/
 #guard_msgs in
-def badDupOnce (@once @once x : Nat) : Nat := x
+def badDupOnce (@[once, once] x : Nat) : Nat := x
 
-/-- error: duplicate @erased mode annotation -/
+/-- error: duplicate @[erased] mode annotation -/
 #guard_msgs in
-def badDupErased (@erased @erased x : Nat) : Nat := x
+def badDupErased (@[erased, erased] x : Nat) : Nat := x
 
-/-- error: @erased is not a valid result mode; result modes allow only @unique and @borrowed -/
+/-- error: @[erased] is not a valid result mode; result modes allow only @[unique] and @[borrowed] -/
 #guard_msgs in
-def badErasedResult (x : Nat) : @erased Nat := x
+def badErasedResult (x : Nat) : @[erased] Nat := x
 
-/-- error: @once is not a valid result mode; result modes allow only @unique and @borrowed -/
+/-- error: @[once] is not a valid result mode; result modes allow only @[unique] and @[borrowed] -/
 #guard_msgs in
-example : Nat → @once Nat := fun x => x
+example : Nat → @[once] Nat := fun x => x
 
-/-- error: duplicate @unique mode annotation -/
+/-- error: duplicate @[unique] mode annotation -/
 #guard_msgs in
-def badDupResult (x : Nat) : @unique @unique Nat := x
+def badDupResult (x : Nat) : @[unique, unique] Nat := x
 
-/-- error: @borrow cannot be combined with other mode annotations -/
-#guard_msgs in
-example (owner : Nat) : Nat :=
-  let @borrow @unique view := owner
-  view
-
-/-- error: @borrow cannot be combined with other mode annotations -/
+/-- error: @[borrow] cannot be combined with other mode annotations -/
 #guard_msgs in
 example (owner : Nat) : Nat :=
-  let @borrow @borrowed view := owner
+  let @[borrow, unique] view := owner
   view
 
-/-- error: duplicate @borrow mode annotation -/
+/-- error: @[borrow] cannot be combined with other mode annotations -/
 #guard_msgs in
 example (owner : Nat) : Nat :=
-  let @borrow @borrow view := owner
+  let @[borrow] @[borrowed] view := owner
   view
 
-/-- error: @erased cannot be combined with @shared on a field -/
+/-- error: duplicate @[borrow] mode annotation -/
+#guard_msgs in
+example (owner : Nat) : Nat :=
+  let @[borrow, borrow] view := owner
+  view
+
+/-- error: @[erased] cannot be combined with @[shared] on a field -/
 #guard_msgs in
 structure BadStructBoth where
-  @shared @erased x : Nat
+  @[shared, erased] x : Nat
 
-/-- error: duplicate @shared mode annotation -/
+/-- error: duplicate @[shared] mode annotation -/
 #guard_msgs in
 structure BadStructDup where
-  @shared @shared x : Nat
+  @[shared, shared] x : Nat
 
-/-- error: @unique is not a valid field mode; structure and inductive fields only allow @shared or @erased -/
+/-- error: @[unique] is not a valid field mode; structure and inductive fields only allow @[shared] or @[erased] -/
 #guard_msgs in
 structure BadStructUnique where
-  @unique x : Nat
+  @[unique] x : Nat
 
-/-- error: @erased cannot be combined with @shared on a field -/
+/-- error: @[erased] cannot be combined with @[shared] on a field -/
 #guard_msgs in
 inductive BadIndBoth where
-  | mk (@shared @erased x : Nat)
+  | mk (@[shared, erased] x : Nat)
 
 /-- error: definition assertions (@[no_rc], @[no_alloc], @[bounded_stack]) are not allowed on theorems -/
 #guard_msgs in

@@ -46,6 +46,8 @@ structure Options where
   skipShapeCheck : Bool := false
   autoGroup : Bool := false
   autoGroupMaxMembers : Nat := 24
+  autoGroupDense : Bool := false
+  autoGroupColdRows : Nat := 64
   groupPlan : Option String := none
   schedule : Option String := none
   noInline : Bool := false
@@ -63,6 +65,7 @@ structure Options where
   anfInlineSize : Option Nat := none
   anfInlineRounds : Option Nat := none
   anfMaxSpecs : Option Nat := none
+  dictSpecFirst : Bool := false
   fuelErase : Bool := true
   fuelEraseMin : Nat := FuelErase.depthRowBound
   deadFieldErase : Bool := true
@@ -173,6 +176,11 @@ def parse : List String → Options → Except String Options
   | "--skip-aiur-eval" :: rest, o => parse rest { o with skipAiurEval := true }
   | "--skip-shape-check" :: rest, o => parse rest { o with skipShapeCheck := true }
   | "--auto-group" :: rest, o => parse rest { o with autoGroup := true }
+  | "--auto-group-dense" :: rest, o => parse rest { o with autoGroup := true, autoGroupDense := true }
+  | "--auto-group-cold-rows" :: nStr :: rest, o =>
+    match nStr.toNat? with
+    | some n => parse rest { o with autoGroup := true, autoGroupDense := true, autoGroupColdRows := n }
+    | none => .error s!"invalid --auto-group-cold-rows '{nStr}' (expected natural number)"
   | "--auto-group-max-members" :: nStr :: rest, o =>
     match nStr.toNat? with
     | some n =>
@@ -219,6 +227,7 @@ def parse : List String → Options → Except String Options
     match nStr.toNat? with
     | some n => parse rest { o with anfMaxSpecs := some n }
     | none => .error s!"invalid --anf-max-specs '{nStr}' (expected natural number)"
+  | "--dict-spec" :: rest, o => parse rest { o with dictSpecFirst := true }
   | "--no-fuel-erase" :: rest, o => parse rest { o with fuelErase := false }
   | "--fuel-erase-min" :: nStr :: rest, o =>
     match nStr.toNat? with
@@ -633,8 +642,12 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
   let comp := o.compression
   let (linked, advice?, firWork) ←
     if o.enableGuesses then
+      let addrToName : Std.HashMap Ixon.Address String :=
+        match IxCC.Src.AutoHints.extractNamedMap front.input.env with
+        | .ok nmMap => nmMap.fold (init := {}) fun m nm a => m.insert a nm
+        | .error _ => {}
       let res ← Driver.linkTypedWithGuessesIO front.levels.src fir 0 sched
-        o.inlineFuse o.partialEval o.fieldLower .goldilocks comp o.fuelErase o.fuelEraseMin o.deadFieldErase o.constFold o.partialEvalTargeted
+        o.inlineFuse o.partialEval o.fieldLower .goldilocks comp o.fuelErase o.fuelEraseMin o.deadFieldErase o.constFold o.partialEvalTargeted addrToName
       let chs := res.manifest.channels.map (·.channel)
       IO.println s!"guesses: rewritten {res.resolved.length} ({chs}), skipped {res.skipped.length}"
       for (cid, reason) in res.skipped do
@@ -806,9 +819,11 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
       if o.certifiedCompile || o.certifiedBuild then
         Driver.compileTypedPackageCertifiedIO linked sched kind (o.args.getD [])
           o.maxDegree o.logBlowup o.autoGroup o.autoGroupMaxMembers groupPlan? vecOpts
+          o.autoGroupDense o.autoGroupColdRows
       else
         Driver.compileTypedPackageIO linked sched kind (o.args.getD [])
           o.degreeBudget o.logBlowup o.autoGroup o.autoGroupMaxMembers groupPlan? vecOpts
+          o.autoGroupDense o.autoGroupColdRows
     let elapsed := (← IO.monoMsNow) - start
     if o.certifiedBuild && !compiled.certifiedArtifact then
       IO.eprintln "ixcc-aiur: --certified-build requires an ArtifactValid-certified compile; no package written"
@@ -894,6 +909,7 @@ def run (o : Options) : IO UInt32 := do
     anfInlineSize := o.anfInlineSize
     anfInlineRounds := o.anfInlineRounds
     anfMaxSpecs := o.anfMaxSpecs
+    dictSpecFirst := o.dictSpecFirst
   }
   let limits := Driver.admissionLimitsFor o.maxIxeBytes
   let start ← IO.monoMsNow
