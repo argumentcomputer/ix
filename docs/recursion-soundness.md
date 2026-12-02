@@ -609,6 +609,30 @@ proved equality to `verifyBatchBytes` on the inputs both accept (the WireBridge,
 components) plus runnable canonicality checks (`BatchCanonical`). Compiling `verifyBatchBytes`
 itself would need array, word, typeclass and `Except` support in IxCC first.
 
+### From "the mirror accepts" to `verifyBatchBytesPinned`
+
+`WireBridge.verifyBatchBytesPinned_of_obligations` (`IxCCAiur/Compression/WireBridge/AcceptBatch.lean`):
+if the mirror accepts (`verifyRootBytesWithFloor 1 …` on the key, claims and proof bytes), CertiFRI
+decodes the key bytes to `k` with `Pinned.keyOk k`, and the hypotheses below hold, then
+`Pinned.verifyBatchBytesPinned kb cb pb = true`. It composes the decoders, claims, batch policy,
+expected messages, row budget, fixed-active rows, grinding witnesses and statement checks
+(`verifyBatchBytesPinned_of_root`), the batch-level challenges and pins
+(`verifyBatchPinned_of_root`), each shard's header, claims sum and `constraintsOk`
+(`shardOkPinned_of_verifyShard`, `constraintsOk_of_verifyShard`, through `constraintsOk_bridge`,
+`circuitOk_bridge`, `logupConstraintValues_fold`). What it still takes:
+
+| Hypothesis | Kind |
+|---|---|
+| `preambleClaimsOk k a.batch.preamble` (at most one claim per shard) | Runnable check; the mirror does not make it |
+| Key circuits: `1 ≤ lookupGroupSize` | Runnable (`KeyCircuit.validate`) |
+| Key circuits: `GraphEarlier` (node arguments refer to earlier nodes) | Runnable check; should follow from `recomputeDegrees?`, not derived |
+| Key circuits: `maxConstraintDegree ≤ 33` | Runnable; follows from `le_33_of_quotientDegree_le` when `logBlowup ≤ 5` |
+| Preamble and per-shard challenger buffer lengths `≤ 1024 · 2^64` | Runnable bounds on the proof's size |
+| Residual sum `(proofs.foldl (· + residual ·) messages.2 == 0) = true` | Proof obligation: the mirror's `logup_global_closure` should give it |
+| Per shard: `PrepAligned` (fixed rows the loop reads are `preprocessedRows`) | Proof obligation |
+| Per shard: `shapeOk`, `zetaOk`, `pinningPointOk`, `tensorCapOk` | Runnable checks of CertiFRI's shard check |
+| Per shard: the PCS check `verifyClaimsFromTensor[MultiArity]` on `openingClaimsPinned` | Proof obligation: `pcsFriVerify` against `verifyWithTensorMulti` and the pruned MMCS, with the shape checks of the next subsection as runnable inputs |
+
 ### Checks the deployed verifier makes and the pure mirror does not
 
 The pure mirror accepts proofs CertiFRI rejects in four places. In each, the deployed Aiur
