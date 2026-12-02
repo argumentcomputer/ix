@@ -2,6 +2,8 @@ import Ix.Cert.MultiStarkSource.WorldTransfer
 import Ix.Cert.MultiStarkSource.ByteStream
 import IxVMRefinement.Ingress.Blake3
 
+set_option autoImplicit false
+
 /-! # The aggregator's `Blake3::hash`
 
 The aggregator and IxVM include the same BLAKE3 library. `blake3Names` lists the functions

@@ -3,6 +3,8 @@ import IxVM.Static
 import Aiur.Modules.Correctness
 import Aiur.Generic.Observe
 
+set_option autoImplicit false
+
 /-! # The MultiStark programs' prepared sources
 
 `Aggregate.source` and `Recursion.source` are the checked sources (`Aiur.Generic.Source`)

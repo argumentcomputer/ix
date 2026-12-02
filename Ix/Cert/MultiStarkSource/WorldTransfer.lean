@@ -2,6 +2,8 @@ import Aiur.Generic.Observe
 import Aiur.Generic.LookupFacts
 import Aiur.Generic.LawfulBEq
 
+set_option autoImplicit false
+
 /-! # Moving derivations between source worlds
 
 Two source worlds (`Aiur.Generic.SourceSemantics.World`) may run the same functions: a

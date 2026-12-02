@@ -2,6 +2,8 @@ import Ix.Cert.MultiStarkSource.Mirrors.LibBase
 import Ix.Cert.MultiStark.FieldModel
 import Aiur.Generic.Refinement.Obs
 
+set_option autoImplicit false
+
 /-! # The aggregator's Goldilocks field operations
 
 The aggregator's field is Goldilocks itself, so the base operations `Goldilocks::gl_add`,

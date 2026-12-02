@@ -3,6 +3,8 @@ import Aiur.Modules.Frontend
 import MultiStark.Program
 import IxVM.Tables
 
+set_option autoImplicit false
+
 /-! # The MultiStark programs as named Lean constants
 
 `#multistark_program aggregate` and `#multistark_program recursion` prepare

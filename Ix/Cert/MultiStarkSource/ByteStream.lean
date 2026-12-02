@@ -11,8 +11,8 @@ the hinted values is assumed; what the circuit fixes is the shape:
 `read_byte_stream_spec` says that for `len < 2^32` every derivation extends the heap and
 returns a stream of exactly `len` bytes (`Aiur.Library.Bytes.RepByteStream`). -/
 
+set_option autoImplicit false
 set_option maxRecDepth 100000
-set_option maxHeartbeats 4000000
 
 namespace MultiStarkSource.Aggregate.Leaf
 

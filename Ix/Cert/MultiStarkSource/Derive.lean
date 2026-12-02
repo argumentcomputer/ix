@@ -2,6 +2,8 @@ import Ix.Cert.MultiStarkSource.Source
 import Aiur.Generic.Derive.Elab
 import IxVM.Derive
 
+set_option autoImplicit false
+
 /-! # The MultiStark aggregator's semantic helpers
 
 The commands that declare the helpers the refinement proofs are written against, derived

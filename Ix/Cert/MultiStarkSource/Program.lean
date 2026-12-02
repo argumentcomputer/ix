@@ -1,5 +1,7 @@
 import Ix.Cert.MultiStarkSource.Elab
 
+set_option autoImplicit false
+
 /-! # The prepared aggregator as named constants
 
 `MultiStarkSource.Aggregate.program` is `MultiStark.aggregateProgram` prepared for its

@@ -1,5 +1,7 @@
 import Ix.Cert.MultiStarkSource.Program
 
+set_option autoImplicit false
+
 /-! # The prepared recursive verifier as named constants
 
 `MultiStarkSource.Recursion.program` is `MultiStark.recursionProgram` prepared for its

@@ -1,5 +1,7 @@
 import Aiur.Library.Blake3.BlockLoop
 
+set_option autoImplicit false
+
 /-! # The tree steps of BLAKE3 in `derive_key` mode
 
 The aggregator's `StarkHash::b3_dk_*` gadgets hash in BLAKE3's `derive_key` material mode:

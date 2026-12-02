@@ -18,8 +18,8 @@ Every derivation leaves the heap as it found it. The static tables of
 `MultiStarkSource.Aggregate.source` are IxVM's, so the lookups are inverted by IxVM's lemmas
 about them (`IxVM.Refinement.Deserialize.fromField_mapCall_inv`, `rangePair_mapCall_inv`). -/
 
+set_option autoImplicit false
 set_option maxRecDepth 100000
-set_option maxHeartbeats 4000000
 
 namespace MultiStarkSource.Aggregate.Leaf
 

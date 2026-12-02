@@ -1,6 +1,8 @@
 import Ix.Cert.MultiStarkSource.Blake3Keyed
 import Ix.Cert.MultiStarkSource.Blake3KeyedHashModel
 
+set_option autoImplicit false
+
 /-! # The keyed hash `StarkHash::b3_dk_hash` at source level
 
 The block loop `StarkHash::b3_dk_hash_blocks`, the byte loop `StarkHash::b3_dk_compress_chunks`

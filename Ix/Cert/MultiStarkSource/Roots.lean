@@ -7,6 +7,8 @@ import Ix.Cert.MultiStarkSource.Lookup
 `rootsPart ms i n` the `i`-th of `n` consecutive slices of them: the roots each mirror
 module derives (`#multistark_mirrors`). A mirror module takes the functions the modules it
 imports derived as defined, so a root is a function every function of whose closure gets a
+
+set_option autoImplicit false
 mirror (`derivable`); the others get none from the deriver in any case.
 
 A function that reaches `Blake3::take_block` or `Blake3::bytes_to_block` is left out too.

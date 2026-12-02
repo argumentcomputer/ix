@@ -1,6 +1,8 @@
 import Ix.Cert.MultiStarkSource.Blake3KeyedModel
 import Ix.Cert.MultiStark.Blake3Parity
 
+set_option autoImplicit false
+
 /-! # The model of `StarkHash::b3_dk_hash`, proved against keyed BLAKE3
 
 `StarkHash::b3_dk_hash(key_cv, input)` is `Blake3::hash` in `derive_key` material mode: every

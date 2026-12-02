@@ -2,6 +2,8 @@ import Ix.Cert.MultiStarkSource.Blake3
 import Ix.Cert.MultiStarkSource.Blake3KeyedModel
 import Ix.Cert.MultiStarkSource.Obs.StarkHash
 
+set_option autoImplicit false
+
 /-! # The keyed tree steps `StarkHash::b3_dk_next_layer` and `b3_dk_compress_layer`
 
 The gadgets take a pointer `key_cv` to the derived context key and a layer stack
