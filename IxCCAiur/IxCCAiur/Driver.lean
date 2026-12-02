@@ -3071,7 +3071,7 @@ theorem firAltsEq_eq : ∀ {a1 a2 : List Fir.Alt}, firAltsEq a1 a2 = true → a1
     simp only [firAltsEq, Bool.and_eq_true, beq_iff_eq] at h
     obtain ⟨⟨rfl, hb⟩, hr⟩ := h
     rw [firCodeEq_eq hb, firAltsEq_eq hr]
-  | [], _ :: _, h | _ :: _, [], h => nomatch h
+  | [], _ :: _, h | _ :: _, [], h => by simp [firAltsEq] at h
 
 theorem firOptEq_eq : ∀ {o1 o2 : Option Fir.Code}, firOptEq o1 o2 = true → o1 = o2
   | none, none, _ => rfl

@@ -5649,7 +5649,7 @@ theorem kernelPrim_str_eq_bigBoundCallRel {P : Program} {cert : ShapeCert} {plan
   obtain ⟨sb, hb, hsB⟩ := sB.toStream h _ _ h2
   obtain ⟨rfl, rfl⟩ := kc.primBytesEq sa sb _ _ h r h' hsA hsB evN.toEvalFn
   rw [hRet]
-  exact ⟨bOut.firBool (Ix.Kernel.primBytesEq sa sb), ⟨_, _, sa, sb, rfl, ha, hb, rfl⟩, bOut.ofBool h _⟩
+  exact ⟨bOut.firBool (Ix.Kernel.primBytesEq sa sb), ⟨_, _, sa, sb, rfl, ha, hb, rfl⟩, bOut.ofBool h' _⟩
 
 /-- 14. `ixvm.prim.str_append` (`Ix.Kernel.primBytesAppend` ↔ `KernelPrim::bytestream_concat`). -/
 theorem kernelPrim_str_append_bigBoundCallRel {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
@@ -5705,7 +5705,7 @@ theorem kernelPrim_str_byte_size_bigBoundCallRel {P : Program} {cert : ShapeCert
   obtain ⟨rfl, rfl⟩ := kc.primBytesLen sa _ h r h' hsA evN.toEvalFn
   rw [hRet]
   exact ⟨.lit (.nat (Ix.Kernel.primBytesLen sa)), ⟨_, sa, rfl, ha, rfl⟩,
-    .nat (hLenBound h sa _ hsA)⟩
+    .nat (hLenBound h' sa _ hsA)⟩
 
 /-- 16. `ixvm.prim.str_last_char` (`Ix.Kernel.primUtf8LastChar` ↔ `KernelPrim::utf8_last_codepoint`).
 Unconditionally discharges `< min bOut natLimit` from Unicode scalar range `< 0x110000`
@@ -5761,7 +5761,8 @@ theorem kernelPrim_str_utf8_encode_bigBoundCallRel {P : Program} {cert : ShapeCe
       ∃ d'', d'' ≤ d' ∧ EvalFnN s.world d'' "KernelPrim::utf8_encode_prepend" ws h r h') :
     BigBoundCallRel P cert plan s.world g "KernelPrim::utf8_encode_prepend" budget := by
   have kc := KernelPrimIxCKContracts.ofCheck fc hchk
-  refine ⟨fun _ vs v => ∃ vCh vTl (ch : Char) bs, vs = [vCh, vTl] ∧ cB.firChar vCh ch ∧ sB.firBytes vTl bs ∧
+  refine ⟨fun _ vs v => ∃ (vCh vTl : IxCC.Fir.Val) (ch : Char) (bs : List UInt8),
+      vs = [vCh, vTl] ∧ cB.firChar vCh ch ∧ sB.firBytes vTl bs ∧
       v = sB.firOut (Ix.Kernel.primUtf8EncodePrepend ch.toNat bs),
     ?_, fun d' _ _ ⟨vCh, vTl, ch, bs, hvs, hc, hb, hv⟩ => by subst hvs; subst hv; exact hBody d' vCh vTl ch bs hc hb, hRed⟩
   intro fd hfun _ vs ws h r h' hbtvrs _ evN
