@@ -1,14 +1,15 @@
 import Ix.Cert.Aggr.RecursionBytes
 import Ix.Cert.Aggr.RecursionPinned
 import Ix.Cert.Aggr.RecursionIx
+import Ix.Cert.Aggr.RecursionDeployed
 import Ix.Cert.Aggr.RecursionSim
 
 /-! # Recursion soundness audit surface (`Ix.Cert.Aggr.RecursionAudit`)
 
 Pins the statement of the named recursion assumption (`InCircuitHashesAreOracleQueries`), the
 statement of the composition theorem (`prob_tree_not_good_le`), and the axioms of the theorems
-of `Ix.Cert.Aggr.Recursion`, `RecursionBytes`, `RecursionKeys`, `RecursionPinned` and
-`RecursionIx`: `[propext, Classical.choice, Quot.sound]` at most, no `sorry`, no custom
+of `Ix.Cert.Aggr.Recursion`, `RecursionBytes`, `RecursionKeys`, `RecursionPinned`,
+`RecursionIx` and `RecursionDeployed`: `[propext, Classical.choice, Quot.sound]` at most, no `sorry`, no custom
 axiom, no `native_decide`.
 -/
 
@@ -98,3 +99,16 @@ fun {X} {Y} [DecidableEq X] {Node} [(x : X) → Fintype (Y x)] R δ =>
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.Recursion.prob_tree_not_good_le_sim_after
 /-- info: 'Ix.Cert.Aggr.Recursion.knowledgeSound_of_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.Recursion.knowledgeSound_of_sim
+
+/-! ## The deployed key bytes -/
+
+/-- info: 'Ix.Cert.Aggr.RecursionDeployed.keyChecksPinnedImported_false_false' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.RecursionDeployed.keyChecksPinnedImported_false_false
+/-- info: 'Ix.Cert.Aggr.RecursionDeployed.keyChecksPinnedImported_of_ixVerify' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.RecursionDeployed.keyChecksPinnedImported_of_ixVerify
+/-- info: 'Ix.Cert.Aggr.RecursionDeployed.deployed_family' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.RecursionDeployed.deployed_family
+/-- info: 'Ix.Cert.Aggr.RecursionDeployed.twoKeySetup_keyed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.RecursionDeployed.twoKeySetup_keyed
+/-- info: 'Ix.Cert.Aggr.RecursionDeployed.ix_aggregation_sound_deployed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.RecursionDeployed.ix_aggregation_sound_deployed

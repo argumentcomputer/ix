@@ -158,6 +158,44 @@ CertiFRI's keyed theorems (`checked_hyps`). CertiFRI's keyed theorem for the agg
 the aggregation key's fixed traces; `vmKeyedBound_v6_569`) give the knowledge-soundness instance
 of the dispatching verifier (`ix_tree_not_good_le`).
 
+### The deployed form
+
+`Ix.Cert.Aggr.RecursionDeployed.ix_aggregation_sound_deployed` states the same bound for the
+deployed key bytes `vkA`, `vkV` with fixed traces `TA`, `TV`. Its key hypotheses are that each
+byte string decodes (`decodeKey vk = some k`) and passes CertiFRI's imported-key checker
+`(aiurProfile k).keyChecksPinnedImported .binary vk T false false` (any `balance`/`plain` flags
+imply this one, `keyChecksPinnedImported_false_false`). From these `deployed_family` derives
+every key hypothesis of `ix_aggregation_sound` except `keyOk`, which the corollary does not need:
+the stage-1 pinning flag (the decoded key has a pinned system `sys`), `keyWith k d₀ = k` at the
+root `d₀ = FixedKeygen.fixedRoot sys T` the key commits to
+(`VerifyBytesPinnedImported.keyWith_eq_self`), the family checker
+`Profile.keyChecksPinned .binary k T false false`, and the template's pinned system
+`sys.withFixedCommit default` (`VerifyBytesPinnedImported.toPinnedSystem_keyWith`,
+`VerifyBytesPinnedKeyed.keyWith_check`). Key generation against keyed BLAKE3 returns the deployed
+keys (`twoKeySetup_keyed`, from `rootIs_keygenRoot` and `FixedKeygenEq.fixedRoot_eq`), and
+`verifyBatchBytes vkA claims proof` accepts only what `(aiurProfile kA).verifyBytesPinnedOf
+keyedDigest (encodeKey kA)` accepts, because the byte-level verifier reads key bytes only through
+`decodeKey` (`verifyBytesPinnedOf_congr_key`). The checks do not give `vkA = encodeKey kA` as
+bytes, since `decodeKey` is not proved injective; the root node of the tree therefore carries
+`encodeKey kA`, and a node whose key bytes are a different encoding of the same key is outside
+`familyIdx`. The open statement that would close this is
+`∀ b k, decodeKey b = some k → encodeKey k = b` (or the runnable `encodeKey kA == vkA`).
+The checker is implied by what `ix verify` runs: for a key with fixed traces
+(`noFixedOk k = false`), `ixVerifyAccepts vk claims proof` and `programFixedCheck vk source` give
+`keyChecksPinnedImported .binary vk T false true` for the fixed traces `T` of the program
+(`keyChecksPinnedImported_of_ixVerify`; the Aiur security floor in `keyOk` gives the binary
+preset's arity and commit proof of work, `keyOk` the wire, admissibility, pinning and main-width
+checks, `decodeKey` the key check, and `keyedPlainOk` the plain-constraint check).
+
+| Hypothesis | Kind |
+|---|---|
+| `InCircuitHashesAreOracleQueriesAfter (twoKeySetup (sysA.withFixedCommit default) TA …) R δ` | Named assumption |
+| `∀ k, (adv k).QueryBound Q` | Adversary class |
+| `decodeKey vkA = some kA`, `decodeKey vkV = some kV` | Runnable check: `CertiFri.P3.Wire.decodeKey`, which `verifyBatchBytes` and `ixVerifyAccepts` run on the key bytes |
+| `(aiurProfile kA).keyChecksPinnedImported .binary vkA TA false false`, same for `(vkV, kV, TV)` | Runnable check: CertiFRI's `Profile.keyChecksPinnedImported` (decoding, wire and key checks, `fixedTraceOk`, commitment equal to `FixedKeygen.fixedRoot sys T`, binary preset parameters, admissibility, pinning at `L = 5`, main width), evaluated on the deployed keys; implied by `ixVerifyAccepts` with `FixedTables.programFixedCheck`, which `ix verify` runs (`keyChecksPinnedImported_of_ixVerify`) |
+| `AggregateSourceRefines preparedA preparedR (IsAggrNode kA kV) R argsOf childrenOf callsOf b` | Open named Prop |
+| `RecursionSourceSound preparedR` | Open named Prop |
+
 ## 6a. Bits at realistic tree sizes
 
 The per-key error, from `keyedBound P sys T Q'`, with `M₀ = (NT + Q') + (NT + N)`,
