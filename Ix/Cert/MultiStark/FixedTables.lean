@@ -48,6 +48,15 @@ def Source.ofBytecode (b : Aiur.Execution.Bytecode Nat) : Source where
   tables := b.tables.toArray.map fun t => t.rows.toArray.map List.toArray
   maps := b.maps.toArray.map fun m => (m.input, m.output)
 
+/-- Row `r` of table `t` (empty when either is missing). -/
+def Source.row (s : Source) (t r : Nat) : Array Nat := (s.tables.getD t #[]).getD r #[]
+
+/-- Every table a map names has, up to the row count of the map's input table, rows of the width
+of its first row. -/
+def Source.shapeOk (s : Source) : Bool :=
+  s.maps.all fun (i, o) => [i, o].all fun t =>
+    (List.range (s.rowCount i)).all fun r => (s.row t r).size == s.tableWidth t
+
 /-- **The check of a key consumer**: the key commits to one root `d₀`, its pinned system accepts
 the fixed traces `T` (`fixedTraceOk`), and `d₀` is their root. -/
 def fixedCheck (key : Key) (T : FixedKeygen.FixedTrace Goldilocks) : Bool :=
