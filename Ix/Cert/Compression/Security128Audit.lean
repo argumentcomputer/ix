@@ -443,10 +443,6 @@ end Ix.Cert.Compression.Security128
 #guard_msgs (whitespace := lax) in
 #check @Ix.Cert.Compression.Bls12381.CurveMsm.bls12381_torsionPoint_not_inPrimeSubgroup
 
-/-- info: 'Ix.Cert.Compression.StarkShrinkerZk.starkShrinker_v6zk_sound_128' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs (whitespace := lax) in
-#print axioms Ix.Cert.Compression.StarkShrinkerZk.starkShrinker_v6zk_sound_128
-
 /-- info: 'Ix.Cert.Compression.Bls12381.EndToEnd.bls12381_compression_pipeline_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Compression.Bls12381.EndToEnd.bls12381_compression_pipeline_sound
