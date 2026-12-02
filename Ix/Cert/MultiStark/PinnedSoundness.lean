@@ -14,7 +14,7 @@ import CertiFriProofs.P3.VerifyBytesPinnedTight
 
 Random-oracle soundness statements for `Ix.Cert.MultiStark.verifyBatchBytes`, the Lean verifier
 Ix runs, on keys with stage-1 pinning at the production parameters (`logBlowup 2`, at least `128`
-queries, query proof of work `20`), each CertiFRI's statement (CertiFRI `4331894`) instantiated
+queries, query proof of work `20`), each CertiFRI's statement (CertiFRI `aa15c6d`) instantiated
 at the key's Aiur profile (`Pinned.aiurProfile`).
 
 ## The statement a pinned batch is accepted for
@@ -416,7 +416,7 @@ theorem soundness_verifyBatchBytes_pinned_noFixed_field {vkBytes : ByteArray} {k
 
 /-! ## The field-balance statements at the tight bound, with base-field tables
 
-CertiFRI's base-field statements at the tight bound (CertiFRI `b2dc42d`): the event is that an
+CertiFRI's base-field statements at the tight bound (CertiFRI `aa15c6d`): the event is that an
 accepted batch fails `BatchStatementHoldsFieldPlainBase` (the plain field statement, with
 base-field tables for the stage-1 tuples), and the bound `tightBound S N_T N SQ Q W` charges the
 adversary by its transcript load `W` instead of the shard bound:
@@ -424,7 +424,7 @@ adversary by its transcript load `W` instead of the shard bound:
 + M (M + 1) / 2 ^ 257`, `M₀ = (N_T + Q) + (N_T + N)`, `M = (2 N_T + N)(S + 10) + W + 9 Q`.
 Every adversary with at most `Q` queries has load at most `Q (S + 1)`. The hypotheses are those of
 `soundness_verifyBatchBytes_pinned_keyed_field` and `_noFixed_field`, which `ix verify` checks
-(`ixVerifyAccepts_spec`, `FixedTables.programFixedCheck_spec`). -/
+(`ixVerifyAccepts_spec`, `FixedTables.programKeyCheck_spec`, CertiFRI's bundled key checker). -/
 
 open CertiFri.P3.TranscriptSim CertiFri.P3.TightBound in
 /-- **Field-balance soundness of `verifyBatchBytes` for pinned keys generated from fixed traces,

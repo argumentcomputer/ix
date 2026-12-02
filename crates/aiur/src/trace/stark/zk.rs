@@ -16,18 +16,12 @@ use multi_stark::{
 
 pub type ZkProof = multi_stark::prover::Proof<GoldilocksBlake3V6ZkConfig>;
 
-/// The largest log height of a hiding low-degree extension: `2^31` points. The
-/// hiding soundness theorems of CertiFRI bound the opening error through the
-/// Johnson list size, which grows with the evaluation domain, and reach 128
-/// bits only up to that domain (multi-stark `V6_ZK_MAX_LOG_LDE_HEIGHT`).
-const ZK_MAX_LOG_LDE_HEIGHT: usize = 31;
-
-/// The largest log trace height of a hiding system at `log_blowup`: a trace of
-/// `2^k` rows is committed on a domain of `2^(k + 1 + log_blowup)` points, so
-/// the cap is `31 - 1 - log_blowup` (multi-stark `v6_zk_max_log_degree`).
+/// The largest log trace height of a hiding system at `log_blowup`,
+/// `31 - 1 - log_blowup` (multi-stark `v6_zk_max_log_degree`): a trace of `2^k`
+/// rows is committed on a domain of `2^(k + 1 + log_blowup)` points, and the
+/// hiding soundness theorems reach 128 bits only up to `2^31` points.
 pub(super) fn zk_max_log_degree(log_blowup: usize) -> Result<usize, String> {
-  ZK_MAX_LOG_LDE_HEIGHT
-    .checked_sub(1 + log_blowup)
+  multi_stark::types::v6_zk_max_log_degree(log_blowup)
     .ok_or_else(|| format!("log_blowup {log_blowup} leaves no hiding trace height"))
 }
 

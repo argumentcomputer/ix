@@ -134,7 +134,7 @@ theorem covers the shipped Rust `multi-stark` `v6` verifier (see
    (`Ix/Cert/Compression/StarkShrinkerZk.lean`).
 7. **Stage-1 pinning of multi-shard batches** (`multi-stark`
    `ProofConfig::stage_1_pinning`, CertiFRI `CertiFri/Stark/Pinned.lean`,
-   multi-stark `4331894`; the Lean proofs pin CertiFRI `bc090cb`).
+   multi-stark and the Lean proofs both pin CertiFRI `aa15c6d`).
 
    *Protocol.* After the batch preamble (system shape, fixed commitment,
    every shard header, the batch messages) the transcript squeezes one
@@ -211,9 +211,8 @@ theorem covers the shipped Rust `multi-stark` `v6` verifier (see
    `v6_max_log_degree`, CertiFRI `unpinnedMaxLogLdeHeight`: the one-shard
    theorems reach 128 bits only for evaluation domains of at most `2^31`
    points), and `31 − 1 − log_blowup` for a hiding (`v6-zk`) system, whose
-   traces are committed on a domain twice as large (Ix's hiding backend
-   enforces this cap until multi-stark's `v6_zk_max_log_degree` reaches the
-   pinned CertiFRI). The Rust shape checks
+   traces are committed on a domain twice as large (multi-stark
+   `v6_zk_max_log_degree`). The Rust shape checks
    (`check_system_shape`, `validate_preamble_with`, the hiding backend and the
    outer shrinker backend) and the Lean verifier
    (`StarkSystem.unpinnedMaxLogDegree`) enforce these caps. The in-circuit
