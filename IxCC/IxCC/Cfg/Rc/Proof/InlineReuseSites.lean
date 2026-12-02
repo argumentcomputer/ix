@@ -2794,7 +2794,7 @@ theorem inl_reset_shared_exec {l : Layout} {raw : Lir.Program} (hr : RuntimeFunc
     let pFr0 : Lir.Frame := { fn := l.decProc, label := 0, pos := 0, env := ({} : Lir.Env).insert 0 xVal }
     ChunkPos l F b B (rawPos + 1) joinLbl 0 ∧
     (∃ jb, (inlineFunc l F).blocks[joinLbl]? = some jb ∧ jb.params = [dst]) ∧
-    (inlineFunc l F).blocks[decLbl + 2]? =
+    (inlineFunc l F).blocks[decLbl + 4]? =
       some { body := #[.call [] l.decProc [.v x]], term := .jump ⟨joinLbl, [.imm 1]⟩, cold := true } ∧
     match evalSharedIncList xVal live mem with
     | .oom =>
@@ -2815,7 +2815,7 @@ theorem inl_reset_shared_exec {l : Layout} {raw : Lir.Program} (hr : RuntimeFunc
         ∃ env1 s₂,
           Lir.semStep inl { mem, ctx, stack := fr :: rest } = .next s₂ false ∧
           Sem.Star (Lir.semStep inl) s₂ 1
-            { mem := mem₁, ctx, stack := pFr0 :: { fr with label := decLbl + 2, pos := 1, env := env1, dsts := [] } :: rest } ∧
+            { mem := mem₁, ctx, stack := pFr0 :: { fr with label := decLbl + 4, pos := 1, env := env1, dsts := [] } :: rest } ∧
           AgreeBelow (freshBase F) fr.env env1 := by
   intro inl live decLbl joinLbl pFr0
   let dead := deadFields lay.nobj mask
@@ -2899,9 +2899,9 @@ theorem inl_reset_shared_exec {l : Layout} {raw : Lir.Program} (hr : RuntimeFunc
       joinLbl (tmp + 3 + dead.length + 3 * live.length) [dst] []
   have hbJ : (inlineFunc l F).blocks[joinLbl]? = some jb := by
     simpa using cpNext.blocksMatch 0 jb hj0
-  have hdec2 : (inlineFunc l F).blocks[decLbl + 2]? =
+  have hdec2 : (inlineFunc l F).blocks[decLbl + 4]? =
       some { body := #[.call [] l.decProc [.v x]], term := .jump ⟨joinLbl, [.imm 1]⟩, cold := true } :=
-    hdecBlks 2 _ rfl
+    hdecBlks 4 _ rfl
   have hdec0 : ∃ nb, (inlineFunc l F).blocks[sharedLbl + 5 * live.length]? = some nb ∧ nb.params = [] :=
     ⟨_, by simpa [decLbl, sharedLbl, Nat.add_assoc] using hdecBlks 0 _ rfl, rfl⟩
   have hsharedBlk : ∃ sb, (inlineFunc l F).blocks[sharedLbl]? = some sb ∧ sb.params = [] := by
@@ -3012,8 +3012,8 @@ theorem inl_reset_shared_exec {l : Layout} {raw : Lir.Program} (hr : RuntimeFunc
       rw [hdev] at hdec
       obtain ⟨env1, hag1, hdecStar⟩ := hdec
       have hagF1 : AgreeBelow (freshBase F) fr.env env1 := fun r hr => (hagSI r hr).trans (hag1 r hr)
-      have hfrD : ({ fn := fr.fn, label := decLbl + 2, pos := 1, env := env1, dsts := [] } : Lir.Frame) =
-          { fr with label := decLbl + 2, pos := 1, env := env1, dsts := [] } := by cases fr; rfl
+      have hfrD : ({ fn := fr.fn, label := decLbl + 4, pos := 1, env := env1, dsts := [] } : Lir.Frame) =
+          { fr with label := decLbl + 4, pos := 1, env := env1, dsts := [] } := by cases fr; rfl
       exact ⟨env1, s₂, hs₂, by simpa [hfrD] using hincStar'.trans hdecStar, hagF1⟩
 
 /-- Helper: advance `inl` on `reset` (dynamic, fallback `live.length > maxInlineResetLive`) when `evalUniqueCheck xVal mem = .shared`,
@@ -3464,7 +3464,7 @@ theorem inl_fusedResetReuse_inline_exec {l : Layout} {raw : Lir.Program} (hr : R
     let pFr0 : Lir.Frame := { fn := l.decProc, label := 0, pos := 0, env := ({} : Lir.Env).insert 0 xVal }
     ChunkPos l F b B (rawPos + 2) pubLbl (1 + args.length) ∧
     (∃ pubBlk postJ, InlineAllocShape (inlineFunc l F) allocLbl pubLbl aBase slot dst (.imm 1) lay2 cls args pubBlk postJ) ∧
-    (inlineFunc l F).blocks[decLbl + 2]? =
+    (inlineFunc l F).blocks[decLbl + 4]? =
       some { body := #[.call [] l.decProc [.v x]], term := .jump ⟨allocLbl, []⟩, cold := true } ∧
     (∀ {vals mem'}, evalUniqueCheck xVal mem = .unique →
       Lir.evalArgs fr.env args = some vals →
@@ -3494,7 +3494,7 @@ theorem inl_fusedResetReuse_inline_exec {l : Layout} {raw : Lir.Program} (hr : R
           ∃ env1 s',
             Lir.semStep inl { mem, ctx, stack := fr :: rest } = .next s' false ∧
             Sem.Star (Lir.semStep inl) s' 1
-              { mem := mem₁, ctx, stack := pFr0 :: { fr with label := decLbl + 2, pos := 1, env := env1, dsts := [] } :: rest } ∧
+              { mem := mem₁, ctx, stack := pFr0 :: { fr with label := decLbl + 4, pos := 1, env := env1, dsts := [] } :: rest } ∧
             AgreeBelow (freshBase F) fr.env env1) := by
   intro inl live decLbl allocLbl pubLbl aBase hdr2 pFr0
   obtain ⟨_, _, _, _, _, _, _, hnd, hns⟩ := classifyPair_eq_fusedResetReuse hp
@@ -3617,9 +3617,9 @@ theorem inl_fusedResetReuse_inline_exec {l : Layout} {raw : Lir.Program} (hr : R
     b3 := hallocBlks 3 _ rfl
     b4 := hallocBlks 4 _ rfl
     b5 := hallocBlks 5 _ rfl }
-  have hdec2 : (inlineFunc l F).blocks[decLbl + 2]? =
+  have hdec2 : (inlineFunc l F).blocks[decLbl + 4]? =
       some { body := #[.call [] l.decProc [.v x]], term := .jump ⟨allocLbl, []⟩, cold := true } :=
-    hdecBlks 2 _ rfl
+    hdecBlks 4 _ rfl
   have hdec0 : ∃ nb, (inlineFunc l F).blocks[sharedLbl + 5 * live.length]? = some nb ∧ nb.params = [] :=
     ⟨_, by simpa [decLbl, sharedLbl, Nat.add_assoc] using hdecBlks 0 _ rfl, rfl⟩
   have hsharedBlk : ∃ sb, (inlineFunc l F).blocks[sharedLbl]? = some sb ∧ sb.params = [] := by
@@ -3783,8 +3783,8 @@ theorem inl_fusedResetReuse_inline_exec {l : Layout} {raw : Lir.Program} (hr : R
         dsimp only
         rw [hdev] at hdec
         obtain ⟨env1, hag1, hdecStar⟩ := hdec
-        have hfrD : ({ fn := fr.fn, label := decLbl + 2, pos := 1, env := env1, dsts := [] } : Lir.Frame) =
-            { fr with label := decLbl + 2, pos := 1, env := env1, dsts := [] } := by cases fr; rfl
+        have hfrD : ({ fn := fr.fn, label := decLbl + 4, pos := 1, env := env1, dsts := [] } : Lir.Frame) =
+            { fr with label := decLbl + 4, pos := 1, env := env1, dsts := [] } := by cases fr; rfl
         exact ⟨env1, s₂, hs₂, by simpa [hfrD] using hincStar'.trans hdecStar,
           fun r hr => (hagSI r hr).trans (hag1 r hr)⟩
 

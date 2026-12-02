@@ -768,6 +768,87 @@ def unitStructural : IO Unit := do
   | .error e => throw (IO.userError s!"[sink-load-cascade] {e}")
   | .ok () => pure ()
 
+  -- T_w3_1: Sole-predecessor `mergeJump` coalesces dead unused block params
+  let pDeadParam := mkProg <| mkFunc [0] 1 #[
+    { params := [], body := #[.assign 1 (.bin .add .w64 (.v 0) (.imm 1))], term := .jump ⟨1, [.v 0]⟩ },
+    { params := [2], body := #[.assign 3 (.bin .add .w64 (.v 1) (.imm 2))], term := .ret [.v 3] }
+  ]
+  let qDeadParam := mergeJumpAt pDeadParam 0
+  unless qDeadParam.wellFormed && qDeadParam.funcs[0]!.blocks.size == 1 do
+    throw (IO.userError s!"[merge-jump-dead-params] expected 1 merged block, got {qDeadParam.funcs[0]!.blocks.size}")
+  match evalEqual pDeadParam qDeadParam [[0], [7], [42]] (clock := 100) with
+  | .error e => throw (IO.userError s!"[merge-jump-dead-params] {e}")
+  | .ok () => pure ()
+
+  -- T_w3_2: Shifted-equality interval refinement folds `(v0 - 4) + 2` overflow check (`fib` pattern)
+  let pShiftOvf := mkProg <| mkFunc [0] 1 #[
+    { params := [], body := #[.assign 1 (.bin .and .w64 (.v 0) (.imm 1))],
+      term := .br .eq .w64 (.v 1) (.imm 1) ⟨1, []⟩ ⟨5, []⟩ },
+    { params := [], body := #[], term := .br .eq .w64 (.v 0) (.imm 1) ⟨6, []⟩ ⟨2, []⟩ },
+    { params := [], body := #[.assign 2 (.bin .sub .w64 (.v 0) (.imm 2))],
+      term := .br .eq .w64 (.v 2) (.imm 1) ⟨7, []⟩ ⟨3, []⟩ },
+    { params := [], body := #[.assign 3 (.bin .sub .w64 (.v 2) (.imm 2))],
+      term := .brOvf .addC 4 (.v 3) (.imm 2) ⟨4, []⟩ ⟨8, []⟩ },
+    { params := [], body := #[], term := .ret [.v 4] },
+    { params := [], body := #[], term := .ret [.imm 0] },
+    { params := [], body := #[], term := .ret [.imm 1] },
+    { params := [], body := #[], term := .ret [.imm 3] },
+    { params := [], body := #[], term := .fail .natOverflow }
+  ]
+  let qShiftOvf := runLocal pShiftOvf
+  unless qShiftOvf.wellFormed && Lir.Opt.check pShiftOvf qShiftOvf do
+    throw (IO.userError s!"[shifted-eq-ovf-fold] validator rejected! wf={qShiftOvf.check}")
+  let hasBrOvf := qShiftOvf.funcs[0]!.blocks.any fun blk =>
+    match blk.term with | .brOvf .. => true | _ => false
+  unless !hasBrOvf do
+    throw (IO.userError s!"[shifted-eq-ovf-fold] expected brOvf to fold away!")
+  match evalEqual pShiftOvf qShiftOvf [[0], [1], [3], [5], [99], [0xffffffffffffffff]] (clock := 100) with
+  | .error e => throw (IO.userError s!"[shifted-eq-ovf-fold] {e}")
+  | .ok () => pure ()
+
+  -- T_w3_3: LICM invariant-param substitution when back-edge passes outer `a0` directly (`knuth-bendix` pattern)
+  let pInvA0 := mkProg <| mkFunc [0, 1] 1 #[
+    { params := [], body := #[], term := .jump ⟨1, [.v 0, .v 1]⟩ },
+    { params := [2, 3], body := #[], term := .br .eq .w64 (.v 2) (.imm 0) ⟨3, []⟩ ⟨2, []⟩ },
+    { params := []
+      body := #[.assign 4 (.bin .sub .w64 (.v 2) (.imm 1))]
+      term := .jump ⟨1, [.v 4, .v 1]⟩ },
+    { params := [], body := #[], term := .ret [.v 3] }
+  ]
+  let qInvA0 := runLocal pInvA0
+  unless qInvA0.wellFormed && Lir.Opt.check pInvA0 qInvA0 do
+    throw (IO.userError s!"[licm-inv-param-a0] validator rejected!")
+  unless qInvA0.funcs[0]!.blocks[3]!.term == .ret [.v 1] do
+    throw (IO.userError s!"[licm-inv-param-a0] expected ret [v1], got {repr qInvA0.funcs[0]!.blocks[3]!.term}")
+  match evalEqual pInvA0 qInvA0 [[0, 77], [5, 99]] (clock := 200) with
+  | .error e => throw (IO.userError s!"[licm-inv-param-a0] {e}")
+  | .ok () => pure ()
+
+  -- T_w3_4: Large 64-bit constant hoisted into preheader of call-free loop (`collatz` pattern)
+  let bigK : Word := 0x5555555555555555
+  let pBigConst := mkProg <| mkFunc [0] 1 #[
+    { params := [], body := #[], term := .jump ⟨1, [.v 0]⟩ },
+    { params := [1], body := #[], term := .br .ule .w64 (.v 1) (.imm 1) ⟨3, []⟩ ⟨2, []⟩ },
+    { params := []
+      body := #[
+        .assign 2 (.test .ugt .w64 (.v 1) (.imm bigK)),
+        .assign 3 (.bin .sub .w64 (.v 1) (.imm 1)),
+        .assign 4 (.bin .add .w64 (.v 3) (.v 2))
+      ]
+      term := .jump ⟨1, [.v 4]⟩ },
+    { params := [], body := #[], term := .ret [.v 1] }
+  ]
+  let qBigConst := runLocal pBigConst
+  unless qBigConst.wellFormed && Lir.Opt.check pBigConst qBigConst do
+    throw (IO.userError s!"[hoist-large-imm64] validator rejected!")
+  let phHasBigK := qBigConst.funcs[0]!.blocks[0]!.body.any fun s =>
+    match s with | .assign _ (.arg (.imm k)) => k == bigK | _ => false
+  unless phHasBigK do
+    throw (IO.userError s!"[hoist-large-imm64] expected bigK hoisted into preheader b0!")
+  match evalEqual pBigConst qBigConst [[1], [5], [20]] (clock := 200) with
+  | .error e => throw (IO.userError s!"[hoist-large-imm64] {e}")
+  | .ok () => pure ()
+
 /-! ## 2. Negative-control unsound mutant suite -/
 
 def negativeControls : IO Nat := do

@@ -1,5 +1,6 @@
 import IxCC.Own.Plain.Certificate
 import IxCC.Own.Plain.Sink
+import IxCC.Own.Plain.FirOpt
 import IxCC.Cfg.Rc.Public
 import IxCC.Cfg.Rc.ArrayPublic
 import IxCC.Cfg.Rc.Scoped
@@ -76,7 +77,7 @@ def runFront (cfg : Config) (P : Src.Program) (c : Cert) : Except Err Front := d
   let (lam, _) ← (Lam.erase src checked).mapError Err.ofErase
   let anf ← Recheck.anfOf c.base src lam
   let rawFir ← (Fir.lower anf).mapError Err.ofFir
-  let fir := Own.Plain.Sink.run rawFir
+  let fir := Own.Plain.FirOpt.run rawFir
   let own ← (Own.Plain.Certificate.admit fir c.own).mapError fun message =>
     { stage := .cert, code := "own.plain", message }
   let some candidate₀ := Cfg.Rc.generate fir own.bodies |
@@ -218,7 +219,7 @@ def runFrontUnified (cfg : Config) (P : Src.Program) (c : Cert)
   let (lam, _) ← (Lam.erase src checked).mapError Err.ofErase
   let anf ← Recheck.anfOf c.base src lam
   let rawFir ← (Fir.lowerArr anf).mapError Err.ofFir
-  let fir := Own.Plain.Sink.run rawFir
+  let fir := Own.Plain.FirOpt.run rawFir
   let own ← (Own.Plain.Certificate.admit fir c.own).mapError fun message =>
     { stage := .cert, code := "own.plain", message }
   let some candidate₀ := Cfg.Rc.generate fir own.bodies |

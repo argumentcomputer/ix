@@ -220,6 +220,10 @@ private def exactLiveness (f : Func VReg) (order : Array Label) :
 private def moveWeight (d : Nat) (base : Nat) : Nat :=
   base * (4 ^ (min d 8))
 
+/-- Cold-aware move weight: cold blocks never amplify by loop depth and stay far below hot moves. -/
+private def moveWeightIn (cold : Bool) (d : Nat) (base : Nat) : Nat :=
+  if cold then max 1 (base / 16) else moveWeight d base
+
 /-- Validate basic operand shapes that no allocation can satisfy, and collect all VRegs. -/
 private def collectVRegs (env : Xl.Env) (f : Func VReg) : Except String (Array VReg × Std.HashMap VReg Nat) := do
   let numColors := numColorsOf env.allowRbp
@@ -386,7 +390,8 @@ def buildGraph (env : Xl.Env) (f : Func VReg) : Except String Graph := do
                   if let some c := gprToColorIn allowRbp r then m := m ||| colorBit c
             callClobMask := callClobMask.modify u (· ||| m)
       for x in opUses ops do live := live.insert x
-    -- Operand weights (treat `.reuse`-tied uses as register-preferring, same as `.reg`).
+    -- Operand weights (treat `.reuse`-tied uses as register-preferring, same as `.reg`;
+    -- downweight cold blocks so cold RC slow paths never steal registers from hot paths).
     for i in [:nb + 1] do
       let ops := opsAt block i
       let tiedUses : List Nat := ops.filterMap fun o => match o.con with | .reuse k => some k | _ => none
@@ -394,15 +399,16 @@ def buildGraph (env : Xl.Env) (f : Func VReg) : Except String Graph := do
         if let some u := vregToNode[o.v]? then
           let isTiedUse := o.kind == .use && tiedUses.contains j
           let effOp := if isTiedUse && o.con == .any then { o with con := .reg } else o
-          let w := spillWeight db effOp
+          let w := if block.cold then max 1 (spillWeight 0 effOp / 8) else spillWeight db effOp
           weight := weight.modify u (· + w)
-          match effOp.con with
-          | .reg | .fixed _ => mustReg := mustReg.set! u true
-          | _ => pure ()
+          if !block.cold then
+            match effOp.con with
+            | .reg | .fixed _ => mustReg := mustReg.set! u true
+            | _ => pure ()
     -- Block-parameter edge copy weights
     for e in block.term.edges do
       let s := f.blocks[e.target]!
-      let ew := moveWeight (min db depth[e.target]!) 1000
+      let ew := moveWeightIn (block.cold || s.cold) (min db depth[e.target]!) 1000
       for (p, a) in s.params.zip e.args do
         if liveIn[e.target]!.contains p then
           if let some up := vregToNode[p]? then weight := weight.modify up (· + ew)
@@ -531,7 +537,7 @@ def buildGraph (env : Xl.Env) (f : Func VReg) : Except String Graph := do
       let s := f.blocks[e.target]!
       let sLive := liveIn[e.target]!
       -- Hot back-edges have higher `min db depth[e.target]` than cold preheaders.
-      let ew := moveWeight (min db depth[e.target]!) 1500
+      let ew := moveWeightIn (block.cold || s.cold) (min db depth[e.target]!) 1500
       for (p, a) in s.params.zip e.args do
         if sLive.contains p then
           if let (some up, some ua) := (vregToNode[p]?, vregToNode[a]?) then
@@ -619,20 +625,20 @@ def buildGraph (env : Xl.Env) (f : Func VReg) : Except String Graph := do
             for ua in activeAfter do
               if ua != ud then preMask := addPre preMask ua c
             if activeD then
-              moveWeights := addMove moveWeights ud c (moveWeight db 2800)
+              moveWeights := addMove moveWeights ud c (moveWeightIn block.cold db 2800)
         -- Tied `.reuse idx` def: move edge `(ud, tiedUse)` when tiedUse dies.
         if let .reuse idx := od.con then
           if let some uo := opsA[idx]? then
             if let some uu := vregToNode[uo.v]? then
               if !live.contains uu && activeD && (!blockHasDefer || isHomeActive deferOf b i uu) then
-                moveWeights := addMove moveWeights ud uu (moveWeight db 2500)
+                moveWeights := addMove moveWeights ud uu (moveWeightIn block.cold db 2500)
 
       -- `.move dst src` when `src` dies here: coalesce `dst` and `src`.
       if isMoveInst then
         match useNodes[0]?, defNodes[0]? with
         | some (_, uu), some (_, ud) =>
             if !live.contains uu && (!blockHasDefer || (isHomeActive deferOf b i ud && isHomeActive deferOf b i uu)) then
-              moveWeights := addMove moveWeights ud uu (moveWeight db 2200)
+              moveWeights := addMove moveWeights ud uu (moveWeightIn block.cold db 2200)
         | _, _ => pure ()
 
       -- Late uses interfere with all defs; fixed uses add high-priority preference and block other operands/survivors.
@@ -648,7 +654,7 @@ def buildGraph (env : Xl.Env) (f : Func VReg) : Except String Graph := do
         if let .fixed r := ou.con then
           if let some c := gprToColorIn allowRbp r then
             if activeU then
-              moveWeights := addMove moveWeights uu c (moveWeight db 2800)
+              moveWeights := addMove moveWeights uu c (moveWeightIn block.cold db 2800)
             for ua in liveAcross do
               if ua != uu then preMask := addPre preMask ua c
             for (_, uu2) in useNodes do

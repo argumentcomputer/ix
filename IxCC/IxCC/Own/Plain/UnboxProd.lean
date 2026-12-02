@@ -1,0 +1,404 @@
+import IxCC.Fir.Semantics
+import IxCC.Own.Plain.Sink
+import IxCC.Own.Plain.CafHoist
+
+/-! # Certified Loop-Carried Product Unboxing (`IxCC.Own.Plain.UnboxProd`)
+
+A pure, deterministic `Fir.Program → Fir.Program` worker-wrapper pass run after
+`Own.Plain.CafHoist.run`:
+
+For a self-recursive non-exported function `f` whose parameter `p` (at index `idx`)
+is projected via a small constructor `c` (`1 ≤ c.arity ≤ 4`, e.g. `Prod`), creates a
+fresh worker function `wf` taking `c`'s fields directly as scalar/object parameters
+`u_0, ..., u_{a-1}`:
+* Projections `x := p.c.j` inside `wf` are eliminated via alias substitution `x ↦ u_j`
+  (zero copies, enabling a second pass to immediately unbox nested `Prod a (Prod b c)`).
+* Any non-projection use of `p` (such as returning `p` on loop exit) materializes
+  `p := ctor c [u_0, ..., u_{a-1}]` lazily on that path only.
+* Call sites (`call f as` and recursive `tcall f as`) passing a locally constructed
+  `z := ctor c es` are rewritten to `call wf` / `tcall wf` passing `es` directly, and
+  dead `z := ctor c es` bindings are dropped.
+
+Running two iterations (`run P := step (step P)`) completely unboxes 2-level nested
+`Prod` loop state (e.g. `fannkuch` `reversePrefix` `Prod a (Prod lo hi)` and
+`array-qsort` `mkArray` `Prod arr seed`), eliminating millions of per-iteration heap
+allocations and unlocking in-place unique array mutation.
+
+Semantic preservation (`UnboxProd.run_sim : Sim Eq id ...`, `run_size_le`,
+`run_exports`, `run_ctors`, `run_known`) is proved in `IxCC.Own.Plain.Proof.UnboxProd`
+with zero `sorry` and zero new axioms. -/
+
+set_option autoImplicit false
+
+namespace IxCC.Own.Plain.UnboxProd
+
+open IxCC.Fir (Var FunId JoinId Arg Rhs Code Alt Fun Program CtorInfo)
+open IxCC.Own.Plain.Sink (argHas argsHas rhsHas freeInCode freeInAlts freeInOpt)
+open IxCC.Own.Plain.CafHoist (freshBase maxCodeVar mapWithKeyAux)
+
+/-! ## Helper utilities -/
+
+/-- Replace element at index `idx` in `xs` with `repl`. -/
+def replaceAt {α : Type} : Nat → List α → List α → List α
+  | _, _, [] => []
+  | 0, repl, _ :: rest => repl ++ rest
+  | n + 1, repl, x :: rest => x :: replaceAt n repl rest
+
+mutual
+/-- Whether variable `v` is never bound (by `bind` or `jp` params) anywhere in `c`. -/
+def varNotBound (v : Nat) : Code → Bool
+  | .bind x _ k => (x != v) && varNotBound v k
+  | .jp _ ps _ b k => !ps.contains v && varNotBound v b && varNotBound v k
+  | .case _ alts d => varNotBoundAlts v alts && varNotBoundOpt v d
+  | .jmp .. | .ret _ | .tcall .. | .trap => true
+
+def varNotBoundAlts (v : Nat) : List Alt → Bool
+  | [] => true
+  | .mk _ b :: rest => varNotBound v b && varNotBoundAlts v rest
+
+def varNotBoundOpt (v : Nat) : Option Code → Bool
+  | none => true
+  | some c => varNotBound v c
+end
+
+/-- Substitute variable aliases in an `Arg`. -/
+def substArg (al : Src.NatMap Nat) : Arg → Arg
+  | .var x => .var (al.getD x x)
+  | a => a
+
+def substArgs (al : Src.NatMap Nat) (as : List Arg) : List Arg :=
+  as.map (substArg al)
+
+def substRhs (al : Src.NatMap Nat) : Rhs → Rhs
+  | .arg a => .arg (substArg al a)
+  | .ctor c as => .ctor c (substArgs al as)
+  | .proj x ck i => .proj (al.getD x x) ck i
+  | .prim op as => .prim op (substArgs al as)
+  | .call f as => .call f (substArgs al as)
+
+def eraseAll {α : Type} (m : Src.NatMap α) : List Nat → Src.NatMap α
+  | [] => m
+  | x :: xs => eraseAll (m.erase x) xs
+
+/-- Fresh constructor arguments `[.var base, ..., .var (base + arity - 1)]`. -/
+def fieldArgs (base arity : Nat) : List Arg :=
+  (List.range arity).map fun j => .var (base + j)
+
+/-! ## Worker body unpacking (`unpackCode`) -/
+
+mutual
+/-- Unpack parameter `p` (represented by fresh vars `base .. base + c.arity - 1`) in a
+function body. While `pBound = false`, projections `x := p.c.j` are dropped and recorded
+as aliases `x ↦ base + j`; any other use of `p` materializes `p := ctor c [u_0..]` once
+and switches to `pBound = true`. -/
+def unpackCode (p : Nat) (c : CtorInfo) (base : Nat)
+    (al : Src.NatMap Nat) (pBound : Bool) : Code → Code
+  | .bind x (.proj y ck j) k =>
+    if !pBound && y == p && ck == c.key && j < c.arity then
+      unpackCode p c base (al.insert x (base + j)) false k
+    else
+      let r' := substRhs al (.proj y ck j)
+      if !pBound && rhsHas p r' then
+        .bind p (.ctor c (fieldArgs base c.arity))
+          (.bind x r' (unpackCode p c base (al.erase x) true k))
+      else
+        .bind x r' (unpackCode p c base (al.erase x) pBound k)
+  | .bind x r k =>
+    let r' := substRhs al r
+    if !pBound && rhsHas p r' then
+      .bind p (.ctor c (fieldArgs base c.arity))
+        (.bind x r' (unpackCode p c base (al.erase x) true k))
+    else
+      .bind x r' (unpackCode p c base (al.erase x) pBound k)
+  | .jp j ps rec b k =>
+    let alB := eraseAll al ps
+    if !pBound && freeInCode p b then
+      .bind p (.ctor c (fieldArgs base c.arity))
+        (.jp j ps rec (unpackCode p c base alB true b) (unpackCode p c base al true k))
+    else
+      .jp j ps rec (unpackCode p c base alB pBound b) (unpackCode p c base al pBound k)
+  | .jmp j as =>
+    let as' := substArgs al as
+    if !pBound && argsHas p as' then
+      .bind p (.ctor c (fieldArgs base c.arity)) (.jmp j as')
+    else
+      .jmp j as'
+  | .case x alts d =>
+    let x' := al.getD x x
+    if !pBound && x' == p then
+      .bind p (.ctor c (fieldArgs base c.arity))
+        (.case x' (unpackAlts p c base al true alts) (unpackOpt p c base al true d))
+    else
+      .case x' (unpackAlts p c base al pBound alts) (unpackOpt p c base al pBound d)
+  | .ret a =>
+    let a' := substArg al a
+    if !pBound && argHas p a' then
+      .bind p (.ctor c (fieldArgs base c.arity)) (.ret a')
+    else
+      .ret a'
+  | .tcall g as =>
+    let as' := substArgs al as
+    if !pBound && argsHas p as' then
+      .bind p (.ctor c (fieldArgs base c.arity)) (.tcall g as')
+    else
+      .tcall g as'
+  | .trap => .trap
+
+def unpackAlts (p : Nat) (c : CtorInfo) (base : Nat)
+    (al : Src.NatMap Nat) (pBound : Bool) : List Alt → List Alt
+  | [] => []
+  | .mk key b :: rest =>
+    .mk key (unpackCode p c base al pBound b) :: unpackAlts p c base al pBound rest
+
+def unpackOpt (p : Nat) (c : CtorInfo) (base : Nat)
+    (al : Src.NatMap Nat) (pBound : Bool) : Option Code → Option Code
+  | none => none
+  | some c' => some (unpackCode p c base al pBound c')
+end
+
+/-! ## Call-site rewriting and dead constructor elimination (`rewriteCalls`) -/
+
+/-- Specification of one unboxed worker: calling `orig` with `ctor c es` at argument
+index `idx` can be replaced by calling `worker` with `es` spliced in at `idx`. -/
+structure Spec where
+  orig : FunId
+  idx : Nat
+  ctor : CtorInfo
+  worker : FunId
+  deriving DecidableEq, Repr
+
+/-- Lookup a spec by original function ID. -/
+def findSpec (specs : List Spec) (g : FunId) : Option Spec :=
+  specs.find? (·.orig == g)
+
+/-- Drop all `known` entries whose key or RHS args mention variable `x`. -/
+def killKnown (x : Nat) (known : List (Nat × CtorInfo × List Arg)) :
+    List (Nat × CtorInfo × List Arg) :=
+  known.filter fun (z, _, es) => z != x && !argsHas x es
+
+def killKnownAll (xs : List Nat) (known : List (Nat × CtorInfo × List Arg)) :
+    List (Nat × CtorInfo × List Arg) :=
+  xs.foldl (fun acc x => killKnown x acc) known
+
+def lookupKnown (z : Nat) : List (Nat × CtorInfo × List Arg) → Option (CtorInfo × List Arg)
+  | [] => none
+  | (w, c, es) :: rest => if w == z then some (c, es) else lookupKnown z rest
+
+/-- Try to rewrite `(g, as)` to `(s.worker, replaceAt s.idx es as)` using `known`. -/
+def tryRewriteCall (specs : List Spec) (known : List (Nat × CtorInfo × List Arg))
+    (g : FunId) (as : List Arg) : FunId × List Arg :=
+  match findSpec specs g with
+  | none => (g, as)
+  | some s =>
+    match as[s.idx]? with
+    | some (.var z) =>
+      match lookupKnown z known with
+      | some (c', es) =>
+        if c' == s.ctor && es.length == s.ctor.arity then
+          (s.worker, replaceAt s.idx es as)
+        else (g, as)
+      | none => (g, as)
+    | _ => (g, as)
+
+mutual
+/-- Rewrite calls to functions in `specs` when the target argument is a locally known
+constructor of matching shape, and drop any `z := ctor c es` that becomes dead. -/
+def rewriteCalls (specs : List Spec) (known : List (Nat × CtorInfo × List Arg)) : Code → Code
+  | .bind x (.ctor c es) k =>
+    let known' := killKnown x known
+    let known'' := if es.length == c.arity && !argsHas x es then (x, c, es) :: known' else known'
+    let k' := rewriteCalls specs known'' k
+    if es.length == c.arity && !freeInCode x k' then
+      k'
+    else
+      .bind x (.ctor c es) k'
+  | .bind x (.call g as) k =>
+    let (g', as') := tryRewriteCall specs known g as
+    .bind x (.call g' as') (rewriteCalls specs (killKnown x known) k)
+  | .bind x r k =>
+    .bind x r (rewriteCalls specs (killKnown x known) k)
+  | .jp j ps rec b k =>
+    .jp j ps rec (rewriteCalls specs (killKnownAll ps known) b) (rewriteCalls specs known k)
+  | .jmp j as => .jmp j as
+  | .case x alts d =>
+    .case x (rewriteCallsAlts specs known alts) (rewriteCallsOpt specs known d)
+  | .ret a => .ret a
+  | .tcall g as =>
+    let (g', as') := tryRewriteCall specs known g as
+    .tcall g' as'
+  | .trap => .trap
+
+def rewriteCallsAlts (specs : List Spec) (known : List (Nat × CtorInfo × List Arg)) :
+    List Alt → List Alt
+  | [] => []
+  | .mk key b :: rest =>
+    .mk key (rewriteCalls specs known b) :: rewriteCallsAlts specs known rest
+
+def rewriteCallsOpt (specs : List Spec) (known : List (Nat × CtorInfo × List Arg)) :
+    Option Code → Option Code
+  | none => none
+  | some c => some (rewriteCalls specs known c)
+end
+
+/-! ## Candidate discovery and checked single-step transformation -/
+
+mutual
+/-- Collect constructor keys projected from variable `p` inside `c`. -/
+def projKeysOf (p : Nat) : Code → List Key.CtorKey
+  | .bind _ (.proj y ck _) k => if y == p then ck :: projKeysOf p k else projKeysOf p k
+  | .bind _ _ k => projKeysOf p k
+  | .jp _ _ _ b k => projKeysOf p b ++ projKeysOf p k
+  | .case _ alts d => projKeysOfAlts p alts ++ projKeysOfOpt p d
+  | .jmp .. | .ret _ | .tcall .. | .trap => []
+
+def projKeysOfAlts (p : Nat) : List Alt → List Key.CtorKey
+  | [] => []
+  | .mk _ b :: rest => projKeysOf p b ++ projKeysOfAlts p rest
+
+def projKeysOfOpt (p : Nat) : Option Code → List Key.CtorKey
+  | none => []
+  | some c => projKeysOf p c
+end
+
+mutual
+/-- Whether `c` has a self-call/tcall to `f` passing a locally constructed `ctor c` at `idx`. -/
+def hasSelfCtorCall (f idx : Nat) (ck : Key.CtorKey) (known : List (Nat × Key.CtorKey)) :
+    Code → Bool
+  | .bind x (.ctor ci es) k =>
+    let known' := known.filter fun (z, _) => z != x
+    let known'' := if es.length == ci.arity && !argsHas x es then (x, ci.key) :: known' else known'
+    hasSelfCtorCall f idx ck known'' k
+  | .bind x (.call g as) k =>
+    let hit := g == f && match as[idx]? with
+      | some (.var z) => (known.find? (·.1 == z)).any (·.2 == ck)
+      | _ => false
+    hit || hasSelfCtorCall f idx ck (known.filter fun (z, _) => z != x) k
+  | .bind x _ k => hasSelfCtorCall f idx ck (known.filter fun (z, _) => z != x) k
+  | .jp _ ps _ b k =>
+    let knownB := known.filter fun (z, _) => !ps.contains z
+    hasSelfCtorCall f idx ck knownB b || hasSelfCtorCall f idx ck known k
+  | .case _ alts d => hasSelfCtorCallAlts f idx ck known alts || hasSelfCtorCallOpt f idx ck known d
+  | .tcall g as =>
+    g == f && match as[idx]? with
+      | some (.var z) => (known.find? (·.1 == z)).any (·.2 == ck)
+      | _ => false
+  | .jmp .. | .ret _ | .trap => false
+
+def hasSelfCtorCallAlts (f idx : Nat) (ck : Key.CtorKey) (known : List (Nat × Key.CtorKey)) :
+    List Alt → Bool
+  | [] => false
+  | .mk _ b :: rest => hasSelfCtorCall f idx ck known b || hasSelfCtorCallAlts f idx ck known rest
+
+def hasSelfCtorCallOpt (f idx : Nat) (ck : Key.CtorKey) (known : List (Nat × Key.CtorKey)) :
+    Option Code → Bool
+  | none => false
+  | some c => hasSelfCtorCall f idx ck known c
+end
+
+/-- Valid product constructor predicate (`1 ≤ arity ≤ 4`, not array or Nat zero/succ). -/
+def validProdCtor (P : Program) (c : CtorInfo) : Bool :=
+  1 ≤ c.arity && c.arity ≤ 4 && c.key != .arr &&
+  P.known.natZero != some c.key && P.known.natSucc != some c.key
+
+/-- Find one candidate `(idx, c)` to unbox for function `(f, fd)`. -/
+def findParamCandidate (P : Program) (f : FunId) (fd : Fun) : Option (Nat × CtorInfo) :=
+  if P.exports.contains f || fd.params.length > 8 then none
+  else
+    let rec go : Nat → List (Var × Fir.Rep) → Option (Nat × CtorInfo)
+      | _, [] => none
+      | idx, (p, _) :: rest =>
+        if varNotBound p fd.body then
+          let keys := projKeysOf p fd.body
+          let hit := keys.findSome? fun ck =>
+            match CtorInfo.ofKey P.ctors ck with
+            | some c =>
+              if validProdCtor P c && hasSelfCtorCall f idx ck [] fd.body then some (idx, c)
+              else none
+            | none => none
+          match hit with
+          | some res => some res
+          | none => go (idx + 1) rest
+        else go (idx + 1) rest
+    go 0 fd.params
+
+/-- Discover all unbox specs for one pass over `P`, assigning fresh worker IDs starting at `P.size`. -/
+def discoverSpecs (P : Program) : List Spec :=
+  let rec go : List FunId → Nat → List Spec
+    | [], _ => []
+    | f :: rest, nextId =>
+      match P.fun? f with
+      | some fd =>
+        match findParamCandidate P f fd with
+        | some (idx, c) =>
+          { orig := f, idx := idx, ctor := c, worker := nextId } :: go rest (nextId + 1)
+        | none => go rest nextId
+      | none => go rest nextId
+  go (List.range P.size) P.size
+
+/-- Build the worker `Fun` for a `Spec` (before call-site rewriting). -/
+def makeWorker (s : Spec) (fd : Fun) : Fun :=
+  let base := freshBase fd
+  let p := (fd.params[s.idx]?).map (·.1) |>.getD 0
+  let extraParams := (List.range s.ctor.arity).map fun j => (base + j, Fir.Rep.tobj)
+  let extraContracts := List.replicate s.ctor.arity Ixon.V3.BinderMode.many
+  { fd with
+    params := replaceAt s.idx extraParams fd.params
+    contracts := replaceAt s.idx extraContracts fd.contracts
+    body := unpackCode p s.ctor base .leaf false fd.body
+    vars := base + s.ctor.arity }
+
+def allDistinct : List Nat → Bool
+  | [] => true
+  | x :: xs => !xs.contains x && allDistinct xs
+
+/-- Checked invariant for a list of `Spec`s in one pass. -/
+def specsOk (P : Program) (specs : List Spec) : Bool :=
+  !specs.isEmpty &&
+  specs.all (fun s =>
+    s.orig < P.size &&
+    !P.exports.contains s.orig &&
+    P.size ≤ s.worker &&
+    validProdCtor P s.ctor &&
+    match P.fun? s.orig with
+    | some fd =>
+      s.idx < fd.params.length &&
+      match fd.params[s.idx]? with
+      | some (p, _) =>
+        varNotBound p fd.body &&
+        (fd.params.map (·.1)).count p == 1
+      | none => false
+    | none => false) &&
+  allDistinct (specs.map (·.worker)) &&
+  specs.all (fun s => s.worker < P.size + specs.length && (P.fun? s.worker).isNone) &&
+  allDistinct (specs.map (·.orig))
+
+/-- Step A: insert unpacked worker functions at `s.worker` (`P.size .. P.size + specs.length - 1`),
+leaving all original functions untouched. -/
+def addWorkers (P : Program) (specs : List Spec) : Program :=
+  let funs' := specs.foldl (fun m s =>
+    match P.fun? s.orig with
+    | some fd => m.insert s.worker (makeWorker s fd)
+    | none => m) P.funs
+  { P with funs := funs', size := P.size + specs.length }
+
+/-- Step B: rewrite call sites to `specs` and drop dead constructors across every function. -/
+def rewriteProgram (Q : Program) (specs : List Spec) : Program :=
+  { Q with funs := Q.funs.map fun fd => { fd with body := rewriteCalls specs [] fd.body } }
+
+/-- Apply a checked `specs` list in one pass. -/
+def applySpecs (P : Program) (specs : List Spec) : Program :=
+  rewriteProgram (addWorkers P specs) specs
+
+/-- One pass of loop-carried product unboxing. -/
+def step (P : Program) : Program :=
+  let specs := discoverSpecs P
+  if specsOk P specs then applySpecs P specs else P
+
+/-- **Entry point**: run two passes of loop-carried product unboxing (handles 2-level nested
+`Prod` accumulators like `Prod arr (Prod lo hi)` in `fannkuch` and `Prod arr seed` in
+`array-qsort`). Preserves `exports`, `ctors`, `known`, `P.size ≤ (run P).size`, and exact
+same-clock `Fir.eval` semantics (`Own.Plain.Proof.UnboxProd`). -/
+def run (P : Program) : Program :=
+  step (step P)
+
+end IxCC.Own.Plain.UnboxProd

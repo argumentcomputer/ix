@@ -1386,6 +1386,185 @@ private def testBigNatCarryFusion (cnt : IO.Ref Nat) : IO Unit := do
     | _, _ =>
       throw (IO.userError "FAIL SlowPathTest: BigNatCarryFusion unexpected Lir.eval outcome")
 
+/-- Wave 3 regression tests for `compactLimbsFunc` (overlap-safe 4× compaction, zero-copy
+`lp == mark`, read-only `.rodata` immunity, bump pointer reclamation), `elimDoubleBoundsCheckFunc`,
+`hoistLoopUnbox64Func`, and `mkFastCmpNatWrapper`. -/
+private def testWave3BigNatOpts (cnt : IO.Ref Nat) : IO Unit := do
+  -- 1. `compactLimbsFunc` structural well-formedness & zero `.fail .natOverflow`
+  let cProg : Lir.Program := { funcs := #[Rt.BigNat.compactLimbsFunc], main := 0 }
+  assertCheck cProg.wellFormed "Wave3: compactLimbsFunc wellFormed" cnt
+  assertCheck (IxCC.BigNat.Bootstrap.checkLirHasNoNatOverflow cProg).isEmpty
+    "Wave3: compactLimbsFunc zero natOverflow" cnt
+  -- Build a small writable heap memory `[0x10000, 0x12000)` + read-only `.rodata` `[0x40000, 0x40100)`
+  let ctx : Word := 0x10040
+  let bumpAddr : Word := ctx - 40
+  let mkMem (bumpVal : Word) (writes : List (Word × Word)) (roCell : Word × List Word) : X86.Memory := Id.run do
+    let mut mem : X86.Memory :=
+      { bytes := fun _ => 0
+        readable := fun a => (0x10000 ≤ a && a < 0x12000) || (0x40000 ≤ a && a < 0x40100)
+        writable := fun a => 0x10000 ≤ a && a < 0x12000 }
+    let write64 (m : X86.Memory) (addr val : Word) : X86.Memory :=
+      match m.write? .w64 addr val with
+      | .ok m' => m'
+      | .error _ => m
+    mem := write64 mem bumpAddr bumpVal
+    for (a, v) in writes do
+      mem := write64 mem a v
+    -- Write `.rodata` cell bypassing writable check (read-only at LIR eval time!)
+    let (roBase, roWords) := roCell
+    let mut roBytes := mem.bytes
+    for (w, wi) in roWords.zipIdx do
+      let base := roBase + UInt64.ofNat (wi * 8)
+      for bi in [0:8] do
+        let byte : UInt8 := UInt8.ofNat ((w.toNat >>> (bi * 8)) &&& 0xFF)
+        let addr := base + UInt64.ofNat bi
+        let old := roBytes
+        roBytes := fun a => if a == addr then byte else old a
+    return { mem with bytes := roBytes }
+  -- Case A: overlapping compaction `mark = 0x10400`, `lp = 0x10408` (only 8 bytes apart!), 5 limbs
+  -- plus dirty free-list heads at `ctx + 8` and `ctx + 568` that MUST be zeroed!
+  let markA : Word := 0x10400
+  let lpA : Word := 0x10408
+  let hdrA : Word := 0x7F030800 -- scan=0, cls=8, tag=0x7F03, rc=0
+  let limbsA : List Word := [0x1111, 0x2222, 0x3333, 0x4444, 0x5555]
+  let capA : Word := 5
+  let bumpA : Word := lpA + 24 + capA * 8 + 64
+  let writesA : List (Word × Word) :=
+    [(ctx + 8, 0x10440), (ctx + 568, 0x10480),
+     (lpA, hdrA), (lpA + 8, 5), (lpA + 16, capA)] ++
+    (limbsA.zipIdx.map fun (w, i) => (lpA + 24 + UInt64.ofNat (i * 8), w))
+  let memA := mkMem bumpA writesA (0x40000, [])
+  match Lir.eval cProg 500 [markA, lpA, 1] memA ctx with
+  | .ok ([retA], memA') =>
+    assertCheck (retA == markA) "Wave3 compact overlap: returns mark" cnt
+    assertCheck (Lir.loadWord memA' .w64 .zero (ctx + 8) == some 0)
+      "Wave3 compact overlap: clears free-list class 1" cnt
+    assertCheck (Lir.loadWord memA' .w64 .zero (ctx + 568) == some 0)
+      "Wave3 compact overlap: clears free-list class 71" cnt
+    assertCheck (Lir.loadWord memA' .w32 .zero markA == some hdrA)
+      "Wave3 compact overlap: preserves headerLow" cnt
+    assertCheck (Lir.loadWord memA' .w32 .zero (markA + 4) == some 1)
+      "Wave3 compact overlap: sets rc=1" cnt
+    assertCheck (Lir.loadWord memA' .w64 .zero (markA + 8) == some 5)
+      "Wave3 compact overlap: preserves size=5" cnt
+    assertCheck (Lir.loadWord memA' .w64 .zero (markA + 16) == some capA)
+      "Wave3 compact overlap: preserves cap=5" cnt
+    assertCheck (Lir.loadWord memA' .w64 .zero bumpAddr == some (markA + 24 + capA * 8))
+      "Wave3 compact overlap: resets bump to mark+24+8*cap" cnt
+    for (w, i) in limbsA.zipIdx do
+      assertCheck (Lir.loadWord memA' .w64 .zero (markA + 24 + UInt64.ofNat (i * 8)) == some w)
+        s!"Wave3 compact overlap: limb {i} exact" cnt
+  | _ => throw (IO.userError "FAIL SlowPathTest: Wave3 compact overlap unexpected outcome")
+  -- Case B: read-only `.rodata` cell at `0x40000` (`rc = 0x80000000`) -> zero writes, bump reset!
+  let roHdr : Word := ((0x80000000 : Word) <<< 32) ||| (0x7F030000 : Word)
+  let memB := mkMem (markA + 512) [] (0x40000, [roHdr, 1, 1, 0x8000000000000000])
+  match Lir.eval cProg 500 [markA, 0x40000, 1] memB ctx with
+  | .ok ([retB], memB') =>
+    assertCheck (retB == 0x40000) "Wave3 compact rodata: returns original rodata ptr" cnt
+    assertCheck (Lir.loadWord memB' .w64 .zero bumpAddr == some markA)
+      "Wave3 compact rodata: resets bump to mark" cnt
+  | _ => throw (IO.userError "FAIL SlowPathTest: Wave3 compact rodata unexpected outcome")
+  -- Case C: zero-copy `lp == mark`
+  let memC := mkMem (markA + 256)
+    [(markA, hdrA), (markA + 8, 2), (markA + 16, 2), (markA + 24, 0xAA), (markA + 32, 0xBB)]
+    (0x40000, [])
+  match Lir.eval cProg 500 [markA, markA, 0] memC ctx with
+  | .ok ([retC], memC') =>
+    assertCheck (retC == markA) "Wave3 compact same-ptr: returns mark" cnt
+    assertCheck (Lir.loadWord memC' .w32 .zero (markA + 4) == some 0)
+      "Wave3 compact same-ptr: keeps rc=0 for internal call" cnt
+    assertCheck (Lir.loadWord memC' .w64 .zero bumpAddr == some (markA + 24 + 16))
+      "Wave3 compact same-ptr: reclaims scratch above mark" cnt
+  | _ => throw (IO.userError "FAIL SlowPathTest: Wave3 compact same-ptr unexpected outcome")
+  -- Case D: `lp == 0` (small / cmp exit): clears free lists & resets bump := mark
+  let memD := mkMem (markA + 512) [(ctx + 24, 0x10440)] (0x40000, [])
+  match Lir.eval cProg 500 [markA, 0, 0] memD ctx with
+  | .ok ([retD], memD') =>
+    assertCheck (retD == 0) "Wave3 compact small-exit: returns 0" cnt
+    assertCheck (Lir.loadWord memD' .w64 .zero (ctx + 24) == some 0)
+      "Wave3 compact small-exit: clears free-list class 3" cnt
+    assertCheck (Lir.loadWord memD' .w64 .zero bumpAddr == some markA)
+      "Wave3 compact small-exit: resets bump to mark" cnt
+  | _ => throw (IO.userError "FAIL SlowPathTest: Wave3 compact small-exit unexpected outcome")
+  -- Case E: immortal tight packing (`rcOut = 0x80000000`, `size = 5`, `cap = 16` -> `cap' = 5`, `24 + 40` bytes)
+  let lpE : Word := 0x10500
+  let writesE : List (Word × Word) :=
+    [(lpE, hdrA), (lpE + 8, 5), (lpE + 16, 16)] ++
+    (limbsA.zipIdx.map fun (w, i) => (lpE + 24 + UInt64.ofNat (i * 8), w))
+  let memE := mkMem (lpE + 24 + 16 * 8) writesE (0x40000, [])
+  match Lir.eval cProg 500 [markA, lpE, UInt64.ofNat Rt.immortalRc] memE ctx with
+  | .ok ([retE], memE') =>
+    assertCheck (retE == markA) "Wave3 compact immortal-pack: returns mark" cnt
+    assertCheck (Lir.loadWord memE' .w32 .zero markA == some (UInt64.ofNat (Rt.headerLow 0 0 Rt.BigNat.bigNatTag)))
+      "Wave3 compact immortal-pack: sets cls=0 static headerLow" cnt
+    assertCheck (Lir.loadWord memE' .w32 .zero (markA + 4) == some (UInt64.ofNat Rt.immortalRc))
+      "Wave3 compact immortal-pack: sets rc=immortalRc" cnt
+    assertCheck (Lir.loadWord memE' .w64 .zero (markA + 16) == some 5)
+      "Wave3 compact immortal-pack: shrinks cap to exact size=5" cnt
+    assertCheck (Lir.loadWord memE' .w64 .zero bumpAddr == some (markA + 24 + 5 * 8))
+      "Wave3 compact immortal-pack: resets bump to exact mark+24+8*size" cnt
+  | _ => throw (IO.userError "FAIL SlowPathTest: Wave3 compact immortal-pack unexpected outcome")
+  -- 2. `elimDoubleBoundsCheckFunc` collapses tagged+raw double bounds check & preserves semantics
+  let fDbl : Lir.Func :=
+    { name := "test_dbl_bounds"
+      params := [0, 1] -- 0 = arr, 1 = tagged idx
+      results := 1
+      blocks := #[
+        { body := #[
+            .assign 2 (.load .w64 .zero { base := some (.v 0), disp := 8 }),
+            .assign 3 (.addr { base := some (.v 2), index := some (2, .one), disp := 1 })]
+          term := .br .uge .w64 (.v 1) (.v 3) ⟨3, [.imm 0]⟩ ⟨1, []⟩ },
+        { body := #[
+            .assign 4 (.bin .shr .w64 (.v 1) (.imm 1)),
+            .assign 5 (.load .w64 .zero { base := some (.v 0), disp := 8 })]
+          term := .br .ult .w64 (.v 4) (.v 5) ⟨2, []⟩ ⟨4, []⟩ },
+        { body := #[
+            .assign 6 (.load .w64 .zero { base := some (.v 0), index := some (4, .eight), disp := 24 })]
+          term := .jump ⟨3, [.v 6]⟩ },
+        { params := [7], term := .ret [.v 7] },
+        { term := .trap, cold := true } ] }
+  let fDblOpt := (Rt.BigNat.elimDoubleBoundsCheckFunc fDbl).splitCriticalEdges
+  let pDblOpt : Lir.Program := { funcs := #[fDblOpt], main := 0 }
+  assertCheck pDblOpt.wellFormed "Wave3: elimDoubleBoundsCheckFunc wellFormed" cnt
+  assertCheck (fDblOpt.blocks.size < fDbl.blocks.size)
+    "Wave3: elimDoubleBoundsCheckFunc reduces block count" cnt
+  let memDbl := mkMem (markA + 128) [(markA + 8, 2), (markA + 24, 0xCAFE), (markA + 32, 0xBEEF)] (0x40000, [])
+  for (idxTag, expVal) in [(1, 0xCAFE), (3, 0xBEEF), (5, 0)] do
+    match Lir.eval pDblOpt 50 [markA, idxTag] memDbl ctx with
+    | .ok ([v], _) =>
+      assertCheck (v == expVal) s!"Wave3 elimDoubleBoundsCheck eval idx={idxTag}" cnt
+    | _ => throw (IO.userError s!"FAIL SlowPathTest: elimDoubleBoundsCheck eval idx={idxTag}")
+  -- 3. `hoistLoopUnbox64Func` hoists loop-invariant `unbox64` diamond out of loop & preserves eval
+  let fHoist : Lir.Func :=
+    { name := "test_hoist_unbox"
+      params := [0, 1] -- 0 = loop-invariant obj UInt64, 1 = countdown
+      results := 1
+      blocks := #[
+        { term := .jump ⟨1, [.v 0, .v 1, .imm 0]⟩ },
+        { params := [2, 3, 4]
+          term := .br .eq .w64 (.v 3) (.imm 0) ⟨5, []⟩ ⟨2, []⟩ },
+        { term := .br .tz .w64 (.v 2) (.imm 1) ⟨3, []⟩ ⟨4, []⟩ },
+        { body := #[.assign 5 (.load .w64 .zero { base := some (.v 2), disp := 8 })]
+          term := .jump ⟨6, [.v 5]⟩ },
+        { body := #[.assign 6 (.bin .shr .w64 (.v 2) (.imm 1))]
+          term := .jump ⟨6, [.v 6]⟩ },
+        { term := .ret [.v 4] },
+        { params := [7]
+          body := #[
+            .assign 8 (.bin .add .w64 (.v 4) (.v 7)),
+            .assign 9 (.bin .sub .w64 (.v 3) (.imm 1))]
+          term := .jump ⟨1, [.v 2, .v 9, .v 8]⟩ } ] }
+  let fHoistOpt := (Rt.BigNat.hoistLoopUnbox64Func fHoist).splitCriticalEdges
+  let pHoistOpt : Lir.Program := { funcs := #[fHoistOpt], main := 0 }
+  assertCheck pHoistOpt.wellFormed "Wave3: hoistLoopUnbox64Func wellFormed" cnt
+  let memH := mkMem (markA + 128) [(markA + 8, 0x9000000000000001)] (0x40000, [])
+  match Lir.eval pHoistOpt 100 [15, 4] memH ctx,
+        Lir.eval pHoistOpt 100 [markA, 3] memH ctx with
+  | .ok ([vImm], _), .ok ([vBox], _) =>
+    assertCheck (vImm == 28) "Wave3 hoistLoopUnbox64 eval imm (7*4=28)" cnt
+    assertCheck (vBox == 0x9000000000000001 * 3) "Wave3 hoistLoopUnbox64 eval boxed" cnt
+  | _, _ => throw (IO.userError "FAIL SlowPathTest: hoistLoopUnbox64 eval unexpected outcome")
+
 def run : IO Nat := do
   let cnt ← IO.mkRef 0
   testEntryMatrix cnt
@@ -1397,6 +1576,7 @@ def run : IO Nat := do
   testMulAddCarry64 cnt
   testFirRepInferJoins cnt
   testBigNatCarryFusion cnt
+  testWave3BigNatOpts cnt
   cnt.get
 
 end IxCCTests.BigNat.SlowPathTest

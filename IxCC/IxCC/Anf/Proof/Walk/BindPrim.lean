@@ -38,6 +38,232 @@ private theorem refines_and_tgt {α β : Type} {R : α → β → Prop} {F : β 
   | stuck => exact .stuck
   | resource failure => exact .resource failure
 
+private theorem asCtor_eq_con {K : Lam.Known} {w : Val} {c : Key.CtorKey} {ws : List Val}
+    (h : w.asCtor K = some (c, ws))
+    (hz : K.natZero != some c) (hs : K.natSucc != some c) : w = .con c ws := by
+  cases w with
+  | con k fs =>
+    simp [Val.asCtor] at h
+    obtain ⟨rfl, rfl⟩ := h
+    rfl
+  | lit l =>
+    cases l with
+    | nat n =>
+      cases n with
+      | zero =>
+        simp only [Val.asCtor] at h
+        cases hk : K.natZero with
+        | none => simp [hk] at h
+        | some z =>
+          simp [hk] at h hz
+          exact absurd h.1 hz
+      | succ m =>
+        simp only [Val.asCtor] at h
+        cases hk : K.natSucc with
+        | none => simp [hk] at h
+        | some s =>
+          simp [hk] at h hs
+          exact absurd h.1 hs
+    | str _ => simp [Val.asCtor] at h
+  | clos _ _ _ _ => simp [Val.asCtor] at h
+  | box => simp [Val.asCtor] at h
+
+private theorem knownListElems_sound {facts : Src.NatMap Fact} {ρ' : List Val}
+    (hf : FactsOk Q Valid facts ρ') {nilK consK : Key.CtorKey}
+    (hnz : Q.known.natZero != some nilK) (hns : Q.known.natSucc != some nilK)
+    (hcz : Q.known.natZero != some consK) (hcs : Q.known.natSucc != some consK) :
+    ∀ {fuel : Nat} {o : Opd} {es : List Opd},
+      Walk.knownListElems Q.known facts nilK consK fuel o = some es →
+      ∃ w vs, o.val ρ' = some w ∧ es.mapM (·.val ρ') = some vs ∧
+        Val.asList nilK consK w = some vs
+  | 0, _, _, h => by simp [Walk.knownListElems] at h
+  | fuel + 1, .lvl l, es, h => by
+    simp only [Walk.knownListElems] at h
+    cases hl : facts.get? l with
+    | none => rw [hl] at h; cases h
+    | some f =>
+      rw [hl] at h
+      have hok := hf l f hl
+      cases f with
+      | ctor c fs =>
+        match fs with
+        | [] =>
+          dsimp only at h
+          split at h
+          · next hc =>
+            simp only [decide_eq_true_eq] at hc; subst hc
+            cases h
+            obtain ⟨w, ws, hw, hfs, hac⟩ := hok
+            simp only [List.mapM_nil, Option.pure_def, Option.some.injEq] at hfs
+            subst hfs
+            have hwc := asCtor_eq_con hac hnz hns
+            subst hwc
+            exact ⟨.con c [], [], hw, rfl, by simp [Val.asList]⟩
+          · cases h
+        | [hd, tl] =>
+          dsimp only at h
+          split at h
+          · next hc =>
+            simp only [decide_eq_true_eq] at hc; subst hc
+            cases htl : Walk.knownListElems Q.known facts nilK c fuel tl with
+            | none => rw [htl] at h; cases h
+            | some rest =>
+              rw [htl] at h
+              simp only [Option.map_some, Option.some.injEq] at h
+              subst h
+              obtain ⟨w, ws, hw, hfs, hac⟩ := hok
+              obtain ⟨wtl, vrest, hwtl, hrest, hasl⟩ :=
+                knownListElems_sound hf hnz hns hcz hcs htl
+              cases hhd : hd.val ρ' with
+              | none => simp [List.mapM_cons, hhd] at hfs
+              | some whd =>
+                simp [List.mapM_cons, hhd, hwtl] at hfs
+                subst hfs
+                have hwc := asCtor_eq_con hac hcz hcs
+                subst hwc
+                exact ⟨.con c [whd, wtl], whd :: vrest, hw,
+                  by simp [List.mapM_cons, hhd, hrest],
+                  by simp [Val.asList, hasl]⟩
+          · cases h
+        | [_] | _ :: _ :: _ :: _ => cases h
+      | succ _ | prim _ _ | glob _ | pap _ _ => cases h
+  | _ + 1, .lit _, _, h | _ + 1, .box, _, h => by simp [Walk.knownListElems] at h
+
+private theorem knownArrElems_sound {facts : Src.NatMap Fact} {ρ' : List Val}
+    (hf : FactsOk Q Valid facts ρ') {o : Opd} {es : List Opd}
+    (h : Walk.knownArrElems Q.known facts o = some es) :
+    ∃ vs, o.val ρ' = some (.con .arr vs) ∧ es.mapM (·.val ρ') = some vs := by
+  cases o with
+  | lit _ | box => simp [Walk.knownArrElems] at h
+  | lvl l =>
+    simp only [Walk.knownArrElems] at h
+    cases hl : facts.get? l with
+    | none => rw [hl] at h; cases h
+    | some f =>
+      rw [hl] at h
+      have hok := hf l f hl
+      cases f with
+      | prim p os =>
+        split at h
+        · next cap heq =>
+          cases heq; cases h
+          obtain ⟨w, ws, hw, hws, hpr⟩ := hok
+          cases hcap : cap.val ρ' with
+          | none => simp [List.mapM_cons, hcap] at hws
+          | some wcap =>
+            simp [List.mapM_cons, hcap] at hws
+            subst hws
+            rw [primResult_arr] at hpr
+            simp only [Src.ArrOp.eval, modelOf] at hpr
+            cases hnat : Val.asNat wcap with
+            | none => simp [hnat] at hpr
+            | some _ =>
+              simp only [hnat, Result.ok.injEq] at hpr
+              subst hpr
+              exact ⟨[], hw, rfl⟩
+        · next xs heq =>
+          cases heq
+          cases hnil : Q.known.listNil with
+          | none => simp [hnil] at h
+          | some nilK =>
+            cases hcons : Q.known.listCons with
+            | none => simp [hnil, hcons] at h
+            | some consK =>
+              simp only [hnil, hcons] at h
+              split at h
+              · next hguards =>
+                simp only [Bool.and_eq_true] at hguards
+                obtain ⟨⟨⟨hnz, hns⟩, hcz⟩, hcs⟩ := hguards
+                obtain ⟨w, ws, hw, hws, hpr⟩ := hok
+                obtain ⟨wxs, vs, hwxs, hvs, hasl⟩ :=
+                  knownListElems_sound hf hnz hns hcz hcs h
+                simp [List.mapM_cons, hwxs] at hws
+                subst hws
+                rw [primResult_arr] at hpr
+                simp only [Src.ArrOp.eval, modelOf, hnil, hcons, hasl, Result.ok.injEq] at hpr
+                subst hpr
+                exact ⟨vs, hw, hvs⟩
+              · cases h
+        · cases h
+      | ctor _ _ | succ _ | glob _ | pap _ _ => cases h
+
+private theorem list_mapM_getElem? {α β : Type} {f : α → Option β} :
+    ∀ {xs : List α} {ys : List β} {i : Nat} {a : α},
+      xs.mapM f = some ys → xs[i]? = some a →
+      ∃ b, f a = some b ∧ ys[i]? = some b
+  | [], _, _, _, _, hi => by simp at hi
+  | x :: xs, ys, i, a, hmap, hi => by
+    cases hx : f x with
+    | none => simp [List.mapM_cons, hx] at hmap
+    | some b =>
+      cases hxs : xs.mapM f with
+      | none => simp [List.mapM_cons, hx, hxs] at hmap
+      | some bs =>
+        simp [List.mapM_cons, hx, hxs] at hmap
+        subst hmap
+        cases i with
+        | zero =>
+          simp only [List.getElem?_cons_zero, Option.some.injEq] at hi
+          subst hi
+          exact ⟨b, hx, rfl⟩
+        | succ i =>
+          simp only [List.getElem?_cons_succ] at hi ⊢
+          exact list_mapM_getElem? hxs hi
+
+private theorem list_mapM_length {α β : Type} {f : α → Option β} :
+    ∀ {xs : List α} {ys : List β}, xs.mapM f = some ys → ys.length = xs.length
+  | [], ys, h => by simp at h; subst h; rfl
+  | x :: xs, ys, h => by
+    cases hx : f x with
+    | none => simp [List.mapM_cons, hx] at h
+    | some b =>
+      cases hxs : xs.mapM f with
+      | none => simp [List.mapM_cons, hx, hxs] at h
+      | some bs =>
+        simp [List.mapM_cons, hx, hxs] at h
+        subst h
+        simp [list_mapM_length hxs]
+
+private theorem foldArr_sound {facts : Src.NatMap Fact} {ρ' : List Val}
+    (hf : FactsOk Q Valid facts ρ') {p : Lam.Prim} {os : List Opd} {ws : List Val}
+    (hws : os.mapM (·.val ρ') = some ws) {o : Opd}
+    (h : Walk.foldArr Q.known facts p os = some o) :
+    ∃ w, o.val ρ' = some w ∧ primResult Q.known p ws = .ok w := by
+  unfold Walk.foldArr at h
+  split at h
+  · next a =>
+    cases ha : Walk.knownArrElems Q.known facts a with
+    | none => simp [ha] at h
+    | some es =>
+      simp only [ha, Option.map_some, Option.some.injEq] at h
+      subst h
+      obtain ⟨vs, hwa, hvs⟩ := knownArrElems_sound hf ha
+      simp [List.mapM_cons, hwa] at hws
+      subst hws
+      have hlen := list_mapM_length hvs
+      refine ⟨.lit (.nat es.length), rfl, ?_⟩
+      rw [primResult_arr]
+      simp [Src.ArrOp.eval, modelOf, Val.asArr, hlen]
+  · next a i =>
+    cases ha : Walk.knownArrElems Q.known facts a with
+    | none => simp [ha] at h
+    | some es =>
+      simp only [ha, Option.bind_some] at h
+      obtain ⟨vs, hwa, hvs⟩ := knownArrElems_sound hf ha
+      have hi_val : (Opd.lit (.nat i)).val ρ' = some (.lit (.nat i)) := rfl
+      simp [List.mapM_cons, hwa, hi_val] at hws
+      subst hws
+      obtain ⟨b, hb, hget⟩ := list_mapM_getElem? hvs h
+      refine ⟨b, hb, ?_⟩
+      rw [primResult_arr]
+      simp [Src.ArrOp.eval, modelOf, Val.asArr, Val.asNat, hget]
+  · cases h
+
+private theorem foldArr_of_not_arr {K : Lam.Known} {facts : Src.NatMap Fact}
+    {p : Lam.Prim} {os : List Opd} (h : p.isArr = false) :
+    Walk.foldArr K facts p os = none := by
+  cases p <;> simp [Lam.Prim.isArr] at h <;> rfl
+
 private theorem knownPrim_sound {facts : Src.NatMap Fact} {ρ' : List Val}
     (hf : FactsOk Q Valid facts ρ') {p : Lam.Prim} {os : List Opd} {ws : List Val}
     (hws : os.mapM (·.val ρ') = some ws) :
@@ -157,11 +383,20 @@ theorem walkBind_prim (hctx : Ctx P Q Valid Xc n) (hW : WalkAt P Q Valid Xc n fu
       · cases hfold
     · split at h2
       · next o hkp =>
-        have hkp' : Walk.knownPrim here.facts (.arr op) os here.d = some o := by
+        have hkp' : (Walk.foldArr Q.known here.facts (.arr op) os).orElse
+            (fun _ => Walk.knownPrim here.facts (.arr op) os here.d) = some o := by
           split at hkp
-          · exact hkp
+          · rw [hK, ← hctx.known] at hkp; exact hkp
           · cases hkp
-        obtain ⟨w, hw, hpr⟩ := knownPrim_sound hf hws hkp'
+        obtain ⟨w, hw, hpr⟩ : ∃ w, o.val ρ' = some w ∧ primResult Q.known (.arr op) ws = .ok w := by
+          cases hfa : Walk.foldArr Q.known here.facts (.arr op) os with
+          | some o' =>
+            simp [Option.orElse, hfa] at hkp'
+            subst hkp'
+            exact foldArr_sound hf hws hfa
+          | none =>
+            simp [Option.orElse, hfa] at hkp'
+            exact knownPrim_sound hf hws hkp'
         rw [primResult_arr, hctx.known] at hpr
         rw [hpr] at hR
         refine skip_sim hW (run_fire_then h2) (hctx.push hV) henv hJ hd hdj hf hnd hk ?_
@@ -331,7 +566,7 @@ theorem walkBind_prim (hctx : Ctx P Q Valid Xc n) (hW : WalkAt P Q Valid Xc n fu
     · next o hkp =>
       have hkp' : Walk.knownPrim here.facts p os here.d = some o := by
         split at hkp
-        · exact hkp
+        · simp [foldArr_of_not_arr hpa, Option.orElse] at hkp; exact hkp
         · cases hkp
       obtain ⟨w, hw, hpr⟩ := knownPrim_sound hf hws hkp'
       have hprP : primResult P.known p vs = .ok w := by

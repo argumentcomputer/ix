@@ -422,7 +422,7 @@ def findSelfCallSite (p : Program) (fi : FunId) (maxBlocks : Nat) (peelCount : N
       let maxPeels :=
         if !hasHeapStore then
           if F.params.length > 2 then 2 else 6
-        else if nCalls ≤ 1 then 3
+        else if nCalls ≤ 1 then 2
         else 2
       let paramCap := if hasHeapStore then 3 else 4
       let cap :=

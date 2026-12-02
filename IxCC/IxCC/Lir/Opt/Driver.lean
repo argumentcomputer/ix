@@ -39,7 +39,8 @@ open IxCC.Lir (FunId Label Func Program)
 def optimizeFunc (F : Func) : Func :=
   let F1 := gvnFunc F
   let F2 := licmFunc F1
-  gvnFunc F2
+  let F3 := gvnFunc F2
+  hoistLargeConstsFunc F3
 
 /-- Untrusted optimization pipeline on a whole program. -/
 def optimize (p : Program) : Program :=
@@ -111,15 +112,15 @@ def runLocalAt (p : Program) (fi : FunId) : Program :=
 /-- Fuel bounds for structural optimization passes. -/
 def versionOddFuncFuel : Nat := 8
 def mergeJumpFuel : Nat := 128
-def mergeJumpPassFuel : Nat := 32
+def mergeJumpPassFuel : Nat := 96
 def tailInlineFuel : Nat := 4
 def helperInlineFuel : Nat := 8
 def versionOddFuel : Nat := 6
-def ifConvFuel : Nat := 6
+def ifConvFuel : Nat := 12
 def selfInlineFuel : Nat := 16
 def unrollFuel : Nat := 4
 def sinkLoadFuel : Nat := 64
-def sinkLoadPassFuel : Nat := 32
+def sinkLoadPassFuel : Nat := 96
 def selfInlineMaxBlocks : Nat := 96
 
 def findNextVersionOddFuncSite (doneFns : Src.NatSet) (p : Program) :

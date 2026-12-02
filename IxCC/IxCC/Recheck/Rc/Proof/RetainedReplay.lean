@@ -47,13 +47,15 @@ theorem source_retained {cfg : Config} {P : Src.Program} {c : Cert} {f : Front}
   have front := Sem.RefinesOn.refines_trans (Lam.Erase.Proof.erase_refines erased)
     (Recheck.anfOf_refines anf)
   have hexp : ∀ g, g ∈ f.fir.exports → g < f.fir.size := by
-    rw [← hsink, Own.Plain.Sink.run_exports, Own.Plain.Sink.run_size]
-    exact Own.Plain.exports_of_lower fir
+    rw [← hsink, Own.Plain.FirOpt.run_exports]
+    intro g hg
+    exact Nat.lt_of_lt_of_le (Own.Plain.exports_of_lower fir g hg)
+      (Own.Plain.FirOpt.run_size_le rawFir)
   have heap := Own.Plain.owned_retained
     (Cfg.Rc.checkProgram_parts (Cfg.Rc.checkScopedProgram_parts checked).1).1 hexp i
   have tailCfg := Sem.Sim.comp (Lang.mono f.cfg i) heap (Cfg.Rc.checked_retained checked i)
   have sinkTail := Sem.Sim.comp (Lang.mono f.cfg i)
-    (hsink ▸ Own.Plain.Sink.run_sim rawFir i) tailCfg
+    (hsink ▸ Own.Plain.FirOpt.run_sim rawFir i) tailCfg
   have all := Sem.Sim.comp (Lang.mono f.cfg i) (Fir.Proof.lower_retained fir i) sinkTail
   have tail := (all.mono (R' := HeapWitness f.anf) fun _ _ ⟨logical, related, _, heq, middle, den, equal⟩ => by
     subst heq

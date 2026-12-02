@@ -418,7 +418,7 @@ def produceFir (cfg : Config) (inp : Recheck.Input) : Except Err ProducedFir := 
   -- the closures step, as the replays run it (`Recheck.anfOf`)
   let (anf, stages) ← Recheck.produceClosures src trace
   let rawFir ← (Fir.lowerArr anf).mapError Err.ofFir
-  let fir := Own.Plain.Sink.run rawFir
+  let fir := Own.Plain.FirOpt.run rawFir
   pure { src, checked, lam, anf, fir, rawFir
          tableCert := Src.Table.TableCert.ofTable table
          relevance := ann
@@ -926,7 +926,7 @@ an `Anf.Program` via `Fir.lowerArr` → `Own.Plain.Sink.run` → `produceArrFir`
 def produceArrAnf (cfg : Config) (anf : Anf.Program)
     (ll : Rt.Rc.Array.ListLayout := {}) : Except Err (Fir.Program × ArrFirCert × ArrFirArtifact) := do
   let rawFir ← (Fir.lowerArr anf).mapError Err.ofFir
-  let fir := Own.Plain.Sink.run rawFir
+  let fir := Own.Plain.FirOpt.run rawFir
   let (cert, artifact) ← produceArrFir cfg fir ll
   return (fir, cert, artifact)
 

@@ -493,7 +493,11 @@ private structure MJFacts (F : Func) (a b : Label) (blkA blkB : Block) (clearB :
   jArgs : List Arg
   htermA : blkA.term = .jump { target := b, args := jArgs }
   hedgesB : ∀ e ∈ blkB.term.edges, decide (e.target ≤ a) = decide (e.target ≤ b)
-  hsole : clearB = true → jArgs = [] ∧ blkB.params = [] ∧
+  hsole : clearB = true → jArgs.length = blkB.params.length ∧
+    (∀ u, u < F.blocks.size → ∀ blk, F.blocks[u]? = some blk →
+      (∀ s ∈ blk.body.toList, ∀ x ∈ s.uses, x ∉ blkB.params) ∧
+      (∀ x ∈ blk.term.uses, x ∉ blkB.params) ∧
+      (∀ x ∈ blk.term.edgeUses, x ∉ blkB.params)) ∧
     ∀ u, u < F.blocks.size → u ≠ a →
       ∀ blk, F.blocks[u]? = some blk → ∀ e ∈ blk.term.edges, e.target ≠ b
   bodyB' : List Stmt
@@ -533,6 +537,28 @@ private theorem paramsLocalTo_sound {F : Func} {b : Label} {ps : List VReg}
            fun x hx => hnc x (htuse x hx),
            fun x hx => hnc x (heuse x hx)⟩
 
+private theorem paramsUnused_sound {F : Func} {ps : List VReg}
+    (h : paramsUnused F ps = true) :
+    ∀ u, u < F.blocks.size → ∀ blk, F.blocks[u]? = some blk →
+      (∀ s ∈ blk.body.toList, ∀ x ∈ s.uses, x ∉ ps) ∧
+      (∀ x ∈ blk.term.uses, x ∉ ps) ∧
+      (∀ x ∈ blk.term.edgeUses, x ∉ ps) := by
+  intro u hu blk hbu
+  unfold paramsUnused at h
+  by_cases hemp : ps.isEmpty = true
+  · have hnil : ps = [] := List.isEmpty_iff.1 hemp
+    subst hnil
+    exact ⟨fun _ _ _ _ => by simp, fun _ _ => by simp, fun _ _ => by simp⟩
+  · simp only [hemp, Bool.false_eq_true, ↓reduceIte, List.all_eq_true] at h
+    have hu' := h u (List.mem_range.2 hu)
+    simp only [hbu, Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true'] at hu'
+    obtain ⟨⟨hbody, htuse⟩, heuse⟩ := hu'
+    have hnc : ∀ x, ps.contains x = false → x ∉ ps := fun x hf hm => by
+      have := List.contains_iff_mem.2 hm; rw [this] at hf; cases hf
+    exact ⟨fun s hs x hx => hnc x (hbody s hs x hx),
+           fun x hx => hnc x (htuse x hx),
+           fun x hx => hnc x (heuse x hx)⟩
+
 private theorem mjFacts_of_mode {F : Func} {a b : Label} {clearB : Bool}
     (hmode : mergeJumpMode F a b = some clearB) :
     ∃ blkA blkB, Nonempty (MJFacts F a b blkA blkB clearB) := by
@@ -561,12 +587,12 @@ private theorem mjFacts_of_mode {F : Func} {a b : Label} {clearB : Bool}
                   split at hmode
                   · rename_i hsoleCond
                     cases hmode
-                    simp only [Bool.and_eq_true, List.isEmpty_iff] at hsoleCond
-                    obtain ⟨⟨hjNil, hpNil⟩, his⟩ := hsoleCond
+                    simp only [Bool.and_eq_true, beq_iff_eq] at hsoleCond
+                    obtain ⟨⟨hlen, hunused⟩, his⟩ := hsoleCond
                     refine ⟨blkA, blkB, ⟨MJFacts.mk hlt ha hb haLt hbLt jArgs htA hedgesB ?_
                       blkB.body.toList blkB.term (fun _ => ⟨rfl, rfl⟩) (fun hc => by cases hc)⟩⟩
                     intro _
-                    refine ⟨hjNil, hpNil, fun u hu hne blk hbu e he => ?_⟩
+                    refine ⟨hlen, paramsUnused_sound hunused, fun u hu hne blk hbu e he => ?_⟩
                     unfold isSolePred at his
                     rw [List.all_eq_true] at his
                     have hu' := his u (List.mem_range.2 hu)
@@ -615,9 +641,7 @@ private theorem mjFacts_params_local {F : Func} {a b : Label} {blkA blkB : Block
     (∀ x ∈ blk.term.edgeUses, x ∉ blkB.params) := by
   cases clearB with
   | true =>
-      have hp := (hf.hsole rfl).2.1
-      rw [hp]
-      exact ⟨fun _ _ _ _ => by simp, fun _ _ => by simp, fun _ _ => by simp⟩
+      exact (hf.hsole rfl).2.1 u hu blk hbu
   | false =>
       exact (hf.hsub rfl).2.2.1 u hu hne blk hbu
 
@@ -673,7 +697,7 @@ private inductive MJCallerRel (fi : FunId) (a b : Label) (ps : List VReg) (nA : 
       (hfn₁ : fr₁.fn = fi) (hfn₂ : fr₂.fn = fi)
       (hl₁ : fr₁.label = b) (hl₂ : fr₂.label = a)
       (hp : fr₂.pos = nA + fr₁.pos) (hd : fr₂.dsts = fr₁.dsts)
-      (henv : EnvAgree fr₁.env fr₂.env) :
+      (henv : EnvAgreeOff ps fr₁.env fr₂.env) :
       MJCallerRel fi a b ps nA clearB fr₁ fr₂
 
 private inductive MJFrameRel (fi : FunId) (a b : Label) (ps : List VReg) (sub : List (VReg × Arg))
@@ -784,7 +808,7 @@ private theorem mj_ret_caller {fi : FunId} {a b : Label} {ps : List VReg} {nA : 
         exact ⟨ρ₂', hbp2, MJCallerRel.same hfn₁ hfn₂ hl hp rfl hna hnb (by simp [hlb, hoff'])⟩
   | mergedSole hcb hfn₁ hfn₂ hl₁ hl₂ hp hd henv =>
       rw [hd]
-      obtain ⟨ρ₂', hbp2, hag'⟩ := bindParams_agree henv hbp
+      obtain ⟨ρ₂', hbp2, hag'⟩ := bindParams_agreeOff henv hbp
       exact ⟨ρ₂', hbp2, MJCallerRel.mergedSole hcb hfn₁ hfn₂ hl₁ hl₂ hp rfl hag'⟩
 
 /-! ## Terminator helpers for `¬pos < body.size` -/
@@ -1188,10 +1212,9 @@ private theorem mj_step_next {p q : Program} {F : Func} {fi : FunId}
                     simp only [hla, Nat.not_le.2 hf.hlt, decide_false, Step.next.injEq] at hs
                     obtain ⟨rfl, rfl⟩ := hs
                     by_cases hcb : clearB = true
-                    · obtain ⟨hjNil, hpNil, _⟩ := hf.hsole hcb
-                      rw [hjNil] at hev; simp [evalArgs] at hev; subst hev
-                      rw [hpNil] at hbp; simp [bindParams] at hbp; subst hbp
-                      have hag : EnvAgree fr₁.env fr₂.env := envAgreeOff_nil (hpNil ▸ henv)
+                    · have hag : EnvAgreeOff blkB.params ρ₁' fr₂.env := fun y hy => by
+                        rw [bindParams_not_mem' hbp y hy]
+                        exact henv y hy
                       exact ⟨0, _, Sem.Star.refl _, Nat.le_refl 0, rfl, rfl, .cons (.caller
                         (MJCallerRel.mergedSole hcb hfn₁ hfn₂ rfl (hl.trans hla)
                           (by simp [hp, hpEq]) hd hag)) hrest⟩
@@ -1401,6 +1424,7 @@ private theorem mj_step_next {p q : Program} {F : Func} {fi : FunId}
                 | trap => rw [ht] at hs; cases hs
     | mergedSole hcb hfn₁ hfn₂ hl₁ hl₂ hp hd henv =>
         obtain ⟨hbEq, htEq⟩ := hf.hbodyEq hcb
+        have hunusedB := (hf.hsole hcb).2.1 b hf.hbLt blkB hf.hb
         have hpfi' : p.funcs[fr₁.fn]? = some F := hfn₁ ▸ hpfi
         have hqfi' : q.funcs[fr₂.fn]? = some (buildMergedJumpFunc F a b clearB) := hfn₂ ▸ hqfi
         have hblk1 : F.blocks[fr₁.label]? = some blkB := hl₁ ▸ hf.hb
@@ -1417,11 +1441,14 @@ private theorem mj_step_next {p q : Program} {F : Func} {fi : FunId}
             have hge : blkA.body.size ≤ fr₂.pos := by omega
             rw [Array.getElem_append_right hge]
             congr 1; omega
+          have hstMem : blkB.body[fr₁.pos] ∈ blkB.body.toList := by simp
+          have hstUses : ∀ x ∈ blkB.body[fr₁.pos].uses, x ∉ blkB.params :=
+            fun x hx => hunusedB.1 _ hstMem x hx
           cases hst : blkB.body[fr₁.pos] with
           | call rs g as =>
               rw [hst] at hs; dsimp only at hs
               have hevEq : evalArgs fr₂.env as = evalArgs fr₁.env as :=
-                (evalArgs_congr fun x _ => henv x).symm
+                (evalArgs_congr fun x hx => henv x (hstUses x (by simp [hst, Stmt.uses, hx]))).symm
               cases hev : evalArgs fr₁.env as with
               | none => simp [hev] at hs
               | some vals =>
@@ -1441,7 +1468,7 @@ private theorem mj_step_next {p q : Program} {F : Func} {fi : FunId}
               | none => rw [hex] at hs; cases hs
               | some pair =>
                   rw [hex] at hs; simp only [Step.next.injEq] at hs; obtain ⟨rfl, rfl⟩ := hs
-                  obtain ⟨ρ₂', hex2, hag'⟩ := stmt_exec_agree henv hex
+                  obtain ⟨ρ₂', hex2, hag'⟩ := stmt_exec_agreeOff henv (by rw [← hst]; exact hstUses) hex
                   exact hOne (step_stmt hqfi' hblk2 hpos2 (hstEq.trans hst) rfl hex2)
                     ⟨rfl, rfl, .cons (.caller
                       (MJCallerRel.mergedSole hcb hfn₁ hfn₂ hl₁ hl₂ (by simp [hp, Nat.add_assoc]) hd hag')) hrest⟩
@@ -1451,7 +1478,7 @@ private theorem mj_step_next {p q : Program} {F : Func} {fi : FunId}
               | none => rw [hex] at hs; cases hs
               | some pair =>
                   rw [hex] at hs; simp only [Step.next.injEq] at hs; obtain ⟨rfl, rfl⟩ := hs
-                  obtain ⟨ρ₂', hex2, hag'⟩ := stmt_exec_agree henv hex
+                  obtain ⟨ρ₂', hex2, hag'⟩ := stmt_exec_agreeOff henv (by rw [← hst]; exact hstUses) hex
                   exact hOne (step_stmt hqfi' hblk2 hpos2 (hstEq.trans hst) rfl hex2)
                     ⟨rfl, rfl, .cons (.caller
                       (MJCallerRel.mergedSole hcb hfn₁ hfn₂ hl₁ hl₂ (by simp [hp, Nat.add_assoc]) hd hag')) hrest⟩
@@ -1461,7 +1488,7 @@ private theorem mj_step_next {p q : Program} {F : Func} {fi : FunId}
               | none => rw [hex] at hs; cases hs
               | some pair =>
                   rw [hex] at hs; simp only [Step.next.injEq] at hs; obtain ⟨rfl, rfl⟩ := hs
-                  obtain ⟨ρ₂', hex2, hag'⟩ := stmt_exec_agree henv hex
+                  obtain ⟨ρ₂', hex2, hag'⟩ := stmt_exec_agreeOff henv (by rw [← hst]; exact hstUses) hex
                   exact hOne (step_stmt hqfi' hblk2 hpos2 (hstEq.trans hst) rfl hex2)
                     ⟨rfl, rfl, .cons (.caller
                       (MJCallerRel.mergedSole hcb hfn₁ hfn₂ hl₁ hl₂ (by simp [hp, Nat.add_assoc]) hd hag')) hrest⟩
@@ -1473,15 +1500,19 @@ private theorem mj_step_next {p q : Program} {F : Func} {fi : FunId}
               rw [ht] at hs; dsimp only at hs
               have heMem : e ∈ blkB.term.edges := by simp [ht, Term.edges]
               have ht2 : (mergedBlk blkA hf.bodyB' hf.termB').term = .jump e := by simp [mergedBlk, htEq, ht]
+              have hevEq : evalArgs fr₂.env e.args = evalArgs fr₁.env e.args :=
+                (evalArgs_congr fun x hx => henv x (hunusedB.2.2 x (by simp [ht, Term.edgeUses, Term.edges, hx]))).symm
               obtain ⟨s₂', hte2, hrel'⟩ := mj_takeEdge_fi hf hfn₁ hfn₂ hd hrest rfl
                 (fun _ => mjFacts_ne_b_of_edge hf heMem)
                 (by rw [hl₁, hl₂]; exact hf.hedgesB e heMem)
-                (envAgree_to_off henv) ((evalArgs_congr fun x _ => henv x).symm) hs
+                henv hevEq hs
               exact hOne (by rw [step_ge_jump hqfi' hblk2 hpos2 ht2]; exact hte2) hrel'
           | br c w a' b' t f =>
               rw [ht] at hs; dsimp only at hs
-              have haEq : a'.eval fr₂.env = a'.eval fr₁.env := (arg_eval_congr fun x _ => henv x).symm
-              have hbEq' : b'.eval fr₂.env = b'.eval fr₁.env := (arg_eval_congr fun x _ => henv x).symm
+              have haEq : a'.eval fr₂.env = a'.eval fr₁.env :=
+                (arg_eval_congr fun x hx => henv x (hunusedB.2.1 x (by simp [ht, Term.uses, hx]))).symm
+              have hbEq' : b'.eval fr₂.env = b'.eval fr₁.env :=
+                (arg_eval_congr fun x hx => henv x (hunusedB.2.1 x (by simp [ht, Term.uses, hx]))).symm
               cases ha' : a'.eval fr₁.env with
               | none => simp [ha'] at hs
               | some va =>
@@ -1493,15 +1524,22 @@ private theorem mj_step_next {p q : Program} {F : Func} {fi : FunId}
                         rw [ht]; split <;> simp [Term.edges]
                       have ht2 : (mergedBlk blkA hf.bodyB' hf.termB').term = .br c w a' b' t f := by
                         simp [mergedBlk, htEq, ht]
+                      have hevEq : evalArgs fr₂.env (if c.holds w va vb then t else f).args =
+                          evalArgs fr₁.env (if c.holds w va vb then t else f).args :=
+                        (evalArgs_congr fun x hx => henv x (hunusedB.2.2 x (by
+                          simp only [Term.edgeUses, List.mem_flatMap]
+                          exact ⟨_, heMem, hx⟩))).symm
                       obtain ⟨s₂', hte2, hrel'⟩ := mj_takeEdge_fi hf hfn₁ hfn₂ hd hrest rfl
                         (fun _ => mjFacts_ne_b_of_edge hf heMem)
                         (by rw [hl₁, hl₂]; exact hf.hedgesB _ heMem)
-                        (envAgree_to_off henv) ((evalArgs_congr fun x _ => henv x).symm) hs
+                        henv hevEq hs
                       exact hOne (by rw [step_ge_br hqfi' hblk2 hpos2 ht2 (haEq.trans ha') (hbEq'.trans hb')]; exact hte2) hrel'
           | brOvf o x a' b' ok ovf =>
               rw [ht] at hs; dsimp only at hs
-              have haEq : a'.eval fr₂.env = a'.eval fr₁.env := (arg_eval_congr fun x' _ => henv x').symm
-              have hbEq' : b'.eval fr₂.env = b'.eval fr₁.env := (arg_eval_congr fun x' _ => henv x').symm
+              have haEq : a'.eval fr₂.env = a'.eval fr₁.env :=
+                (arg_eval_congr fun x' hx => henv x' (hunusedB.2.1 x' (by simp [ht, Term.uses, hx]))).symm
+              have hbEq' : b'.eval fr₂.env = b'.eval fr₁.env :=
+                (arg_eval_congr fun x' hx => henv x' (hunusedB.2.1 x' (by simp [ht, Term.uses, hx]))).symm
               cases ha' : a'.eval fr₁.env with
               | none => simp [ha'] at hs
               | some va =>
@@ -1513,16 +1551,21 @@ private theorem mj_step_next {p q : Program} {F : Func} {fi : FunId}
                         rw [ht]; split <;> simp [Term.edges]
                       have ht2 : (mergedBlk blkA hf.bodyB' hf.termB').term = .brOvf o x a' b' ok ovf := by
                         simp [mergedBlk, htEq, ht]
-                      have henv' := envAgree_insert henv x (o.eval va vb).1
+                      have henv' := envAgreeOff_insert henv x (o.eval va vb).1
+                      have hevEq : evalArgs (fr₂.env.insert x (o.eval va vb).1) (if (o.eval va vb).2 then ovf else ok).args =
+                          evalArgs (fr₁.env.insert x (o.eval va vb).1) (if (o.eval va vb).2 then ovf else ok).args :=
+                        (evalArgs_congr fun y hy => henv' y (hunusedB.2.2 y (by
+                          simp only [Term.edgeUses, List.mem_flatMap]
+                          exact ⟨_, heMem, hy⟩))).symm
                       obtain ⟨s₂', hte2, hrel'⟩ := mj_takeEdge_fi hf hfn₁ hfn₂ hd hrest rfl
                         (fun _ => mjFacts_ne_b_of_edge hf heMem)
                         (by rw [hl₁, hl₂]; exact hf.hedgesB _ heMem)
-                        (envAgree_to_off henv') ((evalArgs_congr fun y _ => henv' y).symm) hs
+                        henv' hevEq hs
                       exact hOne (by rw [step_ge_brOvf hqfi' hblk2 hpos2 ht2 (haEq.trans ha') (hbEq'.trans hb')]; exact hte2) hrel'
           | ret as =>
               rw [ht] at hs; dsimp only at hs
               have hevEq : evalArgs fr₂.env as = evalArgs fr₁.env as :=
-                (evalArgs_congr fun x _ => henv x).symm
+                (evalArgs_congr fun x hx => henv x (hunusedB.2.1 x (by simp [ht, Term.uses, hx]))).symm
               cases hev : evalArgs fr₁.env as with
               | none => simp [hev] at hs
               | some vals =>
@@ -1543,7 +1586,7 @@ private theorem mj_step_next {p q : Program} {F : Func} {fi : FunId}
           | tail g as =>
               rw [ht] at hs; dsimp only at hs
               have hevEq : evalArgs fr₂.env as = evalArgs fr₁.env as :=
-                (evalArgs_congr fun x _ => henv x).symm
+                (evalArgs_congr fun x hx => henv x (hunusedB.2.1 x (by simp [ht, Term.uses, hx]))).symm
               cases hev : evalArgs fr₁.env as with
               | none => simp [hev] at hs
               | some vals =>
@@ -1894,11 +1937,13 @@ private theorem mj_step_final {p q : Program} {F : Func} {fi : FunId}
               (hp ▸ hpos) ht (hevEq.trans hev)
       | mergedSole hcb hfn₁ hfn₂ hl₁ hl₂ hp _ henv =>
           obtain ⟨hbEq, htEq⟩ := hf.hbodyEq hcb
+          have hunusedB := (hf.hsole hcb).2.1 b hf.hbLt blkB hf.hb
           have hGF : G = F := Option.some.inj (hpg.symm.trans (hfn₁ ▸ hpfi)); subst G
           have hB : B = blkB := Option.some.inj (hblk.symm.trans (hl₁ ▸ hf.hb)); subst B
           have hpos2 : ¬fr₂.pos < (mergedBlk blkA hf.bodyB' hf.termB').body.size := by
             simp only [mergedBlk, Array.size_append, hbEq, List.size_toArray, Array.length_toList, hp]; omega
-          have hevEq : evalArgs fr₂.env as = evalArgs fr₁.env as := (evalArgs_congr fun x _ => henv x).symm
+          have hevEq : evalArgs fr₂.env as = evalArgs fr₁.env as :=
+            (evalArgs_congr fun x hx => henv x (hunusedB.2.1 x (by simp [ht, Term.uses, hx]))).symm
           exact step_ge_ret_done (hfn₂ ▸ hqfi) (by rw [hl₂]; exact buildMJ_blocks_a hf) hpos2
             (by simp [mergedBlk, htEq, ht]) (hevEq.trans hev)
     | mergedSub hcb hfn₁ hfn₂ hl₁ hl₂ hp _ henv =>

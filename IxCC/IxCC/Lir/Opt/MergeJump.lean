@@ -106,6 +106,17 @@ def paramsLocalTo (F : Func) (b : Label) (ps : List VReg) : Bool :=
         blk.term.uses.all (fun x => !ps.contains x) &&
         blk.term.edgeUses.all (fun x => !ps.contains x)
 
+/-- Whether no block in `F` (including `b` itself) uses any register in `ps`. -/
+def paramsUnused (F : Func) (ps : List VReg) : Bool :=
+  if ps.isEmpty then true
+  else (List.range F.blocks.size).all fun u =>
+    match F.blocks[u]? with
+    | none => true
+    | some blk =>
+        blk.body.toList.all (fun s => s.uses.all (fun x => !ps.contains x)) &&
+        blk.term.uses.all (fun x => !ps.contains x) &&
+        blk.term.edgeUses.all (fun x => !ps.contains x)
+
 /-- Whether `a` is the sole CFG predecessor of `b` in `F`. -/
 def isSolePred (F : Func) (a b : Label) : Bool :=
   (List.range F.blocks.size).all fun u =>
@@ -115,9 +126,9 @@ def isSolePred (F : Func) (a b : Label) : Bool :=
     | some blk => blk.term.edges.all fun e => e.target != b
 
 /-- Whether merging forward jump target `b` into block `a` is valid. Returns
-`some true` for sole-predecessor merge (clearing `b` to a dead `.trap` stub) and
-`some false` for def-free multi-predecessor merge with parameter substitution
-(leaving `b` intact). -/
+`some true` for sole-predecessor merge (clearing `b` to a dead `.trap` stub, including when
+`b` carries dead unused block parameters) and `some false` for def-free multi-predecessor
+merge with parameter substitution (leaving `b` intact). -/
 def mergeJumpMode (F : Func) (a b : Label) : Option Bool :=
   if !(a < b) then none
   else match F.blocks[a]?, F.blocks[b]? with
@@ -126,7 +137,8 @@ def mergeJumpMode (F : Func) (a b : Label) : Option Bool :=
       | .jump { target := b', args := jArgs } =>
           if b' == b &&
              blkB.term.edges.all (fun e => decide (e.target ≤ a) == decide (e.target ≤ b)) then
-            if jArgs.isEmpty && blkB.params.isEmpty && isSolePred F a b then some true
+            if jArgs.length == blkB.params.length && paramsUnused F blkB.params && isSolePred F a b then
+              some true
             else if jArgs.length == blkB.params.length &&
                     noDupRegs blkB.params &&
                     paramsLocalTo F b blkB.params &&

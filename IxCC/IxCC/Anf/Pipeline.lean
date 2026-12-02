@@ -172,9 +172,9 @@ private def producePostExtraRound (P : Program) (B : Inline.Budgets) : Inline.Ro
         !Inline.isNoInlineKey B.noInline gd.key &&
         !Walk.isDispatchKey gd.key &&
         !recs.contains g &&
-        (gd.ps.isEmpty ||
-          nonTickNodesLe gd.body 160 ||
-          (counts.getD g 0 == 1 && gd.body.nodesLe 512 && !P.roots.contains g) ||
+        ((gd.ps.isEmpty && (Inline.hasFnOrApp gd.body || (!Inline.hasArrAlloc gd.body && nonTickNodesLe gd.body 16))) ||
+          (!gd.ps.isEmpty && (nonTickNodesLe gd.body 160 ||
+            (counts.getD g 0 == 1 && gd.body.nodesLe 512 && !P.roots.contains g))) ||
           (match gd.key with
            | .byName .. | .wrapper .. => true
            | _ => false))

@@ -3112,73 +3112,132 @@ theorem URange.refineParity_contains {r : URange} {p : Parity} {v : Word}
       simp only [hne0, Bool.false_eq_true, ↓reduceIte, URange.Contains]
       split <;> split <;> simp_all <;> omega
 
+private theorem uint64_add_eq_iff_sub (v d k : Word) : v + d = k ↔ v = k - d := by
+  have hv := v.toNat_lt_size; have hd := d.toNat_lt_size; have hk := k.toNat_lt_size
+  simp only [UInt64.size] at hv hd hk
+  constructor
+  · intro h
+    apply UInt64.toNat_inj.mp
+    have h1 : (v + d).toNat = k.toNat := congrArg UInt64.toNat h
+    simp only [UInt64.toNat_add, UInt64.toNat_sub] at h1 ⊢
+    omega
+  · intro h
+    apply UInt64.toNat_inj.mp
+    have h1 : v.toNat = (k - d).toNat := congrArg UInt64.toNat h
+    simp only [UInt64.toNat_add, UInt64.toNat_sub] at h1 ⊢
+    omega
+
+private theorem cond_eq_ne_add_sub {c : Cond} (hc : (c == .eq || c == .ne) = true)
+    (v d k : Word) :
+    c.holds .w64 (v + d) k = c.holds .w64 v (k - d) := by
+  have heq := uint64_add_eq_iff_sub v d k
+  cases c <;> simp at hc
+  · simp only [Cond.holds, X86.Encode.truncate64]
+    by_cases h : v = k - d
+    · simp [h]
+    · have h' : v + d ≠ k := fun hm => h (heq.mp hm)
+      simp [beq_false_of_ne h, beq_false_of_ne h']
+  · simp only [Cond.holds, X86.Encode.truncate64, bne]
+    by_cases h : v = k - d
+    · simp [h]
+    · have h' : v + d ≠ k := fun hm => h (heq.mp hm)
+      simp [beq_false_of_ne h, beq_false_of_ne h']
+
+private theorem refineRangeFact_contains {ρ : Env} {ctx : Word} {snaps : MemSnaps}
+    {e0 : SymExpr} {v : Word} {acc : URange} {f : PFact}
+    (he0 : e0.eval ρ ctx snaps = some v) (hacc : acc.Contains v)
+    (hf : f.Holds ρ ctx snaps) (hw : f.width = .w64) :
+    (refineRangeFact e0 acc f).Contains v := by
+  rcases f with ⟨fc, fw, fl, fr, fres⟩
+  dsimp only at hw; subst hw
+  obtain ⟨v1, v2, h1, h2, hcond⟩ := hf
+  dsimp only at h1 h2 hcond
+  have hnonImm : ∀ (l r : SymExpr),
+      l.eval ρ ctx snaps = some v1 → r.eval ρ ctx snaps = some v2 →
+      (let a1 := if l == e0 then acc.refineNonImm fc fres else acc
+       if r == e0 then a1.refineNonImm (condSwap fc) fres else a1).Contains v := by
+    intro l r hl' hr'
+    have ha1 : (if l == e0 then acc.refineNonImm fc fres else acc).Contains v := by
+      by_cases hle : (l == e0) = true
+      · have hle' : l = e0 := by simpa using hle
+        rw [hle', he0] at hl'; cases hl'
+        simp only [hle, ↓reduceIte]
+        exact URange.refineNonImm_contains hacc hcond
+      · simp [hle, hacc]
+    by_cases hre : (r == e0) = true
+    · have hre' : r = e0 := by simpa using hre
+      rw [hre', he0] at hr'; cases hr'
+      simp only [hre, ↓reduceIte]
+      rw [← condSwap_holds] at hcond
+      exact URange.refineNonImm_contains ha1 hcond
+    · simpa only [hre, Bool.false_eq_true, ↓reduceIte] using ha1
+  have hrightImm : ∀ (l : SymExpr) (vl k : Word) (c' : Cond),
+      l.eval ρ ctx snaps = some vl → c'.holds .w64 vl k = fres →
+      (if l == e0 then acc.refineRight c' k fres
+       else match l with
+       | .bin .add .w64 l0 (.imm c) =>
+           if l0 == e0 && (c' == .eq || c' == .ne) then acc.refineRight c' (k - c) fres
+           else acc
+       | _ => acc).Contains v := by
+    intro l vl k c' hl' hcond'
+    by_cases hle : (l == e0) = true
+    · have hle' : l = e0 := by simpa using hle
+      rw [hle', he0] at hl'; cases hl'
+      simp only [hle, ↓reduceIte]
+      exact URange.refineRight_contains hacc hcond'
+    · simp only [hle, Bool.false_eq_true, ↓reduceIte]
+      cases l with
+      | bin o w l0 r0 =>
+          cases o <;> cases w <;> cases r0 <;> try exact hacc
+          rename_i c
+          dsimp only
+          by_cases hok : (l0 == e0 && (c' == .eq || c' == .ne)) = true
+          · simp only [hok, ↓reduceIte]
+            simp only [Bool.and_eq_true, beq_iff_eq] at hok
+            obtain ⟨rfl, hc⟩ := hok
+            simp only [SymExpr.eval, Option.bind_eq_bind, he0, Option.bind_some,
+              BinOp.eval, X86.Encode.truncate64, Option.some.injEq] at hl'
+            subst hl'
+            rw [cond_eq_ne_add_sub hc] at hcond'
+            exact URange.refineRight_contains hacc hcond'
+          · simp [hok, hacc]
+      | _ => exact hacc
+  unfold refineRangeFact
+  cases fr with
+  | imm k =>
+      simp only [SymExpr.eval, Option.some.injEq] at h2; subst h2
+      exact hrightImm fl v1 k fc h1 hcond
+  | _ =>
+      cases fl with
+      | imm k =>
+          simp only [SymExpr.eval, Option.some.injEq] at h1; subst h1
+          have hcond' : (condSwap fc).holds .w64 v2 k = fres := by
+            rw [condSwap_holds]; exact hcond
+          have hsw : (fc == .eq || fc == .ne) = (condSwap fc == .eq || condSwap fc == .ne) := by
+            cases fc <;> rfl
+          have h := hrightImm _ v2 k (condSwap fc) h2 hcond'
+          dsimp only at h ⊢
+          try rw [← hsw] at h
+          exact h
+      | _ =>
+          exact hnonImm _ _ h1 h2
+
 private theorem refineRangeFold_contains {ρ : Env} {ctx : Word} {snaps : MemSnaps}
     (e0 : SymExpr) (p : Parity) (v : Word) (he0 : e0.eval ρ ctx snaps = some v) (hp : p.Holds v) :
     ∀ (fs : List PFact) (acc : URange),
       FactsHold ρ ctx snaps fs → acc.Contains v →
       (fs.foldl (init := acc) fun acc f =>
         if f.width == .w64 then
-          let acc1 := match f.lhs, f.rhs with
-            | l, .imm k => if l == e0 then acc.refineRight f.cond k f.result else acc
-            | .imm k, r => if r == e0 then acc.refineRight (condSwap f.cond) k f.result else acc
-            | l, r =>
-                let a1 := if l == e0 then acc.refineNonImm f.cond f.result else acc
-                if r == e0 then a1.refineNonImm (condSwap f.cond) f.result else a1
-          acc1.refineParity p
+          (refineRangeFact e0 acc f).refineParity p
         else acc).Contains v
   | [], acc, _, hacc => hacc
   | f :: rest, acc, hfs, hacc => by
       simp only [List.foldl_cons]
       apply refineRangeFold_contains e0 p v he0 hp rest _ (fun f' hf' => hfs f' (by simp [hf']))
-      obtain ⟨v1, v2, h1, h2, hcond⟩ := hfs f (by simp)
       by_cases hw : (f.width == .w64) = true
       · have hw' : f.width = .w64 := by simpa using hw
-        rw [hw'] at hcond
         simp only [hw, ↓reduceIte]
-        apply URange.refineParity_contains _ hp
-        cases hr : f.rhs with
-        | imm k =>
-            rw [hr] at h2; simp only [SymExpr.eval, Option.some.injEq] at h2; subst h2
-            dsimp only
-            by_cases hl : (f.lhs == e0) = true
-            · have hl' : f.lhs = e0 := by simpa using hl
-              rw [hl', he0] at h1; cases h1
-              simp only [hl, ↓reduceIte]
-              exact URange.refineRight_contains hacc hcond
-            · simp [hl, hacc]
-        | _ =>
-            cases hl : f.lhs with
-            | imm k =>
-                rw [hl] at h1; simp only [SymExpr.eval, Option.some.injEq] at h1; subst h1
-                dsimp only
-                by_cases hre : (f.rhs == e0) = true
-                · have hre' : f.rhs = e0 := by simpa using hre
-                  rw [hre', he0] at h2; cases h2
-                  rw [hr] at hre
-                  simp only [hre, ↓reduceIte]
-                  rw [← condSwap_holds] at hcond
-                  exact URange.refineRight_contains hacc hcond
-                · rw [hr] at hre; simp [hre, hacc]
-            | _ =>
-                dsimp only
-                have ha1 : (if f.lhs == e0 then acc.refineNonImm f.cond f.result else acc).Contains v := by
-                  by_cases hle : (f.lhs == e0) = true
-                  · have hle' : f.lhs = e0 := by simpa using hle
-                    rw [hle', he0] at h1; cases h1
-                    simp only [hle, ↓reduceIte]
-                    exact URange.refineNonImm_contains hacc hcond
-                  · simp [hle, hacc]
-                rw [hl] at ha1
-                by_cases hre : (f.rhs == e0) = true
-                · have hre' : f.rhs = e0 := by simpa using hre
-                  rw [hre', he0] at h2; cases h2
-                  rw [hr] at hre
-                  simp only [hre, ↓reduceIte] at ha1 ⊢
-                  rw [← condSwap_holds] at hcond
-                  exact URange.refineNonImm_contains ha1 hcond
-                · rw [hr] at hre
-                  simp only [hre, Bool.false_eq_true, ↓reduceIte] at ha1 ⊢
-                  exact ha1
+        exact URange.refineParity_contains (refineRangeFact_contains he0 hacc (hfs f (by simp)) hw') hp
       · simp [hw, hacc]
 
 theorem refineRangeOnce_contains {ρ : Env} {ctx : Word} {snaps : MemSnaps}
@@ -3188,6 +3247,15 @@ theorem refineRangeOnce_contains {ρ : Env} {ctx : Word} {snaps : MemSnaps}
     (refineRangeOnce facts e p r0).Contains v :=
   refineRangeFold_contains e p v he hp facts (r0.refineParity p) hfacts
     (URange.refineParity_contains hr0 hp)
+
+theorem refineRangeN_contains {ρ : Env} {ctx : Word} {snaps : MemSnaps}
+    {facts : List PFact} {e : SymExpr} {p : Parity} {v : Word}
+    (hfacts : FactsHold ρ ctx snaps facts) (he : e.eval ρ ctx snaps = some v)
+    (hp : p.Holds v) :
+    ∀ (n : Nat) (r0 : URange), r0.Contains v → (refineRangeN n facts e p r0).Contains v
+  | 0, _, hr0 => hr0
+  | n + 1, _, hr0 =>
+      refineRangeN_contains hfacts he hp n _ (refineRangeOnce_contains hfacts he hp hr0)
 
 theorem rangeOf_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {facts : List PFact}
     (hfacts : FactsHold ρ ctx snaps facts) :
@@ -3199,16 +3267,14 @@ theorem rangeOf_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {facts : List P
       simp only [SymExpr.eval, Option.some.injEq] at hv; subst hv
       unfold rangeOf
       have hp := parityOf_sound hfacts (e := .imm w) rfl
-      exact refineRangeOnce_contains hfacts rfl hp
-        (refineRangeOnce_contains hfacts rfl hp ⟨Nat.le_refl _, Nat.le_refl _⟩)
+      exact refineRangeN_contains hfacts rfl hp 6 _ ⟨Nat.le_refl _, Nat.le_refl _⟩
   | bin o w a b iha ihb =>
       intro v hv
       have hfull : (URange.mk 0 (2 ^ 64 - 1)).Contains v := by
         simp only [URange.Contains]; have := v.toNat_lt_size; simp [UInt64.size] at this; omega
       unfold rangeOf
       have hp := parityOf_sound hfacts hv
-      apply refineRangeOnce_contains hfacts hv hp
-      apply refineRangeOnce_contains hfacts hv hp
+      apply refineRangeN_contains hfacts hv hp 6
       simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff] at hv
       obtain ⟨va, ha, vb, hb, he⟩ := hv
       have hra := iha ha
@@ -3304,8 +3370,7 @@ theorem rangeOf_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {facts : List P
       intro v hv
       unfold rangeOf
       have hp := parityOf_sound hfacts hv
-      apply refineRangeOnce_contains hfacts hv hp
-      apply refineRangeOnce_contains hfacts hv hp
+      apply refineRangeN_contains hfacts hv hp 6
       simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at hv
       obtain ⟨va, _, vb, _, vt, ht, vf, hf, rfl⟩ := hv
       have hrt := iht ht; have hrf := ihf hf
@@ -3317,7 +3382,7 @@ theorem rangeOf_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {facts : List P
       have hp := parityOf_sound hfacts hv
       have hfull : (URange.mk 0 (2 ^ 64 - 1)).Contains v := by
         simp only [URange.Contains]; have := v.toNat_lt_size; simp [UInt64.size] at this; omega
-      exact refineRangeOnce_contains hfacts hv hp (refineRangeOnce_contains hfacts hv hp hfull)
+      exact refineRangeN_contains hfacts hv hp 6 _ hfull
 
 theorem factMatches_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {f : PFact}
     {c : Cond} {w : Width} {a b : SymExpr} {va vb : Word} {res : Bool}

@@ -158,8 +158,10 @@ theorem runFront_exports_lt {cfg : Config} {P : Src.Program} {c : Cert} {f : Fro
     ∀ fn ∈ f.cfg.base.exports, fn < f.cfg.base.size := by
   obtain ⟨_, _, _, ⟨rawFir, fir, hsink⟩, _, generated, _⟩ := runFront_spec accepted
   rw [Cfg.Rc.generate_exports generated, Cfg.Rc.generate_size generated,
-    ← hsink, Own.Plain.Sink.run_exports, Own.Plain.Sink.run_size]
-  exact Recheck.fir_exports_lt fir
+    ← hsink, Own.Plain.FirOpt.run_exports]
+  intro fn hfn
+  exact Nat.lt_of_lt_of_le (Recheck.fir_exports_lt fir fn hfn)
+    (Own.Plain.FirOpt.run_size_le rawFir)
 
 /-- Actual selection and certificate validation preserve each root's SysV
 interface. Roots retain tagged-Nat default representations. -/

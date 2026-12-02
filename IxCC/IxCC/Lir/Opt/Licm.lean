@@ -250,25 +250,25 @@ def optimizeLoop (F : Func) (h : Label) : Func × (Label → Label) :=
               | none => false
         let invSub : Src.NatMap Arg :=
           hdr.params.zipIdx.foldl (init := Src.NatMap.empty) fun sub (p, idx) =>
-            -- Check all back-edges pass `.v p` at position `idx`
-            let backOk := backSrcs.all fun b =>
-              (F.blocks[b]!.term.edges.filter (·.target == h)).all fun e =>
-                e.args[idx]? == some (.v p)
-            if !backOk then sub
-            else
-              -- Check all outside edges pass the exact same dominating arg `a0`
-              let outArgs := outsidePreds.flatMap fun u =>
-                (F.blocks[u]!.term.edges.filter (·.target == h)).filterMap fun e => e.args[idx]?
-              match outArgs with
-              | [] => sub
-              | a0 :: rest =>
-                  if domStrictH a0 && rest.all (· == a0) then sub.insert p a0 else sub
+            -- Check all outside edges pass the exact same dominating arg `a0`
+            let outArgs := outsidePreds.flatMap fun u =>
+              (F.blocks[u]!.term.edges.filter (·.target == h)).filterMap fun e => e.args[idx]?
+            match outArgs with
+            | [] => sub
+            | a0 :: rest =>
+                if domStrictH a0 && rest.all (· == a0) then
+                  -- Check all back-edges pass `.v p` or `a0` at position `idx`
+                  let backOk := backSrcs.all fun b =>
+                    (F.blocks[b]!.term.edges.filter (·.target == h)).all fun e =>
+                      e.args[idx]? == some (.v p) || e.args[idx]? == some a0
+                  if backOk then sub.insert p a0 else sub
+                else sub
         let F1 : Func :=
           if invSub.toList.isEmpty then F
           else
             let newBlocks := (List.range n).toArray.map fun b =>
               let blk := F.blocks[b]!
-              if loopNodes.contains b then substBlock invSub blk else blk
+              if Lir.Func.dominates doms h b then substBlock invSub blk else blk
             { F with blocks := newBlocks }
         -- Step 2: Check whether there is anything hoistable BEFORE inserting a new preheader
         let doms1 := F1.dominators
@@ -410,5 +410,94 @@ def licmFunc (F : Func) : Func :=
           let (cur', remap) := optimizeLoop cur h
           go fuel (rest.map remap) cur'
     go (headers.length + 1) headers F
+
+/-- Whether `k` is a 64-bit immediate that does not fit signed 32-bit (requiring 10-byte `movabs`
+on x86-64 whenever materialized in an ALU/compare/test/select instruction). -/
+def isLargeImm64 (k : Lir.Word) : Bool :=
+  k.toNat ≥ 0x80000000 && k.toNat < 0xffffffff80000000
+
+private def collectLargeArg (acc : List Lir.Word) : Arg → List Lir.Word
+  | .imm k => if isLargeImm64 k && !acc.contains k then acc ++ [k] else acc
+  | .v _ => acc
+
+private def collectLargeBlock (acc : List Lir.Word) (blk : Block) : List Lir.Word :=
+  if blk.cold then acc
+  else
+    let acc1 := blk.body.foldl (init := acc) fun a s =>
+      match s with
+      | .assign _ (.bin _ .w64 x y) => collectLargeArg (collectLargeArg a x) y
+      | .assign _ (.test _ .w64 x y) => collectLargeArg (collectLargeArg a x) y
+      | .assign _ (.select _ .w64 x y t f) =>
+          collectLargeArg (collectLargeArg (collectLargeArg (collectLargeArg a x) y) t) f
+      | _ => a
+    match blk.term with
+    | .br _ .w64 x y _ _ => collectLargeArg (collectLargeArg acc1 x) y
+    | _ => acc1
+
+private def replLargeArg (tbl : List (Lir.Word × VReg)) : Arg → Arg
+  | .imm k => match tbl.find? (fun p => p.1 == k) with | some (_, r) => .v r | none => .imm k
+  | .v x => .v x
+
+private def replLargeStmt (tbl : List (Lir.Word × VReg)) : Stmt → Stmt
+  | .assign d (.bin o .w64 x y) => .assign d (.bin o .w64 (replLargeArg tbl x) (replLargeArg tbl y))
+  | .assign d (.test c .w64 x y) => .assign d (.test c .w64 (replLargeArg tbl x) (replLargeArg tbl y))
+  | .assign d (.select c .w64 x y t f) =>
+      .assign d (.select c .w64 (replLargeArg tbl x) (replLargeArg tbl y)
+        (replLargeArg tbl t) (replLargeArg tbl f))
+  | s => s
+
+private def replLargeTerm (tbl : List (Lir.Word × VReg)) : Term → Term
+  | .br c .w64 x y t f => .br c .w64 (replLargeArg tbl x) (replLargeArg tbl y) t f
+  | t => t
+
+/-- Hoist up to 2 large 64-bit immediates (requiring 10-byte `movabs`, e.g. `0x5555555555555555`
+in `collatz`) out of call-free natural loops into their dedicated preheader block. Runs after GVN
+so GVN does not copy-propagate the constants back into the loop; validated by `Lir.Opt.check`. -/
+def hoistLargeConstsFunc (F : Func) : Func :=
+  let n := F.blocks.size
+  if n ≤ 1 then F
+  else
+    let doms := F.dominators
+    let preds := F.preds
+    let headers := ((List.range n).filter fun h =>
+      h > 0 && (preds[h]!).any fun b => Lir.Func.dominates doms h b).reverse
+    headers.foldl (init := F) fun cur h =>
+      let backSrcs := (preds[h]!).filter fun b => Lir.Func.dominates doms h b
+      let loopNodes := naturalLoopNodes n preds h backSrcs
+      let hasCall := (loopNodes.toList.map Prod.fst).any fun b =>
+        match cur.blocks[b]? with
+        | some blk => blk.body.any (fun | .call .. => true | _ => false)
+        | none => false
+      if hasCall then cur
+      else
+        let outsidePreds := ((preds[h]!).filter fun p => !loopNodes.contains p).eraseDups
+        match outsidePreds with
+        | [ph] =>
+            if !Lir.Func.dominates doms ph h then cur
+            else match cur.blocks[ph]? with
+            | some phBlk =>
+                match phBlk.term with
+                | .jump e =>
+                    if e.target != h then cur
+                    else
+                      let consts := ((loopNodes.toList.map Prod.fst).foldl (init := ([] : List Lir.Word)) fun acc b =>
+                        match cur.blocks[b]? with
+                        | some blk => collectLargeBlock acc blk
+                        | none => acc).take 2
+                      if consts.isEmpty then cur
+                      else
+                        let fr0 := nextFreshVReg cur
+                        let tbl := consts.zipIdx.map fun (k, i) => (k, fr0 + i)
+                        let hoistStmts := tbl.map fun (k, r) => Stmt.assign r (.arg (.imm k))
+                        let bs1 := (List.range n).toArray.map fun b =>
+                          let blk := cur.blocks[b]!
+                          if b == ph then { blk with body := blk.body ++ hoistStmts.toArray }
+                          else if loopNodes.contains b && !blk.cold then
+                            { blk with body := blk.body.map (replLargeStmt tbl), term := replLargeTerm tbl blk.term }
+                          else blk
+                        { cur with blocks := bs1 }
+                | _ => cur
+            | none => cur
+        | _ => cur
 
 end IxCC.Lir.Opt

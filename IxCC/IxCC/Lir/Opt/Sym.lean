@@ -1055,18 +1055,40 @@ def URange.refineParity (r : URange) (p : Parity) : URange :=
         let hi' := if r.hi % 2 == 0 then r.hi - 1 else r.hi
         ⟨lo', hi'⟩
 
+/-- Refine range `acc` for expression `e` against a single `w64` fact `f` (including shifted
+equality/inequality facts `(e + c) == k` / `(e + c) != k`, which are unconditionally equivalent
+to `e == k - c` / `e != k - c` in `UInt64`). -/
+def refineRangeFact (e : SymExpr) (acc : URange) (f : PFact) : URange :=
+  match f.lhs, f.rhs with
+  | l, .imm k =>
+      if l == e then acc.refineRight f.cond k f.result
+      else match l with
+      | .bin .add .w64 l0 (.imm c) =>
+          if l0 == e && (f.cond == .eq || f.cond == .ne) then acc.refineRight f.cond (k - c) f.result
+          else acc
+      | _ => acc
+  | .imm k, r =>
+      if r == e then acc.refineRight (condSwap f.cond) k f.result
+      else match r with
+      | .bin .add .w64 r0 (.imm c) =>
+          if r0 == e && (f.cond == .eq || f.cond == .ne) then acc.refineRight (condSwap f.cond) (k - c) f.result
+          else acc
+      | _ => acc
+  | l, r =>
+      let a1 := if l == e then acc.refineNonImm f.cond f.result else acc
+      if r == e then a1.refineNonImm (condSwap f.cond) f.result else a1
+
 /-- Single pass refining `r0` for expression `e` against all w64 facts and parity `p`. -/
 def refineRangeOnce (facts : List PFact) (e : SymExpr) (p : Parity) (r0 : URange) : URange :=
   facts.foldl (init := r0.refineParity p) fun acc f =>
     if f.width == .w64 then
-      let acc1 := match f.lhs, f.rhs with
-        | l, .imm k => if l == e then acc.refineRight f.cond k f.result else acc
-        | .imm k, r => if r == e then acc.refineRight (condSwap f.cond) k f.result else acc
-        | l, r =>
-            let a1 := if l == e then acc.refineNonImm f.cond f.result else acc
-            if r == e then a1.refineNonImm (condSwap f.cond) f.result else a1
-      acc1.refineParity p
+      (refineRangeFact e acc f).refineParity p
     else acc
+
+/-- Iterate `refineRangeOnce` `n` times to reach a fixpoint across chained `!=` / parity facts. -/
+def refineRangeN : Nat → List PFact → SymExpr → Parity → URange → URange
+  | 0, _, _, _, r => r
+  | n + 1, facts, e, p, r => refineRangeN n facts e p (refineRangeOnce facts e p r)
 
 /-- Compute a sound unsigned 64-bit interval `[lo, hi]` for `e` from `facts`
 (with structural recursion on `e`). -/
@@ -1113,8 +1135,7 @@ def rangeOf (facts : List PFact) (e : SymExpr) : URange :=
         ⟨min rt.lo rf.lo, max rt.hi rf.hi⟩
     | _ => {}
   let p := parityOf facts e
-  let r1 := refineRangeOnce facts e p base
-  refineRangeOnce facts e p r1
+  refineRangeN 6 facts e p base
 
 /-- Check whether `c.holds w a b` is directly implied by a single fact `f`. -/
 def factMatches (f : PFact) (c : Cond) (w : Width) (a b : SymExpr) : Option Bool :=

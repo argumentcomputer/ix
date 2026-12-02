@@ -4460,7 +4460,8 @@
    ["IxCCTests.Array.LirControls",
     "IxCCTests.Array.NativeControls",
     "IxCCTests.Array.WireTests",
-    "IxCCTests.Array.RcLowerTest"]},
+    "IxCCTests.Array.RcLowerTest",
+    "IxCCTests.Array.FirOptTest"]},
   "IxCCTests.Array.LirControls":
   {"path": "IxCCTests/Array/LirControls.lean",
    "imports":
@@ -4472,6 +4473,13 @@
     "IxCC.Rt.Rc.Array.Invariant",
     "IxCC.Rt.Readback.Array",
     "IxCC.Src.ArraySpec"]},
+  "IxCCTests.Array.FirOptTest":
+  {"path": "IxCCTests/Array/FirOptTest.lean",
+   "imports":
+   ["IxCC.Own.Plain.FirOpt",
+    "IxCC.Fir.Semantics",
+    "IxCC.Anf.Walk",
+    "IxCCTests.Array.RcLowerTest"]},
   "IxCCTests.Array.Emit":
   {"path": "IxCCTests/Array/Emit.lean",
    "imports":
@@ -7724,6 +7732,7 @@
    "imports":
    ["IxCC.Own.Plain.Certificate",
     "IxCC.Own.Plain.Sink",
+    "IxCC.Own.Plain.FirOpt",
     "IxCC.Cfg.Rc.Public",
     "IxCC.Cfg.Rc.ArrayPublic",
     "IxCC.Cfg.Rc.Scoped",
@@ -7782,7 +7791,8 @@
     "IxCC.Recheck.Rc.Replay",
     "IxCC.Recheck.Proof.Middle",
     "IxCC.Own.Plain.Proof.Certificate",
-    "IxCC.Own.Plain.Proof.Sink"]},
+    "IxCC.Own.Plain.Proof.Sink",
+    "IxCC.Own.Plain.Proof.FirOpt"]},
   "IxCC.Recheck.Rc.Proof.ReleaseCore":
   {"path": "IxCC/Recheck/Rc/Proof/ReleaseCore.lean",
    "imports":
@@ -8134,8 +8144,14 @@
   "IxCC.Own.Proof.Heap":
   {"path": "IxCC/Own/Proof/Heap.lean",
    "imports": ["IxCC.Own.Heap", "IxCC.Src.Proof.NatMap", "IxCC.Sem.Forall2"]},
+  "IxCC.Own.Plain.UnboxProd":
+  {"path": "IxCC/Own/Plain/UnboxProd.lean",
+   "imports":
+   ["IxCC.Fir.Semantics", "IxCC.Own.Plain.Sink", "IxCC.Own.Plain.CafHoist"]},
   "IxCC.Own.Plain.Syntax":
   {"path": "IxCC/Own/Plain/Syntax.lean", "imports": ["IxCC.Fir.Syntax"]},
+  "IxCC.Own.Plain.SpecInline":
+  {"path": "IxCC/Own/Plain/SpecInline.lean", "imports": ["IxCC.Fir.Syntax"]},
   "IxCC.Own.Plain.Sink":
   {"path": "IxCC/Own/Plain/Sink.lean", "imports": ["IxCC.Fir.Syntax"]},
   "IxCC.Own.Plain.Semantics":
@@ -8154,9 +8170,21 @@
   "IxCC.Own.Plain.Proof.Unfold":
   {"path": "IxCC/Own/Plain/Proof/Unfold.lean",
    "imports": ["IxCC.Own.Plain.Semantics", "IxCC.Sem.Agrees"]},
+  "IxCC.Own.Plain.Proof.UnboxProd":
+  {"path": "IxCC/Own/Plain/Proof/UnboxProd.lean",
+   "imports":
+   ["IxCC.Own.Plain.UnboxProd",
+    "IxCC.Own.Plain.Proof.Sink",
+    "IxCC.Own.Plain.Proof.CafHoist"]},
   "IxCC.Own.Plain.Proof.StackScope":
   {"path": "IxCC/Own/Plain/Proof/StackScope.lean",
    "imports": ["IxCC.Own.Plain.Proof.Captures"]},
+  "IxCC.Own.Plain.Proof.SpecInline":
+  {"path": "IxCC/Own/Plain/Proof/SpecInline.lean",
+   "imports":
+   ["IxCC.Own.Plain.SpecInline",
+    "IxCC.Own.Plain.Proof.Sink",
+    "IxCC.Fir.Proof.Mono"]},
   "IxCC.Own.Plain.Proof.Sink":
   {"path": "IxCC/Own/Plain/Proof/Sink.lean",
    "imports":
@@ -8310,6 +8338,9 @@
    ["IxCC.Own.Plain.Proof.Scalars",
     "IxCC.Fir.Proof.Unfold",
     "IxCC.Own.Plain.Proof.ResultCompose"]},
+  "IxCC.Own.Plain.Proof.NatDemand":
+  {"path": "IxCC/Own/Plain/Proof/NatDemand.lean",
+   "imports": ["IxCC.Own.Plain.NatDemand", "IxCC.Own.Plain.Proof.Sink"]},
   "IxCC.Own.Plain.Proof.Mono":
   {"path": "IxCC/Own/Plain/Proof/Mono.lean",
    "imports": ["IxCC.Own.Plain.Proof.Unfold", "IxCC.Sem.SimUpTo"]},
@@ -8331,6 +8362,16 @@
     "IxCC.Own.Plain.Proof.StackScope",
     "IxCC.Own.Plain.Proof.Scope",
     "IxCC.Own.Plain.Proof.Results"]},
+  "IxCC.Own.Plain.Proof.FirOpt":
+  {"path": "IxCC/Own/Plain/Proof/FirOpt.lean",
+   "imports":
+   ["IxCC.Own.Plain.FirOpt",
+    "IxCC.Own.Plain.Proof.Sink",
+    "IxCC.Own.Plain.Proof.CafHoist",
+    "IxCC.Own.Plain.Proof.UnboxProd",
+    "IxCC.Own.Plain.Proof.SpecInline",
+    "IxCC.Own.Plain.Proof.NatDemand",
+    "IxCC.Own.Plain.Proof.AlphaRename"]},
   "IxCC.Own.Plain.Proof.EvalShape":
   {"path": "IxCC/Own/Plain/Proof/EvalShape.lean",
    "imports":
@@ -8367,6 +8408,9 @@
   "IxCC.Own.Plain.Proof.Candidate":
   {"path": "IxCC/Own/Plain/Proof/Candidate.lean",
    "imports": ["IxCC.Own.Plain.Proof.OwnedAccepts", "IxCC.Own.Plain.Check"]},
+  "IxCC.Own.Plain.Proof.CafHoist":
+  {"path": "IxCC/Own/Plain/Proof/CafHoist.lean",
+   "imports": ["IxCC.Own.Plain.CafHoist", "IxCC.Own.Plain.Proof.Sink"]},
   "IxCC.Own.Plain.Proof.Bounds":
   {"path": "IxCC/Own/Plain/Proof/Bounds.lean",
    "imports":
@@ -8379,6 +8423,9 @@
   "IxCC.Own.Plain.Proof.Arrays":
   {"path": "IxCC/Own/Plain/Proof/Arrays.lean",
    "imports": ["IxCC.Own.Plain.Proof.ShapeOps", "IxCC.Sem.ValModel"]},
+  "IxCC.Own.Plain.Proof.AlphaRename":
+  {"path": "IxCC/Own/Plain/Proof/AlphaRename.lean",
+   "imports": ["IxCC.Own.Plain.AlphaRename", "IxCC.Own.Plain.Proof.Sink"]},
   "IxCC.Own.Plain.Proof.Admission":
   {"path": "IxCC/Own/Plain/Proof/Admission.lean",
    "imports":
@@ -8400,8 +8447,19 @@
     "IxCC.Own.Plain.PrimSig",
     "IxCC.Fir.Semantics",
     "IxCC.Rt.Rc.Classes"]},
+  "IxCC.Own.Plain.NatDemand":
+  {"path": "IxCC/Own/Plain/NatDemand.lean", "imports": ["IxCC.Fir.Syntax"]},
   "IxCC.Own.Plain.Live":
   {"path": "IxCC/Own/Plain/Live.lean", "imports": ["IxCC.Own.Plain.Owned"]},
+  "IxCC.Own.Plain.FirOpt":
+  {"path": "IxCC/Own/Plain/FirOpt.lean",
+   "imports":
+   ["IxCC.Own.Plain.Sink",
+    "IxCC.Own.Plain.CafHoist",
+    "IxCC.Own.Plain.UnboxProd",
+    "IxCC.Own.Plain.SpecInline",
+    "IxCC.Own.Plain.NatDemand",
+    "IxCC.Own.Plain.AlphaRename"]},
   "IxCC.Own.Plain.Check":
   {"path": "IxCC/Own/Plain/Check.lean",
    "imports": ["IxCC.Own.Plain.Program", "IxCC.Own.Plain.ScopeSet"]},
@@ -8413,6 +8471,10 @@
     "IxCC.Recheck.Json",
     "IxCC.Src.Hints",
     "IxCC.Anf.Budget"]},
+  "IxCC.Own.Plain.CafHoist":
+  {"path": "IxCC/Own/Plain/CafHoist.lean", "imports": ["IxCC.Fir.Semantics"]},
+  "IxCC.Own.Plain.AlphaRename":
+  {"path": "IxCC/Own/Plain/AlphaRename.lean", "imports": ["IxCC.Fir.Syntax"]},
   "IxCC.Own.Kind": {"path": "IxCC/Own/Kind.lean", "imports": []},
   "IxCC.Own.Immortal":
   {"path": "IxCC/Own/Immortal.lean", "imports": ["IxCC.Own.Syntax"]},

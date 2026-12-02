@@ -1,0 +1,73 @@
+import IxCC.Own.Plain.FirOpt
+import IxCC.Own.Plain.Proof.Sink
+import IxCC.Own.Plain.Proof.CafHoist
+import IxCC.Own.Plain.Proof.UnboxProd
+import IxCC.Own.Plain.Proof.SpecInline
+import IxCC.Own.Plain.Proof.NatDemand
+import IxCC.Own.Plain.Proof.AlphaRename
+
+/-! # Combined soundness proof for `IxCC.Own.Plain.FirOpt` -/
+
+set_option autoImplicit false
+
+namespace IxCC.Own.Plain.FirOpt
+
+open IxCC.Fir
+open IxCC.Sem (Sim Lang)
+
+theorem run_size_le (P : Program) : P.size ≤ (run P).size := by
+  unfold run
+  rw [AlphaRename.run_size, NatDemand.run_size, SpecInline.run_size]
+  have h1 := UnboxProd.run_size_le (CafHoist.run (Sink.run P))
+  rw [CafHoist.run_size, Sink.run_size] at h1
+  exact h1
+
+theorem run_exports (P : Program) : (run P).exports = P.exports := by
+  simp only [run, AlphaRename.run_exports, NatDemand.run_exports, SpecInline.run_exports,
+    UnboxProd.run_exports, CafHoist.run_exports, Sink.run_exports]
+
+theorem run_ctors (P : Program) : (run P).ctors = P.ctors := by
+  simp only [run, AlphaRename.run_ctors, NatDemand.run_ctors, SpecInline.run_ctors,
+    UnboxProd.run_ctors, CafHoist.run_ctors, Sink.run_ctors]
+
+theorem run_known (P : Program) : (run P).known = P.known := by
+  simp only [run, AlphaRename.run_known, NatDemand.run_known, SpecInline.run_known,
+    UnboxProd.run_known, CafHoist.run_known, Sink.run_known]
+
+/-- Combined clock map for `FirOpt.run`. -/
+def clockMap (P : Program) (k : Nat) : Nat :=
+  SpecInline.clockMap (UnboxProd.run (CafHoist.run (Sink.run P))) k + 1
+
+theorem run_sim (P : Program) (i : Nat × List Nat) :
+    Sim Eq (clockMap P) (firRun P i) (firRun (run P) i) := by
+  unfold run clockMap
+  let P1 := Sink.run P
+  let P2 := CafHoist.run P1
+  let P3 := UnboxProd.run P2
+  let P4 := SpecInline.run P3
+  let P5 := NatDemand.run P4
+  let P6 := AlphaRename.run P5
+  have s12 : Sim Eq (fun k => k + 1) (firRun P i) (firRun P2 i) :=
+    (Sim.comp (Lang.mono P2 i) (Sink.run_sim P i) (CafHoist.run_sim P1 i)).mono
+      fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
+  have s13 : Sim Eq (fun k => k + 1) (firRun P i) (firRun P3 i) :=
+    (Sim.comp (Lang.mono P3 i) s12 (UnboxProd.run_sim P2 i)).mono
+      fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
+  have s14 : Sim Eq (fun k => SpecInline.clockMap P3 k + 1) (firRun P i) (firRun P4 i) :=
+    (Sim.comp (Lang.mono P4 i) s13 (SpecInline.run_sim P3 i)).mono
+      fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
+  have s15 : Sim Eq (fun k => SpecInline.clockMap P3 k + 1) (firRun P i) (firRun P5 i) :=
+    (Sim.comp (Lang.mono P5 i) s14 (NatDemand.run_sim P4 i)).mono
+      fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
+  exact (Sim.comp (Lang.mono P6 i) s15 (AlphaRename.run_sim P5 i)).mono
+    fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
+
+theorem run_retained (P : Program) (i : Nat × List Nat) :
+    Sem.Behaviour.Refines Eq (Lang.behaviour P i) (Lang.behaviour (run P) i) :=
+  (run_sim P i).refines (Lang.mono P i) (Lang.mono (run P) i)
+
+theorem run_refines (P : Program) : Sem.Refines P (run P) :=
+  Sem.Refines.of_sim (R := Lang.ObsEq) (fun _ _ h => h) fun i =>
+    ⟨clockMap P, (run_sim P i).mono fun _ _ h => by rw [h]; rfl⟩
+
+end IxCC.Own.Plain.FirOpt

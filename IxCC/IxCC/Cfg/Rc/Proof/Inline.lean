@@ -60,8 +60,8 @@ returns `[]` (`reset` jumps to `joinLbl([.imm 1])`, `fusedResetReuse` jumps to `
 inductive SharedDecFinish (l : Layout) (F : Lir.Func) (b : Lir.Label) (B : Lir.Block)
     (rawPos : Nat) (slot : Lir.VReg) (decLbl : Lir.Label) (x : Lir.VReg) : Prop
   | reset (joinLbl : Lir.Label)
-      (hltLbl : decLbl + 2 < joinLbl)
-      (hdecBlk : (inlineFunc l F).blocks[decLbl + 2]? =
+      (hltLbl : decLbl + 4 < joinLbl)
+      (hdecBlk : (inlineFunc l F).blocks[decLbl + 4]? =
         some { body := #[.call [] l.decProc [.v x]], term := .jump ⟨joinLbl, [.imm 1]⟩, cold := true })
       (hjoin : ∃ jb, (inlineFunc l F).blocks[joinLbl]? = some jb ∧ jb.params = [slot])
       (hcp : ChunkPos l F b B rawPos joinLbl 0) :
@@ -78,8 +78,8 @@ inductive SharedDecFinish (l : Layout) (F : Lir.Func) (b : Lir.Label) (B : Lir.B
       (hargsLt : argsMax args 0 < freshBase F)
       (hds : dst ≠ slot) (hnd : argsContainVReg dst args = false) (hns : argsContainVReg slot args = false)
       (haGe : freshBase F ≤ aBase)
-      (hltAlloc : decLbl + 2 < allocLbl)
-      (hdecBlk : (inlineFunc l F).blocks[decLbl + 2]? =
+      (hltAlloc : decLbl + 4 < allocLbl)
+      (hdecBlk : (inlineFunc l F).blocks[decLbl + 4]? =
         some { body := #[.call [] l.decProc [.v x]], term := .jump ⟨allocLbl, []⟩, cold := true })
       (halloc : InlineAllocShape (inlineFunc l F) allocLbl pubLbl aBase slot dst (.imm 1) lay2 cls args pubBlk postJ)
       (hcp : ChunkPos l F b B (rawPos + 1) pubLbl (1 + args.length)) :
@@ -101,9 +101,9 @@ inductive StackRel (l : Layout) (raw : Lir.Program) : List Lir.Frame → List Li
       (hF : raw.funcs[caller₁.fn]? = some F)
       (hdsts₁ : caller₁.dsts = [dst])
       (hdsts₂ : caller₂.dsts = [])
-      (hfree : caller₂.label = inLbl + 2 ∧ caller₂.pos = 1)
-      (hfreeBlk : (inlineFunc l F).blocks[inLbl + 2]? =
-        some { body := #[.call [] l.decProc [.v x]], term := .jump ⟨inLbl + 5, []⟩, cold := B.cold })
+      (hfree : caller₂.label = inLbl + 4 ∧ caller₂.pos = 1)
+      (hfreeBlk : (inlineFunc l F).blocks[inLbl + 4]? =
+        some { body := #[.call [] l.decProc [.v x]], term := .jump ⟨inLbl + 5, []⟩, cold := true })
       (hjoinBlk : ∃ jb, (inlineFunc l F).blocks[inLbl + 5]? = some jb ∧
         jb.params = [] ∧ 0 < jb.body.size ∧ jb.body[0]? = some (.assign dst (.arg (.imm 1))))
       (hcpNext : ChunkPos l F caller₁.label B caller₁.pos (inLbl + 5) 1)
@@ -202,7 +202,7 @@ inductive StackRel (l : Layout) (raw : Lir.Program) : List Lir.Frame → List Li
       (hF : raw.funcs[caller₁.fn]? = some F)
       (hdsts₁ : caller₁.dsts = [slot])
       (hdsts₂ : caller₂.dsts = [])
-      (hinPos : caller₂.label = decLbl + 2 ∧ caller₂.pos = 1)
+      (hinPos : caller₂.label = decLbl + 4 ∧ caller₂.pos = 1)
       (hfin : SharedDecFinish l F caller₁.label B caller₁.pos slot decLbl x)
       (hagree : AgreeBelow (freshBase F) caller₁.env caller₂.env)
       (hrest : StackRel l raw rest₁ rest₂) :
@@ -1042,7 +1042,7 @@ theorem step_match {l : Layout} {raw : Lir.Program} (hr : RuntimeFuncs l raw)
         .next { mem := mem₁, ctx := ctx₁, stack := { caller₂ with label := inLbl + 5, pos := 0 } :: rest₂ } false := by
       apply Lir.semStep_next.mpr
       have hterm := Lir.step_term (p := inlineProgram l raw) (F := inlineFunc l F)
-        (B := { body := #[.call [] l.decProc [.v x]], term := .jump ⟨inLbl + 5, []⟩, cold := B.cold })
+        (B := { body := #[.call [] l.decProc [.v x]], term := .jump ⟨inLbl + 5, []⟩, cold := true })
         (fr := caller₂) (rest := rest₂) (mem := mem₁) (ctx := ctx₁)
         hF' (by rw [hfree.1]; exact hfreeBlk) (by rw [hfree.2]; rfl)
       rw [hterm]

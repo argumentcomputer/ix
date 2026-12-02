@@ -1458,4 +1458,422 @@ theorem primitiveRepBig_cmp_strict_sim {f : FunId} {lp : Lir.Program} {ctx : Wor
   refine ⟨_, ρl.insert x w, w, by simpa [stmt, Nat.add_assoc] using hstar, hweq, by simp,
     fun z _ hzx => Lir.env_insert_ne _ _ (Ne.symm hzx)⟩
 
+/-! ## Section 10: Unified `RepBigNatVal` Operand Evaluation (`operandRaw64Big`, `operandNatValBig`) -/
+
+/-- Unified representation relation for a `Fir.Arg` denoting a mathematical natural number `n`
+under `lowerRepBig` (`fc : Fir.Rep.FunCert`, LIR register map `ρl`, memory `mem`):
+* `.var y` with `.word` rep: `n < 2^64` and `ρl[y]? = some (UInt64.ofNat n)`;
+* `.var y` with `.tobj` or `.obj` rep: `ρl[y]? = some w` with `NatVal mem n w`;
+* `.lit (.nat m)`: `n = m`. -/
+inductive RepBigNatVal (mem : Memory) (fc : Fir.Rep.FunCert) (ρl : Lir.Env) :
+    Fir.Arg → Nat → Prop where
+  | wordVar {y : VReg} {n : Nat}
+      (hrep : fc.varRep y = .word) (hlt : n < 2 ^ 64)
+      (hy : ρl[y]? = some (UInt64.ofNat n)) :
+      RepBigNatVal mem fc ρl (.var y) n
+  | tobjVar {y : VReg} {n : Nat} {w : Word}
+      (hrep : fc.varRep y = .tobj) (hy : ρl[y]? = some w) (hnv : NatVal mem n w) :
+      RepBigNatVal mem fc ρl (.var y) n
+  | objVar {y : VReg} {n : Nat} {w : Word}
+      (hrep : fc.varRep y = .obj) (hy : ρl[y]? = some w) (hnv : NatVal mem n w) :
+      RepBigNatVal mem fc ρl (.var y) n
+  | natLit (n : Nat) :
+      RepBigNatVal mem fc ρl (.lit (.nat n)) n
+
+private theorem freshReg_labels {st : St} (hl : Labels st) :
+    Labels { st with fresh := st.fresh + 1 } :=
+  ⟨hl.cur, hl.done⟩
+
+/-- **Unified zero-memory, zero-failure LIR simulation of `operandRaw64Big`**:
+For ANY `Fir.Arg` satisfying `RepBigNatVal mem fc ρl a n` (raw `.word` variable, `.tobj` or `.obj`
+`NatVal` variable — small OR canonical `BigNatCell` — or arbitrary-size `.lit (.nat n)`),
+`operandRaw64Big f fc a` executes cleanly in LIR without modifying memory or any register `< sup`,
+producing a `Lir.Arg` evaluating to `UInt64.ofNat (n % 2^64)`. -/
+theorem operandRaw64Big_natVal_sim {f : FunId} {lp : Lir.Program} {ctx : Word}
+    {fc : Fir.Rep.FunCert} {sup fn : Nat} {F : Lir.Func} {off : Nat}
+    {starts : NatMap Nat} {C : List PBlock}
+    (hF : lp.funcs[fn]? = some F) (hH : Holds f F off starts C)
+    {st st' : St} {a : Fir.Arg} {la : Lir.Arg}
+    (hrun : (operandRaw64Big f fc a).run st = .ok (la, st'))
+    (hC : Ext C st') (hl : Labels st) (hsup : sup ≤ st.fresh)
+    (hvar : ∀ y, a = .var y → y < sup)
+    (ρl : Lir.Env) (mem : Memory) (rest : List Lir.Frame)
+    {n : Nat} (ha : RepBigNatVal mem fc ρl a n) :
+    ∃ c ρl',
+      Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) c
+        (Lir.atState mem ctx fn (off + st'.cur) st'.acc.length ρl' rest) ∧
+      Lir.Arg.eval ρl' la = some (UInt64.ofNat (n % 2 ^ 64)) ∧
+      ∀ z, z < sup → ρl'[z]? = ρl[z]? := by
+  cases ha with
+  | @wordVar y _ hrep hlt hy =>
+    simp only [operandRaw64Big, hrep, pure, StateT.pure, Except.pure, StateT.run,
+      Except.ok.injEq, Prod.mk.injEq] at hrun
+    obtain ⟨rfl, rfl⟩ := hrun
+    refine ⟨0, ρl, Sem.Star.refl _, ?_, fun _ _ => rfl⟩
+    simp [Lir.Arg.eval, hy, Nat.mod_eq_of_lt hlt]
+  | @tobjVar y _ _ hrep hy hnv =>
+    simp only [operandRaw64Big, hrep, freshReg, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet,
+      MonadState.modifyGet, bind, StateT.bind, pure, StateT.pure, StateT.run, Except.bind,
+      Except.pure] at hrun
+    cases hr : (natValLow64 st.fresh (.v y)).run { st with fresh := st.fresh + 1 } with
+    | error e => simp only [StateT.run] at hr; simp [hr] at hrun
+    | ok p =>
+      have hr' := hr; simp only [StateT.run] at hr'
+      simp only [hr', Except.ok.injEq, Prod.mk.injEq] at hrun
+      obtain ⟨rfl, rfl⟩ := hrun
+      obtain ⟨c, ρl', hstar, hrx, hpres⟩ := natValLow64_var_sim (sup := sup) hF hH hr hC
+        (freshReg_labels hl) (by dsimp; omega) ρl mem rest hy hnv
+      exact ⟨c, ρl', hstar, by simp [Lir.Arg.eval, hrx],
+        fun z hz => hpres z hz (by omega)⟩
+  | @objVar y _ _ hrep hy hnv =>
+    have hySup : y < sup := hvar y rfl
+    simp only [operandRaw64Big, hrep, freshReg, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet,
+      MonadState.modifyGet, bind, StateT.bind, pure, StateT.pure, StateT.run, Except.bind,
+      Except.pure] at hrun
+    cases hr : (unbox64OrBigNat st.fresh (.v y)).run { st with fresh := st.fresh + 1 } with
+    | error e => simp only [StateT.run] at hr; simp [hr] at hrun
+    | ok p =>
+      have hr' := hr; simp only [StateT.run] at hr'
+      simp only [hr', Except.ok.injEq, Prod.mk.injEq] at hrun
+      obtain ⟨rfl, rfl⟩ := hrun
+      obtain ⟨c, ρl', hstar, hrx, hpres⟩ := unbox64OrBigNat_natVal_sim (sup := sup) hF hH hr hC
+        (freshReg_labels hl) (by dsimp; omega) hySup ρl mem rest hy hnv
+      exact ⟨c, ρl', hstar, by simp [Lir.Arg.eval, hrx],
+        fun z hz => hpres z hz (by omega)⟩
+  | natLit =>
+    simp only [operandRaw64Big, pure, StateT.pure, Except.pure, StateT.run,
+      Except.ok.injEq, Prod.mk.injEq] at hrun
+    obtain ⟨rfl, rfl⟩ := hrun
+    exact ⟨0, ρl, Sem.Star.refl _, by simp [Lir.Arg.eval], fun _ _ => rfl⟩
+
+/-- **Unified zero-memory, zero-failure LIR simulation of `operandNatValBig`**:
+For ANY `Fir.Arg` satisfying `RepBigNatVal mem fc ρl a n` (with `n < Rt.natLimit` on `.word`
+variables and small `.lit (.nat n)` literals; arbitrary `n` on `.tobj`/`.obj` variables!),
+`operandNatValBig f fc sc bc a` executes cleanly in LIR without modifying memory or any
+register `< sup`, producing a `Lir.Arg` evaluating to a canonical `NatVal mem n w`. -/
+theorem operandNatValBig_sim {f : FunId} {lp : Lir.Program} {ctx : Word}
+    {fc : Fir.Rep.FunCert} {sc : StrCtx} {bc : BigNatLitCtx}
+    {sup fn : Nat} {F : Lir.Func} {off : Nat} {starts : NatMap Nat} {C : List PBlock}
+    (hF : lp.funcs[fn]? = some F) (hH : Holds f F off starts C)
+    {st st' : St} {a : Fir.Arg} {la : Lir.Arg}
+    (hrun : (operandNatValBig f fc sc bc a).run st = .ok (la, st'))
+    (hC : Ext C st') (hl : Labels st) (hsup : sup ≤ st.fresh)
+    (hvar : ∀ y, a = .var y → y < sup)
+    (ρl : Lir.Env) (mem : Memory) (rest : List Lir.Frame)
+    {n : Nat} (ha : RepBigNatVal mem fc ρl a n)
+    (hsmall : (∃ y, a = .var y ∧ fc.varRep y = .word) ∨ a = .lit (.nat n) → n < Rt.natLimit) :
+    ∃ c ρl' w,
+      Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) c
+        (Lir.atState mem ctx fn (off + st'.cur) st'.acc.length ρl' rest) ∧
+      Lir.Arg.eval ρl' la = some w ∧
+      NatVal mem n w ∧
+      ∀ z, z < sup → ρl'[z]? = ρl[z]? := by
+  cases ha with
+  | @wordVar y _ hrep hlt hy =>
+    have hltLim : n < Rt.natLimit := hsmall (Or.inl ⟨_, rfl, hrep⟩)
+    simp only [operandNatValBig, hrep, freshReg, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet,
+      MonadState.modifyGet, bind, StateT.bind, pure, StateT.pure, StateT.run, Except.bind,
+      Except.pure] at hrun
+    cases hr : (promoteRaw64ToNatVal st.fresh (.v y)).run { st with fresh := st.fresh + 1 } with
+    | error e => simp only [StateT.run] at hr; simp [hr] at hrun
+    | ok p =>
+      have hr' := hr; simp only [StateT.run] at hr'
+      simp only [hr', Except.ok.injEq, Prod.mk.injEq] at hrun
+      obtain ⟨rfl, rfl⟩ := hrun
+      have hwlt : (UInt64.ofNat n).toNat < Rt.natLimit := by
+        rw [UInt64.toNat_ofNat', Nat.mod_eq_of_lt hlt]; exact hltLim
+      obtain ⟨c, ρl', w', hstar, hnv, -, hrx, hpres⟩ :=
+        promoteRaw64ToNatVal_small_sim (sup := sup) hF hH hr hC
+          (freshReg_labels hl) (by dsimp; omega) ρl mem rest default 0
+          (by simp [Lir.Arg.eval, hy]) hwlt
+      rw [UInt64.toNat_ofNat', Nat.mod_eq_of_lt hlt] at hnv
+      exact ⟨c, ρl', w', hstar, by simp [Lir.Arg.eval, hrx], hnv,
+        fun z hz => hpres z hz (by omega)⟩
+  | @tobjVar y _ _ hrep hy hnv =>
+    simp only [operandNatValBig, hrep, pure, StateT.pure, Except.pure, StateT.run,
+      Except.ok.injEq, Prod.mk.injEq] at hrun
+    obtain ⟨rfl, rfl⟩ := hrun
+    exact ⟨0, ρl, _, Sem.Star.refl _, by simp [Lir.Arg.eval, hy], hnv, fun _ _ => rfl⟩
+  | @objVar y _ _ hrep hy hnv =>
+    have hySup : y < sup := hvar y rfl
+    simp only [operandNatValBig, hrep, freshReg, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet,
+      MonadState.modifyGet, bind, StateT.bind, pure, StateT.pure, StateT.run, Except.bind,
+      Except.pure] at hrun
+    cases hr : (objToNatVal st.fresh (.v y)).run { st with fresh := st.fresh + 1 } with
+    | error e => simp only [StateT.run] at hr; simp [hr] at hrun
+    | ok p =>
+      have hr' := hr; simp only [StateT.run] at hr'
+      simp only [hr', Except.ok.injEq, Prod.mk.injEq] at hrun
+      obtain ⟨rfl, rfl⟩ := hrun
+      obtain ⟨c, ρl', hstar, hrx, hnv', hpres⟩ := objToNatVal_natVal_sim (sup := sup) hF hH hr hC
+        (freshReg_labels hl) (by dsimp; omega) hySup ρl mem rest hy hnv
+      exact ⟨c, ρl', _, hstar, by simp [Lir.Arg.eval, hrx], hnv',
+        fun z hz => hpres z hz (by omega)⟩
+  | natLit =>
+    have hltLim : n < Rt.natLimit := hsmall (Or.inr rfl)
+    have hnw : Rt.natWord n = some (UInt64.ofNat (2 * n + 1)) := by
+      simp [Rt.natWord, hltLim]
+    simp only [operandNatValBig, operandBig, hltLim, ↓reduceIte, pure, StateT.pure, Except.pure,
+      StateT.run, Except.ok.injEq, Prod.mk.injEq] at hrun
+    obtain ⟨rfl, rfl⟩ := hrun
+    exact ⟨0, ρl, UInt64.ofNat (2 * n + 1), Sem.Star.refl _, by simp [Lir.Arg.eval],
+      NatVal.small hnw, fun _ _ => rfl⟩
+
+/-! ## Section 11: Array Index & Word Parameter Coercions (`toRawIndexBig`, `toRawWordParamBig`) -/
+
+/-- **Exact zero-memory, zero-failure LIR simulation of `toRawIndexBig`**:
+For any `NatVal mem n w` held in register `reg` under `.tobj` or `.obj` representation,
+`toRawIndexBig reg rep` cleanly saturates `n ≥ 2^63` to `0xFFFFFFFFFFFFFFFF` and extracts
+exact `UInt64.ofNat n` for `n < 2^63`, leaving memory and all registers `< sup` untouched. -/
+theorem toRawIndexBig_natVal_sim {f : FunId} {lp : Lir.Program} {ctx : Word}
+    {sup fn : Nat} {F : Lir.Func} {off : Nat} {starts : NatMap Nat} {C : List PBlock}
+    (hF : lp.funcs[fn]? = some F) (hH : Holds f F off starts C)
+    {st st' : St} {reg : VReg} {rep : Fir.Rep} {la : Lir.Arg}
+    (hrep : rep = .tobj ∨ rep = .obj)
+    (hrun : (toRawIndexBig reg rep).run st = .ok (la, st'))
+    (hC : Ext C st') (hl : Labels st) (hsup : sup ≤ st.fresh)
+    (ρl : Lir.Env) (mem : Memory) (rest : List Lir.Frame)
+    {n : Nat} {w : Word}
+    (hy : ρl[reg]? = some w) (hnv : NatVal mem n w) :
+    ∃ c ρl',
+      Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) c
+        (Lir.atState mem ctx fn (off + st'.cur) st'.acc.length ρl' rest) ∧
+      Lir.Arg.eval ρl' la =
+        some (if n < Rt.natLimit then UInt64.ofNat n else 0xFFFFFFFFFFFFFFFF) ∧
+      ∀ z, z < sup → ρl'[z]? = ρl[z]? := by
+  rcases hrep with rfl | rfl
+  · simp only [toRawIndexBig, freshReg, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet,
+      MonadState.modifyGet, bind, StateT.bind, pure, StateT.pure, StateT.run, Except.bind,
+      Except.pure] at hrun
+    cases hr : (natValSaturate64 st.fresh (.v reg)).run { st with fresh := st.fresh + 1 } with
+    | error e => simp only [StateT.run] at hr; simp [hr] at hrun
+    | ok p =>
+      have hr' := hr; simp only [StateT.run] at hr'
+      simp only [hr', Except.ok.injEq, Prod.mk.injEq] at hrun
+      obtain ⟨rfl, rfl⟩ := hrun
+      obtain ⟨c, ρl', hstar, hrx, hpres⟩ := natValSaturate64_var_sim (sup := sup) hF hH hr hC
+        (freshReg_labels hl) (by dsimp; omega) ρl mem rest hy hnv
+      exact ⟨c, ρl', hstar, by simp [Lir.Arg.eval, hrx],
+        fun z hz => hpres z hz (by omega)⟩
+  · simp only [toRawIndexBig, freshReg, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet,
+      MonadState.modifyGet, bind, StateT.bind, pure, StateT.pure, StateT.run, Except.bind,
+      Except.pure] at hrun
+    cases hr : (unbox64OrSaturateBigNat st.fresh (.v reg)).run { st with fresh := st.fresh + 1 } with
+    | error e => simp only [StateT.run] at hr; simp [hr] at hrun
+    | ok p =>
+      have hr' := hr; simp only [StateT.run] at hr'
+      simp only [hr', Except.ok.injEq, Prod.mk.injEq] at hrun
+      obtain ⟨rfl, rfl⟩ := hrun
+      obtain ⟨c, ρl', hstar, hrx, hpres⟩ :=
+        unbox64OrSaturateBigNat_natVal_sim (sup := sup) hF hH hr hC
+          (freshReg_labels hl) (by dsimp; omega) ρl mem rest hy hnv
+      exact ⟨c, ρl', hstar, by simp [Lir.Arg.eval, hrx],
+        fun z hz => hpres z hz (by omega)⟩
+
+/-- **Exact zero-memory, zero-failure LIR simulation of `toRawWordParamBig`**:
+For any `NatVal mem n w` held in register `reg` under `.tobj` or `.obj` representation,
+`toRawWordParamBig reg rep` extracts exact `UInt64.ofNat (n % 2^64)` while leaving memory
+and all registers `< sup` untouched. -/
+theorem toRawWordParamBig_natVal_sim {f : FunId} {lp : Lir.Program} {ctx : Word}
+    {sup fn : Nat} {F : Lir.Func} {off : Nat} {starts : NatMap Nat} {C : List PBlock}
+    (hF : lp.funcs[fn]? = some F) (hH : Holds f F off starts C)
+    {st st' : St} {reg : VReg} {rep : Fir.Rep} {la : Lir.Arg}
+    (hrep : rep = .tobj ∨ rep = .obj)
+    (hrun : (toRawWordParamBig reg rep).run st = .ok (la, st'))
+    (hC : Ext C st') (hl : Labels st) (hsup : sup ≤ st.fresh) (hreg : reg < sup)
+    (ρl : Lir.Env) (mem : Memory) (rest : List Lir.Frame)
+    {n : Nat} {w : Word}
+    (hy : ρl[reg]? = some w) (hnv : NatVal mem n w) :
+    ∃ c ρl',
+      Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) c
+        (Lir.atState mem ctx fn (off + st'.cur) st'.acc.length ρl' rest) ∧
+      Lir.Arg.eval ρl' la = some (UInt64.ofNat (n % 2 ^ 64)) ∧
+      ∀ z, z < sup → ρl'[z]? = ρl[z]? := by
+  rcases hrep with rfl | rfl
+  · simp only [toRawWordParamBig, freshReg, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet,
+      MonadState.modifyGet, bind, StateT.bind, pure, StateT.pure, StateT.run, Except.bind,
+      Except.pure] at hrun
+    cases hr : (natValLow64 st.fresh (.v reg)).run { st with fresh := st.fresh + 1 } with
+    | error e => simp only [StateT.run] at hr; simp [hr] at hrun
+    | ok p =>
+      have hr' := hr; simp only [StateT.run] at hr'
+      simp only [hr', Except.ok.injEq, Prod.mk.injEq] at hrun
+      obtain ⟨rfl, rfl⟩ := hrun
+      obtain ⟨c, ρl', hstar, hrx, hpres⟩ := natValLow64_var_sim (sup := sup) hF hH hr hC
+        (freshReg_labels hl) (by dsimp; omega) ρl mem rest hy hnv
+      exact ⟨c, ρl', hstar, by simp [Lir.Arg.eval, hrx],
+        fun z hz => hpres z hz (by omega)⟩
+  · simp only [toRawWordParamBig, freshReg, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet,
+      MonadState.modifyGet, bind, StateT.bind, pure, StateT.pure, StateT.run, Except.bind,
+      Except.pure] at hrun
+    cases hr : (unbox64OrBigNat st.fresh (.v reg)).run { st with fresh := st.fresh + 1 } with
+    | error e => simp only [StateT.run] at hr; simp [hr] at hrun
+    | ok p =>
+      have hr' := hr; simp only [StateT.run] at hr'
+      simp only [hr', Except.ok.injEq, Prod.mk.injEq] at hrun
+      obtain ⟨rfl, rfl⟩ := hrun
+      obtain ⟨c, ρl', hstar, hrx, hpres⟩ := unbox64OrBigNat_natVal_sim (sup := sup) hF hH hr hC
+        (freshReg_labels hl) (by dsimp; omega) hreg ρl mem rest hy hnv
+      exact ⟨c, ρl', hstar, by simp [Lir.Arg.eval, hrx],
+        fun z hz => hpres z hz (by omega)⟩
+
+/-! ## Section 12: `finishRaw64Big` Exact Simulation (`.word` & small `.tobj`) -/
+
+/-- **Exact zero-memory, zero-failure LIR simulation of `finishRaw64Big` targeting `.word`**:
+emits a single `assign x (.arg r)`, setting `ρl'[x]? = some w` while preserving memory
+and all other registers. -/
+theorem finishRaw64Big_word_sim {f : FunId} {lp : Lir.Program} {ctx : Word}
+    {sup fn : Nat} {F : Lir.Func} {off : Nat} {starts : NatMap Nat} {C : List PBlock}
+    (hF : lp.funcs[fn]? = some F) (hH : Holds f F off starts C)
+    {st st' : St} {x : VReg} {r : Lir.Arg}
+    (hrun : (finishRaw64Big x .word r).run st = .ok ((), st'))
+    (hC : Ext C st') (ho : Open st)
+    (ρl : Lir.Env) (mem : Memory) (rest : List Lir.Frame)
+    {w : Word} (hr : Lir.Arg.eval ρl r = some w) :
+    ∃ c ρl',
+      Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) c
+        (Lir.atState mem ctx fn (off + st'.cur) st'.acc.length ρl' rest) ∧
+      ρl'[x]? = some w ∧
+      ∀ z, z < sup → z ≠ x → ρl'[z]? = ρl[z]? := by
+  simp only [finishRaw64Big, assign, emit, modify, modifyGet, MonadStateOf.modifyGet,
+    StateT.modifyGet, MonadState.modifyGet, StateT.run, pure, Except.pure,
+    Except.ok.injEq, Prod.mk.injEq, true_and] at hrun
+  subst hrun
+  let stmt : Lir.Stmt := .assign x (.arg r)
+  obtain ⟨B, post, hB, -, hbody⟩ := holds_open hH [stmt] st.fresh hC ho
+  have hexec : Lir.execList ρl mem ctx [stmt] = some (ρl.insert x w, mem) := by
+    simp [stmt, Lir.execList, Lir.Stmt.exec, Lir.Rhs.eval, hr]
+  have hstar := Lir.stmts_at (p := lp) (ctx := ctx) (rest := rest)
+    (pre := st.acc.reverse) (post := post) hF hB
+    (by simpa [stmt, List.reverse_cons, List.append_assoc] using hbody)
+    (by simp [stmt, Lir.Stmt.isCall]) hexec
+  simp only [List.length_reverse] at hstar
+  exact ⟨_, ρl.insert x w, by simpa [stmt, Nat.add_assoc] using hstar, by simp,
+    fun z _ hzx => Lir.env_insert_ne _ _ (Ne.symm hzx)⟩
+
+/-- **Exact zero-memory, zero-failure LIR simulation of `finishRaw64Big` targeting `.tobj`**
+on small 64-bit words `w.toNat < Rt.natLimit`: delegates to `promoteRaw64ToNatVal_small_sim`
+and binds `x` to canonical `NatVal mem w.toNat w'` with exact `Rt.readbackBig`. -/
+theorem finishRaw64Big_tobj_small_sim {f : FunId} {lp : Lir.Program} {ctx : Word}
+    {sup fn : Nat} {F : Lir.Func} {off : Nat} {starts : NatMap Nat} {C : List PBlock}
+    (hF : lp.funcs[fn]? = some F) (hH : Holds f F off starts C)
+    {st st' : St} {x : VReg} {r : Lir.Arg}
+    (hrun : (finishRaw64Big x .tobj r).run st = .ok ((), st'))
+    (hC : Ext C st') (hl : Labels st) (hsup : sup ≤ st.fresh)
+    (ρl : Lir.Env) (mem : Memory) (rest : List Lir.Frame)
+    {w : Word} (sig : Sig) (fuel : Nat)
+    (hr : Lir.Arg.eval ρl r = some w) (hlt : w.toNat < Rt.natLimit) :
+    ∃ c ρl' w',
+      Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) c
+        (Lir.atState mem ctx fn (off + st'.cur) st'.acc.length ρl' rest) ∧
+      NatVal mem w.toNat w' ∧
+      Rt.readbackBig sig fuel mem .nat w' = some (.nat w.toNat) ∧
+      ρl'[x]? = some w' ∧
+      ∀ z, z < sup → z ≠ x → ρl'[z]? = ρl[z]? :=
+  promoteRaw64ToNatVal_small_sim hF hH hrun hC hl hsup ρl mem rest sig fuel hr hlt
+
+/-! ## Section 13: Raw 64-Bit Word Arithmetic & Bitwise Simulation (`primitiveRepBig`) -/
+
+/-- Pure binary 64-bit `Src.WordOp` mapped to its exact `Lir.BinOp`. -/
+def word64BinOp? : Src.WordOp → Option Lir.BinOp
+  | .add => some .add
+  | .sub => some .sub
+  | .mul => some .mul
+  | .land => some .and
+  | .lor => some .or
+  | .xor => some .xor
+  | _ => none
+
+/-- **End-to-end LIR simulation of `primitiveRepBig` on raw 64-bit binary ALU/bitwise ops**
+(`add`, `sub`, `mul`, `land`, `lor`, `xor`) targeting `.word` outputs from strict raw 64-bit
+operands (`StrictWord64Val`): executes in a single LIR statement, leaves memory unchanged,
+never fails `.natOverflow`, and produces the exact 64-bit `Lir.BinOp.eval .w64` result. -/
+theorem primitiveRepBig_word64_bin_sim {f : FunId} {lp : Lir.Program} {ctx : Word}
+    {T : Tables} {procs : BigNatProcs} {fc : Fir.Rep.FunCert}
+    {sc : StrCtx} {bc : BigNatLitCtx} {sup fn : Nat} {F : Lir.Func} {off : Nat}
+    {starts : NatMap Nat} {C : List PBlock}
+    (hF : lp.funcs[fn]? = some F) (hH : Holds f F off starts C)
+    {st st' : St} {x : VReg} {wo : Src.WordOp} {bo : Lir.BinOp} {a b : Fir.Arg}
+    (hbo : word64BinOp? wo = some bo)
+    (hrx : fc.varRep x = .word)
+    (hstrA : isStrictWord64Arg fc a = true) (hstrB : isStrictWord64Arg fc b = true)
+    (hrun : (primitiveRepBig f T procs fc sc bc x (.word .w64 wo) [a, b]).run st = .ok ((), st'))
+    (hC : Ext C st') (ho : Open st)
+    (ρl : Lir.Env) (mem : Memory) (rest : List Lir.Frame)
+    {p q : Nat} {res : Word}
+    (ha : StrictWord64Val fc ρl a p) (hb : StrictWord64Val fc ρl b q)
+    (heval : bo.eval .w64 (UInt64.ofNat p) (UInt64.ofNat q) = some res) :
+    ∃ c ρl',
+      Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) c
+        (Lir.atState mem ctx fn (off + st'.cur) st'.acc.length ρl' rest) ∧
+      ρl'[x]? = some res ∧
+      ∀ z, z < sup → z ≠ x → ρl'[z]? = ρl[z]? := by
+  obtain ⟨la, hlaRun, hlaEval⟩ := operandRaw64Big_strict (f := f) (st := st) hstrA ha
+  obtain ⟨lb, hlbRun, hlbEval⟩ := operandRaw64Big_strict (f := f) (st := st) hstrB hb
+  have hopsRun : (operandsRaw64Big f fc [a, b]).run st = .ok ([la, lb], st) := by
+    simp only [StateT.run] at hlaRun hlbRun
+    simp only [operandsRaw64Big, bind, StateT.bind, StateT.run, Except.bind, pure,
+      StateT.pure, Except.pure, hlaRun, hlbRun]
+  have hprimUnfold :
+      (primitiveRepBig f T procs fc sc bc x (.word .w64 wo) [a, b]).run st =
+      (assign x (.bin bo .w64 la lb)).run st := by
+    cases wo <;> simp [word64BinOp?] at hbo
+    all_goals
+      subst hbo
+      simp only [primitiveRepBig, hrx, bind, StateT.bind, StateT.run, Except.bind]
+      simp only [StateT.run] at hopsRun
+      rw [hopsRun]
+      rfl
+  rw [hprimUnfold] at hrun
+  simp only [assign, emit, modify, modifyGet, MonadStateOf.modifyGet, StateT.modifyGet,
+    MonadState.modifyGet, StateT.run, pure, Except.pure, Except.ok.injEq,
+    Prod.mk.injEq, true_and] at hrun
+  subst hrun
+  let stmt : Lir.Stmt := .assign x (.bin bo .w64 la lb)
+  obtain ⟨B, post, hB, -, hbody⟩ := holds_open hH [stmt] st.fresh hC ho
+  have hexec : Lir.execList ρl mem ctx [stmt] = some (ρl.insert x res, mem) := by
+    simp [stmt, Lir.execList, Lir.Stmt.exec, Lir.Rhs.eval, hlaEval, hlbEval, heval]
+  have hstar := Lir.stmts_at (p := lp) (ctx := ctx) (rest := rest)
+    (pre := st.acc.reverse) (post := post) hF hB
+    (by simpa [stmt, List.reverse_cons, List.append_assoc] using hbody)
+    (by simp [stmt, Lir.Stmt.isCall]) hexec
+  simp only [List.length_reverse] at hstar
+  exact ⟨_, ρl.insert x res, by simpa [stmt, Nat.add_assoc] using hstar, by simp,
+    fun z _ hzx => Lir.env_insert_ne _ _ (Ne.symm hzx)⟩
+
+/-- **End-to-end LIR simulation of `primitiveRepBig` on `.word .w64 .toNat` / `.convert .w64`**
+targeting `.word` outputs from strict raw 64-bit operands: single `assign`, zero memory change,
+exact `UInt64.ofNat p`. -/
+theorem primitiveRepBig_word64_id_sim {f : FunId} {lp : Lir.Program} {ctx : Word}
+    {T : Tables} {procs : BigNatProcs} {fc : Fir.Rep.FunCert}
+    {sc : StrCtx} {bc : BigNatLitCtx} {sup fn : Nat} {F : Lir.Func} {off : Nat}
+    {starts : NatMap Nat} {C : List PBlock}
+    (hF : lp.funcs[fn]? = some F) (hH : Holds f F off starts C)
+    {st st' : St} {x : VReg} {wo : Src.WordOp} {a : Fir.Arg}
+    (hwo : wo = .toNat ∨ wo = .convert .w64)
+    (hrx : fc.varRep x = .word)
+    (hstrA : isStrictWord64Arg fc a = true)
+    (hrun : (primitiveRepBig f T procs fc sc bc x (.word .w64 wo) [a]).run st = .ok ((), st'))
+    (hC : Ext C st') (ho : Open st)
+    (ρl : Lir.Env) (mem : Memory) (rest : List Lir.Frame)
+    {p : Nat} (ha : StrictWord64Val fc ρl a p) :
+    ∃ c ρl',
+      Sem.Star (Lir.semStep lp) (Lir.atState mem ctx fn (off + st.cur) st.acc.length ρl rest) c
+        (Lir.atState mem ctx fn (off + st'.cur) st'.acc.length ρl' rest) ∧
+      ρl'[x]? = some (UInt64.ofNat p) ∧
+      ∀ z, z < sup → z ≠ x → ρl'[z]? = ρl[z]? := by
+  obtain ⟨la, hlaRun, hlaEval⟩ := operandRaw64Big_strict (f := f) (st := st) hstrA ha
+  have hfinRun : (finishRaw64Big x .word la).run st = .ok ((), st') := by
+    rcases hwo with rfl | rfl
+    · simp only [primitiveRepBig, hrx, bind, StateT.bind, StateT.run, Except.bind] at hrun
+      simp only [StateT.run] at hlaRun
+      rw [hlaRun] at hrun
+      exact hrun
+    · simp only [primitiveRepBig, hrx, beq_self_eq_true, ↓reduceIte, bind, StateT.bind,
+        StateT.run, Except.bind] at hrun
+      simp only [StateT.run] at hlaRun
+      rw [hlaRun] at hrun
+      exact hrun
+  exact finishRaw64Big_word_sim hF hH hfinRun hC ho ρl mem rest hlaEval
+
 end IxCC.Rt.BigNat

@@ -2333,42 +2333,113 @@ private theorem buildWrapperFunc_noNatOverflow {name : String} {params : List VR
       | tail _ hm => cases hm) hres
   · simp [hrc, throw, throwThe, MonadExceptOf.throw, Functor.map, Except.map] at h
 
+theorem emitSlowNatToNatValCompact_noNatOverflow (smallTag : Nat) (smallFieldRep : Fir.Rep)
+    (compactId? : Option FunId) (mark out sn : VReg) :
+    PreservesNoOvf (emitSlowNatToNatValCompact smallTag smallFieldRep compactId? mark out sn) := by
+  unfold emitSlowNatToNatValCompact
+  refine preserves_bind (preserves_temp _) fun _ =>
+    preserves_bind preserves_newLabel fun smallBlk =>
+    preserves_bind preserves_newLabel fun bigBlk =>
+    preserves_bind preserves_newLabel fun joinBlk =>
+    preserves_bind (preserves_close (by trivial)) fun _ =>
+    preserves_bind (preserves_openAt _ _) fun _ =>
+    preserves_bind preserves_freshReg fun f =>
+    preserves_bind (preserves_assign _ _) fun _ => ?_
+  have htail : PreservesNoOvf (do
+      openAt bigBlk
+      let lp ← freshReg
+      assign lp (.load .w64 .zero (mem sn (fieldOffset 0)))
+      match compactId? with
+      | some cid =>
+        let res ← freshReg
+        emit (.call [res] cid [.v mark, .v lp, .imm (UInt64.ofNat immortalRc)])
+        close (.jump ⟨.loc joinBlk, [.v res]⟩)
+      | none =>
+        let rc ← temp (.load .w32 .zero (mem lp 4))
+        let setRcBlk ← newLabel
+        let keepRcBlk ← newLabel
+        close (.br .eq rc (.imm 0) (loc setRcBlk) (loc keepRcBlk))
+        openAt setRcBlk
+        emit (.store .w32 (mem lp 4) (.imm 1))
+        close (.jump ⟨.loc joinBlk, [.v lp]⟩)
+        openAt keepRcBlk
+        close (.jump ⟨.loc joinBlk, [.v lp]⟩)
+      openAt joinBlk [out]) := by
+    cases compactId? <;> solve_no_ovf_step
+  dsimp only
+  split
+  · refine preserves_bind (preserves_temp _) fun _ => ?_
+    cases compactId? with
+    | none =>
+      exact preserves_bind (preserves_close (by trivial)) fun _ => htail
+    | some _ =>
+      exact preserves_bind preserves_freshReg fun _ =>
+        preserves_bind (preserves_emit _) fun _ =>
+        preserves_bind (preserves_close (by trivial)) fun _ => htail
+  · refine preserves_bind preserves_newLabel fun _ =>
+      preserves_bind preserves_newLabel fun _ =>
+      preserves_bind (preserves_close (by trivial)) fun _ =>
+      preserves_bind (preserves_openAt _ _) fun _ => ?_
+    cases compactId? with
+    | none =>
+      exact preserves_bind (preserves_close (by trivial)) fun _ =>
+        preserves_bind (preserves_openAt _ _) fun _ =>
+        preserves_bind (preserves_temp _) fun _ =>
+        preserves_bind (preserves_temp _) fun _ =>
+        preserves_bind (preserves_close (by trivial)) fun _ => htail
+    | some _ =>
+      exact preserves_bind preserves_freshReg fun _ =>
+        preserves_bind (preserves_emit _) fun _ =>
+        preserves_bind (preserves_close (by trivial)) fun _ =>
+        preserves_bind (preserves_openAt _ _) fun _ =>
+        preserves_bind (preserves_temp _) fun _ =>
+        preserves_bind (preserves_temp _) fun _ =>
+        preserves_bind preserves_freshReg fun _ =>
+        preserves_bind (preserves_emit _) fun _ =>
+        preserves_bind (preserves_close (by trivial)) fun _ => htail
+
 theorem mkBinNatWrapper_noNatOverflow {lib : CompiledBigNatLib} {name : String}
-    {callee : FunId} {conv : Lir.Conv} {lf : Lir.Func}
-    (h : mkBinNatWrapper lib name callee conv = .ok lf) : LirFuncNoOvf lf := by
+    {callee : FunId} {conv : Lir.Conv} {compactId? : Option FunId} {lf : Lir.Func}
+    (h : mkBinNatWrapper lib name callee conv compactId? = .ok lf) : LirFuncNoOvf lf := by
   unfold mkBinNatWrapper at h
   refine buildWrapperFunc_noNatOverflow ?_ h
   exact preserves_bind preserves_freshReg fun _ =>
     preserves_bind preserves_freshReg fun _ =>
     preserves_bind preserves_freshReg fun _ =>
     preserves_bind preserves_freshReg fun _ =>
+    preserves_bind preserves_freshReg fun _ =>
+    preserves_bind (preserves_assign _ _) fun _ =>
     preserves_bind (emitNatValToSlowNat_noNatOverflow ..) fun _ =>
     preserves_bind (emitNatValToSlowNat_noNatOverflow ..) fun _ =>
     preserves_bind (preserves_emit _) fun _ =>
-    preserves_bind (emitSlowNatToNatVal_noNatOverflow ..) fun _ =>
+    preserves_bind (emitSlowNatToNatValCompact_noNatOverflow ..) fun _ =>
     preserves_close (by trivial)
 
 theorem mkUnNatWrapper_noNatOverflow {lib : CompiledBigNatLib} {name : String}
-    {callee : FunId} {conv : Lir.Conv} {lf : Lir.Func}
-    (h : mkUnNatWrapper lib name callee conv = .ok lf) : LirFuncNoOvf lf := by
+    {callee : FunId} {conv : Lir.Conv} {compactId? : Option FunId} {lf : Lir.Func}
+    (h : mkUnNatWrapper lib name callee conv compactId? = .ok lf) : LirFuncNoOvf lf := by
   unfold mkUnNatWrapper at h
   refine buildWrapperFunc_noNatOverflow ?_ h
   exact preserves_bind preserves_freshReg fun _ =>
     preserves_bind preserves_freshReg fun _ =>
     preserves_bind preserves_freshReg fun _ =>
+    preserves_bind preserves_freshReg fun _ =>
+    preserves_bind (preserves_assign _ _) fun _ =>
     preserves_bind (emitNatValToSlowNat_noNatOverflow ..) fun _ =>
     preserves_bind (preserves_emit _) fun _ =>
-    preserves_bind (emitSlowNatToNatVal_noNatOverflow ..) fun _ =>
+    preserves_bind (emitSlowNatToNatValCompact_noNatOverflow ..) fun _ =>
     preserves_close (by trivial)
 
 theorem mkOptBinNatWrapper_noNatOverflow {lib : CompiledBigNatLib} {name : String}
-    {callee : FunId} {conv : Lir.Conv} {lf : Lir.Func}
-    (h : mkOptBinNatWrapper lib name callee conv = .ok lf) : LirFuncNoOvf lf := by
+    {callee : FunId} {conv : Lir.Conv} {compactId? : Option FunId} {lf : Lir.Func}
+    (h : mkOptBinNatWrapper lib name callee conv compactId? = .ok lf) : LirFuncNoOvf lf := by
   unfold mkOptBinNatWrapper at h
   refine buildWrapperFunc_noNatOverflow ?_ h
   exact preserves_bind preserves_freshReg fun _ =>
     preserves_bind preserves_freshReg fun _ =>
     preserves_bind preserves_freshReg fun _ =>
+    preserves_bind preserves_freshReg fun _ =>
+    preserves_bind (preserves_assign _ _) fun _ =>
     preserves_bind (emitNatValToSlowNat_noNatOverflow ..) fun _ =>
     preserves_bind (emitNatValToSlowNat_noNatOverflow ..) fun _ =>
     preserves_bind (preserves_emit _) fun _ =>
@@ -2380,23 +2451,31 @@ theorem mkOptBinNatWrapper_noNatOverflow {lib : CompiledBigNatLib} {name : Strin
     preserves_bind preserves_freshReg fun _ =>
     preserves_bind (preserves_assign _ _) fun _ =>
     preserves_bind preserves_freshReg fun _ =>
-    preserves_bind (emitSlowNatToNatVal_noNatOverflow ..) fun _ =>
+    preserves_bind (emitSlowNatToNatValCompact_noNatOverflow ..) fun _ =>
     preserves_close (by trivial)
 
 theorem mkCmpNatWrapper_noNatOverflow {lib : CompiledBigNatLib} {name : String}
-    {callee : FunId} {tWord fWord : Word} {conv : Lir.Conv} {lf : Lir.Func}
-    (h : mkCmpNatWrapper lib name callee tWord fWord conv = .ok lf) : LirFuncNoOvf lf := by
+    {callee : FunId} {tWord fWord : Word} {conv : Lir.Conv} {compactId? : Option FunId} {lf : Lir.Func}
+    (h : mkCmpNatWrapper lib name callee tWord fWord conv compactId? = .ok lf) : LirFuncNoOvf lf := by
   unfold mkCmpNatWrapper at h
   refine buildWrapperFunc_noNatOverflow ?_ h
-  exact preserves_bind preserves_freshReg fun _ =>
+  refine preserves_bind preserves_freshReg fun _ =>
     preserves_bind preserves_freshReg fun _ =>
     preserves_bind preserves_freshReg fun _ =>
     preserves_bind preserves_freshReg fun _ =>
-    preserves_bind (emitNatValToSlowNat_noNatOverflow ..) fun _ =>
-    preserves_bind (emitNatValToSlowNat_noNatOverflow ..) fun _ =>
-    preserves_bind (preserves_emit _) fun _ =>
+    preserves_bind preserves_freshReg fun _ =>
     preserves_bind (preserves_assign _ _) fun _ =>
-    preserves_close (by trivial)
+    preserves_bind (emitNatValToSlowNat_noNatOverflow ..) fun _ =>
+    preserves_bind (emitNatValToSlowNat_noNatOverflow ..) fun _ =>
+    preserves_bind (preserves_emit _) fun _ => ?_
+  cases compactId? with
+  | none =>
+    exact preserves_bind (preserves_assign _ _) fun _ => preserves_close (by trivial)
+  | some _ =>
+    exact preserves_bind preserves_freshReg fun _ =>
+      preserves_bind (preserves_emit _) fun _ =>
+      preserves_bind (preserves_assign _ _) fun _ =>
+      preserves_close (by trivial)
 
 theorem mkToDecimalWrapper_noNatOverflow {lib : CompiledBigNatLib} {name : String}
     {callee : FunId} {conv : Lir.Conv} {lf : Lir.Func}
