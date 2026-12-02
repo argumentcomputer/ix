@@ -823,6 +823,15 @@ mod tests {
         dest
       }
 
+      fn hint1(
+        &mut self,
+        channel: &str,
+        key_type: Type,
+        key: Vec<usize>,
+      ) -> usize {
+        self.hint(channel, key_type, Type::Field, key, 1)[0]
+      }
+
       fn assert_lit(&mut self, reg: usize, expected: u64, msg: &str) {
         let rhs = self.lit(expected);
         self.code.push(Instruction::AssertEq {
@@ -840,34 +849,15 @@ mod tests {
       let mut b = ProgBuilder { code: Vec::new(), next: 8 };
 
       let zero = b.lit(0);
-      let cl = b.hint(
-        ixvm::PARAMS_CLAIM_LEN_CHANNEL,
-        Type::Field,
-        Type::Field,
-        vec![zero],
-        1,
-      )[0];
+      let cl = b.hint1(ixvm::PARAMS_CLAIM_LEN_CHANNEL, Type::Field, vec![zero]);
       b.assert_lit(cl, claim_len, "binding claim_len mismatch");
-      let cb0 = b.hint(
-        "ixvm.io.read",
-        pair.clone(),
-        Type::Field,
-        vec![zero, zero],
-        1,
-      )[0];
+      let cb0 = b.hint1("ixvm.io.read", pair.clone(), vec![zero, zero]);
       b.assert_lit(cb0, claim_b0, "binding claim byte 0 mismatch");
 
-      for (ch, expected) in
-        [(1u64, 0u64), (2, 108), (3, 0), (4, 0), (6, 1), (7, 0)]
-      {
+      let counts = [(1u64, 0u64), (2, 108), (3, 0), (4, 0), (6, 1), (7, 0)];
+      for (ch, expected) in counts {
         let ch_r = b.lit(ch);
-        let cnt = b.hint(
-          ixvm::PARAMS_COUNT_CHANNEL,
-          Type::Field,
-          Type::Field,
-          vec![ch_r],
-          1,
-        )[0];
+        let cnt = b.hint1(ixvm::PARAMS_COUNT_CHANNEL, Type::Field, vec![ch_r]);
         b.assert_lit(cnt, expected, "binding channel count mismatch");
       }
 
@@ -907,13 +897,7 @@ mod tests {
       );
       b.assert_lit(s107[0], const107_off_u64, "const[107] off");
       b.assert_lit(s107[1], const107_len_u64, "const[107] len");
-      let b107 = b.hint(
-        "ixvm.io.read",
-        pair.clone(),
-        Type::Field,
-        vec![ch2_r, s107[0]],
-        1,
-      )[0];
+      let b107 = b.hint1("ixvm.io.read", pair.clone(), vec![ch2_r, s107[0]]);
       b.assert_lit(b107, const107_b0, "const[107] byte 0");
 
       let ch6_r = b.lit(6);
@@ -940,13 +924,7 @@ mod tests {
       b.assert_lit(sr[1], role_len_u64, "role len mismatch");
       for (off, expected) in [0xe8u64, 0x03, 2, 108].into_iter().enumerate() {
         let off_r = b.lit(u64::try_from(off).unwrap());
-        let rb = b.hint(
-          "ixvm.io.read",
-          pair.clone(),
-          Type::Field,
-          vec![ch6_r, off_r],
-          1,
-        )[0];
+        let rb = b.hint1("ixvm.io.read", pair.clone(), vec![ch6_r, off_r]);
         b.assert_lit(rb, expected, "role header byte mismatch");
       }
 
