@@ -1,4 +1,4 @@
-import Ix.Cert.MultiStark.FixedTables
+import Ix.Cert.MultiStark.FixedTablesLowering
 import Aiur.Tiling.Ixa
 
 /-! # The Lean mirror of Aiur's fixed tables against Rust's (`fixed-tables`)
@@ -12,6 +12,10 @@ import Aiur.Tiling.Ixa
 * `crates/aiur/tests/fixtures/fixed-tables-key.{ixa,txt,vk}`: a program with one fixed table and
   its batch verifying key, on which the key consumer's check runs: the template system accepts
   the fixed traces (`fixedTraceOk`) and the key's commitment is their root (`fixedRoot`).
+
+Every program is also checked to have the table shape `Source.shapeOk` decides, the hypothesis
+under which `Ix.Cert.MultiStark.FixedTablesLowering` relates the fixed tables to the lowered
+fixed-table circuits.
 
 `IX_FIXED_TABLES_REAL=<package.ixa>:<tables.txt>:<key.vk>[,…]` compares the tables of other
 programs (Rust's dumps: `AIUR_DUMP_FIXED_TABLES` in the Rust test) and runs the whole check of the
@@ -45,6 +49,11 @@ def parseDump (s : String) : Except String (Array (Nat × Nat × Array (Array Na
         i := i + 1
     out := out.push (h, w, rows)
   return out
+
+/-- The source of a compiled package. -/
+def sourceOf (bytes : ByteArray) : Except String Source := do
+  let pkg ← Aiur.Tiling.Ixa.decodePackage (F := Nat) Goldilocks.order bytes
+  return Source.ofBytecode pkg.program.bytecode
 
 /-- The fixed tables of a compiled package. -/
 def tablesOf (bytes : ByteArray) : Except String (Array Table) := do
@@ -81,6 +90,11 @@ def checkProgram (label : String) (package dump : System.FilePath) (key? : Optio
   let tables ← IO.ofExcept (tablesOf (← IO.FS.readBinFile package))
   let rust ← IO.ofExcept (parseDump (← IO.FS.readFile dump))
   let mut failures := (differences tables rust).map (s!"{label}: " ++ ·)
+  let source ← IO.ofExcept (sourceOf (← IO.FS.readBinFile package))
+  let shape := source.shapeOk
+  IO.println s!"[fixed-tables] {label}: shapeOk {shape}"
+  unless shape do
+    failures := failures.push s!"{label}: a map's tables have rows of the wrong width (shapeOk)"
   IO.println s!"[fixed-tables] {label}: {tables.size} tables \
     {tables.map fun t => (t.height, t.width)}, compared with Rust in {(← IO.monoMsNow) - t0} ms"
   if let some keyPath := key? then
