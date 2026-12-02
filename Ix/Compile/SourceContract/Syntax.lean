@@ -3,12 +3,13 @@ module
 public import Lean
 
 /-!
-# Scoped `@`-prefixed mode keyword grammar
+# Scoped `@[...]` mode attribute grammar
 
-All modifier atoms use `atomic ("@" >> checkNoWsBefore ... >> nonReservedSymbol w)`
-so ZERO tokens are added to Lean's global `TokenTable`. Parsers are NOT registered
-globally here; `Ix.Compile.SourceContract.Elab` registers them `scoped` under
-`namespace Ix.Modes` (`open scoped Ix.Modes`).
+All modifier atoms use `atomic ("@[" >> sepBy1 ... "," >> "]")` with
+`nonReservedSymbol` so ZERO tokens are added to Lean's global `TokenTable`
+(`"@["`, `","`, and `"]"` are already built-in Lean tokens). Parsers are NOT
+registered globally here; `Ix.Compile.SourceContract.Elab` registers them `scoped`
+under `namespace Ix.Modes` (`open scoped Ix.Modes`).
 -/
 
 public meta section
@@ -17,32 +18,44 @@ namespace Ix.Compile.SourceSyntax
 
 open Lean Parser
 
-/-- Parse an `@`-prefixed mode keyword without adding any token to `TokenTable`. -/
+/-- Parse a mode keyword without adding any token to `TokenTable`. -/
 @[expose] def modeKw (w : String) : Parser :=
-  atomic ("@" >> checkNoWsBefore "no space after @" >> nonReservedSymbol w)
+  nonReservedSymbol w
 
 /-! ### Mode prefixes -/
 
 @[expose] def binderModeAtom := leading_parser
   modeKw "borrowed" <|> modeKw "unique" <|> modeKw "once" <|> modeKw "erased"
 
-@[expose] def binderModePrefix := leading_parser many1 binderModeAtom
+@[expose] def binderModeAttr := leading_parser
+  atomic ("@[" >> sepBy1 binderModeAtom "," >> "]")
+
+@[expose] def binderModePrefix := leading_parser many1 binderModeAttr
 
 @[expose] def resultModeAtom := leading_parser
   modeKw "borrowed" <|> modeKw "unique" <|> modeKw "once" <|> modeKw "erased"
 
-@[expose] def resultModePrefix := leading_parser many1 resultModeAtom
+@[expose] def resultModeAttr := leading_parser
+  atomic ("@[" >> sepBy1 resultModeAtom "," >> "]")
+
+@[expose] def resultModePrefix := leading_parser many1 resultModeAttr
 
 @[expose] def letModeAtom := leading_parser
   modeKw "borrowed" <|> modeKw "unique" <|> modeKw "once" <|> modeKw "erased" <|> modeKw "borrow"
 
-@[expose] def letModePrefix := leading_parser many1 letModeAtom
+@[expose] def letModeAttr := leading_parser
+  atomic ("@[" >> sepBy1 letModeAtom "," >> "]")
+
+@[expose] def letModePrefix := leading_parser many1 letModeAttr
 
 @[expose] def fieldModeAtom := leading_parser
   modeKw "shared" <|> modeKw "erased" <|>
   modeKw "borrowed" <|> modeKw "unique" <|> modeKw "once" <|> modeKw "borrow"
 
-@[expose] def fieldModePrefix := leading_parser many1 fieldModeAtom
+@[expose] def fieldModeAttr := leading_parser
+  atomic ("@[" >> sepBy1 fieldModeAtom "," >> "]")
+
+@[expose] def fieldModePrefix := leading_parser many1 fieldModeAttr
 
 /-! ### Annotated binders (all 4 bracket kinds, multi-name groups, optional `: T`) -/
 
@@ -147,10 +160,10 @@ open Lean Parser
 @[expose] def doAnnotatedLet := leading_parser
   "let " >> atomic letModePrefix >> Term.binderIdent >> Term.optType >> " := " >> termParser
 
-/-! ### Structure & inductive fields (`@shared`, `@erased`) -/
+/-! ### Structure & inductive fields (`@[shared]`, `@[erased]`) -/
 
 @[expose] def structAnnotatedSimpleField := leading_parser
-  atomic (Command.declModifiers true >> fieldModePrefix) >> ident >>
+  atomic (optional Command.docComment >> optional Command.visibility >> fieldModePrefix) >> ident >>
   Command.optDeclSig >> optional (Term.binderTactic <|> Term.binderDefault)
 
 @[expose] def structAnnotatedExplicitBinder := leading_parser

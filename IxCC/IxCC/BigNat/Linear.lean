@@ -11,12 +11,12 @@ bit/limb shifts, and base-2 logarithm on canonical little-endian `Array UInt64`.
   over `Array UInt64` using exclusively `LimbOps` (`addCarry64`, `subBorrow64`,
   `clz64`), `UInt64` word ops, and small `Nat` indices `< 2^63`. Zero `Nat`
   literals `≥ 2^63`, zero `toNat` calls in runtime code.
-- **Ownership contract (for Wave 3 `@unique` / `@borrowed` compilation):**
+- **Ownership contract (for Wave 3 `@[unique]` / `@[borrowed]` compilation):**
   - `cmp`, `beq`, `ble`, `blt`, `add`, `sub`, `subRaw`, `land`, `lor`, `xor`,
-    `shiftLeft`, `shiftRight`, `shiftLimbs`, `log2` — `@borrowed` operands;
-    freshly allocated output accumulators are threaded `@unique` through
+    `shiftLeft`, `shiftRight`, `shiftLimbs`, `log2` — `@[borrowed]` operands;
+    freshly allocated output accumulators are threaded `@[unique]` through
     tail-recursive loops.
-  - `pred (@unique a : Array UInt64) : Array UInt64` — updates limbs in place
+  - `pred (@[unique] a : Array UInt64) : Array UInt64` — updates limbs in place
     via `Array.set` / `Array.pop`.
 
 ## References
@@ -34,7 +34,7 @@ namespace IxCC.BigNat
 
 /-! ### Comparison (`cmp`, `beq`, `ble`, `blt`) -/
 
-/-- Compare limbs `k - 1` down to `0` lexicographically (`@borrowed a`, `@borrowed b`). -/
+/-- Compare limbs `k - 1` down to `0` lexicographically (`@[borrowed] a`, `@[borrowed] b`). -/
 def cmpLoop (a b : Array UInt64) : Nat → Ordering
   | 0 => .eq
   | k + 1 =>
@@ -44,25 +44,25 @@ def cmpLoop (a b : Array UInt64) : Nat → Ordering
     else if va > vb then .gt
     else cmpLoop a b k
 
-/-- Compare two canonical (`WF`) `BigNat`s (`@borrowed a`, `@borrowed b`). -/
+/-- Compare two canonical (`WF`) `BigNat`s (`@[borrowed] a`, `@[borrowed] b`). -/
 def cmp (a b : Array UInt64) : Ordering :=
   if a.size < b.size then .lt
   else if a.size > b.size then .gt
   else cmpLoop a b a.size
 
-/-- Canonical equality (`@borrowed a`, `@borrowed b`). -/
+/-- Canonical equality (`@[borrowed] a`, `@[borrowed] b`). -/
 @[inline] def beq (a b : Array UInt64) : Bool :=
   match cmp a b with
   | .eq => true
   | _ => false
 
-/-- Canonical `≤` (`@borrowed a`, `@borrowed b`). -/
+/-- Canonical `≤` (`@[borrowed] a`, `@[borrowed] b`). -/
 @[inline] def ble (a b : Array UInt64) : Bool :=
   match cmp a b with
   | .gt => false
   | _ => true
 
-/-- Canonical `<` (`@borrowed a`, `@borrowed b`). -/
+/-- Canonical `<` (`@[borrowed] a`, `@[borrowed] b`). -/
 @[inline] def blt (a b : Array UInt64) : Bool :=
   match cmp a b with
   | .lt => true
@@ -70,7 +70,7 @@ def cmp (a b : Array UInt64) : Ordering :=
 
 /-! ### Addition (`add`) -/
 
-/-- Tail-recursive carry-propagation loop over `n` limbs (`@borrowed a`, `@borrowed b`, `@unique acc`). -/
+/-- Tail-recursive carry-propagation loop over `n` limbs (`@[borrowed] a`, `@[borrowed] b`, `@[unique] acc`). -/
 def addLoop (a b : Array UInt64) (n i : Nat) (carry : Bool) (acc : Array UInt64) : Array UInt64 :=
   if _h : i < n then
     let (lo, c') := addCarry64 (getLimb a i) (getLimb b i) carry
@@ -86,7 +86,7 @@ def add (a b : Array UInt64) : Array UInt64 :=
 
 /-! ### Truncating Subtraction (`subRaw`, `sub`) and Predecessor (`pred`) -/
 
-/-- Tail-recursive borrow-propagation loop over `n` limbs (`@borrowed a`, `@borrowed b`, `@unique acc`). -/
+/-- Tail-recursive borrow-propagation loop over `n` limbs (`@[borrowed] a`, `@[borrowed] b`, `@[unique] acc`). -/
 def subLoop (a b : Array UInt64) (n i : Nat) (borrow : Bool) (acc : Array UInt64) :
     Array UInt64 × Bool :=
   if _h : i < n then
@@ -103,7 +103,7 @@ def subRaw (a b : Array UInt64) : Array UInt64 :=
   if borrow then #[] else normalize acc
 
 /-- Truncating subtraction on canonical (`WF`) `BigNat`s, with zero-allocation fast
-exit when `a ≤ b` (`@borrowed a`, `@borrowed b`). -/
+exit when `a ≤ b` (`@[borrowed] a`, `@[borrowed] b`). -/
 def sub (a b : Array UInt64) : Array UInt64 :=
   match cmp a b with
   | .lt => #[]
@@ -112,7 +112,7 @@ def sub (a b : Array UInt64) : Array UInt64 :=
     let (acc, borrow) := subLoop a b a.size 0 false (Array.mkEmpty a.size)
     if borrow then #[] else normalize acc
 
-/-- In-place borrow chain for `pred` (`@unique a`). -/
+/-- In-place borrow chain for `pred` (`@[unique] a`). -/
 def predLoop (a : Array UInt64) (i : Nat) : Array UInt64 :=
   if h : i < a.size then
     let v := a[i]
@@ -125,7 +125,7 @@ def predLoop (a : Array UInt64) (i : Nat) : Array UInt64 :=
     #[]
 termination_by a.size - i
 
-/-- Truncating predecessor (`pred 0 = 0`, in-place on `@unique a`). -/
+/-- Truncating predecessor (`pred 0 = 0`, in-place on `@[unique] a`). -/
 def pred (a : Array UInt64) : Array UInt64 :=
   if a.size == 0 then #[] else predLoop a 0
 
@@ -137,7 +137,7 @@ def landLoop (a b : Array UInt64) (n i : Nat) (acc : Array UInt64) : Array UInt6
   else acc
 termination_by n - i
 
-/-- Bitwise AND (`@borrowed a`, `@borrowed b`). -/
+/-- Bitwise AND (`@[borrowed] a`, `@[borrowed] b`). -/
 def land (a b : Array UInt64) : Array UInt64 :=
   let n := if a.size ≤ b.size then a.size else b.size
   normalize (landLoop a b n 0 (Array.mkEmpty n))
@@ -148,7 +148,7 @@ def lorLoop (a b : Array UInt64) (n i : Nat) (acc : Array UInt64) : Array UInt64
   else acc
 termination_by n - i
 
-/-- Bitwise OR (`@borrowed a`, `@borrowed b`). -/
+/-- Bitwise OR (`@[borrowed] a`, `@[borrowed] b`). -/
 def lor (a b : Array UInt64) : Array UInt64 :=
   let n := if a.size ≤ b.size then b.size else a.size
   normalize (lorLoop a b n 0 (Array.mkEmpty n))
@@ -159,21 +159,21 @@ def xorLoop (a b : Array UInt64) (n i : Nat) (acc : Array UInt64) : Array UInt64
   else acc
 termination_by n - i
 
-/-- Bitwise XOR (`@borrowed a`, `@borrowed b`). -/
+/-- Bitwise XOR (`@[borrowed] a`, `@[borrowed] b`). -/
 def xor (a b : Array UInt64) : Array UInt64 :=
   let n := if a.size ≤ b.size then b.size else a.size
   normalize (xorLoop a b n 0 (Array.mkEmpty n))
 
 /-! ### Shifts (`shiftLimbs`, `shiftLeft`, `shiftRight`) and `log2` -/
 
-/-- Copy `a[0 .. a.size)` onto the end of `acc` (`@borrowed a`, `@unique acc`). -/
+/-- Copy `a[0 .. a.size)` onto the end of `acc` (`@[borrowed] a`, `@[unique] acc`). -/
 def copyAppendLoop (a : Array UInt64) (i : Nat) (acc : Array UInt64) : Array UInt64 :=
   if h : i < a.size then
     copyAppendLoop a (i + 1) (acc.push a[i])
   else acc
 termination_by a.size - i
 
-/-- Multiply by `(2^64)^k` by prepending `k` zero limbs (`@borrowed a`). -/
+/-- Multiply by `(2^64)^k` by prepending `k` zero limbs (`@[borrowed] a`). -/
 def shiftLimbs (a : Array UInt64) (k : Nat) : Array UInt64 :=
   let a' := normalize a
   if a'.size == 0 then #[]
@@ -194,7 +194,7 @@ def shiftLeftBitLoop (a : Array UInt64) (b invB : UInt64) (i : Nat)
     if carry == 0 then acc else acc.push carry
 termination_by a.size - i
 
-/-- Left shift by `s` bits (`toNat (shiftLeft a s) = toNat a <<< s`, `@borrowed a`). -/
+/-- Left shift by `s` bits (`toNat (shiftLeft a s) = toNat a <<< s`, `@[borrowed] a`). -/
 def shiftLeft (a : Array UInt64) (s : Nat) : Array UInt64 :=
   let a' := normalize a
   if a'.size == 0 then #[]
@@ -210,7 +210,7 @@ def shiftLeft (a : Array UInt64) (s : Nat) : Array UInt64 :=
       let invB := (64 : UInt64) - b
       normalize (shiftLeftBitLoop a' b invB 0 0 acc)
 
-/-- Copy limbs `a[wordShift + i]` for `i < outLen` (`@borrowed a`, `@unique acc`). -/
+/-- Copy limbs `a[wordShift + i]` for `i < outLen` (`@[borrowed] a`, `@[unique] acc`). -/
 def shiftRightWordLoop (a : Array UInt64) (wordShift outLen i : Nat)
     (acc : Array UInt64) : Array UInt64 :=
   if _h : i < outLen then
@@ -228,7 +228,7 @@ def shiftRightBitLoop (a : Array UInt64) (wordShift outLen : Nat) (b invB : UInt
   else acc
 termination_by outLen - i
 
-/-- Right shift by `s` bits (`toNat (shiftRight a s) = toNat a >>> s`, `@borrowed a`). -/
+/-- Right shift by `s` bits (`toNat (shiftRight a s) = toNat a >>> s`, `@[borrowed] a`). -/
 def shiftRight (a : Array UInt64) (s : Nat) : Array UInt64 :=
   if s == 0 then normalize a
   else
@@ -244,7 +244,7 @@ def shiftRight (a : Array UInt64) (s : Nat) : Array UInt64 :=
         let invB := (64 : UInt64) - b
         normalize (shiftRightBitLoop a wordShift outLen b invB 0 (Array.mkEmpty outLen))
 
-/-- Fast small-bit left shift (`0 ≤ s < 64`, zero `wordShift`/`div`/`mod`, `@borrowed a`). -/
+/-- Fast small-bit left shift (`0 ≤ s < 64`, zero `wordShift`/`div`/`mod`, `@[borrowed] a`). -/
 def shiftLeftSmall (a : Array UInt64) (s : Nat) : Array UInt64 :=
   if s == 0 then normalize a
   else
@@ -252,7 +252,7 @@ def shiftLeftSmall (a : Array UInt64) (s : Nat) : Array UInt64 :=
     let invB := (64 : UInt64) - b
     normalize (shiftLeftBitLoop a b invB 0 0 (Array.mkEmpty (a.size + 1)))
 
-/-- Fast small-bit right shift (`0 ≤ s < 64`, zero `wordShift`/`div`/`mod`, `@borrowed a`). -/
+/-- Fast small-bit right shift (`0 ≤ s < 64`, zero `wordShift`/`div`/`mod`, `@[borrowed] a`). -/
 def shiftRightSmall (a : Array UInt64) (s : Nat) : Array UInt64 :=
   if s == 0 then normalize a
   else
@@ -260,7 +260,7 @@ def shiftRightSmall (a : Array UInt64) (s : Nat) : Array UInt64 :=
     let invB := (64 : UInt64) - b
     normalize (shiftRightBitLoop a 0 a.size b invB 0 (Array.mkEmpty a.size))
 
-/-- Base-2 floor logarithm matching `Nat.log2` (`log2 0 = 0`, `@borrowed a`). -/
+/-- Base-2 floor logarithm matching `Nat.log2` (`log2 0 = 0`, `@[borrowed] a`). -/
 def log2 (a : Array UInt64) : Nat :=
   if h : a.size = 0 then 0
   else
@@ -302,13 +302,13 @@ theorem size_add_le (a b : Array UInt64) :
 /-! ### Stage 2 In-Place Unique-COW Limb Operations & Fast 1-Bit Shifts -/
 
 /-- Copy `src` into a freshly allocated array of `max src.size target` limbs, zero-padded.
-Always allocates a fresh unique buffer of exact final capacity (`@borrowed src`). -/
+Always allocates a fresh unique buffer of exact final capacity (`@[borrowed] src`). -/
 def copyIntoZeros (src : Array UInt64) (target : Nat) : Array UInt64 :=
   let sz := if src.size < target then target else src.size
   let acc := copyAppendLoop src 0 (Array.mkEmpty sz)
   if src.size < target then padZerosLoop (target - src.size) acc else acc
 
-/-- Propagate carry `1` starting at index `idx` into `@unique acc` in place
+/-- Propagate carry `1` starting at index `idx` into `@[unique] acc` in place
 (structural recursion on `rem = acc.size - idx`). -/
 def addCarryAtLoop (acc : Array UInt64) (idx : Nat) : Nat → Array UInt64
   | 0 => acc.push 1
@@ -317,7 +317,7 @@ def addCarryAtLoop (acc : Array UInt64) (idx : Nat) : Nat → Array UInt64
     if v == 0 then addCarryAtLoop (setLimb acc idx 0) (idx + 1) rem
     else setLimb acc idx v
 
-/-- Add `b[i .. i + rem)` into `@unique acc` starting at `off + i` in place. -/
+/-- Add `b[i .. i + rem)` into `@[unique] acc` starting at `off + i` in place. -/
 def addAtLoop (acc b : Array UInt64) (off i : Nat) (carry : Bool) : Nat → Array UInt64
   | 0 => if carry then addCarryAtLoop acc (off + i) (acc.size - (off + i)) else acc
   | rem + 1 =>
@@ -325,7 +325,7 @@ def addAtLoop (acc b : Array UInt64) (off i : Nat) (carry : Bool) : Nat → Arra
     let (lo, c') := addCarry64 (getLimb acc idx) (getLimb b i) carry
     addAtLoop (setLimb acc idx lo) b off (i + 1) c' rem
 
-/-- In-place shifted addition: computes `acc + b * (2^64)^off`, mutating `@unique acc`
+/-- In-place shifted addition: computes `acc + b * (2^64)^off`, mutating `@[unique] acc`
 in place (padding only if `acc.size < off + b.size`; caller calls `normalize` once). -/
 def addAtInPlace (acc b : Array UInt64) (off : Nat) : Array UInt64 :=
   if b.size == 0 then acc
@@ -333,11 +333,11 @@ def addAtInPlace (acc b : Array UInt64) (off : Nat) : Array UInt64 :=
     let acc0 := padZeros acc (off + b.size)
     addAtLoop acc0 b off 0 false b.size
 
-/-- In-place addition `acc + b`, mutating `@unique acc` in place (unnormalized). -/
+/-- In-place addition `acc + b`, mutating `@[unique] acc` in place (unnormalized). -/
 @[inline] def addInPlace (acc b : Array UInt64) : Array UInt64 :=
   addAtInPlace acc b 0
 
-/-- Propagate borrow `1` starting at index `idx` into `@unique acc` in place
+/-- Propagate borrow `1` starting at index `idx` into `@[unique] acc` in place
 (structural recursion on `rem = acc.size - idx`). -/
 def subBorrowAtLoop (acc : Array UInt64) (idx : Nat) : Nat → Array UInt64 × Bool
   | 0 => (acc, true)
@@ -346,7 +346,7 @@ def subBorrowAtLoop (acc : Array UInt64) (idx : Nat) : Nat → Array UInt64 × B
     if v == 0 then subBorrowAtLoop (setLimb acc idx maxWord64) (idx + 1) rem
     else (setLimb acc idx (v - 1), false)
 
-/-- Subtract `b[i .. i + rem)` from `@unique acc` starting at `off + i` in place. -/
+/-- Subtract `b[i .. i + rem)` from `@[unique] acc` starting at `off + i` in place. -/
 def subAtLoop (acc b : Array UInt64) (off i : Nat) (borrow : Bool) : Nat → Array UInt64 × Bool
   | 0 => if borrow then subBorrowAtLoop acc (off + i) (acc.size - (off + i)) else (acc, false)
   | rem + 1 =>
@@ -354,7 +354,7 @@ def subAtLoop (acc b : Array UInt64) (off i : Nat) (borrow : Bool) : Nat → Arr
     let (lo, b') := subBorrow64 (getLimb acc idx) (getLimb b i) borrow
     subAtLoop (setLimb acc idx lo) b off (i + 1) b' rem
 
-/-- In-place shifted subtraction: computes `acc - b * (2^64)^off`, mutating `@unique acc`
+/-- In-place shifted subtraction: computes `acc - b * (2^64)^off`, mutating `@[unique] acc`
 in place and returning `(res, borrowOut)`. -/
 def subAtInPlace (acc b : Array UInt64) (off : Nat) : Array UInt64 × Bool :=
   if b.size == 0 then (acc, false)
@@ -362,7 +362,7 @@ def subAtInPlace (acc b : Array UInt64) (off : Nat) : Array UInt64 × Bool :=
     let acc0 := padZeros acc (off + b.size)
     subAtLoop acc0 b off 0 false b.size
 
-/-- In-place truncating subtraction on `@unique acc` (`toNat (subInPlace acc b) = toNat acc - toNat b`). -/
+/-- In-place truncating subtraction on `@[unique] acc` (`toNat (subInPlace acc b) = toNat acc - toNat b`). -/
 def subInPlace (acc b : Array UInt64) : Array UInt64 :=
   let (res, borrow) := subAtInPlace acc b 0
   if borrow then #[] else normalize res
@@ -378,7 +378,7 @@ with `diff + b * q + carry = a + nextCarry * 2^64` and `nextCarry < 2^64` (zero 
   let b2 : UInt64 := if r2.2 then 1 else 0
   (r2.1, p.2 + c1 + b2)
 
-/-- Add `m * b[i .. i + rem) * (2^64)^off` into `@unique acc` in place. -/
+/-- Add `m * b[i .. i + rem) * (2^64)^off` into `@[unique] acc` in place. -/
 def addMul1AtLoop (acc b : Array UInt64) (off i : Nat) (m carry : UInt64) : Nat → Array UInt64
   | 0 =>
     if carry == 0 then acc
@@ -394,18 +394,18 @@ def addMul1AtLoop (acc b : Array UInt64) (off i : Nat) (m carry : UInt64) : Nat 
     let (lo, carry') := mulAddCarry64 m (getLimb b i) (getLimb acc idx) carry
     addMul1AtLoop (setLimb acc idx lo) b off (i + 1) m carry' rem
 
-/-- In-place multiply-accumulate `acc + m * b * (2^64)^off` (`@unique acc`, `@borrowed b`). -/
+/-- In-place multiply-accumulate `acc + m * b * (2^64)^off` (`@[unique] acc`, `@[borrowed] b`). -/
 def addMul1AtInPlace (acc b : Array UInt64) (m : UInt64) (off : Nat) : Array UInt64 :=
   if b.size == 0 || m == 0 then acc
   else
     let acc0 := padZeros acc (off + b.size)
     addMul1AtLoop acc0 b off 0 m 0 b.size
 
-/-- In-place multiply-accumulate `acc + m * b` (`@unique acc`, `@borrowed b`). -/
+/-- In-place multiply-accumulate `acc + m * b` (`@[unique] acc`, `@[borrowed] b`). -/
 @[inline] def addMul1InPlace (acc b : Array UInt64) (m : UInt64) : Array UInt64 :=
   addMul1AtInPlace acc b m 0
 
-/-- Subtract `m * b[i .. i + rem) * (2^64)^off` from `@unique acc` in place, returning
+/-- Subtract `m * b[i .. i + rem) * (2^64)^off` from `@[unique] acc` in place, returning
 `(res, borrowWord)` satisfying `toNat res + m * b * B^off = toNat acc + borrowWord * B^res.size`. -/
 def subMul1AtLoop (acc b : Array UInt64) (off i : Nat) (m carry : UInt64) :
     Nat → Array UInt64 × UInt64
@@ -426,7 +426,7 @@ def subMul1AtLoop (acc b : Array UInt64) (off i : Nat) (m carry : UInt64) :
     let (diff, carry') := subMulCarry64 (getLimb acc idx) (getLimb b i) m carry
     subMul1AtLoop (setLimb acc idx diff) b off (i + 1) m carry' rem
 
-/-- In-place multiply-subtract `acc - m * b * (2^64)^off` (`@unique acc`, `@borrowed b`),
+/-- In-place multiply-subtract `acc - m * b * (2^64)^off` (`@[unique] acc`, `@[borrowed] b`),
 returning `(res, borrowWord)` where `borrowWord == 0` iff no underflow occurred. -/
 def subMul1AtInPlace (acc b : Array UInt64) (m : UInt64) (off : Nat) : Array UInt64 × UInt64 :=
   if b.size == 0 || m == 0 then (acc, 0)
@@ -434,11 +434,11 @@ def subMul1AtInPlace (acc b : Array UInt64) (m : UInt64) (off : Nat) : Array UIn
     let acc0 := padZeros acc (off + b.size)
     subMul1AtLoop acc0 b off 0 m 0 b.size
 
-/-- In-place multiply-subtract `acc - m * b` (`@unique acc`, `@borrowed b`). -/
+/-- In-place multiply-subtract `acc - m * b` (`@[unique] acc`, `@[borrowed] b`). -/
 @[inline] def subMul1InPlace (acc b : Array UInt64) (m : UInt64) : Array UInt64 × UInt64 :=
   subMul1AtInPlace acc b m 0
 
-/-- Fast 1-bit left shift loop (`@borrowed a`, `@unique acc`). -/
+/-- Fast 1-bit left shift loop (`@[borrowed] a`, `@[unique] acc`). -/
 def shiftLeft1Loop (a : Array UInt64) (i : Nat) (carry : UInt64) (acc : Array UInt64) :
     Nat → Array UInt64
   | 0 => if carry == 0 then acc else acc.push carry
@@ -453,7 +453,7 @@ def shiftLeft1 (a : Array UInt64) : Array UInt64 :=
   if a.size == 0 then #[]
   else normalize (shiftLeft1Loop a 0 0 (Array.mkEmpty (a.size + 1)) a.size)
 
-/-- Fast 1-bit right shift loop (`@borrowed a`, `@unique acc`). -/
+/-- Fast 1-bit right shift loop (`@[borrowed] a`, `@[unique] acc`). -/
 def shiftRight1Loop (a : Array UInt64) (i : Nat) (acc : Array UInt64) : Nat → Array UInt64
   | 0 => acc
   | rem + 1 =>

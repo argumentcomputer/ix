@@ -10,7 +10,7 @@ driver for `lean --run`: each stdin line `ROOT ARG…` prints that root's
 value on those arguments.
 -/
 
-def ignoreFirst (@erased _n : Nat) (m : Nat) : Nat := m + 1
+def ignoreFirst (@[erased] _n : Nat) (m : Nat) : Nat := m + 1
 
 def entry (n : Nat) : Nat := ignoreFirst n n
 

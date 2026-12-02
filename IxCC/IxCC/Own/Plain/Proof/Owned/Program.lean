@@ -6,7 +6,7 @@ import IxCC.Own.Rc.Proof.LeakFreedom
 
 `checkContractOwned_refines` and `checkOwned_refines` have exactly the conclusions of the landed
 `checked_contract_program_refines` and `checked_program_refines`; their premise is the ownership
-checker instead of equality with the canonical producer's map. Full `@borrowed` + `@unique` +
+checker instead of equality with the canonical producer's map. Full `@[borrowed]` + `@[unique]` +
 `reset`/`reuse` programs are handled by `checkOwnedFull_export_refines` and
 `checkOwnedFull_export_reclaims`. Reclamation follows from refinement and the producer-independent
 heap-shape theorem (`call_heap_shape`), as it does today. -/
@@ -214,7 +214,7 @@ theorem checkContractOwnedFull_parts {F : Fir.Program} {candidate : Src.NatMap C
   simp only [checkContractOwned, Bool.and_eq_true] at h
   exact ⟨h.1.1.1.1, h.1.1.1.2, h.1.1.2, h.1.2, checkMapE_ok (except_isOk h.2)⟩
 
-/-- What the checker established (with arbitrary borrow masks, zero `@unique` signatures). -/
+/-- What the checker established (with arbitrary borrow masks, zero `@[unique]` signatures). -/
 theorem checkContractOwnedWith_parts {F : Fir.Program} {candidate : Src.NatMap Code}
     {borrows : BorrowSigs} (h : checkContractOwned F candidate borrows = true) :
     contractProgramDomain F = true ∧ checkBoolPins F = true ∧ borrowsValid F borrows = true ∧
@@ -233,7 +233,7 @@ theorem checkContractOwned_parts {F : Fir.Program} {candidate : Src.NatMap Code}
   exact ⟨d, p, fun f fd hf hfd => by
     simpa [Src.NatMap.getD, Src.NatMap.get?, Ctx.entryWith_all_false _ [] rfl] using b f fd hf hfd⟩
 
-/-- **The milestone-1 induction**, for an accepted map (with arbitrary `@borrowed` and `@unique` masks). -/
+/-- **The milestone-1 induction**, for an accepted map (with arbitrary `@[borrowed]` and `@[unique]` masks). -/
 theorem owned_refines {F : Fir.Program} {candidate : Src.NatMap Code}
     {borrows : BorrowSigs} {uniqs : UniqSigs}
     (checked : checkContractOwned F candidate borrows uniqs = true) :
@@ -241,7 +241,7 @@ theorem owned_refines {F : Fir.Program} {candidate : Src.NatMap Code}
   obtain ⟨domain, pins, _, _, bodies⟩ := checkContractOwnedFull_parts checked
   exact owned_refines_of domain (checkBoolPins_sound pins) bodies
 
-/-- **An accepted map with `@borrowed` and `@unique` signatures refines Fir's `evalCall`**. -/
+/-- **An accepted map with `@[borrowed]` and `@[unique]` signatures refines Fir's `evalCall`**. -/
 theorem checkContractOwnedFull_refines {F : Fir.Program} {candidate : Src.NatMap Code}
     {borrows : BorrowSigs} {uniqs : UniqSigs}
     (checked : checkContractOwned F candidate borrows uniqs = true) (k : Nat)
@@ -269,7 +269,7 @@ theorem checkOwnedFull_refines {F : Fir.Program} {candidate : Src.NatMap Code}
       (evalCall { source := F, bodies := candidate, borrows, uniqs } k f vs H) :=
   checkContractOwnedFull_refines (checkOwned_contract checked) k hf hd hb hbrw huniq
 
-/-- Exported entry points own all arguments and assume zero `@unique` preconditions
+/-- Exported entry points own all arguments and assume zero `@[unique]` preconditions
 (`borrowsValid` + `uniqsValid`), so external calls refine unconditionally. -/
 theorem checkOwnedFull_export_refines {F : Fir.Program} {candidate : Src.NatMap Code}
     {borrows : BorrowSigs} {uniqs : UniqSigs}
@@ -287,7 +287,7 @@ theorem checkOwnedFull_export_refines {F : Fir.Program} {candidate : Src.NatMap 
     (fun _ hm => by rw [selectBorrowedVals_all_false _ _ hallB] at hm; cases hm)
     (fun _ hm => by rw [selectUniqueVals_all_false _ _ _ hallU] at hm; cases hm)
 
-/-- **Reclamation for accepted maps with `@borrowed`, `@unique`, and `reset`/`reuse`** at any
+/-- **Reclamation for accepted maps with `@[borrowed]`, `@[unique]`, and `reset`/`reuse`** at any
 exported root. -/
 theorem checkOwnedFull_export_reclaims {F : Fir.Program} {candidate : Src.NatMap Code}
     {borrows : BorrowSigs} {uniqs : UniqSigs}
@@ -308,7 +308,7 @@ theorem checkOwnedFull_export_reclaims {F : Fir.Program} {candidate : Src.NatMap
   obtain ⟨released, dropped, dead⟩ := dropAll_reclaims heapShape balance
   exact ⟨v, after, released, success, den, dropped, dead⟩
 
-/-- **An accepted map with `@borrowed` signatures refines Fir's `evalCall`**. -/
+/-- **An accepted map with `@[borrowed]` signatures refines Fir's `evalCall`**. -/
 theorem checkContractOwnedWith_refines {F : Fir.Program} {candidate : Src.NatMap Code}
     {borrows : BorrowSigs} (checked : checkContractOwned F candidate borrows = true) (k : Nat)
     {f : Fir.FunId} (hf : f < F.size) {H : Heap} {external : Nat → Nat}
@@ -341,7 +341,7 @@ theorem checkOwnedWith_export_refines {F : Fir.Program} {candidate : Src.NatMap 
       (evalCall { source := F, bodies := candidate, borrows } k f vs H) :=
   checkOwnedFull_export_refines checked k hf hexp hd hb
 
-/-- **Reclamation for accepted maps with `@borrowed` signatures** at any exported root. -/
+/-- **Reclamation for accepted maps with `@[borrowed]` signatures** at any exported root. -/
 theorem checkOwnedWith_export_reclaims {F : Fir.Program} {candidate : Src.NatMap Code}
     {borrows : BorrowSigs} (checked : checkOwned F candidate borrows = true) (k : Nat)
     {f : Fir.FunId} (hf : f < F.size) (hexp : f ∈ F.exports) {H : Heap}

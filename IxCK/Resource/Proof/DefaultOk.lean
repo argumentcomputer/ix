@@ -10,7 +10,7 @@ and admissible inputs (`InputsOk P h params args`), never ends in a mode
 violation at any fuel.
 
 In an all-default program, no binder is erased, unique, borrowed, or once, no
-result mode is unique or borrowed, no constructor field is erased or `@shared`,
+result mode is unique or borrowed, no constructor field is erased or `@[shared]`,
 and no `.once` cell is ever allocated. Every heap write is append-only (preserving
 all existing cells and capabilities), every value in the heap, environments,
 statics, and strings is live and untainted (`ValOk`), and no monitor in `Eval.lean`

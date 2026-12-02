@@ -7,6 +7,6 @@ from probe `N03UniqueTwice`. Written for IxCC (Apache-2.0 OR MIT). The
 pinned ix rejects it; its verdict is recorded in `fixtures/ownership/verdicts.json`.
 -/
 
-def take (@unique xs : List Nat) : @unique List Nat := xs
+def take (@[unique] xs : List Nat) : @[unique] List Nat := xs
 
-def twice (@unique xs : List Nat) : List Nat × List Nat := (take xs, take xs)
+def twice (@[unique] xs : List Nat) : List Nat × List Nat := (take xs, take xs)

@@ -348,8 +348,8 @@ def checkRefusal (domain : Bool) (F : Fir.Program) (bodies : Src.NatMap Code)
 
 /-- **Certificate admission.** The program must be within the parameter total (checked first, from
 the program alone), the decoded map within the captured-work budget (linear), and the map accepted
-by the ownership checker, which judges any placement of `inc`/`dec`, `@borrowed`, `reset`/`reuse`,
-and `@unique` signatures (`Own.Plain.checkOwned`). -/
+by the ownership checker, which judges any placement of `inc`/`dec`, `@[borrowed]`, `reset`/`reuse`,
+and `@[unique]` signatures (`Own.Plain.checkOwned`). -/
 def admit (F : Fir.Program) (j : Json) (budget : Nat := Anf.maxCapturedWork)
     (params : Nat := Anf.maxParamTotal) : Except String Program := do
   checkParamTotal params F

@@ -2,7 +2,7 @@ import IxCC.Own.Plain.Syntax
 
 namespace IxCC.Own.Plain
 
-/-- Per-function parameter borrow masks (`true` = `@borrowed`, `false` = owned). -/
+/-- Per-function parameter borrow masks (`true` = `@[borrowed]`, `false` = owned). -/
 abbrev BorrowSigs := Src.NatMap (List Bool)
 
 /-- Per-function static uniqueness signatures: `(paramUniqueMask, resultUnique)`. -/

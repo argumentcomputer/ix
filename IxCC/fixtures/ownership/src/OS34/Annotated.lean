@@ -11,8 +11,8 @@ inductive Tree where
   | nil
   | node (l : Tree) (r : Tree)
 
-def leafPair (u : Unit) : @unique Tree := .node .nil .nil
+def leafPair (u : Unit) : @[unique] Tree := .node .nil .nil
 
-def keep (@unique t : Tree) : @unique Tree := t
+def keep (@[unique] t : Tree) : @[unique] Tree := t
 
-def entry (u : Unit) : @unique Tree := keep (leafPair u)
+def entry (u : Unit) : @[unique] Tree := keep (leafPair u)

@@ -7,8 +7,8 @@ from probe `OS28BorrowAccumulate`. Written for IxCC (Apache-2.0 OR MIT). The
 pinned ix rejects it; its verdict is recorded in `fixtures/ownership/verdicts.json`.
 -/
 
-def lenL (@borrowed v : List Nat) : Nat := v.length
+def lenL (@[borrowed] v : List Nat) : Nat := v.length
 
-def countAll (xs : List Nat) (@unique acc : Nat) : Nat :=
-  let @borrow v : List Nat := xs
+def countAll (xs : List Nat) (@[unique] acc : Nat) : Nat :=
+  let @[borrow] v : List Nat := xs
   acc + lenL v

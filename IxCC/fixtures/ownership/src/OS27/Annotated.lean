@@ -7,8 +7,8 @@ from probe `P29SharedLoan`. Written for IxCC (Apache-2.0 OR MIT). The
 pinned ix rejects it; its verdict is recorded in `fixtures/ownership/verdicts.json`.
 -/
 
-def sharedLoan (@unique owner : Nat) : Nat :=
-  let @borrow view : Nat := owner
+def sharedLoan (@[unique] owner : Nat) : Nat :=
+  let @[borrow] view : Nat := owner
   view
 
 def entry (n : Nat) : Nat := sharedLoan n

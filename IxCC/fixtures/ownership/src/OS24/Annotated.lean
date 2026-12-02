@@ -7,4 +7,4 @@ from probe `P09LocalLib`. Written for IxCC (Apache-2.0 OR MIT). The
 pinned ix rejects it; its verdict is recorded in `fixtures/ownership/verdicts.json`.
 -/
 
-def len (@borrowed xs : List Nat) : Nat := xs.length
+def len (@[borrowed] xs : List Nat) : Nat := xs.length

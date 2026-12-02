@@ -6156,7 +6156,44 @@ theorem tCaseBigE_spec {cx : BigCx} {nx : String} {rx retR : BigRep}
       obtain ⟨_, hle2, hcl2⟩ := bTrapE_ok_inv hcase (fun _ _ _ => rfl)
         (fun fuel r' _ => by cases fuel <;> cases r' with | bigNat => rfl | base rb => cases rb <;> rfl)
       exact ⟨hfbSpec.1.trans hle2, fun _ hret hda hfok _ _ => hcl2 hret hda hfok⟩
-    | w32 | w64 => exact False.elim (except_err_elim hcase rfl)
+    | w32 =>
+      obtain ⟨zBody, s2, hz, hcase⟩ := bBind_step_inv hcase
+      obtain ⟨sBody, s3, hs, hcase⟩ := bBind_step_inv hcase
+      simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hcase
+      obtain ⟨rfl, rfl⟩ := hcase
+      obtain ⟨hle2, _⟩ := hPickApp hz (fun e' s' ht =>
+        let ⟨_, hle, hcl⟩ := bTrapE_ok_inv ht (fun _ _ _ => rfl)
+          (fun fuel r' _ => by cases fuel <;> cases r' with | bigNat => rfl | base rb => cases rb <;> rfl)
+        ⟨hle, hcl⟩)
+      obtain ⟨hle3, _⟩ := hPickApp hs (fun e' s' ht =>
+        let ⟨_, hle, hcl⟩ := bTrapE_ok_inv ht (fun _ _ _ => rfl)
+          (fun fuel r' _ => by cases fuel <;> cases r' with | bigNat => rfl | base rb => cases rb <;> rfl)
+        ⟨hle, hcl⟩)
+      exact ⟨(hfbSpec.1.trans hle2).trans hle3, fun hcore => by cases hcore⟩
+    | w64 =>
+      obtain ⟨_, s1, h1, hcase⟩ := bBind_step_inv hcase
+      obtain ⟨zBody, s2, hz, hcase⟩ := bBind_step_inv hcase
+      obtain ⟨sBody, s3, hs, hcase⟩ := bBind_step_inv hcase
+      simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hcase
+      obtain ⟨rfl, rfl⟩ := hcase
+      have hle1 : BStateLe sFb s1 := by
+        have hst : ∀ (fM : BLowerM Unit), fM sFb = .ok ((), s1) →
+            (∀ s, fM s = .ok ((), { s with
+              base := { s.base with demand := { s.base.demand with needU64Bitwise := true } } })) →
+            BStateLe sFb s1 := fun _ hf hd => by
+          rw [hd] at hf; obtain ⟨_, rfl⟩ := Prod.mk.inj (Except.ok.inj hf)
+          exact ⟨⟨Nat.le_refl _, Nat.le_refl _, rfl, by constructor <;> first | exact id | (intro _; rfl)⟩,
+            by constructor <;> exact id⟩
+        exact hst _ h1 (fun _ => rfl)
+      obtain ⟨hle2, _⟩ := hPickApp hz (fun e' s' ht =>
+        let ⟨_, hle, hcl⟩ := bTrapE_ok_inv ht (fun _ _ _ => rfl)
+          (fun fuel r' _ => by cases fuel <;> cases r' with | bigNat => rfl | base rb => cases rb <;> rfl)
+        ⟨hle, hcl⟩)
+      obtain ⟨hle3, _⟩ := hPickApp hs (fun e' s' ht =>
+        let ⟨_, hle, hcl⟩ := bTrapE_ok_inv ht (fun _ _ _ => rfl)
+          (fun fuel r' _ => by cases fuel <;> cases r' with | bigNat => rfl | base rb => cases rb <;> rfl)
+        ⟨hle, hcl⟩)
+      exact ⟨((hfbSpec.1.trans hle1).trans hle2).trans hle3, fun hcore => by cases hcore⟩
 
 /-- Join-point environment core-rep and clean-name invariant. -/
 def BJEnvCoreOk (jenv : List BJEntry) : Prop :=

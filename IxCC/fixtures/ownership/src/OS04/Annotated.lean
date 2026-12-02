@@ -7,7 +7,7 @@ from probe `P31LenErasedType`. Written for IxCC (Apache-2.0 OR MIT). The
 pinned ix rejects it; its verdict is recorded in `fixtures/ownership/verdicts.json`.
 -/
 
-def len {@erased α : Type} (xs : List α) : Nat :=
+def len {@[erased] α : Type} (xs : List α) : Nat :=
   match xs with
   | [] => 0
   | _ :: rest => len rest + 1

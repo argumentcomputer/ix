@@ -242,12 +242,12 @@ public def modeBijectionTests : LSpec.Spec := do
   itBool "a borrow flag cannot annotate a function binder"
     (expectError (resolveTelescope source #[{ unique with mode := .borrowed, isBorrow := true }])
       (.borrowOnNonLet `identity typeSite))
-  itBool "constructor fieldModes and erased field resolve cleanly and reject @erased + @shared conflict"
+  itBool "constructor fieldModes and erased field resolve cleanly and reject @[erased] + @[shared] conflict"
     (match ctorShared.resolve ctor with
       | .ok r => r.fieldModeAt 0 == .shared && r.fieldModeAt 1 == .inherited &&
         r.modeAt ⟨.type, [.binderBody]⟩ == .erased
       | .error _ => false)
-  itBool "constructor rejects field that is both @erased and @shared"
+  itBool "constructor rejects field that is both @[erased] and @[shared]"
     (expectError (ctorConflict.resolve ctor) (.erasedSharedField `MyBox.mk 0))
   itBool "fieldMode on non-constructor is rejected"
     (expectError (({ source, fieldModes := #[{ fieldIndex := 0, mode := .shared }] } : SourceContract).resolve source)

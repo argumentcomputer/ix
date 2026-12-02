@@ -36,15 +36,15 @@ some repairs in its own terms. The places where this branch does something else,
   that nothing states. Admitting more inputs is a widening of the statement, for later (with the
   fresh-extern extension in `REPAIRS.md`, "Statement widenings, not built").
 - **Wrapper taint is done by repair P, not by their `r7`** (note 12 §2 item 2). P keeps the
-  container's regions at every `@shared` field, in a projection (`anProj`) and in a match
-  (`caseField`), so nothing is assumed about what a `@shared` field holds, whether the "cell" is a
+  container's regions at every `@[shared]` field, in a projection (`anProj`) and in a match
+  (`caseField`), so nothing is assumed about what a `@[shared]` field holds, whether the "cell" is a
   real cell or a trivial wrapper that is the field itself. With repair J (an ill-typed field is a
   stuck run) and repair L (the oracle declines at its depth limit instead of answering `val`),
   that covers finding 4 and finding 15 without `r7`'s wrapper condition.
-- **A.7(b) is unnecessary because of P** (note 12 §2 item 6: the `@shared` fields of a fresh cell
-  an extern returns have empty taint). Since P the checker never takes a `@shared` field to be
+- **A.7(b) is unnecessary because of P** (note 12 §2 item 6: the `@[shared]` fields of a fresh cell
+  an extern returns have empty taint). Since P the checker never takes a `@[shared]` field to be
   unconfined, and a call's result carries every argument's regions, so `ExternOk` needs no clause
-  about `@shared` slots. Finding 5 (the extern `mkS`) has been refused since P.
+  about `@[shared]` slots. Finding 5 (the extern `mkS`) has been refused since P.
 - **L1, the owner's finalized ruling (2026-11-13): a number is never confined** (commits W1 to W6,
   plus the finalized L1 cleanup in `Check.lean`). It changes `Eval.bindAt`: a borrowed binder no
   longer adds its region to a number. And it brings back, in a stronger form, the no-leaf refinement
@@ -148,7 +148,7 @@ the ones before the rebase onto f2b985847.
 | + V8 + finalized L1 cleanup + `runTable` widening + hardened `DiffTest` (records, raw recursors, statics, closure-env externs; accepts 216,400 / refuses 583,600; + 40,000 v5 record subjects) | 0 (0 ill-typed hits, 0 record failures) | MR-final |
 | + Pre-proof soundness & spec fixes 1–10 (slow-path `Term.case`, `paramVal` caller confinement + Repair U preserved for `.unique` externs, `retCheck` unique-capture `deps` kill, `applyValue` PAP `onceOnly` + `Skel.admits`/`admitsNA` + `flowTo` `admitsNA` + `anCase` `r.onceOnly` refusal, `OwnTree` non-owned ctor-slot acyclicity + `ExternOk` acyclicity/`o'.cap < h'.nextCap`/`DataFieldOf`/`ExternFieldVal`/`ExternRetVal`/`PapArgOk` + `papSkel` `n < ps.size`, `.prim` PAP + erased `select`, `anAlt` borrowed region rename, `applyValue`/`callResult` post-transfer `valid`; accepts 215,759 / refuses 584,241, −641 vs `MR-final`; + 40,000 v5 record subjects) | 0 (0 ill-typed hits, 0 record failures) | MR-fixes110 |
 | + Fix 11 (`anCase` post-alt `valid r` + `isUniq r` own demotion before `deps.filter`; `anAlt` clear `deps`/`src` on `res.isUnique && rc == .val`; accepts 215,759 / refuses 584,241, +0 vs `MR-fixes110`, −641 vs `MR-final`; + 40,000 v5 record subjects) | 0 (0 ill-typed hits, 0 record failures) | MR-fixes111 |
-| + Fix 12 (`anProj` + `caseField` preserve container `deps` on `@shared` fields; accepts 215,755 / refuses 584,245, −4 vs `MR-fixes111`, −645 vs `MR-final`; + 40,000 v5 record subjects) | 0 (0 ill-typed hits, 0 record failures) | MR-fixes112 |
+| + Fix 12 (`anProj` + `caseField` preserve container `deps` on `@[shared]` fields; accepts 215,755 / refuses 584,245, −4 vs `MR-fixes111`, −645 vs `MR-final`; + 40,000 v5 record subjects) | 0 (0 ill-typed hits, 0 record failures) | MR-fixes112 |
 | + Fix 13 (`anCtor` `.ctor`-allocation branch always returns `cls := .val`, not outer `c`; accepts 215,755 / refuses 584,245, +0 vs `MR-fixes112`, −645 vs `MR-final`; + 40,000 v5 record subjects) | 0 (0 ill-typed hits, 0 record failures) | MR-fixes113 |
 
 At the rebased head (MV-dt-head): accept 188,860, refuse 611,140, decline 0; admitted by K

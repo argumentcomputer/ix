@@ -17,7 +17,7 @@ the named violation), and the uncertified checker (`IxCK.Resource.checkBodies`)
 must accept or refuse as stated. Every case the checker accepts runs without a
 violation (`consistent`), which is what its soundness would give on these
 inputs. The cases follow the mode rules: erased binders and fields; unique
-transfer, consuming match, deep uniqueness, `@shared` fields, leaves; borrows of
+transfer, consuming match, deep uniqueness, `@[shared]` fields, leaves; borrows of
 parameters, of `let`s and of leaves, leaves read out of a borrowed container;
 once binders; capture and partial-application transfers; mode skeletons;
 statics; limits; the fast path.
@@ -48,7 +48,7 @@ def addr (k : Nat) : Address := ⟨⟨#[k.toUInt8, 0x5a]⟩⟩
 def mem (k : Nat) : Ref := .member (addr k) 0
 def ctr (k j : Nat) : Ref := .ctor (addr k) 0 j
 
-/-- A list, `Nat`, a box with an inherited field, a box with a `@shared` field,
+/-- A list, `Nat`, a box with an inherited field, a box with a `@[shared]` field,
 a key with an erased field. -/
 def L := mem 1
 def nilR := ctr 1 0
@@ -213,14 +213,14 @@ def stuckCase (label : String) (defs : List (Ref × RunDef)) (entry : Ref) (inpu
 
 /-! ### Erased binders and fields -/
 
--- `useErased (@erased n : Nat) : Nat := n + 1`
+-- `useErased (@[erased] n : Nat) : Nat := n + 1`
 def useErased := mem 100
--- `keep (@erased n : Nat) (b : List) : List := b`
+-- `keep (@[erased] n : Nat) (b : List) : List := b`
 def keepE := mem 101
 -- `leak (k : Key) : Nat := k.ghost`; `idOf (k : Key) : Nat := k.id`
 def leak := mem 102
 def idOf := mem 103
--- `let (@erased x) := xs; len x`
+-- `let (@[erased] x) := xs; len x`
 def eraseLet := mem 104
 
 def erasedCases : LSpec.Spec := do
@@ -250,7 +250,7 @@ def boxI := mem 118
 def twiceN := mem 119
 
 def uniqueCases : LSpec.Spec := do
-  -- `twice (@unique xs) := consume xs + consume xs`
+  -- `twice (@[unique] xs) := consume xs + consume xs`
   runCase "unique: a binding transferred twice" [(twice, body [par .unique]
     (add (app (.const consumeR .val) [v 0] .leaf) (app (.const consumeR .val) [v 0] .leaf)) .shared .leaf)]
     twice oneList (some .revokedUse) false
@@ -261,21 +261,21 @@ def uniqueCases : LSpec.Spec := do
     [(share1, body [par] (app (.const consumeR .val) [v 0] .leaf) .shared .leaf),
      (caller, body [par] (add (app (.const share1 .val) [v 0] .leaf) (lenOf (v 0))) .shared .leaf)]
     caller oneList (some .revokedUse) false [share1, caller]
-  -- `headU (@unique xs) := match xs with | [] => 0 | _ :: t => len t`
+  -- `headU (@[unique] xs) := match xs with | [] => 0 | _ :: t => len t`
   runCase "unique: a consuming match, the fields used" [(headU, body [par .unique]
     (onList (v 0) (.natLit 0) (lenOf (v 0)) .val .leaf) .shared .leaf)] headU oneList none true
-  -- `headBad (@unique xs) := match xs with | [] => 0 | _ :: _ => len xs`
+  -- `headBad (@[unique] xs) := match xs with | [] => 0 | _ :: _ => len xs`
   runCase "unique: a consumed major read in an alternative" [(headBad, body [par .unique]
     (onList (v 0) (.natLit 0) (lenOf (v 2)) .val .leaf) .shared .leaf)] headBad oneList
     (some .revokedUse) false
-  -- `deep (@unique xs) := match xs with | [] => 0 | h :: t => consume (h :: t) + len t`
+  -- `deep (@[unique] xs) := match xs with | [] => 0 | h :: t => consume (h :: t) + len t`
   runCase "unique: deep transfer revokes the fields" [(deep, body [par .unique]
     (onList (v 0) (.natLit 0)
       (add (app (.const consumeR .val) [app (.const consR .val) [.irr, v 1, v 0]] .leaf) (lenOf (v 0))) .val .leaf)
     .shared .leaf)] deep oneList (some .revokedUse) false
-  -- `boxS (@unique x : List) := let s := ⟨x⟩ : S; consumeS s + len x` (a `@shared` field stops deep uniqueness;
-  -- `x` must be `@unique`, not plain: a plain parameter may be caller-borrowed so `consumeS ⟨x⟩` would escape)
-  runCase "unique: a @shared field stops deep uniqueness" [(boxS, body [par .unique]
+  -- `boxS (@[unique] x : List) := let s := ⟨x⟩ : S; consumeS s + len x` (a `@[shared]` field stops deep uniqueness;
+  -- `x` must be `@[unique]`, not plain: a plain parameter may be caller-borrowed so `consumeS ⟨x⟩` would escape)
+  runCase "unique: a @[shared] field stops deep uniqueness" [(boxS, body [par .unique]
     (.letE (.value .many) .val (app (.const sboxR .val) [v 0])
       (add (app (.const consumeSR .val) [v 0] .leaf) (lenOf (v 1)))) .shared .leaf)] boxS oneList none true
   -- `boxI (x : List) := let s := ⟨x⟩ : B; consumeB s + len x` (an inherited field)
@@ -283,7 +283,7 @@ def uniqueCases : LSpec.Spec := do
     (.letE (.value .many) .val (app (.const boxR .val) [v 0])
       (add (app (.const consumeBR .val) [v 0] .leaf) (lenOf (v 1)))) .shared .leaf)] boxI oneList
     (some .revokedUse) false
-  -- `twiceN (@unique n : Nat) := consumeN n + consumeN n` (a leaf is never unique)
+  -- `twiceN (@[unique] n : Nat) := consumeN n + consumeN n` (a leaf is never unique)
   runCase "unique: a leaf transferred twice" [(twiceN, body [par .unique .leaf]
     (add (app (.const consumeNR .val) [v 0 .leaf] .leaf) (app (.const consumeNR .val) [v 0 .leaf] .leaf))
     .shared .leaf)] twiceN oneNat none true
@@ -312,7 +312,7 @@ def borrowCases : LSpec.Spec := do
     peek oneList none true
   runCase "borrow: a borrowed parameter returned borrowed" [(same, body [par .borrowed] (v 0) .borrowed)]
     same oneList none true
-  -- `stash (@borrowed b : List) : List := [b]`
+  -- `stash (@[borrowed] b : List) : List := [b]`
   runCase "borrow: a borrowed parameter stored in a cell" [(stash, body [par .borrowed]
     (app (.const consR .val) [.irr, v 0, app (.const nilR .val) [.irr] .imm]))] stash oneList
     (some .borrowEscape) false
@@ -329,16 +329,16 @@ def borrowCases : LSpec.Spec := do
     escN oneNat none true
   runCase "borrow: arithmetic on a borrowed leaf" [(addN, body [par .borrowed .leaf]
     (add (v 0 .leaf) (.natLit 1)) .shared .leaf)] addN oneNat none true
-  -- `headN (@borrowed xs : List Nat) : Nat := match xs with | [] => 0 | h :: _ => h`
+  -- `headN (@[borrowed] xs : List Nat) : Nat := match xs with | [] => 0 | h :: _ => h`
   runCase "borrow: a leaf read out of a borrowed container is not confined" [(headN, body [par .borrowed]
     (onList (v 0) (.natLit 0) (v 1 .leaf) .leaf .leaf) .shared .leaf)] headN oneList none true
-  -- `storeN (@borrowed n : Nat) : Nat := match [n] with | [] => 0 | h :: _ => h`
+  -- `storeN (@[borrowed] n : Nat) : Nat := match [n] with | [] => 0 | h :: _ => h`
   runCase "borrow: a borrowed leaf stored in a cell and read back is a counted value" [(storeN,
     body [par .borrowed .leaf]
       (onList (app (.const consR .val) [.irr, v 0 .leaf, app (.const nilR .val) [.irr] .imm])
         (.natLit 0) (v 1 .leaf) .leaf .leaf) .shared .leaf)] storeN oneNat none true
-  -- `shf (@borrowed b : List) : List := (⟨b⟩ : S).1` (a borrowed value in a `@shared` field)
-  runCase "borrow: a borrowed value stored in a @shared field and returned" [(shf,
+  -- `shf (@[borrowed] b : List) : List := (⟨b⟩ : S).1` (a borrowed value in a `@[shared]` field)
+  runCase "borrow: a borrowed value stored in a @[shared] field and returned" [(shf,
     body [par .borrowed] (.proj S 0 (app (.const sboxR .val) [v 0]) .val))] shf oneList
     (some .borrowEscape) false
 
@@ -362,12 +362,12 @@ def capPlain := mem 142
 def papT := mem 143
 
 def captureCases : LSpec.Spec := do
-  -- `capOnce (@unique xs) := let g := fun u => consume xs; g 0 + g 1`
+  -- `capOnce (@[unique] xs) := let g := fun u => consume xs; g 0 + g 1`
   runCase "capture: a closure consuming its capture called twice" [(capOnce, body [par .unique]
     (.letE (.value .many) .val (lam (par .many .leaf) (app (.const consumeR .val) [v 1] .leaf) .shared .leaf)
       (add (app (v 0) [.natLit 0] .leaf) (app (v 0) [.natLit 1] .leaf))) .shared .leaf)] capOnce oneList
     (some .revokedUse) false
-  -- `capOuter (@unique xs) := let g := fun u => len xs; len xs`
+  -- `capOuter (@[unique] xs) := let g := fun u => len xs; len xs`
   runCase "capture: a unique binding captured, then read outside" [(capOuter, body [par .unique]
     (.letE (.value .many) .val (lam (par .many .leaf) (lenOf (v 1)) .shared .leaf) (lenOf (v 1)))
     .shared .leaf)] capOuter oneList (some .revokedUse) false
@@ -375,7 +375,7 @@ def captureCases : LSpec.Spec := do
   runCase "capture: a shared binding captured and read" [(capPlain, body [par]
     (.letE (.value .many) .val (lam (par .many .leaf) (lenOf (v 1)) .shared .leaf)
       (add (app (v 0) [.natLit 0] .leaf) (lenOf (v 1)))) .shared .leaf)] capPlain oneList none true
-  -- `papT (@unique xs) := let g := consume2 xs; len xs`
+  -- `papT (@[unique] xs) := let g := consume2 xs; len xs`
   runCase "capture: a partial application transfers its unique argument" [(papT, body [par .unique]
     (.letE (.value .many) .val (app (.const consume2R .val) [v 0]) (lenOf (v 1))) .shared .leaf)] papT oneList
     (some .revokedUse) false
@@ -388,7 +388,7 @@ def badStatic := mem 152
 def okStatic := mem 153
 
 def skeletonCases : LSpec.Spec := do
-  -- `callUse (xs) := use (fun (@unique y) => consume y) xs`
+  -- `callUse (xs) := use (fun (@[unique] y) => consume y) xs`
   runCase "skeleton: a closure with a unique binder at a plain arrow" [(callUse, body [par]
     (app (.const useR .val) [lam (par .unique) (app (.const consumeR .val) [v 0] .leaf) .shared .leaf, v 0] .leaf)
     .shared .leaf)] callUse oneList (some .revokedUse) false
@@ -452,7 +452,7 @@ def alternativeCases : LSpec.Spec := do
     (firstOf, body [par, par .many .leaf] (v 1)),
     (altConst, body [par] (.case caseK (v 0) #[.const firstOf .val] #[] .val))]
     altConst oneKey (some .erasedRead) false
-  -- `secondOf (b : Nat) : Nat := b`; `altLam (k : Key) := Key.casesOn k (fun (@erased g) => secondOf)`
+  -- `secondOf (b : Nat) : Nat := b`; `altLam (k : Key) := Key.casesOn k (fun (@[erased] g) => secondOf)`
   runCase "erased: a λ alternative binds the erased field, the rest passed on" [
     (secondOf, body [par .many .leaf] (v 0 .leaf) .shared .leaf),
     (altLam, body [par] (.case caseK (v 0) #[lam (par .erased) (.const secondOf .val) .shared .leaf] #[]
@@ -468,16 +468,16 @@ the kernel package alone. Under the owner's provisional leaf ruling (L1: a
 number is never confined), the programs of findings 1, 2, 3, 12 and 17 run a
 value and are accepted (marked `L1`). -/
 
--- Finding 1: `idN (n : Nat) : Nat := n`; `g4 (@borrowed n : Nat) : Nat := idN n`
+-- Finding 1: `idN (n : Nat) : Nat := n`; `g4 (@[borrowed] n : Nat) : Nat := idN n`
 def idN := mem 300
 def g4 := mem 301
 def g4b := mem 341
--- Finding 2: `app1 (f : Unit → Nat) : Nat := f ()`; `g3 (@borrowed n : Nat) : Nat := app1 (fun _ => n)`
+-- Finding 2: `app1 (f : Unit → Nat) : Nat := f ()`; `g3 (@[borrowed] n : Nat) : Nat := app1 (fun _ => n)`
 def app1 := mem 302
 def g3 := mem 303
 def g3p := mem 342
 -- Finding 3: `bad (h : List Nat = Nat) (xs : List Nat) : Nat := cast h (id xs)`;
--- `g2 (h : Nat = List Nat) (h' : List Nat = Nat) (@borrowed n : Nat) : Nat := bad h' (cast h n)`
+-- `g2 (h : Nat = List Nat) (h' : List Nat = Nat) (@[borrowed] n : Nat) : Nat := bad h' (cast h n)`
 def EqI := mem 6
 def reflR := ctr 6 0
 def caseEq : CaseInfo := { ind := EqI, arity := 4, major := 2, alts := #[{ alt := 3, args := #[] }] }
@@ -492,7 +492,7 @@ def eqDefs : List (Ref × RunDef) := [(EqI, .ind #[reflR]), (reflR, .ctor EqI 0 
   (idR, body [par .many .irr, par] (v 0)),
   (bad3, body [par .many .irr, parL] (.case caseEq .irr #[app (.const idR .val) [.irr, v 0]] #[] .leaf) .shared .leaf)]
 def in3 : Heap × List Val := let (b, n) := ({} : HB).alloc (.num 7); (b.heap, [.imm .irr, .imm .irr, n])
--- Finding 7: `f (a b : Nat) (@erased x : List Nat) (c d e : Nat) : Nat := a`, `g` the same
+-- Finding 7: `f (a b : Nat) (@[erased] x : List Nat) (c d e : Nat) : Nat := a`, `g` the same
 -- parameters, `g a b x c d e := f a b x c d e`; the control has the erased parameter first
 def fV := mem 335
 def gV := mem 336
@@ -521,8 +521,8 @@ def in7 : Heap × List Val :=
 def in7x : Heap × List Val :=
   let (b, ns) := fiveNats; (b.heap, .imm .irr :: ns)
 def fuels0to12 : List Nat := List.range 13 ++ [100000]
--- Finding 8: `dup (@unique x : List Nat) : Nat := consume (x :: x)`; `dup2 … := consume [x, x]`;
--- the control `pairOk (@unique x y : List Nat) : Nat := consume (x :: y)`
+-- Finding 8: `dup (@[unique] x : List Nat) : Nat := consume (x :: x)`; `dup2 … := consume [x, x]`;
+-- the control `pairOk (@[unique] x y : List Nat) : Nat := consume (x :: y)`
 def dup := mem 315
 def dup2 := mem 345
 def pairOk := mem 346
@@ -530,14 +530,14 @@ def twoLists : Heap × List Val :=
   let (b, xs) := ({} : HB).list [1, 2]
   let (b, ys) := b.list [3]
   (b.heap, [xs, ys])
--- Finding 9: `g5 (@borrowed xs : List Nat) : List Nat := let f := fun _ => xs; f 0`; the control `g5p`
+-- Finding 9: `g5 (@[borrowed] xs : List Nat) : List Nat := let f := fun _ => xs; f 0`; the control `g5p`
 -- with `xs` plain
 def g5 := mem 317
 def g5p := mem 353
 -- Found with repair D: a partial application of a function value holding a value moved into it is
--- once-only. `kc17 (@unique a : List Nat) (n : Nat) : Nat := n`; `kc3 (@unique a) (b c : Nat) : Nat := b`;
--- `d1 (k : (@unique a : List Nat) → Nat → Nat) (@unique x) : Nat := let h := k x; h 1 + h 2`, `d1h … := k x 1`;
--- `d2 (@unique x) : Nat := let h := kc3 x; let h2 := h 1; h2 2 + h2 3`, `d2h … := let h := kc3 x; h 1 2`
+-- once-only. `kc17 (@[unique] a : List Nat) (n : Nat) : Nat := n`; `kc3 (@[unique] a) (b c : Nat) : Nat := b`;
+-- `d1 (k : (@[unique] a : List Nat) → Nat → Nat) (@[unique] x) : Nat := let h := k x; h 1 + h 2`, `d1h … := k x 1`;
+-- `d2 (@[unique] x) : Nat := let h := kc3 x; let h2 := h 1; h2 2 + h2 3`, `d2h … := let h := kc3 x; h 1 2`
 def kc17 := mem 347
 def d1 := mem 348
 def d1h := mem 349
@@ -551,8 +551,8 @@ def inD1 : Heap × List Val :=
   let (b, xs) := ({} : HB).list [1, 2]
   let (b, k) := b.alloc (.pap kc17 #[])
   (b.heap, [k, xs])
--- Finding 13: `use13 (k : (@borrowed a : List Nat) → Nat → Nat) (@unique y : List Nat) : Nat :=
--- k y (consume y)`, with `kk (@borrowed a : List Nat) (n : Nat) : Nat := match a with | [] => 0 | _ => 1`
+-- Finding 13: `use13 (k : (@[borrowed] a : List Nat) → Nat → Nat) (@[unique] y : List Nat) : Nat :=
+-- k y (consume y)`, with `kk (@[borrowed] a : List Nat) (n : Nat) : Nat := match a with | [] => 0 | _ => 1`
 -- given as `k`
 def sk13 : Skel := .arrow .borrowed .data .shared (.arrow .many .data .shared .data)
 def kk := mem 327
@@ -566,7 +566,7 @@ def in13 : Heap × List Val :=
   let (b, f) := b.alloc (.pap kk #[])
   (b.heap, [f, xs])
 -- Found with repair N: a spine longer than the checker's depth left at it. `S6` is a structure of
--- five `Nat` fields and a `@shared` `List Nat` field; `g6 (@borrowed xs : List Nat) : List Nat :=
+-- five `Nat` fields and a `@[shared]` `List Nat` field; `g6 (@[borrowed] xs : List Nat) : List Nat :=
 -- (S6.mk 1 2 3 4 5 xs).sh`, checked at depth 6 (its spine of six arguments is cut at 4 as landed)
 -- and at the default depth; the control `g6p` has `xs` plain
 def S6 := mem 354
@@ -579,9 +579,9 @@ def s6Defs : List (Ref × RunDef) := [(S6, .ind #[s6mk]),
     [.natLit 1, .natLit 2, .natLit 3, .natLit 4, .natLit 5, v 0]) .val)),
   (g6p, body [par] (.proj S6 5 (app (.const s6mk .val)
     [.natLit 1, .natLit 2, .natLit 3, .natLit 4, .natLit 5, v 0]) .val))]
--- Findings 10 and 11: `callTwice (f : Nat → Nat) : Nat := f 0 + f 1`; `callOnce (@once f : Nat → Nat) : Nat := f 0`;
--- `bad10 (@unique xs) := callTwice (fun _ => consume xs)`; `alias10 (@unique xs) := let g := fun _ => consume xs;
--- let h := g; h 0 + g 0`; `h11 (@once f) := callTwice f`; the controls `ok10`, `ok11` call `callOnce` instead
+-- Findings 10 and 11: `callTwice (f : Nat → Nat) : Nat := f 0 + f 1`; `callOnce (@[once] f : Nat → Nat) : Nat := f 0`;
+-- `bad10 (@[unique] xs) := callTwice (fun _ => consume xs)`; `alias10 (@[unique] xs) := let g := fun _ => consume xs;
+-- let h := g; h 0 + g 0`; `h11 (@[once] f) := callTwice f`; the controls `ok10`, `ok11` call `callOnce` instead
 def callTwice := mem 319
 def bad10 := mem 320
 def alias10 := mem 321
@@ -594,10 +594,10 @@ def onceDefs : List (Ref × RunDef) := [
     .shared .leaf),
   (callOnce, body [par .once .val arrowSk] (app (v 0) [.natLit 0] .leaf) .shared .leaf)]
 def consumeClo : Term := lam (par .many .leaf) (app (.const consumeR .val) [v 1] .leaf) .shared .leaf
--- Finding 12: `addB (@borrowed n : Nat) : Nat → Nat := Nat.add n`; the control `addP` with `n` plain
+-- Finding 12: `addB (@[borrowed] n : Nat) : Nat → Nat := Nat.add n`; the control `addP` with `n` plain
 def addB := mem 325
 def addP := mem 362
--- Finding 16: `use16 (k : List Nat → Nat → Nat) (@unique y : List Nat) (b : E) : Nat :=
+-- Finding 16: `use16 (k : List Nat → Nat → Nat) (@[unique] y : List Nat) (b : E) : Nat :=
 -- (match b with | e0 => k | e1 => k) y (consume y)`, the case of class leaf, with
 -- `kk16 (a : List Nat) (n : Nat) : Nat := len a` given as `k`; the control `use16p` has `y` plain
 -- and applies the case to `y` and `1`
@@ -618,11 +618,11 @@ def in16 : Heap × List Val :=
   let (b, k) := b.alloc (.pap kk16 #[])
   (b.heap, [k, xs, .imm (.con e0R)])
 -- Found after repair E (repair Q): `useBox (b : Box (Nat → Nat)) : Nat := b.1 0 + b.1 1`;
--- `bad11b (@once f : Nat → Nat) : Nat := useBox ⟨f⟩`; the control `ok11b` has `f` plain
+-- `bad11b (@[once] f : Nat → Nat) : Nat := useBox ⟨f⟩`; the control `ok11b` has `f` plain
 def useBox := mem 360
 def bad11b := mem 361
 def ok11b := mem 380
--- Repair R: `retAlt (@once f : Nat → Nat) (b : E) : Nat := callTwice (match b with | e0 => f | e1 => f)`;
+-- Repair R: `retAlt (@[once] f : Nat → Nat) (b : E) : Nat := callTwice (match b with | e0 => f | e1 => f)`;
 -- the control `retAltP` has `f` plain
 def retAlt := mem 377
 def retAltP := mem 387
@@ -630,7 +630,7 @@ def funAndE0 : Heap × List Val :=
   let (b, f) := ({} : HB).alloc (.pap incR #[])
   (b.heap, [f, .imm (.con e0R)])
 def retAltBody : Term := app (.const callTwice .val) [.case caseE (v 0 .imm) #[v 1, v 1] #[] .val] .leaf
--- Repair S: `retF (@once f : Nat → Nat) : Nat → Nat := f`; `useRet (@once f) : Nat := let h := retF f; h 0 + h 1`;
+-- Repair S: `retF (@[once] f : Nat → Nat) : Nat → Nat := f`; `useRet (@[once] f) : Nat := let h := retF f; h 0 + h 1`;
 -- the control `useRetP` calls `retP`, the same with `f` plain
 def retF := mem 367
 def retP := mem 368
@@ -638,15 +638,15 @@ def useRet := mem 378
 def useRetP := mem 388
 def useRetBody (r : Ref) : Term := .letE (.value .many) .val (app (.const r .val) [v 0] .val)
   (add (app (v 0) [.natLit 0] .leaf) (app (v 0) [.natLit 1] .leaf))
--- Repair T: `twiceOnce (@once f : Nat → Nat) : Nat := callOnce f + callOnce f`; the control
+-- Repair T: `twiceOnce (@[once] f : Nat → Nat) : Nat := callOnce f + callOnce f`; the control
 -- `twiceOnceP` has `f` plain
 def twiceOnce := mem 379
 def twiceOnceP := mem 389
 def twiceOnceBody : Term := add (app (.const callOnce .val) [v 0] .leaf) (app (.const callOnce .val) [v 0] .leaf)
--- Finding 17 (repair O): a unique mode on a leaf. `u17a (@borrowed n : Nat) : Nat := let (@unique m) := n; m`
--- (control `u17ap`, `n` plain); `idU (w : WrapN) : @unique WrapN := w`, `u17b (@borrowed w : WrapN) : WrapN := idU w`;
--- `idUP {α} (@unique x : α) : @unique α := x`, `u17c (@borrowed n : Nat) : Nat := idUP n` (control `u17cp`, `n` plain);
--- `u17d (@borrowed w : WrapN) : Nat := match w with | ⟨@unique m⟩ => m` (control `u17dp`, `w` plain)
+-- Finding 17 (repair O): a unique mode on a leaf. `u17a (@[borrowed] n : Nat) : Nat := let (@[unique] m) := n; m`
+-- (control `u17ap`, `n` plain); `idU (w : WrapN) : @[unique] WrapN := w`, `u17b (@[borrowed] w : WrapN) : WrapN := idU w`;
+-- `idUP {α} (@[unique] x : α) : @[unique] α := x`, `u17c (@[borrowed] n : Nat) : Nat := idUP n` (control `u17cp`, `n` plain);
+-- `u17d (@[borrowed] w : WrapN) : Nat := match w with | ⟨@[unique] m⟩ => m` (control `u17dp`, `w` plain)
 def WNi := mem 420
 def wnR := ctr 420 0
 def caseWN : CaseInfo := { ind := WNi, arity := 2, major := 0, alts := #[{ alt := 1, args := #[.field 0] }] }
@@ -671,7 +671,7 @@ def oDefs : List (Ref × RunDef) := [
   (u17cp, body [par .many .leaf] (app (.const idUP .val) [.irr, v 0 .leaf] .leaf) .shared .leaf),
   (u17d, body [par .borrowed .leaf] matchWNU .shared .leaf),
   (u17dp, body [par .many .leaf] matchWNU .shared .leaf)]
--- Finding 18 (repair P): `mkSB (x : List Nat) : SBox := SBox.mk x`; `leak18 (@borrowed xs : List Nat) :
+-- Finding 18 (repair P): `mkSB (x : List Nat) : SBox := SBox.mk x`; `leak18 (@[borrowed] xs : List Nat) :
 -- List Nat := (mkSB xs).val`, `leak18m … := match mkSB xs with | ⟨y⟩ => y`; the controls have `xs` plain
 def mkSB := mem 430
 def leak18 := mem 445
@@ -682,9 +682,9 @@ def caseS : CaseInfo := { ind := S, arity := 2, major := 0, alts := #[{ alt := 1
 def mkSBDef : Ref × RunDef := (mkSB, body [par] (app (.const sboxR .val) [v 0]))
 def projSB : Term := .proj S 0 (app (.const mkSB .val) [v 0]) .val
 def matchSB : Term := .case caseS (app (.const mkSB .val) [v 0]) #[lam par (v 0) .shared .val] #[] .val
--- Repair U / Fix 2: `mkSBU (x : List Nat) : @unique SBox := SBox.mk x` is itself refused by Fix 2
+-- Repair U / Fix 2: `mkSBU (x : List Nat) : @[unique] SBox := SBox.mk x` is itself refused by Fix 2
 -- (`paramVal` gives plain `.many` params caller region `1`, since any caller may pass a borrowed value);
--- the sound control `mkSBUU (@unique x : List Nat) : @unique SBox := SBox.mk x` requires `@unique x`.
+-- the sound control `mkSBUU (@[unique] x : List Nat) : @[unique] SBox := SBox.mk x` requires `@[unique] x`.
 def mkSBU := mem 431
 def mkSBUU := mem 240
 def isSB := mem 441
@@ -794,7 +794,7 @@ def altBor8Term : Term :=
       [app (.const consR .val) [.irr, v 0 .leaf, app (.const nilR .val) [.irr] .imm], .natLit 0])
     #[lam (par .borrowed) (lam (par .many .leaf) (v 1) .shared .val) .borrowed .val] #[] .val
 def preProofDefs : List (Ref × RunDef) := [
-  -- Fix 2 (`evil6`): plain param wrapped in `@shared` field and transferred uniquely
+  -- Fix 2 (`evil6`): plain param wrapped in `@[shared]` field and transferred uniquely
   (inner6, body [par] (app (.const consumeSR .val) [app (.const sboxR .val) [v 0]] .leaf) .shared .leaf),
   (evil6, body [par .borrowed] (app (.const inner6 .val) [v 0] .leaf) .shared .leaf),
   -- Repair U preserved for `.unique`-returning externs (`#87`)
@@ -857,7 +857,7 @@ def preProofDefs : List (Ref × RunDef) := [
     (add (lenOf (v 1)) (app (.const consumeR .val) [v 0] .leaf)) .shared .leaf),
   (evil9bLend, body [par .unique] (app (.const plainUniq9b .val) [v 0, v 0] .leaf) .shared .leaf),
   (ok9b, body [par .unique, par .unique] (app (.const plainUniq9b .val) [v 1, v 0] .leaf) .shared .leaf),
-  -- Fix 10 (`admitsNA`): 2-hop `.arrow → .unknown → .data` hiding under `@unique`, `@once`, and contravariant `@once`
+  -- Fix 10 (`admitsNA`): 2-hop `.arrow → .unknown → .data` hiding under `@[unique]`, `@[once]`, and contravariant `@[once]`
   (pfG2_11, body [par .unique, par .many .leaf] (app (.const consumeR .val) [v 1] .leaf) .shared .leaf),
   (pfEvil11b, body [par .many .val (.arrow .unique .data .shared .data), par .unique]
     (app (v 1) [v 0]) .shared .val .data),
@@ -914,7 +914,7 @@ def preProofDefs : List (Ref × RunDef) := [
       (.case pfCasePair (v 0)
         #[lam (par .unique) (lam (par .many .leaf) (v 1) .shared .val) .unique .val] #[] .val))
     .unique .val),
-  -- Fix 12 (`anProj`/`caseField` preserve `deps` on `@shared` fields)
+  -- Fix 12 (`anProj`/`caseField` preserve `deps` on `@[shared]` fields)
   (pfSW14I, .ind #[pfSW14C]),
   (pfSW14C, .ctor pfSW14I 0 0 #[fld .val .shared, fld .leaf .inherited]),
   (pfMkWrap14, body [par] (app (.const pfSW14C .val) [v 0, .natLit 0])),
@@ -946,7 +946,7 @@ def preProofDefs : List (Ref × RunDef) := [
     (.letE (.value .unique) .val (app (.const pfBox15C .val) [v 1, v 0] .val) (.natLit 0))
     .shared .leaf)]
 -- Finding 15 (repair J): `NP` with one constructor and two `Nat` fields; `mkK {α β} (a : α) (b : β) : Nat → α :=
--- fun _ => a`; `g15 (@borrowed k : NP) : Nat → Nat := NP.casesOn k (@mkK Nat Nat)`, on an input whose first
+-- fun _ => a`; `g15 (@[borrowed] k : NP) : Nat → Nat := NP.casesOn k (@mkK Nat Nat)`, on an input whose first
 -- field holds a list cell (ill-typed): a stuck run since repair J; on a well-typed input, a value
 def NP := mem 8
 def npR := ctr 8 0
@@ -1055,7 +1055,7 @@ def findingCases : LSpec.Spec := do
     (kcDefs ++ [(d2h, body [par .unique] (.letE (.value .many) .val (app (.const kc3 .val) [v 0] .val)
       (app (v 0) [.natLit 1, .natLit 2] .leaf)) .shared .leaf)])
     d2h oneList none false
-  runCase "a spine longer than the checker's depth left at it: a borrowed list stored in a @shared field"
+  runCase "a spine longer than the checker's depth left at it: a borrowed list stored in a @[shared] field"
     s6Defs g6 oneList (some .borrowEscape) false [g6] { depth := 6 }
   runCase "the same at the default depth" s6Defs g6 oneList (some .borrowEscape) false
   runCase "the same, the list not borrowed, at depth 6" s6Defs g6p oneList none true [g6p] { depth := 6 }
@@ -1125,7 +1125,7 @@ def findingCases : LSpec.Spec := do
   runCase "finding 17: a borrowed wrapper of a number matched, its field bound unique and returned" oDefs u17d oneNat
     none true  -- L1 W1: borrowEscape before  -- L1: accepted
   runCase "finding 17, control: the wrapper not borrowed" oDefs u17dp oneNat none true
-  runCase "finding 18: a borrowed list stored in a @shared field by a callee, projected"
+  runCase "finding 18: a borrowed list stored in a @[shared] field by a callee, projected"
     [mkSBDef, (leak18, body [par .borrowed] projSB)] leak18 oneList (some .borrowEscape) false [leak18, mkSB]
   runCase "finding 18, control: the list not borrowed"
     [mkSBDef, (leak18p, body [par] projSB)] leak18p oneList none true [leak18p, mkSB]
@@ -1138,11 +1138,11 @@ def findingCases : LSpec.Spec := do
     [leakU, mkSBU, isSB]
   runCase "the same, the list unique (mkSBUU)"
     (uDefs ++ [(leakUp, body [par .unique] isSBmkU .shared .imm)]) leakUp oneList none true [leakUp, mkSBUU, isSB]
-  runCase "pre-proof Fix 2 (evil6): plain param wrapped in @shared field and consumed uniquely"
+  runCase "pre-proof Fix 2 (evil6): plain param wrapped in @[shared] field and consumed uniquely"
     preProofDefs evil6 oneList (some .borrowEscape) false [evil6, inner6]
-  runCase "pre-proof Repair U + extern (mkWeird): borrowed arg to .unique extern with @shared field"
+  runCase "pre-proof Repair U + extern (mkWeird): borrowed arg to .unique extern with @[shared] field"
     preProofDefs leakWeirdU oneList (some .borrowEscape) false [leakWeirdU] {} extWeirdU
-  runCase "pre-proof Repair U + extern control: @unique arg to .unique extern with @shared field"
+  runCase "pre-proof Repair U + extern control: @[unique] arg to .unique extern with @[shared] field"
     preProofDefs okWeirdU oneList none true [okWeirdU] {} extWeirdU
   runCase "pre-proof Fix 3 (evil10): closure returning unique capture at .unique called twice"
     preProofDefs evil10 oneList (some .revokedUse) false [evil10]
@@ -1150,7 +1150,7 @@ def findingCases : LSpec.Spec := do
     preProofDefs ok10r oneList none true [ok10r]
   runCase "pre-proof Fix 4 (evil5d): multi-arg PAP via applyValue loses onceOnly"
     preProofDefs stepOnce5 inG3 (some .revokedUse) false [stepOnce5, g3Fix]
-  runCase "pre-proof Fix 4 (evil5j): multi-arg @once PAP via applyValue called twice"
+  runCase "pre-proof Fix 4 (evil5j): multi-arg @[once] PAP via applyValue called twice"
     preProofDefs stepOnceF5 inGOnce (some .onceReentry) false [stepOnceF5, gOnce5]
   runCase "pre-proof Fix 6a: .prim PAP on borrowed .val arg refused"
     preProofDefs primPap6 oneList (some .borrowEscape) false [primPap6]
@@ -1160,41 +1160,41 @@ def findingCases : LSpec.Spec := do
     preProofDefs okCaseOnce7 inCaseOnce7 none true [okCaseOnce7]
   runCase "pre-proof Fix 8 (anAlt borrowed rename): .borrowed alt lambda renames closing region"
     preProofDefs evilAltBor8 oneNat (some .borrowEscape) false [evilAltBor8]
-  runCase "pre-proof Fix 8 control: .borrowed alt lambda returned @borrowed"
+  runCase "pre-proof Fix 8 control: .borrowed alt lambda returned @[borrowed]"
     preProofDefs okAltBor8 oneNat none true [okAltBor8]
-  runCase "pre-proof Fix 9a (applyValue valid after callResult): borrowed capture revoked by @unique arg"
+  runCase "pre-proof Fix 9a (applyValue valid after callResult): borrowed capture revoked by @[unique] arg"
     preProofDefs evil9a oneList (some .revokedUse) false [evil9a, mkId2_9a]
-  runCase "pre-proof Fix 9a (curried PAP): ((f0 0) u) u revoked by @unique arg"
+  runCase "pre-proof Fix 9a (curried PAP): ((f0 0) u) u revoked by @[unique] arg"
     preProofDefs evil9aPap oneList (some .revokedUse) false [evil9aPap, f0Curried9a]
-  runCase "pre-proof Fix 9b (callResult post-loop valid): @borrowed precedes @unique on same binding"
+  runCase "pre-proof Fix 9b (callResult post-loop valid): @[borrowed] precedes @[unique] on same binding"
     preProofDefs evil9b oneList (some .revokedUse) false [evil9b, borUniq9b]
-  runCase "pre-proof Fix 9b (lendPlain): plain precedes @unique on same binding (leaf result)"
+  runCase "pre-proof Fix 9b (lendPlain): plain precedes @[unique] on same binding (leaf result)"
     preProofDefs evil9bLend oneList (some .revokedUse) false [evil9bLend, plainUniq9b]
-  runCase "pre-proof Fix 9b control: distinct bindings at plain + @unique params"
+  runCase "pre-proof Fix 9b control: distinct bindings at plain + @[unique] params"
     preProofDefs ok9b twoLists none true [ok9b, plainUniq9b]
-  runCase "pre-proof Fix 10 (evil11): 2-hop .arrow -> .unknown -> .data under @unique arrow"
+  runCase "pre-proof Fix 10 (evil11): 2-hop .arrow -> .unknown -> .data under @[unique] arrow"
     preProofDefs pfSeed11 oneList (some .revokedUse) false [pfSeed11, pfEvil11, pfEvil11b, pfG2_11]
-  runCase "pre-proof Fix 10 (evil10): 2-hop .arrow -> .unknown -> .data through @once param"
+  runCase "pre-proof Fix 10 (evil10): 2-hop .arrow -> .unknown -> .data through @[once] param"
     preProofDefs pfSeed10 oneList (some .revokedUse) false [pfSeed10, pfEvil10a, pfEvil10b, pfG3_10]
-  runCase "pre-proof Fix 10 (evil12): contravariant 2-hop .arrow -> .unknown -> .data in @once domain"
+  runCase "pre-proof Fix 10 (evil12): contravariant 2-hop .arrow -> .unknown -> .data in @[once] domain"
     preProofDefs pfSeed12 oneList (some .revokedUse) false [pfSeed12, pfHop1_12, pfHop2_12, pfEvil10b, pfG3_10]
-  runCase "pre-proof Fix 10 control: @once (Nat -> List) called with non-arrow-returning onceOnly closure"
+  runCase "pre-proof Fix 10 control: @[once] (Nat -> List) called with non-arrow-returning onceOnly closure"
     preProofDefs pfOkOnce10 oneList none true [pfOkOnce10, pfEvil10b]
   runCase "pre-proof Fix 11 (evil13): local shared dep dropped by anCase deps.filter demotes own"
     preProofDefs pfEvil13 pfInBoolTrue (some .revokedUse) false [pfEvil13]
   runCase "pre-proof Fix 11 control: distinct local bindings in Weird.mk"
     preProofDefs pfOk13 pfInBoolTrue none true [pfOk13]
-  runCase "pre-proof Fix 11 control: anAlt @unique return clears killed deps"
+  runCase "pre-proof Fix 11 control: anAlt @[unique] return clears killed deps"
     preProofDefs pfOkAltUniq oneList none true [pfOkAltUniq]
-  runCase "pre-proof Fix 12 (exploitProj): @shared projection keeps container deps across borrow lend"
+  runCase "pre-proof Fix 12 (exploitProj): @[shared] projection keeps container deps across borrow lend"
     preProofDefs pfEvil14Proj oneList (some .revokedUse) false [pfEvil14Proj, pfWrap14, pfMkWrap14]
-  runCase "pre-proof Fix 12 (exploitCase): @shared caseField keeps container deps across borrow lend"
+  runCase "pre-proof Fix 12 (exploitCase): @[shared] caseField keeps container deps across borrow lend"
     preProofDefs pfEvil14Case oneList (some .revokedUse) false [pfEvil14Case, pfWrap14, pfMkWrap14]
-  runCase "pre-proof Fix 12 control: consuming match on @unique @shared-field struct"
+  runCase "pre-proof Fix 12 control: consuming match on @[unique] @[shared]-field struct"
     preProofDefs pfOk14Consume oneList none true [pfOk14Consume, pfWrap14, pfMkWrap14]
   runCase "pre-proof Fix 13 (evil15): multi-field anCtor with outer .imm cls still returns .val"
     preProofDefs pfEvil15 oneList (some .borrowEscape) false [pfEvil15]
-  runCase "pre-proof Fix 13 control: distinct @unique fields in multi-field ctor"
+  runCase "pre-proof Fix 13 control: distinct @[unique] fields in multi-field ctor"
     preProofDefs pfOk15 twoLists none true [pfOk15]
   stuckCase "finding 15: an input cell's Nat field holding a list, read by a case" p15Defs g15 in15 true [g15, mkK]
   runCase "finding 15, control: a well-typed input" p15Defs g15 in15ok none true [g15, mkK]
@@ -1659,7 +1659,7 @@ def runAnnotatedCompileSuite : IO (Array String) := do
   let mut errs : Array String := #[]
   -- 1. Surface-annotated Lean declarations from `SyntaxFixture`: positive, post-binder-data, and strip/apply.
   -- Under finalized L1 (`Nat` is never confined), `localShared`, `sharedLoan`, and `doBlockBorrowEscape`
-  -- (all on `Nat`) are accepted; under Repair S (`notOnceSrc`), returning a `@once` parameter (`linear`)
+  -- (all on `Nat`) are accepted; under Repair S (`notOnceSrc`), returning a `@[once]` parameter (`linear`)
   -- is refused, and `doBlockBorrowEscapeBox` (on heap cell `SyntaxBox`) is refused with `borrowEscape`.
   let senv ← getCompileEnv #[`Tests.Ix.SourceContract.SyntaxFixture]
   let posNames : List Lean.Name := [
@@ -1696,7 +1696,7 @@ def runAnnotatedCompileSuite : IO (Array String) := do
       | some c =>
         unless Ix.Compile.BinderData.hasModes c && c.bindersComplete && c.modesCanonical do
           errs := errs.push s!"surface contracts: invalid mode/binder invariants on {n}"
-    -- Verify compiled `Ixon.Constructor.fieldModes` actually received `@shared`
+    -- Verify compiled `Ixon.Constructor.fieldModes` actually received `@[shared]`
     for (indName, ctorIdx, expected) in [
         (``Tests.Ix.SourceContract.SyntaxFixture.SharedPair, 0, #[Ixon.FieldMode.shared, .inherited]),
         (``Tests.Ix.SourceContract.SyntaxFixture.SharedOnly, 0, #[.shared]),
@@ -1750,17 +1750,17 @@ def runAnnotatedCompileSuite : IO (Array String) := do
             errs := errs.push "surface contracts: strip/apply roundtrip changed serialized bytes"
   | .ok _ => errs := errs.push "surface contracts (.post): finalization did not complete"
 
-  -- 1b. `@erased` constructor fields: matching via `casesOn` in a minimal closure (without
+  -- 1b. `@[erased]` constructor fields: matching via `casesOn` in a minimal closure (without
   -- Lean's unannotated auto-generated `recOn`/`_sizeOf_1` auxiliaries) compiles cleanly, while
   -- a full unit closure containing those raw-recursor auxiliaries is strictly refused by V8.
   let erasedMatchConsts := Ix.EnvScope.collectDeps senv
     [``Tests.Ix.SourceContract.SyntaxFixture.readSharedBox]
     { recursors := true, units := false, checkerSupport := true }
   match ← Ix.CompileM.compileCertified senv erasedMatchConsts 2 (modeCheck := Ix.ModeCheck.checkArtifact) with
-  | .error e => errs := errs.push s!"surface contracts (@erased match): compileCertified failed: {e}"
+  | .error e => errs := errs.push s!"surface contracts (@[erased] match): compileCertified failed: {e}"
   | .ok out =>
     match ownerConst? out.env ``Tests.Ix.SourceContract.SyntaxFixture.SharedBox with
-    | none => errs := errs.push "surface contracts (@erased match): missing SharedBox record"
+    | none => errs := errs.push "surface contracts (@[erased] match): missing SharedBox record"
     | some c =>
       let ok := match c.info with
         | .muts ms => ms.any fun
@@ -1769,17 +1769,17 @@ def runAnnotatedCompileSuite : IO (Array String) := do
           | _ => false
         | _ => false
       unless ok && Ix.Compile.BinderData.hasModes c && c.bindersComplete && c.modesCanonical do
-        errs := errs.push "surface contracts (@erased match): SharedBox modes/fieldModes invalid"
+        errs := errs.push "surface contracts (@[erased] match): SharedBox modes/fieldModes invalid"
   let erasedUnitConsts := Ix.EnvScope.collectSelectedDeps senv
     [``Tests.Ix.SourceContract.SyntaxFixture.SharedBox]
   match ← Ix.CompileM.compileCertified senv erasedUnitConsts 2 (modeCheck := Ix.ModeCheck.checkArtifact) with
-  | .ok _ => errs := errs.push "surface contracts (@erased unit V8): unexpectedly accepted unannotated raw recursor auxiliaries"
+  | .ok _ => errs := errs.push "surface contracts (@[erased] unit V8): unexpectedly accepted unannotated raw recursor auxiliaries"
   | .error e =>
     unless hasSubstr e "is erased in its constructor and not in minor premise" do
-      errs := errs.push s!"surface contracts (@erased unit V8): expected V8 recRules refusal, got: {e}"
+      errs := errs.push s!"surface contracts (@[erased] unit V8): expected V8 recRules refusal, got: {e}"
 
-  -- 2. Must-reject surface-annotated declarations: Repair S (`onceReentry` on returning `@once` binding)
-  -- and `borrowEscape` on `do`-block `let @borrow` of heap cell `SyntaxBox`
+  -- 2. Must-reject surface-annotated declarations: Repair S (`onceReentry` on returning `@[once]` binding)
+  -- and `borrowEscape` on `do`-block `let @[borrow]` of heap cell `SyntaxBox`
   for (bad, expectedErr) in [
       (``Tests.Ix.SourceContract.SyntaxFixture.linear, "onceReentry"),
       (``Tests.Ix.SourceContract.SyntaxFixture.doBlockBorrowEscapeBox, "borrowEscape")] do
@@ -1790,10 +1790,10 @@ def runAnnotatedCompileSuite : IO (Array String) := do
       unless hasSubstr e expectedErr do
         errs := errs.push s!"surface must-reject {bad}: expected {expectedErr}, got: {e}"
 
-  -- 3. `ModeFixture` source contracts: `let @borrow`, `borrowEscape` on heap cell `BoxE`,
+  -- 3. `ModeFixture` source contracts: `let @[borrow]`, `borrowEscape` on heap cell `BoxE`,
   -- 2-variant shared `lam`, tier retry, and must-rejects
   let fenv ← fixtureFileEnv
-  -- 3a'. Must-reject `borrowEscape` on return (`idBox`) and on `let @borrow` (`leakBorrowBox`) for heap cell `BoxE`
+  -- 3a'. Must-reject `borrowEscape` on return (`idBox`) and on `let @[borrow]` (`leakBorrowBox`) for heap cell `BoxE`
   match fenv.find? `ModeFixture.idBox with
   | none => errs := errs.push "idBox: missing fixture declaration"
   | some idCi =>
@@ -1823,12 +1823,12 @@ def runAnnotatedCompileSuite : IO (Array String) := do
         binders := cLbbOuter.binders.push
           { site := letSite, mode := .borrowed, isBorrow := true } }
       match ← compileWithContracts lbbConsts #[cLbb] with
-      | .ok _ => errs := errs.push "leakBorrowBox (let @borrow BoxE escaped): accepted"
+      | .ok _ => errs := errs.push "leakBorrowBox (let @[borrow] BoxE escaped): accepted"
       | .error e =>
         unless hasSubstr e "borrowEscape" do
           errs := errs.push s!"leakBorrowBox: expected borrowEscape, got: {e}"
     | _, _ => errs := errs.push "leakBorrowBox: contract setup failed"
-  -- 3a. Valid `let @borrow` + borrowed parameter on heap cell `BoxE`
+  -- 3a. Valid `let @[borrow]` + borrowed parameter on heap cell `BoxE`
   let borrowConsts := Ix.EnvScope.collectSelectedDeps fenv [`ModeFixture.letBorrowBox]
   match fenv.find? `ModeFixture.inspectBox, fenv.find? `ModeFixture.letBorrowBox with
   | some inspectCi, some lbCi =>

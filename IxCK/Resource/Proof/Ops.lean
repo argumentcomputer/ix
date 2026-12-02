@@ -297,7 +297,7 @@ theorem alloc_ownReach_new {P : Prog} {h : Heap} {c : Cell} {t : List Nat} {l : 
 
 /-- Generic `OwnTreeFull` for a freshly allocated non-num cell whose owned slots hold
 pairwise `OwnReach`/`Reach`-disjoint acyclic `OwnTreeFull` values and (when `.ctor`)
-whose non-owned (`@shared`) fields are disjoint from all owned slots' `OwnReach`. -/
+whose non-owned (`@[shared]`) fields are disjoint from all owned slots' `OwnReach`. -/
 theorem alloc_ownTreeFull {P : Prog} {h : Heap} {c : Cell} {t : List Nat}
     (hsub : ∀ u ∈ c.vals, DeepLive h u ∧ AcyclicFrom h u)
     (hnn : c.isNum = false ∨ natClass ≠ .leaf)

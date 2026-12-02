@@ -8,7 +8,7 @@ pinned ix rejects it; its verdict is recorded in `fixtures/ownership/verdicts.js
 -/
 
 def viaBorrow (xs : List Nat) : Nat :=
-  let @borrow v : List Nat := xs
+  let @[borrow] v : List Nat := xs
   match v with
   | [] => 0
   | _ :: _ => 1

@@ -2275,6 +2275,17 @@ def tCaseBigE (cx : BigCx) (nx : String) (rx retR : BigRep)
     let zBody ← pick cx.base.P.known.natZero
     let sBody ← pick cx.base.P.known.natSucc
     return matchE (vE nx) [(.literal 0, zBody), (.wildcard, sBody)]
+  | .base .w32 =>
+    let zBody ← pick cx.base.P.known.natZero
+    let sBody ← pick cx.base.P.known.natSucc
+    return matchE (callE "UInt32::compact_field" [callE "UInt32::compact" [vE nx]])
+      [(.literal 0, zBody), (.wildcard, sBody)]
+  | .base .w64 =>
+    bMark fun d => { d with needU64Bitwise := true }
+    let zBody ← pick cx.base.P.known.natZero
+    let sBody ← pick cx.base.P.known.natSucc
+    return matchE (callE "UInt64::is_zero" [vE nx])
+      [(.literal 0, sBody), (.wildcard, zBody)]
   | .base (.enum ind) =>
     let some ks := cx.base.cert.enum? ind | bLift (throw s!"case: unknown enum {ind}")
     let arms ← firsts.filterMapM fun (k, body) => do
@@ -2324,7 +2335,6 @@ def tCaseBigE (cx : BigCx) (nx : String) (rx retR : BigRep)
             [(.literal 0, sBody), (.wildcard, zBody)])
       return matchE (vE nx) (arms ++ [natArm, bigNatArm, erasedArm, strArm] ++ dfltArm)
   | .base .irr => bTrapE cx retR "case on erased value"
-  | _ => bLift (throw s!"case on unsupported rep {reprStr rx}")
 
 private def freeArgNamesB (vm : BVarMap) (bound : List Var) : Arg → List String
   | .var x =>
