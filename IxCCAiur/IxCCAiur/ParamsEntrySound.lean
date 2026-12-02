@@ -1186,6 +1186,7 @@ theorem paramsReadersWorld_of_check {s : Generic.Source F} {desc : ParamsDesc}
 def checkParamsAliasEntry (s : Generic.Source F) (aliasName targetQName : String) : Bool :=
   checkFnBodyPE s aliasName paramsEntryParamNames (paramsAliasBodyF F targetQName)
 
+omit [Field F] in
 /-- **Soundness of `checkParamsAliasEntry`**: discharges `WorldHasFn` for `aliasName`. -/
 theorem paramsAliasEntry_of_check {s : Generic.Source F} {aliasName targetQName : String}
     (hnd : aliasName.toList.head? ≠ some '$')
@@ -3578,7 +3579,7 @@ theorem read_keyed_bytes_stream_sound_N {world : World F} (hix : IxVMIOWorld wor
         have hSnd : Heap.Extends h3a hm ∧
             BoxedValRel desc.bytesPair.sndNeedsPtr ByteStreamRel hm bs wbs :=
           evalExprN_wrapStore_var_inv evSnd
-            (hsRel.mono hFst.1) (fun e h' => ByteStreamRel.mono e h') (by simp)
+            (ByteStreamRel.mono hFst.1 hsRel) (fun e h' => ByteStreamRel.mono e h') (by simp)
         exact ⟨hFst.1.trans hSnd.1, wk, wbs, rfl,
           BoxedValRel.mono hSnd.1 hFst.2 (fun e h' => DigestWordsRel.mono e h'), hSnd.2⟩
       obtain ⟨vTl, h5, evTl, b5⟩ := evalExprN_let_bind_inv b4
@@ -3767,7 +3768,7 @@ theorem read_params_stream_sound_N {world : World F} (hix : IxVMIOWorld world)
     cases t6
     rename_i w0 ha0 w1 ha1 w2 ha2 w3 ha3 w4 ha4 w5 ha5 w6
     have r0 := evalExprN_wrapStore_var_inv e0
-      (hClaimRel.mono ext28) (fun e h' => ByteStreamRel.mono e h') (by simp)
+      (ByteStreamRel.mono ext28 hClaimRel) (fun e h' => ByteStreamRel.mono e h') (by simp)
     have r1 := evalExprN_wrapStore_var_inv e1
       (hConstsRel.mono (ext38.trans r0.1)) (fun e h' => KeyedBytesListStreamRel.mono e h') (by simp)
     have r2 := evalExprN_wrapStore_var_inv e2
