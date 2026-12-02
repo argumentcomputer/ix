@@ -4,13 +4,16 @@
 
   The soundness statements of `Ix.Cert.MultiStark.PinnedSoundness` are about
   the Lean verifier `Ix.Cert.MultiStark.verifyBatchBytes` on the key, claims
-  and proof bytes. `ix verify` runs it on every batch proof (`Mode.lean`):
+  and proof bytes, under runnable hypotheses on the key. `ix verify` runs both
+  (`Ix.Cert.MultiStark.Pinned.ixVerifyAccepts`) on every batch proof (`Mode.lean`):
   its answer decides, and the Rust verifier of the prover library runs as a
   cross-check; a proof is accepted only when both accept, and a disagreement
   is reported as one. `--rust-verifier` selects `Mode.rust`: the Rust
-  verifier alone decides, and no Lean statement covers the acceptance.
+  verifier alone decides, and `ix verify` prints that no Lean theorem covers
+  the acceptance (`rustOnlyNotice`).
   Commands other than `ix verify` (the acceptance checks `ix prove` and
-  `ix aggregate` run on proofs they produced) keep `Mode.rust`.
+  `ix aggregate` run on proofs they produced) keep the Rust verifier
+  (`Mode.internal`).
 
   The Lean verifier is outside the module system (`Ix.Cert.MultiStark`
   imports CertiFRI), so the command line receives it at startup (`install`,
@@ -32,19 +35,26 @@ abbrev Verifier := ByteArray → ByteArray → ByteArray → Bool
 inductive Mode where
   /-- The Lean verifier decides; the Rust verifier must agree. -/
   | lean
-  /-- The Rust verifier alone decides. -/
+  /-- The Rust verifier alone decides, in `ix verify`: the acceptance is reported as covered by no
+  Lean theorem. -/
   | rust
+  /-- The Rust verifier alone decides, in a command that checks proofs it produced. -/
+  | internal
   deriving BEq, Inhabited
 
 /-- The Lean verifier this program runs, installed at startup (`install`). -/
 initialize verifierRef : IO.Ref (Option Verifier) ← IO.mkRef none
 
-/-- The mode of the running command: `Mode.rust` unless `ix verify` selects another
+/-- The mode of the running command: `Mode.internal` unless `ix verify` selects another
 (`select`). -/
-initialize modeRef : IO.Ref Mode ← IO.mkRef .rust
+initialize modeRef : IO.Ref Mode ← IO.mkRef .internal
 
 /-- Install the Lean verifier this program runs. -/
 def install (v : Verifier) : IO Unit := verifierRef.set (some v)
+
+/-- What `ix verify` prints after an acceptance that only a Rust verifier decided. -/
+def rustOnlyNotice : String :=
+  "  note: a Rust verifier alone accepted this proof; no Lean soundness theorem covers it"
 
 /-- The flag that selects `Mode.rust` in `ix verify`. -/
 def rustFlag : String := "rust-verifier"
@@ -59,7 +69,10 @@ throwing on rejection) must agree; in `Mode.rust`, `rust` alone decides. Throws 
 disagreement, naming `label`. -/
 def check (label : String) (key claims proof : ByteArray) (rust : IO Unit) : IO Unit := do
   match ← modeRef.get with
-  | .rust => rust
+  | .internal => rust
+  | .rust =>
+    rust
+    IO.println rustOnlyNotice
   | .lean =>
     let some verify ← verifierRef.get
       | throw (IO.userError s!"{label}: this program has no Lean batch verifier; \

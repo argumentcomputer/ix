@@ -76,6 +76,7 @@ private def verifyL3Inputs (p : Cli.Parsed) : IO UInt32 := do
         IO.println s!"ok: L3 {curve} PLONK proof {addr} verifies claim {Address.blake3 claimBytes} under the Filecoin powers of tau"
       | other =>
         throw <| IO.userError s!"unsupported L3 verification setup: {other}"
+      IO.println BatchVerifier.rustOnlyNotice
       IO.println statement
     return 0
   catch error =>

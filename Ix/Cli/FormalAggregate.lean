@@ -453,6 +453,7 @@ def verifyShrunkProofWith (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proo
         expectedInnerVk expectedClaim
   IO.println s!"ok: shrunk Fp^3 STARK proof {addr} verifies claim {Address.blake3 (Ix.Claim.ser wrapper.claim)}"
   IO.println banner
+  IO.println BatchVerifier.rustOnlyNotice
   IO.println statement
   return 0
 
@@ -529,6 +530,7 @@ def verify (p : Cli.Parsed) : IO UInt32 := do
         let opts ← AiurCompression.options p
         let vctx ← getVerifyCtx
         AiurCompression.verifyProof opts addr wrapper vctx.aggr.key (vctx.statementBytes wrapper.claim) (p.hasFlag "dev-srs") statement
+        IO.println BatchVerifier.rustOnlyNotice
       else
         Compression.refuse addr wrapper.proof
     else
