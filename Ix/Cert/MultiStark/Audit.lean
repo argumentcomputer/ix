@@ -725,7 +725,7 @@ info: @Ix.Cert.MultiStark.verifyBatch : (sys : Ix.Cert.MultiStark.StarkSystem) �
 #guard_msgs in #print axioms Ix.Cert.MultiStark.verifyBatchBytes
 
 -- Which verifier `verifyBatchBytes` runs, what acceptance means, the row budgets of a pinned key,
--- and the soundness statement on pinned keys (CertiFRI `d599fe5`)
+-- and the soundness statements on pinned keys (CertiFRI `469f2ca`)
 /--
 info: @Ix.Cert.MultiStark.verifyBatchBytes_of_pinned : ∀ {vkBytes : ByteArray} {key : CertiFri.P3.Wire.Key},
   CertiFri.P3.Wire.decodeKey vkBytes = some key →
@@ -793,6 +793,210 @@ info: @Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned_messages : ∀ {vkBytes 
             Ix.Cert.MultiStark.Pinned.messagesOk key pb.batch.preamble.headers.size pb.batch.preamble.messages = true
 -/
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned_messages
+/--
+info: @Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_keyed_field : ∀ {key : CertiFri.P3.Wire.Key}
+  {sys : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest}
+  {T : CertiFri.Exec.Stark.FixedTrace CertiFri.P3.Goldilocks},
+  Ix.Cert.MultiStark.Pinned.keyOk key = true →
+    Ix.Cert.MultiStark.Pinned.keyedBaseOk key = true →
+      Ix.Cert.MultiStark.Pinned.keyedPlainOk key = true →
+        Ix.Cert.MultiStark.Pinned.noFixedOk key = false →
+          (Ix.Cert.MultiStark.Pinned.templateKey key).toPinnedSystem = some sys →
+            CertiFri.Exec.Stark.fixedTraceOk sys T = true →
+              key.params.logBlowup = 2 →
+                128 ≤ key.params.numQueries →
+                  key.params.queryPowBits = 20 →
+                    ∀ (s₀ : CertiFri.P3.Digest),
+                      (∀ (d : CertiFri.P3.Digest) (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option ℕ),
+                          Ix.Cert.MultiStark.verifyBatchBytes
+                                (CertiFri.P3.Wire.encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith key d)) claimsBytes
+                                proofBytes maxLogDeg? =
+                              true →
+                            (Ix.Cert.MultiStark.Pinned.aiurProfile key).verifyBytesPinnedOf
+                                CertiFri.P3.Encoding.keyedDigest
+                                (CertiFri.P3.Wire.encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith key d)) claimsBytes
+                                (Ix.Cert.MultiStark.Pinned.proofMessagesBytes proofBytes) proofBytes =
+                              true) ∧
+                        have P := Ix.Cert.MultiStark.Pinned.aiurProfile key;
+                        have N := CertiFri.P3.ByteQueries.pinnedBatchQueries sys.fri.numQueries P.bounds.shards;
+                        have NT := CertiFri.Exec.Stark.fixedRootQueries CertiFri.P3.GoldilocksExt3.starkModel sys T;
+                        have SQ :=
+                          P.bounds.shards * CertiFri.Exec.Stark.shardQueriesPinnedSponge sys P.bounds.toBounds 32;
+                        have c := P.bounds.shards + 11;
+                        ∃ verifyM,
+                          CertiFri.P3.ByteLink.ComputesByteVerifier
+                              (CertiFri.P3.ByteLinkPinnedFixed.fixedCheckOf P key sys T) (NT + N) verifyM ∧
+                            ∀ (A : Type) (adv : ByteArray → CertiFri.Oracle.OracleComp CertiFri.P3.ByteOracle.ByteAns A)
+                              (Q : ℕ),
+                              (∀ (vk : ByteArray), (adv vk).QueryBound Q) →
+                                ∀ (output : A → ByteArray × ByteArray × ByteArray),
+                                  CertiFri.Oracle.OracleComp.prob
+                                      (fun out l =>
+                                        (∃ G,
+                                            (∀ (x : CertiFri.P3.DomainSep.KeyedInput) (y : CertiFri.P3.Digest),
+                                                List.dlookup x l = some y → G x = y) ∧
+                                              P.verifyBytesPinnedOf G
+                                                  (CertiFri.P3.Wire.encodeKey
+                                                    (CertiFri.P3.ByteLinkPinnedFixed.keyWith key out.1.1))
+                                                  (output out.1.2).1 (output out.1.2).2.1 (output out.1.2).2.2 =
+                                                true) ∧
+                                          ¬CertiFri.Exec.Stark.BatchStatementHoldsFieldPlain
+                                              CertiFri.P3.GoldilocksExt3.starkModel sys T P.bounds
+                                              (CertiFri.P3.ByteLinkPinned.pinnedBatchOf
+                                                    (output out.1.2).2.2).batch.preamble)
+                                      (CertiFri.P3.ByteLink.byteExperiment verifyM
+                                        (CertiFri.P3.ByteLinkPinnedFixed.keyedAdversary key sys T adv) fun p =>
+                                        (p.1, CertiFri.P3.ByteLinkPinned.pinnedBatchOf (output p.2).2.2))
+                                      [] ≤
+                                    ↑(5 * (NT + Q + (NT + N)) + SQ) / 2 ^ 128 +
+                                          3 * ↑(c * (NT + Q + (NT + N)) + SQ + NT) ^ 2 / 2 ^ 257 +
+                                        (↑(NT + Q + (NT + N)) * (↑(NT + Q + (NT + N)) - 1) + ↑(NT + Q + (NT + N))) /
+                                          2 ^ 256 +
+                                      1 / 2 ^ 256 * ↑(c * (NT + Q + (NT + N))) * (↑(c * (NT + Q + (NT + N))) + 1) / 2
+-/
+#guard_msgs (whitespace := lax) in #check @Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_keyed_field
+/--
+info: @Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_noFixed_field : ∀ {vkBytes : ByteArray}
+  {key : CertiFri.P3.Wire.Key} {sys : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest},
+  CertiFri.P3.Wire.decodeKey vkBytes = some key →
+    Ix.Cert.MultiStark.Pinned.keyOk key = true →
+      Ix.Cert.MultiStark.Pinned.keyedBaseOk key = true →
+        Ix.Cert.MultiStark.Pinned.keyedPlainOk key = true →
+          Ix.Cert.MultiStark.Pinned.noFixedOk key = true →
+            key.toPinnedSystem = some sys →
+              key.params.logBlowup = 2 →
+                128 ≤ key.params.numQueries →
+                  key.params.queryPowBits = 20 →
+                    ∀ (s₀ : CertiFri.P3.Digest),
+                      (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option ℕ),
+                          Ix.Cert.MultiStark.verifyBatchBytes (CertiFri.P3.Wire.encodeKey key) claimsBytes proofBytes
+                                maxLogDeg? =
+                              true →
+                            (Ix.Cert.MultiStark.Pinned.aiurProfile key).verifyBytesPinnedOf
+                                CertiFri.P3.Encoding.keyedDigest (CertiFri.P3.Wire.encodeKey key) claimsBytes
+                                (Ix.Cert.MultiStark.Pinned.proofMessagesBytes proofBytes) proofBytes =
+                              true) ∧
+                        have P := Ix.Cert.MultiStark.Pinned.aiurProfile key;
+                        have N := CertiFri.P3.ByteQueries.pinnedBatchQueries sys.fri.numQueries P.bounds.shards;
+                        have SQ :=
+                          P.bounds.shards * CertiFri.Exec.Stark.shardQueriesPinnedSponge sys P.bounds.toBounds 32;
+                        have c := P.bounds.shards + 11;
+                        ∃ verifyM,
+                          CertiFri.P3.ByteLink.ComputesByteVerifier (fun G pb => P.pinnedBatchCheckOf key sys G pb) N
+                              verifyM ∧
+                            ∀ (A : Type) (adv : ByteArray → CertiFri.Oracle.OracleComp CertiFri.P3.ByteOracle.ByteAns A)
+                              (Q : ℕ),
+                              (∀ (vk : ByteArray), (adv vk).QueryBound Q) →
+                                ∀ (output : A → ByteArray × ByteArray × ByteArray),
+                                  CertiFri.Oracle.OracleComp.prob
+                                      (fun out l =>
+                                        (∃ G,
+                                            (∀ (x : CertiFri.P3.DomainSep.KeyedInput) (y : CertiFri.P3.Digest),
+                                                List.dlookup x l = some y → G x = y) ∧
+                                              P.verifyBytesPinnedOf G (CertiFri.P3.Wire.encodeKey key) (output out.1).1
+                                                  (output out.1).2.1 (output out.1).2.2 =
+                                                true) ∧
+                                          ¬CertiFri.Exec.Stark.BatchStatementHoldsFieldPlain
+                                              CertiFri.P3.GoldilocksExt3.starkModel sys
+                                              (CertiFri.P3.VerifyBytesPinnedNoFixed.emptyTrace sys) P.bounds
+                                              (CertiFri.P3.ByteLinkPinned.pinnedBatchOf
+                                                    (output out.1).2.2).batch.preamble)
+                                      (CertiFri.P3.ByteLink.byteExperiment verifyM
+                                        (adv (CertiFri.P3.Wire.encodeKey key)) fun a =>
+                                        CertiFri.P3.ByteLinkPinned.pinnedBatchOf (output a).2.2)
+                                      [] ≤
+                                    ↑(5 * (Q + N) + SQ) / 2 ^ 128 + 3 * ↑(c * (Q + N) + SQ) ^ 2 / 2 ^ 257 +
+                                        (↑(Q + N) * (↑(Q + N) - 1) + ↑(Q + N)) / 2 ^ 256 +
+                                      1 / 2 ^ 256 * ↑(c * (Q + N)) * (↑(c * (Q + N)) + 1) / 2
+-/
+#guard_msgs (whitespace := lax) in #check @Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_noFixed_field
+/--
+info: @Ix.Cert.MultiStark.Pinned.tableBalanceFp_of_field : ∀ {key : CertiFri.P3.Wire.Key}
+  {sys : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest}
+  {T : CertiFri.Exec.Stark.FixedTrace CertiFri.P3.Goldilocks}
+  {pre : CertiFri.Stark.BatchPreamble CertiFri.P3.Goldilocks CertiFri.P3.Digest},
+  Ix.Cert.MultiStark.Pinned.familySystem key = some sys →
+    Ix.Cert.MultiStark.Pinned.keyedWeightOk key = true →
+      CertiFri.Stark.Model.messagesUnitOk pre.messages = true →
+        CertiFri.Exec.Stark.BatchStatementHoldsFieldPlain CertiFri.P3.GoldilocksExt3.starkModel sys T
+            (Ix.Cert.MultiStark.Pinned.aiurProfile key).bounds pre →
+          ∃ w,
+            CertiFri.Exec.Stark.FieldWitnessPlain CertiFri.P3.GoldilocksExt3.starkModel sys T
+                (Ix.Cert.MultiStark.Pinned.aiurProfile key).bounds pre w ∧
+              ∃ S,
+                List.map (fun it => (↑it.1, it.2)) S =
+                    CertiFri.Stark.Model.sendersOf
+                      (CertiFri.Exec.Stark.batchItemsJT CertiFri.P3.GoldilocksExt3.starkModel sys
+                        (CertiFri.Exec.Stark.keyRecv sys) pre w) ∧
+                  (List.map (fun it => it.1.natAbs) S).sum ≤
+                      CertiFri.Exec.Stark.balanceWeight (Ix.Cert.MultiStark.Pinned.aiurProfile key).bounds sys ∧
+                    CertiFri.Stark.Model.TableBalanceBy CertiFri.Stark.Model.hornerPoly S
+                      (CertiFri.Stark.Model.receiversOf
+                        (CertiFri.Exec.Stark.batchItemsJT CertiFri.P3.GoldilocksExt3.starkModel sys
+                          (CertiFri.Exec.Stark.keyRecv sys) pre w))
+-/
+#guard_msgs (whitespace := lax) in #check @Ix.Cert.MultiStark.Pinned.tableBalanceFp_of_field
+/--
+info: @Ix.Cert.MultiStark.Pinned.intBalancedTrim_of_field : ∀ {key : CertiFri.P3.Wire.Key}
+  {sys : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest}
+  {T : CertiFri.Exec.Stark.FixedTrace CertiFri.P3.Goldilocks}
+  {pre : CertiFri.Stark.BatchPreamble CertiFri.P3.Goldilocks CertiFri.P3.Digest},
+  Ix.Cert.MultiStark.Pinned.familySystem key = some sys →
+    Ix.Cert.MultiStark.Pinned.keyedWeightOk key = true →
+      CertiFri.Stark.Model.messagesUnitOk pre.messages = true →
+        CertiFri.Exec.Stark.BatchStatementHoldsFieldPlain CertiFri.P3.GoldilocksExt3.starkModel sys T
+            (Ix.Cert.MultiStark.Pinned.aiurProfile key).bounds pre →
+          ∃ w,
+            CertiFri.Exec.Stark.FieldWitnessPlain CertiFri.P3.GoldilocksExt3.starkModel sys T
+                (Ix.Cert.MultiStark.Pinned.aiurProfile key).bounds pre w ∧
+              ∃ S R,
+                List.map (fun it => (↑it.1, it.2)) S =
+                    CertiFri.Stark.Model.sendersOf
+                      (CertiFri.Exec.Stark.batchItemsJT CertiFri.P3.GoldilocksExt3.starkModel sys
+                        (CertiFri.Exec.Stark.keyRecv sys) pre w) ∧
+                  (List.map (fun it => it.1.natAbs) S).sum ≤
+                      CertiFri.Exec.Stark.balanceWeight (Ix.Cert.MultiStark.Pinned.aiurProfile key).bounds sys ∧
+                    CertiFri.Stark.Model.TableBalanceBy CertiFri.Stark.Model.trimZeros S
+                        (CertiFri.Stark.Model.receiversOf
+                          (CertiFri.Exec.Stark.batchItemsJT CertiFri.P3.GoldilocksExt3.starkModel sys
+                            (CertiFri.Exec.Stark.keyRecv sys) pre w)) ∧
+                      List.map Prod.snd R =
+                          List.map (fun t => CertiFri.Stark.Model.trimZeros t.2)
+                            (CertiFri.Stark.Model.receiversOf
+                              (CertiFri.Exec.Stark.batchItemsJT CertiFri.P3.GoldilocksExt3.starkModel sys
+                                (CertiFri.Exec.Stark.keyRecv sys) pre w)) ∧
+                        (∀ (m : List CertiFri.P3.Fp3Model),
+                            ↑(CertiFri.Stark.Model.netBy id R m) =
+                              (List.map Prod.fst
+                                  (List.filter (fun t => decide (CertiFri.Stark.Model.trimZeros t.2 = m))
+                                    (CertiFri.Stark.Model.receiversOf
+                                      (CertiFri.Exec.Stark.batchItemsJT CertiFri.P3.GoldilocksExt3.starkModel sys
+                                        (CertiFri.Exec.Stark.keyRecv sys) pre w)))).sum) ∧
+                          CertiFri.Stark.Model.IntBalancedBy id
+                              (List.map (fun it => (it.1, CertiFri.Stark.Model.trimZeros it.2)) S ++ R) ∧
+                            CertiFri.Stark.Model.sentMsgs
+                                (List.map (fun it => (it.1, CertiFri.Stark.Model.trimZeros it.2)) S ++ R) =
+                              CertiFri.Stark.Model.receivedMsgs
+                                (List.map (fun it => (it.1, CertiFri.Stark.Model.trimZeros it.2)) S ++ R)
+-/
+#guard_msgs (whitespace := lax) in #check @Ix.Cert.MultiStark.Pinned.intBalancedTrim_of_field
+/--
+info: def Ix.Cert.MultiStark.Pinned.keyedPlainOk : CertiFri.P3.Wire.Key → Bool :=
+fun k =>
+  match Ix.Cert.MultiStark.Pinned.familySystem k with
+  | none => false
+  | some sys => CertiFri.Stark.Admissible.constraintsPlainOk sys
+-/
+#guard_msgs (whitespace := lax) in #print Ix.Cert.MultiStark.Pinned.keyedPlainOk
+/--
+info: def Ix.Cert.MultiStark.Pinned.keyedWeightOk : CertiFri.P3.Wire.Key → Bool :=
+fun k =>
+  match Ix.Cert.MultiStark.Pinned.familySystem k with
+  | none => false
+  | some sys =>
+    CertiFri.Stark.Model.balanceKeyOk' CertiFri.P3.Goldilocks.order (Ix.Cert.MultiStark.Pinned.aiurProfile k).bounds sys
+-/
+#guard_msgs (whitespace := lax) in #print Ix.Cert.MultiStark.Pinned.keyedWeightOk
 /--
 info: @Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_keyed : ∀ {key : CertiFri.P3.Wire.Key}
   {sys : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest}

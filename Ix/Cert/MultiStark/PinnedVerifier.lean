@@ -1,6 +1,8 @@
 import CertiFriP3.VerifyBytes
 import Ix.Aiur.Parameters
 import Ix.Cert.MultiStark.Preamble
+import CertiFri.Stark.BalanceField
+import CertiFri.Stark.ConstraintsPlain
 
 /-! # The pinned Multi-STARK batch verifier (`Ix.Cert.MultiStark.PinnedVerifier`)
 
@@ -502,14 +504,17 @@ replaced by any `d` (`keyWith`), the root of fixed traces `T` computed inside th
 family (`verifyBytesPinned_soundness_v6_569_noFixed`). Every pinned key that passes `Key.check`
 is of one of the two kinds (`PinnedKeyCoverage.Key.pinned_cases`).
 
-Their hypotheses are runnable checks, in two parts. `keyedBaseOk` (with `keyOk`) is what every
-Aiur key passes: the template's `Key.check` for a key with fixed traces, and `System.admissible`,
+Their hypotheses are runnable checks. `keyedBaseOk` (with `keyOk`) is what every Aiur key
+passes: the template's `Key.check` for a key with fixed traces, and `System.admissible`,
 `Admissible.pinningOk` at `L = 5` and `Admissible.mainWidthOk` on the system of its family at the
-bounds of its profile. `keyedBalanceOk` is the integer-balance check `Model.balanceKeyOk`, which
-needs every lookup to send on a channel (a constant first argument) with one arity per tag; it
-fails on the IxVM, recursive verifier and aggregation keys, whose call channel (`1`) has one
-arity per function, whose ROM channel (`2`) has one per width, and whose function groups send
-lookups with a non-constant first argument. The verifier runs neither. -/
+bounds of its profile. The field-balance statements add `keyedPlainOk`
+(`Admissible.constraintsPlainOk`), and their counting corollaries the weight check
+`keyedWeightOk` (`Model.balanceKeyOk'`). The integer-balance statements add instead
+`keyedBalanceOk`, the check `Model.balanceKeyOk`, which needs every lookup to send on a channel (a
+constant first argument) with one arity per tag; it fails on the IxVM, recursive verifier and
+aggregation keys, whose call channel (`1`) has one arity per function, whose ROM channel (`2`)
+has one per width, and whose function groups send lookups with a non-constant first argument.
+The verifier runs none of them. -/
 
 /-- The template of a key's family: the key with the default one-root commitment. -/
 def templateKey (k : Key) : Key :=
@@ -545,6 +550,25 @@ def keyedBalanceOk (k : Key) : Bool :=
   match familySystem k with
   | none => false
   | some sys => Stark.Model.balanceKeyOk Goldilocks.order (aiurProfile k).bounds sys
+
+/-- **The plain-constraint check of the field-balance statements**:
+`Admissible.constraintsPlainOk` on the system of the key's family: no constraint of any circuit
+reads the lookup trace, a public value or a challenge, so an accepted batch's constraints hold on
+every row of its fixed and main columns. -/
+def keyedPlainOk (k : Key) : Bool :=
+  match familySystem k with
+  | none => false
+  | some sys => Stark.Admissible.constraintsPlainOk sys
+
+/-- **The weight check of the counting corollaries**: `Model.balanceKeyOk'` on the system of the
+key's family at the bounds of its profile and the characteristic of Goldilocks. It is the part
+of `keyedBalanceOk` that does not read the channels of the key: the claims, the lookup messages
+of at most `lookupRows` rows of the key's weight and the batch messages carry a total weight
+below `p`. -/
+def keyedWeightOk (k : Key) : Bool :=
+  match familySystem k with
+  | none => false
+  | some sys => Stark.Model.balanceKeyOk' Goldilocks.order (aiurProfile k).bounds sys
 
 /-- The statement checks of CertiFRI's integer-balance statements on decoded bytes
 (`Model.statementOk`): every claim and message on a channel of the key with its arity, every

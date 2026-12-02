@@ -29,7 +29,7 @@ profile, together with constructive negative controls rejecting `Fp^2`,
   concrete 128-bit PQ because BLAKE3's 256-bit internal `cv` caps concrete BHT
   collision resistance at `85.3b` on every `> 64`-byte input.
 
-### Direct Unconditional `CertiFRI` Wiring (pinned `CertiFRI` `d599fe5`)
+### Direct Unconditional `CertiFRI` Wiring (pinned `CertiFRI` `469f2ca`)
 Imports `CertiFriProofs.Audit128` and `CertiFriProofs.Exec.SoundnessTensorSponge` directly
 and locks:
 - RFC 7693 `BLAKE2b-512` kernel-checked KATs, `Blake2b512Domain` / `Blake3Domain` injectivity,
@@ -558,7 +558,7 @@ end Ix.Cert.MultiStark.Security128
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.MultiStark.goldilocks_pruned_fri_soundness
 
-/-! ## 5. Direct Upstream `CertiFRI` (`d599fe5`) Unconditional 128-Bit Theorem & Axiom Locks -/
+/-! ## 5. Direct Upstream `CertiFRI` (`469f2ca`) Unconditional 128-Bit Theorem & Axiom Locks -/
 
 /-- info: CertiFri.P3.Exec.curveListCA_fp3 : CertiFri.CurveListCA CertiFri.P3.Fp3Model CertiFri.CurveListCAProof.curveListThreshold -/
 #guard_msgs (whitespace := lax) in
@@ -822,33 +822,67 @@ end Ix.Cert.MultiStark.Security128
 #guard_msgs (whitespace := lax) in
 #print axioms CertiFri.P3.Exec.goldilocksExt3_v6Zk_hvzk_with_tensor4_span
 
-/-! ## 6. Soundness of the Ix verifier on pinned keys (CertiFRI `d599fe5`)
+/-! ## 6. Soundness of the Ix verifier on pinned keys (CertiFRI `469f2ca`)
 
 `Ix.Cert.MultiStark.verifyBatchBytes` runs CertiFRI's pinned byte verifier
 `Profile.verifyBytesPinned` under the key's Aiur profile on every key with stage-1 pinning
-(`verifyBatchBytes_of_pinned`, through `Pinned.decodeKey_rawKeyFlagWord`). Its soundness
-statement `Pinned.soundness_verifyBatchBytes_pinned_v6_569` instantiates CertiFRI's
-`VerifyBytesPinnedSound.verifyBytesPinned_soundness_v6_569_final` with the key and profile
-hypotheses discharged by the key checks the verifier runs (`Pinned.keyOk`); it takes no
-transcript-simulation, coupling or walk hypothesis. The messages a pinned batch is accepted for
-are the closure pairs the proof carries, admitted by the message policy
+(`verifyBatchBytes_of_pinned`, through `Pinned.decodeKey_rawKeyFlagWord`). The messages a pinned
+batch is accepted for are the closure pairs the proof carries, admitted by the message policy
 (`Pinned.verifyBatchBytesPinned_messages`); the byte verifier requires the batch to carry exactly
 them and the expected claims.
 
-`Pinned.soundness_verifyBatchBytes_pinned_keyed` and `_noFixed` instantiate CertiFRI's
-`verifyBytesPinned_soundness_v6_569_keyed_checked` and `_noFixed`, for keys generated inside the
-experiment from fixed traces `T` and for keys without fixed traces (every accepted key is one of
-the two, `Pinned.keyOk_cases`), with conclusion `BatchStatementHolds` (fixed columns the
-interpolants of `T`, constraints, integer balance against the claims and messages) and a leading
-term independent of the shard bound. They are about the Aiur profile with the statement checks on
-(`Pinned.verifyBatchBytes_statementOf`), and take, beyond `Pinned.keyOk`, the runnable
-`Pinned.keyedBaseOk`, which every Aiur key passes, and `Pinned.keyedBalanceOk`
-(`Model.balanceKeyOk`), which the IxVM, recursive verifier and aggregation keys fail (call and ROM
-channels with several arities, lookups whose first argument is not a constant).
+**The multi-shard statement** is `Pinned.soundness_verifyBatchBytes_pinned_keyed_field` (keys
+generated inside the experiment from fixed traces `T`) and
+`Pinned.soundness_verifyBatchBytes_pinned_noFixed_field` (keys without fixed traces); every
+accepted key is one of the two (`Pinned.keyOk_cases`). They instantiate CertiFRI's
+`verifyBytesPinned_soundness_v6_569_keyed_plain_field` and `_noFixed_plain_field` at the Aiur
+profile the verifier runs, with conclusion `BatchStatementHoldsFieldPlain` (fixed columns the
+fixed traces, every constraint on every row, lookup balance in the field by fingerprint
+polynomial against the claims and messages across all shards) and a leading term
+`5 (Q + N + 2 N_T) / 2 ^ 128` independent of the shard bound. Their hypotheses on the key are the
+runnable `Pinned.keyOk`, `Pinned.keyedBaseOk` and `Pinned.keyedPlainOk`
+(`Admissible.constraintsPlainOk`), which the IxVM, recursive verifier and aggregation keys pass;
+`T` is a hypothesis with the runnable check `fixedTraceOk`. Under the weight check
+`Pinned.keyedWeightOk` (`Model.balanceKeyOk'`) and batch messages of multiplicity `±1`, the
+field balance is a count over the integers (`Pinned.tableBalanceFp_of_field`) and integer balance
+of the messages up to trailing zeros (`Pinned.intBalancedTrim_of_field`).
+
+`Pinned.soundness_verifyBatchBytes_pinned_v6_569` is the secondary statement, about a key fixed
+in advance: it instantiates CertiFRI's `VerifyBytesPinnedSound.verifyBytesPinned_soundness_v6_569_final`
+under `Pinned.keyOk` only, with conclusion `BatchViolatesPinnedJ` and a leading term
+`(S + 11)(Q + N) / 2 ^ 128` growing with the shard bound. `Pinned.soundness_verifyBatchBytes_pinned_keyed`
+and `_noFixed` conclude integer balance message by message (`BatchStatementHolds`), but need the
+channel check `Pinned.keyedBalanceOk` (`Model.balanceKeyOk`), which the IxVM, recursive verifier
+and aggregation keys fail (call and ROM channels with several arities, lookups whose first
+argument is not a constant), and the statement checks (`Pinned.verifyBatchBytes_statementOf`).
 Keys without pinning run Ix's own verifier
 (`verifyBatchBytesUnpinned`, refined onto `CertiFri.Stark.verifyBatchTensor`), which accepts a
 batch of several shards only at `128` unique-decoding bits and with the key's lookup rounds
 within the budget at `2^16` shards (`unpinnedShardsOk`). -/
+
+/-- info: 'CertiFri.P3.VerifyBytesPinnedKeyed.verifyBytesPinned_soundness_v6_569_keyed_plain_field' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms CertiFri.P3.VerifyBytesPinnedKeyed.verifyBytesPinned_soundness_v6_569_keyed_plain_field
+
+/-- info: 'Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_keyed_field' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_keyed_field
+
+/-- info: 'CertiFri.P3.VerifyBytesPinnedNoFixed.verifyBytesPinned_soundness_v6_569_noFixed_plain_field' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms CertiFri.P3.VerifyBytesPinnedNoFixed.verifyBytesPinned_soundness_v6_569_noFixed_plain_field
+
+/-- info: 'Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_noFixed_field' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_noFixed_field
+
+/-- info: 'Ix.Cert.MultiStark.Pinned.tableBalanceFp_of_field' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.MultiStark.Pinned.tableBalanceFp_of_field
+
+/-- info: 'Ix.Cert.MultiStark.Pinned.intBalancedTrim_of_field' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.MultiStark.Pinned.intBalancedTrim_of_field
 
 /-- info: 'CertiFri.P3.VerifyBytesPinnedSound.verifyBytesPinned_soundness_v6_569_final' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
