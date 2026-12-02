@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "last_reviewed": "2026-11-30",
+  "last_reviewed": "2026-12-02",
   "policy": {
     "owner": "IxCC maintainers",
     "platform_baseline": "x86_64-linux",
@@ -3756,7 +3756,7 @@
         "IxCK/Kernel/PropWhen.lean": "5f1ede1d2566e9ff17b1d631aab52e15410e09b2e19a8550dda7c078b5c36af5",
         "IxCK/Kernel/Ref.lean": "5353fdcebc89a1f54ae2540889e6ce9baea871714655358efe8d198a1b8afd3f",
         "IxCK/Kernel/Roles.lean": "3e15a2694b106daef18e5e449e2424085e8890514c311c0522c21b98ce53b8ee",
-        "IxCK/Kernel/Rules/Rel.lean": "7c873eff63d2eb20a2a72e98185852b7b381417e220c15251ecd0210ab07f4d1",
+        "IxCK/Kernel/Rules/Rel.lean": "4411ea0c8816eefc033d988699d0b8ed497100be8798bacf6f7c782836917180",
         "IxCK/Kernel/Search.lean": "4409be73718b18b29070a45c50f31e9f25671373c7d6970f63dea8507f3175e9",
         "IxCK/Kernel/SetModel/Ops.lean": "533513cd2cd2f504f0e33de3e014304ee74c7528f134075128c46867186f6154",
         "IxCK/Kernel/SetTheory/Basic.lean": "dc7582b03f266ea93ddcd03c44909ef7ce4586ea15a052916a809a19b35b3c18",

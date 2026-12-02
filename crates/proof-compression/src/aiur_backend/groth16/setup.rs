@@ -828,7 +828,7 @@ impl Phase1Powers {
     let pows2 = powers_of(r2, n);
     let g1_comb = KzgBn254::cpu_msm(&self.tau_g1[..n], &pows2);
     let g2_comb = G2Projective::msm(&self.tau_g2[..n], &pows2)
-      .map_err(|_| "G2 MSM error in Phase-1 validation")?;
+      .map_err(|err| format!("G2 MSM error in Phase-1 validation ({err})"))?;
     if !Bn254::multi_pairing(
       [g1, (-g1_comb).into_affine()],
       [g2_comb.into_affine(), g2],
@@ -922,7 +922,8 @@ fn ifft_g1(
   let log_n = n.ilog2();
   let mut a: Vec<G1Projective> = (0..n)
     .map(|i| {
-      let rev = (i as u32).reverse_bits() >> (32 - log_n);
+      let rev = u32::try_from(i).expect("domain fits u32").reverse_bits()
+        >> (32 - log_n);
       G1Projective::from(monomial[rev as usize])
     })
     .collect();
@@ -964,7 +965,8 @@ fn ifft_g2(
   let log_n = n.ilog2();
   let mut a: Vec<G2Projective> = (0..n)
     .map(|i| {
-      let rev = (i as u32).reverse_bits() >> (32 - log_n);
+      let rev = u32::try_from(i).expect("domain fits u32").reverse_bits()
+        >> (32 - log_n);
       G2Projective::from(monomial[rev as usize])
     })
     .collect();

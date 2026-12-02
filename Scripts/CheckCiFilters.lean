@@ -646,6 +646,7 @@ def transitiveImportChecks : Array (String × String × Array String) := #[
     "IxCCAiur.IxVM.RuntimeAudit",
     "IxCCAiur.IxVM.Schedule",
     "IxCCAiur.Translate.Front",
+    "IxCCAiur.Translate.PureVerifyBridge",
     "IxCCAiur.Translate.Tool",
     "IxCCAiur.Translate.CheckSlice",
     "IxCCAiur.Translate.Slice.Root",

@@ -6461,21 +6461,68 @@ theorem goldilocks_blake3_smoke
 
 end BundledContracts
 
+/-- info: 'IxCC.AiurBackend.Blake3Spec.blake3LibraryWorld_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
 #print axioms blake3LibraryWorld_of_check
+
+/-- info: 'IxCC.AiurBackend.Blake3Spec.eval_compress' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
 #print axioms eval_compress
+
+/-- info: 'IxCC.AiurBackend.Blake3Spec.eval_compress_init' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
 #print axioms eval_compress_init
+
+/-- info: 'IxCC.AiurBackend.Blake3Spec.eval_hash' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
 #print axioms eval_hash
+
+/-- info: 'IxCC.AiurBackend.Blake3Spec.eval_hash_digest' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
 #print axioms eval_hash_digest
+
+/-- info: 'IxCC.AiurBackend.Blake3Spec.eval_digest_bytes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
 #print axioms eval_digest_bytes
+
+/-- info: 'IxCC.AiurBackend.Blake3Spec.eval_address_to_fields' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
 #print axioms eval_address_to_fields
+
+/-- info: 'IxCC.AiurBackend.Blake3Spec.eval_address_from_fields' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
 #print axioms eval_address_from_fields
+
+/-- info: 'IxCC.AiurBackend.Blake3Spec.eval_verify_bytes_against' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
 #print axioms eval_verify_bytes_against
+
+/-- info: 'IxCC.AiurBackend.Blake3Spec.eval_bytes_to_addr' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
 #print axioms eval_bytes_to_addr
+
+/-- info: 'IxCC.AiurBackend.Blake3Spec.eval_pack_digest' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
 #print axioms eval_pack_digest
+
+/-- info: 'IxCC.AiurBackend.Blake3Spec.Blake3Contracts.ofCheck' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
 #print axioms Blake3Contracts.ofCheck
+
+/-- info: 'IxCC.AiurBackend.Blake3Spec.Blake3Contracts.ofCheck64' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
 #print axioms Blake3Contracts.ofCheck64
+
+/-- info: 'IxCC.AiurBackend.Blake3Spec.Blake3Contracts.ofCheckZMod' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
 #print axioms Blake3Contracts.ofCheckZMod
+
+/-- info: 'IxCC.AiurBackend.Blake3Spec.Blake3Contracts.ofCheckGoldilocks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
 #print axioms Blake3Contracts.ofCheckGoldilocks
+
+/-- info: 'IxCC.AiurBackend.Blake3Spec.goldilocks_blake3_smoke' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
 #print axioms goldilocks_blake3_smoke
 
 end IxCC.AiurBackend.Blake3Spec

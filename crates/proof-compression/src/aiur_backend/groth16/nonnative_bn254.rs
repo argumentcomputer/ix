@@ -273,8 +273,8 @@ fn toom4_inv_matrix() -> &'static [[Fr; 7]; 7] {
     let mut a = [[Fr::ZERO; 7]; 7];
     for i in 0..6 {
       let mut pow = Fr::ONE;
-      for j in 0..7 {
-        a[i][j] = pow;
+      for cell in &mut a[i] {
+        *cell = pow;
         pow *= xs[i];
       }
     }
@@ -283,8 +283,8 @@ fn toom4_inv_matrix() -> &'static [[Fr; 7]; 7] {
 
     // Gauss-Jordan inversion over Fr.
     let mut inv = [[Fr::ZERO; 7]; 7];
-    for i in 0..7 {
-      inv[i][i] = Fr::ONE;
+    for (i, row) in inv.iter_mut().enumerate() {
+      row[i] = Fr::ONE;
     }
     for col in 0..7 {
       let pivot_row = (col..7)
@@ -350,13 +350,13 @@ pub fn bn254_residue_table() -> [Fq6; 3] {
 }
 
 /// Host exponentiation `base^exp` for arbitrary-precision [`BigUint`] exponent.
-fn fq12_pow_biguint(base: Fq12, exp: &BigUint) -> Fq12 {
+fn fq12_pow_biguint(base: &Fq12, exp: &BigUint) -> Fq12 {
   let mut res = Fq12::ONE;
   let bits = exp.bits();
   for i in (0..bits).rev() {
     res.square_in_place();
     if exp.bit(i) {
-      res *= base;
+      res *= *base;
     }
   }
   res
@@ -479,7 +479,7 @@ pub fn compute_final_exp_witness(f: Fq12) -> Result<(Fq12, usize), String> {
   let mut chosen: Option<(usize, Fq12)> = None;
   for (k, &wk) in table.iter().enumerate() {
     let fw = f * Fq12::new(wk, Fq6::ZERO);
-    if fq12_pow_biguint(fw, &params.m_div_3) == Fq12::ONE {
+    if fq12_pow_biguint(&fw, &params.m_div_3) == Fq12::ONE {
       chosen = Some((k, fw));
       break;
     }
@@ -488,7 +488,7 @@ pub fn compute_final_exp_witness(f: Fq12) -> Result<(Fq12, usize), String> {
     .ok_or("f is not an r-th residue in Fp12* (pairing equation failed)")?;
 
   let y = fw.inverse().ok_or("fw is zero")?;
-  let d0 = fq12_pow_biguint(y, &params.exp_prime_to_3);
+  let d0 = fq12_pow_biguint(&y, &params.exp_prime_to_3);
   let d0_lam = fq12_pow_lambda(d0);
   let rem = y * d0_lam.inverse().ok_or("d0^lam is zero")?;
 
@@ -845,8 +845,7 @@ impl FqVar {
 
   /// Multiplicative inverse `self^{-1} mod p` (enforces `self ≢ 0 mod p`).
   pub fn inv(&self, cs: &mut R1csBuilder) -> Self {
-    let inv_opt =
-      self.value(cs).map(|v| v.inverse().unwrap_or_else(|| Fq::ZERO));
+    let inv_opt = self.value(cs).map(|v| v.inverse().unwrap_or(Fq::ZERO));
     let inv = Self::alloc_witness(cs, inv_opt);
     let one = Self::one(cs);
     enforce_fq_mul_eq(cs, self, &inv, &one);
@@ -900,8 +899,8 @@ fn alloc_bounded_limbs4(
 /// `b62 * b63 == 0`).
 fn alloc_q_lt_3_2_254(cs: &mut R1csBuilder, raw: [u64; 4]) -> [Lc; 4] {
   let mut out = Vec::with_capacity(4);
-  for i in 0..3 {
-    let limb = cs.alloc_witness(|| Fr::from(raw[i]));
+  for &r in &raw[..3] {
+    let limb = cs.alloc_witness(|| Fr::from(r));
     let _ = cs.to_bits_le(&limb, 64);
     out.push(limb);
   }
@@ -1375,8 +1374,8 @@ fn reduce_poly7_mod_p(
   // Compute degree-0..7 coefficients t[0..8] of
   //   W(X) + Q_BIAS_LIMB4 * X^4 * P(X) - Q(X) * P(X) - C(X).
   let mut t_items: [Vec<(Lc, Fr)>; 8] = Default::default();
-  for d in 0..7 {
-    t_items[d].push((w.0[d].clone(), Fr::ONE));
+  for (item, w_d) in t_items.iter_mut().zip(&w.0) {
+    item.push((w_d.clone(), Fr::ONE));
   }
   for j in 0..4 {
     t_items[4 + j].push((
@@ -2505,12 +2504,8 @@ pub fn g1_var_base_msm(
     let rem = total - pos;
     let g = if rem <= 6 {
       rem
-    } else if rem == 7 {
+    } else if rem <= 8 {
       4
-    } else if rem == 8 {
-      4
-    } else if rem == 9 {
-      5
     } else {
       5
     };
@@ -2827,9 +2822,9 @@ fn fq_const_linear_comb(cs: &mut R1csBuilder, terms: &[(Fq, &FqVar)]) -> FqVar {
 
     // mod 2^256 check.
     let mut t_items: [Vec<(Lc, Fr)>; 4] = Default::default();
-    for d in 0..4 {
-      t_items[d].push((poly.0[d].clone(), Fr::ONE));
-      t_items[d].push((c.limbs[d].clone(), -Fr::ONE));
+    for (d, item) in t_items.iter_mut().enumerate() {
+      item.push((poly.0[d].clone(), Fr::ONE));
+      item.push((c.limbs[d].clone(), -Fr::ONE));
     }
     for i in 0..4 {
       for j in 0..(4 - i) {

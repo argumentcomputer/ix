@@ -16224,13 +16224,42 @@ end TopLevelComposition
 
 end IxCC.AiurBackend.InlineFuseProof
 
+/-- info: 'IxCC.AiurBackend.InlineFuseProof.pruneUnreachable_backward' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
 #print axioms IxCC.AiurBackend.InlineFuseProof.pruneUnreachable_backward
+
+/-- info: 'IxCC.AiurBackend.InlineFuseProof.evalExpr_foldConstU32OfField_backward' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
 #print axioms IxCC.AiurBackend.InlineFuseProof.evalExpr_foldConstU32OfField_backward
+
+/-- info: 'IxCC.AiurBackend.InlineFuseProof.evalExpr_flattenLets_backward' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
 #print axioms IxCC.AiurBackend.InlineFuseProof.evalExpr_flattenLets_backward
+
+/-- info: 'IxCC.AiurBackend.InlineFuseProof.evalExpr_peephole_backward' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
 #print axioms IxCC.AiurBackend.InlineFuseProof.evalExpr_peephole_backward
+
+/-- info: 'IxCC.AiurBackend.InlineFuseProof.evalExpr_inlineCallsM_backward' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
 #print axioms IxCC.AiurBackend.InlineFuseProof.evalExpr_inlineCallsM_backward
+
+/-- info: 'IxCC.AiurBackend.InlineFuseProof.evalExpr_simpExpr_empty_backward' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
 #print axioms IxCC.AiurBackend.InlineFuseProof.evalExpr_simpExpr_empty_backward
+
+/-- info: 'IxCC.AiurBackend.InlineFuseProof.inlineAndFoldOnce_backward' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
 #print axioms IxCC.AiurBackend.InlineFuseProof.inlineAndFoldOnce_backward
+
+/-- info: 'IxCC.AiurBackend.InlineFuseProof.optimizeFns_backward' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
 #print axioms IxCC.AiurBackend.InlineFuseProof.optimizeFns_backward
+
+/-- info: 'IxCC.AiurBackend.InlineFuseProof.inlineFuse_backward' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
 #print axioms IxCC.AiurBackend.InlineFuseProof.inlineFuse_backward
+
+/-- info: 'IxCC.AiurBackend.InlineFuseProof.inlineFuse_entry_backward' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
 #print axioms IxCC.AiurBackend.InlineFuseProof.inlineFuse_entry_backward

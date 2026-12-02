@@ -644,13 +644,14 @@ fn phase1_phase2_setup_provenance_and_negative_controls() {
 #[test]
 fn real_aztec_ignition_phase1_prefix_loads_when_present() {
   use super::setup::load_release_aztec_ignition_phase1_prefix;
-  let path = std::env::var_os("IX_KZG_SRS")
-    .map(std::path::PathBuf::from)
-    .unwrap_or_else(|| {
+  let path = std::env::var_os("IX_KZG_SRS").map_or_else(
+    || {
       std::path::PathBuf::from(
         "/home/john/runs/autoaudit/params/bn254-ignition-main-197/srs.bin",
       )
-    });
+    },
+    std::path::PathBuf::from,
+  );
   if !path.is_file() {
     eprintln!(
       "skipping real Aztec Ignition test (file not present: {})",
