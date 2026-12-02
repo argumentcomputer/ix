@@ -1229,10 +1229,12 @@ enum WideOuterSystem {
   Transparent {
     system: System<GoldilocksBlake3V6Config>,
     key: Option<ProverKey<GoldilocksBlake3V6Config>>,
+    fixed: Vec<(usize, RowMajorMatrix<Val>)>,
   },
   Zk {
     system: System<GoldilocksBlake3V6ZkConfig>,
     key: Option<ProverKey<GoldilocksBlake3V6ZkConfig>>,
+    fixed: Vec<(usize, RowMajorMatrix<Val>)>,
   },
 }
 
@@ -1250,6 +1252,15 @@ impl WideOuterSystem {
     )?;
     let blowup = 1usize << config.commitment.log_blowup;
     let device = if config.keep_prover_key { config.device } else { None };
+    let fixed: Vec<(usize, RowMajorMatrix<Val>)> = if config.keep_prover_key {
+      inputs
+        .iter()
+        .enumerate()
+        .filter_map(|(ci, input)| input.preprocessed.clone().map(|t| (ci, t)))
+        .collect()
+    } else {
+      Vec::new()
+    };
     if config.is_zk {
       let ext_degree =
         multi_stark::system::extension_params::<GoldilocksBlake3V6ZkConfig>()
@@ -1274,7 +1285,7 @@ impl WideOuterSystem {
       if key.is_none() {
         multi_stark::cuda::release_device_memory();
       }
-      Ok(Self::Zk { system, key })
+      Ok(Self::Zk { system, key, fixed })
     } else {
       let ext_degree =
         multi_stark::system::extension_params::<GoldilocksBlake3V6Config>()
@@ -1295,7 +1306,7 @@ impl WideOuterSystem {
       if key.is_none() {
         multi_stark::cuda::release_device_memory();
       }
-      Ok(Self::Transparent { system, key })
+      Ok(Self::Transparent { system, key, fixed })
     }
   }
 
@@ -1310,6 +1321,32 @@ impl WideOuterSystem {
     match self {
       Self::Transparent { system, .. } => system.vk_digest,
       Self::Zk { system, .. } => system.vk_digest,
+    }
+  }
+
+  /// The verifying key in CertiFRI's byte layout: `stark_key::try_to_bytes`
+  /// for the transparent system, `stark_key::try_to_bytes_zk` for the hiding one.
+  fn key_bytes(&self, config: &WideOuterConfig) -> Result<Vec<u8>, String> {
+    match self {
+      Self::Transparent { system, .. } => {
+        stark_key::try_to_bytes(system, config.commitment, config.fri)
+      },
+      Self::Zk { system, .. } => {
+        stark_key::try_to_bytes_zk(system, config.commitment, config.fri)
+      },
+    }
+  }
+
+  fn fixed_traces(&self) -> &[(usize, RowMajorMatrix<Val>)] {
+    match self {
+      Self::Transparent { fixed, .. } | Self::Zk { fixed, .. } => fixed,
+    }
+  }
+
+  fn config_max_log_degree(&self) -> usize {
+    match self {
+      Self::Transparent { system, .. } => system.config.max_log_degree(),
+      Self::Zk { system, .. } => system.config.max_log_degree(),
     }
   }
 
@@ -1344,7 +1381,7 @@ impl WideOuterSystem {
     traces: Vec<RowMajorMatrix<Val>>,
   ) -> Result<WideOuterProof, String> {
     match self {
-      Self::Transparent { system, key } => {
+      Self::Transparent { system, key, .. } => {
         let key =
           key.as_ref().ok_or("verifier-only WideOuterBackend cannot prove")?;
         let stage1 = system.prove_stage_1_streaming(traces);
@@ -1354,7 +1391,7 @@ impl WideOuterSystem {
           .map_err(|e| format!("v6 outer STARK self-verify failed: {e:?}"))?;
         Ok(WideOuterProof::Transparent(proof))
       },
-      Self::Zk { system, key } => {
+      Self::Zk { system, key, .. } => {
         let key =
           key.as_ref().ok_or("verifier-only WideOuterBackend cannot prove")?;
         let stage1 = system.prove_stage_1_streaming(traces);
@@ -1373,7 +1410,7 @@ impl WideOuterSystem {
     traces: Vec<RowMajorMatrix<Val>>,
   ) -> Result<WideOuterProof, String> {
     match self {
-      Self::Transparent { system, key } => {
+      Self::Transparent { system, key, .. } => {
         let key =
           key.take().ok_or("verifier-only WideOuterBackend cannot prove")?;
         let stage1 = system.prove_stage_1_streaming(traces);
@@ -1386,7 +1423,7 @@ impl WideOuterSystem {
           .map_err(|e| format!("v6 outer STARK self-verify failed: {e:?}"))?;
         Ok(WideOuterProof::Transparent(proof))
       },
-      Self::Zk { system, key } => {
+      Self::Zk { system, key, .. } => {
         let key =
           key.take().ok_or("verifier-only WideOuterBackend cannot prove")?;
         let stage1 = system.prove_stage_1_streaming(traces);
@@ -1843,6 +1880,52 @@ impl<'p, 'a, B: WitnessField> WideOuterBackend<'p, 'a, B> {
 
   pub fn preprocessed_roots(&self) -> Option<Vec<[u8; 32]>> {
     self.system.preprocessed_roots()
+  }
+
+  /// The outer verifying key in CertiFRI's byte layout: the `v6` key of
+  /// `stark-key` (layout [`stark_key::KEY_LAYOUT_VERSION`]) for a transparent
+  /// system, the hiding key of [`stark_key::try_to_bytes_zk`] for a hiding one.
+  pub fn verifying_key_bytes(&self) -> Result<Vec<u8>, String> {
+    self.system.key_bytes(&self.config)
+  }
+
+  /// The fixed traces of the outer system, by circuit index. Kept only by a
+  /// backend built with `keep_prover_key`; empty otherwise.
+  pub fn fixed_traces(&self) -> &[(usize, RowMajorMatrix<Val>)] {
+    self.system.fixed_traces()
+  }
+
+  /// The outer system's shape, one line per circuit: main and fixed widths,
+  /// fixed height, constraint and lookup counts and the largest constraint
+  /// degree; then the height caps of the configuration and of the shape check.
+  pub fn shape_report(&self) -> Result<String, String> {
+    use std::fmt::Write as _;
+    let circuits = self.system.circuits();
+    let mut out = String::new();
+    let fixed = circuits.iter().filter(|c| c.preprocessed_height != 0).count();
+    let lookups: usize = circuits.iter().map(|c| c.graph.lookups.len()).sum();
+    let _ = writeln!(
+      out,
+      "circuits {} (fixed {fixed}), lookups {lookups}, zk {}, config max_log_degree {}, shape-check cap {}, min_log_degree {}",
+      circuits.len(),
+      self.config.is_zk,
+      self.system.config_max_log_degree(),
+      outer_max_log_degree(&self.config)?,
+      self.min_log_degree(),
+    );
+    for (ci, (c, name)) in circuits.iter().zip(&self.names).enumerate() {
+      let _ = writeln!(
+        out,
+        "{ci} {name}: main {} fixed {}x{} zeros {} lookups {} max_degree {}",
+        c.main_width,
+        c.preprocessed_height,
+        c.preprocessed_width,
+        c.graph.zeros.len(),
+        c.graph.lookups.len(),
+        c.max_constraint_degree,
+      );
+    }
+    Ok(out)
   }
 
   pub fn zk_randomizer_width(&self) -> usize {

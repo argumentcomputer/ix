@@ -2169,6 +2169,54 @@ pub fn derive_aiur_pins(
   AiurPins::new(pins)
 }
 
+/// The outer system of one admitted profile, for consumers that check its key
+/// outside Ix: the verifying key in CertiFRI's byte layout
+/// ([`aiur::trace::stark::wide::WideOuterBackend::verifying_key_bytes`]), its
+/// fixed traces by circuit index, and its shape.
+pub struct OuterKeyExport {
+  pub mode: ShrinkMode,
+  pub params: OuterFriParams,
+  pub shrinker_vk_digest: [u8; 32],
+  pub key_bytes: Vec<u8>,
+  pub fixed: Vec<(usize, multi_stark::p3_matrix::dense::RowMajorMatrix<Val>)>,
+  pub shape: String,
+}
+
+/// The outer systems of every admitted profile ([`AIUR_PROFILES`]) in the
+/// pinned configuration (one hop, compiled-trace lowering) over the outer
+/// package. Builds each system on the CPU without proving; the fixed traces
+/// are kept, as a prover keeps them.
+pub fn export_outer_keys(
+  outer_package: &[u8],
+  options: &AiurShrinkerOptions,
+) -> Result<Vec<OuterKeyExport>, String> {
+  AIUR_PROFILES
+    .iter()
+    .map(|&(mode, params)| {
+      let outer = OuterCircuit::build(
+        Package::decode(outer_package)?,
+        OuterTarget {
+          mode,
+          params,
+          hop1_pin: None,
+          key_policy: AiurKeyPolicy::Pinned,
+        },
+        options,
+        OuterRole::Prover { device: None },
+        None,
+      )?;
+      Ok(OuterKeyExport {
+        mode,
+        params,
+        shrinker_vk_digest: outer.vk_digest,
+        key_bytes: outer.backend.verifying_key_bytes()?,
+        fixed: outer.backend.fixed_traces().to_vec(),
+        shape: outer.backend.shape_report()?,
+      })
+    })
+    .collect()
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -3133,6 +3181,64 @@ mod tests {
         out.breakdown.summary_line(),
         rep.banner()
       );
+    }
+  }
+
+  /// Writes the outer systems of every admitted profile over the package
+  /// `IX_OUTER_PACKAGE` to the directory `IX_OUTER_KEYS_OUT`: per profile the
+  /// key bytes (`<mode>-<profile>.key.bin`), the shape and digests
+  /// (`.shape.txt`) and the fixed traces (`.fixed.txt`: per circuit a line
+  /// `circuit <index> rows <height> width <width>`, then one line of values per
+  /// row). Ignored: it builds six outer systems of the recursive verifier.
+  #[test]
+  #[ignore = "set IX_OUTER_PACKAGE and IX_OUTER_KEYS_OUT"]
+  fn export_outer_keys_to_dir() {
+    use std::fmt::Write as _;
+    let package = std::env::var("IX_OUTER_PACKAGE").expect("IX_OUTER_PACKAGE");
+    let out = PathBuf::from(
+      std::env::var("IX_OUTER_KEYS_OUT").expect("IX_OUTER_KEYS_OUT"),
+    );
+    std::fs::create_dir_all(&out).unwrap();
+    let bytes = std::fs::read(&package).unwrap();
+    let package_digest = blake3::hash(&bytes);
+    let exports =
+      export_outer_keys(&bytes, &AiurShrinkerOptions::default()).unwrap();
+    for e in exports {
+      let profile = aiur_profile_name(e.params).unwrap();
+      let mode = e.mode.cli_flag().trim_start_matches("--");
+      let stem = format!("{mode}-{profile}");
+      std::fs::write(out.join(format!("{stem}.key.bin")), &e.key_bytes)
+        .unwrap();
+      let mut shape = String::new();
+      writeln!(shape, "package {package} blake3 {package_digest}").unwrap();
+      writeln!(shape, "params {:?}", e.params).unwrap();
+      writeln!(
+        shape,
+        "shrinker_vk_digest {}",
+        hex_digest(&e.shrinker_vk_digest)
+      )
+      .unwrap();
+      writeln!(
+        shape,
+        "key bytes {} blake3 {}",
+        e.key_bytes.len(),
+        blake3::hash(&e.key_bytes)
+      )
+      .unwrap();
+      shape.push_str(&e.shape);
+      std::fs::write(out.join(format!("{stem}.shape.txt")), shape).unwrap();
+      let mut fixed = String::new();
+      for (ci, t) in &e.fixed {
+        let rows = t.values.len() / t.width;
+        writeln!(fixed, "circuit {ci} rows {rows} width {}", t.width).unwrap();
+        for row in t.values.chunks(t.width) {
+          let line: Vec<String> =
+            row.iter().map(|v| v.as_canonical_u64().to_string()).collect();
+          writeln!(fixed, "{}", line.join(" ")).unwrap();
+        }
+      }
+      std::fs::write(out.join(format!("{stem}.fixed.txt")), fixed).unwrap();
+      println!("{stem}: {} key bytes, {} fixed traces", e.key_bytes.len(), e.fixed.len());
     }
   }
 }
