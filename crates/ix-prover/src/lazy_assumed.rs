@@ -2183,26 +2183,27 @@ fn overlay_edges_of(
   else {
     return out;
   };
-  let mut collect_const_edges = |owner_addr: &Address, c: &Constant| {
-    let mut edges = Vec::new();
-    ixon::Env::closure_edges(owner_addr, c, &mut edges);
-    for e in &edges {
-      if const_exists(env, e) {
-        out.push(*e.as_bytes());
+  let collect_const_edges =
+    |owner_addr: &Address, c: &Constant, out: &mut Vec<[u8; 32]>| {
+      let mut edges = Vec::new();
+      ixon::Env::closure_edges(owner_addr, c, &mut edges);
+      for e in &edges {
+        if const_exists(env, e) {
+          out.push(*e.as_bytes());
+        }
       }
-    }
-    let (has_nat, has_str) = const_has_lits(c);
-    for &imp in lit_implicit_roles(has_nat, has_str) {
-      if let Some(&imp_raw) = roles.addr_by_role.get(&imp) {
-        out.push(imp_raw);
+      let (has_nat, has_str) = const_has_lits(c);
+      for &imp in lit_implicit_roles(has_nat, has_str) {
+        if let Some(&imp_raw) = roles.addr_by_role.get(&imp) {
+          out.push(imp_raw);
+        }
       }
-    }
-    if matches!(c.info, ConstantInfo::Quot(_))
-      && let Some(&eq_raw) = roles.addr_by_role.get(&Role::Eq)
-    {
-      out.push(eq_raw);
-    }
-  };
+      if matches!(c.info, ConstantInfo::Quot(_))
+        && let Some(&eq_raw) = roles.addr_by_role.get(&Role::Eq)
+      {
+        out.push(eq_raw);
+      }
+    };
   let proj_block = match &constant.info {
     ConstantInfo::DPrj(p) => Some((&p.block, false)),
     ConstantInfo::IPrj(p) => Some((&p.block, true)),
@@ -2217,10 +2218,10 @@ fn overlay_edges_of(
     if let Some(blk_c) =
       env.consts.get(blk).and_then(|l| l.value().get().ok())
     {
-      collect_const_edges(blk, &blk_c);
+      collect_const_edges(blk, &blk_c, &mut out);
     }
   } else {
-    collect_const_edges(addr, &constant);
+    collect_const_edges(addr, &constant, &mut out);
   }
   for blk in proj_defn_target_blocks(env, addr) {
     if const_exists(env, &blk) {
@@ -4400,7 +4401,7 @@ mod tests {
       Constant::with_tables(
         ConstantInfo::Defn(Definition {
           kind: DefKind::Definition,
-          safety: ix_common::env::DefinitionSafety::Safe,
+          safety: DefinitionSafety::Safe,
           asserts: ixon::DefAsserts::default(),
           lvls: 0,
           typ: Arc::new(Expr::Sort(0)),
@@ -4417,7 +4418,7 @@ mod tests {
       Constant::with_tables(
         ConstantInfo::Defn(Definition {
           kind: DefKind::Definition,
-          safety: ix_common::env::DefinitionSafety::Safe,
+          safety: DefinitionSafety::Safe,
           asserts: ixon::DefAsserts::default(),
           lvls: 0,
           typ: Arc::new(Expr::Ref(0, vec![])),
@@ -4434,7 +4435,7 @@ mod tests {
       Constant::with_tables(
         ConstantInfo::Defn(Definition {
           kind: DefKind::Definition,
-          safety: ix_common::env::DefinitionSafety::Safe,
+          safety: DefinitionSafety::Safe,
           asserts: ixon::DefAsserts::default(),
           lvls: 0,
           typ: Arc::new(Expr::Sort(0)),
