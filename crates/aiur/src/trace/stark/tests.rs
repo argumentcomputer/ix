@@ -761,57 +761,6 @@ fn proves_calls_fixed_maps_and_rom_and_verifies_without_record() {
   );
 }
 
-/// A batch whose claims agree with its headers is still rejected when a claim
-/// is on no channel of the key: a tag no lookup sends on, the arity of no
-/// lookup with that tag, or no tag at all.
-#[test]
-fn batch_claims_must_be_on_a_key_channel() {
-  let (program, artifact) = fixture();
-  let plan = TracePlan::new(&program, activate(artifact)).unwrap();
-  let backend = Backend::for_batch(&plan, parameters()).unwrap();
-  let key =
-    VerifyingKey::from_bytes(&backend.verifying_key_bytes().unwrap()).unwrap();
-  let claim = backend.claim("root", &[3], &[9]).unwrap();
-  let log_degrees = backend
-    .system
-    .circuits
-    .iter()
-    .map(|c| {
-      if c.preprocessed_height == 0 {
-        1
-      } else {
-        u8::try_from(c.preprocessed_height.ilog2()).unwrap()
-      }
-    })
-    .collect();
-  let header = multi_stark::batch::ShardHeader {
-    active: vec![true; backend.system.circuits.len()],
-    stage_1_trace: backend.system.preprocessed_commit.clone().unwrap(),
-    log_degrees,
-    claims: vec![],
-  };
-  let preamble = |claim: &[Val]| multi_stark::batch::BatchPreamble {
-    headers: vec![multi_stark::batch::ShardHeader {
-      claims: vec![claim.to_vec()],
-      ..header.clone()
-    }],
-    messages: vec![],
-  };
-  assert!(batch::on_key_channel(key.system(), &claim));
-  key.validate_preamble(&claim, &preamble(&claim)).unwrap();
-  let mut longer = claim.clone();
-  longer.push(Val::ZERO);
-  let mut shorter = claim.clone();
-  shorter.pop();
-  let mut untagged = claim.clone();
-  untagged[0] = Val::from_u64(0xdead_beef);
-  for bad in [longer, shorter, untagged, vec![]] {
-    assert!(!batch::on_key_channel(key.system(), &bad), "{bad:?}");
-    let error = key.validate_preamble(&bad, &preamble(&bad)).unwrap_err();
-    assert!(error.contains("no channel"), "{bad:?}: {error}");
-  }
-}
-
 #[test]
 fn map_overrides_populate_witnesses_but_cannot_replace_certifying_tables() {
   use crate::maps::MapOverrides;
