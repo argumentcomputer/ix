@@ -66,6 +66,8 @@ impl Blake3Challenger {
       for bit in self.sample_bits(b, bytes, bits) {
         b.assert_zero(bit.value());
       }
+    } else {
+      b.assert_zero(witness);
     }
   }
 

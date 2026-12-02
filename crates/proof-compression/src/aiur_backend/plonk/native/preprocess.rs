@@ -120,15 +120,6 @@ fn read_u64_le_slice(input: &mut &[u8]) -> Result<u64, String> {
   Ok(val)
 }
 
-fn read_u32_le_slice(input: &mut &[u8]) -> Result<u32, String> {
-  if input.len() < 4 {
-    return Err("unexpected EOF reading u32".into());
-  }
-  let val = u32::from_le_bytes(input[..4].try_into().expect("4 bytes"));
-  *input = &input[4..];
-  Ok(val)
-}
-
 fn read_fr_compressed<C: KzgCurve>(input: &mut &[u8]) -> Result<C::Fr, String> {
   C::Fr::deserialize_compressed(input)
     .map_err(|e| format!("invalid Fr serialization: {e}"))
@@ -486,19 +477,35 @@ impl<C: KzgCurve> ProvingKey<C> {
     if srs_len != n + 3 {
       return Err(format!("PK SRS length {srs_len} != domain + 3 ({})", n + 3));
     }
-    let mut srs_g1 = Vec::with_capacity(srs_len);
-    for _ in 0..srs_len {
-      srs_g1.push(
-        read_g1_compressed_for::<C>(&mut input)
-          .map_err(|e| format!("invalid PK SRS G1: {e}"))?,
-      );
+    let g1_size = G1AffineOf::<C>::default().compressed_size();
+    let srs_bytes_len =
+      srs_len.checked_mul(g1_size).ok_or("PK SRS byte size overflow")?;
+    if input.len() < srs_bytes_len {
+      return Err("truncated PK SRS G1 table".into());
     }
+    let (srs_bytes, rest) = input.split_at(srs_bytes_len);
+    input = rest;
+    let srs_g1: Vec<G1AffineOf<C>> = srs_bytes
+      .par_chunks_exact(g1_size)
+      .map(|mut chunk| {
+        read_g1_compressed_for::<C>(&mut chunk)
+          .map_err(|e| format!("invalid PK SRS G1: {e}"))
+      })
+      .collect::<Result<Vec<_>, _>>()?;
+
+    let fr_size = C::FR_ZERO.compressed_size();
+    let poly_bytes_len =
+      n.checked_mul(fr_size).ok_or("PK polynomial byte size overflow")?;
     let read_poly = |inp: &mut &[u8]| -> Result<Vec<C::Fr>, String> {
-      let mut v = Vec::with_capacity(n);
-      for _ in 0..n {
-        v.push(read_fr_compressed::<C>(inp)?);
+      if inp.len() < poly_bytes_len {
+        return Err("truncated PK polynomial table".into());
       }
-      Ok(v)
+      let (poly_bytes, tail) = inp.split_at(poly_bytes_len);
+      *inp = tail;
+      poly_bytes
+        .par_chunks_exact(fr_size)
+        .map(|mut chunk| read_fr_compressed::<C>(&mut chunk))
+        .collect()
     };
     let ql_coeffs = read_poly(&mut input)?;
     let qr_coeffs = read_poly(&mut input)?;
@@ -513,14 +520,24 @@ impl<C: KzgCurve> ProvingKey<C> {
       qcp_coeffs.push(read_poly(&mut input)?);
     }
     let perm_len = 3 * n;
-    let mut permutation = Vec::with_capacity(perm_len);
-    for _ in 0..perm_len {
-      let target = read_u32_le_slice(&mut input)?;
-      if (target as usize) >= perm_len {
-        return Err("PK permutation index out of range".into());
-      }
-      permutation.push(target);
+    let perm_bytes_len =
+      perm_len.checked_mul(4).ok_or("PK permutation byte size overflow")?;
+    if input.len() < perm_bytes_len {
+      return Err("truncated PK permutation table".into());
     }
+    let (perm_bytes, tail) = input.split_at(perm_bytes_len);
+    input = tail;
+    let permutation: Vec<u32> = perm_bytes
+      .par_chunks_exact(4)
+      .map(|chunk| {
+        let target =
+          u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+        if (target as usize) >= perm_len {
+          return Err("PK permutation index out of range".into());
+        }
+        Ok(target)
+      })
+      .collect::<Result<Vec<_>, String>>()?;
     if !input.is_empty() {
       return Err("trailing bytes in native PLONK proving key".into());
     }
@@ -553,13 +570,23 @@ pub(super) fn permutation_support<C: KzgCurve>(
 ) -> Vec<C::Fr> {
   let k2 = k1 * k1;
   let mut support = vec![C::FR_ZERO; 3 * n];
-  let mut w = C::FR_ONE;
-  for i in 0..n {
-    support[i] = w;
-    support[n + i] = k1 * w;
-    support[2 * n + i] = k2 * w;
-    w *= omega;
-  }
+  const CHUNK: usize = 16_384;
+  let (s0, rest) = support.split_at_mut(n);
+  let (s1, s2) = rest.split_at_mut(n);
+  s0.par_chunks_mut(CHUNK)
+    .zip(s1.par_chunks_mut(CHUNK))
+    .zip(s2.par_chunks_mut(CHUNK))
+    .enumerate()
+    .for_each(|(chunk_idx, ((c0, c1), c2))| {
+      let mut w = omega.pow([(chunk_idx * CHUNK) as u64]);
+      for ((p0, p1), p2) in c0.iter_mut().zip(c1.iter_mut()).zip(c2.iter_mut())
+      {
+        *p0 = w;
+        *p1 = k1 * w;
+        *p2 = k2 * w;
+        w *= omega;
+      }
+    });
   support
 }
 

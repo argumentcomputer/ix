@@ -18,8 +18,6 @@ use super::plonk::{
 use crate::kzg::{Srs, curve::KzgCurve};
 
 pub(super) const CLAIM_BYTES: &[u8] = b"honest-l3-bn254-fixture-claim";
-pub(super) const ROOT_VK_HEX: &str =
-  "d3813ae554af0aa6a24c5c72c796e17403756aa1f9cabbb08519ed4d767c9f13";
 pub(super) const WRAP_KEY_HEX: &str =
   "1bc0cd05e3d1ad8d0102030405060708090a0b0c0d0e0f101112131415161718";
 pub(super) const ROGUE_WRAP_KEY_HEX: &str =

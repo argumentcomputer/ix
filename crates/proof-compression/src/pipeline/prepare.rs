@@ -22,14 +22,12 @@ use super::{
   storage::Manifest,
   verifying_keys, wrap,
 };
-use crate::kzg::{
-  curve::{Bls12381, Bn254, Curve, KzgCurve},
-  srs::ignition::IGNITION_SRS_SHA256,
-};
+use crate::kzg::curve::{Bls12381, Bn254, Curve, KzgCurve};
+pub(super) use crate::kzg::srs::ignition::IGNITION_SRS_SHA256;
 use sha2::{Digest, Sha256};
 use std::{fs, io::Read, path::Path};
 
-fn sha256_file(path: &Path) -> Result<[u8; 32]> {
+pub(crate) fn sha256_file(path: &Path) -> Result<[u8; 32]> {
   let mut file = fs::File::open(path)?;
   let mut hasher = Sha256::new();
   let mut buffer = vec![0; 1 << 24];

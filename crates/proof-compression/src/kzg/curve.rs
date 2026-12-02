@@ -70,10 +70,10 @@ impl Curve {
   pub const fn security_label(self) -> &'static str {
     match self {
       Self::Bls12381 => {
-        "~126–128b classical / 0b PQ (EIP-2537, AGM/q-SDH + Filecoin challenge_19 SRS; gnark ZK vs non-ZK final-kzg)"
+        "~113.44b Cheon q-SDH (Filecoin challenge_19 SRS) / ~126–128b exTNFS / 0b PQ (EIP-2537, native PLONK vs non-ZK final-kzg)"
       },
       Self::Bn254 => {
-        "~100b classical / 0b PQ (pre-Pectra EVM, AGM/q-SDH + Ignition SRS; gnark ZK vs non-ZK final-kzg)"
+        "~100b classical / 0b PQ (pre-Pectra EVM, AGM/q-SDH + Ignition SRS; native PLONK vs non-ZK final-kzg)"
       },
     }
   }

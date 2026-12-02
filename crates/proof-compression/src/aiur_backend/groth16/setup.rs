@@ -776,6 +776,20 @@ impl Phase1Powers {
     if self.alpha_tau_g1.len() < n || self.beta_tau_g1.len() < n {
       return Err("Phase-1 alpha/beta G1 tables shorter than domain N".into());
     }
+    if self.tau_g1[0] != G1Affine::generator()
+      || self.tau_g2[0] != G2Affine::generator()
+    {
+      return Err(
+        "Phase-1 tau_g1[0] and tau_g2[0] must be the canonical BN254 generators"
+          .into(),
+      );
+    }
+    if self.tau_g1[n] == self.tau_g1[0] {
+      return Err(
+        "Phase-1 tau^N equals 1 (degenerate vanishing polynomial on domain N)"
+          .into(),
+      );
+    }
     if self.tau_g1[0].is_zero()
       || self.tau_g1[1].is_zero()
       || self.tau_g2[0].is_zero()
@@ -1141,27 +1155,58 @@ fn hash_pk_initial(pk: &ProvingKey) -> [u8; 32] {
   *h.finalize().as_bytes()
 }
 
+/// Oblivious hash-to-curve onto BN254 `G1` (`y^2 = x^3 + 3` over `Fq`) via
+/// domain-separated try-and-increment, producing a PoK base point `H_pok` with
+/// unknown discrete logarithm relative to `G1Affine::generator()`.
 fn hash_to_pok_base(
   prev_digest: &[u8; 32],
+  label: &str,
+  prev_delta_g1: G1Affine,
   delta_g1_after: G1Affine,
   delta_g2_after: G2Affine,
+  delta_m_g2: G2Affine,
 ) -> G1Affine {
-  let mut h = blake3::Hasher::new();
-  h.update(PHASE2_POK_DOMAIN);
-  h.update(prev_digest);
+  let mut base = blake3::Hasher::new();
+  base.update(PHASE2_POK_DOMAIN);
+  base.update(prev_digest);
+  base.update(&(label.len() as u64).to_le_bytes());
+  base.update(label.as_bytes());
   let mut buf = Vec::new();
-  delta_g1_after.serialize_compressed(&mut buf).expect("g1");
-  h.update(&buf);
-  buf.clear();
-  delta_g2_after.serialize_compressed(&mut buf).expect("g2");
-  h.update(&buf);
-  let mut wide = [0u8; 64];
-  h.finalize_xof().fill(&mut wide);
-  let mut s = Fr::from_le_bytes_mod_order(&wide);
-  if s.is_zero() {
-    s = Fr::ONE;
+  for p in [prev_delta_g1, delta_g1_after] {
+    buf.clear();
+    p.serialize_compressed(&mut buf).expect("g1");
+    base.update(&buf);
   }
-  (G1Projective::generator() * s).into_affine()
+  for p in [delta_g2_after, delta_m_g2] {
+    buf.clear();
+    p.serialize_compressed(&mut buf).expect("g2");
+    base.update(&buf);
+  }
+  let three = Fq::from(3u64);
+  for ctr in 0u64.. {
+    let mut h = base.clone();
+    h.update(&ctr.to_le_bytes());
+    let mut wide = [0u8; 65];
+    h.finalize_xof().fill(&mut wide);
+    let x = Fq::from_le_bytes_mod_order(&wide[..64]);
+    let rhs = x * x * x + three;
+    if let Some(mut y) = rhs.sqrt() {
+      let y_parity = (y.into_bigint().as_ref()[0] & 1) as u8;
+      if y_parity != (wide[64] & 1) {
+        y = -y;
+      }
+      let p = G1Affine::new_unchecked(x, y);
+      if !p.is_zero()
+        && p.is_on_curve()
+        && p.is_in_correct_subgroup_assuming_on_curve()
+      {
+        return p;
+      }
+    }
+  }
+  unreachable!(
+    "try-and-increment on BN254 G1 terminates with overwhelming probability"
+  )
 }
 
 fn hash_contribution_next(
@@ -1214,6 +1259,7 @@ impl Phase2Transcript {
     let prev_digest =
       self.contributions.last().map_or(self.initial_digest, |c| c.next_digest);
 
+    let prev_delta_g1 = pk.delta_g1;
     pk.delta_g1 = (G1Projective::from(pk.delta_g1) * delta_m).into_affine();
     pk.vk.delta_g2 =
       (G2Projective::from(pk.vk.delta_g2) * delta_m).into_affine();
@@ -1234,9 +1280,16 @@ impl Phase2Transcript {
 
     let g2 = pk.vk.gamma_g2; // == Phase-1 G2 generator
     let delta_m_g2 = (G2Projective::from(g2) * delta_m).into_affine();
-    let h_pok = hash_to_pok_base(&prev_digest, pk.delta_g1, pk.vk.delta_g2);
-    let pok_g1 = (G1Projective::from(h_pok) * delta_m).into_affine();
     let label = contributor_label.into();
+    let h_pok = hash_to_pok_base(
+      &prev_digest,
+      &label,
+      prev_delta_g1,
+      pk.delta_g1,
+      pk.vk.delta_g2,
+      delta_m_g2,
+    );
+    let pok_g1 = (G1Projective::from(h_pok) * delta_m).into_affine();
     let next_digest = hash_contribution_next(
       &prev_digest,
       &label,
@@ -1301,6 +1354,9 @@ impl Phase2Transcript {
         "Phase-2 modified immutable Phase-1 proving key elements".into(),
       );
     }
+    if pk_final.domain_size != pk_initial.domain_size {
+      return Err("Phase-2 modified proving key domain_size".into());
+    }
     if pk_final.l_query.len() != pk_initial.l_query.len()
       || pk_final.h_query.len() != pk_initial.h_query.len()
     {
@@ -1331,8 +1387,14 @@ impl Phase2Transcript {
       }
 
       // PoK pairing: e(pok_g1, g2) == e(H_pok, delta_m_g2).
-      let h_pok =
-        hash_to_pok_base(&prev_digest, c.delta_g1_after, c.delta_g2_after);
+      let h_pok = hash_to_pok_base(
+        &prev_digest,
+        &c.contributor_label,
+        prev_delta_g1,
+        c.delta_g1_after,
+        c.delta_g2_after,
+        c.delta_m_g2,
+      );
       if !Bn254::multi_pairing([c.pok_g1, -h_pok], [g2, c.delta_m_g2]).is_zero()
       {
         return Err(format!("Phase-2 contribution {idx} PoK pairing failed"));
@@ -1378,10 +1440,29 @@ impl Phase2Transcript {
       );
     }
 
-    // Bind l_query and h_query to pk_initial under pk_final.vk.delta_g2:
+    // Validate all final query points and bind `pk_final.{l_query, h_query}`
+    // into the Fiat-Shamir challenge `r` BEFORE deriving powers of `r`:
     //   e(Σ r^k l_final[k] + Σ r'^{j} h_final[j], delta_g2)
     //     == e(Σ r^k l_init[k] + Σ r'^{j} h_init[j], g2).
-    let bind_digest = self.final_digest();
+    let mut bind_hasher = blake3::Hasher::new();
+    bind_hasher.update(PHASE2_BIND_DOMAIN);
+    bind_hasher.update(&self.final_digest());
+    bind_hasher.update(&(pk_final.l_query.len() as u64).to_le_bytes());
+    bind_hasher.update(&(pk_final.h_query.len() as u64).to_le_bytes());
+    let mut pt_buf = Vec::new();
+    for (i, p) in pk_final.l_query.iter().enumerate() {
+      check_g1_valid(p, &format!("pk_final.l_query[{i}]"))?;
+      pt_buf.clear();
+      p.serialize_compressed(&mut pt_buf).expect("g1 serialize");
+      bind_hasher.update(&pt_buf);
+    }
+    for (i, p) in pk_final.h_query.iter().enumerate() {
+      check_g1_valid(p, &format!("pk_final.h_query[{i}]"))?;
+      pt_buf.clear();
+      p.serialize_compressed(&mut pt_buf).expect("g1 serialize");
+      bind_hasher.update(&pt_buf);
+    }
+    let bind_digest = *bind_hasher.finalize().as_bytes();
     let r = derive_challenge(PHASE2_BIND_DOMAIN, &bind_digest, 0);
     let total_len = pk_initial.l_query.len() + pk_initial.h_query.len();
     let pows = powers_of(r, total_len);
@@ -1405,11 +1486,13 @@ impl Phase2Transcript {
 
 /// Build and verify a BN254 Groth16 `(ProvingKey, VerifyingKey, Phase2Transcript,
 /// SetupProvenance)` from validated Phase-1 Powers-of-Tau and one or more
-/// Phase-2 contribution scalars `(contributor_label, delta_m)`.
+/// in-process Phase-2 contribution scalars `(contributor_label, delta_m)`.
 ///
-/// Marks `is_production_ceremony = true` ONLY when BOTH `phase1.is_ceremony`
-/// AND `ceremony_phase2` are `true`; local or dev setups are unambiguously
-/// tagged as non-production (`provenance.is_development() == true`).
+/// Because all Phase-2 secret scalars `delta_m` are present in this process's
+/// memory, this entrypoint **never** allows `ceremony_phase2 = true` and always
+/// tags `is_production_ceremony = false`. Use [`verify_external_phase2_ceremony`]
+/// to verify externally contributed Phase-2 checkpoints where no secret scalars
+/// enter the verifier.
 pub fn setup_from_phase1_phase2(
   r1cs: &R1cs,
   phase1: &Phase1Powers,
@@ -1417,6 +1500,12 @@ pub fn setup_from_phase1_phase2(
   ceremony_phase2: bool,
 ) -> Result<(ProvingKey, VerifyingKey, Phase2Transcript, SetupProvenance), String>
 {
+  if ceremony_phase2 {
+    return Err(
+      "in-process setup_from_phase1_phase2 receives raw secret scalars and cannot be tagged as a production Phase-2 ceremony; use verify_external_phase2_ceremony on external checkpoints"
+        .into(),
+    );
+  }
   if phase2_contributions.is_empty() {
     return Err("Phase-2 setup requires at least one contribution".into());
   }
@@ -1434,8 +1523,33 @@ pub fn setup_from_phase1_phase2(
     phase1_digest: phase1.digest(),
     phase2_contributions: transcript.contributions.len(),
     phase2_transcript_digest: transcript.final_digest(),
-    is_production_ceremony: phase1.is_ceremony && ceremony_phase2,
+    is_production_ceremony: false,
   };
   let vk = pk.vk.clone();
   Ok((pk, vk, transcript, provenance))
+}
+
+/// Cryptographically verify externally contributed Phase-1 + Phase-2 artifacts
+/// (taking **zero** secret scalars) and construct [`SetupProvenance`].
+///
+/// Marks `is_production_ceremony = true` ONLY when `phase1.is_ceremony` AND
+/// `external_ceremony_attested` are both `true` AND all Phase-1/Phase-2
+/// pairings pass.
+pub fn verify_external_phase2_ceremony(
+  r1cs: &R1cs,
+  phase1: &Phase1Powers,
+  pk_final: &ProvingKey,
+  transcript: &Phase2Transcript,
+  external_ceremony_attested: bool,
+) -> Result<SetupProvenance, String> {
+  let pk_initial = specialize_phase1_to_initial_pk(r1cs, phase1)?;
+  transcript.verify(&pk_initial, pk_final)?;
+  pk_final.vk.validate()?;
+  Ok(SetupProvenance::Phase1Phase2 {
+    phase1_label: phase1.label.clone(),
+    phase1_digest: phase1.digest(),
+    phase2_contributions: transcript.contributions.len(),
+    phase2_transcript_digest: transcript.final_digest(),
+    is_production_ceremony: phase1.is_ceremony && external_ceremony_attested,
+  })
 }

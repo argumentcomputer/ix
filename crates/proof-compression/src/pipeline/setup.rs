@@ -7,7 +7,7 @@
 //! `challenge_19` ($2^{27}$) phase-one powers of tau from the cache named by
 //! `IX_KZG_FILECOIN_CACHE` (or `$IX_PARAMS_DIR/bls12-381-filecoin-challenge19/filecoin-prefix-2p27.bin`),
 //! pinned by `IX_KZG_FILECOIN_MANIFEST` or the built-in `2^27` receipt.
-use super::{storage, verifying_keys};
+use super::{prepare, storage, verifying_keys};
 use crate::kzg::{
   KzgConfig, PublicSetup, Srs, TranscriptKind, VerifierParams,
   curve::{Bls12381, Bn254, Curve, KzgCurve},
@@ -215,6 +215,17 @@ impl SetupConfig {
     let Some(srs) = path.filter(|path| path.is_file()) else {
       return bn254_development_refused();
     };
+    if prepare::sha256_file(&srs)?
+      != verifying_keys::decode(prepare::IGNITION_SRS_SHA256)?
+    {
+      return Err(
+        format!(
+          "{} differs from the released Ignition SRS; delete it or fix {IGNITION_SRS_VAR} and rerun",
+          srs.display()
+        )
+        .into(),
+      );
+    }
     let config = Self::Ignition { srs };
     config.for_stage::<Bn254>(FIRST_SEED, 2)?.srs(2, false)?;
     Ok(config)

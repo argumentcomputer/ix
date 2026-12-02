@@ -27,8 +27,8 @@ cryptographic endpoints (see
 2. **Endpoint 2 — BLS12-381 KZG → Recursive KZG → EIP-2537 Final PLONK
    (`--bls12-381`):** uses Filecoin Phase 1 `challenge_19` (`2^27` trace prefix /
    `2^28 - 2` public degree) with mandatory `G1` prime-order subgroup checks for
-   ~126–128-bit classical security (0-bit post-quantum) and Pectra EIP-2537
-   on-chain verification.
+   ~113.44-bit classical Cheon $q$-SDH security (~126–128b curve exTNFS, 0-bit
+   post-quantum) and Pectra EIP-2537 on-chain verification.
 3. **Endpoint 3 — BN254 KZG → Recursive KZG → Final PLONK
    (`--bn254`, current default for pre-Pectra EVM compatibility and the only
    endpoint with bundled release keys):** uses Aztec Ignition parameters

@@ -244,9 +244,9 @@ impl<C: KzgCurve> SolveForm<C> {
   }
 }
 
-/// Montgomery batch inversion in place, failing cleanly if any entry is zero.
-pub fn batch_invert_in_place<C: KzgCurve>(
+fn batch_invert_slice<C: KzgCurve>(
   values: &mut [C::Fr],
+  base_idx: usize,
 ) -> Result<(), String> {
   let n = values.len();
   if n == 0 {
@@ -256,7 +256,7 @@ pub fn batch_invert_in_place<C: KzgCurve>(
   let mut acc = C::FR_ONE;
   for (i, &v) in values.iter().enumerate() {
     if v.is_zero() {
-      return Err(format!("zero denominator at batch index {i}"));
+      return Err(format!("zero denominator at batch index {}", base_idx + i));
     }
     prefix.push(acc);
     acc *= v;
@@ -270,6 +270,22 @@ pub fn batch_invert_in_place<C: KzgCurve>(
     inv_acc *= orig;
   }
   Ok(())
+}
+
+/// Montgomery batch inversion in place, failing cleanly if any entry is zero.
+///
+/// Uses chunked Rayon parallelism for large slices (`>= 32,768`) to avoid both
+/// single-threaded stalls and a full-domain temporary prefix buffer.
+pub fn batch_invert_in_place<C: KzgCurve>(
+  values: &mut [C::Fr],
+) -> Result<(), String> {
+  const CHUNK: usize = 16_384;
+  if values.len() < 2 * CHUNK {
+    return batch_invert_slice::<C>(values, 0);
+  }
+  values.par_chunks_mut(CHUNK).enumerate().try_for_each(|(chunk_idx, chunk)| {
+    batch_invert_slice::<C>(chunk, chunk_idx * CHUNK)
+  })
 }
 
 #[inline]
