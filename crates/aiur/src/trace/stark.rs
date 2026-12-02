@@ -1836,8 +1836,7 @@ fn trace_shape_for(
 
 fn check_shape_for(
   circuits: &[multi_stark::system::Circuit<Val>],
-  log_blowup: usize,
-  extra_blowup_bits: usize,
+  max_log_degree: usize,
   min_log_degree: usize,
   active: &[bool],
   degrees: &[u8],
@@ -1861,10 +1860,10 @@ fn check_shape_for(
         "circuit {ci} log degree {log} is below minimum {min_log_degree}"
       ));
     }
-    // Goldilocks has 2-adicity 32. Include the commitment blowup (plus 1 for
-    // v6-zk's 2x odd-coset hiding PCS).
-    if usize::from(log) + extra_blowup_bits + log_blowup > 32 {
-      return Err("trace domain exceeds Goldilocks capacity".into());
+    if usize::from(log) > max_log_degree {
+      return Err(format!(
+        "circuit {ci} log degree {log} exceeds the height cap {max_log_degree}"
+      ));
     }
     let height = 1u64 << log;
     if circuit.preprocessed_height != 0

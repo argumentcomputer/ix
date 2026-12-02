@@ -16,6 +16,21 @@ use multi_stark::{
 
 pub type ZkProof = multi_stark::prover::Proof<GoldilocksBlake3V6ZkConfig>;
 
+/// The largest log height of a hiding low-degree extension: `2^31` points. The
+/// hiding soundness theorems of CertiFRI bound the opening error through the
+/// Johnson list size, which grows with the evaluation domain, and reach 128
+/// bits only up to that domain (multi-stark `V6_ZK_MAX_LOG_LDE_HEIGHT`).
+const ZK_MAX_LOG_LDE_HEIGHT: usize = 31;
+
+/// The largest log trace height of a hiding system at `log_blowup`: a trace of
+/// `2^k` rows is committed on a domain of `2^(k + 1 + log_blowup)` points, so
+/// the cap is `31 - 1 - log_blowup` (multi-stark `v6_zk_max_log_degree`).
+pub(super) fn zk_max_log_degree(log_blowup: usize) -> Result<usize, String> {
+  ZK_MAX_LOG_LDE_HEIGHT
+    .checked_sub(1 + log_blowup)
+    .ok_or_else(|| format!("log_blowup {log_blowup} leaves no hiding trace height"))
+}
+
 /// Standalone Protocol `v6-zk` zero-knowledge backend for an Aiur [`TracePlan`].
 pub struct ZkBackend<'p, 'a, B: WitnessField = PrimeField> {
   plan: Shared<'p, TracePlan<'a, B>>,
@@ -110,9 +125,7 @@ impl<'p, 'a, B: WitnessField> ZkBackend<'p, 'a, B> {
       ext_degree,
       parameters.fri().max_log_arity,
     );
-    let max_log_deg = 32usize
-      .checked_sub(1 + parameters.log_blowup)
-      .ok_or("log_blowup exceeds Goldilocks two-adicity")?;
+    let max_log_deg = zk_max_log_degree(parameters.log_blowup)?;
     if min_log_deg > max_log_deg {
       return Err(format!(
         "v6-zk min_log_degree ({min_log_deg}) exceeds max_log_degree ({max_log_deg})"
@@ -261,8 +274,7 @@ impl<'p, 'a, B: WitnessField> ZkBackend<'p, 'a, B> {
   fn check_shape(&self, active: &[bool], degrees: &[u8]) -> Result<(), String> {
     check_shape_for(
       &self.system.circuits,
-      self.parameters.log_blowup,
-      1,
+      zk_max_log_degree(self.parameters.log_blowup)?,
       self.min_log_degree(),
       active,
       degrees,

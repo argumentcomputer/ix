@@ -1213,6 +1213,18 @@ fn check_degree_bounds(
   Ok(())
 }
 
+/// The largest log trace height of an outer system: `31 - log_blowup` for the
+/// transparent (unpinned `v6`) configuration, `31 - 1 - log_blowup` for the
+/// hiding one ([`super::zk::zk_max_log_degree`]).
+fn outer_max_log_degree(config: &WideOuterConfig) -> Result<usize, String> {
+  let log_blowup = config.commitment.log_blowup;
+  if config.is_zk {
+    super::zk::zk_max_log_degree(log_blowup)
+  } else {
+    Ok(multi_stark::types::v6_max_log_degree(log_blowup, false))
+  }
+}
+
 enum WideOuterSystem {
   Transparent {
     system: System<GoldilocksBlake3V6Config>,
@@ -1503,13 +1515,10 @@ impl<'p, 'a, B: WitnessField> WideOuterBackend<'p, 'a, B> {
     }
 
     let min_log = min_outer_log_height(config.fri, config.is_zk);
-    let extra_blowup = usize::from(config.is_zk);
-    let max_valid_log = 32usize
-      .checked_sub(extra_blowup + config.commitment.log_blowup)
-      .ok_or("log_blowup exceeds Goldilocks two-adicity")?;
+    let max_valid_log = outer_max_log_degree(&config)?;
     if min_log > max_valid_log {
       return Err(format!(
-        "minimum outer log height ({min_log}) exceeds Goldilocks capacity ({max_valid_log})"
+        "minimum outer log height ({min_log}) exceeds the height cap ({max_valid_log})"
       ));
     }
 
@@ -1570,7 +1579,7 @@ impl<'p, 'a, B: WitnessField> WideOuterBackend<'p, 'a, B> {
         };
         if target_log > max_valid_log {
           return Err(format!(
-            "wide table {position} ({name}) target height 2^{target_log} exceeds Goldilocks capacity"
+            "wide table {position} ({name}) target height 2^{target_log} exceeds the height cap"
           ));
         }
         table_rows = 1usize << target_log;
@@ -1594,7 +1603,7 @@ impl<'p, 'a, B: WitnessField> WideOuterBackend<'p, 'a, B> {
         };
         if target_log > max_valid_log {
           return Err(format!(
-            "wide map table {position} ({name}) target height 2^{target_log} exceeds Goldilocks capacity"
+            "wide map table {position} ({name}) target height 2^{target_log} exceeds the height cap"
           ));
         }
         let target_rows = 1usize << target_log;
@@ -1713,13 +1722,10 @@ impl<'p, 'a, B: WitnessField> WideOuterBackend<'p, 'a, B> {
       );
     }
     let min_log = min_outer_log_height(config.fri, config.is_zk);
-    let extra_blowup = usize::from(config.is_zk);
-    let max_valid_log = 32usize
-      .checked_sub(extra_blowup + config.commitment.log_blowup)
-      .ok_or("log_blowup exceeds Goldilocks two-adicity")?;
+    let max_valid_log = outer_max_log_degree(&config)?;
     if min_log > max_valid_log {
       return Err(format!(
-        "minimum outer log height ({min_log}) exceeds Goldilocks capacity ({max_valid_log})"
+        "minimum outer log height ({min_log}) exceeds the height cap ({max_valid_log})"
       ));
     }
     let min_height = 1usize << min_log;
@@ -1955,7 +1961,7 @@ impl<'p, 'a, B: WitnessField> WideOuterBackend<'p, 'a, B> {
     }
     let min_log_degree = self.min_log_degree();
     let extra_blowup = usize::from(self.config.is_zk);
-    let log_blowup = self.config.commitment.log_blowup;
+    let max_log_degree = outer_max_log_degree(&self.config)?;
     let lfp = self.config.fri.log_final_poly_len;
     let mut degrees = degrees.iter();
     let mut budget = 1u64;
@@ -1981,8 +1987,10 @@ impl<'p, 'a, B: WitnessField> WideOuterBackend<'p, 'a, B> {
           log_usize + extra_blowup
         ));
       }
-      if log_usize + extra_blowup + log_blowup > 32 {
-        return Err("outer trace domain exceeds Goldilocks capacity".into());
+      if log_usize > max_log_degree {
+        return Err(format!(
+          "outer circuit {ci} log height {log_usize} exceeds the height cap {max_log_degree}"
+        ));
       }
       let height = 1u64 << log;
       if circuit.preprocessed_height != 0
@@ -2025,10 +2033,7 @@ impl<'p, 'a, B: WitnessField> WideOuterBackend<'p, 'a, B> {
     record: Execution<B>,
   ) -> Result<(Vec<RowMajorMatrix<Val>>, Vec<(usize, usize)>), String> {
     let min_log = min_outer_log_height(self.config.fri, self.config.is_zk);
-    let extra_blowup = usize::from(self.config.is_zk);
-    let max_valid_log = 32usize
-      .checked_sub(extra_blowup + self.config.commitment.log_blowup)
-      .ok_or("log_blowup exceeds Goldilocks two-adicity")?;
+    let max_valid_log = outer_max_log_degree(&self.config)?;
     let circuits = self.system.circuits();
 
     let mut traces = match &self.rows {
