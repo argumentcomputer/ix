@@ -1,4 +1,5 @@
 import Ix.Cert.MultiStark.KeyGraph
+import Ix.Cert.MultiStark.GraphAirBridge
 
 /-! # The key graph compiler preserves the meaning of the lowered expressions
 
@@ -49,10 +50,12 @@ def SemOk (nodes : Array (Node G)) : Prop :=
 /-- The compiler invariant. -/
 def Inv (nodes : Array (Node G)) : Prop := Topo nodes ∧ SemOk embed v nodes
 
+omit [CommRing G] [DecidableEq G] [Hashable G] in
 theorem ChildrenLt.mono {n : Node G} {i j : Nat} (h : ChildrenLt n i) (hij : i ≤ j) :
     ChildrenLt n j := by
   cases n <;> simp only [ChildrenLt] at h ⊢ <;> omega
 
+omit [DecidableEq G] [Hashable G] in
 /-- Evaluation of a node only reads its operands. -/
 theorem nodeVal_congr {n : Node G} {k : Nat} (hn : ChildrenLt n k) {b₁ b₂ : Array R}
     (hb : ∀ c < k, b₁.getD c 0 = b₂.getD c 0) :
@@ -63,13 +66,16 @@ theorem nodeVal_congr {n : Node G} {k : Nat} (hn : ChildrenLt n k) {b₁ b₂ : 
     | rw [hb _ hn.1, hb _ hn.2]
     | rw [hb _ hn]
 
+omit [DecidableEq G] [Hashable G] in
 theorem den_prefix {a b : Array (Node G)} (h : ArrayPrefix a b) {i : Nat} (hi : i < a.size) :
     den embed v b i = den embed v a i :=
   getD_sweep_prefix embed h v hi
 
+omit [DecidableEq G] [Hashable G] in
 theorem inv_empty : Inv embed v (#[] : Array (Node G)) :=
   ⟨fun _ h => absurd h (Nat.not_lt_zero _), fun _ h => absurd h (Nat.not_lt_zero _)⟩
 
+omit [DecidableEq G] [Hashable G] in
 theorem inv_push {nodes : Array (Node G)} (hinv : Inv embed v nodes) {n : Node G}
     (hn : ChildrenLt n nodes.size) : Inv embed v (nodes.push n) := by
   obtain ⟨htopo, hsem⟩ := hinv
@@ -93,6 +99,7 @@ theorem inv_push {nodes : Array (Node G)} (hinv : Inv embed v nodes) {n : Node G
       rw [Array.getElem_push_eq, den, getD_sweep_push_size]
       exact nodeVal_congr embed v hn hagree
 
+omit [DecidableEq G] [Hashable G] in
 /-- The read-back of a node at a position of the vector. -/
 theorem den_of_get {nodes : Array (Node G)} (hinv : Inv embed v nodes) {i : Nat} {n : Node G}
     (h : nodes[i]? = some n) :
@@ -458,6 +465,7 @@ abbrev denPair (nodes : Array (Node G)) (p : Nat × List Nat) : R × List R :=
 abbrev evalLookup (l : AirLookup G) : R × List R :=
   (evalA embed v l.multiplicity, l.args.map (evalA embed v))
 
+omit [DecidableEq G] [Hashable G] in
 theorem denPair_prefix {a b : Array (Node G)} (h : ArrayPrefix a b) {p : Nat × List Nat}
     (hp : p.1 < a.size ∧ ∀ x ∈ p.2, x < a.size) :
     denPair embed v b p = denPair embed v a p := by
@@ -646,6 +654,7 @@ section Lowering
 variable {G : Type} [CommRing G] [DecidableEq G] [Hashable G]
 variable {R : Type} [CommRing R] (embed : G →+* R) (v : RowValues R)
 
+omit [Hashable G] in
 /-- Constant folding commutes with mapping constants along a ring homomorphism, under any
 valuation of the target ring. -/
 theorem eval_map_fold (mr nr pr : Nat → R) (iF iL iT : R) (e : AirExpr G) :
@@ -658,7 +667,7 @@ theorem eval_map_fold (mr nr pr : Nat → R) (iF iL iT : R) (e : AirExpr G) :
       generalize a.fold = a'
       generalize b.fold = b'
       cases a' <;> cases b' <;> simp only [AirExpr.map, AirExpr.eval] <;>
-        (try split_ifs) <;> simp_all [AirExpr.map, AirExpr.eval, map_add, map_sub, map_mul, map_neg, map_zero, map_one]
+        (try split_ifs) <;> simp_all [AirExpr.map, AirExpr.eval, map_add, map_zero]
   | sub a b iha ihb =>
       simp only [AirExpr.fold, AirExpr.map, AirExpr.eval]
       rw [← iha, ← ihb]
@@ -667,20 +676,21 @@ theorem eval_map_fold (mr nr pr : Nat → R) (iF iL iT : R) (e : AirExpr G) :
       split_ifs with heq
       · simp [AirExpr.map, AirExpr.eval, heq]
       · cases a' <;> cases b' <;> simp only [AirExpr.map, AirExpr.eval] <;>
-          (try split_ifs) <;> simp_all [AirExpr.map, AirExpr.eval, map_add, map_sub, map_mul, map_neg, map_zero, map_one]
+          (try split_ifs) <;> simp_all [AirExpr.map, AirExpr.eval, map_sub, map_zero]
   | mul a b iha ihb =>
       simp only [AirExpr.fold, AirExpr.map, AirExpr.eval]
       rw [← iha, ← ihb]
       generalize a.fold = a'
       generalize b.fold = b'
       cases a' <;> cases b' <;> simp only [AirExpr.map, AirExpr.eval] <;>
-        (try split_ifs) <;> simp_all [AirExpr.map, AirExpr.eval, map_add, map_sub, map_mul, map_neg, map_zero, map_one]
+        (try split_ifs) <;> simp_all [AirExpr.map, AirExpr.eval, map_mul, map_zero, map_one]
   | neg a iha =>
       simp only [AirExpr.fold, AirExpr.map, AirExpr.eval]
       rw [← iha]
       generalize a.fold = a'
       cases a' <;> simp [AirExpr.map, AirExpr.eval, map_neg]
 
+omit [Hashable G] in
 theorem evalA_fold (e : AirExpr G) : evalA embed v e.fold = evalA embed v e :=
   eval_map_fold embed _ _ _ _ _ _ e
 
@@ -696,6 +706,7 @@ theorem eq_const_zero_of_bne_false {f : AirExpr G}
     rw [beq_iff_eq.mp hc]
   all_goals cases h
 
+omit [Hashable G] in
 /-- The constraints of a compiled circuit (folded, without the constant `0`, deduplicated) all
 vanish iff those of its input do. -/
 theorem compileCircuit_constraints_iff (inp : CircuitInput G) (ext : Nat) :
@@ -713,6 +724,7 @@ theorem compileCircuit_constraints_iff (inp : CircuitInput G) (ext : Nat) :
     rw [evalA_fold embed v]
     exact hall e he
 
+omit [Hashable G] in
 theorem lowerInput_constraints_iff (logBlowup ext : Nat) (inp : CircuitInput G) :
     (∀ e ∈ (lowerInput logBlowup ext inp).constraints, evalA embed v e = 0) ↔
       ∀ e ∈ inp.constraints, evalA embed v e = 0 := by
@@ -720,10 +732,12 @@ theorem lowerInput_constraints_iff (logBlowup ext : Nat) (inp : CircuitInput G) 
   rw [(retune_lookups_perm (compileCircuit inp ext) (2 ^ logBlowup) ext).2.2.2]
   exact compileCircuit_constraints_iff embed v inp ext
 
+omit [CommRing G] [DecidableEq G] [Hashable G] in
 theorem nodeVal_mapNode {F : Type} (f : G → F) (ι : F → R) (buf : Array R) (n : Node G) :
     nodeVal ι v buf (mapNode f n) = nodeVal (ι ∘ f) v buf n := by
   cases n <;> rfl
 
+omit [CommRing G] [DecidableEq G] [Hashable G] in
 /-- Sweeping a graph with mapped constants is sweeping the original graph with the composed
 reading of constants. -/
 theorem sweep_map_mapNode {F : Type} (f : G → F) (ι : F → R) (nodes : Array (Node G)) :
@@ -732,6 +746,7 @@ theorem sweep_map_mapNode {F : Type} (f : G → F) (ι : F → R) (nodes : Array
   rw [Array.foldl_map]
   simp only [nodeVal_mapNode]
 
+omit [CommRing G] [Hashable G] in
 theorem matchLookup_mem {inputs : List (AirLookup G)} {ids : List (Nat × List Nat)}
     {l : AirLookup G} {id : Nat × List Nat} (h : matchLookup inputs ids l = .ok id) :
     (l, id) ∈ inputs.zip ids := by

@@ -1,0 +1,85 @@
+# Verifying-key provenance
+
+This note states exactly what is proved about the verifying keys of the certified Aiur programs
+(IxVM, recursive verifier, aggregation), what is established by evaluation, and what is assumed.
+
+## The chain
+
+1. **Lean computes the key.** `Ix.Cert.MultiStark.FormalKey.formalKeyOf params inputs tables`
+   computes a whole verifying key (`CertiFri.P3.Wire.Key`) in Lean:
+   - `inputs = lowerFullInputs callableId plan fixedMaps romWidths logBlowup segmented romLayout`,
+     the circuit inputs of the Lean lowering mirror (`Aiur.MultiStarkSpec`), from the plan the
+     Lean exporter computes for the program;
+   - each circuit's constraint graph by `KeyGraph.compileGraph`, a port of multi-stark's interning
+     compiler (`multi-stark/src/graph.rs`, `compile`): lookups interned first, hash-consing with
+     commutative normalization, constant folding, canonical (sorted, deduplicated) roots;
+   - lookups in the order the Lean `retune` leaves them, group sizes from `retune`, and the
+     recorded constraint degree recomputed as the key's own check does;
+   - the preprocessed commitment as CertiFRI's `FixedKeygen.fixedRoot` of
+     `FixedTables.fixedTrace sys (Source.fixedTables …)`;
+   - the digest `vkDigestOf`.
+   It fails closed unless the key passes `Key.check`, `Key.wireOk` and, with fixed traces,
+   `FixedTables.fixedCheck`.
+
+2. **Kernel-checked: the computed key refines the lowering.**
+   `formalKeyOf_refines_lowerFullSystem : formalKeyOf params (lowerFullInputs …) tables = .ok k →
+   KeyGraphRefinesLowering k (lowerFullSystem … params.logBlowup segmented goldilocksExtDegree …)`.
+   `KeyGraphRefinesLowering key lowered` holds when, circuit by circuit, the shapes agree, the graph
+   is plain, all graph roots vanish under `sweep ι` iff all lowered constraints vanish under
+   `embed`, and the graph's lookups sweep in order to the lowered lookups, for every commutative
+   ring, every `ι` agreeing with a ring homomorphism `embed` on `toFelt`, and every row valuation.
+   `keyBytes_refines_lowerFullSystem` adds: bytes equal to `encodeKey k` decode (`decodeKey`) to
+   `k`. Axioms: `propext`, `Classical.choice`, `Quot.sound` only
+   (`Ix/Cert/MultiStark/FormalKeyAudit.lean`).
+
+3. **Established by evaluation, not by the kernel: the key in use is that key.** The equation
+   `encodeKey (formalKey P) = keyBytes P` for the shipped program `P` is checked by running
+   compiled Lean (`lake run check-formal-keys`), which computes the Lean key, encodes it and
+   requires its BLAKE3 digest to equal the pinned key digest in `tools/formal-aiur.keys` (and the
+   bytes the prover library derives). The kernel cannot check this equation: the term is the whole
+   IxVM key and `native_decide` is not used.
+
+4. **At verification time.** `ix verify` requires `BLAKE3(keyBytes) = pin` for the key it verifies
+   against and decodes those bytes with `decodeKey`.
+
+## Trust boundary
+
+A theorem consuming `KeyGraphRefinesLowering k lowered` applies to the key used by `ix verify`
+under exactly these facts, none of them proved in the kernel:
+
+| Fact | How it holds |
+|---|---|
+| `formalKeyOf params (lowerFullInputs …) tables = .ok k` for the shipped program, with the plan, maps and widths named in the theorem | evaluated by compiled Lean in `check-formal-keys` |
+| `BLAKE3(encodeKey k) = pin` | evaluated by compiled Lean in `check-formal-keys` |
+| `BLAKE3(keyBytes) = pin` for the bytes `ix verify` uses | runtime check in `ix verify` |
+| `BLAKE3(a) = BLAKE3(b) → a = b` on these inputs | assumption: collision resistance of BLAKE3 |
+| The compiled Lean code computes what the Lean definitions denote | assumption: Lean compiler and runtime (the same trust as running the Lean verifier) |
+
+The Rust key builder is outside the boundary: its output is used only after its digest equals
+the digest of the Lean key. A Rust key that differs from the Lean key in any byte fails the pin.
+
+## Consuming the predicate
+
+`circuitAirSatisfied_of_refines` (`Ix/Cert/MultiStark/KeyGraphBridge.lean`) is
+`circuitAirSatisfied_of_not_constraintFail` with the syntactic hypothesis
+`sys.circuits = compiled.map compileToCertiFriCircuit` replaced by
+`sys.circuits = key.circuits.map KeyCircuit.toCircuit` and `KeyGraphRefinesLowering key compiled`,
+for `ofBase := toFelt` (`Goldilocks.toZMod (toFelt x) = x`, `toZMod_toFelt`). The lookup half of
+the predicate (`CircuitRefines.lookups`) replaces `sweep_compileToCertiFriCircuit_lookups` in the
+same way for `circuitItems_eq_compiledCircuitItems`.
+
+## Fixed tables
+
+`Ix/Cert/MultiStark/FixedTablesLowering.lean` relates the fixed traces the commitment is computed
+from (`FixedTables.Source.fixedTables`) to the lowered fixed-table circuits
+(`lowerFixedTables (fixedMapsOfBytecode b)`): same groups in the same order, same shapes, same
+column offsets, and the lowered lookups evaluate on the fixed rows to the map claims
+(`fixedTablesValid_ofBytecode`). That theorem keeps three hypotheses: `Source.shapeOk` (a runtime
+check), `Source.ClaimsCovered` (the bytecode's tables are the source system's `mapClaims`; no
+proof connects them yet) and that the traces' fixed rows are the committed fixed rows.
+
+## Not covered
+
+The plan's own certificates (`checkDepthPlan`, enables, distinct names), which the exporter runs
+and fails closed on; `Source.ClaimsCovered` above; and the parameters' admissibility
+(`keyedBaseOk`, `keyedPlainOk`, `queryPowBits = 20`), which are separate runtime checks.

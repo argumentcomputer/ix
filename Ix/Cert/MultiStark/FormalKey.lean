@@ -1,5 +1,6 @@
 import Ix.Cert.MultiStark.KeyGraph
 import Ix.Cert.MultiStark.FixedTables
+import Ix.Cert.MultiStark.FieldModel
 
 /-! # A verifying key computed in Lean from the Aiur lowering
 
