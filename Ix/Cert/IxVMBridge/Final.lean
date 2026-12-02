@@ -263,7 +263,7 @@ theorem facts_of_accepted {key : Key} {sys : System Goldilocks Digest}
   obtain ⟨⟨hmsg, hrows⟩, -⟩ := hpol
   simp only [Profile.pinnedBatchCheckOf, Profile.pinnedPreambleChecks, Bool.and_eq_true] at hchk
   obtain ⟨-, -, hlk⟩ := Stark.Admissible.rowBudgetOk_spec hchk.1.2
-  have hbs : key.buildSystem = some sys := by
+  have hbs : Ix.Cert.MultiStark.Pinned.pinnedBuild key = some sys := by
     unfold Key.toPinnedSystem at hks
     split at hks
     · exact hks

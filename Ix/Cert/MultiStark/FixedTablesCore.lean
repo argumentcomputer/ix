@@ -1,12 +1,14 @@
 import Ix.Cert.MultiStark.PinnedVerifier
 import CertiFriP3.FixedKeygen
+import CertiFriP3.KeyChecks
 
 /-! # The fixed traces of a compiled Aiur program, runnable (`Ix.Cert.MultiStark.FixedTablesCore`)
 
 The computation of `Ix.Cert.MultiStark.FixedTables` without Mathlib, for the command line: the
 fixed tables of a program (`Source.fixedTables`), their placement on a system (`fixedTrace`), the
 shape check of fixed traces (`fixedTraceOkExec`, CertiFRI's `fixedTraceOk`) and the key
-consumer's check (`fixedCheckExec`, `programFixedCheck`). `Ix.Cert.MultiStark.FixedTables`
+consumer's check (`fixedCheckExec`) and the key check of `ix verify` (`programKeyCheck`, CertiFRI's
+bundled checker). `Ix.Cert.MultiStark.FixedTables`
 proves them equal to the checks the soundness statements name. -/
 
 namespace Ix.Cert.MultiStark.FixedTables
@@ -135,17 +137,23 @@ def Source.ofBytes (b : ByteArray) : Option Source := do
   if pos != b.size then none
   return { tables, maps }
 
-/-- **The fixed-trace check `ix verify` runs** on a key and its program's source: a key without
-fixed traces passes; a key with fixed traces passes when it commits to the fixed traces the
-program's fixed tables give (`fixedCheckExec`). -/
-def programFixedCheck (keyBytes sourceBytes : ByteArray) : Bool :=
-  match Wire.decodeKey keyBytes, Source.ofBytes sourceBytes with
-  | some key, some src =>
-    if Pinned.noFixedOk key then true
+/-- **The key check `ix verify` runs** on a key and its program's source: CertiFRI's bundled
+checker of the pinned theorems at the binary preset, with balance in the field and plain
+constraints, under the key's Aiur profile (`Pinned.aiurProfile`). A key without fixed traces runs
+`Profile.keyChecksPinnedNoFixed`; a key with fixed traces runs `Profile.keyChecksPinnedImported`
+on the fixed traces the program's fixed tables give on the key's pinned system, which recomputes
+the key's root from them. -/
+def programKeyCheck (keyBytes sourceBytes : ByteArray) : Bool :=
+  match Wire.decodeKey keyBytes with
+  | none => false
+  | some key =>
+    if Pinned.noFixedOk key then
+      (Pinned.aiurProfile key).keyChecksPinnedNoFixed .binary key false true
     else
-      match key.toPinnedSystem with
-      | some sys => fixedCheckExec key (fixedTrace sys src.fixedTables)
-      | none => false
-  | _, _ => false
+      match key.toPinnedSystem, Source.ofBytes sourceBytes with
+      | some sys, some src =>
+        (Pinned.aiurProfile key).keyChecksPinnedImported .binary keyBytes
+          (fixedTrace sys src.fixedTables) false true
+      | _, _ => false
 
 end Ix.Cert.MultiStark.FixedTables

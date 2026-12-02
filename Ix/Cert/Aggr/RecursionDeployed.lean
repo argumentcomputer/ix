@@ -3,6 +3,8 @@ import CertiFriProofs.P3.VerifyBytesPinnedBaseImported
 import CertiFriProofs.P3.FixedKeygenEq
 import Ix.Cert.MultiStark.ConsumerChecks
 
+set_option autoImplicit false
+
 /-! # Soundness of Ix aggregation on the deployed key bytes (`Ix.Cert.Aggr.RecursionDeployed`)
 
 `Ix.Cert.Aggr.RecursionIx.ix_aggregation_sound` is stated for templates `kA`, `kV` and their key
@@ -12,7 +14,7 @@ commit to their fixed traces `TA`, `TV` by one root. CertiFRI's checker of such 
 checks and has a pinned system `sys`, `T` has the shape `sys` asks for, the commitment of `k` is
 the root `FixedKeygen.fixedRoot sys T` recomputed from `T`, and `sys` and the profile pass
 `KeyChecks.pinnedSysOk` at the binary preset. The acceptance of `ix verify` (`ixVerifyAccepts`
-and `FixedTables.programFixedCheck`) on a key with fixed traces implies it with `plain = true`
+and `FixedTables.programKeyCheck`) on a key with fixed traces implies it with `plain = true`
 (`keyChecksPinnedImported_of_ixVerify`), the `false true` form the corollary takes; every
 `balance`/`plain` form implies the `false false` form (`keyChecksPinnedImported_false_false`).
 
@@ -62,56 +64,23 @@ theorem keyChecksPinnedImported_false_false {P : Profile} {pre : CertiFri.Stark.
   exact ⟨hT, hroot⟩
 
 /-- **`ix verify` establishes the imported-key checker.** If `ixVerifyAccepts` accepts a batch on
-`vk`, the fixed-trace check of the key's program passes, and the decoded key `key` has fixed
-traces, then for the fixed traces `T` that check names, CertiFRI's checker
-`Profile.keyChecksPinnedImported .binary vk T false true` holds at the key's Aiur profile: the
-Aiur security floor gives the binary preset's arity and commit proof of work, `keyOk` the wire
-checks, admissibility, pinning at `L = 5` and main width, and `keyedPlainOk` the plain-constraint
-check. -/
+`vk`, the key check of the program passes (`FixedTables.programKeyCheck`, which runs CertiFRI's
+bundled checker), and the decoded key `key` has fixed traces, then for the fixed traces `T` of
+the program CertiFRI's checker `Profile.keyChecksPinnedImported .binary vk T false true` holds
+at the key's Aiur profile: the other case of the bundled check, `keyChecksPinnedNoFixed`,
+requires a system with no fixed trace. -/
 theorem keyChecksPinnedImported_of_ixVerify
     {vk claimsBytes proofBytes sourceBytes : ByteArray} {key : Key}
     (hdec : decodeKey vk = some key) (h : ixVerifyAccepts vk claimsBytes proofBytes = true)
-    (hf : FixedTables.programFixedCheck vk sourceBytes = true) (hfix : noFixedOk key = false) :
+    (hf : FixedTables.programKeyCheck vk sourceBytes = true) (hfix : noFixedOk key = false) :
     ∃ T : FixedTrace Goldilocks,
       (aiurProfile key).keyChecksPinnedImported .binary vk T false true = true := by
-  obtain ⟨key', sys, hk, -, hkey, -, hplain, hbl, hqn, hqpow, hs, hcase⟩ :=
-    ixVerify_hypotheses h hf
+  obtain ⟨key', hk, -, -, hcase⟩ := ixVerify_hypotheses h hf
   obtain rfl : key' = key := Option.some.inj (hk.symm.trans hdec)
-  rcases hcase with hnf | ⟨-, T, hT, hroot⟩
-  · rw [hfix] at hnf; cases hnf
-  refine ⟨T, ?_⟩
-  obtain ⟨-, hfloor, sys', hs', -, -, hadm, hpinOk, hmain⟩ := keyOk_checks hkey
-  have e : sys = sys' := Option.some.inj (hs.symm.trans hs')
-  subst e
-  have hw : key'.wireOk = true := by
-    simp only [keyOk, Bool.and_eq_true] at hkey; exact hkey.2
-  have hck : key'.check = true := by
-    unfold decodeKey at hdec
-    split at hdec
-    · split at hdec
-      · rename_i hc; cases hdec; exact hc
-      · cases hdec
-    · cases hdec
-  have hfam : familySystem key' = some (sys.withFixedCommit default) := by
-    simp [familySystem, hfix, templateKey_eq,
-      VerifyBytesPinnedImported.toPinnedSystem_keyWith hs hroot default]
-  have hpl' : CertiFri.Stark.Admissible.constraintsPlainOk (sys.withFixedCommit default) =
-      true := by
-    simpa [keyedPlainOk, hfam] using hplain
-  have hpl : CertiFri.Stark.Admissible.constraintsPlainOk sys = true := hpl'
-  have hma := aiurProfile_multiArity hfloor
-  have hcpow : key'.params.commitPowBits ≤ 64 := by
-    have := (keyFloorOk_spec hfloor).2; omega
-  have hfri : CertiFri.Stark.Preset.friOk .binary (aiurProfile key') = true := by
-    simp only [CertiFri.Stark.Preset.friOk, Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq,
-      decide_eq_true_eq]
-    exact ⟨⟨⟨⟨hma, hbl⟩, hqn⟩, hqpow⟩, hcpow⟩
-  unfold Profile.keyChecksPinnedImported
-  rw [hdec]
-  simp only [hs]
-  simp only [CertiFri.Stark.KeyChecks.pinnedSysOk, Bool.and_eq_true, decide_eq_true_eq,
-    Bool.not_false, Bool.true_or, Bool.not_true, Bool.false_or, and_true]
-  exact ⟨⟨⟨⟨hw, hck⟩, hT⟩, hroot⟩, ⟨⟨⟨⟨rfl, hfri⟩, hadm⟩, hpinOk⟩, hmain⟩, hpl⟩
+  rcases hcase with hnf | hT
+  · obtain ⟨sys, hs, -, -, hnone, -⟩ := CertiFri.P3.KeyChecked.keyChecksPinnedNoFixed_spec hnf
+    simp [noFixedOk, hs, hnone] at hfix
+  · exact hT
 
 /-- **The family hypotheses from the imported-key checker.** If `vk` decodes to `k` and
 `Profile.keyChecksPinnedImported .binary vk T false true` holds at the key's Aiur profile, then

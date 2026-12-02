@@ -3,6 +3,7 @@ import Ix.Cert.MultiStark.Verifier
 import Ix.Cert.MultiStark.PinnedSoundness
 import Ix.Cert.MultiStark.ConsumerChecks
 import Ix.Cert.MultiStark.FixedTables
+import Ix.Cert.MultiStark.OuterChecks
 
 /-! # Multi-STARK Soundness Audit Surface (`Ix.Cert.MultiStark.Audit`)
 
@@ -727,7 +728,7 @@ info: @Ix.Cert.MultiStark.verifyBatch : (sys : Ix.Cert.MultiStark.StarkSystem) �
 #guard_msgs in #print axioms Ix.Cert.MultiStark.verifyBatchBytes
 
 -- Which verifier `verifyBatchBytes` runs, what acceptance means, the row budgets of a pinned key,
--- and the soundness statements on pinned keys (CertiFRI `4331894`)
+-- and the soundness statements on pinned keys (CertiFRI `e397580`)
 /--
 info: @Ix.Cert.MultiStark.verifyBatchBytes_of_pinned : ∀ {vkBytes : ByteArray} {key : CertiFri.P3.Wire.Key},
   CertiFri.P3.Wire.decodeKey vkBytes = some key →
@@ -1050,44 +1051,85 @@ info: @Ix.Cert.MultiStark.Pinned.ixVerifyAccepts_spec : ∀ {vkBytes claimsBytes
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.MultiStark.Pinned.ixVerifyAccepts_spec
 
 /--
-info: @Ix.Cert.MultiStark.FixedTables.programFixedCheck_spec : ∀ {keyBytes sourceBytes : ByteArray},
-  Ix.Cert.MultiStark.FixedTables.programFixedCheck keyBytes sourceBytes = true →
+info: @Ix.Cert.MultiStark.FixedTables.programKeyCheck_spec : ∀ {keyBytes sourceBytes : ByteArray},
+  Ix.Cert.MultiStark.FixedTables.programKeyCheck keyBytes sourceBytes = true →
     ∃ key,
       CertiFri.P3.Wire.decodeKey keyBytes = some key ∧
-        (Ix.Cert.MultiStark.Pinned.noFixedOk key = true ∨
-          ∃ sys src,
-            Ix.Cert.MultiStark.FixedTables.Source.ofBytes sourceBytes = some src ∧
-              key.toPinnedSystem = some sys ∧
-                CertiFri.Exec.Stark.fixedTraceOk sys (Ix.Cert.MultiStark.FixedTables.fixedTrace sys src.fixedTables) =
-                    true ∧
-                  key.preprocessedCommit =
-                    some
-                      #[CertiFri.P3.FixedKeygen.fixedRoot sys
-                          (Ix.Cert.MultiStark.FixedTables.fixedTrace sys src.fixedTables)])
+        (Ix.Cert.MultiStark.Pinned.noFixedOk key = true ∧
+            (Ix.Cert.MultiStark.Pinned.aiurProfile key).keyChecksPinnedNoFixed CertiFri.Stark.Preset.binary key false
+                true =
+              true ∨
+          Ix.Cert.MultiStark.Pinned.noFixedOk key = false ∧
+            ∃ sys src,
+              Ix.Cert.MultiStark.FixedTables.Source.ofBytes sourceBytes = some src ∧
+                key.toPinnedSystem = some sys ∧
+                  (Ix.Cert.MultiStark.Pinned.aiurProfile key).keyChecksPinnedImported CertiFri.Stark.Preset.binary
+                      keyBytes (Ix.Cert.MultiStark.FixedTables.fixedTrace sys src.fixedTables) false true =
+                    true)
 -/
-#guard_msgs (whitespace := lax) in #check @Ix.Cert.MultiStark.FixedTables.programFixedCheck_spec
+#guard_msgs (whitespace := lax) in #check @Ix.Cert.MultiStark.FixedTables.programKeyCheck_spec
 
 /--
 info: @Ix.Cert.MultiStark.Pinned.ixVerify_hypotheses : ∀ {vkBytes claimsBytes proofBytes sourceBytes : ByteArray},
   Ix.Cert.MultiStark.Pinned.ixVerifyAccepts vkBytes claimsBytes proofBytes = true →
-    Ix.Cert.MultiStark.FixedTables.programFixedCheck vkBytes sourceBytes = true →
-      ∃ key sys,
+    Ix.Cert.MultiStark.FixedTables.programKeyCheck vkBytes sourceBytes = true →
+      ∃ key,
         CertiFri.P3.Wire.decodeKey vkBytes = some key ∧
           Ix.Cert.MultiStark.verifyBatchBytes vkBytes claimsBytes proofBytes = true ∧
-            Ix.Cert.MultiStark.Pinned.keyOk key = true ∧
-              Ix.Cert.MultiStark.Pinned.keyedBaseOk key = true ∧
-                Ix.Cert.MultiStark.Pinned.keyedPlainOk key = true ∧
-                  key.params.logBlowup = 2 ∧
-                    128 ≤ key.params.numQueries ∧
-                      key.params.queryPowBits = 20 ∧
-                        key.toPinnedSystem = some sys ∧
-                          (Ix.Cert.MultiStark.Pinned.noFixedOk key = true ∨
-                            Ix.Cert.MultiStark.Pinned.noFixedOk key = false ∧
-                              ∃ T,
-                                CertiFri.Exec.Stark.fixedTraceOk sys T = true ∧
-                                  key.preprocessedCommit = some #[CertiFri.P3.FixedKeygen.fixedRoot sys T])
+            key.params.stage1Pinning = true ∧
+              ((Ix.Cert.MultiStark.Pinned.aiurProfile key).keyChecksPinnedNoFixed CertiFri.Stark.Preset.binary key false
+                    true =
+                  true ∨
+                ∃ T,
+                  (Ix.Cert.MultiStark.Pinned.aiurProfile key).keyChecksPinnedImported CertiFri.Stark.Preset.binary
+                      vkBytes T false true =
+                    true)
 -/
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.MultiStark.Pinned.ixVerify_hypotheses
+
+/--
+info: @Ix.Cert.MultiStark.OuterCompact.outerVerify_hypotheses : ∀ {profile : String} {key claims proof fixed : ByteArray},
+  Ix.Cert.MultiStark.OuterCompact.outerAccepts false profile key claims proof = true →
+    Ix.Cert.MultiStark.OuterCompact.outerKeyCheck false profile key fixed = true →
+      ∃ P pre k,
+        Ix.Cert.MultiStark.OuterCompact.outerProfile false profile = some P ∧
+          Ix.Cert.MultiStark.OuterCompact.outerPreset profile = some pre ∧
+            CertiFri.P3.Wire.decodeKey key = some k ∧
+              P.verifyCompactSingleBytes key claims proof = true ∧
+                (P.keyChecksOneShardNoFixed pre k true = true ∨
+                  ∃ T,
+                    Ix.Cert.MultiStark.OuterCompact.fixedTraceOfBytes fixed = some T ∧
+                      P.keyChecksOneShardImported pre key T false true = true)
+-/
+#guard_msgs (whitespace := lax) in #check @Ix.Cert.MultiStark.OuterCompact.outerVerify_hypotheses
+
+/--
+info: @Ix.Cert.MultiStark.OuterCompact.outerVerify_compact_hypotheses : ∀ {profile : String}
+  {key claims proof fixed : ByteArray},
+  Ix.Cert.MultiStark.OuterCompact.outerAccepts false profile key claims proof = true →
+    Ix.Cert.MultiStark.OuterCompact.outerKeyCheck false profile key fixed = true →
+      ∃ P pre k sys,
+        Ix.Cert.MultiStark.OuterCompact.outerProfile false profile = some P ∧
+          Ix.Cert.MultiStark.OuterCompact.outerPreset profile = some pre ∧
+            CertiFri.P3.Wire.decodeKey key = some k ∧
+              k.toSystem = some sys ∧
+                k.wireOk = true ∧
+                  k.check = true ∧
+                    P.verifyCompactSingleBytes key claims proof = true ∧
+                      pre.friOk P = true ∧
+                        P.bounds.shards = 1 ∧
+                          sys.admissible = true ∧
+                            CertiFri.Stark.Admissible.numericOk CertiFri.P3.Goldilocks.order 3 pre.listBound P.bounds
+                                  sys =
+                                true ∧
+                              CertiFri.Stark.Admissible.constraintsPlainOk sys = true ∧
+                                (sys.preprocessedIndices.all Option.isNone = true ∨
+                                  ∃ T,
+                                    Ix.Cert.MultiStark.OuterCompact.fixedTraceOfBytes fixed = some T ∧
+                                      CertiFri.Exec.Stark.fixedTraceOk sys T = true ∧
+                                        k.preprocessedCommit = some #[CertiFri.P3.FixedKeygen.fixedRoot sys T])
+-/
+#guard_msgs (whitespace := lax) in #check @Ix.Cert.MultiStark.OuterCompact.outerVerify_compact_hypotheses
 
 /--
 info: @Ix.Cert.MultiStark.Pinned.tableBalanceFp_of_field : ∀ {key : CertiFri.P3.Wire.Key}

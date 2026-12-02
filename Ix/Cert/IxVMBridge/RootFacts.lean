@@ -239,7 +239,7 @@ def rootFacts_of_checks {id : String → Except String Nat} {cert : IxVM.Compile
     have := decode_fieldTuple cert.specialized.program.enums (List.ofFn d)
     simp only [List.length_ofFn] at this
     rw [show digestWire d = ⟨fieldTupleTy 8, List.ofFn d⟩ from rfl, this]
-    simp [digestValue, entryValues, Value.mapAddress, List.map_ofFn, Function.comp_def]
+    simp [digestValue, Value.mapAddress]
   decoded := by
     simpa [unitWireFp] using decode_fieldTuple cert.specialized.program.enums []
   rootEncode d := by

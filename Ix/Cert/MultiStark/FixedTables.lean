@@ -32,8 +32,10 @@ commits to it (`fixedRoot sys T` is the key's root). It gives the hypotheses `hk
 coset.
 
 The computation itself, without Mathlib, is in `Ix.Cert.MultiStark.FixedTablesCore`, where
-`ix verify` runs it (`programFixedCheck`); this file proves it equal to the checks the
-statements name (`fixedTraceOkExec_eq`, `fixedCheckExec_eq`, `programFixedCheck_spec`).
+`ix verify` runs CertiFRI's bundled key checker on the fixed traces it computes
+(`programKeyCheck`); this file proves the computation equal to the checks the statements name
+(`fixedTraceOkExec_eq`, `fixedCheckExec_eq`) and states what the key check gives
+(`programKeyCheck_spec`).
 -/
 
 namespace Ix.Cert.MultiStark.FixedTables
@@ -98,39 +100,39 @@ theorem fixedCheckExec_eq (key : Key) (T : FixedKeygen.FixedTrace Goldilocks) :
   simp only [fixedCheckExec, fixedCheck, fixedTraceOkExec_eq]
   cases key.preprocessedCommit <;> cases key.toPinnedSystem <;> rfl
 
-/-- **What the fixed-trace check of `ix verify` establishes**: the key decodes, and either has no
-fixed trace or commits by one root to fixed traces `T` that its pinned system accepts, the
-traces computed from the program's fixed tables. -/
-theorem programFixedCheck_spec {keyBytes sourceBytes : ByteArray}
-    (h : programFixedCheck keyBytes sourceBytes = true) :
+/-- **What the key check of `ix verify` establishes**: the key decodes, and either it has no fixed
+trace and passes CertiFRI's `keyChecksPinnedNoFixed`, or it has fixed traces and the bytes pass
+`keyChecksPinnedImported` on the fixed traces the program's fixed tables give on its pinned
+system, both at the binary preset with balance in the field and plain constraints, under its
+Aiur profile. -/
+theorem programKeyCheck_spec {keyBytes sourceBytes : ByteArray}
+    (h : programKeyCheck keyBytes sourceBytes = true) :
     ∃ key, Wire.decodeKey keyBytes = some key ∧
-      (Pinned.noFixedOk key = true ∨
-        ∃ sys src, Source.ofBytes sourceBytes = some src ∧
+      ((Pinned.noFixedOk key = true ∧
+          (Pinned.aiurProfile key).keyChecksPinnedNoFixed .binary key false true = true) ∨
+        (Pinned.noFixedOk key = false ∧ ∃ sys src, Source.ofBytes sourceBytes = some src ∧
           key.toPinnedSystem = some sys ∧
-          Exec.Stark.fixedTraceOk sys (fixedTrace sys src.fixedTables) = true ∧
-          key.preprocessedCommit =
-            some #[FixedKeygen.fixedRoot sys (fixedTrace sys src.fixedTables)]) := by
-  unfold programFixedCheck at h
+          (Pinned.aiurProfile key).keyChecksPinnedImported .binary keyBytes
+            (fixedTrace sys src.fixedTables) false true = true)) := by
+  unfold programKeyCheck at h
   cases hk : Wire.decodeKey keyBytes with
   | none => simp [hk] at h
   | some key =>
-    cases hsrc : Source.ofBytes sourceBytes with
-    | none => simp [hk, hsrc] at h
-    | some src =>
-      simp only [hk, hsrc] at h
-      refine ⟨key, rfl, ?_⟩
-      by_cases hnf : Pinned.noFixedOk key = true
-      · exact Or.inl hnf
-      · right
-        simp only [hnf, Bool.false_eq_true, ↓reduceIte] at h
-        cases hs : key.toPinnedSystem with
-        | none => simp [hs] at h
-        | some sys =>
-          simp only [hs] at h
-          rw [fixedCheckExec_eq] at h
-          obtain ⟨sys', hs', hT, hc⟩ := fixedCheck_spec h
-          rw [hs] at hs'
-          cases hs'
-          exact ⟨sys, src, rfl, rfl, hT, hc⟩
+    simp only [hk] at h
+    refine ⟨key, rfl, ?_⟩
+    by_cases hnf : Pinned.noFixedOk key = true
+    · simp only [hnf, ↓reduceIte] at h
+      exact Or.inl ⟨hnf, h⟩
+    · simp only [hnf, Bool.false_eq_true, ↓reduceIte] at h
+      right
+      refine ⟨by simpa using hnf, ?_⟩
+      cases hs : key.toPinnedSystem with
+      | none => simp [hs] at h
+      | some sys =>
+        cases hsrc : Source.ofBytes sourceBytes with
+        | none => simp [hs, hsrc] at h
+        | some src =>
+          simp only [hs, hsrc] at h
+          exact ⟨sys, src, rfl, rfl, h⟩
 
 end Ix.Cert.MultiStark.FixedTables
