@@ -10,8 +10,9 @@ production parameters (`logBlowup = 2`, at least `128` queries, query proof of w
 accepts and the key passes all of them (`fieldHypothesesOk`), so the statements apply to every
 batch it accepts (`ixVerifyAccepts_spec`).
 
-The generated-key statement also takes fixed traces `T` of which the key's commitment is the
-root (`Ix.Cert.MultiStark.FixedTables.fixedCheck`); `ixVerifyAccepts` does not compute them.
+The generated-key statements also take fixed traces `T` of which the key's commitment is the
+root. `ixVerifyAccepts` does not compute them; `ix verify` runs that check separately, on the
+fixed traces of the key's program (`Ix.Cert.MultiStark.FixedTables.programFixedCheck_spec`).
 -/
 
 namespace Ix.Cert.MultiStark.Pinned

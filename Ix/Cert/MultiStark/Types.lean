@@ -117,6 +117,12 @@ structure StarkSystem where
   preprocessedIndices : Array (Option Nat)
   deriving DecidableEq, Repr, Inhabited
 
+/-- The largest log trace height of a system without stage-1 pinning: `31 - logBlowup`, a
+low-degree extension of at most `2 ^ 31` points (CertiFRI `unpinnedMaxLogLdeHeight`). The one-shard
+soundness theorems of the unpinned verifier bound the opening error through the Johnson list
+size, which grows with the evaluation domain, and reach `128` bits only up to that domain. -/
+def StarkSystem.unpinnedMaxLogDegree (sys : StarkSystem) : Nat := 31 - sys.params.logBlowup
+
 /-- Opened OOD values for one commitment round: `[matrix][point][col]`. -/
 abbrev OpenedRound := Array (Array (Array EF))
 
