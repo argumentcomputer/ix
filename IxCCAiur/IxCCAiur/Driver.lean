@@ -3063,7 +3063,7 @@ theorem firCodeEq_eq : ∀ {c1 c2 : Fir.Code}, firCodeEq c1 c2 = true → c1 = c
   | .tcall .., .bind .., h | .tcall .., .jp .., h | .tcall .., .jmp .., h
   | .tcall .., .case .., h | .tcall .., .ret .., h | .tcall .., .trap, h
   | .trap, .bind .., h | .trap, .jp .., h | .trap, .jmp .., h
-  | .trap, .case .., h | .trap, .ret .., h | .trap, .tcall .., h => cases h
+  | .trap, .case .., h | .trap, .ret .., h | .trap, .tcall .., h => nomatch h
 
 theorem firAltsEq_eq : ∀ {a1 a2 : List Fir.Alt}, firAltsEq a1 a2 = true → a1 = a2
   | [], [], _ => rfl
@@ -3071,12 +3071,12 @@ theorem firAltsEq_eq : ∀ {a1 a2 : List Fir.Alt}, firAltsEq a1 a2 = true → a1
     simp only [firAltsEq, Bool.and_eq_true, beq_iff_eq] at h
     obtain ⟨⟨rfl, hb⟩, hr⟩ := h
     rw [firCodeEq_eq hb, firAltsEq_eq hr]
-  | [], _ :: _, h | _ :: _, [], h => cases h
+  | [], _ :: _, h | _ :: _, [], h => nomatch h
 
 theorem firOptEq_eq : ∀ {o1 o2 : Option Fir.Code}, firOptEq o1 o2 = true → o1 = o2
   | none, none, _ => rfl
   | some c1, some c2, h => by rw [firCodeEq_eq h]
-  | none, some _, h | some _, none, h => cases h
+  | none, some _, h | some _, none, h => nomatch h
 
 end
 

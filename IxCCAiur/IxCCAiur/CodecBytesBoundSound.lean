@@ -5318,7 +5318,8 @@ theorem kernelPrim_int_neg_bigBoundCallRel {P : Program} {cert : ShapeCert} {pla
     ?_, fun d' _ _ ⟨vA, a, hvs, ha, hv⟩ => by subst hvs; subst hv; exact hBody d' vA a ha, hRed⟩
   intro fd hfun _ vs ws h r h' hbtvrs _ evN
   rw [hParam fd hfun] at hbtvrs
-  cases hbtvrs with | cons h1 t1 => cases t1
+  cases hbtvrs with | cons h1 t1 =>
+  cases t1
   obtain ⟨a, ha, hrA⟩ := iB.toSignedNat h _ _ h1
   obtain ⟨_, hrOut⟩ := kc.primIntNeg a _ h r h' hrA evN.toEvalFn
   rw [hRet]
@@ -5341,7 +5342,8 @@ theorem kernelPrim_int_nat_abs_bigBoundCallRel {P : Program} {cert : ShapeCert} 
     ?_, fun d' _ _ ⟨vA, a, hvs, ha, hv⟩ => by subst hvs; subst hv; exact hBody d' vA a ha, hRed⟩
   intro fd hfun _ vs ws h r h' hbtvrs _ evN
   rw [hParam fd hfun] at hbtvrs
-  cases hbtvrs with | cons h1 t1 => cases t1
+  cases hbtvrs with | cons h1 t1 =>
+  cases t1
   obtain ⟨a, ha, hrA⟩ := iB.toSignedNat h _ _ h1
   obtain ⟨_, hrOut⟩ := kc.primIntNatAbs a _ h r h' hrA evN.toEvalFn
   rw [hRet]
@@ -5365,7 +5367,9 @@ theorem kernelPrim_int_add_bigBoundCallRel {P : Program} {cert : ShapeCert} {pla
     ?_, fun d' _ _ ⟨vA, vB, a, b, hvs, ha, hb, hv⟩ => by subst hvs; subst hv; exact hBody d' vA vB a b ha hb, hRed⟩
   intro fd hfun _ vs ws h r h' hbtvrs _ evN
   rw [hParam fd hfun] at hbtvrs
-  cases hbtvrs with | cons h1 t1 => cases t1 with | cons h2 t2 => cases t2
+  cases hbtvrs with | cons h1 t1 =>
+  cases t1 with | cons h2 t2 =>
+  cases t2
   obtain ⟨a, ha, hrA⟩ := iB.toSignedNat h _ _ h1
   obtain ⟨b, hb, hrB⟩ := iB.toSignedNat h _ _ h2
   obtain ⟨_, hrOut⟩ := kc.primIntAdd a b _ _ h r h' hrA hrB evN.toEvalFn
@@ -5390,7 +5394,9 @@ theorem kernelPrim_int_sub_bigBoundCallRel {P : Program} {cert : ShapeCert} {pla
     ?_, fun d' _ _ ⟨vA, vB, a, b, hvs, ha, hb, hv⟩ => by subst hvs; subst hv; exact hBody d' vA vB a b ha hb, hRed⟩
   intro fd hfun _ vs ws h r h' hbtvrs _ evN
   rw [hParam fd hfun] at hbtvrs
-  cases hbtvrs with | cons h1 t1 => cases t1 with | cons h2 t2 => cases t2
+  cases hbtvrs with | cons h1 t1 =>
+  cases t1 with | cons h2 t2 =>
+  cases t2
   obtain ⟨a, ha, hrA⟩ := iB.toSignedNat h _ _ h1
   obtain ⟨b, hb, hrB⟩ := iB.toSignedNat h _ _ h2
   obtain ⟨_, hrOut⟩ := kc.primIntSub a b _ _ h r h' hrA hrB evN.toEvalFn
@@ -5415,7 +5421,9 @@ theorem kernelPrim_int_mul_bigBoundCallRel {P : Program} {cert : ShapeCert} {pla
     ?_, fun d' _ _ ⟨vA, vB, a, b, hvs, ha, hb, hv⟩ => by subst hvs; subst hv; exact hBody d' vA vB a b ha hb, hRed⟩
   intro fd hfun _ vs ws h r h' hbtvrs _ evN
   rw [hParam fd hfun] at hbtvrs
-  cases hbtvrs with | cons h1 t1 => cases t1 with | cons h2 t2 => cases t2
+  cases hbtvrs with | cons h1 t1 =>
+  cases t1 with | cons h2 t2 =>
+  cases t2
   obtain ⟨a, ha, hrA⟩ := iB.toSignedNat h _ _ h1
   obtain ⟨b, hb, hrB⟩ := iB.toSignedNat h _ _ h2
   obtain ⟨_, hrOut⟩ := kc.primIntMul a b _ _ h r h' hrA hrB evN.toEvalFn
@@ -5440,7 +5448,9 @@ theorem kernelPrim_int_ediv_bigBoundCallRel {P : Program} {cert : ShapeCert} {pl
     ?_, fun d' _ _ ⟨vA, vB, a, b, hvs, ha, hb, hv⟩ => by subst hvs; subst hv; exact hBody d' vA vB a b ha hb, hRed⟩
   intro fd hfun _ vs ws h r h' hbtvrs _ evN
   rw [hParam fd hfun] at hbtvrs
-  cases hbtvrs with | cons h1 t1 => cases t1 with | cons h2 t2 => cases t2
+  cases hbtvrs with | cons h1 t1 =>
+  cases t1 with | cons h2 t2 =>
+  cases t2
   obtain ⟨a, ha, hrA⟩ := iB.toSignedNat h _ _ h1
   obtain ⟨b, hb, hrB⟩ := iB.toSignedNat h _ _ h2
   obtain ⟨_, hrOut⟩ := kc.primIntEdiv a b _ _ h r h' hrA hrB evN.toEvalFn
@@ -5465,7 +5475,9 @@ theorem kernelPrim_int_emod_bigBoundCallRel {P : Program} {cert : ShapeCert} {pl
     ?_, fun d' _ _ ⟨vA, vB, a, b, hvs, ha, hb, hv⟩ => by subst hvs; subst hv; exact hBody d' vA vB a b ha hb, hRed⟩
   intro fd hfun _ vs ws h r h' hbtvrs _ evN
   rw [hParam fd hfun] at hbtvrs
-  cases hbtvrs with | cons h1 t1 => cases t1 with | cons h2 t2 => cases t2
+  cases hbtvrs with | cons h1 t1 =>
+  cases t1 with | cons h2 t2 =>
+  cases t2
   obtain ⟨a, ha, hrA⟩ := iB.toSignedNat h _ _ h1
   obtain ⟨b, hb, hrB⟩ := iB.toSignedNat h _ _ h2
   obtain ⟨_, hrOut⟩ := kc.primIntEmod a b _ _ h r h' hrA hrB evN.toEvalFn
@@ -5490,7 +5502,9 @@ theorem kernelPrim_int_bdiv_bigBoundCallRel {P : Program} {cert : ShapeCert} {pl
     ?_, fun d' _ _ ⟨vA, a, m, hvs, ha, hv⟩ => by subst hvs; subst hv; exact hBody d' vA a m ha, hRed⟩
   intro fd hfun _ vs ws h r h' hbtvrs _ evN
   rw [hParam fd hfun] at hbtvrs
-  cases hbtvrs with | cons h1 t1 => cases t1 with | cons h2 t2 => cases t2
+  cases hbtvrs with | cons h1 t1 =>
+  cases t1 with | cons h2 t2 =>
+  cases t2
   cases h2 with | bigNat hm =>
   obtain ⟨a, ha, hrA⟩ := iB.toSignedNat h _ _ h1
   obtain ⟨_, hrOut⟩ := kc.primIntBdiv a _ _ _ h r h' hrA hm evN.toEvalFn
@@ -5515,7 +5529,9 @@ theorem kernelPrim_int_bmod_bigBoundCallRel {P : Program} {cert : ShapeCert} {pl
     ?_, fun d' _ _ ⟨vA, a, m, hvs, ha, hv⟩ => by subst hvs; subst hv; exact hBody d' vA a m ha, hRed⟩
   intro fd hfun _ vs ws h r h' hbtvrs _ evN
   rw [hParam fd hfun] at hbtvrs
-  cases hbtvrs with | cons h1 t1 => cases t1 with | cons h2 t2 => cases t2
+  cases hbtvrs with | cons h1 t1 =>
+  cases t1 with | cons h2 t2 =>
+  cases t2
   cases h2 with | bigNat hm =>
   obtain ⟨a, ha, hrA⟩ := iB.toSignedNat h _ _ h1
   obtain ⟨_, hrOut⟩ := kc.primIntBmod a _ _ _ h r h' hrA hm evN.toEvalFn
@@ -5540,7 +5556,9 @@ theorem kernelPrim_int_pow_bigBoundCallRel {P : Program} {cert : ShapeCert} {pla
     ?_, fun d' _ _ ⟨vA, a, e, hvs, ha, hv⟩ => by subst hvs; subst hv; exact hBody d' vA a e ha, hRed⟩
   intro fd hfun _ vs ws h r h' hbtvrs _ evN
   rw [hParam fd hfun] at hbtvrs
-  cases hbtvrs with | cons h1 t1 => cases t1 with | cons h2 t2 => cases t2
+  cases hbtvrs with | cons h1 t1 =>
+  cases t1 with | cons h2 t2 =>
+  cases t2
   cases h2 with | bigNat he =>
   obtain ⟨a, ha, hrA⟩ := iB.toSignedNat h _ _ h1
   obtain ⟨_, hrOut⟩ := kc.primIntPow a _ _ _ h r h' hrA he evN.toEvalFn
@@ -5565,7 +5583,9 @@ theorem kernelPrim_bitvec_to_nat_bigBoundCallRel {P : Program} {cert : ShapeCert
     ?_, fun d' _ _ ⟨w, n, hvs, hv⟩ => by subst hvs; subst hv; exact hBody d' w n, hRed⟩
   intro fd hfun _ vs ws h r h' hbtvrs _ evN
   rw [hParam fd hfun] at hbtvrs
-  cases hbtvrs with | cons h1 t1 => cases t1 with | cons h2 t2 => cases t2
+  cases hbtvrs with | cons h1 t1 =>
+  cases t1 with | cons h2 t2 =>
+  cases t2
   cases h1 with | bigNat hw =>
   cases h2 with | bigNat hn =>
   obtain ⟨_, hrOut⟩ := kc.primBitVecToNat _ _ _ _ h r h' hw hn evN.toEvalFn
@@ -5592,7 +5612,10 @@ theorem kernelPrim_bitvec_ult_bigBoundCallRel {P : Program} {cert : ShapeCert} {
     ?_, fun d' _ _ ⟨w, l, r_, hvs, hv⟩ => by subst hvs; subst hv; exact hBody d' w l r_, hRed⟩
   intro fd hfun _ vs ws h r h' hbtvrs _ evN
   rw [hParam fd hfun] at hbtvrs
-  cases hbtvrs with | cons h1 t1 => cases t1 with | cons h2 t2 => cases t2 with | cons h3 t3 => cases t3
+  cases hbtvrs with | cons h1 t1 =>
+  cases t1 with | cons h2 t2 =>
+  cases t2 with | cons h3 t3 =>
+  cases t3
   cases h1 with | bigNat hw =>
   cases h2 with | bigNat hl =>
   cases h3 with | bigNat hr =>
@@ -5619,7 +5642,9 @@ theorem kernelPrim_str_eq_bigBoundCallRel {P : Program} {cert : ShapeCert} {plan
     ?_, fun d' _ _ ⟨vA, vB, sa, sb, hvs, ha, hb, hv⟩ => by subst hvs; subst hv; exact hBody d' vA vB sa sb ha hb, hRed⟩
   intro fd hfun _ vs ws h r h' hbtvrs _ evN
   rw [hParam fd hfun] at hbtvrs
-  cases hbtvrs with | cons h1 t1 => cases t1 with | cons h2 t2 => cases t2
+  cases hbtvrs with | cons h1 t1 =>
+  cases t1 with | cons h2 t2 =>
+  cases t2
   obtain ⟨sa, ha, hsA⟩ := sB.toStream h _ _ h1
   obtain ⟨sb, hb, hsB⟩ := sB.toStream h _ _ h2
   obtain ⟨rfl, rfl⟩ := kc.primBytesEq sa sb _ _ h r h' hsA hsB evN.toEvalFn
@@ -5645,7 +5670,9 @@ theorem kernelPrim_str_append_bigBoundCallRel {P : Program} {cert : ShapeCert} {
     ?_, fun d' _ _ ⟨vA, vB, sa, sb, hvs, ha, hb, hv⟩ => by subst hvs; subst hv; exact hBody d' vA vB sa sb ha hb, hRed⟩
   intro fd hfun _ vs ws h r h' hbtvrs _ evN
   rw [hParam fd hfun] at hbtvrs
-  cases hbtvrs with | cons h1 t1 => cases t1 with | cons h2 t2 => cases t2
+  cases hbtvrs with | cons h1 t1 =>
+  cases t1 with | cons h2 t2 =>
+  cases t2
   obtain ⟨sa, ha, hsA⟩ := sB.toStream h _ _ h1
   obtain ⟨sb, hb, hsB⟩ := sB.toStream h _ _ h2
   obtain ⟨_, hsOut⟩ := kc.primBytesAppend sa sb _ _ h r h' hsA hsB evN.toEvalFn
@@ -5672,7 +5699,8 @@ theorem kernelPrim_str_byte_size_bigBoundCallRel {P : Program} {cert : ShapeCert
     ?_, fun d' _ _ ⟨vA, sa, hvs, ha, hv⟩ => by subst hvs; subst hv; exact hBody d' vA sa ha, hRed⟩
   intro fd hfun _ vs ws h r h' hbtvrs _ evN
   rw [hParam fd hfun] at hbtvrs
-  cases hbtvrs with | cons h1 t1 => cases t1
+  cases hbtvrs with | cons h1 t1 =>
+  cases t1
   obtain ⟨sa, ha, hsA⟩ := sB.toStream h _ _ h1
   obtain ⟨rfl, rfl⟩ := kc.primBytesLen sa _ h r h' hsA evN.toEvalFn
   rw [hRet]
@@ -5700,7 +5728,8 @@ theorem kernelPrim_str_last_char_bigBoundCallRel {P : Program} {cert : ShapeCert
     ?_, fun d' _ _ ⟨vA, bs, hvs, ha, hutf, hv⟩ => by subst hvs; subst hv; exact hBody d' vA bs ha hutf, hRed⟩
   intro fd hfun _ vs ws h r h' hbtvrs _ evN
   rw [hParam fd hfun] at hbtvrs
-  cases hbtvrs with | cons h1 t1 => cases t1
+  cases hbtvrs with | cons h1 t1 =>
+  cases t1
   obtain ⟨bs, ha, hsA⟩ := sB.toStream h _ _ h1
   obtain ⟨rfl, hutf, rfl⟩ := kc.primUtf8LastChar bs _ h r h' hsA evN.toEvalFn
   have hltMax : Ix.Kernel.primUtf8LastChar bs < 1114112 := by
@@ -5737,7 +5766,9 @@ theorem kernelPrim_str_utf8_encode_bigBoundCallRel {P : Program} {cert : ShapeCe
     ?_, fun d' _ _ ⟨vCh, vTl, ch, bs, hvs, hc, hb, hv⟩ => by subst hvs; subst hv; exact hBody d' vCh vTl ch bs hc hb, hRed⟩
   intro fd hfun _ vs ws h r h' hbtvrs _ evN
   rw [hParam fd hfun] at hbtvrs
-  cases hbtvrs with | cons h1 t1 => cases t1 with | cons h2 t2 => cases t2
+  cases hbtvrs with | cons h1 t1 =>
+  cases t1 with | cons h2 t2 =>
+  cases t2
   obtain ⟨ch, hch, rfl⟩ := cB.toChar h _ _ h1
   obtain ⟨bs, hbs, hsTl⟩ := sB.toStream h _ _ h2
   obtain ⟨_, hsOut⟩ := kc.primUtf8EncodePrepend ch bs _ h r h' hsTl evN.toEvalFn
@@ -5749,7 +5780,7 @@ end BigNatCallRelativeBridges
 
 /-! ### Axiom Fences for Sections 6–7 (`BigBoundCallRel` & All 17 `ixvm.prim.*` Bindings) -/
 
-/-- info: 'IxCC.AiurBackend.CodecBytesBoundSound.bigBoundHook_of_callRel_list' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.CodecBytesBoundSound.bigBoundHook_of_callRel_list' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms bigBoundHook_of_callRel_list
 
