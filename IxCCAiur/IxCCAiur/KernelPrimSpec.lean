@@ -14,6 +14,7 @@ import Aiur.Library.Bytes
 import Aiur.Library.Bytes.Correctness
 import Aiur.Library.Field.BN254
 import Aiur.Library.Field.BLS12381.Prime
+import IxCK.Kernel.Verify.PrimOps
 
 /-! # Standalone Operational `EvalFn` Contracts for Verified Kernel Primitive Chips (`IxCCAiur.KernelPrimSpec`)
 
@@ -7394,6 +7395,225 @@ theorem evalExpr_natToKlimbsExpr_sound (fc : FieldCompatible F) {world : World F
   obtain ⟨_, evN⟩ := EvalExprN.ofEvalExpr ev
   exact evalExprN_natToKlimbsExpr_sound fc c n evN
 
+/-! ### Section 5.5: Direct Bridge from `KernelPrimContracts` to `IxCK` `PrimOps` (All 17 `ixvm.prim.*` Bindings, `C3-6`) -/
+
+/-- Heap representation of a Lean `Ix.Kernel.SignedNat` via its canonical `Int` denotation
+`RepInt h a.toInt v`. -/
+def RepSignedNat (h : Heap F) (a : Ix.Kernel.SignedNat) (v : SourceValue F) : Prop :=
+  RepInt h a.toInt v
+
+theorem repSignedNat_mono {h₁ h₂ : Heap F} (ext : Heap.Extends h₁ h₂)
+    {a : Ix.Kernel.SignedNat} {v : SourceValue F} (r : RepSignedNat h₁ a v) :
+    RepSignedNat h₂ a v :=
+  repInt_mono ext r
+
+theorem repSignedNat_of_parts {h : Heap F} {a : Ix.Kernel.SignedNat} {p : SourceValue F}
+    (hnorm : a.mag = 0 → a.neg = false) (hmag : RepLimbsC h a.mag p) :
+    RepSignedNat h a (.tuple [.field (if a.neg then 1 else 0), p]) := by
+  refine ⟨if a.neg then 1 else 0, p, a.mag, ?_, rfl, hmag, ?_, ?_⟩
+  · cases a.neg <;> simp
+  · intro h0; simp [hnorm h0]
+  · unfold intOfSignMag Ix.Kernel.SignedNat.toInt
+    cases ha : a.neg
+    · by_cases h0 : a.mag = 0 <;> simp [h0]
+    · by_cases h0 : a.mag = 0 <;> simp [h0, one_ne_zero]
+
+theorem repSignedNat_to_norm {h : Heap F} {a : Ix.Kernel.SignedNat} {v : SourceValue F}
+    (hr : RepSignedNat h a v) :
+    ∃ (a' : Ix.Kernel.SignedNat) (p : SourceValue F),
+      (a'.mag = 0 → a'.neg = false) ∧
+      a'.toInt = a.toInt ∧
+      v = .tuple [.field (if a'.neg then 1 else 0), p] ∧
+      RepLimbsC h a'.mag p := by
+  obtain ⟨s, p, n, hs, rfl, hrc, hz, heq⟩ := hr
+  refine ⟨⟨decide (s ≠ 0), n⟩, p, ?_, ?_, ?_, hrc⟩
+  · intro h0; simp [hz h0]
+  · unfold Ix.Kernel.SignedNat.toInt
+    unfold intOfSignMag at heq
+    by_cases h0 : n = 0
+    · simp only [h0, ↓reduceIte] at heq ⊢; exact heq
+    · simp only [h0, ↓reduceIte] at heq ⊢
+      rcases hs with rfl | rfl
+      · simp at heq ⊢; exact heq
+      · simp [one_ne_zero] at heq ⊢; exact heq
+  · rcases hs with rfl | rfl
+    · simp
+    · simp [one_ne_zero]
+
+omit [Field F] [DecidableEq F] in
+theorem signedNat_eq_of_toInt_eq {a b : Ix.Kernel.SignedNat}
+    (ha : a.mag = 0 → a.neg = false) (hb : b.mag = 0 → b.neg = false)
+    (heq : a.toInt = b.toInt) : a = b := by
+  cases a with | mk na ma =>
+  cases b with | mk nb mb =>
+  simp only at ha hb
+  unfold Ix.Kernel.SignedNat.toInt at heq
+  simp only at heq
+  by_cases hma : ma = 0
+  · subst hma
+    have hna : na = false := ha rfl
+    subst hna
+    simp only [↓reduceIte] at heq
+    by_cases hmb : mb = 0
+    · subst hmb; have hnb := hb rfl; subst hnb; rfl
+    · simp only [hmb, ↓reduceIte] at heq
+      cases nb <;> simp at heq <;> omega
+  · by_cases hmb : mb = 0
+    · subst hmb
+      have hnb := hb rfl; subst hnb
+      simp only [hma, ↓reduceIte] at heq
+      cases na <;> simp at heq <;> omega
+    · simp only [hma, hmb, ↓reduceIte] at heq
+      cases na <;> cases nb <;> simp at heq <;> omega
+
+omit [Field F] [DecidableEq F] in
+private theorem utf8LastCodepoint_eq_getLastD :
+    ∀ (cs : List Char), utf8LastCodepoint cs = (cs.getLastD 'A').toNat
+  | [] => rfl
+  | [_] => rfl
+  | _ :: d :: ds => utf8LastCodepoint_eq_getLastD (d :: ds)
+
+/-- **Direct chip-to-`IxCK` operational contracts for all 17 `ixvm.prim.*` bindings (`C3-6`)**,
+joining `KernelPrimContracts` (`KernelPrimSpec.lean`) directly to the pure first-order kernel
+primitives `Ix.Kernel.primInt*`, `primBitVec*`, `primBytes*`, `primUtf8*`
+(`IxCK/Kernel/Verify/PrimOps.lean`). -/
+structure KernelPrimIxCKContracts (world : World F) : Prop where
+  -- 10 `Int` bindings (`ixvm.prim.int_*`)
+  primIntNeg : ∀ a va h r h', RepSignedNat h a va →
+    EvalFn world "KernelPrim::int_neg" [va] h r h' →
+    Heap.Extends h h' ∧ RepSignedNat h' (Ix.Kernel.primIntNeg a) r
+  primIntNatAbs : ∀ a va h r h', RepSignedNat h a va →
+    EvalFn world "KernelPrim::int_nat_abs" [va] h r h' →
+    Heap.Extends h h' ∧ RepLimbsC h' (Ix.Kernel.primIntNatAbs a) r
+  primIntAdd : ∀ a b va vb h r h', RepSignedNat h a va → RepSignedNat h b vb →
+    EvalFn world "KernelPrim::int_add" [va, vb] h r h' →
+    Heap.Extends h h' ∧ RepSignedNat h' (Ix.Kernel.primIntAdd a b) r
+  primIntSub : ∀ a b va vb h r h', RepSignedNat h a va → RepSignedNat h b vb →
+    EvalFn world "KernelPrim::int_sub" [va, vb] h r h' →
+    Heap.Extends h h' ∧ RepSignedNat h' (Ix.Kernel.primIntSub a b) r
+  primIntMul : ∀ a b va vb h r h', RepSignedNat h a va → RepSignedNat h b vb →
+    EvalFn world "KernelPrim::int_mul" [va, vb] h r h' →
+    Heap.Extends h h' ∧ RepSignedNat h' (Ix.Kernel.primIntMul a b) r
+  primIntEdiv : ∀ a b va vb h r h', RepSignedNat h a va → RepSignedNat h b vb →
+    EvalFn world "KernelPrim::int_ediv" [va, vb] h r h' →
+    Heap.Extends h h' ∧ RepSignedNat h' (Ix.Kernel.primIntEdiv a b) r
+  primIntEmod : ∀ a b va vb h r h', RepSignedNat h a va → RepSignedNat h b vb →
+    EvalFn world "KernelPrim::int_emod" [va, vb] h r h' →
+    Heap.Extends h h' ∧ RepSignedNat h' (Ix.Kernel.primIntEmod a b) r
+  primIntBdiv : ∀ a m va pm h r h', RepSignedNat h a va → RepLimbs h m pm →
+    EvalFn world "KernelPrim::int_bdiv" [va, pm] h r h' →
+    Heap.Extends h h' ∧ RepSignedNat h' (Ix.Kernel.primIntBdiv a m) r
+  primIntBmod : ∀ a m va pm h r h', RepSignedNat h a va → RepLimbs h m pm →
+    EvalFn world "KernelPrim::int_bmod" [va, pm] h r h' →
+    Heap.Extends h h' ∧ RepSignedNat h' (Ix.Kernel.primIntBmod a m) r
+  primIntPow : ∀ a e va pe h r h', RepSignedNat h a va → RepLimbs h e pe →
+    EvalFn world "KernelPrim::int_pow" [va, pe] h r h' →
+    Heap.Extends h h' ∧ RepSignedNat h' (Ix.Kernel.primIntPow a e) r
+  -- 2 `BitVec` bindings (`ixvm.prim.bitvec_*`)
+  primBitVecToNat : ∀ w n pw pn h r h', RepLimbs h w pw → RepLimbs h n pn →
+    EvalFn world "KernelPrim::bitvec_to_nat" [pw, pn] h r h' →
+    Heap.Extends h h' ∧ RepLimbsC h' (Ix.Kernel.primBitVecToNat w n) r
+  primBitVecUlt : ∀ w l r_ pw pl pr h res h',
+    RepLimbs h w pw → RepLimbs h l pl → RepLimbs h r_ pr →
+    EvalFn world "KernelPrim::bitvec_ult" [pw, pl, pr] h res h' →
+    Heap.Extends h h' ∧ res = .field (if Ix.Kernel.primBitVecUlt w l r_ then 1 else 0)
+  -- 5 `String` / UTF-8 byte-list bindings (`ixvm.prim.str_*`)
+  primBytesEq : ∀ sa sb pa pb h r h', ByteStreamRel h sa pa → ByteStreamRel h sb pb →
+    EvalFn world "KernelPrim::bytestream_eq" [pa, pb] h r h' →
+    r = .field (if Ix.Kernel.primBytesEq sa sb then 1 else 0) ∧ h' = h
+  primBytesAppend : ∀ sa sb pa pb h r h', ByteStreamRel h sa pa → ByteStreamRel h sb pb →
+    EvalFn world "KernelPrim::bytestream_concat" [pa, pb] h r h' →
+    Heap.Extends h h' ∧ ByteStreamRel h' (Ix.Kernel.primBytesAppend sa sb) r
+  primBytesLen : ∀ sa pa h r h', ByteStreamRel h sa pa →
+    EvalFn world "KernelPrim::bytestream_len" [pa] h r h' →
+    r = .field ((Ix.Kernel.primBytesLen sa : Nat) : F) ∧ h' = h
+  primUtf8LastChar : ∀ bs p h r h', ByteStreamRel h bs p →
+    EvalFn world "KernelPrim::utf8_last_codepoint" [p] h r h' →
+    h' = h ∧ ValidUtf8Bytes bs ∧ r = .field ((Ix.Kernel.primUtf8LastChar bs : Nat) : F)
+  primUtf8EncodePrepend : ∀ (ch : Char) bs ptail h r h', ByteStreamRel h bs ptail →
+    EvalFn world "KernelPrim::utf8_encode_prepend" [.field (ch.toNat : F), ptail] h r h' →
+    Heap.Extends h h' ∧ ByteStreamRel h' (Ix.Kernel.primUtf8EncodePrepend ch.toNat bs) r
+
+/-- Construct `KernelPrimIxCKContracts` (all 17 `ixvm.prim.*` bindings) directly from
+`KernelPrimContracts` using the proved `IxCK/Kernel/Verify/PrimOps.lean` equations. -/
+theorem KernelPrimIxCKContracts.ofContracts {world : World F}
+    (c : KernelPrimContracts world) : KernelPrimIxCKContracts world where
+  primIntNeg := fun a va h r h' ha ev => by
+    obtain ⟨ext, hr⟩ := c.int_neg a.toInt va h r h' ha ev
+    exact ⟨ext, by rw [RepSignedNat, Ix.Kernel.primIntNeg_toInt]; exact hr⟩
+  primIntNatAbs := fun a va h r h' ha ev => by
+    rw [Ix.Kernel.primIntNatAbs_eq]
+    exact c.int_nat_abs a.toInt va h r h' ha ev
+  primIntAdd := fun a b va vb h r h' ha hb ev => by
+    obtain ⟨ext, hr⟩ := c.int_add a.toInt b.toInt va vb h r h' ha hb ev
+    exact ⟨ext, by rw [RepSignedNat, Ix.Kernel.primIntAdd_toInt]; exact hr⟩
+  primIntSub := fun a b va vb h r h' ha hb ev => by
+    obtain ⟨ext, hr⟩ := c.int_sub a.toInt b.toInt va vb h r h' ha hb ev
+    exact ⟨ext, by rw [RepSignedNat, Ix.Kernel.primIntSub_toInt]; exact hr⟩
+  primIntMul := fun a b va vb h r h' ha hb ev => by
+    obtain ⟨ext, hr⟩ := c.int_mul a.toInt b.toInt va vb h r h' ha hb ev
+    exact ⟨ext, by rw [RepSignedNat, Ix.Kernel.primIntMul_toInt]; exact hr⟩
+  primIntEdiv := fun a b va vb h r h' ha hb ev => by
+    obtain ⟨ext, hr⟩ := c.int_ediv a.toInt b.toInt va vb h r h' ha hb ev
+    exact ⟨ext, by rw [RepSignedNat, Ix.Kernel.primIntEdiv_toInt]; exact hr⟩
+  primIntEmod := fun a b va vb h r h' ha hb ev => by
+    obtain ⟨ext, hr⟩ := c.int_emod a.toInt b.toInt va vb h r h' ha hb ev
+    exact ⟨ext, by rw [RepSignedNat, Ix.Kernel.primIntEmod_toInt]; exact hr⟩
+  primIntBdiv := fun a m va pm h r h' ha hm ev => by
+    obtain ⟨ext, hr⟩ := c.int_bdiv a.toInt m va pm h r h' ha hm ev
+    exact ⟨ext, by rw [RepSignedNat, Ix.Kernel.primIntBdiv_toInt]; exact hr⟩
+  primIntBmod := fun a m va pm h r h' ha hm ev => by
+    obtain ⟨ext, hr⟩ := c.int_bmod a.toInt m va pm h r h' ha hm ev
+    exact ⟨ext, by rw [RepSignedNat, Ix.Kernel.primIntBmod_toInt]; exact hr⟩
+  primIntPow := fun a e va pe h r h' ha he ev => by
+    obtain ⟨ext, hr⟩ := c.int_pow a.toInt e va pe h r h' ha he ev
+    exact ⟨ext, by rw [RepSignedNat, Ix.Kernel.primIntPow_toInt]; exact hr⟩
+  primBitVecToNat := fun w n pw pn h r h' hw hn ev => by
+    rw [Ix.Kernel.primBitVecToNat_eq]
+    exact c.bitvec_to_nat w n pw pn h r h' hw hn ev
+  primBitVecUlt := fun w l r_ pw pl pr h res h' hw hl hr ev => by
+    obtain ⟨ext, rfl⟩ := c.bitvec_ult w l r_ pw pl pr h res h' hw hl hr ev
+    refine ⟨ext, ?_⟩
+    rw [Ix.Kernel.primBitVecUlt_eq]
+    by_cases hlt : l % 2 ^ w < r_ % 2 ^ w <;> simp [hlt]
+  primBytesEq := fun sa sb pa pb h r h' ha hb ev => by
+    obtain ⟨rfl, rfl⟩ := c.str_eq sa sb pa pb h r h' ha hb ev
+    refine ⟨?_, rfl⟩
+    unfold Ix.Kernel.primBytesEq
+    rw [Ix.Kernel.uint8ListEq_eq]
+    by_cases heq : sa = sb <;> simp [heq]
+  primBytesAppend := fun sa sb pa pb h r h' ha hb ev => by
+    rw [Ix.Kernel.primBytesAppend_eq]
+    exact c.str_append sa sb pa pb h r h' ha hb ev
+  primBytesLen := fun sa pa h r h' ha ev => by
+    rw [Ix.Kernel.primBytesLen_list]
+    exact c.str_byte_size sa pa h r h' ha ev
+  primUtf8LastChar := fun bs p h r h' hbs ev => by
+    obtain ⟨rfl, cs, hcs, rfl⟩ := c.str_last_char bs p h r h' hbs ev
+    refine ⟨rfl, ⟨cs, hcs⟩, ?_⟩
+    have hlast : utf8LastCodepoint cs = Ix.Kernel.primUtf8LastChar bs := by
+      have hs := Ix.Kernel.primUtf8LastChar_eq (String.ofList cs)
+      have hba : (String.ofList cs).toByteArray.data.toList = bs := by
+        rw [Ix.Kernel.string_toByteArray_data_toList, String.toList_ofList, hcs]
+      rw [hba, String.toList_ofList] at hs
+      rw [hs]
+      exact utf8LastCodepoint_eq_getLastD cs
+    rw [hlast]
+  primUtf8EncodePrepend := fun ch bs ptail h r h' htail ev => by
+    rw [Ix.Kernel.primUtf8EncodePrepend_char]
+    exact c.str_utf8_encode ch bs ptail h r h' htail ev
+
+/-- Top-level decidable world check (`checkKernelPrimWorld`) → `KernelPrimIxCKContracts`
+for all 17 `ixvm.prim.*` bindings over any `FieldCompatible F` field. -/
+theorem KernelPrimIxCKContracts.ofCheck (fc : FieldCompatible F) {s : Generic.Source F}
+    (h : checkKernelPrimWorld s = true) : KernelPrimIxCKContracts s.world :=
+  KernelPrimIxCKContracts.ofContracts (KernelPrimContracts.ofCheck fc h)
+
+/-- Concrete Goldilocks (`2^64 - 2^32 + 1`) instantiation of `KernelPrimIxCKContracts.ofCheck`. -/
+theorem KernelPrimIxCKContracts.ofCheckGoldilocks {s : Generic.Source Aiur.Library.U32.Goldilocks.F}
+    (h : checkKernelPrimWorld s = true) : KernelPrimIxCKContracts s.world :=
+  KernelPrimIxCKContracts.ofCheck goldilocks_fieldCompatible h
+
 end BundledContracts
 
 /-! ## Section 6: Elaboration Smoke Check & Kernel-Checked Axiom Fences -/
@@ -7463,5 +7683,13 @@ def smokeCheckKernelPrimElab : String :=
 /-- info: 'IxCC.AiurBackend.KernelPrimSpec.evalExprN_natToKlimbsExpr_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms evalExprN_natToKlimbsExpr_sound
+
+/-- info: 'IxCC.AiurBackend.KernelPrimSpec.KernelPrimIxCKContracts.ofCheck' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms KernelPrimIxCKContracts.ofCheck
+
+/-- info: 'IxCC.AiurBackend.KernelPrimSpec.KernelPrimIxCKContracts.ofCheckGoldilocks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms KernelPrimIxCKContracts.ofCheckGoldilocks
 
 end IxCC.AiurBackend.KernelPrimSpec
