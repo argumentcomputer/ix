@@ -427,7 +427,7 @@ theorem verifyBinding_unpack {pool : List ByteArray} {pB : VerifyParams}
         rw [hhdrOk, hkind] at hVer; dsimp only at hVer
         unfold verifyBindingStore at hVer
         rw [hval, show Nat.beq 3 3 = true from rfl] at hVer; dsimp only at hVer
-        rw [hpSpecOk, hpSpecEq] at hVer
+        rw [hpSpecOk, hpSpecEq, show (true && true) = true from rfl] at hVer; dsimp only at hVer
         rw [hpBindOk, hBindRest, hBindDig] at hVer; dsimp only at hVer
         cases hrt : loadRoleTableStore pB.index (digestWordsOfAddress b) with
         | none => rw [hrt] at hVer; exact absurd_zero_eq_one hVer
@@ -437,9 +437,13 @@ theorem verifyBinding_unpack {pool : List ByteArray} {pB : VerifyParams}
           | false => rw [hall] at hVer; exact absurd_zero_eq_one hVer
           | true =>
             rw [hall] at hVer; dsimp only at hVer
-            split at hVer
-            · exact absurd_zero_eq_one hVer
-            · rename_i stB _
+            cases hcol : collectStoreFuel pB.index rtB false false .empty .empty claimWalkFuel
+                (listAppendWorkItem (mkWorkItems false (bindingAddrs rtB.bound))
+                  (mkWorkItems false (collectEvProofAddrs rtB.evidence)))
+                .empty default with
+            | none => rw [hcol] at hVer; exact absurd_zero_eq_one hVer
+            | some stB =>
+              rw [hcol] at hVer; dsimp only at hVer
               cases hbd : buildDeclsFromLoaded rtB blake3PureWords stB with
               | none => rw [hbd] at hVer; exact absurd_zero_eq_one hVer
               | some bRes =>
