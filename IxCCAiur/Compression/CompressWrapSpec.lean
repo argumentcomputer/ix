@@ -5590,10 +5590,26 @@ theorem computeStatementDigest_eq_pure {keyBytes claimsBytes : ByteList}
         blake3HashBytes_eq_pure hvK hlK, blake3HashBytes_eq_pure hvC hlC]
   exact ⟨hmain, by rw [hmain]; exact Ix.Cert.AiurCompression.rootStatementWords_lt _ _⟩
 
+/-- A BLAKE3 collision among the byte strings hashed when computing
+`computeStatementDigest k₁ c₁` and `computeStatementDigest k₂ c₂`: the two 84-byte
+`"ix/compress-wrap/v1\0" ‖ keyDigest ‖ claimsDigest` preimages, the two key byte strings, or the
+two claims byte strings. -/
+def StatementDigestCollision (k₁ c₁ k₂ c₂ : ByteList) : Prop :=
+  Ix.Cert.AiurCompression.Blake3Collision
+    (Ix.Cert.AiurCompression.compressWrapPreimage
+      (Blake3.Pure.digest (byteListToUInt8List k₁)).toList
+      (Blake3.Pure.digest (byteListToUInt8List c₁)).toList)
+    (Ix.Cert.AiurCompression.compressWrapPreimage
+      (Blake3.Pure.digest (byteListToUInt8List k₂)).toList
+      (Blake3.Pure.digest (byteListToUInt8List c₂)).toList) ∨
+  Ix.Cert.AiurCompression.Blake3Collision (byteListToUInt8List k₁) (byteListToUInt8List k₂) ∨
+  Ix.Cert.AiurCompression.Blake3Collision (byteListToUInt8List c₁) (byteListToUInt8List c₂)
+
 /-- **Statement Digest Collision-Resistant Injectivity**:
 Two valid `(keyBytes, claimsBytes)` pairs that produce the same `computeStatementDigest`
-either are byte-for-byte identical OR yield a concrete BLAKE3 collision (at the 84-byte
-statement preimage, key bytes, or claims bytes). -/
+either are byte-for-byte identical OR the hashed values of these two pairs collide
+(`StatementDigestCollision`: at the 84-byte statement preimages, the key bytes, or the claims
+bytes). -/
 theorem computeStatementDigest_injective_or_collision
     {k₁ c₁ k₂ c₂ : ByteList}
     (hvk₁ : ValidBytes k₁) (hvc₁ : ValidBytes c₁)
@@ -5601,7 +5617,7 @@ theorem computeStatementDigest_injective_or_collision
     (hlk₁ : byteListLen k₁ ≤ 1024 * 2 ^ 64) (hlc₁ : byteListLen c₁ ≤ 1024 * 2 ^ 64)
     (hlk₂ : byteListLen k₂ ≤ 1024 * 2 ^ 64) (hlc₂ : byteListLen c₂ ≤ 1024 * 2 ^ 64)
     (heq : computeStatementDigest k₁ c₁ = computeStatementDigest k₂ c₂) :
-    (∃ a b, Ix.Cert.AiurCompression.Blake3Collision a b) ∨ (k₁ = k₂ ∧ c₁ = c₂) := by
+    StatementDigestCollision k₁ c₁ k₂ c₂ ∨ (k₁ = k₂ ∧ c₁ = c₂) := by
   have h1 := (computeStatementDigest_eq_pure hvk₁ hvc₁ hlk₁ hlc₁).1
   have h2 := (computeStatementDigest_eq_pure hvk₂ hvc₂ hlk₂ hlc₂).1
   have hwords :
@@ -5624,7 +5640,7 @@ theorem computeStatementDigest_injective_or_collision
       simpa [Vector.getElem?_toList, hi] using this
   rcases Ix.Cert.AiurCompression.compressWrap_statement_binds_root_or_collision (by simp) (by simp) hdig with
     hcol | ⟨hkDigList, hcDigList⟩
-  · exact Or.inl ⟨_, _, hcol⟩
+  · exact Or.inl (Or.inl hcol)
   · have hkDig : Blake3.Pure.digest (byteListToUInt8List k₁) = Blake3.Pure.digest (byteListToUInt8List k₂) :=
       Vector.ext fun i hi => by
         have := congrArg (fun l => l[i]?) hkDigList
@@ -5637,8 +5653,8 @@ theorem computeStatementDigest_injective_or_collision
     · by_cases hc : byteListToUInt8List c₁ = byteListToUInt8List c₂
       · exact Or.inr ⟨byteList_eq_of_toUInt8List_eq hvk₁ hvk₂ hk,
           byteList_eq_of_toUInt8List_eq hvc₁ hvc₂ hc⟩
-      · exact Or.inl ⟨byteListToUInt8List c₁, byteListToUInt8List c₂, hc, hcDig⟩
-    · exact Or.inl ⟨byteListToUInt8List k₁, byteListToUInt8List k₂, hk, hkDig⟩
+      · exact Or.inl (Or.inr (Or.inr ⟨hc, hcDig⟩))
+    · exact Or.inl (Or.inr (Or.inl ⟨hk, hkDig⟩))
 
 /-- Direct link between `computeStatementDigest` and `Ix.Cert.AiurCompression.StatementPolicy`:
 under any `pol : StatementPolicy` (`singleLayerDirect` or `twoLayerWrap wp`), mapping
@@ -8901,14 +8917,14 @@ theorem verifyRootBytes_sound
 /-- **Collision-Resistant Statement Uniqueness for `CompressWrapAccepted`**:
 Any two accepted `CompressWrap` executions sharing the same 8 public statement words
 `s0..s7` must have byte-for-byte identical `(keyBytes, claimsBytes)` (and therefore identical
-decoded verifying key `SysKey` and public `Claims`) — or else exhibit an explicit BLAKE3
-collision! -/
+decoded verifying key `SysKey` and public `Claims`) — or else the byte strings the two executions
+hashed collide (`StatementDigestCollision k₁ c₁ k₂ c₂`). -/
 theorem compressWrapAccepted_statement_unique_or_collision
     {r0 r1 r2 r3 r4 r5 r6 r7 r0' r1' r2' r3' r4' r5' r6' r7' s0 s1 s2 s3 s4 s5 s6 s7 : Nat}
     {k₁ c₁ p₁ k₂ c₂ p₂ : ByteList}
     (h₁ : CompressWrapAccepted r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 k₁ c₁ p₁)
     (h₂ : CompressWrapAccepted r0' r1' r2' r3' r4' r5' r6' r7' s0 s1 s2 s3 s4 s5 s6 s7 k₂ c₂ p₂) :
-    (∃ a b, Ix.Cert.AiurCompression.Blake3Collision a b) ∨
+    StatementDigestCollision k₁ c₁ k₂ c₂ ∨
     (k₁ = k₂ ∧ c₁ = c₂ ∧
       (readSystem k₁).val = (readSystem k₂).val ∧
       (readClaims c₁).val = (readClaims c₂).val) := by
