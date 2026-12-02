@@ -247,4 +247,84 @@ theorem ix_aggregation_consumer_sound_pcd {vkA vkV : ByteArray} {kA kV : Key}
       hall hE
   · exact Or.inl ⟨hacc, hG⟩
 
+/-- **`ix_aggregation_consumer_sound_pcd` for the Lean-computed IxVM key**, with the IxVM link
+from runnable checks (`ixvmLink_formalKey_of_checks`): the certified compilation
+`buildExported groups`, the export of the IxVM entry, the key `formalKeyOfCert` computes (which
+the deployed bytes `vkV` decode to), the root-message checks `rootChecksB`, and `TV` the fixed
+trace of the compiled bytecode; the entry index is `FormalKey.entryIndex`. -/
+theorem ix_aggregation_consumer_sound_pcd_formal {vkA vkV : ByteArray} {kA kV : Key}
+    {TA : FixedTrace Goldilocks} {sysA sysV : System Goldilocks Digest}
+    {groups : List (String × List String)} {id : String → Except String Nat}
+    {cert : IxVM.CompiledCert id} {ex : Aiur.Execution.Export IxVM.F}
+    (hdecA : decodeKey vkA = some kA)
+    (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
+    (hsA : kA.toPinnedSystem = some sysA)
+    (hdecV : decodeKey vkV = some kV)
+    (hb : Ix.Cert.MultiStark.FormalKey.buildExported groups = .ok ⟨id, cert⟩)
+    (hex : IxVM.source.exportExecution [IxVM.entry] = .ok ex)
+    (hk : Ix.Cert.MultiStark.FormalKey.formalKeyOfCert cert ex = .ok kV)
+    (hsV : kV.toPinnedSystem = some sysV)
+    (hroots : Ix.Cert.IxVMBridge.rootChecksB cert
+      (Ix.Cert.MultiStark.FormalKey.callableIndexOf
+        (Ix.Cert.MultiStark.FormalKey.certBytecode cert ex))
+      Ix.Cert.MultiStark.FormalKey.entryIndex = true)
+    {TV : FixedTrace Goldilocks}
+    (hTV : TV = Ix.Cert.MultiStark.FixedTables.fixedTrace sysV
+      (Ix.Cert.MultiStark.FormalKey.fixedSourceOf ZMod.val
+        (Ix.Cert.MultiStark.FormalKey.certBytecode cert ex)).fixedTables)
+    (hchkV : (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true)
+    (s₀ : Digest) :
+    (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
+      Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
+        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+          claimsBytes (proofMessagesBytes proofBytes) proofBytes = true) ∧
+    ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
+      (hvA : ComputesByteVerifier
+        (fixedCheckOf (aiurProfile kA) kA (sysA.withFixedCommit default) TA)
+        (nodeQueries (aiurProfile kA) (sysA.withFixedCommit default) TA) vA)
+      (vV : Digest × PinnedBatch → OracleComp ByteAns Bool)
+      (hvV : ComputesByteVerifier
+        (fixedCheckOf (aiurProfile kV) kV (sysV.withFixedCommit default) TV)
+        (nodeQueries (aiurProfile kV) (sysV.withFixedCommit default) TV) vV),
+      ∀ (preparedA : Aiur.Modules.Prepared MultiStark.aggregateProgram)
+        (preparedR : Aiur.Modules.Prepared MultiStark.recursionProgram)
+        (argsOf : ByteArray → List (Aiur.SourceValue Ix.Cert.MultiStark.Fp))
+        (childrenOf : List (Aiur.Generic.SourceSemantics.Call Ix.Cert.MultiStark.Fp) →
+          List ByteNode)
+        (callsOf : List (Aiur.Generic.SourceSemantics.Call Ix.Cert.MultiStark.Fp) → ByteNode →
+          Log ByteAns)
+        (children : Log ByteAns → ByteNode → List ByteNode)
+        (calls : Log ByteAns → ByteNode → ByteNode → Log ByteAns) (b : ℕ),
+        let R := twoKeyRecSystem (aiurProfile kA) (aiurProfile kV) kA kV proofMessagesBytes
+          hvA hvV children calls
+        AggregateSourceRefines preparedA preparedR (IsAggrNode kA kV) R argsOf childrenOf
+          callsOf b →
+        RecursionSourceSound preparedR →
+        ChildPolicyRefines preparedR kA kV R →
+        ∀ (Class : AdversaryClass ByteAns (Digest × Digest) ByteNode) (κ : ℕ → ℝ),
+        ChildSoundAfter
+          (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV) R
+          Class (VmChildHolds kA kV sysV TV) κ →
+        ∀ (A : Type) (adv : Digest × Digest → OracleComp ByteAns A) (Q : ℕ),
+          (∀ k, (adv k).QueryBound Q) → ∀ (root : (Digest × Digest) × A → ByteNode),
+          Class A adv root →
+          let NS := fixedRootQueries starkModel (sysA.withFixedCommit default) TA +
+            fixedRootQueries starkModel (sysV.withFixedCommit default) TV
+          prob (fun r l => r.2 = true ∧ ConsumerFails kA kV Ix.Cert.MultiStark.FormalKey.entryIndex
+              R.children (root r.1) 1 l)
+            (experiment R.verifier (afterSetup (twoKeySetup (sysA.withFixedCommit default) TA
+              (sysV.withFixedCommit default) TV) adv) root) [] ≤
+            (∑ i, twoKeyErr (aiurProfile kA) (aiurProfile kV) (sysA.withFixedCommit default)
+                (sysV.withFixedCommit default) TA TV
+                (vmKeyedErr (aiurProfile kV) (sysA.withFixedCommit default)
+                  (sysV.withFixedCommit default) TA TV) i
+              (NS + ((NS + (Q + R.verifier.queries)) + R.verifier.queries))) + κ Q := by
+  obtain ⟨sysV', hsV', -, hrootV, -⟩ := deployed_family hdecV hchkV
+  have eV : sysV' = sysV := Option.some.inj (hsV'.symm.trans hsV)
+  subst sysV'
+  have hc : kV.preprocessedCommit.isSome = true := by rw [hrootV]; rfl
+  obtain ⟨-, ⟨L⟩⟩ := Ix.Cert.IxVMBridge.ixvmLink_formalKey_of_checks hb hex hk hsV hc hroots
+  subst hTV
+  exact ix_aggregation_consumer_sound_pcd hdecA hchkA hsA hdecV hchkV hsV L s₀
+
 end Ix.Cert.Aggr.RecursionPcdIx
