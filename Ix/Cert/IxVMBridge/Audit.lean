@@ -1,5 +1,5 @@
 import Ix.Cert.IxVMBridge.EndToEnd
-import Ix.Cert.IxVMBridge.LinkFormalKey
+import Ix.Cert.IxVMBridge.RootFacts
 
 set_option autoImplicit false
 
@@ -41,3 +41,7 @@ build. -/
 /-- info: 'Ix.Cert.IxVMBridge.ixvmLink_formalKey' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Ix.Cert.IxVMBridge.ixvmLink_formalKey
+
+/-- info: 'Ix.Cert.IxVMBridge.ixvmLink_formalKey_of_checks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Ix.Cert.IxVMBridge.ixvmLink_formalKey_of_checks
