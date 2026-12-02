@@ -1958,18 +1958,18 @@ def synthNatRec (r : RecFns) (ρ ls : Expr) (head : Expr) (c : Nat) (lvls : List
   let convSucc ← withLocalDeclD `fv valueTy fun fv =>
     withLocalDeclD `hfv (mkApp qSuccFull fv).headBeta fun hfv =>
     withLocalDeclD `k (mkConst ``Nat) fun k =>
-    withLocalDeclD `sk slotTy fun sk =>
+    withLocalDeclD `sk slotTy fun sk => do
     withLocalDeclD `hsk (← mkSlotQ (mkApp (mkConst ``IxCC.Translate.RNat) k) sk) fun hsk => do
       let app1 := mkApp3 hfv k sk hsk
       let qMid := (← inferType app1).getArg! 3
       let innerQ ← withLocalDeclD `fv' valueTy fun fv' =>
-        withLocalDeclD `sih slotTy fun sih =>
+        withLocalDeclD `sih slotTy fun sih => do
         withLocalDeclD `hsih (← mkSlotQ (mkApp Q k) sih) fun hsih => do
           let appRes ← mkAppQ fv' sih (mkApp Q (mkApp (mkConst ``Nat.succ) k))
           mkLambdaFVars #[fv'] (← mkForallFVars #[sih, hsih] appRes)
       let inner ← withLocalDeclD `fv' valueTy fun fv' =>
         withLocalDeclD `hfv' (mkApp qMid fv').headBeta fun hfv' =>
-        withLocalDeclD `sih slotTy fun sih =>
+        withLocalDeclD `sih slotTy fun sih => do
         withLocalDeclD `hsih (← mkSlotQ (mkApp Q k) sih) fun hsih => do
           mkLambdaFVars #[fv', hfv', sih, hsih] (mkApp3 hfv' (mkApp recBase k) sih hsih)
       let step := apC ``IxCC.Translate.AppQ.mono #[P, fv, sk, qMid, innerQ, app1, inner]
