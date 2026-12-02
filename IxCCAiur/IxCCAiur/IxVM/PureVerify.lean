@@ -1248,9 +1248,10 @@ def verifyOneModelWitnessStore (s : Store) (rt : WRoleTable) (blk : DigestWords)
         match loadConstForWitStore s pWalk.2 x with
         | none => none
         | some pX =>
-          match pX.1.c.info with
-          | .muts _ => none
-          | info =>
+          let info := pX.1.c.info
+          match wConstInfoIsMuts info with
+          | true => none
+          | false =>
             match wConstOwnerBlock? info with
             | none => some (addrSetInsert asmAcc x, pX.2)
             | some b =>

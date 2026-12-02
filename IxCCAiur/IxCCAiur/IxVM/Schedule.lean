@@ -377,6 +377,7 @@ attribute [circuit_noinline]
   IxCCAiur.IxVM.ClaimVerify.addrIsModelBasisRole
   IxCCAiur.IxVM.ClaimVerify.natListContains
   IxCCAiur.IxVM.ClaimVerify.wConstOwnerBlock?
+  IxCCAiur.IxVM.ClaimVerify.wConstInfoIsMuts
   IxCCAiur.IxVM.ClaimVerify.wConstIsNonDefnDefn
   IxCCAiur.IxVM.ClaimVerify.wCtorsHasCidx
   IxCCAiur.IxVM.ClaimVerify.wConstIsValidProjInBlock
@@ -1236,6 +1237,7 @@ attribute [circuit_group "ixvm_assumed"]
   IxCCAiur.IxVM.ClaimVerify.addrIsModelBasisRole
   IxCCAiur.IxVM.ClaimVerify.natListContains
   IxCCAiur.IxVM.ClaimVerify.wConstOwnerBlock?
+  IxCCAiur.IxVM.ClaimVerify.wConstInfoIsMuts
   IxCCAiur.IxVM.ClaimVerify.wConstIsNonDefnDefn
   IxCCAiur.IxVM.ClaimVerify.wCtorsHasCidx
   IxCCAiur.IxVM.ClaimVerify.wConstIsValidProjInBlock

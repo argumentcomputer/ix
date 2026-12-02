@@ -5794,6 +5794,10 @@ def wConstOwnerBlock? : WConstInfo → Option DigestWords
   | .dPrj _ b => some b
   | .defn _ | .recr _ | .axio _ | .quot _ | .muts _ => none
 
+def wConstInfoIsMuts : WConstInfo → Bool
+  | .muts _ => true
+  | .defn _ | .recr _ | .axio _ | .quot _ | .cPrj .. | .rPrj .. | .iPrj .. | .dPrj .. => false
+
 def wConstIsNonDefnDefn : WConstInfo → Bool
   | .defn d =>
     match d.kind with
@@ -8877,9 +8881,10 @@ def verifyOneModelWitnessCircuit (rt : WRoleTable) (blk : DigestWords)
         match loadConstForWitCircuit pWalk.2 x with
         | none => none
         | some pX =>
-          match pX.1.c.info with
-          | .muts _ => none
-          | info =>
+          let info := pX.1.c.info
+          match wConstInfoIsMuts info with
+          | true => none
+          | false =>
             match wConstOwnerBlock? info with
             | none => some (addrSetInsert asmAcc x, pX.2)
             | some b =>
@@ -10993,9 +10998,10 @@ def verifyOneModelWitnessPure (store : PureStore) (hashWordsFn : ByteList → Di
       else match loadConstForWitPure store hashWordsFn consts1 x with
       | none => none
       | some (xLC, consts2) =>
-        match xLC.c.info with
-        | .muts _ => none
-        | info =>
+        let info := xLC.c.info
+        match wConstInfoIsMuts info with
+        | true => none
+        | false =>
           match wConstOwnerBlock? info with
           | none => some (addrSetInsert asmAcc x, consts2)
           | some b =>
