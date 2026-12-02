@@ -87,7 +87,7 @@ theorem addressBlake3_eq_of_blake3PureWords_eq {bs : ByteList} {a : Address}
     (heq : blake3PureWords bs = digestWordsOfAddress a) :
     Address.blake3Pure (byteArrayOfByteList bs) = a := by
   rw [blake3PureWords_eq_digestWordsOfAddress] at heq
-  set b : Address := Address.blake3Pure (byteArrayOfByteList bs)
+  let b : Address := Address.blake3Pure (byteArrayOfByteList bs)
   have hszB : b.hash.size = 32 := (Blake3.Pure.hash (byteArrayOfByteList bs)).property
   have h1 : addressOfDigestWords (digestWordsOfAddress b) =
       addressOfDigestWords (digestWordsOfAddress a) :=
@@ -308,6 +308,10 @@ theorem blobBytes_eq_or_hashedCollision {pool : List ByteArray}
 
 private theorem absurd_zero_eq_one {P : Prop} (h : (0 : Nat) = 1) : P := nomatch h
 
+private theorem addedRecCtorsOkIdx_empty_false_pg (final : FinalTrie .anon) :
+    (!addedRecCtorsOkIdx final (Env.empty (md := .anon)).consts.length
+      (Env.empty (md := .anon)).consts) = false := rfl
+
 /-- Unconditional kernel soundness and exact final-trie agreement for any accepted
 `ClaimVerify.runCertifiedKernelTrie` starting from `Env.empty`. -/
 theorem runCertifiedKernelTrie_envModelT_facts (V : Type w) [SetTheory V]
@@ -323,38 +327,50 @@ theorem runCertifiedKernelTrie_envModelT_facts (V : Type w) [SetTheory V]
   | none => rw [hplan] at h; exact nomatch h
   | some planned =>
     rw [hplan] at h; dsimp only at h
-    unfold checkDeclsTrieFinalWithFinal checkDeclsTrieFinalFromWithFinal at h
-    dsimp only at h
-    cases hl : checkDeclsTrieFinalLoop claimKernelFuel pre ev
-        (mkFinalEnv (mkFinalTrieFrom Env.empty planned) 0, 0, Env.empty) ds with
-    | error _ => simp only [hl] at h; exact nomatch h
-    | ok st1 =>
-      obtain ⟨ctx', limit', env'⟩ := st1
-      simp only [hl] at h
-      by_cases hlim : Nat.beq limit' planned.length = true
-      · simp only [Nat.zero_add, hlim, ↓reduceIte] at h
-        obtain rfl := Option.some.inj (by simpa using h)
-        have hlimEq : limit' = planned.length := (natBeq_eq_true limit' planned.length).mp hlim
-        have htrEq : mkFinalTrieFrom (md := .anon) Env.empty planned = mkFinalTrie planned := rfl
-        rw [htrEq] at hl
-        have hinv : FinalTrieInv (mkFinalEnv (mkFinalTrie planned) 0).trie :=
-          mkFinalTrie_inv planned
-        have hag0 : EnvAgree (mkFinalEnv (mkFinalTrie planned) 0).trie 0 Env.empty :=
-          mkFinalTrie_agree planned
-        have hcaps0 : FinalCapsMatch (mkFinalEnv (mkFinalTrie planned) 0) Env.empty :=
-          FinalCapsMatch.mkFinalEnv hag0
-        have hnlaEnd : NoLateAux (mkFinalEnv (mkFinalTrie planned) 0).trie limit' :=
-          NoLateAux.of_bound (fun _ _ _ hf => hlimEq ▸ mkFinalTrie_bound planned hf)
-        obtain ⟨ht', _, _, hag', hcaps', _, _, _, hM'⟩ :=
-          checkDeclsTrieFinalLoop_envModelT hinv hag0 hnlaEnd hcaps0
-            RecCtorsResolved.empty (PrimEnableValid.empty PrimEnable.none) EnvModelT.empty hl
-        refine ⟨hM', ht'.symm ▸ hinv,
-          FinalEnvAgree.of_caps (ht'.symm ▸ hinv) (ht'.symm ▸ hag') (ht'.symm ▸ hnlaEnd) hcaps',
-          fun k => ?_⟩
-        rw [ht']
-        exact finalFind?_eq_env_find?_of_bound hag' hlimEq k
-      · simp only [Nat.zero_add, hlim, Bool.false_eq_true, ↓reduceIte] at h
-        exact nomatch h
+    cases hchk : checkDeclsTrieFinalWithFinal claimKernelFuel pre ev planned ds with
+    | error _ => rw [hchk] at h; exact nomatch h
+    | ok res0 =>
+      rw [hchk] at h
+      obtain rfl := Option.some.inj h
+      unfold checkDeclsTrieFinalWithFinal checkDeclsTrieFinalFromWithFinal at hchk
+      dsimp only at hchk
+      rw [addedRecCtorsOkIdx_empty_false_pg] at hchk
+      simp only [Bool.false_eq_true, ↓reduceIte] at hchk
+      change (match checkDeclsTrieFinalLoop claimKernelFuel pre ev
+          (mkFinalEnv (mkFinalTrie planned) 0, 0, Env.empty) ds with
+        | .error _ => .error ()
+        | .ok (ctx', limit', env') =>
+          if Nat.beq limit' (0 + planned.length) then .ok (ctx', env')
+          else .error ()) = .ok res0 at hchk
+      cases hl : checkDeclsTrieFinalLoop claimKernelFuel pre ev
+          (mkFinalEnv (mkFinalTrie planned) 0, 0, Env.empty) ds with
+      | error _ => rw [hl] at hchk; exact nomatch hchk
+      | ok st1 =>
+        obtain ⟨ctx', limit', env'⟩ := st1
+        rw [hl] at hchk; dsimp only at hchk
+        rw [Nat.zero_add] at hchk
+        by_cases hlim : Nat.beq limit' planned.length = true
+        · simp only [hlim, ↓reduceIte] at hchk
+          obtain rfl := SilentM.ok.inj hchk
+          have hlimEq : limit' = planned.length := (natBeq_eq_true limit' planned.length).mp hlim
+          have hinv : FinalTrieInv (mkFinalEnv (mkFinalTrie planned) 0).trie :=
+            mkFinalTrie_inv planned
+          have hag0 : EnvAgree (mkFinalEnv (mkFinalTrie planned) 0).trie 0 Env.empty :=
+            mkFinalTrie_agree planned
+          have hcaps0 : FinalCapsMatch (mkFinalEnv (mkFinalTrie planned) 0) Env.empty :=
+            FinalCapsMatch.mkFinalEnv hag0
+          have hnlaEnd : NoLateAux (mkFinalEnv (mkFinalTrie planned) 0).trie limit' :=
+            NoLateAux.of_bound (fun _ _ _ hf => hlimEq ▸ mkFinalTrie_bound planned hf)
+          obtain ⟨ht', _, _, hag', hcaps', _, _, _, hM'⟩ :=
+            checkDeclsTrieFinalLoop_envModelT hinv hag0 hnlaEnd hcaps0
+              RecCtorsResolved.empty (PrimEnableValid.empty PrimEnable.none) EnvModelT.empty hl
+          refine ⟨hM', ht'.symm ▸ hinv,
+            FinalEnvAgree.of_caps (ht'.symm ▸ hinv) (ht'.symm ▸ hag') (ht'.symm ▸ hnlaEnd) hcaps',
+            fun k => ?_⟩
+          rw [ht']
+          exact finalFind?_eq_env_find?_of_bound hag' hlimEq k
+        · simp only [hlim, ↓reduceIte] at hchk
+          exact nomatch hchk
 
 /-- Extracted semantic witness of an accepted `Binding` leaf verification at binding hash `b`. -/
 def BindingLeafWitness (pB : VerifyParams) (b : Address)
@@ -941,8 +957,8 @@ theorem LeafScheduleFrom.liftToPartitionFrom {n : Nat} {X₀ : Env .anon} (k : F
     have hfun : (fun j => if j = k then leafEnvs k else leafEnvs j) = leafEnvs := by
       funext j
       by_cases hjk : j = k
-      · rw [if_pos hjk, hjk]
-      · rw [if_neg hjk]
+      · simp only [hjk, ↓reduceIte]
+      · simp only [hjk, ↓reduceIte]
     rw [hfun]
     exact hpart
   | @step e1 X1 e2 X2 _ hstep ih =>
@@ -974,7 +990,7 @@ theorem partitionScheduleFrom_envModelT (W : Type u) [SetTheory W] {n : Nat}
     (∀ c ∈ X.consts, c.toConstantVal.type = .const emptyName [] → False) := by
   have hcore : EnvModelT W .verified X ∧ ∀ j : Fin n, EnvExtThmBlind (leafEnvs j) X := by
     induction hsched with
-    | empty => exact ⟨hM0, fun _ => EnvExtThmBlind.of_envExt (EnvExt.empty X₀)⟩
+    | empty => exact ⟨hM0, fun _ => EnvExtThmBlind.of_envExt (envExt_empty X₀)⟩
     | step _ hstep ih => exact partition_step_envModelT hstep ih.1 ih.2
   obtain ⟨hM, hExt⟩ := hcore
   obtain ⟨⟨mp, _⟩, _⟩ := hM
@@ -1094,7 +1110,7 @@ private theorem glueShards_prefix (V : Type w) [SetTheory V]
     obtain ⟨hMB, _, _, hFindB⟩ := runCertifiedKernelTrie_envModelT_facts V hrk
     refine Or.inr ⟨resB.2, fun _ => default, fun _ => [], fun _ => Env.empty,
       EnvExt.refl resB.2, hMB, .empty, fun _ _ => rfl,
-      fun _ => EnvExtThmBlind.of_envExt (EnvExt.empty resB.2),
+      fun _ => EnvExtThmBlind.of_envExt (envExt_empty resB.2),
       seedsStored_to_glued hFindB (EnvExtThmBlind.refl resB.2) hss,
       fun j hj => by omega⟩
   | succ k ih =>

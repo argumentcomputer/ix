@@ -596,7 +596,7 @@ theorem execInterleavedFinalLoop_leafSchedule {V : Type w} [SetTheory V]
         have hx1 : EnvExtThmBlind env1 X :=
           henv1 ▸ installIdempSpec_preserves_envExtThmBlind hx hbatch.coh
         have hS1 : StoreInv env1 :=
-          henv1 ▸ storeInv_installIdempSpec_of_coherent hS hM.storeInv hx hbatch.coh
+          henv1 ▸ storeInv_installIdempSpec_of_coherent hS (EnvModelT.storeInv hM) hx hbatch.coh
             (henv1 ▸ hrc1) hbatch.resolves hbatch.projHeads
         have hnop1 : NatOpGuardInv env1 :=
           henv1 ▸ natOpGuardInv_installIdempSpec hnop hbatch.natOps
@@ -643,6 +643,11 @@ theorem execInterleavedFinalLoop_leafSchedule {V : Type w} [SetTheory V]
             hinv1 hwfT1 hag1' hnlaEnd1 hcaps1 hS1 hrc1 hnop1 hprim1 (hX0.trans hXX1) hM1 hx1 h
         exact ⟨X2, ht2.trans ht1, hp2.trans hp1, Nat.le_trans hle1 hle2, ht1 ▸ hag2,
           hcaps2, hrc2, hfa2, hXX1.trans hX12, hM2, hx2, hsched1.trans hsched2⟩
+
+/-- `Env.empty` embeds into every environment `X`. -/
+theorem envExt_empty (X : Env .anon) : EnvExt Env.empty X where
+  find := fun hf => nomatch hf
+  tables := fun hT => nomatch hT
 
 /-- Exact lookup equality between `finalFind? (mkFinalTrie planned)` and `env'.find?` once the
 slot counter reaches `planned.length`. -/
@@ -722,7 +727,7 @@ theorem runInterleaved_conditional_sound (V : Type w) [SetTheory V]
         have hnlaEnd : NoLateAux (mkFinalEnvWithPrim p (mkFinalTrie planned) 0).trie limit' :=
           NoLateAux.of_bound (fun _ _ _ hf => hlimEq ▸ mkFinalTrie_bound planned hf)
         have hprim0 : (mkFinalEnvWithPrim p (mkFinalTrie planned) 0).prim = p := rfl
-        have hExt0 : EnvExtThmBlind Env.empty X := EnvExtThmBlind.of_envExt (EnvExt.empty X)
+        have hExt0 : EnvExtThmBlind Env.empty X := EnvExtThmBlind.of_envExt (envExt_empty X)
         obtain ⟨X', ht', _, _, hag', _, _, hfa', hXX', hM', hx', hsched⟩ :=
           execInterleavedFinalLoop_leafSchedule (hLeaf planned steps hplan) steps hprim0
             hwitA hwitO hinv hwfT hag0 hnlaEnd hcaps0 StoreInv.empty RecCtorsResolved.empty
@@ -731,6 +736,10 @@ theorem runInterleaved_conditional_sound (V : Type w) [SetTheory V]
         intro k
         rw [ht']
         exact finalFind?_eq_env_find?_of_bound hag' hlimEq k
+
+private theorem addedRecCtorsOkIdx_empty_false (final : FinalTrie .anon) :
+    (!addedRecCtorsOkIdx final (Env.empty (md := .anon)).consts.length
+      (Env.empty (md := .anon)).consts) = false := rfl
 
 /-- **Self-contained leaf gluing (`runCertifiedKernelTrie`)**: extends any glued environment
 `X` with `EnvModelT V .verified X` across a self-contained leaf (`claimStoreFrontier = none`,
@@ -754,43 +763,55 @@ theorem runCertifiedKernelTrie_leafSchedule (V : Type w) [SetTheory V]
   | none => rw [hplan] at h; exact nomatch h
   | some planned =>
     rw [hplan] at h; dsimp only at h
-    unfold checkDeclsTrieFinalWithFinal checkDeclsTrieFinalFromWithFinal at h
-    dsimp only at h
-    cases hl : checkDeclsTrieFinalLoop claimKernelFuel pre ev
-        (mkFinalEnv (mkFinalTrieFrom Env.empty planned) 0, 0, Env.empty) ds with
-    | error _ => simp only [hl] at h; exact nomatch h
-    | ok st1 =>
-      obtain ⟨ctx', limit', env'⟩ := st1
-      simp only [hl] at h
-      by_cases hlim : Nat.beq limit' planned.length = true
-      · simp only [Nat.zero_add, hlim, ↓reduceIte] at h
-        obtain rfl := Option.some.inj (by simpa using h)
-        have hlimEq : limit' = planned.length := (natBeq_eq_true limit' planned.length).mp hlim
-        have htrEq : mkFinalTrieFrom (md := .anon) Env.empty planned = mkFinalTrie planned := rfl
-        rw [htrEq] at hl
-        have hinv : FinalTrieInv (mkFinalEnv (mkFinalTrie planned) 0).trie :=
-          mkFinalTrie_inv planned
-        have hwfT : (mkFinalEnv (mkFinalTrie planned) 0).trie.WF :=
-          mkFinalTrie_wf planned
-        have hag0 : EnvAgree (mkFinalEnv (mkFinalTrie planned) 0).trie 0 Env.empty :=
-          mkFinalTrie_agree planned
-        have hcaps0 : FinalCapsMatch (mkFinalEnv (mkFinalTrie planned) 0) Env.empty :=
-          FinalCapsMatch.mkFinalEnv hag0
-        have hnlaEnd : NoLateAux (mkFinalEnv (mkFinalTrie planned) 0).trie limit' :=
-          NoLateAux.of_bound (fun _ _ _ hf => hlimEq ▸ mkFinalTrie_bound planned hf)
-        have hExt0 : EnvExtThmBlind Env.empty X := EnvExtThmBlind.of_envExt (EnvExt.empty X)
-        obtain ⟨X', ht', _, _, hag', hcaps', _, _, _, _, hXX', hM', hx', hsched⟩ :=
-          checkDeclsTrieFinalLoop_leafSchedule ds hinv hwfT hag0 hnlaEnd hcaps0 StoreInv.empty
-            RecCtorsResolved.empty NatOpGuardInv.empty (PrimEnableValidND.none Env.empty)
-            (EnvExt.refl X) hM hExt0 hCoh hl
-        have hfa' : FinalEnvAgree env' ctx' :=
-          FinalEnvAgree.of_caps (ht'.symm ▸ hinv) (ht'.symm ▸ hag') (ht'.symm ▸ hnlaEnd) hcaps'
-        refine ⟨X', hXX', hM', hx', ht'.symm ▸ hinv, hfa', ?_, hsched⟩
-        intro k
-        rw [ht']
-        exact finalFind?_eq_env_find?_of_bound hag' hlimEq k
-      · simp only [Nat.zero_add, hlim, Bool.false_eq_true, ↓reduceIte] at h
-        exact nomatch h
+    cases hchk : checkDeclsTrieFinalWithFinal claimKernelFuel pre ev planned ds with
+    | error _ => rw [hchk] at h; exact nomatch h
+    | ok res0 =>
+      rw [hchk] at h
+      obtain rfl := Option.some.inj h
+      unfold checkDeclsTrieFinalWithFinal checkDeclsTrieFinalFromWithFinal at hchk
+      dsimp only at hchk
+      rw [addedRecCtorsOkIdx_empty_false] at hchk
+      simp only [Bool.false_eq_true, ↓reduceIte] at hchk
+      change (match checkDeclsTrieFinalLoop claimKernelFuel pre ev
+          (mkFinalEnv (mkFinalTrie planned) 0, 0, Env.empty) ds with
+        | .error _ => .error ()
+        | .ok (ctx', limit', env') =>
+          if Nat.beq limit' (0 + planned.length) then .ok (ctx', env')
+          else .error ()) = .ok res0 at hchk
+      cases hl : checkDeclsTrieFinalLoop claimKernelFuel pre ev
+          (mkFinalEnv (mkFinalTrie planned) 0, 0, Env.empty) ds with
+      | error _ => rw [hl] at hchk; exact nomatch hchk
+      | ok st1 =>
+        obtain ⟨ctx', limit', env'⟩ := st1
+        rw [hl] at hchk; dsimp only at hchk
+        rw [Nat.zero_add] at hchk
+        by_cases hlim : Nat.beq limit' planned.length = true
+        · simp only [hlim, ↓reduceIte] at hchk
+          obtain rfl := SilentM.ok.inj hchk
+          have hlimEq : limit' = planned.length := (natBeq_eq_true limit' planned.length).mp hlim
+          have hinv : FinalTrieInv (mkFinalEnv (mkFinalTrie planned) 0).trie :=
+            mkFinalTrie_inv planned
+          have hwfT : (mkFinalEnv (mkFinalTrie planned) 0).trie.WF :=
+            mkFinalTrie_wf planned
+          have hag0 : EnvAgree (mkFinalEnv (mkFinalTrie planned) 0).trie 0 Env.empty :=
+            mkFinalTrie_agree planned
+          have hcaps0 : FinalCapsMatch (mkFinalEnv (mkFinalTrie planned) 0) Env.empty :=
+            FinalCapsMatch.mkFinalEnv hag0
+          have hnlaEnd : NoLateAux (mkFinalEnv (mkFinalTrie planned) 0).trie limit' :=
+            NoLateAux.of_bound (fun _ _ _ hf => hlimEq ▸ mkFinalTrie_bound planned hf)
+          have hExt0 : EnvExtThmBlind Env.empty X := EnvExtThmBlind.of_envExt (envExt_empty X)
+          obtain ⟨X', ht', _, _, hag', hcaps', _, _, _, _, hXX', hM', hx', hsched⟩ :=
+            checkDeclsTrieFinalLoop_leafSchedule ds hinv hwfT hag0 hnlaEnd hcaps0 StoreInv.empty
+              RecCtorsResolved.empty NatOpGuardInv.empty (PrimEnableValidND.none Env.empty)
+              (EnvExt.refl X) hM hExt0 hCoh hl
+          have hfa' : FinalEnvAgree env' ctx' :=
+            FinalEnvAgree.of_caps (ht'.symm ▸ hinv) (ht'.symm ▸ hag') (ht'.symm ▸ hnlaEnd) hcaps'
+          refine ⟨X', hXX', hM', hx', ht'.symm ▸ hinv, hfa', ?_, hsched⟩
+          intro k
+          rw [ht']
+          exact finalFind?_eq_env_find?_of_bound hag' hlimEq k
+        · simp only [hlim, ↓reduceIte] at hchk
+          exact nomatch hchk
 
 /-! ## Section 4: Concrete Seed Storage in the Glued Environment `X'` -/
 
@@ -955,7 +976,7 @@ theorem seedsStored_to_glued {rt : WRoleTable} {hashWordsFn : ByteList → Diges
       rcases List.mem_cons.mp hmem with rfl | hrest
       · apply SeedStoredInEnv.weaken_thmBlind hx
         unfold seedStored at ha
-        cases hlk : constTrieLookup st.consts a with
+        cases hlk : constTrieLookup st.consts s with
         | none => rw [hlk] at ha; exact nomatch ha
         | some lc =>
           rw [hlk] at ha
@@ -1025,12 +1046,13 @@ theorem buildAssumedSingletonCis_thm_coherent
         some (.thmInfo ⟨keyOfAddrWith rt st.modelKeys addr, levelParamsRange d.lvls, tyA⟩ jv)) :
     CoherentAssumed env X cis := by
   unfold buildAssumedSingletonCis at hb
+  dsimp only at hb
   rw [hinfo] at hb
   dsimp only at hb
   cases hlk : indexedFind? trie 0 (keyOfAddrWith rt st.modelKeys addr) with
   | some _ =>
     rw [hlk] at hb; cases hb
-    exact ⟨fun _ h => nomatch h, fun _ h => nomatch h, fun _ h => nomatch h⟩
+    exact ⟨(fun _ h => nomatch h), (fun _ h => nomatch h), (fun _ h => nomatch h)⟩
   | none =>
     rw [hlk] at hb; dsimp only at hb
     rw [hkind] at hb; dsimp only at hb
@@ -1068,11 +1090,12 @@ theorem buildAssumedSingletonCis_opaq_coherent
         some (.axiomInfo ⟨keyOfAddrWith rt st.modelKeys addr, levelParamsRange d.lvls, tyA⟩)) :
     CoherentAssumed env X cis := by
   unfold buildAssumedSingletonCis at hb
+  dsimp only at hb
   rw [hinfo] at hb; dsimp only at hb
   cases hlk : indexedFind? trie 0 (keyOfAddrWith rt st.modelKeys addr) with
   | some _ =>
     rw [hlk] at hb; cases hb
-    exact ⟨fun _ h => nomatch h, fun _ h => nomatch h, fun _ h => nomatch h⟩
+    exact ⟨(fun _ h => nomatch h), (fun _ h => nomatch h), (fun _ h => nomatch h)⟩
   | none =>
     rw [hlk] at hb; dsimp only at hb
     rw [hkind] at hb; dsimp only at hb
@@ -1103,6 +1126,7 @@ theorem buildAssumedSingletonCis_quot_eq
     (hinfo : lc.c.info = .quot q) :
     buildAssumedSingletonCis rt hashWordsFn st addr lc trie = some BasisKind.quotK.declsA := by
   unfold buildAssumedSingletonCis
+  dsimp only
   rw [hinfo]
 
 /-- **Kind 1 (`buildAssumedOneMutsDefnCis` on a mutual theorem projection)**:
@@ -1127,7 +1151,7 @@ theorem buildAssumedOneMutsDefnCis_thm_coherent
   cases hlk : indexedFind? trie 0 (keyOfAddrWith rt st.modelKeys addr) with
   | some _ =>
     rw [hlk] at hb; cases hb
-    exact ⟨fun _ h => nomatch h, fun _ h => nomatch h, fun _ h => nomatch h⟩
+    exact ⟨(fun _ h => nomatch h), (fun _ h => nomatch h), (fun _ h => nomatch h)⟩
   | none =>
     rw [hlk, hblk] at hb; dsimp only at hb
     rw [hmuts] at hb; dsimp only at hb
@@ -1185,8 +1209,8 @@ theorem recPositivityFO_ne_ordinary {T : Key .anon} {lps : List LevelParam} {nP 
     unfold recPositivityFO
     simp only [exprMentionsConstFO, Bool.or_eq_true] at hm
     by_cases hd : exprMentionsConstFO T d = true
-    · rw [if_pos hd]; intro h; exact nomatch h
-    · rw [if_neg hd]
+    · simp only [hd, ↓reduceIte]; intro h; exact nomatch h
+    · simp only [hd, ↓reduceIte]
       rcases hm with h1 | h2
       · exact absurd h1 hd
       · exact recPositivityFO_ne_ordinary b (k + 1) h2
@@ -1226,21 +1250,23 @@ private theorem recCtorKindsAcc_length (T : Key .anon) (lps : List LevelParam) (
     simp only [List.length_cons]
     omega
 
+private theorem kindListAnyNeg_cons_of_tail (k : RecFieldKind) {acc : List RecFieldKind}
+    (h : kindListAnyNeg acc = true) : kindListAnyNeg (k :: acc) = true := by
+  cases k <;> simp [kindListAnyNeg, h]
+
+private theorem kindListAnyUnsup_cons_of_tail (k : RecFieldKind) {acc : List RecFieldKind}
+    (h : kindListAnyUnsup acc = true) : kindListAnyUnsup (k :: acc) = true := by
+  cases k <;> simp [kindListAnyUnsup, h]
+
 private theorem recCtorKindsAcc_anyNeg_acc (T : Key .anon) (lps : List LevelParam) (nP nIdx : Nat)
     (cty : Expr .anon) (cbs : List (Expr .anon × BinderMeta)) :
     ∀ (n : Nat) (acc : List RecFieldKind),
       kindListAnyNeg acc = true →
       kindListAnyNeg (recCtorKindsAcc T lps nP nIdx cty cbs n acc) = true
   | 0, _, h => h
-  | n + 1, acc, h => by
+  | n + 1, _, h => by
     unfold recCtorKindsAcc
-    apply recCtorKindsAcc_anyNeg_acc
-    cases (match recFieldKindFO T lps nP nIdx n (cbs.getD (nP + n) default).1 with
-      | .recursive => if structUsedLaterFO cty nP n then .unsupported else .recursive
-      | .reflexive => if structUsedLaterFO cty nP n then .unsupported else .reflexive
-      | .ordinary => .ordinary
-      | .negative => .negative
-      | .unsupported => .unsupported) <;> simp [kindListAnyNeg, h]
+    exact recCtorKindsAcc_anyNeg_acc T lps nP nIdx cty cbs n _ (kindListAnyNeg_cons_of_tail _ h)
 
 private theorem recCtorKindsAcc_anyUnsup_acc (T : Key .anon) (lps : List LevelParam) (nP nIdx : Nat)
     (cty : Expr .anon) (cbs : List (Expr .anon × BinderMeta)) :
@@ -1248,15 +1274,9 @@ private theorem recCtorKindsAcc_anyUnsup_acc (T : Key .anon) (lps : List LevelPa
       kindListAnyUnsup acc = true →
       kindListAnyUnsup (recCtorKindsAcc T lps nP nIdx cty cbs n acc) = true
   | 0, _, h => h
-  | n + 1, acc, h => by
+  | n + 1, _, h => by
     unfold recCtorKindsAcc
-    apply recCtorKindsAcc_anyUnsup_acc
-    cases (match recFieldKindFO T lps nP nIdx n (cbs.getD (nP + n) default).1 with
-      | .recursive => if structUsedLaterFO cty nP n then .unsupported else .recursive
-      | .reflexive => if structUsedLaterFO cty nP n then .unsupported else .reflexive
-      | .ordinary => .ordinary
-      | .negative => .negative
-      | .unsupported => .unsupported) <;> simp [kindListAnyUnsup, h]
+    exact recCtorKindsAcc_anyUnsup_acc T lps nP nIdx cty cbs n _ (kindListAnyUnsup_cons_of_tail _ h)
 
 private theorem recCtorKindsAcc_isRec_iff (T : Key .anon) (lps : List LevelParam) (nP nIdx : Nat)
     (cty : Expr .anon) (cbs : List (Expr .anon × BinderMeta)) :
@@ -1269,12 +1289,14 @@ private theorem recCtorKindsAcc_isRec_iff (T : Key .anon) (lps : List LevelParam
     simp [recCtorKindsAcc]
   | n + 1, acc, hneg, hunsup => by
     unfold recCtorKindsAcc at hneg hunsup ⊢
-    set k : RecFieldKind := match recFieldKindFO T lps nP nIdx n (cbs.getD (nP + n) default).1 with
-      | .recursive => if structUsedLaterFO cty nP n then .unsupported else .recursive
-      | .reflexive => if structUsedLaterFO cty nP n then .unsupported else .reflexive
-      | .ordinary => .ordinary
-      | .negative => .negative
-      | .unsupported => .unsupported
+    dsimp only at hneg hunsup ⊢
+    generalize hkDef :
+      (match recFieldKindFO T lps nP nIdx n (cbs.getD (nP + n) default).1 with
+       | RecFieldKind.recursive => if structUsedLaterFO cty nP n then RecFieldKind.unsupported else RecFieldKind.recursive
+       | RecFieldKind.reflexive => if structUsedLaterFO cty nP n then RecFieldKind.unsupported else RecFieldKind.reflexive
+       | RecFieldKind.ordinary => RecFieldKind.ordinary
+       | RecFieldKind.negative => RecFieldKind.negative
+       | RecFieldKind.unsupported => RecFieldKind.unsupported) = k at hneg hunsup ⊢
     have hkNeg : kindListAnyNeg (k :: acc) = false := by
       cases h : kindListAnyNeg (k :: acc) with
       | false => rfl
@@ -1297,35 +1319,37 @@ private theorem recCtorKindsAcc_isRec_iff (T : Key .anon) (lps : List LevelParam
         (o := n) (cbs.getD (nP + n) default).1
       cases hfk : recFieldKindFO T lps nP nIdx n (cbs.getD (nP + n) default).1 with
       | ordinary =>
-        have hkEq : k = .ordinary := by simp [k, hfk]
+        rw [hfk] at hkDef; dsimp only at hkDef
         have hmF : exprMentionsConstFO T (cbs.getD (nP + n) default).1 = false := hrf.mp hfk
-        rw [hkEq, hmF]; simp
+        rw [← hkDef, hmF]; simp
       | negative =>
-        have hkEq : k = .negative := by simp [k, hfk]
-        exact absurd hkEq hneNeg
+        rw [hfk] at hkDef; dsimp only at hkDef
+        exact absurd hkDef.symm hneNeg
       | unsupported =>
-        have hkEq : k = .unsupported := by simp [k, hfk]
-        exact absurd hkEq hneUnsup
+        rw [hfk] at hkDef; dsimp only at hkDef
+        exact absurd hkDef.symm hneUnsup
       | recursive =>
         have hmT : exprMentionsConstFO T (cbs.getD (nP + n) default).1 = true := by
           cases hm : exprMentionsConstFO T (cbs.getD (nP + n) default).1 with
           | true => rfl
           | false => rw [hrf.mpr hm] at hfk; exact nomatch hfk
+        rw [hfk] at hkDef; dsimp only at hkDef
         by_cases hu : structUsedLaterFO cty nP n = true
-        · have hkEq : k = .unsupported := by simp [k, hfk, hu]
-          exact absurd hkEq hneUnsup
-        · have hkEq : k = .recursive := by simp [k, hfk, hu]
-          rw [hkEq, hmT]; simp
+        · simp only [hu, ↓reduceIte] at hkDef
+          exact absurd hkDef.symm hneUnsup
+        · simp only [hu, ↓reduceIte] at hkDef
+          rw [← hkDef, hmT]; simp
       | reflexive =>
         have hmT : exprMentionsConstFO T (cbs.getD (nP + n) default).1 = true := by
           cases hm : exprMentionsConstFO T (cbs.getD (nP + n) default).1 with
           | true => rfl
           | false => rw [hrf.mpr hm] at hfk; exact nomatch hfk
+        rw [hfk] at hkDef; dsimp only at hkDef
         by_cases hu : structUsedLaterFO cty nP n = true
-        · have hkEq : k = .unsupported := by simp [k, hfk, hu]
-          exact absurd hkEq hneUnsup
-        · have hkEq : k = .reflexive := by simp [k, hfk, hu]
-          rw [hkEq, hmT]; simp
+        · simp only [hu, ↓reduceIte] at hkDef
+          exact absurd hkDef.symm hneUnsup
+        · simp only [hu, ↓reduceIte] at hkDef
+          rw [← hkDef, hmT]; simp
     have hkList : kindListIsRec (k :: acc) = true ↔
         (k = .recursive ∨ k = .reflexive) ∨ kindListIsRec acc = true := by
       cases k <;> simp [kindListIsRec]
@@ -1350,6 +1374,7 @@ private theorem stripPisFO_fields_mentions (T : Key .anon) :
   | 0, _, _, _, _ => by simp [ctorFieldMentionsConstFields]
   | nF + 1, .forallE dom b _, bs, body, h => by
     unfold stripPisFO at h
+    dsimp only at h
     cases hs : stripPisFO nF b with
     | none => rw [hs] at h; exact nomatch h
     | some p =>
@@ -1386,6 +1411,7 @@ private theorem stripPisFO_params_fields (T : Key .anon) :
   | nP + 1, nF, .forallE _ b _, bs, body, h => by
     rw [Nat.succ_add] at h
     unfold stripPisFO at h
+    dsimp only at h
     cases hs : stripPisFO (nP + nF) b with
     | none => rw [hs] at h; exact nomatch h
     | some p =>
@@ -1423,11 +1449,11 @@ theorem ctorFieldMentionsConst_eq_nativeIsRec
     rw [hrc] at hcls
     dsimp only [mapRecCtorKinds] at hcls
     by_cases hneg : kindsAnyNeg [ks] = true
-    · rw [if_pos hneg] at hcls; exact nomatch hcls
-    · rw [if_neg hneg] at hcls
+    · simp only [hneg, ↓reduceIte] at hcls; exact nomatch hcls
+    · simp only [hneg, ↓reduceIte] at hcls
       by_cases hunsup : kindsAnyUnsup [ks] = true
-      · rw [if_pos hunsup] at hcls; exact nomatch hcls
-      · rw [if_neg hunsup] at hcls
+      · simp only [hunsup, ↓reduceIte] at hcls; exact nomatch hcls
+      · simp only [hunsup, ↓reduceIte] at hcls
         obtain rfl := SilentM.ok.inj hcls
         have hnegF : kindListAnyNeg ks = false := by
           cases h : kindListAnyNeg ks with
@@ -1444,14 +1470,14 @@ theorem ctorFieldMentionsConst_eq_nativeIsRec
           rw [hsp] at hrc
           dsimp only at hrc
           by_cases hnoM : allNoMentionsConst T (p.2.getAppArgsFast.drop nP) = true
-          · rw [if_pos hnoM] at hrc
+          · simp only [hnoM, ↓reduceIte] at hrc
             obtain rfl := Option.some.inj hrc
             apply Bool.eq_iff_iff.mpr
             simp only [nativeIsRecFO, Bool.or_false]
             rw [recCtorKindsAcc_isRec_iff T lps nP nIdx cvC.type p.1 nF [] hnegF hunsupF,
               stripPisFO_params_fields T nP nF hsp]
             simp [kindListIsRec]
-          · rw [if_neg hnoM] at hrc
+          · simp only [hnoM, ↓reduceIte] at hrc
             obtain rfl := Option.some.inj hrc
             cases nF with
             | zero =>
@@ -1584,7 +1610,7 @@ theorem buildAssumedMutsIndCis_singleInd_default_caps_no_table
           · rcases List.mem_cons.mp hmem with rfl | hnil
             · exact ⟨fun _ _ heq => (ConstantInfo.indInfo.inj heq).2.symm, fun _ h => nomatch h⟩
             · exact nomatch hnil
-          · exact ⟨fun _ _ h => nomatch h, fun _ h => nomatch h⟩
+          · exact ⟨(fun _ _ h => nomatch h), (fun _ h => nomatch h)⟩
         · exact nomatch h2
       | cons c0 moreCs =>
         cases moreCs with
@@ -1593,8 +1619,9 @@ theorem buildAssumedMutsIndCis_singleInd_default_caps_no_table
             rcases hCase with hne | hm
             · exfalso; exact hne (by simpa using hlen.symm)
             · exact hm
-          simp only [Nat.ble, Nat.beq, Bool.false_or, Bool.true_and, hmod,
-            buildAssumedMutsIndCis.buildInds] at hb
+          dsimp only [buildAssumedMutsIndCis.buildInds] at hb
+          rw [hmod] at hb
+          dsimp only at hb
           cases hb
           intro ci hci
           rw [listReverseConstInfo, listReverseConstInfoAux_mem] at hci
@@ -1603,7 +1630,7 @@ theorem buildAssumedMutsIndCis_singleInd_default_caps_no_table
             · rcases List.mem_cons.mp hmem with rfl | hnil
               · exact ⟨fun _ _ heq => (ConstantInfo.indInfo.inj heq).2.symm, fun _ h => nomatch h⟩
               · exact nomatch hnil
-            · exact ⟨fun _ _ h => nomatch h, fun _ h => nomatch h⟩
+            · exact ⟨(fun _ _ h => nomatch h), (fun _ h => nomatch h)⟩
           · exact nomatch h2
         | cons c1 restCs =>
           dsimp only [buildAssumedMutsIndCis.buildInds] at hb
@@ -1615,7 +1642,7 @@ theorem buildAssumedMutsIndCis_singleInd_default_caps_no_table
             · rcases List.mem_cons.mp hmem with rfl | hnil
               · exact ⟨fun _ _ heq => (ConstantInfo.indInfo.inj heq).2.symm, fun _ h => nomatch h⟩
               · exact nomatch hnil
-            · exact ⟨fun _ _ h => nomatch h, fun _ h => nomatch h⟩
+            · exact ⟨(fun _ _ h => nomatch h), (fun _ h => nomatch h)⟩
           · exact nomatch h2
 
 /-! ### Kind 4: Recursor Builders (`buildAssumedRecRules`, `buildAssumedStandaloneRecCis`) -/
@@ -1650,12 +1677,16 @@ theorem buildAssumedRecRules_native_eq_sumRulesIdx
   | rootIdx, c :: cs, rr :: rrs, rhs :: rhss, h1, h2, hall => by
     simp only [List.map_cons]
     unfold buildAssumedRecRules sumRulesIdx
+    dsimp only
     obtain ⟨hfin, hlk, hnf, hplain⟩ :=
       hall 0 c rr rhs rfl rfl rfl
     rw [Nat.add_zero] at hfin
-    rw [hfin, hlk, hplain]
+    rw [hfin]
     dsimp only
-    rw [if_pos hplain]
+    rw [hlk]
+    dsimp only
+    rw [hplain]
+    simp only [↓reduceIte]
     have hrest := buildAssumedRecRules_native_eq_sumRulesIdx trie₀ trieRule trie₂ rctx rKey kty
       nP majorIdx rulePrefix hBits (Nat.succ rootIdx) cs rrs rhss
       (Nat.succ.inj h1) (Nat.succ.inj h2)
@@ -1725,7 +1756,7 @@ theorem buildAssumedStandaloneRecCis_coherent
   cases hlk : indexedFind? trie 0 (keyOfAddrWith rt st.modelKeys addr) with
   | some _ =>
     rw [hlk] at hb; cases hb
-    exact ⟨fun _ h => nomatch h, fun _ h => nomatch h, fun _ h => nomatch h⟩
+    exact ⟨(fun _ h => nomatch h), (fun _ h => nomatch h), (fun _ h => nomatch h)⟩
   | none =>
     rw [hlk] at hb; dsimp only at hb
     cases hm : majorIndInfo rt hashWordsFn st recC r with
@@ -1763,9 +1794,10 @@ theorem finalizeAssumedExpr_unannot_iff_annotateFinal (trie₀ : FinalTrie .anon
     finalizeAssumedExpr trie₀ (.okUnannot e) = some eA ↔
       annotateFinal claimKernelFuel (mkFinalEnvAt0 trie₀) false 0 e = .ok eA := by
   unfold finalizeAssumedExpr
-  cases h : annotateFinal claimKernelFuel (mkFinalEnvAt0 trie₀) false 0 e with
-  | ok a => simp [Option.some.injEq, SilentM.ok.injEq]
-  | error _ => simp
+  dsimp only
+  cases annotateFinal claimKernelFuel (mkFinalEnvAt0 trie₀) false 0 e with
+  | ok _ => constructor <;> (intro h; cases h; rfl)
+  | error _ => constructor <;> (intro h; cases h)
 
 /-- **Kind 5b (Pre-annotated let-free roots)**: `finalizeAssumedExpr trie₀ (.okPre e)` keeps
 `e` unchanged when `hasLetFO e = false`. -/
@@ -1773,6 +1805,7 @@ theorem finalizeAssumedExpr_pre_noLet_eq (trie₀ : FinalTrie .anon) {e : Expr .
     (hNoLet : hasLetFO e = false) :
     finalizeAssumedExpr trie₀ (.okPre e) = some e := by
   unfold finalizeAssumedExpr
+  dsimp only
   rw [hNoLet]
 
 /-- **Kind 5c (Exact agreement between `finalizeAssumedExpr (.okPre e)` and owning
@@ -1794,8 +1827,8 @@ theorem annotateFinal_pre_noLet_eq_self {fuel : Nat} {ctx : FinalEnv .anon} {e :
   | fvar _ _ => simp [exprMetaFO] at hFb
   | lit l =>
     cases l with
-    | natVal n => unfold annotateFinal; dsimp only; rw [if_pos (hNat n rfl)]
-    | strVal s => unfold annotateFinal; dsimp only; rw [if_pos (hStr s rfl)]
+    | natVal n => unfold annotateFinal; simp only [hNat n rfl, ↓reduceIte]
+    | strVal s => unfold annotateFinal; simp only [hStr s rfl, ↓reduceIte]
   | app f a =>
     unfold annotateFinal
     have hL : (exprMetaFO (.app f a)).hasLet = false := hNoLet
