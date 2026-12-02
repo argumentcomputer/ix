@@ -5,7 +5,7 @@
   proof against the IxVM program compiled by the verified Aiur compiler.
   Exits 0 on success, 1 with an error message otherwise.
 
-  Compressed aggregate roots verify as `IXSTARK6\0` v1/v3 shrunk STARKs,
+  Compressed aggregate roots verify as `IXSTARK6\0` v3 shrunk STARKs,
   `IXL3BN1`/`IXL3BL1` Aiur stage proofs (with `--l3-verifier`), or Aiur
   `CompressGL`/chain proofs (with `--aggregate` and `--aiur-gl`/`--aiur-chain`).
   IxVM and aggregation batch proofs are accepted when the Lean verifier

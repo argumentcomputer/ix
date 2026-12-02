@@ -269,8 +269,6 @@ def roots : Array Lean.Name := #[
   ``Ix.Cert.Compression.StarkShrinker.v6ShrinkerJohnsonLb3_ok,
   ``Ix.Cert.Compression.StarkShrinker.v6ShrinkerJohnsonLb4_ok,
   ``Ix.Cert.Compression.StarkShrinker.starkShrinker_publicBinding_injective,
-  ``Ix.Cert.Compression.StarkShrinker.starkShrinker_v6_sound_128,
-  ``Ix.Cert.Compression.StarkShrinker.starkShrinker_v6_concrete_prob_128,
   ``Ix.Cert.Compression.StarkShrinker.negControl_shrinker_v6_rejects_v5,
   ``Ix.Cert.Compression.StarkShrinker.negControl_shrinker_v6_rejects_fp2,
   ``Ix.Cert.Compression.StarkShrinker.negControl_shrinker_v6_rejects_weak_params,

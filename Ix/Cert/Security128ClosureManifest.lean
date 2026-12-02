@@ -136,8 +136,6 @@ def roots : Array Lean.Name := #[
   ``Ix.Cert.Compression.Security128.negControl_bn254_fq_below_380,
   ``Ix.Cert.Compression.Security128.negControl_bn254_rejected_128,
   ``Ix.Cert.Compression.Security128.negControl_bls12381_missing_subgroup_check_rejected,
-  ``Ix.Cert.Compression.StarkShrinker.starkShrinker_v6_sound_128,
-  ``Ix.Cert.Compression.StarkShrinker.starkShrinker_v6_concrete_prob_128,
   ``Ix.Cert.Compression.StarkShrinkerZk.starkShrinker_v6zk_sound_128,
   -- Schematic stage-isolated model over arbitrary circuits, not shipped Rust circuits.
   ``Ix.Cert.Compression.Bls12381.EndToEnd.bls12381_compression_pipeline_sound,

@@ -1,20 +1,16 @@
 # Endpoint 1: the Lean-compiled Aiur STARK shrinker (`IXSTARK6\0` v3)
 
-`ix compress --stark-128` / `--stark-128-zk` select the shrinker by claim:
-
-| Claim | Shrinker | Envelope |
-|---|---|---|
-| `CheckEnv` | Lean-compiled Aiur (`crates/stark-shrinker/src/aiur_shrinker.rs`) | `IXSTARK6\0` v3 |
-| `Catalog` | standalone `.ixa` Aiur (`crates/stark-shrinker/src/lib.rs`) | `IXSTARK6\0` v1 |
-
-The v3 path goes through the FFI pair `rs_stark_shrinker_shrink_aiur` /
-`rs_stark_shrinker_verify_aiur`, the v1 path through `rs_stark_shrinker_shrink`
-/ `rs_stark_shrinker_verify`. `--aiur-shrinker` is accepted for compatibility,
+`ix compress --stark-128` / `--stark-128-zk` shrink `CheckEnv` and `Catalog` roots
+with the Lean-compiled Aiur shrinker (`crates/stark-shrinker/src/aiur_shrinker.rs`)
+into `IXSTARK6\0` v3 envelopes, through the FFI pair `rs_stark_shrinker_shrink_aiur` /
+`rs_stark_shrinker_verify_aiur`. `Catalog` roots shrink only in the pinned
+configuration. `--aiur-shrinker` is accepted for compatibility,
 prints a deprecation notice and changes nothing.
 
-`ix verify` accepts v1 and v3 envelopes. There is no Plonkish shrinker and no
-verifier for `IXSTARK6\0` v2 envelopes; `ix verify` refuses them as no longer
-supported.
+`ix verify` accepts v3 envelopes only. The standalone v1 shrinker (bincode
+proofs, binary folding, FRI parameters `(3, 78, 20)` and `(4, 66, 20)`), which had
+no Lean soundness theorem, and the Plonkish v2 shrinker are retired; `ix verify`
+refuses their envelopes as no longer supported.
 
 ## Pinned verifying keys
 
@@ -71,8 +67,7 @@ development; the byte is hashed into `shrinker_vk_digest`, so a development key
 never equals a pinned key for the same circuits, and changing the byte changes
 the key the verifier derives. `ix verify` without `--dev-keys` refuses such a
 proof, saying it was made with unpinned development keys. `ix verify --dev-keys`
-also accepts pinned-key proofs. `--dev-keys` does not apply to `Catalog` roots
-(v1 envelopes).
+also accepts pinned-key proofs. `--dev-keys` does not apply to `Catalog` roots.
 
 ## Pipeline
 

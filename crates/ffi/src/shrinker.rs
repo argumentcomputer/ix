@@ -1,8 +1,6 @@
 //! Zero-panic Lean FFI bridge for Endpoint 1 native `Fp^3` STARK shrinking
 //! (`--stark-128` transparent `v6` and `--stark-128-zk` hiding `v6-zk`).
 //!
-//! - `rs_stark_shrinker_shrink` / `rs_stark_shrinker_verify`: the standalone
-//!   `.ixa` Aiur shrinker (`IXSTARK6\0` v1).
 //! - `rs_stark_shrinker_shrink_aiur` / `rs_stark_shrinker_verify_aiur`: the
 //!   Lean-compiled Aiur shrinker (`IXSTARK6\0` v3), checked against the
 //!   `shrinker` pins of `tools/formal-aiur.keys` unless development keys are
@@ -13,12 +11,10 @@ use lean_ffi::object::{
 };
 use stark_shrinker::{
   AIUR_COMPACT_PARAMS, AIUR_DEFAULT_PARAMS, AIUR_FAST_PARAMS, AiurKeys,
-  AiurPackages, AiurPins, AiurProveConfig, AiurShrinkerOptions, COMPACT_PARAMS,
-  CompiledVerifier, DEFAULT_PARAMS, Hop1Layout, InnerProof, OuterFriParams,
-  StarkShrinker, WideExportTool, derive_aiur_pins,
-  envelope::{ENVELOPE_VERSION, ShrinkMode, envelope_version},
-  read_package, shrink_aiur_1hop_with_package, shrink_aiur_2hop_with_packages,
-  verify_aiur_with_package, verify_v1_pinned,
+  AiurPackages, AiurPins, AiurProveConfig, AiurShrinkerOptions, Hop1Layout,
+  InnerProof, OuterFriParams, WideExportTool, derive_aiur_pins,
+  envelope::ShrinkMode, read_package, shrink_aiur_1hop_with_package,
+  shrink_aiur_2hop_with_packages, verify_aiur_with_package,
 };
 use stark_verifier::compress_wrap::{LayoutConfig, Statement, WideExporter};
 use std::path::{Path, PathBuf};
@@ -31,26 +27,6 @@ fn parse_digest32(
   slice.try_into().map_err(|err| {
     format!("{label} must be exactly 32 bytes (got {}): {err}", slice.len())
   })
-}
-
-fn load_pinned_verifier(
-  verifier_artifact: &LeanString<LeanBorrowed<'_>>,
-  expected_artifact_digest: &LeanByteArray<LeanBorrowed<'_>>,
-) -> Result<CompiledVerifier, String> {
-  let expected = parse_digest32(
-    "expected verifier artifact digest",
-    expected_artifact_digest,
-  )?;
-  let path = verifier_artifact.to_string();
-  let compiled = CompiledVerifier::from_package_path(Path::new(&path))?;
-  if compiled.artifact_digest() != &expected {
-    return Err(format!(
-      "verifier artifact digest mismatch: pinned {} != loaded {}",
-      blake3::Hash::from_bytes(expected).to_hex(),
-      blake3::Hash::from_bytes(*compiled.artifact_digest()).to_hex()
-    ));
-  }
-  Ok(compiled)
 }
 
 /// Read the `.ixa` package at `path` once, checking those bytes against
@@ -391,91 +367,6 @@ extern "C" fn rs_stark_shrinker_aiur_pins(
   })();
   match result {
     Ok(lines) => LeanIOResult::ok(LeanString::new(&lines)),
-    Err(err) => LeanIOResult::error_string(&err),
-  }
-}
-
-/// Shrink an inner Protocol `v6` proof (e.g., an `IXAGGR2` aggregate root) into
-/// a self-verified `IXSTARK6\0` v1 envelope using `--stark-128`
-/// (`is_zk = false`) or `--stark-128-zk` (`is_zk = true`).
-///
-/// Logs the honest trust/ZK metadata banner to stderr and returns the canonical
-/// `IXSTARK6\0` envelope bytes.
-#[unsafe(no_mangle)]
-extern "C" fn rs_stark_shrinker_shrink(
-  verifier_artifact: LeanString<LeanBorrowed<'_>>,
-  expected_artifact_digest: LeanByteArray<LeanBorrowed<'_>>,
-  inner_vk: LeanByteArray<LeanBorrowed<'_>>,
-  inner_claims: LeanByteArray<LeanBorrowed<'_>>,
-  inner_proof: LeanByteArray<LeanBorrowed<'_>>,
-  is_zk: bool,
-  compact: bool,
-  has_device: bool,
-  device: u32,
-) -> LeanIOResult<LeanOwned> {
-  let result = (|| -> Result<Vec<u8>, String> {
-    let compiled =
-      load_pinned_verifier(&verifier_artifact, &expected_artifact_digest)?;
-    let device = device_index(has_device, device)?;
-    let mode =
-      if is_zk { ShrinkMode::Stark128Zk } else { ShrinkMode::Stark128 };
-    let params = if compact { COMPACT_PARAMS } else { DEFAULT_PARAMS };
-    let plan = compiled.trace_plan()?;
-    let shrinker = StarkShrinker::new(&compiled, &plan, mode, params, device)?;
-    let output = shrinker.shrink(
-      inner_vk.as_bytes(),
-      inner_claims.as_bytes(),
-      inner_proof.as_bytes(),
-    )?;
-    eprintln!("{}", output.report.banner());
-    Ok(output.envelope_bytes)
-  })();
-  match result {
-    Ok(bytes) => LeanIOResult::ok(LeanByteArray::from_bytes(bytes.as_slice())),
-    Err(err) => LeanIOResult::error_string(&err),
-  }
-}
-
-/// Independently verify an `IXSTARK6\0` v1 Aiur shrunk proof envelope against
-/// the pinned `MultiStark::verify_multi_stark_proof` package
-/// `verifier_artifact` (which must hash to `expected_artifact_digest`),
-/// `expected_inner_vk_digest`, and `expected_claim_digest`, returning the
-/// formatted honest trust & ZK banner. v3 envelopes are verified by
-/// `rs_stark_shrinker_verify_aiur`.
-#[unsafe(no_mangle)]
-extern "C" fn rs_stark_shrinker_verify(
-  verifier_artifact: LeanString<LeanBorrowed<'_>>,
-  expected_artifact_digest: LeanByteArray<LeanBorrowed<'_>>,
-  envelope: LeanByteArray<LeanBorrowed<'_>>,
-  expected_inner_vk_digest: LeanByteArray<LeanBorrowed<'_>>,
-  expected_claim_digest: LeanByteArray<LeanBorrowed<'_>>,
-) -> LeanIOResult<LeanOwned> {
-  let result = (|| -> Result<String, String> {
-    let envelope_bytes = envelope.as_bytes();
-    let version = envelope_version(envelope_bytes)?;
-    if version != ENVELOPE_VERSION {
-      return Err(format!(
-        "unsupported IXSTARK6 envelope version {version} for the v1 verifier (expected {ENVELOPE_VERSION})"
-      ));
-    }
-    let expected_inner =
-      parse_digest32("expected inner VK digest", &expected_inner_vk_digest)?;
-    let expected_claim =
-      parse_digest32("expected claim digest", &expected_claim_digest)?;
-    let compiled =
-      load_pinned_verifier(&verifier_artifact, &expected_artifact_digest)?;
-    // Mode and parameters must be a shipped v1 profile; the backend is built
-    // from that constant, not from the envelope.
-    let report = verify_v1_pinned(
-      &compiled,
-      envelope_bytes,
-      &expected_inner,
-      &expected_claim,
-    )?;
-    Ok(report.banner())
-  })();
-  match result {
-    Ok(banner) => LeanIOResult::ok(LeanString::new(&banner)),
     Err(err) => LeanIOResult::error_string(&err),
   }
 }
