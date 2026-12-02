@@ -1,6 +1,7 @@
 import Ix.Cert.Aggr.RecursionBytes
 import Ix.Cert.Aggr.RecursionPinned
 import Ix.Cert.Aggr.RecursionIx
+import Ix.Cert.Aggr.RecursionSim
 
 /-! # Recursion soundness audit surface (`Ix.Cert.Aggr.RecursionAudit`)
 
@@ -87,3 +88,9 @@ fun {X} {Y} [DecidableEq X] {Node} [(x : X) → Fintype (Y x)] R δ =>
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.RecursionIx.circuitVerifies_of_aggregateSourceRefines
 /-- info: 'Ix.Cert.Aggr.RecursionIx.ix_aggregation_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.RecursionIx.ix_aggregation_sound
+/-- info: 'Ix.Cert.Aggr.Recursion.prob_tree_not_good_le_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.Recursion.prob_tree_not_good_le_sim
+/-- info: 'Ix.Cert.Aggr.Recursion.prob_tree_not_good_le_sim_after' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.Recursion.prob_tree_not_good_le_sim_after
+/-- info: 'Ix.Cert.Aggr.Recursion.knowledgeSound_of_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.Recursion.knowledgeSound_of_sim
