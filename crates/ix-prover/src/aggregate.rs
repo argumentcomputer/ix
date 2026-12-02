@@ -1780,10 +1780,11 @@ impl Backend for Formal {
           &args,
           &advice,
           reservation,
-          report,
+          report.clone(),
         )
         .map_err(prep_failure)?;
-        drop(advice);
+        let advice = use_lazy.then_some(advice);
+        let pre_lean_bytes = reservation.bytes();
         let t_lean = Instant::now();
         let (lean_res, lean_exec_name) =
           self.systems[0].program().executor().execute(
@@ -1803,6 +1804,7 @@ impl Backend for Formal {
             let lean_args = bound_lean.args.clone();
             let charged = bound_lean.charged;
             drop(bound_lean);
+            drop(advice);
             reservation.release(charged);
             (lean_args, lean_rec)
           },
@@ -1810,6 +1812,7 @@ impl Backend for Formal {
             let budget = error.resource.expect("checked");
             let charged = bound_lean.charged;
             drop(bound_lean);
+            drop(advice);
             reservation.release(charged);
             return Err(resource(budget));
           },
@@ -1821,12 +1824,39 @@ impl Backend for Formal {
               },
               Err(e) => e.to_string(),
             };
-            let charged = bound_lean.charged;
-            drop(bound_lean);
-            reservation.release(charged);
-            return Err(PrepareFailure::Other(format!(
-              "self-contained ch8 lean re-exec failed (demand={demand_exec_ms:.1}ms, lean={lean_exec_ms:.1}ms, total={total_exec_ms:.1}ms): {msg}"
-            )));
+            if use_lazy {
+              let lean_exec_bytes =
+                reservation.bytes().saturating_sub(pre_lean_bytes);
+              let lean_meta = bound_lean.charged.saturating_sub(advice_bytes);
+              drop(bound_lean);
+              reservation.release(lean_exec_bytes.saturating_add(lean_meta));
+              eprintln!(
+                "[lanes] self-contained ch8 lean retry -> eager (demanded {demanded_raw}/{installed_count} -> {closed_count} closed, pass1={demand_exec_ms:.1}ms, pass2={lean_exec_ms:.1}ms): {msg}"
+              );
+              let advice = advice.expect("kept for lazy retry");
+              let bound_retry = bind_advice(
+                program,
+                self.systems[0].program().prepared_advice(),
+                None,
+                Kind::Ixvm,
+                IXVM_ENTRY.to_owned(),
+                &args,
+                &advice,
+                reservation,
+                report,
+              )
+              .map_err(prep_failure)?;
+              drop(advice);
+              self.execute_bound(0, bound_retry, reservation)?
+            } else {
+              let charged = bound_lean.charged;
+              drop(bound_lean);
+              drop(advice);
+              reservation.release(charged);
+              return Err(PrepareFailure::Other(format!(
+                "self-contained ch8 lean re-exec failed (demand={demand_exec_ms:.1}ms, lean={lean_exec_ms:.1}ms, total={total_exec_ms:.1}ms): {msg}"
+              )));
+            }
           },
         }
       } else {
@@ -1894,10 +1924,10 @@ impl Backend for Formal {
             &args,
             &advice,
             reservation,
-            report,
+            report.clone(),
           )
           .map_err(prep_failure)?;
-          drop(advice);
+          let pre_lean_bytes = reservation.bytes();
           let t_lean = Instant::now();
           let (lean_res, _) = self.systems[0].program().executor().execute(
             &bound_lean.hints,
@@ -1915,6 +1945,7 @@ impl Backend for Formal {
               let lean_args = bound_lean.args.clone();
               let charged = bound_lean.charged;
               drop(bound_lean);
+              drop(advice);
               reservation.release(charged);
               (lean_args, lean_rec)
             },
@@ -1922,6 +1953,7 @@ impl Backend for Formal {
               let budget = error.resource.expect("checked");
               let charged = bound_lean.charged;
               drop(bound_lean);
+              drop(advice);
               reservation.release(charged);
               return Err(resource(budget));
             },
@@ -1933,12 +1965,28 @@ impl Backend for Formal {
                 },
                 Err(e) => e.to_string(),
               };
-              let charged = bound_lean.charged;
+              let lean_exec_bytes =
+                reservation.bytes().saturating_sub(pre_lean_bytes);
+              let lean_meta = bound_lean.charged.saturating_sub(advice_bytes);
               drop(bound_lean);
-              reservation.release(charged);
-              return Err(PrepareFailure::Other(format!(
-                "self-contained ch8 lean re-exec failed (demand={demand_exec_ms:.1}ms, lean={lean_exec_ms:.1}ms, total={total_exec_ms:.1}ms): {msg}"
-              )));
+              reservation.release(lean_exec_bytes.saturating_add(lean_meta));
+              eprintln!(
+                "[lanes] self-contained ch8 lean retry -> eager (demanded {demanded_raw}/{installed_count} -> {closed_count} closed, demand={demand_exec_ms:.1}ms, lean={lean_exec_ms:.1}ms): {msg}"
+              );
+              let bound_retry = bind_advice(
+                program,
+                self.systems[0].program().prepared_advice(),
+                None,
+                Kind::Ixvm,
+                IXVM_ENTRY.to_owned(),
+                &args,
+                &advice,
+                reservation,
+                report,
+              )
+              .map_err(prep_failure)?;
+              drop(advice);
+              self.execute_bound(0, bound_retry, reservation)?
             },
           }
         } else {
