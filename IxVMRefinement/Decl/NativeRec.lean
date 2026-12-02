@@ -427,7 +427,7 @@ private theorem defnAritiesOk_of_infer_go {env : Ix.Kernel.Env .anon} :
       rw [← defnAritiesOk_of_instantiate1_fvar d ty body 0]
       exact defnAritiesOk_of_infer_go sz
         (by rw [sizeB_instantiate1_fvar]; omega) hib
-    | lamPW (ty := ty) (body := body) hit _ hib _ _ =>
+    | @lamPW _ _ ty body _ _ _ _ hit _ hib _ _ =>
       simp only [Expr.sizeB] at hsz
       simp only [defnAritiesOk, Bool.and_eq_true]
       refine ⟨defnAritiesOk_of_infer_go sz (by omega) (hit rfl), ?_⟩
