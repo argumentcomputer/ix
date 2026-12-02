@@ -282,8 +282,11 @@ the answer the oracle gave in the experiment (`¬ CallsLogged`) is at most `δ Q
 In words: the circuit's hash evaluations behave as queries of the prover to the random oracle.
 This cannot be proved for a circuit that evaluates a fixed hash function, and it is false for a
 literal uniformly random oracle against a table of concrete hash values
-(`not_inCircuitHashesAreOracleQueries`); it is the idealisation recursive soundness is stated
-under. -/
+(`not_inCircuitHashesAreOracleQueries`). For a circuit computing a concrete hash (the deployed
+aggregation circuit computes keyed BLAKE3) it fails with `δ` close to `1`: an honest prover
+computes the child tables without oracle queries, so they are not the oracle's answers. Theorems
+under it are lemmas about idealised systems, not soundness of the deployed system; the
+recursive-composition assumption of `Ix.Cert.Aggr.RecursionPcd` replaces it. -/
 def InCircuitHashesAreOracleQueries (R : RecSystem Y Node) (δ : ℕ → ℝ) : Prop :=
   ∀ (A : Type) (adv : OracleComp Y A) (Q : ℕ), adv.QueryBound Q → ∀ out : A → Node,
     prob (fun r l => Accepts R.verifier l (out r.1) ∧ R.Good l (out r.1) ∧

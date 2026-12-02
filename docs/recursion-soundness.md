@@ -55,6 +55,52 @@ over hash-based arguments: it is analysed in an idealised model in which the cir
 evaluations are oracle queries (cf. Chiesa–Ojha–Spooner, Fractal; Chen–Chiesa–Fenzi–Zhang,
 proof-carrying data from arithmetized random oracles), and instantiating it is a heuristic step.
 
+## 3a. What recursion can and cannot be proved
+
+**Summary.** Single-proof soundness is proved in the random-oracle model: CertiFRI's keyed
+knowledge bound for one proof verified against the oracle. Every in-circuit verification layer —
+aggregation (`ix_aggr` verifying IxVM and aggregation proofs), the STARK shrinker and compression
+stages, and the pairing wrap — rests on the recursive-composition heuristic.
+
+**Why.** The root of a tree is a proof verified against the random oracle; CertiFRI's theorem
+extracts its witness from the oracle log. That witness is an execution of a circuit that verifies
+child proofs with keyed BLAKE3. A circuit cannot compute a random oracle, so the child proofs are
+Fiat–Shamir proofs for the concrete hash, which an honest prover computes without any oracle
+query. No argument in the random-oracle model reaches them:
+
+* With validity of the deployed circuit's witness, the child tables are BLAKE3 values and are not
+  the oracle's answers (the honest adversary of §4).
+* Requiring the tables to be logged oracle answers makes the root's knowledge soundness false for
+  the deployed key: the honest-BLAKE3 adversary's accepted root has a witness whose tables are not
+  logged. Querying the table entries afterwards does not help: a fresh answer equals a claimed
+  entry only with probability `2^-256`.
+* Freeing the hash gates (an idealised circuit) lets an adversary put arbitrary gate values unless
+  the verifier checks them against the oracle; that check is the arithmetized random-oracle model
+  (Chen–Chiesa–Fenzi–Zhang), a different protocol and not the deployed circuit.
+
+**The recursive-composition assumption** (`Ix/Cert/Aggr/RecursionPcd.lean`) states the heuristic
+as probability statements over the experiment, for an adversary class:
+
+* soundness form, `ChildSoundAfter setup R Class Holds κ`: Pr[root accepted ∧ its extracted
+  witness valid ∧ some child that witness carries has a false statement] ≤ `κ Q`;
+* knowledge form, `ChildKnowledgeAfter setup R Class Leaf Holds Witnessed κ`: per adversary of
+  the class, an extractor (non-black-box) whose valid leaves hold and whose valid inner nodes are
+  witnessed by executions carrying their children, with error `κ k Q` at level `k`.
+
+For a fixed hash, "no adversary outputs an accepting proof of a false statement" is false: such a
+proof exists by counting, and the adversary that has one built in outputs it with probability
+one. The class (`AdversaryClass`) is what excludes those adversaries (uniform, efficient, closed
+under composition with the root's extractor and lazy simulation of the oracle); `κ` is an
+abstract error, not a formula. Controls: `childSound_of_forall` (the soundness form holds with
+`κ = 0` when every child of every valid witness holds), `not_childSound_acceptAll` (it fails at
+`κ = 0` for a verifier that accepts everything and a valid witness with a false child, against
+all adversaries), and monotonicity in `κ` and in the class.
+
+The deployed-system heuristic sits outside every theorem: keyed BLAKE3 instantiates the
+random-oracle gates of the circuit, the Fiat–Shamir heuristic applied to a hash used inside a
+proved circuit. No Lean Prop captures it; `ChildSoundAfter` and `ChildKnowledgeAfter` state its
+consequence for the deployed verifier.
+
 ## 4. The named assumption
 
 ```lean
@@ -113,6 +159,10 @@ oracle queries. For `b = 2`, a tree of depth `d` costs `d + 1` bits against the 
 bound.
 
 ## 6. The Ix-level theorem and its hypotheses
+
+*Not a headline.* The theorems of §5, §6 and §6b hypothesise `InCircuitHashesAreOracleQueries(After)`,
+which fails for the deployed circuit (§4); they are correct implications with no content for the
+deployed system and are kept as lemmas. The headline is §6c.
 
 `Ix.Cert.Aggr.RecursionIx.ix_aggregation_sound`, for an aggregation key `kA` (program
 `MultiStark.aggregateProgram`, entry `MultiStark::ix_aggr`, digest `pinnedAggregateDigest` of
@@ -302,6 +352,51 @@ what is proved today. The mirror theorem gives `batchPolicyOk` at the child's de
 checks, under `KnowledgeSoundSimAfter … κ` and `InCircuitHashesAreOracleQueriesSimAfter … δ`, the
 same event at any depth `d` has probability at most `κ (Q + N) + δ (Q + N)`. Its knowledge
 hypothesis is not yet discharged (§6a).
+
+## 6c. One aggregation step under the recursive-composition assumption (the headline)
+
+`Ix.Cert.Aggr.RecursionPcdIx.ix_aggregation_consumer_sound_pcd`: for the deployed keys, the checks
+of §6b, the IxVM link `L`, `AggregateSourceRefines`, `RecursionSourceSound`, `ChildPolicyRefines`
+and the soundness form `ChildSoundAfter (twoKeySetup …) R Class (VmChildHolds kA kV sysV TV) κ`,
+for every adversary of the class that runs after the key generation and makes at most `Q`
+queries:
+
+```
+Pr[root accepted ∧ ConsumerFails kA kV idx R.children root 1]
+  ≤ ∑ i, twoKeyErr i (NS + ((NS + (Q + N)) + N)) + κ Q
+```
+
+`ConsumerFails … 1` is the event of §6b restricted to the children of the root: some IxVM child
+with `ClaimsFor idx dd` and `¬ ConsumerHolds dd`, or some `binding` child and typing child with
+`¬ Consumer2 dA dB`. The first term is CertiFRI's knowledge error of the root (proved in the
+random-oracle model; `rootKnowledge_of_treeBound` reads it off the tree bound at depth `0` with no
+children). `κ` is the assumed soundness error of the IxVM verifier instantiated with keyed BLAKE3.
+There is no node factor and no recursion-heuristic `δ`. `VmChildHolds` is CertiFRI's base-field
+statement of an IxVM child; the facts the bridge needs besides it (heights, two-adicity, budget,
+claims, policy) come, as in §6b, from the in-circuit acceptance and `ChildPolicyRefines`.
+
+Deeper trees use the knowledge form (`ChildKnowledgeAfter`, `prob_leaves_not_holds_le`): the bound
+is the root's error plus one term `κ k Q` per level `k < d`, over the tree the adversary-dependent
+extractor returns. The extractor of level `k` runs on the adversary composed with the extractors
+above it; with standard (rewinding or non-black-box) extraction its cost and error can grow with
+the level, which is the usual depth caveat of knowledge-based recursive composition. The theorem
+has no depth restriction of its own; the cost of each level is in its `κ k`.
+
+| Hypothesis | Kind |
+|---|---|
+| `decodeKey`, `keyChecksPinnedImported`, `toPinnedSystem` for both keys | Runnable checks (§6b) |
+| `L : IxVMLink kV sysV TV idx` | Bridge link; from runnable checks in `_formal` (§6b) |
+| `AggregateSourceRefines`, `RecursionSourceSound`, `ChildPolicyRefines` | Open named Props (§10) |
+| `ChildSoundAfter … Class (VmChildHolds …) κ` | The recursive-composition assumption (heuristic, §3a) |
+| `Class A adv root`, `∀ k, (adv k).QueryBound Q` | Adversary class |
+
+Bits. The root term at the pin is CertiFRI's non-tight keyed bound (`c = S + 11`); no tight
+two-key base-field knowledge theorem exists at `e397580`. With the conditions of §6a on `S`, it is
+about `10 Q / 2^128`, so `128 - 3.32 - log2 Q` bits: 64.68 at `Q = 2^60`, 54.68 at `Q = 2^70`,
+44.68 at `Q = 2^80` (proved). Under the heuristic, if the BLAKE3 Fiat–Shamir soundness error of
+one IxVM child proof matched CertiFRI's random-oracle figure for the IxVM key (about `5 Q / 2^128`),
+`κ Q` adds that term and the total is about `15 Q / 2^128`: 64.09, 54.09 and 44.09 bits. That
+second figure is a statement about the heuristic, not a theorem.
 
 ## 6a. Bits at realistic tree sizes
 
@@ -590,7 +685,37 @@ Two further differences are runnable conditions: CertiFRI allows at most one cla
 | `RecursionSourceSound preparedR` (`MultiStarkRefinement/EndToEnd.lean`) | The verifier modules of `MultiStark.recursionProgram` refine `verifyBatchBytes` | The IxCC compilation of the mirror, precompile contracts (Merkle leaf rows, `mmcs_compress`, `fri_fold2`, `ch_sample8`), and the WireBridge from the mirror to `verifyBatchBytes`, including the four checks of §8 the mirror lacks |
 | `ChildPolicyRefines preparedR kA kV R` (`RecursionConsumer`) | Under `RecursionSourceSound`, every IxVM child of a valid aggregation node passes `batchPolicyOk` | The same refinement step as `AggregateSourceRefines.verifies` (the child verification is a run of the mirror), then `WireBridge.verifyRootBytesWithFloor_pinned_policy` |
 | `IxVMLink kV sysV TV idx` (bridge) | The deployed IxVM key is the lowered IxVM program (key graph, fixed tables, plan facts, root message of `verify_claim`) | `ixvmLink_formalKey` for the Lean-computed IxVM key, given `RootFacts` (being proved on `sb/ixcc-bridge`), and byte equality of the deployed key with the Lean-computed one |
-| `KnowledgeSoundSimAfter …` (simultaneous form only) | The all-logged-transcripts knowledge statement | CertiFRI's simultaneous keyed theorem (in progress on `verified128/simul`) |
+| `KnowledgeSoundSimAfter …` (simultaneous form of the lemmas of §5–6 only) | The all-logged-transcripts knowledge statement | CertiFRI's simultaneous keyed theorem (`verified128/simul` 14e0408). Not needed by the headline of §6c, whose root is a single proof |
+| `ChildSoundAfter` / `ChildKnowledgeAfter` (§3a) | The recursive-composition assumption | Not closable in the random-oracle model; the heuristic every deployed recursive STARK relies on. An arithmetized-random-oracle proof would concern a different protocol |
 
-`InCircuitHashesAreOracleQueries(After)` and its `Sim` form are the named recursion assumption
-(§4), not open Props: no theorem can close them for a circuit computing a fixed hash.
+`InCircuitHashesAreOracleQueries(After)` and its `Sim` form are false for the deployed circuit (§4)
+and are not hypotheses of the headline.
+
+## 11. Every in-circuit verification crossing
+
+Classes: (a) the false-in-ROM pattern (circuit hash tables must be oracle answers); (b) an
+equivalent in disguise (free extraction or "accepts ⇒ child witness" hypothesis with a fixed hash,
+a free `…Refines`/`…EvalSound` Prop assuming the child statement, an unindexed collision
+disjunct); (c) a deterministic statement that claims no child soundness; (d) sound. `R` is this
+branch, `P` is `sb/ixcc-pairing`.
+
+| Theorem(s) | Crossing | Licensing hypothesis | Class |
+|---|---|---|---|
+| `prob_tree_not_good_le` (`Recursion.lean`), `_after`, `_sim(_after)`, `ix_tree_not_good_le`, `ix_aggregation_sound`, `_deployed`, `ix_aggregation_consumer_sound`, `_sim`, `_formal` | `ix_aggr` verifies child STARKs with keyed BLAKE3 | `InCircuitHashesAreOracleQueries[After\|Sim]` | (a): δ ≈ 1 for an honest prover; replaced by §6c |
+| `ix_aggregation_consumer_sound_pcd` (`RecursionPcdIx.lean`) | same | `ChildSoundAfter` with an adversary class | the stated heuristic (§3a) |
+| `aggregated_root_sound*` (`Aggr/EndToEnd.lean`) | children verified by `recursionProgram` | `AcceptedAggrTree` supplied; leaves carry `LeafValid19`/`BindingValid`/`EvalValid` | (c) |
+| `monolithic_*_rom_sound` (`Aggr/MonolithicRom.lean`) | all nodes against one oracle | inline `hExtract` | (b): fails for a concrete in-circuit hash |
+| `ConditionalShard.CircuitShardedComposed`, `acceptedAggrTree_sharded_yields_kernel_model` (`IxCCAiur/Compression/AggregateSpec.lean`) | none (IxVM execution traces) | collision disjunct over the runs' own bytes | (d) as deterministic statements |
+| `compression_pipeline_sound`, `_folded_pairing_sound` (`Compression/EndToEnd.lean`, `Bls12381/EndToEnd.lean`) | gnark verifies the FRI verifier circuit | unchained stage witnesses; `GnarkOuterAccepted` fields | (c) |
+| StarkShrinker, StarkShrinkerZk | none | parameter and binding lemmas | — |
+| `aiur_compression_l3_bn254_sound` (`AiurCompression/EndToEnd.lean`) | SCS→4 (KZG), 4→3, 3→2 (FRI, keyed BLAKE3), 2→1, 1→`ix_aggr` | fields of `Bn254AiurCompressionTcbGaps`; `WrapFriAccepted`/`RootFriAccepted` free | (b) |
+| `l3_loweredStark_chain_sound_bn254` (`IxCCAiur/Compression/EndToEndChain.lean`) | same stages | fields of `L3LoweredStarkChainBN254` | (b) |
+| `l3_ixcc_compiled_chain_sound_{bn254,bls12381}`, `_linked_evalAbi_sound_*` (`EndToEndChain.lean`) | same stages | escape with the unindexed `∃ a b, Blake3Collision a b` | vacuous: the disjunct holds by counting (`P` removes these, `ChainAudit.lean`) |
+| `verifyChildBatch_sound`, `verifyAggregateStep_sound` (`AggregateSpec.lean`) | child check of the circuit | none (deterministic) | (c) |
+| `verifyAggregateRoot_to_(pure)AcceptedAggrTree` (`AggregateSpec.lean`) | root to tree | `build`; `hLeaf : LeafValid19` | (b) |
+| `l3_run_chain_sound_{bn254,bls12381}` (`P`: `RunChain.lean`, `RunChainBls.lean`) | 4→3, 3→2 (KZG in-circuit, BLAKE3 transcript); 2→1, 1→root (FRI, keyed BLAKE3) | `Stage43/32KnowledgeSound…`, `Stage21/RootKnowledgeSound` with ROM figures on verifiers that never query the oracle; `Blake3CollisionResistant` over a fixed hash | (a) as of the survey; `P` is restating them over an adversary class with abstract ε |
+
+The deterministic (c) statements are correct as statements about one execution or one accepted
+tree; none of them is soundness of the pipeline. The interface between this layer and the pairing
+layer (`P`'s `RootKnowledgeSound`, over a finite sample space and its own oracle monad) is not yet
+connected: an adapter from `ChildSoundAfter`/`ChildKnowledgeAfter` to it is open.
