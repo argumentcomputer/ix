@@ -330,6 +330,41 @@ def mergeLookupSlots (a b : Array (Nat × Nat)) : Array (Nat × Nat) := Id.run d
     out := out.push (max pa.1 pb.1, max pa.2 pb.2)
   return out
 
+/-- Default per-byte FRI opening weight matching `lookup_groups::DEFAULT_FRI_OP_WEIGHT`. -/
+def defaultFriOpWeight : Nat := 1000
+
+/-- Default MultiSTARK v6 FRI query count (`Parameters::DEFAULT.num_queries`). -/
+def defaultNumQueries : Nat := 128
+
+/-- Lookup-group retuning policy matching `crates/aiur/src/trace/stark/lookup_groups.rs`. -/
+inductive LookupGroupPolicy where
+  | fftDominance
+  | friAware
+  deriving BEq, Repr, Inhabited
+
+def LookupGroupPolicy.toString : LookupGroupPolicy → String
+  | .fftDominance => "fft"
+  | .friAware => "fri"
+
+def LookupGroupPolicy.parse? : String → Option LookupGroupPolicy
+  | "fft" | "fft-dominance" => some .fftDominance
+  | "fri" | "fri-aware" => some .friAware
+  | _ => none
+
+def LookupGroupPolicy.friOpWeight : LookupGroupPolicy → Nat
+  | .fftDominance => 0
+  | .friAware => defaultFriOpWeight
+
+/-- Per-shard FRI query + OOD opening bytes attributable to Stage 2 and quotient
+columns, matching `lookup_groups::fri_opening_bytes`. -/
+def friOpeningBytes (stage2 quotient extensionDegree numQueries : Nat) : Nat :=
+  if numQueries == 0 then 0
+  else
+    let qCols := quotient * extensionDegree
+    let s2ColBytes := (numQueries + 2 * extensionDegree) * 8
+    let qColBytes := (numQueries + extensionDegree) * 8
+    stage2 * s2ColBytes + qCols * qColBytes
+
 /-- Group-dependent FFT cost dominance tuple matching `lookup_groups::FftCost`
 in `crates/aiur/src/trace/stark/lookup_groups.rs`. -/
 structure RetuneCost where
@@ -337,9 +372,11 @@ structure RetuneCost where
   two : Nat
   slope : Nat
   intercept : Nat
+  friBytes : Nat := 0
   deriving BEq, Repr, Inhabited
 
-def RetuneCost.of (stage2 quotient logBlowup extensionDegree : Nat) : RetuneCost :=
+def RetuneCost.of (stage2 quotient logBlowup extensionDegree : Nat)
+    (numQueries : Nat := 0) : RetuneCost :=
   let blowup := 1 <<< logBlowup
   let logQ := Nat.log2 quotient
   let logB := logBlowup
@@ -349,15 +386,66 @@ def RetuneCost.of (stage2 quotient logBlowup extensionDegree : Nat) : RetuneCost
   let intercept := qd * (logQ + blowup * logB)
   let one := trace + qd * (max logQ 1 + blowup * max logB 1)
   let two := slope + intercept
-  { one, two, slope, intercept }
+  let friBytes := friOpeningBytes stage2 quotient extensionDegree numQueries
+  { one, two, slope, intercept, friBytes }
 
 def RetuneCost.noWorseThan (a b : RetuneCost) : Bool :=
   a.one ≤ b.one && a.two ≤ b.two && a.slope ≤ b.slope
+
+/-- Exact port of `FftCost::no_worse_than_with_fri` in
+`crates/aiur/src/trace/stark/lookup_groups.rs`. When `friOpWeight == 0`, reduces
+identically to `RetuneCost.noWorseThan`. -/
+def RetuneCost.noWorseThanWithFri (a b : RetuneCost) (friOpWeight : Nat) : Bool := Id.run do
+  if friOpWeight == 0 then
+    return a.noWorseThan b
+  if a.slope > b.slope || (a.slope == b.slope && a.intercept > b.intercept) then
+    return false
+  let friSelf := a.friBytes * friOpWeight
+  let friOther := b.friBytes * friOpWeight
+  if a.one + friSelf > b.one + friOther then
+    return false
+  if a.intercept ≤ b.intercept then
+    return 2 * a.two + friSelf ≤ 2 * b.two + friOther
+  let ds := b.slope - a.slope
+  let di := a.intercept - b.intercept
+  let kMax := di / ds
+  if kMax ≥ 120 then
+    return false
+  for k0 in [:kMax] do
+    let k := k0 + 1
+    let rem := di - ds * k
+    let penalty := (1 <<< k) * rem
+    if penalty + friSelf > friOther then
+      return false
+  if friSelf > friOther then
+    let kFirst := kMax + 1
+    if kFirst < 120 then
+      let gainPerRow := ds * kFirst - di
+      let leafGain := (1 <<< kFirst) * gainPerRow
+      if friSelf - friOther > leafGain then
+        return false
+  return true
 
 def RetuneCost.scoreLt (a b : RetuneCost) : Bool :=
   a.slope < b.slope ||
     (a.slope == b.slope &&
       (a.intercept < b.intercept || (a.intercept == b.intercept && a.one < b.one)))
+
+def RetuneCost.scoreLtWithFri (a b : RetuneCost) (friOpWeight : Nat) : Bool :=
+  if friOpWeight == 0 then
+    a.scoreLt b
+  else
+    a.slope < b.slope ||
+      (a.slope == b.slope &&
+        (a.friBytes < b.friBytes ||
+          (a.friBytes == b.friBytes &&
+            (a.intercept < b.intercept || (a.intercept == b.intercept && a.one < b.one)))))
+
+def RetuneCost.scoreEqWithFri (a b : RetuneCost) (friOpWeight : Nat) : Bool :=
+  if friOpWeight == 0 then
+    a.slope == b.slope && a.intercept == b.intercept && a.one == b.one
+  else
+    a.slope == b.slope && a.friBytes == b.friBytes && a.intercept == b.intercept && a.one == b.one
 
 /-- Deterministically pack lookup pairs `(argDeg, enDeg)` into `ceil(n / group)`
 chunks to minimize max chunk degree, matching `lookup_groups::balanced_lookup_order`. -/
@@ -411,10 +499,12 @@ def balancedLookupOrder (lookups : Array (Nat × Nat)) (group : Nat) : Array (Na
     out := out ++ bk
   return out
 
-/-- Exact mirror of Rust `lookup_groups::retune` (`q = 2 -> 4` dominance check +
-`balanced_lookup_order` on mixed-degree lookups). -/
+/-- Exact mirror of Rust `lookup_groups::retune_with_policy` (`q = 2 -> 4`
+dominance or FRI-aware dominance check + `balanced_lookup_order` on mixed-degree
+lookups). -/
 def shapeFromSummary (width : Nat) (lookups : Array (Nat × Nat))
-    (maxConstraintDeg logBlowup extensionDegree maxLookupGroup : Nat) : Shape := Id.run do
+    (maxConstraintDeg logBlowup extensionDegree maxLookupGroup : Nat)
+    (friOpWeight : Nat := 0) (numQueries : Nat := defaultNumQueries) : Shape := Id.run do
   let blowup := 1 <<< logBlowup
   let n := max 1 lookups.size
   let constraints := max maxConstraintDeg 2
@@ -422,7 +512,8 @@ def shapeFromSummary (width : Nat) (lookups : Array (Nat × Nat))
   let initDeg := max constraints (lookupDegree lookups 1)
   let initQ := padded (max 2 initDeg - 1)
   let initS2 := extensionDegree * n
-  let initCost := RetuneCost.of initS2 initQ logBlowup extensionDegree
+  let qQueries := if friOpWeight == 0 then 0 else numQueries
+  let initCost := RetuneCost.of initS2 initQ logBlowup extensionDegree qQueries
   let maxGroup := max 1 (min maxLookupGroup n)
   let hasMixed := lookups.size > 1 && lookups.any (· != lookups[0]!)
   let mut byQ : Array (Nat × RetuneCost × Nat × Bool) := #[]
@@ -432,7 +523,8 @@ def shapeFromSummary (width : Nat) (lookups : Array (Nat × Nat))
     for i in [:arr.size] do
       let (eq, ec, _, er) := arr[i]!
       if eq == q then
-        let better := cost.scoreLt ec || (cost == ec && !reordered && er)
+        let better := cost.scoreLtWithFri ec friOpWeight ||
+          (cost.scoreEqWithFri ec friOpWeight && !reordered && er)
         return if better then arr.set! i (q, cost, s2, reordered) else arr
     return arr.push (q, cost, s2, reordered)
   for g0 in [:maxGroup] do
@@ -441,7 +533,7 @@ def shapeFromSummary (width : Nat) (lookups : Array (Nat × Nat))
     let q := padded (max 2 deg - 1)
     if q ≤ blowup then
       let s2 := extensionDegree * ceilDiv n g
-      let cost := RetuneCost.of s2 q logBlowup extensionDegree
+      let cost := RetuneCost.of s2 q logBlowup extensionDegree qQueries
       byQ := record byQ q cost s2 false
     if hasMixed && g ≥ 2 && q > minQ then
       let ord := balancedLookupOrder lookups g
@@ -449,36 +541,43 @@ def shapeFromSummary (width : Nat) (lookups : Array (Nat × Nat))
       let qB := padded (max 2 degB - 1)
       if qB ≤ blowup then
         let s2 := extensionDegree * ceilDiv n g
-        let cost := RetuneCost.of s2 qB logBlowup extensionDegree
+        let cost := RetuneCost.of s2 qB logBlowup extensionDegree qQueries
         byQ := record byQ qB cost s2 true
   byQ := byQ.qsort fun a b => a.1 < b.1
   let mut bestCost := initCost
   let mut bestQ := initQ
   let mut bestS2 := initS2
   for (q, cost, s2, _) in byQ do
-    if cost.noWorseThan bestCost && cost.scoreLt bestCost then
+    if cost.noWorseThanWithFri bestCost friOpWeight && cost.scoreLtWithFri bestCost friOpWeight then
       bestCost := cost
       bestQ := q
       bestS2 := s2
   return (width, bestS2, bestQ)
 
 /-- Model `Grouping.Compile.candidate` including `C7b` and the `deg > 3` cap-5
-fallback: when any member has constraint degree `> 3`, compile directly at
-`cap = 5`; otherwise start at `cap = 3` and adopt `cap = 5` whenever `cap = 3`
-already runs at `q >= 4` under `retune` and `cap = 5` strictly reduces stage-1
-width without exceeding the quotient degree. -/
+fallback, followed by backend `lookup_groups::retune_with_policy`. -/
 def shapeFromSummaryC7b (width3 : Nat) (slots3 : Array (Nat × Nat)) (deg3 : Nat)
     (width5 : Nat) (slots5 : Array (Nat × Nat)) (deg5 : Nat)
-    (logBlowup extensionDegree maxLookupGroup : Nat) : Shape :=
+    (logBlowup extensionDegree maxLookupGroup : Nat)
+    (friOpWeight : Nat := 0) (numQueries : Nat := defaultNumQueries) : Shape :=
   if deg3 > 3 then
     shapeFromSummary width5 slots5 deg5 logBlowup extensionDegree maxLookupGroup
+      friOpWeight numQueries
   else
-    let base := shapeFromSummary width3 slots3 deg3 logBlowup extensionDegree maxLookupGroup
-    if base.2.2 ≥ 4 && width5 < width3 then
-      let relaxed := shapeFromSummary width5 slots5 deg5 logBlowup extensionDegree maxLookupGroup
-      if relaxed.2.2 ≤ base.2.2 then relaxed else base
+    let baseFft := shapeFromSummary width3 slots3 deg3 logBlowup extensionDegree maxLookupGroup
+    let useCap5 :=
+      if baseFft.2.2 ≥ 4 && width5 < width3 then
+        let relaxedFft := shapeFromSummary width5 slots5 deg5 logBlowup extensionDegree maxLookupGroup
+        relaxedFft.2.2 ≤ baseFft.2.2
+      else false
+    if useCap5 then
+      shapeFromSummary width5 slots5 deg5 logBlowup extensionDegree maxLookupGroup
+        friOpWeight numQueries
+    else if friOpWeight == 0 then
+      baseFft
     else
-      base
+      shapeFromSummary width3 slots3 deg3 logBlowup extensionDegree maxLookupGroup
+        friOpWeight numQueries
 
 -- `retune` unit tests: q=2->4 upgrade, standard q=2 optimum, balanced_lookup_order, C7b.
 #guard shapeFromSummary 30 (Array.replicate 16 (2, 1)) 2 2 3 8 == (30, 24, 4)
@@ -523,17 +622,20 @@ shared variables), whereas ungrouped singletons (`lowerSingleChip` /
 `lowerVectorizedChip`) typically have `(1, 1)` lookups; we pick whichever model
 reproduces `(s2, q1)` at `K = 1` (falling back conservatively to `c.lookups`
 whenever measured `s2` exceeds the `(1, 1)` model). -/
-def inferUngroupedLookups (c : Chip) (s1 s2 q1 logBlowup extDeg maxLookupGroup : Nat) :
+def inferUngroupedLookups (c : Chip) (s1 s2 q1 logBlowup extDeg maxLookupGroup : Nat)
+    (friOpWeight : Nat := 0) (numQueries : Nat := defaultNumQueries) :
     Array (Nat × Nat) × Nat :=
   let numLk := max 1 c.lookups.size
   let ungrDeg := max 2 (min (q1 + 1) (max 2 c.constraintDegree))
   let unitLookups := Array.replicate numLk (1, 1)
   let sUnit := shapeFromSummary s1 unitLookups ungrDeg logBlowup extDeg maxLookupGroup
+    friOpWeight numQueries
   if sUnit.2 == (s2, q1) then
     (unitLookups, ungrDeg)
   else
     let rawLookups := if c.lookups.isEmpty then unitLookups else c.lookups
     let sRaw := shapeFromSummary s1 rawLookups ungrDeg logBlowup extDeg maxLookupGroup
+      friOpWeight numQueries
     if sRaw.2 == (s2, q1) then
       (rawLookups, ungrDeg)
     else if q1 ≤ 1 then
@@ -561,7 +663,8 @@ and strict MultiSTARK v6 FFT reduction at `evalRows` (`totalRows` when
 def selectSingletonVec (c : Chip) (isEntry : Bool) (baseShape : Shape) (totalRows : Nat)
     (vecMaxLanes vecMaxWidth vecMaxTotalWidth vecMaxSlots vecMinRows : Nat)
     (vecSlotMode : QuotSlotMode) (slotsPerLookup : Nat)
-    (logBlowup extDeg maxLookupGroup : Nat) : SingletonVecInfo := Id.run do
+    (logBlowup extDeg maxLookupGroup : Nat)
+    (friOpWeight : Nat := 0) (numQueries : Nat := defaultNumQueries) : SingletonVecInfo := Id.run do
   let candidates := candidateLanesForMax vecMaxLanes
   let (w1, s2_1, q1) := baseShape
   if candidates.isEmpty || isEntry || w1 == 0 || w1 > vecMaxWidth then
@@ -570,7 +673,7 @@ def selectSingletonVec (c : Chip) (isEntry : Bool) (baseShape : Shape) (totalRow
     return { lanes := 1, shape := baseShape }
   let numLk := max 1 c.lookups.size
   let (ungrLookups, ungrDeg) :=
-    inferUngroupedLookups c w1 s2_1 q1 logBlowup extDeg maxLookupGroup
+    inferUngroupedLookups c w1 s2_1 q1 logBlowup extDeg maxLookupGroup friOpWeight numQueries
   let evalRows := if vecMinRows > 0 then totalRows else 65536
   let origH := padded evalRows
   let origFft := fftCost w1 s2_1 q1 origH logBlowup extDeg
@@ -584,6 +687,7 @@ def selectSingletonVec (c : Chip) (isEntry : Bool) (baseShape : Shape) (totalRow
         vecNodes < 65536 && vecZeros < 65536 && vecLookups < 65536 then
       let repLk := replicateLookups k ungrLookups
       let shapeK := shapeFromSummary vecMain repLk ungrDeg logBlowup extDeg maxLookupGroup
+        friOpWeight numQueries
       let (_, s2K, qK) := shapeK
       let qOk := decide (qK ≤ max q1 2)
       let slotsK := estimateQuotientSlots vecSlotMode vecMain vecNodes vecZeros
@@ -607,6 +711,95 @@ structure Workload where
   numShards : Nat
   chipShards : Array (Array (Nat × Nat))
   deriving Inhabited
+
+/-- Exact multi-workload combined prover cost (`fftW * fft + aggrW * aggr + quotW * quot`)
+for one ungrouped singleton chip at horizontal lane count `vecLanes`, matching
+`Context.evalRowsCost` and `totalProverCost`. -/
+def evalSingletonWorkloadProverCost
+    (workloads : Array Workload) (chipIdx : Nat)
+    (shape : Shape) (effNodes estSlots vecLanes : Nat)
+    (logBlowup extDeg aggrCircOps aggrColOps aggrStaticOps : Nat)
+    (quotNodeScaleMilli quotSlotWarn quotSlotSpill quotWarnMulPct quotSpillMulPct quotQ4MulPct : Nat)
+    (fftWeightMilli aggrWeightMilli quotWeightMilli : Nat) : Nat := Id.run do
+  let (main, aux, quot) := shape
+  let aggrAct := aggrCostActive main aux quot extDeg aggrCircOps aggrColOps
+  let effLanes := max 1 vecLanes
+  let mut total : Nat := 0
+  for w in workloads do
+    let sparse := w.chipShards[chipIdx]!
+    let mut fft : Nat := 0
+    let mut sumHeight : Nat := 0
+    let mut activeShards : Nat := 0
+    for (_, r) in sparse do
+      if r > 0 then
+        activeShards := activeShards + 1
+        let physRows := if effLanes ≤ 1 then r else ceilDiv r effLanes
+        let h := padded physRows
+        sumHeight := sumHeight + h
+        fft := fft + fftCost main aux quot h logBlowup extDeg
+    let aggr := w.numShards * aggrStaticOps + activeShards * aggrAct
+    let quotOps := quotientCostActive sumHeight effNodes estSlots quot
+      quotNodeScaleMilli quotSlotWarn quotSlotSpill quotWarnMulPct quotSpillMulPct quotQ4MulPct
+    total := total + fftWeightMilli * fft + aggrWeightMilli * aggr + quotWeightMilli * quotOps
+  return total
+
+/-- Aggregation- and quotient-priced horizontal vectorization lane selector over actual
+workload shard heights: compares `K = 1` against every valid `K ∈ candidateLanesForMax`
+using the exact combined prover objective (`fftW * fft + aggrW * aggr + quotW * quot`),
+rejecting any `K` whose extra opened columns in `AGGR-1` outweigh its leaf FFT saving. -/
+def selectSingletonVecPriced (c : Chip) (chipIdx : Nat) (isEntry : Bool)
+    (baseShape : Shape) (workloads : Array Workload) (totalRows : Nat)
+    (vecMaxLanes vecMaxWidth vecMaxTotalWidth vecMaxSlots vecMinRows : Nat)
+    (vecSlotMode quotSlotMode : QuotSlotMode) (slotsPerLookup : Nat)
+    (logBlowup extDeg maxLookupGroup friOpWeight numQueries : Nat)
+    (aggrCircOps aggrColOps aggrStaticOps : Nat)
+    (quotNodeScaleMilli quotSlotWarn quotSlotSpill quotWarnMulPct quotSpillMulPct quotQ4MulPct : Nat)
+    (fftWeightMilli aggrWeightMilli quotWeightMilli : Nat) : SingletonVecInfo := Id.run do
+  let candidates := candidateLanesForMax vecMaxLanes
+  let (w1, s2_1, q1) := baseShape
+  if candidates.isEmpty || isEntry || w1 == 0 || w1 > vecMaxWidth || totalRows == 0 then
+    return { lanes := 1, shape := baseShape }
+  if vecMinRows > 0 && totalRows < vecMinRows then
+    return { lanes := 1, shape := baseShape }
+  let numLk := max 1 c.lookups.size
+  let (ungrLookups, ungrDeg) :=
+    inferUngroupedLookups c w1 s2_1 q1 logBlowup extDeg maxLookupGroup friOpWeight numQueries
+  let slots1 := estimateQuotientSlots quotSlotMode w1 c.nodes c.zeros c.lookups.size 1
+    c.slotCount c.streamedSlotCount slotsPerLookup
+  let baseCost := evalSingletonWorkloadProverCost workloads chipIdx baseShape c.nodes slots1 1
+    logBlowup extDeg aggrCircOps aggrColOps aggrStaticOps
+    quotNodeScaleMilli quotSlotWarn quotSlotSpill quotWarnMulPct quotSpillMulPct quotQ4MulPct
+    fftWeightMilli aggrWeightMilli quotWeightMilli
+  let mut bestLanes := 1
+  let mut bestShape := baseShape
+  let mut bestCost := baseCost
+  for k in candidates do
+    let vecMain := k * w1
+    let vecNodes := k * c.nodes
+    let vecZeros := k * c.zeros
+    let vecLookups := k * numLk
+    if vecMain ≤ vecMaxTotalWidth && vecMain < 65536 &&
+        vecNodes < 65536 && vecZeros < 65536 && vecLookups < 65536 then
+      let repLk := replicateLookups k ungrLookups
+      let shapeK := shapeFromSummary vecMain repLk ungrDeg logBlowup extDeg maxLookupGroup
+        friOpWeight numQueries
+      let (_, _, qK) := shapeK
+      let qOk := decide (qK ≤ max q1 2)
+      let vecSlotsK := estimateQuotientSlots vecSlotMode vecMain vecNodes vecZeros
+        vecLookups 1 0 0 slotsPerLookup
+      let slotOk := decide (vecSlotsK ≤ vecMaxSlots)
+      if qOk && slotOk then
+        let quotSlotsK := estimateQuotientSlots quotSlotMode vecMain vecNodes vecZeros
+          vecLookups 1 0 0 slotsPerLookup
+        let costK := evalSingletonWorkloadProverCost workloads chipIdx shapeK vecNodes quotSlotsK k
+          logBlowup extDeg aggrCircOps aggrColOps aggrStaticOps
+          quotNodeScaleMilli quotSlotWarn quotSlotSpill quotWarnMulPct quotSpillMulPct quotQ4MulPct
+          fftWeightMilli aggrWeightMilli quotWeightMilli
+        if costK < bestCost then
+          bestLanes := k
+          bestShape := shapeK
+          bestCost := costK
+  return { lanes := bestLanes, shape := bestShape }
 
 /-- Mutable state of one group slot during search. `sumNodes`/`sumZeros` store
 raw unvectorized sums across members so incremental merge evaluations remain
@@ -657,6 +850,8 @@ structure Context where
   logBlowup : Nat
   extensionDegree : Nat
   maxLookupGroup : Nat
+  friOpWeight : Nat := 0
+  numQueries : Nat := defaultNumQueries
   maxMembers : Nat
   maxColdMembers : Nat
   maxGroupNodes : Nat
@@ -692,17 +887,28 @@ def Context.groupShapeAndLookups (ctx : Context)
     (width3 : Nat) (slots3 : Array (Nat × Nat)) (deg3 : Nat)
     (width5 : Nat) (slots5 : Array (Nat × Nat)) (deg5 : Nat) : Shape × Nat :=
   if deg3 > 3 then
-    (shapeFromSummary width5 slots5 deg5 ctx.logBlowup ctx.extensionDegree ctx.maxLookupGroup,
+    (shapeFromSummary width5 slots5 deg5 ctx.logBlowup ctx.extensionDegree ctx.maxLookupGroup
+        ctx.friOpWeight ctx.numQueries,
      slots5.size)
   else
-    let base :=
+    let baseFft :=
       shapeFromSummary width3 slots3 deg3 ctx.logBlowup ctx.extensionDegree ctx.maxLookupGroup
-    if base.2.2 ≥ 4 && width5 < width3 then
-      let relaxed :=
-        shapeFromSummary width5 slots5 deg5 ctx.logBlowup ctx.extensionDegree ctx.maxLookupGroup
-      if relaxed.2.2 ≤ base.2.2 then (relaxed, slots5.size) else (base, slots3.size)
+    let useCap5 :=
+      if baseFft.2.2 ≥ 4 && width5 < width3 then
+        let relaxedFft :=
+          shapeFromSummary width5 slots5 deg5 ctx.logBlowup ctx.extensionDegree ctx.maxLookupGroup
+        relaxedFft.2.2 ≤ baseFft.2.2
+      else false
+    if useCap5 then
+      (shapeFromSummary width5 slots5 deg5 ctx.logBlowup ctx.extensionDegree ctx.maxLookupGroup
+          ctx.friOpWeight ctx.numQueries,
+       slots5.size)
+    else if ctx.friOpWeight == 0 then
+      (baseFft, slots3.size)
     else
-      (base, slots3.size)
+      (shapeFromSummary width3 slots3 deg3 ctx.logBlowup ctx.extensionDegree ctx.maxLookupGroup
+          ctx.friOpWeight ctx.numQueries,
+       slots3.size)
 
 def Context.evalQuotientSlots (ctx : Context)
     (main sumNodes sumZeros numLookups numMembers
@@ -884,21 +1090,34 @@ def Context.evalAddMemberCostSlots (ctx : Context) (g : GroupState) (m : Nat) :
     if deg3 > 3 then
       let slots5 := mergeLookupSlots g.lookupSlots5 c.lookups5
       let deg5 := max g.maxConstraintDeg5 c.constraintDeg5
-      (shapeFromSummary width5 slots5 deg5 ctx.logBlowup ctx.extensionDegree ctx.maxLookupGroup,
+      (shapeFromSummary width5 slots5 deg5 ctx.logBlowup ctx.extensionDegree ctx.maxLookupGroup
+          ctx.friOpWeight ctx.numQueries,
        slots5.size)
     else
       let width3 := 1 + g.sumPrivLifted + c.privLifted3 + max g.maxShared c.shared
       let slots3 := mergeLookupSlots g.lookupSlots c.lookups
-      let base :=
+      let baseFft :=
         shapeFromSummary width3 slots3 deg3 ctx.logBlowup ctx.extensionDegree ctx.maxLookupGroup
-      if base.2.2 ≥ 4 && width5 < width3 then
+      if baseFft.2.2 ≥ 4 && width5 < width3 then
         let slots5 := mergeLookupSlots g.lookupSlots5 c.lookups5
         let deg5 := max g.maxConstraintDeg5 c.constraintDeg5
-        let relaxed :=
+        let relaxedFft :=
           shapeFromSummary width5 slots5 deg5 ctx.logBlowup ctx.extensionDegree ctx.maxLookupGroup
-        if relaxed.2.2 ≤ base.2.2 then (relaxed, slots5.size) else (base, slots3.size)
+        if relaxedFft.2.2 ≤ baseFft.2.2 then
+          (if ctx.friOpWeight == 0 then relaxedFft
+           else shapeFromSummary width5 slots5 deg5 ctx.logBlowup ctx.extensionDegree
+             ctx.maxLookupGroup ctx.friOpWeight ctx.numQueries,
+           slots5.size)
+        else
+          (if ctx.friOpWeight == 0 then baseFft
+           else shapeFromSummary width3 slots3 deg3 ctx.logBlowup ctx.extensionDegree
+             ctx.maxLookupGroup ctx.friOpWeight ctx.numQueries,
+           slots3.size)
       else
-        (base, slots3.size)
+        (if ctx.friOpWeight == 0 then baseFft
+         else shapeFromSummary width3 slots3 deg3 ctx.logBlowup ctx.extensionDegree
+           ctx.maxLookupGroup ctx.friOpWeight ctx.numQueries,
+         slots3.size)
   let (main, aux, quot) := shape
   let sumNodes := g.sumNodes + c.nodes
   let sumZeros := g.sumZeros + c.zeros
@@ -974,21 +1193,34 @@ def Context.evalMergeGroupsCostSlots (ctx : Context) (a b : GroupState) :
     if deg3 > 3 then
       let slots5 := mergeLookupSlots a.lookupSlots5 b.lookupSlots5
       let deg5 := max a.maxConstraintDeg5 b.maxConstraintDeg5
-      (shapeFromSummary width5 slots5 deg5 ctx.logBlowup ctx.extensionDegree ctx.maxLookupGroup,
+      (shapeFromSummary width5 slots5 deg5 ctx.logBlowup ctx.extensionDegree ctx.maxLookupGroup
+          ctx.friOpWeight ctx.numQueries,
        slots5.size)
     else
       let width3 := 1 + a.sumPrivLifted + b.sumPrivLifted + max a.maxShared b.maxShared
       let slots3 := mergeLookupSlots a.lookupSlots b.lookupSlots
-      let base :=
+      let baseFft :=
         shapeFromSummary width3 slots3 deg3 ctx.logBlowup ctx.extensionDegree ctx.maxLookupGroup
-      if base.2.2 ≥ 4 && width5 < width3 then
+      if baseFft.2.2 ≥ 4 && width5 < width3 then
         let slots5 := mergeLookupSlots a.lookupSlots5 b.lookupSlots5
         let deg5 := max a.maxConstraintDeg5 b.maxConstraintDeg5
-        let relaxed :=
+        let relaxedFft :=
           shapeFromSummary width5 slots5 deg5 ctx.logBlowup ctx.extensionDegree ctx.maxLookupGroup
-        if relaxed.2.2 ≤ base.2.2 then (relaxed, slots5.size) else (base, slots3.size)
+        if relaxedFft.2.2 ≤ baseFft.2.2 then
+          (if ctx.friOpWeight == 0 then relaxedFft
+           else shapeFromSummary width5 slots5 deg5 ctx.logBlowup ctx.extensionDegree
+             ctx.maxLookupGroup ctx.friOpWeight ctx.numQueries,
+           slots5.size)
+        else
+          (if ctx.friOpWeight == 0 then baseFft
+           else shapeFromSummary width3 slots3 deg3 ctx.logBlowup ctx.extensionDegree
+             ctx.maxLookupGroup ctx.friOpWeight ctx.numQueries,
+           slots3.size)
       else
-        (base, slots3.size)
+        (if ctx.friOpWeight == 0 then baseFft
+         else shapeFromSummary width3 slots3 deg3 ctx.logBlowup ctx.extensionDegree
+           ctx.maxLookupGroup ctx.friOpWeight ctx.numQueries,
+         slots3.size)
   let (main, aux, quot) := shape
   let sumNodes := a.sumNodes + b.sumNodes
   let sumZeros := a.sumZeros + b.sumZeros
@@ -1168,6 +1400,9 @@ structure Options where
   logBlowup : Nat := 2
   extensionDegree : Nat := 3
   maxLookupGroup : Nat := 8
+  lookupGroupPolicy : LookupGroupPolicy := .fftDominance
+  numQueries : Nat := defaultNumQueries
+  rowScale : Nat := 1
   maxMembers : Nat := 48
   maxColdMembers : Option Nat := none
   maxGroupNodes : Nat := 54000
@@ -1179,9 +1414,9 @@ structure Options where
   cellWeightMilli : Nat := 200
   fftWeightMilli : Nat := 1000
   aggrWeightMilli : Nat := 0
-  aggrCircOps : Nat := 8000000
-  aggrColOps : Nat := 160000
-  aggrStaticOps : Nat := 100000
+  aggrCircOps : Nat := 6000000
+  aggrColOps : Nat := 800000
+  aggrStaticOps : Nat := 20000
   quotWeightMilli : Nat := 0
   quotSlotMode : QuotSlotMode := .pinned
   quotNodeScaleMilli : Nat := 2000
@@ -1198,6 +1433,8 @@ structure Options where
   vecMaxSlots : Nat := 194
   vecMinRows : Nat := 0
   vecSlotMode : Option QuotSlotMode := none
+  vecPriceAggr : Bool := true
+  vecOut : Option System.FilePath := none
   fftSlackBps : Nat := 0
   maxMemberConstraintDeg : Nat := 5
   coldMaxWidthPct : Nat := 150
@@ -1237,6 +1474,17 @@ def parseArgs : List String → Options → Except String Options
     | some n => if n > 0 && n ≤ 8 then parseArgs rest { o with maxLookupGroup := n }
       else .error "--max-lookup-group must be in 1..=8"
     | none => .error "--max-lookup-group expects a number"
+  | "--lookup-group-policy" :: mode :: rest, o => match LookupGroupPolicy.parse? mode with
+    | some p => parseArgs rest { o with lookupGroupPolicy := p }
+    | none => .error "--lookup-group-policy expects fft or fri"
+  | "--num-queries" :: n :: rest, o => match n.toNat? with
+    | some n => if n > 0 then parseArgs rest { o with numQueries := n }
+      else .error "--num-queries must be positive"
+    | none => .error "--num-queries expects a number"
+  | "--row-scale" :: n :: rest, o => match n.toNat? with
+    | some n => if n > 0 then parseArgs rest { o with rowScale := n }
+      else .error "--row-scale must be positive"
+    | none => .error "--row-scale expects a number"
   | "--max-members" :: n :: rest, o => match n.toNat? with
     | some n => parseArgs rest { o with maxMembers := n }
     | none => .error "--max-members expects a number"
@@ -1330,6 +1578,8 @@ def parseArgs : List String → Options → Except String Options
   | "--vec-slot-mode" :: mode :: rest, o => match QuotSlotMode.parse? mode with
     | some m => parseArgs rest { o with vecSlotMode := some m }
     | none => .error "--vec-slot-mode expects pinned, streamed-zeros, or streamed"
+  | "--vec-no-aggr-price" :: rest, o => parseArgs rest { o with vecPriceAggr := false }
+  | "--vec-out" :: path :: rest, o => parseArgs rest { o with vecOut := some (System.FilePath.mk path) }
   | "--fft-slack-bps" :: n :: rest, o => match n.toNat? with
     | some n => parseArgs rest { o with fftSlackBps := n }
     | none => .error "--fft-slack-bps expects a number"
@@ -1761,10 +2011,21 @@ def emitPolicy (chips : Array Chip) (isPinned : Array Bool) (prefix_ : String)
         c2Idx := c2Idx + 1
   return (out, multiIdx, c2Idx)
 
+/-- Emit JSON vectorization plan entries `[["chip", K], ...]` for all surviving
+vectorized singletons (`members.size == 1 && vecLanes ≥ 2`), compatible with
+`ixcc-aiur --vectorize-plan`. -/
+def emitVecPlan (chips : Array Chip) (ordered : Array GroupState) : Array Json := Id.run do
+  let mut out : Array Json := #[]
+  for g in ordered do
+    if g.members.size == 1 && g.vecLanes ≥ 2 then
+      out := out.push <| Json.arr #[toJson chips[g.members[0]!]!.name, toJson g.vecLanes]
+  return out
+
 private def loadShapesMap (j : Json) :
-    IO (Std.HashMap String Shape × Std.HashMap String (Nat × Nat × Nat × Nat)) := do
+    IO (Std.HashMap String Shape × Std.HashMap String (Nat × Nat × Nat × Nat) × Option String) := do
   let mut shapes : Std.HashMap String Shape := {}
   let mut vkSizes : Std.HashMap String (Nat × Nat × Nat × Nat) := {}
+  let policyOpt := (j.getObjValAs? String "lookup_group_policy").toOption
   for c in ← IO.ofExcept (j.getObjValAs? (Array Json) "circuits") do
     let name ← IO.ofExcept (c.getObjValAs? String "name")
     let stage1 ← IO.ofExcept (c.getObjValAs? Nat "stage1_width")
@@ -1777,7 +2038,7 @@ private def loadShapesMap (j : Json) :
     let streamedSlotCount := (c.getObjValAs? Nat "streamed_slot_count").toOption.getD 0
     if nodes > 0 || zeros > 0 || slotCount > 0 || streamedSlotCount > 0 then
       vkSizes := vkSizes.insert name (nodes, zeros, slotCount, streamedSlotCount)
-  return (shapes, vkSizes)
+  return (shapes, vkSizes, policyOpt)
 
 def run (o : Options) : IO Unit := do
   let metrics ← readJson o.metrics
@@ -1798,29 +2059,33 @@ def run (o : Options) : IO Unit := do
   let mut profileLabels : Array Json := #[]
   let mut singletonMap : Std.HashMap String Shape := {}
   let mut vkSizeMap : Std.HashMap String (Nat × Nat × Nat × Nat) := {}
+  let mut profileLookupPolicy : Option String := none
 
   -- Load legacy single-shard `--profile COUNTS SHAPES` workloads.
   for (countPath, shapePath) in o.profiles do
     let mut rows := Array.replicate chips.size 0
     for f in ← IO.ofExcept ((← readJson countPath).getObjValAs? (Array Json) "function_rows") do
       let i ← index (← IO.ofExcept (f.getObjValAs? String "chip"))
-      rows := rows.modify i (· + (f.getObjValAs? Nat "rows").toOption.getD 0)
+      let raw := (f.getObjValAs? Nat "rows").toOption.getD 0
+      rows := rows.modify i (· + raw * o.rowScale)
     let sparse : Array (Array (Nat × Nat)) :=
       rows.map fun r => if r > 0 then #[(0, r)] else #[]
     workloads := workloads.push { numShards := 1, chipShards := sparse }
     profileLabels := profileLabels.push (toJson #[countPath.toString, shapePath.toString])
     if singletonMap.isEmpty then
-      let (sm, vm) ← loadShapesMap (← readJson shapePath)
+      let (sm, vm, lp) ← loadShapesMap (← readJson shapePath)
       singletonMap := sm
       vkSizeMap := vm
+      profileLookupPolicy := lp
 
   -- Load multi-shard `--shard-profile PROFILE.json` workloads.
   for spPath in o.shardProfiles do
     let pj ← readJson spPath
     if singletonMap.isEmpty then
-      let (sm, vm) ← loadShapesMap pj
+      let (sm, vm, lp) ← loadShapesMap pj
       singletonMap := sm
       vkSizeMap := vm
+      profileLookupPolicy := lp
     let chipNames ← IO.ofExcept (pj.getObjValAs? (Array String) "chip_names")
     let mut profToChip : Array (Option Nat) := Array.emptyWithCapacity chipNames.size
     for nm in chipNames do
@@ -1834,7 +2099,7 @@ def run (o : Options) : IO Unit := do
       let mut shardAcc : Std.HashMap Nat Nat := {}
       for pair in pairs do
         let pIdx := pair[0]!
-        let r := pair[1]!
+        let r := pair[1]! * o.rowScale
         if r > 0 then
           if let some (some ci) := profToChip[pIdx]? then
             shardAcc := shardAcc.insert ci (shardAcc.getD ci 0 + r)
@@ -1855,10 +2120,21 @@ def run (o : Options) : IO Unit := do
       let streamedSlotCount := if c.streamedSlotCount == 0 then ssc else c.streamedSlotCount
       chips := chips.set! i { c with nodes, zeros, slotCount, streamedSlotCount }
 
+  let friWeight := o.lookupGroupPolicy.friOpWeight
+  let profileAlreadyFri := profileLookupPolicy == some "fri"
   let mut singletonShapes : Array Shape := Array.emptyWithCapacity chips.size
   for c in chips do
-    let some shape := singletonMap[c.name]?
+    let some shape0 := singletonMap[c.name]?
       | throw (IO.userError s!"no singleton shape for {c.name}")
+    let shape :=
+      if friWeight > 0 && !profileAlreadyFri then
+        let (w1, s2, q1) := shape0
+        let (ul, ud) :=
+          inferUngroupedLookups c w1 s2 q1 o.logBlowup o.extensionDegree o.maxLookupGroup
+        shapeFromSummary w1 ul ud o.logBlowup o.extensionDegree o.maxLookupGroup
+          friWeight o.numQueries
+      else
+        shape0
     singletonShapes := singletonShapes.push shape
 
   let mut chipTotalRows := Array.replicate chips.size 0
@@ -1883,18 +2159,32 @@ def run (o : Options) : IO Unit := do
       isPinned := isPinned.set! i true
 
   let effectiveVecSlotMode := o.vecSlotMode.getD o.quotSlotMode
+  let useAggrPricedVec :=
+    o.vecPriceAggr && (o.aggrWeightMilli > 0 || o.quotWeightMilli > 0)
   let singletonVec : Array SingletonVecInfo :=
     (Array.range chips.size).map fun i =>
-      selectSingletonVec chips[i]! isEntry[i]! singletonShapes[i]! chipTotalRows[i]!
-        o.vecMaxLanes o.vecMaxWidth o.vecMaxTotalWidth o.vecMaxSlots o.vecMinRows
-        effectiveVecSlotMode o.quotSlotsPerLookup
-        o.logBlowup o.extensionDegree o.maxLookupGroup
+      if useAggrPricedVec then
+        selectSingletonVecPriced chips[i]! i isEntry[i]! singletonShapes[i]! workloads
+          chipTotalRows[i]! o.vecMaxLanes o.vecMaxWidth o.vecMaxTotalWidth o.vecMaxSlots
+          o.vecMinRows effectiveVecSlotMode o.quotSlotMode o.quotSlotsPerLookup
+          o.logBlowup o.extensionDegree o.maxLookupGroup friWeight o.numQueries
+          o.aggrCircOps o.aggrColOps o.aggrStaticOps
+          o.quotNodeScaleMilli o.quotSlotWarn o.quotSlotSpill
+          o.quotWarnMulPct o.quotSpillMulPct o.quotQ4MulPct
+          o.fftWeightMilli o.aggrWeightMilli o.quotWeightMilli
+      else
+        selectSingletonVec chips[i]! isEntry[i]! singletonShapes[i]! chipTotalRows[i]!
+          o.vecMaxLanes o.vecMaxWidth o.vecMaxTotalWidth o.vecMaxSlots o.vecMinRows
+          effectiveVecSlotMode o.quotSlotsPerLookup
+          o.logBlowup o.extensionDegree o.maxLookupGroup friWeight o.numQueries
 
   let ctx : Context := {
     chips, isEntry, isPinned, singletonShapes, singletonVec, workloads, chipTotalRows,
     logBlowup := o.logBlowup,
     extensionDegree := o.extensionDegree,
     maxLookupGroup := o.maxLookupGroup,
+    friOpWeight := friWeight,
+    numQueries := o.numQueries,
     maxMembers := o.maxMembers,
     maxColdMembers := o.maxColdMembers.getD o.maxMembers,
     maxGroupNodes := o.maxGroupNodes,
@@ -1977,6 +2267,9 @@ def run (o : Options) : IO Unit := do
   let (policy, multiGroupsEmitted, c2SinglesEmitted) :=
     emitPolicy chips isPinned o.prefix_ (!o.noC2Singles) ordered
   IO.FS.writeFile o.output ((Json.arr policy).pretty ++ "\n")
+  if let some vp := o.vecOut then
+    let vecPlan := emitVecPlan chips ordered
+    IO.FS.writeFile vp ((Json.arr vecPlan).pretty ++ "\n")
   let mut circuits : Array Json := #[]
   for g in ordered do
     let (main, auxiliary, quotient) := g.shape
@@ -1996,6 +2289,9 @@ def run (o : Options) : IO Unit := do
   let report := Json.mkObj [
     ("log_blowup", toJson o.logBlowup),
     ("extension_degree", toJson o.extensionDegree),
+    ("lookup_group_policy", toJson o.lookupGroupPolicy.toString),
+    ("num_queries", toJson o.numQueries),
+    ("row_scale", toJson o.rowScale),
     ("max_members", toJson o.maxMembers),
     ("max_cold_members", toJson (o.maxColdMembers.getD o.maxMembers)),
     ("max_group_nodes", toJson o.maxGroupNodes),
@@ -2044,6 +2340,7 @@ def run (o : Options) : IO Unit := do
     ("vec_max_slots", toJson o.vecMaxSlots),
     ("vec_min_rows", toJson o.vecMinRows),
     ("vec_slot_mode", toJson effectiveVecSlotMode.toString),
+    ("vec_price_aggr", toJson useAggrPricedVec),
     ("init_ungrouped", toJson o.initUngrouped),
     ("try_both", toJson o.tryBoth),
     ("selected_start", toJson selectedLabel),
@@ -2731,6 +3028,94 @@ private def testVecParseArgs : Bool :=
 
 #guard testVecParseArgs
 
+-- 21. `FriAware` retune parity with `crates/aiur/src/trace/stark/lookup_groups.rs`:
+--     upgrades L=11/20 linear and L=6/7/8 quadratic circuits to `q = 4`, while
+--     strictly preserving equal-slope ties (`L = 10` linear, matching `<ROM:3>`).
+private def testFriAwareRetuneParity : Bool :=
+  shapeFromSummary 20 (Array.replicate 11 (1, 1)) 2 2 3 8 0 128 == (20, 18, 2) &&
+    shapeFromSummary 20 (Array.replicate 11 (1, 1)) 2 2 3 8 defaultFriOpWeight 128 == (20, 9, 4) &&
+    shapeFromSummary 20 (Array.replicate 20 (1, 1)) 2 2 3 8 0 128 == (20, 30, 2) &&
+    shapeFromSummary 20 (Array.replicate 20 (1, 1)) 2 2 3 8 defaultFriOpWeight 128 == (20, 15, 4) &&
+    shapeFromSummary 41 (Array.replicate 10 (1, 1)) 2 2 3 8 0 128 == (41, 15, 2) &&
+    shapeFromSummary 41 (Array.replicate 10 (1, 1)) 2 2 3 8 defaultFriOpWeight 128 == (41, 15, 2) &&
+    shapeFromSummary 39 (Array.replicate 7 (2, 1)) 2 2 3 8 0 128 == (39, 21, 2) &&
+    shapeFromSummary 39 (Array.replicate 7 (2, 1)) 2 2 3 8 defaultFriOpWeight 128 == (39, 12, 4) &&
+    shapeFromSummary 55 (Array.replicate 8 (2, 1)) 2 2 3 8 defaultFriOpWeight 128 == (55, 12, 4)
+
+#guard testFriAwareRetuneParity
+
+-- 22. Incremental `evalAddMemberCostSlots` and `evalMergeGroupsCostSlots` stay
+--     100% exact under `LookupGroupPolicy.friAware`.
+private def testFriAwareIncrementalExact : Bool :=
+  let lk7 := Array.replicate 7 (2, 1)
+  let c0 : Chip := {
+    name := "f0", privateColumns := 5, lifted := 0, shared := 34, lookups := lk7,
+    constraintDegree := 3, nodes := 300, zeros := 40, gpuEligible := true }
+  let c1 : Chip := {
+    name := "f1", privateColumns := 4, lifted := 0, shared := 30, lookups := lk7,
+    constraintDegree := 3, nodes := 280, zeros := 35, gpuEligible := true }
+  let ctx0 := mkTestCtx #[c0, c1] #[false, false] 2
+    #[#[(0, 4000), (1, 2000)], #[(0, 3000)]] 5 (some #[(39, 12, 4), (34, 12, 4)])
+  let ctx : Context := { ctx0 with friOpWeight := defaultFriOpWeight }
+  let g0 := ctx.buildGroup #[0]
+  let g1 := ctx.buildGroup #[1]
+  let g01 := ctx.buildGroup #[0, 1]
+  g01.shape == (44, 12, 4) &&
+    ctx.evalAddMemberCostSlots g0 1 == (g01.cost, g01.estSlots) &&
+    ctx.evalMergeGroupsCostSlots g0 g1 == (g01.cost, g01.estSlots)
+
+#guard testFriAwareIncrementalExact
+
+-- 23. Aggregation-priced vectorization (`selectSingletonVecPriced`) rejects `K >= 2`
+--     at low claim height (`65536`), picks `K = 2` at medium height (`524288`),
+--     picks `K = 4` at high height (`2097152`), keeps cold chips at `K = 1`, and
+--     `emitVecPlan` emits `[["chip", K], ...]` JSON compatible with `--vectorize-plan`.
+private def testVecAggrPricedSelection : Bool :=
+  let c : Chip := {
+    name := "hot_narrow", privateColumns := 2, lifted := 0, shared := 8,
+    lookups := #[(1, 1)], constraintDegree := 3, nodes := 60, zeros := 7, gpuEligible := true }
+  let mkSel (rows : Nat) : SingletonVecInfo :=
+    let sparse : Array (Nat × Nat) := if rows > 0 then #[(0, rows)] else #[]
+    let ws : Array Workload := #[{ numShards := 1, chipShards := #[sparse] }]
+    selectSingletonVecPriced c 0 false (10, 3, 2) ws rows
+      4 30 256 194 0 .pinned .pinned 4 2 3 8 0 128
+      80000000 12000000 20000 2000 195 440 300 800 125 1000 1000 0
+  let sCold := mkSel 0
+  let sLow := mkSel 65536
+  let sMid := mkSel 524288
+  let sHigh := mkSel 2097152
+  let dummyGroups : Array GroupState := #[
+    { alive := true, members := #[0], vecLanes := 4 },
+    { alive := true, members := #[0, 0], vecLanes := 1 }]
+  let vp := emitVecPlan #[c] dummyGroups
+  sCold.lanes == 1 && sLow.lanes == 1 && sMid.lanes == 2 && sHigh.lanes == 4 &&
+    vp == #[Json.arr #[toJson "hot_narrow", toJson 4]]
+
+#guard testVecAggrPricedSelection
+
+-- 24. CLI parser accepts `--row-scale`, `--lookup-group-policy`, `--num-queries`,
+--     `--vec-no-aggr-price`, `--vec-out` and rejects invalid bounds.
+private def testNewPolicyAndAggrParseArgs : Bool :=
+  let base : Options := { metrics := "m.json", output := "o.json" }
+  let okRes := parseArgs
+    ["--prefix", "P", "--shard-profile", "p.json",
+     "--row-scale", "16", "--lookup-group-policy", "fri", "--num-queries", "128",
+     "--vec-no-aggr-price", "--vec-out", "v.json"] base
+  let okMatch := match okRes with
+    | .ok o =>
+      o.rowScale == 16 && o.lookupGroupPolicy == .friAware && o.numQueries == 128 &&
+        !o.vecPriceAggr && o.vecOut == some (System.FilePath.mk "v.json")
+    | .error _ => false
+  let badScale := match parseArgs ["--prefix", "P", "--shard-profile", "p.json",
+      "--row-scale", "0"] base with | .error _ => true | .ok _ => false
+  let badPol := match parseArgs ["--prefix", "P", "--shard-profile", "p.json",
+      "--lookup-group-policy", "bogus"] base with | .error _ => true | .ok _ => false
+  let badQ := match parseArgs ["--prefix", "P", "--shard-profile", "p.json",
+      "--num-queries", "0"] base with | .error _ => true | .ok _ => false
+  okMatch && badScale && badPol && badQ
+
+#guard testNewPolicyAndAggrParseArgs
+
 end GroupingSearch
 
 def main (args : List String) : IO UInt32 := do
@@ -2738,6 +3123,7 @@ def main (args : List String) : IO UInt32 := do
     | IO.eprintln "usage: grouping_search METRICS OUTPUT --prefix P \
         (--profile COUNTS SHAPES | --shard-profile PROFILE.json)... \
         [--log-blowup N] [--extension-degree N] [--max-lookup-group N] \
+        [--lookup-group-policy fft|fri] [--num-queries N] [--row-scale N] \
         [--max-members N] [--max-cold-members N] \
         [--max-group-nodes N] [--max-group-zeros N] \
         [--sweeps N] [--swap-top-groups N] \
@@ -2753,6 +3139,7 @@ def main (args : List String) : IO UInt32 := do
         [--vec-max-lanes N] [--vec-max-width N] [--vec-max-total-width N] \
         [--vec-max-slots N] [--vec-min-rows N] \
         [--vec-slot-mode pinned|streamed-zeros|streamed] \
+        [--vec-no-aggr-price] [--vec-out FILE] \
         [--fft-slack-bps N] [--max-member-constraint-deg N] \
         [--cold-max-width-pct N] [--cold-max-width-pad N] \
         [--active-max-span-pct N] [--active-max-span-pad N] \

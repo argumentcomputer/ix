@@ -1787,6 +1787,11 @@ structure VectorizeConfig where
   logBlowup : Nat := 2
   /-- Extension field degree (`3` for Goldilocks `ExtVal3`). -/
   extDegree : Nat := MultiStarkSpec.goldilocksExtDegree
+  /-- Per-opened-base-column recursive aggregation (`AGGR-1`) cost in leaf FFT element-op
+  equivalents per claim opening (`0` preserves pure leaf-FFT selection; calibrated Mathlib
+  claim value is `~12_000_000` ops/col). When nonzero, `selectChipLanes` accepts `K ≥ 2` only
+  when `vecFft + aggrColOps * vecOpenedCols < origFft + aggrColOps * origOpenedCols`. -/
+  aggrColOps : Nat := 0
   deriving Repr, BEq, Inhabited
 
 /-- Diagnostic record for one single chip evaluated by `selectVectorizePlan`. -/
@@ -1890,6 +1895,9 @@ def selectChipLanes (cfg : VectorizeConfig) (callableId : String → Nat)
     let origH := paddedHeight evalRows
     let origFft := circuitFftCost cc1.mainWidth cc1.stage2Width cc1.quotientDegree origH
       cfg.logBlowup cfg.extDegree
+    let openedCols (cc : MultiStarkSpec.CompiledCircuit F) : Nat :=
+      cc.mainWidth + cc.stage2Width + cfg.extDegree * cc.quotientDegree
+    let origTotal := origFft + cfg.aggrColOps * openedCols cc1
     let slots1 := estimateCircuitSlots cfg.slotMode cc1.mainWidth (compiledCircuitNodes cc1)
       cc1.constraints.length cc1.lookups.length cfg.slotsPerLookup
     let mkReject (reason : String) : VectorizeDecision :=
@@ -1905,8 +1913,8 @@ def selectChipLanes (cfg : VectorizeConfig) (callableId : String → Nat)
     else if !enablesAlreadyChecked && !Tiling.Bridge.checkChipEnables src then
       mkReject "enable booleanity check failed"
     else
-      let initBest : Option (Nat × MultiStarkSpec.CompiledCircuit F × Nat × Nat) := none
-      let evalCand (best : Option (Nat × MultiStarkSpec.CompiledCircuit F × Nat × Nat)) (k : Nat) :=
+      let initBest : Option (Nat × MultiStarkSpec.CompiledCircuit F × Nat × Nat × Nat) := none
+      let evalCand (best : Option (Nat × MultiStarkSpec.CompiledCircuit F × Nat × Nat × Nat)) (k : Nat) :=
         let predMainWidth := k * rawMainWidth
         let predZeros := k * (act.constraints.length + 1)
         let predLookups := k * (1 + act.sends.length + act.memory.length)
@@ -1924,6 +1932,7 @@ def selectChipLanes (cfg : VectorizeConfig) (callableId : String → Nat)
           let vecH := paddedHeight (MultiStarkSpec.divCeil evalRows k)
           let vecFft := circuitFftCost ccK.mainWidth ccK.stage2Width ccK.quotientDegree vecH
             cfg.logBlowup cfg.extDegree
+          let vecTotal := vecFft + cfg.aggrColOps * openedCols ccK
           let qOk := !cfg.forbidQuotientIncrease ||
             decide (ccK.quotientDegree ≤ max cc1.quotientDegree 2)
           let widthOk := decide (ccK.mainWidth ≤ cfg.maxTotalMainWidth) && decide (ccK.mainWidth < 65536)
@@ -1933,22 +1942,22 @@ def selectChipLanes (cfg : VectorizeConfig) (callableId : String → Nat)
             decide (ccK.lookups.length < 65536) &&
             decide (ccK.lookupGroupSize ≤ 255)
           let slotOk := decide (slotsK ≤ cfg.maxSlotCount)
-          let fftOk := decide (vecFft < origFft)
+          let fftOk := decide (vecTotal < origTotal)
           if qOk && widthOk && wireOk && slotOk && fftOk &&
               checkVectorize act (vectorizeChip act k src.name) k then
             match best with
-            | none => some (k, ccK, slotsK, vecFft)
-            | some (bk, _, _, bFft) =>
-                if decide (vecFft < bFft) || (vecFft == bFft && decide (k > bk)) then
-                  some (k, ccK, slotsK, vecFft)
+            | none => some (k, ccK, slotsK, vecFft, vecTotal)
+            | some (bk, _, _, _, bTotal) =>
+                if decide (vecTotal < bTotal) || (vecTotal == bTotal && decide (k > bk)) then
+                  some (k, ccK, slotsK, vecFft, vecTotal)
                 else
                   best
           else
             best
       match cfg.candidateLanes.foldl evalCand initBest with
       | none =>
-          mkReject s!"no candidate K passed slot cap ({cfg.maxSlotCount}), quotient cap, and FFT gain"
-      | some (k, ccK, slotsK, vecFft) =>
+          mkReject s!"no candidate K passed slot cap ({cfg.maxSlotCount}), quotient cap, and leaf+aggr cost gain"
+      | some (k, ccK, slotsK, vecFft, _) =>
           { name := src.name, chosenLanes := k,
             origMainWidth := cc1.mainWidth, vecMainWidth := ccK.mainWidth,
             origStage2 := cc1.stage2Width, vecStage2 := ccK.stage2Width,
@@ -2141,6 +2150,23 @@ private def decWide60Streamed :=
 #guard decWide60Streamed.estSlots < 195
 #guard decWide60Streamed.vecFft < decWide60Streamed.origFft
 #guard decWide60Streamed.vecQuotient ≤ 2
+
+-- 2c. Check aggregation-priced vectorization (`aggrColOps = 12_000_000` ops/opened-col/claim):
+--     at `H = 2^16` extra opened columns outweigh leaf FFT saving (`K = 1`), at `H = 2^19`
+--     `K = 2` beats both `K = 1` and `K = 4`, and at `H = 2^21` `K = 4` wins cleanly.
+private def decNarrowAggrLow :=
+  selectChipLanes ({ slotMode := .pinned, aggrColOps := 12000000 } : VectorizeConfig)
+    demoCallableId narrowChip8 false (some 65536)
+private def decNarrowAggrMid :=
+  selectChipLanes ({ slotMode := .pinned, aggrColOps := 12000000 } : VectorizeConfig)
+    demoCallableId narrowChip8 false (some 524288)
+private def decNarrowAggrHigh :=
+  selectChipLanes ({ slotMode := .pinned, aggrColOps := 12000000 } : VectorizeConfig)
+    demoCallableId narrowChip8 false (some 2097152)
+
+#guard decNarrowAggrLow.chosenLanes == 1
+#guard decNarrowAggrMid.chosenLanes == 2
+#guard decNarrowAggrHigh.chosenLanes == 4
 
 -- 3. End-to-end `VectorizedPlan` build, memo pack/check/lift round-trip, and negative controls.
 private def demoPlanRoundTrip : Bool :=

@@ -1000,14 +1000,37 @@ private def altsKeysNodup : List Alt → Bool
   | [] => true
   | .mk k _ :: rest => !(rest.any (·.key == k)) && altsKeysNodup rest
 
+/-- An arm is an early exit (e.g. `.error e`, `.none`, `false`, trivial return/trap)
+when it is already a trivial tail or tiny in both size and call weight. Auto-splitting
+never outlines the sole heavy continuation arm paired with early-exit siblings, which
+otherwise creates lockstep join-point chains executed on almost every call. -/
+private def isEarlyExitArm (c : Code) : Bool :=
+  isAlreadyTrivialTail c || (inChipSize c ≤ 24 && inChipWeight c ≤ 32)
+
+private def countNonExitArms (alts : List Alt) (d : Option Code) : Nat :=
+  let altCnt := alts.foldl (init := 0) fun acc a =>
+    if isEarlyExitArm a.body then acc else acc + 1
+  match d with
+  | some c => if isEarlyExitArm c then altCnt else altCnt + 1
+  | none => altCnt
+
+private def countHeavyWeightedArms (minArmWeight : Nat) (alts : List Alt) (d : Option Code) : Nat :=
+  let altCnt := alts.foldl (init := 0) fun acc a =>
+    if inChipWeight a.body > minArmWeight && !isAlreadyTrivialTail a.body then acc + 1 else acc
+  match d with
+  | some c =>
+    if inChipWeight c > minArmWeight && !isAlreadyTrivialTail c then altCnt + 1 else altCnt
+  | none => altCnt
+
 mutual
 
 private def splitCodeM (coldMinSize autoSplitFunSize maxCaseAlts maxChunkNodes : Nat)
     (isExplicit autoSplit : Bool) (bindRun : Nat) : Code → StateM (Nat × Nat) Code
   | .bind x r k => do
-    if autoSplit && bindRun ≥ 112 then
+    let bindRunCap := max 512 (autoSplitFunSize / 2)
+    if autoSplit && bindRun ≥ bindRunCap then
       let k' ← splitCodeM coldMinSize autoSplitFunSize maxCaseAlts maxChunkNodes isExplicit autoSplit 0 k
-      if inChipSize k' > 72 && !isAlreadyTrivialTail k' then
+      if inChipSize k' > 256 && !isAlreadyTrivialTail k' then
         let (nextJ, cnt) ← get
         set (nextJ + 1, cnt + 1)
         return .bind x r (.jp nextJ [] false k' (.jmp nextJ []))
@@ -1030,7 +1053,12 @@ private def splitCodeM (coldMinSize autoSplitFunSize maxCaseAlts maxChunkNodes :
         armSizes.any (· ≤ coldMinSize) && armSizes.any (· > coldMinSize)
       else false
     let caseWeight := 2 + inChipAltsWeight alts1 + inChipOptWeight d1
-    let autoOutline := autoSplit && caseWeight > 240
+    let autoMinArm := 360
+    let nonExitArms := countNonExitArms alts1 d1
+    let heavyArms := countHeavyWeightedArms autoMinArm alts1 d1
+    let autoOutline :=
+      autoSplit && caseWeight > 960 &&
+        (heavyArms ≥ 2 || (nonExitArms ≥ 2 && caseWeight > 1600))
     let hotMax := min coldMinSize 28
     -- Hot-first arm partitioning (explicit `@[circuit_split_fastpath]` only): when a mixed
     -- case (≥ 4 arms, unique keys) has both lightweight hot arms (≤ hotMax) and ≥ 2 heavy
@@ -1064,7 +1092,7 @@ private def splitCodeM (coldMinSize autoSplitFunSize maxCaseAlts maxChunkNodes :
             return .case x hotAlts coldWrap
         else
           return .case x hotAlts coldWrap
-    let minArm := if explicitOutline then min coldMinSize 40 else 120
+    let minArm := if explicitOutline then min coldMinSize 40 else autoMinArm
     let (alts2, d2) ←
       if explicitOutline then do
         let a' ← outlineHeavyAltsM minArm alts1
@@ -1106,16 +1134,18 @@ private def splitOptRecM (coldMinSize autoSplitFunSize maxCaseAlts maxChunkNodes
 end
 
 /-- Run fast-path / cold-path arm outlining on functions marked
-`FnSchedule.splitFastpath = true` AND universal switch chunking / heavy-arm outlining
-on oversized functions (`body.size > autoSplitFunSize` or `maxCaseAlts > maxCaseAlts`,
-e.g. wide closure-apply dispatchers and multi-arm match bodies) so no single circuit
-approaches Protocol v6's `u16` verifying-key node limit. Validated fail-closed via
-`checkSplitProgram`. Returns `(P', outlinedRegionCount)`. -/
+`FnSchedule.splitFastpath = true`, targeted multi-call outlier outlining on wide
+(`≥ 6`-arm) switches, AND high-threshold VK-safety splitting on genuinely huge
+functions (`body.size > autoSplitFunSize` or `maxCaseAlts > maxCaseAlts`) so no
+single circuit approaches Protocol v6's `u16` verifying-key node limit while hot
+bind chains and early-exit `Option`/`Except` continuations stay inline without
+creating lockstep join-point chips. Validated fail-closed via `checkSplitProgram`.
+Returns `(P', outlinedRegionCount)`. -/
 def runSplitFastpath (P : Program) (sched : Schedule.CircuitSchedule)
     (coldMinSize : Nat := 32)
-    (autoSplitFunSize : Nat := 360)
-    (maxCaseAlts : Nat := 24)
-    (maxChunkNodes : Nat := 440) : Program × Nat :=
+    (autoSplitFunSize : Nat := 2400)
+    (maxCaseAlts : Nat := 48)
+    (maxChunkNodes : Nat := 2400) : Program × Nat :=
   let targets := P.funList.filter fun (fid, fd) =>
     let fs := sched.forFun fid
     fs.intrinsic.isNone &&
@@ -1141,5 +1171,58 @@ def runSplitFastpath (P : Program) (sched : Schedule.CircuitSchedule)
       let P' : Program := { P with funs := funs' }
       if checkSplitProgram P P' then (P', totalOutlined)
       else (P, 0)
+
+section PlannerGuardTests
+
+private def mkCallChain : Nat → Code
+  | 0 => .ret (.var 0)
+  | n + 1 => .bind (n + 1) (.call 0 [.var n]) (mkCallChain n)
+
+private def mkTestProg (body : Code) : Program :=
+  let fd : Fun := { (default : Fun) with params := [(0, .word)], body := body }
+  let base : Program := default
+  { base with funs := base.funs.insert 0 fd, size := 1, exports := [0] }
+
+-- 1. Medium bind chains (e.g. 200 sequential binds) are NOT sliced into lockstep join points.
+private def testBindChainNotSplit : Bool :=
+  let P := mkTestProg (mkCallChain 200)
+  let (_, cnt) := runSplitFastpath P {}
+  cnt == 0
+
+#guard testBindChainNotSplit
+
+-- 2. Early-exit 2-arm case (`| err => ret | ok => heavy` with `caseWeight > 960`) is NOT
+--    auto-outlined even when `autoSplit = true`, preventing lockstep `.ok` continuation chains.
+private def testEarlyExitNotAutoOutlined : Bool :=
+  let body : Code := .case 0 [.mk (.src 0) (.ret (.var 0)), .mk (.src 1) (mkCallChain 200)] none
+  let P := mkTestProg body
+  let (_, cnt) := runSplitFastpath P {} 32 50 48 2400
+  cnt == 0
+
+#guard testEarlyExitNotAutoOutlined
+
+-- 3. Genuinely huge multi-branch switch (`≥ 2` heavy arms > 360 weight, `caseWeight > 960`)
+--    IS auto-outlined when `autoSplit = true` and passes `checkSplitProgram`.
+private def testMultiHeavyAutoOutlined : Bool :=
+  let body : Code :=
+    .case 0 [.mk (.src 0) (mkCallChain 100), .mk (.src 1) (mkCallChain 100)] none
+  let P := mkTestProg body
+  let (P', cnt) := runSplitFastpath P {} 32 50 48 2400
+  cnt == 2 && checkSplitProgram P P'
+
+#guard testMultiHeavyAutoOutlined
+
+-- 4. Explicit `@[circuit_split_fastpath]` continues to outline cold arms and passes checker.
+private def testExplicitStillSplits : Bool :=
+  let body : Code :=
+    .case 0 [.mk (.src 0) (.ret (.var 0)), .mk (.src 1) (mkCallChain 50)] none
+  let P := mkTestProg body
+  let sched : Schedule.CircuitSchedule := { byFun := [(0, { splitFastpath := true })] }
+  let (P', cnt) := runSplitFastpath P sched
+  cnt == 1 && checkSplitProgram P P'
+
+#guard testExplicitStillSplits
+
+end PlannerGuardTests
 
 end IxCC.AiurBackend.SplitFastpath
