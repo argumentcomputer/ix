@@ -1,4 +1,5 @@
 import Ix.Cert.MultiStark.KeyGraphBridge
+import Ix.Cert.MultiStark.KeyGraphLink
 
 /-! # Audit surface of the Lean-computed verifying key (`Ix.Cert.MultiStark.FormalKeyAudit`)
 
@@ -49,3 +50,8 @@ info: 'Ix.Cert.MultiStark.FormalKey.toZMod_toFelt' depends on axioms: [propext, 
 info: 'Ix.Cert.MultiStark.FormalKey.circuitAirSatisfied_of_refines' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs in #print axioms Ix.Cert.MultiStark.FormalKey.circuitAirSatisfied_of_refines
+
+/--
+info: 'Ix.Cert.MultiStark.FormalKey.keyGraphSem_of_refines' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs in #print axioms Ix.Cert.MultiStark.FormalKey.keyGraphSem_of_refines

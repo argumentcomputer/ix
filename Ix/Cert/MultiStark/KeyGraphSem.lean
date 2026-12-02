@@ -607,6 +607,58 @@ theorem mem_canonicalZeros {x : Nat} {zs : List Nat} : x ∈ canonicalZeros zs �
   rw [mem_dedupAdjacent]
   exact (List.mergeSort_perm zs _).mem_iff
 
+section ExprOps
+
+variable (mr nr pr : Nat → R) (iF iL iT : R)
+
+omit [DecidableEq G] [Hashable G] in
+theorem eval_map_negOp (a : AirExpr G) :
+    (a.negOp.map embed).eval mr nr pr iF iL iT = -(a.map embed).eval mr nr pr iF iL iT := by
+  cases a <;> simp [AirExpr.negOp, AirExpr.map, AirExpr.eval]
+
+omit [Hashable G] in
+theorem eval_map_addOp (a b : AirExpr G) :
+    ((a.addOp b).map embed).eval mr nr pr iF iL iT =
+      (a.map embed).eval mr nr pr iF iL iT + (b.map embed).eval mr nr pr iF iL iT := by
+  unfold AirExpr.addOp
+  split <;> (try split_ifs) <;> simp_all [AirExpr.map, AirExpr.eval]
+
+omit [Hashable G] in
+theorem eval_map_subOp (a b : AirExpr G) :
+    ((a.subOp b).map embed).eval mr nr pr iF iL iT =
+      (a.map embed).eval mr nr pr iF iL iT - (b.map embed).eval mr nr pr iF iL iT := by
+  unfold AirExpr.subOp
+  split <;> (try split_ifs) <;> simp_all [AirExpr.map, AirExpr.eval, eval_map_negOp]
+
+omit [Hashable G] in
+theorem eval_map_mulOp (a b : AirExpr G) :
+    ((a.mulOp b).map embed).eval mr nr pr iF iL iT =
+      (a.map embed).eval mr nr pr iF iL iT * (b.map embed).eval mr nr pr iF iL iT := by
+  unfold AirExpr.mulOp
+  split <;> (try split_ifs) <;> simp_all [AirExpr.map, AirExpr.eval]
+
+omit [Hashable G] in
+/-- Building an expression with multi-stark's operators commutes with mapping its constants along
+a ring homomorphism, under any valuation of the target ring. -/
+theorem eval_map_ofOps (e : AirExpr G) :
+    (e.ofOps.map embed).eval mr nr pr iF iL iT = (e.map embed).eval mr nr pr iF iL iT := by
+  induction e with
+  | add a b iha ihb => simp only [AirExpr.ofOps, eval_map_addOp, AirExpr.map, AirExpr.eval, iha, ihb]
+  | sub a b iha ihb => simp only [AirExpr.ofOps, eval_map_subOp, AirExpr.map, AirExpr.eval, iha, ihb]
+  | mul a b iha ihb => simp only [AirExpr.ofOps, eval_map_mulOp, AirExpr.map, AirExpr.eval, iha, ihb]
+  | neg a iha => simp only [AirExpr.ofOps, eval_map_negOp, AirExpr.map, AirExpr.eval, iha]
+  | _ => rfl
+
+end ExprOps
+
+omit [Hashable G] in
+theorem evalA_ofOps (e : AirExpr G) : evalA embed v e.ofOps = evalA embed v e :=
+  eval_map_ofOps embed _ _ _ _ _ _ e
+
+omit [Hashable G] in
+theorem evalLookup_ofOps (l : AirLookup G) : evalLookup embed v l.ofOps = evalLookup embed v l := by
+  simp only [evalLookup, AirLookup.ofOps, evalA_ofOps, List.map_map, Function.comp_def]
+
 /-- **The graph compiler on a circuit input**: the input lookups sweep, in order, to their
 values, and all canonical roots vanish iff all input constraints vanish. -/
 theorem compileGraph_sound {inp : CircuitInput G} {g : RawGraph G}
@@ -618,12 +670,14 @@ theorem compileGraph_sound {inp : CircuitInput G} {g : RawGraph G}
       ((∀ z ∈ g.zeros, den embed v g.interner.nodes z = 0) ↔
         ∀ e ∈ inp.constraints, evalA embed v e = 0) := by
   simp only [compileGraph, bind, Except.bind] at h
-  cases h1 : compileLookups inp.mainWidth inp.preprocessed.width inp.lookups Interner.empty with
+  cases h1 : compileLookups inp.mainWidth inp.preprocessed.width (inp.lookups.map AirLookup.ofOps)
+      Interner.empty with
   | error _ => rw [h1] at h; cases h
   | ok r1 =>
     obtain ⟨s1, lks⟩ := r1
     simp only [h1] at h
-    cases h2 : compileZeros inp.mainWidth inp.preprocessed.width inp.constraints s1 with
+    cases h2 : compileZeros inp.mainWidth inp.preprocessed.width
+        (inp.constraints.map AirExpr.ofOps) s1 with
     | error _ => rw [h2] at h; cases h
     | ok r2 =>
       obtain ⟨s2, roots⟩ := r2
@@ -631,20 +685,28 @@ theorem compileGraph_sound {inp : CircuitInput G} {g : RawGraph G}
       simp only [pure, Except.pure, Except.ok.injEq] at h
       subst h
       obtain ⟨_, hinv1, hlt1, hvals1⟩ :=
-        compileLookups_sound embed v inp.mainWidth inp.preprocessed.width inp.lookups
+        compileLookups_sound embed v inp.mainWidth inp.preprocessed.width _
           Interner.empty (inv_empty embed v) h1
       obtain ⟨hpre2, hinv2, hlt2, hiff2⟩ :=
-        compileZeros_sound embed v inp.mainWidth inp.preprocessed.width inp.constraints s1 hinv1 h2
+        compileZeros_sound embed v inp.mainWidth inp.preprocessed.width _ s1 hinv1 h2
       refine ⟨hinv2, ?_, ?_, ?_, ?_⟩
       · intro p hp
         obtain ⟨hm, has⟩ := hlt1 p hp
         exact ⟨Nat.lt_of_lt_of_le hm hpre2.size_le,
           fun x hx => Nat.lt_of_lt_of_le (has x hx) hpre2.size_le⟩
-      · rw [← hvals1]
+      · have hofOps : (inp.lookups.map AirLookup.ofOps).map (evalLookup embed v) =
+            inp.lookups.map (evalLookup embed v) := by
+          rw [List.map_map]
+          exact List.map_congr_left fun l _ => evalLookup_ofOps embed v l
+        rw [← hofOps, ← hvals1]
         exact List.map_congr_left fun p hp => denPair_prefix embed v hpre2 (hlt1 p hp)
       · intro z hz
         exact hlt2 z (mem_canonicalZeros.mp hz)
-      · rw [← hiff2]
+      · have hofOps : (∀ e ∈ inp.constraints.map AirExpr.ofOps, evalA embed v e = 0) ↔
+            ∀ e ∈ inp.constraints, evalA embed v e = 0 := by
+          simp only [List.mem_map, forall_exists_index, and_imp, forall_apply_eq_imp_iff₂,
+            evalA_ofOps]
+        rw [← hofOps, ← hiff2]
         exact forall_congr' fun z => by rw [mem_canonicalZeros]
 
 end Sem

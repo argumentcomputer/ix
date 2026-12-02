@@ -1,5 +1,5 @@
 import Ix.Cert.MultiStark.LookupsPlain
-import Aiur.MultiStarkSpec
+import Ix.Cert.MultiStark.ExprOps
 import CertiFriP3.Wire
 
 /-! # The constraint graph of a verifying key, computed from the Aiur lowering
@@ -23,6 +23,10 @@ otherwise appends it. The arithmetic constructors fold constants and normalize o
 * `mul`: two constants fold; a constant `0` operand returns that operand, a constant `1` the other
   one; otherwise the operands are sorted;
 * `neg`: a constant folds; `neg (neg a)` is `a`.
+
+The compiler receives each expression as multi-stark's frontend `Expr` operators build it, which
+fold constants already (`AirExpr.ofOps`, `ExprOps.lean`): the compiler interns the leaves of the
+expression it is given, so these build-time folds decide which constants become nodes.
 
 Lookups are compiled first, in their order, so their nodes form a prefix of the vector; then the
 constraints. A constraint whose root is the constant `0` is dropped, one whose root is another
@@ -241,11 +245,14 @@ structure RawGraph (G : Type) [DecidableEq G] [Hashable G] where
   zeros : List Nat
 
 /-- **The graph compiler** (`graph::compile`) on one circuit input: lookups first, then the
-constraints, with canonical roots. -/
+constraints, with canonical roots. Each expression is first built as multi-stark's `Expr`
+operators build it (`AirExpr.ofOps`), since those fold constants before the compiler interns. -/
 def compileGraph (inp : CircuitInput G) : Except String (RawGraph G) := do
-  let (s, lookups) ← compileLookups inp.mainWidth inp.preprocessed.width inp.lookups Interner.empty
+  let (s, lookups) ← compileLookups inp.mainWidth inp.preprocessed.width
+    (inp.lookups.map AirLookup.ofOps) Interner.empty
   let prefixLen := s.nodes.size
-  let (s, roots) ← compileZeros inp.mainWidth inp.preprocessed.width inp.constraints s
+  let (s, roots) ← compileZeros inp.mainWidth inp.preprocessed.width
+    (inp.constraints.map AirExpr.ofOps) s
   pure { interner := s, lookups, prefixLen, zeros := canonicalZeros roots }
 
 /-- The node ids of the lowered lookup `l`: those of the first input lookup equal to it. -/
