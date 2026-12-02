@@ -3307,53 +3307,57 @@ private theorem checkOneRoleEqDefeqStrict_of_FO {ctx : FinalEnv .anon}
     checkOneRoleEqDefeqStrict ctx params eq = true := by
   unfold checkOneRoleEqDefeqStrictFO at h
   unfold checkOneRoleEqDefeqStrict
-  cases _h0 : eq.hyps with
-  | cons _ _ => dsimp only at h; exact nomatch h
+  cases h0 : eq.hyps with
+  | cons _ _ => rw [h0] at h; exact nomatch h
   | nil =>
-    dsimp only at h ⊢
-    cases _h1 : guardClosedExpr ctx params (closeRoleTelescopePure true eq.vars eq.lhs) with
-    | false => dsimp only at h; exact nomatch h
+    rw [h0] at h; dsimp only at h ⊢
+    cases h1 : guardClosedExpr ctx params (closeRoleTelescopePure true eq.vars eq.lhs) with
+    | false => rw [h1] at h; exact nomatch h
     | true =>
-      dsimp only at h ⊢
-      cases _h2 : guardClosedExpr ctx params (closeRoleTelescopePure true eq.vars eq.rhs) with
-      | false => dsimp only at h; exact nomatch h
+      rw [h1] at h; dsimp only at h ⊢
+      cases h2 : guardClosedExpr ctx params (closeRoleTelescopePure true eq.vars eq.rhs) with
+      | false => rw [h2] at h; exact nomatch h
       | true =>
-        dsimp only at h ⊢
-        cases _h3 : annotateFinal claimKernelFuel ctx false 0
+        rw [h2] at h; dsimp only at h ⊢
+        cases h3 : annotateFinal claimKernelFuel ctx false 0
             (closeRoleTelescopePure true eq.vars eq.lhs) with
-        | error _ => dsimp only at h; exact nomatch h
+        | error _ => rw [h3] at h; exact nomatch h
         | ok lA =>
-          dsimp only at h ⊢
-          cases _h4 : annotateFinal claimKernelFuel ctx false 0
+          rw [h3] at h; dsimp only at h ⊢
+          cases h4 : annotateFinal claimKernelFuel ctx false 0
               (closeRoleTelescopePure true eq.vars eq.rhs) with
-          | error _ => dsimp only at h; exact nomatch h
+          | error _ => rw [h4] at h; exact nomatch h
           | ok rA =>
-            dsimp only at h ⊢
-            cases _h5 : inferFinal claimKernelFuel ctx 0 lA with
-            | error _ => dsimp only at h; exact nomatch h
+            rw [h4] at h; dsimp only at h ⊢
+            cases h5 : inferFinal claimKernelFuel ctx 0 lA with
+            | error _ => rw [h5] at h; exact nomatch h
             | ok lTy =>
-              dsimp only at h ⊢
-              cases _h6 : inferFinal claimKernelFuel ctx 0 rA with
-              | error _ => dsimp only at h; exact nomatch h
+              rw [h5] at h; dsimp only at h ⊢
+              cases h6 : inferFinal claimKernelFuel ctx 0 rA with
+              | error _ => rw [h6] at h; exact nomatch h
               | ok rTy =>
-                dsimp only at h ⊢
-                cases _h7 : isDefEqFinal claimKernelFuel ctx 0 lTy rTy with
-                | error _ => dsimp only at h; exact nomatch h
+                rw [h6] at h; dsimp only at h ⊢
+                cases h7 : isDefEqFinal claimKernelFuel ctx 0 lTy rTy with
+                | error _ => rw [h7] at h; exact nomatch h
                 | ok eqTy =>
+                  rw [h7] at h
                   cases eqTy with
-                  | false => dsimp only at h; exact nomatch h
+                  | false => exact nomatch h
                   | true =>
                     dsimp only at h ⊢
-                    cases _h8 : isDefEqFinal claimKernelFuel ctx 0 lA rA with
-                    | error _ => dsimp only at h; exact nomatch h
+                    cases h8 : isDefEqFinal claimKernelFuel ctx 0 lA rA with
+                    | error _ => rw [h8] at h; exact nomatch h
                     | ok eqVal =>
+                      rw [h8] at h
                       cases eqVal with
-                      | false => dsimp only at h; exact nomatch h
+                      | false => exact nomatch h
                       | true =>
                         dsimp only at h ⊢
-                        cases _hv : eq.vars with
-                        | nil => rfl
-                        | cons _ _ => dsimp only at h ⊢; simpa only [outerLamPwOkFO_eq] using h
+                        cases hv : eq.vars with
+                        | nil => rw [hv] at h; rfl
+                        | cons _ _ =>
+                          rw [hv] at h; dsimp only at h ⊢
+                          simpa only [outerLamPwOkFO_eq] using h
 
 private theorem checkOneRoleEqProofDirect_of_FO {ctx : FinalEnv .anon}
     {levels : Nat} {params : List LevelParam} {stmtA : KExpr}
@@ -3362,29 +3366,30 @@ private theorem checkOneRoleEqProofDirect_of_FO {ctx : FinalEnv .anon}
     checkOneRoleEqProofDirect ctx levels params stmtA k val = true := by
   unfold checkOneRoleEqProofDirectFO at h
   unfold checkOneRoleEqProofDirect
-  cases _h1 : proofEvidenceConstVal? (finalFind? ctx.trie k) with
-  | none => dsimp only at h; exact nomatch h
+  cases h1 : proofEvidenceConstVal? (finalFind? ctx.trie k) with
+  | none => rw [h1] at h; exact nomatch h
   | some cv =>
-    dsimp only at h ⊢
-    cases _h2 : Nat.beq cv.levelParams.length levels with
-    | false => dsimp only at h; exact nomatch h
+    rw [h1] at h; dsimp only at h ⊢
+    cases h2 : Nat.beq cv.levelParams.length levels with
+    | false => rw [h2] at h; exact nomatch h
     | true =>
-      dsimp only at h ⊢
-      cases _h3 : annotateFinal claimKernelFuel ctx false 0
+      rw [h2] at h; dsimp only at h ⊢
+      cases h3 : annotateFinal claimKernelFuel ctx false 0
           (exprInstLevelParamsFO cv.levelParams (levelParamsAsLevels params) val) with
-      | error _ => dsimp only at h; exact nomatch h
+      | error _ => rw [h3] at h; exact nomatch h
       | ok valA =>
-        dsimp only at h ⊢
-        cases _h4 : inferFinal claimKernelFuel ctx 0 valA with
-        | error _ => dsimp only at h; exact nomatch h
+        rw [h3] at h; dsimp only at h ⊢
+        cases h4 : inferFinal claimKernelFuel ctx 0 valA with
+        | error _ => rw [h4] at h; exact nomatch h
         | ok _ =>
-          dsimp only at h ⊢
-          cases _h5 : isDefEqFinal claimKernelFuel ctx 0
+          rw [h4] at h; dsimp only at h ⊢
+          cases h5 : isDefEqFinal claimKernelFuel ctx 0
               (exprInstLevelParamsFO cv.levelParams (levelParamsAsLevels params) cv.type) stmtA with
-          | error _ => dsimp only at h; exact nomatch h
+          | error _ => rw [h5] at h; exact nomatch h
           | ok eqTy =>
+            rw [h5] at h
             cases eqTy with
-            | false => dsimp only at h; exact nomatch h
+            | false => exact nomatch h
             | true => rfl
 
 private theorem checkOneRoleEqPureStrict_of_FO {ctx : FinalEnv .anon}
@@ -3394,26 +3399,26 @@ private theorem checkOneRoleEqPureStrict_of_FO {ctx : FinalEnv .anon}
   unfold checkOneRoleEqPureStrictFO at h
   unfold checkOneRoleEqPureStrict
   dsimp only at h ⊢
-  cases _h1 : guardClosedExpr ctx (levelParamsRange levels)
+  cases h1 : guardClosedExpr ctx (levelParamsRange levels)
       (closeRoleTelescopePure false (listAppendExpr eq.vars eq.hyps)
         (.app (.app (.app (.const eqName [eq.level]) eq.carrier) eq.lhs) eq.rhs)) with
-  | false => dsimp only at h; exact nomatch h
+  | false => rw [h1] at h; exact nomatch h
   | true =>
-    dsimp only at h ⊢
-    cases _h2 : annotateFinal claimKernelFuel ctx false 0
+    rw [h1] at h; dsimp only at h ⊢
+    cases h2 : annotateFinal claimKernelFuel ctx false 0
         (closeRoleTelescopePure false (listAppendExpr eq.vars eq.hyps)
           (.app (.app (.app (.const eqName [eq.level]) eq.carrier) eq.lhs) eq.rhs)) with
-    | error _ => dsimp only at h; exact nomatch h
+    | error _ => rw [h2] at h; exact nomatch h
     | ok stmtA =>
-      dsimp only at h ⊢
-      cases _h3 : inferFinal claimKernelFuel ctx 0 stmtA with
-      | error _ => dsimp only at h; exact nomatch h
+      rw [h2] at h; dsimp only at h ⊢
+      cases h3 : inferFinal claimKernelFuel ctx 0 stmtA with
+      | error _ => rw [h3] at h; exact nomatch h
       | ok sTy =>
-        dsimp only at h ⊢
-        cases _h4 : ensureSortFinal claimKernelFuel ctx 0 sTy with
-        | error _ => dsimp only at h; exact nomatch h
+        rw [h3] at h; dsimp only at h ⊢
+        cases h4 : ensureSortFinal claimKernelFuel ctx 0 sTy with
+        | error _ => rw [h4] at h; exact nomatch h
         | ok _ =>
-          dsimp only at h ⊢
+          rw [h4] at h; dsimp only at h ⊢
           cases ev with
           | defeq => exact checkOneRoleEqDefeqStrict_of_FO h
           | proof p => exact checkOneRoleEqProofDirect_of_FO h
@@ -3430,9 +3435,9 @@ private theorem checkEqEvPairsStrict_of_FO {ctx : FinalEnv .anon} {levels : Nat}
     unfold checkEqEvPairsStrict
     dsimp only at h ⊢
     cases h1 : checkOneRoleEqPureStrictFO ctx levels eq e with
-    | false => dsimp only at h; exact nomatch h
+    | false => rw [h1] at h; exact nomatch h
     | true =>
-      dsimp only at h
+      rw [h1] at h; dsimp only at h
       rw [checkOneRoleEqPureStrict_of_FO h1]
       exact checkEqEvPairsStrict_of_FO h
 
@@ -3445,20 +3450,20 @@ private theorem checkRoleEquationsAuxStrict_of_FO {ctx : FinalEnv .anon} {evs : 
     unfold checkRoleEquationsAuxStrictFO at h
     unfold checkRoleEquationsAuxStrict
     dsimp only at h ⊢
-    cases _hr : roleOfIdx? b.roleIdx with
-    | none => dsimp only at h; exact nomatch h
+    cases hr : roleOfIdx? b.roleIdx with
+    | none => rw [hr] at h; exact nomatch h
     | some r =>
-      dsimp only at h ⊢
-      cases _hs : roleEqnsSpec? b.roleIdx with
+      rw [hr] at h; dsimp only at h ⊢
+      cases hs : roleEqnsSpec? b.roleIdx with
       | none =>
-        dsimp only at h ⊢
+        rw [hs] at h; dsimp only at h ⊢
         exact checkRoleEquationsAuxStrict_of_FO h
       | some p =>
-        dsimp only at h ⊢
+        rw [hs] at h; dsimp only at h ⊢
         cases hp : checkEqEvPairsStrictFO ctx p.1 p.2 (evidencesOfFO r evs) with
-        | false => dsimp only at h; exact nomatch h
+        | false => rw [hp] at h; exact nomatch h
         | true =>
-          dsimp only at h
+          rw [hp] at h; dsimp only at h
           rw [checkEqEvPairsStrict_of_FO hp]
           exact checkRoleEquationsAuxStrict_of_FO h
 
