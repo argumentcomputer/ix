@@ -30,6 +30,65 @@ pub mod fixture;
 mod io;
 pub mod pin;
 
+pub use io::{
+  PARAMS_CLAIM_LEN_CHANNEL, PARAMS_COUNT_CHANNEL, PARAMS_KEY_CHANNEL,
+  PARAMS_SPAN_CHANNEL, PARAMS_TAGKEY_CHANNEL,
+};
+
+/// Canonical public entrypoint of the compiled IxVM verifier.
+pub const IXVM_ENTRY: &str = "IxVM::verify_claim";
+
+/// Unaliased `paramsEntryFn` entrypoint emitted inside `Prog` prior to
+/// `CompressionIntrinsics.aliasEntry`.
+pub const PARAMS_ENTRY: &str = "Prog::verify_claim";
+
+/// Recognized IxVM claim-verification entrypoints (canonical first).
+pub const ENTRY_NAMES: [&str; 2] = [IXVM_ENTRY, PARAMS_ENTRY];
+
+/// Returns whether `name` is a recognized IxVM claim-verification entrypoint.
+pub fn is_ixvm_entry(name: &str) -> bool {
+  ENTRY_NAMES.contains(&name)
+}
+
+/// Resolves the IxVM claim-verification entrypoint exposed by `program`.
+/// Prefers [`IXVM_ENTRY`] (`"IxVM::verify_claim"`), falling back to
+/// [`PARAMS_ENTRY`] (`"Prog::verify_claim"`) for unaliased `paramsEntryFn`
+/// artifacts. Fails closed if neither entrypoint exists or its flattened ABI
+/// is not 8 field inputs returning unit.
+pub fn resolve_entry<B: FieldBackend>(
+  program: &CheckedProgram<B>,
+) -> Result<&'static str, String> {
+  for name in ENTRY_NAMES {
+    if let Ok(entry) = program.entry(name) {
+      if program.input_width(entry.function) != Some(8)
+        || program.output_width(entry.function) != Some(0)
+      {
+        return Err(format!(
+          "entrypoint {name:?} must take 8 field inputs and return unit"
+        ));
+      }
+      return Ok(name);
+    }
+  }
+  Err(format!("artifact exposes neither {IXVM_ENTRY:?} nor {PARAMS_ENTRY:?}"))
+}
+
+/// Resolves `requested` against `program`: if `requested` exists on `program`,
+/// returns it unchanged; otherwise if `requested` is a recognized IxVM claim
+/// entrypoint, resolves to the program's available IxVM claim entrypoint.
+pub fn resolve_invocation_entry<'a, B: FieldBackend>(
+  program: &CheckedProgram<B>,
+  requested: &'a str,
+) -> Result<&'a str, String> {
+  if program.entry(requested).is_ok() {
+    return Ok(requested);
+  }
+  if is_ixvm_entry(requested) {
+    return resolve_entry(program);
+  }
+  Err(format!("unselected entrypoint {requested}"))
+}
+
 /// Host hint channel for optional lazy-assumed skip hints (`ixvm.io.tag(8, ...)`).
 pub const LAZY_ASSUMED_CHANNEL: u64 = 8;
 
@@ -465,19 +524,13 @@ fn bind_stream_metadata<B: FieldBackend>(
     |channel, _| [1, 2, 4, 6, 7].contains(&channel),
     false,
   )?;
-  let mut data = if let Some(observer) = info_observer {
-    register_observed_info_channel(field, &info_entries, observer, channels)?;
-    Vec::new()
-  } else {
-    info_entries
-  };
-  data.extend(arenas.metadata(
+  let claim_entries = arenas.metadata(
     "ixvm.io.claim",
     &Type::Tuple { items: vec![Type::Field; 8] },
     Some(0),
     |channel, _| channel == 0,
     false,
-  )?);
+  )?;
   let tag_entries = arenas.metadata(
     "ixvm.io.tag",
     &address_key,
@@ -485,6 +538,20 @@ fn bind_stream_metadata<B: FieldBackend>(
     |channel, _| channel == 3,
     true,
   )?;
+  io::register_params(
+    field,
+    &claim_entries,
+    &info_entries,
+    &tag_entries,
+    channels,
+  )?;
+  let mut data = if let Some(observer) = info_observer {
+    register_observed_info_channel(field, &info_entries, observer, channels)?;
+    Vec::new()
+  } else {
+    info_entries
+  };
+  data.extend(claim_entries);
   register_tag_channel(field, &tag_entries, needed_assumed, channels)?;
   Ok(data)
 }
@@ -564,6 +631,15 @@ pub fn prepare<'a, B: FieldBackend>(
     // the bound read closure, shared by execution and witness replay.
     let vector_io = std::env::var_os("AIUR_IXVM_DATA_IO").is_none()
       && io::register(program.field(), entries, &mut channels)?;
+    if !entries.iter().any(|e| io::is_params_channel(&e.channel)) {
+      io::register_params(
+        program.field(),
+        entries.iter().filter(|e| e.channel == "ixvm.io.claim"),
+        entries.iter().filter(|e| e.channel == "ixvm.io.info"),
+        entries.iter().filter(|e| e.channel == "ixvm.io.tag"),
+        &mut channels,
+      )?;
+    }
     register_tag_channel(
       program.field(),
       entries.iter().filter(|e| e.channel == "ixvm.io.tag"),
@@ -612,6 +688,15 @@ pub fn prepare_with<'a, B: FieldBackend<Word = u64>>(
       )?;
       let vector_io = std::env::var_os("AIUR_IXVM_DATA_IO").is_none()
         && io::register(program.field(), entries, &mut channels)?;
+      if !entries.iter().any(|e| io::is_params_channel(&e.channel)) {
+        io::register_params(
+          program.field(),
+          entries.iter().filter(|e| e.channel == "ixvm.io.claim"),
+          entries.iter().filter(|e| e.channel == "ixvm.io.info"),
+          entries.iter().filter(|e| e.channel == "ixvm.io.tag"),
+          &mut channels,
+        )?;
+      }
       register_tag_channel(
         program.field(),
         entries.iter().filter(|e| e.channel == "ixvm.io.tag"),
@@ -656,4 +741,118 @@ pub fn prepare_with<'a, B: FieldBackend<Word = u64>>(
     guess_channels,
     tamper_hits,
   })
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use aiur::{
+    bytecode::{Entry, Function, Instruction, Type, VERSION},
+    field::NativeField,
+    value::IoType,
+  };
+  use multi_stark::types::Val;
+
+  const GOLDILOCKS: u64 = 0xffff_ffff_0000_0001;
+
+  fn dummy_program(
+    entries: &[(&str, usize, bool, Option<IoType>)],
+  ) -> CheckedProgram<NativeField<Val>> {
+    let mut functions = Vec::new();
+    let mut entry_decls = Vec::new();
+    for (idx, &(name, arity, returns_field, ref output)) in
+      entries.iter().enumerate()
+    {
+      let (result, code) = if returns_field {
+        (
+          Type::Field,
+          vec![
+            Instruction::Literal { dest: arity, value: 1 },
+            Instruction::Ret { value: vec![arity] },
+          ],
+        )
+      } else {
+        (
+          Type::Tuple { items: vec![] },
+          vec![Instruction::Ret { value: vec![] }],
+        )
+      };
+      functions.push(Function {
+        name: name.into(),
+        params: vec![Type::Field; arity],
+        result,
+        registers: arity + usize::from(returns_field),
+        code,
+      });
+      entry_decls.push(Entry {
+        name: name.into(),
+        function: idx,
+        inputs: vec![IoType::Field; arity],
+        output: output.clone(),
+      });
+    }
+    Program {
+      version: VERSION,
+      modulus: GOLDILOCKS,
+      functions,
+      enums: vec![],
+      tables: vec![],
+      maps: vec![],
+      entries: entry_decls,
+    }
+    .check_field::<Val>()
+    .unwrap()
+  }
+
+  #[test]
+  fn entry_resolution_supports_canonical_and_unaliased_params_entry() {
+    let unit = Some(IoType::Tuple { items: vec![] });
+
+    let canonical_none = dummy_program(&[(IXVM_ENTRY, 8, false, None)]);
+    assert_eq!(resolve_entry(&canonical_none).unwrap(), IXVM_ENTRY);
+    assert_eq!(
+      resolve_invocation_entry(&canonical_none, IXVM_ENTRY).unwrap(),
+      IXVM_ENTRY
+    );
+    assert_eq!(
+      resolve_invocation_entry(&canonical_none, PARAMS_ENTRY).unwrap(),
+      IXVM_ENTRY
+    );
+
+    let canonical_unit = dummy_program(&[(IXVM_ENTRY, 8, false, unit.clone())]);
+    assert_eq!(resolve_entry(&canonical_unit).unwrap(), IXVM_ENTRY);
+
+    let unaliased = dummy_program(&[(PARAMS_ENTRY, 8, false, unit.clone())]);
+    assert_eq!(resolve_entry(&unaliased).unwrap(), PARAMS_ENTRY);
+    assert_eq!(
+      resolve_invocation_entry(&unaliased, IXVM_ENTRY).unwrap(),
+      PARAMS_ENTRY
+    );
+    assert_eq!(
+      resolve_invocation_entry(&unaliased, PARAMS_ENTRY).unwrap(),
+      PARAMS_ENTRY
+    );
+
+    let both = dummy_program(&[
+      (PARAMS_ENTRY, 8, false, unit.clone()),
+      (IXVM_ENTRY, 8, false, unit.clone()),
+    ]);
+    assert_eq!(resolve_entry(&both).unwrap(), IXVM_ENTRY);
+
+    let wrong_arity = dummy_program(&[(IXVM_ENTRY, 3, false, None)]);
+    assert!(resolve_entry(&wrong_arity).is_err());
+
+    let wrong_return =
+      dummy_program(&[(PARAMS_ENTRY, 8, true, Some(IoType::Field))]);
+    assert!(resolve_entry(&wrong_return).is_err());
+
+    let other = dummy_program(&[("Other::helper", 2, false, unit)]);
+    assert!(resolve_entry(&other).is_err());
+    assert_eq!(
+      resolve_invocation_entry(&other, "Other::helper").unwrap(),
+      "Other::helper"
+    );
+    assert!(resolve_invocation_entry(&other, "Missing::fn").is_err());
+    assert!(resolve_invocation_entry(&other, IXVM_ENTRY).is_err());
+  }
 }
