@@ -664,49 +664,120 @@ def parseEvGoal (g : MVarId) : MetaM (Expr × Expr × Expr × Expr × Expr) := d
     throwError "[meta] not an evaluation goal: {p}"
   return (e, p.getArg! 1, p.getArg! 2, p.getArg! 3, p.getArg! 4)
 
-/-- Use an equation hypothesis: `none` if the goal is closed by it. -/
+def isExprLit (e : Expr) : Bool := e matches .lit _
+
+/-- Whether `e` (after reducible+instances `whnf`) has a constructor, literal, or lightweight
+`+ k` / scalar `ofNat k` head (so checking its top-level constructor is safe). -/
+def isCtorHead (e : Expr) : MetaM Bool := do
+  let e ← withReducibleAndInstances (whnf e)
+  if isExprLit e then return true
+  match e.getAppFn with
+  | .const n _ =>
+    if (← getEnv).find? n matches some (.ctorInfo _) then return true
+    let args := e.getAppArgs
+    if n == ``Nat.add && args.size == 2 then
+      return isExprLit (← withReducibleAndInstances (whnf args[1]!))
+    if (n == `UInt8.ofNat || n == `UInt16.ofNat || n == `UInt32.ofNat || n == `UInt64.ofNat ||
+        n == `USize.ofNat || n == `Char.ofNat) && args.size == 1 then
+      return isExprLit (← withReducibleAndInstances (whnf args[0]!))
+    if n == `BitVec.ofNat && args.size == 2 then
+      return isExprLit (← withReducibleAndInstances (whnf args[0]!)) &&
+        isExprLit (← withReducibleAndInstances (whnf args[1]!))
+    return false
+  | _ => return false
+
+/-- Whether `e` (after reducible+instances `whnf`) is a type/proof or built solely from
+variables, literals, constructors, `+ k`, or scalar `ofNat k` on literals — so default-
+transparency `whnf`/`cases` cannot unfold arbitrary user definitions inside it. -/
+def isSimpleExpr : Nat → Expr → MetaM Bool
+  | 0, _ => return false
+  | fuel + 1, e => do
+    let e ← withReducibleAndInstances (whnf e)
+    if e.isFVar || e.isMVar || isExprLit e || e.isSort then return true
+    let ty ← inferType e
+    if (← isProp ty) || (← withReducibleAndInstances (whnf ty)).isSort then return true
+    match e.getAppFn with
+    | .const n _ =>
+      let args := e.getAppArgs
+      if (← getEnv).find? n matches some (.ctorInfo _) then
+        for a in args do
+          unless (← isSimpleExpr fuel a) do return false
+        return true
+      if n == ``Nat.add && args.size == 2 then
+        let a1' ← withReducibleAndInstances (whnf args[1]!)
+        if isExprLit a1' then return ← isSimpleExpr fuel args[0]!
+        return false
+      if (n == `UInt8.ofNat || n == `UInt16.ofNat || n == `UInt32.ofNat || n == `UInt64.ofNat ||
+          n == `USize.ofNat || n == `Char.ofNat) && args.size == 1 then
+        return isExprLit (← withReducibleAndInstances (whnf args[0]!))
+      if n == `BitVec.ofNat && args.size == 2 then
+        return isExprLit (← withReducibleAndInstances (whnf args[0]!)) &&
+          isExprLit (← withReducibleAndInstances (whnf args[1]!))
+      return false
+    | _ => return false
+
+/-- Use an equation hypothesis: `none` if the goal is closed by it.
+Avoids invoking `MVarId.cases`/`injection` (which run default-transparency `whnf`) on equations
+whose sides contain arbitrary definitions such as `digestWordsEq (blake3PureWords bs) k`. -/
 def processEq (g : MVarId) (h : FVarId) : MetaM (Option MVarId) := do
-  -- a step that fails may have assigned the goal: restore before the next
-  let s ← saveState
-  try
-    let subgoals ← g.cases h
-    match subgoals[0]? with
-    | none => return none
-    | some sg => return some sg.mvarId
-  catch _ =>
-    s.restore
+  let info? : Option (Bool × Bool × Bool × Bool × Bool) ← g.withContext do
+    let ty ← withReducibleAndInstances (whnf (← instantiateMVars (← h.getType)))
+    let some (_, a, b) := ty.eq? | return none
+    let a' ← withReducibleAndInstances (whnf a)
+    let b' ← withReducibleAndInstances (whnf b)
+    let isRefl ← withNewMCtxDepth (withReducibleAndInstances (isDefEq a' b'))
+    let ctorBoth ← do
+      if (← isCtorHead a') then isCtorHead b' else pure false
+    let simpleBoth ← do
+      if (a'.isFVar || b'.isFVar || ctorBoth) && (← isSimpleExpr 4 a') then isSimpleExpr 4 b'
+      else pure false
+    return some (a'.isFVar, b'.isFVar, isRefl, ctorBoth, simpleBoth)
+  let some (aFVar, bFVar, isRefl, ctorBoth, simpleBoth) := info? | return some g
+  -- If one side is a free variable, substitute without unfolding the other side.
+  if aFVar then
+    let s ← saveState
     try
       let (_, g') ← substCore g h (symm := false) (tryToSkip := true)
       return some g'
-    catch _ =>
-      s.restore
-      try
-        let (_, g') ← substCore g h (symm := true) (tryToSkip := true)
-        return some g'
-      catch _ =>
-        s.restore
-        -- the same constructor on both sides: the equations of its arguments, each substituted
-        -- where it can be
-        try
-          match ← Lean.Meta.injection g h with
-          | .solved => return none
-          | .subgoal g' eqs _ =>
-            let mut cur := g'
-            for e in eqs do
-              let s2 ← saveState
-              try
-                let (_, g2) ← substCore cur e (symm := false) (tryToSkip := true)
-                cur := g2
-              catch _ =>
-                s2.restore
-                try
-                  let (_, g2) ← substCore cur e (symm := true) (tryToSkip := true)
-                  cur := g2
-                catch _ => s2.restore
-            return some cur
-        catch _ =>
-          s.restore
-          return some g
+    catch _ => s.restore
+  if bFVar then
+    let s ← saveState
+    try
+      let (_, g') ← substCore g h (symm := true) (tryToSkip := true)
+      return some g'
+    catch _ => s.restore
+  -- Reflexive or both sides built purely from simple constructors/scalars: `cases` is safe & fast.
+  if isRefl || simpleBoth then
+    let s ← saveState
+    try
+      let subgoals ← g.cases h
+      match subgoals[0]? with
+      | none => return none
+      | some sg => return some sg.mvarId
+    catch _ => s.restore
+  -- Both sides have constructor/scalar heads (possibly with non-simple fields): `injection` checks
+  -- top-level constructors / `noConfusion` and substitutes variable fields without unfolding fields.
+  if ctorBoth then
+    let s ← saveState
+    try
+      match ← Lean.Meta.injection g h with
+      | .solved => return none
+      | .subgoal g' eqs _ =>
+        let mut cur := g'
+        for e in eqs do
+          let s2 ← saveState
+          try
+            let (_, g2) ← substCore cur e (symm := false) (tryToSkip := true)
+            cur := g2
+          catch _ =>
+            s2.restore
+            try
+              let (_, g2) ← substCore cur e (symm := true) (tryToSkip := true)
+              cur := g2
+            catch _ => s2.restore
+        return some cur
+    catch _ => s.restore
+  return some g
 
 def findLocalByUserName (n : Name) : MetaM Expr := do
   match (← getLCtx).findFromUserName? n with
@@ -732,9 +803,9 @@ def provePre (ty0 : Expr) : TM Expr := timed "side condition" <| do
   let ty ← zetaLocals ty0
   if ty.isConstOf ``True then return mkConst ``True.intro
   if let some (_, a, b) := ty.eq? then
-    if (← isDefEq a b) then return ← mkExpectedTypeHint (← reflOf a) ty
+    if (← withReducibleAndInstances (isDefEq a b)) then return ← mkExpectedTypeHint (← reflOf a) ty
   if ty.isAppOfArity ``HEq 4 then
-    if (← isDefEq (ty.getArg! 1) (ty.getArg! 3)) then
+    if (← withReducibleAndInstances (isDefEq (ty.getArg! 1) (ty.getArg! 3))) then
       return ← mkExpectedTypeHint (← mkHEqRefl (ty.getArg! 1)) ty
   -- a hypothesis of the context, compared reducibly (at default transparency the unifier
   -- unfolds two different recursive functions to compare their applications)
@@ -751,6 +822,14 @@ def provePre (ty0 : Expr) : TM Expr := timed "side condition" <| do
         if (← withReducible (isDefEq a b')) then
           if (← withReducible (isDefEq b a')) then
             return ← mkExpectedTypeHint (← mkEqSymm decl.toExpr) ty0
+  -- Last resort: default-transparency reflexivity only when both sides are lightweight
+  if let some (_, a, b) := ty.eq? then
+    if (← isSimpleExpr 4 a) && (← isSimpleExpr 4 b) then
+      if (← isDefEq a b) then return ← mkExpectedTypeHint (← reflOf a) ty
+  if ty.isAppOfArity ``HEq 4 then
+    if (← isSimpleExpr 4 (ty.getArg! 1)) && (← isSimpleExpr 4 (ty.getArg! 3)) then
+      if (← isDefEq (ty.getArg! 1) (ty.getArg! 3)) then
+        return ← mkExpectedTypeHint (← mkHEqRefl (ty.getArg! 1)) ty
   failC "pre" m!"cannot prove the side condition {ty}"
 
 /-! ## Evaluation in step -/
@@ -1356,7 +1435,11 @@ def closeByContra (g : MVarId) : TM Bool := timed "excluded-case check" <| g.wit
       let hp := ms[ms.size - 1]!
       let pty ← instantiateMVars (← inferType hp)
       if let some (_, a, b) := pty.eq? then
-        if (← isDefEq a b) then
+        let eqOk ← do
+          if (← withReducibleAndInstances (isDefEq a b)) then pure true
+          else if (← isSimpleExpr 4 a) && (← isSimpleExpr 4 b) then isDefEq a b
+          else pure false
+        if eqOk then
           if (← isDefEq hp (← mkEqRefl a)) then
             let prf ← instantiateMVars (mkAppN decl.toExpr ms)
             unless prf.hasExprMVar do
@@ -2556,7 +2639,7 @@ def synthPW (r : RecFns) :
         target)
     -- its function relation, used at the arguments
     let (h, q) ← r.synth ρ ls t e
-    if (← isDefEq q target) then return (h, target)
+    if (← withReducibleAndInstances (isDefEq q target)) then return (h, target)
     let conv ← withLocalDeclD `fv valueTy fun fv =>
       withLocalDeclD `hfv (mkApp q fv).headBeta fun hfv => do
         mkLambdaFVars #[fv, hfv] (← funQOfArrow r xL xQ qRes xL.size 0 fv hfv)
@@ -2859,10 +2942,12 @@ def checkLam (r : RecFns) (g : MVarId) (e ls ρ t q : Expr) : TM Unit := do
           if decl.isImplementationDetail || decl.fvarId == x then continue
           let dT ← instantiateMVars decl.type
           if dT.isAppOfArity ``Not 1 then
-            if (← isDefEq (dT.getArg! 0) xT) then contra := some (mkApp decl.toExpr (mkFVar x))
+            if (← withReducibleAndInstances (isDefEq (dT.getArg! 0) xT)) then
+              contra := some (mkApp decl.toExpr (mkFVar x))
           else if xT.isAppOfArity ``Not 1 then
             if (← isProp dT) then
-              if (← isDefEq (xT.getArg! 0) dT) then contra := some (mkApp (mkFVar x) decl.toExpr)
+              if (← withReducibleAndInstances (isDefEq (xT.getArg! 0) dT)) then
+                contra := some (mkApp (mkFVar x) decl.toExpr)
         match contra with
         | some f =>
           g'.assign (← mkFalseElim (← g'.getType) f)
