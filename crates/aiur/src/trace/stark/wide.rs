@@ -1215,11 +1215,11 @@ fn check_degree_bounds(
 
 /// The largest log trace height of an outer system: `31 - log_blowup` for the
 /// transparent (unpinned `v6`) configuration, `31 - 1 - log_blowup` for the
-/// hiding one ([`super::zk::zk_max_log_degree`]).
+/// hiding one ([`zk::zk_max_log_degree`]).
 fn outer_max_log_degree(config: &WideOuterConfig) -> Result<usize, String> {
   let log_blowup = config.commitment.log_blowup;
   if config.is_zk {
-    super::zk::zk_max_log_degree(log_blowup)
+    zk::zk_max_log_degree(log_blowup)
   } else {
     Ok(multi_stark::types::v6_max_log_degree(log_blowup, false))
   }
