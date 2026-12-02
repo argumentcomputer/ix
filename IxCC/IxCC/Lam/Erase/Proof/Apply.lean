@@ -434,6 +434,13 @@ theorem wrap_sat {h : Head} {c : CId} {q : Profile} {body : Term} (hh : S.I.head
     refine (word_value_sim S hu hu' hF).congr (fun k => ?_) (fun k => ?_)
     · rw [Src.fire_word, forceAll_vals, Sem.Result.bind_ok]
     · rw [Lam.eval_prim, hevF k, Sem.Result.bind_ok]
+  | @array _ _ op _ _ _ _ _ _ _ _ _ body' ha hp hbf hbt hbind hr1 hr2 hr3 hbody =>
+    subst hargs hcx
+    obtain ⟨ys, hev, he', _, hfa, hnn, _, _⟩ := wrap_bind (P := S.L) (n := xs.length) hxv
+      hbind (by rw [map_fst_pair, List.take_of_length_le (by simp)]) ls body'
+    rw [List.take_of_length_le (by simp)] at hfa
+    exact (S.array_form ha hp hbf hbt he'.depth hfa (by simpa [headArity] using hlen) hnn
+      hr1 hr2 hr3 hbody).congr (fun _ => rfl) (fun k => hev k)
   | @natZero _ c' _ _ _ _ _ _ _ _ _ hd hz =>
     obtain ⟨_, _, _, _, _, hdz⟩ := wf.zeroPin hz
     rw [hd] at hdz
@@ -491,7 +498,7 @@ theorem wrap_sat {h : Head} {c : CId} {q : Profile} {body : Term} (hh : S.I.head
           Sem.Result.bind_ok, S.ctorResult_con hz hs]
       · rw [hev k, eval_evalList_single, hevF k, Sem.Result.bind_ok]
         rfl
-  | @ctorBox _ _ c' _ _ _ _ ind _ np nf _ _ _ fields hd hz hs hbind
+  | @ctorBox _ _ c' _ _ _ _ ind _ np nf _ _ _ fields hd hz hs hna hbind
       hfields hu =>
     subst hargs hcx
     have hlen' : xs.length = np + nf := by simpa [headArity, hd] using hlen
@@ -500,7 +507,7 @@ theorem wrap_sat {h : Head} {c : CId} {q : Profile} {body : Term} (hh : S.I.head
     obtain ⟨vsF, hevF, hkr, _⟩ := fields_vars (P := S.L) hfields he' hav (by rw [hprof]; rfl)
       (xs := xs.drop np) (wrap_varVals fun i hi _ => by simp [headReads, hd, hi])
     refine (SimUpTo.ok (VR.con (ls := ls) (ps := (xs.map .val).take np) hd (by simp; omega)
-      (by rw [← Input.unbox?_prof S.I ind _]; exact hu) hkr)).congr (fun k => ?_) (fun k => ?_)
+      (by rw [← Input.unbox?_prof S.I ind _]; exact hu) hna hkr)).congr (fun k => ?_) (fun k => ?_)
     · conv => lhs; rw [← List.take_append_drop np (xs.map Src.Slot.val)]
       rw [S.fire_ctor_split hd k ls (by simp; omega), ← List.map_drop, forceAll_vals,
         Sem.Result.bind_ok, S.ctorResult_con hz hs]
@@ -559,15 +566,25 @@ theorem wrap_sat {h : Head} {c : CId} {q : Profile} {body : Term} (hh : S.I.head
     exact (cases_unbox_form wf hlt hres hd hk hu he' (by rw [hprof]; exact hag) hag hfa
       (by simpa using hlc) hl (fun sig => by rw [hmin]; simp)
       hbody).congr (fun k => rfl) (fun k => hev k)
+  | @casesArr _ cx' c' r _ _ _ _ _ np _ nmin ni _ _ _ _ _ l body' hres
+      hd hbind hk hl _ ha his hp hbody =>
+    subst hargs hcx
+    have hlc : xs.length = np + 1 + ni + 1 + nmin := by simpa [headArity, hres, hd] using hlen
+    obtain ⟨ys, hev, he', _, hfa, _, hprof, _⟩ := wrap_bind (P := S.L) (n := xs.length) hxv
+      hbind (by rw [map_fst_zipIdx _ (fun ⟨_, _⟩ => rfl), List.take_of_length_le (by simp)]) ls
+      (.tick (.letE letC (.prim (.arr .toList) [cx'.lvl l]) body'))
+    rw [List.take_of_length_le (by simp)] at hfa
+    exact (cases_arr_form wf hlt hres hd hk ha his hp he' (by rw [hprof]; exact hag) hag hfa
+      (by simpa using hlc) hl hbody).congr (fun k => rfl) (fun k => hev k)
   | @casesOrd _ cx' c' r _ _ _ _ _ np _ nmin ni _ _ _ _ _ l alts hres
-      hd hbind hk hl hu halts =>
+      hd hbind hk hl hu hna halts =>
     subst hargs hcx
     have hlc : xs.length = np + 1 + ni + 1 + nmin := by simpa [headArity, hres, hd] using hlen
     obtain ⟨ys, hev, he', _, hfa, _, hprof, _⟩ := wrap_bind (P := S.L) (n := xs.length) hxv
       hbind (by rw [map_fst_zipIdx _ (fun ⟨_, _⟩ => rfl), List.take_of_length_le (by simp)]) ls
       (.tick (.case (cx'.lvl l) alts none))
     rw [List.take_of_length_le (by simp)] at hfa
-    exact (cases_ord_form wf hlt hres hd hk hu he' (by rw [hprof]; exact hag) hag hfa
+    exact (cases_ord_form wf hlt hres hd hk hu hna he' (by rw [hprof]; exact hag) hag hfa
       (by simpa using hlc) hl halts).congr (fun k => rfl) (fun k => hev k)
   | @recr _ _ r _ _ _ _ _ np nmot nmin ni _ _ _ _ _ g argTerms
       hd hbind _ hargsR hg =>
@@ -608,6 +625,43 @@ theorem wrap_fire {h : Head} {q : Profile} {inner : Term}
     refine (word_value_sim S hu hu' hxv).congr (fun k => ?_) (fun k => ?_)
     · rw [Src.fire_word, forceAll_vals, Sem.Result.bind_ok]
     · rw [Lam.eval_prim, ← hvl, evalList_lvls, Sem.Result.bind_ok]
+  | @array op bt bf body hop ha hp hbf hbt hbody =>
+    subst hop
+    have hi : inner = body := lams_inj _ e
+    subst hi
+    have hvl : vs.length = headArity S.I (.array op) := by rw [← hxv.length, hlen]
+    have hForm : FormArgs S.I S.G (.array op) ls (xs.map .val).reverse (vs.reverse.map .val)
+        ((List.range xs.length).map Ref.lvl) (xs.map .val) := by
+      refine ⟨by simp, fun i ref s hr hs _ => ?_⟩
+      simp only [List.getElem?_map, Option.map_eq_some_iff] at hr hs
+      obtain ⟨i', hi', rfl⟩ := hr
+      obtain ⟨rfl, hilt⟩ := range_getElem?_eq_some hi'
+      obtain ⟨x, hx, rfl⟩ := hs
+      obtain ⟨v, hv, hxv_i⟩ := hxv.get hx
+      refine RefSlot.lvl (by simp [← hxv.length]; exact hilt) ?_ hxv_i
+      rw [List.getElem?_map, List.getElem?_reverse (by simp [← hxv.length]; omega)]
+      simp only [List.length_map, List.length_reverse]
+      rw [show vs.length - 1 - (vs.length - 1 - i) = i by omega, hv]
+      rfl
+    have hRef : ∀ i, RefR S.I S.G (wrapCx q (headArity S.I (.array op)))
+        (((List.range xs.length).map Ref.lvl).getD i .box)
+        (if i < headArity S.I (.array op) then (wrapCx q (headArity S.I (.array op))).lvl i else .box) := by
+      intro i
+      by_cases hi : i < headArity S.I (.array op)
+      · have hix : i < xs.length := by omega
+        simp only [hi, ↓reduceIte, List.getD_eq_getElem?_getD, List.getElem?_map,
+          List.getElem?_range hix, Option.map_some, Option.getD_some]
+        exact RefR.lvl
+      · have hnone : ((List.range xs.length).map Ref.lvl)[i]? = none :=
+          List.getElem?_eq_none (by simp; omega)
+        simp only [hi, ↓reduceIte, List.getD_eq_getElem?_getD, hnone, Option.getD_none]
+        exact RefR.box
+    have hnn : ∀ i a, ((List.range xs.length).map Ref.lvl).getD i .box ≠ .name a := by
+      intro i a
+      rw [List.getD_eq_getElem?_getD, List.getElem?_map]
+      cases (List.range xs.length)[i]? <;> simp
+    exact S.array_form ha hp hbf hbt (by simp [wrapCx, hvl]) hForm (by simpa [headArity] using hlen)
+      hnn (hRef 1) (hRef 2) (hRef 3) hbody
   | @other c body hcls hhead hsat =>
     have hi : inner = body := lams_inj _ e
     subst hi
@@ -633,6 +687,7 @@ theorem apply_sim : S.ApplySim m := by
   | quot => exact hstuck (fun _ _ _ _ _ h => by cases h) (fun _ _ _ h => by cases h)
   | unboxed => exact hstuck (fun _ _ _ _ _ h => by cases h) (fun _ _ _ h => by cases h)
   | con => exact hstuck (fun _ _ _ _ _ h => by cases h) (fun _ _ _ h => by cases h)
+  | arr => exact hstuck (fun _ _ _ _ _ h => by cases h) (fun _ _ _ h => by cases h)
   | clo her hd hmo hml hag ht =>
     exact S.apply_clo_sim (fun m' h => (hlt m' h).tr) (VR.clo her hd hmo hml hag ht) hs
   | @pap h ls _ q inner vs hw hag hlt' hvals =>

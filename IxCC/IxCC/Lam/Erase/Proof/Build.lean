@@ -158,6 +158,8 @@ theorem sound_rootId (c : CId) :
     exact (sound_globalId _).imp fun g G h => .wrapper (by simp [Input.headOf, hr]) h
   · next w op _ hr =>
     exact (sound_globalId _).imp fun g G h => .wrapper (by simp [Input.headOf, hr]) h
+  · next op _ hr =>
+    exact (sound_globalId _).imp fun g G h => .wrapper (by simp [Input.headOf, hr]) h
   · next r' _ hr =>
     exact (sound_globalId _).imp fun g G h => .wrapper (by simp [Input.headOf, hr]) h
   · next hr hd =>
@@ -189,6 +191,7 @@ theorem erase_spec_run {p : Src.Program} {ch : Src.Relevance.Checked} {L : Progr
       ProgR (Input.ofProgram p ch) (fun key g => keyOf s key = some g) L ∧
       L.known = (Input.ofProgram p ch).lamKnown ∧
       (∀ s', p.known.natSucc = some s' → (Input.ofProgram p ch).kept s' [] 0 = true) ∧
+      ((Input.ofProgram p ch).hasArray = true → ArrayPinsOk (Input.ofProgram p ch)) ∧
       Forall2 (RootR (Input.ofProgram p ch) (fun key g => keyOf s key = some g))
         (Input.ofProgram p ch).roots L.roots := by
   unfold erase at h
@@ -203,24 +206,26 @@ theorem erase_spec_run {p : Src.Program} {ch : Src.Relevance.Checked} {L : Progr
     simp only [Except.ok.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, -⟩ := h
     refine ⟨s, hrun, ?_⟩
-    have main : ∀ (s₀ : St) (hk : ∀ s₁, p.known.natSucc = some s₁ →
-        (Input.ofProgram p ch).kept s₁ [] 0 = true),
+    have afterPins : ∀ (s₀ : St) (hk : ∀ s₁, p.known.natSucc = some s₁ →
+        (Input.ofProgram p ch).kept s₁ [] 0 = true)
+        (harr : (Input.ofProgram p ch).hasArray = true → ArrayPinsOk (Input.ofProgram p ch)),
         (do
           let roots ← List.mapM (rootId (Input.ofProgram p ch)) (Input.ofProgram p ch).roots
           loop (Input.ofProgram p ch) loopFuel
           registerRows (Input.ofProgram p ch)
             ((Input.ofProgram p ch).roots.flatMap (resultCtors (Input.ofProgram p ch)))
-          pure roots : M (List GlobalId)).run s₀ = .ok (roots, s) → s₀ = {} →
+          pure roots : M (List GlobalId)).run s₀ = .ok (roots, s) → CtorsOnly {} s₀ →
         IdsOk s ∧ ProgR (Input.ofProgram p ch) (fun key g => keyOf s key = some g)
             { globals := s.globals, size := s.next, roots,
               ctors := s.ctorOrder.reverse.filterMap s.ctors.get?,
               known := (Input.ofProgram p ch).lamKnown } ∧
           (Input.ofProgram p ch).lamKnown = (Input.ofProgram p ch).lamKnown ∧
           (∀ s₁, p.known.natSucc = some s₁ → (Input.ofProgram p ch).kept s₁ [] 0 = true) ∧
+          ((Input.ofProgram p ch).hasArray = true → ArrayPinsOk (Input.ofProgram p ch)) ∧
           Forall2 (RootR (Input.ofProgram p ch) (fun key g => keyOf s key = some g))
             (Input.ofProgram p ch).roots roots := by
-      intro s₀ hk e h0
-      subst h0
+      intro s₀ hk harr e h0
+      obtain ⟨cs₀, co₀, rfl⟩ := h0
       obtain ⟨rs, s_r, er, e'⟩ := Sound.bind_run e
       obtain ⟨_, s_l, el, e''⟩ := Sound.bind_run e'
       obtain ⟨_, s_w, ew, ep⟩ := Sound.bind_run e''
@@ -244,12 +249,47 @@ theorem erase_spec_run {p : Src.Program} {ch : Src.Relevance.Checked} {L : Progr
             · cases h
             · exact h
       obtain ⟨hinv', hfr, hbk, hkeys⟩ := loop_sound _ loopFuel s_r _ el hinv
-      refine ⟨hinv'.ids, fun key g hk => ?_, rfl, hk, ?_⟩
+      refine ⟨hinv'.ids, fun key g hk => ?_, rfl, hk, harr, ?_⟩
       · rcases hinv'.keys key g hk with ⟨gl, hgl, hkey, hB⟩ | hq | hq
         · exact ⟨gl, hgl, hkey, hB _ fun _ _ h => h⟩
         · rw [hfr] at hq; cases hq
         · rw [hbk] at hq; cases hq
       · exact hroots _ fun key g h => hkeys key g h
+    have main : ∀ (s₀ : St) (hk : ∀ s₁, p.known.natSucc = some s₁ →
+        (Input.ofProgram p ch).kept s₁ [] 0 = true),
+        (do
+          if (Input.ofProgram p ch).hasArray then
+            unless (Input.ofProgram p ch).arrayPinsOkB do
+              decline "erase-array" "native array lowering requires pinned Array.mk, List, and Bool"
+            registerArrayPins (Input.ofProgram p ch)
+          let roots ← List.mapM (rootId (Input.ofProgram p ch)) (Input.ofProgram p ch).roots
+          loop (Input.ofProgram p ch) loopFuel
+          registerRows (Input.ofProgram p ch)
+            ((Input.ofProgram p ch).roots.flatMap (resultCtors (Input.ofProgram p ch)))
+          pure roots : M (List GlobalId)).run s₀ = .ok (roots, s) → s₀ = {} →
+        IdsOk s ∧ ProgR (Input.ofProgram p ch) (fun key g => keyOf s key = some g)
+            { globals := s.globals, size := s.next, roots,
+              ctors := s.ctorOrder.reverse.filterMap s.ctors.get?,
+              known := (Input.ofProgram p ch).lamKnown } ∧
+          (Input.ofProgram p ch).lamKnown = (Input.ofProgram p ch).lamKnown ∧
+          (∀ s₁, p.known.natSucc = some s₁ → (Input.ofProgram p ch).kept s₁ [] 0 = true) ∧
+          ((Input.ofProgram p ch).hasArray = true → ArrayPinsOk (Input.ofProgram p ch)) ∧
+          Forall2 (RootR (Input.ofProgram p ch) (fun key g => keyOf s key = some g))
+            (Input.ofProgram p ch).roots roots := by
+      intro s₀ hk e h0
+      subst h0
+      by_cases hha : (Input.ofProgram p ch).hasArray = true
+      · simp only [hha, ↓reduceIte] at e
+        by_cases hpins : (Input.ofProgram p ch).arrayPinsOkB = true
+        · simp only [hpins, ↓reduceIte] at e
+          obtain ⟨_, s₁, e₁, e₂⟩ := Sound.bind_run e
+          exact afterPins s₁ hk (fun _ => arrayPinsOk_of_B hpins) e₂
+            (registerArrayPins_ctorsOnly _ e₁)
+        · simp only [hpins, Bool.false_eq_true, ↓reduceIte] at e
+          exact ((Sound.decline_bind (Q := fun _ _ => False) _ _ _ e).2 (fun _ _ => True)
+            fun _ _ _ => trivial).elim
+      · simp only [hha, Bool.false_eq_true, ↓reduceIte, pure_bind] at e
+        exact afterPins {} hk (fun h' => absurd h' hha) e (CtorsOnly.refl {})
     unfold Erase.run at hrun
     dsimp only at hrun
     split at hrun
@@ -279,8 +319,9 @@ theorem erase_spec {p : Src.Program} {ch : Src.Relevance.Checked} {L : Program} 
     ∃ G : Key.GKey → GlobalId → Prop, ProgR (Input.ofProgram p ch) G L ∧
       L.known = (Input.ofProgram p ch).lamKnown ∧
       (∀ s, p.known.natSucc = some s → (Input.ofProgram p ch).kept s [] 0 = true) ∧
+      ((Input.ofProgram p ch).hasArray = true → ArrayPinsOk (Input.ofProgram p ch)) ∧
       Forall2 (RootR (Input.ofProgram p ch) G) (Input.ofProgram p ch).roots L.roots := by
-  obtain ⟨s, -, -, hprog, hknown, hsucc, hroots⟩ := erase_spec_run h
-  exact ⟨_, hprog, hknown, hsucc, hroots⟩
+  obtain ⟨s, -, -, hprog, hknown, hsucc, harr, hroots⟩ := erase_spec_run h
+  exact ⟨_, hprog, hknown, hsucc, harr, hroots⟩
 
 end IxCC.Lam.Erase.Proof

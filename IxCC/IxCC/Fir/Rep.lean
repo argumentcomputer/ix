@@ -821,6 +821,7 @@ def mkArrayPrimSpec (arrKind : Src.ArrayRepKind) (op : Lam.Erase.Array.PinnedOp)
     pure [i0, i1, i2, i3, i4]
   match op with
   -- Array ops (orig param 0 is erased type α)
+  | .arr .mk => none
   | .arr .emptyWithCapacity =>
     some { op := .emptyCap, kind := arrKind, argIdx := (findPos? positions 1).toList }
   | .arr .size => (get1 1).map fun ps => { op := .size, kind := arrKind, argIdx := ps }

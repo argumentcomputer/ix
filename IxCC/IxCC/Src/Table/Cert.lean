@@ -83,7 +83,7 @@ def TableCert.keysOk (size : Nat) (t : TableCert) : Bool :=
 def entryOf (cfg : Config) (p : Program) (f : CId) : Entry → Except String Resolve
   | .prim op => do checkPrim p f op cfg.prims; pure (.prim op)
   | .word w op thm => do checkWord cfg p f w op thm; pure (.word w op thm)
-  | .array op thm => do checkArrayOp ArrayPins.fixed p f op thm; pure (.array op thm)
+  | .array op thm => do checkArrayEntry ArrayPins.fixed p f op thm; pure (.array op thm)
   | .limb op thm => do checkLimb cfg p cfg.limbPins f op thm; pure (.limb op thm)
   | .csimp g thm => checkCsimp p f g thm
   | .eqn thm => checkEqn p f thm

@@ -115,6 +115,60 @@ theorem ruleAlt_wf {r : CId} {q : Profile} {base : Nat} {ind : CId} {j : Nat} {r
     exact Nat.add_lt_add_left (rank_lt I hk (List.mem_range.1 hi)) _
   · cases hs
 
+/-- `arrayPrimTerm` is well formed when its three argument terms are well formed and its `Bool`
+keys are registered. -/
+theorem arrayPrimTerm_wf {depth : Nat} {op : Src.ArrayOp} {bt bf : CId} {v1 v2 v3 body : Term}
+    (hp : ArrayPinsOk I) (hbf : I.known.boolFalse = some bf) (hbt : I.known.boolTrue = some bt)
+    (hbody : arrayPrimTerm bt bf op v1 v2 v3 = some body)
+    (h1 : Term.WF S depth v1) (h2 : Term.WF S depth v2) (h3 : Term.WF S depth v3)
+    (hr : RegT T body) : Term.WF S depth body := by
+  have hbfEq : bf = hp.bf := by rw [hp.hBf] at hbf; cases hbf; rfl
+  have hbtEq : bt = hp.bt := by rw [hp.hBt] at hbt; cases hbt; rfl
+  subst hbfEq; subst hbtEq
+  have boolArity : ∀ {c : CId}, (I.known.boolFalse = some c ∨ I.known.boolTrue = some c) →
+      (∃ n, T (.src c) n) → S.arity? (.src c) = some 0 := by
+    intro c hc ⟨n, hn⟩
+    have hdb : ∃ sf lv B cidx np ty, I.decl? c = some (.ctor sf lv B cidx np 0 ty) := by
+      rcases hc with h | h
+      · obtain ⟨sf, lv, B, np, ty, hd, _⟩ := E.wf.boolFalse h; exact ⟨sf, lv, B, 0, np, ty, hd⟩
+      · obtain ⟨sf, lv, B, np, ty, hd, _⟩ := E.wf.boolTrue h; exact ⟨sf, lv, B, 1, np, ty, hd⟩
+    obtain ⟨sf, lv, B, cidx, np, ty, hd⟩ := hdb
+    have hne : ∀ d, (I.known.decIsFalse = some d ∨ I.known.decIsTrue = some d) → d ≠ c := by
+      intro d hdd e; subst e
+      exact E.wf.decOther hdd (hc.elim .inl fun h => .inr (.inl h)) hd hd rfl
+    have hal : I.ctorKey c = .src c := by
+      simp [Input.ctorKey, alias_of_notDec (fun d h => hne d (.inl h)) (fun d h => hne d (.inr h))]
+    rw [← hal] at hn ⊢
+    simpa [Input.keptCount, Input.rank] using E.ctor_arity hd hn []
+  cases op with
+  | mk | emptyWithCapacity | size | pop =>
+    simp only [arrayPrimTerm, Option.some.injEq] at hbody; subst hbody
+    exact ⟨by simp [Prim.arity, Src.ArrOp.arity], ⟨h1, trivial⟩⟩
+  | push | getInternal =>
+    simp only [arrayPrimTerm, Option.some.injEq] at hbody; subst hbody
+    exact ⟨by simp [Prim.arity, Src.ArrOp.arity], ⟨h1, h2, trivial⟩⟩
+  | getD =>
+    simp only [arrayPrimTerm, Option.some.injEq] at hbody; subst hbody
+    cases hr with
+    | case _ hk _ _ =>
+      have hbtA := boolArity (.inr hp.hBt) (hk (.src hp.bt) 0 _ List.mem_cons_self)
+      have hbfA := boolArity (.inl hp.hBf) (hk (.src hp.bf) 0 _ (List.mem_cons_of_mem _ List.mem_cons_self))
+      have hnd : ([Key.CtorKey.src hp.bt, Key.CtorKey.src hp.bf]).Nodup := by
+        simp [hp.neBfBt.symm]
+      exact ⟨⟨rfl, ⟨h2, ⟨rfl, ⟨h1, trivial⟩⟩, trivial⟩⟩,
+        ⟨hbtA, ⟨rfl, ⟨h1, h2, trivial⟩⟩, hbfA, h3, trivial⟩, hnd, trivial⟩
+  | set | setIfInBounds =>
+    simp only [arrayPrimTerm, Option.some.injEq] at hbody; subst hbody
+    cases hr with
+    | case _ hk _ _ =>
+      have hbtA := boolArity (.inr hp.hBt) (hk (.src hp.bt) 0 _ List.mem_cons_self)
+      have hbfA := boolArity (.inl hp.hBf) (hk (.src hp.bf) 0 _ (List.mem_cons_of_mem _ List.mem_cons_self))
+      have hnd : ([Key.CtorKey.src hp.bt, Key.CtorKey.src hp.bf]).Nodup := by
+        simp [hp.neBfBt.symm]
+      exact ⟨⟨rfl, ⟨h2, ⟨rfl, ⟨h1, trivial⟩⟩, trivial⟩⟩,
+        ⟨hbtA, ⟨rfl, ⟨h1, h2, h3, trivial⟩⟩, hbfA, h1, trivial⟩, hnd, trivial⟩
+  | extract | copySlice | swap => simp [arrayPrimTerm] at hbody
+
 mutual
 
 theorem tr_wf : ∀ {cx : Cx} {t : Src.Term} {t' : Term}, TR I G cx t t' → CxOk cx → RegT T t' →
@@ -137,8 +191,12 @@ theorem tr_wf : ∀ {cx : Cx} {t : Src.Term} {t' : Term}, TR I G cx t t' → CxO
   | _, _, _, .projDrop he _ _ _ _, hcx, hr => by
     cases hr with
     | letE hre _ => exact ⟨tr_wf he hcx hre, trivial⟩
+  | _, _, _, .projArr he _ _ _ _ _ _ _, hcx, hr => by
+    cases hr with
+    | prim hra =>
+      exact ⟨rfl, ⟨tr_wf he hcx (hra _ List.mem_cons_self), trivial⟩⟩
   | _, _, _, .projUnbox he _ _ _ _ _, hcx, hr => tr_wf he hcx hr
-  | _, _, _, .projKey (i := i) (k := k) he _ hf hcls hdrop _ hd, hcx, hr => by
+  | _, _, _, .projKey (i := i) (k := k) he _ hf hcls hdrop _ _ hd, hcx, hr => by
     cases hr with
     | proj hk hre =>
       obtain ⟨n, hn⟩ := hk
@@ -261,6 +319,42 @@ theorem satR_wf : ∀ {cx : Cx} {h : Head} {q : Profile} {args : List Src.Term.A
       refine ⟨by simp [h₂, hlen, headArity, Prim.arity], (wfList_iff).2 fun a ha' => ?_⟩
       obtain ⟨b, hb, rfl⟩ := List.mem_map.1 ha'
       exact h₁ b hb
+  | _, _, _, _, _, .array (op := op) (bt := bt) (bf := bf) (v1 := v1) (v2 := v2) (v3 := v3)
+      (body := body) _ hp hbf hbt hb hr1 hr2 hr3 hbody, hcx, _, hr => by
+    obtain ⟨hrl, hrb⟩ := RegT.wrapLets_inv hr
+    have hB := bindR_wf hb hcx hrl
+    have hneName : ∀ {xs : List (Src.Term.Arg × Bool)} {cx₀ cx₁ : Cx} {ls : List Term}
+        {rs : List Ref}, BindR I G cx₀ xs ls rs cx₁ → (∀ p ∈ xs, p.2 = false) →
+        ∀ i a, rs.getD i .box ≠ .name a := by
+      let rec go : ∀ {xs : List (Src.Term.Arg × Bool)} {cx₀ cx₁ : Cx} {ls : List Term}
+          {rs : List Ref}, BindR I G cx₀ xs ls rs cx₁ → (∀ p ∈ xs, p.2 = false) →
+          ∀ i a, rs.getD i .box ≠ .name a
+        | _, _, _, _, _, .nil, _, i, a => by simp [List.getD]
+        | _, _, _, _, _, .irr _ hrest, hfalse, i, a => by
+          cases i with
+          | zero => simp
+          | succ i => exact go hrest (fun p hp => hfalse p (List.mem_cons_of_mem _ hp)) i a
+        | _, _, _, _, _, .name _ _, hfalse, _, _ => by
+          have := hfalse _ List.mem_cons_self
+          cases this
+        | _, _, _, _, _, .strict _ _ hrest, hfalse, i, a => by
+          cases i with
+          | zero => simp
+          | succ i => exact go hrest (fun p hp => hfalse p (List.mem_cons_of_mem _ hp)) i a
+      exact @go
+    have hnn := hneName hb (fun p hp => by obtain ⟨a, _, rfl⟩ := List.mem_map.1 hp; rfl)
+    have hregOf : ∀ {cx₁ : Cx} {r : Ref} {v : Term}, RefR I G cx₁ r v →
+        (∀ a, r ≠ Ref.name a) → RegT T v := by
+      intro _ r v hrv hni
+      cases hrv with
+      | box => exact .box
+      | lvl => exact .var _
+      | name _ => exact absurd rfl (hni _)
+    exact hB.wrap (arrayPrimTerm_wf E hp hbf hbt hbody
+      (refR_wf hr1 (hB.cxOk hcx) (fun l hl => hB.refsLt l (mem_of_getD_lvl hl)) (hregOf hr1 (hnn 1)))
+      (refR_wf hr2 (hB.cxOk hcx) (fun l hl => hB.refsLt l (mem_of_getD_lvl hl)) (hregOf hr2 (hnn 2)))
+      (refR_wf hr3 (hB.cxOk hcx) (fun l hl => hB.refsLt l (mem_of_getD_lvl hl)) (hregOf hr3 (hnn 3)))
+      hrb)
   | _, _, _, _, _, .natZero _ _, _, _, _ => trivial
   | _, _, _, _, _, .natSucc hd _ hs hb hf, hcx, hlen, hr => by
     obtain ⟨hrl, hrb⟩ := RegT.wrapLets_inv hr
@@ -288,7 +382,7 @@ theorem satR_wf : ∀ {cx : Cx} {h : Head} {q : Profile} {args : List Src.Term.A
       cases hf with
       | head => exact hrb
       | tail _ h => cases h).1 _ List.mem_cons_self)
-  | _, _, q, args, _, .ctorBox (c := c) (np := np) (nf := nf) hd _ _ hb hF _, hcx, hlen, hr => by
+  | _, _, q, args, _, .ctorBox (c := c) (np := np) (nf := nf) hd _ _ _ hb hF _, hcx, hlen, hr => by
     obtain ⟨hrl, hrb⟩ := RegT.wrapLets_inv hr
     have hB := bindR_wf hb hcx hrl
     refine hB.wrap ?_
@@ -356,7 +450,20 @@ theorem satR_wf : ∀ {cx : Cx} {h : Head} {q : Profile} {args : List Src.Term.A
       · cases hs
         exact hB.refsLt _ (mem_of_getD_lvl hmaj)
       · cases hs
-  | _, _, _, _, _, .casesOrd _ _ hb _ hmaj _ halts, hcx, _, hr => by
+  | _, _, _, _, _, .casesArr _ _ hb _ hmaj _ _ _ _ hm, hcx, _, hr => by
+    obtain ⟨hrl, hrb⟩ := RegT.wrapLets_inv hr
+    have hB := bindR_wf hb hcx hrl
+    refine hB.wrap ?_
+    cases hrb with
+    | tick hrb =>
+      cases hrb with
+      | letE _ hrm =>
+        refine ⟨⟨rfl, ⟨wf_lvl (hB.refsLt _ (mem_of_getD_lvl hmaj)), trivial⟩⟩, ?_⟩
+        refine minorR_wf hm ((hB.cxOk hcx).extra 1)
+          (fun l hl => Nat.lt_of_lt_of_le (hB.refsLt l (mem_of_getD_lvl hl)) (Nat.le_add_right _ _))
+          (fun l hl => by simp only [List.mem_singleton, Option.some.injEq] at hl; subst hl; simp [Cx.extra])
+          hrm
+  | _, _, _, _, _, .casesOrd _ _ hb _ hmaj _ _ halts, hcx, _, hr => by
     obtain ⟨hrl, hrb⟩ := RegT.wrapLets_inv hr
     have hB := bindR_wf hb hcx hrl
     refine hB.wrap ?_

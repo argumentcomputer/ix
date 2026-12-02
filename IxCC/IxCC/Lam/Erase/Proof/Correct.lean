@@ -33,8 +33,8 @@ theorem erase_correct {p : Src.Program} {ch : Src.Relevance.Checked} {L : Progra
           Sim (VR (Input.ofProgram p ch) G) id (fun k => Src.run p k c xs)
             (fun k => Lam.run L k g xs'))
       (p.roots.map (·.2)) L.roots := by
-  obtain ⟨G, hprog, hknown, hsucc, hroots⟩ := erase_spec h
-  let S : Setting := ⟨p, ch, L, G, hprog, hknown, hsucc⟩
+  obtain ⟨G, hprog, hknown, hsucc, harr, hroots⟩ := erase_spec h
+  let S : Setting := ⟨p, ch, L, G, hprog, hknown, hsucc, harr⟩
   exact ⟨G, Forall2.imp (fun c g hr xs xs' hx =>
     Setting.run_correct (S := S) (erase_progWF h) hr hx) hroots⟩
 
@@ -59,10 +59,28 @@ theorem eraseVal_con (c : CId) (ls : Levels) (ps : List Src.Slot) (fs : List Src
       | some (.ctor _ _ ind _ _ _ _) =>
         match I.unbox? ind (Profile.normalize (Src.profileOf ls) (I.lvls c)) with
         | some j => eraseNth I j fs
-        | none => (eraseKept I c (Profile.normalize (Src.profileOf ls) (I.lvls c)) 0 fs).map
-            (.con (I.ctorKey c))
+        | none =>
+          if I.hasArray && I.known.arrayMk == some c then
+            match fs with
+            | [] => none
+            | [_] =>
+              if ls == [0] then
+                match I.known.listNil, I.known.listCons with
+                | some cNil, some cCons =>
+                  (eraseNth I 0 fs).bind fun l' =>
+                    (Val.asList (.src cNil) (.src cCons) l').map (.con .arr)
+                | _, _ => none
+              else none
+            | _ :: _ :: _ => none
+          else (eraseKept I c (Profile.normalize (Src.profileOf ls) (I.lvls c)) 0 fs).map
+              (.con (I.ctorKey c))
       | _ => none := by
-  rw [eraseVal]; rfl
+  cases fs with
+  | nil => rw [eraseVal]; rfl
+  | cons a rest =>
+    cases rest with
+    | nil => rw [eraseVal]; rfl
+    | cons b rest' => rw [eraseVal]; rfl
 
 mutual
 
@@ -82,14 +100,47 @@ theorem vr_eraseVal : ∀ {v : Src.Value} {v' : Val}, VR I G v v' → ∀ {w : V
     dsimp only at h
     rw [eraseNth_of_getElem? hj] at h
     exact vr_eraseVal ha h
-  | _, _, .con (c := c) hd _ hu hk, w, h => by
+  | _, _, .con (c := c) hd _ hu hna hk, w, h => by
     rw [eraseVal_con, hd] at h
     dsimp only at h
     rw [Input.unbox?_prof, hu] at h
     dsimp only at h
-    simp only [Option.map_eq_some_iff] at h
+    have hf : (I.hasArray && I.known.arrayMk == some c) = false := by
+      cases ha : I.hasArray with
+      | false => rfl
+      | true =>
+        cases heq : (I.known.arrayMk == some c) with
+        | false => rfl
+        | true => exact absurd (beq_iff_eq.1 heq) (hna ha)
+    rw [hf] at h
+    simp only [Bool.false_eq_true, ↓reduceIte, Option.map_eq_some_iff] at h
     obtain ⟨fs'', hfs, rfl⟩ := h
     rw [keptR_eraseKept hk hfs]
+  | _, _, .arr (c := c) ha hp hmk hls _ hl has, w, h => by
+    rw [hp.hMk] at hmk; cases hmk
+    obtain ⟨_, _, _, hdMk⟩ := hp.dMk
+    rw [eraseVal_con, hdMk] at h
+    dsimp only at h
+    rw [Input.unbox?_prof, hp.noUnboxArr] at h
+    dsimp only at h
+    have hbeq : (I.known.arrayMk == some hp.cMk) = true := by
+      rw [hp.hMk]; exact beq_iff_eq.2 rfl
+    rw [ha, hbeq, hls] at h
+    simp only [Bool.and_self, ↓reduceIte] at h
+    have hlsEq : (([0] : Levels) == [0]) = true := rfl
+    rw [hlsEq] at h
+    simp only [↓reduceIte] at h
+    rw [hp.hNil, hp.hCons] at h
+    dsimp only at h
+    rw [eraseNth_of_getElem? (j := 0) rfl] at h
+    cases he : eraseVal I _ with
+    | none => rw [he] at h; cases h
+    | some l'' =>
+      rw [he] at h
+      have hlEq := vr_eraseVal hl he
+      subst hlEq
+      simp only [Option.bind_some, has, Option.map_some, Option.some.injEq] at h
+      exact h.symm
   | _, _, .clo .., _, h => by rw [eraseVal] at h; cases h
   | _, _, .pap .., _, h => by rw [eraseVal] at h; cases h
 
@@ -185,11 +236,20 @@ theorem vr_obs : ∀ {v : Src.Value} {v' : Val}, VR I G v v' → (eraseVal I v).
     dsimp only
     rw [eraseNth_of_getElem? hj]
     exact vr_obs ha
-  | _, _, .con (c := c) (ls := ls) hd _ hu hk => by
+  | _, _, .con (c := c) (ls := ls) hd _ hu hna hk => by
     rw [eraseVal_con, hd]
     dsimp only
     rw [Input.unbox?_prof, hu]
     dsimp only
+    have hf : (I.hasArray && I.known.arrayMk == some c) = false := by
+      cases ha : I.hasArray with
+      | false => rfl
+      | true =>
+        cases heq : (I.known.arrayMk == some c) with
+        | false => rfl
+        | true => exact absurd (beq_iff_eq.1 heq) (hna ha)
+    rw [hf]
+    simp only [Bool.false_eq_true, ↓reduceIte]
     have := keptR_obs hk (q := Profile.normalize (Src.profileOf ls) (I.lvls c))
     cases he : eraseKept I c (Profile.normalize (Src.profileOf ls) (I.lvls c)) 0 _ with
     | none =>
@@ -202,6 +262,27 @@ theorem vr_obs : ∀ {v : Src.Value} {v' : Val}, VR I G v v' → (eraseVal I v).
       simp only [Option.map_some, Option.bind_some, Input.ctorKey, obsV]
       rw [← this]
       rfl
+  | _, _, .arr (c := c) ha hp hmk hls _ _ _ => by
+    rw [hp.hMk] at hmk; cases hmk
+    obtain ⟨_, _, _, hdMk⟩ := hp.dMk
+    rw [eraseVal_con, hdMk]
+    dsimp only
+    rw [Input.unbox?_prof, hp.noUnboxArr]
+    dsimp only
+    have hbeq : (I.known.arrayMk == some hp.cMk) = true := by
+      rw [hp.hMk]; exact beq_iff_eq.2 rfl
+    rw [ha, hbeq, hls]
+    simp only [Bool.and_self, ↓reduceIte]
+    have hlsEq : (([0] : Levels) == [0]) = true := rfl
+    rw [hlsEq]
+    simp only [↓reduceIte]
+    rw [hp.hNil, hp.hCons]
+    dsimp only
+    rw [eraseNth_of_getElem? (j := 0) rfl]
+    cases eraseVal I _ with
+    | none => simp [obsV]
+    | some l'' =>
+      cases Val.asList (.src hp.cNil) (.src hp.cCons) l'' <;> simp [obsV]
   | _, _, .clo .. => by rw [eraseVal]; rfl
   | _, _, .pap .. => by rw [eraseVal]; rfl
 

@@ -207,12 +207,15 @@ def mkProd? (p : Program) (cA cB : CId) (va vb : Value) : Option Value := do
   let sB : Slot := .val (.irr (some (.const cB [])) [] [])
   pure (.con pm [0, 0] [sA, sB] [va, vb])
 
-/-- Relevant argument slots forced by F6a (excluding arg 0 `α` and `.set`'s proof arg 4). -/
+/-- Relevant argument slots forced by F6a (excluding arg 0 `α`, `.set`'s proof arg 4,
+and `.getInternal`'s proof arg 3). -/
 def arrayForceSlots (op : ArrayOp) : List Slot → Option (Slot × List Slot)
   | sα :: rest =>
     match op, rest with
     | .set, [sa, si, sv, _] => some (sα, [sa, si, sv])
     | .set, _ => none
+    | .getInternal, [sa, si, _] => some (sα, [sa, si])
+    | .getInternal, _ => none
     | _, _ => some (sα, rest)
   | [] => none
 
@@ -229,6 +232,10 @@ def arrayValue (p : Program) (op : ArrayOp) (ls : Levels) (sα : Slot) (vs : Lis
     Result Value :=
   if ls != [0] then .stuck
   else match op, vs with
+    | .mk, [l] =>
+      match p.asList? l with
+      | some xs => Result.ofOption (p.mkArray? sα xs)
+      | none => .stuck
     | .emptyWithCapacity, [.lit _] => Result.ofOption (p.mkArray? sα [])
     | .size, [a] =>
       match p.asArray? a with
@@ -253,6 +260,13 @@ def arrayValue (p : Program) (op : ArrayOp) (ls : Levels) (sα : Slot) (vs : Lis
     | .set, [a, .lit i, v] =>
       match p.asArray? a with
       | some xs => Result.ofOption (p.mkArray? sα (xs.set i v))
+      | none => .stuck
+    | .getInternal, [a, .lit i] =>
+      match p.asArray? a with
+      | some xs =>
+        match xs[i]? with
+        | some x => .ok x
+        | none => .trap
       | none => .stuck
     | _, _ => .stuck
 

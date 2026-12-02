@@ -131,7 +131,17 @@ theorem recStarR_wf {r : CId} {q : Profile} {t : Term} (h : RecStarR I G r q t) 
           | empty => cases hk
       have := E.wf.recKindIdx hd hkind i hsrc
       omega
-  | ord hd _ _ halts =>
+  | arr hd _ _ _ _ _ _ _ _ _ hb =>
+    refine wf_lams ?_
+    rw [Nat.zero_add, recModes_length]
+    have hrb := RegT.lams_inv hr
+    cases hrb with
+    | letE _ hbody =>
+      refine ⟨⟨rfl, ⟨show 0 < _ by omega, trivial⟩⟩, ?_⟩
+      exact ruleBodyR_wf E hb (by omega)
+        (fun l hl => by simp only [List.mem_singleton, Option.some.injEq] at hl; subst hl; omega)
+        hbody
+  | ord hd _ _ _ halts =>
     refine wf_lams ?_
     rw [Nat.zero_add, recModes_length]
     have hrb := RegT.lams_inv hr
@@ -155,6 +165,17 @@ theorem wrapR_wf {h : Head} {q : Profile} {t : Term} (hw : WrapR I G h q t) (hr 
     refine ⟨by simp [headArity, Prim.arity], (wfList_iff).2 fun a ha => ?_⟩
     obtain ⟨i, hi, rfl⟩ := List.mem_map.1 ha
     exact wf_lvl (cx := wrapCx q _) (List.mem_range.1 hi)
+  | array e _ hp hbf hbt hbody =>
+    subst e
+    refine wf_lams ?_
+    rw [Nat.zero_add, List.length_replicate]
+    have hwfLvl : ∀ (a i : Nat), Term.WF S a
+        (if i < a then (wrapCx q a).lvl i else .box) := by
+      intro a i
+      split
+      · next hi => exact wf_lvl (cx := wrapCx q a) hi
+      · trivial
+    exact arrayPrimTerm_wf E hp hbf hbt hbody (hwfLvl _ 1) (hwfLvl _ 2) (hwfLvl _ 3) (RegT.lams_inv hr)
   | other _ _ hs =>
     refine wf_lams ?_
     rw [Nat.zero_add, List.length_replicate]

@@ -1,6 +1,7 @@
 import IxCC.Lam.Erase.Proof.BuildArgs
 import IxCC.Lam.Erase.Proof.Bind
 import IxCC.Lam.Erase.Proof.Word
+import IxCC.Lam.Erase.Proof.Array
 
 /-! # Erasure's saturated forms meet their specification
 
@@ -178,6 +179,30 @@ theorem sound_wordForm (cx : Cx) (w : Src.Width) (op : Src.WordOp) (q : Profile)
   exact Sound.bind (sound_strictArgs hrec cx args) fun _ =>
     Sound.pure fun _ h => .word (wordUnboxAt_of_B hc.1) (wordUnboxAt_of_B hc.2) h
 
+theorem sound_arrayForm (cx : Cx) (op : Src.ArrayOp) (q : Profile) (args : List Src.Term.Arg) :
+    Sound (arrayForm I rec cx op args) fun t G => SatR I G cx (.array op) q args t := by
+  unfold arrayForm
+  dsimp only
+  refine Sound.ite (fun hc => ?_) fun _ => Sound.decline_bind
+  simp only [Bool.and_eq_true] at hc
+  obtain ⟨ha, hpB⟩ := hc
+  have hp := arrayPinsOk_of_B hpB
+  split
+  · next bf hbf =>
+    split
+    · next bt hbt =>
+      refine Sound.bind (sound_registerArrayPins I) fun _ =>
+        Sound.bind (sound_bindArgs hrec cx _) fun ⟨lets, refs, cx'⟩ =>
+          Sound.bind (sound_refTerm hrec cx' _) fun v1 =>
+            Sound.bind (sound_refTerm hrec cx' _) fun v2 =>
+              Sound.bind (sound_refTerm hrec cx' _) fun v3 => ?_
+      split
+      · next body hbody =>
+        exact Sound.pure fun _ hr3 hr2 hr1 hb _ => .array ha hp hbf hbt hb hr1 hr2 hr3 hbody
+      · exact Sound.decline
+    · exact Sound.decline
+  · exact Sound.decline
+
 theorem sound_quotMkForm (cx : Cx) (c : CId) (q : Profile) (args : List Src.Term.Arg) :
     Sound (quotMkForm rec cx args) fun t G => SatR I G cx (.quotMk c) q args t := by
   unfold quotMkForm
@@ -227,7 +252,12 @@ theorem sound_ctorForm (cx : Cx) (c : CId) (q : Profile) (args : List Src.Term.A
             · exact Sound.decline_bind
             · next hr =>
               exact Sound.pure fun _ => .inr ⟨hk', by simpa using hr, rfl⟩
-        · split
+        · refine Sound.ite (fun _ => Sound.decline) fun hna => ?_
+          have hna' : I.hasArray = true → I.known.arrayMk ≠ some c := by
+            intro ha hmk
+            apply hna
+            simp [ha, hmk]
+          split
           · next j hu =>
             split
             · next f =>
@@ -235,7 +265,7 @@ theorem sound_ctorForm (cx : Cx) (c : CId) (q : Profile) (args : List Src.Term.A
             · exact Sound.decline
           · next hu =>
             exact Sound.bind (sound_registerCtor _ _ _) fun _ =>
-              Sound.pure fun _ _ hF hb => .ctorBox hd hz' hs' hb hF hu
+              Sound.pure fun _ _ hF hb => .ctorBox hd hz' hs' hna' hb hF hu
   · exact Sound.decline
 
 theorem sound_casesForm (cx : Cx) (c r : CId) (q : Profile) (args : List Src.Term.Arg)
@@ -275,24 +305,43 @@ theorem sound_casesForm (cx : Cx) (c r : CId) (q : Profile) (args : List Src.Ter
             cases h : I.unbox? ind q with
             | none => rfl
             | some j => exact (hu j h).elim
-          refine Sound.bind (sound_refTerm hrec cx' _) fun scrut =>
-            Sound.bind (sound_alts (I := I) (cx := cx') (r := r) (q := q) (ind := ind) (refs := refs)
-              (mbase := np + 1 + ni + 1) (fun rule j => ?_) rules 0) fun alts =>
-                Sound.bind (Sound.pure (Q := fun b _ => b = (scrut.case alts none).tick)
-                  fun _ => rfl) fun body => Sound.pure fun G hbody halts hsc hb => ?_
-          · dsimp only
-            exact Sound.bind (sound_ruleAlt I r q cx'.depth ind j rule) fun ⟨key, arity, fields⟩ =>
-              Sound.bind (sound_minorApp hrec _ _ _) fun body =>
-                Sound.pure fun _ hm ha => ⟨key, arity, fields, body, rfl, ha, hm⟩
-          · subst hbody
+          refine Sound.ite (fun harr => ?_) fun hna => ?_
+          · simp only [Bool.and_eq_true] at harr
+            obtain ⟨ha, his⟩ := harr
+            refine Sound.ite (fun hpB => ?_) fun _ => Sound.decline_bind
+            have hp := arrayPinsOk_of_B hpB
+            refine Sound.bind (sound_registerArrayPins I) fun _ =>
+              Sound.bind (sound_refTerm hrec cx' _) fun scrut =>
+                Sound.bind (sound_minorApp hrec _ _ _) fun body =>
+                  Sound.pure fun G hm hsc _ hb => ?_
             generalize hmj : refs.getD (np + 1 + ni) Ref.box = major at hsc hmaj
             cases hsc with
             | box => exact absurd rfl hmaj
-            | lvl => exact .casesOrd hres hd hb hk hmj hu' halts
+            | lvl => exact .casesArr hres hd hb hk hmj hu' ha his hp hm
             | name _ =>
               obtain ⟨x, hx⟩ := hb.getD_name_zipIdx hmj
               simp only [decide_eq_true_eq] at hx
               omega
+          · have hna' : ¬ (I.hasArray = true ∧ I.isArrayInd ind = true) := fun ⟨h1, h2⟩ =>
+              hna (by simp [h1, h2])
+            refine Sound.bind (sound_refTerm hrec cx' _) fun scrut =>
+              Sound.bind (sound_alts (I := I) (cx := cx') (r := r) (q := q) (ind := ind) (refs := refs)
+                (mbase := np + 1 + ni + 1) (fun rule j => ?_) rules 0) fun alts =>
+                  Sound.bind (Sound.pure (Q := fun b _ => b = (scrut.case alts none).tick)
+                    fun _ => rfl) fun body => Sound.pure fun G hbody halts hsc hb => ?_
+            · dsimp only
+              exact Sound.bind (sound_ruleAlt I r q cx'.depth ind j rule) fun ⟨key, arity, fields⟩ =>
+                Sound.bind (sound_minorApp hrec _ _ _) fun body =>
+                  Sound.pure fun _ hm ha => ⟨key, arity, fields, body, rfl, ha, hm⟩
+            · subst hbody
+              generalize hmj : refs.getD (np + 1 + ni) Ref.box = major at hsc hmaj
+              cases hsc with
+              | box => exact absurd rfl hmaj
+              | lvl => exact .casesOrd hres hd hb hk hmj hu' hna' halts
+              | name _ =>
+                obtain ⟨x, hx⟩ := hb.getD_name_zipIdx hmj
+                simp only [decide_eq_true_eq] at hx
+                omega
     · exact Sound.decline_bind
   · exact Sound.decline
 
@@ -372,7 +421,8 @@ theorem sound_saturated (cx : Cx) (h : Head) (q : Profile) (args : List Src.Term
   cases h with
   | prim op => exact sound_primForm hrec cx op q args
   | word w op => exact sound_wordForm hrec cx w op q args
-  | array _ | limb _ => exact Sound.decline
+  | array op => exact sound_arrayForm hrec cx op q args
+  | limb _ => exact Sound.decline
   | ctor c => exact sound_ctorForm hrec cx c q args
   | quotMk c => exact sound_quotMkForm hrec cx c q args
   | quotLift c => exact sound_quotLiftForm hrec cx c q args

@@ -323,6 +323,45 @@ def registerBool : M Unit := do
     if let some c := c then
       if let some (.ctor _ _ _ cidx _ _ _) := I.decl? c then registerCtor c cidx 0
 
+/-- Register the pinned `Bool` and `List` constructor rows needed by native array
+lowering (`listPinsOk` and `listLayoutMatches`). -/
+def registerArrayPins : M Unit :=
+  registerBool I >>= fun () =>
+    (match I.known.listNil with
+      | some cNil =>
+        match I.decl? cNil with
+        | some (.ctor _ _ _ cidx _ _ _) => registerCtor cNil cidx 0
+        | _ => pure ()
+      | none => pure ()) >>= fun () =>
+    match I.known.listCons with
+    | some cCons =>
+      match I.decl? cCons with
+      | some (.ctor _ _ _ cidx _ _ _) => registerCtor cCons cidx 2
+      | _ => pure ()
+    | none => pure ()
+
+/-- The Lam expression for a pinned `Array` operation on its bound value arguments (`v1`, `v2`,
+`v3`). `getD`, `set`, and `setIfInBounds` guard against out-of-bounds indices with `natBlt` so
+they match `Src.Program.arrayValue` (`List.getD`/`List.set`) without trapping on `i ≥ a.size`;
+`getInternal` lowers directly to `.arr .get`; `mk` lowers directly to `.arr .ofList`. -/
+def arrayPrimTerm (bt bf : CId) (op : ArrayOp) (v1 v2 v3 : Term) : Option Term :=
+  match op with
+  | .mk => some (.prim (.arr .ofList) [v1])
+  | .emptyWithCapacity => some (.prim (.arr .empty) [v1])
+  | .size => some (.prim (.arr .size) [v1])
+  | .push => some (.prim (.arr .push) [v1, v2])
+  | .pop => some (.prim (.arr .pop) [v1])
+  | .getInternal => some (.prim (.arr .get) [v1, v2])
+  | .getD =>
+    some (.case (.prim .natBlt [v2, .prim (.arr .size) [v1]])
+      [.mk (.src bt) 0 (.prim (.arr .get) [v1, v2]),
+       .mk (.src bf) 0 v3] none)
+  | .set | .setIfInBounds =>
+    some (.case (.prim .natBlt [v2, .prim (.arr .size) [v1]])
+      [.mk (.src bt) 0 (.prim (.arr .set) [v1, v2, v3]),
+       .mk (.src bf) 0 v1] none)
+  | .extract | .copySlice | .swap => none
+
 end
 
 /-! ## Saturated special heads -/
@@ -345,6 +384,22 @@ def wordForm (cx : Cx) (w : Src.Width) (op : Src.WordOp) (args : List Src.Term.A
     decline "erase-word" s!"{op.leanName w}: the word constructors do not unbox to their number"
   return .prim (.word w op) ((← strictArgs rec cx args).map (·.1))
 
+/-- A saturated array primitive: binds every relevant strict argument in order, checks the pinned
+array/list/bool layout, and emits the native `Lam.Prim.arr` form (`arrayPrimTerm`). -/
+def arrayForm (cx : Cx) (op : ArrayOp) (args : List Src.Term.Arg) : M Term := do
+  unless I.hasArray && I.arrayPinsOkB do
+    decline "erase-array" s!"{op.leanName}: array/list/bool pins are incomplete"
+  let some bf := I.known.boolFalse | decline "erase-array" "missing Bool.false pin"
+  let some bt := I.known.boolTrue | decline "erase-array" "missing Bool.true pin"
+  registerArrayPins I
+  let (lets, refs, cx') ← bindArgs rec cx (args.map (·, false))
+  let v1 ← refTerm rec cx' (refs.getD 1 .box)
+  let v2 ← refTerm rec cx' (refs.getD 2 .box)
+  let v3 ← refTerm rec cx' (refs.getD 3 .box)
+  let some body := arrayPrimTerm bt bf op v1 v2 v3
+    | decline "erase-array" s!"array head {op.leanName} is not supported"
+  return wrapLets lets body
+
 /-- A saturated constructor: relevant strict parameters `let`-bound and
 discarded (SrcEval evaluates them, E7); kept fields in order (S2: dropped
 fields are built from irrelevant arguments); `Nat.zero`/`Nat.succ` as
@@ -363,6 +418,8 @@ def ctorForm (cx : Cx) (c : CId) (q : Profile) (args : List Src.Term.Arg) : M Te
     if !r.irrP cx.prof then
       decline "erase-S2" s!"field {j} of {c} is dropped but built from a relevant argument" c
     return none
+  if I.hasArray && some c == I.known.arrayMk then
+    decline "erase-array" "Array.mk must be resolved through .array .mk when native arrays are active" c
   match I.unbox? ind q with
   | some _ =>
     match fields with
@@ -410,6 +467,13 @@ def casesForm (cx : Cx) (key r : CId) (q : Profile) (args : List Src.Term.Arg) :
         let fields := (List.range (unboxFields I ind)).map fun i =>
           if i == j then major.level? else none
         return wrapLets lets (.tick (← minorApp rec cx' (minor 0) fields))
+      if I.hasArray && I.isArrayInd ind then
+        unless I.arrayPinsOkB do
+          decline "erase-array" "Array eliminator: array/list/bool pins are incomplete" r
+        registerArrayPins I
+        let scrut ← refTerm rec cx' major
+        let body ← minorApp rec (cx'.extra 1) (minor 0) [some cx'.depth]
+        return wrapLets lets (.tick (.letE letC (.prim (.arr .toList) [scrut]) body))
       let scrut ← refTerm rec cx' major
       let alts ← (rules.zipIdx).mapM fun (rule, j) => do
         let (k, arity, fields) ← ruleAlt I r q cx'.depth ind j rule
@@ -519,6 +583,7 @@ def headReads : Head → Nat → Bool
   | .prim _, _ => true
   | .word .., _ => true
   | .array .set, i => i != 0 && i != 4
+  | .array .getInternal, i => i != 0 && i != 3
   | .array _, i => i != 0
   | .limb .divWide64, i => i != 3
   | .limb _, _ => true
@@ -528,7 +593,7 @@ def saturated (cx : Cx) (h : Head) (q : Profile) (args : List Src.Term.Arg) : M 
   match h with
   | .prim op => primForm I rec cx op args
   | .word w op => wordForm I rec cx w op args
-  | .array op => decline "erase-const-kind" s!"array head {op.leanName} is outside Phase 1 erasure"
+  | .array op => arrayForm I rec cx op args
   | .limb op => decline "erase-const-kind" s!"limb head {op.leanName} is outside Phase 1 erasure"
   | .ctor c => ctorForm I rec cx c q args
   | .quotMk _ => quotMkForm rec cx args
@@ -585,7 +650,7 @@ def constSpine (cx : Cx) (c : CId) (us : List Ixon.Univ) (args : List Src.Term.A
   match I.resolve.get? c with
   | some (.prim op) => special I rec cx (.prim op) q args
   | some (.word w op _) => special I rec cx (.word w op) q args
-  | some (.array op _) => decline "erase-const-kind" s!"array entry {op.leanName} is outside Phase 1 erasure" c
+  | some (.array op _) => special I rec cx (.array op) q args
   | some (.limb op _) => decline "erase-const-kind" s!"limb entry {op.leanName} is outside Phase 1 erasure" c
   | some (.case _) => special I rec cx (.cases c) q args
   | some (.csimp ..) | some (.eqn ..) => plainConst I rec cx c q args
@@ -613,6 +678,11 @@ def projForm (cx : Cx) (s i : Nat) (e : Src.Term) : M Term := do
   let some fields := I.fields? k | decline "erase-record" "a structure without field classes" k
   let some cls := fields[i]? | decline "erase-proj" s!"projection of field {i} beyond the fields" s
   if cls.dropP [] then return .letE letC e' .box
+  if I.hasArray && some k == I.known.arrayMk && i == 0 then
+    unless I.arrayPinsOkB do
+      decline "erase-array" "Array.toList projection: array/list/bool pins are incomplete" k
+    registerArrayPins I
+    return .prim (.arr .toList) [e']
   if (I.unbox? s []).isSome then return e'
   let some (.ctor _ _ _ cidx _ nf _) := I.decl? k | decline "erase-proj" "not a constructor" k
   registerCtor (I.alias k) cidx (I.keptCount k [] nf)

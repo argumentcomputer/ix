@@ -174,7 +174,21 @@ private theorem arrayForceSlots_mem {op : ArrayOp} {args : List Slot} {sα : Slo
           | nil => simp [Program.arrayForceSlots] at h
         | nil => simp [Program.arrayForceSlots] at h
       | nil => simp [Program.arrayForceSlots] at h
-    | emptyWithCapacity | size | getInternal | getD | setIfInBounds | push | pop | extract | copySlice | swap =>
+    | getInternal =>
+      cases rest with
+      | cons s1 r1 => cases r1 with
+        | cons s2 r2 => cases r2 with
+          | cons s3 r3 => cases r3 with
+            | nil =>
+              simp only [Program.arrayForceSlots, Option.some.injEq, Prod.mk.injEq] at h
+              obtain ⟨-, rfl⟩ := h
+              intro s hs; simp only [List.mem_cons, List.not_mem_nil, or_false] at hs ⊢
+              rcases hs with rfl | rfl <;> simp
+            | cons _ _ => simp [Program.arrayForceSlots] at h
+          | nil => simp [Program.arrayForceSlots] at h
+        | nil => simp [Program.arrayForceSlots] at h
+      | nil => simp [Program.arrayForceSlots] at h
+    | mk | emptyWithCapacity | size | getD | setIfInBounds | push | pop | extract | copySlice | swap =>
       simp only [Program.arrayForceSlots, Option.some.injEq, Prod.mk.injEq] at h
       obtain ⟨-, rfl⟩ := h
       intro s hs; exact List.mem_cons_of_mem _ hs
@@ -959,9 +973,10 @@ private theorem safe_core {p : Program} {ann : Relevance.Ann} {ch : Relevance.Ch
             · exact safeVal_asArray (hvs a ha) has v hx
             · exact hvs v hvmem
             · refine safeVal_mkArray (fun y hy => ?_) hm
-              rcases hxs y hy with h1 | ⟨a, ys, ha, has, hy'⟩
+              rcases hxs y hy with h1 | ⟨a, ys, ha, has, hy'⟩ | ⟨lv, ys, hlv, has, hy'⟩
               · exact hvs y h1
               · exact safeVal_asArray (hvs a ha) has y hy'
+              · exact safeVal_asList (hvs lv hlv) has y hy'
         | limb op =>
           have hStep : ∀ c', Step p (.fire k (.limb op) ls args) c' → SafeState p ann ch c' := by
             intro c' hstep
@@ -3324,9 +3339,10 @@ private theorem good_core {p : Program} {ann : Relevance.Ann} {ch : Relevance.Ch
           · exact good_asArray (hvs a ha).1 has v hx
           · exact hvs v hvmem
           · refine good_mkArray hf hc0 hres (fun y hy => ?_) hm
-            rcases hxs y hy with h1 | ⟨a, ys, ha, has, hy'⟩
+            rcases hxs y hy with h1 | ⟨a, ys, ha, has, hy'⟩ | ⟨lv, ys, hlv, has, hy'⟩
             · exact hvs y h1
             · exact good_asArray (hvs a ha).1 has y hy'
+            · exact good_asList (hvs lv hlv).1 has y hy'
       | limb op =>
         obtain ⟨c0, hc0, thm, hres⟩ := hseen.2.2.2 op rfl
         have hStep : ∀ c', Step p (.fire k (.limb op) ls args) c' → GoodCall p ann ch c' := by

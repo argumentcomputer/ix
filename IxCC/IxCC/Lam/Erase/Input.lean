@@ -133,13 +133,25 @@ def deltaBody (c : CId) : Option Src.Term :=
     | some (.defn .opaq .safe _ _ v) => if I.isOpaqueByValue c then some v else none
     | _ => none
 
+/-- Whether the program's unfolding table contains any `.array` primitive entry. -/
+def hasArray : Bool :=
+  I.resolve.toList.any fun (_, r) =>
+    match r with
+    | .array .. => true
+    | _ => false
+
+/-- Whether inductive `t` is the pinned `Array` inductive when native array lowering is active. -/
+def isArrayInd (t : CId) : Bool :=
+  I.hasArray && I.known.arrayMk.any fun c => I.ctorsOf t == [c]
+
 /-- The special head a constant is, as SrcEval's δ dispatches (E8): a
-primitive, word or `case` entry, else a constructor, recursor or quotient
+primitive, word, array or `case` entry, else a constructor, recursor or quotient
 declaration. -/
 def headOf (c : CId) : Option Head :=
   match I.resolve.get? c with
   | some (.prim op) => some (.prim op)
   | some (.word w op _) => some (.word w op)
+  | some (.array op _) => some (.array op)
   | some (.case _) => some (.cases c)
   | some _ => none
   | none =>
@@ -162,12 +174,15 @@ def ctorProfile (r : CId) (q : Profile) : Profile :=
   | some us => q.inst us
   | none => q
 
-/-- The Lam keys of the pinned constructors. -/
+/-- The Lam keys of the pinned constructors. `listNil`/`listCons` are populated when native array
+lowering is active (`I.hasArray`), where `Erase.run` registers their constructor table rows. -/
 def lamKnown : Lam.Known :=
   { natZero := I.known.natZero.map (Key.CtorKey.src ∘ I.alias)
     natSucc := I.known.natSucc.map (Key.CtorKey.src ∘ I.alias)
     boolFalse := I.known.boolFalse.map .src
-    boolTrue := I.known.boolTrue.map .src }
+    boolTrue := I.known.boolTrue.map .src
+    listNil := if I.hasArray then I.known.listNil.map .src else none
+    listCons := if I.hasArray then I.known.listCons.map .src else none }
 
 end Input
 
@@ -204,7 +219,7 @@ def resultContract (c : CId) : Ixon.V3.ResultMode :=
 exactly one field at `prof`, `t`'s result is not literally `sort 0`, and
 the kept field's type does not mention `t`. -/
 def unbox? (t : CId) (prof : Profile) : Option Nat := do
-  if I.noUnbox.contains t then none
+  if I.noUnbox.contains t || I.isArrayInd t then none
   let .induct _ _ np _ ty _ ← I.decl? t | none
   let [k] := I.ctorsOf t | none
   let fields ← I.fields? k
@@ -229,6 +244,39 @@ operation's width and at its result width. -/
 def wordUnboxAtB (w : Src.Width) : Bool :=
   (I.known.wordCtors.lookup w).any (I.unboxesAt0B · 1) &&
   I.known.bitVecOfFin.any (I.unboxesAt0B · 1) && I.known.finMk.any (I.unboxesAt0B · 2)
+
+/-- **What erasure checks before emitting native array operations**: `Array.mk`, `List.nil`,
+`List.cons`, `Bool.false`, and `Bool.true` are all pinned with their canonical constructor
+signatures, kept fields, non-unboxed inductives, and disjoint non-aliased keys. -/
+def arrayPinsOkB : Bool :=
+  match I.known.arrayMk, I.known.listNil, I.known.listCons, I.known.boolFalse, I.known.boolTrue with
+  | some cMk, some cNil, some cCons, some bf, some bt =>
+    match I.decl? cMk, I.decl? cNil, I.decl? cCons, I.decl? bf, I.decl? bt with
+    | some (.ctor _ _ indArr 0 1 1 _),
+      some (.ctor _ _ indList 0 1 0 _),
+      some (.ctor _ _ indList' 1 1 2 _),
+      some (.ctor _ _ _ 0 0 0 _),
+      some (.ctor _ _ _ 1 0 0 _) =>
+      indList == indList' &&
+      I.ctorsOf indArr == [cMk] &&
+      I.unbox? indArr [] == none &&
+      I.unbox? indList [] == none &&
+      I.kept cMk [] 0 &&
+      I.kept cCons [] 0 && I.kept cCons [] 1 &&
+      I.alias cMk == cMk && I.alias cNil == cNil && I.alias cCons == cCons &&
+      cMk != cNil && cMk != cCons && cNil != cCons &&
+      I.known.natZero != some cMk && I.known.natSucc != some cMk &&
+      I.known.natZero != some cNil && I.known.natSucc != some cNil &&
+      I.known.natZero != some cCons && I.known.natSucc != some cCons &&
+      I.known.boolFalse != some cMk && I.known.boolTrue != some cMk &&
+      I.known.boolFalse != some cNil && I.known.boolTrue != some cNil &&
+      I.known.boolFalse != some cCons && I.known.boolTrue != some cCons &&
+      I.known.natZero != some bf && I.known.natSucc != some bf &&
+      I.known.natZero != some bt && I.known.natSucc != some bt &&
+      bf != bt &&
+      (match I.resolve.get? cMk with | some (.array .mk _) => true | _ => false)
+    | _, _, _, _, _ => false
+  | _, _, _, _, _ => false
 
 end Input
 

@@ -407,13 +407,10 @@ private def funcHasHotNonRcStore (F : Func) : Bool :=
       | _ => false
 
 /-- Find a non-cold self-recursive call site `(blk, pos)` in `F` for bounded self-inlining.
-Restricts to low-arity (`≤ 2` params) small scalar recursive functions (`fib`, `ackermann`),
-avoiding register-spill bloat on 4-call/4-param functions (`tak`). Uses hot-block counts and
-ignores residual RC-header stores (`store.32 [r + 4]`) so odd-entry versioned RC functions
-peel identically to `--rc off`. When `pickLast = true`, scans blocks/statements in reverse
-order so multi-call functions like `fib(n-2) + fib(n-1)` peel both arms in a balanced way
-instead of unrolling only the first arm deeply. -/
-def findSelfCallSite (p : Program) (fi : FunId) (maxBlocks : Nat) (pickLast : Bool := false) :
+Supports both low-arity scalar recursive functions (`fib`, `ackermann`) and small heap/RC
+recursive functions (`reverse`'s `append`, `binarytrees`'s `make`, `list-qsort`'s `append`/`qsort`),
+using `peelCount` to enforce per-function peel caps and balanced arm peeling. -/
+def findSelfCallSite (p : Program) (fi : FunId) (maxBlocks : Nat) (peelCount : Nat := 0) :
     Option (Nat × Nat) :=
   match p.funcs[fi]? with
   | none => none
@@ -421,15 +418,30 @@ def findSelfCallSite (p : Program) (fi : FunId) (maxBlocks : Nat) (pickLast : Bo
       let nCalls := countHotSelfCalls F fi
       let hotBlks := funcHotBlockCount F
       let hotStmts := funcHotStmtCount F
-      let cap := if nCalls ≤ 1 then maxBlocks else min maxBlocks 56
-      if F.params.length > 2 || hotBlks > 48 || hotStmts > 140 || F.blocks.size > 200 ||
-         funcHasHotNonRcStore F || !funcHasRet F then
+      let hasHeapStore := funcHasHotNonRcStore F
+      let maxPeels :=
+        if !hasHeapStore then
+          if F.params.length > 2 then 2 else 6
+        else if nCalls ≤ 1 then 3
+        else 2
+      let paramCap := if hasHeapStore then 3 else 4
+      let cap :=
+        if !hasHeapStore then
+          if nCalls ≤ 1 then maxBlocks else min maxBlocks 56
+        else if nCalls ≤ 1 then 96
+        else 64
+      let totalCap := if hasHeapStore then 260 else 200
+      if peelCount ≥ maxPeels || nCalls == 0 || F.params.length > paramCap ||
+         hotBlks > 48 || hotStmts > 140 || F.blocks.size > totalCap || !funcHasRet F then
         none
-      else if hotBlks ≤ 8 && nCalls > 2 then
+      else if nCalls > 4 then
         none
       else if hotBlks + hotBlks + 1 > cap then
         none
+      else if F.blocks.size + F.blocks.size + 1 > totalCap + 120 then
+        none
       else
+        let pickLast := peelCount % 2 == 1
         let blkOrder := if pickLast then (List.range F.blocks.size).reverse else List.range F.blocks.size
         blkOrder.findSome? fun b =>
           match F.blocks[b]? with

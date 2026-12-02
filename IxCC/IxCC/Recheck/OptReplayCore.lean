@@ -413,11 +413,22 @@ def pfact? (j : Json) : Dec Lir.Opt.PFact := do
              result := ← getBool res }
   | _ => throw s!"bad Lir.Opt.PFact {j.compress}"
 
+def memFactJson (m : Lir.Opt.MemFact) : Json :=
+  arr [widthJson m.width, symExprJson m.addr, symExprJson m.val]
+
+def memFact? (j : Json) : Dec Lir.Opt.MemFact := do
+  match ← getArr j with
+  | [w, addr, val] =>
+    return { width := ← width? w, addr := ← symExpr? addr, val := ← symExpr? val }
+  | _ => throw s!"bad Lir.Opt.MemFact {j.compress}"
+
 def blockInvJson (inv : Lir.Opt.BlockInv) : Json :=
-  arr [arr (inv.srcDef.map nat),
-       arr (inv.tgtOf.map fun (y, e) => arr [nat y, symExprJson e]),
-       arr (inv.srcEq.map fun (x, e) => arr [nat x, symExprJson e]),
-       arr (inv.facts.map pfactJson)]
+  let base :=
+    [arr (inv.srcDef.map nat),
+     arr (inv.tgtOf.map fun (y, e) => arr [nat y, symExprJson e]),
+     arr (inv.srcEq.map fun (x, e) => arr [nat x, symExprJson e]),
+     arr (inv.facts.map pfactJson)]
+  arr (if inv.memEq.isEmpty then base else base ++ [arr (inv.memEq.map memFactJson)])
 
 def blockInv? (j : Json) : Dec Lir.Opt.BlockInv := do
   match ← getArr j with
@@ -425,7 +436,14 @@ def blockInv? (j : Json) : Dec Lir.Opt.BlockInv := do
     return { srcDef := ← nats srcDef
              tgtOf := ← listOf (pair getNat symExpr?) tgtOf
              srcEq := ← listOf (pair getNat symExpr?) srcEq
-             facts := ← listOf pfact? facts }
+             facts := ← listOf pfact? facts
+             memEq := [] }
+  | [srcDef, tgtOf, srcEq, facts, memEq] =>
+    return { srcDef := ← nats srcDef
+             tgtOf := ← listOf (pair getNat symExpr?) tgtOf
+             srcEq := ← listOf (pair getNat symExpr?) srcEq
+             facts := ← listOf pfact? facts
+             memEq := ← listOf memFact? memEq }
   | _ => throw s!"bad Lir.Opt.BlockInv {j.compress}"
 
 def blockPlanJson (bp : Lir.Opt.BlockPlan) : Json :=

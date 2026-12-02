@@ -141,7 +141,7 @@ theorem sound_constSpine (cx : Cx) (c : CId) (us : List Ixon.Univ) (args : List 
   split
   · next op hr => exact sound_special hrec cx hus' (by simp [Input.headOf, hr]) args
   · next w op thm hr => exact sound_special hrec cx hus' (by simp [Input.headOf, hr]) args
-  · exact Sound.decline
+  · next op thm hr => exact sound_special hrec cx hus' (by simp [Input.headOf, hr]) args
   · exact Sound.decline
   · next r' hr => exact sound_special hrec cx hus' (by simp [Input.headOf, hr]) args
   · next g vs thm hr =>
@@ -175,14 +175,24 @@ theorem sound_projForm (cx : Cx) (s i : Nat) (e : Src.Term) :
         refine Sound.ite (fun hdrop => Sound.pure fun _ he => .projDrop he hk hf hcls hdrop)
           fun hdrop => ?_
         have hdrop' : cls.dropP [] = false := by simpa using hdrop
-        refine Sound.ite (fun hu => Sound.pure fun _ he => .projUnbox he hk hf hcls hdrop' hu)
-          fun hu => ?_
-        have hu' : I.unbox? s [] = none := by simpa using hu
-        split
-        · next sf lv ind cidx np nf ty hd =>
-          exact Sound.bind (sound_registerCtor _ _ _) fun _ =>
-            Sound.pure fun _ _ he => .projKey he hk hf hcls hdrop' hu' hd
-        · exact Sound.decline
+        refine Sound.ite (fun harr => ?_) fun hna => ?_
+        · simp only [Bool.and_eq_true, beq_iff_eq] at harr
+          obtain ⟨⟨ha, hmk⟩, rfl⟩ := harr
+          refine Sound.ite (fun hpB => ?_) fun _ => Sound.decline_bind
+          exact Sound.bind (sound_registerArrayPins I) fun _ =>
+            Sound.pure fun _ _ he => .projArr he hk hf hcls hdrop' ha hmk.symm (arrayPinsOk_of_B hpB)
+        · have hna' : I.hasArray = true → I.known.arrayMk = some k → i ≠ 0 := by
+            intro ha hmk hi0
+            apply hna
+            simp [ha, hmk, hi0]
+          refine Sound.ite (fun hu => Sound.pure fun _ he => .projUnbox he hk hf hcls hdrop' hu)
+            fun hu => ?_
+          have hu' : I.unbox? s [] = none := by simpa using hu
+          split
+          · next sf lv ind cidx np nf ty hd =>
+            exact Sound.bind (sound_registerCtor _ _ _) fun _ =>
+              Sound.pure fun _ _ he => .projKey he hk hf hcls hdrop' hu' hna' hd
+          · exact Sound.decline
       · exact Sound.decline
     · exact Sound.decline
   · exact Sound.decline

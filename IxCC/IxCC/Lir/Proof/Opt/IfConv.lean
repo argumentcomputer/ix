@@ -1,5 +1,6 @@
 import IxCC.Lir.Opt.IfConv
 import IxCC.Lir.Proof.Opt.Inline
+import IxCC.Lir.Proof.Opt.Arith
 import IxCC.Lir.Proof.Steps
 import IxCC.Lir.Proof.Eval
 import IxCC.Src.Proof.NatMap
@@ -258,6 +259,172 @@ theorem emitOvfLimb_exec {o : Ovf} {x flag : VReg} {a b : Arg} {ρ : Env} {mem :
 theorem emitOvfLimb_isCall (o : Ovf) (x flag : VReg) (a b : Arg) :
     (emitOvfLimb o x flag a b).isCall = false := by
   cases o <;> rfl
+
+theorem emitGuardStmt_isCall (armDefs : Src.NatSet) (off k fReg : Nat) (g : ArmGuard) :
+    (emitGuardStmt armDefs off k fReg g).isCall = false := by
+  cases g with
+  | ovf o x oa ob res => exact emitOvfLimb_isCall o ..
+  | brFail _ _ _ _ _ => rfl
+
+/-- Concrete evaluation of a single `ArmGuard`: returns `some (.inl res)` on fail, or
+`some (.inr ρ')` on pass (binding `x` for `.ovf` and leaving `ρ` unchanged for `.brFail`). -/
+private def evalArmGuard (ρ : Env) : ArmGuard → Option (Sem.Resource ⊕ Env)
+  | .ovf o x oa ob res => do
+      let va ← oa.eval ρ
+      let vb ← ob.eval ρ
+      if (o.eval va vb).2 then some (.inl res)
+      else some (.inr (ρ.insert x (o.eval va vb).1))
+  | .brFail c w oa ob res => do
+      let va ← oa.eval ρ
+      let vb ← ob.eval ρ
+      if c.holds w va vb then some (.inl res)
+      else some (.inr ρ)
+
+private theorem eval_loopMapArg_of_uses {armDefs : Src.NatSet} {off k : Nat} {ρ : Env} {a : Arg}
+    (h : ∀ u ∈ a.uses, ((loopMapArg armDefs off k (.v u)).eval ρ).isSome = true) :
+    ∃ v, (loopMapArg armDefs off k a).eval ρ = some v := by
+  cases a with
+  | imm w => exact ⟨w, rfl⟩
+  | v u =>
+      have hu := h u (by simp [Arg.uses, Arg.vreg?])
+      cases hg : (loopMapArg armDefs off k (.v u)).eval ρ with
+      | none => simp [hg] at hu
+      | some v => exact ⟨v, rfl⟩
+
+private theorem emitGuardStmt_total {armDefs : Src.NatSet} {off k flagBase nextReg : Nat}
+    {g : ArmGuard} {ρ1 : Env} {mem : X86.Memory} {ctx : Word}
+    (hk : 0 < k) (hfb : (k + 1) * off ≤ flagBase) (hle : flagBase ≤ nextReg)
+    (hdef : ∀ x, g.def? = some x → armDefs.contains x = true ∧ x < off)
+    (huses : ∀ u ∈ g.uses, ((loopMapArg armDefs off k (.v u)).eval ρ1).isSome = true) :
+    ∃ fv ρL,
+      (emitGuardStmt armDefs off k nextReg g).exec ρ1 mem ctx = some (ρL, mem) ∧
+      ρL[nextReg]? = some fv ∧
+      (∀ z, (z < k * off ∨ ((k + 1) * off ≤ z ∧ z < nextReg) ∨ nextReg + 1 ≤ z) → ρL[z]? = ρ1[z]?) ∧
+      (∀ x, g.def? = some x → ρL[loopMapReg armDefs off k x]?.isSome = true) ∧
+      (∀ (u : VReg), ρ1[u]?.isSome = true → ρL[u]?.isSome = true) := by
+  have hins : ∀ (ρ : Env) (x y : VReg) (v : Word), ρ[x]?.isSome = true → (ρ.insert y v)[x]?.isSome = true := by
+    intro ρ x y v h; rw [env_insert_get]; split; rfl; exact h
+  cases g with
+  | ovf o x oa ob res =>
+      obtain ⟨hxm, hxlt⟩ := hdef x rfl
+      obtain ⟨voa, hoa⟩ := eval_loopMapArg_of_uses (armDefs := armDefs) (off := off) (k := k) (a := oa)
+        (fun u hu => huses u (List.mem_append_left _ hu))
+      obtain ⟨vob, hob⟩ := eval_loopMapArg_of_uses (armDefs := armDefs) (off := off) (k := k) (a := ob)
+        (fun u hu => huses u (List.mem_append_right _ hu))
+      obtain ⟨fv, hlimb, _⟩ := emitOvfLimb_exec (o := o) (x := loopMapReg armDefs off k x)
+        (flag := nextReg) (mem := mem) (ctx := ctx) hoa hob
+      have hx_ge := loopMapReg_ge_of_mem (off := off) hk hxm
+      have hx_lt : Nat.succ (loopMapReg armDefs off k x) ≤ (k + 1) * off := loopMapReg_lt_of_mem hk hxm hxlt
+      refine ⟨fv, _, hlimb, by simp, fun z hz => ?_, fun x' hx' => ?_, fun u hu => hins _ _ _ _ (hins _ _ _ _ hu)⟩
+      · have hneF : nextReg ≠ z := by omega
+        have hneX : loopMapReg armDefs off k x ≠ z := by
+          intro heq; have : k * off ≤ z := heq ▸ hx_ge; have : Nat.succ z ≤ (k + 1) * off := heq ▸ hx_lt; omega
+        rw [env_insert_ne _ _ hneF, env_insert_ne _ _ hneX]
+      · simp only [ArmGuard.def?, Option.some.injEq] at hx'; subst hx'
+        rw [env_insert_ne _ _ (by omega), env_insert_self]; rfl
+  | brFail c w oa ob res =>
+      obtain ⟨voa, hoa⟩ := eval_loopMapArg_of_uses (armDefs := armDefs) (off := off) (k := k) (a := oa)
+        (fun u hu => huses u (List.mem_append_left _ hu))
+      obtain ⟨vob, hob⟩ := eval_loopMapArg_of_uses (armDefs := armDefs) (off := off) (k := k) (a := ob)
+        (fun u hu => huses u (List.mem_append_right _ hu))
+      let fv : Word := if c.holds w voa vob then 1 else 0
+      have hkle : k * off ≤ (k + 1) * off := Nat.mul_le_mul_right off (Nat.le_succ k)
+      refine ⟨fv, ρ1.insert nextReg fv, by simp [emitGuardStmt, Stmt.exec, Rhs.eval, hoa, hob, fv],
+        by simp, fun z hz => env_insert_ne _ _ (by omega),
+        fun _ hx' => by simp [ArmGuard.def?] at hx', fun u hu => hins _ _ _ _ hu⟩
+
+private theorem emitGuardStmt_matches {armDefs otherDefs : Src.NatSet} {off k flagBase nextReg : Nat}
+    {g : ArmGuard} {ρ₁1 ρ₂1 : Env} {mem : X86.Memory} {ctx : Word} {r : Sem.Resource ⊕ Env}
+    (hk : 0 < k) (hfb : (k + 1) * off ≤ flagBase) (hle : flagBase ≤ nextReg)
+    (hdef : ∀ x, g.def? = some x → armDefs.contains x = true ∧ x < off)
+    (hargAgree : ∀ u ∈ g.uses, ∀ v, ρ₁1[u]? = some v → ρ₂1[loopMapReg armDefs off k u]? = some v)
+    (heval : evalArmGuard ρ₁1 g = some r) :
+    ∃ fv ρL,
+      (emitGuardStmt armDefs off k nextReg g).exec ρ₂1 mem ctx = some (ρL, mem) ∧
+      ρL[nextReg]? = some fv ∧
+      (∀ z, (z < k * off ∨ ((k + 1) * off ≤ z ∧ z < nextReg) ∨ nextReg + 1 ≤ z) → ρL[z]? = ρ₂1[z]?) ∧
+      (∀ x, g.def? = some x → ρL[loopMapReg armDefs off k x]?.isSome = true) ∧
+      (∀ (u : VReg), ρ₂1[u]?.isSome = true → ρL[u]?.isSome = true) ∧
+      match r with
+      | .inl _ => fv ≠ 0
+      | .inr ρ₁' =>
+          fv = 0 ∧
+          (∀ u v, u < off → armDefs.contains u = false → otherDefs.contains u = false →
+            ρ₁'[u]? = some v → ρ₁1[u]? = some v) ∧
+          (∀ u v, (match g.def? with | some x => u = x | none => False) →
+            ρ₁'[u]? = some v → ρL[loopMapReg armDefs off k u]? = some v) ∧
+          (∀ u v, (match g.def? with | some x => u ≠ x | none => True) →
+            ρ₁'[u]? = some v → ρ₁1[u]? = some v ∧
+            (armDefs.contains u = true → u < off → ρL[loopMapReg armDefs off k u]? = ρ₂1[loopMapReg armDefs off k u]?)) := by
+  have hins : ∀ (ρ : Env) (x y : VReg) (v : Word), ρ[x]?.isSome = true → (ρ.insert y v)[x]?.isSome = true := by
+    intro ρ x y v h; rw [env_insert_get]; split; rfl; exact h
+  have hargEval : ∀ (a : Arg) (va : Word), (∀ u ∈ a.uses, u ∈ g.uses) →
+      a.eval ρ₁1 = some va → (loopMapArg armDefs off k a).eval ρ₂1 = some va := by
+    intro a va hsub ha
+    cases a with
+    | imm w => exact ha
+    | v u => exact hargAgree u (hsub u (by simp [Arg.uses, Arg.vreg?])) va ha
+  cases g with
+  | ovf o x oa ob res =>
+      obtain ⟨hxm, hxlt⟩ := hdef x rfl
+      simp only [evalArmGuard, Option.bind_eq_bind, Option.bind_eq_some_iff] at heval
+      obtain ⟨voa, hoa1, vob, hob1, hr⟩ := heval
+      have hoa2 := hargEval oa voa (fun u hu => List.mem_append_left _ hu) hoa1
+      have hob2 := hargEval ob vob (fun u hu => List.mem_append_right _ hu) hob1
+      obtain ⟨fv, hlimb, hfv_iff⟩ := emitOvfLimb_exec (o := o) (x := loopMapReg armDefs off k x)
+        (flag := nextReg) (mem := mem) (ctx := ctx) hoa2 hob2
+      have hx_ge := loopMapReg_ge_of_mem (off := off) hk hxm
+      have hx_lt : Nat.succ (loopMapReg armDefs off k x) ≤ (k + 1) * off := loopMapReg_lt_of_mem hk hxm hxlt
+      refine ⟨fv, _, hlimb, by simp, fun z hz => ?_, fun x' hx' => ?_, fun u hu => hins _ _ _ _ (hins _ _ _ _ hu), ?_⟩
+      · have hneF : nextReg ≠ z := by omega
+        have hneX : loopMapReg armDefs off k x ≠ z := by
+          intro heq; have : k * off ≤ z := heq ▸ hx_ge; have : Nat.succ z ≤ (k + 1) * off := heq ▸ hx_lt; omega
+        rw [env_insert_ne _ _ hneF, env_insert_ne _ _ hneX]
+      · simp only [ArmGuard.def?, Option.some.injEq] at hx'; subst hx'
+        rw [env_insert_ne _ _ (by omega), env_insert_self]; rfl
+      · cases hovf : (o.eval voa vob).2 with
+        | true =>
+            rw [hovf] at hr; simp only [↓reduceIte, Option.some.injEq] at hr; subst hr
+            exact hfv_iff.2 hovf
+        | false =>
+            rw [hovf] at hr; simp only [Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hr; subst hr
+            have hfv0 : fv = 0 := by
+              by_cases h0 : fv = 0; exact h0
+              exact absurd (hfv_iff.1 h0) (by rw [hovf]; decide)
+            refine ⟨hfv0, fun u v _ hnot _ hv => ?_, fun u v hux hv => ?_, fun u v hne hv => ?_⟩
+            · have hne : u ≠ x := fun heq => by subst heq; rw [hnot] at hxm; cases hxm
+              rwa [env_insert_ne _ _ (Ne.symm hne)] at hv
+            · dsimp only [ArmGuard.def?] at hux; subst hux
+              rw [env_insert_self] at hv; cases hv
+              rw [env_insert_ne _ _ (by omega), env_insert_self]
+            · dsimp only [ArmGuard.def?] at hne
+              rw [env_insert_ne _ _ (Ne.symm hne)] at hv
+              refine ⟨hv, fun hum hult => ?_⟩
+              have hmu_lt : Nat.succ (loopMapReg armDefs off k u) ≤ (k + 1) * off := loopMapReg_lt_of_mem hk hum hult
+              have hne_mx : loopMapReg armDefs off k u ≠ loopMapReg armDefs off k x := by
+                rw [loopMapReg_mem_pos hk hum, loopMapReg_mem_pos hk hxm]
+                intro heq; exact hne (Nat.add_left_cancel heq)
+              rw [env_insert_ne _ _ (by omega), env_insert_ne _ _ (Ne.symm hne_mx)]
+  | brFail c w oa ob res =>
+      simp only [evalArmGuard, Option.bind_eq_bind, Option.bind_eq_some_iff] at heval
+      obtain ⟨voa, hoa1, vob, hob1, hr⟩ := heval
+      have hoa2 := hargEval oa voa (fun u hu => List.mem_append_left _ hu) hoa1
+      have hob2 := hargEval ob vob (fun u hu => List.mem_append_right _ hu) hob1
+      let fv : Word := if c.holds w voa vob then 1 else 0
+      have hkle : k * off ≤ (k + 1) * off := Nat.mul_le_mul_right off (Nat.le_succ k)
+      refine ⟨fv, ρ₂1.insert nextReg fv, by simp [emitGuardStmt, Stmt.exec, Rhs.eval, hoa2, hob2, fv],
+        by simp, fun z hz => env_insert_ne _ _ (by omega),
+        fun _ hx' => by simp [ArmGuard.def?] at hx', fun u hu => hins _ _ _ _ hu, ?_⟩
+      cases hc : c.holds w voa vob with
+      | true =>
+          rw [hc] at hr; simp only [↓reduceIte, Option.some.injEq] at hr; subst hr
+          simp [fv, hc]
+      | false =>
+          rw [hc] at hr; simp only [Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hr; subst hr
+          refine ⟨(by simp [fv, hc]), (fun _ _ _ _ _ hv => hv), (fun _ _ hf => False.elim hf),
+            fun u _ _ hv => ⟨hv, fun hum hult => ?_⟩⟩
+          have hmu_lt : Nat.succ (loopMapReg armDefs off k u) ≤ (k + 1) * off := loopMapReg_lt_of_mem hk hum hult
+          rw [env_insert_ne _ _ (by omega)]
 
 theorem loopMapStmt_isHoistable {defs : Src.NatSet} {off k : Nat} {s : Stmt}
     (hh : isHoistableStmt s = true) :
@@ -621,16 +788,14 @@ theorem emitSpeculativeArm_total {arm : DiamondArm} {armDefs : Src.NatSet} {off 
     (hpure : checkArmPure arm armDefs = true)
     (hregs : ∀ st ∈ arm.steps,
       (∀ s ∈ st.body, ∀ d ∈ s.defs, armDefs.contains d = true ∧ d < off) ∧
-      (∀ o x oa ob r, st.ovf? = some (o, x, oa, ob, r) → armDefs.contains x = true ∧ x < off))
+      (∀ g, st.guard? = some g → ∀ x, g.def? = some x → armDefs.contains x = true ∧ x < off))
     (houter : ∀ st ∈ arm.steps,
       (∀ s ∈ st.body, ∀ x ∈ s.uses, armDefs.contains x = false → x < off) ∧
-      (∀ o x oa ob r, st.ovf? = some (o, x, oa, ob, r) →
-        ∀ u ∈ oa.uses ++ ob.uses, armDefs.contains u = false → u < off))
+      (∀ g, st.guard? = some g → ∀ u ∈ g.uses, armDefs.contains u = false → u < off))
     {ρ₂ : Env} {mem : X86.Memory} {ctx : Word}
     (hdefOuter : ∀ st ∈ arm.steps,
       (∀ s ∈ st.body, ∀ x ∈ s.uses, armDefs.contains x = false → ρ₂[x]?.isSome = true) ∧
-      (∀ o x oa ob r, st.ovf? = some (o, x, oa, ob, r) →
-        ∀ u ∈ oa.uses ++ ob.uses, armDefs.contains u = false → ρ₂[u]?.isSome = true)) :
+      (∀ g, st.guard? = some g → ∀ u ∈ g.uses, armDefs.contains u = false → ρ₂[u]?.isSome = true)) :
     let (stmts, flagArg, frOut) := emitSpeculativeArm armDefs off k arm flagBase
     flagBase ≤ frOut ∧
     (∀ s ∈ stmts, s.isCall = false) ∧
@@ -653,32 +818,27 @@ theorem emitSpeculativeArm_total {arm : DiamondArm} {armDefs : Src.NatSet} {off 
       checkArmPure.go arm armDefs av steps = true →
       (∀ st ∈ steps,
         (∀ s ∈ st.body, ∀ d ∈ s.defs, armDefs.contains d = true ∧ d < off) ∧
-        (∀ o x oa ob r, st.ovf? = some (o, x, oa, ob, r) → armDefs.contains x = true ∧ x < off)) →
+        (∀ g, st.guard? = some g → ∀ x, g.def? = some x → armDefs.contains x = true ∧ x < off)) →
       (∀ st ∈ steps,
         (∀ s ∈ st.body, ∀ x ∈ s.uses, armDefs.contains x = false → x < off) ∧
-        (∀ o x oa ob r, st.ovf? = some (o, x, oa, ob, r) →
-          ∀ u ∈ oa.uses ++ ob.uses, armDefs.contains u = false → u < off)) →
+        (∀ g, st.guard? = some g → ∀ u ∈ g.uses, armDefs.contains u = false → u < off)) →
       (∀ st ∈ steps,
         (∀ s ∈ st.body, ∀ x ∈ s.uses, armDefs.contains x = false → ρ₂[x]?.isSome = true) ∧
-        (∀ o x oa ob r, st.ovf? = some (o, x, oa, ob, r) →
-          ∀ u ∈ oa.uses ++ ob.uses, armDefs.contains u = false → ρ₂[u]?.isSome = true)) →
+        (∀ g, st.guard? = some g → ∀ u ∈ g.uses, armDefs.contains u = false → ρ₂[u]?.isSome = true)) →
       let (stmts, flagArg, frOut) :=
         steps.foldl (init := (acc, curFlag, nextReg)) fun (acc, curFlag, nextReg) st =>
           let bodyShifted := st.body.map (loopMapStmt armDefs off k)
-          match st.ovf? with
+          match st.guard? with
           | none => (acc ++ bodyShifted, curFlag, nextReg)
-          | some (o, x, oa, ob, _) =>
-              let x' := loopMapReg armDefs off k x
-              let oa' := loopMapArg armDefs off k oa
-              let ob' := loopMapArg armDefs off k ob
+          | some g =>
               let fReg := nextReg
-              let limbSt := emitOvfLimb o x' fReg oa' ob'
+              let gSt := emitGuardStmt armDefs off k fReg g
               match curFlag with
-              | .imm 0 => (acc ++ bodyShifted ++ [limbSt], .v fReg, nextReg + 1)
+              | .imm 0 => (acc ++ bodyShifted ++ [gSt], .v fReg, nextReg + 1)
               | _ =>
                   let orReg := nextReg + 1
                   let orSt := Stmt.assign orReg (.bin .or .w64 curFlag (.v fReg))
-                  (acc ++ bodyShifted ++ [limbSt, orSt], .v orReg, nextReg + 2)
+                  (acc ++ bodyShifted ++ [gSt, orSt], .v orReg, nextReg + 2)
       flagBase ≤ frOut ∧
       (∀ s ∈ stmts, s.isCall = false) ∧
       (∀ x ∈ flagArg.uses, flagBase ≤ x ∧ x < frOut) ∧
@@ -739,7 +899,7 @@ theorem emitSpeculativeArm_total {arm : DiamondArm} {armDefs : Src.NatSet} {off 
                 | v r =>
                     have hr := hfu r (by simp [Arg.uses, Arg.vreg?])
                     rw [Arg.eval, hpres_b r (.inr (Nat.le_trans hfb hr.1))]; exact hfv
-              cases hov : st.ovf? with
+              cases hov : st.guard? with
               | none =>
                   rw [hov] at hp; dsimp only at hp
                   exact ih (acc ++ st.body.map (loopMapStmt armDefs off k)) curFlag nextReg av1 ρ1
@@ -753,96 +913,60 @@ theorem emitSpeculativeArm_total {arm : DiamondArm} {armDefs : Src.NatSet} {off 
                     (fun s' hs' => hrg s' (by simp [hs']))
                     (fun s' hs' => hou s' (by simp [hs']))
                     (fun s' hs' => hdo s' (by simp [hs']))
-              | some ovfTuple =>
-                  rcases ovfTuple with ⟨o, x, oa, ob, res⟩
+              | some g =>
                   rw [hov] at hp; dsimp only at hp
                   split at hp
                   · rename_i hou_ovf
                     simp only [List.all_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at hou_ovf
-                    obtain ⟨hxm, hxlt⟩ := hrg_st.2 o x oa ob res hov
-                    have hevalArg : ∀ (a : Arg), (∀ u ∈ a.uses, u ∈ oa.uses ++ ob.uses) →
-                        ∃ v, (loopMapArg armDefs off k a).eval ρ1 = some v := by
-                      intro a ha
-                      cases a with
-                      | imm w => exact ⟨w, rfl⟩
-                      | v u =>
-                          have hu := ha u (by simp [Arg.uses, Arg.vreg?])
-                          rcases hou_ovf u hu with hnot | havu
-                          · rw [loopMapArg, loopMapReg_not_mem hnot]
-                            have hult := hou_st.2 o x oa ob res hov u hu hnot
-                            have hdefu := hdo_st.2 o x oa ob res hov u hu hnot
-                            have h1 : ρ1[u]? = ρ₂[u]? := hpres1 u (.inl (Nat.lt_of_lt_of_le hult (Nat.le_mul_of_pos_left off hk)))
-                            rw [Arg.eval, h1]
-                            cases hg : ρ₂[u]? with
-                            | none => simp [hg] at hdefu
-                            | some v => exact ⟨v, rfl⟩
-                          · have hd := hav1 u havu
-                            rw [loopMapArg, Arg.eval]
-                            cases hg : ρ1[loopMapReg armDefs off k u]? with
-                            | none => simp [hg] at hd
-                            | some v => exact ⟨v, rfl⟩
-                    obtain ⟨voa, hoa⟩ := hevalArg oa (fun u hu => List.mem_append_left _ hu)
-                    obtain ⟨vob, hob⟩ := hevalArg ob (fun u hu => List.mem_append_right _ hu)
-                    obtain ⟨fv, hlimb, _⟩ := emitOvfLimb_exec (o := o) (x := loopMapReg armDefs off k x)
-                      (flag := nextReg) (mem := mem) (ctx := ctx) hoa hob
-                    have hx_ge := loopMapReg_ge_of_mem (off := off) hk hxm
-                    have hx_lt : Nat.succ (loopMapReg armDefs off k x) ≤ (k + 1) * off := loopMapReg_lt_of_mem hk hxm hxlt
-                    let ρL := (ρ1.insert (loopMapReg armDefs off k x) (o.eval voa vob).1).insert nextReg fv
-                    have hexL : execList ρ₂ mem ctx
-                        (acc ++ st.body.map (loopMapStmt armDefs off k) ++
-                          [emitOvfLimb o (loopMapReg armDefs off k x) nextReg
-                            (loopMapArg armDefs off k oa) (loopMapArg armDefs off k ob)]) = some (ρL, mem) :=
-                      execList_append_ifconv hex1 (by simp [execList, hlimb, ρL])
-                    have havL : ∀ u, (av1.insert x).contains u = true →
-                        ρL[loopMapReg armDefs off k u]?.isSome = true := by
+                    let av2 := match g.def? with | some x => av1.insert x | none => av1
+                    have huses_g : ∀ u ∈ g.uses, ((loopMapArg armDefs off k (.v u)).eval ρ1).isSome = true := by
                       intro u hu
-                      rw [Src.NatSet.insert, Src.NatMap.contains, Src.NatMap.get?_insert] at hu
-                      by_cases hux : u = x
-                      · subst hux
-                        rw [env_insert_ne _ _ (by omega), env_insert_self]; rfl
-                      · simp only [hux, ↓reduceIte] at hu
-                        by_cases hmu : loopMapReg armDefs off k u = nextReg
-                        · rw [hmu, env_insert_self]; rfl
-                        · rw [env_insert_ne _ _ (Ne.symm hmu)]
-                          by_cases hmx : loopMapReg armDefs off k u = loopMapReg armDefs off k x
-                          · rw [hmx, env_insert_self]; rfl
-                          · rw [env_insert_ne _ _ (Ne.symm hmx)]
-                            exact hav1 u hu
+                      rcases hou_ovf u hu with hnot | havu
+                      · rw [loopMapArg, loopMapReg_not_mem hnot]
+                        have hult := hou_st.2 g hov u hu hnot
+                        have hdefu := hdo_st.2 g hov u hu hnot
+                        have h1 : ρ1[u]? = ρ₂[u]? := hpres1 u (.inl (Nat.lt_of_lt_of_le hult (Nat.le_mul_of_pos_left off hk)))
+                        rw [Arg.eval, h1]; exact hdefu
+                      · rw [loopMapArg, Arg.eval]; exact hav1 u havu
+                    obtain ⟨fv, ρL, hgExec, hρL_f, hρL_pres, hρL_def, hρL_keep⟩ :=
+                      emitGuardStmt_total hk hfb hle (hrg_st.2 g hov) huses_g
+                    let gSt := emitGuardStmt armDefs off k nextReg g
+                    have hexL : execList ρ₂ mem ctx (acc ++ st.body.map (loopMapStmt armDefs off k) ++ [gSt]) = some (ρL, mem) :=
+                      execList_append_ifconv hex1 (by unfold execList; dsimp only [gSt]; rw [hgExec]; rfl)
+                    have havL : ∀ u, av2.contains u = true → ρL[loopMapReg armDefs off k u]?.isSome = true := by
+                      intro u hu
+                      dsimp only [av2] at hu
+                      cases hgd : g.def? with
+                      | none => rw [hgd] at hu; exact hρL_keep _ (hav1 u hu)
+                      | some x =>
+                          rw [hgd] at hu; dsimp only at hu
+                          rw [Src.NatSet.insert, Src.NatMap.contains, Src.NatMap.get?_insert] at hu
+                          by_cases hux : u = x
+                          · subst hux; exact hρL_def u hgd
+                          · simp only [hux, ↓reduceIte] at hu; exact hρL_keep _ (hav1 u hu)
                     have hpresL : ∀ (z : Nat), (z < k * off ∨ ((k + 1) * off ≤ z ∧ z < flagBase) ∨ nextReg + 1 ≤ z) →
                         ρL[z]? = ρ₂[z]? := by
                       intro z hz
-                      have hneF : nextReg ≠ z := by omega
-                      have hneX : loopMapReg armDefs off k x ≠ z := by
-                        intro heq
-                        have h0 : k * off ≤ z := heq ▸ hx_ge
-                        have h1 : Nat.succ z ≤ (k + 1) * off := heq ▸ hx_lt
-                        omega
-                      rw [env_insert_ne _ _ hneF, env_insert_ne _ _ hneX]
+                      rw [hρL_pres z (by rcases hz with h1 | h2 | h3; exact .inl h1; exact .inr (.inl ⟨h2.1, by omega⟩); exact .inr (.inr h3))]
                       exact hpres1 z (by rcases hz with h1 | h2 | h3; exact .inl h1; exact .inr (.inl h2); exact .inr (.inr (by omega)))
-                    -- Split on `curFlag == .imm 0`
                     have hcase_other : ∀ (hnot0 : curFlag ≠ .imm 0),
                         let orReg := nextReg + 1
                         let orSt := Stmt.assign orReg (.bin .or .w64 curFlag (.v nextReg))
                         let (stmts, flagArg, frOut) :=
-                          rest.foldl (init := (acc ++ st.body.map (loopMapStmt armDefs off k) ++
-                            [emitOvfLimb o (loopMapReg armDefs off k x) nextReg
-                              (loopMapArg armDefs off k oa) (loopMapArg armDefs off k ob), orSt],
+                          rest.foldl (init := (acc ++ st.body.map (loopMapStmt armDefs off k) ++ [gSt, orSt],
                             Arg.v orReg, nextReg + 2)) fun (acc, curFlag, nextReg) st =>
                               let bodyShifted := st.body.map (loopMapStmt armDefs off k)
-                              match st.ovf? with
+                              match st.guard? with
                               | none => (acc ++ bodyShifted, curFlag, nextReg)
-                              | some (o, x, oa, ob, _) =>
-                                  let x' := loopMapReg armDefs off k x
-                                  let oa' := loopMapArg armDefs off k oa
-                                  let ob' := loopMapArg armDefs off k ob
+                              | some g =>
                                   let fReg := nextReg
-                                  let limbSt := emitOvfLimb o x' fReg oa' ob'
+                                  let gSt := emitGuardStmt armDefs off k fReg g
                                   match curFlag with
-                                  | Arg.imm 0 => (acc ++ bodyShifted ++ [limbSt], Arg.v fReg, nextReg + 1)
+                                  | Arg.imm 0 => (acc ++ bodyShifted ++ [gSt], Arg.v fReg, nextReg + 1)
                                   | _ =>
                                       let orReg := nextReg + 1
                                       let orSt := Stmt.assign orReg (.bin .or .w64 curFlag (.v fReg))
-                                      (acc ++ bodyShifted ++ [limbSt, orSt], Arg.v orReg, nextReg + 2)
+                                      (acc ++ bodyShifted ++ [gSt, orSt], Arg.v orReg, nextReg + 2)
                         flagBase ≤ frOut ∧
                         (∀ s ∈ stmts, s.isCall = false) ∧
                         (∀ x ∈ flagArg.uses, flagBase ≤ x ∧ x < frOut) ∧
@@ -859,33 +983,26 @@ theorem emitSpeculativeArm_total {arm : DiamondArm} {armDefs : Src.NatSet} {off 
                         | imm w => exact hcfv
                         | v r =>
                             have hr := hfu r (by simp [Arg.uses, Arg.vreg?])
-                            rw [Arg.eval, env_insert_ne _ _ (by omega), env_insert_ne _ _ (by omega)]
-                            exact hcfv
+                            rw [Arg.eval, hρL_pres r (.inr (.inl ⟨by omega, hr.2⟩))]; exact hcfv
                       let ρO := ρL.insert (nextReg + 1) (cfv ||| fv)
                       have hor_exec : (Stmt.assign (nextReg + 1) (.bin .or .w64 curFlag (.v nextReg))).exec ρL mem ctx =
                           some (ρO, mem) := by
                         rw [Stmt.exec, Rhs.eval, hcfvL]
-                        simp [Arg.eval, BinOp.eval, trunc64, ρO, ρL]
+                        simp [Arg.eval, BinOp.eval, trunc64, hρL_f, ρO]
                       have hexO : execList ρ₂ mem ctx
                           (acc ++ st.body.map (loopMapStmt armDefs off k) ++
-                            [emitOvfLimb o (loopMapReg armDefs off k x) nextReg
-                              (loopMapArg armDefs off k oa) (loopMapArg armDefs off k ob),
-                             Stmt.assign (nextReg + 1) (.bin .or .w64 curFlag (.v nextReg))]) = some (ρO, mem) := by
-                        rw [show [emitOvfLimb o (loopMapReg armDefs off k x) nextReg
-                              (loopMapArg armDefs off k oa) (loopMapArg armDefs off k ob),
-                              Stmt.assign (nextReg + 1) (.bin .or .w64 curFlag (.v nextReg))] =
-                            [emitOvfLimb o (loopMapReg armDefs off k x) nextReg
-                              (loopMapArg armDefs off k oa) (loopMapArg armDefs off k ob)] ++
-                            [Stmt.assign (nextReg + 1) (.bin .or .w64 curFlag (.v nextReg))] from rfl,
+                            [gSt, Stmt.assign (nextReg + 1) (.bin .or .w64 curFlag (.v nextReg))]) = some (ρO, mem) := by
+                        rw [show [gSt, Stmt.assign (nextReg + 1) (.bin .or .w64 curFlag (.v nextReg))] =
+                            [gSt] ++ [Stmt.assign (nextReg + 1) (.bin .or .w64 curFlag (.v nextReg))] from rfl,
                             ← List.append_assoc]
                         exact execList_append_ifconv hexL (by simp [execList, hor_exec])
-                      apply ih _ (.v (nextReg + 1)) (nextReg + 2) (av1.insert x) ρO (by omega)
+                      apply ih _ (.v (nextReg + 1)) (nextReg + 2) av2 ρO (by omega)
                         (fun s hs => by
                           simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hs
                           rcases hs with (h1 | h2) | (rfl | rfl)
                           · exact hnc s h1
                           · rw [List.mem_map] at h2; obtain ⟨s0, hs0, rfl⟩ := h2; exact hnc_b s0 hs0
-                          · exact emitOvfLimb_isCall ..
+                          · exact emitGuardStmt_isCall ..
                           · rfl)
                         (fun u hu => by simp only [Arg.uses, Arg.vreg?, Option.toList, List.mem_singleton] at hu; subst hu; omega)
                         ⟨cfv ||| fv, by simp [Arg.eval, ρO]⟩
@@ -895,6 +1012,7 @@ theorem emitSpeculativeArm_total {arm : DiamondArm} {armDefs : Src.NatSet} {off 
                           · rw [h1, env_insert_self]; rfl
                           · rw [env_insert_ne _ _ (Ne.symm h1)]; exact havL u hu)
                         (fun z hz => by
+                          have hkle : k * off ≤ (k + 1) * off := Nat.mul_le_mul_right off (Nat.le_succ k)
                           rw [env_insert_ne _ _ (by omega)]
                           exact hpresL z (by rcases hz with h1 | h2 | h3; exact .inl h1; exact .inr (.inl h2); exact .inr (.inr (by omega))))
                         hp
@@ -905,15 +1023,15 @@ theorem emitSpeculativeArm_total {arm : DiamondArm} {armDefs : Src.NatSet} {off 
                     | imm w =>
                         by_cases hw0 : w = 0
                         · subst hw0
-                          exact ih _ (.v nextReg) (nextReg + 1) (av1.insert x) ρL (by omega)
+                          exact ih _ (.v nextReg) (nextReg + 1) av2 ρL (by omega)
                             (fun s hs => by
                               simp only [List.mem_append, List.mem_singleton] at hs
                               rcases hs with (h1 | h2) | rfl
                               · exact hnc s h1
                               · rw [List.mem_map] at h2; obtain ⟨s0, hs0, rfl⟩ := h2; exact hnc_b s0 hs0
-                              · exact emitOvfLimb_isCall ..)
+                              · exact emitGuardStmt_isCall ..)
                             (fun u hu => by simp only [Arg.uses, Arg.vreg?, Option.toList, List.mem_singleton] at hu; subst hu; omega)
-                            ⟨fv, by simp [Arg.eval, ρL]⟩
+                            ⟨fv, by simp [Arg.eval, hρL_f]⟩
                             hexL havL hpresL hp
                             (fun s' hs' => hrg s' (by simp [hs']))
                             (fun s' hs' => hou s' (by simp [hs']))
@@ -1065,32 +1183,27 @@ private theorem emitSpeculativeArm_flag_stays_nonzero {arm : DiamondArm} {armDef
       checkArmPure.go arm armDefs av steps = true →
       (∀ st ∈ steps,
         (∀ s ∈ st.body, ∀ d ∈ s.defs, armDefs.contains d = true ∧ d < off) ∧
-        (∀ o x oa ob r, st.ovf? = some (o, x, oa, ob, r) → armDefs.contains x = true ∧ x < off)) →
+        (∀ g, st.guard? = some g → ∀ x, g.def? = some x → armDefs.contains x = true ∧ x < off)) →
       (∀ st ∈ steps,
         (∀ s ∈ st.body, ∀ x ∈ s.uses, armDefs.contains x = false → x < off) ∧
-        (∀ o x oa ob r, st.ovf? = some (o, x, oa, ob, r) →
-          ∀ u ∈ oa.uses ++ ob.uses, armDefs.contains u = false → u < off)) →
+        (∀ g, st.guard? = some g → ∀ u ∈ g.uses, armDefs.contains u = false → u < off)) →
       (∀ st ∈ steps,
         (∀ s ∈ st.body, ∀ x ∈ s.uses, armDefs.contains x = false → ρ₂[x]?.isSome = true) ∧
-        (∀ o x oa ob r, st.ovf? = some (o, x, oa, ob, r) →
-          ∀ u ∈ oa.uses ++ ob.uses, armDefs.contains u = false → ρ₂[u]?.isSome = true)) →
+        (∀ g, st.guard? = some g → ∀ u ∈ g.uses, armDefs.contains u = false → ρ₂[u]?.isSome = true)) →
       let (stmts, flagArg, _) :=
         steps.foldl (init := (acc, curFlag, nextReg)) fun (acc, curFlag, nextReg) st =>
           let bodyShifted := st.body.map (loopMapStmt armDefs off k)
-          match st.ovf? with
+          match st.guard? with
           | none => (acc ++ bodyShifted, curFlag, nextReg)
-          | some (o, x, oa, ob, _) =>
-              let x' := loopMapReg armDefs off k x
-              let oa' := loopMapArg armDefs off k oa
-              let ob' := loopMapArg armDefs off k ob
+          | some g =>
               let fReg := nextReg
-              let limbSt := emitOvfLimb o x' fReg oa' ob'
+              let gSt := emitGuardStmt armDefs off k fReg g
               match curFlag with
-              | .imm 0 => (acc ++ bodyShifted ++ [limbSt], .v fReg, nextReg + 1)
+              | .imm 0 => (acc ++ bodyShifted ++ [gSt], .v fReg, nextReg + 1)
               | _ =>
                   let orReg := nextReg + 1
                   let orSt := Stmt.assign orReg (.bin .or .w64 curFlag (.v fReg))
-                  (acc ++ bodyShifted ++ [limbSt, orSt], .v orReg, nextReg + 2)
+                  (acc ++ bodyShifted ++ [gSt, orSt], .v orReg, nextReg + 2)
       ∃ ρ₂' fv, execList ρ₂ mem ctx stmts = some (ρ₂', mem) ∧ flagArg.eval ρ₂' = some fv ∧ fv ≠ 0 := by
   intro steps
   induction steps with
@@ -1127,49 +1240,33 @@ private theorem emitSpeculativeArm_flag_stays_nonzero {arm : DiamondArm} {armDef
               | v r =>
                   have hr := hfu r (by simp [Arg.uses, Arg.vreg?])
                   rw [Arg.eval, hpres_b r (.inr (by omega))]; exact hcfv
-            cases hov : st.ovf? with
+            cases hov : st.guard? with
             | none =>
                 rw [hov] at hp
                 exact ih _ curFlag nextReg av1 ρ₂ ρ1 hle hfu ⟨cfv, hcfv1, hcfv_ne⟩ hex1 hav1 hpres1 hp
                   (fun s' hs' => hrg s' (by simp [hs']))
                   (fun s' hs' => hou s' (by simp [hs']))
                   (fun s' hs' => hdo s' (by simp [hs']))
-            | some ovfTuple =>
-                rcases ovfTuple with ⟨o, x, oa, ob, res⟩
+            | some g =>
                 rw [hov] at hp; dsimp only at hp
                 split at hp
                 · rename_i hou_ovf
                   simp only [List.all_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at hou_ovf
-                  obtain ⟨hxm, hxlt⟩ := hrg_st.2 o x oa ob res hov
-                  have hevalArg : ∀ (a : Arg), (∀ u ∈ a.uses, u ∈ oa.uses ++ ob.uses) →
-                      ∃ v, (loopMapArg armDefs off k a).eval ρ1 = some v := by
-                    intro a ha
-                    cases a with
-                    | imm w => exact ⟨w, rfl⟩
-                    | v u =>
-                        have hu := ha u (by simp [Arg.uses, Arg.vreg?])
-                        rcases hou_ovf u hu with hnot | havu
-                        · rw [loopMapArg, loopMapReg_not_mem hnot]
-                          have hult := hou_st.2 o x oa ob res hov u hu hnot
-                          have hdefu := hdo_st.2 o x oa ob res hov u hu hnot
-                          have h1 : ρ1[u]? = ρ₂[u]? := hpres1 u (.inl (Nat.lt_of_lt_of_le hult (Nat.le_mul_of_pos_left off hk)))
-                          rw [Arg.eval, h1]
-                          cases hg : ρ₂[u]? with | none => simp [hg] at hdefu | some v => exact ⟨v, rfl⟩
-                        · have hd := hav1 u havu
-                          rw [loopMapArg, Arg.eval]
-                          cases hg : ρ1[loopMapReg armDefs off k u]? with | none => simp [hg] at hd | some v => exact ⟨v, rfl⟩
-                  obtain ⟨voa, hoa⟩ := hevalArg oa (fun u hu => List.mem_append_left _ hu)
-                  obtain ⟨vob, hob⟩ := hevalArg ob (fun u hu => List.mem_append_right _ hu)
-                  obtain ⟨fv, hlimb, _⟩ := emitOvfLimb_exec (o := o) (x := loopMapReg armDefs off k x)
-                    (flag := nextReg) (mem := mem) (ctx := ctx) hoa hob
-                  have hx_ge := loopMapReg_ge_of_mem (off := off) hk hxm
-                  have hx_lt : Nat.succ (loopMapReg armDefs off k x) ≤ (k + 1) * off := loopMapReg_lt_of_mem hk hxm hxlt
-                  let ρL := (ρ1.insert (loopMapReg armDefs off k x) (o.eval voa vob).1).insert nextReg fv
-                  have hexL : execList ρ₂ mem ctx
-                      (acc ++ st.body.map (loopMapStmt armDefs off k) ++
-                        [emitOvfLimb o (loopMapReg armDefs off k x) nextReg
-                          (loopMapArg armDefs off k oa) (loopMapArg armDefs off k ob)]) = some (ρL, mem) :=
-                    execList_append_ifconv hex1 (by simp [execList, hlimb, ρL])
+                  let av2 := match g.def? with | some x => av1.insert x | none => av1
+                  have huses_g : ∀ u ∈ g.uses, ((loopMapArg armDefs off k (.v u)).eval ρ1).isSome = true := by
+                    intro u hu
+                    rcases hou_ovf u hu with hnot | havu
+                    · rw [loopMapArg, loopMapReg_not_mem hnot]
+                      have hult := hou_st.2 g hov u hu hnot
+                      have hdefu := hdo_st.2 g hov u hu hnot
+                      have h1 : ρ1[u]? = ρ₂[u]? := hpres1 u (.inl (Nat.lt_of_lt_of_le hult (Nat.le_mul_of_pos_left off hk)))
+                      rw [Arg.eval, h1]; exact hdefu
+                    · rw [loopMapArg, Arg.eval]; exact hav1 u havu
+                  obtain ⟨fv, ρL, hgExec, hρL_f, hρL_pres, hρL_def, hρL_keep⟩ :=
+                    emitGuardStmt_total hk hfb hle (hrg_st.2 g hov) huses_g
+                  let gSt := emitGuardStmt armDefs off k nextReg g
+                  have hexL : execList ρ₂ mem ctx (acc ++ st.body.map (loopMapStmt armDefs off k) ++ [gSt]) = some (ρL, mem) :=
+                    execList_append_ifconv hex1 (by unfold execList; dsimp only [gSt]; rw [hgExec]; rfl)
                   have hnot0 : curFlag ≠ .imm 0 := by
                     intro heq; rw [heq] at hcfv; simp only [Arg.eval, Option.some.injEq] at hcfv
                     exact hcfv_ne hcfv.symm
@@ -1178,48 +1275,42 @@ private theorem emitSpeculativeArm_flag_stays_nonzero {arm : DiamondArm} {armDef
                     | imm _ => exact hcfv1
                     | v r =>
                         have hr := hfu r (by simp [Arg.uses, Arg.vreg?])
-                        rw [Arg.eval, env_insert_ne _ _ (by omega), env_insert_ne _ _ (by omega)]
-                        exact hcfv1
+                        rw [Arg.eval, hρL_pres r (.inr (.inl ⟨by omega, hr.2⟩))]; exact hcfv1
                   let ρO := ρL.insert (nextReg + 1) (cfv ||| fv)
                   have hor_exec : (Stmt.assign (nextReg + 1) (.bin .or .w64 curFlag (.v nextReg))).exec ρL mem ctx = some (ρO, mem) := by
                     rw [Stmt.exec, Rhs.eval, hcfvL]
-                    simp [Arg.eval, BinOp.eval, trunc64, ρO, ρL]
+                    simp [Arg.eval, BinOp.eval, trunc64, hρL_f, ρO]
                   have hexO : execList ρ₂ mem ctx
                       (acc ++ st.body.map (loopMapStmt armDefs off k) ++
-                        [emitOvfLimb o (loopMapReg armDefs off k x) nextReg
-                          (loopMapArg armDefs off k oa) (loopMapArg armDefs off k ob),
-                         Stmt.assign (nextReg + 1) (.bin .or .w64 curFlag (.v nextReg))]) = some (ρO, mem) := by
-                    rw [show [emitOvfLimb o (loopMapReg armDefs off k x) nextReg
-                          (loopMapArg armDefs off k oa) (loopMapArg armDefs off k ob),
-                          Stmt.assign (nextReg + 1) (.bin .or .w64 curFlag (.v nextReg))] =
-                        [emitOvfLimb o (loopMapReg armDefs off k x) nextReg
-                          (loopMapArg armDefs off k oa) (loopMapArg armDefs off k ob)] ++
-                        [Stmt.assign (nextReg + 1) (.bin .or .w64 curFlag (.v nextReg))] from rfl,
+                        [gSt, Stmt.assign (nextReg + 1) (.bin .or .w64 curFlag (.v nextReg))]) = some (ρO, mem) := by
+                    rw [show [gSt, Stmt.assign (nextReg + 1) (.bin .or .w64 curFlag (.v nextReg))] =
+                        [gSt] ++ [Stmt.assign (nextReg + 1) (.bin .or .w64 curFlag (.v nextReg))] from rfl,
                         ← List.append_assoc]
                     exact execList_append_ifconv hexL (by simp [execList, hor_exec])
-                  have havL : ∀ u, (av1.insert x).contains u = true → ρO[loopMapReg armDefs off k u]?.isSome = true := by
+                  have havL : ∀ u, av2.contains u = true → ρO[loopMapReg armDefs off k u]?.isSome = true := by
                     intro u hu
                     by_cases h1 : loopMapReg armDefs off k u = nextReg + 1
                     · rw [h1, env_insert_self]; rfl
                     · rw [env_insert_ne _ _ (Ne.symm h1)]
-                      rw [Src.NatSet.insert, Src.NatMap.contains, Src.NatMap.get?_insert] at hu
-                      by_cases hux : u = x
-                      · subst hux; rw [env_insert_ne _ _ (by omega), env_insert_self]; rfl
-                      · simp only [hux, ↓reduceIte] at hu
-                        by_cases h2 : loopMapReg armDefs off k u = nextReg
-                        · rw [h2, env_insert_self]; rfl
-                        · rw [env_insert_ne _ _ (Ne.symm h2)]
-                          by_cases h3 : loopMapReg armDefs off k u = loopMapReg armDefs off k x
-                          · rw [h3, env_insert_self]; rfl
-                          · rw [env_insert_ne _ _ (Ne.symm h3)]; exact hav1 u hu
+                      dsimp only [av2] at hu
+                      cases hgd : g.def? with
+                      | none => rw [hgd] at hu; exact hρL_keep _ (hav1 u hu)
+                      | some x =>
+                          rw [hgd] at hu; dsimp only at hu
+                          rw [Src.NatSet.insert, Src.NatMap.contains, Src.NatMap.get?_insert] at hu
+                          by_cases hux : u = x
+                          · subst hux; exact hρL_def u hgd
+                          · simp only [hux, ↓reduceIte] at hu; exact hρL_keep _ (hav1 u hu)
                   have hpresO : ∀ z, (z < k * off ∨ ((k + 1) * off ≤ z ∧ z < flagBase) ∨ nextReg + 2 ≤ z) → ρO[z]? = ρ₂[z]? := by
                     intro z hz
-                    rw [env_insert_ne _ _ (by omega), env_insert_ne _ _ (by omega), env_insert_ne _ _ (by omega)]
+                    have hkle : k * off ≤ (k + 1) * off := Nat.mul_le_mul_right off (Nat.le_succ k)
+                    rw [env_insert_ne _ _ (by omega),
+                        hρL_pres z (by rcases hz with h1 | h2 | h3; exact .inl h1; exact .inr (.inl ⟨h2.1, by omega⟩); exact .inr (.inr (by omega)))]
                     exact hpres1 z (by rcases hz with h1 | h2 | h3; exact .inl h1; exact .inr (.inl h2); exact .inr (.inr (by omega)))
                   dsimp only
                   split
                   · exact absurd rfl hnot0
-                  · exact ih _ (.v (nextReg + 1)) (nextReg + 2) (av1.insert x) ρ₂ ρO (by omega)
+                  · exact ih _ (.v (nextReg + 1)) (nextReg + 2) av2 ρ₂ ρO (by omega)
                       (fun u hu => by simp only [Arg.uses, Arg.vreg?, Option.toList, List.mem_singleton] at hu; subst hu; omega)
                       ⟨cfv ||| fv, by simp [Arg.eval, ρO], or_ne_zero_of_left_ne_zero hcfv_ne⟩
                       hexO havL hpresO hp
@@ -1229,20 +1320,19 @@ private theorem emitSpeculativeArm_flag_stays_nonzero {arm : DiamondArm} {armDef
                 · cases hp
 
 /-- Concrete step-by-step execution of a diamond arm's `ArmStep` chain: returns
-`some (.inl r)` on the first overflowing `brOvf` step with resource `r`, or
-`some (.inr ρEnd)` if all steps complete without overflowing. -/
+`some (.inl r)` on the first failing guard with resource `r`, or
+`some (.inr ρEnd)` if all steps complete without failing. -/
 private def runArmConcrete (mem : X86.Memory) (ctx : Word) :
     List ArmStep → Env → Option (Sem.Resource ⊕ Env)
   | [], ρ => some (.inr ρ)
   | st :: rest, ρ => do
       let (ρ1, _) ← execList ρ mem ctx st.body
-      match st.ovf? with
+      match st.guard? with
       | none => runArmConcrete mem ctx rest ρ1
-      | some (o, x, oa, ob, r) =>
-          let va ← oa.eval ρ1
-          let vb ← ob.eval ρ1
-          if (o.eval va vb).2 then some (.inl r)
-          else runArmConcrete mem ctx rest (ρ1.insert x (o.eval va vb).1)
+      | some g =>
+          match ← evalArmGuard ρ1 g with
+          | .inl r => some (.inl r)
+          | .inr ρ2 => runArmConcrete mem ctx rest ρ2
 
 /-- Concrete correspondence: when `runArmConcrete` produces `res` from `ρ₁₀`,
 `emitSpeculativeArm` computes `flagArg = 0` + exact shifted `joinArgs` on `.inr ρ₁End`,
@@ -1252,17 +1342,17 @@ theorem emitSpeculativeArm_matches_concrete {arm : DiamondArm} {armDefs otherDef
     (hpure : checkArmPure arm armDefs = true)
     (hregs : ∀ st ∈ arm.steps,
       (∀ s ∈ st.body, ∀ d ∈ s.defs, armDefs.contains d = true ∧ d < off) ∧
-      (∀ o x oa ob r, st.ovf? = some (o, x, oa, ob, r) → armDefs.contains x = true ∧ x < off))
+      (∀ g, st.guard? = some g → ∀ x, g.def? = some x → armDefs.contains x = true ∧ x < off))
     (houter : ∀ st ∈ arm.steps,
       (∀ s ∈ st.body, ∀ x ∈ s.uses, armDefs.contains x = false → x < off ∧ otherDefs.contains x = false) ∧
-      (∀ o x oa ob r, st.ovf? = some (o, x, oa, ob, r) →
-        ∀ u ∈ oa.uses ++ ob.uses, armDefs.contains u = false → u < off ∧ otherDefs.contains u = false))
+      (∀ g, st.guard? = some g →
+        ∀ u ∈ g.uses, armDefs.contains u = false → u < off ∧ otherDefs.contains u = false))
     {ρ₁₀ ρ₂ : Env} {mem : X86.Memory} {ctx : Word} {res : Sum Sem.Resource Env}
     (hagreeOuter : ∀ x v, x < off → armDefs.contains x = false → otherDefs.contains x = false → ρ₁₀[x]? = some v → ρ₂[x]? = some v)
     (hdefOuter : ∀ st ∈ arm.steps,
       (∀ s ∈ st.body, ∀ x ∈ s.uses, armDefs.contains x = false → ρ₂[x]?.isSome = true) ∧
-      (∀ o x oa ob r, st.ovf? = some (o, x, oa, ob, r) →
-        ∀ u ∈ oa.uses ++ ob.uses, armDefs.contains u = false → ρ₂[u]?.isSome = true))
+      (∀ g, st.guard? = some g →
+        ∀ u ∈ g.uses, armDefs.contains u = false → ρ₂[u]?.isSome = true))
     (hjoinOuterLt : ∀ a ∈ arm.joinArgs, ∀ x ∈ a.uses, armDefs.contains x = false → x < off ∧ otherDefs.contains x = false)
     (hrun : runArmConcrete mem ctx arm.steps ρ₁₀ = some res) :
     let (stmts, flagArg, _) := emitSpeculativeArm armDefs off k arm flagBase
@@ -1288,33 +1378,30 @@ theorem emitSpeculativeArm_matches_concrete {arm : DiamondArm} {armDefs otherDef
       checkArmPure.go arm armDefs av steps = true →
       (∀ st ∈ steps,
         (∀ s ∈ st.body, ∀ d ∈ s.defs, armDefs.contains d = true ∧ d < off) ∧
-        (∀ o x oa ob r, st.ovf? = some (o, x, oa, ob, r) → armDefs.contains x = true ∧ x < off)) →
+        (∀ g, st.guard? = some g → ∀ x, g.def? = some x → armDefs.contains x = true ∧ x < off)) →
       (∀ st ∈ steps,
         (∀ s ∈ st.body, ∀ x ∈ s.uses, armDefs.contains x = false → x < off ∧ otherDefs.contains x = false) ∧
-        (∀ o x oa ob r, st.ovf? = some (o, x, oa, ob, r) →
-          ∀ u ∈ oa.uses ++ ob.uses, armDefs.contains u = false → u < off ∧ otherDefs.contains u = false)) →
+        (∀ g, st.guard? = some g →
+          ∀ u ∈ g.uses, armDefs.contains u = false → u < off ∧ otherDefs.contains u = false)) →
       (∀ st ∈ steps,
         (∀ s ∈ st.body, ∀ x ∈ s.uses, armDefs.contains x = false → ρ₂[x]?.isSome = true) ∧
-        (∀ o x oa ob r, st.ovf? = some (o, x, oa, ob, r) →
-          ∀ u ∈ oa.uses ++ ob.uses, armDefs.contains u = false → ρ₂[u]?.isSome = true)) →
+        (∀ g, st.guard? = some g →
+          ∀ u ∈ g.uses, armDefs.contains u = false → ρ₂[u]?.isSome = true)) →
       runArmConcrete mem ctx steps ρ₁Cur = some res →
       let (stmts, flagArg, _) :=
         steps.foldl (init := (acc, curFlag, nextReg)) fun (acc, curFlag, nextReg) st =>
           let bodyShifted := st.body.map (loopMapStmt armDefs off k)
-          match st.ovf? with
+          match st.guard? with
           | none => (acc ++ bodyShifted, curFlag, nextReg)
-          | some (o, x, oa, ob, _) =>
-              let x' := loopMapReg armDefs off k x
-              let oa' := loopMapArg armDefs off k oa
-              let ob' := loopMapArg armDefs off k ob
+          | some g =>
               let fReg := nextReg
-              let limbSt := emitOvfLimb o x' fReg oa' ob'
+              let gSt := emitGuardStmt armDefs off k fReg g
               match curFlag with
-              | .imm 0 => (acc ++ bodyShifted ++ [limbSt], .v fReg, nextReg + 1)
+              | .imm 0 => (acc ++ bodyShifted ++ [gSt], .v fReg, nextReg + 1)
               | _ =>
                   let orReg := nextReg + 1
                   let orSt := Stmt.assign orReg (.bin .or .w64 curFlag (.v fReg))
-                  (acc ++ bodyShifted ++ [limbSt, orSt], .v orReg, nextReg + 2)
+                  (acc ++ bodyShifted ++ [gSt, orSt], .v orReg, nextReg + 2)
       ∃ ρ₂',
         execList ρ₂ mem ctx stmts = some (ρ₂', mem) ∧
         match res with
@@ -1395,7 +1482,7 @@ theorem emitSpeculativeArm_matches_concrete {arm : DiamondArm} {armDefs otherDef
                   exact hdo_st.1 s hs x hx hnot
                 obtain ⟨_, ρ₂1', hxb2', havDef1', _⟩ := exec_shifted_pure_stmts (mem := mem) (ctx := ctx) hk hhoist' hck hrg_st.1 houterCur havDef
                 rw [hxb2] at hxb2'; cases hxb2'; exact havDef1'
-              cases hov : st.ovf? with
+              cases hov : st.guard? with
               | none =>
                   rw [hov] at hp hr_rest
                   exact ih _ curFlag nextReg av1 ρ₁1 ρ₂1 hle hfu hcf01 hex1 havSub1 hout1 hav1 havDef1 hpres1 hp
@@ -1403,170 +1490,144 @@ theorem emitSpeculativeArm_matches_concrete {arm : DiamondArm} {armDefs otherDef
                     (fun s' hs' => hou s' (by simp [hs']))
                     (fun s' hs' => hdo s' (by simp [hs']))
                     hr_rest
-              | some ovfTuple =>
-                  rcases ovfTuple with ⟨o, x, oa, ob, rFail⟩
+              | some g =>
                   rw [hov] at hp hr_rest; dsimp only at hp hr_rest
                   split at hp
                   · rename_i hou_ovf
                     simp only [List.all_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at hou_ovf
-                    simp only [Option.bind_eq_some_iff] at hr_rest
-                    obtain ⟨voa, hoa1, vob, hob1, hr_ovf⟩ := hr_rest
-                    obtain ⟨hxm, hxlt⟩ := hrg_st.2 o x oa ob rFail hov
-                    have hoa2 : (loopMapArg armDefs off k oa).eval ρ₂1 = some voa := by
-                      apply loopMapArg_eval _ hoa1
-                      intro u hu vu hvu
-                      rcases hou_ovf u (List.mem_append_left _ hu) with hnot | havu
+                    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at hr_rest
+                    obtain ⟨rG, hevalG, hr_g⟩ := hr_rest
+                    let av2 := match g.def? with | some x => av1.insert x | none => av1
+                    have hargAgree : ∀ u ∈ g.uses, ∀ v, ρ₁1[u]? = some v → ρ₂1[loopMapReg armDefs off k u]? = some v := by
+                      intro u hu v hv
+                      rcases hou_ovf u hu with hnot | havu
                       · rw [loopMapReg_not_mem hnot]
-                        obtain ⟨hult, huno⟩ := hou_st.2 o x oa ob rFail hov u (List.mem_append_left _ hu) hnot
-                        exact hout1 u vu hult hnot huno hvu
-                      · exact hav1 u vu havu hvu
-                    have hob2 : (loopMapArg armDefs off k ob).eval ρ₂1 = some vob := by
-                      apply loopMapArg_eval _ hob1
-                      intro u hu vu hvu
-                      rcases hou_ovf u (List.mem_append_right _ hu) with hnot | havu
-                      · rw [loopMapReg_not_mem hnot]
-                        obtain ⟨hult, huno⟩ := hou_st.2 o x oa ob rFail hov u (List.mem_append_right _ hu) hnot
-                        exact hout1 u vu hult hnot huno hvu
-                      · exact hav1 u vu havu hvu
-                    obtain ⟨fv, hlimb, hfv_iff⟩ := emitOvfLimb_exec (o := o) (x := loopMapReg armDefs off k x)
-                      (flag := nextReg) (mem := mem) (ctx := ctx) hoa2 hob2
-                    have hx_ge := loopMapReg_ge_of_mem (off := off) hk hxm
-                    have hx_lt : Nat.succ (loopMapReg armDefs off k x) ≤ (k + 1) * off := loopMapReg_lt_of_mem hk hxm hxlt
-                    let ρL := (ρ₂1.insert (loopMapReg armDefs off k x) (o.eval voa vob).1).insert nextReg fv
-                    have hexL : execList ρ₂ mem ctx
-                        (acc ++ st.body.map (loopMapStmt armDefs off k) ++
-                          [emitOvfLimb o (loopMapReg armDefs off k x) nextReg
-                            (loopMapArg armDefs off k oa) (loopMapArg armDefs off k ob)]) = some (ρL, mem) :=
-                      execList_append_ifconv hex1 (by simp [execList, hlimb, ρL])
-                    have havSubL : ∀ u, (av1.insert x).contains u = true → armDefs.contains u = true ∧ u < off := by
-                      intro u hu
-                      rw [Src.NatSet.insert, Src.NatMap.contains, Src.NatMap.get?_insert] at hu
-                      by_cases hux : u = x
-                      · subst hux; exact ⟨hxm, hxlt⟩
-                      · simp only [hux, ↓reduceIte] at hu; exact havSub1 u hu
+                        obtain ⟨hult, huno⟩ := hou_st.2 g hov u hu hnot
+                        exact hout1 u v hult hnot huno hv
+                      · exact hav1 u v havu hv
+                    obtain ⟨fv, ρL, hgExec, hρL_f, hρL_pres, hρL_def, hρL_keep, hmatch⟩ :=
+                      emitGuardStmt_matches (otherDefs := otherDefs) hk hfb hle (hrg_st.2 g hov) hargAgree hevalG
+                    let gSt := emitGuardStmt armDefs off k nextReg g
+                    have hexL : execList ρ₂ mem ctx (acc ++ st.body.map (loopMapStmt armDefs off k) ++ [gSt]) = some (ρL, mem) :=
+                      execList_append_ifconv hex1 (by unfold execList; dsimp only [gSt]; rw [hgExec]; rfl)
+                    have havSubL : ∀ u, av2.contains u = true → armDefs.contains u = true ∧ u < off := by
+                      intro u hu; dsimp only [av2] at hu
+                      cases hgd : g.def? with
+                      | none => rw [hgd] at hu; exact havSub1 u hu
+                      | some x =>
+                          rw [hgd] at hu; dsimp only at hu
+                          rw [Src.NatSet.insert, Src.NatMap.contains, Src.NatMap.get?_insert] at hu
+                          by_cases hux : u = x
+                          · subst hux; exact hrg_st.2 g hov u hgd
+                          · simp only [hux, ↓reduceIte] at hu; exact havSub1 u hu
                     have hpresL : ∀ z, (z < k * off ∨ ((k + 1) * off ≤ z ∧ z < flagBase) ∨ nextReg + 1 ≤ z) → ρL[z]? = ρ₂[z]? := by
                       intro z hz
-                      rw [env_insert_ne _ _ (by omega), env_insert_ne _ _ (by omega)]
+                      rw [hρL_pres z (by rcases hz with h1 | h2 | h3; exact .inl h1; exact .inr (.inl ⟨h2.1, by omega⟩); exact .inr (.inr h3))]
                       exact hpres1 z (by rcases hz with h1 | h2 | h3; exact .inl h1; exact .inr (.inl h2); exact .inr (.inr (by omega)))
-                    have havDefL : ∀ u, (av1.insert x).contains u = true → ρL[loopMapReg armDefs off k u]?.isSome = true := by
-                      intro u hu
-                      rw [Src.NatSet.insert, Src.NatMap.contains, Src.NatMap.get?_insert] at hu
-                      by_cases hux : u = x
-                      · subst hux; rw [env_insert_ne _ _ (by omega), env_insert_self]; rfl
-                      · simp only [hux, ↓reduceIte] at hu
-                        by_cases h1 : loopMapReg armDefs off k u = nextReg
-                        · rw [h1, env_insert_self]; rfl
-                        · rw [env_insert_ne _ _ (Ne.symm h1)]
-                          by_cases h2 : loopMapReg armDefs off k u = loopMapReg armDefs off k x
-                          · rw [h2, env_insert_self]; rfl
-                          · rw [env_insert_ne _ _ (Ne.symm h2)]; exact havDef1 u hu
+                    have havDefL : ∀ u, av2.contains u = true → ρL[loopMapReg armDefs off k u]?.isSome = true := by
+                      intro u hu; dsimp only [av2] at hu
+                      cases hgd : g.def? with
+                      | none => rw [hgd] at hu; exact hρL_keep _ (havDef1 u hu)
+                      | some x =>
+                          rw [hgd] at hu; dsimp only at hu
+                          rw [Src.NatSet.insert, Src.NatMap.contains, Src.NatMap.get?_insert] at hu
+                          by_cases hux : u = x
+                          · subst hux; exact hρL_def u hgd
+                          · simp only [hux, ↓reduceIte] at hu; exact hρL_keep _ (havDef1 u hu)
                     have hcf0L : curFlag.eval ρL = some 0 := by
                       cases curFlag with
                       | imm _ => exact hcf01
                       | v r =>
                           have hr_ := hfu r (by simp [Arg.uses, Arg.vreg?])
-                          rw [Arg.eval, env_insert_ne _ _ (by omega), env_insert_ne _ _ (by omega)]; exact hcf01
+                          rw [Arg.eval, hρL_pres r (.inr (.inl ⟨by omega, hr_.2⟩))]; exact hcf01
                     let ρO := ρL.insert (nextReg + 1) (0 ||| fv)
                     have hor_exec : (Stmt.assign (nextReg + 1) (.bin .or .w64 curFlag (.v nextReg))).exec ρL mem ctx = some (ρO, mem) := by
                       rw [Stmt.exec, Rhs.eval, hcf0L]
-                      simp [Arg.eval, BinOp.eval, trunc64, ρO, ρL]
+                      simp [Arg.eval, BinOp.eval, trunc64, hρL_f, ρO]
                     have hexO : execList ρ₂ mem ctx
                         (acc ++ st.body.map (loopMapStmt armDefs off k) ++
-                          [emitOvfLimb o (loopMapReg armDefs off k x) nextReg
-                            (loopMapArg armDefs off k oa) (loopMapArg armDefs off k ob),
-                           Stmt.assign (nextReg + 1) (.bin .or .w64 curFlag (.v nextReg))]) = some (ρO, mem) := by
-                      rw [show [emitOvfLimb o (loopMapReg armDefs off k x) nextReg
-                            (loopMapArg armDefs off k oa) (loopMapArg armDefs off k ob),
-                            Stmt.assign (nextReg + 1) (.bin .or .w64 curFlag (.v nextReg))] =
-                          [emitOvfLimb o (loopMapReg armDefs off k x) nextReg
-                            (loopMapArg armDefs off k oa) (loopMapArg armDefs off k ob)] ++
-                          [Stmt.assign (nextReg + 1) (.bin .or .w64 curFlag (.v nextReg))] from rfl,
+                          [gSt, Stmt.assign (nextReg + 1) (.bin .or .w64 curFlag (.v nextReg))]) = some (ρO, mem) := by
+                      rw [show [gSt, Stmt.assign (nextReg + 1) (.bin .or .w64 curFlag (.v nextReg))] =
+                          [gSt] ++ [Stmt.assign (nextReg + 1) (.bin .or .w64 curFlag (.v nextReg))] from rfl,
                           ← List.append_assoc]
                       exact execList_append_ifconv hexL (by simp [execList, hor_exec])
                     have hpresO : ∀ z, (z < k * off ∨ ((k + 1) * off ≤ z ∧ z < flagBase) ∨ nextReg + 2 ≤ z) → ρO[z]? = ρ₂[z]? := by
                       intro z hz
+                      have hkle : k * off ≤ (k + 1) * off := Nat.mul_le_mul_right off (Nat.le_succ k)
                       rw [env_insert_ne _ _ (by omega)]
                       exact hpresL z (by rcases hz with h1 | h2 | h3; exact .inl h1; exact .inr (.inl h2); exact .inr (.inr (by omega)))
-                    have havDefO : ∀ u, (av1.insert x).contains u = true → ρO[loopMapReg armDefs off k u]?.isSome = true := by
+                    have havDefO : ∀ u, av2.contains u = true → ρO[loopMapReg armDefs off k u]?.isSome = true := by
                       intro u hu
                       by_cases h1 : loopMapReg armDefs off k u = nextReg + 1
                       · rw [h1, env_insert_self]; rfl
                       · rw [env_insert_ne _ _ (Ne.symm h1)]; exact havDefL u hu
-                    -- Branch on concrete overflow `(o.eval voa vob).2`!
-                    cases hovf : (o.eval voa vob).2 with
-                    | true =>
-                        rw [hovf] at hr_ovf; simp only [↓reduceIte, Option.some.injEq] at hr_ovf
-                        subst hr_ovf
-                        have hfv_ne : fv ≠ 0 := hfv_iff.2 hovf
+                    cases rG with
+                    | inl rFail =>
+                        simp only [Option.some.injEq] at hr_g; subst hr_g
+                        have hfv_ne : fv ≠ 0 := hmatch
                         have h0or : (0 ||| fv) ≠ 0 := by simpa [UInt64.zero_or] using hfv_ne
                         dsimp only
                         split
                         · obtain ⟨ρ₂', fv', hx', hfv', hne'⟩ :=
                             emitSpeculativeArm_flag_stays_nonzero hk hfb rest _ (.v nextReg) (nextReg + 1)
-                              (av1.insert x) ρ₂ ρL (by omega)
+                              av2 ρ₂ ρL (by omega)
                               (fun u hu => by simp only [Arg.uses, Arg.vreg?, Option.toList, List.mem_singleton] at hu; subst hu; omega)
-                              ⟨fv, by simp [Arg.eval, ρL], hfv_ne⟩
+                              ⟨fv, by simp [Arg.eval, hρL_f], hfv_ne⟩
                               hexL havDefL hpresL hp
                               (fun s' hs' => hrg s' (by simp [hs']))
                               (fun s' hs' => ⟨fun s hsb x hx hn => (hou s' (by simp [hs'])).1 s hsb x hx hn |>.1,
-                                fun o x oa ob r hov u hu hn => (hou s' (by simp [hs'])).2 o x oa ob r hov u hu hn |>.1⟩)
+                                fun g' hg' u hu hn => (hou s' (by simp [hs'])).2 g' hg' u hu hn |>.1⟩)
                               (fun s' hs' => hdo s' (by simp [hs']))
                           exact ⟨ρ₂', hx', fv', hfv', hne'⟩
                         · obtain ⟨ρ₂', fv', hx', hfv', hne'⟩ :=
                             emitSpeculativeArm_flag_stays_nonzero hk hfb rest _ (.v (nextReg + 1)) (nextReg + 2)
-                              (av1.insert x) ρ₂ ρO (by omega)
+                              av2 ρ₂ ρO (by omega)
                               (fun u hu => by simp only [Arg.uses, Arg.vreg?, Option.toList, List.mem_singleton] at hu; subst hu; omega)
                               ⟨0 ||| fv, by simp [Arg.eval, ρO], h0or⟩
                               hexO havDefO hpresO hp
                               (fun s' hs' => hrg s' (by simp [hs']))
                               (fun s' hs' => ⟨fun s hsb x hx hn => (hou s' (by simp [hs'])).1 s hsb x hx hn |>.1,
-                                fun o x oa ob r hov u hu hn => (hou s' (by simp [hs'])).2 o x oa ob r hov u hu hn |>.1⟩)
+                                fun g' hg' u hu hn => (hou s' (by simp [hs'])).2 g' hg' u hu hn |>.1⟩)
                               (fun s' hs' => hdo s' (by simp [hs']))
                           exact ⟨ρ₂', hx', fv', hfv', hne'⟩
-                    | false =>
-                        rw [hovf] at hr_ovf; simp only [Bool.false_eq_true, ↓reduceIte] at hr_ovf
-                        have hfv0 : fv = 0 := by
-                          by_cases h0 : fv = 0
-                          · exact h0
-                          · exact absurd (hfv_iff.1 h0) (by rw [hovf]; decide)
+                    | inr ρ₁' =>
+                        obtain ⟨hfv0, hout_step, hdef_eq, hother_eq⟩ := hmatch
                         have houtL : ∀ (u : Nat) v, u < off → armDefs.contains u = false → otherDefs.contains u = false →
-                            (ρ₁1.insert x (o.eval voa vob).1)[u]? = some v → ρL[u]? = some v := by
+                            ρ₁'[u]? = some v → ρL[u]? = some v := by
                           intro u v hult hnot hno hv
-                          have hne_ux : u ≠ x := fun heq => by subst heq; rw [hnot] at hxm; cases hxm
-                          rw [env_insert_ne _ _ (Ne.symm hne_ux)] at hv
                           have h1 : off ≤ k * off := Nat.le_mul_of_pos_left off hk
-                          have h2 : k * off ≤ (k + 1) * off := Nat.mul_le_mul_right off (Nat.le_succ k)
-                          rw [env_insert_ne _ _ (by omega), env_insert_ne _ _ (by omega)]
-                          exact hout1 u v hult hnot hno hv
-                        have havL : ∀ u v, (av1.insert x).contains u = true →
-                            (ρ₁1.insert x (o.eval voa vob).1)[u]? = some v → ρL[loopMapReg armDefs off k u]? = some v := by
+                          rw [hρL_pres u (.inl (by omega))]
+                          exact hout1 u v hult hnot hno (hout_step u v hult hnot hno hv)
+                        have havL : ∀ u v, av2.contains u = true → ρ₁'[u]? = some v → ρL[loopMapReg armDefs off k u]? = some v := by
                           intro u v hu hv
-                          rw [Src.NatSet.insert, Src.NatMap.contains, Src.NatMap.get?_insert] at hu
-                          by_cases hux : u = x
-                          · subst hux
-                            rw [env_insert_self] at hv; cases hv
-                            rw [env_insert_ne _ _ (by omega), env_insert_self]
-                          · simp only [hux, ↓reduceIte] at hu
-                            rw [env_insert_ne _ _ (Ne.symm hux)] at hv
-                            obtain ⟨hum, hult⟩ := havSub1 u hu
-                            have hmu_lt : Nat.succ (loopMapReg armDefs off k u) ≤ (k + 1) * off := loopMapReg_lt_of_mem hk hum hult
-                            have hne_mx : loopMapReg armDefs off k u ≠ loopMapReg armDefs off k x := by
-                              rw [loopMapReg_mem_pos hk hum, loopMapReg_mem_pos hk hxm]
-                              intro heq; exact hux (Nat.add_left_cancel heq)
-                            rw [env_insert_ne _ _ (by omega), env_insert_ne _ _ (Ne.symm hne_mx)]
-                            exact hav1 u v hu hv
+                          dsimp only [av2] at hu
+                          cases hgd : g.def? with
+                          | none =>
+                              rw [hgd] at hu
+                              obtain ⟨hum, hult⟩ := havSub1 u hu
+                              have ⟨hv1, hkeep⟩ := hother_eq u v (by rw [hgd]; trivial) hv
+                              rw [hkeep hum hult]; exact hav1 u v hu hv1
+                          | some x =>
+                              rw [hgd] at hu; dsimp only at hu
+                              rw [Src.NatSet.insert, Src.NatMap.contains, Src.NatMap.get?_insert] at hu
+                              by_cases hux : u = x
+                              · exact hdef_eq u v (by rw [hgd]; exact hux) hv
+                              · simp only [hux, ↓reduceIte] at hu
+                                obtain ⟨hum, hult⟩ := havSub1 u hu
+                                have ⟨hv1, hkeep⟩ := hother_eq u v (by rw [hgd]; exact hux) hv
+                                rw [hkeep hum hult]; exact hav1 u v hu hv1
                         dsimp only
                         split
-                        · exact ih _ (.v nextReg) (nextReg + 1) (av1.insert x) (ρ₁1.insert x (o.eval voa vob).1) ρL
+                        · exact ih _ (.v nextReg) (nextReg + 1) av2 ρ₁' ρL
                             (by omega)
                             (fun u hu => by simp only [Arg.uses, Arg.vreg?, Option.toList, List.mem_singleton] at hu; subst hu; omega)
-                            (by simp [Arg.eval, ρL, hfv0])
+                            (by simp [Arg.eval, hρL_f, hfv0])
                             hexL havSubL houtL havL havDefL hpresL hp
                             (fun s' hs' => hrg s' (by simp [hs']))
                             (fun s' hs' => hou s' (by simp [hs']))
                             (fun s' hs' => hdo s' (by simp [hs']))
-                            hr_ovf
-                        · exact ih _ (.v (nextReg + 1)) (nextReg + 2) (av1.insert x) (ρ₁1.insert x (o.eval voa vob).1) ρO
+                            hr_g
+                        · exact ih _ (.v (nextReg + 1)) (nextReg + 2) av2 ρ₁' ρO
                             (by omega)
                             (fun u hu => by simp only [Arg.uses, Arg.vreg?, Option.toList, List.mem_singleton] at hu; subst hu; omega)
                             (by simp [Arg.eval, ρO, hfv0])
@@ -1586,7 +1647,7 @@ theorem emitSpeculativeArm_matches_concrete {arm : DiamondArm} {armDefs otherDef
                             (fun s' hs' => hrg s' (by simp [hs']))
                             (fun s' hs' => hou s' (by simp [hs']))
                             (fun s' hs' => hdo s' (by simp [hs']))
-                            hr_ovf
+                            hr_g
                   · cases hp
   exact hfold arm.steps [] (.imm 0) flagBase .leaf ρ₁₀ ρ₂ (Nat.le_refl _) (fun _ h => by cases h)
     rfl rfl (fun _ h => by simp [Src.NatMap.contains, Src.NatMap.get?] at h)
@@ -1832,6 +1893,23 @@ private theorem bindParams_agreeOuter {off : VReg} {tDefs fDefs : Src.NatSet} :
       · exact hmem y hy
   | [], _ :: _, _, _, _, _, hb | _ :: _, [], _, _, _, _, hb => by cases hb
 
+private def IfConvData.avail {p q : Program} {fi : FunId} {b : Label} (d : IfConvData p q fi b) : Array (List VReg) :=
+  computeAvail d.F
+
+private def IfConvData.guarList {p q : Program} {fi : FunId} {b : Label} (d : IfConvData p q fi b) : List VReg :=
+  d.avail.getD b [] ++ d.F.params ++ d.blk.params ++
+  d.blk.body.toList.flatMap (fun s => s.uses ++ s.defs) ++ d.a.uses ++ d.bArg.uses
+
+/-- Per-block register availability invariant maintained on every frame in `fi`. -/
+private def BlockAvailInv (F : Func) (avail : Array (List VReg)) (isTop : Bool) (fr : Frame) : Prop :=
+  ∀ uBlk, F.blocks[fr.label]? = some uBlk →
+    (∀ x ∈ avail.getD fr.label [], fr.env[x]?.isSome = true) ∧
+    (∀ x ∈ uBlk.params, fr.env[x]?.isSome = true) ∧
+    (∀ i, i < (if isTop then fr.pos else fr.pos - 1) →
+      ∀ st, uBlk.body[i]? = some st → ∀ x ∈ st.defs, fr.env[x]?.isSome = true) ∧
+    (isTop = false → fr.pos > 0 →
+      ∀ st, uBlk.body[fr.pos - 1]? = some st → st.defs = fr.dsts)
+
 /-- Normal-mode frame correspondence (outside `armT`/`armF`, including inside `b` before its terminator). -/
 private structure NormalIfConvFrame {p q : Program} {fi : FunId} {b : Label}
     (d : IfConvData p q fi b) (isTop : Bool) (fr₁ fr₂ : Frame) : Prop where
@@ -1848,6 +1926,7 @@ private structure NormalIfConvFrame {p q : Program} {fi : FunId} {b : Label}
       fLbls.contains fr₁.label = false ∧
       EnvAgreeOuter d.off d.armT.defs d.armF.defs fr₁.env fr₂.env ∧
       (∀ x ∈ d.F.params, fr₁.env[x]?.isSome = true) ∧
+      BlockAvailInv d.F d.avail isTop fr₁ ∧
       (fr₁.label = b →
         fr₁.pos ≤ d.blk.body.size ∧
         (∀ x ∈ d.blk.params, fr₁.env[x]?.isSome = true) ∧
@@ -1877,6 +1956,7 @@ private structure InArmFrame {p q : Program} {fi : FunId} {b : Label}
   hb : d.bArg.eval ρ₁₀ = some vb
   hcond : d.c.holds d.w va vb = condVal
   hAgree0 : EnvAgreeOuter d.off d.armT.defs d.armF.defs ρ₁₀ fr₂.env
+  hAvailB : ∀ x ∈ d.avail.getD b [], ρ₁₀[x]?.isSome = true
   hFParams : ∀ x ∈ d.F.params, ρ₁₀[x]?.isSome = true
   hBParams : ∀ x ∈ d.blk.params, ρ₁₀[x]?.isSome = true
   hBBody : ∀ i, i < d.blk.body.size → ∀ st, d.blk.body[i]? = some st →
@@ -2179,6 +2259,21 @@ private theorem execList_star_steps {q : Program} {fi : FunId} {b : Label} {G : 
 
 /-! ## `verifyArmMatches` & `runArmConcrete` correspondence lemmas -/
 
+/-- Predicate relating an intermediate `ArmStep`'s `guard?` to its block's concrete terminator. -/
+private def ArmGuardTermMatch (F : Func) (cur : ArmStep) (curBlk : Block) (nextLbl : Label)
+    (commonRes? : Option Sem.Resource) : Prop :=
+  ∃ g, cur.guard? = some g ∧ commonRes? = some g.res ∧
+    match g with
+    | .ovf o x oa ob res =>
+        ∃ ovfEdge,
+          curBlk.term = .brOvf o x oa ob { target := nextLbl, args := [] } ovfEdge ∧
+          failEdgeResource? F ovfEdge = some res
+    | .brFail c w oa ob res =>
+        ∃ c' eT eF,
+          curBlk.term = .br c' w oa ob eT eF ∧
+          ((c' = c ∧ eF = { target := nextLbl, args := [] } ∧ failEdgeResource? F eT = some res) ∨
+           (c' = condNegate c ∧ eT = { target := nextLbl, args := [] } ∧ failEdgeResource? F eF = some res))
+
 private theorem verifyArmMatches_step_at {F : Func} {b join : Label} {commonRes? : Option Sem.Resource}
     {arm : DiamondArm} :
     ∀ {start : Label} {pre rem : List ArmStep} {cur : ArmStep},
@@ -2190,15 +2285,11 @@ private theorem verifyArmMatches_step_at {F : Func} {b join : Label} {commonRes?
         (match rem with
          | [] =>
              (join ≤ b ∨ cur.label < join) ∧
-             cur.ovf? = none ∧
+             cur.guard? = none ∧
              curBlk.term = .jump { target := join, args := arm.joinArgs }
          | next :: _ =>
              cur.label < next.label ∧
-             ∃ o x oa ob res ovfEdge,
-               cur.ovf? = some (o, x, oa, ob, res) ∧
-               commonRes? = some res ∧
-               curBlk.term = .brOvf o x oa ob { target := next.label, args := [] } ovfEdge ∧
-               failEdgeResource? F ovfEdge = some res))
+             ArmGuardTermMatch F cur curBlk next.label commonRes?))
   | start, [], [], cur, hlt, hv => by
       simp only [List.nil_append, verifyArmMatches.go, Bool.and_eq_true, beq_iff_eq,
         decide_eq_true_eq, Bool.or_eq_true] at hv
@@ -2213,29 +2304,49 @@ private theorem verifyArmMatches_step_at {F : Func} {b join : Label} {commonRes?
       simp only [List.nil_append, verifyArmMatches.go, Bool.and_eq_true, beq_iff_eq,
         decide_eq_true_eq] at hv
       obtain ⟨⟨rfl, hcn⟩, hrest⟩ := hv
-      cases hov : cur.ovf? with
+      cases hov : cur.guard? with
       | none => rw [hov] at hrest; cases hrest
-      | some tup =>
-          rcases tup with ⟨o, x, oa, ob, res⟩
+      | some g =>
           rw [hov] at hrest
           cases hB : F.blocks[cur.label]? with
-          | none => rw [hB] at hrest; cases hrest
+          | none => cases g <;> (rw [hB] at hrest; cases hrest)
           | some curBlk =>
-              rw [hB] at hrest
-              simp only [Bool.and_eq_true, List.isEmpty_iff, beq_iff_eq] at hrest
-              obtain ⟨⟨⟨hresC, hpar⟩, hbody⟩, hterm⟩ := hrest
-              have hcr : commonRes? = some res := by
-                cases commonRes? with
-                | none => cases hresC
-                | some r0 => simp only [beq_iff_eq] at hresC; subst hresC; rfl
-              cases ht : curBlk.term with
-              | brOvf o' x' oa' ob' okEdge ovfEdge =>
-                  rw [ht] at hterm
-                  simp only [Bool.and_eq_true, beq_iff_eq] at hterm
-                  obtain ⟨⟨⟨⟨⟨⟨ho, hx⟩, hoa⟩, hob⟩, hok⟩, hfail⟩, _⟩ := hterm
-                  rw [ho, hx, hoa, hob, hok] at ht
-                  exact ⟨hlt, curBlk, rfl, hpar, hbody, hcn, o, x, oa, ob, res, ovfEdge, rfl, hcr, ht, hfail⟩
-              | jump _ | br _ _ _ _ _ _ | ret _ | tail _ _ | fail _ | trap => rw [ht] at hterm; cases hterm
+              cases g with
+              | ovf o x oa ob res =>
+                  rw [hB] at hrest
+                  simp only [Bool.and_eq_true, List.isEmpty_iff, beq_iff_eq] at hrest
+                  obtain ⟨⟨⟨hresC, hpar⟩, hbody⟩, hterm⟩ := hrest
+                  have hcr : commonRes? = some res := by
+                    cases commonRes? with
+                    | none => cases hresC
+                    | some r0 => simp only [beq_iff_eq] at hresC; subst hresC; rfl
+                  cases ht : curBlk.term with
+                  | brOvf o' x' oa' ob' okEdge ovfEdge =>
+                      rw [ht] at hterm
+                      simp only [Bool.and_eq_true, beq_iff_eq] at hterm
+                      obtain ⟨⟨⟨⟨⟨⟨ho, hx⟩, hoa⟩, hob⟩, hok⟩, hfail⟩, _⟩ := hterm
+                      rw [ho, hx, hoa, hob, hok] at ht
+                      exact ⟨hlt, curBlk, rfl, hpar, hbody, hcn, .ovf o x oa ob res, hov, hcr, ovfEdge, ht, hfail⟩
+                  | jump _ | br _ _ _ _ _ _ | ret _ | tail _ _ | fail _ | trap => rw [ht] at hterm; cases hterm
+              | brFail c w oa ob res =>
+                  rw [hB] at hrest
+                  simp only [Bool.and_eq_true, List.isEmpty_iff, beq_iff_eq] at hrest
+                  obtain ⟨⟨⟨hresC, hpar⟩, hbody⟩, hterm⟩ := hrest
+                  have hcr : commonRes? = some res := by
+                    cases commonRes? with
+                    | none => cases hresC
+                    | some r0 => simp only [beq_iff_eq] at hresC; subst hresC; rfl
+                  cases ht : curBlk.term with
+                  | br c' w' oa' ob' eT eF =>
+                      rw [ht] at hterm
+                      simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at hterm
+                      obtain ⟨⟨⟨⟨hw', hoa'⟩, hob'⟩, hdir⟩, _⟩ := hterm
+                      rw [hw', hoa', hob'] at ht
+                      refine ⟨hlt, curBlk, rfl, hpar, hbody, hcn, .brFail c w oa ob res, hov, hcr, c', eT, eF, ht, ?_⟩
+                      rcases hdir with ⟨⟨hc', heF⟩, hfailT⟩ | ⟨⟨hc', heT⟩, hfailF⟩
+                      · exact .inl ⟨hc', heF, hfailT⟩
+                      · exact .inr ⟨hc', heT, hfailF⟩
+                  | jump _ | brOvf _ _ _ _ _ _ | ret _ | tail _ _ | fail _ | trap => rw [ht] at hterm; cases hterm
   | start, st :: pre', rem, cur, hlt, hv => by
       have hcons : (st :: pre') ++ cur :: rem = st :: (pre' ++ cur :: rem) := rfl
       rw [hcons] at hv
@@ -2245,25 +2356,38 @@ private theorem verifyArmMatches_step_at {F : Func} {b join : Label} {commonRes?
           rw [hnext] at hv
           simp only [verifyArmMatches.go, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hv
           obtain ⟨⟨rfl, hltN⟩, hrest⟩ := hv
-          cases hov : st.ovf? with
+          cases hov : st.guard? with
           | none => rw [hov] at hrest; cases hrest
-          | some tup =>
-              rcases tup with ⟨o, x, oa, ob, res⟩
+          | some g =>
               rw [hov] at hrest
               cases hB : F.blocks[st.label]? with
-              | none => rw [hB] at hrest; cases hrest
+              | none => cases g <;> (rw [hB] at hrest; cases hrest)
               | some stBlk =>
-                  rw [hB] at hrest
-                  simp only [Bool.and_eq_true] at hrest
-                  obtain ⟨_, hterm⟩ := hrest
-                  cases ht : stBlk.term with
-                  | brOvf o' x' oa' ob' okEdge ovfEdge =>
-                      rw [ht] at hterm
-                      simp only [Bool.and_eq_true] at hterm
-                      have hgo := hterm.2
-                      rw [← hnext] at hgo
-                      exact verifyArmMatches_step_at (Nat.lt_trans hlt hltN) hgo
-                  | jump _ | br _ _ _ _ _ _ | ret _ | tail _ _ | fail _ | trap => rw [ht] at hterm; cases hterm
+                  cases g with
+                  | ovf o x oa ob res =>
+                      rw [hB] at hrest
+                      simp only [Bool.and_eq_true] at hrest
+                      obtain ⟨_, hterm⟩ := hrest
+                      cases ht : stBlk.term with
+                      | brOvf o' x' oa' ob' okEdge ovfEdge =>
+                          rw [ht] at hterm
+                          simp only [Bool.and_eq_true] at hterm
+                          have hgo := hterm.2
+                          rw [← hnext] at hgo
+                          exact verifyArmMatches_step_at (Nat.lt_trans hlt hltN) hgo
+                      | jump _ | br _ _ _ _ _ _ | ret _ | tail _ _ | fail _ | trap => rw [ht] at hterm; cases hterm
+                  | brFail c w oa ob res =>
+                      rw [hB] at hrest
+                      simp only [Bool.and_eq_true] at hrest
+                      obtain ⟨_, hterm⟩ := hrest
+                      cases ht : stBlk.term with
+                      | br c' w' oa' ob' eT eF =>
+                          rw [ht] at hterm
+                          simp only [Bool.and_eq_true] at hterm
+                          have hgo := hterm.2
+                          rw [← hnext] at hgo
+                          exact verifyArmMatches_step_at (Nat.lt_trans hlt hltN) hgo
+                      | jump _ | brOvf _ _ _ _ _ _ | ret _ | tail _ _ | fail _ | trap => rw [ht] at hterm; cases hterm
 
 private theorem verifyArmMatches_nonempty {F : Func} {b start join : Label}
     {commonRes? : Option Sem.Resource} {arm : DiamondArm}
@@ -2312,26 +2436,19 @@ private theorem runArmConcrete_append {mem : X86.Memory} {ctx : Word} :
           rcases p1 with ⟨ρ1, mem1⟩
           rw [hx] at hpre
           simp only [Option.bind_eq_bind, Option.bind_some] at hpre ⊢
-          cases hov : st.ovf? with
+          cases hov : st.guard? with
           | none =>
               rw [hov] at hpre; dsimp only at hpre ⊢
               exact runArmConcrete_append hpre hrem
-          | some tup =>
-              rcases tup with ⟨o, x, oa, ob, r⟩
+          | some g =>
               rw [hov] at hpre; dsimp only at hpre ⊢
-              cases hoa : oa.eval ρ1 with
-              | none => rw [hoa] at hpre; cases hpre
-              | some va =>
-                  rw [hoa] at hpre
-                  simp only [Option.bind_some] at hpre ⊢
-                  cases hob : ob.eval ρ1 with
-                  | none => rw [hob] at hpre; cases hpre
-                  | some vb =>
-                      rw [hob] at hpre
-                      simp only [Option.bind_some] at hpre ⊢
-                      cases hcond : (o.eval va vb).2 <;> simp only [hcond, Bool.false_eq_true, ↓reduceIte] at hpre ⊢
-                      · exact runArmConcrete_append hpre hrem
-                      · cases hpre
+              cases hev : evalArmGuard ρ1 g with
+              | none => rw [hev] at hpre; cases hpre
+              | some r =>
+                  rw [hev] at hpre; simp only [Option.bind_some] at hpre ⊢
+                  cases r with
+                  | inl _ => cases hpre
+                  | inr ρ2 => exact runArmConcrete_append hpre hrem
 
 /-! ## `IfConvData` block lookup and helper lemmas -/
 
@@ -2520,6 +2637,7 @@ private theorem setEdges_remap_trap (f : Label → Label) :
 private structure IfConvUnpacked {p q : Program} {fi : FunId} {b : Label}
     (d : IfConvData p q fi b) where
   bLt : b < d.F.blocks.size
+  availOk : checkAvailMap d.F d.avail = true
   b0Empty : b = 0 → d.blk.params = []
   bLtT : b < d.eT.target
   bLtF : b < d.eF.target
@@ -2537,26 +2655,18 @@ private structure IfConvUnpacked {p q : Program} {fi : FunId} {b : Label}
   verF : verifyArmMatches d.F b d.eF.target d.armT.join (d.armT.failRes?.orElse fun _ => d.armF.failRes?) d.armF = true
   pureT : checkArmPure d.armT d.armT.defs = true
   pureF : checkArmPure d.armF d.armF.defs = true
-  guarDisjoint : ∀ x ∈ d.F.params ++ d.blk.params ++ d.blk.body.toList.flatMap (fun s => s.uses ++ s.defs) ++ d.a.uses ++ d.bArg.uses,
-    OuterRegOk d.off d.armT.defs d.armF.defs x
+  guarDisjoint : ∀ x ∈ d.guarList, OuterRegOk d.off d.armT.defs d.armF.defs x
+  joinAvailOk : ∀ x ∈ d.avail.getD d.armT.join [], x ∈ d.guarList
   outerT : ∀ st ∈ d.armT.steps,
-    (∀ s ∈ st.body, ∀ x ∈ s.uses, d.armT.defs.contains x = false →
-      x ∈ d.F.params ++ d.blk.params ++ d.blk.body.toList.flatMap (fun s => s.uses ++ s.defs) ++ d.a.uses ++ d.bArg.uses) ∧
-    (∀ o x oa ob r, st.ovf? = some (o, x, oa, ob, r) →
-      ∀ u ∈ oa.uses ++ ob.uses, d.armT.defs.contains u = false →
-        u ∈ d.F.params ++ d.blk.params ++ d.blk.body.toList.flatMap (fun s => s.uses ++ s.defs) ++ d.a.uses ++ d.bArg.uses)
+    (∀ s ∈ st.body, ∀ x ∈ s.uses, d.armT.defs.contains x = false → x ∈ d.guarList) ∧
+    (∀ g, st.guard? = some g → ∀ u ∈ g.uses, d.armT.defs.contains u = false → u ∈ d.guarList)
   outerF : ∀ st ∈ d.armF.steps,
-    (∀ s ∈ st.body, ∀ x ∈ s.uses, d.armF.defs.contains x = false →
-      x ∈ d.F.params ++ d.blk.params ++ d.blk.body.toList.flatMap (fun s => s.uses ++ s.defs) ++ d.a.uses ++ d.bArg.uses) ∧
-    (∀ o x oa ob r, st.ovf? = some (o, x, oa, ob, r) →
-      ∀ u ∈ oa.uses ++ ob.uses, d.armF.defs.contains u = false →
-        u ∈ d.F.params ++ d.blk.params ++ d.blk.body.toList.flatMap (fun s => s.uses ++ s.defs) ++ d.a.uses ++ d.bArg.uses)
+    (∀ s ∈ st.body, ∀ x ∈ s.uses, d.armF.defs.contains x = false → x ∈ d.guarList) ∧
+    (∀ g, st.guard? = some g → ∀ u ∈ g.uses, d.armF.defs.contains u = false → u ∈ d.guarList)
   diffJoin : ∀ p0 ∈ d.armT.joinArgs.zip d.armF.joinArgs,
     loopMapArg d.armT.defs d.off 1 p0.1 ≠ loopMapArg d.armF.defs d.off 2 p0.2 →
-    (∀ x ∈ p0.1.uses, d.armT.defs.contains x = true ∨
-      x ∈ d.F.params ++ d.blk.params ++ d.blk.body.toList.flatMap (fun s => s.uses ++ s.defs) ++ d.a.uses ++ d.bArg.uses) ∧
-    (∀ x ∈ p0.2.uses, d.armF.defs.contains x = true ∨
-      x ∈ d.F.params ++ d.blk.params ++ d.blk.body.toList.flatMap (fun s => s.uses ++ s.defs) ++ d.a.uses ++ d.bArg.uses)
+    (∀ x ∈ p0.1.uses, d.armT.defs.contains x = true ∨ x ∈ d.guarList) ∧
+    (∀ x ∈ p0.2.uses, d.armF.defs.contains x = true ∨ x ∈ d.guarList)
   outsideNoEnter : ∀ u uBlk, d.F.blocks[u]? = some uBlk → u ≠ b →
     (Src.NatSet.ofList d.armT.labels).contains u = false →
     (Src.NatSet.ofList d.armF.labels).contains u = false →
@@ -2585,41 +2695,28 @@ private theorem ifConv_unpack {p q : Program} {fi : FunId} {b : Label} (d : IfCo
   dsimp only at hok
   simp only [Bool.and_eq_true, Bool.or_eq_true, bne_iff_ne, decide_eq_true_eq,
     List.isEmpty_iff, beq_iff_eq, Bool.not_eq_true'] at hok
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hb0, hbT⟩, hbF⟩, hjLt⟩, heT⟩, heF⟩, hjEq⟩, haLen⟩, _⟩, ⟨⟨⟨⟨hbNT, hbNF⟩, hjNT⟩, hjNF⟩, _⟩⟩,
-    hgd⟩, hregs⟩, hverT⟩, hverF⟩, hpureT⟩, hpureF⟩, houtT⟩, houtF⟩, hdiff⟩, hall⟩ := hok
-  have hmemG : ∀ x, (Src.NatSet.ofList (d.F.params ++ d.blk.params ++
-      d.blk.body.toList.flatMap (fun s => s.uses ++ s.defs) ++ d.a.uses ++ d.bArg.uses)).contains x = true ↔
-      x ∈ d.F.params ++ d.blk.params ++ d.blk.body.toList.flatMap (fun s => s.uses ++ s.defs) ++ d.a.uses ++ d.bArg.uses := by
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨havOk, hb0⟩, hbT⟩, hbF⟩, hjLt⟩, heT⟩, heF⟩, hjEq⟩, haLen⟩, _⟩, ⟨⟨⟨⟨hbNT, hbNF⟩, hjNT⟩, hjNF⟩, _⟩⟩,
+    hgd⟩, hjoinAv⟩, hregs⟩, hverT⟩, hverF⟩, hpureT⟩, hpureF⟩, houtT⟩, houtF⟩, hdiff⟩, hall⟩ := hok
+  have hmemG : ∀ x, (Src.NatSet.ofList d.guarList).contains x = true ↔ x ∈ d.guarList := by
     intro x; rw [natSet_ofList_contains]; simp
-  refine ⟨hbLt, fun hb0' => hb0.elim (fun hne => absurd hb0' hne) id,
+  refine ⟨hbLt, havOk, fun hb0' => hb0.elim (fun hne => absurd hb0' hne) id,
     hbT, hbF, hjLt, heT, heF, hjEq, haLen, hbNT, hbNF, hjNT, hjNF, hregs, hverT, hverF, hpureT, hpureF,
-    ?_, ?_, ?_, ?_, ?_, ?_⟩
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro x hx
-    simp only [List.all_eq_true, Bool.and_eq_true, Bool.not_eq_true'] at hgd
-    obtain ⟨hnt, hnf⟩ := hgd x hx
-    have hlt : x < d.off := by
-      simp only [funcRegsLt, Bool.and_eq_true, List.all_eq_true] at hregs
-      have hbr : blockRegsLt d.off d.blk = true :=
-        hregs.2 d.blk (Array.mem_toList_iff.2 (Array.mem_of_getElem? d.hb))
-      simp only [blockRegsLt, Bool.and_eq_true, List.all_eq_true] at hbr
-      simp only [List.mem_append, List.mem_flatMap] at hx
-      rcases hx with (((hfp | hbp) | ⟨s, hs, hxs⟩) | ha) | hb
-      · exact listLt_mem hregs.1 hfp
-      · exact listLt_mem hbr.1.1.1.1 hbp
-      · rcases hxs with hu | hd
-        · exact listLt_mem (hbr.1.1.1.2 s hs).1 hu
-        · exact listLt_mem (hbr.1.1.1.2 s hs).2 hd
-      · have hu := hbr.1.1.2; rw [d.hTerm] at hu; exact listLt_mem hu (by simp [Term.uses, ha])
-      · have hu := hbr.1.1.2; rw [d.hTerm] at hu; exact listLt_mem hu (by simp [Term.uses, hb])
+    simp only [List.all_eq_true, Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at hgd
+    obtain ⟨⟨hlt, hnt⟩, hnf⟩ := hgd x hx
     exact ⟨hlt, hnt, hnf⟩
+  · intro x hx
+    simp only [List.all_eq_true] at hjoinAv
+    exact (hmemG x).1 (hjoinAv x hx)
   · intro st hst
     simp only [List.all_eq_true, Bool.and_eq_true, Bool.or_eq_true] at houtT
     obtain ⟨h1, h2⟩ := houtT st hst
-    refine ⟨fun s hs x hx hnot => ?_, fun o x oa ob r hov u hu hnot => ?_⟩
+    refine ⟨fun s hs x hx hnot => ?_, fun g hg u hu hnot => ?_⟩
     · rcases h1 s hs x hx with h | h
       · rw [hnot] at h; cases h
       · exact (hmemG x).1 h
-    · rw [hov] at h2; dsimp only at h2
+    · rw [hg] at h2; dsimp only at h2
       simp only [List.all_eq_true, Bool.or_eq_true] at h2
       rcases h2 u hu with h | h
       · rw [hnot] at h; cases h
@@ -2627,11 +2724,11 @@ private theorem ifConv_unpack {p q : Program} {fi : FunId} {b : Label} (d : IfCo
   · intro st hst
     simp only [List.all_eq_true, Bool.and_eq_true, Bool.or_eq_true] at houtF
     obtain ⟨h1, h2⟩ := houtF st hst
-    refine ⟨fun s hs x hx hnot => ?_, fun o x oa ob r hov u hu hnot => ?_⟩
+    refine ⟨fun s hs x hx hnot => ?_, fun g hg u hu hnot => ?_⟩
     · rcases h1 s hs x hx with h | h
       · rw [hnot] at h; cases h
       · exact (hmemG x).1 h
-    · rw [hov] at h2; dsimp only at h2
+    · rw [hg] at h2; dsimp only at h2
       simp only [List.all_eq_true, Bool.or_eq_true] at h2
       rcases h2 u hu with h | h
       · rw [hnot] at h; cases h
@@ -2826,23 +2923,23 @@ private theorem arm_step_regs_and_outer {p q : Program} {fi : FunId} {b : Label}
     let arm := if isT then d.armT else d.armF
     (∀ st ∈ arm.steps,
       (∀ s ∈ st.body, ∀ r ∈ s.defs, arm.defs.contains r = true ∧ r < d.off) ∧
-      (∀ o x oa ob res, st.ovf? = some (o, x, oa, ob, res) → arm.defs.contains x = true ∧ x < d.off)) ∧
+      (∀ g, st.guard? = some g → ∀ x, g.def? = some x → arm.defs.contains x = true ∧ x < d.off)) ∧
     (∀ st ∈ arm.steps,
       (∀ s ∈ st.body, ∀ x ∈ s.uses, arm.defs.contains x = false → x < d.off) ∧
-      (∀ o x oa ob res, st.ovf? = some (o, x, oa, ob, res) →
-        ∀ r ∈ oa.uses ++ ob.uses, arm.defs.contains r = false → r < d.off)) := by
+      (∀ g, st.guard? = some g →
+        ∀ r ∈ g.uses, arm.defs.contains r = false → r < d.off)) := by
   have hmemDefs : ∀ (arm : DiamondArm) (st : ArmStep) (r : VReg),
       st ∈ arm.steps →
-      ((∃ s ∈ st.body, r ∈ s.defs) ∨ (∃ o oa ob res, st.ovf? = some (o, r, oa, ob, res))) →
+      ((∃ s ∈ st.body, r ∈ s.defs) ∨ (∃ g, st.guard? = some g ∧ g.def? = some r)) →
       arm.defs.contains r = true := by
     intro arm st r hst hr
     have hgo : ∀ (steps : List ArmStep) (acc : Src.NatSet),
         (acc.contains r = true ∨ ∃ st0 ∈ steps,
-          (∃ s ∈ st0.body, r ∈ s.defs) ∨ (∃ o oa ob res, st0.ovf? = some (o, r, oa, ob, res))) →
+          (∃ s ∈ st0.body, r ∈ s.defs) ∨ (∃ g, st0.guard? = some g ∧ g.def? = some r)) →
         (steps.foldl (init := acc) fun acc st =>
           let acc1 := st.body.foldl (fun s stmt => stmt.defs.foldl (fun a x => a.insert x) s) acc
-          match st.ovf? with
-          | some (_, x, _, _, _) => acc1.insert x
+          match st.guard?.bind ArmGuard.def? with
+          | some x => acc1.insert x
           | none => acc1).contains r = true := by
       intro steps
       induction steps with
@@ -2863,10 +2960,9 @@ private theorem arm_step_regs_and_outer {p q : Program} {fi : FunId} {b : Label}
                 | cons s0 ss0 ihs =>
                     intro a0 h; apply ihs; rw [natSet_foldl_insert_contains]; exact .inr h
               exact hfold st0.body acc hacc
-            cases st0.ovf? with
+            cases st0.guard?.bind ArmGuard.def? with
             | none => exact h1
-            | some tup =>
-                rcases tup with ⟨_, x, _, _, _⟩
+            | some x =>
                 dsimp only
                 rw [Src.NatSet.insert, Src.NatMap.contains, Src.NatMap.get?_insert]
                 by_cases hrx : r = x
@@ -2892,18 +2988,17 @@ private theorem arm_step_regs_and_outer {p q : Program} {fi : FunId} {b : Label}
                         | cons t0 ts0 iht => intro b0 h; apply iht; rw [natSet_foldl_insert_contains]; exact .inr h
                       exact hkeep ss0 _ h0
                     · exact ihs _ ⟨s, hsr, hrs⟩
-              rcases hr1 with hbody | ⟨o, oa, ob, res, hov⟩
+              rcases hr1 with hbody | ⟨g, hg, hgd⟩
               · have h1 := hfold st1.body acc hbody
-                cases st1.ovf? with
+                cases st1.guard?.bind ArmGuard.def? with
                 | none => exact h1
-                | some tup =>
-                    rcases tup with ⟨_, x, _, _, _⟩
+                | some x =>
                     dsimp only
                     rw [Src.NatSet.insert, Src.NatMap.contains, Src.NatMap.get?_insert]
                     by_cases hrx : r = x
                     · simp [hrx]
                     · simp only [hrx, ↓reduceIte]; exact h1
-              · rw [hov]; dsimp only
+              · rw [hg]; simp only [Option.bind_some, hgd]
                 rw [Src.NatSet.insert, Src.NatMap.contains, Src.NatMap.get?_insert]; simp
             · right; exact ⟨st1, hmemRest, hr1⟩
     exact hgo arm.steps .leaf (.inr ⟨st, hst, hr⟩)
@@ -2916,56 +3011,121 @@ private theorem arm_step_regs_and_outer {p q : Program} {fi : FunId} {b : Label}
       b < start → verifyArmMatches d.F b start d.armT.join (d.armT.failRes?.orElse fun _ => d.armF.failRes?) arm = true →
       (∀ st ∈ arm.steps,
         (∀ s ∈ st.body, ∀ r ∈ s.defs, arm.defs.contains r = true ∧ r < d.off) ∧
-        (∀ o x oa ob res, st.ovf? = some (o, x, oa, ob, res) → arm.defs.contains x = true ∧ x < d.off)) ∧
+        (∀ g, st.guard? = some g → ∀ x, g.def? = some x → arm.defs.contains x = true ∧ x < d.off)) ∧
       (∀ st ∈ arm.steps,
         (∀ s ∈ st.body, ∀ x ∈ s.uses, arm.defs.contains x = false → x < d.off) ∧
-        (∀ o x oa ob res, st.ovf? = some (o, x, oa, ob, res) →
-          ∀ r ∈ oa.uses ++ ob.uses, arm.defs.contains r = false → r < d.off)) := by
+        (∀ g, st.guard? = some g →
+          ∀ r ∈ g.uses, arm.defs.contains r = false → r < d.off)) := by
     intro arm start hltS hv
     unfold verifyArmMatches at hv
     simp only [Bool.and_eq_true] at hv
     have hstep : ∀ st ∈ arm.steps,
         ∃ curBlk, d.F.blocks[st.label]? = some curBlk ∧ curBlk.body.toList = st.body ∧
-          (∀ o x oa ob res, st.ovf? = some (o, x, oa, ob, res) →
-            ∃ ok ovf, curBlk.term = .brOvf o x oa ob ok ovf) := by
+          (∀ g, st.guard? = some g →
+            (∀ x, g.def? = some x → x ∈ curBlk.term.defs) ∧
+            (∀ r ∈ g.uses, r ∈ curBlk.term.uses)) := by
       intro st hst
       obtain ⟨pre, rem, heq⟩ := List.append_of_mem hst
       rw [heq] at hv
       obtain ⟨_, curBlk, hB, _, hbody, hrem⟩ := verifyArmMatches_step_at hltS hv.2
-      refine ⟨curBlk, hB, hbody, fun o x oa ob res hov => ?_⟩
+      refine ⟨curBlk, hB, hbody, fun g hg => ?_⟩
       cases rem with
-      | nil => rw [hrem.2.1] at hov; cases hov
+      | nil => rw [hrem.2.1] at hg; cases hg
       | cons nxt _ =>
-          obtain ⟨_, o', x', oa', ob', res', ovfEdge, hov', _, ht', _⟩ := hrem
-          rw [hov'] at hov; cases hov
-          exact ⟨{ target := nxt.label, args := [] }, ovfEdge, ht'⟩
+          obtain ⟨_, g', hg', _, htm⟩ := hrem
+          rw [hg'] at hg; cases hg
+          cases g with
+          | ovf o x oa ob res =>
+              obtain ⟨ovfEdge, ht', _⟩ := htm
+              rw [ht']
+              exact ⟨fun x' hx' => by simp only [ArmGuard.def?, Option.some.injEq] at hx'; subst hx'; simp [Term.defs],
+                     fun r hr => by simp only [ArmGuard.uses] at hr; simp [Term.uses, hr]⟩
+          | brFail c w oa ob res =>
+              obtain ⟨c', eT, eF, ht', _⟩ := htm
+              rw [ht']
+              exact ⟨fun _ hx' => by simp [ArmGuard.def?] at hx',
+                     fun r hr => by simp only [ArmGuard.uses] at hr; simp [Term.uses, hr]⟩
     constructor
     · intro st hst
       obtain ⟨curBlk, hB, hbody, hterm⟩ := hstep st hst
       have hblt := hbr ⟨st.label, curBlk⟩ hB
       simp only [blockRegsLt, Bool.and_eq_true, List.all_eq_true] at hblt
       refine ⟨fun s hs r hr => ⟨hmemDefs arm st r hst (.inl ⟨s, hs, hr⟩), ?_⟩,
-              fun o x oa ob res hov => ⟨hmemDefs arm st x hst (.inr ⟨o, oa, ob, res, hov⟩), ?_⟩⟩
+              fun g hg x hx => ⟨hmemDefs arm st x hst (.inr ⟨g, hg, hx⟩), ?_⟩⟩
       · rw [← hbody] at hs
         exact listLt_mem (hblt.1.1.1.2 s hs).2 hr
-      · obtain ⟨ok, ovf, ht⟩ := hterm o x oa ob res hov
-        have hd := hblt.1.2
-        rw [ht] at hd
-        exact listLt_mem hd (by simp [Term.defs])
+      · exact listLt_mem hblt.1.2 ((hterm g hg).1 x hx)
     · intro st hst
       obtain ⟨curBlk, hB, hbody, hterm⟩ := hstep st hst
       have hblt := hbr ⟨st.label, curBlk⟩ hB
       simp only [blockRegsLt, Bool.and_eq_true, List.all_eq_true] at hblt
-      refine ⟨fun s hs x hx _ => ?_, fun o x oa ob res hov r hr _ => ?_⟩
+      refine ⟨fun s hs x hx _ => ?_, fun g hg r hr _ => ?_⟩
       · rw [← hbody] at hs
         exact listLt_mem (hblt.1.1.1.2 s hs).1 hx
-      · obtain ⟨ok, ovf, ht⟩ := hterm o x oa ob res hov
-        have hu := hblt.1.1.2
-        rw [ht] at hu
-        exact listLt_mem hu (by simp [Term.uses, hr])
+      · exact listLt_mem hblt.1.1.2 ((hterm g hg).2 r hr)
   cases isT
   · exact hforArm d.armF d.eF.target u.bLtF u.verF
   · exact hforArm d.armT d.eT.target u.bLtT u.verT
+
+private theorem blockAvailInv_enter {F : Func} {avail : Array (List VReg)} {ρ : Env} {g : FunId}
+    (hav : checkAvailMap F avail = true)
+    (hfp : ∀ x ∈ F.params, ρ[x]?.isSome = true) :
+    BlockAvailInv F avail true { fn := g, label := 0, pos := 0, env := ρ, dsts := [] } := by
+  unfold BlockAvailInv
+  intro uBlk hu
+  dsimp only at hu ⊢
+  unfold checkAvailMap at hav
+  simp only [Bool.and_eq_true, List.all_eq_true] at hav
+  obtain ⟨⟨⟨_, hb0⟩, hav0⟩, _⟩ := hav
+  rw [hu] at hb0; simp only [List.isEmpty_iff] at hb0
+  refine ⟨fun x hx => ?_, (fun x hx => by rw [hb0] at hx; cases hx),
+    (fun i hi => by simp only [↓reduceIte] at hi; omega), fun h => by cases h⟩
+  have h1 := hav0 x hx
+  rw [natSet_ofList_contains, decide_eq_true_eq] at h1
+  exact hfp x h1
+
+private theorem blockAvailInv_takeEdge {F : Func} {avail : Array (List VReg)} {fr : Frame}
+    {uBlk tBlk : Block} {e : Edge} {ρ ρ' : Env} {vs : List Word}
+    (hav : checkAvailMap F avail = true)
+    (hinv : BlockAvailInv F avail true fr)
+    (hu : F.blocks[fr.label]? = some uBlk)
+    (hge : ¬ fr.pos < uBlk.body.size)
+    (heMem : e ∈ uBlk.term.edges)
+    (hpres : ∀ (x : VReg), fr.env[x]?.isSome = true → ρ[x]?.isSome = true)
+    (htdefs : ∀ x ∈ uBlk.term.defs, ρ[x]?.isSome = true)
+    (htb : F.blocks[e.target]? = some tBlk)
+    (hbp : bindParams ρ tBlk.params vs = some ρ')
+    (htParDef : ∀ x ∈ tBlk.params, ρ'[x]?.isSome = true) :
+    BlockAvailInv F avail true { fr with label := e.target, pos := 0, env := ρ' } := by
+  unfold BlockAvailInv
+  intro tBlk' ht'
+  dsimp only at ht' ⊢
+  rw [htb] at ht'; cases ht'
+  obtain ⟨hAvU, hParU, hBodyU, _⟩ := hinv uBlk hu
+  have huLt : fr.label < F.blocks.size := (Array.getElem?_eq_some_iff.1 hu).1
+  unfold checkAvailMap at hav
+  simp only [Bool.and_eq_true, List.all_eq_true, List.mem_range, beq_iff_eq] at hav
+  obtain ⟨⟨⟨hsz, _⟩, _⟩, hall⟩ := hav
+  have huAll := hall fr.label huLt
+  rw [hu] at huAll
+  have heAll := (List.all_eq_true.1 huAll) e heMem
+  have htLt : e.target < avail.size := by rw [hsz]; exact (Array.getElem?_eq_some_iff.1 htb).1
+  rw [Array.getElem?_eq_getElem htLt] at heAll
+  refine ⟨fun x hx => ?_, htParDef, fun i hi => by simp only [↓reduceIte] at hi; omega, fun h => by cases h⟩
+  have hx' : x ∈ avail[e.target] := by simpa [Array.getD, htLt] using hx
+  have hin := (List.all_eq_true.1 heAll) x hx'
+  rw [natSet_ofList_contains, decide_eq_true_eq] at hin
+  simp only [blkDefRegs, List.mem_append, List.mem_flatMap] at hin
+  apply bindParams_preserves_isSome hbp
+  rcases hin with h1 | ((h2 | ⟨st, hst, hxst⟩) | h4)
+  · exact hpres x (hAvU x h1)
+  · exact hpres x (hParU x h2)
+  · obtain ⟨i, hi, hget⟩ := List.getElem_of_mem hst
+    have hilt : i < uBlk.body.size := by simpa using hi
+    have hsome : uBlk.body[i]? = some st := by
+      rw [Array.getElem?_eq_getElem hilt, ← Array.getElem_toList (h := hi), hget]
+    exact hpres x (hBodyU i (by simp only [↓reduceIte]; omega) st hsome x hxst)
+  · exact htdefs x h4
 
 private theorem ifConv_enter_rel {p q : Program} {fi : FunId} {b : Label}
     (d : IfConvData p q fi b) (u : IfConvUnpacked d)
@@ -2987,7 +3147,8 @@ private theorem ifConv_enter_rel {p q : Program} {fi : FunId} {b : Label}
     · simp [enter, d.hG, ifConv_G_params d, hbp]
     · refine ⟨rfl, rfl, ?_⟩
       simp only [↓reduceIte, ifConvRemap_zero, h0NT, h0NF, envAgreeOuter_refl, true_and]
-      refine ⟨hparDef, fun hb0 => ⟨Nat.zero_le _, ?_, (fun i hi => absurd hi (Nat.not_lt_zero _)), (fun h => by cases h)⟩⟩
+      refine ⟨hparDef, blockAvailInv_enter u.availOk hparDef,
+        fun hb0 => ⟨Nat.zero_le _, ?_, (fun i hi => absurd hi (Nat.not_lt_zero _)), (fun h => by cases h)⟩⟩
       intro x hx
       rw [u.b0Empty hb0.symm] at hx
       cases hx
@@ -3066,7 +3227,7 @@ private theorem runArmConcrete_preserves_nonDefs {armDefs : Src.NatSet} {mem : X
     ∀ {steps : List ArmStep} {ρ₀ ρ₁ : Env},
       (∀ st ∈ steps,
         (∀ s ∈ st.body, ∀ r ∈ s.defs, armDefs.contains r = true) ∧
-        (∀ o x oa ob res, st.ovf? = some (o, x, oa, ob, res) → armDefs.contains x = true)) →
+        (∀ g, st.guard? = some g → ∀ x, g.def? = some x → armDefs.contains x = true)) →
       runArmConcrete mem ctx steps ρ₀ = some (.inr ρ₁) →
       (∀ x, armDefs.contains x = false → ρ₁[x]? = ρ₀[x]?) ∧
       (∀ (u : VReg), ρ₀[u]?.isSome = true → ρ₁[u]?.isSome = true)
@@ -3117,26 +3278,40 @@ private theorem runArmConcrete_preserves_nonDefs {armDefs : Src.NatSet} {mem : X
                        fun u hu => h2 u (stmt_exec_preserves_isSome hxs u hu)⟩
               · cases hx
         exact hgo st.body ρ₀ ρm mem mm hst.1 hxb
-      cases hov : st.ovf? with
+      cases hov : st.guard? with
       | none =>
           rw [hov] at hr
           obtain ⟨h1, h2⟩ := runArmConcrete_preserves_nonDefs (fun s' hs' => hds s' (by simp [hs'])) hr
           exact ⟨fun x hn => by rw [h1 x hn, hbody.1 x hn], fun u hu => h2 u (hbody.2 u hu)⟩
-      | some tup =>
-          rcases tup with ⟨o, x, oa, ob, res⟩
+      | some g =>
           rw [hov] at hr
-          simp only [Option.bind_eq_some_iff] at hr
-          obtain ⟨va, _, vb, _, hro⟩ := hr
-          split at hro
-          · cases hro
-          · obtain ⟨h1, h2⟩ := runArmConcrete_preserves_nonDefs (fun s' hs' => hds s' (by simp [hs'])) hro
-            have hxm := hst.2 o x oa ob res hov
-            exact ⟨fun y hn => by
-                have hne : x ≠ y := fun heq => by subst heq; rw [hn] at hxm; cases hxm
-                rw [h1 y hn, env_insert_ne _ _ hne, hbody.1 y hn],
-              fun u hu => h2 u (env_isSome_insert (hbody.2 u hu))⟩
+          simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at hr
+          obtain ⟨rG, hevG, hro⟩ := hr
+          cases rG with
+          | inl _ => cases hro
+          | inr ρm2 =>
+              obtain ⟨h1, h2⟩ := runArmConcrete_preserves_nonDefs (fun s' hs' => hds s' (by simp [hs'])) hro
+              cases g with
+              | ovf o x oa ob res =>
+                  simp only [evalArmGuard, Option.bind_eq_bind, Option.bind_eq_some_iff] at hevG
+                  obtain ⟨va, _, vb, _, hif⟩ := hevG
+                  split at hif
+                  · cases hif
+                  · simp only [Option.some.injEq, Sum.inr.injEq] at hif; subst hif
+                    have hxm := hst.2 (.ovf o x oa ob res) hov x rfl
+                    exact ⟨fun y hn => by
+                        have hne : x ≠ y := fun heq => by subst heq; rw [hn] at hxm; cases hxm
+                        rw [h1 y hn, env_insert_ne _ _ hne, hbody.1 y hn],
+                      fun u hu => h2 u (env_isSome_insert (hbody.2 u hu))⟩
+              | brFail c w oa ob res =>
+                  simp only [evalArmGuard, Option.bind_eq_bind, Option.bind_eq_some_iff] at hevG
+                  obtain ⟨va, _, vb, _, hif⟩ := hevG
+                  split at hif
+                  · cases hif
+                  · simp only [Option.some.injEq, Sum.inr.injEq] at hif; subst hif
+                    exact ⟨fun y hn => by rw [h1 y hn, hbody.1 y hn], fun u hu => h2 u (hbody.2 u hu)⟩
 
-/-- If `runArmConcrete` fails with `.inl failR`, then `arm.failRes? = some failR` and `commonRes? = some failR`. -/
+/-- If `runArmConcrete` fails with `.inl failR`, then `commonRes? = some failR`. -/
 private theorem runArmConcrete_inl_commonRes {F : Func} {b start join : Label}
     {commonRes? : Option Sem.Resource} {arm : DiamondArm} {mem : X86.Memory} {ctx : Word}
     {ρ₀ : Env} {failR : Sem.Resource}
@@ -3160,32 +3335,53 @@ private theorem runArmConcrete_inl_commonRes {F : Func} {b start join : Label}
             obtain ⟨_, _, _, _, _, _, hovNone, _⟩ := verifyArmMatches_step_at (pre := []) (rem := []) hlt0 hv0
             rw [hovNone] at hrest; simp [runArmConcrete] at hrest
         | cons nxt tail =>
-            obtain ⟨_, _, _, _, _, hcn, o, x, oa, ob, res, _, hovSome, hcr, _, _⟩ :=
+            obtain ⟨_, _, _, _, _, hcn, g, hgSome, hcr, _⟩ :=
               verifyArmMatches_step_at (pre := []) (rem := nxt :: tail) hlt0 hv0
-            rw [hovSome] at hrest
-            simp only [Option.bind_eq_some_iff] at hrest
-            obtain ⟨va, _, vb, _, hov⟩ := hrest
-            split at hov
-            · simp only [Option.some.injEq, Sum.inl.injEq] at hov; subst hov; exact hcr
-            · have hvNext : verifyArmMatches.go F b join commonRes? arm nxt.label (nxt :: tail) = true := by
-                simp only [verifyArmMatches.go, Bool.and_eq_true, hovSome] at hv0
-                have hsEq : st.label = s0 := by simpa using hv0.1.1
+            rw [hgSome] at hrest
+            simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at hrest
+            obtain ⟨rG, hevG, hov⟩ := hrest
+            cases rG with
+            | inl res =>
+                simp only [Option.some.injEq, Sum.inl.injEq] at hov; subst hov
+                have hresEq : res = g.res := by
+                  cases g with
+                  | ovf o x oa ob r0 =>
+                      simp only [evalArmGuard, Option.bind_eq_bind, Option.bind_eq_some_iff] at hevG
+                      obtain ⟨_, _, _, _, hif⟩ := hevG
+                      split at hif
+                      · simp only [Option.some.injEq, Sum.inl.injEq] at hif; exact hif.symm
+                      · cases hif
+                  | brFail c w oa ob r0 =>
+                      simp only [evalArmGuard, Option.bind_eq_bind, Option.bind_eq_some_iff] at hevG
+                      obtain ⟨_, _, _, _, hif⟩ := hevG
+                      split at hif
+                      · simp only [Option.some.injEq, Sum.inl.injEq] at hif; exact hif.symm
+                      · cases hif
+                rw [hresEq]; exact hcr
+            | inr ρ2 =>
+                have hvNext : verifyArmMatches.go F b join commonRes? arm nxt.label (nxt :: tail) = true := by
+                  simp only [verifyArmMatches.go, Bool.and_eq_true, hgSome] at hv0
+                  have hsEq : st.label = s0 := by simpa using hv0.1.1
+                  subst hsEq
+                  cases hB : F.blocks[st.label]? with
+                  | none => cases g <;> (rw [hB] at hv0; simp at hv0)
+                  | some stBlk =>
+                      cases g with
+                      | ovf _ _ _ _ _ =>
+                          rw [hB] at hv0; simp only [Bool.and_eq_true] at hv0
+                          cases ht : stBlk.term with
+                          | brOvf _ _ _ _ _ _ => rw [ht] at hv0; simp only [Bool.and_eq_true] at hv0; exact hv0.2.2.2
+                          | _ => rw [ht] at hv0; simp at hv0
+                      | brFail _ _ _ _ _ =>
+                          rw [hB] at hv0; simp only [Bool.and_eq_true] at hv0
+                          cases ht : stBlk.term with
+                          | br _ _ _ _ _ _ => rw [ht] at hv0; simp only [Bool.and_eq_true] at hv0; exact hv0.2.2.2
+                          | _ => rw [ht] at hv0; simp at hv0
+                have hsEq : st.label = s0 := by
+                  simp only [verifyArmMatches.go, Bool.and_eq_true] at hv0
+                  simpa using hv0.1.1
                 subst hsEq
-                cases hB : F.blocks[st.label]? with
-                | none => rw [hB] at hv0; simp at hv0
-                | some stBlk =>
-                    rw [hB] at hv0; simp only [Bool.and_eq_true] at hv0
-                    cases ht : stBlk.term with
-                    | brOvf _ _ _ _ _ _ =>
-                        rw [ht] at hv0; simp only [Bool.and_eq_true] at hv0
-                        exact hv0.2.2.2
-                    | jump _ | br _ _ _ _ _ _ | ret _ | tail _ _ | fail _ | trap =>
-                        rw [ht] at hv0; simp at hv0
-              have hsEq : st.label = s0 := by
-                simp only [verifyArmMatches.go, Bool.and_eq_true] at hv0
-                simpa using hv0.1.1
-              subst hsEq
-              exact ih nxt.label _ (Nat.lt_trans hlt0 hcn) hvNext hov
+                exact ih nxt.label ρ2 (Nat.lt_trans hlt0 hcn) hvNext hov
   exact hgo arm.steps start ρ₀ hlt hv.2 hrun
 
 private theorem ifConv_speculative_sync {p q : Program} {fi : FunId} {b : Label}
@@ -3211,12 +3407,12 @@ private theorem ifConv_speculative_sync {p q : Program} {fi : FunId} {b : Label}
               c₂
               { mem, ctx, stack := { fr₂ with label := jLbl, pos := 0, env := ρ₂Join } :: rest₂ } ∧
             EnvAgreeOuter d.off d.armT.defs d.armF.defs ρ₁Join ρ₂Join := by
-  have hguarDef : ∀ x ∈ d.F.params ++ d.blk.params ++
-      d.blk.body.toList.flatMap (fun s => s.uses ++ s.defs) ++ d.a.uses ++ d.bArg.uses,
-      hia.ρ₁₀[x]?.isSome = true := by
+  have hguarDef : ∀ x ∈ d.guarList, hia.ρ₁₀[x]?.isSome = true := by
     intro x hx
+    unfold IfConvData.guarList at hx
     simp only [List.mem_append, List.mem_flatMap] at hx
-    rcases hx with (((hfp | hbp) | ⟨st, hst, hxst⟩) | ha) | hb
+    rcases hx with ((((hav | hfp) | hbp) | ⟨st, hst, hxst⟩) | ha) | hb
+    · exact hia.hAvailB x hav
     · exact hia.hFParams x hfp
     · exact hia.hBParams x hbp
     · obtain ⟨i, hi, hget⟩ := List.getElem_of_mem hst
@@ -3226,9 +3422,7 @@ private theorem ifConv_speculative_sync {p q : Program} {fi : FunId} {b : Label}
       exact hia.hBBody i hlt st hsome x (List.mem_append.2 hxst)
     · exact arg_eval_isSome hia.ha x ha
     · exact arg_eval_isSome hia.hb x hb
-  have hguarDef2 : ∀ x ∈ d.F.params ++ d.blk.params ++
-      d.blk.body.toList.flatMap (fun s => s.uses ++ s.defs) ++ d.a.uses ++ d.bArg.uses,
-      fr₂.env[x]?.isSome = true := by
+  have hguarDef2 : ∀ x ∈ d.guarList, fr₂.env[x]?.isSome = true := by
     intro x hx
     have h1 := hguarDef x hx
     cases hget : hia.ρ₁₀[x]? with
@@ -3248,26 +3442,26 @@ private theorem ifConv_speculative_sync {p q : Program} {fi : FunId} {b : Label}
   -- Outer uses of armT / armF satisfy `OuterRegOk` and are defined in `fr₂.env`
   have houterT_ok : ∀ st ∈ d.armT.steps,
       (∀ s ∈ st.body, ∀ x ∈ s.uses, d.armT.defs.contains x = false → x < d.off ∧ d.armF.defs.contains x = false) ∧
-      (∀ o x oa ob r, st.ovf? = some (o, x, oa, ob, r) →
-        ∀ w0 ∈ oa.uses ++ ob.uses, d.armT.defs.contains w0 = false → w0 < d.off ∧ d.armF.defs.contains w0 = false) := by
+      (∀ g, st.guard? = some g →
+        ∀ w0 ∈ g.uses, d.armT.defs.contains w0 = false → w0 < d.off ∧ d.armF.defs.contains w0 = false) := by
     intro st hst
-    refine ⟨fun s hs x hx hn => ?_, fun o x oa ob r hov w0 hw hn => ?_⟩
+    refine ⟨fun s hs x hx hn => ?_, fun g hg w0 hw hn => ?_⟩
     · have hgd := u.guarDisjoint x ((u.outerT st hst).1 s hs x hx hn); exact ⟨hgd.1, hgd.2.2⟩
-    · have hgd := u.guarDisjoint w0 ((u.outerT st hst).2 o x oa ob r hov w0 hw hn); exact ⟨hgd.1, hgd.2.2⟩
+    · have hgd := u.guarDisjoint w0 ((u.outerT st hst).2 g hg w0 hw hn); exact ⟨hgd.1, hgd.2.2⟩
   have houterF_ok : ∀ st ∈ d.armF.steps,
       (∀ s ∈ st.body, ∀ x ∈ s.uses, d.armF.defs.contains x = false → x < d.off ∧ d.armT.defs.contains x = false) ∧
-      (∀ o x oa ob r, st.ovf? = some (o, x, oa, ob, r) →
-        ∀ w0 ∈ oa.uses ++ ob.uses, d.armF.defs.contains w0 = false → w0 < d.off ∧ d.armT.defs.contains w0 = false) := by
+      (∀ g, st.guard? = some g →
+        ∀ w0 ∈ g.uses, d.armF.defs.contains w0 = false → w0 < d.off ∧ d.armT.defs.contains w0 = false) := by
     intro st hst
-    refine ⟨fun s hs x hx hn => ?_, fun o x oa ob r hov w0 hw hn => ?_⟩
+    refine ⟨fun s hs x hx hn => ?_, fun g hg w0 hw hn => ?_⟩
     · have hgd := u.guarDisjoint x ((u.outerF st hst).1 s hs x hx hn); exact ⟨hgd.1, hgd.2.1⟩
-    · have hgd := u.guarDisjoint w0 ((u.outerF st hst).2 o x oa ob r hov w0 hw hn); exact ⟨hgd.1, hgd.2.1⟩
+    · have hgd := u.guarDisjoint w0 ((u.outerF st hst).2 g hg w0 hw hn); exact ⟨hgd.1, hgd.2.1⟩
   have hdefT2 : ∀ st ∈ d.armT.steps,
       (∀ s ∈ st.body, ∀ x ∈ s.uses, d.armT.defs.contains x = false → fr₂.env[x]?.isSome = true) ∧
-      (∀ o x oa ob r, st.ovf? = some (o, x, oa, ob, r) →
-        ∀ w0 ∈ oa.uses ++ ob.uses, d.armT.defs.contains w0 = false → fr₂.env[w0]?.isSome = true) :=
+      (∀ g, st.guard? = some g →
+        ∀ w0 ∈ g.uses, d.armT.defs.contains w0 = false → fr₂.env[w0]?.isSome = true) :=
     fun st hst => ⟨fun s hs x hx hn => hguarDef2 x ((u.outerT st hst).1 s hs x hx hn),
-      fun o x oa ob r hov w0 hw hn => hguarDef2 w0 ((u.outerT st hst).2 o x oa ob r hov w0 hw hn)⟩
+      fun g hg w0 hw hn => hguarDef2 w0 ((u.outerT st hst).2 g hg w0 hw hn)⟩
   -- Run total speculative execution of `armT` (k = 1, flagBase = 3 * off)
   have htotT := emitSpeculativeArm_total (arm := d.armT) (armDefs := d.armT.defs)
     (off := d.off) (k := 1) (flagBase := 3 * d.off) (by omega) (by omega)
@@ -3278,14 +3472,14 @@ private theorem ifConv_speculative_sync {p q : Program} {fi : FunId} {b : Label}
   -- Outer uses of `armF` are still defined in `ρ₂T` (since `< d.off`)
   have hdefF2 : ∀ st ∈ d.armF.steps,
       (∀ s ∈ st.body, ∀ x ∈ s.uses, d.armF.defs.contains x = false → ρ₂T[x]?.isSome = true) ∧
-      (∀ o x oa ob r, st.ovf? = some (o, x, oa, ob, r) →
-        ∀ w0 ∈ oa.uses ++ ob.uses, d.armF.defs.contains w0 = false → ρ₂T[w0]?.isSome = true) := by
+      (∀ g, st.guard? = some g →
+        ∀ w0 ∈ g.uses, d.armF.defs.contains w0 = false → ρ₂T[w0]?.isSome = true) := by
     intro st hst
-    refine ⟨fun s hs x hx hn => ?_, fun o x oa ob r hov w0 hw hn => ?_⟩
+    refine ⟨fun s hs x hx hn => ?_, fun g hg w0 hw hn => ?_⟩
     · have hmem := (u.outerF st hst).1 s hs x hx hn
       rw [hpresT x (.inl (by rw [Nat.one_mul]; exact (u.guarDisjoint x hmem).1))]
       exact hguarDef2 x hmem
-    · have hmem := (u.outerF st hst).2 o x oa ob r hov w0 hw hn
+    · have hmem := (u.outerF st hst).2 g hg w0 hw hn
       rw [hpresT w0 (.inl (by rw [Nat.one_mul]; exact (u.guarDisjoint w0 hmem).1))]
       exact hguarDef2 w0 hmem
   -- Run total speculative execution of `armF` (k = 2, flagBase = fr1) from `ρ₂T`
@@ -3692,12 +3886,12 @@ private theorem ifConv_speculative_sync {p q : Program} {fi : FunId} {b : Label}
         · rw [hcv] at hrun
           have hp := runArmConcrete_preserves_nonDefs (armDefs := d.armF.defs)
             (fun st hst => ⟨fun s hs r hr => (hregsF st hst).1 s hs r hr |>.1,
-              fun o y oa ob r hov => (hregsF st hst).2 o y oa ob r hov |>.1⟩) hrun
+              fun g hg x hx => (hregsF st hst).2 g hg x hx |>.1⟩) hrun
           exact hp.1 x hok.2.2
         · rw [hcv] at hrun
           have hp := runArmConcrete_preserves_nonDefs (armDefs := d.armT.defs)
             (fun st hst => ⟨fun s hs r hr => (hregsT st hst).1 s hs r hr |>.1,
-              fun o y oa ob r hov => (hregsT st hst).2 o y oa ob r hov |>.1⟩) hrun
+              fun g hg x hx => (hregsT st hst).2 g hg x hx |>.1⟩) hrun
           exact hp.1 x hok.2.1
       have hAgreeSel : EnvAgreeOuter d.off d.armT.defs d.armF.defs ρ₁End ρ₂Sel := fun x v hok hv => by
         rw [hpresSel_lt x hok.1]
@@ -4068,16 +4262,20 @@ private theorem ifConvDiamondSite_forward {p q : Program} {fi : FunId} {b : Labe
       d.F.blocks[fr₁.label]? = some uBlk →
       (Src.NatSet.ofList d.armT.labels).contains fr₁.label = false →
       (Src.NatSet.ofList d.armF.labels).contains fr₁.label = false →
+      ¬ fr₁.pos < uBlk.body.size →
       e ∈ uBlk.term.edges →
       EnvAgreeOuter d.off d.armT.defs d.armF.defs ρ₁ ρ₂ →
       (∀ x ∈ d.F.params, ρ₁[x]?.isSome = true) →
+      BlockAvailInv d.F d.avail true fr₁ →
+      (∀ (x : VReg), fr₁.env[x]?.isSome = true → ρ₁[x]?.isSome = true) →
+      (∀ x ∈ uBlk.term.defs, ρ₁[x]?.isSome = true) →
       takeEdge d.F s₁ fr₁ rest₁ ρ₁ e = .next s₁' chg →
       ∃ s₂', takeEdge d.G { mem := s₁.mem, ctx := s₁.ctx, stack := fr₂ :: rest₂ } fr₂ rest₂ ρ₂
           { e with target := ifConvRemap b hasG e.target } = .next s₂' chg ∧
         (s₂'.mem = s₁'.mem ∧ s₂'.ctx = s₁'.ctx ∧
           ∃ fr₁' fr₂', s₁'.stack = fr₁' :: rest₁ ∧ s₂'.stack = fr₂' :: rest₂ ∧
             NormalIfConvFrame d true fr₁' fr₂') := by
-    intro s₁ fr₁ fr₂ rest₁ rest₂ uBlk e ρ₁ ρ₂ s₁' chg hfn1 hfn2 hdst hlbl hne hu huNT huNF heMem hag hfp hte
+    intro s₁ fr₁ fr₂ rest₁ rest₂ uBlk e ρ₁ ρ₂ s₁' chg hfn1 hfn2 hdst hlbl hne hu huNT huNF hge heMem hag hfp havInv hpresEnv htdefs hte
     unfold takeEdge at hte
     cases htb : d.F.blocks[e.target]? with
     | none => rw [htb] at hte; cases hvs : evalArgs ρ₁ e.args <;> rw [hvs] at hte <;> cases hte
@@ -4109,7 +4307,9 @@ private theorem ifConvDiamondSite_forward {p q : Program} {fi : FunId} {b : Labe
                 rw [hchg] at hte2
                 refine ⟨_, hte2, rfl, rfl, _, _, rfl, rfl, ⟨by simp [hfn1, hfn2], hdst, ?_⟩⟩
                 simp only [hasG, hfn1, ↓reduceIte, hTgtNT, hTgtNF, hag', true_and]
-                refine ⟨fun x hx => bindParams_preserves_isSome hbp x (hfp x hx), fun htbEq => ?_⟩
+                refine ⟨fun x hx => bindParams_preserves_isSome hbp x (hfp x hx),
+                  blockAvailInv_takeEdge u.availOk havInv hu hge heMem hpresEnv htdefs htb hbp htParDef,
+                  fun htbEq => ?_⟩
                 rw [htbEq, d.hb] at htb; cases htb
                 exact ⟨Nat.zero_le _, htParDef, fun i hi => by omega, fun h => by cases h⟩
   constructor
@@ -4136,7 +4336,7 @@ private theorem ifConvDiamondSite_forward {p q : Program} {fi : FunId} {b : Labe
                 · -- Active frame is in modified function `fi`
                   have hbody := hnorm.bodyEq
                   simp only [hfn, ↓reduceIte] at hbody
-                  obtain ⟨hlbl, hpos, hNT, hNF, hag, hfp, hbInv⟩ := hbody
+                  obtain ⟨hlbl, hpos, hNT, hNF, hag, hfp, havInv, hbInv⟩ := hbody
                   have hfn2 : fr₂.fn = fi := by rw [hnorm.fnEq, hfn]
                   unfold step at hst1; dsimp only at hst1
                   rw [hfn, d.hF] at hst1; dsimp only at hst1
@@ -4186,20 +4386,29 @@ private theorem ifConvDiamondSite_forward {p q : Program} {fi : FunId} {b : Labe
                                 refine ⟨1, _, star_of_step hst2, Nat.le_refl _, rfl, rfl,
                                   .cons (.normal hcalleeRel) (.cons ⟨hfn2, rfl, ?_⟩ hrest)⟩
                                 simp only [↓reduceIte, hlbl, hpos, hNT, hNF, hag, true_and]
-                                refine ⟨hfp, fun hlb => ?_⟩
-                                obtain ⟨hposLeB, hbpB, hbodyB, _⟩ := hbInv hlb
-                                rw [hlb, d.hb] at hB; cases hB
-                                refine ⟨by omega, hbpB, fun i hi st' hst' => by
-                                    simp only [Bool.false_eq_true, ↓reduceIte, Nat.add_sub_cancel] at hi
-                                    exact hbodyB i hi st' hst',
-                                  fun _ _ st' hst' => ?_⟩
-                                simp only [Nat.add_sub_cancel] at hst'
-                                rw [Array.getElem?_eq_getElem hltBody, Option.some.injEq] at hst'
-                                subst hst'; rw [hst]
-                                exact ⟨fun x hx => by
-                                    simp only [Stmt.uses, argsUses, List.mem_flatMap] at hx
-                                    obtain ⟨a0, ha0, hx0⟩ := hx
-                                    exact evalArgs_isSome hvs a0 ha0 x hx0, rfl⟩
+                                refine ⟨hfp, fun uBlk hu => ?_, fun hlb => ?_⟩
+                                · obtain ⟨hAvU, hParU, hBodyU, _⟩ := havInv uBlk hu
+                                  rw [hB] at hu; cases hu
+                                  refine ⟨hAvU, hParU, fun i hi st' hst' => by
+                                      simp only [Bool.false_eq_true, ↓reduceIte, Nat.add_sub_cancel] at hi
+                                      exact hBodyU i hi st' hst',
+                                    fun _ _ st' hst' => ?_⟩
+                                  simp only [Nat.add_sub_cancel] at hst'
+                                  rw [Array.getElem?_eq_getElem hltBody, Option.some.injEq] at hst'
+                                  subst hst'; rw [hst]; rfl
+                                · obtain ⟨hposLeB, hbpB, hbodyB, _⟩ := hbInv hlb
+                                  rw [hlb, d.hb] at hB; cases hB
+                                  refine ⟨by omega, hbpB, fun i hi st' hst' => by
+                                      simp only [Bool.false_eq_true, ↓reduceIte, Nat.add_sub_cancel] at hi
+                                      exact hbodyB i hi st' hst',
+                                    fun _ _ st' hst' => ?_⟩
+                                  simp only [Nat.add_sub_cancel] at hst'
+                                  rw [Array.getElem?_eq_getElem hltBody, Option.some.injEq] at hst'
+                                  subst hst'; rw [hst]
+                                  exact ⟨fun x hx => by
+                                      simp only [Stmt.uses, argsUses, List.mem_flatMap] at hx
+                                      obtain ⟨a0, ha0, hx0⟩ := hx
+                                      exact evalArgs_isSome hvs a0 ha0 x hx0, rfl⟩
                         | assign _ _ | limb _ _ _ | store _ _ _ =>
                             rw [hst] at hst1; dsimp only at hst1
                             cases hx1 : (B.body[fr₁.pos]'hltBody).exec fr₁.env mem₁ ctx₁ with
@@ -4218,16 +4427,28 @@ private theorem ifConvDiamondSite_forward {p q : Program} {fi : FunId} {b : Labe
                                 refine ⟨0, _, star_of_step hst2, Nat.le_refl _, rfl, rfl,
                                   .cons (.normal ⟨hfn2, hnorm.dstsEq, ?_⟩) hrest⟩
                                 simp only [↓reduceIte, hlbl, hpos, hNT, hNF, hag', true_and]
-                                refine ⟨fun x hx => stmt_exec_preserves_isSome hx1 x (hfp x hx), fun hlb => ?_⟩
-                                obtain ⟨hposLeB, hbpB, hbodyB, _⟩ := hbInv hlb
-                                rw [hlb, d.hb] at hB; cases hB
-                                refine ⟨by omega, fun x hx => stmt_exec_preserves_isSome hx1 x (hbpB x hx), fun i hi st' hst' => ?_, fun h => by cases h⟩
-                                by_cases hilt : i < fr₁.pos
-                                · intro x hx; exact stmt_exec_preserves_isSome hx1 x (hbodyB i hilt st' hst' x hx)
-                                · have hieq : i = fr₁.pos := by omega
-                                  subst hieq
-                                  rw [Array.getElem?_eq_getElem hltBody, Option.some.injEq] at hst'; subst hst'
-                                  exact stmt_exec_uses_defs_isSome hx1
+                                refine ⟨fun x hx => stmt_exec_preserves_isSome hx1 x (hfp x hx), fun uBlk hu => ?_, fun hlb => ?_⟩
+                                · obtain ⟨hAvU, hParU, hBodyU, _⟩ := havInv uBlk hu
+                                  rw [hB] at hu; cases hu
+                                  refine ⟨fun x hx => stmt_exec_preserves_isSome hx1 x (hAvU x hx),
+                                    fun x hx => stmt_exec_preserves_isSome hx1 x (hParU x hx),
+                                    fun i hi st' hst' => ?_, fun h => by cases h⟩
+                                  by_cases hilt : i < fr₁.pos
+                                  · intro x hx; exact stmt_exec_preserves_isSome hx1 x (hBodyU i hilt st' hst' x hx)
+                                  · simp only [↓reduceIte] at hi
+                                    have hieq : i = fr₁.pos := by omega
+                                    subst hieq
+                                    rw [Array.getElem?_eq_getElem hltBody, Option.some.injEq] at hst'; subst hst'
+                                    exact fun x hx => stmt_exec_uses_defs_isSome hx1 x (List.mem_append_right _ hx)
+                                · obtain ⟨hposLeB, hbpB, hbodyB, _⟩ := hbInv hlb
+                                  rw [hlb, d.hb] at hB; cases hB
+                                  refine ⟨by omega, fun x hx => stmt_exec_preserves_isSome hx1 x (hbpB x hx), fun i hi st' hst' => ?_, fun h => by cases h⟩
+                                  by_cases hilt : i < fr₁.pos
+                                  · intro x hx; exact stmt_exec_preserves_isSome hx1 x (hbodyB i hilt st' hst' x hx)
+                                  · have hieq : i = fr₁.pos := by omega
+                                    subst hieq
+                                    rw [Array.getElem?_eq_getElem hltBody, Option.some.injEq] at hst'; subst hst'
+                                    exact stmt_exec_uses_defs_isSome hx1
                       · -- Executing terminator of `B`
                         simp only [hltBody, ↓reduceDIte] at hst1
                         by_cases hlb : fr₁.label = b
@@ -4273,10 +4494,13 @@ private theorem ifConvDiamondSite_forward {p q : Program} {fi : FunId} {b : Labe
                                     have hchgF : decide (eEdge.target ≤ fr₁.label) = false := by
                                       rw [hlb]; exact decide_eq_false (Nat.not_le.2 hltE)
                                     rw [hchgF]
+                                    have hAvailB : ∀ x ∈ d.avail.getD b [], fr₁.env[x]?.isSome = true := by
+                                      have h1 := (havInv d.blk (by rw [hlb]; exact d.hb)).1
+                                      rwa [hlb] at h1
                                     left
                                     refine ⟨0, { mem := mem₁, ctx := ctx₁, stack := fr₂ :: rest₂ }, Sem.Star.refl _, Nat.le_refl _, rfl, rfl,
                                       .cons (.inArm ⟨hfn, hfn2, hnorm.dstsEq, hlbl2Eq, hpos2Eq, condVal,
-                                        fr₁.env, va, vb, ha1, hb1, hcond_def.symm, hag, hfp, hbpB,
+                                        fr₁.env, va, vb, ha1, hb1, hcond_def.symm, hag, hAvailB, hfp, hbpB,
                                         fun i hi => hbodyB i (by omega), [], first, tail,
                                         by rw [← harm, hstepsEq]; rfl, hfirstLbl.symm, Nat.zero_le _, fr₁.env, rfl, rfl⟩) hrest⟩
                                   cases hcv : condVal
@@ -4290,8 +4514,9 @@ private theorem ifConvDiamondSite_forward {p q : Program} {fi : FunId} {b : Labe
                           | jump e =>
                               rw [ht] at hst1; dsimp only at hst1
                               obtain ⟨s₂', hte2, hm', hc', fr₁', fr₂', hs1', hs2', hnr'⟩ :=
-                                hTakeEdge_fi hfn hfn2 hnorm.dstsEq hlbl hlb hB hNT hNF
-                                  (by rw [ht]; simp [Term.edges]) hag hfp hst1
+                                hTakeEdge_fi hfn hfn2 hnorm.dstsEq hlbl hlb hB hNT hNF hltBody
+                                  (by rw [ht]; simp [Term.edges]) hag hfp havInv (fun _ h => h)
+                                  (fun x hx => by rw [ht] at hx; simp [Term.defs] at hx) hst1
                               have hst2 : step q { mem := mem₁, ctx := ctx₁, stack := fr₂ :: rest₂ } = .next s₂' chg' := by
                                 have h1 := step_jump_ge (p := q) (mem := mem₁) (ctx := ctx₁) (fr := fr₂) (rest := rest₂)
                                   (F := d.G) (B := { B with term := B.term.setEdges (B.term.edges.map fun e => { e with target := ifConvRemap b hasG e.target }) })
@@ -4315,7 +4540,8 @@ private theorem ifConvDiamondSite_forward {p q : Program} {fi : FunId} {b : Labe
                                       have heMem : (if c0.holds w0 va vb then e1 else e2) ∈ B.term.edges := by
                                         rw [ht]; cases c0.holds w0 va vb <;> simp [Term.edges]
                                       obtain ⟨s₂', hte2, hm', hc', fr₁', fr₂', hs1', hs2', hnr'⟩ :=
-                                        hTakeEdge_fi hfn hfn2 hnorm.dstsEq hlbl hlb hB hNT hNF heMem hag hfp hst1
+                                        hTakeEdge_fi hfn hfn2 hnorm.dstsEq hlbl hlb hB hNT hNF hltBody heMem hag hfp havInv (fun _ h => h)
+                                          (fun x hx => by rw [ht] at hx; simp [Term.defs] at hx) hst1
                                       have hst2 : step q { mem := mem₁, ctx := ctx₁, stack := fr₂ :: rest₂ } = .next s₂' chg' := by
                                         have h1 := step_br_ge (p := q) (mem := mem₁) (ctx := ctx₁) (fr := fr₂) (rest := rest₂)
                                           (F := d.G) (B := { B with term := B.term.setEdges (B.term.edges.map fun e => { e with target := ifConvRemap b hasG e.target }) })
@@ -4342,24 +4568,28 @@ private theorem ifConvDiamondSite_forward {p q : Program} {fi : FunId} {b : Labe
                                         (by rw [hfn2]; exact d.hG) (by rw [hlbl]; exact hGo)
                                         (by rw [hpos]; exact hltBody) (by rw [ht]; exact setEdges_remap_brOvf o0 x0 a0 b0 okE ovfE _)
                                         ha2 hb2
+                                      have htdefs : ∀ x ∈ B.term.defs, (fr₁.env.insert x0 (o0.eval va vb).1)[x]?.isSome = true := by
+                                        intro x hx; rw [ht] at hx; simp only [Term.defs, List.mem_singleton] at hx; subst hx; simp
                                       cases hov : (o0.eval va vb).2 with
                                       | true =>
                                           rw [hov] at hst1 hst2_base; simp only [↓reduceIte] at hst1 hst2_base
                                           obtain ⟨s₂', hte2, hm', hc', fr₁', fr₂', hs1', hs2', hnr'⟩ :=
-                                            hTakeEdge_fi hfn hfn2 hnorm.dstsEq hlbl hlb hB hNT hNF
+                                            hTakeEdge_fi hfn hfn2 hnorm.dstsEq hlbl hlb hB hNT hNF hltBody
                                               (by rw [ht]; simp [Term.edges])
                                               (envAgreeOuter_insert hag x0 (o0.eval va vb).1)
-                                              (fun y hy => env_isSome_insert (hfp y hy)) hst1
+                                              (fun y hy => env_isSome_insert (hfp y hy)) havInv
+                                              (fun _ h => env_isSome_insert h) htdefs hst1
                                           rw [hte2] at hst2_base
                                           left; exact ⟨chg'.toNat, s₂', star_of_step hst2_base, Nat.le_refl _, hm', hc',
                                             by rw [hs1', hs2']; exact .cons (.normal hnr') hrest⟩
                                       | false =>
                                           rw [hov] at hst1 hst2_base; simp only [Bool.false_eq_true, ↓reduceIte] at hst1 hst2_base
                                           obtain ⟨s₂', hte2, hm', hc', fr₁', fr₂', hs1', hs2', hnr'⟩ :=
-                                            hTakeEdge_fi hfn hfn2 hnorm.dstsEq hlbl hlb hB hNT hNF
+                                            hTakeEdge_fi hfn hfn2 hnorm.dstsEq hlbl hlb hB hNT hNF hltBody
                                               (by rw [ht]; simp [Term.edges])
                                               (envAgreeOuter_insert hag x0 (o0.eval va vb).1)
-                                              (fun y hy => env_isSome_insert (hfp y hy)) hst1
+                                              (fun y hy => env_isSome_insert (hfp y hy)) havInv
+                                              (fun _ h => env_isSome_insert h) htdefs hst1
                                           rw [hte2] at hst2_base
                                           left; exact ⟨chg'.toNat, s₂', star_of_step hst2_base, Nat.le_refl _, hm', hc',
                                             by rw [hs1', hs2']; exact .cons (.normal hnr') hrest⟩
@@ -4381,7 +4611,7 @@ private theorem ifConvDiamondSite_forward {p q : Program} {fi : FunId} {b : Labe
                                           obtain ⟨rfl, rfl⟩ := hst1
                                           by_cases hcfn : c₁.fn = fi
                                           · have hcb := hcallRel.bodyEq; simp only [hcfn, ↓reduceIte] at hcb
-                                            obtain ⟨hclbl, hcpos, hcNT, hcNF, hcag, hcfp, hcbInv⟩ := hcb
+                                            obtain ⟨hclbl, hcpos, hcNT, hcNF, hcag, hcfp, hcavInv, hcbInv⟩ := hcb
                                             obtain ⟨ρc₂', hbp2, hcag', hdstDef⟩ := bindParams_agreeOuter hcag hbp
                                             have hst2 := step_ret_caller_ge (p := q) (mem := mem₁) (ctx := ctx₁) (fr := fr₂)
                                               (caller := c₂) (rest' := cr₂) (F := d.G)
@@ -4393,19 +4623,31 @@ private theorem ifConvDiamondSite_forward {p q : Program} {fi : FunId} {b : Labe
                                             refine ⟨0, _, star_of_step hst2, Nat.le_refl _, rfl, rfl,
                                               .cons (.normal ⟨hcallRel.fnEq, rfl, ?_⟩) hcr⟩
                                             simp only [hcfn, ↓reduceIte, hclbl, hcpos, hcNT, hcNF, hcag', true_and]
-                                            refine ⟨fun x hx => bindParams_preserves_isSome hbp x (hcfp x hx), fun hclb => ?_⟩
-                                            obtain ⟨hcposLe, hcbp, hcbody, hclast⟩ := hcbInv hclb
-                                            refine ⟨hcposLe, fun x hx => bindParams_preserves_isSome hbp x (hcbp x hx), fun i hi st' hst' x hx => ?_, fun h => by cases h⟩
-                                            by_cases hilt : i < c₁.pos - 1
-                                            · exact bindParams_preserves_isSome hbp x (hcbody i hilt st' hst' x hx)
-                                            · have hcpos_gt : c₁.pos > 0 := by omega
-                                              have hieq : i = c₁.pos - 1 := by omega
-                                              subst hieq
-                                              obtain ⟨huses, hdefs⟩ := hclast trivial hcpos_gt st' hst'
-                                              simp only [List.mem_append] at hx
-                                              rcases hx with hu | hd
-                                              · exact bindParams_preserves_isSome hbp x (huses x hu)
-                                              · rw [hdefs] at hd; exact hdstDef x hd
+                                            refine ⟨fun x hx => bindParams_preserves_isSome hbp x (hcfp x hx), fun uBlk hu => ?_, fun hclb => ?_⟩
+                                            · obtain ⟨hcAvU, hcParU, hcBodyU, hcLastU⟩ := hcavInv uBlk hu
+                                              refine ⟨fun x hx => bindParams_preserves_isSome hbp x (hcAvU x hx),
+                                                fun x hx => bindParams_preserves_isSome hbp x (hcParU x hx),
+                                                fun i hi st' hst' x hx => ?_, fun h => by cases h⟩
+                                              simp only [↓reduceIte] at hi
+                                              by_cases hilt : i < c₁.pos - 1
+                                              · exact bindParams_preserves_isSome hbp x (hcBodyU i hilt st' hst' x hx)
+                                              · have hcpos_gt : c₁.pos > 0 := by omega
+                                                have hieq : i = c₁.pos - 1 := by omega
+                                                subst hieq
+                                                rw [hcLastU rfl hcpos_gt st' hst'] at hx
+                                                exact hdstDef x hx
+                                            · obtain ⟨hcposLe, hcbp, hcbody, hclast⟩ := hcbInv hclb
+                                              refine ⟨hcposLe, fun x hx => bindParams_preserves_isSome hbp x (hcbp x hx), fun i hi st' hst' x hx => ?_, fun h => by cases h⟩
+                                              by_cases hilt : i < c₁.pos - 1
+                                              · exact bindParams_preserves_isSome hbp x (hcbody i hilt st' hst' x hx)
+                                              · have hcpos_gt : c₁.pos > 0 := by omega
+                                                have hieq : i = c₁.pos - 1 := by omega
+                                                subst hieq
+                                                obtain ⟨huses, hdefs⟩ := hclast trivial hcpos_gt st' hst'
+                                                simp only [List.mem_append] at hx
+                                                rcases hx with hu | hd
+                                                · exact bindParams_preserves_isSome hbp x (huses x hu)
+                                                · rw [hdefs] at hd; exact hdstDef x hd
                                           · have hcb := hcallRel.bodyEq; simp only [hcfn, ↓reduceIte] at hcb
                                             obtain ⟨hclbl, hcpos, hcenv⟩ := hcb
                                             have hst2 := step_ret_caller_ge (p := q) (mem := mem₁) (ctx := ctx₁) (fr := fr₂)
@@ -4602,26 +4844,38 @@ private theorem ifConvDiamondSite_forward {p q : Program} {fi : FunId} {b : Labe
                                             obtain ⟨rfl, rfl⟩ := hst1
                                             by_cases hcfn : c₁.fn = fi
                                             · have hcb := hcallRel.bodyEq; simp only [hcfn, ↓reduceIte] at hcb
-                                              obtain ⟨hclbl, hcpos, hcNT, hcNF, hcag, hcfp, hcbInv⟩ := hcb
+                                              obtain ⟨hclbl, hcpos, hcNT, hcNF, hcag, hcfp, hcavInv, hcbInv⟩ := hcb
                                               obtain ⟨ρc₂', hbp2, hcag', hdstDef⟩ := bindParams_agreeOuter hcag hbp
                                               have hst2 := step_ret_caller_ge (mem := mem₁) (ctx := ctx₁) (caller := c₂) (rest' := cr₂) hqF0 hB hltBody ht hvs (by rw [hcallRel.dstsEq]; exact hbp2)
                                               left
                                               refine ⟨0, _, star_of_step hst2, Nat.le_refl _, rfl, rfl,
                                                 .cons (.normal ⟨hcallRel.fnEq, rfl, ?_⟩) hcr⟩
                                               simp only [hcfn, ↓reduceIte, hclbl, hcpos, hcNT, hcNF, hcag', true_and]
-                                              refine ⟨fun x hx => bindParams_preserves_isSome hbp x (hcfp x hx), fun hclb => ?_⟩
-                                              obtain ⟨hcposLe, hcbp, hcbody, hclast⟩ := hcbInv hclb
-                                              refine ⟨hcposLe, fun x hx => bindParams_preserves_isSome hbp x (hcbp x hx), fun i hi st' hst' x hx => ?_, fun h => by cases h⟩
-                                              by_cases hilt : i < c₁.pos - 1
-                                              · exact bindParams_preserves_isSome hbp x (hcbody i hilt st' hst' x hx)
-                                              · have hcpos_gt : c₁.pos > 0 := by omega
-                                                have hieq : i = c₁.pos - 1 := by omega
-                                                subst hieq
-                                                obtain ⟨huses, hdefs⟩ := hclast trivial hcpos_gt st' hst'
-                                                simp only [List.mem_append] at hx
-                                                rcases hx with hu | hd
-                                                · exact bindParams_preserves_isSome hbp x (huses x hu)
-                                                · rw [hdefs] at hd; exact hdstDef x hd
+                                              refine ⟨fun x hx => bindParams_preserves_isSome hbp x (hcfp x hx), fun uBlk hu => ?_, fun hclb => ?_⟩
+                                              · obtain ⟨hcAvU, hcParU, hcBodyU, hcLastU⟩ := hcavInv uBlk hu
+                                                refine ⟨fun x hx => bindParams_preserves_isSome hbp x (hcAvU x hx),
+                                                  fun x hx => bindParams_preserves_isSome hbp x (hcParU x hx),
+                                                  fun i hi st' hst' x hx => ?_, fun h => by cases h⟩
+                                                simp only [↓reduceIte] at hi
+                                                by_cases hilt : i < c₁.pos - 1
+                                                · exact bindParams_preserves_isSome hbp x (hcBodyU i hilt st' hst' x hx)
+                                                · have hcpos_gt : c₁.pos > 0 := by omega
+                                                  have hieq : i = c₁.pos - 1 := by omega
+                                                  subst hieq
+                                                  rw [hcLastU rfl hcpos_gt st' hst'] at hx
+                                                  exact hdstDef x hx
+                                              · obtain ⟨hcposLe, hcbp, hcbody, hclast⟩ := hcbInv hclb
+                                                refine ⟨hcposLe, fun x hx => bindParams_preserves_isSome hbp x (hcbp x hx), fun i hi st' hst' x hx => ?_, fun h => by cases h⟩
+                                                by_cases hilt : i < c₁.pos - 1
+                                                · exact bindParams_preserves_isSome hbp x (hcbody i hilt st' hst' x hx)
+                                                · have hcpos_gt : c₁.pos > 0 := by omega
+                                                  have hieq : i = c₁.pos - 1 := by omega
+                                                  subst hieq
+                                                  obtain ⟨huses, hdefs⟩ := hclast trivial hcpos_gt st' hst'
+                                                  simp only [List.mem_append] at hx
+                                                  rcases hx with hu | hd
+                                                  · exact bindParams_preserves_isSome hbp x (huses x hu)
+                                                  · rw [hdefs] at hd; exact hdstDef x hd
                                             · have hcb := hcallRel.bodyEq; simp only [hcfn, ↓reduceIte] at hcb
                                               obtain ⟨hclbl, hcpos, hcenv⟩ := hcb
                                               have hst2 := step_ret_caller_ge (mem := mem₁) (ctx := ctx₁) (caller := c₂) (rest' := cr₂) hqF0 hB hltBody ht hvs (by rw [hcallRel.dstsEq, hcenv]; exact hbp)
@@ -4680,9 +4934,9 @@ private theorem ifConvDiamondSite_forward {p q : Program} {fi : FunId} {b : Labe
                             | none => rw [hck] at h; cases h
                             | some av1 =>
                                 rw [hck] at h; dsimp only at h
-                                cases hov : s0.ovf? with
+                                cases hov : s0.guard? with
                                 | none => rw [hov] at h; exact ihs av1 h st hmem
-                                | some tup =>
+                                | some g =>
                                     rw [hov] at h; dsimp only at h
                                     split at h
                                     · exact ihs _ h st hmem
@@ -4729,10 +4983,10 @@ private theorem ifConvDiamondSite_forward {p q : Program} {fi : FunId} {b : Labe
                           exact ⟨0, { mem := mem₁, ctx := ctx₁, stack := fr₂ :: rest₂ }, Sem.Star.refl _, Nat.le_refl _, rfl, rfl,
                             .cons (.inArm ⟨rfl, hia.fn2, hia.dstsEq, hia.lbl2, hia.pos2,
                               hia.condVal, hia.ρ₁₀, hia.va, hia.vb, hia.ha, hia.hb, hia.hcond,
-                              hia.hAgree0, hia.hFParams, hia.hBParams, hia.hBBody,
+                              hia.hAgree0, hia.hAvailB, hia.hFParams, hia.hBParams, hia.hBBody,
                               hia.preSteps, hia.curStep, hia.remSteps, hia.hStepsEq,
                               rfl, Nat.succ_le_of_lt hltLen, hia.ρStepEntry, hia.hPreRun, hcurRun'⟩) hrest⟩
-                · -- End of `curStep.body`: either intermediate `brOvf` or final `jump join`!
+                · -- End of `curStep.body`: either intermediate fail-guard or final `jump join`!
                   simp only [hltBody, ↓reduceDIte] at hst1
                   have hposEqLen : fr₁.pos = hia.curStep.body.length := by
                     have hsz : curBlk.body.size = hia.curStep.body.length := by
@@ -4774,81 +5028,146 @@ private theorem ifConvDiamondSite_forward {p q : Program} {fi : FunId} {b : Labe
                                       rw [h1]; cases decide (d.armT.join ≤ hia.curStep.label) <;> decide
                                     · have h1 : decide (d.armT.join ≤ hia.curStep.label) = false := decide_eq_false (Nat.not_le.2 hltJ)
                                       rw [h1]; exact Nat.zero_le _
-                                  -- `ρ₁Join` still defines `d.F.params` (and `d.blk.params` if `join = b`)!
-                                  have hEndFParams : ∀ x ∈ d.F.params, fr₁.env[x]?.isSome = true := by
+                                  -- `ρ₁Join` still defines `d.F.params` and `d.avail.getD join []`!
+                                  have hArmPres : ∀ (u0 : VReg), hia.ρ₁₀[u0]?.isSome = true → fr₁.env[u0]?.isSome = true := by
                                     have hp := runArmConcrete_preserves_nonDefs
                                       (armDefs := (if hia.condVal then d.armT else d.armF).defs)
                                       (by
                                         cases hcv : hia.condVal <;> simp only [↓reduceIte, Bool.false_eq_true]
                                         · have hrf := (arm_step_regs_and_outer d u false).1
                                           exact fun st hst => ⟨fun s hs r hr => (hrf st hst).1 s hs r hr |>.1,
-                                            fun o y oa ob r hov => (hrf st hst).2 o y oa ob r hov |>.1⟩
+                                            fun g hg x hx => (hrf st hst).2 g hg x hx |>.1⟩
                                         · have hrt := (arm_step_regs_and_outer d u true).1
                                           exact fun st hst => ⟨fun s hs r hr => (hrt st hst).1 s hs r hr |>.1,
-                                            fun o y oa ob r hov => (hrt st hst).2 o y oa ob r hov |>.1⟩)
+                                            fun g hg x hx => (hrt st hst).2 g hg x hx |>.1⟩)
                                       hrunFull
-                                    exact fun x hx => hp.2 x (hia.hFParams x hx)
+                                    exact hp.2
+                                  have hGuar0 : ∀ x ∈ d.guarList, hia.ρ₁₀[x]?.isSome = true := by
+                                    intro x hx
+                                    unfold IfConvData.guarList at hx
+                                    simp only [List.mem_append, List.mem_flatMap] at hx
+                                    rcases hx with ((((hav | hfp) | hbp') | ⟨st, hst, hxst⟩) | ha) | hb
+                                    · exact hia.hAvailB x hav
+                                    · exact hia.hFParams x hfp
+                                    · exact hia.hBParams x hbp'
+                                    · obtain ⟨i, hi, hget⟩ := List.getElem_of_mem hst
+                                      have hlt : i < d.blk.body.size := by simpa using hi
+                                      have hsome : d.blk.body[i]? = some st := by
+                                        rw [Array.getElem?_eq_getElem hlt, ← Array.getElem_toList (h := hi), hget]
+                                      exact hia.hBBody i hlt st hsome x (List.mem_append.2 hxst)
+                                    · exact arg_eval_isSome hia.ha x ha
+                                    · exact arg_eval_isSome hia.hb x hb
                                   obtain ⟨_, _, _, hjParDef⟩ := bindParams_agreeOuter
                                     (envAgreeOuter_refl d.off d.armT.defs d.armF.defs fr₁.env) hbp
                                   left
                                   refine ⟨c₂, _, hstar2, hchgMatch, rfl, rfl,
                                     .cons (.normal ⟨by simp [hia.fn1, hia.fn2], hia.dstsEq, ?_⟩) hrest⟩
                                   simp only [hia.fn1, ↓reduceIte, u.joinNotT, u.joinNotF, hAgreeJoin, true_and]
-                                  refine ⟨fun x hx => bindParams_preserves_isSome hbp x (hEndFParams x hx), fun hjbEq => ?_⟩
-                                  rw [hjbEq, d.hb] at hjB; cases hjB
-                                  exact ⟨Nat.zero_le _, hjParDef, fun i hi => by omega, fun h => by cases h⟩
+                                  refine ⟨fun x hx => bindParams_preserves_isSome hbp x (hArmPres x (hia.hFParams x hx)),
+                                    fun uBlk hu => ?_, fun hjbEq => ?_⟩
+                                  · rw [hjB] at hu; cases hu
+                                    exact ⟨fun x hx => bindParams_preserves_isSome hbp x (hArmPres x (hGuar0 x (u.joinAvailOk x hx))),
+                                      hjParDef, fun i hi => by simp only [↓reduceIte] at hi; omega, fun h => by cases h⟩
+                                  · rw [hjbEq, d.hb] at hjB; cases hjB
+                                    exact ⟨Nat.zero_le _, hjParDef, fun i hi => by omega, fun h => by cases h⟩
                   | cons nxt tail =>
-                      -- Intermediate `brOvf`: no-overflow advances `InArmFrame`, overflow discharges via `Sem.Fails`!
+                      -- Intermediate fail-guard (`brOvf` or `br` fail): pass advances `InArmFrame`, fail discharges via `Sem.Fails`!
                       rw [hrem] at hremInfo
-                      obtain ⟨hcn, o, x, oa, ob, res, ovfEdge, hovSome, hcr, hcurTerm, hfailE⟩ := hremInfo
-                      rw [hcurTerm] at hst1; dsimp only at hst1
-                      cases hoa : oa.eval fr₁.env with
-                      | none => rw [hoa] at hst1; cases hst1
-                      | some voa =>
-                          rw [hoa] at hst1
-                          cases hob : ob.eval fr₁.env with
-                          | none => rw [hob] at hst1; cases hst1
-                          | some vob =>
-                              rw [hob] at hst1; dsimp only at hst1
-                              cases hovf : (o.eval voa vob).2 with
-                              | true =>
-                                  -- Overflow! `runArmConcrete` returns `.inl res`, so `q` satisfies `Sem.Fails`!
-                                  have hrunFail : runArmConcrete mem₁ ctx₁
-                                      (if hia.condVal then d.armT else d.armF).steps hia.ρ₁₀ = some (.inl res) := by
-                                    rw [hia.hStepsEq, hrem]
-                                    apply runArmConcrete_append hia.hPreRun
-                                    simp [runArmConcrete, hbodyFull, hovSome, hoa, hob, hovf]
-                                  exact .inr (ifConv_speculative_sync d u (rest₂ := rest₂) hia hrunFail)
-                              | false =>
-                                  -- No overflow! `p` jumps forward (0 charges) to `nxt`, `q` stays parked (0 steps)!
-                                  rw [hovf] at hst1; simp only [Bool.false_eq_true, ↓reduceIte] at hst1
-                                  have hvg2 := hverTaken; unfold verifyArmMatches at hvg2
-                                  simp only [Bool.and_eq_true] at hvg2
-                                  have hsplit : (if hia.condVal then d.armT else d.armF).steps =
-                                      (hia.preSteps ++ [hia.curStep]) ++ nxt :: tail := by
-                                    rw [hia.hStepsEq, hrem]; simp [List.append_assoc]
-                                  rw [hsplit] at hvg2
-                                  obtain ⟨_, nxtBlk, hnxtB, hnxtPar, _, _⟩ := verifyArmMatches_step_at hltStart hvg2.2
-                                  have hte := takeEdge_ok (F := d.F) (s := { mem := mem₁, ctx := ctx₁, stack := fr₁ :: rest₁ }) (fr := fr₁)
-                                    (rest := rest₁) (ρ := fr₁.env.insert x (o.eval voa vob).1)
-                                    (e := { target := nxt.label, args := [] })
-                                    rfl hnxtB (by rw [hnxtPar]; rfl)
-                                  rw [hte] at hst1; simp only [Step.next.injEq] at hst1
-                                  obtain ⟨rfl, rfl⟩ := hst1
-                                  have hchgF : decide (nxt.label ≤ fr₁.label) = false := by
-                                    rw [hia.hLbl1]; exact decide_eq_false (Nat.not_le.2 hcn)
-                                  rw [hchgF]
-                                  have hpreRun' : runArmConcrete mem₁ ctx₁ (hia.preSteps ++ [hia.curStep]) hia.ρ₁₀ =
-                                      some (.inr (fr₁.env.insert x (o.eval voa vob).1)) := by
-                                    apply runArmConcrete_append hia.hPreRun
-                                    simp [runArmConcrete, hbodyFull, hovSome, hoa, hob, hovf]
-                                  left
-                                  exact ⟨0, { mem := mem₁, ctx := ctx₁, stack := fr₂ :: rest₂ }, Sem.Star.refl _, Nat.le_refl _, rfl, rfl,
-                                    .cons (.inArm ⟨hia.fn1, hia.fn2, hia.dstsEq, hia.lbl2, hia.pos2,
-                                      hia.condVal, hia.ρ₁₀, hia.va, hia.vb, hia.ha, hia.hb, hia.hcond,
-                                      hia.hAgree0, hia.hFParams, hia.hBParams, hia.hBBody,
-                                      hia.preSteps ++ [hia.curStep], nxt, tail, hsplit,
-                                      rfl, Nat.zero_le _, fr₁.env.insert x (o.eval voa vob).1, hpreRun', rfl⟩) hrest⟩
+                      obtain ⟨hcn, g, hgSome, hcr, htm⟩ := hremInfo
+                      have hvg2 := hverTaken; unfold verifyArmMatches at hvg2
+                      simp only [Bool.and_eq_true] at hvg2
+                      have hsplit : (if hia.condVal then d.armT else d.armF).steps =
+                          (hia.preSteps ++ [hia.curStep]) ++ nxt :: tail := by
+                        rw [hia.hStepsEq, hrem]; simp [List.append_assoc]
+                      rw [hsplit] at hvg2
+                      obtain ⟨_, nxtBlk, hnxtB, hnxtPar, _, _⟩ := verifyArmMatches_step_at hltStart hvg2.2
+                      cases g with
+                      | ovf o x oa ob res =>
+                          obtain ⟨ovfEdge, hcurTerm, _⟩ := htm
+                          rw [hcurTerm] at hst1; dsimp only at hst1
+                          cases hoa : oa.eval fr₁.env with
+                          | none => rw [hoa] at hst1; cases hst1
+                          | some voa =>
+                              rw [hoa] at hst1
+                              cases hob : ob.eval fr₁.env with
+                              | none => rw [hob] at hst1; cases hst1
+                              | some vob =>
+                                  rw [hob] at hst1; dsimp only at hst1
+                                  cases hovf : (o.eval voa vob).2 with
+                                  | true =>
+                                      have hrunFail : runArmConcrete mem₁ ctx₁
+                                          (if hia.condVal then d.armT else d.armF).steps hia.ρ₁₀ = some (.inl res) := by
+                                        rw [hia.hStepsEq, hrem]
+                                        apply runArmConcrete_append hia.hPreRun
+                                        simp [runArmConcrete, evalArmGuard, hbodyFull, hgSome, hoa, hob, hovf]
+                                      exact .inr (ifConv_speculative_sync d u (rest₂ := rest₂) hia hrunFail)
+                                  | false =>
+                                      rw [hovf] at hst1; simp only [Bool.false_eq_true, ↓reduceIte] at hst1
+                                      have hte := takeEdge_ok (F := d.F) (s := { mem := mem₁, ctx := ctx₁, stack := fr₁ :: rest₁ }) (fr := fr₁)
+                                        (rest := rest₁) (ρ := fr₁.env.insert x (o.eval voa vob).1)
+                                        (e := { target := nxt.label, args := [] })
+                                        rfl hnxtB (by rw [hnxtPar]; rfl)
+                                      rw [hte] at hst1; simp only [Step.next.injEq] at hst1
+                                      obtain ⟨rfl, rfl⟩ := hst1
+                                      have hchgF : decide (nxt.label ≤ fr₁.label) = false := by
+                                        rw [hia.hLbl1]; exact decide_eq_false (Nat.not_le.2 hcn)
+                                      rw [hchgF]
+                                      have hpreRun' : runArmConcrete mem₁ ctx₁ (hia.preSteps ++ [hia.curStep]) hia.ρ₁₀ =
+                                          some (.inr (fr₁.env.insert x (o.eval voa vob).1)) := by
+                                        apply runArmConcrete_append hia.hPreRun
+                                        simp [runArmConcrete, evalArmGuard, hbodyFull, hgSome, hoa, hob, hovf]
+                                      left
+                                      exact ⟨0, { mem := mem₁, ctx := ctx₁, stack := fr₂ :: rest₂ }, Sem.Star.refl _, Nat.le_refl _, rfl, rfl,
+                                        .cons (.inArm ⟨hia.fn1, hia.fn2, hia.dstsEq, hia.lbl2, hia.pos2,
+                                          hia.condVal, hia.ρ₁₀, hia.va, hia.vb, hia.ha, hia.hb, hia.hcond,
+                                          hia.hAgree0, hia.hAvailB, hia.hFParams, hia.hBParams, hia.hBBody,
+                                          hia.preSteps ++ [hia.curStep], nxt, tail, hsplit,
+                                          rfl, Nat.zero_le _, fr₁.env.insert x (o.eval voa vob).1, hpreRun', rfl⟩) hrest⟩
+                      | brFail c w oa ob res =>
+                          obtain ⟨c', eT, eF, hcurTerm, hdir⟩ := htm
+                          rw [hcurTerm] at hst1; dsimp only at hst1
+                          cases hoa : oa.eval fr₁.env with
+                          | none => rw [hoa] at hst1; cases hst1
+                          | some voa =>
+                              rw [hoa] at hst1
+                              cases hob : ob.eval fr₁.env with
+                              | none => rw [hob] at hst1; cases hst1
+                              | some vob =>
+                                  rw [hob] at hst1; dsimp only at hst1
+                                  cases hcf : c.holds w voa vob with
+                                  | true =>
+                                      have hrunFail : runArmConcrete mem₁ ctx₁
+                                          (if hia.condVal then d.armT else d.armF).steps hia.ρ₁₀ = some (.inl res) := by
+                                        rw [hia.hStepsEq, hrem]
+                                        apply runArmConcrete_append hia.hPreRun
+                                        simp [runArmConcrete, evalArmGuard, hbodyFull, hgSome, hoa, hob, hcf]
+                                      exact .inr (ifConv_speculative_sync d u (rest₂ := rest₂) hia hrunFail)
+                                  | false =>
+                                      have hnextEdge : (if c'.holds w voa vob then eT else eF) = { target := nxt.label, args := [] } := by
+                                        rcases hdir with ⟨rfl, rfl, _⟩ | ⟨rfl, rfl, _⟩
+                                        · simp [hcf]
+                                        · simp [condNegate_holds, hcf]
+                                      rw [hnextEdge] at hst1
+                                      have hte := takeEdge_ok (F := d.F) (s := { mem := mem₁, ctx := ctx₁, stack := fr₁ :: rest₁ }) (fr := fr₁)
+                                        (rest := rest₁) (ρ := fr₁.env)
+                                        (e := { target := nxt.label, args := [] })
+                                        rfl hnxtB (by rw [hnxtPar]; rfl)
+                                      rw [hte] at hst1; simp only [Step.next.injEq] at hst1
+                                      obtain ⟨rfl, rfl⟩ := hst1
+                                      have hchgF : decide (nxt.label ≤ fr₁.label) = false := by
+                                        rw [hia.hLbl1]; exact decide_eq_false (Nat.not_le.2 hcn)
+                                      rw [hchgF]
+                                      have hpreRun' : runArmConcrete mem₁ ctx₁ (hia.preSteps ++ [hia.curStep]) hia.ρ₁₀ =
+                                          some (.inr fr₁.env) := by
+                                        apply runArmConcrete_append hia.hPreRun
+                                        simp [runArmConcrete, evalArmGuard, hbodyFull, hgSome, hoa, hob, hcf]
+                                      left
+                                      exact ⟨0, { mem := mem₁, ctx := ctx₁, stack := fr₂ :: rest₂ }, Sem.Star.refl _, Nat.le_refl _, rfl, rfl,
+                                        .cons (.inArm ⟨hia.fn1, hia.fn2, hia.dstsEq, hia.lbl2, hia.pos2,
+                                          hia.condVal, hia.ρ₁₀, hia.va, hia.vb, hia.ha, hia.hb, hia.hcond,
+                                          hia.hAgree0, hia.hAvailB, hia.hFParams, hia.hBParams, hia.hBBody,
+                                          hia.preSteps ++ [hia.curStep], nxt, tail, hsplit,
+                                          rfl, Nat.zero_le _, fr₁.env, hpreRun', rfl⟩) hrest⟩
   · -- `final`: `done` / `fail` / `trap` (non-stuck!)
     intro s₁ s₂ r hrel hfin hne
     rcases s₁ with ⟨mem₁, ctx₁, stk₁⟩
@@ -4889,14 +5208,22 @@ private theorem ifConvDiamondSite_forward {p q : Program} {fi : FunId} {b : Labe
                       repeat (split at hst1 <;> try cases hst1)
                   | cons nxt tail =>
                       rw [hrem] at hremInfo
-                      obtain ⟨_, _, _, _, _, _, _, _, _, hct, _⟩ := hremInfo
-                      rw [hct] at hst1; dsimp only at hst1
-                      repeat (split at hst1 <;> try cases hst1)
-                      all_goals (try unfold takeEdge at hst1; repeat (split at hst1 <;> try cases hst1))
+                      obtain ⟨_, g, _, _, htm⟩ := hremInfo
+                      cases g with
+                      | ovf _ _ _ _ _ =>
+                          obtain ⟨_, hct, _⟩ := htm
+                          rw [hct] at hst1; dsimp only at hst1
+                          repeat (split at hst1 <;> try cases hst1)
+                          all_goals (try unfold takeEdge at hst1; repeat (split at hst1 <;> try cases hst1))
+                      | brFail _ _ _ _ _ =>
+                          obtain ⟨_, _, _, hct, _⟩ := htm
+                          rw [hct] at hst1; dsimp only at hst1
+                          repeat (split at hst1 <;> try cases hst1)
+                          all_goals (try unfold takeEdge at hst1; repeat (split at hst1 <;> try cases hst1))
         | normal hnorm =>
             by_cases hfn : fr₁.fn = fi
             · have hbody := hnorm.bodyEq; simp only [hfn, ↓reduceIte] at hbody
-              obtain ⟨hlbl, hpos, hNT, hNF, hag, _, _⟩ := hbody
+              obtain ⟨hlbl, hpos, hNT, hNF, hag, _, _, _⟩ := hbody
               have hfn2 : fr₂.fn = fi := by rw [hnorm.fnEq, hfn]
               cases hst1 : step p { mem := mem₁, ctx := ctx₁, stack := fr₁ :: rest₁ } with
               | next _ _ => rw [semStep, hst1] at hfin; cases hfin
@@ -5157,11 +5484,11 @@ theorem ifConvDiamondSite_sim {p q : Program} {fi : FunId} {b : Label}
           | jump _ | brOvf _ _ _ _ _ _ | ret _ | tail _ _ | fail _ | trap => rw [ht] at h; cases h
           | br c w a bArg eT eF =>
               rw [ht] at h; dsimp only at h
-              cases hT : extractDiamondArm F b b 4 eT.target with
+              cases hT : extractDiamondArm F b b 5 eT.target with
               | none => rw [hT] at h; cases h
               | some armT =>
                   rw [hT] at h
-                  cases hF : extractDiamondArm F b b 4 eF.target with
+                  cases hF : extractDiamondArm F b b 5 eF.target with
                   | none => rw [hF] at h; cases h
                   | some armF =>
                       rw [hF] at h; dsimp only at h

@@ -1339,4 +1339,28 @@ def SymMem.read (sm : SymMem) (st : SnapTable) (w : Width) (e : Ext) (addr : Sym
 def symMemEquiv (sm1 sm2 : SymMem) : Bool :=
   writesEquiv sm1 sm2
 
+/-- A known memory-contents fact at block entry: `loadWord mem width .zero addr = some val`,
+with both `addr` and `val` memory-free and total. -/
+structure MemFact where
+  width : Width
+  addr : SymExpr
+  val : SymExpr
+  deriving DecidableEq, Repr, Inhabited
+
+def MemFact.isMemFree (m : MemFact) : Bool :=
+  m.addr.isMemFree && m.val.isMemFree
+
+/-- Whether storing `(w, addr, ca, val)` onto write log `sm` is a provable no-op self-store
+because either `val` was directly loaded from `(w, .zero, addr)` in segment-entry memory `mem₀`
+or `memEq0` records `(w, addr, val)` in `mem₀`, and every prior write in `sm` is byte-disjoint
+from `(w, ca)`. -/
+def isSelfStore (facts : List PFact) (memEq0 : List MemFact) (sm : SymMem)
+    (w : Width) (addr : SymExpr) (ca : Option ConstAddr) (val : SymExpr) : Bool :=
+  sm.all (fun wr => constAddrDisjoint w ca wr.width wr.caddr) &&
+  ((match val with
+    | .load 0 w' .zero a' => w' == w && exprEquivFacts facts a' addr
+    | _ => false) ||
+   memEq0.any (fun mf =>
+     mf.width == w && exprEquivFacts facts mf.addr addr && exprEquivFacts facts mf.val val))
+
 end IxCC.Lir.Opt

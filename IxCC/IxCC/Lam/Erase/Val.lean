@@ -31,7 +31,20 @@ def eraseVal (I : Input) : Value → Option Val
     | some (.ctor _ _ ind _ _ _ _) =>
       match I.unbox? ind q with
       | some j => eraseNth I j fs
-      | none => (eraseKept I c q 0 fs).map (.con (I.ctorKey c))
+      | none =>
+        if I.hasArray && I.known.arrayMk == some c then
+          match fs with
+          | [] => none
+          | [_] =>
+            if ls == [0] then
+              match I.known.listNil, I.known.listCons with
+              | some cNil, some cCons =>
+                (eraseNth I 0 fs).bind fun l' =>
+                  (Val.asList (.src cNil) (.src cCons) l').map (.con .arr)
+              | _, _ => none
+            else none
+          | _ :: _ :: _ => none
+        else (eraseKept I c q 0 fs).map (.con (I.ctorKey c))
     | _ => none
   | .clo .. | .pap .. => none
 

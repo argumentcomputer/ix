@@ -145,8 +145,8 @@ def unitAlgGvn : IO Unit := do
   ]
   expectOk "interval-branch-fold" pBranch [[0], [50], [99], [100], [201], [0xffffffffffffffff]]
     fun q => do
-      unless countBlocks q == 4 do
-        throw s!"expected b4 pruned and 4 blocks left (b0..b3), got {countBlocks q}"
+      unless countBlocks q ≤ 4 do
+        throw s!"expected b4 pruned and ≤ 4 blocks left, got {countBlocks q}"
 
   -- 1d. Non-overflowing `brOvf` folding (`collatz`-style `addr [v0 + v0*2 - 2]` + `addC 2`)
   let pCollatz := mkProg <| mkFunc [0] 1 #[
@@ -668,6 +668,106 @@ def unitStructural : IO Unit := do
   | .error e => throw (IO.userError s!"[merge-jump-at] {e}")
   | .ok () => pure ()
 
+  -- 5h. Branchless `IfConv` with `.br` fail-guard & dominating-register uses (`collatz`-shaped diamond)
+  let pCollatzDiamond := mkProg <| mkFunc [0] 1 #[
+    { params := [], body := #[], term := .jump ⟨1, [.v 0, .imm 1]⟩ },
+    { params := [1, 2], body := #[], term := .br .ule .w64 (.v 1) (.imm 3) ⟨9, []⟩ ⟨2, []⟩ },
+    { params := [], body := #[], term := .br .tz .w64 (.v 1) (.imm 2) ⟨3, []⟩ ⟨5, []⟩ },
+    { params := [], body := #[.assign 3 (.bin .shr .w64 (.v 1) (.imm 1)),
+                              .assign 4 (.bin .or .w64 (.v 3) (.imm 1))],
+      term := .brOvf .addC 5 (.v 2) (.imm 2) ⟨4, []⟩ ⟨10, []⟩ },
+    { params := [], body := #[], term := .jump ⟨8, [.v 4, .v 5]⟩ },
+    { params := [], body := #[], term := .br .ugt .w64 (.v 1) (.imm 0x5555555555555555) ⟨11, []⟩ ⟨6, []⟩ },
+    { params := [], body := #[.assign 6 (.bin .mul .w64 (.v 1) (.imm 3)),
+                              .assign 7 (.bin .sub .w64 (.v 6) (.imm 2))],
+      term := .brOvf .addC 8 (.v 2) (.imm 2) ⟨7, []⟩ ⟨12, []⟩ },
+    { params := [], body := #[], term := .jump ⟨8, [.v 7, .v 8]⟩ },
+    { params := [9, 10], body := #[], term := .jump ⟨1, [.v 9, .v 10]⟩ },
+    { params := [], body := #[], term := .ret [.v 2] },
+    { params := [], body := #[], term := .fail .natOverflow },
+    { params := [], body := #[], term := .fail .natOverflow },
+    { params := [], body := #[], term := .fail .natOverflow }
+  ]
+  match ifConvDiamondStep pCollatzDiamond 0 2 with
+  | (_, false) => throw (IO.userError "[ifconv-br-fail] ifConvDiamondStep failed on collatz diamond!")
+  | (q, true) =>
+      unless q.wellFormed do throw (IO.userError s!"[ifconv-br-fail] ill-formed: {q.check}")
+      match evalEqual pCollatzDiamond q [[3], [5], [13], [55], [0x7fffffffffffffff]] (clock := 5000) with
+      | .error e => throw (IO.userError s!"[ifconv-br-fail] {e}")
+      | .ok () => pure ()
+  expectOk "ifconv-br-fail-full" pCollatzDiamond [[3], [5], [13], [55], [0x7fffffffffffffff]]
+
+  -- 5i. Param-substituting def-free `MergeJump` + cross-block `memEq` self-store elimination (`rbmap_fbip` pattern)
+  let pSelfStoreReuse := mkProg <| mkFunc [0, 1, 2] 1 #[
+    { params := []
+      body := #[
+        .assign 3 (.load .w64 .zero { base := some (.v 0), disp := 8 }),
+        .assign 4 (.load .w64 .zero { base := some (.v 0), disp := 16 })
+      ]
+      term := .br .eq .w64 (.v 2) (.imm 0) ⟨1, []⟩ ⟨2, []⟩ },
+    { params := [], body := #[], term := .jump ⟨3, [.v 0]⟩ },
+    { params := [], body := #[], term := .jump ⟨3, [.v 1]⟩, cold := true },
+    { params := [5]
+      body := #[
+        .store .w64 { base := some (.v 5), disp := 0 } (.imm 1541),
+        .store .w64 { base := some (.v 5), disp := 8 } (.v 3),
+        .store .w64 { base := some (.v 5), disp := 16 } (.v 4),
+        .store .w64 { base := some (.v 5), disp := 24 } (.imm 99)
+      ]
+      term := .ret [.v 5] }
+  ]
+  let qReuse := mergeJumpAt pSelfStoreReuse 0
+  unless qReuse.wellFormed do
+    throw (IO.userError s!"[self-store-reuse] ill-formed: {qReuse.check}")
+  let hotStores := qReuse.funcs[0]!.blocks[1]!.body.foldl (init := 0) fun acc s =>
+    match s with | .store .. => acc + 1 | _ => acc
+  unless hotStores == 2 do
+    throw (IO.userError s!"[self-store-reuse] expected 2 hot stores after memEq self-store elim (dropped [v0+8] & [v0+16]), got {hotStores}")
+  match evalEqual pSelfStoreReuse qReuse [[0x100, 0x200, 0], [0x100, 0x200, 1]] (clock := 200) with
+  | .error e => throw (IO.userError s!"[self-store-reuse] {e}")
+  | .ok () => pure ()
+
+  -- 5j. Dead-load sinking (`sinkLoadAt`): single-target sinking (`zip` pattern) + 2-target cascading sinking (`ins` pattern)
+  let pSinkSingle := mkProg <| mkFunc [0, 1] 1 #[
+    { params := []
+      body := #[
+        .assign 2 (.load .w64 .zero { base := some (.v 0), disp := 8 }),
+        .assign 3 (.load .w64 .zero { base := some (.v 0), disp := 16 })
+      ]
+      term := .br .eq .w64 (.v 1) (.imm 0) ⟨1, []⟩ ⟨2, []⟩ },
+    { params := [], body := #[], term := .ret [.v 2] },
+    { params := [], body := #[.assign 4 (.bin .add .w64 (.v 2) (.v 3))], term := .ret [.v 4] }
+  ]
+  let qSinkSingle := sinkLoadAt pSinkSingle 0
+  unless qSinkSingle.wellFormed do
+    throw (IO.userError s!"[sink-load-single] ill-formed: {qSinkSingle.check}")
+  unless qSinkSingle.funcs[0]!.blocks[0]!.body.size == 1 do
+    throw (IO.userError s!"[sink-load-single] expected 1 load left in entry block, got {qSinkSingle.funcs[0]!.blocks[0]!.body.size}")
+  match evalEqual pSinkSingle qSinkSingle [[0x100, 0], [0x100, 1]] (clock := 200) with
+  | .error e => throw (IO.userError s!"[sink-load-single] {e}")
+  | .ok () => pure ()
+
+  let pSinkCascade := mkProg <| mkFunc [0, 1] 1 #[
+    { params := []
+      body := #[
+        .assign 2 (.load .w64 .zero { base := some (.v 0), disp := 8 }),
+        .assign 3 (.load .w64 .zero { base := some (.v 0), disp := 16 })
+      ]
+      term := .br .ult .w64 (.v 1) (.v 2) ⟨1, []⟩ ⟨2, []⟩ },
+    { params := [], body := #[.assign 4 (.bin .add .w64 (.v 3) (.imm 1))], term := .ret [.v 4] },
+    { params := [], body := #[], term := .br .ult .w64 (.v 2) (.v 1) ⟨3, []⟩ ⟨4, []⟩ },
+    { params := [], body := #[.assign 5 (.bin .add .w64 (.v 3) (.imm 2))], term := .ret [.v 5] },
+    { params := [], body := #[], term := .ret [.v 2] }
+  ]
+  let qSinkCascade := sinkLoadAt pSinkCascade 0
+  unless qSinkCascade.wellFormed do
+    throw (IO.userError s!"[sink-load-cascade] ill-formed: {qSinkCascade.check}")
+  unless qSinkCascade.funcs[0]!.blocks[0]!.body.size == 1 && qSinkCascade.funcs[0]!.blocks[2]!.body.size == 0 do
+    throw (IO.userError s!"[sink-load-cascade] expected [v0+16] sunk out of both b0 and b2, got b0={qSinkCascade.funcs[0]!.blocks[0]!.body.size}, b2={qSinkCascade.funcs[0]!.blocks[2]!.body.size}")
+  match evalEqual pSinkCascade qSinkCascade [[0x100, 0], [0x100, 50], [0x100, 999999]] (clock := 200) with
+  | .error e => throw (IO.userError s!"[sink-load-cascade] {e}")
+  | .ok () => pure ()
+
 /-! ## 2. Negative-control unsound mutant suite -/
 
 def negativeControls : IO Nat := do
@@ -968,6 +1068,64 @@ def negativeControls : IO Nat := do
   ]
   if (mergeJumpSite pBadMerge 0 0 2).isSome then
     throw (IO.userError "[NEGATIVE CONTROL FAILED: bad-merge-clock] mergeJumpSite accepted clock-changing merge!")
+  count := count + 1
+
+  -- M23: Unsound self-store elimination of a mutated value (`v1 + 1 ≠ v1` loaded from `[v0+8]`)!
+  let pMutSelfStore := mkProg <| mkFunc [0] 1 #[
+    { params := []
+      body := #[
+        .assign 1 (.load .w64 .zero { base := some (.v 0), disp := 8 }),
+        .assign 2 (.bin .add .w64 (.v 1) (.imm 1))
+      ]
+      term := .jump ⟨1, []⟩ },
+    { params := []
+      body := #[.store .w64 { base := some (.v 0), disp := 8 } (.v 2)]
+      term := .ret [.v 1] }
+  ]
+  let m23 := mkProg <| mkFunc [0] 1 #[
+    { params := []
+      body := #[
+        .assign 1 (.load .w64 .zero { base := some (.v 0), disp := 8 }),
+        .assign 2 (.bin .add .w64 (.v 1) (.imm 1))
+      ]
+      term := .jump ⟨1, []⟩ },
+    { params := [], body := #[], term := .ret [.v 1] }
+  ]
+  checkMut "mutated-self-store" pMutSelfStore m23; count := count + 1
+
+  -- M24: Unsound self-store elimination across an intervening may-aliasing store (`[v1+8]` may alias `[v0+8]`)!
+  let pAliasSelfStore := mkProg <| mkFunc [0, 1] 1 #[
+    { params := []
+      body := #[
+        .assign 2 (.load .w64 .zero { base := some (.v 0), disp := 8 }),
+        .store .w64 { base := some (.v 1), disp := 8 } (.imm 77)
+      ]
+      term := .jump ⟨1, []⟩ },
+    { params := []
+      body := #[.store .w64 { base := some (.v 0), disp := 8 } (.v 2)]
+      term := .ret [.v 2] }
+  ]
+  let m24 := mkProg <| mkFunc [0, 1] 1 #[
+    { params := []
+      body := #[
+        .assign 2 (.load .w64 .zero { base := some (.v 0), disp := 8 }),
+        .store .w64 { base := some (.v 1), disp := 8 } (.imm 77)
+      ]
+      term := .jump ⟨1, []⟩ },
+    { params := [], body := #[], term := .ret [.v 2] }
+  ]
+  checkMut "alias-self-store" pAliasSelfStore m24; count := count + 1
+
+  -- M25: Structural precondition rejection — param-substituting `mergeJumpSite` rejects non-local param!
+  let pNonLocalParam := mkProg <| mkFunc [0, 1] 1 #[
+    { params := [], body := #[], term := .br .eq .w64 (.v 0) (.imm 0) ⟨1, []⟩ ⟨2, []⟩ },
+    { params := [], body := #[], term := .jump ⟨3, [.v 0]⟩ },
+    { params := [], body := #[], term := .jump ⟨3, [.v 1]⟩ },
+    { params := [2], body := #[], term := .jump ⟨4, []⟩ },
+    { params := [], body := #[], term := .ret [.v 2] }
+  ]
+  if (mergeJumpSite pNonLocalParam 0 1 3).isSome then
+    throw (IO.userError "[NEGATIVE CONTROL FAILED: nonlocal-param-merge] mergeJumpSite accepted non-local param!")
   count := count + 1
 
   pure count

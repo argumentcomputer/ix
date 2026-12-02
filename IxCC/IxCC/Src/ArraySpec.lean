@@ -28,6 +28,7 @@ inductive ArrayRepKind where
 
 /-- DR3 `Array` primitives pinned by the unfolding table. -/
 inductive ArrayOp where
+  | mk
   | emptyWithCapacity
   | size
   | getInternal
@@ -44,11 +45,12 @@ inductive ArrayOp where
 namespace ArrayOp
 
 def all : List ArrayOp :=
-  [.emptyWithCapacity, .size, .getInternal, .getD, .set, .setIfInBounds,
+  [.mk, .emptyWithCapacity, .size, .getInternal, .getD, .set, .setIfInBounds,
    .push, .pop, .extract, .copySlice, .swap]
 
 /-- Number of runtime-relevant value arguments (excluding erased type/proof args). -/
 def runtimeArity : ArrayOp → Nat
+  | .mk => 1
   | .emptyWithCapacity => 1
   | .size => 1
   | .getInternal => 2
@@ -63,6 +65,7 @@ def runtimeArity : ArrayOp → Nat
 
 /-- Full source-level arity (including type parameter `α` and any proof arguments). -/
 def srcArity : ArrayOp → Nat
+  | .mk => 2
   | .emptyWithCapacity => 2
   | .size => 2
   | .getInternal => 4
@@ -76,6 +79,7 @@ def srcArity : ArrayOp → Nat
   | .swap => 6
 
 def leanName : ArrayOp → String
+  | .mk => "Array.mk"
   | .emptyWithCapacity => "Array.emptyWithCapacity"
   | .size => "Array.size"
   | .getInternal => "Array.getInternal"

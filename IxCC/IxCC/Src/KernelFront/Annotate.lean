@@ -610,7 +610,8 @@ def tableTheorems (p : Program) : List CId :=
   (List.range p.size).flatMap fun c =>
     match p.table.resolveOf c with
     | some (.eqn thm _) | some (.csimp _ _ thm) | some (.word _ _ thm)
-    | some (.array _ thm) | some (.limb _ thm) => [thm]
+    | some (.limb _ thm) => [thm]
+    | some (.array _ thm) => if thm == c then [] else [thm]
     | _ => []
 
 /-- Run a check on every `CId` in a list (structural for clean soundness proofs). -/

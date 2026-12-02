@@ -3,26 +3,108 @@ import IxCC.Lir.WellFormed
 /-!
 # Forward jump-block coalescing (`Lir.Opt.MergeJump`)
 
-Collapses unconditional parameterless forward jump chains (`a → b` with `a < b`,
-`blkA.term = .jump { target := b, args := [] }`, `blkB.params = []`, and
+Collapses unconditional forward jump chains (`a → b` with `a < b`,
+`blkA.term = .jump { target := b, args := jArgs }`, and
 `∀ e ∈ blkB.term.edges, (e.target ≤ a) = (e.target ≤ b)`):
 
-- When `a` is the sole predecessor of `b`, merges `blkB` into `blkA` and clears `b`
-  to a dead `.trap` stub (preserving SSA uniqueness immediately before `pruneUnreachable`).
-- Otherwise, when `blkB` defines no registers (`blkB.body.isEmpty && blkB.term.defs.isEmpty`),
-  folds `blkB.term` directly into `blkA` while leaving `blkB` intact for other predecessors.
+- **Sole predecessor (`some true`)**: when `jArgs = []`, `blkB.params = []`, and `a` is
+  the sole CFG predecessor of `b`, merges `blkB` into `blkA` and clears `b` to a dead
+  `.trap` stub (preserving SSA uniqueness immediately before `pruneUnreachable`).
+- **Multi-predecessor def-free (`some false`)**: when `jArgs.length = blkB.params.length`,
+  `blkB.params` has no duplicates and is local to `b` (no block `u ≠ b` uses any
+  register in `blkB.params`), `blkB.body` contains only `.store` statements (defining no
+  registers) whose addresses/values substitute cleanly under `blkB.params ↦ jArgs`, and
+  `blkB.term` is def-free (not `.brOvf`), substitutes and folds `blkB.body` and `blkB.term`
+  directly into `blkA` while leaving `blkB` intact for other predecessors.
 
-Used after `versionOddFuncLoop` / `inlineTailLoop` / `versionOddLoop` to eliminate
-empty jump chains left behind by folded RC/tag branches — removing `eb 00` (`jmp +0`)
-hops inside hot loops (`sfib`, `fib`) and exposing compact block counts to `inlineSelfLoop`
-and `unrollLoop`.
+Used both after structural passes (eliminating empty `jmp +0` chains) and on Perceus
+FBIP `reset`+`reuse` join blocks (merging the fast-path `jump join(ptr, ptr)` with the
+store-only join block so cross-block redundant self-store elimination and `dropShadowed`
+can delete unchanged field stores).
 -/
 
 set_option autoImplicit false
 
 namespace IxCC.Lir.Opt
 
-open IxCC.Lir (FunId Label VReg Block Func Program)
+open IxCC.Lir (FunId Label VReg Arg Addr Stmt Edge Term Block Func Program)
+
+/-- Whether a register list has no duplicate entries. -/
+def noDupRegs : List VReg → Bool
+  | [] => true
+  | x :: xs => !xs.contains x && noDupRegs xs
+
+/-- Look up a parameter substitution in `sub`. -/
+def mjLookupSub (sub : List (VReg × Arg)) (x : VReg) : Option Arg :=
+  match sub with
+  | [] => none
+  | (p, a) :: rest => if p == x then some a else mjLookupSub rest x
+
+/-- Substitute a register argument using `sub`. -/
+def mjSubstArg (sub : List (VReg × Arg)) : Arg → Arg
+  | .imm w => .imm w
+  | .v x => match mjLookupSub sub x with | some a => a | none => .v x
+
+/-- Substitute register operands inside an `Addr` (fails if a base or index maps to `.imm`). -/
+def mjSubstAddr? (sub : List (VReg × Arg)) (m : Addr) : Option Addr := do
+  let base' ← match m.base with
+    | none => some none
+    | some .ctx => some (some .ctx)
+    | some (.v x) =>
+        match mjLookupSub sub x with
+        | none => some (some (.v x))
+        | some (.v y) => some (some (.v y))
+        | some (.imm _) => none
+  let idx' ← match m.index with
+    | none => some none
+    | some (x, s) =>
+        match mjLookupSub sub x with
+        | none => some (some (x, s))
+        | some (.v y) => some (some (y, s))
+        | some (.imm _) => none
+  some { m with base := base', index := idx' }
+
+/-- Substitute a def-free (`.store`-only) statement using `sub`. -/
+def mjSubstStoreStmt? (sub : List (VReg × Arg)) : Stmt → Option Stmt
+  | .store w m a => do
+      let m' ← mjSubstAddr? sub m
+      some (.store w m' (mjSubstArg sub a))
+  | _ => none
+
+/-- Substitute a list of def-free (`.store`-only) statements using `sub`. -/
+def mjSubstStmts? (sub : List (VReg × Arg)) : List Stmt → Option (List Stmt)
+  | [] => some []
+  | s :: rest => do
+      let s' ← mjSubstStoreStmt? sub s
+      let rest' ← mjSubstStmts? sub rest
+      some (s' :: rest')
+
+/-- Substitute edge arguments using `sub`. -/
+def mjSubstEdge (sub : List (VReg × Arg)) (e : Edge) : Edge :=
+  { e with args := e.args.map (mjSubstArg sub) }
+
+/-- Substitute a def-free terminator using `sub` (rejects `.brOvf`). -/
+def mjSubstTerm? (sub : List (VReg × Arg)) : Term → Option Term
+  | .jump e => some (.jump (mjSubstEdge sub e))
+  | .br c w a b t f =>
+      some (.br c w (mjSubstArg sub a) (mjSubstArg sub b) (mjSubstEdge sub t) (mjSubstEdge sub f))
+  | .ret as => some (.ret (as.map (mjSubstArg sub)))
+  | .tail g as => some (.tail g (as.map (mjSubstArg sub)))
+  | .fail r => some (.fail r)
+  | .trap => some .trap
+  | .brOvf .. => none
+
+/-- Whether no block `u ≠ b` in `F` uses any register in `ps` (so `b`'s parameters are local to `b`). -/
+def paramsLocalTo (F : Func) (b : Label) (ps : List VReg) : Bool :=
+  if ps.isEmpty then true
+  else (List.range F.blocks.size).all fun u =>
+    if u == b then true
+    else match F.blocks[u]? with
+    | none => true
+    | some blk =>
+        blk.body.toList.all (fun s => s.uses.all (fun x => !ps.contains x)) &&
+        blk.term.uses.all (fun x => !ps.contains x) &&
+        blk.term.edgeUses.all (fun x => !ps.contains x)
 
 /-- Whether `a` is the sole CFG predecessor of `b` in `F`. -/
 def isSolePred (F : Func) (a b : Label) : Bool :=
@@ -34,18 +116,26 @@ def isSolePred (F : Func) (a b : Label) : Bool :=
 
 /-- Whether merging forward jump target `b` into block `a` is valid. Returns
 `some true` for sole-predecessor merge (clearing `b` to a dead `.trap` stub) and
-`some false` for def-free multi-predecessor merge (leaving `b` intact). -/
+`some false` for def-free multi-predecessor merge with parameter substitution
+(leaving `b` intact). -/
 def mergeJumpMode (F : Func) (a b : Label) : Option Bool :=
   if !(a < b) then none
   else match F.blocks[a]?, F.blocks[b]? with
   | some blkA, some blkB =>
-      if blkA.term == .jump { target := b, args := [] } &&
-         blkB.params.isEmpty &&
-         blkB.term.edges.all (fun e => decide (e.target ≤ a) == decide (e.target ≤ b)) then
-        if isSolePred F a b then some true
-        else if blkB.body.isEmpty && blkB.term.defs.isEmpty then some false
-        else none
-      else none
+      match blkA.term with
+      | .jump { target := b', args := jArgs } =>
+          if b' == b &&
+             blkB.term.edges.all (fun e => decide (e.target ≤ a) == decide (e.target ≤ b)) then
+            if jArgs.isEmpty && blkB.params.isEmpty && isSolePred F a b then some true
+            else if jArgs.length == blkB.params.length &&
+                    noDupRegs blkB.params &&
+                    paramsLocalTo F b blkB.params &&
+                    (mjSubstStmts? (blkB.params.zip jArgs) blkB.body.toList).isSome &&
+                    (mjSubstTerm? (blkB.params.zip jArgs) blkB.term).isSome then
+              some false
+            else none
+          else none
+      | _ => none
   | _, _ => none
 
 /-- Dead stub written to sole-predecessor merged block `b` so SSA uniqueness holds immediately. -/
@@ -57,7 +147,17 @@ def buildMergedJumpFunc (F : Func) (a b : Label) (clearB : Bool) : Func :=
   match F.blocks[a]?, F.blocks[b]? with
   | some blkA, some blkB =>
       let merged : Block :=
-        { blkA with body := blkA.body ++ blkB.body, term := blkB.term }
+        if clearB then
+          { blkA with body := blkA.body ++ blkB.body, term := blkB.term }
+        else
+          match blkA.term with
+          | .jump { args := jArgs, .. } =>
+              let sub := blkB.params.zip jArgs
+              match mjSubstStmts? sub blkB.body.toList, mjSubstTerm? sub blkB.term with
+              | some body', some term' =>
+                  { blkA with body := blkA.body ++ body'.toArray, term := term' }
+              | _, _ => blkA
+          | _ => blkA
       let bs1 := F.blocks.set! a merged
       let bs2 := if clearB then bs1.set! b deadTrapBlock else bs1
       { F with blocks := bs2 }
@@ -88,14 +188,15 @@ def findMergeJumpSite (F : Func) : Option (Label × Label) :=
     | some blkA =>
         if blkA.cold then none
         else match blkA.term with
-        | .jump { target := b, args := [] } =>
+        | .jump { target := b, .. } =>
             match F.blocks[b]? with
             | none => none
             | some blkB =>
                 if blkA.body.size + blkB.body.size ≤ 64 then
                   match mergeJumpMode F a b with
                   | some true => some (a, b)
-                  | some false => if blkB.term.edges.length ≤ 1 then some (a, b) else none
+                  | some false =>
+                      if blkB.body.size ≤ 16 && blkB.term.edges.length ≤ 1 then some (a, b) else none
                   | none => none
                 else none
         | _ => none

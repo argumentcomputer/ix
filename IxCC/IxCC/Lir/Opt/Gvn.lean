@@ -142,6 +142,8 @@ private structure GvnScope where
   gvnMap : List (SymExpr × VReg) := []
   /-- Dominating branch facts. -/
   facts : List PFact := []
+  /-- Known memory-contents facts `(w, addr, val)` valid on store-free single-pred paths. -/
+  memEq : List MemFact := []
 
 /-- Per-segment state (reset at block entry and at every `.call`). -/
 private structure SegOpt where
@@ -153,6 +155,8 @@ private structure SegOpt where
   loadMap : List (SymExpr × VReg) := []
   /-- Same-segment constant division cache: `(width, lhsExpr, dTrunc) → qReg`. -/
   divCache : List (Width × SymExpr × Word × VReg) := []
+  /-- Whether this block has emitted any non-self store or `.call` (invalidates outgoing `memEq`). -/
+  hasMemWrite : Bool := false
 
 private def symOf (sc : GvnScope) (x : VReg) : SymExpr :=
   sc.symMap.getD x (.reg x)
@@ -442,7 +446,8 @@ private def optStmt (sc : GvnScope) (sg : SegOpt) (fresh : VReg) (s : Stmt) :
               ([.assign x (.arg sa)], sc', sg, fresh)
           | some rhsFwd =>
               let (e, snaps') := SymMem.read sg.smem sg.snaps w ext addr ca
-              let sc' := { sc with symMap := sc.symMap.insert x e.norm }
+              let e' := e.norm
+              let sc' := if e'.isMemFree then { sc with symMap := sc.symMap.insert x e' } else sc
               ([.assign x rhsFwd], sc', { sg with snaps := snaps' }, fresh)
           | none =>
               -- 2. Try intra-segment Load CSE via `SymMem.read` snapshot canonicalization
@@ -451,12 +456,15 @@ private def optStmt (sc : GvnScope) (sg : SegOpt) (fresh : VReg) (s : Stmt) :
               let sg1 := { sg with snaps := snaps' }
               match lookupLoad sg1 e' with
               | some prev =>
-                  let sc' := { sc with copyMap := sc.copyMap.insert x (.v prev), symMap := sc.symMap.insert x e' }
+                  let sc' := { sc with copyMap := sc.copyMap.insert x (.v prev), symMap := sc.symMap.insert x (symOf sc prev) }
                   ([.assign x (.arg (.v prev))], sc', sg1, fresh)
               | none =>
-                  let sc' := { sc with symMap := sc.symMap.insert x e' }
                   let sg2 := { sg1 with loadMap := (e', x) :: sg1.loadMap }
-                  ([.assign x (.load w ext m)], sc', sg2, fresh)
+                  let sc2 :=
+                    if !sg1.hasMemWrite && ext == .zero && addr.isMemFree && sc.memEq.length < 32 then
+                      { sc with memEq := { width := w, addr, val := .reg x } :: sc.memEq }
+                    else sc
+                  ([.assign x (.load w ext m)], sc2, sg2, fresh)
       | .bin o w a b =>
           let ea := (argToSym (symOf sc) a).norm
           let eb := (argToSym (symOf sc) b).norm
@@ -699,15 +707,19 @@ private def optStmt (sc : GvnScope) (sg : SegOpt) (fresh : VReg) (s : Stmt) :
       let addr := (addrToSym (symOf sc) m').norm
       let ca := toConstAddr (symOf sc) m'
       let val := (argToSym (symOf sc) a').norm
-      let smem' := SymMem.write sg.smem w addr ca val
-      let storeVals' :=
-        let kept := sg.storeVals.filter fun (sw, sca, _) => constAddrDisjoint w ca sw sca
-        if ca.isSome then (w, ca, a') :: kept else kept
-      ([.store w m' a'], sc, { sg with smem := smem', storeVals := storeVals' }, fresh)
+      if isSelfStore sc.facts sc.memEq sg.smem w addr ca val then
+        ([], sc, sg, fresh)
+      else
+        let smem' := SymMem.write sg.smem w addr ca val
+        let storeVals' :=
+          let kept := sg.storeVals.filter fun (sw, sca, _) => constAddrDisjoint w ca sw sca
+          if ca.isSome then (w, ca, a') :: kept else kept
+        ([.store w m' a'], sc,
+         { sg with smem := smem', storeVals := storeVals', hasMemWrite := true }, fresh)
   | .call rs f as =>
       let as' := as.map (substArg sc.copyMap)
-      -- Reset per-segment memory state across `.call`!
-      ([.call rs f as'], sc, {}, fresh)
+      -- Reset per-segment memory state and cross-block `memEq` across `.call`!
+      ([.call rs f as'], { sc with memEq := [] }, { hasMemWrite := true }, fresh)
 
 /-- Registers whose ONLY uses in `F` are inside `.assign _ (.bin .or .w64 (.v x) (.imm 1))`
 or `.assign _ (.bin .or .w64 (.imm 1) (.v x))` (eligible for even-`brOvf .addC` tag cancellation). -/
@@ -879,10 +891,11 @@ private def inferBlockParities (F : Func) : Array (List PFact) :=
 and per-successor `(targetLabel, extraFacts, edgeArgs)` refinements for dominated children. -/
 private def optBlock (or1Set : Src.NatSet) (sc : GvnScope) (fresh : VReg) (blk : Block) :
     Block × GvnScope × List (Label × List PFact × List Arg) × VReg :=
-  let (revStmts, sc1, sg1, fresh1) := blk.body.foldl
+  let (revStmts, sc1Raw, sg1, fresh1) := blk.body.foldl
     (init := ([], sc, ({} : SegOpt), fresh)) fun (acc, scc, sgg, fr) stmt =>
       let (out, scc', sgg', fr') := optStmt scc sgg fr stmt
       (out.reverse ++ acc, scc', sgg', fr')
+  let sc1 := if sg1.hasMemWrite then { sc1Raw with memEq := [] } else sc1Raw
   let body1 := revStmts.reverse
   -- Optimize terminator
   let term0 := substTerm sc1.copyMap blk.term
@@ -1033,8 +1046,8 @@ def gvnPassFunc (F : Func) : Func :=
                                 { s with copyMap := s.copyMap.insert p a, symMap := s.symMap.insert p ea }
                             else scF
                         | none => scF
-                    | _ => sc1
-                  else sc1
+                    | _ => { sc1 with memEq := [] }
+                  else { sc1 with memEq := [] }
                 dfs fuel ch scChild bsAcc frAcc
     let (bsFinal, _) := dfs (n + 1) 0 {} F.blocks fresh0
     { F with blocks := bsFinal }

@@ -1054,6 +1054,23 @@ theorem fire_stepK (H : FundHypsK M p κ lpsOf S Ok) {k : Nat}
                       obtain ⟨rfl, rfl⟩ := hfs
                       exact ⟨A0, [A1, A2, A3], hs0, .cons hs1 (.cons hs2 (.cons hs3 .nil)),
                         by simp [ArrayForceAs]⟩
+          case getInternal =>
+            cases hss0 with
+            | nil => cases hfs
+            | @cons s1 ss1 A1 As1 hs1 hss1 =>
+              cases hss1 with
+              | nil => cases hfs
+              | @cons s2 ss2 A2 As2 hs2 hss2 =>
+                cases hss2 with
+                | nil => cases hfs
+                | @cons s3 ss3 A3 As3 hs3 hss3 =>
+                  cases hss3 with
+                  | cons => cases hfs
+                  | nil =>
+                    simp only [Option.some.injEq, Prod.mk.injEq] at hfs
+                    obtain ⟨rfl, rfl⟩ := hfs
+                    exact ⟨A0, [A1, A2], hs0, .cons hs1 (.cons hs2 .nil),
+                      by simp [ArrayForceAs]⟩
           all_goals
             obtain ⟨rfl, rfl⟩ := hfs
             exact ⟨A0, As0, hs0, hss0, by simp [ArrayForceAs]⟩

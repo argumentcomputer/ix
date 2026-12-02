@@ -1,5 +1,6 @@
 import IxCC.Lam.Erase.Proof.Sound
 import IxCC.Lam.Erase.Proof.Layout
+import IxCC.Lam.Erase.Proof.Array
 
 /-! # Erasure's constructor table
 
@@ -299,6 +300,45 @@ theorem csound_registerBool (I : Input) (wf : ProgWF I) :
         ⟨c, sf, lv, ind, cidx, np, nf, ty, hd, alias_of_notDec (fun d h => hne d (.inl h))
           (fun d h => hne d (.inr h)), by rw [hnf]; rfl⟩) fun _ => CSound.pure fun _ _ => trivial
     · exact CSound.pure fun _ => trivial
+
+theorem csound_registerBool_rows (I : Input) (wf : ProgWF I) (hp : ArrayPinsOk I) :
+    CSound I (registerBool I) fun _ T => T (.src hp.bf) 0 ∧ T (.src hp.bt) 0 := by
+  unfold registerBool
+  rw [hp.hBf, hp.hBt]
+  obtain ⟨sfF, lvF, indF, tyF, hdF⟩ := hp.dBf
+  obtain ⟨sfT, lvT, indT, tyT, hdT⟩ := hp.dBt
+  have hneF : ∀ d, (I.known.decIsFalse = some d ∨ I.known.decIsTrue = some d) → d ≠ hp.bf := by
+    intro d hdd e; subst e; exact wf.decOther hdd (.inl hp.hBf) hdF hdF rfl
+  have hneT : ∀ d, (I.known.decIsFalse = some d ∨ I.known.decIsTrue = some d) → d ≠ hp.bt := by
+    intro d hdd e; subst e; exact wf.decOther hdd (.inr (.inl hp.hBt)) hdT hdT rfl
+  have hrowF : RowShape I hp.bf 0 :=
+    ⟨hp.bf, sfF, lvF, indF, 0, 0, 0, tyF, hdF,
+      alias_of_notDec (fun d h => hneF d (.inl h)) (fun d h => hneF d (.inr h)), rfl⟩
+  have hrowT : RowShape I hp.bt 0 :=
+    ⟨hp.bt, sfT, lvT, indT, 1, 0, 0, tyT, hdT,
+      alias_of_notDec (fun d h => hneT d (.inl h)) (fun d h => hneT d (.inr h)), rfl⟩
+  simp only [List.forIn_cons, List.forIn_nil, hdF, hdT, bind_assoc, pure_bind]
+  refine CSound.bind (csound_registerCtor I hp.bf 0 0 hrowF) fun _ =>
+    CSound.bind (csound_registerCtor I hp.bt 1 0 hrowT) fun _ =>
+      CSound.pure fun _ hT hF => ⟨hF, hT⟩
+
+theorem csound_registerArrayPins (I : Input) (wf : ProgWF I) (hp : ArrayPinsOk I) :
+    CSound I (registerArrayPins I) fun _ T => T (.src hp.bf) 0 ∧ T (.src hp.bt) 0 := by
+  unfold registerArrayPins
+  obtain ⟨sfN, lvN, tyN, hdN⟩ := hp.dNil
+  obtain ⟨sfC, lvC, tyC, hdC⟩ := hp.dCons
+  have hrowN : RowShape I hp.cNil 0 :=
+    ⟨hp.cNil, sfN, lvN, hp.indList, 0, 1, 0, tyN, hdN, hp.aliasNil, rfl⟩
+  have hkept2 : I.keptCount hp.cCons [] 2 = 2 := by
+    simp [Input.keptCount, Input.rank, List.range_succ, hp.keptCons0, hp.keptCons1]
+  have hrowC : RowShape I hp.cCons 2 :=
+    ⟨hp.cCons, sfC, lvC, hp.indList, 1, 1, 2, tyC, hdC, hp.aliasCons, hkept2.symm⟩
+  rw [hp.hNil, hp.hCons]
+  dsimp only
+  rw [hdN, hdC]
+  exact CSound.bind (csound_registerBool_rows I wf hp) fun _ =>
+    CSound.bind (csound_registerCtor I hp.cNil 0 0 hrowN) fun _ =>
+      (csound_registerCtor I hp.cCons 1 2 hrowC).imp fun _ _ _ _ hb => hb
 
 /-- Constructor `k`, if it is one, has a row in `T` (under its aliased key). -/
 def HasRow (I : Input) (k : CId) (T : CTab) : Prop :=

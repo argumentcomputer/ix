@@ -180,6 +180,71 @@ theorem reg_wordForm (cx : Cx) (w : Src.Width) (op : Src.WordOp) (args : List Sr
       obtain ⟨y, hy, rfl⟩ := List.mem_map.1 ha
       exact h y hy
 
+omit hrec in
+theorem reg_arrayPrimTerm {T : CTab} {bt bf : CId} {op : Src.ArrayOp} {v1 v2 v3 body : Term}
+    (hbody : arrayPrimTerm bt bf op v1 v2 v3 = some body)
+    (hbt : T (.src bt) 0) (hbf : T (.src bf) 0)
+    (h1 : RegT T v1) (h2 : RegT T v2) (h3 : RegT T v3) : RegT T body := by
+  cases op with
+  | mk | emptyWithCapacity | size | pop =>
+    simp only [arrayPrimTerm, Option.some.injEq] at hbody; subst hbody
+    exact .prim fun a ha => by simp at ha; subst ha; exact h1
+  | push | getInternal =>
+    simp only [arrayPrimTerm, Option.some.injEq] at hbody; subst hbody
+    exact .prim fun a ha => by simp at ha; rcases ha with rfl | rfl <;> assumption
+  | getD =>
+    simp only [arrayPrimTerm, Option.some.injEq] at hbody; subst hbody
+    refine RegT.case_of (.prim fun a ha => ?_) (fun a ha => ?_) (fun _ h => by cases h)
+    · simp only [List.mem_cons, List.not_mem_nil, or_false] at ha
+      rcases ha with rfl | rfl
+      · exact h2
+      · exact .prim fun b hb => by simp at hb; subst hb; exact h1
+    · simp only [List.mem_cons, List.not_mem_nil, or_false] at ha
+      rcases ha with rfl | rfl
+      · exact ⟨.src bt, 0, _, rfl, ⟨0, hbt⟩, .prim fun b hb => by
+          simp at hb; rcases hb with rfl | rfl <;> assumption⟩
+      · exact ⟨.src bf, 0, _, rfl, ⟨0, hbf⟩, h3⟩
+  | set | setIfInBounds =>
+    simp only [arrayPrimTerm, Option.some.injEq] at hbody; subst hbody
+    refine RegT.case_of (.prim fun a ha => ?_) (fun a ha => ?_) (fun _ h => by cases h)
+    · simp only [List.mem_cons, List.not_mem_nil, or_false] at ha
+      rcases ha with rfl | rfl
+      · exact h2
+      · exact .prim fun b hb => by simp at hb; subst hb; exact h1
+    · simp only [List.mem_cons, List.not_mem_nil, or_false] at ha
+      rcases ha with rfl | rfl
+      · exact ⟨.src bt, 0, _, rfl, ⟨0, hbt⟩, .prim fun b hb => by
+          simp at hb; rcases hb with rfl | rfl | rfl <;> assumption⟩
+      · exact ⟨.src bf, 0, _, rfl, ⟨0, hbf⟩, h1⟩
+  | extract | copySlice | swap => simp [arrayPrimTerm] at hbody
+
+theorem reg_arrayForm (wf : ProgWF I) (cx : Cx) (op : Src.ArrayOp) (args : List Src.Term.Arg) :
+    CSound I (arrayForm I rec cx op args) fun t T => RegT T t := by
+  unfold arrayForm
+  dsimp only
+  refine CSound.ite (fun hc => ?_) fun _ => CSound.decline_bind
+  simp only [Bool.and_eq_true] at hc
+  have hp := arrayPinsOk_of_B hc.2
+  split
+  · next bf hbf =>
+    split
+    · next bt hbt =>
+      have hbfEq : bf = hp.bf := by rw [hp.hBf] at hbf; cases hbf; rfl
+      have hbtEq : bt = hp.bt := by rw [hp.hBt] at hbt; cases hbt; rfl
+      subst hbfEq; subst hbtEq
+      refine CSound.bind (csound_registerArrayPins I wf hp) fun _ =>
+        CSound.bind (reg_bindArgs hrec cx _) fun ⟨lets, refs, cx'⟩ =>
+          CSound.bind (reg_refTerm hrec cx' _) fun v1 =>
+            CSound.bind (reg_refTerm hrec cx' _) fun v2 =>
+              CSound.bind (reg_refTerm hrec cx' _) fun v3 => ?_
+      split
+      · next body hbody =>
+        exact CSound.pure fun _ hr3 hr2 hr1 hlets hbools =>
+          RegT.wrapLets hlets (reg_arrayPrimTerm hbody hbools.2 hbools.1 hr1 hr2 hr3)
+      · exact CSound.decline
+    · exact CSound.decline
+  · exact CSound.decline
+
 theorem reg_quotMkForm (cx : Cx) (args : List Src.Term.Arg) :
     CSound I (quotMkForm rec cx args) fun t T => RegT T t := by
   unfold quotMkForm
@@ -222,7 +287,8 @@ theorem reg_ctorForm (cx : Cx) (c : CId) (q : Profile) (args : List Src.Term.Arg
           · split
             · exact CSound.decline_bind
             · exact CSound.pure fun _ _ h => by cases h
-        · split
+        · refine CSound.ite (fun _ => CSound.decline) fun _ => ?_
+          split
           · split
             · next f =>
               exact CSound.pure fun _ hF hb => RegT.wrapLets hb (hF f List.mem_cons_self)
@@ -232,7 +298,7 @@ theorem reg_ctorForm (cx : Cx) (c : CId) (q : Profile) (args : List Src.Term.Arg
               fun _ => CSound.pure fun _ hk hF hb => RegT.wrapLets hb (.con ⟨_, hk⟩ hF)
   · exact CSound.decline
 
-theorem reg_casesForm (cx : Cx) (c r : CId) (q : Profile) (args : List Src.Term.Arg) :
+theorem reg_casesForm (wf : ProgWF I) (cx : Cx) (c r : CId) (q : Profile) (args : List Src.Term.Arg) :
     CSound I (casesForm I rec cx c r q args) fun t T => RegT T t := by
   unfold casesForm
   split
@@ -250,17 +316,26 @@ theorem reg_casesForm (cx : Cx) (c r : CId) (q : Profile) (args : List Src.Term.
       · split
         · exact CSound.bind (reg_minorApp hrec cx' _ _) fun body =>
             CSound.pure fun _ hm hb => RegT.wrapLets hb (.tick hm)
-        · refine CSound.bind (reg_refTerm hrec cx' _) fun scrut =>
-            CSound.bind (CSound.mapM_all (P := fun a T => AltReg T a) fun x _ => ?_) fun alts =>
-              CSound.bind (CSound.pure (R := fun b _ => b = (scrut.case alts none).tick)
-                fun _ => rfl) fun body => CSound.pure fun _ hbody halts hsc hb => ?_
-          · obtain ⟨rule, j⟩ := x
-            dsimp only
-            exact CSound.bind (reg_ruleAlt I r q cx'.depth ind j rule) fun ⟨key, arity, fields⟩ =>
-              CSound.bind (reg_minorApp hrec _ _ _) fun body =>
-                CSound.pure fun _ hm ha => ⟨key, arity, body, rfl, ⟨_, ha⟩, hm⟩
-          · subst hbody
-            exact RegT.wrapLets hb (.tick (RegT.case_of hsc halts fun _ h => by cases h))
+        · refine CSound.ite (fun _ => ?_) fun _ => ?_
+          · refine CSound.ite (fun hpB => ?_) fun _ => CSound.decline_bind
+            have hp := arrayPinsOk_of_B hpB
+            exact CSound.bind (csound_registerArrayPins I wf hp) fun _ =>
+              CSound.bind (reg_refTerm hrec cx' _) fun scrut =>
+                CSound.bind (reg_minorApp hrec _ _ _) fun body =>
+                  CSound.pure fun _ hm hsc _ hb =>
+                    RegT.wrapLets hb (.tick (.letE (.prim fun a ha => by
+                      simp at ha; subst ha; exact hsc) hm))
+          · refine CSound.bind (reg_refTerm hrec cx' _) fun scrut =>
+              CSound.bind (CSound.mapM_all (P := fun a T => AltReg T a) fun x _ => ?_) fun alts =>
+                CSound.bind (CSound.pure (R := fun b _ => b = (scrut.case alts none).tick)
+                  fun _ => rfl) fun body => CSound.pure fun _ hbody halts hsc hb => ?_
+            · obtain ⟨rule, j⟩ := x
+              dsimp only
+              exact CSound.bind (reg_ruleAlt I r q cx'.depth ind j rule) fun ⟨key, arity, fields⟩ =>
+                CSound.bind (reg_minorApp hrec _ _ _) fun body =>
+                  CSound.pure fun _ hm ha => ⟨key, arity, body, rfl, ⟨_, ha⟩, hm⟩
+            · subst hbody
+              exact RegT.wrapLets hb (.tick (RegT.case_of hsc halts fun _ h => by cases h))
     · exact CSound.decline_bind
   · exact CSound.decline
 
@@ -314,14 +389,15 @@ theorem reg_saturated (wf : ProgWF I) (cx : Cx) (h : Head) (q : Profile)
   cases h with
   | prim op => exact reg_primForm hrec wf cx op args
   | word w op => exact reg_wordForm hrec cx w op args
-  | array _ | limb _ => exact CSound.decline
+  | array op => exact reg_arrayForm hrec wf cx op args
+  | limb _ => exact CSound.decline
   | ctor c => exact reg_ctorForm hrec cx c q args
   | quotMk c => exact reg_quotMkForm hrec cx args
   | quotLift c => exact reg_quotLiftForm hrec cx args
   | cases c =>
     dsimp only
     split
-    · next r hres => exact reg_casesForm hrec cx c r q args
+    · next r hres => exact reg_casesForm hrec wf cx c r q args
     · exact CSound.decline
   | recr r => exact reg_recForm hrec cx r q args
 
@@ -376,7 +452,7 @@ theorem reg_constSpine (wf : ProgWF I) (cx : Cx) (c : CId) (us : List Ixon.Univ)
   split
   · exact reg_special hrec wf cx _ _ args
   · exact reg_special hrec wf cx _ _ args
-  · exact CSound.decline
+  · exact reg_special hrec wf cx _ _ args
   · exact CSound.decline
   · exact reg_special hrec wf cx _ _ args
   · exact reg_plainConst hrec cx c _ args
@@ -392,7 +468,7 @@ theorem reg_constSpine (wf : ProgWF I) (cx : Cx) (c : CId) (us : List Ixon.Univ)
     · exact CSound.decline
     · exact CSound.decline
 
-theorem reg_projForm (cx : Cx) (s i : Nat) (e : Src.Term) :
+theorem reg_projForm (wf : ProgWF I) (cx : Cx) (s i : Nat) (e : Src.Term) :
     CSound I (projForm I rec cx s i e) fun t T => RegT T t := by
   unfold projForm
   refine CSound.bind (hrec cx e) fun e' => ?_
@@ -403,13 +479,17 @@ theorem reg_projForm (cx : Cx) (s i : Nat) (e : Src.Term) :
       split
       · next cls hcls =>
         refine CSound.ite (fun _ => CSound.pure fun _ he => .letE he .box) fun _ => ?_
-        refine CSound.ite (fun _ => CSound.pure fun _ he => he) fun _ => ?_
-        split
-        · next sf lv ind cidx np nf ty hd =>
-          exact CSound.bind (csound_registerCtor I _ _ _
-            ⟨k, sf, lv, ind, cidx, np, nf, ty, hd, rfl, rfl⟩)
-            fun _ => CSound.pure fun _ hr he => .proj ⟨_, hr⟩ he
-        · exact CSound.decline
+        refine CSound.ite (fun _ => ?_) fun _ => ?_
+        · refine CSound.ite (fun hpB => ?_) fun _ => CSound.decline_bind
+          exact CSound.bind (csound_registerArrayPins I wf (arrayPinsOk_of_B hpB)) fun _ =>
+            CSound.pure fun _ _ he => .prim fun a ha => by simp at ha; subst ha; exact he
+        · refine CSound.ite (fun _ => CSound.pure fun _ he => he) fun _ => ?_
+          split
+          · next sf lv ind cidx np nf ty hd =>
+            exact CSound.bind (csound_registerCtor I _ _ _
+              ⟨k, sf, lv, ind, cidx, np, nf, ty, hd, rfl, rfl⟩)
+              fun _ => CSound.pure fun _ hr he => .proj ⟨_, hr⟩ he
+          · exact CSound.decline
       · exact CSound.decline
     · exact CSound.decline
   · exact CSound.decline
@@ -446,7 +526,7 @@ theorem reg_term (I : Input) (wf : ProgWF I) : ∀ n : Nat, RecReg I (term I n)
             subst hv; exact .letE .box hb
       · exact CSound.bind (ih cx v) fun v' => CSound.bind (ih cx.bind b) fun b' =>
           CSound.pure fun _ hb hv => .letE hv hb
-    | proj s i e => exact reg_projForm ih cx s i e
+    | proj s i e => exact reg_projForm ih wf cx s i e
     | const c us =>
       dsimp only
       exact reg_constSpine ih wf cx c us []

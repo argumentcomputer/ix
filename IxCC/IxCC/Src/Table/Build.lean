@@ -174,6 +174,26 @@ def build (cfg : Config) (p : Program) (hints : Array Proposal) :
         resolve := resolve.insert f entry
         stats := { stats with arrayAccepted := stats.arrayAccepted.push f }
     | .error msg => diags := diags.push (hintDiag prop msg)
+  -- autoArrays: pinned `Array` primitives present in the closure (when enabled by `cfg.autoArrays`).
+  if cfg.autoArrays then
+    for c in [0:n] do
+      if (resolve.get? c).isSome then continue
+      let addrN := Pinned.addrNat (p.addr c)
+      if let some (op, _) := ArrayPins.fixed.arrayOps.find? (·.2 == addrN) then
+        if op == .mk then continue
+        match checkArrayPrim ArrayPins.fixed p c op with
+        | .ok () =>
+          resolve := resolve.insert c (.array op c)
+          stats := { stats with arrayAccepted := stats.arrayAccepted.push c }
+        | .error _ => pure ()
+    if !stats.arrayAccepted.isEmpty then
+      if let some cMk := p.known.arrayMk then
+        if (resolve.get? cMk).isNone then
+          match checkArrayPrim ArrayPins.fixed p cMk .mk with
+          | .ok () =>
+            resolve := resolve.insert cMk (.array .mk cMk)
+            stats := { stats with arrayAccepted := stats.arrayAccepted.push cMk }
+          | .error _ => pure ()
   -- limb: pinned `IxCC.BigNat.LimbOps` proposals (`checkLimb`).
   if cfg.words then
     for prop in hints do

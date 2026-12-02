@@ -722,7 +722,102 @@ theorem recr_form {r : CId} {sf kb : Bool} {lv np nmot nmin ni : Nat} {ind : CId
     rw [show min (np + nmot + nmin) ss.length + srcs.length = np + nmot + nmin + rule.fields by
       omega, hpeel]
     rfl
-  | ord hd' hk hu halts =>
+  | arr hd' hk _ ha his hp hmk hhead hrc hrf hrb =>
+    rw [hd] at hd'
+    cases hd'
+    have hctors : S.I.ctorsOf ind = [hp.cMk] := by
+      unfold Input.isArrayInd at his
+      rw [ha, hp.hMk] at his
+      simp only [Bool.true_and, Option.any_some, beq_iff_eq] at his
+      exact his
+    rw [hp.hMk] at hmk; cases hmk
+    refine (SimUpTo.later (n := m) fun m' hm' => ?_).congr
+      (fun j => S.fire_recr_of hd hk hag' ss j) (fun j => hlam _ hB j)
+    have hlv := hlt m' (by omega)
+    have h₁ : np + nmot + nmin + ni < ss.length := by omega
+    have h₂ : np + nmot + nmin + ni < slots.length := by omega
+    obtain ⟨_, hnon, _⟩ := hrs.at_ (np + nmot + nmin + ni) _ _ (List.getElem?_eq_getElem h₁)
+      (List.getElem?_eq_getElem h₂)
+    obtain ⟨v, v', hsv, hsv', hvv⟩ := hnon (by unfold IsMinor; omega)
+    have hgetD : ss.getD (np + nmot + nmin + ni) default = .val v := by
+      rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem h₁, Option.getD_some, hsv]
+    have hvar : ∀ j, Lam.eval S.L j slots.reverse (.var 0) = .ok v' := by
+      intro j
+      have hg0 : slots.reverse[0]? = some (.val v') := by
+        rw [List.getElem?_reverse (by omega),
+          show slots.length - 1 - 0 = np + nmot + nmin + ni by omega,
+          List.getElem?_eq_getElem h₂, hsv']
+      rw [Lam.eval_var_of S.L j _ hg0, Lam.force_val]
+    cases hsel : S.p.selectRule ind np v with
+    | none =>
+      refine (SimUpTo.stuck _).congr (fun j => ?_) (fun j => rfl)
+      simp only [recStep, Src.recChosen, hgetD, Src.force_val, Sem.Result.bind_ok, hsel,
+        Result.ofOption]
+      rfl
+    | some jf =>
+      obtain ⟨jr, flds⟩ := jf
+      have hsel0 := hsel
+      cases v with
+      | lit n =>
+        simp only [Src.Program.selectRule] at hsel
+        split at hsel
+        · next hnat =>
+          have hN : S.I.known.nat = some ind := by simp at hnat; exact hnat.symm
+          obtain ⟨_, Sc, _, _, _, ⟨sfs, lvs, tys, hdS⟩⟩ := wf.natPins hN
+          have h1 := wf.ctorIn hdS
+          rw [hctors] at h1; simp at h1
+        · cases hsel
+      | con c_v ls_v ps_v fs_v =>
+        simp only [Src.Program.selectRule] at hsel
+        split at hsel
+        · next sf' lv' ind' cidx np' nf ty' hd_c =>
+          split at hsel
+          · next hcond =>
+            simp only [Bool.and_eq_true, beq_iff_eq] at hcond
+            obtain ⟨rfl, _⟩ := hcond
+            simp only [Option.some.injEq, Prod.mk.injEq] at hsel
+            obtain ⟨rfl, rfl⟩ := hsel
+            have hd_c' : S.I.decl? c_v = some (.ctor sf' lv' ind' cidx np' nf ty') := hd_c
+            have hci := wf.ctorIn hd_c'
+            rw [hctors] at hci
+            cases cidx with
+            | succ _ => simp at hci
+            | zero =>
+              simp only [List.getElem?_cons_zero, Option.some.injEq] at hci
+              subst hci
+              obtain ⟨_, hvr⟩ := hvv.con_inv hd_c'
+              rcases hvr with ⟨_, _, hu', _⟩ | ⟨_, hna, _⟩ | ⟨_, _, _, _, _, lv, _, _, rfl, _⟩
+              · obtain ⟨_, _, _, hdMk⟩ := hp.dMk
+                rw [hd_c'] at hdMk; cases hdMk
+                have hnu := hp.noUnboxArr
+                rw [hd_c'] at hnu
+                rw [hnu] at hu'; cases hu'
+              · exact absurd hp.hMk (hna ha)
+              · obtain ⟨lv', htoList, hvl⟩ := S.arrToList_eval ha hp hp.hMk hvv
+                have hF : Forall2 (SlotAt S.I S.G (.val lv' :: slots.reverse))
+                    [some (np + nmot + nmin + ni + 1)] [.val lv] :=
+                  .cons (.lvl (by simp [hsl]) (by simp [hsl]) (.val hvl)) .nil
+                have henv := ruleEnv (depth := np + nmot + nmin + ni + 1 + 1)
+                  (hpre [.val lv']) hF (fun l hl => by simp at hl; omega) hmin htele (q := q)
+                  (by simp [hsl]) (by omega)
+                obtain ⟨body', hpeel, hsim⟩ := ruleBody_sim hlv.tr hlv.apply hrb henv hag'
+                rw [hrf] at hpeel
+                have h0 := (List.head?_eq_getElem? (l := rules)).symm.trans hhead
+                refine hsim.congr (fun j => ?_) fun j => ?_
+                · simp only [recStep, Src.recChosen, hgetD, Src.force_val, Sem.Result.bind_ok,
+                    hsel0, Result.ofOption, h0, List.map_cons, List.map_nil, List.length_append,
+                    List.length_take, List.length_singleton]
+                  rw [show min (np + nmot + nmin) ss.length + 1 = np + nmot + nmin + 1 by omega,
+                    hpeel]
+                · rw [Lam.eval_letE, Lam.eval_prim]
+                  have hlist : Lam.evalList S.L j slots.reverse [.var 0] = .ok [v'] := by
+                    rw [Lam.evalList, hvar j]; simp [Lam.evalList]
+                  rw [hlist, Sem.Result.bind_ok, htoList, Sem.Result.bind_ok]
+                  rfl
+          · cases hsel
+        · cases hsel
+      | _ => simp [Src.Program.selectRule] at hsel
+  | ord hd' hk hu hna halts =>
     rename_i alts
     rw [hd] at hd'
     cases hd'
@@ -754,7 +849,7 @@ theorem recr_form {r : CId} {sf kb : Bool} {lv np nmot nmin ni : Nat} {ind : CId
       obtain ⟨jr, flds⟩ := jf
       obtain ⟨rule, key, n, fields, body, vals, hrule, hbody, hasc, hn, hev, hfs, hge⟩ :=
         select_alt wf (RecAltsR.altsFor halts) hcount
-          (by rw [← Input.unbox?_prof S.I ind q]; exact hu) hvv hsel slots.reverse
+          (by rw [← Input.unbox?_prof S.I ind q]; exact hu) hna hvv hsel slots.reverse
           (by simp [hsl])
       have henv := ruleEnv (depth := np + nmot + nmin + ni + 1 + n) (hpre (vals.reverse.map .val))
         (Forall2.imp (fun _ _ h => FieldSlot.slotAt h) hfs)

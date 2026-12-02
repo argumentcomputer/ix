@@ -3,6 +3,7 @@ import IxCC.BigNat.Bootstrap
 import IxCC.Rt.BigNat.Cell
 import IxCC.Rt.BigNat.Dispatch
 import IxCC.Rt.BigNat.LowerBig
+import IxCC.Rt.BigNat.Link
 import IxCC.Recheck.BigNatReplay
 import IxCC.Fir.Rep
 import IxCC.Rt.Procs.Nat
@@ -1313,6 +1314,78 @@ private def testFirRepInferJoins (cnt : IO.Ref Nat) : IO Unit := do
   let rep := Fir.Rep.infer P
   assertCheck (Fir.Rep.check P rep) "Fir.Rep.infer accepts parameterized join points and forward calls" cnt
 
+/-- Regression test: Lean-lowered `BigNat.LimbOps.mulAddCarry64` carry-`Bool` diamonds
+if-convert, collapse via `Rt.BigNat.collapseCarryBoolFunc`, fuse into a single hardware
+`.mulAddCarry64` instruction, and preserve exact 128-bit `Lir.eval` semantics. -/
+private def testBigNatCarryFusion (cnt : IO.Ref Nat) : IO Unit := do
+  -- Exact LIR diamond emitted by `BigNat.LimbOps.mulAddCarry64` after inlining
+  let fRaw : Lir.Func :=
+    { name := "mac_bool_diamond", params := [0, 1, 2, 3], results := 2
+      blocks := #[
+        -- b0: mulWide + 2x addCarry + Bool tags + branch on c1
+        { body := #[
+            .limb 4 5 (.mulWide64 (.v 0) (.v 1)),
+            .limb 6 7 (.addCarry64 (.v 4) (.v 2) (.imm 0)),
+            .assign 8 (.select .ult .w64 (.imm 0) (.v 7) (.imm 3) (.imm 1)),
+            .limb 9 10 (.addCarry64 (.v 6) (.v 3) (.imm 0)),
+            .assign 11 (.select .ult .w64 (.imm 0) (.v 10) (.imm 3) (.imm 1))]
+          term := .br .eq .w64 (.v 8) (.imm 1) ⟨1, []⟩ ⟨2, []⟩ },
+        -- b1: c1 == false -> 1 (tagged 0)
+        { term := .jump ⟨3, [.imm 1]⟩ },
+        -- b2: c1 == true -> 3 (tagged 1)
+        { term := .jump ⟨3, [.imm 3]⟩ },
+        -- b3(v12): branch on c2
+        { params := [12]
+          term := .br .eq .w64 (.v 11) (.imm 1) ⟨4, []⟩ ⟨5, []⟩ },
+        -- b4: c2 == false -> pHi + (v12 >>> 1) + 0
+        { body := #[
+            .assign 13 (.bin .shr .w64 (.v 12) (.imm 1)),
+            .assign 14 (.bin .add .w64 (.v 5) (.v 13)),
+            .assign 15 (.bin .add .w64 (.v 14) (.imm 0))]
+          term := .jump ⟨6, [.v 9, .v 15]⟩ },
+        -- b5: c2 == true -> pHi + (v12 >>> 1) + 1
+        { body := #[
+            .assign 16 (.bin .shr .w64 (.v 12) (.imm 1)),
+            .assign 17 (.bin .add .w64 (.v 5) (.v 16)),
+            .assign 18 (.bin .add .w64 (.v 17) (.imm 1))]
+          term := .jump ⟨6, [.v 9, .v 18]⟩ },
+        -- b6(v19, v20): return (lo, hi)
+        { params := [19, 20]
+          term := .ret [.v 19, .v 20] } ]
+      conv := .internal }
+  let p0 : Lir.Program := { funcs := #[fRaw], main := 0 }
+  assertCheck p0.wellFormed "BigNatCarryFusion: raw diamond program wellFormed" cnt
+  -- Step 1: collapse carry-Bool diamond (`b0 -> b1/b2 -> b3`), collapse carry selects, strip dead params & merge
+  let mut p : Lir.Program := { p0 with funcs := #[Rt.BigNat.collapseCarryDiamondFunc p0.funcs[0]!] }
+  p := Lir.Opt.runLocal { p with funcs := #[Rt.BigNat.collapseCarryBoolFunc p.funcs[0]!] }
+  p := { p with funcs := #[Rt.BigNat.stripDeadParamsAndMergeFunc p.funcs[0]!] }
+  p := { p with funcs := #[Rt.BigNat.collapseCarryBoolFunc p.funcs[0]!] }
+  -- Step 2: merge carry-duplicated tails (`bT: hi = u+v` vs `bF: hi = u+v+1`), merge blocks, fuse `.mulAddCarry64`
+  p := { p with funcs := #[Rt.BigNat.mergeCarryBranchFunc p.funcs[0]!] }
+  p := { p with funcs := #[Rt.BigNat.stripDeadParamsAndMergeFunc p.funcs[0]!] }
+  p := Lir.Opt.runLocal { p with funcs := #[Rt.BigNat.collapseCarryBoolFunc p.funcs[0]!] }
+  assertCheck p.wellFormed "BigNatCarryFusion: fused program wellFormed" cnt
+  let hasMac := p.funcs[0]!.blocks.any fun b => b.body.any fun
+    | .limb _ _ (.mulAddCarry64 ..) => true
+    | _ => false
+  assertCheck hasMac
+    s!"BigNatCarryFusion: Lean carry-Bool diamond fuses into .mulAddCarry64 (got {reprStr p.funcs[0]!.blocks})" cnt
+  let max64 : Word := 0xFFFFFFFFFFFFFFFF
+  let emptyMem : X86.Memory := { bytes := fun _ => 0, readable := fun _ => false, writable := fun _ => false }
+  for (a, b, acc, carry) in
+      [(0, 0, 0, 0), (max64, 1, 1, 1), (max64, max64, max64, max64),
+       (0x123456789ABCDEF0, 0xFEDCBA9876543210, 0xCAFEBABEDEADBEEF, 0x0123456789ABCDEF)] do
+    let total := a.toNat * b.toNat + acc.toNat + carry.toNat
+    let expLo := UInt64.ofNat (total % 2 ^ 64)
+    let expHi := UInt64.ofNat (total / 2 ^ 64)
+    match Lir.eval p0 100 [a, b, acc, carry] emptyMem 0,
+          Lir.eval p 100 [a, b, acc, carry] emptyMem 0 with
+    | .ok ([lo0, hi0], _), .ok ([lo1, hi1], _) =>
+      assertCheck (lo0 == expLo && hi0 == expHi && lo1 == expLo && hi1 == expHi)
+        s!"BigNatCarryFusion Lir.eval exact match ({a},{b},{acc},{carry})" cnt
+    | _, _ =>
+      throw (IO.userError "FAIL SlowPathTest: BigNatCarryFusion unexpected Lir.eval outcome")
+
 def run : IO Nat := do
   let cnt ← IO.mkRef 0
   testEntryMatrix cnt
@@ -1323,6 +1396,7 @@ def run : IO Nat := do
   testCertifiedBigNatReplay cnt
   testMulAddCarry64 cnt
   testFirRepInferJoins cnt
+  testBigNatCarryFusion cnt
   cnt.get
 
 end IxCCTests.BigNat.SlowPathTest

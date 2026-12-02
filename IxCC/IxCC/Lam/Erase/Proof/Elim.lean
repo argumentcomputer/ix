@@ -1,4 +1,5 @@
 import IxCC.Lam.Erase.Proof.Select
+import IxCC.Lam.Erase.Proof.Array
 
 /-! # `casesOn` after its arguments
 
@@ -90,6 +91,7 @@ theorem cases_ord_form {c r : CId} {sf k : Bool} {lv np nmot nmin ni : Nat} {ind
     (hres : S.I.resolve.get? c = some (.case r))
     (hd : S.I.decl? r = some (.recr sf k lv np nmot nmin ni ind rules ty))
     (hk : S.I.kindAt r q = some .ordinary) (hu : S.I.unbox? ind q = none)
+    (hna : ¬ (S.I.hasArray = true ∧ S.I.isArrayInd ind = true))
     {cx : Cx} {ρ : Src.Env} {ρ'' : Env} {ls ls' : Levels} (he : EnvR S.I S.G cx ρ ρ'')
     (hag : Agree ls cx.prof) (hag' : Agree ls' q) {refs : List Ref} {ss : List Src.Slot}
     (hfa : FormArgs S.I S.G (.cases c) ls ρ ρ'' refs ss) (hlen : ss.length = np + 1 + ni + 1 + nmin)
@@ -125,7 +127,7 @@ theorem cases_ord_form {c r : CId} {sf k : Bool} {lv np nmot nmin ni : Nat} {ind
         obtain ⟨jr, flds⟩ := jf
         obtain ⟨rule, key, n, fields, body, vals, hrule, hbody, hasc, hn, hev, hfs, hge⟩ :=
           select_alt wf (AltsR.altsFor halts) hcount
-            (by rw [← Input.unbox?_prof S.I ind q]; exact hu) hvm hsel ρ'' he.depth
+            (by rw [← Input.unbox?_prof S.I ind q]; exact hu) hna hvm hsel ρ'' he.depth
         have hjr : jr < nmin := by have := lt_of_getElem?_eq_some hrule; omega
         have hmin := S.formArgs_getD hfa (i := np + 1 + ni + 1 + jr) (by omega)
           (S.headReads_cases hres hd (by omega))
@@ -234,7 +236,7 @@ theorem cases_unbox_form {c r : CId} {sf k : Bool} {lv np nmot nmin ni : Nat} {i
               obtain ⟨hlenf, hvr⟩ := hvm.con_inv hd_c'
               have hu0 : S.I.unbox? ind' [] = some u := by
                 rw [← Input.unbox?_prof S.I ind' q]; exact hu
-              rcases hvr with ⟨u', a, hu0', hfu, hva, hirr⟩ | ⟨hu0', _⟩
+              rcases hvr with ⟨u', a, hu0', hfu, hva, hirr⟩ | ⟨hu0', _⟩ | ⟨_, hp, hmk, _⟩
               · rw [hu0] at hu0'
                 cases hu0'
                 have hfs : Forall2 (FieldSlot S.I S.G ρ'')
@@ -268,6 +270,122 @@ theorem cases_unbox_form {c r : CId} {sf k : Bool} {lv np nmot nmin ni : Nat} {i
                 · cases hs; exact hfresh sig
                 · cases hs
               · rw [hu0] at hu0'; cases hu0'
+              · rw [hp.hMk] at hmk; cases hmk
+                obtain ⟨_, _, _, hd'⟩ := hp.dMk
+                rw [hd_c'] at hd'; cases hd'
+                have hnu := hp.noUnboxArr
+                rw [hd_c'] at hnu
+                rw [hnu] at hu0; cases hu0
+            · cases hsel
+          · cases hsel
+        | _ => simp [Src.Program.selectRule] at hsel
+    · rw [S.fire_cases_of hres hd hk hag' ss j]
+      cases j with
+      | zero => rfl
+      | succ j =>
+        simp only [later_succ, Src.recChosen, hsm, Src.force_val, Sem.Result.bind_ok]
+        cases S.p.selectRule ind np mj with
+        | none => rfl
+        | some jf => simp [Result.ofOption]
+    · rw [Lam.eval_tick]; cases j <;> rfl
+
+/-- An ordinary `casesOn` on `Array`: ι, convert the native array to its boxed list via
+`.prim (.arr .toList)`, bind it, and apply the single minor to that list. -/
+theorem cases_arr_form {c r : CId} {sf k : Bool} {lv np nmot nmin ni : Nat} {ind : CId}
+    {rules : List Src.Rule} {ty : Src.Term} {q : Profile}
+    (hres : S.I.resolve.get? c = some (.case r))
+    (hd : S.I.decl? r = some (.recr sf k lv np nmot nmin ni ind rules ty))
+    (hk : S.I.kindAt r q = some .ordinary) (ha : S.I.hasArray = true)
+    (his : S.I.isArrayInd ind = true) (hp : ArrayPinsOk S.I)
+    {cx : Cx} {ρ : Src.Env} {ρ'' : Env} {ls ls' : Levels} (he : EnvR S.I S.G cx ρ ρ'')
+    (hag : Agree ls cx.prof) (hag' : Agree ls' q) {refs : List Ref} {ss : List Src.Slot}
+    (hfa : FormArgs S.I S.G (.cases c) ls ρ ρ'' refs ss) (hlen : ss.length = np + 1 + ni + 1 + nmin)
+    {l : Nat} (hl : refs.getD (np + 1 + ni) .box = .lvl l) {body : Term}
+    (hbody : MinorR S.I S.G (cx.extra 1) (refs.getD (np + 1 + ni + 1 + 0) .box) [some cx.depth] body) :
+    SimUpTo (VR S.I S.G) m (fun j => Src.fire S.p j (.cases c) ls' ss)
+      (fun j => Lam.eval S.L j ρ'' (.tick (.letE letC (.prim (.arr .toList) [cx.lvl l]) body))) := by
+  have hctors : S.I.ctorsOf ind = [hp.cMk] := by
+    unfold Input.isArrayInd at his
+    rw [ha, hp.hMk] at his
+    simp only [Bool.true_and, Option.any_some, beq_iff_eq] at his
+    exact his
+  have hmaj := S.formArgs_getD hfa (i := np + 1 + ni) (by omega)
+    (S.headReads_cases hres hd (by omega))
+  rw [hl] at hmaj
+  generalize hsm : ss.getD (np + 1 + ni) default = sm at hmaj
+  cases hmaj with
+  | lvl _hl hg hvm =>
+    rename_i mj mj'
+    have hlam : ∀ j, Lam.eval S.L j ρ'' (cx.lvl l) = .ok mj' := fun j => by
+      rw [Cx.lvl_eq, he.depth, Lam.eval_var_of S.L j ρ'' hg, Lam.force_val]
+    obtain ⟨hcount, hrn⟩ := wf.recRules hd
+    have hmin : 0 < nmin := by rw [hctors, List.length_singleton] at hcount; omega
+    refine (SimUpTo.later (n := m)
+      (c₁ := fun j => match S.p.selectRule ind np mj with
+        | some (jr, flds) =>
+          (Src.force S.p j (ss.getD (np + 1 + ni + 1 + jr) default)).bind fun mv =>
+            Src.applyAll S.p j mv flds
+        | none => .stuck)
+      (c₂ := fun j => Lam.eval S.L j ρ'' (.letE letC (.prim (.arr .toList) [cx.lvl l]) body))
+      fun m' hm' => ?_).congr (fun j => ?_) (fun j => ?_)
+    · have hlt' : ∀ m'' < m', S.Level m'' := fun m'' h => hlt m'' (by omega)
+      have hap' : S.ApplySim m' := (hlt m' (by omega)).apply
+      cases hsel : S.p.selectRule ind np mj with
+      | none => exact SimUpTo.stuck _
+      | some jf =>
+        obtain ⟨jr, flds⟩ := jf
+        cases mj with
+        | lit n =>
+          simp only [Src.Program.selectRule] at hsel
+          split at hsel
+          · next hnat =>
+            have hN : S.I.known.nat = some ind := by simp at hnat; exact hnat.symm
+            obtain ⟨_, Sc, _, _, _, ⟨sfs, lvs, tys, hdS⟩⟩ := wf.natPins hN
+            have h1 := wf.ctorIn hdS
+            rw [hctors] at h1; simp at h1
+          · cases hsel
+        | con c_v ls_v ps_v fs_v =>
+          simp only [Src.Program.selectRule] at hsel
+          split at hsel
+          · next sf' lv' ind' cidx np' nf ty' hd_c =>
+            split at hsel
+            · next hcond =>
+              simp only [Bool.and_eq_true, beq_iff_eq] at hcond
+              obtain ⟨rfl, _⟩ := hcond
+              simp only [Option.some.injEq, Prod.mk.injEq] at hsel
+              obtain ⟨rfl, rfl⟩ := hsel
+              have hd_c' : S.I.decl? c_v = some (.ctor sf' lv' ind' cidx np' nf ty') := hd_c
+              have hci := wf.ctorIn hd_c'
+              rw [hctors] at hci
+              cases cidx with
+              | succ _ => simp at hci
+              | zero =>
+                simp only [List.getElem?_cons_zero, Option.some.injEq] at hci
+                subst hci
+                obtain ⟨hlenf, hvr⟩ := hvm.con_inv hd_c'
+                rcases hvr with ⟨_, _, hu', _⟩ | ⟨_, hna, _⟩ | ⟨_, _, _, _, _, lv, _, _, rfl, _⟩
+                · obtain ⟨_, _, _, hdMk⟩ := hp.dMk
+                  rw [hd_c'] at hdMk; cases hdMk
+                  have hnu := hp.noUnboxArr
+                  rw [hd_c'] at hnu
+                  rw [hnu] at hu'; cases hu'
+                · exact absurd hp.hMk (hna ha)
+                · obtain ⟨lv', htoList, hvl⟩ := S.arrToList_eval ha hp hp.hMk hvm
+                  have hminor := S.formArgs_getD hfa (i := np + 1 + ni + 1 + 0) (by omega)
+                    (S.headReads_cases hres hd (by omega))
+                  have hfs : Forall2 (FieldSlot S.I S.G (.val lv' :: ρ'')) [some cx.depth]
+                      [.val lv] :=
+                    .cons (.lvl (by simp [he.depth]) (by simp [he.depth]) hvl) .nil
+                  refine (minor_sim hlt' hap' hbody (he.extra1 (.val lv')) hag
+                    (hminor.extend [.val lv']) hfs fun l' hl' sig => ?_).congr
+                    (fun _ => rfl) fun j => ?_
+                  · simp only [List.mem_singleton, Option.some.injEq] at hl'
+                    subst hl'
+                    exact he.minorsLt.lookup_none (Nat.le_refl _) sig
+                  · rw [Lam.eval_letE, Lam.eval_prim]
+                    have hlist : Lam.evalList S.L j ρ'' [cx.lvl l] = .ok [mj'] := by
+                      rw [Lam.evalList, hlam j]; simp [Lam.evalList]
+                    rw [hlist, Sem.Result.bind_ok, htoList, Sem.Result.bind_ok]
             · cases hsel
           · cases hsel
         | _ => simp [Src.Program.selectRule] at hsel

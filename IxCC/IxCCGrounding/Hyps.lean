@@ -76,9 +76,12 @@ theorem wordFires_of_noWord {M : Model V env} {p : Program} {κ : CId → KKey}
     WordFires M p κ lpsOf S Ok :=
   fun c w op thm hS hr => absurd hr (h.1 c w op thm hS)
 
-/-- Shape relating `As` to `A` and `toForceAs` for an `ArrayOp` (`set` has a 5th unforced proof arg). -/
+/-- Shape relating `As` to `A` and `toForceAs` for an `ArrayOp` (`set` and `getInternal` have an
+unforced trailing proof arg). -/
 def ArrayForceAs (op : IxCC.Src.ArrayOp) (A : V) (As toForceAs : List V) : Prop :=
-  if op = .set then ∃ Xh, As = A :: toForceAs ++ [Xh] else As = A :: toForceAs
+  match op with
+  | .set | .getInternal => ∃ Xh, As = A :: toForceAs ++ [Xh]
+  | _ => As = A :: toForceAs
 
 /-- **F6a at the `Array` primitive entries of `S`** (`Resolve.array`): the stored constant is a
 1-level-parameter head with a binder for every argument, and whenever F6a returns a value on its

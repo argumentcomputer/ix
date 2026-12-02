@@ -26,17 +26,29 @@ theorem VR.con_inv {c : CId} {ls : Levels} {ps : List Src.Slot} {fs : List Src.V
     fs.length = nf ∧
       ((∃ j a, I.unbox? ind [] = some j ∧ fs[j]? = some a ∧ VR I G a v' ∧
           ∀ i f, fs[i]? = some f → i ≠ j → f.isIrr = true) ∨
-        (I.unbox? ind [] = none ∧ ∃ fs', v' = .con (I.ctorKey c) fs' ∧ KeptR I G c 0 fs fs')) := by
+        (I.unbox? ind [] = none ∧ (I.hasArray = true → I.known.arrayMk ≠ some c) ∧
+          ∃ fs', v' = .con (I.ctorKey c) fs' ∧ KeptR I G c 0 fs fs') ∨
+        (I.hasArray = true ∧ ArrayPinsOk I ∧ I.known.arrayMk = some c ∧ ls = [0] ∧
+          ps.length = 1 ∧ ∃ l l' xs', fs = [l] ∧ v' = .con .arr xs' ∧ VR I G l l' ∧
+          Val.asList (.src (I.known.listNil.getD 0)) (.src (I.known.listCons.getD 0)) l' =
+            some xs')) := by
   cases h with
   | quot hq _ => rw [hd] at hq; cases hq
   | unboxed hd' hl hu hj ha hirr =>
     rw [hd] at hd'
     cases hd'
     exact ⟨hl, .inl ⟨_, _, hu, hj, ha, hirr⟩⟩
-  | con hd' hl hu hk =>
+  | con hd' hl hu hna hk =>
     rw [hd] at hd'
     cases hd'
-    exact ⟨hl, .inr ⟨hu, _, rfl, hk⟩⟩
+    exact ⟨hl, .inr (.inl ⟨hu, hna, _, rfl, hk⟩)⟩
+  | arr ha hp hmk hls hps hl has =>
+    rw [hp.hMk] at hmk
+    cases hmk
+    obtain ⟨_, _, _, hd'⟩ := hp.dMk
+    rw [hd] at hd'
+    cases hd'
+    exact ⟨rfl, .inr (.inr ⟨ha, hp, hp.hMk, hls, hps, _, _, _, rfl, rfl, hl, has⟩)⟩
 
 theorem KeptR.get_drop {c : CId} :
     ∀ {i : Nat} {fs : List Src.Value} {fs' : List Val}, KeptR I G c i fs fs' →
@@ -139,7 +151,7 @@ theorem unbox?_spec {t : CId} {q : Profile} {j : Nat} (h : I.unbox? t q = some j
     ∃ k, I.ctorsOf t = [k] ∧ I.kept k q j = true ∧ ∀ i, i ≠ j → I.kept k q i = false := by
   revert h
   unfold Input.unbox?
-  cases I.noUnbox.contains t with
+  cases I.noUnbox.contains t || I.isArrayInd t with
   | true => intro h; cases h
   | false =>
   simp only [Bool.false_eq_true, ↓reduceIte]

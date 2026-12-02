@@ -356,12 +356,12 @@ def rawWords (P : Fir.Program) : Bool :=
 `natOverflow`); plain RC holds it in a raw register. `rawWords` is computed only when `pol` is
 `.zeroRc`. -/
 def preferRawWords (P : Fir.Program) : RcPolicy → RcPolicy
-  | .zeroRc => if rawWords P then .plainRc else .zeroRc
+  | .zeroRc => if P.hasArrPrim || rawWords P then .plainRc else .zeroRc
   | .plainRc => .plainRc
 
 /-- Contract-aware RC policy selection incorporating `src` contracts (`selectRcPolicy` of the
-enriched program), preferring plain RC when the plain-RC route holds raw 64-bit registers
-(`preferRawWords`). -/
+enriched program), preferring plain RC when native array primitives are present (`P.hasArrPrim`)
+or when the plain-RC route holds raw 64-bit registers (`preferRawWords`). -/
 def selectRcPolicyForSrc (src : Src.Program) (P : Fir.Program) : RcPolicy :=
   preferRawWords P (selectRcPolicy (enrichFirContracts src P))
 
@@ -393,7 +393,8 @@ structure ProducedFir where
 array-free programs via `Fir.Proof.lowerArr_eq_lower_of_arrFree`). -/
 def produceFir (cfg : Config) (inp : Recheck.Input) : Except Err ProducedFir := do
   let P := inp.program
-  let (table, tableDiags, tableStats) := Src.Table.build cfg.table P inp.hints.proposals
+  let (table, tableDiags, tableStats) :=
+    Src.Table.build { cfg.table with autoArrays := true } P inp.hints.proposals
   let p0 := { P with table }
   (Src.Table.validate cfg.table p0).mapError fun m => { stage := .table, code := "table.entry", message := m }
   let ann ← (inp.kernel.annotateChecked p0).mapError fun m =>
