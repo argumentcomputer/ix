@@ -1022,7 +1022,7 @@ theorem fire_nat_rec {P : Program} {r ind : Nat} {rules : List Rule}
         Ev.var (i := 0) (s := sk) rfl hsk
       exact Ev.app_strict hr3 h3 hargK fun _ hfv _ hav =>
         PapR.fire_rec hc hfv (S := SlotQ P (RNat k)) (SlotQ.of_val hav)
-          (by simp only [List.length_cons, List.length_nil]; decide)
+          (by simp only [List.length_cons, List.length_nil])
           fun s0 _ s1 hs1 s2 hs2 s3 hs3 => ih s0 s1 s2 hs1 hs2 s3 hs3
     have hFn : Ev P lsC [sk, sSucc, sZero, sMot] (.var 1)
         (fun fv => ∀ (m : Nat) (sm : Slot), SlotQ P (RNat m) sm →
@@ -1077,10 +1077,10 @@ theorem EvC.nat_rec {P : Program} {r ind : Nat} {rules : List Rule}
     (S := SlotQ P (fun fv => ∀ (k : Nat) (sk : Slot), SlotQ P (RNat k) sk →
       AppQ P fv sk (fun fv' => ∀ (sih : Slot), SlotQ P (Q k) sih →
         AppQ P fv' sih (Q (k + 1))))) hSucc
-    (by simp only [List.length_cons, List.length_nil]; decide)) fun _ h3 => ?_
+    (by simp only [List.length_append, List.length_cons, List.length_nil]; decide)) fun _ h3 => ?_
   intro n _ hMaj
   exact PapR.fire_rec hc h3 (S := SlotQ P (RNat n)) hMaj
-    (by simp only [List.length_cons, List.length_nil]; decide)
+    (by simp only [List.length_append, List.length_cons, List.length_nil]; try decide)
     fun sm _ sz hz ss hs smaj hmaj =>
       fire_nat_rec hc hn lsC Q hrule0 hp0 hrule1 hp1 hus hrk hrih hr0 hr1 hr2 hr3
         n sm sz ss hz hs smaj hmaj
