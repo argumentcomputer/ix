@@ -1,7 +1,6 @@
 import Ix.Cert.Aggr.RecursionKeys
 import Ix.Cert.MultiStark.PinnedSoundness
-import CertiFriProofs.P3.VerifyBytesPinnedExtractBinField
-import CertiFriProofs.P3.SetupKeyedExtract
+import CertiFriProofs.P3.SetupKeyedExtractBase
 
 /-! # Recursive knowledge soundness of Ix's pinned verifier on two generated keys
 (`Ix.Cert.Aggr.RecursionPinned`)
@@ -10,14 +9,17 @@ CertiFRI declarations used, beyond those `Ix.Cert.Aggr.RecursionKeys` uses
 (`keygenRoot`, `keyWith`, `fixedCheckOf`, `ComputesByteVerifier`, `Profile.verifyBytesPinnedOf`,
 `pinnedBatchOf`, `queryBound_keygenRootComp`):
 
-* `CertiFri.P3.VerifyBytesPinnedExtractField.verifyBytesPinned_knowledgeField_v6_569_keyed_checked_unique`
-  (`P3/VerifyBytesPinnedExtractBinField.lean`): knowledge soundness with balance in the field of
-  the binary pinned byte-level verifier at `v6` (`θ = 569 / 1024`) for a key generated from fixed
-  traces, in the keyed experiment (`keyedAdversary`), with the extracted-validity predicate
-* `CertiFri.P3.VerifyBytesPinnedExtractMulti.ExtractedValidBytesField`
-  (`P3/VerifyBytesPinnedExtractMultiField.lean`);
-* `CertiFri.P3.SetupKeyed.verifyBytesPinned_knowledgeField_v6_569_twoKey_checked_unique`
-  (`P3/SetupKeyedExtract.lean`): the same bound for the second of two generated keys, in the
+* `CertiFri.P3.VerifyBytesPinnedExtractBase.verifyBytesPinned_knowledgeField_v6_569_keyed_checked_unique_plain_field_base`
+  (`P3/VerifyBytesPinnedExtractBase.lean`): knowledge soundness with balance in the field and
+  base-field tables of the binary pinned byte-level verifier at `v6` (`θ = 569 / 1024`) for a key
+  generated from fixed traces whose constraints pass `Admissible.constraintsPlainOk`, in the keyed
+  experiment (`keyedAdversary`), with the extracted-validity predicate
+* `CertiFri.P3.VerifyBytesPinnedExtractBase.ExtractedFieldPlainBaseValidBytes` (base-field tables
+  of the extracted stage-1 projections, every zero vanishing on every row in `ZMod p`, lookup
+  balance in the field, unique stage-1 tuples), whose `holds` is
+  `BatchStatementHoldsFieldPlainBase`;
+* `CertiFri.P3.SetupKeyed.verifyBytesPinned_knowledgeField_v6_569_twoKey_checked_unique_plain_field_base`
+  (`P3/SetupKeyedExtractBase.lean`): the same bound for the second of two generated keys, in the
   experiment that generates the root of other fixed traces `T'` first, at `N_T' + Q` adversary
   queries;
 * `CertiFri.P3.VerifyBytesPinnedKeyed.decodeKey_keyWith`,
@@ -36,16 +38,16 @@ fixed traces `TA`, template system `sysA`) at the internal nodes and `kV` (the I
 * `twoKeyVerifier`: dispatch on the family of the node's key (`familyIdx`), then
   `fixedNodeVerifier` of that family: the node's key is `keyWith k d` with `d` the oracle's root of
   the family's fixed traces, and the pinned byte-level verifier of the profile accepts the node.
-* `twoKeyGood`: the validity CertiFRI's extractor provides, `ExtractedValidBytesField` at the
-  node's key commitment and decoded proof.
+* `twoKeyGood`: the validity CertiFRI's extractor provides, `ExtractedFieldPlainBaseValidBytes`
+  at the node's key commitment and decoded proof.
 
 ## The error
 
 With `NT_A`, `NT_V` the root queries of `TA`, `TV` (`fixedRootQueries`), `NS = NT_A + NT_V`, the
 node verifier query bounds `N_A' = NT_A + pinnedBatchQueries`, `N_V'` likewise, `N_D` the
 dispatching verifier's (`max N_A' N_V'`), and `keyedBound P sys T Q` the bound of
-`verifyBytesPinned_knowledgeField_v6_569_keyed_checked_unique` at `Q`, the knowledge error of the
-dispatching verifier after the key generation at `Q` queries is
+`verifyBytesPinned_knowledgeField_v6_569_keyed_checked_unique_plain_field_base` at `Q`, the
+knowledge error of the dispatching verifier after the key generation at `Q` queries is
 
 `∑ i, twoKeyErr i (NS + (Q + N_D))
   = keyedBound PA sysA TA (NT_A + ((NT_V + (NS + (Q + N_D))) + N_A'))
@@ -74,15 +76,15 @@ open Ix.Cert.Aggr.Recursion
 open CertiFri.Oracle CertiFri.Oracle.OracleComp CertiFri.Exec.Stark CertiFri.Stark
 open CertiFri.P3 CertiFri.P3.ByteOracle CertiFri.P3.ByteLink CertiFri.P3.ByteLinkPinned
   CertiFri.P3.ByteLinkPinnedFixed CertiFri.P3.Wire CertiFri.P3.GoldilocksExt3
-open CertiFri.P3.VerifyBytesPinnedExtractMulti (ExtractedValidBytesField)
-open CertiFri.P3.VerifyBytesPinnedExtractField
-  (verifyBytesPinned_knowledgeField_v6_569_keyed_checked_unique)
-open CertiFri.P3.SetupKeyed (verifyBytesPinned_knowledgeField_v6_569_twoKey_checked_unique)
+open CertiFri.P3.VerifyBytesPinnedExtractBase (ExtractedFieldPlainBaseValidBytes
+  verifyBytesPinned_knowledgeField_v6_569_keyed_checked_unique_plain_field_base)
+open CertiFri.P3.SetupKeyed
+  (verifyBytesPinned_knowledgeField_v6_569_twoKey_checked_unique_plain_field_base)
 
 /-! ## One key -/
 
-/-- The bound of `verifyBytesPinned_knowledgeField_v6_569_keyed_checked_unique` at `Q` adversary
-queries. -/
+/-- The bound of `verifyBytesPinned_knowledgeField_v6_569_keyed_checked_unique_plain_field_base` at
+`Q` adversary queries. -/
 noncomputable def keyedBound (P : Profile) (sys : System Goldilocks Digest)
     (T : FixedTrace Goldilocks) (Q : ℕ) : ℝ :=
   let N := ByteQueries.pinnedBatchQueries sys.fri.numQueries P.bounds.shards
@@ -104,11 +106,12 @@ noncomputable def nodeQueries (P : Profile) (sys : System Goldilocks Digest)
     ByteQueries.pinnedBatchQueries sys.fri.numQueries P.bounds.shards
 
 /-- The validity of a node of the family `k₀`: the family CertiFRI extracts from the log at the
-node's key commitment and decoded proof is a field witness whose stage-1 tuples are determined by
-the log (`ExtractedValidBytesField` at `θ = 569 / 1024`). -/
+node's key commitment and decoded proof has base-field tables satisfying the plain field statement,
+and its stage-1 tuples are determined by the log (`ExtractedFieldPlainBaseValidBytes` at
+`θ = 569 / 1024`). -/
 def keyGood (P : Profile) (k₀ : Key) (sys : System Goldilocks Digest) (T : FixedTrace Goldilocks)
     (l : Log ByteAns) (n : ByteNode) : Prop :=
-  ExtractedValidBytesField k₀ sys T P.bounds (569 / 1024) l (familyDigest k₀ n.1)
+  ExtractedFieldPlainBaseValidBytes k₀ sys T P.bounds (569 / 1024) l (familyDigest k₀ n.1)
     (pinnedBatchOf n.2.2)
 
 /-- **CertiFRI's keyed knowledge theorem as a `KeyedKnowledgeBound`.** -/
@@ -120,18 +123,20 @@ theorem keyedKnowledgeBound_v6_569 {P : Profile} {k₀ : Key} {sys : System Gold
     (hqpow : P.fri.queryPowBits = 20) (hcpow : P.fri.commitPowBits ≤ 64)
     (hadm : sys.admissible = true)
     (hpinOk : Admissible.pinningOk Goldilocks.order 3 5 P.bounds sys = true)
-    (hmainOk : Admissible.mainWidthOk sys = true) (s₀ : Digest) :
+    (hmainOk : Admissible.mainWidthOk sys = true)
+    (hplainC : Admissible.constraintsPlainOk sys = true) (s₀ : Digest) :
     ∃ (verifyM : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (hv : ComputesByteVerifier (fixedCheckOf P k₀ sys T) (nodeQueries P sys T) verifyM),
       KeyedKnowledgeBound (keygenRoot sys T) (fun d => encodeKey (keyWith k₀ d))
         (RomVerifier.ofComputes hv) (fun d (st : ByteStmt) => (d, pinnedBatchOf st.2.2))
         (fun G d (st : ByteStmt) =>
           P.verifyBytesPinnedOf G (encodeKey (keyWith k₀ d)) st.1 st.2.1 st.2.2 = true)
-        (fun l d (st : ByteStmt) => ExtractedValidBytesField k₀ sys T P.bounds (569 / 1024) l d
-          (pinnedBatchOf st.2.2))
+        (fun l d (st : ByteStmt) => ExtractedFieldPlainBaseValidBytes k₀ sys T P.bounds
+          (569 / 1024) l d (pinnedBatchOf st.2.2))
         (keyedBound P sys T) := by
-  obtain ⟨verifyM, hv, h⟩ := verifyBytesPinned_knowledgeField_v6_569_keyed_checked_unique hw hck
-    hks hT hma hbl hqn hqpow hcpow hadm hpinOk hmainOk s₀
+  obtain ⟨verifyM, hv, h⟩ :=
+    verifyBytesPinned_knowledgeField_v6_569_keyed_checked_unique_plain_field_base hw hck hks hT hma
+      hbl hqn hqpow hcpow hadm hpinOk hmainOk hplainC s₀
   exact ⟨verifyM, hv, h⟩
 
 /-- **Knowledge soundness of the node verifier of one generated key**, after its own key
@@ -144,7 +149,8 @@ theorem knowledgeSoundAfter_keyed_v6_569 {P : Profile} {k₀ : Key}
     (hqpow : P.fri.queryPowBits = 20) (hcpow : P.fri.commitPowBits ≤ 64)
     (hadm : sys.admissible = true)
     (hpinOk : Admissible.pinningOk Goldilocks.order 3 5 P.bounds sys = true)
-    (hmainOk : Admissible.mainWidthOk sys = true) (s₀ : Digest) :
+    (hmainOk : Admissible.mainWidthOk sys = true)
+    (hplainC : Admissible.constraintsPlainOk sys = true) (s₀ : Digest) :
     ∃ (verifyM : Digest × PinnedBatch → OracleComp ByteAns Bool)
       (hv : ComputesByteVerifier (fixedCheckOf P k₀ sys T) (nodeQueries P sys T) verifyM),
       KnowledgeSoundAfter (keygenRoot sys T) (fixedNodeVerifier P k₀ msgsOf hv)
@@ -152,7 +158,7 @@ theorem knowledgeSoundAfter_keyed_v6_569 {P : Profile} {k₀ : Key}
         fun Q => keyedBound P sys T
           (fixedRootQueries starkModel sys T + (Q + nodeQueries P sys T)) := by
   obtain ⟨verifyM, hv, h⟩ := keyedKnowledgeBound_v6_569 hw hck hks hT hma hbl hqn hqpow hcpow
-    hadm hpinOk hmainOk s₀
+    hadm hpinOk hmainOk hplainC s₀
   exact ⟨verifyM, hv, knowledgeSoundAfter_fixedNode P k₀ msgsOf hv
     (VerifyBytesPinnedKeyed.decodeKey_keyWith (Key.wireOk_spec hw) hck)
     (VerifyBytesPinnedKeyed.keyWith_toPinnedSystem hks) (queryBound_keygenRootComp .v6Batch sys T)
@@ -229,8 +235,8 @@ noncomputable def twoKeyErr (PA PV : Profile) (sysA sysV : System Goldilocks Dig
       (Q + nodeQueries PV sysV TV))
 
 /-- **The keyed bound for the IxVM key generated second**: the statement of
-`verifyBytesPinned_knowledgeField_v6_569_keyed_checked_unique` for the template `kV`, in the
-experiment that runs `twoKeySetup` (the aggregation key's generation, then the IxVM key's) before
+`verifyBytesPinned_knowledgeField_v6_569_keyed_checked_unique_plain_field_base` for the template
+`kV`, in the experiment that runs `twoKeySetup` (the aggregation key's generation, then the IxVM key's) before
 the adversary, with error `κV`. -/
 def VmKeyedBound (PV : Profile) (kV : Key) (sysA sysV : System Goldilocks Digest)
     (TA TV : FixedTrace Goldilocks) (κV : ℕ → ℝ) : Prop :=
@@ -240,8 +246,8 @@ def VmKeyedBound (PV : Profile) (kV : Key) (sysA sysV : System Goldilocks Digest
       (RomVerifier.ofComputes hvV) (fun k (st : ByteStmt) => (k.2, pinnedBatchOf st.2.2))
       (fun G k (st : ByteStmt) =>
         PV.verifyBytesPinnedOf G (encodeKey (keyWith kV k.2)) st.1 st.2.1 st.2.2 = true)
-      (fun l k (st : ByteStmt) => ExtractedValidBytesField kV sysV TV PV.bounds (569 / 1024) l k.2
-        (pinnedBatchOf st.2.2))
+      (fun l k (st : ByteStmt) => ExtractedFieldPlainBaseValidBytes kV sysV TV PV.bounds
+        (569 / 1024) l k.2 (pinnedBatchOf st.2.2))
       κV
 
 /-- The error of the IxVM key generated second at `Q` adversary queries: the keyed bound of its
@@ -251,7 +257,8 @@ noncomputable def vmKeyedErr (PV : Profile) (sysA sysV : System Goldilocks Diges
   keyedBound PV sysV TV (fixedRootQueries starkModel sysA TA + Q)
 
 /-- **CertiFRI's two-key theorem as `VmKeyedBound`**, under the hypotheses of
-`verifyBytesPinned_knowledgeField_v6_569_keyed_checked_unique` for the IxVM template. -/
+`verifyBytesPinned_knowledgeField_v6_569_keyed_checked_unique_plain_field_base` for the IxVM
+template. -/
 theorem vmKeyedBound_v6_569 {PV : Profile} {kV : Key} {sysV : System Goldilocks Digest}
     {TV : FixedTrace Goldilocks} (sysA : System Goldilocks Digest) (TA : FixedTrace Goldilocks)
     (hwV : kV.wireOk = true) (hckV : (keyWith kV default).check = true)
@@ -260,10 +267,12 @@ theorem vmKeyedBound_v6_569 {PV : Profile} {kV : Key} {sysV : System Goldilocks 
     (hqpowV : PV.fri.queryPowBits = 20) (hcpowV : PV.fri.commitPowBits ≤ 64)
     (hadmV : sysV.admissible = true)
     (hpinOkV : Admissible.pinningOk Goldilocks.order 3 5 PV.bounds sysV = true)
-    (hmainOkV : Admissible.mainWidthOk sysV = true) (s₀ : Digest) :
+    (hmainOkV : Admissible.mainWidthOk sysV = true)
+    (hplainCV : Admissible.constraintsPlainOk sysV = true) (s₀ : Digest) :
     VmKeyedBound PV kV sysA sysV TA TV (vmKeyedErr PV sysA sysV TA TV) := by
-  obtain ⟨vV, hvV, h⟩ := verifyBytesPinned_knowledgeField_v6_569_twoKey_checked_unique hwV hckV
-    hksV hTV hmaV hblV hqnV hqpowV hcpowV hadmV hpinOkV hmainOkV s₀ sysA TA
+  obtain ⟨vV, hvV, h⟩ :=
+    verifyBytesPinned_knowledgeField_v6_569_twoKey_checked_unique_plain_field_base hwV hckV hksV
+      hTV hmaV hblV hqnV hqpowV hcpowV hadmV hpinOkV hmainOkV hplainCV s₀ sysA TA
   exact ⟨vV, hvV, h⟩
 
 /-- **The tree bound for two generated keys.** There are computations of the two node checks
@@ -311,14 +320,15 @@ theorem twoKey_tree_not_good_le {PA PV : Profile} {kA kV : Key}
     (hqnA : 128 ≤ PA.fri.numQueries) (hqpowA : PA.fri.queryPowBits = 20)
     (hcpowA : PA.fri.commitPowBits ≤ 64) (hadmA : sysA.admissible = true)
     (hpinOkA : Admissible.pinningOk Goldilocks.order 3 5 PA.bounds sysA = true)
-    (hmainOkA : Admissible.mainWidthOk sysA = true) (s₀ : Digest)
+    (hmainOkA : Admissible.mainWidthOk sysA = true)
+    (hplainCA : Admissible.constraintsPlainOk sysA = true) (s₀ : Digest)
     (hwV : kV.wireOk = true) (hckV : (keyWith kV default).check = true)
     (hksV : (keyWith kV default).toPinnedSystem = some sysV) {κV : ℕ → ℝ}
     (hVM : VmKeyedBound PV kV sysA sysV TA TV κV) :
     TwoKeyTreeBound PA PV kA kV msgsOf sysA sysV TA TV κV := by
   unfold TwoKeyTreeBound
   obtain ⟨vA, hvA, hKA⟩ := keyedKnowledgeBound_v6_569 hwA hckA hksA hTA hmaA hblA hqnA hqpowA
-    hcpowA hadmA hpinOkA hmainOkA s₀
+    hcpowA hadmA hpinOkA hmainOkA hplainCA s₀
   obtain ⟨vV, hvV, hKV⟩ := hVM
   refine ⟨vA, hvA, vV, hvV, fun children calls b hC δ hH A adv Q hQ root d => ?_⟩
   have hSA : (keygenRoot sysA TA).QueryBound (fixedRootQueries starkModel sysA TA) :=
@@ -368,7 +378,8 @@ theorem ix_tree_not_good_le {kA kV : Key} {sysA sysV : System Goldilocks Digest}
     (hadmA : sysA.admissible = true)
     (hpinOkA : Admissible.pinningOk Goldilocks.order 3 5
       (Ix.Cert.MultiStark.Pinned.aiurProfile kA).bounds sysA = true)
-    (hmainOkA : Admissible.mainWidthOk sysA = true) (s₀ : Digest)
+    (hmainOkA : Admissible.mainWidthOk sysA = true)
+    (hplainCA : Admissible.constraintsPlainOk sysA = true) (s₀ : Digest)
     (hwV : kV.wireOk = true) (hckV : (keyWith kV default).check = true)
     (hksV : (keyWith kV default).toPinnedSystem = some sysV) (hTV : fixedTraceOk sysV TV = true)
     (hmaV : (Ix.Cert.MultiStark.Pinned.aiurProfile kV).multiArity = false)
@@ -379,13 +390,14 @@ theorem ix_tree_not_good_le {kA kV : Key} {sysA sysV : System Goldilocks Digest}
     (hadmV : sysV.admissible = true)
     (hpinOkV : Admissible.pinningOk Goldilocks.order 3 5
       (Ix.Cert.MultiStark.Pinned.aiurProfile kV).bounds sysV = true)
-    (hmainOkV : Admissible.mainWidthOk sysV = true) :
+    (hmainOkV : Admissible.mainWidthOk sysV = true)
+    (hplainCV : Admissible.constraintsPlainOk sysV = true) :
     TwoKeyTreeBound (Ix.Cert.MultiStark.Pinned.aiurProfile kA)
       (Ix.Cert.MultiStark.Pinned.aiurProfile kV) kA kV Ix.Cert.MultiStark.Pinned.proofMessagesBytes
       sysA sysV TA TV
       (vmKeyedErr (Ix.Cert.MultiStark.Pinned.aiurProfile kV) sysA sysV TA TV) :=
   twoKey_tree_not_good_le _ hwA hckA hksA hTA hmaA hblA hqnA hqpowA hcpowA hadmA hpinOkA hmainOkA
-    s₀ hwV hckV hksV (vmKeyedBound_v6_569 sysA TA hwV hckV hksV hTV hmaV hblV hqnV hqpowV hcpowV
-      hadmV hpinOkV hmainOkV s₀)
+    hplainCA s₀ hwV hckV hksV (vmKeyedBound_v6_569 sysA TA hwV hckV hksV hTV hmaV hblV hqnV hqpowV
+      hcpowV hadmV hpinOkV hmainOkV hplainCV s₀)
 
 end Ix.Cert.Aggr.RecursionPinned

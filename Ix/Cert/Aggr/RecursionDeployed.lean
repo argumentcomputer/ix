@@ -13,15 +13,15 @@ checks and has a pinned system `sys`, `T` has the shape `sys` asks for, the comm
 the root `FixedKeygen.fixedRoot sys T` recomputed from `T`, and `sys` and the profile pass
 `KeyChecks.pinnedSysOk` at the binary preset. The acceptance of `ix verify` (`ixVerifyAccepts`
 and `FixedTables.programFixedCheck`) on a key with fixed traces implies it with `plain = true`
-(`keyChecksPinnedImported_of_ixVerify`), and every `balance`/`plain` form implies the
-`false false` form the corollary takes (`keyChecksPinnedImported_false_false`).
+(`keyChecksPinnedImported_of_ixVerify`), the `false true` form the corollary takes; every
+`balance`/`plain` form implies the `false false` form (`keyChecksPinnedImported_false_false`).
 
 From that check on the decoded key `k` (`deployed_family`):
 
 * `k` carries the stage-1 pinning flag (it has a pinned system);
 * `k` is the member `keyWith k d₀` of its own family at the root `d₀ = fixedRoot sys T`, and its
   encoding decodes back to it;
-* the family checker `Profile.keyChecksPinned .binary k T false false` holds, and the template's
+* the family checker `Profile.keyChecksPinned .binary k T false true` holds, and the template's
   pinned system is `sys.withFixedCommit default`.
 
 The byte-level verifiers read key bytes only through `decodeKey`
@@ -114,15 +114,15 @@ theorem keyChecksPinnedImported_of_ixVerify
   exact ⟨⟨⟨⟨hw, hck⟩, hT⟩, hroot⟩, ⟨⟨⟨⟨rfl, hfri⟩, hadm⟩, hpinOk⟩, hmain⟩, hpl⟩
 
 /-- **The family hypotheses from the imported-key checker.** If `vk` decodes to `k` and
-`Profile.keyChecksPinnedImported .binary vk T false false` holds at the key's Aiur profile, then
+`Profile.keyChecksPinnedImported .binary vk T false true` holds at the key's Aiur profile, then
 `k` has a pinned system `sys` and the stage-1 pinning flag, commits to the root
 `d₀ = fixedRoot sys T`, is the member `keyWith k d₀` of its own family, reads back from its
 encoding, the byte-level verifiers read `vk` as `encodeKey k`, and `k` passes the family checker
-`Profile.keyChecksPinned .binary k T false false` with template system
+`Profile.keyChecksPinned .binary k T false true` with template system
 `sys.withFixedCommit default`. -/
 theorem deployed_family {vk : ByteArray} {k : Key} {T : FixedTrace Goldilocks}
     (hdec : decodeKey vk = some k)
-    (hchk : (aiurProfile k).keyChecksPinnedImported .binary vk T false false = true) :
+    (hchk : (aiurProfile k).keyChecksPinnedImported .binary vk T false true = true) :
     ∃ sys : System Goldilocks Digest, k.toPinnedSystem = some sys ∧
       k.params.stage1Pinning = true ∧
       k.preprocessedCommit = some #[FixedKeygen.fixedRoot sys T] ∧
@@ -132,7 +132,7 @@ theorem deployed_family {vk : ByteArray} {k : Key} {T : FixedTrace Goldilocks}
           proofBytes : ByteArray),
         P.verifyBytesPinnedOf G vk claimsBytes messagesBytes proofBytes =
           P.verifyBytesPinnedOf G (encodeKey k) claimsBytes messagesBytes proofBytes) ∧
-      (aiurProfile k).keyChecksPinned .binary k T false false = true ∧
+      (aiurProfile k).keyChecksPinned .binary k T false true = true ∧
       (templateKey k).toPinnedSystem = some (sys.withFixedCommit default) := by
   obtain ⟨k', sys, hd, hs, hw, hck, hT, hroot, hsys⟩ :=
     CertiFri.P3.KeyChecked.keyChecksPinnedImported_spec hchk
@@ -189,12 +189,12 @@ theorem twoKeySetup_keyed {kA kV : Key} {sysA sysV : System Goldilocks Digest}
 
 `vkA` and `vkV` are the deployed aggregation and IxVM key bytes, with fixed traces `TA`, `TV`.
 The hypotheses are the checks run on them: each decodes (`decodeKey`) and passes CertiFRI's
-imported-key checker `Profile.keyChecksPinnedImported .binary vk T false false` at its Aiur
+imported-key checker `Profile.keyChecksPinnedImported .binary vk T false true` at its Aiur
 profile. Then there are pinned systems `sysA`, `sysV` of the decoded keys such that:
 
 * each decoded key is the member of its own family at the root its bytes commit to, carries the
   stage-1 pinning flag, and passes the family hypotheses of `ix_aggregation_sound`
-  (`Profile.keyChecksPinned .binary k T false false`, template system `sys.withFixedCommit
+  (`Profile.keyChecksPinned .binary k T false true`, template system `sys.withFixedCommit
   default`);
 * on every run of the key generation whose log agrees with keyed BLAKE3, the generated keys are
   the decoded deployed keys;
@@ -205,22 +205,22 @@ profile. Then there are pinned systems `sysA`, `sysV` of the decoded keys such t
   `AggregateSourceRefines`, `RecursionSourceSound` and `InCircuitHashesAreOracleQueriesAfter`, for
   every adversary that runs after the key generation, reads both roots and makes at most `Q`
   queries, the probability that the root is accepted while some IxVM node at depth at most `d`
-  has a false statement is at most
+  has a false base-field statement (`¬ LeafHolds`) is at most
   `nodeBound b d · (∑ i, twoKeyErr i (NS + ((NS + (Q + N)) + N)) + δ (NS + (Q + N)))`. -/
 theorem ix_aggregation_sound_deployed {vkA vkV : ByteArray} {kA kV : Key}
     {TA TV : FixedTrace Goldilocks}
     (hdecA : decodeKey vkA = some kA)
-    (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false false = true)
+    (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
     (hdecV : decodeKey vkV = some kV)
-    (hchkV : (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false false = true)
+    (hchkV : (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true)
     (s₀ : Digest) :
     ∃ sysA sysV : System Goldilocks Digest,
     kA.toPinnedSystem = some sysA ∧ kV.toPinnedSystem = some sysV ∧
     kA.params.stage1Pinning = true ∧ kV.params.stage1Pinning = true ∧
     keyWith kA (FixedKeygen.fixedRoot sysA TA) = kA ∧
     keyWith kV (FixedKeygen.fixedRoot sysV TV) = kV ∧
-    (aiurProfile kA).keyChecksPinned .binary kA TA false false = true ∧
-    (aiurProfile kV).keyChecksPinned .binary kV TV false false = true ∧
+    (aiurProfile kA).keyChecksPinned .binary kA TA false true = true ∧
+    (aiurProfile kV).keyChecksPinned .binary kV TV false true = true ∧
     (templateKey kA).toPinnedSystem = some (sysA.withFixedCommit default) ∧
     (templateKey kV).toPinnedSystem = some (sysV.withFixedCommit default) ∧
     (∀ (k : Digest × Digest) (s : Log ByteAns),
@@ -277,17 +277,17 @@ theorem ix_aggregation_sound_deployed {vkA vkV : ByteArray} {kA kV : Key}
                 δ (NS + (Q + R.verifier.queries))) := by
   obtain ⟨sysA, hsA, hpinA, -, hkdA, -, hcongA, hchkA', htsA⟩ := deployed_family hdecA hchkA
   obtain ⟨sysV, hsV, hpinV, -, hkdV, -, hcongV, hchkV', htsV⟩ := deployed_family hdecV hchkV
-  obtain ⟨hwA, hckA, hksA, hTA, hmaA, hblA, hqnA, hqpowA, hcpowA, hadmA, hpinOkA, hmainOkA⟩ :=
-    checked_hyps hchkA' htsA
-  obtain ⟨hwV, hckV, hksV, hTV, hmaV, hblV, hqnV, hqpowV, hcpowV, hadmV, hpinOkV, hmainOkV⟩ :=
-    checked_hyps hchkV' htsV
+  obtain ⟨hwA, hckA, hksA, hTA, hmaA, hblA, hqnA, hqpowA, hcpowA, hadmA, hpinOkA, hmainOkA,
+    hplainCA⟩ := checked_hyps hchkA' htsA
+  obtain ⟨hwV, hckV, hksV, hTV, hmaV, hblV, hqnV, hqpowV, hcpowV, hadmV, hpinOkV, hmainOkV,
+    hplainCV⟩ := checked_hyps hchkV' htsV
   refine ⟨sysA, sysV, hsA, hsV, hpinA, hpinV, hkdA, hkdV, hchkA', hchkV', htsA, htsV,
     fun k s hk hG => twoKeySetup_keyed hkdA hkdV hk hG, aggregateDigest_eq,
     fun c p m h => (hcongA _ _ c _ p).symm.trans (verifyBatchBytes_pinnedOf hdecA hpinA h),
     fun c p m h => (hcongV _ _ c _ p).symm.trans (verifyBatchBytes_pinnedOf hdecV hpinV h), ?_⟩
   obtain ⟨vA, hvA, vV, hvV, H⟩ := ix_tree_not_good_le hwA hckA hksA hTA hmaA hblA hqnA hqpowA
-    hcpowA hadmA hpinOkA hmainOkA s₀ hwV hckV hksV hTV hmaV hblV hqnV hqpowV hcpowV hadmV hpinOkV
-    hmainOkV
+    hcpowA hadmA hpinOkA hmainOkA hplainCA s₀ hwV hckV hksV hTV hmaV hblV hqnV hqpowV hcpowV hadmV
+    hpinOkV hmainOkV hplainCV
   refine ⟨vA, hvA, vV, hvV, ?_⟩
   intro preparedA preparedR argsOf childrenOf callsOf children calls b R hAgg hRec δ hH A adv Q hQ
     root d _

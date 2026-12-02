@@ -7,7 +7,9 @@ import Ix.Cert.Aggr.RecursionSim
 /-! # Recursion soundness audit surface (`Ix.Cert.Aggr.RecursionAudit`)
 
 Pins the statement of the named recursion assumption (`InCircuitHashesAreOracleQueries`), the
-statement of the composition theorem (`prob_tree_not_good_le`), and the axioms of the theorems
+statement of the composition theorem (`prob_tree_not_good_le`), the statement of an IxVM leaf
+(`RecursionIx.LeafHolds`, CertiFRI's `BatchStatementHoldsFieldPlainBase`), and the axioms of the
+theorems
 of `Ix.Cert.Aggr.Recursion`, `RecursionBytes`, `RecursionKeys`, `RecursionPinned`,
 `RecursionIx` and `RecursionDeployed`: `[propext, Classical.choice, Quot.sound]` at most, no `sorry`, no custom
 axiom, no `native_decide`.
@@ -89,6 +91,24 @@ fun {X} {Y} [DecidableEq X] {Node} [(x : X) → Fintype (Y x)] R δ =>
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.RecursionPinned.ix_tree_not_good_le
 /-- info: 'Ix.Cert.Aggr.RecursionIx.circuitVerifies_of_aggregateSourceRefines' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.RecursionIx.circuitVerifies_of_aggregateSourceRefines
+section LeafStatement
+
+open Ix.Cert.Aggr.Recursion Ix.Cert.Aggr.RecursionIx
+open CertiFri.Exec.Stark CertiFri.P3 CertiFri.P3.ByteLinkPinned CertiFri.P3.Wire
+open CertiFri.Stark (System)
+
+/-- The statement of an IxVM leaf is CertiFRI's plain field statement with base-field tables. -/
+example (kV : Key) (sysV : System Goldilocks Digest) (TV : FixedTrace Goldilocks)
+    (n : ByteNode) :
+    LeafHolds kV sysV TV n =
+      BatchStatementHoldsFieldPlainBase GoldilocksExt3.starkModel sysV TV Goldilocks.toZMod
+        (Ix.Cert.MultiStark.Pinned.aiurProfile kV).bounds (pinnedBatchOf n.2.2).batch.preamble :=
+  rfl
+
+end LeafStatement
+
+/-- info: 'Ix.Cert.Aggr.RecursionIx.leafHolds_of_good' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.RecursionIx.leafHolds_of_good
 /-- info: 'Ix.Cert.Aggr.RecursionIx.checked_hyps' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.RecursionIx.checked_hyps
 /-- info: 'Ix.Cert.Aggr.RecursionIx.ix_aggregation_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/

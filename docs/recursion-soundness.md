@@ -10,7 +10,7 @@ assumption recursion rests on. The Lean statements are in `Ix/Cert/Aggr/Recursio
 
 **CertiFRI pin.** `lakefile.lean` requires `certifri` and `certifri-proofs` from the local URL
 `file:///home/sam/repos/CertiFRI.verified128` at commit
-`aa15c6dadc91e4eefde312aa3345d4dd156fa0df` (`aa15c6d`). That URL is for development only: once the
+`e397580b9db6043076d044a723b8d91466ce8049` (`e397580`). That URL is for development only: once the
 commit is pushed, both requires must return to `https://github.com/argumentcomputer/CertiFRI` at the same
 commit (and `lake update certifri certifri-proofs` rerun, for the root and `IxCCAiur` manifests).
 
@@ -27,7 +27,7 @@ the root statement assembled from them by the 19 aggregation shapes holds.
 
 | | Claim | Status |
 |---|---|---|
-| C1 | Acceptance of the root proof implies, in the random-oracle model, a valid witness (trace) for the aggregation key, read off the oracle log by a straight-line extractor | Soundness (a witness exists) is proved at the pinned CertiFRI commit (`Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_keyed_field`). Knowledge soundness with a straight-line extractor is proved at the pinned commit `aa15c6d`: for the aggregation key, generated first, by `verifyBytesPinned_knowledgeField_v6_569_keyed_checked_unique`; for the IxVM key, generated second, by `verifyBytesPinned_knowledgeField_v6_569_twoKey_checked_unique` (`Ix.Cert.Aggr.RecursionPinned.vmKeyedBound_v6_569`). |
+| C1 | Acceptance of the root proof implies, in the random-oracle model, a valid witness (trace) for the aggregation key, read off the oracle log by a straight-line extractor | Soundness (a witness exists) is proved at the pinned CertiFRI commit (`Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_keyed_field`). Knowledge soundness with a straight-line extractor and base-field tables is proved at the pinned commit `e397580`: for the aggregation key, generated first, by `verifyBytesPinned_knowledgeField_v6_569_keyed_checked_unique_plain_field_base`; for the IxVM key, generated second, by `verifyBytesPinned_knowledgeField_v6_569_twoKey_checked_unique_plain_field_base` (`Ix.Cert.Aggr.RecursionPinned.vmKeyedBound_v6_569`). |
 | C2 | A valid witness is an observed execution of `ix_aggr` | Proved from the lowered-system hypotheses (`Ix.Cert.Aggr.aggregated_root_sound_of_certifri`). |
 | C3 | That execution is a tree of the 19 shapes, with the child proofs each node verified (`AcceptedAggrTree`) | Not proved. `AcceptedAggrTree` is supplied by the caller in every `aggregated_root_*` theorem. |
 | C4 | Each in-circuit verification is a run of the Lean verifier on the child's bytes, with the circuit's BLAKE3 evaluations as answers, up to a BLAKE3 collision among the run's own inputs | Proved from `RecursionExecutionRefines` (`recursion_obs_refines_verifyBatch`); deriving that witness from the circuit (`RecursionSourceSound`) is not proved. |
@@ -121,27 +121,31 @@ Pr[root accepted ∧ ∃ IxVM node n at depth ≤ d of the extracted tree, ¬ Le
 
 with `NS` the query bound of the key generation, `N` that of the tree's verifier,
 `twoKeyErr true = keyedBound (aiurProfile kA) sysA TA (…)` (CertiFRI's keyed knowledge bound of
-`verifyBytesPinned_knowledgeField_v6_569_keyed_checked_unique`) and
+`verifyBytesPinned_knowledgeField_v6_569_keyed_checked_unique_plain_field_base`) and
 `twoKeyErr false = vmKeyedErr (aiurProfile kV) sysA sysV TA TV (…)`, where
 `vmKeyedErr … Q = keyedBound (aiurProfile kV) sysV TV (NT_A + Q)` is the bound of CertiFRI's
-two-key theorem `verifyBytesPinned_knowledgeField_v6_569_twoKey_checked_unique`.
-`LeafHolds` is `BatchStatementHoldsField` of the IxVM key's fixed traces at the leaf's decoded
-preamble: every constraint holds, the fixed columns are the fixed traces, and the lookup messages
-balance in the field against the claims.
+two-key theorem `verifyBytesPinned_knowledgeField_v6_569_twoKey_checked_unique_plain_field_base`.
+The base-field theorems have the bounds of their `Fp3` forms; they add the hypothesis
+`Admissible.constraintsPlainOk sys` and conclude the valid predicate
+`ExtractedFieldPlainBaseValidBytes`, whose `holds` is the base-field statement.
 
-This is an AIR-level statement over the cubic extension (`Fp3`): there exist trace polynomials
-over `GoldilocksExt3`. It is not yet the base-field statement that the IxVM bridge (C6) consumes.
-At `aa15c6d` CertiFRI has the base-field knowledge form for a key generated first
-(`verifyBytesPinned_knowledgeField_v6_569_keyed_checked_unique_plain_field_base`, valid predicate
-`ExtractedFieldPlainBaseValidBytes`), but no two-key form of it; the IxVM key is generated second,
-so `LeafHolds` stays the `Fp3` statement until CertiFRI states the two-key base-field theorem.
+`LeafHolds kV sysV TV n` is
+`BatchStatementHoldsFieldPlainBase starkModel sysV TV Goldilocks.toZMod (aiurProfile kV).bounds pre`
+at the leaf's decoded preamble `pre`: there are stage-1 tuples and tables over the base field
+`Goldilocks` for them whose fixed columns are the fixed traces, every constraint vanishes on every
+row of every table in `ZMod p`, and the lookup messages balance in the field against the claims.
+This is the statement `Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_imported_field_base_tight`
+concludes for one proof (`Ix/Cert/IxVMBridge/Imported.lean`), the form the IxVM bridge consumes,
+so a leaf statement of the tree composes with the bridge into the leaf facts of C6.
+`RecursionAudit` pins the definition (`LeafHolds … = BatchStatementHoldsFieldPlainBase …` by
+`rfl`).
 
 | Hypothesis | Kind |
 |---|---|
 | `InCircuitHashesAreOracleQueriesAfter (twoKeySetup …) R δ` | Named assumption |
 | `∀ k, (adv k).QueryBound Q` | Adversary class |
 | `keyOk kA`, `keyOk kV` | Runnable check: `Pinned.keyOk`, which `verifyBatchBytes` runs on every key |
-| `(aiurProfile kA).keyChecksPinned .binary kA TA false false`, same for `(kV, TV)` | Runnable check: CertiFRI's `Profile.keyChecksPinned` (wire and key checks of the template, `fixedTraceOk`, the binary preset's parameters, admissibility, pinning at `L = 5`, main width) |
+| `(aiurProfile kA).keyChecksPinned .binary kA TA false true`, same for `(kV, TV)` | Runnable check: CertiFRI's `Profile.keyChecksPinned` (wire and key checks of the template, `fixedTraceOk`, the binary preset's parameters, admissibility, pinning at `L = 5`, main width, and, from the `plain` flag, `Admissible.constraintsPlainOk`) |
 | `(templateKey kA).toPinnedSystem = some sysA`, same for `kV` | Runnable check: `Key.toPinnedSystem` on `Pinned.templateKey` |
 | `AggregateSourceRefines preparedA preparedR (IsAggrNode kA kV) R argsOf childrenOf callsOf b` | Open named Prop |
 | `RecursionSourceSound preparedR` | Open named Prop (`Ix/Cert/MultiStarkRefinement/EndToEnd.lean`) |
@@ -163,13 +167,14 @@ of the dispatching verifier (`ix_tree_not_good_le`).
 `Ix.Cert.Aggr.RecursionDeployed.ix_aggregation_sound_deployed` states the same bound for the
 deployed key bytes `vkA`, `vkV` with fixed traces `TA`, `TV`. Its key hypotheses are that each
 byte string decodes (`decodeKey vk = some k`) and passes CertiFRI's imported-key checker
-`(aiurProfile k).keyChecksPinnedImported .binary vk T false false` (any `balance`/`plain` flags
-imply this one, `keyChecksPinnedImported_false_false`). From these `deployed_family` derives
+`(aiurProfile k).keyChecksPinnedImported .binary vk T false true` (the `plain` flag adds
+`Admissible.constraintsPlainOk` of the key's system, which the base-field leaf statement needs).
+From these `deployed_family` derives
 every key hypothesis of `ix_aggregation_sound` except `keyOk`, which the corollary does not need:
 the stage-1 pinning flag (the decoded key has a pinned system `sys`), `keyWith k d₀ = k` at the
 root `d₀ = FixedKeygen.fixedRoot sys T` the key commits to
 (`VerifyBytesPinnedImported.keyWith_eq_self`), the family checker
-`Profile.keyChecksPinned .binary k T false false`, and the template's pinned system
+`Profile.keyChecksPinned .binary k T false true`, and the template's pinned system
 `sys.withFixedCommit default` (`VerifyBytesPinnedImported.toPinnedSystem_keyWith`,
 `VerifyBytesPinnedKeyed.keyWith_check`). Key generation against keyed BLAKE3 returns the deployed
 keys (`twoKeySetup_keyed`, from `rootIs_keygenRoot` and `FixedKeygenEq.fixedRoot_eq`), and
@@ -192,7 +197,7 @@ checks, `decodeKey` the key check, and `keyedPlainOk` the plain-constraint check
 | `InCircuitHashesAreOracleQueriesAfter (twoKeySetup (sysA.withFixedCommit default) TA …) R δ` | Named assumption |
 | `∀ k, (adv k).QueryBound Q` | Adversary class |
 | `decodeKey vkA = some kA`, `decodeKey vkV = some kV` | Runnable check: `CertiFri.P3.Wire.decodeKey`, which `verifyBatchBytes` and `ixVerifyAccepts` run on the key bytes |
-| `(aiurProfile kA).keyChecksPinnedImported .binary vkA TA false false`, same for `(vkV, kV, TV)` | Runnable check: CertiFRI's `Profile.keyChecksPinnedImported` (decoding, wire and key checks, `fixedTraceOk`, commitment equal to `FixedKeygen.fixedRoot sys T`, binary preset parameters, admissibility, pinning at `L = 5`, main width), evaluated on the deployed keys; implied by `ixVerifyAccepts` with `FixedTables.programFixedCheck`, which `ix verify` runs (`keyChecksPinnedImported_of_ixVerify`) |
+| `(aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true`, same for `(vkV, kV, TV)` | Runnable check: CertiFRI's `Profile.keyChecksPinnedImported` (decoding, wire and key checks, `fixedTraceOk`, commitment equal to `FixedKeygen.fixedRoot sys T`, binary preset parameters, admissibility, pinning at `L = 5`, main width, `Admissible.constraintsPlainOk`), evaluated on the deployed keys; implied by `ixVerifyAccepts` with `FixedTables.programFixedCheck`, which `ix verify` runs (`keyChecksPinnedImported_of_ixVerify`) |
 | `AggregateSourceRefines preparedA preparedR (IsAggrNode kA kV) R argsOf childrenOf callsOf b` | Open named Prop |
 | `RecursionSourceSound preparedR` | Open named Prop |
 
@@ -260,7 +265,7 @@ queries, not over proofs.
   verification has been made, so those queries are among the `Q`.
 * `knowledgeSound_of_sim`: the simultaneous form implies the per-output form at `κ (Q + N)`.
 
-CertiFRI proves only the per-output form at the pinned commit `aa15c6d`. The simultaneous keyed statement it needs is the
+CertiFRI proves only the per-output form at the pinned commit `e397580`. The simultaneous keyed statement it needs is the
 event `∃ att, att.1 = generated key ∧ Outcome (verifyM att) l true l ∧ ¬ ExtractedFieldPlainBaseValidBytes … l att.1 att.2`
 over `keyedAdversary k₀ sys T adv`. That needs an all-transcripts GoodLog statement at the ideal
 level, which is a new proof, not a re-instantiation of the single-attempt hybrids.
