@@ -39,13 +39,12 @@ namespace IxCC.X86.Exe
 def objectPartsForK (object : ByteArray) (exports : List String) : Except Error ObjectParts := do
   let some view := ELFRead.parseK object | throw .unreadableObject
   unless view.relocations.isEmpty do throw .relocations
-  unless view.rodata.isNone do throw .rodataUnsupported
   let some noteSection := view.sections[3]? | throw .unreadableObject
   let offsets ← exports.mapM fun symbol =>
     match ELF.symbolK? object symbol with
     | some offset => pure (symbol, offset)
     | none => throw (.missingExport symbol)
-  return { text := view.text, note := noteSection.data, offsets }
+  return { text := view.text, note := noteSection.data, offsets, rodata := normalizeRodata view.rodata }
 
 theorem objectPartsForK_eq (object : ByteArray) (exports : List String) :
     objectPartsForK object exports = objectPartsFor object exports := by
@@ -73,19 +72,41 @@ theorem callLandsK_eq (object bytes : ByteArray) (p : Placement) (c : Call) :
   rw [ELF.symbolK?_eq]
   rfl
 
+/-- `rodataMatches` over `ELFRead.sliceK` and `ELF.optBytesEq`. -/
+def rodataMatchesK (segments : List (Nat × Nat)) (parsed : ELFRead.View) (p : Placement) (bytes : ByteArray) : Bool :=
+  match parsed.rodata with
+  | none => !p.hasRodata
+  | some ro =>
+    if ro.size == 0 then !p.hasRodata
+    else
+      p.hasRodata && p.rodataOffset % 0x1000 == 0 && p.dataOffset % 0x1000 == 0 &&
+        decide (fileBase + p.fileSize ≤ rodataBase) &&
+        decide (rodataBase + alignUp ro.size 0x1000 ≤ dataBase) &&
+        segments.all (rodataApart ro.size) &&
+        ELF.optBytesEq (ELFRead.sliceK bytes p.rodataOffset p.rodataSize) (some ro)
+
+theorem rodataMatchesK_eq (segments : List (Nat × Nat)) (parsed : ELFRead.View) (p : Placement) (bytes : ByteArray) :
+    rodataMatchesK segments parsed p bytes = rodataMatches segments parsed p bytes := by
+  unfold rodataMatchesK rodataMatches
+  cases parsed.rodata with
+  | none => rfl
+  | some ro =>
+    simp only [ELF.optBytesEq_eq, ELFRead.sliceK_eq]
+
 /-- `checkFor` with the object read by `parseK`, the parts sliced by `sliceK` and compared as
 lists. -/
 def checkForK (f : Frame) (object : ByteArray) (pl : Plan) (bytes : ByteArray) : Bool :=
   let p := pl.placement
   match Read.parse bytes, ELFRead.parseK object with
   | some view, some parsed =>
-    view.header == expectedHeaderFor (programCount f.segments.length) p &&
+    view.header == expectedHeaderFor (programCountWith f.segments.length p.hasRodata) p &&
       view.programs == expectedProgramsFor f.segments p &&
       bytes.size == p.fileSize &&
       gapsZero bytes p &&
       ((parsed.sections[3]?).map (·.data)).any (fun note =>
         ELF.optBytesEq (ELFRead.sliceK bytes p.noteOffset p.noteSize) (some note)) &&
       ELF.optBytesEq (ELFRead.sliceK bytes p.textOffset p.textSize) (some parsed.text) &&
+      rodataMatchesK f.segments parsed p bytes &&
       ELF.optBytesEq (ELFRead.sliceK bytes p.dataOffset p.dataSize) (some (f.data (fileBase + p.dataOffset))) &&
       ELF.optBytesEq (ELFRead.sliceK bytes p.shellOffset p.shellSize) (some pl.shell) &&
       pl.calls.map (·.symbol) == f.exports &&
@@ -97,7 +118,7 @@ theorem checkForK_eq (f : Frame) (object : ByteArray) (pl : Plan) (bytes : ByteA
   unfold checkForK checkFor
   have hl : callLandsK object bytes pl.placement = callLands object bytes pl.placement :=
     funext (callLandsK_eq object bytes pl.placement)
-  simp only [ELFRead.parseK_eq, ELF.optBytesEq_eq, ELFRead.sliceK_eq, hl]
+  simp only [ELFRead.parseK_eq, ELF.optBytesEq_eq, ELFRead.sliceK_eq, rodataMatchesK_eq, hl]
   rfl
 
 /-- `checkWith` in kernel-evaluable style. -/
@@ -301,17 +322,25 @@ namespace IxCC.X86.Exe
 /-- `planFor` over the list encoder `Shell.encodeK`. -/
 def planForK (f : Frame) (parts : ObjectParts) : Except Error Plan := do
   unless segmentsOk f.segments do throw .segments
-  let noteOffset := headersSizeFor f.segments.length
+  let roSize := (parts.rodata.map ByteArray.size).getD 0
+  let hasRodata := decide (0 < roSize)
+  let noteOffset := headersSizeWith f.segments.length hasRodata
   let textOffset := alignUp (noteOffset + parts.note.size) 64
-  let dataOffset := alignUp (textOffset + parts.text.size) 8
+  let rodataOffset := rodataOffsetFor hasRodata (textOffset + parts.text.size)
+  let dataOffset := dataOffsetFor hasRodata (rodataOffset + roSize)
   let data := f.data (fileBase + dataOffset)
   let shellOffset := alignUp (dataOffset + data.size) 16
   let program := f.code (fileBase + dataOffset)
   let encoded ← (Shell.encodeK program).mapError Error.shell
   let placement : Placement :=
-    { noteOffset, noteSize := parts.note.size, textOffset, textSize := parts.text.size, dataOffset
-      dataSize := data.size, shellOffset, shellSize := encoded.text.size }
+    { noteOffset, noteSize := parts.note.size, textOffset, textSize := parts.text.size,
+      rodataOffset, rodataSize := roSize,
+      dataOffset, dataSize := data.size, shellOffset, shellSize := encoded.text.size }
   unless f.segments.all (apart placement.fileSize) do throw (.tooLarge placement.fileSize)
+  unless !hasRodata || (decide (fileBase + placement.fileSize ≤ rodataBase) &&
+      decide (rodataBase + alignUp roSize 0x1000 ≤ dataBase) &&
+      f.segments.all (rodataApart roSize)) do
+    throw (.tooLarge placement.fileSize)
   let mut text := encoded.text
   let mut calls := []
   for (field, symbol) in encoded.exportCalls do

@@ -77,32 +77,50 @@ def Input.frame (input : Input) : Frame where
   exports := [initSymbol, input.root]
   segments := input.layout.segments
 
-/-- Where each part of the file is. -/
+/-- Where each part of the file is. When the object carries a non-empty `.rodata`
+section, `rodataSize > 0` and `rodataOffset` is 4 KiB-aligned (page-congruent with
+`rodataBase`) between `.text` and the shell's `data`; otherwise `rodataSize = 0` and
+`rodataOffset = textOffset + textSize`. -/
 structure Placement where
   noteOffset : Nat
   noteSize : Nat
   textOffset : Nat
   textSize : Nat
+  rodataOffset : Nat := 0
+  rodataSize : Nat := 0
   dataOffset : Nat
   dataSize : Nat
   shellOffset : Nat
   shellSize : Nat
   deriving BEq, Repr, Inhabited
 
+/-- Whether this placement carries a non-empty `.rodata` `PT_LOAD` (`PF_R`) segment. -/
+def Placement.hasRodata (p : Placement) : Bool := decide (0 < p.rodataSize)
+
 def Placement.fileSize (p : Placement) : Nat := p.shellOffset + p.shellSize
 
 def alignUp (value alignment : Nat) : Nat := (value + alignment - 1) / alignment * alignment
 
 /-- The number of program headers of a frame with `segments` zero-filled
-segments: the file, the segments, the note and `PT_GNU_STACK`. -/
+segments and no `.rodata` `PT_LOAD`: the file, the segments, the note and `PT_GNU_STACK`. -/
 def programCount (segments : Nat) : Nat := 3 + segments
 
+/-- The number of program headers of a frame with `segments` zero-filled
+segments and an optional read-only `.rodata` `PT_LOAD` segment. -/
+def programCountWith (segments : Nat) (hasRodata : Bool) : Nat :=
+  programCount segments + if hasRodata then 1 else 0
+
 /-- The ELF header and the program headers of a frame with `segments`
-zero-filled segments. -/
+zero-filled segments (without `.rodata`). -/
 def headersSizeFor (segments : Nat) : Nat := 64 + programCount segments * 56
 
-/-- The ELF header and five program headers (the production frame's: file,
-stack, heap region, note, and `PT_GNU_STACK`). -/
+/-- The ELF header and the program headers of a frame with `segments`
+zero-filled segments and an optional `.rodata` `PT_LOAD` segment. -/
+def headersSizeWith (segments : Nat) (hasRodata : Bool) : Nat :=
+  64 + programCountWith segments hasRodata * 56
+
+/-- The ELF header and five program headers (the production frame's without `.rodata`:
+file, stack, heap region, note, and `PT_GNU_STACK`). -/
 def headersSize : Nat := 64 + 5 * 56
 
 /-- A shell call into the object. -/
@@ -115,10 +133,13 @@ structure Call where
   deriving BEq, Repr, Inhabited
 
 /-- The program headers of a frame with zero-filled `segments`, as (type,
-flags, offset, address, file size, memory size, alignment). -/
+flags, offset, address, file size, memory size, alignment). When `p.hasRodata`,
+a strictly read-only, non-executable `PT_LOAD` (`PF_R = 4`) maps
+`[p.rodataOffset, p.rodataOffset + p.rodataSize)` at `rodataBase`. -/
 def programHeadersFor (segments : List (Nat × Nat)) (p : Placement) :
     List (Nat × Nat × Nat × Nat × Nat × Nat × Nat) :=
   [(1, 5, 0, fileBase, p.fileSize, p.fileSize, 0x1000)] ++
+    (if p.hasRodata then [(1, 4, p.rodataOffset, rodataBase, p.rodataSize, p.rodataSize, 0x1000)] else []) ++
     segments.map (fun (address, size) => (1, 6, 0, address, 0, size, 0x1000)) ++
     [(4, 4, p.noteOffset, fileBase + p.noteOffset, p.noteSize, p.noteSize, 4),
      (0x6474e551, 6, 0, 0, 0, 0, 16)]
@@ -133,8 +154,8 @@ def headerBytesFor (count : Nat) (p : Placement) : List UInt8 :=
     le16 2 ++ le16 62 ++ le32 1 ++ le64 (fileBase + p.shellOffset) ++ le64 64 ++ le64 0 ++
     le32 0 ++ le16 64 ++ le16 56 ++ le16 count ++ le16 64 ++ le16 0 ++ le16 0
 
-/-- The production frame's ELF header (five program headers). -/
-def headerBytes (p : Placement) : List UInt8 := headerBytesFor 5 p
+/-- The production frame's ELF header (five program headers without `.rodata`, six with `.rodata`). -/
+def headerBytes (p : Placement) : List UInt8 := headerBytesFor (programCountWith 2 p.hasRodata) p
 
 def programHeaderBytes (h : Nat × Nat × Nat × Nat × Nat × Nat × Nat) : List UInt8 :=
   let (kind, flags, offset, address, fileSize, memorySize, alignment) := h
@@ -172,26 +193,30 @@ def Error.render : Error → String
   | .segments => "the zero-filled segments must be page-aligned, nonempty, in increasing order \
       without overlap, and below 2^47"
 
-/-- What the object gives the executable: its text, its note, and the offset
-in its text of each export the shell calls. -/
+/-- What the object gives the executable: its text, its note, the offset
+in its text of each export the shell calls, and its optional non-empty `.rodata` section. -/
 structure ObjectParts where
   text : ByteArray
   note : ByteArray
   offsets : List (String × Nat)
+  rodata : Option ByteArray := none
 
-/-- The object's parts for a frame calling `exports`. Fails closed if the
-object carries `.rodata` (standalone executables do not yet place or map
-`.rodata`). -/
+/-- Normalize an optional `.rodata` section: an empty section needs no `PT_LOAD`. -/
+def normalizeRodata : Option ByteArray → Option ByteArray
+  | some ro => if ro.size == 0 then none else some ro
+  | none => none
+
+/-- The object's parts for a frame calling `exports`. Preserves non-empty `.rodata`
+sections so standalone executables place and map them read-only at `rodataBase`. -/
 def objectPartsFor (object : ByteArray) (exports : List String) : Except Error ObjectParts := do
   let some view := ELFRead.parse object | throw .unreadableObject
   unless view.relocations.isEmpty do throw .relocations
-  unless view.rodata.isNone do throw .rodataUnsupported
   let some noteSection := view.sections[3]? | throw .unreadableObject
   let offsets ← exports.mapM fun symbol =>
     match ELF.symbol? object symbol with
     | some offset => pure (symbol, offset)
     | none => throw (.missingExport symbol)
-  return { text := view.text, note := noteSection.data, offsets }
+  return { text := view.text, note := noteSection.data, offsets, rodata := normalizeRodata view.rodata }
 
 /-- The object's parts for the production frame: `cx_init` and the root. -/
 def objectParts (object : ByteArray) (root : String) : Except Error ObjectParts :=
@@ -211,6 +236,11 @@ structure Plan where
 def apart (size : Nat) (segment : Nat × Nat) : Bool :=
   decide (fileBase + size ≤ segment.1) || decide (segment.1 + segment.2 ≤ fileBase)
 
+/-- The `.rodata` `PT_LOAD` (`alignUp roSize 0x1000` bytes mapped at `rodataBase`)
+and the segment `(address, n)` do not overlap. -/
+def rodataApart (roSize : Nat) (segment : Nat × Nat) : Bool :=
+  decide (rodataBase + alignUp roSize 0x1000 ≤ segment.1) || decide (segment.1 + segment.2 ≤ rodataBase)
+
 /-- The segments are page-aligned and nonempty, in increasing order without
 overlap, and end below `2^47`. -/
 def segmentsOk : List (Nat × Nat) → Bool
@@ -219,20 +249,38 @@ def segmentsOk : List (Nat × Nat) → Bool
   | (a, n) :: (b, m) :: rest =>
     a % 0x1000 == 0 && decide (0 < n) && decide (a + n ≤ b) && segmentsOk ((b, m) :: rest)
 
+/-- File offset of `.rodata` given whether `.rodata` is present and the end of `.text`. -/
+def rodataOffsetFor (hasRodata : Bool) (afterText : Nat) : Nat :=
+  if hasRodata then alignUp afterText 0x1000 else afterText
+
+/-- File offset of shell `data` given whether `.rodata` is present and the end of `.rodata`.
+When `.rodata` is present, `data` begins on the next 4 KiB page so `PT_LOAD[rodata]`'s
+tail page is strictly zero padding (`gapsZero`) and never overlaps shell data or code. -/
+def dataOffsetFor (hasRodata : Bool) (afterRodata : Nat) : Nat :=
+  if hasRodata then alignUp afterRodata 0x1000 else alignUp afterRodata 8
+
 /-- Lay out the executable of frame `f` (everything but the byte assembly). -/
 def planFor (f : Frame) (parts : ObjectParts) : Except Error Plan := do
   unless segmentsOk f.segments do throw .segments
-  let noteOffset := headersSizeFor f.segments.length
+  let roSize := (parts.rodata.map ByteArray.size).getD 0
+  let hasRodata := decide (0 < roSize)
+  let noteOffset := headersSizeWith f.segments.length hasRodata
   let textOffset := alignUp (noteOffset + parts.note.size) 64
-  let dataOffset := alignUp (textOffset + parts.text.size) 8
+  let rodataOffset := rodataOffsetFor hasRodata (textOffset + parts.text.size)
+  let dataOffset := dataOffsetFor hasRodata (rodataOffset + roSize)
   let data := f.data (fileBase + dataOffset)
   let shellOffset := alignUp (dataOffset + data.size) 16
   let program := f.code (fileBase + dataOffset)
   let encoded ← (Shell.encode program).mapError Error.shell
   let placement : Placement :=
-    { noteOffset, noteSize := parts.note.size, textOffset, textSize := parts.text.size, dataOffset
-      dataSize := data.size, shellOffset, shellSize := encoded.text.size }
+    { noteOffset, noteSize := parts.note.size, textOffset, textSize := parts.text.size,
+      rodataOffset, rodataSize := roSize,
+      dataOffset, dataSize := data.size, shellOffset, shellSize := encoded.text.size }
   unless f.segments.all (apart placement.fileSize) do throw (.tooLarge placement.fileSize)
+  unless !hasRodata || (decide (fileBase + placement.fileSize ≤ rodataBase) &&
+      decide (rodataBase + alignUp roSize 0x1000 ≤ dataBase) &&
+      f.segments.all (rodataApart roSize)) do
+    throw (.tooLarge placement.fileSize)
   let mut text := encoded.text
   let mut calls := []
   for (field, symbol) in encoded.exportCalls do
@@ -259,11 +307,14 @@ def padTo (bytes : List UInt8) (size : Nat) : List UInt8 := bytes ++ List.replic
 /-- The file's bytes, for frame `f`. -/
 def assembleFor (f : Frame) (parts : ObjectParts) (pl : Plan) : ByteArray :=
   let p := pl.placement
-  let headers := headerBytesFor (programCount f.segments.length) p ++
+  let headers := headerBytesFor (programCountWith f.segments.length p.hasRodata) p ++
     (programHeadersFor f.segments p).flatMap programHeaderBytes
   let withNote := padTo headers p.noteOffset ++ parts.note.toList
   let withText := padTo withNote p.textOffset ++ parts.text.toList
-  let withData := padTo withText p.dataOffset ++ (f.data (fileBase + p.dataOffset)).toList
+  let withRodata := match parts.rodata with
+    | some ro => if 0 < ro.size then padTo withText p.rodataOffset ++ ro.toList else withText
+    | none => withText
+  let withData := padTo withRodata p.dataOffset ++ (f.data (fileBase + p.dataOffset)).toList
   ⟨(padTo withData p.shellOffset ++ pl.shell.toList).toArray⟩
 
 /-- The production executable's bytes. -/

@@ -1,6 +1,7 @@
 import IxCCTests.Exe.Machine
 import IxCCTests.Exe.FoldGuard
 import IxCCTests.Exe.Cert
+import IxCCTests.Exe.RodataStream
 
 /-! Thin root of the `tests-exe` executable: the suite's parts, then the
 numeric state machines', the fold guard's (`fixtures/fold`), and the hardened
@@ -19,4 +20,5 @@ def main (args : List String) : IO UInt32 := do
   | _ =>
     IxCCTests.Exe.Suite.mainWith [("numeric state machines", IxCCTests.Exe.Machine.part),
       ("fold guard (fixtures/fold)", IxCCTests.Exe.FoldGuard.part),
-      ("hardened .ix.cert v1 & KF-4/FE-4", IxCCTests.Exe.Cert.part)] args
+      ("hardened .ix.cert v1 & KF-4/FE-4", IxCCTests.Exe.Cert.part),
+      (".rodata PF_R & streaming ByteArray shell", IxCCTests.Exe.RodataStream.part)] args

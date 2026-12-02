@@ -2547,11 +2547,19 @@ theorem checked_offsets_ge64 {f : Frame} {object : ByteArray} (c : Checked f obj
   obtain ⟨parts, -, hplan, -⟩ := c.valid
   have hp := planFor_facts hplan
   have hno : 64 ≤ c.plan.placement.noteOffset := by
-    rw [hp.noteOffset]; unfold headersSizeFor; omega
+    rw [hp.noteOffset]; unfold headersSizeWith; omega
   have ht : c.plan.placement.noteOffset + parts.note.size ≤ c.plan.placement.textOffset := by
     rw [hp.textOffset]; exact le_alignUp _ 64 (by decide)
-  have hd : c.plan.placement.textOffset + c.plan.placement.textSize ≤ c.plan.placement.dataOffset := by
-    rw [hp.dataOffset]; exact le_alignUp _ 8 (by decide)
+  have hro : c.plan.placement.textOffset + c.plan.placement.textSize ≤ c.plan.placement.rodataOffset := by
+    rw [hp.rodataOffset]; unfold rodataOffsetFor
+    split
+    · exact le_alignUp _ 0x1000 (by decide)
+    · exact Nat.le_refl _
+  have hd : c.plan.placement.rodataOffset + c.plan.placement.rodataSize ≤ c.plan.placement.dataOffset := by
+    rw [hp.dataOffset]; unfold dataOffsetFor
+    split
+    · exact le_alignUp _ 0x1000 (by decide)
+    · exact le_alignUp _ 8 (by decide)
   have hs : c.plan.placement.dataOffset + c.plan.placement.dataSize ≤ c.plan.placement.shellOffset := by
     rw [hp.shellOffset]; exact le_alignUp _ 16 (by decide)
   omega

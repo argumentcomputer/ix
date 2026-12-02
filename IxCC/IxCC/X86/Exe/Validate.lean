@@ -43,8 +43,9 @@ def expectedHeaderFor (count : Nat) (p : Placement) : ELFRead.Header :=
   ⟨⟨#[0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]⟩,
     2, 62, 1, fileBase + p.shellOffset, 64, 0, 0, 64, 56, count, 64, 0, 0⟩
 
-/-- The production frame's ELF header (five program headers). -/
-def expectedHeader (p : Placement) : ELFRead.Header := expectedHeaderFor 5 p
+/-- The production frame's ELF header (five program headers without `.rodata`, six with `.rodata`). -/
+def expectedHeader (p : Placement) : ELFRead.Header :=
+  expectedHeaderFor (programCountWith 2 p.hasRodata) p
 
 /-- The program headers of a frame with zero-filled `segments`, as the reader
 reads them. -/
@@ -63,8 +64,24 @@ def zerosBetween (bytes : ByteArray) (lo hi : Nat) : Bool :=
 /-- Every gap between the parts is zero. -/
 def gapsZero (bytes : ByteArray) (p : Placement) : Bool :=
   zerosBetween bytes (p.noteOffset + p.noteSize) p.textOffset &&
-    zerosBetween bytes (p.textOffset + p.textSize) p.dataOffset &&
+    zerosBetween bytes (p.textOffset + p.textSize) p.rodataOffset &&
+    zerosBetween bytes (p.rodataOffset + p.rodataSize) p.dataOffset &&
     zerosBetween bytes (p.dataOffset + p.dataSize) p.shellOffset
+
+/-- Check that `.rodata` placement and file bytes match the parsed object's `.rodata`
+section (and that `rodataBase` mapping is page-congruent and disjoint from `fileBase`,
+`dataBase`, and every segment in `segments`). -/
+def rodataMatches (segments : List (Nat × Nat)) (parsed : ELFRead.View) (p : Placement) (bytes : ByteArray) : Bool :=
+  match parsed.rodata with
+  | none => !p.hasRodata
+  | some ro =>
+    if ro.size == 0 then !p.hasRodata
+    else
+      p.hasRodata && p.rodataOffset % 0x1000 == 0 && p.dataOffset % 0x1000 == 0 &&
+        decide (fileBase + p.fileSize ≤ rodataBase) &&
+        decide (rodataBase + alignUp ro.size 0x1000 ≤ dataBase) &&
+        segments.all (rodataApart ro.size) &&
+        ELFRead.slice bytes p.rodataOffset p.rodataSize == some ro
 
 /-- Each call lands on its export's offset in the embedded text. -/
 def callLands (object : ByteArray) (bytes : ByteArray) (p : Placement) (c : Call) : Bool :=
@@ -77,27 +94,69 @@ def checkFor (f : Frame) (object : ByteArray) (pl : Plan) (bytes : ByteArray) : 
   let p := pl.placement
   match Read.parse bytes, ELFRead.parse object with
   | some view, some parsed =>
-    view.header == expectedHeaderFor (programCount f.segments.length) p &&
+    view.header == expectedHeaderFor (programCountWith f.segments.length p.hasRodata) p &&
       view.programs == expectedProgramsFor f.segments p &&
       bytes.size == p.fileSize &&
       gapsZero bytes p &&
       ((parsed.sections[3]?).map (·.data)).any (fun note => ELFRead.slice bytes p.noteOffset p.noteSize == some note) &&
       ELFRead.slice bytes p.textOffset p.textSize == some parsed.text &&
+      rodataMatches f.segments parsed p bytes &&
       ELFRead.slice bytes p.dataOffset p.dataSize == some (f.data (fileBase + p.dataOffset)) &&
       ELFRead.slice bytes p.shellOffset p.shellSize == some pl.shell &&
       pl.calls.map (·.symbol) == f.exports &&
       pl.calls.all (callLands object bytes p)
   | _, _ => false
 
+/-- What `rodataMatches` establishes for `segments`, `object`, `pl`, and `bytes`. -/
+def RodataValid (segments : List (Nat × Nat)) (object : ByteArray) (pl : Plan) (bytes : ByteArray) : Prop :=
+  ∀ parsed, ELFRead.parse object = some parsed →
+    match parsed.rodata with
+    | none => pl.placement.hasRodata = false
+    | some ro =>
+      if ro.size = 0 then pl.placement.hasRodata = false
+      else
+        pl.placement.hasRodata = true ∧
+        pl.placement.rodataOffset % 0x1000 = 0 ∧
+        pl.placement.dataOffset % 0x1000 = 0 ∧
+        fileBase + pl.placement.fileSize ≤ rodataBase ∧
+        rodataBase + alignUp ro.size 0x1000 ≤ dataBase ∧
+        segments.all (rodataApart ro.size) = true ∧
+        ELFRead.slice bytes pl.placement.rodataOffset pl.placement.rodataSize = some ro
+
+theorem rodataMatches_sound {segments : List (Nat × Nat)} {object : ByteArray} {parsed : ELFRead.View}
+    {pl : Plan} {bytes : ByteArray}
+    (ho : ELFRead.parse object = some parsed) (hr : rodataMatches segments parsed pl.placement bytes = true) :
+    RodataValid segments object pl bytes := by
+  intro parsed' ho'
+  rw [ho] at ho'
+  cases ho'
+  unfold rodataMatches at hr
+  cases hro : parsed.rodata with
+  | none =>
+    simp only [hro, Bool.not_eq_true'] at hr
+    exact hr
+  | some ro =>
+    simp only [hro] at hr
+    by_cases hsz : ro.size = 0
+    · simp only [hsz, beq_self_eq_true, ↓reduceIte, Bool.not_eq_true'] at hr
+      simp only [hsz, ↓reduceIte]
+      exact hr
+    · have hbeq : (ro.size == 0) = false := beq_false_of_ne hsz
+      simp only [hbeq, Bool.false_eq_true, ↓reduceIte, Bool.and_eq_true, beq_iff_eq,
+        decide_eq_true_eq] at hr
+      simp only [hsz, ↓reduceIte]
+      exact ⟨hr.1.1.1.1.1.1, hr.1.1.1.1.1.2, hr.1.1.1.1.2, hr.1.1.1.2, hr.1.1.2, hr.1.2, hr.2⟩
+
 /-- The facts `checkFor` establishes. -/
 structure FieldsFor (f : Frame) (object : ByteArray) (pl : Plan) (bytes : ByteArray) : Prop where
   header : ∃ view, Read.parse bytes = some view ∧
-    view.header = expectedHeaderFor (programCount f.segments.length) pl.placement ∧
+    view.header = expectedHeaderFor (programCountWith f.segments.length pl.placement.hasRodata) pl.placement ∧
     view.programs = expectedProgramsFor f.segments pl.placement
   size : bytes.size = pl.placement.fileSize
   gaps : gapsZero bytes pl.placement = true
   text : ∃ parsed, ELFRead.parse object = some parsed ∧
     ELFRead.slice bytes pl.placement.textOffset pl.placement.textSize = some parsed.text
+  rodata : RodataValid f.segments object pl bytes
   data : ELFRead.slice bytes pl.placement.dataOffset pl.placement.dataSize =
     some (f.data (fileBase + pl.placement.dataOffset))
   shell : ELFRead.slice bytes pl.placement.shellOffset pl.placement.shellSize = some pl.shell
@@ -111,8 +170,8 @@ theorem checkFor_sound {f : Frame} {object : ByteArray} {pl : Plan} {bytes : Byt
   split at h
   · rename_i view parsed hv ho
     simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at h
-    obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨hh, hp⟩, hs⟩, hg⟩, _⟩, ht⟩, hd⟩, hsh⟩, hc⟩, hl⟩ := h
-    refine ⟨⟨view, hv, hh, hp⟩, hs, hg, ⟨parsed, ho, ht⟩, hd, hsh, hc, ?_⟩
+    obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hh, hp⟩, hs⟩, hg⟩, _⟩, ht⟩, hro⟩, hd⟩, hsh⟩, hc⟩, hl⟩ := h
+    refine ⟨⟨view, hv, hh, hp⟩, hs, hg, ⟨parsed, ho, ht⟩, rodataMatches_sound ho hro, hd, hsh, hc, ?_⟩
     intro c hm
     have := hl c hm
     unfold callLands at this
@@ -126,7 +185,7 @@ theorem checkFor_sound {f : Frame} {object : ByteArray} {pl : Plan} {bytes : Byt
 def checkWith (input : Input) (pl : Plan) (bytes : ByteArray) : Bool :=
   checkFor input.frame input.object pl bytes
 
-/-- The facts `checkWith` establishes (retaining `gaps` and `data`, including
+/-- The facts `checkWith` establishes (retaining `gaps`, `rodata`, and `data`, including
 the seccomp BPF filter and messages, `BE-2`). -/
 structure Fields (input : Input) (pl : Plan) (bytes : ByteArray) : Prop where
   header : ∃ view, Read.parse bytes = some view ∧ view.header = expectedHeader pl.placement ∧
@@ -135,6 +194,7 @@ structure Fields (input : Input) (pl : Plan) (bytes : ByteArray) : Prop where
   gaps : gapsZero bytes pl.placement = true
   text : ∃ object, ELFRead.parse input.object = some object ∧
     ELFRead.slice bytes pl.placement.textOffset pl.placement.textSize = some object.text
+  rodata : RodataValid input.layout.segments input.object pl bytes
   data : ELFRead.slice bytes pl.placement.dataOffset pl.placement.dataSize =
     some (dataBytes input.arity (fileBase + pl.placement.dataOffset))
   shell : ELFRead.slice bytes pl.placement.shellOffset pl.placement.shellSize = some pl.shell
@@ -145,7 +205,7 @@ structure Fields (input : Input) (pl : Plan) (bytes : ByteArray) : Prop where
 theorem checkWith_sound {input : Input} {pl : Plan} {bytes : ByteArray}
     (h : checkWith input pl bytes = true) : Fields input pl bytes :=
   have hf := checkFor_sound h
-  ⟨hf.header, hf.size, hf.gaps, hf.text, hf.data, hf.shell, hf.calls, hf.lands⟩
+  ⟨hf.header, hf.size, hf.gaps, hf.text, hf.rodata, hf.data, hf.shell, hf.calls, hf.lands⟩
 
 /-- Where the export `symbol` of `object` is in a file placed by `p`: its
 offset in the object's text (`ELF.symbol?`) from the text's file offset. -/

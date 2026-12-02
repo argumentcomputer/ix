@@ -4096,10 +4096,20 @@
   "IxCCTests.Exe.Run":
   {"path": "IxCCTests/Exe/Run.lean",
    "imports": ["IxCCTests.Corpus.Run", "IxCCTests.Exe.Session", "IxCC.Cli"]},
+  "IxCCTests.Exe.RodataStream":
+  {"path": "IxCCTests/Exe/RodataStream.lean",
+   "imports":
+   ["IxCC.X86.Exe.ValidateK",
+    "IxCC.X86.Exe.StreamShell",
+    "IxCC.X86.ELF",
+    "IxCCTests.Exe.Run"]},
   "IxCCTests.Exe.Main":
   {"path": "IxCCTests/Exe/Main.lean",
    "imports":
-   ["IxCCTests.Exe.Machine", "IxCCTests.Exe.FoldGuard", "IxCCTests.Exe.Cert"]},
+   ["IxCCTests.Exe.Machine",
+    "IxCCTests.Exe.FoldGuard",
+    "IxCCTests.Exe.Cert",
+    "IxCCTests.Exe.RodataStream"]},
   "IxCCTests.Exe.MachineSessions":
   {"path": "IxCCTests/Exe/MachineSessions.lean", "imports": []},
   "IxCCTests.Exe.MachineProcess":
@@ -4351,6 +4361,10 @@
     "IxCC.Rt.Readback.Array",
     "IxCC.Lir.Semantics",
     "IxCC.Lir.WellFormed",
+    "IxCC.Lir.Opt.Gvn",
+    "IxCC.Lir.Opt.Check",
+    "IxCC.Xv.Select.Driver",
+    "IxCC.Xv.Semantics",
     "IxCC.X86.ELFRodata",
     "IxCC.X86.ELFWriteK",
     "IxCC.X86.ELFValidate",
@@ -4427,6 +4441,8 @@
   {"path": "IxCCTests/Array/RcLowerTest.lean",
    "imports":
    ["IxCC.Recheck.Rc.Produce",
+    "IxCC.Cfg.Rc.ArrayInline",
+    "IxCC.Rt.Rc.Array.Wrappers",
     "IxCC.Fir.Semantics",
     "IxCC.Anf.Semantics",
     "IxCCTests.Exe.Session"]},
@@ -5654,6 +5670,12 @@
   {"path": "IxCC/X86/Exe/Validate.lean",
    "imports":
    ["IxCC.X86.Exe.Write", "IxCC.X86.Exe.Read", "IxCC.X86.Exe.ShellCheck"]},
+  "IxCC.X86.Exe.StreamShell":
+  {"path": "IxCC/X86/Exe/StreamShell.lean",
+   "imports":
+   ["IxCC.X86.Exe.Validate",
+    "IxCC.X86.Exe.Process.Syscall",
+    "IxCC.X86.Exe.Process.Step"]},
   "IxCC.X86.Exe.ShellK":
   {"path": "IxCC/X86/Exe/ShellK.lean",
    "imports": ["IxCC.X86.Exe.Shell", "IxCC.X86.EncodeK"]},
@@ -5672,7 +5694,7 @@
    "imports": ["IxCC.X86.Exe.Process.Syscall", "IxCC.X86.Exe.Layout"]},
   "IxCC.X86.Exe.Process.Loaded":
   {"path": "IxCC/X86/Exe/Process/Loaded.lean",
-   "imports": ["IxCC.X86.Exe.Validate"]},
+   "imports": ["IxCC.X86.Exe.Validate", "IxCC.X86.ELFRodata"]},
   "IxCC.X86.Exe.Process":
   {"path": "IxCC/X86/Exe/Process.lean",
    "imports":
@@ -7601,6 +7623,9 @@
    ["IxCC.Rt.BigNat.Dispatch",
     "IxCC.Rt.BigNat.ProofProcs",
     "IxCC.Rt.Proof.OpsWord"]},
+  "IxCC.Rt.BigNat.LowerRepBigProof":
+  {"path": "IxCC/Rt/BigNat/LowerRepBigProof.lean",
+   "imports": ["IxCC.Rt.BigNat.LowerBigProof"]},
   "IxCC.Rt.BigNat.LowerBigProof":
   {"path": "IxCC/Rt/BigNat/LowerBigProof.lean",
    "imports":
@@ -10154,6 +10179,12 @@
     "IxCC.Cfg.Rc.Proof.Native.HeapInit",
     "IxCC.Backend.Proof.Exports",
     "IxCC.Fir.Proof.Mono"]},
+  "IxCC.Cfg.Rc.Proof.Array.Inline":
+  {"path": "IxCC/Cfg/Rc/Proof/Array/Inline.lean",
+   "imports":
+   ["IxCC.Cfg.Rc.ArrayInline",
+    "IxCC.Cfg.Rc.Proof.Inline",
+    "IxCC.Cfg.Rc.Proof.Array.Sound"]},
   "IxCC.Cfg.Rc.Proof.Array.ControlSteps":
   {"path": "IxCC/Cfg/Rc/Proof/Array/ControlSteps.lean",
    "imports":
@@ -10274,6 +10305,10 @@
     "IxCC.Rt.Switches",
     "IxCC.Rt.Rc.Array.Wrappers",
     "IxCC.Lir.WellFormed"]},
+  "IxCC.Cfg.Rc.ArrayInline":
+  {"path": "IxCC/Cfg/Rc/ArrayInline.lean",
+   "imports":
+   ["IxCC.Cfg.Rc.ArrayNative", "IxCC.Cfg.Rc.Inline", "IxCC.Cfg.Rc.Public"]},
   "IxCC.Cfg.Proof.Step":
   {"path": "IxCC/Cfg/Proof/Step.lean",
    "imports": ["IxCC.Cfg.Proof.Layout", "IxCC.Own.Proof.Unfold"]},

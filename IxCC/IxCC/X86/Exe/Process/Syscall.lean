@@ -137,4 +137,161 @@ inductive Syscall : ByteEval.State → Sys → Option ByteEval.State → Prop
   | other {s : ByteEval.State} {after : Option ByteEval.State} (h : ¬ Documented s) :
       Syscall s (.other (s.core.readReg .rax)) after
 
+/-! ## Streaming `ByteArray` I/O system calls (`read` + `write` + confinement)
+
+Extends the four-syscall specification above with Linux `read(fd, buf, count)` (syscall 0)
+while leaving `Sys`, `Documented`, and `Syscall` untouched so existing `--machine` and
+plain `--exe` shell proofs require zero churn. -/
+
+/-- Write `bs` into memory starting at `a`, leaving all addresses outside `[a, a + bs.length)`
+and all permission predicates unchanged. -/
+def writeBytes (m : Memory) (a : Word) : List UInt8 → Memory
+  | [] => m
+  | b :: rest => writeBytes { m with bytes := fun x => if x = a then b else m.bytes x } (a + 1) rest
+
+theorem writeBytes_nil (m : Memory) (a : Word) : writeBytes m a [] = m := rfl
+
+theorem writeBytes_perms (m : Memory) (a : Word) (bs : List UInt8) :
+    (writeBytes m a bs).readable = m.readable ∧ (writeBytes m a bs).writable = m.writable := by
+  induction bs generalizing m a with
+  | nil => exact ⟨rfl, rfl⟩
+  | cons b rest ih =>
+    exact ih _ _
+
+private theorem add_ofNat_succ (a : Word) (k : Nat) :
+    a + UInt64.ofNat (k + 1) = (a + 1) + UInt64.ofNat k := by
+  rw [Nat.add_comm k 1, UInt64.ofNat_add, ← UInt64.add_assoc]
+  rfl
+
+theorem writeBytes_out (m : Memory) (a : Word) (bs : List UInt8) (x : Word)
+    (hout : ∀ i < bs.length, x ≠ a + UInt64.ofNat i) :
+    (writeBytes m a bs).bytes x = m.bytes x := by
+  induction bs generalizing m a with
+  | nil => rfl
+  | cons b rest ih =>
+    have h0 : x ≠ a := by
+      simpa using hout 0 (Nat.zero_lt_succ _)
+    have hrest : ∀ i < rest.length, x ≠ (a + 1) + UInt64.ofNat i := by
+      intro i hi
+      have hne := hout (i + 1) (Nat.succ_lt_succ hi)
+      rw [add_ofNat_succ] at hne
+      exact hne
+    rw [writeBytes, ih _ _ hrest]
+    simp [h0]
+
+theorem writeBytes_in (m : Memory) (a : Word) (bs : List UInt8)
+    (hfit : a.toNat + bs.length < 2 ^ 64) {i : Nat} (hi : i < bs.length) :
+    (writeBytes m a bs).bytes (a + UInt64.ofNat i) = bs[i]'hi := by
+  induction bs generalizing m a i with
+  | nil => cases hi
+  | cons b rest ih =>
+    cases i with
+    | zero =>
+      simp only [writeBytes, show UInt64.ofNat 0 = 0 from rfl, UInt64.add_zero, List.getElem_cons_zero]
+      rw [writeBytes_out]
+      · simp
+      · intro j hj heq
+        have h1 : a.toNat = ((a + 1) + UInt64.ofNat j).toNat := congrArg UInt64.toNat heq
+        have h2 : ((a + 1) + UInt64.ofNat j).toNat = a.toNat + 1 + j := by
+          have ha1 : (a + 1).toNat = a.toNat + 1 := by
+            rw [UInt64.toNat_add]
+            change (a.toNat + 1) % 2 ^ 64 = a.toNat + 1
+            exact Nat.mod_eq_of_lt (by simp only [List.length_cons] at hfit; omega)
+          rw [UInt64.toNat_add, ha1,
+            UInt64.toNat_ofNat_of_lt' (by simp only [List.length_cons] at hfit; show j < 18446744073709551616; omega)]
+          exact Nat.mod_eq_of_lt (by simp only [List.length_cons] at hfit; omega)
+        omega
+    | succ k =>
+      have hk : k < rest.length := Nat.lt_of_succ_lt_succ hi
+      have haddr : a + UInt64.ofNat (k + 1) = (a + 1) + UInt64.ofNat k := add_ofNat_succ a k
+      have ha1 : (a + 1).toNat = a.toNat + 1 := by
+        rw [UInt64.toNat_add]
+        change (a.toNat + 1) % 2 ^ 64 = a.toNat + 1
+        exact Nat.mod_eq_of_lt (by simp only [List.length_cons] at hfit; omega)
+      have hfit' : (a + 1).toNat + rest.length < 2 ^ 64 := by
+        rw [ha1]; simp only [List.length_cons] at hfit; omega
+      rw [writeBytes, haddr, ih _ (a + 1) hfit' hk]
+      rfl
+
+theorem slice_writeBytes (m : Memory) (a : Word) (bs : List UInt8)
+    (hfit : a.toNat + bs.length < 2 ^ 64) :
+    slice (writeBytes m a bs) a bs.length = bs := by
+  apply List.ext_getElem
+  · simp [slice]
+  · intro i h1 h2
+    simp only [slice, List.getElem_map, List.getElem_range]
+    exact writeBytes_in m a bs hfit h2
+
+/-- Post-state of a system call that returns after updating memory (e.g. `read(2)`). -/
+def returnedWithMem (s : ByteEval.State) (mem : Memory) (result rcx r11 : Word)
+    (flags : ByteEval.Flags) : ByteEval.State :=
+  { core := { ((s.core.setReg .rax result).setReg .rcx rcx).setReg .r11 r11 with memory := mem }
+    rip := s.rip + 2
+    flags }
+
+/-- System call events for streaming `ByteArray` I/O executables: the four calls of `Sys`
+plus Linux `read(fd, buf, count)` (syscall 0). -/
+inductive IoSys where
+  | prctl (option arg2 result : Word)
+  | seccomp (operation flags args result : Word)
+  | read (fd count : Word) (bytes : List UInt8) (result : Word)
+  | write (fd : Word) (bytes : List UInt8) (result : Word)
+  | exit (status : Word)
+  | other (number : Word)
+  deriving DecidableEq, Repr
+
+/-- Embed a four-syscall `Sys` event into `IoSys`. -/
+def IoSys.ofSys : Sys → IoSys
+  | .prctl o a r => .prctl o a r
+  | .seccomp op fl a r => .seccomp op fl a r
+  | .write fd bs r => .write fd bs r
+  | .exit st => .exit st
+  | .other n => .other n
+
+/-- Calls documented by `IoSyscall`: `read` (`rax = 0`) plus `Documented`. -/
+def IoDocumented (s : ByteEval.State) : Prop :=
+  s.core.readReg .rax = 0 ∨ Documented s
+
+/-- **Linux x86-64 streaming I/O system call relation**: extends `Syscall` with
+`read(fd, buf, count)` (`rax = 0`, `read(2)`). On a non-negative result (`< 2^63`),
+`result ≤ count`, `bytes.length = result.toNat`, and `bytes` are written into
+`[buf, buf + result)` leaving all other bytes and permissions unchanged. On a negative
+`-errno` result (`≥ 2^63`), `bytes = []` and memory is unchanged. -/
+inductive IoSyscall : ByteEval.State → IoSys → Option ByteEval.State → Prop
+  | prctl {s : ByteEval.State} {result rcx r11 : Word} {flags : ByteEval.Flags}
+      (h : s.core.readReg .rax = 157) (hopt : s.core.readReg .rdi = prSetNoNewPrivs) :
+      IoSyscall s (.prctl (s.core.readReg .rdi) (s.core.readReg .rsi) result)
+        (some (returned s result rcx r11 flags))
+  | seccomp {s : ByteEval.State} {result rcx r11 : Word} {flags : ByteEval.Flags}
+      (h : s.core.readReg .rax = 317) (hop : s.core.readReg .rdi = seccompSetModeFilter)
+      (hflags : s.core.readReg .rsi = 0) :
+      IoSyscall s (.seccomp (s.core.readReg .rdi) (s.core.readReg .rsi) (s.core.readReg .rdx) result)
+        (some (returned s result rcx r11 flags))
+  | read {s : ByteEval.State} {bytes : List UInt8} {result rcx r11 : Word} {flags : ByteEval.Flags}
+      (h : s.core.readReg .rax = 0)
+      (hcount : result.toNat < 2 ^ 63 → result.toNat ≤ (s.core.readReg .rdx).toNat ∧ bytes.length = result.toNat)
+      (herr : 2 ^ 63 ≤ result.toNat → bytes = []) :
+      IoSyscall s (.read (s.core.readReg .rdi) (s.core.readReg .rdx) bytes result)
+        (some (returnedWithMem s (writeBytes s.core.memory (s.core.readReg .rsi) bytes) result rcx r11 flags))
+  | write {s : ByteEval.State} {result rcx r11 : Word} {flags : ByteEval.Flags}
+      (h : s.core.readReg .rax = 1)
+      (hcount : result.toNat < 2 ^ 63 → result.toNat ≤ (s.core.readReg .rdx).toNat) :
+      IoSyscall s (.write (s.core.readReg .rdi)
+        (slice s.core.memory (s.core.readReg .rsi) (s.core.readReg .rdx).toNat) result)
+        (some (returned s result rcx r11 flags))
+  | exit {s : ByteEval.State} (h : s.core.readReg .rax = 60) :
+      IoSyscall s (.exit (s.core.readReg .rdi)) none
+  | other {s : ByteEval.State} {after : Option ByteEval.State} (h : ¬ IoDocumented s) :
+      IoSyscall s (.other (s.core.readReg .rax)) after
+
+/-- Every documented four-syscall transition lifts to `IoSyscall`. -/
+theorem IoSyscall.ofSyscall {s : ByteEval.State} {ev : Sys} {after : Option ByteEval.State}
+    (hdoc : Documented s) (h : Syscall s ev after) : IoSyscall s (IoSys.ofSys ev) after := by
+  cases h with
+  | prctl ha ho => exact .prctl ha ho
+  | seccomp ha ho hf => exact .seccomp ha ho hf
+  | write ha hc => exact .write ha hc
+  | exit ha => exact .exit ha
+  | other hnd => exact absurd hdoc hnd
+
 end IxCC.X86.Exe.Process

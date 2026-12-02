@@ -4,6 +4,7 @@ public import Ix.AssumptionTree
 public import Ix.ClaimContext
 public import Ix.Cli.TableAdmission
 public import Ix.DynamicLink.Codec
+public import Ix.Cert.MultiStark.StarkKey
 
 /-! # The claims `ix verify` and `ix compress` accept by default
 
@@ -513,20 +514,21 @@ def refusalEvalDischargedClaim (pol : Policy) (claim : Ix.DynamicLink.EvalDischa
     | .checkEnv root => .checkEnv claim.ctx root claim.assumptions
   refusal pol stdClaim bindingDischarged assumptionsDischarged tableAdmitted
 
-@[extern "rs_stark_key_validate_v6"]
-opaque validateExternalVkBytesRaw (bytes : @& ByteArray) : IO ByteArray
-
-/-- Validate raw Protocol `v6` Multi-STARK external verifying key bytes on the host
-via `stark_key::from_bytes` before admitting a Shape-17 dynamic-link or Mode-3a
-linked-circuit claim (B3). Enforces canonical `vk_digest`, topological DAG, derived
-`max_constraint_degree`, blowup budget, `lookup_prefix_len`, `Stage2` isolation,
-preprocessed trailer, and full Protocol `v6` security floor, returning `Address.blake3 bytes`
-(the exact Shape-17 `ext_vk_addr` digest bound by `Aggregation.lean:1408`). -/
-def validateExternalVkBytes (bytes : ByteArray) : IO Address := do
-  let digest ← validateExternalVkBytesRaw bytes
+/-- Pure-Lean, zero-FFI Protocol `v6` Multi-STARK external verifying-key validator
+(`Ix.Cert.MultiStark.StarkKey.validateV6`). Enforces canonical `vk_digest`, topological DAG,
+derived `max_constraint_degree`, blowup budget, `lookup_prefix_len`, `Stage2` isolation,
+preprocessed trailer, and full Protocol `v6` security floor, returning the 32-byte BLAKE3
+content `Address` (the exact Shape-17 `ext_vk_addr` digest bound by `Aggregation.lean:1408`). -/
+def validateExternalVkBytesPure (bytes : ByteArray) : Except String Address := do
+  let digest ← Ix.Cert.MultiStark.StarkKey.validateV6 bytes
   if digest.size != 32 then
-    throw (IO.userError s!"vk: unexpected digest length {digest.size} (expected 32)")
+    throw s!"vk: unexpected digest length {digest.size} (expected 32)"
   pure ⟨digest⟩
+
+/-- Validate raw Protocol `v6` Multi-STARK external verifying key bytes purely in Lean
+(zero Rust FFI) before admitting a Shape-17 dynamic-link or Mode-3a linked-circuit claim (B3). -/
+def validateExternalVkBytes (bytes : ByteArray) : IO Address :=
+  IO.ofExcept (validateExternalVkBytesPure bytes)
 
 /-- Why `pol` refuses a validator `12`/`13` `LinkedClaim` (`linkedCircuits ≠ none`), if it does.
 Refused by default (`pol.allowedLinkedCircuits.isEmpty`) — even when `--allow-dynamic-circuit` is

@@ -760,8 +760,288 @@
       "bytes": [102, 144],
       "asm": "nop (66 90)",
       "flags": "unchanged"
+    },
+    {
+      "mnemonic": "mov",
+      "width": "w32",
+      "form": "MR",
+      "bytes": [137, 216],
+      "asm": "mov eax, ebx",
+      "rax_in": "0xffffffff00000000",
+      "rbx_in": "0x123456789abcdef0",
+      "rax_out": "0x000000009abcdef0",
+      "note": "32-bit write zero-extends upper 32 bits of rax",
+      "flags": "unchanged"
+    },
+    {
+      "mnemonic": "mov",
+      "width": "w8",
+      "form": "MR",
+      "bytes": [136, 216],
+      "asm": "mov al, bl",
+      "rax_in": "0x1122334455667788",
+      "rbx_in": "0x00000000000000aa",
+      "rax_out": "0x11223344556677aa",
+      "note": "8-bit write preserves upper 56 bits of rax",
+      "flags": "unchanged"
+    },
+    {
+      "mnemonic": "movzx",
+      "width": "w64",
+      "src": "w8",
+      "form": "RM",
+      "bytes": [72, 15, 182, 195],
+      "asm": "movzx rax, bl",
+      "rbx_in": "0xffffffffffffff80",
+      "rax_out": "0x0000000000000080",
+      "flags": "unchanged"
+    },
+    {
+      "mnemonic": "lea",
+      "width": "w64",
+      "form": "RM",
+      "bytes": [72, 141, 68, 219, 16],
+      "asm": "lea rax, [rbx + rbx*8 + 16]",
+      "rbx_in": "0x0000000000000004",
+      "rax_out": "0x0000000000000034",
+      "flags": "unchanged"
+    },
+    {
+      "mnemonic": "add",
+      "width": "w64",
+      "form": "MR",
+      "bytes": [72, 1, 216],
+      "asm": "add rax, rbx",
+      "rax_in": "0x7fffffffffffffff",
+      "rbx_in": "0x0000000000000001",
+      "rax_out": "0x8000000000000000",
+      "flags": { "cf": false, "zf": false, "sf": true, "of": true }
+    },
+    {
+      "mnemonic": "sub",
+      "width": "w64",
+      "form": "MR",
+      "bytes": [72, 41, 216],
+      "asm": "sub rax, rbx",
+      "rax_in": "0x0000000000000000",
+      "rbx_in": "0x0000000000000001",
+      "rax_out": "0xffffffffffffffff",
+      "flags": { "cf": true, "zf": false, "sf": true, "of": false }
+    },
+    {
+      "mnemonic": "and",
+      "width": "w64",
+      "form": "MR",
+      "bytes": [72, 33, 216],
+      "asm": "and rax, rbx",
+      "rax_in": "0xf0f0f0f0f0f0f0f0",
+      "rbx_in": "0x0f0f0f0f0f0f0f0f",
+      "rax_out": "0x0000000000000000",
+      "flags": { "cf": false, "zf": true, "sf": false, "of": false }
+    },
+    {
+      "mnemonic": "or",
+      "width": "w64",
+      "form": "MR",
+      "bytes": [72, 9, 216],
+      "asm": "or rax, rbx",
+      "rax_in": "0x8000000000000000",
+      "rbx_in": "0x0000000000000001",
+      "rax_out": "0x8000000000000001",
+      "flags": { "cf": false, "zf": false, "sf": true, "of": false }
+    },
+    {
+      "mnemonic": "xor",
+      "width": "w64",
+      "form": "MR",
+      "bytes": [72, 49, 192],
+      "asm": "xor rax, rax",
+      "rax_in": "0xdeadbeefcafebabe",
+      "rax_out": "0x0000000000000000",
+      "flags": { "cf": false, "zf": true, "sf": false, "of": false }
+    },
+    {
+      "mnemonic": "cmp",
+      "width": "w64",
+      "form": "MR",
+      "bytes": [72, 57, 216],
+      "asm": "cmp rax, rbx",
+      "rax_in": "0x0000000000000005",
+      "rbx_in": "0x0000000000000005",
+      "rax_out": "0x0000000000000005",
+      "flags": { "cf": false, "zf": true, "sf": false, "of": false }
+    },
+    {
+      "mnemonic": "test",
+      "width": "w64",
+      "form": "MR",
+      "bytes": [72, 133, 192],
+      "asm": "test rax, rax",
+      "rax_in": "0x8000000000000000",
+      "rax_out": "0x8000000000000000",
+      "flags": { "cf": false, "zf": false, "sf": true, "of": false }
+    },
+    {
+      "mnemonic": "shl",
+      "width": "w64",
+      "form": "MI",
+      "bytes": [72, 193, 224, 1],
+      "asm": "shl rax, 1",
+      "rax_in": "0x8000000000000001",
+      "rax_out": "0x0000000000000002",
+      "flags": { "cf": true, "zf": false, "sf": false, "of": true }
+    },
+    {
+      "mnemonic": "shr",
+      "width": "w64",
+      "form": "MI",
+      "bytes": [72, 193, 232, 1],
+      "asm": "shr rax, 1",
+      "rax_in": "0x8000000000000001",
+      "rax_out": "0x4000000000000000",
+      "flags": { "cf": true, "zf": false, "sf": false, "of": true }
+    },
+    {
+      "mnemonic": "sar",
+      "width": "w64",
+      "form": "MI",
+      "bytes": [72, 193, 248, 1],
+      "asm": "sar rax, 1",
+      "rax_in": "0x8000000000000001",
+      "rax_out": "0xc000000000000000",
+      "flags": { "cf": true, "zf": false, "sf": true, "of": false }
+    },
+    {
+      "mnemonic": "imul",
+      "width": "w64",
+      "form": "RM",
+      "bytes": [72, 15, 175, 195],
+      "asm": "imul rax, rbx",
+      "rax_in": "0x0000000100000000",
+      "rbx_in": "0x0000000100000000",
+      "rax_out": "0x0000000000000000",
+      "flags": { "cf": true, "of": true, "sf": "undefined", "zf": "undefined" }
+    },
+    {
+      "mnemonic": "div",
+      "width": "w64",
+      "form": "M",
+      "bytes": [72, 247, 243],
+      "asm": "div rbx",
+      "rdx_in": "0x0000000000000000",
+      "rax_in": "0x000000000000002b",
+      "rbx_in": "0x000000000000000a",
+      "rax_out": "0x0000000000000004",
+      "rdx_out": "0x0000000000000003",
+      "flags": "undefined"
+    },
+    {
+      "mnemonic": "setcc",
+      "condition": "eq",
+      "width": "w8",
+      "form": "M",
+      "bytes": [15, 148, 192],
+      "asm": "sete al",
+      "zf_in": true,
+      "rax_in": "0x1122334455667700",
+      "rax_out": "0x1122334455667701",
+      "flags": "unchanged"
+    },
+    {
+      "mnemonic": "cmovcc",
+      "condition": "ne",
+      "width": "w64",
+      "form": "RM",
+      "bytes": [72, 15, 69, 195],
+      "asm": "cmovne rax, rbx",
+      "zf_in": false,
+      "rax_in": "0x0000000000000001",
+      "rbx_in": "0x000000000000002a",
+      "rax_out": "0x000000000000002a",
+      "flags": "unchanged"
+    },
+    {
+      "mnemonic": "push",
+      "width": "w64",
+      "form": "O",
+      "bytes": [83],
+      "asm": "push rbx",
+      "rsp_in": "0x0000000010008000",
+      "rbx_in": "0x0102030405060708",
+      "rsp_out": "0x0000000010007ff8",
+      "mem_write": { "addr": "0x0000000010007ff8", "u64": "0x0102030405060708" },
+      "flags": "unchanged"
+    },
+    {
+      "mnemonic": "pop",
+      "width": "w64",
+      "form": "O",
+      "bytes": [91],
+      "asm": "pop rbx",
+      "rsp_in": "0x0000000010007ff8",
+      "mem_read": { "addr": "0x0000000010007ff8", "u64": "0x0102030405060708" },
+      "rsp_out": "0x0000000010008000",
+      "rbx_out": "0x0102030405060708",
+      "flags": "unchanged"
+    },
+    {
+      "mnemonic": "call",
+      "width": "w32",
+      "form": "D32",
+      "bytes": [232, 16, 0, 0, 0],
+      "asm": "call +16",
+      "rip_in": "0x0000000000401000",
+      "rsp_in": "0x0000000010008000",
+      "rip_out": "0x0000000000401015",
+      "rsp_out": "0x0000000010007ff8",
+      "mem_write": { "addr": "0x0000000010007ff8", "u64": "0x0000000000401005" }
+    },
+    {
+      "mnemonic": "ret",
+      "width": "w64",
+      "form": "ZO",
+      "bytes": [195],
+      "asm": "ret",
+      "rsp_in": "0x0000000010007ff8",
+      "mem_read": { "addr": "0x0000000010007ff8", "u64": "0x0000000000401005" },
+      "rsp_out": "0x0000000010008000",
+      "rip_out": "0x0000000000401005"
     }
   ],
+  "bridge_plan": {
+    "tracks": {
+      "track_a_lnsym": {
+        "name": "AWS LNSym (native Lean 4 x86-64 semantics derived from s2n-bignum)",
+        "toolchain_requirement": "Lean 4.34.1 only (no OCaml/opam/Sail/Z3 dependency)",
+        "s1_artifact": "Pin awslabs/LNSym rev in lakefile.lean + RefState abstraction",
+        "s2_theorem_shape": "RefRel s r -> ByteEval.step img base s = .ok s' -> exists r', LNSym.step r = .ok r' /\\ RefRel s' r'"
+      },
+      "track_b_sail": {
+        "name": "sail-x86-from-acl2 via sail_lean_backend + lean-sail",
+        "pinned_snapshot": "0c6c023dccc7c20d8d9dbfc481f01d9bb49d62bf",
+        "toolchain_requirement": "Nix-pinned sail >= 0.19 + lean-sail compatible with Lean 4.34.1",
+        "s0_artifact": "C-emulator differential harness over all 34 reference_vectors + randomized row corpus",
+        "s1_artifact": "Reproducibly generated Lean 4 model checked by Lean 4.34.1 kernel"
+      }
+    },
+    "state_relation": {
+      "name": "RefRel",
+      "components": [
+        "gpr_eq: all 16 64-bit GPRs match exactly",
+        "rip_eq: byte RIP matches exactly",
+        "flags_refines: every Some b in ByteEval.Flags.{cf,zf,sf,of} equals reference flag bit; None admits any bit (IMUL SF/ZF, multi-bit shift OF, DIV flags)",
+        "mem_eq: canonical user-space bytes (< 2^47) agree on mapped readable/writable addresses",
+        "fault_refines: non-canonical access, unmapped/RO write fault, or DIV #DE maps to ByteEval.step = .error"
+      ]
+    },
+    "s2_waves": [
+      { "wave": 1, "rows": 27, "mnemonics": ["mov", "movzx", "movsx", "movsxd", "lea", "push", "pop"] },
+      { "wave": 2, "rows": 116, "mnemonics": ["add", "or", "and", "sub", "xor", "cmp", "adc", "sbb", "not", "neg", "test"] },
+      { "wave": 3, "rows": 48, "mnemonics": ["shl", "shr", "sar", "rol", "ror", "bswap", "bsr"] },
+      { "wave": 4, "rows": 70, "mnemonics": ["imul", "mul", "div", "setcc", "cmovcc"] },
+      { "wave": 5, "rows": 27, "mnemonics": ["call", "jmp", "jcc", "ret", "nop (multi-byte)"] }
+    ]
+  },
   "adapter_route": {
     "compiler": "https://github.com/rems-project/sail",
     "backend": "sail_lean_backend",

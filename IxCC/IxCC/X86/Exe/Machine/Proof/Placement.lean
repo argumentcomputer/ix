@@ -23,10 +23,17 @@ every segment, and where each part is. -/
 structure PlanFacts (f : Frame) (parts : ObjectParts) (pl : Plan) : Prop where
   segments : segmentsOk f.segments = true
   apart : f.segments.all (apart pl.placement.fileSize) = true
-  noteOffset : pl.placement.noteOffset = headersSizeFor f.segments.length
+  noteOffset : pl.placement.noteOffset =
+    headersSizeWith f.segments.length (decide (0 < (parts.rodata.map ByteArray.size).getD 0))
   textOffset : pl.placement.textOffset = alignUp (pl.placement.noteOffset + parts.note.size) 64
   textSize : pl.placement.textSize = parts.text.size
-  dataOffset : pl.placement.dataOffset = alignUp (pl.placement.textOffset + pl.placement.textSize) 8
+  rodataOffset : pl.placement.rodataOffset =
+    rodataOffsetFor (decide (0 < (parts.rodata.map ByteArray.size).getD 0))
+      (pl.placement.textOffset + pl.placement.textSize)
+  rodataSize : pl.placement.rodataSize = (parts.rodata.map ByteArray.size).getD 0
+  dataOffset : pl.placement.dataOffset =
+    dataOffsetFor (decide (0 < (parts.rodata.map ByteArray.size).getD 0))
+      (pl.placement.rodataOffset + pl.placement.rodataSize)
   dataSize : pl.placement.dataSize = (f.data (fileBase + pl.placement.dataOffset)).size
   shellOffset : pl.placement.shellOffset = alignUp (pl.placement.dataOffset + pl.placement.dataSize) 16
 
@@ -42,9 +49,11 @@ theorem planFor_facts {f : Frame} {parts : ObjectParts} {pl : Plan} (h : planFor
       split at h
       · rename_i happ
         split at h
+        · split at h
+          · cases h
+          · cases h
+            exact ⟨hseg, happ, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
         · cases h
-        · cases h
-          exact ⟨hseg, happ, rfl, rfl, rfl, rfl, rfl, rfl⟩
       · cases h
   · cases h
 
@@ -110,9 +119,18 @@ theorem fileFacts {L : Layout} {step : String} {object : ByteArray} (c : Checked
   have hd : dataBase = 268435456 := rfl
   have hfb : fileBase = 4194304 := rfl
   have hsh : c.plan.placement.shellOffset + c.plan.placement.shellSize = c.plan.placement.fileSize := rfl
-  have h1 := le_alignUp (c.plan.placement.textOffset + c.plan.placement.textSize) 8 (by decide)
+  have h1a : c.plan.placement.textOffset + c.plan.placement.textSize ≤ c.plan.placement.rodataOffset := by
+    rw [hp.rodataOffset]; unfold rodataOffsetFor
+    split
+    · exact le_alignUp _ 0x1000 (by decide)
+    · exact Nat.le_refl _
+  have h1b : c.plan.placement.rodataOffset + c.plan.placement.rodataSize ≤ c.plan.placement.dataOffset := by
+    rw [hp.dataOffset]; unfold dataOffsetFor
+    split
+    · exact le_alignUp _ 0x1000 (by decide)
+    · exact le_alignUp _ 8 (by decide)
+  have h1 : c.plan.placement.textOffset + c.plan.placement.textSize ≤ c.plan.placement.dataOffset := by omega
   have h2 := le_alignUp (c.plan.placement.dataOffset + c.plan.placement.dataSize) 16 (by decide)
-  rw [← hp.dataOffset] at h1
   rw [← hp.shellOffset] at h2
   refine ⟨hf.size, ?_, h1, h2, ⟨parsed, hparse, htsize, htext⟩, ⟨hdsize, hdata⟩, by omega, by omega, by omega⟩
   rcases happ.1 with h | h <;> omega
