@@ -336,19 +336,15 @@ theorem runCertifiedKernelTrie_envModelT_facts (V : Type w) [SetTheory V]
       dsimp only at hchk
       rw [addedRecCtorsOkIdx_empty_false_pg] at hchk
       simp only [Bool.false_eq_true, ↓reduceIte] at hchk
-      change (match checkDeclsTrieFinalLoop claimKernelFuel pre ev
-          (mkFinalEnv (mkFinalTrie planned) 0, 0, Env.empty) ds with
-        | SilentM.error _ => SilentM.error ()
-        | SilentM.ok (ctx', limit', env') =>
-          if Nat.beq limit' (0 + planned.length) then SilentM.ok (ctx', env')
-          else SilentM.error ()) = (SilentM.ok res0 : SilentM .anon (FinalEnv .anon × Env .anon)) at hchk
+      have hmkEq : mkFinalTrieFrom (Env.empty (md := .anon)) planned = mkFinalTrie planned := rfl
+      have hlen0 : (Env.empty (md := .anon)).consts.length = 0 := rfl
+      rw [hmkEq, hlen0, Nat.zero_add] at hchk
       cases hl : checkDeclsTrieFinalLoop claimKernelFuel pre ev
           (mkFinalEnv (mkFinalTrie planned) 0, 0, Env.empty) ds with
-      | error _ => rw [hl] at hchk; exact nomatch hchk
+      | error _ => simp only [hl] at hchk; exact nomatch hchk
       | ok st1 =>
         obtain ⟨ctx', limit', env'⟩ := st1
-        rw [hl] at hchk; dsimp only at hchk
-        rw [Nat.zero_add] at hchk
+        simp only [hl] at hchk
         by_cases hlim : Nat.beq limit' planned.length = true
         · simp only [hlim, ↓reduceIte] at hchk
           obtain rfl := SilentM.ok.inj hchk
