@@ -2509,7 +2509,7 @@ claimed seed of every shard. -/
 theorem ixvmC_partition_glued_of_runOk (V : Type w) [Ix.Kernel.SetTheory V]
     {bindRef : ByteArray} {b : Address} {shardSpecs : List (ByteArray × Ix.Claim)}
     (hBindDe : Ix.Claim.de bindRef =
-      .ok (.binding (IxCCAiur.IxVM.WireLift.addressOfDigestWords IxCCAiur.IxVM.Wire.specDigestWords) b))
+      .ok (.binding (IxCCAiur.IxVM.Wire.addressOfDigestWords IxCCAiur.IxVM.Wire.specDigestWords) b))
     (hBindRun : ∃ bindBlobs, IxVMLeafRunOk V (Address.blake3Pure bindRef) bindBlobs)
     (hShards : ∀ pr ∈ shardSpecs,
       Ix.Claim.de pr.1 = .ok pr.2 ∧
@@ -2629,7 +2629,7 @@ theorem ixvmC_compiled_partition_glued_sound (V : Type w) [Ix.Kernel.SetTheory V
       bindSlope bindSlack ptrSlope ptrSlack)
     {bindRef : ByteArray} {b : Address} {shardSpecs : List (ByteArray × Ix.Claim)}
     (hBindDe : Ix.Claim.de bindRef =
-      .ok (.binding (IxCCAiur.IxVM.WireLift.addressOfDigestWords IxCCAiur.IxVM.Wire.specDigestWords) b))
+      .ok (.binding (IxCCAiur.IxVM.Wire.addressOfDigestWords IxCCAiur.IxVM.Wire.specDigestWords) b))
     (hBindAcc : Ix.Cert.Aggr.CompiledLeaf.CompiledLeafAccepted cfg (Address.blake3Pure bindRef))
     (hShardsAcc : ∀ pr ∈ shardSpecs,
       Ix.Claim.de pr.1 = .ok pr.2 ∧
