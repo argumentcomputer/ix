@@ -696,6 +696,7 @@ def isFormalOnlyModule (m : Lean.Name) : Bool :=
   m == `Ix.IxVM.ConsistencyAudit ||
   s.startsWith "Ix.Cert.MultiStark." ||
   s.startsWith "Ix.Cert.MultiStarkRefinement." ||
+  s.startsWith "Ix.Cert.MultiStarkSource." ||
   s.startsWith "Ix.Cert.Aggr." ||
   s.startsWith "Ix.Cert.Compression." ||
   s.startsWith "Ix.Cert.AiurCompression." ||
