@@ -103,3 +103,30 @@ proof connects them yet) and that the traces' fixed rows are the committed fixed
 The plan's own certificates (`checkDepthPlan`, enables, distinct names), which the exporter runs
 and fails closed on; `Source.ClaimsCovered` above; and the parameters' admissibility
 (`keyedBaseOk`, `keyedPlainOk`, `queryPowBits = 20`), which are separate runtime checks.
+
+## Regenerating the pins
+
+The pins in `tools/formal-aiur.keys` predate key layout v7 and the latest MultiStark programs, so
+`check-formal-keys` fails until they are regenerated. Regeneration runs the Rust key builder,
+which needs the `ix_rs` static library:
+
+```sh
+# 1. Build the Rust side and the pin-file generator. In a checkout without `target/`
+#    this is a cold `cargo build --release` of the `ix_rs` crate graph (Lake drives
+#    it as a dependency of the `formal-keys` executable), and the build directory
+#    takes several GB of disk.
+lake build formal-keys
+
+# 2. Regenerate the pin file from the Rust keys, then require the keys Lean computes
+#    from the program sources to have the same digests. The Lean half runs
+#    `Tests/Ix/KeyParity.lean pins` in the interpreter and takes tens of minutes
+#    for the three programs, most of it the fixed-table commitment.
+lake env lean --run Scripts/CheckFormalKeys.lean --update
+
+# 3. Review the diff of tools/formal-aiur.keys and commit it on its own.
+git diff tools/formal-aiur.keys
+```
+
+The update fails, leaving the gate red, if a Lean key differs from the Rust key. In that case
+`lake env lean --run Tests/Ix/KeyParity.lean source <ixvm|verifier|aggregation> <rust.key>`
+reports the first differing circuit and node.
