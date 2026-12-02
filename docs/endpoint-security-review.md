@@ -546,19 +546,25 @@ collision exists". A BLAKE3 collision exists by pigeonhole
 theorems `l3_ixcc_compiled_chain_sound_*` that conclude "escape or soundness"
 say nothing.
 
-The same pattern of a closed existential over collisions appears in:
-
-- `CompressWrapSpec.lean`: the statement-digest binding lemma, and
-  `compressWrapAccepted_statement_unique_or_collision`;
-- `KzgPairingSpec.lean`: `blake3Hash_eq_prefix_binds` and
-  `computePackedKeyDigest_binds_vk_and_fixed`.
-
-The EvalAbi binding lemmas in `IxCCAiur/IxCCAiur/EvalAbi.lean` and
-`IxCCAiur/IxCCAiur/Audit.lean` state second-preimage existentials for a fixed
-address. Those are not provably true, but they are not events of a run either.
-
 Escape clauses have to name the values the run produced, and be bounded as
-events of the experiment.
+events of the experiment. The binding lemmas below are stated that way:
+
+- `CompressWrapSpec.lean`: `computeStatementDigest_injective_or_collision` and
+  `compressWrapAccepted_statement_unique_or_collision` escape through
+  `StatementDigestCollision k₁ c₁ k₂ c₂`, a collision among the statement
+  preimages, key bytes or claims bytes of the two pairs hashed.
+- `KzgPairingSpec.lean`: `blake3Hash_eq_prefix_binds` escapes through a
+  collision between its two hashed inputs, and
+  `computePackedKeyDigest_binds_vk_and_fixed` through a collision between
+  `packedKeyDigestPreimage c cs₁ fx₁` and `packedKeyDigestPreimage c cs₂ fx₂`.
+- `IxCCAiur/IxCCAiur/EvalAbi.lean`: the escape is a collision between the
+  committed input constant and the input stream the accepted wrapper read
+  (`EvalAbiWitnessStreams`); `evalAbi_deterministic_output` takes the streams of
+  both runs and names them.
+- `Ix/Cert/AiurCompression/EndToEnd.lean`: `Bn254AiurEscape` is indexed by a
+  run `Bn254AiurRun acc gaps` (the stage executions extracted from the outer
+  witness), and `aiur_compression_l3_bn254_sound` holds for every run;
+  `Bn254AiurRun.nonempty` shows runs exist.
 
 ## Open items
 
