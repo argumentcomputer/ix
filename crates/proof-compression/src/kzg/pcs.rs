@@ -981,7 +981,9 @@ impl<C: KzgCurve> KzgPcs<C> {
         }
         all_equal
       })
-      .reduce(|| true, |a, b| a && b);
+      .collect::<Vec<bool>>()
+      .into_iter()
+      .all(core::convert::identity);
     is_constant.then_some(first)
   }
 

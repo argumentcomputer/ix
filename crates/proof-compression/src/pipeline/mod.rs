@@ -409,7 +409,8 @@ mod tests {
     )
     .unwrap();
     assert!(bls.contains("bls12-381"));
-    assert!(bls.contains("~126–128b classical / 0b PQ"));
+    assert!(bls.contains("~113.44b Cheon q-SDH"));
+    assert!(bls.contains("~126–128b exTNFS / 0b PQ"));
     assert!(bls.contains("EIP-2537"));
     assert!(bls.contains("Filecoin challenge_19"));
     assert!(bls.contains("PLONK (ZK)"));

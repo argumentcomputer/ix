@@ -875,9 +875,12 @@ mod tests {
     use crate::aiur_backend::compress_gl::WrapPolicy;
     use stark_verifier::compress_wrap::Statement;
 
-    let root_key: [u8; 32] = core::array::from_fn(|i| (i + 1) as u8);
-    let root_claims: [u8; 32] = core::array::from_fn(|i| (i + 33) as u8);
-    let wrap_key: [u8; 32] = core::array::from_fn(|i| (i + 65) as u8);
+    let root_key: [u8; 32] =
+      core::array::from_fn(|i| u8::try_from(i + 1).expect("0..32 fits u8"));
+    let root_claims: [u8; 32] =
+      core::array::from_fn(|i| u8::try_from(i + 33).expect("33..65 fits u8"));
+    let wrap_key: [u8; 32] =
+      core::array::from_fn(|i| u8::try_from(i + 65).expect("65..97 fits u8"));
 
     let root = Statement { key_digest: root_key, claims_digest: root_claims };
     assert_eq!(
