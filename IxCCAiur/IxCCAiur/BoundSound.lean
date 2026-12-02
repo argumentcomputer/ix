@@ -416,8 +416,43 @@ def BoundSoundCallRel (P : Program) (cert : ShapeCert) (world : World F)
       EvalFnN world d' (qualified (funName g)) ws h r h' →
       ∃ d'', d'' ≤ d' ∧ EvalFnN world d'' chip ws h r h')
 
-/-- Lift any depth-independent `ChipSpec` into `BoundSoundCallRel` given a call-depth-relative
-`body_spec` and depth-bounded redirect. -/
+/-- Depth-indexed TVR-level behavioral contract connecting a verified Aiur chip `chip` to a
+depth-indexed relational `Fir` specification `firSpec d' vs v` (allowing recursive chips to
+expose input-size / step bounds derived from `EvalFnN` depth `d'`). -/
+structure ChipSpecN (P : Program) (cert : ShapeCert) (world : World F) (g : FunId)
+    (chip : String) (firSpec : Nat → List IxCC.Fir.Val → IxCC.Fir.Val → Prop) : Prop where
+  chip_specN : ∀ (fd : Fun), P.fun? g = some fd →
+    ∀ (d' : Nat) (vs : List IxCC.Fir.Val) (ws : List (SourceValue F)) (h : Heap F)
+      (r : SourceValue F) (h' : Heap F),
+      TVRs P cert (scanFeatures P) h (funParamReps P cert g fd) vs ws →
+      ValsOk cert dummyEnc (cert.fn g).params vs →
+      EvalFnN world d' chip ws h r h' →
+      ∃ v, firSpec d' vs v ∧ TVR P cert (scanFeatures P) h' (funRetRep P cert g) v r
+
+theorem ChipSpec.toChipSpecN {P : Program} {cert : ShapeCert} {world : World F}
+    {g : FunId} {chip : String} {firSpec : List IxCC.Fir.Val → IxCC.Fir.Val → Prop}
+    (hchip : ChipSpec P cert world g chip firSpec) :
+    ChipSpecN P cert world g chip (fun _ vs v => firSpec vs v) where
+  chip_specN := fun fd hfun _ vs ws h r h' htvrs hvsOk evN =>
+    hchip.chip_spec fd hfun vs ws h r h' htvrs hvsOk evN.toEvalFn
+
+/-- Lift a genuine depth-indexed `ChipSpecN` into `BoundSoundCallRel`, threading the depth-derived
+input/recursion bound inside `firSpec d' vs v` into `hbody`. -/
+theorem BoundSoundCallRel.ofChipSpecN {P : Program} {cert : ShapeCert} {world : World F}
+    {g : FunId} {chip : String} {budget : Nat → Nat}
+    {firSpec : Nat → List IxCC.Fir.Val → IxCC.Fir.Val → Prop}
+    (hchip : ChipSpecN P cert world g chip firSpec)
+    (hbody : ∀ d' vs v, firSpec d' vs v → ∃ k, k ≤ budget d' ∧ IxCC.Fir.evalCall P k g vs = .ok v)
+    (hred : ∀ d' ws h r h',
+      EvalFnN world d' (qualified (funName g)) ws h r h' →
+      ∃ d'', d'' ≤ d' ∧ EvalFnN world d'' chip ws h r h') :
+    BoundSoundCallRel P cert world g chip budget :=
+  ⟨firSpec, hchip.chip_specN, hbody, hred⟩
+
+/-- Lift a depth-independent `ChipSpec` (for O(1) non-recursive chips) into `BoundSoundCallRel`
+given a `body_spec` and depth-bounded redirect. For recursive chips whose `Fir` clock depends on
+input size, use `BoundSoundCallRel.ofChipSpecN` instead so `firSpec d' vs v` carries the
+`EvalFnN`-derived input bound into `hbody`. -/
 theorem BoundSoundCallRel.ofChipSpec {P : Program} {cert : ShapeCert} {world : World F}
     {g : FunId} {chip : String} {budget : Nat → Nat}
     {firSpec : List IxCC.Fir.Val → IxCC.Fir.Val → Prop}
@@ -427,10 +462,7 @@ theorem BoundSoundCallRel.ofChipSpec {P : Program} {cert : ShapeCert} {world : W
       EvalFnN world d' (qualified (funName g)) ws h r h' →
       ∃ d'', d'' ≤ d' ∧ EvalFnN world d'' chip ws h r h') :
     BoundSoundCallRel P cert world g chip budget :=
-  ⟨fun _ => firSpec,
-   fun fd hfun _ vs ws h r h' htvrs hvsOk evN =>
-     hchip.chip_spec fd hfun vs ws h r h' htvrs hvsOk evN.toEvalFn,
-   hbody, hred⟩
+  BoundSoundCallRel.ofChipSpecN hchip.toChipSpecN hbody hred
 
 /-- Depth-preserving redirect whenever `qualified (funName g)` prepares identically to `chip`. -/
 theorem BoundSoundCallRel.redirect_of_prepare_eq {world : World F} {g : FunId} {chip : String}
@@ -5906,5 +5938,9 @@ end Blake3Instantiation
 /-- info: 'IxCC.AiurBackend.BoundLink.BoundSoundCallRel.evalFnN_sound' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms BoundSoundCallRel.evalFnN_sound
+
+/-- info: 'IxCC.AiurBackend.BoundLink.BoundSoundCallRel.ofChipSpecN' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms BoundSoundCallRel.ofChipSpecN
 
 end IxCC.AiurBackend.BoundLink

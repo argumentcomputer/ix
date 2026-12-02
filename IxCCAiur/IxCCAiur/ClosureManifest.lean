@@ -1,18 +1,30 @@
 import IxCK.Kernel.Audit.ClosureManifest
 import IxCCAiur.IxVM.PureVerify
 import IxCCAiur.IxVMCertChain
+import IxCCAiur.Translate.PureVerifyBridge
 
-/-! # The definitional closure of compiled IxVM-C, pinned (`K3` / `F1-05`)
+/-! # The definitional closure of compiled IxVM-C, pinned (`K3` / `F1-05` / `F1b-02` / `A1b-9`)
 
-Pins the kernel-level definitional closure of the public compiled IxVM-C subject and
-soundness statements:
+Pins the kernel-level definitional closure of ALL public compiled IxVM-C subjects, headline
+soundness variants, sharded/partition-glued theorems, and `CD3RootAgreement` front bridges:
 * `IxCCAiur.IxVM.verify` (the single-source pure Lean IxVM verifier),
 * `IxCC.AiurBackend.IxVMCertChain.IxVMKernelConclusion` (the public kernel-admissibility conclusion),
-* `IxCC.AiurBackend.IxVMCertChain.ixvmC_sound` (end-to-end compiled soundness),
-* `IxCC.AiurBackend.IxVMCertChain.ixvmC_sound_of_compileAndReplayParCertified`
-  (end-to-end soundness via the proved `ArtifactValid` compile path),
-* `IxCC.AiurBackend.IxVMCertChain.ixvmC_sound_inlineFuse`
-  (end-to-end compiled soundness with `InlineFuse` active).
+* `IxCC.AiurBackend.IxVMCertChain.ixvmC_sound`, `_of_rowCap`, `_of_minFuel55`,
+  `_of_compileAndReplayParCertified` (end-to-end grouped soundness and certified-compile path),
+* `IxCC.AiurBackend.IxVMCertChain.ixvmC_sound_inlineFuse`, `_of_rowCap`, `_of_minFuel55`,
+  `ixvmC_sound_inlineFuse_except`, `_of_rowCap`, `_of_minFuel55`,
+  `ixvmC_sound_inlineFuse_except_alias`, `_of_rowCap` (fused, skip-exempt, and canonical
+  `"IxVM::verify_claim"` alias-wrapper headlines),
+* `IxCC.AiurBackend.IxVMCertChain.ixvmC_sound_consumer_ref` (run-scoped consumer reference-claim
+  soundness),
+* `IxCC.AiurBackend.IxVMCertChain.ixvmC_partition_glued_sound`, `compiledLeafSound_of_ixvmC`,
+  `ixvmC_aggregated_root_sharded_model`, `ixvmC_partition_glued_of_runOk`,
+  `ixvmC_compiled_partition_glued_sound` (all sharded / compiled-leaf / partition-glued theorems,
+  pinning `IxCK.Kernel.Model.PartitionCoherence`, `IxCCAiur.IxVM.PartitionGlue`, and
+  `Ix.Cert.Aggr.CompiledLeaf`),
+* `IxCC.AiurBackend.Translate.cd3RootAgreement_of_pureVerifyRun`,
+  `cd3RootAgreement_of_frontCtorsOk`, `cd3RootAgreement_of_frontCtorsOk_firChain`
+  (front-to-`P4` `CD3RootAgreement` bridges).
 
 A change to any definition, inductive, constructor, recursor, or statement type reachable
 from these declarations changes the SHA-256 digest and fails the build of this module.
@@ -23,13 +35,32 @@ update `pinnedDigest` below with the reported SHA-256 digest and commit both. -/
 
 namespace IxCC.AiurBackend.ClosureManifest
 
-/-- The public IxVM-C subject and soundness roots whose definitional closure is pinned. -/
+/-- All public IxVM-C subjects, headline soundness variants, sharded/partition-glued theorems,
+and `CD3RootAgreement` bridges whose definitional closure is pinned (`F1b-02` / `A1b-9`). -/
 def roots : Array Lean.Name := #[
   ``IxCCAiur.IxVM.verify,
   ``IxCC.AiurBackend.IxVMCertChain.IxVMKernelConclusion,
   ``IxCC.AiurBackend.IxVMCertChain.ixvmC_sound,
+  ``IxCC.AiurBackend.IxVMCertChain.ixvmC_sound_of_rowCap,
+  ``IxCC.AiurBackend.IxVMCertChain.ixvmC_sound_of_minFuel55,
   ``IxCC.AiurBackend.IxVMCertChain.ixvmC_sound_of_compileAndReplayParCertified,
-  ``IxCC.AiurBackend.IxVMCertChain.ixvmC_sound_inlineFuse]
+  ``IxCC.AiurBackend.IxVMCertChain.ixvmC_sound_inlineFuse,
+  ``IxCC.AiurBackend.IxVMCertChain.ixvmC_sound_inlineFuse_of_rowCap,
+  ``IxCC.AiurBackend.IxVMCertChain.ixvmC_sound_inlineFuse_of_minFuel55,
+  ``IxCC.AiurBackend.IxVMCertChain.ixvmC_sound_inlineFuse_except,
+  ``IxCC.AiurBackend.IxVMCertChain.ixvmC_sound_inlineFuse_except_of_rowCap,
+  ``IxCC.AiurBackend.IxVMCertChain.ixvmC_sound_inlineFuse_except_of_minFuel55,
+  ``IxCC.AiurBackend.IxVMCertChain.ixvmC_sound_inlineFuse_except_alias,
+  ``IxCC.AiurBackend.IxVMCertChain.ixvmC_sound_inlineFuse_except_alias_of_rowCap,
+  ``IxCC.AiurBackend.IxVMCertChain.ixvmC_sound_consumer_ref,
+  ``IxCC.AiurBackend.IxVMCertChain.ixvmC_partition_glued_sound,
+  ``IxCC.AiurBackend.IxVMCertChain.compiledLeafSound_of_ixvmC,
+  ``IxCC.AiurBackend.IxVMCertChain.ixvmC_aggregated_root_sharded_model,
+  ``IxCC.AiurBackend.IxVMCertChain.ixvmC_partition_glued_of_runOk,
+  ``IxCC.AiurBackend.IxVMCertChain.ixvmC_compiled_partition_glued_sound,
+  ``IxCC.AiurBackend.Translate.cd3RootAgreement_of_pureVerifyRun,
+  ``IxCC.AiurBackend.Translate.cd3RootAgreement_of_frontCtorsOk,
+  ``IxCC.AiurBackend.Translate.cd3RootAgreement_of_frontCtorsOk_firChain]
 
 /-- The committed text of the manifest, relative to the repository root. -/
 def manifestPath : System.FilePath := "Tests/Fixtures/ixvm-c-closure-manifest.txt"

@@ -10,17 +10,24 @@ directly into `IxCC.AiurBackend.IxVMCertChain.CD3RootAgreement`:
    parameterized by the 7 constructor CIds of `IxCCAiur.IxVM.VerifyParams` (`ByteList.nil/cons`,
    `DigestWords.mk`, `List.nil/cons`, `Prod.mk`, `VerifyParams.mk`) from `IxccAll.cidTable`.
 2. **Decidable front-half alignment checks (`ctorMatchesStructured`, `pureVerifyCtorsMatch`,
-   `pureVerifyRootArityOk`, `pureVerifyFrontCtorsOk`)**:
+   `pureVerifyRootArityOk`, `pureVerifyFrontCtorsOk`, `pureVerifyFrontDescOk`,
+   `pureVerifyFirToP4CtorsOk`):**
    computable checks verifying that every constructor keeps all fields, is never unboxed, and
    maps to the exact `Fir.CtorInfo` of `ParamsEntry.ctorInfoAt P4 idx`, and that root `idx` has
-   declared arity `9`.
-3. **Structured alignment & `CD3RootAgreement` theorems**:
+   declared arity `9`. Bridges the front-only check `pureVerifyFrontCtorsOk` (evaluated by
+   `CheckAll.lean.in`) directly into `pureVerifyCtorsMatch` via `firChain_ctors_eq` (`C1-3` / `A1b-10`).
+3. **Structured alignment & `CD3RootAgreement` theorems:**
    - `structuredVal_con_of_matches`: generic constructor alignment through `Lam.Erase`, `Anf`,
      and `Fir`;
    - `structuredArgs_encVerifyArgs`: aligns `encVerifyArgs cids (toPureVerifyParams p) d` with
      `ParamsEntry.firEncParams P4 desc p :: ParamsEntry.firEncDigestArgs d`;
-   - `cd3RootAgreement_of_pureVerifyRun`: instantiates `IxVMCertChain.CD3RootAgreement`;
-   - `verify_eq_one_of_pureVerifyRun`: end-to-end front-half soundness from CD3 translator
+   - `firChain_ctors_eq`, `pureVerifyCtorsMatch_of_frontCtorsOk`,
+     `pureVerifyCtorsMatch_of_frontCtorsOk_firChain`: aligns `pureVerifyFrontCtorsOk` with
+     `pureVerifyCtorsMatch` across `FirPassCompose.FirChain`;
+   - `cd3RootAgreement_of_pureVerifyRun`, `cd3RootAgreement_of_frontCtorsOk`,
+     `cd3RootAgreement_of_frontCtorsOk_firChain`: instantiates `IxVMCertChain.CD3RootAgreement`;
+   - `verify_eq_one_of_pureVerifyRun`, `verify_eq_one_of_frontCtorsOk`,
+     `verify_eq_one_of_frontCtorsOk_firChain`: end-to-end front-half soundness from CD3 translator
      totality + `Fir.run = .ok (.lit (.nat 1))` to `IxCCAiur.IxVM.verify = 1`.
 
 Zero `sorry`, zero `admit`, zero `axiom`, zero `native_decide`, zero `partial`, zero `unsafe`.
@@ -164,6 +171,35 @@ def pureVerifyFrontCtorsOk (front : IxCC.Recheck.FrontFir) (cids : PureVerifyCId
   ctorFrontStructuredOk front cids.listCons 2 &&
   ctorFrontStructuredOk front cids.prodMk 2 &&
   ctorFrontStructuredOk front cids.paramsMk 7
+
+/-- Check that a single constructor's `front.fir.ctors` entry matches `ParamsEntry.ctorInfoAt P4 idx`. -/
+def ctorFirToP4Ok (front : IxCC.Recheck.FrontFir) (P4 : IxCC.Fir.Program)
+    (c : IxCC.Src.CId) (idx : Nat) : Bool :=
+  let I := IxCC.Lam.Erase.Input.ofProgram front.src front.checked
+  match IxCC.Fir.CtorInfo.ofKey front.fir.ctors (I.ctorKey c) with
+  | some infoF => decide (infoF = ParamsEntry.ctorInfoAt P4 idx)
+  | none => false
+
+/-- Check all 10 `ParamsDesc` constructor indices against `front.fir.ctors` and `P4`
+(connecting `pureVerifyFrontCtorsOk` directly into `pureVerifyCtorsMatch`, `C1-3` / `A1b-10`). -/
+def pureVerifyFirToP4CtorsOk (front : IxCC.Recheck.FrontFir) (P4 : IxCC.Fir.Program)
+    (desc : ParamsEntry.ParamsDesc) (cids : PureVerifyCIds) : Bool :=
+  ctorFirToP4Ok front P4 cids.byteListNil desc.bytes.idxNil &&
+  ctorFirToP4Ok front P4 cids.byteListCons desc.bytes.idxCons &&
+  ctorFirToP4Ok front P4 cids.digestMk desc.digest.idxMk &&
+  ctorFirToP4Ok front P4 cids.prodMk desc.bytesPair.idxMk &&
+  ctorFirToP4Ok front P4 cids.listNil desc.bytesList.idxNil &&
+  ctorFirToP4Ok front P4 cids.listCons desc.bytesList.idxCons &&
+  ctorFirToP4Ok front P4 cids.prodMk desc.tagsPair.idxMk &&
+  ctorFirToP4Ok front P4 cids.listNil desc.tagsList.idxNil &&
+  ctorFirToP4Ok front P4 cids.listCons desc.tagsList.idxCons &&
+  ctorFirToP4Ok front P4 cids.paramsMk desc.params.idxMk
+
+/-- Check all 10 `ParamsDesc` constructor indices directly on `front.fir` (without requiring `P4`;
+lifted to any `P4` produced by `FirPassCompose.FirChain` via `firChain_ctors_eq`, `C1-3` / `A1b-10`). -/
+def pureVerifyFrontDescOk (front : IxCC.Recheck.FrontFir)
+    (desc : ParamsEntry.ParamsDesc) (cids : PureVerifyCIds) : Bool :=
+  pureVerifyFirToP4CtorsOk front front.fir desc cids
 
 /-! ## Section 3: Structured Value Alignment & `CD3RootAgreement` Bridge -/
 
@@ -449,12 +485,279 @@ theorem verify_eq_one_of_pureVerifyRun
   IxVMCertChain.verify_eq_one_of_fir_run_one hFront hsrc hexp
     (cd3RootAgreement_of_pureVerifyRun hArity hCtors hRun) hKeys hHints hdLt hrun
 
-/-! ## Axiom Fence -/
+/-! ## Section 4: `pureVerifyFrontCtorsOk` → `pureVerifyCtorsMatch` Alignment (`H3` / `C1-3` / `A1b-10`) -/
+
+/-- Every certified Fir-to-Fir pass in `FirPassCompose.FirChain` preserves `.ctors` verbatim. -/
+theorem firChain_ctors_eq {P0 P1 P2 P3 P4 : IxCC.Fir.Program}
+    {plan : FuelErase.FuelPlan} {minFuel : Nat}
+    {isDead : IxCC.Key.CtorKey → Nat → Bool} {origOf : Array IxCC.Fir.FunId}
+    (hc : FirPassCompose.FirChain P0 P1 P2 P3 P4 plan minFuel isDead origOf) :
+    P4.ctors = P0.ctors := by
+  have h1 : P1.ctors = P0.ctors := by
+    rcases hc.fuel with h | h
+    · rw [h]
+    · exact (FuelErase.eraseProgram?_spec h).2.1
+  have h2 : P2.ctors = P1.ctors := by
+    rcases hc.dead with h | h
+    · rw [h]
+    · exact (DeadFieldErase.eraseProgram?_spec h).2.1
+  have h3 : P3.ctors = P2.ctors := by
+    rcases hc.poly with h | h
+    · rw [h]
+    · exact (PolyFunSpecialize.checkCloneProgram_spec h).2.1
+  have h4 : P4.ctors = P3.ctors := by
+    rcases hc.split with h | h
+    · rw [h]
+    · exact (SplitFastpath.checkSplitProgram_spec h).2.1
+  exact h4.trans (h3.trans (h2.trans h1))
+
+/-- `ParamsEntry.ctorInfoAt` depends only on `P.ctors`. -/
+theorem ctorInfoAt_eq_of_ctors_eq {P Q : IxCC.Fir.Program} (h : P.ctors = Q.ctors) (idx : Nat) :
+    ParamsEntry.ctorInfoAt P idx = ParamsEntry.ctorInfoAt Q idx := by
+  simp only [ParamsEntry.ctorInfoAt, h]
+
+/-- Single-constructor bridge: `ctorFrontStructuredOk front c nf = true` together with
+`ctorFirToP4Ok front P4 c idx = true` discharges `ctorMatchesStructured front P4 c idx nf = true`. -/
+theorem ctorMatchesStructured_of_front {front : IxCC.Recheck.FrontFir} {P4 : IxCC.Fir.Program}
+    {c : IxCC.Src.CId} {idx nf : Nat}
+    (hFront : ctorFrontStructuredOk front c nf = true)
+    (hP4 : ctorFirToP4Ok front P4 c idx = true) :
+    ctorMatchesStructured front P4 c idx nf = true := by
+  let I : IxCC.Lam.Erase.Input := IxCC.Lam.Erase.Input.ofProgram front.src front.checked
+  change (match I.decl? c with
+    | some (.ctor _ _ ind _ _ nf' _) =>
+      decide (nf' = nf) &&
+      decide (I.unbox? ind [] = none) &&
+      allKeptFrom I c 0 nf &&
+      match IxCC.Fir.CtorInfo.ofKey front.anf.ctors (I.ctorKey c),
+            IxCC.Fir.CtorInfo.ofKey front.fir.ctors (I.ctorKey c) with
+      | some infoA, some infoF => decide (infoA = infoF ∧ infoA.arity = nf)
+      | _, _ => false
+    | _ => false) = true at hFront
+  change (match IxCC.Fir.CtorInfo.ofKey front.fir.ctors (I.ctorKey c) with
+    | some infoF => decide (infoF = ParamsEntry.ctorInfoAt P4 idx)
+    | none => false) = true at hP4
+  change (match I.decl? c with
+    | some (.ctor _ _ ind _ _ nf' _) =>
+      decide (nf' = nf) &&
+      decide (I.unbox? ind [] = none) &&
+      allKeptFrom I c 0 nf &&
+      match IxCC.Fir.CtorInfo.ofKey front.anf.ctors (I.ctorKey c) with
+      | some info => decide (info = ParamsEntry.ctorInfoAt P4 idx ∧ info.arity = nf)
+      | none => false
+    | _ => false) = true
+  cases hdecl : I.decl? c with
+  | none => rw [hdecl] at hFront; cases hFront
+  | some d =>
+    rw [hdecl] at hFront ⊢
+    cases d with
+    | ctor _ _ ind _ _ nf' _ =>
+      simp only [Bool.and_eq_true] at hFront ⊢
+      obtain ⟨⟨⟨hnf, hunbox⟩, hkept⟩, hkeys⟩ := hFront
+      refine ⟨⟨⟨hnf, hunbox⟩, hkept⟩, ?_⟩
+      cases hA : IxCC.Fir.CtorInfo.ofKey front.anf.ctors (I.ctorKey c) with
+      | none => rw [hA] at hkeys; cases hkeys
+      | some infoA =>
+        cases hF : IxCC.Fir.CtorInfo.ofKey front.fir.ctors (I.ctorKey c) with
+        | none => rw [hA, hF] at hkeys; cases hkeys
+        | some infoF =>
+          rw [hA, hF] at hkeys
+          rw [hF] at hP4
+          obtain ⟨hAF, hAr⟩ := of_decide_eq_true hkeys
+          have hFP4 : infoF = ParamsEntry.ctorInfoAt P4 idx := of_decide_eq_true hP4
+          exact decide_eq_true ⟨hAF.trans hFP4, hAr⟩
+    | defn _ _ _ _ _ | induct _ _ _ _ _ _ | recr _ _ _ _ _ _ _ _ _ _
+    | quot _ _ _ | axio _ _ _ => cases hFront
+
+/-- Single-constructor bridge transferring `ctorFirToP4Ok` across `P4.ctors = front.fir.ctors`. -/
+theorem ctorFirToP4Ok_of_ctors_eq {front : IxCC.Recheck.FrontFir} {P4 : IxCC.Fir.Program}
+    {c : IxCC.Src.CId} {idx : Nat} (hctors : P4.ctors = front.fir.ctors)
+    (h : ctorFirToP4Ok front front.fir c idx = true) :
+    ctorFirToP4Ok front P4 c idx = true := by
+  unfold ctorFirToP4Ok at h ⊢
+  rw [ctorInfoAt_eq_of_ctors_eq hctors idx]
+  exact h
+
+/-- Whole-table bridge: `pureVerifyFrontCtorsOk front cids = true` (what `CheckAll.lean.in`
+evaluates) together with `pureVerifyFirToP4CtorsOk front P4 desc cids = true` discharges
+`pureVerifyCtorsMatch front P4 desc cids = true` (`C1-3` / `A1b-10`). -/
+theorem pureVerifyCtorsMatch_of_frontCtorsOk {front : IxCC.Recheck.FrontFir} {P4 : IxCC.Fir.Program}
+    {desc : ParamsEntry.ParamsDesc} {cids : PureVerifyCIds}
+    (hFront : pureVerifyFrontCtorsOk front cids = true)
+    (hP4 : pureVerifyFirToP4CtorsOk front P4 desc cids = true) :
+    pureVerifyCtorsMatch front P4 desc cids = true := by
+  simp only [pureVerifyFrontCtorsOk, Bool.and_eq_true] at hFront
+  obtain ⟨⟨⟨⟨⟨⟨hBN, hBC⟩, hDig⟩, hLN⟩, hLC⟩, hPr⟩, hPar⟩ := hFront
+  simp only [pureVerifyFirToP4CtorsOk, Bool.and_eq_true] at hP4
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨pBN, pBC⟩, pDig⟩, pBP⟩, pBLN⟩, pBLC⟩, pTP⟩, pTLN⟩, pTLC⟩, pPar⟩ := hP4
+  simp only [pureVerifyCtorsMatch, Bool.and_eq_true]
+  exact ⟨⟨⟨⟨⟨⟨⟨⟨⟨ctorMatchesStructured_of_front hBN pBN,
+    ctorMatchesStructured_of_front hBC pBC⟩,
+    ctorMatchesStructured_of_front hDig pDig⟩,
+    ctorMatchesStructured_of_front hPr pBP⟩,
+    ctorMatchesStructured_of_front hLN pBLN⟩,
+    ctorMatchesStructured_of_front hLC pBLC⟩,
+    ctorMatchesStructured_of_front hPr pTP⟩,
+    ctorMatchesStructured_of_front hLN pTLN⟩,
+    ctorMatchesStructured_of_front hLC pTLC⟩,
+    ctorMatchesStructured_of_front hPar pPar⟩
+
+/-- Whole-table `FirChain` bridge: `pureVerifyFrontCtorsOk front cids = true` +
+`pureVerifyFrontDescOk front desc cids = true` + `FirChain front.fir P1 P2 P3 P4 ...`
+discharges `pureVerifyCtorsMatch front P4 desc cids = true` without ever mentioning `front.anf`
+in the backend (`C1-3` / `A1b-10`). -/
+theorem pureVerifyCtorsMatch_of_frontCtorsOk_firChain
+    {front : IxCC.Recheck.FrontFir} {P1 P2 P3 P4 : IxCC.Fir.Program}
+    {plan : FuelErase.FuelPlan} {minFuel : Nat}
+    {isDead : IxCC.Key.CtorKey → Nat → Bool} {origOf : Array IxCC.Fir.FunId}
+    {desc : ParamsEntry.ParamsDesc} {cids : PureVerifyCIds}
+    (hc : FirPassCompose.FirChain front.fir P1 P2 P3 P4 plan minFuel isDead origOf)
+    (hFront : pureVerifyFrontCtorsOk front cids = true)
+    (hDesc : pureVerifyFrontDescOk front desc cids = true) :
+    pureVerifyCtorsMatch front P4 desc cids = true := by
+  have hctors := firChain_ctors_eq hc
+  simp only [pureVerifyFrontDescOk, pureVerifyFirToP4CtorsOk, Bool.and_eq_true] at hDesc
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨dBN, dBC⟩, dDig⟩, dBP⟩, dBLN⟩, dBLC⟩, dTP⟩, dTLN⟩, dTLC⟩, dPar⟩ := hDesc
+  have hP4 : pureVerifyFirToP4CtorsOk front P4 desc cids = true := by
+    simp only [pureVerifyFirToP4CtorsOk, Bool.and_eq_true]
+    exact ⟨⟨⟨⟨⟨⟨⟨⟨⟨ctorFirToP4Ok_of_ctors_eq hctors dBN,
+      ctorFirToP4Ok_of_ctors_eq hctors dBC⟩,
+      ctorFirToP4Ok_of_ctors_eq hctors dDig⟩,
+      ctorFirToP4Ok_of_ctors_eq hctors dBP⟩,
+      ctorFirToP4Ok_of_ctors_eq hctors dBLN⟩,
+      ctorFirToP4Ok_of_ctors_eq hctors dBLC⟩,
+      ctorFirToP4Ok_of_ctors_eq hctors dTP⟩,
+      ctorFirToP4Ok_of_ctors_eq hctors dTLN⟩,
+      ctorFirToP4Ok_of_ctors_eq hctors dTLC⟩,
+      ctorFirToP4Ok_of_ctors_eq hctors dPar⟩
+  exact pureVerifyCtorsMatch_of_frontCtorsOk hFront hP4
+
+/-- **Aligned CD3 Bridge (`cd3RootAgreement_of_frontCtorsOk`, `H3` / `C1-3`):**
+Instantiates `IxVMCertChain.CD3RootAgreement` directly from `pureVerifyFrontCtorsOk` (the
+front-half constructor predicate evaluated by `CheckAll.lean.in`) + `pureVerifyFirToP4CtorsOk`. -/
+theorem cd3RootAgreement_of_frontCtorsOk
+    {cfg : IxCC.Recheck.Config} {Psrc : IxCC.Src.Program} {c : IxCC.Recheck.Cert}
+    {front : IxCC.Recheck.FrontFir} {idx : Nat} {srcRoot : IxCC.Src.CId}
+    {desc : ParamsEntry.ParamsDesc} {P4 : IxCC.Fir.Program} {cids : PureVerifyCIds}
+    (hArity : pureVerifyRootArityOk front.src idx srcRoot = true)
+    (hFrontCtors : pureVerifyFrontCtorsOk front cids = true)
+    (hFirToP4 : pureVerifyFirToP4CtorsOk front P4 desc cids = true)
+    (hRun : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+      ∃ k, IxCC.Src.run front.src k srcRoot
+        [encVerifyParams cids p, .lit d0, .lit d1, .lit d2, .lit d3,
+         .lit d4, .lit d5, .lit d6, .lit d7] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7))) :
+    IxVMCertChain.CD3RootAgreement cfg Psrc c front idx srcRoot desc P4 :=
+  cd3RootAgreement_of_pureVerifyRun hArity
+    (pureVerifyCtorsMatch_of_frontCtorsOk hFrontCtors hFirToP4) hRun
+
+/-- **Aligned `FirChain` CD3 Bridge (`cd3RootAgreement_of_frontCtorsOk_firChain`, `H3` / `C1-3`):**
+Instantiates `IxVMCertChain.CD3RootAgreement` directly from `pureVerifyFrontCtorsOk` +
+`pureVerifyFrontDescOk` + `FirPassCompose.FirChain front.fir P1 P2 P3 P4 ...`. -/
+theorem cd3RootAgreement_of_frontCtorsOk_firChain
+    {cfg : IxCC.Recheck.Config} {Psrc : IxCC.Src.Program} {c : IxCC.Recheck.Cert}
+    {front : IxCC.Recheck.FrontFir} {idx : Nat} {srcRoot : IxCC.Src.CId}
+    {P1 P2 P3 P4 : IxCC.Fir.Program} {plan : FuelErase.FuelPlan} {minFuel : Nat}
+    {isDead : IxCC.Key.CtorKey → Nat → Bool} {origOf : Array IxCC.Fir.FunId}
+    {desc : ParamsEntry.ParamsDesc} {cids : PureVerifyCIds}
+    (hc : FirPassCompose.FirChain front.fir P1 P2 P3 P4 plan minFuel isDead origOf)
+    (hArity : pureVerifyRootArityOk front.src idx srcRoot = true)
+    (hFrontCtors : pureVerifyFrontCtorsOk front cids = true)
+    (hFrontDesc : pureVerifyFrontDescOk front desc cids = true)
+    (hRun : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+      ∃ k, IxCC.Src.run front.src k srcRoot
+        [encVerifyParams cids p, .lit d0, .lit d1, .lit d2, .lit d3,
+         .lit d4, .lit d5, .lit d6, .lit d7] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7))) :
+    IxVMCertChain.CD3RootAgreement cfg Psrc c front idx srcRoot desc P4 :=
+  cd3RootAgreement_of_pureVerifyRun hArity
+    (pureVerifyCtorsMatch_of_frontCtorsOk_firChain hc hFrontCtors hFrontDesc) hRun
+
+/-- End-to-end front-half soundness from `pureVerifyFrontCtorsOk` + `pureVerifyFirToP4CtorsOk`. -/
+theorem verify_eq_one_of_frontCtorsOk
+    {cfg : IxCC.Recheck.Config} {Psrc : IxCC.Src.Program} {c : IxCC.Recheck.Cert}
+    {front : IxCC.Recheck.FrontFir} {idx : Nat} {rootAddr : IxCC.Ixon.Address}
+    {srcRoot : IxCC.Src.CId} {root : IxCC.Fir.FunId}
+    {desc : ParamsEntry.ParamsDesc} {P4 : IxCC.Fir.Program} {cids : PureVerifyCIds}
+    (hFront : IxCC.Recheck.runFir cfg Psrc c = .ok front)
+    (hsrc : front.src.roots[idx]? = some (rootAddr, srcRoot))
+    (hexp : front.fir.exports[idx]? = some root)
+    (hArity : pureVerifyRootArityOk front.src idx srcRoot = true)
+    (hFrontCtors : pureVerifyFrontCtorsOk front cids = true)
+    (hFirToP4 : pureVerifyFirToP4CtorsOk front P4 desc cids = true)
+    (hRun : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+      ∃ k, IxCC.Src.run front.src k srcRoot
+        [encVerifyParams cids p, .lit d0, .lit d1, .lit d2, .lit d3,
+         .lit d4, .lit d5, .lit d6, .lit d7] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+    {p : ParamsEntry.VerifyParams} {d : IxCCAiur.IxVM.Wire.DigestWords}
+    (hKeys : p.allKeysLt32) (hHints : p.allHintsLt56) (hdLt : ParamsEntry.digestAllLt32 d)
+    {k : Nat}
+    (hrun : IxCC.Fir.run front.fir k root
+      (ParamsEntry.firEncParams P4 desc p :: ParamsEntry.firEncDigestArgs d) =
+      .ok (.lit (.nat 1))) :
+    IxCCAiur.IxVM.verify (IxVMCertChain.toPureVerifyParams p)
+      d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 :=
+  IxVMCertChain.verify_eq_one_of_fir_run_one hFront hsrc hexp
+    (cd3RootAgreement_of_frontCtorsOk hArity hFrontCtors hFirToP4 hRun) hKeys hHints hdLt hrun
+
+/-- End-to-end front-half soundness from `pureVerifyFrontCtorsOk` + `pureVerifyFrontDescOk` +
+`FirPassCompose.FirChain`. -/
+theorem verify_eq_one_of_frontCtorsOk_firChain
+    {cfg : IxCC.Recheck.Config} {Psrc : IxCC.Src.Program} {c : IxCC.Recheck.Cert}
+    {front : IxCC.Recheck.FrontFir} {idx : Nat} {rootAddr : IxCC.Ixon.Address}
+    {srcRoot : IxCC.Src.CId} {root : IxCC.Fir.FunId}
+    {P1 P2 P3 P4 : IxCC.Fir.Program} {plan : FuelErase.FuelPlan} {minFuel : Nat}
+    {isDead : IxCC.Key.CtorKey → Nat → Bool} {origOf : Array IxCC.Fir.FunId}
+    {desc : ParamsEntry.ParamsDesc} {cids : PureVerifyCIds}
+    (hFront : IxCC.Recheck.runFir cfg Psrc c = .ok front)
+    (hc : FirPassCompose.FirChain front.fir P1 P2 P3 P4 plan minFuel isDead origOf)
+    (hsrc : front.src.roots[idx]? = some (rootAddr, srcRoot))
+    (hexp : front.fir.exports[idx]? = some root)
+    (hArity : pureVerifyRootArityOk front.src idx srcRoot = true)
+    (hFrontCtors : pureVerifyFrontCtorsOk front cids = true)
+    (hFrontDesc : pureVerifyFrontDescOk front desc cids = true)
+    (hRun : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+      ∃ k, IxCC.Src.run front.src k srcRoot
+        [encVerifyParams cids p, .lit d0, .lit d1, .lit d2, .lit d3,
+         .lit d4, .lit d5, .lit d6, .lit d7] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+    {p : ParamsEntry.VerifyParams} {d : IxCCAiur.IxVM.Wire.DigestWords}
+    (hKeys : p.allKeysLt32) (hHints : p.allHintsLt56) (hdLt : ParamsEntry.digestAllLt32 d)
+    {k : Nat}
+    (hrun : IxCC.Fir.run front.fir k root
+      (ParamsEntry.firEncParams P4 desc p :: ParamsEntry.firEncDigestArgs d) =
+      .ok (.lit (.nat 1))) :
+    IxCCAiur.IxVM.verify (IxVMCertChain.toPureVerifyParams p)
+      d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 :=
+  IxVMCertChain.verify_eq_one_of_fir_run_one hFront hsrc hexp
+    (cd3RootAgreement_of_frontCtorsOk_firChain hc hArity hFrontCtors hFrontDesc hRun)
+    hKeys hHints hdLt hrun
+
+/-! ## Axiom Fences -/
 
 /--
 info: 'IxCC.AiurBackend.Translate.verify_eq_one_of_pureVerifyRun' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in
 #print axioms verify_eq_one_of_pureVerifyRun
+
+/--
+info: 'IxCC.AiurBackend.Translate.firChain_ctors_eq' depends on axioms: [propext, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
+#print axioms firChain_ctors_eq
+
+/--
+info: 'IxCC.AiurBackend.Translate.cd3RootAgreement_of_frontCtorsOk_firChain' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
+#print axioms cd3RootAgreement_of_frontCtorsOk_firChain
+
+/--
+info: 'IxCC.AiurBackend.Translate.verify_eq_one_of_frontCtorsOk_firChain' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
+#print axioms verify_eq_one_of_frontCtorsOk_firChain
 
 end IxCC.AiurBackend.Translate

@@ -723,6 +723,56 @@ theorem validUtf8Bytes_iff_fromUTF8 (bs : List UInt8) :
       exact List.toByteArray_inj.mp hba
     · simp [hv] at hs
 
+/-- Every Unicode scalar encodes to at most 4 UTF-8 bytes. -/
+theorem utf8EncodeChar_length_le_four (c : Char) : (String.utf8EncodeChar c).length ≤ 4 := by
+  rw [utf8EncodeChar_eq]
+  split
+  · simp
+  · split
+    · simp
+    · split <;> simp
+
+/-- A UTF-8 byte stream of `cs` characters has byte length at most `4 * cs.length`. -/
+theorem flatMap_utf8EncodeChar_length_le :
+    ∀ cs : List Char, (cs.flatMap String.utf8EncodeChar).length ≤ 4 * cs.length
+  | [] => by simp
+  | c :: cs => by
+    simp only [List.flatMap_cons, List.length_append, List.length_cons]
+    have h1 := utf8EncodeChar_length_le_four c
+    have h2 := flatMap_utf8EncodeChar_length_le cs
+    omega
+
+/-- Number of matching leading bytes shared by two byte lists (the exact recursion count of
+`KernelPrim::bytestream_eq` and `Ix.Kernel.primBytesEq` / `uint8ListEq`). -/
+def bytesCommonPrefixLen : List UInt8 → List UInt8 → Nat
+  | [], _ => 0
+  | _ :: _, [] => 0
+  | a :: as, b :: bs => if a = b then bytesCommonPrefixLen as bs + 1 else 0
+
+theorem bytesCommonPrefixLen_le_left :
+    ∀ (sa sb : List UInt8), bytesCommonPrefixLen sa sb ≤ sa.length
+  | [], _ => Nat.zero_le _
+  | _ :: _, [] => Nat.zero_le _
+  | a :: as, b :: bs => by
+    unfold bytesCommonPrefixLen
+    split
+    · have ih := bytesCommonPrefixLen_le_left as bs
+      simp only [List.length_cons]
+      omega
+    · exact Nat.zero_le _
+
+theorem bytesCommonPrefixLen_le_right :
+    ∀ (sa sb : List UInt8), bytesCommonPrefixLen sa sb ≤ sb.length
+  | [], _ => Nat.zero_le _
+  | _ :: _, [] => Nat.zero_le _
+  | a :: as, b :: bs => by
+    unfold bytesCommonPrefixLen
+    split
+    · have ih := bytesCommonPrefixLen_le_right as bs
+      simp only [List.length_cons]
+      omega
+    · exact Nat.zero_le _
+
 /-! ### Heap Representation Predicates & Bridges -/
 
 section HeapReps
@@ -6107,11 +6157,13 @@ theorem eval_bitvec_ult (fc : FieldCompatible F) (w : KernelPrimWorld world)
 
 /-! ### 4.7 `String` / `Bytes::Stream` & UTF-8 Chip Contracts -/
 
-private theorem eval_bytestream_eq_N (fc : FieldCompatible F) (w : KernelPrimWorld world) :
+/-- Depth-indexed soundness of `KernelPrim::bytestream_eq`, additionally certifying that the
+matching prefix length `bytesCommonPrefixLen sa sb` is bounded by the `EvalFnN` depth `d`. -/
+theorem eval_bytestream_eq_N_bound (fc : FieldCompatible F) (w : KernelPrimWorld world) :
     ∀ (d : Nat) {sa sb : List UInt8} {pa pb r : SourceValue F} {h h' : Heap F},
       ByteStreamRel h sa pa → ByteStreamRel h sb pb →
       EvalFnN world d "KernelPrim::bytestream_eq" [pa, pb] h r h' →
-      r = .field (if sa = sb then 1 else 0) ∧ h' = h := by
+      r = .field (if sa = sb then 1 else 0) ∧ h' = h ∧ bytesCommonPrefixLen sa sb ≤ d := by
   intro d
   induction d using Nat.strongRecOn with
   | ind d ih =>
@@ -6121,11 +6173,14 @@ private theorem eval_bytestream_eq_N (fc : FieldCompatible F) (w : KernelPrimWor
       ⟨rfl, evANil⟩ | ⟨ba, ra, vba, vra, rfl, hvba, hvra, evACons⟩
     · rcases evalExprN_match_list_nil_wild_var_inv (by simp) hsb evANil with
         ⟨rfl, ev1⟩ | ⟨hne, ev0⟩
-      · obtain ⟨rfl, rfl⟩ := evalExprN_literal_inv ev1; exact ⟨by simp, rfl⟩
-      · obtain ⟨rfl, rfl⟩ := evalExprN_literal_inv ev0; exact ⟨by simp [hne.symm], rfl⟩
+      · obtain ⟨rfl, rfl⟩ := evalExprN_literal_inv ev1
+        exact ⟨by simp, rfl, Nat.zero_le _⟩
+      · obtain ⟨rfl, rfl⟩ := evalExprN_literal_inv ev0
+        exact ⟨by simp [hne.symm], rfl, Nat.zero_le _⟩
     · rcases evalExprN_match_list_var_inv (by simp) hsb evACons with
         ⟨rfl, ev0⟩ | ⟨bb, rb, vbb, vrb, rfl, hvbb, hvrb, evBCons⟩
-      · obtain ⟨rfl, rfl⟩ := evalExprN_literal_inv ev0; exact ⟨by simp, rfl⟩
+      · obtain ⟨rfl, rfl⟩ := evalExprN_literal_inv ev0
+        exact ⟨by simp, rfl, Nat.zero_le _⟩
       · obtain ⟨vscr, _, evScr, hcase⟩ := evalExprN_match_lit_wild_inv evBCons
         obtain ⟨vl, vr, _, evl, evr, opSub⟩ := evalExprN_binary_inv evScr
         obtain ⟨_, vba', _, _, evba', calA⟩ := evalExprN_call1_inv evl
@@ -6146,11 +6201,11 @@ private theorem eval_bytestream_eq_N (fc : FieldCompatible F) (w : KernelPrimWor
           obtain ⟨d', vra', vrb', _, _, hlt, evra', evrb', calRec⟩ := evalExprN_call2_inv evRec
           obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evra'
           obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evrb'
-          obtain ⟨hr, rfl⟩ := ih d' hlt hvra hvrb calRec
-          exact ⟨by simp [hr], rfl⟩
+          obtain ⟨hr, rfl, hpref⟩ := ih d' hlt hvra hvrb calRec
+          exact ⟨by simp [hr], rfl, by simp [bytesCommonPrefixLen]; omega⟩
         · have hneB : ba ≠ bb := fun h => hne (by subst h; simp)
           obtain ⟨rfl, rfl⟩ := evalExprN_literal_inv evZero
-          exact ⟨by simp [hneB], rfl⟩
+          exact ⟨by simp [hneB], rfl, by simp [bytesCommonPrefixLen, hneB]⟩
 
 theorem eval_bytestream_eq (fc : FieldCompatible F) (w : KernelPrimWorld world)
     {sa sb : List UInt8} {pa pb r : SourceValue F} {h h' : Heap F}
@@ -6158,13 +6213,16 @@ theorem eval_bytestream_eq (fc : FieldCompatible F) (w : KernelPrimWorld world)
     (ev : EvalFn world "KernelPrim::bytestream_eq" [pa, pb] h r h') :
     r = .field (if sa = sb then 1 else 0) ∧ h' = h := by
   obtain ⟨d, evN⟩ := evalFn_to_evalFnN ev
-  exact eval_bytestream_eq_N fc w d ha hb evN
+  have ⟨hr, hh, _⟩ := eval_bytestream_eq_N_bound fc w d ha hb evN
+  exact ⟨hr, hh⟩
 
-private theorem eval_bytestream_concat_N (w : KernelPrimWorld world) :
+/-- Depth-indexed soundness of `KernelPrim::bytestream_concat`, additionally certifying
+`sa.length ≤ d`. -/
+theorem eval_bytestream_concat_N_bound (w : KernelPrimWorld world) :
     ∀ (d : Nat) {sa sb : List UInt8} {pa pb r : SourceValue F} {h h' : Heap F},
       ByteStreamRel h sa pa → ByteStreamRel h sb pb →
       EvalFnN world d "KernelPrim::bytestream_concat" [pa, pb] h r h' →
-      Heap.Extends h h' ∧ ByteStreamRel h' (sa ++ sb) r := by
+      Heap.Extends h h' ∧ ByteStreamRel h' (sa ++ sb) r ∧ sa.length ≤ d := by
   intro d
   induction d using Nat.strongRecOn with
   | ind d ih =>
@@ -6173,17 +6231,18 @@ private theorem eval_bytestream_concat_N (w : KernelPrimWorld world) :
     rcases evalExprN_match_list_var_inv (by simp) hsa body with
       ⟨rfl, evNil⟩ | ⟨hd, tl, vhd, vtl, rfl, hvhd, hvtl, evCons⟩
     · obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evNil
-      exact ⟨Heap.Extends.refl _, hsb⟩
+      exact ⟨Heap.Extends.refl _, hsb, Nat.zero_le _⟩
     · obtain ⟨v1, v2, _, _, ev1, ev2, rfl, rfl⟩ :=
         evalExprN_store_listCons_inv ty_subst_nil_field evCons
       obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) ev1
       obtain ⟨d', vtl', vb', _, _, hlt, evtl', evb', calRec⟩ := evalExprN_call2_inv ev2
       obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evtl'
       obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evb'
-      obtain ⟨ext1, hrec⟩ := ih d' hlt hvtl hsb calRec
+      obtain ⟨ext1, hrec, hlen⟩ := ih d' hlt hvtl hsb calRec
       have hvhd' : vhd = bv hd := hvhd
       subst hvhd'
-      exact ⟨ext1.trans (Heap.Extends.snoc _ _), WitnessIO.ByteStreamRel.allocCons hrec⟩
+      exact ⟨ext1.trans (Heap.Extends.snoc _ _), WitnessIO.ByteStreamRel.allocCons hrec,
+        by simp only [List.length_cons]; omega⟩
 
 theorem eval_bytestream_concat (w : KernelPrimWorld world)
     {sa sb : List UInt8} {pa pb r : SourceValue F} {h h' : Heap F}
@@ -6191,13 +6250,16 @@ theorem eval_bytestream_concat (w : KernelPrimWorld world)
     (ev : EvalFn world "KernelPrim::bytestream_concat" [pa, pb] h r h') :
     Heap.Extends h h' ∧ ByteStreamRel h' (sa ++ sb) r := by
   obtain ⟨d, evN⟩ := evalFn_to_evalFnN ev
-  exact eval_bytestream_concat_N w d ha hb evN
+  have ⟨hext, hrel, _⟩ := eval_bytestream_concat_N_bound w d ha hb evN
+  exact ⟨hext, hrel⟩
 
-private theorem eval_bytestream_len_N (w : KernelPrimWorld world) :
+/-- Depth-indexed soundness of `KernelPrim::bytestream_len`, additionally certifying
+`sa.length ≤ d`. -/
+theorem eval_bytestream_len_N_bound (w : KernelPrimWorld world) :
     ∀ (d : Nat) {sa : List UInt8} {pa r : SourceValue F} {h h' : Heap F},
       ByteStreamRel h sa pa →
       EvalFnN world d "KernelPrim::bytestream_len" [pa] h r h' →
-      r = .field (sa.length : F) ∧ h' = h := by
+      r = .field (sa.length : F) ∧ h' = h ∧ sa.length ≤ d := by
   intro d
   induction d using Nat.strongRecOn with
   | ind d ih =>
@@ -6205,14 +6267,15 @@ private theorem eval_bytestream_len_N (w : KernelPrimWorld world) :
     obtain ⟨_, body⟩ := kpEvalFnN_inv w evN (by simp [expectedKernelPrimFnsNat]; exact ⟨rfl, rfl⟩) rfl
     rcases evalExprN_match_list_var_inv (by simp) hsa body with
       ⟨rfl, evNil⟩ | ⟨_, tl, _, vtl, rfl, _, hvtl, evCons⟩
-    · obtain ⟨rfl, rfl⟩ := evalExprN_literal_inv evNil; exact ⟨by simp, rfl⟩
+    · obtain ⟨rfl, rfl⟩ := evalExprN_literal_inv evNil
+      exact ⟨by simp, rfl, Nat.zero_le _⟩
     · obtain ⟨vl, v1, _, evl, ev1, opAdd⟩ := evalExprN_binary_inv evCons
       obtain ⟨d', vtl', _, hlt, evtl', calRec⟩ := evalExprN_call1_inv evl
       obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evtl'
-      obtain ⟨rfl, rfl⟩ := ih d' hlt hvtl calRec
+      obtain ⟨rfl, rfl, hlen⟩ := ih d' hlt hvtl calRec
       obtain ⟨rfl, rfl⟩ := evalExprN_literal_inv ev1
       obtain rfl := binop_add opAdd
-      exact ⟨by simp [Nat.cast_add], rfl⟩
+      exact ⟨by simp [Nat.cast_add], rfl, by simp only [List.length_cons]; omega⟩
 
 theorem eval_bytestream_len (w : KernelPrimWorld world)
     {sa : List UInt8} {pa r : SourceValue F} {h h' : Heap F}
@@ -6220,7 +6283,8 @@ theorem eval_bytestream_len (w : KernelPrimWorld world)
     (ev : EvalFn world "KernelPrim::bytestream_len" [pa] h r h') :
     r = .field (sa.length : F) ∧ h' = h := by
   obtain ⟨d, evN⟩ := evalFn_to_evalFnN ev
-  exact eval_bytestream_len_N w d ha evN
+  have ⟨hr, hh, _⟩ := eval_bytestream_len_N_bound w d ha evN
+  exact ⟨hr, hh⟩
 
 private theorem u32_ltf_nat (fc : FieldCompatible F) (w : KernelPrimWorld world)
     {a b : Nat} (ha : a < U32.base) (hb : b < U32.base) {r : SourceValue F} {h h' : Heap F}
@@ -6896,7 +6960,7 @@ private theorem eval_utf8_last_go_N (fc : FieldCompatible F) (w : KernelPrimWorl
     ∀ (d : Nat) {bs : List UInt8} {p prev r : SourceValue F} {h h' : Heap F},
       ByteStreamRel h bs p →
       EvalFnN world d "KernelPrim::utf8_last_go" [p, prev] h r h' →
-      h' = h ∧ ∃ cs : List Char, cs.flatMap String.utf8EncodeChar = bs ∧
+      h' = h ∧ ∃ cs : List Char, cs.flatMap String.utf8EncodeChar = bs ∧ cs.length ≤ d ∧
         r = match cs.getLast? with | some c => .field (c.toNat : F) | none => prev := by
   intro d
   induction d using Nat.strongRecOn with
@@ -6906,7 +6970,7 @@ private theorem eval_utf8_last_go_N (fc : FieldCompatible F) (w : KernelPrimWorl
     rcases evalExprN_match_list_var_inv (by simp) hbs body with
       ⟨rfl, evNil⟩ | ⟨b0, rest, vb0, vrest, rfl, hvb0, hvrest, evCons⟩
     · obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evNil
-      exact ⟨rfl, [], rfl, rfl⟩
+      exact ⟨rfl, [], rfl, Nat.zero_le _, rfl⟩
     · have hvb0' : vb0 = bv b0 := hvb0; subst hvb0'
       obtain ⟨vcp, vrem, _, evDec, k1⟩ := evalExprN_let_tuple2_inv evCons
       obtain ⟨_, vb0', vr', _, _, _, evb0', evr', calDec⟩ := evalExprN_call2_inv evDec
@@ -6919,11 +6983,34 @@ private theorem eval_utf8_last_go_N (fc : FieldCompatible F) (w : KernelPrimWorl
       obtain ⟨d', vrem', vcp', _, _, hlt, evrem', evcp', calRec⟩ := evalExprN_call2_inv k1
       obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evrem'
       obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evcp'
-      obtain ⟨rfl, cs, hcs, hr⟩ := ih d' hlt hrem calRec
-      refine ⟨rfl, ch :: cs, by simp [List.flatMap_cons, hcs, henc], ?_⟩
+      obtain ⟨rfl, cs, hcs, hlen, hr⟩ := ih d' hlt hrem calRec
+      refine ⟨rfl, ch :: cs, by simp [List.flatMap_cons, hcs, henc],
+        by simp only [List.length_cons]; omega, ?_⟩
       cases cs with
       | nil => simpa using hr
       | cons c2 cs2 => rw [List.getLast?_cons_cons]; exact hr
+
+/-- Depth-indexed soundness of `KernelPrim::utf8_last_codepoint`, additionally certifying
+`cs.length ≤ d` and `bs.length ≤ 4 * d`. -/
+theorem eval_utf8_last_codepoint_N_bound (fc : FieldCompatible F) (w : KernelPrimWorld world)
+    {d : Nat} {bs : List UInt8} {p r : SourceValue F} {h h' : Heap F}
+    (hbs : ByteStreamRel h bs p)
+    (evN : EvalFnN world d "KernelPrim::utf8_last_codepoint" [p] h r h') :
+    h' = h ∧ ∃ cs : List Char, cs.flatMap String.utf8EncodeChar = bs ∧
+      cs.length ≤ d ∧ bs.length ≤ 4 * d ∧ r = .field (utf8LastCodepoint cs : F) := by
+  obtain ⟨_, body⟩ := kpEvalFnN_inv w evN (by simp [expectedKernelPrimFnsNat]; exact ⟨rfl, rfl⟩) rfl
+  obtain ⟨d', vp', v65, _, _, hlt, evp', ev65, calGo⟩ := evalExprN_call2_inv body
+  obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evp'
+  obtain ⟨rfl, rfl⟩ := evalExprN_literal_inv ev65
+  obtain ⟨rfl, cs, hcs, hlen, hr⟩ := eval_utf8_last_go_N fc w d' hbs calGo
+  have hbsLen : bs.length ≤ 4 * d := by
+    rw [← hcs]
+    have h4 := flatMap_utf8EncodeChar_length_le cs
+    omega
+  refine ⟨rfl, cs, hcs, by omega, hbsLen, ?_⟩
+  cases hlast : cs.getLast? with
+  | none => simp only [hlast] at hr; simp [utf8LastCodepoint, hlast, hr]
+  | some c => simp only [hlast] at hr; simp [utf8LastCodepoint, hlast, hr]
 
 theorem eval_utf8_last_codepoint (fc : FieldCompatible F) (w : KernelPrimWorld world)
     {bs : List UInt8} {p r : SourceValue F} {h h' : Heap F}
@@ -6932,15 +7019,8 @@ theorem eval_utf8_last_codepoint (fc : FieldCompatible F) (w : KernelPrimWorld w
     h' = h ∧ ∃ cs : List Char, cs.flatMap String.utf8EncodeChar = bs ∧
       r = .field (utf8LastCodepoint cs : F) := by
   obtain ⟨d, evN⟩ := evalFn_to_evalFnN ev
-  obtain ⟨_, body⟩ := kpEvalFnN_inv w evN (by simp [expectedKernelPrimFnsNat]; exact ⟨rfl, rfl⟩) rfl
-  obtain ⟨d', vp', v65, _, _, _, evp', ev65, calGo⟩ := evalExprN_call2_inv body
-  obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evp'
-  obtain ⟨rfl, rfl⟩ := evalExprN_literal_inv ev65
-  obtain ⟨rfl, cs, hcs, hr⟩ := eval_utf8_last_go_N fc w d' hbs calGo
-  refine ⟨rfl, cs, hcs, ?_⟩
-  cases hlast : cs.getLast? with
-  | none => simp only [hlast] at hr; simp [utf8LastCodepoint, hlast, hr]
-  | some c => simp only [hlast] at hr; simp [utf8LastCodepoint, hlast, hr]
+  obtain ⟨hh, cs, hcs, _, _, hr⟩ := eval_utf8_last_codepoint_N_bound fc w hbs evN
+  exact ⟨hh, cs, hcs, hr⟩
 
 end ChipProofs
 
@@ -7398,9 +7478,19 @@ theorem evalExpr_natToKlimbsExpr_sound (fc : FieldCompatible F) {world : World F
 /-! ### Section 5.5: Direct Bridge from `KernelPrimContracts` to `IxCK` `PrimOps` (All 17 `ixvm.prim.*` Bindings, `C3-6`) -/
 
 /-- Heap representation of a Lean `Ix.Kernel.SignedNat` via its canonical `Int` denotation
-`RepInt h a.toInt v`. -/
+`RepInt h a.toInt v`.
+
+Domain / negative-zero note (`C3b-7`): `RepInt` enforces canonical zero (`n = 0 → s = 0`) on the
+circuit representation `(s, p)`, so `RepSignedNat` relates `v` to `a.toInt` rather than the raw
+unnormalized pair `(a.neg, a.mag)`. In particular, `⟨true, 0⟩` and `⟨false, 0⟩` share the same
+`toInt = 0` and satisfy `repSignedNat_norm_iff`; every `Ix.Kernel.primInt*` operation depends only
+on `a.toInt` and outputs a normalized `SignedNat` (`SignedNat.norm`). -/
 def RepSignedNat (h : Heap F) (a : Ix.Kernel.SignedNat) (v : SourceValue F) : Prop :=
   RepInt h a.toInt v
+
+theorem repSignedNat_norm_iff {h : Heap F} {a : Ix.Kernel.SignedNat} {v : SourceValue F} :
+    RepSignedNat h (Ix.Kernel.SignedNat.norm a.neg a.mag) v ↔ RepSignedNat h a v := by
+  simp only [RepSignedNat, Ix.Kernel.SignedNat.toInt_norm]
 
 theorem repSignedNat_mono {h₁ h₂ : Heap F} (ext : Heap.Extends h₁ h₂)
     {a : Ix.Kernel.SignedNat} {v : SourceValue F} (r : RepSignedNat h₁ a v) :
@@ -7620,6 +7710,67 @@ theorem KernelPrimIxCKContracts.ofCheckGoldilocks {s : Generic.Source Aiur.Libra
     (h : checkKernelPrimWorld s = true) : KernelPrimIxCKContracts s.world :=
   KernelPrimIxCKContracts.ofCheck goldilocks_fieldCompatible h
 
+/-- **Depth-indexed chip-to-`IxCK` contracts (`KernelPrimIxCKContractsN`, `C3b-2`/`H7`)**:
+extends `KernelPrimIxCKContracts` with `EvalFnN`-depth input-size bounds for all 4 recursive
+`ixvm.prim.str_*` chips (`bytestream_eq`, `bytestream_concat`, `bytestream_len`,
+`utf8_last_codepoint`). All 10 `int_*`, 2 `bitvec_*`, and `str_utf8_encode` chips correspond
+to O(1) non-recursive `Fir` primitive bodies. -/
+structure KernelPrimIxCKContractsN (world : World F) extends KernelPrimIxCKContracts world : Prop where
+  primBytesEq_N : ∀ d sa sb pa pb h r h', ByteStreamRel h sa pa → ByteStreamRel h sb pb →
+    EvalFnN world d "KernelPrim::bytestream_eq" [pa, pb] h r h' →
+    r = .field (if Ix.Kernel.primBytesEq sa sb then 1 else 0) ∧ h' = h ∧
+      bytesCommonPrefixLen sa sb ≤ d
+  primBytesAppend_N : ∀ d sa sb pa pb h r h', ByteStreamRel h sa pa → ByteStreamRel h sb pb →
+    EvalFnN world d "KernelPrim::bytestream_concat" [pa, pb] h r h' →
+    Heap.Extends h h' ∧ ByteStreamRel h' (Ix.Kernel.primBytesAppend sa sb) r ∧ sa.length ≤ d
+  primBytesLen_N : ∀ d sa pa h r h', ByteStreamRel h sa pa →
+    EvalFnN world d "KernelPrim::bytestream_len" [pa] h r h' →
+    r = .field ((Ix.Kernel.primBytesLen sa : Nat) : F) ∧ h' = h ∧ sa.length ≤ d
+  primUtf8LastChar_N : ∀ d bs p h r h', ByteStreamRel h bs p →
+    EvalFnN world d "KernelPrim::utf8_last_codepoint" [p] h r h' →
+    h' = h ∧ (∃ cs : List Char, cs.flatMap String.utf8EncodeChar = bs ∧
+        cs.length ≤ d ∧ bs.length ≤ 4 * d) ∧
+      r = .field ((Ix.Kernel.primUtf8LastChar bs : Nat) : F)
+
+/-- Construct `KernelPrimIxCKContractsN` directly from `KernelPrimWorld`. -/
+theorem KernelPrimIxCKContractsN.ofWorld (fc : FieldCompatible F) {world : World F}
+    (w : KernelPrimWorld world) : KernelPrimIxCKContractsN world where
+  toKernelPrimIxCKContracts := KernelPrimIxCKContracts.ofContracts (KernelPrimContracts.ofWorld fc w)
+  primBytesEq_N := fun d sa sb pa pb h r h' ha hb evN => by
+    obtain ⟨rfl, rfl, hpref⟩ := eval_bytestream_eq_N_bound fc w d ha hb evN
+    refine ⟨?_, rfl, hpref⟩
+    unfold Ix.Kernel.primBytesEq
+    rw [Ix.Kernel.uint8ListEq_eq]
+    by_cases heq : sa = sb <;> simp [heq]
+  primBytesAppend_N := fun d sa sb pa pb h r h' ha hb evN => by
+    rw [Ix.Kernel.primBytesAppend_eq]
+    exact eval_bytestream_concat_N_bound w d ha hb evN
+  primBytesLen_N := fun d sa pa h r h' ha evN => by
+    rw [Ix.Kernel.primBytesLen_list]
+    exact eval_bytestream_len_N_bound w d ha evN
+  primUtf8LastChar_N := fun d bs p h r h' hbs evN => by
+    obtain ⟨rfl, cs, hcs, hcsLen, hbsLen, rfl⟩ := eval_utf8_last_codepoint_N_bound fc w hbs evN
+    refine ⟨rfl, ⟨cs, hcs, hcsLen, hbsLen⟩, ?_⟩
+    have hlast : utf8LastCodepoint cs = Ix.Kernel.primUtf8LastChar bs := by
+      have hs := Ix.Kernel.primUtf8LastChar_eq (String.ofList cs)
+      have hba : (String.ofList cs).toByteArray.data.toList = bs := by
+        rw [Ix.Kernel.string_toByteArray_data_toList, String.toList_ofList, hcs]
+      rw [hba, String.toList_ofList] at hs
+      rw [hs]
+      exact utf8LastCodepoint_eq_getLastD cs
+    rw [hlast]
+
+/-- Top-level decidable world check (`checkKernelPrimWorld`) → depth-indexed
+`KernelPrimIxCKContractsN` over any `FieldCompatible F` field. -/
+theorem KernelPrimIxCKContractsN.ofCheck (fc : FieldCompatible F) {s : Generic.Source F}
+    (h : checkKernelPrimWorld s = true) : KernelPrimIxCKContractsN s.world :=
+  KernelPrimIxCKContractsN.ofWorld fc (kernelPrimWorld_of_check fc h)
+
+/-- Concrete Goldilocks (`2^64 - 2^32 + 1`) instantiation of `KernelPrimIxCKContractsN.ofCheck`. -/
+theorem KernelPrimIxCKContractsN.ofCheckGoldilocks {s : Generic.Source Aiur.Library.U32.Goldilocks.F}
+    (h : checkKernelPrimWorld s = true) : KernelPrimIxCKContractsN s.world :=
+  KernelPrimIxCKContractsN.ofCheck goldilocks_fieldCompatible h
+
 end BundledContracts
 
 /-! ## Section 6: Elaboration Smoke Check & Kernel-Checked Axiom Fences -/
@@ -7697,5 +7848,13 @@ def smokeCheckKernelPrimElab : String :=
 /-- info: 'IxCC.AiurBackend.KernelPrimSpec.KernelPrimIxCKContracts.ofCheckGoldilocks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms KernelPrimIxCKContracts.ofCheckGoldilocks
+
+/-- info: 'IxCC.AiurBackend.KernelPrimSpec.KernelPrimIxCKContractsN.ofCheck' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms KernelPrimIxCKContractsN.ofCheck
+
+/-- info: 'IxCC.AiurBackend.KernelPrimSpec.KernelPrimIxCKContractsN.ofCheckGoldilocks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms KernelPrimIxCKContractsN.ofCheckGoldilocks
 
 end IxCC.AiurBackend.KernelPrimSpec
