@@ -185,7 +185,7 @@ def acceptedChanges (changes : List (String × Bool)) : List String :=
 #guard match StarkSystem.fromBytes unpinnedTwoShard.system, decodeClaims unpinnedTwoShard.claims,
     BatchProof.fromBytes unpinnedTwoShard.proof with
   | .ok sys, .ok expected, .ok batch =>
-    batch.preamble.headers.size == 2 && !unpinnedShardsOk sys.params 2 &&
+    batch.preamble.headers.size == 2 && !unpinnedShardsOk sys 2 &&
       verifyBatchWithFloor sys batch (32 - sys.params.logBlowup) false true == some expected
   | _, _, _ => false
 
@@ -231,7 +231,9 @@ def admissionKeys : List (String × ByteArray) :=
      include_bytes "../Fixtures/MultiStark/admission/sixteen_by_512_len32.bin"),
    ("four_by_1024_len48", include_bytes "../Fixtures/MultiStark/admission/four_by_1024_len48.bin"),
    ("unpinned_ud_160", include_bytes "../Fixtures/MultiStark/admission/unpinned_ud_160.bin"),
-   ("unpinned_johnson", include_bytes "../Fixtures/MultiStark/admission/unpinned_johnson.bin")]
+   ("unpinned_johnson", include_bytes "../Fixtures/MultiStark/admission/unpinned_johnson.bin"),
+   ("unpinned_ud_160_wide",
+     include_bytes "../Fixtures/MultiStark/admission/unpinned_ud_160_wide.bin")]
 
 def vectorsTxt : String := include_text "../Fixtures/MultiStark/admission/vectors.txt"
 def batchesTxt : String := include_text "../Fixtures/MultiStark/admission/batches.txt"
@@ -245,9 +247,10 @@ def rows (s : String) : List (List String) :=
 def keyOf (name : String) : Option Key :=
   (admissionKeys.find? (·.1 == name)).bind fun (_, b) => decodeKey b
 
-def starkParamsOf (p : KeyParams) : StarkParams :=
-  ⟨p.logBlowup, p.capHeight, p.logFinalPolyLen, p.maxLogArity, p.numQueries, p.commitPowBits,
-    p.queryPowBits⟩
+/-- The key `name` as Ix's decoder reads it; defined for the keys without pinning. -/
+def unpinnedSystemOf (name : String) : Option StarkSystem :=
+  (admissionKeys.find? (·.1 == name)).bind fun (_, b) =>
+    match StarkSystem.fromBytes b with | .ok sys => some sys | .error _ => none
 
 /-- A line `name rows lookupRows admitted` of `vectors.txt`: the key's row budgets, and, for a
 pinned key, whether it is admitted. -/
@@ -267,7 +270,7 @@ def vectorOk : List String → Bool
 /-- A line `name shards logDegree rows lookupRows ok` of `batches.txt`: a batch of `shards`
 shards, every circuit active at log height `logDegree`. For a pinned key the decision is the
 height bound and the division-free budget comparison `Pinned.circuitBudgetOk`; for an unpinned
-key, the shard rule `unpinnedShardsOk`. -/
+key, the shard rule `unpinnedShardsOk` (unique-decoding bits and the key's lookup rounds). -/
 def batchOk : List String → Bool
   | [name, shardsS, ldS, rowsS, lookupS, okS] =>
     match keyOf name, shardsS.toNat?, ldS.toNat?, rowsS.toNat?, lookupS.toNat? with
@@ -279,13 +282,20 @@ def batchOk : List String → Bool
         let ok :=
           if k.params.stage1Pinning then
             decide (ld ≤ sys.maxLogDegree) && Pinned.circuitBudgetOk k sys r lr
-          else unpinnedShardsOk (starkParamsOf k.params) s
+          else (unpinnedSystemOf name).any fun us => unpinnedShardsOk us s
         rowsOk && ok == (okS == "true")
       | none => false
     | _, _, _, _, _ => false
   | _ => false
 
-#guard (rows vectorsTxt).length == 6 && (rows vectorsTxt).all vectorOk
-#guard (rows batchesTxt).length == 8 && (rows batchesTxt).all batchOk
+#guard (rows vectorsTxt).length == 7 && (rows vectorsTxt).all vectorOk
+#guard (rows batchesTxt).length == 10 && (rows batchesTxt).all batchOk
+
+-- `unpinned_ud_160` and `unpinned_ud_160_wide` both reach `128` unique-decoding bits; the lookup
+-- rounds of the wide key (`16 · 512` lookups of `32` arguments) exceed the budget at `2^16`
+-- shards, so it admits only batches of one shard. `unpinned_johnson` is below `128` bits.
+#guard ["unpinned_ud_160", "unpinned_ud_160_wide", "unpinned_johnson"].map
+    (fun n => (unpinnedSystemOf n).map fun s => (udBits128Ok s.params, unpinnedRoundsOk s)) ==
+  [some (true, true), some (true, false), some (false, true)]
 
 end Tests.Ix.MultiStarkNative

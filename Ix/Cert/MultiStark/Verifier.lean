@@ -25,8 +25,9 @@ Entrypoints:
   global LogUp vanishing (`total == 0`), and returning the concatenated batch claims.
 - `verifyBatchBytes`: end-to-end byte verifier `(vkBytes, claimsBytes, proofBytes) → Bool`.
   Keys without stage-1 pinning go through `verifyBatch` and the unpinned shard rule
-  (`unpinnedShardsOk`: one shard unless `128` unique-decoding bits); keys with it through
-  CertiFRI's pinned byte verifier (`Ix.Cert.MultiStark.PinnedVerifier`).
+  (`unpinnedShardsOk`: one shard unless `128` unique-decoding bits and the key's lookup rounds
+  hold at `2^16` shards); keys with it through CertiFRI's pinned byte verifier
+  (`Ix.Cert.MultiStark.PinnedVerifier`).
 -/
 
 namespace Ix.Cert.MultiStark
@@ -374,13 +375,40 @@ def udBits128Ok (p : StarkParams) : Bool :=
   | some mb => decide (Aiur.minProvableSecurityBits128 * 1000 ≤ mb)
   | none => false
 
+/-- The lookups of all circuits of the key (`StarkVerifier::lookups_total`). -/
+def lookupsTotal (sys : StarkSystem) : Nat :=
+  sys.circuits.foldl (fun acc c => acc + c.lookups.size) 0
+
+/-- The longest lookup message of the key, at least `3` (`StarkVerifier::message_len_max`,
+`stark_key::admission`'s `max(3, longest lookup message)`). -/
+def messageLenMax (sys : StarkSystem) : Nat :=
+  sys.circuits.foldl (fun acc c => c.lookups.foldl (fun a l => max a l.args.size) acc) 3
+
+/-- The lookup messages of a batch of `MAX_BATCH_SHARDS` shards at the largest trace height
+`2^(32 - logBlowup)` with every circuit active, one claim per shard, and the
+`2 · MAX_CLOSURE_PAIRS` closure messages: `2^16 · (1 + 2^maxLogDegree · lookups) + 2^17`. -/
+def unpinnedItems (sys : StarkSystem) : Nat :=
+  MAX_BATCH_SHARDS * (1 + 2 ^ (32 - sys.params.logBlowup) * lookupsTotal sys) +
+    2 * MAX_CLOSURE_PAIRS
+
+/-- The `β`, `γ` lookup rounds of CertiFRI's `Admissible.numericOk` at list size `1` and the
+Aiur bounds (`2^16` shards, one claim each, `2^17` messages, `messageLenMax`): `2 · items` and
+`2 · items · len` points, each at most `Pinned.roundBudget`
+(`StarkVerifier::assert_unpinned_shards`, `stark_key::admission::unpinned_lookup_rounds_ok`). -/
+def unpinnedRoundsOk (sys : StarkSystem) : Bool :=
+  decide (2 * unpinnedItems sys ≤ Pinned.roundBudget) &&
+    decide (2 * unpinnedItems sys * messageLenMax sys ≤ Pinned.roundBudget)
+
 /-- **The rule for batches without stage-1 pinning**: exactly one shard, unless the parameters
-reach `128` unique-decoding query bits. Beyond the unique-decoding radius a stage-1 matrix may be
-close to several codewords; without pinning a prover chooses, per shard and after the lookup
-challenges, which codeword each shard follows, so cross-shard lookup balance needs either one
-shard or the unique-decoding regime. -/
-def unpinnedShardsOk (p : StarkParams) (shards : Nat) : Bool :=
-  shards == 1 || udBits128Ok p
+reach `128` unique-decoding query bits and the key's lookup rounds hold at `2^16` shards with list
+size `1` (`unpinnedRoundsOk`). Beyond the unique-decoding radius a stage-1 matrix may be close to
+several codewords; without pinning a prover chooses, per shard and after the lookup challenges,
+which codeword each shard follows, so cross-shard lookup balance needs either one shard or the
+unique-decoding regime, where the list size is `1`. The in-circuit verifier
+(`StarkVerifier::assert_row_budget`, `assert_unpinned_shards`) and `stark_key`
+(`security::check_unpinned_batch`) enforce the same rule. -/
+def unpinnedShardsOk (sys : StarkSystem) (shards : Nat) : Bool :=
+  shards == 1 || (udBits128Ok sys.params && unpinnedRoundsOk sys)
 
 /-- Byte-level Multi-STARK batch verifier for keys without stage-1 pinning, with explicit
 test-harness waivers. A batch is accepted only under `unpinnedShardsOk`. -/
@@ -393,13 +421,13 @@ def verifyBatchBytesWithFloor (vkBytes claimsBytes proofBytes : ByteArray)
     let maxLog := maxLogDeg?.getD (32 - sys.params.logBlowup)
     match verifyBatchWithFloor sys batch maxLog allowBelowFloor allowInactivePrep with
     | some foundClaims =>
-      foundClaims == expectedClaims && unpinnedShardsOk sys.params batch.preamble.headers.size
+      foundClaims == expectedClaims && unpinnedShardsOk sys batch.preamble.headers.size
     | none => false
   | _, _, _ => false
 
 /-- Production byte-level Multi-STARK batch verifier for keys without stage-1 pinning, strictly
 enforcing the Aiur 128-bit security floor, rejecting inactive preprocessed circuits, and
-accepting only one shard below `128` unique-decoding bits (`unpinnedShardsOk`). -/
+accepting several shards only under `unpinnedShardsOk`. -/
 def verifyBatchBytesUnpinned (vkBytes claimsBytes proofBytes : ByteArray)
     (maxLogDeg? : Option Nat := none) : Bool :=
   verifyBatchBytesWithFloor vkBytes claimsBytes proofBytes maxLogDeg? false false
@@ -470,7 +498,7 @@ def verifyBatchBytesTensorCappedUnpinned (vkBytes claimsBytes proofBytes : ByteA
     let maxLog := maxLogDeg?.getD (32 - sys.params.logBlowup)
     match verifyBatchTensorCapped sys batch maxLog with
     | some foundClaims =>
-      foundClaims == expectedClaims && unpinnedShardsOk sys.params batch.preamble.headers.size
+      foundClaims == expectedClaims && unpinnedShardsOk sys batch.preamble.headers.size
     | none => false
   | _, _, _ => false
 
@@ -877,7 +905,7 @@ theorem verifyBatchBytes_eq_true {vkBytes claimsBytes proofBytes : ByteArray}
 
 /-- **Acceptance without pinning**: the key, the claims and the batch decode, `verifyBatch`
 returns the expected claims, and the batch has exactly one shard unless the parameters reach
-`128` unique-decoding bits. -/
+`128` unique-decoding bits and the key's lookup rounds hold (`unpinnedRoundsOk`). -/
 theorem verifyBatchBytesUnpinned_eq_true {vkBytes claimsBytes proofBytes : ByteArray}
     {maxLogDeg? : Option Nat}
     (h : verifyBatchBytesUnpinned vkBytes claimsBytes proofBytes maxLogDeg? = true) :
@@ -885,7 +913,8 @@ theorem verifyBatchBytesUnpinned_eq_true {vkBytes claimsBytes proofBytes : ByteA
       decodeClaims claimsBytes = .ok expected ∧ BatchProof.fromBytes proofBytes = .ok batch ∧
       verifyBatch sys batch (maxLogDeg?.getD (32 - sys.params.logBlowup)) = some found ∧
       (found == expected) = true ∧
-      (batch.preamble.headers.size = 1 ∨ udBits128Ok sys.params = true) := by
+      (batch.preamble.headers.size = 1 ∨
+        (udBits128Ok sys.params = true ∧ unpinnedRoundsOk sys = true)) := by
   unfold verifyBatchBytesUnpinned verifyBatchBytesWithFloor at h
   split at h
   · rename_i sys expected batch hsys hcl hb

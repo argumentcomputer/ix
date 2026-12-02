@@ -139,8 +139,9 @@ structure RecursionExecutionRefines
     sbytes cbytes proofBytes sys expectedClaims batch
   verify : BatchVerifyWitness sys batch (32 - sys.params.logBlowup) expectedClaims
   /-- The run accepted a batch of several shards under a key without stage-1 pinning only at
-  `128` unique-decoding bits (`StarkVerifier::assert_row_budget`). -/
-  shards : unpinnedShardsOk sys.params batch.preamble.headers.size = true
+  `128` unique-decoding bits with the key's lookup rounds within the budget at `2^16` shards
+  (`StarkVerifier::assert_row_budget`, `assert_unpinned_shards`). -/
+  shards : unpinnedShardsOk sys batch.preamble.headers.size = true
 
 /-- An inner verifying key that the production Lean decoder and static check accept: the bytes
 decode (`StarkSystem.fromBytes`, enforcing canonical `vk_digest = computeVkDigest sys.circuits`,

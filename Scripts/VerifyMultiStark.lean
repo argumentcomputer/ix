@@ -62,7 +62,7 @@ private def verifyBatchBytesTensorCappedWithFloor (vkBytes claimsBytes proofByte
         let maxLog := 32 - sys.params.logBlowup
         match verifyBatchWithFloor sys batch maxLog allowBelowFloor allowInactivePrep with
         | some foundClaims =>
-          foundClaims == expectedClaims && unpinnedShardsOk sys.params batch.preamble.headers.size
+          foundClaims == expectedClaims && unpinnedShardsOk sys batch.preamble.headers.size
         | none => false
     | _, _, _ => false
 

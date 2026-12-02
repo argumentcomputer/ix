@@ -460,9 +460,10 @@ theorem verifyBatch_refines_verifyBatchTensor {sys : StarkSystem} {batch : Batch
 (the verifier `verifyBatchBytes` runs on every key that `StarkSystem.fromBytes` accepts,
 `verifyBatchBytes_of_fromBytes_ok`), the three byte strings decode to a system, a batch and the
 expected claims; the native verifier returns claims equal (`==`) to the expected ones; the batch
-has one shard unless the parameters reach `128` unique-decoding bits; and, given only the
-arithmetic cap `shardTensorChallengeCapOk` (`kCol + kOpen ≤ 32`) per shard, CertiFRI's
-`verifyBatchTensor` accepts the decoded batch from `v6BatchInit sys`. -/
+has one shard unless the parameters reach `128` unique-decoding bits and the key's lookup rounds
+hold (`unpinnedRoundsOk`); and, given only the arithmetic cap `shardTensorChallengeCapOk`
+(`kCol + kOpen ≤ 32`) per shard, CertiFRI's `verifyBatchTensor` accepts the decoded batch from
+`v6BatchInit sys`. -/
 theorem verifyBatchBytesUnpinned_refines_verifyBatchTensor
     {vkBytes claimsBytes proofBytes : ByteArray} {maxLogDeg? : Option Nat}
     (h : verifyBatchBytesUnpinned vkBytes claimsBytes proofBytes maxLogDeg? = true) :
@@ -470,7 +471,8 @@ theorem verifyBatchBytesUnpinned_refines_verifyBatchTensor
       decodeClaims claimsBytes = .ok expected ∧ BatchProof.fromBytes proofBytes = .ok batch ∧
       verifyBatch sys batch (maxLogDeg?.getD (32 - sys.params.logBlowup)) = some found ∧
       (found == expected) = true ∧
-      (batch.preamble.headers.size = 1 ∨ udBits128Ok sys.params = true) ∧
+      (batch.preamble.headers.size = 1 ∨
+        (udBits128Ok sys.params = true ∧ unpinnedRoundsOk sys = true)) ∧
       ((∀ p ∈ batch.proofs, shardTensorChallengeCapOk sys p = true) →
         CertiFri.Stark.verifyBatchTensor (prunedMmcs (baseHasherSep .v6Batch))
           (prunedMmcs (ext3HasherSep .v6Batch)) challenger3V6Batch (v6BatchInit sys)
@@ -505,8 +507,9 @@ theorem verifyBatchTensorCapped_refines_verifyBatchTensor {sys : StarkSystem} {b
 (the verifier `verifyBatchBytesTensorCapped` runs on every key that `StarkSystem.fromBytes`
 accepts), the three byte strings decode to a system, a batch and the expected claims; the
 verifier returns claims equal (`==`) to the expected ones; the batch has one shard unless the
-parameters reach `128` unique-decoding bits; and CertiFRI's `verifyBatchTensor` accepts the
-decoded batch from `v6BatchInit sys` with **zero** residual hypotheses. -/
+parameters reach `128` unique-decoding bits and the key's lookup rounds hold; and CertiFRI's
+`verifyBatchTensor` accepts the decoded batch from `v6BatchInit sys` with **zero** residual
+hypotheses. -/
 theorem verifyBatchBytesTensorCappedUnpinned_refines_verifyBatchTensor
     {vkBytes claimsBytes proofBytes : ByteArray} {maxLogDeg? : Option Nat}
     (h : verifyBatchBytesTensorCappedUnpinned vkBytes claimsBytes proofBytes maxLogDeg? = true) :
@@ -514,7 +517,8 @@ theorem verifyBatchBytesTensorCappedUnpinned_refines_verifyBatchTensor
       decodeClaims claimsBytes = .ok expected ∧ BatchProof.fromBytes proofBytes = .ok batch ∧
       verifyBatchTensorCapped sys batch (maxLogDeg?.getD (32 - sys.params.logBlowup)) = some found ∧
       (found == expected) = true ∧
-      (batch.preamble.headers.size = 1 ∨ udBits128Ok sys.params = true) ∧
+      (batch.preamble.headers.size = 1 ∨
+        (udBits128Ok sys.params = true ∧ unpinnedRoundsOk sys = true)) ∧
       CertiFri.Stark.verifyBatchTensor (prunedMmcs (baseHasherSep .v6Batch))
         (prunedMmcs (ext3HasherSep .v6Batch)) challenger3V6Batch (v6BatchInit sys)
         sys.toCertiFri batch.toCertiFri = true := by
