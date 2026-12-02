@@ -1,5 +1,7 @@
 import Ix.Cert.MultiStark.FixedTables
 import Aiur.Tiling.Ixa
+import Ix.Cert.MultiStark.OuterCompact
+import Ix.Cli.StarkShrinker
 
 /-! # The Lean mirror of Aiur's fixed tables against Rust's (`fixed-tables`)
 
@@ -15,7 +17,11 @@ import Aiur.Tiling.Ixa
 
 `IX_FIXED_TABLES_REAL=<package.ixa>:<tables.txt>:<key.vk>[,…]` compares the tables of other
 programs (Rust's dumps: `AIUR_DUMP_FIXED_TABLES` in the Rust test) and runs the whole check of the
-key consumer on their keys.
+key consumer on their keys, with CertiFRI's bundled key checker.
+
+`IX_OUTER_PROOFS=<dir>` runs CertiFRI's compact verifiers (`OuterCompact.outerAccepts`) on the
+outer proofs in `<dir>` (`stark_shrinker` test `export_small_outer_proofs`), and on each with one
+proof byte changed.
 -/
 
 namespace Tests.Ix.FixedTables
@@ -76,7 +82,7 @@ def words (d : Digest) : List UInt32 := [d.w0, d.w1, d.w2, d.w3, d.w4, d.w5, d.w
 /-- Compare the mirror with the dump; with a key, run the shape check of the fixed traces and,
 when `root` is set, the whole check of the key consumer. -/
 def checkProgram (label : String) (package dump : System.FilePath) (key? : Option System.FilePath)
-    (root : Bool) : IO (Array String) := do
+    (root : Bool) (checker : Bool := false) : IO (Array String) := do
   let t0 ← IO.monoMsNow
   let tables ← IO.ofExcept (tablesOf (← IO.FS.readBinFile package))
   let rust ← IO.ofExcept (parseDump (← IO.FS.readFile dump))
@@ -84,7 +90,8 @@ def checkProgram (label : String) (package dump : System.FilePath) (key? : Optio
   IO.println s!"[fixed-tables] {label}: {tables.size} tables \
     {tables.map fun t => (t.height, t.width)}, compared with Rust in {(← IO.monoMsNow) - t0} ms"
   if let some keyPath := key? then
-    let some key := CertiFri.P3.Wire.decodeKey (← IO.FS.readBinFile keyPath)
+    let keyBytes ← IO.FS.readBinFile keyPath
+    let some key := CertiFri.P3.Wire.decodeKey keyBytes
       | return failures.push s!"{label}: the key does not decode"
     let some sys := key.toPinnedSystem
       | return failures.push s!"{label}: the key has no pinned system"
@@ -101,6 +108,38 @@ def checkProgram (label : String) (package dump : System.FilePath) (key? : Optio
         {commit}"
       unless fixedCheck key T do
         failures := failures.push s!"{label}: the key does not commit to the root of the traces"
+    if checker then
+      let t2 ← IO.monoMsNow
+      let ok ← IO.lazyPure fun _ =>
+        (Pinned.aiurProfile key).keyChecksPinnedImported .binary keyBytes T false true
+      IO.println s!"[fixed-tables] {label}: keyChecksPinnedImported {ok} in {(← IO.monoMsNow) - t2} ms"
+      unless ok do failures := failures.push s!"{label}: CertiFRI's key checker rejects the key"
+  return failures
+
+/-- The outer proofs in `dir` (`*.inputs.bin`: the inputs of `stark_shrinker::OuterProofInputs`
+without a banner): CertiFRI's compact verifiers accept each, and reject it with one proof byte
+changed. -/
+def checkOuterProofs (dir : System.FilePath) : IO (Array String) := do
+  let mut failures := #[]
+  for entry in (← dir.readDir).qsort (·.fileName < ·.fileName) do
+    unless entry.fileName.endsWith ".inputs.bin" do continue
+    let raw ← IO.FS.readBinFile entry.path
+    let o ← match Ix.Cli.StarkShrinker.OuterInputs.parse (ByteArray.mk #[0, 0, 0, 0] ++ raw) with
+      | some (_, o) => pure o
+      | none =>
+        failures := failures.push s!"{entry.fileName}: malformed inputs"
+        continue
+    let t0 ← IO.monoMsNow
+    let ok ← IO.lazyPure fun _ =>
+      OuterCompact.outerAccepts o.zk o.profile o.key o.claims o.proof
+    let mid := o.proof.size / 2
+    let tampered := o.proof.set! mid (o.proof.get! mid ^^^ 1)
+    let bad ← IO.lazyPure fun _ =>
+      OuterCompact.outerAccepts o.zk o.profile o.key o.claims tampered
+    IO.println s!"[fixed-tables] {entry.fileName}: zk {o.zk} profile {o.profile} accepts {ok}, \
+      tampered accepts {bad}, {(← IO.monoMsNow) - t0} ms"
+    unless ok do failures := failures.push s!"{entry.fileName}: the Lean outer verifier rejects"
+    if bad then failures := failures.push s!"{entry.fileName}: a tampered proof is accepted"
   return failures
 
 def run : IO UInt32 := do
@@ -112,7 +151,9 @@ def run : IO UInt32 := do
   for spec in (real.splitOn ",").filter (· != "") do
     let [pkg, dump, key] := spec.splitOn ":"
       | IO.eprintln "[fixed-tables] IX_FIXED_TABLES_REAL: expected package:tables:key"; return 1
-    failures := failures ++ (← checkProgram pkg pkg dump (some key) true)
+    failures := failures ++ (← checkProgram pkg pkg dump (some key) true (checker := true))
+  if let some dir := (← IO.getEnv "IX_OUTER_PROOFS") then
+    failures := failures ++ (← checkOuterProofs dir)
   for f in failures do IO.eprintln s!"[fixed-tables] {f}"
   return if failures.isEmpty then 0 else 1
 

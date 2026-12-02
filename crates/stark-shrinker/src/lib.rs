@@ -29,12 +29,12 @@ pub use aiur_shrinker::{
   AiurProveConfig, AiurShrinkEnvelope, AiurShrinkHeader, AiurShrinkOutput,
   AiurShrinkVerifyReport, AiurShrinkerOptions, AiurStarkShrinker,
   AiurStarkShrinkerVerifier, AiurVkPreimage, Hop1Layout, Hop1Pin, InnerProof,
-  MAX_AIUR_HOPS, PIN_UPDATE_COMMAND, PINNED_HOPS, PINNED_LOWERING,
-  WideExportTool, admitted_aiur_profile, aiur_profile_name,
+  MAX_AIUR_HOPS, OuterProofInputs, PIN_UPDATE_COMMAND, PINNED_HOPS,
+  PINNED_LOWERING, WideExportTool, admitted_aiur_profile, aiur_profile_name,
   compute_aiur_shrinker_vk_digest, default_wide_capacities_log,
   derive_aiur_pins, derive_hop1_pin, peek_aiur_header, read_package,
   shrink_aiur_1hop_with_package, shrink_aiur_2hop_with_packages,
-  verify_aiur_with_package,
+  verify_aiur_with_package, verify_aiur_with_package_inputs,
 };
 pub use envelope::{
   AIUR_WIDE_ENVELOPE_VERSION, AiurLowering, COMPRESS_WRAP_ENTRYPOINT,

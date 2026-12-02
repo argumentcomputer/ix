@@ -424,7 +424,7 @@ def verifyShrunkProofWith (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proo
     | none => verifyContext p
   let stmtBytes := vctx.statementBytes wrapper.claim
   let devKeys := p.hasFlag "dev-keys"
-  let banner ← do
+  let raw ← do
     let verifierPath ← verifierArtifactPath p
     let expectedInnerVk := (Address.blake3 vctx.aggr.key).hash
     let expectedClaim := (Address.blake3 stmtBytes).hash
@@ -437,19 +437,24 @@ def verifyShrunkProofWith (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proo
         StarkShrinker.resolveAiurArtifacts verifierPath twoHop
       let root? ← try some <$> repoRoot catch _ => pure none
       let (wideBin, wideCache) ← StarkShrinker.resolveWideExport root?
-      StarkShrinker.verifyAiurRaw outerPath ByteArray.empty hop1Path hop1Layout
+      StarkShrinker.verifyAiurInputsRaw outerPath ByteArray.empty hop1Path hop1Layout
         wrapper.proof expectedInnerVk expectedClaim wideBin wideCache
         StarkShrinker.pinText true
     else
       -- The pinned configuration over the pinned recursive verifier
       -- artifact; the key it derives must equal its `shrinker` pin.
       StarkShrinker.noteIgnoredDevVariables
-      StarkShrinker.verifyAiurRaw verifierPath (← StarkShrinker.pinnedVerifierDigest) "" ""
+      StarkShrinker.verifyAiurInputsRaw verifierPath (← StarkShrinker.pinnedVerifierDigest) "" ""
         wrapper.proof expectedInnerVk expectedClaim "" ""
         StarkShrinker.pinText false
+  let some (banner, outer) := StarkShrinker.OuterInputs.parse raw
+    | throw (IO.userError s!"shrunk STARK proof {addr}: malformed outer verifier inputs")
+  BatchVerifier.checkOuter s!"shrunk STARK proof {addr}" outer.zk outer.profile outer.key
+    outer.claims outer.proof
   IO.println s!"ok: shrunk Fp^3 STARK proof {addr} verifies claim {Address.blake3 (Ix.Claim.ser wrapper.claim)}"
   IO.println banner
-  IO.println BatchVerifier.rustOnlyNotice
+  IO.println (if (← BatchVerifier.modeRef.get) == .lean then BatchVerifier.outerLeanNotice
+    else BatchVerifier.rustOnlyNotice)
   IO.println statement
   return 0
 

@@ -158,6 +158,50 @@ opaque verifyAiurRaw
   (wideExportBin wideExportCache : @& String)
   (pins : @& String) (devKeys : Bool) : IO String
 
+/-- [`verifyAiurRaw`], returning the banner and what an independent verifier of the outer proof
+reads (`OuterInputs.parse`). -/
+@[extern "rs_stark_shrinker_verify_aiur_inputs"]
+opaque verifyAiurInputsRaw
+  (outerArtifact : @& String) (expectedOuterDigest : @& ByteArray)
+  (hop1Artifact hop1LayoutPath : @& String)
+  (envelope expectedInnerVkDigest expectedClaimDigest : @& ByteArray)
+  (wideExportBin wideExportCache : @& String)
+  (pins : @& String) (devKeys : Bool) : IO ByteArray
+
+/-- What an independent verifier of an accepted `IXSTARK6\0` v3 outer proof reads: whether it
+is hiding, the outer FRI profile's name (`balanced`, `fast`, `compact`), the outer verifying key
+in CertiFRI's byte layout, derived by the Rust shrinker from the pinned package, the expected
+claim (CertiFRI's claims encoding) and the compact proof bytes of the envelope. -/
+structure OuterInputs where
+  zk : Bool
+  profile : String
+  key : ByteArray
+  claims : ByteArray
+  proof : ByteArray
+
+private def readU32 (b : ByteArray) (pos : Nat) : Option Nat :=
+  if pos + 4 ≤ b.size then
+    some ((List.range 4).foldr (fun i acc => acc * 256 + (b.get! (pos + i)).toNat) 0)
+  else none
+
+private def readPart (b : ByteArray) (pos : Nat) : Option (ByteArray × Nat) := do
+  let len ← readU32 b pos
+  if pos + 4 + len ≤ b.size then some (b.extract (pos + 4) (pos + 4 + len), pos + 4 + len)
+  else none
+
+/-- The banner and the inputs `verifyAiurInputsRaw` returns. -/
+def OuterInputs.parse (b : ByteArray) : Option (String × OuterInputs) := do
+  let (banner, p0) ← readPart b 0
+  let zk ← if p0 < b.size then some (b.get! p0 != 0) else none
+  let (profile, p1) ← readPart b (p0 + 1)
+  let (key, p2) ← readPart b p1
+  let (claims, p3) ← readPart b p2
+  let (proof, p4) ← readPart b p3
+  if p4 != b.size then none
+  let banner ← String.fromUTF8? banner
+  let profile ← String.fromUTF8? profile
+  return (banner, { zk, profile, key, claims, proof })
+
 /-- The `shrinker` lines of `tools/formal-aiur.keys`, derived from the
 recursive verifier artifact `outerArtifact` (which must hash to
 `expectedOuterDigest`): one key of the pinned configuration per admitted

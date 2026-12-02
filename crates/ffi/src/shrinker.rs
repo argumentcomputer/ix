@@ -11,10 +11,11 @@ use lean_ffi::object::{
 };
 use stark_shrinker::{
   AIUR_COMPACT_PARAMS, AIUR_DEFAULT_PARAMS, AIUR_FAST_PARAMS, AiurKeys,
-  AiurPackages, AiurPins, AiurProveConfig, AiurShrinkerOptions, Hop1Layout,
-  InnerProof, OuterFriParams, WideExportTool, derive_aiur_pins,
-  envelope::ShrinkMode, read_package, shrink_aiur_1hop_with_package,
-  shrink_aiur_2hop_with_packages, verify_aiur_with_package,
+  AiurPackages, AiurPins, AiurProveConfig, AiurShrinkVerifyReport,
+  AiurShrinkerOptions, Hop1Layout, InnerProof, OuterFriParams,
+  OuterProofInputs, WideExportTool, derive_aiur_pins, envelope::ShrinkMode,
+  read_package, shrink_aiur_1hop_with_package, shrink_aiur_2hop_with_packages,
+  verify_aiur_with_package_inputs,
 };
 use stark_verifier::compress_wrap::{LayoutConfig, Statement, WideExporter};
 use std::path::{Path, PathBuf};
@@ -281,70 +282,140 @@ extern "C" fn rs_stark_shrinker_verify_aiur(
   pins: LeanString<LeanBorrowed<'_>>,
   dev_keys: bool,
 ) -> LeanIOResult<LeanOwned> {
-  let result = (|| -> Result<String, String> {
-    let hop1_str = hop1_artifact.to_string();
-    let layout_str = hop1_layout_path.to_string();
-    let wide_bin = wide_export_bin.to_string();
-    let wide_cache = wide_export_cache.to_string();
-    require_dev_keys_for_custom_inputs(
-      dev_keys,
-      &[
-        ("Hop-1 artifact", &hop1_str),
-        ("Hop-1 layout", &layout_str),
-        ("wide_export binary", &wide_bin),
-        ("wide_export cache", &wide_cache),
-      ],
-    )?;
-    let pins = load_pins(&pins.to_string(), dev_keys)?;
-    let expected = Statement {
-      key_digest: parse_digest32(
-        "expected inner VK digest",
-        &expected_inner_vk_digest,
-      )?,
-      claims_digest: parse_digest32(
-        "expected claim digest",
-        &expected_claim_digest,
-      )?,
-    };
-    let outer = read_pinned_package(
-      "outer",
-      Path::new(&outer_artifact.to_string()),
-      expected_outer_digest.as_bytes(),
-      dev_keys,
-    )?;
-    let hop1 = if hop1_str.is_empty() {
-      None
-    } else {
-      Some(
-        read_package(Path::new(&hop1_str), None)
-          .map_err(|e| format!("Hop-1 artifact: {e}"))?,
-      )
-    };
-    let hop1_layout = load_hop1_layout(&layout_str)?;
-    let exporter_tool = if dev_keys {
-      resolve_wide_exporter(&wide_bin, &wide_cache)?
-    } else {
-      None
-    };
-    let report = verify_aiur_with_package(
-      AiurPackages {
-        outer: &outer,
-        hop1: hop1.as_deref(),
-        hop1_layout: hop1_layout.as_ref(),
-      },
-      envelope.as_bytes(),
-      None,
-      &expected,
-      &AiurShrinkerOptions::default(),
-      exporter_tool.as_ref().map(|tool| tool as &dyn WideExporter),
-      keys_of(pins.as_ref()),
-    )?;
-    Ok(report.banner())
-  })();
-  match result {
-    Ok(banner) => LeanIOResult::ok(LeanString::new(&banner)),
+  match verify_aiur_inputs(
+    &outer_artifact,
+    &expected_outer_digest,
+    &hop1_artifact,
+    &hop1_layout_path,
+    &envelope,
+    &expected_inner_vk_digest,
+    &expected_claim_digest,
+    &wide_export_bin,
+    &wide_export_cache,
+    &pins,
+    dev_keys,
+  ) {
+    Ok((report, _)) => LeanIOResult::ok(LeanString::new(&report.banner())),
     Err(err) => LeanIOResult::error_string(&err),
   }
+}
+
+/// [`rs_stark_shrinker_verify_aiur`], returning the banner and what an
+/// independent verifier of the outer proof reads, as one byte string: the
+/// banner after its length as a little-endian `u32`, then
+/// `OuterProofInputs::to_bytes`.
+#[unsafe(no_mangle)]
+extern "C" fn rs_stark_shrinker_verify_aiur_inputs(
+  outer_artifact: LeanString<LeanBorrowed<'_>>,
+  expected_outer_digest: LeanByteArray<LeanBorrowed<'_>>,
+  hop1_artifact: LeanString<LeanBorrowed<'_>>,
+  hop1_layout_path: LeanString<LeanBorrowed<'_>>,
+  envelope: LeanByteArray<LeanBorrowed<'_>>,
+  expected_inner_vk_digest: LeanByteArray<LeanBorrowed<'_>>,
+  expected_claim_digest: LeanByteArray<LeanBorrowed<'_>>,
+  wide_export_bin: LeanString<LeanBorrowed<'_>>,
+  wide_export_cache: LeanString<LeanBorrowed<'_>>,
+  pins: LeanString<LeanBorrowed<'_>>,
+  dev_keys: bool,
+) -> LeanIOResult<LeanOwned> {
+  let result = verify_aiur_inputs(
+    &outer_artifact,
+    &expected_outer_digest,
+    &hop1_artifact,
+    &hop1_layout_path,
+    &envelope,
+    &expected_inner_vk_digest,
+    &expected_claim_digest,
+    &wide_export_bin,
+    &wide_export_cache,
+    &pins,
+    dev_keys,
+  )
+  .and_then(|(report, inputs)| {
+    let banner = report.banner();
+    let len = u32::try_from(banner.len())
+      .map_err(|e| format!("banner too long: {e}"))?;
+    let mut out = len.to_le_bytes().to_vec();
+    out.extend_from_slice(banner.as_bytes());
+    out.extend_from_slice(&inputs.to_bytes()?);
+    Ok(out)
+  });
+  match result {
+    Ok(bytes) => LeanIOResult::ok(LeanByteArray::from_bytes(bytes.as_slice())),
+    Err(err) => LeanIOResult::error_string(&err),
+  }
+}
+
+fn verify_aiur_inputs(
+  outer_artifact: &LeanString<LeanBorrowed<'_>>,
+  expected_outer_digest: &LeanByteArray<LeanBorrowed<'_>>,
+  hop1_artifact: &LeanString<LeanBorrowed<'_>>,
+  hop1_layout_path: &LeanString<LeanBorrowed<'_>>,
+  envelope: &LeanByteArray<LeanBorrowed<'_>>,
+  expected_inner_vk_digest: &LeanByteArray<LeanBorrowed<'_>>,
+  expected_claim_digest: &LeanByteArray<LeanBorrowed<'_>>,
+  wide_export_bin: &LeanString<LeanBorrowed<'_>>,
+  wide_export_cache: &LeanString<LeanBorrowed<'_>>,
+  pins: &LeanString<LeanBorrowed<'_>>,
+  dev_keys: bool,
+) -> Result<(AiurShrinkVerifyReport, OuterProofInputs), String> {
+  let hop1_str = hop1_artifact.to_string();
+  let layout_str = hop1_layout_path.to_string();
+  let wide_bin = wide_export_bin.to_string();
+  let wide_cache = wide_export_cache.to_string();
+  require_dev_keys_for_custom_inputs(
+    dev_keys,
+    &[
+      ("Hop-1 artifact", &hop1_str),
+      ("Hop-1 layout", &layout_str),
+      ("wide_export binary", &wide_bin),
+      ("wide_export cache", &wide_cache),
+    ],
+  )?;
+  let pins = load_pins(&pins.to_string(), dev_keys)?;
+  let expected = Statement {
+    key_digest: parse_digest32(
+      "expected inner VK digest",
+      expected_inner_vk_digest,
+    )?,
+    claims_digest: parse_digest32(
+      "expected claim digest",
+      expected_claim_digest,
+    )?,
+  };
+  let outer = read_pinned_package(
+    "outer",
+    Path::new(&outer_artifact.to_string()),
+    expected_outer_digest.as_bytes(),
+    dev_keys,
+  )?;
+  let hop1 = if hop1_str.is_empty() {
+    None
+  } else {
+    Some(
+      read_package(Path::new(&hop1_str), None)
+        .map_err(|e| format!("Hop-1 artifact: {e}"))?,
+    )
+  };
+  let hop1_layout = load_hop1_layout(&layout_str)?;
+  let exporter_tool = if dev_keys {
+    resolve_wide_exporter(&wide_bin, &wide_cache)?
+  } else {
+    None
+  };
+  verify_aiur_with_package_inputs(
+    AiurPackages {
+      outer: &outer,
+      hop1: hop1.as_deref(),
+      hop1_layout: hop1_layout.as_ref(),
+    },
+    envelope.as_bytes(),
+    None,
+    &expected,
+    &AiurShrinkerOptions::default(),
+    exporter_tool.as_ref().map(|tool| tool as &dyn WideExporter),
+    keys_of(pins.as_ref()),
+  )
 }
 
 /// The `shrinker` lines of `tools/formal-aiur.keys`: the key of the pinned

@@ -92,33 +92,33 @@ def check (label : String) (key claims proof : ByteArray) (rust : IO Unit) : IO 
         proof ({e}), which the Lean verifier accepts")
 
 
-/-- The Lean check of a key's fixed traces against the fixed data of its program: the key
-bytes, then the program's source (`Ix.FormalProver.System.fixedSource`). -/
+/-- The Lean key check of `ix verify` (CertiFRI's bundled key checker on the fixed traces of the
+key's program): the key bytes, then the program's source (`Ix.FormalProver.System.fixedSource`). -/
 abbrev FixedChecker := ByteArray → ByteArray → Bool
 
-/-- The fixed-trace check this program runs, installed at startup (`installFixed`). -/
+/-- The key check this program runs, installed at startup (`installFixed`). -/
 initialize fixedCheckerRef : IO.Ref (Option FixedChecker) ← IO.mkRef none
 
-/-- The keys whose fixed traces this process has checked. -/
+/-- The keys this process has checked. -/
 initialize fixedCheckedRef : IO.Ref (Array ByteArray) ← IO.mkRef #[]
 
-/-- Install the fixed-trace check this program runs. -/
+/-- Install the key check this program runs. -/
 def installFixed (c : FixedChecker) : IO Unit := fixedCheckerRef.set (some c)
 
-/-- The fixed-trace check whose answers the cache holds. Change it whenever the check's answers
+/-- The key check whose answers the cache holds. Change it whenever the check's answers
 may change, so that older entries are no longer read. -/
-def fixedCheckVersion : String := "fixed-traces/1"
+def fixedCheckVersion : String := "key-checks/1"
 
-/-- The record of a passed fixed-trace check: `~/.ix/cache/fixed-traces/<key>/<source>`, by the
+/-- The record of a passed key check: `~/.ix/cache/key-checks/<key>/<source>`, by the
 BLAKE3 digests of the key and of the program's fixed data. It is the local user's own record of
 an earlier run, as the table-admission cache is, not evidence a proof carries. -/
 def fixedCachePath (key source : ByteArray) : IO System.FilePath := do
   let home ← StoreIO.toIO Store.getHomeDir
-  return home / ".ix" / "cache" / "fixed-traces" / toString (Address.blake3 key) /
+  return home / ".ix" / "cache" / "key-checks" / toString (Address.blake3 key) /
     toString (Address.blake3 source)
 
-/-- **Check a key's fixed traces** in `Mode.lean`: the key commits to the fixed traces of its
-program's fixed tables, or has none (`Ix.Cert.MultiStark.FixedTables.programFixedCheck`). The
+/-- **Check a key** in `Mode.lean` with CertiFRI's bundled key checker, on the fixed traces of
+its program's fixed tables if it has any (`Ix.Cert.MultiStark.FixedTables.programKeyCheck`). The
 check costs seconds on the IxVM and aggregation keys, so a pass is recorded (`fixedCachePath`)
 and not rerun for the same key and program, in this process or a later one. Throws when the
 check fails or this program has none. -/
@@ -126,7 +126,7 @@ def checkFixed (label : String) (key : ByteArray) (source : IO ByteArray) : IO U
   unless (← modeRef.get) == .lean do return
   if (← fixedCheckedRef.get).contains key then return
   let some check ← fixedCheckerRef.get
-    | throw (IO.userError s!"{label}: this program has no Lean fixed-trace check; \
+    | throw (IO.userError s!"{label}: this program has no Lean key check; \
         pass --{rustFlag} to verify with the Rust verifier alone")
   let src ← source
   let path ← fixedCachePath key src
@@ -136,7 +136,7 @@ def checkFixed (label : String) (key : ByteArray) (source : IO ByteArray) : IO U
   unless recorded do
     let ok ← IO.lazyPure fun _ => check key src
     unless ok do
-      throw (IO.userError s!"{label}: the key does not commit to the fixed traces of its program")
+      throw (IO.userError s!"{label}: the key fails CertiFRI's key checks for its program's fixed traces")
     try
       if let some dir := path.parent then IO.FS.createDirAll dir
       let tmp := path.withExtension s!"tmp.{← IO.Process.getPID}"
@@ -144,6 +144,37 @@ def checkFixed (label : String) (key : ByteArray) (source : IO ByteArray) : IO U
       IO.FS.rename tmp path
     catch _ => pure ()
   fixedCheckedRef.modify (·.push key)
+
+/-- The Lean verifier of an outer (`IXSTARK6\0` v3) proof: hiding or not, the outer FRI profile's
+name, the outer key, the expected claim and the compact proof bytes
+(`Ix.Cert.MultiStark.OuterCompact.outerAccepts`). -/
+abbrev OuterChecker := Bool → String → ByteArray → ByteArray → ByteArray → Bool
+
+/-- The outer verifier this program runs, installed at startup (`installOuter`). -/
+initialize outerCheckerRef : IO.Ref (Option OuterChecker) ← IO.mkRef none
+
+/-- Install the outer verifier this program runs. -/
+def installOuter (c : OuterChecker) : IO Unit := outerCheckerRef.set (some c)
+
+/-- What `ix verify` prints after the Lean verifier accepted an outer proof that the Rust
+verifier accepted first. -/
+def outerLeanNotice : String :=
+  "  note: the Lean verifier CertiFRI `verifyCompactSingleBytes` / `verifyCompactZkBytes` \
+  accepted the outer proof, on the outer key the Rust shrinker derived from the pinned package"
+
+/-- **Decide acceptance of an outer proof** in `Mode.lean`, after the Rust verifier accepted it:
+the Lean outer verifier must accept the inputs the Rust verifier read. Throws on rejection,
+naming `label`. -/
+def checkOuter (label : String) (zk : Bool) (profile : String) (key claims proof : ByteArray) :
+    IO Unit := do
+  unless (← modeRef.get) == .lean do return
+  let some check ← outerCheckerRef.get
+    | throw (IO.userError s!"{label}: this program has no Lean outer verifier; \
+        pass --{rustFlag} to verify with the Rust verifier alone")
+  let ok ← IO.lazyPure fun _ => check zk profile key claims proof
+  unless ok do
+    throw (IO.userError s!"{label}: verifier disagreement: the Lean outer verifier rejects the \
+      proof, which the Rust verifier accepts")
 
 end Ix.Cli.BatchVerifier
 
