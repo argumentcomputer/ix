@@ -60,6 +60,7 @@ open Ix.Kernel (Env ConstantInfo Key PrimEnable PrimEnableValid PrimEnableValidN
   EnvExt EnvExtThmBlind VSet falseName emptyName)
 open Ix.Kernel.Model (EnvModelT)
 open IxCC.Fir (Program Fun FunId)
+open IxCC.Ixon (Address)
 open IxCC.Key (CtorKey)
 open IxCC.Fir.Shape (ShapeCert)
 open IxCC.AiurBackend.Lower (qualified funName)

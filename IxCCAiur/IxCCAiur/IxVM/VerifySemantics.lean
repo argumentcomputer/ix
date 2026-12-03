@@ -929,8 +929,10 @@ private theorem insertProjModelPairsAux_aux {tKey : Key .anon} :
   | _, _, _, [_], _, h => nomatch h
   | i, acc, acc', pAddr :: ioAddr :: rest, hacc, h => by
     unfold insertProjModelPairsAux at h
-    have hacc1 := modelKeysOnlyAux_insert hacc (by unfold projModelName; rfl)
-    have hacc2 := modelKeysOnlyAux_insert hacc1 rfl
+    have haux1 : ({ key := projModelName tKey i, remapLarge := false, indLvls := 0 } : ModelKeyEntry).key.isAux = true := rfl
+    have haux2 : ({ key := auxKey (projModelName tKey i) .projIota, remapLarge := false, indLvls := 0 } : ModelKeyEntry).key.isAux = true := rfl
+    have hacc1 := modelKeysOnlyAux_insert (a := pAddr) hacc haux1
+    have hacc2 := modelKeysOnlyAux_insert (a := ioAddr) hacc1 haux2
     exact insertProjModelPairsAux_aux hacc2 h
 
 private theorem insertProjModelsLoop_aux {c : WConstant} :
@@ -990,26 +992,19 @@ theorem modelKeys_keyOfAddrWith_eq_keyOfAddr {rt : WRoleTable} {mk : AddrModelTr
 
 /-! ### `DigestWordsOk` for `blake3PureWords` and Role-Table Key Injectivity -/
 
-private theorem byteListOk_ofUInt8List : ∀ (bs : List UInt8), ByteListOk (byteListOfUInt8List bs)
-  | [] => trivial
-  | b :: rest => ⟨b.toNat_lt, byteListOk_ofUInt8List rest⟩
-
-theorem byteListOk_ofByteArray (ba : ByteArray) : ByteListOk (byteListOfByteArray ba) :=
-  byteListOk_ofUInt8List ba.data.toList
-
 private theorem popWordLE_bounds {s : ByteList} (hs : ByteListOk s) :
     (popWordLE s).word < 2 ^ 32 ∧ ByteListOk (popWordLE s).rest := by
   cases s with
-  | nil => unfold popWordLE; exact ⟨by decide, trivial⟩
+  | nil => exact ⟨by decide, trivial⟩
   | cons b0 r0 =>
     cases r0 with
-    | nil => unfold popWordLE; exact ⟨by decide, hs⟩
+    | nil => unfold popWordLE; dsimp only; exact ⟨by decide, hs⟩
     | cons b1 r1 =>
       cases r1 with
-      | nil => unfold popWordLE; exact ⟨by decide, hs⟩
+      | nil => unfold popWordLE; dsimp only; exact ⟨by decide, hs⟩
       | cons b2 r2 =>
         cases r2 with
-        | nil => unfold popWordLE; exact ⟨by decide, hs⟩
+        | nil => unfold popWordLE; dsimp only; exact ⟨by decide, hs⟩
         | cons b3 r3 =>
           obtain ⟨h0, h1, h2, h3, hr3⟩ := hs
           refine ⟨?_, hr3⟩
@@ -1019,15 +1014,6 @@ private theorem popWordLE_bounds {s : ByteList} (hs : ByteListOk s) :
 
 theorem digestWordsOk_parseAddrWords {s : ByteList} (hs : ByteListOk s) :
     DigestWordsOk (parseAddrWords s).addr := by
-  unfold parseAddrWords
-  set p0 := popWordLE s
-  set p1 := popWordLE p0.rest
-  set p2 := popWordLE p1.rest
-  set p3 := popWordLE p2.rest
-  set p4 := popWordLE p3.rest
-  set p5 := popWordLE p4.rest
-  set p6 := popWordLE p5.rest
-  set p7 := popWordLE p6.rest
   obtain ⟨hw0, hr0⟩ := popWordLE_bounds hs
   obtain ⟨hw1, hr1⟩ := popWordLE_bounds hr0
   obtain ⟨hw2, hr2⟩ := popWordLE_bounds hr1
@@ -1036,15 +1022,19 @@ theorem digestWordsOk_parseAddrWords {s : ByteList} (hs : ByteListOk s) :
   obtain ⟨hw5, hr5⟩ := popWordLE_bounds hr4
   obtain ⟨hw6, hr6⟩ := popWordLE_bounds hr5
   obtain ⟨hw7, _⟩ := popWordLE_bounds hr6
-  cases hp7 : p7.ok <;> simp only [hp7, DigestWordsOk]
-  · exact ⟨by decide, by decide, by decide, by decide, by decide, by decide, by decide, by decide⟩
+  unfold parseAddrWords
+  dsimp only
+  split
   · exact ⟨hw0, hw1, hw2, hw3, hw4, hw5, hw6, hw7⟩
+  · exact ⟨by decide, by decide, by decide, by decide, by decide, by decide, by decide, by decide⟩
 
 theorem digestWordsOk_blake3PureWords (bs : ByteList) :
     DigestWordsOk (blake3PureWords bs) := by
-  unfold blake3PureWords digestWordsOfByteList blake3PureBytes
-  exact digestWordsOk_parseAddrWords
-    (byteListOk_ofByteArray (IxCC.Ixon.Address.blake3Pure (byteArrayOfByteList bs)).hash)
+  have h : ∀ ba : ByteArray, DigestWordsOk (digestWordsOfByteList (byteListOfByteArray ba)) := by
+    intro ba
+    unfold digestWordsOfByteList
+    exact digestWordsOk_parseAddrWords (WireLift.byteListOk_ofByteArray ba)
+  exact h (IxCC.Ixon.Address.blake3Pure (byteArrayOfByteList bs)).hash
 
 theorem addressOfDigestWords_inj {a b : DigestWords}
     (ha : DigestWordsOk a) (hb : DigestWordsOk b)
@@ -1096,7 +1086,7 @@ private theorem parseRoleBindingsAux_byAddr_mem :
         rcases addrNatLookup_insert_mem byAddr a' _ _ (Nat.succ v') (Nat.succ_ne_zero v') hlk' with
           ⟨rfl, hveq⟩ | hOld
         · exact ⟨{ roleIdx := (parseU8 s).val, addr := (parseAddrWords (parseU8 s).rest).addr },
-            List.mem_cons_self, rfl, Nat.succ.inj hveq⟩
+            List.mem_cons_self, rfl, Nat.succ.inj hveq.symm⟩
         · obtain ⟨b, hb, ha', hr'⟩ := hinv a' v' hOld
           exact ⟨b, List.mem_cons_of_mem _ hb, ha', hr'⟩
 
@@ -1632,10 +1622,10 @@ private theorem loadOneEvConstStore_authStrict {s : Store} {rt : WRoleTable}
         split at hres; · cases hres; exact ⟨hinv, rfl⟩
         split at hres; · cases hres; exact ⟨hinv, rfl⟩
         split at hres; · cases hres; exact ⟨hinv, rfl⟩
-        rename_i _ hblobs1
+        rename_i blobs1 hblobs1
         have hinv1 := loadedEnvInv_withBlobs hinv hblobs1
         split at hres
-        · exact loadOneEvDPrj_authStrict hres hinv1 rfl
+        · exact loadOneEvDPrj_authStrict (st1 := { st with blobs := blobs1 }) hres hinv1 rfl
         all_goals
           cases hres
           exact ⟨hinv1, rfl⟩
@@ -2655,7 +2645,8 @@ private theorem declRunJ_keptIn {env env₂ : Env .anon} {d : Declaration .anon}
               | tail _ htl => exact Or.inl htl
             · obtain ⟨j, hjLt, hjEq⟩ := List.getElem_of_mem hcA
               have hjSome : ctorsA[j]? = some cA := by rw [List.getElem?_eq_getElem hjLt, hjEq]
-              have hjLtCs : j < p₀.ctors.length := by rw [← hSumCtors.1]; exact hjLt
+              have hlen : p₀.ctors.length = ctorsA.length := hSumCtors.1
+              have hjLtCs : j < p₀.ctors.length := by rw [hlen]; exact hjLt
               have hcsSome : p₀.ctors[j]? = some p₀.ctors[j] := List.getElem?_eq_getElem hjLtCs
               obtain ⟨_, _, _, hCtorRun⟩ := hSumCtors.2.2 j p₀.ctors[j] cA hcsSome hjSome
               obtain ⟨cvCa₀, hcvC0, hcvCa⟩ := hCtorRun.1
@@ -2717,7 +2708,7 @@ private theorem checkDeclsTrieFinalLoop_keptIn {V : Type w} [SetTheory V]
       have hnlaEnd1 : NoLateAux ctx1.trie limit' := ht1.symm ▸ hnlaEnd
       have hnlaLim1 : NoLateAux ctx.trie limit1 := ht1 ▸ hnlaRest hnlaEnd1
       have hnlaLim0 : NoLateAux ctx.trie limit := hnla1 hnlaLim1
-      obtain ⟨⟨mp, _⟩, _⟩ := h0
+      have ⟨⟨mp, _⟩, _⟩ := h0
       obtain ⟨_, _, _, _, _, _, _, hstep⟩ :=
         checkDeclTrieFinal_step rulesPack_rulesJ hinv hag hnlaLim0 hcaps mp.base2.wf hrc
           mp.toEnvFacts.nat_op_guard hprim hd
@@ -2752,9 +2743,10 @@ theorem runCertifiedKernelTrie_keptIn (V : Type w) [SetTheory V]
       rw [hc] at h; cases h
       unfold checkDeclsTrieFinalWithFinal checkDeclsTrieFinalFromWithFinal at hc
       dsimp only at hc
+      have hlen0 : (Env.empty : Env .anon).consts.length = 0 := rfl
+      rw [hlen0] at hc
       by_cases hrcOk :
-          addedRecCtorsOkIdx (mkFinalTrieFrom Env.empty planned) (Env.empty : Env .anon).consts.length
-            (Env.empty : Env .anon).consts = true
+          addedRecCtorsOkIdx (mkFinalTrieFrom Env.empty planned) 0 (Env.empty : Env .anon).consts = true
       case neg => simp [hrcOk] at hc
       simp only [hrcOk, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hc
       cases hl : checkDeclsTrieFinalLoop claimKernelFuel pre ev
@@ -2849,13 +2841,14 @@ private theorem convertWCtors_origin {rt : WRoleTable} {st : LoadedEnv} {blockAd
     unfold convertWCtors at h
     dsimp only at h
     split at h; · exact nomatch h
-    split at h; · exact nomatch h
-    rename_i _ hrest
-    cases h
-    cases hm with
-    | head =>
-      exact Or.inr (Or.inr (Or.inl ⟨4, indIdx, some ct.cidx, blockAddr, Or.inl rfl, Or.inl rfl⟩))
-    | tail _ htl => exact convertWCtors_origin hrest c₀ htl
+    split at h
+    · rename_i _ hrest
+      cases h
+      cases hm with
+      | head =>
+        exact Or.inr (Or.inr (Or.inl ⟨4, indIdx, some ct.cidx, blockAddr, Or.inl rfl, Or.inl rfl⟩))
+      | tail _ htl => exact convertWCtors_origin hrest c₀ htl
+    · exact nomatch h
 
 private theorem convertWRec_name {recKey : Key .anon} {indLvls : Nat} {ctorKeys : List (Key .anon)}
     {r : WRec} {sharing : List WExpr} {refsTree : IdxDigestTree} {refKeysTree recurKeysTree : IdxKeyTree}
@@ -2902,6 +2895,7 @@ private theorem selectStandaloneRecsForInd_mem {asm : AddrNatTrie} {hasBlockRecs
   cases hasBlockRecs with
   | true => exact filterOwnedStandaloneRecs_mem h
   | false =>
+    dsimp only at h
     cases hown : filterOwnedStandaloneRecs asm lcs with
     | cons _ _ =>
       rw [hown] at h
@@ -2932,36 +2926,40 @@ private theorem collectStandaloneRecs_origin {rt : WRoleTable} {st : LoadedEnv}
       rw [hinfo] at h; dsimp only at h
       split at h; · exact nomatch h
       rename_i _ hrInfo
-      split at h; · exact nomatch h
-      rename_i _ hrest
-      cases h
-      cases hm with
-      | head =>
-        exact Or.inr (Or.inr (Or.inr (Or.inr
-          ⟨k, lc, r, hsub lc List.mem_cons_self, hinfo, convertWRec_name hrInfo⟩)))
-      | tail _ htl => exact collectStandaloneRecs_origin hsubRest hrest c₀ htl
+      split at h
+      · rename_i _ hrest
+        cases h
+        cases hm with
+        | head =>
+          exact Or.inr (Or.inr (Or.inr (Or.inr
+            ⟨k, lc, r, hsub lc List.mem_cons_self, hinfo, convertWRec_name hrInfo⟩)))
+        | tail _ htl => exact collectStandaloneRecs_origin hsubRest hrest c₀ htl
+      · exact nomatch h
     | muts ms =>
-      rw [hinfo] at h
+      rw [hinfo] at h; dsimp only at h
       cases ms with
-      | nil => exact collectStandaloneRecs_origin hsubRest h c₀ hm
+      | nil => dsimp only at h; exact collectStandaloneRecs_origin hsubRest h c₀ hm
       | cons m more =>
+        dsimp only at h
         cases more with
-        | cons _ _ => exact collectStandaloneRecs_origin hsubRest h c₀ hm
+        | cons _ _ => dsimp only at h; exact collectStandaloneRecs_origin hsubRest h c₀ hm
         | nil =>
+          dsimp only at h
           cases m with
           | recr _ =>
             dsimp only at h
             split at h; · exact nomatch h
             rename_i _ hrInfo
-            split at h; · exact nomatch h
-            rename_i _ hrest
-            cases h
-            cases hm with
-            | head =>
-              exact Or.inr (Or.inr (Or.inl ⟨5, 0, none, lc.addr, Or.inr (Or.inl rfl),
-                Or.inr (convertWRec_name hrInfo)⟩))
-            | tail _ htl => exact collectStandaloneRecs_origin hsubRest hrest c₀ htl
-          | indc _ | defn _ => exact collectStandaloneRecs_origin hsubRest h c₀ hm
+            split at h
+            · rename_i _ hrest
+              cases h
+              cases hm with
+              | head =>
+                exact Or.inr (Or.inr (Or.inl ⟨5, 0, none, lc.addr, Or.inr (Or.inl rfl),
+                  Or.inr (convertWRec_name hrInfo)⟩))
+              | tail _ htl => exact collectStandaloneRecs_origin hsubRest hrest c₀ htl
+            · exact nomatch h
+          | indc _ | defn _ => dsimp only at h; exact collectStandaloneRecs_origin hsubRest h c₀ hm
     | defn _ | axio _ | quot _ | cPrj _ _ _ | rPrj _ _ | iPrj _ _ | dPrj _ _ =>
       rw [hinfo] at h
       exact collectStandaloneRecs_origin hsubRest h c₀ hm
@@ -2971,12 +2969,8 @@ private theorem basisRecFallback?_reserved {k : Key .anon} {ci : ConstantInfo .a
   unfold basisRecFallback? at h
   cases k with
   | id _ | aux _ _ => exact nomatch h
-  | role _ =>
-    dsimp only at h
-    repeat (first
-      | (cases h; decide)
-      | (split at h; · cases h; decide))
-    exact nomatch h
+  | role r =>
+    cases r <;> first | exact nomatch h | (cases h; decide)
 
 private theorem synthRecFromParts_aux {cvT : ConstantVal .anon} {tty : Ix.Kernel.Expr .anon}
     {numParams indIndices : Nat} {cs : List (ConstantVal .anon × Nat)}
@@ -2993,6 +2987,21 @@ private theorem synthRecFromParts_aux {cvT : ConstantVal .anon} {tty : Ix.Kernel
   cases hm with
   | head => rfl
   | tail _ htl => exact nomatch htl
+
+private theorem synthRecIfMissingFallback_aux {trie : FinalTrie .anon} {cvT : ConstantVal .anon}
+    {cs : List (ConstantVal .anon × Nat)} {numParams indIndices : Nat}
+    {out : List (ConstantInfo .anon)}
+    (h : synthRecIfMissingFallback trie cvT cs numParams indIndices = some out) :
+    ∀ c₀ ∈ out, c₀.name.isAux = true := by
+  unfold synthRecIfMissingFallback at h
+  dsimp only at h
+  split at h; · exact nomatch h
+  split at h; · exact nomatch h
+  split at h
+  · rename_i hsp
+    cases h; exact synthRecFromParts_aux hsp
+  · split at h; · exact nomatch h
+    exact synthRecFromParts_aux h
 
 private theorem synthRecIfMissing_origin {rt : WRoleTable} {st : LoadedEnv}
     {trieOpt : Option (FinalTrie .anon)} {indInfos ctorInfos : List (ConstantInfo .anon)}
@@ -3018,30 +3027,23 @@ private theorem synthRecIfMissing_origin {rt : WRoleTable} {st : LoadedEnv}
           | tail _ htl => exact nomatch htl
         | none =>
           rw [hfb] at h; dsimp only at h
-          cases hfast : (match hasLetFO cvT.type with
-            | true => none
-            | false => synthRecFromParts cvT cvT.type numParams indIndices (extractCtorList ctorInfos)) with
-          | some _ =>
-            rw [hfast] at h; cases h
-            cases hl : hasLetFO cvT.type with
-            | true => rw [hl] at hfast; exact nomatch hfast
-            | false =>
-              rw [hl] at hfast
-              intro c₀ hm; exact Or.inl (synthRecFromParts_aux hfast c₀ hm)
-          | none =>
-            rw [hfast] at h; dsimp only at h
+          cases hl : hasLetFO cvT.type with
+          | true =>
+            rw [hl] at h; dsimp only at h
             cases trieOpt with
             | none => exact nomatch h
+            | some _ => intro c₀ hm; exact Or.inl (synthRecIfMissingFallback_aux h c₀ hm)
+          | false =>
+            rw [hl] at h; dsimp only at h
+            cases hfast : synthRecFromParts cvT cvT.type numParams indIndices (extractCtorList ctorInfos) with
             | some _ =>
-              unfold synthRecIfMissingFallback at h
-              dsimp only at h
-              split at h; · exact nomatch h
-              split at h; · exact nomatch h
-              split at h
-              · rename_i hsp
-                cases h; intro c₀ hm; exact Or.inl (synthRecFromParts_aux hsp c₀ hm)
-              · split at h; · exact nomatch h
-                intro c₀ hm; exact Or.inl (synthRecFromParts_aux h c₀ hm)
+              rw [hfast] at h; cases h
+              intro c₀ hm; exact Or.inl (synthRecFromParts_aux hfast c₀ hm)
+            | none =>
+              rw [hfast] at h; dsimp only at h
+              cases trieOpt with
+              | none => exact nomatch h
+              | some _ => intro c₀ hm; exact Or.inl (synthRecIfMissingFallback_aux h c₀ hm)
       | axiomInfo _ | defnInfo _ _ _ | thmInfo _ _ | ctorInfo _ _ _ | recInfo _ _ _ _ | projInfo _ =>
         exact nomatch h
 
@@ -3069,6 +3071,7 @@ private theorem convertModelRecBlock_origin {rt : WRoleTable} {st : LoadedEnv}
       | tail _ htl => exact nomatch htl
     | muts rms =>
       rw [hinfo] at h; dsimp only at h
+      clear hinfo
       set rRefsTree := buildIdxDigestTree recLC.c.refs
       set rRefKeysTree := buildRefKeysTreeWith rt st.modelKeys recLC.c.refs
       set rRecurKeysTree := buildIdxKeyTree (mutRecurKeys rt blake3PureWords recBlock 0 rms)
@@ -3091,7 +3094,7 @@ private theorem convertModelRecBlock_origin {rt : WRoleTable} {st : LoadedEnv}
             | head =>
               exact Or.inr (Or.inr (Or.inl ⟨5, j, none, recBlock, Or.inr (Or.inl rfl),
                 Or.inr (convertWRec_name hrInfo)⟩))
-            | tail _ htl => exact ih hrest c₀ htl
+            | tail _ htl => exact ih _ _ hrest c₀ htl
           · exact nomatch h
         | indc _ | defn _ => exact nomatch h
     | defn _ | axio _ | quot _ | cPrj _ _ _ | rPrj _ _ | iPrj _ _ | dPrj _ _ =>
@@ -3118,7 +3121,7 @@ private theorem convertMutsIndBlock_origin {rt : WRoleTable} {st : LoadedEnv}
     induction ms generalizing idx indInfos ctorInfos ctorKeys numParams indIndices indLvls firstIndAddr with
     | nil =>
       unfold convertMutsIndBlock.collectInds at hInds; cases hInds
-      exact ⟨fun _ hm => nomatch hm, fun _ hm => nomatch hm⟩
+      exact ⟨(fun _ hm => nomatch hm), (fun _ hm => nomatch hm)⟩
     | cons m rest ih =>
       unfold convertMutsIndBlock.collectInds at hInds
       cases m with
@@ -3130,7 +3133,7 @@ private theorem convertMutsIndBlock_origin {rt : WRoleTable} {st : LoadedEnv}
         split at hInds; · exact nomatch hInds
         rename_i _ _ _ _ _ _ _ hrest
         cases hInds
-        obtain ⟨hI, hC⟩ := ih hrest
+        obtain ⟨hI, hC⟩ := ih _ _ _ _ _ _ _ _ hrest
         refine ⟨fun c₀ hm => ?_, fun c₀ hm => ?_⟩
         · cases hm with
           | head =>
@@ -3139,8 +3142,7 @@ private theorem convertMutsIndBlock_origin {rt : WRoleTable} {st : LoadedEnv}
         · rcases mem_listAppendConstInfo.mp hm with h1 | h2
           · exact convertWCtors_origin hctors c₀ h1
           · exact hC c₀ h2
-      | defn _ | recr _ => exact ih hInds
-  dsimp only at h
+      | defn _ | recr _ => exact ih _ _ _ _ _ _ _ _ hInds
   cases hmod : addrDigestLookup st.modelRecBlocks blockAddr with
   | some recBlock =>
     rw [hmod] at h; dsimp only at h
@@ -3177,15 +3179,15 @@ private theorem convertMutsIndBlock_origin {rt : WRoleTable} {st : LoadedEnv}
             | head =>
               exact Or.inr (Or.inr (Or.inl ⟨5, idx, none, blockAddr, Or.inr (Or.inl rfl),
                 Or.inl (convertWRec_name hrInfo)⟩))
-            | tail _ htl => exact ih hrest c₀ htl
+            | tail _ htl => exact ih _ _ hrest c₀ htl
           · exact nomatch hBRecs
-        | indc _ | defn _ => exact ih hBRecs
-    dsimp only at h
+        | indc _ | defn _ => exact ih _ _ hBRecs
+    try dsimp only at h
     split at h; · exact nomatch h
     rename_i extRecs hExtRecs
     have hExtOrig : ∀ c₀ ∈ extRecs, IndBlockMemberOrigin rt st c₀ :=
       collectStandaloneRecs_origin (fun _ hsel => selectStandaloneRecsForInd_mem hsel) hExtRecs
-    dsimp only at h
+    try dsimp only at h
     cases hall : listAppendConstInfo blockRecs extRecs with
     | nil =>
       rw [hall] at h; dsimp only at h
@@ -3233,9 +3235,10 @@ private theorem convertMutsDefnBlock_origin {rt : WRoleTable} {st : LoadedEnv}
       univsTree := buildIdxLevelTree (mapWUnivs c.univs)
       blobs := st.blobs }
   set rctx := mkRootConvCtx conv c.binders false 0 c.sharing
-  conv at h => lhs; arg 1; arg 2; rw [show (0 : Nat) = 2 * 0 from rfl]
+  rw (occs := .pos [2]) [show (0 : Nat) = Nat.add 0 0 from rfl] at h
+  generalize (Nat.add 0 0) = rootOff at h
   generalize (0 : Nat) = idx at h
-  induction ms generalizing idx ds pre with
+  induction ms generalizing idx rootOff ds pre with
   | nil =>
     unfold convertMutsDefnBlock.go at h
     cases h; intro _ hm; exact nomatch hm
@@ -3272,11 +3275,10 @@ private theorem convertMutsDefnBlock_origin {rt : WRoleTable} {st : LoadedEnv}
           | safe | part =>
             rw [hds] at hdOpt; cases hdOpt
             exact ⟨idx, _, rfl, Or.inr (Or.inr ⟨_, rfl⟩)⟩
-      rw [show Nat.add (2 * idx) 2 = 2 * Nat.succ idx from by omega] at hrest
       intro d hm
       cases hm with
       | head => exact hdeclShape
-      | tail _ htl => exact ih (Nat.succ idx) hrest d htl
+      | tail _ htl => exact ih (Nat.succ idx) (Nat.add rootOff 2) _ _ hrest d htl
 
 private theorem rewriteMutsDefnDecls_origin {rt : WRoleTable} {st : LoadedEnv}
     {trie : FinalTrie .anon} {blockAddr : DigestWords} {c : WConstant} :
@@ -3292,7 +3294,7 @@ private theorem rewriteMutsDefnDecls_origin {rt : WRoleTable} {st : LoadedEnv}
     have hhd : MutsDefnDeclShape rt st blockAddr d₀ := hds d₀ List.mem_cons_self
     have htl : ∀ x ∈ dsRest, MutsDefnDeclShape rt st blockAddr x :=
       fun x hx => hds x (List.mem_cons_of_mem d₀ hx)
-    have hih := rewriteMutsDefnDecls_origin (trie := trie) msRest dsRest pre needPU htl
+    have hih := rewriteMutsDefnDecls_origin (trie := trie) (c := c) msRest dsRest pre needPU htl
     cases m with
     | indc _ | recr _ =>
       cases hm with
@@ -3350,7 +3352,7 @@ theorem buildDeclsFromLoaded_decl_source {rt : WRoleTable} {st : LoadedEnv}
   | cons addr rest ih =>
     unfold buildDeclsFromLoaded.buildList at hbl
     cases hasm : addrSetContains st.assumedSet addr with
-    | true => rw [hasm] at hbl; exact ih hbl hrevInv
+    | true => rw [hasm] at hbl; exact ih _ _ _ _ _ _ hbl hrevInv
     | false =>
       rw [hasm] at hbl; dsimp only at hbl
       cases hlk : constTrieLookup st.consts addr with
@@ -3369,7 +3371,7 @@ theorem buildDeclsFromLoaded_decl_source {rt : WRoleTable} {st : LoadedEnv}
             have hCons : ∀ x ∈ res.1 :: revDs, DeclFromLoaded rt st x := by
               intro x hx; cases hx with | head => exact hOrigD | tail _ ht => exact hrevInv x ht
             cases hmod : isModeledProjDefn st lc.c wd with
-            | false => rw [hmod] at hbl; exact ih hbl hCons
+            | false => rw [hmod] at hbl; exact ih _ _ _ _ _ _ hbl hCons
             | true =>
               rw [hmod] at hbl; dsimp only at hbl
               cases hd : res.1 with
@@ -3388,7 +3390,7 @@ theorem buildDeclsFromLoaded_decl_source {rt : WRoleTable} {st : LoadedEnv}
                     Or.inr (Or.inl ⟨addr, lc, res.1, res.2, hlk, by rw [hinfo]; trivial, hsing,
                       Or.inr ⟨wd, pTgt, cv, valE, valR, hint, hinfo, hpt, hd, rfl⟩⟩)
                   split at hbl
-                  · apply ih hbl
+                  · apply ih _ _ _ _ _ _ hbl
                     intro x hx
                     cases hx with
                     | head => exact hOrigR
@@ -3396,21 +3398,21 @@ theorem buildDeclsFromLoaded_decl_source {rt : WRoleTable} {st : LoadedEnv}
                       cases ht1 with
                       | head => exact Or.inl rfl
                       | tail _ ht2 => exact hrevInv x ht2
-                  · apply ih hbl
+                  · apply ih _ _ _ _ _ _ hbl
                     intro x hx
                     cases hx with
                     | head => exact hOrigR
                     | tail _ ht => exact hrevInv x ht
-                · exact ih hbl hCons
+                · exact ih _ _ _ _ _ _ hbl hCons
               | axiomDecl _ | thmDecl _ _ | opaqueDecl _ _ | basisDecl _ | indDecl _ _ | quotDecl _ _ =>
-                rw [hd] at hbl; exact ih hbl hCons
+                rw [hd] at hbl; exact ih _ _ _ _ _ _ hbl hCons
         | axio _ =>
           rw [hinfo] at hbl; dsimp only at hbl
           cases hsing : wSingletonToDeclPreWith rt st.modelKeys addr lc.c (hintOfTag lc.hintTag) st.blobs with
           | none => rw [hsing] at hbl; exact nomatch hbl
           | some res =>
             rw [hsing] at hbl; dsimp only at hbl
-            apply ih hbl
+            apply ih _ _ _ _ _ _ hbl
             intro x hx
             cases hx with
             | head => exact Or.inr (Or.inl ⟨addr, lc, res.1, res.2, hlk, by rw [hinfo]; trivial, hsing, Or.inl rfl⟩)
@@ -3421,55 +3423,48 @@ theorem buildDeclsFromLoaded_decl_source {rt : WRoleTable} {st : LoadedEnv}
           | none => rw [hsing] at hbl; exact nomatch hbl
           | some res =>
             rw [hsing] at hbl; dsimp only at hbl
-            apply ih hbl
+            apply ih _ _ _ _ _ _ hbl
             intro x hx
             cases hx with
             | head => exact Or.inr (Or.inl ⟨addr, lc, res.1, res.2, hlk, by rw [hinfo]; trivial, hsing, Or.inl rfl⟩)
             | tail _ ht => exact hrevInv x ht
         | recr _ | cPrj _ _ _ | rPrj _ _ | iPrj _ _ | dPrj _ _ =>
-          rw [hinfo] at hbl; exact ih hbl hrevInv
+          rw [hinfo] at hbl; exact ih _ _ _ _ _ _ hbl hrevInv
         | muts ms =>
           rw [hinfo] at hbl; dsimp only at hbl
           cases hemit : addrSetContains emitted addr with
-          | true => rw [hemit] at hbl; exact ih hbl hrevInv
+          | true => rw [hemit] at hbl; exact ih _ _ _ _ _ _ hbl hrevInv
           | false =>
             rw [hemit] at hbl; dsimp only at hbl
             cases hindc : mutsHasIndc ms with
             | true =>
               rw [hindc] at hbl; dsimp only at hbl
               split at hbl
-              · exact ih hbl hrevInv
-              · cases hdOpt : (match convertMutsIndBlock rt blake3PureWords st none addr lc.c ms with
-                  | some d => some d
-                  | none =>
-                    match planDeclsFinalLoop false
-                            { trie := KeyTrie.empty, env := Env.empty, revPlanned := [] }
-                            (listReverseDecl revDs) with
-                    | none => none
-                    | some acc => convertMutsIndBlock rt blake3PureWords st (some acc.trie) addr lc.c ms) with
-                | none => rw [hdOpt] at hbl; exact nomatch hbl
+              · exact ih _ _ _ _ _ _ hbl hrevInv
+              · cases h1 : convertMutsIndBlock rt blake3PureWords st none addr lc.c ms with
                 | some dInd =>
-                  rw [hdOpt] at hbl
-                  have hIndOrig : DeclFromLoaded rt st dInd := by
-                    cases h1 : convertMutsIndBlock rt blake3PureWords st none addr lc.c ms with
-                    | some _ =>
-                      rw [h1] at hdOpt; cases hdOpt
-                      obtain ⟨blk, nP, rfl, horig⟩ := convertMutsIndBlock_origin h1
-                      exact Or.inr (Or.inr (Or.inl ⟨blk, nP, rfl, horig⟩))
-                    | none =>
-                      rw [h1] at hdOpt; dsimp only at hdOpt
-                      split at hdOpt; · exact nomatch hdOpt
-                      obtain ⟨blk, nP, rfl, horig⟩ := convertMutsIndBlock_origin hdOpt
-                      exact Or.inr (Or.inr (Or.inl ⟨blk, nP, rfl, horig⟩))
-                  apply ih hbl
+                  rw [h1] at hbl; dsimp only at hbl
+                  obtain ⟨blk, nP, rfl, horig⟩ := convertMutsIndBlock_origin h1
+                  apply ih _ _ _ _ _ _ hbl
                   intro x hx
                   cases hx with
-                  | head => exact hIndOrig
+                  | head => exact Or.inr (Or.inr (Or.inl ⟨blk, nP, rfl, horig⟩))
+                  | tail _ ht => exact hrevInv x ht
+                | none =>
+                  rw [h1] at hbl; dsimp only at hbl
+                  split at hbl; · exact nomatch hbl
+                  split at hbl; · exact nomatch hbl
+                  rename_i _ h2
+                  obtain ⟨blk, nP, rfl, horig⟩ := convertMutsIndBlock_origin h2
+                  apply ih _ _ _ _ _ _ hbl
+                  intro x hx
+                  cases hx with
+                  | head => exact Or.inr (Or.inr (Or.inl ⟨blk, nP, rfl, horig⟩))
                   | tail _ ht => exact hrevInv x ht
             | false =>
               rw [hindc] at hbl; dsimp only at hbl
               cases hallR : mutsAllRecr ms with
-              | true => rw [hallR] at hbl; exact ih hbl hrevInv
+              | true => rw [hallR] at hbl; exact ih _ _ _ _ _ _ hbl hrevInv
               | false =>
                 rw [hallR] at hbl; dsimp only at hbl
                 cases hdef : convertMutsDefnBlock rt blake3PureWords st addr lc.c ms with
@@ -3481,7 +3476,7 @@ theorem buildDeclsFromLoaded_decl_source {rt : WRoleTable} {st : LoadedEnv}
                   cases hmp : mutsHasModeledProjDefn st lc.c ms with
                   | false =>
                     rw [hmp] at hbl; dsimp only at hbl
-                    apply ih hbl
+                    apply ih _ _ _ _ _ _ hbl
                     intro x hx
                     rcases mem_listRevPrependDecl.mp hx with h1 | h2
                     · obtain ⟨idx, cv, hname, hcs⟩ := hDefOrig x h1
@@ -3495,7 +3490,7 @@ theorem buildDeclsFromLoaded_decl_source {rt : WRoleTable} {st : LoadedEnv}
                         MutsDefnDeclShape rt st addr x :=
                       rewriteMutsDefnDecls_origin ms res.1 res.2 false hDefOrig
                     split at hbl
-                    · apply ih hbl
+                    · apply ih _ _ _ _ _ _ hbl
                       intro x hx
                       rcases mem_listRevPrependDecl.mp hx with h1 | h2
                       · obtain ⟨idx, cv, hname, hcs⟩ := hRwOrig x h1
@@ -3503,7 +3498,7 @@ theorem buildDeclsFromLoaded_decl_source {rt : WRoleTable} {st : LoadedEnv}
                       · cases h2 with
                         | head => exact Or.inl rfl
                         | tail _ ht => exact hrevInv x ht
-                    · apply ih hbl
+                    · apply ih _ _ _ _ _ _ hbl
                       intro x hx
                       rcases mem_listRevPrependDecl.mp hx with h1 | h2
                       · obtain ⟨idx, cv, hname, hcs⟩ := hRwOrig x h1
@@ -3546,38 +3541,47 @@ private theorem serWProjConstant_parse_ne_defn_axio {v idx : Nat} {optCidx : Opt
           parseWConstFlag13 wireParseFuel 4 emptyWConstRefs rest := rfl
       rw [hred] at hok ⊢
       unfold parseWConstFlag13 at hok ⊢
+      dsimp only at hok ⊢
       cases h1 : (parseTagN0Small rest).ok <;> rw [h1] at hok ⊢
       · exact nomatch hok
-      · cases h2 : (parseTagN0Small (parseTagN0Small rest).rest).ok <;> rw [h2] at hok ⊢
+      · dsimp only at hok ⊢
+        cases h2 : (parseTagN0Small (parseTagN0Small rest).rest).ok <;> rw [h2] at hok ⊢
         · exact nomatch hok
-        · cases h3 : (parseAddrWords (parseTagN0Small (parseTagN0Small rest).rest).rest).ok <;> rw [h3] at hok ⊢
+        · dsimp only at hok ⊢
+          cases h3 : (parseAddrWords (parseTagN0Small (parseTagN0Small rest).rest).rest).ok <;> rw [h3] at hok ⊢
           · exact nomatch hok
           · exact ⟨fun _ h => nomatch h, fun _ h => nomatch h⟩
     · have hred : parseWConstInfo wireParseFuel emptyWConstRefs (prependTagN4 13 5 rest) =
           parseWConstFlag13 wireParseFuel 5 emptyWConstRefs rest := rfl
       rw [hred] at hok ⊢
       unfold parseWConstFlag13 at hok ⊢
+      dsimp only at hok ⊢
       cases h1 : (parseTagN0Small rest).ok <;> rw [h1] at hok ⊢
       · exact nomatch hok
-      · cases h2 : (parseAddrWords (parseTagN0Small rest).rest).ok <;> rw [h2] at hok ⊢
+      · dsimp only at hok ⊢
+        cases h2 : (parseAddrWords (parseTagN0Small rest).rest).ok <;> rw [h2] at hok ⊢
         · exact nomatch hok
         · exact ⟨fun _ h => nomatch h, fun _ h => nomatch h⟩
     · have hred : parseWConstInfo wireParseFuel emptyWConstRefs (prependTagN4 13 6 rest) =
           parseWConstFlag13 wireParseFuel 6 emptyWConstRefs rest := rfl
       rw [hred] at hok ⊢
       unfold parseWConstFlag13 at hok ⊢
+      dsimp only at hok ⊢
       cases h1 : (parseTagN0Small rest).ok <;> rw [h1] at hok ⊢
       · exact nomatch hok
-      · cases h2 : (parseAddrWords (parseTagN0Small rest).rest).ok <;> rw [h2] at hok ⊢
+      · dsimp only at hok ⊢
+        cases h2 : (parseAddrWords (parseTagN0Small rest).rest).ok <;> rw [h2] at hok ⊢
         · exact nomatch hok
         · exact ⟨fun _ h => nomatch h, fun _ h => nomatch h⟩
     · have hred : parseWConstInfo wireParseFuel emptyWConstRefs (prependTagN4 13 7 rest) =
           parseWConstFlag13 wireParseFuel 7 emptyWConstRefs rest := rfl
       rw [hred] at hok ⊢
       unfold parseWConstFlag13 at hok ⊢
+      dsimp only at hok ⊢
       cases h1 : (parseTagN0Small rest).ok <;> rw [h1] at hok ⊢
       · exact nomatch hok
-      · cases h2 : (parseAddrWords (parseTagN0Small rest).rest).ok <;> rw [h2] at hok ⊢
+      · dsimp only at hok ⊢
+        cases h2 : (parseAddrWords (parseTagN0Small rest).rest).ok <;> rw [h2] at hok ⊢
         · exact nomatch hok
         · exact ⟨fun _ h => nomatch h, fun _ h => nomatch h⟩
   unfold parseWConstantWithRefs at hp
@@ -3589,17 +3593,33 @@ private theorem serWProjConstant_parse_ne_defn_axio {v idx : Nat} {optCidx : Opt
     split at hp; · exact nomatch hp
     rename_i hok
     have hneq := hvTag _ hok
-    repeat (split at hp <;> try exact nomatch hp)
-    cases hp
-    exact hneq
+    split at hp; · exact nomatch hp
+    split at hp; · exact nomatch hp
+    split at hp; · exact nomatch hp
+    split at hp; · exact nomatch hp
+    split at hp; · exact nomatch hp
+    split at hp; · exact nomatch hp
+    split at hp; · exact nomatch hp
+    split at hp; · exact nomatch hp
+    split at hp
+    · cases hp; exact hneq
+    · exact nomatch hp
   | some _ =>
     dsimp only at hp
     split at hp; · exact nomatch hp
     rename_i hok
     have hneq := hvTag _ hok
-    repeat (split at hp <;> try exact nomatch hp)
-    cases hp
-    exact hneq
+    split at hp; · exact nomatch hp
+    split at hp; · exact nomatch hp
+    split at hp; · exact nomatch hp
+    split at hp; · exact nomatch hp
+    split at hp; · exact nomatch hp
+    split at hp; · exact nomatch hp
+    split at hp; · exact nomatch hp
+    split at hp; · exact nomatch hp
+    split at hp
+    · cases hp; exact hneq
+    · exact nomatch hp
 
 private theorem find?_name_eq {env : Env .anon} {k : Key .anon} {ci : ConstantInfo .anon}
     (h : env.find? k = some ci) : ci.name = k := by
@@ -3625,27 +3645,39 @@ private theorem wSingletonToDeclPreWith_decl_name {rt : WRoleTable} {mk : AddrMo
   cases hinfo : c.info with
   | defn wd =>
     rw [hinfo] at h; dsimp only at h
-    cases hk : wd.kind <;> rw [hk] at h <;> dsimp only at h
-    · cases hs : wd.safety <;> rw [hs] at h <;> try exact nomatch h
-      dsimp only at h
+    cases hk : wd.kind with
+    | defn =>
+      rw [hk] at h; dsimp only at h
+      cases hs : wd.safety with
+      | safe =>
+        rw [hs] at h; dsimp only at h
+        split at h; · exact nomatch h
+        split at h; · exact nomatch h
+        cases h; exact hself
+      | unsaf | part => rw [hs] at h; exact nomatch h
+    | thm =>
+      rw [hk] at h; dsimp only at h
       split at h; · exact nomatch h
       split at h; · exact nomatch h
       cases h; exact hself
-    · split at h; · exact nomatch h
-      split at h; · exact nomatch h
-      cases h; exact hself
-    · cases hs : wd.safety <;> rw [hs] at h <;> try exact nomatch h
-      dsimp only at h
-      split at h; · exact nomatch h
-      split at h; · exact nomatch h
-      cases h; exact hself
+    | opaq =>
+      rw [hk] at h; dsimp only at h
+      cases hs : wd.safety with
+      | unsaf => rw [hs] at h; exact nomatch h
+      | safe | part =>
+        rw [hs] at h; dsimp only at h
+        split at h; · exact nomatch h
+        split at h; · exact nomatch h
+        cases h; exact hself
   | axio a =>
     rw [hinfo] at h; dsimp only at h
-    cases hu : a.isUnsafe <;> rw [hu] at h <;> try exact nomatch h
-    dsimp only at h
-    split at h; · exact nomatch h
-    · cases h; exact hself
-    · cases h; exact hself
+    cases hu : a.isUnsafe with
+    | true => rw [hu] at h; exact nomatch h
+    | false =>
+      rw [hu] at h; dsimp only at h
+      split at h; · exact nomatch h
+      · cases h; exact hself
+      · cases h; exact hself
   | quot _ =>
     rw [hinfo] at h; dsimp only at h
     split at h; · exact nomatch h
@@ -3717,7 +3749,9 @@ theorem singleton_keptIn_of_origin {p : VerifyParams} {rAddr addr : DigestWords}
     rw [hParse] at hRecParse
     cases hRecParse
     rw [hRecCEq] at hRecInfo
-    rcases hKind with ⟨wd, hwd⟩ | ⟨a, ha⟩ <;> (rw [hwd] at hRecInfo <;> exact nomatch hRecInfo)
+    rcases hKind with ⟨wd, hwd⟩ | ⟨a, ha⟩
+    · rw [hwd] at hRecInfo; exact nomatch hRecInfo
+    · rw [ha] at hRecInfo; exact nomatch hRecInfo
   obtain ⟨d, hdFrom, hStored⟩ := hOrig
   rcases hdFrom with rfl | ⟨srcAddr, lc, d₀, pre1, hlk, _, hsing, hdEq⟩ | ⟨block, nP, rfl, hBlk⟩ | ⟨idx, blk, cv, hcvName, hdMuts⟩
   · exact Or.inr (Or.inl (hciName ▸ pinnedBasis_reserved ⟨.punitK, hStored⟩))
@@ -3817,26 +3851,38 @@ theorem declMatchesSingleton_type_annot {rt : WRoleTable} {mk : AddrModelTrie} {
     dsimp only at hsing
     rcases hKind with ⟨wd, hwd⟩ | ⟨a, ha⟩
     · rw [hwd] at hsing; dsimp only at hsing
-      cases hk : wd.kind <;> rw [hk] at hsing <;> dsimp only at hsing
-      · cases hs : wd.safety <;> rw [hs] at hsing <;> try exact nomatch hsing
-        dsimp only at hsing
+      cases hk : wd.kind with
+      | defn =>
+        rw [hk] at hsing; dsimp only at hsing
+        cases hs : wd.safety with
+        | safe =>
+          rw [hs] at hsing; dsimp only at hsing
+          split at hsing; · exact nomatch hsing
+          split at hsing; · exact nomatch hsing
+          cases hsing; trivial
+        | unsaf | part => rw [hs] at hsing; exact nomatch hsing
+      | thm =>
+        rw [hk] at hsing; dsimp only at hsing
         split at hsing; · exact nomatch hsing
         split at hsing; · exact nomatch hsing
         cases hsing; trivial
-      · split at hsing; · exact nomatch hsing
-        split at hsing; · exact nomatch hsing
-        cases hsing; trivial
-      · cases hs : wd.safety <;> rw [hs] at hsing <;> try exact nomatch hsing
-        dsimp only at hsing
-        split at hsing; · exact nomatch hsing
-        split at hsing; · exact nomatch hsing
-        cases hsing; trivial
+      | opaq =>
+        rw [hk] at hsing; dsimp only at hsing
+        cases hs : wd.safety with
+        | unsaf => rw [hs] at hsing; exact nomatch hsing
+        | safe | part =>
+          rw [hs] at hsing; dsimp only at hsing
+          split at hsing; · exact nomatch hsing
+          split at hsing; · exact nomatch hsing
+          cases hsing; trivial
     · rw [ha] at hsing; dsimp only at hsing
-      cases hu : a.isUnsafe <;> rw [hu] at hsing <;> try exact nomatch hsing
-      dsimp only at hsing
-      split at hsing; · exact nomatch hsing
-      · cases hsing; trivial
-      · cases hsing; trivial
+      cases hu : a.isUnsafe with
+      | true => rw [hu] at hsing; exact nomatch hsing
+      | false =>
+        rw [hu] at hsing; dsimp only at hsing
+        split at hsing; · exact nomatch hsing
+        · cases hsing; trivial
+        · cases hsing; trivial
   rcases hdEq with rfl | ⟨_, _, cv, _, _, _, _, _, rfl, rfl⟩
   · cases d₀ with
     | defnDecl cv _ _ =>
@@ -3931,82 +3977,122 @@ theorem claimStoreFrontier_eq_none_of_claimBytes {p : VerifyParams}
       | check =>
         rw [hk] at hSC; dsimp only at hSC
         unfold checkStoreFrontier prepareCheckStore
-        cases isCheckValidator hdr.validator; · rfl
-        dsimp only
-        cases (parseClaimContext hdr.rest).ok; · rfl
-        dsimp only
-        cases (parseAddrWords (parseClaimContext hdr.rest).rest).ok; · rfl
-        dsimp only
-        cases (parseOptAddrWords (parseAddrWords (parseClaimContext hdr.rest).rest).rest).ok; · rfl
-        dsimp only
-        cases checkTrailingRest hdr.validator (parseOptAddrWords (parseAddrWords (parseClaimContext hdr.rest).rest).rest).rest; · rfl
-        dsimp only
-        cases axiomsTreeOkStore p.index (parseClaimContext hdr.rest).hasAxioms (parseClaimContext hdr.rest).axiomsAddr; · rfl
-        dsimp only
-        cases loadRoleTableStore p.index (parseClaimContext hdr.rest).bindingAddr; · rfl
-        dsimp only
-        cases addrIsInertRole _ (parseAddrWords (parseClaimContext hdr.rest).rest).addr; · swap; · rfl
-        dsimp only
-        rw [hSC]; dsimp only
-        split; · rfl
-        split; · rfl
-        split; · rfl
-        split; · rfl
-        rfl
+        cases isCheckValidator hdr.validator with
+        | false => rfl
+        | true =>
+          dsimp only
+          cases (parseClaimContext hdr.rest).ok with
+          | false => rfl
+          | true =>
+            dsimp only
+            cases (parseAddrWords (parseClaimContext hdr.rest).rest).ok with
+            | false => rfl
+            | true =>
+              dsimp only
+              cases (parseOptAddrWords (parseAddrWords (parseClaimContext hdr.rest).rest).rest).ok with
+              | false => rfl
+              | true =>
+                dsimp only
+                cases checkTrailingRest hdr.validator (parseOptAddrWords (parseAddrWords (parseClaimContext hdr.rest).rest).rest).rest with
+                | false => rfl
+                | true =>
+                  dsimp only
+                  cases axiomsTreeOkStore p.index (parseClaimContext hdr.rest).hasAxioms (parseClaimContext hdr.rest).axiomsAddr with
+                  | false => rfl
+                  | true =>
+                    dsimp only
+                    cases loadRoleTableStore p.index (parseClaimContext hdr.rest).bindingAddr with
+                    | none => rfl
+                    | some rt =>
+                      dsimp only
+                      cases addrIsInertRole rt (parseAddrWords (parseClaimContext hdr.rest).rest).addr with
+                      | true => rfl
+                      | false =>
+                        dsimp only
+                        rw [hSC]; dsimp only
+                        repeat (split <;> try rfl)
       | checkEnv =>
         rw [hk] at hSC; dsimp only at hSC
         unfold checkEnvStoreFrontier prepareCheckEnvStore
-        cases isCheckValidator hdr.validator; · rfl
-        dsimp only
-        cases (parseClaimContext hdr.rest).ok; · rfl
-        dsimp only
-        cases (parseAddrWords (parseClaimContext hdr.rest).rest).ok; · rfl
-        dsimp only
-        cases (parseOptAddrWords (parseAddrWords (parseClaimContext hdr.rest).rest).rest).ok; · rfl
-        dsimp only
-        cases checkTrailingRest hdr.validator (parseOptAddrWords (parseAddrWords (parseClaimContext hdr.rest).rest).rest).rest; · rfl
-        dsimp only
-        cases axiomsTreeOkStore p.index (parseClaimContext hdr.rest).hasAxioms (parseClaimContext hdr.rest).axiomsAddr; · rfl
-        dsimp only
-        cases loadRoleTableStore p.index (parseClaimContext hdr.rest).bindingAddr; · rfl
-        dsimp only
-        cases (loadAssumptionTreeStore p.index (parseAddrWords (parseClaimContext hdr.rest).rest).addr).ok; · rfl
-        dsimp only
-        cases (loadAssumptionTreeStore p.index (parseAddrWords (parseClaimContext hdr.rest).rest).addr).leaves; · rfl
-        dsimp only
-        cases anyAddrIsInertRole _ _; · swap; · rfl
-        dsimp only
-        rw [hSC]; dsimp only
-        split; · rfl
-        split; · rfl
-        split; · rfl
-        split; · rfl
-        rfl
+        cases isCheckValidator hdr.validator with
+        | false => rfl
+        | true =>
+          dsimp only
+          cases (parseClaimContext hdr.rest).ok with
+          | false => rfl
+          | true =>
+            dsimp only
+            cases (parseAddrWords (parseClaimContext hdr.rest).rest).ok with
+            | false => rfl
+            | true =>
+              dsimp only
+              cases (parseOptAddrWords (parseAddrWords (parseClaimContext hdr.rest).rest).rest).ok with
+              | false => rfl
+              | true =>
+                dsimp only
+                cases checkTrailingRest hdr.validator (parseOptAddrWords (parseAddrWords (parseClaimContext hdr.rest).rest).rest).rest with
+                | false => rfl
+                | true =>
+                  dsimp only
+                  cases axiomsTreeOkStore p.index (parseClaimContext hdr.rest).hasAxioms (parseClaimContext hdr.rest).axiomsAddr with
+                  | false => rfl
+                  | true =>
+                    dsimp only
+                    cases loadRoleTableStore p.index (parseClaimContext hdr.rest).bindingAddr with
+                    | none => rfl
+                    | some rt =>
+                      dsimp only
+                      cases (loadAssumptionTreeStore p.index (parseAddrWords (parseClaimContext hdr.rest).rest).addr).ok with
+                      | false => rfl
+                      | true =>
+                        dsimp only
+                        cases (loadAssumptionTreeStore p.index (parseAddrWords (parseClaimContext hdr.rest).rest).addr).leaves with
+                        | nil => rfl
+                        | cons hd tl =>
+                          dsimp only
+                          cases anyAddrIsInertRole rt (digestWordsListToList (.cons hd tl)) with
+                          | true => rfl
+                          | false =>
+                            dsimp only
+                            rw [hSC]; dsimp only
+                            repeat (split <;> try rfl)
       | eval =>
         rw [hk] at hSC; dsimp only at hSC
         unfold evalStoreFrontier prepareEvalStore
-        cases Nat.beq hdr.validator 3; · rfl
-        dsimp only
-        cases (parseClaimContext hdr.rest).ok; · rfl
-        dsimp only
-        cases (parseAddrWords (parseClaimContext hdr.rest).rest).ok; · rfl
-        dsimp only
-        cases (parseAddrWords (parseAddrWords (parseClaimContext hdr.rest).rest).rest).ok; · rfl
-        dsimp only
-        cases (parseOptAddrWords (parseAddrWords (parseAddrWords (parseClaimContext hdr.rest).rest).rest).rest).ok; · rfl
-        dsimp only
-        cases (parseOptAddrWords (parseAddrWords (parseAddrWords (parseClaimContext hdr.rest).rest).rest).rest).rest; · swap; · rfl
-        dsimp only
-        cases axiomsTreeOkStore p.index (parseClaimContext hdr.rest).hasAxioms (parseClaimContext hdr.rest).axiomsAddr; · rfl
-        dsimp only
-        cases loadRoleTableStore p.index (parseClaimContext hdr.rest).bindingAddr; · rfl
-        dsimp only
-        rw [hSC]; dsimp only
-        split; · rfl
-        split; · rfl
-        split; · rfl
-        split; · rfl
-        rfl
+        cases Nat.beq hdr.validator 3 with
+        | false => rfl
+        | true =>
+          dsimp only
+          cases (parseClaimContext hdr.rest).ok with
+          | false => rfl
+          | true =>
+            dsimp only
+            cases (parseAddrWords (parseClaimContext hdr.rest).rest).ok with
+            | false => rfl
+            | true =>
+              dsimp only
+              cases (parseAddrWords (parseAddrWords (parseClaimContext hdr.rest).rest).rest).ok with
+              | false => rfl
+              | true =>
+                dsimp only
+                cases (parseOptAddrWords (parseAddrWords (parseAddrWords (parseClaimContext hdr.rest).rest).rest).rest).ok with
+                | false => rfl
+                | true =>
+                  dsimp only
+                  cases (parseOptAddrWords (parseAddrWords (parseAddrWords (parseClaimContext hdr.rest).rest).rest).rest).rest with
+                  | cons _ _ => rfl
+                  | nil =>
+                    dsimp only
+                    cases axiomsTreeOkStore p.index (parseClaimContext hdr.rest).hasAxioms (parseClaimContext hdr.rest).axiomsAddr with
+                    | false => rfl
+                    | true =>
+                      dsimp only
+                      cases loadRoleTableStore p.index (parseClaimContext hdr.rest).bindingAddr with
+                      | none => rfl
+                      | some _ =>
+                        dsimp only
+                        rw [hSC]; dsimp only
+                        repeat (split <;> try rfl)
 
 theorem claimStoreFrontier_eq_none_of_binding {p : VerifyParams}
     {d0 d1 d2 d3 d4 d5 d6 d7 : Nat}
@@ -4935,9 +5021,7 @@ theorem no_model_of_alias_False (V : Type w) [SetTheory V]
       (fun p hp => by simp only [ConstantInfo.toConstantVal, hlpsP] at hp; cases hp)
   have hmemP : ConstantInfo.defnInfo cvP (.const falseName []) hint ∈ env.consts :=
     List.mem_of_find?_eq_some hfindP
-  have hnameP : cvP.name = pName := by
-    have h := List.find?_some hfindP
-    simpa [ConstantInfo.name, ConstantInfo.toConstantVal] using h
+  have hnameP : cvP.name = pName := find?_name_eq hfindP
   have hDenFalse : Denotes M.cval env φ ρ (.const falseName []) (M.cval cvP.name φ) :=
     M.defn_value cvP (.const falseName []) hint hmemP φ ρ
   have hEmpty : M.cval cvP.name φ = SetTheory.empty :=
