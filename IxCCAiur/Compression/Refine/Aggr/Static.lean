@@ -275,12 +275,16 @@ theorem sourceCalls_constantExpr (types : List (String × Aiur.Generic.Ty)) :
       exact list xs fun x hx => by have := List.sizeOf_lt_of_mem hx; simp at hc; omega
     | ptr _ a => exact a.elim
 
+/-- The closure check of one name: its body has only call sites in `L`. -/
+def closedOne (s : Source F) (L : List String) (n : String) : Bool :=
+  match s.program.sourceFunction? n with
+  | some fn => (sourceCalls fn.types fn.body).all fun i => L.contains i.symbol
+  | none => true
+
 /-- **The closure check** of a list of names in a source: every name's body has only call sites
 in the list. -/
 def closedCheck (s : Source F) (L : List String) : Bool :=
-  L.all fun n => match s.program.sourceFunction? n with
-    | some fn => (sourceCalls fn.types fn.body).all fun i => L.contains i.symbol
-    | none => true
+  L.all (closedOne s L)
 
 /-- A list that passes `closedCheck` is closed in the source's world. -/
 theorem closed_of_check {s : Source F} {L : List String} (h : closedCheck s L = true) :
@@ -301,7 +305,7 @@ theorem closed_of_check {s : Source F} {L : List String} (h : closedCheck s L = 
     · simp only [Except.ok.injEq, Prod.mk.injEq] at prepared
       obtain ⟨rfl, -, rfl⟩ := prepared
       have := List.all_eq_true.1 h name hn
-      simp only [found, List.all_eq_true, List.contains_iff_mem] at this
+      simp only [closedOne, found, List.all_eq_true, List.contains_iff_mem] at this
       intro i hi
       simpa using this i hi
     · cases prepared
