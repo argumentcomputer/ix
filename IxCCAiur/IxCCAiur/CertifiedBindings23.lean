@@ -65,7 +65,9 @@ open Aiur Aiur.Generic Aiur.Generic.SourceSemantics Aiur.Library
 open IxCC.Fir (Program FunId Fun CtorInfo)
 open IxCC.Fir.Shape (ShapeCert)
 open IxCC.AiurBackend.Lower (funName qualified qualifyExprF dataName natLimit)
-open IxCC.AiurBackend.TypedRep (Rep funParamReps funRetRep dataIsPtr scanFeatures)
+open IxCC.AiurBackend.Gadgets (WorldHasFn)
+open IxCC.AiurBackend.TypedRep (Rep dataIsPtr scanFeatures)
+open IxCC.AiurBackend.BoundLink (funParamReps funRetRep)
 open IxCC.AiurBackend.BigNatLower (BigNatPlan BigRep)
 open IxCC.AiurBackend.BigNatWholeProof
   (bigFast paramBigReps retBigRep BigBoundHook)
@@ -336,12 +338,9 @@ theorem digestWordsEq_eq_decide (a b : DigestWords) :
     digestWordsEq a b = decide (a = b) := by
   cases a with | mk a0 a1 a2 a3 a4 a5 a6 a7 =>
   cases b with | mk b0 b1 b2 b3 b4 b5 b6 b7 =>
-  unfold digestWordsEq
-  by_cases h0 : a0 = b0 <;> by_cases h1 : a1 = b1 <;>
-  by_cases h2 : a2 = b2 <;> by_cases h3 : a3 = b3 <;>
-  by_cases h4 : a4 = b4 <;> by_cases h5 : a5 = b5 <;>
-  by_cases h6 : a6 = b6 <;> by_cases h7 : a7 = b7 <;>
-  simp [Nat.beq_eq, h0, h1, h2, h3, h4, h5, h6, h7]
+  apply Bool.eq_iff_iff.mpr
+  simp only [digestWordsEq, Bool.and_eq_true, Nat.beq_eq, decide_eq_true_eq,
+    DigestWords.mk.injEq, and_assoc]
 
 /-- **Pure Lean equivalence for `ixvm.bytes.byte_crumbs4` (`Ix.Kernel.byteCrumbs4`):**
 definitional 2-bit crumb decomposition with every crumb strictly `< 4`. -/

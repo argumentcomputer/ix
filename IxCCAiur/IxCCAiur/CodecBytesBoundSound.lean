@@ -10317,7 +10317,7 @@ private theorem dataByteListRel_type {enumName nilCtor consCtor : String}
     {h : Heap F} {bs : List UInt8} {w : SourceValue F}
     (hr : DataByteListRel enumName nilCtor consCtor h bs w) :
     w.type = .enum enumName := by
-  cases hr <;> rfl
+  cases hr <;> simp
 
 private def fields32ToDataByteListAuxLocal (d : WitnessIO.DataByteListDesc) (fsVar : String) :
     Nat → Lower.Expr
