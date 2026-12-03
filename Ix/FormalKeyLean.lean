@@ -2,6 +2,7 @@ import IxVM.Package
 import MultiStark.Package
 import Aiur.Tiling.Ixa
 import Ix.Cert.MultiStark.IxVMKey
+import Ix.Cert.ProgramBridge.MultiStarkKeys
 
 /-! # The verifying keys of the certified Aiur programs, computed in Lean
 
@@ -20,9 +21,11 @@ program) this module computes its verifying key from the program source, with no
 3. `FormalKey.formalKeyOf keyParams` compiles the key, the fixed tables committing to the
    preprocessed root.
 
-The IxVM key (`formalKey .ixvm`) is computed from a compiled certificate instead
-(`FormalKey.buildExported`, `FormalKey.formalKeyOfCert`), with the same grouping, so that the
-key the IxVM consumer theorem is stated for is the key computed here.
+`formalKey` computes every key from a compiled certificate instead, with the same grouping: the
+IxVM key from `FormalKey.buildExported` (`FormalKey.formalKeyOfCert`), the recursive verifier's
+and the aggregation program's keys from `Ix.Cert.ProgramBridge.buildExportedOf`
+(`Ix.Cert.ProgramBridge.ProgramSpec.build`, `formalKeyOfCertOf`), so that the keys the consumer
+and link theorems are stated for are the keys computed here.
 
 `ixaInputs` computes the same circuit inputs from a compiled package file instead, reading the
 chips and groups of its trace section and its bytecode as the Rust backend reads them
@@ -177,8 +180,11 @@ def Program.keyInputs (p : Program) : Except String KeyInputs := do
   (← p.plan).keyInputs
 
 /-- The names of the circuits of a program's key and the key, computed in Lean from its source.
-The IxVM key is the key of the certificate `buildExported` builds (`formalKeyOfCert`), whose
-facts `formalKeyOfCert_spec` proves; the other keys are those of the exporter's plan. -/
+Every key is the key of a certified compilation: the IxVM key that of the certificate
+`buildExported` builds (`formalKeyOfCert`, facts `formalKeyOfCert_spec`); the recursive
+verifier's and the aggregation program's keys those of the certificates `buildExportedOf` builds
+at the pinned entry index (`Ix.Cert.ProgramBridge.ProgramSpec.build`, `formalKeyOfCertOf`, facts
+`formalKeyOfCertOf_spec`), the keys the link theorems of `Ix.Cert.ProgramBridge` are about. -/
 def Program.sourceKey : Program → Except String (Array String × Key)
   | .ixvm => do
     let ex ← IxVM.source.exportExecution [IxVM.entry]
@@ -186,9 +192,12 @@ def Program.sourceKey : Program → Except String (Array String × Key)
     let inputs ← certInputs cert ex
     let key ← formalKeyOfCert cert ex
     pure ((inputs.map (·.name)).toArray, key)
-  | p => do
-    let inputs ← p.keyInputs
-    pure ((inputs.inputs.map (·.name)).toArray, ← inputs.key)
+  | .verifier => do
+    let (_, _, names, key) ← Ix.Cert.ProgramBridge.recursionSpec.build
+    pure (names, key)
+  | .aggregation => do
+    let (_, _, names, key) ← Ix.Cert.ProgramBridge.aggrSpec.build
+    pure (names, key)
 
 /-- **The verifying key of a program, computed in Lean from its source.** -/
 def formalKey (p : Program) : Except String Key := do

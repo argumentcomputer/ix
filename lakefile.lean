@@ -447,7 +447,11 @@ lean_lib IxFormalKeyLean where
     `Ix.Cert.MultiStark.KeyGraph, `Ix.Cert.MultiStark.ExprOps,
     `Ix.Cert.MultiStark.LookupsPlain, `Ix.Cert.MultiStark.PinnedVerifier,
     `Ix.Cert.MultiStark.Preamble, `Ix.Cert.MultiStark.Types,
-    `Ix.Cert.MultiStark.Wire].map .one
+    `Ix.Cert.MultiStark.Wire, `Ix.Cert.MultiStark.KeyBoundsCore,
+    `Ix.Cert.MultiStarkSource.Elab, `Ix.Cert.MultiStarkSource.Program,
+    `Ix.Cert.MultiStarkSource.RecursionProgram, `Ix.Cert.MultiStarkSource.Source,
+    `Ix.Cert.IxVMBridge.RootCheck, `Ix.Cert.ProgramBridge.Cert,
+    `Ix.Cert.ProgramBridge.RootCheck, `Ix.Cert.ProgramBridge.MultiStarkKeys].map .one
 
 /-- Byte parity of the Lean-computed verifying keys of the certified programs
 with keys Rust wrote (`Tests/Ix/KeyParity.lean`). -/
