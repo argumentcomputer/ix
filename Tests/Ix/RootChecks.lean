@@ -1,5 +1,6 @@
 import Ix.Cert.IxVMBridge.RootCheck
 import Ix.Cert.ProgramBridge.MultiStarkKeys
+import Ix.Cert.ProgramBridge.Retained
 import Ix.Address.Pure
 
 /-! # The root-message checks of the certified programs (`root-checks`)
@@ -14,7 +15,10 @@ aggregation program or of the recursive verifier (`ProgramSpec.build`: `buildExp
 execution export, `formalKeyOfCertOf` at the pinned entry index) and evaluate
 `Ix.Cert.ProgramBridge.rootChecksOfB` at the entry index, the runnable hypotheses of
 `aggrLink_formalKey_of_checks` and `recursionLink_formalKey_of_checks`; they print the BLAKE3
-digest of the key's bytes and whether the key has a pinned system.
+digest of the key's bytes and whether the key has a pinned system. They also evaluate
+`retainedOkB` on `retainedNamesAggr` / `retainedNamesRec` (`Ix.Cert.ProgramBridge.Retained`) and
+check that the list is exactly the list of functions the certificate retains.
+`root-checks retained-names (aggregation | verifier) <out>` writes that list as a Lean literal.
 
 All use the callable numbering `callableIndexFast`, the same function as `callableIndexOf`
 (`callableIndexFast_eq`). Each conjunct is evaluated and timed separately before the whole
@@ -22,6 +26,7 @@ check. Exits with status 1 when a check fails.
 
 ```
 lake exe root-checks [ixvm | aggregation | verifier]
+lake exe root-checks retained-names (aggregation | verifier) <out>
 ```
 -/
 
@@ -88,7 +93,7 @@ def ixvmMain : IO UInt32 := do
       return if ok then 0 else 1
 
 open Ix.Cert.ProgramBridge in
-def programMain (s : ProgramSpec) : IO UInt32 := do
+def programMain (s : ProgramSpec) (retainedLit : List String) : IO UInt32 := do
   let t0 ← IO.monoMsNow
   let bc ← IO.lazyPure fun _ => s.build
   match bc with
@@ -121,28 +126,51 @@ def programMain (s : ProgramSpec) : IO UInt32 := do
       | .ok () => true
       | .error _ => false
     let ok ← stage "rootChecksOfB" fun _ => rootChecksOfB cert s.widths idOf s.entryIndex
-    let _ ← stage "retained names" fun _ => s.retained.length
-    let retained ← stage "retainedOkB" fun _ => retainedOkB s.retained cert
+    let _ ← stage "retained names" fun _ => retainedLit.length
+    let retained ← stage "retainedOkB" fun _ => retainedOkB retainedLit cert
+    let inl := cert.specialized.inlineNames
+    let exact ← stage "retained names are the retained functions" fun _ =>
+      retainedLit == (cert.compiled.inlined.program.functions.map (·.name)).filter
+        fun n => !inl.contains n
     unless retained do
-      let inl := s.retained.filter fun f => cert.specialized.inlineNames.contains f
-      let missing := s.retained.filter fun f =>
-        (cert.compiled.inlined.program.findFunction? f).isNone
-      IO.println s!"inlined: {inl.length} {inl.take 20}"
-      IO.println s!"not in the inlined program: {missing.length} {missing.take 40}"
-      for f in missing do
-        let inst := (cert.compiled.inlined.program.functions.map (·.name)).filter fun n =>
-          (n.splitOn f).length > 1
-        let spec := (cert.specialized.program.functions.map (·.name)).filter fun n =>
-          (n.splitOn f).length > 1
-        IO.println s!"  {f}: inlined program {inst.take 4}, specialized {spec.take 4}"
+      let missing := retainedLit.filter fun f =>
+        inl.contains f || (cert.compiled.inlined.program.findFunction? f).isNone
+      IO.println s!"not retained: {missing.length} {missing.take 40}"
     let pinned := key.toPinnedSystem.isSome
-    return if ok && retained && pinned then 0 else 1
+    return if ok && retained && exact && pinned then 0 else 1
+
+open Ix.Cert.ProgramBridge in
+/-- The names the certificate of `s` retains (functions of the inlined program not in
+`inlineNames`), as a Lean list literal written to `out`, and the check that every function of
+the specialized program is inlined or among them. -/
+def retainedNamesMain (s : ProgramSpec) (defName out : String) : IO UInt32 := do
+  match ← IO.lazyPure fun _ => buildExportedOf s.source s.entry MultiStark.functionGroups with
+  | .error e => IO.eprintln s!"build failed: {e}"; return 1
+  | .ok ⟨_, cert⟩ =>
+    let inl := cert.specialized.inlineNames
+    let names := (cert.compiled.inlined.program.functions.map (·.name)).filter
+      fun n => !inl.contains n
+    let lit := ",\n  ".intercalate (names.map fun n => reprStr n)
+    IO.FS.writeFile out s!"def {defName} : List String := [\n  {lit}]\n"
+    let symbols := (names.filter fun n => n.startsWith "$").length
+    let covered := cert.specialized.program.functions.all fun f =>
+      inl.contains f.name || names.contains f.name
+    IO.println s!"{defName}: {names.length} names, {symbols} instance symbols, \
+      {inl.length} inlined; every specialized function inlined or listed: {covered}"
+    return if covered then 0 else 1
 
 def main (args : List String) : IO UInt32 :=
   match args with
+  | ["retained-names", "aggregation", out] =>
+    retainedNamesMain Ix.Cert.ProgramBridge.aggrSpec "retainedNamesAggr" out
+  | ["retained-names", "verifier", out] =>
+    retainedNamesMain Ix.Cert.ProgramBridge.recursionSpec "retainedNamesRec" out
   | [] | ["ixvm"] => ixvmMain
-  | ["aggregation"] => programMain Ix.Cert.ProgramBridge.aggrSpec
-  | ["verifier"] => programMain Ix.Cert.ProgramBridge.recursionSpec
+  | ["aggregation"] =>
+    programMain Ix.Cert.ProgramBridge.aggrSpec Ix.Cert.ProgramBridge.retainedNamesAggr
+  | ["verifier"] =>
+    programMain Ix.Cert.ProgramBridge.recursionSpec Ix.Cert.ProgramBridge.retainedNamesRec
   | _ => do
-    IO.eprintln "usage: root-checks [ixvm | aggregation | verifier]"
+    IO.eprintln "usage: root-checks [ixvm | aggregation | verifier | \
+      retained-names (aggregation | verifier) <out>]"
     return 2
