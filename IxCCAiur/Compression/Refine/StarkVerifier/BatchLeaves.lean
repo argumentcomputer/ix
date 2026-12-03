@@ -11,9 +11,8 @@ arguments representing mirror values, with the execution bound on its calls, yie
 of the heap, the acceptance of the mirror where the mirror can reject, and a result representing
 the mirror's result.
 
-A deployed check that asserts internally and returns `1` is stated against a `0`/`1` mirror
-function: its result is `natV` of that function, so an accepting derivation (result `1`) makes
-the mirror accept. Where the mirror inlines the check into `verifyBatchWithFloor`, the function
+A deployed check whose caller asserts that it returns `1` is stated against a `0`/`1` mirror
+function: a derivation returning `1` makes the mirror function `1`. Where the mirror inlines the check into `verifyBatchWithFloor`, the function
 is a small helper here (`shardCountOk`, `batchBoundsOk`, `closureWidthsOk`).
 
 `VerifyBatchLeaves` bundles the leaves whose proofs live outside this directory. -/
@@ -106,7 +105,7 @@ def ExtIsZeroLeaf : Prop :=
 def ShardCountLeaf : Prop :=
   ∀ {x : F} {r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
     ObsFn W "StarkVerifier::assert_shard_count_ok" [.field x] h r h' cs → Bounded cs →
-    Heap.Extends h h' ∧ r = natV (shardCountOk x.val)
+    Heap.Extends h h' ∧ (r = .field 1 → shardCountOk x.val = 1)
 
 /-- `StarkVerifier::assert_batch_bounds(sys, headers)`. -/
 def BatchBoundsLeaf : Prop :=
@@ -114,7 +113,7 @@ def BatchBoundsLeaf : Prop :=
     {cs : List (Call F)},
     RepSys h S sv → SysOk S → RepHeaders h H hv → ProofDes.ShardHeaderListWf countBound H →
     ObsFn W "StarkVerifier::assert_batch_bounds" [sv, hv] h r h' cs → Bounded cs →
-    Heap.Extends h h' ∧ r = natV (batchBoundsOk S H)
+    Heap.Extends h h' ∧ (r = .field 1 → batchBoundsOk S H = 1)
 
 /-- `StarkVerifier::assert_row_budget(sys, headers)`. -/
 def RowBudgetLeaf : Prop :=
@@ -122,7 +121,7 @@ def RowBudgetLeaf : Prop :=
     {cs : List (Call F)},
     RepSys h S sv → SysOk S → RepHeaders h H hv → ProofDes.ShardHeaderListWf countBound H →
     ObsFn W "StarkVerifier::assert_row_budget" [sv, hv] h r h' cs → Bounded cs →
-    Heap.Extends h h' ∧ r = natV (rowBudgetOk S H)
+    Heap.Extends h h' ∧ (r = .field 1 → rowBudgetOk S H = 1)
 
 /-- `StarkVerifier::assert_closure_pairs(messages, 0, 0)`. -/
 def ClosurePairsLeaf : Prop :=
@@ -130,7 +129,7 @@ def ClosurePairsLeaf : Prop :=
     RepMessages h M mv → ProofDes.BatchMessageListWf countBound M →
     ObsFn W "StarkVerifier::assert_closure_pairs" [mv, .field 0, .field 0] h r h' cs →
     Bounded cs →
-    Heap.Extends h h' ∧ r = natV (assertClosurePairs M u64Zero u64Zero 0)
+    Heap.Extends h h' ∧ (r = .field 1 → assertClosurePairs M u64Zero u64Zero 0 = 1)
 
 /-- `StarkVerifier::assert_closure_widths_ok(circuits, headers, messages)`. -/
 def ClosureWidthsLeaf : Prop :=
@@ -140,7 +139,7 @@ def ClosureWidthsLeaf : Prop :=
     ProofDes.ShardHeaderListWf countBound H → RepMessages h M mv →
     ProofDes.BatchMessageListWf countBound M →
     ObsFn W "StarkVerifier::assert_closure_widths_ok" [cv, hv, mv] h r h' cs → Bounded cs →
-    Heap.Extends h h' ∧ r = natV (closureWidthsOk S.circuits H M)
+    Heap.Extends h h' ∧ (r = .field 1 → closureWidthsOk S.circuits H M = 1)
 
 /-- `StarkVerifier::messages_acc(acc, messages, β, γ)`. -/
 def MessagesAccLeaf : Prop :=
