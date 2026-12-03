@@ -118,8 +118,8 @@ theorem covers the shipped Rust `multi-stark` `v6` verifier (see
    `cap_height > 0` is permitted only with exact LDE cap-length verification
    (`verify_merkle_cap_len`), and test-only `from_bytes_below_floor` validates
    exact LDE cap length `1 << cap_height.min(max_prep_log + log_blowup)`.
-6. **`v6-zk` hiding PCS (Endpoint 1b, `--stark-128-zk`):** Adds 16-byte
-   (`128`-bit) per-leaf BLAKE3-CTR salting (`ZK_LEAF_SALT_BYTES = 16`, binding
+6. **`v6-zk` hiding PCS (Endpoint 1b, `--stark-128-zk`):** Adds 32-byte
+   per-leaf BLAKE3-CTR salting (`ZK_LEAF_SALT_BYTES = 32`, binding
    both `(row, salt)`), $2\times$ interleaved odd-coset witness blinding
    $T(X) = T_0(X) + (X^N - 1)\,b(X)$ preserving evaluations on $H_N$,
    half-stride telescoping blinded quotient slicing, mandatory base-field
@@ -134,9 +134,7 @@ theorem covers the shipped Rust `multi-stark` `v6` verifier (see
    (`Ix/Cert/Compression/StarkShrinkerZk.lean`).
 7. **Stage-1 pinning of multi-shard batches** (`multi-stark`
    `ProofConfig::stage_1_pinning`, CertiFRI `CertiFri/Stark/Pinned.lean`,
-   multi-stark `aa15c6d`; the Lean proofs pin CertiFRI `e397580`, whose Rust
-   changes over `aa15c6d` are a performance, GPU and opt-in chip sync with no
-   protocol change, so the Cargo pin stays).
+   CertiFRI and its Rust multi-stark dependency both pinned at `86d220d`).
 
    *Protocol.* After the batch preamble (system shape, fixed commitment,
    every shard header, the batch messages) the transcript squeezes one
@@ -609,7 +607,7 @@ and on-chain verification properties:
 | **Fiat–Shamir / Merkle Hash Collision** | **Classical prod (`BLAKE3-256`, 32B):** `127.7b` classical BCS / `85.3b` BHT PQ; **64B profile, not shipped (RFC 7693 `BLAKE2b-512`, 512b state):** `255.7b` classical BCS / `170.7b` BHT / `204.8b` CNS / `256b` Grover | Recursive KZG: BLAKE3 (**128b** classical); final PLONK: SHA-256 (**128b** classical) | Recursive KZG: BLAKE3 (**128b** classical); final PLONK: SHA-256 (**128b** classical); Groth16: non-interactive (AGM/KEA) |
 | **Subgroup Check Requirement** | N/A | **Mandatory `G1` prime-order check** ($h_1 \approx 2^{125.84} > 1$, $3 \mid h_1$; $\psi(P) = [-u^2]P$) | $h_1 = 1$ in $G_1$ (curve check suffices); $G_2$ has $h_2 = 2q - r$ (checked on SRS import/verify) |
 | **Trusted Setup / SRS** | **None (transparent)** | **Filecoin Phase 1 `challenge_19`** ($2^{27}$ trace / $2^{28}-2$ public degree, universal 1-of-$N$, no Phase 2) | **PLONK/KZG:** Aztec Ignition (100.8 M points, exponents $0..100{,}799{,}999$; $2^{28}$ is the 2-adicity of $r$, not the ceremony size; universal 1-of-$N$, 176 participants). **Groth16:** circuit-specific Phase 2 (bundled key is dev-only!) |
-| **Zero-Knowledge Posture** | `v6`: transparent non-ZK; `v6-zk`: hiding PCS by design (16B salt, $2\times$ odd-coset, $W_R \ge 4$, 1-circuit); `CertiFRI` `4f563b7` proves an HVZK theorem in the ROM for a Lean model of `v6-zk` (including the `max_log_arity` minimum-degree floor fix) with distinguishing bound $N_{\text{RO}} \cdot L_{\text{unopened}} / |\text{Salt}|$ ($|\text{Salt}_{16}| = 2^{128}$), while no hiding theorem covers the shipped Rust prover | Final PLONK: ZK by design (no hiding theorem for the Rust prover); bare recursive KZG: succinct non-ZK | Final PLONK: ZK by design (no hiding theorem for the Rust prover); bare recursive KZG: succinct non-ZK |
+| **Zero-Knowledge Posture** | `v6`: transparent non-ZK; `v6-zk`: hiding PCS by design (32B salt, $2\times$ odd-coset, $W_R \ge 4$, 1-circuit); `CertiFRI` `4f563b7` proves an HVZK theorem in the ROM for a Lean model of `v6-zk` (including the `max_log_arity` minimum-degree floor fix) with distinguishing bound $N_{\text{RO}} \cdot L_{\text{unopened}} / |\text{Salt}|$ ($|\text{Salt}_{16}| = 2^{128}$), while no hiding theorem covers the shipped Rust prover | Final PLONK: ZK by design (no hiding theorem for the Rust prover); bare recursive KZG: succinct non-ZK | Final PLONK: ZK by design (no hiding theorem for the Rust prover); bare recursive KZG: succinct non-ZK |
 | **Target Environment** | Off-chain / transparent verification | **Ethereum Pectra+ (EIP-2537)** & 128-bit-class pairing verification | **Pre-Pectra EVM (EIP-196/197)**; current `ix compress` default and the only endpoint with bundled release keys |
 
 **These rows are per-component figures, not end-to-end theorems.** The headline rows are
