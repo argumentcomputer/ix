@@ -664,15 +664,19 @@ pub(super) enum Retain1xMode {
 pub(super) fn configured_retain_1x_mode() -> Result<Retain1xMode, String> {
   match std::env::var("MULTI_STARK_STAGE1_RETAIN_1X_MODE") {
     Ok(raw) => match raw.trim().to_ascii_lowercase().as_str() {
-      "" | "auto" => Ok(Retain1xMode::Auto),
+      "" | "off" | "0" | "false" | "none" => Ok(Retain1xMode::Off),
+      "auto" => Ok(Retain1xMode::Auto),
       "full" | "all" => Ok(Retain1xMode::Full),
       "host" => Ok(Retain1xMode::Host),
-      "off" | "0" | "false" | "none" => Ok(Retain1xMode::Off),
       other => Err(format!(
         "MULTI_STARK_STAGE1_RETAIN_1X_MODE must be auto|full|host|off, got {other:?}"
       )),
     },
-    Err(std::env::VarError::NotPresent) => Ok(Retain1xMode::Auto),
+    // Default `Off` on 96 GiB GPUs at 2.0B cells: `HostTraceCache` already
+    // delivers ~21 GB/s R2 host uploads with 0 VRAM overhead, preserving full
+    // headroom (84.4 GiB Init+Std / 87.3 GiB Mathlib). Opt in with
+    // `MULTI_STARK_STAGE1_RETAIN_1X_MODE=auto|host|full` on larger-VRAM GPUs.
+    Err(std::env::VarError::NotPresent) => Ok(Retain1xMode::Off),
     Err(e) => Err(format!("MULTI_STARK_STAGE1_RETAIN_1X_MODE: {e}")),
   }
 }
