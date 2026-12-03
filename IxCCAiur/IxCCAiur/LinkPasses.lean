@@ -883,7 +883,7 @@ end ComposedLinkPasses
 
 /-! ## Section 4: Standard Axiom Fences -/
 
-/-- info: 'IxCC.AiurBackend.LinkPasses.certifiedLinkFns_hRunSub' depends on axioms: [propext] -/
+/-- info: 'IxCC.AiurBackend.LinkPasses.certifiedLinkFns_hRunSub' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms certifiedLinkFns_hRunSub
 

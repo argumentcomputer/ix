@@ -983,7 +983,7 @@ theorem certifiedBuildChecks_implies_decidable_hyps
       skipNonIxVMIO := hSkipIO
       rootInfo := checkP4Root_sound hP4Root
       inlineFuseHyps := fun hIF => by
-        rw [hIF, if_pos rfl] at hFuseBranch
+        simp only [hIF, ↓reduceIte] at hFuseBranch
         simp only [Bool.and_eq_true] at hFuseBranch
         obtain ⟨⟨⟨⟨⟨hTierEq, hSubB⟩, hSC⟩, hPruned⟩, hOnly⟩, hHelp⟩ := hFuseBranch
         cases hRaw : l.loweredRaw? with
@@ -1007,7 +1007,7 @@ theorem certifiedBuildChecks_implies_decidable_hyps
         simp only [Option.isSome_some, Bool.not_true, Bool.false_or, Bool.and_eq_true] at hParamsBranch
         obtain ⟨⟨hMatch, hClean⟩, hFnsOrR⟩ := hParamsBranch
         refine ⟨hMatch, hClean, fun hIF => ?_, fun hNIF => ?_⟩
-        · rw [hIF, if_pos rfl] at hFnsOrR
+        · simp only [hIF, ↓reduceIte] at hFnsOrR
           exact checkParamsFnsMem_sound hFnsOrR
         · rw [hNIF] at hFnsOrR
           simp only [Bool.false_eq_true, ↓reduceIte] at hFnsOrR

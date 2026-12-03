@@ -111,10 +111,10 @@ theorem circuitRowWeightFull_ge_one (c : SysCircuit) : 1 ≤ circuitRowWeightFul
           (decide (romLanes w > 1) &&
             (c.lookups.size == if (circuitMemsegWidth? c).isSome then romLanes w + 2 else romLanes w) &&
             (c.mainWidth == 1 + romLanes w * (w + 2))) = true
-      · rw [if_pos hcond]
+      · simp only [hcond, ↓reduceIte]
         simp only [Bool.and_eq_true, decide_eq_true_eq] at hcond
         omega
-      · rw [if_neg hcond]
+      · simp only [hcond, ↓reduceIte]
         exact Nat.le_refl 1
     · exact Nat.le_max_right _ 1
 

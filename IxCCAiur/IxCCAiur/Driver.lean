@@ -3335,7 +3335,7 @@ def aliasEntryForName (prog : Aiur.Generic.Program Nat) (targetLocal : String)
   unless allDistinct paramNames do
     throw s!"aliasEntryForName: entry '{targetQ}' has duplicate parameter names"
   if assertOk && origFn.result != .field then
-    throw s!"aliasEntryForName: --assert-ok requires '{targetQ}' to return Field, got {reprStr origFn.result}"
+    throw s!"aliasEntryForName: --assert-ok requires '{targetQ}' to return Field"
   match entryName?, assertOk with
   | none, false =>
     return {
@@ -3370,7 +3370,14 @@ def aliasEntryForName (prog : Aiur.Generic.Program Nat) (targetLocal : String)
             extraModule? := none
           }
       else
-        if (Aiur.Modules.memberNames prog).contains parsed.fnName then
+        let collides :=
+          prog.functions.any (·.name == parsed.fnName) ||
+          prog.nominals.any (·.name == parsed.fnName) ||
+          prog.aliases.any (·.name == parsed.fnName) ||
+          prog.consts.any (·.name == parsed.fnName) ||
+          prog.tables.any (·.name == parsed.fnName) ||
+          prog.maps.any (·.name == parsed.fnName)
+        if collides then
           throw s!"aliasEntryForName: '{parsed.qualified}' collides with an existing member of '{moduleName}'"
         let wrapperFn : Fn := {
           name := parsed.fnName
@@ -3628,7 +3635,7 @@ private def applyTypedOptsCheckedWithTrace (src : Src.Program) (P : Fir.Program)
       else
         ContainerPrimLink.lowerContainerPrimProgram contCfg lpCod
   let opaqueContainerElimFired : Bool :=
-    !certifiedLink && (lpC.program.enums != lpCod.program.enums)
+    !certifiedLink && (lpC.program.enums.length != lpCod.program.enums.length)
   let linkedBindings : List (String × String × Bool) :=
     (nonFieldBindings.map fun b => (b.fnName, b.op.intrinsicName, b.canInline)) ++
     (kpBinds.map fun b => (b.fnName, b.op.intrinsicName, b.canInline)) ++
