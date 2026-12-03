@@ -57,6 +57,7 @@ import IxCCAiur.BigNatLower
 import IxCCAiur.BigNatProof
 import IxCCAiur.TypedWordBackward
 import IxCCAiur.CompiledCert
+import IxCCAiur.ArtifactReplay
 import IxCCAiur.EvalAbi
 import IxCCAiur.Driver
 import IxCCAiur.Audit

@@ -1057,8 +1057,12 @@ driver emits for a structured root.
 * IxVM placeholder intrinsics: `IxVM.Wire.blake3Hash bs := bs` and one-byte I/O stubs make a
   `.blake3` binding unsatisfiable. `aliasedTypedCert_ixvm_verifyClaim_sound` concerns those stubs,
   and its `∃ env, KernelModelBundle` does not bind `env` to the digest.
-* `artifactBytes` / `digestEq` in `CompressionCert`, `TypedCert` and `AliasedTypedCert` hold for
-  any bytes.
+* The digest fields in `CompressionCert`, `TypedCert` and `AliasedTypedCert` can be populated
+  for any bytes. For a reusable `TypedCert`, `TypedCert.checkProgramBytes_iff`
+  additionally binds the bytes to the canonical encoding of its compiled module and
+  its actual depth and grouping plan. The grouped/ungrouped fixture rejects a changed byte,
+  appended bytes, a different group and a different callable map. A deployment claim must
+  run that check on its certificate and artifact or provide an equivalent binding.
 * `VerifyRootEvalSound` and `VerifyAggregateStepEvalSound` are free "Sound" propositions with no
   instance.
 * `CompressionCert` for StarkWire is uninhabitable today (`natCoreOk`), so every theorem over it
