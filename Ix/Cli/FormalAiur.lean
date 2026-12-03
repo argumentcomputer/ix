@@ -494,7 +494,7 @@ def verifyWrapper (system : FormalProver.System) (wrapper : Ixon.Proof) : IO Uni
   let (key, index, _) ← system.identity false
   BatchVerifier.check s!"IxVM proof of claim {digest}" key (ixvmClaimsBytes index wrapper.claim)
     (wrapper.proof.extract ixvmProofMagic.size wrapper.proof.size) rust
-  BatchVerifier.checkFixed "the IxVM key" key system.fixedSource
+  BatchVerifier.checkFixed "the IxVM key" BatchVerifier.ixvmClaimLength key system.fixedSource
 
 /-- Read a persisted proof wrapper from the store at `addr`, checking that its
 bytes hash to `addr` before decoding. -/

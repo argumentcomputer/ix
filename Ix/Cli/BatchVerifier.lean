@@ -93,14 +93,24 @@ def check (label : String) (key claims proof : ByteArray) (rust : IO Unit) : IO 
 
 
 /-- The Lean key check of `ix verify` (CertiFRI's bundled key checker on the fixed traces of the
-key's program): the key bytes, then the program's source (`Ix.FormalProver.System.fixedSource`). -/
-abbrev FixedChecker := ByteArray → ByteArray → Bool
+key's program, the per-key bounds and the consumer's claim length): the number of words of the claim
+the consumer accepts under the key, the key bytes, then the program's source
+(`Ix.FormalProver.System.fixedSource`). -/
+abbrev FixedChecker := Nat → ByteArray → ByteArray → Bool
+
+/-- The words of the claim an IxVM proof carries, as the aggregator accepts it
+(`Ix.Cert.MultiStark.ConsumerKeyCheck.ixvmClaimLength`). -/
+def ixvmClaimLength : Nat := 10
+
+/-- The words of the claim an aggregation proof carries, as the aggregator and the root accept it
+(`Ix.Cert.MultiStark.ConsumerKeyCheck.aggregationClaimLength`). -/
+def aggregationClaimLength : Nat := 18
 
 /-- The key check this program runs, installed at startup (`installFixed`). -/
 initialize fixedCheckerRef : IO.Ref (Option FixedChecker) ← IO.mkRef none
 
-/-- The (key, program source) pairs this process has checked. -/
-initialize fixedCheckedRef : IO.Ref (Array (ByteArray × ByteArray)) ← IO.mkRef #[]
+/-- The (claim length, key, program source) triples this process has checked. -/
+initialize fixedCheckedRef : IO.Ref (Array (Nat × ByteArray × ByteArray)) ← IO.mkRef #[]
 
 /-- Install the key check this program runs. -/
 def installFixed (c : FixedChecker) : IO Unit := fixedCheckerRef.set (some c)
@@ -191,33 +201,36 @@ def cachedKeyCheck (dir : System.FilePath) (r : KeyCheckRecord) (run : IO Bool) 
 
 /-- The batch key check whose answers the cache holds. Change it whenever the check's answers
 may change, so that older entries are no longer read. -/
-def fixedCheckVersion : String := "key-checks/3"
+def fixedCheckVersion : String := "key-checks/4"
 
-/-- The cache record of a batch key check. `programKeyCheck key source` reads only the key bytes
-and the program source (its FRI profile is the one the key names), so mode and profile are
-constant. -/
-def fixedRecord (key source : ByteArray) : KeyCheckRecord :=
-  { check := fixedCheckVersion, mode := "batch", profile := "",
+/-- The cache record of a batch key check. The check reads the claim length, the key bytes and the
+program source (its FRI profile is the one the key names); the claim length is recorded as the
+profile. -/
+def fixedRecord (claimLength : Nat) (key source : ByteArray) : KeyCheckRecord :=
+  { check := fixedCheckVersion, mode := "batch", profile := s!"claim-length {claimLength}",
     keyDigest := toString (Address.blake3 key), inputDigest := toString (Address.blake3 source) }
 
 /-- **Check a key** in `Mode.lean` with CertiFRI's bundled key checker, on the fixed traces of
-its program's fixed tables if it has any (`Ix.Cert.MultiStark.FixedTables.programKeyCheck`). A pass
-is recorded for the pair of key and program source, in this process (`fixedCheckedRef`) and in the
-cache (`cachedKeyCheck` on `fixedRecord`), and not rerun for the same pair. Throws when the check
+its program's fixed tables if it has any, the per-key bounds, and the consumer's claim length
+`claimLength` (`Ix.Cert.MultiStark.ConsumerKeyCheck.consumerKeyCheck`). A pass is recorded for the
+triple of claim length, key and program source, in this process (`fixedCheckedRef`) and in the
+cache (`cachedKeyCheck` on `fixedRecord`), and not rerun for the same triple. Throws when the check
 fails or this program has none. -/
-def checkFixed (label : String) (key : ByteArray) (source : IO ByteArray) : IO Unit := do
+def checkFixed (label : String) (claimLength : Nat) (key : ByteArray) (source : IO ByteArray) :
+    IO Unit := do
   unless (← modeRef.get) == .lean do return
   let some check ← fixedCheckerRef.get
     | throw (IO.userError s!"{label}: this program has no Lean key check; \
         pass --{rustFlag} to verify with the Rust verifier alone")
   let src ← source
-  if (← fixedCheckedRef.get).any (fun (k, s) => k == key && s == src) then return
-  let ok ← cachedKeyCheck (← keyCheckCacheDir "key-checks") (fixedRecord key src)
-    (IO.lazyPure fun _ => check key src)
+  if (← fixedCheckedRef.get).any (fun (n, k, s) => n == claimLength && k == key && s == src) then
+    return
+  let ok ← cachedKeyCheck (← keyCheckCacheDir "key-checks") (fixedRecord claimLength key src)
+    (IO.lazyPure fun _ => check claimLength key src)
   unless ok do
     throw (IO.userError s!"{label}: the key fails CertiFRI's key checks for its program's \
       fixed traces")
-  fixedCheckedRef.modify (·.push (key, src))
+  fixedCheckedRef.modify (·.push (claimLength, key, src))
 
 /-- The Lean verifier of an outer (`IXSTARK6\0` v3) proof: hiding or not, the outer FRI profile's
 name, the outer key, the expected claim and the compact proof bytes

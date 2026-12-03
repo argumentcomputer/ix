@@ -11,7 +11,8 @@ root in a temporary directory, this entry checks that:
 * a pass recorded for an outer key in one profile, or in one mode, is not a pass for another
   profile or for the other mode: the rejecting checker runs and the check fails;
 * a pass recorded for a batch key with one program source is not a pass for another source,
-  neither in the same process (`fixedCheckedRef`) nor from the disk;
+  neither in the same process (`fixedCheckedRef`) nor from the disk, nor a pass for another claim
+  length;
 * a cache entry whose contents differ from the record (empty, garbage, the older one-line format,
   truncated) is ignored: the rejecting checker runs and the check fails.
 
@@ -57,19 +58,24 @@ def run : IO UInt32 := do
     -- batch keys: a pass for the program source `good` is recorded
     let good : ByteArray := ⟨#[7]⟩
     let other : ByteArray := ⟨#[8]⟩
-    let batch (src : ByteArray) : IO Bool := passes (checkFixed "batch" key (pure src))
-    installFixed fun _ s => s == good
+    let batch (src : ByteArray) : IO Bool := passes (checkFixed "batch" 18 key (pure src))
+    installFixed fun _ _ s => s == good
     expect (← batch good) "the accepted batch check failed"
-    installFixed fun _ _ => false
+    installFixed fun _ _ _ => false
     expect (← batch good) "a repeated batch check is not answered in process"
     expectNot (← batch other) "a pass for one program source satisfied another in process"
     fixedCheckedRef.set #[]
     expect (← batch good) "a recorded batch pass is not answered from the disk"
     fixedCheckedRef.set #[]
     expectNot (← batch other) "a pass for one program source satisfied another from the disk"
+    expectNot (← passes (checkFixed "batch" 10 key (pure good)))
+      "a pass for claim length 18 satisfied claim length 10"
+    fixedCheckedRef.set #[]
+    expectNot (← passes (checkFixed "batch" 10 key (pure good)))
+      "a pass for claim length 18 satisfied claim length 10 from the disk"
     for bad in ["", s!"{fixedCheckVersion}\n"] do
       fixedCheckedRef.set #[]
-      IO.FS.writeFile ((fixedRecord key good).path (root / "key-checks")) bad
+      IO.FS.writeFile ((fixedRecord 18 key good).path (root / "key-checks")) bad
       expectNot (← batch good) s!"a corrupted batch entry {bad.quote} was taken as a pass"
     modeRef.set .internal
     cacheRootRef.set none
