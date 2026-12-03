@@ -1,5 +1,6 @@
 import IxCCGrounding.CaseBlind
 import IxCCGrounding.Check
+import IxCC.Ground.ExtraCheck
 
 /-!
 # `case` entries over level-polymorphic families (`IxCCGrounding.CaseLevels`)
@@ -316,12 +317,7 @@ theorem caseFires_of_agreeW (hδ : DefnValue M) (hι : IotaLaw M.cval env) (hcv 
 
 /-! ## The verified instance set -/
 
-/-- The rule bodies of a recursor (the instance walk enters them: F2 runs them at the recursor's
-levels). -/
-def ruleBodies (p : Program) (c : CId) : List Term :=
-  match p.decl? c with
-  | some (.recr _ _ _ _ _ _ _ _ rules _) => rules.map (·.rhs)
-  | _ => []
+-- `ruleBodies` lives in production `IxCC.Ground.ExtraCheck`.
 
 /-- **`Ok`, restricted to an instance set.** -/
 def OkIn (p : Program) (ann : IxCC.Src.Relevance.Ann) (Inst : List (CId × Levels)) (c : CId)
@@ -353,27 +349,7 @@ def InstUniform (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → 
         ∀ (k : Nat) l, sh.indLevels[k]? = some l → ls'[k]? = some (Level.eval φ l)) ∧
     InstUniformRec p env κ lpsOf Inst
 
-/-- The position of `q` in `l`. -/
-def posIn (q : Nat) : List Nat → Option Nat
-  | [] => none
-  | x :: xs => if x == q then some 0 else (posIn q xs).map (· + 1)
-
-theorem posIn_spec (q : Nat) : ∀ {l : List Nat}, q ∈ l → ∃ k, posIn q l = some k ∧ l[k]? = some q
-  | x :: xs, h => by
-    by_cases hx : x = q
-    · exact ⟨0, by simp [posIn, hx], by simp [hx]⟩
-    · have hq : q ∈ xs := by
-        rcases List.mem_cons.mp h with h | h
-        · exact absurd h.symm hx
-        · exact h
-      obtain ⟨k, hk, hkq⟩ := posIn_spec q hq
-      exact ⟨k + 1, by simp [posIn, hx, hk], by simpa using hkq⟩
-
-/-- The assignment concrete levels `ls` give the parameters `lps` (others `0`). -/
-def φAt (lps : List Nat) (ls : Levels) : LevelParam → Nat := fun q =>
-  match posIn q lps with
-  | some k => ls.getD k 0
-  | none => 0
+-- `posIn`, `posIn_spec`, `φAt` live in production `IxCC.Ground.ExtraCheck`.
 
 /-- At a level over `lps`, `φAt` reads as any assignment that gives `lps` the values `ls`. -/
 theorem eval_φAt {φ : LevelParam → Nat} {lps : List Nat} {ls : Levels} (hlv : LvAt φ lps ls)
@@ -383,49 +359,7 @@ theorem eval_φAt {φ : LevelParam → Nat} {lps : List Nat} {ls : Levels} (hlv 
     simp only [φAt, hk]
     exact hlv k q hkq
 
-/-- **The restriction, decided on a given `Inst`** (computed by the instance walk; the check
-verifies, so the walk is not trusted): the seeds at no level in `Inst`; `Inst` closed; and uniform
-at every `case` entry whose shape is read, each `indLevels` over the entry's level parameters, and at
-every `ordinary` recursor (`instRecB`, W-c). Its
-cost is quadratic in `|Inst|` (list membership, and every constructor instance against every
-`case` instance): 170 ms interpreted on `phase1-decline/strings` (138 instances); an index is open
-(`docs/roadmap.md`). -/
-def instCheckB (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
-    (seeds : List CId) (Inst : List (CId × Levels)) : Bool :=
-  seeds.all (fun c => decide ((c, ([] : Levels)) ∈ Inst)) &&
-  Inst.all (fun x => (runTerms p x.1 ++ ruleBodies p x.1).all fun t =>
-    (evalConsts x.2 t).all fun y => decide ((y.1, y.2.map (IxCC.Src.evalUniv x.2)) ∈ Inst)) &&
-  (Inst.all fun x =>
-    match p.table.resolveOf x.1 with
-    | some (.case r) =>
-      match caseShape? env (κ x.1) (κ r), p.decl? r with
-      | some sh, some (.recr _ _ _ _ _ _ _ ind _ _) =>
-        sh.indLevels.all (·.allParamsDefined (lpsOf x.1)) &&
-        Inst.all fun y =>
-          match p.decl? y.1 with
-          | some (.ctor _ _ ind' _ _ _ _) =>
-            ind' != ind || y.2 == sh.indLevels.map (Level.eval (φAt (lpsOf x.1) x.2))
-          | _ => true
-      | _, _ => true
-    | _ => true) &&
-  instRecB p env κ lpsOf Inst
-
-
-/-- **The instance walk** (a producer, not trusted: `instCheckB` verifies what it returns): from
-the seeds at no level, every constant `evalConsts` reaches in a run term or a rule body of a
-reached instance, at the levels it computes there; at most `fuel` steps (`none` beyond). Like
-`evalConsts` it reads a `let`'s value where the `let` is relevant (dead or not) and its body. -/
-def instWalk (p : Program) (seeds : List CId) (fuel : Nat) : Option (List (CId × Levels)) :=
-  go fuel (seeds.map fun c => (c, [])) []
-where
-  go : Nat → List (CId × Levels) → List (CId × Levels) → Option (List (CId × Levels))
-    | _, [], acc => some acc.reverse
-    | 0, _ :: _, _ => none
-    | n + 1, x :: todo, acc =>
-      if acc.contains x then go n todo acc
-      else
-        go n (todo ++ (runTerms p x.1 ++ ruleBodies p x.1).flatMap fun t =>
-          (evalConsts x.2 t).map fun y => (y.1, y.2.map (IxCC.Src.evalUniv x.2))) (x :: acc)
+-- `instCheckB`, `instWalk` live in production `IxCC.Ground.ExtraCheck`.
 
 /-- **`instCheckB` is sound.** -/
 theorem instFacts_of_check {p : Program} {env : KEnv} {κ : CId → KKey} {lpsOf : CId → List Nat}
@@ -501,22 +435,7 @@ structure NoCanonA (p : Program) (env : KEnv) (κ : CId → KKey) (S : CId → P
   recs : ∀ r, S r → (recClassB p env κ r = some .flat ∨ recClassB p env κ r = some .noParams) →
     RecNoLevels env (κ r)
 
-/-- `NoCanonA`, decided (`noCanonB` less `ctorsNoLevelsB` at `case` entries). -/
-def noCanonAB (p : Program) (env : KEnv) (κ : CId → KKey) (Sl : List CId) : Bool :=
-  let tab := KTab.of env
-  Sl.all fun c =>
-    (match p.table.resolveOf c with
-      | some (.case r) =>
-        match tab[κ r]? with
-        | some (.recInfo _ _ _ rules) => rules.all fun rl => !rl.compareParams
-        | _ => false
-      | _ => true) &&
-    (match recClassB p env κ c with
-      | some .flat | some .noParams =>
-        match tab[κ c]? with
-        | some (.recInfo _ _ _ rules) => ctorsNoLevelsB tab rules
-        | _ => false
-      | _ => true)
+-- `noCanonAB` lives in production `IxCC.Ground.ExtraCheck`.
 
 /-- The landed fact implies the new one. -/
 theorem noCanonA_of_noCanon {p : Program} {env : KEnv} {κ : CId → KKey} {S : CId → Prop}

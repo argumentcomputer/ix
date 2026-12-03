@@ -272,6 +272,59 @@ def ofUInt8? : UInt8 → Option ExeKind
 
 end ExeKind
 
+/-- Certification level recorded in a `.ix.cert` trailer (Mode `0x01` byte `[9]` high nibble
+and Mode `0x02` header byte `[11]`):
+- `replayOnly` (`0`): certificate replay only (stuck-source escape present, e.g. `--bignat`
+  or explicit `--uncertified` opt-out).
+- `shaped` (`1`): replay + HOOK (a) shape verified (`CompiledSound` /
+  `CorrectTodayShippedNoWrong`; no stuck-source escape, source-evaluator relative).
+- `grounded` (`2`): replay + HOOK (a) shape + HOOK (b) kernel-meaning grounding verified
+  (`Admits ∧ LayoutIs ∧ Tier1 ∧ Tier2`; zero `SrcEval`, zero `goesWrong`). -/
+inductive CertLevel where
+  | replayOnly
+  | shaped
+  | grounded
+  deriving BEq, DecidableEq, Repr, Inhabited
+
+namespace CertLevel
+
+def toUInt8 : CertLevel → UInt8
+  | .replayOnly => 0
+  | .shaped => 1
+  | .grounded => 2
+
+def ofUInt8? : UInt8 → Option CertLevel
+  | 0 => some .replayOnly
+  | 1 => some .shaped
+  | 2 => some .grounded
+  | _ => none
+
+def rank : CertLevel → Nat
+  | .replayOnly => 0
+  | .shaped => 1
+  | .grounded => 2
+
+def max (a b : CertLevel) : CertLevel :=
+  if a.rank ≥ b.rank then a else b
+
+def render : CertLevel → String
+  | .replayOnly => "replay-only"
+  | .shaped => "shaped"
+  | .grounded => "grounded"
+
+@[simp] theorem ofUInt8?_toUInt8 (l : CertLevel) : ofUInt8? l.toUInt8 = some l := by
+  cases l <;> rfl
+
+theorem pack_kind (k : ExeKind) (l : CertLevel) :
+    ExeKind.ofUInt8? ((k.toUInt8 + l.toUInt8 * 16) % 16) = some k := by
+  cases k <;> cases l <;> rfl
+
+theorem pack_level (k : ExeKind) (l : CertLevel) :
+    CertLevel.ofUInt8? ((k.toUInt8 + l.toUInt8 * 16) / 16) = some l := by
+  cases k <;> cases l <;> rfl
+
+end CertLevel
+
 /-- Structured contents of the `.ix.cert` v1 section (`mode = 0x01`, direct `Recheck` witness). -/
 structure Payload where
   exeKind : ExeKind
@@ -282,6 +335,7 @@ structure Payload where
   certBytes : ByteArray
   envBytes : ByteArray
   eqBytes : ByteArray
+  certLevel : CertLevel := .replayOnly
   deriving BEq, Repr, Inhabited
 
 namespace Payload
@@ -304,10 +358,12 @@ private def putStrings : List String → ByteArray
   | [] => ByteArray.empty
   | s :: rest => putBytes s.toUTF8 ++ putStrings rest
 
-/-- Canonically serialize a `.ix.cert` v1 payload (`mode = 0x01`). -/
+/-- Canonically serialize a `.ix.cert` v1 payload (`mode = 0x01`).
+Byte `[9]` packs `exeKind` in the low nibble (`0` = plain, `1` = machine) and
+`certLevel` in the high nibble (`0` = replayOnly, `1` = shaped, `2` = grounded). -/
 def encode (p : Payload) : ByteArray :=
   certMagic ++
-    ByteArray.mk #[modeRecheck, p.exeKind.toUInt8] ++
+    ByteArray.mk #[modeRecheck, p.exeKind.toUInt8 + p.certLevel.toUInt8 * 16] ++
     ByteArray.mk (le64 p.stack ++ le64 p.region ++ le32 p.rootNames.length).toArray ++
     putStrings p.rootNames ++
     putBytes p.claimBytes ++
@@ -338,7 +394,9 @@ def decode (bs : ByteArray) : Except CertError Payload := do
   let some mode := bs[8]? | throw .badMagic
   unless mode == modeRecheck do throw (.unsupportedMode mode)
   let some kindByte := bs[9]? | throw (.badPayload "missing exeKind byte")
-  let some exeKind := ExeKind.ofUInt8? kindByte | throw (.badPayload "invalid exeKind byte")
+  let some exeKind := ExeKind.ofUInt8? (kindByte % 16) | throw (.badPayload "invalid exeKind byte")
+  let some certLevel := CertLevel.ofUInt8? (kindByte / 16)
+    | throw (.badPayload "invalid certLevel nibble in exeKind byte")
   let some stack := ELFRead.natural bs 10 8 | throw (.badPayload "truncated stack field")
   let some region := ELFRead.natural bs 18 8 | throw (.badPayload "truncated region field")
   let some rootCount := ELFRead.natural bs 26 4 | throw (.badPayload "truncated root count")
@@ -349,7 +407,7 @@ def decode (bs : ByteArray) : Except CertError Payload := do
   let (envBytes, p4) ← getLenBytes bs p3
   let (eqBytes, p5) ← getLenBytes bs p4
   unless p5 == bs.size do throw (.badPayload "trailing bytes in .ix.cert payload")
-  pure { exeKind, stack, region, rootNames, claimBytes, certBytes, envBytes, eqBytes }
+  pure { exeKind, stack, region, rootNames, claimBytes, certBytes, envBytes, eqBytes, certLevel }
 
 end Payload
 
@@ -838,7 +896,7 @@ length-prefixed opaque byte fields, zero trailing bytes):
 - `[8]`: `0x02` (`modeSuccinct`)
 - `[9]`: `certKind` (`0x00 = soundness`, `0x01 = production`)
 - `[10]`: `proofProtocol` (`0x00 = bn254Plonk`, `0x01 = bls12381Groth16`, `0x02 = goldilocksIxAggr2`)
-- `[11]`: `0x00` (reserved)
+- `[11]`: `certLevel` (`0x00 = replayOnly`, `0x01 = shaped`, `0x02 = grounded`)
 - `[12..44)`: `coreHash` (32 bytes)
 - `[44..76)`: `claimEnvAddr` (32 bytes)
 - `[76..108)`: `roleTableAddr` (32 bytes)
@@ -885,9 +943,11 @@ def ofUInt8? : UInt8 → Option ProofProtocol
 end ProofProtocol
 
 /-- Certificate tier carried in a `.ix.cert` mode `0x02` payload:
-soundness-only (`Claim.checkEnv` + `Claim.eval verifySound`) or canonical
-reproducible production (`Claim.checkEnv` + `Claim.eval compile_produce` +
-`Claim.eval verifySound`). -/
+`soundness` (in-band replay-backed envelope, checked by `verify-exe` at the
+recorded `certLevel`: replay-only, HOOK (a) shape, or HOOK (a)+(b) grounding;
+succinct cryptographic `proofBytes` remain empty and fail closed until wired)
+or `production` (reserved for canonical reproducible production proofs, currently
+rejected fail-closed). -/
 inductive CertKind where
   | soundness
   | production
@@ -931,6 +991,8 @@ structure CertMode02Payload where
   proofBytes : ByteArray
   /-- Opaque minimal verification bundle bytes. -/
   bundleBytes : ByteArray
+  /-- Recorded certification level (`replayOnly`, `shaped`, or `grounded`), encoded at byte `[11]`. -/
+  certLevel : CertLevel := .replayOnly
   deriving BEq, Repr, Inhabited
 
 /-- Canonical field bounds for `.ix.cert` mode `0x02` encoding. -/
@@ -954,7 +1016,7 @@ private def putU64Mode02 (n : Nat) : ByteArray :=
 /-- Canonically serialize a `.ix.cert` mode `0x02` payload. -/
 def encodeMode02Payload (p : CertMode02Payload) : ByteArray :=
   certMagic ++
-    ByteArray.mk #[modeSuccinct, p.certKind.toUInt8, p.proofProtocol.toUInt8, 0] ++
+    ByteArray.mk #[modeSuccinct, p.certKind.toUInt8, p.proofProtocol.toUInt8, p.certLevel.toUInt8] ++
     p.coreHash.hash ++
     p.claimEnvAddr.hash ++
     p.roleTableAddr.hash ++
@@ -992,8 +1054,9 @@ def decodeMode02Payload (bs : ByteArray) : Except CertError CertMode02Payload :=
   let some protoByte := bs[10]? | throw (.badPayload "missing proofProtocol byte")
   let some proofProtocol := ProofProtocol.ofUInt8? protoByte
     | throw (.badPayload "invalid proofProtocol byte")
-  let some reserved := bs[11]? | throw (.badPayload "missing reserved byte")
-  unless reserved == 0 do throw (.badPayload "non-zero reserved byte in mode 0x02 header")
+  let some levelByte := bs[11]? | throw (.badPayload "missing certLevel byte")
+  let some certLevel := CertLevel.ofUInt8? levelByte
+    | throw (.badPayload "invalid certLevel byte in mode 0x02 header")
   let some coreHash := Ixon.Address.ofBytes? (bs.extract 12 44)
     | throw (.badPayload "invalid coreHash")
   let some claimEnvAddr := Ixon.Address.ofBytes? (bs.extract 44 76)
@@ -1024,6 +1087,7 @@ def decodeMode02Payload (bs : ByteArray) : Except CertError CertMode02Payload :=
     proofProtocol
     proofBytes
     bundleBytes
+    certLevel
   }
 
 /-- Inner protocol-independent identity `BLAKE3(zeroShdr(core))` extracted from
@@ -1157,7 +1221,7 @@ private theorem m02_decode_of_fields {bs : ByteArray} {p : CertMode02Payload} {p
     (hByte8 : bs[8]? = some modeSuccinct)
     (hByte9 : bs[9]? = some p.certKind.toUInt8)
     (hByte10 : bs[10]? = some p.proofProtocol.toUInt8)
-    (hByte11 : bs[11]? = some 0)
+    (hByte11 : bs[11]? = some p.certLevel.toUInt8)
     (hCoreExt : bs.extract 12 44 = p.coreHash.hash)
     (hEnvExt : bs.extract 44 76 = p.claimEnvAddr.hash)
     (hRoleExt : bs.extract 76 108 = p.roleTableAddr.hash)
@@ -1183,7 +1247,7 @@ private theorem m02_decode_of_fields {bs : ByteArray} {p : CertMode02Payload} {p
   rw [hByte10]; dsimp only
   rw [ProofProtocol.ofUInt8?_toUInt8]; dsimp only
   rw [hByte11]; dsimp only
-  rw [show ((0 : UInt8) == 0) = true by simp, ite_eq_left rfl]
+  rw [CertLevel.ofUInt8?_toUInt8]; dsimp only
   rw [hCoreExt, Ixon.Address.ofBytes?_hash]; dsimp only
   rw [hEnvExt, Ixon.Address.ofBytes?_hash]; dsimp only
   rw [hRoleExt, Ixon.Address.ofBytes?_hash]; dsimp only
@@ -1206,7 +1270,7 @@ theorem decodeMode02Payload_encodeMode02Payload {p : CertMode02Payload}
     decodeMode02Payload (encodeMode02Payload p) = .ok p := by
   obtain ⟨hStack, hRegion, hCode, hCost, hMaxStack, hElf, hTier, hProof, hBundle⟩ := hwf
   let bs := encodeMode02Payload p
-  let bFlags : ByteArray := ByteArray.mk #[modeSuccinct, p.certKind.toUInt8, p.proofProtocol.toUInt8, 0]
+  let bFlags : ByteArray := ByteArray.mk #[modeSuccinct, p.certKind.toUInt8, p.proofProtocol.toUInt8, p.certLevel.toUInt8]
   let bCore := p.coreHash.hash
   let bEnv := p.claimEnvAddr.hash
   let bRole := p.roleTableAddr.hash
@@ -1268,7 +1332,7 @@ theorem decodeMode02Payload_encodeMode02Payload {p : CertMode02Payload}
   have hByte10 : bs[10]? = some p.proofProtocol.toUInt8 := by
     rw [hFlagsSplit]
     exact m02_getElem?_mid (pre := certMagic) (mid := bFlags) (k := 2) (by omega)
-  have hByte11 : bs[11]? = some 0 := by
+  have hByte11 : bs[11]? = some p.certLevel.toUInt8 := by
     rw [hFlagsSplit]
     exact m02_getElem?_mid (pre := certMagic) (mid := bFlags) (k := 3) (by omega)
   have hCoreExt : bs.extract 12 44 = bCore := by

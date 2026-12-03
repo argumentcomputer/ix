@@ -23,32 +23,7 @@ open Ix.Kernel.SetModel
 
 universe w
 
-/-- The keys a width's bridge names: the type `UIntN`, `UIntN.ofNat`, the tower's constructors
-`UIntN.ofBitVec`, `BitVec.ofFin`, `Fin.mk`, and `Nat.le`. -/
-structure TowKeys where
-  ty : KKey
-  ofNat : KKey
-  u : KKey
-  b : KKey
-  f : KKey
-  le : KKey
-  deriving DecidableEq
-
-/-- `x % S` over the role key of `Nat.mod`. -/
-def modK (e : KExpr) (S : Nat) : KExpr := .app (.app (.const (primKey .mod) []) e) (litE S)
-
-/-- The tower `UIntN.ofBitVec (BitVec.ofFin W (Fin.mk S n h))` as a kernel term. -/
-def towK (tk : TowKeys) (W S : Nat) (n h : KExpr) : KExpr :=
-  .app (.const tk.u []) (.app (.app (.const tk.b []) (litE W))
-    (.app (.app (.app (.const tk.f []) (litE S)) n) h))
-
-/-- **The reducing bridge's statement** (binder data as stored). -/
-def bridgeK (tk : TowKeys) (W S : Nat) (m1 m2 : BinderMeta) : KExpr :=
-  .forallE natK
-    (.forallE (leApp tk.le (.app (.const natSuccName []) (modK (.bvar 0) S)) (litE S))
-      (Expr.mkAppN (.const eqName [.succ .zero])
-        [.const tk.ty [], .app (.const tk.ofNat []) (.bvar 1), towK tk W S (modK (.bvar 1) S) (.bvar 0)])
-      m2) m1
+-- `TowKeys`, `modK`, `towK`, `bridgeK` live in production `IxCC.Ground.WordCheck`.
 
 section Bridge
 
@@ -137,17 +112,7 @@ gives a graded spine at each of the tower's three constructors (`spineMem_of_gra
 constructors' stored types, telescopes whose binders are in the graph regime, turn each into `Fits`
 (`fits_of_spineMem`). Laws: `graded`, `nat_accel` (the bridge's `x % S`), `Model.mem`. -/
 
-/-- The tower's other keys: `BitVec`, `Fin`, `BitVec.toFin`, `LT.lt`. -/
-structure TowAux where
-  bv : KKey
-  fin : KKey
-  toFin : KKey
-  lt : KKey
-  deriving DecidableEq
-
-/-- `Fin.mk`'s proof domain, `@LT.lt.{ls} a1 a2 #0 #1`. -/
-def ltSpine (ta : TowAux) (ls : List Level) (a1 a2 : KExpr) : KExpr :=
-  Expr.mkAppN (.const ta.lt ls) [a1, a2, .bvar 0, .bvar 1]
+-- `TowAux`, `ltSpine` live in production `IxCC.Ground.WordCheck`.
 
 /-- **The tower's stored shapes** (decided by the check): `BitVec` and `Fin`, inductives of type
 `Nat → Sort _` with a graph-regime binder and projection tables whose constructor is the tower's,

@@ -518,4 +518,30 @@ theorem compileGrounded_deterministic {ground : GroundHook} {envBytes : ByteArra
     (h' : compileGrounded ground envBytes target opts = .ok out') : out = out' :=
   Except.ok.inj (h.symm.trans h')
 
+theorem compileCertifiedGrounded_parts {envBytes : ByteArray} {target : Ixon.Address}
+    {opts : Options} {out : Output}
+    (h : compileCertifiedGrounded envBytes target opts = .ok out) :
+    ∃ c sc, check envBytes target opts = .ok c ∧ build target opts c = .ok out ∧
+      checkShape c.replay (paramsOf opts.kind out.claim.arity) = .ok sc ∧
+      groundHookTier1 c out sc = .ok () :=
+  compileGrounded_parts h
+
+theorem compileCertifiedGrounded_refines_shaped {envBytes : ByteArray} {target : Ixon.Address}
+    {opts : Options} {out : Output}
+    (h : compileCertifiedGrounded envBytes target opts = .ok out) :
+    compileShaped envBytes target opts = .ok out :=
+  compileGrounded_refines_shaped h
+
+theorem compileCertifiedGrounded_refines {envBytes : ByteArray} {target : Ixon.Address}
+    {opts : Options} {out : Output}
+    (h : compileCertifiedGrounded envBytes target opts = .ok out) :
+    compile envBytes target opts = .ok out :=
+  compileGrounded_refines h
+
+theorem compileCertifiedGrounded_deterministic {envBytes : ByteArray}
+    {target : Ixon.Address} {opts : Options} {out out' : Output}
+    (h : compileCertifiedGrounded envBytes target opts = .ok out)
+    (h' : compileCertifiedGrounded envBytes target opts = .ok out') : out = out' :=
+  compileGrounded_deterministic h h'
+
 end IxCC.Compile

@@ -178,7 +178,7 @@ def routes (a : Assert) (tools : Rt.Native.Tools) (work : FilePath) : IO (Array 
   for rc in ["off", "on", "auto"] do
     let obj := work / s!"words-u64-rc-{rc}.o"
     let (_, code) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
-      ["compile", ixe.toString, "--equations", eqs.toString, "--root", "Words.u64", "--rc", rc, "-o", obj.toString])
+      ["compile", ixe.toString, "--equations", eqs.toString, "--root", "Words.u64", "--rc", rc, "--uncertified", "-o", obj.toString])
     expect a (code == 0) s!"Words.u64 --rc {rc}: exit {code}"
     let exe ← link tools s!"words_u64_rc_{rc}" (← IO.FS.readBinFile obj) root.symbol
     let lines ← Rt.Native.run exe { ty := root.ty } cases
@@ -206,13 +206,13 @@ def cliHints (a : Assert) (work : FilePath) : IO (Array String) := do
   let bare := work / "words-no-theorems.equations.json"
   IO.FS.writeFile bare (json.setObjVal! "theorems" (Lean.Json.arr #[])).compress
   let obj := (work / "words-hint.o").toString
-  let (rc, lines) ← hintLines ["compile", ixe.toString, "--equations", bare.toString, "--root", "Words.u8", "-o", obj]
+  let (rc, lines) ← hintLines ["compile", ixe.toString, "--equations", bare.toString, "--root", "Words.u8", "--uncertified", "-o", obj]
   expect a (rc == 0) s!"Words.u8 without word equations: exit {rc}"
   expectEq a lines [s!"hint: 20 word operations are reached at run time without an accepted word \
     equation and run their reference bodies (UInt8.toNat, UInt16.toNat, UInt8.toUInt16 and 17 more): \
     {Src.Table.wordEquationsAdvice}"]
     s!"Words.u8 without word equations: one hint line"
-  let (rc, full) ← hintLines ["compile", ixe.toString, "--equations", eqs.toString, "--root", "Words.u8", "-o", obj]
+  let (rc, full) ← hintLines ["compile", ixe.toString, "--equations", eqs.toString, "--root", "Words.u8", "--uncertified", "-o", obj]
   expect a (rc == 0 && full.isEmpty) s!"Words.u8 with its word equations: exit {rc}, no hint line ({full})"
   let (rc, fib) ← hintLines ["compile", (benchIxe "fib").toString, "--equations", (benchEqs "fib").toString, "-o", obj]
   expect a (rc == 0 && fib.isEmpty) s!"bench-k1 fib: exit {rc}, no hint line ({fib})"

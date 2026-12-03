@@ -24,6 +24,8 @@ import IxCCCorrect.CanonLaw
 import IxCCCorrect.UniqueEnum
 import IxCCCorrect.SpineIota
 import IxCCCorrect.Unique
+import IxCCCorrect.Trailer
+import IxCCCorrect.VerifySoundShipped
 
 /-! # The target statements' axiom fence: every theorem `IxCCCorrect` proves uses at most the
 three standard axioms. Building the library checks it (`#guard_msgs`), in the required check
@@ -403,6 +405,27 @@ routes and the progress targets are definitions and have no fence. -/
 
 /-- info: 'IxCC.Correct.compileCertified_seedClosure' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.compileCertified_seedClosure
+
+/-- info: 'IxCC.Correct.compileShaped_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.compileShaped_sound
+
+/-- info: 'IxCC.Correct.compileShaped_route' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.compileShaped_route
+
+/-- info: 'IxCC.Correct.compileCertifiedGrounded_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.compileCertifiedGrounded_sound
+
+/-- info: 'IxCC.Correct.correctTodayShippedNoWrongAt_of_verifyExeBytesShaped' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.correctTodayShippedNoWrongAt_of_verifyExeBytesShaped
+
+/-- info: 'IxCC.Correct.correctTodayShippedNoWrong_of_verifyExeBytesShaped' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.correctTodayShippedNoWrong_of_verifyExeBytesShaped
+
+/-- info: 'IxCC.Correct.machine_shippedNoWrong_of_verifyExeBytesShaped' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.machine_shippedNoWrong_of_verifyExeBytesShaped
+
+/-- info: 'IxCC.Correct.correctGroundedShipped_of_verifyExeBytesGrounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.correctGroundedShipped_of_verifyExeBytesGrounded
 
 /-! ## `IxCCCorrect.CompileAdmitted` -/
 

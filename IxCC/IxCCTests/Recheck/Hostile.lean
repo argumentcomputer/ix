@@ -506,7 +506,7 @@ def autoFallback (a : Assert) : IO String := IO.FS.withTempDir fun dir => do
   IO.FS.writeBinFile (dir / "c.ixe") bs
   IO.FS.writeFile (dir / "c.json") json.pretty
   let common := [(dir / "c.ixe").toString, "--equations", (dir / "c.json").toString]
-  match ← cli (["compile"] ++ common ++ ["--rc", "auto", "-o", (dir / "auto.o").toString,
+  match ← cli (["compile"] ++ common ++ ["--rc", "auto", "--uncertified", "-o", (dir / "auto.o").toString,
       "--emit-cert", (dir / "auto.cert").toString]) with
   | .ok () => expect a true ""
   | .error e => expect a false s!"auto: compile --rc auto refused: {e.render}"
@@ -515,7 +515,7 @@ def autoFallback (a : Assert) : IO String := IO.FS.withTempDir fun dir => do
   match ← cli (["check-cert"] ++ common ++ ["--cert", (dir / "auto.cert").toString]) with
   | .ok () => expect a true ""
   | .error e => expect a false s!"auto: check-cert refused --rc auto's certificate: {e.render}"
-  match ← cli (["compile"] ++ common ++ ["--rc", "on", "-o", (dir / "on.o").toString]) with
+  match ← cli (["compile"] ++ common ++ ["--rc", "on", "--uncertified", "-o", (dir / "on.o").toString]) with
   | .ok () => expect a false "auto: compile --rc on accepted the program"
   | .error e => expect a (e.code == "own.plain") s!"auto: compile --rc on refused it with {e.render}"
   -- `check-cert` takes its policy from the certificate: `--rc` is a usage error

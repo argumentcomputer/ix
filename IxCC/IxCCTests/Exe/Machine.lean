@@ -410,7 +410,7 @@ def part (a : Assert) (o : IxCCTests.Exe.Suite.Options) (work : FilePath) : IO (
   expectEq a code 2 "--machine without --exe"
   let fx := "fixtures/ixon-v4/bench-k1"
   let code ← IxCC.Cli.main ["compile", s!"{fx}/fib.ixe", "--equations", s!"{fx}/fib.equations.json",
-    "--exe", (work / "not-a-machine").toString, "--machine"]
+    "--shape-only", "--exe", (work / "not-a-machine").toString, "--machine"]
   expectEq a code 1 "ixcc compile --exe --machine of a root of one parameter"
   out := out.push "refusals: a missing export, two layouts; fib's entry, Abi.bool2 and Abi.nat3 (exe.machine); \
     --machine without --exe, and --machine on fib's entry"
@@ -536,7 +536,7 @@ def part (a : Assert) (o : IxCCTests.Exe.Suite.Options) (work : FilePath) : IO (
   -- ixcc compile --exe --machine, in-process
   let cliExe := work / "cli_machine"
   let code ← IxCC.Cli.main ["compile", s!"{mx}/machines.ixe", "--equations", s!"{mx}/machines.equations.json",
-    "--root", "Machines.fibMain", "--exe", cliExe.toString, "--machine", "--stack", "65536", "--region", "8192"]
+    "--root", "Machines.fibMain", "--shape-only", "--exe", cliExe.toString, "--machine", "--stack", "65536", "--region", "8192"]
   expectEq a code 0 "ixcc compile --exe --machine"
   runChecked a "ixcc compile --exe --machine" cliExe ["10"] 0 "55\n" ""
   out := out.push "ixcc compile --exe --machine: fib runs"

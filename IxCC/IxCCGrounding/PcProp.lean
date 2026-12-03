@@ -55,29 +55,7 @@ def PUnitPropFacts (p : Program) (env : KEnv) (κ : CId → KKey) (S : CId → P
     p.table.recKindOf r = some (.subsingleton w srcs) →
     ∃ sh, caseShape? env (κ c) (κ r) = some sh ∧ PUnitPropShape env sh w
 
-/-- At a `subsingleton`-kind `case` entry, check that the inductive's stored type is directly
-`.sort s` (no leading `∀` binders). -/
-def punitSortB (p : Program) (env : KEnv) (κ : CId → KKey) (c : CId) : Bool :=
-  match p.table.resolveOf c with
-  | some (.case r) =>
-    match p.table.recKindOf r with
-    | some (.subsingleton _ _) =>
-      match caseShape? env (κ c) (κ r) with
-      | some sh =>
-        match env.find? sh.ind with
-        | some (.indInfo cvD _) =>
-          match cvD.type with
-          | .sort _ => true
-          | _ => false
-        | _ => false
-      | none => false
-    | _ => true
-  | _ => true
-
-/-- **The Pc-Prop family's check**: `groundCheckWP` plus `punitSortB` on `Sl`. -/
-def groundCheckWPP (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
-    (ann : IxCC.Src.Relevance.Ann) (Sl : List CId) : Bool :=
-  groundCheckWP p env κ lpsOf ann Sl && Sl.all (punitSortB p env κ)
+-- `punitSortB`, `groundCheckWPP` live in production `IxCC.Ground.ExtraCheck`.
 
 theorem groundCheckWP_of_WPP {p : Program} {env : KEnv} {κ : CId → KKey} {lpsOf : CId → List Nat}
     {ann : IxCC.Src.Relevance.Ann} {Sl : List CId}

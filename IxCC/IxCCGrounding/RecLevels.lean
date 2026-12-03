@@ -1,5 +1,6 @@
 import IxCCGrounding.Facts
 import IxCCGrounding.Laws
+import IxCC.Ground.ExtraCheck
 
 /-!
 # Level agreement at `ordinary` recursors (`IxCCGrounding.RecLevels`), W-c step 1
@@ -90,15 +91,7 @@ theorem recLevelAgree_of_mem {p : Program} {env : KEnv} {κ : CId → KKey}
 
 /-! ## Decided -/
 
-/-- `lsc` is `ls0` read at the concrete levels `ls` of the parameters `lps`, where each level of
-`ls0` is a parameter of `lps`. -/
-def levelsAtB (lps : List Nat) (ls : Levels) (ls0 : List Level) (lsc : Levels) : Bool :=
-  lsc.length == ls0.length &&
-    (List.range ls0.length).all fun k =>
-      match ls0[k]? with
-      | some (.param q) =>
-        (List.range lps.length).any fun j => lps[j]? == some q && lsc[k]? == ls[j]?
-      | _ => false
+-- `levelsAtB` lives in production `IxCC.Ground.ExtraCheck`.
 
 theorem levelsAt_of_check {lps : List Nat} {ls : Levels} {ls0 : List Level} {lsc : Levels}
     (h : levelsAtB lps ls ls0 lsc = true) {φ : LevelParam → Nat} (hlv : LvAt φ lps ls) :
@@ -122,28 +115,7 @@ theorem levelsAt_of_check {lps : List Nat} {ls : Levels} {ls0 : List Level} {lsc
   | max _ _ => simp at h1
   | imax _ _ => simp at h1
 
-/-- **`InstUniformRec`, decided**: per instance of an `ordinary` recursor, every constructor
-instance of its inductive against `ls0` at the recursor's instance (`levelsAtB`). Quadratic in
-`|Inst|`, as `instCheckB`'s `case` uniformity. -/
-def instRecB (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
-    (Inst : List (CId × Levels)) : Bool :=
-  Inst.all fun x =>
-    match recClassB p env κ x.1 with
-    | some .ordinary =>
-      match p.decl? x.1, env.find? (κ x.1) with
-      | some (.recr _ _ _ _ _ _ _ ind _ _), some (.recInfo cvr mI _ _) =>
-        match piBody mI cvr.type with
-        | .forallE dom _ _ =>
-          match dom.getAppFn with
-          | .const _ ls0 =>
-            Inst.all fun y =>
-              match p.decl? y.1 with
-              | some (.ctor _ _ ind' _ _ _ _) => ind' != ind || levelsAtB (lpsOf x.1) x.2 ls0 y.2
-              | _ => true
-          | _ => false
-        | _ => false
-      | _, _ => false
-    | _ => true
+-- `instRecB` lives in production `IxCC.Ground.ExtraCheck`.
 
 /-- **`instRecB` is sound.** -/
 theorem instUniformRec_of_check {p : Program} {env : KEnv} {κ : CId → KKey}

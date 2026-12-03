@@ -1116,22 +1116,23 @@ theorem verifyCertSinglePass_ok_iff {cfg : Recheck.Config} {inp : Recheck.Input}
   | zeroRc => exact verifyCertSinglePass_zeroRc_iff hpol
   | plainRc => exact verifyCertSinglePass_plainRc_iff hpol
 
-theorem verifyExePayload_body_sound
+theorem verifyExePayload_body_sound_at
     {payload : Payload} {claim : CompileClaim} {inp : Recheck.Input}
-    {certText : String} {bigNatTrust : BigNatTrust} {a : Recheck.Artifact}
+    {certText : String} {limits : Ix.Kernel.Admission.Limits}
+    {bigNatTrust : BigNatTrust} {a : Recheck.Artifact}
     {expectedCore : ByteArray}
     (hsingle : verifyCertSinglePass (Recheck.Config.forInput { names := payload.rootNames } inp)
-      inp claim certText Src.KernelFront.defaultLimits bigNatTrust = .ok a)
+      inp claim certText limits bigNatTrust = .ok a)
     (hcore : rebuildExpectedCore a payload.exeKind { stack := payload.stack, region := payload.region } =
       .ok expectedCore) :
     let selCfg : Recheck.Config := { names := payload.rootNames }
     let cfg : Recheck.Config := Recheck.Config.forInput selCfg inp
     ∃ (tc : Src.Table.TableCert)
-      (cl : CompileClaim.ClosureAccepted inp claim.target tc Src.KernelFront.defaultLimits),
+      (cl : CompileClaim.ClosureAccepted inp claim.target tc limits),
       checkCertSeedClosure inp claim.target claim.policy certText
-        Src.KernelFront.defaultLimits = .ok ⟨tc, cl⟩ ∧
+        limits = .ok ⟨tc, cl⟩ ∧
       Ix.Kernel.Admission.checkBytes Src.KernelFront.hash cl.defBinding
-        Src.KernelFront.defaultLimits cl.records cl.blobs cl.hints.lookup = .ok cl.env ∧
+        limits cl.records cl.blobs cl.hints.lookup = .ok cl.env ∧
       CompileClaim.tableRestrictsDefault inp.kernel.acc.table cl.defTable = true ∧
       CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs = .ok () ∧
       checkCertCanonicalRelevance cfg inp claim.policy certText = true ∧
@@ -1297,6 +1298,16 @@ theorem verifyExePayload_body_sound
   exact ⟨tc, cl, hkf4, cl.accepted, cl.tableRestricted, cl.modesOk, hrel, hass, hvp,
     hImmRun, hBigNatRun, hRcRun, hPlain, hMachine⟩
 
+theorem verifyExePayload_body_sound
+    {payload : Payload} {claim : CompileClaim} {inp : Recheck.Input}
+    {certText : String} {bigNatTrust : BigNatTrust} {a : Recheck.Artifact}
+    {expectedCore : ByteArray}
+    (hsingle : verifyCertSinglePass (Recheck.Config.forInput { names := payload.rootNames } inp)
+      inp claim certText Src.KernelFront.defaultLimits bigNatTrust = .ok a)
+    (hcore : rebuildExpectedCore a payload.exeKind { stack := payload.stack, region := payload.region } =
+      .ok expectedCore) :=
+  verifyExePayload_body_sound_at hsingle hcore
+
 /-- **End-to-end soundness of `verifyExeBytes`** (covering BOTH `.ix.cert` Mode `0x01`
 replay payloads and Mode `0x02` succinct envelopes): any certified executable
 accepted by `verifyExeBytes` at default kernel limits deterministically
@@ -1429,6 +1440,7 @@ theorem verifyExeBytes_sound {exeBytes : ByteArray} {extEnv? extEq? : Option Byt
       have hproofEmpty : m02.proofBytes.isEmpty = true := requireBool_ok hproofU
       obtain ⟨payload, hdecM, h⟩ := except_bind_ok h
       have hdec := except_mapError_ok hdecM
+      obtain ⟨_, hlvU, h⟩ := except_bind_ok h
       obtain ⟨claim, hclmE, h⟩ := except_bind_ok h
       have hclm := optionToExcept_ok hclmE
       obtain ⟨roleTableAddr, hroleE, h⟩ := except_bind_ok h
