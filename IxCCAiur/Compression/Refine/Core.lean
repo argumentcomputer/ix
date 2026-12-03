@@ -35,7 +35,8 @@ The circuit is a memo table: one row per distinct call, repeated calls carried b
 an accepted execution bounds the number of DISTINCT calls, not the number of calls or heap cells.
 Two calls of one function with different field elements at one argument position are different
 claims, so they occupy different rows. `FieldArgsBounded cs N` states the consequence the
-refinement lemmas use: for every function and argument position, the calls `cs` pass at most `N`
+refinement lemmas use: for every function compiled to a circuit of its own (`retainedNames`) and
+argument position, the calls `cs` pass at most `N`
 distinct field elements there. A loop over a counter `n, n - 1, …, 1` therefore runs at most `N`
 times. -/
 
@@ -48,10 +49,21 @@ def fieldArgsAt (name : String) (j : Nat) (cs : List (Call F)) : List F :=
       | _ => none
     else none
 
-/-- **The execution bound**: at most `N` distinct field elements at every function's argument
-position. -/
+/-- The functions of the deployed programs that are compiled to circuits of their own: those not
+declared `inline` (`Aiur.Generic.Specialized.inlineNames`). Only their calls are claims of the
+memo table; an inlined call is evaluated inside its caller's row. -/
+def retainedNames : List String :=
+  (MultiStarkSource.Aggregate.program.functions.filter (!·.isInline)).map (·.name)
+
+/-- **The execution bound**: at most `N` distinct field elements at every argument position of
+every function of `retainedNames`. -/
 def FieldArgsBounded (cs : List (Call F)) (N : Nat) : Prop :=
-  ∀ name j, (fieldArgsAt name j cs).dedup.length ≤ N
+  ∀ name, name ∈ retainedNames → ∀ j, (fieldArgsAt name j cs).dedup.length ≤ N
+
+theorem FieldArgsBounded.at {cs : List (Call F)} {N : Nat} (h : FieldArgsBounded cs N)
+    {name : String} (hn : name ∈ retainedNames) (j : Nat) :
+    (fieldArgsAt name j cs).dedup.length ≤ N :=
+  h name hn j
 
 /-- The row bound of a batch (`MAX_BATCH_ROWS`), which bounds the distinct calls of an accepted
 execution. -/
@@ -59,8 +71,8 @@ abbrev callBound : Nat := 2 ^ 39
 
 theorem FieldArgsBounded.mono {cs cs' : List (Call F)} {N : Nat} (sub : cs ⊆ cs')
     (h : FieldArgsBounded cs' N) : FieldArgsBounded cs N := by
-  intro name j
-  refine le_trans (List.Subperm.length_le ?_) (h name j)
+  intro name hn j
+  refine le_trans (List.Subperm.length_le ?_) (h name hn j)
   refine (List.nodup_dedup _).subperm fun x hx => ?_
   rw [List.mem_dedup] at hx ⊢
   simp only [fieldArgsAt, List.mem_filterMap] at hx ⊢
