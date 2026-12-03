@@ -1489,10 +1489,8 @@ theorem ixvmC_alias_check_no_False_genuine_VSet
           (IxCCAiur.IxVM.Wire.parseClaimHeader
             (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).rest).bindingAddr
         refRoleBytes ∨
-      IxCCAiur.IxVM.AxiomsTreeSemantics.GenuineBlake3CollisionAt refConstBytes ∨
-      (p.advice ≠ [] ∧ ∃ st : IxCCAiur.IxVM.ClaimVerify.LoadedEnv,
-        IxCCAiur.IxVM.VerifySemantics.LoadedEnvInv (IxVMCertChain.toPureVerifyParams p).index st ∧
-        (IxCCAiur.IxVM.IxonWire.addrModelLookup st.modelKeys falseAddr).isSome) := by
+      IxCCAiur.IxVM.AxiomsTreeSemantics.ConstBytesCollision (IxVMCertChain.toPureVerifyParams p) refConstBytes ∨
+      IxCCAiur.IxVM.AxiomsTreeSemantics.ModelAdviceRemapsAddr (IxVMCertChain.toPureVerifyParams p) falseAddr := by
   let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
   obtain ⟨p, hConc⟩ :=
     ixvmC_sound_alias.{u + 1} Ix.Kernel.VSet.{u} hc prepared lw hbc hix compiled physical certified
@@ -1500,7 +1498,7 @@ theorem ixvmC_alias_check_no_False_genuine_VSet
       hFront hP0 hsrc hexpFront hCD3 valid signed rooted outside hrows checked arguments decoded
       hbud hBound hEmpty hfuel
   exact ⟨p,
-    IxCCAiur.IxVM.ConsistencyCorollary.ixvmC_conclusion_check_no_False_genuine_VSet hΩ hRef hConc
+    IxCCAiur.IxVM.ConsistencyCorollary.ixvmC_conclusion_check_no_False_VSet hΩ hRef hConc
       hKind hSC hRoleHash hRoleParse hConstHash hFalseConst⟩
 
 /-- **Gate-Composed `H10` Instantiation Template (`h10_ixvmC_sound_of_certifiedCutover`):**
@@ -1831,8 +1829,8 @@ theorem h10_ixvmC_sound_of_driverCertified_translator (V : Type w) [Ix.Kernel.Se
 /-- **Consumer-Usable `VSet.{u}` `H10` `no-False` Corollary (`h10_ixvmC_check_no_False_genuine_VSet_of_certifiedCutover`,
 replacing the vacuous `∀ rt` / `ByteList` form, closing `A0d-1` / `A1d-4` / `C1d-6` / `C2d-3`):**
 Eliminates `SetTheory V` via `Ix.Kernel.VSet.OmegaUniverses.{u}` and composes directly with
-`IxCCAiur.IxVM.ConsistencyCorollary.ixvmC_conclusion_check_no_False_genuine_VSet` (ready to wire
-to `S7-1`'s upgraded run-scoped collision predicate). -/
+`IxCCAiur.IxVM.ConsistencyCorollary.ixvmC_conclusion_check_no_False_VSet` (run-hashed
+`ConstBytesCollision` and run-authenticated `ModelAdviceRemapsAddr`). -/
 theorem h10_ixvmC_check_no_False_genuine_VSet_of_certifiedCutover
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     (l : Driver.TypedLinked) (fr : Driver.Front) (fuelEraseMin rootIdx : Nat)
@@ -1933,10 +1931,8 @@ theorem h10_ixvmC_check_no_False_genuine_VSet_of_certifiedCutover
             (IxCCAiur.IxVM.Wire.parseClaimHeader
               (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).rest).bindingAddr
           refRoleBytes ∨
-        IxCCAiur.IxVM.AxiomsTreeSemantics.GenuineBlake3CollisionAt refConstBytes ∨
-        (p.advice ≠ [] ∧ ∃ st : IxCCAiur.IxVM.ClaimVerify.LoadedEnv,
-          IxCCAiur.IxVM.VerifySemantics.LoadedEnvInv (IxVMCertChain.toPureVerifyParams p).index st ∧
-          (IxCCAiur.IxVM.IxonWire.addrModelLookup st.modelKeys falseAddr).isSome) := by
+        IxCCAiur.IxVM.AxiomsTreeSemantics.ConstBytesCollision (IxVMCertChain.toPureVerifyParams p) refConstBytes ∨
+        IxCCAiur.IxVM.AxiomsTreeSemantics.ModelAdviceRemapsAddr (IxVMCertChain.toPureVerifyParams p) falseAddr := by
   let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
   obtain ⟨hValid, _, p, hConc⟩ :=
     h10_ixvmC_sound_of_certifiedCutover.{u + 1} Ix.Kernel.VSet.{u} l fr fuelEraseMin rootIdx
@@ -1944,7 +1940,7 @@ theorem h10_ixvmC_check_no_False_genuine_VSet_of_certifiedCutover
       groupPlan activated hBindFids valid signed rooted outside hrows checked
       arguments decoded hbud hBound hfuel
   exact ⟨hValid, p,
-    IxCCAiur.IxVM.ConsistencyCorollary.ixvmC_conclusion_check_no_False_genuine_VSet hΩ hRef hConc
+    IxCCAiur.IxVM.ConsistencyCorollary.ixvmC_conclusion_check_no_False_VSet hΩ hRef hConc
       hKind hSC hRoleHash hRoleParse hConstHash hFalseConst⟩
 
 /-- **Driver-Discharged Consumer-Usable `VSet.{u}` `H10` `no-False` Corollary
@@ -2061,17 +2057,15 @@ theorem h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified
             (IxCCAiur.IxVM.Wire.parseClaimHeader
               (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).rest).bindingAddr
           refRoleBytes ∨
-        IxCCAiur.IxVM.AxiomsTreeSemantics.GenuineBlake3CollisionAt refConstBytes ∨
-        (p.advice ≠ [] ∧ ∃ st : IxCCAiur.IxVM.ClaimVerify.LoadedEnv,
-          IxCCAiur.IxVM.VerifySemantics.LoadedEnvInv (IxVMCertChain.toPureVerifyParams p).index st ∧
-          (IxCCAiur.IxVM.IxonWire.addrModelLookup st.modelKeys falseAddr).isSome) := by
+        IxCCAiur.IxVM.AxiomsTreeSemantics.ConstBytesCollision (IxVMCertChain.toPureVerifyParams p) refConstBytes ∨
+        IxCCAiur.IxVM.AxiomsTreeSemantics.ModelAdviceRemapsAddr (IxVMCertChain.toPureVerifyParams p) falseAddr := by
   let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
   obtain ⟨hValid, _, p, hConc⟩ :=
     h10_ixvmC_sound_of_driverCertified_translator.{u + 1} Ix.Kernel.VSet.{u} hFrontDrv hLinkDrv
       hGate hBind hRunTrans hcomp physical certified bits groupPlan activated hBindFids valid
       signed rooted outside hrows checked arguments decoded hbud hBound hStatic55
   exact ⟨hValid, p,
-    IxCCAiur.IxVM.ConsistencyCorollary.ixvmC_conclusion_check_no_False_genuine_VSet hΩ hRef hConc
+    IxCCAiur.IxVM.ConsistencyCorollary.ixvmC_conclusion_check_no_False_VSet hΩ hRef hConc
       hKind hSC hRoleHash hRoleParse hConstHash hFalseConst⟩
 
 end H10InstantiationTemplate

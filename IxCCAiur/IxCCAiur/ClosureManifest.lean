@@ -3,6 +3,7 @@ import IxCCAiur.IxVM.PureVerify
 import IxCCAiur.IxVM.ConsistencyCorollary
 import IxCCAiur.IxVMCertChain
 import IxCCAiur.CertifiedBuild
+import IxCCAiur.CertifiedBindings23
 import IxCCAiur.Translate.PureVerifyBridge
 
 /-! # The definitional closure of compiled IxVM-C, pinned (`K3` / `F1-05` / `F1b-02` / `A1b-9`)
@@ -66,8 +67,14 @@ def roots : Array Lean.Name := #[
   ``IxCCAiur.IxVM.ConsistencyCorollary.ixvmC_sound_check_no_False_VSet,
   ``IxCCAiur.IxVM.ConsistencyCorollary.ixvmC_certified_check_no_False_VSet,
   ``IxCCAiur.IxVM.ConsistencyCorollary.ixvmC_fused_check_no_False_VSet,
+  ``IxCCAiur.IxVM.ConsistencyCorollary.ixvmC_alias_check_no_False_VSet,
   ``IxCCAiur.IxVM.ConsistencyCorollary.ixvmC_partition_glued_sound_VSet,
   ``IxCC.AiurBackend.CertifiedBuild.certifiedBuildChecks_implies_decidable_hyps,
+  ``IxCC.AiurBackend.CertifiedBuild.certifiedCutoverChecks_implies_hyps,
+  ``IxCC.AiurBackend.CertifiedBindings23.certifiedBindings23_bigBoundHookBelow,
+  ``IxCC.AiurBackend.Translate.ixvmC_sound_alias,
+  ``IxCC.AiurBackend.Translate.h10_ixvmC_sound_of_driverCertified,
+  ``IxCC.AiurBackend.Translate.h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified,
   ``IxCC.AiurBackend.Translate.cd3RootAgreement_of_pureVerifyRun,
   ``IxCC.AiurBackend.Translate.cd3RootAgreement_of_frontCtorsOk,
   ``IxCC.AiurBackend.Translate.cd3RootAgreement_of_frontCtorsOk_firChain]
