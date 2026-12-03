@@ -1,17 +1,27 @@
 import Ix.Cert.IxVMBridge.RootCheck
+import Ix.Cert.ProgramBridge.MultiStarkKeys
+import Ix.Address.Pure
 
-/-! # The root-message checks of the IxVM program (`root-checks`)
+/-! # The root-message checks of the certified programs (`root-checks`)
 
-Builds the certified compilation of `IxVM.source` the IxVM key is computed from
-(`FormalKey.buildExported`), exports its execution, and evaluates the root-message checks
-`Ix.Cert.IxVMBridge.rootChecksB` at the entry index, the runnable hypothesis of
-`Ix.Cert.IxVMBridge.ixvmLink_formalKey_of_fastChecks`, with the callable numbering
-`callableIndexFast`, the same function as `callableIndexOf` (`callableIndexFast_eq`). Each
-conjunct is evaluated and timed separately before the whole check. Exits with status 1 when a
-check fails.
+`root-checks` (or `root-checks ixvm`) builds the certified compilation of `IxVM.source` the IxVM
+key is computed from (`FormalKey.buildExported`), exports its execution, and evaluates the
+root-message checks `Ix.Cert.IxVMBridge.rootChecksB` at the entry index, the runnable hypothesis
+of `Ix.Cert.IxVMBridge.ixvmLink_formalKey_of_fastChecks`.
+
+`root-checks aggregation` and `root-checks verifier` build the certified compilation of the
+aggregation program or of the recursive verifier (`ProgramSpec.build`: `buildExportedOf`, the
+execution export, `formalKeyOfCertOf` at the pinned entry index) and evaluate
+`Ix.Cert.ProgramBridge.rootChecksOfB` at the entry index, the runnable hypotheses of
+`aggrLink_formalKey_of_checks` and `recursionLink_formalKey_of_checks`; they print the BLAKE3
+digest of the key's bytes and whether the key has a pinned system.
+
+All use the callable numbering `callableIndexFast`, the same function as `callableIndexOf`
+(`callableIndexFast_eq`). Each conjunct is evaluated and timed separately before the whole
+check. Exits with status 1 when a check fails.
 
 ```
-lake env lean --run Tests/Ix/RootChecks.lean
+lake exe root-checks [ixvm | aggregation | verifier]
 ```
 -/
 
@@ -27,7 +37,12 @@ def stage {α : Type} [ToString α] (name : String) (act : Unit → α) : IO α 
   (← IO.getStdout).flush
   return v
 
-def main : IO UInt32 := do
+def hexBytes (b : ByteArray) : String :=
+  String.join (b.toList.map fun x =>
+    let s := String.ofList (Nat.toDigits 16 x.toNat)
+    if s.length == 1 then "0" ++ s else s)
+
+def ixvmMain : IO UInt32 := do
   let t0 ← IO.monoMsNow
   match buildExported IxVM.functionGroups with
   | .error e => IO.eprintln s!"buildExported failed: {e}"; return 1
@@ -71,3 +86,49 @@ def main : IO UInt32 := do
       let ok ← stage "rootChecksB" fun _ =>
         rootChecksB cert (callableIndexFast (certBytecode cert ex)) entryIndex
       return if ok then 0 else 1
+
+open Ix.Cert.ProgramBridge in
+def programMain (s : ProgramSpec) : IO UInt32 := do
+  let t0 ← IO.monoMsNow
+  let bc ← IO.lazyPure fun _ => s.build
+  match bc with
+  | .error e => IO.eprintln s!"build failed: {e}"; return 1
+  | .ok (⟨_, cert⟩, ex, _, key) =>
+    let t1 ← IO.monoMsNow
+    IO.println s!"buildExportedOf, exportExecution, formalKeyOfCertOf: {t1 - t0} ms"
+    let bytes := CertiFri.P3.Wire.encodeKey key
+    IO.println s!"key: {bytes.size} bytes, blake3 {hexBytes (Address.blake3Pure bytes).hash}"
+    IO.println s!"key.toPinnedSystem.isSome = {key.toPinnedSystem.isSome}"
+    (← IO.getStdout).flush
+    let idOf := callableIndexFast (certBytecodeOf cert ex)
+    let zero := zeroPub s.widths
+    let root := rootMessageOf cert zero
+    let sys := Aiur.Optimized.Depth.system cert.cfg cert.prepared.system
+    let chips := Aiur.Tiling.Grouped.allChips cert.plan
+    let _ ← stage "entry callable number" fun _ => idOf s.entry
+    let _ ← stage "chips" fun _ => chips.length
+    let _ ← stage "map claims" fun _ => sys.mapClaims.length
+    let _ ← stage "not recursive" fun _ => !cert.cfg.recursive s.entry
+    let _ ← stage "not a range name" fun _ => !cert.cfg.names.contains s.entry
+    let _ ← stage "entry signature" fun _ =>
+      match cert.compiled.system.findChip? s.entry with
+      | some target => decide (Aiur.Circuit.Erasure.messageShape (entryMessageOf s.entry zero) =
+          Aiur.Circuit.Erasure.signature target)
+      | none => true
+    let _ ← stage "shapedCheckFast" fun _ => shapedCheckFast sys chips idOf root (2 ^ 63)
+    let _ ← stage "checkContext" fun _ =>
+      match sys.checkContext (Aiur.Circuit.Erasure.rawROM ⟨[]⟩) root with
+      | .ok () => true
+      | .error _ => false
+    let ok ← stage "rootChecksOfB" fun _ => rootChecksOfB cert s.widths idOf s.entryIndex
+    let pinned := key.toPinnedSystem.isSome
+    return if ok && pinned then 0 else 1
+
+def main (args : List String) : IO UInt32 :=
+  match args with
+  | [] | ["ixvm"] => ixvmMain
+  | ["aggregation"] => programMain Ix.Cert.ProgramBridge.aggrSpec
+  | ["verifier"] => programMain Ix.Cert.ProgramBridge.recursionSpec
+  | _ => do
+    IO.eprintln "usage: root-checks [ixvm | aggregation | verifier]"
+    return 2
