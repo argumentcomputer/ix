@@ -765,7 +765,7 @@ theorem checkFrontCtorOk_eq (front : IxCC.Recheck.FrontFir) (c : IxCC.Src.CId) (
   | none => rfl
   | some d =>
     cases d with
-    | ctor _ _ _ _ _ _ _ => rw [frontAllKeptFrom_eq_allKeptFrom]
+    | ctor _ _ _ _ _ _ _ => rw [frontAllKeptFrom_eq_allKeptFrom]; rfl
     | defn _ _ _ _ _ | induct _ _ _ _ _ _ | recr _ _ _ _ _ _ _ _ _ _
     | quot _ _ _ | axio _ _ _ => rfl
 
@@ -779,7 +779,7 @@ theorem checkFrontCtorMatchesP4_eq (front : IxCC.Recheck.FrontFir) (P4 : IxCC.Fi
   | none => rfl
   | some d =>
     cases d with
-    | ctor _ _ _ _ _ _ _ => rw [frontAllKeptFrom_eq_allKeptFrom]
+    | ctor _ _ _ _ _ _ _ => rw [frontAllKeptFrom_eq_allKeptFrom]; rfl
     | defn _ _ _ _ _ | induct _ _ _ _ _ _ | recr _ _ _ _ _ _ _ _ _ _
     | quot _ _ _ | axio _ _ _ => rfl
 
@@ -1199,7 +1199,7 @@ theorem h10_ixvmC_check_no_False_VSet_of_certifiedCutover
       rom rows.length bindSlope bindSlack ptrSlope ptrSlack ≤ fuelEraseMin)
     {refClaim : ByteArray} {raw : IxCCAiur.IxVM.Wire.ByteList}
     {pc : IxCCAiur.IxVM.IxonWire.ParsedWConst}
-    (hRef : IxCCAiur.IxVM.WireLift.digestWordsOfAddress (IxCC.Ixon.Address.blake3Pure refClaim) =
+    (hRef : IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refClaim) =
       IxVMCertChain.goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7)
     (hKind : (IxCCAiur.IxVM.Wire.parseClaimHeader
       (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).kind = .check)
