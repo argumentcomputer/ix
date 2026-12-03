@@ -289,7 +289,7 @@ theorem actuallyHashedCollision_imp_hashedCollision {pBind : VerifyParams} {bind
       ba ∈ partitionHashedBytes pBind bindRef shards := by
     intro ba hba
     rcases List.mem_cons.mp hba with rfl | hS
-    · exact mem_partitionHashedBytes_bindRef pBind bindRef shards
+    · exact mem_partitionHashedBytes_bindRef pBind ba shards
     · obtain ⟨pr, hprMem, rfl⟩ := List.mem_map.mp hS
       exact mem_partitionHashedBytes_shardRef hprMem
   obtain ⟨x, hx, y, hy, hne, heq⟩ := h
@@ -681,8 +681,8 @@ private theorem constTrieInsertAux_depthLe (k : DigestWords) (v : LoadedConst) (
         refine ⟨?_, ?_, ?_, ?_⟩ <;>
         first
         | exact constTrieInsertAux_depthLe k v r rem (Nat.succ depth) _
-            (by cases quadAt (splitRadix6Fast ek.w0) depth <;> trivial)
-        | (cases quadAt (splitRadix6Fast ek.w0) depth <;> trivial)
+            (by cases quadAt (splitRadix6Fast ek.w0) depth <;> dsimp only [ConstTrieDepthLe] <;> trivial)
+        | (cases quadAt (splitRadix6Fast ek.w0) depth <;> dsimp only [ConstTrieDepthLe] <;> trivial)
   | rem + 1, _, .bucket _, _ => trivial
   | rem + 1, depth, .branch c0 c1 c2 c3, ⟨h0, h1, h2, h3⟩ => by
     unfold constTrieInsertAux; dsimp only
@@ -716,6 +716,7 @@ private theorem constBucketLookup_insert_ne {k k' : DigestWords} (hne : k ≠ k'
   | .nil => by
     unfold constBucketInsert constBucketLookup
     rw [digestWordsEq_false_of_ne hne.symm]
+    rfl
   | .cons ek ev rest => by
     unfold constBucketInsert
     cases h1 : digestWordsEq ek k' with
@@ -752,7 +753,7 @@ private theorem constTrieLookupAux_insertAux_self (k : DigestWords) (v : LoadedC
     | false =>
       cases hq : quadAt r depth <;> dsimp only [constTrieLookupAux] <;> rw [hq] <;>
         exact constTrieLookupAux_insertAux_self k v r rem (Nat.succ depth) _
-          (by cases quadAt (splitRadix6Fast ek.w0) depth <;> trivial)
+          (by cases quadAt (splitRadix6Fast ek.w0) depth <;> dsimp only [ConstTrieDepthLe] <;> trivial)
   | rem + 1, _, .bucket es, _ => by
     unfold constTrieInsertAux constTrieLookupAux
     exact constBucketLookup_insert_self k v es
@@ -784,7 +785,6 @@ private theorem constTrieLookupAux_insertAux_ne {k k' : DigestWords} (hne : k �
       unfold constTrieLookupAux constBucketLookup
       rw [digestWordsEq_false_of_ne hne.symm]
       dsimp only [constBucketLookup]
-      cases digestWordsEq ek k <;> rfl
   | 0, _, .bucket es => by
     unfold constTrieInsertAux constTrieLookupAux
     exact constBucketLookup_insert_ne hne v es
@@ -839,7 +839,7 @@ private theorem constTrieLookup_insert_self {t : ConstTrie} (hd : ConstTrieDepth
     constTrieLookup (constTrieInsert t k v) k = some v := by
   unfold constTrieInsert
   cases t with
-  | empty => unfold constTrieLookup; rw [digestWordsEq_refl]
+  | empty => dsimp only; unfold constTrieLookup; dsimp only; rw [digestWordsEq_refl]
   | leaf ek ev =>
     rw [constTrieLookup_eq_aux]
     exact constTrieLookupAux_insertAux_self k v (splitRadix6Fast k.w0) 6 0 (.leaf ek ev) hd
@@ -855,7 +855,7 @@ private theorem constTrieLookup_insert_ne (t : ConstTrie) {k k' : DigestWords} (
     constTrieLookup (constTrieInsert t k' v) k = constTrieLookup t k := by
   unfold constTrieInsert
   cases t with
-  | empty => unfold constTrieLookup; rw [digestWordsEq_false_of_ne hne.symm]
+  | empty => dsimp only; unfold constTrieLookup; dsimp only; rw [digestWordsEq_false_of_ne hne.symm]
   | leaf ek ev =>
     rw [constTrieLookup_eq_aux, constTrieLookup_eq_aux]
     exact constTrieLookupAux_insertAux_ne hne v (splitRadix6Fast k'.w0) 6 0 (.leaf ek ev)
@@ -896,8 +896,8 @@ private theorem addrNatInsertAux_depthLe (k : DigestWords) (v : Nat) (r : SplitR
         refine ⟨?_, ?_, ?_, ?_⟩ <;>
         first
         | exact addrNatInsertAux_depthLe k v r rem (Nat.succ depth) _
-            (by cases quadAt (splitRadix6Fast ek.w0) depth <;> trivial)
-        | (cases quadAt (splitRadix6Fast ek.w0) depth <;> trivial)
+            (by cases quadAt (splitRadix6Fast ek.w0) depth <;> dsimp only [AddrTrieDepthLe] <;> trivial)
+        | (cases quadAt (splitRadix6Fast ek.w0) depth <;> dsimp only [AddrTrieDepthLe] <;> trivial)
   | rem + 1, _, .bucket _, _ => trivial
   | rem + 1, depth, .branch c0 c1 c2 c3, ⟨h0, h1, h2, h3⟩ => by
     unfold addrNatInsertAux; dsimp only
@@ -932,6 +932,7 @@ private theorem addrNatBucketLookup_insert_ne {k k' : DigestWords} (hne : k ≠ 
   | .nil => by
     unfold addrNatBucketInsert addrNatBucketLookup
     rw [digestWordsEq_false_of_ne hne.symm]
+    rfl
   | .cons ek ev rest => by
     unfold addrNatBucketInsert
     cases h1 : digestWordsEq ek k' with
@@ -968,7 +969,7 @@ private theorem addrNatLookupAux_insertAux_self (k : DigestWords) (v : Nat) (r :
     | false =>
       cases hq : quadAt r depth <;> dsimp only [addrNatLookupAux] <;> rw [hq] <;>
         exact addrNatLookupAux_insertAux_self k v r rem (Nat.succ depth) _
-          (by cases quadAt (splitRadix6Fast ek.w0) depth <;> trivial)
+          (by cases quadAt (splitRadix6Fast ek.w0) depth <;> dsimp only [AddrTrieDepthLe] <;> trivial)
   | rem + 1, _, .bucket es, _ => by
     unfold addrNatInsertAux addrNatLookupAux
     exact addrNatBucketLookup_insert_self k v es
@@ -1000,7 +1001,6 @@ private theorem addrNatLookupAux_insertAux_ne {k k' : DigestWords} (hne : k ≠ 
       unfold addrNatLookupAux addrNatBucketLookup
       rw [digestWordsEq_false_of_ne hne.symm]
       dsimp only [addrNatBucketLookup]
-      cases digestWordsEq ek k <;> rfl
   | 0, _, .bucket es => by
     unfold addrNatInsertAux addrNatLookupAux
     exact addrNatBucketLookup_insert_ne hne v es
@@ -1059,7 +1059,7 @@ private theorem addrSetContains_insert_self {t : AddrNatTrie} (hd : AddrTrieDept
     addrSetContains (addrSetInsert t k) k = true := by
   unfold addrSetContains addrSetInsert addrNatInsert
   cases t with
-  | empty => unfold addrNatLookup; rw [digestWordsEq_refl]; rfl
+  | empty => dsimp only; unfold addrNatLookup; dsimp only; rw [digestWordsEq_refl]; rfl
   | leaf ek ev =>
     rw [addrNatLookup_eq_aux]
     rw [addrNatLookupAux_insertAux_self k 1 (splitRadix6Fast k.w0) 6 0 (.leaf ek ev) hd]
@@ -1078,7 +1078,7 @@ private theorem addrSetContains_insert_ne (t : AddrNatTrie) {k k' : DigestWords}
   unfold addrSetContains addrSetInsert addrNatInsert
   cases t with
   | empty =>
-    unfold addrNatLookup
+    dsimp only; unfold addrNatLookup; dsimp only
     rw [digestWordsEq_false_of_ne hne.symm]
   | leaf ek ev =>
     rw [addrNatLookup_eq_aux, addrNatLookup_eq_aux]
