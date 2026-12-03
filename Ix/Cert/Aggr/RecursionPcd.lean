@@ -28,6 +28,9 @@ statements over the experiment and composes them.
 * `childSound_of_forall` (satisfiable): when every child of every valid witness holds, the
   soundness form holds with `κ = 0`. `not_childSound_acceptAll` (refutable): for a verifier that
   accepts everything and a valid witness with a false child, it fails at `κ = 0`.
+  `not_childSound_all_of_constant`: for the class of all adversaries it fails below error `1` as
+  soon as a query-free adversary outputs a valid witness with a false child, so a meaningful class
+  excludes such constant adversaries.
   `ChildSoundAfter.mono`, `ChildKnowledgeAfter.mono`: monotone in the error.
 * `prob_children_not_holds_le` (depth one): Pr[root accepted ∧ some child of the root's extracted
   witness has a false statement] ≤ the root's knowledge error + `κ Q`.
@@ -253,5 +256,21 @@ theorem not_childSound_acceptAll :
   · intro r l hr
     obtain ⟨rfl, rfl⟩ := hr
     exact ⟨rfl, trivial, false, by simp [falseChild], by simp⟩
+
+/-- **The class must exclude constant adversaries.** For a fixed hash, an accepting proof of a
+false statement exists by counting; the adversary that has it built in returns it without a
+query. If some query-free adversary `fun _ => .pure a` makes every outcome of the experiment an
+accepted root with a valid witness carrying a child with a false statement, the soundness form
+for the class of all adversaries fails at every error with `κ Q < 1`. -/
+theorem not_childSound_all_of_constant {K : Type} {setup : OracleComp Y K}
+    {R : RecSystem Y Node} {Holds : Node → Prop} {κ : ℕ → ℝ} {A : Type} (a : A) {Q : ℕ}
+    (hκ : κ Q < 1) (root : K × A → Node)
+    (hev : ∀ r l, Outcome (experiment R.verifier (afterSetup setup fun _ => .pure a) root) [] r l →
+      r.2 = true ∧ R.Good l (root r.1) ∧ ∃ c ∈ R.children l (root r.1), ¬ Holds c) :
+    ¬ ChildSoundAfter setup R (allAdversaries K Node) Holds κ := by
+  intro h
+  have hb := h A (fun _ => .pure a) Q (fun _ => trivial) root trivial
+  rw [prob_eq_one_of_outcome hev] at hb
+  linarith
 
 end Ix.Cert.Aggr.Recursion

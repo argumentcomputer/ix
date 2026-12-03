@@ -55,8 +55,9 @@ Pr[root accepted ∧ (some IxVM child of the root carries the claim of verify_cl
 ```
 
 The first term is CertiFRI's simultaneous tight knowledge error of the root, a theorem in the
-random-oracle model; `κ` is the assumed soundness error of the IxVM verifier instantiated with keyed
-BLAKE3. -/
+random-oracle model; `κ` is the assumed soundness error, for `VmChildStatement`, of the
+aggregation circuit's own child check with keyed BLAKE3. The children are pinned to the root witness's
+`ix_aggr` execution (`AggregateExecution`) and its child checks (`ChildArgsDecode`). -/
 theorem ix_aggregation_consumer_sound_pcd_tight {vkA vkV : ByteArray} {kA kV : Key}
     {TA TV : FixedTrace Goldilocks} {sysA sysV : System Goldilocks Digest} {idx : ℕ}
     (hdecA : decodeKey vkA = some kA)
@@ -79,24 +80,20 @@ theorem ix_aggregation_consumer_sound_pcd_tight {vkA vkV : ByteArray} {kA kV : K
         (fixedCheckOf (aiurProfile kV) kV (sysV.withFixedCommit default) TV)
         (nodeQueries (aiurProfile kV) (sysV.withFixedCommit default) TV) vV),
       ∀ (preparedA : Aiur.Modules.Prepared MultiStark.aggregateProgram)
-        (preparedR : Aiur.Modules.Prepared MultiStark.recursionProgram)
         (argsOf : ByteArray → List (Aiur.SourceValue Ix.Cert.MultiStark.Fp))
+        (dec : List (Aiur.Generic.SourceSemantics.Call Ix.Cert.MultiStark.Fp) → ℕ → ByteNode)
         (childrenOf : List (Aiur.Generic.SourceSemantics.Call Ix.Cert.MultiStark.Fp) →
           List ByteNode)
-        (callsOf : List (Aiur.Generic.SourceSemantics.Call Ix.Cert.MultiStark.Fp) → ByteNode →
-          Log ByteAns)
         (children : Log ByteAns → ByteNode → List ByteNode)
-        (calls : Log ByteAns → ByteNode → ByteNode → Log ByteAns) (b : ℕ),
+        (calls : Log ByteAns → ByteNode → ByteNode → Log ByteAns),
         let R := twoKeyRecSystem (aiurProfile kA) (aiurProfile kV) kA kV proofMessagesBytes
           hvA hvV children calls
-        AggregateSourceRefines preparedA preparedR (IsAggrNode kA kV) R argsOf childrenOf
-          callsOf b →
-        RecursionSourceSound preparedR →
-        ChildPolicyRefines preparedR kA kV R →
+        ChildArgsDecode preparedA dec childrenOf →
+        AggregateExecution preparedA (IsAggrNode kA kV) R argsOf childrenOf →
         ∀ (Class : AdversaryClass ByteAns (Digest × Digest) ByteNode) (κ : ℕ → ℝ),
         ChildSoundAfter
           (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV) R
-          Class (VmChildHolds kA kV sysV TV) κ →
+          Class (VmChildStatement kA kV sysV TV idx) κ →
         ∀ (A : Type) (adv : Digest × Digest → OracleComp ByteAns A) (Q : ℕ),
           (∀ k, (adv k).QueryBound Q) → ∀ (root : (Digest × Digest) × A → ByteNode),
           Class A adv root →
@@ -118,28 +115,24 @@ theorem ix_aggregation_consumer_sound_pcd_tight {vkA vkV : ByteArray} {kA kV : K
     hplainCA⟩ := checked_hyps hchkA' htsA
   obtain ⟨hwV, hckV, hksV, hTV, hmaV, hblV, hqnV, hqpowV, hcpowV, hadmV, hpinOkV, hmainOkV,
     hplainCV⟩ := checked_hyps hchkV' htsV
-  obtain ⟨hrootV, hdecK, hfixed⟩ := vm_key_facts hdecV hchkV hsV
   refine ⟨fun c p m h => (hcongA _ _ c _ p).symm.trans (verifyBatchBytes_pinnedOf hdecA hpinA h),
     ?_⟩
   obtain ⟨vA, hvA, vV, hvV, H⟩ := twoKey_rootKnowledge_tight proofMessagesBytes hwA hckA hksA hTA
     hmaA hblA hqnA hqpowA hcpowA hadmA hpinOkA hmainOkA hplainCA s₀ hwV hckV hksV hTV hmaV hblV
     hqnV hqpowV hcpowV hadmV hpinOkV hmainOkV hplainCV
   refine ⟨vA, hvA, vV, hvV, ?_⟩
-  intro preparedA preparedR argsOf childrenOf callsOf children calls b R hAgg hRec hPol Class κ hC
-    A adv Q hQ root hcl W hW _
-  have hCV := circuitVerifies_of_aggregateSourceRefines hAgg hRec
+  intro preparedA argsOf dec childrenOf children calls R _ _ Class κ hC A adv Q hQ root hcl W hW _
   refine (prob_le_add_of_outcome
     (E₁ := fun r l => r.2 = true ∧ ¬ R.Good l (root r.1))
     (E₂ := fun r l => r.2 = true ∧ R.Good l (root r.1) ∧
-      ∃ c ∈ R.children l (root r.1), ¬ VmChildHolds kA kV sysV TV c)
+      ∃ c ∈ R.children l (root r.1), ¬ VmChildStatement kA kV sysV TV idx c)
     fun r l _ ⟨hacc, hE⟩ => ?_).trans
       (add_le_add (H children calls A adv Q W hQ root hW) (hC A adv Q hQ root hcl))
   by_cases hG : R.Good l (root r.1)
   · refine Or.inr ⟨hacc, hG, ?_⟩
     by_contra hall
     simp only [not_exists, not_and, not_not] at hall
-    exact not_consumerFails_of_children L hsV hrootV hdecK hfixed hCV hAgg.leaf (hPol hRec) hG
-      hall hE
+    exact not_consumerFails_of_statements L hall hE
   · exact Or.inl ⟨hacc, hG⟩
 
 /-- **`ix_aggregation_consumer_sound_pcd_tight` for the Lean-computed IxVM key**, with the IxVM
@@ -180,24 +173,20 @@ theorem ix_aggregation_consumer_sound_pcd_formal_tight {vkA vkV : ByteArray} {kA
         (fixedCheckOf (aiurProfile kV) kV (sysV.withFixedCommit default) TV)
         (nodeQueries (aiurProfile kV) (sysV.withFixedCommit default) TV) vV),
       ∀ (preparedA : Aiur.Modules.Prepared MultiStark.aggregateProgram)
-        (preparedR : Aiur.Modules.Prepared MultiStark.recursionProgram)
         (argsOf : ByteArray → List (Aiur.SourceValue Ix.Cert.MultiStark.Fp))
+        (dec : List (Aiur.Generic.SourceSemantics.Call Ix.Cert.MultiStark.Fp) → ℕ → ByteNode)
         (childrenOf : List (Aiur.Generic.SourceSemantics.Call Ix.Cert.MultiStark.Fp) →
           List ByteNode)
-        (callsOf : List (Aiur.Generic.SourceSemantics.Call Ix.Cert.MultiStark.Fp) → ByteNode →
-          Log ByteAns)
         (children : Log ByteAns → ByteNode → List ByteNode)
-        (calls : Log ByteAns → ByteNode → ByteNode → Log ByteAns) (b : ℕ),
+        (calls : Log ByteAns → ByteNode → ByteNode → Log ByteAns),
         let R := twoKeyRecSystem (aiurProfile kA) (aiurProfile kV) kA kV proofMessagesBytes
           hvA hvV children calls
-        AggregateSourceRefines preparedA preparedR (IsAggrNode kA kV) R argsOf childrenOf
-          callsOf b →
-        RecursionSourceSound preparedR →
-        ChildPolicyRefines preparedR kA kV R →
+        ChildArgsDecode preparedA dec childrenOf →
+        AggregateExecution preparedA (IsAggrNode kA kV) R argsOf childrenOf →
         ∀ (Class : AdversaryClass ByteAns (Digest × Digest) ByteNode) (κ : ℕ → ℝ),
         ChildSoundAfter
           (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV) R
-          Class (VmChildHolds kA kV sysV TV) κ →
+          Class (VmChildStatement kA kV sysV TV Ix.Cert.MultiStark.FormalKey.entryIndex) κ →
         ∀ (A : Type) (adv : Digest × Digest → OracleComp ByteAns A) (Q : ℕ),
           (∀ k, (adv k).QueryBound Q) → ∀ (root : (Digest × Digest) × A → ByteNode),
           Class A adv root →
@@ -235,14 +224,13 @@ theorem ix_aggregation_consumer_sound_pcd_of_tight {vkA vkV : ByteArray} {kA kV 
   obtain ⟨hbytes, vA, hvA, vV, hvV, H⟩ :=
     ix_aggregation_consumer_sound_pcd_tight hdecA hchkA hsA hdecV hchkV hsV L s₀
   refine ⟨hbytes, vA, hvA, vV, hvV, ?_⟩
-  intro preparedA preparedR argsOf childrenOf callsOf children calls b R hAgg hRec hPol Class κ hC
-    A adv Q hQ root hcl NS
+  intro preparedA argsOf dec childrenOf children calls R hD hE Class κ hC A adv Q hQ root hcl NS
   have hNS : NS = fixedRootQueries starkModel (sysA.withFixedCommit default) TA +
       fixedRootQueries starkModel (sysV.withFixedCommit default) TV := rfl
   have hND : (twoKeyRecSystem (aiurProfile kA) (aiurProfile kV) kA kV proofMessagesBytes hvA hvV
       children calls).verifier.queries = R.verifier.queries := rfl
-  refine (H preparedA preparedR argsOf childrenOf callsOf children calls b hAgg hRec hPol Class κ
-    hC A adv Q hQ root hcl _ (loadBounded_twoKeyLoad _ _ hQ root)).trans
+  refine (H preparedA argsOf dec childrenOf children calls hD hE Class κ hC A adv Q hQ root hcl _
+    (loadBounded_twoKeyLoad _ _ hQ root)).trans
     (add_le_add (Finset.sum_le_sum fun i _ => ?_) le_rfl)
   cases i
   · simp only [twoKeyTightErr, twoKeyErr, vmKeyedErr, Bool.cond_false]
