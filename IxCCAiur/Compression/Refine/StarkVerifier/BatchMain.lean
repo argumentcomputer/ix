@@ -106,7 +106,7 @@ theorem batch_challenges_seg {Q : ShardSide} (L : VerifyBatchLeaves Q) (Lpin : S
         { ok := bfs.ok, z0 := extZero, lch := bfs.lch, fch := bfs.fch, input := bfs.input } := by
       simp [batchChallenges, hp0]
     rw [hbc]
-    exact ⟨x, hok, ⟨extV_zero.symm, extOk_zero⟩, hl, hf, hi⟩
+    exact ⟨x, hok, ⟨extV_extZero.symm, extOk_zero⟩, hl, hf, hi⟩
   | n1 m1 cs1 v m2 cs2 cs3 ePin ePins hv1 eFs hcalls =>
     obtain ⟨rfl, hpin⟩ := Lpin hS ePin
     have hp1 : S.params.pinning = 1 := natV_eq_one' hpinC hpin.symm
@@ -115,7 +115,7 @@ theorem batch_challenges_seg {Q : ShardSide} (L : VerifyBatchLeaves Q) (Lpin : S
       · omega
       · exact w
     have hw : ∀ c ∈ circuitsL S.circuits, c.mainWidth < 2 ^ 16 ∧ c.prepWidth < 2 ^ 16 :=
-      hSok.2.2.2.2.2.2.2.2.2.2
+      hSok.widths
     obtain ⟨rfl, rfl⟩ := pins_ok_refines Llen3 H hC hIdx hH hN wfN' hw ePins
     have hpo : pinsOk S.circuits S.prepIndices H N = 1 := by
       rcases pinsOk_bit S.circuits S.prepIndices H N with e | e
@@ -191,7 +191,8 @@ theorem verify_batch_refines_of {Q : ShardSide} (L : VerifyBatchLeaves Q) (Lpin 
     (sub fun c hc => by rw [hcalls]; simp [hc])
   have hbnd1 := hbnd hBnd
   have x23 := x2.trans x3
-  obtain ⟨x4, hbud⟩ := L.rowBudget (repSys_mono x23 hS) hSok (repHeaders_mono x23 hH) wfH eBud
+  obtain ⟨x4, hbud⟩ := L.rowBudget (repSys_mono x23 hS) hSok (repHeaders_mono x23 hH) wfH hbnd1
+    eBud
     (sub fun c hc => by rw [hcalls]; simp [hc])
   have hbud1 := hbud hBud
   have x24 := x23.trans x4
@@ -219,7 +220,7 @@ theorem verify_batch_refines_of {Q : ShardSide} (L : VerifyBatchLeaves Q) (Lpin 
     (sub fun c hc => by rw [hcalls]; simp [hc])
   have x210 := x29.trans x10
   -- the messages' accumulator
-  obtain ⟨x11, hmok, hacc⟩ := L.messagesAcc ⟨extV_zero.symm, extOk_zero⟩
+  obtain ⟨x11, hmok, hacc⟩ := L.messagesAcc ⟨extV_extZero.symm, extOk_zero⟩
     (repMessages_mono x210 hM) wfM hl hf eAcc (sub fun c hc => by rw [hcalls]; simp [hc])
   -- the shards
   rw [← natV_zero] at eSh

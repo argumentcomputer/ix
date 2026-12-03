@@ -150,7 +150,7 @@ theorem val_natCast {n : Nat} (hn : n < p) : ((n : F)).val = n :=
 
 theorem natV_zero : (natV 0 : SourceValue F) = .field 0 := by simp [natV]
 
-theorem extV_zero : extV extZero = (.tuple [.field 0, .field 0, .field 0] : SourceValue F) := by
+theorem extV_extZero : extV extZero = (.tuple [.field 0, .field 0, .field 0] : SourceValue F) := by
   simp [extV, extZero, natV]
 
 theorem extOk_zero : ExtOk extZero := by

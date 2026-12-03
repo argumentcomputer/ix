@@ -52,9 +52,10 @@ def closureWidthsOk (C : SysCircuitList) (H : ShardHeaderList) (M : BatchMessage
 
 /-! ## The key's bounds
 
-PROVISIONAL: stands in for the well-formedness of a key that `SystemDeserialize::read_system`
-yields (parameters and widths are `u16` limbs, the pinning flag is `0` or `1`, there are fewer
-than `2^16` circuits, one fixed-trace index per circuit). -/
+The well-formedness of a key that `readSystem` accepts (`sysOk_of_readSystem`, `BatchSysOk.lean`):
+parameters, widths and counts are `u16` limbs, the pinning flag is `0` or `1`, there are fewer
+than `2^16` circuits, one fixed-trace index per circuit, fewer than `2^16` lookups per circuit
+and arguments per lookup. -/
 
 /-- The bounds of a decoded verifying key. -/
 def SysOk (S : SysKey) : Prop :=
@@ -64,7 +65,25 @@ def SysOk (S : SysKey) : Prop :=
     S.params.queryPowBits < 2 ^ 16 ∧ S.params.pinning < 2 ∧
     (circuitsL S.circuits).length < 2 ^ 16 ∧
     (optIdxsL S.prepIndices).length = (circuitsL S.circuits).length ∧
-    ∀ c ∈ circuitsL S.circuits, c.mainWidth < 2 ^ 16 ∧ c.prepWidth < 2 ^ 16
+    (∀ c ∈ circuitsL S.circuits, c.mainWidth < 2 ^ 16 ∧ c.prepWidth < 2 ^ 16) ∧
+    (∀ c ∈ circuitsL S.circuits, (lookupsL c.lookups).length < 2 ^ 16) ∧
+    ∀ c ∈ circuitsL S.circuits, ∀ lk ∈ lookupsL c.lookups, lk.args.toL.length < 2 ^ 16
+
+theorem SysOk.pinning_lt {S : SysKey} (h : SysOk S) : S.params.pinning < 2 := h.2.2.2.2.2.2.2.1
+
+theorem SysOk.widths {S : SysKey} (h : SysOk S) :
+    ∀ c ∈ circuitsL S.circuits, c.mainWidth < 2 ^ 16 ∧ c.prepWidth < 2 ^ 16 :=
+  h.2.2.2.2.2.2.2.2.2.2.1
+
+/-- Every circuit has fewer than `2^16` lookups. -/
+theorem SysOk.lookupCounts {S : SysKey} (h : SysOk S) :
+    ∀ c ∈ circuitsL S.circuits, (lookupsL c.lookups).length < 2 ^ 16 :=
+  h.2.2.2.2.2.2.2.2.2.2.2.1
+
+/-- Every lookup has fewer than `2^16` arguments. -/
+theorem SysOk.lookupArgCounts {S : SysKey} (h : SysOk S) :
+    ∀ c ∈ circuitsL S.circuits, ∀ lk ∈ lookupsL c.lookups, lk.args.toL.length < 2 ^ 16 :=
+  h.2.2.2.2.2.2.2.2.2.2.2.2
 
 /-! ## Library leaves -/
 
@@ -120,6 +139,7 @@ def RowBudgetLeaf : Prop :=
   ∀ {S : SysKey} {H : ShardHeaderList} {sv hv r : SourceValue F} {h h' : Heap F}
     {cs : List (Call F)},
     RepSys h S sv → SysOk S → RepHeaders h H hv → ProofDes.ShardHeaderListWf countBound H →
+    batchBoundsOk S H = 1 →
     ObsFn W "StarkVerifier::assert_row_budget" [sv, hv] h r h' cs → Bounded cs →
     Heap.Extends h h' ∧ (r = .field 1 → rowBudgetOk S H = 1)
 
