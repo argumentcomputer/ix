@@ -2463,7 +2463,8 @@ fn fri_aware_policy_roundtrips_through_verification_planning_and_compact_fri_bac
   );
   assert_eq!(compact_device.verifying_key_bytes().unwrap(), compact_vk_bytes);
   assert_eq!(compact_derived.verifying_key_bytes().unwrap(), compact_vk_bytes);
-  let compact_witness = compact_derived.generate(&record, "root", &[3]).unwrap();
+  let compact_witness =
+    compact_derived.generate(&record, "root", &[3]).unwrap();
   let compact_proof = compact_derived
     .prove_batch("root", &[3], &[9], compact_witness, 4, Retention::Retain)
     .unwrap();
