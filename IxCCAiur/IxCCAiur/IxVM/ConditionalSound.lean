@@ -496,7 +496,7 @@ def DeclKeptIn (env : Env .anon) : Declaration .anon → Prop
       cv.name ≠ sorryAxName →
       ∃ type', Rules.Annot 0 cv.type type' ∧
         env.find? cv.name = some (.axiomInfo ⟨cv.name, cv.levelParams, type'⟩)
-  | .basisDecl _ | .indDecl .. | .quotDecl .. => True
+  | .basisDecl _ | .indDecl _ _ | .quotDecl _ _ => True
 
 theorem DeclKeptIn.mono_find {env env' : Env .anon}
     (hmono : ∀ {k : Key .anon} {c : ConstantInfo .anon}, env.find? k = some c → env'.find? k = some c)
@@ -516,7 +516,7 @@ theorem DeclKeptIn.mono_find {env env' : Env .anon}
     intro hnt hnq hns
     obtain ⟨type', hann, hf⟩ := h hnt hnq hns
     exact ⟨type', hann, hmono hf⟩
-  | basisDecl _ | indDecl .. | quotDecl .. => trivial
+  | basisDecl _ | indDecl _ _ | quotDecl _ _ => trivial
 
 theorem DeclKeptIn.to_glued {env X : Env .anon} (hx : EnvExtThmBlind env X)
     {d : Declaration .anon} (h : DeclKeptIn env d) : DeclKeptIn X d := by
@@ -536,7 +536,7 @@ theorem DeclKeptIn.to_glued {env X : Env .anon} (hx : EnvExtThmBlind env X)
     intro hnt hnq hns
     obtain ⟨type', hann, hf⟩ := h hnt hnq hns
     exact ⟨type', hann, hx.find hf⟩
-  | basisDecl _ | indDecl .. | quotDecl .. => trivial
+  | basisDecl _ | indDecl _ _ | quotDecl _ _ => trivial
 
 theorem DeclKeptIn.weaken {X X' : Env .anon} (hExt : EnvExt X X')
     {d : Declaration .anon} (h : DeclKeptIn X d) : DeclKeptIn X' d :=
@@ -571,7 +571,7 @@ theorem checkDeclTrieFinal_keptIn
     obtain ⟨type', hann, _, hf⟩ :=
       checkDeclTrieFinal_stores_axiom hinv hwfT hag hnla hcaps hwf hrc hnop hprim hnt hnq hns hcheck
     exact ⟨type', hann, hf⟩
-  | basisDecl _ | indDecl .. | quotDecl .. => trivial
+  | basisDecl _ | indDecl _ _ | quotDecl _ _ => trivial
 
 /-! ## Section 3: Per-Leaf Conditional Soundness for `execInterleavedFinalLoop` & `runInterleaved` -/
 
@@ -658,7 +658,7 @@ theorem checkDeclsTrieFinalLoop_leafSchedule {V : Type w} [SetTheory V]
       LeafScheduleFrom.trans (.step .refl hlstep1) hsched2, ?_⟩
     intro d' hd'
     rcases List.mem_cons.mp hd' with rfl | hmem
-    · have hkEnd : DeclKeptIn envLeaf' d :=
+    · have hkEnd : DeclKeptIn envLeaf' d' :=
         hkept1.mono_find (fun hf => hsched2.find?_mono hf)
       exact ⟨hkEnd, hkEnd.to_glued hx2⟩
     · exact hkeptRest d' hmem
@@ -699,7 +699,7 @@ theorem checkDeclsTrieFinalLoop_leafSchedule {V : Type w} [SetTheory V]
       LeafScheduleFrom.trans (.step .refl hlstep1) hsched2, ?_⟩
     intro d' hd'
     rcases List.mem_cons.mp hd' with rfl | hmem
-    · have hkEnd : DeclKeptIn envLeaf' d :=
+    · have hkEnd : DeclKeptIn envLeaf' d' :=
         hkept1.mono_find (fun hf => hsched2.find?_mono hf)
       exact ⟨hkEnd, hkEnd.to_glued hx2⟩
     · exact hkeptRest d' hmem
@@ -908,7 +908,7 @@ theorem runInterleavedWith_conditional_sound_keptIn (V : Type w) [SetTheory V]
           execInterleavedFinalLoop_leafSchedule hStepsGlue hinv hwfT hag0 hnlaEnd hcaps0
             StoreInv.empty RecCtorsResolved.empty NatOpGuardInv.empty
             (PrimEnableValidND.empty p) hM hExt0 hexec
-        refine ⟨planned, steps, X', hplan, hXX', hM', hx', ht'.symm ▸ hinv, hfa', ?_, hsched, hkept⟩
+        refine ⟨planned, steps, X', rfl, hXX', hM', hx', ht'.symm ▸ hinv, hfa', ?_, hsched, hkept⟩
         intro k
         rw [ht']
         exact finalFind?_eq_env_find?_of_bound hag' hlimEq k
@@ -2503,7 +2503,7 @@ theorem stepAssumedAt_coherent_of_builders
                   rw [hmuts] at hbUn; dsimp only at hbUn
                   cases hnth : nthMutConst? idx ms with
                   | some mc =>
-                    rw [hnth] at hbUn; dsimp only at hbUn
+                    rw [hnth] at hbUn
                     cases mc with
                     | defn d =>
                       obtain ⟨hDT, hDO, hDD⟩ := hDPrj lc idx blk blkLC ms d hlk hinfo hblk hmuts hnth
@@ -2515,7 +2515,7 @@ theorem stepAssumedAt_coherent_of_builders
                       | defn => exact hDD hk
                     | indc _ | recr _ => exact nomatch hbUn
                   | none => rw [hnth] at hbUn; exact nomatch hbUn
-                | defn _ | recr _ | axio _ | quot _ | cPrj .. | rPrj .. | iPrj .. | dPrj .. =>
+                | defn _ | recr _ | axio _ | quot _ | cPrj _ _ _ | rPrj _ _ | iPrj _ _ | dPrj _ _ =>
                   rw [hmuts] at hbUn; exact nomatch hbUn
       | cPrj _ _ _ | iPrj _ _ =>
         rw [hinfo] at hstep; dsimp only at hstep
@@ -2623,19 +2623,17 @@ def witnessKey3 : Key .anon := .id (addressOfDigestWords witnessAddr3)
 def witnessKey4 : Key .anon := .id (addressOfDigestWords witnessAddr4)
 
 def witnessWConst1 : WConstant :=
-  { info := .defn { kind := .defn, safety := .safe, assertsCode := 0, lvls := 0,
-      typ := .sort 1, value := .sort 0 }
+  { info := .defn (WDef.mk .defn .safe 0 0 (.sort 1) (.sort 0))
     sharing := [], refs := [], univs := [.zero, .succ .zero], binders := [] }
 
 def witnessWConst2 : WConstant :=
-  { info := .defn { kind := .opaq, safety := .safe, assertsCode := 0, lvls := 0,
-      typ := .sort 1, value := .sort 0 }
+  { info := .defn (WDef.mk .opaq .safe 0 0 (.sort 1) (.sort 0))
     sharing := [], refs := [], univs := [.zero, .succ .zero], binders := [] }
 
 def witnessWConst3 : WConstant :=
-  { info := .defn { kind := .thm, safety := .safe, assertsCode := 0, lvls := 0,
-      typ := .all (.sort 0) (.all (.var 0) (.var 1)),
-      value := .lam (.sort 0) (.lam (.var 0) (.var 0)) }
+  { info := .defn (WDef.mk .thm .safe 0 0
+      (.all (.sort 0) (.all (.var 0) (.var 1)))
+      (.lam (.sort 0) (.lam (.var 0) (.var 0))))
     sharing := [], refs := [], univs := [.zero],
     binders := [
       { shared := false, index := 0, variant := 0, nodes := [.zero 0, .zero 0] },
@@ -2643,8 +2641,7 @@ def witnessWConst3 : WConstant :=
     ] }
 
 def witnessWConst4 : WConstant :=
-  { info := .defn { kind := .defn, safety := .safe, assertsCode := 0, lvls := 0,
-      typ := .sort 1, value := .ref 0 .nil }
+  { info := .defn (WDef.mk .defn .safe 0 0 (.sort 1) (.ref 0 .nil))
     sharing := [], refs := [witnessAddr1], univs := [.zero, .succ .zero], binders := [] }
 
 def witnessDecl1 : Declaration .anon :=
@@ -2774,17 +2771,25 @@ theorem plan_witnessDefn :
     planInterleavedLoop default blake3PureWords witnessStDefn true .empty
       { trie := KeyTrie.empty, env := Env.empty, revPlanned := [] } [] witnessStDefn.order =
       some ([witnessCi1], [.owned [witnessDecl1] true]) := by
+  have hord : witnessStDefn.order = [witnessAddr1] := rfl
+  rw [hord]
   unfold planInterleavedLoop
-  dsimp only [witnessStDefn, isAssumedStepNode]
+  have his : isAssumedStepNode blake3PureWords witnessStDefn witnessAddr1 = false := rfl
   have hbuild : buildOwnedDeclsAt default blake3PureWords witnessStDefn .empty witnessAddr1 KeyTrie.empty =
       some (.empty, [witnessDecl1], true) := by
     unfold buildOwnedDeclsAt
     have hlk : constTrieLookup witnessStDefn.consts witnessAddr1 =
         some { addr := witnessAddr1, c := witnessWConst1, hintTag := 0 } := rfl
     rw [hlk]
-    dsimp only [witnessWConst1, witnessStDefn, hintOfTag]
+    dsimp only [hintOfTag]
+    have hinfo : witnessWConst1.info = .defn (WDef.mk .defn .safe 0 0 (.sort 1) (.sort 0)) := rfl
+    have hmk : witnessStDefn.modelKeys = .empty := rfl
+    have hbl : witnessStDefn.blobs = .empty := rfl
+    rw [hinfo, hmk, hbl]
+    dsimp only
     rw [wSingleton_witness1]
     rfl
+  rw [his]; dsimp only
   rw [hbuild]
   rfl
 
@@ -2792,17 +2797,25 @@ private theorem plan_witnessOpaq :
     planInterleavedLoop default blake3PureWords witnessStOpaq true .empty
       { trie := KeyTrie.empty, env := Env.empty, revPlanned := [] } [] witnessStOpaq.order =
       some ([witnessCi2], [.owned [witnessDecl2] true]) := by
+  have hord : witnessStOpaq.order = [witnessAddr2] := rfl
+  rw [hord]
   unfold planInterleavedLoop
-  dsimp only [witnessStOpaq, isAssumedStepNode]
+  have his : isAssumedStepNode blake3PureWords witnessStOpaq witnessAddr2 = false := rfl
   have hbuild : buildOwnedDeclsAt default blake3PureWords witnessStOpaq .empty witnessAddr2 KeyTrie.empty =
       some (.empty, [witnessDecl2], true) := by
     unfold buildOwnedDeclsAt
     have hlk : constTrieLookup witnessStOpaq.consts witnessAddr2 =
         some { addr := witnessAddr2, c := witnessWConst2, hintTag := 0 } := rfl
     rw [hlk]
-    dsimp only [witnessWConst2, witnessStOpaq, hintOfTag]
+    dsimp only [hintOfTag]
+    have hinfo : witnessWConst2.info = .defn (WDef.mk .opaq .safe 0 0 (.sort 1) (.sort 0)) := rfl
+    have hmk : witnessStOpaq.modelKeys = .empty := rfl
+    have hbl : witnessStOpaq.blobs = .empty := rfl
+    rw [hinfo, hmk, hbl]
+    dsimp only
     rw [wSingleton_witness2]
     rfl
+  rw [his]; dsimp only
   rw [hbuild]
   rfl
 
@@ -2810,17 +2823,27 @@ private theorem plan_witnessThm :
     planInterleavedLoop default blake3PureWords witnessStThm true .empty
       { trie := KeyTrie.empty, env := Env.empty, revPlanned := [] } [] witnessStThm.order =
       some ([witnessCi3], [.owned [witnessDecl3] true]) := by
+  have hord : witnessStThm.order = [witnessAddr3] := rfl
+  rw [hord]
   unfold planInterleavedLoop
-  dsimp only [witnessStThm, isAssumedStepNode]
+  have his : isAssumedStepNode blake3PureWords witnessStThm witnessAddr3 = false := rfl
   have hbuild : buildOwnedDeclsAt default blake3PureWords witnessStThm .empty witnessAddr3 KeyTrie.empty =
       some (.empty, [witnessDecl3], true) := by
     unfold buildOwnedDeclsAt
     have hlk : constTrieLookup witnessStThm.consts witnessAddr3 =
         some { addr := witnessAddr3, c := witnessWConst3, hintTag := 0 } := rfl
     rw [hlk]
-    dsimp only [witnessWConst3, witnessStThm, hintOfTag]
+    dsimp only [hintOfTag]
+    have hinfo : witnessWConst3.info = .defn (WDef.mk .thm .safe 0 0
+        (.all (.sort 0) (.all (.var 0) (.var 1)))
+        (.lam (.sort 0) (.lam (.var 0) (.var 0)))) := rfl
+    have hmk : witnessStThm.modelKeys = .empty := rfl
+    have hbl : witnessStThm.blobs = .empty := rfl
+    rw [hinfo, hmk, hbl]
+    dsimp only
     rw [wSingleton_witness3]
     rfl
+  rw [his]; dsimp only
   rw [hbuild]
   rfl
 
@@ -2830,8 +2853,10 @@ private theorem stepAssumed_witness1 :
   unfold stepAssumedAt
   have hlk : constTrieLookup witnessStAssumedAndOwned.consts witnessAddr1 =
       some { addr := witnessAddr1, c := witnessWConst1, hintTag := 0 } := rfl
-  rw [hlk]
-  dsimp only [witnessWConst1, addrIsInertRole, wConstIsUnsafe]
+  rw [hlk]; dsimp only
+  have hbad : (addrIsInertRole default witnessAddr1 || wConstIsUnsafe witnessWConst1) = false := rfl
+  have hinfo : witnessWConst1.info = .defn (WDef.mk .defn .safe 0 0 (.sort 1) (.sort 0)) := rfl
+  rw [hbad, hinfo]; dsimp only
   rw [buildAssumed_witness1 KeyTrie.empty rfl]
   rfl
 
@@ -2839,50 +2864,370 @@ theorem plan_witnessAssumedAndOwned :
     planInterleavedLoop default blake3PureWords witnessStAssumedAndOwned true .empty
       { trie := KeyTrie.empty, env := Env.empty, revPlanned := [] } [] witnessStAssumedAndOwned.order =
       some ([witnessCi1, witnessCi4], [.assumed [witnessCi1], .owned [witnessDecl4] true]) := by
+  have hord : witnessStAssumedAndOwned.order = [witnessAddr1, witnessAddr4] := rfl
+  rw [hord]
   unfold planInterleavedLoop
-  dsimp only [witnessStAssumedAndOwned]
   have his1 : isAssumedStepNode blake3PureWords witnessStAssumedAndOwned witnessAddr1 = true := rfl
   have his4 : isAssumedStepNode blake3PureWords witnessStAssumedAndOwned witnessAddr4 = false := rfl
-  rw [his1, stepAssumed_witness1]
-  dsimp only
+  rw [his1]; dsimp only
+  rw [stepAssumed_witness1]; dsimp only
   unfold planInterleavedLoop
-  rw [his4]
-  dsimp only
+  rw [his4]; dsimp only
   have hbuild4 : buildOwnedDeclsAt default blake3PureWords witnessStAssumedAndOwned .empty witnessAddr4
-      (KeyTrie.empty.overlay witnessCi1) = some (.empty, [witnessDecl4], true) := by
+      (planPushCisIdemp { trie := KeyTrie.empty, env := Env.empty, revPlanned := [] } [witnessCi1]).trie =
+      some (.empty, [witnessDecl4], true) := by
     unfold buildOwnedDeclsAt
     have hlk4 : constTrieLookup witnessStAssumedAndOwned.consts witnessAddr4 =
         some { addr := witnessAddr4, c := witnessWConst4, hintTag := 0 } := rfl
     rw [hlk4]
-    dsimp only [witnessWConst4, witnessStAssumedAndOwned, hintOfTag]
+    dsimp only [hintOfTag]
+    have hinfo4 : witnessWConst4.info = .defn (WDef.mk .defn .safe 0 0 (.sort 1) (.ref 0 .nil)) := rfl
+    have hmk4 : witnessStAssumedAndOwned.modelKeys = .empty := rfl
+    have hbl4 : witnessStAssumedAndOwned.blobs = .empty := rfl
+    rw [hinfo4, hmk4, hbl4]
+    dsimp only
     rw [wSingleton_witness4]
     rfl
   rw [hbuild4]
   rfl
 
+private theorem annotateFinal_sort (f : Nat) (ctx : FinalEnv .anon) (pre : Bool) (d : Nat) (u : Level) :
+    annotateFinal (f + 1) ctx pre d (.sort u) = .ok (.sort u) := by
+  rw [annotateFinal]
+
+private theorem annotateFinal_const (f : Nat) (ctx : FinalEnv .anon) (pre : Bool) (d : Nat)
+    (k : Key .anon) (us : List Level) :
+    annotateFinal (f + 1) ctx pre d (.const k us) = .ok (.const k us) := by
+  rw [annotateFinal]
+
+private theorem inferFinal_sort (f : Nat) (ctx : FinalEnv .anon) (d : Nat) (u : Level) :
+    inferFinal (f + 1) ctx d (.sort u) = .ok (.sort (.succ u)) := by
+  rw [inferFinal]
+
+private theorem inferFinal_fvar (f : Nat) (ctx : FinalEnv .anon) (d i : Nat) (ty : Expr .anon)
+    (hlt : i < d) :
+    inferFinal (f + 1) ctx d (.fvar i ty) = .ok ty := by
+  rw [inferFinal]
+  simp only [hlt, ↓reduceIte]
+
+private theorem inferFinal_const (f : Nat) (ctx : FinalEnv .anon) (d : Nat)
+    (k : Key .anon) (us : List Level) (ci : ConstantInfo .anon)
+    (hf : finalFind? ctx.trie k = some ci) (hnt : ci.isTowerEntry = false)
+    (hlen : Nat.beq us.length ci.toConstantVal.levelParams.length = true) :
+    inferFinal (f + 1) ctx d (.const k us) =
+      .ok (exprInstLevelParamsFO ci.toConstantVal.levelParams us ci.toConstantVal.type) := by
+  rw [inferFinal]
+  simp only [hf, hnt, Bool.false_eq_true, ↓reduceIte, hlen]
+
+private theorem whnfFinal_sort (f : Nat) (ctx : FinalEnv .anon) (d : Nat) (u : Level) :
+    whnfFinal (f + 1) ctx d (.sort u) = .ok (.sort u) := by
+  rw [whnfFinal]; rfl
+
+private theorem ensureSortFinal_sort (f : Nat) (ctx : FinalEnv .anon) (d : Nat) (u : Level) :
+    ensureSortFinal (f + 1) ctx d (.sort u) = .ok u := by
+  unfold ensureSortFinal
+  rw [whnfFinal_sort]
+  rfl
+
+private theorem isDefEqFinal_refl (f : Nat) (ctx : FinalEnv .anon) (d : Nat) (e : Expr .anon)
+    (heq : exprEqFO e e = true) :
+    isDefEqFinal (f + 1) ctx d e e = .ok true := by
+  unfold isDefEqFinal
+  rw [defeqFinal]
+  simp only [heq, ↓reduceIte]
+
+private theorem inferFinal_witnessThmTy (n : Nat) (ctx : FinalEnv .anon) :
+    inferFinal (n + 1 + 1 + 1 + 1) ctx 0 witnessThmTy =
+      .ok (.sort (.imax (.succ .zero) (.imax .zero .zero))) := by
+  unfold witnessThmTy
+  rw [inferFinal]
+  have hblt : Nat.blt (clampDepthFO 0
+      (.forallE (.sort .zero) (.forallE (.bvar 0) (.bvar 1) BinderMeta.leanAlways)
+        BinderMeta.leanAlways : Expr .anon)) 0 = false := rfl
+  rw [hblt]; simp only [Bool.false_eq_true, ↓reduceIte]
+  rw [inferFinal_sort, whnfFinal_sort]
+  dsimp only [exprAsSort?]
+  rw [inferForallTeleFinal]
+  dsimp only [exprAsForall?]
+  have hsub1 : instantiateListClosedFO (.bvar 0) [.fvar 0 (.sort .zero)] 0 =
+      (.fvar 0 (.sort .zero) : Expr .anon) := rfl
+  rw [hsub1, inferFinal_fvar _ _ _ _ _ (by omega), whnfFinal_sort]
+  dsimp only [exprAsSort?]
+  rw [inferForallTeleFinal]
+  dsimp only [exprAsForall?]
+  have hsub2 : instantiateListClosedFO (.bvar 1)
+      [.fvar 1 (.fvar 0 (.sort .zero)), .fvar 0 (.sort .zero)] 0 =
+      (.fvar 0 (.sort .zero) : Expr .anon) := rfl
+  rw [hsub2, inferFinal_fvar _ _ _ _ _ (by omega), whnfFinal_sort]
+  dsimp only [exprAsSort?]
+  rfl
+
+private theorem inferFinal_witnessThmVal (n : Nat) (ctx : FinalEnv .anon) :
+    inferFinal (n + 1 + 1 + 1 + 1) ctx 0 witnessThmVal = .ok witnessThmTy := by
+  unfold witnessThmVal
+  rw [inferFinal]
+  dsimp only
+  have hblt : Nat.blt (clampDepthWithFO 0
+      (exprMetaFO (.lam (.sort .zero) (.lam (.bvar 0) (.bvar 0) BinderMeta.leanAlways)
+        BinderMeta.leanAlways : Expr .anon)).fvarBound
+      (.lam (.sort .zero) (.lam (.bvar 0) (.bvar 0) BinderMeta.leanAlways)
+        BinderMeta.leanAlways)) 0 = false := rfl
+  have htele : (Nat.beq (exprMetaFO (.lam (.sort .zero) (.lam (.bvar 0) (.bvar 0) BinderMeta.leanAlways)
+      BinderMeta.leanAlways : Expr .anon)).bvarBound 0 &&
+      Nat.ble (exprMetaFO (.lam (.sort .zero) (.lam (.bvar 0) (.bvar 0) BinderMeta.leanAlways)
+      BinderMeta.leanAlways : Expr .anon)).fvarBound 0) = true := rfl
+  rw [hblt, htele]; simp only [Bool.false_eq_true, ↓reduceIte]
+  rw [inferLamTeleFinal]
+  dsimp only [exprAsLam?]
+  simp only [Nat.zero_add]
+  have hsub0 : instantiateListClosedFO (.sort .zero) [] 0 = (.sort .zero : Expr .anon) := rfl
+  rw [hsub0, inferFinal_sort, whnfFinal_sort]
+  dsimp only [exprAsSort?, Expr.lamPw]
+  have hpw1 : pwEqFO BinderMeta.leanAlways.pw .always = true := rfl
+  rw [hpw1]; simp only [↓reduceIte]
+  rw [inferLamTeleFinal]
+  dsimp only [exprAsLam?]
+  simp only [Nat.zero_add]
+  have hsub1 : instantiateListClosedFO (.bvar 0) [.fvar 0 (.sort .zero)] 0 =
+      (.fvar 0 (.sort .zero) : Expr .anon) := rfl
+  rw [hsub1, inferFinal_fvar _ _ _ _ _ (by omega), whnfFinal_sort]
+  dsimp only [exprAsSort?, Expr.lamPw]
+  have hsub2 : instantiateListClosedFO (.bvar 0)
+      [.fvar 1 (.fvar 0 (.sort .zero)), .fvar 0 (.sort .zero)] 0 =
+      (.fvar 1 (.fvar 0 (.sort .zero)) : Expr .anon) := rfl
+  rw [hsub2, inferFinal_fvar _ _ _ _ _ (by omega)]
+  dsimp only [typeSortPWFinal, headTypePWFinal]
+  rfl
+
+private theorem checkDecl_witness1_of (f : Nat) (ctx0 : FinalEnv .anon)
+    (htrie : ctx0.trie = mkFinalTrie [witnessCi1]) (hprim : ctx0.prim = PrimEnable.none) :
+    checkDeclTrieFinal (f + 16) true [] (ctx0, 0, Env.empty) witnessDecl1 =
+      .ok (refreshFinalEnvCaps ctx0 1, 1, ⟨[witnessCi1]⟩) := by
+  have h16 : f + 16 = (f + 15) + 1 := rfl
+  rw [h16]
+  unfold checkDeclTrieFinal
+  dsimp only [witnessDecl1]
+  have hguard : (keyIsCompilerTrustFO witnessKey1 ||
+      (ctx0.prim.any && keyIsEnabledPrimOpFO ctx0.prim witnessKey1)) = false := by
+    rw [hprim]; rfl
+  rw [hguard]; simp only [Bool.false_eq_true, ↓reduceIte]
+  have hcv : checkConstantValFinal (f + 15 + 1) true ctx0 0
+      ⟨witnessKey1, [], .sort (.succ .zero)⟩ = .ok ⟨witnessKey1, [], .sort (.succ .zero)⟩ := by
+    unfold checkConstantValFinal; dsimp only
+    rw [htrie]
+    have hidx : (indexedFind? (mkFinalTrie [witnessCi1]) 0 witnessKey1).isSome = false := rfl
+    have hrb : keyListContainsFO reservedBasisNames witnessKey1 = false := rfl
+    have hpf : keyIsProjFnShapeFO witnessKey1 = false := rfl
+    have hnd : natListNodupFO [] = true := rfl
+    have hlb : looseBVarsBoundedFO 0 (.sort (.succ .zero) : Expr .anon) = true := rfl
+    have hfv : hasFvarFO (.sort (.succ .zero) : Expr .anon) = false := rfl
+    have hres : constsResolveIdx (mkFinalTrie [witnessCi1]) 0 (.sort (.succ .zero)) = true := rfl
+    rw [hidx, hrb, hpf, hnd, hlb, hfv, hres]
+    simp only [Bool.false_eq_true, Bool.not_true, ↓reduceIte]
+    rw [annotateFinal_sort]; dsimp only
+    have hlp : exprAllLevelParamsDefinedFO [] (.sort (.succ .zero) : Expr .anon) = true := rfl
+    rw [hlp]; simp only [Bool.and_self, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+    rw [inferFinal_sort]; dsimp only
+    rw [ensureSortFinal_sort]; rfl
+  rw [hcv]; dsimp only
+  have hdv : checkDefnValFinal (f + 15 + 1) true ctx0 0 Env.empty
+      ⟨witnessKey1, [], .sort (.succ .zero)⟩ (.sort .zero) .opaque =
+      .ok (refreshFinalEnvCaps ctx0 1, 1, ⟨[witnessCi1]⟩, .sort .zero) := by
+    unfold checkDefnValFinal; dsimp only
+    rw [htrie]
+    have hlb : looseBVarsBoundedFO 0 (.sort .zero : Expr .anon) = true := rfl
+    have hfv : hasFvarFO (.sort .zero : Expr .anon) = false := rfl
+    have hres : constsResolveIdx (mkFinalTrie [witnessCi1]) 0 (.sort .zero) = true := rfl
+    rw [hlb, hfv, hres]
+    simp only [Bool.false_eq_true, Bool.not_true, ↓reduceIte]
+    rw [annotateFinal_sort]; dsimp only
+    have hlp : exprAllLevelParamsDefinedFO [] (.sort .zero : Expr .anon) = true := rfl
+    rw [hlp]; simp only [Bool.and_self, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+    rw [inferFinal_sort]; dsimp only
+    rw [isDefEqFinal_refl _ _ _ _ rfl]; dsimp only
+    have hsa : slotAdvance? (mkFinalTrie [witnessCi1]) 0
+        (.defnInfo ⟨witnessKey1, [], .sort (.succ .zero)⟩ (.sort .zero) .opaque) = some 1 := rfl
+    rw [hsa]; rfl
+  rw [hdv]; dsimp only
+  have hno : keyListContainsFO natOpNames witnessKey1 = false := rfl
+  have hdm : keyListContainsFO natDivModNames witnessKey1 = false := rfl
+  rw [hno, hdm]; simp only [Bool.false_eq_true, ↓reduceIte]
+
 theorem checkDecl_witness1 (f : Nat) :
     checkDeclTrieFinal (f + 16) true []
       (mkFinalEnvWithPrim PrimEnable.none (mkFinalTrie [witnessCi1]) 0, 0, Env.empty) witnessDecl1 =
       .ok (refreshFinalEnvCaps (mkFinalEnvWithPrim PrimEnable.none (mkFinalTrie [witnessCi1]) 0) 1,
-        1, ⟨[witnessCi1]⟩) := rfl
+        1, ⟨[witnessCi1]⟩) :=
+  checkDecl_witness1_of f _ rfl rfl
+
+private theorem checkDecl_witness1_basic (f : Nat) :
+    checkDeclTrieFinal (f + 16) true []
+      (mkFinalEnv (mkFinalTrie [witnessCi1]) 0, 0, Env.empty) witnessDecl1 =
+      .ok (refreshFinalEnvCaps (mkFinalEnv (mkFinalTrie [witnessCi1]) 0) 1,
+        1, ⟨[witnessCi1]⟩) :=
+  checkDecl_witness1_of f _ rfl rfl
 
 private theorem checkDecl_witness2 (f : Nat) :
     checkDeclTrieFinal (f + 16) true []
       (mkFinalEnvWithPrim PrimEnable.none (mkFinalTrie [witnessCi2]) 0, 0, Env.empty) witnessDecl2 =
       .ok (refreshFinalEnvCaps (mkFinalEnvWithPrim PrimEnable.none (mkFinalTrie [witnessCi2]) 0) 1,
-        1, ⟨[witnessCi2]⟩) := rfl
+        1, ⟨[witnessCi2]⟩) := by
+  let ctx0 := mkFinalEnvWithPrim PrimEnable.none (mkFinalTrie [witnessCi2]) 0
+  have h16 : f + 16 = (f + 15) + 1 := rfl
+  rw [h16]
+  change checkDeclTrieFinal (f + 15 + 1) true [] (ctx0, 0, Env.empty) witnessDecl2 =
+      .ok (refreshFinalEnvCaps ctx0 1, 1, ⟨[witnessCi2]⟩)
+  unfold checkDeclTrieFinal
+  dsimp only [witnessDecl2]
+  have hg1 : keyIsCompilerTrustOpaqueFO witnessKey2 = false := rfl
+  have hg2 : (keyIsCompilerTrustAxiomFO witnessKey2 ||
+      (ctx0.prim.any && keyIsEnabledPrimOpFO ctx0.prim witnessKey2)) = false := rfl
+  rw [hg1, hg2]; simp only [Bool.false_eq_true, ↓reduceIte]
+  have hcv : checkConstantValFinal (f + 15 + 1) true ctx0 0
+      ⟨witnessKey2, [], .sort (.succ .zero)⟩ = .ok ⟨witnessKey2, [], .sort (.succ .zero)⟩ := by
+    unfold checkConstantValFinal; dsimp only
+    have hidx : (indexedFind? ctx0.trie 0 witnessKey2).isSome = false := rfl
+    have hrb : keyListContainsFO reservedBasisNames witnessKey2 = false := rfl
+    have hpf : keyIsProjFnShapeFO witnessKey2 = false := rfl
+    have hnd : natListNodupFO [] = true := rfl
+    have hlb : looseBVarsBoundedFO 0 (.sort (.succ .zero) : Expr .anon) = true := rfl
+    have hfv : hasFvarFO (.sort (.succ .zero) : Expr .anon) = false := rfl
+    have hres : constsResolveIdx ctx0.trie 0 (.sort (.succ .zero)) = true := rfl
+    rw [hidx, hrb, hpf, hnd, hlb, hfv, hres]
+    simp only [Bool.false_eq_true, Bool.not_true, ↓reduceIte]
+    rw [annotateFinal_sort]; dsimp only
+    have hlp : exprAllLevelParamsDefinedFO [] (.sort (.succ .zero) : Expr .anon) = true := rfl
+    rw [hlp]; simp only [Bool.and_self, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+    rw [inferFinal_sort]; dsimp only
+    rw [ensureSortFinal_sort]; rfl
+  rw [hcv]; dsimp only
+  unfold checkOpaqueValFinal; dsimp only
+  have hlb : looseBVarsBoundedFO 0 (.sort .zero : Expr .anon) = true := rfl
+  have hfv : hasFvarFO (.sort .zero : Expr .anon) = false := rfl
+  have hres : constsResolveIdx ctx0.trie 0 (.sort .zero) = true := rfl
+  rw [hlb, hfv, hres]
+  simp only [Bool.false_eq_true, Bool.not_true, ↓reduceIte]
+  rw [annotateFinal_sort]; dsimp only
+  have hlp : exprAllLevelParamsDefinedFO [] (.sort .zero : Expr .anon) = true := rfl
+  rw [hlp]; simp only [Bool.and_self, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+  rw [inferFinal_sort]; dsimp only
+  rw [isDefEqFinal_refl _ _ _ _ rfl]; dsimp only
+  have hsa : slotAdvance? ctx0.trie 0 (.axiomInfo ⟨witnessKey2, [], .sort (.succ .zero)⟩) = some 1 := rfl
+  rw [hsa]; rfl
 
 private theorem checkDecl_witness3 (f : Nat) :
     checkDeclTrieFinal (f + 16) true []
       (mkFinalEnvWithPrim PrimEnable.none (mkFinalTrie [witnessCi3]) 0, 0, Env.empty) witnessDecl3 =
       .ok (refreshFinalEnvCaps (mkFinalEnvWithPrim PrimEnable.none (mkFinalTrie [witnessCi3]) 0) 1,
-        1, ⟨[witnessCi3]⟩) := rfl
+        1, ⟨[witnessCi3]⟩) := by
+  let ctx0 := mkFinalEnvWithPrim PrimEnable.none (mkFinalTrie [witnessCi3]) 0
+  have h16 : f + 16 = (f + 12) + 1 + 1 + 1 + 1 := rfl
+  rw [h16]
+  change checkDeclTrieFinal ((f + 12) + 1 + 1 + 1 + 1) true [] (ctx0, 0, Env.empty) witnessDecl3 =
+      .ok (refreshFinalEnvCaps ctx0 1, 1, ⟨[witnessCi3]⟩)
+  unfold checkDeclTrieFinal
+  dsimp only [witnessDecl3]
+  have hguard : (keyIsCompilerTrustFO witnessKey3 ||
+      (ctx0.prim.any && keyIsEnabledPrimOpFO ctx0.prim witnessKey3)) = false := rfl
+  rw [hguard]; simp only [Bool.false_eq_true, ↓reduceIte]
+  have hannTy : annotateFinal ((f + 12) + 1 + 1 + 1 + 1) ctx0 true 0 witnessThmTy = .ok witnessThmTy := by
+    unfold witnessThmTy; rw [annotateFinal]; rfl
+  have hannVal : annotateFinal ((f + 12) + 1 + 1 + 1 + 1) ctx0 true 0 witnessThmVal = .ok witnessThmVal := by
+    unfold witnessThmVal; rw [annotateFinal]; rfl
+  have hcv : checkConstantValFinal ((f + 12) + 1 + 1 + 1 + 1) true ctx0 0
+      ⟨witnessKey3, [], witnessThmTy⟩ = .ok ⟨witnessKey3, [], witnessThmTy⟩ := by
+    unfold checkConstantValFinal; dsimp only
+    have hidx : (indexedFind? ctx0.trie 0 witnessKey3).isSome = false := rfl
+    have hrb : keyListContainsFO reservedBasisNames witnessKey3 = false := rfl
+    have hpf : keyIsProjFnShapeFO witnessKey3 = false := rfl
+    have hnd : natListNodupFO [] = true := rfl
+    have hlb : looseBVarsBoundedFO 0 witnessThmTy = true := rfl
+    have hfv : hasFvarFO witnessThmTy = false := rfl
+    have hres : constsResolveIdx ctx0.trie 0 witnessThmTy = true := rfl
+    rw [hidx, hrb, hpf, hnd, hlb, hfv, hres]
+    simp only [Bool.false_eq_true, Bool.not_true, ↓reduceIte]
+    rw [hannTy]; dsimp only
+    have hlp : exprAllLevelParamsDefinedFO [] witnessThmTy = true := rfl
+    rw [hlp]; simp only [Bool.and_self, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+    rw [inferFinal_witnessThmTy]; dsimp only
+    rw [ensureSortFinal_sort]; rfl
+  rw [hcv]; dsimp only
+  unfold checkThmValFinal; dsimp only
+  rw [inferFinal_witnessThmTy]; dsimp only
+  rw [ensureSortFinal_sort]; dsimp only
+  have hiz : Level.isAlwaysZero (.imax (.succ .zero) (.imax .zero .zero)) = true := rfl
+  have hlb : looseBVarsBoundedFO 0 witnessThmVal = true := rfl
+  have hfv : hasFvarFO witnessThmVal = false := rfl
+  have hres : constsResolveIdx ctx0.trie 0 witnessThmVal = true := rfl
+  rw [hiz, hlb, hfv, hres]
+  simp only [Bool.false_eq_true, Bool.not_true, ↓reduceIte]
+  rw [hannVal]; dsimp only
+  have hlp : exprAllLevelParamsDefinedFO [] witnessThmVal = true := rfl
+  rw [hlp]; simp only [Bool.and_self, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+  rw [inferFinal_witnessThmVal]; dsimp only
+  rw [isDefEqFinal_refl _ _ _ _ rfl]; dsimp only
+  have hsa : slotAdvance? ctx0.trie 0 (.thmInfo ⟨witnessKey3, [], witnessThmTy⟩ witnessThmVal) = some 1 := rfl
+  rw [hsa]; rfl
 
 theorem checkDecl_witness4 (f : Nat) :
     let ctx0 := mkFinalEnvWithPrim PrimEnable.none (mkFinalTrie [witnessCi1, witnessCi4]) 0
     let ctx1 := refreshFinalEnvCaps ctx0 1
     checkDeclTrieFinal (f + 16) true [] (ctx1, 1, ⟨[witnessCi1]⟩) witnessDecl4 =
-      .ok (refreshFinalEnvCaps ctx1 2, 2, ⟨[witnessCi4, witnessCi1]⟩) := rfl
+      .ok (refreshFinalEnvCaps ctx1 2, 2, ⟨[witnessCi4, witnessCi1]⟩) := by
+  dsimp only
+  let ctx0 := mkFinalEnvWithPrim PrimEnable.none (mkFinalTrie [witnessCi1, witnessCi4]) 0
+  let ctx1 := refreshFinalEnvCaps ctx0 1
+  have h16 : f + 16 = (f + 15) + 1 := rfl
+  rw [h16]
+  change checkDeclTrieFinal (f + 15 + 1) true [] (ctx1, 1, ⟨[witnessCi1]⟩) witnessDecl4 =
+      .ok (refreshFinalEnvCaps ctx1 2, 2, ⟨[witnessCi4, witnessCi1]⟩)
+  unfold checkDeclTrieFinal
+  dsimp only [witnessDecl4]
+  have hguard : (keyIsCompilerTrustFO witnessKey4 ||
+      (ctx1.prim.any && keyIsEnabledPrimOpFO ctx1.prim witnessKey4)) = false := rfl
+  rw [hguard]; simp only [Bool.false_eq_true, ↓reduceIte]
+  have hcv : checkConstantValFinal (f + 15 + 1) true ctx1 1
+      ⟨witnessKey4, [], .sort (.succ .zero)⟩ = .ok ⟨witnessKey4, [], .sort (.succ .zero)⟩ := by
+    unfold checkConstantValFinal; dsimp only
+    have hidx : (indexedFind? ctx1.trie 1 witnessKey4).isSome = false := rfl
+    have hrb : keyListContainsFO reservedBasisNames witnessKey4 = false := rfl
+    have hpf : keyIsProjFnShapeFO witnessKey4 = false := rfl
+    have hnd : natListNodupFO [] = true := rfl
+    have hlb : looseBVarsBoundedFO 0 (.sort (.succ .zero) : Expr .anon) = true := rfl
+    have hfv : hasFvarFO (.sort (.succ .zero) : Expr .anon) = false := rfl
+    have hres : constsResolveIdx ctx1.trie 1 (.sort (.succ .zero)) = true := rfl
+    rw [hidx, hrb, hpf, hnd, hlb, hfv, hres]
+    simp only [Bool.false_eq_true, Bool.not_true, ↓reduceIte]
+    rw [annotateFinal_sort]; dsimp only
+    have hlp : exprAllLevelParamsDefinedFO [] (.sort (.succ .zero) : Expr .anon) = true := rfl
+    rw [hlp]; simp only [Bool.and_self, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+    rw [inferFinal_sort]; dsimp only
+    rw [ensureSortFinal_sort]; rfl
+  rw [hcv]; dsimp only
+  have hdv : checkDefnValFinal (f + 15 + 1) true ctx1 1 ⟨[witnessCi1]⟩
+      ⟨witnessKey4, [], .sort (.succ .zero)⟩ (.const witnessKey1 []) .opaque =
+      .ok (refreshFinalEnvCaps ctx1 2, 2, ⟨[witnessCi4, witnessCi1]⟩, .const witnessKey1 []) := by
+    unfold checkDefnValFinal; dsimp only
+    have hlb : looseBVarsBoundedFO 0 (.const witnessKey1 [] : Expr .anon) = true := rfl
+    have hfv : hasFvarFO (.const witnessKey1 [] : Expr .anon) = false := rfl
+    have hres : constsResolveIdx ctx1.trie 1 (.const witnessKey1 []) = true := rfl
+    rw [hlb, hfv, hres]
+    simp only [Bool.false_eq_true, Bool.not_true, ↓reduceIte]
+    rw [annotateFinal_const]; dsimp only
+    have hlp : exprAllLevelParamsDefinedFO [] (.const witnessKey1 [] : Expr .anon) = true := rfl
+    rw [hlp]; simp only [Bool.and_self, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+    have hinf : inferFinal (f + 15 + 1) ctx1 0 (.const witnessKey1 []) = .ok (.sort (.succ .zero)) := by
+      have hf1 : finalFind? ctx1.trie witnessKey1 = some witnessCi1 := rfl
+      exact inferFinal_const (f + 15) ctx1 0 witnessKey1 [] witnessCi1 hf1 rfl rfl
+    rw [hinf]; dsimp only
+    rw [isDefEqFinal_refl _ _ _ _ rfl]; dsimp only
+    have hsa : slotAdvance? ctx1.trie 1
+        (.defnInfo ⟨witnessKey4, [], .sort (.succ .zero)⟩ (.const witnessKey1 []) .opaque) = some 2 := rfl
+    rw [hsa]; rfl
+  rw [hdv]; dsimp only
+  have hno : keyListContainsFO natOpNames witnessKey4 = false := rfl
+  have hdm : keyListContainsFO natDivModNames witnessKey4 = false := rfl
+  rw [hno, hdm]; simp only [Bool.false_eq_true, ↓reduceIte]
 
 /-- **Positive Control 1 (`SelfContainedLeafCoherent` non-vacuity)**:
 concrete self-contained definition leaf (`d₁ : Type 0 := Prop`) satisfies
@@ -2894,7 +3239,7 @@ theorem selfContainedLeafCoherent_inhabited_defn :
   have hchk1 : checkDeclTrieFinal claimKernelFuel true []
       (mkFinalEnv (mkFinalTrie [witnessCi1]) 0, 0, Env.empty) witnessDecl1 =
       .ok (refreshFinalEnvCaps (mkFinalEnv (mkFinalTrie [witnessCi1]) 0) 1, 1, ⟨[witnessCi1]⟩) := by
-    rw [hfk]; exact checkDecl_witness1 fk
+    rw [hfk]; exact checkDecl_witness1_basic fk
   have hplan : planDeclsFinalFrom true KeyTrie.empty Env.empty [witnessDecl1] = some [witnessCi1] := rfl
   constructor
   · intro planned hp
@@ -2952,8 +3297,12 @@ theorem interleavedLeafCoherent_inhabited_defn :
     exact ⟨⟨[witnessCi1]⟩, .owned hloop1 hds (.nil _ _ _ _)⟩
   · refine ⟨(refreshFinalEnvCaps (mkFinalEnvWithPrim PrimEnable.none (mkFinalTrie [witnessCi1]) 0) 1,
       ⟨[witnessCi1]⟩), ?_⟩
+    have hev : resolveEvEntries default blake3PureWords witnessStDefn
+        (default : WRoleTable).evidence = ([], true) := rfl
     unfold runInterleavedWith
-    dsimp only [resolveEvEntries]
+    dsimp only
+    rw [hev]
+    dsimp only
     rw [plan_witnessDefn]
     dsimp only [execInterleavedFinalLoop]
     rw [hloop1]
@@ -2990,8 +3339,12 @@ theorem interleavedLeafCoherent_inhabited_opaque :
     exact ⟨⟨[witnessCi2]⟩, .owned hloop2 hds (.nil _ _ _ _)⟩
   · refine ⟨(refreshFinalEnvCaps (mkFinalEnvWithPrim PrimEnable.none (mkFinalTrie [witnessCi2]) 0) 1,
       ⟨[witnessCi2]⟩), ?_⟩
+    have hev : resolveEvEntries default blake3PureWords witnessStOpaq
+        (default : WRoleTable).evidence = ([], true) := rfl
     unfold runInterleavedWith
-    dsimp only [resolveEvEntries]
+    dsimp only
+    rw [hev]
+    dsimp only
     rw [plan_witnessOpaq]
     dsimp only [execInterleavedFinalLoop]
     rw [hloop2]
@@ -3028,8 +3381,12 @@ theorem interleavedLeafCoherent_inhabited_thm :
     exact ⟨⟨[witnessCi3]⟩, .owned hloop3 hds (.nil _ _ _ _)⟩
   · refine ⟨(refreshFinalEnvCaps (mkFinalEnvWithPrim PrimEnable.none (mkFinalTrie [witnessCi3]) 0) 1,
       ⟨[witnessCi3]⟩), ?_⟩
+    have hev : resolveEvEntries default blake3PureWords witnessStThm
+        (default : WRoleTable).evidence = ([], true) := rfl
     unfold runInterleavedWith
-    dsimp only [resolveEvEntries]
+    dsimp only
+    rw [hev]
+    dsimp only
     rw [plan_witnessThm]
     dsimp only [execInterleavedFinalLoop]
     rw [hloop3]
@@ -3060,8 +3417,8 @@ theorem interleavedLeafCoherent_inhabited_assumed_and_owned :
         have hlc : lc = { addr := witnessAddr1, c := witnessWConst1, hintTag := 0 } :=
           Option.some.inj hlk.symm
         subst hlc
-        have hd : d = { kind := .defn, safety := .safe, assertsCode := 0, lvls := 0,
-            typ := .sort 1, value := .sort 0 } := WConstInfo.defn.inj hinfo.symm
+        have hd : d = WDef.mk .defn .safe 0 0 (.sort 1) (.sort 0) :=
+          WConstInfo.defn.inj hinfo.symm
         subst hd
         refine ⟨fun tyA valA hEq => ?_, fun _ _ hEq => by cases hEq⟩
         have hci := (List.cons.inj hEq).1
@@ -3074,15 +3431,15 @@ theorem interleavedLeafCoherent_inhabited_assumed_and_owned :
         have hlc : lc = { addr := witnessAddr1, c := witnessWConst1, hintTag := 0 } :=
           Option.some.inj hlk.symm
         subst hlc
-        have hd : d = { kind := .defn, safety := .safe, assertsCode := 0, lvls := 0,
-            typ := .sort 1, value := .sort 0 } := WConstInfo.defn.inj hinfo.symm
+        have hd : d = WDef.mk .defn .safe 0 0 (.sort 1) (.sort 0) :=
+          WConstInfo.defn.inj hinfo.symm
         subst hd; exact nomatch hk)
       (fun lc d hlk hinfo hk => by
         have hlc : lc = { addr := witnessAddr1, c := witnessWConst1, hintTag := 0 } :=
           Option.some.inj hlk.symm
         subst hlc
-        have hd : d = { kind := .defn, safety := .safe, assertsCode := 0, lvls := 0,
-            typ := .sort 1, value := .sort 0 } := WConstInfo.defn.inj hinfo.symm
+        have hd : d = WDef.mk .defn .safe 0 0 (.sort 1) (.sort 0) :=
+          WConstInfo.defn.inj hinfo.symm
         subst hd; exact nomatch hk)
       (fun lc _ hlk hinfo => by
         have hlc : lc = { addr := witnessAddr1, c := witnessWConst1, hintTag := 0 } :=
@@ -3132,8 +3489,12 @@ theorem interleavedLeafCoherent_inhabited_assumed_and_owned :
         (Or.inr ⟨[witnessCi4], rfl, rfl⟩) (.nil _ _ _ _)
     exact ⟨⟨[witnessCi4, witnessCi1]⟩, .assumed hadv1 hbatch1 (.owned hloop4 hds4 (.nil _ _ _ _))⟩
   · refine ⟨(ctx2, ⟨[witnessCi4, witnessCi1]⟩), ?_⟩
+    have hev : resolveEvEntries default blake3PureWords witnessStAssumedAndOwned
+        (default : WRoleTable).evidence = ([], true) := rfl
     unfold runInterleavedWith
-    dsimp only [resolveEvEntries]
+    dsimp only
+    rw [hev]
+    dsimp only
     rw [plan_witnessAssumedAndOwned]
     unfold execInterleavedFinalLoop
     dsimp only
@@ -3246,8 +3607,12 @@ theorem interleavedLeafCoherent_inhabited (V : Type w) [SetTheory V] :
           (refreshFinalEnvCaps
             (mkFinalEnvWithPrim PrimEnable.none (mkFinalTrie [witnessCi1, witnessCi4]) 0) 1) 2,
           ⟨[witnessCi4, witnessCi1]⟩) := by
+      have hev : resolveEvEntries default blake3PureWords witnessStAssumedAndOwned
+          (default : WRoleTable).evidence = ([], true) := rfl
       unfold runInterleavedWith
-      dsimp only [resolveEvEntries]
+      dsimp only
+      rw [hev]
+      dsimp only
       rw [plan_witnessAssumedAndOwned]
       unfold execInterleavedFinalLoop
       dsimp only
@@ -3281,11 +3646,15 @@ theorem interleavedLeafCoherent_inhabited (V : Type w) [SetTheory V] :
       rw [hloop4]
       rfl
     exact congrArg Prod.snd (Option.some.inj (hRun2.symm.trans hrunExact))
+  have hres2Find4 : res2.2.find? witnessKey4 = some witnessCi4 := by
+    rw [hres2Eq]; decide
   have hfind4 : X2.find? witnessKey4 = some witnessCi4 :=
-    hx2.find (by rw [hres2Eq]; decide)
+    hx2.find hres2Find4
+  have hfind1Init : (⟨[witnessCi1]⟩ : Env .anon).find? witnessKey1 = some witnessCi1 := by
+    decide
   exact ⟨hSC, hDefn, hOpaq, hThm, hComp, hIdemp,
     res1, res2, ⟨[witnessCi1]⟩, X2, hRun1, hRun2, hM1, hExt12, hM2,
-    hExt12.find (by decide), hfind4⟩
+    hExt12.find hfind1Init, hfind4⟩
 
 /-! ## Section 7: Axiom Hygiene Fences (`[propext, Classical.choice, Quot.sound]` only) -/
 

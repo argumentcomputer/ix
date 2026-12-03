@@ -1475,7 +1475,7 @@ private theorem loadOneEvConstStore_authPred {s : Store} {rt : WRoleTable} {addr
                       | none => exact ⟨hP1, ho1, hos1, ha1⟩
                       | some blobs2 =>
                         exact hBlk _ hP1 ho1 hos1 ha1 blk bpc blkCached hblk blobs2 _
-            | defn _ | recr _ | axio _ | quot _ | cPrj .. | rPrj .. | iPrj .. | muts _ =>
+            | defn _ | recr _ | axio _ | quot _ | cPrj _ _ _ | rPrj _ _ | iPrj _ _ | muts _ =>
               exact ⟨hP1, ho1, hos1, ha1⟩
 
 private theorem loadEvProofsStore_authPred {s : Store} {rt : WRoleTable} {P : DigestWords → Prop} :
@@ -1686,7 +1686,7 @@ private theorem loadModelAdviceStore_authPred {s : Store} {rt : WRoleTable} {blk
                               rcases (listAppendWorkItem_mem _ _ _).mp hmem with hL | hR
                               · exact mkWorkItems_no_exit false _ a b hL
                               · exact mkWorkItems_no_exit false _ a b hR
-    | defn _ | recr _ | axio _ | quot _ | cPrj .. | rPrj .. | iPrj .. | dPrj .. =>
+    | defn _ | recr _ | axio _ | quot _ | cPrj _ _ _ | rPrj _ _ | iPrj _ _ | dPrj _ _ =>
       exact ⟨hP, rfl, rfl, rfl, hNoExitNil⟩
 
 private theorem loadBlockCachedStore_authPred {s : Store} {st : LoadedEnv} {blk : DigestWords}
@@ -1806,7 +1806,7 @@ private theorem loadOneEvConstStore_mono (s : Store) (rt : WRoleTable) (addr : D
                         · exact ⟨fun hd => recordLoadedConst_depthLe _ (h1.1 hd),
                             fun a ha => recordLoadedConst_lookup_mono _ (h1.2 a ha)⟩
                         · exact h1
-            | defn _ | recr _ | axio _ | quot _ | cPrj .. | rPrj .. | iPrj .. | muts _ =>
+            | defn _ | recr _ | axio _ | quot _ | cPrj _ _ _ | rPrj _ _ | iPrj _ _ | muts _ =>
               exact h1
 
 private theorem loadEvProofsStore_mono (s : Store) (rt : WRoleTable) :
@@ -2004,7 +2004,7 @@ private theorem loadModelAdviceStore_mono (s : Store) (rt : WRoleTable) (blk : D
                             cases insertProjModelsIfPresent lc.c mk3 _ ms _ with
                             | none => exact ⟨id, fun _ => id⟩
                             | some _ => exact hR
-    | defn _ | recr _ | axio _ | quot _ | cPrj .. | rPrj .. | iPrj .. | dPrj .. =>
+    | defn _ | recr _ | axio _ | quot _ | cPrj _ _ _ | rPrj _ _ | iPrj _ _ | dPrj _ _ =>
       exact ⟨id, fun _ => id⟩
 
 private theorem preloadIndRefsStore_target {s : Store} {rt : WRoleTable} {asmSet : AddrNatTrie}
@@ -2505,7 +2505,7 @@ private theorem collectAssumedNodeStore_invs {s : Store} {rt : WRoleTable} {owne
                         { refs := emptyWConstRefs, visitedShare := .empty } r).visitedShare) hP0 hSelf
                     exact ⟨hf.1, hf.2.1.trans ho0, hf.2.2.1.trans hos0, hf.2.2.2.1.trans ha0, hf.2.2.2.2 hok⟩
                   | indc _ | defn _ => exact nomatch hok
-            | defn _ | recr _ | axio _ | quot _ | cPrj .. | rPrj .. | iPrj .. | dPrj .. =>
+            | defn _ | recr _ | axio _ | quot _ | cPrj _ _ _ | rPrj _ _ | iPrj _ _ | dPrj _ _ =>
               rw [hbi] at hok ⊢; dsimp only at hok ⊢
               exact ⟨hCache0.1, hCache0.2.1.trans ho0, hCache0.2.2.1.trans hos0, hCache0.2.2.2.trans ha0, hEnterExit blk⟩
     | dPrj idx blk =>
@@ -2603,7 +2603,7 @@ private theorem collectAssumedNodeStore_invs {s : Store} {rt : WRoleTable} {owne
                                   · injection hEq with ha hb; exact Or.inl ⟨ha, hb⟩
                                   · exact Or.inr hTodo
                 | indc _ | recr _ => exact nomatch hok
-            | defn _ | recr _ | axio _ | quot _ | cPrj .. | rPrj .. | iPrj .. | dPrj .. =>
+            | defn _ | recr _ | axio _ | quot _ | cPrj _ _ _ | rPrj _ _ | iPrj _ _ | dPrj _ _ =>
               rw [hbi] at hok; exact nomatch hok
     | muts ms =>
       rw [hinfo] at hok ⊢; dsimp only at hok ⊢
@@ -3157,7 +3157,7 @@ private theorem collectStoreFuel_both_invs {s : Store} {rt : WRoleTable}
                                   rw [hi] at hd'; cases hd'; exact hk
                                 | thm => exact ⟨d, rfl, fun heq => nomatch heq⟩
                                 | opaq => exact ⟨d, rfl, fun heq => nomatch heq⟩
-                              | recr _ | axio _ | quot _ | cPrj .. | rPrj .. | iPrj .. | dPrj .. | muts _ =>
+                              | recr _ | axio _ | quot _ | cPrj _ _ _ | rPrj _ _ | iPrj _ _ | dPrj _ _ | muts _ =>
                                 exfalso; apply hNotTO; intro d' hd'; rw [hi] at hd'; exact nomatch hd'
                 · obtain ⟨raw, pc', hrc, hc, hp⟩ := hSelfBoth
                   rcases hp with h1 | ⟨_, h2⟩
@@ -3581,7 +3581,7 @@ private theorem buildDeclsFromLoaded_buildList_mono (rt : WRoleTable)
                     | false =>
                       rw [hpu] at h
                       exact buildDeclsFromLoaded_buildList_mono rt hashWordsFn st rest _ _ _ _ h d (List.mem_cons_of_mem _ hd)
-              | axiomDecl _ | thmDecl .. | opaqueDecl .. | basisDecl _ | indDecl .. | quotDecl .. =>
+              | axiomDecl _ | thmDecl _ _ | opaqueDecl _ _ | basisDecl _ | indDecl _ _ | quotDecl _ _ =>
                 rw [hd0] at h
                 exact buildDeclsFromLoaded_buildList_mono rt hashWordsFn st rest _ _ _ _ h d (List.mem_cons_of_mem _ hd)
         | axio _ | quot _ =>
@@ -3591,7 +3591,7 @@ private theorem buildDeclsFromLoaded_buildList_mono (rt : WRoleTable)
           | some _ =>
             rw [hw] at h
             exact buildDeclsFromLoaded_buildList_mono rt hashWordsFn st rest _ _ _ _ h d (List.mem_cons_of_mem _ hd)
-        | recr _ | cPrj .. | rPrj .. | iPrj .. | dPrj .. =>
+        | recr _ | cPrj _ _ _ | rPrj _ _ | iPrj _ _ | dPrj _ _ =>
           rw [hinfo] at h
           exact buildDeclsFromLoaded_buildList_mono rt hashWordsFn st rest _ _ _ _ h d hd
         | muts ms =>
@@ -3702,7 +3702,7 @@ private theorem buildDeclsFromLoaded_buildList_emits_singleton (rt : WRoleTable)
                     rw [hpu] at h
                     exact ⟨.defnDecl cv valE hint, p1, .defnDecl cv valR hint, hd0 ▸ hw, ⟨valR, rfl⟩,
                       buildDeclsFromLoaded_buildList_mono rt hashWordsFn st rest _ _ _ _ h _ List.mem_cons_self⟩
-            | axiomDecl _ | thmDecl .. | opaqueDecl .. | basisDecl _ | indDecl .. | quotDecl .. =>
+            | axiomDecl _ | thmDecl _ _ | opaqueDecl _ _ | basisDecl _ | indDecl _ _ | quotDecl _ _ =>
               rw [hd0] at h
               exact ⟨d0, p1, d0, hw, hSelfMatch,
                 buildDeclsFromLoaded_buildList_mono rt hashWordsFn st rest _ _ _ _ h _ (hd0 ▸ List.mem_cons_self)⟩
@@ -3847,7 +3847,7 @@ private theorem planInterleavedLoop_emits_owned_singleton_aux (rt : WRoleTable)
                       rw [hpu] at hbo; cases hbo
                       exact ⟨.defnDecl cv valE hint, p1, .defnDecl cv valR hint, hd0 ▸ hw,
                         List.cons_ne_nil _ _, ⟨valR, rfl⟩, List.mem_cons_self⟩
-                | axiomDecl _ | thmDecl .. | opaqueDecl .. | basisDecl _ | indDecl .. | quotDecl .. =>
+                | axiomDecl _ | thmDecl _ _ | opaqueDecl _ _ | basisDecl _ | indDecl _ _ | quotDecl _ _ =>
                   rw [hd0] at hbo; cases hbo
                   exact ⟨d0, p1, d0, hw, List.cons_ne_nil _ _, hSelfMatch, hd0 ▸ List.mem_cons_self⟩
             · rw [hinfo] at hbo; dsimp only at hbo
@@ -5546,7 +5546,9 @@ theorem partitionGluesChain_inhabited_two_shard (W : Type u) [SetTheory W] :
       .ok (refreshFinalEnvCaps ctx0_1 1, 1, ⟨[witnessCi1]⟩) := by
     simp only [checkDeclsTrieFinalLoop, hchk1]
   have hrun1 : runInterleavedWith false default blake3PureWords witnessStDefn = some res1 := by
-    unfold runInterleavedWith; dsimp only [resolveEvEntries]
+    have hev : resolveEvEntries default blake3PureWords witnessStDefn
+        (default : WRoleTable).evidence = ([], true) := rfl
+    unfold runInterleavedWith; dsimp only; rw [hev]; dsimp only
     rw [plan_witnessDefn]; dsimp only [execInterleavedFinalLoop]
     rw [hloop1]; rfl
   have hadv1 : advanceAssumedListFinal (ctx0_2, 0, Env.empty) [witnessCi1] =
@@ -5558,7 +5560,9 @@ theorem partitionGluesChain_inhabited_two_shard (W : Type u) [SetTheory W] :
       .ok (refreshFinalEnvCaps ctx1_2 2, 2, ⟨[witnessCi4, witnessCi1]⟩) := by
     simp only [checkDeclsTrieFinalLoop, hchk4]
   have hrun2 : runInterleavedWith false default blake3PureWords witnessStAssumedAndOwned = some res2 := by
-    unfold runInterleavedWith; dsimp only [resolveEvEntries]
+    have hev : resolveEvEntries default blake3PureWords witnessStAssumedAndOwned
+        (default : WRoleTable).evidence = ([], true) := rfl
+    unfold runInterleavedWith; dsimp only; rw [hev]; dsimp only
     rw [plan_witnessAssumedAndOwned]
     unfold execInterleavedFinalLoop; dsimp only
     rw [hadv1]
@@ -5783,7 +5787,7 @@ theorem seedStoredAt_of_seedStoredInEnv
       exact isSome_to_exists hKeyC
     | defn _ | recr _ | axio _ | quot _ | cPrj _ | rPrj _ | iPrj _ | dPrj _ =>
       rw [hcInfo] at hOfInfo; exact nomatch hOfInfo
-  | defn _ | recr _ | axio _ | quot _ | cPrj .. | rPrj .. | iPrj .. | dPrj .. =>
+  | defn _ | recr _ | axio _ | quot _ | cPrj _ _ _ | rPrj _ _ | iPrj _ _ | dPrj _ _ =>
     rw [hinfo] at hBody
     rw [hSpec.keyEq s hsSize] at hBody
     exact Or.inl (isSome_to_exists hBody)
