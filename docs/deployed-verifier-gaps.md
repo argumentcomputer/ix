@@ -124,3 +124,10 @@ what the deployed circuit does:
 So the deployed circuit lacks exactly two things the bridge needs: the quotient-domain comparison
 for traces of `2^29` and `2^30` rows, and a bound on the transcript buffers. Everything else it
 performs, and the gap to CertiFRI there is unproved decoder bookkeeping, not a missing check.
+
+The key numbers are those of the keys `Ix.FormalKeyLean.formalKey` computes from the sources at
+this commit. Their BLAKE3 digests (`key-parity bounds`) differ from the ones `tools/formal-aiur.keys`
+pins for the verifier and aggregation programs (`key-parity pins` reports the mismatch), so the
+per-key checks must be rerun on the pinned key bytes; `ix verify` does this for
+`programKeyBoundsOk`, which is part of `programKeyCheck`. `claimLenOk` is not yet part of
+`programKeyCheck`, since the claim length depends on the consumer.
