@@ -131,3 +131,20 @@ pins for the verifier and aggregation programs (`key-parity pins` reports the mi
 per-key checks must be rerun on the pinned key bytes; `ix verify` does this for
 `programKeyBoundsOk`, which is part of `programKeyCheck`. `claimLenOk` is not yet part of
 `programKeyCheck`, since the claim length depends on the consumer.
+
+## Row 11: the assertion the compiled program must add
+
+The four buffers are CertiFRI's challenger inputs: the batch's first message, the message of the
+values at `z₀`, and per shard the input after the shard's second message and through the PCS
+transcript (`pcsBufferOk`). Each byte of them is a byte the verifier reads from the key, claims or
+proof stream, an 8-byte count of a list it read, or a fixed-size digest or challenge it computed
+per list element it read; so each buffer is at most a fixed multiple of the bytes read plus a
+constant. The compiled program must assert, where it reads its inputs:
+
+* `StarkVerifier::verify_batch_at`: the proof stream length `len < 2^40`;
+* `aggr_load_sys` and `verify_multi_stark_proof`: the system stream length `slen < 2^40`, and the
+  claims stream length `clen < 2^40`.
+
+with the obligation to prove each buffer at most `c · (slen + clen + len) + d` for constants
+`c ≤ 2^10`, `d ≤ 2^20` read off the transcript code; then every buffer is below `2^51` bytes,
+far inside `1024 · 2^64`. Until both exist, the bounds stay runnable checks of the strict entries.
