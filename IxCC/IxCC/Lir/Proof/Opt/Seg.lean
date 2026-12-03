@@ -416,7 +416,18 @@ theorem mkBinOrdered_snapsLt {bound : Nat} {o : BinOp} {w : Width} {a b : SymExp
               | some xr => exact ⟨matchRotateMasked32_snapsLt hm ha, trivial⟩
             · split
               · exact ⟨stripLowMask_snapsLt ha, trivial⟩
-              · exact ⟨ha, trivial⟩
+              · split
+                · split
+                  · trivial
+                  · split
+                    · split
+                      · rename_i rx r hm
+                        exact ⟨matchRotateMasked32_snapsLt hm ha.1, trivial⟩
+                      · exact ⟨stripLowMask_snapsLt ha.1, trivial⟩
+                    · split
+                      · exact ⟨stripLowMask_snapsLt ha.1, trivial⟩
+                      · exact ⟨ha.1, trivial⟩
+                · exact ⟨ha, trivial⟩
         · split
           · exact ha
           · exact ⟨ha, hb⟩
@@ -445,7 +456,18 @@ theorem mkBinOrdered_snapsLt {bound : Nat} {o : BinOp} {w : Width} {a b : SymExp
         · split
           · exact ha
           · exact ⟨ha, hb⟩
-    | shl | shr | sar | rol | ror =>
+    | shr =>
+        dsimp only; split
+        · trivial
+        · split
+          · exact ha
+          · split
+            · split
+              · exact ⟨ha.1, trivial⟩
+              · exact ⟨ha, trivial⟩
+            · exact ⟨ha, trivial⟩
+        · exact ⟨ha, hb⟩
+    | shl | sar | rol | ror =>
         dsimp only; split
         · trivial
         · split
@@ -1472,37 +1494,68 @@ theorem stepSrcRhs_sound {st : SegState} {ρ₁₀ ρ₁ ρ₂ : Env} {mem₀ me
         · simp [hra] at hld
       have haux := SymMem.readAux_sound hca h.smem1Valid h.smem1Ok hld
       have haux_lt := readAux_suffix_snapsLt (w := w) (e := ext) (ca := toConstAddr (srcLookup st.srcEnv) m) h.smem1Lt
-      simp only [stepSrcRhs, SymMem.read]
-      cases hraw : SymMem.readAux w ext (toConstAddr (srcLookup st.srcEnv) m) st.smem1 with
-      | inl fe =>
-          rw [hraw] at haux haux_lt
-          refine ⟨snaps, { h with safeReadsOk := fun p hp => ?_ }, SymExpr.norm_sound haux, SymExpr.norm_snapsLt haux_lt⟩
-          simp only [List.mem_cons] at hp
-          rcases hp with rfl | hp
-          · exact ⟨va, haddr, haddr_lt, hread_ok⟩
-          · exact h.safeReadsOk p hp
-      | inr ws =>
-          rw [hraw] at haux haux_lt
+      simp only [stepSrcRhs]
+      cases hhit : (if ext == .zero && memFactSurvives st.facts st.smem1 w (addrToSym (srcLookup st.srcEnv) m).norm then
+          (st.memEq0.find? fun mf => mf.width == w && exprEquivFacts st.facts mf.addr (addrToSym (srcLookup st.srcEnv) m).norm).map
+            fun mf => mf.val.norm
+        else none) with
+      | some vExpr =>
           dsimp only
-          obtain ⟨mws, hmws, hld_ws⟩ := haux
-          have hin := SnapTable.intern_sound h.snapsCons h.snapsLtTab
-            (fun wr hwr => ⟨(haux_lt wr hwr).1, (haux_lt wr hwr).2.1⟩) hmws
-          generalize hint_eq : st.snaps.intern ws = pair at hin ⊢
-          obtain ⟨id, snapsTab'⟩ := pair
-          dsimp only at hin ⊢
-          obtain ⟨snaps', hid, hle, hagree, hsid, hcons', hltTab'⟩ := hin
-          have hlift := h.liftSnaps hle hagree hcons' hltTab'
-          have haddr' : (addrToSym (srcLookup st.srcEnv) m).norm.eval ρ₁₀ ctx snaps' = some va := by
-            rw [SymExpr.eval_snaps_congr hagree haddr_lt]; exact haddr
-          have heval : (SymExpr.load id w ext (addrToSym (srcLookup st.srcEnv) m).norm.norm).eval ρ₁₀ ctx snaps' = some v := by
-            simp only [SymExpr.eval, Option.bind_eq_bind, SymExpr.norm_sound haddr', Option.bind_some, hsid, hld_ws]
-          refine ⟨snaps', { hlift with safeReadsOk := fun p hp => ?_ },
-            SymExpr.norm_sound heval,
-            SymExpr.norm_snapsLt ⟨hid, SymExpr.norm_snapsLt (SymExpr.snapsLt_mono hle haddr_lt)⟩⟩
-          simp only [List.mem_cons] at hp
-          rcases hp with rfl | hp
-          · exact ⟨va, haddr', SymExpr.snapsLt_mono hle haddr_lt, hread_ok⟩
-          · exact hlift.safeReadsOk p hp
+          by_cases hcond : (ext == .zero && memFactSurvives st.facts st.smem1 w (addrToSym (srcLookup st.srcEnv) m).norm) = true
+          · simp only [hcond, ↓reduceIte, Option.map_eq_some_iff] at hhit
+            obtain ⟨mf, hfind, rfl⟩ := hhit
+            have hmfMem := List.mem_of_find?_eq_some hfind
+            have hmfPred := List.find?_some hfind
+            simp only [Bool.and_eq_true, beq_iff_eq] at hcond hmfPred
+            obtain ⟨rfl, hsurv⟩ := hcond
+            obtain ⟨hwEq, haEq⟩ := hmfPred
+            obtain ⟨va0, vv0, hva0, hvv0, hld0⟩ := h.memEq0Ok mf hmfMem
+            have hva_eq := exprEquivFacts_sound h.factsHold haEq hva0 haddr
+            have hld_eq := memFactSurvives_loadWord h.factsHold hsurv haddr h.smem1Ok
+            rw [hld_eq, ← hwEq, ← hva_eq, hld0] at hld
+            cases hld
+            have hmff := h.memEq0MemFree mf hmfMem
+            simp only [MemFact.isMemFree, Bool.and_eq_true] at hmff
+            refine ⟨snaps, { h with safeReadsOk := fun p hp => ?_ },
+              SymExpr.norm_sound hvv0, SymExpr.norm_snapsLt (SymExpr.snapsLt_of_isMemFree hmff.2 st.snaps.size)⟩
+            simp only [List.mem_cons] at hp
+            rcases hp with rfl | hp
+            · exact ⟨va, haddr, haddr_lt, hread_ok⟩
+            · exact h.safeReadsOk p hp
+          · simp [hcond] at hhit
+      | none =>
+          dsimp only
+          simp only [SymMem.read]
+          cases hraw : SymMem.readAux w ext (toConstAddr (srcLookup st.srcEnv) m) st.smem1 with
+          | inl fe =>
+              rw [hraw] at haux haux_lt
+              refine ⟨snaps, { h with safeReadsOk := fun p hp => ?_ }, SymExpr.norm_sound haux, SymExpr.norm_snapsLt haux_lt⟩
+              simp only [List.mem_cons] at hp
+              rcases hp with rfl | hp
+              · exact ⟨va, haddr, haddr_lt, hread_ok⟩
+              · exact h.safeReadsOk p hp
+          | inr ws =>
+              rw [hraw] at haux haux_lt
+              dsimp only
+              obtain ⟨mws, hmws, hld_ws⟩ := haux
+              have hin := SnapTable.intern_sound h.snapsCons h.snapsLtTab
+                (fun wr hwr => ⟨(haux_lt wr hwr).1, (haux_lt wr hwr).2.1⟩) hmws
+              generalize hint_eq : st.snaps.intern ws = pair at hin ⊢
+              obtain ⟨id, snapsTab'⟩ := pair
+              dsimp only at hin ⊢
+              obtain ⟨snaps', hid, hle, hagree, hsid, hcons', hltTab'⟩ := hin
+              have hlift := h.liftSnaps hle hagree hcons' hltTab'
+              have haddr' : (addrToSym (srcLookup st.srcEnv) m).norm.eval ρ₁₀ ctx snaps' = some va := by
+                rw [SymExpr.eval_snaps_congr hagree haddr_lt]; exact haddr
+              have heval : (SymExpr.load id w ext (addrToSym (srcLookup st.srcEnv) m).norm.norm).eval ρ₁₀ ctx snaps' = some v := by
+                simp only [SymExpr.eval, Option.bind_eq_bind, SymExpr.norm_sound haddr', Option.bind_some, hsid, hld_ws]
+              refine ⟨snaps', { hlift with safeReadsOk := fun p hp => ?_ },
+                SymExpr.norm_sound heval,
+                SymExpr.norm_snapsLt ⟨hid, SymExpr.norm_snapsLt (SymExpr.snapsLt_mono hle haddr_lt)⟩⟩
+              simp only [List.mem_cons] at hp
+              rcases hp with rfl | hp
+              · exact ⟨va, haddr', SymExpr.snapsLt_mono hle haddr_lt, hread_ok⟩
+              · exact hlift.safeReadsOk p hp
   | addr m =>
       simp only [Rhs.eval] at hr
       have he := SymExpr.norm_sound (addrToSym_eval h.srcEnvEval hr)
@@ -2707,16 +2760,16 @@ theorem checkArgsEquiv_sound {st : SegState} {ρ₁₀ ρ₁ ρ₂ : Env} {mem�
 
 theorem checkEntails_sound {ρ₁₀ ρ₁ ρ₂ : Env} {mem : X86.Memory} {ctx : Word} {snaps : MemSnaps}
     {srcEnv1 tgtEnv1 : Src.NatMap SymExpr} {srcDef1 : Src.NatSet}
-    {allFacts : List PFact} {pureMem : Bool} {memEq0 : List MemFact} {tgtInv : BlockInv}
+    {allFacts : List PFact} {smem : SymMem} {memEq0 : List MemFact} {tgtInv : BlockInv}
     (hsrc : ∀ x v, ρ₁[x]? = some v → (srcLookup srcEnv1 x).eval ρ₁₀ ctx snaps = some v)
     (hdef : ∀ x, srcDef1.contains x = true → ρ₁[x]?.isSome = true)
     (htgt : ∀ y ey, tgtEnv1.get? y = some ey → ∃ v, ρ₂[y]? = some v ∧ ey.eval ρ₁₀ ctx snaps = some v)
     (hfacts : FactsHold ρ₁₀ ctx snaps allFacts)
-    (hpure : pureMem = true → snaps 0 = mem)
+    (hsmem : applyWrites ρ₁₀ ctx snaps (snaps 0) smem = some mem)
     (hmemEq0 : ∀ m0 ∈ memEq0, ∃ va vv,
       m0.addr.eval ρ₁₀ ctx snaps = some va ∧ m0.val.eval ρ₁₀ ctx snaps = some vv ∧
       loadWord (snaps 0) m0.width .zero va = some vv)
-    (hent : checkEntails srcEnv1 srcDef1 tgtEnv1 allFacts pureMem memEq0 tgtInv = true) :
+    (hent : checkEntails srcEnv1 srcDef1 tgtEnv1 allFacts smem memEq0 tgtInv = true) :
     tgtInv.Holds ρ₁ ρ₂ mem ctx := by
   unfold checkEntails at hent
   simp only [Bool.and_eq_true, List.all_eq_true] at hent
@@ -2764,8 +2817,7 @@ theorem checkEntails_sound {ρ₁₀ ρ₁ ρ₂ : Env} {mem : X86.Memory} {ctx 
     exact ⟨v1, v2, hl, hr, hc⟩
   · intro mf hmem
     have hck := hmemChk mf hmem
-    obtain ⟨⟨⟨⟨⟨hp, ha_tot⟩, hv_tot⟩, ha_vars⟩, hv_vars⟩, hor⟩ := hck
-    have hs0 : snaps 0 = mem := hpure hp
+    obtain ⟨⟨⟨⟨ha_tot, hv_tot⟩, ha_vars⟩, hv_vars⟩, ⟨hsurv, hor⟩⟩ := hck
     have hmf_m := hmfMem mf hmem
     simp only [MemFact.isMemFree, Bool.and_eq_true] at hmf_m
     obtain ⟨va, hva⟩ := SymExpr.eval_isTotal (snaps := snaps) ha_tot (fun v hv => hdef v (ha_vars v hv))
@@ -2774,7 +2826,9 @@ theorem checkEntails_sound {ρ₁₀ ρ₁ ρ₂ : Env} {mem : X86.Memory} {ctx 
       SymExpr.norm_sound (SymExpr.eval_subst hsrc hva)
     have hv1 : (mf.val.subst (srcLookup srcEnv1)).norm.eval ρ₁₀ ctx snaps = some vv :=
       SymExpr.norm_sound (SymExpr.eval_subst hsrc hvv)
+    have hld_surv := memFactSurvives_loadWord hfacts hsurv ha1 hsmem
     have hld : loadWord mem mf.width .zero va = some vv := by
+      rw [hld_surv]
       rw [Bool.or_eq_true] at hor
       rcases hor with hany | hldEq
       · rw [List.any_eq_true] at hany
@@ -2784,11 +2838,11 @@ theorem checkEntails_sound {ρ₁₀ ρ₁ ρ₂ : Env} {mem : X86.Memory} {ctx 
         obtain ⟨va0, vv0, hva0, hvv0, hld0⟩ := hmemEq0 m0 hm0
         have hva_eq := exprEquivFacts_sound hfacts haEq hva0 ha1
         have hvv_eq := exprEquivFacts_sound hfacts hvEq hvv0 hv1
-        rw [← hs0, ← hwEq, ← hva_eq, ← hvv_eq]
+        rw [← hwEq, ← hva_eq, ← hvv_eq]
         exact hld0
       · rw [beq_iff_eq] at hldEq
         rw [hldEq] at hv1
-        simp only [SymExpr.eval, Option.bind_eq_bind, ha1, Option.bind_some, hs0] at hv1
+        simp only [SymExpr.eval, Option.bind_eq_bind, ha1, Option.bind_some] at hv1
         exact hv1
     rw [SymExpr.eval_isMemFree (snaps2 := fun _ => emptyMem) hmf_m.1] at hva
     rw [SymExpr.eval_isMemFree (snaps2 := fun _ => emptyMem) hmf_m.2] at hvv

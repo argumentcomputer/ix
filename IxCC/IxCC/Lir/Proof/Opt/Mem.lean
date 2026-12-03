@@ -836,4 +836,127 @@ theorem SnapTable.intern_sound {ρ : Env} {ctx : Word} {mem₀ m : X86.Memory}
           have ⟨ha, hv⟩ := hlt_ws wr hwr
           exact ⟨SymExpr.snapsLt_mono hle ha, SymExpr.snapsLt_mono hle hv⟩
 
+/-! ## Symbolic address disjointness and `memFactSurvives` soundness -/
+
+private theorem splitAddrOff_eval {ρ : Env} {ctx : Word} {snaps : MemSnaps}
+    {a : SymExpr} {va : Word} (ha : a.eval ρ ctx snaps = some va) :
+    ∃ vb, (splitAddrOff a).1.eval ρ ctx snaps = some vb ∧
+      va = vb + UInt64.ofNat (splitAddrOff a).2 ∧ (splitAddrOff a).2 < 2 ^ 31 := by
+  unfold splitAddrOff
+  split
+  · rename_i b d
+    split
+    · rename_i hd
+      simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff,
+        Option.some.injEq, Lir.BinOp.eval, X86.Encode.truncate64] at ha
+      obtain ⟨vb, hb, _, rfl, rfl⟩ := ha
+      refine ⟨vb, hb, ?_, hd⟩
+      rw [UInt64.ofNat_toNat]
+    · exact ⟨va, ha, by simp, by simp⟩
+  · exact ⟨va, ha, by simp, by simp⟩
+
+private theorem add_offset_ne_of_nat_ne {b : Word} {k1 k2 : Nat}
+    (hk1 : k1 < 2 ^ 64) (hk2 : k2 < 2 ^ 64) (hne : k1 ≠ k2) :
+    b + UInt64.ofNat k1 ≠ b + UInt64.ofNat k2 := by
+  intro heq
+  have hsub := congrArg (fun x => x - b) heq
+  have cancel : ∀ x : Word, b + x - b = x := fun x => by
+    apply UInt64.toNat_inj.mp
+    have hb : b.toNat < 2 ^ 64 := b.toNat_lt_size
+    have hx : x.toNat < 2 ^ 64 := x.toNat_lt_size
+    rw [UInt64.add_comm b x, UInt64.toNat_sub, UInt64.toNat_add, Nat.add_mod_mod]
+    have hsum : 2 ^ 64 - b.toNat + (x.toNat + b.toNat) = x.toNat + 2 ^ 64 := by omega
+    rw [hsum, Nat.add_mod_right, Nat.mod_eq_of_lt hx]
+  rw [cancel, cancel] at hsub
+  have hn := congrArg UInt64.toNat hsub
+  rw [UInt64.toNat_ofNat', UInt64.toNat_ofNat', Nat.mod_eq_of_lt hk1, Nat.mod_eq_of_lt hk2] at hn
+  exact hne hn
+
+theorem symAddrDisjoint_bytes {ρ : Env} {ctx : Word} {snaps : MemSnaps} {facts : List PFact}
+    {w1 w2 : Width} {a1 a2 : SymExpr} {va1 va2 : Word}
+    (hfacts : FactsHold ρ ctx snaps facts)
+    (hdisj : symAddrDisjoint facts w1 a1 w2 a2 = true)
+    (h1 : a1.eval ρ ctx snaps = some va1) (h2 : a2.eval ρ ctx snaps = some va2) :
+    BytesDisjoint va1 w1.bytes va2 w2.bytes := by
+  have hs1 := splitAddrOff_eval h1
+  have hs2 := splitAddrOff_eval h2
+  unfold symAddrDisjoint at hdisj
+  generalize hsp1 : splitAddrOff a1 = p1 at hs1 hdisj
+  generalize hsp2 : splitAddrOff a2 = p2 at hs2 hdisj
+  rcases p1 with ⟨b1, d1⟩; rcases p2 with ⟨b2, d2⟩
+  dsimp only at hs1 hs2 hdisj
+  obtain ⟨vb1, hb1, rfl, hd1⟩ := hs1
+  obtain ⟨vb2, hb2, rfl, hd2⟩ := hs2
+  have hw1 := width_bytes_le_8 w1
+  have hw2 := width_bytes_le_8 w2
+  split at hdisj
+  · rename_i hbeq
+    have hbe : b1 = b2 := by simpa using hbeq
+    subst hbe
+    rw [hb1] at hb2; cases hb2
+    simp only [decide_eq_true_eq] at hdisj
+    intro i hi j hj
+    rw [UInt64.add_assoc, UInt64.add_assoc, ← UInt64.ofNat_add, ← UInt64.ofNat_add]
+    exact add_offset_ne_of_nat_ne (by omega) (by omega) (by omega)
+  · split at hdisj
+    · rename_i hrange
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hrange
+      split at hdisj
+      · cases hdisj
+      · rename_i idx hidx
+        simp only [decide_eq_true_eq] at hdisj
+        -- Extract `vb2 = vb1 + vidx` with `idx.eval = some vidx`
+        have hvb2 : ∃ vidx, idx.eval ρ ctx snaps = some vidx ∧ vb2 = vb1 + vidx := by
+          cases b2 with
+          | bin o w x y =>
+              cases o <;> cases w <;> try simp at hidx
+              simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff,
+                Option.some.injEq, Lir.BinOp.eval, X86.Encode.truncate64] at hb2
+              obtain ⟨vx, hx, vy, hy, rfl⟩ := hb2
+              by_cases hxb : x = b1
+              · simp only [hxb, ↓reduceIte, Option.some.injEq] at hidx
+                subst hxb; subst hidx
+                rw [hb1] at hx; cases hx
+                exact ⟨vy, hy, rfl⟩
+              · simp only [hxb, ↓reduceIte] at hidx
+                by_cases hyb : y = b1
+                · simp only [hyb, ↓reduceIte, Option.some.injEq] at hidx
+                  subst hyb; subst hidx
+                  rw [hb1] at hy; cases hy
+                  exact ⟨vx, hx, UInt64.add_comm vx vb1⟩
+                · simp [hyb] at hidx
+          | _ => simp at hidx
+        obtain ⟨vidx, hvidx, rfl⟩ := hvb2
+        have hri := (rangeOfCore_sound hfacts 3 hvidx).2
+        intro i hi j hj
+        have h1eq : vb1 + UInt64.ofNat d1 + UInt64.ofNat i = vb1 + UInt64.ofNat (d1 + i) := by
+          rw [UInt64.add_assoc, ← UInt64.ofNat_add]
+        have h2eq : vb1 + vidx + UInt64.ofNat d2 + UInt64.ofNat j =
+            vb1 + UInt64.ofNat (vidx.toNat + d2 + j) := by
+          rw [UInt64.add_assoc, UInt64.add_assoc, UInt64.ofNat_add, UInt64.ofNat_add,
+            UInt64.ofNat_toNat, UInt64.add_assoc]
+        rw [h1eq, h2eq]
+        exact add_offset_ne_of_nat_ne (by omega) (by omega) (by omega)
+    · cases hdisj
+
+theorem memFactSurvives_loadWord {ρ : Env} {ctx : Word} {snaps : MemSnaps} {facts : List PFact}
+    {mem₀ mem₁ : X86.Memory} {sm : SymMem} {w : Width} {addr : SymExpr} {va : Word}
+    (hfacts : FactsHold ρ ctx snaps facts)
+    (hsurv : memFactSurvives facts sm w addr = true)
+    (haddr : addr.eval ρ ctx snaps = some va)
+    (hap : applyWrites ρ ctx snaps mem₀ sm = some mem₁) :
+    loadWord mem₁ w .zero va = loadWord mem₀ w .zero va := by
+  induction sm generalizing mem₁ with
+  | nil =>
+      simp only [applyWrites, Option.some.injEq] at hap; subst hap; rfl
+  | cons wr rest ih =>
+      unfold memFactSurvives at hsurv
+      simp only [List.all_cons, Bool.and_eq_true] at hsurv
+      obtain ⟨hd, hrest⟩ := hsurv
+      simp only [applyWrites, Option.bind_eq_bind, Option.bind_eq_some_iff] at hap
+      obtain ⟨mRest, hmRest, wa, hwa, wv, hwv, hwr⟩ := hap
+      have hdisj := symAddrDisjoint_bytes hfacts hd haddr hwa
+      cases hwr
+      rw [loadWord_write_disjoint mRest hdisj, ih hrest hmRest]
+
 end IxCC.Lir.Opt

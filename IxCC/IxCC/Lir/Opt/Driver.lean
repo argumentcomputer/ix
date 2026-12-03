@@ -47,13 +47,16 @@ def optimize (p : Program) : Program :=
   { p with funcs := p.funcs.map optimizeFunc }
 
 /-- Maximum block count for local SSA optimization (`gvnFunc → licmFunc → gvnFunc`),
-keeping giant generated pattern-match functions (`boyer`'s 10,075-block `f8`) O(1) while
-optimizing all hot loops and standard functions (`rbmap` 927, `knuth-bendix` 911, `rbmap_fbip` 484). -/
-def maxLocalOptBlocks : Nat := 1500
+keeping giant generated pattern-match / table-builder functions O(1) while optimizing
+hot loops and large functions up to 1,000 blocks. -/
+def maxLocalOptBlocks : Nat := 1000
 
-/-- Skip trivial 0-block or empty-body 1-block stubs (such as pruned RC runtime stubs). -/
+/-- Skip trivial 0-block or empty-body 1-block stubs (such as pruned RC runtime stubs), as well
+as huge 0-arg startup CAF initializers (> 400 blocks, e.g. 256-entry S-box table builders) that
+run once at startup. -/
 def isTrivialStub (F : Func) : Bool :=
-  F.blocks.size == 0 || (F.blocks.size == 1 && F.blocks[0]!.body.isEmpty)
+  F.blocks.size == 0 || (F.blocks.size == 1 && F.blocks[0]!.body.isEmpty) ||
+  (F.params.isEmpty && F.blocks.size > 400)
 
 /-- Single-function well-formedness check (`O(|F|)` instead of whole-program `Program.check`).
 Sound whenever `p.wellFormed` held before updating function `fi` with an interface-preserving body. -/
@@ -110,7 +113,7 @@ def runLocalAt (p : Program) (fi : FunId) : Program :=
 /-! ## Bounded structural pass drivers -/
 
 /-- Fuel bounds for structural optimization passes. -/
-def versionOddFuncFuel : Nat := 8
+def versionOddFuncFuel : Nat := 16
 def mergeJumpFuel : Nat := 128
 def mergeJumpPassFuel : Nat := 96
 def tailInlineFuel : Nat := 4
@@ -197,14 +200,23 @@ def mergeJumpFuncLoop : Nat → Program → FunId → Program
               | none => p
               | some p1 => mergeJumpFuncLoop fuel p1 fi
 
-/-- Coalesce forward jump chains in function `fi`, prune newly dead stubs via `runLocalAt`,
-and gate on `checkFuncWf`. `O(|F|)` on all untouched functions. -/
+/-- Split critical edges in function `fi` only (preserving exact clock and interface). -/
+def splitCriticalEdgesAt (p : Program) (fi : FunId) : Program :=
+  match p.funcs[fi]? with
+  | none => p
+  | some F => { p with funcs := p.funcs.set! fi F.splitCriticalEdges }
+
+/-- Coalesce forward jump chains (and thread constant args into empty forward `.br` blocks)
+in function `fi`, split any temporary critical edges, fold newly exposed branches/bounds-checks
+via `runLocalAt`, coalesce newly sole-pred blocks, and gate on `checkFuncWf`. `O(|F|)` on all
+untouched functions. -/
 def mergeJumpAt (p : Program) (fi : FunId) : Program :=
   let q0 := mergeJumpFuncLoop mergeJumpFuel p fi
   if q0 == p then p
   else
-    let q1 := runLocalAt q0 fi
-    if checkFuncWf q1 fi then q1 else p
+    let q1 := if checkFuncWf q0 fi then q0 else splitCriticalEdgesAt q0 fi
+    let q2 := runLocalAt q1 fi
+    if checkFuncWf q2 fi then q2 else p
 
 /-- Coalesce forward jump chains across small functions (`≤ 256` blocks) to eliminate `jmp +0`
 hops left by branch folding and RC inlining. -/

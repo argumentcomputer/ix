@@ -204,7 +204,10 @@ private theorem simpCodeFV_spec (P : Program) (cenv : Src.NatMap CtorInfo) :
         refine ⟨rfl, fun x => ?_⟩
         simp only [usesVar, rhsUsesVar, argUsesVar, contains_addArgsSet, contains_leaf, Bool.or_false]
         by_cases hx : x = 0 <;> simp [hx]
-      | ctor _ _ | proj _ _ _ =>
+      | ctor _ _ =>
+        refine ⟨rfl, fun x => ?_⟩
+        simp only [usesVar, contains_addArgsSet, contains_leaf, Bool.or_false]
+      | proj _ _ _ =>
         refine ⟨rfl, fun x => ?_⟩
         simp only [usesVar, contains_addArgsSet, contains_leaf, Bool.or_false]
   | .trap => ⟨rfl, fun _ => rfl⟩
@@ -843,6 +846,7 @@ private theorem eval_matchSimple (P : Program) (k : Nat) {ρ : Env} {ps : List V
     (hm : matchSimple ps c = some sb) :
     match sb with
     | .prim op pargs => eval P k (bindAll .leaf ps vs) [] c = evalRhs P ρ (.prim op (substArgs (zipParams ps as) pargs))
+    | .ctor ci cargs => eval P k (bindAll .leaf ps vs) [] c = evalRhs P ρ (.ctor ci (substArgs (zipParams ps as) cargs))
     | .tcall h targs => eval P k (bindAll .leaf ps vs) [] c =
         match evalArgs ρ (substArgs (zipParams ps as) targs) with
         | some vs' => evalCall P k h vs'
@@ -876,6 +880,26 @@ private theorem eval_matchSimple (P : Program) (k : Nat) {ρ : Env} {ps : List V
           · cases hm
         | lit _ | erased => simp [matchSimple] at hm
       | _ => simp [matchSimple] at hm
+    | ctor ci cargs =>
+      cases body with
+      | ret a =>
+        cases a with
+        | var r' =>
+          simp only [matchSimple] at hm
+          split at hm
+          · rename_i hcond
+            cases hm
+            simp only [Bool.and_eq_true, beq_iff_eq] at hcond
+            obtain ⟨rfl, hvars⟩ := hcond
+            simp only [eval, evalRhs, bindAll_evalArgs_subst hev hlen hdist hvars]
+            cases evalArgs ρ (substArgs (zipParams ps as) cargs) with
+            | none => rfl
+            | some cvs =>
+              by_cases hlen' : cvs.length = ci.arity <;>
+                simp [hlen', Arg.eval, nm_get?_insert_self, Result.ofOption]
+          · cases hm
+        | lit _ | erased => simp [matchSimple] at hm
+      | _ => simp [matchSimple] at hm
     | _ => simp [matchSimple] at hm
   | tcall h targs =>
     simp only [matchSimple] at hm
@@ -898,6 +922,7 @@ private theorem stepCall_spec (P : Program) {cenv : Src.NatMap CtorInfo} {ρ : E
     ∀ k,
       match rhs' with
       | .prim op pargs => evalCall P (k + 1) g vs = evalRhs P ρ (.prim op pargs)
+      | .ctor ci cargs => evalCall P (k + 1) g vs = evalRhs P ρ (.ctor ci cargs)
       | .arg a' => evalCall P (k + 1) g vs = evalRhs P ρ (.arg a')
       | .call h as' => evalCall P (k + 1) g vs =
           match evalArgs ρ as' with
@@ -926,6 +951,7 @@ private theorem stepCall_spec (P : Program) {cenv : Src.NatMap CtorInfo} {ρ : E
         have hspec := eval_matchSimple P k hev hlen hdist hms
         cases sb with
         | prim op pargs => cases hstep; rw [hcallEq]; exact hspec
+        | ctor ci cargs => cases hstep; rw [hcallEq]; exact hspec
         | tcall h targs => cases hstep; rw [hcallEq]; exact hspec
         | ret a => cases hstep; rw [hcallEq]; exact hspec
       | none =>
@@ -991,6 +1017,7 @@ private theorem stepCall_spec (P : Program) {cenv : Src.NatMap CtorInfo} {ρ : E
                           rw [hcallEq, hcaseEq]
                           cases sb with
                           | prim op pargs => cases hstep; exact hspec
+                          | ctor ci' cargs => cases hstep; exact hspec
                           | tcall h targs => cases hstep; exact hspec
                           | ret a => cases hstep; exact hspec
                     · cases hstep
@@ -1016,6 +1043,7 @@ private theorem simplifyCall_spec (P : Program) {cenv : Src.NatMap CtorInfo} {ρ
           evalCall P (k + d) g vs = .stuck ∨
           match rhs' with
           | .prim op pargs => evalCall P (k + d) g vs = evalRhs P ρ (.prim op pargs)
+          | .ctor ci cargs => evalCall P (k + d) g vs = evalRhs P ρ (.ctor ci cargs)
           | .arg a' => evalCall P (k + d) g vs = evalRhs P ρ (.arg a')
           | .call h as' => evalCall P (k + d) g vs =
               match evalArgs ρ as' with
@@ -1073,7 +1101,11 @@ private theorem simplifyCall_spec (P : Program) {cenv : Src.NatMap CtorInfo} {ρ
         exact ⟨1, by omega, by omega,
           fun k hk => by cases k with | zero => exact evalCall_zero_timeout_or_stuck P g vs | succ _ => omega,
           fun k => Or.inr (hs1 k)⟩
-      | ctor _ _ => exact False.elim (hs1 0)
+      | ctor ci cargs =>
+        cases hsimp
+        exact ⟨1, by omega, by omega,
+          fun k hk => by cases k with | zero => exact evalCall_zero_timeout_or_stuck P g vs | succ _ => omega,
+          fun k => Or.inr (hs1 k)⟩
       | proj _ _ _ => exact False.elim (hs1 0)
 
 /-! ## Droppable RHS and resource-freedom helpers -/
@@ -1540,7 +1572,19 @@ private theorem eval_forward_step (P : Program) (k : Nat)
                       (fun hcn => evalCall_refines_mono (run P) (by omega) (hCallLe (k - d) (by omega) h vs' hcn) hcn)
                       (fun v _ hbn => ih (cenv.erase x) body (ρ.insert x v) J₁ J₂ hbodySz
                         (cenvOk_erase hcenv x v) hJ hbn)
-                | ctor _ _ => exact False.elim hspec
+                | ctor ci cargs =>
+                  dsimp only at hspec; rw [hspec] at hnt ⊢
+                  by_cases hdrop : (isDroppableRhs (.ctor ci cargs) && !usesVar x (simpCode P (cenv.insert x ci) body)) = true
+                  · simp only [hdrop, ↓reduceIte]
+                    simp only [Bool.and_eq_true, Bool.not_eq_true'] at hdrop
+                    exact refines_drop_rhs P k ρ J₁ J₂ x (.ctor ci cargs) body _ hdrop.1 hdrop.2
+                      (fun v hok hbn => ih (cenv.insert x ci) body (ρ.insert x v) J₁ J₂ hbodySz
+                        (hCtorNext ci cargs v hok) hJ hbn) hnt
+                  · simp only [hdrop, Bool.false_eq_true, ↓reduceIte, eval, evalRhs_run]
+                    exact refines_of_ne_timeout_bind hnt
+                      (fun _ => Result.Refines.refl (fun _ => rfl))
+                      (fun v hok hbn => ih (cenv.insert x ci) body (ρ.insert x v) J₁ J₂ hbodySz
+                        (hCtorNext ci cargs v hok) hJ hbn)
                 | proj _ _ _ => exact False.elim hspec
             · rw [hst]; exact .stuck
       | ctor ci as =>
@@ -1727,7 +1771,9 @@ private theorem eval_forward_step (P : Program) (k : Nat)
                 | trap => exact .trap
                 | timeout => exact .timeout
                 | resource f => exact .resource f
-              | ctor _ _ => exact False.elim hspec
+              | ctor _ _ =>
+                simp only [eval, hev]
+                exact hCallLe k (Nat.le_refl k) g vs hnt
               | proj _ _ _ => exact False.elim hspec
           · simp only [eval, hev, hst]; exact .stuck
     | trap => simp only [simpCode, eval]; exact .trap
@@ -2115,7 +2161,21 @@ private theorem eval_not_timeout_step (P : Program) (k : Nat)
                           | resource f =>
                             exact absurd htc ((eval_and_call_ne_resource (run P) f (s - d)).1 h vs')
                       · simp [evalCall, hf, hlen]
-              | ctor _ _ => exact False.elim hspec
+              | ctor ci cargs =>
+                dsimp only at hspec; rw [hspec]
+                by_cases hdrop : (isDroppableRhs (.ctor ci cargs) && !usesVar x (simpCode P (cenv.insert x ci) body)) = true
+                · simp only [hdrop, ↓reduceIte] at hnt
+                  simp only [Bool.and_eq_true, Bool.not_eq_true'] at hdrop
+                  exact hDropHelp (.ctor ci cargs) (cenv.insert x ci) hdrop.1 hdrop.2 (hCtorNext ci cargs) hnt
+                · simp only [hdrop, Bool.false_eq_true, ↓reduceIte, eval, evalRhs_run] at hnt
+                  cases hpr : evalRhs P ρ (.ctor ci cargs) with
+                  | ok v =>
+                    rw [hpr] at hnt
+                    exact eval_ne_timeout_mono P (ρ.insert x v) J₁ body hsBodyLe
+                      (ih (cenv.insert x ci) body (ρ.insert x v) J₁ J₂ hbodySz
+                        (hCtorNext ci cargs v hpr) hJ hbodyBm hJb hnt)
+                  | stuck | trap | resource _ => intro hc; cases hc
+                  | timeout => rw [hpr] at hnt; exact absurd rfl hnt
               | proj _ _ _ => exact False.elim hspec
       | ctor ci as =>
         simp only [simpCode] at hnt
@@ -2427,7 +2487,13 @@ private theorem eval_not_timeout_step (P : Program) (k : Nat)
               cases hpr : evalRhs P ρ (.prim op pargs) with
               | timeout => rw [hpr] at hnt; exact absurd rfl hnt
               | _ => intro hc; cases hc
-            | ctor _ _ => exact False.elim hspec
+            | ctor ci cargs =>
+              dsimp only at hspec
+              rw [hspec]
+              simp only [evalRhs]
+              cases evalArgs ρ cargs with
+              | none => intro hc; cases hc
+              | some cvs => by_cases hlen : cvs.length = ci.arity <;> simp [hlen]
             | proj _ _ _ => exact False.elim hspec
     | trap => simp only [eval]; intro hc; cases hc
 

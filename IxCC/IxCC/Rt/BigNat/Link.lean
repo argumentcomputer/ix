@@ -138,11 +138,10 @@ def compactLimbsFunc : Lir.Func :=
         -- 4: lp == 0 (small / cmp exit): reset bump := mark and return 0
         { body := #[.store .w64 (ctxAt bumpOff) (.v 0)]
           term := .ret [.imm 0] },
-        -- 5: load bumpNow; check lp >= mark
-        { body := #[.assign 3 (.load .w64 .zero (ctxAt bumpOff))]
-          term := .br .ult .w64 (.v 1) (.v 0) ⟨7, []⟩ ⟨6, []⟩ },
+        -- 5: reject odd immediates, load bumpNow, check lp >= mark
+        { term := .br .tnz .w64 (.v 1) (.imm 1) ⟨10, []⟩ ⟨24, []⟩ },
         -- 6: check lp < bumpNow
-        { term := .br .ult .w64 (.v 1) (.v 3) ⟨11, []⟩ ⟨7, []⟩ },
+        { term := .br .ult .w64 (.v 1) (.v 3) ⟨25, []⟩ ⟨7, []⟩ },
         -- 7: external lp (rodata / pre-existing input): reset bump := mark
         { body := #[.store .w64 (ctxAt bumpOff) (.v 0)]
           term := .br .eq .w64 (.v 2) (.imm 0) ⟨10, []⟩ ⟨8, []⟩ },
@@ -154,7 +153,7 @@ def compactLimbsFunc : Lir.Func :=
           term := .ret [.v 1] },
         -- 10: return lp unchanged
         { term := .ret [.v 1] },
-        -- 11: lp in [mark, bumpNow): load headerLow, size, cap; when `rcOut == immortalRc`,
+        -- 11: lp in [mark, bumpNow) with tagLimbArray: load headerLow, size, cap; when `rcOut == immortalRc`,
         -- tightly pack `cap := size` & `cls := 0` (`StaticArrayCell`, exact `24 + 8*size` bytes!)
         { body := #[
             .assign 5 (.load .w32 .zero (Rt.Rc.Procs.cellAddr 1 0)),
@@ -217,7 +216,13 @@ def compactLimbsFunc : Lir.Func :=
             .store .w64 (Rt.Rc.Procs.cellAddr 0 8) (.v 6),
             .store .w64 (Rt.Rc.Procs.cellAddr 0 16) (.v 22),
             .store .w64 (ctxAt bumpOff) (.v 8)]
-          term := .ret [.v 0] } ] }
+          term := .ret [.v 0] },
+        -- 24: load bumpNow; check lp >= mark
+        { body := #[.assign 3 (.load .w64 .zero (ctxAt bumpOff))]
+          term := .br .ult .w64 (.v 1) (.v 0) ⟨7, []⟩ ⟨6, []⟩ },
+        -- 25: lp in [mark, bumpNow): verify tag == tagLimbArray (fail-safe for any non-LimbArray cell!)
+        { body := #[.assign 23 (.load .w16 .zero (Rt.Rc.Procs.cellAddr 1 2))]
+          term := .br .eq .w64 (.v 23) (.imm (UInt64.ofNat bigNatTag)) ⟨11, []⟩ ⟨13, []⟩ } ] }
 
 def bumpAllocCell (ptr : VReg) (nobj tag : Nat) (field : Lir.Arg) : M Unit := do
   assign ptr (.load .w64 .zero (ctxAt bumpOff))
@@ -501,17 +506,1483 @@ def mkOfDecimalWrapper (lib : CompiledBigNatLib) (name : String) (callee : FunId
     emitSlowNatToNatVal lib.smallTag lib.smallFieldRep res sn
     close (.ret (.v res))
 
-/-! ## Linking the 16 Core `BigNatProcs` Wrappers into a Program -/
+/-! ## Fast Direct `NatVal` LIR Kernels (1-Limb, Linear, Comparisons, Bitwise, Shifts) -/
 
-/-- Exact number of ABI wrapper procedures emitted for the 16 core `Nat` primitives
-(`add, sub, pred, mul, div, mod, powSlow, gcdSlow, beq, ble, blt, land, lor, xor, shl, shr`). -/
-def coreWrapperCount : Nat := 16
+/-- Bump-allocate a tightly-packed 32-byte canonical 1-limb immortal `LimbArray` cell
+`[staticHeader 0 tagLimbArray, 1, 1, w]` (fails `.heap` only, zero `.fail .natOverflow`). -/
+def emitBumpLimbCell1 (out : VReg) (w : Lir.Arg) : M Unit := do
+  assign out (.load .w64 .zero (ctxAt bumpOff))
+  let e ← freshReg
+  let lim ← temp (.load .w64 .zero (ctxAt limitOff))
+  let ok1 ← newLabel
+  let ok2 ← newLabel
+  let fail1 ← newLabel
+  let fail2 ← newLabel
+  close (.brOvf .addC e (.v out) (.imm 32) (loc ok1) (loc fail1))
+  put fail1 { term := .fail .heap, cold := true }
+  openAt ok1
+  close (.br .ule (.v e) lim (loc ok2) (loc fail2))
+  put fail2 { term := .fail .heap, cold := true }
+  openAt ok2
+  emit (.store .w64 (ctxAt bumpOff) (.v e))
+  let hdr ← temp (.arg (.imm (X86.ELFRodata.staticHeader 0 X86.ELFRodata.tagLimbArray)))
+  emit (.store .w64 (mem out 0) hdr)
+  emit (.store .w64 (mem out 8) (.imm 1))
+  emit (.store .w64 (mem out 16) (.imm 1))
+  emit (.store .w64 (mem out 24) w)
 
-/-- Build the 16 ABI wrapper procedures at `wrapBase ..< wrapBase + 16`, targeting the
-relocated `lib` starting at `libBase`, plus the populated `BigNatProcs` table pointing
-`pow` to `natPowId` (`Rt.Procs.natPowBig (wrapBase + 6)`) and `gcd` to `natGcdId`
-(`Rt.Procs.natGcdBig (wrapBase + 7)`). Every wrapper uniformly compacts scratch allocated
-during the slow-path call via `rt_bignat_compact_limbs` (when present in `lib`). -/
+/-- Bump-allocate a tightly-packed 40-byte canonical 2-limb immortal `LimbArray` cell
+`[staticHeader 0 tagLimbArray, 2, 2, lo, hi]` (fails `.heap` only, zero `.fail .natOverflow`). -/
+def emitBumpLimbCell2 (out : VReg) (lo hi : Lir.Arg) : M Unit := do
+  assign out (.load .w64 .zero (ctxAt bumpOff))
+  let e ← freshReg
+  let lim ← temp (.load .w64 .zero (ctxAt limitOff))
+  let ok1 ← newLabel
+  let ok2 ← newLabel
+  let fail1 ← newLabel
+  let fail2 ← newLabel
+  close (.brOvf .addC e (.v out) (.imm 40) (loc ok1) (loc fail1))
+  put fail1 { term := .fail .heap, cold := true }
+  openAt ok1
+  close (.br .ule (.v e) lim (loc ok2) (loc fail2))
+  put fail2 { term := .fail .heap, cold := true }
+  openAt ok2
+  emit (.store .w64 (ctxAt bumpOff) (.v e))
+  let hdr ← temp (.arg (.imm (X86.ELFRodata.staticHeader 0 X86.ELFRodata.tagLimbArray)))
+  emit (.store .w64 (mem out 0) hdr)
+  emit (.store .w64 (mem out 8) (.imm 2))
+  emit (.store .w64 (mem out 16) (.imm 2))
+  emit (.store .w64 (mem out 24) lo)
+  emit (.store .w64 (mem out 32) hi)
+
+/-- Reserve bump-arena space for up to `nLimbs` limbs (`24 + 8 * nLimbs` bytes) at `out`,
+without committing `[ctx - 40]` yet (wrap-safe, `.fail .heap` on limit/overflow). -/
+def emitBumpLimbReserve (out nLimbs : VReg) : M Unit := do
+  let okLen ← newLabel
+  let failLen ← newLabel
+  close (.br .ule (.v nLimbs) (.imm 0x3fffffd) (loc okLen) (loc failLen))
+  put failLen { term := .fail .heap, cold := true }
+  openAt okLen
+  assign out (.load .w64 .zero (ctxAt bumpOff))
+  let lim ← temp (.load .w64 .zero (ctxAt limitOff))
+  let sh ← bin .shl (.v nLimbs) (.imm 3)
+  let bytes ← bin .add sh (.imm 24)
+  let endPtr ← freshReg
+  let okAdd ← newLabel
+  let failAdd ← newLabel
+  let okLim ← newLabel
+  let failLim ← newLabel
+  close (.brOvf .addC endPtr (.v out) bytes (loc okAdd) (loc failAdd))
+  put failAdd { term := .fail .heap, cold := true }
+  openAt okAdd
+  close (.br .ule (.v endPtr) lim (loc okLim) (loc failLim))
+  put failLim { term := .fail .heap, cold := true }
+  openAt okLim
+
+/-- Commit a tightly-packed immortal `LimbArray` cell of `finalSize` limbs at `out`
+(writing `staticHeader 0 tagLimbArray`, `size`, `cap`, and advancing `bump := out + 24 + 8*finalSize`). -/
+def emitCommitLimbCell (out finalSize : VReg) : M Unit := do
+  let hdr ← temp (.arg (.imm (X86.ELFRodata.staticHeader 0 X86.ELFRodata.tagLimbArray)))
+  emit (.store .w64 (mem out 0) hdr)
+  emit (.store .w64 (mem out 8) (.v finalSize))
+  emit (.store .w64 (mem out 16) (.v finalSize))
+  let newBump ← freshReg
+  assign newBump (.addr (limbElemAddr out finalSize 24))
+  emit (.store .w64 (ctxAt bumpOff) (.v newBump))
+
+/-- Finish a reserved limb buffer `out[0 ..< finalSize)`:
+* `finalSize == 0` → return tagged `0` (`1`, zero bytes committed);
+* `finalSize == 1 ∧ out[0] < 2^63` → return tagged `(out[0] <<< 1) ||| 1` (zero bytes committed);
+* otherwise → commit tightly-packed immortal cell at `out` and return `out`. -/
+def emitDemoteOrCommitRet (out finalSize : VReg) : M Unit := do
+  let zBlk ← newLabel
+  let nzBlk ← newLabel
+  let oneBlk ← newLabel
+  let commitBlk ← newLabel
+  let smallBlk ← newLabel
+  close (.br .eq (.v finalSize) (.imm 0) (loc zBlk) (loc nzBlk))
+  put zBlk { term := .ret (.imm 1) }
+  openAt nzBlk
+  close (.br .eq (.v finalSize) (.imm 1) (loc oneBlk) (loc commitBlk))
+  openAt oneBlk
+  let l0 ← freshReg
+  assign l0 (.load .w64 .zero (mem out 24))
+  close (.br .ugt (.v l0) (.imm 0x7fffffffffffffff) (loc commitBlk) (loc smallBlk))
+  openAt smallBlk
+  let rSmall ← temp (retag (.v l0))
+  close (.ret rSmall)
+  openAt commitBlk
+  emitCommitLimbCell out finalSize
+  close (.ret (.v out))
+
+/-- Trim trailing zero limbs from `out[0 ..< initLen)`, binding the normalized length to `outLen`. -/
+def emitNormalizeOutLen (out initLen outLen : VReg) : M Unit := do
+  let hdr ← newLabel
+  let chk ← newLabel
+  let decBlk ← newLabel
+  let doneBlk ← newLabel
+  let k ← freshReg
+  close (.jump ⟨.loc hdr, [.v initLen]⟩)
+  openAt hdr [k]
+  close (.br .eq (.v k) (.imm 0) (loc doneBlk) (loc chk))
+  openAt chk
+  let k1 ← freshReg
+  assign k1 (.bin .sub .w64 (.v k) (.imm 1))
+  let v ← freshReg
+  assign v (.load .w64 .zero (limbElemAddr out k1 24))
+  close (.br .eq (.v v) (.imm 0) (loc decBlk) (loc doneBlk))
+  openAt decBlk
+  close (.jump ⟨.loc hdr, [.v k1]⟩)
+  openAt doneBlk
+  assign outLen (.arg (.v k))
+
+/-- 4×-unrolled + 1×-tail limb copy `src[startIdx ..< n) → dst[startIdx ..< n)`. -/
+def emitCopyLimbs4 (dst src startIdx n : VReg) : M Unit := do
+  let hdr4 ← newLabel
+  let body4 ← newLabel
+  let hdr1 ← newLabel
+  let body1 ← newLabel
+  let doneBlk ← newLabel
+  let i4 ← freshReg
+  let i1 ← freshReg
+  close (.jump ⟨.loc hdr4, [.v startIdx]⟩)
+  openAt hdr4 [i4]
+  let iNext4 ← freshReg
+  assign iNext4 (.addr { base := some (.v i4), disp := 4 })
+  close (.br .ule (.v iNext4) (.v n) (loc body4) ⟨.loc hdr1, [.v i4]⟩)
+  openAt body4
+  let w0 ← freshReg; let w1 ← freshReg; let w2 ← freshReg; let w3 ← freshReg
+  assign w0 (.load .w64 .zero (limbElemAddr src i4 24))
+  assign w1 (.load .w64 .zero (limbElemAddr src i4 32))
+  assign w2 (.load .w64 .zero (limbElemAddr src i4 40))
+  assign w3 (.load .w64 .zero (limbElemAddr src i4 48))
+  emit (.store .w64 (limbElemAddr dst i4 24) (.v w0))
+  emit (.store .w64 (limbElemAddr dst i4 32) (.v w1))
+  emit (.store .w64 (limbElemAddr dst i4 40) (.v w2))
+  emit (.store .w64 (limbElemAddr dst i4 48) (.v w3))
+  close (.jump ⟨.loc hdr4, [.v iNext4]⟩)
+  openAt hdr1 [i1]
+  close (.br .ult (.v i1) (.v n) (loc body1) (loc doneBlk))
+  openAt body1
+  let w ← freshReg
+  assign w (.load .w64 .zero (limbElemAddr src i1 24))
+  emit (.store .w64 (limbElemAddr dst i1 24) (.v w))
+  let iNext1 ← freshReg
+  assign iNext1 (.addr { base := some (.v i1), disp := 1 })
+  close (.jump ⟨.loc hdr1, [.v iNext1]⟩)
+  openAt doneBlk
+
+/-- 4×-unrolled + 1×-tail zero-fill `dst[0 ..< n) := 0`. -/
+def emitZeroLimbs4 (dst n : VReg) : M Unit := do
+  let hdr4 ← newLabel
+  let body4 ← newLabel
+  let hdr1 ← newLabel
+  let body1 ← newLabel
+  let doneBlk ← newLabel
+  let i4 ← freshReg
+  let i1 ← freshReg
+  close (.jump ⟨.loc hdr4, [.imm 0]⟩)
+  openAt hdr4 [i4]
+  let iNext4 ← freshReg
+  assign iNext4 (.addr { base := some (.v i4), disp := 4 })
+  close (.br .ule (.v iNext4) (.v n) (loc body4) ⟨.loc hdr1, [.v i4]⟩)
+  openAt body4
+  emit (.store .w64 (limbElemAddr dst i4 24) (.imm 0))
+  emit (.store .w64 (limbElemAddr dst i4 32) (.imm 0))
+  emit (.store .w64 (limbElemAddr dst i4 40) (.imm 0))
+  emit (.store .w64 (limbElemAddr dst i4 48) (.imm 0))
+  close (.jump ⟨.loc hdr4, [.v iNext4]⟩)
+  openAt hdr1 [i1]
+  close (.br .ult (.v i1) (.v n) (loc body1) (loc doneBlk))
+  openAt body1
+  emit (.store .w64 (limbElemAddr dst i1 24) (.imm 0))
+  let iNext1 ← freshReg
+  assign iNext1 (.addr { base := some (.v i1), disp := 1 })
+  close (.jump ⟨.loc hdr1, [.v iNext1]⟩)
+  openAt doneBlk
+
+/-- Standard `SlowNat` binary fallback + scratch compaction (used by fast wrappers for
+general multi-limb cases such as `big * big`, multi-limb `big / big`, `big % big`). -/
+def emitBinSlowFallback (lib : CompiledBigNatLib) (callee : FunId)
+    (compactId? : Option FunId) (a b : VReg) : M Unit := do
+  let mark ← freshReg
+  let sa ← freshReg
+  let sb ← freshReg
+  let sn ← freshReg
+  let res ← freshReg
+  assign mark (.load .w64 .zero (ctxAt bumpOff))
+  emitNatValToSlowNat lib.smallTag lib.bigTag lib.smallFieldRep sa a
+  emitNatValToSlowNat lib.smallTag lib.bigTag lib.smallFieldRep sb b
+  emit (.call [sn] callee [.v sa, .v sb])
+  emitSlowNatToNatValCompact lib.smallTag lib.smallFieldRep compactId? mark res sn
+  close (.ret (.v res))
+
+/-- Standard `Option SlowNat` binary fallback + scratch compaction. -/
+def emitOptBinSlowFallback (lib : CompiledBigNatLib) (callee : FunId)
+    (compactId? : Option FunId) (a b : VReg) : M Unit := do
+  let mark ← freshReg
+  let sa ← freshReg
+  let sb ← freshReg
+  let opt ← freshReg
+  assign mark (.load .w64 .zero (ctxAt bumpOff))
+  emitNatValToSlowNat lib.smallTag lib.bigTag lib.smallFieldRep sa a
+  emitNatValToSlowNat lib.smallTag lib.bigTag lib.smallFieldRep sb b
+  emit (.call [opt] callee [.v sa, .v sb])
+  let noneBlk ← newLabel
+  let someBlk ← newLabel
+  close (.br .eq (.v opt) (.imm (ctor0Word lib.optNoneTag)) (loc noneBlk) (loc someBlk))
+  put noneBlk { term := .fail .heap, cold := true }
+  openAt someBlk
+  let sn ← freshReg
+  assign sn (.load .w64 .zero (mem opt (fieldOffset 0)))
+  let res ← freshReg
+  emitSlowNatToNatValCompact lib.smallTag lib.smallFieldRep compactId? mark res sn
+  close (.ret (.v res))
+
+/-- Fast general `rt_bignat_mul` wrapper:
+* `small * small`: single `mulWide64` → tagged / 1-limb / 2-limb cell (zero `SlowNat`/compaction);
+* `big * small` / `small * big` (**Knuth TAOCP §4.3.1 `mul1`**): O(1) for `0`/`1`, else
+  4×-unrolled zero-bounds-check `mulAddCarry64` loop directly into tightly-packed bump cell;
+* `big * big`: falls through to compiled `Entry.mul` (schoolbook/Karatsuba/Toom-3/squaring). -/
+def mkFastMulWrapper (lib : CompiledBigNatLib) (name : String) (callee : FunId)
+    (conv : Lir.Conv := .internal) (compactId? : Option FunId := none) : Except Error Lir.Func :=
+  buildWrapperFunc name [0, 1] 2 conv do
+    let aSmallBlk ← newLabel
+    let aBigBlk ← newLabel
+    let ssBlk ← newLabel
+    let mul1Entry ← newLabel
+    let bbBlk ← newLabel
+    let bigPtr ← freshReg
+    let scalar ← freshReg
+    close (.br .tz (.v 0) (.imm 1) (loc aBigBlk) (loc aSmallBlk))
+    -- a is odd (small)
+    openAt aSmallBlk
+    let va ← bin .shr (.v 0) (.imm 1)
+    close (.br .tz (.v 1) (.imm 1) ⟨.loc mul1Entry, [.v 1, va]⟩ (loc ssBlk))
+    -- a is even (big)
+    openAt aBigBlk
+    let bSmallBlk ← newLabel
+    close (.br .tz (.v 1) (.imm 1) (loc bbBlk) (loc bSmallBlk))
+    openAt bSmallBlk
+    let vb ← bin .shr (.v 1) (.imm 1)
+    close (.jump ⟨.loc mul1Entry, [.v 0, vb]⟩)
+    -- small * small
+    openAt ssBlk
+    let vb2 ← bin .shr (.v 1) (.imm 1)
+    let lo ← freshReg; let hi ← freshReg
+    emit (.limb lo hi (.mulWide64 va vb2))
+    let hiZeroBlk ← newLabel; let hiNzBlk ← newLabel
+    close (.br .eq (.v hi) (.imm 0) (loc hiZeroBlk) (loc hiNzBlk))
+    openAt hiZeroBlk
+    let ssSmallBlk ← newLabel; let ssOneBlk ← newLabel
+    close (.br .ugt (.v lo) (.imm 0x7fffffffffffffff) (loc ssOneBlk) (loc ssSmallBlk))
+    openAt ssSmallBlk
+    let rTag ← temp (retag (.v lo))
+    close (.ret rTag)
+    openAt ssOneBlk
+    let p1 ← freshReg
+    emitBumpLimbCell1 p1 (.v lo)
+    close (.ret (.v p1))
+    openAt hiNzBlk
+    let p2 ← freshReg
+    emitBumpLimbCell2 p2 (.v lo) (.v hi)
+    close (.ret (.v p2))
+    -- 1-limb multiply: `bigPtr * scalar` (4×-unrolled `mulAddCarry64`)
+    openAt mul1Entry [bigPtr, scalar]
+    let zBlk ← newLabel; let nzBlk ← newLabel
+    let oneBlk ← newLabel; let ge2Blk ← newLabel
+    close (.br .eq (.v scalar) (.imm 0) (loc zBlk) (loc nzBlk))
+    put zBlk { term := .ret (.imm 1) }
+    openAt nzBlk
+    close (.br .eq (.v scalar) (.imm 1) (loc oneBlk) (loc ge2Blk))
+    put oneBlk { term := .ret (.v bigPtr) }
+    openAt ge2Blk
+    let n ← freshReg
+    assign n (.load .w64 .zero (mem bigPtr 8))
+    let nZeroBlk ← newLabel; let nPosBlk ← newLabel
+    close (.br .eq (.v n) (.imm 0) (loc nZeroBlk) (loc nPosBlk))
+    put nZeroBlk { term := .ret (.imm 1), cold := true }
+    openAt nPosBlk
+    let nPlus1 ← freshReg
+    assign nPlus1 (.addr { base := some (.v n), disp := 1 })
+    let out ← freshReg
+    emitBumpLimbReserve out nPlus1
+    let hdr4 ← newLabel; let body4 ← newLabel
+    let hdr1 ← newLabel; let body1 ← newLabel
+    let doneBlk ← newLabel
+    let i4 ← freshReg; let c4 ← freshReg
+    let i1 ← freshReg; let c1 ← freshReg
+    let cFin ← freshReg
+    close (.jump ⟨.loc hdr4, [.imm 0, .imm 0]⟩)
+    openAt hdr4 [i4, c4]
+    let iNext4 ← freshReg
+    assign iNext4 (.addr { base := some (.v i4), disp := 4 })
+    close (.br .ule (.v iNext4) (.v n) (loc body4) ⟨.loc hdr1, [.v i4, .v c4]⟩)
+    openAt body4
+    let a0 ← freshReg; let a1 ← freshReg; let a2 ← freshReg; let a3 ← freshReg
+    let q0 ← freshReg; let k1 ← freshReg
+    let q1 ← freshReg; let k2 ← freshReg
+    let q2 ← freshReg; let k3 ← freshReg
+    let q3 ← freshReg; let k4 ← freshReg
+    assign a0 (.load .w64 .zero (limbElemAddr bigPtr i4 24))
+    emit (.limb q0 k1 (.mulAddCarry64 (.v a0) (.v scalar) (.v c4) (.imm 0)))
+    emit (.store .w64 (limbElemAddr out i4 24) (.v q0))
+    assign a1 (.load .w64 .zero (limbElemAddr bigPtr i4 32))
+    emit (.limb q1 k2 (.mulAddCarry64 (.v a1) (.v scalar) (.v k1) (.imm 0)))
+    emit (.store .w64 (limbElemAddr out i4 32) (.v q1))
+    assign a2 (.load .w64 .zero (limbElemAddr bigPtr i4 40))
+    emit (.limb q2 k3 (.mulAddCarry64 (.v a2) (.v scalar) (.v k2) (.imm 0)))
+    emit (.store .w64 (limbElemAddr out i4 40) (.v q2))
+    assign a3 (.load .w64 .zero (limbElemAddr bigPtr i4 48))
+    emit (.limb q3 k4 (.mulAddCarry64 (.v a3) (.v scalar) (.v k3) (.imm 0)))
+    emit (.store .w64 (limbElemAddr out i4 48) (.v q3))
+    close (.jump ⟨.loc hdr4, [.v iNext4, .v k4]⟩)
+    openAt hdr1 [i1, c1]
+    close (.br .ult (.v i1) (.v n) (loc body1) ⟨.loc doneBlk, [.v c1]⟩)
+    openAt body1
+    let ai ← freshReg; let qi ← freshReg; let ci ← freshReg
+    assign ai (.load .w64 .zero (limbElemAddr bigPtr i1 24))
+    emit (.limb qi ci (.mulAddCarry64 (.v ai) (.v scalar) (.v c1) (.imm 0)))
+    emit (.store .w64 (limbElemAddr out i1 24) (.v qi))
+    let iNext1 ← freshReg
+    assign iNext1 (.addr { base := some (.v i1), disp := 1 })
+    close (.jump ⟨.loc hdr1, [.v iNext1, .v ci]⟩)
+    openAt doneBlk [cFin]
+    let cZeroBlk ← newLabel; let cNzBlk ← newLabel
+    close (.br .eq (.v cFin) (.imm 0) (loc cZeroBlk) (loc cNzBlk))
+    openAt cZeroBlk
+    emitCommitLimbCell out n
+    close (.ret (.v out))
+    openAt cNzBlk
+    emit (.store .w64 (limbElemAddr out n 24) (.v cFin))
+    emitCommitLimbCell out nPlus1
+    close (.ret (.v out))
+    -- big * big: delegate to compiled `Entry.mul` (schoolbook/Karatsuba/Toom-3/squaring)
+    openAt bbBlk
+    emitBinSlowFallback lib callee compactId? 0 1
+
+/-- Fast general `rt_bignat_add` wrapper: handles `small+small`, `big+small`/`small+big`,
+and `big+big` directly in LIR (zero `SlowNat` cells, zero `compactLimbsFunc`, zero second copy). -/
+def mkFastAddWrapper (name : String) (conv : Lir.Conv := .internal) : Except Error Lir.Func :=
+  buildWrapperFunc name [0, 1] 2 conv do
+    let aSmallBlk ← newLabel; let aBigBlk ← newLabel
+    let ssBlk ← newLabel; let bsEntry ← newLabel; let bbBlk ← newLabel
+    let bigPtr ← freshReg; let scalar ← freshReg
+    close (.br .tz (.v 0) (.imm 1) (loc aBigBlk) (loc aSmallBlk))
+    openAt aSmallBlk
+    let va ← bin .shr (.v 0) (.imm 1)
+    close (.br .tz (.v 1) (.imm 1) ⟨.loc bsEntry, [.v 1, va]⟩ (loc ssBlk))
+    openAt aBigBlk
+    let bSmallBlk ← newLabel
+    close (.br .tz (.v 1) (.imm 1) (loc bbBlk) (loc bSmallBlk))
+    openAt bSmallBlk
+    let vb ← bin .shr (.v 1) (.imm 1)
+    close (.jump ⟨.loc bsEntry, [.v 0, vb]⟩)
+    -- small + small
+    openAt ssBlk
+    let vb2 ← bin .shr (.v 1) (.imm 1)
+    let lo ← freshReg; let c ← freshReg
+    emit (.limb lo c (.addCarry64 va vb2 (.imm 0)))
+    let c0Blk ← newLabel; let c1Blk ← newLabel
+    close (.br .eq (.v c) (.imm 0) (loc c0Blk) (loc c1Blk))
+    openAt c0Blk
+    let smBlk ← newLabel; let bg1Blk ← newLabel
+    close (.br .ugt (.v lo) (.imm 0x7fffffffffffffff) (loc bg1Blk) (loc smBlk))
+    openAt smBlk
+    let rTag ← temp (retag (.v lo))
+    close (.ret rTag)
+    openAt bg1Blk
+    let p1 ← freshReg
+    emitBumpLimbCell1 p1 (.v lo)
+    close (.ret (.v p1))
+    openAt c1Blk
+    let p2 ← freshReg
+    emitBumpLimbCell2 p2 (.v lo) (.imm 1)
+    close (.ret (.v p2))
+    -- big + small
+    openAt bsEntry [bigPtr, scalar]
+    let zBlk ← newLabel; let nzBlk ← newLabel
+    close (.br .eq (.v scalar) (.imm 0) (loc zBlk) (loc nzBlk))
+    put zBlk { term := .ret (.v bigPtr) }
+    openAt nzBlk
+    let n ← freshReg
+    assign n (.load .w64 .zero (mem bigPtr 8))
+    let nPlus1 ← freshReg
+    assign nPlus1 (.addr { base := some (.v n), disp := 1 })
+    let out ← freshReg
+    emitBumpLimbReserve out nPlus1
+    let l0 ← freshReg; let s0 ← freshReg; let c0 ← freshReg
+    assign l0 (.load .w64 .zero (mem bigPtr 24))
+    emit (.limb s0 c0 (.addCarry64 (.v l0) (.v scalar) (.imm 0)))
+    emit (.store .w64 (mem out 24) (.v s0))
+    let propHdr ← newLabel; let propCheck ← newLabel; let propBody ← newLabel
+    let copyTail ← newLabel; let cOutBlk ← newLabel; let finNoC ← newLabel
+    let ip ← freshReg; let cp ← freshReg; let ic ← freshReg
+    close (.jump ⟨.loc propHdr, [.imm 1, .v c0]⟩)
+    openAt propHdr [ip, cp]
+    close (.br .eq (.v cp) (.imm 0) ⟨.loc copyTail, [.v ip]⟩ (loc propCheck))
+    openAt propCheck
+    close (.br .ult (.v ip) (.v n) (loc propBody) (loc cOutBlk))
+    openAt propBody
+    let li ← freshReg; let si ← freshReg; let ci ← freshReg
+    assign li (.load .w64 .zero (limbElemAddr bigPtr ip 24))
+    emit (.limb si ci (.addCarry64 (.v li) (.imm 0) (.imm 1)))
+    emit (.store .w64 (limbElemAddr out ip 24) (.v si))
+    let ip1 ← freshReg
+    assign ip1 (.addr { base := some (.v ip), disp := 1 })
+    close (.jump ⟨.loc propHdr, [.v ip1, .v ci]⟩)
+    openAt copyTail [ic]
+    emitCopyLimbs4 out bigPtr ic n
+    close (.jump (loc finNoC))
+    openAt finNoC
+    emitCommitLimbCell out n
+    close (.ret (.v out))
+    openAt cOutBlk
+    emit (.store .w64 (limbElemAddr out n 24) (.imm 1))
+    emitCommitLimbCell out nPlus1
+    close (.ret (.v out))
+    -- big + big (swap so longPtr has length nLong >= nShort)
+    openAt bbBlk
+    let na ← freshReg; let nb ← freshReg
+    assign na (.load .w64 .zero (mem 0 8))
+    assign nb (.load .w64 .zero (mem 1 8))
+    let bbJoin ← newLabel
+    let longPtr ← freshReg; let shortPtr ← freshReg
+    let nLong ← freshReg; let nShort ← freshReg
+    close (.br .uge (.v na) (.v nb)
+      ⟨.loc bbJoin, [.v 0, .v 1, .v na, .v nb]⟩
+      ⟨.loc bbJoin, [.v 1, .v 0, .v nb, .v na]⟩)
+    openAt bbJoin [longPtr, shortPtr, nLong, nShort]
+    let nLong1 ← freshReg
+    assign nLong1 (.addr { base := some (.v nLong), disp := 1 })
+    let outB ← freshReg
+    emitBumpLimbReserve outB nLong1
+    let hdr4 ← newLabel; let body4 ← newLabel
+    let hdr1 ← newLabel; let body1 ← newLabel
+    let tailProp ← newLabel; let tailChk ← newLabel; let tailStep ← newLabel
+    let tailCopy ← newLabel; let bbCOut ← newLabel; let bbNoC ← newLabel
+    let i4 ← freshReg; let c4 ← freshReg
+    let i1 ← freshReg; let c1 ← freshReg
+    let it ← freshReg; let ct ← freshReg; let ic2 ← freshReg
+    close (.jump ⟨.loc hdr4, [.imm 0, .imm 0]⟩)
+    openAt hdr4 [i4, c4]
+    let iN4 ← freshReg
+    assign iN4 (.addr { base := some (.v i4), disp := 4 })
+    close (.br .ule (.v iN4) (.v nShort) (loc body4) ⟨.loc hdr1, [.v i4, .v c4]⟩)
+    openAt body4
+    let u0 ← freshReg; let v0 ← freshReg; let r0 ← freshReg; let k1 ← freshReg
+    let u1 ← freshReg; let v1 ← freshReg; let r1 ← freshReg; let k2 ← freshReg
+    let u2 ← freshReg; let v2 ← freshReg; let r2 ← freshReg; let k3 ← freshReg
+    let u3 ← freshReg; let v3 ← freshReg; let r3 ← freshReg; let k4 ← freshReg
+    assign u0 (.load .w64 .zero (limbElemAddr longPtr i4 24))
+    assign v0 (.load .w64 .zero (limbElemAddr shortPtr i4 24))
+    emit (.limb r0 k1 (.addCarry64 (.v u0) (.v v0) (.v c4)))
+    emit (.store .w64 (limbElemAddr outB i4 24) (.v r0))
+    assign u1 (.load .w64 .zero (limbElemAddr longPtr i4 32))
+    assign v1 (.load .w64 .zero (limbElemAddr shortPtr i4 32))
+    emit (.limb r1 k2 (.addCarry64 (.v u1) (.v v1) (.v k1)))
+    emit (.store .w64 (limbElemAddr outB i4 32) (.v r1))
+    assign u2 (.load .w64 .zero (limbElemAddr longPtr i4 40))
+    assign v2 (.load .w64 .zero (limbElemAddr shortPtr i4 40))
+    emit (.limb r2 k3 (.addCarry64 (.v u2) (.v v2) (.v k2)))
+    emit (.store .w64 (limbElemAddr outB i4 40) (.v r2))
+    assign u3 (.load .w64 .zero (limbElemAddr longPtr i4 48))
+    assign v3 (.load .w64 .zero (limbElemAddr shortPtr i4 48))
+    emit (.limb r3 k4 (.addCarry64 (.v u3) (.v v3) (.v k3)))
+    emit (.store .w64 (limbElemAddr outB i4 48) (.v r3))
+    close (.jump ⟨.loc hdr4, [.v iN4, .v k4]⟩)
+    openAt hdr1 [i1, c1]
+    close (.br .ult (.v i1) (.v nShort) (loc body1) ⟨.loc tailProp, [.v i1, .v c1]⟩)
+    openAt body1
+    let ui ← freshReg; let vi ← freshReg; let ri ← freshReg; let ci ← freshReg
+    assign ui (.load .w64 .zero (limbElemAddr longPtr i1 24))
+    assign vi (.load .w64 .zero (limbElemAddr shortPtr i1 24))
+    emit (.limb ri ci (.addCarry64 (.v ui) (.v vi) (.v c1)))
+    emit (.store .w64 (limbElemAddr outB i1 24) (.v ri))
+    let iN1 ← freshReg
+    assign iN1 (.addr { base := some (.v i1), disp := 1 })
+    close (.jump ⟨.loc hdr1, [.v iN1, .v ci]⟩)
+    openAt tailProp [it, ct]
+    close (.br .eq (.v ct) (.imm 0) ⟨.loc tailCopy, [.v it]⟩ (loc tailChk))
+    openAt tailChk
+    close (.br .ult (.v it) (.v nLong) (loc tailStep) (loc bbCOut))
+    openAt tailStep
+    let lt ← freshReg; let st ← freshReg; let ct2 ← freshReg
+    assign lt (.load .w64 .zero (limbElemAddr longPtr it 24))
+    emit (.limb st ct2 (.addCarry64 (.v lt) (.imm 0) (.imm 1)))
+    emit (.store .w64 (limbElemAddr outB it 24) (.v st))
+    let it1 ← freshReg
+    assign it1 (.addr { base := some (.v it), disp := 1 })
+    close (.jump ⟨.loc tailProp, [.v it1, .v ct2]⟩)
+    openAt tailCopy [ic2]
+    emitCopyLimbs4 outB longPtr ic2 nLong
+    close (.jump (loc bbNoC))
+    openAt bbNoC
+    emitCommitLimbCell outB nLong
+    close (.ret (.v outB))
+    openAt bbCOut
+    emit (.store .w64 (limbElemAddr outB nLong 24) (.imm 1))
+    emitCommitLimbCell outB nLong1
+    close (.ret (.v outB))
+
+/-- Fast general `rt_bignat_sub` wrapper: handles `small-big → 0` (O(1)), `small-small`,
+`big-small`, and `big-big` (zero-alloc when `a ≤ b`, 4×-unrolled `subBorrow64` + normalize/demote). -/
+def mkFastSubWrapper (name : String) (conv : Lir.Conv := .internal) : Except Error Lir.Func :=
+  buildWrapperFunc name [0, 1] 2 conv do
+    let aSmallBlk ← newLabel; let aBigBlk ← newLabel
+    let ssBlk ← newLabel; let sbBlk ← newLabel
+    let bsBlk ← newLabel; let bbBlk ← newLabel
+    close (.br .tz (.v 0) (.imm 1) (loc aBigBlk) (loc aSmallBlk))
+    openAt aSmallBlk
+    close (.br .tz (.v 1) (.imm 1) (loc sbBlk) (loc ssBlk))
+    -- small - big = 0
+    put sbBlk { term := .ret (.imm 1) }
+    -- small - small
+    openAt ssBlk
+    let d ← bin .sub (.v 0) (.v 1)
+    let r ← bin .or d (.imm 1)
+    let res ← freshReg
+    assign res (.select .ult .w64 (.v 0) (.v 1) (.imm 1) r)
+    close (.ret (.v res))
+    -- a is big
+    openAt aBigBlk
+    close (.br .tz (.v 1) (.imm 1) (loc bbBlk) (loc bsBlk))
+    -- big - small
+    openAt bsBlk
+    let s ← freshReg
+    assign s (.bin .shr .w64 (.v 1) (.imm 1))
+    let sZBlk ← newLabel; let sNzBlk ← newLabel
+    close (.br .eq (.v s) (.imm 0) (loc sZBlk) (loc sNzBlk))
+    put sZBlk { term := .ret (.v 0) }
+    openAt sNzBlk
+    let na ← freshReg
+    assign na (.load .w64 .zero (mem 0 8))
+    let n1Blk ← newLabel; let nGe2Blk ← newLabel
+    close (.br .eq (.v na) (.imm 1) (loc n1Blk) (loc nGe2Blk))
+    openAt n1Blk
+    let l0 ← freshReg
+    assign l0 (.load .w64 .zero (mem 0 24))
+    let d1 ← freshReg
+    assign d1 (.bin .sub .w64 (.v l0) (.v s))
+    let d1Sm ← newLabel; let d1Bg ← newLabel
+    close (.br .ugt (.v d1) (.imm 0x7fffffffffffffff) (loc d1Bg) (loc d1Sm))
+    openAt d1Sm
+    let rTag ← temp (retag (.v d1))
+    close (.ret rTag)
+    openAt d1Bg
+    let p1 ← freshReg
+    emitBumpLimbCell1 p1 (.v d1)
+    close (.ret (.v p1))
+    -- big (n >= 2) - small
+    openAt nGe2Blk
+    let out1 ← freshReg
+    emitBumpLimbReserve out1 na
+    let a0 ← freshReg; let r0 ← freshReg; let b0 ← freshReg
+    assign a0 (.load .w64 .zero (mem 0 24))
+    emit (.limb r0 b0 (.subBorrow64 (.v a0) (.v s) (.imm 0)))
+    emit (.store .w64 (mem out1 24) (.v r0))
+    let bpHdr ← newLabel; let bpChk ← newLabel; let bpStep ← newLabel
+    let bpCopy ← newLabel; let bpDone ← newLabel
+    let ip ← freshReg; let bp ← freshReg; let ic ← freshReg
+    close (.jump ⟨.loc bpHdr, [.imm 1, .v b0]⟩)
+    openAt bpHdr [ip, bp]
+    close (.br .eq (.v bp) (.imm 0) ⟨.loc bpCopy, [.v ip]⟩ (loc bpChk))
+    openAt bpChk
+    close (.br .ult (.v ip) (.v na) (loc bpStep) (loc bpDone))
+    openAt bpStep
+    let ai ← freshReg; let di ← freshReg; let bi ← freshReg
+    assign ai (.load .w64 .zero (limbElemAddr 0 ip 24))
+    emit (.limb di bi (.subBorrow64 (.v ai) (.imm 0) (.imm 1)))
+    emit (.store .w64 (limbElemAddr out1 ip 24) (.v di))
+    let ip1 ← freshReg
+    assign ip1 (.addr { base := some (.v ip), disp := 1 })
+    close (.jump ⟨.loc bpHdr, [.v ip1, .v bi]⟩)
+    openAt bpCopy [ic]
+    emitCopyLimbs4 out1 0 ic na
+    close (.jump (loc bpDone))
+    openAt bpDone
+    let normLen1 ← freshReg
+    emitNormalizeOutLen out1 na normLen1
+    emitDemoteOrCommitRet out1 normLen1
+    -- big - big
+    openAt bbBlk
+    let eqPtrBlk ← newLabel; let neqPtrBlk ← newLabel
+    close (.br .eq (.v 0) (.v 1) (loc eqPtrBlk) (loc neqPtrBlk))
+    put eqPtrBlk { term := .ret (.imm 1) }
+    openAt neqPtrBlk
+    let la ← freshReg; let lb ← freshReg
+    assign la (.load .w64 .zero (mem 0 8))
+    assign lb (.load .w64 .zero (mem 1 8))
+    let ltLenBlk ← newLabel; let geLenBlk ← newLabel
+    close (.br .ult (.v la) (.v lb) (loc ltLenBlk) (loc geLenBlk))
+    put ltLenBlk { term := .ret (.imm 1) }
+    openAt geLenBlk
+    let eqLenBlk ← newLabel; let doSubBlk ← newLabel
+    let effLen ← freshReg; let effNb ← freshReg
+    close (.br .eq (.v la) (.v lb) (loc eqLenBlk) ⟨.loc doSubBlk, [.v la, .v lb]⟩)
+    -- na == nb: top-down compare to zero-alloc exit on a <= b and find exact effLen!
+    openAt eqLenBlk
+    let cmpHdr ← newLabel; let cmpBody ← newLabel; let cmpZero ← newLabel
+    let cmpNeq ← newLabel
+    let k ← freshReg
+    close (.jump ⟨.loc cmpHdr, [.v la]⟩)
+    openAt cmpHdr [k]
+    close (.br .eq (.v k) (.imm 0) (loc cmpZero) (loc cmpBody))
+    put cmpZero { term := .ret (.imm 1) }
+    openAt cmpBody
+    let k1 ← freshReg
+    assign k1 (.bin .sub .w64 (.v k) (.imm 1))
+    let va ← freshReg; let vb ← freshReg
+    assign va (.load .w64 .zero (limbElemAddr 0 k1 24))
+    assign vb (.load .w64 .zero (limbElemAddr 1 k1 24))
+    close (.br .eq (.v va) (.v vb) ⟨.loc cmpHdr, [.v k1]⟩ (loc cmpNeq))
+    openAt cmpNeq
+    close (.br .ult (.v va) (.v vb) (loc cmpZero) ⟨.loc doSubBlk, [.v k, .v k]⟩)
+    -- Subtract b[0..effNb) from a[0..effLen) (guaranteed a > b)
+    openAt doSubBlk [effLen, effNb]
+    let outB ← freshReg
+    emitBumpLimbReserve outB effLen
+    let hdr4 ← newLabel; let body4 ← newLabel
+    let hdr1 ← newLabel; let body1 ← newLabel
+    let tailProp ← newLabel; let tailChk ← newLabel; let tailStep ← newLabel
+    let tailCopy ← newLabel; let bbDone ← newLabel
+    let i4 ← freshReg; let br4 ← freshReg
+    let i1 ← freshReg; let br1 ← freshReg
+    let it ← freshReg; let brt ← freshReg; let ic2 ← freshReg
+    close (.jump ⟨.loc hdr4, [.imm 0, .imm 0]⟩)
+    openAt hdr4 [i4, br4]
+    let iN4 ← freshReg
+    assign iN4 (.addr { base := some (.v i4), disp := 4 })
+    close (.br .ule (.v iN4) (.v effNb) (loc body4) ⟨.loc hdr1, [.v i4, .v br4]⟩)
+    openAt body4
+    let u0 ← freshReg; let v0 ← freshReg; let r0 ← freshReg; let k1 ← freshReg
+    let u1 ← freshReg; let v1 ← freshReg; let r1 ← freshReg; let k2 ← freshReg
+    let u2 ← freshReg; let v2 ← freshReg; let r2 ← freshReg; let k3 ← freshReg
+    let u3 ← freshReg; let v3 ← freshReg; let r3 ← freshReg; let k4 ← freshReg
+    assign u0 (.load .w64 .zero (limbElemAddr 0 i4 24))
+    assign v0 (.load .w64 .zero (limbElemAddr 1 i4 24))
+    emit (.limb r0 k1 (.subBorrow64 (.v u0) (.v v0) (.v br4)))
+    emit (.store .w64 (limbElemAddr outB i4 24) (.v r0))
+    assign u1 (.load .w64 .zero (limbElemAddr 0 i4 32))
+    assign v1 (.load .w64 .zero (limbElemAddr 1 i4 32))
+    emit (.limb r1 k2 (.subBorrow64 (.v u1) (.v v1) (.v k1)))
+    emit (.store .w64 (limbElemAddr outB i4 32) (.v r1))
+    assign u2 (.load .w64 .zero (limbElemAddr 0 i4 40))
+    assign v2 (.load .w64 .zero (limbElemAddr 1 i4 40))
+    emit (.limb r2 k3 (.subBorrow64 (.v u2) (.v v2) (.v k2)))
+    emit (.store .w64 (limbElemAddr outB i4 40) (.v r2))
+    assign u3 (.load .w64 .zero (limbElemAddr 0 i4 48))
+    assign v3 (.load .w64 .zero (limbElemAddr 1 i4 48))
+    emit (.limb r3 k4 (.subBorrow64 (.v u3) (.v v3) (.v k3)))
+    emit (.store .w64 (limbElemAddr outB i4 48) (.v r3))
+    close (.jump ⟨.loc hdr4, [.v iN4, .v k4]⟩)
+    openAt hdr1 [i1, br1]
+    close (.br .ult (.v i1) (.v effNb) (loc body1) ⟨.loc tailProp, [.v i1, .v br1]⟩)
+    openAt body1
+    let ui ← freshReg; let vi ← freshReg; let ri ← freshReg; let bi ← freshReg
+    assign ui (.load .w64 .zero (limbElemAddr 0 i1 24))
+    assign vi (.load .w64 .zero (limbElemAddr 1 i1 24))
+    emit (.limb ri bi (.subBorrow64 (.v ui) (.v vi) (.v br1)))
+    emit (.store .w64 (limbElemAddr outB i1 24) (.v ri))
+    let iN1 ← freshReg
+    assign iN1 (.addr { base := some (.v i1), disp := 1 })
+    close (.jump ⟨.loc hdr1, [.v iN1, .v bi]⟩)
+    openAt tailProp [it, brt]
+    close (.br .eq (.v brt) (.imm 0) ⟨.loc tailCopy, [.v it]⟩ (loc tailChk))
+    openAt tailChk
+    close (.br .ult (.v it) (.v effLen) (loc tailStep) (loc bbDone))
+    openAt tailStep
+    let lt ← freshReg; let dt ← freshReg; let bt2 ← freshReg
+    assign lt (.load .w64 .zero (limbElemAddr 0 it 24))
+    emit (.limb dt bt2 (.subBorrow64 (.v lt) (.imm 0) (.imm 1)))
+    emit (.store .w64 (limbElemAddr outB it 24) (.v dt))
+    let it1 ← freshReg
+    assign it1 (.addr { base := some (.v it), disp := 1 })
+    close (.jump ⟨.loc tailProp, [.v it1, .v bt2]⟩)
+    openAt tailCopy [ic2]
+    emitCopyLimbs4 outB 0 ic2 effLen
+    close (.jump (loc bbDone))
+    openAt bbDone
+    let normLenB ← freshReg
+    emitNormalizeOutLen outB effLen normLenB
+    emitDemoteOrCommitRet outB normLenB
+
+/-- Fast general zero-allocation `NatVal` three-way comparison wrapper (`beq`, `ble`, `blt`):
+returns `eqW` when `a == b`, `ltW` when `a < b`, `gtW` when `a > b` (ZERO heap allocations,
+ZERO `SlowNat` cells, ZERO free-list wipes!). -/
+def mkFastCmpWrapper (name : String) (eqW ltW gtW : Word)
+    (conv : Lir.Conv := .internal) : Except Error Lir.Func :=
+  buildWrapperFunc name [0, 1] 2 conv do
+    let retEq ← newLabel; let retLt ← newLabel; let retGt ← newLabel
+    let neqPtr ← newLabel; let aSmall ← newLabel; let aBig ← newLabel
+    let ssBlk ← newLabel; let bbBlk ← newLabel
+    close (.br .eq (.v 0) (.v 1) (loc retEq) (loc neqPtr))
+    put retEq { term := .ret (.imm eqW) }
+    put retLt { term := .ret (.imm ltW) }
+    put retGt { term := .ret (.imm gtW) }
+    openAt neqPtr
+    close (.br .tz (.v 0) (.imm 1) (loc aBig) (loc aSmall))
+    openAt aSmall
+    close (.br .tz (.v 1) (.imm 1) (loc retLt) (loc ssBlk))
+    openAt ssBlk
+    close (.br .ult (.v 0) (.v 1) (loc retLt) (loc retGt))
+    openAt aBig
+    close (.br .tz (.v 1) (.imm 1) (loc bbBlk) (loc retGt))
+    openAt bbBlk
+    let na ← freshReg; let nb ← freshReg
+    assign na (.load .w64 .zero (mem 0 8))
+    assign nb (.load .w64 .zero (mem 1 8))
+    let geLen ← newLabel; let eqLen ← newLabel
+    close (.br .ult (.v na) (.v nb) (loc retLt) (loc geLen))
+    openAt geLen
+    close (.br .ugt (.v na) (.v nb) (loc retGt) (loc eqLen))
+    openAt eqLen
+    let hdr ← newLabel; let step ← newLabel; let diff ← newLabel
+    let k ← freshReg
+    close (.jump ⟨.loc hdr, [.v na]⟩)
+    openAt hdr [k]
+    close (.br .eq (.v k) (.imm 0) (loc retEq) (loc step))
+    openAt step
+    let k1 ← freshReg
+    assign k1 (.bin .sub .w64 (.v k) (.imm 1))
+    let va ← freshReg; let vb ← freshReg
+    assign va (.load .w64 .zero (limbElemAddr 0 k1 24))
+    assign vb (.load .w64 .zero (limbElemAddr 1 k1 24))
+    close (.br .eq (.v va) (.v vb) ⟨.loc hdr, [.v k1]⟩ (loc diff))
+    openAt diff
+    close (.br .ult (.v va) (.v vb) (loc retLt) (loc retGt))
+
+/-- Fast general `rt_bignat_div` wrapper:
+* O(1) for `b == 0` (`1`), `b == 1` (`a`), `small / big` (`1`), `small / small`, `na < nb` (`1`);
+* Direct 1-limb Knuth TAOCP §4.3.1 `div1` (`big / small`) with zero `SlowNat`/compaction;
+* Direct O(1) `divQuick1` (`2 ≤ nb ≤ na ≤ nb + 1` with `qh ≤ rh`) for `big / big`;
+* General fallback to compiled `Entry.div` (Knuth Algorithm D + Möller–Granlund) + compaction. -/
+def mkFastDivWrapper (lib : CompiledBigNatLib) (name : String) (callee : FunId)
+    (conv : Lir.Conv := .internal) (compactId? : Option FunId := none) : Except Error Lir.Func :=
+  buildWrapperFunc name [0, 1] 2 conv do
+    let bzBlk ← newLabel; let bnzBlk ← newLabel
+    let b1Blk ← newLabel; let bge2Blk ← newLabel
+    let aSmallBlk ← newLabel; let aBigBlk ← newLabel
+    let ssBlk ← newLabel; let sbBlk ← newLabel
+    let div1Blk ← newLabel; let bbBlk ← newLabel; let slowBlk ← newLabel
+    close (.br .eq (.v 1) (.imm 1) (loc bzBlk) (loc bnzBlk))
+    put bzBlk { term := .ret (.imm 1) }
+    openAt bnzBlk
+    close (.br .eq (.v 1) (.imm 3) (loc b1Blk) (loc bge2Blk))
+    put b1Blk { term := .ret (.v 0) }
+    openAt bge2Blk
+    close (.br .tz (.v 0) (.imm 1) (loc aBigBlk) (loc aSmallBlk))
+    openAt aSmallBlk
+    close (.br .tz (.v 1) (.imm 1) (loc sbBlk) (loc ssBlk))
+    put sbBlk { term := .ret (.imm 1) }
+    openAt ssBlk
+    let va ← bin .shr (.v 0) (.imm 1)
+    let vb ← bin .shr (.v 1) (.imm 1)
+    let q ← bin .udiv va vb
+    let rTag ← temp (retag q)
+    close (.ret rTag)
+    openAt aBigBlk
+    close (.br .tz (.v 1) (.imm 1) (loc bbBlk) (loc div1Blk))
+    -- 1-limb division `big / small` (`d >= 2`)
+    openAt div1Blk
+    let d ← freshReg
+    assign d (.bin .shr .w64 (.v 1) (.imm 1))
+    let na ← freshReg
+    assign na (.load .w64 .zero (mem 0 8))
+    let nZBlk ← newLabel; let nPosBlk ← newLabel
+    close (.br .eq (.v na) (.imm 0) (loc nZBlk) (loc nPosBlk))
+    put nZBlk { term := .ret (.imm 1), cold := true }
+    openAt nPosBlk
+    let out ← freshReg
+    emitBumpLimbReserve out na
+    let hdr ← newLabel; let body ← newLabel; let doneBlk ← newLabel
+    let k ← freshReg; let rem ← freshReg
+    close (.jump ⟨.loc hdr, [.v na, .imm 0]⟩)
+    openAt hdr [k, rem]
+    close (.br .eq (.v k) (.imm 0) (loc doneBlk) (loc body))
+    openAt body
+    let k1 ← freshReg
+    assign k1 (.bin .sub .w64 (.v k) (.imm 1))
+    let lo ← freshReg; let qk ← freshReg; let rem' ← freshReg
+    assign lo (.load .w64 .zero (limbElemAddr 0 k1 24))
+    emit (.limb qk rem' (.divWide64 (.v rem) (.v lo) (.v d)))
+    emit (.store .w64 (limbElemAddr out k1 24) (.v qk))
+    close (.jump ⟨.loc hdr, [.v k1, .v rem']⟩)
+    openAt doneBlk
+    let normLen ← freshReg
+    emitNormalizeOutLen out na normLen
+    emitDemoteOrCommitRet out normLen
+    -- big / big: O(1) `na < nb`, O(1) `divQuick1` (`2 <= nb <= na <= nb + 1`), else fallback
+    openAt bbBlk
+    let la ← freshReg; let lb ← freshReg
+    assign la (.load .w64 .zero (mem 0 8))
+    assign lb (.load .w64 .zero (mem 1 8))
+    let ltBlk ← newLabel; let geBlk ← newLabel
+    close (.br .ult (.v la) (.v lb) (loc ltBlk) (loc geBlk))
+    put ltBlk { term := .ret (.imm 1) }
+    openAt geBlk
+    let qkCheck2 ← newLabel; let qkBody ← newLabel
+    close (.br .ult (.v lb) (.imm 2) (loc slowBlk) (loc qkCheck2))
+    openAt qkCheck2
+    let lb1 ← freshReg
+    assign lb1 (.addr { base := some (.v lb), disp := 1 })
+    close (.br .ugt (.v la) (.v lb1) (loc slowBlk) (loc qkBody))
+    openAt qkBody
+    let lbM1 ← freshReg; let lbM2 ← freshReg
+    assign lbM1 (.bin .sub .w64 (.v lb) (.imm 1))
+    assign lbM2 (.bin .sub .w64 (.v lb) (.imm 2))
+    let vTop ← freshReg
+    assign vTop (.load .w64 .zero (limbElemAddr 1 lbM1 24))
+    let vTopOk ← newLabel
+    close (.br .eq (.v vTop) (.imm 0) (loc slowBlk) (loc vTopOk))
+    openAt vTopOk
+    let bsrV ← freshReg; let s ← freshReg
+    assign bsrV (.bsr64 (.v vTop))
+    assign s (.bin .sub .w64 (.imm 63) (.v bsrV))
+    let uTopHas ← newLabel; let uTopJoin ← newLabel
+    let uTop ← freshReg
+    close (.br .eq (.v la) (.v lb1) (loc uTopHas) ⟨.loc uTopJoin, [.imm 0]⟩)
+    openAt uTopHas
+    let uTopLoad ← freshReg
+    assign uTopLoad (.load .w64 .zero (limbElemAddr 0 lb 24))
+    close (.jump ⟨.loc uTopJoin, [.v uTopLoad]⟩)
+    openAt uTopJoin [uTop]
+    let uM1 ← freshReg
+    assign uM1 (.load .w64 .zero (limbElemAddr 0 lbM1 24))
+    let sZeroBlk ← newLabel; let sNzBlk ← newLabel; let normJoin ← newLabel
+    let vn1 ← freshReg; let u2 ← freshReg; let u1 ← freshReg
+    close (.br .eq (.v s) (.imm 0) (loc sZeroBlk) (loc sNzBlk))
+    openAt sZeroBlk
+    close (.jump ⟨.loc normJoin, [.v vTop, .v uTop, .v uM1]⟩)
+    openAt sNzBlk
+    let invS ← freshReg
+    assign invS (.bin .sub .w64 (.imm 64) (.v s))
+    let ovfBits ← bin .shr (.v uTop) (.v invS)
+    let noOvfBlk ← newLabel
+    close (.br .ne ovfBits (.imm 0) (loc slowBlk) (loc noOvfBlk))
+    openAt noOvfBlk
+    let vM2 ← freshReg; let uM2 ← freshReg
+    assign vM2 (.load .w64 .zero (limbElemAddr 1 lbM2 24))
+    assign uM2 (.load .w64 .zero (limbElemAddr 0 lbM2 24))
+    let vn1A ← bin .shl (.v vTop) (.v s)
+    let vn1B ← bin .shr (.v vM2) (.v invS)
+    let vn1S ← bin .or vn1A vn1B
+    let u2A ← bin .shl (.v uTop) (.v s)
+    let u2B ← bin .shr (.v uM1) (.v invS)
+    let u2S ← bin .or u2A u2B
+    let u1A ← bin .shl (.v uM1) (.v s)
+    let u1B ← bin .shr (.v uM2) (.v invS)
+    let u1S ← bin .or u1A u1B
+    close (.jump ⟨.loc normJoin, [vn1S, u2S, u1S]⟩)
+    openAt normJoin [vn1, u2, u1]
+    let divOkBlk ← newLabel
+    close (.br .ult (.v u2) (.v vn1) (loc divOkBlk) (loc slowBlk))
+    openAt divOkBlk
+    let qh ← freshReg; let rh ← freshReg
+    emit (.limb qh rh (.divWide64 (.v u2) (.v u1) (.v vn1)))
+    let exactBlk ← newLabel
+    close (.br .ule (.v qh) (.v rh) (loc exactBlk) (loc slowBlk))
+    openAt exactBlk
+    let qhSm ← newLabel; let qhBg ← newLabel
+    close (.br .ugt (.v qh) (.imm 0x7fffffffffffffff) (loc qhBg) (loc qhSm))
+    openAt qhSm
+    let rQh ← temp (retag (.v qh))
+    close (.ret rQh)
+    openAt qhBg
+    let pQh ← freshReg
+    emitBumpLimbCell1 pQh (.v qh)
+    close (.ret (.v pQh))
+    -- General multi-limb division fallback
+    openAt slowBlk
+    emitBinSlowFallback lib callee compactId? 0 1
+
+/-- Fast general `rt_bignat_mod` wrapper:
+* O(1) for `b == 0` (`a`), `b == 1` (`1`), `small % big` (`a`), `small % small`, `a == b` (`1`), `na < nb` (`a`);
+* Direct ZERO-ALLOCATION 1-limb Knuth TAOCP §4.3.1 `mod1` (`big % small`);
+* General fallback to compiled `Entry.mod` + compaction. -/
+def mkFastModWrapper (lib : CompiledBigNatLib) (name : String) (callee : FunId)
+    (conv : Lir.Conv := .internal) (compactId? : Option FunId := none) : Except Error Lir.Func :=
+  buildWrapperFunc name [0, 1] 2 conv do
+    let bzBlk ← newLabel; let bnzBlk ← newLabel
+    let b1Blk ← newLabel; let bge2Blk ← newLabel
+    let aSmallBlk ← newLabel; let aBigBlk ← newLabel
+    let ssBlk ← newLabel; let sbBlk ← newLabel
+    let mod1Blk ← newLabel; let bbBlk ← newLabel; let slowBlk ← newLabel
+    close (.br .eq (.v 1) (.imm 1) (loc bzBlk) (loc bnzBlk))
+    put bzBlk { term := .ret (.v 0) }
+    openAt bnzBlk
+    close (.br .eq (.v 1) (.imm 3) (loc b1Blk) (loc bge2Blk))
+    put b1Blk { term := .ret (.imm 1) }
+    openAt bge2Blk
+    close (.br .tz (.v 0) (.imm 1) (loc aBigBlk) (loc aSmallBlk))
+    openAt aSmallBlk
+    close (.br .tz (.v 1) (.imm 1) (loc sbBlk) (loc ssBlk))
+    put sbBlk { term := .ret (.v 0) }
+    openAt ssBlk
+    let va ← bin .shr (.v 0) (.imm 1)
+    let vb ← bin .shr (.v 1) (.imm 1)
+    let r ← bin .urem va vb
+    let rTag ← temp (retag r)
+    close (.ret rTag)
+    openAt aBigBlk
+    close (.br .tz (.v 1) (.imm 1) (loc bbBlk) (loc mod1Blk))
+    -- Zero-allocation 1-limb remainder `big % small` (`d >= 2`)
+    openAt mod1Blk
+    let d ← freshReg
+    assign d (.bin .shr .w64 (.v 1) (.imm 1))
+    let na ← freshReg
+    assign na (.load .w64 .zero (mem 0 8))
+    let nZBlk ← newLabel; let nPosBlk ← newLabel
+    close (.br .eq (.v na) (.imm 0) (loc nZBlk) (loc nPosBlk))
+    put nZBlk { term := .ret (.imm 1), cold := true }
+    openAt nPosBlk
+    let naM1 ← freshReg; let top ← freshReg
+    assign naM1 (.bin .sub .w64 (.v na) (.imm 1))
+    assign top (.load .w64 .zero (limbElemAddr 0 naM1 24))
+    let hdr ← newLabel; let body ← newLabel; let doneBlk ← newLabel
+    let k ← freshReg; let rem ← freshReg
+    -- Skip 1 div when top limb < d!
+    close (.br .ult (.v top) (.v d)
+      ⟨.loc hdr, [.v naM1, .v top]⟩
+      ⟨.loc hdr, [.v na, .imm 0]⟩)
+    openAt hdr [k, rem]
+    close (.br .eq (.v k) (.imm 0) (loc doneBlk) (loc body))
+    openAt body
+    let k1 ← freshReg
+    assign k1 (.bin .sub .w64 (.v k) (.imm 1))
+    let lo ← freshReg; let qUnused ← freshReg; let rem' ← freshReg
+    assign lo (.load .w64 .zero (limbElemAddr 0 k1 24))
+    emit (.limb qUnused rem' (.divWide64 (.v rem) (.v lo) (.v d)))
+    close (.jump ⟨.loc hdr, [.v k1, .v rem']⟩)
+    openAt doneBlk
+    let rMod ← temp (retag (.v rem))
+    close (.ret rMod)
+    -- big % big: O(1) `a == b → 0`, `na < nb → a`, else fallback
+    openAt bbBlk
+    let eqPtr ← newLabel; let neqPtr ← newLabel
+    close (.br .eq (.v 0) (.v 1) (loc eqPtr) (loc neqPtr))
+    put eqPtr { term := .ret (.imm 1) }
+    openAt neqPtr
+    let la ← freshReg; let lb ← freshReg
+    assign la (.load .w64 .zero (mem 0 8))
+    assign lb (.load .w64 .zero (mem 1 8))
+    let ltBlk ← newLabel
+    close (.br .ult (.v la) (.v lb) (loc ltBlk) (loc slowBlk))
+    put ltBlk { term := .ret (.v 0) }
+    openAt slowBlk
+    emitBinSlowFallback lib callee compactId? 0 1
+
+/-- Fast general `rt_bignat_land` wrapper: O(1) zero-alloc when either operand is small,
+4×-unrolled direct bump loop + normalize/demote for `big &&& big`. -/
+def mkFastLandWrapper (name : String) (conv : Lir.Conv := .internal) : Except Error Lir.Func :=
+  buildWrapperFunc name [0, 1] 2 conv do
+    let aSmall ← newLabel; let aBig ← newLabel
+    let ssBlk ← newLabel; let sbBlk ← newLabel
+    let bsBlk ← newLabel; let bbBlk ← newLabel
+    close (.br .tz (.v 0) (.imm 1) (loc aBig) (loc aSmall))
+    openAt aSmall
+    close (.br .tz (.v 1) (.imm 1) (loc sbBlk) (loc ssBlk))
+    openAt ssBlk
+    let rSS ← bin .and (.v 0) (.v 1)
+    close (.ret rSS)
+    openAt sbBlk
+    let l0b ← freshReg
+    assign l0b (.load .w64 .zero (mem 1 24))
+    let va ← bin .shr (.v 0) (.imm 1)
+    let rSB ← bin .and va (.v l0b)
+    let tSB ← temp (retag rSB)
+    close (.ret tSB)
+    openAt aBig
+    close (.br .tz (.v 1) (.imm 1) (loc bbBlk) (loc bsBlk))
+    openAt bsBlk
+    let l0a ← freshReg
+    assign l0a (.load .w64 .zero (mem 0 24))
+    let vb ← bin .shr (.v 1) (.imm 1)
+    let rBS ← bin .and (.v l0a) vb
+    let tBS ← temp (retag rBS)
+    close (.ret tBS)
+    -- big &&& big
+    openAt bbBlk
+    let na ← freshReg; let nb ← freshReg; let n ← freshReg
+    assign na (.load .w64 .zero (mem 0 8))
+    assign nb (.load .w64 .zero (mem 1 8))
+    assign n (.select .ule .w64 (.v na) (.v nb) (.v na) (.v nb))
+    let out ← freshReg
+    emitBumpLimbReserve out n
+    let hdr4 ← newLabel; let body4 ← newLabel
+    let hdr1 ← newLabel; let body1 ← newLabel; let doneBlk ← newLabel
+    let i4 ← freshReg; let i1 ← freshReg
+    close (.jump ⟨.loc hdr4, [.imm 0]⟩)
+    openAt hdr4 [i4]
+    let iN4 ← freshReg
+    assign iN4 (.addr { base := some (.v i4), disp := 4 })
+    close (.br .ule (.v iN4) (.v n) (loc body4) ⟨.loc hdr1, [.v i4]⟩)
+    openAt body4
+    let u0 ← freshReg; let v0 ← freshReg; let r0 ← freshReg
+    let u1 ← freshReg; let v1 ← freshReg; let r1 ← freshReg
+    let u2 ← freshReg; let v2 ← freshReg; let r2 ← freshReg
+    let u3 ← freshReg; let v3 ← freshReg; let r3 ← freshReg
+    assign u0 (.load .w64 .zero (limbElemAddr 0 i4 24))
+    assign v0 (.load .w64 .zero (limbElemAddr 1 i4 24))
+    assign r0 (.bin .and .w64 (.v u0) (.v v0))
+    emit (.store .w64 (limbElemAddr out i4 24) (.v r0))
+    assign u1 (.load .w64 .zero (limbElemAddr 0 i4 32))
+    assign v1 (.load .w64 .zero (limbElemAddr 1 i4 32))
+    assign r1 (.bin .and .w64 (.v u1) (.v v1))
+    emit (.store .w64 (limbElemAddr out i4 32) (.v r1))
+    assign u2 (.load .w64 .zero (limbElemAddr 0 i4 40))
+    assign v2 (.load .w64 .zero (limbElemAddr 1 i4 40))
+    assign r2 (.bin .and .w64 (.v u2) (.v v2))
+    emit (.store .w64 (limbElemAddr out i4 40) (.v r2))
+    assign u3 (.load .w64 .zero (limbElemAddr 0 i4 48))
+    assign v3 (.load .w64 .zero (limbElemAddr 1 i4 48))
+    assign r3 (.bin .and .w64 (.v u3) (.v v3))
+    emit (.store .w64 (limbElemAddr out i4 48) (.v r3))
+    close (.jump ⟨.loc hdr4, [.v iN4]⟩)
+    openAt hdr1 [i1]
+    close (.br .ult (.v i1) (.v n) (loc body1) (loc doneBlk))
+    openAt body1
+    let ui ← freshReg; let vi ← freshReg; let ri ← freshReg
+    assign ui (.load .w64 .zero (limbElemAddr 0 i1 24))
+    assign vi (.load .w64 .zero (limbElemAddr 1 i1 24))
+    assign ri (.bin .and .w64 (.v ui) (.v vi))
+    emit (.store .w64 (limbElemAddr out i1 24) (.v ri))
+    let iN1 ← freshReg
+    assign iN1 (.addr { base := some (.v i1), disp := 1 })
+    close (.jump ⟨.loc hdr1, [.v iN1]⟩)
+    openAt doneBlk
+    let normLen ← freshReg
+    emitNormalizeOutLen out n normLen
+    emitDemoteOrCommitRet out normLen
+
+/-- Shared fast general `rt_bignat_lor` / `rt_bignat_xor` wrapper (`op = .or` or `.xor`):
+handles `small op small`, `big op small` / `small op big`, and 4×-unrolled `big op big`
+directly into a tightly-packed bump cell with normalize/demote (zero `SlowNat`, zero compaction). -/
+def mkFastOrXorWrapper (op : Lir.BinOp) (name : String)
+    (conv : Lir.Conv := .internal) : Except Error Lir.Func :=
+  buildWrapperFunc name [0, 1] 2 conv do
+    let aSmall ← newLabel; let aBig ← newLabel
+    let ssBlk ← newLabel; let bsEntry ← newLabel; let bbBlk ← newLabel
+    let bigPtr ← freshReg; let scalar ← freshReg
+    close (.br .tz (.v 0) (.imm 1) (loc aBig) (loc aSmall))
+    openAt aSmall
+    let va ← bin .shr (.v 0) (.imm 1)
+    close (.br .tz (.v 1) (.imm 1) ⟨.loc bsEntry, [.v 1, va]⟩ (loc ssBlk))
+    openAt aBig
+    let bSmall ← newLabel
+    close (.br .tz (.v 1) (.imm 1) (loc bbBlk) (loc bSmall))
+    openAt bSmall
+    let vb ← bin .shr (.v 1) (.imm 1)
+    close (.jump ⟨.loc bsEntry, [.v 0, vb]⟩)
+    -- small op small
+    openAt ssBlk
+    let vb2 ← bin .shr (.v 1) (.imm 1)
+    let rSS ← bin op va vb2
+    let tSS ← temp (retag rSS)
+    close (.ret tSS)
+    -- big op small
+    openAt bsEntry [bigPtr, scalar]
+    let zBlk ← newLabel; let nzBlk ← newLabel
+    close (.br .eq (.v scalar) (.imm 0) (loc zBlk) (loc nzBlk))
+    put zBlk { term := .ret (.v bigPtr) }
+    openAt nzBlk
+    let n ← freshReg
+    assign n (.load .w64 .zero (mem bigPtr 8))
+    let out1 ← freshReg
+    emitBumpLimbReserve out1 n
+    let l0 ← freshReg
+    assign l0 (.load .w64 .zero (mem bigPtr 24))
+    let r0 ← bin op (.v l0) (.v scalar)
+    emit (.store .w64 (mem out1 24) r0)
+    let oneIdx ← freshReg
+    assign oneIdx (.arg (.imm 1))
+    emitCopyLimbs4 out1 bigPtr oneIdx n
+    let normLen1 ← freshReg
+    emitNormalizeOutLen out1 n normLen1
+    emitDemoteOrCommitRet out1 normLen1
+    -- big op big (swap so longPtr has nLong >= nShort)
+    openAt bbBlk
+    let na ← freshReg; let nb ← freshReg
+    assign na (.load .w64 .zero (mem 0 8))
+    assign nb (.load .w64 .zero (mem 1 8))
+    let bbJoin ← newLabel
+    let longPtr ← freshReg; let shortPtr ← freshReg
+    let nLong ← freshReg; let nShort ← freshReg
+    close (.br .uge (.v na) (.v nb)
+      ⟨.loc bbJoin, [.v 0, .v 1, .v na, .v nb]⟩
+      ⟨.loc bbJoin, [.v 1, .v 0, .v nb, .v na]⟩)
+    openAt bbJoin [longPtr, shortPtr, nLong, nShort]
+    let outB ← freshReg
+    emitBumpLimbReserve outB nLong
+    let hdr4 ← newLabel; let body4 ← newLabel
+    let hdr1 ← newLabel; let body1 ← newLabel; let tailCopy ← newLabel
+    let i4 ← freshReg; let i1 ← freshReg
+    close (.jump ⟨.loc hdr4, [.imm 0]⟩)
+    openAt hdr4 [i4]
+    let iN4 ← freshReg
+    assign iN4 (.addr { base := some (.v i4), disp := 4 })
+    close (.br .ule (.v iN4) (.v nShort) (loc body4) ⟨.loc hdr1, [.v i4]⟩)
+    openAt body4
+    let u0 ← freshReg; let v0 ← freshReg; let w0 ← freshReg
+    let u1 ← freshReg; let v1 ← freshReg; let w1 ← freshReg
+    let u2 ← freshReg; let v2 ← freshReg; let w2 ← freshReg
+    let u3 ← freshReg; let v3 ← freshReg; let w3 ← freshReg
+    assign u0 (.load .w64 .zero (limbElemAddr longPtr i4 24))
+    assign v0 (.load .w64 .zero (limbElemAddr shortPtr i4 24))
+    assign w0 (.bin op .w64 (.v u0) (.v v0))
+    emit (.store .w64 (limbElemAddr outB i4 24) (.v w0))
+    assign u1 (.load .w64 .zero (limbElemAddr longPtr i4 32))
+    assign v1 (.load .w64 .zero (limbElemAddr shortPtr i4 32))
+    assign w1 (.bin op .w64 (.v u1) (.v v1))
+    emit (.store .w64 (limbElemAddr outB i4 32) (.v w1))
+    assign u2 (.load .w64 .zero (limbElemAddr longPtr i4 40))
+    assign v2 (.load .w64 .zero (limbElemAddr shortPtr i4 40))
+    assign w2 (.bin op .w64 (.v u2) (.v v2))
+    emit (.store .w64 (limbElemAddr outB i4 40) (.v w2))
+    assign u3 (.load .w64 .zero (limbElemAddr longPtr i4 48))
+    assign v3 (.load .w64 .zero (limbElemAddr shortPtr i4 48))
+    assign w3 (.bin op .w64 (.v u3) (.v v3))
+    emit (.store .w64 (limbElemAddr outB i4 48) (.v w3))
+    close (.jump ⟨.loc hdr4, [.v iN4]⟩)
+    openAt hdr1 [i1]
+    close (.br .ult (.v i1) (.v nShort) (loc body1) (loc tailCopy))
+    openAt body1
+    let ui ← freshReg; let vi ← freshReg; let wi ← freshReg
+    assign ui (.load .w64 .zero (limbElemAddr longPtr i1 24))
+    assign vi (.load .w64 .zero (limbElemAddr shortPtr i1 24))
+    assign wi (.bin op .w64 (.v ui) (.v vi))
+    emit (.store .w64 (limbElemAddr outB i1 24) (.v wi))
+    let iN1 ← freshReg
+    assign iN1 (.addr { base := some (.v i1), disp := 1 })
+    close (.jump ⟨.loc hdr1, [.v iN1]⟩)
+    openAt tailCopy
+    emitCopyLimbs4 outB longPtr nShort nLong
+    let normLenB ← freshReg
+    emitNormalizeOutLen outB nLong normLenB
+    emitDemoteOrCommitRet outB normLenB
+
+/-- Fast general `rt_bignat_shr` wrapper: O(1) for `s == 0`, `big` shift count (`≥ 2^63` → `0`),
+`wordShift ≥ na` (`0`), and direct 4×-unrolled word/bit shift loop + normalize/demote. -/
+def mkFastShrWrapper (name : String) (conv : Lir.Conv := .internal) : Except Error Lir.Func :=
+  buildWrapperFunc name [0, 1] 2 conv do
+    let szBlk ← newLabel; let snzBlk ← newLabel
+    let bBigBlk ← newLabel; let bSmallBlk ← newLabel
+    let aSmallBlk ← newLabel; let aBigBlk ← newLabel
+    close (.br .eq (.v 1) (.imm 1) (loc szBlk) (loc snzBlk))
+    put szBlk { term := .ret (.v 0) }
+    openAt snzBlk
+    -- Any big shift count >= 2^63 exceeds any representable limb array bit length -> 0!
+    close (.br .tz (.v 1) (.imm 1) (loc bBigBlk) (loc bSmallBlk))
+    put bBigBlk { term := .ret (.imm 1) }
+    openAt bSmallBlk
+    let s ← freshReg
+    assign s (.bin .shr .w64 (.v 1) (.imm 1))
+    close (.br .tz (.v 0) (.imm 1) (loc aBigBlk) (loc aSmallBlk))
+    openAt aSmallBlk
+    let sh ← bin .shr (.v 0) (.v s)
+    let r ← bin .or sh (.imm 1)
+    let res ← freshReg
+    assign res (.select .ugt .w64 (.v s) (.imm 63) (.imm 1) r)
+    close (.ret (.v res))
+    openAt aBigBlk
+    let ws ← freshReg; let bs ← freshReg; let na ← freshReg
+    assign ws (.bin .shr .w64 (.v s) (.imm 6))
+    assign bs (.bin .and .w64 (.v s) (.imm 63))
+    assign na (.load .w64 .zero (mem 0 8))
+    let zOutBlk ← newLabel; let posOutBlk ← newLabel
+    close (.br .uge (.v ws) (.v na) (loc zOutBlk) (loc posOutBlk))
+    put zOutBlk { term := .ret (.imm 1) }
+    openAt posOutBlk
+    let outLen ← freshReg
+    assign outLen (.bin .sub .w64 (.v na) (.v ws))
+    let out ← freshReg
+    emitBumpLimbReserve out outLen
+    let bsZBlk ← newLabel; let bsNzBlk ← newLabel
+    close (.br .eq (.v bs) (.imm 0) (loc bsZBlk) (loc bsNzBlk))
+    -- Word-aligned right shift (`bitShift == 0`)
+    openAt bsZBlk
+    let srcOff ← freshReg; let zIdx ← freshReg
+    assign srcOff (.addr (limbElemAddr 0 ws 0))
+    assign zIdx (.arg (.imm 0))
+    emitCopyLimbs4 out srcOff zIdx outLen
+    emitDemoteOrCommitRet out outLen
+    -- Bit-shifted right shift (`0 < bitShift < 64`)
+    openAt bsNzBlk
+    let invB ← freshReg; let bodyLen ← freshReg
+    assign invB (.bin .sub .w64 (.imm 64) (.v bs))
+    assign bodyLen (.bin .sub .w64 (.v outLen) (.imm 1))
+    let hdr ← newLabel; let step ← newLabel; let topBlk ← newLabel
+    let i ← freshReg
+    close (.jump ⟨.loc hdr, [.imm 0]⟩)
+    openAt hdr [i]
+    close (.br .ult (.v i) (.v bodyLen) (loc step) (loc topBlk))
+    openAt step
+    let srcIdx ← freshReg
+    assign srcIdx (.bin .add .w64 (.v ws) (.v i))
+    let wLo ← freshReg; let wHi ← freshReg
+    assign wLo (.load .w64 .zero (limbElemAddr 0 srcIdx 24))
+    assign wHi (.load .w64 .zero (limbElemAddr 0 srcIdx 32))
+    let pLo ← bin .shr (.v wLo) (.v bs)
+    let pHi ← bin .shl (.v wHi) (.v invB)
+    let comb ← bin .or pLo pHi
+    emit (.store .w64 (limbElemAddr out i 24) comb)
+    let i1 ← freshReg
+    assign i1 (.addr { base := some (.v i), disp := 1 })
+    close (.jump ⟨.loc hdr, [.v i1]⟩)
+    openAt topBlk
+    let naM1 ← freshReg; let lastIn ← freshReg; let lastOut ← freshReg
+    assign naM1 (.bin .sub .w64 (.v na) (.imm 1))
+    assign lastIn (.load .w64 .zero (limbElemAddr 0 naM1 24))
+    assign lastOut (.bin .shr .w64 (.v lastIn) (.v bs))
+    let topZBlk ← newLabel; let topNzBlk ← newLabel
+    close (.br .eq (.v lastOut) (.imm 0) (loc topZBlk) (loc topNzBlk))
+    openAt topZBlk
+    emitDemoteOrCommitRet out bodyLen
+    openAt topNzBlk
+    emit (.store .w64 (limbElemAddr out bodyLen 24) (.v lastOut))
+    emitDemoteOrCommitRet out outLen
+
+/-- Fast general `rt_bignat_shl` wrapper: O(1) for `a == 0` (`1`), `b == 0` (`a`), direct
+4×-unrolled word/bit left shift for small shift counts `s ≤ 0x1ffff000` (both small & big `a`),
+falling back to `Entry.shiftLeft?` (`.fail .heap`) on huge shift counts. -/
+def mkFastShlWrapper (lib : CompiledBigNatLib) (name : String) (callee : FunId)
+    (conv : Lir.Conv := .internal) (compactId? : Option FunId := none) : Except Error Lir.Func :=
+  buildWrapperFunc name [0, 1] 2 conv do
+    let aZBlk ← newLabel; let aNzBlk ← newLabel
+    let bZBlk ← newLabel; let bNzBlk ← newLabel
+    let bSmallBlk ← newLabel; let slowBlk ← newLabel
+    close (.br .eq (.v 0) (.imm 1) (loc aZBlk) (loc aNzBlk))
+    put aZBlk { term := .ret (.imm 1) }
+    openAt aNzBlk
+    close (.br .eq (.v 1) (.imm 1) (loc bZBlk) (loc bNzBlk))
+    put bZBlk { term := .ret (.v 0) }
+    openAt bNzBlk
+    close (.br .tz (.v 1) (.imm 1) (loc slowBlk) (loc bSmallBlk))
+    openAt bSmallBlk
+    let s ← freshReg
+    assign s (.bin .shr .w64 (.v 1) (.imm 1))
+    let sOkBlk ← newLabel; let sFailBlk ← newLabel
+    close (.br .ule (.v s) (.imm 0x1ffff000) (loc sOkBlk) (loc sFailBlk))
+    put sFailBlk { term := .fail .heap, cold := true }
+    openAt sOkBlk
+    let ws ← freshReg; let bs ← freshReg
+    assign ws (.bin .shr .w64 (.v s) (.imm 6))
+    assign bs (.bin .and .w64 (.v s) (.imm 63))
+    let aSmallBlk ← newLabel; let aBigBlk ← newLabel
+    close (.br .tz (.v 0) (.imm 1) (loc aBigBlk) (loc aSmallBlk))
+    -- small << s (va > 0, s > 0)
+    openAt aSmallBlk
+    let va ← freshReg
+    assign va (.bin .shr .w64 (.v 0) (.imm 1))
+    let lo ← freshReg; let hi ← freshReg
+    assign lo (.bin .shl .w64 (.v va) (.v bs))
+    let bsZ1 ← newLabel; let bsNz1 ← newLabel; let hiJoin ← newLabel
+    close (.br .eq (.v bs) (.imm 0) (loc bsZ1) (loc bsNz1))
+    openAt bsZ1
+    close (.jump ⟨.loc hiJoin, [.imm 0]⟩)
+    openAt bsNz1
+    let invB1 ← freshReg; let hiVal ← freshReg
+    assign invB1 (.bin .sub .w64 (.imm 64) (.v bs))
+    assign hiVal (.bin .shr .w64 (.v va) (.v invB1))
+    close (.jump ⟨.loc hiJoin, [.v hiVal]⟩)
+    openAt hiJoin [hi]
+    let wsPlus2 ← freshReg
+    assign wsPlus2 (.addr { base := some (.v ws), disp := 2 })
+    let outS ← freshReg
+    emitBumpLimbReserve outS wsPlus2
+    emitZeroLimbs4 outS ws
+    emit (.store .w64 (limbElemAddr outS ws 24) (.v lo))
+    let hiZBlk ← newLabel; let hiNzBlk ← newLabel
+    close (.br .eq (.v hi) (.imm 0) (loc hiZBlk) (loc hiNzBlk))
+    openAt hiZBlk
+    let wsPlus1 ← freshReg
+    assign wsPlus1 (.addr { base := some (.v ws), disp := 1 })
+    emitDemoteOrCommitRet outS wsPlus1
+    openAt hiNzBlk
+    emit (.store .w64 (limbElemAddr outS ws 32) (.v hi))
+    emitCommitLimbCell outS wsPlus2
+    close (.ret (.v outS))
+    -- big << s (na >= 1, s > 0)
+    openAt aBigBlk
+    let na ← freshReg
+    assign na (.load .w64 .zero (mem 0 8))
+    let baseLen ← freshReg; let maxLen ← freshReg
+    assign baseLen (.bin .add .w64 (.v ws) (.v na))
+    assign maxLen (.addr { base := some (.v baseLen), disp := 1 })
+    let outB ← freshReg
+    emitBumpLimbReserve outB maxLen
+    emitZeroLimbs4 outB ws
+    let bsZB ← newLabel; let bsNzB ← newLabel
+    close (.br .eq (.v bs) (.imm 0) (loc bsZB) (loc bsNzB))
+    -- Word-aligned left shift (`bitShift == 0`)
+    openAt bsZB
+    let dstOff ← freshReg; let zIdx ← freshReg
+    assign dstOff (.addr (limbElemAddr outB ws 0))
+    assign zIdx (.arg (.imm 0))
+    emitCopyLimbs4 dstOff 0 zIdx na
+    emitCommitLimbCell outB baseLen
+    close (.ret (.v outB))
+    -- Bit-shifted left shift (`0 < bitShift < 64`)
+    openAt bsNzB
+    let invB ← freshReg
+    assign invB (.bin .sub .w64 (.imm 64) (.v bs))
+    let hdr ← newLabel; let step ← newLabel; let doneB ← newLabel
+    let i ← freshReg; let carry ← freshReg
+    close (.jump ⟨.loc hdr, [.imm 0, .imm 0]⟩)
+    openAt hdr [i, carry]
+    close (.br .ult (.v i) (.v na) (loc step) (loc doneB))
+    openAt step
+    let v ← freshReg; let dstIdx ← freshReg
+    assign v (.load .w64 .zero (limbElemAddr 0 i 24))
+    let shL ← bin .shl (.v v) (.v bs)
+    let outW ← bin .or shL (.v carry)
+    let carry' ← bin .shr (.v v) (.v invB)
+    assign dstIdx (.bin .add .w64 (.v ws) (.v i))
+    emit (.store .w64 (limbElemAddr outB dstIdx 24) outW)
+    let i1 ← freshReg
+    assign i1 (.addr { base := some (.v i), disp := 1 })
+    close (.jump ⟨.loc hdr, [.v i1, carry']⟩)
+    openAt doneB
+    let cZBlk ← newLabel; let cNzBlk ← newLabel
+    close (.br .eq (.v carry) (.imm 0) (loc cZBlk) (loc cNzBlk))
+    openAt cZBlk
+    emitCommitLimbCell outB baseLen
+    close (.ret (.v outB))
+    openAt cNzBlk
+    emit (.store .w64 (limbElemAddr outB baseLen 24) (.v carry))
+    emitCommitLimbCell outB maxLen
+    close (.ret (.v outB))
+    -- Fallback for huge big shift counts
+    openAt slowBlk
+    emitOptBinSlowFallback lib callee compactId? 0 1
+
+/-! ## Strictly General Pure Tail-Loop BigNat Arena Compaction Helpers -/
+
+/-- Check whether `val` (param 2) is a `LimbArray` cell allocated inside `[mark, bumpNow)`.
+Returns:
+* `0` if `val` is an odd immediate, `< mark`, or `≥ bumpNow` (no relocation needed);
+* `24 + 8 * size` (compacted byte size, always `≥ 24`) if `val ∈ [mark, bumpNow)` has
+  `tag == tagLimbArray` and `size ≤ 0x03FFFFFD`;
+* `0xFFFFFFFFFFFFFFFF` (`-1` sentinel) if `val ∈ [mark, bumpNow)` is any non-`LimbArray`
+  heap object (ADT/tuple/closure/string) or oversized, signaling fail-safe bailout.
+Zero `.fail .natOverflow`. -/
+def mkLoopCheckLimbFunc (name : String) (conv : Lir.Conv) : Except Error Lir.Func :=
+  buildWrapperFunc name [0, 1, 2] 3 conv do
+    let evenBlk ← newLabel; let geMarkBlk ← newLabel; let inRangeBlk ← newLabel
+    let tagOkBlk ← newLabel; let szOkBlk ← newLabel
+    let retZero ← newLabel; let retNeg1 ← newLabel
+    close (.br .tnz (.v 2) (.imm 1) (loc retZero) (loc evenBlk))
+    openAt evenBlk
+    close (.br .ult (.v 2) (.v 0) (loc retZero) (loc geMarkBlk))
+    openAt geMarkBlk
+    close (.br .uge (.v 2) (.v 1) (loc retZero) (loc inRangeBlk))
+    openAt inRangeBlk
+    let hdr ← freshReg
+    assign hdr (.load .w64 .zero (mem 2 0))
+    let tagS ← bin .shr (.v hdr) (.imm 16)
+    let tag ← bin .and tagS (.imm 0xFFFF)
+    close (.br .eq tag (.imm (UInt64.ofNat X86.ELFRodata.tagLimbArray)) (loc tagOkBlk) (loc retNeg1))
+    openAt tagOkBlk
+    let sz ← freshReg
+    assign sz (.load .w64 .zero (mem 2 8))
+    close (.br .ule (.v sz) (.imm 0x03FFFFFD) (loc szOkBlk) (loc retNeg1))
+    openAt szOkBlk
+    let sh ← bin .shl (.v sz) (.imm 3)
+    let bytes ← bin .add sh (.imm 24)
+    close (.ret bytes)
+    openAt retZero
+    close (.ret (.imm 0))
+    openAt retNeg1
+    close (.ret (.imm 0xFFFFFFFFFFFFFFFF))
+
+/-- Stage a single checked `LimbArray` cell `val` (param 1) of byte size `bytes` (param 2)
+into disjoint staging memory at `dst` (param 0), tightening `cap := size`. When `bytes == 0`,
+returns `dst` unchanged; otherwise returns `dst + bytes`. Zero `.fail .natOverflow`. -/
+def mkLoopStageLimbFunc (name : String) (conv : Lir.Conv) : Except Error Lir.Func :=
+  buildWrapperFunc name [0, 1, 2] 3 conv do
+    let retSame ← newLabel; let copyBlk ← newLabel
+    close (.br .eq (.v 2) (.imm 0) (loc retSame) (loc copyBlk))
+    openAt retSame
+    close (.ret (.v 0))
+    openAt copyBlk
+    let hdr ← freshReg; let sz ← freshReg; let zIdx ← freshReg
+    assign hdr (.load .w64 .zero (mem 1 0))
+    assign sz (.load .w64 .zero (mem 1 8))
+    emit (.store .w64 (mem 0 0) (.v hdr))
+    emit (.store .w64 (mem 0 8) (.v sz))
+    emit (.store .w64 (mem 0 16) (.v sz))
+    assign zIdx (.arg (.imm 0))
+    emitCopyLimbs4 0 1 zIdx sz
+    let nextDst ← bin .add (.v 0) (.v 2)
+    close (.ret nextDst)
+
+/-- Commit staged compacted `LimbArray` bytes `[bumpNow .. bumpNow + totalBytes)` down to
+`[mark .. mark + totalBytes)` (disjoint forward 4×-unrolled qword copy), clear all 71
+free-list head slots `[ctx + 8 .. ctx + 576]`, and reset `[ctx - 40] := mark + totalBytes`.
+Zero `.fail .natOverflow`. -/
+def mkLoopCommitStageFunc (name : String) (conv : Lir.Conv) : Except Error Lir.Func :=
+  buildWrapperFunc name [0, 1, 2] 3 conv do
+    let nWords ← freshReg
+    assign nWords (.bin .shr .w64 (.v 2) (.imm 3))
+    let hdr4 ← newLabel; let body4 ← newLabel
+    let hdr1 ← newLabel; let body1 ← newLabel
+    let flHdr ← newLabel; let flBody ← newLabel; let flDone ← newLabel
+    let i4 ← freshReg; let i1 ← freshReg; let flC ← freshReg
+    close (.jump ⟨.loc hdr4, [.imm 0]⟩)
+    openAt hdr4 [i4]
+    let iN4 ← freshReg
+    assign iN4 (.addr { base := some (.v i4), disp := 4 })
+    close (.br .ule (.v iN4) (.v nWords) (loc body4) ⟨.loc hdr1, [.v i4]⟩)
+    openAt body4
+    let w0 ← freshReg; let w1 ← freshReg; let w2 ← freshReg; let w3 ← freshReg
+    assign w0 (.load .w64 .zero (limbElemAddr 1 i4 0))
+    assign w1 (.load .w64 .zero (limbElemAddr 1 i4 8))
+    assign w2 (.load .w64 .zero (limbElemAddr 1 i4 16))
+    assign w3 (.load .w64 .zero (limbElemAddr 1 i4 24))
+    emit (.store .w64 (limbElemAddr 0 i4 0) (.v w0))
+    emit (.store .w64 (limbElemAddr 0 i4 8) (.v w1))
+    emit (.store .w64 (limbElemAddr 0 i4 16) (.v w2))
+    emit (.store .w64 (limbElemAddr 0 i4 24) (.v w3))
+    close (.jump ⟨.loc hdr4, [.v iN4]⟩)
+    openAt hdr1 [i1]
+    close (.br .ult (.v i1) (.v nWords) (loc body1) ⟨.loc flHdr, [.imm 1]⟩)
+    openAt body1
+    let wi ← freshReg
+    assign wi (.load .w64 .zero (limbElemAddr 1 i1 0))
+    emit (.store .w64 (limbElemAddr 0 i1 0) (.v wi))
+    let iN1 ← freshReg
+    assign iN1 (.addr { base := some (.v i1), disp := 1 })
+    close (.jump ⟨.loc hdr1, [.v iN1]⟩)
+    -- Clear all 71 free-list heads ctx[8*c] for c = 1..71
+    openAt flHdr [flC]
+    close (.br .ule (.v flC) (.imm 65) (loc flBody) (loc flDone))
+    openAt flBody
+    emit (.store .w64 { base := some .ctx, index := some (flC, .eight), disp := 0 } (.imm 0))
+    emit (.store .w64 { base := some .ctx, index := some (flC, .eight), disp := 8 } (.imm 0))
+    emit (.store .w64 { base := some .ctx, index := some (flC, .eight), disp := 16 } (.imm 0))
+    emit (.store .w64 { base := some .ctx, index := some (flC, .eight), disp := 24 } (.imm 0))
+    let flC4 ← freshReg
+    assign flC4 (.addr { base := some (.v flC), disp := 4 })
+    close (.jump ⟨.loc flHdr, [.v flC4]⟩)
+    openAt flDone
+    emit (.store .w64 (ctxAt 552) (.imm 0))
+    emit (.store .w64 (ctxAt 560) (.imm 0))
+    emit (.store .w64 (ctxAt 568) (.imm 0))
+    let newBump ← bin .add (.v 0) (.v 2)
+    emit (.store .w64 (ctxAt bumpOff) newBump)
+    close (.ret (.imm 0))
+
+/-! ## Linking the 16 Core `BigNatProcs` Wrappers + 3 Loop-Compaction Helpers -/
+
+/-- Exact number of ABI wrapper + loop-compaction helper procedures emitted by
+`buildCoreWrappers` (`16` core `Nat` wrappers + `3` tail-loop arena compaction helpers). -/
+def coreWrapperCount : Nat := 19
+
+/-- Build the 16 ABI wrapper procedures at `wrapBase ..< wrapBase + 16` plus the 3 pure
+tail-loop arena compaction helpers at `wrapBase + 16 ..< wrapBase + 19` (`procs.shr + 1..3`),
+targeting the relocated `lib` starting at `libBase`, plus the populated `BigNatProcs` table
+pointing `pow` to `natPowId` (`Rt.Procs.natPowBig (wrapBase + 6)`) and `gcd` to `natGcdId`
+(`Rt.Procs.natGcdBig (wrapBase + 7)`). -/
 def buildCoreWrappers (lib : CompiledBigNatLib) (libBase wrapBase natPowId natGcdId : FunId)
     (bools : Option (Word × Word)) : Except Error (List Lir.Func × BigNatProcs × FunId × FunId) := do
   let req (op : SlowPathOp) : Except Error FunId :=
@@ -520,25 +1991,38 @@ def buildCoreWrappers (lib : CompiledBigNatLib) (libBase wrapBase natPowId natGc
     | none => throw (.internal 0 s!"bignat link: missing compiled entry for '{op.key}'")
   let compactId? := (lib.findFuncByName? "rt_bignat_compact_limbs").map (libBase + ·)
   let (tWord, fWord) := bools.getD (ctor0Word lib.boolTrueTag, ctor0Word lib.boolFalseTag)
-  let fAdd ← mkBinNatWrapper lib "rt_bignat_add" (← req .add) .internal compactId?
-  let fSub ← mkBinNatWrapper lib "rt_bignat_sub" (← req .sub) .internal compactId?
+  let _ ← req .add
+  let fAdd ← mkFastAddWrapper "rt_bignat_add" .internal
+  let _ ← req .sub
+  let fSub ← mkFastSubWrapper "rt_bignat_sub" .internal
   let fPred ← mkUnNatWrapper lib "rt_bignat_pred" (← req .pred) .internal compactId?
-  let fMul ← mkBinNatWrapper lib "rt_bignat_mul" (← req .mul) .internal compactId?
-  let fDiv ← mkBinNatWrapper lib "rt_bignat_div" (← req .div) .internal compactId?
-  let fMod ← mkBinNatWrapper lib "rt_bignat_mod" (← req .mod) .internal compactId?
+  let fMul ← mkFastMulWrapper lib "rt_bignat_mul" (← req .mul) .internal compactId?
+  let fDiv ← mkFastDivWrapper lib "rt_bignat_div" (← req .div) .internal compactId?
+  let fMod ← mkFastModWrapper lib "rt_bignat_mod" (← req .mod) .internal compactId?
   let fPowSlow ← mkOptBinNatWrapper lib "rt_bignat_pow_slow" (← req .pow) .internal compactId?
   let fGcdSlow ← mkBinNatWrapper lib "rt_bignat_gcd_slow" (← req .gcd) .internal compactId?
-  let fBeq ← mkCmpNatWrapper lib "rt_bignat_beq" (← req .beq) tWord fWord .internal compactId?
-  let fBle ← mkCmpNatWrapper lib "rt_bignat_ble" (← req .ble) tWord fWord .internal compactId?
-  let fBlt ← mkCmpNatWrapper lib "rt_bignat_blt" (← req .blt) tWord fWord .internal compactId?
-  let fLand ← mkBinNatWrapper lib "rt_bignat_land" (← req .land) .internal compactId?
-  let fLor ← mkBinNatWrapper lib "rt_bignat_lor" (← req .lor) .internal compactId?
-  let fXor ← mkBinNatWrapper lib "rt_bignat_xor" (← req .xor) .internal compactId?
-  let fShl ← mkOptBinNatWrapper lib "rt_bignat_shl" (← req .shiftLeft) .internal compactId?
-  let fShr ← mkBinNatWrapper lib "rt_bignat_shr" (← req .shiftRight) .internal compactId?
+  let _ ← req .beq
+  let fBeq ← mkFastCmpWrapper "rt_bignat_beq" tWord fWord fWord .internal
+  let _ ← req .ble
+  let fBle ← mkFastCmpWrapper "rt_bignat_ble" tWord tWord fWord .internal
+  let _ ← req .blt
+  let fBlt ← mkFastCmpWrapper "rt_bignat_blt" fWord tWord fWord .internal
+  let _ ← req .land
+  let fLand ← mkFastLandWrapper "rt_bignat_land" .internal
+  let _ ← req .lor
+  let fLor ← mkFastOrXorWrapper .or "rt_bignat_lor" .internal
+  let _ ← req .xor
+  let fXor ← mkFastOrXorWrapper .xor "rt_bignat_xor" .internal
+  let fShl ← mkFastShlWrapper lib "rt_bignat_shl" (← req .shiftLeft) .internal compactId?
+  let _ ← req .shiftRight
+  let fShr ← mkFastShrWrapper "rt_bignat_shr" .internal
+  let fLoopCheck ← mkLoopCheckLimbFunc "rt_bignat_loop_check_limb" .internal
+  let fLoopStage ← mkLoopStageLimbFunc "rt_bignat_loop_stage_limb" .internal
+  let fLoopCommit ← mkLoopCommitStageFunc "rt_bignat_loop_commit_stage" .internal
   let wrappers : List Lir.Func :=
     [ fAdd, fSub, fPred, fMul, fDiv, fMod, fPowSlow, fGcdSlow
-    , fBeq, fBle, fBlt, fLand, fLor, fXor, fShl, fShr ]
+    , fBeq, fBle, fBlt, fLand, fLor, fXor, fShl, fShr
+    , fLoopCheck, fLoopStage, fLoopCommit ]
   let slowPowId := wrapBase + 6
   let slowGcdId := wrapBase + 7
   let procs : BigNatProcs :=
@@ -1175,6 +2659,35 @@ def elimDeadBox64Func (F : Lir.Func) : Lir.Func := Id.run do
         .store .w32 { base := some (.v p2), index := none, disp := 0 } (.imm 0),
         .store .w32 { base := some (.v p3), index := none, disp := 4 } (.imm 0x80000000),
         .store .w64 { base := some (.v p4), index := none, disp := 8 } rawVal,
+        .br .tz .w64 (.v pUse) (.imm 1) ⟨bPtr, []⟩ ⟨bImm, []⟩ =>
+        -- Same-block unbox: `box64` store block directly branches on `tz p, 1 -> bPtr / bImm`
+        if e2 != e || p2 != p || p3 != p || p4 != p || pUse != p then continue
+        if uses.getD e 0 != 2 || uses.getD lim 0 != 1 then continue
+        if bPtr ≥ n || bImm ≥ n then continue
+        if preds[bPtr]!.length != 1 || preds[bImm]!.length != 1 then continue
+        let blkP := blocks[bPtr]!
+        let blkI := blocks[bImm]!
+        if !blkP.params.isEmpty || !blkI.params.isEmpty then continue
+        if blkP.body.size != 1 || blkI.body.size != 1 then continue
+        match blkP.body[0]!, blkP.term, blkI.body[0]!, blkI.term with
+        | .assign uP (.load .w64 .zero { base := some (.v pP), index := none, disp := 8 }),
+          .jump ⟨bJoinP, [.v uP1]⟩,
+          .assign uI (.bin .shr .w64 (.v pI) (.imm 1)),
+          .jump ⟨bJoinI, [.v uI1]⟩ =>
+          if pP != p || pI != p || uP1 != uP || uI1 != uI || bJoinP != bJoinI then continue
+          -- Uses of `p`: addr(1) + 3 stores(3) + br(1) + load(1) + shr(1) = 7
+          if uses.getD p 0 != 7 then continue
+          let blkA' : Lir.Block :=
+            { blkA with
+              body := blkA.body.extract 0 (kA - 3)
+              term := .jump ⟨bJoinP, [rawVal]⟩ }
+          blocks := blocks.set! bAlloc blkA'
+          changed := true
+        | _, _, _, _ => continue
+      | .store .w64 { base := some .ctx, index := none, disp := -40 } (.v e2),
+        .store .w32 { base := some (.v p2), index := none, disp := 0 } (.imm 0),
+        .store .w32 { base := some (.v p3), index := none, disp := 4 } (.imm 0x80000000),
+        .store .w64 { base := some (.v p4), index := none, disp := 8 } rawVal,
         .jump ⟨bUse, jArgs⟩ =>
         if e2 != e || p2 != p || p3 != p || p4 != p then continue
         if bUse ≥ n || preds[bUse]!.length != 1 then continue
@@ -1624,51 +3137,120 @@ private def simplifyLimbsSizeWrapper (libUserCount : Nat)
   if cand.wellFormed then cand else p
 
 /-- Collapse redundant double bounds checks on `LimbArray` reads/writes (`getLimb`/`setLimb`):
-when `bA` loads `sz = [arr + 8]`, computes `szTag = 2*sz + 1`, and branches on
-`idxTag >= szTag` (or `idxTag < szTag`) to `bIn`, and single-predecessor `bIn` immediately
-does `idxRaw = shr idxTag, 1; sz2 = load [arr + 8]; br ult idxRaw, sz2 -> bOk, bTrap`,
-collapse the two checks into a single `idxRaw = shr idxTag, 1; br ult idxRaw, sz -> bOk, bOob`. -/
+when `bA` loads `sz1 = [arr + 8]`, computes `szTag = 2*sz1 + 1`, and branches on
+`idxTag >= szTag` (or `idxTag < szTag`) to single-predecessor `bIn`, and `bIn` immediately
+checks `ult idxR, sz2 -> eOk, eTrap` (whether `idxR = shr idxTag, 1` is computed inside `bIn`
+OR already hoisted in a dominating block, and whether `sz2` reloads `[arr + 8]` or reuses `sz1`),
+collapse both checks into a single `br ult idxR, sz1 -> eOk, eOob`. -/
 def elimDoubleBoundsCheckFunc (F : Lir.Func) : Lir.Func := Id.run do
   let n := F.blocks.size
   let preds := F.preds
+  -- Collect global `shr 1` and `load [arr + 8]` definitions across SSA `F`
+  let mut shrMap : Src.NatMap VReg := .leaf
+  let mut szMap : Src.NatMap VReg := .leaf
+  for blk in F.blocks do
+    for st in blk.body do
+      match st with
+      | .assign r (.bin .shr .w64 (.v src) (.imm 1)) =>
+        shrMap := shrMap.insert r src
+      | .assign sz (.load .w64 .zero { base := some (.v arr), index := none, disp := 8 }) =>
+        szMap := szMap.insert sz arr
+      | _ => pure ()
   let mut blocks := F.blocks
   let mut changed := false
   for bA in [0:n] do
     let blkA := blocks[bA]!
     let kA := blkA.body.size
-    if kA < 2 then continue
-    match blkA.body[kA - 2]!, blkA.body[kA - 1]! with
-    | .assign sz1 (.load .w64 .zero { base := some (.v arr1), index := none, disp := 8 }),
-      .assign szTag (.addr { base := some (.v sz1a), index := some (sz1b, .one), disp := 1 }) =>
-      if sz1a != sz1 || sz1b != sz1 then continue
-      let pair? : Option (VReg × Lir.Label × Lir.Edge) :=
-        match blkA.term with
-        | .br .uge .w64 (.v idxT) (.v t) eOob ⟨bIn, []⟩ =>
-          if t == szTag then some (idxT, bIn, eOob) else none
-        | .br .ult .w64 (.v idxT) (.v t) ⟨bIn, []⟩ eOob =>
-          if t == szTag then some (idxT, bIn, eOob) else none
-        | _ => none
-      match pair? with
-      | none => continue
-      | some (idxT, bIn, eOob) =>
-        if bIn ≥ n || bIn == bA || preds[bIn]!.length != 1 then continue
-        let blkIn := blocks[bIn]!
-        if !blkIn.params.isEmpty || blkIn.body.size != 2 then continue
-        match blkIn.body[0]!, blkIn.body[1]!, blkIn.term with
-        | .assign idxR (.bin .shr .w64 (.v idxT2) (.imm 1)),
-          .assign sz2 (.load .w64 .zero { base := some (.v arr2), index := none, disp := 8 }),
-          .br .ult .w64 (.v idxR2) (.v sz2a) eOk _eTrap =>
-          if idxT2 != idxT || arr2 != arr1 || idxR2 != idxR || sz2a != sz2 then continue
-          if eOk.target == bIn || eOob.target == bIn then continue
-          let blkA' : Lir.Block :=
-            { blkA with
-              body := (blkA.body.extract 0 (kA - 1)).push (.assign idxR (.bin .shr .w64 (.v idxT) (.imm 1)))
-              term := .br .ult .w64 (.v idxR) (.v sz1) eOk eOob }
-          blocks := blocks.set! bA blkA'
-          changed := true
-        | _, _, _ => continue
-    | _, _ => continue
+    if kA < 1 then continue
+    -- Match trailing `szTag = lea [sz1 + sz1*1 + 1]` where `szMap[sz1] = some arr1`
+    let tagDef? : Option (VReg × VReg × VReg × Nat) :=
+      match blkA.body[kA - 1]! with
+      | .assign szTag (.addr { base := some (.v sz1a), index := some (sz1b, .one), disp := 1 }) =>
+        if sz1a == sz1b then
+          (szMap.get? sz1a).map fun arr1 => (arr1, sz1a, szTag, kA - 1)
+        else none
+      | _ => none
+    let some (arr1, sz1, szTag, tagPos) := tagDef? | continue
+    let pair? : Option (VReg × Lir.Label × Lir.Edge) :=
+      match blkA.term with
+      | .br .uge .w64 (.v idxT) (.v t) eOob ⟨bIn, []⟩ =>
+        if t == szTag then some (idxT, bIn, eOob) else none
+      | .br .ult .w64 (.v idxT) (.v t) ⟨bIn, []⟩ eOob =>
+        if t == szTag then some (idxT, bIn, eOob) else none
+      | _ => none
+    let some (idxT, bIn, eOob) := pair? | continue
+    if bIn ≥ n || bIn == bA || preds[bIn]!.length != 1 then continue
+    let blkIn := blocks[bIn]!
+    if !blkIn.params.isEmpty || blkIn.body.size > 2 then continue
+    -- Verify every stmt in `blkIn.body` is either `idxR = shr idxT, 1` or `sz2 = load [arr1 + 8]`
+    let mut localShr? : Option VReg := none
+    let mut allPure := true
+    for st in blkIn.body do
+      match st with
+      | .assign r (.bin .shr .w64 (.v t2) (.imm 1)) =>
+        if t2 == idxT then localShr? := some r else allPure := false
+      | .assign _ (.load .w64 .zero { base := some (.v a2), index := none, disp := 8 }) =>
+        if a2 != arr1 then allPure := false
+      | _ => allPure := false
+    if !allPure then continue
+    match blkIn.term with
+    | .br .ult .w64 (.v idxR) (.v sz2) eOk _eTrap =>
+      let idxOk := shrMap.get? idxR == some idxT
+      let szOk := sz2 == sz1 || szMap.get? sz2 == some arr1
+      if !idxOk || !szOk then continue
+      if eOk.target == bIn || eOob.target == bIn then continue
+      let baseBody := blkA.body.extract 0 tagPos
+      let newBody := match localShr? with
+        | some r => baseBody.push (.assign r (.bin .shr .w64 (.v idxT) (.imm 1)))
+        | none => baseBody
+      let blkA' : Lir.Block :=
+        { blkA with
+          body := newBody
+          term := .br .ult .w64 (.v idxR) (.v sz1) eOk eOob }
+      blocks := blocks.set! bA blkA'
+      changed := true
+    | _ => continue
   if changed then Lir.Opt.gvnFunc (Lir.Opt.pruneUnreachable { F with blocks }) else F
+
+/-- Mark out-of-bounds / zero-default arms of `LimbArray` bounds checks `cold := true` so
+`X86.Layout` keeps the hot in-bounds load/store path straight-line fallthrough with zero
+taken jumps per limb. Purely structural (checks `br ult/uge idx, sz` where `sz = [arr + 8]`). -/
+def markOobBlocksColdFunc (F : Lir.Func) : Lir.Func := Id.run do
+  let n := F.blocks.size
+  let preds := F.preds
+  let mut szMap : Src.NatMap VReg := .leaf
+  for blk in F.blocks do
+    for st in blk.body do
+      match st with
+      | .assign sz (.load .w64 .zero { base := some (.v arr), index := none, disp := 8 }) =>
+        szMap := szMap.insert sz arr
+      | _ => pure ()
+  let accessesArr (blk : Lir.Block) (arr : VReg) : Bool :=
+    blk.body.any fun
+      | .assign _ (.load _ _ { base := some (.v a), .. }) => a == arr
+      | .store _ { base := some (.v a), .. } _ => a == arr
+      | _ => false
+  let mut blocks := F.blocks
+  let mut changed := false
+  for b in [0:n] do
+    let blk := blocks[b]!
+    if blk.cold then continue
+    let pair? : Option (VReg × Lir.Label × Lir.Label) :=
+      match blk.term with
+      | .br .ult .w64 _ (.v sz) ⟨inL, _⟩ ⟨oobL, _⟩ =>
+        (szMap.get? sz).map fun arr => (arr, inL, oobL)
+      | .br .uge .w64 _ (.v sz) ⟨oobL, _⟩ ⟨inL, _⟩ =>
+        (szMap.get? sz).map fun arr => (arr, inL, oobL)
+      | _ => none
+    let some (arr, inL, oobL) := pair? | continue
+    if inL ≥ n || oobL ≥ n || inL == oobL then continue
+    if preds[oobL]!.length != 1 then continue
+    let blkIn := blocks[inL]!
+    let blkOob := blocks[oobL]!
+    if !blkOob.cold && accessesArr blkIn arr && !accessesArr blkOob arr then
+      blocks := blocks.set! oobL { blkOob with cold := true }
+      changed := true
+  if changed then return { F with blocks } else return F
 
 /-- Hoist loop-invariant `unbox64` diamonds (`br tz.64 x, 1 -> bPtr(load [x+8]) / bImm(shr x, 1)`)
 on unmodified function parameters `x` out of loops into block 0. -/
@@ -1839,16 +3421,31 @@ private def preallocEmptyCapPushLoops (libUserCount : Nat)
             match st with
             | .call [acc] ecId _ =>
               if emptyCapIds.contains ecId then
-                -- Look for the consumer call/tail using `acc` right after `st`
-                let consumer? : Option (FunId × List Lir.Arg) :=
-                  if si + 1 < body.size then
-                    match body[si + 1]! with
-                    | .call _ g as => if as.contains (.v acc) then some (g, as) else none
-                    | _ => none
-                  else
+                -- Look forward in the same block (skipping pure index/size arithmetic) for
+                -- the consumer call/tail using `acc` (ensuring bound arg is already defined before `si`).
+                let definedLater : Src.NatSet := Id.run do
+                  let mut s : Src.NatSet := .leaf
+                  for sj in [si + 1 : body.size] do
+                    for d in body[sj]!.defs do s := Src.NatSet.insert s d
+                  return s
+                let consumer? : Option (FunId × List Lir.Arg) := Id.run do
+                  let mut found : Option (FunId × List Lir.Arg) := none
+                  for sj in [si + 1 : body.size] do
+                    if found.isSome then break
+                    match body[sj]! with
+                    | .call _ g as =>
+                      if as.contains (.v acc) then found := some (g, as)
+                    | _ => pure ()
+                  if found.isNone then
                     match blk.term with
-                    | .tail g as => if as.contains (.v acc) then some (g, as) else none
-                    | _ => none
+                    | .tail g as =>
+                      if as.contains (.v acc) then found := some (g, as)
+                    | _ => pure ()
+                  return found
+                let argAvail (a : Lir.Arg) : Bool :=
+                  match a with
+                  | .v r => !definedLater.contains r
+                  | .imm _ => true
                 let mut rewritten := false
                 match consumer? with
                 | some (g, as) =>
@@ -1857,26 +3454,28 @@ private def preallocEmptyCapPushLoops (libUserCount : Nat)
                     | some (.taggedParam pIdx) =>
                       match as[pIdx]? with
                       | some boundArg =>
-                        let rRaw := nextReg; let rAdd := nextReg + 1; let rClamp := nextReg + 2
-                        nextReg := nextReg + 3
-                        out := out
-                          |>.push (.assign rRaw (.bin .shr .w64 boundArg (.imm 1)))
-                          |>.push (.assign rAdd (.addr { base := some (.v rRaw), disp := 1 }))
-                          |>.push (.assign rClamp (.select .ugt .w64 (.v rAdd) (.imm 0x40000) (.imm 0) (.v rAdd)))
-                          |>.push (.call [acc] rtEmptyCapId [.v rClamp])
-                        rewritten := true
+                        if argAvail boundArg then
+                          let rRaw := nextReg; let rAdd := nextReg + 1; let rClamp := nextReg + 2
+                          nextReg := nextReg + 3
+                          out := out
+                            |>.push (.assign rRaw (.bin .shr .w64 boundArg (.imm 1)))
+                            |>.push (.assign rAdd (.addr { base := some (.v rRaw), disp := 1 }))
+                            |>.push (.assign rClamp (.select .ugt .w64 (.v rAdd) (.imm 0x40000) (.imm 0) (.v rAdd)))
+                            |>.push (.call [acc] rtEmptyCapId [.v rClamp])
+                          rewritten := true
                       | none => pure ()
                     | some (.arrayLenParam pIdx) =>
                       match as[pIdx]? with
                       | some (.v arrReg) =>
-                        let rSz := nextReg; let rAdd := nextReg + 1; let rClamp := nextReg + 2
-                        nextReg := nextReg + 3
-                        out := out
-                          |>.push (.assign rSz (.load .w64 .zero (Rt.Rc.Procs.cellAddr arrReg 8)))
-                          |>.push (.assign rAdd (.addr { base := some (.v rSz), disp := 1 }))
-                          |>.push (.assign rClamp (.select .ugt .w64 (.v rAdd) (.imm 0x40000) (.imm 0) (.v rAdd)))
-                          |>.push (.call [acc] rtEmptyCapId [.v rClamp])
-                        rewritten := true
+                        if !definedLater.contains arrReg then
+                          let rSz := nextReg; let rAdd := nextReg + 1; let rClamp := nextReg + 2
+                          nextReg := nextReg + 3
+                          out := out
+                            |>.push (.assign rSz (.load .w64 .zero (Rt.Rc.Procs.cellAddr arrReg 8)))
+                            |>.push (.assign rAdd (.addr { base := some (.v rSz), disp := 1 }))
+                            |>.push (.assign rClamp (.select .ugt .w64 (.v rAdd) (.imm 0x40000) (.imm 0) (.v rAdd)))
+                            |>.push (.call [acc] rtEmptyCapId [.v rClamp])
+                          rewritten := true
                       | _ => pure ()
                     | none => pure ()
                 | none => pure ()
@@ -1922,22 +3521,83 @@ private def findBigNatUnrollSite (F : Lir.Func) : Option (Lir.Label × Nat) :=
               match F.blocks[b]? with
               | some blk => !blk.cold && blk.body.any fun | .call .. => true | _ => false
               | none => false
-            let hasAnyCall := nodes.any fun b =>
-              match F.blocks[b]? with
-              | some blk => blk.body.any fun | .call .. => true | _ => false
-              | none => false
-            if hasHotCall || hotNodes > 20 || nodes.length > 36 || hotStmts > 48 then none
+            if hasHotCall || hotNodes > 24 || nodes.length > 48 || hotStmts > 56 then none
             else
-              let U := if !hasAnyCall && hotNodes ≤ 8 && hotStmts ≤ 18 then 4 else 2
+              let U := if !hasHotCall && hotNodes ≤ 10 && hotStmts ≤ 24 then 4 else 2
               let extra := nonLeafExits.length +
                 (U - 1) * (nodes.length + leafExits.length + nonLeafExits.length)
-              if n + extra > 260 then none
+              if n + extra > 280 then none
               else
                 let off := Lir.Opt.nextFreshVReg F
                 let availMap := Lir.Opt.computeLoopAvail F h nodes leafExits
                 if Lir.Opt.loopCloneOk F h nodes leafExits nonLeafExits off availMap then
                   some (h, U)
                 else none
+
+/-- Strictly general divide-and-conquer bump-arena compaction pass on `CompiledBigNatLib`:
+for any 1-result library function `f` that makes at least one non-tail self-recursive call
+(`.call _ f _`), save `mark = [ctx - 40]` at entry block 0 and compact returned `LimbArray`s
+via `compactId(mark, retVal, 0)` on every `.ret [.v r]` and non-self `.tail g args` exit
+(tag-guarded inside `rt_bignat_compact_limbs` so non-`LimbArray` returns are 100% untouched).
+Collapses recursive scratch from `O(n^1.465)` / `O(n^1.585)` down to `O(n)` LIFO depth! -/
+def addRecursiveArenaCompaction (libUserCount : Nat) (arrayPrims : Src.NatMap Fir.Rep.ArrayPrimSpec)
+    (compactId : FunId) (p : Lir.Program) : Lir.Program := Id.run do
+  let mut funcs := p.funcs
+  for f in [0:libUserCount] do
+    if (arrayPrims.get? f).isNone then
+      if h : f < funcs.size then
+        let F := funcs[f]
+        if F.results != 1 || F.blocks.size < 4 then continue
+        let preds := F.preds
+        if !preds[0]!.isEmpty then continue
+        let hasSelfCall := F.blocks.any fun blk =>
+          blk.body.any fun
+            | .call _ g _ => g == f
+            | _ => false
+        if !hasSelfCall then continue
+        let tailsOk := F.blocks.all fun blk =>
+          match blk.term with
+          | .tail g _ => g == f || (p.funcs[g]?.map (·.results) == some 1)
+          | _ => true
+        if !tailsOk then continue
+        let mut nextReg := Lir.Opt.nextFreshVReg F
+        let rMark := nextReg
+        nextReg := nextReg + 1
+        let mut newBlocks := F.blocks
+        -- Prepend `rMark = load64 [ctx - 40]` to entry block 0
+        let b0 := newBlocks[0]!
+        newBlocks := newBlocks.set! 0
+          { b0 with body := #[.assign rMark (.load .w64 .zero (ctxAt bumpOff))] ++ b0.body }
+        -- Compact returned `LimbArray` on every `.ret [.v r]` and non-self `.tail g args`
+        for bi in [0:newBlocks.size] do
+          let blk := newBlocks[bi]!
+          match blk.term with
+          | .ret [.v rRet] =>
+            let rComp := nextReg
+            nextReg := nextReg + 1
+            newBlocks := newBlocks.set! bi
+              { blk with
+                body := blk.body.push (.call [rComp] compactId [.v rMark, .v rRet, .imm 0])
+                term := .ret [.v rComp] }
+          | .tail g args =>
+            if g != f then
+              let rTmp := nextReg
+              let rComp := nextReg + 1
+              nextReg := nextReg + 2
+              newBlocks := newBlocks.set! bi
+                { blk with
+                  body := blk.body
+                    |>.push (.call [rTmp] g args)
+                    |>.push (.call [rComp] compactId [.v rMark, .v rTmp, .imm 0])
+                  term := .ret [.v rComp] }
+          | _ => pure ()
+        let fn' := ({ F with blocks := newBlocks }).splitCriticalEdges
+        let cand : Lir.Program := { p with funcs := funcs.set! f fn' }
+        match fn'.checkShape cand f, fn'.checkSsa f with
+        | .ok (), .ok () => funcs := funcs.set! f fn'
+        | _, _ => pure ()
+  let cand : Lir.Program := { p with funcs }
+  if cand.wellFormed then cand else p
 
 /-- Optimize a bootstrap-compiled `BigNat.Entry` LIR program using strictly general,
 non-function-specific LIR compiler passes:
@@ -1946,10 +3606,12 @@ non-function-specific LIR compiler passes:
 2. Inline `rt_arr_{size,get,set_limbs,push_limbs,pop_limbs}` into the `arrayPrims` wrappers.
 3. Inline array read/size/pop/leaf wrappers and in-place `set`/`push` fast paths into hot loops.
 4. Recover `Array.mkEmpty` pre-allocation capacities for push loops (`preallocEmptyCapPushLoops`).
-5. Eliminate dead `box64`, collapse double bounds checks (`elimDoubleBoundsCheckFunc`), hoist
-   loop-invariant `unbox64` (`hoistLoopUnbox64Func`), collapse Bool/carry diamonds, fuse
-   `.mulAddCarry64`, run `Lir.Opt.runLocal`, and apply general bounded inner-loop unrolling.
-6. Append the shared `rt_bignat_compact_limbs` helper for ABI-boundary scratch compaction.
+5. Eliminate dead `box64`, collapse double bounds checks (`elimDoubleBoundsCheckFunc`), mark
+   out-of-bounds arms cold (`markOobBlocksColdFunc`), hoist loop-invariant `unbox64`
+   (`hoistLoopUnbox64Func`), collapse Bool/carry diamonds, fuse `.mulAddCarry64`, run
+   `Lir.Opt.runLocal`, and apply general bounded inner-loop unrolling.
+6. Append `rt_bignat_compact_limbs` and instrument non-tail self-recursive divide-and-conquer
+   functions with LIFO arena compaction (`addRecursiveArenaCompaction`).
 Every step preserves `Lir.Program.check`, `wellFormed`, and zero `.fail .natOverflow`. -/
 private def optimizeBigNatLib (libUserCount arrBase : Nat)
     (arrayPrims : Src.NatMap Fir.Rep.ArrayPrimSpec) (p0 : Lir.Program) : Lir.Program := Id.run do
@@ -2023,14 +3685,17 @@ private def optimizeBigNatLib (libUserCount arrBase : Nat)
   p := applyLibPass p stripDeadParamsAndMergeFunc
   p := applyLibPass p collapseBoolBranchDiamondFunc
   p := applyLibPass p elimDoubleBoundsCheckFunc
+  p := applyLibPass p elimDeadBox64Func
   p := applyLibPass p collapseCarryBoolFunc
   -- Merge carry-duplicated loop tails (Case 1 `u+v` vs `u+v+1` & Case 2 `u` vs `u+1`) into branchless `hi + c`
   p := applyLibPass p mergeCarryBranchFunc
   p := applyLibPass p stripDeadParamsAndMergeFunc
   -- Second carry collapse + GVN + `mulAddCarry64` fusion pass (fuses merged 5-stmt/3-stmt chains!)
   p := applyLibPass p collapseCarryBoolFunc
+  p := applyLibPass p elimDoubleBoundsCheckFunc
   p := Lir.Opt.runLocal p
   p := applyLibPass p stripDeadParamsAndMergeFunc
+  p := applyLibPass p markOobBlocksColdFunc
   -- 5. Unroll hot call-free inner limb loops (2×–4×) via general verified loop unroller
   for f in [0:libUserCount] do
     if (arrayPrims.get? f).isNone then
@@ -2039,9 +3704,13 @@ private def optimizeBigNatLib (libUserCount arrBase : Nat)
           let (p1, ok) := Lir.Opt.unrollLoopSiteChecked p f h U
           if ok then
             p := Lir.Opt.mergeJumpAt (Lir.Opt.runLocalAt p1 f) f
-  -- 6. Append `rt_bignat_compact_limbs` for generic ABI-boundary wrapper scratch compaction
+  p := applyLibPass p markOobBlocksColdFunc
+  -- 6. Append `rt_bignat_compact_limbs` and enable LIFO arena compaction on divide-and-conquer recursion
+  let compactId := p.funcs.size
   let withCompact : Lir.Program := { p with funcs := p.funcs.push compactLimbsFunc }
-  if withCompact.wellFormed then p := withCompact
+  if withCompact.wellFormed then
+    p := withCompact
+    p := addRecursiveArenaCompaction libUserCount arrayPrims compactId p
   let finalProg : Lir.Program :=
     { p with funcs := p.funcs.map fun fn => replaceNatOvfFunc { fn with conv := .internal } }
   if finalProg.wellFormed && (checkLirHasNoNatOverflow finalProg).isEmpty then
@@ -2140,14 +3809,25 @@ def standaloneLibraryProgram (lib : CompiledBigNatLib) :
     let callee := libBase + localId
     let sym := op.lirSymbol
     let fn ← match op with
-      | .add | .sub | .mul | .div | .mod | .gcd | .land | .lor | .xor | .shiftRight =>
+      | .add => mkFastAddWrapper sym (.sysvExport sym)
+      | .sub => mkFastSubWrapper sym (.sysvExport sym)
+      | .mul => mkFastMulWrapper lib sym callee (.sysvExport sym) compactId?
+      | .div => mkFastDivWrapper lib sym callee (.sysvExport sym) compactId?
+      | .mod => mkFastModWrapper lib sym callee (.sysvExport sym) compactId?
+      | .land => mkFastLandWrapper sym (.sysvExport sym)
+      | .lor => mkFastOrXorWrapper .or sym (.sysvExport sym)
+      | .xor => mkFastOrXorWrapper .xor sym (.sysvExport sym)
+      | .shiftRight => mkFastShrWrapper sym (.sysvExport sym)
+      | .shiftLeft => mkFastShlWrapper lib sym callee (.sysvExport sym) compactId?
+      | .beq => mkFastCmpWrapper sym tWord fWord fWord (.sysvExport sym)
+      | .ble => mkFastCmpWrapper sym tWord tWord fWord (.sysvExport sym)
+      | .blt => mkFastCmpWrapper sym fWord tWord fWord (.sysvExport sym)
+      | .gcd =>
         mkBinNatWrapper lib sym callee (.sysvExport sym) compactId?
       | .pred | .log2 =>
         mkUnNatWrapper lib sym callee (.sysvExport sym) compactId?
-      | .pow | .shiftLeft =>
+      | .pow =>
         mkOptBinNatWrapper lib sym callee (.sysvExport sym) compactId?
-      | .beq | .ble | .blt =>
-        mkCmpNatWrapper lib sym callee tWord fWord (.sysvExport sym) compactId?
       | .toDecimal =>
         mkToDecimalWrapper lib sym callee (.sysvExport sym)
       | .ofDecimal =>

@@ -838,7 +838,17 @@ private def funcParamNeedsOddVersion (F : Func) (p : VReg) : Bool :=
               (c == .ult || c == .ule || c == .ugt || c == .uge) &&
               (argInFlow a || argInFlow b')
           | _ => false)
-    hasTagTest && hasScalarArith
+    let hasTaggedIdxUse := allLbls.any fun b =>
+      match F.blocks[b]? with
+      | none => false
+      | some blk =>
+          !blk.cold &&
+          blk.body.any fun st =>
+            match st with
+            | .assign _ (.bin .shr .w64 (.v r) (.imm 1))
+            | .assign _ (.bin .sub .w64 (.v r) (.imm 1)) => flowSet.contains r
+            | _ => false
+    (hasTagTest || hasTaggedIdxUse) && hasScalarArith
 
 /-- Find an eligible function `F` and its odd-scalar parameters for entry-level odd versioning. -/
 def findVersionOddFuncSite (F : Func) : Option (List VReg) :=

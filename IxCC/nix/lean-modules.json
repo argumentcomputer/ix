@@ -1056,7 +1056,8 @@
    "imports": ["IxCC.Own.Plain.Check", "IxCC.Own.Plain.Semantics"]},
   "IxCCTests.Own.Plain.PlainTests":
   {"path": "IxCCTests/Own/Plain/PlainTests.lean",
-   "imports": ["IxCC.Own.Plain.Check"]},
+   "imports":
+   ["IxCC.Own.Plain.Check", "IxCC.Own.Plain.FirOpt", "IxCC.Own.Plain.Live"]},
   "IxCCTests.Own.Plain.Main":
   {"path": "IxCCTests/Own/Plain/Main.lean",
    "imports": ["IxCCTests.Own.Plain.Runtime"]},
@@ -8553,6 +8554,7 @@
     "IxCC.Lir.Proof.Opt.IfConv",
     "IxCC.Lir.Proof.Opt.SinkLoad",
     "IxCC.Lir.Proof.Run",
+    "IxCC.Lir.Proof.Split",
     "IxCC.Sem.Forward",
     "IxCC.Sem.Simulation"]},
   "IxCC.Lir.Proof.Opt.Seg":

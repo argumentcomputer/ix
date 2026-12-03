@@ -93,33 +93,111 @@ theorem epilogue_steps {cs : Checked} {blk : BlockId} {off : Nat} {l : FrameLayo
       (∀ r, r ≠ .rsp → r ∉ l.saved → core'.readReg r = core.readReg r) := by
   have hbd := hs.bounded
   have hnd : (l.saveOff.map Prod.fst).Nodup := hs.savesDistinct
-  have hepi : epilogue l = (l.saveOff.map fun p => Instr.load .w64 p.1 (rspAt p.2)) ++
-      (if l.size == 0 then [] else [addRsp l.size]) := by simp only [epilogue, epilogue_map]
-  rw [hepi] at hseg hfits ⊢
-  obtain ⟨core₁, hld, hm₁, hr₁, hv₁, hk₁⟩ := loads_steps (returns := returns) (holes := holes) l.saveOff
-    (off := off) (core := core) hseg.left (by simp at hfits ⊢; omega)
-    (fun p hp => by have := save_range hs hp; simp only [maxFrame, slack] at hbd; omega)
-    (fun p hp => saved_ne_rsp hs (saveOff_mem hp)) hnd
-    (fun p hp i hi => by rw [hrsp]; exact hrd p.1 p.2 hp i hi) (fun p hp => by rw [hrsp]; exact hdata p.1 p.2 hp)
-  by_cases hz : l.size = 0
-  · refine ⟨core₁, ?_, hm₁, by rw [hr₁, hrsp, hz]; simp, fun r o hro => ?_, fun r hr hns => ?_⟩
-    · simpa [hz] using hld
-    · rw [hv₁ (r, o) hro, hrsp]
-    · exact hk₁ r hns
-  · have hsize : l.size < 2 ^ 31 := by simp only [maxFrame, slack] at hbd; omega
-    have hseg₂ := hseg.right
-    simp only [beq_iff_eq, hz, ↓reduceIte] at hseg₂
-    have hadd := seg_safe_reg hseg₂ (by simp [hz] at hfits ⊢; omega) (fun _ => nofun) (fun _ => nofun) rfl
-      Runtime.rejecting (holes := holes) (R := returns) (core := core₁)
-      (core' := core₁.setReg .rsp (sp + UInt64.ofNat l.size)) (addRsp_footprint _ core₁) (by
-        rw [exec_addRsp hsize]; exact congrArg _ (congrArg _ (by rw [← hrsp, ← hr₁]; rfl)))
-    refine ⟨core₁.setReg .rsp (sp + UInt64.ofNat l.size), ?_, by rw [← hm₁]; rfl,
-      by rw [Validate.readReg_setReg, if_pos rfl], fun r o hro => ?_, fun r hr hns => ?_⟩
-    · rw [List.length_map] at hadd
-      have := hld.append hadd
-      simpa [hz, Nat.add_assoc] using this
-    · rw [Validate.readReg_setReg, if_neg (saved_ne_rsp hs (saveOff_mem hro)), hv₁ (r, o) hro, hrsp]
-    · rw [Validate.readReg_setReg, if_neg hr, hk₁ r hns]
+  cases htop : l.topSaves with
+  | true =>
+    obtain ⟨_, hle, hspec⟩ := l.topSaves_spec htop
+    let k := l.saveOff.length
+    let extra := l.size - 8 * k
+    have hpopMap : l.saveOff.map (fun (r, _) => Instr.pop r) = l.saved.map Instr.pop := by
+      simp only [FrameLayout.saved, List.map_map]; rfl
+    have hepi : epilogue l = (if extra == 0 then [] else [addRsp extra]) ++ l.saved.map Instr.pop := by
+      simp only [epilogue, htop, ↓reduceIte, hpopMap, extra, k]
+    rw [hepi] at hseg hfits ⊢
+    let vals : List Word := l.saveOff.map fun p => core.memory.read64 (sp + UInt64.ofNat p.2)
+    have hnr : GPR.rsp ∉ l.saved := fun h => saved_ne_rsp hs h rfl
+    have haddr : ∀ i r o, l.saveOff[i]? = some (r, o) →
+        sp + UInt64.ofNat extra + UInt64.ofNat (8 * i) = sp + UInt64.ofNat o := by
+      intro i r o hi
+      have ho := hspec i (r, o) hi
+      rw [UInt64.add_assoc, ← UInt64.ofNat_add, show extra + 8 * i = o by omega]
+    have hvalsRd : ∀ (i : Nat) (v : Word), vals[i]? = some v →
+        core.memory.read64? (sp + UInt64.ofNat extra + UInt64.ofNat (8 * i)) = .ok v := by
+      intro i v hv
+      simp only [vals, List.getElem?_map] at hv
+      cases hi : l.saveOff[i]? with
+      | none => simp [hi] at hv
+      | some p =>
+        simp only [hi, Option.map_some, Option.some.injEq] at hv
+        subst hv
+        rw [haddr i p.1 p.2 hi]
+        have hmem := List.mem_of_getElem? hi
+        have h := (rangeAllowed_iff core.memory.readable (sp + UInt64.ofNat p.2) 8).2 (hrd p.1 p.2 hmem)
+        simp [Memory.read64?, Memory.read?, w64_bytes, h, Memory.read64]
+    have hvalsData : ∀ i < l.saved.length, ReadableData holes (sp + UInt64.ofNat extra + UInt64.ofNat (8 * i)) 8 := by
+      intro i hi
+      have hilt : i < l.saveOff.length := by simpa [FrameLayout.saved] using hi
+      obtain ⟨⟨r, o⟩, hget⟩ : ∃ p, l.saveOff[i]? = some p := ⟨_, List.getElem?_eq_getElem hilt⟩
+      rw [haddr i r o hget]
+      exact hdata r o (List.mem_of_getElem? hget)
+    have hfinalRsp : sp + UInt64.ofNat extra + UInt64.ofNat (8 * l.saved.length) = sp + UInt64.ofNat l.size := by
+      rw [UInt64.add_assoc, ← UInt64.ofNat_add]
+      congr 2; simp only [FrameLayout.saved, List.length_map]; omega
+    by_cases hex : extra = 0
+    · have hsegP : Straight.Segment cs blk off (l.saved.map Instr.pop) := by simpa [hex] using hseg
+      have hfitsP : off + l.saved.length < UInt32.size := by simpa [hex] using hfits
+      have hrsp0 : core.readReg .rsp = sp + UInt64.ofNat extra := by rw [hrsp, hex]; simp
+      obtain ⟨core', hpops, hm', hr', hv', hk'⟩ := pops_safe Runtime.rejecting l.saved (o := off)
+        (core := core) (base := sp + UInt64.ofNat extra) (vals := vals) (holes := holes) (R := returns)
+        hsegP hfitsP (by simp [vals, FrameLayout.saved]) hrsp0 hnd hnr hvalsRd hvalsData
+      refine ⟨core', by simpa [hex] using hpops, hm', by rw [hr', hfinalRsp], fun r o hro => ?_,
+        fun r hr hns => hk' r hns hr⟩
+      obtain ⟨i, hi⟩ := List.mem_iff_getElem?.1 hro
+      have hv := hv' i r (by simp [FrameLayout.saved, hi])
+      simp only [vals, List.getElem?_map, hi, Option.map_some, Option.some.injEq] at hv
+      exact hv.symm
+    · have hexlt : extra < 2 ^ 31 := by simp only [maxFrame, slack] at hbd; omega
+      have hseg₁ := hseg.left
+      simp only [beq_iff_eq, hex, ↓reduceIte] at hseg₁
+      let core₁ := core.setReg .rsp (sp + UInt64.ofNat extra)
+      have hadd := seg_safe_reg hseg₁ (by simp [hex] at hfits ⊢; omega)
+        (fun _ => by simp [addRsp, Instr.ofRow, aluImmRow])
+        (fun _ => by simp [addRsp, Instr.ofRow, aluImmRow])
+        (by simp [addRsp, Instr.ofRow, aluImmRow]; split <;> rfl)
+        Runtime.rejecting (holes := holes) (R := returns) (core := core) (core' := core₁)
+        (addRsp_footprint extra core) (by rw [exec_addRsp hexlt]; simp only [inFrame, hrsp, core₁])
+      have hseg₂ := hseg.right
+      simp only [beq_iff_eq, hex, ↓reduceIte, List.length_singleton] at hseg₂
+      have hrsp₁ : core₁.readReg .rsp = sp + UInt64.ofNat extra := by simp [core₁, Validate.readReg_setReg]
+      obtain ⟨core', hpops, hm', hr', hv', hk'⟩ := pops_safe Runtime.rejecting l.saved (o := off + 1)
+        (core := core₁) (base := sp + UInt64.ofNat extra) (vals := vals) (holes := holes) (R := returns)
+        hseg₂ (by simp [hex] at hfits ⊢; omega) (by simp [vals, FrameLayout.saved]) hrsp₁ hnd hnr
+        (fun i v hv => hvalsRd i v hv) hvalsData
+      refine ⟨core', ?_, by rw [hm']; rfl, by rw [hr', hfinalRsp], fun r o hro => ?_, fun r hr hns => ?_⟩
+      · have := hadd.append hpops
+        simpa [hex, Nat.add_assoc, Nat.add_comm] using this
+      · obtain ⟨i, hi⟩ := List.mem_iff_getElem?.1 hro
+        have hv := hv' i r (by simp [FrameLayout.saved, hi])
+        simp only [vals, List.getElem?_map, hi, Option.map_some, Option.some.injEq] at hv
+        exact hv.symm
+      · rw [hk' r hns hr, Validate.readReg_setReg, if_neg hr]
+  | false =>
+    have hepi : epilogue l = (l.saveOff.map fun p => Instr.load .w64 p.1 (rspAt p.2)) ++
+        (if l.size == 0 then [] else [addRsp l.size]) := by simp only [epilogue, htop, Bool.false_eq_true, ↓reduceIte, epilogue_map]
+    rw [hepi] at hseg hfits ⊢
+    obtain ⟨core₁, hld, hm₁, hr₁, hv₁, hk₁⟩ := loads_steps (returns := returns) (holes := holes) l.saveOff
+      (off := off) (core := core) hseg.left (by simp at hfits ⊢; omega)
+      (fun p hp => by have := save_range hs hp; simp only [maxFrame, slack] at hbd; omega)
+      (fun p hp => saved_ne_rsp hs (saveOff_mem hp)) hnd
+      (fun p hp i hi => by rw [hrsp]; exact hrd p.1 p.2 hp i hi) (fun p hp => by rw [hrsp]; exact hdata p.1 p.2 hp)
+    by_cases hz : l.size = 0
+    · refine ⟨core₁, ?_, hm₁, by rw [hr₁, hrsp, hz]; simp, fun r o hro => ?_, fun r hr hns => ?_⟩
+      · simpa [hz] using hld
+      · rw [hv₁ (r, o) hro, hrsp]
+      · exact hk₁ r hns
+    · have hsize : l.size < 2 ^ 31 := by simp only [maxFrame, slack] at hbd; omega
+      have hseg₂ := hseg.right
+      simp only [beq_iff_eq, hz, ↓reduceIte] at hseg₂
+      have hadd := seg_safe_reg hseg₂ (by simp [hz] at hfits ⊢; omega) (fun _ => nofun) (fun _ => nofun) rfl
+        Runtime.rejecting (holes := holes) (R := returns) (core := core₁)
+        (core' := core₁.setReg .rsp (sp + UInt64.ofNat l.size)) (addRsp_footprint _ core₁) (by
+          rw [exec_addRsp hsize]; exact congrArg _ (congrArg _ (by rw [← hrsp, ← hr₁]; rfl)))
+      refine ⟨core₁.setReg .rsp (sp + UInt64.ofNat l.size), ?_, by rw [← hm₁]; rfl,
+        by rw [Validate.readReg_setReg, if_pos rfl], fun r o hro => ?_, fun r hr hns => ?_⟩
+      · rw [List.length_map] at hadd
+        have := hld.append hadd
+        simpa [hz, Nat.add_assoc] using this
+      · rw [Validate.readReg_setReg, if_neg (saved_ne_rsp hs (saveOff_mem hro)), hv₁ (r, o) hro, hrsp]
+      · rw [Validate.readReg_setReg, if_neg hr, hk₁ r hns]
 
 /-! ## Registers after a return -/
 

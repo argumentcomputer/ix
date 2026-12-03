@@ -78,15 +78,28 @@ def trapStatus : Nat := 4
 
 /-! ## Frames -/
 
-/-- The prologue after the stack check: allocate the frame, save. -/
+/-- The prologue after the stack check: allocate the frame, save. When the saved
+registers occupy the top of the frame (`l.topSaves`), push them directly and
+adjust `rsp` only for any remaining frame bytes. -/
 def prologue (l : FrameLayout) : List X86.Instr :=
-  (if l.size == 0 then [] else [subRsp l.size]) ++
-    l.saveOff.map fun (r, o) => X86.Instr.store .w64 (rspAt o) r
+  if l.topSaves then
+    let extra := l.size - 8 * l.saveOff.length
+    l.saveOff.reverse.map (fun (r, _) => X86.Instr.push r) ++
+      (if extra == 0 then [] else [subRsp extra])
+  else
+    (if l.size == 0 then [] else [subRsp l.size]) ++
+      l.saveOff.map fun (r, o) => X86.Instr.store .w64 (rspAt o) r
 
-/-- The epilogue before `ret` or a tail call: restore, free the frame. -/
+/-- The epilogue before `ret` or a tail call: restore, free the frame. When
+`l.topSaves`, free any lower frame bytes and pop the saved registers directly. -/
 def epilogue (l : FrameLayout) : List X86.Instr :=
-  l.saveOff.map (fun (r, o) => X86.Instr.load .w64 r (rspAt o)) ++
-    (if l.size == 0 then [] else [addRsp l.size])
+  if l.topSaves then
+    let extra := l.size - 8 * l.saveOff.length
+    (if extra == 0 then [] else [addRsp extra]) ++
+      l.saveOff.map fun (r, _) => X86.Instr.pop r
+  else
+    l.saveOff.map (fun (r, o) => X86.Instr.load .w64 r (rspAt o)) ++
+      (if l.size == 0 then [] else [addRsp l.size])
 
 /-- The stack check: `lea r11, [rsp − (size + slack)]; cmp r11,
 [r15 − 56]; jb fail₂`, else on to label 0. -/

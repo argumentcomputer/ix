@@ -193,4 +193,28 @@ def report (t : Tally) : List String × List String :=
       ({t.readsNone} finding none), {t.callSites} call sites, {t.tailCalls} tail calls; run stacked \
       {t.stacked}, refused {t.refused}; {t.failures.length} failures"], t.failures)
 
+-- Pure push/pop prologues and epilogues when saves fill the exact frame (no sub/add rsp).
+private def facts5 : Facts := { calls := true, writes := [.rbx, .rbp, .r12, .r13, .r14] }
+private def facts3 : Facts := { calls := true, writes := [.rbx, .r12, .r13] }
+private def facts4 : Facts := { calls := true, writes := [.rbx, .r12, .r13, .r14] }
+private def facts3s : Facts := { calls := true, slots := 3, writes := [.rbx, .rbp, .r12, .r13, .r14] }
+
+#guard (FrameLayout.produce facts5).check facts5
+#guard (FrameLayout.produce facts5).topSaves
+#guard prologue (FrameLayout.produce facts5) ==
+  [.push .r14, .push .r13, .push .r12, .push .rbp, .push .rbx]
+#guard epilogue (FrameLayout.produce facts5) ==
+  [.pop .rbx, .pop .rbp, .pop .r12, .pop .r13, .pop .r14]
+
+#guard (FrameLayout.produce facts3).check facts3
+#guard (FrameLayout.produce facts3).topSaves
+#guard prologue (FrameLayout.produce facts3) == [.push .r13, .push .r12, .push .rbx]
+#guard epilogue (FrameLayout.produce facts3) == [.pop .rbx, .pop .r12, .pop .r13]
+
+-- Frames needing extra stack space (padding or slots) stay on sub+mov to avoid stack-engine sync uops.
+#guard (FrameLayout.produce facts4).check facts4
+#guard !(FrameLayout.produce facts4).topSaves
+#guard (FrameLayout.produce facts3s).check facts3s
+#guard !(FrameLayout.produce facts3s).topSaves
+
 end IxCCTests.Xv.StackingLinear

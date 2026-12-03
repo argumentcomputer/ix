@@ -736,12 +736,24 @@ private def pfactJson? (j : Json) : Dec Lir.Opt.PFact := do
              result := ← getBool res }
   | _ => throw s!"bad PFact: {j.compress}"
 
+private def memFactJson (m : Lir.Opt.MemFact) : Json :=
+  arr [widthJson m.width, symExprJson m.addr, symExprJson m.val]
+
+private def memFactJson? (j : Json) : Dec Lir.Opt.MemFact := do
+  match ← getArr j with
+  | [w, addr, val] =>
+    return { width := ← widthJson? w
+             addr := ← symExprJson? maxDecodeDepth addr
+             val := ← symExprJson? maxDecodeDepth val }
+  | _ => throw s!"bad MemFact: {j.compress}"
+
 private def blockInvJson (inv : Lir.Opt.BlockInv) : Json :=
-  arr [
-    arr (inv.srcDef.map nat),
-    arr (inv.tgtOf.map fun (y, e) => arr [nat y, symExprJson e]),
-    arr (inv.srcEq.map fun (x, e) => arr [nat x, symExprJson e]),
-    arr (inv.facts.map pfactJson)]
+  let base :=
+    [arr (inv.srcDef.map nat),
+     arr (inv.tgtOf.map fun (y, e) => arr [nat y, symExprJson e]),
+     arr (inv.srcEq.map fun (x, e) => arr [nat x, symExprJson e]),
+     arr (inv.facts.map pfactJson)]
+  arr (if inv.memEq.isEmpty then base else base ++ [arr (inv.memEq.map memFactJson)])
 
 private def blockInvJson? (j : Json) : Dec Lir.Opt.BlockInv := do
   match ← getArr j with
@@ -749,7 +761,14 @@ private def blockInvJson? (j : Json) : Dec Lir.Opt.BlockInv := do
     return { srcDef := ← nats sd
              tgtOf := ← listOf (pair getNat (symExprJson? maxDecodeDepth)) to_
              srcEq := ← listOf (pair getNat (symExprJson? maxDecodeDepth)) se
-             facts := ← listOf pfactJson? fs }
+             facts := ← listOf pfactJson? fs
+             memEq := [] }
+  | [sd, to_, se, fs, me] =>
+    return { srcDef := ← nats sd
+             tgtOf := ← listOf (pair getNat (symExprJson? maxDecodeDepth)) to_
+             srcEq := ← listOf (pair getNat (symExprJson? maxDecodeDepth)) se
+             facts := ← listOf pfactJson? fs
+             memEq := ← listOf memFactJson? me }
   | _ => throw s!"bad BlockInv: {j.compress}"
 
 private def blockPlanJson (bp : Lir.Opt.BlockPlan) : Json :=

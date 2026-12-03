@@ -191,8 +191,20 @@ def mergeJumpSiteChecked (p : Program) (fi : FunId) (a b : Label) : Program × B
   | none => (p, false)
   | some q => if !p.wellFormed || q.wellFormed then (q, true) else (p, false)
 
-/-- Find a non-cold forward jump merge site `(a, b)` in `F` (keeping merged blocks bounded
-and avoiding critical edges on multi-predecessor merges). -/
+/-- Whether virtual register `r` is used in any block of `F` other than `skipBlk`. -/
+private def funcUsesRegOutside (F : Func) (skipBlk : Label) (r : VReg) : Bool :=
+  (List.range F.blocks.size).any fun i =>
+    if i == skipBlk then false
+    else match F.blocks[i]? with
+      | none => false
+      | some blk =>
+          blk.body.any (fun s => s.uses.contains r) ||
+          blk.term.uses.contains r ||
+          blk.term.edgeUses.contains r
+
+/-- Find a non-cold forward jump merge site `(a, b)` in `F` (keeping merged blocks bounded;
+supports sole-predecessor merges, multi-predecessor store-only/single-succ merges, and
+jump-threading constant arguments into empty-body forward `.br` blocks whose params are local). -/
 def findMergeJumpSite (F : Func) : Option (Label × Label) :=
   (List.range F.blocks.size).findSome? fun a =>
     match F.blocks[a]? with
@@ -200,7 +212,7 @@ def findMergeJumpSite (F : Func) : Option (Label × Label) :=
     | some blkA =>
         if blkA.cold then none
         else match blkA.term with
-        | .jump { target := b, .. } =>
+        | .jump { target := b, args := jArgs } =>
             match F.blocks[b]? with
             | none => none
             | some blkB =>
@@ -208,7 +220,15 @@ def findMergeJumpSite (F : Func) : Option (Label × Label) :=
                   match mergeJumpMode F a b with
                   | some true => some (a, b)
                   | some false =>
-                      if blkB.body.size ≤ 16 && blkB.term.edges.length ≤ 1 then some (a, b) else none
+                      if blkB.body.size ≤ 16 && blkB.term.edges.length ≤ 1 then some (a, b)
+                      else if blkB.body.isEmpty && !blkB.params.isEmpty &&
+                              jArgs.any (fun | .imm _ => true | .v _ => false) &&
+                              blkB.term.edges.all (fun e => decide (b < e.target)) &&
+                              blkB.params.all (fun p => !funcUsesRegOutside F b p) then
+                        match blkB.term with
+                        | .br _ _ _ _ _ _ => some (a, b)
+                        | _ => none
+                      else none
                   | none => none
                 else none
         | _ => none

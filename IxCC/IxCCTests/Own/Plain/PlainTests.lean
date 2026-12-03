@@ -1,4 +1,6 @@
 import IxCC.Own.Plain.Check
+import IxCC.Own.Plain.FirOpt
+import IxCC.Own.Plain.Live
 
 /-! Focused canonical-transfer controls. Expected action sequences are written
 independently; mutants exercise the safety obligations the later refinement
@@ -392,5 +394,95 @@ example : lowerCode [0, 9] [] immElisionCode =
             (.bind 5 (.ctor consInfo [.var 4, .var 2])
               (.act (.dec 9) (.ret (.var 5))))))) := rfl
 example : checkBody [] [0, 9] immElisionCode (lowerCode [0, 9] [] immElisionCode) = true := by decide +kernel
+
+-- 8. Wave 5 FirOpt & Live regressions:
+-- (a) SpecInline inlines leaf constructor wrappers in `bind` position (while preserving shared
+-- `tcall` constructor wrappers so large match tables do not duplicate inline allocations).
+private def leafCtorProg : Fir.Program :=
+  { funs := Src.NatMap.ofDense [
+      { key := .const 900 [], params := [(0, .tobj), (1, .tobj)],
+        body := .bind 3 (.call 1 [.var 0, .var 1]) (.ret (.var 3)) },
+      { key := .const 901 [], params := [(0, .tobj), (1, .tobj)],
+        body := .bind 2 (.ctor consInfo [.var 0, .var 1]) (.ret (.var 2)) }]
+    size := 2, exports := [0], ctors := [], known := default }
+
+#guard match (SpecInline.run leafCtorProg).fun? 0 with
+  | some fd => match fd.body with
+    | .bind 3 (.ctor _ [.var 0, .var 1]) (.ret (.var 3)) => true
+    | _ => false
+  | none => false
+
+-- (b) Sink sinks pure constructor allocations past pure projections into a unique case arm.
+private def sinkPastProjCode : Fir.Code :=
+  .bind 2 (.ctor consInfo [.var 0, .var 1])
+    (.bind 3 (.proj 0 consKey 0)
+      (.case 3 [
+        .mk nilKey (.ret (.var 1)),
+        .mk consKey (.ret (.var 2))] none))
+
+#guard match Sink.sinkCode sinkPastProjCode with
+  | .bind 3 (.proj 0 _ 0) (.case 3 [.mk _ (.ret (.var 1)), .mk _ (.bind 2 (.ctor _ _) (.ret (.var 2)))] none) => true
+  | _ => false
+
+-- (c) unTailBorrow un-tails non-recursive tail calls to zero-alloc read-only callees,
+-- allowing `inferBorrows` to keep the callee parameter borrowed.
+private def unTailRoProg : Fir.Program :=
+  { funs := Src.NatMap.ofDense [
+      { key := .const 910 [], params := [(0, .tobj)],
+        body := .bind 1 (.ctor consInfo [.var 0, .var 0]) (.tcall 1 [.var 1]) },
+      { key := .const 911 [], params := [(0, .tobj)],
+        body := .case 0 [.mk nilKey (.ret (.lit (.nat 0))), .mk consKey (.ret (.lit (.nat 1)))] none }]
+    size := 2, exports := [0], ctors := [], known := default }
+
+#guard match (FirOpt.unTailBorrow unTailRoProg).fun? 0 with
+  | some fd => match fd.body with
+    | .bind 1 (.ctor _ _) (.bind _ (.call 1 [.var 1]) (.ret (.var _))) => true
+    | _ => false
+  | none => false
+
+#guard (Live.inferBorrows (FirOpt.unTailBorrow unTailRoProg)).getD 1 [] == [true]
+
+-- (d) UnboxProd specializes small helpers whose parameter is scrutinized by `case` on a local ctor.
+private def unboxCaseProg : Fir.Program :=
+  { funs := Src.NatMap.ofDense [
+      { key := .const 920 [], params := [(0, .tobj), (1, .tobj)],
+        body := .bind 2 (.ctor consInfo [.var 0, .var 1]) (.tcall 1 [.var 2]) },
+      { key := .const 921 [], params := [(0, .tobj)],
+        body := .case 0 [
+          .mk nilKey (.ret (.lit (.nat 0))),
+          .mk consKey (.bind 1 (.proj 0 consKey 0) (.ret (.var 1)))] none }]
+    size := 2, exports := [0]
+    ctors := [{ key := nilKey, tag := 0, arity := 0 }, { key := consKey, tag := 1, arity := 2 }]
+    known := default }
+
+#guard (UnboxProd.run unboxCaseProg).size == 3
+
+-- (e) Live.inferBorrows preserves `@borrowed` on parameters callers keep live (`kept`), while
+-- allowing parameters that callers exclusively move (`moved && !kept`) to become owned.
+private def projCtorBody : Fir.Code :=
+  .case 0 [
+    .mk nilKey (.ret (.lit (.nat 0))),
+    .mk consKey
+      (.bind 1 (.proj 0 consKey 0)
+        (.bind 2 (.ctor nilInfo [])
+          (.bind 3 (.ctor consInfo [.var 1, .var 2])
+            (.ret (.var 3)))))] none
+
+private def movedKeptProg : Fir.Program :=
+  { funs := Src.NatMap.ofDense [
+      { key := .const 930 [], params := [(0, .tobj)],
+        body :=
+          .bind 1 (.call 1 [.var 0])
+            (.bind 2 (.call 2 [.var 0])
+              (.bind 3 (.ctor consInfo [.var 1, .var 2])
+                (.ret (.var 3)))) },
+      { key := .const 931 [], params := [(0, .tobj)], body := projCtorBody },
+      { key := .const 932 [], params := [(0, .tobj)], body := projCtorBody }]
+    size := 3, exports := [0]
+    ctors := [{ key := nilKey, tag := 0, arity := 0 }, { key := consKey, tag := 1, arity := 2 }]
+    known := default }
+
+#guard (Live.inferBorrows movedKeptProg).getD 1 [] == [true]
+#guard (Live.inferBorrows movedKeptProg).getD 2 [] == [false]
 
 end IxCCTests.Own.Plain.PlainTests

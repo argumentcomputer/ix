@@ -92,7 +92,8 @@ function body. While `pBound = false`, projections `x := p.c.j` are dropped and 
 as aliases `x ↦ base + j`; any other use of `p` materializes `p := ctor c [u_0..]` once
 and switches to `pBound = true`. -/
 def unpackCode (p : Nat) (c : CtorInfo) (base : Nat)
-    (al : Src.NatMap Nat) (pBound : Bool) : Code → Code
+    (al : Src.NatMap Nat) (pBound : Bool) (code : Code) : Code :=
+  match code with
   | .bind x (.proj y ck j) k =>
     if !pBound && y == p && ck == c.key && j < c.arity then
       unpackCode p c base (al.insert x (base + j)) false k
@@ -126,8 +127,7 @@ def unpackCode (p : Nat) (c : CtorInfo) (base : Nat)
   | .case x alts d =>
     let x' := al.getD x x
     if !pBound && x' == p then
-      .bind p (.ctor c (fieldArgs base c.arity))
-        (.case x' (unpackAlts p c base al true alts) (unpackOpt p c base al true d))
+      unpackCaseP p c base al alts d
     else
       .case x' (unpackAlts p c base al pBound alts) (unpackOpt p c base al pBound d)
   | .ret a =>
@@ -143,17 +143,32 @@ def unpackCode (p : Nat) (c : CtorInfo) (base : Nat)
     else
       .tcall g as'
   | .trap => .trap
+termination_by sizeOf code
+
+def unpackCaseP (p : Nat) (c : CtorInfo) (base : Nat) (al : Src.NatMap Nat)
+    (alts : List Alt) (d : Option Code) : Code :=
+  match alts, d with
+  | [], some arm => unpackCode p c base al false arm
+  | [], none => .trap
+  | .mk key b :: rest, d =>
+    if key = c.key then unpackCode p c base al false b
+    else unpackCaseP p c base al rest d
+termination_by sizeOf alts + sizeOf d
 
 def unpackAlts (p : Nat) (c : CtorInfo) (base : Nat)
-    (al : Src.NatMap Nat) (pBound : Bool) : List Alt → List Alt
+    (al : Src.NatMap Nat) (pBound : Bool) (alts : List Alt) : List Alt :=
+  match alts with
   | [] => []
   | .mk key b :: rest =>
     .mk key (unpackCode p c base al pBound b) :: unpackAlts p c base al pBound rest
+termination_by sizeOf alts
 
 def unpackOpt (p : Nat) (c : CtorInfo) (base : Nat)
-    (al : Src.NatMap Nat) (pBound : Bool) : Option Code → Option Code
+    (al : Src.NatMap Nat) (pBound : Bool) (opt : Option Code) : Option Code :=
+  match opt with
   | none => none
   | some c' => some (unpackCode p c base al pBound c')
+termination_by sizeOf opt
 end
 
 /-! ## Call-site rewriting and dead constructor elimination (`rewriteCalls`) -/
@@ -300,11 +315,69 @@ def validProdCtor (P : Program) (c : CtorInfo) : Bool :=
   1 ≤ c.arity && c.arity ≤ 4 && c.key != .arr &&
   P.known.natZero != some c.key && P.known.natSucc != some c.key
 
-/-- Find one candidate `(idx, c)` to unbox for function `(f, fd)`. -/
-def findParamCandidate (P : Program) (f : FunId) (fd : Fun) : Option (Nat × CtorInfo) :=
+mutual
+/-- Whether `p` is directly scrutinized by a `case p` matching `ck` inside `c`. -/
+def scrutinizesKey (p : Nat) (ck : Key.CtorKey) : Code → Bool
+  | .bind x _ k => x != p && scrutinizesKey p ck k
+  | .jp _ ps _ b k => (!ps.contains p && scrutinizesKey p ck b) || scrutinizesKey p ck k
+  | .case s alts d =>
+    (s == p && alts.any (fun a => a.key == ck)) ||
+      scrutinizesKeyAlts p ck alts || scrutinizesKeyOpt p ck d
+  | .jmp .. | .ret _ | .tcall .. | .trap => false
+
+def scrutinizesKeyAlts (p : Nat) (ck : Key.CtorKey) : List Alt → Bool
+  | [] => false
+  | .mk _ b :: rest => scrutinizesKey p ck b || scrutinizesKeyAlts p ck rest
+
+def scrutinizesKeyOpt (p : Nat) (ck : Key.CtorKey) : Option Code → Bool
+  | none => false
+  | some c => scrutinizesKey p ck c
+end
+
+mutual
+/-- Collect `(callee, idx, ck)` triples where a call passes a locally constructed `ctor` to
+`callee` at argument index `idx`. -/
+def collectCtorCalls (known : List (Nat × Key.CtorKey)) : Code → List (FunId × Nat × Key.CtorKey)
+  | .bind x (.ctor ci es) k =>
+    let known' := known.filter fun (z, _) => z != x
+    let known'' := if es.length == ci.arity && !argsHas x es then (x, ci.key) :: known' else known'
+    collectCtorCalls known'' k
+  | .bind x (.call g as) k =>
+    let hits := (as.zipIdx).filterMap fun (a, idx) =>
+      match a with
+      | .var z => (known.find? (·.1 == z)).map fun (_, ck) => (g, idx, ck)
+      | _ => none
+    hits ++ collectCtorCalls (known.filter fun (z, _) => z != x) k
+  | .bind x _ k => collectCtorCalls (known.filter fun (z, _) => z != x) k
+  | .jp _ ps _ b k =>
+    let knownB := known.filter fun (z, _) => !ps.contains z
+    collectCtorCalls knownB b ++ collectCtorCalls known k
+  | .case _ alts d => collectCtorCallsAlts known alts ++ collectCtorCallsOpt known d
+  | .tcall g as =>
+    (as.zipIdx).filterMap fun (a, idx) =>
+      match a with
+      | .var z => (known.find? (·.1 == z)).map fun (_, ck) => (g, idx, ck)
+      | _ => none
+  | .jmp .. | .ret _ | .trap => []
+
+def collectCtorCallsAlts (known : List (Nat × Key.CtorKey)) : List Alt → List (FunId × Nat × Key.CtorKey)
+  | [] => []
+  | .mk _ b :: rest => collectCtorCalls known b ++ collectCtorCallsAlts known rest
+
+def collectCtorCallsOpt (known : List (Nat × Key.CtorKey)) : Option Code → List (FunId × Nat × Key.CtorKey)
+  | none => []
+  | some c => collectCtorCalls known c
+end
+
+/-- Find one candidate `(idx, c)` to unbox for function `(f, fd)`:
+1. Self-recursive product parameter (projected via `c`, called recursively with a local `ctor c`), OR
+2. Small non-exported helper (`body.size ≤ 60`, `params ≤ 6`) whose parameter `p` is scrutinized
+   by `case p` on `c` and called with a locally constructed `ctor c` elsewhere in `P`. -/
+def findParamCandidate (P : Program) (allCtorCalls : List (FunId × Nat × Key.CtorKey))
+    (f : FunId) (fd : Fun) : Option (Nat × CtorInfo) :=
   if P.exports.contains f || fd.params.length > 8 then none
   else
-    let rec go : Nat → List (Var × Fir.Rep) → Option (Nat × CtorInfo)
+    let rec goSelf : Nat → List (Var × Fir.Rep) → Option (Nat × CtorInfo)
       | _, [] => none
       | idx, (p, _) :: rest =>
         if varNotBound p fd.body then
@@ -317,18 +390,36 @@ def findParamCandidate (P : Program) (f : FunId) (fd : Fun) : Option (Nat × Cto
             | none => none
           match hit with
           | some res => some res
-          | none => go (idx + 1) rest
-        else go (idx + 1) rest
-    go 0 fd.params
+          | none => goSelf (idx + 1) rest
+        else goSelf (idx + 1) rest
+    match goSelf 0 fd.params with
+    | some res => some res
+    | none =>
+      if fd.params.length ≤ 6 && fd.body.size ≤ 60 then
+        allCtorCalls.findSome? fun (g, idx, ck) =>
+          if g == f then
+            match fd.params[idx]?, CtorInfo.ofKey P.ctors ck with
+            | some (p, _), some c =>
+              if validProdCtor P c && varNotBound p fd.body && scrutinizesKey p ck fd.body then
+                some (idx, c)
+              else none
+            | _, _ => none
+          else none
+      else none
 
 /-- Discover all unbox specs for one pass over `P`, assigning fresh worker IDs starting at `P.size`. -/
 def discoverSpecs (P : Program) : List Spec :=
+  let allCtorCalls : List (FunId × Nat × Key.CtorKey) :=
+    (List.range P.size).flatMap fun g =>
+      match P.fun? g with
+      | some fd => collectCtorCalls [] fd.body
+      | none => []
   let rec go : List FunId → Nat → List Spec
     | [], _ => []
     | f :: rest, nextId =>
       match P.fun? f with
       | some fd =>
-        match findParamCandidate P f fd with
+        match findParamCandidate P allCtorCalls f fd with
         | some (idx, c) =>
           { orig := f, idx := idx, ctor := c, worker := nextId } :: go rest (nextId + 1)
         | none => go rest nextId

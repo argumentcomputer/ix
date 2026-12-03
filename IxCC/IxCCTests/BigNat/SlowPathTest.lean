@@ -1565,6 +1565,216 @@ private def testWave3BigNatOpts (cnt : IO.Ref Nat) : IO Unit := do
     assertCheck (vBox == 0x9000000000000001 * 3) "Wave3 hoistLoopUnbox64 eval boxed" cnt
   | _, _ => throw (IO.userError "FAIL SlowPathTest: hoistLoopUnbox64 eval unexpected outcome")
 
+  -- 4. Wave 5 fast direct `NatVal` LIR wrappers (`mul`, `add`, `sub`, `cmp`, `div`, `mod`, `land`, `shr`, `shl`)
+  --    evaluated directly via `Lir.eval` across small/big/multi-limb/boundary operands!
+  let dummyLib : CompiledBigNatLib :=
+    { funcs := [], entries := [], smallTag := 0, bigTag := 1, smallFieldRep := .word }
+  let dummyCallee : Lir.Func :=
+    { name := "dummy_slow", params := [0, 1], results := 1, blocks := #[{ term := .trap }] }
+  let mkNatValMem (base : Word) (vals : List Nat) : X86.Memory × List Word := Id.run do
+    let mut ptr := base
+    let mut writes : List (Word × Word) := [(ctx - 32, 0x11f00)]
+    let mut words : List Word := []
+    let hdr := X86.ELFRodata.staticHeader 0 X86.ELFRodata.tagLimbArray
+    for n in vals do
+      if n < Rt.natLimit then
+        words := words ++ [tagNat n]
+      else
+        let ls := (IxCC.BigNat.ofNat n).toList
+        writes := writes ++ [(ptr, hdr), (ptr + 8, UInt64.ofNat ls.length), (ptr + 16, UInt64.ofNat ls.length)]
+        for (w, j) in ls.zipIdx do
+          writes := writes ++ [(ptr + 24 + UInt64.ofNat (j * 8), w)]
+        words := words ++ [ptr]
+        ptr := ptr + UInt64.ofNat (24 + 8 * ls.length)
+    return (mkMem (ptr + 64) writes (0x40000, []), words)
+  let evalWrap (label : String) (fn : Lir.Func) (a b : Nat) (exp : Nat) : IO Unit := do
+    let prog : Lir.Program := { funcs := #[fn, dummyCallee], main := 0 }
+    assertCheck prog.wellFormed s!"Wave5 {label}: wellFormed" cnt
+    let (mem0, ws) := mkNatValMem 0x10400 [a, b]
+    match ws with
+    | [wa, wb] =>
+      match Lir.eval prog 4000 [wa, wb] mem0 ctx with
+      | .ok ([res], mem') =>
+        match readbackBigNat mem' res with
+        | some got =>
+          assertCheck (got == exp) s!"Wave5 {label}({a}, {b}): got {got} == {exp}" cnt
+        | none => throw (IO.userError s!"FAIL SlowPathTest: Wave5 {label} readback failed on res={res}")
+      | other => throw (IO.userError s!"FAIL SlowPathTest: Wave5 {label}({a}, {b}) -> {renderOutcome other}")
+    | _ => throw (IO.userError "internal")
+  let evalCmpWrap (label : String) (fn : Lir.Func) (a b : Nat) (exp : Bool) : IO Unit := do
+    let prog : Lir.Program := { funcs := #[fn], main := 0 }
+    assertCheck prog.wellFormed s!"Wave5 {label}: wellFormed" cnt
+    let (mem0, ws) := mkNatValMem 0x10400 [a, b]
+    match ws with
+    | [wa, wb] =>
+      match Lir.eval prog 2000 [wa, wb] mem0 ctx with
+      | .ok ([res], _) =>
+        let expW := if exp then boolTrueWord else boolFalseWord
+        assertCheck (res == expW) s!"Wave5 {label}({a}, {b}): got {res} == {expW}" cnt
+      | other => throw (IO.userError s!"FAIL SlowPathTest: Wave5 {label} -> {renderOutcome other}")
+    | _ => throw (IO.userError "internal")
+  let okF (e : Except Rt.Error Lir.Func) : IO Lir.Func :=
+    match e with
+    | .ok f => pure f
+    | .error err => throw (IO.userError s!"FAIL SlowPathTest: wrapper build error: {err.render}")
+  let fMul ← okF (mkFastMulWrapper dummyLib "rt_bignat_mul" 1 .internal none)
+  let fAdd ← okF (mkFastAddWrapper "rt_bignat_add" .internal)
+  let fSub ← okF (mkFastSubWrapper "rt_bignat_sub" .internal)
+  let fBeq ← okF (mkFastCmpWrapper "rt_bignat_beq" boolTrueWord boolFalseWord boolFalseWord .internal)
+  let fBle ← okF (mkFastCmpWrapper "rt_bignat_ble" boolTrueWord boolTrueWord boolFalseWord .internal)
+  let fBlt ← okF (mkFastCmpWrapper "rt_bignat_blt" boolFalseWord boolTrueWord boolFalseWord .internal)
+  let fDiv ← okF (mkFastDivWrapper dummyLib "rt_bignat_div" 1 .internal none)
+  let fMod ← okF (mkFastModWrapper dummyLib "rt_bignat_mod" 1 .internal none)
+  let fLand ← okF (mkFastLandWrapper "rt_bignat_land" .internal)
+  let fLor ← okF (mkFastOrXorWrapper .or "rt_bignat_lor" .internal)
+  let fXor ← okF (mkFastOrXorWrapper .xor "rt_bignat_xor" .internal)
+  let fShr ← okF (mkFastShrWrapper "rt_bignat_shr" .internal)
+  let fShl ← okF (mkFastShlWrapper dummyLib "rt_bignat_shl" 1 .internal none)
+  let big5 : Nat := (2 ^ 320 - 1) - 123456789012345
+  let big6 : Nat := 7 * 2 ^ 320 + 0xDEADBEEFCAFEBABE * 2 ^ 128 + 42
+  -- mul: small*small (fit, 1-limb, 2-limb), big*0, big*1, big*small (1..5+ limbs, carry/no-carry), small*big
+  for (a, b) in [
+      (7, 9), (2 ^ 63 - 1, 2), (2 ^ 63 - 1, 2 ^ 63 - 1),
+      (2 ^ 63, 0), (2 ^ 63, 1), (2 ^ 63, 2), (2 ^ 63, 10),
+      (0, big5), (1, big5), (3, big5), (big5, 10), (big5, 2 ^ 63 - 1), (big6, 1000000007) ] do
+    evalWrap "mul" fMul a b (a * b)
+  -- add: small+small, big+small, small+big, big+big (carry cascades, equal/unequal lengths)
+  for (a, b) in [
+      (2 ^ 63 - 1, 1), (2 ^ 63 - 1, 2 ^ 63 - 1), (2 ^ 64 - 1, 0), (2 ^ 64 - 1, 1),
+      (1, 2 ^ 256 - 1), (big5, 123456789012346), (big5, big6), (big6, big5),
+      (2 ^ 320 - 1, 2 ^ 320 - 1), (2 ^ 320 - 1, 2 ^ 64) ] do
+    evalWrap "add" fAdd a b (a + b)
+  -- sub: small-big, small-small, big-small (demote, 1-limb, borrow cascade), big-big (eq, lt, gt, demote)
+  for (a, b) in [
+      (5, 2 ^ 63), (2 ^ 63 - 1, 2 ^ 63), (10, 3), (3, 10),
+      (2 ^ 63, 0), (2 ^ 63, 1), (2 ^ 64 - 1, 1), (2 ^ 64, 1), (2 ^ 256, 1), (2 ^ 320, 1),
+      (big5, big5), (big5, big6), (big6, big5), (2 ^ 256 + 7, 2 ^ 256), (2 ^ 320 + 5, 2 ^ 320 + 6) ] do
+    evalWrap "sub" fSub a b (a - b)
+  -- cmp: beq, ble, blt across small/big/equal/multi-limb
+  for (a, b) in [
+      (0, 0), (5, 7), (7, 5), (2 ^ 63 - 1, 2 ^ 63), (2 ^ 63, 2 ^ 63 - 1),
+      (2 ^ 63, 2 ^ 63), (big5, big5), (big5, big6), (big6, big5),
+      (big5, big5 + 1), (big5 + 1, big5) ] do
+    evalCmpWrap "beq" fBeq a b (a == b)
+    evalCmpWrap "ble" fBle a b (a ≤ b)
+    evalCmpWrap "blt" fBlt a b (a < b)
+  -- div & mod: 0, 1, small/big, big/small (div1/mod1), O(1) divQuick1 (`3*num+acc / den`)
+  for (a, b) in [
+      (2 ^ 128, 0), (2 ^ 128, 1), (42, 2 ^ 63), (2 ^ 63, 2), (2 ^ 64, 2),
+      (big5, 10), (big5, 1000000007), (big6, 65537), (big6, 2 ^ 63 - 1),
+      (3 * big5 + big6, big6), (4 * big5 + big6, big6), (big5, big6) ] do
+    evalWrap "div" fDiv a b (a / b)
+  for (a, b) in [
+      (2 ^ 128, 0), (2 ^ 128, 1), (42, 2 ^ 63), (2 ^ 63, 2), (2 ^ 63, 7),
+      (big5, 10), (big5, 1000000007), (big6, 65537), (big6, 2 ^ 63 - 1),
+      (big5, big6) ] do
+    evalWrap "mod" fMod a b (a % b)
+  -- Pointer-equal `mod(p, p) == 0` fast path (zero allocation)
+  let (memEqMod, wsEqMod) := mkNatValMem 0x10400 [big5]
+  match wsEqMod with
+  | [wBig5] =>
+    match Lir.eval { funcs := #[fMod, dummyCallee], main := 0 } 500 [wBig5, wBig5] memEqMod ctx with
+    | .ok ([res], _) => assertCheck (res == 1) "Wave5 mod(p, p) == 0 fast path" cnt
+    | other => throw (IO.userError s!"FAIL SlowPathTest: Wave5 mod(p, p) -> {renderOutcome other}")
+  | _ => throw (IO.userError "internal")
+  -- land, lor, xor, shr, shl
+  for (a, b) in [
+      (big5, 0xFFFF), (0xFFFF, big6), (big5, big6), (2 ^ 256, 2 ^ 256 - 1), (2 ^ 256, 2 ^ 256) ] do
+    evalWrap "land" fLand a b (a &&& b)
+    evalWrap "lor" fLor a b (a ||| b)
+    evalWrap "xor" fXor a b (a ^^^ b)
+  for (a, s) in [
+      (big5, 0), (big5, 1), (big5, 13), (big5, 64), (big5, 128), (big5, 319), (big5, 320), (big5, 2 ^ 63) ] do
+    evalWrap "shr" fShr a s (a >>> s)
+  for (a, s) in [
+      (0, 100), (big5, 0), (1, 63), (1, 64), (1, 128), (7, 62), (7, 65),
+      (big5, 1), (big5, 17), (big5, 64), (big5, 128), (big5, 131) ] do
+    evalWrap "shl" fShl a s (a <<< s)
+  -- 5. Wave 5 `elimDoubleBoundsCheckFunc` with hoisted `shr` + `markOobBlocksColdFunc`
+  let fDblHoist : Lir.Func :=
+    { name := "test_dbl_hoisted_shr"
+      params := [0, 1]
+      results := 1
+      blocks := #[
+        { body := #[
+            .assign 4 (.bin .shr .w64 (.v 1) (.imm 1)),
+            .assign 2 (.load .w64 .zero { base := some (.v 0), disp := 8 }),
+            .assign 3 (.addr { base := some (.v 2), index := some (2, .one), disp := 1 })]
+          term := .br .uge .w64 (.v 1) (.v 3) ⟨3, [.imm 0]⟩ ⟨1, []⟩ },
+        { body := #[.assign 5 (.load .w64 .zero { base := some (.v 0), disp := 8 })]
+          term := .br .ult .w64 (.v 4) (.v 5) ⟨2, []⟩ ⟨4, []⟩ },
+        { body := #[.assign 6 (.load .w64 .zero { base := some (.v 0), index := some (4, .eight), disp := 24 })]
+          term := .jump ⟨3, [.v 6]⟩ },
+        { params := [7], term := .ret [.v 7] },
+        { term := .trap, cold := true } ] }
+  let fDblHoistOpt := (Rt.BigNat.markOobBlocksColdFunc (Rt.BigNat.elimDoubleBoundsCheckFunc fDblHoist)).splitCriticalEdges
+  let pDblH : Lir.Program := { funcs := #[fDblHoistOpt], main := 0 }
+  assertCheck pDblH.wellFormed "Wave5: hoisted-shr elimDoubleBoundsCheckFunc wellFormed" cnt
+  assertCheck (fDblHoistOpt.blocks.size < fDblHoist.blocks.size)
+    "Wave5: hoisted-shr elimDoubleBoundsCheckFunc collapses double check" cnt
+  for (idxTag, expVal) in [(1, 0xCAFE), (3, 0xBEEF), (5, 0)] do
+    match Lir.eval pDblH 50 [markA, idxTag] memDbl ctx with
+    | .ok ([v], _) =>
+      assertCheck (v == expVal) s!"Wave5 hoisted-shr elimDoubleBoundsCheck eval idx={idxTag}" cnt
+    | _ => throw (IO.userError s!"FAIL SlowPathTest: Wave5 hoisted-shr eval idx={idxTag}")
+  -- 6. Wave 5 `compactLimbsFunc` tag-guard fail-safe on non-LimbArray cells & odd immediates
+  let nonLimbHdr : Word := ((0 : Word) <<< 32) ||| (0x00010002 : Word) -- tag = 1 ≠ 0x7F03
+  let lpNonLimb : Word := 0x10440
+  let memNonLimb := mkMem (lpNonLimb + 64) [(lpNonLimb, nonLimbHdr), (lpNonLimb + 8, 99)] (0x40000, [])
+  match Lir.eval cProg 500 [markA, lpNonLimb, 0] memNonLimb ctx with
+  | .ok ([retNL], memNL') =>
+    assertCheck (retNL == lpNonLimb) "Wave5 compact tag-guard: non-LimbArray returned untouched" cnt
+    assertCheck (Lir.loadWord memNL' .w64 .zero bumpAddr == some (lpNonLimb + 64))
+      "Wave5 compact tag-guard: non-LimbArray preserves bumpNow" cnt
+  | _ => throw (IO.userError "FAIL SlowPathTest: Wave5 compact tag-guard unexpected outcome")
+  match Lir.eval cProg 500 [markA, 15, 0] memNonLimb ctx with
+  | .ok ([retOdd], _) =>
+    assertCheck (retOdd == 15) "Wave5 compact odd-guard: odd immediate returned untouched" cnt
+  | _ => throw (IO.userError "FAIL SlowPathTest: Wave5 compact odd-guard unexpected outcome")
+  -- 7. Wave 5 pure tail-loop BigNat compaction helpers (`checkLimb`, `stageLimb`, `commitStage`)
+  let fCheck ← okF (mkLoopCheckLimbFunc "rt_bignat_loop_check_limb" .internal)
+  let fStage ← okF (mkLoopStageLimbFunc "rt_bignat_loop_stage_limb" .internal)
+  let fCommit ← okF (mkLoopCommitStageFunc "rt_bignat_loop_commit_stage" .internal)
+  let chkProg : Lir.Program := { funcs := #[fCheck], main := 0 }
+  let stgProg : Lir.Program := { funcs := #[fStage], main := 0 }
+  let cmtProg : Lir.Program := { funcs := #[fCommit], main := 0 }
+  let lMark : Word := 0x10400
+  let lPtr : Word := 0x10500
+  let lBump : Word := 0x10700
+  let lLimbHdr := X86.ELFRodata.staticHeader 0 X86.ELFRodata.tagLimbArray
+  let lMem := mkMem lBump
+    [ (lPtr, lLimbHdr), (lPtr + 8, 2), (lPtr + 16, 4),
+      (lPtr + 24, 0x1122334455667788), (lPtr + 32, 0x99AABBCCDDEEFF00),
+      (0x10600, nonLimbHdr) ]
+    (0x40000, [])
+  match Lir.eval chkProg 500 [lMark, lBump, 7] lMem ctx with
+  | .ok ([b], _) => assertCheck (b == 0) "Wave5 loop checkLimb: odd immediate -> 0" cnt
+  | _ => throw (IO.userError "FAIL SlowPathTest: Wave5 loop checkLimb odd")
+  match Lir.eval chkProg 500 [lMark, lBump, 0x10300] lMem ctx with
+  | .ok ([b], _) => assertCheck (b == 0) "Wave5 loop checkLimb: ptr < mark -> 0" cnt
+  | _ => throw (IO.userError "FAIL SlowPathTest: Wave5 loop checkLimb pre-mark")
+  match Lir.eval chkProg 500 [lMark, lBump, 0x10600] lMem ctx with
+  | .ok ([b], _) => assertCheck (b == 0xFFFFFFFFFFFFFFFF) "Wave5 loop checkLimb: non-LimbArray -> -1" cnt
+  | _ => throw (IO.userError "FAIL SlowPathTest: Wave5 loop checkLimb non-LimbArray")
+  match Lir.eval chkProg 500 [lMark, lBump, lPtr] lMem ctx with
+  | .ok ([b], _) => assertCheck (b == 40) "Wave5 loop checkLimb: 2-limb LimbArray -> 40 bytes" cnt
+  | _ => throw (IO.userError "FAIL SlowPathTest: Wave5 loop checkLimb valid")
+  match Lir.eval stgProg 500 [lBump, lPtr, 40] lMem ctx with
+  | .ok ([dst'], lMem1) =>
+    assertCheck (dst' == lBump + 40) "Wave5 loop stageLimb: advances dst by 40" cnt
+    assertCheck (Lir.loadWord lMem1 .w64 .zero (lBump + 16) == some 2)
+      "Wave5 loop stageLimb: tightens cap := size" cnt
+    match Lir.eval cmtProg 500 [lMark, lBump, 40] lMem1 ctx with
+    | .ok ([0], lMem2) =>
+      assertCheck (Lir.loadWord lMem2 .w64 .zero bumpAddr == some (lMark + 40))
+        "Wave5 loop commitStage: resets bump := mark + totalBytes" cnt
+      assertCheck (Lir.loadWord lMem2 .w64 .zero (lMark + 24) == some 0x1122334455667788)
+        "Wave5 loop commitStage: preserves limb 0" cnt
+      assertCheck (Lir.loadWord lMem2 .w64 .zero (lMark + 32) == some 0x99AABBCCDDEEFF00)
+        "Wave5 loop commitStage: preserves limb 1" cnt
+    | _ => throw (IO.userError "FAIL SlowPathTest: Wave5 loop commitStage")
+  | _ => throw (IO.userError "FAIL SlowPathTest: Wave5 loop stageLimb")
+
 def run : IO Nat := do
   let cnt ← IO.mkRef 0
   testEntryMatrix cnt

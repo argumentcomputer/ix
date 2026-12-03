@@ -153,6 +153,8 @@ private structure SegOpt where
   storeVals : List (Width × Option ConstAddr × Arg) := []
   /-- Load CSE table for this segment: normalized `SymExpr.load` → `VReg`. -/
   loadMap : List (SymExpr × VReg) := []
+  /-- Source registers defined in the current straight-line segment. -/
+  localDefs : Src.NatSet := .leaf
   /-- Same-segment constant division cache: `(width, lhsExpr, dTrunc) → qReg`. -/
   divCache : List (Width × SymExpr × Word × VReg) := []
   /-- Whether this block has emitted any non-self store or `.call` (invalidates outgoing `memEq`). -/
@@ -331,6 +333,61 @@ private def simplifyBinRhs (sc : GvnScope) (sg : SegOpt) (o : BinOp) (w : Width)
               | none => .bin .urem w a (.imm k)
           | _, _ => .bin .urem w a b
 
+private def foldConstIndex (env : Src.NatMap Arg) (m : Addr) : Addr :=
+  match m.index with
+  | some (x, s) =>
+      match env.get? x with
+      | some (.imm k) =>
+          if k.toNat < 2 ^ 28 then
+            let d' := m.disp + Int.ofNat (k.toNat * s.word.toNat)
+            if fitsI32 d' then { m with index := none, disp := d' } else m
+          else m
+      | _ => m
+  | none => m
+
+private def tryEmitPairedOddMulStep (sc : GvnScope) (sg : SegOpt) (fresh : VReg) (x : VReg)
+    (eRaw e : SymExpr) : Option (List Stmt × VReg) :=
+  if e != eRaw then
+    let matchMul (m : SymExpr) (disp : Int) : Option (List Stmt × VReg) :=
+      if !fitsI32 disp then none
+      else match m with
+      | .bin .mul .w64 p1 p2 =>
+          let tryPair (qa pb : SymExpr) : Option (List Stmt × VReg) :=
+            match qa, pb with
+            | .bin .shr .w64 rx (.imm 1), .bin .add .w64 rx2 (.imm 1) =>
+                if rx == rx2 then
+                  match symAsArg sc sg rx with
+                  | some (.v xr) =>
+                      let (qReg, preQ, fr1) : VReg × List Stmt × VReg :=
+                        match symAsArg sc sg qa with
+                        | some (.v qr) => (qr, [], fresh)
+                        | _ => (fresh, [.assign fresh (.bin .shr .w64 (.v xr) (.imm 1))], fresh + 1)
+                      let tP1 := fr1
+                      let tMul := fr1 + 1
+                      let stmts : List Stmt :=
+                        if disp == 0 then
+                          preQ ++
+                          [.assign tP1 (.addr { base := some (.v xr), index := none, disp := 1 }),
+                           .assign x (.bin .mul .w64 (.v qReg) (.v tP1))]
+                        else
+                          preQ ++
+                          [.assign tP1 (.addr { base := some (.v xr), index := none, disp := 1 }),
+                           .assign tMul (.bin .mul .w64 (.v qReg) (.v tP1)),
+                           .assign x (.addr { base := some (.v tMul), index := none, disp })]
+                      some (stmts, fr1 + 2)
+                  | _ => none
+                else none
+            | _, _ => none
+          (tryPair p1 p2).orElse fun _ => tryPair p2 p1
+      | _ => none
+    match e with
+    | .bin .add .w64 m (.imm c) =>
+        match immAsSmallInt? c with
+        | some ci => matchMul m ci
+        | none => none
+    | m => matchMul m 0
+  else none
+
 /-- Optimize one statement within a block, updating `(sc, sg, fresh)` and returning emitted stmts. -/
 private def optStmt (sc : GvnScope) (sg : SegOpt) (fresh : VReg) (s : Stmt) :
     List Stmt × GvnScope × SegOpt × VReg :=
@@ -342,24 +399,37 @@ private def optStmt (sc : GvnScope) (sg : SegOpt) (fresh : VReg) (s : Stmt) :
           let e := (argToSym (symOf sc) a).norm
           let sc' := { sc with copyMap := sc.copyMap.insert x a, symMap := sc.symMap.insert x e }
           ([.assign x (.arg a)], sc', sg, fresh)
-      | .addr m =>
-          let e := (addrToSym (symOf sc) m).norm
+      | .addr m0 =>
+          let m := foldConstIndex sc.copyMap m0
+          let eRaw := (addrToSym (symOf sc) m).norm
+          let e := eRaw.normFacts sc.facts
           match e with
           | .imm k =>
               let sc' := { sc with copyMap := sc.copyMap.insert x (.imm k), symMap := sc.symMap.insert x e }
               ([.assign x (.arg (.imm k))], sc', sg, fresh)
           | _ =>
-              match lookupGvn sc e with
+              match (lookupGvn sc e).orElse (fun _ => lookupGvn sc eRaw) with
               | some prev =>
                   let sc' := { sc with copyMap := sc.copyMap.insert x (.v prev), symMap := sc.symMap.insert x e }
                   ([.assign x (.arg (.v prev))], sc', sg, fresh)
               | none =>
-                  let sc' :=
-                    { sc with
-                      symMap := sc.symMap.insert x e
-                      addrMap := sc.addrMap.insert x m
-                      gvnMap := (e, x) :: sc.gvnMap }
-                  ([.assign x (.addr m)], sc', sg, fresh)
+                  let oddMulRes :=
+                    match m.base with
+                    | some (.v b) =>
+                        if sg.localDefs.contains b then tryEmitPairedOddMulStep sc sg fresh x eRaw e
+                        else none
+                    | _ => none
+                  match oddMulRes with
+                  | some (stmts, fresh') =>
+                      let sc' := { sc with symMap := sc.symMap.insert x e, gvnMap := (e, x) :: sc.gvnMap }
+                      (stmts, sc', sg, fresh')
+                  | none =>
+                      let sc' :=
+                        { sc with
+                          symMap := sc.symMap.insert x e
+                          addrMap := sc.addrMap.insert x m
+                          gvnMap := (e, x) :: sc.gvnMap }
+                      ([.assign x (.addr m)], sc', sg, fresh)
       | .select c w a b t f =>
           let ea := (argToSym (symOf sc) a).norm
           let eb := (argToSym (symOf sc) b).norm
@@ -421,7 +491,8 @@ private def optStmt (sc : GvnScope) (sg : SegOpt) (fresh : VReg) (s : Stmt) :
               | none =>
                   let sc' := { sc with symMap := sc.symMap.insert x e, gvnMap := (e, x) :: sc.gvnMap }
                   ([.assign x (.bsr64 a)], sc', sg, fresh)
-      | .load w ext m =>
+      | .load w ext m0 =>
+          let m := foldConstIndex sc.copyMap m0
           let addr := (addrToSym (symOf sc) m).norm
           let ca := toConstAddr (symOf sc) m
           -- 1. Try store-to-load forwarding from `sg.storeVals`
@@ -450,6 +521,19 @@ private def optStmt (sc : GvnScope) (sg : SegOpt) (fresh : VReg) (s : Stmt) :
               let sc' := if e'.isMemFree then { sc with symMap := sc.symMap.insert x e' } else sc
               ([.assign x rhsFwd], sc', { sg with snaps := snaps' }, fresh)
           | none =>
+              -- 1b. Try cross-block Load CSE via dominating `sc.memEq`
+              let memHit? : Option Arg :=
+                if ext == .zero && memFactSurvives sc.facts sg.smem w addr then
+                  match sc.memEq.find? fun mf => mf.width == w && exprEquivFacts sc.facts mf.addr addr with
+                  | some mf => symAsArg sc sg mf.val
+                  | none => none
+                else none
+              match memHit? with
+              | some prevArg =>
+                  let e := (argToSym (symOf sc) prevArg).norm
+                  let sc' := { sc with copyMap := sc.copyMap.insert x prevArg, symMap := sc.symMap.insert x e }
+                  ([.assign x (.arg prevArg)], sc', sg, fresh)
+              | none =>
               -- 2. Try intra-segment Load CSE via `SymMem.read` snapshot canonicalization
               let (e, snaps') := SymMem.read sg.smem sg.snaps w ext addr ca
               let e' := e.norm
@@ -460,10 +544,14 @@ private def optStmt (sc : GvnScope) (sg : SegOpt) (fresh : VReg) (s : Stmt) :
                   ([.assign x (.arg (.v prev))], sc', sg1, fresh)
               | none =>
                   let sg2 := { sg1 with loadMap := (e', x) :: sg1.loadMap }
-                  let sc2 :=
-                    if !sg1.hasMemWrite && ext == .zero && addr.isMemFree && sc.memEq.length < 32 then
+                  let sc2a :=
+                    if ext == .zero && addr.isMemFree && memFactSurvives sc.facts sg1.smem w addr && sc.memEq.length < 32 then
                       { sc with memEq := { width := w, addr, val := .reg x } :: sc.memEq }
                     else sc
+                  let sc2 :=
+                    if ext == .zero && (w == .w32 || w == .w8) && sc2a.facts.length < 24 then
+                      { sc2a with facts := { cond := .ule, width := .w64, lhs := .reg x, rhs := .imm w.mask, result := true } :: sc2a.facts }
+                    else sc2a
                   ([.assign x (.load w ext m)], sc2, sg2, fresh)
       | .bin o w a b =>
           let ea := (argToSym (symOf sc) a).norm
@@ -481,54 +569,56 @@ private def optStmt (sc : GvnScope) (sg : SegOpt) (fresh : VReg) (s : Stmt) :
                   let sc' := { sc with copyMap := sc.copyMap.insert x (.v prev), symMap := sc.symMap.insert x e }
                   ([.assign x (.arg (.v prev))], sc', sg, fresh)
               | none =>
-                  -- Emit `sfib` tagged polynomial `(x >>> 1) * (x + 1) + c` when `normFacts` simplified it!
-                  let sfibEmit? : Option (List Stmt × VReg) :=
+                  -- Emit odd-fixnum tagged polynomial `(x >>> 1) * (x + 1) + c` when `normFacts` simplified it!
+                  match tryEmitPairedOddMulStep sc sg fresh x eRaw e with
+                  | some (stmts, fresh') =>
+                      let sc' := { sc with symMap := sc.symMap.insert x e, gvnMap := (e, x) :: sc.gvnMap }
+                      (stmts, sc', sg, fresh')
+                  | none =>
+                  -- Emit tagged 32-bit rotate `shr 1; ror.32 r; addr [t + t + 1]` when `normFacts` matched it!
+                  let taggedRotEmit? : Option (List Stmt × VReg) :=
                     if e != eRaw then
-                      let matchMul (m : SymExpr) (disp : Int) : Option (List Stmt × VReg) :=
-                        if !fitsI32 disp then none
-                        else match m with
-                        | .bin .mul .w64 p1 p2 =>
-                            let tryPair (qa pb : SymExpr) : Option (List Stmt × VReg) :=
-                              match qa, pb with
-                              | .bin .shr .w64 rx (.imm 1), .bin .add .w64 rx2 (.imm 1) =>
-                                  if rx == rx2 then
-                                    match symAsArg sc sg rx with
-                                    | some (.v xr) =>
-                                        let (qReg, preQ, fr1) : VReg × List Stmt × VReg :=
-                                          match symAsArg sc sg qa with
-                                          | some (.v qr) => (qr, [], fresh)
-                                          | _ => (fresh, [.assign fresh (.bin .shr .w64 (.v xr) (.imm 1))], fresh + 1)
-                                        let tP1 := fr1
-                                        let tMul := fr1 + 1
-                                        let stmts : List Stmt :=
-                                          if disp == 0 then
-                                            preQ ++
-                                            [.assign tP1 (.addr { base := some (.v xr), index := none, disp := 1 }),
-                                             .assign x (.bin .mul .w64 (.v qReg) (.v tP1))]
-                                          else
-                                            preQ ++
-                                            [.assign tP1 (.addr { base := some (.v xr), index := none, disp := 1 }),
-                                             .assign tMul (.bin .mul .w64 (.v qReg) (.v tP1)),
-                                             .assign x (.addr { base := some (.v tMul), index := none, disp })]
-                                        some (stmts, fr1 + 2)
-                                    | _ => none
-                                  else none
-                              | _, _ => none
-                            (tryPair p1 p2).orElse fun _ => tryPair p2 p1
-                        | _ => none
                       match e with
-                      | .bin .add .w64 m (.imm c) =>
-                          match immAsSmallInt? c with
-                          | some ci => matchMul m ci
+                      | .bin .add .w64 (.bin .shl .w64 (.bin .ror .w32 uExpr (.imm rc)) (.imm 1)) (.imm 1) =>
+                          let uRes? : Option (VReg × List Stmt × VReg) :=
+                            match symAsArg sc sg uExpr with
+                            | some (.v ur) => some (ur, [], fresh)
+                            | _ =>
+                                match uExpr with
+                                | .bin .shr .w64 rx (.imm 1) =>
+                                    match symAsArg sc sg rx with
+                                    | some ax => some (fresh, [.assign fresh (.bin .shr .w64 ax (.imm 1))], fresh + 1)
+                                    | none => none
+                                | _ => none
+                          match uRes? with
+                          | some (uReg, preU, fr1) =>
+                              let tRot := fr1
+                              let stmts : List Stmt := preU ++
+                                [.assign tRot (.bin .ror .w32 (.v uReg) (.imm rc)),
+                                 .assign x (.addr { base := some (.v tRot), index := some (tRot, .one), disp := 1 })]
+                              some (stmts, fr1 + 1)
                           | none => none
-                      | m => matchMul m 0
+                      | _ => none
                     else none
-                  match sfibEmit? with
+                  match taggedRotEmit? with
                   | some (stmts, fresh') =>
                       let sc' := { sc with symMap := sc.symMap.insert x e, gvnMap := (e, x) :: sc.gvnMap }
                       (stmts, sc', sg, fresh')
                   | none =>
                   let special? : Option Rhs :=
+                    -- 0. Symbolic/range/fact-simplified single-op fold (`v & m1 & m2 → v & (m1&m2)`, `(v | 1) >>> s → v >>> s`)
+                    let factFold? : Option Rhs :=
+                      match symAsArg sc sg e with
+                      | some aRes => some (.arg aRes)
+                      | none =>
+                          match e with
+                          | .bin .and .w64 rx (.imm k') =>
+                              if o == .and && w == .w64 && rx == ea && b == .imm k' then none
+                              else (symAsArg sc sg rx).map fun ax => .bin .and .w64 ax (.imm k')
+                          | .bin .shr .w64 rx (.imm s') =>
+                              if o == .shr && w == .w64 && rx == ea && b == .imm s' then none
+                              else (symAsArg sc sg rx).map fun ax => .bin .shr .w64 ax (.imm s')
+                          | _ => none
                     -- 1. Rotate peephole `(x >>> r) ||| (x <<< (w - r))` → `ror`
                     let rot? : Option Rhs :=
                       if o != .ror then
@@ -559,7 +649,7 @@ private def optStmt (sc : GvnScope) (sg : SegOpt) (fresh : VReg) (s : Stmt) :
                                 else none
                             | _, _ => none
                       else none
-                    rot?.orElse fun _ => retag?
+                    factFold?.orElse fun _ => rot?.orElse fun _ => retag?
                   let rSimp := special?.getD (simplifyBinRhs sc sg o w a b)
                   match rSimp with
                   | .arg aRes =>
@@ -702,7 +792,7 @@ private def optStmt (sc : GvnScope) (sg : SegOpt) (fresh : VReg) (s : Stmt) :
               gvnMap := (e2, r2) :: (e1, r1) :: sc.gvnMap }
           ([.limb r1 r2 op1], sc', sg, fresh)
   | .store w m a =>
-      let m' := substAddr sc.copyMap m
+      let m' := foldConstIndex sc.copyMap (substAddr sc.copyMap m)
       let a' := substArg sc.copyMap a
       let addr := (addrToSym (symOf sc) m').norm
       let ca := toConstAddr (symOf sc) m'
@@ -714,7 +804,8 @@ private def optStmt (sc : GvnScope) (sg : SegOpt) (fresh : VReg) (s : Stmt) :
         let storeVals' :=
           let kept := sg.storeVals.filter fun (sw, sca, _) => constAddrDisjoint w ca sw sca
           if ca.isSome then (w, ca, a') :: kept else kept
-        ([.store w m' a'], sc,
+        let memEq' := sc.memEq.filter fun mf => symAddrDisjoint sc.facts mf.width mf.addr w addr
+        ([.store w m' a'], { sc with memEq := memEq' },
          { sg with smem := smem', storeVals := storeVals', hasMemWrite := true }, fresh)
   | .call rs f as =>
       let as' := as.map (substArg sc.copyMap)
@@ -891,11 +982,11 @@ private def inferBlockParities (F : Func) : Array (List PFact) :=
 and per-successor `(targetLabel, extraFacts, edgeArgs)` refinements for dominated children. -/
 private def optBlock (or1Set : Src.NatSet) (sc : GvnScope) (fresh : VReg) (blk : Block) :
     Block × GvnScope × List (Label × List PFact × List Arg) × VReg :=
-  let (revStmts, sc1Raw, sg1, fresh1) := blk.body.foldl
+  let (revStmts, sc1, sg1, fresh1) := blk.body.foldl
     (init := ([], sc, ({} : SegOpt), fresh)) fun (acc, scc, sgg, fr) stmt =>
       let (out, scc', sgg', fr') := optStmt scc sgg fr stmt
-      (out.reverse ++ acc, scc', sgg', fr')
-  let sc1 := if sg1.hasMemWrite then { sc1Raw with memEq := [] } else sc1Raw
+      let ld' := stmt.defs.foldl (fun s r => s.insert r) sgg'.localDefs
+      (out.reverse ++ acc, scc', { sgg' with localDefs := ld' }, fr')
   let body1 := revStmts.reverse
   -- Optimize terminator
   let term0 := substTerm sc1.copyMap blk.term

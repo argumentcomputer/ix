@@ -200,20 +200,36 @@ call. A function with no cells and no call is frameless. -/
 def produce (a : Facts) : FrameLayout :=
   let base := 8 * a.outArgs
   let slotOff := (List.range a.slots).map fun i => base + 8 * i
+  let size := expectedSize a
   let saveBase := base + 8 * a.slots
   let saveOff := (saves a).zipIdx.map fun (r, j) => (r, saveBase + 8 * j)
-  let raw := saveBase + 8 * (saves a).length
-  let size :=
-    if raw == 0 && !a.calls then 0
-    else align16_8 raw
   { size, slotOff, saveOff, outArgs := a.outArgs }
 
 /-- `produce` always chooses `expectedSize a`. -/
-theorem produce_size_eq (a : Facts) : (produce a).size = expectedSize a := by
-  unfold produce expectedSize
-  have hraw : 8 * a.outArgs + 8 * a.slots + 8 * (saves a).length =
-      8 * (a.outArgs + a.slots + (saves a).length) := by omega
-  simp [hraw]
+theorem produce_size_eq (a : Facts) : (produce a).size = expectedSize a := rfl
+
+/-- Whether the saved registers fill the entire frame (`size = 8·k` with `k > 0`,
+no slots, outgoing arguments, or alignment padding), allowing pure `push`/`pop`
+prologues and epilogues with zero `sub`/`add rsp` and zero stack-engine sync uops. -/
+def topSaves (l : FrameLayout) : Bool :=
+  !l.saveOff.isEmpty &&
+  l.size == 8 * l.saveOff.length &&
+  l.saveOff.zipIdx.all fun ((_, o), j) => o == 8 * j
+
+theorem topSaves_spec {l : FrameLayout} (h : l.topSaves = true) :
+    l.saveOff ≠ [] ∧ 8 * l.saveOff.length ≤ l.size ∧
+      ∀ i p, l.saveOff[i]? = some p → p.2 = l.size - 8 * l.saveOff.length + 8 * i := by
+  simp only [topSaves, Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_eq_false_iff,
+    List.all_eq_true, beq_iff_eq] at h
+  obtain ⟨⟨hne, hsize⟩, hall⟩ := h
+  refine ⟨hne, by omega, fun i p hi => ?_⟩
+  have hmem : (p, i) ∈ l.saveOff.zipIdx := by
+    rw [List.mem_iff_getElem?]
+    exact ⟨i, by simp [List.getElem?_zipIdx, hi]⟩
+  have ho := hall (p, i) hmem
+  dsimp only at ho
+  rw [hsize]
+  omega
 
 /-- Whether the prologue checks the stack: a frame with a call, or one too
 big for the caller's slack. Frameless functions never check. -/

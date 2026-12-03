@@ -100,9 +100,10 @@ def eraseAll (m : Src.NatMap CtorInfo) : List Var → Src.NatMap CtorInfo
   | [] => m
   | x :: xs => eraseAll (m.erase x) xs
 
-/-- Whether `c` is a simple inlineable body (`prim`, `tcall`, or `ret`) using only variables in `ps`. -/
+/-- Whether `c` is a simple inlineable body (`prim`, `ctor`, `tcall`, or `ret`) using only variables in `ps`. -/
 inductive SimpleBody where
   | prim (op : Lam.Prim) (args : List Arg)
+  | ctor (ci : CtorInfo) (args : List Arg)
   | tcall (callee : FunId) (args : List Arg)
   | ret (a : Arg)
 
@@ -110,6 +111,8 @@ inductive SimpleBody where
 def matchSimple (ps : List Var) : Code → Option SimpleBody
   | .bind r (.prim op args) (.ret (.var r')) =>
     if r == r' && argsVarsIn ps args then some (.prim op args) else none
+  | .bind r (.ctor ci args) (.ret (.var r')) =>
+    if r == r' && argsVarsIn ps args then some (.ctor ci args) else none
   | .tcall h args =>
     if argsVarsIn ps args then some (.tcall h args) else none
   | .ret a =>
@@ -121,7 +124,7 @@ def isNonNatCtor (known : Lam.Known) (ci : CtorInfo) : Bool :=
   known.natZero != some ci.key && known.natSucc != some ci.key
 
 /-- One step of call reduction: given callee `g` and arguments `as` under `cenv`,
-return an equivalent `Rhs` (`.prim`, `.arg`, or `.call`) when `g` is a leaf prim wrapper,
+return an equivalent `Rhs` (`.prim`, `.ctor`, `.arg`, or `.call`) when `g` is a leaf prim/ctor wrapper,
 tail-forwarding wrapper, or arg-0 switch dispatcher called on a known non-`Nat` constructor. -/
 def stepCall (P : Program) (cenv : Src.NatMap CtorInfo) (g : FunId) (as : List Arg) :
     Option Rhs :=
@@ -133,6 +136,7 @@ def stepCall (P : Program) (cenv : Src.NatMap CtorInfo) (g : FunId) (as : List A
       let m := zipParams ps as
       match matchSimple ps fd.body with
       | some (.prim op pargs) => some (.prim op (substArgs m pargs))
+      | some (.ctor ci cargs) => some (.ctor ci (substArgs m cargs))
       | some (.tcall h targs) => some (.call h (substArgs m targs))
       | some (.ret a) => some (.arg (substArg m a))
       | none =>
@@ -144,6 +148,7 @@ def stepCall (P : Program) (cenv : Src.NatMap CtorInfo) (g : FunId) (as : List A
               if isNonNatCtor P.known ci then
                 match findAlt ci.key alts dflt >>= matchSimple ps with
                 | some (.prim op pargs) => some (.prim op (substArgs m pargs))
+                | some (.ctor ci' cargs) => some (.ctor ci' (substArgs m cargs))
                 | some (.tcall h targs) => some (.call h (substArgs m targs))
                 | some (.ret a) => some (.arg (substArg m a))
                 | none => none

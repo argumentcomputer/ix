@@ -450,18 +450,39 @@ private def replLargeTerm (tbl : List (Lir.Word × VReg)) : Term → Term
   | .br c .w64 x y t f => .br c .w64 (replLargeArg tbl x) (replLargeArg tbl y) t f
   | t => t
 
-/-- Hoist up to 2 large 64-bit immediates (requiring 10-byte `movabs`, e.g. `0x5555555555555555`
-in `collatz`) out of call-free natural loops into their dedicated preheader block. Runs after GVN
-so GVN does not copy-propagate the constants back into the loop; validated by `Lir.Opt.check`. -/
+private def countLargeInBlock (blk : Block) : List (Lir.Word × Nat) :=
+  if blk.cold then []
+  else
+    let addW (acc : List (Lir.Word × Nat)) : Arg → List (Lir.Word × Nat)
+      | .imm k =>
+          if isLargeImm64 k then
+            if acc.any (·.1 == k) then acc.map fun (w, n) => if w == k then (w, n + 1) else (w, n)
+            else acc ++ [(k, 1)]
+          else acc
+      | .v _ => acc
+    let acc1 := blk.body.foldl (init := []) fun a s =>
+      match s with
+      | .assign _ (.bin _ .w64 x y) => addW (addW a x) y
+      | .assign _ (.test _ .w64 x y) => addW (addW a x) y
+      | .assign _ (.select _ .w64 x y t f) => addW (addW (addW (addW a x) y) t) f
+      | _ => a
+    match blk.term with
+    | .br _ .w64 x y _ _ => addW (addW acc1 x) y
+    | _ => acc1
+
+/-- Hoist up to 2 large 64-bit immediates (requiring 10-byte `movabs`, e.g. 64-bit bitmasks or
+magic multipliers) out of call-free natural loops into their preheader, and hoist large immediates
+repeated ≥ 2 times within a single call-free non-cold block to the top of that block. Runs after
+GVN so GVN does not copy-propagate the constants back; validated by `Lir.Opt.check`. -/
 def hoistLargeConstsFunc (F : Func) : Func :=
   let n := F.blocks.size
-  if n ≤ 1 then F
+  if n == 0 then F
   else
     let doms := F.dominators
     let preds := F.preds
     let headers := ((List.range n).filter fun h =>
       h > 0 && (preds[h]!).any fun b => Lir.Func.dominates doms h b).reverse
-    headers.foldl (init := F) fun cur h =>
+    let F1 := headers.foldl (init := F) fun cur h =>
       let backSrcs := (preds[h]!).filter fun b => Lir.Func.dominates doms h b
       let loopNodes := naturalLoopNodes n preds h backSrcs
       let hasCall := (loopNodes.toList.map Prod.fst).any fun b =>
@@ -499,5 +520,22 @@ def hoistLargeConstsFunc (F : Func) : Func :=
                 | _ => cur
             | none => cur
         | _ => cur
+    -- Also hoist large immediates repeated ≥ 2 times inside any single call-free non-cold block!
+    let (bs2, _) := (List.range F1.blocks.size).foldl (init := (F1.blocks, nextFreshVReg F1)) fun (bs, fr) b =>
+      let blk := bs[b]!
+      let hasCall := blk.body.any (fun | .call .. => true | _ => false)
+      if blk.cold || hasCall then (bs, fr)
+      else
+        let repConsts := ((countLargeInBlock blk).filter (·.2 ≥ 2)).map (·.1) |>.take 2
+        if repConsts.isEmpty then (bs, fr)
+        else
+          let tbl := repConsts.zipIdx.map fun (k, i) => (k, fr + i)
+          let hoistStmts := tbl.map fun (k, r) => Stmt.assign r (.arg (.imm k))
+          let blk' :=
+            { blk with
+              body := hoistStmts.toArray ++ blk.body.map (replLargeStmt tbl)
+              term := replLargeTerm tbl blk.term }
+          (bs.set! b blk', fr + repConsts.length)
+    { F1 with blocks := bs2 }
 
 end IxCC.Lir.Opt

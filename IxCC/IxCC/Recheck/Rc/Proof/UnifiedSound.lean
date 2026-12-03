@@ -587,9 +587,13 @@ private theorem arrAssembled_function {original : Rt.Lowered} {layout : Layout}
         (Cfg.Rc.ArrayNative.rawProgram layout functions main ll)).splitCriticalEdges)
     (lookup : (Cfg.Rc.ArrayNative.rawProgram layout functions main ll).funcs[f]? = some function) :
     (Cfg.Rc.Public.Spec.assemble original layout).runtime.program.funcs[f]? =
-      some (Cfg.Rc.ArrayInline.inlineFunc layout function).splitCriticalEdges := by
+      some (Cfg.Rc.ArrayInline.inlineFuncWith layout
+        (Cfg.Rc.ArrayInline.inferProgramHints layout
+          (Cfg.Rc.ArrayNative.rawProgram layout functions main ll).funcs f) function).splitCriticalEdges := by
   have actual : original.program.funcs[f]? =
-      some (Cfg.Rc.ArrayInline.inlineFunc layout function).splitCriticalEdges := by
+      some (Cfg.Rc.ArrayInline.inlineFuncWith layout
+        (Cfg.Rc.ArrayInline.inferProgramHints layout
+          (Cfg.Rc.ArrayNative.rawProgram layout functions main ll).funcs f) function).splitCriticalEdges := by
     rw [program]
     simp [Lir.Program.splitCriticalEdges_eq, Cfg.Rc.ArrayInline.inlineProgram_get_lt layout _ hlt, lookup]
   exact (Cfg.Rc.Public.Spec.assemble_existing original layout
@@ -629,8 +633,12 @@ theorem arr_public_root {config : Rt.Config} {F : Fir.Program}
       List.getElem?_append_left hltFn]
     exact functionLookup
   have final := arrAssembled_function range program raw
-  have hpc := Cfg.Rc.ArrayInline.inlineFunc_params_conv (layoutOf P) function
-  refine ⟨fd, (Cfg.Rc.ArrayInline.inlineFunc (layoutOf P) function).splitCriticalEdges, fdLookup, final, ?_, ?_, ?_, ?_⟩
+  have hpc := Cfg.Rc.ArrayInline.inlineFuncWith_params_conv (layoutOf P)
+    (Cfg.Rc.ArrayInline.inferProgramHints (layoutOf P)
+      (Cfg.Rc.ArrayNative.rawProgram (layoutOf P) functions main ll).funcs fn) function
+  refine ⟨fd, (Cfg.Rc.ArrayInline.inlineFuncWith (layoutOf P)
+    (Cfg.Rc.ArrayInline.inferProgramHints (layoutOf P)
+      (Cfg.Rc.ArrayNative.rawProgram (layoutOf P) functions main ll).funcs fn) function).splitCriticalEdges, fdLookup, final, ?_, ?_, ?_, ?_⟩
   · exact (Rt.Proof.split_params_conv _).2.trans (hpc.2.trans (conv.trans convention))
   · rw [(Rt.Proof.split_params_conv _).1, hpc.1]
     change function.params.length = fd.params.length
@@ -641,7 +649,9 @@ theorem arr_public_root {config : Rt.Config} {F : Fir.Program}
     omega
   · change fn ≠ original.program.funcs.size
     have splitLookup : original.program.funcs[fn]? =
-        some (Cfg.Rc.ArrayInline.inlineFunc (layoutOf P) function).splitCriticalEdges := by
+        some (Cfg.Rc.ArrayInline.inlineFuncWith (layoutOf P)
+          (Cfg.Rc.ArrayInline.inferProgramHints (layoutOf P)
+            (Cfg.Rc.ArrayNative.rawProgram (layoutOf P) functions main ll).funcs fn) function).splitCriticalEdges := by
       rw [program]
       simp [Lir.Program.splitCriticalEdges_eq, Cfg.Rc.ArrayInline.inlineProgram_get_lt (layoutOf P) _ range, raw]
     exact Nat.ne_of_lt (Array.getElem?_eq_some_iff.mp splitLookup).1

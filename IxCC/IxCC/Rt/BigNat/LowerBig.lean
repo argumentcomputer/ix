@@ -1379,6 +1379,258 @@ def arrayPrimFuncBig (arrBase : FunId) (f : FunId) (fd : Cfg.Fun) (fc : Fir.Rep.
   pure (Lir.Func.splitCriticalEdges
     { name := s!"f{f}", params, results := 1, blocks := (pruneWith seen raw).toArray, conv })
 
+/-- Maximum `VReg` defined anywhere in `F` (parameters, block parameters, and statement outputs). -/
+private def funcMaxVReg (F : Lir.Func) : VReg :=
+  let m0 := F.params.foldl max 0
+  F.blocks.foldl (init := m0) fun acc b =>
+    let acc := b.params.foldl max acc
+    b.body.foldl (init := acc) fun a s =>
+      match s with
+      | .assign r _ => max a r
+      | .limb r1 r2 _ => max (max a r1) r2
+      | .call rs _ _ => rs.foldl max a
+      | .store _ _ _ => a
+
+/-- Rewrite every outgoing edge of `t` targeting block `1` to append `.v extraArg`. -/
+def appendEdgeArgToB1 (extraArg : VReg) (t : Lir.Term) : Lir.Term :=
+  let rew (e : Lir.Edge) : Lir.Edge :=
+    if e.target == 1 then { e with args := e.args ++ [.v extraArg] } else e
+  match t with
+  | .jump e => .jump (rew e)
+  | .br c w a b e1 e2 => .br c w a b (rew e1) (rew e2)
+  | .brOvf o d a b e1 e2 => .brOvf o d a b (rew e1) (rew e2)
+  | .ret vs => .ret vs
+  | .tail g vs => .tail g vs
+  | .fail r => .fail r
+  | .trap => .trap
+
+/-- **Strictly General Pure Tail-Loop BigNat Arena Compaction**:
+For any pure function (`!rc.enabled`, no mutable arrays) lowered with an entry-block loop
+(`block 0` jumping to loop header `block 1` with `1 ≤ arity ≤ 16`, at least one boxed loop
+parameter, and at least one `.call` in the body), wraps `block 1` with a 3-instruction
+allocation-threshold check (`bumpNow - rMark < rThresh`, initially 1 MiB).
+On the cold path (`used ≥ rThresh`):
+1. Calls `checkId(rMark, bumpNow, p_i)` on every boxed loop parameter `p_i`.
+   If ANY `p_i ∈ [rMark, bumpNow)` is not a `LimbArray` (`-1` sentinel), permanently
+   disables compaction for this invocation (`rThresh := 0xFFFFFFFFFFFFFFFF`) — 100% fail-safe.
+2. If live `LimbArray` bytes `totalBytes` exceed `used / 2`, grows `rThresh := 4 * totalBytes`
+   without copying (amortized O(1) compaction cost, always reclaiming ≥ 50–75%).
+3. Otherwise stages live `LimbArray`s into `[bumpNow .. bumpNow + totalBytes)` via `stageId`,
+   commits `[bumpNow .. bumpNow + totalBytes)` down to `[rMark .. rMark + totalBytes)` and
+   resets `[ctx - 40] := rMark + totalBytes` via `commitId`, and resumes with compacted pointers.
+Zero function-name checks; zero `.fail` terminators introduced. -/
+def addTailLoopCompaction (checkId stageId commitId : FunId)
+    (isBoxed : List Bool) (F : Lir.Func) : Lir.Func :=
+  if hsz : F.blocks.size < 2 then F
+  else
+    let b0 := F.blocks[0]
+    let b1 := F.blocks[1]
+    let k := F.params.length
+    let boxedIdxs := (List.range k).filter fun i => isBoxed.getD i false
+    let okPrologue :=
+      b0.params.isEmpty && b0.body.isEmpty &&
+      b0.term == .jump { target := 1, args := F.params.map .v } &&
+      1 ≤ k && k ≤ 16 && b1.params.length == k && isBoxed.length == k &&
+      !boxedIdxs.isEmpty
+    let hasCall := F.blocks.any fun b => b.body.any fun s =>
+      match s with | .call _ _ _ => true | _ => false
+    let hasBackEdge := (List.range (F.blocks.size - 1)).any fun off =>
+      let b := F.blocks[off + 1]!
+      b.term.edges.any (·.target == 1)
+    let edgesMatchArity := (List.range (F.blocks.size - 1)).all fun off =>
+      let b := F.blocks[off + 1]!
+      b.term.edges.all fun e => e.target != 1 || e.args.length == k
+    if !(okPrologue && hasCall && hasBackEdge && edgesMatchArity) then F
+    else
+      let origN := F.blocks.size
+      let bodyIdx := origN
+      let bailIdx := origN + 1
+      let compactStart := origN + 2
+      let mCount := boxedIdxs.length
+      -- Deterministic fresh VReg allocation above `funcMaxVReg F`
+      let v0 := funcMaxVReg F + 1
+      let rMark := v0
+      let rThreshHdr := v0 + 1
+      let rThreshBody := v0 + 2
+      let rBump := v0 + 3
+      let rUsed := v0 + 4
+      let rIgn0 := v0 + 5
+      let rTot2 := v0 + 6
+      let rGrowT := v0 + 7
+      let rLim := v0 + 8
+      let rStageEnd := v0 + 9
+      let rIgn1 := v0 + 10
+      let rT4 := v0 + 11
+      let hdrBase := v0 + 12
+      let hdrParams : List VReg := (List.range k).map (hdrBase + ·)
+      let hdrArgs : List Lir.Arg := hdrParams.map .v
+      let bRegBase := hdrBase + k
+      let totRegBase := bRegBase + mCount
+      let dstRegBase := totRegBase + mCount
+      let offRegBase := dstRegBase + mCount
+      let newPRegBase := offRegBase + mCount
+      let outPRegBase := newPRegBase + mCount
+      let threshInit : Word := 1048576
+      let sentinel : Word := 0xFFFFFFFFFFFFFFFF
+      -- Block indices for the linear cold compaction chain:
+      --   compactStart            : check `bumpNow >= rMark`
+      --   pass1Base + 2*m         : call checkId on boxedIdxs[m]
+      --   pass1Base + 2*m + 1     : accumulate totalBytes
+      --   postPass1               : check totalBytes <= 0x10000000
+      --   zeroChkIdx              : check totalBytes == 0
+      --   zeroCommitIdx           : commit 0 bytes & reset bump := rMark
+      --   ratioIdx                : check 2*totalBytes <= used
+      --   growIdx                 : grow rThresh := 4*totalBytes without copying
+      --   limIdx                  : brOvf addC bumpNow totalBytes
+      --   limCmpIdx               : check stageEnd <= limit
+      --   pass2Base + 3*m         : call stageId on boxedIdxs[m]
+      --   pass2Base + 3*m + 1     : compute new relocated ptr
+      --   pass2Base + 3*m + 2     : join [outP_m]
+      --   commitIdx               : call commitId & jump to bodyIdx
+      let pass1Base := compactStart + 1
+      let postPass1 := pass1Base + 2 * mCount
+      let zeroChkIdx := postPass1 + 1
+      let zeroCommitIdx := zeroChkIdx + 1
+      let ratioIdx := zeroCommitIdx + 1
+      let growIdx := ratioIdx + 1
+      let limIdx := growIdx + 1
+      let limCmpIdx := limIdx + 1
+      let pass2Base := limCmpIdx + 1
+      let commitIdx := pass2Base + 3 * mCount
+      -- Core blocks 0..origN (prologue, new header, rewritten 2..origN-1, moved b1 at bodyIdx)
+      let newB0 : Lir.Block :=
+        { params := []
+          body := #[.assign rMark (.load .w64 .zero (ctxAt bumpOff))]
+          term := .jump { target := 1, args := F.params.map .v ++ [.imm threshInit] } }
+      let newB1 : Lir.Block :=
+        { params := hdrParams ++ [rThreshHdr]
+          body := #[
+            .assign rBump (.load .w64 .zero (ctxAt bumpOff)),
+            .assign rUsed (.bin .sub .w64 (.v rBump) (.v rMark))]
+          term := .br .ult .w64 (.v rUsed) (.v rThreshHdr)
+            { target := bodyIdx, args := hdrArgs ++ [.v rThreshHdr] }
+            { target := compactStart, args := [] } }
+      let midBlocks : Array Lir.Block :=
+        Array.ofFn (n := origN - 2) fun i =>
+          let b := F.blocks[i.val + 2]'(by omega)
+          { b with term := appendEdgeArgToB1 rThreshBody b.term }
+      let movedB1 : Lir.Block :=
+        { params := b1.params ++ [rThreshBody]
+          body := b1.body
+          term := appendEdgeArgToB1 rThreshBody b1.term
+          cold := b1.cold }
+      let bailBlk : Lir.Block :=
+        { term := .jump { target := bodyIdx, args := hdrArgs ++ [.imm sentinel] }
+          cold := true }
+      let startBlk : Lir.Block :=
+        { term := .br .uge .w64 (.v rBump) (.v rMark)
+            { target := pass1Base, args := [] }
+            { target := bailIdx, args := [] }
+          cold := true }
+      -- Pass 1 blocks (2 per boxed parameter)
+      let pass1Blocks : Array Lir.Block :=
+        ((List.range mCount).flatMap fun m =>
+          let pIdx := boxedIdxs[m]!
+          let pReg := hdrBase + pIdx
+          let bReg := bRegBase + m
+          let totReg := totRegBase + m
+          let accumIdx := pass1Base + 2 * m + 1
+          let nextIdx := if m + 1 < mCount then pass1Base + 2 * (m + 1) else postPass1
+          let accStmt : Lir.Stmt :=
+            if m == 0 then .assign totReg (.arg (.v bReg))
+            else .assign totReg (.bin .add .w64 (.v (totRegBase + m - 1)) (.v bReg))
+          [ { body := #[.call [bReg] checkId [.v rMark, .v rBump, .v pReg]]
+              term := .br .eq .w64 (.v bReg) (.imm sentinel)
+                { target := bailIdx, args := [] }
+                { target := accumIdx, args := [] }
+              cold := true },
+            { body := #[accStmt]
+              term := .jump { target := nextIdx, args := [] }
+              cold := true } ]).toArray
+      let totFinal := totRegBase + mCount - 1
+      let postPass1Blk : Lir.Block :=
+        { term := .br .ule .w64 (.v totFinal) (.imm 0x10000000)
+            { target := zeroChkIdx, args := [] }
+            { target := bailIdx, args := [] }
+          cold := true }
+      let zeroChkBlk : Lir.Block :=
+        { term := .br .eq .w64 (.v totFinal) (.imm 0)
+            { target := zeroCommitIdx, args := [] }
+            { target := ratioIdx, args := [] }
+          cold := true }
+      let zeroCommitBlk : Lir.Block :=
+        { body := #[.call [rIgn0] commitId [.v rMark, .v rBump, .imm 0]]
+          term := .jump { target := bodyIdx, args := hdrArgs ++ [.imm threshInit] }
+          cold := true }
+      let ratioBlk : Lir.Block :=
+        { body := #[.assign rTot2 (.bin .shl .w64 (.v totFinal) (.imm 1))]
+          term := .br .ule .w64 (.v rTot2) (.v rUsed)
+            { target := limIdx, args := [] }
+            { target := growIdx, args := [] }
+          cold := true }
+      let growBlk : Lir.Block :=
+        { body := #[.assign rGrowT (.bin .shl .w64 (.v totFinal) (.imm 2))]
+          term := .jump { target := bodyIdx, args := hdrArgs ++ [.v rGrowT] }
+          cold := true }
+      let limBlk : Lir.Block :=
+        { body := #[.assign rLim (.load .w64 .zero (ctxAt limitOff))]
+          term := .brOvf .addC rStageEnd (.v rBump) (.v totFinal)
+            { target := limCmpIdx, args := [] }
+            { target := bailIdx, args := [] }
+          cold := true }
+      let limCmpBlk : Lir.Block :=
+        { term := .br .ule .w64 (.v rStageEnd) (.v rLim)
+            { target := pass2Base, args := [] }
+            { target := bailIdx, args := [] }
+          cold := true }
+      -- Pass 2 blocks (3 per boxed parameter)
+      let pass2Blocks : Array Lir.Block :=
+        ((List.range mCount).flatMap fun m =>
+          let pIdx := boxedIdxs[m]!
+          let pReg := hdrBase + pIdx
+          let bReg := bRegBase + m
+          let curDst := if m == 0 then rBump else dstRegBase + m - 1
+          let nextDst := dstRegBase + m
+          let offReg := offRegBase + m
+          let newPReg := newPRegBase + m
+          let outPReg := outPRegBase + m
+          let updIdx := pass2Base + 3 * m + 1
+          let joinIdx := pass2Base + 3 * m + 2
+          let nextStage := if m + 1 < mCount then pass2Base + 3 * (m + 1) else commitIdx
+          [ { body := #[.call [nextDst] stageId [.v curDst, .v pReg, .v bReg]]
+              term := .br .eq .w64 (.v bReg) (.imm 0)
+                { target := joinIdx, args := [.v pReg] }
+                { target := updIdx, args := [] }
+              cold := true },
+            { body := #[
+                .assign offReg (.bin .sub .w64 (.v curDst) (.v rBump)),
+                .assign newPReg (.bin .add .w64 (.v rMark) (.v offReg))]
+              term := .jump { target := joinIdx, args := [.v newPReg] }
+              cold := true },
+            { params := [outPReg]
+              term := .jump { target := nextStage, args := [] }
+              cold := true } ]).toArray
+      -- Build compacted argument list for `bodyIdx`
+      let newAllArgs : List Lir.Arg :=
+        (List.range k).map fun i =>
+          match boxedIdxs.idxOf? i with
+          | some m => .v (outPRegBase + m)
+          | none => .v (hdrBase + i)
+      let commitBlk : Lir.Block :=
+        { body := #[
+            .call [rIgn1] commitId [.v rMark, .v rBump, .v totFinal],
+            .assign rT4 (.bin .shl .w64 (.v totFinal) (.imm 2))]
+          term := .br .ugt .w64 (.v rT4) (.imm threshInit)
+            { target := bodyIdx, args := newAllArgs ++ [.v rT4] }
+            { target := bodyIdx, args := newAllArgs ++ [.imm threshInit] }
+          cold := true }
+      let allBlocks : Array Lir.Block :=
+        #[newB0, newB1] ++ midBlocks ++ #[movedB1, bailBlk, startBlk] ++
+        pass1Blocks ++
+        #[postPass1Blk, zeroChkBlk, zeroCommitBlk, ratioBlk, growBlk, limBlk, limCmpBlk] ++
+        pass2Blocks ++ #[commitBlk]
+      { F with blocks := allBlocks }
+
 def functionRawRepBig (T : Tables) (procs : BigNatProcs) (cert : Fir.Rep.Cert)
     (f : FunId) (fd : Cfg.Fun) (sc : StrCtx) (bc : BigNatLitCtx) (rc : RcCtx) :
     Except Error (List VReg × List Lir.Block) := do
@@ -1406,7 +1658,13 @@ def functionRawRepBig (T : Tables) (procs : BigNatProcs) (cert : Fir.Rep.Cert)
   let body ← resolveChunks f starts cs.zipIdx
   let entry : List Lir.Block :=
     if merged then [] else [{ term := .jump { target := starts.getD 0 1, args := params.map .v } }]
-  pure (params, entry ++ body)
+  let rawBlocks :=
+    if !rc.enabled then
+      let isBoxed := b0.params.map fun (v, _) => fc.varRep v != .word
+      (addTailLoopCompaction (procs.shr + 1) (procs.shr + 2) (procs.shr + 3) isBoxed
+        { name := s!"f{f}", params, results := 1, blocks := (entry ++ body).toArray, conv := .internal }).blocks.toList
+    else entry ++ body
+  pure (params, rawBlocks)
 
 def functionRepBig (T : Tables) (procs : BigNatProcs) (cert : Fir.Rep.Cert)
     (f : FunId) (fd : Cfg.Fun) (conv : Lir.Conv)

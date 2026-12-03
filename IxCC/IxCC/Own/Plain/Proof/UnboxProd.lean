@@ -925,9 +925,54 @@ private theorem eval_unpackCode_step (Q : Program)
             exact hAlts alts ha_lt hnb.1 (by simp [Code.size] at hm; omega)
       by_cases hmat : (!pBound && (al.getD x x == p)) = true
       · simp only [hmat, ↓reduceIte]
-        have ⟨hstep, heT⟩ := eval_materialize (Q := Q) he k J₂
-          (.case (al.getD x x) (unpackAlts p c base al true alts) (unpackOpt p c base al true d))
-        rw [hstep]; exact hdo _ true heT (.inl rfl)
+        simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq] at hmat
+        obtain ⟨hpbF, hx'p⟩ := hmat
+        have hxp : x = p := by
+          by_cases hne : x = p
+          · exact hne
+          · cases hal : al.get? x with
+            | none =>
+              have : al.getD x x = x := by simp [Src.NatMap.getD, hal]
+              rw [this] at hx'p; exact False.elim (hne hx'p)
+            | some u =>
+              have : al.getD x x = u := by simp [Src.NatMap.getD, hal]
+              rw [this] at hx'p
+              have hge := (he.agree_al x hx_lt hne u hal).1
+              rw [hx'p] at hge
+              exact False.elim (Nat.not_lt_of_ge hge he.p_lt)
+        rw [hxp]
+        simp only [eval, he.p_val, Val.asCtor]
+        have hCaseP : ∀ (as' : List Alt),
+            maxAltsVar as' < base →
+            varNotBoundAlts p as' = true →
+            Code.altsSize as' + Code.optSize d + jweight J₁ ≤ m →
+            Result.Refines Eq (evalAlts Q k ρ₁ J₁ c.key as' d)
+              (eval Q k ρ₂ J₂ (unpackCaseP p c base al as' d)) := by
+          intro as'; induction as' with
+          | nil =>
+            intro _ _ hsz
+            cases d with
+            | none => simp only [evalAlts, unpackCaseP]; exact .stuck
+            | some dc =>
+              simp only [evalAlts, unpackCaseP]
+              exact ih dc al false ρ₁ ρ₂ J₁ J₂
+                (by simp [Code.optSize] at hsz; omega) hd_lt hnb.2 (hpbF ▸ he) hJ
+          | cons alt rest ihA =>
+            cases alt with
+            | mk ak ab =>
+              intro hma hna hsz
+              simp only [evalAlts, unpackCaseP]
+              by_cases hkeq : ak = c.key
+              · simp only [hkeq, ↓reduceIte]
+                exact ih ab al false ρ₁ ρ₂ J₁ J₂
+                  (by simp [Code.altsSize] at hsz; omega)
+                  (by simp [maxAltsVar] at hma; omega)
+                  (by simp [varNotBoundAlts] at hna; exact hna.1) (hpbF ▸ he) hJ
+              · simp only [hkeq, ↓reduceIte]
+                exact ihA (by simp [maxAltsVar] at hma; omega)
+                  (by simp [varNotBoundAlts] at hna; exact hna.2)
+                  (by simp [Code.altsSize] at hsz; omega)
+        exact hCaseP alts ha_lt hnb.1 (by simp [Code.size] at hm; omega)
       · simp only [hmat, Bool.false_eq_true, ↓reduceIte]
         have hready : pBound = true ∨ (al.getD x x == p) = false := by
           cases pBound with

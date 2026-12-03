@@ -940,6 +940,127 @@ def unitStructural : IO Unit := do
   | .error e => throw (IO.userError s!"[hoist-large-imm64] {e}")
   | .ok () => pure ()
 
+  -- T_w5_1: Tagged 32-bit rotate peephole (`blake3` / `stark-key-validate` pattern) -> native `ror.32`
+  let pTagRor := mkProg <| mkFunc [0] 1 #[
+    { params := []
+      body := #[
+        .assign 1 (.load .w32 .zero { base := some (.v 0), disp := 0 }),
+        .assign 2 (.bin .shl .w64 (.v 1) (.imm 1)),
+        .assign 3 (.bin .add .w64 (.v 2) (.imm 1)),               -- tagged u32 in [1, 0x1ffffffff], odd
+        .assign 4 (.bin .shr .w64 (.v 3) (.imm 16)),
+        .assign 5 (.bin .or .w64 (.v 4) (.imm 1)),
+        .assign 6 (.bin .sub .w64 (.v 3) (.imm 1)),
+        .assign 7 (.bin .shl .w64 (.v 6) (.imm 16)),
+        .assign 8 (.bin .add .w64 (.v 7) (.imm 1)),
+        .assign 9 (.bin .and .w64 (.v 8) (.imm 0x1ffffffff)),
+        .assign 10 (.bin .or .w64 (.v 5) (.v 9))
+      ]
+      term := .ret [.v 10] }
+  ]
+  expectOk "w5-tagged-ror32" pTagRor [[0x100], [0x108], [0x110]] (localCheck := fun q => do
+    let hasRor32 := q.funcs[0]!.blocks.any fun b => b.body.any fun
+      | .assign _ (.bin .ror .w32 _ (.imm 16)) => true | _ => false
+    unless hasRor32 do
+      throw s!"expected native ror.32 in optimized program, got {repr q.funcs[0]!.blocks}")
+
+  -- T_w5_2: Associative bitmask folding (`(v & 0x1ffffffff) & 0xfffffffe00000001 -> v & 1`) + low-bit OR shr cancel
+  let pMaskOr := mkProg <| mkFunc [0] 1 #[
+    { params := []
+      body := #[
+        .assign 1 (.bin .or .w64 (.v 0) (.imm 1)),
+        .assign 2 (.bin .and .w64 (.v 1) (.imm 0x1ffffffff)),
+        .assign 3 (.bin .and .w64 (.v 2) (.imm 0xfffffffe00000001)), -- folds to 1 via parity + assoc mask!
+        .assign 4 (.bin .shr .w64 (.v 1) (.imm 1)),                   -- (v0 | 1) >>> 1 -> v0 >>> 1
+        .assign 5 (.bin .add .w64 (.v 3) (.v 4))
+      ]
+      term := .ret [.v 5] }
+  ]
+  expectOk "w5-assoc-mask-and-or-shr" pMaskOr [[0], [1], [42], [0x123456789abcdef]] (localCheck := fun q => do
+    let hasGuardMask := q.funcs[0]!.blocks.any fun b => b.body.any fun
+      | .assign _ (.bin .and .w64 _ (.imm 0xfffffffe00000001)) => true | _ => false
+    let hasOr1 := q.funcs[0]!.blocks.any fun b => b.body.any fun
+      | .assign _ (.bin .or .w64 _ (.imm 1)) => true | _ => false
+    unless !hasGuardMask && !hasOr1 do
+      throw s!"expected guard mask and dead (v0 | 1) eliminated, got {repr q.funcs[0]!.blocks}")
+
+  -- T_w5_3: Unconditional tagged bounds-check elimination (`odd i ∧ i < (len << 1) + 1 -> (i >>> 1) < len`)
+  let pTaggedBce := mkProg <| mkFunc [0, 1] 1 #[
+    { params := []
+      body := #[
+        .assign 2 (.bin .shl .w64 (.v 1) (.imm 1)),
+        .assign 3 (.bin .add .w64 (.v 2) (.imm 1))
+      ]
+      term := .br .tnz .w64 (.v 0) (.imm 1) ⟨1, []⟩ ⟨6, []⟩ },
+    { params := [], body := #[], term := .br .ult .w64 (.v 0) (.v 3) ⟨2, []⟩ ⟨4, []⟩ },
+    { params := []
+      body := #[.assign 4 (.bin .shr .w64 (.v 0) (.imm 1))]
+      term := .br .ult .w64 (.v 4) (.v 1) ⟨3, []⟩ ⟨5, []⟩ },
+    { params := [], body := #[], term := .ret [.v 4] },
+    { params := [], body := #[], term := .ret [.imm 0] },
+    { params := [], body := #[], term := .fail .natOverflow },
+    { params := [], body := #[], term := .ret [.imm 0] }
+  ]
+  expectOk "w5-tagged-bce" pTaggedBce [[1, 5], [9, 5], [11, 5], [0, 5], [1, 0]] (localCheck := fun q => do
+    let hasFail := q.funcs[0]!.blocks.any fun b => match b.term with | .fail _ => true | _ => false
+    unless !hasFail do
+      throw s!"expected dominated bounds check to fold away, got {repr q.funcs[0]!.blocks}")
+
+  -- T_w5_4: Cross-block Load CSE + header `memEq` survival across disjoint bounded element store
+  let pHdrCse := mkProg <| mkFunc [0, 1, 2] 1 #[
+    { params := []
+      body := #[.assign 3 (.load .w64 .zero { base := some (.v 0), disp := 8 })]
+      term := .br .ult .w64 (.v 1) (.imm 100) ⟨1, []⟩ ⟨4, []⟩ },
+    { params := [], body := #[], term := .br .ult .w64 (.v 1) (.v 3) ⟨2, []⟩ ⟨3, []⟩ },
+    { params := []
+      body := #[
+        .assign 4 (.bin .shl .w64 (.v 1) (.imm 2)),
+        .store .w32 { base := some (.v 0), index := some (4, .one), disp := 24 } (.v 2),
+        .assign 5 (.load .w64 .zero { base := some (.v 0), disp := 8 }) -- CSEs to v3 across disjoint store!
+      ]
+      term := .ret [.v 5] },
+    { params := [], body := #[], term := .ret [.imm 0] },
+    { params := [], body := #[], term := .ret [.imm 0] }
+  ]
+  expectOk "w5-header-memeq-disjoint-cse" pHdrCse [[0x100, 0, 77], [0x100, 5, 99]] (localCheck := fun q => do
+    let loadCount := q.funcs[0]!.blocks.foldl (init := 0) fun acc b =>
+      acc + b.body.foldl (init := 0) fun c s => match s with | .assign _ (.load ..) => c + 1 | _ => c
+    unless loadCount == 1 do
+      throw s!"expected 1 header load after disjoint-store CSE, got {loadCount}")
+
+  -- T_w5_5: Intra-block repeated large 64-bit constant hoisting (`blake3 f15` `0x1ffffffff` pattern)
+  let pIntraBig := mkProg <| mkFunc [0, 1] 1 #[
+    { params := []
+      body := #[
+        .assign 2 (.bin .and .w64 (.v 0) (.imm 0x1ffffffff)),
+        .assign 3 (.bin .shr .w64 (.v 2) (.imm 3)),
+        .assign 4 (.bin .and .w64 (.v 1) (.imm 0x1ffffffff)),
+        .assign 5 (.bin .shr .w64 (.v 4) (.imm 5)),
+        .assign 6 (.bin .xor .w64 (.v 3) (.v 5))
+      ]
+      term := .ret [.v 6] }
+  ]
+  expectOk "w5-intra-block-large-const-hoist" pIntraBig [[0x123456789, 7], [0xffffffffffffffff, 1]] (localCheck := fun q => do
+    let matCount := q.funcs[0]!.blocks[0]!.body.foldl (init := 0) fun c s =>
+      match s with | .assign _ (.arg (.imm 0x1ffffffff)) => c + 1 | _ => c
+    unless matCount == 1 do
+      throw s!"expected 1 hoisted 0x1ffffffff materialization, got {matCount}")
+
+  -- T_w5_6: Jump-threading constant arg into empty forward `.br` + critical-edge splitting
+  let pThreadBr := mkProg <| mkFunc [0, 1] 1 #[
+    { params := [], body := #[], term := .br .eq .w64 (.v 1) (.imm 0) ⟨1, []⟩ ⟨2, []⟩ },
+    { params := [], body := #[], term := .jump ⟨3, [.imm 1]⟩ },
+    { params := [], body := #[], term := .jump ⟨3, [.v 1]⟩ },
+    { params := [2], body := #[], term := .br .ult .w64 (.v 0) (.v 2) ⟨4, []⟩ ⟨5, []⟩ },
+    { params := [], body := #[], term := .ret [.imm 11] },
+    { params := [], body := #[], term := .ret [.imm 22] }
+  ]
+  let qThreadBr := mergeJumpAt pThreadBr 0
+  unless qThreadBr.wellFormed do
+    throw (IO.userError s!"[w5-thread-const-br] ill-formed: {qThreadBr.check}")
+  match evalEqual pThreadBr qThreadBr [[0, 0], [1, 0], [0, 5], [10, 5]] (clock := 200) with
+  | .error e => throw (IO.userError s!"[w5-thread-const-br] {e}")
+  | .ok () => pure ()
+
 /-! ## 2. Negative-control unsound mutant suite -/
 
 def negativeControls : IO Nat := do

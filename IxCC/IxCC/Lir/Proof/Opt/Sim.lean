@@ -7,6 +7,7 @@ import IxCC.Lir.Proof.Opt.MergeJump
 import IxCC.Lir.Proof.Opt.IfConv
 import IxCC.Lir.Proof.Opt.SinkLoad
 import IxCC.Lir.Proof.Run
+import IxCC.Lir.Proof.Split
 import IxCC.Sem.Forward
 import IxCC.Sem.Simulation
 
@@ -456,11 +457,11 @@ private theorem checkEdge_sound {p q : Program} {plan : ProgPlan}
     (hF : p.funcs[fn]? = some F) (hG : q.funcs[fn]? = some G) (hFP : plan.funcs[fn]? = some (some fplan))
     {ρ₁₀ ρ₁ ρ₁' : Env} {mem : X86.Memory} {ctx : Word} {snaps : MemSnaps} {rest₂ : List Frame}
     {srcEnv : Src.NatMap SymExpr} {srcDef : Src.NatSet}
-    {pureMem : Bool} {memEq0 : List MemFact}
+    {smem : SymMem} {memEq0 : List MemFact}
     {e : Edge} {fTgt : Block} {vals₁ : List Word}
     (hsrc : ∀ x v, ρ₁[x]? = some v → (srcLookup srcEnv x).eval ρ₁₀ ctx snaps = some v)
     (hdef : ∀ x, srcDef.contains x = true → ρ₁[x]?.isSome = true)
-    (hpure : pureMem = true → snaps 0 = mem)
+    (hsmem : applyWrites ρ₁₀ ctx snaps (snaps 0) smem = some mem)
     (hmemEq0 : ∀ m0 ∈ memEq0, ∃ va vv,
       m0.addr.eval ρ₁₀ ctx snaps = some va ∧ m0.val.eval ρ₁₀ ctx snaps = some vv ∧
       loadWord (snaps 0) m0.width .zero va = some vv)
@@ -471,7 +472,7 @@ private theorem checkEdge_sound {p q : Program} {plan : ProgPlan}
       (curL' curPos : Label) (needCharge : Bool) (e' : Edge) (ρ₂Orig ρ₂ : Env),
       (∀ y ey, tgtEnv.get? y = some ey → ∃ v, ρ₂[y]? = some v ∧ ey.eval ρ₁₀ ctx snaps = some v) →
       FactsHold ρ₁₀ ctx snaps allFacts →
-      checkEdge F G fplan srcEnv srcDef tgtEnv allFacts pureMem memEq0 curL' needCharge e e' fuel = true →
+      checkEdge F G fplan srcEnv srcDef tgtEnv allFacts smem memEq0 curL' needCharge e e' fuel = true →
       step q (atState mem ctx fn curL' curPos ρ₂Orig rest₂) =
         takeEdge G (atState mem ctx fn curL' curPos ρ₂Orig rest₂)
           { fn, label := curL', pos := curPos, env := ρ₂Orig, dsts := [] } rest₂ ρ₂ e' →
@@ -522,7 +523,7 @@ private theorem checkEdge_sound {p q : Program} {plan : ProgPlan}
                         have hfa₁ := evalArgs_argToSym hsrc hevals₁
                         obtain ⟨hsrc1, hdef1⟩ := bindParams_src_inv hbp₁ hfa₁ hsrc hdef
                         have htgt1 := bindParams_tgt_inv hbp₂ hfa₂ htgt
-                        have hinv := checkEntails_sound hsrc1 hdef1 htgt1 hfacts hpure hmemEq0 hent
+                        have hinv := checkEntails_sound hsrc1 hdef1 htgt1 hfacts hsmem hmemEq0 hent
                         have htop := topFrameRel_atBlock (mem := mem) hp hF hG hFP hbp_eq hinv
                         have hc_le : needCharge.toNat ≤ (decide (e'.target ≤ curL')).toNat := by
                           rcases hchg with hn | hc
@@ -576,7 +577,7 @@ private theorem checkEdge_sound {p q : Program} {plan : ProgPlan}
                                   have hst_j := step_jump (p := q) (F := G) (B := phBlk)
                                     (fr := { fn, label := e'.target, pos := phBlk.body.size, env := ρ₂Ph, dsts := [] })
                                     (rest := rest₂) (mem := mem) (ctx := ctx) hG hph rfl hterm
-                                  rcases checkEdge_sound hp hF hG hFP hsrc hdef hpure hmemEq0 hftgt hevals₁ hbp₁ fuel
+                                  rcases checkEdge_sound hp hF hG hFP hsrc hdef hsmem hmemEq0 hftgt hevals₁ hbp₁ fuel
                                       tgtEnvPh allFacts e'.target phBlk.body.size (needCharge && !decide (e'.target ≤ curL'))
                                       e'' ρ₂Ph ρ₂Ph htgtPh hfacts hck hst_j with
                                     ⟨c2, ρ₂', bp', hbp', hst3, hc2, htop'⟩ | hfail
@@ -612,7 +613,7 @@ private theorem checkEdge_sound {p q : Program} {plan : ProgPlan}
                                                   split
                                                   · exact addFact_holds hfacts heva hevb hcond
                                                   · exact hfacts
-                                                rcases checkEdge_sound hp hF hG hFP hsrc hdef hpure hmemEq0 hftgt hevals₁ hbp₁ fuel
+                                                rcases checkEdge_sound hp hF hG hFP hsrc hdef hsmem hmemEq0 hftgt hevals₁ hbp₁ fuel
                                                     tgtEnvPh _ e'.target phBlk.body.size (needCharge && !decide (e'.target ≤ curL'))
                                                     gt ρ₂Ph ρ₂Ph htgtPh hfacts' hck hst_br with
                                                   ⟨c2, ρ₂', bp', hbp', hst3, hc2, htop'⟩ | hfail
@@ -635,7 +636,7 @@ private theorem checkEdge_sound {p q : Program} {plan : ProgPlan}
                                                     split
                                                     · exact addFact_holds hfacts heva hevb hcond
                                                     · exact hfacts
-                                                  rcases checkEdge_sound hp hF hG hFP hsrc hdef hpure hmemEq0 hftgt hevals₁ hbp₁ fuel
+                                                  rcases checkEdge_sound hp hF hG hFP hsrc hdef hsmem hmemEq0 hftgt hevals₁ hbp₁ fuel
                                                       tgtEnvPh _ e'.target phBlk.body.size (needCharge && !decide (e'.target ≤ curL'))
                                                       gf ρ₂Ph ρ₂Ph htgtPh hfacts' hck hst_br with
                                                     ⟨c2, ρ₂', bp', hbp', hst3, hc2, htop'⟩ | hfail
@@ -1260,13 +1261,8 @@ theorem checkProgramWithPlan_forward {p q : Program} {plan : ProgPlan}
                             have hstar_seg' : Sem.Star (semStep q) s₂ 0
                                 (atState s₁.mem s₁.ctx fr₁.fn htop.bp.target htop.B₂.body.size ρ₂' rest₂) :=
                               star_congr_left hs2_eq hstar_seg
-                            have hpure_seg : htop.st.smem1.isEmpty = true → snaps 0 = s₁.mem := by
-                              intro hemp
-                              have hnil : htop.st.smem1 = [] := List.isEmpty_iff.1 hemp
-                              have hok := hseg.smem1Ok
-                              rw [hnil] at hok
-                              simp only [applyWrites, Option.some.injEq] at hok
-                              rw [hseg.snaps0, hok]
+                            have hsmem_seg : applyWrites htop.ρ₁₀ s₁.ctx snaps (snaps 0) htop.st.smem1 = some s₁.mem := by
+                              rw [hseg.snaps0]; exact hseg.smem1Ok
                             have hmemEq0_seg : ∀ m0 ∈ htop.st.memEq0, ∃ va vv,
                                 m0.addr.eval htop.ρ₁₀ s₁.ctx snaps = some va ∧
                                 m0.val.eval htop.ρ₁₀ s₁.ctx snaps = some vv ∧
@@ -1287,7 +1283,7 @@ theorem checkProgramWithPlan_forward {p q : Program} {plan : ProgPlan}
                                   takeEdge htop.G (atState s₁.mem s₁.ctx fr₁.fn htop.bp.target htop.B₂.body.size ρ₂' rest₂)
                                     { fn := fr₁.fn, label := htop.bp.target, pos := htop.B₂.body.size, env := ρ₂', dsts := [] } rest₂ ρ2Next e2 →
                                 checkEdge htop.F htop.G htop.fplan srcEnv1 srcDef1 tgtEnv1 fs1
-                                  htop.st.smem1.isEmpty htop.st.memEq0 htop.bp.target
+                                  htop.st.smem1 htop.st.memEq0 htop.bp.target
                                   (decide (e1.target ≤ fr₁.label)) e1 e2 maxEdgeHops = true →
                                 (∃ c s₂', Sem.Star (semStep q) s₂ c s₂' ∧ b.toNat ≤ c ∧ StateRel p q plan s₁' s₂') ∨
                                   Sem.Fails (semStep q) s₂ := by
@@ -1307,7 +1303,7 @@ theorem checkProgramWithPlan_forward {p q : Program} {plan : ProgPlan}
                                           simp only [Step.next.injEq] at hte1
                                           obtain ⟨rfl, rfl⟩ := hte1
                                           rcases checkEdge_sound hp htop.hF htop.hG htop.hFP hsrc1 hdef1
-                                              hpure_seg hmemEq0_seg hftgt hev1 hbp1
+                                              hsmem_seg hmemEq0_seg hftgt hev1 hbp1
                                               maxEdgeHops tgtEnv1 fs1 htop.bp.target htop.B₂.body.size
                                               (decide (e1.target ≤ fr₁.label)) e2 ρ₂' ρ2Next htgt1 hfs1 hce hst2 with
                                             ⟨c2, ρ2', bp', _, hst_edge, hc2, htop'⟩ | hfail
@@ -2700,24 +2696,123 @@ theorem mergeJumpFuncLoop_sim : ∀ (fuel : Nat) (p : Program) (fi : FunId)
                 (mergeJumpSite_sim hm args mem ctx)
                 (mergeJumpFuncLoop_sim fuel p1 fi args mem ctx)
 
+private theorem splitCriticalEdgesAt_sameIfaceAt (p : Program) (fi : FunId) :
+    SameIfaceAt p (splitCriticalEdgesAt p fi) fi := by
+  unfold splitCriticalEdgesAt
+  cases hF : p.funcs[fi]? with
+  | none => exact SameIfaceAt.refl p fi
+  | some F =>
+      dsimp only
+      have hparams : F.splitCriticalEdges.params = F.params := by
+        unfold Func.splitCriticalEdges; dsimp only; split <;> rfl
+      have hres : F.splitCriticalEdges.results = F.results := by
+        unfold Func.splitCriticalEdges; dsimp only; split <;> rfl
+      have hconv : F.splitCriticalEdges.conv = F.conv := by
+        unfold Func.splitCriticalEdges; dsimp only; split <;> rfl
+      exact sameIfaceAt_of_set hF hconv hparams hres
+
+private theorem splitCriticalEdgesAt_sim (p : Program) (fi : FunId)
+    (args : List Word) (mem : X86.Memory) (ctx : Word) :
+    Sem.Sim Eq id
+      (fun k => eval p k args mem ctx)
+      (fun k => eval (splitCriticalEdgesAt p fi) k args mem ctx) := by
+  unfold splitCriticalEdgesAt
+  cases hF : p.funcs[fi]? with
+  | none => exact Sem.Sim.refl (fun _ => rfl) _
+  | some F =>
+      dsimp only
+      have hlt : fi < p.funcs.size := (Array.getElem?_eq_some_iff.1 hF).1
+      let q : Program := { p with funcs := p.funcs.set! fi F.splitCriticalEdges }
+      change Sem.Sim Eq id (fun k => eval p k args mem ctx) (fun k => eval q k args mem ctx)
+      let L : Nat → Label → Label → Prop := fun g => if g = fi then Lir.splitRel F else Eq
+      have hps : Lir.ProgSim p q L := {
+        main := rfl
+        funcs := fun {g} {Fg} hFg => by
+          by_cases hgf : g = fi
+          · subst hgf
+            rw [hF] at hFg; cases hFg
+            refine ⟨F.splitCriticalEdges, ?_, ?_⟩
+            · simp only [q, Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds_self, hlt, ↓reduceIte]
+            · simpa only [L, ↓reduceIte] using Lir.split_sim F
+          · refine ⟨Fg, ?_, ?_⟩
+            · simp only [q, Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds_ne (Ne.symm hgf), hFg]
+            · simpa only [L, if_neg hgf] using Lir.funcSim_refl Fg
+      }
+      have hlock := hps.lockStep
+      cases hen : Lir.State.initial p args mem ctx with
+      | none =>
+          have hst : ∀ k, eval p k args mem ctx = .stuck := fun k => by
+            simp [eval, hen]
+          exact {
+            forward := fun k _ => ⟨0, by rw [hst k]; exact .stuck⟩
+            timeout := fun k hk => by dsimp only [id] at hk; rw [hst k] at hk; cases hk
+          }
+      | some s₁ =>
+          simp only [Lir.State.initial, Option.bind_eq_bind, Option.bind_eq_some_iff,
+            Option.some.injEq] at hen
+          obtain ⟨callee₁, he₁, rfl⟩ := hen
+          obtain ⟨callee₂, he₂, hcr⟩ := hps.enter he₁
+          have hinit₁ : Lir.State.initial p args mem ctx = some { mem, ctx, stack := [callee₁] } := by
+            simp [Lir.State.initial, he₁]
+          have hinit₂ : Lir.State.initial q args mem ctx = some { mem, ctx, stack := [callee₂] } := by
+            simp [Lir.State.initial, hps.main, he₂]
+          have hruns₁ := Lir.runs_eval hinit₁
+          have hruns₂ := Lir.runs_eval hinit₂
+          have hrel0 : Lir.StateRel L { mem, ctx, stack := [callee₁] } { mem, ctx, stack := [callee₂] } :=
+            ⟨rfl, rfl, .cons hcr .nil⟩
+          refine { forward := fun k _ => ?_, timeout := fun k hk => ?_ }
+          · by_cases hst : eval p k args mem ctx = .stuck
+            · exact ⟨0, by rw [hst]; exact .stuck⟩
+            · have heq : eval q k args mem ctx = eval p k args mem ctx :=
+                hruns₂.eq (hlock.reaches (hruns₁ k) hst hrel0)
+              refine ⟨k, by rw [heq]; cases eval p k args mem ctx with
+                | ok v => exact .ok rfl
+                | timeout => exact .timeout
+                | resource f => exact .resource f
+                | trap => exact .trap
+                | stuck => exact .stuck⟩
+          · dsimp only [id] at hk
+            have hst : eval p k args mem ctx ≠ .stuck := by rw [hk]; intro h; cases h
+            have heq : eval q k args mem ctx = eval p k args mem ctx :=
+              hruns₂.eq (hlock.reaches (hruns₁ k) hst hrel0)
+            exact Or.inl (heq.trans hk)
+
+private theorem splitCriticalEdgesAt_withMain (p : Program) (g fi : FunId) :
+    splitCriticalEdgesAt { p with main := g } fi = { splitCriticalEdgesAt p fi with main := g } := by
+  unfold splitCriticalEdgesAt
+  cases p.funcs[fi]? <;> rfl
+
 private theorem mergeJumpAt_sameIfaceAt (p : Program) (fi : FunId) :
     SameIfaceAt p (mergeJumpAt p fi) fi := by
   unfold mergeJumpAt; dsimp only
+  have h0 := mergeJumpFuncLoop_sameIfaceAt mergeJumpFuel p fi
+  generalize hq0 : mergeJumpFuncLoop mergeJumpFuel p fi = q0 at h0 ⊢
   split
   · exact SameIfaceAt.refl p fi
-  · split
-    · exact (mergeJumpFuncLoop_sameIfaceAt mergeJumpFuel p fi).trans (runLocalAt_sameIfaceAt _ fi)
+  · have h1 : SameIfaceAt p (if checkFuncWf q0 fi = true then q0 else splitCriticalEdgesAt q0 fi) fi := by
+      split
+      · exact h0
+      · exact h0.trans (splitCriticalEdgesAt_sameIfaceAt q0 fi)
+    generalize hq1 : (if checkFuncWf q0 fi = true then q0 else splitCriticalEdgesAt q0 fi) = q1 at h1 ⊢
+    split
+    · exact h1.trans (runLocalAt_sameIfaceAt q1 fi)
     · exact SameIfaceAt.refl p fi
 
 theorem mergeJumpAt_wellFormed {p : Program} {fi : FunId} (hwf : p.wellFormed = true) :
     (mergeJumpAt p fi).wellFormed = true := by
   unfold mergeJumpAt; dsimp only
+  have h0 := mergeJumpFuncLoop_sameIfaceAt mergeJumpFuel p fi
+  generalize hq0 : mergeJumpFuncLoop mergeJumpFuel p fi = q0 at h0 ⊢
   split
   · exact hwf
-  · split
+  · have h1 : SameIfaceAt p (if checkFuncWf q0 fi = true then q0 else splitCriticalEdgesAt q0 fi) fi := by
+      split
+      · exact h0
+      · exact h0.trans (splitCriticalEdgesAt_sameIfaceAt q0 fi)
+    generalize hq1 : (if checkFuncWf q0 fi = true then q0 else splitCriticalEdgesAt q0 fi) = q1 at h1 ⊢
+    split
     · rename_i hchk
-      exact wellFormed_of_sameIfaceAt hwf
-        ((mergeJumpFuncLoop_sameIfaceAt mergeJumpFuel p fi).trans (runLocalAt_sameIfaceAt _ fi)) hchk
+      exact wellFormed_of_sameIfaceAt hwf (h1.trans (runLocalAt_sameIfaceAt q1 fi)) hchk
     · exact hwf
 
 theorem mergeJumpAt_sim (p : Program) (fi : FunId)
@@ -2726,12 +2821,18 @@ theorem mergeJumpAt_sim (p : Program) (fi : FunId)
       (fun k => eval p k args mem ctx)
       (fun k => eval (mergeJumpAt p fi) k args mem ctx) := by
   unfold mergeJumpAt; dsimp only
+  have hs0 := mergeJumpFuncLoop_sim mergeJumpFuel p fi args mem ctx
+  generalize hq0 : mergeJumpFuncLoop mergeJumpFuel p fi = q0 at hs0 ⊢
   split
   · exact Sem.Sim.refl (fun _ => rfl) _
-  · split
-    · exact sim_eq_comp (eval_mono _ args mem ctx)
-        (mergeJumpFuncLoop_sim mergeJumpFuel p fi args mem ctx)
-        (runLocalAt_sim _ fi args mem ctx)
+  · have hs1 : Sem.Sim Eq id (fun k => eval p k args mem ctx)
+        (fun k => eval (if checkFuncWf q0 fi = true then q0 else splitCriticalEdgesAt q0 fi) k args mem ctx) := by
+      split
+      · exact hs0
+      · exact sim_eq_comp (eval_mono _ args mem ctx) hs0 (splitCriticalEdgesAt_sim q0 fi args mem ctx)
+    generalize hq1 : (if checkFuncWf q0 fi = true then q0 else splitCriticalEdgesAt q0 fi) = q1 at hs1 ⊢
+    split
+    · exact sim_eq_comp (eval_mono _ args mem ctx) hs1 (runLocalAt_sim q1 fi args mem ctx)
     · exact Sem.Sim.refl (fun _ => rfl) _
 
 theorem mergeJumpPassLoop_wellFormed : ∀ (fuel : Nat) (doneFns : Src.NatSet) {p : Program},
@@ -3757,21 +3858,28 @@ private theorem mergeJumpAt_withMain (p : Program) (g fi : FunId) :
   unfold mergeJumpAt; dsimp only
   rw [mergeJumpFuncLoop_withMain mergeJumpFuel p g fi]
   have hsi0 := (mergeJumpFuncLoop_sameIfaceAt mergeJumpFuel p fi).1
-  have heq : (({ mergeJumpFuncLoop mergeJumpFuel p fi with main := g } : Program) == { p with main := g }) =
-      (mergeJumpFuncLoop mergeJumpFuel p fi == p) := by
-    cases hq0 : mergeJumpFuncLoop mergeJumpFuel p fi with
+  generalize hq0 : mergeJumpFuncLoop mergeJumpFuel p fi = q0 at hsi0 ⊢
+  have heq : (({ q0 with main := g } : Program) == { p with main := g }) = (q0 == p) := by
+    cases q0 with
     | mk qf qm =>
-        cases hp : p with
+        cases p with
         | mk pf pm =>
-            have hmain : qm = pm := by
-              have := hsi0.1; rw [hq0, hp] at this; exact this
+            have hmain : qm = pm := hsi0.1
             subst hmain
             simp [BEq.beq]
   rw [heq]
   split
   · rfl
-  · rw [runLocalAt_withMain, checkFuncWf_withMain]
-    split <;> rfl
+  · dsimp only
+    have hq1 : (if checkFuncWf { q0 with main := g } fi = true then { q0 with main := g }
+        else splitCriticalEdgesAt { q0 with main := g } fi)
+        = { (if checkFuncWf q0 fi = true then q0 else splitCriticalEdgesAt q0 fi) with main := g } := by
+      rw [checkFuncWf_withMain]
+      cases checkFuncWf q0 fi
+      · exact splitCriticalEdgesAt_withMain q0 g fi
+      · rfl
+    rw [hq1, runLocalAt_withMain, checkFuncWf_withMain]
+    split <;> split <;> rfl
 
 private theorem mergeJumpPassLoop_withMain : ∀ (fuel : Nat) (doneFns : Src.NatSet) (p : Program) (g : FunId),
     mergeJumpPassLoop fuel doneFns { p with main := g } = { mergeJumpPassLoop fuel doneFns p with main := g }

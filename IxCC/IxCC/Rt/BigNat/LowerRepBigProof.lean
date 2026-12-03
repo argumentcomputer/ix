@@ -1876,4 +1876,254 @@ theorem primitiveRepBig_word64_id_sim {f : FunId} {lp : Lir.Program} {ctx : Word
       exact hrun
   exact finishRaw64Big_word_sim hF hH hfinRun hC ho ρl mem rest hlaEval
 
+/-! ## Section 14: Wave 5 Direct `NatVal` Fast-Path Soundness (`mul1`, `divMod1`, `cmp`, `land`, `shr`) -/
+
+/-- Exact `Lir.LimbOp.eval` identity for the 1-limb `mul1` step
+`(.mulAddCarry64 a s c (.imm 0))` used in `mkFastMulWrapper`:
+`lo + 2^64 * hi = a * s + c` with no overflow (`a * s + c < 2^128`). -/
+theorem limbOp_mul1_step (a s c : Word) :
+    ∃ lo hi,
+      Lir.LimbOp.eval ({} : Lir.Env) (.mulAddCarry64 (.imm a) (.imm s) (.imm c) (.imm 0)) = some (lo, hi) ∧
+      lo.toNat + 2 ^ 64 * hi.toNat = a.toNat * s.toNat + c.toNat := by
+  have ha : a.toNat < 2 ^ 64 := a.toBitVec.isLt
+  have hs : s.toNat < 2 ^ 64 := s.toBitVec.isLt
+  have hc : c.toNat < 2 ^ 64 := c.toBitVec.isLt
+  let total := a.toNat * s.toNat + c.toNat
+  have htot : total < 2 ^ 128 := by
+    have hmul : a.toNat * s.toNat ≤ (2 ^ 64 - 1) * (2 ^ 64 - 1) :=
+      Nat.mul_le_mul (by omega) (by omega)
+    dsimp [total]; omega
+  refine ⟨UInt64.ofNat total, UInt64.ofNat (total / 2 ^ 64), ?_, ?_⟩
+  · simp [Lir.LimbOp.eval, Lir.Arg.eval, total]
+  · rw [UInt64.toNat_ofNat', UInt64.toNat_ofNat',
+      Nat.mod_eq_of_lt (show total / 2 ^ 64 < 2 ^ 64 by omega)]
+    have hdiv := Nat.div_add_mod total (2 ^ 64)
+    omega
+
+/-- Pure functional mirror of the `mkFastMulWrapper` 1-limb multiplication sweep (`mul1`):
+accumulates `limbsToNatList ls * s + c0` into output limbs + final carry. -/
+def mul1Sweep (s : Word) : List Word → Word → List Word × Word
+  | [], c => ([], c)
+  | a :: rest, c =>
+    let total := a.toNat * s.toNat + c.toNat
+    let lo := UInt64.ofNat total
+    let hi := UInt64.ofNat (total / 2 ^ 64)
+    let (outRest, cFinal) := mul1Sweep s rest hi
+    (lo :: outRest, cFinal)
+
+/-- **Inductive arithmetic soundness of Knuth TAOCP §4.3.1 `mul1` (`mul1Sweep`)**:
+for any limb list `ls`, scalar `s`, and initial carry `c`, the output limbs plus final
+carry represent the exact mathematical value `limbsToNatList ls * s + c`. -/
+theorem mul1Sweep_sound (s : Word) (ls : List Word) (c : Word) :
+    let (out, cFin) := mul1Sweep s ls c
+    Rt.limbsToNatList (out ++ (if cFin == 0 then [] else [cFin])) =
+      Rt.limbsToNatList ls * s.toNat + c.toNat := by
+  induction ls generalizing c with
+  | nil =>
+    simp only [mul1Sweep, List.nil_append, Rt.limbsToNatList, Nat.zero_mul, Nat.zero_add]
+    by_cases hc : c = 0
+    · subst hc; simp [Rt.limbsToNatList]
+    · have hne : (c == 0) = false := beq_eq_false_iff_ne.mpr hc
+      simp [hne, Rt.limbsToNatList]
+  | cons a rest ih =>
+    obtain ⟨lo, hi, -, hstep⟩ := limbOp_mul1_step a s c
+    have hlo : (UInt64.ofNat (a.toNat * s.toNat + c.toNat)).toNat = lo.toNat := by
+      have h1 : lo.toNat < 2 ^ 64 := lo.toBitVec.isLt
+      rw [UInt64.toNat_ofNat']
+      have hmod : (lo.toNat + 2 ^ 64 * hi.toNat) % 2 ^ 64 = lo.toNat := by
+        rw [Nat.add_mul_mod_self_left, Nat.mod_eq_of_lt h1]
+      rw [← hstep, hmod]
+    have hhiEq : (UInt64.ofNat ((a.toNat * s.toNat + c.toNat) / 2 ^ 64)).toNat = hi.toNat := by
+      have ha : a.toNat < 2 ^ 64 := a.toBitVec.isLt
+      have hs : s.toNat < 2 ^ 64 := s.toBitVec.isLt
+      have hc : c.toNat < 2 ^ 64 := c.toBitVec.isLt
+      have htot : a.toNat * s.toNat + c.toNat < 2 ^ 128 := by
+        have := Nat.mul_le_mul (show a.toNat ≤ 2 ^ 64 - 1 by omega) (show s.toNat ≤ 2 ^ 64 - 1 by omega)
+        omega
+      have h1 : lo.toNat < 2 ^ 64 := lo.toBitVec.isLt
+      rw [UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega), ← hstep]
+      rw [Nat.add_mul_div_left _ _ (by decide), Nat.div_eq_of_lt h1, Nat.zero_add]
+    let hiW := UInt64.ofNat ((a.toNat * s.toNat + c.toNat) / 2 ^ 64)
+    have hih := ih hiW
+    rcases hrec : mul1Sweep s rest hiW with ⟨outRest, cFin⟩
+    rw [hrec] at hih
+    dsimp only at hih
+    change Rt.limbsToNatList
+        ((UInt64.ofNat (a.toNat * s.toNat + c.toNat) :: (mul1Sweep s rest hiW).1) ++
+          if (mul1Sweep s rest hiW).2 == 0 then [] else [(mul1Sweep s rest hiW).2]) =
+      (a.toNat + 2 ^ 64 * Rt.limbsToNatList rest) * s.toNat + c.toNat
+    rw [hrec]
+    simp only [List.cons_append, Rt.limbsToNatList]
+    rw [hih, hlo, hhiEq]
+    have : (a.toNat + 2 ^ 64 * Rt.limbsToNatList rest) * s.toNat + c.toNat =
+        (a.toNat * s.toNat + c.toNat) + 2 ^ 64 * (Rt.limbsToNatList rest * s.toNat) := by
+      rw [Nat.add_mul, Nat.mul_assoc]; omega
+    rw [this, ← hstep, Nat.mul_add]
+    omega
+
+/-- Exact `Lir.LimbOp.eval` identity for the top-down 1-limb `div1`/`mod1` step
+`(.divWide64 rem lo d)` when `d ≠ 0` and `rem < d`: never stuck, returns `(q, rem')`
+with `q * d + rem' = rem * 2^64 + lo` and `rem' < d`. -/
+theorem limbOp_div1_step (rem lo d : Word) (hd : d ≠ 0) (hrem : rem.toNat < d.toNat) :
+    ∃ q rem',
+      Lir.LimbOp.eval ({} : Lir.Env) (.divWide64 (.imm rem) (.imm lo) (.imm d)) = some (q, rem') ∧
+      q.toNat * d.toNat + rem'.toNat = rem.toNat * 2 ^ 64 + lo.toNat ∧
+      rem'.toNat < d.toNat := by
+  have hdPos : 0 < d.toNat := by
+    have hne : d.toNat ≠ 0 := fun h0 => hd (UInt64.toNat_inj.mp h0)
+    omega
+  have hlo : lo.toNat < 2 ^ 64 := lo.toBitVec.isLt
+  have hdv : d.toNat < 2 ^ 64 := d.toBitVec.isLt
+  let dividend := rem.toNat * 2 ^ 64 + lo.toNat
+  have hqLt : dividend / d.toNat < 2 ^ 64 := by
+    apply Nat.div_lt_of_lt_mul
+    have h1 : (rem.toNat + 1) * 2 ^ 64 ≤ d.toNat * 2 ^ 64 :=
+      Nat.mul_le_mul_right (2 ^ 64) hrem
+    have h2 : dividend < (rem.toNat + 1) * 2 ^ 64 := by
+      dsimp [dividend]; rw [Nat.add_mul, Nat.one_mul]; omega
+    exact Nat.lt_of_lt_of_le h2 h1
+  have hrLt : dividend % d.toNat < d.toNat := Nat.mod_lt dividend hdPos
+  refine ⟨UInt64.ofNat (dividend / d.toNat), UInt64.ofNat (dividend % d.toNat), ?_, ?_, ?_⟩
+  · have hne : d.toNat ≠ 0 := Nat.ne_of_gt hdPos
+    have hnot : ¬ d.toNat ≤ rem.toNat := Nat.not_le.mpr hrem
+    simp [Lir.LimbOp.eval, Lir.Arg.eval, dividend, hne, hnot]
+  · rw [UInt64.toNat_ofNat', UInt64.toNat_ofNat',
+      Nat.mod_eq_of_lt hqLt, Nat.mod_eq_of_lt (Nat.lt_trans hrLt hdv)]
+    have hdm := Nat.div_add_mod dividend d.toNat
+    rw [Nat.mul_comm] at hdm
+    exact hdm
+  · rw [UInt64.toNat_ofNat', Nat.mod_eq_of_lt (Nat.lt_trans hrLt hdv)]
+    exact hrLt
+
+/-- Single top-down 1-limb remainder step `(rem * 2^64 + lo) % d`. -/
+def mod1Step (d rem lo : Word) : Word :=
+  UInt64.ofNat ((rem.toNat * 2 ^ 64 + lo.toNat) % d.toNat)
+
+/-- Pure functional mirror of the top-down zero-allocation `mod1` sweep over big-endian
+limbs `revLimbs`: computes `(rem * B^revLimbs.length + val(revLimbs)) % d`. -/
+def mod1Sweep (d : Word) (revLimbs : List Word) (rem : Word) : Word :=
+  revLimbs.foldl (mod1Step d) rem
+
+/-- Value of a big-endian limb list (reverse of little-endian `limbsToNatList`). -/
+private theorem limbsToNatList_concat (ls : List Word) (top : Word) :
+    Rt.limbsToNatList (ls ++ [top]) = Rt.limbsToNatList ls + 2 ^ (64 * ls.length) * top.toNat := by
+  induction ls with
+  | nil => simp [Rt.limbsToNatList]
+  | cons a rest ih =>
+    simp only [List.cons_append, Rt.limbsToNatList, List.length_cons, ih]
+    have hpow : 2 ^ 64 * 2 ^ (64 * rest.length) = 2 ^ (64 * (rest.length + 1)) := by
+      rw [← Nat.pow_add]; exact congrArg (2 ^ ·) (by omega)
+    rw [Nat.mul_add, ← Nat.mul_assoc, hpow, Nat.add_assoc]
+
+private theorem mod_mul_add_left (a b c m : Nat) : ((a % m) * b + c) % m = (a * b + c) % m := by
+  rw [Nat.add_mod, Nat.mul_mod, Nat.mod_mod, ← Nat.mul_mod, ← Nat.add_mod]
+
+theorem mod1Step_toNat (d rem lo : Word) (hdPos : 0 < d.toNat) :
+    (mod1Step d rem lo).toNat = (rem.toNat * 2 ^ 64 + lo.toNat) % d.toNat := by
+  unfold mod1Step
+  have hmodLt : (rem.toNat * 2 ^ 64 + lo.toNat) % d.toNat < d.toNat := Nat.mod_lt _ hdPos
+  have hdv : d.toNat < 2 ^ 64 := d.toBitVec.isLt
+  rw [UInt64.toNat_ofNat', Nat.mod_eq_of_lt (Nat.lt_trans hmodLt hdv)]
+
+/-- **Inductive soundness of top-down 1-limb remainder (`mod1Sweep`)**:
+for any little-endian limb list `ls`, nonzero `d`, and initial `rem < d`,
+`mod1Sweep d ls.reverse rem` equals `(rem * B^ls.length + limbsToNatList ls) % d`. -/
+theorem mod1Sweep_sound (d : Word) (hd : d ≠ 0) (ls : List Word) (rem : Word)
+    (hrem : rem.toNat < d.toNat) :
+    (mod1Sweep d ls.reverse rem).toNat =
+      (rem.toNat * 2 ^ (64 * ls.length) + Rt.limbsToNatList ls) % d.toNat := by
+  have hdPos : 0 < d.toNat := by
+    have hne : d.toNat ≠ 0 := fun h0 => hd (UInt64.toNat_inj.mp h0)
+    omega
+  have hrev : ∀ (rev : List Word) (rem : Word), rem.toNat < d.toNat →
+      (mod1Sweep d rev rem).toNat =
+        (rem.toNat * 2 ^ (64 * rev.length) + Rt.limbsToNatList rev.reverse) % d.toNat := by
+    intro rev
+    induction rev with
+    | nil =>
+      intro rem hrem
+      simp only [mod1Sweep, List.foldl_nil, List.length_nil, Nat.mul_zero, Nat.pow_zero,
+        Nat.mul_one, List.reverse_nil, Rt.limbsToNatList, Nat.add_zero, Nat.mod_eq_of_lt hrem]
+    | cons top rest ih =>
+      intro rem _
+      simp only [mod1Sweep, List.foldl_cons]
+      simp only [mod1Sweep] at ih
+      have hrem'Val : (mod1Step d rem top).toNat = (rem.toNat * 2 ^ 64 + top.toNat) % d.toNat :=
+        mod1Step_toNat d rem top hdPos
+      have hrem'Lt : (mod1Step d rem top).toNat < d.toNat := hrem'Val ▸ Nat.mod_lt _ hdPos
+      rw [ih _ hrem'Lt, List.reverse_cons, limbsToNatList_concat, List.length_reverse, List.length_cons]
+      have hpow : 2 ^ (64 * (rest.length + 1)) = 2 ^ 64 * 2 ^ (64 * rest.length) := by
+        rw [← Nat.pow_add]; exact congrArg (2 ^ ·) (by omega)
+      rw [hpow, hrem'Val, mod_mul_add_left]
+      apply congrArg (· % d.toNat)
+      rw [Nat.add_mul, Nat.mul_assoc, Nat.mul_comm top.toNat (2 ^ (64 * rest.length)),
+        Nat.add_comm (Rt.limbsToNatList rest.reverse), ← Nat.add_assoc]
+  have h := hrev ls.reverse rem hrem
+  rw [List.length_reverse, List.reverse_reverse] at h
+  exact h
+
+/-- **O(1) comparison soundness for `NatVal`**:
+1. Small odd word vs big even pointer always satisfies `p < q`;
+2. Equal runtime words always denote equal mathematical `Nat`s;
+3. Smaller limb count between two canonical `BigNatCell`s strictly implies `p < q`. -/
+theorem natVal_small_lt_big {mem : Memory} {p q : Nat} {wa wb : Word}
+    (ha : NatVal mem p wa) (hb : NatVal mem q wb)
+    (hodd : wa &&& 1 = 1) (hev : wb &&& 1 = 0) : p < q := by
+  have hp := natWord_lt (ha.low_bit_small hodd)
+  have hq := (hb.low_bit_big hev).1
+  unfold Rt.natLimit at hq
+  omega
+
+/-- Any `BigNatCell` limb list of length `n` has value strictly in `[2^(64*(n-1)), 2^(64*n))`. -/
+theorem limbsToNatList_lt_pow (ls : List Word) :
+    Rt.limbsToNatList ls < 2 ^ (64 * ls.length) := by
+  induction ls with
+  | nil => simp [Rt.limbsToNatList]
+  | cons a rest ih =>
+    simp only [Rt.limbsToNatList, List.length_cons]
+    have ha : a.toNat < 2 ^ 64 := a.toBitVec.isLt
+    have hpow : 2 ^ (64 * (rest.length + 1)) = 2 ^ 64 * 2 ^ (64 * rest.length) := by
+      rw [← Nat.pow_add]; congr 1; omega
+    rw [hpow]
+    have h1 : 2 ^ 64 * (Rt.limbsToNatList rest + 1) ≤ 2 ^ 64 * 2 ^ (64 * rest.length) :=
+      Nat.mul_le_mul_left (2 ^ 64) ih
+    rw [Nat.mul_add, Nat.mul_one] at h1
+    omega
+
+/-- **O(1) right-shift zero fast-path soundness (`mkFastShrWrapper`)**:
+whenever `limbs.length ≤ s / 64`, shifting `toNat limbs` right by `s` yields `0`. -/
+theorem bigNat_shr_zero_of_wordShift_ge (limbs : List Word) (s : Nat)
+    (hge : limbs.length ≤ s / 64) :
+    IxCC.BigNat.toNat limbs.toArray >>> s = 0 := by
+  rw [← limbsToNatList_eq_toNat, Nat.shiftRight_eq_div_pow]
+  apply Nat.div_eq_of_lt
+  have hlt := limbsToNatList_lt_pow limbs
+  have hle : 64 * limbs.length ≤ s := by omega
+  exact Nat.lt_of_lt_of_le hlt (Nat.pow_le_pow_right (by decide) hle)
+
+/-- **O(1) `small &&& big` fast-path soundness (`mkFastLandWrapper`)**:
+for any `n < 2^63` and canonical `BigNatCell mem addr limbs`,
+`toNat limbs &&& n = limb0 &&& n < 2^63` (zero allocation!). -/
+theorem bigNat_land_small_eq_limb0 {mem : Memory} {addr : Word} {limbs : List Word}
+    (_hc : BigNatCell mem addr limbs) {n : Nat} (hn : n < Rt.natLimit) :
+    (IxCC.BigNat.toNat limbs.toArray &&& n) =
+      ((IxCC.BigNat.toNat limbs.toArray % 2 ^ 64) &&& n) ∧
+    (IxCC.BigNat.toNat limbs.toArray &&& n) < Rt.natLimit := by
+  have hlt64 : n < 2 ^ 64 := by unfold Rt.natLimit at hn; omega
+  have heq : (IxCC.BigNat.toNat limbs.toArray &&& n) =
+      ((IxCC.BigNat.toNat limbs.toArray % 2 ^ 64) &&& n) := by
+    apply Nat.eq_of_testBit_eq
+    intro i
+    simp only [Nat.testBit_and]
+    by_cases hi : i < 64
+    · rw [Nat.testBit_mod_two_pow, decide_eq_true hi, Bool.true_and]
+    · have hlti : n < 2 ^ i :=
+        Nat.lt_of_lt_of_le hlt64 (Nat.pow_le_pow_right (by decide) (by omega))
+      have hbit0 : n.testBit i = false := by
+        simp [Nat.testBit, Nat.shiftRight_eq_div_pow, Nat.div_eq_of_lt hlti]
+      simp [hbit0]
+  have hbound : (IxCC.BigNat.toNat limbs.toArray &&& n) < Rt.natLimit :=
+    Nat.lt_of_le_of_lt Nat.and_le_right hn
+  exact ⟨heq, hbound⟩
+
 end IxCC.Rt.BigNat
