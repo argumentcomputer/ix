@@ -74,6 +74,18 @@ def verifyMultiStarkProofPure (systemDigest claimsDigest : Digest32Words)
     (sysBytes claimsBytes proofBytes : ByteList) : Nat :=
   verifyMultiStarkProofWithFloor 1 systemDigest claimsDigest sysBytes claimsBytes proofBytes
 
+/-- **`Aggregation::aggr_load_sys(kind, …)` then `Aggregation::aggr_verify_child(sys, key)`**: the
+child's system bytes hash to the IxVM key digest (`kind = 0`) or to the aggregator's own key
+digest (`kind ≠ 0`), and the decode/verify core accepts the child's claims and proof bytes. The
+claims bytes are not hashed: `verify_batch_at` compares them with the batch's claims. Returns
+`1` on acceptance and `0` otherwise. -/
+@[circuit_noinline]
+def aggrVerifyChildBytes (kind : Nat) (ixvmVkDigest selfVkDigest : Digest32Words)
+    (sysBytes claimsBytes proofBytes : ByteList) : Nat :=
+  let expected := if kind == 0 then ixvmVkDigest else selfVkDigest
+  if digestWordsEqNat (packDigest (blake3HashBytes sysBytes)) expected == 0 then 0
+  else verifyBatchBytesCore 1 sysBytes claimsBytes proofBytes
+
 #guard digestWordsEqNat ⟨1, 2, 3, 4, 5, 6, 7, 8⟩ ⟨1, 2, 3, 4, 5, 6, 7, 8⟩ == 1
 #guard digestWordsEqNat ⟨1, 2, 3, 4, 5, 6, 7, 8⟩ ⟨1, 2, 3, 4, 5, 6, 7, 9⟩ == 0
 #guard verifyMultiStarkProofPure (packDigest (blake3HashBytes .nil))

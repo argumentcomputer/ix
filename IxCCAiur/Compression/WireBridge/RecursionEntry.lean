@@ -61,6 +61,44 @@ theorem digestWordsEqNat_eq_one_iff (a b : Digest32Words) : digestWordsEqNat a b
   · rintro rfl
     exact digestWordsEqNat_self a
 
+theorem assertSameClaims_zero_or_one :
+    ∀ a b : U64ListList, assertSameClaims a b = 0 ∨ assertSameClaims a b = 1
+  | .nil, .nil => Or.inr (by simp [assertSameClaims])
+  | .nil, .cons _ _ => Or.inl (by simp [assertSameClaims])
+  | .cons _ _, .nil => Or.inl (by simp [assertSameClaims])
+  | .cons x ra, .cons y rb => by
+    by_cases h : (assertSameLimbs x y == 1) = true
+    · have e : assertSameClaims (.cons x ra) (.cons y rb) = assertSameClaims ra rb := by
+        simp [assertSameClaims, h]
+      rw [e]
+      exact assertSameClaims_zero_or_one ra rb
+    · exact Or.inl (by simp [assertSameClaims, h])
+
+theorem verifyBatchBytesCore_zero_or_one (ef : Nat) (kb cb pb : ByteList) :
+    verifyBatchBytesCore ef kb cb pb = 0 ∨ verifyBatchBytesCore ef kb cb pb = 1 := by
+  unfold verifyBatchBytesCore
+  dsimp only
+  split
+  · exact Or.inl rfl
+  split
+  · exact Or.inl rfl
+  split
+  · exact Or.inl rfl
+  split
+  · exact Or.inl rfl
+  exact assertSameClaims_zero_or_one _ _
+
+theorem verifyMultiStarkProofWithFloor_zero_or_one (ef : Nat) (sd cd : Digest32Words)
+    (kb cb pb : ByteList) :
+    verifyMultiStarkProofWithFloor ef sd cd kb cb pb = 0 ∨
+      verifyMultiStarkProofWithFloor ef sd cd kb cb pb = 1 := by
+  unfold verifyMultiStarkProofWithFloor
+  split
+  · exact Or.inl rfl
+  split
+  · exact Or.inl rfl
+  exact verifyBatchBytesCore_zero_or_one ef kb cb pb
+
 /-! ## The entry and the root verifier -/
 
 /-- The entry accepts iff both digests are the packed BLAKE3 digests of their bytes and the
