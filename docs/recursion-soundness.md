@@ -349,7 +349,7 @@ what is proved today. The mirror theorem gives `batchPolicyOk` at the child's de
 | `L : IxVMLink kV sysV TV idx` | Named link of the bridge; `ixvmLink_formalKey` builds it for the Lean-computed IxVM key from `RootFacts` (root-message facts of `verify_claim`), which are being proved on `sb/ixcc-bridge` |
 | `AggregateSourceRefines …` | Open named Prop |
 | `RecursionSourceSound preparedR` | Open named Prop |
-| `ChildPolicyRefines preparedR kA kV R` | Open named Prop: under `RecursionSourceSound`, each in-circuit child verification is a run of `verifyBatchBytes`, which runs `batchPolicyOk`; closed by the same source refinement |
+| `ChildPolicyRefines preparedR kA kV R` | Derived from `ChildMirrorRefines` (`WireBridge.childPolicyRefines_of_mirror`, with `keyOk kV` and `vm_key_facts`), which follows from `AggregateSourceRefines` and the aggregation-program Prop `AggrMirrorRefines` (`childMirrorRefines_of_aggregate`); see §10 |
 | `InCircuitHashesAreOracleQueriesAfter … R δ` | Named assumption |
 | `∀ k, (adv k).QueryBound Q` | Adversary class |
 
@@ -578,7 +578,17 @@ consumer event.
 
 C3 and C4 need: an accepting run of `MultiStark::ix_aggr` (and of the child verification inside
 it) evaluates the pure mirror of each function it calls. The programs are the Aiur modules of
-`MultiStark/MultiStark/Program.lean`. Status per module, counting `inline fn`:
+`MultiStark/MultiStark/Program.lean`.
+
+**Direction.** The hand-written high-level Aiur verifier and aggregator are to be replaced by the
+IxCC compilation of the pure mirror, with hand-written Aiur kept only for precompiles (§8). Their
+per-function refinement (estimated at 250–350 equality lemmas, Pcs/FRI and the StarkVerifier the
+bulk) is therefore not pursued: those lemmas would be discarded with the code.
+`WireBridge.Deployed.recursion_read_u64_at_refines_readU64LE`
+(`IxCCAiur/Compression/WireBridge/DeployedReadU64.lean`: the deployed `ProofDeserialize::read_u64_at`
+simulates `StarkWire.readU64LE` under a cursor relation, from the contract `Leaf.read_u64_at_spec`
+moved to the recursion world by a `sourceAgree` check) stays as the one worked example. Status per
+module of the current deployed program, counting `inline fn`:
 
 | Module | Aiur functions | Pure mirror | Mirror theorems | Source refinement proved |
 |---|---|---|---|---|
@@ -591,30 +601,39 @@ it) evaluates the pure mirror of each function it calls. The programs are the Ai
 | Pcs / FRI | 72 | `CompressWrapPure.pcsFriVerify` | `pcsFriVerify_sound` | 0 |
 | StarkVerifier: AIR, LogUp, closure, budgets, batch | 105 | `CompressWrapPure.verifyBatch`, `verifyShard`, `oodLoop` | `verifyBatch_sound`, `verifyShard_sound` | 0 |
 | StarkIO | 1 | — | — | 0 |
-| Recursion entry | 1 | `Ix.Cert.MultiStark.verifyBatchBytes` | — | 0 (`RecursionSourceSound` is a hypothesis) |
+| Recursion entry | 1 | `RecursionEntryPure.verifyMultiStarkProofPure` | `verifyBatchBytesPinned_of_recursionEntry`, `recursionEntry_digests` | 0 (`RecursionSourceSound` is a hypothesis) |
 | Aggregation (shapes, sets, child verification) | 102 | `AggregatePure` (helpers name for name) | `verifyAggregateStep_sound`, `verifyChildDigest_sound` | 0 |
 | Aggregate entry | 1 | `AggregatePure.verifyAggregateStep` | — | 0 |
 
-Source refinement: 0 of 392 functions proved.
+Source refinement: 1 of 392 functions proved (`read_u64_at`, the worked example above).
 
 Further gaps:
 
-* The IxCCAiur mirrors are not connected to `Ix.Cert.MultiStark.verifyBatchBytes`, the verifier
-  whose soundness is proved.
+* The IxCCAiur mirrors reach CertiFRI's pinned verifier `Pinned.verifyBatchBytesPinned` (§8, "From
+  the mirror accepts"), not the unpinned `Ix.Cert.MultiStark.verifyBatchBytes` that
+  `RecursionExecutionRefines` and `recursion_obs_refines_verifyBatch` target; consumers stated
+  against the latter (`AggregateSourceRefines`, `ChildPolicyRefines`) read the pinned branch.
 * `AggregatePure` is not a faithful mirror of the deployed aggregator:
-  * it verifies children through a compress-wrap statement digest that the deployed
-    `aggr_verify_child` does not compute;
-  * it recurses over a whole tree, where the program verifies one step.
+  * `verifyChildDigestWithFloor` checks the child at the compress-wrap statement digest of its key
+    and claims bytes, which the deployed `aggr_verify_child` does not compute. The check is
+    redundant: `verifyRootBytesWithFloor` at the statement digest equals the recursion entry at the
+    packed digests (`WireBridge.verifyRootBytesWithFloor_stmt_eq_entry`), so its acceptance implies
+    `RecursionEntryPure.aggrVerifyChildBytes`, the mirror of `aggr_load_sys` + `aggr_verify_child`
+    (`WireBridge.aggrVerifyChildBytes_of_verifyChildDigest`);
+  * it recurses over a whole tree, where the program verifies one step;
+  * it takes a structured `AggrStepWitness` with no decoder from the IO channels `ix_aggr` reads,
+    and does not check the one-byte shape hint length (§8, "Mirror entry points").
 * `verifyAggregateRoot_to_acceptedAggrTree` takes `build`, `liftChild`, `liftRangeShard` and
   `liftDynLink` as free functions.
 * No `CompressionCert` instance exists, and `VerifyAggregateStepEvalSound` is a free hypothesis
   about an IxCC-compiled world rather than about `Source.aggregate`.
 
-Route chosen: direct source semantics of the deployed modules, through mirrors generated with
-the generic `Aiur.Generic.Derive.deriveMirrors`/`deriveObs` machinery that IxVM uses, then
-mirror-to-`StarkWire`/`CompressWrapPure` equalities, then a bridge to `verifyBatchBytes`. The
-`CompressionCert` route belongs to the IxCC compilation of `AggregatePure`, not to the deployed
-program, and does not reach `ix_aggr`.
+Route chosen: the deployed program becomes the IxCC compilation of the mirror with contracted
+precompiles (§8). The IxCC compilation of the mirror is a different Aiur program from the current
+hand-written one (different signatures, cursors instead of lists, different unrolling), so it
+closes the open Props of §10 only once it is the deployed program; for the current program the
+direct route (derived mirrors through `Aiur.Generic.Derive.deriveMirrors`/`deriveObs`, then
+equalities to `StarkWire`/`CompressWrapPure`) is the only one, and it is not pursued.
 
 ## 8. Compiling the verifier and aggregator with IxCC
 
@@ -670,7 +689,42 @@ weaknesses Today.lean lists.
    * A library world contract (`GoldilocksContracts`, `Blake3Contracts`,
      `Blake3KeyedContracts.ofCheck*`, `StarkIOWorld`), bundled in `CompressionIntrinsicWorld`.
 4. The Merkle path, FRI fold and single ext3 operations have no `CompressionOp` yet. Each needs a
-   new case, a backward lemma and a world check.
+   new case, a backward lemma and a world check (§8 blocker 10).
+
+### Precompile contracts against the mirror
+
+The compiled program is the mirror with each intrinsic replaced by a hand-written gadget, so each
+gadget needs a contract stating that it computes the Lean function the mirror calls. Contracts are
+over `Aggregate.source.world` (`Ix/Cert/MultiStarkSource/`, locked in `MultiStarkSource/Audit.lean`):
+
+| Mirror function | Gadget | Contract | Mirror ↔ CertiFRI |
+|---|---|---|---|
+| `chSample8` | `Transcript::ch_sample8` | `ch_sample8_spec` (`sampleByteN`/`sampleWord`) | `CompressWrapSpec.chSample8_eq_sampleWord` |
+| `chSampleGl` (fuel 64) | `Transcript::ch_sample_field` | `ch_sample_field_spec`: `sampleBaseWith … fuel = if k < fuel then some (a, s') else none` for every fuel, `k` the rejected words | `chSampleGl_eq_sampleBaseStrict` (when the mirror accepts) |
+| `chSampleExt` | `Transcript::ch_sample_ext` | `ch_sample_ext_spec` (`sampleExt3?` when each coordinate rejects fewer than `rejectionFuel` words) | `chSampleExt_eq_sampleExtStrict` |
+| `leafHashAt` (`v6MerkleLeafHashChecked (selectRows …)`) | `Pcs::leaf_hash_at` → `StarkHash::b3_rows` | `leaf_hash_at_spec`, `b3_rows_rowBytes_spec` | `MmcsHash.v6MerkleLeafHashChecked_eq`, `MmcsOpening.leafHashAt_eq` |
+| `selectRows` | `Pcs::select_rows` | `select_rows_spec` | the definitions agree by inspection; no lemma |
+| `v6MerkleCompress` | `Mmcs::mmcs_compress` | `mmcs_compress_spec` (`merkleCompress.hashPair`) | `MmcsHash.v6MerkleCompress_eq` |
+| `friFold2` | `Pcs::fri_fold2` | `fri_fold2_spec` (`Compiled.foldRow`) | `FriFold.friFold2_eq_foldRow` |
+| keyed and plain BLAKE3, Goldilocks/ext3 arithmetic, advice reads | StarkHash, Goldilocks, ProofDeserialize gadgets | `Blake3*.lean`, `Goldilocks.lean`, `Leaf.lean` | `blake3HashBytes_eq_pure` |
+
+Conditions the contracts leave:
+
+* **Sampling fuel.** The gadget has no fuel; the mirror stops after 64 rejected words and CertiFRI
+  after 256. Where the mirror accepts they agree; when 64 ≤ `k` the mirror rejects and the gadget
+  returns a value, and when 256 ≤ `k` CertiFRI fails closed while the gadget continues (probability
+  below `2^-8192` per sample under a random hash). This affects completeness of the mirror, not the
+  equality "gadget result = mirror result when the mirror accepts".
+* **Empty rows.** `b3_rows` needs nonempty rows: after a block-aligned prefix, a trailing empty row
+  changes the value (`[[x1..x8], []]`). Its only caller `leaf_hash_at` hashes `select_rows`, which
+  drops empty rows, so `leaf_hash_at_spec` has no such condition. The mirror's other leaf hashes of
+  one row (`CompressWrapPure.lean:3140`, `:3199`, `:3208`) need nonempty rows if they are bound to
+  the same gadget.
+* **Length.** `leaf_hash_at_spec` assumes `8 · |rows| < 2^64` (fewer than `2^61` opened elements);
+  the keyed BLAKE3 model needs it and the semantics cannot supply it (field-element read indices
+  wrap). It is to be derived from the decoded proof shape and the key's widths.
+* The contracts are soundness statements (derivation ⇒ value); no concrete accepting derivation is
+  constructed for them.
 
 ### Which Lean function to compile
 
@@ -682,19 +736,38 @@ IxCC's input language today:
 * `UInt64` / `UInt32` (`natCoreProgram` requires no word primitives);
 * `Except String`.
 
-The pure mirror (`CompressWrapPure.verifyRootBytesWithFloor`) was written for IxCC:
+The pure mirror (`CompressWrapPure.verifyRootBytesWithFloor`, `RecursionEntryPure`) was written for
+IxCC:
 
-* monomorphic `ByteList`/`Nat` ADTs, fuel-bounded recursion, no arrays or typeclasses;
-* but it uses `UInt32`/`UInt64` in StarkWire, so `natCoreOk` fails and a `CompressionCert` for
-  it is uninhabitable at HEAD;
-* its decoders accept more than CertiFRI's (WireBridge/Differences.lean);
-* `AggregatePure.verifyAggregateStep` takes a structured witness with no byte decoder, and does
-  not match the deployed aggregation step.
+* monomorphic `ByteList`/`Nat` ADTs, fuel-bounded recursion, no arrays, typeclasses or `Except`;
+* `UInt32` occurs only in StarkWire's `Digest32` and its BLAKE3 section (`blake3G` …
+  `computeStatementDigest`, `u32OfBytes`, `u64OfTwoU32`, `u64LoU32`/`u64HiU32`), `UInt64` nowhere;
+  its decoders, CompressWrapPure and AggregatePure are word-free. `natCoreOk` fails only through the
+  hash functions (§8 blocker 12), and a compiled root such as `readU64LE` or
+  `verifyRootBytesWithFloor` fails `natCoreProgram` first at `exportParamsOk` (a `ByteList`
+  parameter, blocker 1), not at words;
+* its decoders accept more than CertiFRI's (WireBridge/Differences.lean); the bridge closes the
+  difference with runnable checks.
 
-Recommendation: compile the mirror, after removing its word primitives, and close the gap with a
-proved equality to `verifyBatchBytes` on the inputs both accept (the WireBridge, all ten
-components) plus runnable canonicality checks (`BatchCanonical`). Compiling `verifyBatchBytes`
-itself would need array, word, typeclass and `Except` support in IxCC first.
+Recommendation: compile the mirror, with the hash functions as intrinsics at Nat-only signatures,
+and close the gap with the proved bridge to `Pinned.verifyBatchBytesPinned` on the inputs both
+accept plus runnable checks. Compiling `verifyBatchBytes` itself would need array, word, typeclass
+and `Except` support in IxCC first.
+
+### Mirror entry points
+
+| Deployed entry | Mirror | Status | Missing |
+|---|---|---|---|
+| `MultiStark::verify_multi_stark_proof(system_digest, claims_digest)` (`MultiStark/MultiStark/Modules/Recursion.lean:15`) | `RecursionEntryPure.verifyMultiStarkProofPure` | Bridged: `verifyBatchBytesPinned_of_recursionEntry` (acceptance gives `Pinned.verifyBatchBytesPinned` under the hypotheses of the bridge); public digests `packDigest8 (Address.blake3Pure ·)` of key and claims bytes under `2^64` bytes (`recursionEntry_digests`, via `blake3HashBytes_eq_pure`), the public-input form of `RecursionSourceSound` | StarkIO channels are explicit `ByteList` arguments; `read_batch(idx)` with `stop == idx + len` corresponds to `readBatchProof` with no trailing bytes |
+| `CompressWrap::verify_root(reserved, statement_digest)` (`Modules/CompressWrap.lean:24`; `CompressGL` is an alias; the STARK shrinker's two hops run this program) | `CompressWrapPure.verifyRootBytesWithFloor` | Equal to the reserved and statement checks followed by the recursion entry (`verifyRootBytesWithFloor_stmt_eq_entry`) | The shrinker's second hop has outer FRI parameters (`maxLogArity = 3`, `logFinalPolyLen = 8`) outside the binary schedule the bridge's `foldScheduleOk` accepts; its inner proof (first hop) fits |
+| `CompressGL::verify_root`, fixed key (`MultiStark/MultiStark/CompressGLFixed.lean:65`) | none | Missing | Key bytes built in and the key digest a constant: needs the mirror at the pinned key bytes and `key_digest() = BLAKE3(key)` |
+| `MultiStark::ix_aggr(allowed_digest, out_claim_digest)` (`Modules/Aggregate.lean:15`) | `AggregatePure.verifyAggregateStepWithFloor` | Structured witness only | A decoder `stepWitnessOfIO` from the IO channels (3: allowed blob; 6: shape and aux bytes; 1 by kind: system bytes shared by same-kind children; 0/2 by slot: proof and claims; 2/2: output; digest-keyed preimages; address-keyed trees on 5 and choices on 6) with `verifyAggregateStepBytes a o io := verifyAggregateStepWithFloor 1 a o (stepWitnessOfIO io)`; the one-byte shape-hint length check; child checks through `aggrVerifyChildBytes` |
+| `aggr_load_sys` + `aggr_verify_child` (`Aggregation.lean:683`, `:700`) | `RecursionEntryPure.aggrVerifyChildBytes` | Bridged: the recursion entry at the pinned key digest (`aggrVerifyChildBytes_eq_entry`), giving `verifyBatchBytesPinned` (`verifyBatchBytesPinned_of_aggrChild`) | — |
+| The 19 shapes (`Aggregation.lean`) | name for name in `AggregatePure` | Mirrored | — |
+
+No accepting run of the mirror at `enforceFloor = 1` exists as a fixture (the CompressWrapPure
+fixtures are private and use floor 0); `recursionEntry_iff_root` transfers non-vacuity from
+`verifyRootBytesWithFloor 1` acceptance exactly and inherits that gap.
 
 ### From "the mirror accepts" to `verifyBatchBytesPinned`
 
@@ -832,14 +905,24 @@ driver emits for a structured root.
 
 ## 10. Open named Props and what would close each
 
-| Prop | Asserts | Closed by |
+**One closing condition.** `AggregateSourceRefines`, `AggregateExecRefines`, `RecursionSourceSound`,
+`ChildPolicyRefines` (through `ChildMirrorRefines`/`AggrMirrorRefines`) all assert that an accepting
+run of a deployed Aiur program is a run of the pure mirror. They close together, under one
+condition: **the deployed program is the IxCC compilation of the mirror (`RecursionEntryPure`,
+`CompressWrapPure`, `AggregatePure` with the IO decoder of §8) with contracted precompiles, and the
+compiler is correct for it** (the certificate of §8 inhabited, the blockers of §8 removed). Given
+that, the bridge `WireBridge.verifyBatchBytesPinned_of_runnable` turns each mirror acceptance into
+CertiFRI's `Pinned.verifyBatchBytesPinned`, with the residue stated in §8.
+
+| Prop | Asserts | Reduced to |
 |---|---|---|
-| `AggregateSourceRefines preparedA preparedR …` (`RecursionIx`) | A valid aggregation witness is an accepting execution of `MultiStark::ix_aggr` that fixes the node's children, their hash tables and the arity `b`; nodes not under the aggregation key have no children; under `RecursionSourceSound`, each child verification answered from its table is an accepting run of the tree's verifier | Source refinement of the aggregation program: compiling the aggregator with IxCC with precompile contracts (§8), plus the bridge from the pure mirror to `verifyBatchBytes` |
-| `RecursionSourceSound preparedR` (`MultiStarkRefinement/EndToEnd.lean`) | The verifier modules of `MultiStark.recursionProgram` refine `verifyBatchBytes` | The IxCC compilation of the mirror, precompile contracts (Merkle leaf rows, `mmcs_compress`, `fri_fold2`, `ch_sample8`), and the WireBridge from the mirror to `verifyBatchBytes`, including the four checks of §8 the mirror lacks |
-| `ChildPolicyRefines preparedR kA kV R` (`RecursionConsumer`) | Under `RecursionSourceSound`, every IxVM child of a valid aggregation node passes `batchPolicyOk` | The same refinement step as `AggregateSourceRefines.verifies` (the child verification is a run of the mirror), then `WireBridge.verifyRootBytesWithFloor_pinned_policy` |
-| `IxVMLink kV sysV TV idx` (bridge) | The deployed IxVM key is the lowered IxVM program (key graph, fixed tables, plan facts, root message of `verify_claim`) | `ixvmLink_formalKey` for the Lean-computed IxVM key, given `RootFacts` (being proved on `sb/ixcc-bridge`), and byte equality of the deployed key with the Lean-computed one |
-| `KnowledgeSoundSimAfter …` (simultaneous form of the lemmas of §5–6 only) | The all-logged-transcripts knowledge statement | CertiFRI's simultaneous keyed theorem (`verified128/simul` 14e0408). Not needed by the headline of §6c, whose root is a single proof |
-| `ChildSoundAfter` / `ChildKnowledgeAfter` (§3a) | The recursive-composition assumption | Not closable in the random-oracle model; the heuristic every deployed recursive STARK relies on. An arithmetized-random-oracle proof would concern a different protocol |
+| `AggregateSourceRefines preparedA preparedR …` (`RecursionIx`) | A valid aggregation witness is an accepting execution of `MultiStark::ix_aggr` that fixes the node's children, their hash tables and the arity `b`; nodes not under the aggregation key have no children; under `RecursionSourceSound`, each child verification answered from its table is an accepting run of the tree's verifier | The closing condition |
+| `AggregateExecRefines preparedA preparedR …` (`RecursionPcdDepth`) | `AggregateSourceRefines.verifies` and `ChildPolicyRefines` for every accepting `ix_aggr` execution (needed by the depth theorem's adversary-dependent extractor); `childPolicyRefines_of_execRefines` restricts it back | The closing condition |
+| `RecursionSourceSound preparedR` (`MultiStarkRefinement/EndToEnd.lean`) | The verifier modules of `MultiStark.recursionProgram` refine `verifyBatchBytes` | The closing condition, with the recursion entry mirrored by `verifyMultiStarkProofPure` (`recursionEntry_digests` gives its public-input form) |
+| `ChildPolicyRefines preparedR kA kV R` (`RecursionConsumer`) | Under `RecursionSourceSound`, every IxVM child of a valid aggregation node passes `batchPolicyOk` | No longer separate: `WireBridge.childPolicyRefines_of_mirror` derives it from `ChildMirrorRefines` (each IxVM child of a valid aggregation node is accepted by the mirror) with `keyOk kV` and the key facts of `vm_key_facts` (`keyOk` and `batchPolicyOk` do not read the commitment root); `childMirrorRefines_of_aggregate` derives `ChildMirrorRefines` from `AggregateSourceRefines` and `AggrMirrorRefines`, a statement about the aggregation program alone (each accepting `ix_aggr` run's IxVM children are accepted by the mirror), which reduces further to the child check `aggrVerifyChildBytes` |
+| `IxVMLink kV sysV TV idx` (bridge) | The deployed IxVM key is the lowered IxVM program (key graph, fixed tables, plan facts, root message of `verify_claim`) | `ixvmLink_formalKey` for the Lean-computed IxVM key, given `RootFacts` (from runnable checks, `ixvmLink_formalKey_of_checks`), and byte equality of the deployed key with the Lean-computed one |
+| `KnowledgeSoundSimAfter …` (simultaneous form of the lemmas of §5–6 only) | The all-logged-transcripts knowledge statement | CertiFRI's simultaneous keyed theorem. Not needed by the headline of §6c |
+| `ChildSoundAfter` / `ChildKnowledgeAfter` (§3a); `KnowledgeSoundAgainst (ksLeaf …)` (§11a) | The recursive-composition assumption | Not closable in the random-oracle model; the heuristic every deployed recursive STARK relies on. An arithmetized-random-oracle proof would concern a different protocol |
 
 `InCircuitHashesAreOracleQueries(After)` and its `Sim` form are false for the deployed circuit (§4)
 and are not hypotheses of the headline.
