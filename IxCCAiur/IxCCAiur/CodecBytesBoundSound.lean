@@ -6131,7 +6131,7 @@ private def pop8StreamNat (failExpr contExpr : Lower.Expr) : Lower.Expr :=
                               .matchValue (.load (.var "b6_r"))
                                 [(.construct (.named "Lists::Node" [.field]) "Nil" [], failExpr),
                                  (.construct (.named "Lists::Node" [.field]) "Cons" [.bind "b7", .bind "r8"],
-                                  contExpr)])])])])])])])])
+                                  contExpr)])])])])])])]) ]
 
 omit [DecidableEq F] in
 private theorem pop8StreamNat_map (failExpr contExpr : Lower.Expr) :
@@ -6160,7 +6160,7 @@ private theorem pop8StreamNat_map (failExpr contExpr : Lower.Expr) :
                                 .matchValue (.load (.var "b6_r"))
                                   [(.construct (.named "Lists::Node" [.field]) "Nil" [], failExpr.map (Nat.cast : Nat → F)),
                                    (.construct (.named "Lists::Node" [.field]) "Cons" [.bind "b7", .bind "r8"],
-                                    contExpr.map (Nat.cast : Nat → F))])])])])])])])])] := by
+                                    contExpr.map (Nat.cast : Nat → F))])])])])])])]) ] := by
   simp only [pop8StreamNat, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map]
 
 private def skipWildFailNat : Lower.Expr :=
@@ -6799,16 +6799,18 @@ private theorem cpWorld_mono {world : World F} (w : ContainerPrimSpec.ContainerP
     exact List.mem_map.mpr ⟨(nm, ps, body), hmem, rfl⟩
   exact w.hasMono _ hIn
 
+private theorem mem_map_quad_loc {α β γ δ ε : Type*} (f : δ → ε)
+    {l : List (α × β × γ × δ)} {a : α} {b : β} {c : γ} {d : δ}
+    (h : (a, b, c, d) ∈ l) :
+    (a, b, c, f d) ∈ l.map (fun e => (e.1, e.2.1, e.2.2.1, f e.2.2.2)) :=
+  List.mem_map.mpr ⟨(a, b, c, d), h, rfl⟩
+
 private theorem cpWorld_gen {world : World F} (w : ContainerPrimSpec.ContainerPrimWorld world)
     {nm tp : String} {ps : List String} {body : Lower.Expr}
     (hmem : (nm, tp, ps, body) ∈ ContainerPrimSpec.expectedGenericContainerFnsNat) :
-    ContainerPrimSpec.WorldHasGenericFn world nm tp ps (body.map (Nat.cast : Nat → F)) := by
-  have hIn : (nm, tp, ps, body.map (Nat.cast : Nat → F)) ∈
-      ContainerPrimSpec.expectedGenericContainerFns := by
-    rw [ContainerPrimSpec.expectedGenericContainerFns]
-    generalize ContainerPrimSpec.expectedGenericContainerFnsNat = xs at hmem ⊢
-    exact List.mem_map.mpr ⟨(nm, tp, ps, body), hmem, rfl⟩
-  exact w.hasGeneric _ hIn
+    ContainerPrimSpec.WorldHasGenericFn world nm tp ps (body.map (Nat.cast : Nat → F)) :=
+  w.hasGeneric (nm, tp, ps, body.map (Nat.cast : Nat → F))
+    (mem_map_quad_loc (fun e : Lower.Expr => e.map (Nat.cast : Nat → F)) hmem)
 
 private theorem cpGenLen_eq : ContainerPrimSpec.expectedGenericContainerFnsNat.length = 26 := rfl
 
@@ -8441,7 +8443,7 @@ theorem codecPrim_skip_bytes_n_bigBoundSoundRelative {P : Program} {cert : Shape
   obtain ⟨rfl, hDec⟩ := hc.skip_bytes_n n bs sPtr hS1 _ h1 hnLt hStr calSkip.toEvalFn
   have hBuild : ∀ (ok : Bool) (restBs : List UInt8) (restPtr : SourceValue F),
       vOk = .field (if ok then (1 : F) else 0) → vRest = restPtr →
-      ByteStreamRel hS1 restBs restPtr →
+      ByteStreamRel h1 restBs restPtr →
       TVR P cert (scanFeatures P) h' (.data dOut)
         (.ctor cOut [L.okL.firBool ok, sRest.firOut restBs]) r := by
     intro ok restBs restPtr hvOk hvRest hRStr

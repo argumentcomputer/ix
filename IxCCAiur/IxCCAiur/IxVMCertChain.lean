@@ -1254,12 +1254,15 @@ theorem evalFnN_alias_step {world : World F}
       (.call targetName (some []) (paramNames.map .var)))
     (ev : EvalFnN world depth aliasName args h r h') :
     ∃ d', d' < depth ∧ EvalFnN world d' targetName args h r h' := by
-  have hplain : Lower.isPlainExpr
-      (Aiur.Generic.Expr.call (α := F) targetName (some []) (paramNames.map .var)) = true := by
-    simp only [Lower.isPlainExpr]
-    induction paramNames with
+  have hplainList : ∀ ps : List String,
+      Lower.isPlainList (ps.map (Aiur.Generic.Expr.var (α := F))) = true := by
+    intro ps
+    induction ps with
     | nil => rfl
     | cons _ _ ih => simp [Lower.isPlainList, Lower.isPlainExpr, ih]
+  have hplain : Lower.isPlainExpr
+      (Aiur.Generic.Expr.call (α := F) targetName (some []) (paramNames.map .var)) = true :=
+    hplainList paramNames
   obtain ⟨hLen, evBody⟩ := Backward.evalFnN_plain_inv hAlias hplain ev
   obtain ⟨d', vs, hm, hlt, hArgs, hCal⟩ := Backward.evalExprN_call_inv evBody
   have hevalVars : ∀ (ps : List String) (ws : List (SourceValue F)) (locals : Environment F Nat)
@@ -1311,7 +1314,6 @@ theorem evalFnN_alias_step {world : World F}
           have hlen' : rest.length = wtl.length := by simpa using hlen
           have hne : p ≠ rest[j] := fun heq => hnd'.1 (heq ▸ List.getElem_mem hj)
           simp only [List.zip_cons_cons, List.find?_cons, List.getElem_cons_succ]
-          dsimp only
           rw [beq_false_of_ne hne]
           exact ih wtl hnd'.2 hlen' j hj
   obtain ⟨rfl, rfl⟩ := hevalVars paramNames args (paramNames.zip args) hLen.symm
