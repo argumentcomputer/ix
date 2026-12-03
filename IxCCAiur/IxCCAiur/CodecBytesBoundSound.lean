@@ -10101,7 +10101,6 @@ theorem TVR_to_DataByteListRel_of_w8 {P : Program} {cert : ShapeCert}
             | cons h1 h2 => simpa using DataByteListRel.cons (b := b) hat (.cons h1 h2)
 termination_by sizeOf fv
 decreasing_by
-  change sizeOf vTl < sizeOf (IxCC.Fir.Val.ctor c fs)
   rw [hfsEq, IxCC.Fir.Val.ctor.sizeOf_spec, List.cons.sizeOf_spec, List.cons.sizeOf_spec]
   omega
 
@@ -10313,6 +10312,13 @@ private theorem dataByteListRel_mono {enumName nilCtor consCtor : String}
   | _, _, .nil => .nil
   | _, _, .cons hat htl => .cons (ext.getElem?_eq hat) (dataByteListRel_mono ext htl)
 
+omit [DecidableEq F] in
+private theorem dataByteListRel_type {enumName nilCtor consCtor : String}
+    {h : Heap F} {bs : List UInt8} {w : SourceValue F}
+    (hr : DataByteListRel enumName nilCtor consCtor h bs w) :
+    w.type = .enum enumName := by
+  cases hr <;> rfl
+
 private def fields32ToDataByteListAuxLocal (d : WitnessIO.DataByteListDesc) (fsVar : String) :
     Nat → Lower.Expr
   | 0 => .construct d.enumName (some []) d.nilCtor []
@@ -10355,7 +10361,7 @@ private theorem evalExpr_fields32ToDataByteListAuxLocal_sound {world : World F}
     subst hproj
     obtain ⟨vTail, h1, evSub, rfl, rfl⟩ := evalExpr_store_inv evSt
     obtain ⟨extSub, hRelSub⟩ := evalExpr_fields32ToDataByteListAuxLocal_sound hNoCol hlk k (by omega) evSub
-    have hTy : vTail.type = .enum (Lower.qualified d.enumName) := by cases hRelSub <;> simp
+    have hTy : vTail.type = .enum (Lower.qualified d.enumName) := dataByteListRel_type hRelSub
     have hDropEq : addr.toList.drop (32 - (k + 1)) = (addr[31 - k]'hidxLt) :: addr.toList.drop (32 - k) := by
       have h1 : 32 - (k + 1) = 31 - k := by omega
       have h2 : 32 - k = (31 - k) + 1 := by omega
@@ -10425,7 +10431,7 @@ private theorem blake3_hash_certified_core {P : Program} {cert : ShapeCert}
       ∃ v0 bytes, vs = [v0] ∧ sIn.firBytes v0 bytes ∧ bytes.length ≤ 64 * (d' + 1) ∧
         v = firByteList cNil cCons (Blake3.Pure.cvBytes (Aiur.Library.Blake3.hashModel bytes)).toList)
     ⟨fun fd hfun d' vs ws h r h' hbtvrs _ evN => ?_⟩
-    (fun d' _ _ ⟨v0, bytes, rfl, hfb, hlen, rfl⟩ => hBody d' v0 bytes hfb hlen)
+    (fun d' _ _ ⟨v0, bytes, hvs, hfb, hlen, hv⟩ => by rw [hvs, hv]; exact hBody d' v0 bytes hfb hlen)
     BoundLink.evalFnN_redirect_refl
   have htvrs := hslots.params_to_tvr fd hfun h vs ws hbtvrs
   rw [hParam fd hfun] at htvrs
@@ -10529,7 +10535,7 @@ private theorem blake3_hash_certified_below_core {P : Program} {cert : ShapeCert
         bytes.length ≤ 64 * (d' + 1) ∧ d' < maxDepth ∧
         v = firByteList cNil cCons (Blake3.Pure.digest bytes).toList,
     fun fd hfun d' hdLt vs ws h r h' hbtvrs _ evN => ?_,
-    fun d' _ _ ⟨v0, bytes, rfl, hfb, hlen, hdLt, rfl⟩ => hBody d' v0 bytes hfb hlen hdLt,
+    fun d' _ _ ⟨v0, bytes, hvs, hfb, hlen, hdLt, hv⟩ => by rw [hvs, hv]; exact hBody d' v0 bytes hfb hlen hdLt,
     fun _ _ _ _ _ _ ev => ev⟩
   have htvrs := hslots.params_to_tvr fd hfun h vs ws hbtvrs
   rw [hParam fd hfun] at htvrs
