@@ -13,8 +13,8 @@ changes (see "Deriving the verifying keys" in `crates/proof-compression/README.m
 - Format: serialized `Ixon.Proof`, a `CheckEnv` claim with an `IXBN` recursive
   KZG packet (`vk_version = 8`, 1,909-byte packet)
 - Ixon content address (BLAKE3):
-  `2f584e485c39d415277e7165894a7c183054a9dd1542ccbe0f921933f477a402`
-- SHA-256: `116346dea15cad59d793183a895fc8ccab3a8347a8f70bdcff295f53ee54682f`
+  `20f354c5fc86609b03aff1cac4605bd600d92e477ab79baefc229b2a645bfef2`
+- SHA-256: `107ad8608d9ef0aa7a7aee2e54aafc09647d064a087c560156b420e21f217d46`
 - Size: 2,020 bytes
 - Claim digest (BLAKE3 of the claim):
   `77257c5dc6b2de881deafbf2f090ce22b762ac6ff206a34c72b32e8db7e6e81a`
@@ -25,11 +25,11 @@ changes (see "Deriving the verifying keys" in `crates/proof-compression/README.m
   the leaf proofs under it as far as each check uses the table, or discharged by
   a binding proof verified during aggregation)
 - Root layout: `verifying-keys/0.7/root-layout.ixl` (96 bytes, BLAKE3
-  `cfcb46e25d393e60b01c110c1a6954430c96ab00ba5f089053ed157da42fd2c0`,
+  `98b0e43a02b763844496b7b387743f8906feb8064d2bce666ef292c1d885db3c`,
   `--headroom 1`)
 - Recursive verifying key: `verifying-keys/0.7/recursive-vk.bin`, BLAKE3
-  `fd4c21b35ffd2442a8041e66b8b5368fb10f21e5d2ccbd3481fd677fb702636b`
-  (ID `4ce614add665c9bdd579c14281af376b7d652a72dabb069abe9045fc0ac69ec4`),
+  `19027a1c0c68b64a9fdf1ea5d0b7a63631b31011d75bc9c8f70b1651ec019e72`
+  (ID `aecb958262f7e14000f96ed524fcb5f73e2ddca5e51c80426d450cfe4c455ee3`),
   under the released Aztec Ignition setup
 
 ## Inputs and producer
@@ -38,11 +38,11 @@ changes (see "Deriving the verifying keys" in `crates/proof-compression/README.m
   (`IxCK/Kernel/Key.lean`), compiled into `nat-default-roles.ixe`
   (5,759 claimable constants)
 - Aggregate root:
-  `be74402a…`
+  `fda2f139…`
   (`ix verify --aggregate` PASS with zero `--allow-*` flags)
 - Backends: Protocol `v6` (`Fp^3`, `Parameters::DEFAULT`: `lb=2, q=128, qpow=20`),
   formal aggregation key BLAKE3
-  `900a7d9c72f0f50af3cd6e7b6049a08b2ad6511e2ae06a3b139d0abf0a236378`
+  `5e7e50a2332f5c992863cac44263f265455e97b52e4df7647b460e6f8e73d000`
 - Host: CPU build (24 Rayon threads, 495 GiB RAM, warm fixed-preprocessing
   cache):
   - Normalize (`--headroom 1`): 41.7 s prove (1 trace shard, 2,097,152 rows)

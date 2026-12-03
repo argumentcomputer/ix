@@ -23,37 +23,37 @@ pub(super) const FIRST_LOG_HEIGHT: usize = 24;
 /// Serialized aggregation backend key whose roots the layout normalizes: the
 /// formal aggregation program under `aiur::trace::stark::Parameters::DEFAULT`.
 pub(crate) const ROOT_VK_BLAKE3: &str =
-  "900a7d9c72f0f50af3cd6e7b6049a08b2ad6511e2ae06a3b139d0abf0a236378";
+  "5e7e50a2332f5c992863cac44263f265455e97b52e4df7647b460e6f8e73d000";
 /// The root layout (`.ixl`, see `FixedRoot`) and its content address.
 const LAYOUT: &[u8] =
   include_bytes!("../../verifying-keys/0.7/root-layout.ixl");
 const LAYOUT_BLAKE3: &str =
-  "cfcb46e25d393e60b01c110c1a6954430c96ab00ba5f089053ed157da42fd2c0";
+  "98b0e43a02b763844496b7b387743f8906feb8064d2bce666ef292c1d885db3c";
 
 /// Backend and entrypoint words of the aggregation program, the statement
 /// prefix every compressed claim of this release carries
 /// ([`statement::backend_prefix`] of the IxVM and aggregation keys).
 pub(crate) const STATEMENT_PREFIX: [u64; 10] = [
-  1, 0, 34937799, 578365355, 2584881617, 2855000616, 66047056, 3007634713,
-  907229612, 76624368,
+  1, 0, 2012033172, 11841793, 1059327828, 2932427647, 2360383633, 3170649410,
+  2682783968, 1084912900,
 ];
 
 pub(super) const RECURSIVE_VK: &[u8] =
   include_bytes!("../../verifying-keys/0.7/recursive-vk.bin");
 const RECURSIVE_VK_BLAKE3: &str =
-  "fd4c21b35ffd2442a8041e66b8b5368fb10f21e5d2ccbd3481fd677fb702636b";
+  "19027a1c0c68b64a9fdf1ea5d0b7a63631b31011d75bc9c8f70b1651ec019e72";
 /// The identifier a recursive KZG packet begins with.
 pub(super) const RECURSIVE_VK_ID: &str =
-  "4ce614add665c9bdd579c14281af376b7d652a72dabb069abe9045fc0ac69ec4";
+  "aecb958262f7e14000f96ed524fcb5f73e2ddca5e51c80426d450cfe4c455ee3";
 
 /// Identity of the first stage's FRI verifier plan for the bundled backend
 /// and layout, half of its fixed-cache identity. Independent of the KZG setup.
 pub(super) const FIRST_PLAN_ID: &str =
-  "c75ab997ed367c69231e3ad0727afed904e78f83b7e550a32b41000a5c30dfef";
+  "18cbf805398c95972e8b3fb9b281d28447b2ef22d9c2582c31bd07c4d030e34b";
 /// Identity of the recursive stage's verifier frontend over the first stage
 /// under Ignition, half of its fixed-cache identity.
 pub(super) const RECURSIVE_FRONTEND_ID: &str =
-  "d36e698a9c2bfc0ff9a76e637d4043284cfe91aceabb7be13708981dff315065";
+  "1c38edeea49517e461d6d65935f5acfe18aed09a78b52ab30fe5ddcb26d090e3";
 
 #[cfg(test)]
 const PLONK_VK: &[u8] =
@@ -67,7 +67,7 @@ const PLONK_VK_SHA256: &str =
 /// KZG transcript seed).
 #[cfg(all(test, feature = "plonk"))]
 pub(super) const FINAL_SCHEMA_SHA256: &str =
-  "94243d13db366cb0c081290902b0269bf12662bb8dda59d39ebc1986ddd2ce23";
+  "87b42615e3c094fc350ec7855ff906bfb0aaef3c6a3b9cbf92e69bb5076be110";
 
 /// Archived legacy Groth16 development verifying key.
 #[cfg(test)]

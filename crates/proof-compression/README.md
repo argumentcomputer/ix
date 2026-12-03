@@ -94,7 +94,7 @@ normalize the formal aggregate root (an `IXAGGR2` proof) using the versioned
 default layout covers `Nat.add_comm`, `Init+Std`, and full `Mathlib` 4.34.1
 roots with one more doubling of every circuit (`--headroom 1`). Its root
 verifier is the formal Protocol `v6` aggregation key, BLAKE3
-`900a7d9c72f0f50af3cd6e7b6049a08b2ad6511e2ae06a3b139d0abf0a236378`.
+`5e7e50a2332f5c992863cac44263f265455e97b52e4df7647b460e6f8e73d000`.
 The default rejects another backend key, and normalization rejects executions
 that exceed the fixed bounds before allocating traces. A larger supported
 layout is a new release; `ix compress layout` derives one when a release is
