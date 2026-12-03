@@ -312,8 +312,73 @@ for every `ProgramLink`, i.e. the aggregation and verifier programs (`consumerOf
 The runnable checks are evaluated by compiled Lean, which is in the trusted base. No step
 assumes one arity per tag of the key. The outer lowering (`OuterConsumer.lean`) calls the same
 two lemmas, with no batch messages and an unsegmented ROM, and takes its root facts from
-`rootChecksOfB` of the verifier's certificate; the hiding (zero-knowledge) outer proof shape is
-outside CertiFRI's base-field statement and so outside this chain.
+`rootChecksOfB` of the verifier's certificate.
+
+**The hiding outer hop.** Its STARK statement is CertiFRI's
+`OneShardStatementHoldsFieldPlainFixedBaseZk` (`Exec/Stark/PlainBaseZk.lean:250`), the
+conclusion of `verifyCompactZkBytes_soundness_v6zk_imported_plain_field_base_preset_sq_checked`
+(`P3/ZkKeyChecksCompact.lean:113`), which Ix restates as `OuterZkSoundImported` and uses in
+`outerVerify_zk_sound` (`Ix/Cert/MultiStark/OuterZkSound.lean:29`, `:68`). Covered by CertiFRI:
+one header; a tuple `V` of base-field polynomials of degree at most `2^(k+1)` (the coefficients
+beyond `2^k` are the hiding randomness); base-field tables `t i` equal to `V`'s stage-1
+coordinates on the trace domain (`StageOneTablesZk`, `:197`), with the fixed traces as fixed
+columns (`FixedTablesZk`, `:213`) and every zero vanishing in `ZMod p` on `tableRowZk`, which has
+the same fields as `tableRow`; and `Balanced` of the claims, the batch messages and the lookup
+messages of `V`'s stage-1 projection evaluated on the trace domain (`FieldWitnessZk`,
+`Exec/Stark/StatementFieldZk.lean:330`), so the blinding coefficients do not enter the
+messages. Whatever the hiding verifier publishes about the lookup sums is consumed inside
+CertiFRI; the conclusion has the same `Balanced` as the non-hiding one, and
+`FieldWitnessZk.balanced` (`:502`, through `batchItemsJ_oneShardTuple`,
+`Exec/Stark/OneShardStatement.lean:212`) restates it on the batch-indexed family
+`oneShardTuple`. Steps 2 to 5 therefore apply to its content unchanged:
+`trimmed_ledger_zero_of_balanced` takes any `Balanced` list, and the memo lemma
+(`lowerFullSystem_satisfied_implies_checkMemo_sharded`) takes `LoweredSystemSatisfiedSharded`.
+Not covered: `loweredSystemSatisfiedSharded_of_fieldPlainBase` takes
+`BatchStatementHoldsFieldPlainBase`, whose degree conjunct (`≤ 2^k`) a hiding tuple does not
+meet and whose tables are indexed by `(shard, header, (circuit, position))` rather than by
+`Fin (activeIndices hdr.active).length`. No Ix lemma consumes the hiding statement beyond
+`outerVerify_zk_sound`. The missing lemma, in `Ix.Cert.IxVMBridge` with the variables of
+`Adapt.lean`:
+
+```lean
+theorem loweredSystemSatisfiedSharded_of_fieldPlainFixedBaseZk
+    {sys : CertiFri.Stark.System Goldilocks Digest} {T : FixedTrace Goldilocks}
+    {B : BatchBounds} {pre : BatchPreamble Goldilocks Digest}
+    {source : Aiur.Circuit.System Fp} {id : String → Except String Nat}
+    (callableId : String → Nat) (plan : Grouping.Plan source id)
+    (fixedMaps : List FixedMapMeta) (romWidths : List Nat)
+    (logBlowup : Nat) (segmented : Bool) (extDegree : Nat) (romLayout : RomLayout)
+    (root : Aiur.Circuit.Message Fp)
+    (hsem : KeyGraphSem sys (lowerFullSystem callableId plan fixedMaps romWidths logBlowup
+      segmented extDegree romLayout))
+    (hfix : FixedTableSem sys T source callableId (lowerPlanFunctionsOrdered callableId plan).length
+      (lowerFixedTables (F := Fp) fixedMaps logBlowup))
+    (hheights : ∀ q ∈ shardPairs pre, (sys.circuits.getD q.2.2.1 default).preprocessedHeight = 0 ∨
+       2 ^ q.2.1.logDegrees.getD q.2.2.2 0 = (sys.circuits.getD q.2.2.1 default).preprocessedHeight)
+    (htwo : ∀ q ∈ shardPairs pre,
+      q.2.1.logDegrees.getD q.2.2.2 0 ≤ TwoAdicOps.twoAdicity (F := Goldilocks))
+    {claim : List Fp} (hclaims : batchClaimsFp pre = [claim])
+    (htrim : trimZeros claim = trimZeros (encode callableId root))
+    (henables : ∀ c ∈ allChips plan, checkChipEnables c = true)
+    (hboundary : ∀ t, msgLedger pre t ≠ 0 → t.head? = some (memsegTag : Fp))
+    (h : OneShardStatementHoldsFieldPlainFixedBaseZk GoldilocksExt3.starkModel sys T
+      Goldilocks.toZMod B pre) :
+    ∃ t, LoweredSystemSatisfiedSharded callableId plan fixedMaps romWidths logBlowup segmented
+      extDegree romLayout root (msgLedger pre)
+      (shardTraces sys pre t (lowerFullSystem callableId plan fixedMaps romWidths logBlowup
+        segmented extDegree romLayout).length)
+```
+
+Its proof is the body of `loweredSystemSatisfiedSharded_of_fieldPlainBase`, which uses only
+`Balanced` and the three table facts (not the degree bound), at
+`t' q = if h : q.2.2.2 < (activeIndices hdr.active).length then t ⟨q.2.2.2, h⟩ else 0` and
+`w = fun h p => projTuple1 _ (oneShardTuple sys hdr V h p)`, with balance from
+`FieldWitnessZk.balanced`. Two further obligations are the outer agent's: `KeyGraphSem` and
+`FixedTableSem` for the hiding key's system (its lowering sets the tables' lookup group size to 1
+and retunes the quotient degree; that these leave the lowered constraints and lookup messages
+unchanged is not yet proved), and an `OuterZkConsumer` that
+replaces the call in `OuterConsumer.lean`. Until then the hiding outer hop ends at CertiFRI's
+statement about the outer system: it gives no source execution.
 
 ## 6c. One aggregation step under the recursive-composition assumption (the headline)
 
