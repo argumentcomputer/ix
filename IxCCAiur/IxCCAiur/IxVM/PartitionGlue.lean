@@ -2061,15 +2061,24 @@ private theorem collectOwnedSetEnvStoreFuel_target {s : Store} {rt : WRoleTable}
                           recordLoadedConst_lookup_self _ hdC,
                           fun _ h => recordLoadedConst_lookup_mono _ (st := { st with blobs := blobs' }) h⟩
                     obtain ⟨hP1, hdC1, hAddr1, hMono1⟩ := hLoad _
-                    have hEvA := loadEvProofsStore_authPred (s := s) (rt := rt) (evProofAddrsForDivMod rt addr) _ hP1
-                    have hEvM := loadEvProofsStore_mono s rt (evProofAddrsForDivMod rt addr) _
+                    have hEvBoth : ∀ (st1 : LoadedEnv),
+                        ConstTrieAuthPred s (fun a => a ≠ target) st1.consts →
+                        let r := loadEvProofsStore s rt (evProofAddrsForDivMod rt addr) st1
+                        ConstTrieAuthPred s (fun a => a ≠ target) r.st.consts ∧
+                        (ConstTrieDepthLe 6 st1.consts → ConstTrieDepthLe 6 r.st.consts) ∧
+                        (∀ a, (constTrieLookup st1.consts a).isSome = true →
+                          (constTrieLookup r.st.consts a).isSome = true) := fun st1 hP1' =>
+                      let hA := loadEvProofsStore_authPred (s := s) (rt := rt) (evProofAddrsForDivMod rt addr) st1 hP1'
+                      let hM := loadEvProofsStore_mono s rt (evProofAddrsForDivMod rt addr) st1
+                      ⟨hA.1, hM.1, hM.2⟩
+                    obtain ⟨hEvA1, hEvM1, hEvM2⟩ := hEvBoth _ hP1
                     cases hevOk : (loadEvProofsStore s rt (evProofAddrsForDivMod rt addr) _).ok with
                     | false => rw [hevOk] at h; exact nomatch h
                     | true =>
                       rw [hevOk] at h; dsimp only at h
                       have hCanEv : addrSetContains asmSet target = false ∨
                           (constTrieLookup (loadEvProofsStore s rt (evProofAddrsForDivMod rt addr) _).st.consts target).isSome = true :=
-                        hCan.imp_right (fun hs => hEvM.2 target (hMono1 target hs))
+                        hCan.imp_right (fun hs => hEvM2 target (hMono1 target hs))
                       split at h
                       · exact nomatch h
                       · rename_i st2 hPre2
@@ -2081,11 +2090,11 @@ private theorem collectOwnedSetEnvStoreFuel_target {s : Store} {rt : WRoleTable}
                               (constTrieLookup st2.consts x).isSome = true) := by
                           split at hPre2
                           · cases hPre2
-                            exact ⟨hEvA.1, hEvM.1 hdC1, hEvM.2 addr hAddr1,
-                              fun x hx => hEvM.2 x (hMono1 x hx)⟩
-                          · obtain ⟨hP2, hd2, hM2⟩ := preloadIndRefsStore_target cDeps _ st2 hEvA.1 (hEvM.1 hdC1) hCanEv hPre2
-                            exact ⟨hP2, hd2, hM2 addr (hEvM.2 addr hAddr1),
-                              fun x hx => hM2 x (hEvM.2 x (hMono1 x hx))⟩
+                            exact ⟨hEvA1, hEvM1 hdC1, hEvM2 addr hAddr1,
+                              fun x hx => hEvM2 x (hMono1 x hx)⟩
+                          · obtain ⟨hP2, hd2, hM2⟩ := preloadIndRefsStore_target cDeps _ st2 hEvA1 (hEvM1 hdC1) hCanEv hPre2
+                            exact ⟨hP2, hd2, hM2 addr (hEvM2 addr hAddr1),
+                              fun x hx => hM2 x (hEvM2 x (hMono1 x hx))⟩
                         obtain ⟨hP2, hdC2, hAddr2, hMono2⟩ := hSt2
                         have hCan2 : addrSetContains asmSet target = false ∨
                             (constTrieLookup st2.consts target).isSome = true :=
@@ -2933,9 +2942,9 @@ private theorem collectStoreFuel_both_invs {s : Store} {rt : WRoleTable}
                       cases hLd
                       split at hParsed
                       · cases hev : isEvProofAddr rt addr with
-                        | true => rw [hev] at hParsed; exact ⟨cBytes, pc0, rfl, rfl, Or.inl hParsed⟩
-                        | false => rw [hev] at hParsed; exact ⟨cBytes, pc0, rfl, rfl, Or.inr ⟨trivial, hParsed⟩⟩
-                      · exact ⟨cBytes, pc0, rfl, rfl, Or.inl hParsed⟩
+                        | true => rw [hev] at hParsed; exact ⟨cBytes, pc, rfl, rfl, Or.inl hParsed⟩
+                        | false => rw [hev] at hParsed; exact ⟨cBytes, pc, rfl, rfl, Or.inr ⟨trivial, hParsed⟩⟩
+                      · exact ⟨cBytes, pc, rfl, rfl, Or.inl hParsed⟩
               let visiting' := addrSetInsert visiting addr
               have hdV' : AddrTrieDepthLe 6 visiting' := addrSetInsert_depthLe hdV addr
               split at h
@@ -2949,7 +2958,7 @@ private theorem collectStoreFuel_both_invs {s : Store} {rt : WRoleTable}
                   have hExInv' : TargetExitInv target step.nextTodo visiting' := by
                     refine ⟨fun b hm => ?_, fun ⟨h1, h2⟩ => ?_⟩
                     · rcases hExOnly target b hm with ⟨rfl, _⟩ | hOld
-                      · exact addrSetContains_insert_self hdV addr
+                      · exact addrSetContains_insert_self hdV target
                       · exact addrSetContains_insert_mono hdV (hExInvDrop.1 b hOld)
                     · rcases hExOnly target false h1 with ⟨_, hft⟩ | h1Old
                       · exact nomatch hft
@@ -3011,7 +3020,7 @@ private theorem collectStoreFuel_both_invs {s : Store} {rt : WRoleTable}
                   have hExInv' : TargetExitInv target step.nextTodo visiting' := by
                     refine ⟨fun b hm => ?_, fun ⟨h1, h2⟩ => ?_⟩
                     · rcases hExOnly target b hm with ⟨rfl, _⟩ | hOld
-                      · exact addrSetContains_insert_self hdV addr
+                      · exact addrSetContains_insert_self hdV target
                       · exact addrSetContains_insert_mono hdV (hExInvDrop.1 b hOld)
                     · rcases hExOnly target true h2 with ⟨_, htf⟩ | h2Old
                       · exact nomatch htf
@@ -3043,19 +3052,19 @@ private theorem collectStoreFuel_both_invs {s : Store} {rt : WRoleTable}
                                   cases hev : isEvProofAddr rt addr with
                                   | true =>
                                     rw [hev] at hParsed
-                                    exact ⟨cBytes, pc0, rfl, rfl, Or.inl hParsed⟩
+                                    exact ⟨cBytes, pc, rfl, rfl, Or.inl hParsed⟩
                                   | false =>
                                     rw [hev] at hParsed
-                                    have hNotTO : ∀ d, pc0.c.info = .defn d → d.kind = .defn := by
+                                    have hNotTO : ∀ d, pc.c.info = .defn d → d.kind = .defn := by
                                       intro d hDef
                                       rw [hA0] at hIsAsm
                                       dsimp only at hIsAsm
                                       rw [hDef] at hIsAsm
                                       dsimp only [ownerInAdvice] at hIsAsm
                                       exact nomatch hIsAsm
-                                    exact ⟨cBytes, pc0, rfl, rfl,
+                                    exact ⟨cBytes, pc, rfl, rfl,
                                       Or.inl (parseWConstantAssumedWithRefs_of_not_thmOpaq hParsed hNotTO)⟩
-                                · exact ⟨cBytes, pc0, rfl, rfl, Or.inl hParsed⟩
+                                · exact ⟨cBytes, pc, rfl, rfl, Or.inl hParsed⟩
                         · obtain ⟨raw, pc', hrc, hc, hp⟩ := hSelfBoth
                           rcases hp with h1 | ⟨_, h2⟩
                           · exact ⟨raw, pc', hrc, hc, Or.inl h1⟩
