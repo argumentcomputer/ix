@@ -71,6 +71,7 @@ structure Options where
   certifiedBuild : Bool := false
   certifiedLink : Bool := false
   paramsEntry : Bool := false
+  certifiedWordPrimsOnly : Bool := false
   maxDegree : Option Nat := none
   dropIntrinsics : List String := []
   autoVectorize : Bool := false
@@ -95,14 +96,14 @@ def Options.compression (o : Options) : Driver.CompressionOptions :=
 def usage : String :=
   "usage: ixcc-aiur CLOSURE.ixe [--equations EQUATIONS.json | EQUATIONS.json] \
 [--preset ixvm] [--root NAME|ADDR|NAME=ADDR] [--args N,N,...] [-o PACKAGE.ixa] [--advice-out ADVICE.ixa] \
-[--exec] [--typed] [--inline-fuse] [--partial-eval] [--partial-eval-targeted] [--no-partial-eval] [--field-lower] \
+[--exec] [--typed] [--inline-fuse] [--no-inline-fuse] [--partial-eval] [--partial-eval-targeted] [--no-partial-eval] [--field-lower] \
 [--field goldilocks|bn254|bls12-381] [--degree-budget] [--log-blowup N] \
 [--enable-guesses] [--skip-aiur-eval] [--skip-shape-check] [--auto-group] [--auto-group-max-members N] [--group-plan PLAN.json] [--schedule SCHEDULE.json] \
 [--auto-vectorize] [--vec-slot-mode pinned|streamed-zeros|streamed] [--vec-max-width N] [--vec-max-lanes N] [--vec-max-total-width N] [--vec-max-slots N] [--vec-min-rows N] [--vec-ungroup-narrow] [--vec-profile FILE] [--vectorize-plan FILE] [--vec-out FILE] \
 [--entry-name NAME] [--assert-ok] [--emulate-goldilocks] [--link-blake3] [--witness-io] \
 [--max-ixe-bytes N] [--max-back-work N] [--anf-inline-size N] [--anf-inline-rounds N] [--anf-max-specs N] \
 [--no-fuel-erase] [--fuel-erase-min N] [--no-dead-field-erase] [--no-const-fold] [--no-embedded-meta] [--no-inline] [--front-noinline] [--no-front-noinline] [--pair-table] [--stats] \
-[--certified-compile] [--certified-build] [--certified-link] [--params-entry] [--max-degree N] [--drop-intrinsics PREFIX,PREFIX,...]"
+[--certified-compile] [--certified-build] [--certified-link] [--certified-word-prims] [--no-certified-word-prims] [--params-entry] [--max-degree N] [--drop-intrinsics PREFIX,PREFIX,...]"
 
 def parseVecSlotMode? : String → Option Aiur.Optimized.Vectorize.VectorizeSlotMode
   | "pinned" => some .pinned
@@ -123,7 +124,7 @@ def applyPreset (name : String) (o : Options) : Except String Options :=
     .ok {
       o with
       typed := true
-      inlineFuse := true
+      inlineFuse := !o.certifiedBuild
       degreeBudget := true
       certifiedCompile := true
       linkBlake3 := true
@@ -151,6 +152,7 @@ def parse : List String → Options → Except String Options
   | "--exec" :: rest, o => parse rest { o with execPackage := true }
   | "--typed" :: rest, o => parse rest { o with typed := true }
   | "--inline-fuse" :: rest, o => parse rest { o with inlineFuse := true }
+  | "--no-inline-fuse" :: rest, o => parse rest { o with inlineFuse := false }
   | "--partial-eval" :: rest, o => parse rest { o with partialEval := true, partialEvalTargeted := false }
   | "--partial-eval-targeted" :: rest, o => parse rest { o with partialEval := true, partialEvalTargeted := true }
   | "--no-partial-eval" :: rest, o => parse rest { o with partialEval := false, partialEvalTargeted := false }
@@ -222,8 +224,18 @@ def parse : List String → Options → Except String Options
   | "--no-embedded-meta" :: rest, o => parse rest { o with embeddedMeta := false }
   | "--certified-compile" :: rest, o => parse rest { o with certifiedCompile := true }
   | "--certified-build" :: rest, o =>
-    parse rest { o with certifiedBuild := true, certifiedCompile := true, certifiedLink := true, constFold := false }
+    parse rest {
+      o with
+      certifiedBuild := true
+      certifiedCompile := true
+      certifiedLink := true
+      constFold := false
+      inlineFuse := false
+      certifiedWordPrimsOnly := true
+    }
   | "--certified-link" :: rest, o => parse rest { o with certifiedLink := true }
+  | "--certified-word-prims" :: rest, o => parse rest { o with certifiedWordPrimsOnly := true }
+  | "--no-certified-word-prims" :: rest, o => parse rest { o with certifiedWordPrimsOnly := false }
   | "--params-entry" :: rest, o => parse rest { o with paramsEntry := true, typed := true }
   | "--max-degree" :: nStr :: rest, o =>
     match nStr.toNat? with
@@ -658,16 +670,17 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
     refuses changed bodies and a changed table {world.refuses}"
   unless world.failing.isEmpty do
     IO.println s!"world: lowered functions that differ from the prepared source: {world.failing}"
-  let certRep? : Option CertifiedBuild.CertifiedChecksReport :=
+  let certRep? : Option CertifiedBuild.CertifiedCutoverReport :=
     if o.certifiedBuild || o.witnessIO || o.linkBlake3 || o.paramsEntry then
-      some (CertifiedBuild.evaluateCertifiedChecks linked o.fuelEraseMin o.inlineFuse 0)
+      some (CertifiedBuild.evaluateCertifiedCutoverChecks linked o.fuelEraseMin o.inlineFuse 0 (some front))
     else none
-  if let some cr := certRep? then
-    IO.println s!"certified-checks: mandatoryOk={cr.mandatoryOk}, noConstFold={cr.noConstFold} \
+  if let some cut := certRep? then
+    let cr := cut.base
+    IO.println s!"certified-checks: mandatoryOk={cut.mandatoryOk}, noConstFold={cr.noConstFold} \
       (changed={cr.constFoldChangedCount}), fuelErase={cr.fuelEraseOk}, \
       deadFieldErase={cr.deadFieldEraseOk}, checkClone={cr.polyCloneOk}, \
       checkSplit={cr.splitProgramOk}, bigCore={cr.bigCoreOk}, \
-      typedWorld={cr.typedWorldFinalOk} (raw={cr.rawTypedWorldOk}), \
+      typedWorld={cr.typedWorldFinalOk} (raw={cr.rawTypedWorldOk}, unfusedBig={cut.unfusedBigLoweredWorldOk}), \
       runTierEq={cr.runTierEqOk}, runSub={cr.runSubOk}, \
       kernelPrimWorld={cr.kernelPrimWorldOk}, emptyBindings={cr.emptyBindingsOk}, \
       p4Root={cr.p4RootOk}, skipNonProg={cr.skipNonProgOk}, skipNonIxVMIO={cr.skipNonIxVMIOOk}, \
@@ -678,7 +691,8 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
       noDollarMaps={cr.noDollarMapsOk}, libNoProgCalls(strict={cr.libNoProgCallsStrictOk}, \
       exceptWrapper={cr.libNoProgCallsExceptWrapperOk}), \
       helpersSelfContained={cr.helpersSelfContainedOk}, \
-      paramsEntry(active={cr.paramsEntryActive},matches={cr.paramsDescMatchesOk},clean={cr.paramsBigRepCleanOk},fnsOrReaders={cr.paramsFnsOrReadersOk})"
+      paramsEntry(active={cr.paramsEntryActive},matches={cr.paramsDescMatchesOk},clean={cr.paramsBigRepCleanOk},fnsOrReaders={cr.paramsFnsOrReadersOk},entryFn={cut.paramsEntryFnOk},alias={cut.paramsAliasOk}), \
+      h3PureVerify(firEq={cut.frontFirMatchesInputOk},cids={cut.frontPureVerifyCIdsFound},arity9={cut.frontPureVerifyArityOk},frontCtors={cut.frontPureVerifyCtorsOk},frontDesc={cut.frontPureVerifyDescOk},p4Ctors={cut.frontPureVerifyP4Ok})"
     IO.println s!"linker-trace: certifiedLink={cr.certifiedLinkMode}, \
       byteListElim={cr.byteListElimFired}, opaqueContainerElim={cr.opaqueContainerElimFired}, \
       linkedBindings={cr.totalLinkedBindings} (canInline={cr.inlinedBindingsCount}), \
@@ -693,10 +707,18 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
         let lpRun := linked.loweredPreFuse?.getD linked.lowered
         let missing := LinkPasses.missingUnboundFns lpOrig lpRun linked.boundFunIds
         IO.println s!"runSub-diag: missing unbound fns ({missing.length}): {missing.take 16}"
-    unless cr.mandatoryOk do
-      IO.println s!"certified-checks: failed mandatory checks: {cr.failedMandatory}"
+    if !o.inlineFuse && !cut.unfusedBigLoweredWorldOk then
+      if let some lpRaw := linked.loweredRaw? then
+        let s := linked.prepared.environment.source
+        let bad := lpRaw.program.functions.filter fun g =>
+          LinkPasses.isUnboundFnNameB linked.boundFunIds g.name && !World.checkFunction s g
+        IO.println s!"unfusedBig-diag: tierOk={InlineFuseDriverBridge.checkTypedTier s lpRaw.tier}, \
+          kpOk={linked.bigNatPlan.isEmpty || KernelPrimSpec.checkKernelPrimWorld s}, \
+          failingUnboundFns ({bad.length}): {(bad.map (·.name)).take 16}"
+    unless cut.mandatoryOk do
+      IO.println s!"certified-checks: failed mandatory checks: {cut.failedMandatory}"
       if o.certifiedBuild then
-        IO.eprintln s!"ixcc-aiur: --certified-build failed closed on: {cr.failedMandatory}; no package written"
+        IO.eprintln s!"ixcc-aiur: --certified-build failed closed on: {cut.failedMandatory}; no package written"
         return 1
   let arity := match o.args with
     | some ns => ns.length
@@ -825,10 +847,15 @@ def run (o : Options) : IO UInt32 := do
       match embedded? with
       | some (embSched, _) => pure (embSched, true)
       | none => pure (({} : Schedule.CircuitSchedule), false)
-  let (baseSched, droppedIntrinsics) := Driver.dropIntrinsics o.dropIntrinsics baseSched
-  unless o.dropIntrinsics.isEmpty do
-    IO.println s!"drop-intrinsics: removed {droppedIntrinsics.length} binding(s) with prefix \
-      {o.dropIntrinsics}: {droppedIntrinsics}"
+  let effectiveDropIntrinsics : List String :=
+    if o.certifiedLink || o.certifiedBuild then
+      (o.dropIntrinsics ++ Driver.uncertifiedTypeErasureIntrinsics).eraseDups
+    else o.dropIntrinsics
+  let (baseSched, droppedIntrinsics) := Driver.dropIntrinsics effectiveDropIntrinsics baseSched
+  unless effectiveDropIntrinsics.isEmpty do
+    if !droppedIntrinsics.isEmpty || !o.dropIntrinsics.isEmpty then
+      IO.println s!"drop-intrinsics: removed {droppedIntrinsics.length} binding(s) with prefix \
+        {effectiveDropIntrinsics}: {droppedIntrinsics}"
   let embeddedGuesses : List Src.Proposal := match embedded? with
     | some (_, gs) => gs
     | none => []
@@ -863,6 +890,8 @@ def run (o : Options) : IO UInt32 := do
       let f ← if o.enableGuesses then
         IO.ofExcept (Driver.frontWithGuesses bytes json o.root.toList limits noInlineAddrs frontOpts
           embeddedGuesses.toArray)
+      else if o.certifiedWordPrimsOnly then
+        IO.ofExcept (Driver.frontCertified bytes json o.root.toList noInlineAddrs limits frontOpts)
       else
         IO.ofExcept (Driver.front bytes json o.root.toList noInlineAddrs limits frontOpts)
       pure (f, some text.toUTF8)
@@ -870,6 +899,8 @@ def run (o : Options) : IO UInt32 := do
       let f ← if !embeddedGuesses.isEmpty then
         IO.ofExcept (Driver.frontAutoWithGuesses bytes embeddedGuesses.toArray o.root.toList limits
           noInlineAddrs frontOpts)
+      else if o.certifiedWordPrimsOnly then
+        IO.ofExcept (Driver.frontAutoCertified bytes o.root.toList limits noInlineAddrs frontOpts)
       else
         IO.ofExcept (Driver.frontAuto bytes o.root.toList limits noInlineAddrs frontOpts)
       pure (f, none)

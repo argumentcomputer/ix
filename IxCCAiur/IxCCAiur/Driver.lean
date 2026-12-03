@@ -5825,4 +5825,146 @@ def typedAiurRunWithAdvice (P : Fir.Program) (l : TypedLinked)
       typedReadbackBigP P l.lowered.cert feat l.bigNatPlan heap 10000 topRep value
   return (value, obs)
 
+/-! ## S6 Certified Cutover Helpers (`--certified-build` + `--params-entry`) -/
+
+/-- Intrinsic prefixes incompatible with `--certified-link` / `--certified-build` (where
+whole-program `ByteList → Bytes::Stream` and opaque-container `&D<id> → &ContainerPrim::*`
+type erasure are disabled to preserve `hRunSub` and `hRunTier`):
+- `ixvm.bytes.{digest_to_stream,prepend_digest,addr_to_stream,u64_to_stream,u64_from_stream}`
+  require post-erasure `Bytes::Stream` signatures and fail closed without erasure;
+- `ixvm.map.*` and `ixvm.table.idx16_*` require whole-program opaque-container type rewriting;
+- `ixvm.codec.*` would incur `O(N²)` per-token `DataByteList ↔ Bytes::Stream` round-trips
+  without `ByteList → Bytes::Stream` erasure, whereas pure Lean `Wire`/`IxonWire` codec bodies
+  lower natively on `D<bytes>` in `O(1)` per byte with zero extra intrinsic obligations.
+
+Retains all certified `DataByteList`- and `DigestWords`-compatible intrinsics
+(`blake3.hash`, `blake3.hash_words`, `blake3.hash_leaf33`, `blake3.hash_node65`,
+`ixvm.bytes.digest_words_eq`, `ixvm.bytes.byte_crumbs4`, and `ixvm.prim.*`). -/
+def uncertifiedTypeErasureIntrinsics : List String :=
+  [ "ixvm.bytes.digest_to_stream"
+  , "ixvm.bytes.prepend_digest"
+  , "ixvm.bytes.addr_to_stream"
+  , "ixvm.bytes.bytes_eq_8"
+  , "ixvm.bytes.u64_to_le"
+  , "ixvm.bytes.u64_from_le"
+  , "ixvm.bytes.u64_to_stream"
+  , "ixvm.bytes.u64_from_stream"
+  , "ixvm.map."
+  , "ixvm.table.idx16_"
+  , "ixvm.codec." ]
+
+/-- Retain only `.word` proposals inside the `BigNatWholeProof.bigAllowedPrim` `UInt8` fragment
+(`ofNat`, `toNat`, `land`, `lor`, `xor`) and drop `.array`/`.limb` proposals, preserving all
+`.eqn`/`.csimp`/`.lazy`/`.inline`/`.case`/`.guess` proposals unchanged. Non-`w8` word ops
+(`UInt32`/`UInt64`, e.g. inside `Blake3.Pure.hash`) therefore compile from their pure Lean
+`Nat` kernel bodies so `(TypedRep.scanFeatures P).usesW32 = false` and `bigCoreProgram = true`,
+while `blake3.hash_words` binds `blake3PureWords` to the verified `Blake3` chip. -/
+def filterCertifiedProposals (pins : Src.Pinned.Pins) (proposals : Array Src.Proposal) :
+    Array Src.Proposal :=
+  proposals.filter fun pr =>
+    match pr.kind with
+    | .word =>
+      match Src.Pinned.wordAt? pins pr.subject with
+      | some (.w8, .ofNat) | some (.w8, .toNat)
+      | some (.w8, .land) | some (.w8, .lor) | some (.w8, .xor) => true
+      | _ => false
+    | .array | .limb => false
+    | _ => true
+
+/-- Certified twin of `Driver.front`: ingests `Src.Program` from the exact unfiltered `hints`
+(preserving bit-for-bit CId parity with `Translate.frontDriver` / `IxccAll.manifest`), then
+filters table proposals via `filterCertifiedProposals` before `Recheck.runFir` so `Fir` stays
+strictly inside `BigNatWholeProof.bigAllowedPrim`. -/
+def frontCertified (bytes : ByteArray) (equations : Lean.Json) (roots : List String)
+    (noInlineAddrs : List Ixon.Address := [])
+    (limits : Ix.Kernel.Admission.Limits := admissionLimitsFor defaultMaxIxeBytes)
+    (opts : FrontOptions := {}) : Except String Front := do
+  let env ← (Ixon.V3.decodeAnonymousEnv bytes opts.maxIxeBytes opts.maxIxeEntries opts.maxObjectBytes).mapError fun m =>
+    s!"ingress: decode: {m}"
+  let sidecar ← parseHintsForEnv env equations
+  let chosen : Array (Ixon.Address × Option String) ←
+    if !sidecar.roots.isEmpty then
+      if roots.isEmpty then pure sidecar.roots
+      else
+        match Recheck.selectRoots sidecar.roots roots with
+        | .ok sel => pure sel
+        | .error _ =>
+          (Src.AutoHints.resolveRoots env roots).mapError fun m => s!"cli: cli.root: {m}"
+    else
+      (Src.AutoHints.resolveRoots env roots).mapError fun m => s!"cli: cli.root: {m}"
+  if chosen.isEmpty then
+    throw "ingress: roots: the sidecar names no root"
+  let acc ← (Src.KernelFront.accept env limits).mapError fun r =>
+    s!"ingress: kernel: {r.report}"
+  let () ← (Src.KernelFront.defaultModeCheck acc).mapError fun r =>
+    s!"ingress: mode-check: {r.report}"
+  let pins := Src.KernelFront.pinsOfTable acc.table
+  let proposals := appendInlineProposals sidecar.proposals opts.inlineAddrs
+  let seedHints : Src.Hints := { roots := chosen, proposals }
+  let records ← (Src.Ingress.reach env (Src.Ingress.Seeds.of seedHints pins) opts.maxObjectBytes opts.maxSharing).mapError fun m =>
+    s!"ingress: decode: {m}"
+  let p ← (Src.Ingress.readConsts env records (chosen.map (·.1))).mapError fun m =>
+    s!"ingress: ingress: {m}"
+  let p := { p with known := { pins } }
+  let p := { p with known := Src.Pinned.known p }
+  let rd ← (Src.KernelFront.Reading.build acc p).mapError fun m =>
+    s!"ingress: faithful: {m}"
+  let names := chosen.toList.zipIdx.map fun ((_, n), i) => n.getD s!"root{i}"
+  let certHints : Src.Hints :=
+    { roots := chosen, proposals := filterCertifiedProposals pins proposals }
+  let input : Recheck.Input :=
+    { env, hints := certHints, program := p, names, kernel := { acc, rd, fe := Ix.Kernel.mkFEnv acc.env } }
+  frontOfInput input noInlineAddrs opts
+
+/-- Certified twin of `Driver.frontAuto`: ingests `Src.Program` from unfiltered auto-discovered
+proposals (preserving exact CId parity with `frontAuto`), then filters table proposals via
+`filterCertifiedProposals` before `Recheck.runFir`. -/
+def frontAutoCertified (bytes : ByteArray) (roots : List String := [])
+    (limits : Ix.Kernel.Admission.Limits := admissionLimitsFor defaultMaxIxeBytes)
+    (noInlineAddrs : List Ixon.Address := [])
+    (opts : FrontOptions := {}) : Except String Front := do
+  let env ← (Ixon.V3.decodeAnonymousEnv bytes opts.maxIxeBytes opts.maxIxeEntries opts.maxObjectBytes).mapError fun m =>
+    s!"ingress: decode: {m}"
+  let chosen ← (Src.AutoHints.resolveRoots env roots).mapError fun m => s!"cli: cli.root: {m}"
+  let acc ← (Src.KernelFront.accept env limits).mapError fun r =>
+    s!"ingress: kernel: {r.report}"
+  let () ← (Src.KernelFront.defaultModeCheck acc).mapError fun r =>
+    s!"ingress: mode-check: {r.report}"
+  let pins := Src.KernelFront.pinsOfTable acc.table
+  let names := chosen.toList.zipIdx.map fun ((_, n), i) => n.getD s!"root{i}"
+  let namedRoots := chosen.zipIdx.map fun ((a, n), i) => (a, some (n.getD s!"root{i}"))
+  let baseProposals := Src.AutoHints.discover env pins
+  let proposals :=
+    if opts.inlineAddrs.isEmpty then baseProposals
+    else appendInlineProposals baseProposals opts.inlineAddrs
+  let seedHints : Src.Hints := { roots := namedRoots, proposals }
+  let records ← (Src.Ingress.reach env (Src.Ingress.Seeds.of seedHints pins) opts.maxObjectBytes opts.maxSharing).mapError fun m =>
+    s!"ingress: decode: {m}"
+  let p ← (Src.Ingress.readConsts env records (namedRoots.map (·.1))).mapError fun m =>
+    s!"ingress: ingress: {m}"
+  let p := { p with known := { pins } }
+  let p := { p with known := Src.Pinned.known p }
+  let rd ← (Src.KernelFront.Reading.build acc p).mapError fun m =>
+    s!"ingress: faithful: {m}"
+  let certHints : Src.Hints :=
+    { roots := namedRoots, proposals := filterCertifiedProposals pins proposals }
+  let input : Recheck.Input :=
+    { env, hints := certHints, program := p, names, kernel := { acc, rd, fe := Ix.Kernel.mkFEnv acc.env } }
+  frontOfInput input noInlineAddrs opts
+
+/-- Certified convenience wrapper around `Driver.linkTyped`: automatically strips
+`uncertifiedTypeErasureIntrinsics` from `sched` and enforces `constFold := false`,
+`certifiedLink := true`, `partialEval := false`, and `fieldLower := false`. -/
+def linkTypedCertified (src : Src.Program) (P : Fir.Program) (i : Nat)
+    (sched : Schedule.CircuitSchedule := {})
+    (inlineFuse : Bool := false)
+    (compression : CompressionOptions := {})
+    (fuelErase : Bool := true)
+    (fuelEraseMin : Nat := FuelErase.depthRowBound)
+    (deadFieldErase : Bool := true)
+    (paramsEntry : Bool := true) : Except String TypedLinked :=
+  let (schedCert, _) := dropIntrinsics uncertifiedTypeErasureIntrinsics sched
+  linkTyped src P i schedCert inlineFuse false false compression
+    fuelErase fuelEraseMin deadFieldErase false false true paramsEntry
+
 end IxCC.AiurBackend.Driver

@@ -159,6 +159,31 @@ attribute [circuit_noinline]
   IxCCAiur.IxVM.loadRoleTableStore
   IxCCAiur.IxVM.collectStoreFuel
   IxCCAiur.IxVM.collectOwnedSetEnvStoreFuel
+  IxCCAiur.IxVM.blobTrieOfList
+  IxCCAiur.IxVM.addrNatTrieOfList
+  IxCCAiur.IxVM.loadBlobsStore
+  IxCCAiur.IxVM.loadOneEvConstStore
+  IxCCAiur.IxVM.loadEvProofsStore
+  IxCCAiur.IxVM.loadModelAdviceStore
+  IxCCAiur.IxVM.preloadIndRefsStore
+  IxCCAiur.IxVM.loadBlockCachedStore
+  IxCCAiur.IxVM.finishAssumedRefsStore
+  IxCCAiur.IxVM.collectAssumedNodeStore
+  IxCCAiur.IxVM.collectOwnedNodeStore
+  IxCCAiur.IxVM.loadConstForWitStore
+  IxCCAiur.IxVM.preloadBlockRefsStore
+  IxCCAiur.IxVM.blockIsModeledWithPreloadStore
+  IxCCAiur.IxVM.checkProjTargetAssumedModeledStore
+  IxCCAiur.IxVM.scanMutsDefnProjMajorsStore
+  IxCCAiur.IxVM.findAssumedModeledMajorsStore
+  IxCCAiur.IxVM.walkModelDepPathAuxStore
+  IxCCAiur.IxVM.walkModelDepPathStore
+  IxCCAiur.IxVM.recMatchesBlockStore
+  IxCCAiur.IxVM.verifyOneModelWitnessStore
+  IxCCAiur.IxVM.verifyModelWitnessesStore
+  IxCCAiur.IxVM.verifyPromotedBlockStore
+  IxCCAiur.IxVM.verifyPromotedBlocksStore
+  IxCCAiur.IxVM.promoteAssumedModeledLoopStore
   IxCCAiur.IxVM.Entry.verifyContains
   IxCCAiur.IxVM.Entry.verifyReveal
   IxCCAiur.IxVM.Wire.ioReadClaim
