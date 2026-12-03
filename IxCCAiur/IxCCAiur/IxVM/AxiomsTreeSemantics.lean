@@ -88,12 +88,12 @@ set_option autoImplicit false
 
 namespace IxCCAiur.IxVM.AxiomsTreeSemantics
 
-open Ix
 open Ix.Kernel Ix.Kernel.Model
 open IxCCAiur.IxVM
 open IxCCAiur.IxVM.Wire
 open IxCCAiur.IxVM.IxonWire
 open IxCCAiur.IxVM.ClaimVerify
+open IxCCAiur.IxVM.Soundness (KernelModelBundle)
 open IxCCAiur.IxVM.WireLift
 open IxCCAiur.IxVM.VerifySemantics
 open Ixon.Verify.Codec
@@ -171,22 +171,25 @@ private theorem popWordLE_chain_false {s : ByteList}
   dsimp only
   rw [h.2, h.2, h.2, h.2, h.2, h.2, h.2, h.1]
 
+private theorem skipBytesN_add_true {m n : Nat} {s rest : ByteList}
+    (h : skipBytesN m s = { ok := true, rest := rest }) :
+    skipBytesN (m + n) s = skipBytesN n rest := by
+  rw [skipBytesN_add m n s, h]
+
+private theorem skipBytesN_add_false {m n : Nat} {s : ByteList}
+    (h : (skipBytesN m s).ok = false) :
+    (skipBytesN (m + n) s).ok = false := by
+  rw [skipBytesN_add m n s]
+  cases hsk : skipBytesN m s with
+  | mk ok rest =>
+    rw [hsk] at h; dsimp only at h; rw [h]
+
 /-- `parseAddrWords s` and `skipAddrBytes s` succeed on the exact same buffers and leave the
 exact same remaining tail `rest`. -/
 theorem parseAddrWords_ok_iff_skipAddrBytes (s : ByteList) :
     ((parseAddrWords s).ok = true ↔ (skipAddrBytes s).ok = true) ∧
     ((parseAddrWords s).ok = true → (parseAddrWords s).rest = (skipAddrBytes s).rest) := by
   unfold skipAddrBytes
-  have hpop_step : ∀ (s0 : ByteList),
-      (popWordLE s0).ok = false ∧ (popWordLE s0).rest = s0 →
-      ∀ k, (skipBytesN (4 + k) s0).ok = false := by
-    intro s0 hfail k
-    rw [skipBytesN_add 4 k s0]
-    rcases popWordLE_spec s0 with ⟨_, _, _, _, _, _, hpop, _⟩ | ⟨_, _, hskF⟩
-    · rw [hpop] at hfail; exact nomatch hfail.1
-    · cases hsk : skipBytesN 4 s0 with
-      | mk ok rest =>
-        rw [hsk] at hskF; dsimp only at hskF; rw [hskF]; rfl
   rcases popWordLE_spec s with ⟨_, _, _, _, r1, _, hp0, hsk0⟩ | hf0
   · rcases popWordLE_spec r1 with ⟨_, _, _, _, r2, _, hp1, hsk1⟩ | hf1
     · rcases popWordLE_spec r2 with ⟨_, _, _, _, r3, _, hp2, hsk2⟩ | hf2
@@ -201,13 +204,13 @@ theorem parseAddrWords_ok_iff_skipAddrBytes (s : ByteList) :
                     rw [hp0, hp1, hp2, hp3, hp4, hp5, hp6, hp7]
                     exact ⟨rfl, rfl⟩
                   have hsk32 : skipBytesN 32 s = { ok := true, rest := r8 } := by
-                    rw [show (32 : Nat) = 4 + 28 from rfl, skipBytesN_add 4 28 s, hsk0,
-                        show (28 : Nat) = 4 + 24 from rfl, skipBytesN_add 4 24 r1, hsk1,
-                        show (24 : Nat) = 4 + 20 from rfl, skipBytesN_add 4 20 r2, hsk2,
-                        show (20 : Nat) = 4 + 16 from rfl, skipBytesN_add 4 16 r3, hsk3,
-                        show (16 : Nat) = 4 + 12 from rfl, skipBytesN_add 4 12 r4, hsk4,
-                        show (12 : Nat) = 4 + 8 from rfl, skipBytesN_add 4 8 r5, hsk5,
-                        show (8 : Nat) = 4 + 4 from rfl, skipBytesN_add 4 4 r6, hsk6, hsk7]
+                    rw [show (32 : Nat) = 4 + 28 from rfl, skipBytesN_add_true hsk0,
+                        show (28 : Nat) = 4 + 24 from rfl, skipBytesN_add_true hsk1,
+                        show (24 : Nat) = 4 + 20 from rfl, skipBytesN_add_true hsk2,
+                        show (20 : Nat) = 4 + 16 from rfl, skipBytesN_add_true hsk3,
+                        show (16 : Nat) = 4 + 12 from rfl, skipBytesN_add_true hsk4,
+                        show (12 : Nat) = 4 + 8 from rfl, skipBytesN_add_true hsk5,
+                        show (8 : Nat) = 4 + 4 from rfl, skipBytesN_add_true hsk6, hsk7]
                   rw [hpa.1, hpa.2, hsk32]
                   exact ⟨Iff.rfl, fun _ => rfl⟩
                 · have hpaF : (parseAddrWords s).ok = false := by
@@ -215,13 +218,13 @@ theorem parseAddrWords_ok_iff_skipAddrBytes (s : ByteList) :
                     rw [hp0, hp1, hp2, hp3, hp4, hp5, hp6]; dsimp only
                     rw [hf7.1]
                   have hskF : (skipBytesN 32 s).ok = false := by
-                    rw [show (32 : Nat) = 4 + 28 from rfl, skipBytesN_add 4 28 s, hsk0,
-                        show (28 : Nat) = 4 + 24 from rfl, skipBytesN_add 4 24 r1, hsk1,
-                        show (24 : Nat) = 4 + 20 from rfl, skipBytesN_add 4 20 r2, hsk2,
-                        show (20 : Nat) = 4 + 16 from rfl, skipBytesN_add 4 16 r3, hsk3,
-                        show (16 : Nat) = 4 + 12 from rfl, skipBytesN_add 4 12 r4, hsk4,
-                        show (12 : Nat) = 4 + 8 from rfl, skipBytesN_add 4 8 r5, hsk5,
-                        show (8 : Nat) = 4 + 4 from rfl, skipBytesN_add 4 4 r6, hsk6]
+                    rw [show (32 : Nat) = 4 + 28 from rfl, skipBytesN_add_true hsk0,
+                        show (28 : Nat) = 4 + 24 from rfl, skipBytesN_add_true hsk1,
+                        show (24 : Nat) = 4 + 20 from rfl, skipBytesN_add_true hsk2,
+                        show (20 : Nat) = 4 + 16 from rfl, skipBytesN_add_true hsk3,
+                        show (16 : Nat) = 4 + 12 from rfl, skipBytesN_add_true hsk4,
+                        show (12 : Nat) = 4 + 8 from rfl, skipBytesN_add_true hsk5,
+                        show (8 : Nat) = 4 + 4 from rfl, skipBytesN_add_true hsk6]
                     exact hf7.2.2
                   rw [hpaF, hskF]; exact ⟨Iff.rfl, fun h => nomatch h⟩
               · have hpaF : (parseAddrWords s).ok = false := by
@@ -229,66 +232,68 @@ theorem parseAddrWords_ok_iff_skipAddrBytes (s : ByteList) :
                   rw [hp0, hp1, hp2, hp3, hp4, hp5]; dsimp only
                   rw [hf6.2.1, hf6.1]
                 have hskF : (skipBytesN 32 s).ok = false := by
-                  rw [show (32 : Nat) = 4 + 28 from rfl, skipBytesN_add 4 28 s, hsk0,
-                      show (28 : Nat) = 4 + 24 from rfl, skipBytesN_add 4 24 r1, hsk1,
-                      show (24 : Nat) = 4 + 20 from rfl, skipBytesN_add 4 20 r2, hsk2,
-                      show (20 : Nat) = 4 + 16 from rfl, skipBytesN_add 4 16 r3, hsk3,
-                      show (16 : Nat) = 4 + 12 from rfl, skipBytesN_add 4 12 r4, hsk4,
-                      show (12 : Nat) = 4 + 8 from rfl, skipBytesN_add 4 8 r5, hsk5]
-                  exact hpop_step r6 ⟨hf6.1, hf6.2.1⟩ 4
+                  rw [show (32 : Nat) = 4 + 28 from rfl, skipBytesN_add_true hsk0,
+                      show (28 : Nat) = 4 + 24 from rfl, skipBytesN_add_true hsk1,
+                      show (24 : Nat) = 4 + 20 from rfl, skipBytesN_add_true hsk2,
+                      show (20 : Nat) = 4 + 16 from rfl, skipBytesN_add_true hsk3,
+                      show (16 : Nat) = 4 + 12 from rfl, skipBytesN_add_true hsk4,
+                      show (12 : Nat) = 4 + 8 from rfl, skipBytesN_add_true hsk5]
+                  exact skipBytesN_add_false hf6.2.2
                 rw [hpaF, hskF]; exact ⟨Iff.rfl, fun h => nomatch h⟩
             · have hpaF : (parseAddrWords s).ok = false := by
                 unfold parseAddrWords; dsimp only
                 rw [hp0, hp1, hp2, hp3, hp4]; dsimp only
                 rw [hf5.2.1, hf5.2.1, hf5.1]
               have hskF : (skipBytesN 32 s).ok = false := by
-                rw [show (32 : Nat) = 4 + 28 from rfl, skipBytesN_add 4 28 s, hsk0,
-                    show (28 : Nat) = 4 + 24 from rfl, skipBytesN_add 4 24 r1, hsk1,
-                    show (24 : Nat) = 4 + 20 from rfl, skipBytesN_add 4 20 r2, hsk2,
-                    show (20 : Nat) = 4 + 16 from rfl, skipBytesN_add 4 16 r3, hsk3,
-                    show (16 : Nat) = 4 + 12 from rfl, skipBytesN_add 4 12 r4, hsk4]
-                exact hpop_step r5 ⟨hf5.1, hf5.2.1⟩ 8
+                rw [show (32 : Nat) = 4 + 28 from rfl, skipBytesN_add_true hsk0,
+                    show (28 : Nat) = 4 + 24 from rfl, skipBytesN_add_true hsk1,
+                    show (24 : Nat) = 4 + 20 from rfl, skipBytesN_add_true hsk2,
+                    show (20 : Nat) = 4 + 16 from rfl, skipBytesN_add_true hsk3,
+                    show (16 : Nat) = 4 + 12 from rfl, skipBytesN_add_true hsk4]
+                exact skipBytesN_add_false hf5.2.2
               rw [hpaF, hskF]; exact ⟨Iff.rfl, fun h => nomatch h⟩
           · have hpaF : (parseAddrWords s).ok = false := by
               unfold parseAddrWords; dsimp only
               rw [hp0, hp1, hp2, hp3]; dsimp only
               rw [hf4.2.1, hf4.2.1, hf4.2.1, hf4.1]
             have hskF : (skipBytesN 32 s).ok = false := by
-              rw [show (32 : Nat) = 4 + 28 from rfl, skipBytesN_add 4 28 s, hsk0,
-                  show (28 : Nat) = 4 + 24 from rfl, skipBytesN_add 4 24 r1, hsk1,
-                  show (24 : Nat) = 4 + 20 from rfl, skipBytesN_add 4 20 r2, hsk2,
-                  show (20 : Nat) = 4 + 16 from rfl, skipBytesN_add 4 16 r3, hsk3]
-              exact hpop_step r4 ⟨hf4.1, hf4.2.1⟩ 12
+              rw [show (32 : Nat) = 4 + 28 from rfl, skipBytesN_add_true hsk0,
+                  show (28 : Nat) = 4 + 24 from rfl, skipBytesN_add_true hsk1,
+                  show (24 : Nat) = 4 + 20 from rfl, skipBytesN_add_true hsk2,
+                  show (20 : Nat) = 4 + 16 from rfl, skipBytesN_add_true hsk3]
+              exact skipBytesN_add_false hf4.2.2
             rw [hpaF, hskF]; exact ⟨Iff.rfl, fun h => nomatch h⟩
         · have hpaF : (parseAddrWords s).ok = false := by
             unfold parseAddrWords; dsimp only
             rw [hp0, hp1, hp2]; dsimp only
             rw [hf3.2.1, hf3.2.1, hf3.2.1, hf3.2.1, hf3.1]
           have hskF : (skipBytesN 32 s).ok = false := by
-            rw [show (32 : Nat) = 4 + 28 from rfl, skipBytesN_add 4 28 s, hsk0,
-                show (28 : Nat) = 4 + 24 from rfl, skipBytesN_add 4 24 r1, hsk1,
-                show (24 : Nat) = 4 + 20 from rfl, skipBytesN_add 4 20 r2, hsk2]
-            exact hpop_step r3 ⟨hf3.1, hf3.2.1⟩ 16
+            rw [show (32 : Nat) = 4 + 28 from rfl, skipBytesN_add_true hsk0,
+                show (28 : Nat) = 4 + 24 from rfl, skipBytesN_add_true hsk1,
+                show (24 : Nat) = 4 + 20 from rfl, skipBytesN_add_true hsk2]
+            exact skipBytesN_add_false hf3.2.2
           rw [hpaF, hskF]; exact ⟨Iff.rfl, fun h => nomatch h⟩
       · have hpaF : (parseAddrWords s).ok = false := by
           unfold parseAddrWords; dsimp only
           rw [hp0, hp1]; dsimp only
           rw [hf2.2.1, hf2.2.1, hf2.2.1, hf2.2.1, hf2.2.1, hf2.1]
         have hskF : (skipBytesN 32 s).ok = false := by
-          rw [show (32 : Nat) = 4 + 28 from rfl, skipBytesN_add 4 28 s, hsk0,
-              show (28 : Nat) = 4 + 24 from rfl, skipBytesN_add 4 24 r1, hsk1]
-          exact hpop_step r2 ⟨hf2.1, hf2.2.1⟩ 20
+          rw [show (32 : Nat) = 4 + 28 from rfl, skipBytesN_add_true hsk0,
+              show (28 : Nat) = 4 + 24 from rfl, skipBytesN_add_true hsk1]
+          exact skipBytesN_add_false hf2.2.2
         rw [hpaF, hskF]; exact ⟨Iff.rfl, fun h => nomatch h⟩
     · have hpaF : (parseAddrWords s).ok = false := by
         unfold parseAddrWords; dsimp only
         rw [hp0]; dsimp only
         rw [hf1.2.1, hf1.2.1, hf1.2.1, hf1.2.1, hf1.2.1, hf1.2.1, hf1.1]
       have hskF : (skipBytesN 32 s).ok = false := by
-        rw [show (32 : Nat) = 4 + 28 from rfl, skipBytesN_add 4 28 s, hsk0]
-        exact hpop_step r1 ⟨hf1.1, hf1.2.1⟩ 24
+        rw [show (32 : Nat) = 4 + 28 from rfl, skipBytesN_add_true hsk0]
+        exact skipBytesN_add_false hf1.2.2
       rw [hpaF, hskF]; exact ⟨Iff.rfl, fun h => nomatch h⟩
   · have hpaF := popWordLE_chain_false ⟨hf0.1, hf0.2.1⟩
-    have hskF := hpop_step s ⟨hf0.1, hf0.2.1⟩ 28
+    have hskF : (skipBytesN 32 s).ok = false := by
+      rw [show (32 : Nat) = 4 + 28 from rfl]
+      exact skipBytesN_add_false hf0.2.2
     rw [hpaF, hskF]; exact ⟨Iff.rfl, fun h => nomatch h⟩
 
 /-- For validators `3` and `4`, `checkTrailingRest` requires immediate EOF (`rest = .nil`). -/
@@ -335,7 +340,7 @@ private theorem getm_bind_reads_assoc {α β : Type} {getm : Ixon.GetM α} {next
     (hr : Reads getm mid a) :
     (getm >>= next) { idx := before.size, bytes := before ++ (mid ++ rest) } =
       next a { idx := (before ++ mid).size, bytes := (before ++ mid) ++ rest } := by
-  rw [← ByteArray.append_assoc before mid rest]
+  rw [← ByteArray.append_assoc]
   change EStateM.bind getm next _ = _
   rw [EStateM.bind, hr before rest]
   simp only [ByteArray.size_append, ByteArray.append_assoc]
@@ -350,9 +355,6 @@ private theorem reads_map_getm {α β : Type} (f : α → β) {getm : Ixon.GetM 
 
 private theorem getm_pure_bind {α β : Type} (a : α) (f : α → Ixon.GetM β) :
     ((Pure.pure a : Ixon.GetM α) >>= f) = f a := rfl
-
-private theorem getm_pure_seqRight {α : Type} (k : Ixon.GetM α) :
-    ((Pure.pure PUnit.unit : Ixon.GetM PUnit) *> k) = k := rfl
 
 private theorem getm_get_bind {α : Type} (f : Ixon.GetState → Ixon.GetM α) (s : Ixon.GetState) :
     ((get : Ixon.GetM Ixon.GetState) >>= f) s = f s s := rfl
@@ -371,125 +373,101 @@ private theorem getTagN4_checkOrCheckEnv_reads (b : Nat) (v : UInt64)
   subst hsp
   exact hr
 
+private theorem finishClaimHeader_spec_aux {kind : ClaimKind} {s : ByteList} {hdr : ClaimHeader}
+    (hok : ByteListOk s) (hf : finishClaimHeader kind s = hdr) (ht : hdr.ok = true) :
+    hdr.kind = kind ∧ hdr.validator < 256 ∧ ByteListOk hdr.rest ∧
+    s = .cons 4 (.cons hdr.validator hdr.rest) := by
+  cases s with
+  | nil => simp [finishClaimHeader] at hf; subst hf; cases ht
+  | cons fmt rest0 =>
+    cases rest0 with
+    | nil => simp [finishClaimHeader] at hf; subst hf; cases ht
+    | cons val rest =>
+      unfold finishClaimHeader at hf
+      dsimp only at hf
+      cases h4 : Nat.beq fmt 4 with
+      | false => rw [h4] at hf; subst hf; cases ht
+      | true =>
+        rw [h4] at hf
+        have hfmt : fmt = 4 := Nat.eq_of_beq_eq_true h4
+        subst hfmt
+        cases kind with
+        | unknown | retired => dsimp only at hf; subst hf; cases ht
+        | eval | check | checkEnv | reveal | contains | binding =>
+          dsimp only at hf; subst hf
+          exact ⟨rfl, hok.2.1, hok.2.2, rfl⟩
+
 private theorem parseClaimHeader_check_or_checkEnv_bytes {bs : ByteList} {hdr : ClaimHeader}
     (hok : ByteListOk bs) (hhdr : parseClaimHeader bs = hdr) (hhdrOk : hdr.ok = true)
     (hkind : hdr.kind = .check ∨ hdr.kind = .checkEnv) :
     ByteListOk hdr.rest ∧
     hdr.validator < 256 ∧
     bs = .cons (match hdr.kind with | .check => 228 | _ => 229) (.cons 4 (.cons hdr.validator hdr.rest)) := by
-  have hfin : ∀ (kind : ClaimKind) (s : ByteList),
-      ByteListOk s → finishClaimHeader kind s = hdr →
-      (kind = .check ∨ kind = .checkEnv) →
-      ByteListOk hdr.rest ∧ hdr.validator < 256 ∧ hdr.kind = kind ∧
-      s = .cons 4 (.cons hdr.validator hdr.rest) := by
-    intro kind s hsOk hf hk
-    cases s with
-    | nil => simp [finishClaimHeader] at hf; subst hf; cases hhdrOk
-    | cons fmt rest0 =>
-      cases rest0 with
-      | nil => simp [finishClaimHeader] at hf; subst hf; cases hhdrOk
-      | cons val rest =>
-        unfold finishClaimHeader at hf
-        cases h4 : Nat.beq fmt 4 with
-        | false => rw [h4] at hf; subst hf; cases hhdrOk
-        | true =>
-          rw [h4] at hf
-          have hfmt : fmt = 4 := Nat.eq_of_beq_eq_true h4
-          subst hfmt
-          rcases hk with rfl | rfl <;> (dsimp only at hf; subst hf; exact ⟨hsOk.2.2, hsOk.2.1, rfl, rfl⟩)
   cases bs with
   | nil => simp [parseClaimHeader] at hhdr; subst hhdr; cases hhdrOk
   | cons b rest0 =>
     unfold parseClaimHeader at hhdr
+    dsimp only at hhdr
     cases h227 : Nat.beq b 227 with
     | true =>
-      simp only [h227] at hhdr
-      cases rest0 with
-      | nil => simp [finishClaimHeader] at hhdr; subst hhdr; cases hhdrOk
-      | cons fmt r1 =>
-        cases r1 with
-        | nil => simp [finishClaimHeader] at hhdr; subst hhdr; cases hhdrOk
-        | cons val r2 =>
-          unfold finishClaimHeader at hhdr
-          cases h4 : Nat.beq fmt 4 <;> rw [h4] at hhdr <;> (subst hhdr; simp at hhdrOk hkind)
+      rw [h227] at hhdr; dsimp only at hhdr
+      obtain ⟨hkeq, _⟩ := finishClaimHeader_spec_aux hok.2 hhdr hhdrOk
+      rw [hkeq] at hkind; rcases hkind with h | h <;> cases h
     | false =>
-      simp only [h227] at hhdr
+      rw [h227] at hhdr; dsimp only at hhdr
       cases h228 : Nat.beq b 228 with
       | true =>
-        simp only [h228] at hhdr
+        rw [h228] at hhdr; dsimp only at hhdr
         have hb : b = 228 := Nat.eq_of_beq_eq_true h228; subst hb
-        obtain ⟨hrOk, hvLt, hkeq, hs⟩ := hfin .check rest0 hok.2 hhdr (Or.inl rfl)
+        obtain ⟨hkeq, hvLt, hrOk, hs⟩ := finishClaimHeader_spec_aux hok.2 hhdr hhdrOk
         rw [hkeq, hs]
         exact ⟨hrOk, hvLt, rfl⟩
       | false =>
-        simp only [h228] at hhdr
+        rw [h228] at hhdr; dsimp only at hhdr
         cases h229 : Nat.beq b 229 with
         | true =>
-          simp only [h229] at hhdr
+          rw [h229] at hhdr; dsimp only at hhdr
           have hb : b = 229 := Nat.eq_of_beq_eq_true h229; subst hb
-          obtain ⟨hrOk, hvLt, hkeq, hs⟩ := hfin .checkEnv rest0 hok.2 hhdr (Or.inr rfl)
+          obtain ⟨hkeq, hvLt, hrOk, hs⟩ := finishClaimHeader_spec_aux hok.2 hhdr hhdrOk
           rw [hkeq, hs]
           exact ⟨hrOk, hvLt, rfl⟩
         | false =>
-          simp only [h229] at hhdr
+          rw [h229] at hhdr; dsimp only at hhdr
           cases h230 : Nat.beq b 230 with
           | true =>
-            simp only [h230] at hhdr
-            cases rest0 with
-            | nil => simp [finishClaimHeader] at hhdr; subst hhdr; cases hhdrOk
-            | cons fmt r1 =>
-              cases r1 with
-              | nil => simp [finishClaimHeader] at hhdr; subst hhdr; cases hhdrOk
-              | cons val r2 =>
-                unfold finishClaimHeader at hhdr
-                cases h4 : Nat.beq fmt 4 <;> rw [h4] at hhdr <;> (subst hhdr; simp at hhdrOk hkind)
+            rw [h230] at hhdr; dsimp only at hhdr
+            obtain ⟨hkeq, _⟩ := finishClaimHeader_spec_aux hok.2 hhdr hhdrOk
+            rw [hkeq] at hkind; rcases hkind with h | h <;> cases h
           | false =>
-            simp only [h230] at hhdr
+            rw [h230] at hhdr; dsimp only at hhdr
             cases h231 : Nat.beq b 231 with
             | true =>
-              simp only [h231] at hhdr
-              cases rest0 with
-              | nil => simp [finishClaimHeader] at hhdr; subst hhdr; cases hhdrOk
-              | cons fmt r1 =>
-                cases r1 with
-                | nil => simp [finishClaimHeader] at hhdr; subst hhdr; cases hhdrOk
-                | cons val r2 =>
-                  unfold finishClaimHeader at hhdr
-                  cases h4 : Nat.beq fmt 4 <;> rw [h4] at hhdr <;> (subst hhdr; simp at hhdrOk hkind)
+              rw [h231] at hhdr; dsimp only at hhdr
+              obtain ⟨hkeq, _⟩ := finishClaimHeader_spec_aux hok.2 hhdr hhdrOk
+              rw [hkeq] at hkind; rcases hkind with h | h <;> cases h
             | false =>
-              simp only [h231] at hhdr
+              rw [h231] at hhdr; dsimp only at hhdr
               cases h232 : Nat.beq b 232 with
-              | false => simp only [h232] at hhdr; subst hhdr; cases hhdrOk
+              | false => rw [h232] at hhdr; subst hhdr; cases hhdrOk
               | true =>
-                simp only [h232] at hhdr
+                rw [h232] at hhdr; dsimp only at hhdr
                 cases rest0 with
                 | nil => subst hhdr; cases hhdrOk
                 | cons lo r1 =>
+                  dsimp only at hhdr
                   cases h1 : Nat.beq lo 1 with
                   | true =>
-                    simp only [h1] at hhdr
-                    cases r1 with
-                    | nil => simp [finishClaimHeader] at hhdr; subst hhdr; cases hhdrOk
-                    | cons fmt r2 =>
-                      cases r2 with
-                      | nil => simp [finishClaimHeader] at hhdr; subst hhdr; cases hhdrOk
-                      | cons val r3 =>
-                        unfold finishClaimHeader at hhdr
-                        cases h4 : Nat.beq fmt 4 <;> rw [h4] at hhdr <;> (subst hhdr; cases hhdrOk)
+                    rw [h1] at hhdr; dsimp only at hhdr
+                    obtain ⟨hkeq, _⟩ := finishClaimHeader_spec_aux hok.2.2 hhdr hhdrOk
+                    rw [hkeq] at hkind; rcases hkind with h | h <;> cases h
                   | false =>
-                    simp only [h1] at hhdr
+                    rw [h1] at hhdr; dsimp only at hhdr
                     cases h2 : Nat.beq lo 2 with
-                    | false => simp only [h2] at hhdr; subst hhdr; cases hhdrOk
+                    | false => rw [h2] at hhdr; subst hhdr; cases hhdrOk
                     | true =>
-                      simp only [h2] at hhdr
-                      cases r1 with
-                      | nil => simp [finishClaimHeader] at hhdr; subst hhdr; cases hhdrOk
-                      | cons fmt r2 =>
-                        cases r2 with
-                        | nil => simp [finishClaimHeader] at hhdr; subst hhdr; cases hhdrOk
-                        | cons val r3 =>
-                          unfold finishClaimHeader at hhdr
-                          cases h4 : Nat.beq fmt 4 <;> rw [h4] at hhdr <;> (subst hhdr; simp at hhdrOk hkind)
+                      rw [h2] at hhdr; dsimp only at hhdr
+                      obtain ⟨hkeq, _⟩ := finishClaimHeader_spec_aux hok.2.2 hhdr hhdrOk
+                      rw [hkeq] at hkind; rcases hkind with h | h <;> cases h
 
 private theorem parseClaimContext_split {s : ByteList} {pCtx : ParseClaimContext}
     (hok : ByteListOk s) (hCtx : parseClaimContext s = pCtx) (hCtxOk : pCtx.ok = true) :
@@ -572,6 +550,7 @@ private theorem wireCheckOrCheckEnv_v10_11_refines_deEvalAssumedClaim
     | _ => Ix.Claim.VARIANT_CHECK_ENV_CLAIM
   have hrTag : Reads (Ixon.getTagN 4) (byteArrayOfByteList (.cons tagByte .nil))
       ⟨Ix.Claim.FLAG_CLAIM, tagVal⟩ := by
+    dsimp only [tagByte, tagVal]
     rcases hkind with hk | hk
     · rw [hk]; exact getTagN4_checkOrCheckEnv_reads 228 Ix.Claim.VARIANT_CHECK_CLAIM (Or.inl ⟨rfl, rfl⟩)
     · rw [hk]; exact getTagN4_checkOrCheckEnv_reads 229 Ix.Claim.VARIANT_CHECK_ENV_CLAIM (Or.inr ⟨rfl, rfl⟩)
@@ -668,57 +647,115 @@ private theorem wireCheckOrCheckEnv_v10_11_refines_deEvalAssumedClaim
       have hTagGuard :
           (Ix.Claim.FLAG_CLAIM == Ix.Claim.FLAG_CLAIM &&
             (tagVal == Ix.Claim.VARIANT_CHECK_CLAIM || tagVal == Ix.Claim.VARIANT_CHECK_ENV_CLAIM)) = true := by
-        rcases hkind with hk | hk <;> simp [tagVal, hk, Ix.Claim.FLAG_CLAIM,
+        dsimp only [tagVal]
+        rcases hkind with hk | hk <;> simp [hk, Ix.Claim.FLAG_CLAIM,
           Ix.Claim.VARIANT_CHECK_CLAIM, Ix.Claim.VARIANT_CHECK_ENV_CLAIM]
-      simp only [hTagGuard, eq_self_iff_true, Bool.not_true, Bool.false_eq_true, not_true_eq_false,
-        ↓reduceIte, getm_pure_bind, getm_pure_seqRight]
+      simp only [hTagGuard, ↓reduceIte]
       rw [getm_bind_reads_assoc hrFmt]
       have hFmtGuard : ((4 : UInt8) == Ixon.Env.OBJECT_FORMAT) = true := rfl
-      simp only [hFmtGuard, eq_self_iff_true, Bool.not_true, Bool.false_eq_true, not_true_eq_false,
-        ↓reduceIte, getm_pure_bind, getm_pure_seqRight]
+      simp only [hFmtGuard, ↓reduceIte]
       rw [getm_bind_reads_assoc hrVal]
-      have hValStep :
-          ((if UInt8.ofNat hdr.validator == Ix.DynamicLink.VALIDATOR_EVAL_ASSUMED then
-              (pure false : Ixon.GetM Bool)
-            else if UInt8.ofNat hdr.validator == Ix.DynamicLink.VALIDATOR_BINDING_EVAL_ASSUMED then
-              pure true
-            else
-              throw s!"getEvalAssumedClaim: expected validator 10 or 11, got {UInt8.ofNat hdr.validator}") :
-            Ixon.GetM Bool) = pure (Nat.beq hdr.validator 11) := by
-        rcases hval with hv | hv <;> rw [hv]
-        · simp only [Ix.DynamicLink.VALIDATOR_EVAL_ASSUMED,
-            show ((UInt8.ofNat 10 : UInt8) == 10) = true by decide, ↓reduceIte]
+      have hTail : ∀ (bA : Bool), bA = Nat.beq hdr.validator 11 →
+          (do
+            let spec ← (Ixon.Serialize.get : Ixon.GetM Address)
+            let binding ← (Ixon.Serialize.get : Ixon.GetM Address)
+            let axioms ← Ix.Claim.getOptAddr
+            let kind ←
+              if tagVal == Ix.Claim.VARIANT_CHECK_CLAIM then
+                Ix.DynamicLink.EvalAssumedKind.check <$> (Ixon.Serialize.get : Ixon.GetM Address)
+              else
+                Ix.DynamicLink.EvalAssumedKind.checkEnv <$> (Ixon.Serialize.get : Ixon.GetM Address)
+            let assumptions ← Ix.Claim.getOptAddr
+            let evalAssumptions ← (Ixon.Serialize.get : Ixon.GetM Address)
+            let st ← (get : Ixon.GetM Ixon.GetState)
+            unless st.idx == st.bytes.size do
+              throw s!"getEvalAssumedClaim: trailing bytes ({st.bytes.size - st.idx})"
+            let ctx : Ix.ClaimContext := { spec, binding, axioms, bindingAssumed := bA }
+            pure ({ ctx, kind, assumptions, evalAssumptions } : Ix.DynamicLink.EvalAssumedClaim))
+            { idx :=
+                (((ByteArray.empty ++ byteArrayOfByteList (.cons tagByte .nil)) ++
+                  byteArrayOfByteList (.cons 4 .nil)) ++
+                  byteArrayOfByteList (.cons hdr.validator .nil)).size
+              bytes :=
+                (((ByteArray.empty ++ byteArrayOfByteList (.cons tagByte .nil)) ++
+                  byteArrayOfByteList (.cons 4 .nil)) ++
+                  byteArrayOfByteList (.cons hdr.validator .nil)) ++
+                (byteArrayOfByteList cSpec ++
+                (byteArrayOfByteList cBind ++
+                (byteArrayOfByteList cAx ++
+                (byteArrayOfByteList cBody ++
+                (byteArrayOfByteList cAsm ++
+                (byteArrayOfByteList cEval ++ ByteArray.empty)))))) } =
+          .ok
+            { ctx := {
+                spec := addressOfDigestWords specDigestWords
+                binding := addressOfDigestWords pCtx.bindingAddr
+                axioms := if pCtx.hasAxioms then some (addressOfDigestWords pCtx.axiomsAddr) else none
+                bindingAssumed := Nat.beq hdr.validator 11
+                literalClass := false
+              }
+              kind := match hdr.kind with
+                | .check => .check (addressOfDigestWords pBody.addr)
+                | _ => .checkEnv (addressOfDigestWords pBody.addr)
+              assumptions := if pAsm.hasAddr then some (addressOfDigestWords pAsm.addr) else none
+              evalAssumptions := addressOfDigestWords pEval.addr }
+            { idx :=
+                (((((((((ByteArray.empty ++ byteArrayOfByteList (.cons tagByte .nil)) ++
+                  byteArrayOfByteList (.cons 4 .nil)) ++
+                  byteArrayOfByteList (.cons hdr.validator .nil)) ++
+                  byteArrayOfByteList cSpec) ++
+                  byteArrayOfByteList cBind) ++
+                  byteArrayOfByteList cAx) ++
+                  byteArrayOfByteList cBody) ++
+                  byteArrayOfByteList cAsm) ++
+                  byteArrayOfByteList cEval).size
+              bytes :=
+                (((((((((ByteArray.empty ++ byteArrayOfByteList (.cons tagByte .nil)) ++
+                  byteArrayOfByteList (.cons 4 .nil)) ++
+                  byteArrayOfByteList (.cons hdr.validator .nil)) ++
+                  byteArrayOfByteList cSpec) ++
+                  byteArrayOfByteList cBind) ++
+                  byteArrayOfByteList cAx) ++
+                  byteArrayOfByteList cBody) ++
+                  byteArrayOfByteList cAsm) ++
+                  byteArrayOfByteList cEval) ++ ByteArray.empty } := by
+        intro bA hbA
+        subst hbA
+        rw [getm_bind_reads_assoc hrSpec]
+        rw [getm_bind_reads_assoc hrBind]
+        rw [getm_bind_reads_assoc hrAx]
+        rcases hkind with hk | hk
+        · have hIsChk : (tagVal == Ix.Claim.VARIANT_CHECK_CLAIM) = true := by
+            dsimp only [tagVal]; rw [hk]; rfl
+          simp only [hIsChk, ↓reduceIte, hk]
+          rw [getm_bind_reads_assoc (reads_map_getm Ix.DynamicLink.EvalAssumedKind.check hrBody)]
+          rw [getm_bind_reads_assoc hrAsm]
+          rw [getm_bind_reads_assoc hrEval]
+          rw [getm_get_bind]
+          simp only [ByteArray.append_empty, beq_self_eq_true, ↓reduceIte]
           rfl
-        · simp only [Ix.DynamicLink.VALIDATOR_EVAL_ASSUMED, Ix.DynamicLink.VALIDATOR_BINDING_EVAL_ASSUMED,
-            show ((UInt8.ofNat 11 : UInt8) == 10) = false by decide,
-            show ((UInt8.ofNat 11 : UInt8) == 11) = true by decide,
-            Bool.false_eq_true, ↓reduceIte]
+        · have hNotChk : (tagVal == Ix.Claim.VARIANT_CHECK_CLAIM) = false := by
+            dsimp only [tagVal]; rw [hk]; decide
+          simp only [hNotChk, Bool.false_eq_true, ↓reduceIte, hk]
+          rw [getm_bind_reads_assoc (reads_map_getm Ix.DynamicLink.EvalAssumedKind.checkEnv hrBody)]
+          rw [getm_bind_reads_assoc hrAsm]
+          rw [getm_bind_reads_assoc hrEval]
+          rw [getm_get_bind]
+          simp only [ByteArray.append_empty, beq_self_eq_true, ↓reduceIte]
           rfl
-      rw [hValStep, getm_pure_bind]
-      rw [getm_bind_reads_assoc hrSpec]
-      rw [getm_bind_reads_assoc hrBind]
-      rw [getm_bind_reads_assoc hrAx]
-      rcases hkind with hk | hk
-      · have hIsChk : (tagVal == Ix.Claim.VARIANT_CHECK_CLAIM) = true := by
-          simp [tagVal, hk]
-        simp only [hIsChk, ↓reduceIte, hk]
-        rw [getm_bind_reads_assoc (reads_map_getm Ix.DynamicLink.EvalAssumedKind.check hrBody)]
-        rw [getm_bind_reads_assoc hrAsm]
-        rw [getm_bind_reads_assoc hrEval]
-        rw [getm_get_bind]
-        simp only [ByteArray.append_empty, beq_self_eq_true, eq_self_iff_true, Bool.not_true,
-          Bool.false_eq_true, not_true_eq_false, ↓reduceIte, getm_pure_bind, getm_pure_seqRight]
-        rfl
-      · have hNotChk : (tagVal == Ix.Claim.VARIANT_CHECK_CLAIM) = false := by
-          simp [tagVal, hk, Ix.Claim.VARIANT_CHECK_CLAIM, Ix.Claim.VARIANT_CHECK_ENV_CLAIM]
-        simp only [hNotChk, Bool.false_eq_true, ↓reduceIte, hk]
-        rw [getm_bind_reads_assoc (reads_map_getm Ix.DynamicLink.EvalAssumedKind.checkEnv hrBody)]
-        rw [getm_bind_reads_assoc hrAsm]
-        rw [getm_bind_reads_assoc hrEval]
-        rw [getm_get_bind]
-        simp only [ByteArray.append_empty, beq_self_eq_true, eq_self_iff_true, Bool.not_true,
-          Bool.false_eq_true, not_true_eq_false, ↓reduceIte, getm_pure_bind, getm_pure_seqRight]
-        rfl
+      rcases hval with hv | hv
+      · have h10 : (UInt8.ofNat hdr.validator == Ix.DynamicLink.VALIDATOR_EVAL_ASSUMED) = true := by
+          rw [hv]; decide
+        simp only [h10, ↓reduceIte]
+        rw [getm_pure_bind]
+        exact hTail false (by rw [hv]; rfl)
+      · have h10f : (UInt8.ofNat hdr.validator == Ix.DynamicLink.VALIDATOR_EVAL_ASSUMED) = false := by
+          rw [hv]; decide
+        have h11 : (UInt8.ofNat hdr.validator == Ix.DynamicLink.VALIDATOR_BINDING_EVAL_ASSUMED) = true := by
+          rw [hv]; decide
+        simp only [h10f, h11, Bool.false_eq_true, ↓reduceIte]
+        rw [getm_pure_bind]
+        exact hTail true (by rw [hv]; rfl)
     have hAssocEq :
         (((((((((ByteArray.empty ++ byteArrayOfByteList (.cons tagByte .nil)) ++
           byteArrayOfByteList (.cons 4 .nil)) ++
@@ -745,8 +782,8 @@ private theorem wireCheckOrCheckEnv_v10_11_refines_deEvalAssumedClaim
     rw [hidx0, hbsSplit]
     rw [hrunAux, hAssocEq, hSizeEq]
   unfold Ix.DynamicLink.deEvalAssumedClaim Ixon.runGet
-  change match Ix.DynamicLink.getEvalAssumedClaim { idx := 0, bytes := byteArrayOfByteList bs } with
-    | .ok a _ => .ok a | .error e _ => .error e = _
+  change (match Ix.DynamicLink.getEvalAssumedClaim { idx := 0, bytes := byteArrayOfByteList bs } with
+    | .ok a _ => Except.ok a | .error e _ => Except.error e) = _
   rw [hrun]
 
 /-- **Forward wire refinement for Validator `10`/`11` `Check` claims (`§3.5` / `A2-F9` / `B1c-8`):**
@@ -1330,8 +1367,9 @@ theorem byteListOk_serWProjConstant (v idx : Nat) (optCidx : Option Nat) (blk : 
       (byteListOk_prependTagNSmall _ _ _ _ _ _ _ (byteListOk_prependTagNSmall _ _ _ _ _ _ _ hTail))
 
 private theorem find?_name_eq_aux {env : Env .anon} {k : Key .anon} {ci : ConstantInfo .anon}
-    (h : env.find? k = some ci) : ci.name = k :=
-  beq_iff_eq.mp (List.find?_some h)
+    (h : env.find? k = some ci) : ci.name = k := by
+  unfold Env.find? at h
+  exact beq_iff_eq.mp (List.find?_some h)
 
 /-- **Non-Vacuous Master Byte-Tied Kept-In Theorem (`§3.2` / `A2c-1` + `A2c-3`):**
 under `ParamsByteListOk p` (every prover frame has valid bytes `< 256`, automatically discharged at
@@ -1516,8 +1554,6 @@ theorem no_user_axiom_stored_genuine {p : VerifyParams} {rAddr : DigestWords}
 
 private theorem splitQuad_val (x : Nat) :
     (splitQuad x).q * 4 + quadVal (splitQuad x).r = x := by
-  unfold splitQuad quadOfNatMod4
-  dsimp only
   have hlt : x % 4 < 4 := Nat.mod_lt x (by decide : 0 < 4)
   have hdm : x / 4 * 4 + x % 4 = x := by rw [Nat.mul_comm]; exact Nat.div_add_mod x 4
   have hqv : quadVal (match x % 4 with | 0 => .q0 | 1 => .q1 | 2 => .q2 | _ => .q3) = x % 4 := by
@@ -1527,6 +1563,7 @@ private theorem splitQuad_val (x : Nat) :
     | 2 => rfl
     | 3 => rfl
     | k + 4 => rw [hm] at hlt; omega
+  change x / 4 * 4 + quadVal (match x % 4 with | 0 => .q0 | 1 => .q1 | 2 => .q2 | _ => .q3) = x
   rw [hqv]
   exact hdm
 
@@ -1537,6 +1574,31 @@ private theorem splitQuad_eq_imp {a b : Nat}
   have hb := splitQuad_val b
   rw [hq, hr] at ha
   exact ha.symm.trans hb
+
+private theorem idxKeyLookup_node_succ (ev : Option (Key .anon)) (c0 c1 c2 c3 : IdxKeyTree) (j' : Nat) :
+    idxKeyLookup (.node ev c0 c1 c2 c3) (j' + 1) =
+      match (splitQuad j').r with
+      | .q0 => idxKeyLookup c0 (splitQuad j').q
+      | .q1 => idxKeyLookup c1 (splitQuad j').q
+      | .q2 => idxKeyLookup c2 (splitQuad j').q
+      | .q3 => idxKeyLookup c3 (splitQuad j').q := rfl
+
+private theorem idxKeyInsertFuel_empty_succ (fuel i' : Nat) (v : Key .anon) :
+    idxKeyInsertFuel (fuel + 1) .empty (i' + 1) v =
+      match (splitQuad i').r with
+      | .q0 => .node none (idxKeyInsertFuel fuel .empty (splitQuad i').q v) .empty .empty .empty
+      | .q1 => .node none .empty (idxKeyInsertFuel fuel .empty (splitQuad i').q v) .empty .empty
+      | .q2 => .node none .empty .empty (idxKeyInsertFuel fuel .empty (splitQuad i').q v) .empty
+      | .q3 => .node none .empty .empty .empty (idxKeyInsertFuel fuel .empty (splitQuad i').q v) := rfl
+
+private theorem idxKeyInsertFuel_node_succ (fuel : Nat) (ev : Option (Key .anon))
+    (c0 c1 c2 c3 : IdxKeyTree) (i' : Nat) (v : Key .anon) :
+    idxKeyInsertFuel (fuel + 1) (.node ev c0 c1 c2 c3) (i' + 1) v =
+      match (splitQuad i').r with
+      | .q0 => .node ev (idxKeyInsertFuel fuel c0 (splitQuad i').q v) c1 c2 c3
+      | .q1 => .node ev c0 (idxKeyInsertFuel fuel c1 (splitQuad i').q v) c2 c3
+      | .q2 => .node ev c0 c1 (idxKeyInsertFuel fuel c2 (splitQuad i').q v) c3
+      | .q3 => .node ev c0 c1 c2 (idxKeyInsertFuel fuel c3 (splitQuad i').q v) := rfl
 
 private theorem idxKeyLookup_idxKeyInsertFuel_same :
     ∀ (fuel : Nat) (t : IdxKeyTree) (i : Nat) (v : Key .anon),
@@ -1550,46 +1612,86 @@ private theorem idxKeyLookup_idxKeyInsertFuel_same :
     cases t <;> rfl
   | fuel + 1, t, i' + 1, v, hi => by
     have hqLt : (splitQuad i').q < 4 ^ fuel := by
-      unfold splitQuad; dsimp only
+      change i' / 4 < 4 ^ fuel
       have hpow : 4 ^ (fuel + 1) = 4 * 4 ^ fuel := by rw [Nat.pow_succ, Nat.mul_comm]
       omega
     cases t with
     | empty =>
+      rw [idxKeyInsertFuel_empty_succ]
       cases hr : (splitQuad i').r <;>
-        (simp only [idxKeyInsertFuel, idxKeyLookup, hr]; exact idxKeyLookup_idxKeyInsertFuel_same fuel _ _ _ hqLt)
+        (dsimp only; rw [idxKeyLookup_node_succ, hr]; dsimp only;
+         exact idxKeyLookup_idxKeyInsertFuel_same fuel .empty (splitQuad i').q v hqLt)
     | node ev c0 c1 c2 c3 =>
+      rw [idxKeyInsertFuel_node_succ]
       cases hr : (splitQuad i').r <;>
-        (simp only [idxKeyInsertFuel, idxKeyLookup, hr]; exact idxKeyLookup_idxKeyInsertFuel_same fuel _ _ _ hqLt)
+        (dsimp only; rw [idxKeyLookup_node_succ, hr]; dsimp only;
+         exact idxKeyLookup_idxKeyInsertFuel_same fuel _ (splitQuad i').q v hqLt)
 
 private theorem idxKeyLookup_idxKeyInsertFuel_ne :
     ∀ (fuel : Nat) (t : IdxKeyTree) (i j : Nat) (v : Key .anon),
       i ≠ j →
       idxKeyLookup (idxKeyInsertFuel fuel t i v) j = idxKeyLookup t j
   | 0, _, _, _, _, _ => rfl
-  | fuel + 1, t, 0, 0, _, hne => absurd rfl hne
+  | fuel + 1, _, 0, 0, _, hne => absurd rfl hne
   | fuel + 1, t, 0, j' + 1, v, _ => by
     cases t with
-    | empty => cases (splitQuad j').r <;> rfl
-    | node _ _ _ _ _ => cases (splitQuad j').r <;> rfl
+    | empty =>
+      change idxKeyLookup (.node (some v) .empty .empty .empty .empty) (j' + 1) = none
+      rw [idxKeyLookup_node_succ]
+      cases (splitQuad j').r <;> rfl
+    | node ev c0 c1 c2 c3 =>
+      change idxKeyLookup (.node (some v) c0 c1 c2 c3) (j' + 1) =
+        idxKeyLookup (.node ev c0 c1 c2 c3) (j' + 1)
+      rw [idxKeyLookup_node_succ, idxKeyLookup_node_succ]
   | fuel + 1, t, i' + 1, 0, v, _ => by
     cases t with
-    | empty => cases (splitQuad i').r <;> rfl
-    | node _ _ _ _ _ => cases (splitQuad i').r <;> rfl
+    | empty =>
+      rw [idxKeyInsertFuel_empty_succ]
+      cases (splitQuad i').r <;> rfl
+    | node ev c0 c1 c2 c3 =>
+      rw [idxKeyInsertFuel_node_succ]
+      cases (splitQuad i').r <;> rfl
   | fuel + 1, t, i' + 1, j' + 1, v, hne => by
     have hne' : i' ≠ j' := fun h => hne (congrArg Nat.succ h)
     cases t with
     | empty =>
-      cases hi : (splitQuad i').r <;> cases hj : (splitQuad j').r
-      all_goals simp only [idxKeyInsertFuel, idxKeyLookup, hi, hj]
-      all_goals try rfl
-      all_goals exact idxKeyLookup_idxKeyInsertFuel_ne fuel .empty _ _ v
-        (fun hq => hne' (splitQuad_eq_imp hq (by rw [hi, hj])))
+      rw [idxKeyInsertFuel_empty_succ]
+      cases hi : (splitQuad i').r <;> (dsimp only; rw [idxKeyLookup_node_succ]; cases hj : (splitQuad j').r)
+      · exact idxKeyLookup_idxKeyInsertFuel_ne fuel .empty _ _ v (fun hq => hne' (splitQuad_eq_imp hq (by rw [hi, hj])))
+      · rfl
+      · rfl
+      · rfl
+      · rfl
+      · exact idxKeyLookup_idxKeyInsertFuel_ne fuel .empty _ _ v (fun hq => hne' (splitQuad_eq_imp hq (by rw [hi, hj])))
+      · rfl
+      · rfl
+      · rfl
+      · rfl
+      · exact idxKeyLookup_idxKeyInsertFuel_ne fuel .empty _ _ v (fun hq => hne' (splitQuad_eq_imp hq (by rw [hi, hj])))
+      · rfl
+      · rfl
+      · rfl
+      · rfl
+      · exact idxKeyLookup_idxKeyInsertFuel_ne fuel .empty _ _ v (fun hq => hne' (splitQuad_eq_imp hq (by rw [hi, hj])))
     | node ev c0 c1 c2 c3 =>
-      cases hi : (splitQuad i').r <;> cases hj : (splitQuad j').r
-      all_goals simp only [idxKeyInsertFuel, idxKeyLookup, hi, hj]
-      all_goals try rfl
-      all_goals exact idxKeyLookup_idxKeyInsertFuel_ne fuel _ _ _ v
-        (fun hq => hne' (splitQuad_eq_imp hq (by rw [hi, hj])))
+      rw [idxKeyInsertFuel_node_succ, idxKeyLookup_node_succ]
+      cases hi : (splitQuad i').r <;> (dsimp only; rw [idxKeyLookup_node_succ]; cases hj : (splitQuad j').r)
+      · exact idxKeyLookup_idxKeyInsertFuel_ne fuel c0 _ _ v (fun hq => hne' (splitQuad_eq_imp hq (by rw [hi, hj])))
+      · rfl
+      · rfl
+      · rfl
+      · rfl
+      · exact idxKeyLookup_idxKeyInsertFuel_ne fuel c1 _ _ v (fun hq => hne' (splitQuad_eq_imp hq (by rw [hi, hj])))
+      · rfl
+      · rfl
+      · rfl
+      · rfl
+      · exact idxKeyLookup_idxKeyInsertFuel_ne fuel c2 _ _ v (fun hq => hne' (splitQuad_eq_imp hq (by rw [hi, hj])))
+      · rfl
+      · rfl
+      · rfl
+      · rfl
+      · exact idxKeyLookup_idxKeyInsertFuel_ne fuel c3 _ _ v (fun hq => hne' (splitQuad_eq_imp hq (by rw [hi, hj])))
 
 private theorem idxKeyLookup_buildRefKeysTreeWithAux_lt (rt : WRoleTable) (mk : AddrModelTrie) :
     ∀ (base : Nat) (acc : IdxKeyTree) (refs : List DigestWords) (j : Nat),
@@ -1625,7 +1727,7 @@ private theorem buildRefKeysTreeWithAux_empty (rt : WRoleTable) :
       buildRefKeysTreeWithAux rt .empty base acc refs =
         buildRefKeysTreeAux rt base acc refs
   | _, _, [] => rfl
-  | base, acc, _ :: rest => buildRefKeysTreeWithAux_empty rt (Nat.succ base) _ rest
+  | base, _, _ :: rest => buildRefKeysTreeWithAux_empty rt (Nat.succ base) _ rest
 
 /-- Exact lookup in `buildRefKeysTreeWith rt mk refs` at any reference index `rIdx < 4 ^ 16`. -/
 theorem idxKeyLookup_buildRefKeysTreeWith (rt : WRoleTable) (mk : AddrModelTrie)
@@ -1650,8 +1752,42 @@ private theorem convertRootUnannotFallback_ref_nil (conv : ConvCtx) (sharing : L
   dsimp only
   rw [hf]
   unfold wExprToKernelExprTreeFuel
+  dsimp only
   rw [hRef]
   rfl
+
+private theorem convertRootSlotCtx_ref_nil_cases (rctx : RootConvCtx) (rootIdx rIdx : Nat) {k : Key .anon}
+    (hRef : idxKeyLookup rctx.actx.conv.refKeysTree rIdx = some k) :
+    convertRootSlotCtx rctx rootIdx (.ref rIdx .nil) = .okPre (.const k []) ∨
+    convertRootSlotCtx rctx rootIdx (.ref rIdx .nil) = .okUnannot (.const k []) := by
+  obtain ⟨f, hf⟩ : ∃ f, wExprDepthFuel = f + 1 := ⟨36028797018963967, rfl⟩
+  unfold convertRootSlotCtx
+  cases lookupBinderTree rctx.rootTree rootIdx 0 with
+  | none =>
+    dsimp only
+    rw [hf]
+    unfold convPlainSlotFuel
+    dsimp only
+    rw [hRef]
+    exact Or.inl rfl
+  | some rootNodes =>
+    dsimp only
+    rw [hf]
+    unfold annotateWExprSlotFuel
+    dsimp only
+    rw [hRef]
+    dsimp only [resolveUnivIdxsTree]
+    cases rootNodes with
+    | nil => exact Or.inl rfl
+    | cons _ _ =>
+      dsimp only
+      rw [convertRootUnannotFallback_ref_nil rctx.actx.conv rctx.sharing hRef]
+      exact Or.inr rfl
+
+private theorem convertRootSlotCtx_ref_nil_res {rctx : RootConvCtx} {rootIdx rIdx : Nat} {k : Key .anon}
+    (hRef : idxKeyLookup rctx.actx.conv.refKeysTree rIdx = some k) :
+    (convertRootSlotCtx rctx rootIdx (.ref rIdx .nil)).toExpr? = some (.const k []) := by
+  rcases convertRootSlotCtx_ref_nil_cases rctx rootIdx rIdx hRef with h | h <;> (rw [h]; rfl)
 
 /-- Converting a wire expression `.ref rIdx .nil` via `convertRootSlotCtx` ALWAYS produces
 `.const k []` (independent of `blobs`, `sharing`, `rootTree`, `univsTree`, `remapLarge`). -/
@@ -1659,48 +1795,9 @@ theorem convertRootSlotCtx_ref_nil (rctx : RootConvCtx) (rootIdx rIdx : Nat) {k 
     (hRef : idxKeyLookup rctx.actx.conv.refKeysTree rIdx = some k) :
     ∀ e, (convertRootSlotCtx rctx rootIdx (.ref rIdx .nil)).toExpr? = some e →
       e = .const k [] := by
-  obtain ⟨f, hf⟩ : ∃ f, wExprDepthFuel = f + 1 := ⟨36028797018963967, rfl⟩
   intro e he
-  unfold convertRootSlotCtx at he
-  cases hlk : lookupBinderTree rctx.rootTree rootIdx 0 with
-  | none =>
-    rw [hlk] at he; dsimp only at he
-    rw [hf] at he
-    unfold convPlainSlotFuel at he
-    rw [hRef] at he
-    dsimp only [resolveUnivIdxsTree, RootConvRes.toExpr?] at he
-    cases he; rfl
-  | some rootNodes =>
-    rw [hlk] at he; dsimp only at he
-    rw [hf] at he
-    unfold annotateWExprSlotFuel at he
-    rw [hRef] at he
-    dsimp only [resolveUnivIdxsTree] at he
-    cases rootNodes with
-    | nil =>
-      dsimp only [RootConvRes.toExpr?] at he
-      cases he; rfl
-    | cons _ _ =>
-      dsimp only at he
-      rw [convertRootUnannotFallback_ref_nil rctx.actx.conv rctx.sharing hRef] at he
-      dsimp only [RootConvRes.toExpr?] at he
-      cases he; rfl
-
-private theorem option_match_some_eq {α β : Type} {o : Option α} {f : α → Option β} {b : β}
-    (h : (match o with | none => none | some x => f x) = some b) :
-    ∃ x, o = some x ∧ f x = some b := by
-  cases o with
-  | none => exact nomatch h
-  | some x => exact ⟨x, rfl, h⟩
-
-private theorem rootConvRes_match_some_eq {β : Type} {r : RootConvRes}
-    {f g : Ix.Kernel.Expr .anon → Option β} {b : β}
-    (h : (match r with | .fail => none | .okPre x => f x | .okUnannot x => g x) = some b) :
-    ∃ x, r.toExpr? = some x ∧ (f x = some b ∨ g x = some b) := by
-  cases r with
-  | fail => exact nomatch h
-  | okPre x => exact ⟨x, rfl, Or.inl h⟩
-  | okUnannot x => exact ⟨x, rfl, Or.inr h⟩
+  rw [convertRootSlotCtx_ref_nil_res hRef] at he
+  cases he; rfl
 
 /-- **Zero-`blobs`, zero-`hintTag` type extraction for any singleton `.defn` or `.axio` whose wire
 type is `.ref rIdx .nil`:** `wSingletonToDeclPreWith` ALWAYS sets `cv.type = .const (keyOfAddrWith rt mk falseAddr) []`. -/
@@ -1728,35 +1825,52 @@ theorem wSingletonToDeclPreWith_ref_nil_type {rt : WRoleTable} {mk : AddrModelTr
       cases hs : wd.safety with
       | safe =>
         rw [hs] at hsing; dsimp only at hsing
-        obtain ⟨tyE, htyE, hrest⟩ := option_match_some_eq hsing
-        obtain ⟨_, _, hres⟩ := option_match_some_eq hrest
-        cases hres
-        exact convertRootSlotCtx_ref_nil _ 0 rIdx hLookup tyE htyE
+        rw [convertRootSlotCtx_ref_nil_res (k := keyOfAddrWith rt mk falseAddr)] at hsing
+        · dsimp only at hsing
+          split at hsing; · exact nomatch hsing
+          cases hsing; rfl
+        · exact hLookup
       | unsaf | part => rw [hs] at hsing; exact nomatch hsing
     | thm =>
       rw [hk] at hsing; dsimp only at hsing
-      obtain ⟨tyE, htyE, hrest⟩ := option_match_some_eq hsing
-      obtain ⟨_, _, hres⟩ := option_match_some_eq hrest
-      cases hres
-      exact convertRootSlotCtx_ref_nil _ 0 rIdx hLookup tyE htyE
+      rw [convertRootSlotCtx_ref_nil_res (k := keyOfAddrWith rt mk falseAddr)] at hsing
+      · dsimp only at hsing
+        split at hsing; · exact nomatch hsing
+        cases hsing; rfl
+      · exact hLookup
     | opaq =>
       rw [hk] at hsing; dsimp only at hsing
       cases hs : wd.safety with
       | unsaf => rw [hs] at hsing; exact nomatch hsing
       | safe | part =>
         rw [hs] at hsing; dsimp only at hsing
-        obtain ⟨tyE, htyE, hrest⟩ := option_match_some_eq hsing
-        obtain ⟨_, _, hres⟩ := option_match_some_eq hrest
-        cases hres
-        exact convertRootSlotCtx_ref_nil _ 0 rIdx hLookup tyE htyE
+        rw [convertRootSlotCtx_ref_nil_res (k := keyOfAddrWith rt mk falseAddr)] at hsing
+        · dsimp only at hsing
+          split at hsing; · exact nomatch hsing
+          cases hsing; rfl
+        · exact hLookup
   · rw [hinfo] at hsing; dsimp only at hsing
     rw [hty] at hsing
     cases hu : a.isUnsafe with
     | true => rw [hu] at hsing; exact nomatch hsing
     | false =>
       rw [hu] at hsing; dsimp only at hsing
-      obtain ⟨tyE, htyE, hres⟩ := rootConvRes_match_some_eq hsing
-      rcases hres with hres | hres <;> (cases hres; exact convertRootSlotCtx_ref_nil _ 0 rIdx hLookup tyE htyE)
+      have hax : ∀ (rctx : RootConvCtx),
+          idxKeyLookup rctx.actx.conv.refKeysTree rIdx = some (keyOfAddrWith rt mk falseAddr) →
+          ∀ (sk : Key .anon),
+            (match convertRootSlotCtx rctx 0 (.ref rIdx .nil) with
+             | .fail => none
+             | .okPre tyE => some (Declaration.axiomDecl ⟨sk, levelParamsRange a.lvls, tyE⟩, true)
+             | .okUnannot tyE => some (Declaration.axiomDecl ⟨sk, levelParamsRange a.lvls, tyE⟩, false)) =
+              some (d₀, pre1) →
+            match d₀ with
+            | .defnDecl cv _ _ | .thmDecl cv _ | .opaqueDecl cv _ | .axiomDecl cv =>
+              cv.type = .const (keyOfAddrWith rt mk falseAddr) []
+            | _ => False := by
+        intro rctx hr sk hm
+        rcases convertRootSlotCtx_ref_nil_cases rctx 0 rIdx hr with hcv | hcv <;>
+          (rw [hcv] at hm; cases hm; rfl)
+      exact hax _ hLookup _ hsing
 
 /-- **Concrete consumer predicate for a target wire constant of type `False` (`A2c-2` + `A2c-5`):**
 depends ONLY on the consumer's ONE concrete role table `rt`, ONE concrete constant byte array
@@ -2218,17 +2332,15 @@ theorem consumer_no_False_hyps_satisfiable :
     unfold parseWConstantWithRefs
     dsimp only
     rw [hf]
-    have hTag0 : parseTagN0Small (.cons lvls (.cons 32 (.cons 0 (.cons 0 (.cons 1
-        (prependDigestWords zeroDigestWords (.cons 0 (.cons 0 .nil)))))))) =
-        { ok := true, val := lvls,
-          rest := .cons 32 (.cons 0 (.cons 0 (.cons 1
-            (prependDigestWords zeroDigestWords (.cons 0 (.cons 0 .nil)))))) } := by
+    have hN0 : ∀ (n : Nat) (s : ByteList), n < 128 →
+        parseTagN0Small (.cons n s) = { ok := true, val := n, rest := s } := by
+      intro n s hn
       unfold parseTagN0Small parseTagN0
       dsimp only
-      rw [if_pos hlt]
+      rw [if_pos hn]
     unfold parseWConstInfo parseWConstFlag13 parseWAxiom
     dsimp only
-    rw [hTag0]
+    rw [hN0 lvls _ hlt]
     dsimp only
     have hZeroOk : DigestWordsOk zeroDigestWords := by unfold DigestWordsOk zeroDigestWords; decide
     have hRefParse : parseAddrWordsList 1
@@ -2245,8 +2357,17 @@ theorem consumer_no_False_hyps_satisfiable :
           rest := .cons 0 (.cons 1
             (prependDigestWords zeroDigestWords (.cons 0 (.cons 0 .nil)))) } := rfl
     rw [hExpr]
-    dsimp only [parseTagN0Small, parseTagN0, parseWExprListFuel, parseWUnivList, parseWBinderBlockList]
+    dsimp only
+    rw [hN0 0 _ (by decide)]
+    dsimp only [parseWExprListFuel]
+    rw [hN0 1 _ (by decide)]
+    dsimp only
     rw [hRefParse]
+    dsimp only
+    rw [hN0 0 _ (by decide)]
+    dsimp only [parseWUnivList]
+    rw [hN0 0 _ (by decide)]
+    dsimp only [parseWBinderBlockList]
     refine ⟨_, rfl, rfl, rfl⟩
   have hNotResOfNe : ∀ a : DigestWords, a ≠ zeroDigestWords →
       reservedBasisNames.contains (keyOfAddr rt a) = false := by
@@ -2336,7 +2457,7 @@ theorem consumer_no_False_hyps_satisfiable :
 #guard_msgs (whitespace := lax) in
 #print axioms verify_eval_axiomsTree_sound
 
-/-- info: 'IxCCAiur.IxVM.AxiomsTreeSemantics.coreFinal_thmPlaceholder_irrel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCCAiur.IxVM.AxiomsTreeSemantics.coreFinal_thmPlaceholder_irrel' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms coreFinal_thmPlaceholder_irrel
 
