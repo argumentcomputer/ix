@@ -228,21 +228,22 @@ theorem checkArtifactShape_immortal_checks {policy : CompilePolicy} {kind : ExeK
     SrcShape.rootOk a.front sc 0 (match kind with | .plain => arity | .machine => 2) = true := by
   unfold checkArtifactShape at h
   dsimp only at h
-  generalize SrcShape.Produce.produceAll a.src (a.src.roots.map (·.2)) = sc₀ at h
-  by_cases hlen : 4000 < sc₀.insts.length
-  · rw [if_pos hlen] at h; cases h
-  · rw [if_neg hlen] at h
-    by_cases hc : SrcShape.certOk a.src sc₀ = true
-    · rw [if_pos hc] at h
+  by_cases hlen : 4000 < (SrcShape.Produce.produceAll a.src (a.src.roots.map (·.2))).insts.length
+  · simp only [hlen, ↓reduceIte] at h; cases h
+  · simp only [hlen, ↓reduceIte] at h
+    cases hc : SrcShape.certOk a.src (SrcShape.Produce.produceAll a.src (a.src.roots.map (·.2))) with
+    | false => simp only [hc, Bool.false_eq_true, ↓reduceIte] at h; cases h
+    | true =>
+      simp only [hc, ↓reduceIte] at h
       rcases hpol with rfl | rfl <;>
       · dsimp only at h
-        by_cases hr : SrcShape.rootOk a.front sc₀ 0
-            (match kind with | .plain => arity | .machine => 2) = true
-        · rw [if_pos hr] at h
-          rw [← Except.ok.inj h]
+        cases hr : SrcShape.rootOk a.front (SrcShape.Produce.produceAll a.src (a.src.roots.map (·.2))) 0
+            (match kind with | .plain => arity | .machine => 2) with
+        | false => simp only [hr, Bool.false_eq_true, ↓reduceIte] at h; cases h
+        | true =>
+          simp only [hr, ↓reduceIte, Except.ok.injEq] at h
+          subst h
           exact ⟨hc, hr⟩
-        · rw [if_neg hr] at h; cases h
-    · rw [if_neg hc] at h; cases h
 
 /-- What `checkArtifactShape` checked for `.plainRc`: `SrcShape.certOk` and
 `SrcShape.natRootOk` at the executable's parameter count. -/
@@ -253,19 +254,20 @@ theorem checkArtifactShape_plainRc_checks {kind : ExeKind}
     SrcShape.natRootOk a.src sc 0 (match kind with | .plain => arity | .machine => 2) = true := by
   unfold checkArtifactShape at h
   dsimp only at h
-  generalize SrcShape.Produce.produceAll a.src (a.src.roots.map (·.2)) = sc₀ at h
-  by_cases hlen : 4000 < sc₀.insts.length
-  · rw [if_pos hlen] at h; cases h
-  · rw [if_neg hlen] at h
-    by_cases hc : SrcShape.certOk a.src sc₀ = true
-    · rw [if_pos hc] at h
-      by_cases hr : SrcShape.natRootOk a.src sc₀ 0
-          (match kind with | .plain => arity | .machine => 2) = true
-      · rw [if_pos hr] at h
-        rw [← Except.ok.inj h]
+  by_cases hlen : 4000 < (SrcShape.Produce.produceAll a.src (a.src.roots.map (·.2))).insts.length
+  · simp only [hlen, ↓reduceIte] at h; cases h
+  · simp only [hlen, ↓reduceIte] at h
+    cases hc : SrcShape.certOk a.src (SrcShape.Produce.produceAll a.src (a.src.roots.map (·.2))) with
+    | false => simp only [hc, Bool.false_eq_true, ↓reduceIte] at h; cases h
+    | true =>
+      simp only [hc, ↓reduceIte] at h
+      cases hr : SrcShape.natRootOk a.src (SrcShape.Produce.produceAll a.src (a.src.roots.map (·.2))) 0
+          (match kind with | .plain => arity | .machine => 2) with
+      | false => simp only [hr, Bool.false_eq_true, ↓reduceIte] at h; cases h
+      | true =>
+        simp only [hr, ↓reduceIte, Except.ok.injEq] at h
+        subst h
         exact ⟨hc, hr⟩
-      · rw [if_neg hr] at h; cases h
-    · rw [if_neg hc] at h; cases h
 
 /-- **No input of the executable's arity goes wrong** (immortal / zero-RC): acceptance by
 `checkArtifactShape` empties `a.front.GoesWrong` at root 0. -/
@@ -482,48 +484,54 @@ theorem verifyExeBytesShaped_refines {exeBytes : ByteArray}
   unfold verifyExeBytes
   obtain ⟨⟨coreSz, payloadBytes⟩, hextM, h⟩ := except_bind_ok h
   rw [except_bind_eq hextM]
-  try dsimp only at h ⊢
+  dsimp only at h ⊢
   obtain ⟨mode, hmodeM, h⟩ := except_bind_ok h
   rw [except_bind_eq hmodeM]
-  by_cases hm1 : (mode == modeRecheck) = true
-  · rw [if_pos hm1] at h ⊢
-    obtain ⟨payload, h1, h⟩ := except_bind_ok h; try dsimp only at h ⊢; rw [except_bind_eq h1]
-    obtain ⟨claim, h2, h⟩ := except_bind_ok h; try dsimp only at h ⊢; rw [except_bind_eq h2]
-    obtain ⟨envBytes, h3, h⟩ := except_bind_ok h; try dsimp only at h ⊢; rw [except_bind_eq h3]
-    obtain ⟨eqRaw, h4, h⟩ := except_bind_ok h; try dsimp only at h ⊢; rw [except_bind_eq h4]
-    obtain ⟨certText, h5, h⟩ := except_bind_ok h; try dsimp only at h ⊢; rw [except_bind_eq h5]
-    obtain ⟨equations, h6, h⟩ := except_bind_ok h; try dsimp only at h ⊢; rw [except_bind_eq h6]
-    obtain ⟨inp, h7, h⟩ := except_bind_ok h; try dsimp only at h ⊢; rw [except_bind_eq h7]
-    obtain ⟨_, h8, h⟩ := except_bind_ok h; try dsimp only at h ⊢; rw [except_bind_eq h8]
-    obtain ⟨a, h9, h⟩ := except_bind_ok h; try dsimp only at h ⊢; rw [except_bind_eq h9]
-    obtain ⟨expectedCore, h10, h⟩ := except_bind_ok h; try dsimp only at h ⊢; rw [except_bind_eq h10]
-    obtain ⟨_, h11, h⟩ := except_bind_ok h; try dsimp only at h ⊢; rw [except_bind_eq h11]
+  cases hm1 : (mode == modeRecheck) with
+  | true =>
+    simp only [hm1, ↓reduceIte] at h ⊢
+    obtain ⟨payload, h1, h⟩ := except_bind_ok h
+    obtain ⟨claim, h2, h⟩ := except_bind_ok h
+    obtain ⟨envBytes, h3, h⟩ := except_bind_ok h
+    obtain ⟨eqRaw, h4, h⟩ := except_bind_ok h
+    obtain ⟨certText, h5, h⟩ := except_bind_ok h
+    obtain ⟨equations, h6, h⟩ := except_bind_ok h
+    obtain ⟨inp, h7, h⟩ := except_bind_ok h
+    obtain ⟨_, h8, h⟩ := except_bind_ok h
+    obtain ⟨a, h9, h⟩ := except_bind_ok h
+    obtain ⟨expectedCore, h10, h⟩ := except_bind_ok h
+    obtain ⟨_, h11, h⟩ := except_bind_ok h
     obtain ⟨sc, -, h⟩ := except_bind_ok h
     cases h
-    rfl
-  · rw [if_neg hm1] at h ⊢
-    by_cases hm2 : (mode == modeSuccinct) = true
-    · rw [if_pos hm2] at h ⊢
-      obtain ⟨m02, h1, h⟩ := except_bind_ok h; try dsimp only at h ⊢; rw [except_bind_eq h1]
-      obtain ⟨_, h2, h⟩ := except_bind_ok h; try dsimp only at h ⊢; rw [except_bind_eq h2]
-      obtain ⟨_, h3, h⟩ := except_bind_ok h; try dsimp only at h ⊢; rw [except_bind_eq h3]
-      obtain ⟨payload, h4, h⟩ := except_bind_ok h; try dsimp only at h ⊢; rw [except_bind_eq h4]
-      obtain ⟨claim, h5, h⟩ := except_bind_ok h; try dsimp only at h ⊢; rw [except_bind_eq h5]
-      obtain ⟨roleTableAddr, h6, h⟩ := except_bind_ok h; try dsimp only at h ⊢; rw [except_bind_eq h6]
-      obtain ⟨envBytes, h7, h⟩ := except_bind_ok h; try dsimp only at h ⊢; rw [except_bind_eq h7]
-      obtain ⟨eqRaw, h8, h⟩ := except_bind_ok h; try dsimp only at h ⊢; rw [except_bind_eq h8]
-      obtain ⟨certText, h9, h⟩ := except_bind_ok h; try dsimp only at h ⊢; rw [except_bind_eq h9]
-      obtain ⟨equations, h10, h⟩ := except_bind_ok h; try dsimp only at h ⊢; rw [except_bind_eq h10]
-      obtain ⟨inp, h11, h⟩ := except_bind_ok h; try dsimp only at h ⊢; rw [except_bind_eq h11]
-      obtain ⟨_, h12, h⟩ := except_bind_ok h; try dsimp only at h ⊢; rw [except_bind_eq h12]
-      obtain ⟨a, h13, h⟩ := except_bind_ok h; try dsimp only at h ⊢; rw [except_bind_eq h13]
-      obtain ⟨expectedCore, h14, h⟩ := except_bind_ok h; try dsimp only at h ⊢; rw [except_bind_eq h14]
-      obtain ⟨_, h15, h⟩ := except_bind_ok h; try dsimp only at h ⊢; rw [except_bind_eq h15]
-      obtain ⟨_, h16, h⟩ := except_bind_ok h; try dsimp only at h ⊢; rw [except_bind_eq h16]
+    simp only [bind, Except.bind, pure, Except.pure,
+      h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11]
+  | false =>
+    simp only [hm1, Bool.false_eq_true, ↓reduceIte] at h ⊢
+    cases hm2 : (mode == modeSuccinct) with
+    | true =>
+      simp only [hm2, ↓reduceIte] at h ⊢
+      obtain ⟨m02, h1, h⟩ := except_bind_ok h
+      obtain ⟨_, h2, h⟩ := except_bind_ok h
+      obtain ⟨_, h3, h⟩ := except_bind_ok h
+      obtain ⟨payload, h4, h⟩ := except_bind_ok h
+      obtain ⟨claim, h5, h⟩ := except_bind_ok h
+      obtain ⟨roleTableAddr, h6, h⟩ := except_bind_ok h
+      obtain ⟨envBytes, h7, h⟩ := except_bind_ok h
+      obtain ⟨eqRaw, h8, h⟩ := except_bind_ok h
+      obtain ⟨certText, h9, h⟩ := except_bind_ok h
+      obtain ⟨equations, h10, h⟩ := except_bind_ok h
+      obtain ⟨inp, h11, h⟩ := except_bind_ok h
+      obtain ⟨_, h12, h⟩ := except_bind_ok h
+      obtain ⟨a, h13, h⟩ := except_bind_ok h
+      obtain ⟨expectedCore, h14, h⟩ := except_bind_ok h
+      obtain ⟨_, h15, h⟩ := except_bind_ok h
+      obtain ⟨_, h16, h⟩ := except_bind_ok h
       obtain ⟨sc, -, h⟩ := except_bind_ok h
       cases h
-      rfl
-    · rw [if_neg hm2] at h
+      simp only [bind, Except.bind, pure, Except.pure,
+        h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16]
+    | false =>
+      simp only [hm2, Bool.false_eq_true, ↓reduceIte] at h
       cases h
 
 /-- `verifyExeBytesShaped` fails closed on every `--bignat` executable. -/
