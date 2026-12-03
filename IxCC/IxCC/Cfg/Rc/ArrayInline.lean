@@ -124,23 +124,36 @@ def FieldTree.proj (t : FieldTree) (i : Nat) : FieldTree :=
   | .leaf _ => .leaf .bot
   | .node _ kids d => kids.getD i (.leaf d)
 
+def FieldTree.trimKids (defKid : ValKind) (kids : List FieldTree) : List FieldTree :=
+  (kids.reverse.dropWhile (· == .leaf defKid)).reverse
+
+def FieldTree.mkNode (arr : ValKind) (kids : List FieldTree) (defKid : ValKind) : FieldTree :=
+  let kids' := FieldTree.trimKids defKid kids
+  if kids'.isEmpty && defKid == .bot then .leaf arr
+  else .node arr kids' defKid
+
 def FieldTree.cap : Nat → FieldTree → FieldTree
   | 0, t => .leaf t.arrOf
   | _, .leaf a => .leaf a
-  | d + 1, .node a kids dk => .node a (kids.map (FieldTree.cap d)) dk
+  | d + 1, .node a kids dk => FieldTree.mkNode a (kids.map (FieldTree.cap d)) dk
+
+private def FieldTree.zipJoin (f : FieldTree → FieldTree → FieldTree) (da db : ValKind) :
+    List FieldTree → List FieldTree → List FieldTree
+  | [], [] => []
+  | x :: xs, [] => f x (.leaf db) :: zipJoin f da db xs []
+  | [], y :: ys => f (.leaf da) y :: zipJoin f da db [] ys
+  | x :: xs, y :: ys => f x y :: zipJoin f da db xs ys
 
 def FieldTree.joinAux : Nat → FieldTree → FieldTree → FieldTree
   | 0, a, b => .leaf (a.arrOf.join b.arrOf)
   | _, .leaf a, .leaf b => .leaf (a.join b)
   | d + 1, .leaf a, .node b kids dk =>
-    .node (a.join b) (kids.map (FieldTree.cap d)) dk
+    FieldTree.mkNode (a.join b) (kids.map (FieldTree.cap d)) dk
   | d + 1, .node a kids dk, .leaf b =>
-    .node (a.join b) (kids.map (FieldTree.cap d)) dk
+    FieldTree.mkNode (a.join b) (kids.map (FieldTree.cap d)) dk
   | d + 1, .node a ka da, .node b kb db =>
-    let n := max ka.length kb.length
-    let kids := (List.range n).map fun i =>
-      FieldTree.joinAux d (ka.getD i (.leaf da)) (kb.getD i (.leaf db))
-    .node (a.join b) kids (da.join db)
+    let kids := FieldTree.zipJoin (FieldTree.joinAux d) da db ka kb
+    FieldTree.mkNode (a.join b) kids (da.join db)
 
 def FieldTree.join (a b : FieldTree) : FieldTree := FieldTree.joinAux 5 a b
 
@@ -163,7 +176,7 @@ def AbsVal.topAll : AbsVal where
   val := .top
   arr := .top
   list := .top
-  tree := .node .top [] .top
+  tree := FieldTree.mkNode .top [] .top
 
 def litValKind (w : UInt64) : ValKind :=
   if (w &&& 1) == 0 then .boxed
@@ -254,8 +267,8 @@ private def callAbs (l : Layout) (fnRets : Array AbsVal) (env : FuncHints)
       let av := argAbs env a
       match av.tree with
       | .leaf _ => .leaf av.arr
-      | .node a' ks dk => (FieldTree.node (a'.join av.arr) ks dk).cap 4
-    { val := .boxed, list := listElem, tree := .node .bot kids .bot }
+      | .node a' ks dk => (FieldTree.mkNode (a'.join av.arr) ks dk).cap 4
+    { val := .boxed, list := listElem, tree := FieldTree.mkNode .bot kids .bot }
   else if f == arrOpWrapperId l 0 then
     { val := .boxed, arr := .bot }
   else if f == arrOpWrapperId l 1 then
