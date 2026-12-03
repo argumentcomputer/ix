@@ -225,9 +225,15 @@ def produceArrayFir (src : Src.Program) (lam : Lam.Program)
     pure (trace, anf, fir, Fir.Rep.inferWithArrays fir info)
   let inlining := { budgets.inline with noInline := budgets.inline.noInline ++ info.noInline }
   let original@(_, _, fir, rep) ← attempt inlining
-  if info.arrayKind == .limbs && inlining.size > 48 && !Fir.Rep.checkWithArrays fir rep then
-    if let .ok retry@(_, _, fir', rep') := attempt { inlining with size := 48 } then
-      if Fir.Rep.checkWithArrays fir' rep' then return retry
+  if info.arrayKind == .limbs && !Fir.Rep.checkWithArrays fir rep then
+    let mut fallback? : Option (Anf.Pipeline.Trace × Anf.Program × Fir.Program × Fir.Rep.Cert) := none
+    for sz in [48, 32, 0] do
+      if inlining.size > sz then
+        if let .ok retry@(tr', _, fir', rep') := attempt { inlining with size := sz } then
+          if Fir.Rep.checkWithArrays fir' rep' then
+            if tr'.postOut.isNone then return retry
+            if fallback?.isNone then fallback? := some retry
+    if let some retry := fallback? then return retry
   return original
 
 /-- The producer: every oracle, run natively (see the module note). -/
