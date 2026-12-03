@@ -1,5 +1,4 @@
 import Aiur.Optimized.Grouping.Selection
-import Aiur.Optimized.LinearNormalization
 
 /-!
 # Certified Booleanity, Mutual Exclusion, and Zero-When-Off Checks (`C2`)
@@ -14,7 +13,7 @@ extracts certified prefix-sum exclusion cliques and choice-tree `(child, parent)
 edges once per member, so checking every compacted slot and argument word is
 fast even on large chips.
 
-Zero `sorry`, standard axioms only.
+Zero `sorry`, standard axioms only (`[propext, Quot.sound]` for definitions).
 -/
 
 namespace Aiur.Optimized.Grouping
@@ -40,11 +39,229 @@ private theorem denote_eq_of_nf_beq {p q : Polynomial F}
   have hd := congrArg (fun x : Polynomial F => x.denote a) (poly_eq_of_beq h)
   simpa [Polynomial.eval_normalForm] using hd
 
+/-! ### Constructive Structurally-Recursive Linear Normalizer
+
+Matches `Aiur.Optimized.LinearNormalization.normalize` bit-for-bit on maximal
+affine subexpressions without pulling `WellFounded`/Mathlib tactics into the
+definitional closure of `Grouping.Plan`. -/
+
+private def mergeTermWith (lid : Nat) (lv : F)
+    (recTail : List (Nat × F) → List (Nat × F)) : List (Nat × F) → List (Nat × F)
+  | [] => (lid, lv) :: recTail []
+  | (rid, rv) :: rs =>
+      if lid = rid then
+        if lv + rv = 0 then recTail rs
+        else (lid, lv + rv) :: recTail rs
+      else if lid < rid then
+        (lid, lv) :: recTail ((rid, rv) :: rs)
+      else
+        (rid, rv) :: mergeTermWith lid lv recTail rs
+
+private def mergeTerms : List (Nat × F) → List (Nat × F) → List (Nat × F)
+  | [], right => right
+  | (lid, lv) :: ls, right => mergeTermWith lid lv (mergeTerms ls) right
+
+private def termsDenote (terms : List (Nat × F)) (a : Nat → F) : F :=
+  (terms.map fun (id, c) => c * a id).sum
+
+private theorem termsDenote_nil (a : Nat → F) : termsDenote ([] : List (Nat × F)) a = 0 := rfl
+
+private theorem termsDenote_cons (id : Nat) (c : F) (rest : List (Nat × F)) (a : Nat → F) :
+    termsDenote ((id, c) :: rest) a = c * a id + termsDenote rest a := rfl
+
+private theorem mergeTermWith_denote (lid : Nat) (lv : F)
+    (recTail : List (Nat × F) → List (Nat × F)) (tailVal : F) (a : Nat → F)
+    (hrec : ∀ rs, termsDenote (recTail rs) a = tailVal + termsDenote rs a) :
+    ∀ rs, termsDenote (mergeTermWith lid lv recTail rs) a =
+      lv * a lid + tailVal + termsDenote rs a
+  | [] => by
+      simp only [mergeTermWith, termsDenote_cons, termsDenote_nil, hrec [], add_zero]
+  | (rid, rv) :: rs => by
+      unfold mergeTermWith
+      by_cases hEq : lid = rid
+      · rw [if_pos hEq]
+        subst hEq
+        by_cases hz : lv + rv = 0
+        · rw [if_pos hz, hrec rs, termsDenote_cons]
+          have h0 : lv * a lid + rv * a lid = 0 := by rw [← add_mul, hz, zero_mul]
+          rw [add_assoc (lv * a lid) tailVal, add_left_comm tailVal (rv * a lid),
+              ← add_assoc (lv * a lid) (rv * a lid), h0, zero_add]
+        · rw [if_neg hz, termsDenote_cons, termsDenote_cons, hrec rs, add_mul]
+          exact add_add_add_comm (lv * a lid) (rv * a lid) tailVal (termsDenote rs a)
+      · rw [if_neg hEq]
+        by_cases hlt : lid < rid
+        · rw [if_pos hlt, termsDenote_cons, hrec ((rid, rv) :: rs), add_assoc]
+        · rw [if_neg hlt, termsDenote_cons, termsDenote_cons,
+              mergeTermWith_denote lid lv recTail tailVal a hrec rs]
+          exact add_left_comm (rv * a rid) (lv * a lid + tailVal) (termsDenote rs a)
+
+private theorem mergeTerms_denote (ls rs : List (Nat × F)) (a : Nat → F) :
+    termsDenote (mergeTerms ls rs) a = termsDenote ls a + termsDenote rs a := by
+  induction ls generalizing rs with
+  | nil => simp [mergeTerms, termsDenote]
+  | cons head rest ih =>
+      rcases head with ⟨lid, lv⟩
+      unfold mergeTerms
+      rw [mergeTermWith_denote lid lv (mergeTerms rest) (termsDenote rest a) a ih rs,
+          termsDenote_cons, add_assoc]
+
+private def scaleTerms (c : F) (terms : List (Nat × F)) : List (Nat × F) :=
+  if c = 0 then [] else terms.map fun (id, v) => (id, c * v)
+
+private theorem scaleTerms_denote (c : F) (terms : List (Nat × F)) (a : Nat → F) :
+    termsDenote (scaleTerms c terms) a = c * termsDenote terms a := by
+  by_cases hc : c = 0
+  · simp [scaleTerms, termsDenote, hc]
+  · simp only [scaleTerms, if_neg hc]
+    induction terms with
+    | nil => simp [termsDenote]
+    | cons hd tl ih =>
+        rcases hd with ⟨id, v⟩
+        simp only [List.map_cons, termsDenote, List.sum_cons] at ih ⊢
+        rw [ih, mul_add, mul_assoc]
+
+private def termsExpr : List (Nat × F) → Polynomial F
+  | [] => .const 0
+  | (id, c) :: rest => .add (.mul (.const c) (.var id)) (termsExpr rest)
+
+private theorem termsExpr_denote (terms : List (Nat × F)) (a : Nat → F) :
+    (termsExpr terms).denote a = termsDenote terms a := by
+  induction terms with
+  | nil => simp [termsExpr, termsDenote, Scalar.Circuit.ArithExpr.denote]
+  | cons hd tl ih =>
+      rcases hd with ⟨id, c⟩
+      simpa [termsExpr, termsDenote, Scalar.Circuit.ArithExpr.denote] using
+        congrArg (c * a id + ·) ih
+
+private structure LinAffine (F : Type) where
+  constant : F
+  terms : List (Nat × F)
+
+private def LinAffine.denote (f : LinAffine F) (a : Nat → F) : F :=
+  termsDenote f.terms a + f.constant
+
+private def LinAffine.add (l r : LinAffine F) : LinAffine F :=
+  ⟨l.constant + r.constant, mergeTerms l.terms r.terms⟩
+
+private def LinAffine.scale (c : F) (f : LinAffine F) : LinAffine F :=
+  ⟨c * f.constant, scaleTerms c f.terms⟩
+
+private def LinAffine.expr (f : LinAffine F) : Polynomial F :=
+  Polynomial.simplify (.add (termsExpr f.terms) (.const f.constant))
+
+private theorem LinAffine.denote_add (l r : LinAffine F) (a : Nat → F) :
+    (l.add r).denote a = l.denote a + r.denote a := by
+  simp only [LinAffine.add, LinAffine.denote, mergeTerms_denote]
+  exact add_add_add_comm (termsDenote l.terms a) (termsDenote r.terms a) l.constant r.constant
+
+private theorem LinAffine.denote_scale (c : F) (f : LinAffine F) (a : Nat → F) :
+    (f.scale c).denote a = c * f.denote a := by
+  simp only [LinAffine.scale, LinAffine.denote, scaleTerms_denote]
+  exact (mul_add c (termsDenote f.terms a) f.constant).symm
+
+private theorem LinAffine.expr_denote (f : LinAffine F) (a : Nat → F) :
+    f.expr.denote a = f.denote a := by
+  simp [LinAffine.expr, LinAffine.denote, Polynomial.denote_simplify, termsExpr_denote,
+    Scalar.Circuit.ArithExpr.denote]
+
+private inductive LinRes (F : Type) where
+  | affine (f : LinAffine F)
+  | nonlinear (e : Polynomial F)
+
+private def LinRes.expr : LinRes F → Polynomial F
+  | .affine f => f.expr
+  | .nonlinear e => e
+
+private def LinRes.denote (r : LinRes F) (a : Nat → F) : F :=
+  r.expr.denote a
+
+private def LinRes.add : LinRes F → LinRes F → LinRes F
+  | .affine l, .affine r => .affine (l.add r)
+  | l, r => .nonlinear (.add l.expr r.expr)
+
+private def LinRes.sub : LinRes F → LinRes F → LinRes F
+  | .affine l, .affine r => .affine (l.add (r.scale (-1)))
+  | l, r => .nonlinear (.sub l.expr r.expr)
+
+private def LinRes.mul : LinRes F → LinRes F → LinRes F
+  | .affine l, .affine r =>
+      if l.terms.isEmpty then .affine (r.scale l.constant)
+      else if r.terms.isEmpty then .affine (l.scale r.constant)
+      else .nonlinear (.mul l.expr r.expr)
+  | l, r => .nonlinear (.mul l.expr r.expr)
+
+private theorem LinRes.denote_add (l r : LinRes F) (a : Nat → F) :
+    (l.add r).denote a = l.denote a + r.denote a := by
+  cases l <;> cases r <;>
+    simp [LinRes.add, LinRes.denote, LinRes.expr, LinAffine.expr_denote,
+      LinAffine.denote_add, Scalar.Circuit.ArithExpr.denote]
+
+private theorem LinRes.denote_sub (l r : LinRes F) (a : Nat → F) :
+    (l.sub r).denote a = l.denote a - r.denote a := by
+  cases l <;> cases r <;>
+    simp [LinRes.sub, LinRes.denote, LinRes.expr, LinAffine.expr_denote,
+      LinAffine.denote_add, LinAffine.denote_scale, Scalar.Circuit.ArithExpr.denote,
+      neg_one_mul, sub_eq_add_neg]
+
+private theorem LinRes.denote_mul (l r : LinRes F) (a : Nat → F) :
+    (l.mul r).denote a = l.denote a * r.denote a := by
+  cases l with
+  | nonlinear l => cases r <;> rfl
+  | affine l =>
+      cases r with
+      | nonlinear r => rfl
+      | affine r =>
+          simp only [LinRes.mul]
+          split
+          · rename_i hempty
+            have hnil : l.terms = [] := List.isEmpty_iff.mp hempty
+            simp only [LinRes.denote, LinRes.expr, LinAffine.expr_denote, LinAffine.denote_scale]
+            simp [LinAffine.denote, termsDenote, hnil]
+          · split
+            · rename_i hempty
+              have hnil : r.terms = [] := List.isEmpty_iff.mp hempty
+              simp only [LinRes.denote, LinRes.expr, LinAffine.expr_denote, LinAffine.denote_scale]
+              simp [LinAffine.denote, termsDenote, hnil, mul_comm]
+            · rfl
+
+private def linNormalize : Polynomial F → LinRes F
+  | .const c => .affine ⟨c, []⟩
+  | .var id => .affine ⟨0, [(id, 1)]⟩
+  | .add l r => (linNormalize l).add (linNormalize r)
+  | .sub l r => (linNormalize l).sub (linNormalize r)
+  | .mul l r => (linNormalize l).mul (linNormalize r)
+
+/-- Constructive linear normal form matching `Polynomial.normalizeLinear`
+bit-for-bit without introducing `Classical.choice`. -/
+def linearNorm (p : Polynomial F) : Polynomial F :=
+  (linNormalize p).expr
+
+theorem linearNorm_denote (p : Polynomial F) (a : Nat → F) :
+    (linearNorm p).denote a = p.denote a := by
+  unfold linearNorm
+  change (linNormalize p).denote a = p.denote a
+  induction p with
+  | const c =>
+      simp [linNormalize, LinRes.denote, LinRes.expr, LinAffine.expr_denote,
+        LinAffine.denote, termsDenote, Scalar.Circuit.ArithExpr.denote]
+  | var id =>
+      simp [linNormalize, LinRes.denote, LinRes.expr, LinAffine.expr_denote,
+        LinAffine.denote, termsDenote, Scalar.Circuit.ArithExpr.denote]
+  | add l r ihl ihr =>
+      simpa [linNormalize, LinRes.denote_add, Scalar.Circuit.ArithExpr.denote] using
+        congrArg₂ (· + ·) ihl ihr
+  | sub l r ihl ihr =>
+      simpa [linNormalize, LinRes.denote_sub, Scalar.Circuit.ArithExpr.denote] using
+        congrArg₂ (· - ·) ihl ihr
+  | mul l r ihl ihr =>
+      simpa [linNormalize, LinRes.denote_mul, Scalar.Circuit.ArithExpr.denote] using
+        congrArg₂ (· * ·) ihl ihr
+
 private theorem denote_eq_of_nl_beq {p q : Polynomial F}
-    (h : (p.normalizeLinear == q.normalizeLinear) = true) (a : Nat → F) :
+    (h : (linearNorm p == linearNorm q) = true) (a : Nat → F) :
     p.denote a = q.denote a := by
   have hd := congrArg (fun x : Polynomial F => x.denote a) (poly_eq_of_beq h)
-  simpa [Polynomial.denote_normalizeLinear] using hd
+  simpa [linearNorm_denote] using hd
 
 /-- Pre-normalized constraint, direct boolean, choice-parent, and certified
 prefix-sum clique context for one member chip. -/
@@ -75,7 +292,7 @@ def ExclCtx.isZeroOf (ctx : ExclCtx F) (p : Polynomial F) : Bool :=
     let k := polyKey n
     if ctx.normCs.any fun (qk, qn) => qk == k && qn == n then true
     else
-      let nl := p.normalizeLinear
+      let nl := linearNorm p
       if nl == ctx.zeroNF then true
       else
         let kl := polyKey nl
@@ -101,19 +318,19 @@ theorem ExclCtx.isZeroOf_sound {ctx : ExclCtx F} {cs : List (Polynomial F)}
       have hd := congrArg (fun x : Polynomial F => x.denote a) heq.symm
       simpa [Polynomial.eval_normalForm, hqz] using hd
     · rw [if_neg hm1] at h
-      by_cases hz2 : (p.normalizeLinear == ctx.zeroNF) = true
-      · have heq : p.normalizeLinear = Polynomial.normalForm (.const (0 : F)) :=
+      by_cases hz2 : (linearNorm p == ctx.zeroNF) = true
+      · have heq : linearNorm p = Polynomial.normalForm (.const (0 : F)) :=
           (poly_eq_of_beq hz2).trans hctx.1
         have hd := congrArg (fun x : Polynomial F => x.denote a) heq
-        simpa [Polynomial.denote_normalizeLinear, Polynomial.eval_normalForm,
+        simpa [linearNorm_denote, Polynomial.eval_normalForm,
           Scalar.Circuit.ArithExpr.denote] using hd
       · rw [if_neg hz2] at h
         obtain ⟨pair, hmem, hmatch⟩ := List.any_eq_true.mp h
-        have heq : pair.2 = p.normalizeLinear :=
+        have heq : pair.2 = linearNorm p :=
           poly_eq_of_beq (Bool.and_eq_true_iff.mp hmatch).2
         have hqz : pair.2.denote a = 0 := hctx.2.2.1 pair hmem a valid
         have hd := congrArg (fun x : Polynomial F => x.denote a) heq.symm
-        simpa [Polynomial.denote_normalizeLinear, hqz] using hd
+        simpa [linearNorm_denote, hqz] using hd
 
 /-- Direct check that `e` is boolean (`0` or `1`) from `ctx`. -/
 def ExclCtx.isDirectBool (ctx : ExclCtx F) (e : Polynomial F) : Bool :=
@@ -183,8 +400,8 @@ of a certified mutually-exclusive clique in `ctx.cliques`. -/
 def ExclCtx.isCliqueExcl (ctx : ExclCtx F) (e₁ e₂ : Polynomial F) : Bool :=
   if ctx.cliques.isEmpty then false
   else
-    let n₁ := e₁.normalizeLinear
-    let n₂ := e₂.normalizeLinear
+    let n₁ := linearNorm e₁
+    let n₂ := linearNorm e₂
     if n₁ == n₂ then false
     else
       let k₁ := polyKey n₁
@@ -201,29 +418,29 @@ theorem ExclCtx.isCliqueExcl_sound {ctx : ExclCtx F} {cs : List (Polynomial F)}
   · rw [if_pos hempty] at h; cases h
   · rw [if_neg hempty] at h
     dsimp only at h
-    by_cases hsame : (e₁.normalizeLinear == e₂.normalizeLinear) = true
+    by_cases hsame : (linearNorm e₁ == linearNorm e₂) = true
     · rw [if_pos hsame] at h; cases h
     · rw [if_neg hsame] at h
       obtain ⟨clique, hcmem, hboth⟩ := List.any_eq_true.mp h
       obtain ⟨h1, h2⟩ := Bool.and_eq_true_iff.mp hboth
       obtain ⟨p₁, hp₁mem, hp₁eq⟩ := List.any_eq_true.mp h1
       obtain ⟨p₂, hp₂mem, hp₂eq⟩ := List.any_eq_true.mp h2
-      have hEq1 : p₁.2 = e₁.normalizeLinear :=
+      have hEq1 : p₁.2 = linearNorm e₁ :=
         poly_eq_of_beq (Bool.and_eq_true_iff.mp hp₁eq).2
-      have hEq2 : p₂.2 = e₂.normalizeLinear :=
+      have hEq2 : p₂.2 = linearNorm e₂ :=
         poly_eq_of_beq (Bool.and_eq_true_iff.mp hp₂eq).2
       obtain ⟨i, hi, hp₁idx⟩ := List.mem_iff_getElem.mp hp₁mem
       obtain ⟨j, hj, hp₂idx⟩ := List.mem_iff_getElem.mp hp₂mem
-      have hEq1' : (clique[i]'hi).2 = e₁.normalizeLinear := by rw [hp₁idx]; exact hEq1
-      have hEq2' : (clique[j]'hj).2 = e₂.normalizeLinear := by rw [hp₂idx]; exact hEq2
+      have hEq1' : (clique[i]'hi).2 = linearNorm e₁ := by rw [hp₁idx]; exact hEq1
+      have hEq2' : (clique[j]'hj).2 = linearNorm e₂ := by rw [hp₂idx]; exact hEq2
       have hij : (⟨i, hi⟩ : Fin clique.length) ≠ ⟨j, hj⟩ := by
         intro heq
         have hijVal : i = j := congrArg Fin.val heq
         subst hijVal
-        have hnf : e₁.normalizeLinear = e₂.normalizeLinear := hEq1'.symm.trans hEq2'
+        have hnf : linearNorm e₁ = linearNorm e₂ := hEq1'.symm.trans hEq2'
         exact hsame ((Polynomial.beq_eq _ _).mpr hnf)
       have hmul := hctx.2.2.2.2.2 clique hcmem a valid ⟨i, hi⟩ ⟨j, hj⟩ hij
-      simp only [Fin.getElem_fin, hEq1', hEq2', Polynomial.denote_normalizeLinear] at hmul
+      simp only [Fin.getElem_fin, hEq1', hEq2', linearNorm_denote] at hmul
       exact hmul
 
 /-- Direct check that `e₁ * e₂ = 0` follows immediately from `ctx` (either a
@@ -296,7 +513,8 @@ theorem splitSignedAdd_denote (p : Polynomial F) (a : Nat → F) :
       calc _ = (((splitSignedAdd x).1.map fun q => q.denote a).sum -
                 ((splitSignedAdd x).2.map fun q => q.denote a).sum) +
                (((splitSignedAdd y).1.map fun q => q.denote a).sum -
-                ((splitSignedAdd y).2.map fun q => q.denote a).sum) := by ring
+                ((splitSignedAdd y).2.map fun q => q.denote a).sum) := by
+                simp only [sub_eq_add_neg, neg_add, add_assoc, add_left_comm, add_comm]
         _ = x.denote a + y.denote a := congrArg₂ (· + ·) ihx ihy
         _ = _ := rfl
   | sub x y ihx ihy =>
@@ -304,7 +522,8 @@ theorem splitSignedAdd_denote (p : Polynomial F) (a : Nat → F) :
       calc _ = (((splitSignedAdd x).1.map fun q => q.denote a).sum -
                 ((splitSignedAdd x).2.map fun q => q.denote a).sum) -
                (((splitSignedAdd y).1.map fun q => q.denote a).sum -
-                ((splitSignedAdd y).2.map fun q => q.denote a).sum) := by ring
+                ((splitSignedAdd y).2.map fun q => q.denote a).sum) := by
+                simp only [sub_eq_add_neg, neg_add, neg_neg, add_assoc, add_left_comm, add_comm]
         _ = x.denote a - y.denote a := congrArg₂ (· - ·) ihx ihy
         _ = _ := rfl
   | mul x y _ _ =>
@@ -316,7 +535,7 @@ theorem splitSignedAdd_denote (p : Polynomial F) (a : Nat → F) :
             subst hc
             simp only [List.map_nil, List.sum_nil, List.map_cons, List.sum_cons, add_zero]
             change 0 - y.denote a = (-1 : F) * y.denote a
-            ring
+            rw [zero_sub, neg_one_mul]
           · simp [Scalar.Circuit.ArithExpr.denote]
       | var _ | add _ _ | sub _ _ | mul _ _ =>
           cases y with
@@ -327,7 +546,7 @@ theorem splitSignedAdd_denote (p : Polynomial F) (a : Nat → F) :
                 subst hc
                 simp only [List.map_nil, List.sum_nil, List.map_cons, List.sum_cons, add_zero]
                 change 0 - _ = _ * (-1 : F)
-                ring
+                rw [zero_sub, mul_neg_one]
               · simp [Scalar.Circuit.ArithExpr.denote]
           | var _ | add _ _ | sub _ _ | mul _ _ =>
               simp [splitSignedAdd]
@@ -483,9 +702,8 @@ private theorem AtMostOneActive.sum_eq_of_ne_zero {a : Nat → F} {ts : List (Po
   rcases h with hall0 | ⟨i, hi1, hrest⟩
   · exact absurd (hall0 t ht) hne
   · obtain ⟨k, hk, rfl⟩ := List.mem_iff_getElem.mp ht
-    have hki : (⟨k, hk⟩ : Fin ts.length) = i := by
-      by_contra hne'
-      exact hne (hrest ⟨k, hk⟩ hne')
+    have hki : (⟨k, hk⟩ : Fin ts.length) = i :=
+      Decidable.byContradiction fun hne' => hne (hrest ⟨k, hk⟩ hne')
     have ht1 : (ts[k]'hk).denote a = 1 := by
       rcases i with ⟨iv, ilt⟩
       have hkEq : k = iv := Fin.mk.inj hki
@@ -690,7 +908,7 @@ private def addCertifiedClique (base : ExclCtx F)
     List (List (UInt64 × Polynomial F)) :=
   if ts.length ≥ 3 && ts.all base.isDirectBool then
     let norm := ts.map fun t =>
-      let n := t.normalizeLinear
+      let n := linearNorm t
       (polyKey n, n)
     let subsumed := acc.any fun c =>
       norm.all fun (k, n) => c.any fun (ck, cn) => ck == k && cn == n
@@ -731,19 +949,27 @@ private theorem addCertifiedClique_sound {base : ExclCtx F} {cs : List (Polynomi
           have hijTs : (⟨i.val, hiTs⟩ : Fin ts.length) ≠ ⟨j.val, hjTs⟩ :=
             fun heq => hij (Fin.ext (Fin.mk.inj heq))
           have hmul := hamo.pairwise ⟨i.val, hiTs⟩ ⟨j.val, hjTs⟩ hijTs
-          simpa [Polynomial.denote_normalizeLinear] using hmul
+          simpa [linearNorm_denote] using hmul
         · exact hacc clique hrest a valid i j hij
       · rw [if_neg hpeel]
         exact hacc
   · rw [if_neg hpre]
     exact hacc
 
+private def insertByLenDesc (x : List (Polynomial F)) :
+    List (List (Polynomial F)) → List (List (Polynomial F))
+  | [] => [x]
+  | y :: ys => if x.length ≥ y.length then x :: y :: ys else y :: insertByLenDesc x ys
+
+private def sortByLenDesc : List (List (Polynomial F)) → List (List (Polynomial F))
+  | [] => []
+  | x :: xs => insertByLenDesc x (sortByLenDesc xs)
+
 /-- Extract maximal certified prefix-sum mutually-exclusive cliques of size ≥ 3
 from `cs`. -/
 def extractCliques (base : ExclCtx F) (cs : List (Polynomial F)) :
     List (List (UInt64 × Polynomial F)) :=
-  let sorted := (rawCliqueCandidates cs).mergeSort fun a b => a.length ≥ b.length
-  sorted.foldl (addCertifiedClique base) []
+  (sortByLenDesc (rawCliqueCandidates cs)).foldl (addCertifiedClique base) []
 
 theorem extractCliques_sound {base : ExclCtx F} {cs : List (Polynomial F)}
     (hbase : base.Valid cs) :
@@ -821,8 +1047,7 @@ private theorem extractParents_fromFactor_sound {ctx : ExclCtx F} {cs : List (Po
       have hsplit := splitSignedAdd_denote e a
       have htot : ((e :: (splitSignedAdd e).2).map fun q => q.denote a).sum =
           (sum (splitSignedAdd e).1).denote a := by
-        rw [List.map_cons, List.sum_cons, sum_denote, ← hsplit]
-        ring
+        rw [List.map_cons, List.sum_cons, sum_denote, ← hsplit, sub_add_cancel]
       intro hp0
       exact hactive (hsum.symm.trans (htot.trans hp0))
     · cases hmem
@@ -987,19 +1212,19 @@ theorem extractDirectBools_sound {cs : List (Polynomial F)} {pair : UInt64 × Po
 private def normEntriesFor (q : Polynomial F) : List (UInt64 × Polynomial F) :=
   let n1 := Polynomial.normalForm q
   let n2 := Polynomial.normalForm (.sub (.const 0) q)
-  let nl := q.normalizeLinear
+  let nl := linearNorm q
   let base :=
     if nl == n1 then [(polyKey n1, n1), (polyKey n2, n2)]
     else [(polyKey n1, n1), (polyKey n2, n2), (polyKey nl, nl)]
   match nl with
   | .mul u v =>
-      let nu := Polynomial.normalizeLinear (.mul (.const (-1)) u)
-      let nv := Polynomial.normalizeLinear (.mul (.const (-1)) v)
-      let m1 := Polynomial.normalizeLinear (.mul nu v)
-      let m2 := Polynomial.normalizeLinear (.mul u nv)
+      let nu := linearNorm (.mul (.const (-1)) u)
+      let nv := linearNorm (.mul (.const (-1)) v)
+      let m1 := linearNorm (.mul nu v)
+      let m2 := linearNorm (.mul u nv)
       base ++ [(polyKey m1, m1), (polyKey m2, m2)]
   | _ =>
-      let nNeg := Polynomial.normalizeLinear (.mul (.const (-1)) nl)
+      let nNeg := linearNorm (.mul (.const (-1)) nl)
       base ++ [(polyKey nNeg, nNeg)]
 
 private theorem normEntriesFor_sound {q : Polynomial F} {a : Nat → F}
@@ -1007,7 +1232,7 @@ private theorem normEntriesFor_sound {q : Polynomial F} {a : Nat → F}
     (hmem : pair ∈ normEntriesFor q) : pair.2.denote a = 0 := by
   unfold normEntriesFor at hmem
   dsimp only at hmem
-  have hbase : ∀ p ∈ (if q.normalizeLinear == Polynomial.normalForm q then
+  have hbase : ∀ p ∈ (if linearNorm q == Polynomial.normalForm q then
       [(polyKey (Polynomial.normalForm q), Polynomial.normalForm q),
        (polyKey (Polynomial.normalForm (.sub (.const 0) q)),
         Polynomial.normalForm (.sub (.const 0) q))]
@@ -1015,7 +1240,7 @@ private theorem normEntriesFor_sound {q : Polynomial F} {a : Nat → F}
       [(polyKey (Polynomial.normalForm q), Polynomial.normalForm q),
        (polyKey (Polynomial.normalForm (.sub (.const 0) q)),
         Polynomial.normalForm (.sub (.const 0) q)),
-       (polyKey q.normalizeLinear, q.normalizeLinear)]), p.2.denote a = 0 := by
+       (polyKey (linearNorm q), linearNorm q)]), p.2.denote a = 0 := by
     intro p hp
     split at hp
     · simp only [List.mem_cons, List.not_mem_nil, or_false] at hp
@@ -1026,26 +1251,26 @@ private theorem normEntriesFor_sound {q : Polynomial F} {a : Nat → F}
       rcases hp with rfl | rfl | rfl
       · simpa [Polynomial.eval_normalForm] using hq
       · simpa [Polynomial.eval_normalForm, Scalar.Circuit.ArithExpr.denote, hq]
-      · simpa [Polynomial.denote_normalizeLinear] using hq
-  cases hnl : q.normalizeLinear with
+      · simpa [linearNorm_denote] using hq
+  cases hnl : linearNorm q with
   | mul u v =>
       rw [hnl] at hmem
       rcases List.mem_append.mp hmem with hB | hM
       · exact hbase pair (by rwa [hnl])
       · have hmul : u.denote a * v.denote a = 0 := by
-          have h := Polynomial.denote_normalizeLinear q a
+          have h := linearNorm_denote q a
           rw [hnl] at h
           simpa [Scalar.Circuit.ArithExpr.denote, hq] using h
         simp only [List.mem_cons, List.not_mem_nil, or_false] at hM
         rcases hM with rfl | rfl
-        · rw [Polynomial.denote_normalizeLinear]
-          change (Polynomial.normalizeLinear (.mul (.const (-1)) u)).denote a * v.denote a = 0
-          rw [Polynomial.denote_normalizeLinear]
+        · rw [linearNorm_denote]
+          change (linearNorm (.mul (.const (-1)) u)).denote a * v.denote a = 0
+          rw [linearNorm_denote]
           change ((-1 : F) * u.denote a) * v.denote a = 0
           rw [neg_one_mul, neg_mul, hmul, neg_zero]
-        · rw [Polynomial.denote_normalizeLinear]
-          change u.denote a * (Polynomial.normalizeLinear (.mul (.const (-1)) v)).denote a = 0
-          rw [Polynomial.denote_normalizeLinear]
+        · rw [linearNorm_denote]
+          change u.denote a * (linearNorm (.mul (.const (-1)) v)).denote a = 0
+          rw [linearNorm_denote]
           change u.denote a * ((-1 : F) * v.denote a) = 0
           rw [neg_one_mul, mul_neg, hmul, neg_zero]
   | const _ | var _ | add _ _ | sub _ _ =>
@@ -1054,11 +1279,11 @@ private theorem normEntriesFor_sound {q : Polynomial F} {a : Nat → F}
       · exact hbase pair (by rwa [hnl])
       · simp only [List.mem_singleton] at hN
         subst hN
-        have hz : q.normalizeLinear.denote a = 0 := by
-          simpa [Polynomial.denote_normalizeLinear] using hq
-        have hmul : (-1 : F) * q.normalizeLinear.denote a = 0 := by rw [hz, mul_zero]
+        have hz : (linearNorm q).denote a = 0 := by
+          simpa [linearNorm_denote] using hq
+        have hmul : (-1 : F) * (linearNorm q).denote a = 0 := by rw [hz, mul_zero]
         rw [hnl] at hmul
-        rw [Polynomial.denote_normalizeLinear]
+        rw [linearNorm_denote]
         exact hmul
 
 /-- Build the pre-normalized exclusion context once for a chip's constraints `cs`. -/
@@ -1100,9 +1325,9 @@ def ExclCtx.ancestors (ctx : ExclCtx F) : Nat → Polynomial F → List (Polynom
   | 0, e => [e]
   | fuel + 1, e =>
       let en := Polynomial.normalForm e
-      let enl := e.normalizeLinear
+      let enl := linearNorm e
       let next := ctx.parents.filterMap fun (c, p) =>
-        if Polynomial.normalForm c == en || c.normalizeLinear == enl then some p else none
+        if Polynomial.normalForm c == en || linearNorm c == enl then some p else none
       e :: next.flatMap (ctx.ancestors fuel)
 
 theorem ExclCtx.ancestors_sound {ctx : ExclCtx F} {cs : List (Polynomial F)}
