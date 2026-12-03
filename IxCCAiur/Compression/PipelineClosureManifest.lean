@@ -31,7 +31,10 @@ def roots : Array Lean.Name := #[
   ``IxCCAiur.Compression.PipelineConsumer.bn254_pipeline_hypotheses_honest,
   ``IxCCAiur.Compression.PipelineConsumer.bls12381_pipeline_hypotheses_one,
   ``IxCCAiur.Compression.PipelineConsumer.bls12381_pipeline_hypotheses_honest,
+  ``IxCCAiur.Compression.PipelineConsumer.pipeline_new_assumptions_one,
+  ``IxCCAiur.Compression.PipelineConsumer.pipeline_new_assumptions_honest,
   ``IxCCAiur.Compression.PipelineConsumer.not_pipeline_new_assumptions_all,
+  ``IxCCAiur.Compression.PipelineConsumer.pipeline_old_leaf_closure_contradictory,
   ``IxCCAiur.Compression.PipelineConsumer.pipeline_event_not_trivial,
   ``Ix.Cert.Aggr.RecursionChain.pipeline_consumer_sound,
   ``Ix.Cert.Aggr.RecursionChain.leaf_consumer_sound]
@@ -40,7 +43,7 @@ def roots : Array Lean.Name := #[
 def manifestPath : System.FilePath := "Tests/Fixtures/pipeline-closure-manifest.txt"
 
 /-- The SHA-256 digest of the manifest's text (its lines, each followed by a newline). -/
-def pinnedDigest : String := "390845195bc18bd1552f67f923c2435b6e4b332f8447ca3c29402943b75cd260"
+def pinnedDigest : String := "aaab290711a1b579ee8eff9568d42b9b872b87819a0bdf37422a88733f1eb7ae"
 
 open Lean Elab Command in
 elab "#check_closure_manifest" : command =>

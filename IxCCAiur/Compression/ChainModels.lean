@@ -5,30 +5,38 @@ import Ix.Cert.Crypto.Models
 
 The run-chain theorems (`RunChain.l3_run_chain_sound_bn254`,
 `RunChain.Bls.l3_run_chain_sound_bls12381`) take each assumption about a concrete-hash verifier
-as a `Prop` indexed by an adversary class `𝒜` and an error `ε`, and the closure of those classes
-under the chain's reductions as `ChainClosureBN254` / `ChainClosureBLS12381`. This module shows
-that these hypotheses are neither inconsistent nor trivially true.
+as a `Prop` indexed by an adversary class `𝒜`, an extractor class `ℰ` and an error `ε`
+(`KnowledgeSoundWith`), and the closure of the adversary classes under composition with
+extractors of the previous classes as `ChainClosureBN254` / `ChainClosureBLS12381`. This module
+shows that these hypotheses are neither inconsistent nor trivially true, and that the closure
+must be restricted to extractors in the classes.
 
-* **Non-vacuity.** Every assumption holds with error `1` for every class (`…_one`), and with
-  error `0` for its honest provers (`…_honest`: adversaries whose statements always have a
-  witness, whose pairs never collide, or whose fold queries are never bad).
+* **Non-vacuity.** Every assumption holds with error `1` for every adversary class with the
+  class of all extractors (`…_one`), and with error `0` for the adversaries that have an honest
+  extractor, with honest extractors (`…_honest`: `KsSpec.HonestExtractor`, an extractor whose
+  witness satisfies the relation on every sample point); the event assumptions hold with error
+  `0` for adversaries whose pairs never collide or whose fold queries are never bad.
 * **Refutability.** With the class of all adversaries and an error below `1`, every knowledge
-  assumption fails as soon as some algebraic adversary gets the verifier to accept, on every
-  sample point, a statement without a witness (`not_…_of_false_accept`); the collision and fold
-  assumptions fail as soon as some fixed output is a collision or a bad query
-  (`not_…_of_forall`). `ChainAudit.not_blake3CollisionResistant_all` discharges the hypothesis
-  for `Blake3CollisionResistant` outright.
-* **Closure.** `chainClosureBN254_true` / `chainClosureBLS12381_true`: with every class
-  `fun _ => True` the closure holds, and with `ε = 1` every assumption holds
-  (`bn254_chain_assumptions_consistent`, `bls12381_chain_assumptions_consistent`).
-  `chainClosureBN254_honest` / `chainClosureBLS12381_honest`: for the honest classes, the
-  composed adversaries of an adversary whose run is honest (`HonestRunBN254`,
-  `HonestRunBLS12381`) lie in the classes, and every assumption holds there with `ε = 0`.
-* **The root step with its children.** `RootChildrenKnowledgeSound` (`RunChain.ksRootC`) holds
-  with error `1` for every class and with error `0` for the provers whose claims always carry
-  an accepted bound tree with good children (`HonestRootChildren`); it fails for all
-  adversaries below `1` as soon as the root verifier accepts claims all of whose accepted bound
-  trees have a child failing `childOk` (`not_rootChildrenKnowledgeSound_of_false_accept`).
+  assumption fails, for every extractor class, as soon as some algebraic adversary gets the
+  verifier to accept, on every sample point, a statement without a witness
+  (`not_…_of_false_accept`); the collision and fold assumptions fail as soon as some fixed output
+  is a collision or a bad query (`not_…_of_forall`). `ChainAudit.not_blake3CollisionResistant_all`
+  discharges the hypothesis for `Blake3CollisionResistant` outright.
+* **Closure.** `chainClosureBN254_true` / `chainClosureBLS12381_true`: with every adversary
+  class `fun _ => True` the closure holds for all extractor classes, and with `ε = 1` every
+  assumption holds (`bn254_chain_assumptions_consistent`,
+  `bls12381_chain_assumptions_consistent`). `chainClosureBN254_honest` /
+  `chainClosureBLS12381_honest`: with honest extractor classes, the top class of the adversaries
+  whose run is honest at every stage for honest extractors (`HonestRunBN254`,
+  `HonestRunBLS12381`) is closed, and every assumption holds there with `ε = 0`.
+* **The old closure shape.** `not_closure_all_extractors_43_bn254`: a closure hypothesis over
+  all extractor functions (the shape without extractor classes) together with the stage-4 →
+  stage-3 assumption at an error below `1` is contradictory as soon as some top-class adversary
+  and some decodable wire assignment give an accepted stage-4 statement without stage-3 witness
+  on every sample point: the closure puts the composition with the constant extractor that
+  returns that assignment into the stage class.
+* **The root step with its children.** `RootChildrenKnowledgeSound` (`RunChain.ksRootC`) has the
+  same controls (`rootChildrenKnowledgeSound_one`, `…_honest`, `not_…_of_false_accept`).
 -/
 
 set_option autoImplicit false
@@ -40,8 +48,10 @@ noncomputable section
 open Ix.Cert.AiurCompression
 open Ix.Cert.Crypto
 open Ix.Cert.Crypto.KzgAgm (PairingSetting KzgSetting QDlogHard)
+open Ix.Cert.Aggr.Recursion (ByteNode)
 open IxCCAiur.Compression.KzgPairingSpec
 open IxCCAiur.Compression.ShplonkStageKs
+open IxCCAiur.Compression.TerminalChain (PlonkBsb22KnowledgeSoundWith)
 open IxCCAiur.Compression.RunChain
 open Polynomial
 
@@ -139,6 +149,37 @@ theorem not_foldChallengeBoundBLS12381_of_forall [Nonempty Ω] {x : FoldQuery}
 
 end EventsBls
 
+
+/-- Stage-3 data with key `k` and everything else zero or empty. -/
+def junkData3 (k : KzgWire.PackedKey) : Data3 := (k, ⟨0, 0, 0, 0, 0, 0, 0, 0⟩, 0, [], [], [])
+
+/-! ## The terminal (BN254) -/
+
+section TerminalBN254
+
+variable {Ω : Type} [Fintype Ω] {sha256 : List UInt8 → List UInt8}
+  (key : AiurScsTerminalKey sha256) (arg : TerminalArgument Ω)
+
+theorem plonkBsb22KnowledgeSoundWith_one (𝒜 : (terminalKsSpec key arg).Adv → Prop) :
+    PlonkBsb22KnowledgeSoundWith key arg 𝒜 (fun _ _ => True) 1 :=
+  knowledgeSoundWith_one _ (fun _ => 0) 𝒜
+
+theorem plonkBsb22KnowledgeSoundWith_honest :
+    PlonkBsb22KnowledgeSoundWith key arg (fun A => ∃ E, (terminalKsSpec key arg).HonestExtractor A E)
+      (terminalKsSpec key arg).HonestExtractor 0 :=
+  knowledgeSoundWith_honest _
+
+theorem not_plonkBsb22KnowledgeSoundWith_of_false_accept [Nonempty Ω]
+    (ℰ : (terminalKsSpec key arg).ExtClass)
+    (A : Adversary arg.setting (Vector UInt8 32 × List UInt8 × arg.Rep))
+    (hAlg : ∀ ω, arg.repValid ω (A.output ω))
+    (hacc : ∀ ω, arg.plonkVerify ω key.vkBytes (terminalPublics (A.output ω).1) (A.output ω).2.1)
+    (hnw : ∀ ω w, ¬ key.spec.scs.Satisfied w (terminalPublics (A.output ω).1) (arg.bsb22 ω))
+    {ε : ℝ} (hε : ε < 1) : ¬ PlonkBsb22KnowledgeSoundWith key arg (fun _ => True) ℰ ε :=
+  not_knowledgeSoundWith_of_false_accept (terminalKsSpec key arg) ℰ A hAlg hacc hnw hε
+
+end TerminalBN254
+
 /-! ## Stage assumptions (BN254) -/
 
 section StagesBN254
@@ -146,156 +187,123 @@ section StagesBN254
 variable {Ω : Type} [Fintype Ω] (S : Setting Ω) (P : ChainParamsBN254)
   (anch : S.SRS → P.bp.G2 × P.bp.G2) (g : P.bp.G1) (τOf : Ω → Ix.Cert.Compression.Foreign.BN254Fr)
 
-/-- Honest stage-3 provers: the statement always carries a stage-3 witness. -/
-def Honest43 (B : Adversary S (Stmt43 × List UInt8 × (KzgWire.G1Point →
-    Ix.Cert.Compression.Foreign.BN254Fr[X]))) : Prop :=
-  ∀ ω, Rel43BN254 P (B.output ω).1
-
-/-- Honest stage-2 provers. -/
-def Honest32 (B : Adversary S (Stmt32 × List UInt8 × (KzgWire.G1Point →
-    Ix.Cert.Compression.Foreign.BN254Fr[X]))) : Prop :=
-  ∀ ω, Rel32BN254 P (B.output ω).1
-
-/-- Honest stage-1 provers. -/
-def Honest21 (B : Adversary S ((List UInt8 × List UInt8) × List UInt8 × Unit)) : Prop :=
-  ∀ ω, Rel21 P (B.output ω).1
-
-/-- Honest root provers: an accepted aggregation tree bound to the claims always exists. -/
-def HonestRoot (B : Adversary S ((List UInt8 × List UInt8) × List UInt8 × Unit)) : Prop :=
-  ∀ ω, RelRoot P (B.output ω).1
-
 theorem stage43KnowledgeSoundBN254_one (𝒜 : StageClass (ks43BN254 S P anch g τOf)) :
-    Stage43KnowledgeSoundBN254 S P anch g τOf 𝒜 1 :=
-  knowledgeSoundAgainst_one _ () 𝒜
+    Stage43KnowledgeSoundBN254 S P anch g τOf 𝒜 (fun _ _ => True) 1 :=
+  fun _ _ _ => ⟨fun o => junkData3 o.1.2.1, trivial, prob_le_one _⟩
 
 theorem stage43KnowledgeSoundBN254_honest :
-    Stage43KnowledgeSoundBN254 S P anch g τOf (Honest43 S P) 0 :=
-  fun _ hB _ => ⟨fun _ => (), (prob_eq_zero_of_forall_not fun ω h => h.2 (hB ω)).le⟩
+    Stage43KnowledgeSoundBN254 S P anch g τOf
+      (fun A => ∃ E, (ks43BN254 S P anch g τOf).HonestExtractor A E)
+      (ks43BN254 S P anch g τOf).HonestExtractor 0 :=
+  knowledgeSoundWith_honest _
 
 theorem not_stage43KnowledgeSoundBN254_of_false_accept [Nonempty Ω]
+    (ℰ : (ks43BN254 S P anch g τOf).ExtClass)
     (A : (ks43BN254 S P anch g τOf).Adv) (hAlg : (ks43BN254 S P anch g τOf).Algebraic A)
     (hacc : ∀ ω, Accept43BN254 P (anch (S.srs ω)) (A.output ω).1 (A.output ω).2.1)
-    (hnw : ∀ ω, ¬ Rel43BN254 P (A.output ω).1) {ε : ℝ} (hε : ε < 1) :
-    ¬ Stage43KnowledgeSoundBN254 S P anch g τOf (fun _ => True) ε :=
-  not_knowledgeSoundAgainst_of_false_accept _ A hAlg hacc (fun ω _ => hnw ω) hε
+    (hnw : ∀ ω w, ¬ Rel43BN254 P (A.output ω).1 w) {ε : ℝ} (hε : ε < 1) :
+    ¬ Stage43KnowledgeSoundBN254 S P anch g τOf (fun _ => True) ℰ ε :=
+  not_knowledgeSoundWith_of_false_accept _ ℰ A hAlg hacc hnw hε
 
 theorem stage32KnowledgeSoundBN254_one (𝒜 : StageClass (ks32BN254 S P anch g τOf)) :
-    Stage32KnowledgeSoundBN254 S P anch g τOf 𝒜 1 :=
-  knowledgeSoundAgainst_one _ () 𝒜
+    Stage32KnowledgeSoundBN254 S P anch g τOf 𝒜 (fun _ _ => True) 1 :=
+  knowledgeSoundWith_one _ ([], [], []) 𝒜
 
 theorem stage32KnowledgeSoundBN254_honest :
-    Stage32KnowledgeSoundBN254 S P anch g τOf (Honest32 S P) 0 :=
-  fun _ hB _ => ⟨fun _ => (), (prob_eq_zero_of_forall_not fun ω h => h.2 (hB ω)).le⟩
+    Stage32KnowledgeSoundBN254 S P anch g τOf
+      (fun A => ∃ E, (ks32BN254 S P anch g τOf).HonestExtractor A E)
+      (ks32BN254 S P anch g τOf).HonestExtractor 0 :=
+  knowledgeSoundWith_honest _
 
 theorem not_stage32KnowledgeSoundBN254_of_false_accept [Nonempty Ω]
+    (ℰ : (ks32BN254 S P anch g τOf).ExtClass)
     (A : (ks32BN254 S P anch g τOf).Adv) (hAlg : (ks32BN254 S P anch g τOf).Algebraic A)
     (hacc : ∀ ω, Accept32BN254 P (anch (S.srs ω)) (A.output ω).1 (A.output ω).2.1)
-    (hnw : ∀ ω, ¬ Rel32BN254 P (A.output ω).1) {ε : ℝ} (hε : ε < 1) :
-    ¬ Stage32KnowledgeSoundBN254 S P anch g τOf (fun _ => True) ε :=
-  not_knowledgeSoundAgainst_of_false_accept _ A hAlg hacc (fun ω _ => hnw ω) hε
+    (hnw : ∀ ω w, ¬ Rel32BN254 P (A.output ω).1 w) {ε : ℝ} (hε : ε < 1) :
+    ¬ Stage32KnowledgeSoundBN254 S P anch g τOf (fun _ => True) ℰ ε :=
+  not_knowledgeSoundWith_of_false_accept _ ℰ A hAlg hacc hnw hε
 
 theorem stage21KnowledgeSound_one (𝒜 : StageClass (ks21 S P)) :
-    Stage21KnowledgeSound S P 𝒜 1 :=
-  knowledgeSoundAgainst_one _ () 𝒜
+    Stage21KnowledgeSound S P 𝒜 (fun _ _ => True) 1 :=
+  knowledgeSoundWith_one _ ([], [], []) 𝒜
 
-theorem stage21KnowledgeSound_honest : Stage21KnowledgeSound S P (Honest21 S P) 0 :=
-  fun _ hB _ => ⟨fun _ => (), (prob_eq_zero_of_forall_not fun ω h => h.2 (hB ω)).le⟩
+theorem stage21KnowledgeSound_honest :
+    Stage21KnowledgeSound S P (fun A => ∃ E, (ks21 S P).HonestExtractor A E)
+      (ks21 S P).HonestExtractor 0 :=
+  knowledgeSoundWith_honest _
 
-theorem not_stage21KnowledgeSound_of_false_accept [Nonempty Ω] (A : (ks21 S P).Adv)
-    (hacc : ∀ ω, Accept21 P (A.output ω).1 (A.output ω).2.1)
-    (hnw : ∀ ω, ¬ Rel21 P (A.output ω).1) {ε : ℝ} (hε : ε < 1) :
-    ¬ Stage21KnowledgeSound S P (fun _ => True) ε :=
-  not_knowledgeSoundAgainst_of_false_accept _ A (fun _ => trivial) hacc (fun ω _ => hnw ω) hε
+theorem not_stage21KnowledgeSound_of_false_accept [Nonempty Ω] (ℰ : (ks21 S P).ExtClass)
+    (A : (ks21 S P).Adv) (hacc : ∀ ω, Accept21 P (A.output ω).1 (A.output ω).2.1)
+    (hnw : ∀ ω w, ¬ Rel21 P (A.output ω).1 w) {ε : ℝ} (hε : ε < 1) :
+    ¬ Stage21KnowledgeSound S P (fun _ => True) ℰ ε :=
+  not_knowledgeSoundWith_of_false_accept _ ℰ A (fun _ => trivial) hacc hnw hε
 
-theorem rootKnowledgeSound_one (𝒜 : StageClass (ksRoot S P)) : RootKnowledgeSound S P 𝒜 1 :=
-  knowledgeSoundAgainst_one _ () 𝒜
+theorem rootKnowledgeSound_one (𝒜 : StageClass (ksRoot S P)) :
+    RootKnowledgeSound S P 𝒜 (fun _ _ => True) 1 :=
+  knowledgeSoundWith_one _ () 𝒜
 
-theorem rootKnowledgeSound_honest : RootKnowledgeSound S P (HonestRoot S P) 0 :=
-  fun _ hB _ => ⟨fun _ => (), (prob_eq_zero_of_forall_not fun ω h => h.2 (hB ω)).le⟩
+theorem rootKnowledgeSound_honest :
+    RootKnowledgeSound S P (fun A => ∃ E, (ksRoot S P).HonestExtractor A E)
+      (ksRoot S P).HonestExtractor 0 :=
+  knowledgeSoundWith_honest _
 
-theorem not_rootKnowledgeSound_of_false_accept [Nonempty Ω] (A : (ksRoot S P).Adv)
-    (hacc : ∀ ω, AcceptRoot P (A.output ω).1 (A.output ω).2.1)
+theorem not_rootKnowledgeSound_of_false_accept [Nonempty Ω] (ℰ : (ksRoot S P).ExtClass)
+    (A : (ksRoot S P).Adv) (hacc : ∀ ω, AcceptRoot P (A.output ω).1 (A.output ω).2.1)
     (hnw : ∀ ω, ¬ RelRoot P (A.output ω).1) {ε : ℝ} (hε : ε < 1) :
-    ¬ RootKnowledgeSound S P (fun _ => True) ε :=
-  not_knowledgeSoundAgainst_of_false_accept _ A (fun _ => trivial) hacc (fun ω _ => hnw ω) hε
+    ¬ RootKnowledgeSound S P (fun _ => True) ℰ ε :=
+  not_knowledgeSoundWith_of_false_accept _ ℰ A (fun _ => trivial) hacc (fun ω _ => hnw ω) hε
 
 section RootChildren
 
-variable (Child : Type)
-  (childrenOf : ∀ {rootStmt : _root_.Aggr.AggrNodeStmt Address Address
-      Ix.DynamicLink.EvalAssumption Address Ix.Cert.MultiStark.K
-      Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry},
-    Ix.Cert.Aggr.AcceptedAggrTree P.sem P.batchClaim rootStmt → List Child)
-  (childOk : Child → Prop)
+variable (dV dA : StarkWire.Digest32Words)
 
-/-- Honest root provers with children: an accepted aggregation tree bound to the claims, all of
-whose children satisfy `childOk`, always exists. -/
-def HonestRootChildren (B : Adversary S ((List UInt8 × List UInt8) × List UInt8 × Unit)) :
-    Prop :=
-  ∀ ω, ∃ (rootStmt : _root_.Aggr.AggrNodeStmt Address Address Ix.DynamicLink.EvalAssumption
-      Address Ix.Cert.MultiStark.K Ix.DynamicLink.DynamicLinkStatement
-      Ix.DynamicLink.LinkedCircuitEntry) (t : Ix.Cert.Aggr.AcceptedAggrTree P.sem P.batchClaim rootStmt),
-    P.claimsBindStmt (B.output ω).1.1 rootStmt ∧ ∀ c ∈ childrenOf t, childOk c
-
-theorem rootChildrenKnowledgeSound_one
-    (𝒜 : StageClass (ksRootC S P Child @childrenOf childOk)) :
-    RootChildrenKnowledgeSound S P Child @childrenOf childOk 𝒜 1 :=
-  knowledgeSoundAgainst_one _ [] 𝒜
+theorem rootChildrenKnowledgeSound_one (𝒜 : StageClass (ksRootC S P dV dA)) :
+    RootChildrenKnowledgeSound S P dV dA 𝒜 (fun _ _ => True) 1 :=
+  knowledgeSoundWith_one _ [] 𝒜
 
 theorem rootChildrenKnowledgeSound_honest :
-    RootChildrenKnowledgeSound S P Child @childrenOf childOk
-      (HonestRootChildren S P Child @childrenOf childOk) 0 := by
-  intro B hB _
-  refine ⟨fun o : (List UInt8 × List UInt8) × List UInt8 × Unit =>
-      @Classical.epsilon (List Child) ⟨[]⟩ fun cs => ∃ (rootStmt : _root_.Aggr.AggrNodeStmt Address
-        Address Ix.DynamicLink.EvalAssumption Address Ix.Cert.MultiStark.K
-        Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry)
-        (t : Ix.Cert.Aggr.AcceptedAggrTree P.sem P.batchClaim rootStmt),
-        P.claimsBindStmt o.1.1 rootStmt ∧ cs = childrenOf t ∧ ∀ c ∈ cs, childOk c,
-    (prob_eq_zero_of_forall_not fun ω hf => hf.2 ?_).le⟩
-  obtain ⟨rs, t, hb, hok⟩ := hB ω
-  exact Classical.epsilon_spec ⟨childrenOf t, rs, t, hb, rfl, hok⟩
+    RootChildrenKnowledgeSound S P dV dA
+      (fun A => ∃ E, (ksRootC S P dV dA).HonestExtractor A E)
+      (ksRootC S P dV dA).HonestExtractor 0 :=
+  knowledgeSoundWith_honest _
 
-/-- Refutability: if the root verifier accepts, on every sample point, claims for which every
-accepted bound tree has a child failing `childOk` (in particular, claims with no accepted bound
-tree), the assumption fails for the class of all adversaries at every error below `1`. -/
+/-- Refutability: if the root verifier accepts, on every sample point, claims for which no list
+of byte nodes is the children list of an accepted bound tree accepted by the circuit's child
+check (in particular, claims with no accepted bound tree), the assumption fails for the class of
+all adversaries, every extractor class and every error below `1`. -/
 theorem not_rootChildrenKnowledgeSound_of_false_accept [Nonempty Ω]
-    (A : (ksRootC S P Child @childrenOf childOk).Adv)
+    (ℰ : (ksRootC S P dV dA).ExtClass) (A : (ksRootC S P dV dA).Adv)
     (hacc : ∀ ω, AcceptRoot P (A.output ω).1 (A.output ω).2.1)
-    (hnw : ∀ ω (rootStmt : _root_.Aggr.AggrNodeStmt Address Address
-        Ix.DynamicLink.EvalAssumption Address Ix.Cert.MultiStark.K
-        Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry)
-        (t : Ix.Cert.Aggr.AcceptedAggrTree P.sem P.batchClaim rootStmt),
-      P.claimsBindStmt (A.output ω).1.1 rootStmt → ∃ c ∈ childrenOf t, ¬ childOk c)
+    (hnw : ∀ ω cs, ¬ (ksRootC S P dV dA).rel ω (A.output ω).1 cs)
     {ε : ℝ} (hε : ε < 1) :
-    ¬ RootChildrenKnowledgeSound S P Child @childrenOf childOk (fun _ => True) ε :=
-  not_knowledgeSoundAgainst_of_false_accept _ A (fun _ => trivial) hacc
-    (fun ω _ hr => by
-      obtain ⟨rs, t, hb, hcs, hok⟩ := hr
-      obtain ⟨c, hc, hn⟩ := hnw ω rs t hb
-      exact hn (hok c (hcs ▸ hc))) hε
+    ¬ RootChildrenKnowledgeSound S P dV dA (fun _ => True) ℰ ε :=
+  not_knowledgeSoundWith_of_false_accept _ ℰ A (fun _ => trivial) hacc hnw hε
 
 end RootChildren
 
 variable (hHonest : ∀ ω, ShplonkAgm.HonestAnchors P.bp g (anch (S.srs ω)) (τOf ω))
 
 theorem shplonkIop43_one (𝒜 : StageClass (ks43BN254 S P anch g τOf)) :
-    ShplonkIopKnowledgeSound (ks43BN254 S P anch g τOf) (view43BN254 S P anch g τOf hHonest) 𝒜 1 :=
-  shplonkIopKnowledgeSound_one _ _ () 𝒜
+    ShplonkIopKnowledgeSound (ks43BN254 S P anch g τOf) (view43BN254 S P anch g τOf hHonest) 𝒜
+      (fun _ _ => True) 1 :=
+  fun _ _ _ => ⟨fun o => junkData3 o.1.2.1, trivial, prob_le_one _⟩
 
 theorem shplonkIop43_honest :
     ShplonkIopKnowledgeSound (ks43BN254 S P anch g τOf) (view43BN254 S P anch g τOf hHonest)
-      (Honest43 S P) 0 :=
-  fun _ hB _ => ⟨fun _ => (), (prob_eq_zero_of_forall_not fun ω h => h.2.2 (hB ω)).le⟩
+      (fun A => ∃ E, (ks43BN254 S P anch g τOf).HonestExtractor A E)
+      (ks43BN254 S P anch g τOf).HonestExtractor 0 :=
+  shplonkIopKnowledgeSound_honest _ _
 
 theorem shplonkIop32_one (𝒜 : StageClass (ks32BN254 S P anch g τOf)) :
-    ShplonkIopKnowledgeSound (ks32BN254 S P anch g τOf) (view32BN254 S P anch g τOf hHonest) 𝒜 1 :=
-  shplonkIopKnowledgeSound_one _ _ () 𝒜
+    ShplonkIopKnowledgeSound (ks32BN254 S P anch g τOf) (view32BN254 S P anch g τOf hHonest) 𝒜
+      (fun _ _ => True) 1 :=
+  shplonkIopKnowledgeSound_one _ _ ([], [], []) 𝒜
 
 theorem shplonkIop32_honest :
     ShplonkIopKnowledgeSound (ks32BN254 S P anch g τOf) (view32BN254 S P anch g τOf hHonest)
-      (Honest32 S P) 0 :=
-  fun _ hB _ => ⟨fun _ => (), (prob_eq_zero_of_forall_not fun ω h => h.2.2 (hB ω)).le⟩
+      (fun A => ∃ E, (ks32BN254 S P anch g τOf).HonestExtractor A E)
+      (ks32BN254 S P anch g τOf).HonestExtractor 0 :=
+  shplonkIopKnowledgeSound_honest _ _
 
 end StagesBN254
 
@@ -304,56 +312,120 @@ end StagesBN254
 section ClosureBN254
 
 variable {Ω : Type} {S : Setting Ω} {R : Type} (P : ChainParamsBN254)
-  (anch : S.SRS → P.bp.G2 × P.bp.G2)
-  (rep43 rep32 : S.SRS → List UInt8 × List UInt8 × R → KzgWire.G1Point →
+  (dec4 : (Nat → Ix.Cert.Compression.Foreign.BN254Fr) → Data4)
+  (rep43 : S.SRS → List UInt8 × List UInt8 × R → Data4 → KzgWire.G1Point →
+    Ix.Cert.Compression.Foreign.BN254Fr[X])
+  (rep32 : S.SRS → List UInt8 × List UInt8 × R → Data3 → KzgWire.G1Point →
     Ix.Cert.Compression.Foreign.BN254Fr[X])
 
-/-- **Consistency of the closure hypotheses**: every class `fun _ => True`. -/
-theorem chainClosureBN254_true :
-    ChainClosureBN254 P anch rep43 rep32 (fun _ => True) (fun _ => True) (fun _ => True)
-      (fun _ => True) (fun _ => True) (fun _ => True) (fun _ => True) (fun _ => True)
-      (fun _ => True) :=
-  ⟨fun _ _ => trivial, fun _ _ => trivial, fun _ _ => trivial, fun _ _ => trivial,
-    fun _ _ => trivial, fun _ _ => trivial, fun _ _ => trivial, fun _ _ => trivial⟩
-
-/-- An adversary whose run is honest: the terminal statement carries a satisfying assignment
-that a function of the output finds, every stage statement of the run has its witness, and the
-run produces no collision and no bad fold weight. -/
-def HonestRunBN254 (T : Adversary S (Vector UInt8 32 × List UInt8 × R) → Prop)
-    (A : Adversary S (List UInt8 × List UInt8 × R)) : Prop :=
-  T (advTerminal P A) ∧
-  Honest43 S P (adv43 P anch rep43 A) ∧ Honest32 S P (adv32 P anch rep32 A) ∧
-  Honest21 S P (adv21 P A) ∧ HonestRoot S P (advRoot P A) ∧
-  (∀ ω, ¬ RunKzgCollision P (anch (S.srs ω)) (A.output ω).1) ∧
-  (∀ ω, ¬ RunBlake3Collision P (A.output ω).1) ∧
-  (∀ ω, ¬ RunFoldBad P (anch (S.srs ω)) (A.output ω).1)
-
-/-- **Honest instance of the closure hypotheses**: the composed adversaries of an honest run lie
-in the honest classes, on which every assumption holds with error `0`. -/
-theorem chainClosureBN254_honest (T : Adversary S (Vector UInt8 32 × List UInt8 × R) → Prop) :
-    ChainClosureBN254 P anch rep43 rep32 (HonestRunBN254 P anch rep43 rep32 T) T
-      (Honest43 S P) (Honest32 S P) (Honest21 S P) (HonestRoot S P) (NoKzgBlake3Collision S)
-      (NoBlake3Collision S) (NoFoldBadBN254 S P.bp P.M anch) where
-  terminal _ h := h.1
-  stage43 _ h := h.2.1
-  stage32 _ h := h.2.2.1
-  stage21 _ h := h.2.2.2.1
-  root _ h := h.2.2.2.2.1
-  kzgCollision A h ω := by
-    rw [show (advKzg P anch A).output ω = _ from Adversary.output_post _ _ _]
-    exact pickPair_not _ _ (fun hc => hc.1 rfl) _ (h.2.2.2.2.2.1 ω)
-  blake3Collision A h ω := by
-    rw [show (advBlake3 P A).output ω = _ from Adversary.output_post _ _ _]
-    exact pickPair_not _ _ (fun hc => hc.1 rfl) _ (h.2.2.2.2.2.2.1 ω)
-  fold A h ω := by
-    rw [show (advFold P anch A).output ω = _ from Adversary.output_post _ _ _]
-    exact h.2.2.2.2.2.2.2 ω
+/-- **Consistency of the closure hypotheses**: every adversary class `fun _ => True`, for all
+extractor classes. -/
+theorem chainClosureBN254_true
+    (ℰT : Adversary S (Vector UInt8 32 × List UInt8 × R) →
+      (Vector UInt8 32 × List UInt8 × R → Nat → Ix.Cert.Compression.Foreign.BN254Fr) → Prop)
+    (ℰ43 : Adversary S (Stmt43 × List UInt8 × (KzgWire.G1Point →
+        Ix.Cert.Compression.Foreign.BN254Fr[X])) →
+      (Stmt43 × List UInt8 × (KzgWire.G1Point → Ix.Cert.Compression.Foreign.BN254Fr[X]) →
+        Data3) → Prop)
+    (ℰ32 : Adversary S (Stmt32 × List UInt8 × (KzgWire.G1Point →
+        Ix.Cert.Compression.Foreign.BN254Fr[X])) →
+      (Stmt32 × List UInt8 × (KzgWire.G1Point → Ix.Cert.Compression.Foreign.BN254Fr[X]) →
+        WrapBytes) → Prop)
+    (ℰ21 : Adversary S ((List UInt8 × List UInt8) × List UInt8 × Unit) →
+      ((List UInt8 × List UInt8) × List UInt8 × Unit → WrapBytes) → Prop) :
+    ChainClosureBN254 P dec4 rep43 rep32 (fun _ => True) (fun _ => True) ℰT (fun _ => True) ℰ43
+      (fun _ => True) ℰ32 (fun _ => True) ℰ21 (fun _ => True) (fun _ => True) (fun _ => True)
+      (fun _ => True) where
+  terminal _ _ := trivial
+  stage43 _ _ _ _ := trivial
+  stage32 _ _ _ _ _ _ := trivial
+  stage21 _ _ _ _ _ _ _ _ := trivial
+  kzgCollision _ _ _ _ _ _ := trivial
+  blake3Collision _ _ _ _ _ _ _ _ _ _ := trivial
+  fold _ _ _ _ := trivial
+  root _ _ _ _ _ _ _ _ _ _ := trivial
 
 end ClosureBN254
 
-/-- **Consistency of the BN254 chain hypotheses.** With every adversary class `fun _ => True`,
-every heuristic assumption of `l3_run_chain_sound_bn254` holds with error `1`, `q`-DLOG holds
-with error `1` for every budget, and the closure hypotheses hold. -/
+section HonestBN254
+
+variable {Ω : Type} {sha256 : List UInt8 → List UInt8} (key : AiurScsTerminalKey sha256)
+  (arg : TerminalArgument Ω) (P : ChainParamsBN254)
+  (anch : arg.setting.SRS → P.bp.G2 × P.bp.G2) (g : P.bp.G1)
+  (τOf : Ω → Ix.Cert.Compression.Foreign.BN254Fr)
+  (dec4 : (Nat → Ix.Cert.Compression.Foreign.BN254Fr) → Data4)
+  (rep43 : arg.setting.SRS → List UInt8 × List UInt8 × arg.Rep → Data4 → KzgWire.G1Point →
+    Ix.Cert.Compression.Foreign.BN254Fr[X])
+  (rep32 : arg.setting.SRS → List UInt8 × List UInt8 × arg.Rep → Data3 → KzgWire.G1Point →
+    Ix.Cert.Compression.Foreign.BN254Fr[X])
+
+/-- **An adversary whose run is honest at every stage for honest extractors.** It needs:
+the terminal adversary has an honest extractor; for every honest terminal extractor `ET` the
+stage-3 proof adversary `adv43 … ET` has an honest extractor; for every honest `ET, E43` the
+stage-2 proof adversary has one; likewise the stage-1 and root proof adversaries along honest
+extractors; and along honest extractors the policy pairs never collide in the in-circuit BLAKE3,
+the statement-preimage and claims pairs never collide in BLAKE3, and the fold query is never
+bad for the anchors of the sample point. -/
+def HonestRunBN254 (A : Adversary arg.setting (List UInt8 × List UInt8 × arg.Rep)) : Prop :=
+  (∃ ET, (terminalKsSpec key arg).HonestExtractor (advTerminal P A) ET) ∧
+  (∀ ET, (terminalKsSpec key arg).HonestExtractor (advTerminal P A) ET →
+    ∃ E43, (ks43BN254 arg.setting P anch g τOf).HonestExtractor (adv43 P dec4 rep43 A ET) E43) ∧
+  (∀ ET E43, (terminalKsSpec key arg).HonestExtractor (advTerminal P A) ET →
+    (ks43BN254 arg.setting P anch g τOf).HonestExtractor (adv43 P dec4 rep43 A ET) E43 →
+    ∃ E32, (ks32BN254 arg.setting P anch g τOf).HonestExtractor
+      (adv32 P dec4 rep43 rep32 A ET E43) E32) ∧
+  (∀ ET E43 E32, (terminalKsSpec key arg).HonestExtractor (advTerminal P A) ET →
+    (ks43BN254 arg.setting P anch g τOf).HonestExtractor (adv43 P dec4 rep43 A ET) E43 →
+    (ks32BN254 arg.setting P anch g τOf).HonestExtractor (adv32 P dec4 rep43 rep32 A ET E43) E32 →
+    ∃ E21, (ks21 arg.setting P).HonestExtractor (adv21 P dec4 rep43 rep32 A ET E43 E32) E21) ∧
+  (∀ ET E43 E32 E21, (terminalKsSpec key arg).HonestExtractor (advTerminal P A) ET →
+    (ks43BN254 arg.setting P anch g τOf).HonestExtractor (adv43 P dec4 rep43 A ET) E43 →
+    (ks32BN254 arg.setting P anch g τOf).HonestExtractor (adv32 P dec4 rep43 rep32 A ET E43) E32 →
+    (ks21 arg.setting P).HonestExtractor (adv21 P dec4 rep43 rep32 A ET E43 E32) E21 →
+    ∃ ER, (ksRoot arg.setting P).HonestExtractor (advRoot P dec4 rep43 rep32 A ET E43 E32 E21) ER) ∧
+  (∀ ET E43, (terminalKsSpec key arg).HonestExtractor (advTerminal P A) ET →
+    (ks43BN254 arg.setting P anch g τOf).HonestExtractor (adv43 P dec4 rep43 A ET) E43 →
+    NoKzgBlake3Collision arg.setting (advKzg P dec4 rep43 A ET E43)) ∧
+  (∀ ET E43 E32 E21, (terminalKsSpec key arg).HonestExtractor (advTerminal P A) ET →
+    (ks43BN254 arg.setting P anch g τOf).HonestExtractor (adv43 P dec4 rep43 A ET) E43 →
+    (ks32BN254 arg.setting P anch g τOf).HonestExtractor (adv32 P dec4 rep43 rep32 A ET E43) E32 →
+    (ks21 arg.setting P).HonestExtractor (adv21 P dec4 rep43 rep32 A ET E43 E32) E21 →
+    NoBlake3Collision arg.setting (advBlake3 P dec4 rep43 rep32 A ET E43 E32 E21)) ∧
+  (∀ ET, (terminalKsSpec key arg).HonestExtractor (advTerminal P A) ET →
+    NoFoldBadBN254 arg.setting P.bp P.M anch (advFold P dec4 A ET))
+
+/-- **Honest instance of the closure hypotheses**: with the honest extractor classes, the
+adversaries whose run is honest (`HonestRunBN254`) form a closed top class for the classes of
+adversaries that have an honest extractor and the event classes of honest outputs. -/
+theorem chainClosureBN254_honest :
+    ChainClosureBN254 P dec4 rep43 rep32 (HonestRunBN254 key arg P anch g τOf dec4 rep43 rep32)
+      (fun B => ∃ E, (terminalKsSpec key arg).HonestExtractor B E)
+      (terminalKsSpec key arg).HonestExtractor
+      (fun B => ∃ E, (ks43BN254 arg.setting P anch g τOf).HonestExtractor B E)
+      (ks43BN254 arg.setting P anch g τOf).HonestExtractor
+      (fun B => ∃ E, (ks32BN254 arg.setting P anch g τOf).HonestExtractor B E)
+      (ks32BN254 arg.setting P anch g τOf).HonestExtractor
+      (fun B => ∃ E, (ks21 arg.setting P).HonestExtractor B E)
+      (ks21 arg.setting P).HonestExtractor
+      (fun B => ∃ E, (ksRoot arg.setting P).HonestExtractor B E)
+      (NoKzgBlake3Collision arg.setting) (NoBlake3Collision arg.setting)
+      (NoFoldBadBN254 arg.setting P.bp P.M anch) where
+  terminal _ h := h.1
+  stage43 _ ET h hET := h.2.1 ET hET
+  stage32 _ ET E43 h hET hE43 := h.2.2.1 ET E43 hET hE43
+  stage21 _ ET E43 E32 h hET hE43 hE32 := h.2.2.2.1 ET E43 E32 hET hE43 hE32
+  kzgCollision _ ET E43 h hET hE43 := h.2.2.2.2.2.1 ET E43 hET hE43
+  blake3Collision _ ET E43 E32 E21 h hET hE43 hE32 hE21 :=
+    h.2.2.2.2.2.2.1 ET E43 E32 E21 hET hE43 hE32 hE21
+  fold _ ET h hET := h.2.2.2.2.2.2.2 ET hET
+  root _ ET E43 E32 E21 h hET hE43 hE32 hE21 := h.2.2.2.2.1 ET E43 E32 E21 hET hE43 hE32 hE21
+
+end HonestBN254
+
+/-- **Consistency of the BN254 chain hypotheses.** With every adversary class `fun _ => True`
+and every extractor class `fun _ _ => True`, every heuristic assumption of
+`l3_run_chain_sound_bn254` holds with error `1`, `q`-DLOG holds with error `1` for every
+budget, and the closure hypotheses hold. -/
 theorem bn254_chain_assumptions_consistent {Ω : Type} [Fintype Ω]
     {sha256 : List UInt8 → List UInt8} (key : AiurScsTerminalKey sha256)
     (arg : TerminalArgument Ω) (P : ChainParamsBN254)
@@ -364,200 +436,125 @@ theorem bn254_chain_assumptions_consistent {Ω : Type} [Fintype Ω]
     (Kz : KzgSetting arg.setting PS D)
     (BudQ : ℕ → (arg.setting.SRS → OracleComp arg.setting.Q arg.setting.R
       Ix.Cert.Compression.Foreign.BN254Fr) → Prop)
-    (rep43 rep32 : arg.setting.SRS → List UInt8 × List UInt8 × arg.Rep → KzgWire.G1Point →
+    (dec4 : (Nat → Ix.Cert.Compression.Foreign.BN254Fr) → Data4)
+    (rep43 : arg.setting.SRS → List UInt8 × List UInt8 × arg.Rep → Data4 → KzgWire.G1Point →
+      Ix.Cert.Compression.Foreign.BN254Fr[X])
+    (rep32 : arg.setting.SRS → List UInt8 × List UInt8 × arg.Rep → Data3 → KzgWire.G1Point →
       Ix.Cert.Compression.Foreign.BN254Fr[X]) :
     QDlogHard Kz BudQ (fun _ => 1) ∧
-    PlonkBsb22KnowledgeSound key arg (fun _ => True) 1 ∧
+    PlonkBsb22KnowledgeSoundWith key arg (fun _ => True) (fun _ _ => True) 1 ∧
     ShplonkIopKnowledgeSound (ks43BN254 arg.setting P anch g τOf)
-      (view43BN254 arg.setting P anch g τOf hHonest) (fun _ => True) 1 ∧
+      (view43BN254 arg.setting P anch g τOf hHonest) (fun _ => True) (fun _ _ => True) 1 ∧
     ShplonkIopKnowledgeSound (ks32BN254 arg.setting P anch g τOf)
-      (view32BN254 arg.setting P anch g τOf hHonest) (fun _ => True) 1 ∧
-    Stage21KnowledgeSound arg.setting P (fun _ => True) 1 ∧
-    RootKnowledgeSound arg.setting P (fun _ => True) 1 ∧
+      (view32BN254 arg.setting P anch g τOf hHonest) (fun _ => True) (fun _ _ => True) 1 ∧
+    Stage21KnowledgeSound arg.setting P (fun _ => True) (fun _ _ => True) 1 ∧
+    RootKnowledgeSound arg.setting P (fun _ => True) (fun _ _ => True) 1 ∧
     KzgBlake3CollisionResistant arg.setting (fun _ => True) 1 ∧
     Blake3CollisionResistant arg.setting (fun _ => True) 1 ∧
     FoldChallengeBoundBN254 arg.setting P.bp P.M anch (fun _ => True) 1 ∧
-    ChainClosureBN254 P anch rep43 rep32 (fun _ => True) (fun _ => True) (fun _ => True)
-      (fun _ => True) (fun _ => True) (fun _ => True) (fun _ => True) (fun _ => True)
-      (fun _ => True) :=
-  ⟨qdlogHard_one Kz BudQ, plonkBsb22KnowledgeSound_one key arg _,
+    ChainClosureBN254 P dec4 rep43 rep32 (fun _ => True) (fun _ => True) (fun _ _ => True)
+      (fun _ => True) (fun _ _ => True) (fun _ => True) (fun _ _ => True) (fun _ => True)
+      (fun _ _ => True) (fun _ => True) (fun _ => True) (fun _ => True) (fun _ => True) :=
+  ⟨qdlogHard_one Kz BudQ, plonkBsb22KnowledgeSoundWith_one key arg _,
     shplonkIop43_one _ P anch g τOf hHonest _, shplonkIop32_one _ P anch g τOf hHonest _,
     stage21KnowledgeSound_one _ P _, rootKnowledgeSound_one _ P _,
     kzgBlake3CollisionResistant_one _ _, blake3CollisionResistant_one _ _,
-    foldChallengeBoundBN254_one _ _ _ _ _, chainClosureBN254_true P anch rep43 rep32⟩
+    foldChallengeBoundBN254_one _ _ _ _ _, chainClosureBN254_true P dec4 rep43 rep32 _ _ _ _⟩
 
-/-- **Honest instance of the BN254 chain hypotheses.** For the honest classes, every heuristic
+/-- **Honest instance of the BN254 chain hypotheses.** For the adversary classes of the
+adversaries that have an honest extractor, with honest extractor classes, every heuristic
 assumption of `l3_run_chain_sound_bn254` holds with error `0`, and the closure hypotheses hold
-with the honest-run class as top class. -/
+with the honest-run class (`HonestRunBN254`) as top class. -/
 theorem bn254_chain_assumptions_honest {Ω : Type} [Fintype Ω]
     {sha256 : List UInt8 → List UInt8} (key : AiurScsTerminalKey sha256)
     (arg : TerminalArgument Ω) (P : ChainParamsBN254)
     (anch : arg.setting.SRS → P.bp.G2 × P.bp.G2) (g : P.bp.G1)
     (τOf : Ω → Ix.Cert.Compression.Foreign.BN254Fr)
     (hHonest : ∀ ω, ShplonkAgm.HonestAnchors P.bp g (anch (arg.setting.srs ω)) (τOf ω))
-    (rep43 rep32 : arg.setting.SRS → List UInt8 × List UInt8 × arg.Rep → KzgWire.G1Point →
+    (dec4 : (Nat → Ix.Cert.Compression.Foreign.BN254Fr) → Data4)
+    (rep43 : arg.setting.SRS → List UInt8 × List UInt8 × arg.Rep → Data4 → KzgWire.G1Point →
+      Ix.Cert.Compression.Foreign.BN254Fr[X])
+    (rep32 : arg.setting.SRS → List UInt8 × List UInt8 × arg.Rep → Data3 → KzgWire.G1Point →
       Ix.Cert.Compression.Foreign.BN254Fr[X]) :
-    PlonkBsb22KnowledgeSound key arg (terminalKsSpec key arg).HonestAdversary 0 ∧
+    PlonkBsb22KnowledgeSoundWith key arg
+      (fun A => ∃ E, (terminalKsSpec key arg).HonestExtractor A E)
+      (terminalKsSpec key arg).HonestExtractor 0 ∧
     ShplonkIopKnowledgeSound (ks43BN254 arg.setting P anch g τOf)
-      (view43BN254 arg.setting P anch g τOf hHonest) (Honest43 arg.setting P) 0 ∧
+      (view43BN254 arg.setting P anch g τOf hHonest)
+      (fun A => ∃ E, (ks43BN254 arg.setting P anch g τOf).HonestExtractor A E)
+      (ks43BN254 arg.setting P anch g τOf).HonestExtractor 0 ∧
     ShplonkIopKnowledgeSound (ks32BN254 arg.setting P anch g τOf)
-      (view32BN254 arg.setting P anch g τOf hHonest) (Honest32 arg.setting P) 0 ∧
-    Stage21KnowledgeSound arg.setting P (Honest21 arg.setting P) 0 ∧
-    RootKnowledgeSound arg.setting P (HonestRoot arg.setting P) 0 ∧
+      (view32BN254 arg.setting P anch g τOf hHonest)
+      (fun A => ∃ E, (ks32BN254 arg.setting P anch g τOf).HonestExtractor A E)
+      (ks32BN254 arg.setting P anch g τOf).HonestExtractor 0 ∧
+    Stage21KnowledgeSound arg.setting P (fun A => ∃ E, (ks21 arg.setting P).HonestExtractor A E)
+      (ks21 arg.setting P).HonestExtractor 0 ∧
+    RootKnowledgeSound arg.setting P (fun A => ∃ E, (ksRoot arg.setting P).HonestExtractor A E)
+      (ksRoot arg.setting P).HonestExtractor 0 ∧
     KzgBlake3CollisionResistant arg.setting (NoKzgBlake3Collision arg.setting) 0 ∧
     Blake3CollisionResistant arg.setting (NoBlake3Collision arg.setting) 0 ∧
     FoldChallengeBoundBN254 arg.setting P.bp P.M anch (NoFoldBadBN254 arg.setting P.bp P.M anch) 0 ∧
-    ChainClosureBN254 P anch rep43 rep32
-      (HonestRunBN254 P anch rep43 rep32 (terminalKsSpec key arg).HonestAdversary)
-      (terminalKsSpec key arg).HonestAdversary (Honest43 arg.setting P) (Honest32 arg.setting P)
-      (Honest21 arg.setting P) (HonestRoot arg.setting P) (NoKzgBlake3Collision arg.setting)
-      (NoBlake3Collision arg.setting) (NoFoldBadBN254 arg.setting P.bp P.M anch) :=
-  ⟨plonkBsb22KnowledgeSound_honest key arg, shplonkIop43_honest _ P anch g τOf hHonest,
+    ChainClosureBN254 P dec4 rep43 rep32 (HonestRunBN254 key arg P anch g τOf dec4 rep43 rep32)
+      (fun B => ∃ E, (terminalKsSpec key arg).HonestExtractor B E)
+      (terminalKsSpec key arg).HonestExtractor
+      (fun B => ∃ E, (ks43BN254 arg.setting P anch g τOf).HonestExtractor B E)
+      (ks43BN254 arg.setting P anch g τOf).HonestExtractor
+      (fun B => ∃ E, (ks32BN254 arg.setting P anch g τOf).HonestExtractor B E)
+      (ks32BN254 arg.setting P anch g τOf).HonestExtractor
+      (fun B => ∃ E, (ks21 arg.setting P).HonestExtractor B E)
+      (ks21 arg.setting P).HonestExtractor
+      (fun B => ∃ E, (ksRoot arg.setting P).HonestExtractor B E)
+      (NoKzgBlake3Collision arg.setting) (NoBlake3Collision arg.setting)
+      (NoFoldBadBN254 arg.setting P.bp P.M anch) :=
+  ⟨plonkBsb22KnowledgeSoundWith_honest key arg, shplonkIop43_honest _ P anch g τOf hHonest,
     shplonkIop32_honest _ P anch g τOf hHonest, stage21KnowledgeSound_honest _ P,
     rootKnowledgeSound_honest _ P, kzgBlake3CollisionResistant_honest _,
     blake3CollisionResistant_honest _, foldChallengeBoundBN254_honest _ _ _ _,
-    chainClosureBN254_honest P anch rep43 rep32 _⟩
+    chainClosureBN254_honest key arg P anch g τOf dec4 rep43 rep32⟩
 
-/-! ## Stage assumptions and closure (BLS12-381) -/
+/-! ## The closure over all extractor functions is contradictory -/
 
-section StagesBLS
+/-- **Closure over all extractor functions is contradictory (stage 4 → stage 3, BN254).**
+Suppose the stage-3 class `𝒜43` contains the composition `adv43 … A ET` of every top-class
+adversary with *every* function `ET` (the closure shape without an extractor class, i.e. with
+`ℰT := fun _ _ => True`), and the stage-4 → stage-3 assumption holds for `𝒜43` with some
+extractor class `ℰ43` and an error `ε < 1`. If a top-class adversary `A` and a wire assignment
+`w₀` are such that, on every sample point, stage 4 accepts the stage-3 proof decoded from `w₀`
+for `A`'s root claims while no stage-3 data satisfies the stage relation, and the
+representations are correct, then `False`: the constant extractor `fun _ => w₀` puts into
+`𝒜43` an adversary whose accepted statement has no witness on every sample point. -/
+theorem not_closure_all_extractors_43_bn254 {Ω : Type} [Fintype Ω] [Nonempty Ω]
+    {S : Setting Ω} {R : Type} (P : ChainParamsBN254) (anch : S.SRS → P.bp.G2 × P.bp.G2)
+    (g : P.bp.G1) (τOf : Ω → Ix.Cert.Compression.Foreign.BN254Fr)
+    (dec4 : (Nat → Ix.Cert.Compression.Foreign.BN254Fr) → Data4)
+    (rep43 : S.SRS → List UInt8 × List UInt8 × R → Data4 → KzgWire.G1Point →
+      Ix.Cert.Compression.Foreign.BN254Fr[X])
+    (𝒜 : Adversary S (List UInt8 × List UInt8 × R) → Prop)
+    (𝒜43 : StageClass (ks43BN254 S P anch g τOf)) (ℰ43 : (ks43BN254 S P anch g τOf).ExtClass)
+    {ε : ℝ} (hε : ε < 1)
+    (hclose : ∀ A (ET : Vector UInt8 32 × List UInt8 × R → Nat → Ix.Cert.Compression.Foreign.BN254Fr),
+      𝒜 A → 𝒜43 (adv43 P dec4 rep43 A ET))
+    (h43 : Stage43KnowledgeSoundBN254 S P anch g τOf 𝒜43 ℰ43 ε)
+    (A : Adversary S (List UInt8 × List UInt8 × R)) (hA : 𝒜 A)
+    (w₀ : Nat → Ix.Cert.Compression.Foreign.BN254Fr)
+    (hacc : ∀ ω, Accept43BN254 P (anch (S.srs ω)) (stmt43Of (A.output ω).1 (dec4 w₀))
+      (dec4 w₀).2.2.2)
+    (hnw : ∀ ω w, ¬ Rel43BN254 P (stmt43Of (A.output ω).1 (dec4 w₀)) w)
+    (hAlg : ∀ ω Q, ShplonkAgm.AgmRep P.M g (τOf ω) Q (rep43 (S.srs ω) (A.output ω) (dec4 w₀) Q)) :
+    False := by
+  obtain ⟨E, -, hE⟩ := h43 (adv43 P dec4 rep43 A fun _ => w₀) (hclose A _ hA) fun ω => by
+    show ∀ Q, ShplonkAgm.AgmRep P.M g (τOf ω) Q
+      (((adv43 P dec4 rep43 A fun _ => w₀).output ω).2.2 Q)
+    erw [adv43_output]
+    exact hAlg ω
+  have h1 : prob ((ks43BN254 S P anch g τOf).FailEvent (adv43 P dec4 rep43 A fun _ => w₀) E) = 1 :=
+    prob_eq_one_of_forall fun ω => by
+      unfold KsSpec.FailEvent
+      erw [adv43_output]
+      exact ⟨hacc ω, hnw ω _⟩
+  linarith
 
-open RunChain.Bls
-
-variable {Ω : Type} [Fintype Ω] (S : Setting Ω) (P : ChainParamsBLS12381)
-  (anch : S.SRS → P.bp.G2 × P.bp.G2) (g : P.bp.G1)
-  (τOf : Ω → Ix.Cert.Compression.Bls12381.Field.BLS12381Fr)
-
-/-- Honest stage-3 provers (BLS12-381). -/
-def Honest43Bls (B : Adversary S (Bls.Stmt43 × List UInt8 × (KzgWire.G1Point →
-    Ix.Cert.Compression.Bls12381.Field.BLS12381Fr[X]))) : Prop :=
-  ∀ ω, Rel43BLS12381 P (B.output ω).1
-
-/-- Honest stage-2 provers (BLS12-381). -/
-def Honest32Bls (B : Adversary S (Bls.Stmt32 × List UInt8 × (KzgWire.G1Point →
-    Ix.Cert.Compression.Bls12381.Field.BLS12381Fr[X]))) : Prop :=
-  ∀ ω, Rel32BLS12381 P (B.output ω).1
-
-/-- Honest stage-1 provers (BLS12-381 chain). -/
-def Honest21Bls (B : Adversary S ((List UInt8 × List UInt8) × List UInt8 × Unit)) : Prop :=
-  ∀ ω, Bls.Rel21 P (B.output ω).1
-
-/-- Honest root provers (BLS12-381 chain). -/
-def HonestRootBls (B : Adversary S ((List UInt8 × List UInt8) × List UInt8 × Unit)) : Prop :=
-  ∀ ω, Bls.RelRoot P (B.output ω).1
-
-theorem stage43KnowledgeSoundBLS12381_one (𝒜 : Bls.StageClass (ks43BLS12381 S P anch g τOf)) :
-    Stage43KnowledgeSoundBLS12381 S P anch g τOf 𝒜 1 :=
-  knowledgeSoundAgainst_one _ () 𝒜
-
-theorem stage43KnowledgeSoundBLS12381_honest :
-    Stage43KnowledgeSoundBLS12381 S P anch g τOf (Honest43Bls S P) 0 :=
-  fun _ hB _ => ⟨fun _ => (), (prob_eq_zero_of_forall_not fun ω h => h.2 (hB ω)).le⟩
-
-theorem not_stage43KnowledgeSoundBLS12381_of_false_accept [Nonempty Ω]
-    (A : (ks43BLS12381 S P anch g τOf).Adv) (hAlg : (ks43BLS12381 S P anch g τOf).Algebraic A)
-    (hacc : ∀ ω, Accept43BLS12381 P (anch (S.srs ω)) (A.output ω).1 (A.output ω).2.1)
-    (hnw : ∀ ω, ¬ Rel43BLS12381 P (A.output ω).1) {ε : ℝ} (hε : ε < 1) :
-    ¬ Stage43KnowledgeSoundBLS12381 S P anch g τOf (fun _ => True) ε :=
-  not_knowledgeSoundAgainst_of_false_accept _ A hAlg hacc (fun ω _ => hnw ω) hε
-
-theorem stage32KnowledgeSoundBLS12381_one (𝒜 : Bls.StageClass (ks32BLS12381 S P anch g τOf)) :
-    Stage32KnowledgeSoundBLS12381 S P anch g τOf 𝒜 1 :=
-  knowledgeSoundAgainst_one _ () 𝒜
-
-theorem stage32KnowledgeSoundBLS12381_honest :
-    Stage32KnowledgeSoundBLS12381 S P anch g τOf (Honest32Bls S P) 0 :=
-  fun _ hB _ => ⟨fun _ => (), (prob_eq_zero_of_forall_not fun ω h => h.2 (hB ω)).le⟩
-
-theorem not_stage32KnowledgeSoundBLS12381_of_false_accept [Nonempty Ω]
-    (A : (ks32BLS12381 S P anch g τOf).Adv) (hAlg : (ks32BLS12381 S P anch g τOf).Algebraic A)
-    (hacc : ∀ ω, Accept32BLS12381 P (anch (S.srs ω)) (A.output ω).1 (A.output ω).2.1)
-    (hnw : ∀ ω, ¬ Rel32BLS12381 P (A.output ω).1) {ε : ℝ} (hε : ε < 1) :
-    ¬ Stage32KnowledgeSoundBLS12381 S P anch g τOf (fun _ => True) ε :=
-  not_knowledgeSoundAgainst_of_false_accept _ A hAlg hacc (fun ω _ => hnw ω) hε
-
-theorem stage21KnowledgeSoundBls_one (𝒜 : Bls.StageClass (Bls.ks21 S P)) :
-    Bls.Stage21KnowledgeSound S P 𝒜 1 :=
-  knowledgeSoundAgainst_one _ () 𝒜
-
-theorem stage21KnowledgeSoundBls_honest : Bls.Stage21KnowledgeSound S P (Honest21Bls S P) 0 :=
-  fun _ hB _ => ⟨fun _ => (), (prob_eq_zero_of_forall_not fun ω h => h.2 (hB ω)).le⟩
-
-theorem not_stage21KnowledgeSoundBls_of_false_accept [Nonempty Ω] (A : (Bls.ks21 S P).Adv)
-    (hacc : ∀ ω, Bls.Accept21 P (A.output ω).1 (A.output ω).2.1)
-    (hnw : ∀ ω, ¬ Bls.Rel21 P (A.output ω).1) {ε : ℝ} (hε : ε < 1) :
-    ¬ Bls.Stage21KnowledgeSound S P (fun _ => True) ε :=
-  not_knowledgeSoundAgainst_of_false_accept _ A (fun _ => trivial) hacc (fun ω _ => hnw ω) hε
-
-theorem rootKnowledgeSoundBls_one (𝒜 : Bls.StageClass (Bls.ksRoot S P)) :
-    Bls.RootKnowledgeSound S P 𝒜 1 :=
-  knowledgeSoundAgainst_one _ () 𝒜
-
-theorem rootKnowledgeSoundBls_honest : Bls.RootKnowledgeSound S P (HonestRootBls S P) 0 :=
-  fun _ hB _ => ⟨fun _ => (), (prob_eq_zero_of_forall_not fun ω h => h.2 (hB ω)).le⟩
-
-theorem not_rootKnowledgeSoundBls_of_false_accept [Nonempty Ω] (A : (Bls.ksRoot S P).Adv)
-    (hacc : ∀ ω, Bls.AcceptRoot P (A.output ω).1 (A.output ω).2.1)
-    (hnw : ∀ ω, ¬ Bls.RelRoot P (A.output ω).1) {ε : ℝ} (hε : ε < 1) :
-    ¬ Bls.RootKnowledgeSound S P (fun _ => True) ε :=
-  not_knowledgeSoundAgainst_of_false_accept _ A (fun _ => trivial) hacc (fun ω _ => hnw ω) hε
-
-section RootChildrenBls
-
-variable (Child : Type)
-  (childrenOf : ∀ {rootStmt : _root_.Aggr.AggrNodeStmt Address Address
-      Ix.DynamicLink.EvalAssumption Address Ix.Cert.MultiStark.K
-      Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry},
-    Ix.Cert.Aggr.AcceptedAggrTree P.sem P.batchClaim rootStmt → List Child)
-  (childOk : Child → Prop)
-
-/-- Honest root provers with children (BLS12-381 chain). -/
-def HonestRootChildrenBls (B : Adversary S ((List UInt8 × List UInt8) × List UInt8 × Unit)) :
-    Prop :=
-  ∀ ω, ∃ (rootStmt : _root_.Aggr.AggrNodeStmt Address Address Ix.DynamicLink.EvalAssumption
-      Address Ix.Cert.MultiStark.K Ix.DynamicLink.DynamicLinkStatement
-      Ix.DynamicLink.LinkedCircuitEntry) (t : Ix.Cert.Aggr.AcceptedAggrTree P.sem P.batchClaim rootStmt),
-    P.claimsBindStmt (B.output ω).1.1 rootStmt ∧ ∀ c ∈ childrenOf t, childOk c
-
-theorem rootChildrenKnowledgeSoundBls_one
-    (𝒜 : Bls.StageClass (Bls.ksRootC S P Child @childrenOf childOk)) :
-    Bls.RootChildrenKnowledgeSound S P Child @childrenOf childOk 𝒜 1 :=
-  knowledgeSoundAgainst_one _ [] 𝒜
-
-theorem rootChildrenKnowledgeSoundBls_honest :
-    Bls.RootChildrenKnowledgeSound S P Child @childrenOf childOk
-      (HonestRootChildrenBls S P Child @childrenOf childOk) 0 := by
-  intro B hB _
-  refine ⟨fun o : (List UInt8 × List UInt8) × List UInt8 × Unit =>
-      @Classical.epsilon (List Child) ⟨[]⟩ fun cs => ∃ (rootStmt : _root_.Aggr.AggrNodeStmt Address
-        Address Ix.DynamicLink.EvalAssumption Address Ix.Cert.MultiStark.K
-        Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry)
-        (t : Ix.Cert.Aggr.AcceptedAggrTree P.sem P.batchClaim rootStmt),
-        P.claimsBindStmt o.1.1 rootStmt ∧ cs = childrenOf t ∧ ∀ c ∈ cs, childOk c,
-    (prob_eq_zero_of_forall_not fun ω hf => hf.2 ?_).le⟩
-  obtain ⟨rs, t, hb, hok⟩ := hB ω
-  exact Classical.epsilon_spec ⟨childrenOf t, rs, t, hb, rfl, hok⟩
-
-/-- Refutability (BLS12-381 chain): as `not_rootChildrenKnowledgeSound_of_false_accept`. -/
-theorem not_rootChildrenKnowledgeSoundBls_of_false_accept [Nonempty Ω]
-    (A : (Bls.ksRootC S P Child @childrenOf childOk).Adv)
-    (hacc : ∀ ω, Bls.AcceptRoot P (A.output ω).1 (A.output ω).2.1)
-    (hnw : ∀ ω (rootStmt : _root_.Aggr.AggrNodeStmt Address Address
-        Ix.DynamicLink.EvalAssumption Address Ix.Cert.MultiStark.K
-        Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry)
-        (t : Ix.Cert.Aggr.AcceptedAggrTree P.sem P.batchClaim rootStmt),
-      P.claimsBindStmt (A.output ω).1.1 rootStmt → ∃ c ∈ childrenOf t, ¬ childOk c)
-    {ε : ℝ} (hε : ε < 1) :
-    ¬ Bls.RootChildrenKnowledgeSound S P Child @childrenOf childOk (fun _ => True) ε :=
-  not_knowledgeSoundAgainst_of_false_accept _ A (fun _ => trivial) hacc
-    (fun ω _ hr => by
-      obtain ⟨rs, t, hb, hcs, hok⟩ := hr
-      obtain ⟨c, hc, hn⟩ := hnw ω rs t hb
-      exact hn (hok c (hcs ▸ hc))) hε
-
-end RootChildrenBls
-
-end StagesBLS
+/-! ## The BLS12-381 terminal -/
 
 section TerminalBls
 
@@ -567,70 +564,247 @@ variable {Ω : Type} [Fintype Ω] {sha256 : List UInt8 → List UInt8}
   (key : AiurScsTerminalKeyBls sha256) (arg : TerminalArgumentBls Ω)
 
 theorem plonkBsb22KnowledgeSoundBls_one (𝒜 : (terminalKsSpecBls key arg).Adv → Prop) :
-    PlonkBsb22KnowledgeSoundBls key arg 𝒜 1 :=
-  knowledgeSoundAgainst_one _ (fun _ => 0) 𝒜
+    PlonkBsb22KnowledgeSoundBls key arg 𝒜 (fun _ _ => True) 1 :=
+  knowledgeSoundWith_one _ (fun _ => 0) 𝒜
 
 theorem plonkBsb22KnowledgeSoundBls_honest :
-    PlonkBsb22KnowledgeSoundBls key arg (terminalKsSpecBls key arg).HonestAdversary 0 :=
-  knowledgeSoundAgainst_honest _
+    PlonkBsb22KnowledgeSoundBls key arg
+      (fun A => ∃ E, (terminalKsSpecBls key arg).HonestExtractor A E)
+      (terminalKsSpecBls key arg).HonestExtractor 0 :=
+  knowledgeSoundWith_honest _
 
 theorem not_plonkBsb22KnowledgeSoundBls_of_false_accept [Nonempty Ω]
+    (ℰ : (terminalKsSpecBls key arg).ExtClass)
     (A : Adversary arg.setting (Vector UInt8 32 × List UInt8 × arg.Rep))
     (hAlg : ∀ ω, arg.repValid ω (A.output ω))
     (hacc : ∀ ω, arg.plonkVerify ω key.vkBytes (terminalPublicsBls (A.output ω).1)
       (A.output ω).2.1)
     (hnw : ∀ ω w, ¬ key.scs.Satisfied w (terminalPublicsBls (A.output ω).1) (arg.bsb22 ω))
-    {ε : ℝ} (hε : ε < 1) : ¬ PlonkBsb22KnowledgeSoundBls key arg (fun _ => True) ε :=
-  not_knowledgeSoundAgainst_of_false_accept (terminalKsSpecBls key arg) A hAlg hacc hnw hε
+    {ε : ℝ} (hε : ε < 1) : ¬ PlonkBsb22KnowledgeSoundBls key arg (fun _ => True) ℰ ε :=
+  not_knowledgeSoundWith_of_false_accept (terminalKsSpecBls key arg) ℰ A hAlg hacc hnw hε
 
 end TerminalBls
+
+/-! ## Stage assumptions (BLS12-381) -/
+
+section StagesBLS
+
+open RunChain.Bls
+
+variable {Ω : Type} [Fintype Ω] (S : Setting Ω) (P : ChainParamsBLS12381)
+  (anch : S.SRS → P.bp.G2 × P.bp.G2) (g : P.bp.G1)
+  (τOf : Ω → Ix.Cert.Compression.Bls12381.Field.BLS12381Fr)
+
+theorem stage43KnowledgeSoundBLS12381_one (𝒜 : Bls.StageClass (ks43BLS12381 S P anch g τOf)) :
+    Stage43KnowledgeSoundBLS12381 S P anch g τOf 𝒜 (fun _ _ => True) 1 :=
+  fun _ _ _ => ⟨fun o => junkData3 o.1.2.1, trivial, prob_le_one _⟩
+
+theorem stage43KnowledgeSoundBLS12381_honest :
+    Stage43KnowledgeSoundBLS12381 S P anch g τOf
+      (fun A => ∃ E, (ks43BLS12381 S P anch g τOf).HonestExtractor A E)
+      (ks43BLS12381 S P anch g τOf).HonestExtractor 0 :=
+  knowledgeSoundWith_honest _
+
+theorem not_stage43KnowledgeSoundBLS12381_of_false_accept [Nonempty Ω]
+    (ℰ : (ks43BLS12381 S P anch g τOf).ExtClass)
+    (A : (ks43BLS12381 S P anch g τOf).Adv) (hAlg : (ks43BLS12381 S P anch g τOf).Algebraic A)
+    (hacc : ∀ ω, Accept43BLS12381 P (anch (S.srs ω)) (A.output ω).1 (A.output ω).2.1)
+    (hnw : ∀ ω w, ¬ Rel43BLS12381 P (A.output ω).1 w) {ε : ℝ} (hε : ε < 1) :
+    ¬ Stage43KnowledgeSoundBLS12381 S P anch g τOf (fun _ => True) ℰ ε :=
+  not_knowledgeSoundWith_of_false_accept _ ℰ A hAlg hacc hnw hε
+
+theorem stage32KnowledgeSoundBLS12381_one (𝒜 : Bls.StageClass (ks32BLS12381 S P anch g τOf)) :
+    Stage32KnowledgeSoundBLS12381 S P anch g τOf 𝒜 (fun _ _ => True) 1 :=
+  knowledgeSoundWith_one _ ([], [], []) 𝒜
+
+theorem stage32KnowledgeSoundBLS12381_honest :
+    Stage32KnowledgeSoundBLS12381 S P anch g τOf
+      (fun A => ∃ E, (ks32BLS12381 S P anch g τOf).HonestExtractor A E)
+      (ks32BLS12381 S P anch g τOf).HonestExtractor 0 :=
+  knowledgeSoundWith_honest _
+
+theorem not_stage32KnowledgeSoundBLS12381_of_false_accept [Nonempty Ω]
+    (ℰ : (ks32BLS12381 S P anch g τOf).ExtClass)
+    (A : (ks32BLS12381 S P anch g τOf).Adv) (hAlg : (ks32BLS12381 S P anch g τOf).Algebraic A)
+    (hacc : ∀ ω, Accept32BLS12381 P (anch (S.srs ω)) (A.output ω).1 (A.output ω).2.1)
+    (hnw : ∀ ω w, ¬ Rel32BLS12381 P (A.output ω).1 w) {ε : ℝ} (hε : ε < 1) :
+    ¬ Stage32KnowledgeSoundBLS12381 S P anch g τOf (fun _ => True) ℰ ε :=
+  not_knowledgeSoundWith_of_false_accept _ ℰ A hAlg hacc hnw hε
+
+theorem stage21KnowledgeSoundBls_one (𝒜 : Bls.StageClass (Bls.ks21 S P)) :
+    Bls.Stage21KnowledgeSound S P 𝒜 (fun _ _ => True) 1 :=
+  knowledgeSoundWith_one _ ([], [], []) 𝒜
+
+theorem stage21KnowledgeSoundBls_honest :
+    Bls.Stage21KnowledgeSound S P (fun A => ∃ E, (Bls.ks21 S P).HonestExtractor A E)
+      (Bls.ks21 S P).HonestExtractor 0 :=
+  knowledgeSoundWith_honest _
+
+theorem not_stage21KnowledgeSoundBls_of_false_accept [Nonempty Ω] (ℰ : (Bls.ks21 S P).ExtClass)
+    (A : (Bls.ks21 S P).Adv) (hacc : ∀ ω, Bls.Accept21 P (A.output ω).1 (A.output ω).2.1)
+    (hnw : ∀ ω w, ¬ Bls.Rel21 P (A.output ω).1 w) {ε : ℝ} (hε : ε < 1) :
+    ¬ Bls.Stage21KnowledgeSound S P (fun _ => True) ℰ ε :=
+  not_knowledgeSoundWith_of_false_accept _ ℰ A (fun _ => trivial) hacc hnw hε
+
+theorem rootKnowledgeSoundBls_one (𝒜 : Bls.StageClass (Bls.ksRoot S P)) :
+    Bls.RootKnowledgeSound S P 𝒜 (fun _ _ => True) 1 :=
+  knowledgeSoundWith_one _ () 𝒜
+
+theorem rootKnowledgeSoundBls_honest :
+    Bls.RootKnowledgeSound S P (fun A => ∃ E, (Bls.ksRoot S P).HonestExtractor A E)
+      (Bls.ksRoot S P).HonestExtractor 0 :=
+  knowledgeSoundWith_honest _
+
+theorem not_rootKnowledgeSoundBls_of_false_accept [Nonempty Ω] (ℰ : (Bls.ksRoot S P).ExtClass)
+    (A : (Bls.ksRoot S P).Adv) (hacc : ∀ ω, Bls.AcceptRoot P (A.output ω).1 (A.output ω).2.1)
+    (hnw : ∀ ω, ¬ Bls.RelRoot P (A.output ω).1) {ε : ℝ} (hε : ε < 1) :
+    ¬ Bls.RootKnowledgeSound S P (fun _ => True) ℰ ε :=
+  not_knowledgeSoundWith_of_false_accept _ ℰ A (fun _ => trivial) hacc (fun ω _ => hnw ω) hε
+
+section RootChildrenBls
+
+variable (dV dA : StarkWire.Digest32Words)
+
+theorem rootChildrenKnowledgeSoundBls_one (𝒜 : Bls.StageClass (Bls.ksRootC S P dV dA)) :
+    Bls.RootChildrenKnowledgeSound S P dV dA 𝒜 (fun _ _ => True) 1 :=
+  knowledgeSoundWith_one _ [] 𝒜
+
+theorem rootChildrenKnowledgeSoundBls_honest :
+    Bls.RootChildrenKnowledgeSound S P dV dA
+      (fun A => ∃ E, (Bls.ksRootC S P dV dA).HonestExtractor A E)
+      (Bls.ksRootC S P dV dA).HonestExtractor 0 :=
+  knowledgeSoundWith_honest _
+
+/-- Refutability (BLS12-381 chain): as `not_rootChildrenKnowledgeSound_of_false_accept`. -/
+theorem not_rootChildrenKnowledgeSoundBls_of_false_accept [Nonempty Ω]
+    (ℰ : (Bls.ksRootC S P dV dA).ExtClass) (A : (Bls.ksRootC S P dV dA).Adv)
+    (hacc : ∀ ω, Bls.AcceptRoot P (A.output ω).1 (A.output ω).2.1)
+    (hnw : ∀ ω cs, ¬ (Bls.ksRootC S P dV dA).rel ω (A.output ω).1 cs)
+    {ε : ℝ} (hε : ε < 1) :
+    ¬ Bls.RootChildrenKnowledgeSound S P dV dA (fun _ => True) ℰ ε :=
+  not_knowledgeSoundWith_of_false_accept _ ℰ A (fun _ => trivial) hacc hnw hε
+
+end RootChildrenBls
+
+end StagesBLS
+
+/-! ## Closure (BLS12-381) -/
 
 section ClosureBLS
 
 open RunChain.Bls
 
 variable {Ω : Type} {S : Setting Ω} {R : Type} (P : ChainParamsBLS12381)
-  (anch : S.SRS → P.bp.G2 × P.bp.G2)
-  (rep43 rep32 : S.SRS → List UInt8 × List UInt8 × R → KzgWire.G1Point →
+  (dec4 : (Nat → Ix.Cert.Compression.Bls12381.Field.BLS12381Fr) → Bls.Data4)
+  (rep43 : S.SRS → List UInt8 × List UInt8 × R → Bls.Data4 → KzgWire.G1Point →
+    Ix.Cert.Compression.Bls12381.Field.BLS12381Fr[X])
+  (rep32 : S.SRS → List UInt8 × List UInt8 × R → Bls.Data3 → KzgWire.G1Point →
     Ix.Cert.Compression.Bls12381.Field.BLS12381Fr[X])
 
-theorem chainClosureBLS12381_true :
-    ChainClosureBLS12381 P anch rep43 rep32 (fun _ => True) (fun _ => True) (fun _ => True)
-      (fun _ => True) (fun _ => True) (fun _ => True) (fun _ => True) (fun _ => True)
-      (fun _ => True) :=
-  ⟨fun _ _ => trivial, fun _ _ => trivial, fun _ _ => trivial, fun _ _ => trivial,
-    fun _ _ => trivial, fun _ _ => trivial, fun _ _ => trivial, fun _ _ => trivial⟩
-
-/-- An adversary whose run is honest (BLS12-381 chain). -/
-def HonestRunBLS12381 (T : Adversary S (Vector UInt8 32 × List UInt8 × R) → Prop)
-    (A : Adversary S (List UInt8 × List UInt8 × R)) : Prop :=
-  T (Bls.advTerminal P A) ∧
-  Honest43Bls S P (Bls.adv43 P anch rep43 A) ∧ Honest32Bls S P (Bls.adv32 P anch rep32 A) ∧
-  Honest21Bls S P (Bls.adv21 P A) ∧ HonestRootBls S P (Bls.advRoot P A) ∧
-  (∀ ω, ¬ Bls.RunKzgCollision P (anch (S.srs ω)) (A.output ω).1) ∧
-  (∀ ω, ¬ Bls.RunBlake3Collision P (A.output ω).1) ∧
-  (∀ ω, ¬ Bls.RunFoldBad P (anch (S.srs ω)) (A.output ω).1)
-
-theorem chainClosureBLS12381_honest (T : Adversary S (Vector UInt8 32 × List UInt8 × R) → Prop) :
-    ChainClosureBLS12381 P anch rep43 rep32 (HonestRunBLS12381 P anch rep43 rep32 T) T
-      (Honest43Bls S P) (Honest32Bls S P) (Honest21Bls S P) (HonestRootBls S P)
-      (NoKzgBlake3Collision S) (NoBlake3Collision S) (NoFoldBadBLS12381 S P.bp P.M anch) where
-  terminal _ h := h.1
-  stage43 _ h := h.2.1
-  stage32 _ h := h.2.2.1
-  stage21 _ h := h.2.2.2.1
-  root _ h := h.2.2.2.2.1
-  kzgCollision A h ω := by
-    rw [show (Bls.advKzg P anch A).output ω = _ from Adversary.output_post _ _ _]
-    exact pickPair_not _ _ (fun hc => hc.1 rfl) _ (h.2.2.2.2.2.1 ω)
-  blake3Collision A h ω := by
-    rw [show (Bls.advBlake3 P A).output ω = _ from Adversary.output_post _ _ _]
-    exact pickPair_not _ _ (fun hc => hc.1 rfl) _ (h.2.2.2.2.2.2.1 ω)
-  fold A h ω := by
-    rw [show (Bls.advFold P anch A).output ω = _ from Adversary.output_post _ _ _]
-    exact h.2.2.2.2.2.2.2 ω
+theorem chainClosureBLS12381_true
+    (ℰT : Adversary S (Vector UInt8 32 × List UInt8 × R) →
+      (Vector UInt8 32 × List UInt8 × R → Nat → Ix.Cert.Compression.Bls12381.Field.BLS12381Fr) →
+        Prop)
+    (ℰ43 : Adversary S (Bls.Stmt43 × List UInt8 × (KzgWire.G1Point →
+        Ix.Cert.Compression.Bls12381.Field.BLS12381Fr[X])) →
+      (Bls.Stmt43 × List UInt8 × (KzgWire.G1Point →
+        Ix.Cert.Compression.Bls12381.Field.BLS12381Fr[X]) → Bls.Data3) → Prop)
+    (ℰ32 : Adversary S (Bls.Stmt32 × List UInt8 × (KzgWire.G1Point →
+        Ix.Cert.Compression.Bls12381.Field.BLS12381Fr[X])) →
+      (Bls.Stmt32 × List UInt8 × (KzgWire.G1Point →
+        Ix.Cert.Compression.Bls12381.Field.BLS12381Fr[X]) → Bls.WrapBytes) → Prop)
+    (ℰ21 : Adversary S ((List UInt8 × List UInt8) × List UInt8 × Unit) →
+      ((List UInt8 × List UInt8) × List UInt8 × Unit → Bls.WrapBytes) → Prop) :
+    ChainClosureBLS12381 P dec4 rep43 rep32 (fun _ => True) (fun _ => True) ℰT (fun _ => True)
+      ℰ43 (fun _ => True) ℰ32 (fun _ => True) ℰ21 (fun _ => True) (fun _ => True)
+      (fun _ => True) (fun _ => True) where
+  terminal _ _ := trivial
+  stage43 _ _ _ _ := trivial
+  stage32 _ _ _ _ _ _ := trivial
+  stage21 _ _ _ _ _ _ _ _ := trivial
+  kzgCollision _ _ _ _ _ _ := trivial
+  blake3Collision _ _ _ _ _ _ _ _ _ _ := trivial
+  fold _ _ _ _ := trivial
+  root _ _ _ _ _ _ _ _ _ _ := trivial
 
 end ClosureBLS
+
+section HonestBLS
+
+open RunChain.Bls
+
+variable {Ω : Type} {sha256 : List UInt8 → List UInt8} (key : AiurScsTerminalKeyBls sha256)
+  (arg : TerminalArgumentBls Ω) (P : ChainParamsBLS12381)
+  (anch : arg.setting.SRS → P.bp.G2 × P.bp.G2) (g : P.bp.G1)
+  (τOf : Ω → Ix.Cert.Compression.Bls12381.Field.BLS12381Fr)
+  (dec4 : (Nat → Ix.Cert.Compression.Bls12381.Field.BLS12381Fr) → Bls.Data4)
+  (rep43 : arg.setting.SRS → List UInt8 × List UInt8 × arg.Rep → Bls.Data4 → KzgWire.G1Point →
+    Ix.Cert.Compression.Bls12381.Field.BLS12381Fr[X])
+  (rep32 : arg.setting.SRS → List UInt8 × List UInt8 × arg.Rep → Bls.Data3 → KzgWire.G1Point →
+    Ix.Cert.Compression.Bls12381.Field.BLS12381Fr[X])
+
+/-- An adversary whose run is honest at every stage for honest extractors (BLS12-381 chain), as
+`HonestRunBN254`. -/
+def HonestRunBLS12381 (A : Adversary arg.setting (List UInt8 × List UInt8 × arg.Rep)) : Prop :=
+  (∃ ET, (terminalKsSpecBls key arg).HonestExtractor (Bls.advTerminal P A) ET) ∧
+  (∀ ET, (terminalKsSpecBls key arg).HonestExtractor (Bls.advTerminal P A) ET →
+    ∃ E43, (ks43BLS12381 arg.setting P anch g τOf).HonestExtractor
+      (Bls.adv43 P dec4 rep43 A ET) E43) ∧
+  (∀ ET E43, (terminalKsSpecBls key arg).HonestExtractor (Bls.advTerminal P A) ET →
+    (ks43BLS12381 arg.setting P anch g τOf).HonestExtractor (Bls.adv43 P dec4 rep43 A ET) E43 →
+    ∃ E32, (ks32BLS12381 arg.setting P anch g τOf).HonestExtractor
+      (Bls.adv32 P dec4 rep43 rep32 A ET E43) E32) ∧
+  (∀ ET E43 E32, (terminalKsSpecBls key arg).HonestExtractor (Bls.advTerminal P A) ET →
+    (ks43BLS12381 arg.setting P anch g τOf).HonestExtractor (Bls.adv43 P dec4 rep43 A ET) E43 →
+    (ks32BLS12381 arg.setting P anch g τOf).HonestExtractor
+      (Bls.adv32 P dec4 rep43 rep32 A ET E43) E32 →
+    ∃ E21, (Bls.ks21 arg.setting P).HonestExtractor
+      (Bls.adv21 P dec4 rep43 rep32 A ET E43 E32) E21) ∧
+  (∀ ET E43 E32 E21, (terminalKsSpecBls key arg).HonestExtractor (Bls.advTerminal P A) ET →
+    (ks43BLS12381 arg.setting P anch g τOf).HonestExtractor (Bls.adv43 P dec4 rep43 A ET) E43 →
+    (ks32BLS12381 arg.setting P anch g τOf).HonestExtractor
+      (Bls.adv32 P dec4 rep43 rep32 A ET E43) E32 →
+    (Bls.ks21 arg.setting P).HonestExtractor (Bls.adv21 P dec4 rep43 rep32 A ET E43 E32) E21 →
+    ∃ ER, (Bls.ksRoot arg.setting P).HonestExtractor
+      (Bls.advRoot P dec4 rep43 rep32 A ET E43 E32 E21) ER) ∧
+  (∀ ET E43, (terminalKsSpecBls key arg).HonestExtractor (Bls.advTerminal P A) ET →
+    (ks43BLS12381 arg.setting P anch g τOf).HonestExtractor (Bls.adv43 P dec4 rep43 A ET) E43 →
+    NoKzgBlake3Collision arg.setting (Bls.advKzg P dec4 rep43 A ET E43)) ∧
+  (∀ ET E43 E32 E21, (terminalKsSpecBls key arg).HonestExtractor (Bls.advTerminal P A) ET →
+    (ks43BLS12381 arg.setting P anch g τOf).HonestExtractor (Bls.adv43 P dec4 rep43 A ET) E43 →
+    (ks32BLS12381 arg.setting P anch g τOf).HonestExtractor
+      (Bls.adv32 P dec4 rep43 rep32 A ET E43) E32 →
+    (Bls.ks21 arg.setting P).HonestExtractor (Bls.adv21 P dec4 rep43 rep32 A ET E43 E32) E21 →
+    NoBlake3Collision arg.setting (Bls.advBlake3 P dec4 rep43 rep32 A ET E43 E32 E21)) ∧
+  (∀ ET, (terminalKsSpecBls key arg).HonestExtractor (Bls.advTerminal P A) ET →
+    NoFoldBadBLS12381 arg.setting P.bp P.M anch (Bls.advFold P dec4 A ET))
+
+/-- Honest instance of the closure hypotheses (BLS12-381), as `chainClosureBN254_honest`. -/
+theorem chainClosureBLS12381_honest :
+    ChainClosureBLS12381 P dec4 rep43 rep32
+      (HonestRunBLS12381 key arg P anch g τOf dec4 rep43 rep32)
+      (fun B => ∃ E, (terminalKsSpecBls key arg).HonestExtractor B E)
+      (terminalKsSpecBls key arg).HonestExtractor
+      (fun B => ∃ E, (ks43BLS12381 arg.setting P anch g τOf).HonestExtractor B E)
+      (ks43BLS12381 arg.setting P anch g τOf).HonestExtractor
+      (fun B => ∃ E, (ks32BLS12381 arg.setting P anch g τOf).HonestExtractor B E)
+      (ks32BLS12381 arg.setting P anch g τOf).HonestExtractor
+      (fun B => ∃ E, (Bls.ks21 arg.setting P).HonestExtractor B E)
+      (Bls.ks21 arg.setting P).HonestExtractor
+      (fun B => ∃ E, (Bls.ksRoot arg.setting P).HonestExtractor B E)
+      (NoKzgBlake3Collision arg.setting) (NoBlake3Collision arg.setting)
+      (NoFoldBadBLS12381 arg.setting P.bp P.M anch) where
+  terminal _ h := h.1
+  stage43 _ ET h hET := h.2.1 ET hET
+  stage32 _ ET E43 h hET hE43 := h.2.2.1 ET E43 hET hE43
+  stage21 _ ET E43 E32 h hET hE43 hE32 := h.2.2.2.1 ET E43 E32 hET hE43 hE32
+  kzgCollision _ ET E43 h hET hE43 := h.2.2.2.2.2.1 ET E43 hET hE43
+  blake3Collision _ ET E43 E32 E21 h hET hE43 hE32 hE21 :=
+    h.2.2.2.2.2.2.1 ET E43 E32 E21 hET hE43 hE32 hE21
+  fold _ ET h hET := h.2.2.2.2.2.2.2 ET hET
+  root _ ET E43 E32 E21 h hET hE43 hE32 hE21 := h.2.2.2.2.1 ET E43 E32 E21 hET hE43 hE32 hE21
+
+end HonestBLS
 
 /-- **Consistency of the BLS12-381 chain hypotheses**, as `bn254_chain_assumptions_consistent`. -/
 theorem bls12381_chain_assumptions_consistent {Ω : Type} [Fintype Ω]
@@ -638,24 +812,30 @@ theorem bls12381_chain_assumptions_consistent {Ω : Type} [Fintype Ω]
     (arg : RunChain.Bls.TerminalArgumentBls Ω) (P : RunChain.Bls.ChainParamsBLS12381)
     (anch : arg.setting.SRS → P.bp.G2 × P.bp.G2) (g : P.bp.G1)
     (τOf : Ω → Ix.Cert.Compression.Bls12381.Field.BLS12381Fr)
-    (rep43 rep32 : arg.setting.SRS → List UInt8 × List UInt8 × arg.Rep → KzgWire.G1Point →
-      Ix.Cert.Compression.Bls12381.Field.BLS12381Fr[X]) :
-    RunChain.Bls.PlonkBsb22KnowledgeSoundBls key arg (fun _ => True) 1 ∧
-    RunChain.Bls.Stage43KnowledgeSoundBLS12381 arg.setting P anch g τOf (fun _ => True) 1 ∧
-    RunChain.Bls.Stage32KnowledgeSoundBLS12381 arg.setting P anch g τOf (fun _ => True) 1 ∧
-    RunChain.Bls.Stage21KnowledgeSound arg.setting P (fun _ => True) 1 ∧
-    RunChain.Bls.RootKnowledgeSound arg.setting P (fun _ => True) 1 ∧
+    (dec4 : (Nat → Ix.Cert.Compression.Bls12381.Field.BLS12381Fr) → RunChain.Bls.Data4)
+    (rep43 : arg.setting.SRS → List UInt8 × List UInt8 × arg.Rep → RunChain.Bls.Data4 →
+      KzgWire.G1Point → Ix.Cert.Compression.Bls12381.Field.BLS12381Fr[X])
+    (rep32 : arg.setting.SRS → List UInt8 × List UInt8 × arg.Rep → RunChain.Bls.Data3 →
+      KzgWire.G1Point → Ix.Cert.Compression.Bls12381.Field.BLS12381Fr[X]) :
+    RunChain.Bls.PlonkBsb22KnowledgeSoundBls key arg (fun _ => True) (fun _ _ => True) 1 ∧
+    RunChain.Bls.Stage43KnowledgeSoundBLS12381 arg.setting P anch g τOf (fun _ => True)
+      (fun _ _ => True) 1 ∧
+    RunChain.Bls.Stage32KnowledgeSoundBLS12381 arg.setting P anch g τOf (fun _ => True)
+      (fun _ _ => True) 1 ∧
+    RunChain.Bls.Stage21KnowledgeSound arg.setting P (fun _ => True) (fun _ _ => True) 1 ∧
+    RunChain.Bls.RootKnowledgeSound arg.setting P (fun _ => True) (fun _ _ => True) 1 ∧
     KzgBlake3CollisionResistant arg.setting (fun _ => True) 1 ∧
     Blake3CollisionResistant arg.setting (fun _ => True) 1 ∧
     RunChain.Bls.FoldChallengeBoundBLS12381 arg.setting P.bp P.M anch (fun _ => True) 1 ∧
-    RunChain.Bls.ChainClosureBLS12381 P anch rep43 rep32 (fun _ => True) (fun _ => True)
-      (fun _ => True) (fun _ => True) (fun _ => True) (fun _ => True) (fun _ => True)
-      (fun _ => True) (fun _ => True) :=
+    RunChain.Bls.ChainClosureBLS12381 P dec4 rep43 rep32 (fun _ => True) (fun _ => True)
+      (fun _ _ => True) (fun _ => True) (fun _ _ => True) (fun _ => True) (fun _ _ => True)
+      (fun _ => True) (fun _ _ => True) (fun _ => True) (fun _ => True) (fun _ => True)
+      (fun _ => True) :=
   ⟨plonkBsb22KnowledgeSoundBls_one key arg _, stage43KnowledgeSoundBLS12381_one _ P anch g τOf _,
     stage32KnowledgeSoundBLS12381_one _ P anch g τOf _, stage21KnowledgeSoundBls_one _ P _,
     rootKnowledgeSoundBls_one _ P _, kzgBlake3CollisionResistant_one _ _,
     blake3CollisionResistant_one _ _, foldChallengeBoundBLS12381_one _ _ _ _ _,
-    chainClosureBLS12381_true P anch rep43 rep32⟩
+    chainClosureBLS12381_true P dec4 rep43 rep32 _ _ _ _⟩
 
 /-- **Honest instance of the BLS12-381 chain hypotheses**, as `bn254_chain_assumptions_honest`. -/
 theorem bls12381_chain_assumptions_honest {Ω : Type} [Fintype Ω]
@@ -663,31 +843,48 @@ theorem bls12381_chain_assumptions_honest {Ω : Type} [Fintype Ω]
     (arg : RunChain.Bls.TerminalArgumentBls Ω) (P : RunChain.Bls.ChainParamsBLS12381)
     (anch : arg.setting.SRS → P.bp.G2 × P.bp.G2) (g : P.bp.G1)
     (τOf : Ω → Ix.Cert.Compression.Bls12381.Field.BLS12381Fr)
-    (rep43 rep32 : arg.setting.SRS → List UInt8 × List UInt8 × arg.Rep → KzgWire.G1Point →
-      Ix.Cert.Compression.Bls12381.Field.BLS12381Fr[X]) :
+    (dec4 : (Nat → Ix.Cert.Compression.Bls12381.Field.BLS12381Fr) → RunChain.Bls.Data4)
+    (rep43 : arg.setting.SRS → List UInt8 × List UInt8 × arg.Rep → RunChain.Bls.Data4 →
+      KzgWire.G1Point → Ix.Cert.Compression.Bls12381.Field.BLS12381Fr[X])
+    (rep32 : arg.setting.SRS → List UInt8 × List UInt8 × arg.Rep → RunChain.Bls.Data3 →
+      KzgWire.G1Point → Ix.Cert.Compression.Bls12381.Field.BLS12381Fr[X]) :
     RunChain.Bls.PlonkBsb22KnowledgeSoundBls key arg
-      (RunChain.Bls.terminalKsSpecBls key arg).HonestAdversary 0 ∧
+      (fun A => ∃ E, (RunChain.Bls.terminalKsSpecBls key arg).HonestExtractor A E)
+      (RunChain.Bls.terminalKsSpecBls key arg).HonestExtractor 0 ∧
     RunChain.Bls.Stage43KnowledgeSoundBLS12381 arg.setting P anch g τOf
-      (Honest43Bls arg.setting P) 0 ∧
+      (fun A => ∃ E, (RunChain.Bls.ks43BLS12381 arg.setting P anch g τOf).HonestExtractor A E)
+      (RunChain.Bls.ks43BLS12381 arg.setting P anch g τOf).HonestExtractor 0 ∧
     RunChain.Bls.Stage32KnowledgeSoundBLS12381 arg.setting P anch g τOf
-      (Honest32Bls arg.setting P) 0 ∧
-    RunChain.Bls.Stage21KnowledgeSound arg.setting P (Honest21Bls arg.setting P) 0 ∧
-    RunChain.Bls.RootKnowledgeSound arg.setting P (HonestRootBls arg.setting P) 0 ∧
+      (fun A => ∃ E, (RunChain.Bls.ks32BLS12381 arg.setting P anch g τOf).HonestExtractor A E)
+      (RunChain.Bls.ks32BLS12381 arg.setting P anch g τOf).HonestExtractor 0 ∧
+    RunChain.Bls.Stage21KnowledgeSound arg.setting P
+      (fun A => ∃ E, (RunChain.Bls.ks21 arg.setting P).HonestExtractor A E)
+      (RunChain.Bls.ks21 arg.setting P).HonestExtractor 0 ∧
+    RunChain.Bls.RootKnowledgeSound arg.setting P
+      (fun A => ∃ E, (RunChain.Bls.ksRoot arg.setting P).HonestExtractor A E)
+      (RunChain.Bls.ksRoot arg.setting P).HonestExtractor 0 ∧
     KzgBlake3CollisionResistant arg.setting (NoKzgBlake3Collision arg.setting) 0 ∧
     Blake3CollisionResistant arg.setting (NoBlake3Collision arg.setting) 0 ∧
     RunChain.Bls.FoldChallengeBoundBLS12381 arg.setting P.bp P.M anch
       (NoFoldBadBLS12381 arg.setting P.bp P.M anch) 0 ∧
-    RunChain.Bls.ChainClosureBLS12381 P anch rep43 rep32
-      (HonestRunBLS12381 P anch rep43 rep32 (RunChain.Bls.terminalKsSpecBls key arg).HonestAdversary)
-      (RunChain.Bls.terminalKsSpecBls key arg).HonestAdversary (Honest43Bls arg.setting P)
-      (Honest32Bls arg.setting P) (Honest21Bls arg.setting P) (HonestRootBls arg.setting P)
+    RunChain.Bls.ChainClosureBLS12381 P dec4 rep43 rep32
+      (HonestRunBLS12381 key arg P anch g τOf dec4 rep43 rep32)
+      (fun B => ∃ E, (RunChain.Bls.terminalKsSpecBls key arg).HonestExtractor B E)
+      (RunChain.Bls.terminalKsSpecBls key arg).HonestExtractor
+      (fun B => ∃ E, (RunChain.Bls.ks43BLS12381 arg.setting P anch g τOf).HonestExtractor B E)
+      (RunChain.Bls.ks43BLS12381 arg.setting P anch g τOf).HonestExtractor
+      (fun B => ∃ E, (RunChain.Bls.ks32BLS12381 arg.setting P anch g τOf).HonestExtractor B E)
+      (RunChain.Bls.ks32BLS12381 arg.setting P anch g τOf).HonestExtractor
+      (fun B => ∃ E, (RunChain.Bls.ks21 arg.setting P).HonestExtractor B E)
+      (RunChain.Bls.ks21 arg.setting P).HonestExtractor
+      (fun B => ∃ E, (RunChain.Bls.ksRoot arg.setting P).HonestExtractor B E)
       (NoKzgBlake3Collision arg.setting) (NoBlake3Collision arg.setting)
       (NoFoldBadBLS12381 arg.setting P.bp P.M anch) :=
   ⟨plonkBsb22KnowledgeSoundBls_honest key arg, stage43KnowledgeSoundBLS12381_honest _ P anch g τOf,
     stage32KnowledgeSoundBLS12381_honest _ P anch g τOf, stage21KnowledgeSoundBls_honest _ P,
     rootKnowledgeSoundBls_honest _ P, kzgBlake3CollisionResistant_honest _,
     blake3CollisionResistant_honest _, foldChallengeBoundBLS12381_honest _ _ _ _,
-    chainClosureBLS12381_honest P anch rep43 rep32 _⟩
+    chainClosureBLS12381_honest key arg P anch g τOf dec4 rep43 rep32⟩
 
 end
 
