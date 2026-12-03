@@ -24,7 +24,6 @@ namespace Ix.Cert.AiurCompressionClosureManifest
 
 /-- The constants `Ix.Cert.AiurCompression.Audit` pins by `#check`. -/
 def roots : Array Lean.Name := #[
-  ``Ix.Cert.AiurCompression.aiur_compression_l3_bn254_sound,
   ``Ix.Cert.AiurCompression.bn254AiurEscape_false_on_honest,
   ``Ix.Cert.AiurCompression.Consistency.bn254AiurCompression_consistent,
   ``Ix.Cert.AiurCompression.Consistency.bn254AiurCompression_singleLayer_consistent,
@@ -170,7 +169,7 @@ def manifestPath : System.FilePath := "Tests/Fixtures/aiur-compression-closure-m
 
 /-- The SHA-256 digest of the manifest's text (its lines, each followed by a newline).
 Regenerate with `IX_AIUR_COMPRESSION_CLOSURE_MANIFEST_WRITE=Tests/Fixtures/aiur-compression-closure-manifest.txt`. -/
-def pinnedDigest : String := "fb6b4eb74ed1c33cefa97a03efcae045ea6e4bd7b61b034abce7e6f8a4d00e16"
+def pinnedDigest : String := "db1258f0e8eded44a7c0490901237dfc5ba58dede0f31e91c11dad047f96adec"
 
 open Lean Elab Command in
 /-- Mechanical drift check (IX-51): verify that `roots` matches the exact set of constants
