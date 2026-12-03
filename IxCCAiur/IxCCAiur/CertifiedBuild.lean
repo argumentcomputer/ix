@@ -1,339 +1,510 @@
 import IxCCAiur.Driver
+import IxCCAiur.LinkPasses
 import IxCCAiur.FirPassCompose
 import IxCCAiur.BigNatWholeProof
 import IxCCAiur.InlineFuseDriverBridge
-import IxCCAiur.CompressionIntrinsicsProof
-import IxCCAiur.KernelPrimLink
-import IxCCAiur.BytesPrimLink
-import IxCCAiur.CodecPrimLink
-import IxCCAiur.ContainerPrimLink
+import IxCCAiur.ParamsEntrySound
+import IxCCAiur.KernelPrimSpec
+import IxCC.Recheck.Declared
 
-/-! # Certified Build Gate, Wrapper-Aware `checkLibNoProgCalls`, and Unified 5-Linker `linkPasses_backward`
+/-! # Certified Build Gate, Exact `hfuel` Bounds, Diagnostics & Implication Theorem (`H9`)
 
-Closes Audit Gaps `H8`, `H9`, `C2-2`, `C2-3`, `C2-5`, `C3-4`, and `D1-2`:
+Closes Audit Gaps `H9`, `C2b-1`, `C2b-4`, `C2b-7`, `C2b-10`, and `C2b-11`:
 
-1. **Wrapper-aware library self-containment (`checkLibNoProgCallsExcept`)**:
-   Under `--preset ixvm`, `CompressionIntrinsics.aliasEntry` emits `IxVM::verify_claim` in
-   module `IxVM` (non-`"Prog::"`) calling `Prog::main0`, which causes strict
-   `InlineFuseDriverBridge.checkLibNoProgCalls` to fail on the entry wrapper itself.
-   `checkLibNoProgCallsExcept s entryWrappers` verifies that every non-`"Prog::"`,
-   non-wrapper library function calls neither `"Prog::*"` nor any entry wrapper, and
-   `evalFn_unfusedWorld_to_source_except` proves that every library evaluation in
-   `unfusedWorld s.world fns` transfers cleanly back to `s.world` for both monomorphic
-   and generic library chips (`UInt8::*`, `UInt32::*`, `UInt64::*`, `KernelPrim::*`,
-   `Blake3::*`, `IxVMIO::*`, `BytesPrim::*`, `IxCodec::*`, `ContainerPrim::*`).
-2. **Decided Certified-Build Gate (`CertifiedChecksReport`, `evaluateCertifiedChecks`)**:
-   Evaluates every decidable theorem hypothesis on a `Driver.TypedLinked`:
-   - `noConstFold` (`constFold = false` or `folded == PBase`, closing `C2-3`/`C2-4`),
-   - `fuelEraseOk`, `polyCloneOk` (`checkCloneProgram`), `splitProgramOk` (`checkSplitProgram`),
+1. **Deduplicated wrapper-aware driver checks (`C2b-11`)**:
+   Reuses `InlineFuseDriverBridge.{checkLibNoProgCallsExcept, checkNoCallsTo,
+   checkHelpersSelfContained, checkInlineFuseDriverExcept}` directly (removing the duplicated
+   copies previously maintained in this module) and `LinkPasses.{checkRunSub,
+   runSub_of_checkRunSub, missingUnboundFns}`.
+2. **Complete decided certified-build gate (`CertifiedChecksReport`, `evaluateCertifiedChecks`,
+   `C2b-1`, `C2b-7`)**:
+   Evaluates every **decidable** hypothesis of `IxVMCertChain`'s unfused and fused headlines:
+   - `noConstFold` (`Driver.firProgramEq l.firBase l.firWork`),
+   - All 4 `FirPassCompose.FirChain` stages (`fuelEraseOk`, `deadFieldEraseOk`, `polyCloneOk`,
+     `splitProgramOk`, using exact proved-injective `Driver.firProgramEq`),
    - `bigCoreOk` (`BigNatWholeProof.bigCoreProgram`),
-   - `worldReportOk` and `typedWorldOk` (`TypedWorld.checkTypedWorld`),
-   - `typedTierPreFuseOk` (`checkTypedTier` on retained pre-fusion `lpRun`),
-   - `inlineFuseSideCondOk`, `prunedFnsOk`, `onlyPrunedOk`, `noDollarCallsOk`,
-     `progNonGenericOk`, `noDollarMapsOk`, `libNoProgCallsExceptWrapperOk`,
-     `helpersSelfContainedOk` on retained pre-fusion `lpRun`,
-   - exact `ptrEqWrapFns` list + recursion detection (`anyPtrEqWrapRecursive`),
-   - `hfuel` row-budget telemetry (`maxRowsForHfuel`).
-3. **Composed 5-Linker Backward Soundness (`linkPasses_backward`)**:
-   Composes the five post-lowering primitive linkers in exact driver execution order
-   (`CompressionIntrinsics` → `KernelPrimLink` → `BytesPrimLink` → `CodecPrimLink` →
-   `ContainerPrimLink`) into one unified `LinkPassesBundle` + `linkPasses_backward`
-   theorem (covering both zero-copy `ByteList → Bytes::Stream` elimination and direct
-   lowering, plus optional `aliasEntry` wrapper composition).
+   - `worldReportOk`, `typedWorldFinalOk`, and `rawTypedWorldOk` (mandatory when unfused),
+   - `runTierEqOk` (`lpRun.tier = lpOrig.tier`) and `runSubOk` (`LinkPasses.checkRunSub`),
+   - `kernelPrimWorldOk` (`hKp`), `emptyBindingsOk` (`hEmpty`), `p4RootOk` (`hfun`, `hsz`,
+     `hplan`, `hexp0`), `skipNonProgOk`, `skipNonIxVMIOOk` (`hskipIO`),
+   - All 11 conjuncts of `InlineFuseDriverBridge.checkInlineFuseDriverExcept` on retained
+     pre-fusion `lpRun` (including `checkNoCallsTo skip`, `checkLibNoProgCallsExcept skip`, and
+     mandatory `checkHelpersSelfContained`),
+   - Structured-parameter entry checks (`desc.matches`, `paramsBigRepClean`, and `hEntryMem` +
+     `hR1`–`hR6` / `checkParamsReadersWorld` when `--params-entry` is active),
+   - Optional front-half `PureVerify` root-arity and constructor alignment checker
+     (`checkFrontPureVerify`).
+3. **Exact `hfuel` clock-bound formulas & static `2^55` checker (`C2b-4`)**:
+   Matches `IxVMCertChain.{ixvmGroupedClockBound, ixvmInlineFuseClockBound}` term-for-term
+   (including the `8×` fused depth factor, `15 * u32D + 22`, `bindSlope + 1`, `bindSlack`, and
+   `ptrSlope * romDepth + ptrSlack`), with proved discharge lemmas.
+4. **Formal implication theorem (`certifiedBuildChecks_implies_decidable_hyps`, `C2b-1`)**:
+   Proves that `(evaluateCertifiedChecks l fuelEraseMin inlineFuseEnabled rootIdx).mandatoryOk = true`
+   formally implies every decidable hypothesis collected in `CertifiedDecidableHyps`.
+5. **Scope note (`C2b-10`)**:
+   Passing `evaluateCertifiedChecks` discharges the *decidable* compiler/world hypotheses listed in
+   `CertifiedDecidableHyps`. Non-decidable semantic and proof-time hypotheses of `IxVMCertChain`
+   (`WitnessIO.IxVMIOWorld`, `BigBoundSoundRelative`, `BigPtrEqClockBudgetRelative`,
+   `U32WorldSpecBounded`, `CD3RootAgreement`, `Physical.Prepared.DepthCertified`,
+   `rows.length ≤ 2^39`, and `hfuel` with concrete non-zero slopes and trace ROM depth) remain
+   explicit theorem obligations outside this boolean gate.
 
-Zero `sorry`, zero `admit`, zero `axiom`, zero `native_decide`, zero `bv_decide`. -/
+Zero `sorry`, zero `admit`, zero `axiom`, zero `native_decide`, zero `bv_decide`,
+zero `partial`, zero `unsafe`. -/
 
 set_option autoImplicit false
 
 namespace IxCC.AiurBackend.CertifiedBuild
 
 open Aiur Aiur.Generic Aiur.Generic.SourceSemantics Aiur.Library
-open IxCC.AiurBackend.Lower (Fn qualified entryName)
-open IxCC.AiurBackend.InlineFuseProof
-  (isProgQName SameAuxWorld WorldSub evalFn_of_worldSub
-   sameAuxWorld_overlayWorld overlayWorld_prepare_nonProg
-   checkInlineFuseSideCond)
+open IxCC.Fir (Program FunId)
+open IxCC.Fir.Shape (ShapeCert)
+open IxCC.AiurBackend.Lower (Fn qualified entryName funName)
+open IxCC.AiurBackend.TypedRep (scanFeatures repOf dataIsPtr dataFieldNeedsPtr)
+open IxCC.AiurBackend.BigNatLower (BigNatPlan)
+open IxCC.AiurBackend.BigNatWholeProof (bigFast isUnboundFnName bigCoreProgram)
+open IxCC.AiurBackend.InlineFuseProof (isProgQName checkInlineFuseSideCond)
 open IxCC.AiurBackend.InlineFuseDriverBridge
-  (exprCallsBool exprListCallsBool exprArmsCallsBool
-   exprCallsSatisfy exprCallsSatisfy_of_bool exprCallsSatisfy_constantExpr
-   evalFn_transfer_closed stripProgWorld unfusedWorld
-   sameAuxWorld_stripProgWorld worldSub_stripProgWorld
-   sourceFunction?_eq_some isProgQName_instanceName_false
-   checkNoDollarCalls checkProgNonGeneric checkNoDollarMaps
+  (checkNoDollarCalls checkNoCallsTo checkProgNonGeneric checkNoDollarMaps
    checkTypedTier checkPrunedFunctions checkOnlyPruned
-   checkHelpersSelfContained checkLibNoProgCalls)
+   checkHelpersSelfContained checkLibNoProgCalls checkLibNoProgCallsExcept
+   checkInlineFuseDriverExcept inlineFuseDepthBound)
 
-/-! ## Section 1: Wrapper-Aware `checkLibNoProgCallsExcept` & Soundness -/
+/-! ## Section 1: Definitional-Parity Helpers & Decidable Sub-Checkers -/
 
-section WrapperAwareLibCheck
+section Helpers
 
-variable {F : Type} [Field F] [DecidableEq F]
+/-- Boolean check for whether a symbol name is in the `"IxVMIO::"` module (definitionally
+identical to `IxVMCertChain.isIxVMIOQName`). -/
+def isIxVMIOQName (nm : String) : Bool :=
+  nm.toList.take 8 == "IxVMIO::".toList
 
-/-- Every non-`"Prog::"`, non-wrapper function in `s.program.functions` calls neither a
-`"Prog::"` function nor any wrapper in `entryWrappers` (e.g. `["IxVM::verify_claim"]`). -/
-def checkLibNoProgCallsExcept (s : Generic.Source F) (entryWrappers : List String) : Bool :=
-  s.program.functions.all fun sf =>
-    isProgQName sf.name ||
-    entryWrappers.contains sf.name ||
-    exprCallsBool (fun nm => !isProgQName nm && !entryWrappers.contains nm) sf.body
+/-- Closed list of the 7 `VerifyParams` data IDs in a `ParamsDesc` (definitionally identical to
+`IxVMCertChain.paramsDataIds`). -/
+def paramsDataIds (desc : ParamsEntry.ParamsDesc) : List Nat :=
+  [desc.bytes.dataId, desc.digest.dataId, desc.bytesPair.dataId,
+   desc.bytesList.dataId, desc.tagsPair.dataId, desc.tagsList.dataId,
+   desc.params.dataId]
 
-/-- Wrapper-aware variant of `InlineFuseDriverBridge.checkInlineFuseDriver` that admits
-external entry wrappers in `entryWrappers` (such as `IxVM::verify_claim` emitted by
-`CompressionIntrinsics.aliasEntry`). -/
-def checkInlineFuseDriverForEntry (sPruned : Generic.Source F) (roots : List String)
-    (entryWrappers : List String) (lpOrig : TypedLower.LoweredProgram) : Bool :=
-  checkInlineFuseSideCond lpOrig.program.enums lpOrig.program.functions &&
-  checkTypedTier sPruned lpOrig.tier &&
-  checkPrunedFunctions sPruned roots lpOrig.program.functions &&
-  checkOnlyPruned sPruned roots lpOrig.program.functions &&
-  checkNoDollarCalls sPruned &&
-  checkProgNonGeneric sPruned &&
-  checkNoDollarMaps sPruned &&
-  checkLibNoProgCallsExcept sPruned entryWrappers &&
-  checkHelpersSelfContained lpOrig.program.functions
+/-- Decidable check that `dids` are untouched by `BigNatPlan` upgrades and match `bigFast`
+(definitionally identical to `IxVMCertChain.dataIdsBigClean`). -/
+def dataIdsBigClean (P : Program) (cert : ShapeCert) (plan : BigNatPlan)
+    (dids : List Nat) : Bool :=
+  let feat := scanFeatures P
+  let fast := bigFast P cert
+  dids.all fun d =>
+    match cert.data? d with
+    | none => false
+    | some D =>
+      (fast.isPtrData d == dataIsPtr P cert feat d) &&
+      D.ctors.zipIdx.all fun ((_, fl), ci) =>
+        fl.zipIdx.all fun (sh, fi) =>
+          !(plan.isBigDataField d ci fi) &&
+          (fast.repOf sh == repOf P cert feat sh) &&
+          (fast.dataFieldNeedsPtr d (fast.repOf sh) ==
+            dataFieldNeedsPtr P cert feat d (repOf P cert feat sh)) &&
+          match repOf P cert feat sh with
+          | .data d' => dids.any (· == d')
+          | _ => true
 
-omit [Field F] [DecidableEq F] in
-mutual
+/-- Decidable check that the 7 `VerifyParams` wrapper types, all parameters of `root`, and
+the return value of `root` stay at their base representations under `(cert, plan)`
+(definitionally identical to `IxVMCertChain.paramsBigRepClean`). -/
+def paramsBigRepClean (P : Program) (cert : ShapeCert) (plan : BigNatPlan)
+    (desc : ParamsEntry.ParamsDesc) (root : FunId) : Bool :=
+  let feat := scanFeatures P
+  let fast := bigFast P cert
+  dataIdsBigClean P cert plan (paramsDataIds desc) &&
+  match P.fun? root with
+  | none => false
+  | some fd =>
+    (fd.params.map Prod.fst).all (fun p =>
+      !(plan.isBigVar root p) &&
+      (fast.repOf ((cert.fn root).var p) == repOf P cert feat ((cert.fn root).var p))) &&
+    !(plan.isBigRet root) &&
+    (fast.repOf (cert.fn root).ret == repOf P cert feat (cert.fn root).ret)
 
-private theorem exprCallsBool_and {α : Type} {p q : String → Bool} :
-    ∀ {e : Aiur.Generic.Expr α},
-      exprCallsBool p e = true → exprCallsBool q e = true →
-      exprCallsBool (fun nm => p nm && q nm) e = true
-  | .literal _, _, _ | .var _, _, _ | .global _ _, _, _ => rfl
-  | .tuple _, hp, hq | .array _, hp, hq | .construct _ _ _ _, hp, hq | .constructAs _ _ _ _, hp, hq
-  | .record _ _, hp, hq | .update _ _, hp, hq | .builtin _ _, hp, hq =>
-    exprListCallsBool_and hp hq
-  | .repeat v _, hp, hq | .index v _, hp, hq | .slice v _ _, hp, hq | .member v _, hp, hq
-  | .project v _, hp, hq | .store v, hp, hq | .load v, hp, hq | .hint _ v _, hp, hq
-  | .neg v, hp, hq | .control _ v, hp, hq =>
-    exprCallsBool_and (e := v) hp hq
-  | .letValue _ _ _, hp, hq => by
-    simp only [exprCallsBool, Bool.and_eq_true] at hp hq ⊢
-    exact ⟨exprCallsBool_and hp.1 hq.1, exprCallsBool_and hp.2 hq.2⟩
-  | .binary _ _ _, hp, hq => by
-    simp only [exprCallsBool, Bool.and_eq_true] at hp hq ⊢
-    exact ⟨exprCallsBool_and hp.1 hq.1, exprCallsBool_and hp.2 hq.2⟩
-  | .call _ _ _, hp, hq => by
-    simp only [exprCallsBool, Bool.and_eq_true] at hp hq ⊢
-    exact ⟨⟨hp.1, hq.1⟩, exprListCallsBool_and hp.2 hq.2⟩
-  | .matchValue _ _, hp, hq => by
-    simp only [exprCallsBool, Bool.and_eq_true] at hp hq ⊢
-    exact ⟨exprCallsBool_and hp.1 hq.1, exprArmsCallsBool_and hp.2 hq.2⟩
-termination_by e _ _ => sizeOf e
+/-- Decidable check for the `P4` / `FuelPlan` root obligations (`hfun`, `hsz`, `hplan`, `hexp0`). -/
+def checkP4Root (P0 P4 : Program) (fuelPlan : FuelErase.FuelPlan) (rootIdx : Nat) : Bool :=
+  match P0.exports[rootIdx]? with
+  | none => false
+  | some root =>
+    (P4.fun? root).isSome &&
+    decide (root < P4.size) &&
+    (fuelPlan.get? root).isNone
 
-private theorem exprListCallsBool_and {α : Type} {p q : String → Bool} :
-    ∀ {xs : List (Aiur.Generic.Expr α)},
-      exprListCallsBool p xs = true → exprListCallsBool q xs = true →
-      exprListCallsBool (fun nm => p nm && q nm) xs = true
-  | [], _, _ => rfl
-  | _ :: _, hp, hq => by
-    simp only [exprListCallsBool, Bool.and_eq_true] at hp hq ⊢
-    exact ⟨exprCallsBool_and hp.1 hq.1, exprListCallsBool_and hp.2 hq.2⟩
-termination_by xs _ _ => sizeOf xs
+theorem checkP4Root_sound {P0 P4 : Program} {fuelPlan : FuelErase.FuelPlan} {rootIdx : Nat}
+    (h : checkP4Root P0 P4 fuelPlan rootIdx = true) :
+    ∃ root fd,
+      P0.exports[rootIdx]? = some root ∧
+      root ∈ P0.exports ∧
+      P4.fun? root = some fd ∧
+      root < P4.size ∧
+      fuelPlan.get? root = none := by
+  unfold checkP4Root at h
+  cases hex : P0.exports[rootIdx]? with
+  | none => rw [hex] at h; cases h
+  | some root =>
+    rw [hex] at h
+    simp only [Bool.and_eq_true, decide_eq_true_eq, Option.isSome_iff_exists,
+      Option.isNone_iff_eq_none] at h
+    obtain ⟨⟨⟨fd, hfun⟩, hsz⟩, hplan⟩ := h
+    exact ⟨root, fd, rfl, List.mem_of_getElem? hex, hfun, hsz, hplan⟩
 
-private theorem exprArmsCallsBool_and {α : Type} {p q : String → Bool} :
-    ∀ {arms : List (Aiur.Generic.Pattern α × Aiur.Generic.Expr α)},
-      exprArmsCallsBool p arms = true → exprArmsCallsBool q arms = true →
-      exprArmsCallsBool (fun nm => p nm && q nm) arms = true
-  | [], _, _ => rfl
-  | (_, _) :: _, hp, hq => by
-    simp only [exprArmsCallsBool, Bool.and_eq_true] at hp hq ⊢
-    exact ⟨exprCallsBool_and hp.1 hq.1, exprArmsCallsBool_and hp.2 hq.2⟩
-termination_by arms _ _ => sizeOf arms
+/-- Decidable membership check for `paramsEntryFn` and all 6 reader helpers (`hEntryMem`,
+`hR1`–`hR6`) in `lpRun.program.functions`. -/
+def checkParamsFnsMem (lpRun : TypedLower.LoweredProgram) (desc : ParamsEntry.ParamsDesc)
+    (entryLocal : String) (root : FunId) : Bool :=
+  LinkPasses.fnMemB (ParamsEntry.paramsEntryFn desc entryLocal (funName root))
+    lpRun.program.functions &&
+  LinkPasses.fnMemB (WitnessIO.streamToDataByteListFn desc.byteListDesc)
+    lpRun.program.functions &&
+  LinkPasses.fnMemB ParamsEntry.checkU32Fn lpRun.program.functions &&
+  LinkPasses.fnMemB (ParamsEntry.readDigestFn desc) lpRun.program.functions &&
+  LinkPasses.fnMemB (ParamsEntry.readKeyedBytesFn desc) lpRun.program.functions &&
+  LinkPasses.fnMemB (ParamsEntry.readKeyedTagsFn desc) lpRun.program.functions &&
+  LinkPasses.fnMemB (ParamsEntry.readParamsFn desc) lpRun.program.functions
 
-end
+theorem checkParamsFnsMem_sound {lpRun : TypedLower.LoweredProgram}
+    {desc : ParamsEntry.ParamsDesc} {entryLocal : String} {root : FunId}
+    (h : checkParamsFnsMem lpRun desc entryLocal root = true) :
+    ParamsEntry.paramsEntryFn desc entryLocal (funName root) ∈ lpRun.program.functions ∧
+    WitnessIO.streamToDataByteListFn desc.byteListDesc ∈ lpRun.program.functions ∧
+    ParamsEntry.checkU32Fn ∈ lpRun.program.functions ∧
+    ParamsEntry.readDigestFn desc ∈ lpRun.program.functions ∧
+    ParamsEntry.readKeyedBytesFn desc ∈ lpRun.program.functions ∧
+    ParamsEntry.readKeyedTagsFn desc ∈ lpRun.program.functions ∧
+    ParamsEntry.readParamsFn desc ∈ lpRun.program.functions := by
+  simp only [checkParamsFnsMem, Bool.and_eq_true] at h
+  obtain ⟨⟨⟨⟨⟨⟨hE, hR1⟩, hR2⟩, hR3⟩, hR4⟩, hR5⟩, hR6⟩ := h
+  exact ⟨LinkPasses.mem_of_fnMemB hE, LinkPasses.mem_of_fnMemB hR1, LinkPasses.mem_of_fnMemB hR2,
+    LinkPasses.mem_of_fnMemB hR3, LinkPasses.mem_of_fnMemB hR4, LinkPasses.mem_of_fnMemB hR5,
+    LinkPasses.mem_of_fnMemB hR6⟩
 
-/-- Closed-callset predicate for library symbols outside `"Prog::"` and `entryWrappers`. -/
-def IsPureLibSymbol (entryWrappers : List String) (nm : String) : Prop :=
-  isProgQName nm = false ∧
-  ∀ key, (Instance.ofSymbol nm).toOption = some key → entryWrappers.contains key.name = false
+/-- Source constructor CIds for the 7 data constructors forming `IxCCAiur.IxVM.VerifyParams`
+(lightweight mirror of `Translate.PureVerifyCIds` without importing `Ix.Cert.*`). -/
+structure FrontPureVerifyCIds where
+  byteListNil  : IxCC.Src.CId
+  byteListCons : IxCC.Src.CId
+  digestMk     : IxCC.Src.CId
+  listNil      : IxCC.Src.CId
+  listCons     : IxCC.Src.CId
+  prodMk       : IxCC.Src.CId
+  paramsMk     : IxCC.Src.CId
+  deriving BEq, DecidableEq, Repr, Inhabited
 
-omit [Field F] [DecidableEq F] in
-theorem ofSymbol_noDollar {nm : String} (hnd : nm.toList.head? ≠ some '$') :
-    (Instance.ofSymbol nm).toOption = some ⟨nm, []⟩ := by
-  cases hlist : nm.toList with
-  | nil => simp [Instance.ofSymbol, hlist, Except.toOption]
-  | cons c _ =>
-    rw [hlist] at hnd
-    have hc : c ≠ '$' := by simpa using hnd
-    simp [Instance.ofSymbol, hlist, hc, Except.toOption]
+/-- Check that fields `i, ..., i + n - 1` of source constructor `c` are kept at profile `[]`. -/
+def frontAllKeptFrom (I : IxCC.Lam.Erase.Input) (c : IxCC.Src.CId) : Nat → Nat → Bool
+  | _, 0 => true
+  | i, n + 1 => I.kept c [] i && frontAllKeptFrom I c (i + 1) n
 
-omit [Field F] [DecidableEq F] in
-theorem isPureLibSymbol_of_plain {entryWrappers : List String} {nm : String}
-    (hnp : isProgQName nm = false) (hnd : nm.toList.head? ≠ some '$')
-    (hnw : entryWrappers.contains nm = false) :
-    IsPureLibSymbol entryWrappers nm := by
-  refine ⟨hnp, fun key hof => ?_⟩
-  rw [ofSymbol_noDollar hnd] at hof
-  cases hof
-  exact hnw
+/-- Check one constructor's front-half (`Src → Lam → Anf → Fir`) structured layout. -/
+def checkFrontCtorOk (front : IxCC.Recheck.FrontFir) (c : IxCC.Src.CId) (nf : Nat) : Bool :=
+  let I := IxCC.Lam.Erase.Input.ofProgram front.src front.checked
+  match I.decl? c with
+  | some (.ctor _ _ ind _ _ nf' _) =>
+    decide (nf' = nf) &&
+    decide (I.unbox? ind [] = none) &&
+    frontAllKeptFrom I c 0 nf &&
+    match IxCC.Fir.CtorInfo.ofKey front.anf.ctors (I.ctorKey c),
+          IxCC.Fir.CtorInfo.ofKey front.fir.ctors (I.ctorKey c) with
+    | some infoA, some infoF => decide (infoA = infoF ∧ infoA.arity = nf)
+    | _, _ => false
+  | _ => false
 
-omit [Field F] [DecidableEq F] in
-private theorem isPureLibSymbol_instanceName (entryWrappers : List String) (types : Types)
-    {name : String} (ts : Option (List Aiur.Generic.Ty))
-    (hnp : isProgQName name = false) (hnw : entryWrappers.contains name = false)
-    (hnd : name.toList.head? ≠ some '$') :
-    IsPureLibSymbol entryWrappers (instanceName types name ts) := by
-  refine ⟨isProgQName_instanceName_false types ts hnp, fun key hof => ?_⟩
-  unfold instanceName at hof
-  set targs := (ts.getD []).map (Aiur.Generic.Ty.subst types)
-  cases ht : targs with
-  | nil =>
-    rw [ht] at hof
-    have hsym : (Instance.mk name []).symbol = name := by simp [Instance.symbol]
-    rw [hsym, ofSymbol_noDollar hnd] at hof
-    cases hof
-    exact hnw
-  | cons t rest =>
-    rw [ht] at hof
-    have hne : (Instance.mk name (t :: rest)).types ≠ [] := by simp
-    have hinv := Instance.ofSymbol_symbol_of_ne_nil ⟨name, t :: rest⟩ hne
-    rw [hinv] at hof
-    simp only [Except.toOption, Option.some.injEq] at hof
-    cases hof
-    exact hnw
+/-- Check one constructor's alignment against `ParamsEntry.ctorInfoAt P4 idx`. -/
+def checkFrontCtorMatchesP4 (front : IxCC.Recheck.FrontFir) (P4 : Program)
+    (c : IxCC.Src.CId) (idx nf : Nat) : Bool :=
+  let I := IxCC.Lam.Erase.Input.ofProgram front.src front.checked
+  match I.decl? c with
+  | some (.ctor _ _ ind _ _ nf' _) =>
+    decide (nf' = nf) &&
+    decide (I.unbox? ind [] = none) &&
+    frontAllKeptFrom I c 0 nf &&
+    match IxCC.Fir.CtorInfo.ofKey front.anf.ctors (I.ctorKey c) with
+    | some info => decide (info = ParamsEntry.ctorInfoAt P4 idx ∧ info.arity = nf)
+    | none => false
+  | _ => false
 
-omit [Field F] in
-private theorem stripProgWorld_body_pureLib {s : Generic.Source F}
-    {entryWrappers : List String}
-    (hndCalls : checkNoDollarCalls s = true)
-    (hlib : checkLibNoProgCallsExcept s entryWrappers = true)
-    {m : String} {a : List (SourceValue F)}
-    {ts : Types} {locs : Environment F Nat} {body : Aiur.Generic.Expr F}
-    (hpm : IsPureLibSymbol entryWrappers m)
-    (hprep : (stripProgWorld s.world).prepare m a = .ok (ts, locs, body)) :
-    exprCallsSatisfy (IsPureLibSymbol entryWrappers) ts body := by
-  simp only [stripProgWorld] at hprep
-  cases hof : (Instance.ofSymbol m).toOption with
-  | none =>
-    rw [hof] at hprep
-    have hsf : s.program.sourceFunction? m = none := by
-      simp [Program.sourceFunction?, hof]
-    simp only [Source.world, sourceWorld, hsf, bind, Except.bind] at hprep
-    cases hlm : lookupMap s.tables m a with
-    | error _ => rw [hlm] at hprep; cases hprep
-    | ok cv =>
-      rw [hlm] at hprep
-      simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hprep
-      obtain ⟨rfl, _, rfl⟩ := hprep
-      exact exprCallsSatisfy_constantExpr _ [] cv
-  | some key =>
-    rw [hof] at hprep
-    by_cases hp : isProgQName key.name = true
-    · simp [hp] at hprep
-    · have hpf : isProgQName key.name = false := Bool.eq_false_iff.mpr hp
-      simp only [hpf, Bool.false_eq_true, ↓reduceIte] at hprep
-      simp only [Source.world, sourceWorld] at hprep
-      cases hsf : s.program.sourceFunction? m with
-      | none =>
-        rw [hsf] at hprep
-        simp only [bind, Except.bind] at hprep
-        cases hlm : lookupMap s.tables m a with
-        | error _ => rw [hlm] at hprep; cases hprep
-        | ok cv =>
-          rw [hlm] at hprep
-          simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hprep
-          obtain ⟨rfl, _, rfl⟩ := hprep
-          exact exprCallsSatisfy_constantExpr _ [] cv
-      | some sf =>
-        rw [hsf] at hprep
-        simp only [SourceFunction.prepare] at hprep
-        split at hprep
-        · simp only [Except.ok.injEq, Prod.mk.injEq] at hprep
-          obtain ⟨rfl, _, rfl⟩ := hprep
-          obtain ⟨key', sfn, tenv, hof', hfn, _, hsfEq⟩ := sourceFunction?_eq_some hsf
-          rw [hof] at hof'
-          cases hof'
-          subst hsfEq
-          have hmem := List.mem_of_find?_eq_some hfn
-          have hname : sfn.name = key.name := by simpa using List.find?_some hfn
-          have hnw : entryWrappers.contains key.name = false := hpm.2 key hof
-          have hlibFn := List.all_eq_true.mp hlib sfn hmem
-          rw [hname, hpf, hnw] at hlibFn
-          simp only [Bool.false_or] at hlibFn
-          have hndFn := List.all_eq_true.mp hndCalls sfn hmem
-          have hcomb := exprCallsBool_and hlibFn hndFn
-          exact exprCallsSatisfy_of_bool
-            (fun cname cts hcb => by
-              simp only [Bool.and_eq_true, Bool.not_eq_true', bne_iff_ne, ne_eq] at hcb
-              exact isPureLibSymbol_instanceName entryWrappers tenv cts hcb.1.1 hcb.1.2 hcb.2)
-            hcomb
-        · cases hprep
+/-- Decidable front-half check matching `Translate.PureVerifyBridge`: checks `root_arity_9`,
+`front_ctors_ok`, and (when `desc? = some desc`) `pureVerifyCtorsMatch` against `P4`. -/
+def checkFrontPureVerify (front : IxCC.Recheck.FrontFir) (P4 : Program)
+    (rootIdx : Nat) (srcRoot : IxCC.Src.CId)
+    (cids : FrontPureVerifyCIds) (desc? : Option ParamsEntry.ParamsDesc := none) : Bool :=
+  let arityOk := match front.src.roots[rootIdx]? with
+    | some (_, c) => decide (c = srcRoot ∧ IxCC.Recheck.declaredParams front.src srcRoot = some 9)
+    | none => false
+  let frontCtorsOk :=
+    checkFrontCtorOk front cids.byteListNil 0 &&
+    checkFrontCtorOk front cids.byteListCons 2 &&
+    checkFrontCtorOk front cids.digestMk 8 &&
+    checkFrontCtorOk front cids.listNil 0 &&
+    checkFrontCtorOk front cids.listCons 2 &&
+    checkFrontCtorOk front cids.prodMk 2 &&
+    checkFrontCtorOk front cids.paramsMk 7
+  let p4CtorsOk := match desc? with
+    | none => true
+    | some desc =>
+      checkFrontCtorMatchesP4 front P4 cids.byteListNil desc.bytes.idxNil 0 &&
+      checkFrontCtorMatchesP4 front P4 cids.byteListCons desc.bytes.idxCons 2 &&
+      checkFrontCtorMatchesP4 front P4 cids.digestMk desc.digest.idxMk 8 &&
+      checkFrontCtorMatchesP4 front P4 cids.prodMk desc.bytesPair.idxMk 2 &&
+      checkFrontCtorMatchesP4 front P4 cids.listNil desc.bytesList.idxNil 0 &&
+      checkFrontCtorMatchesP4 front P4 cids.listCons desc.bytesList.idxCons 2 &&
+      checkFrontCtorMatchesP4 front P4 cids.prodMk desc.tagsPair.idxMk 2 &&
+      checkFrontCtorMatchesP4 front P4 cids.listNil desc.tagsList.idxNil 0 &&
+      checkFrontCtorMatchesP4 front P4 cids.listCons desc.tagsList.idxCons 2 &&
+      checkFrontCtorMatchesP4 front P4 cids.paramsMk desc.params.idxMk 7
+  arityOk && frontCtorsOk && p4CtorsOk
 
-/-- **Wrapper-aware library transfer theorem (`evalFn_unfusedWorld_to_source_except`)**:
-When `s` passes `checkNoDollarCalls` and `checkLibNoProgCallsExcept s entryWrappers`
-(admitting e.g. `IxVM::verify_claim` in `entryWrappers`), every `EvalFn` of a pure library
-function (`IsPureLibSymbol entryWrappers nm`) in `unfusedWorld s.world fns` transfers back
-to `s.world`. -/
-theorem evalFn_unfusedWorld_to_source_except {s : Generic.Source F}
-    {entryWrappers : List String}
-    (hndCalls : checkNoDollarCalls s = true)
-    (hlib : checkLibNoProgCallsExcept s entryWrappers = true)
-    (fns : List Fn)
-    {nm : String} (hlibSym : IsPureLibSymbol entryWrappers nm)
-    {args : List (SourceValue F)} {h h' : Heap F} {r : SourceValue F}
-    (ev : EvalFn (unfusedWorld s.world fns) nm args h r h') :
-    EvalFn s.world nm args h r h' := by
-  have evStrip : EvalFn (stripProgWorld s.world) nm args h r h' :=
-    evalFn_transfer_closed (P := IsPureLibSymbol entryWrappers)
-      (sameAuxWorld_overlayWorld (stripProgWorld s.world) fns)
-      (fun m a _ hm hp => by
-        rw [overlayWorld_prepare_nonProg (stripProgWorld s.world) fns hm.1 a] at hp
-        exact hp)
-      (fun m a ts locs body hm hp => by
-        rw [overlayWorld_prepare_nonProg (stripProgWorld s.world) fns hm.1 a] at hp
-        exact stripProgWorld_body_pureLib hndCalls hlib hm hp)
-      hlibSym ev
-  exact evalFn_of_worldSub (worldSub_stripProgWorld s.world) evStrip
+end Helpers
 
-/-- Convenience specialization of `evalFn_unfusedWorld_to_source_except` for plain (non-`$`)
-library calls outside `"Prog::"` and `entryWrappers`. -/
-theorem evalFn_unfusedWorld_to_source_plain_except {s : Generic.Source F}
-    {entryWrappers : List String}
-    (hndCalls : checkNoDollarCalls s = true)
-    (hlib : checkLibNoProgCallsExcept s entryWrappers = true)
-    (fns : List Fn)
-    {nm : String} (hnp : isProgQName nm = false) (hnd : nm.toList.head? ≠ some '$')
-    (hnw : entryWrappers.contains nm = false)
-    {args : List (SourceValue F)} {h h' : Heap F} {r : SourceValue F}
-    (ev : EvalFn (unfusedWorld s.world fns) nm args h r h') :
-    EvalFn s.world nm args h r h' :=
-  evalFn_unfusedWorld_to_source_except hndCalls hlib fns
-    (isPureLibSymbol_of_plain hnp hnd hnw) ev
+/-! ## Section 2: Exact `hfuel` Clock Bounds & Static `2^55` Discharge (`C2b-4`) -/
 
-end WrapperAwareLibCheck
+section HfuelBounds
 
-/-! ## Section 2: Decided Certified-Build Checker & `hfuel` Telemetry (`H8` / `H9`) -/
+/-- Exact arithmetic formula of `IxVMCertChain.ixvmGroupedClockBound` (non-fused build):
+`(bindSlope + 1) * ((numRows * inlinedFnCount) * (maxExpandDepth + 1) + maxExpandDepth) +
+  max bindSlack (ptrSlope * romDepth + ptrSlack)`. -/
+def groupedClockBoundVal (inlinedFnCount maxExpandDepth numRows
+    bindSlope bindSlack ptrSlope ptrSlack romDepth : Nat) : Nat :=
+  (bindSlope + 1) * ((numRows * inlinedFnCount) * (maxExpandDepth + 1) + maxExpandDepth) +
+    Nat.max bindSlack (ptrSlope * romDepth + ptrSlack)
+
+/-- Exact arithmetic formula of `IxVMCertChain.ixvmInlineFuseClockBound` (fused build,
+including the `8×` `inlineFuseDepthBound` factor and `15 * u32D + 22` overhead):
+`(bindSlope + 1) * inlineFuseDepthBound u32D ((numRows * inlinedFnCount) * (maxExpandDepth + 1) + maxExpandDepth) +
+  max bindSlack (ptrSlope * romDepth + ptrSlack)`. -/
+def inlineFuseClockBoundVal (inlinedFnCount maxExpandDepth u32D numRows
+    bindSlope bindSlack ptrSlope ptrSlack romDepth : Nat) : Nat :=
+  (bindSlope + 1) *
+      inlineFuseDepthBound u32D ((numRows * inlinedFnCount) * (maxExpandDepth + 1) + maxExpandDepth) +
+    Nat.max bindSlack (ptrSlope * romDepth + ptrSlack)
+
+/-- Exact maximum trace row count satisfying `groupedClockBoundVal ≤ minFuel`. -/
+def maxRowsForGroupedHfuel (minFuel inlinedFnCount maxExpandDepth : Nat)
+    (bindSlope bindSlack ptrSlope ptrSlack romDepth : Nat := 0) : Nat :=
+  let slope := (bindSlope + 1) * inlinedFnCount * (maxExpandDepth + 1)
+  let slack := (bindSlope + 1) * maxExpandDepth + Nat.max bindSlack (ptrSlope * romDepth + ptrSlack)
+  if (slope == 0) || decide (minFuel < slack) then 0
+  else (minFuel - slack) / slope
+
+/-- Exact maximum trace row count satisfying `inlineFuseClockBoundVal ≤ minFuel`
+(accounts for the `8×` fused factor, `15 * u32D + 22`, `bindSlope + 1`, `bindSlack`, and
+`ptrSlope * romDepth + ptrSlack`). -/
+def maxRowsForInlineFuseHfuel (minFuel inlinedFnCount maxExpandDepth u32D : Nat)
+    (bindSlope bindSlack ptrSlope ptrSlack romDepth : Nat := 0) : Nat :=
+  let slope := 8 * (bindSlope + 1) * inlinedFnCount * (maxExpandDepth + 1)
+  let slack := (bindSlope + 1) * (8 * maxExpandDepth + 15 * u32D + 22) +
+    Nat.max bindSlack (ptrSlope * romDepth + ptrSlack)
+  if (slope == 0) || decide (minFuel < slack) then 0
+  else (minFuel - slack) / slope
+
+/-- Decidable check of the exact static hypotheses of
+`IxVMCertChain.ixvmGroupedClockBound_le_two_pow_55` (when `inlineFuse = false`) and
+`IxVMCertChain.ixvmInlineFuseClockBound_le_two_pow_55` (when `inlineFuse = true`). -/
+def checkStaticHfuel55 (inlineFuse : Bool) (minFuel inlinedFnCount maxExpandDepth : Nat)
+    (u32D bindSlope bindSlack ptrSlope ptrSlack romDepth : Nat := 0) : Bool :=
+  let slope :=
+    if inlineFuse then 8 * (bindSlope + 1) * inlinedFnCount * (maxExpandDepth + 1)
+    else (bindSlope + 1) * inlinedFnCount * (maxExpandDepth + 1)
+  let slack :=
+    if inlineFuse then
+      (bindSlope + 1) * (8 * maxExpandDepth + 15 * u32D + 22) +
+        Nat.max bindSlack (ptrSlope * romDepth + ptrSlack)
+    else
+      (bindSlope + 1) * maxExpandDepth +
+        Nat.max bindSlack (ptrSlope * romDepth + ptrSlack)
+  decide (2 ^ 55 ≤ minFuel) && decide (slope ≤ 2 ^ 15) && decide (slack ≤ 2 ^ 54)
+
+theorem groupedClockBoundVal_le_of_le_maxRows
+    {minFuel inlinedFnCount maxExpandDepth numRows bindSlope bindSlack ptrSlope ptrSlack romDepth : Nat}
+    (hSlopePos : 0 < (bindSlope + 1) * inlinedFnCount * (maxExpandDepth + 1))
+    (hSlackLe : (bindSlope + 1) * maxExpandDepth +
+      Nat.max bindSlack (ptrSlope * romDepth + ptrSlack) ≤ minFuel)
+    (hRows : numRows ≤ maxRowsForGroupedHfuel minFuel inlinedFnCount maxExpandDepth
+      bindSlope bindSlack ptrSlope ptrSlack romDepth) :
+    groupedClockBoundVal inlinedFnCount maxExpandDepth numRows
+      bindSlope bindSlack ptrSlope ptrSlack romDepth ≤ minFuel := by
+  unfold maxRowsForGroupedHfuel at hRows
+  have h1 : ((bindSlope + 1) * inlinedFnCount * (maxExpandDepth + 1) == 0) = false :=
+    beq_false_of_ne (Nat.ne_of_gt hSlopePos)
+  have h2 : decide (minFuel < (bindSlope + 1) * maxExpandDepth +
+      Nat.max bindSlack (ptrSlope * romDepth + ptrSlack)) = false :=
+    decide_eq_false (Nat.not_lt.mpr hSlackLe)
+  simp only [h1, h2, Bool.false_or, Bool.false_eq_true, ↓reduceIte] at hRows
+  unfold groupedClockBoundVal
+  rw [Nat.mul_add]
+  have hlinEq :
+      (bindSlope + 1) * ((numRows * inlinedFnCount) * (maxExpandDepth + 1)) =
+        numRows * ((bindSlope + 1) * inlinedFnCount * (maxExpandDepth + 1)) := by
+    rw [← Nat.mul_assoc (bindSlope + 1), ← Nat.mul_assoc (bindSlope + 1),
+      Nat.mul_comm (bindSlope + 1) numRows, Nat.mul_assoc numRows, Nat.mul_assoc numRows]
+  have hmul :
+      numRows * ((bindSlope + 1) * inlinedFnCount * (maxExpandDepth + 1)) ≤
+        minFuel - ((bindSlope + 1) * maxExpandDepth +
+          Nat.max bindSlack (ptrSlope * romDepth + ptrSlack)) := by
+    calc numRows * ((bindSlope + 1) * inlinedFnCount * (maxExpandDepth + 1))
+        ≤ ((minFuel - ((bindSlope + 1) * maxExpandDepth +
+            Nat.max bindSlack (ptrSlope * romDepth + ptrSlack))) /
+            ((bindSlope + 1) * inlinedFnCount * (maxExpandDepth + 1))) *
+          ((bindSlope + 1) * inlinedFnCount * (maxExpandDepth + 1)) :=
+          Nat.mul_le_mul_right _ hRows
+      _ ≤ minFuel - ((bindSlope + 1) * maxExpandDepth +
+            Nat.max bindSlack (ptrSlope * romDepth + ptrSlack)) :=
+          Nat.div_mul_le_self _ _
+  rw [hlinEq]
+  omega
+
+theorem inlineFuseClockBoundVal_le_of_le_maxRows
+    {minFuel inlinedFnCount maxExpandDepth u32D numRows bindSlope bindSlack ptrSlope ptrSlack romDepth : Nat}
+    (hSlopePos : 0 < 8 * (bindSlope + 1) * inlinedFnCount * (maxExpandDepth + 1))
+    (hSlackLe : (bindSlope + 1) * (8 * maxExpandDepth + 15 * u32D + 22) +
+      Nat.max bindSlack (ptrSlope * romDepth + ptrSlack) ≤ minFuel)
+    (hRows : numRows ≤ maxRowsForInlineFuseHfuel minFuel inlinedFnCount maxExpandDepth u32D
+      bindSlope bindSlack ptrSlope ptrSlack romDepth) :
+    inlineFuseClockBoundVal inlinedFnCount maxExpandDepth u32D numRows
+      bindSlope bindSlack ptrSlope ptrSlack romDepth ≤ minFuel := by
+  unfold maxRowsForInlineFuseHfuel at hRows
+  have h1 : (8 * (bindSlope + 1) * inlinedFnCount * (maxExpandDepth + 1) == 0) = false :=
+    beq_false_of_ne (Nat.ne_of_gt hSlopePos)
+  have h2 : decide (minFuel < (bindSlope + 1) * (8 * maxExpandDepth + 15 * u32D + 22) +
+      Nat.max bindSlack (ptrSlope * romDepth + ptrSlack)) = false :=
+    decide_eq_false (Nat.not_lt.mpr hSlackLe)
+  simp only [h1, h2, Bool.false_or, Bool.false_eq_true, ↓reduceIte] at hRows
+  unfold inlineFuseClockBoundVal inlineFuseDepthBound
+  have hexp :
+      (bindSlope + 1) *
+          (8 * ((numRows * inlinedFnCount) * (maxExpandDepth + 1) + maxExpandDepth) + 15 * u32D + 22) =
+        numRows * (8 * (bindSlope + 1) * inlinedFnCount * (maxExpandDepth + 1)) +
+        (bindSlope + 1) * (8 * maxExpandDepth + 15 * u32D + 22) := by
+    rw [Nat.mul_add 8, Nat.add_assoc, Nat.add_assoc, Nat.mul_add]
+    congr 1
+    rw [← Nat.mul_assoc (bindSlope + 1) 8, Nat.mul_comm (bindSlope + 1) 8,
+      ← Nat.mul_assoc (8 * (bindSlope + 1)), ← Nat.mul_assoc (8 * (bindSlope + 1)),
+      Nat.mul_comm (8 * (bindSlope + 1)) numRows,
+      Nat.mul_assoc numRows, Nat.mul_assoc numRows]
+  have hmul :
+      numRows * (8 * (bindSlope + 1) * inlinedFnCount * (maxExpandDepth + 1)) ≤
+        minFuel - ((bindSlope + 1) * (8 * maxExpandDepth + 15 * u32D + 22) +
+          Nat.max bindSlack (ptrSlope * romDepth + ptrSlack)) := by
+    calc numRows * (8 * (bindSlope + 1) * inlinedFnCount * (maxExpandDepth + 1))
+        ≤ ((minFuel - ((bindSlope + 1) * (8 * maxExpandDepth + 15 * u32D + 22) +
+            Nat.max bindSlack (ptrSlope * romDepth + ptrSlack))) /
+            (8 * (bindSlope + 1) * inlinedFnCount * (maxExpandDepth + 1))) *
+          (8 * (bindSlope + 1) * inlinedFnCount * (maxExpandDepth + 1)) :=
+          Nat.mul_le_mul_right _ hRows
+      _ ≤ minFuel - ((bindSlope + 1) * (8 * maxExpandDepth + 15 * u32D + 22) +
+            Nat.max bindSlack (ptrSlope * romDepth + ptrSlack)) :=
+          Nat.div_mul_le_self _ _
+  rw [hexp]
+  omega
+
+theorem checkStaticHfuel55_grouped_sound
+    {minFuel inlinedFnCount maxExpandDepth u32D numRows bindSlope bindSlack ptrSlope ptrSlack romDepth : Nat}
+    (hchk : checkStaticHfuel55 false minFuel inlinedFnCount maxExpandDepth
+      u32D bindSlope bindSlack ptrSlope ptrSlack romDepth = true)
+    (hrows : numRows ≤ 2 ^ 39) :
+    groupedClockBoundVal inlinedFnCount maxExpandDepth numRows
+      bindSlope bindSlack ptrSlope ptrSlack romDepth ≤ minFuel := by
+  simp only [checkStaticHfuel55, Bool.false_eq_true, ↓reduceIte, Bool.and_eq_true,
+    decide_eq_true_eq] at hchk
+  obtain ⟨⟨hminFuel, hSlopeCap⟩, hSlackCap⟩ := hchk
+  unfold groupedClockBoundVal
+  rw [Nat.mul_add]
+  have hlinEq :
+      (bindSlope + 1) * ((numRows * inlinedFnCount) * (maxExpandDepth + 1)) =
+        numRows * ((bindSlope + 1) * inlinedFnCount * (maxExpandDepth + 1)) := by
+    rw [← Nat.mul_assoc (bindSlope + 1), ← Nat.mul_assoc (bindSlope + 1),
+      Nat.mul_comm (bindSlope + 1) numRows, Nat.mul_assoc numRows, Nat.mul_assoc numRows]
+  have hlinLe :
+      (bindSlope + 1) * ((numRows * inlinedFnCount) * (maxExpandDepth + 1)) ≤ 2 ^ 39 * 2 ^ 15 := by
+    rw [hlinEq]
+    exact Nat.mul_le_mul hrows hSlopeCap
+  omega
+
+theorem checkStaticHfuel55_inlineFuse_sound
+    {minFuel inlinedFnCount maxExpandDepth u32D numRows bindSlope bindSlack ptrSlope ptrSlack romDepth : Nat}
+    (hchk : checkStaticHfuel55 true minFuel inlinedFnCount maxExpandDepth
+      u32D bindSlope bindSlack ptrSlope ptrSlack romDepth = true)
+    (hrows : numRows ≤ 2 ^ 39) :
+    inlineFuseClockBoundVal inlinedFnCount maxExpandDepth u32D numRows
+      bindSlope bindSlack ptrSlope ptrSlack romDepth ≤ minFuel := by
+  simp only [checkStaticHfuel55, ↓reduceIte, Bool.and_eq_true, decide_eq_true_eq] at hchk
+  obtain ⟨⟨hminFuel, hSlopeCap⟩, hSlackCap⟩ := hchk
+  unfold inlineFuseClockBoundVal inlineFuseDepthBound
+  have hexp :
+      (bindSlope + 1) *
+          (8 * ((numRows * inlinedFnCount) * (maxExpandDepth + 1) + maxExpandDepth) + 15 * u32D + 22) =
+        numRows * (8 * (bindSlope + 1) * inlinedFnCount * (maxExpandDepth + 1)) +
+        (bindSlope + 1) * (8 * maxExpandDepth + 15 * u32D + 22) := by
+    rw [Nat.mul_add 8, Nat.add_assoc, Nat.add_assoc, Nat.mul_add]
+    congr 1
+    rw [← Nat.mul_assoc (bindSlope + 1) 8, Nat.mul_comm (bindSlope + 1) 8,
+      ← Nat.mul_assoc (8 * (bindSlope + 1)), ← Nat.mul_assoc (8 * (bindSlope + 1)),
+      Nat.mul_comm (8 * (bindSlope + 1)) numRows,
+      Nat.mul_assoc numRows, Nat.mul_assoc numRows]
+  have hlinLe :
+      numRows * (8 * (bindSlope + 1) * inlinedFnCount * (maxExpandDepth + 1)) ≤ 2 ^ 39 * 2 ^ 15 :=
+    Nat.mul_le_mul hrows hSlopeCap
+  rw [hexp]
+  omega
+
+end HfuelBounds
+
+/-! ## Section 3: Complete Decided Certified-Build Checker & Root-Cause Diagnostics -/
 
 section CertifiedChecks
 
 /-- Complete report of every decidable theorem hypothesis evaluated on a `Driver.TypedLinked`. -/
 structure CertifiedChecksReport where
-  /-- True iff `constFold = false` OR `foldWord64 (foldOversizedNatCmp PBase cert) cert == PBase`. -/
+  /-- Exact proved-injective `Driver.firProgramEq l.firBase l.firWork` (`PWork = PBase`). -/
   noConstFold : Bool
   /-- Number of Fir functions modified by the two unproved constant folds (`0` required). -/
   constFoldChangedCount : Nat
-  /-- True iff `FuelErase` was the identity or `FuelErase.eraseProgram?` succeeded at `fuelEraseMin`. -/
+  /-- True iff `P1 = P0 ∨ FuelErase.eraseProgram? P0 plan fuelEraseMin false = some P1`. -/
   fuelEraseOk : Bool
-  /-- True iff `PolyFunSpecialize` was the identity or passed `checkCloneProgram`. -/
+  /-- True iff `P2 = P1 ∨ DeadFieldErase.eraseProgram? P1 isDead = some P2`. -/
+  deadFieldEraseOk : Bool
+  /-- True iff `P3 = P2 ∨ PolyFunSpecialize.checkCloneProgram P2 P3 origOf = true`. -/
   polyCloneOk : Bool
-  /-- True iff `SplitFastpath` was the identity or passed `checkSplitProgram`. -/
+  /-- True iff `P4 = P3 ∨ SplitFastpath.checkSplitProgram P3 P4 = true`. -/
   splitProgramOk : Bool
   /-- True iff `BigNatWholeProof.bigCoreProgram l.firWork l.lowered.cert l.bigNatPlan = true`. -/
   bigCoreOk : Bool
-  /-- True iff `Driver.typedWorldReport l` passed (tables, library, functions, refusal controls). -/
+  /-- True iff `Driver.typedWorldReport l` passed. -/
   worldReportOk : Bool
   /-- True iff `TypedWorld.checkTypedWorld s l.lowered = true`. -/
   typedWorldFinalOk : Bool
-  /-- Diagnostic: `TypedWorld.checkTypedWorld s lpRaw` on pre-link raw lowering. -/
+  /-- True iff `l.loweredRaw? = some lpRaw` and `TypedWorld.checkTypedWorld s lpRaw = true`
+  (mandatory when `!inlineFuseEnabled`). -/
   rawTypedWorldOk : Bool
+  /-- True iff `l.loweredRaw? = some lpOrig` and `lpRun.tier = lpOrig.tier` (`hRunTier`,
+  mandatory when `inlineFuseEnabled`). -/
+  runTierEqOk : Bool
+  /-- True iff `l.loweredRaw? = some lpOrig` and `LinkPasses.checkRunSub lpOrig lpRun l.boundFunIds`
+  (`hRunSub`, mandatory when `inlineFuseEnabled`). -/
+  runSubOk : Bool
+  /-- True iff `bigNatPlan.isEmpty ∨ KernelPrimSpec.checkKernelPrimWorld s = true` (`hKp`). -/
+  kernelPrimWorldOk : Bool
+  /-- True iff `bigNatPlan.isEmpty = false ∨ boundFunIds = []` (`hEmpty`). -/
+  emptyBindingsOk : Bool
+  /-- True iff `checkP4Root l.firInput l.firWork l.fuelErase.plan rootIdx = true`
+  (`hfun`, `hsz`, `hplan`, `hexp0`). -/
+  p4RootOk : Bool
+  /-- True iff every entry wrapper name in `skip` is non-`"Prog::"`. -/
+  skipNonProgOk : Bool
+  /-- True iff every entry wrapper name in `skip` is non-`"IxVMIO::"` (`hskipIO`). -/
+  skipNonIxVMIOOk : Bool
+  /-- True iff `InlineFuseDriverBridge.checkNoCallsTo skip s = true`. -/
+  noCallsToSkipOk : Bool
   /-- True iff `checkTypedTier s lpRun.tier = true` on retained pre-fusion `lpRun`. -/
   typedTierPreFuseOk : Bool
   /-- True iff `checkInlineFuseSideCond lpRun.program.enums lpRun.program.functions = true`. -/
   inlineFuseSideCondOk : Bool
-  /-- True iff `checkPrunedFunctions s [main0] lpRun.program.functions = true`. -/
+  /-- True iff `checkPrunedFunctions s roots lpRun.program.functions = true`. -/
   prunedFnsOk : Bool
-  /-- True iff `checkOnlyPruned s [main0] lpRun.program.functions = true`. -/
+  /-- True iff `checkOnlyPruned s roots lpRun.program.functions = true`. -/
   onlyPrunedOk : Bool
   /-- True iff `checkNoDollarCalls s = true`. -/
   noDollarCallsOk : Bool
@@ -341,93 +512,156 @@ structure CertifiedChecksReport where
   progNonGenericOk : Bool
   /-- True iff `checkNoDollarMaps s = true`. -/
   noDollarMapsOk : Bool
-  /-- Strict `checkLibNoProgCalls s` (expected `false` when `aliasEntry` emits `IxVM::verify_claim`). -/
+  /-- Strict `checkLibNoProgCalls s` (diagnostic; expected `false` with `IxVM::verify_claim`). -/
   libNoProgCallsStrictOk : Bool
-  /-- Wrapper-aware `checkLibNoProgCallsExcept s entryWrappers` (admitting `IxVM::verify_claim`). -/
+  /-- Wrapper-aware `InlineFuseDriverBridge.checkLibNoProgCallsExcept skip s`. -/
   libNoProgCallsExceptWrapperOk : Bool
-  /-- True iff `checkHelpersSelfContained lpRun.program.functions = true`. -/
+  /-- True iff `checkHelpersSelfContained lpRun.program.functions = true` (MANDATORY when fused). -/
   helpersSelfContainedOk : Bool
+  /-- Whether structured-parameter `--params-entry` mode is active (`l.paramsDesc?.isSome`). -/
+  paramsEntryActive : Bool
+  /-- True iff `!paramsEntryActive` or `desc.matches l.firWork l.lowered.cert root = true`. -/
+  paramsDescMatchesOk : Bool
+  /-- True iff `!paramsEntryActive` or `paramsBigRepClean l.firWork l.lowered.cert l.bigNatPlan desc root = true`. -/
+  paramsBigRepCleanOk : Bool
+  /-- True iff `!paramsEntryActive` or `checkParamsFnsMem` (fused) / `checkParamsReadersWorld` (unfused). -/
+  paramsFnsOrReadersOk : Bool
   /-- Whether `--inline-fuse` was enabled for this build. -/
   inlineFuseEnabled : Bool
+  /-- Whether certified link mode (`inlineOps := false`, no whole-program type erasure) ran. -/
+  certifiedLinkMode : Bool
   /-- Whether `CompressionIntrinsics` triggered whole-program `ByteList → Bytes::Stream` rewrite. -/
   byteListElimFired : Bool
+  /-- Whether `ContainerPrimLink` triggered whole-program opaque-container type rewrite. -/
+  opaqueContainerElimFired : Bool
   /-- Exact active `ptrEq` wrapper list: `(fid, label, isRecursive)`. -/
-  ptrEqWrapFns : List (IxCC.Fir.FunId × String × Bool)
+  ptrEqWrapFns : List (Fir.FunId × String × Bool)
   /-- True iff ANY active `ptrEq` wrapper is directly or mutually recursive in `PWork`. -/
   anyPtrEqWrapRecursive : Bool
   /-- Total linked intrinsic bindings across all 5 linkers and how many had `canInline = true`. -/
   totalLinkedBindings : Nat
   inlinedBindingsCount : Nat
 
-/-- Fail-closed gate for `--certified-build`: requires zero unproved constant-fold edits,
-all Fir pass checkers (`FuelErase`, `checkCloneProgram`, `checkSplitProgram`),
-`bigCoreProgram`, `typedWorldReport` + `checkTypedWorld`, `checkTypedTier` on retained `lpRun`,
-non-dollar / non-generic / wrapper-aware `checkLibNoProgCallsExcept`, and (when `inlineFuse`
-is enabled) `checkInlineFuseSideCond`, `checkPrunedFunctions`, and `checkOnlyPruned`. -/
+/-- Fail-closed gate for `--certified-build`: requires EVERY decidable hypothesis of
+`IxVMCertChain`'s unfused or fused headline (formally proved in
+`certifiedBuildChecks_implies_decidable_hyps`). -/
 def CertifiedChecksReport.mandatoryOk (r : CertifiedChecksReport) : Bool :=
   r.noConstFold &&
   r.fuelEraseOk &&
+  r.deadFieldEraseOk &&
   r.polyCloneOk &&
   r.splitProgramOk &&
   r.bigCoreOk &&
   r.worldReportOk &&
   r.typedWorldFinalOk &&
+  r.kernelPrimWorldOk &&
+  r.emptyBindingsOk &&
+  r.p4RootOk &&
+  r.skipNonProgOk &&
+  r.skipNonIxVMIOOk &&
+  r.noCallsToSkipOk &&
   r.typedTierPreFuseOk &&
   r.noDollarCallsOk &&
   r.progNonGenericOk &&
   r.noDollarMapsOk &&
   r.libNoProgCallsExceptWrapperOk &&
-  (!r.inlineFuseEnabled || (r.inlineFuseSideCondOk && r.prunedFnsOk && r.onlyPrunedOk))
+  (if r.inlineFuseEnabled then
+    r.runTierEqOk &&
+    r.runSubOk &&
+    r.inlineFuseSideCondOk &&
+    r.prunedFnsOk &&
+    r.onlyPrunedOk &&
+    r.helpersSelfContainedOk
+  else
+    r.rawTypedWorldOk) &&
+  (!r.paramsEntryActive ||
+    (r.paramsDescMatchesOk && r.paramsBigRepCleanOk && r.paramsFnsOrReadersOk))
 
 /-- Human-readable list of failed mandatory checks for fail-closed CLI diagnostics. -/
 def CertifiedChecksReport.failedMandatory (r : CertifiedChecksReport) : List String :=
   let checks : List (String × Bool) :=
     [("noConstFold", r.noConstFold),
      ("fuelErase", r.fuelEraseOk),
+     ("deadFieldErase", r.deadFieldEraseOk),
      ("checkCloneProgram", r.polyCloneOk),
      ("checkSplitProgram", r.splitProgramOk),
      ("bigCoreProgram", r.bigCoreOk),
      ("typedWorldReport", r.worldReportOk),
      ("checkTypedWorld", r.typedWorldFinalOk),
+     ("checkKernelPrimWorld", r.kernelPrimWorldOk),
+     ("emptyBindings", r.emptyBindingsOk),
+     ("checkP4Root", r.p4RootOk),
+     ("skipNonProg", r.skipNonProgOk),
+     ("skipNonIxVMIO", r.skipNonIxVMIOOk),
+     ("checkNoCallsTo(skip)", r.noCallsToSkipOk),
      ("checkTypedTier(lpRun)", r.typedTierPreFuseOk),
      ("checkNoDollarCalls", r.noDollarCallsOk),
      ("checkProgNonGeneric", r.progNonGenericOk),
      ("checkNoDollarMaps", r.noDollarMapsOk),
      ("checkLibNoProgCallsExcept", r.libNoProgCallsExceptWrapperOk)] ++
     (if r.inlineFuseEnabled then
-      [("checkInlineFuseSideCond(lpRun)", r.inlineFuseSideCondOk),
+      [("runTierEq(lpRun,lpOrig)", r.runTierEqOk),
+       ("checkRunSub(lpOrig,lpRun)", r.runSubOk),
+       ("checkInlineFuseSideCond(lpRun)", r.inlineFuseSideCondOk),
        ("checkPrunedFunctions(lpRun)", r.prunedFnsOk),
-       ("checkOnlyPruned(lpRun)", r.onlyPrunedOk)]
+       ("checkOnlyPruned(lpRun)", r.onlyPrunedOk),
+       ("checkHelpersSelfContained(lpRun)", r.helpersSelfContainedOk)]
+     else
+      [("checkTypedWorld(lpRaw)", r.rawTypedWorldOk)]) ++
+    (if r.paramsEntryActive then
+      [("paramsDesc.matches", r.paramsDescMatchesOk),
+       ("paramsBigRepClean", r.paramsBigRepCleanOk),
+       ("paramsFnsOrReaders", r.paramsFnsOrReadersOk)]
      else [])
   (checks.filter (!·.2)).map Prod.fst
 
 /-- Evaluate every decidable theorem hypothesis on a linked Goldilocks `Driver.TypedLinked`. -/
 def evaluateCertifiedChecks (l : Driver.TypedLinked)
     (fuelEraseMin : Nat := FuelErase.depthRowBound)
-    (inlineFuseEnabled : Bool := false) : CertifiedChecksReport :=
+    (inlineFuseEnabled : Bool := false)
+    (rootIdx : Nat := 0) : CertifiedChecksReport :=
   let s := l.prepared.environment.source
-  let roots := [entryName 0]
+  let entryLocal := l.paramsEntryName?.getD (entryName 0)
+  let roots := [entryLocal]
   let entryWrappers := match l.aliasSpec? with
     | some spec => [spec.entry]
     | none => []
+  let noConstFold := Driver.firProgramEq l.firBase l.firWork
   let fuelEraseOk :=
-    (Driver.firProgramBodiesChanged l.firInput l.fuelErase.program).isEmpty ||
+    Driver.firProgramEq l.firInput l.fuelErase.program ||
     match FuelErase.eraseProgram? l.firInput l.fuelErase.plan fuelEraseMin false with
-    | some P1 => (Driver.firProgramBodiesChanged P1 l.fuelErase.program).isEmpty
+    | some P1 => Driver.firProgramEq P1 l.fuelErase.program
+    | none => false
+  let deadFieldEraseOk :=
+    Driver.firProgramEq l.fuelErase.program l.firDead ||
+    match DeadFieldErase.eraseProgram? l.fuelErase.program l.deadIsDead with
+    | some P2 => Driver.firProgramEq P2 l.firDead
     | none => false
   let polyCloneOk :=
-    (Driver.firProgramBodiesChanged l.firDead l.firPoly).isEmpty ||
+    Driver.firProgramEq l.firDead l.firPoly ||
     PolyFunSpecialize.checkCloneProgram l.firDead l.firPoly l.polyOrigOf
   let splitProgramOk :=
-    (Driver.firProgramBodiesChanged l.firPoly l.firBase).isEmpty ||
+    Driver.firProgramEq l.firPoly l.firBase ||
     SplitFastpath.checkSplitProgram l.firPoly l.firBase
-  let bigCoreOk := BigNatWholeProof.bigCoreProgram l.firWork l.lowered.cert l.bigNatPlan
+  let bigCoreOk := bigCoreProgram l.firWork l.lowered.cert l.bigNatPlan
   let worldReportOk := (Driver.typedWorldReport l).ok
   let typedWorldFinalOk := TypedWorld.checkTypedWorld s l.lowered
   let rawTypedWorldOk := match l.loweredRaw? with
     | some lpRaw => TypedWorld.checkTypedWorld s lpRaw
     | none => false
   let lpRun := l.loweredPreFuse?.getD l.lowered
+  let runTierEqOk := match l.loweredRaw? with
+    | some lpOrig => lpRun.tier == lpOrig.tier
+    | none => false
+  let runSubOk := match l.loweredRaw? with
+    | some lpOrig => LinkPasses.checkRunSub lpOrig lpRun l.boundFunIds
+    | none => false
+  let kernelPrimWorldOk := l.bigNatPlan.isEmpty || KernelPrimSpec.checkKernelPrimWorld s
+  let emptyBindingsOk := !l.bigNatPlan.isEmpty || l.boundFunIds.isEmpty
+  let p4RootOk := checkP4Root l.firInput l.firWork l.fuelErase.plan rootIdx
+  let skipNonProgOk := entryWrappers.all fun nm => !isProgQName nm
+  let skipNonIxVMIOOk := entryWrappers.all fun nm => !isIxVMIOQName nm
+  let noCallsToSkipOk := checkNoCallsTo entryWrappers s
   let typedTierPreFuseOk := checkTypedTier s lpRun.tier
   let inlineFuseSideCondOk := checkInlineFuseSideCond lpRun.program.enums lpRun.program.functions
   let prunedFnsOk := checkPrunedFunctions s roots lpRun.program.functions
@@ -436,19 +670,43 @@ def evaluateCertifiedChecks (l : Driver.TypedLinked)
   let progNonGenericOk := checkProgNonGeneric s
   let noDollarMapsOk := checkNoDollarMaps s
   let libNoProgCallsStrictOk := checkLibNoProgCalls s
-  let libNoProgCallsExceptWrapperOk := checkLibNoProgCallsExcept s entryWrappers
+  let libNoProgCallsExceptWrapperOk := checkLibNoProgCallsExcept entryWrappers s
   let helpersSelfContainedOk := checkHelpersSelfContained lpRun.program.functions
+  let paramsEntryActive := l.paramsDesc?.isSome
+  let paramsDescMatchesOk := match l.paramsDesc?, l.firInput.exports[rootIdx]? with
+    | some desc, some root => desc.matches l.firWork l.lowered.cert root
+    | none, _ => true
+    | some _, none => false
+  let paramsBigRepCleanOk := match l.paramsDesc?, l.firInput.exports[rootIdx]? with
+    | some desc, some root => paramsBigRepClean l.firWork l.lowered.cert l.bigNatPlan desc root
+    | none, _ => true
+    | some _, none => false
+  let paramsFnsOrReadersOk := match l.paramsDesc?, l.firInput.exports[rootIdx]? with
+    | some desc, some root =>
+      if inlineFuseEnabled then checkParamsFnsMem lpRun desc entryLocal root
+      else ParamsEntry.checkParamsReadersWorld s desc
+    | none, _ => true
+    | some _, none => false
   let anyPtrEqWrapRecursive := l.ptrEqWrapFns.any (·.2.2)
   let inlinedBindingsCount := (l.linkedBindings.filter (·.2.2)).length
-  { noConstFold := l.constFoldChangedFns.isEmpty
+  { noConstFold
     constFoldChangedCount := l.constFoldChangedFns.length
     fuelEraseOk
+    deadFieldEraseOk
     polyCloneOk
     splitProgramOk
     bigCoreOk
     worldReportOk
     typedWorldFinalOk
     rawTypedWorldOk
+    runTierEqOk
+    runSubOk
+    kernelPrimWorldOk
+    emptyBindingsOk
+    p4RootOk
+    skipNonProgOk
+    skipNonIxVMIOOk
+    noCallsToSkipOk
     typedTierPreFuseOk
     inlineFuseSideCondOk
     prunedFnsOk
@@ -459,15 +717,21 @@ def evaluateCertifiedChecks (l : Driver.TypedLinked)
     libNoProgCallsStrictOk
     libNoProgCallsExceptWrapperOk
     helpersSelfContainedOk
+    paramsEntryActive
+    paramsDescMatchesOk
+    paramsBigRepCleanOk
+    paramsFnsOrReadersOk
     inlineFuseEnabled
+    certifiedLinkMode := l.certifiedLinkMode
     byteListElimFired := l.byteListElimFired
+    opaqueContainerElimFired := l.opaqueContainerElimFired
     ptrEqWrapFns := l.ptrEqWrapFns
     anyPtrEqWrapRecursive
     totalLinkedBindings := l.linkedBindings.length
     inlinedBindingsCount }
 
 /-- Format the empirical `ptrEq` wrap list (answering audit §5 on whether any wrapper is recursive). -/
-def formatPtrEqWraps (wraps : List (IxCC.Fir.FunId × String × Bool)) : String :=
+def formatPtrEqWraps (wraps : List (Fir.FunId × String × Bool)) : String :=
   if wraps.isEmpty then "none (0 wraps)"
   else
     let recCount := (wraps.filter (·.2.2)).length
@@ -475,226 +739,300 @@ def formatPtrEqWraps (wraps : List (IxCC.Fir.FunId × String × Bool)) : String 
       if isRec then s!"{lbl}:REC" else s!"{lbl}:nonrec"
     s!"{wraps.length} wrap(s) ({recCount} recursive): [{", ".intercalate items}]"
 
-/-- Compute the maximum trace row count satisfying `IxVMCertChain`'s `hfuel` inequality
-`(rows * inlinedFnCount) * (maxExpandDepth + 1) + maxExpandDepth + B ≤ minFuel`. -/
-def maxRowsForHfuel (minFuel inlinedFnCount maxExpandDepth : Nat) (B : Nat := 0) : Nat :=
-  let denom := inlinedFnCount * (maxExpandDepth + 1)
-  if denom == 0 || minFuel < maxExpandDepth + B then 0
-  else (minFuel - maxExpandDepth - B) / denom
+/-- Pinpoint the exact failing conjunct(s) of `BigNatWholeProof.bigCoreProgram` on `(P, cert, plan)`. -/
+def diagnoseBigCoreProgram (P : Program) (cert : ShapeCert) (plan : BigNatPlan) : List String :=
+  Id.run do
+    let feat := scanFeatures P
+    let fast := bigFast P cert
+    let mut out : List String := []
+    if !IxCC.Fir.Shape.check P cert then out := out ++ ["Fir.Shape.check=false"]
+    if !TypedBackward.paramsNodup P then out := out ++ ["paramsNodup=false"]
+    if !TypedBackward.natPinsDistinct P then out := out ++ ["natPinsDistinct=false"]
+    if feat.usesW32 then out := out ++ ["feat.usesW32=true (w32 not in bigCoreProgram)"]
+    if !BigNatWholeProof.fastRepEnvOk P cert feat fast then out := out ++ ["fastRepEnvOk=false"]
+    let badFns := P.funList.filterMap fun (f, fd) =>
+      let fsh := cert.fn f
+      let paramsOk := fd.params.all fun (p, _) =>
+        (fast.repOf (fsh.var p) == repOf P cert feat (fsh.var p)) &&
+        TypedBackward.isNatCoreRep (repOf P cert feat (fsh.var p))
+      let retOk :=
+        (fast.repOf fsh.ret == repOf P cert feat fsh.ret) &&
+        TypedBackward.isNatCoreRep (repOf P cert feat fsh.ret)
+      let bodyOk := BigNatWholeProof.codeBigOk P cert feat fast fsh fd.body
+      if paramsOk && retOk && bodyOk then none
+      else some s!"f{f}(params={paramsOk},ret={retOk},body={bodyOk})"
+    if !badFns.isEmpty then
+      out := out ++ [s!"funBody/rep fails ({badFns.length}): {badFns.take 12}"]
+    if plan.isEmpty then
+      if !TypedBackward.noWordPrims P then out := out ++ ["emptyPlan:noWordPrims=false"]
+      if !BigNatWholeProof.fastPtrMatch P cert feat plan fast then
+        out := out ++ ["emptyPlan:fastPtrMatch=false"]
+    return out
+
+mutual
+
+private def collectUnknownCalls (sigs : InlineFuseProof.FnSigs) : Lower.Expr → List String
+  | .call nm targs xs =>
+    let here :=
+      if targs != some [] then [s!"{nm}<generic>"]
+      else match sigs (Lower.qualifyName nm) with
+        | some _ => []
+        | none => [Lower.qualifyName nm]
+    here ++ collectUnknownCallsList sigs xs
+  | .tuple xs | .array xs | .construct _ _ _ xs | .constructAs _ _ _ xs
+  | .record _ xs | .update _ xs | .builtin _ xs => collectUnknownCallsList sigs xs
+  | .repeat x _ | .index x _ | .slice x _ _ | .member x _ | .project x _
+  | .store x | .load x | .hint _ x _ | .neg x | .control _ x => collectUnknownCalls sigs x
+  | .binary _ x y | .letValue _ x y => collectUnknownCalls sigs x ++ collectUnknownCalls sigs y
+  | .matchValue s arms => collectUnknownCalls sigs s ++ collectUnknownCallsArms sigs arms
+  | .literal _ | .var _ | .global _ _ => []
+termination_by e => sizeOf e
+
+private def collectUnknownCallsList (sigs : InlineFuseProof.FnSigs) : List Lower.Expr → List String
+  | [] => []
+  | x :: xs => collectUnknownCalls sigs x ++ collectUnknownCallsList sigs xs
+termination_by xs => sizeOf xs
+
+private def collectUnknownCallsArms (sigs : InlineFuseProof.FnSigs) :
+    List (Lower.Pat × Lower.Expr) → List String
+  | [] => []
+  | (_, b) :: rest => collectUnknownCalls sigs b ++ collectUnknownCallsArms sigs rest
+termination_by arms => sizeOf arms
+
+end
+
+/-- Pinpoint the exact failing conjunct(s) and unknown library callees of
+`InlineFuseProof.checkInlineFuseSideCond` on `(enums, fns)`. -/
+def diagnoseInlineFuseSideCond (enums : List Aiur.Generic.EnumDecl) (fns : List Fn) : List String :=
+  Id.run do
+    let sigs := InlineFuseProof.fnSigsOf fns
+    let mut out : List String := []
+    if !decide ((fns.map (·.name)).Nodup) then out := out ++ ["fnNames.Nodup=false"]
+    if !InlineFuseProof.u32SigsOkB fns then out := out ++ ["u32SigsOkB=false"]
+    let mut tcFails : List String := []
+    let mut shadowFails : List String := []
+    let mut prefixFails : List String := []
+    let mut litFails : List String := []
+    let mut boundedFails : List String := []
+    let mut unknownCallees : List String := []
+    for f in fns do
+      if !InlineFuseProof.fnSideCondOk sigs enums f then
+        if !InlineFuseProof.tcCheck sigs enums f.params f.body f.result then
+          tcFails := tcFails ++ [f.name]
+          unknownCallees := unknownCallees ++ collectUnknownCalls sigs f.body
+        if !InlineFuseProof.noLetShadowB (f.params.map Prod.fst) f.body then
+          shadowFails := shadowFails ++ [f.name]
+        if !decide (∀ v ∈ f.params.map Prod.fst, InlineFuseProof.startsInl v = false) ||
+           !decide (∀ v ∈ InlineFuseProof.varOccs f.body ++ InlineFuseProof.boundVarsOf f.body,
+             InlineFuseProof.startsInl v = false) then
+          prefixFails := prefixFails ++ [f.name]
+        if !InlineFuseProof.literalsBounded f.body then
+          litFails := litFails ++ [f.name]
+        if !InlineFuseProof.noInlinableInBoundedCalls f.body then
+          boundedFails := boundedFails ++ [f.name]
+    if !tcFails.isEmpty then
+      let uniqUnknown := unknownCallees.eraseDups
+      out := out ++ [s!"tcCheck fails ({tcFails.length}): {tcFails.take 10}; unknown/generic callees ({uniqUnknown.length}): {uniqUnknown.take 16}"]
+    if !shadowFails.isEmpty then out := out ++ [s!"noLetShadow fails ({shadowFails.length}): {shadowFails.take 10}"]
+    if !prefixFails.isEmpty then out := out ++ [s!"startsInl fails ({prefixFails.length}): {prefixFails.take 10}"]
+    if !litFails.isEmpty then out := out ++ [s!"literalsBounded fails ({litFails.length}): {litFails.take 10}"]
+    if !boundedFails.isEmpty then out := out ++ [s!"noInlinableInBoundedCalls fails ({boundedFails.length}): {boundedFails.take 10}"]
+    return out
 
 end CertifiedChecks
 
-/-! ## Section 3: Composed 5-Linker Backward Simulation (`linkPasses_backward`, `C2-2` / `C3-4`) -/
+/-! ## Section 4: Formal Implication Theorem (`certifiedBuildChecks_implies_decidable_hyps`, `H9`) -/
 
-section ComposedLinkPasses
+section SoundnessImplication
 
-variable {F : Type} [Field F] [DecidableEq F]
+/-- Bundle of every decidable theorem hypothesis of `IxVMCertChain`'s unfused and fused
+headlines formally discharged whenever `(evaluateCertifiedChecks ...).mandatoryOk = true`. -/
+structure CertifiedDecidableHyps (l : Driver.TypedLinked)
+    (fuelEraseMin : Nat) (inlineFuseEnabled : Bool) (rootIdx : Nat) : Prop where
+  /-- Zero unproved constant-fold edits: `l.firWork = l.firBase` literally. -/
+  constFoldEq : l.firWork = l.firBase
+  /-- All 4 certified Fir-to-Fir pass stages (`FuelErase`, `DeadFieldErase`, `PolyFunSpecialize`,
+  `SplitFastpath`). -/
+  firChain :
+    FirPassCompose.FirChain l.firInput l.fuelErase.program l.firDead l.firPoly l.firBase
+      l.fuelErase.plan fuelEraseMin l.deadIsDead l.polyOrigOf
+  /-- Decidable `BigNat` fragment predicate (`hbc`). -/
+  bigCore : bigCoreProgram l.firWork l.lowered.cert l.bigNatPlan = true
+  /-- Final prepared source passes `TypedWorld.checkTypedWorld`. -/
+  typedWorldFinal : TypedWorld.checkTypedWorld l.prepared.environment.source l.lowered = true
+  /-- `KernelPrim` world check when `bigNatPlan` is non-empty (`hKp`). -/
+  kernelPrimWorld :
+    l.bigNatPlan.isEmpty = false →
+    KernelPrimSpec.checkKernelPrimWorld l.prepared.environment.source = true
+  /-- Empty-plan empty-bindings guard (`hEmpty`). -/
+  emptyBindings : l.bigNatPlan.isEmpty = true → l.boundFunIds = []
+  /-- Entry wrappers are disjoint from `"IxVMIO::"` (`hskipIO`). -/
+  skipNonIxVMIO :
+    (match l.aliasSpec? with | some spec => [spec.entry] | none => []).all
+      (fun nm => !isIxVMIOQName nm) = true
+  /-- Exported root exists in `P0.exports`, exists in `P4` within `P4.size`, and is un-erased
+  in `fuelPlan` (`hfun`, `hsz`, `hplan`, `hexp0`). -/
+  rootInfo :
+    ∃ root fd,
+      l.firInput.exports[rootIdx]? = some root ∧
+      root ∈ l.firInput.exports ∧
+      l.firWork.fun? root = some fd ∧
+      root < l.firWork.size ∧
+      l.fuelErase.plan.get? root = none
+  /-- Fused-pipeline decidable hypotheses (`hRunTier`, `hRunSub`, and full
+  `InlineFuseDriverBridge.checkInlineFuseDriverExcept` including `skipNonProg`,
+  `checkNoCallsTo skip`, `checkLibNoProgCallsExcept skip`, and `checkHelpersSelfContained`). -/
+  inlineFuseHyps :
+    inlineFuseEnabled = true →
+    ∃ lpOrig,
+      l.loweredRaw? = some lpOrig ∧
+      let lpRun := l.loweredPreFuse?.getD l.lowered
+      let skip := match l.aliasSpec? with | some spec => [spec.entry] | none => []
+      let roots := [l.paramsEntryName?.getD (entryName 0)]
+      lpRun.tier = lpOrig.tier ∧
+      (∀ g ∈ lpOrig.program.functions,
+        isUnboundFnName l.boundFunIds g.name → g ∈ lpRun.program.functions) ∧
+      checkInlineFuseDriverExcept skip l.prepared.environment.source roots lpRun = true
+  /-- Unfused-pipeline raw world check (`TypedWorld.checkTypedWorld s lpRaw`). -/
+  unfusedHyps :
+    inlineFuseEnabled = false →
+    ∃ lpRaw,
+      l.loweredRaw? = some lpRaw ∧
+      TypedWorld.checkTypedWorld l.prepared.environment.source lpRaw = true
+  /-- Structured-parameter (`--params-entry`) decidable hypotheses: `desc.matches`,
+  `paramsBigRepClean`, and `hEntryMem` + `hR1`–`hR6` (fused) or `ParamsReadersWorld` (unfused). -/
+  paramsHyps :
+    ∀ desc, l.paramsDesc? = some desc →
+    ∀ root, l.firInput.exports[rootIdx]? = some root →
+      desc.matches l.firWork l.lowered.cert root = true ∧
+      paramsBigRepClean l.firWork l.lowered.cert l.bigNatPlan desc root = true ∧
+      (inlineFuseEnabled = true →
+        let lpRun := l.loweredPreFuse?.getD l.lowered
+        let entryLocal := l.paramsEntryName?.getD (entryName 0)
+        ParamsEntry.paramsEntryFn desc entryLocal (funName root) ∈ lpRun.program.functions ∧
+        WitnessIO.streamToDataByteListFn desc.byteListDesc ∈ lpRun.program.functions ∧
+        ParamsEntry.checkU32Fn ∈ lpRun.program.functions ∧
+        ParamsEntry.readDigestFn desc ∈ lpRun.program.functions ∧
+        ParamsEntry.readKeyedBytesFn desc ∈ lpRun.program.functions ∧
+        ParamsEntry.readKeyedTagsFn desc ∈ lpRun.program.functions ∧
+        ParamsEntry.readParamsFn desc ∈ lpRun.program.functions) ∧
+      (inlineFuseEnabled = false →
+        ParamsEntry.ParamsReadersWorld l.prepared.environment.source.world desc)
 
-/-- Stage-wise backward bridge bundle matching the exact 5-pass linker sequence executed by
-`Driver.applyTypedOptsChecked`:
-1. `CompressionIntrinsics` (`wComp → wOrig`: general `CompressionLowerBridgeGen`),
-2. `KernelPrimLink` (`wKern → wComp`),
-3. `BytesPrimLink` (`wBytes → wKern`),
-4. `CodecPrimLink` (`wCodec → wBytes`),
-5. `ContainerPrimLink` (`wFinal → wCodec`).
-Each of stages 2–5 accepts either a full `*LowerBridge` or identity (`wAfter = wBefore`) when
-that linker had no active bindings. -/
-structure LinkPassesBundle (wFinal wOrig : World F) where
-  wComp : World F
-  wKern : World F
-  wBytes : World F
-  wCodec : World F
-  /-- Stage 1 (`CompressionIntrinsics`): direct backward bridge `wComp → wOrig`
-  (with optional `notAdapterCall` guard at call sites). -/
-  compCfg : CompressionIntrinsics.CompressionConfig
-  compFns : List Fn
-  compBridge : CompressionIntrinsicsProof.CompressionLowerBridgeGen wComp compCfg compFns wOrig
-  /-- Stage 2 (`KernelPrimLink`): `wKern → wComp` (or identity). -/
-  kernStep :
-    (wKern = wComp) ∨
-    ∃ (cfg : KernelPrimLink.KernelPrimConfig) (fns : List Fn),
-      Nonempty (KernelPrimLink.KernelPrimLowerBridge wKern cfg fns wComp)
-  /-- Stage 3 (`BytesPrimLink`): `wBytes → wKern` (or identity). -/
-  bytesStep :
-    (wBytes = wKern) ∨
-    ∃ (cfg : BytesPrimLink.BytesPrimConfig) (fns : List Fn),
-      Nonempty (BytesPrimLink.BytesPrimLowerBridge wBytes cfg fns wKern)
-  /-- Stage 4 (`CodecPrimLink`): `wCodec → wBytes` (or identity). -/
-  codecStep :
-    (wCodec = wBytes) ∨
-    ∃ (cfg : CodecPrimLink.CodecPrimConfig) (fns : List Fn),
-      Nonempty (CodecPrimLink.CodecPrimLowerBridge wCodec cfg fns wBytes)
-  /-- Stage 5 (`ContainerPrimLink`): `wFinal → wCodec` (or identity). -/
-  containerStep :
-    (wFinal = wCodec) ∨
-    ∃ (cfg : ContainerPrimLink.ContainerPrimConfig) (fns : List Fn),
-      Nonempty (ContainerPrimLink.ContainerPrimLowerBridge wFinal cfg fns wCodec)
+/-- **Soundness of the `--certified-build` boolean gate (`certifiedBuildChecks_implies_decidable_hyps`, `H9`)**:
+passing `(evaluateCertifiedChecks l fuelEraseMin inlineFuseEnabled rootIdx).mandatoryOk = true`
+formally proves every decidable compiler, Fir-chain, linker (`hRunTier`/`hRunSub`),
+`checkInlineFuseDriverExcept`, root, and `ParamsEntry` hypothesis in `CertifiedDecidableHyps`. -/
+theorem certifiedBuildChecks_implies_decidable_hyps
+    (l : Driver.TypedLinked) (fuelEraseMin : Nat) (inlineFuseEnabled : Bool) (rootIdx : Nat)
+    (h : (evaluateCertifiedChecks l fuelEraseMin inlineFuseEnabled rootIdx).mandatoryOk = true) :
+    CertifiedDecidableHyps l fuelEraseMin inlineFuseEnabled rootIdx := by
+  unfold CertifiedChecksReport.mandatoryOk evaluateCertifiedChecks at h
+  dsimp only at h
+  simp only [Bool.and_eq_true] at h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hNoCF, hFuel⟩, hDead⟩, hPoly⟩, hSplit⟩, hBC⟩, _hWR⟩, hTWFinal⟩,
+    hKpB⟩, hEmptyB⟩, hP4Root⟩, hSkipNP⟩, hSkipIO⟩, hNoCallsSkip⟩, hTierPre⟩, hNoDolC⟩, hProgNG⟩,
+    hNoDolM⟩, hLibExc⟩, hFuseBranch⟩, hParamsBranch⟩ := h
+  have hCF : l.firWork = l.firBase := (Driver.firProgramEq_eq hNoCF).symm
+  have hFuelChain :
+      l.fuelErase.program = l.firInput ∨
+      FuelErase.eraseProgram? l.firInput l.fuelErase.plan fuelEraseMin false =
+        some l.fuelErase.program := by
+    rcases (Bool.or_eq_true _ _).mp hFuel with hEq | hOpt
+    · exact Or.inl (Driver.firProgramEq_eq hEq).symm
+    · cases hfe : FuelErase.eraseProgram? l.firInput l.fuelErase.plan fuelEraseMin false with
+      | none => rw [hfe] at hOpt; cases hOpt
+      | some P1 =>
+        rw [hfe] at hOpt
+        exact Or.inr (congrArg some (Driver.firProgramEq_eq hOpt))
+  have hDeadChain :
+      l.firDead = l.fuelErase.program ∨
+      DeadFieldErase.eraseProgram? l.fuelErase.program l.deadIsDead = some l.firDead := by
+    rcases (Bool.or_eq_true _ _).mp hDead with hEq | hOpt
+    · exact Or.inl (Driver.firProgramEq_eq hEq).symm
+    · cases hde : DeadFieldErase.eraseProgram? l.fuelErase.program l.deadIsDead with
+      | none => rw [hde] at hOpt; cases hOpt
+      | some P2 =>
+        rw [hde] at hOpt
+        exact Or.inr (congrArg some (Driver.firProgramEq_eq hOpt))
+  have hPolyChain :
+      l.firPoly = l.firDead ∨
+      PolyFunSpecialize.checkCloneProgram l.firDead l.firPoly l.polyOrigOf = true := by
+    rcases (Bool.or_eq_true _ _).mp hPoly with hEq | hChk
+    · exact Or.inl (Driver.firProgramEq_eq hEq).symm
+    · exact Or.inr hChk
+  have hSplitChain :
+      l.firBase = l.firPoly ∨
+      SplitFastpath.checkSplitProgram l.firPoly l.firBase = true := by
+    rcases (Bool.or_eq_true _ _).mp hSplit with hEq | hChk
+    · exact Or.inl (Driver.firProgramEq_eq hEq).symm
+    · exact Or.inr hChk
+  refine
+    { constFoldEq := hCF
+      firChain := ⟨hFuelChain, hDeadChain, hPolyChain, hSplitChain⟩
+      bigCore := hBC
+      typedWorldFinal := hTWFinal
+      kernelPrimWorld := fun hne => by
+        rw [hne, Bool.false_or] at hKpB
+        exact hKpB
+      emptyBindings := fun he => by
+        rw [he, Bool.not_true, Bool.false_or] at hEmptyB
+        exact List.isEmpty_iff.mp hEmptyB
+      skipNonIxVMIO := hSkipIO
+      rootInfo := checkP4Root_sound hP4Root
+      inlineFuseHyps := fun hIF => by
+        simp only [hIF, ↓reduceIte] at hFuseBranch
+        simp only [Bool.and_eq_true] at hFuseBranch
+        obtain ⟨⟨⟨⟨⟨hTierEq, hSubB⟩, hSC⟩, hPruned⟩, hOnly⟩, hHelp⟩ := hFuseBranch
+        cases hRaw : l.loweredRaw? with
+        | none => rw [hRaw] at hTierEq; cases hTierEq
+        | some lpOrig =>
+          rw [hRaw] at hTierEq hSubB
+          refine ⟨lpOrig, rfl, beq_iff_eq.mp hTierEq, LinkPasses.runSub_of_checkRunSub hSubB, ?_⟩
+          simp only [checkInlineFuseDriverExcept, Bool.and_eq_true]
+          exact ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hSkipNP, hSC⟩, hTierPre⟩, hPruned⟩, hOnly⟩, hNoDolC⟩, hNoCallsSkip⟩,
+            hProgNG⟩, hNoDolM⟩, hLibExc⟩, hHelp⟩
+      unfusedHyps := fun hNIF => by
+        rw [hNIF] at hFuseBranch
+        simp only [Bool.false_eq_true, ↓reduceIte] at hFuseBranch
+        cases hRaw : l.loweredRaw? with
+        | none => rw [hRaw] at hFuseBranch; cases hFuseBranch
+        | some lpRaw =>
+          rw [hRaw] at hFuseBranch
+          exact ⟨lpRaw, rfl, hFuseBranch⟩
+      paramsHyps := fun desc hDesc root hRoot => by
+        rw [hDesc, hRoot] at hParamsBranch
+        simp only [Option.isSome_some, Bool.not_true, Bool.false_or, Bool.and_eq_true] at hParamsBranch
+        obtain ⟨⟨hMatch, hClean⟩, hFnsOrR⟩ := hParamsBranch
+        refine ⟨hMatch, hClean, fun hIF => ?_, fun hNIF => ?_⟩
+        · simp only [hIF, ↓reduceIte] at hFnsOrR
+          exact checkParamsFnsMem_sound hFnsOrR
+        · rw [hNIF] at hFnsOrR
+          simp only [Bool.false_eq_true, ↓reduceIte] at hFnsOrR
+          exact ParamsEntry.paramsReadersWorld_of_check hFnsOrR }
 
-/-- Lift an `EvalFn` backward across the 4 downstream primitive linkers
-(`ContainerPrim` → `CodecPrim` → `BytesPrim` → `KernelPrim`) from `wFinal` to `wComp`. -/
-theorem downstreamLinkPasses_backward
-    {wFinal wCodec wBytes wKern wComp : World F}
-    (hKern :
-      (wKern = wComp) ∨
-      ∃ (cfg : KernelPrimLink.KernelPrimConfig) (fns : List Fn),
-        Nonempty (KernelPrimLink.KernelPrimLowerBridge wKern cfg fns wComp))
-    (hBytes :
-      (wBytes = wKern) ∨
-      ∃ (cfg : BytesPrimLink.BytesPrimConfig) (fns : List Fn),
-        Nonempty (BytesPrimLink.BytesPrimLowerBridge wBytes cfg fns wKern))
-    (hCodec :
-      (wCodec = wBytes) ∨
-      ∃ (cfg : CodecPrimLink.CodecPrimConfig) (fns : List Fn),
-        Nonempty (CodecPrimLink.CodecPrimLowerBridge wCodec cfg fns wBytes))
-    (hCont :
-      (wFinal = wCodec) ∨
-      ∃ (cfg : ContainerPrimLink.ContainerPrimConfig) (fns : List Fn),
-        Nonempty (ContainerPrimLink.ContainerPrimLowerBridge wFinal cfg fns wCodec))
-    {nm : String} {args : List (SourceValue F)} {h h' : Heap F} {r : SourceValue F}
-    (ev : EvalFn wFinal nm args h r h') :
-    EvalFn wComp nm args h r h' := by
-  have evCodec : EvalFn wCodec nm args h r h' := by
-    rcases hCont with rfl | ⟨_, _, ⟨b⟩⟩
-    · exact ev
-    · exact b.backward ev
-  have evBytes : EvalFn wBytes nm args h r h' := by
-    rcases hCodec with rfl | ⟨_, _, ⟨b⟩⟩
-    · exact evCodec
-    · exact b.backward evCodec
-  have evKern : EvalFn wKern nm args h r h' := by
-    rcases hBytes with rfl | ⟨_, _, ⟨b⟩⟩
-    · exact evBytes
-    · exact b.backward evBytes
-  rcases hKern with rfl | ⟨_, _, ⟨b⟩⟩
-  · exact evKern
-  · exact b.backward evKern
+end SoundnessImplication
 
-/-- **Composed 5-linker backward simulation (`linkPasses_backward_gen`, direct `CompressionLowerBridgeGen`)**:
-composes `ContainerPrimLink`, `CodecPrimLink`, `BytesPrimLink`, `KernelPrimLink`, and
-`CompressionIntrinsicsProof` in a single step for arbitrary arguments and exact heap preservation. -/
-theorem linkPasses_backward_gen {wFinal wOrig : World F}
-    (bundle : LinkPassesBundle wFinal wOrig)
-    {nm : String}
-    (hNotAdap : CompressionIntrinsicsProof.notAdapterCall
-      (CompressionIntrinsicsProof.compressionAdapters bundle.compCfg bundle.compFns) nm = true)
-    {args : List (SourceValue F)} {h h' : Heap F} {r : SourceValue F}
-    (ev : EvalFn wFinal nm args h r h') :
-    EvalFn wOrig nm args h r h' := by
-  have evComp : EvalFn bundle.wComp nm args h r h' :=
-    downstreamLinkPasses_backward bundle.kernStep bundle.bytesStep
-      bundle.codecStep bundle.containerStep ev
-  exact bundle.compBridge.backward hNotAdap evComp
+/-! ## Section 5: Standard Axiom Fences -/
 
-/-- **Full two-branch composed 5-linker backward simulation (`linkPasses_backward`)**:
-composes all five driver link passes (`ContainerPrim` → `CodecPrim` → `BytesPrim` → `KernelPrim`
-→ `CompressionIntrinsics.lowerCompressionProgram`, covering BOTH zero-copy `ByteList → Bytes::Stream`
-elimination AND direct `CompressionLowerBridgeGen`) on any field-parameter entry function
-(such as `Prog::main0(d0..d7)`). -/
-theorem linkPasses_backward
-    {cfg : CompressionIntrinsics.CompressionConfig} {lp : TypedLower.LoweredProgram}
-    {wFinal wCodec wBytes wKern wComp wStream wOrig : World F}
-    (hKern :
-      (wKern = wComp) ∨
-      ∃ (c : KernelPrimLink.KernelPrimConfig) (fns : List Fn),
-        Nonempty (KernelPrimLink.KernelPrimLowerBridge wKern c fns wComp))
-    (hBytes :
-      (wBytes = wKern) ∨
-      ∃ (c : BytesPrimLink.BytesPrimConfig) (fns : List Fn),
-        Nonempty (BytesPrimLink.BytesPrimLowerBridge wBytes c fns wKern))
-    (hCodec :
-      (wCodec = wBytes) ∨
-      ∃ (c : CodecPrimLink.CodecPrimConfig) (fns : List Fn),
-        Nonempty (CodecPrimLink.CodecPrimLowerBridge wCodec c fns wBytes))
-    (hCont :
-      (wFinal = wCodec) ∨
-      ∃ (c : ContainerPrimLink.ContainerPrimConfig) (fns : List Fn),
-        Nonempty (ContainerPrimLink.ContainerPrimLowerBridge wFinal c fns wCodec))
-    {f : Fn} (hf : f ∈ lp.program.functions)
-    (hFieldParams : f.params.all (fun p => p.2 == .field) = true)
-    (hFieldRes : f.result = .field)
-    {xs : List F} (hlen : xs.length = f.params.length)
-    (hNotAdap : ∀ {enums active fns objBL},
-      CompressionIntrinsicsProof.notAdapterCall
-        (CompressionIntrinsics.demandedAdapterFns enums active fns objBL)
-        (qualified f.name) = true)
-    (hZeroCopy : ∀ d,
-      CompressionIntrinsics.canElimByteList d lp.program = true →
-      (∀ {h0 h1 r0},
-        EvalFn wComp (qualified f.name) (xs.map Value.field) h0 r0 h1 →
-        EvalFn wStream (qualified f.name) (xs.map Value.field) h0 r0 h1) ∧
-      CompressionIntrinsicsProof.StreamWorldBridge lp.program d wStream wOrig)
-    (hDirect :
-      let cfg' := if cfg.enums.isEmpty then { cfg with enums := lp.program.enums } else cfg
-      CompressionIntrinsicsProof.CompressionLowerBridgeGen wComp cfg' lp.program.functions wOrig)
-    {hOpt : Heap F} {r : SourceValue F} {hOpt' : Heap F}
-    (ev : EvalFn wFinal (qualified f.name) (xs.map Value.field) hOpt r hOpt') :
-    ∃ hOrig', EvalFn wOrig (qualified f.name) (xs.map Value.field) hOpt r hOrig' := by
-  have evComp : EvalFn wComp (qualified f.name) (xs.map Value.field) hOpt r hOpt' :=
-    downstreamLinkPasses_backward hKern hBytes hCodec hCont ev
-  exact CompressionIntrinsicsProof.lowerCompressionProgram_backward_fields
-    hf hFieldParams hFieldRes hlen hNotAdap hZeroCopy hDirect evComp
-
-/-- Entry-specialized `linkPasses_backward` for `Prog::main<i>`, discharging `notAdapterCall`
-automatically and optionally stripping an `aliasEntry` wrapper (`IxVM::verify_claim`) via
-`CompressionIntrinsics.aliasEntry_sound_of_check`. -/
-theorem linkPasses_backward_entry
-    {cfg : CompressionIntrinsics.CompressionConfig} {lp : TypedLower.LoweredProgram}
-    {wFinal wCodec wBytes wKern wComp wStream wOrig : World F}
-    (hKern :
-      (wKern = wComp) ∨
-      ∃ (c : KernelPrimLink.KernelPrimConfig) (fns : List Fn),
-        Nonempty (KernelPrimLink.KernelPrimLowerBridge wKern c fns wComp))
-    (hBytes :
-      (wBytes = wKern) ∨
-      ∃ (c : BytesPrimLink.BytesPrimConfig) (fns : List Fn),
-        Nonempty (BytesPrimLink.BytesPrimLowerBridge wBytes c fns wKern))
-    (hCodec :
-      (wCodec = wBytes) ∨
-      ∃ (c : CodecPrimLink.CodecPrimConfig) (fns : List Fn),
-        Nonempty (CodecPrimLink.CodecPrimLowerBridge wCodec c fns wBytes))
-    (hCont :
-      (wFinal = wCodec) ∨
-      ∃ (c : ContainerPrimLink.ContainerPrimConfig) (fns : List Fn),
-        Nonempty (ContainerPrimLink.ContainerPrimLowerBridge wFinal c fns wCodec))
-    {i : Nat} {f : Fn} (hf : f ∈ lp.program.functions) (hName : f.name = entryName i)
-    (hFieldParams : f.params.all (fun p => p.2 == .field) = true)
-    (hFieldRes : f.result = .field)
-    {xs : List F} (hlen : xs.length = f.params.length)
-    (hZeroCopy : ∀ d,
-      CompressionIntrinsics.canElimByteList d lp.program = true →
-      (∀ {h0 h1 r0},
-        EvalFn wComp (qualified f.name) (xs.map Value.field) h0 r0 h1 →
-        EvalFn wStream (qualified f.name) (xs.map Value.field) h0 r0 h1) ∧
-      CompressionIntrinsicsProof.StreamWorldBridge lp.program d wStream wOrig)
-    (hDirect :
-      let cfg' := if cfg.enums.isEmpty then { cfg with enums := lp.program.enums } else cfg
-      CompressionIntrinsicsProof.CompressionLowerBridgeGen wComp cfg' lp.program.functions wOrig)
-    {hOpt : Heap F} {r : SourceValue F} {hOpt' : Heap F}
-    (ev : EvalFn wFinal (qualified f.name) (xs.map Value.field) hOpt r hOpt') :
-    ∃ hOrig', EvalFn wOrig (qualified f.name) (xs.map Value.field) hOpt r hOrig' := by
-  have evComp : EvalFn wComp (qualified f.name) (xs.map Value.field) hOpt r hOpt' :=
-    downstreamLinkPasses_backward hKern hBytes hCodec hCont ev
-  exact CompressionIntrinsicsProof.lowerCompressionProgram_backward_entry
-    hf hName hFieldParams hFieldRes hlen hZeroCopy hDirect evComp
-
-end ComposedLinkPasses
-
-/-! ## Section 4: Standard Axiom Fences -/
-
-/-- info: 'IxCC.AiurBackend.CertifiedBuild.evalFn_unfusedWorld_to_source_except' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.certifiedBuildChecks_implies_decidable_hyps' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms evalFn_unfusedWorld_to_source_except
+#print axioms certifiedBuildChecks_implies_decidable_hyps
 
-/-- info: 'IxCC.AiurBackend.CertifiedBuild.linkPasses_backward_gen' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.groupedClockBoundVal_le_of_le_maxRows' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms linkPasses_backward_gen
+#print axioms groupedClockBoundVal_le_of_le_maxRows
 
-/-- info: 'IxCC.AiurBackend.CertifiedBuild.linkPasses_backward' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.inlineFuseClockBoundVal_le_of_le_maxRows' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms linkPasses_backward
+#print axioms inlineFuseClockBoundVal_le_of_le_maxRows
 
-/-- info: 'IxCC.AiurBackend.CertifiedBuild.linkPasses_backward_entry' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.checkStaticHfuel55_grouped_sound' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms linkPasses_backward_entry
+#print axioms checkStaticHfuel55_grouped_sound
+
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.checkStaticHfuel55_inlineFuse_sound' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms checkStaticHfuel55_inlineFuse_sound
 
 end IxCC.AiurBackend.CertifiedBuild
