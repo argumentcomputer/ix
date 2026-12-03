@@ -609,23 +609,26 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
   let cTrapUncert ← IxCC.Cli.main ["compile", s!"{resDir}/resource.ixe", "--equations", s!"{resDir}/resource.equations.json",
     "--root", "Resource.trapEmpty", "--uncertified", "-o", trapUncertObj.toString]
   expectEq a cTrapUncert 0 "S7-5 shape refusal control: --uncertified accepts Resource.trapEmpty (exit 0)"
-  -- R4H1-8 Grounding-refusal negative control (`sum-loop`: passes HOOK (a) shape, fails HOOK (b) grounding `eqnShape`)
-  let sumDefExe := work / "sum_loop_default"
-  let cSumDef ← IxCC.Cli.main ["compile", s!"{fx}/sum-loop.ixe", "--equations", s!"{fx}/sum-loop.equations.json",
-    "--exe", sumDefExe.toString, "--embed-cert"]
-  expectEq a cSumDef 1 "S7-5 grounding refusal: default compile declines sum-loop (exit 1)"
-  expect a (!(← sumDefExe.pathExists)) "S7-5 grounding refusal: default compile wrote nothing on sum-loop"
-  let sumShapeExe := work / "sum_loop_shaped"
-  let cSumShape ← IxCC.Cli.main ["compile", s!"{fx}/sum-loop.ixe", "--equations", s!"{fx}/sum-loop.equations.json",
-    "--shape-only", "--exe", sumShapeExe.toString, "--embed-cert"]
-  expectEq a cSumShape 0 "S7-5 grounding refusal control: --shape-only accepts sum-loop (exit 0)"
-  let vcSumDef ← IxCC.Cli.main ["verify-exe", sumShapeExe.toString]
-  expectEq a vcSumDef 3 "S7-5 grounding refusal: default verify-exe refuses .shaped sum-loop exe (exit 3)"
-  let (vcSumShapeOut, vcSumShape) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
-    ["verify-exe", sumShapeExe.toString, "--shape-only"])
-  expectEq a vcSumShape 0 s!"S7-5 grounding refusal control: verify-exe --shape-only accepts sum-loop: {vcSumShapeOut}"
-  expect a ((vcSumShapeOut.splitOn "grounding not run").length > 1)
-    s!"S7-5 honest reporting: verify-exe --shape-only must state grounding not run: {vcSumShapeOut}"
+  -- R4H1-8 Grounding-refusal negative control (`SrcDiag.rootOpaqueId`: calls `Lean.opaqueId`, passes HOOK (a) shape, fails HOOK (b) `notOpaque`)
+  let diagDir := "fixtures/ixon-v4/src-diag"
+  let opqDefExe := work / "opaque_id_default"
+  let cOpqDef ← IxCC.Cli.main ["compile", s!"{diagDir}/diag.ixe", "--equations", s!"{diagDir}/diag.equations.json",
+    "--root", "SrcDiag.rootOpaqueId", "--exe", opqDefExe.toString, "--embed-cert"]
+  expectEq a cOpqDef 1 "S7-5 grounding refusal: default compile declines SrcDiag.rootOpaqueId (exit 1)"
+  expect a (!(← opqDefExe.pathExists)) "S7-5 grounding refusal: default compile wrote nothing on SrcDiag.rootOpaqueId"
+  let opqShapeExe := work / "opaque_id_shaped"
+  let cOpqShape ← IxCC.Cli.main ["compile", s!"{diagDir}/diag.ixe", "--equations", s!"{diagDir}/diag.equations.json",
+    "--root", "SrcDiag.rootOpaqueId", "--shape-only", "--exe", opqShapeExe.toString, "--embed-cert"]
+  expectEq a cOpqShape 0 "S7-5 grounding refusal control: --shape-only accepts SrcDiag.rootOpaqueId (exit 0)"
+  let vcOpqDef ← IxCC.Cli.main ["verify-exe", opqShapeExe.toString]
+  expectEq a vcOpqDef 3 "S7-5 grounding refusal: default verify-exe refuses .shaped SrcDiag.rootOpaqueId exe (exit 3)"
+  let (vcOpqShapeOut, vcOpqShape) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+    ["verify-exe", opqShapeExe.toString, "--shape-only"])
+  expectEq a vcOpqShape 0 s!"S7-5 grounding refusal control: verify-exe --shape-only accepts SrcDiag.rootOpaqueId: {vcOpqShapeOut}"
+  expect a ((vcOpqShapeOut.splitOn "grounding not run").length > 1)
+    s!"S7-5 honest reporting: verify-exe --shape-only must state grounding not run: {vcOpqShapeOut}"
+  if o.run then
+    runChecked a "opaque_id_shaped 41" opqShapeExe ["41"] 0 "42\n" ""
   -- Fail-closed usage controls (exit 2)
   let cCertBn ← IxCC.Cli.main ["compile", s!"{fx}/fib.ixe", "--bignat",
     "--exe", (work / "fib_cert_bn_refused").toString]
@@ -640,7 +643,7 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
   if o.run then
     runChecked a "fib_certified_default 25" fibCertExe ["25"] 0 "75025\n" ""
   out := out.push s!"S7-5 default grounded & anti-downgrade: Mode 01/02 & plain-RC grounded passed, \
-    Resource.trapEmpty (shape refusal), sum-loop (grounding refusal), and 11 anti-downgrade/usage controls refused"
+    Resource.trapEmpty (shape refusal), SrcDiag.rootOpaqueId (grounding refusal), and 11 anti-downgrade/usage controls refused"
   return out
 
 end IxCCTests.Exe.Cert
