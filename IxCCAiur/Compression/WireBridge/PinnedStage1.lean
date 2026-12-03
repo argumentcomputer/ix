@@ -161,4 +161,9 @@ theorem fixedClaimsRel_none {sys : System Goldilocks Digest} (P : Wire.ShardProo
   rw [h]
   rfl
 
+/-- `ItemsAgree` with no claims and no mirror opening. -/
+theorem itemsAgree_nil (cw : List Fp3Model) (lb : Nat) (points values : Array GoldilocksExt3)
+    (rows : Array (Array (Array Goldilocks))) (zeta z0 : ExtGl) :
+    ItemsAgree cw lb [] points values rows zeta z0 [] := rfl
+
 end WireBridge
