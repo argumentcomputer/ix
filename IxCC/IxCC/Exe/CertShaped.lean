@@ -1112,14 +1112,14 @@ private theorem checkArtifactGrounded_spec {cfg : Recheck.Config} {inp : Recheck
   | plain =>
     dsimp only at hg
     cases hbn : BigNatReplay.isBigNatCertText certText with
-    | true => simp [hbn, throw, throwThe, MonadExceptOf.throw, bind, Except.bind, pure, Except.pure] at hg
+    | true => simp [hbn, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at hg
     | false =>
       simp only [hbn, Bool.false_eq_true, ↓reduceIte] at hg
       cases hopt1 : OptReplay.isOptCertText certText with
-      | true => simp [hopt1, throw, throwThe, MonadExceptOf.throw, bind, Except.bind, pure, Except.pure] at hg
+      | true => simp [hopt1, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at hg
       | false =>
         cases hopt2 : OptReplay.isRcOptCertText certText with
-        | true => simp [hopt1, hopt2, throw, throwThe, MonadExceptOf.throw, bind, Except.bind, pure, Except.pure] at hg
+        | true => simp [hopt1, hopt2, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at hg
         | false =>
           simp only [hopt1, hopt2, Bool.or_self, Bool.false_eq_true, ↓reduceIte] at hg
           refine ⟨rfl, rfl, rfl, rfl, ?_, ?_⟩
@@ -1214,7 +1214,7 @@ theorem verifyExeBytesGrounded_sound {exeBytes : ByteArray}
     ∃ (payloadBytes : ByteArray) (payload : Payload) (envBytes : ByteArray)
       (equations : Lean.Json) (certText : String) (inp : Recheck.Input)
       (tc : Src.Table.TableCert)
-      (cl : CompileClaim.ClosureAccepted inp vg.verified.claim.target tc limits)
+      (_ : CompileClaim.ClosureAccepted inp vg.verified.claim.target tc limits)
       (a : Recheck.Artifact) (expectedCore : ByteArray),
       let v := vg.verified
       let selCfg : Recheck.Config := { names := v.rootNames }

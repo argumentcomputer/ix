@@ -3,7 +3,7 @@
   "axiom_sha256": "eb057e4cb1ae4460fa412816c5b1a581eb409064a4a67fb9a4477a152ce1bf7f",
   "baseline": "63df897d9: audit fixes (C-1/M-1..M-7/H-1) and T0-T1 perf",
   "correct_axiom_count": 296,
-  "correct_axiom_sha256": "e66313d2fe4326b9fc6c8d3d2fa3cb6079b4148e2017b4619542e00c25147d0f",
+  "correct_axiom_sha256": "d622f88baeadbc0e4e420320e08eb47f35680c1b770ce0f0505013b34dc43ce2",
   "correct_modules": [
     "IxCCCorrect",
     "IxCCCorrect.AdmitsKernel",

@@ -864,7 +864,9 @@ theorem correctGroundedShipped_of_verifyExeBytesGrounded {exe : ByteArray}
 /-- info: 'IxCC.Correct.verifySoundShippedMode02Ext_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.verifySoundShippedMode02Ext_sound
 
-/-- info: 'IxCC.Correct.correctGroundedShipped_of_verifyExeBytesGrounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.Correct.correctGroundedShipped_of_verifyExeBytesGrounded' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.correctGroundedShipped_of_verifyExeBytesGrounded
 
 end IxCC.Correct

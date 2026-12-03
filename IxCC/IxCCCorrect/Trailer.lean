@@ -1292,10 +1292,14 @@ end IxCC.Correct
 /-- info: 'IxCC.Correct.Rc.tier2_plain_core' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.Rc.tier2_plain_core
 
-/-- info: 'IxCC.Correct.correctTodayShippedNoWrongAt_of_verifyExeBytesShaped' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.Correct.correctTodayShippedNoWrongAt_of_verifyExeBytesShaped' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.correctTodayShippedNoWrongAt_of_verifyExeBytesShaped
 
-/-- info: 'IxCC.Correct.correctTodayShippedNoWrong_of_verifyExeBytesShaped' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.Correct.correctTodayShippedNoWrong_of_verifyExeBytesShaped' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.correctTodayShippedNoWrong_of_verifyExeBytesShaped
 
 /-- info: 'IxCC.Correct.machine_shippedNoWrong_of_verifyExeBytesShaped' depends on axioms: [propext, Classical.choice, Quot.sound] -/

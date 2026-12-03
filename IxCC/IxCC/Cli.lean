@@ -1272,11 +1272,11 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fa
         failure .rejected (Exe.err "exe.cert.bignat"
           "default --certified (grounded) refuses BigNat certificates (pass --uncertified / --replay-only)")
       if OptReplay.isOptCertText text || OptReplay.isRcOptCertText text then
-        failure .declined { stage := .cert, code := "ground.opt",
-          message := "default --certified (grounded) does not yet cover --opt certificates (pass --shape-only or --uncertified)" }
+        failure .declined ({ stage := .cert, code := "ground.opt",
+          message := "default --certified (grounded) does not yet cover --opt certificates (pass --shape-only or --uncertified)" })
       if a.roots.length != 1 then
-        failure .declined { stage := .cert, code := "ground.multiroot",
-          message := s!"default --certified (grounded) covers single-root plain builds only, got {a.roots.length} roots (pass --shape-only or --uncertified)" }
+        failure .declined ({ stage := .cert, code := "ground.multiroot",
+          message := s!"default --certified (grounded) covers single-root plain builds only, got {a.roots.length} roots (pass --shape-only or --uncertified)" })
       let shapePolicy : CompilePolicy := if cliCert.isPlainRc then .plainRc else .immortal
       let exeKind : X86.Exe.Cert.ExeKind := if o.machine then .machine else .plain
       let arity := (a.roots.head?.map (·.params)).getD 0
