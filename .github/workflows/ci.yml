@@ -357,6 +357,7 @@ jobs:
               - 'IxCC/IxCCTranslate/**'
               - 'IxCC/IxCCTranslate.lean'
               - 'IxCC/IxCCTests/Recheck/Artifacts/**'
+              - 'IxCC/IxCCTests/Fixtures/K1.lean'
               - 'IxCC/lakefile.lean'
               - 'IxCC/lake-manifest.json'
               - 'IxCC/lean-toolchain'

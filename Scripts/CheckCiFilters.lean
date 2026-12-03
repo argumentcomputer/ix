@@ -411,6 +411,7 @@ def requiredFilterCoverage : Array (String × String) := #[
   ("IxCC/IxCCTests/Recheck/Artifacts/EvenOdd.lean", "ixcc-aiur"),
   ("IxCC/IxCCTests/Recheck/Artifacts/Sfib.lean", "ixcc-aiur"),
   ("IxCC/IxCCTests/Recheck/Artifacts/Tak.lean", "ixcc-aiur"),
+  ("IxCC/IxCCTests/Fixtures/K1.lean", "ixcc-aiur"),
   ("IxCCAiur/Compression/CompressWrapSpec.lean", "ixcc-aiur"),
   ("IxCCAiur/Compression/KzgPairingSpec.lean", "ixcc-aiur"),
   ("IxCCAiur/Examples/MultiStarkV6Pure.lean", "ixcc-aiur"),
