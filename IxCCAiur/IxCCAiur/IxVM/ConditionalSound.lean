@@ -2970,7 +2970,7 @@ private theorem inferFinal_witnessThmVal (n : Nat) (ctx : FinalEnv .anon) :
       (exprMetaFO (.lam (.sort .zero) (.lam (.bvar 0) (.bvar 0) BinderMeta.leanAlways)
         BinderMeta.leanAlways : Expr .anon)).fvarBound
       (.lam (.sort .zero) (.lam (.bvar 0) (.bvar 0) BinderMeta.leanAlways)
-        BinderMeta.leanAlways)) 0 = false := rfl
+        BinderMeta.leanAlways : Expr .anon)) 0 = false := rfl
   have htele : (Nat.beq (exprMetaFO (.lam (.sort .zero) (.lam (.bvar 0) (.bvar 0) BinderMeta.leanAlways)
       BinderMeta.leanAlways : Expr .anon)).bvarBound 0 &&
       Nat.ble (exprMetaFO (.lam (.sort .zero) (.lam (.bvar 0) (.bvar 0) BinderMeta.leanAlways)
@@ -3463,7 +3463,7 @@ theorem interleavedLeafCoherent_inhabited_assumed_and_owned :
         rcases hor with ⟨_, _, h⟩ | ⟨_, h, _⟩ <;> exact nomatch h)
   have hbatch1 : AssumedBatchCoherent Env.empty ⟨[witnessCi1]⟩ PrimEnable.none [witnessCi1] :=
     assumedBatchCoherent_of_singleton hcoh1
-      ⟨rfl, fun _ _ _ h => by cases h; rfl, fun _ _ _ _ h => nomatch h, fun _ h => nomatch h⟩
+      ⟨rfl, (fun _ _ _ h => by cases h; rfl), (fun _ _ _ _ h => nomatch h), (fun _ h => nomatch h)⟩
       (fun _ h => nomatch h)
       ⟨by decide, by decide⟩
   constructor
@@ -3477,7 +3477,8 @@ theorem interleavedLeafCoherent_inhabited_assumed_and_owned :
       split at hf
       · exact nomatch hf
       · exact nomatch hf
-    have hfresh4 : DeclFresh (⟨[witnessCi1]⟩ : Env .anon) witnessDecl4 := by decide
+    have hfresh4 : DeclFresh (⟨[witnessCi1]⟩ : Env .anon) witnessDecl4 := by
+      unfold DeclFresh witnessDecl4; decide
     have hds4 : DeclsGlueFrom claimKernelFuel true [] ctx1 1 ⟨[witnessCi1]⟩ ⟨[witnessCi1]⟩
         [witnessDecl4] ⟨[witnessCi4, witnessCi1]⟩ :=
       .consFresh hchk4 hnlm hfresh4 (fun _ _ h => nomatch h)
