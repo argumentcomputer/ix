@@ -2760,7 +2760,7 @@ private theorem buildAssumed_witness1 (trie : FinalTrie .anon)
       some [witnessCi1] := by
   unfold buildAssumedSingletonCis
   dsimp only [witnessWConst1, witnessStAssumedAndOwned]
-  have hkey : keyOfAddrWith default .empty witnessAddr1 = witnessKey1 := rfl
+  have hkey : keyOfAddrWith default (default : LoadedEnv).modelKeys witnessAddr1 = witnessKey1 := rfl
   rw [hkey, hnone]
   dsimp only
   rw [convertRootSlotCtx_sort_eq _ 0 1 (.succ .zero) rfl rfl]
@@ -2945,28 +2945,27 @@ private theorem inferFinal_witnessThmTy (n : Nat) (ctx : FinalEnv .anon) :
       (.forallE (.sort .zero) (.forallE (.bvar 0) (.bvar 1) BinderMeta.leanAlways)
         BinderMeta.leanAlways : Expr .anon)) 0 = false := rfl
   rw [hblt]; simp only [Bool.false_eq_true, ↓reduceIte]
-  rw [inferFinal_sort, whnfFinal_sort]
-  dsimp only [exprAsSort?]
+  rw [inferFinal_sort]; dsimp only
+  rw [whnfFinal_sort]; dsimp only [exprAsSort?]
   rw [inferForallTeleFinal]
   dsimp only [exprAsForall?]
   have hsub1 : instantiateListClosedFO (.bvar 0) [.fvar 0 (.sort .zero)] 0 =
       (.fvar 0 (.sort .zero) : Expr .anon) := rfl
-  rw [hsub1, inferFinal_fvar _ _ _ _ _ (by omega), whnfFinal_sort]
-  dsimp only [exprAsSort?]
+  rw [hsub1, inferFinal_fvar _ _ _ _ _ (by omega)]; dsimp only
+  rw [whnfFinal_sort]; dsimp only [exprAsSort?]
   rw [inferForallTeleFinal]
   dsimp only [exprAsForall?]
   have hsub2 : instantiateListClosedFO (.bvar 1)
       [.fvar 1 (.fvar 0 (.sort .zero)), .fvar 0 (.sort .zero)] 0 =
       (.fvar 0 (.sort .zero) : Expr .anon) := rfl
-  rw [hsub2, inferFinal_fvar _ _ _ _ _ (by omega), whnfFinal_sort]
-  dsimp only [exprAsSort?]
+  rw [hsub2, inferFinal_fvar _ _ _ _ _ (by omega)]; dsimp only
+  rw [whnfFinal_sort]; dsimp only [exprAsSort?]
   rfl
 
 private theorem inferFinal_witnessThmVal (n : Nat) (ctx : FinalEnv .anon) :
     inferFinal (n + 1 + 1 + 1 + 1) ctx 0 witnessThmVal = .ok witnessThmTy := by
   unfold witnessThmVal
   rw [inferFinal]
-  dsimp only
   have hblt : Nat.blt (clampDepthWithFO 0
       (exprMetaFO (.lam (.sort .zero) (.lam (.bvar 0) (.bvar 0) BinderMeta.leanAlways)
         BinderMeta.leanAlways : Expr .anon)).fvarBound
@@ -2981,8 +2980,8 @@ private theorem inferFinal_witnessThmVal (n : Nat) (ctx : FinalEnv .anon) :
   dsimp only [exprAsLam?]
   simp only [Nat.zero_add]
   have hsub0 : instantiateListClosedFO (.sort .zero) [] 0 = (.sort .zero : Expr .anon) := rfl
-  rw [hsub0, inferFinal_sort, whnfFinal_sort]
-  dsimp only [exprAsSort?, Expr.lamPw]
+  rw [hsub0, inferFinal_sort]; dsimp only
+  rw [whnfFinal_sort]; dsimp only [exprAsSort?, Expr.lamPw]
   have hpw1 : pwEqFO BinderMeta.leanAlways.pw .always = true := rfl
   rw [hpw1]; simp only [↓reduceIte]
   rw [inferLamTeleFinal]
@@ -2990,8 +2989,8 @@ private theorem inferFinal_witnessThmVal (n : Nat) (ctx : FinalEnv .anon) :
   simp only [Nat.zero_add]
   have hsub1 : instantiateListClosedFO (.bvar 0) [.fvar 0 (.sort .zero)] 0 =
       (.fvar 0 (.sort .zero) : Expr .anon) := rfl
-  rw [hsub1, inferFinal_fvar _ _ _ _ _ (by omega), whnfFinal_sort]
-  dsimp only [exprAsSort?, Expr.lamPw]
+  rw [hsub1, inferFinal_fvar _ _ _ _ _ (by omega)]; dsimp only
+  rw [whnfFinal_sort]; dsimp only [exprAsSort?, Expr.lamPw]
   have hsub2 : instantiateListClosedFO (.bvar 0)
       [.fvar 1 (.fvar 0 (.sort .zero)), .fvar 0 (.sort .zero)] 0 =
       (.fvar 1 (.fvar 0 (.sort .zero)) : Expr .anon) := rfl
@@ -3028,7 +3027,7 @@ private theorem checkDecl_witness1_of (f : Nat) (ctx0 : FinalEnv .anon)
     have hlp : exprAllLevelParamsDefinedFO [] (.sort (.succ .zero) : Expr .anon) = true := rfl
     rw [hlp]; simp only [Bool.and_self, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
     rw [inferFinal_sort]; dsimp only
-    rw [ensureSortFinal_sort]; rfl
+    rw [ensureSortFinal_sort]
   rw [hcv]; dsimp only
   have hdv : checkDefnValFinal (f + 15 + 1) true ctx0 0 Env.empty
       ⟨witnessKey1, [], .sort (.succ .zero)⟩ (.sort .zero) .opaque =
@@ -3099,7 +3098,7 @@ private theorem checkDecl_witness2 (f : Nat) :
     have hlp : exprAllLevelParamsDefinedFO [] (.sort (.succ .zero) : Expr .anon) = true := rfl
     rw [hlp]; simp only [Bool.and_self, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
     rw [inferFinal_sort]; dsimp only
-    rw [ensureSortFinal_sort]; rfl
+    rw [ensureSortFinal_sort]
   rw [hcv]; dsimp only
   unfold checkOpaqueValFinal; dsimp only
   have hlb : looseBVarsBoundedFO 0 (.sort .zero : Expr .anon) = true := rfl
@@ -3150,7 +3149,7 @@ private theorem checkDecl_witness3 (f : Nat) :
     have hlp : exprAllLevelParamsDefinedFO [] witnessThmTy = true := rfl
     rw [hlp]; simp only [Bool.and_self, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
     rw [inferFinal_witnessThmTy]; dsimp only
-    rw [ensureSortFinal_sort]; rfl
+    rw [ensureSortFinal_sort]
   rw [hcv]; dsimp only
   unfold checkThmValFinal; dsimp only
   rw [inferFinal_witnessThmTy]; dsimp only
@@ -3202,7 +3201,7 @@ theorem checkDecl_witness4 (f : Nat) :
     have hlp : exprAllLevelParamsDefinedFO [] (.sort (.succ .zero) : Expr .anon) = true := rfl
     rw [hlp]; simp only [Bool.and_self, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
     rw [inferFinal_sort]; dsimp only
-    rw [ensureSortFinal_sort]; rfl
+    rw [ensureSortFinal_sort]
   rw [hcv]; dsimp only
   have hdv : checkDefnValFinal (f + 15 + 1) true ctx1 1 ⟨[witnessCi1]⟩
       ⟨witnessKey4, [], .sort (.succ .zero)⟩ (.const witnessKey1 []) .opaque =
@@ -3464,7 +3463,7 @@ theorem interleavedLeafCoherent_inhabited_assumed_and_owned :
         rcases hor with ⟨_, _, h⟩ | ⟨_, h, _⟩ <;> exact nomatch h)
   have hbatch1 : AssumedBatchCoherent Env.empty ⟨[witnessCi1]⟩ PrimEnable.none [witnessCi1] :=
     assumedBatchCoherent_of_singleton hcoh1
-      ⟨rfl, fun _ _ _ _ => rfl, fun _ _ _ _ h => nomatch h, fun _ h => nomatch h⟩
+      ⟨rfl, fun _ _ _ h => by cases h; rfl, fun _ _ _ _ h => nomatch h, fun _ h => nomatch h⟩
       (fun _ h => nomatch h)
       ⟨by decide, by decide⟩
   constructor
