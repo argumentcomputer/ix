@@ -24,24 +24,68 @@ open Ops
 
 /-! ## Section 1: Program Table & Wrapper Outcome Contracts -/
 
-/-- All 15 underlying boxed-array procedures (`Ops.*`), `Gen.decArr`, `Procs.inc`, and the 12
-tagged-ABI wrapper procedures installed in a LIR program `P`. -/
-structure ArrWrapperOk (P : Program) (w : ArrWrapperFns) (wrapId : Src.ArrOp → Option FunId)
+/-- All adaptive `.packed .w8` / `.packed .w32` / `.boxed` underlying `Ops.*` procedures,
+`Gen.decArr`, `Procs.inc`, widening/promotion/cross-kind helpers, and the 12 tagged-ABI adaptive
+wrapper procedures installed in a LIR program `P`. -/
+structure ArrWrapperOk (P : Program) (t : ArrAdaptiveFns) (wrapId : Src.ArrOp → Option FunId)
     (ll : ListLayout := {}) : Prop where
-  fns : FnsOk P w.ops .boxed
-  dec : P.funcs[w.ops.dec]? = some Gen.decArr
-  size : P.funcs[w.size]? = some Ops.size
-  get : P.funcs[w.get]? = some (Ops.get .boxed)
-  set : P.funcs[w.set]? = some (Ops.set w.ops .boxed)
-  push : P.funcs[w.push]? = some (Ops.push w.ops .boxed)
-  pop : P.funcs[w.pop]? = some (Ops.pop w.ops .boxed)
-  extract : P.funcs[w.extract]? = some (Ops.extract w.ops .boxed)
-  copySlice : P.funcs[w.copySlice]? = some (Ops.copySlice w.ops .boxed)
-  ofList : P.funcs[w.ofList]? = some (Ops.ofList w.ops .boxed)
-  consCell : P.funcs[w.consCell]? = some (Ops.allocCell ListLayout.consCls ll.consHeader)
-  toList : P.funcs[w.toList]? = some (Ops.toList w.ops .boxed w.consCell ll.nilWord)
+  fns : FnsOk P t.boxed.ops .boxed
+  dec : P.funcs[t.boxed.ops.dec]? = some Gen.decArr
+  size : P.funcs[t.boxed.size]? = some Ops.size
+  get : P.funcs[t.boxed.get]? = some (Ops.get .boxed)
+  set : P.funcs[t.boxed.set]? = some (Ops.set t.boxed.ops .boxed)
+  push : P.funcs[t.boxed.push]? = some (Ops.push t.boxed.ops .boxed)
+  pop : P.funcs[t.boxed.pop]? = some (Ops.pop t.boxed.ops .boxed)
+  extract : P.funcs[t.boxed.extract]? = some (Ops.extract t.boxed.ops .boxed)
+  copySlice : P.funcs[t.boxed.copySlice]? = some (Ops.copySlice t.boxed.ops .boxed)
+  ofList : P.funcs[t.boxed.ofList]? = some (Ops.ofList t.boxed.ops .boxed)
+  consCell : P.funcs[t.boxed.consCell]? = some (Ops.allocCell ListLayout.consCls ll.consHeader)
+  toList : P.funcs[t.boxed.toList]? = some (Ops.toList t.boxed.ops .boxed t.boxed.consCell ll.nilWord)
+  u8Fns : FnsOk P t.u8.ops (.packed .w8)
+  u8Dec : t.u8.ops.dec = t.boxed.ops.dec
+  u8Get : P.funcs[t.u8.get]? = some (Ops.get (.packed .w8))
+  u8Set : P.funcs[t.u8.set]? = some (Ops.set t.u8.ops (.packed .w8))
+  u8Push : P.funcs[t.u8.push]? = some (Ops.push t.u8.ops (.packed .w8))
+  u8Pop : P.funcs[t.u8.pop]? = some (Ops.pop t.u8.ops (.packed .w8))
+  u8Extract : P.funcs[t.u8.extract]? = some (Ops.extract t.u8.ops (.packed .w8))
+  u8CopySlice : P.funcs[t.u8.copySlice]? = some (Ops.copySlice t.u8.ops (.packed .w8))
+  u8OfList : P.funcs[t.u8.ofList]? = some (Ops.ofList t.u8.ops (.packed .w8))
+  u8ToList : P.funcs[t.u8.toList]? = some (Ops.toList t.u8.ops (.packed .w8) t.boxed.consCell ll.nilWord)
+  u32Fns : FnsOk P t.u32.ops (.packed .w32)
+  u32Dec : t.u32.ops.dec = t.boxed.ops.dec
+  u32Get : P.funcs[t.u32.get]? = some (Ops.get (.packed .w32))
+  u32Set : P.funcs[t.u32.set]? = some (Ops.set t.u32.ops (.packed .w32))
+  u32Push : P.funcs[t.u32.push]? = some (Ops.push t.u32.ops (.packed .w32))
+  u32Pop : P.funcs[t.u32.pop]? = some (Ops.pop t.u32.ops (.packed .w32))
+  u32Extract : P.funcs[t.u32.extract]? = some (Ops.extract t.u32.ops (.packed .w32))
+  u32CopySlice : P.funcs[t.u32.copySlice]? = some (Ops.copySlice t.u32.ops (.packed .w32))
+  u32OfList : P.funcs[t.u32.ofList]? = some (Ops.ofList t.u32.ops (.packed .w32))
+  u32ToList : P.funcs[t.u32.toList]? = some (Ops.toList t.u32.ops (.packed .w32) t.boxed.consCell ll.nilWord)
+  widenU8ToU32 : P.funcs[t.widenU8ToU32]? = some (widenCopy (.packed .w8) (.packed .w32))
+  widenU8ToBoxed : P.funcs[t.widenU8ToBoxed]? = some (widenCopy (.packed .w8) .boxed)
+  widenU32ToBoxed : P.funcs[t.widenU32ToBoxed]? = some (widenCopy (.packed .w32) .boxed)
+  promoteU8ToU32 : P.funcs[t.promoteU8ToU32]? =
+    some (promote t.u32.ops.alloc t.widenU8ToU32 (.packed .w8) (.packed .w32))
+  promoteU8ToBoxed : P.funcs[t.promoteU8ToBoxed]? =
+    some (promote t.boxed.ops.alloc t.widenU8ToBoxed (.packed .w8) .boxed)
+  promoteU32ToBoxed : P.funcs[t.promoteU32ToBoxed]? =
+    some (promote t.boxed.ops.alloc t.widenU32ToBoxed (.packed .w32) .boxed)
+  copySliceU8U32 : P.funcs[t.copySliceU8U32]? =
+    some (copySliceMixed t.u32.ops t.widenU8ToU32 (.packed .w8) (.packed .w32) (.packed .w32))
+  copySliceU8Boxed : P.funcs[t.copySliceU8Boxed]? =
+    some (copySliceMixed t.boxed.ops t.widenU8ToBoxed (.packed .w8) .boxed .boxed)
+  copySliceU32U8 : P.funcs[t.copySliceU32U8]? =
+    some (copySliceMixed t.u32.ops t.widenU8ToU32 (.packed .w32) (.packed .w8) (.packed .w32))
+  copySliceU32Boxed : P.funcs[t.copySliceU32Boxed]? =
+    some (copySliceMixed t.boxed.ops t.widenU32ToBoxed (.packed .w32) .boxed .boxed)
+  copySliceBoxedU8 : P.funcs[t.copySliceBoxedU8]? =
+    some (copySliceMixed t.boxed.ops t.widenU8ToBoxed .boxed (.packed .w8) .boxed)
+  copySliceBoxedU32 : P.funcs[t.copySliceBoxedU32]? =
+    some (copySliceMixed t.boxed.ops t.widenU32ToBoxed .boxed (.packed .w32) .boxed)
+  extractAny : P.funcs[t.extractAny]? = some (extractAnyProc t)
+  copySliceAny : P.funcs[t.copySliceAny]? = some (copySliceAnyProc t)
   wrapper : ∀ op, supportedArrOp op = true →
-    ∃ fn wf, wrapId op = some fn ∧ arrOpWrapperFunc w ll op = some wf ∧ P.funcs[fn]? = some wf
+    ∃ fn wf, wrapId op = some fn ∧ arrOpWrapperFuncAdaptive t ll op = some wf ∧ P.funcs[fn]? = some wf
 
 /-- Tokens produced as fresh results by `op` (`[res]` for `.fresh _`, `[]` for `.imm`/`.borrowed`). -/
 def arrResTokens (op : Src.ArrOp) (res : RVal) : List RVal :=
@@ -159,7 +203,8 @@ def env5 (a b c d e : Word) : Env :=
 
 /-- From `a.asArr H = some fs` in a `UnifiedAllocatorReady` heap, either `a` is the empty
 array immediate (`fs = []`, `w = 1`, odd), OR `a = .loc l` backed by a live dynamic `ArrCell`
-with `0 < fs.length`, `w = slot.address` (even), and `ListRel (valueWord addresses) fs xs`. -/
+of some supported kind `k` (`SupportedKind k`) with `0 < fs.length`, `w = slot.address` (even),
+and `ListRel (arrElemRel addresses k) fs xs`. -/
 theorem arrCell_of_asArr
     {H : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
@@ -168,7 +213,8 @@ theorem arrCell_of_asArr
     (hc0 : ∀ c, a = .ctor0 c → c.key = .arr → c = Fir.arrInfo 0)
     (hw : valueWord addresses a = some w) (has : a.asArr H = some fs) :
     (a = .ctor0 (Fir.arrInfo 0) ∧ fs = [] ∧ w = 1 ∧ Cond.holds .tnz .w64 w 1 = true) ∨
-    (∃ (l refs cap : Nat) (body : Body) (slot : Slot) (xs : List Word),
+    (∃ (l refs cap : Nat) (k : ElemKind) (body : Body) (slot : Slot) (xs : List Word),
+      SupportedKind k ∧
       a = .loc l ∧
       H.cell? l = some (.live refs .dyn body) ∧
       body.ctor = Fir.arrInfo body.fields.length ∧
@@ -179,8 +225,8 @@ theorem arrCell_of_asArr
       addresses l = some slot.address ∧
       w = slot.address ∧
       Cond.holds .tnz .w64 w 1 = false ∧
-      ArrCell mem slot.address refs slot.cls cap .boxed xs ∧
-      ListRel (fun v u => valueWord addresses v = some u) fs xs) := by
+      ArrCell mem slot.address refs slot.cls cap k xs ∧
+      ListRel (arrElemRel addresses k) fs xs) := by
   cases a with
   | lit _ | erased => simp [RVal.asArr] at has
   | ctor0 c =>
@@ -205,7 +251,7 @@ theorem arrCell_of_asArr
         have hweq : w = slot.address := Option.some.inj (hw.symm.trans ha)
         cases hcell with
         | ctor hne _ _ => exact absurd hctor hne
-        | arr hctorEq hne cap xs hac hrel =>
+        | arr hctorEq hne k hk cap xs hac hrel =>
           have heven : Cond.holds .tnz .w64 slot.address 1 = false := by
             have h0 : slot.address &&& 1 = 0 := by
               apply UInt64.toNat_inj.mp
@@ -213,7 +259,7 @@ theorem arrCell_of_asArr
                 Nat.and_two_pow_sub_one_eq_mod, show (UInt64.toNat 0) = 0 from rfl]
               have hal := hac.shell.aligned; omega
             simp [Cond.holds, X86.Width.truncate, X86.Width.mask, h0]
-          exact Or.inr ⟨l, refs, cap, body, slot, xs, rfl, hcl, hctorEq, rfl, hne,
+          exact Or.inr ⟨l, refs, cap, k, body, slot, xs, hk, rfl, hcl, hctorEq, rfl, hne,
             hsm, hsk, ha, hweq, by rw [hweq]; exact heven, hac, hrel⟩
       · cases has
     · cases has
@@ -1600,8 +1646,8 @@ theorem copySlice_boxed_inc_fails {P : Program} {fn : FunId} {t : Fns}
 either returns a fresh array cell matching `(H₁.alloc .rc (arrBody us)).2` (where `H₁ = incList H us`),
 or halts with `.resource .heap` (saturation or OOM). -/
 theorem UnifiedAllocatorReady.extract_boxed_unified
-    {P : Program} {w : ArrWrapperFns} {wrapId : Src.ArrOp → Option FunId} {ll : ListLayout}
-    (hok : ArrWrapperOk P w wrapId ll)
+    {P : Program} {t : ArrAdaptiveFns} {wrapId : Src.ArrOp → Option FunId} {ll : ListLayout}
+    (hok : ArrWrapperOk P t wrapId ll)
     {H : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
@@ -1616,7 +1662,7 @@ theorem UnifiedAllocatorReady.extract_boxed_unified
     let us := Src.ArraySpec.extractList bodyA.fields start stop
     (∃ (H₁ : Heap) (b : Word) (mem' : Memory) (bump' : Word) (slots' : List Slot) (lists' : Nat → List Word) (charges : Nat),
       Own.Plain.incList H us = some H₁ ∧
-      Returns1 P w.extract (extractEnv slotA.address start stop) mem context charges b mem' ∧
+      Returns1 P t.boxed.extract (extractEnv slotA.address start stop) mem context charges b mem' ∧
       UnifiedAllocatorReady (H₁.alloc .rc (Own.Plain.arrBody us)).2
         (placeAddr addresses H.size b) mem'
         (fun k => external k + refsIn k [.loc H.size])
@@ -1627,7 +1673,7 @@ theorem UnifiedAllocatorReady.extract_boxed_unified
       mem'.writable = mem.writable) ∨
     (∀ rest : List Frame, ∃ c : Nat, ∀ clock : Nat,
       Sem.Reaches (semStep P)
-        (State.mk mem context (Frame.mk w.extract 0 0
+        (State.mk mem context (Frame.mk t.boxed.extract 0 0
           (extractEnv slotA.address start stop) [] :: rest))
         (clock + c) (.resource .heap)) := by
   intro us
@@ -1697,7 +1743,7 @@ theorem UnifiedAllocatorReady.extract_boxed_unified
           simp [Own.Plain.arrBody, hru]; omega
         · have hne' : ¬ RVal.loc H₁.size = RVal.loc k := fun e => by cases e; exact hk rfl
           simp [hk, hne', Own.Plain.arrBody]; omega
-      obtain ⟨slots', hready'⟩ := h1.install_fresh_arr hHok1 hne hstep halloc' hcb hrelUs
+      obtain ⟨slots', hready'⟩ := h1.install_fresh_arr hHok1 (Or.inl rfl) hne hstep halloc' hcb hrelUs
         hvbUs hpost hflUs hbal2
       rw [hsz1] at hready'
       have hHok2 : HeapOk (H₁.alloc .rc (Own.Plain.arrBody us)).2 :=
@@ -1730,8 +1776,8 @@ theorem UnifiedAllocatorReady.extract_boxed_unified
 matches `placeCopy` (increments `us`, allocates `us`, and releases `dst` via `Gen.decArr`),
 handling BOTH unique AND shared `dst`, including nested self-references! -/
 theorem UnifiedAllocatorReady.copySlice_boxed_unified
-    {P : Program} {w : ArrWrapperFns} {wrapId : Src.ArrOp → Option FunId} {ll : ListLayout}
-    (hok : ArrWrapperOk P w wrapId ll)
+    {P : Program} {t : ArrAdaptiveFns} {wrapId : Src.ArrOp → Option FunId} {ll : ListLayout}
+    (hok : ArrWrapperOk P t wrapId ll)
     {H : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
@@ -1753,7 +1799,7 @@ theorem UnifiedAllocatorReady.copySlice_boxed_unified
     (∃ (H₁ H₃ : Heap) (b : Word) (mem' : Memory) (bump' : Word) (slots' : List Slot) (lists' : Nat → List Word) (charges : Nat),
       Own.Plain.incList H us = some H₁ ∧
       dropAll (H₁.alloc .rc (Own.Plain.arrBody us)).2 [.loc lD] = some H₃ ∧
-      Returns1 P w.copySlice (copySliceEnv slotS.address sOff slotD.address dOff len) mem context charges b mem' ∧
+      Returns1 P t.boxed.copySlice (copySliceEnv slotS.address sOff slotD.address dOff len) mem context charges b mem' ∧
       UnifiedAllocatorReady H₃ (placeAddr addresses H.size b) mem'
         (fun k => external k - refsIn k [.loc lD] + refsIn k [.loc H.size])
         context base bump' limit slots' lists' ∧
@@ -1763,7 +1809,7 @@ theorem UnifiedAllocatorReady.copySlice_boxed_unified
       mem'.writable = mem.writable) ∨
     (∀ rest : List Frame, ∃ c : Nat, ∀ clock : Nat,
       Sem.Reaches (semStep P)
-        (State.mk mem context (Frame.mk w.copySlice 0 0
+        (State.mk mem context (Frame.mk t.boxed.copySlice 0 0
           (copySliceEnv slotS.address sOff slotD.address dOff len) [] :: rest))
         (clock + c) (.resource .heap)) := by
   intro us
@@ -1852,7 +1898,7 @@ theorem UnifiedAllocatorReady.copySlice_boxed_unified
           simp [Own.Plain.arrBody, hru]; omega
         · have hne' : ¬ RVal.loc H₁.size = RVal.loc k := fun e => by cases e; exact hk rfl
           simp [hk, hne', Own.Plain.arrBody]; omega
-      obtain ⟨slots2, hready2⟩ := h1.install_fresh_arr hHok1 hneUs hstep halloc' hcb hrelUs
+      obtain ⟨slots2, hready2⟩ := h1.install_fresh_arr hHok1 (Or.inl rfl) hneUs hstep halloc' hcb hrelUs
         hvbUs hpost hflUs hbal2
       -- Now run `decArr_release_unified` on `dst` (`slotD.address = placeAddr addresses H.size b lD`)!
       have hlDLt : lD < H.size := Own.Proof.cell?_some hcD

@@ -331,6 +331,49 @@ theorem matchRotateMasked32_snapsLt {bound : Nat} {a x : SymExpr} {r : Word}
     | none => rw [h1] at hm; exact matchRotateMasked32Pair_snapsLt hm ha.2 ha.1
   · cases hm
 
+theorem stripLowMask_snapsLt {bound : Nat} {k : Word} :
+    ∀ {e : SymExpr}, e.snapsLt bound → (stripLowMask k e).snapsLt bound := by
+  intro e
+  induction e with
+  | bin o w a b iha ihb =>
+      intro ⟨ha, hb⟩
+      have ha' := iha ha
+      have hb' := ihb hb
+      cases w with
+      | w8 | w16 | w32 => simp [stripLowMask, SymExpr.snapsLt, ha, hb]
+      | w64 =>
+          cases o with
+          | add => exact mkAdd64_snapsLt ha' hb'
+          | sub =>
+              cases b with
+              | imm c =>
+                  unfold stripLowMask; split
+                  · exact ha'
+                  · exact mkAdd64_snapsLt ha' trivial
+              | _ => exact ⟨ha', hb'⟩
+          | mul | or | xor =>
+              unfold stripLowMask; dsimp only; split
+              · exact ⟨hb', ha'⟩
+              · exact ⟨ha', hb'⟩
+          | and =>
+              cases b with
+              | imm m =>
+                  unfold stripLowMask; split
+                  · exact ha'
+                  · exact ⟨ha', trivial⟩
+              | _ =>
+                  cases a with
+                  | imm m =>
+                      unfold stripLowMask; split
+                      · exact hb'
+                      · exact ⟨hb', trivial⟩
+                  | _ =>
+                      unfold stripLowMask; dsimp only; split
+                      · exact ⟨hb', ha'⟩
+                      · exact ⟨ha', hb'⟩
+          | shl | shr | sar | rol | ror | udiv | urem => exact ⟨ha, hb⟩
+  | _ => intro he; exact he
+
 theorem mkBinOrdered_snapsLt {bound : Nat} {o : BinOp} {w : Width} {a b : SymExpr}
     (ha : a.snapsLt bound) (hb : b.snapsLt bound) : (mkBinOrdered o w a b).snapsLt bound := by
   unfold mkBinOrdered
@@ -369,9 +412,11 @@ theorem mkBinOrdered_snapsLt {bound : Nat} {o : BinOp} {w : Width} {a b : SymExp
           · exact ha
           · split
             · cases hm : matchRotateMasked32 a with
-              | none => exact ⟨ha, trivial⟩
+              | none => exact ⟨stripLowMask_snapsLt ha, trivial⟩
               | some xr => exact ⟨matchRotateMasked32_snapsLt hm ha, trivial⟩
-            · exact ⟨ha, trivial⟩
+            · split
+              · exact ⟨stripLowMask_snapsLt ha, trivial⟩
+              · exact ⟨ha, trivial⟩
         · split
           · exact ha
           · exact ⟨ha, hb⟩

@@ -489,15 +489,15 @@ def stepSingle (l : Layout) (cold : Bool) (s : Lir.Stmt) (cur : Lir.Label) (next
       { body := #[Lir.Stmt.assign t2 (.load .w64 .zero (ctxAddr Rt.bumpOff)),
           Lir.Stmt.assign t3 (.load .w64 .zero (ctxAddr Rt.limitOff))]
         term := .brOvf .addC t4 (.v t2) (.imm bytes) ⟨cur + 3, []⟩ ⟨cur + 5, []⟩
-        cold }
+        cold := true }
     let b3 : Lir.Block :=
       { body := #[]
         term := .br .ule .w64 (.v t4) (.v t3) ⟨cur + 4, []⟩ ⟨cur + 5, []⟩
-        cold }
+        cold := true }
     let b4 : Lir.Block :=
       { body := #[Lir.Stmt.store .w64 (ctxAddr Rt.bumpOff) (.v t4)]
         term := .jump ⟨pubLbl, [.v t2]⟩
-        cold }
+        cold := true }
     let b5 : Lir.Block :=
       { body := #[]
         term := .fail .heap

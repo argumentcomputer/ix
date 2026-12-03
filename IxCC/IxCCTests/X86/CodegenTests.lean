@@ -83,6 +83,37 @@ private def mixedNearFarProgram : Program :=
         terminator := .ret }
     ] }
 
+/-- A loop with an out-of-line cold slow path placed after the loop exit that
+jumps back to a hot join inside the loop body. DFS back-edge detection must mark
+the true loop header (block 1) and NOT the hot join (block 3) whose only
+lower-index incoming edge is the cold-path return from block 5. -/
+private def coldReturnProgram : Program := {
+  entry := 0
+  blocks := #[
+    -- Block 0 (entry): rax := 0; rcx := 5; fall to block 1
+    { instructions := #[
+        .mov .w64 .rax (.imm 0),
+        .mov .w64 .rcx (.imm 5)
+      ]
+      terminator := .jump 1 },
+    -- Block 1 (true loop header): if rcx == 0 goto exit (4) else fall to body (2)
+    { instructions := #[]
+      terminator := .branch { mn := .cmp, w := .w64, form := .MI8 } [.reg .rcx, .imm 0] .eq 4 2 .fall },
+    -- Block 2 (hot guard): if rcx == 1 goto cold slow path (5) else fall to join (3)
+    { instructions := #[.alu .add .w64 .rax (.imm 1)]
+      terminator := .branch { mn := .cmp, w := .w64, form := .MI8 } [.reg .rcx, .imm 1] .eq 5 3 .fall },
+    -- Block 3 (hot join — NOT a loop header!): rcx -= 1; back-edge to block 1
+    { instructions := #[.alu .sub .w64 .rcx (.imm 1)]
+      terminator := .jump 1 },
+    -- Block 4 (exit): ret
+    { instructions := #[]
+      terminator := .ret },
+    -- Block 5 (cold slow path placed after exit): rax += 10; return to hot join (3)
+    { instructions := #[.alu .add .w64 .rax (.imm 10)]
+      terminator := .jump 3 }
+  ]
+}
+
 private def sentinel : Word := 0xff00
 private def textBase : Word := 0x100000
 
@@ -369,6 +400,30 @@ def runTests : IO Unit := do
   need (!(mfPlan.at 0).jccShort) "mixedNearFar block 0 far jcc must stay rel32"
   need ((mfPlan.at 1).jccShort && (mfPlan.at 1).jmpShort) "mixedNearFar block 1 near branch must relax to rel8"
   need ((mfPlan.at 2).jmpShort) "mixedNearFar block 2 near jump must relax to rel8"
+
+  -- 5b. DFS natural loop headers: cold-path return edge (`5 -> 3`) must NOT falsely align join block 3
+  let crLoops := loopHeaderFlags coldReturnProgram
+  need (crLoops[1]! == true) "coldReturnProgram block 1 (true loop header) must be marked as loop header"
+  need (crLoops[3]! == false) "coldReturnProgram block 3 (cold-return join) must NOT be marked as loop header"
+  need (crLoops[0]! == false && crLoops[2]! == false && crLoops[4]! == false && crLoops[5]! == false)
+    "coldReturnProgram non-header blocks must not be marked as loop headers"
+  let crOpts : LayoutOpts := { relaxShort := true, alignLoops := true, alignBytes := 16 }
+  let crPlan := planForProgram coldReturnProgram crOpts
+  let crPlanK := planForProgramK coldReturnProgram crOpts
+  need (crPlan == crPlanK) "coldReturnProgram: planForProgram differs from planForProgramK"
+  need ((crPlan.at 3).padBefore == 0) "coldReturnProgram: cold-return join block 3 must have zero alignment pad"
+  let crChecked ← match coldReturnProgram.check with
+    | .ok c => pure c
+    | .error e => throw (IO.userError s!"CodegenTests: coldReturnProgram check failed: {repr e}")
+  let crCert ← match StreamCompact.encodeWith crChecked crPlan with
+    | .ok c => pure c
+    | .error e => throw (IO.userError s!"CodegenTests: coldReturnProgram encodeWith failed: {repr e}")
+  need (StreamCompact.checkWithIndexed coldReturnProgram crPlan crCert.output)
+    "coldReturnProgram: StreamCompact.checkWithIndexed failed"
+  need (StreamCompact.checkWithK coldReturnProgram crPlan crCert.output)
+    "coldReturnProgram: StreamCompact.checkWithK failed"
+  need (crCert.output.blockOffsets[1]! % 16 == 0)
+    s!"coldReturnProgram: loop header block 1 offset {crCert.output.blockOffsets[1]!} not 16B aligned"
 
   -- 6. K1 benchmark fixtures (fib, ackermann, tak): rel8 savings, 16B alignment & certification
   for name in ["fib", "ackermann", "tak"] do

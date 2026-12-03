@@ -90,18 +90,18 @@ def siteExtra : ArrSite → Nat
   | .dec .. => 5
   | .arrEmpty .. => 0
   | .arrSize .. => 2
-  | .arrGet .. => 4
-  | .arrSet .. => 7
-  | .arrPush .. => 5
+  | .arrGet .. => 8
+  | .arrSet .. => 15
+  | .arrPush .. => 15
 
 def siteTemps : ArrSite → Nat
   | .inc .. => 2
   | .dec .. => 2
   | .arrEmpty .. => 1
   | .arrSize .. => 3
-  | .arrGet .. => 3
-  | .arrSet .. => 6
-  | .arrPush .. => 6
+  | .arrGet .. => 10
+  | .arrSet .. => 13
+  | .arrPush .. => 19
 
 def stmtExtra (l : Layout) (s : Lir.Stmt) : Nat :=
   match classify l s with
@@ -133,8 +133,11 @@ def newLabel (l : Layout) (F : Lir.Func) (i : Nat) : Nat :=
 
 /-! ## Expanding a single statement and block -/
 
+def elemAddrK (k : Rt.Rc.Array.ElemKind) (arr idx : Lir.VReg) : Lir.Addr :=
+  { base := some (.v arr), index := some (idx, k.scale), disp := 24 }
+
 def elemAddr (arr idx : Lir.VReg) : Lir.Addr :=
-  { base := some (.v arr), index := some (idx, .eight), disp := 24 }
+  elemAddrK .boxed arr idx
 
 /-- Expand one statement into emitted closed blocks plus updated open-block state
 `(prefixBlocks, cur', nextTmp', params', acc')`. -/
@@ -220,9 +223,16 @@ def stepSingle (l : Layout) (cold : Bool) (s : Lir.Stmt) (cur : Lir.Label) (next
   | some (.arrGet dst arr idx) =>
     let t0 := nextTmp
     let t1 := nextTmp + 1
-    let t2 := nextTmp + 2
-    let trapLbl := cur + 3
-    let joinLbl := cur + 4
+    let tTag := nextTmp + 2
+    let tU8 := nextTmp + 3
+    let tU8Sh := nextTmp + 4
+    let tU8Ret := nextTmp + 5
+    let tU32 := nextTmp + 6
+    let tU32Sh := nextTmp + 7
+    let tU32Ret := nextTmp + 8
+    let tBox := nextTmp + 9
+    let trapLbl := cur + 7
+    let joinLbl := cur + 8
     let b0 : Lir.Block :=
       { params, body := (Lir.Stmt.assign t0 (.bin .shr .w64 idx (.imm 1)) :: acc).reverse.toArray
         term := .br .tnz .w64 (.v arr) (.imm 1) ⟨trapLbl, []⟩ ⟨cur + 1, []⟩
@@ -232,25 +242,54 @@ def stepSingle (l : Layout) (cold : Bool) (s : Lir.Stmt) (cur : Lir.Label) (next
         term := .br .ult .w64 (.v t0) (.v t1) ⟨cur + 2, []⟩ ⟨trapLbl, []⟩
         cold }
     let b2 : Lir.Block :=
-      { body := #[Lir.Stmt.assign t2 (.load .w64 .zero (elemAddr arr t0))]
-        term := .jump ⟨joinLbl, [.v t2]⟩
+      { body := #[Lir.Stmt.assign tTag (.load .w16 .zero (cellAddr arr 2))]
+        term := .br .eq .w64 (.v tTag) (.imm Rt.Rc.Array.tagU8Word) ⟨cur + 3, []⟩ ⟨cur + 4, []⟩
         cold }
     let b3 : Lir.Block :=
+      { body := #[
+          Lir.Stmt.assign tU8 (.load .w8 .zero (elemAddrK (.packed .w8) arr t0)),
+          Lir.Stmt.assign tU8Sh (.bin .shl .w64 (.v tU8) (.imm 1)),
+          Lir.Stmt.assign tU8Ret (.bin .or .w64 (.v tU8Sh) (.imm 1))]
+        term := .jump ⟨joinLbl, [.v tU8Ret]⟩
+        cold }
+    let b4 : Lir.Block :=
+      { body := #[]
+        term := .br .eq .w64 (.v tTag) (.imm Rt.Rc.Array.tagU32Word) ⟨cur + 5, []⟩ ⟨cur + 6, []⟩
+        cold }
+    let b5 : Lir.Block :=
+      { body := #[
+          Lir.Stmt.assign tU32 (.load .w32 .zero (elemAddrK (.packed .w32) arr t0)),
+          Lir.Stmt.assign tU32Sh (.bin .shl .w64 (.v tU32) (.imm 1)),
+          Lir.Stmt.assign tU32Ret (.bin .or .w64 (.v tU32Sh) (.imm 1))]
+        term := .jump ⟨joinLbl, [.v tU32Ret]⟩
+        cold }
+    let b6 : Lir.Block :=
+      { body := #[Lir.Stmt.assign tBox (.load .w64 .zero (elemAddr arr t0))]
+        term := .jump ⟨joinLbl, [.v tBox]⟩
+        cold }
+    let b7 : Lir.Block :=
       { body := #[]
         term := .trap
         cold := true }
-    ([b0, b1, b2, b3], joinLbl, nextTmp + 3, [dst], [])
+    ([b0, b1, b2, b3, b4, b5, b6, b7], joinLbl, nextTmp + 10, [dst], [])
   | some (.arrSet dst arr idx val) =>
     let t0 := nextTmp
     let tVal := nextTmp + 1
     let t1 := nextTmp + 2
-    let t2 := nextTmp + 3
-    let tOld := nextTmp + 4
-    let tRes := nextTmp + 5
-    let decLbl := cur + 4
-    let slowLbl := cur + 5
-    let trapLbl := cur + 6
-    let joinLbl := cur + 7
+    let tTag := nextTmp + 3
+    let tChk8 := nextTmp + 4
+    let tRc8 := nextTmp + 5
+    let tRaw8 := nextTmp + 6
+    let tChk32 := nextTmp + 7
+    let tRc32 := nextTmp + 8
+    let tRaw32 := nextTmp + 9
+    let tRcBox := nextTmp + 10
+    let tOld := nextTmp + 11
+    let tRes := nextTmp + 12
+    let decLbl := cur + 12
+    let slowLbl := cur + 13
+    let trapLbl := cur + 14
+    let joinLbl := cur + 15
     let b0 : Lir.Block :=
       { params
         body := (Lir.Stmt.assign tVal (.arg val) ::
@@ -262,65 +301,166 @@ def stepSingle (l : Layout) (cold : Bool) (s : Lir.Stmt) (cur : Lir.Label) (next
         term := .br .ult .w64 (.v t0) (.v t1) ⟨cur + 2, []⟩ ⟨trapLbl, []⟩
         cold }
     let b2 : Lir.Block :=
-      { body := #[Lir.Stmt.assign t2 (.load .w32 .zero (cellAddr arr 4))]
-        term := .br .eq .w32 (.v t2) (.imm 0) ⟨cur + 3, []⟩ ⟨slowLbl, []⟩
+      { body := #[Lir.Stmt.assign tTag (.load .w16 .zero (cellAddr arr 2))]
+        term := .br .eq .w64 (.v tTag) (.imm Rt.Rc.Array.tagU8Word) ⟨cur + 3, []⟩ ⟨cur + 6, []⟩
         cold }
     let b3 : Lir.Block :=
+      { body := #[Lir.Stmt.assign tChk8 (.bin .and .w64 (.v tVal) (.imm Rt.Rc.Array.maskNotU8))]
+        term := .br .eq .w64 (.v tChk8) (.imm 1) ⟨cur + 4, []⟩ ⟨slowLbl, []⟩
+        cold }
+    let b4 : Lir.Block :=
+      { body := #[Lir.Stmt.assign tRc8 (.load .w32 .zero (cellAddr arr 4))]
+        term := .br .eq .w32 (.v tRc8) (.imm 0) ⟨cur + 5, []⟩ ⟨slowLbl, []⟩
+        cold }
+    let b5 : Lir.Block :=
+      { body := #[
+          Lir.Stmt.assign tRaw8 (.bin .shr .w64 (.v tVal) (.imm 1)),
+          Lir.Stmt.store .w8 (elemAddrK (.packed .w8) arr t0) (.v tRaw8)]
+        term := .jump ⟨joinLbl, [.v arr]⟩
+        cold }
+    let b6 : Lir.Block :=
+      { body := #[]
+        term := .br .eq .w64 (.v tTag) (.imm Rt.Rc.Array.tagU32Word) ⟨cur + 7, []⟩ ⟨cur + 10, []⟩
+        cold }
+    let b7 : Lir.Block :=
+      { body := #[Lir.Stmt.assign tChk32 (.bin .and .w64 (.v tVal) (.imm Rt.Rc.Array.maskNotU32))]
+        term := .br .eq .w64 (.v tChk32) (.imm 1) ⟨cur + 8, []⟩ ⟨slowLbl, []⟩
+        cold }
+    let b8 : Lir.Block :=
+      { body := #[Lir.Stmt.assign tRc32 (.load .w32 .zero (cellAddr arr 4))]
+        term := .br .eq .w32 (.v tRc32) (.imm 0) ⟨cur + 9, []⟩ ⟨slowLbl, []⟩
+        cold }
+    let b9 : Lir.Block :=
+      { body := #[
+          Lir.Stmt.assign tRaw32 (.bin .shr .w64 (.v tVal) (.imm 1)),
+          Lir.Stmt.store .w32 (elemAddrK (.packed .w32) arr t0) (.v tRaw32)]
+        term := .jump ⟨joinLbl, [.v arr]⟩
+        cold }
+    let b10 : Lir.Block :=
+      { body := #[Lir.Stmt.assign tRcBox (.load .w32 .zero (cellAddr arr 4))]
+        term := .br .eq .w32 (.v tRcBox) (.imm 0) ⟨cur + 11, []⟩ ⟨slowLbl, []⟩
+        cold }
+    let b11 : Lir.Block :=
       { body := #[
           Lir.Stmt.assign tOld (.load .w64 .zero (elemAddr arr t0)),
           Lir.Stmt.store .w64 (elemAddr arr t0) (.v tVal)]
         term := .br .tnz .w64 (.v tOld) (.imm 1) ⟨joinLbl, [.v arr]⟩ ⟨decLbl, []⟩
         cold }
-    let b4 : Lir.Block :=
+    let b12 : Lir.Block :=
       { body := #[Lir.Stmt.call [] l.decProc [.v tOld]]
         term := .jump ⟨joinLbl, [.v arr]⟩
         cold := true }
-    let b5 : Lir.Block :=
+    let b13 : Lir.Block :=
       { body := #[Lir.Stmt.call [tRes] (arrOpWrapperId l 4) [.v arr, idx, .v tVal]]
         term := .jump ⟨joinLbl, [.v tRes]⟩
         cold := true }
-    let b6 : Lir.Block :=
+    let b14 : Lir.Block :=
       { body := #[]
         term := .trap
         cold := true }
-    ([b0, b1, b2, b3, b4, b5, b6], joinLbl, nextTmp + 6, [dst], [])
+    ([b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12, b13, b14], joinLbl, nextTmp + 13, [dst], [])
   | some (.arrPush dst arr val) =>
     let tVal := nextTmp
-    let tSz := nextTmp + 1
-    let tCap := nextTmp + 2
-    let tRc := nextTmp + 3
-    let tNewSz := nextTmp + 4
-    let tRes := nextTmp + 5
-    let slowLbl := cur + 4
-    let joinLbl := cur + 5
+    let tTag := nextTmp + 1
+    let tChk8 := nextTmp + 2
+    let tSz8 := nextTmp + 3
+    let tCap8 := nextTmp + 4
+    let tRc8 := nextTmp + 5
+    let tRaw8 := nextTmp + 6
+    let tNewSz8 := nextTmp + 7
+    let tChk32 := nextTmp + 8
+    let tSz32 := nextTmp + 9
+    let tCap32 := nextTmp + 10
+    let tRc32 := nextTmp + 11
+    let tRaw32 := nextTmp + 12
+    let tNewSz32 := nextTmp + 13
+    let tSzBox := nextTmp + 14
+    let tCapBox := nextTmp + 15
+    let tRcBox := nextTmp + 16
+    let slowLbl := cur + 14
+    let joinLbl := cur + 15
     let b0 : Lir.Block :=
       { params
         body := (Lir.Stmt.assign tVal (.arg val) :: acc).reverse.toArray
         term := .br .tnz .w64 (.v arr) (.imm 1) ⟨slowLbl, []⟩ ⟨cur + 1, []⟩
         cold }
     let b1 : Lir.Block :=
-      { body := #[
-          Lir.Stmt.assign tSz (.load .w64 .zero (cellAddr arr 8)),
-          Lir.Stmt.assign tCap (.load .w64 .zero (cellAddr arr 16)),
-          Lir.Stmt.assign tRc (.load .w32 .zero (cellAddr arr 4))]
-        term := .br .eq .w32 (.v tRc) (.imm 0) ⟨cur + 2, []⟩ ⟨slowLbl, []⟩
+      { body := #[Lir.Stmt.assign tTag (.load .w16 .zero (cellAddr arr 2))]
+        term := .br .eq .w64 (.v tTag) (.imm Rt.Rc.Array.tagU8Word) ⟨cur + 2, []⟩ ⟨cur + 6, []⟩
         cold }
     let b2 : Lir.Block :=
-      { body := #[]
-        term := .br .ult .w64 (.v tSz) (.v tCap) ⟨cur + 3, []⟩ ⟨slowLbl, []⟩
+      { body := #[Lir.Stmt.assign tChk8 (.bin .and .w64 (.v tVal) (.imm Rt.Rc.Array.maskNotU8))]
+        term := .br .eq .w64 (.v tChk8) (.imm 1) ⟨cur + 3, []⟩ ⟨slowLbl, []⟩
         cold }
     let b3 : Lir.Block :=
       { body := #[
-          Lir.Stmt.store .w64 (elemAddr arr tSz) (.v tVal),
-          Lir.Stmt.assign tNewSz (.bin .add .w64 (.v tSz) (.imm 1)),
-          Lir.Stmt.store .w64 (cellAddr arr 8) (.v tNewSz)]
-        term := .jump ⟨joinLbl, [.v arr]⟩
+          Lir.Stmt.assign tSz8 (.load .w64 .zero (cellAddr arr 8)),
+          Lir.Stmt.assign tCap8 (.load .w64 .zero (cellAddr arr 16)),
+          Lir.Stmt.assign tRc8 (.load .w32 .zero (cellAddr arr 4))]
+        term := .br .eq .w32 (.v tRc8) (.imm 0) ⟨cur + 4, []⟩ ⟨slowLbl, []⟩
         cold }
     let b4 : Lir.Block :=
-      { body := #[Lir.Stmt.call [tRes] (arrOpWrapperId l 5) [.v arr, .v tVal]]
-        term := .jump ⟨joinLbl, [.v tRes]⟩
+      { body := #[]
+        term := .br .ult .w64 (.v tSz8) (.v tCap8) ⟨cur + 5, []⟩ ⟨slowLbl, []⟩
+        cold }
+    let b5 : Lir.Block :=
+      { body := #[
+          Lir.Stmt.assign tRaw8 (.bin .shr .w64 (.v tVal) (.imm 1)),
+          Lir.Stmt.store .w8 (elemAddrK (.packed .w8) arr tSz8) (.v tRaw8),
+          Lir.Stmt.assign tNewSz8 (.bin .add .w64 (.v tSz8) (.imm 1)),
+          Lir.Stmt.store .w64 (cellAddr arr 8) (.v tNewSz8)]
+        term := .jump ⟨joinLbl, [.v arr]⟩
+        cold }
+    let b6 : Lir.Block :=
+      { body := #[]
+        term := .br .eq .w64 (.v tTag) (.imm Rt.Rc.Array.tagU32Word) ⟨cur + 7, []⟩ ⟨cur + 11, []⟩
+        cold }
+    let b7 : Lir.Block :=
+      { body := #[Lir.Stmt.assign tChk32 (.bin .and .w64 (.v tVal) (.imm Rt.Rc.Array.maskNotU32))]
+        term := .br .eq .w64 (.v tChk32) (.imm 1) ⟨cur + 8, []⟩ ⟨slowLbl, []⟩
+        cold }
+    let b8 : Lir.Block :=
+      { body := #[
+          Lir.Stmt.assign tSz32 (.load .w64 .zero (cellAddr arr 8)),
+          Lir.Stmt.assign tCap32 (.load .w64 .zero (cellAddr arr 16)),
+          Lir.Stmt.assign tRc32 (.load .w32 .zero (cellAddr arr 4))]
+        term := .br .eq .w32 (.v tRc32) (.imm 0) ⟨cur + 9, []⟩ ⟨slowLbl, []⟩
+        cold }
+    let b9 : Lir.Block :=
+      { body := #[]
+        term := .br .ult .w64 (.v tSz32) (.v tCap32) ⟨cur + 10, []⟩ ⟨slowLbl, []⟩
+        cold }
+    let b10 : Lir.Block :=
+      { body := #[
+          Lir.Stmt.assign tRaw32 (.bin .shr .w64 (.v tVal) (.imm 1)),
+          Lir.Stmt.store .w32 (elemAddrK (.packed .w32) arr tSz32) (.v tRaw32),
+          Lir.Stmt.assign tNewSz32 (.bin .add .w64 (.v tSz32) (.imm 1)),
+          Lir.Stmt.store .w64 (cellAddr arr 8) (.v tNewSz32)]
+        term := .jump ⟨joinLbl, [.v arr]⟩
+        cold }
+    let b11 : Lir.Block :=
+      { body := #[
+          Lir.Stmt.assign tSzBox (.load .w64 .zero (cellAddr arr 8)),
+          Lir.Stmt.assign tCapBox (.load .w64 .zero (cellAddr arr 16)),
+          Lir.Stmt.assign tRcBox (.load .w32 .zero (cellAddr arr 4))]
+        term := .br .eq .w32 (.v tRcBox) (.imm 0) ⟨cur + 12, []⟩ ⟨slowLbl, []⟩
+        cold }
+    let b12 : Lir.Block :=
+      { body := #[]
+        term := .br .ult .w64 (.v tSzBox) (.v tCapBox) ⟨cur + 13, []⟩ ⟨slowLbl, []⟩
+        cold }
+    let b13 : Lir.Block :=
+      { body := #[
+          Lir.Stmt.store .w64 (elemAddr arr tSzBox) (.v tVal),
+          Lir.Stmt.assign (nextTmp + 17) (.bin .add .w64 (.v tSzBox) (.imm 1)),
+          Lir.Stmt.store .w64 (cellAddr arr 8) (.v (nextTmp + 17))]
+        term := .jump ⟨joinLbl, [.v arr]⟩
+        cold }
+    let b14 : Lir.Block :=
+      { body := #[Lir.Stmt.call [nextTmp + 18] (arrOpWrapperId l 5) [.v arr, .v tVal]]
+        term := .jump ⟨joinLbl, [.v (nextTmp + 18)]⟩
         cold := true }
-    ([b0, b1, b2, b3, b4], joinLbl, nextTmp + 6, [dst], [])
+    ([b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12, b13, b14], joinLbl, nextTmp + 19, [dst], [])
 
 def expandStmts (l : Layout) (rel : Lir.Label → Lir.Label) (term : Lir.Term) (cold : Bool)
     (stmts : List Lir.Stmt) (cur : Lir.Label) (nextTmp : Lir.VReg) (params : List Lir.VReg)

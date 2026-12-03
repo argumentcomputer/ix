@@ -1007,6 +1007,100 @@ private def optBlock (or1Set : Src.NatSet) (sc : GvnScope) (fresh : VReg) (blk :
                  [(ok.target, [], ok.args), (ovf.target, [], ovf.args)], fresh1)
   | t => ({ blk with body := body1.toArray, term := t }, sc1, [], fresh1)
 
+/-- Discover inductive paired counter-sum invariants `(p_i + p_j == S, p_i ≤ S, p_j ≤ S)` at
+loop headers where two block parameters are initialized to constants `(ci, cj)` (`ci + cj = S < 2^63`)
+on all preheader edges and updated by opposing steps `(-d, +d)` on all back-edges. -/
+private def inferBlockSumInvs (F : Func) : Array (List PFact) :=
+  let n := F.blocks.size
+  if n == 0 then #[]
+  else
+    -- Collect simple single-def arithmetic steps `v ↦ (base, signedDelta)` for `add`/`sub`/`brOvf addC`.
+    let stepOf : Src.NatMap (VReg × Int) :=
+      F.blocks.foldl (init := .leaf) fun acc blk =>
+        let acc1 := blk.body.foldl (init := acc) fun m st =>
+          match st with
+          | .assign x (.bin .add .w64 (.v base) (.imm k))
+          | .assign x (.bin .add .w64 (.imm k) (.v base)) =>
+              if k.toNat < 2 ^ 62 then m.insert x (base, Int.ofNat k.toNat)
+              else if (0 - k).toNat < 2 ^ 62 then m.insert x (base, -(Int.ofNat (0 - k).toNat))
+              else m
+          | .assign x (.bin .sub .w64 (.v base) (.imm k)) =>
+              if k.toNat < 2 ^ 62 then m.insert x (base, -(Int.ofNat k.toNat)) else m
+          | .limb r1 _ (.addCarry64 (.v base) (.imm k) (.imm 0))
+          | .limb r1 _ (.addCarry64 (.imm k) (.v base) (.imm 0)) =>
+              if k.toNat < 2 ^ 62 then m.insert r1 (base, Int.ofNat k.toNat) else m
+          | _ => m
+        match blk.term with
+        | .brOvf .addC x (.v base) (.imm k) _ _
+        | .brOvf .addC x (.imm k) (.v base) _ _ =>
+            if k.toNat < 2 ^ 62 then acc1.insert x (base, Int.ofNat k.toNat) else acc1
+        | .brOvf .subB x (.v base) (.imm k) _ _ =>
+            if k.toNat < 2 ^ 62 then acc1.insert x (base, -(Int.ofNat k.toNat)) else acc1
+        | _ => acc1
+    let stepDelta (p : VReg) : Arg → Option Int
+      | .v x =>
+          match stepOf.get? x with
+          | some (base, d) => if base == p then some d else none
+          | none => none
+      | _ => none
+    -- Gather incoming edges per target block `(src, args)`
+    let inEdges : Array (List (Label × List Arg)) :=
+      (List.range n).foldl (init := Array.replicate n []) fun acc u =>
+        match F.blocks[u]? with
+        | none => acc
+        | some blk =>
+            blk.term.edges.foldl (fun a e =>
+              if e.target < n then a.set! e.target ((u, e.args) :: a[e.target]!) else a) acc
+    (List.range n).toArray.map fun h =>
+      match F.blocks[h]? with
+      | none => []
+      | some hBlk =>
+          let ps := hBlk.params
+          if ps.length < 2 || ps.length > 8 then []
+          else
+            let es := inEdges[h]!
+            let pre := es.filter fun (u, args) => u < h && args.length == ps.length
+            let backs := es.filter fun (u, args) => u ≥ h && args.length == ps.length
+            if pre.isEmpty || backs.isEmpty then []
+            else
+              let pairs := (List.range ps.length).flatMap fun i =>
+                ((List.range ps.length).filter (i < ·)).map fun j => (i, j)
+              pairs.flatMap fun (i, j) =>
+                let pi := ps[i]!
+                let pj := ps[j]!
+                let preSum? : Option Word :=
+                  match pre with
+                  | [] => none
+                  | (_, a0) :: rest =>
+                      match a0[i]?, a0[j]? with
+                      | some (.imm ci), some (.imm cj) =>
+                          if ci.toNat + cj.toNat < 2 ^ 63 then
+                            let s := ci + cj
+                            let allOk := rest.all fun (_, ak) =>
+                              match ak[i]?, ak[j]? with
+                              | some (.imm ci'), some (.imm cj') =>
+                                  ci'.toNat + cj'.toNat == s.toNat
+                              | _, _ => false
+                            if allOk then some s else none
+                          else none
+                      | _, _ => none
+                match preSum? with
+                | none => []
+                | some sW =>
+                    let backsOk := backs.all fun (_, bk) =>
+                      match bk[i]?, bk[j]? with
+                      | some ai, some aj =>
+                          match stepDelta pi ai, stepDelta pj aj with
+                          | some di, some dj => di != 0 && di + dj == 0
+                          | _, _ => false
+                      | _, _ => false
+                    if backsOk then
+                      let pSum := mkAdd64 (.reg pi) (.reg pj)
+                      [ { cond := .eq, width := .w64, lhs := pSum, rhs := .imm sW, result := true },
+                        { cond := .ule, width := .w64, lhs := .reg pi, rhs := .imm sW, result := true },
+                        { cond := .ule, width := .w64, lhs := .reg pj, rhs := .imm sW, result := true } ]
+                    else []
+
 /-- Dominator-tree preorder GVN + algebraic simplification + div strength reduction +
 branch/brOvf folding + store-to-load forwarding + load CSE. -/
 def gvnPassFunc (F : Func) : Func :=
@@ -1018,6 +1112,7 @@ def gvnPassFunc (F : Func) : Func :=
     let fresh0 := nextFreshVReg F
     let or1Set := or1OnlyUses F
     let blockParities := inferBlockParities F
+    let blockSumInvs := inferBlockSumInvs F
     let rec dfs (fuel : Nat) (b : Label) (sc : GvnScope) (bs : Array Block) (fresh : VReg) :
         Array Block × VReg :=
       match fuel with
@@ -1026,7 +1121,7 @@ def gvnPassFunc (F : Func) : Func :=
           match bs[b]? with
           | none => (bs, fresh)
           | some blk =>
-              let extraP := blockParities[b]?.getD []
+              let extraP := (blockSumInvs[b]?.getD []) ++ (blockParities[b]?.getD [])
               let scIn := if extraP.isEmpty then sc else { sc with facts := extraP ++ sc.facts }
               let (blk', sc1, edgeInfos, fresh1) := optBlock or1Set scIn fresh blk
               let bs1 := bs.set! b blk'
@@ -1228,9 +1323,78 @@ def fuseMulAddCarryFunc (F : Func) : Func :=
   let uses := countUses F
   { F with blocks := F.blocks.map fun blk => { blk with body := (fuseMulAddCarryStmts uses blk.body.toList).toArray } }
 
-/-- Combined GVN + DSE + DCE + `mulAddCarry64` fusion + unreachable-block pruning pass on one function. -/
+/-- Backward demanded low-bit mask elimination: drops redundant `x := a & m` (where
+`m = 2^n - 1`) when every use of `x` flows exclusively through `.w64` modular operations
+(`+`, `-`, `*`, `&`, `|`, `^`) into an outer low-bit mask `k` with `(k &&& m) == k`.
+Validated fail-closed by `Check.lean` via `Sym.stripLowMask`. -/
+def elimRedundantMasksFunc (F : Func) : Func :=
+  let fullMask : Word := 0xffffffffffffffff
+  let joinMask (cur : Option Word) (m : Word) : Word :=
+    match cur with
+    | none => m
+    | some c => c ||| m
+  let markArg (dm : Src.NatMap Word) (a : Arg) (m : Word) : Src.NatMap Word :=
+    match a with
+    | .v r => dm.insert r (joinMask (dm.get? r) m)
+    | .imm _ => dm
+  let markAll (dm : Src.NatMap Word) (vs : List VReg) : Src.NatMap Word :=
+    vs.foldl (fun acc r => acc.insert r fullMask) dm
+  let isModOp : BinOp → Bool
+    | .add | .sub | .mul | .and | .or | .xor => true
+    | _ => false
+  let stepOnce (dm0 : Src.NatMap Word) : Src.NatMap Word :=
+    F.blocks.foldl (init := dm0) fun acc blk =>
+      let accT := markAll (markAll acc blk.term.uses) blk.term.edgeUses
+      blk.body.toList.reverse.foldl (init := accT) fun dm st =>
+        match st with
+        | .assign x r =>
+            let dx := dm.getD x 0
+            match r with
+            | .arg a =>
+                if dx == 0 then dm else markArg dm a dx
+            | .bin .and .w64 (.v a) (.imm k)
+            | .bin .and .w64 (.imm k) (.v a) =>
+                if (lowMaskExp k).isSome then
+                  let need := if dx == 0 then 0 else dx &&& k
+                  if need == 0 then dm else markArg dm (.v a) need
+                else
+                  markAll dm r.uses
+            | .bin o .w64 a b =>
+                if isModOp o && (dx == 0 || (lowMaskExp dx).isSome) then
+                  if dx == 0 then dm else markArg (markArg dm a dx) b dx
+                else
+                  markAll dm r.uses
+            | _ => markAll dm r.uses
+        | .limb _ _ _ | .store .. | .call .. => markAll dm st.uses
+  let rec fix (fuel : Nat) (dm : Src.NatMap Word) : Src.NatMap Word :=
+    match fuel with
+    | 0 => dm
+    | fuel' + 1 =>
+        let dm' := stepOnce dm
+        if dm'.toList == dm.toList then dm else fix fuel' dm'
+  let demanded := fix 8 .leaf
+  let rewriteStmt : Stmt → Stmt
+    | .assign x (.bin .and .w64 (.v a) (.imm m)) =>
+        if (lowMaskExp m).isSome then
+          let dx := demanded.getD x fullMask
+          if dx != 0 && (lowMaskExp dx).isSome && (dx &&& m) == dx then
+            .assign x (.arg (.v a))
+          else .assign x (.bin .and .w64 (.v a) (.imm m))
+        else .assign x (.bin .and .w64 (.v a) (.imm m))
+    | .assign x (.bin .and .w64 (.imm m) (.v a)) =>
+        if (lowMaskExp m).isSome then
+          let dx := demanded.getD x fullMask
+          if dx != 0 && (lowMaskExp dx).isSome && (dx &&& m) == dx then
+            .assign x (.arg (.v a))
+          else .assign x (.bin .and .w64 (.imm m) (.v a))
+        else .assign x (.bin .and .w64 (.imm m) (.v a))
+    | s => s
+  { F with blocks := F.blocks.map fun blk => { blk with body := blk.body.map rewriteStmt } }
+
+/-- Combined mask-narrowing + GVN + DSE + DCE + `mulAddCarry64` fusion + unreachable-block pruning pass on one function. -/
 def gvnFunc (F : Func) : Func :=
-  let F1 := gvnPassFunc F
+  let F0 := elimRedundantMasksFunc F
+  let F1 := gvnPassFunc F0
   let F2 := pruneUnreachable F1
   let F3 := dseFunc F2
   let F4 := dceFunc F3

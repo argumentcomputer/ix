@@ -1253,6 +1253,74 @@ def run (logs : System.FilePath) : IO Nat := do
   total := total + n9a + n9o + n9b + n9d + 4
   IO.println s!"PASS RcLowerTest 9/9: ArrayInline fast paths (incl. arrPush + liveMapArr @borrowed/@unique) & packed ElemKind RC wrappers [{n9a + n9o + n9b + n9d + 4} assertions]"
 
+  -- 10: Adaptive packed `.w8` / `.w32` / `.boxed` representation, promotion (`set` & `push`),
+  -- cross-kind `append` & `copySlice`, and 1-byte/elem compact arena footprint check!
+  -- f0(n): replicate n 1 (u8), set idx 0 to 300 (promote u8->u32), push 2^40 (promote u32->boxed),
+  --        set idx 1 to 200 (fits boxed), sum elements + size.
+  let bigVal : Nat := 1099511627776 -- 2^40 (exceeds u32, forces boxed!)
+  let f10PromoteBody : Fir.Code :=
+    .bind 1 (arr .replicate [v 0, lit 1]) <|
+    .bind 2 (arr .set [v 1, lit 0, lit 300]) <|
+    .bind 3 (arr .push [v 2, lit bigVal]) <|
+    .bind 4 (arr .set [v 3, lit 1, lit 200]) <|
+    .bind 5 (arr .get [v 4, lit 0]) <|
+    .bind 6 (arr .get [v 4, lit 1]) <|
+    .bind 7 (arr .get [v 4, v 0]) <|
+    .bind 8 (arr .size [v 4]) <|
+    .bind 9 (natOp .natAdd (v 5) (v 6)) <|
+    .bind 10 (natOp .natAdd (v 9) (v 7)) <|
+    .bind 11 (natOp .natAdd (v 10) (v 8)) <|
+    .ret (v 11)
+  -- f1(k): cross-kind append & copySlice: u8 ++ u32, copySlice u8->u32, copySlice u32->u8 (promotes!),
+  --        copySlice boxed->u8 (promotes!), plus extract on u8 & u32.
+  let f10CrossBody : Fir.Code :=
+    .bind 1 (arr .replicate [lit 4, lit 7]) <|          -- u8: #[7,7,7,7]
+    .bind 2 (arr .replicate [lit 4, lit 1000]) <|       -- u32: #[1000,1000,1000,1000]
+    .bind 3 (arr .replicate [lit 4, lit bigVal]) <|     -- boxed: #[2^40,...]
+    .bind 4 (arr .append [v 1, v 2]) <|                 -- u8 ++ u32 -> u32 len 8
+    .bind 5 (arr .copySlice [v 2, lit 1, v 1, lit 1, lit 2]) <| -- u32 into u8 -> u32 #[7,1000,1000,7]
+    .bind 6 (arr .copySlice [v 3, lit 0, v 5, lit 2, lit 1]) <| -- boxed into u32 -> boxed #[7,1000,2^40,7]
+    .bind 7 (arr .extract [v 4, lit 2, lit 6]) <|       -- extract u32 #[7,7,1000,1000]
+    .bind 8 (arr .get [v 6, lit 0]) <|
+    .bind 9 (arr .get [v 6, lit 1]) <|
+    .bind 10 (arr .get [v 6, lit 2]) <|
+    .bind 11 (arr .get [v 7, lit 1]) <|
+    .bind 12 (arr .get [v 7, lit 2]) <|
+    .bind 13 (natOp .natAdd (v 8) (v 9)) <|
+    .bind 14 (natOp .natAdd (v 13) (v 10)) <|
+    .bind 15 (natOp .natAdd (v 14) (v 11)) <|
+    .bind 16 (natOp .natAdd (v 15) (v 12)) <|
+    .bind 17 (natOp .natAdd (v 16) (v 0)) <|
+    .ret (v 17)
+  -- f2(n): allocate a u8 array of n bytes (e.g. n = 8192 -> ~8 KB packed vs 64 KB boxed!),
+  --        mutate via inline u8 set, read via inline u8 get.
+  let f10CompactU8Body : Fir.Code :=
+    .bind 1 (arr .replicate [v 0, lit 42]) <|
+    .bind 2 (arr .set [v 1, lit 0, lit 99]) <|
+    .bind 3 (arr .set [v 2, lit 100, lit 255]) <|
+    .bind 4 (arr .get [v 3, lit 0]) <|
+    .bind 5 (arr .get [v 3, lit 100]) <|
+    .bind 6 (arr .get [v 3, lit 200]) <|
+    .bind 7 (natOp .natAdd (v 4) (v 5)) <|
+    .bind 8 (natOp .natAdd (v 7) (v 6)) <|
+    .ret (v 8)
+  let progAdaptive : Fir.Program :=
+    mkProg
+      [mkFun 0 [0] f10PromoteBody,
+       mkFun 1 [0] f10CrossBody,
+       mkFun 2 [0] f10CompactU8Body]
+      [0, 1, 2]
+  let n10 ← compileAndRun logs "adaptive" progAdaptive ["adapt_promote", "adapt_cross", "adapt_u8"] fun h => do
+    let _ ← freshArena h 131072
+    checkNatAgree h progAdaptive 0 [2] "adapt_promote(2)"
+    checkNatAgree h progAdaptive 0 [10] "adapt_promote(10)"
+    checkNatAgree h progAdaptive 1 [5] "adapt_cross(5)"
+    -- Compact u8 footprint check: 8192-byte u8 array MUST fit inside a 24 KiB arena (boxed needs >64 KiB!)
+    let _ ← freshArena h 24576
+    checkNatAgree h progAdaptive 2 [8192] "adapt_u8(8192 in 24KiB arena)"
+  total := total + n10
+  IO.println s!"PASS RcLowerTest 10/10: Adaptive packed .w8/.w32/.boxed + promotions + cross-kind ops + 8x memory compaction [{n10} assertions]"
+
   IO.println s!"PASS RcLowerTest: {total} total end-to-end certified RC array assertions"
   return total
 

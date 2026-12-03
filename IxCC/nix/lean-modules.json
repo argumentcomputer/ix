@@ -7271,11 +7271,11 @@
     "IxCC.Own.Plain.Proof.Owned.Array"]},
   "IxCC.Rt.Rc.Array.Proof.UnifiedOps":
   {"path": "IxCC/Rt/Rc/Array/Proof/UnifiedOps.lean",
-   "imports": ["IxCC.Rt.Rc.Array.Proof.UnifiedListOps"]},
+   "imports": ["IxCC.Rt.Rc.Array.Proof.UnifiedAdaptiveOps"]},
   "IxCC.Rt.Rc.Array.Proof.UnifiedListOps":
   {"path": "IxCC/Rt/Rc/Array/Proof/UnifiedListOps.lean",
    "imports":
-   ["IxCC.Rt.Rc.Array.Proof.UnifiedOpsHelpers",
+   ["IxCC.Rt.Rc.Array.Proof.UnifiedAdaptive",
     "IxCC.Rt.Rc.Array.Proof.OpsListBoxed",
     "IxCC.Rt.Rc.Gen.Proof.Rewrite"]},
   "IxCC.Rt.Rc.Array.Proof.UnifiedHeap":
@@ -7295,6 +7295,7 @@
    ["IxCC.Rt.Rc.Array.Proof.UnifiedRelease",
     "IxCC.Rt.Rc.Array.Proof.OpsRefuse",
     "IxCC.Rt.Rc.Array.Proof.OpsCopySliceBoxed",
+    "IxCC.Rt.Rc.Array.Wrappers",
     "IxCC.Own.Plain.Semantics",
     "IxCC.Own.Plain.Proof.Bounds",
     "IxCC.Own.Rc.Proof.Allocation",
@@ -7305,6 +7306,12 @@
     "IxCC.Rt.Rc.Gen.Proof.AllocFailure",
     "IxCC.Rt.Rc.Gen.Proof.Scanned",
     "IxCC.Rt.Rc.Gen.Proof.LiveMemory"]},
+  "IxCC.Rt.Rc.Array.Proof.UnifiedAdaptiveOps":
+  {"path": "IxCC/Rt/Rc/Array/Proof/UnifiedAdaptiveOps.lean",
+   "imports": ["IxCC.Rt.Rc.Array.Proof.UnifiedListOps"]},
+  "IxCC.Rt.Rc.Array.Proof.UnifiedAdaptive":
+  {"path": "IxCC/Rt/Rc/Array/Proof/UnifiedAdaptive.lean",
+   "imports": ["IxCC.Rt.Rc.Array.Proof.UnifiedOpsHelpers"]},
   "IxCC.Rt.Rc.Array.Proof.StepLemmas":
   {"path": "IxCC/Rt/Rc/Array/Proof/StepLemmas.lean",
    "imports":

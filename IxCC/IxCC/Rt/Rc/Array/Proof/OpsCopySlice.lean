@@ -398,7 +398,7 @@ theorem copySlice_head {P : Program} {fn : FunId} {t : Fns} {k : ElemKind}
 allocator is kept, the source and the destination are apart from the fresh cell and untouched;
 and for every run of the release of the destination from there, the procedure returns the fresh
 cell. -/
-theorem copySlice_packed_run {P : Program} {fn : FunId} {t : Fns} {w : X86.Width}
+theorem copySlice_packed_run_step {P : Program} {fn : FunId} {t : Fns} {w : X86.Width}
     (hfn : P.funcs[fn]? = some (copySlice t (.packed w))) (hf : FnsOk P t (.packed w))
     {mem : Memory} {ctx base bump limit : Word} {lists : Nat → List Word}
     (halloc : ArrayAllocator mem ctx base bump limit lists)
@@ -426,6 +426,8 @@ theorem copySlice_packed_run {P : Program} {fn : FunId} {t : Fns} {w : X86.Width
           (csNew ys.length zs.length srcOff destOff len)) ≤ d.toNat) ∧
       MemFrame mem mem3 (fun x => AllocBytes ctx lists x ∨ CellBytes b
         (allocClass (.packed w) (csNew ys.length zs.length srcOff destOff len)) x) ∧
+      AllocStep bump lists
+        (allocClass (.packed w) (csNew ys.length zs.length srcOff destOff len)) b bump' lists' ∧
       ∀ (cd : Nat) (mem4 : Memory), Returns0 P t.dec (decArrEnv d) mem3 ctx cd mem4 →
         Returns1 P fn (copySliceEnv s srcOff d destOff len) mem ctx
           (csNew ys.length zs.length srcOff destOff len + 7 + cd) b mem4 := by
@@ -611,7 +613,7 @@ theorem copySlice_packed_run {P : Program} {fn : FunId} {t : Fns} {w : X86.Width
         unfold Span at hx; rw [h8] at hx; simp [X86.Width.bytes] at hx
         exact ⟨by omega, by omega⟩)))
   refine ⟨b, m4.write .w64 (b + 8) (UInt64.ofNat N), bump', lists', hcell5, hal5, hD.allocated,
-    hD.keeps, hsepS, hsepD, hframe, fun cd m6 hdec => ?_⟩
+    hD.keeps, hsepS, hsepD, hframe, hD.step, fun cd m6 hdec => ?_⟩
   refine returns1_of_star (lbl := 2) (env' := ?env) hfn rfl rfl ?ha (fun rest => ?run)
   case run =>
     refine star_trans0 (hhead rest) ?_
@@ -633,6 +635,41 @@ theorem copySlice_packed_run {P : Program} {fn : FunId} {t : Fns} {w : X86.Width
       hdec ?_ (by omega)
     exact .refl _
   case ha => arg_eval
+
+theorem copySlice_packed_run {P : Program} {fn : FunId} {t : Fns} {w : X86.Width}
+    (hfn : P.funcs[fn]? = some (copySlice t (.packed w))) (hf : FnsOk P t (.packed w))
+    {mem : Memory} {ctx base bump limit : Word} {lists : Nat → List Word}
+    (halloc : ArrayAllocator mem ctx base bump limit lists)
+    {s d : Word} {spanS spanD : Nat} {ys zs : List Word}
+    (hs : RunSrc mem s spanS (.packed w) ys) (hsA : SrcApart ctx base bump limit lists s spanS)
+    (hd : RunSrc mem d spanD (.packed w) zs) (hdA : SrcApart ctx base bump limit lists d spanD)
+    {srcOff destOff len : Nat} (ho1 : srcOff < 2 ^ 64) (ho3 : destOff < 2 ^ 64)
+    (ho4 : len < 2 ^ 64)
+    (hN : csNew ys.length zs.length srcOff destOff len ≤ (ElemKind.packed w).maxCap)
+    (hroom : AllocRoom bump limit lists (.packed w) (csNew ys.length zs.length srcOff destOff len)) :
+    ∃ b mem3 bump' lists',
+      ArrCell mem3 b 1 (allocClass (.packed w) (csNew ys.length zs.length srcOff destOff len))
+        ((ElemKind.packed w).capOfClass
+          (allocClass (.packed w) (csNew ys.length zs.length srcOff destOff len))) (.packed w)
+        (IxCC.Src.ArraySpec.copySliceList ys srcOff zs destOff len) ∧
+      ArrayAllocator mem3 ctx base bump' limit lists' ∧
+      Allocated base bump' lists' b
+        (classBytes (allocClass (.packed w) (csNew ys.length zs.length srcOff destOff len))) ∧
+      (∀ c m, Allocated base bump lists c m → Allocated base bump' lists' c m ∧
+        (c.toNat + m ≤ b.toNat ∨ b.toNat + classBytes (allocClass (.packed w)
+          (csNew ys.length zs.length srcOff destOff len)) ≤ c.toNat)) ∧
+      (s.toNat + spanS ≤ b.toNat ∨ b.toNat + classBytes (allocClass (.packed w)
+          (csNew ys.length zs.length srcOff destOff len)) ≤ s.toNat) ∧
+      (d.toNat + spanD ≤ b.toNat ∨ b.toNat + classBytes (allocClass (.packed w)
+          (csNew ys.length zs.length srcOff destOff len)) ≤ d.toNat) ∧
+      MemFrame mem mem3 (fun x => AllocBytes ctx lists x ∨ CellBytes b
+        (allocClass (.packed w) (csNew ys.length zs.length srcOff destOff len)) x) ∧
+      ∀ (cd : Nat) (mem4 : Memory), Returns0 P t.dec (decArrEnv d) mem3 ctx cd mem4 →
+        Returns1 P fn (copySliceEnv s srcOff d destOff len) mem ctx
+          (csNew ys.length zs.length srcOff destOff len + 7 + cd) b mem4 := by
+  obtain ⟨b, mem3, bump', lists', h1, h2, h3, h4, h5, h6, h7, _, h8⟩ :=
+    copySlice_packed_run_step hfn hf halloc hs hsA hd hdA ho1 ho3 ho4 hN hroom
+  exact ⟨b, mem3, bump', lists', h1, h2, h3, h4, h5, h6, h7, h8⟩
 
 /-! ## The release closes the path -/
 

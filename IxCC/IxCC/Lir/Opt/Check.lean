@@ -917,7 +917,8 @@ private def buildEdgeInv (F : Func) (domDefs : Array Src.NatSet) (L : Label)
   let findSrcReg (e : SymExpr) : Option VReg :=
     (exprToSrc.find? fun (se, _) => se == e).map (·.2)
   let isFixed (x : VReg) : Bool :=
-    srcDef1.contains x && (srcLookup srcEnv1 x) == .reg x
+    srcDef1.contains x && (srcLookup srcEnv1 x) == .reg x &&
+    findSrcReg (.reg x) == some x
   -- Helper: rewrite a symbolic expression (over old ρ₁⁰) into one over post-edge ρ₁
   let rec rewriteExpr : Nat → SymExpr → Option SymExpr
     | 0, _ => none
@@ -1005,6 +1006,8 @@ private def buildEdgeInv (F : Func) (domDefs : Array Src.NatSet) (L : Label)
     | b + 1, .imm _ | b + 1, .reg _ | b + 1, .ctx => some b
     | b + 1, .bin _ _ x y => symSmall b x >>= fun r => symSmall r y
     | b + 1, .test _ _ x y => symSmall b x >>= fun r => symSmall r y
+    | b + 1, .select _ _ x y t f =>
+        symSmall b x >>= fun r1 => symSmall r1 y >>= fun r2 => symSmall r2 t >>= fun r3 => symSmall r3 f
     | b + 1, .mulHi x y => symSmall b x >>= fun r => symSmall r y
     | _, _ => none
   let rec rewriteToTgt : Nat → SymExpr → Option SymExpr
@@ -1024,6 +1027,16 @@ private def buildEdgeInv (F : Func) (domDefs : Array Src.NatSet) (L : Label)
                       let b' ← rewriteToTgt fuel b
                       some (mkBin o w a' b')
                     else none
+                | .test c w a b => do
+                    let a' ← rewriteToTgt fuel a
+                    let b' ← rewriteToTgt fuel b
+                    some (SymExpr.norm (.test c w a' b'))
+                | .select c w a b t f => do
+                    let a' ← rewriteToTgt fuel a
+                    let b' ← rewriteToTgt fuel b
+                    let t' ← rewriteToTgt fuel t
+                    let f' ← rewriteToTgt fuel f
+                    some (SymExpr.norm (.select c w a' b' t' f'))
                 | _ => none
   let rewriteElim (x : VReg) (sx : SymExpr) : Option (VReg × SymExpr) :=
     if (tgtEnv1.get? x).isSome || (symSmall 16 sx).isNone then none
@@ -1091,7 +1104,37 @@ private def buildEdgeInv (F : Func) (domDefs : Array Src.NatSet) (L : Label)
             else []
           else []
         hiF ++ loF
-  let newFacts := dedupList (carriedFacts ++ parityFacts ++ rangeFacts)
+  let sumFacts : List PFact :=
+    if fParams.length < 2 || fParams.length > 8 then []
+    else
+      let paramPairs := fParams.flatMap fun pi =>
+        (fParams.filter fun pj => pi < pj).map fun pj => (pi, pj)
+      paramPairs.flatMap fun (pi, pj) =>
+        let si := (srcLookup srcEnv1 pi).norm
+        let sj := (srcLookup srcEnv1 pj).norm
+        let sumE := mkAdd64 si sj
+        let sumK? : Option Word := match sumE with
+          | .imm k => if k.toNat < 2 ^ 63 then some k else none
+          | _ =>
+              facts.findSome? fun f =>
+                if f.width == .w64 && f.cond == .eq && f.result then
+                  match f.lhs, f.rhs with
+                  | l, .imm k => if l == sumE && k.toNat < 2 ^ 63 then some k else none
+                  | .imm k, r => if r == sumE && k.toNat < 2 ^ 63 then some k else none
+                  | _, _ => none
+                else none
+        match sumK? with
+        | none => []
+        | some sW =>
+            if condFromFacts facts .ule .w64 si (.imm sW) == some true &&
+               condFromFacts facts .ule .w64 sj (.imm sW) == some true &&
+               condFromFacts facts .eq .w64 sumE (.imm sW) == some true then
+              let pSum := mkAdd64 (.reg pi) (.reg pj)
+              [ { cond := .eq, width := .w64, lhs := pSum, rhs := .imm sW, result := true },
+                { cond := .ule, width := .w64, lhs := .reg pi, rhs := .imm sW, result := true },
+                { cond := .ule, width := .w64, lhs := .reg pj, rhs := .imm sW, result := true } ]
+            else []
+  let newFacts := dedupList (carriedFacts ++ parityFacts ++ rangeFacts ++ sumFacts)
   let newMemEq : List MemFact :=
     if !pureMem then []
     else
@@ -1179,6 +1222,19 @@ private def buildAfterCallInv (st : SegState) (rs : List VReg) : BlockInv :=
         match findRep base x with
         | some x0 => some (x, SymExpr.bin .add .w64 (.reg x0) (.imm k))
         | none => (findRep sx x).map fun x0 => (x, SymExpr.reg x0)
+    | .bin .and .w64 base (.imm k) =>
+        match findRep base x with
+        | some x0 => some (x, SymExpr.bin .and .w64 (.reg x0) (.imm k))
+        | none => (findRep sx x).map fun x0 => (x, SymExpr.reg x0)
+    | .select c w a b t f =>
+        match rewriteExpr 4 a, rewriteExpr 4 b, rewriteExpr 4 t, rewriteExpr 4 f with
+        | some a', some b', some t', some f' =>
+            let en := SymExpr.norm (.select c w a' b' t' f')
+            if en.isMemFree && en.isTotal && en.vars.all (fun v => v < x && !rs.contains v && st.srcDef.contains v) &&
+               exprEquivFacts st.facts sx (en.subst (srcLookup st.srcEnv)) then
+              some (x, en)
+            else (findRep sx x).map fun x0 => (x, SymExpr.reg x0)
+        | _, _, _, _ => (findRep sx x).map fun x0 => (x, SymExpr.reg x0)
     | _ => (findRep sx x).map fun x0 => (x, SymExpr.reg x0)
   let carriedFacts := st.facts.filterMap fun f =>
     match rewriteExpr 4 f.lhs, rewriteExpr 4 f.rhs with

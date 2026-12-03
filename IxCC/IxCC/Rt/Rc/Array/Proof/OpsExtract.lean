@@ -38,8 +38,8 @@ theorem extractList_eq (xs : List Word) (start stop : Nat) :
 def extractEnv (a : Word) (start stop : Nat) : Env :=
   ((({} : Env).insert 0 a).insert 1 (UInt64.ofNat start)).insert 2 (UInt64.ofNat stop)
 
-/-- **`extract`** of a live packed array: a fresh array of the run. -/
-theorem extract_packed {P : Program} {fn : FunId} {t : Fns} {w : X86.Width}
+/-- **`extract`** of a live packed array (exposing `AllocStep`): a fresh array of the run. -/
+theorem extract_packed_step {P : Program} {fn : FunId} {t : Fns} {w : X86.Width}
     (hfn : P.funcs[fn]? = some (extract t (.packed w))) (hf : FnsOk P t (.packed w))
     {mem : Memory} {ctx base bump limit : Word} {lists : Nat → List Word}
     (halloc : ArrayAllocator mem ctx base bump limit lists) {a : Word} {refs cls cap : Nat}
@@ -58,7 +58,8 @@ theorem extract_packed {P : Program} {fn : FunId} {t : Fns} {w : X86.Width}
       Allocated base bump' lists' a (classBytes cls) ∧
       (∀ c m, Allocated base bump lists c m → Allocated base bump' lists' c m) ∧
       MemFrame mem mem' (fun y => AllocBytes ctx lists y ∨
-        CellBytes b (allocClass (.packed w) (extractLen xs.length start stop)) y) := by
+        CellBytes b (allocClass (.packed w) (extractLen xs.length start stop)) y) ∧
+      AllocStep bump lists (allocClass (.packed w) (extractLen xs.length start stop)) b bump' lists' := by
   have hlen := h.arrRead.len_lt
   have hmaxc := h.len_le_maxCap
   have hle : extractStart xs.length start stop + extractLen xs.length start stop ≤ xs.length := by
@@ -74,7 +75,7 @@ theorem extract_packed {P : Program} {fn : FunId} {t : Fns} {w : X86.Width}
   obtain ⟨hw3, hb3, ha3, hal3, hA3, hsep, hfr3⟩ := hafter m2 hel2 hfr2
   rw [← extractList_eq] at hb3
   refine ⟨b, _, bump', lists', ?_, hb3, ha3, hal3, hd.allocated, hA3,
-    fun c m hc => (hd.keeps c m hc).1, hfr3⟩
+    fun c m hc => (hd.keeps c m hc).1, hfr3, hd.step⟩
   -- the arithmetic of block 0
   have hm : (if Cond.holds .ult .w64 (UInt64.ofNat stop) (UInt64.ofNat xs.length) then
       UInt64.ofNat stop else UInt64.ofNat xs.length) = UInt64.ofNat (min stop xs.length) := by
@@ -132,5 +133,30 @@ theorem extract_packed {P : Program} {fn : FunId} {t : Fns} {w : X86.Width}
       hw3 ?_
     exact .refl _
   case ha => arg_eval
+
+/-- **`extract`** of a live packed array: a fresh array of the run. -/
+theorem extract_packed {P : Program} {fn : FunId} {t : Fns} {w : X86.Width}
+    (hfn : P.funcs[fn]? = some (extract t (.packed w))) (hf : FnsOk P t (.packed w))
+    {mem : Memory} {ctx base bump limit : Word} {lists : Nat → List Word}
+    (halloc : ArrayAllocator mem ctx base bump limit lists) {a : Word} {refs cls cap : Nat}
+    {xs : List Word} (h : ArrCell mem a refs cls cap (.packed w) xs)
+    (ha : Allocated base bump lists a (classBytes cls)) {start stop : Nat}
+    (hs64 : start < 2 ^ 64) (ht64 : stop < 2 ^ 64)
+    (hroom : AllocRoom bump limit lists (.packed w) (extractLen xs.length start stop)) :
+    ∃ b mem' bump' lists',
+      Returns1 P fn (extractEnv a start stop) mem ctx (extractLen xs.length start stop + 4) b mem' ∧
+      ArrCell mem' b 1 (allocClass (.packed w) (extractLen xs.length start stop))
+        ((ElemKind.packed w).capOfClass (allocClass (.packed w) (extractLen xs.length start stop)))
+        (.packed w) (IxCC.Src.ArraySpec.extractList xs start stop) ∧
+      ArrCell mem' a refs cls cap (.packed w) xs ∧
+      ArrayAllocator mem' ctx base bump' limit lists' ∧
+      Allocated base bump' lists' b (classBytes (allocClass (.packed w) (extractLen xs.length start stop))) ∧
+      Allocated base bump' lists' a (classBytes cls) ∧
+      (∀ c m, Allocated base bump lists c m → Allocated base bump' lists' c m) ∧
+      MemFrame mem mem' (fun y => AllocBytes ctx lists y ∨
+        CellBytes b (allocClass (.packed w) (extractLen xs.length start stop)) y) := by
+  obtain ⟨b, mem', bump', lists', h1, h2, h3, h4, h5, h6, h7, h8, _⟩ :=
+    extract_packed_step hfn hf halloc h ha hs64 ht64 hroom
+  exact ⟨b, mem', bump', lists', h1, h2, h3, h4, h5, h6, h7, h8⟩
 
 end IxCC.Rt.Rc.Array

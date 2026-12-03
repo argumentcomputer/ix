@@ -249,9 +249,9 @@ private theorem ofList_fill {P : Program} {fn : FunId} {t : Fns} {w : X86.Width}
 /-- The registers of `ofList` at its entry. -/
 def ofListEnv (l : Word) : Env := ({} : Env).insert 0 l
 
-/-- **`ofList`, packed**: a fresh cell holding the list's elements (each head unboxed); the list
-is read, not released. -/
-theorem ofList_packed {P : Program} {fn : FunId} {t : Fns} {w : X86.Width}
+/-- **`ofList`, packed** (exposing `AllocStep`): a fresh cell holding the list's elements (each
+head unboxed); the list is read, not released. -/
+theorem ofList_packed_step {P : Program} {fn : FunId} {t : Fns} {w : X86.Width}
     (hfn : P.funcs[fn]? = some (ofList t (.packed w))) (hf : FnsOk P t (.packed w))
     {mem : Memory} {ctx base bump limit : Word} {lists : Nat → List Word}
     (halloc : ArrayAllocator mem ctx base bump limit lists) {l : Word} {xs cells : List Word}
@@ -270,7 +270,8 @@ theorem ofList_packed {P : Program} {fn : FunId} {t : Fns} {w : X86.Width}
         (c.toNat + m ≤ b.toNat ∨
           b.toNat + classBytes (allocClass (.packed w) xs.length) ≤ c.toNat)) ∧
       MemFrame mem mem' (fun y => AllocBytes ctx lists y ∨
-        CellBytes b (allocClass (.packed w) xs.length) y) := by
+        CellBytes b (allocClass (.packed w) xs.length) y) ∧
+      AllocStep bump lists (allocClass (.packed w) xs.length) b bump' lists' := by
   have hmc := (ElemKind.packed w).maxCap_lt
   obtain ⟨e3, h0c, h2c, hcount⟩ := ofList_count (ctx := ctx) (l := l) hfn (xs.map boxImm) cells l 0
     (((({} : Env).insert 0 l).insert 1 l).insert 2 (UInt64.ofNat 0)) hl (by simp; omega)
@@ -321,7 +322,7 @@ theorem ofList_packed {P : Program} {fn : FunId} {t : Fns} {w : X86.Width}
       (hfw3.mono (fun x hx => Or.inr (by
         unfold Span at hx; rw [h8] at hx; simp [X86.Width.bytes] at hx
         exact ⟨by omega, by omega⟩)))
-  refine ⟨b, _, bump', lists', ?_, hcell, hal3, hD.allocated, hD.keeps, hframe⟩
+  refine ⟨b, _, bump', lists', ?_, hcell, hal3, hD.allocated, hD.keeps, hframe, hD.step⟩
   refine returns1_of_star (lbl := 6) (env' := e6) hfn rfl rfl (by arg_eval) (fun rest => ?_)
   unfold ofListEnv
   refine star_jump_fwd hfn rfl rfl rfl rfl (evalArgs2 (by arg_eval) (by arg_eval)) rfl rfl ?_
@@ -333,6 +334,32 @@ theorem ofList_packed {P : Program} {fn : FunId} {t : Fns} {w : X86.Width}
   refine star_store hfn rfl (by body_pos) rfl (cellAddr_eval_8 (by env_lookup)) (by arg_eval)
     hw3 ?_
   exact .refl _
+
+/-- **`ofList`, packed**: a fresh cell holding the list's elements (each head unboxed); the list
+is read, not released. -/
+theorem ofList_packed {P : Program} {fn : FunId} {t : Fns} {w : X86.Width}
+    (hfn : P.funcs[fn]? = some (ofList t (.packed w))) (hf : FnsOk P t (.packed w))
+    {mem : Memory} {ctx base bump limit : Word} {lists : Nat → List Word}
+    (halloc : ArrayAllocator mem ctx base bump limit lists) {l : Word} {xs cells : List Word}
+    (hl : ListAt mem l (xs.map boxImm) cells)
+    (hap : ∀ c ∈ cells, SrcApart ctx base bump limit lists c 24)
+    (hfits : ∀ x ∈ xs, (ElemKind.packed w).Fits x) (h63 : ∀ x ∈ xs, x.toNat < 2 ^ 63)
+    (hn : xs.length ≤ (ElemKind.packed w).maxCap)
+    (hroom : AllocRoom bump limit lists (.packed w) xs.length) :
+    ∃ b mem' bump' lists',
+      Returns1 P fn (ofListEnv l) mem ctx (2 * xs.length + 3) b mem' ∧
+      ArrCell mem' b 1 (allocClass (.packed w) xs.length)
+        ((ElemKind.packed w).capOfClass (allocClass (.packed w) xs.length)) (.packed w) xs ∧
+      ArrayAllocator mem' ctx base bump' limit lists' ∧
+      Allocated base bump' lists' b (classBytes (allocClass (.packed w) xs.length)) ∧
+      (∀ c m, Allocated base bump lists c m → Allocated base bump' lists' c m ∧
+        (c.toNat + m ≤ b.toNat ∨
+          b.toNat + classBytes (allocClass (.packed w) xs.length) ≤ c.toNat)) ∧
+      MemFrame mem mem' (fun y => AllocBytes ctx lists y ∨
+        CellBytes b (allocClass (.packed w) xs.length) y) := by
+  obtain ⟨b, mem', bump', lists', h1, h2, h3, h4, h5, h6, _⟩ :=
+    ofList_packed_step hfn hf halloc hl hap hfits h63 hn hroom
+  exact ⟨b, mem', bump', lists', h1, h2, h3, h4, h5, h6⟩
 
 /-- **`ofList`, refused** (any kind): a list whose array the arena cannot hold. -/
 theorem ofList_refuses {P : Program} {fn : FunId} {t : Fns} {k : ElemKind}

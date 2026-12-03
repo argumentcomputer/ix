@@ -117,6 +117,70 @@ def wrapperFns (l : Layout) : ArrWrapperFns where
 /-- `FunId` of the wrapper for array operation `op` (indexed by `arrOpIndex`). -/
 def arrOpWrapperId (l : Layout) (idx : Nat) : Nat := arrBase l + 15 + idx
 
+/-- The `.packed .w8` `Ops.Fns` table pointing into the lowered `Lir.Program` for layout `l`. -/
+def u8OpsFns (l : Layout) : Ops.Fns where
+  inc := l.incProc
+  dec := l.decProc
+  classFor := arrBase l + 0
+  classWords := arrBase l + 1
+  alloc := arrBase l + 27
+  copy := arrBase l + 28
+  incs := arrBase l + 4
+
+/-- The `.packed .w8` `PackedKindFns` table pointing into the lowered `Lir.Program`. -/
+def u8KindFns (l : Layout) : PackedKindFns where
+  ops := u8OpsFns l
+  get := arrBase l + 29
+  set := arrBase l + 30
+  push := arrBase l + 31
+  pop := arrBase l + 32
+  extract := arrBase l + 33
+  copySlice := arrBase l + 34
+  ofList := arrBase l + 35
+  toList := arrBase l + 36
+
+/-- The `.packed .w32` `Ops.Fns` table pointing into the lowered `Lir.Program` for layout `l`. -/
+def u32OpsFns (l : Layout) : Ops.Fns where
+  inc := l.incProc
+  dec := l.decProc
+  classFor := arrBase l + 0
+  classWords := arrBase l + 1
+  alloc := arrBase l + 37
+  copy := arrBase l + 38
+  incs := arrBase l + 4
+
+/-- The `.packed .w32` `PackedKindFns` table pointing into the lowered `Lir.Program`. -/
+def u32KindFns (l : Layout) : PackedKindFns where
+  ops := u32OpsFns l
+  get := arrBase l + 39
+  set := arrBase l + 40
+  push := arrBase l + 41
+  pop := arrBase l + 42
+  extract := arrBase l + 43
+  copySlice := arrBase l + 44
+  ofList := arrBase l + 45
+  toList := arrBase l + 46
+
+/-- Full adaptive packed + boxed `ArrAdaptiveFns` table pointing into the lowered `Lir.Program`. -/
+def adaptiveFns (l : Layout) : ArrAdaptiveFns where
+  boxed := wrapperFns l
+  u8 := u8KindFns l
+  u32 := u32KindFns l
+  widenU8ToU32 := arrBase l + 47
+  widenU8ToBoxed := arrBase l + 48
+  widenU32ToBoxed := arrBase l + 49
+  promoteU8ToU32 := arrBase l + 50
+  promoteU8ToBoxed := arrBase l + 51
+  promoteU32ToBoxed := arrBase l + 52
+  copySliceU8U32 := arrBase l + 53
+  copySliceU8Boxed := arrBase l + 54
+  copySliceU32U8 := arrBase l + 55
+  copySliceU32Boxed := arrBase l + 56
+  copySliceBoxedU8 := arrBase l + 57
+  copySliceBoxedU32 := arrBase l + 58
+  extractAny := arrBase l + 59
+  copySliceAny := arrBase l + 60
+
 /-- Consume one `Cfg.Rc` instruction on the certified RC array route:
 * `inc1`/`dec` markers remain as reserved calls for `Rt.Lower`;
 * reset/reuse markers are explicitly rejected;
@@ -175,9 +239,11 @@ def procedures (l : Layout) : List Lir.Func :=
   [Rt.Rc.Procs.inc, Rt.Rc.Gen.decArr] ++
     l.ctors.map (fun c => Rt.Rc.Gen.alloc (Rt.Rc.CellLayout.ofFields c.arity c.tag))
 
-/-- Array runtime procedures (15 `Ops` procs + 12 tagged-ABI wrappers). -/
+/-- Array runtime procedures (15 boxed `Ops` + 12 adaptive tagged-ABI wrappers + 25 packed/promotion procs). -/
 def arrayProcs (l : Layout) (ll : ListLayout := {}) : List Lir.Func :=
-  arrBaseProcs (opsFns l) (arrBase l + 13) ll ++ arrWrapperFuncs (wrapperFns l) ll
+  arrBaseProcs (opsFns l) (arrBase l + 13) ll ++
+  arrWrapperFuncsAdaptive (adaptiveFns l) ll ++
+  arrExtraProcsAdaptive (adaptiveFns l) ll
 
 /-- Unsplit lowered `Lir.Program` for the certified RC array route. -/
 def rawProgram (l : Layout) (funcs : List Lir.Func) (main : Nat) (ll : ListLayout := {}) :

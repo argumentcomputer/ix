@@ -1866,16 +1866,16 @@ theorem inl_alloc_exec {l : Layout} {raw : Lir.Program}
       body := #[.assign (tmp + 2) (.load .w64 .zero (ctxAddr Rt.bumpOff)),
         .assign (tmp + 3) (.load .w64 .zero (ctxAddr Rt.limitOff))],
       term := .brOvf .addC (tmp + 4) (.v (tmp + 2)) (.imm bytes) ⟨fr.label + 3, []⟩ ⟨fr.label + 5, []⟩,
-      cold := B.cold } := by
+      cold := true } := by
     exact hcp.blocksMatch 2 _ (by rw [hexp]; dsimp only [stepSingle]; rw [hclsSite]; rfl)
   have hb3 : (inlineFunc l F).blocks[fr.label + 3]? = some {
       body := #[],
       term := .br .ule .w64 (.v (tmp + 4)) (.v (tmp + 3)) ⟨fr.label + 4, []⟩ ⟨fr.label + 5, []⟩,
-      cold := B.cold } := by
+      cold := true } := by
     exact hcp.blocksMatch 3 _ (by rw [hexp]; dsimp only [stepSingle]; rw [hclsSite]; rfl)
   have hb4 : (inlineFunc l F).blocks[fr.label + 4]? = some {
       body := #[.store .w64 (ctxAddr Rt.bumpOff) (.v (tmp + 4))],
-      term := .jump ⟨fr.label + 6, [.v (tmp + 2)]⟩, cold := B.cold } := by
+      term := .jump ⟨fr.label + 6, [.v (tmp + 2)]⟩, cold := true } := by
     exact hcp.blocksMatch 4 _ (by rw [hexp]; dsimp only [stepSingle]; rw [hclsSite]; rfl)
   have hb5 : (inlineFunc l F).blocks[fr.label + 5]? = some {
       body := #[], term := .fail .heap, cold := true } := by

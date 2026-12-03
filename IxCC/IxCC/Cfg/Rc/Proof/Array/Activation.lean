@@ -859,11 +859,14 @@ theorem arrProcedures_length (l : Layout) : (ArrayNative.procedures l).length = 
 theorem arrBaseProcs_length (f : Ops.Fns) (consCell : Lir.FunId) {ll : ListLayout} :
     (arrBaseProcs f consCell ll).length = 15 := rfl
 
-theorem arrWrapperFuncs_length (w : ArrWrapperFns) {ll : ListLayout} :
-    (arrWrapperFuncs w ll).length = 12 := rfl
+theorem arrWrapperFuncsAdaptive_length (t : ArrAdaptiveFns) {ll : ListLayout} :
+    (arrWrapperFuncsAdaptive t ll).length = 12 := rfl
+
+theorem arrExtraProcsAdaptive_length (t : ArrAdaptiveFns) {ll : ListLayout} :
+    (arrExtraProcsAdaptive t ll).length = 34 := rfl
 
 theorem arrProcs_length (l : Layout) {ll : ListLayout} :
-    (ArrayNative.arrayProcs l ll).length = 27 := rfl
+    (ArrayNative.arrayProcs l ll).length = 61 := rfl
 
 theorem arrRaw_inc_wrapper {l : Layout} {funcs : List Lir.Func} (hlen : funcs.length = l.sourceCount)
     (main : Nat) (ll : ListLayout := {}) :
@@ -968,7 +971,7 @@ theorem arrRaw_natGcd {l : Layout} {funcs : List Lir.Func} (hlen : funcs.length 
   simpa using arrRaw_after_procs hlen main 2 ll
 
 theorem arrRaw_arrayProc {l : Layout} {funcs : List Lir.Func} (hlen : funcs.length = l.sourceCount)
-    (main k : Nat) (hk : k < 27) (ll : ListLayout := {}) :
+    (main k : Nat) (hk : k < 61) (ll : ListLayout := {}) :
     (rawPublicArrProgram l funcs main ll).funcs[ArrayNative.arrBase l + k]? =
       (ArrayNative.arrayProcs l ll)[k]? := by
   rw [show ArrayNative.arrBase l + k = l.init + (3 + k) by simp [ArrayNative.arrBase]; omega,
@@ -978,77 +981,115 @@ theorem arrRaw_arrayProc {l : Layout} {funcs : List Lir.Func} (hlen : funcs.leng
   rw [show 3 + k = ([Rt.Procs.cxInit, Rt.Procs.natPow, Rt.Procs.natGcd] : List Lir.Func).length + k from rfl,
     suffix_at, List.getElem?_append_left (by rw [arrProcs_length]; exact hk)]
 
-theorem arrRaw_drop {l : Layout} {funcs : List Lir.Func} (hlen : funcs.length = l.sourceCount)
+theorem arrRaw_drop {l : Layout} {funcs : List Lir.Func} (_hlen : funcs.length = l.sourceCount)
     (main : Nat) (ll : ListLayout := {}) :
     (rawPublicArrProgram l funcs main ll).funcs[(ArrayNative.rawProgram l funcs main ll).funcs.size]? =
       some (Public.dropWrapper l.decProc) := by
-  simp [rawPublicArrProgram, Array.getElem?_push_size]
+  simp [rawPublicArrProgram]
 
-/-- The array-native Lir program satisfies `ArrWrapperOk` for all 15 `Ops` procedures and
-all 12 tagged-ABI array wrappers! -/
+/-- The array-native Lir program satisfies `ArrWrapperOk` for all 61 adaptive array runtime procs
+(15 boxed `Ops` + 12 adaptive tagged-ABI wrappers + 34 packed/widen/promote/mixed/dispatch procs)! -/
 theorem arrRaw_wrapperOk {l : Layout} {funcs : List Lir.Func} (hlen : funcs.length = l.sourceCount)
     (main : Nat) (ll : ListLayout := {}) :
-    ArrWrapperOk (rawPublicArrProgram l funcs main ll) (ArrayNative.wrapperFns l)
+    ArrWrapperOk (rawPublicArrProgram l funcs main ll) (ArrayNative.adaptiveFns l)
       (fun op => (arrOpIndex op).map (ArrayNative.arrOpWrapperId l)) ll where
   fns := {
     inc := arrRaw_inc_proc hlen main ll
     dec := arrRaw_dec_proc hlen main ll
-    classFor := by simpa [ArrayNative.wrapperFns, ArrayNative.opsFns, ArrayNative.arrayProcs, arrBaseProcs] using arrRaw_arrayProc hlen main 0 (by omega) ll
-    classWords := by simpa [ArrayNative.wrapperFns, ArrayNative.opsFns, ArrayNative.arrayProcs, arrBaseProcs] using arrRaw_arrayProc hlen main 1 (by omega) ll
-    alloc := by simpa [ArrayNative.wrapperFns, ArrayNative.opsFns, ArrayNative.arrayProcs, arrBaseProcs] using arrRaw_arrayProc hlen main 2 (by omega) ll
-    copy := by simpa [ArrayNative.wrapperFns, ArrayNative.opsFns, ArrayNative.arrayProcs, arrBaseProcs] using arrRaw_arrayProc hlen main 3 (by omega) ll
-    incs := by simpa [ArrayNative.wrapperFns, ArrayNative.opsFns, ArrayNative.arrayProcs, arrBaseProcs] using arrRaw_arrayProc hlen main 4 (by omega) ll
+    classFor := (arrRaw_arrayProc hlen main 0 (by omega) ll).trans rfl
+    classWords := (arrRaw_arrayProc hlen main 1 (by omega) ll).trans rfl
+    alloc := (arrRaw_arrayProc hlen main 2 (by omega) ll).trans rfl
+    copy := (arrRaw_arrayProc hlen main 3 (by omega) ll).trans rfl
+    incs := (arrRaw_arrayProc hlen main 4 (by omega) ll).trans rfl
   }
   dec := arrRaw_dec_proc hlen main ll
-  size := by simpa [ArrayNative.wrapperFns, ArrayNative.arrayProcs, arrBaseProcs] using arrRaw_arrayProc hlen main 5 (by omega) ll
-  get := by simpa [ArrayNative.wrapperFns, ArrayNative.arrayProcs, arrBaseProcs] using arrRaw_arrayProc hlen main 6 (by omega) ll
-  set := by simpa [ArrayNative.wrapperFns, ArrayNative.arrayProcs, arrBaseProcs] using arrRaw_arrayProc hlen main 7 (by omega) ll
-  push := by simpa [ArrayNative.wrapperFns, ArrayNative.arrayProcs, arrBaseProcs] using arrRaw_arrayProc hlen main 8 (by omega) ll
-  pop := by simpa [ArrayNative.wrapperFns, ArrayNative.arrayProcs, arrBaseProcs] using arrRaw_arrayProc hlen main 9 (by omega) ll
-  extract := by simpa [ArrayNative.wrapperFns, ArrayNative.arrayProcs, arrBaseProcs] using arrRaw_arrayProc hlen main 10 (by omega) ll
-  copySlice := by simpa [ArrayNative.wrapperFns, ArrayNative.arrayProcs, arrBaseProcs] using arrRaw_arrayProc hlen main 11 (by omega) ll
-  ofList := by simpa [ArrayNative.wrapperFns, ArrayNative.arrayProcs, arrBaseProcs] using arrRaw_arrayProc hlen main 12 (by omega) ll
-  consCell := by simpa [ArrayNative.wrapperFns, ArrayNative.arrayProcs, arrBaseProcs] using arrRaw_arrayProc hlen main 13 (by omega) ll
-  toList := by simpa [ArrayNative.wrapperFns, ArrayNative.arrayProcs, arrBaseProcs] using arrRaw_arrayProc hlen main 14 (by omega) ll
+  size := (arrRaw_arrayProc hlen main 5 (by omega) ll).trans rfl
+  get := (arrRaw_arrayProc hlen main 6 (by omega) ll).trans rfl
+  set := (arrRaw_arrayProc hlen main 7 (by omega) ll).trans rfl
+  push := (arrRaw_arrayProc hlen main 8 (by omega) ll).trans rfl
+  pop := (arrRaw_arrayProc hlen main 9 (by omega) ll).trans rfl
+  extract := (arrRaw_arrayProc hlen main 10 (by omega) ll).trans rfl
+  copySlice := (arrRaw_arrayProc hlen main 11 (by omega) ll).trans rfl
+  ofList := (arrRaw_arrayProc hlen main 12 (by omega) ll).trans rfl
+  consCell := (arrRaw_arrayProc hlen main 13 (by omega) ll).trans rfl
+  toList := (arrRaw_arrayProc hlen main 14 (by omega) ll).trans rfl
+  u8Fns := {
+    inc := arrRaw_inc_proc hlen main ll
+    dec := arrRaw_dec_proc hlen main ll
+    classFor := (arrRaw_arrayProc hlen main 0 (by omega) ll).trans rfl
+    classWords := (arrRaw_arrayProc hlen main 1 (by omega) ll).trans rfl
+    alloc := (arrRaw_arrayProc hlen main 27 (by omega) ll).trans rfl
+    copy := (arrRaw_arrayProc hlen main 28 (by omega) ll).trans rfl
+    incs := (arrRaw_arrayProc hlen main 4 (by omega) ll).trans rfl
+  }
+  u8Dec := rfl
+  u8Get := (arrRaw_arrayProc hlen main 29 (by omega) ll).trans rfl
+  u8Set := (arrRaw_arrayProc hlen main 30 (by omega) ll).trans rfl
+  u8Push := (arrRaw_arrayProc hlen main 31 (by omega) ll).trans rfl
+  u8Pop := (arrRaw_arrayProc hlen main 32 (by omega) ll).trans rfl
+  u8Extract := (arrRaw_arrayProc hlen main 33 (by omega) ll).trans rfl
+  u8CopySlice := (arrRaw_arrayProc hlen main 34 (by omega) ll).trans rfl
+  u8OfList := (arrRaw_arrayProc hlen main 35 (by omega) ll).trans rfl
+  u8ToList := (arrRaw_arrayProc hlen main 36 (by omega) ll).trans rfl
+  u32Fns := {
+    inc := arrRaw_inc_proc hlen main ll
+    dec := arrRaw_dec_proc hlen main ll
+    classFor := (arrRaw_arrayProc hlen main 0 (by omega) ll).trans rfl
+    classWords := (arrRaw_arrayProc hlen main 1 (by omega) ll).trans rfl
+    alloc := (arrRaw_arrayProc hlen main 37 (by omega) ll).trans rfl
+    copy := (arrRaw_arrayProc hlen main 38 (by omega) ll).trans rfl
+    incs := (arrRaw_arrayProc hlen main 4 (by omega) ll).trans rfl
+  }
+  u32Dec := rfl
+  u32Get := (arrRaw_arrayProc hlen main 39 (by omega) ll).trans rfl
+  u32Set := (arrRaw_arrayProc hlen main 40 (by omega) ll).trans rfl
+  u32Push := (arrRaw_arrayProc hlen main 41 (by omega) ll).trans rfl
+  u32Pop := (arrRaw_arrayProc hlen main 42 (by omega) ll).trans rfl
+  u32Extract := (arrRaw_arrayProc hlen main 43 (by omega) ll).trans rfl
+  u32CopySlice := (arrRaw_arrayProc hlen main 44 (by omega) ll).trans rfl
+  u32OfList := (arrRaw_arrayProc hlen main 45 (by omega) ll).trans rfl
+  u32ToList := (arrRaw_arrayProc hlen main 46 (by omega) ll).trans rfl
+  widenU8ToU32 := (arrRaw_arrayProc hlen main 47 (by omega) ll).trans rfl
+  widenU8ToBoxed := (arrRaw_arrayProc hlen main 48 (by omega) ll).trans rfl
+  widenU32ToBoxed := (arrRaw_arrayProc hlen main 49 (by omega) ll).trans rfl
+  promoteU8ToU32 := (arrRaw_arrayProc hlen main 50 (by omega) ll).trans rfl
+  promoteU8ToBoxed := (arrRaw_arrayProc hlen main 51 (by omega) ll).trans rfl
+  promoteU32ToBoxed := (arrRaw_arrayProc hlen main 52 (by omega) ll).trans rfl
+  copySliceU8U32 := (arrRaw_arrayProc hlen main 53 (by omega) ll).trans rfl
+  copySliceU8Boxed := (arrRaw_arrayProc hlen main 54 (by omega) ll).trans rfl
+  copySliceU32U8 := (arrRaw_arrayProc hlen main 55 (by omega) ll).trans rfl
+  copySliceU32Boxed := (arrRaw_arrayProc hlen main 56 (by omega) ll).trans rfl
+  copySliceBoxedU8 := (arrRaw_arrayProc hlen main 57 (by omega) ll).trans rfl
+  copySliceBoxedU32 := (arrRaw_arrayProc hlen main 58 (by omega) ll).trans rfl
+  extractAny := (arrRaw_arrayProc hlen main 59 (by omega) ll).trans rfl
+  copySliceAny := (arrRaw_arrayProc hlen main 60 (by omega) ll).trans rfl
   wrapper := by
     intro op hsup
     cases op with
-    | empty => exact ⟨ArrayNative.arrOpWrapperId l 0, wrapEmpty, rfl, rfl, by
-        simpa [ArrayNative.arrOpWrapperId, ArrayNative.arrayProcs, arrBaseProcs, arrWrapperFuncs] using
-          arrRaw_arrayProc hlen main 15 (by omega) ll⟩
-    | replicate => exact ⟨ArrayNative.arrOpWrapperId l 1, wrapReplicate (ArrayNative.wrapperFns l), rfl, rfl, by
-        simpa [ArrayNative.arrOpWrapperId, ArrayNative.arrayProcs, arrBaseProcs, arrWrapperFuncs] using
-          arrRaw_arrayProc hlen main 16 (by omega) ll⟩
-    | size => exact ⟨ArrayNative.arrOpWrapperId l 2, wrapSize (ArrayNative.wrapperFns l), rfl, rfl, by
-        simpa [ArrayNative.arrOpWrapperId, ArrayNative.arrayProcs, arrBaseProcs, arrWrapperFuncs] using
-          arrRaw_arrayProc hlen main 17 (by omega) ll⟩
-    | get => exact ⟨ArrayNative.arrOpWrapperId l 3, wrapGet (ArrayNative.wrapperFns l), rfl, rfl, by
-        simpa [ArrayNative.arrOpWrapperId, ArrayNative.arrayProcs, arrBaseProcs, arrWrapperFuncs] using
-          arrRaw_arrayProc hlen main 18 (by omega) ll⟩
-    | set => exact ⟨ArrayNative.arrOpWrapperId l 4, wrapSet (ArrayNative.wrapperFns l), rfl, rfl, by
-        simpa [ArrayNative.arrOpWrapperId, ArrayNative.arrayProcs, arrBaseProcs, arrWrapperFuncs] using
-          arrRaw_arrayProc hlen main 19 (by omega) ll⟩
-    | push => exact ⟨ArrayNative.arrOpWrapperId l 5, wrapPush (ArrayNative.wrapperFns l), rfl, rfl, by
-        simpa [ArrayNative.arrOpWrapperId, ArrayNative.arrayProcs, arrBaseProcs, arrWrapperFuncs] using
-          arrRaw_arrayProc hlen main 20 (by omega) ll⟩
-    | pop => exact ⟨ArrayNative.arrOpWrapperId l 6, wrapPop (ArrayNative.wrapperFns l), rfl, rfl, by
-        simpa [ArrayNative.arrOpWrapperId, ArrayNative.arrayProcs, arrBaseProcs, arrWrapperFuncs] using
-          arrRaw_arrayProc hlen main 21 (by omega) ll⟩
-    | append => exact ⟨ArrayNative.arrOpWrapperId l 7, wrapAppend (ArrayNative.wrapperFns l), rfl, rfl, by
-        simpa [ArrayNative.arrOpWrapperId, ArrayNative.arrayProcs, arrBaseProcs, arrWrapperFuncs] using
-          arrRaw_arrayProc hlen main 22 (by omega) ll⟩
-    | extract => exact ⟨ArrayNative.arrOpWrapperId l 8, wrapExtract (ArrayNative.wrapperFns l), rfl, rfl, by
-        simpa [ArrayNative.arrOpWrapperId, ArrayNative.arrayProcs, arrBaseProcs, arrWrapperFuncs] using
-          arrRaw_arrayProc hlen main 23 (by omega) ll⟩
-    | copySlice => exact ⟨ArrayNative.arrOpWrapperId l 9, wrapCopySlice (ArrayNative.wrapperFns l), rfl, rfl, by
-        simpa [ArrayNative.arrOpWrapperId, ArrayNative.arrayProcs, arrBaseProcs, arrWrapperFuncs] using
-          arrRaw_arrayProc hlen main 24 (by omega) ll⟩
-    | ofList => exact ⟨ArrayNative.arrOpWrapperId l 10, wrapOfList (ArrayNative.wrapperFns l), rfl, rfl, by
-        simpa [ArrayNative.arrOpWrapperId, ArrayNative.arrayProcs, arrBaseProcs, arrWrapperFuncs] using
-          arrRaw_arrayProc hlen main 25 (by omega) ll⟩
-    | toList => exact ⟨ArrayNative.arrOpWrapperId l 11, wrapToList (ArrayNative.wrapperFns l) ll, rfl, rfl, by
-        simpa [ArrayNative.arrOpWrapperId, ArrayNative.arrayProcs, arrBaseProcs, arrWrapperFuncs] using
-          arrRaw_arrayProc hlen main 26 (by omega) ll⟩
+    | empty => exact ⟨ArrayNative.arrOpWrapperId l 0, wrapEmpty, rfl, rfl,
+        (arrRaw_arrayProc hlen main 15 (by omega) ll).trans rfl⟩
+    | replicate => exact ⟨ArrayNative.arrOpWrapperId l 1, wrapReplicateAdaptive (ArrayNative.adaptiveFns l), rfl, rfl,
+        (arrRaw_arrayProc hlen main 16 (by omega) ll).trans rfl⟩
+    | size => exact ⟨ArrayNative.arrOpWrapperId l 2, wrapSize (ArrayNative.adaptiveFns l).boxed, rfl, rfl,
+        (arrRaw_arrayProc hlen main 17 (by omega) ll).trans rfl⟩
+    | get => exact ⟨ArrayNative.arrOpWrapperId l 3, wrapGetAdaptive (ArrayNative.adaptiveFns l), rfl, rfl,
+        (arrRaw_arrayProc hlen main 18 (by omega) ll).trans rfl⟩
+    | set => exact ⟨ArrayNative.arrOpWrapperId l 4, wrapSetAdaptive (ArrayNative.adaptiveFns l), rfl, rfl,
+        (arrRaw_arrayProc hlen main 19 (by omega) ll).trans rfl⟩
+    | push => exact ⟨ArrayNative.arrOpWrapperId l 5, wrapPushAdaptive (ArrayNative.adaptiveFns l), rfl, rfl,
+        (arrRaw_arrayProc hlen main 20 (by omega) ll).trans rfl⟩
+    | pop => exact ⟨ArrayNative.arrOpWrapperId l 6, wrapPopAdaptive (ArrayNative.adaptiveFns l), rfl, rfl,
+        (arrRaw_arrayProc hlen main 21 (by omega) ll).trans rfl⟩
+    | append => exact ⟨ArrayNative.arrOpWrapperId l 7, wrapAppend (ArrayNative.adaptiveFns l).polyView, rfl, rfl,
+        (arrRaw_arrayProc hlen main 22 (by omega) ll).trans rfl⟩
+    | extract => exact ⟨ArrayNative.arrOpWrapperId l 8, wrapExtract (ArrayNative.adaptiveFns l).polyView, rfl, rfl,
+        (arrRaw_arrayProc hlen main 23 (by omega) ll).trans rfl⟩
+    | copySlice => exact ⟨ArrayNative.arrOpWrapperId l 9, wrapCopySlice (ArrayNative.adaptiveFns l).polyView, rfl, rfl,
+        (arrRaw_arrayProc hlen main 24 (by omega) ll).trans rfl⟩
+    | ofList => exact ⟨ArrayNative.arrOpWrapperId l 10, wrapOfListAdaptive (ArrayNative.adaptiveFns l), rfl, rfl,
+        (arrRaw_arrayProc hlen main 25 (by omega) ll).trans rfl⟩
+    | toList => exact ⟨ArrayNative.arrOpWrapperId l 11, wrapToListAdaptive (ArrayNative.adaptiveFns l) ll, rfl, rfl,
+        (arrRaw_arrayProc hlen main 26 (by omega) ll).trans rfl⟩
 
 /-! ## Section 4: `ArrayNative.consume`, `lower_parts`, and Stage Transfers -/
 

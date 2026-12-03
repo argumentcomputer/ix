@@ -388,6 +388,43 @@ def matchRotateMasked32 (e : SymExpr) : Option (SymExpr × Word) :=
       | none => matchRotateMasked32Pair b a
   | _ => none
 
+/-- If `k = 2^n - 1` for some `1 ≤ n ≤ 64`, return `some n`, else `none`. -/
+def lowMaskExp (k : Word) : Option Nat :=
+  let m := k.toNat + 1
+  let n := m.log2
+  if 1 ≤ n && n ≤ 64 && m == 2 ^ n then some n else none
+
+/-- Strip redundant inner `& m` low-bit masks under an outer low-bit mask `k = 2^n - 1`
+across `.w64` modular operations (`+`, `-`, `*`, `&`, `|`, `^`), preserving `(e &&& k)`
+identically for all 64-bit words. Non-mutually-recursive (uses `mkAdd64` and `SymExpr.cmp`). -/
+def stripLowMask (k : Word) : SymExpr → SymExpr
+  | .bin .and .w64 a (.imm m) =>
+      if (k &&& m) == k then stripLowMask k a
+      else .bin .and .w64 (stripLowMask k a) (.imm m)
+  | .bin .and .w64 (.imm m) a =>
+      if (k &&& m) == k then stripLowMask k a
+      else .bin .and .w64 (stripLowMask k a) (.imm m)
+  | .bin .add .w64 a b =>
+      mkAdd64 (stripLowMask k a) (stripLowMask k b)
+  | .bin .sub .w64 a (.imm c) =>
+      if c == 0 then stripLowMask k a
+      else mkAdd64 (stripLowMask k a) (.imm (0 - c))
+  | .bin .sub .w64 a b =>
+      .bin .sub .w64 (stripLowMask k a) (stripLowMask k b)
+  | .bin .mul .w64 a b =>
+      let a' := stripLowMask k a; let b' := stripLowMask k b
+      if SymExpr.cmp b' a' == .lt then .bin .mul .w64 b' a' else .bin .mul .w64 a' b'
+  | .bin .or .w64 a b =>
+      let a' := stripLowMask k a; let b' := stripLowMask k b
+      if SymExpr.cmp b' a' == .lt then .bin .or .w64 b' a' else .bin .or .w64 a' b'
+  | .bin .xor .w64 a b =>
+      let a' := stripLowMask k a; let b' := stripLowMask k b
+      if SymExpr.cmp b' a' == .lt then .bin .xor .w64 b' a' else .bin .xor .w64 a' b'
+  | .bin .and .w64 a b =>
+      let a' := stripLowMask k a; let b' := stripLowMask k b
+      if SymExpr.cmp b' a' == .lt then .bin .and .w64 b' a' else .bin .and .w64 a' b'
+  | e => e
+
 /-- Single-step normalizer for `.bin o w a b` on already ordered, normalized operands `a, b`. -/
 def mkBinOrdered (o : BinOp) (w : Width) (a b : SymExpr) : SymExpr :=
   -- Constant folding
@@ -428,7 +465,9 @@ def mkBinOrdered (o : BinOp) (w : Width) (a b : SymExpr) : SymExpr :=
             else if w == .w64 && k == 0xffffffff then
               match matchRotateMasked32 a with
               | some (x, r) => .bin .ror .w32 x (.imm r)
-              | none => .bin .and w a (.imm k)
+              | none => .bin .and .w64 (stripLowMask k a) (.imm k)
+            else if w == .w64 && (lowMaskExp k).isSome then
+              .bin .and .w64 (stripLowMask k a) (.imm k)
             else .bin .and w a (.imm k)
         | _, _ =>
             if w == .w64 && a == b then a else .bin .and w a b
@@ -1090,6 +1129,48 @@ def refineRangeN : Nat → List PFact → SymExpr → Parity → URange → URan
   | 0, _, _, _, r => r
   | n + 1, facts, e, p, r => refineRangeN n facts e p (refineRangeOnce facts e p r)
 
+/-- Non-recursive 1-level range lookup for `e` directly from `facts` and parity
+(used by `refineSumFact` without mutual recursion with `rangeOf`). -/
+def directRangeOf (facts : List PFact) (e : SymExpr) : URange :=
+  let base : URange := match e with
+    | .imm w => ⟨w.toNat, w.toNat⟩
+    | _ => {}
+  refineRangeN 4 facts e (parityOf facts e) base
+
+/-- Narrow `acc` for `e` using a 64-bit equality fact `(a + b) == k` when neither operand
+can wrap (`acc.hi + ro.hi < 2^64`), giving `e ∈ [k - ro.hi, k - ro.lo]`. -/
+def refineSumFact (facts : List PFact) (e : SymExpr) (acc : URange) (f : PFact) : URange :=
+  if f.width != .w64 || f.cond != .eq || !f.result then acc
+  else
+    let tryPair (lhs : SymExpr) (k : Word) : URange :=
+      match lhs with
+      | .bin .add .w64 a b =>
+          let other? : Option SymExpr :=
+            if a == e then some b else if b == e then some a else none
+          match other? with
+          | none => acc
+          | some other =>
+              let ro := directRangeOf facts other
+              if acc.hi < acc.lo || ro.hi < ro.lo then acc
+              else if acc.hi + ro.hi < 2 ^ 64 then
+                let kn := k.toNat
+                if kn < ro.lo then ⟨1, 0⟩
+                else
+                  let lo' := if ro.hi ≤ kn then kn - ro.hi else 0
+                  let hi' := kn - ro.lo
+                  acc.inter ⟨lo', hi'⟩
+              else acc
+      | _ => acc
+    match f.lhs, f.rhs with
+    | l, .imm k => tryPair l k
+    | .imm k, r => tryPair r k
+    | _, _ => acc
+
+/-- Refine `r0` against all paired-sum equality facts `(a + b) == k` in `facts`,
+followed by parity tightening. -/
+def refineSumFacts (facts : List PFact) (e : SymExpr) (p : Parity) (r0 : URange) : URange :=
+  (facts.foldl (init := r0) fun acc f => (refineSumFact facts e acc f).refineParity p).refineParity p
+
 /-- Compute a sound unsigned 64-bit interval `[lo, hi]` for `e` from `facts`
 (with structural recursion on `e`). -/
 def rangeOf (facts : List PFact) (e : SymExpr) : URange :=
@@ -1135,7 +1216,7 @@ def rangeOf (facts : List PFact) (e : SymExpr) : URange :=
         ⟨min rt.lo rf.lo, max rt.hi rf.hi⟩
     | _ => {}
   let p := parityOf facts e
-  refineRangeN 6 facts e p base
+  refineSumFacts facts e p (refineRangeN 6 facts e p base)
 
 /-- Check whether `c.holds w a b` is directly implied by a single fact `f`. -/
 def factMatches (f : PFact) (c : Cond) (w : Width) (a b : SymExpr) : Option Bool :=

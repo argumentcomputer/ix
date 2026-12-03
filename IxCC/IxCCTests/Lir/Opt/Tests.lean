@@ -818,6 +818,97 @@ def unitStructural : IO Unit := do
   let qInvA0 := runLocal pInvA0
   unless qInvA0.wellFormed && Lir.Opt.check pInvA0 qInvA0 do
     throw (IO.userError s!"[licm-inv-param-a0] validator rejected!")
+
+  -- T_w4_1: Modular low-bit mask elimination (`binarytrees` `checkTree` / `UInt32` mask pattern)
+  let pLowMask := mkProg <| mkFunc [0, 1] 1 #[
+    { params := []
+      body := #[
+        .assign 2 (.bin .add .w64 (.v 0) (.imm 2)),
+        .assign 3 (.bin .and .w64 (.v 2) (.imm 0x1ffffffff)),
+        .assign 4 (.bin .add .w64 (.v 3) (.v 1)),
+        .assign 5 (.bin .sub .w64 (.v 4) (.imm 1)),
+        .assign 6 (.bin .and .w64 (.v 5) (.imm 0x1ffffffff))
+      ]
+      term := .ret [.v 6] }
+  ]
+  let qLowMask := runLocal pLowMask
+  unless qLowMask.wellFormed && Lir.Opt.check pLowMask qLowMask do
+    throw (IO.userError s!"[strip-low-mask] validator rejected! wf={qLowMask.check}")
+  let andCount := qLowMask.funcs[0]!.blocks.foldl (init := 0) fun acc blk =>
+    acc + blk.body.foldl (init := 0) fun c s =>
+      match s with | .assign _ (.bin .and .w64 _ (.imm 0x1ffffffff)) => c + 1 | _ => c
+  unless andCount == 1 do
+    throw (IO.userError s!"[strip-low-mask] expected 1 outer mask left after stripping redundant inner mask, got {andCount}")
+  match evalEqual pLowMask qLowMask [[0, 0], [1, 7], [0x1ffffffff, 0x1ffffffff], [0xffffffffffffffff, 0x123456789abcdef]] (clock := 100) with
+  | .error e => throw (IO.userError s!"[strip-low-mask] {e}")
+  | .ok () => pure ()
+
+  -- T_w4_2: Inductive counter-sum invariant folds `brOvf .addC` (`collatz` loop counter pattern)
+  let pCounterSum := mkProg <| mkFunc [0] 1 #[
+    { params := [], body := #[], term := .jump ⟨1, [.imm 2001, .imm 1]⟩ },
+    { params := [1, 2], body := #[], term := .br .ule .w64 (.v 1) (.imm 1) ⟨4, []⟩ ⟨2, []⟩ },
+    { params := [], body := #[.assign 3 (.bin .sub .w64 (.v 1) (.imm 2))],
+      term := .brOvf .addC 4 (.v 2) (.imm 2) ⟨3, []⟩ ⟨5, []⟩ },
+    { params := [], body := #[], term := .jump ⟨1, [.v 3, .v 4]⟩ },
+    { params := [], body := #[], term := .ret [.v 2] },
+    { params := [], body := #[], term := .fail .natOverflow }
+  ]
+  let qCounterSum := runLocal pCounterSum
+  unless qCounterSum.wellFormed && Lir.Opt.check pCounterSum qCounterSum do
+    throw (IO.userError s!"[counter-sum-ovf-fold] validator rejected! wf={qCounterSum.check}")
+  let sumHasOvf := qCounterSum.funcs[0]!.blocks.any fun blk =>
+    match blk.term with | .brOvf .. => true | _ => false
+  unless !sumHasOvf do
+    throw (IO.userError s!"[counter-sum-ovf-fold] expected brOvf .addC to fold away via v1 + v2 == 2002!")
+  match evalEqual pCounterSum qCounterSum [[0]] (clock := 20000) with
+  | .error e => throw (IO.userError s!"[counter-sum-ovf-fold] {e}")
+  | .ok () => pure ()
+
+  -- T_w4_3: LICM-hoisted expression over loop-invariant param passes `Lir.Opt.check` (`nsieve f3` pattern)
+  let pLicmInv := mkProg <| mkFunc [0, 1] 1 #[
+    { params := [], body := #[], term := .jump ⟨1, [.v 0, .v 1, .imm 0]⟩ },
+    { params := [2, 3, 4], body := #[], term := .br .eq .w64 (.v 2) (.imm 0) ⟨3, []⟩ ⟨2, []⟩ },
+    { params := []
+      body := #[
+        .assign 5 (.bin .sub .w64 (.v 3) (.imm 1)),
+        .assign 6 (.bin .add .w64 (.v 4) (.v 5)),
+        .assign 7 (.bin .sub .w64 (.v 2) (.imm 1))
+      ]
+      term := .jump ⟨1, [.v 7, .v 3, .v 6]⟩ },
+    { params := [], body := #[], term := .ret [.v 4] }
+  ]
+  let qLicmInv := runLocal pLicmInv
+  unless qLicmInv.wellFormed && Lir.Opt.check pLicmInv qLicmInv do
+    throw (IO.userError s!"[licm-inv-param-check] validator rejected! wf={qLicmInv.check}")
+  let hoistedSubs := qLicmInv.funcs[0]!.blocks[0]!.body.foldl (init := 0) fun acc s =>
+    match s with | .assign _ (.bin .sub .w64 (.v 1) (.imm 1)) => acc + 1 | _ => acc
+  unless hoistedSubs == 1 do
+    throw (IO.userError s!"[licm-inv-param-check] expected invariant (v1 - 1) hoisted into preheader block 0, got {hoistedSubs}")
+  match evalEqual pLicmInv qLicmInv [[0, 10], [5, 10], [12, 99]] (clock := 500) with
+  | .error e => throw (IO.userError s!"[licm-inv-param-check] {e}")
+  | .ok () => pure ()
+
+  -- T_w4_4: Eliminated `select` unwrapped across two branches passes `Lir.Opt.check` (`blake3 f15` pattern)
+  let pElimSel := mkProg <| mkFunc [0, 1] 1 #[
+    { params := []
+      body := #[.assign 2 (.select .ult .w64 (.v 0) (.v 1) (.imm 3) (.imm 1))]
+      term := .br .eq .w64 (.v 2) (.imm 3) ⟨1, []⟩ ⟨3, []⟩ },
+    { params := [], body := #[], term := .br .eq .w64 (.v 2) (.imm 3) ⟨2, []⟩ ⟨4, []⟩ },
+    { params := [], body := #[], term := .ret [.imm 42] },
+    { params := [], body := #[], term := .ret [.imm 7] },
+    { params := [], body := #[], term := .ret [.imm 99] }
+  ]
+  let qElimSel := runLocal pElimSel
+  unless qElimSel.wellFormed && Lir.Opt.check pElimSel qElimSel do
+    throw (IO.userError s!"[elim-select-check] validator rejected! wf={qElimSel.check}")
+  let blk1IsJump := match qElimSel.funcs[0]!.blocks[1]!.term with | .jump .. => true | _ => false
+  let blk0HasSel := qElimSel.funcs[0]!.blocks[0]!.body.any fun s =>
+    match s with | .assign _ (.select ..) => true | _ => false
+  unless !blk0HasSel && (blk1IsJump || qElimSel.funcs[0]!.blocks.size < 5) do
+    throw (IO.userError s!"[elim-select-check] expected redundant select & second branch eliminated, got {repr qElimSel.funcs[0]!.blocks}")
+  match evalEqual pElimSel qElimSel [[0, 1], [5, 5], [10, 3]] (clock := 100) with
+  | .error e => throw (IO.userError s!"[elim-select-check] {e}")
+  | .ok () => pure ()
   unless qInvA0.funcs[0]!.blocks[3]!.term == .ret [.v 1] do
     throw (IO.userError s!"[licm-inv-param-a0] expected ret [v1], got {repr qInvA0.funcs[0]!.blocks[3]!.term}")
   match evalEqual pInvA0 qInvA0 [[0, 77], [5, 99]] (clock := 200) with

@@ -314,6 +314,17 @@ private def loopBlockSet (F : Func) : Src.NatSet :=
         let nodes := naturalLoopNodes n preds h backSrcs
         nodes.toList.foldl (fun s (b, _) => s.insert b) acc
 
+private def isRcHeaderStore : Stmt → Bool
+  | .store .w32 { base := some (.v _), index := none, disp := 4 } _ => true
+  | _ => false
+
+private def funcHasHotNonRcStore (F : Func) : Bool :=
+  F.blocks.any fun blk =>
+    !blk.cold && blk.body.any fun s =>
+      match s with
+      | .store .. => !isRcHeaderStore s
+      | _ => false
+
 /-- Find the next eligible non-recursive helper call site `(fi, blk, pos)` in `p`. -/
 def findHelperCallSite (p : Program) (fi : FunId) : Option (Nat × Nat) :=
   match p.funcs[fi]? with
@@ -336,13 +347,16 @@ def findHelperCallSite (p : Program) (fi : FunId) : Option (Nat × Nat) :=
                         let hot := inLoop.contains b
                         let hotBlks := funcHotBlockCount callee
                         let hotStmts := funcHotStmtCount callee
+                        let hasRcStore := funcHasHotStore callee
                         let smallEnough :=
-                          if hot then hotBlks ≤ 20 && hotStmts ≤ 60
-                          else hotBlks ≤ 4 && hotStmts ≤ 12
+                          if hot then
+                            if hasRcStore then hotBlks ≤ 14 && hotStmts ≤ 36 && callee.blocks.size ≤ 48
+                            else hotBlks ≤ 20 && hotStmts ≤ 60
+                          else !hasRcStore && hotBlks ≤ 4 && hotStmts ≤ 12
                         if smallEnough &&
                            caller.blocks.size + callee.blocks.size + 1 ≤ 200 &&
                            !funcCallsFun callee gi &&
-                           !funcHasHotStore callee &&
+                           !funcHasHotNonRcStore callee &&
                            funcHasRet callee &&
                            calleeInlineOk callee as.length rs.length then
                           some (b, pos)
@@ -376,7 +390,7 @@ def findTailHelperSite (p : Program) (fi : FunId) : Option Label :=
                        caller.blocks.size + callee.blocks.size ≤ 200 &&
                        !funcCallsFun callee gi &&
                        !funcCallsFun callee fi &&
-                       !funcHasHotStore callee &&
+                       !funcHasHotNonRcStore callee &&
                        funcHasRet callee &&
                        calleeInlineOk callee as.length caller.results then
                       some b
@@ -394,17 +408,6 @@ private def countHotSelfCalls (F : Func) (fi : FunId) : Nat :=
     else
       acc + blk.body.foldl (init := 0) fun n s =>
         match s with | .call _ gi _ => if gi == fi then n + 1 else n | _ => n
-
-private def isRcHeaderStore : Stmt → Bool
-  | .store .w32 { base := some (.v _), index := none, disp := 4 } _ => true
-  | _ => false
-
-private def funcHasHotNonRcStore (F : Func) : Bool :=
-  F.blocks.any fun blk =>
-    !blk.cold && blk.body.any fun s =>
-      match s with
-      | .store .. => !isRcHeaderStore s
-      | _ => false
 
 /-- Find a non-cold self-recursive call site `(blk, pos)` in `F` for bounded self-inlining.
 Supports both low-arity scalar recursive functions (`fib`, `ackermann`) and small heap/RC

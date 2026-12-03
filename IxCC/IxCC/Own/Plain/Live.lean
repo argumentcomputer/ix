@@ -611,21 +611,47 @@ def inferBorrows (F : Fir.Program) : BorrowSigs :=
   inferBorrowsWith F true
 
 /-- Whether a freshly projected or `arrGet`-borrowed variable `x` can stay epoch-borrowed with
-zero `inc`/`dec`: immediately scrutinized by `case x` and dead in all arms, immediately passed to
-a scalar primitive position marked immediate (`primImmArgs`), or immediately read by a
-non-releasing array primitive and dead afterwards. Requires no intervening release. -/
-def canBorrowProj (x : Var) : ACode → Bool
+zero `inc`/`dec`: immediately scrutinized by `case x` and dead in all arms, or reaching a scalar
+primitive position marked immediate (`primImmArgs`) or a last-use non-releasing read across zero or
+more non-releasing bindings (`arrSize`, `arrGet`, scalar `prim`, `proj`, literals, 0-arity
+constructors) that emit no intervening `dec`s (`owned ⊆ liveK`). -/
+def canBorrowProj (owned : VSet) (x : Var) : ACode → Bool
   | .case s alts d =>
     s == x &&
     alts.all (fun | .mk _ _ lb => !lb.contains x) &&
     (match d with | none => true | some (_, ld) => !ld.contains x)
-  | .bind _ (.prim (.arr op) args) _ liveK =>
+  | .bind y (.prim (.arr op) args) k liveK =>
     let sig := arrSig op
-    !sig.release &&
-    !(selectArrUse .consume sig.args args).contains (.var x) &&
-    !liveK.contains x
-  | .bind _ (.prim op args) _ _ =>
-    ((primImmArgs op args.length).zip args).any fun (m, a) => m && a == .var x
+    let consumeArgs := selectArrUse .consume sig.args args
+    let readArgs := selectArrUse .read sig.args args
+    let keepAlive := VSet.union liveK (VSet.ofVars (argVars readArgs))
+    if sig.release || consumeArgs.contains (.var x) || !VSet.subset owned keepAlive then
+      false
+    else if !liveK.contains x then
+      true
+    else
+      y != x && VSet.subset owned liveK &&
+      match sig.result with
+      | .imm => canBorrowProj owned x k
+      | .borrowed _ => canBorrowProj (Src.NatSet.insert owned y) x k
+      | .fresh _ => false
+  | .bind y (.prim op args) k liveK =>
+    if ((primImmArgs op args.length).zip args).any fun (m, a) => m && a == .var x then
+      true
+    else
+      y != x && VSet.subset owned liveK && canBorrowProj owned x k
+  | .bind y (.proj _ _ _) k liveK =>
+    if !liveK.contains x then
+      true
+    else
+      y != x && VSet.subset owned liveK &&
+      canBorrowProj (if liveK.contains y then Src.NatSet.insert owned y else owned) x k
+  | .bind y (.arg (.lit _)) k liveK =>
+    y != x && VSet.subset owned liveK && canBorrowProj owned x k
+  | .bind y (.arg .erased) k liveK =>
+    y != x && VSet.subset owned liveK && canBorrowProj owned x k
+  | .bind y (.ctor c _) k liveK =>
+    c.arity == 0 && y != x && VSet.subset owned liveK && canBorrowProj owned x k
   | _ => false
 
 mutual
@@ -642,7 +668,7 @@ def placeWith (borrows : BorrowSigs) (Δ : Src.NatMap VSet) (owned imm pbrw : VS
       else
         let dead := VSet.toSortedVars (VSet.diff owned liveK)
         let (owned, incs) :=
-          if liveK.contains x && !(dead.isEmpty && canBorrowProj x k) then
+          if liveK.contains x && !(dead.isEmpty && canBorrowProj owned x k) then
             (Src.NatSet.insert owned x, [Action.inc x 1])
           else (owned, [])
         let owned' := VSet.inter owned liveK
@@ -670,7 +696,7 @@ def placeWith (borrows : BorrowSigs) (Δ : Src.NatMap VSet) (owned imm pbrw : VS
           (.bind x r (actionPrefix post (placeWith borrows Δ ownedNext imm pbrw k)))
       | .borrowed _ =>
         let (ownedNext, post) :=
-          if liveK.contains x && !(deadAfter.isEmpty && canBorrowProj x k) then
+          if liveK.contains x && !(deadAfter.isEmpty && canBorrowProj ownedKeep x k) then
             (Src.NatSet.insert ownedKeep x, Action.inc x 1 :: decs deadAfter)
           else (ownedKeep, decs deadAfter)
         actionPrefix (decs deadBefore ++ incs)
@@ -1067,7 +1093,7 @@ def placeFbip (ctors : List Lam.CtorInfo) (known : Lam.Known) (borrows : BorrowS
       else
         let dead := VSet.toSortedVars (VSet.diff owned liveK)
         let (owned, incs) :=
-          if liveK.contains x && !(dead.isEmpty && canBorrowProj x k) then
+          if liveK.contains x && !(dead.isEmpty && canBorrowProj owned x k) then
             (Src.NatSet.insert owned x, [Action.inc x 1])
           else (owned, [])
         let owned' := VSet.inter owned liveK
@@ -1102,7 +1128,7 @@ def placeFbip (ctors : List Lam.CtorInfo) (known : Lam.Known) (borrows : BorrowS
         (actionPrefix (decs deadBefore ++ incs) (.bind x r (actionPrefix post k')), ns)
       | .borrowed _ =>
         let (ownedNext, post) :=
-          if liveK.contains x && !(deadAfter.isEmpty && canBorrowProj x k) then
+          if liveK.contains x && !(deadAfter.isEmpty && canBorrowProj ownedKeep x k) then
             (Src.NatSet.insert ownedKeep x, Action.inc x 1 :: decs deadAfter)
           else (ownedKeep, decs deadAfter)
         let (k', ns) := placeFbip ctors known borrows uniqs Δ ownedNext imm pbrw uniqBase slots nextSlot k
