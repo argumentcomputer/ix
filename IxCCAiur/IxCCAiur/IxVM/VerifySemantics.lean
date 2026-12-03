@@ -929,7 +929,7 @@ private theorem insertProjModelPairsAux_aux {tKey : Key .anon} :
   | _, _, _, [_], _, h => nomatch h
   | i, acc, acc', pAddr :: ioAddr :: rest, hacc, h => by
     unfold insertProjModelPairsAux at h
-    have hacc1 := modelKeysOnlyAux_insert hacc (by rfl)
+    have hacc1 := modelKeysOnlyAux_insert hacc (by unfold projModelName; rfl)
     have hacc2 := modelKeysOnlyAux_insert hacc1 rfl
     exact insertProjModelPairsAux_aux hacc2 h
 
@@ -952,8 +952,7 @@ private theorem insertProjModelsLoop_aux {c : WConstant} :
         dsimp only at h
         split at h
         · exact insertProjModelsLoop_aux hacc h
-        · dsimp only at h
-          split at h
+        · split at h
           · cases h; exact hacc
           · cases hp : insertProjModelPairsAux acc tKey 0 _ with
             | none => rw [hp] at h; exact nomatch h
@@ -984,7 +983,7 @@ theorem modelKeys_keyOfAddrWith_eq_keyOfAddr {rt : WRoleTable} {mk : AddrModelTr
     rw [hlk] at heq
     exact ⟨rfl, heq⟩
   | some entry =>
-    rw [hlk] at heq
+    rw [hlk] at heq; dsimp only at heq
     have haux : entry.key.isAux = true := hmk a entry hlk
     rw [heq, keyOfAddr_isAux_false] at haux
     exact nomatch haux
@@ -999,18 +998,18 @@ theorem byteListOk_ofByteArray (ba : ByteArray) : ByteListOk (byteListOfByteArra
   byteListOk_ofUInt8List ba.data.toList
 
 private theorem popWordLE_bounds {s : ByteList} (hs : ByteListOk s) :
-    (popWordLE s).word < 4294967296 ∧ ByteListOk (popWordLE s).rest := by
+    (popWordLE s).word < 2 ^ 32 ∧ ByteListOk (popWordLE s).rest := by
   cases s with
-  | nil => exact ⟨by omega, trivial⟩
+  | nil => unfold popWordLE; exact ⟨by decide, trivial⟩
   | cons b0 r0 =>
     cases r0 with
-    | nil => exact ⟨by omega, hs⟩
+    | nil => unfold popWordLE; exact ⟨by decide, hs⟩
     | cons b1 r1 =>
       cases r1 with
-      | nil => exact ⟨by omega, hs⟩
+      | nil => unfold popWordLE; exact ⟨by decide, hs⟩
       | cons b2 r2 =>
         cases r2 with
-        | nil => exact ⟨by omega, hs⟩
+        | nil => unfold popWordLE; exact ⟨by decide, hs⟩
         | cons b3 r3 =>
           obtain ⟨h0, h1, h2, h3, hr3⟩ := hs
           refine ⟨?_, hr3⟩
@@ -1021,6 +1020,14 @@ private theorem popWordLE_bounds {s : ByteList} (hs : ByteListOk s) :
 theorem digestWordsOk_parseAddrWords {s : ByteList} (hs : ByteListOk s) :
     DigestWordsOk (parseAddrWords s).addr := by
   unfold parseAddrWords
+  set p0 := popWordLE s
+  set p1 := popWordLE p0.rest
+  set p2 := popWordLE p1.rest
+  set p3 := popWordLE p2.rest
+  set p4 := popWordLE p3.rest
+  set p5 := popWordLE p4.rest
+  set p6 := popWordLE p5.rest
+  set p7 := popWordLE p6.rest
   obtain ⟨hw0, hr0⟩ := popWordLE_bounds hs
   obtain ⟨hw1, hr1⟩ := popWordLE_bounds hr0
   obtain ⟨hw2, hr2⟩ := popWordLE_bounds hr1
@@ -1029,14 +1036,15 @@ theorem digestWordsOk_parseAddrWords {s : ByteList} (hs : ByteListOk s) :
   obtain ⟨hw5, hr5⟩ := popWordLE_bounds hr4
   obtain ⟨hw6, hr6⟩ := popWordLE_bounds hr5
   obtain ⟨hw7, _⟩ := popWordLE_bounds hr6
-  cases (popWordLE (popWordLE (popWordLE (popWordLE (popWordLE (popWordLE (popWordLE (popWordLE s).rest).rest).rest).rest).rest).rest).rest).ok with
-  | true => exact ⟨hw0, hw1, hw2, hw3, hw4, hw5, hw6, hw7⟩
-  | false => exact ⟨by omega, by omega, by omega, by omega, by omega, by omega, by omega, by omega⟩
+  cases hp7 : p7.ok <;> simp only [hp7, DigestWordsOk]
+  · exact ⟨by decide, by decide, by decide, by decide, by decide, by decide, by decide, by decide⟩
+  · exact ⟨hw0, hw1, hw2, hw3, hw4, hw5, hw6, hw7⟩
 
 theorem digestWordsOk_blake3PureWords (bs : ByteList) :
     DigestWordsOk (blake3PureWords bs) := by
   unfold blake3PureWords digestWordsOfByteList blake3PureBytes
-  exact digestWordsOk_parseAddrWords (byteListOk_ofByteArray _)
+  exact digestWordsOk_parseAddrWords
+    (byteListOk_ofByteArray (IxCC.Ixon.Address.blake3Pure (byteArrayOfByteList bs)).hash)
 
 theorem addressOfDigestWords_inj {a b : DigestWords}
     (ha : DigestWordsOk a) (hb : DigestWordsOk b)
@@ -1078,12 +1086,11 @@ private theorem parseRoleBindingsAux_byAddr_mem :
     · exact nomatch hok
     · rename_i hcond1
       simp only [hcond1] at hlk ⊢
-      dsimp only at hok hlk ⊢
       split at hok
       · exact nomatch hok
       · rename_i hcond2
         simp only [hcond2] at hlk ⊢
-        dsimp only at hok hlk ⊢
+        try dsimp only at hok hlk ⊢
         apply parseRoleBindingsAux_byAddr_mem n _ _ _ _ _ ?_ hok a v hlk
         intro a' v' hlk'
         rcases addrNatLookup_insert_mem byAddr a' _ _ (Nat.succ v') (Nat.succ_ne_zero v') hlk' with
@@ -1165,16 +1172,15 @@ private theorem parseWRoleTableExact_byAddr_mem {raw : ByteList} {rt : WRoleTabl
         | cons n rest0 =>
           dsimp only at hp
           split at hp; · exact nomatch hp
-          dsimp only at hp
           split at hp; · exact nomatch hp
           rename_i hbok
-          dsimp only at hp
+          try dsimp only at hp
           split at hp
-          · dsimp only at hp
+          · try dsimp only at hp
             split at hp; · exact nomatch hp
-            dsimp only at hp
+            try dsimp only at hp
             split at hp
-            · dsimp only at hp
+            · try dsimp only at hp
               split at hp
               · rename_i hasc
                 cases hp
@@ -1475,7 +1481,7 @@ private theorem recordLoadedConst_inv {s : Store} {lc : LoadedConst} {st : Loade
             rcases recsTrieLookup_cons_mem st.recsByMajor k indAddr lc hm with ⟨_, rfl⟩ | hOld
             · exact ⟨hlc, Or.inr ⟨ms, hinfo, hall⟩⟩
             · exact hinv.recs k lc' hOld
-      | defn _ | axio _ | quot _ | cPrj .. | rPrj .. | iPrj .. | dPrj .. =>
+      | defn _ | axio _ | quot _ | cPrj _ _ _ | rPrj _ _ | iPrj _ _ | dPrj _ _ =>
         rw [hinfo] at hm; exact hinv.recs k lc' hm
 
 private theorem recordLoadedConst_mk_inv {s : Store}
@@ -1629,24 +1635,7 @@ private theorem loadOneEvConstStore_authStrict {s : Store} {rt : WRoleTable}
         rename_i _ hblobs1
         have hinv1 := loadedEnvInv_withBlobs hinv hblobs1
         split at hres
-        · split at hres; · cases hres; exact ⟨hinv1, rfl⟩
-          rename_i bpc blkCached hblkOpt
-          have hblk' := loadOneEvOpt_sound hblkOpt
-          clear hblkOpt
-          rcases bpc with ⟨_, _, bRefsExact⟩
-          cases bRefsExact <;> dsimp only at hres
-          all_goals
-            split at hres; · cases hres; exact ⟨hinv1, rfl⟩
-            split at hres; · cases hres; exact ⟨hinv1, rfl⟩
-            split at hres; · cases hres; exact ⟨hinv1, rfl⟩
-            split at hres; · cases hres; exact ⟨hinv1, rfl⟩
-            rename_i _ hblobs2
-            cases hres
-            rcases hblk' with rfl | hblkSelf
-            · exact ⟨loadedEnvInv_withBlobs hinv1 hblobs2, rfl⟩
-            · cases blkCached
-              · exact ⟨recordLoadedConst_mk_inv hinv1 hblobs2 hblkSelf, recordLoadedConst_orderSet _ _⟩
-              · exact ⟨loadedEnvInv_withBlobs hinv1 hblobs2, rfl⟩
+        · exact loadOneEvDPrj_authStrict hres hinv1 rfl
         all_goals
           cases hres
           exact ⟨hinv1, rfl⟩
@@ -1913,7 +1902,8 @@ private theorem collectStoreFuel_selfContained_authStrict
   | _ + 1, [], _, _, _, h, hinv, _, _ => by
     unfold collectStoreFuel at h
     cases h
-    exact ⟨hinv, fun _ _ hm => nomatch hm⟩
+    exact ⟨⟨hinv.consts, hinv.blobs, hinv.recs, hinv.modelKeysAux, hinv.modelKeysNoAdv, hinv.assumedEmpty⟩,
+      fun _ _ hm => nomatch hm⟩
   | fuel + 1, item :: todo, visiting, st, st', h, hinv, hvis, hexit => by
     unfold collectStoreFuel at h
     cases item with
@@ -2316,7 +2306,8 @@ def PinnedBasis (ci : ConstantInfo .anon) : Prop :=
 theorem pinnedBasis_reserved {ci : ConstantInfo .anon} (h : PinnedBasis ci) :
     reservedBasisNames.contains ci.name = true := by
   obtain ⟨kind, hmem⟩ := h
-  have hall : ∀ k : BasisKind, k.declsA.all (fun c => reservedBasisNames.contains c.name) = true := by
+  have hall : ∀ k : BasisKind,
+      (k.declsA (md := .anon)).all (fun (c : ConstantInfo .anon) => reservedBasisNames.contains c.name) = true := by
     intro k; cases k <;> decide
   exact List.all_eq_true.mp (hall kind) ci hmem
 
@@ -2430,7 +2421,7 @@ private theorem sumSplit_mem :
   | .recInfo _ _ _ _ :: [], _, _, _, _, _, h => by
     unfold sumSplit at h
     cases h
-    exact ⟨fun _ hc => nomatch hc, ⟨_, List.mem_cons_self, rfl⟩⟩
+    exact ⟨(fun _ hc => nomatch hc), ⟨_, List.mem_cons_self, rfl⟩⟩
   | .recInfo _ _ _ _ :: _ :: _, _, _, _, _, _, h => nomatch h
   | .ctorInfo cvC nP nF :: rest, cs, cvR, mI, rP, rules, h => by
     unfold sumSplit at h
@@ -2438,8 +2429,9 @@ private theorem sumSplit_mem :
     | none => rw [hsub] at h; exact nomatch h
     | some q =>
       rw [hsub] at h
-      simp only [Option.map_some, Option.some.injEq] at h
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj h
+      rcases q with ⟨qCs, qCv, qMi, qRp, qRs⟩
+      simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := h
       obtain ⟨hcs, hrec⟩ := sumSplit_mem hsub
       refine ⟨fun c hc => ?_, ?_⟩
       · cases hc with
@@ -2602,7 +2594,9 @@ private theorem declRunJ_keptIn {env env₂ : Env .anon} {d : Declaration .anon}
     · rcases hstd with ⟨hok, rfl⟩ | ⟨_, _, _, _, rfl⟩
       · intro ci hci
         cases hci with
-        | head => exact Or.inr ⟨type', rfl, hcv.2.2.2.2.2.2.1, stdAxiomOk_name_cases hok⟩
+        | head =>
+          have hname := stdAxiomOk_name_cases hok
+          exact Or.inr ⟨type', rfl, hcv.2.2.2.2.2.2.1, hname⟩
         | tail _ htl => exact Or.inl htl
       · intro _ hci; exact Or.inl hci
   | basisDecl _ =>
@@ -2627,6 +2621,8 @@ private theorem declRunJ_keptIn {env env₂ : Env .anon} {d : Declaration .anon}
       · obtain ⟨hmemT, hmemCs, hmemR⟩ := nativeParts?_mem hnat
         obtain ⟨_, _, env₁, cvTa, _, p, ctorsA, _, _, cvRa, _, _, _, _,
           hSumInd, hpEq, hSumCtors, _, _, _, _, _, _, hNatRec, hTab, _⟩ := hN
+        obtain ⟨cvTa₀, _, _, cvS, hcvT0, hcvTa, _, hForm, hp1Eq, rfl⟩ := hSumInd
+        subst hp1Eq; subst hpEq
         intro ci hci
         rcases checkNativeTable_mem hTab ci hci with h1 | hAux
         · cases h1 with
@@ -2634,18 +2630,15 @@ private theorem declRunJ_keptIn {env env₂ : Env .anon} {d : Declaration .anon}
             obtain ⟨cvRg, _, hRecRun, hRecStored⟩ := hNatRec
             have hcvRaName : cvRa.name = p₀.cvR.name := by
               obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, hcvRgEq⟩ := hRecRun
-              have hcvRgName : cvRg.name = p.cvR.name := by rw [hcvRgEq]
-              have hName : cvRa.name = p.cvR.name := by
-                rcases hRecStored with ⟨rfl, _⟩ | ⟨_, _, hRa, _⟩
-                · exact hcvRgName
-                · rw [hRa]
-              rw [hName, hpEq]; rfl
+              have hcvRgName : cvRg.name = p₀.cvR.name := by rw [hcvRgEq]; rfl
+              rcases hRecStored with ⟨rfl, _⟩ | ⟨_, _, hRa, _⟩
+              · exact hcvRgName
+              · rw [hRa]; rfl
             obtain ⟨c₀, hm0, hn0⟩ := hmemR
             exact Or.inr (Or.inr (Or.inr ⟨c₀, hm0, hcvRaName.trans hn0.symm, Or.inr (Or.inr ⟨_, _, _, _, rfl⟩)⟩))
           | tail _ hctors =>
             rcases consSumCtors_mem hctors with h2 | ⟨cA, hcA, rfl⟩
-            · obtain ⟨cvTa₀, _, _, cvS, hcvT0, hcvTa, _, hForm, _, rfl⟩ := hSumInd
-              cases h2 with
+            · cases h2 with
               | head =>
                 have hcvT0Name : cvTa₀.name = p₀.cvT.name := by
                   obtain ⟨_, _, hEq⟩ := hcvT0; rw [hEq]
@@ -2662,21 +2655,17 @@ private theorem declRunJ_keptIn {env env₂ : Env .anon} {d : Declaration .anon}
               | tail _ htl => exact Or.inl htl
             · obtain ⟨j, hjLt, hjEq⟩ := List.getElem_of_mem hcA
               have hjSome : ctorsA[j]? = some cA := by rw [List.getElem?_eq_getElem hjLt, hjEq]
-              have hjLtCs : j < p.ctors.length := by rw [← hSumCtors.1]; exact hjLt
-              have hcsSome : p.ctors[j]? = some p.ctors[j] := List.getElem?_eq_getElem hjLtCs
-              obtain ⟨_, _, _, hCtorRun⟩ := hSumCtors.2.2 j p.ctors[j] cA hcsSome hjSome
+              have hjLtCs : j < p₀.ctors.length := by rw [← hSumCtors.1]; exact hjLt
+              have hcsSome : p₀.ctors[j]? = some p₀.ctors[j] := List.getElem?_eq_getElem hjLtCs
+              obtain ⟨_, _, _, hCtorRun⟩ := hSumCtors.2.2 j p₀.ctors[j] cA hcsSome hjSome
               obtain ⟨cvCa₀, hcvC0, hcvCa⟩ := hCtorRun.1
-              have hName0 : cvCa₀.name = p.ctors[j].1.name := by
+              have hName0 : cvCa₀.name = p₀.ctors[j].1.name := by
                 obtain ⟨_, _, hEq⟩ := hcvC0; rw [hEq]
-              have hNameA : cA.1.name = p.ctors[j].1.name := by
+              have hNameA : cA.1.name = p₀.ctors[j].1.name := by
                 rcases hcvCa with rfl | ⟨_, _, _, hEq⟩
                 · exact hName0
                 · rw [hEq]
-              have hMemP0 : p.ctors[j] ∈ p₀.ctors := by
-                have hm := List.getElem_mem hjLtCs
-                rw [hpEq] at hm
-                exact hm
-              obtain ⟨c₀, hm0, hn0⟩ := hmemCs p.ctors[j] hMemP0
+              obtain ⟨c₀, hm0, hn0⟩ := hmemCs p₀.ctors[j] (List.getElem_mem hjLtCs)
               exact Or.inr (Or.inr (Or.inr ⟨c₀, hm0, hNameA.trans hn0.symm, Or.inr (Or.inl ⟨_, _, _, rfl⟩)⟩))
         · exact Or.inr (Or.inr (Or.inl hAux))
       · unfold DeclIndRunJ at hM
@@ -2711,7 +2700,7 @@ private theorem checkDeclsTrieFinalLoop_keptIn {V : Type w} [SetTheory V]
       EnvModelT V .verified env →
       checkDeclsTrieFinalLoop fuel pre ev (ctx, limit, env) ds = .ok (ctx', limit', env') →
       ∀ ci ∈ env'.consts, ci ∈ env.consts ∨ ∃ d ∈ ds, StoredFromDecl d ci
-  | [], _, _, _, _, _, _, _, _, _, _, _, _, _, h, ci, hci => by
+  | [], _, _, _, _, env, env', _, _, _, _, _, _, _, h, _, hci => by
     have heEq : env = env' := congrArg (fun p => p.2.2) (SilentM.ok.inj h)
     subst heEq
     exact Or.inl hci
@@ -2973,7 +2962,7 @@ private theorem collectStandaloneRecs_origin {rt : WRoleTable} {st : LoadedEnv}
                 Or.inr (convertWRec_name hrInfo)⟩))
             | tail _ htl => exact collectStandaloneRecs_origin hsubRest hrest c₀ htl
           | indc _ | defn _ => exact collectStandaloneRecs_origin hsubRest h c₀ hm
-    | defn _ | axio _ | quot _ | cPrj .. | rPrj .. | iPrj .. | dPrj .. =>
+    | defn _ | axio _ | quot _ | cPrj _ _ _ | rPrj _ _ | iPrj _ _ | dPrj _ _ =>
       rw [hinfo] at h
       exact collectStandaloneRecs_origin hsubRest h c₀ hm
 
@@ -3105,7 +3094,7 @@ private theorem convertModelRecBlock_origin {rt : WRoleTable} {st : LoadedEnv}
             | tail _ htl => exact ih hrest c₀ htl
           · exact nomatch h
         | indc _ | defn _ => exact nomatch h
-    | defn _ | axio _ | quot _ | cPrj .. | rPrj .. | iPrj .. | dPrj .. =>
+    | defn _ | axio _ | quot _ | cPrj _ _ _ | rPrj _ _ | iPrj _ _ | dPrj _ _ =>
       rw [hinfo] at h; exact nomatch h
 
 private theorem convertMutsIndBlock_origin {rt : WRoleTable} {st : LoadedEnv}
@@ -3303,7 +3292,7 @@ private theorem rewriteMutsDefnDecls_origin {rt : WRoleTable} {st : LoadedEnv}
     have hhd : MutsDefnDeclShape rt st blockAddr d₀ := hds d₀ List.mem_cons_self
     have htl : ∀ x ∈ dsRest, MutsDefnDeclShape rt st blockAddr x :=
       fun x hx => hds x (List.mem_cons_of_mem d₀ hx)
-    have hih := rewriteMutsDefnDecls_origin msRest dsRest pre needPU htl
+    have hih := rewriteMutsDefnDecls_origin (trie := trie) msRest dsRest pre needPU htl
     cases m with
     | indc _ | recr _ =>
       cases hm with
@@ -3329,7 +3318,7 @@ private theorem rewriteMutsDefnDecls_origin {rt : WRoleTable} {st : LoadedEnv}
             · exact nomatch heq
             · exact nomatch heq
           | tail _ hrest => exact hih d hrest
-      | axiomDecl _ | thmDecl .. | opaqueDecl .. | basisDecl _ | indDecl .. | quotDecl .. =>
+      | axiomDecl _ | thmDecl _ _ | opaqueDecl _ _ | basisDecl _ | indDecl _ _ | quotDecl _ _ =>
         cases hm with
         | head => exact hhd
         | tail _ hrest => exact hih d hrest
@@ -3352,7 +3341,7 @@ theorem buildDeclsFromLoaded_decl_source {rt : WRoleTable} {st : LoadedEnv}
   generalize true = pre0 at hbl
   generalize false = pu0 at hbl
   generalize st.order = ord at hbl
-  induction ord generalizing emitted revDs pre0 pu0 ds' pre1 with
+  induction ord generalizing emitted revDs pre0 pu0 ds pre1 with
   | nil =>
     unfold buildDeclsFromLoaded.buildList at hbl
     cases hbl
@@ -3413,7 +3402,7 @@ theorem buildDeclsFromLoaded_decl_source {rt : WRoleTable} {st : LoadedEnv}
                     | head => exact hOrigR
                     | tail _ ht => exact hrevInv x ht
                 · exact ih hbl hCons
-              | axiomDecl _ | thmDecl .. | opaqueDecl .. | basisDecl _ | indDecl .. | quotDecl .. =>
+              | axiomDecl _ | thmDecl _ _ | opaqueDecl _ _ | basisDecl _ | indDecl _ _ | quotDecl _ _ =>
                 rw [hd] at hbl; exact ih hbl hCons
         | axio _ =>
           rw [hinfo] at hbl; dsimp only at hbl
@@ -3437,7 +3426,7 @@ theorem buildDeclsFromLoaded_decl_source {rt : WRoleTable} {st : LoadedEnv}
             cases hx with
             | head => exact Or.inr (Or.inl ⟨addr, lc, res.1, res.2, hlk, by rw [hinfo]; trivial, hsing, Or.inl rfl⟩)
             | tail _ ht => exact hrevInv x ht
-        | recr _ | cPrj .. | rPrj .. | iPrj .. | dPrj .. =>
+        | recr _ | cPrj _ _ _ | rPrj _ _ | iPrj _ _ | dPrj _ _ =>
           rw [hinfo] at hbl; exact ih hbl hrevInv
         | muts ms =>
           rw [hinfo] at hbl; dsimp only at hbl
@@ -3552,14 +3541,45 @@ private theorem serWProjConstant_parse_ne_defn_axio {v idx : Nat} {optCidx : Opt
       (∀ wd, (parseWConstInfo wireParseFuel emptyWConstRefs (prependTagN4 13 v rest)).val ≠ .defn wd) ∧
       (∀ a, (parseWConstInfo wireParseFuel emptyWConstRefs (prependTagN4 13 v rest)).val ≠ .axio a) := by
     intro rest hok
-    rcases hv with rfl | rfl | rfl | rfl <;> (
-      unfold prependTagN4 prependTagNSmall tagNHdr parseWConstInfo parseTagN4 splitTag4 parseWConstFlag13 at hok ⊢
-      dsimp only at hok ⊢
-      repeat (split at hok <;> try exact nomatch hok <;> try dsimp only at hok)
-      all_goals
-        first
-        | exact nomatch hok
-        | (simp only [*, ↓reduceIte]; exact ⟨fun _ h => nomatch h, fun _ h => nomatch h⟩))
+    rcases hv with rfl | rfl | rfl | rfl
+    · have hred : parseWConstInfo wireParseFuel emptyWConstRefs (prependTagN4 13 4 rest) =
+          parseWConstFlag13 wireParseFuel 4 emptyWConstRefs rest := rfl
+      rw [hred] at hok ⊢
+      unfold parseWConstFlag13 at hok ⊢
+      cases h1 : (parseTagN0Small rest).ok <;> rw [h1] at hok ⊢
+      · exact nomatch hok
+      · cases h2 : (parseTagN0Small (parseTagN0Small rest).rest).ok <;> rw [h2] at hok ⊢
+        · exact nomatch hok
+        · cases h3 : (parseAddrWords (parseTagN0Small (parseTagN0Small rest).rest).rest).ok <;> rw [h3] at hok ⊢
+          · exact nomatch hok
+          · exact ⟨fun _ h => nomatch h, fun _ h => nomatch h⟩
+    · have hred : parseWConstInfo wireParseFuel emptyWConstRefs (prependTagN4 13 5 rest) =
+          parseWConstFlag13 wireParseFuel 5 emptyWConstRefs rest := rfl
+      rw [hred] at hok ⊢
+      unfold parseWConstFlag13 at hok ⊢
+      cases h1 : (parseTagN0Small rest).ok <;> rw [h1] at hok ⊢
+      · exact nomatch hok
+      · cases h2 : (parseAddrWords (parseTagN0Small rest).rest).ok <;> rw [h2] at hok ⊢
+        · exact nomatch hok
+        · exact ⟨fun _ h => nomatch h, fun _ h => nomatch h⟩
+    · have hred : parseWConstInfo wireParseFuel emptyWConstRefs (prependTagN4 13 6 rest) =
+          parseWConstFlag13 wireParseFuel 6 emptyWConstRefs rest := rfl
+      rw [hred] at hok ⊢
+      unfold parseWConstFlag13 at hok ⊢
+      cases h1 : (parseTagN0Small rest).ok <;> rw [h1] at hok ⊢
+      · exact nomatch hok
+      · cases h2 : (parseAddrWords (parseTagN0Small rest).rest).ok <;> rw [h2] at hok ⊢
+        · exact nomatch hok
+        · exact ⟨fun _ h => nomatch h, fun _ h => nomatch h⟩
+    · have hred : parseWConstInfo wireParseFuel emptyWConstRefs (prependTagN4 13 7 rest) =
+          parseWConstFlag13 wireParseFuel 7 emptyWConstRefs rest := rfl
+      rw [hred] at hok ⊢
+      unfold parseWConstFlag13 at hok ⊢
+      cases h1 : (parseTagN0Small rest).ok <;> rw [h1] at hok ⊢
+      · exact nomatch hok
+      · cases h2 : (parseAddrWords (parseTagN0Small rest).rest).ok <;> rw [h2] at hok ⊢
+        · exact nomatch hok
+        · exact ⟨fun _ h => nomatch h, fun _ h => nomatch h⟩
   unfold parseWConstantWithRefs at hp
   dsimp only at hp
   unfold serWProjConstant at hp
@@ -3569,7 +3589,7 @@ private theorem serWProjConstant_parse_ne_defn_axio {v idx : Nat} {optCidx : Opt
     split at hp; · exact nomatch hp
     rename_i hok
     have hneq := hvTag _ hok
-    repeat (split at hp; · exact nomatch hp)
+    repeat (split at hp <;> try exact nomatch hp)
     cases hp
     exact hneq
   | some _ =>
@@ -3577,7 +3597,7 @@ private theorem serWProjConstant_parse_ne_defn_axio {v idx : Nat} {optCidx : Opt
     split at hp; · exact nomatch hp
     rename_i hok
     have hneq := hvTag _ hok
-    repeat (split at hp; · exact nomatch hp)
+    repeat (split at hp <;> try exact nomatch hp)
     cases hp
     exact hneq
 
@@ -3631,7 +3651,7 @@ private theorem wSingletonToDeclPreWith_decl_name {rt : WRoleTable} {mk : AddrMo
     split at h; · exact nomatch h
     · cases h; trivial
     · cases h; trivial
-  | recr _ | cPrj .. | rPrj .. | iPrj .. | dPrj .. | muts _ =>
+  | recr _ | cPrj _ _ _ | rPrj _ _ | iPrj _ _ | dPrj _ _ | muts _ =>
     rw [hinfo] at h; exact nomatch h
 
 /-- **Master Byte-Tied Kept-In Theorem (`§3.2` / `A2 N1`):**
@@ -4982,7 +5002,7 @@ private theorem seedAllInhabited_of_stored (V : Type w) [SetTheory V]
       have hciCMem := List.mem_of_find?_eq_some hfC
       exact ⟨ciC, hfC, hOrig ciC hciCMem, fun M φ ρ => M.mem ciC hciCMem φ ρ⟩
     | defn _ | recr _ => trivial
-  | defn _ | recr _ | axio _ | quot _ | cPrj .. | rPrj .. | iPrj .. | dPrj .. =>
+  | defn _ | recr _ | axio _ | quot _ | cPrj _ _ _ | rPrj _ _ | iPrj _ _ | dPrj _ _ =>
     rw [hinfo] at hstore
     obtain ⟨ci, hf⟩ := hstore
     have hciMem := List.mem_of_find?_eq_some hf
