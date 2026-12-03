@@ -1428,18 +1428,29 @@ private theorem loadOneEvConstStore_authPred {s : Store} {rt : WRoleTable} {addr
                               dsimp only
                               rcases hBlkSelf with htf | ⟨blkBytes, hrcB, hpB⟩
                               · exact nomatch htf
-                              · exact (fun (ht : Nat) (ur1 ur2 : WConstRefs) (re1 re2 : Bool) =>
-                                  let h1 := hSt1 ht ur1 re1
-                                  let st1 := recordLoadedConst
-                                    { addr := addr, c := pc.c, hintTag := ht,
-                                      usedRefs := ur1, refsExact := re1 }
-                                    { st with blobs := blobs' }
-                                  let hord2 := recordLoadedConst_order_eq
+                              · have hSt2 : ∀ (ht : Nat) (ur1 ur2 : WConstRefs) (re1 re2 : Bool),
+                                    let st1 := recordLoadedConst
+                                      { addr := addr, c := pc.c, hintTag := ht,
+                                        usedRefs := ur1, refsExact := re1 }
+                                      { st with blobs := blobs' }
+                                    let st2 := recordLoadedConst
+                                      { addr := blk, c := bpc.c, hintTag := 0,
+                                        usedRefs := ur2, refsExact := re2 }
+                                      { st1 with blobs := blobs2 }
+                                    ConstTrieAuthPred s P st2.consts ∧
+                                    st2.order = st.order ∧ st2.orderSet = st.orderSet ∧ st2.assumedSet = st.assumedSet := by
+                                  intro ht ur1 ur2 re1 re2
+                                  have h1 := hSt1 ht ur1 re1
+                                  have hord2 := recordLoadedConst_order_eq
                                     { addr := blk, c := bpc.c, hintTag := 0,
                                       usedRefs := ur2, refsExact := re2 }
-                                    { st1 with blobs := blobs2 }
-                                  ⟨constTrieAuthPred_recordLoadedConst h1.1 ⟨blkBytes, bpc, hrcB, rfl, Or.inl hpB⟩,
-                                    hord2.1.trans h1.2.1, hord2.2.1.trans h1.2.2.1, hord2.2.2.trans h1.2.2.2⟩) _ _ _ _ _
+                                    { recordLoadedConst
+                                        { addr := addr, c := pc.c, hintTag := ht,
+                                          usedRefs := ur1, refsExact := re1 }
+                                        { st with blobs := blobs' } with blobs := blobs2 }
+                                  exact ⟨constTrieAuthPred_recordLoadedConst h1.1 ⟨blkBytes, bpc, hrcB, rfl, Or.inl hpB⟩,
+                                    hord2.1.trans h1.2.1, hord2.2.1.trans h1.2.2.1, hord2.2.2.trans h1.2.2.2⟩
+                                exact hSt2 _ _ _ _ _
                 | defn _ | recr _ | axio _ | quot _ | cPrj _ _ _ | rPrj _ _ | iPrj _ _ | muts _ =>
                   dsimp only
                   exact hSt1 _ _ _
@@ -1485,13 +1496,21 @@ private theorem loadOneEvConstStore_authPred {s : Store} {rt : WRoleTable} {addr
                             dsimp only
                             rcases hBlkSelf with htf | ⟨blkBytes, hrcB, hpB⟩
                             · exact nomatch htf
-                            · exact (fun (ur2 : WConstRefs) =>
-                                let hord2 := recordLoadedConst_order_eq
+                            · have hSt2 : ∀ (ur2 : WConstRefs) (re2 : Bool),
+                                  let st2 := recordLoadedConst
+                                    { addr := blk, c := bpc.c, hintTag := 0,
+                                      usedRefs := ur2, refsExact := re2 }
+                                    { st with blobs := blobs2 }
+                                  ConstTrieAuthPred s P st2.consts ∧
+                                  st2.order = st.order ∧ st2.orderSet = st.orderSet ∧ st2.assumedSet = st.assumedSet := by
+                                intro ur2 re2
+                                have hord2 := recordLoadedConst_order_eq
                                   { addr := blk, c := bpc.c, hintTag := 0,
-                                    usedRefs := ur2, refsExact := true }
+                                    usedRefs := ur2, refsExact := re2 }
                                   { st with blobs := blobs2 }
-                                ⟨constTrieAuthPred_recordLoadedConst hP ⟨blkBytes, bpc, hrcB, rfl, Or.inl hpB⟩,
-                                  hord2.1, hord2.2.1, hord2.2.2⟩) _
+                                exact ⟨constTrieAuthPred_recordLoadedConst hP ⟨blkBytes, bpc, hrcB, rfl, Or.inl hpB⟩,
+                                  hord2.1, hord2.2.1, hord2.2.2⟩
+                              exact hSt2 _ _
               | defn _ | recr _ | axio _ | quot _ | cPrj _ _ _ | rPrj _ _ | iPrj _ _ | muts _ =>
                 exact ⟨hP, rfl, rfl, rfl⟩
 
@@ -2040,7 +2059,7 @@ private theorem collectOwnedSetEnvStoreFuel_target {s : Store} {rt : WRoleTable}
                         exact ⟨constTrieAuthPred_recordLoadedConst hP ⟨cBytes, pc, hrc, rfl, Or.inl hp⟩,
                           recordLoadedConst_depthLe _ hdC,
                           recordLoadedConst_lookup_self _ hdC,
-                          fun _ => recordLoadedConst_lookup_mono _⟩
+                          fun _ h => recordLoadedConst_lookup_mono _ (st := { st with blobs := blobs' }) h⟩
                     obtain ⟨hP1, hdC1, hAddr1, hMono1⟩ := hLoad _
                     have hEvA := loadEvProofsStore_authPred (s := s) (rt := rt) (evProofAddrsForDivMod rt addr) _ hP1
                     have hEvM := loadEvProofsStore_mono s rt (evProofAddrsForDivMod rt addr) _
@@ -2909,25 +2928,18 @@ private theorem collectStoreFuel_both_invs {s : Store} {rt : WRoleTable}
                   | some cBytes =>
                     rw [hrc] at hLd; dsimp only at hLd
                     split at hLd
-                    · cases hev : isEvProofAddr rt addr with
-                      | true =>
-                        rw [hev] at hLd; dsimp only at hLd
-                        cases hp : parseWConstantWithRefs cBytes with
-                        | none => rw [hp] at hLd; exact nomatch hLd
-                        | some pc0 => rw [hp] at hLd; cases hLd; exact ⟨cBytes, pc0, rfl, rfl, Or.inl hp⟩
-                      | false =>
-                        rw [hev] at hLd; dsimp only at hLd
-                        cases hp : parseWConstantAssumedWithRefs cBytes with
-                        | none => rw [hp] at hLd; exact nomatch hLd
-                        | some pc0 => rw [hp] at hLd; cases hLd; exact ⟨cBytes, pc0, rfl, rfl, Or.inr ⟨trivial, hp⟩⟩
-                    · cases hp : parseWConstantWithRefs cBytes with
-                      | none => rw [hp] at hLd; exact nomatch hLd
-                      | some pc0 => rw [hp] at hLd; cases hLd; exact ⟨cBytes, pc0, rfl, rfl, Or.inl hp⟩
+                    · exact nomatch hLd
+                    · rename_i pc0 hParsed
+                      cases hLd
+                      split at hParsed
+                      · cases hev : isEvProofAddr rt addr with
+                        | true => rw [hev] at hParsed; exact ⟨cBytes, pc0, rfl, rfl, Or.inl hParsed⟩
+                        | false => rw [hev] at hParsed; exact ⟨cBytes, pc0, rfl, rfl, Or.inr ⟨trivial, hParsed⟩⟩
+                      · exact ⟨cBytes, pc0, rfl, rfl, Or.inl hParsed⟩
               let visiting' := addrSetInsert visiting addr
               have hdV' : AddrTrieDepthLe 6 visiting' := addrSetInsert_depthLe hdV addr
               split at h
-              · dsimp only at h
-                cases hStepOk : (collectAssumedNodeStore s rt ownedSet addr pc ac st todo).ok with
+              · cases hStepOk : (collectAssumedNodeStore s rt ownedSet addr pc ac st todo).ok with
                 | false => rw [hStepOk] at h; exact nomatch h
                 | true =>
                   rw [hStepOk] at h; dsimp only at h
@@ -2987,7 +2999,6 @@ private theorem collectStoreFuel_both_invs {s : Store} {rt : WRoleTable}
                   exact collectStoreFuel_both_invs fuel step.nextTodo visiting' step.st st'
                     hB' hdV' (hos'.symm ▸ hdO) (ha'.symm ▸ hdA) hExInv' hFA' hOrd' h
               · rename_i hIsAsm
-                dsimp only at h
                 cases hStepOk : (collectOwnedNodeStore s rt useAssumed asmSet ownedSet addr pc ac
                     (strictOwned && addrSetContains ownedSet addr) st todo).ok with
                 | false => rw [hStepOk] at h; exact nomatch h
@@ -3024,29 +3035,27 @@ private theorem collectStoreFuel_both_invs {s : Store} {rt : WRoleTable}
                             | some cBytes =>
                               rw [hrc] at hLd; dsimp only at hLd
                               split at hLd
-                              · rename_i hA0
-                                cases hev : isEvProofAddr rt addr with
-                                | true =>
-                                  rw [hev] at hLd; dsimp only at hLd
-                                  cases hp : parseWConstantWithRefs cBytes with
-                                  | none => rw [hp] at hLd; exact nomatch hLd
-                                  | some pc0 => rw [hp] at hLd; cases hLd; exact ⟨cBytes, pc0, rfl, rfl, Or.inl hp⟩
-                                | false =>
-                                  rw [hev] at hLd; dsimp only at hLd
-                                  cases hp : parseWConstantAssumedWithRefs cBytes with
-                                  | none => rw [hp] at hLd; exact nomatch hLd
-                                  | some pc0 =>
-                                    rw [hp] at hLd; cases hLd
+                              · exact nomatch hLd
+                              · rename_i pc0 hParsed
+                                cases hLd
+                                split at hParsed
+                                · rename_i hA0
+                                  cases hev : isEvProofAddr rt addr with
+                                  | true =>
+                                    rw [hev] at hParsed
+                                    exact ⟨cBytes, pc0, rfl, rfl, Or.inl hParsed⟩
+                                  | false =>
+                                    rw [hev] at hParsed
                                     have hNotTO : ∀ d, pc0.c.info = .defn d → d.kind = .defn := by
                                       intro d hDef
-                                      rw [hA0, hDef] at hIsAsm
+                                      rw [hA0] at hIsAsm
+                                      dsimp only at hIsAsm
+                                      rw [hDef] at hIsAsm
                                       dsimp only [ownerInAdvice] at hIsAsm
                                       exact nomatch hIsAsm
                                     exact ⟨cBytes, pc0, rfl, rfl,
-                                      Or.inl (parseWConstantAssumedWithRefs_of_not_thmOpaq hp hNotTO)⟩
-                              · cases hp : parseWConstantWithRefs cBytes with
-                                | none => rw [hp] at hLd; exact nomatch hLd
-                                | some pc0 => rw [hp] at hLd; cases hLd; exact ⟨cBytes, pc0, rfl, rfl, Or.inl hp⟩
+                                      Or.inl (parseWConstantAssumedWithRefs_of_not_thmOpaq hParsed hNotTO)⟩
+                                · exact ⟨cBytes, pc0, rfl, rfl, Or.inl hParsed⟩
                         · obtain ⟨raw, pc', hrc, hc, hp⟩ := hSelfBoth
                           rcases hp with h1 | ⟨_, h2⟩
                           · exact ⟨raw, pc', hrc, hc, Or.inl h1⟩
@@ -4847,19 +4856,19 @@ private theorem shardExecChain_prefix_sound (V : Type w) [SetTheory V] {rtB : WR
         cases v with
         | zero =>
           dsimp only [consEnv]
-          rw [if_neg (fun heq => Nat.noConfusion (congrArg Fin.val heq))]
+          rw [ite_eq_right (fun heq => Nat.noConfusion (congrArg Fin.val heq))]
         | succ m =>
           dsimp only [consEnv]
           by_cases hmk : m = k.1
           · have h1 : (⟨m + 1, hv⟩ : Fin (n + 1)) = ⟨k.1 + 1, Nat.succ_lt_succ k.2⟩ :=
               Fin.ext (congrArg Nat.succ hmk)
             have h2 : (⟨m, Nat.lt_of_succ_lt_succ hv⟩ : Fin n) = k := Fin.ext hmk
-            rw [if_pos h1, if_pos h2]
+            rw [ite_eq_left h1, ite_eq_left h2]
           · have h1 : (⟨m + 1, hv⟩ : Fin (n + 1)) ≠ ⟨k.1 + 1, Nat.succ_lt_succ k.2⟩ :=
               fun heq => hmk (Nat.succ.inj (congrArg Fin.val heq))
             have h2 : (⟨m, Nat.lt_of_succ_lt_succ hv⟩ : Fin n) ≠ k :=
               fun heq => hmk (congrArg Fin.val heq)
-            rw [if_neg h1, if_neg h2]
+            rw [ite_eq_right h1, ite_eq_right h2]
     induction hTail with
     | empty => exact hHead
     | @step l1 l2 Xa Xb _ hst ih =>
@@ -4907,10 +4916,10 @@ private theorem shardExecChain_prefix_sound (V : Type w) [SetTheory V] {rtB : WR
         cases v with
         | zero =>
           dsimp only [consEnv]
-          rw [if_pos rfl]
+          rw [ite_eq_left rfl]
         | succ _ =>
           dsimp only [consEnv]
-          rw [if_neg (fun heq => Nat.noConfusion (congrArg Fin.val heq))]
+          rw [ite_eq_right (fun heq => Nat.noConfusion (congrArg Fin.val heq))]
     rw [hHeadEq] at hHead0
     have hAllSched := hLiftHead hHead0 hTailSched
     have hFinalEq : consEnv res.2 (fun k : Fin rest.length => (rest[k.1]'k.2).2.2.2) =
