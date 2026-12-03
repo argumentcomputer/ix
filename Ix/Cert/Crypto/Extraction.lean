@@ -41,6 +41,8 @@ a deterministic implication between witnesses transfers the bound, and bounds ad
 chain of extractions.
 -/
 
+set_option autoImplicit false
+
 namespace Ix.Cert.Crypto
 
 /-! ## Uniform probability on a finite sample space -/
