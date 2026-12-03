@@ -22,7 +22,7 @@ with zero Go or CGo dependencies.
 
 KZG uses authenticated Ignition parameters or explicit known-trapdoor
 development parameters. Default verification pins one version of the verifying keys,
-[`0.6`](verifying-keys/0.6): recursive KZG verifying key and fixed root layout,
+[`0.7`](verifying-keys/0.7): recursive KZG verifying key and fixed root layout,
 statement prefix and Ignition parameters they were derived for. They belong to
 the formal IxVM and aggregation backends under the default STARK parameters
 ([STARK parameters](../../docs/stark-parameters.md)); see
@@ -88,13 +88,13 @@ a clean state, run `tools/rederive-release-keys.sh`.
 
 `ix compress ROOT` and `ix prove ... --compress kzg|plonk|groth16` automatically
 normalize the formal aggregate root (an `IXAGGR2` proof) using the versioned
-[version 0.6 layout](verifying-keys/0.6/root-layout.ixl).
+[version 0.7 layout](verifying-keys/0.7/root-layout.ixl).
 `--fixed-root` is an optional layout override from `ix compress layout`, and
 `ix compress normalize` writes the root input directory without compressing. The
 default layout covers `Nat.add_comm`, `Init+Std`, and full `Mathlib` 4.34.1
 roots with one more doubling of every circuit (`--headroom 1`). Its root
 verifier is the formal Protocol `v6` aggregation key, BLAKE3
-`e28ef326f80704567ddd29fd1367f21318335626c1b692b9588ee3ae7605175d`.
+`900a7d9c72f0f50af3cd6e7b6049a08b2ad6511e2ae06a3b139d0abf0a236378`.
 The default rejects another backend key, and normalization rejects executions
 that exceed the fixed bounds before allocating traces. A larger supported
 layout is a new release; `ix compress layout` derives one when a release is
