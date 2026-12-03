@@ -292,14 +292,14 @@ theorem splitSignedAdd_denote (p : Polynomial F) (a : Nat → F) :
   | var v =>
       simp [splitSignedAdd, Scalar.Circuit.ArithExpr.denote]
   | add x y ihx ihy =>
+      have hsum : (Polynomial.add x y).denote a = x.denote a + y.denote a := rfl
+      rw [hsum, ← ihx, ← ihy]
       simp only [splitSignedAdd, List.map_append, List.sum_append]
-      change _ = x.denote a + y.denote a
-      rw [← ihx, ← ihy]
       ring
   | sub x y ihx ihy =>
+      have hsub : (Polynomial.sub x y).denote a = x.denote a - y.denote a := rfl
+      rw [hsub, ← ihx, ← ihy]
       simp only [splitSignedAdd, List.map_append, List.sum_append]
-      change _ = x.denote a - y.denote a
-      rw [← ihx, ← ihy]
       ring
   | mul x y _ _ =>
       cases x with
@@ -406,8 +406,8 @@ private theorem AtMostOneActive.swap {a : Nat → F} {x y : Polynomial F}
     intro t ht
     simp only [List.mem_cons] at ht
     rcases ht with rfl | rfl | hz
-    · exact hall0 y (List.mem_cons_of_mem _ List.mem_cons_self)
-    · exact hall0 x List.mem_cons_self
+    · exact hall0 t (List.mem_cons_of_mem _ List.mem_cons_self)
+    · exact hall0 t List.mem_cons_self
     · exact hall0 t (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hz))
   · right
     match iv, ilt, hi1, hrest with
@@ -463,7 +463,8 @@ private theorem AtMostOneActive.pairwise {a : Nat → F} {ts : List (Polynomial 
     ∀ i j : Fin ts.length, i ≠ j → (ts[i]).denote a * (ts[j]).denote a = 0 := by
   intro i j hij
   rcases h with hall0 | ⟨k, _, hrest⟩
-  · rw [hall0 _ (List.getElem_mem i.isLt), zero_mul]
+  · have hi0 : (ts[i]).denote a = 0 := hall0 _ (List.getElem_mem i.isLt)
+    rw [hi0, zero_mul]
   · by_cases hi : i = k
     · have hj : j ≠ k := fun hjk => hij (hi.trans hjk.symm)
       rw [hrest j hj, mul_zero]
@@ -480,7 +481,10 @@ private theorem AtMostOneActive.sum_eq_of_ne_zero {a : Nat → F} {ts : List (Po
       by_contra hne'
       exact hne (hrest ⟨k, hk⟩ hne')
     have ht1 : (ts[k]'hk).denote a = 1 := by
-      simpa [hki] using hi1
+      rcases i with ⟨iv, ilt⟩
+      have hkEq : k = iv := Fin.mk.inj hki
+      subst hkEq
+      exact hi1
     rw [sum_map_eq_one_of_unique hi1 hrest, ht1]
 
 private theorem atMostOneActive_peel_head {a : Nat → F} {e : Polynomial F}
@@ -719,7 +723,7 @@ private theorem addCertifiedClique_sound {base : ExclCtx F} {cs : List (Polynomi
           have hiTs : i.val < ts.length := by simpa using i.isLt
           have hjTs : j.val < ts.length := by simpa using j.isLt
           have hijTs : (⟨i.val, hiTs⟩ : Fin ts.length) ≠ ⟨j.val, hjTs⟩ :=
-            fun heq => hij (Fin.ext (congrArg Fin.val heq))
+            fun heq => hij (Fin.ext (Fin.mk.inj heq))
           have hmul := hamo.pairwise ⟨i.val, hiTs⟩ ⟨j.val, hjTs⟩ hijTs
           simpa [Polynomial.denote_normalizeLinear] using hmul
         · exact hacc clique hrest a valid i j hij
@@ -1046,10 +1050,10 @@ private theorem normEntriesFor_sound {q : Polynomial F} {a : Nat → F}
         subst hN
         have hz : q.normalizeLinear.denote a = 0 := by
           simpa [Polynomial.denote_normalizeLinear] using hq
-        rw [hnl] at hz
+        have hmul : (-1 : F) * q.normalizeLinear.denote a = 0 := by rw [hz, mul_zero]
+        rw [hnl] at hmul
         rw [Polynomial.denote_normalizeLinear]
-        change (-1 : F) * _ = 0
-        rw [hz, mul_zero]
+        exact hmul
 
 /-- Build the pre-normalized exclusion context once for a chip's constraints `cs`. -/
 def ExclCtx.ofConstraints (cs : List (Polynomial F)) : ExclCtx F :=
@@ -1566,7 +1570,8 @@ private theorem sum_map_eq_at_unique {B : List Nat} {g : Nat → Polynomial F} {
             obtain ⟨m, hm, rfl⟩ := List.mem_map.mp hp
             obtain ⟨j, hj, rfl⟩ := List.mem_iff_getElem.mp hm
             exact hrest ⟨j + 1, Nat.succ_lt_succ hj⟩ (by intro h; cases h)
-          simp [hks0]
+          simp only [List.map_cons, List.sum_cons, hks0, add_zero]
+          rfl
       | succ n =>
           have hk0 : (g k).denote a = 0 :=
             hrest ⟨0, Nat.zero_lt_succ _⟩ (by intro h; cases h)
@@ -1667,13 +1672,17 @@ private theorem atMostOneActive_to_cases {ctx : ExclCtx F} {cs : List (Polynomia
     have hk01 : (enables k0).denote a = 1 := by simpa [k0] using hi1
     have hotherIdx : ∀ j : Fin B.length, j ≠ ⟨i.val, hiB⟩ → (enables B[j]).denote a = 0 := by
       intro j hj
-      have hj' : (⟨j.val, by simpa using j.isLt⟩ : Fin (B.map enables).length) ≠ i :=
-        fun heq => hj (Fin.ext (congrArg Fin.val heq))
+      have hj' : (⟨j.val, by simpa using j.isLt⟩ : Fin (B.map enables).length) ≠ i := by
+        intro heq
+        have hv : j.val = i.val := congrArg Fin.val heq
+        exact hj (Fin.ext hv)
       simpa using hrest ⟨j.val, by simpa using j.isLt⟩ hj'
     have hrest0 : ∀ k' ∈ B, k' ≠ k0 → (enables k').denote a = 0 := by
       intro k' hk' hne
       obtain ⟨j, hj, rfl⟩ := List.mem_iff_getElem.mp hk'
-      exact hotherIdx ⟨j, hj⟩ (fun heq => hne (by simp [k0, congrArg Fin.val heq]))
+      exact hotherIdx ⟨j, hj⟩ (fun heq => hne (by
+        have hv : j = i.val := Fin.mk.inj heq
+        simp [k0, hv]))
     refine ⟨k0, hk0mem, hk01, hrest0, ?_, ?_⟩
     · rw [sum_map_eq_at_unique (i := ⟨i.val, hiB⟩) hotherIdx]
       exact hk01
