@@ -8,7 +8,7 @@ import IxVM.Obs.KernelWhnf
 import IxVM.Obs.KernelClaim
 import IxVM.Obs.IxonDeserialize
 import IxVM.Obs.UInt8
-import Ix.Cert.Aggr.ConditionalShard
+import Ix.Cert.Aggr.HandwrittenConditionalShardBridge
 import Ix.DynamicLink.Soundness
 import IxCK.Kernel.Audit.Axioms
 

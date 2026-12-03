@@ -1,4 +1,5 @@
 import Ix.Cert.Aggr.EndToEnd
+import Ix.Cert.Aggr.HandwrittenIxvmBridge
 
 /-! # Aggregation & Dynamic-Linking Model Audit Surface (`Ix.Cert.Aggr.Audit`)
 

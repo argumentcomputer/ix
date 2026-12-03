@@ -1,4 +1,5 @@
 import Ix.Cert.MultiStark.EndToEnd
+import Ix.Cert.MultiStark.HandwrittenIxvmBridge
 import Ix.Cert.MultiStark.Verifier
 
 /-! # Multi-STARK Soundness Audit Surface (`Ix.Cert.MultiStark.Audit`)
