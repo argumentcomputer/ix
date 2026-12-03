@@ -9834,13 +9834,14 @@ def SignedNatBigAdapter.ofCanonical {P : Program} {cert : ShapeCert} {plan : Big
   isPlain_unwrapWrap := fun _ _ hb => hb
   isPlain_argExpr := fun _ => rfl
   isPlain_wrapResult := fun _ he => he
-  not_mem_boundNames := fun _ h => nomatch h
-  eval_unwrapN := fun _ _ _ _ _ _ _ _ _ hlk hbtvr ev => by
+  not_mem_boundNames := fun _ h => False.elim (List.not_mem_nil h)
+  eval_unwrapN := fun _ _ _ _ {_ _ _ _ _} _ hbtvr ev => by
     obtain ⟨a, ha, hrA⟩ := iB.toSignedNat _ _ _ hbtvr
-    refine ⟨[], a, ha, fun _ hp => nomatch hp, ev, fun env _ _ _ _ hlkEnv evArg extHA => ?_⟩
+    refine ⟨[], a, ha, fun _ hp => False.elim (List.not_mem_nil hp), ev,
+      fun env {_ _ _} _ hlkEnv evArg extHA => ?_⟩
     obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq hlkEnv evArg
-    exact ⟨rfl, KernelPrimSpec.repIntRaw_mono extHA hrA.toRaw⟩
-  eval_wrapResultN := fun _ _ _ _ _ _ ev =>
+    exact ⟨rfl, KernelPrimSpec.repIntRaw_mono extHA (KernelPrimSpec.RepInt.toRaw hrA)⟩
+  eval_wrapResultN := fun _ _ _ {_ _ _} ev =>
     ⟨_, _, ev, fun a hr => ⟨rfl, iB.ofSignedNat _ a _ hr⟩⟩
 
 /-- **Constructive `SignedNatBigAdapter` (`C3d-1` + `C3d-6`)** for a lowered 2-field
@@ -9851,7 +9852,7 @@ def SignedNatBigAdapter.ofDataDecl {P : Program} {cert : ShapeCert} {plan : BigN
     (L : SignedNatDataLayout P cert plan dInt cMk idxMk eMk indBool cFalse cTrue idxFalse idxTrue eFalse eTrue) :
     SignedNatBigAdapter (F := F) P cert plan world (.base (.data dInt)) where
   firSignedNat := FirSignedNatVal cMk.key cFalse.key cTrue.key
-  firOut := fun a => firSignedNat cMk cFalse cTrue (Ix.Kernel.SignedNat.norm a.neg a.mag)
+  firOut := fun a => CodecBytesBoundSound.firSignedNat cMk cFalse cTrue (Ix.Kernel.SignedNat.norm a.neg a.mag)
   boundNames := fun nm => ["_kp_is_" ++ nm, "_kp_im_" ++ nm]
   unwrapWrap := fun nm body =>
     .letValue (.construct (.named (dataQName dInt) []) (ctorNameOf idxMk cMk.key)
@@ -9876,9 +9877,9 @@ def SignedNatBigAdapter.ofDataDecl {P : Program} {cert : ShapeCert} {plan : BigN
   not_mem_boundNames := fun nm h => by
     simp only [List.mem_cons, List.not_mem_nil, or_false] at h
     rcases h with h1 | h2
-    · have hL := congrArg (fun s => s.toList.length) h1; simp [String.toList_append] at hL
-    · have hL := congrArg (fun s => s.toList.length) h2; simp [String.toList_append] at hL
-  eval_unwrapN := fun d nm locals body v w r h h' hlk hbtvr ev => by
+    · have hL := congrArg (fun s => s.toList.length) h1; simp [String.toList_append] at hL; omega
+    · have hL := congrArg (fun s => s.toList.length) h2; simp [String.toList_append] at hL; omega
+  eval_unwrapN := fun d nm locals body {v w r h h'} hlk hbtvr ev => by
     cases hbtvr with
     | dataPtrVal hp => rw [L.hnoPtr] at hp; cases hp
     | @dataVal _ ci D' cMk' fl' idxMk' eMk' fs ws _ hD' hct' atMk' keyMk' _ _ hfs =>
@@ -9888,93 +9889,99 @@ def SignedNatBigAdapter.ofDataDecl {P : Program} {cert : ShapeCert} {plan : BigN
       have hidxEq : idxMk' = idxMk :=
         L.hCtorIdxInj idxMk' idxMk eMk' eMk atMk' L.atMk (keyMk'.trans (hkMkEq.trans L.keyMk.symm))
       subst hidxEq
-      cases hfs with
-      | consPtr hp _ _ _ => rw [L.hNegRep, L.hNegNoPtr] at hp; cases hp
-      | consInline _ hNegBtvr htl1 =>
-        cases htl1 with
-        | consPtr hp _ _ _ => rw [L.hMagRep] at hp; cases hp
-        | consInline _ hMagBtvr htl2 =>
-          cases htl2
-          rw [L.hNegRep] at hNegBtvr
-          rw [L.hMagRep] at hMagBtvr
-          cases hMagBtvr with | @bigNat mag pMag hpMag =>
-          cases hNegBtvr with
-          | @enumVal _ ks' cB' idxB' eB' henum' hmemB' atB' keyB' _ =>
-            rw [L.henum] at henum'; injection henum' with hksEq; subst hksEq
-            cases ev with
-            | letValue evVar hmatch evBody =>
-              obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq hlk evVar
-              have hCtorD : constructorName [] (.named (dataQName dInt) []) = dataQName dInt := by
-                simp [constructorName, Generic.Ty.subst, Generic.Ty.toCore, Instance.symbol]
-              simp [World.matchPattern, matchPatternWith, hCtorD, hkMkEq, matchListWith] at hmatch
-              subst hmatch
-              let neg : Bool := decide (cB'.key = cTrue.key)
-              have hBoolCase : (neg = false ∧ cB'.key = cFalse.key ∧ idxB' = idxFalse) ∨
-                  (neg = true ∧ cB'.key = cTrue.key ∧ idxB' = idxTrue) := by
-                rcases L.hBoolCtors cB'.key hmemB' with hF | hT
-                · have hidxF := L.hCtorIdxInj idxB' idxFalse eB' eFalse atB' L.atFalse
-                    (keyB'.trans (hF.trans L.keyFalse.symm))
-                  by_cases hFT : cFalse.key = cTrue.key
-                  · exfalso
-                    have hidxFT := L.hCtorIdxInj idxFalse idxTrue eFalse eTrue L.atFalse L.atTrue
-                      (L.keyFalse.trans (hFT.trans L.keyTrue.symm))
-                    exact L.hBoolCtorNameNe (by rw [hidxFT, hFT])
-                  · left; exact ⟨by simp [neg, hF, hFT], hF, hidxF⟩
-                · have hidxT := L.hCtorIdxInj idxB' idxTrue eB' eTrue atB' L.atTrue
-                    (keyB'.trans (hT.trans L.keyTrue.symm))
-                  right; exact ⟨by simp [neg, hT], hT, hidxT⟩
-              have hKeyB : cB'.key = if neg then cTrue.key else cFalse.key := by
-                rcases hBoolCase with ⟨hN, hK, _⟩ | ⟨hN, hK, _⟩ <;> simp [hN, hK]
-              let pfx : Environment F Nat :=
-                [("_kp_is_" ++ nm, .construct (enumQName indBool) (ctorNameOf idxB' cB'.key) []),
-                 ("_kp_im_" ++ nm, pMag)]
-              have hNeIsIm : ("_kp_is_" ++ nm) ≠ ("_kp_im_" ++ nm) := by
-                intro hEq; have hL := congrArg String.toList hEq; simp [String.toList_append] at hL
-              refine ⟨pfx, ⟨neg, mag⟩, ⟨cMk', cB', hkMkEq, hKeyB, rfl⟩,
-                fun p hp => by simp [pfx] at hp; rcases hp with ⟨rfl, _⟩ | ⟨rfl, _⟩ <;> simp,
-                evBody, fun env vArg hA hB hEnvLk _ evArg extHA => ?_⟩
-              have hLkIs : env.find? (·.1 == "_kp_is_" ++ nm) =
-                  some ("_kp_is_" ++ nm, .construct (enumQName indBool) (ctorNameOf idxB' cB'.key) []) := by
-                rw [hEnvLk ("_kp_is_" ++ nm) (by simp)]; simp [pfx]
-              have hLkIm : env.find? (·.1 == "_kp_im_" ++ nm) = some ("_kp_im_" ++ nm, pMag) := by
-                rw [hEnvLk ("_kp_im_" ++ nm) (by simp)]; simp [pfx, beq_false_of_ne hNeIsIm]
-              cases evArg with
-              | tuple hargs =>
-                cases hargs with | cons evS hrest =>
-                cases hrest with | cons evM hnil =>
-                cases hnil
-                obtain ⟨vScrut, hm1, _, _, evScrut, hsel, evArm⟩ := evalExprN_match_inv evS
-                obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq hLkIs evScrut
-                obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq hLkIm evM
-                have hCtorE : constructorName [] (.named (enumQName indBool) []) = enumQName indBool := by
-                  simp [constructorName, Generic.Ty.subst, Generic.Ty.toCore, Instance.symbol]
-                rcases hBoolCase with ⟨hNeg, hKey, hIdx⟩ | ⟨hNeg, hKey, hIdx⟩
-                · subst hIdx; rw [hKey] at hsel
-                  rcases selectArm_cons_inv hsel with ⟨hm0, rfl⟩ | ⟨hmiss0, _⟩
-                  · simp [World.matchPattern, matchPatternWith, hCtorE, matchListWith] at hm0
-                    subst hm0
-                    obtain ⟨rfl, rfl⟩ := Backward.evalExprN_literal_inv evArm
-                    refine ⟨rfl, ?_⟩
-                    have hraw := KernelPrimSpec.repSignedNatRaw_of_parts (F := F)
-                      (a := ⟨neg, mag⟩) (KernelPrimSpec.repLimbs_mono extHA hpMag)
-                    simpa [hNeg] using hraw
-                  · simp [World.matchPattern, matchPatternWith, hCtorE, matchListWith] at hmiss0
-                · subst hIdx; rw [hKey] at hsel
-                  rcases selectArm_cons_inv hsel with ⟨hm0, _⟩ | ⟨_, hsel1⟩
-                  · exfalso
-                    have hneB : (ctorNameOf idxFalse cFalse.key == ctorNameOf idxTrue cTrue.key) = false :=
-                      beq_false_of_ne L.hBoolCtorNameNe
-                    simp [World.matchPattern, matchPatternWith, hCtorE, hneB] at hm0
-                  · rcases selectArm_cons_inv hsel1 with ⟨hm1, rfl⟩ | ⟨hmiss1, _⟩
-                    · simp [World.matchPattern, matchPatternWith, hCtorE, matchListWith] at hm1
-                      subst hm1
+      rcases ws with _ | ⟨wNeg, _ | ⟨pMag, _ | _⟩⟩
+      · cases hfs
+      · cases hfs with | consInline _ _ ht => cases ht | consPtr _ _ _ ht => cases ht
+      · cases hfs with
+        | consPtr hp _ _ _ => rw [L.hNegRep, L.hNegNoPtr] at hp; cases hp
+        | consInline _ hNegBtvr htl1 =>
+          cases htl1 with
+          | consPtr hp _ _ _ => rw [L.hMagRep] at hp; cases hp
+          | consInline _ hMagBtvr htl2 =>
+            cases htl2
+            rw [L.hNegRep] at hNegBtvr
+            rw [L.hMagRep] at hMagBtvr
+            cases hMagBtvr with | @bigNat mag _ hpMag =>
+            cases hNegBtvr with
+            | @enumVal _ ks' cB' idxB' eB' henum' hmemB' atB' keyB' _ =>
+              rw [L.henum] at henum'; injection henum' with hksEq; subst hksEq
+              cases ev with
+              | letValue evVar hmatch evBody =>
+                obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq hlk evVar
+                have hCtorD : constructorName [] (.named (dataQName dInt) []) = dataQName dInt := by
+                  simp [constructorName, Generic.Ty.toCore, Instance.symbol]
+                simp [World.matchPattern, matchPatternWith, hCtorD, hkMkEq, matchListWith] at hmatch
+                subst hmatch
+                let neg : Bool := decide (cB'.key = cTrue.key)
+                have hBoolCase : (neg = false ∧ cB'.key = cFalse.key ∧ idxB' = idxFalse) ∨
+                    (neg = true ∧ cB'.key = cTrue.key ∧ idxB' = idxTrue) := by
+                  rcases L.hBoolCtors cB'.key hmemB' with hF | hT
+                  · have hidxF := L.hCtorIdxInj idxB' idxFalse eB' eFalse atB' L.atFalse
+                      (keyB'.trans (hF.trans L.keyFalse.symm))
+                    by_cases hFT : cFalse.key = cTrue.key
+                    · exfalso
+                      have hidxFT := L.hCtorIdxInj idxFalse idxTrue eFalse eTrue L.atFalse L.atTrue
+                        (L.keyFalse.trans (hFT.trans L.keyTrue.symm))
+                      exact L.hBoolCtorNameNe (by rw [hidxFT, hFT])
+                    · left; exact ⟨by simp [neg, hF, hFT], hF, hidxF⟩
+                  · have hidxT := L.hCtorIdxInj idxB' idxTrue eB' eTrue atB' L.atTrue
+                      (keyB'.trans (hT.trans L.keyTrue.symm))
+                    right; exact ⟨by simp [neg, hT], hT, hidxT⟩
+                have hKeyB : cB'.key = if neg then cTrue.key else cFalse.key := by
+                  rcases hBoolCase with ⟨hN, hK, _⟩ | ⟨hN, hK, _⟩ <;> simp [hN, hK]
+                let pfx : Environment F Nat :=
+                  [("_kp_is_" ++ nm, .construct (enumQName indBool) (ctorNameOf idxB' cB'.key) []),
+                   ("_kp_im_" ++ nm, pMag)]
+                have hNeIsIm : ("_kp_is_" ++ nm) ≠ ("_kp_im_" ++ nm) := by
+                  intro hEq; have hL := congrArg String.toList hEq; simp [String.toList_append] at hL
+                refine ⟨pfx, ⟨neg, mag⟩, ⟨cMk', cB', hkMkEq, hKeyB, rfl⟩,
+                  fun p hp => by simp [pfx] at hp; rcases hp with ⟨rfl, _⟩ | ⟨rfl, _⟩ <;> simp,
+                  evBody, fun env {vArg hA hB} hEnvLk _ evArg extHA => ?_⟩
+                have hLkIs : env.find? (·.1 == "_kp_is_" ++ nm) =
+                    some ("_kp_is_" ++ nm, .construct (enumQName indBool) (ctorNameOf idxB' cB'.key) []) := by
+                  rw [hEnvLk ("_kp_is_" ++ nm) (by simp)]; simp [pfx]
+                have hLkIm : env.find? (·.1 == "_kp_im_" ++ nm) = some ("_kp_im_" ++ nm, pMag) := by
+                  rw [hEnvLk ("_kp_im_" ++ nm) (by simp)]; simp [pfx, beq_false_of_ne hNeIsIm]
+                cases evArg with
+                | tuple hargs =>
+                  cases hargs with | cons evS hrest =>
+                  cases hrest with | cons evM hnil =>
+                  cases hnil
+                  obtain ⟨vScrut, hm1, _, _, evScrut, hsel, evArm⟩ := evalExprN_match_inv evS
+                  obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq hLkIs evScrut
+                  obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq hLkIm evM
+                  have hCtorE : constructorName [] (.named (enumQName indBool) []) = enumQName indBool := by
+                    simp [constructorName, Generic.Ty.toCore, Instance.symbol]
+                  rcases hBoolCase with ⟨hNeg, hKey, hIdx⟩ | ⟨hNeg, hKey, hIdx⟩
+                  · rw [hIdx, hKey] at hsel
+                    rcases selectArm_cons_inv hsel with ⟨hm0, rfl⟩ | ⟨hmiss0, _⟩
+                    · simp [World.matchPattern, matchPatternWith, hCtorE, matchListWith] at hm0
+                      subst hm0
                       obtain ⟨rfl, rfl⟩ := Backward.evalExprN_literal_inv evArm
                       refine ⟨rfl, ?_⟩
                       have hraw := KernelPrimSpec.repSignedNatRaw_of_parts (F := F)
                         (a := ⟨neg, mag⟩) (KernelPrimSpec.repLimbs_mono extHA hpMag)
                       simpa [hNeg] using hraw
-                    · simp [World.matchPattern, matchPatternWith, hCtorE, matchListWith] at hmiss1
-  eval_wrapResultN := fun d locals e h h' r ev => by
+                    · simp [World.matchPattern, matchPatternWith, hCtorE, matchListWith] at hmiss0
+                  · rw [hIdx, hKey] at hsel
+                    rcases selectArm_cons_inv hsel with ⟨hm0, _⟩ | ⟨_, hsel1⟩
+                    · exfalso
+                      have hneB : (ctorNameOf idxFalse cFalse.key == ctorNameOf idxTrue cTrue.key) = false :=
+                        beq_false_of_ne L.hBoolCtorNameNe
+                      simp [World.matchPattern, matchPatternWith, hCtorE, hneB] at hm0
+                    · rcases selectArm_cons_inv hsel1 with ⟨hm1, rfl⟩ | ⟨hmiss1, _⟩
+                      · simp [World.matchPattern, matchPatternWith, hCtorE, matchListWith] at hm1
+                        subst hm1
+                        obtain ⟨rfl, rfl⟩ := Backward.evalExprN_literal_inv evArm
+                        refine ⟨rfl, ?_⟩
+                        have hraw := KernelPrimSpec.repSignedNatRaw_of_parts (F := F)
+                          (a := ⟨neg, mag⟩) (KernelPrimSpec.repLimbs_mono extHA hpMag)
+                        simpa [hNeg] using hraw
+                      · simp [World.matchPattern, matchPatternWith, hCtorE, matchListWith] at hmiss1
+      · cases hfs with
+        | consInline _ _ ht => cases ht with | consInline _ _ ht2 => cases ht2 | consPtr _ _ _ ht2 => cases ht2
+        | consPtr _ _ _ ht => cases ht with | consInline _ _ ht2 => cases ht2 | consPtr _ _ _ ht2 => cases ht2
+  eval_wrapResultN := fun d locals e {h h' r} ev => by
     obtain ⟨vRs, vRm, h1, evE, evC⟩ := KernelPrimSpec.evalExprN_let_tuple2_inv ev
     refine ⟨.tuple [vRs, vRm], h1, evE, fun a hr => ?_⟩
     obtain ⟨a', pMag, hnorm', htoInt, hTup, hMagC⟩ := KernelPrimSpec.repSignedNat_to_norm hr
@@ -9993,9 +10000,18 @@ def SignedNatBigAdapter.ofDataDecl {P : Program} {cert : ShapeCert} {plan : BigN
       cases hrest with | cons evM hnil =>
       cases hnil
       have hNeRsRm : ("_kp_rs" == "_kp_rm") = false := by decide
-      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp [hNeRsRm]) evM
+      have hLkRm : (("_kp_rs", .field (if (Ix.Kernel.SignedNat.norm a.neg a.mag).neg then (1 : F) else 0)) ::
+          ("_kp_rm", pMag) :: locals).find? (·.1 == "_kp_rm") = some ("_kp_rm", pMag) := by
+        simp [hNeRsRm]
+      have hLkRs : (("_kp_rs", .field (if (Ix.Kernel.SignedNat.norm a.neg a.mag).neg then (1 : F) else 0)) ::
+          ("_kp_rm", pMag) :: locals).find? (·.1 == "_kp_rs") =
+          some ("_kp_rs", .field (if (Ix.Kernel.SignedNat.norm a.neg a.mag).neg then (1 : F) else 0)) := by
+        simp
+      obtain ⟨hwM, hhM⟩ := evalExpr_var_eq hLkRm evM
+      subst hwM; subst hhM
       obtain ⟨vScr, hm1, evScr, hbr⟩ := evalExpr_match_lit_wild_inv evS
-      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp) evScr
+      obtain ⟨hvScr, hhScr⟩ := evalExpr_var_eq hLkRs evScr
+      subst hvScr; subst hhScr
       have hSOut : h' = h1 ∧
           BTVR P cert plan (bigFast P cert) h1 (bigDataFieldRep plan (bigFast P cert) dInt 0 0 L.shNeg)
             (if (Ix.Kernel.SignedNat.norm a.neg a.mag).neg then .ctor cTrue [] else .ctor cFalse [])
@@ -10021,6 +10037,7 @@ def SignedNatBigAdapter.ofDataDecl {P : Program} {cert : ShapeCert} {plan : BigN
         .consInline (by rw [L.hMagRep]; rfl) (by rw [L.hMagRep]; exact .bigNat hMagC.toRepLimbs) .nil
     · cases hargs with | cons _ h1 => cases h1 with | cons _ h2 => cases h2
 
+omit [DecidableEq F] in
 /-- Convert `TVR` on a `.w8`-headed `DataByteListLayout` directly to `WitnessIO.DataByteListRel`
 and `FirByteListVal` (used to wire `WitnessIO.dataByteListToStream_sound` directly without
 needing `CodecPrimLink`). -/
@@ -10051,26 +10068,33 @@ theorem TVR_to_DataByteListRel_of_w8 {P : Program} {cert : ShapeCert}
         subst hidx; rw [hkNil]
         exact ⟨[], .nil hkNil, .nil⟩
       · subst hflCons
-        cases hfs with
-        | consPtr hp _ _ _ => rw [hw8] at hp; cases hp
-        | consInline _ hHd htl1 =>
-          cases htl1 with
-          | consInline hnp _ _ => rw [L.hTailRep, L.hTailPtr] at hnp; cases hnp
-          | @consPtr _ _ _ vTl _ addr wTl _ hat hTl htl2 =>
-            cases htl2
-            rw [hw8] at hHd
-            rw [L.hTailRep] at hTl
-            cases hHd with | @w8 n hn =>
-            obtain ⟨bsTl, hFirTl, hRelTl⟩ := TVR_to_DataByteListRel_of_w8 L hw8 hCtorIdxInj vTl hTl
-            have hidx : idx' = idxCons :=
-              hCtorIdxInj idx' idxCons e' eCons atIdx' L.atCons (keyEq'.trans (hkCons.trans L.keyCons.symm))
-            subst hidx
-            let b : UInt8 := UInt8.ofNat n
-            have hbNat : b.toNat = n := by rw [UInt8.toNat_ofNat', Nat.mod_eq_of_lt hn]
-            have hWTy : wTl.type = .enum (dataQName dByte) := by cases hRelTl <;> simp
-            refine ⟨b :: bsTl, by rw [← hbNat]; exact .cons hkCons hFirTl, ?_⟩
-            rw [hkCons, hWTy, ← hbNat]
-            exact .cons hat hRelTl
+        rcases fs with _ | ⟨vHd, _ | ⟨vTl, _ | _⟩⟩
+        · cases hfs
+        · cases hfs with | consInline _ _ ht => cases ht | consPtr _ _ _ ht => cases ht
+        · cases hfs with
+          | consPtr hp _ _ _ => rw [hw8] at hp; cases hp
+          | consInline _ hHd htl1 =>
+            cases htl1 with
+            | consInline hnp _ _ => rw [L.hTailRep, L.hTailPtr] at hnp; cases hnp
+            | consPtr _ hat hTl htl2 =>
+              cases htl2
+              rw [hw8] at hHd
+              rw [L.hTailRep] at hTl
+              cases hHd with | @w8 n hn =>
+              obtain ⟨bsTl, hFirTl, hRelTl⟩ := TVR_to_DataByteListRel_of_w8 L hw8 hCtorIdxInj vTl hTl
+              have hidx : idx' = idxCons :=
+                hCtorIdxInj idx' idxCons e' eCons atIdx' L.atCons (keyEq'.trans (hkCons.trans L.keyCons.symm))
+              subst hidx
+              let b : UInt8 := UInt8.ofNat n
+              have hbNat : b.toNat = n := by rw [UInt8.toNat_ofNat', Nat.mod_eq_of_lt hn]
+              refine ⟨b :: bsTl, by rw [← hbNat]; exact .cons hkCons hFirTl, ?_⟩
+              rw [hkCons, ← hbNat]
+              cases hRelTl with
+              | nil => exact .cons hat .nil
+              | cons h1 h2 => exact .cons hat (.cons h1 h2)
+        · cases hfs with
+          | consInline _ _ ht => cases ht with | consInline _ _ ht2 => cases ht2 | consPtr _ _ _ ht2 => cases ht2
+          | consPtr _ _ _ ht => cases ht with | consInline _ _ ht2 => cases ht2 | consPtr _ _ _ ht2 => cases ht2
 termination_by sizeOf fv
 decreasing_by
   simp_wf; omega
@@ -10274,6 +10298,7 @@ def CharBigInAdapter.ofBridge {P : Program} {cert : ShapeCert} {plan : BigNatPla
 
 /-! ### Section 9.4: Certified-Linker BLAKE3 Stream Templates (`C3d-4`, Zero False `hNative`/`hInput`) -/
 
+omit [DecidableEq F] in
 private theorem dataByteListRel_mono {enumName nilCtor consCtor : String}
     {h₁ h₂ : Heap F} (ext : Heap.Extends h₁ h₂) :
     ∀ {bs : List UInt8} {w : SourceValue F},
@@ -10317,9 +10342,10 @@ private theorem evalExpr_fields32ToDataByteListAuxLocal_sound {world : World F}
     obtain ⟨_, evV, hproj⟩ := evalExpr_index_inv evIdx
     obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hlk evV
     have hidxLt : 31 - k < 32 := by omega
-    simp only [projectValue, List.getElem?_eq_getElem (by simp; omega : 31 - k < _),
-      List.getElem_map, Vector.getElem_toList, Aiur.Library.Blake3.addressToFields,
-      Vector.getElem_map, pure, Except.pure, Except.ok.injEq] at hproj
+    have hLen : 31 - k < ((Aiur.Library.Blake3.addressToFields F addr).toList.map Value.field).length := by
+      simp; omega
+    simp only [projectValue, List.getElem?_eq_getElem hLen, List.getElem_map, Vector.getElem_toList,
+      Aiur.Library.Blake3.addressToFields, Vector.getElem_map, pure, Except.pure, Except.ok.injEq] at hproj
     subst hproj
     obtain ⟨vTail, h1, evSub, rfl, rfl⟩ := evalExpr_store_inv evSt
     obtain ⟨extSub, hRelSub⟩ := evalExpr_fields32ToDataByteListAuxLocal_sound hNoCol hlk k (by omega) evSub
@@ -10377,24 +10403,25 @@ theorem blake3_hash_certified_bigBoundSoundRelative {P : Program} {cert : ShapeC
     BigBoundSoundRelative P cert plan s.world g (qualified (funName g)) slope slack := by
   have lib := Blake3Spec.blake3LibraryWorld_of_check hchk
   have hb3 := Blake3Spec.Blake3Contracts.ofCheck64 fc hchk
+  have hplainOut : isPlainExpr (qualifyExprF F (WitnessIO.fields32ToDataByteListExpr LOut.toWitnessDesc "_b3_fs")) = true := by
+    rw [isPlainExpr_qualifyExprF]
+    exact WitnessIO.isPlainExpr_fields32ToDataByteListExpr LOut.toWitnessDesc "_b3_fs"
+  generalize hOutEq : qualifyExprF F (WitnessIO.fields32ToDataByteListExpr LOut.toWitnessDesc "_b3_fs") = outExpr at hwf hplainOut
   refine BigBoundSoundRelative.ofChipAndBody (firSpec := fun d' vs v =>
       ∃ v0 bytes, vs = [v0] ∧ sIn.firBytes v0 bytes ∧ bytes.length ≤ 64 * (d' + 1) ∧
         v = firByteList cNil cCons (Blake3.Pure.cvBytes (Aiur.Library.Blake3.hashModel bytes)).toList)
     ⟨fun fd hfun d' vs ws h r h' hbtvrs _ evN => ?_⟩
-    (fun d' _ _ ⟨v0, bytes, hvs, hfb, hlen, hv⟩ => by subst hvs; subst hv; exact hBody d' v0 bytes hfb hlen)
+    (fun d' _ _ ⟨v0, bytes, rfl, hfb, hlen, rfl⟩ => hBody d' v0 bytes hfb hlen)
     BoundLink.evalFnN_redirect_refl
   have htvrs := hslots.params_to_tvr fd hfun h vs ws hbtvrs
   rw [hParam fd hfun] at htvrs
   cases htvrs with | cons htvr0 t0 =>
   cases t0
-  have hplainOut : isPlainExpr (qualifyExprF F (WitnessIO.fields32ToDataByteListExpr LOut.toWitnessDesc "_b3_fs")) = true := by
-    rw [isPlainExpr_qualifyExprF]
-    exact WitnessIO.isPlainExpr_fields32ToDataByteListExpr LOut.toWitnessDesc "_b3_fs"
   have hplain : isPlainExpr (.letValue (.bind "_b3_fs")
       (.call "Blake3::address_to_fields" (some [])
         [.call "Blake3::digest_bytes" (some [])
           [.call "Blake3::hash" (some []) [sIn.unwrapExpr argNm]]])
-      (qualifyExprF F (WitnessIO.fields32ToDataByteListExpr LOut.toWitnessDesc "_b3_fs"))) = true := by
+      outExpr) = true := by
     simp [isPlainExpr, isPlainList, sIn.isPlain_unwrap, hplainOut]
   obtain ⟨_, evBody⟩ := evalFnN_plain_inv hwf hplain evN
   obtain ⟨vFs, h1, evFs, evOut⟩ := Backward.evalExprN_let_bind_inv evBody
@@ -10409,6 +10436,7 @@ theorem blake3_hash_certified_bigBoundSoundRelative {P : Program} {cert : ShapeC
   obtain ⟨rfl, rfl⟩ := hb3.digest_bytes calDig.toEvalFn
   obtain ⟨rfl, rfl⟩ := hb3.address_to_fields_digestV calA2F.toEvalFn
   have hno : hasDoubleColon LOut.toWitnessDesc.enumName.toList = false := hasDoubleColon_dataName dOut
+  rw [← hOutEq] at evOut
   obtain ⟨_, hDataRel⟩ := evalExpr_fields32ToDataByteListExpr_sound hno (by simp) evOut.toEvalExpr
   have htvrOut : TVR P cert (scanFeatures P) h' (funRetRep P cert g)
       (firByteList cNil cCons (Blake3.Pure.cvBytes (Aiur.Library.Blake3.hashModel bytes)).toList) r := by
@@ -10445,25 +10473,26 @@ theorem blake3_hash_certified_bigBoundSoundRelativeBelow {P : Program} {cert : S
     BigBoundSoundRelativeBelow P cert plan s.world g (qualified (funName g)) slope slack maxDepth := by
   have lib := Blake3Spec.blake3LibraryWorld_of_check hchk
   have hb3 := Blake3Spec.Blake3Contracts.ofCheck64 fc hchk
+  have hplainOut : isPlainExpr (qualifyExprF F (WitnessIO.fields32ToDataByteListExpr LOut.toWitnessDesc "_b3_fs")) = true := by
+    rw [isPlainExpr_qualifyExprF]
+    exact WitnessIO.isPlainExpr_fields32ToDataByteListExpr LOut.toWitnessDesc "_b3_fs"
+  generalize hOutEq : qualifyExprF F (WitnessIO.fields32ToDataByteListExpr LOut.toWitnessDesc "_b3_fs") = outExpr at hwf hplainOut
   refine ⟨fun d' vs v =>
       ∃ v0 bytes, vs = [v0] ∧ sIn.firBytes v0 bytes ∧
         bytes.length ≤ 64 * (d' + 1) ∧ d' < maxDepth ∧
         v = firByteList cNil cCons (Blake3.Pure.digest bytes).toList,
     fun fd hfun d' hdLt vs ws h r h' hbtvrs _ evN => ?_,
-    fun d' _ _ ⟨v0, bytes, hvs, hfb, hlen, hdLt, hv⟩ => by subst hvs; subst hv; exact hBody d' v0 bytes hfb hlen hdLt,
+    fun d' _ _ ⟨v0, bytes, rfl, hfb, hlen, hdLt, rfl⟩ => hBody d' v0 bytes hfb hlen hdLt,
     fun _ _ _ _ _ _ ev => ev⟩
   have htvrs := hslots.params_to_tvr fd hfun h vs ws hbtvrs
   rw [hParam fd hfun] at htvrs
   cases htvrs with | cons htvr0 t0 =>
   cases t0
-  have hplainOut : isPlainExpr (qualifyExprF F (WitnessIO.fields32ToDataByteListExpr LOut.toWitnessDesc "_b3_fs")) = true := by
-    rw [isPlainExpr_qualifyExprF]
-    exact WitnessIO.isPlainExpr_fields32ToDataByteListExpr LOut.toWitnessDesc "_b3_fs"
   have hplain : isPlainExpr (.letValue (.bind "_b3_fs")
       (.call "Blake3::address_to_fields" (some [])
         [.call "Blake3::digest_bytes" (some [])
           [.call "Blake3::hash" (some []) [sIn.unwrapExpr argNm]]])
-      (qualifyExprF F (WitnessIO.fields32ToDataByteListExpr LOut.toWitnessDesc "_b3_fs"))) = true := by
+      outExpr) = true := by
     simp [isPlainExpr, isPlainList, sIn.isPlain_unwrap, hplainOut]
   obtain ⟨_, evBody⟩ := evalFnN_plain_inv hwf hplain evN
   obtain ⟨vFs, h1, evFs, evOut⟩ := Backward.evalExprN_let_bind_inv evBody
@@ -10482,6 +10511,7 @@ theorem blake3_hash_certified_bigBoundSoundRelativeBelow {P : Program} {cert : S
   rw [hdig] at calA2F
   obtain ⟨rfl, rfl⟩ := hb3.address_to_fields_digestV calA2F.toEvalFn
   have hno : hasDoubleColon LOut.toWitnessDesc.enumName.toList = false := hasDoubleColon_dataName dOut
+  rw [← hOutEq] at evOut
   obtain ⟨_, hDataRel⟩ := evalExpr_fields32ToDataByteListExpr_sound hno (by simp) evOut.toEvalExpr
   have htvrOut : TVR P cert (scanFeatures P) h' (funRetRep P cert g)
       (firByteList cNil cCons (Blake3.Pure.digest bytes).toList) r := by
@@ -10550,7 +10580,7 @@ theorem blake3_hash_words_certified_bigBoundSoundRelative {P : Program} {cert : 
   obtain ⟨rfl, rfl⟩ := hb3.pack_digest calPack.toEvalFn
   have hno : hasDoubleColon (dataName dOut).toList = false := hasDoubleColon_dataName dOut
   have evOutE := evOut.toEvalExpr
-  simp only [dDesc, WitnessIO.fields8ToDigestWordsExpr, qualifyExprF, Lower.qualifyExpr, Lower.vE,
+  simp only [WitnessIO.fields8ToDigestWordsExpr, qualifyExprF, Lower.qualifyExpr, Lower.vE,
     Aiur.Generic.Expr.map, List.map_map, Function.comp_def,
     Lower.qualifyName, hno, Bool.false_eq_true, ↓reduceIte] at evOutE
   obtain ⟨vsC, hargs, rfl⟩ := evalExpr_construct_some_nil_inv evOutE
@@ -10637,7 +10667,7 @@ theorem blake3_hash_words_certified_bigBoundSoundRelativeBelow {P : Program} {ce
   obtain ⟨rfl, rfl⟩ := hb3.pack_digest calPack.toEvalFn
   have hno : hasDoubleColon (dataName dOut).toList = false := hasDoubleColon_dataName dOut
   have evOutE := evOut.toEvalExpr
-  simp only [dDesc, WitnessIO.fields8ToDigestWordsExpr, qualifyExprF, Lower.qualifyExpr, Lower.vE,
+  simp only [WitnessIO.fields8ToDigestWordsExpr, qualifyExprF, Lower.qualifyExpr, Lower.vE,
     Aiur.Generic.Expr.map, List.map_map, Function.comp_def,
     Lower.qualifyName, hno, Bool.false_eq_true, ↓reduceIte] at evOutE
   obtain ⟨vsC, hargs, rfl⟩ := evalExpr_construct_some_nil_inv evOutE
@@ -10661,6 +10691,7 @@ theorem blake3_hash_words_certified_bigBoundSoundRelativeBelow {P : Program} {ce
 
 /-! ### Section 9.5: Adapted `KernelPrim` `BigBoundSoundRelative` / `Below` Templates (All 17 `ixvm.prim.*`, `C3d-5` + `C3d-6`) -/
 
+omit [Field F] [DecidableEq F] in
 private theorem find?_append_of_not_mem {env1 env2 : Environment F Nat} {x : String}
     (hNone : ∀ p ∈ env1, p.1 ≠ x) :
     (env1 ++ env2).find? (·.1 == x) = env2.find? (·.1 == x) := by
@@ -10668,7 +10699,8 @@ private theorem find?_append_of_not_mem {env1 env2 : Environment F Nat} {x : Str
   have h1 : env1.find? (·.1 == x) = none := by
     rw [List.find?_eq_none]
     intro p hp
-    exact beq_false_of_ne (hNone p hp)
+    rw [beq_false_of_ne (hNone p hp)]
+    decide
   rw [h1, Option.none_or]
 
 /-- 1. Adapted `ixvm.prim.int_neg` (`KernelPrim::int_neg`, `C3d-6`). -/
@@ -10702,10 +10734,10 @@ theorem kernelPrim_int_neg_adapted_bigBoundSoundRelative {P : Program} {cert : S
     obtain ⟨vRaw, h1', evCall, hWrapOut⟩ := iA.eval_wrapResultN d' (pfxA ++ [(aNm, w0)]) _ evWrap
     obtain ⟨_, vArgA, _, _, evArgA, calOp⟩ := evalExprN_call1_inv evCall
     have hLkA : (pfxA ++ [(aNm, w0)]).find? (·.1 == aNm) = some (aNm, w0) := by
-      rw [find?_append_of_not_mem (fun p hp hEq => iA.not_mem_boundNames aNm (hEq ▸ hPfxA p hp))]
+      rw [find?_append_of_not_mem (x := aNm) (fun p hp hEq => iA.not_mem_boundNames aNm (hEq ▸ hPfxA p hp))]
       simp
     obtain ⟨rfl, hrA⟩ := hEvalA (pfxA ++ [(aNm, w0)]) (fun _ _ => rfl) hLkA evArgA (Heap.Extends.refl _)
-    obtain ⟨_, hrOut⟩ := kc.primIntNeg_raw a vArgA h vRaw h1' hrA calOp.toEvalFn
+    obtain ⟨_, hrOut⟩ := kc.primIntNeg_raw a vArgA _ vRaw h1' hrA calOp.toEvalFn
     obtain ⟨rfl, hbtvrOut⟩ := hWrapOut _ hrOut
     rw [hRet]
     exact ⟨iA.firOut (Ix.Kernel.primIntNeg a), ⟨_, a, rfl, hfa, rfl⟩, hbtvrOut⟩
@@ -10743,10 +10775,10 @@ theorem kernelPrim_int_nat_abs_adapted_bigBoundSoundRelative {P : Program} {cert
     obtain ⟨vRaw, h1', evCall, hWrapOut⟩ := lOut.eval_wrapN d' (pfxA ++ [(aNm, w0)]) _ evWrap
     obtain ⟨_, vArgA, _, _, evArgA, calOp⟩ := evalExprN_call1_inv evCall
     have hLkA : (pfxA ++ [(aNm, w0)]).find? (·.1 == aNm) = some (aNm, w0) := by
-      rw [find?_append_of_not_mem (fun p hp hEq => iA.not_mem_boundNames aNm (hEq ▸ hPfxA p hp))]
+      rw [find?_append_of_not_mem (x := aNm) (fun p hp hEq => iA.not_mem_boundNames aNm (hEq ▸ hPfxA p hp))]
       simp
     obtain ⟨rfl, hrA⟩ := hEvalA (pfxA ++ [(aNm, w0)]) (fun _ _ => rfl) hLkA evArgA (Heap.Extends.refl _)
-    obtain ⟨_, hrc⟩ := kc.primIntNatAbs_raw a vArgA h vRaw h1' hrA calOp.toEvalFn
+    obtain ⟨_, hrc⟩ := kc.primIntNatAbs_raw a vArgA _ vRaw h1' hrA calOp.toEvalFn
     obtain ⟨_, hbtvrOut⟩ := hWrapOut _ hrc
     rw [hRet]
     exact ⟨.lit (.nat (Ix.Kernel.primIntNatAbs a)), ⟨_, a, rfl, hfa, rfl⟩, hbtvrOut⟩
@@ -10795,7 +10827,7 @@ theorem kernelPrim_int_binop_adapted_bigBoundSoundRelative {P : Program} {cert :
     obtain ⟨_, evBody⟩ := evalFnN_plain_inv hwf hplain evN
     obtain ⟨pfxA, a, hfa, hPfxA, evB, hEvalA⟩ := iA.eval_unwrapN d' aNm [(aNm, w0), (bNm, w1)] _ (by simp) h1 evBody
     have hLkB1 : (pfxA ++ [(aNm, w0), (bNm, w1)]).find? (·.1 == bNm) = some (bNm, w1) := by
-      rw [find?_append_of_not_mem (fun p hp hEq => hFreshB (hEq ▸ hPfxA p hp))]
+      rw [find?_append_of_not_mem (x := bNm) (fun p hp hEq => hFreshB (hEq ▸ hPfxA p hp))]
       simp [beq_false_of_ne hab]
     obtain ⟨pfxB, b, hfb, hPfxB, evWrap, hEvalB⟩ := iA.eval_unwrapN d' bNm (pfxA ++ [(aNm, w0), (bNm, w1)]) _ hLkB1 h2 evB
     let envAB := pfxB ++ (pfxA ++ [(aNm, w0), (bNm, w1)])
@@ -10803,18 +10835,18 @@ theorem kernelPrim_int_binop_adapted_bigBoundSoundRelative {P : Program} {cert :
     obtain ⟨_, vArgA, vArgB, _, _, _, evArgA, evArgB, calOp⟩ := KernelPrimSpec.evalExprN_call2_inv evCall
     have hLkA : envAB.find? (·.1 == aNm) = some (aNm, w0) := by
       dsimp only [envAB]
-      rw [find?_append_of_not_mem (fun p hp hEq => hFreshA (hEq ▸ hPfxB p hp)),
-          find?_append_of_not_mem (fun p hp hEq => iA.not_mem_boundNames aNm (hEq ▸ hPfxA p hp))]
+      rw [find?_append_of_not_mem (x := aNm) (fun p hp hEq => hFreshA (hEq ▸ hPfxB p hp)),
+          find?_append_of_not_mem (x := aNm) (fun p hp hEq => iA.not_mem_boundNames aNm (hEq ▸ hPfxA p hp))]
       simp
     have hLkB2 : envAB.find? (·.1 == bNm) = some (bNm, w1) := by
       dsimp only [envAB]
-      rw [find?_append_of_not_mem (fun p hp hEq => iA.not_mem_boundNames bNm (hEq ▸ hPfxB p hp))]
+      rw [find?_append_of_not_mem (x := bNm) (fun p hp hEq => iA.not_mem_boundNames bNm (hEq ▸ hPfxB p hp))]
       exact hLkB1
     have hAEnv : ∀ x ∈ iA.boundNames aNm, envAB.find? (·.1 == x) = (pfxA ++ [(aNm, w0), (bNm, w1)]).find? (·.1 == x) :=
-      fun x hx => find?_append_of_not_mem (fun p hp hEq => hDisjAB x hx (hEq ▸ hPfxB p hp))
+      fun x hx => find?_append_of_not_mem (x := x) (fun p hp hEq => hDisjAB x hx (hEq ▸ hPfxB p hp))
     obtain ⟨rfl, hrA⟩ := hEvalA envAB hAEnv hLkA evArgA (Heap.Extends.refl _)
     obtain ⟨rfl, hrB⟩ := hEvalB envAB (fun _ _ => rfl) hLkB2 evArgB (Heap.Extends.refl _)
-    obtain ⟨_, hrOut⟩ := hOpContract a b vArgA vArgB h vRaw h1' hrA hrB calOp.toEvalFn
+    obtain ⟨_, hrOut⟩ := hOpContract a b vArgA vArgB _ vRaw h1' hrA hrB calOp.toEvalFn
     obtain ⟨rfl, hbtvrOut⟩ := hWrapOut _ hrOut
     rw [hRet]
     exact ⟨iA.firOut (opFn a b), ⟨_, _, a, b, rfl, hfa, hfb, rfl⟩, hbtvrOut⟩
@@ -10963,11 +10995,11 @@ theorem kernelPrim_int_limbs_binop_adapted_bigBoundSoundRelative {P : Program} {
     obtain ⟨_, vArgA, vArgM, hA, hM, _, evArgA, evArgM, calOp⟩ := KernelPrimSpec.evalExprN_call2_inv evCall
     have hLkA : envA.find? (·.1 == aNm) = some (aNm, w0) := by
       dsimp only [envA]
-      rw [find?_append_of_not_mem (fun p hp hEq => iA.not_mem_boundNames aNm (hEq ▸ hPfxA p hp))]
+      rw [find?_append_of_not_mem (x := aNm) (fun p hp hEq => iA.not_mem_boundNames aNm (hEq ▸ hPfxA p hp))]
       simp
     have hLkM : envA.find? (·.1 == mNm) = some (mNm, w1) := by
       dsimp only [envA]
-      rw [find?_append_of_not_mem (fun p hp hEq => hFreshM (hEq ▸ hPfxA p hp))]
+      rw [find?_append_of_not_mem (x := mNm) (fun p hp hEq => hFreshM (hEq ▸ hPfxA p hp))]
       simp [beq_false_of_ne ham]
     obtain ⟨rfl, hrA⟩ := hEvalA envA (fun _ _ => rfl) hLkA evArgA (Heap.Extends.refl _)
     obtain ⟨extM, m, rfl, hmRep⟩ := lIn.eval_unwrap mNm envA hLkM h2 evArgM.toEvalExpr
