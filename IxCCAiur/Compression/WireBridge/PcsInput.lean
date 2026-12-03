@@ -383,4 +383,32 @@ theorem pcsInputAgree_of_checks {a : PcsArgs} (hacc : a.Accepts) {params : FriPa
   · rename_i hnot
     exact absurd ho (hnot _ _ rfl)
 
+/-! ## Satisfiability of the runnable checks -/
+
+/-- `exArgs` with the three trace commitments the cap of the default digest. -/
+def exInputArgs : PcsArgs :=
+  { exArgs with
+    s1c := .cons (digestBytesOf default) .nil
+    s2c := .cons (digestBytesOf default) .nil
+    qc := .cons (digestBytesOf default) .nil }
+
+/-- A CertiFRI proof with three input openings at no query. -/
+def exInputProof : PcsProof where
+  commitPhaseCommits := #[]
+  commitPowWitnesses := #[]
+  inputOpenings := #[⟨#[], ⟨#[]⟩⟩, ⟨#[], ⟨#[]⟩⟩, ⟨#[], ⟨#[]⟩⟩]
+  commitPhaseOpenings := #[]
+  finalPoly := #[]
+  queryPowWitness := 0
+
+/-- `inputLayoutOk` holds on claims laid out as the mirror's batches. -/
+theorem inputLayoutOk_ex :
+    inputLayoutOk exInputArgs { (default : FriParams) with logBlowup := 1 } exClaims exInputProof
+      = true := by
+  decide +kernel
+
+/-- `openedBytesOk` holds on a proof with no input opening. -/
+theorem openedBytesOk_ex : openedBytesOk (shapeProof 0 .nil (.cons extZero .nil)) = true := by
+  decide
+
 end WireBridge
