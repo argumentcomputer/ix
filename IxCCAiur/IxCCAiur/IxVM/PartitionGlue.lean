@@ -5149,41 +5149,45 @@ theorem seedSingletonByteTied_no_False {rtB : WRoleTable} {st : LoadedEnv} {p : 
   have hPair : (d0', p1') = (d0, p1) := Option.some.inj (hw'.symm.trans hw)
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj hPair
   refine ⟨?_, ?_, ?_, ?_⟩
-  · intro cv val hint hd0 hty
+  · intro cv _ _ hd0 hty
     subst hd0
-    obtain ⟨val', rfl⟩ := hm
-    obtain ⟨type', ci, hAnn, hFind, hCv⟩ := hdk
+    obtain ⟨_, rfl⟩ := hm
+    obtain ⟨type', _, hAnn, hFind⟩ := hdk
     rw [hty] at hAnn
     have hEq := annot_const_eq hAnn
     subst hEq
-    exact hCons ci (List.mem_of_find?_eq_some hFind) (by rw [hCv])
-  · intro cv val hd0 hty
-    subst hd0
-    dsimp only [SingletonDeclHeaderMatch] at hm
-    subst hm
-    obtain ⟨type', ci, hAnn, hFind, hCv⟩ := hdk
-    rw [hty] at hAnn
-    have hEq := annot_const_eq hAnn
-    subst hEq
-    exact hCons ci (List.mem_of_find?_eq_some hFind) (by rw [hCv])
-  · intro cv val hd0 hNotCT hty
+    unfold Env.find? at hFind
+    exact hCons _ (List.mem_of_find?_eq_some hFind) rfl
+  · intro cv _ hd0 hty
     subst hd0
     dsimp only [SingletonDeclHeaderMatch] at hm
     subst hm
-    obtain ⟨type', ci, hAnn, hFind, hCv⟩ := hdk hNotCT
+    obtain ⟨type', _, hAnn, hFind⟩ := hdk
     rw [hty] at hAnn
     have hEq := annot_const_eq hAnn
     subst hEq
-    exact hCons ci (List.mem_of_find?_eq_some hFind) (by rw [hCv])
+    unfold Env.find? at hFind
+    exact hCons _ (List.mem_of_find?_eq_some hFind) rfl
+  · intro cv _ hd0 hNotCT hty
+    subst hd0
+    dsimp only [SingletonDeclHeaderMatch] at hm
+    subst hm
+    obtain ⟨type', hAnn, hFind⟩ := hdk hNotCT
+    rw [hty] at hAnn
+    have hEq := annot_const_eq hAnn
+    subst hEq
+    unfold Env.find? at hFind
+    exact hCons _ (List.mem_of_find?_eq_some hFind) rfl
   · intro cv hd0 hNotCT hNeQ hNeS hty
     subst hd0
     dsimp only [SingletonDeclHeaderMatch] at hm
     subst hm
-    obtain ⟨type', ci, hAnn, hFind, hCv⟩ := hdk hNotCT hNeQ hNeS
+    obtain ⟨type', hAnn, hFind⟩ := hdk hNotCT hNeQ hNeS
     rw [hty] at hAnn
     have hEq := annot_const_eq hAnn
     subst hEq
-    exact hCons ci (List.mem_of_find?_eq_some hFind) (by rw [hCv])
+    unfold Env.find? at hFind
+    exact hCons _ (List.mem_of_find?_eq_some hFind) rfl
 
 /-! ## Section 4: Closed-Ordered-Partition Induction (`A1`, `A3`, `A4`, Backwards-Compatible!) -/
 
@@ -5565,14 +5569,14 @@ theorem partitionGluesChain_inhabited_two_shard (W : Type u) [SetTheory W] :
   obtain ⟨X1, hGlue1⟩ := hCoh1 [witnessCi1] [.owned [witnessDecl1] true] plan_witnessDefn
   have hX1Eq : X1 = ⟨[witnessCi1]⟩ := by
     cases hGlue1 with
-    | owned hlp1 hds1 hnil1 =>
+    | owned _ hds1 hnil1 =>
       cases hnil1
       cases hds1 with
-      | consFresh hchk1' _ _ _ _ hstep1 hnil2 =>
+      | @consFresh _ _ _ _ _ env1 _ _ _ _ _ hchk1' _ _ _ _ hstep1 hnil2 =>
         cases hnil2
         have hEq1 := SilentM.ok.inj (hchk1'.symm.trans hchk1)
-        have hEnv1 : _ = (⟨[witnessCi1]⟩ : Env .anon) := congrArg (fun p => p.2.2) hEq1
-        rcases hstep1 with hno | ⟨added, hA1, hX1⟩
+        have hEnv1 : env1 = ⟨[witnessCi1]⟩ := congrArg (fun p => p.2.2) hEq1
+        rcases hstep1 with ⟨hno, _⟩ | ⟨added, hA1, hX1⟩
         · rw [hEnv1] at hno; exact nomatch hno
         · rw [hEnv1] at hA1
           have hAdd : added = [witnessCi1] := by
@@ -5580,40 +5584,35 @@ theorem partitionGluesChain_inhabited_two_shard (W : Type u) [SetTheory W] :
             simpa only [Env.empty, List.append_nil] using hc.symm
           subst hAdd
           simpa only [Env.empty, List.append_nil] using hX1
-      | consIdemp hchk1' hpre1 _ _ =>
+      | @consIdemp _ _ _ _ _ env1 _ _ _ _ added hchk1' hpre1 hcoh1 _ =>
         have hEq1 := SilentM.ok.inj (hchk1'.symm.trans hchk1)
-        have hEnv1 : _ = (⟨[witnessCi1]⟩ : Env .anon) := congrArg (fun p => p.2.2) hEq1
-        -- `witnessCi1` is not in `Env.empty`:
-        cases hpre1 with
-        | _ =>
-          -- `CoherentAdded Env.empty Env.empty [witnessCi1]` requires `Env.empty.find? witnessKey1 = some _`!
-          rename_i hcoh1 _
-          have hIn := hcoh1.coherent witnessCi1 (by
-            have hc := congrArg Env.consts (hEnv1.symm.trans hpre1)
-            have : _ = [witnessCi1] := by simpa only [Env.empty, List.append_nil] using hc.symm
-            rw [← this]; exact List.mem_cons_self)
-          obtain ⟨_, hf, _⟩ := hIn
-          exact nomatch hf
+        have hEnv1 : env1 = ⟨[witnessCi1]⟩ := congrArg (fun p => p.2.2) hEq1
+        have hAdd : added = [witnessCi1] := by
+          have hc := congrArg Env.consts (hEnv1.symm.trans hpre1)
+          simpa only [Env.empty, List.append_nil] using hc.symm
+        have hIn := hcoh1.coherent witnessCi1 (by rw [hAdd]; exact List.mem_cons_self)
+        obtain ⟨_, hf, _⟩ := hIn
+        exact nomatch hf
   subst hX1Eq
   obtain ⟨X2, hGlue2⟩ := hCoh2 [witnessCi1, witnessCi4] [.assumed [witnessCi1], .owned [witnessDecl4] true]
     plan_witnessAssumedAndOwned
   have hX2Eq : X2 = ⟨[witnessCi4, witnessCi1]⟩ := by
     cases hGlue2 with
-    | assumed hadv' _ hrest2 =>
+    | @assumed _ ctxA _ limA _ envA _ _ _ _ hadv' _ hrest2 =>
       have hEqA := Option.some.inj (hadv'.symm.trans hadv1)
-      have hCtxA : _ = ctx1_2 := congrArg Prod.fst hEqA
-      have hLimA : _ = 1 := congrArg (fun p => p.2.1) hEqA
-      have hEnvA : _ = (⟨[witnessCi1]⟩ : Env .anon) := congrArg (fun p => p.2.2) hEqA
+      have hCtxA : ctxA = ctx1_2 := congrArg Prod.fst hEqA
+      have hLimA : limA = 1 := congrArg (fun p => p.2.1) hEqA
+      have hEnvA : envA = ⟨[witnessCi1]⟩ := congrArg (fun p => p.2.2) hEqA
       subst hCtxA; subst hLimA; subst hEnvA
       cases hrest2 with
       | owned _ hds4 hnil4 =>
         cases hnil4
         cases hds4 with
-        | consFresh hchk4' _ _ _ _ hstep4 hnil5 =>
+        | @consFresh _ _ _ _ _ env4 _ _ _ _ _ hchk4' _ _ _ _ hstep4 hnil5 =>
           cases hnil5
           have hEq4 := SilentM.ok.inj (hchk4'.symm.trans hchk4)
-          have hEnv4 : _ = (⟨[witnessCi4, witnessCi1]⟩ : Env .anon) := congrArg (fun p => p.2.2) hEq4
-          rcases hstep4 with hno | ⟨added, hA4, hX2⟩
+          have hEnv4 : env4 = ⟨[witnessCi4, witnessCi1]⟩ := congrArg (fun p => p.2.2) hEq4
+          rcases hstep4 with ⟨hno, _⟩ | ⟨added, hA4, hX2⟩
           · rw [hEnv4] at hno; exact nomatch hno
           · rw [hEnv4] at hA4
             have hAdd : added = [witnessCi4] := by
@@ -5628,12 +5627,12 @@ theorem partitionGluesChain_inhabited_two_shard (W : Type u) [SetTheory W] :
                 have hnil : rest = [] := List.eq_nil_of_length_eq_zero (by omega)
                 subst hnil; rfl
             subst hAdd; exact hX2
-        | consIdemp hchk4' hpre4 hcoh4 _ =>
+        | @consIdemp _ _ _ _ _ env4 _ _ _ _ added hchk4' hpre4 hcoh4 _ =>
           have hEq4 := SilentM.ok.inj (hchk4'.symm.trans hchk4)
-          have hEnv4 : _ = (⟨[witnessCi4, witnessCi1]⟩ : Env .anon) := congrArg (fun p => p.2.2) hEq4
-          have hAdd : _ = [witnessCi4] := by
-            have hc : _ ++ [witnessCi1] = [witnessCi4, witnessCi1] := (congrArg Env.consts (hEnv4.symm.trans hpre4)).symm
-            cases ‹List (ConstantInfo .anon)› with
+          have hEnv4 : env4 = ⟨[witnessCi4, witnessCi1]⟩ := congrArg (fun p => p.2.2) hEq4
+          have hAdd : added = [witnessCi4] := by
+            have hc : added ++ [witnessCi1] = [witnessCi4, witnessCi1] := (congrArg Env.consts (hEnv4.symm.trans hpre4)).symm
+            cases added with
             | nil => exact nomatch hc
             | cons a rest =>
               simp only [List.cons_append, List.cons.injEq] at hc
@@ -5881,7 +5880,7 @@ theorem compiledPartitionCoherence_of_partitionGlue (V0 : Type w) [SetTheory V0]
             (hashed := bindBlobs ++ entryBlobs.flatten)
             (refs := bindingBytes :: Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry.allBytes entries)
             hokB (List.mem_append_left _ hClaimInB) List.mem_cons_self hBindDe hVerB with
-          hCol | ⟨rtB, stB, dsB, evB, preB, resB, hBindW⟩
+          hCol | ⟨rtB, _, _, _, _, resB, hBindW⟩
         · exact Or.inl (Ix.Cert.Aggr.CompiledLeaf.RunOrViewCollision.of_runHashed hCol)
         · obtain ⟨bs, hrBs, hokBs, hHashBs, hParseBs, hChkBs⟩ :=
             loadRoleTableStore_bytes hokB hBindW.1
@@ -5924,12 +5923,12 @@ theorem compiledPartitionCoherence_of_partitionGlue (V0 : Type w) [SetTheory V0]
             exact ⟨hs, hlc, hBindK⟩
           | eval _ _ _ _ | reveal _ _ _ | contains _ _ | catalog _ | binding _ _ | compile _ =>
             rw [hcl] at hInScK
-            cases hInScK
+            exact False.elim hInScK
         let sLeafK : ShardLeafInput := ⟨pK, eK.claimBytes, eK.claim⟩
         rcases verifyShard_unpack_runHashed
             (hashed := bindBlobs ++ entryBlobs.flatten)
             (refs := bindingBytes :: Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry.allBytes entries)
-            hokK (hBlobsSub _ hClaimInK) hRefKMem hDeK hScopeK hVerK with
+            (s := sLeafK) hokK (hBlobsSub _ hClaimInK) hRefKMem hDeK hScopeK hVerK with
           hCol | ⟨rtK, stK, seedsK, resK, hPrepK⟩
         · exact Or.inl (Ix.Cert.Aggr.CompiledLeaf.RunOrViewCollision.of_runHashed hCol)
         · obtain ⟨bsK, hrBsK, hokBsK, hHashBsK, hParseBsK, hChkBsK⟩ :=
@@ -5947,7 +5946,7 @@ theorem compiledPartitionCoherence_of_partitionGlue (V0 : Type w) [SetTheory V0]
               shardGluesFrom_advance V0 hInvK.1 hGlueK
             refine Or.inr ⟨env_next,
               ⟨hMV0Next, fun W _ => (shardGluesFrom_advance W (hInvK.2 W) hGlueK).2.1⟩,
-              fun key ci hf => ⟨ci, hExtK.find hf⟩,
+              fun _ ci hf => ⟨ci, hExtK.find hf⟩,
               fun s hs => ?_⟩
             obtain ⟨hsSize, hsInK⟩ := hSeedsAlign eK pK seedsK (List.getElem_mem hk) hSeedsK hPrepK.2.2.2.1 s hs
             exact seedStoredAt_of_seedStoredInEnv hsSize hSpecK hokK hPrepK.2.1

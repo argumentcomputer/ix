@@ -3084,13 +3084,13 @@ private theorem checkDeclTrieFinal_ne_env_of_defn {fuel : Nat} {pre : Bool} {ev 
         have hcons := checkDefnValFinal_env_cons hdv
         have htail : ∀ (natOk : SilentM md Unit),
             (match natOk with
-             | .error _ => .error ()
-             | .ok _ =>
+             | SilentM.error _ => SilentM.error ()
+             | SilentM.ok _ =>
                if keyListContainsFO natDivModNames cv'.name then
                  match checkDivModEvidenceFinal fuel pre ev ctx limit limit2 cv'.name val2 with
-                 | .ok _ => .ok (ctx2, limit2, env2)
-                 | .error _ => .error ()
-               else .ok (ctx2, limit2, env2)) = .ok (ctx', limit', env') →
+                 | SilentM.ok _ => SilentM.ok (ctx2, limit2, env2)
+                 | SilentM.error _ => SilentM.error ()
+               else SilentM.ok (ctx2, limit2, env2)) = SilentM.ok (ctx', limit', env') →
             env' = env2 := by
           intro natOk hno
           cases natOk with
@@ -3180,6 +3180,7 @@ private theorem checkDeclTrieFinal_ne_env_of_axiom {fuel : Nat} {pre : Bool} {ev
           simp only [hsl] at h
           have ht := SilentM.ok.inj h
           have he := congrArg (fun p => p.2.2) ht
+          dsimp only at he
           rw [← he]
           exact env_cons_ne_self _
       · rw [if_neg hstd] at h
@@ -3239,7 +3240,7 @@ theorem checkDeclTrieFinal_stores_thm
   rcases hstep with heq | hrun
   · exact absurd heq (checkDeclTrieFinal_ne_env_of_thm hcheck)
   · obtain ⟨type', value', hcv, _, _, henv'⟩ := hrun
-    refine ⟨type', value', hcv.2.2.2.2.2.2.1, henv', ?_⟩
+    refine ⟨type', rulesJND.thmValue value value', hcv.2.2.2.2.2.2.1, henv', ?_⟩
     rw [henv', Env.find?_cons]
     simp only [ConstantInfo.name, ConstantInfo.toConstantVal, ↓reduceIte]
 
