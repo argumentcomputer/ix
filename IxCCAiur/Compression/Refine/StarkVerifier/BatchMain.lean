@@ -7,7 +7,8 @@ import IxCCAiur.Compression.Refine.StarkVerifier.BatchClaims
 `StarkVerifier::verify_batch(sys, batch)` checks the shard count, the key's lookup and row
 bounds, the row budget, one proof per header and the closure messages, draws the batch
 challenges (`z₀`, `β`, `γ` and the transcript every shard forks from; under pinning after
-checking the layout of the claimed values at `z₀`), accumulates the messages, runs every shard
+checking the layout of the claimed values at `z₀`; where the mirror's challenger samples
+succeed), accumulates the messages, runs every shard
 and checks that the accumulators sum to zero, and returns the headers' claims. Every step is a
 step of `CompressWrapPure.verifyBatchWithFloor 1` (with the batch challenges of
 `batchChallenges` inlined), so an accepting derivation makes the mirror accept with the claims
@@ -56,7 +57,7 @@ theorem natV_eq_one' {n : Nat} (hn : Canon n) (e : (natV n : SourceValue F) = .f
 
 /-- The result of the batch-challenge segment of `verify_batch` (the `match` on the pinning
 flag): the mirror's `batchChallenges` accepts and the four values represent its result. -/
-theorem batch_challenges_seg (L : VerifyBatchLeaves) (Lpin : SysPinningLeaf)
+theorem batch_challenges_seg {Q : ShardSide} (L : VerifyBatchLeaves Q) (Lpin : SysPinningLeaf)
     (Llen3 : LengthLeaf MultiStarkSource.Aggregate.Obs.Names.«Lists::length<[Field; 3]>»
       extNodeEnum)
     {S : SysKey} {H : ShardHeaderList} {M : BatchMessageList} {N : OpenedRound}
@@ -68,6 +69,9 @@ theorem batch_challenges_seg (L : VerifyBatchLeaves) (Lpin : SysPinningLeaf)
     (hH : RepHeaders h H hv) (wfH : ProofDes.ShardHeaderListWf countBound H)
     (hM : RepMessages h M mv) (wfM : ProofDes.BatchMessageListWf countBound M)
     (hN : RepRound h N nv) (wfN : ProofDes.PinnedWf countBound S.params.pinning N)
+    (hfs : if S.params.pinning = 1 then
+      (pinnedFiatShamir S.transcriptLimbs (optCommitCap S.prepCommit) H M N).ok = 1
+      else (batchFiatShamir S.transcriptLimbs (optCommitCap S.prepCommit) H M).ok = 1)
     (seg : MultiStarkSource.Aggregate.Obs.«StarkVerifier::verify_batch».Seg_pgmiovbd capv xPar xTl
       xC xCom xIdx hv mv pv nv sv bv h (.tuple [xZ, xL, xF, xIn]) h' cs)
     (hb : Bounded cs) :
@@ -89,7 +93,11 @@ theorem batch_challenges_seg (L : VerifyBatchLeaves) (Lpin : SysPinningLeaf)
     subst hN0 hh
     simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hr
     obtain ⟨rfl, rfl, rfl, rfl⟩ := hr
-    obtain ⟨x, hok, l', f', i', hr', hl, hf, hi⟩ := L.batchFs hTl hcap hH wfH hM wfM eFs
+    have hok : (batchFiatShamir S.transcriptLimbs (optCommitCap S.prepCommit) H M).ok = 1 := by
+      split at hfs
+      · omega
+      · exact hfs
+    obtain ⟨x, l', f', i', hr', hl, hf, hi⟩ := L.batchFs hTl hcap hH wfH hM wfM hok eFs
       (hb.mono fun c hc => by rw [hcalls]; simp [hc])
     simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hr'
     obtain ⟨rfl, rfl, rfl⟩ := hr'
@@ -113,8 +121,12 @@ theorem batch_challenges_seg (L : VerifyBatchLeaves) (Lpin : SysPinningLeaf)
       rcases pinsOk_bit S.circuits S.prepIndices H N with e | e
       · rw [e] at hv1; simp [natV] at hv1
       · exact e
-    obtain ⟨x, hok, z', l', f', i', hr', hz, hl, hf, hi⟩ := L.pinnedFs hTl hcap hH wfH hM wfM hN
-      wfN' eFs (hb.mono fun c hc => by rw [hcalls]; simp [hc])
+    have hok : (pinnedFiatShamir S.transcriptLimbs (optCommitCap S.prepCommit) H M N).ok = 1 := by
+      split at hfs
+      · exact hfs
+      · omega
+    obtain ⟨x, z', l', f', i', hr', hz, hl, hf, hi⟩ := L.pinnedFs hTl hcap hH wfH hM wfM hN
+      wfN' hok eFs (hb.mono fun c hc => by rw [hcalls]; simp [hc])
     simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hr'
     obtain ⟨rfl, rfl, rfl, rfl⟩ := hr'
     have hbc : batchChallenges S H M N =
@@ -127,20 +139,29 @@ theorem batch_challenges_seg (L : VerifyBatchLeaves) (Lpin : SysPinningLeaf)
 
 /-- **`StarkVerifier::verify_batch(sys, batch)` refines `verifyBatchWithFloor 1`**, given the
 refinements of its callees: on a key `S` and a well-formed batch proof `B` (the reader's
-`BatchProofOk`), an accepting derivation whose calls satisfy the execution bound makes the
+`BatchProofOk`) in the layouts of `Refine.Rep`, where the mirror's challenger samples succeed
+(`BatchSide Q S B`), an accepting derivation whose calls satisfy the execution bound makes the
 mirror accept, and its result holds the mirror's claims. -/
-theorem verify_batch_refines_of (L : VerifyBatchLeaves) (Lpin : SysPinningLeaf)
+theorem verify_batch_refines_of {Q : ShardSide} (L : VerifyBatchLeaves Q) (Lpin : SysPinningLeaf)
     (Lcap : OptCommitCapLeaf)
     (Llen3 : LengthLeaf MultiStarkSource.Aggregate.Obs.Names.«Lists::length<[Field; 3]>»
       extNodeEnum)
     {S : SysKey} {B : BatchProof} {sv bv r : SourceValue F} {h h' : Heap F}
     {cs : List (Call F)}
-    (hS : RepSys h S sv) (hSok : SysOk S) (hB : RepBatch h B bv)
-    (hBok : ProofDes.BatchProofOk S.params.pinning B)
+    (hSr : Refine.RepSys h S sv) (hSok : SysOk S) (hBr : Refine.RepBatch h B bv)
+    (hBok : ProofDes.BatchProofOk S.params.pinning B) (hside : BatchSide Q S B)
     (ob : ObsFn W "StarkVerifier::verify_batch" [sv, bv] h r h' cs) (hb : Bounded cs) :
     Heap.Extends h h' ∧ (verifyBatchWithFloor 1 S B).ok = 1 ∧
       RepU64ListList h' (verifyBatchWithFloor 1 S B).claims r := by
+  have hS := repSys_of_rep hSr
+  have hB := repBatch_of_rep hBr
   obtain ⟨xH0, xM0, xP0, xN0, hbv, hH, hM, hP, hN⟩ := id hB
+  have hHP : Refine.RepShardHeaderList h B.headers xH0 ∧ Refine.RepProofList h B.proofs xP0 := by
+    obtain ⟨a, b, c, d, hv', ha, -, hc, -⟩ := hBr
+    rw [hbv] at hv'
+    simp only [Value.construct.injEq, List.cons.injEq, true_and, and_true] at hv'
+    obtain ⟨rfl, -, rfl, -⟩ := hv'
+    exact ⟨ha, hc⟩
   obtain ⟨xPar0, xTl0, xC0, xCom0, xIdx0, hsv, hPar, hTl, hC, hCom, hIdx⟩ := id hS
   obtain ⟨wfH, wfM, wfP, wfN⟩ := hBok
   rcases MultiStarkSource.Aggregate.Obs.«StarkVerifier::verify_batch».obs ob with
@@ -193,7 +214,8 @@ theorem verify_batch_refines_of (L : VerifyBatchLeaves) (Lpin : SysPinningLeaf)
   -- the batch challenges
   obtain ⟨x10, hch, hz, hl, hf, hi⟩ := batch_challenges_seg L Lpin Llen3 (repSys_mono x29 hS) hSok
     (repU64List_mono x29 hTl) (repSysCircuits_mono x29 hC) (repOptIdxs_mono x29 hIdx) hcap
-    (repHeaders_mono x29 hH) wfH (repMessages_mono x29 hM) wfM (repRound_mono x29 hN) wfN seg
+    (repHeaders_mono x29 hH) wfH (repMessages_mono x29 hM) wfM (repRound_mono x29 hN) wfN
+    hside.1 seg
     (sub fun c hc => by rw [hcalls]; simp [hc])
   have x210 := x29.trans x10
   -- the messages' accumulator
@@ -207,11 +229,11 @@ theorem verify_batch_refines_of (L : VerifyBatchLeaves) (Lpin : SysPinningLeaf)
       (batchChallenges S B.headers B.messages B.pinned).lch
       (batchChallenges S B.headers B.messages B.pinned).fch
       (batchChallenges S B.headers B.messages B.pinned).z0 m11 sv xH0 xP0 xN0 xIn xL xF xZ :=
-    { sys := repSys_mono x211 hS
+    { sys := Refine.repSys_mono x211 hSr
       sysOk := hSok
-      headers := repHeaders_mono x211 hH
+      headers := Refine.repShardHeaderList_mono x211 hHP.1
       headersWf := wfH.2
-      proofs := repProofs_mono x211 hP
+      proofs := Refine.repProofList_mono x211 hHP.2
       proofsWf := wfP.2
       pinned := repRound_mono x211 hN
       pinnedWf := by
@@ -223,7 +245,7 @@ theorem verify_batch_refines_of (L : VerifyBatchLeaves) (Lpin : SysPinningLeaf)
       fch := repExt_mono x11 hf
       z0 := repExt_mono x11 hz }
   obtain ⟨x12, hsok, htot⟩ := verify_shards_refines (shard := 0) L.verifyShard L.eg3Add ctx
-    (by simpa using hnp) hacc eSh (sub fun c hc => by rw [hcalls]; simp [hc])
+    hside.2 (by simpa using hnp) hacc eSh (sub fun c hc => by rw [hcalls]; simp [hc])
   obtain ⟨x13, hz0⟩ := L.extIsZero htot eZ
   rw [hZ] at hz0
   have hz1 : extIsZero (verifyShardsWithFloor 1 S B.headers B.proofs B.pinned 0

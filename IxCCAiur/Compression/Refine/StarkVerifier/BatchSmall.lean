@@ -32,6 +32,14 @@ theorem sys_pinning_refines : SysPinningLeaf := by
   obtain ⟨⟨_, _, _, _, _, _, _, rfl⟩, -⟩ := hsys
   exact ⟨hh, hr⟩
 
+/-- **`StarkVerifier::sys_pinning(sys)`** on a key in the layout of `Refine.Rep`, for a
+derivation (`EvalFn`). -/
+theorem sys_pinning_refines_eval {S : SysKey} {sv r : SourceValue F} {h h' : Heap F}
+    (ev : EvalFn W "StarkVerifier::sys_pinning" [sv] h r h') (hS : Refine.RepSys h S sv) :
+    h' = h ∧ r = natV S.params.pinning := by
+  obtain ⟨cs, ob⟩ := ev.observe
+  exact sys_pinning_refines (repSys_of_rep hS) ob
+
 /-- **`StarkVerifier::opt_commit_cap(commit)`** is `optCommitCap`. -/
 theorem opt_commit_cap_refines : OptCommitCapLeaf := by
   intro oc ov r h h' cs hO ob
@@ -58,17 +66,21 @@ theorem opt_commit_cap_refines : OptCommitCapLeaf := by
       exact ⟨Heap.Extends.refl _, hcv⟩
 
 /-- **`StarkVerifier::verify_batch(sys, batch)` refines `verifyBatchWithFloor 1`** given the
-leaves of `VerifyBatchLeaves` and the length of an extension list. -/
-theorem verify_batch_refines (L : VerifyBatchLeaves)
+leaves of `VerifyBatchLeaves Q` and the length of an extension list: on a key `S` and a batch
+proof `B` the proof reader yields (layouts of `Refine.Rep`), where the mirror's challenger samples
+succeed (`BatchSide Q S B`), an accepting derivation whose calls satisfy the execution bound makes
+the mirror accept, and its result holds the mirror's claims. -/
+theorem verify_batch_refines {Q : ShardSide} (L : VerifyBatchLeaves Q)
     (Llen3 : LengthLeaf MultiStarkSource.Aggregate.Obs.Names.«Lists::length<[Field; 3]>»
       extNodeEnum)
     {S : SysKey} {B : BatchProof} {sv bv r : SourceValue F} {h h' : Heap F}
     {cs : List (Call F)}
-    (hS : RepSys h S sv) (hSok : SysOk S) (hB : RepBatch h B bv)
-    (hBok : ProofDes.BatchProofOk S.params.pinning B)
+    (hS : Refine.RepSys h S sv) (hSok : SysOk S) (hB : Refine.RepBatch h B bv)
+    (hBok : ProofDes.BatchProofOk S.params.pinning B) (hside : BatchSide Q S B)
     (ob : ObsFn W "StarkVerifier::verify_batch" [sv, bv] h r h' cs) (hb : Bounded cs) :
     Heap.Extends h h' ∧ (verifyBatchWithFloor 1 S B).ok = 1 ∧
       RepU64ListList h' (verifyBatchWithFloor 1 S B).claims r :=
-  verify_batch_refines_of L sys_pinning_refines opt_commit_cap_refines Llen3 hS hSok hB hBok ob hb
+  verify_batch_refines_of L sys_pinning_refines opt_commit_cap_refines Llen3 hS hSok hB hBok
+    hside ob hb
 
 end Refine.StarkVerifier

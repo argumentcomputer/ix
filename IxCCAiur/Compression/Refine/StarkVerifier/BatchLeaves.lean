@@ -15,7 +15,7 @@ A deployed check whose caller asserts that it returns `1` is stated against a `0
 function: a derivation returning `1` makes the mirror function `1`. Where the mirror inlines the check into `verifyBatchWithFloor`, the function
 is a small helper here (`shardCountOk`, `batchBoundsOk`, `closureWidthsOk`).
 
-`VerifyBatchLeaves` bundles the leaves whose proofs live outside this directory. -/
+The shard verifier's leaf and the bundle of all leaves are in `BatchShardLeaf.lean`. -/
 
 set_option autoImplicit false
 
@@ -153,72 +153,36 @@ def MessagesAccLeaf : Prop :=
 
 /-! ## Batch transcript -/
 
-/-- `Transcript::batch_fiat_shamir(tlimbs, prep_cap, headers, messages)` (no pinning): the
-mirror accepts and the result is `(β, γ, input)`. -/
+/-- `Transcript::batch_fiat_shamir(tlimbs, prep_cap, headers, messages)` (no pinning): when the
+mirror's challenger samples succeed (the deployed challenger has no rejection bound, the mirror's
+gives up after 64 consecutive rejections), the result is the mirror's `(β, γ, input)`. -/
 def BatchFsLeaf : Prop :=
   ∀ {tl : U64List} {cap : DigestBytesList} {H : ShardHeaderList} {M : BatchMessageList}
     {tv cv hv mv r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
     RepU64List h tl tv → RepDigestList h cap cv → RepHeaders h H hv →
     ProofDes.ShardHeaderListWf countBound H → RepMessages h M mv →
-    ProofDes.BatchMessageListWf countBound M →
+    ProofDes.BatchMessageListWf countBound M → (batchFiatShamir tl cap H M).ok = 1 →
     ObsFn W "Transcript::batch_fiat_shamir" [tv, cv, hv, mv] h r h' cs → Bounded cs →
-    Heap.Extends h h' ∧ (batchFiatShamir tl cap H M).ok = 1 ∧
+    Heap.Extends h h' ∧
       ∃ lv fv iv, r = .tuple [lv, fv, iv] ∧ RepExt h' (batchFiatShamir tl cap H M).lch lv ∧
         RepExt h' (batchFiatShamir tl cap H M).fch fv ∧
         RepBytes h' (batchFiatShamir tl cap H M).input iv
 
-/-- `Transcript::pinned_fiat_shamir(tlimbs, prep_cap, headers, messages, pinned)`: the mirror
-accepts and the result is `(z₀, β, γ, input)`. -/
+/-- `Transcript::pinned_fiat_shamir(tlimbs, prep_cap, headers, messages, pinned)`: when the
+mirror's challenger samples succeed, the result is the mirror's `(z₀, β, γ, input)`. -/
 def PinnedFsLeaf : Prop :=
   ∀ {tl : U64List} {cap : DigestBytesList} {H : ShardHeaderList} {M : BatchMessageList}
     {P : OpenedRound} {tv cv hv mv pv r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
     RepU64List h tl tv → RepDigestList h cap cv → RepHeaders h H hv →
     ProofDes.ShardHeaderListWf countBound H → RepMessages h M mv →
     ProofDes.BatchMessageListWf countBound M → RepRound h P pv →
-    ProofDes.OpenedRoundWf countBound P →
+    ProofDes.OpenedRoundWf countBound P → (pinnedFiatShamir tl cap H M P).ok = 1 →
     ObsFn W "Transcript::pinned_fiat_shamir" [tv, cv, hv, mv, pv] h r h' cs → Bounded cs →
-    Heap.Extends h h' ∧ (pinnedFiatShamir tl cap H M P).ok = 1 ∧
+    Heap.Extends h h' ∧
       ∃ zv lv fv iv, r = .tuple [zv, lv, fv, iv] ∧
         RepExt h' (pinnedFiatShamir tl cap H M P).z0 zv ∧
         RepExt h' (pinnedFiatShamir tl cap H M P).lch lv ∧
         RepExt h' (pinnedFiatShamir tl cap H M P).fch fv ∧
         RepBytes h' (pinnedFiatShamir tl cap H M P).input iv
-
-/-! ## The shard verifier -/
-
-/-- **`StarkVerifier::verify_shard(sys, header, shard, proof, input, β, γ, z₀, pins)`** is
-`verifyShardWithFloor 1`: the mirror accepts and the result is the shard's last accumulator. -/
-def VerifyShardLeaf : Prop :=
-  ∀ {S : SysKey} {hd : ShardHeader} {shard : Nat} {p : ShardProof} {inp : ByteList}
-    {lch fch z0 : ExtGl} {pins : ExtGlListList}
-    {sv hv pv iv lv fv zv nv r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
-    RepSys h S sv → SysOk S → RepHeader h hd hv → ProofDes.ShardHeaderWf countBound hd →
-    Canon shard → RepProof h p pv → ProofDes.ShardProofWf countBound p → RepBytes h inp iv →
-    RepExt h lch lv → RepExt h fch fv → RepExt h z0 zv → RepExtListList h pins nv →
-    ProofDes.ExtListListWf countBound pins →
-    ObsFn W "StarkVerifier::verify_shard" [sv, hv, natV shard, pv, iv, lv, fv, zv, nv] h r h' cs →
-    Bounded cs →
-    Heap.Extends h h' ∧ (verifyShardWithFloor 1 S hd shard p inp lch fch z0 pins).ok = 1 ∧
-      RepExt h' (verifyShardWithFloor 1 S hd shard p inp lch fch z0 pins).lastAcc r
-
-/-! ## The bundle -/
-
-open MultiStarkSource.Aggregate.Obs.Names in
-/-- **The callees of `StarkVerifier::verify_batch` proved outside this directory**. -/
-structure VerifyBatchLeaves : Prop where
-  lenHeaders : LengthLeaf «Lists::length<ProofDeserialize::ShardHeader>» headerNodeEnum
-  lenProofs : LengthLeaf «Lists::length<ProofDeserialize::Proof>» proofNodeEnum
-  concatClaims : ConcatLeaf «Lists::concat<&Lists::Node<[Field; 8]>>» u64ListNodeEnum
-  eg3Add : Eg3AddLeaf
-  extIsZero : ExtIsZeroLeaf
-  shardCount : ShardCountLeaf
-  batchBounds : BatchBoundsLeaf
-  rowBudget : RowBudgetLeaf
-  closurePairs : ClosurePairsLeaf
-  closureWidths : ClosureWidthsLeaf
-  messagesAcc : MessagesAccLeaf
-  batchFs : BatchFsLeaf
-  pinnedFs : PinnedFsLeaf
-  verifyShard : VerifyShardLeaf
 
 end Refine.StarkVerifier
