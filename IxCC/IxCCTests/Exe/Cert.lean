@@ -581,9 +581,11 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
   let vcShapeBn ← IxCC.Cli.main ["verify-exe", fibBnExe.toString, "--shape-only"]
   expectEq a vcShapeBn 3 "S7-5 anti-downgrade: verify-exe --shape-only refuses .replayOnly exe (exit 3)"
   match verifyExeBytesCertified .replayOnly fibCertBytes with
-  | .ok vc => expect a (vc.enforcedLevel == .grounded)
+  | .ok vc =>
+    expect a (vc.enforcedLevel == .grounded)
       s!"S7-5 anti-downgrade: verifyExeBytesCertified .replayOnly on .grounded must enforce .grounded (got {vc.enforcedLevel.render})"
-  | .error e => expect a false s!"S7-5 anti-downgrade: verifyExeBytesCertified .replayOnly on .grounded failed: {e.render}"
+  | .error e =>
+    expect a false s!"S7-5 anti-downgrade: verifyExeBytesCertified .replayOnly on .grounded failed: {e.render}"
   -- Forged Mode 0x01 byte [9] downgrade (.grounded 0x20 -> .shaped 0x10) refused by default verify-exe!
   let certPageEnd := X86.Exe.alignUp vgFib.verified.coreSize certPageSize
   let forgedDownBytes := fibCertBytes.set! (certPageEnd + 9) ((fibCertBytes.get! (certPageEnd + 9)) ^^^ 0x30)
