@@ -57,18 +57,31 @@ lake env lean --run Scripts/CheckFormalKeys.lean            # check (CI)
 profiles on the CPU (fixed tables and their preprocessed commitments, no
 proving).
 
+### Regenerating the pins
+
 The committed `tools/formal-aiur.keys` has no `shrinker` lines yet, and its
 `verifier` line (`4a8cc172…`) is not the artifact the current sources compile
 to (`c71394be…`), so every pinned-key `ix compress --stark-128[-zk]` and
-`ix verify` of an `IXSTARK6` proof is refused until the pins are regenerated.
-The update rebuilds the formal programs (a cold build of the recursive
-verifier, IxVM and aggregation artifacts) and is the maintainer's to start:
+`ix verify` of an `IXSTARK6` proof is refused until the pins are regenerated;
+the refusal names the missing configuration and this section. The update
+rebuilds the formal programs (a cold build of the IxVM, recursive verifier and
+aggregation artifacts, then the outer systems of the six shrinker profiles on
+the CPU) and is the maintainer's to start. Checklist:
 
-```sh
-lake env lean --run Scripts/CheckFormalKeys.lean --update   # rewrites every line, shrinker lines included
-git diff tools/formal-aiur.keys                               # review: verifier identity and six shrinker keys
-lake env lean --run Scripts/CheckFormalKeys.lean            # must then pass
-```
+1. Start from a clean checkout of the commit to pin (`git status` shows no
+   changes to `IxVM/`, `MultiStark/`, `Aiur/` or `crates/`).
+2. Run `lake env lean --run Scripts/CheckFormalKeys.lean --update`. It
+   rewrites every line of `tools/formal-aiur.keys`: the `parameters` line, the
+   `ixvm`, `verifier` and `aggregation` identities and keys, and one `shrinker`
+   line per `(mode, profile)`: `stark-128` and `stark-128-zk`, each `balanced`,
+   `fast` and `compact`, all `1 compiled-trace-v1`.
+3. Review `git diff tools/formal-aiur.keys`: six new `shrinker` lines, and a
+   changed identity or key only where a program changed on purpose.
+4. Run `lake env lean --run Scripts/CheckFormalKeys.lean` (the CI check); it
+   must pass.
+5. Commit `tools/formal-aiur.keys` alone, in a commit of its own.
+6. Check one pinned run: `ix verify` of an `IXSTARK6` proof made after the
+   update, without `--dev-keys`.
 
 ### What binds the outer key and the claim
 
@@ -102,10 +115,44 @@ produces after accepting the envelope (`OuterProofInputs`):
   admissibility checks, the fixed traces' shape and root, and the verifier's
   acceptance of the compact proof for that key and claim
   (`OuterCompact.outerVerify_compact_hypotheses`).
-- **Hiding proofs** are verified in Lean (`verifyCompactZkBytes`), but the
-  pinned CertiFRI has no bundled checker of hiding keys
-  (`zkKeyChecksSingleImported` is on `verified128/hiding2`), so their key
-  hypotheses are not checked and `ix verify` says so.
+- **What is proved:** the outer proof is verified natively, so CertiFRI's
+  random-oracle theorems apply to it directly. `OuterCompact.outerVerify_sound`
+  (`Ix/Cert/MultiStark/OuterSound.lean`) goes from "the Lean outer verifier
+  and the outer key check accepted" to the field-balance base statement of the
+  outer system (the recursive verifier's circuit) with the bound
+  `tightBound 1 N_T N SQ Q W`, for transparent proofs. What that says about
+  the inner aggregate proof is the in-circuit verification the outer circuit
+  performs, which only the recursive-composition heuristic covers
+  (`docs/recursion-soundness.md` on the recursion branch). For hiding proofs, `OuterCompact.outerVerify_zk_sound`
+  (`OuterZkSound.lean`) gives CertiFRI's hiding statement
+  (`OneShardStatementHoldsFieldPlainFixedBaseZk`) with its bound.
+- **Hiding proofs** are verified in Lean (`verifyCompactZkBytes`), and their
+  keys pass CertiFRI's `zkKeyChecksSingleImported` on the same fixed traces,
+  which recomputes their hiding root (`OuterCompact.outerZkKeyCheck`,
+  `outerVerify_zk_hypotheses`).
+
+### The hypotheses of an accepted shrunk proof
+
+`ix verify` accepts a shrunk proof (`IXSTARK6\0` v3, pinned keys, Lean mode)
+only when every row below passes; any check that fails or is not installed
+refuses the proof. "Pinned digest" rows rely on collision resistance of BLAKE3;
+"Lean" rows are recomputed in Lean; "Rust" rows are taken from the Rust
+shrinker.
+
+| Check | Where `ix verify` runs it | Kind | Transparent | Hiding |
+|---|---|---|---|---|
+| Outer package digest = `verifier` pin | `Ix/Cli/FormalAggregate.lean:447` → `crates/ffi/src/shrinker.rs:386` (`read_pinned_package`) | pinned digest | yes | yes |
+| Envelope header: mode, profile, hops, lowering, key policy, inner key and claim digests = the caller's | `crates/stark-shrinker/src/aiur_shrinker.rs:1789` (`check_header_against`) | Rust | yes | yes |
+| Derived `shrinker_vk_digest` = header's = `shrinker` pin | `crates/stark-shrinker/src/aiur_shrinker.rs:2232`, `:2263` | pinned digest | yes | yes |
+| Package → outer key (the Rust lowering) | `crates/stark-shrinker/src/aiur_shrinker.rs` (`OuterCircuit::build`) | Rust | yes | yes |
+| Rust verifier of the outer proof | `crates/stark-shrinker/src/aiur_shrinker.rs` (`verify_with_inputs`) | Rust (cross-check) | yes | yes |
+| Claim words 2–17 = words of BLAKE3(inner aggregate key) and BLAKE3(statement bytes), digests `ix verify` computes (`Ix/Cli/FormalAggregate.lean:427-428`) | `Ix/Cli/BatchVerifier.lean:210` (`OuterCompact.outerClaimOk`) | Lean | yes | yes |
+| Claim words 0–1 (`CALL` channel, entry index), depth word if any | committed to by the `shrinker_vk_digest` preimage | Rust, pinned digest | yes | yes |
+| Lean verifier of the compact proof: `verifyCompactSingleBytes` / `verifyCompactZkBytes` | `Ix/Cli/BatchVerifier.lean:216` (`OuterCompact.outerAccepts`) | Lean | yes | yes |
+| Fixed-table CONTENT of the outer system | `OuterProofInputs.fixed_bytes` | Rust | yes | yes |
+| Key checks and fixed-trace shape and root = the key's commitment: `keyChecksOneShardImported` / `zkKeyChecksSingleImported` (field balance, plain) | `Ix/Cli/BatchVerifier.lean:230` (`OuterCompact.outerKeyChecks`, cached) | Lean | yes | yes |
+| Soundness of the outer STARK: `OuterCompact.outerVerify_sound` (`tightBound 1 N_T N SQ Q W`), `OuterCompact.outerVerify_zk_sound` (CertiFRI's hiding bound, no tight form) | proved (`Ix/Cert/MultiStark/OuterSound.lean`, `OuterZkSound.lean`) | theorem | yes | yes |
+| The inner aggregate proof verifies (what the outer statement means for it) | in-circuit, in the recursive verifier the outer proof executes | heuristic (recursive composition, `docs/recursion-soundness.md`) | yes | yes |
 
 ### Development keys (`--dev-keys`)
 

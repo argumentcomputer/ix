@@ -13,7 +13,7 @@ assumption recursion rests on. The Lean statements are in `Ix/Cert/Aggr/Recursio
 
 **CertiFRI pin.** `lakefile.lean` requires `certifri` and `certifri-proofs` from the local URL
 `file:///home/sam/repos/CertiFRI.verified128` at commit
-`e397580b9db6043076d044a723b8d91466ce8049` (`e397580`). That URL is for development only: once the
+`23b90ca9218afb46d674bea5ec8846307b77cf7c` (`23b90ca`). That URL is for development only: once the
 commit is pushed, both requires must return to `https://github.com/argumentcomputer/CertiFRI` at the same
 commit (and `lake update certifri certifri-proofs` rerun, for the root and `IxCCAiur` manifests).
 
@@ -30,7 +30,7 @@ the root statement assembled from them by the 19 aggregation shapes holds.
 
 | | Claim | Status |
 |---|---|---|
-| C1 | Acceptance of the root proof implies, in the random-oracle model, a valid witness (trace) for the aggregation key, read off the oracle log by a straight-line extractor | Soundness (a witness exists) is proved at the pinned CertiFRI commit (`Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_keyed_field`). Knowledge soundness with a straight-line extractor and base-field tables is proved at the pinned commit `e397580`: for the aggregation key, generated first, by `verifyBytesPinned_knowledgeField_v6_569_keyed_checked_unique_plain_field_base`; for the IxVM key, generated second, by `verifyBytesPinned_knowledgeField_v6_569_twoKey_checked_unique_plain_field_base` (`Ix.Cert.Aggr.RecursionPinned.vmKeyedBound_v6_569`). |
+| C1 | Acceptance of the root proof implies, in the random-oracle model, a valid witness (trace) for the aggregation key, read off the oracle log by a straight-line extractor | Soundness (a witness exists) is proved at the pinned CertiFRI commit (`Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_keyed_field`). Knowledge soundness with a straight-line extractor and base-field tables is proved at the pinned commit `23b90ca`: for the aggregation key, generated first, by `verifyBytesPinned_knowledgeField_v6_569_keyed_checked_unique_plain_field_base`; for the IxVM key, generated second, by `verifyBytesPinned_knowledgeField_v6_569_twoKey_checked_unique_plain_field_base` (`Ix.Cert.Aggr.RecursionPinned.vmKeyedBound_v6_569`). |
 | C2 | A valid witness is an observed execution of `ix_aggr` | Proved from the lowered-system hypotheses (`Ix.Cert.Aggr.aggregated_root_sound_of_certifri`). |
 | C3 | That execution is a tree of the 19 shapes, with the child proofs each node verified (`AcceptedAggrTree`) | Not proved. `AcceptedAggrTree` is supplied by the caller in every `aggregated_root_*` theorem. |
 | C4 | Each in-circuit verification is a run of the Lean verifier on the child's bytes, with the circuit's BLAKE3 evaluations as answers, up to a BLAKE3 collision among the run's own inputs | Proved from `RecursionExecutionRefines` (`recursion_obs_refines_verifyBatch`); deriving that witness from the circuit (`RecursionSourceSound`) is not proved. |
@@ -245,7 +245,7 @@ keys (`twoKeySetup_keyed`, from `rootIs_keygenRoot` and `FixedKeygenEq.fixedRoot
 `verifyBatchBytes vkA claims proof` accepts only what `(aiurProfile kA).verifyBytesPinnedOf
 keyedDigest (encodeKey kA)` accepts, because the byte-level verifier reads key bytes only through
 `decodeKey` (`verifyBytesPinnedOf_congr_key`). The key decoder is canonical
-(`Ix.Cert.Aggr.KeyCanonical.encodeKey_of_decodeKey`: `decodeKey b = some k → encodeKey k = b`):
+(`CertiFri.P3.Wire.encodeKey_of_decodeKey`, CertiFRI's `P3/KeyCanonical.lean`: `decodeKey b = some k → encodeKey k = b`):
 integers are fixed-width, field elements are read only below the order, flags, tags and header
 constants are checked, a node constant has one tag for each range, every count is the length of
 what follows it, and `run` rejects trailing bytes. So `encodeKey kA = vkA` byte for byte, and
@@ -392,8 +392,10 @@ has no depth restriction of its own; the cost of each level is in its `κ k`.
 | `ChildSoundAfter … Class (VmChildHolds …) κ` | The recursive-composition assumption (heuristic, §3a) |
 | `Class A adv root`, `∀ k, (adv k).QueryBound Q` | Adversary class |
 
-Bits. The root term at the pin is CertiFRI's non-tight keyed bound (`c = S + 11`); no tight
-two-key base-field knowledge theorem exists at `e397580`. With the conditions of §6a on `S`, it is
+Bits. The root term at the pin is CertiFRI's non-tight keyed bound (`c = S + 11`); the pin `23b90ca` has
+tight base-field knowledge forms (`…_keyed_checked_unique_plain_field_base_tight` and the
+simultaneous `…_sim_twoKey_…_tight`), stated for adversaries with a transcript-load bound; using them
+for the root term needs that load bound in the adversary class and is not done yet. With the conditions of §6a on `S`, it is
 about `10 Q / 2^128`, so `128 - 3.32 - log2 Q` bits: 64.68 at `Q = 2^60`, 54.68 at `Q = 2^70`,
 44.68 at `Q = 2^80` (proved). Under the heuristic, if the BLAKE3 Fiat–Shamir soundness error of
 one IxVM child proof matched CertiFRI's random-oracle figure for the IxVM key (about `5 Q / 2^128`),
@@ -473,7 +475,9 @@ queries, not over proofs.
   verification has been made, so those queries are among the `Q`.
 * `knowledgeSound_of_sim`: the simultaneous form implies the per-output form at `κ (Q + N)`.
 
-CertiFRI proves only the per-output form at the pinned commit `e397580`. The simultaneous keyed statement it needs is the
+CertiFRI proves the simultaneous form at the pinned commit `23b90ca`
+(`CertiFri.P3.VerifyBytesPinnedExtractSim`, `SetupKeyedSim`); the headline of §6c does not use it, since
+its root is a single proof. The simultaneous keyed statement is the
 event `∃ att, att.1 = generated key ∧ Outcome (verifyM att) l true l ∧ ¬ ExtractedFieldPlainBaseValidBytes … l att.1 att.2`
 over `keyedAdversary k₀ sys T adv`. That needs an all-transcripts GoodLog statement at the ideal
 level, which is a new proof, not a re-instantiation of the single-attempt hybrids.

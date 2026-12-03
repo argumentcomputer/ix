@@ -148,11 +148,11 @@ end LeafStatement
 
 /-! ## The key decoder is canonical -/
 
-/-- info: 'Ix.Cert.Aggr.KeyCanonical.encodeKey_of_decodeKey' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.KeyCanonical.encodeKey_of_decodeKey
-/-- info: 'Ix.Cert.Aggr.KeyCanonical.decodeKey_injective' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.KeyCanonical.decodeKey_injective
-/-- info: 'Ix.Cert.Aggr.KeyCanonical.vk_eq_encodeKey_keyWith' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'CertiFri.P3.Wire.encodeKey_of_decodeKey' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms CertiFri.P3.Wire.encodeKey_of_decodeKey
+/-- info: 'CertiFri.P3.Wire.decodeKey_injective' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms CertiFri.P3.Wire.decodeKey_injective
+/-- info: 'Ix.Cert.Aggr.KeyCanonical.vk_eq_encodeKey_keyWith' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.KeyCanonical.vk_eq_encodeKey_keyWith
 
 /-! ## The IxVM consumer statement at every leaf -/

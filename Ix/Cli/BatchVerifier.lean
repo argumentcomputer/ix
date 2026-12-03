@@ -184,19 +184,21 @@ def outerLeanNotice : String :=
   its bundled key checker the outer key and fixed traces the Rust shrinker derived from the \
   pinned package"
 
-/-- What `ix verify` prints after the Lean verifier accepted a hiding outer proof. -/
+/-- What `ix verify` prints after the Lean verifier and the Lean key check accepted a hiding outer
+proof that the Rust verifier accepted first. -/
 def outerZkNotice : String :=
-  "  note: CertiFRI's Lean verifier `verifyCompactZkBytes` accepted the outer proof; the pinned \
-  CertiFRI has no bundled checker of hiding keys, so the outer key's hypotheses are unchecked"
+  "  note: CertiFRI's Lean verifier `verifyCompactZkBytes` accepted the outer proof, and its \
+  bundled checker of hiding keys the outer key and fixed traces the Rust shrinker derived from the \
+  pinned package"
 
 /-- The version the cache of passed outer key checks records, as `fixedCheckVersion` does for
 batch keys. -/
-def outerKeyCheckVersion : String := "outer-key-checks/1"
+def outerKeyCheckVersion : String := "outer-key-checks/2"
 
 /-- **Decide acceptance of an outer proof** in `Mode.lean`, after the Rust verifier accepted it:
 the outer claim must carry the inner key and statement digests `ix verify` computed
 (`innerVk`, `stmt`), the Lean outer verifier must accept the inputs the Rust verifier read, and for
-a transparent proof the outer key must pass the Lean key check on the outer fixed traces
+the outer key must pass the Lean key check on the outer fixed traces, hiding or not
 (recorded under `~/.ix/cache/outer-key-checks/<key>/<fixed traces>` by BLAKE3 digest, not
 rerun). A check that fails or cannot run throws, naming `label`. -/
 def checkOuter (label : String) (zk : Bool) (profile : String)
@@ -215,7 +217,6 @@ def checkOuter (label : String) (zk : Bool) (profile : String)
   unless ok do
     throw (IO.userError s!"{label}: verifier disagreement: the Lean outer verifier rejects the \
       proof, which the Rust verifier accepts")
-  if zk then return
   let some keyCheck ← outerKeyCheckerRef.get
     | throw (IO.userError s!"{label}: this program has no Lean outer key check; \
         pass --{rustFlag} to verify with the Rust verifier alone")

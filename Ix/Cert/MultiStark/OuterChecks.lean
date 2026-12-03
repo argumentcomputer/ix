@@ -5,12 +5,16 @@ import CertiFriProofs.P3.KeyChecks
 
 `OuterCompact.outerVerify_hypotheses` reduces acceptance by `ix verify` to CertiFRI's bundled
 checker returning `true`; this file unfolds the checker into the hypotheses on the key, its
-system and the profile that CertiFRI's compact single-proof theorems take
-(`verifyCompactSingleBytes_soundness_ep1{Balanced,Fast,UltraZk}_keyed_plain_field_base` and
-their imported readings): the key's wire and key checks, a system without stage-1 pinning,
+system and the profile that CertiFRI's compact single-proof theorems take (those of
+`verifyCompactSingleBytes_soundness_ep1{Balanced,Fast,UltraZk}_keyed_plain_field_base`): the
+key's wire and key checks, a system without stage-1 pinning,
 admissibility, the numeric check at the preset's list bound, plain constraints, one shard, the
 preset's FRI parameters, and either no fixed traces or fixed traces of the right shape whose root
 is the key's commitment.
+
+These are hypotheses, not a soundness statement: the pinned CertiFRI has no compact single-proof
+theorem for an imported key with balance in the field and these checks as its only key hypotheses,
+so no theorem here concludes a statement about the outer proof.
 
 What is computed in Lean and what is taken from Rust:
 
@@ -27,6 +31,8 @@ How the Rust inputs are bound to the deployment (`docs/aiur-stark-shrinker-migra
 outer package's BLAKE3 digest equals the `verifier` pin of `tools/formal-aiur.keys`, and the
 shrinker key digest derived from it equals the envelope's and the `shrinker` pin; both are
 equalities of pinned digests (collision resistance of BLAKE3), not recomputations in Lean. -/
+
+set_option autoImplicit false
 
 namespace Ix.Cert.MultiStark.OuterCompact
 
