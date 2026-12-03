@@ -2244,3 +2244,232 @@ fn visible_devices_follow_the_cuda_runtime() {
   assert_eq!(visible_devices("GPU-8f2a,1", 2), 2);
   assert_eq!(visible_devices("0,1,2", 1), 1);
 }
+
+fn eleven_lookup_fixture() -> (CheckedProgram, TraceArtifact) {
+  let mut code: Vec<Json> = (1..=10)
+    .map(|i| json!({"op":"call","function":1,"args":[0],"dest":[i]}))
+    .collect();
+  code.push(json!({"op":"ret","value":[10]}));
+  let program: Program = serde_json::from_value(json!({
+    "version": 1,
+    "modulus": Val::ORDER_U64,
+    "enums": [],
+    "functions": [
+      {
+        "name": "root",
+        "params": [f()],
+        "result": f(),
+        "registers": 11,
+        "code": code
+      },
+      {
+        "name": "leaf",
+        "params": [f()],
+        "result": f(),
+        "registers": 2,
+        "code": [
+          {"op": "call", "function": 2, "args": [0], "dest": [1]},
+          {"op": "ret", "value": [1]}
+        ]
+      }
+    ],
+    "maps": [
+      {"name": "square", "params": [f()], "result": f(), "input": 0, "output": 1}
+    ],
+    "tables": [
+      {"name": "xs", "type": {"kind": "tuple", "items": [f()]}, "rows": [[2], [3], [4]]},
+      {"name": "ys", "type": f(), "rows": [[4], [9], [16]]}
+    ],
+    "entries": [
+      {"name": "root", "function": 0, "inputs": [f()], "output": f()}
+    ]
+  }))
+  .unwrap();
+  let steps: Vec<Json> = (1..=10)
+    .map(|i| step(json!({"op":"call","name":"leaf","args":[v(0)],"dest":[i]})))
+    .collect();
+  let sends: Vec<Json> = (1..=10)
+    .map(|i| json!({"channel":"leaf","args":[v(0)],"result":[i],"enable":k(1)}))
+    .collect();
+  let artifact = raw_artifact(json!({
+    "version": 1,
+    "modulus": Val::ORDER_U64,
+    "functions": [
+      {
+        "name": "root",
+        "chip": "root",
+        "witnesses": 11,
+        "inputs": [0],
+        "output": [10],
+        "steps": steps,
+        "writes": writes(11)
+      },
+      {
+        "name": "leaf",
+        "chip": "leaf",
+        "witnesses": 2,
+        "inputs": [0],
+        "output": [1],
+        "steps": [
+          step(json!({"op":"call","name":"square","args":[v(0)],"dest":[1]}))
+        ],
+        "writes": writes(2)
+      }
+    ],
+    "chips": [
+      {
+        "name": "root",
+        "width": 11,
+        "inputs": [0],
+        "output": [v(10)],
+        "constraints": [],
+        "sends": sends,
+        "memory": []
+      },
+      {
+        "name": "leaf",
+        "width": 2,
+        "inputs": [0],
+        "output": [v(1)],
+        "constraints": [],
+        "memory": [],
+        "sends": [
+          {"channel": "square", "args": [v(0)], "result": [1], "enable": k(1)}
+        ]
+      }
+    ]
+  }));
+  (program.check().unwrap(), artifact)
+}
+
+#[test]
+fn fri_aware_policy_roundtrips_through_verification_planning_and_compact_fri_backends()
+ {
+  use multi_stark::batch::Retention;
+  let (program, artifact) = eleven_lookup_fixture();
+  let plan = TracePlan::new(&program, activate(artifact)).unwrap();
+  let params = Parameters {
+    log_blowup: 2,
+    num_queries: 135,
+    commit_proof_of_work_bits: 0,
+    query_proof_of_work_bits: 0,
+  };
+  let fft_verifier = Backend::for_batch_verification(&plan, params).unwrap();
+  assert_eq!(
+    fft_verifier.lookup_group_policy(),
+    LookupGroupPolicy::FftDominance
+  );
+  let fri_verifier = Backend::for_batch_verification_with_lookup_group_policy(
+    &plan,
+    params,
+    LookupGroupPolicy::FriAware,
+  )
+  .unwrap();
+  assert_eq!(fri_verifier.lookup_group_policy(), LookupGroupPolicy::FriAware);
+
+  // Circuit 0 ("root") has 11 linear lookups: FftDominance keeps (g=2, q=2, s2=18)
+  // while FriAware packs to (g=4, q=4, s2=9).
+  let root_shape = |b: &Backend<'_, '_>| {
+    let c = &b.system().circuits[0];
+    (c.lookup_group_size, c.quotient_degree(), c.stage_2_width)
+  };
+  assert_eq!(root_shape(&fft_verifier), (2, 2, 18));
+  assert_eq!(root_shape(&fri_verifier), (4, 4, 9));
+
+  // Planning and statistics backends match FriAware retuning exactly.
+  let fri_stats = Backend::for_statistics_with_lookup_group_policy(
+    &plan,
+    params,
+    LookupGroupPolicy::FriAware,
+  )
+  .unwrap();
+  let fri_plan = Backend::for_planning_with_lookup_group_policy(
+    &plan,
+    params,
+    None,
+    LookupGroupPolicy::FriAware,
+  )
+  .unwrap();
+  assert_eq!(fri_stats.lookup_group_policy(), LookupGroupPolicy::FriAware);
+  assert_eq!(fri_plan.lookup_group_policy(), LookupGroupPolicy::FriAware);
+  assert_eq!(root_shape(&fri_stats), (4, 4, 9));
+  assert_eq!(root_shape(&fri_plan), (4, 4, 9));
+
+  // Direct batch, on-device, and derived prover backends produce bit-exact VKs.
+  let fri_batch = Backend::for_batch_with_lookup_group_policy(
+    &plan,
+    params,
+    LookupGroupPolicy::FriAware,
+  )
+  .unwrap();
+  let fri_device = Backend::for_batch_on_device_with_lookup_group_policy(
+    &plan,
+    params,
+    None,
+    LookupGroupPolicy::FriAware,
+  )
+  .unwrap();
+  let fri_derived = fri_verifier.to_prover_on_device(None).unwrap();
+  assert_eq!(fri_derived.lookup_group_policy(), LookupGroupPolicy::FriAware);
+  let fri_vk_bytes = fri_verifier.verifying_key_bytes().unwrap();
+  assert_eq!(fri_batch.verifying_key_bytes().unwrap(), fri_vk_bytes);
+  assert_eq!(fri_device.verifying_key_bytes().unwrap(), fri_vk_bytes);
+  assert_eq!(fri_derived.verifying_key_bytes().unwrap(), fri_vk_bytes);
+  assert_ne!(fft_verifier.verifying_key_bytes().unwrap(), fri_vk_bytes);
+
+  // Full FriAware prove + verify roundtrip, and cross-policy rejection.
+  let record = program.execute("root", vec![3]).unwrap();
+  assert_eq!(record.output, vec![9]);
+  let witness = fri_derived.generate(&record, "root", &[3]).unwrap();
+  let proof = fri_derived
+    .prove_batch("root", &[3], &[9], witness, 4, Retention::Retain)
+    .unwrap();
+  fri_verifier.verify_batch("root", &[3], &[9], &proof).unwrap();
+  let fri_vk = VerifyingKey::from_bytes(&fri_vk_bytes).unwrap();
+  let claim = fri_verifier.claim("root", &[3], &[9]).unwrap();
+  fri_vk.verify(&[claim], &proof).unwrap();
+  assert!(fft_verifier.verify_batch("root", &[3], &[9], &proof).is_err());
+
+  // Compact 8-ary FRI shape parity under FriAware.
+  let wide = stark_key::security::ShapeLimits {
+    max_log_arity: 3,
+    max_log_final_poly_len: 8,
+  };
+  let compact_fri = FriParameters { max_log_arity: 3, ..params.fri() };
+  let compact_verifier = Backend::for_batch_verification_with_fri_and_policy(
+    &plan,
+    params.commitment(),
+    compact_fri,
+    wide,
+    LookupGroupPolicy::FriAware,
+  )
+  .unwrap();
+  let compact_device = Backend::for_batch_on_device_with_fri_and_policy(
+    &plan,
+    params.commitment(),
+    compact_fri,
+    wide,
+    None,
+    LookupGroupPolicy::FriAware,
+  )
+  .unwrap();
+  let compact_derived = fri_verifier
+    .to_prover_on_device_with_fri(compact_fri, Some(wide), None)
+    .unwrap();
+  let compact_vk_bytes = compact_verifier.verifying_key_bytes().unwrap();
+  assert_eq!(
+    fri_verifier.verifying_key_bytes_with_fri(compact_fri, wide).unwrap(),
+    compact_vk_bytes
+  );
+  assert_eq!(compact_device.verifying_key_bytes().unwrap(), compact_vk_bytes);
+  assert_eq!(compact_derived.verifying_key_bytes().unwrap(), compact_vk_bytes);
+  let compact_witness = compact_derived.generate(&record, "root", &[3]).unwrap();
+  let compact_proof = compact_derived
+    .prove_batch("root", &[3], &[9], compact_witness, 4, Retention::Retain)
+    .unwrap();
+  compact_verifier.verify_batch("root", &[3], &[9], &compact_proof).unwrap();
+  let compact_vk =
+    VerifyingKey::from_bytes_with_shape(&compact_vk_bytes, wide).unwrap();
+  let compact_claim = compact_verifier.claim("root", &[3], &[9]).unwrap();
+  compact_vk.verify(&[compact_claim], &compact_proof).unwrap();
+}

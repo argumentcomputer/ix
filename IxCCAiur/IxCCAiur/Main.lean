@@ -49,6 +49,7 @@ structure Options where
   groupPlan : Option String := none
   schedule : Option String := none
   noInline : Bool := false
+  inlineMaxNodes : Option Nat := none
   frontNoInline : Option Bool := none
   pairTable : Bool := false
   stats : Bool := false
@@ -102,7 +103,7 @@ def usage : String :=
 [--auto-vectorize] [--vec-slot-mode pinned|streamed-zeros|streamed] [--vec-max-width N] [--vec-max-lanes N] [--vec-max-total-width N] [--vec-max-slots N] [--vec-min-rows N] [--vec-ungroup-narrow] [--vec-profile FILE] [--vectorize-plan FILE] [--vec-out FILE] \
 [--entry-name NAME] [--assert-ok] [--emulate-goldilocks] [--link-blake3] [--witness-io] \
 [--max-ixe-bytes N] [--max-back-work N] [--anf-inline-size N] [--anf-inline-rounds N] [--anf-max-specs N] \
-[--no-fuel-erase] [--fuel-erase-min N] [--no-dead-field-erase] [--no-const-fold] [--no-embedded-meta] [--no-inline] [--front-noinline] [--no-front-noinline] [--pair-table] [--stats] \
+[--no-fuel-erase] [--fuel-erase-min N] [--no-dead-field-erase] [--no-const-fold] [--no-embedded-meta] [--no-inline] [--inline-max-nodes N] [--front-noinline] [--no-front-noinline] [--pair-table] [--stats] \
 [--certified-compile] [--certified-build] [--certified-link] [--certified-word-prims] [--no-certified-word-prims] [--params-entry] [--max-degree N] [--drop-intrinsics PREFIX,PREFIX,...]"
 
 def parseVecSlotMode? : String → Option Aiur.Optimized.Vectorize.VectorizeSlotMode
@@ -181,6 +182,10 @@ def parse : List String → Options → Except String Options
   | "--group-plan" :: path :: rest, o => parse rest { o with groupPlan := some path }
   | "--schedule" :: path :: rest, o => parse rest { o with schedule := some path }
   | "--no-inline" :: rest, o => parse rest { o with noInline := true }
+  | "--inline-max-nodes" :: nStr :: rest, o =>
+    match nStr.toNat? with
+    | some n => parse rest { o with inlineMaxNodes := some n }
+    | none => .error s!"invalid --inline-max-nodes '{nStr}' (expected natural number)"
   | "--front-noinline" :: rest, o => parse rest { o with frontNoInline := some true }
   | "--no-front-noinline" :: rest, o => parse rest { o with frontNoInline := some false }
   | "--pair-table" :: rest, o => parse rest { o with pairTable := true }
@@ -468,6 +473,7 @@ def runTypedWide (o : Options) (front : Driver.Front) (baseSched : Schedule.Circ
   let sched : Schedule.CircuitSchedule := {
     baseSched with
     autoInline := if o.noInline then false else baseSched.autoInline
+    inlineMaxNodes := o.inlineMaxNodes.getD baseSched.inlineMaxNodes
     rangeCheck := if o.pairTable then .pairTable else baseSched.rangeCheck
   }
   let start ← IO.monoMsNow
@@ -620,6 +626,7 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
   let sched : Schedule.CircuitSchedule := {
     baseSched with
     autoInline := if o.noInline then false else baseSched.autoInline
+    inlineMaxNodes := o.inlineMaxNodes.getD baseSched.inlineMaxNodes
     rangeCheck := if o.pairTable then .pairTable else baseSched.rangeCheck
   }
   let start ← IO.monoMsNow
@@ -657,6 +664,11 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
   if o.constFold || o.certifiedBuild then
     IO.println s!"const-fold: enabled={o.constFold}, changedFns={linked.constFoldChangedFns.length} ({linked.constFoldChangedFns.take 12})"
   let nonInlCount := (linked.lowered.program.functions.filter (!·.isInline)).length
+  let preFns := (linked.loweredPreFuse?.getD linked.lowered).program.functions
+  let preJp := preFns.filter fun f => f.name.startsWith "j"
+  let preJpInl := (preJp.filter (·.isInline)).length
+  let postJpNonInl := (linked.lowered.program.functions.filter fun f =>
+    f.name.startsWith "j" && !f.isInline).length
   let peLabel := if o.partialEval then (if o.partialEvalTargeted then "targeted" else "true") else "false"
   IO.println s!"lowered (typed, field {o.field.label}, inline-fuse {o.inlineFuse}, \
     partial-eval {peLabel}, field-lower {o.fieldLower}, guesses {o.enableGuesses}, \
@@ -665,6 +677,8 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
     fir-shapes {linked.shapeAccepted}, ret {reprStr linked.exportRep}): \
     {linked.lowered.program.functions.length} functions ({nonInlCount} non-inline), \
     entry {linked.entry} ({(← IO.monoMsNow) - start} ms)"
+  IO.println s!"jp-inline: preFuse j*={preJp.length} (inline={preJpInl}, non-inline={preJp.length - preJpInl}), \
+    postFuse non-inline j*={postJpNonInl}, inlineMaxNodes={sched.inlineMaxNodes}"
   let world := Driver.typedWorldReport linked
   IO.println s!"world: tables {world.tables}, library {world.library}, functions {world.functions}, \
     refuses changed bodies and a changed table {world.refuses}"

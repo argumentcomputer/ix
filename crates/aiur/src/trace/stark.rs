@@ -209,6 +209,7 @@ pub struct Backend<'p, 'a, B: WitnessField = PrimeField> {
   placements: Vec<grouping::Placement>,
   parameters: Parameters,
   fri_parameters: FriParameters,
+  lookup_group_policy: LookupGroupPolicy,
   segmented_memory: bool,
   gpu_lookup_only: bool,
   committed: bool,
@@ -444,6 +445,24 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     Self::for_batch_with_rom_layout(plan, parameters, RomLayout::Vectorized)
   }
 
+  /// Like [`Self::for_batch`], with an explicit [`LookupGroupPolicy`].
+  /// Changing the policy changes circuit lookup grouping and thus verifying keys.
+  pub fn for_batch_with_lookup_group_policy(
+    plan: impl Into<Shared<'p, TracePlan<'a, B>>>,
+    parameters: Parameters,
+    lookup_group_policy: LookupGroupPolicy,
+  ) -> Result<Self, String> {
+    Self::build_with_policy(
+      plan,
+      parameters,
+      true,
+      RomLayout::Vectorized,
+      None,
+      true,
+      lookup_group_policy,
+    )
+  }
+
   pub fn for_batch_with_rom_layout(
     plan: impl Into<Shared<'p, TracePlan<'a, B>>>,
     parameters: Parameters,
@@ -466,6 +485,27 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     )
   }
 
+  /// Like [`Self::for_batch_verification`], with an explicit
+  /// [`LookupGroupPolicy`]. Changing the policy changes circuit lookup grouping
+  /// and thus verifying keys.
+  pub fn for_batch_verification_with_lookup_group_policy(
+    plan: impl Into<Shared<'p, TracePlan<'a, B>>>,
+    parameters: Parameters,
+    lookup_group_policy: LookupGroupPolicy,
+  ) -> Result<Self, String> {
+    Self::assemble_with_policy(
+      plan,
+      parameters,
+      true,
+      RomLayout::Vectorized,
+      None,
+      false,
+      true,
+      true,
+      lookup_group_policy,
+    )
+  }
+
   pub fn for_batch_verification_with_rom_layout(
     plan: impl Into<Shared<'p, TracePlan<'a, B>>>,
     parameters: Parameters,
@@ -483,6 +523,24 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     fri: FriParameters,
     shape: stark_key::security::ShapeLimits,
   ) -> Result<Self, String> {
+    Self::for_batch_verification_with_fri_and_policy(
+      plan,
+      commitment,
+      fri,
+      shape,
+      LookupGroupPolicy::FftDominance,
+    )
+  }
+
+  /// Like [`Self::for_batch_verification_with_fri`], with an explicit
+  /// [`LookupGroupPolicy`].
+  pub fn for_batch_verification_with_fri_and_policy(
+    plan: impl Into<Shared<'p, TracePlan<'a, B>>>,
+    commitment: CommitmentParameters,
+    fri: FriParameters,
+    shape: stark_key::security::ShapeLimits,
+    lookup_group_policy: LookupGroupPolicy,
+  ) -> Result<Self, String> {
     Self::assemble_with_fri(
       plan,
       commitment,
@@ -493,7 +551,7 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       false,
       Some(shape),
       true,
-      LookupGroupPolicy::FftDominance,
+      lookup_group_policy,
     )
   }
 
@@ -539,8 +597,23 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     parameters: Parameters,
     device: Option<i32>,
   ) -> Result<Self, String> {
+    Self::for_planning_with_lookup_group_policy(
+      plan,
+      parameters,
+      device,
+      LookupGroupPolicy::FftDominance,
+    )
+  }
+
+  /// Like [`Self::for_planning`], with an explicit [`LookupGroupPolicy`].
+  pub fn for_planning_with_lookup_group_policy(
+    plan: impl Into<Shared<'p, TracePlan<'a, B>>>,
+    parameters: Parameters,
+    device: Option<i32>,
+    lookup_group_policy: LookupGroupPolicy,
+  ) -> Result<Self, String> {
     let gpu_lookup_only = device_lookups()?;
-    Self::assemble(
+    Self::assemble_with_policy(
       plan,
       parameters,
       true,
@@ -549,6 +622,7 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       gpu_lookup_only,
       true,
       false,
+      lookup_group_policy,
     )
   }
 
@@ -612,8 +686,8 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
 
   /// Like [`Self::to_prover_on_device`], overriding only the FRI parameters
   /// while preserving `self.parameters.commitment()` (`log_blowup` and
-  /// `cap_height`), compiled circuits, lookup grouping under
-  /// [`LookupGroupPolicy::FftDominance`], `vk_digest`, and preprocessed table
+  /// `cap_height`), compiled circuits, retuned lookup grouping
+  /// (`self.lookup_group_policy()`), `vk_digest`, and preprocessed table
   /// commitments. When `shape` is `Some(_)`, enforces
   /// [`stark_key::security::check_with_shape`].
   pub fn to_prover_on_device_with_fri(
@@ -719,6 +793,7 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       placements: self.placements.clone(),
       parameters,
       fri_parameters: fri,
+      lookup_group_policy: self.lookup_group_policy,
       segmented_memory: self.segmented_memory,
       gpu_lookup_only,
       committed: true,
@@ -753,6 +828,26 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     shape: stark_key::security::ShapeLimits,
     device: Option<i32>,
   ) -> Result<Self, String> {
+    Self::for_batch_on_device_with_fri_and_policy(
+      plan,
+      commitment,
+      fri,
+      shape,
+      device,
+      LookupGroupPolicy::FftDominance,
+    )
+  }
+
+  /// Like [`Self::for_batch_on_device_with_fri`], with an explicit
+  /// [`LookupGroupPolicy`].
+  pub fn for_batch_on_device_with_fri_and_policy(
+    plan: impl Into<Shared<'p, TracePlan<'a, B>>>,
+    commitment: CommitmentParameters,
+    fri: FriParameters,
+    shape: stark_key::security::ShapeLimits,
+    device: Option<i32>,
+    lookup_group_policy: LookupGroupPolicy,
+  ) -> Result<Self, String> {
     Self::build_with_fri(
       plan,
       commitment,
@@ -761,7 +856,7 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       RomLayout::Vectorized,
       device,
       Some(shape),
-      LookupGroupPolicy::FftDominance,
+      lookup_group_policy,
     )
   }
 
@@ -1124,6 +1219,7 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       placements,
       parameters,
       fri_parameters: fri,
+      lookup_group_policy,
       segmented_memory,
       gpu_lookup_only,
       committed: commit,
@@ -1246,6 +1342,10 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
 
   pub const fn rom_layout(&self) -> RomLayout {
     self.rom.layout
+  }
+
+  pub const fn lookup_group_policy(&self) -> LookupGroupPolicy {
+    self.lookup_group_policy
   }
 
   pub fn statistics(&self) -> Vec<CircuitStatistics> {
