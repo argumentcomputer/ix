@@ -635,11 +635,11 @@ pub(super) fn verify_with_htensor_cap(
 /// `AIUR_HOST_TRACE_CACHE_BYTES` (`0` disables).
 const DEFAULT_HOST_TRACE_CACHE_CAP_BYTES: u64 = 24 << 30;
 
-/// Default VRAM safety cushion (12 GiB) preserved above each shard's estimated
+/// Default VRAM safety cushion (5 GiB) preserved above each shard's estimated
 /// Stage-1 commit and Round-2 proving peak when retaining evictable 1× device
 /// traces across the barrier. Override with
 /// `MULTI_STARK_STAGE1_RETAIN_1X_RESERVE_BYTES`.
-const DEFAULT_RETAIN_1X_RESERVE_BYTES: usize = 12 << 30;
+const DEFAULT_RETAIN_1X_RESERVE_BYTES: usize = 5 << 30;
 
 /// Strategy for retaining Round-1 1× device traces across the challenge barrier
 /// for unretained shards (`MULTI_STARK_STAGE1_RETAIN_1X_MODE`).

@@ -2244,6 +2244,7 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       let _ = record;
       None
     };
+    let sharded_record = record.host_population.sharded();
     let blowup = 1u128 << self.parameters.log_blowup;
     let shard_vram: Vec<batch::ShardVramProfile> = terms
       .shards
@@ -2254,6 +2255,10 @@ impl<B: WitnessField> Backend<'_, '_, B> {
           .as_ref()
           .and_then(|v| v.get(s).copied())
           .unwrap_or(0);
+        // Non-sharded `DeviceRecord` allocations are already resident before
+        // Round 1 queries `idle_free`, and sharded records are released before
+        // quotient/FRI proving (`gpu::release_enabled()`).
+        let dynamic_rec = if sharded_record { u128::from(rec) } else { 0 };
         let main_cells: u128 = shard.main.iter().map(|&(_, c)| c).sum();
         let lookup_main_cells: u128 = shard
           .main
@@ -2273,15 +2278,13 @@ impl<B: WitnessField> Backend<'_, '_, B> {
           main_cells * 8 * blowup + lookup_main_cells * 8 + tallest_lde * 64;
         let s1_commit_bytes = main_cells * 8 * (blowup + 1)
           + tallest_lde * 96
-          + u128::from(rec)
+          + dynamic_rec
           + (2u128 << 30);
         let stage2_peak = shard.population * 8 * blowup
           + lookup_main_cells * 8
           + tallest_lde * 160;
-        let quotient_fri_peak = shard.committed * 8 * blowup
-          + tallest_lde * 440
-          + u128::from(rec)
-          + (2u128 << 30);
+        let quotient_fri_peak =
+          shard.committed * 8 * blowup + tallest_lde * 440 + (2u128 << 30);
         let prove_total = stage2_peak.max(quotient_fri_peak);
         let prove_extra_bytes = prove_total.saturating_sub(s1_resident_bytes);
         batch::ShardVramProfile {
@@ -2325,9 +2328,11 @@ impl<B: WitnessField> Backend<'_, '_, B> {
         #[cfg(feature = "cuda")]
         {
           let budget = gpu::memory_budget(self.device)?;
-          u128::from(budget)
-            .saturating_sub(fixed_vram)
-            .saturating_sub(12u128 << 30)
+          // Keep full 4× Stage-1 co-residency strictly conservative (74% of
+          // device budget minus fixed tables) so extra retained full shards
+          // never inflate peak VRAM on 2.0B proofs, preserving headroom for
+          // evictable 1× device trace retention.
+          (u128::from(budget) * 74 / 100).saturating_sub(fixed_vram)
         }
         #[cfg(not(feature = "cuda"))]
         {
