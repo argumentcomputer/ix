@@ -765,9 +765,9 @@ and `Except` support in IxCC first.
 | `aggr_load_sys` + `aggr_verify_child` (`Aggregation.lean:683`, `:700`) | `RecursionEntryPure.aggrVerifyChildBytes` | Bridged: the recursion entry at the pinned key digest (`aggrVerifyChildBytes_eq_entry`), giving `verifyBatchBytesPinned` (`verifyBatchBytesPinned_of_aggrChild`) | — |
 | The 19 shapes (`Aggregation.lean`) | name for name in `AggregatePure` | Mirrored | — |
 
-No accepting run of the mirror at `enforceFloor = 1` exists as a fixture (the CompressWrapPure
-fixtures are private and use floor 0); `recursionEntry_iff_root` transfers non-vacuity from
-`verifyRootBytesWithFloor 1` acceptance exactly and inherits that gap.
+`recursionEntry_iff_root` transfers non-vacuity from `verifyRootBytesWithFloor 1` acceptance
+exactly; both accept the three real pinned batches of `WireBridge.MirrorFixture` (next subsection
+but one).
 
 ### From "the mirror accepts" to `verifyBatchBytesPinned`
 
