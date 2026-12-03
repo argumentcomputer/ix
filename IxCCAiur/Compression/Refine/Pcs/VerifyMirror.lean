@@ -1,4 +1,5 @@
 import IxCCAiur.Compression.Refine.Pcs.VerifyLeaves
+import IxCCAiur.Compression.Refine.Pcs.OpenHeights
 
 /-! # The mirror's PCS entry at the deployed parameters (`Refine.Pcs.VerifyMirror`)
 
@@ -159,6 +160,14 @@ theorem onesList_len : ∀ n, natListLen (onesList n) = n
   | 0 => rfl
   | n + 1 => by simp only [onesList, natListLen, onesList_len n]; omega
 
+/-- The preprocessed opening of the input openings: none (and no rows) without a preprocessed
+round, else exactly one, whose rows are `prows` and which passes `chk`. -/
+def PrepRows (po : PreprocessedOpt) (io3 : BatchMultiOpeningList) (prows : U64List3)
+    (chk : BatchMultiOpening → Prop) : Prop :=
+  match po with
+  | .noPreprocessed => io3 = .nil ∧ prows = .nil
+  | .somePreprocessed _ => ∃ boP, io3 = .cons boP .nil ∧ prows = boP.openedValues ∧ chk boP
+
 /-- **The mirror's PCS entry accepts** when each of its checks passes, at the deployed
 parameters. The intermediate values are named by their defining equations. -/
 theorem pcsFriVerify_one {pzi : ByteList} {s1 s2 q : OpenedRound} {po : PreprocessedOpt}
@@ -178,7 +187,7 @@ theorem pcsFriVerify_one {pzi : ByteList} {s1 s2 q : OpenedRound} {po : Preproce
       (sumNatList (extractStepArities opening.commitPhaseOpenings) + (lb + 0)))
     (h1 : u64ListLen opening.commitPowWitnesses = merkleCapListLen opening.commitPhaseCommits)
     (h2 : batchOpeningListLen opening.inputOpenings =
-      3 + (match po with | .noPreprocessed => 0 | .somePreprocessed _ => 1))
+      3 + prepCnt po)
     (h3 : commitStepListLen opening.commitPhaseOpenings = merkleCapListLen opening.commitPhaseCommits)
     (h4 : extGlListLen opening.finalPoly = 1)
     (hcol : colRes.ok = 1) (hopen : openRes.ok = 1) (hbeta : betaRes.ok = 1) (hqpw : qpwRes.ok = 1)
@@ -191,9 +200,7 @@ theorem pcsFriVerify_one {pzi : ByteList} {s1 s2 q : OpenedRound} {po : Preproce
       (sumNatList (extractStepArities opening.commitPhaseOpenings) + (lb + 0)) = 1)
     (hm3 : mmcsVerifyMulti qc boQ.openedValues (heightsAll lds lb) indices boQ.openingProof
       (sumNatList (extractStepArities opening.commitPhaseOpenings) + (lb + 0)) = 1)
-    (hprep : match po with
-      | .noPreprocessed => io3 = .nil ∧ prows = .nil
-      | .somePreprocessed _ => ∃ boP, io3 = .cons boP .nil ∧ prows = boP.openedValues ∧
+    (hprep : PrepRows po io3 prows fun boP =>
           mmcsVerifyMulti pc boP.openedValues (heightsPrep lds lb pis)
             (dropIndexBits indices
               (sumNatList (extractStepArities opening.commitPhaseOpenings) + (lb + 0) -
@@ -220,15 +227,16 @@ theorem pcsFriVerify_one {pzi : ByteList} {s1 s2 q : OpenedRound} {po : Preproce
   simp only [pcsObs, pcsMaxW, pcsMaxOpen] at hcol hopen hbeta hqpw hm1 hm2 hm3 hprep hql hvc
   cases po with
   | noPreprocessed =>
-    obtain ⟨rfl, rfl⟩ := hprep
+    obtain ⟨rfl, rfl⟩ : io3 = .nil ∧ prows = .nil := hprep
     rw [hio] at h2
-    simp only [h1, h2, hcpo, h4, pow2NatExact, hcol, hopen, hbeta, hqpw, hg', hfit, hio, hm1, hm2,
+    simp only [h1, h2, hcpo, h4, pow2NatExact, prepCnt, hcol, hopen, hbeta, hqpw, hg', hfit, hio, hm1, hm2,
       hm3, hql, hvc, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte,
       Nat.one_ne_zero, beq_iff_eq]
   | somePreprocessed rd =>
+    simp only [PrepRows] at hprep
     obtain ⟨boP, rfl, rfl, hmp⟩ := hprep
     rw [hio] at h2
-    simp only [h1, h2, hcpo, h4, pow2NatExact, hcol, hopen, hbeta, hqpw, hg', hfit, hio, hm1, hm2,
+    simp only [h1, h2, hcpo, h4, pow2NatExact, prepCnt, hcol, hopen, hbeta, hqpw, hg', hfit, hio, hm1, hm2,
       hm3, hmp, hql, hvc, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte,
       Nat.one_ne_zero, beq_iff_eq]
 

@@ -354,15 +354,20 @@ theorem heights_fit_obs (lb g : Nat) (hlb : lb < 2 ^ 32) (hg : g < 2 ^ 32) :
       · have hl : ¬ n + lb < g + 1 := by omega
         simp [heightsFit, hle, hl, natV]
 
+/-- The number of preprocessed rounds. -/
+def prepCnt : PreprocessedOpt → Nat
+  | .noPreprocessed => 0
+  | .somePreprocessed _ => 1
+
 /-- **`Pcs::prep_count(prep_opt)`**: `1` with a preprocessed round, else `0`. -/
 theorem prep_count_refines {po : PreprocessedOpt} {vpo r : SourceValue F} {h h' : Heap F}
     {cs : List (Call F)} (hpo : RepPrep h po vpo)
     (ev : ObsFn W "Pcs::prep_count" [vpo] h r h' cs) :
-    r = natV (match po with | .noPreprocessed => 0 | .somePreprocessed _ => 1) ∧ h' = h := by
+    r = natV (prepCnt po) ∧ h' = h := by
   rcases MultiStarkSource.Aggregate.Obs.«Pcs::prep_count».obs ev with
     ⟨hv, rfl, rfl, -⟩ | ⟨rr, hne, hv, rfl, rfl, -⟩
   · cases po with
-    | noPreprocessed => exact ⟨by simp [natV], rfl⟩
+    | noPreprocessed => exact ⟨by simp [natV, prepCnt], rfl⟩
     | somePreprocessed rd =>
       obtain ⟨q, hq, -⟩ := hpo
       rw [hq] at hv
@@ -370,7 +375,7 @@ theorem prep_count_refines {po : PreprocessedOpt} {vpo r : SourceValue F} {h h' 
   · cases po with
     | noPreprocessed =>
       exact absurd hpo (hne [] rfl)
-    | somePreprocessed rd => exact ⟨by simp [natV], rfl⟩
+    | somePreprocessed rd => exact ⟨by simp [natV, prepCnt], rfl⟩
 
 /-- **`Pcs::build_init_buckets(hs, open_ws)`**: one bucket per height, each with the opening
 weights `open_ws` and zero reduced openings. -/
