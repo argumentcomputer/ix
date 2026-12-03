@@ -195,7 +195,8 @@ theorem blake3PureBytes_eq_digest (bs : List UInt8) :
       byteListOfUInt8List (Blake3.Pure.digest bs).toList := by
   unfold blake3PureBytes
   rw [byteArrayOfByteList_ofUInt8List, IxCC.AiurBackend.EvalAbi.blake3Pure_ofList]
-  simp only [IxCC.AiurBackend.EvalAbi.digestToAddress, byteListOfByteArray, Vector.toList_toArray]
+  simp only [IxCC.AiurBackend.EvalAbi.digestToAddress, byteListOfByteArray]
+  rfl
 
 /-- **Pure Lean ↔ Chip Model equivalence for `blake3.hash`:**
 under `Blake3.Pure.NativeInput bs` (`bs.length < 2^64`), `blake3PureBytes` agrees identically
@@ -227,14 +228,26 @@ private theorem cvBytes_toList_eq (cv : Blake3.Pure.CV) :
     Blake3.Pure.cvBytes, Vector.getElem_ofFn]
   interval_cases i <;> rfl
 
+private theorem wordBytes_sum_eq (w : UInt32) :
+    (Blake3.Pure.wordBytes w)[0].toNat +
+      256 * ((Blake3.Pure.wordBytes w)[1].toNat +
+        256 * ((Blake3.Pure.wordBytes w)[2].toNat +
+          256 * (Blake3.Pure.wordBytes w)[3].toNat)) = w.toNat := by
+  have h := congrArg UInt32.toNat (Aiur.Library.Blake3.wordOfBytes_wordBytes w)
+  rw [Aiur.Library.Blake3.wordOfBytes_toNat] at h
+  omega
+
 private theorem prependWordLE_wordBytes (w : UInt32) (rest : List UInt8) :
     prependWordLE w.toNat (byteListOfUInt8List rest) =
       byteListOfUInt8List ((Blake3.Pure.wordBytes w).toList ++ rest) := by
   rw [wordBytes_toList]
-  simp only [prependWordLE, IxCCAiur.IxVM.Wire.splitWord4, Blake3.Pure.wordBytes,
-    Vector.getElem_ofFn, List.cons_append, List.nil_append, byteListOfUInt8List,
-    UInt8.toNat_ofNat']
-  have hw := w.toNat_lt
+  have hsum := wordBytes_sum_eq w
+  have hb0 := (Blake3.Pure.wordBytes w)[0].toNat_lt
+  have hb1 := (Blake3.Pure.wordBytes w)[1].toNat_lt
+  have hb2 := (Blake3.Pure.wordBytes w)[2].toNat_lt
+  have hb3 := (Blake3.Pure.wordBytes w)[3].toNat_lt
+  simp only [prependWordLE, IxCCAiur.IxVM.Wire.splitWord4, List.cons_append, List.nil_append,
+    byteListOfUInt8List]
   congr 1
   · omega
   · congr 1
@@ -270,11 +283,8 @@ private theorem popWordLE_wordBytes (w : UInt32) (rest : ByteList) :
           (.cons (Blake3.Pure.wordBytes w)[2].toNat
             (.cons (Blake3.Pure.wordBytes w)[3].toNat rest)))) =
       { ok := true, word := w.toNat, rest := rest } := by
-  simp only [IxCCAiur.IxVM.Wire.popWordLE, IxCCAiur.IxVM.Wire.packWordLE,
-    Blake3.Pure.wordBytes, Vector.getElem_ofFn, UInt8.toNat_ofNat']
-  have hw := w.toNat_lt
-  congr 1
-  omega
+  have hsum := wordBytes_sum_eq w
+  simp only [IxCCAiur.IxVM.Wire.popWordLE, IxCCAiur.IxVM.Wire.packWordLE, hsum]
 
 /-- Exact inverse law: `Wire.digestWordsOfByteList` on the 32 bytes of `cvBytes cv` recovers
 `digestWordsOfCV cv` identically. -/
