@@ -1,5 +1,6 @@
 import IxCCAiur.IxVM.Wire
 import IxCCAiur.IxVM.ClaimVerify
+import IxCCAiur.IxVM.PureVerify
 import IxCK.Kernel.Checker
 
 /-! # Single-Source `IxCK` → `IxVM::verify_claim` Entrypoint (`IxCCAiur.IxVM.Entry`)
@@ -123,6 +124,10 @@ zero `Ix.Kernel` monad closures). -/
 def verifyReveal (d0 d1 d2 d3 d4 d5 d6 d7 : Nat) : Nat :=
   ClaimVerify.verifyRevealEntry d0 d1 d2 d3 d4 d5 d6 d7
 
+/-- Check the indexed witness and its eight public claim-digest words using pure BLAKE3. -/
+def verifyPure (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat) : Nat :=
+  IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7
+
 /-! ## Pure `#guard` Equivalence & Negative-Control Tests -/
 
 #guard entryCheckSlice 1 0 0 0 0 0 0 0 == 1
@@ -132,5 +137,11 @@ def verifyReveal (d0 d1 d2 d3 d4 d5 d6 d7 : Nat) : Nat :=
 
 #guard entryCheckCoreSlice 1 0 0 0 0 0 0 0 == 1
 #guard entryCheckCoreSlice 0 0 0 0 0 0 0 0 == 0
+
+#guard verifyPure default 0 0 0 0 0 0 0 0 == 0
+#guard
+  let claim : ByteList := .cons 9 .nil
+  let d := IxCCAiur.IxVM.blake3PureWords claim
+  verifyPure { claim } d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 == 0
 
 end IxCCAiur.IxVM.Entry

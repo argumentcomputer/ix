@@ -1,6 +1,7 @@
 import IxCCAiur.IxVM.Wire
 import IxCCAiur.IxVM.IxonWire
 import IxCCAiur.IxVM.ClaimVerify
+import IxCCAiur.IxVM.PureVerify
 import IxCCAiur.IxVM.Soundness
 import Ix.DynamicLink.Soundness
 import IxCK.Kernel.Verify.CoreFinal
@@ -28,8 +29,7 @@ import IxCK.Kernel.Model.StoreCompanions
 
 Proves the semantic soundness of the compiled `Eval` normalizer (`ClaimVerify.evalNfFuel`),
 environment pair checker (`ClaimVerify.checkEvalEnvPair`), and `Eval` verifiers
-(`ClaimVerify.verifyEvalCircuit`, `ClaimVerify.verifyEvalPure`) without modifying
-`ClaimVerify.lean` or `Soundness.lean`.
+(`PureVerify.verifyEvalStore`, `ClaimVerify.verifyEvalCircuit`, `ClaimVerify.verifyEvalPure`).
 
 ## Structure
 1. **Erasure, Strict Structural Equality, and Binder Metadata Boundary:**
@@ -42,8 +42,8 @@ environment pair checker (`ClaimVerify.checkEvalEnvPair`), and `Eval` verifiers
    - `erasePw_eq_not_implies_exprSemEqStrict`: formal counterexample certifying that
      `a.erasePw = b.erasePw` alone does not imply `ExprSemEqStrict a b` when binder
      `PropWhen` annotations differ.
-   - Pure-`IxCK` `ExprSemEqStrict`, `defEq_of_exprSemEqStrict`, `defEq_of_exprEqFO`,
-     and `levelParamsRange_eq_of_length_eq`.
+   - Pure-`IxCK` `ExprSemEqStrict`, `defEq_of_exprSemEqStrict`, `eq_of_exprEqFO`,
+     `defEq_of_exprEqFO`, and `levelParamsRange_eq_of_length_eq`.
 2. **`evalNfFuel` Congruence Induction (`evalNfFuel_sound_aux`):**
    - Composes `Ix.Kernel.whnfFinal_sound`, `Ix.Kernel.Model.Rules.red_sound`,
      `Ix.Kernel.abstract1_instantiate1`, and `Ix.Kernel.Rules.DefEq` congruence rules
@@ -61,10 +61,13 @@ environment pair checker (`ClaimVerify.checkEvalEnvPair`), and `Eval` verifiers
    - `runCertifiedKernelTrie_full` (including `ThmTyped env` via `StoreCompanions.thmTyped_declRunJ`
      and exact bi-directional `∀ k, finalFind? ctx.trie k = env.find? k`) and
      `runInterleavedCircuit_full`.
-5. **End-to-End `checkEvalEnvPair`, `verifyEvalCircuit`, and `verifyEvalPure` Semantic Soundness:**
-   - Unconditional `EvalPairSemantic` for today's `exprErasePwEqFO` comparison;
-   - Direct semantic model equality & `GroundedEval` upgrades under `noBinders` (ground
-     outputs, zero circuit change) or `BinderPwAgree` / `nf = vOut` (ready for `exprEqFO`).
+5. **End-to-End `checkEvalEnvPair`, `verifyEvalStore`, `verifyEvalCircuit`, and `verifyEvalPure` Semantic Soundness:**
+   - `checkEvalEnvPair` compares types and normal forms with exact `exprEqFO` (`D6`), yielding
+     unconditional `EvalPairSemantic` (`typeEq : cvIn.type = cvOut.type`, `nfEq : nf = vOut`),
+     `Ix.Kernel.Rules.DefEq env 0 vIn vOut`, equal values `M.cval kIn φ = M.cval kOut φ` in
+     every set theory `V`, and monomorphic `Ix.DynamicLink.GroundedEval` directly on the shipped
+     pure `Store` verifier `PureVerify.verifyEvalStore` (used by `IxCCAiur.IxVM.verify`) as well
+     as `ClaimVerify.verifyEvalCircuit` and `ClaimVerify.verifyEvalPure`.
 -/
 
 set_option autoImplicit false
@@ -1376,7 +1379,7 @@ private theorem planInterleavedLoopCircuit_steps_witnessed'
     dsimp only at h
     have hmem : addr ∈ st.order := hsub addr List.mem_cons_self
     have hsub' : ∀ a ∈ rest, a ∈ st.order := fun a ha => hsub a (List.mem_cons_of_mem addr ha)
-    cases his : ClaimVerify.isAssumedOrOrphanRecCircuit rt st addr with
+    cases his : ClaimVerify.isAssumedStepNodeCircuit st addr with
     | true =>
       rw [his] at h; dsimp only at h
       cases hstep : ClaimVerify.stepAssumedAtCircuit rt st emitted addr acc.trie with
@@ -1402,7 +1405,7 @@ private theorem planInterleavedLoopCircuit_steps_witnessed'
             planned steps hsub' hrev' h
     | false =>
       rw [his] at h; dsimp only at h
-      cases hbuild : ClaimVerify.buildOwnedDeclsAtCircuit rt st emitted addr with
+      cases hbuild : ClaimVerify.buildOwnedDeclsAtCircuit rt st emitted addr acc.trie with
       | none => rw [hbuild] at h; cases h
       | some q =>
         obtain ⟨emitted', ds, preOk⟩ := q
@@ -1429,20 +1432,20 @@ private theorem planInterleavedLoopCircuit_steps_witnessed'
               (.owned (d :: ds') (ClaimVerify.effPreForDecls preOk evPreOk (d :: ds')) :: revSteps)
               planned steps hsub' hrev' h
 
-/-- Full soundness package for `ClaimVerify.runInterleavedCircuit` (given `AssumedStepsSound`):
+/-- Full soundness package for `ClaimVerify.runInterleavedCircuitWith` (given `AssumedStepsSound`):
 yields `FinalEnvAgree`, exact bi-directional `finalFind? ctx.trie k = env.find? k`,
 `RecCtorsResolved`, `PrimEnableValid`, and `EnvModelT V .verified env`. -/
-theorem runInterleavedCircuit_full (V : Type w) [SetTheory V]
-    {rt : IxonWire.WRoleTable} {st : ClaimVerify.LoadedEnv}
+theorem runInterleavedCircuitWith_full (V : Type w) [SetTheory V]
+    {allowNativePrims : Bool} {rt : IxonWire.WRoleTable} {st : ClaimVerify.LoadedEnv}
     {ctx : FinalEnv .anon} {env : Env .anon}
     (hAsm : AssumedStepsSound V rt st)
-    (h : ClaimVerify.runInterleavedCircuit rt st = some (ctx, env)) :
+    (h : ClaimVerify.runInterleavedCircuitWith allowNativePrims rt st = some (ctx, env)) :
     FinalEnvAgree env ctx ∧
     (∀ k, finalFind? ctx.trie k = env.find? k) ∧
     RecCtorsResolved env ∧
     PrimEnableValid ctx.prim env ∧
     EnvModelT V .verified env := by
-  unfold ClaimVerify.runInterleavedCircuit at h
+  unfold ClaimVerify.runInterleavedCircuitWith at h
   dsimp only at h
   cases hplan : ClaimVerify.planInterleavedLoopCircuit rt st
       (ClaimVerify.resolveEvEntriesCircuit rt st rt.evidence).2 .empty
@@ -1452,44 +1455,83 @@ theorem runInterleavedCircuit_full (V : Type w) [SetTheory V]
     obtain ⟨planned, steps⟩ := ps
     rw [hplan] at h
     dsimp only at h
-    cases hexec : ClaimVerify.execInterleavedFinalLoop
-        (ClaimVerify.resolveEvEntriesCircuit rt st rt.evidence).1
-        (mkFinalEnvWithPrim (ClaimVerify.primEnableForPlan (mkFinalTrie planned) steps)
-          (mkFinalTrie planned) 0, 0, Env.empty) steps with
-    | none => rw [hexec] at h; exact nomatch h
-    | some fin =>
-      obtain ⟨ctx', limit', env'⟩ := fin
-      rw [hexec] at h
-      dsimp only at h
-      cases hlim : Nat.beq limit' planned.length with
-      | false => rw [hlim] at h; exact nomatch h
-      | true =>
-        rw [hlim] at h
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj h)
-        have hlimEq : limit' = planned.length := Nat.eq_of_beq_eq_true hlim
-        have hwit : StepsAssumedWitnessed rt st steps :=
-          planInterleavedLoopCircuit_steps_witnessed' st.order .empty
-            { trie := KeyTrie.empty, env := Env.empty, revPlanned := [] } [] planned steps
-            (fun _ ha => ha) (fun _ hm => nomatch hm) hplan
-        let p := ClaimVerify.primEnableForPlan (mkFinalTrie planned) steps
-        have hinv : FinalTrieInv (mkFinalEnvWithPrim p (mkFinalTrie planned) 0).trie :=
-          mkFinalTrie_inv planned
-        have hag0 : EnvAgree (mkFinalEnvWithPrim p (mkFinalTrie planned) 0).trie 0 Env.empty :=
-          mkFinalTrie_agree planned
-        have hcaps0 : FinalCapsMatch (mkFinalEnvWithPrim p (mkFinalTrie planned) 0) Env.empty :=
-          FinalCapsMatch.mkFinalEnvWithPrim (prim := p) hag0
-        have hnlaEnd : NoLateAux (mkFinalEnvWithPrim p (mkFinalTrie planned) 0).trie limit' :=
-          NoLateAux.of_bound (fun _ _ _ hf => hlimEq ▸ mkFinalTrie_bound planned hf)
-        obtain ⟨htrie, _, _, hag', _, hrc', hfa', hprim', hm'⟩ :=
-          execInterleavedFinalLoop_envModelT V hAsm steps hwit
-            hinv hag0 hnlaEnd hcaps0 RecCtorsResolved.empty (PrimEnableValid.empty p)
-            EnvModelT.empty hexec
-        have hfindEq : ∀ k, finalFind? ctx'.trie k = env'.find? k := by
-          intro k
-          refine finalFind?_eq_env_find? (htrie.symm ▸ hag') (fun _ _ _ hfk => ?_) k
-          rw [htrie] at hfk
-          exact hlimEq ▸ mkFinalTrie_bound planned hfk
-        exact ⟨hfa', hfindEq, hrc', hprim', hm'⟩
+    have hcore (p : PrimEnable) (ctx' : FinalEnv .anon) (limit' : Nat) (env' : Env .anon)
+        (hexec : ClaimVerify.execInterleavedFinalLoop
+          (ClaimVerify.resolveEvEntriesCircuit rt st rt.evidence).1
+          (mkFinalEnvWithPrim p (mkFinalTrie planned) 0, 0, Env.empty) steps =
+          some (ctx', limit', env'))
+        (hlim : Nat.beq limit' planned.length = true) :
+        FinalEnvAgree env' ctx' ∧
+        (∀ k, finalFind? ctx'.trie k = env'.find? k) ∧
+        RecCtorsResolved env' ∧
+        PrimEnableValid ctx'.prim env' ∧
+        EnvModelT V .verified env' := by
+      have hlimEq : limit' = planned.length := Nat.eq_of_beq_eq_true hlim
+      have hwit : StepsAssumedWitnessed rt st steps :=
+        planInterleavedLoopCircuit_steps_witnessed' st.order .empty
+          { trie := KeyTrie.empty, env := Env.empty, revPlanned := [] } [] planned steps
+          (fun _ ha => ha) (fun _ hm => nomatch hm) hplan
+      have hinv : FinalTrieInv (mkFinalEnvWithPrim p (mkFinalTrie planned) 0).trie :=
+        mkFinalTrie_inv planned
+      have hag0 : EnvAgree (mkFinalEnvWithPrim p (mkFinalTrie planned) 0).trie 0 Env.empty :=
+        mkFinalTrie_agree planned
+      have hcaps0 : FinalCapsMatch (mkFinalEnvWithPrim p (mkFinalTrie planned) 0) Env.empty :=
+        FinalCapsMatch.mkFinalEnvWithPrim (prim := p) hag0
+      have hnlaEnd : NoLateAux (mkFinalEnvWithPrim p (mkFinalTrie planned) 0).trie limit' :=
+        NoLateAux.of_bound (fun _ _ _ hf => hlimEq ▸ mkFinalTrie_bound planned hf)
+      obtain ⟨htrie, _, _, hag', _, hrc', hfa', hprim', hm'⟩ :=
+        execInterleavedFinalLoop_envModelT V hAsm steps hwit
+          hinv hag0 hnlaEnd hcaps0 RecCtorsResolved.empty (PrimEnableValid.empty p)
+          EnvModelT.empty hexec
+      have hfindEq : ∀ k, finalFind? ctx'.trie k = env'.find? k := by
+        intro k
+        refine finalFind?_eq_env_find? (htrie.symm ▸ hag') (fun _ _ _ hfk => ?_) k
+        rw [htrie] at hfk
+        exact hlimEq ▸ mkFinalTrie_bound planned hfk
+      exact ⟨hfa', hfindEq, hrc', hprim', hm'⟩
+    cases allowNativePrims <;> dsimp only at h
+    · cases hexec : ClaimVerify.execInterleavedFinalLoop
+          (ClaimVerify.resolveEvEntriesCircuit rt st rt.evidence).1
+          (mkFinalEnvWithPrim PrimEnable.none (mkFinalTrie planned) 0, 0, Env.empty) steps with
+      | none => rw [hexec] at h; exact nomatch h
+      | some fin =>
+        obtain ⟨ctx', limit', env'⟩ := fin
+        rw [hexec] at h
+        dsimp only at h
+        cases hlim : Nat.beq limit' planned.length with
+        | false => rw [hlim] at h; exact nomatch h
+        | true =>
+          rw [hlim] at h
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj h)
+          exact hcore PrimEnable.none _ limit' _ hexec hlim
+    · cases hexec : ClaimVerify.execInterleavedFinalLoop
+          (ClaimVerify.resolveEvEntriesCircuit rt st rt.evidence).1
+          (mkFinalEnvWithPrim (ClaimVerify.primEnableForPlan (mkFinalTrie planned) steps)
+            (mkFinalTrie planned) 0, 0, Env.empty) steps with
+      | none => rw [hexec] at h; exact nomatch h
+      | some fin =>
+        obtain ⟨ctx', limit', env'⟩ := fin
+        rw [hexec] at h
+        dsimp only at h
+        cases hlim : Nat.beq limit' planned.length with
+        | false => rw [hlim] at h; exact nomatch h
+        | true =>
+          rw [hlim] at h
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj h)
+          exact hcore (ClaimVerify.primEnableForPlan (mkFinalTrie planned) steps) _ limit' _ hexec hlim
+
+/-- Legacy 2-arg alias for `runInterleavedCircuitWith_full` (`allowNativePrims = true`). -/
+theorem runInterleavedCircuit_full (V : Type w) [SetTheory V]
+    {rt : IxonWire.WRoleTable} {st : ClaimVerify.LoadedEnv}
+    {ctx : FinalEnv .anon} {env : Env .anon}
+    (hAsm : AssumedStepsSound V rt st)
+    (h : ClaimVerify.runInterleavedCircuit rt st = some (ctx, env)) :
+    FinalEnvAgree env ctx ∧
+    (∀ k, finalFind? ctx.trie k = env.find? k) ∧
+    RecCtorsResolved env ∧
+    PrimEnableValid ctx.prim env ∧
+    EnvModelT V .verified env :=
+  runInterleavedCircuitWith_full V hAsm h
 
 /-! ## Section 5: Semantic Soundness for `checkEvalEnvPair`, `verifyEvalCircuit`, and `verifyEvalPure` -/
 
@@ -1507,18 +1549,20 @@ structure EvalPairSemantic (env : Env .anon) (kIn kOut : Key .anon) where
            (env.find? kIn = some (.thmInfo cvIn vIn) ∧
             vIn.hasFvar = false ∧ vIn.looseBVarsBounded 0 = true)
   levelParamsLenEq : cvIn.levelParams.length = cvOut.levelParams.length
+  typeEq : cvIn.type = cvOut.type
   typeErasePwEq : cvIn.type.erasePw = cvOut.type.erasePw
   typeEraseMetaEq : cvIn.type.eraseMeta = cvOut.type.eraseMeta
   nfDefEq : Ix.Kernel.Rules.DefEq env 0 vIn nf
   nfClosed : nf.hasFvar = false ∧ nf.looseBVarsBounded 0 = true ∧ nf.constsResolve env = true
+  nfEq : nf = vOut
   nfErasePwEq : nf.erasePw = vOut.erasePw
   nfEraseMetaEq : nf.eraseMeta = vOut.eraseMeta
 
-/-- **Semantic soundness of `ClaimVerify.checkEvalEnvPair`:**
+/-- **Semantic soundness of `ClaimVerify.checkEvalEnvPair` (`D6` exact `exprEqFO`):**
 whenever `checkEvalEnvPair ctx kIn kOut = 1` against a verified `(ctx, env)`, the input
-and output constants exist with matching level-parameter arity, `erasePw`/`eraseMeta`-equal
-types, and a closed normal form `nf` with `Ix.Kernel.Rules.DefEq env 0 vIn nf` and
-`nf.erasePw = vOut.erasePw`. -/
+and output constants exist with matching level-parameter arity, exact equal types
+(`cvIn.type = cvOut.type`), and a closed normal form `nf = vOut` with
+`Ix.Kernel.Rules.DefEq env 0 vIn vOut`. -/
 theorem checkEvalEnvPair_sound_semantic {V : Type w} [SetTheory V]
     {env : Env .anon} {ctx : FinalEnv .anon} {kIn kOut : Key .anon}
     (hEnv : EnvModelT V .verified env)
@@ -1569,7 +1613,7 @@ theorem checkEvalEnvPair_sound_semantic {V : Type w} [SetTheory V]
           | false => rw [hlen] at h; exact nomatch h
           | true =>
             rw [hlen] at h; dsimp only at h
-            cases hty : exprErasePwEqFO cvIn.type cvOut.type with
+            cases hty : exprEqFO cvIn.type cvOut.type with
             | false => rw [hty] at h; exact nomatch h
             | true =>
               rw [hty] at h; dsimp only at h
@@ -1577,22 +1621,26 @@ theorem checkEvalEnvPair_sound_semantic {V : Type w} [SetTheory V]
               | none => rw [hnf] at h; exact nomatch h
               | some nf =>
                 rw [hnf] at h; dsimp only at h
-                cases hval : exprErasePwEqFO nf vOut with
+                cases hval : exprEqFO nf vOut with
                 | false => rw [hval] at h; exact nomatch h
                 | true =>
                   obtain ⟨hdef, hfvNf, hlbNf, hresNf⟩ :=
                     evalNfFuel_defEq_defn mp hfa hrc hprim hfIn hnf
+                  have htyEq : cvIn.type = cvOut.type := eq_of_exprEqFO hty
+                  have hnfEq : nf = vOut := eq_of_exprEqFO hval
                   exact ⟨{
                     cvIn, cvOut, vIn, vOut, nf, hintOut
                     findOut := hfOut
                     findIn := Or.inl ⟨hintIn, hfIn⟩
                     levelParamsLenEq := Nat.eq_of_beq_eq_true hlen
-                    typeErasePwEq := erasePw_eq_of_exprErasePwEqFO hty
-                    typeEraseMetaEq := eraseMeta_eq_of_exprErasePwEqFO hty
+                    typeEq := htyEq
+                    typeErasePwEq := congrArg Expr.erasePw htyEq
+                    typeEraseMetaEq := congrArg Expr.eraseMeta htyEq
                     nfDefEq := hdef
                     nfClosed := ⟨hfvNf, hlbNf, hresNf⟩
-                    nfErasePwEq := erasePw_eq_of_exprErasePwEqFO hval
-                    nfEraseMetaEq := eraseMeta_eq_of_exprErasePwEqFO hval
+                    nfEq := hnfEq
+                    nfErasePwEq := congrArg Expr.erasePw hnfEq
+                    nfEraseMetaEq := congrArg Expr.eraseMeta hnfEq
                   }⟩
         | thmInfo cvIn vIn =>
           simp only [ClaimVerify.evalInputConst?, ClaimVerify.evalOutputConst?] at h
@@ -1600,7 +1648,7 @@ theorem checkEvalEnvPair_sound_semantic {V : Type w} [SetTheory V]
           | false => rw [hlen] at h; exact nomatch h
           | true =>
             rw [hlen] at h; dsimp only at h
-            cases hty : exprErasePwEqFO cvIn.type cvOut.type with
+            cases hty : exprEqFO cvIn.type cvOut.type with
             | false => rw [hty] at h; exact nomatch h
             | true =>
               rw [hty] at h; dsimp only at h
@@ -1608,30 +1656,31 @@ theorem checkEvalEnvPair_sound_semantic {V : Type w} [SetTheory V]
               | none => rw [hnf] at h; exact nomatch h
               | some nf =>
                 rw [hnf] at h; dsimp only at h
-                cases hval : exprErasePwEqFO nf vOut with
+                cases hval : exprEqFO nf vOut with
                 | false => rw [hval] at h; exact nomatch h
                 | true =>
                   obtain ⟨hfvIn, hlbIn⟩ := hThmClosed cvIn vIn hfIn
                   obtain ⟨hdef, hfvNf, hlbNf, hresNf⟩ :=
                     evalNfFuel_defEq_thm mp hT hfa hrc hprim hfIn hfvIn hlbIn hnf
+                  have htyEq : cvIn.type = cvOut.type := eq_of_exprEqFO hty
+                  have hnfEq : nf = vOut := eq_of_exprEqFO hval
                   exact ⟨{
                     cvIn, cvOut, vIn, vOut, nf, hintOut
                     findOut := hfOut
                     findIn := Or.inr ⟨hfIn, hfvIn, hlbIn⟩
                     levelParamsLenEq := Nat.eq_of_beq_eq_true hlen
-                    typeErasePwEq := erasePw_eq_of_exprErasePwEqFO hty
-                    typeEraseMetaEq := eraseMeta_eq_of_exprErasePwEqFO hty
+                    typeEq := htyEq
+                    typeErasePwEq := congrArg Expr.erasePw htyEq
+                    typeEraseMetaEq := congrArg Expr.eraseMeta htyEq
                     nfDefEq := hdef
                     nfClosed := ⟨hfvNf, hlbNf, hresNf⟩
-                    nfErasePwEq := erasePw_eq_of_exprErasePwEqFO hval
-                    nfEraseMetaEq := eraseMeta_eq_of_exprErasePwEqFO hval
+                    nfEq := hnfEq
+                    nfErasePwEq := congrArg Expr.erasePw hnfEq
+                    nfEraseMetaEq := congrArg Expr.eraseMeta hnfEq
                   }⟩
 
 /-- **Upgrade from `nf = vOut` to full `Ix.Kernel.Rules.DefEq env 0 vIn vOut` and
-set-theoretic model equality `M.cval kIn φ = M.cval kOut φ`:**
-discharged immediately whenever `vOut` is binder-free (`eq_of_erasePw_eq_of_noBinders`),
-whenever `BinderPwAgree nf vOut` holds (`eq_of_erasePw_eq_of_pwAgree`), or once
-`checkEvalEnvPair` compares with `exprEqFO`. -/
+set-theoretic model equality `M.cval kIn φ = M.cval kOut φ`.** -/
 theorem EvalPairSemantic.defEq_and_model_of_nf_eq {V : Type w} [SetTheory V]
     {env : Env .anon} {kIn kOut : Key .anon}
     (hsem : EvalPairSemantic env kIn kOut)
@@ -1648,13 +1697,12 @@ theorem EvalPairSemantic.defEq_and_model_of_nf_eq {V : Type w} [SetTheory V]
   have hdef : Ix.Kernel.Rules.DefEq env 0 hsem.vIn hsem.vOut := hEq ▸ hsem.nfDefEq
   exact ⟨hdef, model_eval_eq_of_defEq hEnv hsem.findOut hsem.findIn hdef⟩
 
-/-- **Unconditional semantic model equality for ground (binder-free) outputs:**
-works against today's `ClaimVerify.checkEvalEnvPair` with zero circuit changes! -/
-theorem EvalPairSemantic.model_eq_of_noBinders {V : Type w} [SetTheory V]
+/-- **Unconditional `DefEq` + set-theoretic model equality from `EvalPairSemantic` (`D6`):**
+discharged directly via `hsem.nfEq` with zero binder or `PropWhen` side conditions! -/
+theorem EvalPairSemantic.defEq_and_model {V : Type w} [SetTheory V]
     {env : Env .anon} {kIn kOut : Key .anon}
     (hsem : EvalPairSemantic env kIn kOut)
-    (hEnv : EnvModelT V .verified env)
-    (hnb : exprNoBinders hsem.vOut) :
+    (hEnv : EnvModelT V .verified env) :
     Ix.Kernel.Rules.DefEq env 0 hsem.vIn hsem.vOut ∧
     ∃ M : Ix.Kernel.Model V env,
       (∀ φ : LevelParam → Nat, M.cval kIn φ = M.cval kOut φ) ∧
@@ -1663,7 +1711,23 @@ theorem EvalPairSemantic.model_eq_of_noBinders {V : Type w} [SetTheory V]
         ∀ (φ : LevelParam → Nat) (ρ : BVarIdx → V),
           Denotes M.cval env φ ρ hsem.vIn (M.cval kIn φ) ∧
           Denotes M.cval env φ ρ hsem.vOut (M.cval kIn φ)) :=
-  hsem.defEq_and_model_of_nf_eq hEnv (eq_of_erasePw_eq_of_noBinders hnb hsem.nfErasePwEq)
+  hsem.defEq_and_model_of_nf_eq hEnv hsem.nfEq
+
+/-- **Unconditional semantic model equality for ground (binder-free) outputs.** -/
+theorem EvalPairSemantic.model_eq_of_noBinders {V : Type w} [SetTheory V]
+    {env : Env .anon} {kIn kOut : Key .anon}
+    (hsem : EvalPairSemantic env kIn kOut)
+    (hEnv : EnvModelT V .verified env)
+    (_hnb : exprNoBinders hsem.vOut) :
+    Ix.Kernel.Rules.DefEq env 0 hsem.vIn hsem.vOut ∧
+    ∃ M : Ix.Kernel.Model V env,
+      (∀ φ : LevelParam → Nat, M.cval kIn φ = M.cval kOut φ) ∧
+      (∀ (hintIn : ReducibilityHint),
+        env.find? kIn = some (.defnInfo hsem.cvIn hsem.vIn hintIn) →
+        ∀ (φ : LevelParam → Nat) (ρ : BVarIdx → V),
+          Denotes M.cval env φ ρ hsem.vIn (M.cval kIn φ) ∧
+          Denotes M.cval env φ ρ hsem.vOut (M.cval kIn φ)) :=
+  hsem.defEq_and_model hEnv
 
 /-- **Semantic model equality whenever binder `PropWhen` annotations agree between
 `nf` and `vOut`**. -/
@@ -1671,7 +1735,7 @@ theorem EvalPairSemantic.model_eq_of_pwAgree {V : Type w} [SetTheory V]
     {env : Env .anon} {kIn kOut : Key .anon}
     (hsem : EvalPairSemantic env kIn kOut)
     (hEnv : EnvModelT V .verified env)
-    (hpw : BinderPwAgree hsem.nf hsem.vOut) :
+    (_hpw : BinderPwAgree hsem.nf hsem.vOut) :
     Ix.Kernel.Rules.DefEq env 0 hsem.vIn hsem.vOut ∧
     ∃ M : Ix.Kernel.Model V env,
       (∀ φ : LevelParam → Nat, M.cval kIn φ = M.cval kOut φ) ∧
@@ -1680,7 +1744,7 @@ theorem EvalPairSemantic.model_eq_of_pwAgree {V : Type w} [SetTheory V]
         ∀ (φ : LevelParam → Nat) (ρ : BVarIdx → V),
           Denotes M.cval env φ ρ hsem.vIn (M.cval kIn φ) ∧
           Denotes M.cval env φ ρ hsem.vOut (M.cval kIn φ)) :=
-  hsem.defEq_and_model_of_nf_eq hEnv (eq_of_erasePw_eq_of_pwAgree hsem.nfErasePwEq hpw)
+  hsem.defEq_and_model hEnv
 
 /-- **Monomorphic `GroundedEval` upgrade from `EvalPairSemantic` + `ThmTyped`:**
 whenever `cvIn.levelParams = []`, `DefEq env 0 cvOut.type cvIn.type`, and `nf = vOut`,
@@ -1703,6 +1767,16 @@ theorem EvalPairSemantic.groundedEval_of_mono {env : Env .anon} {kIn kOut : Key 
   · exact groundedEval_of_eval_defn hfIn hsem.findOut hlpsIn hlpsOut hty hdef
   · exact groundedEval_of_eval_thm hfIn hsem.findOut hlpsIn hlpsOut hTT hty hdef
 
+/-- **Unconditional monomorphic `GroundedEval` (`D6`):** requires only `cvIn.levelParams = []`
+and `ThmTyped env` (`typeEq` and `nfEq` discharge the equality hypotheses automatically!). -/
+theorem EvalPairSemantic.groundedEval_of_mono_uncond {env : Env .anon} {kIn kOut : Key .anon}
+    (hsem : EvalPairSemantic env kIn kOut)
+    (hTT : ThmTyped env)
+    (hlpsIn : hsem.cvIn.levelParams = []) :
+    Ix.Kernel.Rules.DefEq env 0 (.const kIn []) (.const kOut []) ∧
+    Ix.DynamicLink.GroundedEval env (.const kIn []) (.const kOut []) hsem.cvIn.type :=
+  hsem.groundedEval_of_mono hTT hlpsIn (hsem.typeEq ▸ Ix.Kernel.Rules.DefEq.refl) hsem.nfEq
+
 /-- **Self-contained `ClaimVerify.verifyEvalCircuit` semantic soundness (zero extra hypotheses):**
 whenever `verifyEvalCircuit validator payload = 1` with no assumption frontier
 (`evalFrontier validator payload = none`), there exists a prepared claim `p` and verified
@@ -1724,7 +1798,7 @@ theorem verifyEvalCircuit_selfContained_sound_semantic (V : Type w) [SetTheory V
   | some p =>
     rw [hp] at h; dsimp only at h
     cases hk0 : p.kernel with
-    | selfContained ds ev preOk =>
+    | selfContained _ _ _ ds ev preOk =>
       rw [hk0] at h; dsimp only at h
       cases hk : ClaimVerify.runCertifiedKernelTrie preOk ev ds with
       | none => rw [hk] at h; exact nomatch h
@@ -1737,7 +1811,7 @@ theorem verifyEvalCircuit_selfContained_sound_semantic (V : Type w) [SetTheory V
           fun cv v hf => let ht := hTT p.inKey cv v hf; ⟨ht.1, ht.2.1⟩
         exact ⟨p, env, rfl, hEnv, kernelModelBundle_of_envModelT V hEnv, hTT,
           checkEvalEnvPair_sound_semantic hEnv hfa hfindEq hrc hprim hThmClosed h⟩
-    | compositional rt st =>
+    | compositional rt st _ =>
       have hsome : ClaimVerify.evalFrontier validator payload = some (rt, st) := by
         unfold ClaimVerify.evalFrontier
         rw [hp]
@@ -1746,8 +1820,32 @@ theorem verifyEvalCircuit_selfContained_sound_semantic (V : Type w) [SetTheory V
       rw [hNoAsm] at hsome
       exact nomatch hsome
 
+/-- **Unconditional end-to-end semantic model equality for self-contained `verifyEvalCircuit` (`D6`):**
+holds for ALL outputs (with or without binders) with zero extra hypotheses! -/
+theorem verifyEvalCircuit_selfContained_model_eq (V : Type w) [SetTheory V]
+    {validator : Nat} {payload : Wire.ByteList}
+    (h : ClaimVerify.verifyEvalCircuit validator payload = 1)
+    (hNoAsm : ClaimVerify.evalFrontier validator payload = none) :
+    ∃ (p : ClaimVerify.PreparedEvalClaim) (env : Env .anon)
+      (hsem : EvalPairSemantic env p.inKey p.outKey),
+      ClaimVerify.prepareEvalCircuit validator payload = some p ∧
+      KernelModelBundle V env ∧
+      ThmTyped env ∧
+      Ix.Kernel.Rules.DefEq env 0 hsem.vIn hsem.vOut ∧
+      ∃ M : Ix.Kernel.Model V env,
+        (∀ φ : LevelParam → Nat, M.cval p.inKey φ = M.cval p.outKey φ) ∧
+        (∀ (hintIn : ReducibilityHint),
+          env.find? p.inKey = some (.defnInfo hsem.cvIn hsem.vIn hintIn) →
+          ∀ (φ : LevelParam → Nat) (ρ : BVarIdx → V),
+            Denotes M.cval env φ ρ hsem.vIn (M.cval p.inKey φ) ∧
+            Denotes M.cval env φ ρ hsem.vOut (M.cval p.inKey φ)) := by
+  obtain ⟨p, env, hp, hEnv, hB, hTT, ⟨hsem⟩⟩ :=
+    verifyEvalCircuit_selfContained_sound_semantic V h hNoAsm
+  obtain ⟨hdef, hmod⟩ := hsem.defEq_and_model hEnv
+  exact ⟨p, env, hsem, hp, hB, hTT, hdef, hmod⟩
+
 /-- **End-to-end semantic model equality for self-contained `verifyEvalCircuit` on ground
-(binder-free) outputs (zero circuit changes, zero extra hypotheses).** -/
+(binder-free) outputs (backward-compatible wrapper).** -/
 theorem verifyEvalCircuit_selfContained_model_eq_of_noBinders (V : Type w) [SetTheory V]
     {validator : Nat} {payload : Wire.ByteList}
     (h : ClaimVerify.verifyEvalCircuit validator payload = 1)
@@ -1778,10 +1876,10 @@ theorem verifyEvalCircuit_sound_semantic (V : Type w) [SetTheory V]
     (h : ClaimVerify.verifyEvalCircuit validator payload = 1)
     (hAsm : ∀ rt st, ClaimVerify.evalFrontier validator payload = some (rt, st) →
       AssumedStepsSound V rt st)
-    (hAsmThmClosed : ∀ rt st ctx env p,
+    (hAsmThmClosed : ∀ rt st seeds ctx env p,
       ClaimVerify.prepareEvalCircuit validator payload = some p →
-      p.kernel = .compositional rt st →
-      ClaimVerify.runInterleavedCircuit rt st = some (ctx, env) →
+      p.kernel = .compositional rt st seeds →
+      ClaimVerify.runInterleavedCircuitWith (ClaimVerify.validatorAllowsNativePrims validator) rt st = some (ctx, env) →
       ∀ cv v, env.find? p.inKey = some (.thmInfo cv v) →
         v.hasFvar = false ∧ v.looseBVarsBounded 0 = true) :
     ∃ (p : ClaimVerify.PreparedEvalClaim) (env : Env .anon),
@@ -1795,7 +1893,7 @@ theorem verifyEvalCircuit_sound_semantic (V : Type w) [SetTheory V]
   | some p =>
     rw [hp] at h; dsimp only at h
     cases hk0 : p.kernel with
-    | selfContained ds ev preOk =>
+    | selfContained _ _ _ ds ev preOk =>
       rw [hk0] at h; dsimp only at h
       cases hk : ClaimVerify.runCertifiedKernelTrie preOk ev ds with
       | none => rw [hk] at h; exact nomatch h
@@ -1808,17 +1906,17 @@ theorem verifyEvalCircuit_sound_semantic (V : Type w) [SetTheory V]
           fun cv v hf => let ht := hTT p.inKey cv v hf; ⟨ht.1, ht.2.1⟩
         exact ⟨p, env, rfl, hEnv, kernelModelBundle_of_envModelT V hEnv,
           checkEvalEnvPair_sound_semantic hEnv hfa hfindEq hrc hprim hThmClosed h⟩
-    | compositional rt st =>
+    | compositional rt st seeds =>
       rw [hk0] at h; dsimp only at h
-      cases hk : ClaimVerify.runInterleavedCircuit rt st with
+      cases hk : ClaimVerify.runInterleavedCircuitWith (ClaimVerify.validatorAllowsNativePrims validator) rt st with
       | none => rw [hk] at h; exact nomatch h
       | some res =>
         obtain ⟨ctx, env⟩ := res
         rw [hk] at h; dsimp only at h
         have hstep : AssumedStepsSound V rt st :=
           hAsm rt st (by unfold ClaimVerify.evalFrontier; rw [hp]; dsimp only; rw [hk0])
-        obtain ⟨hfa, hfindEq, hrc, hprim, hEnv⟩ := runInterleavedCircuit_full V hstep hk
-        have hThmClosed := hAsmThmClosed rt st ctx env p hp hk0 hk
+        obtain ⟨hfa, hfindEq, hrc, hprim, hEnv⟩ := runInterleavedCircuitWith_full V hstep hk
+        have hThmClosed := hAsmThmClosed rt st seeds ctx env p hp hk0 hk
         exact ⟨p, env, rfl, hEnv, kernelModelBundle_of_envModelT V hEnv,
           checkEvalEnvPair_sound_semantic hEnv hfa hfindEq hrc hprim hThmClosed h⟩
 
@@ -1857,8 +1955,8 @@ theorem verifyEvalPure_sound_semantic (V : Type w) [SetTheory V]
           rw [hchkRT] at h; dsimp only at h
           cases hcol : ClaimVerify.collectPureFuel store (ClaimVerify.hashWordsOfFn hashFn) rt
               false false .empty .empty ClaimVerify.claimWalkFuel
-              [.enter (Wire.digestWordsOfByteList inAddr) false,
-               .enter (Wire.digestWordsOfByteList outAddr) false] .empty default with
+              [.enter (Wire.digestWordsOfByteList inAddr) false false,
+               .enter (Wire.digestWordsOfByteList outAddr) false false] .empty default with
           | none => rw [hcol] at h; exact nomatch h
           | some st =>
             rw [hcol] at h; dsimp only at h
@@ -1902,7 +2000,7 @@ theorem verifyEvalPure_sound_semantic (V : Type w) [SetTheory V]
                             exact nomatch h
                           | true =>
                             dsimp only
-                            cases hty : exprErasePwEqFO cvIn.type cvOut.type with
+                            cases hty : exprEqFO cvIn.type cvOut.type with
                             | false =>
                               simp only [hlen, hty, Bool.true_and] at h
                               exact nomatch h
@@ -1914,7 +2012,7 @@ theorem verifyEvalPure_sound_semantic (V : Type w) [SetTheory V]
                               | some nf =>
                                 dsimp only
                                 rw [hnf] at h; dsimp only at h
-                                cases hval : exprErasePwEqFO nf vOut with
+                                cases hval : exprEqFO nf vOut with
                                 | false => rw [hval] at h; dsimp only at h; exact nomatch h
                                 | true =>
                                   rw [hval] at h; dsimp only at h
@@ -1931,7 +2029,7 @@ theorem verifyEvalPure_sound_semantic (V : Type w) [SetTheory V]
                             exact nomatch h
                           | true =>
                             dsimp only
-                            cases hty : exprErasePwEqFO cvIn.type cvOut.type with
+                            cases hty : exprEqFO cvIn.type cvOut.type with
                             | false =>
                               simp only [hlen, hty, Bool.true_and] at h
                               exact nomatch h
@@ -1943,7 +2041,7 @@ theorem verifyEvalPure_sound_semantic (V : Type w) [SetTheory V]
                               | some nf =>
                                 dsimp only
                                 rw [hnf] at h; dsimp only at h
-                                cases hval : exprErasePwEqFO nf vOut with
+                                cases hval : exprEqFO nf vOut with
                                 | false => rw [hval] at h; dsimp only at h; exact nomatch h
                                 | true =>
                                   rw [hval] at h; dsimp only at h
@@ -1953,5 +2051,109 @@ theorem verifyEvalPure_sound_semantic (V : Type w) [SetTheory V]
                 obtain ⟨rfl, hchkPair⟩ := hpair
                 exact ⟨hEnv, kernelModelBundle_of_envModelT V hEnv, hTT, rt,
                   checkEvalEnvPair_sound_semantic hEnv hfa hfindEq hrc hprim hThmClosed hchkPair⟩
+
+/-- **Self-contained pure `Store` `Eval` semantic soundness (`PureVerify.verifyEvalStore`):**
+whenever `verifyEvalStore s validator payload = 1` with no assumption frontier
+(`evalStoreFrontier s validator payload = none`), there exists a prepared claim `p` and
+verified environment `env` satisfying `EnvModelT V .verified env`, `KernelModelBundle V env`,
+`ThmTyped env`, and `Nonempty (EvalPairSemantic env p.inKey p.outKey)`. -/
+theorem verifyEvalStore_selfContained_sound_semantic (V : Type w) [SetTheory V]
+    {s : Store} {validator : Nat} {payload : Wire.ByteList}
+    (h : verifyEvalStore s validator payload = 1)
+    (hNoAsm : evalStoreFrontier s validator payload = none) :
+    ∃ (p : ClaimVerify.PreparedEvalClaim) (env : Env .anon),
+      prepareEvalStore s validator payload = some p ∧
+      EnvModelT V .verified env ∧
+      KernelModelBundle V env ∧
+      ThmTyped env ∧
+      Nonempty (EvalPairSemantic env p.inKey p.outKey) := by
+  unfold verifyEvalStore at h
+  cases hp : prepareEvalStore s validator payload with
+  | none => rw [hp] at h; exact nomatch h
+  | some p =>
+    rw [hp] at h; dsimp only at h
+    cases hk0 : p.kernel with
+    | selfContained _ _ _ ds ev preOk =>
+      rw [hk0] at h; dsimp only at h
+      cases hk : ClaimVerify.runCertifiedKernelTrie preOk ev ds with
+      | none => rw [hk] at h; exact nomatch h
+      | some res =>
+        obtain ⟨ctx, env⟩ := res
+        rw [hk] at h; dsimp only at h
+        obtain ⟨hfa, hfindEq, hrc, hprim, hEnv, hTT⟩ := runCertifiedKernelTrie_full V hk
+        have hThmClosed : ∀ cv v, env.find? p.inKey = some (.thmInfo cv v) →
+            v.hasFvar = false ∧ v.looseBVarsBounded 0 = true :=
+          fun cv v hf => let ht := hTT p.inKey cv v hf; ⟨ht.1, ht.2.1⟩
+        exact ⟨p, env, rfl, hEnv, kernelModelBundle_of_envModelT V hEnv, hTT,
+          checkEvalEnvPair_sound_semantic hEnv hfa hfindEq hrc hprim hThmClosed h⟩
+    | compositional rt st _ =>
+      have hsome : evalStoreFrontier s validator payload = some (rt, st) := by
+        unfold evalStoreFrontier
+        rw [hp]
+        dsimp only
+        rw [hk0]
+      rw [hNoAsm] at hsome
+      exact nomatch hsome
+
+/-- **Unconditional end-to-end semantic model equality for self-contained `PureVerify.verifyEvalStore`:**
+directly on the shipped pure `Store` path used by `IxCCAiur.IxVM.verify`, acceptance with no
+assumption frontier yields `Ix.Kernel.Rules.DefEq env 0 hsem.vIn hsem.vOut` and a model
+`M : Ix.Kernel.Model V env` in every set theory `V` assigning equal values to `p.inKey` and
+`p.outKey`. -/
+theorem verifyEvalStore_selfContained_model_eq (V : Type w) [SetTheory V]
+    {s : Store} {validator : Nat} {payload : Wire.ByteList}
+    (h : verifyEvalStore s validator payload = 1)
+    (hNoAsm : evalStoreFrontier s validator payload = none) :
+    ∃ (p : ClaimVerify.PreparedEvalClaim) (env : Env .anon)
+      (hsem : EvalPairSemantic env p.inKey p.outKey),
+      prepareEvalStore s validator payload = some p ∧
+      EnvModelT V .verified env ∧
+      KernelModelBundle V env ∧
+      ThmTyped env ∧
+      Ix.Kernel.Rules.DefEq env 0 hsem.vIn hsem.vOut ∧
+      ∃ M : Ix.Kernel.Model V env,
+        (∀ φ : LevelParam → Nat, M.cval p.inKey φ = M.cval p.outKey φ) ∧
+        (∀ (hintIn : ReducibilityHint),
+          env.find? p.inKey = some (.defnInfo hsem.cvIn hsem.vIn hintIn) →
+          ∀ (φ : LevelParam → Nat) (ρ : BVarIdx → V),
+            Denotes M.cval env φ ρ hsem.vIn (M.cval p.inKey φ) ∧
+            Denotes M.cval env φ ρ hsem.vOut (M.cval p.inKey φ)) := by
+  obtain ⟨p, env, hp, hEnv, hB, hTT, ⟨hsem⟩⟩ :=
+    verifyEvalStore_selfContained_sound_semantic V h hNoAsm
+  obtain ⟨hdef, hmod⟩ := hsem.defEq_and_model hEnv
+  exact ⟨p, env, hsem, hp, hEnv, hB, hTT, hdef, hmod⟩
+
+/-- **Monomorphic `GroundedEval` for self-contained `PureVerify.verifyEvalStore`:**
+whenever the input constant has no universe parameters (`hsem.cvIn.levelParams = []`),
+yields `Ix.Kernel.Rules.DefEq env 0 (.const p.inKey []) (.const p.outKey [])` and
+`Ix.DynamicLink.GroundedEval env (.const p.inKey []) (.const p.outKey []) hsem.cvIn.type`. -/
+theorem verifyEvalStore_selfContained_groundedEval (V : Type w) [SetTheory V]
+    {s : Store} {validator : Nat} {payload : Wire.ByteList}
+    (h : verifyEvalStore s validator payload = 1)
+    (hNoAsm : evalStoreFrontier s validator payload = none) :
+    ∃ (p : ClaimVerify.PreparedEvalClaim) (env : Env .anon)
+      (hsem : EvalPairSemantic env p.inKey p.outKey),
+      prepareEvalStore s validator payload = some p ∧
+      EnvModelT V .verified env ∧
+      KernelModelBundle V env ∧
+      ThmTyped env ∧
+      (hsem.cvIn.levelParams = [] →
+        Ix.Kernel.Rules.DefEq env 0 (.const p.inKey []) (.const p.outKey []) ∧
+        Ix.DynamicLink.GroundedEval env (.const p.inKey []) (.const p.outKey []) hsem.cvIn.type) := by
+  obtain ⟨p, env, hp, hEnv, hB, hTT, ⟨hsem⟩⟩ :=
+    verifyEvalStore_selfContained_sound_semantic V h hNoAsm
+  exact ⟨p, env, hsem, hp, hEnv, hB, hTT, fun hlps => hsem.groundedEval_of_mono_uncond hTT hlps⟩
+
+/-- info: 'IxCCAiur.IxVM.EvalSound.verifyEvalCircuit_selfContained_model_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms verifyEvalCircuit_selfContained_model_eq
+
+/-- info: 'IxCCAiur.IxVM.EvalSound.verifyEvalStore_selfContained_sound_semantic' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms verifyEvalStore_selfContained_sound_semantic
+
+/-- info: 'IxCCAiur.IxVM.EvalSound.verifyEvalStore_selfContained_model_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms verifyEvalStore_selfContained_model_eq
+
+/-- info: 'IxCCAiur.IxVM.EvalSound.verifyEvalStore_selfContained_groundedEval' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms verifyEvalStore_selfContained_groundedEval
 
 end IxCCAiur.IxVM.EvalSound
