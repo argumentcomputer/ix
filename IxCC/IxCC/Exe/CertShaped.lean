@@ -228,7 +228,7 @@ theorem checkArtifactShape_immortal_checks {policy : CompilePolicy} {kind : ExeK
     SrcShape.rootOk a.front sc 0 (match kind with | .plain => arity | .machine => 2) = true := by
   unfold checkArtifactShape at h
   dsimp only at h
-  set sc₀ := SrcShape.Produce.produceAll a.src (a.src.roots.map (·.2))
+  generalize SrcShape.Produce.produceAll a.src (a.src.roots.map (·.2)) = sc₀ at h
   by_cases hlen : 4000 < sc₀.insts.length
   · rw [if_pos hlen] at h; cases h
   · rw [if_neg hlen] at h
@@ -253,7 +253,7 @@ theorem checkArtifactShape_plainRc_checks {kind : ExeKind}
     SrcShape.natRootOk a.src sc 0 (match kind with | .plain => arity | .machine => 2) = true := by
   unfold checkArtifactShape at h
   dsimp only at h
-  set sc₀ := SrcShape.Produce.produceAll a.src (a.src.roots.map (·.2))
+  generalize SrcShape.Produce.produceAll a.src (a.src.roots.map (·.2)) = sc₀ at h
   by_cases hlen : 4000 < sc₀.insts.length
   · rw [if_pos hlen] at h; cases h
   · rw [if_neg hlen] at h
@@ -482,45 +482,44 @@ theorem verifyExeBytesShaped_refines {exeBytes : ByteArray}
   unfold verifyExeBytes
   obtain ⟨⟨coreSz, payloadBytes⟩, hextM, h⟩ := except_bind_ok h
   rw [except_bind_eq hextM]
-  dsimp only at h ⊢
+  try dsimp only at h ⊢
   obtain ⟨mode, hmodeM, h⟩ := except_bind_ok h
   rw [except_bind_eq hmodeM]
-  dsimp only at h ⊢
   by_cases hm1 : (mode == modeRecheck) = true
   · rw [if_pos hm1] at h ⊢
-    obtain ⟨payload, h1, h⟩ := except_bind_ok h; dsimp only at h ⊢; rw [except_bind_eq h1]
-    obtain ⟨claim, h2, h⟩ := except_bind_ok h; dsimp only at h ⊢; rw [except_bind_eq h2]
-    obtain ⟨envBytes, h3, h⟩ := except_bind_ok h; dsimp only at h ⊢; rw [except_bind_eq h3]
-    obtain ⟨eqRaw, h4, h⟩ := except_bind_ok h; dsimp only at h ⊢; rw [except_bind_eq h4]
-    obtain ⟨certText, h5, h⟩ := except_bind_ok h; dsimp only at h ⊢; rw [except_bind_eq h5]
-    obtain ⟨equations, h6, h⟩ := except_bind_ok h; dsimp only at h ⊢; rw [except_bind_eq h6]
-    obtain ⟨inp, h7, h⟩ := except_bind_ok h; dsimp only at h ⊢; rw [except_bind_eq h7]
-    obtain ⟨_, h8, h⟩ := except_bind_ok h; dsimp only at h ⊢; rw [except_bind_eq h8]
-    obtain ⟨a, h9, h⟩ := except_bind_ok h; dsimp only at h ⊢; rw [except_bind_eq h9]
-    obtain ⟨expectedCore, h10, h⟩ := except_bind_ok h; dsimp only at h ⊢; rw [except_bind_eq h10]
-    obtain ⟨_, h11, h⟩ := except_bind_ok h; dsimp only at h ⊢; rw [except_bind_eq h11]
+    obtain ⟨payload, h1, h⟩ := except_bind_ok h; try dsimp only at h ⊢; rw [except_bind_eq h1]
+    obtain ⟨claim, h2, h⟩ := except_bind_ok h; try dsimp only at h ⊢; rw [except_bind_eq h2]
+    obtain ⟨envBytes, h3, h⟩ := except_bind_ok h; try dsimp only at h ⊢; rw [except_bind_eq h3]
+    obtain ⟨eqRaw, h4, h⟩ := except_bind_ok h; try dsimp only at h ⊢; rw [except_bind_eq h4]
+    obtain ⟨certText, h5, h⟩ := except_bind_ok h; try dsimp only at h ⊢; rw [except_bind_eq h5]
+    obtain ⟨equations, h6, h⟩ := except_bind_ok h; try dsimp only at h ⊢; rw [except_bind_eq h6]
+    obtain ⟨inp, h7, h⟩ := except_bind_ok h; try dsimp only at h ⊢; rw [except_bind_eq h7]
+    obtain ⟨_, h8, h⟩ := except_bind_ok h; try dsimp only at h ⊢; rw [except_bind_eq h8]
+    obtain ⟨a, h9, h⟩ := except_bind_ok h; try dsimp only at h ⊢; rw [except_bind_eq h9]
+    obtain ⟨expectedCore, h10, h⟩ := except_bind_ok h; try dsimp only at h ⊢; rw [except_bind_eq h10]
+    obtain ⟨_, h11, h⟩ := except_bind_ok h; try dsimp only at h ⊢; rw [except_bind_eq h11]
     obtain ⟨sc, -, h⟩ := except_bind_ok h
     cases h
     rfl
   · rw [if_neg hm1] at h ⊢
     by_cases hm2 : (mode == modeSuccinct) = true
     · rw [if_pos hm2] at h ⊢
-      obtain ⟨m02, h1, h⟩ := except_bind_ok h; dsimp only at h ⊢; rw [except_bind_eq h1]
-      obtain ⟨_, h2, h⟩ := except_bind_ok h; dsimp only at h ⊢; rw [except_bind_eq h2]
-      obtain ⟨_, h3, h⟩ := except_bind_ok h; dsimp only at h ⊢; rw [except_bind_eq h3]
-      obtain ⟨payload, h4, h⟩ := except_bind_ok h; dsimp only at h ⊢; rw [except_bind_eq h4]
-      obtain ⟨claim, h5, h⟩ := except_bind_ok h; dsimp only at h ⊢; rw [except_bind_eq h5]
-      obtain ⟨roleTableAddr, h6, h⟩ := except_bind_ok h; dsimp only at h ⊢; rw [except_bind_eq h6]
-      obtain ⟨envBytes, h7, h⟩ := except_bind_ok h; dsimp only at h ⊢; rw [except_bind_eq h7]
-      obtain ⟨eqRaw, h8, h⟩ := except_bind_ok h; dsimp only at h ⊢; rw [except_bind_eq h8]
-      obtain ⟨certText, h9, h⟩ := except_bind_ok h; dsimp only at h ⊢; rw [except_bind_eq h9]
-      obtain ⟨equations, h10, h⟩ := except_bind_ok h; dsimp only at h ⊢; rw [except_bind_eq h10]
-      obtain ⟨inp, h11, h⟩ := except_bind_ok h; dsimp only at h ⊢; rw [except_bind_eq h11]
-      obtain ⟨_, h12, h⟩ := except_bind_ok h; dsimp only at h ⊢; rw [except_bind_eq h12]
-      obtain ⟨a, h13, h⟩ := except_bind_ok h; dsimp only at h ⊢; rw [except_bind_eq h13]
-      obtain ⟨expectedCore, h14, h⟩ := except_bind_ok h; dsimp only at h ⊢; rw [except_bind_eq h14]
-      obtain ⟨_, h15, h⟩ := except_bind_ok h; dsimp only at h ⊢; rw [except_bind_eq h15]
-      obtain ⟨_, h16, h⟩ := except_bind_ok h; dsimp only at h ⊢; rw [except_bind_eq h16]
+      obtain ⟨m02, h1, h⟩ := except_bind_ok h; try dsimp only at h ⊢; rw [except_bind_eq h1]
+      obtain ⟨_, h2, h⟩ := except_bind_ok h; try dsimp only at h ⊢; rw [except_bind_eq h2]
+      obtain ⟨_, h3, h⟩ := except_bind_ok h; try dsimp only at h ⊢; rw [except_bind_eq h3]
+      obtain ⟨payload, h4, h⟩ := except_bind_ok h; try dsimp only at h ⊢; rw [except_bind_eq h4]
+      obtain ⟨claim, h5, h⟩ := except_bind_ok h; try dsimp only at h ⊢; rw [except_bind_eq h5]
+      obtain ⟨roleTableAddr, h6, h⟩ := except_bind_ok h; try dsimp only at h ⊢; rw [except_bind_eq h6]
+      obtain ⟨envBytes, h7, h⟩ := except_bind_ok h; try dsimp only at h ⊢; rw [except_bind_eq h7]
+      obtain ⟨eqRaw, h8, h⟩ := except_bind_ok h; try dsimp only at h ⊢; rw [except_bind_eq h8]
+      obtain ⟨certText, h9, h⟩ := except_bind_ok h; try dsimp only at h ⊢; rw [except_bind_eq h9]
+      obtain ⟨equations, h10, h⟩ := except_bind_ok h; try dsimp only at h ⊢; rw [except_bind_eq h10]
+      obtain ⟨inp, h11, h⟩ := except_bind_ok h; try dsimp only at h ⊢; rw [except_bind_eq h11]
+      obtain ⟨_, h12, h⟩ := except_bind_ok h; try dsimp only at h ⊢; rw [except_bind_eq h12]
+      obtain ⟨a, h13, h⟩ := except_bind_ok h; try dsimp only at h ⊢; rw [except_bind_eq h13]
+      obtain ⟨expectedCore, h14, h⟩ := except_bind_ok h; try dsimp only at h ⊢; rw [except_bind_eq h14]
+      obtain ⟨_, h15, h⟩ := except_bind_ok h; try dsimp only at h ⊢; rw [except_bind_eq h15]
+      obtain ⟨_, h16, h⟩ := except_bind_ok h; try dsimp only at h ⊢; rw [except_bind_eq h16]
       obtain ⟨sc, -, h⟩ := except_bind_ok h
       cases h
       rfl
