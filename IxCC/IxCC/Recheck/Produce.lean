@@ -227,7 +227,7 @@ def produceArrayFir (src : Src.Program) (lam : Lam.Program)
   let original@(_, _, fir, rep) ← attempt inlining
   if info.arrayKind == .limbs && !Fir.Rep.checkWithArrays fir rep then
     let mut fallback? : Option (Anf.Pipeline.Trace × Anf.Program × Fir.Program × Fir.Rep.Cert) := none
-    for sz in [48, 32, 0] do
+    for sz in [48, 40, 16, 0] do
       if inlining.size > sz then
         if let .ok retry@(tr', _, fir', rep') := attempt { inlining with size := sz } then
           if Fir.Rep.checkWithArrays fir' rep' then
