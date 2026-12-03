@@ -247,6 +247,74 @@ acceptance, the batch policy and the base-field statement where a child passes t
 | `kA.toPinnedSystem = some sysA`, `kV.toPinnedSystem = some sysV` | Runnable check: `Key.toPinnedSystem`, evaluated by `keyOk` |
 | `L : IxVMLink kV sysV TV idx` | Named link of the bridge; `ixvmLink_formalKey` builds it for the Lean-computed IxVM key from `RootFacts` (root-message facts of `verify_claim`), which are being proved on `sb/ixcc-bridge` |
 
+### From field balance to a source execution (variable-arity lookups)
+
+The deployed keys group circuits: a lookup's function index is selected by columns, and one
+leading tag (`CALL`, `ROM`, `MEMSEG`) is used at many arities. They fail CertiFRI's fixed-arity
+channel check (`balanceKeyOk`, `statementOk`), so CertiFRI gives no integer multiset balance
+for them. The bridge does not use one. Its chain, for IxVM (`consumer_of_fieldPlainBase`) and
+for every `ProgramLink`, i.e. the aggregation and verifier programs (`consumerOf_fieldPlainBase`):
+
+1. **STARK statement to field balance (proved in CertiFRI).** The last conjunct of
+   `FieldWitnessPlain` in `BatchStatementHoldsFieldPlainBase` is `Balanced` of the lookup items,
+   claims and batch messages, over all shards, in `Fp3`. `Balanced` is a statement about the
+   formal fingerprint polynomials `fpPoly args = ∑ args_i X^i`: for every such polynomial the
+   multiplicities of the items with that polynomial sum to zero in the field. Two messages have
+   the same polynomial exactly when they agree after their trailing zeros are dropped, whatever
+   their lengths. The probability that the lookup check passes at the drawn challenges `β, γ`
+   while the items are not `Balanced` is charged inside CertiFRI's bound
+   (`fractionLE_balPoly_beta`, `fractionLE_balPoly_gamma` with `L = lenBound`, the largest
+   message length of the batch; per round at most `(3/4)/2^128` with the lookup rounds,
+   `roundErrJB_le_128`). No collision term is charged in the bridge, and none is needed: the
+   remaining steps are deterministic. The sender weight bound of the statement is not used.
+2. **Field balance to a trimmed ledger over `Fp` (proved).** `trimmed_ledger_zero_of_balanced`
+   (`Ix/Cert/MultiStark/GraphAirBridge.lean`, through `fpPoly_map_eq_iff_trimZeros`): the
+   `Fp`-valued ledger of messages, with trailing zeros dropped, is zero.
+   `loweredSystemSatisfiedSharded_of_fieldPlainBase` (`Ix/Cert/IxVMBridge/Adapt.lean`) applies it
+   after `KeyGraphSem` identifies the key's lookup messages with those of the lowered Aiur system
+   (`stage1Items_perm`), giving `LoweredSystemSatisfiedSharded` with the batch messages as
+   boundary ledger. `msgLedger_eq_memsegPreambleLedger` and `msgLedger_boundaryOk`
+   (`Messages.lean`) read that ledger as `MEMSEG` closure intervals from `messagesOk`.
+3. **Trimmed ledger to message-level facts (proved).** `checkMemo_of_fnRows_balanced`
+   (`Ix/Cert/IxVMBridge/ShardedCheckMemo.lean`), inside
+   `lowerFullSystem_satisfied_implies_checkMemo_sharded`, shows that every message the root or an
+   active row requires is the conclusion of some active row. The encoding is injective up to
+   trailing zeros on the messages it compares: the tags `CALL`, `ROM`, `MEMSEG` are distinct
+   nonzero field elements (`SmallCast` of Goldilocks below `2^63`); position 1 holds the callable
+   number (`encode_getD_one`) or the ROM width (`encodeRom_getD_one`); callable numbers of the
+   channels are distinct and below `2^63` (`Shaped.ids`, `Shaped.idBound`), so equal positions give
+   equal channels; one channel has one message shape (`Shaped.calls`, `maps`, `rootChip`,
+   `rootMaps`), so equal channels give equal lengths (`encode_length`), and equal lengths remove
+   the trailing-zero ambiguity (`trimZeros_inj_of_length`, `encode_inj`). Column-selected tags of
+   grouped circuits are covered by `FnRow.trim_ledger_apply`: on a row whose selector picks a
+   member, the evaluated lookup is that member's encoded message, padded with zeros. Counting:
+   pushes are `0` or `1` (`pushVals_bits`, from `checkChipEnables`) and there are fewer than
+   `2^63 < p` of them (the lookup-row budget), so a required message has a nonzero push sum
+   (`zero_one_sum`) and hence a receiving row with a nonzero multiplicity
+   (`active_of_recvVal_ne_zero`). Only this coverage is derived. Exact cancellation of the trace
+   multiplicities is neither derived nor needed: the memo checker recomputes its weights
+   (`Balance.weigh`, `weigh_balanced`). ROM validity uses the same ledger with per-width counts
+   below `p` (`extractWidthROMSharded_valid_segmented_zmod`).
+4. **Message facts to memo derivation (proved).** The step above concludes
+   `plan.checkMemo rom root rows = .ok ()` with a valid ROM.
+5. **Memo derivation to source execution (proved, per program).** `CircuitSound` /
+   `CircuitSoundOf` turns `checkMemo` into an observed derivation of the entry
+   (`consumer_of_fieldPlainBase`, `consumerOf_fieldPlainBase`).
+
+| Condition | Status |
+|---|---|
+| `Balanced` (field balance of fingerprint polynomials) and its challenge error | Proved in CertiFRI; part of `BatchStatementHoldsFieldPlainBase` and its bound |
+| `Shaped.check` (one shape per channel, injective callable numbers below `2^63`) | Runnable check: `shapedCheckFast` in `rootChecksB` (IxVM) and `rootChecksOfB` (aggregation, verifier); `root-checks ixvm/aggregation/verifier` evaluates them to `true` |
+| `checkChipEnables`, distinct circuit names, ROM widths, memory widths, `KeyGraphSem`, `FixedTableSem` | From the key computation `formalKeyOfCert` / `formalKeyOfCertOf` succeeding, with key-parity byte equality to the deployed key |
+| `messagesOk`, `batchRowsOk`, trace heights, two-adicity, lookup-row budget | Verifier checks (`batchPolicyOk`, `LeafFacts`) |
+| Root claim equal to the encoded root up to trailing zeros (`rootEncode`) | Proved from the root checks (`rootFacts_of_checks`) |
+
+The runnable checks are evaluated by compiled Lean, which is in the trusted base. No step
+assumes one arity per tag of the key. The outer lowering (`OuterConsumer.lean`) calls the same
+two lemmas, with no batch messages and an unsegmented ROM, and takes its root facts from
+`rootChecksOfB` of the verifier's certificate; the hiding (zero-knowledge) outer proof shape is
+outside CertiFRI's base-field statement and so outside this chain.
+
 ## 6c. One aggregation step under the recursive-composition assumption (the headline)
 
 `Ix.Cert.Aggr.RecursionPcdIx.ix_aggregation_consumer_sound_pcd`: for the deployed keys, the checks
@@ -389,7 +457,10 @@ Pr[root accepted ∧ ConsumerFails kA kV idx R.children root 1]
 Key `i` is charged CertiFRI's simultaneous tight bound
 (`verifyBytesPinned_knowledgeField_v6_569_sim_checked_unique_plain_field_base_tight`) applied to
 the root experiment itself (`RecursionPinnedTight.twoKey_rootKnowledge_tight`), with
-`Qc = (NS + Q) + N` queries and load `Wc_i = NS (S_i + 1) + W i + N (S_i + 1)`:
+`Qc = (NS + Q) + N` queries and load `Wc_i = NS (S_i + 1) + W i + N (S_i + 1)`.
+CertiFRI's simultaneous-extraction theorem fixes one binary profile, key template, system and
+fixed trace, and counts a verification only when its whole transcript is in the final log. The
+tight root term uses it per key at the root only, and it is not a bound for a heterogeneous tree.
 
 ```
 simBound = (5 Qc + SQ_i) / 2^128 + 3 (Wc_i + 9 Qc + SQ_i + NT_i)^2 / 2^257
