@@ -40,16 +40,29 @@ Each is bounded by a named assumption applied to a reduction that runs `A` and o
 relevant values: `Blake3CollisionResistant`, `KzgBlake3CollisionResistant`,
 `FoldChallengeBoundBN254`.
 
+## What is assumed
+
+Every stage verifier below the terminal is the pure port of a shipped stage program, which
+evaluates the concrete BLAKE3 (`KzgWire.blake3Hash`, `Blake3.Pure`) inside the next stage's
+circuit; the sample point `ω` supplies only the setup. No random-oracle argument crosses such
+an in-circuit verification: an adversary that evaluates the concrete hash makes no oracle
+queries. The assumptions about these verifiers, and about the native terminal with its concrete
+SHA-256, are therefore heuristic: each is stated against an abstract adversary class (read: a
+time bound) with a fixed error `ε`, and carries no query count. The chain composes adversaries,
+so each composed adversary must lie in the class of the assumption it is fed to
+(`ChainClosureBN254`). The compiler-correctness bridge is a separate open Prop
+(`CompilerBridgesBN254`).
+
 ## Result
 
-`l3_run_chain_sound_bn254`: for an adversary within the budgets of the composed reductions,
+`l3_run_chain_sound_bn254`: for an adversary `A` of the top class,
 
-  `Pr[verifier accepts (c, proof) ∧ ¬ L3RunConclusionBN254 (anchors ω) c]`
-  `≤ ε_T + ε_43 + ε_32 + ε_21 + ε_R + ε_crK + ε_crB + ε_fold`.
+  `Pr[native terminal verifier accepts (c, proof) ∧ ¬ L3RunConclusionBN254 (anchors ω) c]`
+  `≤ εQ(tQ43) + εQ(tQ32) + εT + εI43 + εI32 + ε21 + εR + εK + εB + εF`,
 
-The SHPLONK stage assumptions follow from `q`-DLOG and the IOP step
-(`ks43BN254_knowledgeSound`, `ks32BN254_knowledgeSound`, via
-`ShplonkStageKs.shplonk_stage_knowledgeSound`).
+where the two `εQ` terms are proved from `q`-DLOG via the AGM pairing step of the SHPLONK
+stages (`ks43BN254_knowledgeSound`, `ks32BN254_knowledgeSound`, through
+`ShplonkStageKs.shplonk_stage_knowledgeSound`) and the other terms are heuristic errors.
 -/
 
 set_option autoImplicit false
@@ -110,37 +123,31 @@ theorem prob_le_sum_of_cover {Ω : Type} [Fintype Ω] :
     simp only [List.map_cons, List.sum_cons]
     linarith
 
-theorem Adversary.post_queryBounded {Ω : Type} {S : Setting Ω} {Out β : Type}
-    (A : Adversary S Out) (f : S.SRS → Out → β) {q : ℕ} (hQ : ∀ s, (A.run s).QueryBounded q) :
-    ∀ s, ((A.post f).run s).QueryBounded q :=
-  fun s => OracleComp.queryBounded_map _ _ _ (hQ s)
-
 /-! ## Collision resistance and the fold challenge -/
 
-/-- **Named assumption: collision resistance of BLAKE3 (`Blake3.Pure.digest`).**
-Every adversary within time `t` (`Budget t`) making at most `q` oracle queries outputs a
-colliding pair of byte strings with probability at most `ε t q`.
+/-- **Named assumption (heuristic assumption about the concrete hash): collision resistance of
+BLAKE3 (`Blake3.Pure.digest`) against the adversary class `𝒜`.** Every adversary in `𝒜`
+outputs a colliding pair of byte strings with probability at most `ε`.
 
-Model: BLAKE3 as a random oracle with 256-bit output; the birthday bound for an adversary
-making `q` hash evaluations is `q (q − 1) / 2^257`. The assumption is used only for the
-explicit reduction that runs the chain adversary and outputs the pair of byte strings the run
-produced (`advBlake3`). -/
+A collision of the fixed function exists (pigeonhole), so this cannot hold for the class of all
+adversaries with `ε < 1`; `𝒜` must be read as a bound on running time. The value `ε` would take
+for a time-`t` adversary if BLAKE3 behaved as a random oracle with 256-bit output is the
+birthday bound `t² / 2^257`; that figure is a heuristic estimate. The chain uses the
+assumption only for the reduction that runs the chain adversary and outputs the pair of byte
+strings the run produced (`advBlake3`). -/
 def Blake3CollisionResistant {Ω : Type} [Fintype Ω] (S : Setting Ω)
-    (Budget : ℕ → (S.SRS → OracleComp S.Q S.R (List UInt8 × List UInt8)) → Prop)
-    (ε : ℕ → ℕ → ℝ) : Prop :=
-  ∀ (t q : ℕ) (B : Adversary S (List UInt8 × List UInt8)), Budget t B.run →
-    (∀ s, (B.run s).QueryBounded q) →
-    prob (fun ω => Blake3Collision (B.output ω).1 (B.output ω).2) ≤ ε t q
+    (𝒜 : Adversary S (List UInt8 × List UInt8) → Prop) (ε : ℝ) : Prop :=
+  ∀ B : Adversary S (List UInt8 × List UInt8), 𝒜 B →
+    prob (fun ω => Blake3Collision (B.output ω).1 (B.output ω).2) ≤ ε
 
-/-- **Named assumption: collision resistance of the in-circuit BLAKE3 (`KzgWire.blake3Hash`).**
-Same statement and model as `Blake3CollisionResistant` (birthday bound `q (q − 1) / 2^257`),
-for the byte-list hash the stage programs evaluate on policy bytes. -/
+/-- **Named assumption (heuristic assumption about the concrete hash): collision resistance of
+the in-circuit BLAKE3 (`KzgWire.blake3Hash`) against the adversary class `𝒜`.** Same form and
+heuristic estimate as `Blake3CollisionResistant`, for the byte-list hash the stage programs
+evaluate on policy bytes. -/
 def KzgBlake3CollisionResistant {Ω : Type} [Fintype Ω] (S : Setting Ω)
-    (Budget : ℕ → (S.SRS → OracleComp S.Q S.R (KzgWire.ByteList × KzgWire.ByteList)) → Prop)
-    (ε : ℕ → ℕ → ℝ) : Prop :=
-  ∀ (t q : ℕ) (B : Adversary S (KzgWire.ByteList × KzgWire.ByteList)), Budget t B.run →
-    (∀ s, (B.run s).QueryBounded q) →
-    prob (fun ω => KzgBlake3Collision (B.output ω).1 (B.output ω).2) ≤ ε t q
+    (𝒜 : Adversary S (KzgWire.ByteList × KzgWire.ByteList) → Prop) (ε : ℝ) : Prop :=
+  ∀ B : Adversary S (KzgWire.ByteList × KzgWire.ByteList), 𝒜 B →
+    prob (fun ω => KzgBlake3Collision (B.output ω).1 (B.output ω).2) ≤ ε
 
 open Classical in
 /-- The first pair of the list satisfying `C`, or `d`. -/
@@ -158,6 +165,16 @@ theorem pickPair_spec {α : Type} (C : α → α → Prop) (d : α × α) :
     · rcases List.mem_cons.mp hp' with rfl | hm
       · exact absurd hc h
       · exact pickPair_spec C d ps ⟨p', hm, hc⟩
+
+/-- If no pair of the list and not the default satisfies `C`, neither does the picked pair. -/
+theorem pickPair_not {α : Type} (C : α → α → Prop) (d : α × α) (hd : ¬ C d.1 d.2) :
+    ∀ ps : List (α × α), (¬ ∃ p ∈ ps, C p.1 p.2) → ¬ C (pickPair C d ps).1 (pickPair C d ps).2
+  | [], _ => hd
+  | p :: ps, h => by
+    simp only [pickPair]
+    split_ifs with hp
+    · exact fun _ => h ⟨p, List.mem_cons_self .., hp⟩
+    · exact pickPair_not C d hd ps fun ⟨p', hm, hc⟩ => h ⟨p', List.mem_cons_of_mem _ hm, hc⟩
 
 /-- The inputs of the stage-4 fold weight (`KzgPackedPure.foldWeight`): transcript, policy and
 statement digests, stage, key digest, predecessor and current accumulator points. -/
@@ -198,22 +215,20 @@ theorem foldBadBN254_card {bp : BilinearPairing} {M : BN254G1Model bp} {anchors 
   · exact absurd hboth h.2
   · exact hcard
 
-/-- **Named assumption: the stage-4 fold challenge.** Every adversary within budget that
-outputs a fold query hits a bad weight (`FoldBadBN254` on the anchors of the sample point) with
-probability at most `ε t q`.
+/-- **Named assumption (heuristic assumption about the concrete hash): the stage-4 fold
+challenge.** Every adversary in the class `𝒜` that outputs a fold query hits a bad weight
+(`FoldBadBN254` on the anchors of the sample point) with probability at most `ε`.
 
-Model: the weight is a BLAKE3 random-oracle output on a payload that contains every field of
-the query, in particular both accumulator pairs. For each query the bad set has at most one
-element (`foldBadBN254_card`), so a fresh oracle answer is bad with probability at most
-`1 / r` (plus the bias of reducing the digest into `Fr`); over `q` queries,
-`ε t q ≤ q / r` with `r = |BN254 Fr| ≈ 2^254`. -/
+The weight is the concrete BLAKE3 of a payload that contains every field of the query, in
+particular both accumulator pairs, reduced into `Fr`. For each query the bad set has at most
+one element (`foldBadBN254_card`). If BLAKE3 behaved as a random oracle, a time-`t` adversary
+would hit it with probability about `t / r`, `r = |BN254 Fr| ≈ 2^254` (plus the reduction
+bias); that figure is a heuristic estimate. -/
 def FoldChallengeBoundBN254 {Ω : Type} [Fintype Ω] (S : Setting Ω) (bp : BilinearPairing)
     (M : BN254G1Model bp) (anch : S.SRS → bp.G2 × bp.G2)
-    (Budget : ℕ → (S.SRS → OracleComp S.Q S.R (Option FoldQuery)) → Prop)
-    (ε : ℕ → ℕ → ℝ) : Prop :=
-  ∀ (t q : ℕ) (B : Adversary S (Option FoldQuery)), Budget t B.run →
-    (∀ s, (B.run s).QueryBounded q) →
-    prob (fun ω => ∃ x, B.output ω = some x ∧ FoldBadBN254 bp M (anch (S.srs ω)) x) ≤ ε t q
+    (𝒜 : Adversary S (Option FoldQuery) → Prop) (ε : ℝ) : Prop :=
+  ∀ B : Adversary S (Option FoldQuery), 𝒜 B →
+    prob (fun ω => ∃ x, B.output ω = some x ∧ FoldBadBN254 bp M (anch (S.srs ω)) x) ≤ ε
 
 /-! ## Chain parameters and stage statements -/
 
@@ -597,49 +612,56 @@ def ksRoot {Ω : Type} (S : Setting Ω) (P : ChainParamsBN254) : KsSpec Ω where
 
 /-! ## Named stage assumptions -/
 
-/-- Budget predicates for a stage argument `K`. -/
-abbrev StageBudget {Ω : Type} (K : KsSpec Ω) : Type :=
-  ℕ → (K.setting.SRS → OracleComp K.setting.Q K.setting.R (K.Stmt × K.Proof × K.Rep)) → Prop
+/-- Adversary classes for a stage argument `K`. -/
+abbrev StageClass {Ω : Type} (K : KsSpec Ω) : Type := K.Adv → Prop
 
-/-- **Named assumption: the stage-4 → stage-3 packed-SHPLONK step (BN254).**
+/-- **Named assumption (heuristic assumption about the concrete-hash verifier): the stage-4 →
+stage-3 packed-SHPLONK step (BN254).**
 What is extracted: for the stage-3 proof that stage 4 accepted (`verifyAccumulatorV1` and both
 pairing checks), a compiled stage-3 witness (`IxccKzgStepV1Stage…`) and input bytes accepted by
 `stepV1` under its key whose output accumulator is the predecessor stage 4 read
-(`Carry43…`). Model: algebraic group model over the stage setup (representations `rep`),
-BLAKE3 transcript as a random oracle, setup from a ceremony with one honest contributor.
-Error: `ε_{q-DLOG}(t') + ε_IOP(t, q)`; for BN254 the first part is proved
-(`ks43BN254_knowledgeSound`) and the second is `ShplonkIopKnowledgeSound`. -/
+(`Carry43…`). The verifier is the pure port of the shipped stage-4 program with the concrete
+BLAKE3 transcript; `ω` supplies only the setup anchors. Setting: algebraic group model over
+the stage setup (representations `rep`), setup from a ceremony with one honest contributor.
+For BN254 this Prop is derived (`ks43BN254_knowledgeSound`) from the proved `q`-DLOG pairing
+step and the heuristic `ShplonkIopKnowledgeSound`. -/
 def Stage43KnowledgeSoundBN254 {Ω : Type} [Fintype Ω] (S : Setting Ω) (P : ChainParamsBN254)
     (anch : S.SRS → P.bp.G2 × P.bp.G2) (g : P.bp.G1) (τOf : Ω → BN254Fr)
-    (Budget : StageBudget (ks43BN254 S P anch g τOf)) (ε : ℕ → ℕ → ℝ) : Prop :=
-  KnowledgeSound (ks43BN254 S P anch g τOf) Budget ε
+    (𝒜 : StageClass (ks43BN254 S P anch g τOf)) (ε : ℝ) : Prop :=
+  KnowledgeSoundAgainst (ks43BN254 S P anch g τOf) 𝒜 ε
 
-/-- **Named assumption: the stage-3 → stage-2 packed-SHPLONK step (BN254).**
+/-- **Named assumption (heuristic assumption about the concrete-hash verifier): the stage-3 →
+stage-2 packed-SHPLONK step (BN254).**
 What is extracted: for the stage-2 proof that stage 3 accepted (`stepV1` and the pairing check
 of its deferred pair), a compiled `CompressGL` witness over the scalar field on the terminal
-statement words of the root claims. Model and error as `Stage43KnowledgeSound…`. -/
+statement words of the root claims. Verifier and setting as `Stage43KnowledgeSound…`; derived
+for BN254 by `ks32BN254_knowledgeSound`. -/
 def Stage32KnowledgeSoundBN254 {Ω : Type} [Fintype Ω] (S : Setting Ω) (P : ChainParamsBN254)
     (anch : S.SRS → P.bp.G2 × P.bp.G2) (g : P.bp.G1) (τOf : Ω → BN254Fr)
-    (Budget : StageBudget (ks32BN254 S P anch g τOf)) (ε : ℕ → ℕ → ℝ) : Prop :=
-  KnowledgeSound (ks32BN254 S P anch g τOf) Budget ε
+    (𝒜 : StageClass (ks32BN254 S P anch g τOf)) (ε : ℝ) : Prop :=
+  KnowledgeSoundAgainst (ks32BN254 S P anch g τOf) 𝒜 ε
 
-/-- **Named assumption: the stage-2 → stage-1 FRI step (two-layer policy).**
+/-- **Named assumption (heuristic assumption about the concrete-hash verifier): the stage-2 →
+stage-1 FRI step (two-layer policy).**
 What is extracted: for the `CompressWrap` proof stage 2 accepted on the wrap statement under the
 pinned wrap key, a compiled Goldilocks `CompressWrap` witness on the root statement words.
-Model: BLAKE3 Fiat–Shamir transcript as a random oracle; FRI soundness of the Protocol v6
-configuration (CertiFRI). Error: the FRI round-by-round bound for that configuration in `q`
-oracle queries (targeting 128 bits at the Johnson radius). -/
+The verifier is the pure port of the stage-2 program's STARK verifier with the concrete BLAKE3
+transcript, run inside the stage-2 circuit. CertiFRI's random-oracle theorem covers a natively
+verified proof only and does not apply; its single-proof figure is a heuristic estimate of
+`ε` for adversaries of the class `𝒜`. -/
 def Stage21KnowledgeSound {Ω : Type} [Fintype Ω] (S : Setting Ω) (P : ChainParamsBN254)
-    (Budget : StageBudget (ks21 S P)) (ε : ℕ → ℕ → ℝ) : Prop :=
-  KnowledgeSound (ks21 S P) Budget ε
+    (𝒜 : StageClass (ks21 S P)) (ε : ℝ) : Prop :=
+  KnowledgeSoundAgainst (ks21 S P) 𝒜 ε
 
-/-- **Named assumption: the root FRI step.**
+/-- **Named assumption (heuristic assumption about the concrete-hash verifier): the root FRI
+step.**
 What is extracted: for the root `CompressWrap` proof accepted under the pinned root key on the
-root statement of `c`, an accepted `ix_aggr` tree whose root statement `c` binds. Model and
-error as `Stage21KnowledgeSound` (FRI, BLAKE3 random oracle, CertiFRI). -/
+root statement of `c`, an accepted `ix_aggr` tree whose root statement `c` binds. Verifier and
+heuristic estimate as `Stage21KnowledgeSound`. The truth of the root statement rests on this
+assumption. -/
 def RootKnowledgeSound {Ω : Type} [Fintype Ω] (S : Setting Ω) (P : ChainParamsBN254)
-    (Budget : StageBudget (ksRoot S P)) (ε : ℕ → ℕ → ℝ) : Prop :=
-  KnowledgeSound (ksRoot S P) Budget ε
+    (𝒜 : StageClass (ksRoot S P)) (ε : ℝ) : Prop :=
+  KnowledgeSoundAgainst (ksRoot S P) 𝒜 ε
 
 /-! ## Outputs of the composed adversaries (as functions of setup anchors and root claims) -/
 
@@ -1105,22 +1127,20 @@ def view32BN254 {Ω : Type} (S : Setting Ω) (P : ChainParamsBN254)
 open Ix.Cert.Crypto.KzgAgm (PairingSetting KzgSetting QDlogHard) in
 /-- **Stage-4 → stage-3 knowledge soundness from `q`-DLOG and the SHPLONK IOP step.** The
 pairing step is proved (`ShplonkStageKs.shplonk_stage_knowledgeSound`); the IOP step is the
-named assumption `ShplonkIopKnowledgeSound`. -/
+heuristic assumption `ShplonkIopKnowledgeSound` for the class `𝒜` with error `εI`. -/
 theorem ks43BN254_knowledgeSound {Ω : Type} [Fintype Ω] (S : Setting Ω) (P : ChainParamsBN254)
     (anch : S.SRS → P.bp.G2 × P.bp.G2) (g : P.bp.G1) (τOf : Ω → BN254Fr)
     (hHonest : ∀ ω, HonestAnchors P.bp g (anch (S.srs ω)) (τOf ω))
-    {PS : PairingSetting BN254Fr} {D : ℕ} (Kz : KzgSetting (ks43BN254 S P anch g τOf).setting PS D)
+    {PS : PairingSetting BN254Fr} {D : ℕ} (Kz : KzgSetting S PS D)
     (hτ : ∀ ω, Kz.τOf ω = τOf ω)
     {BudQ : ℕ → (S.SRS → OracleComp S.Q S.R BN254Fr) → Prop} {εQ : ℕ → ℝ}
     (hQ : QDlogHard Kz BudQ εQ)
-    {Budget : ℕ → (S.SRS → OracleComp S.Q S.R (Stmt43 × List UInt8 × (KzgWire.G1Point → BN254Fr[X]))) → Prop}
-    {εI : ℕ → ℕ → ℝ}
+    {𝒜 : StageClass (ks43BN254 S P anch g τOf)} {εI : ℝ}
     (hI : ShplonkIopKnowledgeSound (ks43BN254 S P anch g τOf) (view43BN254 S P anch g τOf hHonest)
-      Budget εI)
-    (tQ : ℕ → ℕ)
-    (hRed : ∀ t (A : Adversary S (Stmt43 × List UInt8 × (KzgWire.G1Point → BN254Fr[X]))),
-      Budget t A.run → BudQ (tQ t) (rootReduction Kz (view43BN254 S P anch g τOf hHonest) A).run) :
-    KnowledgeSound (ks43BN254 S P anch g τOf) Budget (fun t q => εQ (tQ t) + εI t q) :=
+      𝒜 εI)
+    (tQ : ℕ)
+    (hRed : ∀ A, 𝒜 A → BudQ tQ (rootReduction Kz (view43BN254 S P anch g τOf hHonest) A).run) :
+    Stage43KnowledgeSoundBN254 S P anch g τOf 𝒜 (εQ tQ + εI) :=
   shplonk_stage_knowledgeSound _ _ Kz hτ hQ hI tQ hRed
 
 open Ix.Cert.Crypto.KzgAgm (PairingSetting KzgSetting QDlogHard) in
@@ -1128,18 +1148,16 @@ open Ix.Cert.Crypto.KzgAgm (PairingSetting KzgSetting QDlogHard) in
 theorem ks32BN254_knowledgeSound {Ω : Type} [Fintype Ω] (S : Setting Ω) (P : ChainParamsBN254)
     (anch : S.SRS → P.bp.G2 × P.bp.G2) (g : P.bp.G1) (τOf : Ω → BN254Fr)
     (hHonest : ∀ ω, HonestAnchors P.bp g (anch (S.srs ω)) (τOf ω))
-    {PS : PairingSetting BN254Fr} {D : ℕ} (Kz : KzgSetting (ks32BN254 S P anch g τOf).setting PS D)
+    {PS : PairingSetting BN254Fr} {D : ℕ} (Kz : KzgSetting S PS D)
     (hτ : ∀ ω, Kz.τOf ω = τOf ω)
     {BudQ : ℕ → (S.SRS → OracleComp S.Q S.R BN254Fr) → Prop} {εQ : ℕ → ℝ}
     (hQ : QDlogHard Kz BudQ εQ)
-    {Budget : ℕ → (S.SRS → OracleComp S.Q S.R (Stmt32 × List UInt8 × (KzgWire.G1Point → BN254Fr[X]))) → Prop}
-    {εI : ℕ → ℕ → ℝ}
+    {𝒜 : StageClass (ks32BN254 S P anch g τOf)} {εI : ℝ}
     (hI : ShplonkIopKnowledgeSound (ks32BN254 S P anch g τOf) (view32BN254 S P anch g τOf hHonest)
-      Budget εI)
-    (tQ : ℕ → ℕ)
-    (hRed : ∀ t (A : Adversary S (Stmt32 × List UInt8 × (KzgWire.G1Point → BN254Fr[X]))),
-      Budget t A.run → BudQ (tQ t) (rootReduction Kz (view32BN254 S P anch g τOf hHonest) A).run) :
-    KnowledgeSound (ks32BN254 S P anch g τOf) Budget (fun t q => εQ (tQ t) + εI t q) :=
+      𝒜 εI)
+    (tQ : ℕ)
+    (hRed : ∀ A, 𝒜 A → BudQ tQ (rootReduction Kz (view32BN254 S P anch g τOf hHonest) A).run) :
+    Stage32KnowledgeSoundBN254 S P anch g τOf 𝒜 (εQ tQ + εI) :=
   shplonk_stage_knowledgeSound _ _ Kz hτ hQ hI tQ hRed
 
 /-! ## The composed adversaries -/
@@ -1213,30 +1231,70 @@ theorem prob_le_of_cover8 {Ω : Type} [Fintype Ω] {Q E1 E2 E3 E4 E5 E6 E7 E8 : 
   simp only [List.map_cons, List.map_nil, List.sum_cons, List.sum_nil] at hc
   linarith
 
+/-! ## Open compiler bridges and closure of the adversary classes -/
+
+/-- **Open compiler-correctness bridges of the BN254 chain.** Deterministic statements about
+the compiled programs, separate from the cryptographic assumptions; not proved. -/
+structure CompilerBridgesBN254 {Ω : Type} {sha256 : List UInt8 → List UInt8}
+    (key : AiurScsTerminalKey sha256) (arg : TerminalArgument Ω) (P : ChainParamsBN254)
+    (anch : arg.setting.SRS → P.bp.G2 × P.bp.G2) : Prop where
+  /-- The PLONK export of the stage-4 program is correct (`TerminalToStage4BN254`). -/
+  terminalToStage4 : ∀ ω,
+    TerminalToStage4BN254 key P.bp P.M (anch (arg.setting.srs ω)) P.cfg (arg.bsb22 ω)
+
+/-- **Closure of the adversary classes under the chain's reductions (BN254).** Each composed
+adversary of the chain (`advTerminal`, `adv43`, `adv32`, `adv21`, `advRoot`, the collision
+pickers `advKzg`, `advBlake3` and the fold query `advFold`) of an adversary in the top class
+`𝒜` lies in the class of the assumption it is fed to. With classes read as time bounds, each
+reduction adds the time of a post-processing of the adversary's output. -/
+structure ChainClosureBN254 {Ω : Type} {S : Setting Ω} {R : Type} (P : ChainParamsBN254)
+    (anch : S.SRS → P.bp.G2 × P.bp.G2)
+    (rep43 rep32 : S.SRS → List UInt8 × List UInt8 × R → KzgWire.G1Point → BN254Fr[X])
+    (𝒜 : Adversary S (List UInt8 × List UInt8 × R) → Prop)
+    (𝒜T : Adversary S (Vector UInt8 32 × List UInt8 × R) → Prop)
+    (𝒜43 : Adversary S (Stmt43 × List UInt8 × (KzgWire.G1Point → BN254Fr[X])) → Prop)
+    (𝒜32 : Adversary S (Stmt32 × List UInt8 × (KzgWire.G1Point → BN254Fr[X])) → Prop)
+    (𝒜21 𝒜R : Adversary S ((List UInt8 × List UInt8) × List UInt8 × Unit) → Prop)
+    (𝒜K : Adversary S (KzgWire.ByteList × KzgWire.ByteList) → Prop)
+    (𝒜B : Adversary S (List UInt8 × List UInt8) → Prop)
+    (𝒜F : Adversary S (Option FoldQuery) → Prop) : Prop where
+  terminal : ∀ A, 𝒜 A → 𝒜T (advTerminal P A)
+  stage43 : ∀ A, 𝒜 A → 𝒜43 (adv43 P anch rep43 A)
+  stage32 : ∀ A, 𝒜 A → 𝒜32 (adv32 P anch rep32 A)
+  stage21 : ∀ A, 𝒜 A → 𝒜21 (adv21 P A)
+  root : ∀ A, 𝒜 A → 𝒜R (advRoot P A)
+  kzgCollision : ∀ A, 𝒜 A → 𝒜K (advKzg P anch A)
+  blake3Collision : ∀ A, 𝒜 A → 𝒜B (advBlake3 P A)
+  fold : ∀ A, 𝒜 A → 𝒜F (advFold P anch A)
+
 /-! ## The run-chain theorem (BN254 terminal) -/
 
+open Ix.Cert.Crypto.KzgAgm (PairingSetting KzgSetting QDlogHard) in
 /-- **End-to-end soundness of the compiled L3 chain for the shipped `verify_v1` terminal over
 BN254, as a probability over one run.**
 
-For an adversary `A` that outputs root claims `c`, a terminal proof and its representations,
-the probability that the L3 verifier accepts (`arg.plonkVerify` on the limbs of
-`S = pol.terminalDigest pin c` with the pinned key bytes) while the chain conclusion
-`L3RunConclusionBN254` fails for `c` and the setup anchors of the sample point is at most
+The natively verified layer is the terminal PLONK only (`ix verify`, `l3_verifier.rs`,
+`IxL3PlonkVerifier.sol`). For an adversary `A` in the class `𝒜` that outputs root claims `c`, a
+terminal proof and its representations, the probability that the native terminal verifier
+accepts (`arg.plonkVerify` on the limbs of `S = pol.terminalDigest pin c` with the pinned key
+bytes) while the chain conclusion `L3RunConclusionBN254` (stages 4, 3, 2, 1 and the root
+aggregation statement bound to `c`) fails for the setup anchors of the sample point is at most
 
-  `εT + ε43 + ε32 + ε21 + εR + εK + εB + εF`
+  `εQ tQ43 + εQ tQ32` (proved: `q`-DLOG via the AGM SHPLONK pairing step at stages 4 → 3 and
+  3 → 2)
+  `+ εT + εI43 + εI32 + ε21 + εR` (heuristic: one per in-circuit crossing and the native
+  terminal)
+  `+ εK + εB + εF` (heuristic: the two BLAKE3 collision terms and the fold challenge).
 
-evaluated at the adversary's time `t` and query bound `q`, where each term is the error of a
-named assumption applied to the composed adversary of its step:
-* `εT`: terminal PLONK + BSB22 (`PlonkBsb22KnowledgeSound`), with the compiler bridge `bridge`;
-* `ε43`, `ε32`: packed-SHPLONK stages (`ks43BN254`, `ks32BN254`; see
-  `ks43BN254_knowledgeSound`, `ks32BN254_knowledgeSound` for the split into `q`-DLOG and the
-  IOP step);
-* `ε21`, `εR`: FRI stages (`ks21`, `ksRoot`);
-* `εK`, `εB`: collision resistance of the two BLAKE3 instances on the pairs the run produced;
-* `εF`: the stage-4 fold challenge on the run's fold query.
-
-The budget hypotheses `hB*` state that each composed adversary runs within the budget of its
-assumption; they are not derivable for Lean functions and are hypotheses of the theorem. -/
+Hypotheses:
+* `bridges`: the open compiler-correctness bridges;
+* `hHonest`, `Kz`, `hτ`, `hQ`: the setup model (honest anchors sharing the `q`-DLOG trapdoor)
+  and `q`-DLOG, from which the first two terms are proved;
+* `hT`, `hI43`, `hI32`, `h21`, `hR`, `hK`, `hB3`, `hF`: the heuristic assumptions about the
+  concrete-hash verifiers, each for its adversary class and error;
+* `closure`, `hRed43`, `hRed32`: the composed adversaries of `A` lie in those classes and the
+  `q`-DLOG root-finding reductions within the `q`-DLOG budgets `tQ43`, `tQ32`;
+* `hAlgT`, `hAlg43`, `hAlg32`: the algebraic representations of the run are correct. -/
 theorem l3_run_chain_sound_bn254 {Ω : Type} [Fintype Ω] {sha256 : List UInt8 → List UInt8}
     {key : AiurScsTerminalKey sha256} {arg : TerminalArgument Ω}
     (P : ChainParamsBN254) (anch : arg.setting.SRS → P.bp.G2 × P.bp.G2)
@@ -1244,81 +1302,108 @@ theorem l3_run_chain_sound_bn254 {Ω : Type} [Fintype Ω] {sha256 : List UInt8 �
     (hPinned : ManifestPinned sha256 P.manifest)
     (hCfgPol : P.cfg.policyDigest =
       KzgWire.blake3HashWords (uint8ListToByteList P.manifest.policy.encode))
-    (bridge : ∀ ω, TerminalToStage4BN254 key P.bp P.M (anch (arg.setting.srs ω)) P.cfg (arg.bsb22 ω))
-    {BudT εT} (hT : PlonkBsb22KnowledgeSound key arg BudT εT)
-    {Bud43 ε43} (h43 : Stage43KnowledgeSoundBN254 arg.setting P anch g τOf Bud43 ε43)
-    {Bud32 ε32} (h32 : Stage32KnowledgeSoundBN254 arg.setting P anch g τOf Bud32 ε32)
-    {Bud21 ε21} (h21 : Stage21KnowledgeSound arg.setting P Bud21 ε21)
-    {BudR εR} (hR : RootKnowledgeSound arg.setting P BudR εR)
-    {BudK εK} (hK : KzgBlake3CollisionResistant arg.setting BudK εK)
-    {BudB εB} (hB3 : Blake3CollisionResistant arg.setting BudB εB)
-    {BudF εF} (hF : FoldChallengeBoundBN254 arg.setting P.bp P.M anch BudF εF)
-    (A : Adversary arg.setting (List UInt8 × List UInt8 × arg.Rep)) {t q : ℕ}
-    (hQ : ∀ s, (A.run s).QueryBounded q)
+    (bridges : CompilerBridgesBN254 key arg P anch)
+    (hHonest : ∀ ω, HonestAnchors P.bp g (anch (arg.setting.srs ω)) (τOf ω))
+    {PS : PairingSetting BN254Fr} {D : ℕ} (Kz : KzgSetting arg.setting PS D)
+    (hτ : ∀ ω, Kz.τOf ω = τOf ω)
+    {BudQ : ℕ → (arg.setting.SRS → OracleComp arg.setting.Q arg.setting.R BN254Fr) → Prop}
+    {εQ : ℕ → ℝ} (hQ : QDlogHard Kz BudQ εQ)
+    {𝒜T : Adversary arg.setting (Vector UInt8 32 × List UInt8 × arg.Rep) → Prop} {εT : ℝ}
+    (hT : PlonkBsb22KnowledgeSound key arg 𝒜T εT)
+    {𝒜43 : Adversary arg.setting (Stmt43 × List UInt8 × (KzgWire.G1Point → BN254Fr[X])) → Prop}
+    {εI43 : ℝ}
+    (hI43 : ShplonkIopKnowledgeSound (ks43BN254 arg.setting P anch g τOf)
+      (view43BN254 arg.setting P anch g τOf hHonest) 𝒜43 εI43)
+    {𝒜32 : Adversary arg.setting (Stmt32 × List UInt8 × (KzgWire.G1Point → BN254Fr[X])) → Prop}
+    {εI32 : ℝ}
+    (hI32 : ShplonkIopKnowledgeSound (ks32BN254 arg.setting P anch g τOf)
+      (view32BN254 arg.setting P anch g τOf hHonest) 𝒜32 εI32)
+    {𝒜21 : Adversary arg.setting ((List UInt8 × List UInt8) × List UInt8 × Unit) → Prop}
+    {ε21 : ℝ} (h21 : Stage21KnowledgeSound arg.setting P 𝒜21 ε21)
+    {𝒜R : Adversary arg.setting ((List UInt8 × List UInt8) × List UInt8 × Unit) → Prop}
+    {εR : ℝ} (hR : RootKnowledgeSound arg.setting P 𝒜R εR)
+    {𝒜K : Adversary arg.setting (KzgWire.ByteList × KzgWire.ByteList) → Prop} {εK : ℝ}
+    (hK : KzgBlake3CollisionResistant arg.setting 𝒜K εK)
+    {𝒜B : Adversary arg.setting (List UInt8 × List UInt8) → Prop} {εB : ℝ}
+    (hB3 : Blake3CollisionResistant arg.setting 𝒜B εB)
+    {𝒜F : Adversary arg.setting (Option FoldQuery) → Prop} {εF : ℝ}
+    (hF : FoldChallengeBoundBN254 arg.setting P.bp P.M anch 𝒜F εF)
     (rep43 rep32 : arg.setting.SRS → List UInt8 × List UInt8 × arg.Rep →
       KzgWire.G1Point → BN254Fr[X])
-    (hBT : BudT t (advTerminal P A).run)
+    {𝒜 : Adversary arg.setting (List UInt8 × List UInt8 × arg.Rep) → Prop}
+    (closure : ChainClosureBN254 P anch rep43 rep32 𝒜 𝒜T 𝒜43 𝒜32 𝒜21 𝒜R 𝒜K 𝒜B 𝒜F)
+    (tQ43 tQ32 : ℕ)
+    (hRed43 : ∀ A, 𝒜 A → BudQ tQ43
+      (rootReduction Kz (view43BN254 arg.setting P anch g τOf hHonest) (adv43 P anch rep43 A)).run)
+    (hRed32 : ∀ A, 𝒜 A → BudQ tQ32
+      (rootReduction Kz (view32BN254 arg.setting P anch g τOf hHonest) (adv32 P anch rep32 A)).run)
+    (A : Adversary arg.setting (List UInt8 × List UInt8 × arg.Rep)) (hA : 𝒜 A)
     (hAlgT : ∀ ω, arg.repValid ω ((advTerminal P A).output ω))
-    (hB43 : Bud43 t (adv43 P anch rep43 A).run)
     (hAlg43 : ∀ ω Q, AgmRep P.M g (τOf ω) Q (rep43 (arg.setting.srs ω) (A.output ω) Q))
-    (hB32 : Bud32 t (adv32 P anch rep32 A).run)
-    (hAlg32 : ∀ ω Q, AgmRep P.M g (τOf ω) Q (rep32 (arg.setting.srs ω) (A.output ω) Q))
-    (hB21 : Bud21 t (adv21 P A).run) (hBR : BudR t (advRoot P A).run)
-    (hBK : BudK t (advKzg P anch A).run) (hBB : BudB t (advBlake3 P A).run)
-    (hBF : BudF t (advFold P anch A).run) :
+    (hAlg32 : ∀ ω Q, AgmRep P.M g (τOf ω) Q (rep32 (arg.setting.srs ω) (A.output ω) Q)) :
     prob (fun ω =>
       arg.plonkVerify ω key.vkBytes
         (terminalPublics (P.pol.terminalDigest P.manifest.rootKeyPin (A.output ω).1))
         (A.output ω).2.1 ∧
       ¬ L3RunConclusionBN254 P (anch (arg.setting.srs ω)) (A.output ω).1) ≤
-    εT t q + ε43 t q + ε32 t q + ε21 t q + εR t q + εK t q + εB t q + εF t q := by
+    εQ tQ43 + εQ tQ32 + εT + εI43 + εI32 + ε21 + εR + εK + εB + εF := by
   -- Terminal → stage 4
   have houtT : ∀ ω, (advTerminal P A).output ω =
       (P.pol.terminalDigest P.manifest.rootKeyPin (A.output ω).1, (A.output ω).2.1,
         (A.output ω).2.2) := fun ω => Adversary.output_post _ _ _
-  have hET := KnowledgeSound.consequence (K := terminalKsSpec key arg) hT (advTerminal P A) hBT
-    (Adversary.post_queryBounded A _ hQ) hAlgT
+  have hET := KnowledgeSoundAgainst.consequence (K := terminalKsSpec key arg) hT (advTerminal P A)
+    (closure.terminal A hA) hAlgT
     (fun ω => Nonempty (Stage4Wit P (anch (arg.setting.srs ω)) (A.output ω).1))
     (fun ω w hw => by
       erw [houtT] at hw
-      have h := bridge ω (P.pol.terminalDigest P.manifest.rootKeyPin (A.output ω).1) w hw
+      have h := bridges.terminalToStage4 ω (P.pol.terminalDigest P.manifest.rootKeyPin (A.output ω).1) w hw
       rw [StatementPolicy.terminalPublicLimbs_digest] at h
       exact h)
   have hE1 : prob (fun ω =>
       arg.plonkVerify ω key.vkBytes
         (terminalPublics (P.pol.terminalDigest P.manifest.rootKeyPin (A.output ω).1))
         (A.output ω).2.1 ∧
-      ¬ Nonempty (Stage4Wit P (anch (arg.setting.srs ω)) (A.output ω).1)) ≤ εT t q :=
+      ¬ Nonempty (Stage4Wit P (anch (arg.setting.srs ω)) (A.output ω).1)) ≤ εT :=
     (prob_mono fun ω h => by
       show (terminalKsSpec key arg).verify ω _ _ ∧ _
       erw [houtT]; exact h).trans hET
-  -- Stage 4 → stage 3
+  -- Stage 4 → stage 3: proved pairing step plus the heuristic IOP step
+  have h43 := ks43BN254_knowledgeSound arg.setting P anch g τOf hHonest Kz hτ hQ
+    (𝒜 := fun B => 𝒜43 B ∧
+      BudQ tQ43 (rootReduction Kz (view43BN254 arg.setting P anch g τOf hHonest) B).run)
+    (fun B hB hAlg => hI43 B hB.1 hAlg) tQ43 (fun _ hB => hB.2)
   have hout43 : ∀ ω, (adv43 P anch rep43 A).output ω =
       (stmt43Of P (anch (arg.setting.srs ω)) (A.output ω).1,
        proof43Of P (anch (arg.setting.srs ω)) (A.output ω).1,
        rep43 (arg.setting.srs ω) (A.output ω)) := fun ω => Adversary.output_post _ _ _
-  have hE2 : prob (fun ω => Fail43 P (anch (arg.setting.srs ω)) (A.output ω).1) ≤ ε43 t q :=
+  have hE2 : prob (fun ω => Fail43 P (anch (arg.setting.srs ω)) (A.output ω).1) ≤
+      εQ tQ43 + εI43 :=
     (prob_mono fun ω h => by
       show (ks43BN254 arg.setting P anch g τOf).verify ω _ _ ∧ _
       erw [hout43]; exact h).trans
-    (KnowledgeSound.consequence (K := ks43BN254 arg.setting P anch g τOf) h43 (adv43 P anch rep43 A)
-      hB43 (Adversary.post_queryBounded A _ hQ)
+    (KnowledgeSoundAgainst.consequence (K := ks43BN254 arg.setting P anch g τOf) h43
+      (adv43 P anch rep43 A) ⟨closure.stage43 A hA, hRed43 A hA⟩
       (fun ω => by
         show (ks43BN254 arg.setting P anch g τOf).repValid ω _
         erw [hout43]; exact hAlg43 ω)
       (fun ω => Rel43BN254 P (stmt43Of P (anch (arg.setting.srs ω)) (A.output ω).1))
       (fun ω w hw => by erw [hout43] at hw; exact hw))
-  -- Stage 3 → stage 2
+  -- Stage 3 → stage 2: proved pairing step plus the heuristic IOP step
+  have h32 := ks32BN254_knowledgeSound arg.setting P anch g τOf hHonest Kz hτ hQ
+    (𝒜 := fun B => 𝒜32 B ∧
+      BudQ tQ32 (rootReduction Kz (view32BN254 arg.setting P anch g τOf hHonest) B).run)
+    (fun B hB hAlg => hI32 B hB.1 hAlg) tQ32 (fun _ hB => hB.2)
   have hout32 : ∀ ω, (adv32 P anch rep32 A).output ω =
       (stmt32Of P (anch (arg.setting.srs ω)) (A.output ω).1,
        proof32Of P (anch (arg.setting.srs ω)) (A.output ω).1,
        rep32 (arg.setting.srs ω) (A.output ω)) := fun ω => Adversary.output_post _ _ _
-  have hE3 : prob (fun ω => Fail32 P (anch (arg.setting.srs ω)) (A.output ω).1) ≤ ε32 t q :=
+  have hE3 : prob (fun ω => Fail32 P (anch (arg.setting.srs ω)) (A.output ω).1) ≤
+      εQ tQ32 + εI32 :=
     (prob_mono fun ω h => by
       show (ks32BN254 arg.setting P anch g τOf).verify ω _ _ ∧ _
       erw [hout32]; exact h).trans
-    (KnowledgeSound.consequence (K := ks32BN254 arg.setting P anch g τOf) h32 (adv32 P anch rep32 A)
-      hB32 (Adversary.post_queryBounded A _ hQ)
+    (KnowledgeSoundAgainst.consequence (K := ks32BN254 arg.setting P anch g τOf) h32
+      (adv32 P anch rep32 A) ⟨closure.stage32 A hA, hRed32 A hA⟩
       (fun ω => by
         show (ks32BN254 arg.setting P anch g τOf).repValid ω _
         erw [hout32]; exact hAlg32 ω)
@@ -1328,46 +1413,45 @@ theorem l3_run_chain_sound_bn254 {Ω : Type} [Fintype Ω] {sha256 : List UInt8 �
   have hout21 : ∀ ω, (adv21 P A).output ω =
       (stmt21Of P (A.output ω).1, proof21Of P (A.output ω).1, ()) :=
     fun ω => Adversary.output_post _ _ _
-  have hE4 : prob (fun ω => Fail21 P (A.output ω).1) ≤ ε21 t q :=
+  have hE4 : prob (fun ω => Fail21 P (A.output ω).1) ≤ ε21 :=
     (prob_mono fun ω h => by
       show (ks21 arg.setting P).verify ω _ _ ∧ _
       erw [hout21]; exact h).trans
-    (KnowledgeSound.consequence (K := ks21 arg.setting P) h21 (adv21 P A) hB21
-      (Adversary.post_queryBounded A _ hQ) (fun _ => trivial)
+    (KnowledgeSoundAgainst.consequence (K := ks21 arg.setting P) h21 (adv21 P A)
+      (closure.stage21 A hA) (fun _ => trivial)
       (fun ω => Rel21 P (stmt21Of P (A.output ω).1))
       (fun ω w hw => by erw [hout21] at hw; exact hw))
   -- Root step
   have houtR : ∀ ω, (advRoot P A).output ω =
       (((A.output ω).1, (rootBytesOf P (A.output ω).1).1), (rootBytesOf P (A.output ω).1).2, ()) :=
     fun ω => Adversary.output_post _ _ _
-  have hE5 : prob (fun ω => FailRoot P (A.output ω).1) ≤ εR t q :=
+  have hE5 : prob (fun ω => FailRoot P (A.output ω).1) ≤ εR :=
     (prob_mono fun ω h => by
       show (ksRoot arg.setting P).verify ω _ _ ∧ _
       erw [houtR]; exact h).trans
-    (KnowledgeSound.consequence (K := ksRoot arg.setting P) hR (advRoot P A) hBR
-      (Adversary.post_queryBounded A _ hQ) (fun _ => trivial)
+    (KnowledgeSoundAgainst.consequence (K := ksRoot arg.setting P) hR (advRoot P A)
+      (closure.root A hA) (fun _ => trivial)
       (fun ω => RelRoot P ((A.output ω).1, (rootBytesOf P (A.output ω).1).1))
       (fun ω w hw => by erw [houtR] at hw; exact hw))
   -- Collisions and the fold challenge
-  have hE6 : prob (fun ω => RunKzgCollision P (anch (arg.setting.srs ω)) (A.output ω).1) ≤
-      εK t q :=
+  have hE6 : prob (fun ω => RunKzgCollision P (anch (arg.setting.srs ω)) (A.output ω).1) ≤ εK :=
     (prob_mono fun ω h => by
       show KzgBlake3Collision ((advKzg P anch A).output ω).1 ((advKzg P anch A).output ω).2
       rw [show (advKzg P anch A).output ω = _ from Adversary.output_post _ _ _]
       exact pickPair_spec _ _ _ h).trans
-    (hK t q _ hBK (Adversary.post_queryBounded A _ hQ))
-  have hE7 : prob (fun ω => RunBlake3Collision P (A.output ω).1) ≤ εB t q :=
+    (hK _ (closure.kzgCollision A hA))
+  have hE7 : prob (fun ω => RunBlake3Collision P (A.output ω).1) ≤ εB :=
     (prob_mono fun ω h => by
       show Blake3Collision ((advBlake3 P A).output ω).1 ((advBlake3 P A).output ω).2
       rw [show (advBlake3 P A).output ω = _ from Adversary.output_post _ _ _]
       exact pickPair_spec _ _ _ h).trans
-    (hB3 t q _ hBB (Adversary.post_queryBounded A _ hQ))
-  have hE8 : prob (fun ω => RunFoldBad P (anch (arg.setting.srs ω)) (A.output ω).1) ≤ εF t q :=
+    (hB3 _ (closure.blake3Collision A hA))
+  have hE8 : prob (fun ω => RunFoldBad P (anch (arg.setting.srs ω)) (A.output ω).1) ≤ εF :=
     (prob_mono fun ω h => by
       show ∃ x, (advFold P anch A).output ω = some x ∧ _
       rw [show (advFold P anch A).output ω = _ from Adversary.output_post _ _ _]
       exact h).trans
-    (hF t q _ hBF (Adversary.post_queryBounded A _ hQ))
+    (hF _ (closure.fold A hA))
   -- Cover
   have hcover := prob_le_of_cover8
     (Q := fun ω =>
@@ -1396,20 +1480,19 @@ theorem l3_run_chain_sound_bn254 {Ω : Type} [Fintype Ω] {sha256 : List UInt8 �
       · exact Or.inl ⟨hTω, h4⟩)
   linarith
 
+open Ix.Cert.Crypto.KzgAgm (PairingSetting KzgSetting QDlogHard) in
+/-- **Headline bound with the proved level made explicit (BN254).** Under the hypotheses of
+`l3_run_chain_sound_bn254` with `q`-DLOG for the BN254 setup at 100 bits
+(`QDlogHard` with error `t ↦ t / 2^100`), the probability that the native terminal verifier
+accepts while the chain conclusion fails is at most
 
-set_option exponentiation.threshold 300 in
-/-- **Headline bound with the security levels made explicit (bn254).** Under the hypotheses of
-`l3_run_chain_sound_bn254` and per-assumption bounds
-* `εT, ε43, ε32 ≤ (t + q) / 2^kP` (pairing-based steps: PLONK terminal and packed-SHPLONK
-  stages, `q`-DLOG for the setup plus the Schwartz–Zippel terms of the IOPs),
-* `ε21, εR ≤ (t + q) / 2^kF` (FRI stages),
-* `εK, εB ≤ q² / 2^257` (BLAKE3 birthday bound for 256-bit digests),
-* `εF ≤ q / 2^253` (fold challenge, `r ≥ 2^253`),
+  `(tQ43 + tQ32) / 2^100 + (εT + εI43 + εI32 + ε21 + εR) + (εK + εB + εF)`.
 
-the probability that the verifier accepts while the chain conclusion fails is at most
-`3 (t + q) / 2^kP + 2 (t + q) / 2^kF + q² / 2^256 + q / 2^253`. The bit levels `kP`, `kF`
-are the hypotheses' content; the intended instantiation is `kP = 100` (BN254 setup `q`-DLOG) and
-`kF = 128` (FRI at the Johnson radius). -/
+The first term is the proved part (AGM SHPLONK pairing step from `q`-DLOG at stages 4 → 3 and
+3 → 2, with the 100-bit level a cryptanalytic estimate for the setup). The other terms are the
+errors of the heuristic assumptions about the concrete-hash verifiers: native terminal PLONK,
+the two in-circuit SHPLONK IOP steps, the two in-circuit STARK verifications, the two BLAKE3
+collision terms and the fold challenge. -/
 theorem l3_run_chain_sound_bn254_bits {Ω : Type} [Fintype Ω] {sha256 : List UInt8 → List UInt8}
     {key : AiurScsTerminalKey sha256} {arg : TerminalArgument Ω}
     (P : ChainParamsBN254) (anch : arg.setting.SRS → P.bp.G2 × P.bp.G2)
@@ -1417,45 +1500,56 @@ theorem l3_run_chain_sound_bn254_bits {Ω : Type} [Fintype Ω] {sha256 : List UI
     (hPinned : ManifestPinned sha256 P.manifest)
     (hCfgPol : P.cfg.policyDigest =
       KzgWire.blake3HashWords (uint8ListToByteList P.manifest.policy.encode))
-    (bridge : ∀ ω, TerminalToStage4BN254 key P.bp P.M (anch (arg.setting.srs ω)) P.cfg (arg.bsb22 ω))
-    {BudT εT} (hT : PlonkBsb22KnowledgeSound key arg BudT εT)
-    {Bud43 ε43} (h43 : Stage43KnowledgeSoundBN254 arg.setting P anch g τOf Bud43 ε43)
-    {Bud32 ε32} (h32 : Stage32KnowledgeSoundBN254 arg.setting P anch g τOf Bud32 ε32)
-    {Bud21 ε21} (h21 : Stage21KnowledgeSound arg.setting P Bud21 ε21)
-    {BudR εR} (hR : RootKnowledgeSound arg.setting P BudR εR)
-    {BudK εK} (hK : KzgBlake3CollisionResistant arg.setting BudK εK)
-    {BudB εB} (hB3 : Blake3CollisionResistant arg.setting BudB εB)
-    {BudF εF} (hF : FoldChallengeBoundBN254 arg.setting P.bp P.M anch BudF εF)
-    (A : Adversary arg.setting (List UInt8 × List UInt8 × arg.Rep)) {t q : ℕ}
-    (hQ : ∀ s, (A.run s).QueryBounded q)
+    (bridges : CompilerBridgesBN254 key arg P anch)
+    (hHonest : ∀ ω, HonestAnchors P.bp g (anch (arg.setting.srs ω)) (τOf ω))
+    {PS : PairingSetting BN254Fr} {D : ℕ} (Kz : KzgSetting arg.setting PS D)
+    (hτ : ∀ ω, Kz.τOf ω = τOf ω)
+    {BudQ : ℕ → (arg.setting.SRS → OracleComp arg.setting.Q arg.setting.R BN254Fr) → Prop}
+    (hQ : QDlogHard Kz BudQ fun t => (t : ℝ) / 2 ^ 100)
+    {𝒜T : Adversary arg.setting (Vector UInt8 32 × List UInt8 × arg.Rep) → Prop} {εT : ℝ}
+    (hT : PlonkBsb22KnowledgeSound key arg 𝒜T εT)
+    {𝒜43 : Adversary arg.setting (Stmt43 × List UInt8 × (KzgWire.G1Point → BN254Fr[X])) → Prop}
+    {εI43 : ℝ}
+    (hI43 : ShplonkIopKnowledgeSound (ks43BN254 arg.setting P anch g τOf)
+      (view43BN254 arg.setting P anch g τOf hHonest) 𝒜43 εI43)
+    {𝒜32 : Adversary arg.setting (Stmt32 × List UInt8 × (KzgWire.G1Point → BN254Fr[X])) → Prop}
+    {εI32 : ℝ}
+    (hI32 : ShplonkIopKnowledgeSound (ks32BN254 arg.setting P anch g τOf)
+      (view32BN254 arg.setting P anch g τOf hHonest) 𝒜32 εI32)
+    {𝒜21 : Adversary arg.setting ((List UInt8 × List UInt8) × List UInt8 × Unit) → Prop}
+    {ε21 : ℝ} (h21 : Stage21KnowledgeSound arg.setting P 𝒜21 ε21)
+    {𝒜R : Adversary arg.setting ((List UInt8 × List UInt8) × List UInt8 × Unit) → Prop}
+    {εR : ℝ} (hR : RootKnowledgeSound arg.setting P 𝒜R εR)
+    {𝒜K : Adversary arg.setting (KzgWire.ByteList × KzgWire.ByteList) → Prop} {εK : ℝ}
+    (hK : KzgBlake3CollisionResistant arg.setting 𝒜K εK)
+    {𝒜B : Adversary arg.setting (List UInt8 × List UInt8) → Prop} {εB : ℝ}
+    (hB3 : Blake3CollisionResistant arg.setting 𝒜B εB)
+    {𝒜F : Adversary arg.setting (Option FoldQuery) → Prop} {εF : ℝ}
+    (hF : FoldChallengeBoundBN254 arg.setting P.bp P.M anch 𝒜F εF)
     (rep43 rep32 : arg.setting.SRS → List UInt8 × List UInt8 × arg.Rep →
       KzgWire.G1Point → BN254Fr[X])
-    (hBT : BudT t (advTerminal P A).run)
+    {𝒜 : Adversary arg.setting (List UInt8 × List UInt8 × arg.Rep) → Prop}
+    (closure : ChainClosureBN254 P anch rep43 rep32 𝒜 𝒜T 𝒜43 𝒜32 𝒜21 𝒜R 𝒜K 𝒜B 𝒜F)
+    (tQ43 tQ32 : ℕ)
+    (hRed43 : ∀ A, 𝒜 A → BudQ tQ43
+      (rootReduction Kz (view43BN254 arg.setting P anch g τOf hHonest) (adv43 P anch rep43 A)).run)
+    (hRed32 : ∀ A, 𝒜 A → BudQ tQ32
+      (rootReduction Kz (view32BN254 arg.setting P anch g τOf hHonest) (adv32 P anch rep32 A)).run)
+    (A : Adversary arg.setting (List UInt8 × List UInt8 × arg.Rep)) (hA : 𝒜 A)
     (hAlgT : ∀ ω, arg.repValid ω ((advTerminal P A).output ω))
-    (hB43 : Bud43 t (adv43 P anch rep43 A).run)
     (hAlg43 : ∀ ω Q, AgmRep P.M g (τOf ω) Q (rep43 (arg.setting.srs ω) (A.output ω) Q))
-    (hB32 : Bud32 t (adv32 P anch rep32 A).run)
-    (hAlg32 : ∀ ω Q, AgmRep P.M g (τOf ω) Q (rep32 (arg.setting.srs ω) (A.output ω) Q))
-    (hB21 : Bud21 t (adv21 P A).run) (hBR : BudR t (advRoot P A).run)
-    (hBK : BudK t (advKzg P anch A).run) (hBB : BudB t (advBlake3 P A).run)
-    (hBF : BudF t (advFold P anch A).run)
-    (kP kF : ℕ)
-    (bT : εT t q ≤ ((t : ℝ) + q) / 2 ^ kP) (b43 : ε43 t q ≤ ((t : ℝ) + q) / 2 ^ kP)
-    (b32 : ε32 t q ≤ ((t : ℝ) + q) / 2 ^ kP)
-    (b21 : ε21 t q ≤ ((t : ℝ) + q) / 2 ^ kF) (bR : εR t q ≤ ((t : ℝ) + q) / 2 ^ kF)
-    (bK : εK t q ≤ (q : ℝ) ^ 2 / 2 ^ 257) (bB : εB t q ≤ (q : ℝ) ^ 2 / 2 ^ 257)
-    (bF : εF t q ≤ (q : ℝ) / 2 ^ 253) :
+    (hAlg32 : ∀ ω Q, AgmRep P.M g (τOf ω) Q (rep32 (arg.setting.srs ω) (A.output ω) Q)) :
     prob (fun ω =>
       arg.plonkVerify ω key.vkBytes
         (terminalPublics (P.pol.terminalDigest P.manifest.rootKeyPin (A.output ω).1))
         (A.output ω).2.1 ∧
       ¬ L3RunConclusionBN254 P (anch (arg.setting.srs ω)) (A.output ω).1) ≤
-    3 * (((t : ℝ) + q) / 2 ^ kP) + 2 * (((t : ℝ) + q) / 2 ^ kF) + (q : ℝ) ^ 2 / 2 ^ 256 +
-      (q : ℝ) / 2 ^ 253 := by
-  have hmain := l3_run_chain_sound_bn254 P anch g τOf hPinned hCfgPol bridge hT h43 h32 h21 hR hK
-    hB3 hF A hQ rep43 rep32 hBT hAlgT hB43 hAlg43 hB32 hAlg32 hB21 hBR hBK hBB hBF
-  have h2 : (q : ℝ) ^ 2 / 2 ^ 257 + (q : ℝ) ^ 2 / 2 ^ 257 = (q : ℝ) ^ 2 / 2 ^ 256 := by
-    rw [pow_succ (2 : ℝ) 256]; ring
+    ((tQ43 : ℝ) + tQ32) / 2 ^ 100 + (εT + εI43 + εI32 + ε21 + εR) + (εK + εB + εF) := by
+  have hmain := l3_run_chain_sound_bn254 P anch g τOf hPinned hCfgPol bridges hHonest Kz hτ hQ
+    hT hI43 hI32 h21 hR hK hB3 hF rep43 rep32 closure tQ43 tQ32 hRed43 hRed32 A hA hAlgT hAlg43
+    hAlg32
+  have h2 : (tQ43 : ℝ) / 2 ^ 100 + (tQ32 : ℝ) / 2 ^ 100 = ((tQ43 : ℝ) + tQ32) / 2 ^ 100 := by
+    ring
   linarith
 
 end

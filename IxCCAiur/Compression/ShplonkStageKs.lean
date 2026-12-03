@@ -15,12 +15,14 @@ Its knowledge soundness splits into two parts.
   (`QDlogHard`).
 * **IOP step (assumed, `ShplonkIopKnowledgeSound`).** If the polynomial is identically zero,
   the accepted opening is an exact identity among the extracted polynomials. That this
-  identity, together with the Fiat–Shamir transcript (BLAKE3 as a random oracle), yields a
-  witness of the stage relation is the SHPLONK/PLONKish IOP soundness and circuit extraction
-  argument, which is not formalised.
+  identity, together with the Fiat–Shamir challenges the stage program computes with the
+  concrete BLAKE3, yields a witness of the stage relation is a heuristic assumption about that
+  verifier: the verification runs inside the next stage's circuit, so no random-oracle
+  argument applies to it.
 
-`shplonk_stage_knowledgeSound` combines the two: the stage is knowledge sound with error
-`ε_qDLOG(t') + ε_IOP(t, q)`.
+`shplonk_stage_extract` and `shplonk_stage_knowledgeSound` combine the two: against an
+adversary class `𝒜` the stage is knowledge sound with error `ε_qDLOG(tQ) + ε_IOP`, where the
+first term is proved and the second is the heuristic error.
 -/
 
 set_option autoImplicit false
@@ -157,28 +159,27 @@ noncomputable def ShplonkView.poly {Ω : Type} {K : KsSpec Ω} {M : BN254G1Model
     (V : ShplonkView K bp M) (o : K.Stmt × K.Proof × K.Rep) : BN254Fr[X] :=
   (V.opening o.1 o.2.1).elim 0 fun kpc => shplonkPolyOf M kpc.1 kpc.2.1 kpc.2.2 (V.rep o.2.2)
 
-/-- **Named assumption: IOP step of a packed-SHPLONK stage.**
+/-- **Named assumption (heuristic assumption about the concrete-hash verifier): IOP step of a
+packed-SHPLONK stage.**
 
-For every algebraic adversary within budget there is an extractor such that the probability
-that the stage verifier accepts, the SHPLONK polynomial of the opening is identically zero
-(the opening is an exact identity among the extracted polynomials), and the extracted witness
-does not satisfy the stage relation, is at most `ε t q`.
+For every algebraic adversary in the class `𝒜` there is an extractor such that the
+probability that the stage verifier accepts, the SHPLONK polynomial of the opening is
+identically zero (the opening is an exact identity among the extracted polynomials), and the
+extracted witness does not satisfy the stage relation, is at most `ε`.
 
 What it covers: the quotient/permutation/lookup identities of the stage circuit, evaluated at
-the Fiat–Shamir challenges, imply that the extracted wire polynomials encode a satisfying
-lowered-circuit witness. Model: BLAKE3 transcript as a random oracle; the standard
-Schwartz–Zippel analysis gives `ε ≈ (q + 1) · d / r` for constraint degree times domain size
-`d` and `r = |BN254 Fr|`. -/
+the Fiat–Shamir challenges that the stage program computes with the concrete BLAKE3, imply
+that the extracted wire polynomials encode a satisfying lowered-circuit witness. The
+verification runs inside the next stage's circuit, so no random-oracle argument applies to it.
+The class `𝒜` is abstract (intended reading: running time at most `t`). If BLAKE3 behaved as a
+random oracle, the Schwartz–Zippel analysis would give `ε ≈ (t + 1) · d / r` for constraint
+degree times domain size `d` and `r = |BN254 Fr|`; that figure is a heuristic estimate. -/
 def ShplonkIopKnowledgeSound {Ω : Type} [Fintype Ω] (K : KsSpec Ω) {M : BN254G1Model bp}
-    (V : ShplonkView K bp M)
-    (Budget : ℕ → (K.setting.SRS → OracleComp K.setting.Q K.setting.R
-      (K.Stmt × K.Proof × K.Rep)) → Prop)
-    (ε : ℕ → ℕ → ℝ) : Prop :=
-  ∀ (t q : ℕ) (A : Adversary K.setting (K.Stmt × K.Proof × K.Rep)),
-    Budget t A.run → (∀ s, (A.run s).QueryBounded q) → K.Algebraic A →
+    (V : ShplonkView K bp M) (𝒜 : K.Adv → Prop) (ε : ℝ) : Prop :=
+  ∀ A : K.Adv, 𝒜 A → K.Algebraic A →
     ∃ E : K.Stmt × K.Proof × K.Rep → K.Wit,
       prob (fun ω => K.verify ω (A.output ω).1 (A.output ω).2.1 ∧ V.poly (A.output ω) = 0 ∧
-        ¬ K.rel ω (A.output ω).1 (E (A.output ω))) ≤ ε t q
+        ¬ K.rel ω (A.output ω).1 (E (A.output ω))) ≤ ε
 
 /-- The `q`-DLOG reduction from a stage adversary: run it and find `τ` among the roots of the
 SHPLONK polynomial of its output. -/
@@ -187,25 +188,23 @@ noncomputable def rootReduction {Ω : Type} {K : KsSpec Ω} {M : BN254G1Model bp
     (A : Adversary K.setting (K.Stmt × K.Proof × K.Rep)) : Adversary K.setting BN254Fr :=
   A.post fun s o => kzgRootFinder (cast Kz.srs_eq s) (V.poly o)
 
-/-- **Knowledge soundness of a packed-SHPLONK stage.** Under `q`-DLOG for the setup (with the
-root-finding reduction within budget `tQ t`) and the IOP assumption, the stage argument is
-knowledge sound with error `εQ (tQ t) + εI t q`. The `q`-DLOG instance and the pairing anchors
-share the trapdoor (`hτ`). -/
-theorem shplonk_stage_knowledgeSound {Ω : Type} [Fintype Ω] (K : KsSpec Ω)
+/-- **Pairing step plus IOP step for one adversary.** For an algebraic adversary `A` in the
+class of `ShplonkIopKnowledgeSound` whose root-finding reduction is within the `q`-DLOG budget
+`tQ`, there is an extractor that fails on an accepted output with probability at most
+`εQ tQ + εI`. The first term is proved from `q`-DLOG in the algebraic group model; the second
+is the heuristic IOP assumption. The `q`-DLOG instance and the pairing anchors share the
+trapdoor (`hτ`). -/
+theorem shplonk_stage_extract {Ω : Type} [Fintype Ω] (K : KsSpec Ω)
     {M : BN254G1Model bp} (V : ShplonkView K bp M)
     {P : PairingSetting BN254Fr} {D : ℕ} (Kz : KzgSetting K.setting P D)
     (hτ : ∀ ω, Kz.τOf ω = V.τOf ω)
     {BudQ : ℕ → (K.setting.SRS → OracleComp K.setting.Q K.setting.R BN254Fr) → Prop}
     {εQ : ℕ → ℝ} (hQ : QDlogHard Kz BudQ εQ)
-    {Budget : ℕ → (K.setting.SRS → OracleComp K.setting.Q K.setting.R
-      (K.Stmt × K.Proof × K.Rep)) → Prop}
-    {εI : ℕ → ℕ → ℝ} (hI : ShplonkIopKnowledgeSound K V Budget εI)
-    (tQ : ℕ → ℕ)
-    (hRed : ∀ t (A : Adversary K.setting (K.Stmt × K.Proof × K.Rep)),
-      Budget t A.run → BudQ (tQ t) (rootReduction Kz V A).run) :
-    KnowledgeSound K Budget (fun t q => εQ (tQ t) + εI t q) := by
-  intro t q A hB hQb hAlg
-  obtain ⟨E, hE⟩ := hI t q A hB hQb hAlg
+    {𝒜 : K.Adv → Prop} {εI : ℝ} (hI : ShplonkIopKnowledgeSound K V 𝒜 εI)
+    (tQ : ℕ) (A : K.Adv) (hA : 𝒜 A) (hAlg : K.Algebraic A)
+    (hRed : BudQ tQ (rootReduction Kz V A).run) :
+    ∃ E : K.Stmt × K.Proof × K.Rep → K.Wit, prob (K.FailEvent A E) ≤ εQ tQ + εI := by
+  obtain ⟨E, hE⟩ := hI A hA hAlg
   refine ⟨E, ?_⟩
   have hsplit : prob (K.FailEvent A E) ≤
       prob (fun ω => (rootReduction Kz V A).output ω = Kz.τOf ω) +
@@ -224,7 +223,48 @@ theorem shplonk_stage_knowledgeSound {Ω : Type} [Fintype Ω] (K : KsSpec Ω)
       unfold ShplonkView.poly
       rw [ho]
       exact shplonkPolyOf_root M (V.honest ω) hok hpair _ (V.rep_valid ω _ (hAlg ω))
-  have hq := hQ (tQ t) _ (hRed t A hB)
+  have hq := hQ tQ _ hRed
+  linarith
+
+/-- **Knowledge soundness of a packed-SHPLONK stage.** Under `q`-DLOG for the setup, with the
+root-finding reduction of every adversary of the class `𝒜` within the budget `tQ`, and the
+heuristic IOP assumption for `𝒜` with error `εI`, the stage argument is knowledge sound
+against `𝒜` with error `εQ tQ + εI`. -/
+theorem shplonk_stage_knowledgeSound {Ω : Type} [Fintype Ω] (K : KsSpec Ω)
+    {M : BN254G1Model bp} (V : ShplonkView K bp M)
+    {P : PairingSetting BN254Fr} {D : ℕ} (Kz : KzgSetting K.setting P D)
+    (hτ : ∀ ω, Kz.τOf ω = V.τOf ω)
+    {BudQ : ℕ → (K.setting.SRS → OracleComp K.setting.Q K.setting.R BN254Fr) → Prop}
+    {εQ : ℕ → ℝ} (hQ : QDlogHard Kz BudQ εQ)
+    {𝒜 : K.Adv → Prop} {εI : ℝ} (hI : ShplonkIopKnowledgeSound K V 𝒜 εI)
+    (tQ : ℕ) (hRed : ∀ A : K.Adv, 𝒜 A → BudQ tQ (rootReduction Kz V A).run) :
+    KnowledgeSoundAgainst K 𝒜 (εQ tQ + εI) :=
+  fun A hA hAlg => shplonk_stage_extract K V Kz hτ hQ hI tQ A hA hAlg (hRed A hA)
+
+/-- Non-vacuity: `ShplonkIopKnowledgeSound` holds with error `1` for every class. -/
+theorem shplonkIopKnowledgeSound_one {Ω : Type} [Fintype Ω] (K : KsSpec Ω)
+    {M : BN254G1Model bp} (V : ShplonkView K bp M) (w : K.Wit) (𝒜 : K.Adv → Prop) :
+    ShplonkIopKnowledgeSound K V 𝒜 1 :=
+  fun _ _ _ => ⟨fun _ => w, prob_le_one _⟩
+
+/-- Non-vacuity: `ShplonkIopKnowledgeSound` holds with error `0` for the honest provers. -/
+theorem shplonkIopKnowledgeSound_honest {Ω : Type} [Fintype Ω] (K : KsSpec Ω)
+    {M : BN254G1Model bp} (V : ShplonkView K bp M) :
+    ShplonkIopKnowledgeSound K V K.HonestAdversary 0 := by
+  rintro A ⟨E, hE⟩ _
+  exact ⟨E, (prob_eq_zero_of_forall_not fun ω h => h.2.2 (hE ω)).le⟩
+
+/-- Refutability: if an algebraic adversary gets the stage verifier to accept, on every sample
+point, an opening whose SHPLONK polynomial vanishes and whose statement has no witness, then
+`ShplonkIopKnowledgeSound` fails for the class of all adversaries and every error below `1`. -/
+theorem not_shplonkIopKnowledgeSound_of_false_accept {Ω : Type} [Fintype Ω] [Nonempty Ω]
+    (K : KsSpec Ω) {M : BN254G1Model bp} (V : ShplonkView K bp M) (A : K.Adv)
+    (hAlg : K.Algebraic A) (hacc : ∀ ω, K.verify ω (A.output ω).1 (A.output ω).2.1)
+    (hpoly : ∀ ω, V.poly (A.output ω) = 0) (hnw : ∀ ω w, ¬ K.rel ω (A.output ω).1 w)
+    {ε : ℝ} (hε : ε < 1) : ¬ ShplonkIopKnowledgeSound K V (fun _ => True) ε := by
+  intro h
+  obtain ⟨E, hE⟩ := h A trivial hAlg
+  rw [prob_eq_one_of_forall fun ω => ⟨hacc ω, hpoly ω, hnw ω _⟩] at hE
   linarith
 
 end IxCCAiur.Compression.ShplonkStageKs
