@@ -32,6 +32,7 @@ import IxCCAiur.InlineFuseProof
 import IxCCAiur.InlineFuseCheck
 import IxCCAiur.TypedBackward
 import IxCCAiur.FirPassCompose
+import IxCCAiur.StructuredEntryProof
 import IxCCAiur.TypedClaim
 import IxCCAiur.PolySpec
 import IxCCAiur.TypedClaimExt
