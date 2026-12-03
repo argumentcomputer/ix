@@ -36,18 +36,29 @@ abbrev recursionEntry : String := MultiStark.recursionEntry
 /-- The callable number of the recursive verifier's entry. -/
 def recursionEntryIndex : ℕ := 0
 
-/-- A program the link theorems are instantiated at: its source, entry, entry index and the
-widths of its field-tuple parameters. -/
+/-- The functions of a prepared program not declared `inline`. -/
+def notInlineNames (program : Aiur.Generic.Program Fp) : List String :=
+  (program.functions.filter (!·.isInline)).map (·.name)
+
+/-- The aggregation program's functions not declared `inline`. -/
+def aggrRetainedNames : List String := notInlineNames MultiStarkSource.Aggregate.program
+/-- The recursive verifier's functions not declared `inline`. -/
+def recursionRetainedNames : List String := notInlineNames MultiStarkSource.Recursion.program
+
+/-- A program the link theorems are instantiated at: its source, entry, entry index, the
+widths of its field-tuple parameters, and the functions whose retention is checked. -/
 structure ProgramSpec where
   source : Aiur.Generic.Source Fp
   entry : String
   entryIndex : ℕ
   widths : List ℕ
+  retained : List String
 
 /-- The aggregation program. -/
-def aggrSpec : ProgramSpec := ⟨aggrSource, aggrEntry, aggrEntryIndex, [8, 8]⟩
+def aggrSpec : ProgramSpec := ⟨aggrSource, aggrEntry, aggrEntryIndex, [8, 8], aggrRetainedNames⟩
 /-- The recursive verifier. -/
-def recursionSpec : ProgramSpec := ⟨recursionSource, recursionEntry, recursionEntryIndex, [8, 8]⟩
+def recursionSpec : ProgramSpec :=
+  ⟨recursionSource, recursionEntry, recursionEntryIndex, [8, 8], recursionRetainedNames⟩
 
 /-- **The certificate, the execution export and the key of a program**, with the circuit names
 of the key. -/

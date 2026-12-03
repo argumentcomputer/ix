@@ -121,8 +121,10 @@ def programMain (s : ProgramSpec) : IO UInt32 := do
       | .ok () => true
       | .error _ => false
     let ok ← stage "rootChecksOfB" fun _ => rootChecksOfB cert s.widths idOf s.entryIndex
+    let _ ← stage "retained names" fun _ => s.retained.length
+    let retained ← stage "retainedOkB" fun _ => retainedOkB s.retained cert
     let pinned := key.toPinnedSystem.isSome
-    return if ok && pinned then 0 else 1
+    return if ok && retained && pinned then 0 else 1
 
 def main (args : List String) : IO UInt32 :=
   match args with

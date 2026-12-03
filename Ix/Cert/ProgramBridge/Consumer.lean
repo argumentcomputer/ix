@@ -32,9 +32,10 @@ open Aiur.Tiling.Bridge (checkChipEnables encode Shaped)
 open Aiur.Tiling.Grouped (allChips circuitNames)
 open Aiur.Generic.SourceSemantics (ObsFn CallsInROM)
 
-/-- **An accepted batch statement gives the circuit statement of the entry on `p`** (see the
-module docstring). -/
-theorem consumerOf_fieldPlainBase {source : Aiur.Generic.Source Fp} {entry : String}
+/-- **An accepted batch statement gives accepted memo rows**: a valid ROM of at most `2 ^ 39`
+entries and at most `2 ^ 39` rows that the grouped, activated memo checker of the link's plan
+accepts for the root message of the entry on `p`. -/
+theorem memoFacts_of_fieldPlainBase {source : Aiur.Generic.Source Fp} {entry : String}
     {key : Key} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks} {idx : ℕ}
     {Pub : Type} {argsOf : Pub → List (SourceValue Fp)} {wordsOf : Pub → List Fp}
     (L : ProgramLink source entry key sys T idx argsOf wordsOf)
@@ -49,15 +50,9 @@ theorem consumerOf_fieldPlainBase {source : Aiur.Generic.Source Fp} {entry : Str
       q.2.1.logDegrees.getD q.2.2.2 0 ≤ TwoAdicOps.twoAdicity (F := Goldilocks))
     (hlk : Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sys pre + 1 < 2 ^ 63)
     (hclaims : batchClaimsFp pre = [claimFpOf idx (wordsOf p)]) :
-    ∀ P : List (Aiur.Generic.SourceSemantics.Call Fp) → Pub → Prop,
-      CircuitSoundOf source entry argsOf P →
-      ∃ (value : SourceValue Fp) (heap : Heap Fp)
-        (calls : List (Aiur.Generic.SourceSemantics.Call Fp)),
-        ObsFn source.world entry (argsOf p) [] value heap calls ∧
-        (∃ rom : WidthROM Fp, rom.Valid ∧ rom.entries.length ≤ 2 ^ 39 ∧
-          CallsInROM (L.cert.compiled.traceROM rom) calls) ∧
-        P calls p := by
-  intro P hP
+    ∃ (rom : WidthROM Fp) (rows : List (WeightedRow Fp)),
+      rom.Valid ∧ rom.entries.length ≤ 2 ^ 39 ∧ rows.length ≤ 2 ^ 39 ∧
+      L.cert.plan.checkMemo (Erasure.rawROM rom) (L.rootOf p) rows = .ok () := by
   set lowered := loweredOfCert L.cert L.callableId L.fixedMaps L.romWidths with hlowered
   obtain ⟨t, hsat⟩ := loweredSystemSatisfiedSharded_of_fieldPlainBase L.callableId L.cert.plan
     L.fixedMaps L.romWidths 2 true 3 .vectorized (L.rootOf p) L.sem L.fixedSem hheights htwo
@@ -103,11 +98,41 @@ theorem consumerOf_fieldPlainBase {source : Aiur.Generic.Source Fp} {entry : Str
       (shardedRows_shardTraces_le_of_batchRowsOk key sys pre t _ hrows))
   have hromLen := romEntries_romShardsOf_le sys pre t L.callableId L.cert.plan L.fixedMaps 2 key
     lowered.length L.romWidths .vectorized L.romLanes hrows
+  exact ⟨_, wrows, hvalid, hromLen, hrowsLen, hmemo⟩
+
+/-- **An accepted batch statement gives the circuit statement of the entry on `p`** (see the
+module docstring). -/
+theorem consumerOf_fieldPlainBase {source : Aiur.Generic.Source Fp} {entry : String}
+    {key : Key} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks} {idx : ℕ}
+    {Pub : Type} {argsOf : Pub → List (SourceValue Fp)} {wordsOf : Pub → List Fp}
+    (L : ProgramLink source entry key sys T idx argsOf wordsOf)
+    {B : CertiFri.Stark.BatchBounds} {pre : CertiFri.Stark.BatchPreamble Goldilocks Digest}
+    {p : Pub}
+    (h : BatchStatementHoldsFieldPlainBase GoldilocksExt3.starkModel sys T Goldilocks.toZMod B pre)
+    (hmsg : messagesOk key pre.headers.size pre.messages = true)
+    (hrows : batchRowsOk key pre = true)
+    (hheights : ∀ q ∈ shardPairs pre, (sys.circuits.getD q.2.2.1 default).preprocessedHeight = 0 ∨
+      2 ^ q.2.1.logDegrees.getD q.2.2.2 0 = (sys.circuits.getD q.2.2.1 default).preprocessedHeight)
+    (htwo : ∀ q ∈ shardPairs pre,
+      q.2.1.logDegrees.getD q.2.2.2 0 ≤ TwoAdicOps.twoAdicity (F := Goldilocks))
+    (hlk : Stark.Admissible.preambleRows (fun c => c.graph.lookups.size) sys pre + 1 < 2 ^ 63)
+    (hclaims : batchClaimsFp pre = [claimFpOf idx (wordsOf p)]) :
+    ∀ P : List (Aiur.Generic.SourceSemantics.Call Fp) → Pub → Prop,
+      CircuitSoundOf source entry argsOf P →
+      ∃ (value : SourceValue Fp) (heap : Heap Fp)
+        (calls : List (Aiur.Generic.SourceSemantics.Call Fp)),
+        ObsFn source.world entry (argsOf p) [] value heap calls ∧
+        (∃ rom : WidthROM Fp, rom.Valid ∧ rom.entries.length ≤ 2 ^ 39 ∧
+          CallsInROM (L.cert.compiled.traceROM rom) calls) ∧
+        P calls p := by
+  intro P hP
+  obtain ⟨rom, rows, hvalid, hromLen, hrowsLen, hmemo⟩ :=
+    memoFacts_of_fieldPlainBase L h hmsg hrows hheights htwo hlk hclaims
   obtain ⟨value, heap, calls, hobs, hcarried, hpc⟩ :=
     hP L.cert.compiled L.cert.prepared L.cert.depthCertified L.cert.bitsLe24 L.cert.plan
       L.cert.wellFormedActivation hvalid hromLen p (L.signed p) (L.rooted p) (L.outside p)
       hrowsLen hmemo (L.arguments p) L.decoded
-  exact ⟨value, heap, calls, hobs, ⟨_, hvalid, hromLen, hcarried⟩, hpc⟩
+  exact ⟨value, heap, calls, hobs, ⟨rom, hvalid, hromLen, hcarried⟩, hpc⟩
 
 /-- **An accepted batch statement gives an observed derivation of the entry on `p`**, whose
 calls a valid ROM of at most `2 ^ 39` entries carries: `consumerOf_fieldPlainBase` at the

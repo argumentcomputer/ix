@@ -78,4 +78,13 @@ def rootChecksOfB {source : Aiur.Generic.Source Fp} {entry : String}
       | .error _ => false) &&
     callableId entry == idx
 
+/-- **Every function of `names` is retained** by the certificate's compilation: not inlined, and
+a function of the inlined program (`GenericArtifact.Retained`). -/
+def retainedOkB {source : Aiur.Generic.Source Fp} {entry : String}
+    {id : String → Except String Nat} (names : List String)
+    (cert : CompiledCertOf source entry id) : Bool :=
+  names.all fun f =>
+    !cert.specialized.inlineNames.contains f &&
+      (cert.compiled.inlined.program.findFunction? f).isSome
+
 end Ix.Cert.ProgramBridge
