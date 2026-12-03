@@ -710,6 +710,7 @@ theorem CompiledPartitionCoherence.ofStepGlue
       · refine Or.inr ⟨tblBytes, t, envFin, List.mem_append_left entryBlobs.flatten htblMem,
           htblHash, hof, hchk, hall, ?_, hStep.inv_model t envFin hInvFin⟩
         intro s hs
+        dsimp only [CompiledShardEntry.allSeeds] at hs
         obtain ⟨e, he, hse⟩ := List.mem_flatMap.mp hs
         obtain ⟨j, hj, rfl⟩ := List.mem_iff_getElem.mp he
         exact hAllCov j hj hj s hse
@@ -2388,28 +2389,24 @@ theorem posControl_compiledPartitionCoherence_ofStepGlue
     CompiledPartitionCoherence.{u} Verdict b assumed V [e₀] := by
   let Inv : Ix.Kernel.RoleTable → Ix.Kernel.Env .anon → Prop :=
     fun t env =>
-      (env = Ix.Kernel.Env.empty ∨ env = env₁) ∧
+      env = env₁ ∧
       ∃ ci, env₁.find? (IxVM.Consistency.keyOf t s) = some ci
   refine CompiledPartitionCoherence.ofStepGlue (Inv := Inv) ?_
   refine
-    { inv_model := fun _ env hInv W _ => by
-        rcases hInv.1 with rfl | rfl
-        · exact ⟨Ix.Kernel.Model.Model.ofEnvModelM (Ix.Kernel.Model.EnvModelM.empty W .verified)⟩
-        · exact hMod₁ W
+    { inv_model := fun _ _ hInv W _ => by
+        obtain ⟨rfl, _⟩ := hInv
+        exact hMod₁ W
       bindingStep := fun bindingBytes bindingSpec bindBlobs _ _ hV => by
         obtain ⟨tblBytes, t, hmem, hhash, hof, hchk, hall, hci⟩ := hBindV bindingBytes bindingSpec bindBlobs hV
-        exact Or.inr ⟨tblBytes, t, Ix.Kernel.Env.empty, hmem, hhash, hof, hchk, hall, Or.inl rfl, hci⟩
-      shardStep := fun _ _ _ _ t _ _ _ _ _ _ k hk env_k hInvK _ _ => by
+        exact Or.inr ⟨tblBytes, t, env₁, hmem, hhash, hof, hchk, hall, rfl, hci⟩
+      shardStep := fun _ _ _ _ _ _ _ _ _ _ _ k hk _ hInvK _ _ => by
         have hk0 : k = 0 := by simp only [List.length_singleton] at hk; omega
         subst hk0
-        obtain ⟨hEqE, hci⟩ := hInvK
-        refine Or.inr ⟨env₁, ⟨Or.inr rfl, hci⟩, ?_, fun s' hs' => ?_⟩
-        · rcases hEqE with rfl | rfl
-          · intro _ _ hf; exact nomatch hf
-          · intro _ ci hf; exact ⟨ci, hf⟩
-        · simp only [List.getElem_cons_zero, hSeeds, List.mem_singleton] at hs'
-          subst hs'
-          exact Or.inl hci }
+        obtain ⟨rfl, hci⟩ := hInvK
+        refine Or.inr ⟨env₁, ⟨rfl, hci⟩, fun _ ci hf => ⟨ci, hf⟩, fun s' hs' => ?_⟩
+        simp only [List.getElem_cons_zero, hSeeds, List.mem_singleton] at hs'
+        subst hs'
+        exact Or.inl hci }
 
 /-! ## 7. Executable Sanity `#guard`s -/
 

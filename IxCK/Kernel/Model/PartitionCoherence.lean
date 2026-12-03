@@ -3083,14 +3083,15 @@ private theorem checkDeclTrieFinal_ne_env_of_defn {fuel : Nat} {pre : Bool} {ev 
         simp only [hdv] at h
         have hcons := checkDefnValFinal_env_cons hdv
         have htail : ∀ (natOk : SilentM md Unit),
-            (match natOk with
-             | SilentM.error _ => SilentM.error ()
-             | SilentM.ok _ =>
-               if keyListContainsFO natDivModNames cv'.name then
-                 match checkDivModEvidenceFinal fuel pre ev ctx limit limit2 cv'.name val2 with
-                 | SilentM.ok _ => SilentM.ok (ctx2, limit2, env2)
-                 | SilentM.error _ => SilentM.error ()
-               else SilentM.ok (ctx2, limit2, env2)) = SilentM.ok (ctx', limit', env') →
+            ((match natOk with
+              | SilentM.error _ => SilentM.error ()
+              | SilentM.ok _ =>
+                if keyListContainsFO natDivModNames cv'.name then
+                  match checkDivModEvidenceFinal fuel pre ev ctx limit limit2 cv'.name val2 with
+                  | SilentM.ok _ => SilentM.ok (ctx2, limit2, env2)
+                  | SilentM.error _ => SilentM.error ()
+                else SilentM.ok (ctx2, limit2, env2)) : SilentM md (FinalEnv md × Nat × Env md)) =
+              SilentM.ok (ctx', limit', env') →
             env' = env2 := by
           intro natOk hno
           cases natOk with
