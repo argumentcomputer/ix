@@ -683,8 +683,8 @@ private theorem constTrieInsertAux_depthLe (k : DigestWords) (v : LoadedConst) (
         refine ⟨?_, ?_, ?_, ?_⟩ <;>
         first
         | exact constTrieInsertAux_depthLe k v r rem (Nat.succ depth) _
-            (by cases quadAt (splitRadix6Fast ek.w0) depth <;> dsimp only [ConstTrieDepthLe] <;> trivial)
-        | (cases quadAt (splitRadix6Fast ek.w0) depth <;> dsimp only [ConstTrieDepthLe] <;> trivial)
+            (by cases quadAt (splitRadix6Fast ek.w0) depth <;> simp only [ConstTrieDepthLe])
+        | (cases quadAt (splitRadix6Fast ek.w0) depth <;> simp only [ConstTrieDepthLe])
   | rem + 1, _, .bucket _, _ => trivial
   | rem + 1, depth, .branch c0 c1 c2 c3, ⟨h0, h1, h2, h3⟩ => by
     unfold constTrieInsertAux; dsimp only
@@ -755,7 +755,7 @@ private theorem constTrieLookupAux_insertAux_self (k : DigestWords) (v : LoadedC
     | false =>
       cases hq : quadAt r depth <;> dsimp only [constTrieLookupAux] <;> rw [hq] <;>
         exact constTrieLookupAux_insertAux_self k v r rem (Nat.succ depth) _
-          (by cases quadAt (splitRadix6Fast ek.w0) depth <;> dsimp only [ConstTrieDepthLe] <;> trivial)
+          (by cases quadAt (splitRadix6Fast ek.w0) depth <;> simp only [ConstTrieDepthLe])
   | rem + 1, _, .bucket es, _ => by
     unfold constTrieInsertAux constTrieLookupAux
     exact constBucketLookup_insert_self k v es
@@ -898,8 +898,8 @@ private theorem addrNatInsertAux_depthLe (k : DigestWords) (v : Nat) (r : SplitR
         refine ⟨?_, ?_, ?_, ?_⟩ <;>
         first
         | exact addrNatInsertAux_depthLe k v r rem (Nat.succ depth) _
-            (by cases quadAt (splitRadix6Fast ek.w0) depth <;> dsimp only [AddrTrieDepthLe] <;> trivial)
-        | (cases quadAt (splitRadix6Fast ek.w0) depth <;> dsimp only [AddrTrieDepthLe] <;> trivial)
+            (by cases quadAt (splitRadix6Fast ek.w0) depth <;> simp only [AddrTrieDepthLe])
+        | (cases quadAt (splitRadix6Fast ek.w0) depth <;> simp only [AddrTrieDepthLe])
   | rem + 1, _, .bucket _, _ => trivial
   | rem + 1, depth, .branch c0 c1 c2 c3, ⟨h0, h1, h2, h3⟩ => by
     unfold addrNatInsertAux; dsimp only
@@ -971,7 +971,7 @@ private theorem addrNatLookupAux_insertAux_self (k : DigestWords) (v : Nat) (r :
     | false =>
       cases hq : quadAt r depth <;> dsimp only [addrNatLookupAux] <;> rw [hq] <;>
         exact addrNatLookupAux_insertAux_self k v r rem (Nat.succ depth) _
-          (by cases quadAt (splitRadix6Fast ek.w0) depth <;> dsimp only [AddrTrieDepthLe] <;> trivial)
+          (by cases quadAt (splitRadix6Fast ek.w0) depth <;> simp only [AddrTrieDepthLe])
   | rem + 1, _, .bucket es, _ => by
     unfold addrNatInsertAux addrNatLookupAux
     exact addrNatBucketLookup_insert_self k v es
