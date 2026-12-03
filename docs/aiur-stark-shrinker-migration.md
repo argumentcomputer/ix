@@ -59,11 +59,12 @@ proving).
 
 ### Regenerating the pins
 
-The committed `tools/formal-aiur.keys` has no `shrinker` lines yet, and its
-`verifier` line (`4a8cc172…`) is not the artifact the current sources compile
-to (`c71394be…`), so every pinned-key `ix compress --stark-128[-zk]` and
-`ix verify` of an `IXSTARK6` proof is refused until the pins are regenerated;
-the refusal names the missing configuration and this section. The update
+`tools/formal-aiur.keys` pins the six `shrinker` configurations and the IxVM,
+verifier and aggregation keys of the current sources (the keys Lean computes from
+the sources and the keys the Rust build exports are byte-equal). Until the pins
+were regenerated, every pinned-key `ix compress --stark-128[-zk]` and `ix verify`
+of an `IXSTARK6` proof was refused; the refusal names the missing configuration
+and this section. Regenerate them whenever a program changes. The update
 rebuilds the formal programs (a cold build of the IxVM, recursive verifier and
 aggregation artifacts, then the outer systems of the six shrinker profiles on
 the CPU) and is the maintainer's to start. Checklist:
