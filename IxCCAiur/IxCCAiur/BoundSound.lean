@@ -5948,8 +5948,8 @@ theorem evalFnN_redirect_of_direct_call1 {world : World F} {g : FunId}
         cases hnil
         cases ev0 with
         | var hlk =>
-          simp only [List.zip, List.find?, beq_self_eq_true, Option.some.injEq, Prod.mk.injEq,
-            true_and] at hlk
+          simp only [List.zip, List.zipWith, List.find?, beq_self_eq_true, Option.some.injEq,
+            Prod.mk.injEq, true_and] at hlk
           subst hlk
           have hsym : Aiur.Generic.SourceSemantics.instanceName [] chip (some []) = chip := by
             simp [Aiur.Generic.SourceSemantics.instanceName, Aiur.Generic.Instance.symbol]
@@ -5983,12 +5983,12 @@ theorem evalFnN_redirect_of_direct_call2 {world : World F} {g : FunId}
           | var hlk0 =>
             cases ev1 with
             | var hlk1 =>
-              simp only [List.zip, List.find?, beq_self_eq_true, Option.some.injEq, Prod.mk.injEq,
-                true_and] at hlk0
+              simp only [List.zip, List.zipWith, List.find?, beq_self_eq_true, Option.some.injEq,
+                Prod.mk.injEq, true_and] at hlk0
               subst hlk0
               have hneB : (p0 == p1) = false := beq_false_of_ne hne
-              simp only [List.zip, List.find?, hneB, beq_self_eq_true, Option.some.injEq,
-                Prod.mk.injEq, true_and] at hlk1
+              simp only [List.zip, List.zipWith, List.find?, hneB, beq_self_eq_true,
+                Option.some.injEq, Prod.mk.injEq, true_and] at hlk1
               subst hlk1
               have hsym : Aiur.Generic.SourceSemantics.instanceName [] chip (some []) = chip := by
                 simp [Aiur.Generic.SourceSemantics.instanceName, Aiur.Generic.Instance.symbol]
@@ -6028,17 +6028,17 @@ theorem evalFnN_redirect_of_direct_call3 {world : World F} {g : FunId}
               | var hlk1 =>
                 cases ev2 with
                 | var hlk2 =>
-                  simp only [List.zip, List.find?, beq_self_eq_true, Option.some.injEq,
-                    Prod.mk.injEq, true_and] at hlk0
+                  simp only [List.zip, List.zipWith, List.find?, beq_self_eq_true,
+                    Option.some.injEq, Prod.mk.injEq, true_and] at hlk0
                   subst hlk0
                   have h01b : (p0 == p1) = false := beq_false_of_ne h01
-                  simp only [List.zip, List.find?, h01b, beq_self_eq_true, Option.some.injEq,
-                    Prod.mk.injEq, true_and] at hlk1
+                  simp only [List.zip, List.zipWith, List.find?, h01b, beq_self_eq_true,
+                    Option.some.injEq, Prod.mk.injEq, true_and] at hlk1
                   subst hlk1
                   have h02b : (p0 == p2) = false := beq_false_of_ne h02
                   have h12b : (p1 == p2) = false := beq_false_of_ne h12
-                  simp only [List.zip, List.find?, h02b, h12b, beq_self_eq_true, Option.some.injEq,
-                    Prod.mk.injEq, true_and] at hlk2
+                  simp only [List.zip, List.zipWith, List.find?, h02b, h12b, beq_self_eq_true,
+                    Option.some.injEq, Prod.mk.injEq, true_and] at hlk2
                   subst hlk2
                   have hsym : Aiur.Generic.SourceSemantics.instanceName [] chip (some []) = chip := by
                     simp [Aiur.Generic.SourceSemantics.instanceName, Aiur.Generic.Instance.symbol]
@@ -6083,10 +6083,10 @@ theorem body_spec_of_front_fir_clocked
   obtain ⟨kB, wB, hkB, hRunB⟩ := hClock d' vs v hs
   have hwEq : wB = v := by
     have hmono := IxCC.Fir.run_mono f.fir g vs
-    have h1 : IxCC.Fir.run f.fir (Nat.max kB kUnb) g vs = .ok wB := by
-      rw [hmono (Nat.le_max_left kB kUnb) (by rw [hRunB]; intro h; cases h), hRunB]
-    have h2 : IxCC.Fir.run f.fir (Nat.max kB kUnb) g vs = .ok v := by
-      rw [hmono (Nat.le_max_right kB kUnb) (by rw [hRunUnb]; intro h; cases h), hRunUnb]
+    have h1 : IxCC.Fir.run f.fir (Nat.max kB kUnb) g vs = .ok wB :=
+      (hmono (Nat.le_max_left kB kUnb) (by rw [hRunB]; intro h; cases h)).trans hRunB
+    have h2 : IxCC.Fir.run f.fir (Nat.max kB kUnb) g vs = .ok v :=
+      (hmono (Nat.le_max_right kB kUnb) (by rw [hRunUnb]; intro h; cases h)).trans hRunUnb
     rw [h1] at h2
     cases h2
     rfl

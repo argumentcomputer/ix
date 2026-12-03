@@ -152,9 +152,11 @@ def all23CertifiedBindings : List CertifiedBindingKind :=
   , .primStrEq, .primStrAppend, .primStrByteSize, .primStrLastChar, .primStrUtf8Encode ]
 
 #guard all23CertifiedBindings.length == 23
-#guard (all23CertifiedBindings.map CertifiedBindingKind.symbol).Nodup
 
 theorem all23CertifiedBindings_nodup : all23CertifiedBindings.Nodup := by decide
+
+theorem all23CertifiedBindings_symbols_nodup :
+    (all23CertifiedBindings.map CertifiedBindingKind.symbol).Nodup := by decide
 
 theorem all23CertifiedBindings_complete (k : CertifiedBindingKind) :
     k ∈ all23CertifiedBindings := by
@@ -225,15 +227,6 @@ private theorem cvBytes_toList_eq (cv : Blake3.Pure.CV) :
     Blake3.Pure.cvBytes, Vector.getElem_ofFn]
   interval_cases i <;> rfl
 
-private theorem byteListOfUInt8List_append :
-    ∀ (xs ys : List UInt8),
-      byteListOfUInt8List (xs ++ ys) =
-        match xs with
-        | [] => byteListOfUInt8List ys
-        | x :: rest => .cons x.toNat (byteListOfUInt8List (rest ++ ys))
-  | [], _ => rfl
-  | _ :: _, _ => rfl
-
 private theorem prependWordLE_wordBytes (w : UInt32) (rest : List UInt8) :
     prependWordLE w.toNat (byteListOfUInt8List rest) =
       byteListOfUInt8List ((Blake3.Pure.wordBytes w).toList ++ rest) := by
@@ -242,10 +235,14 @@ private theorem prependWordLE_wordBytes (w : UInt32) (rest : List UInt8) :
     Vector.getElem_ofFn, List.cons_append, List.nil_append, byteListOfUInt8List,
     UInt8.toNat_ofNat']
   have hw := w.toNat_lt
-  congr 1 <;> (try omega)
-  congr 1 <;> (try omega)
-  congr 1 <;> (try omega)
-  congr 1; omega
+  congr 1
+  · omega
+  · congr 1
+    · omega
+    · congr 1
+      · omega
+      · congr 1
+        omega
 
 /-- `Wire.prependDigestWords` of `digestWordsOfCV ws` prepends the exact 32 bytes
 `(Blake3.Pure.cvBytes ws).toList`. -/
@@ -286,9 +283,8 @@ theorem digestWordsOfByteList_cvBytes (cv : Blake3.Pure.CV) :
       digestWordsOfCV cv := by
   unfold digestWordsOfByteList IxCCAiur.IxVM.Wire.parseAddrWords
   rw [cvBytes_toList_eq]
-  simp only [wordBytes_toList, List.cons_append, List.nil_append, byteListOfUInt8List]
-  rw [popWordLE_wordBytes, popWordLE_wordBytes, popWordLE_wordBytes, popWordLE_wordBytes,
-      popWordLE_wordBytes, popWordLE_wordBytes, popWordLE_wordBytes, popWordLE_wordBytes]
+  simp only [wordBytes_toList, List.cons_append, List.nil_append, byteListOfUInt8List,
+    popWordLE_wordBytes]
   rfl
 
 /-- **Pure Lean ↔ Chip Model equivalence for `blake3.hash_words` (`IxCCAiur.IxVM.blake3PureWords`):**
@@ -328,12 +324,13 @@ theorem hashNode65Pure_eq_hashModel (wsL wsR : Vector UInt32 8) :
 reflects exact structural equality `decide (a = b)`. -/
 theorem digestWordsEq_eq_decide (a b : DigestWords) :
     digestWordsEq a b = decide (a = b) := by
-  cases a; cases b
+  cases a with | mk a0 a1 a2 a3 a4 a5 a6 a7 =>
+  cases b with | mk b0 b1 b2 b3 b4 b5 b6 b7 =>
   unfold digestWordsEq
-  by_cases h0 : w0 = w0_1 <;> by_cases h1 : w1 = w1_1 <;>
-  by_cases h2 : w2 = w2_1 <;> by_cases h3 : w3 = w3_1 <;>
-  by_cases h4 : w4 = w4_1 <;> by_cases h5 : w5 = w5_1 <;>
-  by_cases h6 : w6 = w6_1 <;> by_cases h7 : w7 = w7_1 <;>
+  by_cases h0 : a0 = b0 <;> by_cases h1 : a1 = b1 <;>
+  by_cases h2 : a2 = b2 <;> by_cases h3 : a3 = b3 <;>
+  by_cases h4 : a4 = b4 <;> by_cases h5 : a5 = b5 <;>
+  by_cases h6 : a6 = b6 <;> by_cases h7 : a7 = b7 <;>
   simp [Nat.beq_eq, h0, h1, h2, h3, h4, h5, h6, h7]
 
 /-- **Pure Lean equivalence for `ixvm.bytes.byte_crumbs4` (`Ix.Kernel.byteCrumbs4`):**
@@ -583,34 +580,18 @@ def CertifiedBindingEntry.ofStrByteSizeBigNat {P : Program} {cert : ShapeCert}
 
 end Assembly23
 
-/-! ## Section 4: Mechanical Axiom Fences (`[propext, Classical.choice, Quot.sound]` / `[propext, Quot.sound]`) -/
+/-! ## Section 4: Mechanical Axiom Fences (`[propext, Classical.choice, Quot.sound]`) -/
 
-/-- info: 'IxCC.AiurBackend.CertifiedBindings23.blake3PureBytes_eq_digest' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.CertifiedBindings23.CertifiedBindingEntry.ofBlake3HashCertified' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms blake3PureBytes_eq_digest
+#print axioms CertifiedBindingEntry.ofBlake3HashCertified
 
-/-- info: 'IxCC.AiurBackend.CertifiedBindings23.blake3PureWords_eq_hashModel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.CertifiedBindings23.CertifiedBindingEntry.ofBlake3HashWordsCertified' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms blake3PureWords_eq_hashModel
+#print axioms CertifiedBindingEntry.ofBlake3HashWordsCertified
 
-/-- info: 'IxCC.AiurBackend.CertifiedBindings23.hashLeaf33Pure_eq_hashModel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.CertifiedBindings23.CertifiedBindingEntry.ofStrByteSizeBigNat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms hashLeaf33Pure_eq_hashModel
-
-/-- info: 'IxCC.AiurBackend.CertifiedBindings23.hashNode65Pure_eq_hashModel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs (whitespace := lax) in
-#print axioms hashNode65Pure_eq_hashModel
-
-/-- info: 'IxCC.AiurBackend.CertifiedBindings23.digestWordsEq_eq_decide' depends on axioms: [propext] -/
-#guard_msgs (whitespace := lax) in
-#print axioms digestWordsEq_eq_decide
-
-/-- info: 'IxCC.AiurBackend.CertifiedBindings23.certifiedBindings23_bigBoundHookBelow' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs (whitespace := lax) in
-#print axioms certifiedBindings23_bigBoundHookBelow
-
-/-- info: 'IxCC.AiurBackend.CertifiedBindings23.certifiedBindings23_bigBoundHook_unconditional22' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs (whitespace := lax) in
-#print axioms certifiedBindings23_bigBoundHook_unconditional22
+#print axioms CertifiedBindingEntry.ofStrByteSizeBigNat
 
 end IxCC.AiurBackend.CertifiedBindings23

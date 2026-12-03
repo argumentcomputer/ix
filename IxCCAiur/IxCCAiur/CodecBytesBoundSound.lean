@@ -10005,9 +10005,10 @@ def SignedNatBigAdapter.ofDataDecl {P : Program} {cert : ShapeCert} {plan : BigN
     cases hrest with | cons evM hnil =>
     cases hnil
     have hNeRsRm : ("_kp_rs" == "_kp_rm") = false := by decide
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp [hNeRsRm]) evM
     obtain ⟨vScr, hm1, evScr, hbr⟩ := evalExpr_match_lit_wild_inv evS
     obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp) evScr
-    have hSOut : hm1 = h1 ∧
+    have hSOut : h' = h1 ∧
         BTVR P cert plan (bigFast P cert) h1 (bigDataFieldRep plan (bigFast P cert) dInt 0 0 L.shNeg)
           (if (Ix.Kernel.SignedNat.norm a.neg a.mag).neg then .ctor cTrue [] else .ctor cFalse [])
           _ := by
@@ -10026,7 +10027,6 @@ def SignedNatBigAdapter.ofDataDecl {P : Program} {cert : ShapeCert} {plan : BigN
           cases ha0
           exact ⟨rfl, BTVR.enumVal L.henum L.hTrueMem L.atTrue L.keyTrue L.arityTrue⟩
     obtain ⟨rfl, hNegOut⟩ := hSOut
-    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp [hNeRsRm]) evM
     refine ⟨rfl, .dataVal L.hnoPtr L.hdata L.hCtor0 L.atMk L.keyMk
       (by simp [L.arityMk]) (by simp [L.arityMk]) ?_⟩
     exact .consInline (by rw [L.hNegRep]; exact L.hNegNoPtr) hNegOut <|
@@ -10042,14 +10042,14 @@ theorem TVR_to_DataByteListRel_of_w8 {P : Program} {cert : ShapeCert}
     (hCtorIdxInj : ∀ idx₁ idx₂ (e₁ e₂ : IxCC.Lam.CtorInfo),
       P.ctors[idx₁]? = some e₁ → P.ctors[idx₂]? = some e₂ →
       e₁.key = e₂.key → idx₁ = idx₂)
-    {h : Heap F} {fv : IxCC.Fir.Val} {w : SourceValue F}
+    {h : Heap F} (fv : IxCC.Fir.Val) {w : SourceValue F}
     (htvr : TVR P cert (scanFeatures P) h (.data dByte) fv w) :
     ∃ bs : List UInt8, FirByteListVal cNil.key cCons.key bs fv ∧
       DataByteListRel (dataQName dByte) (ctorNameOf idxNil cNil.key)
         (ctorNameOf idxCons cCons.key) h bs w := by
-  induction fv generalizing w with
-  | erased | lit _ => cases htvr
-  | ctor c fs ih =>
+  match fv with
+  | .erased | .lit _ => cases htvr
+  | .ctor c fs =>
     cases htvr with
     | dataPtrVal hp => rw [L.hnoPtr] at hp; cases hp
     | @dataVal _ D' _ fl' idx' e' _ ws _ hD' hct' atIdx' keyEq' _ _ hfs =>
@@ -10072,7 +10072,7 @@ theorem TVR_to_DataByteListRel_of_w8 {P : Program} {cert : ShapeCert}
             rw [hw8] at hHd
             rw [L.hTailRep] at hTl
             cases hHd with | @w8 n hn =>
-            obtain ⟨bsTl, hFirTl, hRelTl⟩ := ih vTl (by simp) hTl
+            obtain ⟨bsTl, hFirTl, hRelTl⟩ := TVR_to_DataByteListRel_of_w8 L hw8 hCtorIdxInj vTl hTl
             have hidx : idx' = idxCons :=
               hCtorIdxInj idx' idxCons e' eCons atIdx' L.atCons (keyEq'.trans (hkCons.trans L.keyCons.symm))
             subst hidx
@@ -10082,6 +10082,9 @@ theorem TVR_to_DataByteListRel_of_w8 {P : Program} {cert : ShapeCert}
             refine ⟨b :: bsTl, by rw [← hbNat]; exact .cons hkCons hFirTl, ?_⟩
             rw [hkCons, hWTy, ← hbNat]
             exact .cons hat hRelTl
+termination_by sizeOf fv
+decreasing_by
+  simp_wf; omega
 
 /-- Associated `WitnessIO.DataByteListDesc` for a `DataByteListLayout`. -/
 def DataByteListLayout.toWitnessDesc {P : Program} {cert : ShapeCert} {dByte idxNil idxCons : Nat}
@@ -10112,7 +10115,7 @@ def StreamInBridge.ofWitnessIOW8 {P : Program} {cert : ShapeCert} {world : World
   eval_unwrap := fun _ _ _ _ _ _ _ hlk htvr ev => by
     obtain ⟨va, _, evA, evCal⟩ := evalExpr_call1_inv ev
     obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hlk evA
-    obtain ⟨bs, hFir, hDataRel⟩ := TVR_to_DataByteListRel_of_w8 L hw8 hCtorIdxInj htvr
+    obtain ⟨bs, hFir, hDataRel⟩ := TVR_to_DataByteListRel_of_w8 L hw8 hCtorIdxInj _ htvr
     have hno : hasDoubleColon L.toWitnessDesc.enumName.toList = false := hasDoubleColon_dataName dByte
     have hInj : ∀ a b : Nat, a < 256 → b < 256 → (a : F) = (b : F) → a = b :=
       fun a b ha hb hEq => fc.natCast_inj56 (lt_trans ha (by decide)) (lt_trans hb (by decide)) hEq
@@ -10327,7 +10330,7 @@ private theorem evalExpr_fields32ToDataByteListAuxLocal_sound {world : World F}
     have hidxLt : 31 - k < 32 := by omega
     simp only [projectValue, List.getElem?_eq_getElem (by simp; omega : 31 - k < _),
       List.getElem_map, Vector.getElem_toList, Aiur.Library.Blake3.addressToFields,
-      Vector.getElem_ofFn, pure, Except.pure, Except.ok.injEq] at hproj
+      Vector.getElem_map, pure, Except.pure, Except.ok.injEq] at hproj
     subst hproj
     obtain ⟨vTail, h1, evSub, rfl, rfl⟩ := evalExpr_store_inv evSt
     obtain ⟨extSub, hRelSub⟩ := evalExpr_fields32ToDataByteListAuxLocal_sound hNoCol hlk k (by omega) evSub
@@ -10559,7 +10562,7 @@ theorem blake3_hash_words_certified_bigBoundSoundRelative {P : Program} {cert : 
   have hno : hasDoubleColon (dataName dOut).toList = false := hasDoubleColon_dataName dOut
   have evOutE := evOut.toEvalExpr
   simp only [dDesc, WitnessIO.fields8ToDigestWordsExpr, qualifyExprF, Lower.qualifyExpr, Lower.vE,
-    Aiur.Generic.Expr.map, List.map, List.map_map, Function.comp_def,
+    Aiur.Generic.Expr.map, List.map_map, Function.comp_def,
     Lower.qualifyName, hno, Bool.false_eq_true, ↓reduceIte] at evOutE
   obtain ⟨vsC, hargs, rfl⟩ := evalExpr_construct_some_nil_inv evOutE
   set xs : List (SourceValue F) :=
@@ -10646,7 +10649,7 @@ theorem blake3_hash_words_certified_bigBoundSoundRelativeBelow {P : Program} {ce
   have hno : hasDoubleColon (dataName dOut).toList = false := hasDoubleColon_dataName dOut
   have evOutE := evOut.toEvalExpr
   simp only [dDesc, WitnessIO.fields8ToDigestWordsExpr, qualifyExprF, Lower.qualifyExpr, Lower.vE,
-    Aiur.Generic.Expr.map, List.map, List.map_map, Function.comp_def,
+    Aiur.Generic.Expr.map, List.map_map, Function.comp_def,
     Lower.qualifyName, hno, Bool.false_eq_true, ↓reduceIte] at evOutE
   obtain ⟨vsC, hargs, rfl⟩ := evalExpr_construct_some_nil_inv evOutE
   set xs : List (SourceValue F) :=
@@ -11427,14 +11430,6 @@ theorem kernelPrim_str_utf8_encode_adapted_bigBoundSoundRelative {P : Program} {
 end S7SoundnessRepairs
 
 /-! ### Section 9.6: Mechanical Axiom Fences for S7-3 Soundness Repairs -/
-
-/-- info: 'IxCC.AiurBackend.CodecBytesBoundSound.BigSlotBridge.ofBaseClean' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs (whitespace := lax) in
-#print axioms BigSlotBridge.ofBaseClean
-
-/-- info: 'IxCC.AiurBackend.CodecBytesBoundSound.SignedNatBigAdapter.ofDataDecl' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs (whitespace := lax) in
-#print axioms SignedNatBigAdapter.ofDataDecl
 
 /-- info: 'IxCC.AiurBackend.CodecBytesBoundSound.blake3_hash_certified_bigBoundSoundRelativeBelow' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
