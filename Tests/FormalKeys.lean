@@ -12,7 +12,8 @@ programs' entry function indices as acceptance derives them. The `shrinker`
 lines are the Endpoint 1 STARK shrinker keys derived from the verifier
 program (`StarkShrinker.aiurPinLines`), which builds one outer system per
 admitted profile. `Scripts/CheckFormalKeys.lean` compares the output with the
-committed file. -/
+committed file. `formal-keys --export <dir>` writes instead each program's key bytes and fixed
+source (`System.key`, `System.fixedSource`) to `<dir>/<program>.rust.{key,source}.bin`. -/
 
 /-- The entry function index acceptance derives for `target`'s `system`
 (`FormalAggregate.identity`), for the programs whose index is pinned. -/
@@ -28,9 +29,19 @@ def entryIndex (target : Ix.FormalProver.Target) (system : Ix.FormalProver.Syste
   | .verifier => pure none
 
 open Ix.Cli Ix.Cli.FormalAiur in
-def main (_ : List String) : IO UInt32 := do
+def main (args : List String) : IO UInt32 := do
   let targets : Array Ix.FormalProver.Target := #[.ixvm, .verifier, .aggregation]
   let selected ← selectAll default (← Ix.FormalProver.Registry.new) targets
+  if let ["--export", dir] := args then
+    IO.FS.createDirAll dir
+    for (target, s) in targets.zip selected do
+      let system ← s.system
+      let name := generatedName target
+      IO.FS.writeBinFile (System.FilePath.mk dir / s!"{name}.rust.key.bin") (← system.key)
+      IO.FS.writeBinFile (System.FilePath.mk dir / s!"{name}.rust.source.bin")
+        (← system.fixedSource)
+      IO.eprintln s!"{name}: wrote the key and the fixed source to {dir}"
+    return 0
   let pins ← (targets.zip selected).mapM fun (target, s) => do
     let system ← s.system
     let entry ← entryIndex target system

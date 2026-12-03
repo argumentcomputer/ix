@@ -1,6 +1,6 @@
 import Ix.FormalKeyLean
 import Ix.Address.Pure
-import Ix.Cert.MultiStark.FixedTablesCore
+import Ix.Cert.MultiStark.ConsumerKeyCheck
 
 /-! # Byte parity of the Lean verifying keys with Rust's (`key-parity`)
 
@@ -14,6 +14,9 @@ the constraint roots and the lookups.
 key-parity source <ixvm|verifier|aggregation> [<rust.key>]
 key-parity ixa <package.ixa> <rust.key>
 key-parity bounds [<ixvm|verifier|aggregation>…]
+key-parity digest <key.bin>…
+key-parity export-lean <dir> [<program>…]
+key-parity keycheck <program> <key.bin> <source.bin>
 ```
 
 `source` computes the key from the program source (`FormalKeyLean.formalKey`); `ixa` from a
@@ -21,7 +24,10 @@ compiled package (`FormalKeyLean.ixaKeyInputs`). Without a key file, `source` pr
 digest of the key, which `tools/formal-aiur.keys` pins. `bounds` runs the per-key bounds
 (`FixedTables.programKeyBoundsOk`, `KeyBounds.claimLenOk` at the length of the claim the
 aggregator accepts from a child of the key, `KeyBounds.quotientDomainOk` at log trace height 26)
-on the keys computed from the sources, and fails when one does not hold.
+on the keys computed from the sources, and fails when one does not hold. `export-lean` writes the
+Lean key and the program's fixed source (`fixedSourceOf` of the exporter's bytecode) of each
+program; `keycheck` runs `ix verify`'s key check (`programKeyCheckCore`, `programKeyBoundsOk`,
+`claimLenOk` at the consumer's claim length) on a key and source, compiled, and times it.
 -/
 
 namespace Tests.Ix.KeyParity
@@ -164,6 +170,20 @@ def programOf : String → Option Program
   | "aggregation" => some .aggregation
   | _ => none
 
+/-- The bytes of a program's fixed tables and maps as `FixedTables.Source.ofBytes` reads them. -/
+def sourceBytes (s : Ix.Cert.MultiStark.FixedTables.Source) : ByteArray := Id.run do
+  let u64 (n : Nat) : ByteArray :=
+    ⟨(List.range 8).toArray.map fun i => UInt8.ofNat (n >>> (8 * i))⟩
+  let mut out := u64 s.tables.size
+  for t in s.tables do
+    let width := (t.getD 0 #[]).size
+    out := out ++ u64 t.size ++ u64 width
+    for row in t do
+      for v in row do out := out ++ u64 v
+  out := out ++ u64 s.maps.size
+  for (i, o) in s.maps do out := out ++ u64 i ++ u64 o
+  return out
+
 def run : List String → IO UInt32
   | "source" :: prog :: rest => do
     let some p := programOf prog | IO.eprintln s!"unknown program {prog}"; return 2
@@ -203,6 +223,43 @@ def run : List String → IO UInt32
         IO.eprintln s!"{prog}: the Lean key {derived} is not the pinned key {pinned}"
         failed := true
     return if failed then 1 else 0
+  | "export-lean" :: dir :: progs => do
+    let progs := if progs.isEmpty then ["ixvm", "verifier", "aggregation"] else progs
+    IO.FS.createDirAll dir
+    for prog in progs do
+      let some p := programOf prog | IO.eprintln s!"unknown program {prog}"; return 2
+      let key ← force fun _ => formalKey p
+      let plan ← force fun _ => p.plan
+      let src := Ix.Cert.MultiStark.FormalKey.fixedSourceOf ZMod.val plan.bytecode
+      IO.FS.writeBinFile (System.FilePath.mk dir / s!"{prog}.lean.key.bin") (encodeKey key)
+      IO.FS.writeBinFile (System.FilePath.mk dir / s!"{prog}.lean.source.bin") (sourceBytes src)
+      IO.println s!"{prog}: wrote the Lean key (blake3 {keyDigest (encodeKey key)}) and source"
+    return 0
+  | ["keycheck", prog, keyFile, sourceFile] => do
+    let some p := programOf prog | IO.eprintln s!"unknown program {prog}"; return 2
+    let key ← IO.FS.readBinFile keyFile
+    let src ← IO.FS.readBinFile sourceFile
+    let claimLength := match p with
+      | .ixvm => Ix.Cert.MultiStark.ConsumerKeyCheck.ixvmClaimLength
+      | _ => Ix.Cert.MultiStark.ConsumerKeyCheck.aggregationClaimLength
+    let t0 ← IO.monoMsNow
+    let pkc ← IO.lazyPure fun _ => Ix.Cert.MultiStark.FixedTables.programKeyCheckCore key src
+    let t1 ← IO.monoMsNow
+    let bounds ← IO.lazyPure fun _ => Ix.Cert.MultiStark.FixedTables.programKeyBoundsOk key
+    let t2 ← IO.monoMsNow
+    let claimOk := match decodeKey key with
+      | some k => Ix.Cert.MultiStark.KeyBounds.claimLenOk k claimLength
+      | none => false
+    IO.println s!"{prog} {keyFile}: blake3 {keyDigest key}; programKeyCheckCore {pkc} in \
+      {t1 - t0} ms; programKeyBoundsOk {bounds} in {t2 - t1} ms; claimLenOk {claimLength} \
+      {claimOk}"
+    return if pkc && bounds && claimOk then 0 else 1
+  | "digest" :: files => do
+    for file in files do
+      let bytes ← IO.FS.readBinFile file
+      let decoded := (decodeKey bytes).isSome
+      IO.println s!"{file}: {bytes.size} bytes, blake3 {keyDigest bytes}, decodes {decoded}"
+    return 0
   | "bounds" :: progs => do
     let progs := if progs.isEmpty then ["ixvm", "verifier", "aggregation"] else progs
     let mut failed := false
