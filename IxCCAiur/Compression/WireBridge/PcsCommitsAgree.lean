@@ -17,7 +17,8 @@ loop, at index bits with one more bit dropped each round.
   (`verifyCommitMulti_rounds`); a flattened pair of `extGlOf` values is `RowsRel`-related to
   `flatten3` of the pair (`rowsRel_flatten2`).
 
-`pcsCommitsAgreeW_of_rosAgree` puts these together.
+`pcsCommitsAgreeW_of_rosAgree` puts these together; `pcsRun_of_rosAgree` closes `PcsRun` with it
+and `pcsQueriesAgreeW_of_rosAgree`.
 -/
 
 set_option autoImplicit false
@@ -886,5 +887,73 @@ theorem pcsCommitsAgreeW_of_rosAgree {a : PcsArgs} (hacc : a.Accepts)
     exact h3
   · rename_i hne
     exact (hne root op h1 h2).elim
+
+/-- **`PcsRun` from an accepted mirror PCS check, given `MirrorRosAgree`**: `pcsRun_of_agreeW`
+with the queries from `pcsQueriesAgreeW_of_rosAgree` and the commit-phase commitments from
+`pcsCommitsAgreeW_of_rosAgree`. -/
+theorem pcsRun_of_rosAgree {a : PcsArgs} (hacc : a.Accepts)
+    {s : CertiFri.P3.ChallengerState} {o : ByteList}
+    (hrel : ChallengerRel { input := a.postZetaInput, output := o } s)
+    {params : FriParams} {claims : PcsClaims} {proof : PcsProof} (hF : FriRel a.opening proof)
+    {wS1 wS2 wQ wP : NatList}
+    (hshape : mirrorShapeOk wS1 wS2 wQ wP a.logDegrees a.logBlowup a.logFinalPolyLen
+      a.maxLogArity a.opening = true)
+    (hlb : params.logBlowup = a.logBlowup) (hfp : params.logFinalPolyLen = a.logFinalPolyLen)
+    (hma : params.maxLogArity = a.maxLogArity) (hnq : params.numQueries = a.numQueries)
+    (hcb : params.commitPowBits = a.commitPowBits) (hqb : params.queryPowBits = a.queryPowBits)
+    (hcb32 : a.commitPowBits ≤ 32) (hqb32 : a.queryPowBits ≤ 32)
+    (hsd : ShapeDegrees a.logDegrees (claimShape claims)) (hne : a.logDegrees ≠ .nil)
+    (htc : tensorCapOk params (claimShape claims) = true)
+    (hlay : pcsLayoutOk a params claims = true) (hwb : witnessBytesOk a.opening = true)
+    (hbuf : pcsBufferOk s params claims proof = true)
+    (hin : PcsInputAgree a params claims proof) (hros : MirrorRosAgree a params claims proof) :
+    PcsRun s params claims proof :=
+  pcsRun_of_agreeW hacc hrel hF hshape hlb hfp hma hnq hcb hqb hcb32 hqb32 hsd hne htc hlay hwb
+    hbuf hin (pcsQueriesAgreeW_of_rosAgree hacc hF hshape hlb hfp hnq hsd hin hros)
+    (pcsCommitsAgreeW_of_rosAgree hacc hF hshape hlb hfp hnq hsd hros)
+
+/-! ## Non-vacuity -/
+
+/-- The hypotheses of `verifyQueryMulti_rows` hold together on a one-round binary query: from
+index `0`, with zero reduced openings, sibling and folding challenge, no roll-in bucket and the
+final height `0`, the mirror accepts, and the conclusion gives its one row. -/
+theorem verifyQueryMulti_rows_ex :
+    0 + 1 = [1].length ∧ cumLogArity [1] 0 ≤ 1 ∧
+    natListToList (.cons 1 .nil) = [1].drop 0 ∧
+    LRel ExtRel (extGlListToList (.cons (extGlOf 0) .nil))
+      ((#[0] : Array GoldilocksExt3).toList.drop 0) ∧
+    LRel ExtListRel (extGlListListToList (.cons (.cons (extGlOf 0) .nil) .nil))
+      ((List.range 1).map fun k => (fun _ => (#[0] : Array GoldilocksExt3)) (0 + k)) ∧
+    RollRel (1 - cumLogArity [1] 0) ([1].drop 0) .nil
+      ((#[0, 0] : Array GoldilocksExt3).toList.drop (0 + 1)) ∧
+    (verifyQueryMulti
+      (extGlOf (foldChainMulti (F := Goldilocks) 1 [1] #[0, 0] (fun _ => #[0]) #[0] 0 0).1)
+      (.cons (extGlOf 0) .nil) (.cons (.cons (extGlOf 0) .nil) .nil) (.cons 1 .nil)
+      (bitsOfNat (1 - cumLogArity [1] 0) (0 >>> cumLogArity [1] 0)) (1 - cumLogArity [1] 0) .nil
+      0 1).ok = 1 ∧
+    (u64ListListToList (verifyQueryMulti
+      (extGlOf (foldChainMulti (F := Goldilocks) 1 [1] #[0, 0] (fun _ => #[0]) #[0] 0 0).1)
+      (.cons (extGlOf 0) .nil) (.cons (.cons (extGlOf 0) .nil) .nil) (.cons 1 .nil)
+      (bitsOfNat (1 - cumLogArity [1] 0) (0 >>> cumLogArity [1] 0)) (1 - cumLogArity [1] 0) .nil
+      0 1).rows).length = 1 := by
+  have h1 : 0 + 1 = [1].length := rfl
+  have h2 : cumLogArity [1] 0 ≤ 1 := by decide
+  have h3 : natListToList (.cons 1 .nil) = [1].drop 0 := rfl
+  have h4 : LRel ExtRel (extGlListToList (.cons (extGlOf 0) .nil))
+      ((#[0] : Array GoldilocksExt3).toList.drop 0) := ⟨rfl, trivial⟩
+  have h5 : LRel ExtListRel (extGlListListToList (.cons (.cons (extGlOf 0) .nil) .nil))
+      ((List.range 1).map fun k => (fun _ => (#[0] : Array GoldilocksExt3)) (0 + k)) :=
+    ⟨⟨rfl, trivial⟩, trivial⟩
+  have h6 : RollRel (1 - cumLogArity [1] 0) ([1].drop 0) .nil
+      ((#[0, 0] : Array GoldilocksExt3).toList.drop (0 + 1)) := ⟨rfl, rfl⟩
+  have h7 : (verifyQueryMulti
+      (extGlOf (foldChainMulti (F := Goldilocks) 1 [1] #[0, 0] (fun _ => #[0]) #[0] 0 0).1)
+      (.cons (extGlOf 0) .nil) (.cons (.cons (extGlOf 0) .nil) .nil) (.cons 1 .nil)
+      (bitsOfNat (1 - cumLogArity [1] 0) (0 >>> cumLogArity [1] 0)) (1 - cumLogArity [1] 0) .nil
+      0 1).ok = 1 := by decide +kernel
+  refine ⟨h1, h2, h3, h4, h5, h6, h7, ?_⟩
+  rw [verifyQueryMulti_rows 1 0 0 1 (by decide) [1] (fun a ha => by simpa using ha) #[0, 0]
+    (fun _ => #[0]) #[0] 1 0 _ _ _ _ h1 h2 h3 h4 h5 h6 h7]
+  rfl
 
 end WireBridge
