@@ -8,8 +8,13 @@ assumption recursion rests on. The Lean statements are in `Ix/Cert/Aggr/Recursio
 `Ix/Cert/Aggr/RecursionIx.lean` (the Ix-level theorem `ix_aggregation_sound`),
 `Ix/Cert/Aggr/RecursionDeployed.lean` (the deployed key bytes),
 `Ix/Cert/Aggr/RecursionSim.lean` (the simultaneous form),
-`Ix/Cert/Aggr/RecursionConsumer.lean` (the IxVM consumer statement at every leaf) and
-`Ix/Cert/Aggr/RecursionAudit.lean` (pinned statements and axioms).
+`Ix/Cert/Aggr/RecursionConsumer.lean` (the IxVM consumer statement at every leaf),
+`Ix/Cert/Aggr/RecursionPcd.lean` (the recursive-composition assumption and its composition),
+`Ix/Cert/Aggr/RecursionPcdIx.lean` (the depth-one headline, loose root term),
+`Ix/Cert/Aggr/RecursionPinnedTight.lean` and `RecursionPcdIxTight.lean` (the tight root term and the
+headline), `Ix/Cert/Aggr/RecursionPcdDepth.lean` (trees of any depth),
+`Ix/Cert/Aggr/RecursionChain.lean` (the aggregation crossing in the finite-sample-space chain of the
+compression pipeline) and `Ix/Cert/Aggr/RecursionAudit.lean` (pinned statements and axioms).
 
 **CertiFRI pin.** `lakefile.lean` requires `certifri` and `certifri-proofs` from the local URL
 `file:///home/sam/repos/CertiFRI.verified128` at commit
@@ -377,30 +382,108 @@ statement for the Lean-computed IxVM key, with the link from runnable checks
 statement of an IxVM child; the facts the bridge needs besides it (heights, two-adicity, budget,
 claims, policy) come, as in §6b, from the in-circuit acceptance and `ChildPolicyRefines`.
 
-Deeper trees use the knowledge form (`ChildKnowledgeAfter`, `prob_leaves_not_holds_le`): the bound
-is the root's error plus one term `κ k Q` per level `k < d`, over the tree the adversary-dependent
-extractor returns. The extractor of level `k` runs on the adversary composed with the extractors
-above it; with standard (rewinding or non-black-box) extraction its cost and error can grow with
-the level, which is the usual depth caveat of knowledge-based recursive composition. The theorem
-has no depth restriction of its own; the cost of each level is in its `κ k`.
+### The tight root error (the headline)
+
+`Ix.Cert.Aggr.RecursionPcdIxTight.ix_aggregation_consumer_sound_pcd_tight` (and `_formal_tight`)
+adds to the hypotheses above a transcript-load bound per key, `LoadBounded (twoKeyLoad …) W`: on
+every pair of roots the adversary's transcript hashes carry at most `W true` words at cap
+`S_A + 1` and `W false` words at cap `S_V + 1` (`QueryCost (transcriptLoad .v6Batch (S + 1)) W`).
+For every adversary of `Class` that is load-bounded at `W`:
+
+```
+Pr[root accepted ∧ ConsumerFails kA kV idx R.children root 1]
+  ≤ ∑ i, twoKeyTightErr i NS N Q W + κ Q
+```
+
+Key `i` is charged CertiFRI's simultaneous tight bound
+(`verifyBytesPinned_knowledgeField_v6_569_sim_checked_unique_plain_field_base_tight`) applied to
+the root experiment itself (`RecursionPinnedTight.twoKey_rootKnowledge_tight`), with
+`Qc = (NS + Q) + N` queries and load `Wc_i = NS (S_i + 1) + W i + N (S_i + 1)`:
+
+```
+simBound = (5 Qc + SQ_i) / 2^128 + 3 (Wc_i + 9 Qc + SQ_i + NT_i)^2 / 2^257
+         + hybridLossCost (Wc_i + 9 Qc) Qc
+```
+
+The root event (accepted, extracted witness invalid for key `i`) is one event of the final log
+(`LogInvalidAccepted`), so no reduction reruns the key generation and each key is charged
+`(NS + Q) + N` queries, not the `NS + ((NS + (Q + N)) + N)` of the loose form. Every adversary with
+at most `Q` queries is load-bounded at `W i = Q (S_i + 1)` (`loadBounded_twoKeyLoad`, the
+non-vacuity of the class), and at that load each key's term is at most its `twoKeyErr` term
+(`keyTightErr_le_keyedBound`, through CertiFRI's `tightBound_le_c`): the loose headline
+`ix_aggregation_consumer_sound_pcd` follows (`ix_aggregation_consumer_sound_pcd_of_tight`,
+`_formal_of_tight`).
+
+**Bits of the proved root term.** With `NS, N, NT_i, SQ_i ≤ 2^50`, `S_i ≤ 2^20` and
+`W_i ≤ 2^88` (or the worst case `W_i = Q (S_i + 1)`), the linear term `10 Q / 2^128` dominates and
+`-log2` of the root term is
+
+| `Q` | `-log2(∑ i, twoKeyTightErr i …)` | `128 - log2 10 - log2 Q` |
+|---|---|---|
+| `2^60` | 64.67 | 64.68 |
+| `2^70` | 54.67 | 54.68 |
+| `2^80` | 44.67 | 44.68 |
+
+In general the quadratic terms stay below `2^-10` of the linear one when
+`x_i = Wc_i + 9 Qc + SQ_i + NT_i ≤ 2^((log2 Q + 118)/2)`, about `2^89`, `2^94` and `2^99` at
+these `Q`: a condition on the adversary's transcript load, not on `S · Q` as for the loose bound.
+At `S = 2^30`, `W ≤ 2^88`, the tight term keeps 64.68 / 54.68 / 44.68 bits, the loose term about
+64.68 / 53.30 / 34.00. Under the heuristic, if `κ Q` matched CertiFRI's random-oracle figure for
+the IxVM key (about `5 Q / 2^128`), the total is about `15 Q / 2^128`: 64.09, 54.09 and 44.09
+bits; that second figure is a statement about the heuristic, not a theorem.
+
+### Deeper trees
+
+`Ix.Cert.Aggr.RecursionPcdDepth.ix_aggregation_consumer_sound_pcd_depth`: under
+`AggregateExecRefines`, `RecursionSourceSound` and the knowledge form
+`ChildKnowledgeAfter (twoKeySetup …) R Class (IsVmNode kA kV) (VmChildHolds kA kV sysV TV)
+(AggrWitnessed preparedA argsOf childrenOf kA kV) κ`, for every adversary of the class and every
+depth `d` there is an extractor (`Valid`, `children`) such that
+
+```
+Pr[root accepted ∧ ConsumerFails kA kV idx children root d]
+  ≤ ∑ i, twoKeyErr i (NS + ((NS + (Q + N)) + N)) + ∑ k < d, κ k Q
+```
+
+The event is over the extractor's `children`, with IxVM nodes as leaves (`pruneLeaves`), which
+agree with `R.children` on valid non-IxVM nodes. An inner node's relation (`AggrWitnessed`) is an
+accepting `ix_aggr` execution on its public inputs whose child verifications are its children.
+The bridge's facts for each IxVM node come from its parent's execution through
+`AggregateExecRefines`: `AggregateSourceRefines.verifies` and `ChildPolicyRefines` stated for every
+accepting execution (an adversary-dependent extractor's witnesses are not the log-extracted
+ones), which `childPolicyRefines_of_execRefines` restricts back. `ix_consumer_depth_le` takes the
+root's error `κ₀` as a parameter (`RootKnowledgeAfter`), so the tight root term applies to it
+through `rootKnowledgeAfter_of_load`. `ix_consumer_one_le` gives the depth-one event over
+`R.children` with `κ₀ + κ 0`; `childSound_of_childKnowledge` shows the knowledge form implies the
+soundness form at error `κ 0`.
+
+The extractor of level `k` runs on the adversary composed with the extractors above it; with
+standard (rewinding or non-black-box) extraction its cost and error can grow with `k`, the usual
+depth caveat of knowledge-based recursive composition. The theorem has no depth restriction of its
+own; the cost of each level is in its `κ k`. Controls: `childKnowledge_of_forall`,
+`falseChild_childKnowledge`, `ixChildKnowledge_of_closed` (satisfiable at `κ = 0`) and
+`not_childKnowledge_leafChild` (refutable at every `κ 0 0 < 1`).
+
+### Which theorem covers which tree
+
+| Tree shape | Theorem | Assumptions beyond runnable checks |
+|---|---|---|
+| Root is an IxVM proof (no aggregation) | `Ix.Cert.IxVMBridge.ixvm_two_run_soundness` / `_end_to_end`: random-oracle theorem, policy from `verifyBatchBytes` | `IxVMLink`; no recursion assumption. The aggregation theorems say nothing about such a root (its pruned tree is empty) |
+| Aggregation root, IxVM children at depth 1 | `ix_aggregation_consumer_sound_pcd_tight` (headline), `ix_aggregation_consumer_sound_pcd` (loose), or `ix_consumer_one_le` (knowledge form, `κ 0`) | `AggregateSourceRefines`, `RecursionSourceSound`, `ChildPolicyRefines`, `ChildSoundAfter` (or `ChildKnowledgeAfter` and `AggregateExecRefines`) |
+| Aggregation root with aggregation inner nodes, IxVM leaves at depth ≤ `d` | `ix_aggregation_consumer_sound_pcd_depth` (loose root term), `ix_consumer_depth_le` (any root term, e.g. the tight one) | `AggregateExecRefines`, `RecursionSourceSound`, `ChildKnowledgeAfter` with per-level `κ k` |
+| Aggregation root verified inside the compression pipeline (not natively) | `RecursionChain.pipeline_consumer_sound` (§11a) | every in-circuit crossing of the pipeline, the root included, is a named heuristic |
+
+Deployed trees can be deeper than one level; for them only the depth theorem applies.
 
 | Hypothesis | Kind |
 |---|---|
 | `decodeKey`, `keyChecksPinnedImported`, `toPinnedSystem` for both keys | Runnable checks (§6b) |
 | `L : IxVMLink kV sysV TV idx` | Bridge link; from runnable checks in `_formal` (§6b) |
-| `AggregateSourceRefines`, `RecursionSourceSound`, `ChildPolicyRefines` | Open named Props (§10) |
-| `ChildSoundAfter … Class (VmChildHolds …) κ` | The recursive-composition assumption (heuristic, §3a) |
+| `AggregateSourceRefines`, `RecursionSourceSound`, `ChildPolicyRefines` (depth one); `AggregateExecRefines`, `RecursionSourceSound` (depth `d`) | Open named Props (§10) |
+| `ChildSoundAfter … Class (VmChildHolds …) κ` (depth one); `ChildKnowledgeAfter … κ` (depth `d`) | The recursive-composition assumption (heuristic, §3a) |
 | `Class A adv root`, `∀ k, (adv k).QueryBound Q` | Adversary class |
+| `LoadBounded (twoKeyLoad …) W A adv root` (tight forms) | Adversary class; every `Q`-query adversary satisfies it at `W i = Q (S_i + 1)` |
 
-Bits. The root term at the pin is CertiFRI's non-tight keyed bound (`c = S + 11`); the pin `23b90ca` has
-tight base-field knowledge forms (`…_keyed_checked_unique_plain_field_base_tight` and the
-simultaneous `…_sim_twoKey_…_tight`), stated for adversaries with a transcript-load bound; using them
-for the root term needs that load bound in the adversary class and is not done yet. With the conditions of §6a on `S`, it is
-about `10 Q / 2^128`, so `128 - 3.32 - log2 Q` bits: 64.68 at `Q = 2^60`, 54.68 at `Q = 2^70`,
-44.68 at `Q = 2^80` (proved). Under the heuristic, if the BLAKE3 Fiat–Shamir soundness error of
-one IxVM child proof matched CertiFRI's random-oracle figure for the IxVM key (about `5 Q / 2^128`),
-`κ Q` adds that term and the total is about `15 Q / 2^128`: 64.09, 54.09 and 44.09 bits. That
-second figure is a statement about the heuristic, not a theorem.
 
 ## 6a. Bits at realistic tree sizes
 
@@ -685,6 +768,35 @@ Two further differences are runnable conditions: CertiFRI allows at most one cla
 (`preambleClaimsOk`) where the mirror allows any number, and an out-of-range node lookup is
 `.const 0` in the mirror but `none` in CertiFRI (excluded by `keyOk`).
 
+### Blockers of the IxCC route in the compiler tree
+
+The route: the deployed verifier and aggregator are the IxCC compilation of the pure mirror
+(`IxCCAiur/Compression/StarkWire.lean`, `CompressWrapPure.lean`, `AggregatePure.lean`), with
+hand-written Aiur kept only as precompiles carrying contracts. Every item below is a change in the
+IxCC compiler tree (`/home/sam/repos/ix.jcb-ixcc`, cited at its current state; paths relative to it
+unless marked), not in this branch. `TypedBackward.lean` and `IxCCTranslate/Core.lean` differ
+between the trees (here: `exportParamsOk` `:2742`, `natCoreProgram` `:2860`, `Facts` `:1718`);
+`ParamsEntrySound.lean` exists only there.
+
+| # | Blocker | Location | Why it blocks the mirror | Change that unblocks it |
+|---|---|---|---|---|
+| 1 | `natCoreProgram = coreProgram && exportParamsOk`: every exported parameter has shape `natLt 2^56` | `IxCCAiur/IxCCAiur/TypedBackward.lean:2755` (`exportParamsOk`), `:2873` (`natCoreProgram`), `:3002` | The mirror's root `verifyRootBytesWithFloor` takes three `ByteList`s (`CompressWrapPure.lean:2855`, this branch) | Key the certificate on `coreProgram` and add a structured entry (row 3) |
+| 2 | Entry and source theorems hard-code flat `Nat` arguments; the source semantics is `RunInput := Nat × List Nat` | `TypedBackward.lean:16240`; `TypedClaim.lean:240`; `Instance.lean:77`; `Progress.lean:67` (`checkShape`), `:104`; `CompressionIntrinsicsProof.lean:5256-5263` (`natCoreOk`), `:5391` (`accepted_assertOk_source`); `IxCC/IxCC/Lam/Erase/Proof/Correct.lean:339` | No statement exists for an accepted trace whose root receives byte streams; `Sem.Lang.run` cannot take a `ByteList` | State the Compression headline through the structured front `Recheck.front_fir_structured` / `verify_of_fir_run_one` (`IxCC/IxCC/Recheck/Proof/StructuredFront.lean:1198`, `:1311`, `:1400`, `StructuredArgs`); generalise or replace `checkShape` by a totality proof |
+| 3 | The structured-entry backward simulation exists only for IxVM's `VerifyParams` | `FirPassCompose.lean:397` (needs caller-supplied `TVRs`/`ValsOk`); entry-level FirChain theorems `:488`, `:528`, `:563`, `:634` take `natCoreProgram`; `ParamsEntrySound.lean:2779`; `CompressionIntrinsicsProof.lean:12942` and `CertifiedBuild.lean:640` require all-`.field` entry parameters | Nothing produces `TVRs` for a `ByteList` root fed from `StarkIO` streams; this is what the free `VerifyRootEvalSound` (`CompressWrapSpec.lean:8966`, this branch) and `VerifyAggregateStepEvalSound` (`AggregateSpec.lean:4805`) stand in for | A Compression analogue of `ParamsEntrySound`: entry descriptor `(r0..r7, s0..s7, ByteList × 3)`, generated witness wrapper (`WitnessIO.lean:1886`) reading three `StarkIO` streams, `ByteStreamRel → TVR` lemmas through `StreamWorldBridge`, field-parameter-free `lowerCompressionProgram_backward_fields` and `linkPasses_backward_entry` |
+| 4 | `CompressionBindingSpec`, `.witness` case: `EvalFn` of the hint-free Lean body for every result and heap extension | `CompressionIntrinsicsProof.lean:3468`, case `:3492-3500`, `WitnessOpResultRel` `:3300`; used at `:3517`, `:3623`, `:3913`; `EvalFn.deterministic` at `Aiur/Aiur/EvalCorrectness.lean:404` | Unsatisfiable for any active binding | For the mirror: bind no `.witness` ops (its root already takes `ByteList`; the generated wrapper reads the streams, as `accepted_witness_assertOk_sound` `:5545` does); or restate over the oracle semantics `EvalOracleFn` (`:12570`, `OracleWorldSpec` `:12585`) |
+| 5 | `KernelPrimBindingSpec.scalarNat`: `EvalFn` for every output heap extension | `KernelPrimLink.lean:2807-2815`, consumer `:3151` | A deterministic body cannot hold for both `h' = h` and a strict extension | Quantify the output heap existentially or fix `h' = h` |
+| 6 | `.blake3` binding case relates library `EvalFn` to `EvalFn` of the Lean body | `CompressionIntrinsicsProof.lean:3486-3491` | The library leaves the heap unchanged (`Blake3KeyedSpec.lean:1624ff`) while the Lean body allocates; likely unsatisfiable as stated (not checked to the end) | Denotational spec against `Blake3.Pure` plus the representation relation |
+| 7 | Translator `Facts M P` established only by the native executable `ixvm-translate-check` | `IxCC/IxCCTranslate/Core.lean:1893` (`Manifest`), `:1901` (`Facts`), `:1908` (`agrees`), `:1915` (`agrees_sound`, kernel-proved); `IxCCAiur/IxCCAiur/Translate/CheckSlice.lean:12-27`; `Translate/Front.lean:17-52`; `IxCCAiur/lakefile.toml:79-81`; `.github/workflows/ci.yml:1543` | Trusted: the compiled executable (Lean compiler, C backend and runtime natives for `ByteArray`/`String`/`HashMap`/JSON/file IO, native evaluation of `frontDriver` and `agrees`), the input `.ixe` bytes, equations JSON and root string with nothing binding them to the deployed artifact, and the exit code. For the mirror there is no manifest, no `sat.*` theorems and no `CD3RootAgreement` analogue at all (only the IxVM `Level` slice) | Generate the manifest and `sat.*` theorems for the mirror closure and a root agreement for `verifyRootBytesWithFloor`; carry `M.agrees f.src = true` in the certificate, proved by `decide +kernel` on a closed `P` (or per-row `RowTree.check`), with `P` decoded from the certificate's artifact bytes |
+| 8 | `CompressionCert` never constructed; `compEq` holds by definition (free `lpComp`, unconstrained `compCfg`) and is unused; `artifactBytes`/`digestEq` hold for any bytes and are unused | `CompressionIntrinsicsProof.lean:5256-5289` (`compEq` `:5264`, artifact fields `:5285-5288`); `checkCompressionWorld` `CompressionIntrinsics.lean:4535` never checks that `prepared` is `linkedProgramWith F … lpComp` | Every Compression headline is conditional on an uninhabited value | A constructor `CompressionCert.ofBuild (l : Driver.TypedLinked) (h : checks = true)` (cf. `CertifiedBuild.evaluateCertifiedChecks`, `CertifiedBuild.lean:405`); `preparedEq : prepare (linkedProgramWith F cfg lpComp) [entry] = .ok prepared` with `compCfg` the driver's (`Driver.lean:2967-2980`); `artifactBytes := serialize compiled` and the outer verifier's key digest equal to `artifactDigest` |
+| 9 | `CompressionLowerBridge` assumed, never constructed, wrong shape (`noEnums`) | `CompressionIntrinsicsProof.lean:5051`, `backward` `:5075`; `lowerCompressionProgram` fills `cfg.enums` and takes `rewriteByteListProgram` for `ByteList` (`CompressionIntrinsics.lean:2147-2160`) | The bridge does not describe the lowering the mirror goes through | `CompressionLowerBridgeGen` (`:5090`) or a generalised `lowerCompressionProgram_backward_fields`; derive its world fields from `preparedEq` |
+| 10 | No `CompressionOp` for the precompiles the mirror calls | ops `CompressionIntrinsics.lean:257`; `Blake3Op` `:142` (`compressInit`, `hash`, `hashWords`, `packDigest` only); ext3 ops accepted only on `[Field;3]`/flat parameters (`:749-782`) | Missing: keyed/derive-key BLAKE3 (`v6TranscriptBatchHash` StarkWire `:1637`, `v6MerkleLeafHashChecked` `:1677`, `v6MerkleCompress` `:1699`), MMCS path (`mmcsVerifyMulti` CompressWrapPure `:582`), `friFold2` (`:741`), `chSample8` (`:135`), `extScale` (StarkWire `:570`); the mirror's `ExtGl` is a 3-`Nat` structure | Per op: constructor, `ofIntrinsicName?`/`intrinsicName`/`arity` (`:265-290`), `compressionOpEnabled` (`:703`), `compressionOpExpr` (`:715`), `compressionOpBody` (`:740`), a library function and a `checkCompressionWorld` check, a `CompressionBindingSpec` case and `CompressionIntrinsicWorld` field (`Proof:3468`, `:3504`), inversion lemmas, cases in `lowerCompressionOpsCore_backward` (`:4025`) and `lowerCompressionOps_backward` (`:4096`) |
+| 11 | Driver passes not composed: the certificate pins the `TypedLower` output, not `Driver.lowerTyped`'s | cert `Proof:5262`; pipeline `Driver.lean:3860-3935` (FuelErase, DeadFieldErase, PolyFunSpecialize, SplitFastpath, GuessLower `:3895`, BigNatLower `:3902`, `applyTypedOptsCheckedWithTrace` `:3171`, `applyPostPrimOpts` `:2880-2936`); the cert path has `enableField := false` (`CompressionIntrinsics.lean:688`) | The proved `prepared` is not the deployed one; the mirror needs FieldLower (its base ops are `field.*` intrinsics, StarkWire `:343-378`). Backward lemmas exist but are unused: `lowerFieldOps_backward` (`FieldLowerProof.lean:1728`), `partialEval_entry_backward` (`PartialEvalProof.lean:6882`), FirChain, BigNat, InlineFuse (`InlineFuseDriverBridge.lean:2447`), `linkPasses_backward` (`CertifiedBuild.lean:593`) | Define the certificate over `Driver.TypedLinked` and compose in driver order FirChain → BigNat → `LinkPassesBundle` → FieldLower → InlineFuse → PartialEval → FieldLower, side conditions by `evaluateCertifiedChecks`; run with constant folding off or prove GuessLower |
+| 12 | `natCoreOk` fails on StarkWire's word types | `TypedBackward.lean:2750`, `:2811`, `:2842`, `:2865`; `UInt32` in StarkWire (this branch) only in `Digest32` (`:111-120`) and the BLAKE3 section (`:1259-1734`: `blake3G` `:1363`, `blake3Compress` `:1419`, `u32OfBytes` `:1430`, `u64OfTwoU32` `:1450`, `u64LoU32`/`u64HiU32` `:1689`/`:1693`); no `UInt64`; CompressWrapPure and AggregatePure word-free | `Digest32` crosses into callers (`chSample8` via `v6TranscriptBatchHash`, `blake3HashBytes` at nine AggregatePure sites); intrinsic bodies stay in `P` (`protectedIntrinsicFuns`, `Driver.lean:3599`), so tagging alone does not remove the words | Mirror side (this branch): intrinsic boundary at Nat-only signatures (`ByteList → Digest32Words`/`DigestBytes`), as `computeStatementDigest` (`:1729`), `v6MerkleLeafHashChecked`, `v6MerkleCompress` already are. Compiler side: exempt intrinsic-bound functions from `natCoreProgram` with specs against `Blake3.Pure`, or prune intrinsic bodies before the check, or finish `wordCoreProgram` (`TypedWordBackward.lean:1-40`) |
+
+Rows 2, 3, 8, 9 and 11 are one structural gap: the certificate describes a hand-assembled
+`TypedLower → lowerCompressionOps` world with flat entry arguments, not the `prepared` program the
+driver emits for a structured root.
+
 ### Vacuous or unsatisfiable patterns in the IxCC route
 
 * `compressionCert_aggregateStep_accepted`: `decodeWitness` is free. With
@@ -743,7 +855,9 @@ branch, `P` is `sb/ixcc-pairing`.
 | Theorem(s) | Crossing | Licensing hypothesis | Class |
 |---|---|---|---|
 | `prob_tree_not_good_le` (`Recursion.lean`), `_after`, `_sim(_after)`, `ix_tree_not_good_le`, `ix_aggregation_sound`, `_deployed`, `ix_aggregation_consumer_sound`, `_sim`, `_formal` | `ix_aggr` verifies child STARKs with keyed BLAKE3 | `InCircuitHashesAreOracleQueries[After\|Sim]` | (a): δ ≈ 1 for an honest prover; replaced by §6c |
-| `ix_aggregation_consumer_sound_pcd` (`RecursionPcdIx.lean`) | same | `ChildSoundAfter` with an adversary class | the stated heuristic (§3a) |
+| `ix_aggregation_consumer_sound_pcd` (`RecursionPcdIx.lean`), `_pcd_tight` (`RecursionPcdIxTight.lean`), `_formal(_tight)` | same, depth one | `ChildSoundAfter` with an adversary class | the stated heuristic (§3a) |
+| `ix_aggregation_consumer_sound_pcd_depth`, `ix_consumer_depth_le` (`RecursionPcdDepth.lean`) | same, any depth | `ChildKnowledgeAfter` with an adversary class, per-level `κ k` | the stated heuristic (§3a) |
+| `leaf_consumer_sound`, `pipeline_consumer_sound` (`RecursionChain.lean`) | `ix_aggr` root → IxVM children, root verified in the pipeline | `KnowledgeSoundAgainst (ksLeaf …)` and the root argument's `KnowledgeSoundAgainst`, abstract class and error | the stated heuristic (§11a) |
 | `aggregated_root_sound*` (`Aggr/EndToEnd.lean`) | children verified by `recursionProgram` | `AcceptedAggrTree` supplied; leaves carry `LeafValid19`/`BindingValid`/`EvalValid` | (c) |
 | `monolithic_*_rom_sound` (`Aggr/MonolithicRom.lean`) | all nodes against one oracle | inline `hExtract` | (b): fails for a concrete in-circuit hash |
 | `ConditionalShard.CircuitShardedComposed`, `acceptedAggrTree_sharded_yields_kernel_model` (`IxCCAiur/Compression/AggregateSpec.lean`) | none (IxVM execution traces) | collision disjunct over the runs' own bytes | (d) as deterministic statements |
@@ -754,9 +868,71 @@ branch, `P` is `sb/ixcc-pairing`.
 | `l3_ixcc_compiled_chain_sound_{bn254,bls12381}`, `_linked_evalAbi_sound_*` (`EndToEndChain.lean`) | same stages | escape with the unindexed `∃ a b, Blake3Collision a b` | vacuous: the disjunct holds by counting (`P` removes these, `ChainAudit.lean`) |
 | `verifyChildBatch_sound`, `verifyAggregateStep_sound` (`AggregateSpec.lean`) | child check of the circuit | none (deterministic) | (c) |
 | `verifyAggregateRoot_to_(pure)AcceptedAggrTree` (`AggregateSpec.lean`) | root to tree | `build`; `hLeaf : LeafValid19` | (b) |
-| `l3_run_chain_sound_{bn254,bls12381}` (`P`: `RunChain.lean`, `RunChainBls.lean`) | 4→3, 3→2 (KZG in-circuit, BLAKE3 transcript); 2→1, 1→root (FRI, keyed BLAKE3) | `Stage43/32KnowledgeSound…`, `Stage21/RootKnowledgeSound` with ROM figures on verifiers that never query the oracle; `Blake3CollisionResistant` over a fixed hash | (a) as of the survey; `P` is restating them over an adversary class with abstract ε |
+| `l3_run_chain_sound_{bn254,bls12381}`, `l3_run_chain_to_root_sound_*`, `l3_run_chain_children_sound_*` (`P`: `RunChain.lean`, `RunChainBls.lean`, `RunChainChildren.lean`) | 4→3, 3→2 (KZG in-circuit, BLAKE3 transcript); 2→1, 1→root (FRI, keyed BLAKE3) | `Stage43/32KnowledgeSound…`, `Stage21KnowledgeSound`, `RootKnowledgeSound` / `RootChildrenKnowledgeSound`: `KnowledgeSoundAgainst` over an adversary class with abstract ε | the stated heuristic, one per crossing (§11a) |
 
 The deterministic (c) statements are correct as statements about one execution or one accepted
-tree; none of them is soundness of the pipeline. The interface between this layer and the pairing
-layer (`P`'s `RootKnowledgeSound`, over a finite sample space and its own oracle monad) is not yet
-connected: an adapter from `ChildSoundAfter`/`ChildKnowledgeAfter` to it is open.
+tree; none of them is soundness of the pipeline. The pairing layer and this one meet in §11a:
+`ChildSoundAfter`/`ChildKnowledgeAfter` (lazy-oracle experiments) govern the natively verified root
+of `ix verify`; inside the compression pipeline the same crossing is `ksLeaf` in `P`'s
+finite-sample-space form.
+
+## 11a. The aggregation crossing in the compression pipeline's chain
+
+In the compression pipeline the aggregation root is not verified natively: stage 1 (or stage 2)
+verifies it inside a circuit with keyed BLAKE3, and only the terminal verifier runs natively. There
+the ROM-proved root term of §6c does not apply; every crossing, the aggregation root included, is a
+named heuristic. The pipeline (`P`, `IxCCAiur/Compression/RunChain.lean`, `RunChainBls.lean`) states
+each crossing as `Ix.Cert.Crypto.KnowledgeSoundAgainst (K : KsSpec Ω) 𝒜 ε`: knowledge soundness
+against an abstract adversary class with a fixed error, over a finite sample space `Ω` (setup
+trapdoor and oracle tables), with no query index. `Ix/Cert/Crypto/Extraction.lean` is taken
+verbatim from `sb/ixcc-pairing` `cf3814ed3`; its signatures (`Setting`, `Adversary`, `prob`,
+`KsSpec`, `KnowledgeSoundAgainst`) are fixed on both branches.
+
+`Ix/Cert/Aggr/RecursionChain.lean` adds the last crossing in that form, generic in the root
+argument so that it needs nothing else from `P`:
+
+* `VmChildAccepted kV n`: the in-circuit verdict on an IxVM child, CertiFRI's pinned byte-level
+  verifier with the concrete keyed hash `keyedDigest`, under the IxVM key family, with Ix's batch
+  policy.
+* `ksLeaf S kA kV sysV TV : KsSpec Ω`: statement the list of children of an accepted `ix_aggr`
+  witness, accepted when every IxVM child is accepted in-circuit, relation "every IxVM child has
+  CertiFRI's base-field statement" (`VmChildHolds`). `KnowledgeSoundAgainst (ksLeaf …) 𝒜l εl` is the
+  soundness form of the recursive-composition heuristic for the IxVM children.
+* `leaf_consumer_sound`: for a root argument `Kr` whose relation exposes the children
+  (`childrenOf`) and implies their in-circuit acceptance (`hrel`), knowledge soundness of `Kr`
+  against `𝒜r` with `εr`, the leaf assumption, and closure of `𝒜l` under following an adversary of
+  `𝒜r` by its root extractor: some extractor `E` has
+  `Pr[root accepted ∧ (¬ Kr.rel x (E …) ∨ consumerFailsList kA kV idx (children of E's witness))]
+  ≤ εr + εl`.
+* `pipeline_consumer_sound`: glued to a bound `Pr[T ∧ ¬ C] ≤ ε` whose conclusion `C` implies
+  acceptance of the root argument on the root adversary's output:
+  `Pr[T ∧ (¬ C ∨ ¬ Kr.rel x (E …) ∨ consumerFailsList …)] ≤ ε + (εr + εl)`.
+* Controls: `ksLeaf_knowledgeSound_honest` (error `0` for the honest class) and
+  `not_ksLeaf_knowledgeSound_all` (a false accepted child refutes every error below `1` against all
+  adversaries).
+
+The instance on `P`'s side (`sb/ixcc-pairing` `98d079bb1`, `716c7e0b9`, `afdaed6ec`;
+`IxCCAiur/Compression/RunChainChildren.lean`, namespace `IxCCAiur.Compression.RunChain`, BLS12-381
+under `RunChain.Bls`): `ksRootC S P Child childrenOf childOk` exposes the children of the extracted
+aggregation tree (`Wit := List Child`, relation `∃ rootStmt t, claimsBindStmt x.1 rootStmt ∧ cs =
+childrenOf t ∧ ∀ c ∈ cs, childOk c`, verifier `AcceptRoot`); `rootChildren_weaken` gives `P`'s
+`RootKnowledgeSound` from `RootChildrenKnowledgeSound`; `l3_run_chain_to_root_sound_bn254`
+(`_bls12381`) bounds `Pr[T ∧ ¬ C]` without the root term, with `C` the non-root stage conclusions
+(`L3RunNonRootConclusionBN254`) and `ksRoot.verify` on `advRoot`'s output. The instance of
+`pipeline_consumer_sound` is `hT :=` that theorem, `Kr := ksRootC … ByteNode … childOk` with
+`childOk c := IsVmNode kA kV c → VmChildAccepted kV c`, `childrenOf := fun _ cs => cs` (so `hrel`
+holds by the relation's last conjunct), `hR := hRC`, `A := advRoot P A`, `hCV := fun _ h => h.2`
+(both verifiers are `AcceptRoot`), so `ε_root` is counted once. That instance lives on the merged
+tree; neither branch imports the other. With them the composed statement is
+
+```
+Pr[terminal verifier accepts ∧ (some stage conclusion fails ∨ the root relation fails ∨
+     some IxVM leaf's consumer statement fails)]
+  ≤ ε_T + ε_43 + ε_32 + ε_21 + (collision and fold terms) + ε_root + ε_leaf (+ proved q-DLOG terms)
+```
+
+with one named heuristic per in-circuit crossing (4→3, 3→2, 2→1, 1→root, root→IxVM children), the
+terminal PLONK term itself an assumption (`PlonkBsb22KnowledgeSound`, AGM, concrete SHA-256), and
+only the KZG/q-DLOG terms proved. The children's in-circuit acceptance (`childOk`, `batchPolicyOk`
+included) is where the open source-refinement Props enter: `RootChildrenKnowledgeSound` for that
+`childOk` is justified only if the root circuit's child verification is the mirror (§10).
