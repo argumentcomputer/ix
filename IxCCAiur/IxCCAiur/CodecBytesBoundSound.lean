@@ -9966,8 +9966,8 @@ def SignedNatBigAdapter.ofDataDecl {P : Program} {cert : ShapeCert} {plan : BigN
                   · rw [hIdx, hKey] at hsel
                     rcases selectArm_cons_inv hsel with ⟨hm0, _⟩ | ⟨_, hsel1⟩
                     · exfalso
-                      have hneB : (ctorNameOf idxFalse cFalse.key == ctorNameOf idxTrue cTrue.key) = false :=
-                        beq_false_of_ne L.hBoolCtorNameNe
+                      have hneB : (ctorNameOf idxTrue cTrue.key == ctorNameOf idxFalse cFalse.key) = false :=
+                        beq_false_of_ne L.hBoolCtorNameNe.symm
                       simp [World.matchPattern, matchPatternWith, hCtorE, hneB] at hm0
                     · rcases selectArm_cons_inv hsel1 with ⟨hm1, rfl⟩ | ⟨hmiss1, _⟩
                       · simp [World.matchPattern, matchPatternWith, hCtorE, matchListWith] at hm1
@@ -10001,10 +10001,10 @@ def SignedNatBigAdapter.ofDataDecl {P : Program} {cert : ShapeCert} {plan : BigN
       cases hnil
       have hNeRsRm : ("_kp_rs" == "_kp_rm") = false := by decide
       have hLkRm : (("_kp_rs", .field (if (Ix.Kernel.SignedNat.norm a.neg a.mag).neg then (1 : F) else 0)) ::
-          ("_kp_rm", pMag) :: locals).find? (·.1 == "_kp_rm") = some ("_kp_rm", pMag) := by
+          ("_kp_rm", vRm) :: locals).find? (·.1 == "_kp_rm") = some ("_kp_rm", vRm) := by
         simp [hNeRsRm]
       have hLkRs : (("_kp_rs", .field (if (Ix.Kernel.SignedNat.norm a.neg a.mag).neg then (1 : F) else 0)) ::
-          ("_kp_rm", pMag) :: locals).find? (·.1 == "_kp_rs") =
+          ("_kp_rm", vRm) :: locals).find? (·.1 == "_kp_rs") =
           some ("_kp_rs", .field (if (Ix.Kernel.SignedNat.norm a.neg a.mag).neg then (1 : F) else 0)) := by
         simp
       obtain ⟨hwM, hhM⟩ := evalExpr_var_eq hLkRm evM
@@ -10084,20 +10084,21 @@ theorem TVR_to_DataByteListRel_of_w8 {P : Program} {cert : ShapeCert}
               obtain ⟨bsTl, hFirTl, hRelTl⟩ := TVR_to_DataByteListRel_of_w8 L hw8 hCtorIdxInj vTl hTl
               have hidx : idx' = idxCons :=
                 hCtorIdxInj idx' idxCons e' eCons atIdx' L.atCons (keyEq'.trans (hkCons.trans L.keyCons.symm))
-              subst hidx
               let b : UInt8 := UInt8.ofNat n
               have hbNat : b.toNat = n := by rw [UInt8.toNat_ofNat', Nat.mod_eq_of_lt hn]
               refine ⟨b :: bsTl, by rw [← hbNat]; exact .cons hkCons hFirTl, ?_⟩
-              rw [hkCons, ← hbNat]
+              rw [hidx, hkCons, ← hbNat]
               cases hRelTl with
-              | nil => exact .cons hat .nil
-              | cons h1 h2 => exact .cons hat (.cons h1 h2)
+              | nil => simpa using DataByteListRel.cons (b := b) hat .nil
+              | cons h1 h2 => simpa using DataByteListRel.cons (b := b) hat (.cons h1 h2)
         · cases hfs with
           | consInline _ _ ht => cases ht with | consInline _ _ ht2 => cases ht2 | consPtr _ _ _ ht2 => cases ht2
           | consPtr _ _ _ ht => cases ht with | consInline _ _ ht2 => cases ht2 | consPtr _ _ _ ht2 => cases ht2
 termination_by sizeOf fv
 decreasing_by
-  simp_wf; omega
+  change sizeOf vTl < sizeOf (IxCC.Fir.Val.ctor c [vHd, vTl])
+  rw [IxCC.Fir.Val.ctor.sizeOf_spec, List.cons.sizeOf_spec, List.cons.sizeOf_spec]
+  omega
 
 /-- Associated `WitnessIO.DataByteListDesc` for a `DataByteListLayout`. -/
 def DataByteListLayout.toWitnessDesc {P : Program} {cert : ShapeCert} {dByte idxNil idxCons : Nat}
@@ -10342,7 +10343,8 @@ private theorem evalExpr_fields32ToDataByteListAuxLocal_sound {world : World F}
     obtain ⟨_, evV, hproj⟩ := evalExpr_index_inv evIdx
     obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hlk evV
     have hidxLt : 31 - k < 32 := by omega
-    have hLen : 31 - k < ((Aiur.Library.Blake3.addressToFields F addr).toList.map Value.field).length := by
+    have hLen : 31 - k < ((Aiur.Library.Blake3.addressToFields F addr).toList.map
+        (fun x : F => (Value.field x : SourceValue F))).length := by
       simp; omega
     simp only [projectValue, List.getElem?_eq_getElem hLen, List.getElem_map, Vector.getElem_toList,
       Aiur.Library.Blake3.addressToFields, Vector.getElem_map, pure, Except.pure, Except.ok.injEq] at hproj
@@ -10375,6 +10377,7 @@ theorem evalExpr_fields32ToDataByteListExpr_sound {world : World F}
   rw [heq] at ev
   simpa using evalExpr_fields32ToDataByteListAuxLocal_sound hNoCol hlk 32 (Nat.le_refl _) ev
 
+set_option maxHeartbeats 800000 in
 /-- **S7-3 `blake3.hash` Certified-Linker Template (`C3d-4`, Unconditional `hashModel`, ZERO `hNative`):**
 matches `CompressionIntrinsics.lean:791-794` (`let _b3_fs = Blake3::address_to_fields (Blake3::digest_bytes (Blake3::hash bsStream)) in fields32ToDataByteListExpr ... "_b3_fs"`)
 with `chip := qualified (funName g)` directly (reflexive `hRed`) and zero false `hNative` hypothesis. -/
@@ -10437,14 +10440,15 @@ theorem blake3_hash_certified_bigBoundSoundRelative {P : Program} {cert : ShapeC
   obtain ⟨rfl, rfl⟩ := hb3.address_to_fields_digestV calA2F.toEvalFn
   have hno : hasDoubleColon LOut.toWitnessDesc.enumName.toList = false := hasDoubleColon_dataName dOut
   rw [← hOutEq] at evOut
-  obtain ⟨_, hDataRel⟩ := evalExpr_fields32ToDataByteListExpr_sound hno (by simp) evOut.toEvalExpr
+  obtain ⟨_, hDataRel⟩ := evalExpr_fields32ToDataByteListExpr_sound hno rfl evOut.toEvalExpr
   have htvrOut : TVR P cert (scanFeatures P) h' (funRetRep P cert g)
       (firByteList cNil cCons (Blake3.Pure.cvBytes (Aiur.Library.Blake3.hashModel bytes)).toList) r := by
     rw [hRet]
-    exact DataByteListRel_to_TVR LOut (by simpa [DataByteListLayout.toWitnessDesc, dataQName] using hDataRel)
+    exact DataByteListRel_to_TVR LOut hDataRel
   exact ⟨firByteList cNil cCons (Blake3.Pure.cvBytes (Aiur.Library.Blake3.hashModel bytes)).toList,
     ⟨_, bytes, rfl, hfb, hLenBound, rfl⟩, hslots.ret_to_btvr h' _ r htvrOut⟩
 
+set_option maxHeartbeats 800000 in
 /-- **S7-3 `blake3.hash` Depth-Capped Certified Template (`C3d-4`, Exact `Blake3.Pure.digest`, ZERO `hNative`):**
 for any `maxDepth ≤ 2^57` (e.g. `maxDepth = natLimit = 2^56`), derives `Blake3.Pure.NativeInput bytes`
 automatically from `bytes.length ≤ 64 * (d' + 1)` and rewrites `cvBytes (hashModel bytes) = Blake3.Pure.digest bytes`. -/
@@ -10512,11 +10516,11 @@ theorem blake3_hash_certified_bigBoundSoundRelativeBelow {P : Program} {cert : S
   obtain ⟨rfl, rfl⟩ := hb3.address_to_fields_digestV calA2F.toEvalFn
   have hno : hasDoubleColon LOut.toWitnessDesc.enumName.toList = false := hasDoubleColon_dataName dOut
   rw [← hOutEq] at evOut
-  obtain ⟨_, hDataRel⟩ := evalExpr_fields32ToDataByteListExpr_sound hno (by simp) evOut.toEvalExpr
+  obtain ⟨_, hDataRel⟩ := evalExpr_fields32ToDataByteListExpr_sound hno rfl evOut.toEvalExpr
   have htvrOut : TVR P cert (scanFeatures P) h' (funRetRep P cert g)
       (firByteList cNil cCons (Blake3.Pure.digest bytes).toList) r := by
     rw [hRet]
-    exact DataByteListRel_to_TVR LOut (by simpa [DataByteListLayout.toWitnessDesc, dataQName] using hDataRel)
+    exact DataByteListRel_to_TVR LOut hDataRel
   exact ⟨firByteList cNil cCons (Blake3.Pure.digest bytes).toList,
     ⟨_, bytes, rfl, hfb, hLenBound, hdLt, rfl⟩, hslots.ret_to_btvr h' _ r htvrOut⟩
 
