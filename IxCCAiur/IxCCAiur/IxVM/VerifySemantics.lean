@@ -2724,6 +2724,42 @@ private theorem checkDeclsTrieFinalLoop_keptIn {V : Type w} [SetTheory V]
           · exact Or.inr ⟨d, List.mem_cons_self, hSt⟩
       · exact Or.inr ⟨d', List.mem_cons_of_mem d hd', hSt'⟩
 
+private theorem checkDeclsTrieFinalFromWithFinal_keptIn (V : Type w) [SetTheory V]
+    {fuel : Nat} {pre : Bool} {ev : Evidences .anon}
+    {env₀ env : Env .anon} {plannedNew : List (ConstantInfo .anon)}
+    {ds : List (Declaration .anon)} {ctx : FinalEnv .anon}
+    (hrc0 : RecCtorsResolved env₀)
+    (h0 : EnvModelT V .verified env₀)
+    (h : checkDeclsTrieFinalFromWithFinal fuel pre ev env₀ plannedNew ds = .ok (ctx, env)) :
+    ∀ ci ∈ env.consts, ci ∈ env₀.consts ∨ ∃ d ∈ ds, StoredFromDecl d ci := by
+  unfold checkDeclsTrieFinalFromWithFinal at h
+  dsimp only at h
+  by_cases hrcOk :
+      addedRecCtorsOkIdx (mkFinalTrieFrom env₀ plannedNew) env₀.consts.length env₀.consts = true
+  case neg => simp [hrcOk] at h
+  simp only [hrcOk, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+  cases hl : checkDeclsTrieFinalLoop fuel pre ev
+      (mkFinalEnv (mkFinalTrieFrom env₀ plannedNew) env₀.consts.length,
+        env₀.consts.length, env₀) ds with
+  | error _ => simp only [hl] at h; exact nomatch h
+  | ok st =>
+    obtain ⟨ctx1, limit1, env1⟩ := st
+    simp only [hl] at h
+    split at h
+    · rename_i hlim
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (SilentM.ok.inj h)
+      have hlimEq : limit1 = env₀.consts.length + plannedNew.length :=
+        Nat.eq_of_beq_eq_true hlim
+      have hinv := mkFinalTrieFrom_inv env₀ plannedNew
+      have hag0 := mkFinalTrieFrom_agree env₀ plannedNew
+      have hcaps0 := FinalCapsMatch.mkFinalEnv hag0
+      have hnlaEnd : NoLateAux (mkFinalTrieFrom env₀ plannedNew) limit1 :=
+        NoLateAux.of_bound (fun _ _ _ hf =>
+          hlimEq ▸ mkFinalTrieFrom_bound env₀ plannedNew hf)
+      exact checkDeclsTrieFinalLoop_keptIn (V := V) hinv hag0 hnlaEnd hcaps0
+        hrc0 (PrimEnableValid.none env₀) h0 hl
+    · exact nomatch h
+
 /-- **Kernel backward provenance (`§3.2`):** every constant `ci ∈ env.consts` installed by an
 accepted `runCertifiedKernelTrie pre ev ds = some (ctx, env)` comes from `StoredFromDecl d ci`
 for some declaration `d ∈ ds`. -/
@@ -2741,34 +2777,11 @@ theorem runCertifiedKernelTrie_keptIn (V : Type w) [SetTheory V]
     | error _ => rw [hc] at h; exact nomatch h
     | ok _ =>
       rw [hc] at h; cases h
-      unfold checkDeclsTrieFinalWithFinal checkDeclsTrieFinalFromWithFinal at hc
-      dsimp only at hc
-      have hlen0 : (Env.empty : Env .anon).consts.length = 0 := rfl
-      rw [hlen0] at hc
-      split at hc; · exact nomatch hc
-      cases hl : checkDeclsTrieFinalLoop claimKernelFuel pre ev
-          (mkFinalEnv (mkFinalTrieFrom Env.empty planned) 0, 0, Env.empty) ds with
-      | error _ => rw [hl] at hc; exact nomatch hc
-      | ok st =>
-        obtain ⟨ctx1, limit1, env1⟩ := st
-        rw [hl] at hc
-        split at hc
-        · rename_i hlim
-          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (SilentM.ok.inj hc)
-          have hlimEq : limit1 = 0 + planned.length := Nat.eq_of_beq_eq_true hlim
-          have hinv := mkFinalTrieFrom_inv (Env.empty : Env .anon) planned
-          have hag0 := mkFinalTrieFrom_agree (Env.empty : Env .anon) planned
-          have hcaps0 := FinalCapsMatch.mkFinalEnv hag0
-          have hnlaEnd : NoLateAux (mkFinalTrieFrom (Env.empty : Env .anon) planned) limit1 :=
-            NoLateAux.of_bound (fun _ _ _ hf =>
-              hlimEq ▸ mkFinalTrieFrom_bound (Env.empty : Env .anon) planned hf)
-          intro ci hci
-          rcases checkDeclsTrieFinalLoop_keptIn (V := V) hinv hag0 hnlaEnd hcaps0
-              RecCtorsResolved.empty (PrimEnableValid.none Env.empty) EnvModelT.empty hl ci hci with
-            hEmpty | hFound
-          · exact nomatch hEmpty
-          · exact hFound
-        · exact nomatch hc
+      intro ci hci
+      rcases checkDeclsTrieFinalFromWithFinal_keptIn V RecCtorsResolved.empty EnvModelT.empty hc ci hci with
+        hEmpty | hFound
+      · exact nomatch hEmpty
+      · exact hFound
 
 /-! ### Builder Backward Provenance (`buildDeclsFromLoaded_decl_source`) -/
 
@@ -2939,9 +2952,8 @@ private theorem collectStandaloneRecs_origin {rt : WRoleTable} {st : LoadedEnv}
       | nil => dsimp only at h; exact collectStandaloneRecs_origin hsubRest h c₀ hm
       | cons m more =>
         cases more with
-        | cons _ _ => dsimp only at h; exact collectStandaloneRecs_origin hsubRest h c₀ hm
+        | cons _ _ => exact collectStandaloneRecs_origin hsubRest h c₀ hm
         | nil =>
-          dsimp only at h
           cases m with
           | recr _ =>
             dsimp only at h
@@ -2956,7 +2968,7 @@ private theorem collectStandaloneRecs_origin {rt : WRoleTable} {st : LoadedEnv}
                   Or.inr (convertWRec_name hrInfo)⟩))
               | tail _ htl => exact collectStandaloneRecs_origin hsubRest hrest c₀ htl
             · exact nomatch h
-          | indc _ | defn _ => dsimp only at h; exact collectStandaloneRecs_origin hsubRest h c₀ hm
+          | indc _ | defn _ => exact collectStandaloneRecs_origin hsubRest h c₀ hm
     | defn _ | axio _ | quot _ | cPrj _ _ _ | rPrj _ _ | iPrj _ _ | dPrj _ _ =>
       rw [hinfo] at h
       exact collectStandaloneRecs_origin hsubRest h c₀ hm
@@ -2967,7 +2979,7 @@ private theorem basisRecFallback?_reserved {k : Key .anon} {ci : ConstantInfo .a
   cases k with
   | id _ | aux _ _ => exact nomatch h
   | role r =>
-    cases r <;> (cases h; decide)
+    cases r <;> (cases h <;> decide)
 
 private theorem synthRecFromParts_aux {cvT : ConstantVal .anon} {tty : Ix.Kernel.Expr .anon}
     {numParams indIndices : Nat} {cs : List (ConstantVal .anon × Nat)}
