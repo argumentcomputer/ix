@@ -848,12 +848,20 @@ unconditionally):
   bytes). The core is `walk_sim` (`PrunedWalk.lean`): CertiFRI's `Pruned.walk` and the mirror's
   `frontierFold` take the same steps, so `mmcsVerifyMulti_prunedMmcs`: an opening the mirror
   accepts is one `prunedMmcs` accepts, with no collision clause.
-* `PcsQueriesAgreeW`: each query's checks pass; the core is the mirror's bucket reduced openings
+* `PcsQueriesAgreeW`: reduced to `MirrorRosAgree` (`pcsQueriesAgreeW_of_rosAgree`,
+  `PcsQueriesAgree.lean`; the fold chain, `constOk` and `finalOk` closed by
+  `checkQueryTensor_ok_of_mirror`); the core, `MirrorRosAgree`, is the mirror's bucket reduced openings
   equal to `reducedOpeningsTensor` (`RollRel`): regrouping by point, the order of the opening
   weights, `tensorWeightsLoop = tensorWeightsList`, the distinct-point check. The original
   `PcsQueriesAgree` without `WeightsAgree` and with abstract claims is unprovable (the weights and
   points it reads are unconstrained) and is superseded.
-* `PcsCommitsAgreeW`: the commit-phase pruned-MMCS check for the ext3 hasher and the per-round rows.
+* `PcsCommitsAgreeW`: **proved from `MirrorRosAgree`** (`pcsCommitsAgreeW_of_rosAgree`,
+  `PcsCommitsAgree.lean`): the mirror's `verifyCommitMulti` unrolled on the binary schedule
+  (`verifyCommitMulti_rounds`) is, round by round, `commitRound_prunedMmcs` at shift `i + 1`
+  (extension rows through `prunedMmcs_ext3`), and with the reduced openings agreeing the row the
+  mirror emits in round `i` is the flattening of CertiFRI's fold-chain row (`verifyQueryMulti_rows`,
+  `queryRows_of_mirror`, `rowsRel_flatten2`). `pcsRun_of_rosAgree` closes `PcsRun` from
+  `PcsInputAgree` and `MirrorRosAgree` alone.
 
 They are needed only at CertiFRI's own challenges: `PcsTail` states that, and
 `verifyBatchBytesPinned_of_mirrorTail` takes it directly. Non-vacuity: `pcsLayoutOk_ex`,
