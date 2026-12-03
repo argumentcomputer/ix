@@ -1490,7 +1490,7 @@ theorem ixvmC_alias_check_no_False_genuine_VSet
             (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).rest).bindingAddr
         refRoleBytes ∨
       IxCCAiur.IxVM.AxiomsTreeSemantics.GenuineBlake3CollisionAt refConstBytes ∨
-      (p.advice ≠ [] ∧ ∃ st : IxCCAiur.IxVM.VerifySemantics.LoadedEnv,
+      (p.advice ≠ [] ∧ ∃ st : IxCCAiur.IxVM.ClaimVerify.LoadedEnv,
         IxCCAiur.IxVM.VerifySemantics.LoadedEnvInv (IxVMCertChain.toPureVerifyParams p).index st ∧
         (IxCCAiur.IxVM.IxonWire.addrModelLookup st.modelKeys falseAddr).isSome) := by
   let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
@@ -1934,7 +1934,7 @@ theorem h10_ixvmC_check_no_False_genuine_VSet_of_certifiedCutover
               (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).rest).bindingAddr
           refRoleBytes ∨
         IxCCAiur.IxVM.AxiomsTreeSemantics.GenuineBlake3CollisionAt refConstBytes ∨
-        (p.advice ≠ [] ∧ ∃ st : IxCCAiur.IxVM.VerifySemantics.LoadedEnv,
+        (p.advice ≠ [] ∧ ∃ st : IxCCAiur.IxVM.ClaimVerify.LoadedEnv,
           IxCCAiur.IxVM.VerifySemantics.LoadedEnvInv (IxVMCertChain.toPureVerifyParams p).index st ∧
           (IxCCAiur.IxVM.IxonWire.addrModelLookup st.modelKeys falseAddr).isSome) := by
   let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
@@ -2062,7 +2062,7 @@ theorem h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified
               (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).rest).bindingAddr
           refRoleBytes ∨
         IxCCAiur.IxVM.AxiomsTreeSemantics.GenuineBlake3CollisionAt refConstBytes ∨
-        (p.advice ≠ [] ∧ ∃ st : IxCCAiur.IxVM.VerifySemantics.LoadedEnv,
+        (p.advice ≠ [] ∧ ∃ st : IxCCAiur.IxVM.ClaimVerify.LoadedEnv,
           IxCCAiur.IxVM.VerifySemantics.LoadedEnvInv (IxVMCertChain.toPureVerifyParams p).index st ∧
           (IxCCAiur.IxVM.IxonWire.addrModelLookup st.modelKeys falseAddr).isSome) := by
   let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
