@@ -123,6 +123,18 @@ def programMain (s : ProgramSpec) : IO UInt32 := do
     let ok ← stage "rootChecksOfB" fun _ => rootChecksOfB cert s.widths idOf s.entryIndex
     let _ ← stage "retained names" fun _ => s.retained.length
     let retained ← stage "retainedOkB" fun _ => retainedOkB s.retained cert
+    unless retained do
+      let inl := s.retained.filter fun f => cert.specialized.inlineNames.contains f
+      let missing := s.retained.filter fun f =>
+        (cert.compiled.inlined.program.findFunction? f).isNone
+      IO.println s!"inlined: {inl.length} {inl.take 20}"
+      IO.println s!"not in the inlined program: {missing.length} {missing.take 40}"
+      for f in missing do
+        let inst := (cert.compiled.inlined.program.functions.map (·.name)).filter fun n =>
+          (n.splitOn f).length > 1
+        let spec := (cert.specialized.program.functions.map (·.name)).filter fun n =>
+          (n.splitOn f).length > 1
+        IO.println s!"  {f}: inlined program {inst.take 4}, specialized {spec.take 4}"
     let pinned := key.toPinnedSystem.isSome
     return if ok && retained && pinned then 0 else 1
 
