@@ -98,7 +98,7 @@ theorem le_step_refines {a b R : Nat} (ha : a < 256) (hb : b < 256) {r : SourceV
     · have : ¬ ((a : F) - (b : F) = 0) := fun e => h2 (hab.mp e)
       simp [h1, h2, this, natV]
 
-theorem field_one_natV : (Value.field 1 : SourceValue F) = natV 1 := by simp [natV]
+theorem field_one_natV_b : (Value.field 1 : SourceValue F) = natV 1 := by simp [natV]
 
 /-- **`StarkVerifier::bytes8_le(x, y)`** on two words is `u64BytesLe x y`. -/
 theorem bytes8_le_refines {x y : U64Bytes} (hx : U64Ok x) (hy : U64Ok y) {r : SourceValue F}
@@ -119,7 +119,7 @@ theorem bytes8_le_refines {x y : U64Bytes} (hx : U64Ok x) (hy : U64Ok y) {r : So
   cases py0; cases py1; cases py2; cases py3; cases py4; cases py5; cases py6; cases py7
   obtain ⟨a0, a1, a2, a3, a4, a5, a6, a7⟩ := hx
   obtain ⟨b0, b1, b2, b3, b4, b5, b6, b7⟩ := hy
-  rw [field_one_natV] at s0
+  rw [field_one_natV_b] at s0
   obtain ⟨rfl, rfl⟩ := le_step_refines a0 b0 s0
   obtain ⟨rfl, rfl⟩ := le_step_refines a1 b1 s1
   obtain ⟨rfl, rfl⟩ := le_step_refines a2 b2 s2
@@ -354,7 +354,7 @@ theorem assert_closure_pairs_n_le (n : Nat) : ∀ (ms : BatchMessageList) {prevW
         exact glAdd_eq_zero (Value.field.inj hga)
       have e_qm : glValBytes push.multiplicity = 1 := by
         rw [glValBytes_of_lt hqmok hqm]
-        exact natV_inj hqmp (canon_of_lt (by omega)) (hvq.trans field_one_natV)
+        exact natV_inj hqmp (canon_of_lt (by omega)) (hvq.trans field_one_natV_b)
       have e_pc : glValBytes pc = 16 := by
         rw [glValBytes_of_lt opc hpcl]
         exact natV_inj hpcp canon_16 (hvpc.trans (by simp [natV]))

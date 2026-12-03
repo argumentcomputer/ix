@@ -36,7 +36,7 @@ theorem pow2NatExact_eq : ∀ n : Nat, pow2NatExact n = 2 ^ n
   | n + 1 => by rw [pow2NatExact, pow2NatExact_eq n, Nat.pow_succ]; ring
 
 /-- **`StarkVerifier::pow2(l)`** is `2^l`. -/
-theorem pow2_refines : ∀ (l : Nat) {r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
+theorem pow2_refines_b : ∀ (l : Nat) {r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
     Canon l → ObsFn W "StarkVerifier::pow2" [natV l] h r h' cs →
     h' = h ∧ r = natV (pow2NatExact l)
   | 0, r, h, h', cs, _, ob => by
@@ -55,7 +55,7 @@ theorem pow2_refines : ∀ (l : Nat) {r : SourceValue F} {h h' : Heap F} {cs : L
       cases hsub
       rw [show (Value.field (((l + 1 : Nat) : F) - 1) : SourceValue F) = natV l by simp [natV]]
         at rec
-      obtain ⟨rfl, rfl⟩ := pow2_refines l (canon_of_lt (by unfold Canon at hc; rw [p_eq] at hc; omega)) rec
+      obtain ⟨rfl, rfl⟩ := pow2_refines_b l (canon_of_lt (by unfold Canon at hc; rw [p_eq] at hc; omega)) rec
       simp only [natV] at hmul
       rw [mul_field] at hmul
       cases hmul

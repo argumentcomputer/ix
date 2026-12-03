@@ -111,7 +111,7 @@ theorem shard_rows_refines (Wt : NatList) : ∀ {A L : NatList} {wv av lv r : So
         simp only [hgt, ↓reduceIte, natV, Nat.cast_zero] at hldo
         exact zero_ne_one_F (Value.field.inj hldo)
       obtain ⟨rfl, rfl⟩ := u8_to_field tf.erase
-      obtain ⟨rfl, rfl⟩ := pow2_refines ld hldc p2
+      obtain ⟨rfl, rfl⟩ := pow2_refines_b ld hldc p2
       simp only [natV] at mul2
       rw [mul_field] at mul2
       cases mul2

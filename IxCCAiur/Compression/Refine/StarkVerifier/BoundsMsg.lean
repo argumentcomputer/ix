@@ -27,7 +27,7 @@ theorem extZero_V : (Value.tuple [.field 0, .field 0, .field 0] : SourceValue F)
   simp [extV, extZero, natV]
 
 /-- **`StarkVerifier::fingerprint_vals(γ, vals)`** is `fingerprintVals γ vals`. -/
-theorem fingerprint_vals_refines (vals : U64List) : ∀ {fch : ExtGl} {vv r : SourceValue F}
+theorem fingerprint_vals_refines_b (vals : U64List) : ∀ {fch : ExtGl} {vv r : SourceValue F}
     {h h' : Heap F} {cs : List (Call F)}, ExtOk fch → RepU64List h vals vv →
     ObsFn W "StarkVerifier::fingerprint_vals" [extV fch, vv] h r h' cs →
     h' = h ∧ r = extV (fingerprintVals fch vals) ∧ ExtOk (fingerprintVals fch vals) := by
@@ -94,7 +94,7 @@ theorem messages_acc_refines (ms : BatchMessageList) : ∀ {acc lch fch : ExtGl}
     · obtain ⟨m, ms1, he, ⟨av, hmv, hargs, hmok⟩, hm1⟩ := msgL_cons hm ld
       cases he
       obtain ⟨rfl, rfl⟩ := obtain_mk hmv
-      obtain ⟨rfl, rfl, hfpok⟩ := fingerprint_vals_refines _ hf hargs fp
+      obtain ⟨rfl, rfl, hfpok⟩ := fingerprint_vals_refines_b _ hf hargs fp
       obtain ⟨rfl, ha1⟩ := Refine.Pcs.eg3_add_refines add1.erase
       rw [ha1.1] at inv
       obtain ⟨hnz, rfl, hi⟩ := Refine.Pcs.eg3_inv_nonzero_refines inv.erase
