@@ -9966,8 +9966,8 @@ def SignedNatBigAdapter.ofDataDecl {P : Program} {cert : ShapeCert} {plan : BigN
                   · rw [hIdx, hKey] at hsel
                     rcases selectArm_cons_inv hsel with ⟨hm0, _⟩ | ⟨_, hsel1⟩
                     · exfalso
-                      have hneB : (ctorNameOf idxTrue cTrue.key == ctorNameOf idxFalse cFalse.key) = false :=
-                        beq_false_of_ne L.hBoolCtorNameNe.symm
+                      have hneB : (ctorNameOf idxTrue cTrue.key != ctorNameOf idxFalse cFalse.key) = true :=
+                        bne_iff_ne.mpr L.hBoolCtorNameNe.symm
                       simp [World.matchPattern, matchPatternWith, hCtorE, hneB] at hm0
                     · rcases selectArm_cons_inv hsel1 with ⟨hm1, rfl⟩ | ⟨hmiss1, _⟩
                       · simp [World.matchPattern, matchPatternWith, hCtorE, matchListWith] at hm1
@@ -10008,10 +10008,12 @@ def SignedNatBigAdapter.ofDataDecl {P : Program} {cert : ShapeCert} {plan : BigN
           some ("_kp_rs", .field (if (Ix.Kernel.SignedNat.norm a.neg a.mag).neg then (1 : F) else 0)) := by
         simp
       obtain ⟨hwM, hhM⟩ := evalExpr_var_eq hLkRm evM
-      subst hwM; subst hhM
+      subst hwM
+      rw [hhM] at evS
       obtain ⟨vScr, hm1, evScr, hbr⟩ := evalExpr_match_lit_wild_inv evS
       obtain ⟨hvScr, hhScr⟩ := evalExpr_var_eq hLkRs evScr
-      subst hvScr; subst hhScr
+      subst hvScr
+      rw [← hhScr] at hbr
       have hSOut : h' = h1 ∧
           BTVR P cert plan (bigFast P cert) h1 (bigDataFieldRep plan (bigFast P cert) dInt 0 0 L.shNeg)
             (if (Ix.Kernel.SignedNat.norm a.neg a.mag).neg then .ctor cTrue [] else .ctor cFalse [])
@@ -10068,36 +10070,39 @@ theorem TVR_to_DataByteListRel_of_w8 {P : Program} {cert : ShapeCert}
         subst hidx; rw [hkNil]
         exact ⟨[], .nil hkNil, .nil⟩
       · subst hflCons
-        rcases fs with _ | ⟨vHd, _ | ⟨vTl, _ | _⟩⟩
-        · cases hfs
-        · cases hfs with | consInline _ _ ht => cases ht | consPtr _ _ _ ht => cases ht
-        · cases hfs with
+        have hfsLen : ∃ vHd vTl, fs = [vHd, vTl] := by
+          cases hfs with
           | consPtr hp _ _ _ => rw [hw8] at hp; cases hp
-          | consInline _ hHd htl1 =>
+          | consInline _ _ htl1 =>
             cases htl1 with
             | consInline hnp _ _ => rw [L.hTailRep, L.hTailPtr] at hnp; cases hnp
-            | consPtr _ hat hTl htl2 =>
-              cases htl2
-              rw [hw8] at hHd
-              rw [L.hTailRep] at hTl
-              cases hHd with | @w8 n hn =>
-              obtain ⟨bsTl, hFirTl, hRelTl⟩ := TVR_to_DataByteListRel_of_w8 L hw8 hCtorIdxInj vTl hTl
-              have hidx : idx' = idxCons :=
-                hCtorIdxInj idx' idxCons e' eCons atIdx' L.atCons (keyEq'.trans (hkCons.trans L.keyCons.symm))
-              let b : UInt8 := UInt8.ofNat n
-              have hbNat : b.toNat = n := by rw [UInt8.toNat_ofNat', Nat.mod_eq_of_lt hn]
-              refine ⟨b :: bsTl, by rw [← hbNat]; exact .cons hkCons hFirTl, ?_⟩
-              rw [hidx, hkCons, ← hbNat]
-              cases hRelTl with
-              | nil => simpa using DataByteListRel.cons (b := b) hat .nil
-              | cons h1 h2 => simpa using DataByteListRel.cons (b := b) hat (.cons h1 h2)
-        · cases hfs with
-          | consInline _ _ ht => cases ht with | consInline _ _ ht2 => cases ht2 | consPtr _ _ _ ht2 => cases ht2
-          | consPtr _ _ _ ht => cases ht with | consInline _ _ ht2 => cases ht2 | consPtr _ _ _ ht2 => cases ht2
+            | consPtr _ _ _ htl2 => cases htl2; exact ⟨_, _, rfl⟩
+        obtain ⟨vHd, vTl, hfsEq⟩ := hfsLen
+        rw [hfsEq] at hfs
+        cases hfs with
+        | consPtr hp _ _ _ => rw [hw8] at hp; cases hp
+        | consInline _ hHd htl1 =>
+          cases htl1 with
+          | consInline hnp _ _ => rw [L.hTailRep, L.hTailPtr] at hnp; cases hnp
+          | consPtr _ hat hTl htl2 =>
+            cases htl2
+            rw [hw8] at hHd
+            rw [L.hTailRep] at hTl
+            cases hHd with | @w8 n hn =>
+            obtain ⟨bsTl, hFirTl, hRelTl⟩ := TVR_to_DataByteListRel_of_w8 L hw8 hCtorIdxInj vTl hTl
+            have hidx : idx' = idxCons :=
+              hCtorIdxInj idx' idxCons e' eCons atIdx' L.atCons (keyEq'.trans (hkCons.trans L.keyCons.symm))
+            let b : UInt8 := UInt8.ofNat n
+            have hbNat : b.toNat = n := by rw [UInt8.toNat_ofNat', Nat.mod_eq_of_lt hn]
+            refine ⟨b :: bsTl, by rw [hfsEq, ← hbNat]; exact .cons hkCons hFirTl, ?_⟩
+            rw [hidx, hkCons, ← hbNat]
+            cases hRelTl with
+            | nil => simpa using DataByteListRel.cons (b := b) hat .nil
+            | cons h1 h2 => simpa using DataByteListRel.cons (b := b) hat (.cons h1 h2)
 termination_by sizeOf fv
 decreasing_by
-  change sizeOf vTl < sizeOf (IxCC.Fir.Val.ctor c [vHd, vTl])
-  rw [IxCC.Fir.Val.ctor.sizeOf_spec, List.cons.sizeOf_spec, List.cons.sizeOf_spec]
+  change sizeOf vTl < sizeOf (IxCC.Fir.Val.ctor c fs)
+  rw [hfsEq, IxCC.Fir.Val.ctor.sizeOf_spec, List.cons.sizeOf_spec, List.cons.sizeOf_spec]
   omega
 
 /-- Associated `WitnessIO.DataByteListDesc` for a `DataByteListLayout`. -/
@@ -10343,11 +10348,10 @@ private theorem evalExpr_fields32ToDataByteListAuxLocal_sound {world : World F}
     obtain ⟨_, evV, hproj⟩ := evalExpr_index_inv evIdx
     obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hlk evV
     have hidxLt : 31 - k < 32 := by omega
-    have hLen : 31 - k < ((Aiur.Library.Blake3.addressToFields F addr).toList.map
-        (fun x : F => (Value.field x : SourceValue F))).length := by
-      simp; omega
-    simp only [projectValue, List.getElem?_eq_getElem hLen, List.getElem_map, Vector.getElem_toList,
-      Aiur.Library.Blake3.addressToFields, Vector.getElem_map, pure, Except.pure, Except.ok.injEq] at hproj
+    simp only [projectValue, Aiur.Library.Blake3.addressToFields] at hproj
+    rw [List.getElem?_eq_getElem (by simp; omega)] at hproj
+    simp only [List.getElem_map, Vector.getElem_toList, Vector.getElem_map,
+      pure, Except.pure, Except.ok.injEq] at hproj
     subst hproj
     obtain ⟨vTail, h1, evSub, rfl, rfl⟩ := evalExpr_store_inv evSt
     obtain ⟨extSub, hRelSub⟩ := evalExpr_fields32ToDataByteListAuxLocal_sound hNoCol hlk k (by omega) evSub
@@ -10377,14 +10381,16 @@ theorem evalExpr_fields32ToDataByteListExpr_sound {world : World F}
   rw [heq] at ev
   simpa using evalExpr_fields32ToDataByteListAuxLocal_sound hNoCol hlk 32 (Nat.le_refl _) ev
 
-set_option maxHeartbeats 800000 in
-/-- **S7-3 `blake3.hash` Certified-Linker Template (`C3d-4`, Unconditional `hashModel`, ZERO `hNative`):**
-matches `CompressionIntrinsics.lean:791-794` (`let _b3_fs = Blake3::address_to_fields (Blake3::digest_bytes (Blake3::hash bsStream)) in fields32ToDataByteListExpr ... "_b3_fs"`)
-with `chip := qualified (funName g)` directly (reflexive `hRed`) and zero false `hNative` hypothesis. -/
-theorem blake3_hash_certified_bigBoundSoundRelative {P : Program} {cert : ShapeCert}
+omit [Field F] [DecidableEq F] in
+private theorem find?_cons_self {x : String} {v : SourceValue F} {rest : Environment F Nat} :
+    ((x, v) :: rest).find? (·.1 == x) = some (x, v) := by
+  simp
+
+private theorem blake3_hash_certified_core {P : Program} {cert : ShapeCert}
     {plan : BigNatPlan} {s : Generic.Source F} {g : FunId} {argNm : String}
     {slope slack : Nat} {rIn : Rep} {dOut idxNil idxCons : Nat}
     {cNil cCons : CtorInfo} {eNil eCons : IxCC.Lam.CtorInfo}
+    {outExpr : Aiur.Generic.Expr F}
     (fc : TypedGadgets.FieldCompatible64 F)
     (hchk : Blake3Spec.checkBlake3World s = true)
     (hslots : BigSlotBridge (F := F) P cert plan g)
@@ -10395,7 +10401,16 @@ theorem blake3_hash_certified_bigBoundSoundRelative {P : Program} {cert : ShapeC
         (.call "Blake3::address_to_fields" (some [])
           [.call "Blake3::digest_bytes" (some [])
             [.call "Blake3::hash" (some []) [sIn.unwrapExpr argNm]]])
-        (qualifyExprF F (WitnessIO.fields32ToDataByteListExpr LOut.toWitnessDesc "_b3_fs"))))
+        outExpr))
+    (hplainOut : isPlainExpr outExpr = true)
+    (hOutSound : ∀ (locals : Environment F Nat) (addr : Blake3.Pure.Digest)
+        (h1 : Heap F) (r : SourceValue F) (h' : Heap F),
+      locals.find? (·.1 == "_b3_fs") =
+        some ("_b3_fs", .tuple ((Aiur.Library.Blake3.addressToFields F addr).toList.map .field)) →
+      EvalExpr s.world [] locals outExpr h1 r h' →
+      Heap.Extends h1 h' ∧
+        DataByteListRel (dataQName dOut) (ctorNameOf idxNil cNil.key) (ctorNameOf idxCons cCons.key) h'
+          addr.toList r)
     (hParam : ∀ fd, P.fun? g = some fd → funParamReps P cert g fd = [rIn])
     (hRet : funRetRep P cert g = .data dOut)
     (hBody : ∀ d' v0 bytes, sIn.firBytes v0 bytes →
@@ -10406,10 +10421,6 @@ theorem blake3_hash_certified_bigBoundSoundRelative {P : Program} {cert : ShapeC
     BigBoundSoundRelative P cert plan s.world g (qualified (funName g)) slope slack := by
   have lib := Blake3Spec.blake3LibraryWorld_of_check hchk
   have hb3 := Blake3Spec.Blake3Contracts.ofCheck64 fc hchk
-  have hplainOut : isPlainExpr (qualifyExprF F (WitnessIO.fields32ToDataByteListExpr LOut.toWitnessDesc "_b3_fs")) = true := by
-    rw [isPlainExpr_qualifyExprF]
-    exact WitnessIO.isPlainExpr_fields32ToDataByteListExpr LOut.toWitnessDesc "_b3_fs"
-  generalize hOutEq : qualifyExprF F (WitnessIO.fields32ToDataByteListExpr LOut.toWitnessDesc "_b3_fs") = outExpr at hwf hplainOut
   refine BigBoundSoundRelative.ofChipAndBody (firSpec := fun d' vs v =>
       ∃ v0 bytes, vs = [v0] ∧ sIn.firBytes v0 bytes ∧ bytes.length ≤ 64 * (d' + 1) ∧
         v = firByteList cNil cCons (Blake3.Pure.cvBytes (Aiur.Library.Blake3.hashModel bytes)).toList)
@@ -10438,9 +10449,7 @@ theorem blake3_hash_certified_bigBoundSoundRelative {P : Program} {cert : ShapeC
   obtain ⟨_, rfl⟩ := hb3.hash hStream calHash.toEvalFn
   obtain ⟨rfl, rfl⟩ := hb3.digest_bytes calDig.toEvalFn
   obtain ⟨rfl, rfl⟩ := hb3.address_to_fields_digestV calA2F.toEvalFn
-  have hno : hasDoubleColon LOut.toWitnessDesc.enumName.toList = false := hasDoubleColon_dataName dOut
-  rw [← hOutEq] at evOut
-  obtain ⟨_, hDataRel⟩ := evalExpr_fields32ToDataByteListExpr_sound hno rfl evOut.toEvalExpr
+  obtain ⟨_, hDataRel⟩ := hOutSound _ _ _ _ _ find?_cons_self evOut.toEvalExpr
   have htvrOut : TVR P cert (scanFeatures P) h' (funRetRep P cert g)
       (firByteList cNil cCons (Blake3.Pure.cvBytes (Aiur.Library.Blake3.hashModel bytes)).toList) r := by
     rw [hRet]
@@ -10448,15 +10457,13 @@ theorem blake3_hash_certified_bigBoundSoundRelative {P : Program} {cert : ShapeC
   exact ⟨firByteList cNil cCons (Blake3.Pure.cvBytes (Aiur.Library.Blake3.hashModel bytes)).toList,
     ⟨_, bytes, rfl, hfb, hLenBound, rfl⟩, hslots.ret_to_btvr h' _ r htvrOut⟩
 
-set_option maxHeartbeats 800000 in
-/-- **S7-3 `blake3.hash` Depth-Capped Certified Template (`C3d-4`, Exact `Blake3.Pure.digest`, ZERO `hNative`):**
-for any `maxDepth ≤ 2^57` (e.g. `maxDepth = natLimit = 2^56`), derives `Blake3.Pure.NativeInput bytes`
-automatically from `bytes.length ≤ 64 * (d' + 1)` and rewrites `cvBytes (hashModel bytes) = Blake3.Pure.digest bytes`. -/
-theorem blake3_hash_certified_bigBoundSoundRelativeBelow {P : Program} {cert : ShapeCert}
+/-- **S7-3 `blake3.hash` Certified-Linker Template (`C3d-4`, Unconditional `hashModel`, ZERO `hNative`):**
+matches `CompressionIntrinsics.lean:791-794` (`let _b3_fs = Blake3::address_to_fields (Blake3::digest_bytes (Blake3::hash bsStream)) in fields32ToDataByteListExpr ... "_b3_fs"`)
+with `chip := qualified (funName g)` directly (reflexive `hRed`) and zero false `hNative` hypothesis. -/
+theorem blake3_hash_certified_bigBoundSoundRelative {P : Program} {cert : ShapeCert}
     {plan : BigNatPlan} {s : Generic.Source F} {g : FunId} {argNm : String}
-    {slope slack maxDepth : Nat} {rIn : Rep} {dOut idxNil idxCons : Nat}
+    {slope slack : Nat} {rIn : Rep} {dOut idxNil idxCons : Nat}
     {cNil cCons : CtorInfo} {eNil eCons : IxCC.Lam.CtorInfo}
-    (hMax : maxDepth ≤ 2 ^ 57)
     (fc : TypedGadgets.FieldCompatible64 F)
     (hchk : Blake3Spec.checkBlake3World s = true)
     (hslots : BigSlotBridge (F := F) P cert plan g)
@@ -10471,16 +10478,52 @@ theorem blake3_hash_certified_bigBoundSoundRelativeBelow {P : Program} {cert : S
     (hParam : ∀ fd, P.fun? g = some fd → funParamReps P cert g fd = [rIn])
     (hRet : funRetRep P cert g = .data dOut)
     (hBody : ∀ d' v0 bytes, sIn.firBytes v0 bytes →
+      bytes.length ≤ 64 * (d' + 1) →
+      ∃ k, k ≤ (slope + 1) * (d' + 1) + slack ∧
+        IxCC.Fir.run P k g [v0] =
+          .ok (firByteList cNil cCons (Blake3.Pure.cvBytes (Aiur.Library.Blake3.hashModel bytes)).toList)) :
+    BigBoundSoundRelative P cert plan s.world g (qualified (funName g)) slope slack :=
+  blake3_hash_certified_core fc hchk hslots sIn LOut hwf
+    ((isPlainExpr_qualifyExprF _).trans (WitnessIO.isPlainExpr_fields32ToDataByteListExpr LOut.toWitnessDesc "_b3_fs"))
+    (fun _ _ _ _ _ hlk ev =>
+      evalExpr_fields32ToDataByteListExpr_sound (hasDoubleColon_dataName dOut) hlk ev)
+    hParam hRet hBody
+
+private theorem blake3_hash_certified_below_core {P : Program} {cert : ShapeCert}
+    {plan : BigNatPlan} {s : Generic.Source F} {g : FunId} {argNm : String}
+    {slope slack maxDepth : Nat} {rIn : Rep} {dOut idxNil idxCons : Nat}
+    {cNil cCons : CtorInfo} {eNil eCons : IxCC.Lam.CtorInfo}
+    {outExpr : Aiur.Generic.Expr F}
+    (hMax : maxDepth ≤ 2 ^ 57)
+    (fc : TypedGadgets.FieldCompatible64 F)
+    (hchk : Blake3Spec.checkBlake3World s = true)
+    (hslots : BigSlotBridge (F := F) P cert plan g)
+    (sIn : StreamInBridge P cert s.world rIn)
+    (LOut : DataByteListLayout P cert dOut cNil cCons idxNil idxCons eNil eCons)
+    (hwf : WorldHasFn s.world (qualified (funName g)) [argNm]
+      (.letValue (.bind "_b3_fs")
+        (.call "Blake3::address_to_fields" (some [])
+          [.call "Blake3::digest_bytes" (some [])
+            [.call "Blake3::hash" (some []) [sIn.unwrapExpr argNm]]])
+        outExpr))
+    (hplainOut : isPlainExpr outExpr = true)
+    (hOutSound : ∀ (locals : Environment F Nat) (addr : Blake3.Pure.Digest)
+        (h1 : Heap F) (r : SourceValue F) (h' : Heap F),
+      locals.find? (·.1 == "_b3_fs") =
+        some ("_b3_fs", .tuple ((Aiur.Library.Blake3.addressToFields F addr).toList.map .field)) →
+      EvalExpr s.world [] locals outExpr h1 r h' →
+      Heap.Extends h1 h' ∧
+        DataByteListRel (dataQName dOut) (ctorNameOf idxNil cNil.key) (ctorNameOf idxCons cCons.key) h'
+          addr.toList r)
+    (hParam : ∀ fd, P.fun? g = some fd → funParamReps P cert g fd = [rIn])
+    (hRet : funRetRep P cert g = .data dOut)
+    (hBody : ∀ d' v0 bytes, sIn.firBytes v0 bytes →
       bytes.length ≤ 64 * (d' + 1) → d' < maxDepth →
       ∃ k, k ≤ (slope + 1) * (d' + 1) + slack ∧
         IxCC.Fir.run P k g [v0] = .ok (firByteList cNil cCons (Blake3.Pure.digest bytes).toList)) :
     BigBoundSoundRelativeBelow P cert plan s.world g (qualified (funName g)) slope slack maxDepth := by
   have lib := Blake3Spec.blake3LibraryWorld_of_check hchk
   have hb3 := Blake3Spec.Blake3Contracts.ofCheck64 fc hchk
-  have hplainOut : isPlainExpr (qualifyExprF F (WitnessIO.fields32ToDataByteListExpr LOut.toWitnessDesc "_b3_fs")) = true := by
-    rw [isPlainExpr_qualifyExprF]
-    exact WitnessIO.isPlainExpr_fields32ToDataByteListExpr LOut.toWitnessDesc "_b3_fs"
-  generalize hOutEq : qualifyExprF F (WitnessIO.fields32ToDataByteListExpr LOut.toWitnessDesc "_b3_fs") = outExpr at hwf hplainOut
   refine ⟨fun d' vs v =>
       ∃ v0 bytes, vs = [v0] ∧ sIn.firBytes v0 bytes ∧
         bytes.length ≤ 64 * (d' + 1) ∧ d' < maxDepth ∧
@@ -10514,15 +10557,45 @@ theorem blake3_hash_certified_bigBoundSoundRelativeBelow {P : Program} {cert : S
   obtain ⟨rfl, rfl⟩ := hb3.digest_bytes calDig.toEvalFn
   rw [hdig] at calA2F
   obtain ⟨rfl, rfl⟩ := hb3.address_to_fields_digestV calA2F.toEvalFn
-  have hno : hasDoubleColon LOut.toWitnessDesc.enumName.toList = false := hasDoubleColon_dataName dOut
-  rw [← hOutEq] at evOut
-  obtain ⟨_, hDataRel⟩ := evalExpr_fields32ToDataByteListExpr_sound hno rfl evOut.toEvalExpr
+  obtain ⟨_, hDataRel⟩ := hOutSound _ _ _ _ _ find?_cons_self evOut.toEvalExpr
   have htvrOut : TVR P cert (scanFeatures P) h' (funRetRep P cert g)
       (firByteList cNil cCons (Blake3.Pure.digest bytes).toList) r := by
     rw [hRet]
     exact DataByteListRel_to_TVR LOut hDataRel
   exact ⟨firByteList cNil cCons (Blake3.Pure.digest bytes).toList,
     ⟨_, bytes, rfl, hfb, hLenBound, hdLt, rfl⟩, hslots.ret_to_btvr h' _ r htvrOut⟩
+
+/-- **S7-3 `blake3.hash` Depth-Capped Certified Template (`C3d-4`, Exact `Blake3.Pure.digest`, ZERO `hNative`):**
+for any `maxDepth ≤ 2^57` (e.g. `maxDepth = natLimit = 2^56`), derives `Blake3.Pure.NativeInput bytes`
+automatically from `bytes.length ≤ 64 * (d' + 1)` and rewrites `cvBytes (hashModel bytes) = Blake3.Pure.digest bytes`. -/
+theorem blake3_hash_certified_bigBoundSoundRelativeBelow {P : Program} {cert : ShapeCert}
+    {plan : BigNatPlan} {s : Generic.Source F} {g : FunId} {argNm : String}
+    {slope slack maxDepth : Nat} {rIn : Rep} {dOut idxNil idxCons : Nat}
+    {cNil cCons : CtorInfo} {eNil eCons : IxCC.Lam.CtorInfo}
+    (hMax : maxDepth ≤ 2 ^ 57)
+    (fc : TypedGadgets.FieldCompatible64 F)
+    (hchk : Blake3Spec.checkBlake3World s = true)
+    (hslots : BigSlotBridge (F := F) P cert plan g)
+    (sIn : StreamInBridge P cert s.world rIn)
+    (LOut : DataByteListLayout P cert dOut cNil cCons idxNil idxCons eNil eCons)
+    (hwf : WorldHasFn s.world (qualified (funName g)) [argNm]
+      (.letValue (.bind "_b3_fs")
+        (.call "Blake3::address_to_fields" (some [])
+          [.call "Blake3::digest_bytes" (some [])
+            [.call "Blake3::hash" (some []) [sIn.unwrapExpr argNm]]])
+        (qualifyExprF F (WitnessIO.fields32ToDataByteListExpr LOut.toWitnessDesc "_b3_fs"))))
+    (hParam : ∀ fd, P.fun? g = some fd → funParamReps P cert g fd = [rIn])
+    (hRet : funRetRep P cert g = .data dOut)
+    (hBody : ∀ d' v0 bytes, sIn.firBytes v0 bytes →
+      bytes.length ≤ 64 * (d' + 1) → d' < maxDepth →
+      ∃ k, k ≤ (slope + 1) * (d' + 1) + slack ∧
+        IxCC.Fir.run P k g [v0] = .ok (firByteList cNil cCons (Blake3.Pure.digest bytes).toList)) :
+    BigBoundSoundRelativeBelow P cert plan s.world g (qualified (funName g)) slope slack maxDepth :=
+  blake3_hash_certified_below_core hMax fc hchk hslots sIn LOut hwf
+    ((isPlainExpr_qualifyExprF _).trans (WitnessIO.isPlainExpr_fields32ToDataByteListExpr LOut.toWitnessDesc "_b3_fs"))
+    (fun _ _ _ _ _ hlk ev =>
+      evalExpr_fields32ToDataByteListExpr_sound (hasDoubleColon_dataName dOut) hlk ev)
+    hParam hRet hBody
 
 /-- **S7-3 `blake3.hash_words` Certified-Linker Template (`C3d-4`, Unconditional `hashModel`, ZERO `hInput` `NativeInput`):**
 matches `CompressionIntrinsics.lean:809-812` (`let _b3_ws = Blake3::pack_digest (Blake3::hash (sIn.unwrapExpr argNm)) in fields8ToDigestWordsExpr ... "_b3_ws"`
