@@ -455,6 +455,12 @@ lean_exe «key-parity» where
   root := `Tests.Ix.KeyParity
   supportInterpreter := true
 
+/-- The root-message checks of the IxVM program (`Tests/Ix/RootChecks.lean`): the runnable
+hypothesis of `Ix.Cert.IxVMBridge.ixvmLink_formalKey_of_fastChecks`. -/
+lean_exe «root-checks» where
+  root := `Tests.Ix.RootChecks
+  supportInterpreter := true
+
 /-- Formal-package checks (`instance-symbols`, `ixvm-source`, and formal-package
 manual runners) that import the nested `Aiur`/`IxVM`/`MultiStark` proof packages
 (and therefore Mathlib). Kept separate from `IxTests` so the Nix flake and
