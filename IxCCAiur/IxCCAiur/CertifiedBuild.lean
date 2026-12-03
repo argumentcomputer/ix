@@ -286,7 +286,7 @@ def maxRowsForGroupedHfuel (minFuel inlinedFnCount maxExpandDepth : Nat)
     (bindSlope bindSlack ptrSlope ptrSlack romDepth : Nat := 0) : Nat :=
   let slope := (bindSlope + 1) * inlinedFnCount * (maxExpandDepth + 1)
   let slack := (bindSlope + 1) * maxExpandDepth + Nat.max bindSlack (ptrSlope * romDepth + ptrSlack)
-  if slope == 0 || minFuel < slack then 0
+  if (slope == 0) || decide (minFuel < slack) then 0
   else (minFuel - slack) / slope
 
 /-- Exact maximum trace row count satisfying `inlineFuseClockBoundVal ≤ minFuel`
@@ -297,7 +297,7 @@ def maxRowsForInlineFuseHfuel (minFuel inlinedFnCount maxExpandDepth u32D : Nat)
   let slope := 8 * (bindSlope + 1) * inlinedFnCount * (maxExpandDepth + 1)
   let slack := (bindSlope + 1) * (8 * maxExpandDepth + 15 * u32D + 22) +
     Nat.max bindSlack (ptrSlope * romDepth + ptrSlack)
-  if slope == 0 || minFuel < slack then 0
+  if (slope == 0) || decide (minFuel < slack) then 0
   else (minFuel - slack) / slope
 
 /-- Decidable check of the exact static hypotheses of

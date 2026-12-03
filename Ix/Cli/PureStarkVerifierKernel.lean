@@ -47,13 +47,13 @@ def circuitRomWidthFull? (c : SysCircuit) : Option Nat :=
       let mut romWidth : Option Nat := none
       for lk in c.lookups do
         match c.nodes[lk.multiplicity]? with
-        | some (.neg _) => pure ()
+        | some (GraphNode.neg _) => pure ()
         | _ => return none
         if lk.args.size < 3 then return none
         let some a0 := lk.args[0]? | return none
         let some a1 := lk.args[1]? | return none
         match c.nodes[a0]?, c.nodes[a1]? with
-        | some (.const ch), some (.const wVal) =>
+        | some (GraphNode.const ch), some (GraphNode.const wVal) =>
           if ch.toNat != ROM_CHANNEL then return none
           let w := wVal.toNat
           if w + 3 != lk.args.size then return none
@@ -68,15 +68,15 @@ and `args[0]` is `Const CALL_CHANNEL`.
 Exact parity with `crates/aiur/src/trace/stark/batch.rs:401-419`. -/
 def isCallPullLookup (c : SysCircuit) (lk : CompiledLookup) : Bool :=
   let multOk := match c.nodes[lk.multiplicity]? with
-    | some (.neg inner) =>
+    | some (GraphNode.neg inner) =>
       match c.nodes[inner]? with
-      | some (.var .main .current _) => true
+      | some (GraphNode.var ColSource.main RowOffset.current _) => true
       | _ => false
     | _ => false
   let chOk := match lk.args[0]? with
     | some a0 =>
       match c.nodes[a0]? with
-      | some (.const tag) => tag.toNat == CALL_CHANNEL
+      | some (GraphNode.const tag) => tag.toNat == CALL_CHANNEL
       | _ => false
     | none => false
   multOk && chOk
@@ -93,7 +93,7 @@ def circuitRowWeightFull (c : SysCircuit) : Nat :=
     | some w =>
       let k := romLanes w
       let expectedLookups := if (circuitMemsegWidth? c).isSome then k + 2 else k
-      if k > 1 && c.lookups.size == expectedLookups && c.mainWidth == 1 + k * (w + 2) then k
+      if decide (k > 1) && (c.lookups.size == expectedLookups) && (c.mainWidth == 1 + k * (w + 2)) then k
       else 1
     | none =>
       let callPulls := c.lookups.foldl (init := 0) fun acc lk =>
@@ -105,11 +105,17 @@ theorem circuitRowWeightFull_ge_one (c : SysCircuit) : 1 ≤ circuitRowWeightFul
   split
   · exact Nat.le_refl 1
   · split
-    · split
-      · rename_i hcond
+    · rename_i w _
+      dsimp only
+      by_cases hcond :
+          (decide (romLanes w > 1) &&
+            (c.lookups.size == if (circuitMemsegWidth? c).isSome then romLanes w + 2 else romLanes w) &&
+            (c.mainWidth == 1 + romLanes w * (w + 2))) = true
+      · rw [if_pos hcond]
         simp only [Bool.and_eq_true, decide_eq_true_eq] at hcond
         omega
-      · exact Nat.le_refl 1
+      · rw [if_neg hcond]
+        exact Nat.le_refl 1
     · exact Nat.le_max_right _ 1
 
 /-- Enforce the global `MAX_BATCH_ROWS` (`2^39`) bound weighted by `circuitRowWeightFull`

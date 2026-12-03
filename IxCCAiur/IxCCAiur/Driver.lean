@@ -1992,7 +1992,7 @@ def pinJson (closure : ByteArray) (equations? : Option ByteArray) (roots : List 
     ("certified_build", certifiedBuild),
     ("certified_artifact", c.certifiedArtifact),
     ("const_fold", constFold),
-    ("vectorized", c.vectorizedCount > 0),
+    ("vectorized", c.vectorizedCount != 0),
     ("vectorized_count", c.vectorizedCount)]
 
 /-- Compile `l` once (`compileOptimized` or quotient-aware `DegreeBudget.compileQuotientAware`

@@ -71,24 +71,24 @@ theorem lowerCompressionExpr_noInline (bindings : List CompressionIntrinsics.Com
     simp only [CompressionIntrinsics.lowerCompressionExpr,
       CompressionIntrinsics.lowerCompressionCall, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
     rw [lowerCompressionExprList_noInline bindings xs]
-  | .tuple xs => congrArg Expr.tuple (lowerCompressionExprList_noInline bindings xs)
-  | .array xs => congrArg Expr.array (lowerCompressionExprList_noInline bindings xs)
+  | .tuple xs => congrArg Aiur.Generic.Expr.tuple (lowerCompressionExprList_noInline bindings xs)
+  | .array xs => congrArg Aiur.Generic.Expr.array (lowerCompressionExprList_noInline bindings xs)
   | .construct ty targs nm xs =>
-    congrArg (Expr.construct ty targs nm) (lowerCompressionExprList_noInline bindings xs)
+    congrArg (Aiur.Generic.Expr.construct ty targs nm) (lowerCompressionExprList_noInline bindings xs)
   | .constructAs ty targs nm xs =>
-    congrArg (Expr.constructAs ty targs nm) (lowerCompressionExprList_noInline bindings xs)
-  | .record ty fs => congrArg (Expr.record ty) (lowerCompressionExprList_noInline bindings fs)
-  | .update ty fs => congrArg (Expr.update ty) (lowerCompressionExprList_noInline bindings fs)
-  | .builtin op xs => congrArg (Expr.builtin op) (lowerCompressionExprList_noInline bindings xs)
-  | .repeat x n => congrArg (Expr.repeat · n) (lowerCompressionExpr_noInline bindings x)
-  | .index x i => congrArg (Expr.index · i) (lowerCompressionExpr_noInline bindings x)
-  | .slice x a b => congrArg (Expr.slice · a b) (lowerCompressionExpr_noInline bindings x)
-  | .member x f => congrArg (Expr.member · f) (lowerCompressionExpr_noInline bindings x)
-  | .project x i => congrArg (Expr.project · i) (lowerCompressionExpr_noInline bindings x)
-  | .store x => congrArg Expr.store (lowerCompressionExpr_noInline bindings x)
-  | .load x => congrArg Expr.load (lowerCompressionExpr_noInline bindings x)
-  | .hint ty x ch => congrArg (Expr.hint ty · ch) (lowerCompressionExpr_noInline bindings x)
-  | .neg x => congrArg Expr.neg (lowerCompressionExpr_noInline bindings x)
+    congrArg (Aiur.Generic.Expr.constructAs ty targs nm) (lowerCompressionExprList_noInline bindings xs)
+  | .record ty fs => congrArg (Aiur.Generic.Expr.record ty) (lowerCompressionExprList_noInline bindings fs)
+  | .update ty fs => congrArg (Aiur.Generic.Expr.update ty) (lowerCompressionExprList_noInline bindings fs)
+  | .builtin op xs => congrArg (Aiur.Generic.Expr.builtin op) (lowerCompressionExprList_noInline bindings xs)
+  | .repeat x n => congrArg (Aiur.Generic.Expr.repeat · n) (lowerCompressionExpr_noInline bindings x)
+  | .index x i => congrArg (Aiur.Generic.Expr.index · i) (lowerCompressionExpr_noInline bindings x)
+  | .slice x a b => congrArg (Aiur.Generic.Expr.slice · a b) (lowerCompressionExpr_noInline bindings x)
+  | .member x f => congrArg (Aiur.Generic.Expr.member · f) (lowerCompressionExpr_noInline bindings x)
+  | .project x i => congrArg (Aiur.Generic.Expr.project · i) (lowerCompressionExpr_noInline bindings x)
+  | .store x => congrArg Aiur.Generic.Expr.store (lowerCompressionExpr_noInline bindings x)
+  | .load x => congrArg Aiur.Generic.Expr.load (lowerCompressionExpr_noInline bindings x)
+  | .hint ty x ch => congrArg (Aiur.Generic.Expr.hint ty · ch) (lowerCompressionExpr_noInline bindings x)
+  | .neg x => congrArg Aiur.Generic.Expr.neg (lowerCompressionExpr_noInline bindings x)
   | .binary op x y => by
     simp only [CompressionIntrinsics.lowerCompressionExpr,
       lowerCompressionExpr_noInline bindings x, lowerCompressionExpr_noInline bindings y]
@@ -165,24 +165,24 @@ theorem lowerKernelPrimExpr_noInline (bindings : List KernelPrimLink.KernelPrimB
     simp only [KernelPrimLink.lowerKernelPrimExpr, KernelPrimLink.lowerKernelPrimCall,
       Bool.false_and, Bool.false_eq_true, ↓reduceIte]
     rw [lowerKernelPrimExprList_noInline bindings xs]
-  | .tuple xs => congrArg Expr.tuple (lowerKernelPrimExprList_noInline bindings xs)
-  | .array xs => congrArg Expr.array (lowerKernelPrimExprList_noInline bindings xs)
+  | .tuple xs => congrArg Aiur.Generic.Expr.tuple (lowerKernelPrimExprList_noInline bindings xs)
+  | .array xs => congrArg Aiur.Generic.Expr.array (lowerKernelPrimExprList_noInline bindings xs)
   | .construct ty targs nm xs =>
-    congrArg (Expr.construct ty targs nm) (lowerKernelPrimExprList_noInline bindings xs)
+    congrArg (Aiur.Generic.Expr.construct ty targs nm) (lowerKernelPrimExprList_noInline bindings xs)
   | .constructAs ty targs nm xs =>
-    congrArg (Expr.constructAs ty targs nm) (lowerKernelPrimExprList_noInline bindings xs)
-  | .record ty fs => congrArg (Expr.record ty) (lowerKernelPrimExprList_noInline bindings fs)
-  | .update ty fs => congrArg (Expr.update ty) (lowerKernelPrimExprList_noInline bindings fs)
-  | .builtin op xs => congrArg (Expr.builtin op) (lowerKernelPrimExprList_noInline bindings xs)
-  | .repeat x n => congrArg (Expr.repeat · n) (lowerKernelPrimExpr_noInline bindings x)
-  | .index x i => congrArg (Expr.index · i) (lowerKernelPrimExpr_noInline bindings x)
-  | .slice x a b => congrArg (Expr.slice · a b) (lowerKernelPrimExpr_noInline bindings x)
-  | .member x f => congrArg (Expr.member · f) (lowerKernelPrimExpr_noInline bindings x)
-  | .project x i => congrArg (Expr.project · i) (lowerKernelPrimExpr_noInline bindings x)
-  | .store x => congrArg Expr.store (lowerKernelPrimExpr_noInline bindings x)
-  | .load x => congrArg Expr.load (lowerKernelPrimExpr_noInline bindings x)
-  | .hint ty x ch => congrArg (Expr.hint ty · ch) (lowerKernelPrimExpr_noInline bindings x)
-  | .neg x => congrArg Expr.neg (lowerKernelPrimExpr_noInline bindings x)
+    congrArg (Aiur.Generic.Expr.constructAs ty targs nm) (lowerKernelPrimExprList_noInline bindings xs)
+  | .record ty fs => congrArg (Aiur.Generic.Expr.record ty) (lowerKernelPrimExprList_noInline bindings fs)
+  | .update ty fs => congrArg (Aiur.Generic.Expr.update ty) (lowerKernelPrimExprList_noInline bindings fs)
+  | .builtin op xs => congrArg (Aiur.Generic.Expr.builtin op) (lowerKernelPrimExprList_noInline bindings xs)
+  | .repeat x n => congrArg (Aiur.Generic.Expr.repeat · n) (lowerKernelPrimExpr_noInline bindings x)
+  | .index x i => congrArg (Aiur.Generic.Expr.index · i) (lowerKernelPrimExpr_noInline bindings x)
+  | .slice x a b => congrArg (Aiur.Generic.Expr.slice · a b) (lowerKernelPrimExpr_noInline bindings x)
+  | .member x f => congrArg (Aiur.Generic.Expr.member · f) (lowerKernelPrimExpr_noInline bindings x)
+  | .project x i => congrArg (Aiur.Generic.Expr.project · i) (lowerKernelPrimExpr_noInline bindings x)
+  | .store x => congrArg Aiur.Generic.Expr.store (lowerKernelPrimExpr_noInline bindings x)
+  | .load x => congrArg Aiur.Generic.Expr.load (lowerKernelPrimExpr_noInline bindings x)
+  | .hint ty x ch => congrArg (Aiur.Generic.Expr.hint ty · ch) (lowerKernelPrimExpr_noInline bindings x)
+  | .neg x => congrArg Aiur.Generic.Expr.neg (lowerKernelPrimExpr_noInline bindings x)
   | .binary op x y => by
     simp only [KernelPrimLink.lowerKernelPrimExpr,
       lowerKernelPrimExpr_noInline bindings x, lowerKernelPrimExpr_noInline bindings y]
@@ -251,24 +251,24 @@ theorem lowerBytesPrimExpr_noInline (bindings : List BytesPrimLink.BytesPrimBind
     simp only [BytesPrimLink.lowerBytesPrimExpr, BytesPrimLink.lowerBytesPrimCall,
       Bool.false_eq_true, ↓reduceIte]
     rw [lowerBytesPrimExprList_noInline bindings xs]
-  | .tuple xs => congrArg Expr.tuple (lowerBytesPrimExprList_noInline bindings xs)
-  | .array xs => congrArg Expr.array (lowerBytesPrimExprList_noInline bindings xs)
+  | .tuple xs => congrArg Aiur.Generic.Expr.tuple (lowerBytesPrimExprList_noInline bindings xs)
+  | .array xs => congrArg Aiur.Generic.Expr.array (lowerBytesPrimExprList_noInline bindings xs)
   | .construct ty targs nm xs =>
-    congrArg (Expr.construct ty targs nm) (lowerBytesPrimExprList_noInline bindings xs)
+    congrArg (Aiur.Generic.Expr.construct ty targs nm) (lowerBytesPrimExprList_noInline bindings xs)
   | .constructAs ty targs nm xs =>
-    congrArg (Expr.constructAs ty targs nm) (lowerBytesPrimExprList_noInline bindings xs)
-  | .record ty fs => congrArg (Expr.record ty) (lowerBytesPrimExprList_noInline bindings fs)
-  | .update ty fs => congrArg (Expr.update ty) (lowerBytesPrimExprList_noInline bindings fs)
-  | .builtin op xs => congrArg (Expr.builtin op) (lowerBytesPrimExprList_noInline bindings xs)
-  | .repeat x n => congrArg (Expr.repeat · n) (lowerBytesPrimExpr_noInline bindings x)
-  | .index x i => congrArg (Expr.index · i) (lowerBytesPrimExpr_noInline bindings x)
-  | .slice x a b => congrArg (Expr.slice · a b) (lowerBytesPrimExpr_noInline bindings x)
-  | .member x f => congrArg (Expr.member · f) (lowerBytesPrimExpr_noInline bindings x)
-  | .project x i => congrArg (Expr.project · i) (lowerBytesPrimExpr_noInline bindings x)
-  | .store x => congrArg Expr.store (lowerBytesPrimExpr_noInline bindings x)
-  | .load x => congrArg Expr.load (lowerBytesPrimExpr_noInline bindings x)
-  | .hint ty x ch => congrArg (Expr.hint ty · ch) (lowerBytesPrimExpr_noInline bindings x)
-  | .neg x => congrArg Expr.neg (lowerBytesPrimExpr_noInline bindings x)
+    congrArg (Aiur.Generic.Expr.constructAs ty targs nm) (lowerBytesPrimExprList_noInline bindings xs)
+  | .record ty fs => congrArg (Aiur.Generic.Expr.record ty) (lowerBytesPrimExprList_noInline bindings fs)
+  | .update ty fs => congrArg (Aiur.Generic.Expr.update ty) (lowerBytesPrimExprList_noInline bindings fs)
+  | .builtin op xs => congrArg (Aiur.Generic.Expr.builtin op) (lowerBytesPrimExprList_noInline bindings xs)
+  | .repeat x n => congrArg (Aiur.Generic.Expr.repeat · n) (lowerBytesPrimExpr_noInline bindings x)
+  | .index x i => congrArg (Aiur.Generic.Expr.index · i) (lowerBytesPrimExpr_noInline bindings x)
+  | .slice x a b => congrArg (Aiur.Generic.Expr.slice · a b) (lowerBytesPrimExpr_noInline bindings x)
+  | .member x f => congrArg (Aiur.Generic.Expr.member · f) (lowerBytesPrimExpr_noInline bindings x)
+  | .project x i => congrArg (Aiur.Generic.Expr.project · i) (lowerBytesPrimExpr_noInline bindings x)
+  | .store x => congrArg Aiur.Generic.Expr.store (lowerBytesPrimExpr_noInline bindings x)
+  | .load x => congrArg Aiur.Generic.Expr.load (lowerBytesPrimExpr_noInline bindings x)
+  | .hint ty x ch => congrArg (Aiur.Generic.Expr.hint ty · ch) (lowerBytesPrimExpr_noInline bindings x)
+  | .neg x => congrArg Aiur.Generic.Expr.neg (lowerBytesPrimExpr_noInline bindings x)
   | .binary op x y => by
     simp only [BytesPrimLink.lowerBytesPrimExpr,
       lowerBytesPrimExpr_noInline bindings x, lowerBytesPrimExpr_noInline bindings y]
@@ -336,24 +336,24 @@ theorem lowerCodecPrimExpr_noInline (bindings : List CodecPrimLink.CodecPrimBind
     simp only [CodecPrimLink.lowerCodecPrimExpr, CodecPrimLink.lowerCodecPrimCall,
       Bool.false_and, Bool.false_eq_true, ↓reduceIte]
     rw [lowerCodecPrimExprList_noInline bindings xs]
-  | .tuple xs => congrArg Expr.tuple (lowerCodecPrimExprList_noInline bindings xs)
-  | .array xs => congrArg Expr.array (lowerCodecPrimExprList_noInline bindings xs)
+  | .tuple xs => congrArg Aiur.Generic.Expr.tuple (lowerCodecPrimExprList_noInline bindings xs)
+  | .array xs => congrArg Aiur.Generic.Expr.array (lowerCodecPrimExprList_noInline bindings xs)
   | .construct ty targs nm xs =>
-    congrArg (Expr.construct ty targs nm) (lowerCodecPrimExprList_noInline bindings xs)
+    congrArg (Aiur.Generic.Expr.construct ty targs nm) (lowerCodecPrimExprList_noInline bindings xs)
   | .constructAs ty targs nm xs =>
-    congrArg (Expr.constructAs ty targs nm) (lowerCodecPrimExprList_noInline bindings xs)
-  | .record ty fs => congrArg (Expr.record ty) (lowerCodecPrimExprList_noInline bindings fs)
-  | .update ty fs => congrArg (Expr.update ty) (lowerCodecPrimExprList_noInline bindings fs)
-  | .builtin op xs => congrArg (Expr.builtin op) (lowerCodecPrimExprList_noInline bindings xs)
-  | .repeat x n => congrArg (Expr.repeat · n) (lowerCodecPrimExpr_noInline bindings x)
-  | .index x i => congrArg (Expr.index · i) (lowerCodecPrimExpr_noInline bindings x)
-  | .slice x a b => congrArg (Expr.slice · a b) (lowerCodecPrimExpr_noInline bindings x)
-  | .member x f => congrArg (Expr.member · f) (lowerCodecPrimExpr_noInline bindings x)
-  | .project x i => congrArg (Expr.project · i) (lowerCodecPrimExpr_noInline bindings x)
-  | .store x => congrArg Expr.store (lowerCodecPrimExpr_noInline bindings x)
-  | .load x => congrArg Expr.load (lowerCodecPrimExpr_noInline bindings x)
-  | .hint ty x ch => congrArg (Expr.hint ty · ch) (lowerCodecPrimExpr_noInline bindings x)
-  | .neg x => congrArg Expr.neg (lowerCodecPrimExpr_noInline bindings x)
+    congrArg (Aiur.Generic.Expr.constructAs ty targs nm) (lowerCodecPrimExprList_noInline bindings xs)
+  | .record ty fs => congrArg (Aiur.Generic.Expr.record ty) (lowerCodecPrimExprList_noInline bindings fs)
+  | .update ty fs => congrArg (Aiur.Generic.Expr.update ty) (lowerCodecPrimExprList_noInline bindings fs)
+  | .builtin op xs => congrArg (Aiur.Generic.Expr.builtin op) (lowerCodecPrimExprList_noInline bindings xs)
+  | .repeat x n => congrArg (Aiur.Generic.Expr.repeat · n) (lowerCodecPrimExpr_noInline bindings x)
+  | .index x i => congrArg (Aiur.Generic.Expr.index · i) (lowerCodecPrimExpr_noInline bindings x)
+  | .slice x a b => congrArg (Aiur.Generic.Expr.slice · a b) (lowerCodecPrimExpr_noInline bindings x)
+  | .member x f => congrArg (Aiur.Generic.Expr.member · f) (lowerCodecPrimExpr_noInline bindings x)
+  | .project x i => congrArg (Aiur.Generic.Expr.project · i) (lowerCodecPrimExpr_noInline bindings x)
+  | .store x => congrArg Aiur.Generic.Expr.store (lowerCodecPrimExpr_noInline bindings x)
+  | .load x => congrArg Aiur.Generic.Expr.load (lowerCodecPrimExpr_noInline bindings x)
+  | .hint ty x ch => congrArg (Aiur.Generic.Expr.hint ty · ch) (lowerCodecPrimExpr_noInline bindings x)
+  | .neg x => congrArg Aiur.Generic.Expr.neg (lowerCodecPrimExpr_noInline bindings x)
   | .binary op x y => by
     simp only [CodecPrimLink.lowerCodecPrimExpr,
       lowerCodecPrimExpr_noInline bindings x, lowerCodecPrimExpr_noInline bindings y]
@@ -422,24 +422,24 @@ theorem lowerContainerPrimExpr_noInline (bindings : List ContainerPrimLink.Conta
     simp only [ContainerPrimLink.lowerContainerPrimExpr, ContainerPrimLink.lowerContainerPrimCall,
       Bool.false_and, Bool.false_eq_true, ↓reduceIte]
     rw [lowerContainerPrimExprList_noInline bindings xs]
-  | .tuple xs => congrArg Expr.tuple (lowerContainerPrimExprList_noInline bindings xs)
-  | .array xs => congrArg Expr.array (lowerContainerPrimExprList_noInline bindings xs)
+  | .tuple xs => congrArg Aiur.Generic.Expr.tuple (lowerContainerPrimExprList_noInline bindings xs)
+  | .array xs => congrArg Aiur.Generic.Expr.array (lowerContainerPrimExprList_noInline bindings xs)
   | .construct ty targs nm xs =>
-    congrArg (Expr.construct ty targs nm) (lowerContainerPrimExprList_noInline bindings xs)
+    congrArg (Aiur.Generic.Expr.construct ty targs nm) (lowerContainerPrimExprList_noInline bindings xs)
   | .constructAs ty targs nm xs =>
-    congrArg (Expr.constructAs ty targs nm) (lowerContainerPrimExprList_noInline bindings xs)
-  | .record ty fs => congrArg (Expr.record ty) (lowerContainerPrimExprList_noInline bindings fs)
-  | .update ty fs => congrArg (Expr.update ty) (lowerContainerPrimExprList_noInline bindings fs)
-  | .builtin op xs => congrArg (Expr.builtin op) (lowerContainerPrimExprList_noInline bindings xs)
-  | .repeat x n => congrArg (Expr.repeat · n) (lowerContainerPrimExpr_noInline bindings x)
-  | .index x i => congrArg (Expr.index · i) (lowerContainerPrimExpr_noInline bindings x)
-  | .slice x a b => congrArg (Expr.slice · a b) (lowerContainerPrimExpr_noInline bindings x)
-  | .member x f => congrArg (Expr.member · f) (lowerContainerPrimExpr_noInline bindings x)
-  | .project x i => congrArg (Expr.project · i) (lowerContainerPrimExpr_noInline bindings x)
-  | .store x => congrArg Expr.store (lowerContainerPrimExpr_noInline bindings x)
-  | .load x => congrArg Expr.load (lowerContainerPrimExpr_noInline bindings x)
-  | .hint ty x ch => congrArg (Expr.hint ty · ch) (lowerContainerPrimExpr_noInline bindings x)
-  | .neg x => congrArg Expr.neg (lowerContainerPrimExpr_noInline bindings x)
+    congrArg (Aiur.Generic.Expr.constructAs ty targs nm) (lowerContainerPrimExprList_noInline bindings xs)
+  | .record ty fs => congrArg (Aiur.Generic.Expr.record ty) (lowerContainerPrimExprList_noInline bindings fs)
+  | .update ty fs => congrArg (Aiur.Generic.Expr.update ty) (lowerContainerPrimExprList_noInline bindings fs)
+  | .builtin op xs => congrArg (Aiur.Generic.Expr.builtin op) (lowerContainerPrimExprList_noInline bindings xs)
+  | .repeat x n => congrArg (Aiur.Generic.Expr.repeat · n) (lowerContainerPrimExpr_noInline bindings x)
+  | .index x i => congrArg (Aiur.Generic.Expr.index · i) (lowerContainerPrimExpr_noInline bindings x)
+  | .slice x a b => congrArg (Aiur.Generic.Expr.slice · a b) (lowerContainerPrimExpr_noInline bindings x)
+  | .member x f => congrArg (Aiur.Generic.Expr.member · f) (lowerContainerPrimExpr_noInline bindings x)
+  | .project x i => congrArg (Aiur.Generic.Expr.project · i) (lowerContainerPrimExpr_noInline bindings x)
+  | .store x => congrArg Aiur.Generic.Expr.store (lowerContainerPrimExpr_noInline bindings x)
+  | .load x => congrArg Aiur.Generic.Expr.load (lowerContainerPrimExpr_noInline bindings x)
+  | .hint ty x ch => congrArg (Aiur.Generic.Expr.hint ty · ch) (lowerContainerPrimExpr_noInline bindings x)
+  | .neg x => congrArg Aiur.Generic.Expr.neg (lowerContainerPrimExpr_noInline bindings x)
   | .binary op x y => by
     simp only [ContainerPrimLink.lowerContainerPrimExpr,
       lowerContainerPrimExpr_noInline bindings x, lowerContainerPrimExpr_noInline bindings y]

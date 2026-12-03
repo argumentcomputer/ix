@@ -309,7 +309,7 @@ def writePackageAndPin (path : String) (closureBytes : ByteArray)
   IO.println s!"pin: {pinPath}, program {compiled.programBytes.size} bytes, \
     program_blake3 {compiled.programDigest}, package_blake3 {compiled.digest}, \
     certified_build {certifiedBuild}, certified_artifact {compiled.certifiedArtifact}, \
-    const_fold {constFold}, vectorized {compiled.vectorizedCount > 0} \
+    const_fold {constFold}, vectorized {compiled.vectorizedCount != 0} \
     ({(← IO.monoMsNow) - pinStart} ms)"
 
 /-- Write `PATH.demand.json` (`Driver.demandAdviceJson`): which compiled functions the
