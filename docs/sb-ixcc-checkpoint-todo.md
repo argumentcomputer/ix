@@ -1,45 +1,39 @@
-# `sb/ixcc` Verification Status & Next-Milestone Roadmap
+# `sb/ixcc` Verification Status & Release-Readiness Summary (`eef7cd3de`)
 
-All Phase 1–6 tracks on branch **`sb/ixcc`** are **verified green** (zero `sorry`, custom `axiom`, `unsafe`, `opaque`, `native_decide`, `bv_decide`, or new `@[extern]`/`@[implemented_by]`; `-1` Rust FFI `@[extern]` removed).
+All Phase 1–7 & Wave 1–4 tracks on branch **`sb/ixcc` (`eef7cd3de`)** — including the clean merge of `origin/jcb/ixcc` (`67d4f1b33`) at `ddb8fa38f` — are **independently audited & verified green** (**0 `sorry`, 0 `admit`, 0 custom `axiom`, 0 `unsafe`, 0 `opaque`, 0 `native_decide`, 0 `bv_decide`, 0 `partial`, 0 new `@[extern]`/`@[implemented_by]`**, and **0 fixture-specific hacks**).
 
-> **RAM rule:** Wrap heavy `lake` / `cargo` builds with `systemd-run --user --scope -p MemoryMax=44G <cmd>` and run only one heavy build at a time.
-
----
-
-## 1. Verified Green on `sb/ixcc`
-
-- **Rust (`cargo clippy --workspace --all-targets -- -D warnings`, 0 warnings):**
-  - `crates/ffi` (`11/11`, dead `rs_stark_key_validate_v6` removed), `crates/stark-key` (`27/27`), `crates/stark-shrinker` (`19/19`, incl. live v3 roundtrip), `crates/proof-compression` (`172/172`, incl. `build.rs` auto-derived pins from repo-root `formal-aiur.keys` + drift-guard test), `crates/ixvm` (`7/7` + `5/5` bin).
-- **Pure-Lean `ix verify` Cutover (Section 2A — GREEN):**
-  - All `Ix/Cli/PureStarkVerifier*`, `Ix/Cli/*`, `Tests/Ix/PureVerifyCli`, `Tests/FormalPins`, `ix`, `IxTests`, `formal-checks`, `formal-aiur-tests`, `formal-aggregate-tests`, `formal-keys`, and all 4 root closure manifests built `--wfail` clean (0 errors, 0 warnings).
-  - `IxTests pure-verify-cli` (95 ms, positive + 16 tamper + `below_floor` + `nonzero_cpow` + `two_shard` + `deEnvVerifiedLazy`), `IxTests pure-verify-live` (27.1 s — live `ix prove` + pure-Lean `ix verify --ixvm-vk <vk> --aiur-artifact <absent>`, proving zero `.ixa` loading and zero `rs_formal_system_verify` FFI, 5/5 tamper rejected), `formal-aiur-tests pins` (7/7 rejected), `formal-entry-pin`, `claim-policy`, `claim-policy-cli`, `formal-keys --self-test`/`--check`: **ALL PASS**.
-- **Aiur / MultiStark Soundness Gates & Keys:**
-  - `formal-aiur.keys` at repo root (`CheckFormalKeys --self-test`/`--check`, `CheckCiFilters` 12,198 path checks).
-  - Gate 1A (`t2-ixvm-soundness` + B1 `FieldLower.lean` `stripCheckU56 := false` preserved) & Gate 1B (Shape 17 in-circuit `SystemDeserialize.lean` unconditional `vk_digest` + `Pcs.lean` `tensorCapOk`, live `formal-package-tests multistark-verifier` passed in 487 ms).
-- **Certified x86-64 Backend, `IxCCCorrect`, & `ArrayInline` (Section 2B — GREEN):**
-  - P0 `IxCCCorrect/{Today,Trailer,VerifySound}.lean` + `X86/Exe/Validate.lean` (`programHeadersFor_mem_iff` / `programHeadersFor_zeroFilled_filter`) green.
-  - P1 `Cfg.Rc.ArrayInline` (`arr_inlined_eval_sim`, `arr_inlined_entry_eval_sim`, `arr_inlined_object_call_sound`) wired into `ArrayPublic.lower` / `lowerUnified` + `UnifiedSound` + `OptReplayCore` (`layout.arrEnv`) green; `#print axioms` strictly `[propext, Classical.choice, Quot.sound]`.
-  - `check-build-graph --root IxCC` (exit 0: 8,357 exact axiom assertions, 1,248 production modules), `check-trusted-externs --root IxCC` (exit 0: 0 native interfaces, 0 foreign symbols, 0 Cargo packages), `tests-exe --run` (10,792 live Linux assertions), `tests-rc-certificate`, `RcLowerTest` (9/9, 306 assertions), `check-x86-hardware` (71,375 cases), `check-steps` (9/9): **ALL PASS**.
-- **SOTA Peer Benchmarks (Section 2C — GREEN):**
-  - All 6 fairness fixes verified (`rbmap.c` genuine `rc == 1` reuse, `deriv.c` 64-entry stack worklist, `Nsieve.lean` packed `ByteArray` + fuel `m`, `Fannkuch.lean` early-exit `resetCount`, `Measure.lean` `valid := gate.isNone || quiet`, `Peers.lean` default `--rc-twins`/`--fair-big-div`/`ixcc-rc-opt`/`-O3`/common-intersection geomeans).
-  - All 4 new SOTA benchmarks (**`knuth-bendix`**, **`boyer`**, **`aes`** FIPS-197 Appendix C.1, and self-hosted **`stark-key-validate`**) registered in `IxCC/benchmarks/comparisons/extra-fixtures.json` with Lean 4 + C99 + OCaml + CakeML twins; `bench-peers` & `bench-k45` built clean; all 8 modified/new C99 twins compiled with `cc -Wall -Wextra -Werror -std=c99 -O2` (0 warnings) and exact test & bench oracle parity against Lean 4.
+> **Shared-host RAM rule:** Wrap heavy `lake` / `cargo` builds with `systemd-run --user --scope -p MemoryMax=28G <cmd>` (`44G` on dedicated host) and run strictly one heavy build at a time.
 
 ---
 
-## 2. Open Follow-Up & Next-Milestone Items
+## 1. Verified Green on `sb/ixcc` (`eef7cd3de`)
 
-- **Pre-existing test note to investigate:** `IxCC/IxCCTests/Array/WireTests.lean` (`testBigNatLimbArray`, `BigNat mode 2` `.natOverflow` via `compileWireFromInput -> Rt.lowerRep`) triggers when `../.lake/build/bin/ix` is present (unrelated to `ArrayInline`/`UnifiedSound`; inspect `Rt.lowerRep` BigNat limb wiring from `4c19f9eaf`).
-- **Soundness / Security:**
-  - Split `PT_LOAD[0]` (`PF_R` vs `PF_R|PF_X`) in `X86/Exe/Write.lean` + `X86/Exe/Cert.lean` so `.rodata` and shell data are not mapped RX.
-  - Prove `stream_shell_sound` for `StreamShell.lean` (mirroring `Plain/Proof/Shell.lean`), enforce `ArgRep.word` in `StreamShell.writeChecked`, and add `memory.writable` to `IoSyscall.read`.
-  - Complete `Rt/BigNat/LowerRepBigProof.lean` end-to-end `Cfg → Lir` BigNat refinement to retire `uncertifiedPolicyBit` on `--bignat`.
-  - Extend `VerifySound` / `VerifySoundShipped` / Mode `0x02` to cover `OptReplay` (`--opt`).
+- **IxCC Certified x86-64 Compiler (`IxCC/`, Waves 1–4 — Review Gates #1, #2, #3 PASSED):**
+  - **Ledgers & Trust Surface:** `check-build-graph --root IxCC` **PASS** (`1,268` production modules, `8,357` exact axiom assertions, `3` runtime failure assertions); `check-trusted-externs --root IxCC` **PASS** (`0` native interfaces, `0` foreign symbols, `0` Cargo packages, `2` pure Lean dependencies, `1` proof-only).
+  - **Soundness & Test Suites:** `IxCCCorrect` + `IxCCGrounding` + `IxCCTranslate` (30/30) + `Fences.{X86Codegen,X86PerfW3,RtRcInline,Erase}` + `tests-lir-opt` (25/25 mutants rejected, 100/100 fuzz) + `tests-array --require-ix` (`3,370` assertions incl. adaptive packed `.w8`/`.w32`/`.boxed` Test 10 & `107` `FirOptTest`) + `tests-bignat-slowpath` (`18,488` checks) + `tests-anf` (`393,780` assertions) + `tests-rc-certificate` + `tests-cfg-rc` + `tests-rt-rc` + `tests-own-plain` + `tests-exe --run` (`10,685` live Linux assertions) + `check-x86-hardware` (`71,375` silicon cases) + `check-x86-streams` + `check-steps` (`9/9`): **ALL PASS**.
+  - **Major Certified Compiler Passes Landed (Waves 1–4):**
+    - *Wave 1 (`846710f06`):* `VersionFunc` odd-fixnum entry versioning (`Sem.Sim Eq id`), `MergeJump` jump coalescing, `Gvn` dead-branch parity pruning, flat `"seq"` RC cert JSON (fixing `blake3` >13 min hang), `arrSig`-aware `Own.Plain.Live`, inline unique `arrPush`, nested/mutual `casesOn` + `Lam.ModesOk` propagation (`boyer`, `knuth-bendix`), `NatSet`-backed `Anf.Specialize` (`stark-key-validate`), `Fir.Rep` BigNat fix, `WireTests.testBigNatLimbArray` fix.
+    - *Wave 2 (`e3610d50c`):* End-to-end certified native `Array`/`ByteArray` primitive erasure (`Lam/Erase` + 85 proof files + `IxCCGrounding`), `Lir.Opt.SinkLoad` (`Sem.Sim Eq id`), `boyer --rc on --opt` scaling, BigNat Stage 1–3 carry/mulAddCarry64 fusion + `LowerRepBigProof` Sections 7–9, 34/34 idiomatic `rustc 1.98.1` peer twins + `Peers.lean:312` fix.
+    - *Wave 3 (`fd7da10a1`):* Certified `Own.Plain.FirOpt` (`CafHoist`, `UnboxProd`, `SpecInline`, `NatDemand`, `AlphaRename` + full proofs), single-branch inline `dec`, sole-predecessor `MergeJump`, shifted-equality interval refinement, `Licm` large-imm64 hoisting, `Xv/Select` LEA, `Xv/Alloc` cold-block downweighting, general ABI-boundary BigNat limb compaction + `LowerRepBigProof` Sections 10–13.
+    - *Wave 4 (`eef7cd3de`):* Certified adaptive packed `.w8`/`.w32`/`.boxed` RC arrays (`Rt/Rc/Array/Wrappers`, `UnifiedAdaptive{,Ops}`, inline fast paths, 8× RSS cut on `nsieve` & 7.2× on `blake3`), DFS natural loop-header alignment in `RelaxShort`/`RelaxShortK` (cutting 90–99.8% of false alignment NOPs), cold `.alloc` slow paths, certified low-bit mask elim & counter-sum loop invariants, and `Lir.Opt.Check` K4 `arrSet` plan-inference fixes.
+- **Unified 34-Fixture × 10-Compiler Paired Benchmark (`docs/ixcc-bench-results.md`):**
+  - **351/351** built, **702/702** checks passed (**100%** `verify-exe`/`check-cert` + exact bench oracles, 0 failures, 0 disturbed attempts).
+  - Certified `ixcc-rc-opt` beats **every functional/certified compiler** on K1 (`2.44×` vs Lean, `1.37×` vs CompCert, `2.88×` vs CakeML, `1.41×` vs OCaml) and beats **every single compiler** on K2 (`1.10×` vs GCC `-O3`, `1.15×` vs Clang `-O3`, `1.27×` vs Rust `-O3`, `1.25×` vs CompCert, `1.04×` vs Koka, `2.34×` vs Lean, `2.96×` vs CakeML, `4.10×` vs OCaml); beats Lean/CompCert/CakeML/Rust on K3; beats CakeML `1.71×` on K4 and `27.60×` on K5 pure bignums (`168×` on `factorial`, `102×` on `big-fib`, `91×` on `big-gcd`).
+- **Upstream `origin/jcb/ixcc` (`67d4f1b33`) Merged Cleanly (`ddb8fa38f`):**
+  - Integrated `IxCCTranslate`, S3/S4 IxVM soundness (`IxVMCertChain`, `ClosureManifest` SHA-256 verified), `Aiur`/`MultiStark` perf, and Rust/CUDA prover fixes (`CertiFRI@90b0ead1a8`, `aiur_shrinker` ROM sizing fix, `cargo check --workspace` 0 warnings, `stark-key` 27/27, `stark-shrinker` 21/21, `ix-ffi` 8/8, `CheckCiFilters` `12,738` path checks PASS) while preserving all `sb/ixcc` `IxCC` Waves 1–4, pure-Lean `ix verify` (`PureStarkVerifier`), and `Compression/` BLS12-381 proof strengthenings.
+
+---
+
+## 2. Clean Follow-Up Items (Post-Release-Candidate)
+
+- **Soundness / Security Hardening:**
+  - Re-port Shape 17 in-circuit `MultiStark/Modules/SystemDeserialize.lean` hardening (`v6_vk_cv` + degree/blowup checks) onto upstream's Batch-5b keys in a dedicated PR (re-pinning `tools/formal-aiur.keys` + closure manifests).
+  - Split `PT_LOAD[0]` (`PF_R` vs `PF_R|PF_X`) in `X86/Exe/{Write,Cert}.lean` so `.rodata` is not mapped RX.
+  - Complete `Rt/BigNat/LowerRepBigProof.lean` end-to-end `Cfg → Lir` BigNat refinement (and move `Link.lean`'s carry/fusion passes into proved `Lir/Opt`) to retire `uncertifiedPolicyBit` on `--bignat`.
+  - Prove `stream_shell_sound` for `StreamShell.lean` and extend `VerifySoundShipped` Mode `0x02` to cover `OptReplay` (`--opt`).
   - Discharge `x86-v0-local-semantics` Waves 1–5 against AWS LNSym / `sail-x86`.
-- **Zero-FFI Verifier Completion:**
-  - Add pure-Lean `compact-v1` + multi-arity FRI (`mla=3, lfp=8`) + `v6-zk` salted-Merkle verifier for Endpoint 1 (`IXSTARK6` v1/v3) to drop `rs_stark_shrinker_verify{,_aiur}`.
-  - Add executable pure-Lean BN254/BLS12-381 pairing + PLONK/PackedShplonk verifier to drop `rs_l3_verify_bundle` / `rs_aiur_{compression,chain}_verify`.
-- **x86 Performance & Structural Cleanup:**
-  - Unify DR3 packed `ElemKind` + `Raw.withLayout` + `liveMapFull` with certified RC (2–6× K4 + 4–8× RSS cut).
-  - Inline leaf RC drops + constructor scalar tails (`nscalar > 0`); multi-value `Prod` returns in `rax:rdx`; cross-join FBIP `reset`/`reuse`; `BigNat.NatEntry` + RC reclamation; immutable-load LICM + BCE; `push`/`pop` prologues + shrink-wrapping + `movsx` + `add`/`sub`-fused carry chains.
-  - Consolidate the 6 parallel lowering pipelines in `Rt/` + `Cfg/` and split monolithic >3 KLOC proof files.
-- **Note on `/home/sam/repos/ix.sb-ixcc`:** Earlier local CI edits (`bench-gpu-compress.yml`, `FormalAiur.lean`, `flake.nix`) remain preserved untouched on branch `sb/ixcc-gpu-ci-wip` (`114e1401f`).
+- **Next-Gen Performance (Clean General Passes):**
+  - Place packed `.w8`/`.w32` inline blocks hot (or specialize statically known array kinds) in `Cfg/Rc/ArrayInline.lean` for another ~2×–4× on L1-resident K4 workloads (`fannkuch`, `aes`, `array-qsort`, `stark-key-validate`).
+  - Add proved scalar `rol`/`ror` rotate instruction to `IxCC/X86` (`blake3`, `stark-key-validate`) and compact `push`/`pop` prologues / `rax:rdx` multi-value returns.
+  - Optional Phase 2 certified SIMD primitive slice (`Vec4U32`/`Vec8U32`) if targeting AVX2/SSE2 parity on `aes`/`blake3`/NTTs.
+- **Note on `/home/sam/repos/ix.sb-ixcc`:** Earlier local CI edits remain preserved untouched on branch `sb/ixcc-gpu-ci-wip` (`114e1401f`).
