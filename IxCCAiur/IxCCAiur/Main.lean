@@ -485,7 +485,7 @@ def runTypedWide (o : Options) (front : Driver.Front) (baseSched : Schedule.Circ
         res.linked.fuelErase, res.linked.deadFieldsErased, res.linked.splitFastpathArms,
         res.linked.bigNatPlan, res.foldedFir, res.linked.shapeDiag)
     else
-      let res ← IO.ofExcept (Driver.lowerTyped front.levels.src fir 0 sched
+      let res ← IO.ofExcept (Driver.lowerTypedWithEnv (some front.input.env) front.levels.src fir 0 sched
         o.inlineFuse o.partialEval o.fieldLower o.field comp o.fuelErase o.fuelEraseMin o.deadFieldErase o.constFold o.partialEvalTargeted o.certifiedLink o.paramsEntry)
       pure (res.lowered, none, res.shapeAccepted, res.entry, res.exportRep,
         res.resolvedGroups, res.aliasSpec?, res.fuelErase, res.deadFieldsErased, res.splitFastpathArms,
@@ -634,7 +634,7 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
         IO.println s!"guesses: skipped cid={cid}: {reason}"
       pure (res.linked, res.advice, res.foldedFir)
     else
-      let linked ← IO.ofExcept (Driver.linkTyped front.levels.src fir 0 sched
+      let linked ← IO.ofExcept (Driver.linkTypedWithEnv (some front.input.env) front.levels.src fir 0 sched
         o.inlineFuse o.partialEval o.fieldLower comp o.fuelErase o.fuelEraseMin o.deadFieldErase o.constFold o.partialEvalTargeted o.certifiedLink o.paramsEntry)
       pure (linked, none, linked.firWork)
   if o.fuelErase then
