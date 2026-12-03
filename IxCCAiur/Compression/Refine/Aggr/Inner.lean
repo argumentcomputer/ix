@@ -1,4 +1,3 @@
-import IxCCAiur.Compression.Refine.Aggr.Dec
 import IxCCAiur.Compression.Refine.Aggr.Static
 import Ix.Cert.MultiStarkSource.Lookup
 
@@ -585,7 +584,7 @@ theorem innerNames_check : closedCheck MultiStarkSource.Aggregate.source innerNa
 theorem innerNames_closed : Closed MultiStarkSource.Aggregate.W (· ∈ innerNames) :=
   closed_of_check innerNames_check
 
-theorem avc_not_inner : avcName ∉ innerNames := by
+theorem avc_not_inner : "Aggregation::aggr_verify_child" ∉ innerNames := by
   decide +kernel
 
 end Refine.Aggr
