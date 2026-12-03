@@ -5613,7 +5613,7 @@ theorem verify_binding_and_eval_composed (V : Type w) [SetTheory V]
 
 /-! ## Section 7: Axiom Audit Fences -/
 
-/-- info: 'IxCCAiur.IxVM.VerifySemantics.keyOfAddr_inj_of_authRoleTable' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCCAiur.IxVM.VerifySemantics.keyOfAddr_inj_of_authRoleTable' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms keyOfAddr_inj_of_authRoleTable
 
