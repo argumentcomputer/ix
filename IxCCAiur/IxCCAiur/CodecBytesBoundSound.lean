@@ -6106,6 +6106,88 @@ private theorem evalExprN_pop8_stream_loc {world : World F} {d : Nat}
   rcases hp with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
     rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp
 
+private def pop8StreamNat (failExpr contExpr : Lower.Expr) : Lower.Expr :=
+  .matchValue (.load (.var "s"))
+    [(.construct (.named "Lists::Node" [.field]) "Nil" [], failExpr),
+     (.construct (.named "Lists::Node" [.field]) "Cons" [.bind "b0", .bind "b0_r"],
+      .matchValue (.load (.var "b0_r"))
+        [(.construct (.named "Lists::Node" [.field]) "Nil" [], failExpr),
+         (.construct (.named "Lists::Node" [.field]) "Cons" [.bind "b1", .bind "b1_r"],
+          .matchValue (.load (.var "b1_r"))
+            [(.construct (.named "Lists::Node" [.field]) "Nil" [], failExpr),
+             (.construct (.named "Lists::Node" [.field]) "Cons" [.bind "b2", .bind "b2_r"],
+              .matchValue (.load (.var "b2_r"))
+                [(.construct (.named "Lists::Node" [.field]) "Nil" [], failExpr),
+                 (.construct (.named "Lists::Node" [.field]) "Cons" [.bind "b3", .bind "b3_r"],
+                  .matchValue (.load (.var "b3_r"))
+                    [(.construct (.named "Lists::Node" [.field]) "Nil" [], failExpr),
+                     (.construct (.named "Lists::Node" [.field]) "Cons" [.bind "b4", .bind "b4_r"],
+                      .matchValue (.load (.var "b4_r"))
+                        [(.construct (.named "Lists::Node" [.field]) "Nil" [], failExpr),
+                         (.construct (.named "Lists::Node" [.field]) "Cons" [.bind "b5", .bind "b5_r"],
+                          .matchValue (.load (.var "b5_r"))
+                            [(.construct (.named "Lists::Node" [.field]) "Nil" [], failExpr),
+                             (.construct (.named "Lists::Node" [.field]) "Cons" [.bind "b6", .bind "b6_r"],
+                              .matchValue (.load (.var "b6_r"))
+                                [(.construct (.named "Lists::Node" [.field]) "Nil" [], failExpr),
+                                 (.construct (.named "Lists::Node" [.field]) "Cons" [.bind "b7", .bind "r8"],
+                                  contExpr)])])])])])])])])
+
+omit [DecidableEq F] in
+private theorem pop8StreamNat_map (failExpr contExpr : Lower.Expr) :
+    (pop8StreamNat failExpr contExpr).map (Nat.cast : Nat → F) =
+    .matchValue (.load (.var "s"))
+      [(.construct (.named "Lists::Node" [.field]) "Nil" [], failExpr.map (Nat.cast : Nat → F)),
+       (.construct (.named "Lists::Node" [.field]) "Cons" [.bind "b0", .bind "b0_r"],
+        .matchValue (.load (.var "b0_r"))
+          [(.construct (.named "Lists::Node" [.field]) "Nil" [], failExpr.map (Nat.cast : Nat → F)),
+           (.construct (.named "Lists::Node" [.field]) "Cons" [.bind "b1", .bind "b1_r"],
+            .matchValue (.load (.var "b1_r"))
+              [(.construct (.named "Lists::Node" [.field]) "Nil" [], failExpr.map (Nat.cast : Nat → F)),
+               (.construct (.named "Lists::Node" [.field]) "Cons" [.bind "b2", .bind "b2_r"],
+                .matchValue (.load (.var "b2_r"))
+                  [(.construct (.named "Lists::Node" [.field]) "Nil" [], failExpr.map (Nat.cast : Nat → F)),
+                   (.construct (.named "Lists::Node" [.field]) "Cons" [.bind "b3", .bind "b3_r"],
+                    .matchValue (.load (.var "b3_r"))
+                      [(.construct (.named "Lists::Node" [.field]) "Nil" [], failExpr.map (Nat.cast : Nat → F)),
+                       (.construct (.named "Lists::Node" [.field]) "Cons" [.bind "b4", .bind "b4_r"],
+                        .matchValue (.load (.var "b4_r"))
+                          [(.construct (.named "Lists::Node" [.field]) "Nil" [], failExpr.map (Nat.cast : Nat → F)),
+                           (.construct (.named "Lists::Node" [.field]) "Cons" [.bind "b5", .bind "b5_r"],
+                            .matchValue (.load (.var "b5_r"))
+                              [(.construct (.named "Lists::Node" [.field]) "Nil" [], failExpr.map (Nat.cast : Nat → F)),
+                               (.construct (.named "Lists::Node" [.field]) "Cons" [.bind "b6", .bind "b6_r"],
+                                .matchValue (.load (.var "b6_r"))
+                                  [(.construct (.named "Lists::Node" [.field]) "Nil" [], failExpr.map (Nat.cast : Nat → F)),
+                                   (.construct (.named "Lists::Node" [.field]) "Cons" [.bind "b7", .bind "r8"],
+                                    contExpr.map (Nat.cast : Nat → F))])])])])])])])])] := by
+  simp only [pop8StreamNat, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map]
+
+private def skipWildFailNat : Lower.Expr :=
+  .tuple [.literal 0, .var "s"]
+
+private def skipWildContNat : Lower.Expr :=
+  .letValue (.tuple [.bind "ok", .bind "rest"])
+    (.call "IxCodec::skip_bytes_n" (some []) [.binary .sub (.var "n") (.literal 8), .var "r8"])
+    (.matchValue (.var "ok")
+      [(.literal 1, .tuple [.literal 1, .var "rest"]),
+       (.wildcard, skipWildFailNat)])
+
+private def readCons8Nat : Lower.Expr :=
+  ["b0", "b1", "b2", "b3", "b4", "b5", "b6", "b7"].foldr
+    (fun b acc => .store (.construct "Lists::Node" (some [.field]) "Cons" [.var b, acc]))
+    (.var "tl")
+
+private def readWildFailNat : Lower.Expr :=
+  .tuple [.literal 0, .store (.construct "Lists::Node" (some [.field]) "Nil" []), .var "s"]
+
+private def readWildContNat : Lower.Expr :=
+  .letValue (.tuple [.bind "ok", .bind "tl", .bind "rest"])
+    (.call "IxCodec::read_bytes_slice" (some []) [.binary .sub (.var "n") (.literal 8), .var "r8"])
+    (.matchValue (.var "ok")
+      [(.literal 1, .tuple [.literal 1, readCons8Nat, .var "rest"]),
+       (.wildcard, .tuple [.literal 0, .var "tl", .var "s"])])
+
 private theorem codecWorld_skip_bytes_n_fn {world : World F}
     (w : CodecPrimSpec.CodecPrimWorld world) :
     WorldHasFn world "IxCodec::skip_bytes_n" ["n", "s"]
@@ -6181,10 +6263,14 @@ theorem eval_skip_bytes_n_N_bound (fc : FieldCompatible F) {world : World F}
          fun h => hne3 (by simp [h]), fun h => hne4 (by simp [h]), fun h => hne5 (by simp [h]),
          fun h => hne6 (by simp [h]), fun h => hne7 (by simp [h])⟩
       omega
+    change Backward.EvalExprN world d [] [("n", .field (n : F)), ("s", sPtr)]
+      ((pop8StreamNat skipWildFailNat skipWildContNat).map (Nat.cast : Nat → F)) h r h' at evArm
+    rw [pop8StreamNat_map] at evArm
     rcases evalExprN_pop8_stream_loc rfl hbs evArm with
       hlt8 | ⟨tl, r8Ptr, pfx, hlenEq, htl, hpfx, hr8, evCont⟩
     · exact Nat.le_trans (Nat.min_le_right _ _) (by omega)
-    · have hN' : (pfx ++ [("n", .field (n : F)), ("s", sPtr)]).find? (·.1 == "n") =
+    · simp only [skipWildContNat, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map] at evCont
+      have hN' : (pfx ++ [("n", .field (n : F)), ("s", sPtr)]).find? (·.1 == "n") =
           some ("n", .field (n : F)) := by
         rw [find?_behind_extEnv hpfx (by decide)]; simp
       obtain ⟨_, _, _, evRec, _⟩ := KernelPrimSpec.evalExprN_let_tuple2_inv evCont
@@ -6262,10 +6348,14 @@ theorem eval_read_bytes_slice_N_bound (fc : FieldCompatible F) {world : World F}
          fun h => hne3 (by simp [h]), fun h => hne4 (by simp [h]), fun h => hne5 (by simp [h]),
          fun h => hne6 (by simp [h]), fun h => hne7 (by simp [h])⟩
       omega
+    change Backward.EvalExprN world d [] [("n", .field (n : F)), ("s", sPtr)]
+      ((pop8StreamNat readWildFailNat readWildContNat).map (Nat.cast : Nat → F)) h r h' at evArm
+    rw [pop8StreamNat_map] at evArm
     rcases evalExprN_pop8_stream_loc rfl hbs evArm with
       hlt8 | ⟨tl, r8Ptr, pfx, hlenEq, htl, hpfx, hr8, evCont⟩
     · exact Nat.le_trans (Nat.min_le_right _ _) (by omega)
-    · have hN' : (pfx ++ [("n", .field (n : F)), ("s", sPtr)]).find? (·.1 == "n") =
+    · simp only [readWildContNat, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map] at evCont
+      have hN' : (pfx ++ [("n", .field (n : F)), ("s", sPtr)]).find? (·.1 == "n") =
           some ("n", .field (n : F)) := by
         rw [find?_behind_extEnv hpfx (by decide)]; simp
       obtain ⟨_, _, evRec⟩ := evalExprN_let_tuple3_val_inv evCont
@@ -6567,8 +6657,26 @@ def radixSearchStepsGo {α : Type*} (depth : Nat) :
 def radixSearchSteps {α : Type*} (t : RadixMap α) (q : Aiur.Library.Bytes.Address) : Nat :=
   radixSearchStepsGo 0 t q
 
-private def cpQualLoc (nm : String) : String :=
-  "ContainerPrim::" ++ nm
+private def cpQualLoc : String → String
+  | "pick4" => "ContainerPrim::pick4"
+  | "set4" => "ContainerPrim::set4"
+  | "branch_pick" => "ContainerPrim::branch_pick"
+  | "branch_set" => "ContainerPrim::branch_set"
+  | "nibble_bits" => "ContainerPrim::nibble_bits"
+  | "addr_head2" => "ContainerPrim::addr_head2"
+  | "AddrBucket" => "ContainerPrim::AddrBucket"
+  | "RadixNode" => "ContainerPrim::RadixNode"
+  | "bucket_find" => "ContainerPrim::bucket_find"
+  | "bucket_insert" => "ContainerPrim::bucket_insert"
+  | "addr_empty" => "ContainerPrim::addr_empty"
+  | "addr_find_go" => "ContainerPrim::addr_find_go"
+  | "addr_find" => "ContainerPrim::addr_find"
+  | "addr_find_or_default" => "ContainerPrim::addr_find_or_default"
+  | "addr_mk_branch" => "ContainerPrim::addr_mk_branch"
+  | "addr_split_leaf" => "ContainerPrim::addr_split_leaf"
+  | "addr_insert_go" => "ContainerPrim::addr_insert_go"
+  | "addr_insert" => "ContainerPrim::addr_insert"
+  | nm => "ContainerPrim::" ++ nm
 
 private theorem evalFnN_generic_plain_inv {world : World F} {d : Nat} {name tp : String}
     {paramNames : List String} {body : Aiur.Generic.Expr F} {ty : Aiur.Generic.Ty}
@@ -6685,8 +6793,10 @@ private theorem cpWorld_mono {world : World F} (w : ContainerPrimSpec.ContainerP
     {nm : String} {ps : List String} {body : Lower.Expr}
     (hmem : (nm, ps, body) ∈ ContainerPrimSpec.expectedMonoContainerFnsNat) :
     WorldHasFn world nm ps (body.map (Nat.cast : Nat → F)) := by
-  have hIn : (nm, ps, body.map (Nat.cast : Nat → F)) ∈ ContainerPrimSpec.expectedMonoContainerFns :=
-    List.mem_map.mpr ⟨(nm, ps, body), hmem, rfl⟩
+  have hIn : (nm, ps, body.map (Nat.cast : Nat → F)) ∈ ContainerPrimSpec.expectedMonoContainerFns := by
+    rw [ContainerPrimSpec.expectedMonoContainerFns]
+    generalize ContainerPrimSpec.expectedMonoContainerFnsNat = xs at hmem ⊢
+    exact List.mem_map.mpr ⟨(nm, ps, body), hmem, rfl⟩
   exact w.hasMono _ hIn
 
 private theorem cpWorld_gen {world : World F} (w : ContainerPrimSpec.ContainerPrimWorld world)
@@ -6694,9 +6804,20 @@ private theorem cpWorld_gen {world : World F} (w : ContainerPrimSpec.ContainerPr
     (hmem : (nm, tp, ps, body) ∈ ContainerPrimSpec.expectedGenericContainerFnsNat) :
     ContainerPrimSpec.WorldHasGenericFn world nm tp ps (body.map (Nat.cast : Nat → F)) := by
   have hIn : (nm, tp, ps, body.map (Nat.cast : Nat → F)) ∈
-      ContainerPrimSpec.expectedGenericContainerFns :=
-    List.mem_map.mpr ⟨(nm, tp, ps, body), hmem, rfl⟩
+      ContainerPrimSpec.expectedGenericContainerFns := by
+    rw [ContainerPrimSpec.expectedGenericContainerFns]
+    generalize ContainerPrimSpec.expectedGenericContainerFnsNat = xs at hmem ⊢
+    exact List.mem_map.mpr ⟨(nm, tp, ps, body), hmem, rfl⟩
   exact w.hasGeneric _ hIn
+
+private theorem cpGenLen_eq : ContainerPrimSpec.expectedGenericContainerFnsNat.length = 26 := rfl
+
+private theorem cpWorld_gen_at {world : World F} (w : ContainerPrimSpec.ContainerPrimWorld world)
+    (i : Nat) (hi : i < ContainerPrimSpec.expectedGenericContainerFnsNat.length)
+    {nm tp : String} {ps : List String} {body : Lower.Expr}
+    (heq : ContainerPrimSpec.expectedGenericContainerFnsNat[i]'hi = (nm, tp, ps, body)) :
+    ContainerPrimSpec.WorldHasGenericFn world nm tp ps (body.map (Nat.cast : Nat → F)) :=
+  cpWorld_gen w (heq ▸ List.getElem_mem hi)
 
 private theorem eval_cp_addr_head2 {world : World F}
     (w : ContainerPrimSpec.ContainerPrimWorld world)
@@ -6735,7 +6856,7 @@ private theorem eval_cp_pick4 {world : World F}
   obtain ⟨_, evN⟩ := EvalFnN.ofEvalFn ev
   have hfn : ContainerPrimSpec.WorldHasGenericFn world "ContainerPrim::pick4" "T"
       ["q", "b0", "b1"] (ContainerPrimSpec.cpPick4Body.map (Nat.cast : Nat → F)) :=
-    cpWorld_gen w List.mem_cons_self
+    cpWorld_gen_at w 0 (by rw [cpGenLen_eq]; omega) rfl
   obtain ⟨_, body⟩ := evalFnN_generic_plain_inv hfn (by rw [Lower.isPlainExpr_map]; rfl) evN
   simp only [ContainerPrimSpec.cpPick4Body, Lower.matchE, Lower.vE, Aiur.Generic.Expr.map,
     Aiur.Generic.Pattern.map, List.map, Nat.cast_zero] at body
@@ -6804,7 +6925,7 @@ private theorem eval_cp_branch_pick {α : Type*} {world : World F}
   obtain ⟨_, evN⟩ := EvalFnN.ofEvalFn ev
   have hfn : ContainerPrimSpec.WorldHasGenericFn world "ContainerPrim::branch_pick" "T"
       ["qs", "nib"] ((ContainerPrimSpec.cpBranchPickBody cpQualLoc).map (Nat.cast : Nat → F)) :=
-    cpWorld_gen w (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ List.mem_cons_self))
+    cpWorld_gen_at w 2 (by rw [cpGenLen_eq]; omega) rfl
   obtain ⟨_, body⟩ := evalFnN_generic_plain_inv hfn (by rw [Lower.isPlainExpr_map]; rfl) evN
   simp only [ContainerPrimSpec.cpBranchPickBody, Lower.letE, Lower.vE, Aiur.Generic.Expr.map,
     Aiur.Generic.Pattern.map, List.map, cpQualLoc] at body
@@ -6846,7 +6967,7 @@ private theorem eval_cp_branch_pick {α : Type*} {world : World F}
     intro k hk hqk
     obtain ⟨addr, e0, e1, e2, e3, rfl, hcell, ht0, ht1, ht2, ht3, hr0, hr1, hr2, hr3⟩ := hqk
     obtain rfl := ContainerPrimSpec.loadValue_ptr_eq hcell
-      (by simp [Value.type, ContainerPrimSpec.quadCoreTy, ht0, ht1, ht2, ht3]) hld
+      (by simp [ContainerPrimSpec.quadCoreTy, ht0, ht1, ht2, ht3]) hld
     obtain ⟨rfl, rfl⟩ := eval_cp_pick4 w ty hb0 hb1 calP2.toEvalFn
     refine ⟨rfl, ?_⟩
     rcases (by omega : b0 = 0 ∨ b0 = 1) with rfl | rfl <;>
@@ -7052,8 +7173,7 @@ theorem eval_bucket_find_N_bound {α : Type*} {world : World F}
     intro es q pes pq r h h' hes hq evN
     have hfn : ContainerPrimSpec.WorldHasGenericFn world "ContainerPrim::bucket_find" "V"
         ["es", "key"] ((ContainerPrimSpec.cpBucketFindBody cpQualLoc).map (Nat.cast : Nat → F)) :=
-      cpWorld_gen w (by
-        repeat (first | exact List.mem_cons_self | apply List.mem_cons_of_mem))
+      cpWorld_gen_at w 16 (by rw [cpGenLen_eq]; omega) rfl
     obtain ⟨_, body⟩ := evalFnN_generic_plain_inv hfn (by rw [Lower.isPlainExpr_map]; rfl) evN
     simp only [ContainerPrimSpec.cpBucketFindBody, Lower.matchE, Lower.vE, Lower.callE,
       Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map, cpQualLoc, Nat.cast_one] at body
@@ -7119,8 +7239,7 @@ theorem eval_bucket_insert_N_bound {α : Type*} {world : World F}
     intro es k pes pk pv r h h' hes hk evN
     have hfn : ContainerPrimSpec.WorldHasGenericFn world "ContainerPrim::bucket_insert" "V"
         ["es", "key", "val"] ((ContainerPrimSpec.cpBucketInsertBody cpQualLoc).map (Nat.cast : Nat → F)) :=
-      cpWorld_gen w (by
-        repeat (first | exact List.mem_cons_self | apply List.mem_cons_of_mem))
+      cpWorld_gen_at w 17 (by rw [cpGenLen_eq]; omega) rfl
     obtain ⟨_, body⟩ := evalFnN_generic_plain_inv hfn (by rw [Lower.isPlainExpr_map]; rfl) evN
     simp only [ContainerPrimSpec.cpBucketInsertBody, Lower.matchE, Lower.vE, Lower.callE,
       Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map, cpQualLoc, Nat.cast_one] at body
@@ -7199,8 +7318,7 @@ private theorem eval_addr_find_go_N_bound {α : Type*} (fc : FieldCompatible F) 
     have hfn : ContainerPrimSpec.WorldHasGenericFn world "ContainerPrim::addr_find_go" "V"
         ["node", "key", "b0", "b1", "depth"]
         ((ContainerPrimSpec.cpAddrFindGoBody cpQualLoc).map (Nat.cast : Nat → F)) :=
-      cpWorld_gen w (by
-        repeat (first | exact List.mem_cons_self | apply List.mem_cons_of_mem))
+      cpWorld_gen_at w 19 (by rw [cpGenLen_eq]; omega) rfl
     obtain ⟨_, body⟩ := evalFnN_generic_plain_inv hfn (by rw [Lower.isPlainExpr_map]; rfl) evN
     simp only [ContainerPrimSpec.cpAddrFindGoBody, Lower.matchE, Lower.letE, Lower.vE,
       Lower.addE, Lower.litE, Lower.callE, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map,
@@ -7321,8 +7439,7 @@ theorem eval_addr_find_N_bound {α : Type*} (fc : FieldCompatible F) {world : Wo
     radixSearchSteps t q ≤ d := by
   have hfn : ContainerPrimSpec.WorldHasGenericFn world "ContainerPrim::addr_find" "V"
       ["node", "key"] ((ContainerPrimSpec.cpAddrFindBody cpQualLoc).map (Nat.cast : Nat → F)) :=
-    cpWorld_gen w (by
-      repeat (first | exact List.mem_cons_self | apply List.mem_cons_of_mem))
+    cpWorld_gen_at w 20 (by rw [cpGenLen_eq]; omega) rfl
   obtain ⟨_, body⟩ := evalFnN_generic_plain_inv hfn (by rw [Lower.isPlainExpr_map]; rfl) evN
   simp only [ContainerPrimSpec.cpAddrFindBody, Lower.vE, Lower.litE, Lower.callE,
     Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map, cpQualLoc] at body
@@ -7367,8 +7484,7 @@ theorem eval_addr_find_or_default_N_bound {α : Type*} (fc : FieldCompatible F) 
   have hfn : ContainerPrimSpec.WorldHasGenericFn world "ContainerPrim::addr_find_or_default" "V"
       ["node", "key", "default"]
       ((ContainerPrimSpec.cpAddrFindOrDefaultBody cpQualLoc).map (Nat.cast : Nat → F)) :=
-    cpWorld_gen w (by
-      repeat (first | exact List.mem_cons_self | apply List.mem_cons_of_mem))
+    cpWorld_gen_at w 21 (by rw [cpGenLen_eq]; omega) rfl
   obtain ⟨_, body⟩ := evalFnN_generic_plain_inv hfn (by rw [Lower.isPlainExpr_map]; rfl) evN
   simp only [ContainerPrimSpec.cpAddrFindOrDefaultBody, Lower.matchE, Lower.vE,
     Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map, cpQualLoc] at body
@@ -7402,8 +7518,7 @@ private theorem eval_addr_insert_go_N_bound {α : Type*} (fc : FieldCompatible F
     have hfn : ContainerPrimSpec.WorldHasGenericFn world "ContainerPrim::addr_insert_go" "V"
         ["node", "key", "val", "b0", "b1", "depth"]
         ((ContainerPrimSpec.cpAddrInsertGoBody cpQualLoc).map (Nat.cast : Nat → F)) :=
-      cpWorld_gen w (by
-        repeat (first | exact List.mem_cons_self | apply List.mem_cons_of_mem))
+      cpWorld_gen_at w 24 (by rw [cpGenLen_eq]; omega) rfl
     obtain ⟨_, body⟩ := evalFnN_generic_plain_inv hfn (by rw [Lower.isPlainExpr_map]; rfl) evN
     simp only [ContainerPrimSpec.cpAddrInsertGoBody, Lower.matchE, Lower.letE, Lower.vE,
       Lower.addE, Lower.litE, Lower.callE, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map,
@@ -7533,8 +7648,7 @@ theorem eval_addr_insert_N_bound {α : Type*} (fc : FieldCompatible F) {world : 
     radixSearchSteps t k ≤ d := by
   have hfn : ContainerPrimSpec.WorldHasGenericFn world "ContainerPrim::addr_insert" "V"
       ["node", "key", "val"] ((ContainerPrimSpec.cpAddrInsertBody cpQualLoc).map (Nat.cast : Nat → F)) :=
-    cpWorld_gen w (by
-      repeat (first | exact List.mem_cons_self | apply List.mem_cons_of_mem))
+    cpWorld_gen_at w 25 (by rw [cpGenLen_eq]; omega) rfl
   obtain ⟨_, body⟩ := evalFnN_generic_plain_inv hfn (by rw [Lower.isPlainExpr_map]; rfl) evN
   simp only [ContainerPrimSpec.cpAddrInsertBody, Lower.vE, Lower.litE, Lower.callE,
     Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map, cpQualLoc] at body
@@ -7896,7 +8010,7 @@ theorem blake3_hash_words_bigBoundSoundRelative {P : Program} {cert : ShapeCert}
   obtain ⟨_, h1, evCall, evNode⟩ := Backward.evalExprN_let_bind_inv evBody
   obtain ⟨_, _, _, _, evHashExpr, calPack⟩ := evalExprN_call1_inv evCall
   obtain ⟨dHash, _, _, hltHash, evVar, calHash⟩ := evalExprN_call1_inv evHashExpr
-  obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp) evVar
+  obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (v := w0) (by simp) evVar
   have hLen : bytes.length ≤ 64 * (d' + 1) := by
     have h1 := eval_blake3_hash_N_bound lib hstr calHash
     omega
@@ -7951,10 +8065,9 @@ theorem blake3_hash_words_bigBoundSoundRelative {P : Program} {cert : ShapeCert}
     subst hm
     have hat : (h1 ++ [.construct (dataQName dOut) (ctorNameOf idx cOut.key) xs])[h1.length]? =
         some (.construct (dataQName dOut) (ctorNameOf idx cOut.key) xs) := by simp
+    have htvrOut := TVR_firDigestWords_boxed hlay hptr _ (Aiur.Library.Blake3.hashModel bytes) hat
     exact ⟨firDigestWords cOut (Aiur.Library.Blake3.hashModel bytes),
-      ⟨v0, bytes, rfl, hfb, hnat, hLen, rfl⟩,
-      (by simpa [Value.type] using TVR_firDigestWords_boxed hlay hptr _
-        (Aiur.Library.Blake3.hashModel bytes) hat)⟩
+      ⟨v0, bytes, rfl, hfb, hnat, hLen, rfl⟩, by simpa [Value.type] using htvrOut⟩
 
 /-- 10. `BigBoundSoundRelative` for `ixvm.codec.read_tag0` (`IxCodec::read_tag0`, O(1)). -/
 theorem codecPrim_read_tag0_bigBoundSoundRelative {P : Program} {cert : ShapeCert}
@@ -8192,7 +8305,7 @@ theorem codecPrim_read_bytes_slice_bigBoundSoundRelative {P : Program} {cert : S
       | field _ | ptr _ _ | construct _ _ _ => simp [World.matchPattern, matchPatternWith] at hm
   obtain ⟨dSub, vn, sPtr, _, hS1, hltSub, evN', evUnwrap, calSlice⟩ :=
     KernelPrimSpec.evalExprN_call2_inv evCall
-  obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp) evN'
+  obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (v := .field (n : F)) (by simp) evN'
   obtain ⟨_, bs, hfb, hStr⟩ := sIn.eval_unwrap sNm _
     (by simp [beq_false_of_ne hns]) htvrS evUnwrap.toEvalExpr
   have hMinBound : Nat.min n bs.length ≤ 8 * (d' + 1) := by
@@ -8319,7 +8432,7 @@ theorem codecPrim_skip_bytes_n_bigBoundSoundRelative {P : Program} {cert : Shape
   have evPost := evPostN.toEvalExpr
   obtain ⟨dSub, vn, sPtr, _, hS1, hltSub, evN', evUnwrap, calSkip⟩ :=
     KernelPrimSpec.evalExprN_call2_inv evCall
-  obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp) evN'
+  obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (v := .field (n : F)) (by simp) evN'
   obtain ⟨_, bs, hfb, hStr⟩ := sIn.eval_unwrap sNm _
     (by simp [beq_false_of_ne hns]) htvrS evUnwrap.toEvalExpr
   have hMinBound : Nat.min n bs.length ≤ 8 * (d' + 1) := by

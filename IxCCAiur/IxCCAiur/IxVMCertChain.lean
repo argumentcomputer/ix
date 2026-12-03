@@ -1255,8 +1255,8 @@ theorem evalFnN_alias_step {world : World F}
     (ev : EvalFnN world depth aliasName args h r h') :
     ∃ d', d' < depth ∧ EvalFnN world d' targetName args h r h' := by
   have hplain : Lower.isPlainExpr
-      (Aiur.Generic.Expr.call (F := F) targetName (some []) (paramNames.map .var)) = true := by
-    simp only [Lower.isPlainExpr, Bool.and_true]
+      (Aiur.Generic.Expr.call (α := F) targetName (some []) (paramNames.map .var)) = true := by
+    simp only [Lower.isPlainExpr]
     induction paramNames with
     | nil => rfl
     | cons _ _ ih => simp [Lower.isPlainList, Lower.isPlainExpr, ih]
