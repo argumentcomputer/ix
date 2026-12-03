@@ -2982,7 +2982,7 @@ private theorem inferFinal_witnessThmVal (n : Nat) (ctx : FinalEnv .anon) :
   have hsub0 : instantiateListClosedFO (.sort .zero) [] 0 = (.sort .zero : Expr .anon) := rfl
   rw [hsub0, inferFinal_sort]; dsimp only
   rw [whnfFinal_sort]; dsimp only [exprAsSort?, Expr.lamPw]
-  have hpw1 : pwEqFO BinderMeta.leanAlways.pw .always = true := rfl
+  have hpw1 : pwEqFO BinderMeta.leanAlways.pw BinderMeta.leanAlways.pw = true := rfl
   rw [hpw1]; simp only [↓reduceIte]
   rw [inferLamTeleFinal]
   dsimp only [exprAsLam?]
