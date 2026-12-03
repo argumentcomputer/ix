@@ -2082,7 +2082,6 @@ private theorem collectOwnedSetEnvStoreFuel_target {s : Store} {rt : WRoleTable}
                       split at h
                       · exact nomatch h
                       · rename_i st2 hPre2
-                        dsimp only at h
                         have hSt2 : ConstTrieAuthPred s (fun a => a ≠ target) st2.consts ∧
                             ConstTrieDepthLe 6 st2.consts ∧
                             (constTrieLookup st2.consts addr).isSome = true ∧
