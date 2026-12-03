@@ -23,6 +23,7 @@ pub mod compact_codec;
 pub mod envelope;
 pub mod params;
 pub mod plonkish;
+pub mod v7;
 
 use aiur::{
   artifact::Package,

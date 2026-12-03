@@ -73,6 +73,7 @@ impl<C: AiurCurve> VerifyingKey<C> {
       preprocessed_commit: source.preprocessed_commit.clone(),
       preprocessed_indices: source.preprocessed_indices.clone(),
       vk_digest: source.vk_digest,
+      vk_digest_64: source.vk_digest_64,
     };
     let key = Self { system };
     key.validate()?;
@@ -164,6 +165,7 @@ impl<C: AiurCurve> VerifyingKey<C> {
         preprocessed_commit: encoded.preprocessing,
         preprocessed_indices: encoded.indices,
         vk_digest,
+        vk_digest_64: [0u8; 64],
       },
     };
     key.validate()?;

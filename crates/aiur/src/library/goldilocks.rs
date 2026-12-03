@@ -87,3 +87,34 @@ pub fn register<B: FieldBackend<Word = FieldWord>>(
     },
   )
 }
+
+/// Register the `Goldilocks^5 = Fp[X]/(X^5 - 3)` extension-field inverse hint
+/// (`"goldilocks.ext5_inverse"`) used by `Aiur.Library.Field.GoldilocksExt5`.
+pub fn register_ext5<B: FieldBackend>(
+  channels: &mut HintChannels<B::Element>,
+  field: B,
+) -> Result<(), String> {
+  use multi_stark::p3_field::{
+    BasedVectorSpace, Field as _, PrimeCharacteristicRing, PrimeField64,
+  };
+  use multi_stark::types::{ExtVal5, Val};
+  let ext5_ty = Type::Tuple { items: vec![Type::Field; 5] };
+  channels.insert_fixed::<5, 5>(
+    "goldilocks.ext5_inverse",
+    ext5_ty.clone(),
+    ext5_ty,
+    move |input| {
+      let mut coeffs = [Val::ZERO; 5];
+      for (slot, &val) in coeffs.iter_mut().zip(&input) {
+        *slot = Val::new(operand(field, val)?);
+      }
+      let elem = ExtVal5::from_basis_coefficients_slice(&coeffs)
+        .ok_or_else(|| "invalid ExtVal5 basis".to_string())?;
+      let inv = elem.try_inverse().unwrap_or(ExtVal5::ZERO);
+      let inv_coeffs: &[Val] = inv.as_basis_coefficients_slice();
+      Ok(std::array::from_fn(|i| {
+        field.from_u64(inv_coeffs[i].as_canonical_u64())
+      }))
+    },
+  )
+}
