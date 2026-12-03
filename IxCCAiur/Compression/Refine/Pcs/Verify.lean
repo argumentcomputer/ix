@@ -1,5 +1,5 @@
 import IxCCAiur.Compression.Refine.Pcs.OpenTensor
-import IxCCAiur.Compression.Refine.Pcs.VerifyMirror
+import IxCCAiur.Compression.Refine.Pcs.EntryLeaves
 import Ix.Cert.MultiStarkSource.Obs.Pcs2
 
 /-! # The PCS entry `Pcs::pcs_fri_verify` against the mirror (`Refine.Pcs.Verify`)
@@ -10,7 +10,11 @@ deployed parameters (`log_final_poly_len = 0`, `max_log_arity = 1`) and on the r
 pins at `z₀` appended (`pinStage1`, `pinPrep`), given the callees' refinements (`PcsLeaves`),
 the bounds of the data (`PcsWf`) and the challenger side condition (`PcsSamplesOk`). The
 derivation also fixes `pinning ∈ {0, 1}` and, under pinning, that the pins fit the rounds
-(`PinsFit`). -/
+(`PinsFit`).
+
+The callees' refinements are `PcsEntryLeaves`; the commit phase's Merkle checks and the MMCS
+verifier are applied directly (`verify_commit_multi_ok`, `mmcs_verify_multi_pcs`), with the
+leaf hash's size condition on the input openings' rows (`PcsRowsNative`) as a hypothesis. -/
 
 set_option autoImplicit false
 
@@ -287,8 +291,8 @@ represented arguments, with the log blowup below `2^32` and the proof-of-work bi
 fixes `pinning ∈ {0, 1}`, under pinning makes the pins fit the rounds, and when it returns `1`
 the mirror's entry accepts the rounds with the pins appended at the deployed parameters
 (`logFinalPolyLen = 0`, `maxLogArity = 1`), given the callees' refinements `L`, the data's bounds
-`wf` and the challenger side condition `hsamp`. -/
-theorem pcs_fri_verify_refines (L : PcsLeaves)
+`wf`, the leaf hash's size condition `hnat` and the challenger side condition `hsamp`. -/
+theorem pcs_fri_verify_refines (L : PcsEntryLeaves)
     {postZetaInput : ByteList} {stage1 stage2 qOpened : OpenedRound} {prepOpt : PreprocessedOpt}
     {opening : FriProof} {s1c s2c qc prepCommit : DigestBytesList} {prepIndices : OptIdxList}
     {logDegrees : NatList} {zeta z0 : ExtGl}
@@ -308,6 +312,7 @@ theorem pcs_fri_verify_refines (L : PcsLeaves)
     (hpin : Canon pinning)
     (wf : PcsWf (pinStage1 pinning stage1 mainPins) stage2 qOpened
       (pinPrep pinning prepOpt fixedPins) opening logDegrees)
+    (hnat : PcsRowsNative opening)
     (hsamp : PcsSamplesOk postZetaInput (pinStage1 pinning stage1 mainPins) stage2 qOpened
       (pinPrep pinning prepOpt fixedPins) opening logDegrees logBlowup prepIndices pinning
       commitPowBits)
@@ -580,20 +585,60 @@ theorem pcs_fri_verify_refines (L : PcsLeaves)
   obtain ⟨hr1R, hp1R⟩ := batchOpening_mk hbo1
   obtain ⟨hr2R, hp2R⟩ := batchOpening_mk hbo2
   obtain ⟨hr3R, hp3R⟩ := batchOpening_mk hbo3
+  -- the MMCS side conditions of the input openings
+  have hg32 : opening.commitPhaseCommits.toL.length + logBlowup ≤ 32 := by omega
+  have hioWf : ∀ bo ∈ opening.inputOpenings.toL, ProofDes.BatchOpeningWf ProofDes.countBound bo :=
+    fun bo hbo => wfIO.2 bo (by rw [openingsL_eq]; exact hbo)
+  have hshape := sampleQueryIndices_shape numQueries
+    (pcsCheckWitness (obsOnes (byteListAppend
+      (pcsBetas (sampleExtN (sampleExtN ⟨byteListAppend postZetaInput
+        (pcsObs (pinStage1 pinning stage1 mainPins) stage2 qOpened
+          (pinPrep pinning prepOpt fixedPins)), .nil⟩
+        (tensorNumChallenges (pcsMaxW (pinStage1 pinning stage1 mainPins) stage2 qOpened
+          (pinPrep pinning prepOpt fixedPins)))).state
+        (tensorNumChallenges (pcsMaxOpen logDegrees logBlowup
+          (pinPrep pinning prepOpt fixedPins) prepIndices pinning))).state.input
+        opening.commitPhaseCommits opening.commitPowWitnesses commitPowBits).state.input
+      (extRowOnto opening.finalPoly .nil)) opening.commitPhaseCommits)
+      opening.queryPowWitness queryPowBits).state
+    (opening.commitPhaseCommits.toL.length + logBlowup)
+  have hidxLen := sampleQueryIndices_len numQueries
+    (pcsCheckWitness (obsOnes (byteListAppend
+      (pcsBetas (sampleExtN (sampleExtN ⟨byteListAppend postZetaInput
+        (pcsObs (pinStage1 pinning stage1 mainPins) stage2 qOpened
+          (pinPrep pinning prepOpt fixedPins)), .nil⟩
+        (tensorNumChallenges (pcsMaxW (pinStage1 pinning stage1 mainPins) stage2 qOpened
+          (pinPrep pinning prepOpt fixedPins)))).state
+        (tensorNumChallenges (pcsMaxOpen logDegrees logBlowup
+          (pinPrep pinning prepOpt fixedPins) prepIndices pinning))).state.input
+        opening.commitPhaseCommits opening.commitPowWitnesses commitPowBits).state.input
+      (extRowOnto opening.finalPoly .nil)) opening.commitPhaseCommits)
+      opening.queryPowWitness queryPowBits).state
+    (opening.commitPhaseCommits.toL.length + logBlowup)
+  have hmem1 : bo1 ∈ opening.inputOpenings.toL := by rw [hioE]; simp [BatchMultiOpeningList.toL]
+  have hmem2 : bo2 ∈ opening.inputOpenings.toL := by rw [hioE]; simp [BatchMultiOpeningList.toL]
+  have hmem3 : bo3 ∈ opening.inputOpenings.toL := by rw [hioE]; simp [BatchMultiOpeningList.toL]
   -- the Merkle openings
   obtain ⟨x38, hallR⟩ := heights_all_obs logBlowup hlb logDegrees (repU8List_mono e37 hldR) evHA
-  obtain ⟨x39, hmm1⟩ := L.mmcsVerifyMulti (repMerkleCap_mono (e37.trans x38) hs1c)
+  obtain ⟨x39, hmm1⟩ := mmcs_verify_multi_pcs (repMerkleCap_mono (e37.trans x38) hs1c)
     (repU64List3_mono x38 hr1R) hallR (repBitListList_mono x38 hidxR) (repMerkleCap_mono x38 hp1R)
-    hgC evM1 (bnd (sub% hcl))
-  obtain ⟨x40, hmm2⟩ := L.mmcsVerifyMulti (repMerkleCap_mono ((e37.trans x38).trans x39) hs2c)
+    hgC (leavesOk_of hg32 hshape (hnat bo1 hmem1))
+    ⟨(batchOpening_lens (hioWf bo1 hmem1)).1, by rw [hidxLen]; exact hnq,
+      (batchOpening_lens (hioWf bo1 hmem1)).2⟩ evM1
+  obtain ⟨x40, hmm2⟩ := mmcs_verify_multi_pcs (repMerkleCap_mono ((e37.trans x38).trans x39) hs2c)
     (repU64List3_mono (x38.trans x39) hr2R) (repNatList_mono x39 hallR)
     (repBitListList_mono (x38.trans x39) hidxR) (repMerkleCap_mono (x38.trans x39) hp2R)
-    hgC evM2 (bnd (sub% hcl))
-  obtain ⟨x41, hmm3⟩ := L.mmcsVerifyMulti
+    hgC (leavesOk_of hg32 hshape (hnat bo2 hmem2))
+    ⟨(batchOpening_lens (hioWf bo2 hmem2)).1, by rw [hidxLen]; exact hnq,
+      (batchOpening_lens (hioWf bo2 hmem2)).2⟩ evM2
+  obtain ⟨x41, hmm3⟩ := mmcs_verify_multi_pcs
     (repMerkleCap_mono (((e37.trans x38).trans x39).trans x40) hqc)
     (repU64List3_mono ((x38.trans x39).trans x40) hr3R) (repNatList_mono (x39.trans x40) hallR)
     (repBitListList_mono ((x38.trans x39).trans x40) hidxR)
-    (repMerkleCap_mono ((x38.trans x39).trans x40) hp3R) hgC evM3 (bnd (sub% hcl))
+    (repMerkleCap_mono ((x38.trans x39).trans x40) hp3R) hgC
+    (leavesOk_of hg32 hshape (hnat bo3 hmem3))
+    ⟨(batchOpening_lens (hioWf bo3 hmem3)).1, by rw [hidxLen]; exact hnq,
+      (batchOpening_lens (hioWf bo3 hmem3)).2⟩ evM3
   have e41 : Heap.Extends h m41 := (((e37.trans x38).trans x39).trans x40).trans x41
   have x3741 : Heap.Extends m37 m41 := ((x38.trans x39).trans x40).trans x41
   have hfitAll := heightsFit_one logDegrees logBlowup _ hfit1
@@ -650,9 +695,15 @@ theorem pcs_fri_verify_refines (L : PcsLeaves)
         rw [hsubN] at evdrop
         obtain ⟨xc, hdropR⟩ := L.dropIndexBits (repBitListList_mono (x3741.trans xa) hidxR)
           (by unfold Canon p at hgC ⊢; omega) evdrop (bnd (fun c hc => by rw [hcl]; simp [hcs3, hc]))
-        obtain ⟨xd, hmmP⟩ := L.mmcsVerifyMulti (repMerkleCap_mono ((e41.trans xa).trans xc) hpc)
+        have hmemP : boP ∈ opening.inputOpenings.toL := by
+          rw [hioE]; simp [BatchMultiOpeningList.toL]
+        obtain ⟨xd, hmmP⟩ := mmcs_verify_multi_pcs (repMerkleCap_mono ((e41.trans xa).trans xc) hpc)
           (repU64List3_mono (xa.trans xc) hrPR) (repNatList_mono xc hphR) hdropR
-          (repMerkleCap_mono (xa.trans xc) hpPR) hmC evmm (bnd (fun c hc => by rw [hcl]; simp [hcs3, hc]))
+          (repMerkleCap_mono (xa.trans xc) hpPR) hmC
+          (leavesOk_of hg32 (dropIndexBits_shape _ _ _ hshape) (hnat boP hmemP))
+          ⟨(batchOpening_lens (hioWf boP hmemP)).1,
+            by rw [dropIndexBits_len, hidxLen]; exact hnq,
+            (batchOpening_lens (hioWf boP hmemP)).2⟩ evmm
         rw [hP] at hmmP
         exact ⟨_, repU64List3_mono ((xa.trans xc).trans xd) hrPR, (xa.trans xc).trans xd,
           ⟨boP, rfl, rfl, hmmP hmm⟩⟩
@@ -695,12 +746,22 @@ theorem pcs_fri_verify_refines (L : PcsLeaves)
     (repOptIdxList_mono (e42.trans y42) hpi) (repU8List_mono (e42.trans y42) hldR) hzeta hlb hgC
     (repExtList_mono (y29.trans y42) hbetR) hfe hpin01 hz0
     (onesList_one _) (by rw [onesList_len, hbLen, hnR])
-    (by rw [sibs_len, hbLen, hnR]) evQL (bnd (sub% hcl))
+    (by rw [sibs_len, hbLen, hnR]) hg32 (by rw [hbLen, merkleCapListLen_toL]; omega)
+    evQL (bnd (sub% hcl))
   -- the commit phase openings
-  obtain ⟨hvc, hAr⟩ := L.verifyCommitMulti (repCommitStepList_mono (((e42.trans x43).trans x44).trans
-      (x45.trans x46)) hcpoR) (repMerkleCapList_mono (((e42.trans x43).trans x44).trans
-      (x45.trans x46)) hcpcR) hfriR
-    (repBitListList_mono ((x3741.trans (x42.trans y42)).trans x46) hidxR) hgC evVC
+  have hstWf : ∀ st ∈ opening.commitPhaseOpenings.toL,
+      ProofDes.CommitStepWf ProofDes.countBound st :=
+    fun st hst => wfSt.2 st (by rw [stepsL_eq]; exact hst)
+  obtain ⟨hvc, hAr⟩ := verify_commit_multi_ok _ (repCommitStepList_mono
+      (((e42.trans x43).trans x44).trans (x45.trans x46)) hcpoR)
+    (repMerkleCapList_mono (((e42.trans x43).trans x44).trans (x45.trans x46)) hcpcR) hfriR
+    (repBitListList_mono ((x3741.trans (x42.trans y42)).trans x46) hidxR) hgC hcpoEq.symm
+    (by omega) (fun st hst => (commitStep_lens (hstWf st hst)).1)
+    (by rw [hidxLen]; exact hnq) (indicesShape_mono hg32 hshape)
+    (queryLoop_rows _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _).1
+    (lt_of_le_of_lt (queryLoop_rows _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _).2
+      (by rw [hidxLen]; exact hnq))
+    (fun st hst => (commitStep_lens (hstWf st hst)).2) evVC
     (bnd (sub% hcl)) hr1
   -- the mirror accepts
   have hOO : ∀ X, obsLogArities X opening.commitPhaseOpenings = obsOnes X opening.commitPhaseCommits :=
