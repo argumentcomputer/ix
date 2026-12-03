@@ -172,12 +172,17 @@ private theorem take_append_self {α : Type} :
   | [], _ => rfl
   | x :: xs, ys => congrArg (x :: ·) (take_append_self xs ys)
 
+private theorem eval_var_val {p : Src.Program} {k : Nat} {ls : Src.Levels} {ρ : Src.Env}
+    (i : Nat) {v : Src.Value} (h : ρ[i]? = some (.val v)) :
+    Src.eval p k ls ρ (.var i) = .ok v := by
+  rw [Src.eval_var_of p k ls ρ h, Src.force_val]
+
 private theorem eval_app_irr {p : Src.Program} {k : Nat} {ls : Src.Levels} {ρ : Src.Env}
-    {f a : Src.Term} {m : Src.Mode} {r : Src.Rel} {fv res : Src.Value}
+    {f : Src.Term} (a : Src.Term) {r : Src.Rel} {fv res : Src.Value}
     (hf : Src.eval p k ls ρ f = .ok fv)
     (hr : r.irrAt ls = true)
     (ha : Src.apply p k fv (.val (.irr (some a) ρ ls)) = .ok res) :
-    Src.eval p k ls ρ (.app f a m r) = .ok res := by
+    Src.eval p k ls ρ (.app f a .strict r) = .ok res := by
   rw [Src.eval_app, hf, Sem.Result.bind_ok]
   simp only [hr, ↓reduceIte]
   exact ha
@@ -192,6 +197,16 @@ private theorem eval_app_strict {p : Src.Program} {k : Nat} {ls : Src.Levels} {�
   rw [Src.eval_app, hf, Sem.Result.bind_ok]
   simp only [hr, Bool.false_eq_true, ↓reduceIte]
   rw [ha, Sem.Result.bind_ok]
+  exact happ
+
+private theorem eval_app_byName {p : Src.Program} {k : Nat} {ls : Src.Levels} {ρ : Src.Env}
+    {f a : Src.Term} {r : Src.Rel} {fv res : Src.Value}
+    (hf : Src.eval p k ls ρ f = .ok fv)
+    (hr : r.irrAt ls = false)
+    (happ : Src.apply p k fv (.name a ρ ls) = .ok res) :
+    Src.eval p k ls ρ (.app f a .byName r) = .ok res := by
+  rw [Src.eval_app, hf, Sem.Result.bind_ok]
+  simp only [hr, Bool.false_eq_true, ↓reduceIte]
   exact happ
 
 private theorem apply_clo_step {p : Src.Program} {k : Nat}
@@ -210,7 +225,9 @@ private theorem evalConst_defn_step {p : Src.Program} {k : Nat} {ls : Src.Levels
     (hdecl : p.decl? c = some (.defn .defn .safe lv ty body))
     (he : Src.eval p k ls [] body = .ok res) :
     Src.evalConst p (k + 1) ls c = .ok res := by
-  rw [Src.evalConst_eq, hres, hdecl]
+  rw [Src.evalConst_eq, hres]
+  dsimp only
+  rw [hdecl]
   exact he
 
 private theorem evalConst_ctor_pap {p : Src.Program} {k : Nat} {ls : Src.Levels} {c : Src.CId}
@@ -219,7 +236,11 @@ private theorem evalConst_ctor_pap {p : Src.Program} {k : Nat} {ls : Src.Levels}
     (hdecl : p.decl? c = some (.ctor safe lv ind cidx np nf ty))
     (hpos : np + nf ≠ 0) :
     Src.evalConst p k ls c = .ok (.pap (.ctor c) ls []) := by
-  rw [Src.evalConst_eq, hres, hdecl, Src.headValue_eq]
+  rw [Src.evalConst_eq, hres]
+  dsimp only
+  rw [hdecl]
+  dsimp only
+  rw [Src.headValue_eq]
   have har : p.headArity (.ctor c) = np + nf := by
     simp only [Src.Program.headArity, hdecl]
   rw [har]
@@ -248,7 +269,9 @@ private theorem fire_ctor_val1 {p : Src.Program} {k : Nat} {c : Src.CId}
     (hdecl : p.decl? c = some (.ctor safe lv ind cidx ps.length 1 ty))
     (hz : some c ≠ p.known.natZero) (hs : some c ≠ p.known.natSucc) :
     Src.fire p k (.ctor c) ls (ps ++ [.val v]) = .ok (.con c ls ps [v]) := by
-  rw [Src.fire_ctor, hdecl, drop_append_self, take_append_self,
+  rw [Src.fire_ctor, hdecl]
+  dsimp only
+  rw [drop_append_self, take_append_self,
     Src.forceAll_cons, Src.force_val, Sem.Result.bind_ok,
     Src.forceAll_nil, Sem.Result.bind_ok, Sem.Result.bind_ok]
   simp only [Src.ctorResult, beq_iff_eq, hz, hs, ↓reduceIte]
@@ -337,7 +360,7 @@ private def checkRoot46 (p : Src.Program) : Bool :=
   isRoot46Decl (p.decl? 46)
 
 private def checkBase53 (p : Src.Program) : Bool :=
-  isOkLit 0 (call53 p 30 0) && isOkLit 1 (call53 p 30 1)
+  isOkLit 0 (call53 p 40 0) && isOkLit 1 (call53 p 40 1)
 
 private def isC31Decl : Option Src.Decl → Bool
   | some (.defn .defn .safe _ _ (.lam b1 _ (.lam b2 _ (.lam b3 _ (.proj 42 0 (.var 0)))))) =>
@@ -433,17 +456,6 @@ private def checkC8_36 (p : Src.Program) : Bool :=
   isPrimAddRes (p.table.resolveOf 36) &&
   isC8Decl (p.decl? 8)
 
-private def isC20Decl : Option Src.Decl → Bool
-  | some (.defn .defn .safe _ _ (.const 34 [.succ .zero])) => true
-  | _ => false
-
-private def checkC20_34 (p : Src.Program) : Bool :=
-  (p.table.resolveOf 20).isNone &&
-  (p.table.resolveOf 34).isNone &&
-  isC20Decl (p.decl? 20) &&
-  isCtorArity 0 0 (p.decl? 34) &&
-  (some 34 != p.known.natZero) && (some 34 != p.known.natSucc)
-
 private def isCase37Res : Option Src.Resolve → Bool
   | some (.case 37) => true
   | _ => false
@@ -467,19 +479,19 @@ private def isMatch57Decl : Option Src.Decl → Bool
       (.lam b1 _ (.lam b2 _ (.lam b3 _ (.lam b4 _ (.lam b5 _
         (.app (.app (.app (.app (.const 16 [.var 0]) _ .strict rm1)
           (.var 3) .strict rn1)
-          (.app (.var 2) (.const 20 []) .strict ru1) .strict rh0)
+          _ .byName rh0)
           (.lam bs1 _
             (.app (.app (.app (.app (.const 16 [.var 0]) _ .strict rm2)
               (.var 0) .strict rn2)
-              (.app (.var 2) (.const 20 []) .strict ru2) .strict rh1)
-              (.lam bs2 _ (.app (.var 2) (.var 0) .strict rh2arg)) .strict rh2))
-          .strict rs1))))))) =>
+              _ .byName rh1)
+              (.lam bs2 _ (.app (.var 2) (.var 0) .strict rh2arg)) .byName rh2))
+          .byName rs1))))))) =>
     b1.propWhen.allowsBeta [1] && b2.propWhen.allowsBeta [1] &&
     b3.propWhen.allowsBeta [1] && b4.propWhen.allowsBeta [1] &&
     b5.propWhen.allowsBeta [1] && bs1.propWhen.allowsBeta [1] &&
     bs2.propWhen.allowsBeta [1] &&
-    rm1.irrAt [1] && !rn1.irrAt [1] && !ru1.irrAt [1] && !rh0.irrAt [1] && !rs1.irrAt [1] &&
-    rm2.irrAt [1] && !rn2.irrAt [1] && !ru2.irrAt [1] && !rh1.irrAt [1] && !rh2.irrAt [1] &&
+    rm1.irrAt [1] && !rn1.irrAt [1] && !rh0.irrAt [1] && !rs1.irrAt [1] &&
+    rm2.irrAt [1] && !rn2.irrAt [1] && !rh1.irrAt [1] && !rh2.irrAt [1] &&
     !rh2arg.irrAt [1]
   | _ => false
 
@@ -491,17 +503,16 @@ private def isEqn53Res : Option Src.Resolve → Bool
       (.lam b53 _
         (.app (.app (.app (.app (.app (.const 57 [.succ .zero]) _ .strict rm)
           (.var 0) .strict rn)
-          (.lam b0 _ e0) .strict re0)
-          (.lam b1 _ e1) .strict re1)
+          (.lam _ _ _) .strict re0)
+          (.lam _ _ _) .strict re1)
           (.lam b2 _
             (.app (.app tAdd1 (.app (.const 53 []) (.var 0) .strict rRec1) .strict rA1)
               (.app (.const 53 [])
                 (.app (.app tAdd2 (.var 0) .strict rA3) tOne .strict rA4) .strict rRec2)
               .strict rA2)) .strict re2))) =>
-    b53.propWhen.allowsBeta [] && b0.propWhen.allowsBeta [] &&
-    b1.propWhen.allowsBeta [] && b2.propWhen.allowsBeta [] &&
+    b53.propWhen.allowsBeta [] && b2.propWhen.allowsBeta [] &&
     rm.irrAt [] && !rn.irrAt [] && !re0.irrAt [] && !re1.irrAt [] && !re2.irrAt [] &&
-    isOfNatTerm 0 e0 && isOfNatTerm 1 e1 && isOfNatTerm 1 tOne &&
+    isOfNatTerm 1 tOne &&
     isHAddTerm tAdd1 && isHAddTerm tAdd2 &&
     !rRec1.irrAt [] && !rA1.irrAt [] && !rA3.irrAt [] && !rA4.irrAt [] &&
     !rRec2.irrAt [] && !rA2.irrAt []
@@ -514,7 +525,7 @@ private def checkFibSrc (p : Src.Program) : Bool :=
   checkRoot46 p && checkBase53 p &&
   checkC31 p && checkC64 p && checkC42_43 p &&
   checkC52 p && checkC9_10 p && checkC29 p && checkC30 p && checkC50_51 p && checkC8_36 p &&
-  checkC20_34 p && checkCases16 p && checkMatch57 p && checkEqn53 p
+  checkCases16 p && checkMatch57 p && checkEqn53 p
 
 private def checkFibFront : Except Recheck.Err Recheck.FrontFir → Bool
   | .ok f => checkFibSrc f.src
@@ -686,13 +697,6 @@ private theorem isPrimAddRes_spec {r : Option Src.Resolve} (h : isPrimAddRes r =
   · rfl
   · cases h
 
-private theorem isC20Decl_spec {od : Option Src.Decl} (h : isC20Decl od = true) :
-    ∃ lv ty, od = some (.defn .defn .safe lv ty (.const 34 [.succ .zero])) := by
-  unfold isC20Decl at h
-  split at h
-  · exact ⟨_, _, rfl⟩
-  · cases h
-
 private theorem isCase37Res_spec {r : Option Src.Resolve} (h : isCase37Res r = true) :
     r = some (.case 37) := by
   unfold isCase37Res at h
@@ -716,35 +720,32 @@ private theorem isOrdinaryKind_spec {rk : Option Src.RecKind} (h : isOrdinaryKin
 
 private theorem isMatch57Decl_spec {od : Option Src.Decl} (h : isMatch57Decl od = true) :
     ∃ lv ty b1 d1 b2 d2 b3 d3 b4 d4 b5 d5
-      em1 rm1 rn1 ru1 rh0 bs1 ds1 em2 rm2 rn2 ru2 rh1 bs2 ds2 rh2arg rh2 rs1,
+      em1 rm1 rn1 em0 rh0 bs1 ds1 em2 rm2 rn2 em1' rh1 bs2 ds2 rh2arg rh2 rs1,
       od = some (.defn .defn .safe lv ty
         (.lam b1 d1 (.lam b2 d2 (.lam b3 d3 (.lam b4 d4 (.lam b5 d5
           (.app (.app (.app (.app (.const 16 [.var 0]) em1 .strict rm1)
             (.var 3) .strict rn1)
-            (.app (.var 2) (.const 20 []) .strict ru1) .strict rh0)
+            em0 .byName rh0)
             (.lam bs1 ds1
               (.app (.app (.app (.app (.const 16 [.var 0]) em2 .strict rm2)
                 (.var 0) .strict rn2)
-                (.app (.var 2) (.const 20 []) .strict ru2) .strict rh1)
-                (.lam bs2 ds2 (.app (.var 2) (.var 0) .strict rh2arg)) .strict rh2))
-            .strict rs1))))))) ∧
+                em1' .byName rh1)
+                (.lam bs2 ds2 (.app (.var 2) (.var 0) .strict rh2arg)) .byName rh2))
+            .byName rs1))))))) ∧
       b1.propWhen.allowsBeta [1] = true ∧ b2.propWhen.allowsBeta [1] = true ∧
       b3.propWhen.allowsBeta [1] = true ∧ b4.propWhen.allowsBeta [1] = true ∧
       b5.propWhen.allowsBeta [1] = true ∧ bs1.propWhen.allowsBeta [1] = true ∧
       bs2.propWhen.allowsBeta [1] = true ∧
-      rm1.irrAt [1] = true ∧ rn1.irrAt [1] = false ∧ ru1.irrAt [1] = false ∧
-      rh0.irrAt [1] = false ∧ rs1.irrAt [1] = false ∧
-      rm2.irrAt [1] = true ∧ rn2.irrAt [1] = false ∧ ru2.irrAt [1] = false ∧
+      rm1.irrAt [1] = true ∧ rn1.irrAt [1] = false ∧ rh0.irrAt [1] = false ∧
+      rs1.irrAt [1] = false ∧ rm2.irrAt [1] = true ∧ rn2.irrAt [1] = false ∧
       rh1.irrAt [1] = false ∧ rh2.irrAt [1] = false ∧ rh2arg.irrAt [1] = false := by
   unfold isMatch57Decl at h
   split at h
   · simp only [Bool.and_eq_true, and_assoc, Bool.not_eq_true'] at h
-    obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12,
-      h13, h14, h15, h16', h17, h18⟩ := h
+    obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16'⟩ := h
     exact ⟨_, _, _, _, _, _, _, _, _, _, _, _,
       _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
-      rfl, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12,
-      h13, h14, h15, h16', h17, h18⟩
+      rfl, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16'⟩
   · cases h
 
 private theorem isEqn53Res_spec {r : Option Src.Resolve} (h : isEqn53Res r = true) :
@@ -761,30 +762,26 @@ private theorem isEqn53Res_spec {r : Option Src.Resolve} (h : isEqn53Res r = tru
                 (.app (.const 53 [])
                   (.app (.app tAdd2 (.var 0) .strict rA3) tOne .strict rA4) .strict rRec2)
                 .strict rA2)) .strict re2))) ∧
-      b53.propWhen.allowsBeta [] = true ∧ b0.propWhen.allowsBeta [] = true ∧
-      b1.propWhen.allowsBeta [] = true ∧ b2.propWhen.allowsBeta [] = true ∧
+      b53.propWhen.allowsBeta [] = true ∧ b2.propWhen.allowsBeta [] = true ∧
       rm.irrAt [] = true ∧ rn.irrAt [] = false ∧
       re0.irrAt [] = false ∧ re1.irrAt [] = false ∧ re2.irrAt [] = false ∧
-      isOfNatTerm 0 e0 = true ∧ isOfNatTerm 1 e1 = true ∧ isOfNatTerm 1 tOne = true ∧
-      isHAddTerm tAdd1 = true ∧ isHAddTerm tAdd2 = true ∧
+      isOfNatTerm 1 tOne = true ∧ isHAddTerm tAdd1 = true ∧ isHAddTerm tAdd2 = true ∧
       rRec1.irrAt [] = false ∧ rA1.irrAt [] = false ∧ rA3.irrAt [] = false ∧
       rA4.irrAt [] = false ∧ rRec2.irrAt [] = false ∧ rA2.irrAt [] = false := by
   unfold isEqn53Res at h
   split at h
   · simp only [Bool.and_eq_true, and_assoc, Bool.not_eq_true'] at h
-    obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8', h9', h10, h11, h12,
-      h13, h14, h15, h16', h17, h18, h19, h20'⟩ := h
+    obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8', h9', h10, h11, h12, h13, h14, h15, h16'⟩ := h
     exact ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _,
       _, _, _, _, _, _, _, _, _, _, _, _,
-      rfl, h1, h2, h3, h4, h5, h6, h7, h8', h9', h10, h11, h12,
-      h13, h14, h15, h16', h17, h18, h19, h20'⟩
+      rfl, h1, h2, h3, h4, h5, h6, h7, h8', h9', h10, h11, h12, h13, h14, h15, h16'⟩
   · cases h
 
 private theorem eval_ofNat {p : Src.Program}
     (h31 : checkC31 p = true) (h64 : checkC64 p = true) (h42 : checkC42_43 p = true)
     {k v : Nat} {ρ : Src.Env} {t : Src.Term} (ht : isOfNatTerm v t = true) :
     Src.eval p (k + 1) [] ρ t = .ok (.lit v) := by
-  obtain ⟨_, ra, rb, rc, rd, rfl, hra, hrb, hrc, hrd⟩ := isOfNatTerm_spec ht
+  obtain ⟨eTy, ra, rb, rc, rd, rfl, hra, hrb, hrc, hrd⟩ := isOfNatTerm_spec ht
   simp only [checkC31, Bool.and_eq_true, Option.isNone_iff_eq_none] at h31
   obtain ⟨hres31, hd31⟩ := h31
   obtain ⟨_, _, b1, d1, b2, d2, b3, d3, hdecl31, hb1, hb2, hb3⟩ := isC31Decl_spec hd31
@@ -801,8 +798,9 @@ private theorem eval_ofNat {p : Src.Program}
       .ok (.clo b1 d1 (.lam b2 d2 (.lam b3 d3 (.proj 42 0 (.var 0)))) [] [0]) := by
     rw [Src.eval_const]
     exact evalConst_defn_step hres31 hdecl31 (Src.eval_lam ..)
-  have hf1 := eval_app_irr hf0 hra (apply_clo_step hb1 (Src.eval_lam ..))
-  have hf2 := eval_app_strict hf1 hrb (Src.eval_natLit ..) (apply_clo_step hb2 (Src.eval_lam ..))
+  have hf1 := eval_app_irr eTy hf0 hra (apply_clo_step hb1 (Src.eval_lam ..))
+  have hf2 := eval_app_strict hf1 hrb (Src.eval_natLit p (k + 1) [] ρ v)
+    (apply_clo_step hb2 (Src.eval_lam ..))
   have h64fn : Src.eval p (k + 1) [] ρ (.const 64 []) =
       .ok (.clo b64 d64 (.app (.app (.app (.const 43 [.zero]) eTy64 .strict r64a)
         (.var 0) .strict r64b) (.var 0) .strict r64c) [] []) := by
@@ -816,15 +814,13 @@ private theorem eval_ofNat {p : Src.Program}
         .ok (.pap (.ctor 43) [0] []) := by
       rw [Src.eval_const]
       exact evalConst_ctor_pap hres43 hdecl43 (by decide)
-    have hc1 := eval_app_irr hc43 hr64a (apply_pap_push (by rw [har43]; decide))
-    have hc2 := eval_app_strict hc1 hr64b
-      (by rw [Src.eval_var_of rfl, Src.force_val]) (apply_pap_push (by rw [har43]; decide))
-    exact eval_app_strict hc2 hr64c
-      (by rw [Src.eval_var_of rfl, Src.force_val])
+    have hc1 := eval_app_irr eTy64 hc43 hr64a (apply_pap_push (by rw [har43]; decide))
+    have hc2 := eval_app_strict hc1 hr64b (eval_var_val 0 rfl) (apply_pap_push (by rw [har43]; decide))
+    exact eval_app_strict hc2 hr64c (eval_var_val 0 rfl)
       (apply_pap_fire (by rw [har43]; decide)
         (fire_ctor_val1 (ps := [s0, .val (.lit v)]) hdecl43 hz43 hs43))
   refine eval_app_strict hf2 hrd h64v (apply_clo_step hb3 ?_)
-  rw [Src.eval_proj, Src.eval_var_of rfl, Src.force_val, Sem.Result.bind_ok]
+  rw [Src.eval_proj, eval_var_val 0 rfl, Sem.Result.bind_ok]
   exact projectField_step hdecl42
 
 private theorem eval_hAdd {p : Src.Program}
@@ -875,9 +871,11 @@ private theorem eval_hAdd {p : Src.Program}
         .ok (.pap (.ctor 51) [0] []) := by
       rw [Src.eval_const]
       exact evalConst_ctor_pap hres51 hdecl51 (by decide)
-    have hc51_1 := eval_app_irr hc51 hr8a (apply_pap_push (by rw [har51]; decide))
+    have hc51_1 := eval_app_irr e8a hc51 hr8a (apply_pap_push (by rw [har51]; decide))
     have hc36 : Src.eval p (k + 1) [] [] (.const 36 []) = .ok (.pap (.prim .add) [] []) := by
-      rw [Src.eval_const, Src.evalConst_eq, hres36, Src.headValue_eq]
+      rw [Src.eval_const, Src.evalConst_eq, hres36]
+      dsimp only
+      rw [Src.headValue_eq]
       rfl
     exact eval_app_strict hc51_1 hr8b hc36
       (apply_pap_fire (by rw [har51]; decide)
@@ -892,7 +890,7 @@ private theorem eval_hAdd {p : Src.Program}
           .strict rh)) [] [0]) := by
     rw [Src.eval_const]
     exact evalConst_defn_step hres29 hdecl29 (Src.eval_lam ..)
-  have h29_1 := eval_app_irr h29fn hr29a (apply_clo_step hb29a (Src.eval_lam ..))
+  have h29_1 := eval_app_irr e29a h29fn hr29a (apply_clo_step hb29a (Src.eval_lam ..))
   let s29a : Src.Slot := .val (.irr (some e29a) ρ [])
   let ρ29 : Src.Env := [.val v8, s29a]
   let s10a : Src.Slot := .val (.irr (some e10a) ρ29 [0])
@@ -910,9 +908,9 @@ private theorem eval_hAdd {p : Src.Program}
         .ok (.pap (.ctor 10) [0, 0, 0] []) := by
       rw [Src.eval_const]
       exact evalConst_ctor_pap hres10 hdecl10 (by decide)
-    have hc10_1 := eval_app_irr hc10 hra (apply_pap_push (by rw [har10]; decide))
-    have hc10_2 := eval_app_irr hc10_1 hrb (apply_pap_push (by rw [har10]; decide))
-    have hc10_3 := eval_app_irr hc10_2 hrc (apply_pap_push (by rw [har10]; decide))
+    have hc10_1 := eval_app_irr e10a hc10 hra (apply_pap_push (by rw [har10]; decide))
+    have hc10_2 := eval_app_irr e10b hc10_1 hrb (apply_pap_push (by rw [har10]; decide))
+    have hc10_3 := eval_app_irr e10c hc10_2 hrc (apply_pap_push (by rw [har10]; decide))
     exact eval_app_strict hc10_3 hrh (Src.eval_lam ..)
       (apply_pap_fire (by rw [har10]; decide)
         (fire_ctor_val1 (ps := [s10a, s10b, s10c]) hdecl10 hz10 hs10))
@@ -921,9 +919,9 @@ private theorem eval_hAdd {p : Src.Program}
         (.proj 9 0 (.var 0))))) [] [0, 0, 0]) := by
     rw [Src.eval_const]
     exact evalConst_defn_step hres52 hdecl52 (Src.eval_lam ..)
-  have h52_1 := eval_app_irr h52fn hr1 (apply_clo_step hb52a (Src.eval_lam ..))
-  have h52_2 := eval_app_irr h52_1 hr2 (apply_clo_step hb52b (Src.eval_lam ..))
-  have h52_3 := eval_app_irr h52_2 hr3 (apply_clo_step hb52c (Src.eval_lam ..))
+  have h52_1 := eval_app_irr e1 h52fn hr1 (apply_clo_step hb52a (Src.eval_lam ..))
+  have h52_2 := eval_app_irr e2 h52_1 hr2 (apply_clo_step hb52b (Src.eval_lam ..))
+  have h52_3 := eval_app_irr e3 h52_2 hr3 (apply_clo_step hb52c (Src.eval_lam ..))
   have hAddFn : Src.eval p (k + 2) [] ρ
       (.app (.app (.app (.app (.const 52 [.zero, .zero, .zero]) e1 .strict r1)
         e2 .strict r2) e3 .strict r3)
@@ -933,7 +931,7 @@ private theorem eval_hAdd {p : Src.Program}
           (.var 2) .strict re) (.var 1) .strict rf) (.var 0) .strict rg))
         ρ29 [0]) := by
     refine eval_app_strict h52_3 hr4 h29v (apply_clo_step hb52d ?_)
-    rw [Src.eval_proj, Src.eval_var_of rfl, Src.force_val, Sem.Result.bind_ok]
+    rw [Src.eval_proj, eval_var_val 0 rfl, Sem.Result.bind_ok]
     exact projectField_step hdecl9
   have hAppA := eval_app_strict hAddFn hrA heA (apply_clo_step hbx (Src.eval_lam ..))
   refine eval_app_strict hAppA hrB heB (apply_clo_step hby ?_)
@@ -942,35 +940,15 @@ private theorem eval_hAdd {p : Src.Program}
       .ok (.clo b30a d30a (.lam b30b d30b (.proj 50 0 (.var 0))) [] [0]) := by
     rw [Src.eval_const]
     exact evalConst_defn_step hres30 hdecl30 (Src.eval_lam ..)
-  have h30_1 := eval_app_irr h30fn hrd (apply_clo_step hb30a (Src.eval_lam ..))
+  have h30_1 := eval_app_irr e30a h30fn hrd (apply_clo_step hb30a (Src.eval_lam ..))
   have h30_2 : Src.eval p (k + 1) [0] ρ30
       (.app (.app (.const 30 [.var 0]) e30a .strict rd) (.var 2) .strict re) =
       .ok (.pap (.prim .add) [] []) := by
-    refine eval_app_strict h30_1 hre (by rw [Src.eval_var_of rfl, Src.force_val])
-      (apply_clo_step hb30b ?_)
-    rw [Src.eval_proj, Src.eval_var_of rfl, Src.force_val, Sem.Result.bind_ok]
+    refine eval_app_strict h30_1 hre (eval_var_val 2 rfl) (apply_clo_step hb30b ?_)
+    rw [Src.eval_proj, eval_var_val 0 rfl, Sem.Result.bind_ok]
     exact projectField_step hdecl50
-  have h30_3 := eval_app_strict h30_2 hrf
-    (by rw [Src.eval_var_of rfl, Src.force_val])
-    (apply_pap_push (by decide))
-  exact eval_app_strict h30_3 hrg
-    (by rw [Src.eval_var_of rfl, Src.force_val])
-    (apply_pap_fire (by decide) fire_prim_add)
-
-private theorem evalConst_c20 {p : Src.Program} (h20 : checkC20_34 p = true) {k : Nat} :
-    Src.evalConst p (k + 1) [] 20 = .ok (.con 34 [1] [] []) := by
-  simp only [checkC20_34, Bool.and_eq_true, and_assoc, Option.isNone_iff_eq_none, bne_iff_ne] at h20
-  obtain ⟨hres20, hres34, hd20, hd34, hz34, hs34⟩ := h20
-  obtain ⟨_, _, hdecl20⟩ := isC20Decl_spec hd20
-  obtain ⟨_, _, _, _, _, hdecl34⟩ := isCtorArity_spec hd34
-  refine evalConst_defn_step hres20 hdecl20 ?_
-  have hl : [Ixon.Univ.succ .zero].map (Src.evalUniv []) = [1] := rfl
-  rw [Src.eval_const, hl, Src.evalConst_eq, hres34, hdecl34, Src.headValue_eq]
-  have har34 : p.headArity (.ctor 34) = 0 := by simp only [Src.Program.headArity, hdecl34]
-  rw [har34]
-  simp only [beq_self_eq_true, ↓reduceIte, Src.fire_ctor, hdecl34,
-    List.drop_zero, List.take_zero, Src.forceAll_nil, Sem.Result.bind_ok,
-    Src.ctorResult, beq_iff_eq, hz34, hs34]
+  have h30_3 := eval_app_strict h30_2 hrf (eval_var_val 1 rfl) (apply_pap_push (by decide))
+  exact eval_app_strict h30_3 hrg (eval_var_val 0 rfl) (apply_pap_fire (by decide) fire_prim_add)
 
 private theorem checkCases16_parts {p : Src.Program} (h16 : checkCases16 p = true) :
     p.table.resolveOf 16 = some (.case 37) ∧
@@ -985,7 +963,9 @@ private theorem evalConst_c16_pap {p : Src.Program} (h16 : checkCases16 p = true
     {k : Nat} {ls : Src.Levels} :
     Src.evalConst p k ls 16 = .ok (.pap (.cases 16) ls []) := by
   obtain ⟨hres16, ⟨_, _, _, _, _, hdecl37⟩, _, _⟩ := checkCases16_parts h16
-  rw [Src.evalConst_eq, hres16, Src.headValue_eq]
+  rw [Src.evalConst_eq, hres16]
+  dsimp only
+  rw [Src.headValue_eq]
   have har16 : p.headArity (.cases 16) = 4 := by
     simp only [Src.Program.headArity, hres16, hdecl37]
   rw [har16]
@@ -996,28 +976,33 @@ private theorem headArity_c16 {p : Src.Program} (h16 : checkCases16 p = true) :
   obtain ⟨hres16, ⟨_, _, _, _, _, hdecl37⟩, _, _⟩ := checkCases16_parts h16
   simp only [Src.Program.headArity, hres16, hdecl37]
 
-private theorem fire_c16_succ {p : Src.Program} (h16 : checkCases16 p = true)
-    {k n : Nat} {sMot s0 : Src.Slot} {v1 res : Src.Value}
-    (hstep : Src.apply p k v1 (.val (.lit n)) = .ok res) :
-    Src.fire p (k + 1) (.cases 16) [1] [sMot, .val (.lit (n + 1)), s0, .val v1] = .ok res := by
+private theorem fire_c16_succ_lam {p : Src.Program} (h16 : checkCases16 p = true)
+    {k n : Nat} {sMot s0 : Src.Slot}
+    {b : Src.Binder} {d body : Src.Term} {ρ : Src.Env} {res : Src.Value}
+    (hb : b.propWhen.allowsBeta [1] = true)
+    (he : Src.eval p k [1] (.val (.lit n) :: ρ) body = .ok res) :
+    Src.fire p (k + 2) (.cases 16) [1]
+      [sMot, .val (.lit (n + 1)), s0, .name (.lam b d body) ρ [1]] = .ok res := by
   obtain ⟨hres16, ⟨_, _, _, _, _, hdecl37⟩, hkind37, hnat⟩ := checkCases16_parts h16
-  rw [Src.fire_cases, Sem.later_succ, hres16, hdecl37, hkind37]
-  simp [Src.RecKind.atLevels, Src.recChosen, Src.Program.selectRule, hnat,
-    Src.force_val, Src.applyAll_cons, hstep, Src.applyAll_nil, Sem.Result.ofOption]
+  rw [Src.fire_cases, Sem.later_succ, hres16]
+  dsimp only
+  rw [hdecl37, hkind37]
+  dsimp only [Option.map]
+  simp [Src.RecKind.atLevels, Src.recChosen, Src.Program.selectRule, ← hnat,
+    Src.force_val, Src.force_name, Src.eval_lam,
+    Src.applyAll_cons, apply_clo_step hb he, Src.applyAll_nil, Sem.Result.ofOption]
 
 private theorem eval_c57_succ2 {p : Src.Program}
-    (h20 : checkC20_34 p = true) (h16 : checkCases16 p = true) (h57 : checkMatch57 p = true)
+    (h16 : checkCases16 p = true) (h57 : checkMatch57 p = true)
     {k m : Nat} {ρ : Src.Env}
     {eMot eN eH0 eH1 eH2 : Src.Term} {rm rn re0 re1 re2 : Src.Rel}
-    {vH0 vH1 vH2 v0 v1 res : Src.Value}
+    {vH0 vH1 vH2 res : Src.Value}
     (hrm : rm.irrAt [] = true) (hrn : rn.irrAt [] = false)
     (hre0 : re0.irrAt [] = false) (hre1 : re1.irrAt [] = false) (hre2 : re2.irrAt [] = false)
     (heN : Src.eval p (k + 5) [] ρ eN = .ok (.lit (m + 2)))
     (heH0 : Src.eval p (k + 5) [] ρ eH0 = .ok vH0)
     (heH1 : Src.eval p (k + 5) [] ρ eH1 = .ok vH1)
     (heH2 : Src.eval p (k + 5) [] ρ eH2 = .ok vH2)
-    (hh0 : Src.apply p (k + 4) vH0 (.val (.con 34 [1] [] [])) = .ok v0)
-    (hh1 : Src.apply p (k + 2) vH1 (.val (.con 34 [1] [] [])) = .ok v1)
     (hh2 : Src.apply p k vH2 (.val (.lit m)) = .ok res) :
     Src.eval p (k + 5) [] ρ
       (.app (.app (.app (.app (.app (.const 57 [.succ .zero]) eMot .strict rm)
@@ -1025,25 +1010,25 @@ private theorem eval_c57_succ2 {p : Src.Program}
   simp only [checkMatch57, Bool.and_eq_true, Option.isNone_iff_eq_none] at h57
   obtain ⟨hres57, hd57⟩ := h57
   obtain ⟨_, _, b1, d1, b2, d2, b3, d3, b4, d4, b5, d5,
-    em1, rm1, rn1, ru1, rh0, bs1, ds1, em2, rm2, rn2, ru2, rh1, bs2, ds2, rh2arg, rh2, rs1,
+    em1, rm1, rn1, em0, rh0, bs1, ds1, em2, rm2, rn2, em1', rh1, bs2, ds2, rh2arg, rh2, rs1,
     hdecl57, hb1, hb2, hb3, hb4, hb5, hbs1, hbs2,
-    hrm1, hrn1, hru1, hrh0, hrs1, hrm2, hrn2, hru2, hrh1, hrh2, hrh2arg⟩ :=
+    hrm1, hrn1, hrh0, hrs1, hrm2, hrn2, hrh1, hrh2, hrh2arg⟩ :=
     isMatch57Decl_spec hd57
   have har16 := headArity_c16 h16
   have hf0 : Src.eval p (k + 5) [] ρ (.const 57 [.succ .zero]) =
       .ok (.clo b1 d1 (.lam b2 d2 (.lam b3 d3 (.lam b4 d4 (.lam b5 d5
         (.app (.app (.app (.app (.const 16 [.var 0]) em1 .strict rm1)
           (.var 3) .strict rn1)
-          (.app (.var 2) (.const 20 []) .strict ru1) .strict rh0)
+          em0 .byName rh0)
           (.lam bs1 ds1
             (.app (.app (.app (.app (.const 16 [.var 0]) em2 .strict rm2)
               (.var 0) .strict rn2)
-              (.app (.var 2) (.const 20 []) .strict ru2) .strict rh1)
-              (.lam bs2 ds2 (.app (.var 2) (.var 0) .strict rh2arg)) .strict rh2))
-          .strict rs1))))) [] [1]) := by
+              em1' .byName rh1)
+              (.lam bs2 ds2 (.app (.var 2) (.var 0) .strict rh2arg)) .byName rh2))
+          .byName rs1))))) [] [1]) := by
     rw [Src.eval_const]
     exact evalConst_defn_step hres57 hdecl57 (Src.eval_lam ..)
-  have hf1 := eval_app_irr hf0 hrm (apply_clo_step hb1 (Src.eval_lam ..))
+  have hf1 := eval_app_irr eMot hf0 hrm (apply_clo_step hb1 (Src.eval_lam ..))
   have hf2 := eval_app_strict hf1 hrn heN (apply_clo_step hb2 (Src.eval_lam ..))
   have hf3 := eval_app_strict hf2 hre0 heH0 (apply_clo_step hb3 (Src.eval_lam ..))
   have hf4 := eval_app_strict hf3 hre1 heH1 (apply_clo_step hb4 (Src.eval_lam ..))
@@ -1053,49 +1038,40 @@ private theorem eval_c57_succ2 {p : Src.Program}
   have ha0 : Src.eval p (k + 4) [1] ρ5 (.const 16 [.var 0]) = .ok (.pap (.cases 16) [1] []) := by
     rw [Src.eval_const]
     exact evalConst_c16_pap h16
-  have ha1 := eval_app_irr ha0 hrm1 (apply_pap_push (by rw [har16]; decide))
-  have ha2 := eval_app_strict ha1 hrn1
-    (by rw [Src.eval_var_of rfl, Src.force_val]) (apply_pap_push (by rw [har16]; decide))
-  have ha0call : Src.eval p (k + 4) [1] ρ5 (.app (.var 2) (.const 20 []) .strict ru1) = .ok v0 :=
-    eval_app_strict (by rw [Src.eval_var_of rfl, Src.force_val]) hru1
-      (by rw [Src.eval_const]; exact evalConst_c20 h20) hh0
-  have ha3 := eval_app_strict ha2 hrh0 ha0call (apply_pap_push (by rw [har16]; decide))
-  refine eval_app_strict ha3 hrs1 (Src.eval_lam ..)
-    (apply_pap_fire (by rw [har16]; decide) (fire_c16_succ h16 (apply_clo_step hbs1 ?_)))
+  have ha1 := eval_app_irr em1 ha0 hrm1 (apply_pap_push (by rw [har16]; decide))
+  have ha2 := eval_app_strict ha1 hrn1 (eval_var_val 3 rfl) (apply_pap_push (by rw [har16]; decide))
+  have ha3 := eval_app_byName (a := em0) ha2 hrh0 (apply_pap_push (by rw [har16]; decide))
+  refine eval_app_byName ha3 hrs1
+    (apply_pap_fire (by rw [har16]; decide) (fire_c16_succ_lam h16 hbs1 ?_))
   let ρ6 : Src.Env := .val (.lit (m + 1)) :: ρ5
   have hb0' : Src.eval p (k + 2) [1] ρ6 (.const 16 [.var 0]) = .ok (.pap (.cases 16) [1] []) := by
     rw [Src.eval_const]
     exact evalConst_c16_pap h16
-  have hb1' := eval_app_irr hb0' hrm2 (apply_pap_push (by rw [har16]; decide))
-  have hb2' := eval_app_strict hb1' hrn2
-    (by rw [Src.eval_var_of rfl, Src.force_val]) (apply_pap_push (by rw [har16]; decide))
-  have hb1call : Src.eval p (k + 2) [1] ρ6 (.app (.var 2) (.const 20 []) .strict ru2) = .ok v1 :=
-    eval_app_strict (by rw [Src.eval_var_of rfl, Src.force_val]) hru2
-      (by rw [Src.eval_const]; exact evalConst_c20 h20) hh1
-  have hb3' := eval_app_strict hb2' hrh1 hb1call (apply_pap_push (by rw [har16]; decide))
-  refine eval_app_strict hb3' hrh2 (Src.eval_lam ..)
-    (apply_pap_fire (by rw [har16]; decide) (fire_c16_succ h16 (apply_clo_step hbs2 ?_)))
-  exact eval_app_strict (by rw [Src.eval_var_of rfl, Src.force_val]) hrh2arg
-    (by rw [Src.eval_var_of rfl, Src.force_val]) hh2
+  have hb1' := eval_app_irr em2 hb0' hrm2 (apply_pap_push (by rw [har16]; decide))
+  have hb2' := eval_app_strict hb1' hrn2 (eval_var_val 0 rfl) (apply_pap_push (by rw [har16]; decide))
+  have hb3' := eval_app_byName (a := em1') hb2' hrh1 (apply_pap_push (by rw [har16]; decide))
+  refine eval_app_byName hb3' hrh2
+    (apply_pap_fire (by rw [har16]; decide) (fire_c16_succ_lam h16 hbs2 ?_))
+  exact eval_app_strict (eval_var_val 2 rfl) hrh2arg (eval_var_val 0 rfl) hh2
 
 private theorem call53_eq_fib {p : Src.Program} (hchk : checkFibSrc p = true) :
     ∀ n : Nat, ∃ k, call53 p k n = .ok (.lit (K1.fib n)) := by
   simp only [checkFibSrc, Bool.and_eq_true, and_assoc] at hchk
-  obtain ⟨_, hbase, h31, h64, h42, h52, h9, h29, h30, h50, h8, h20, h16, h57, heqn⟩ := hchk
+  obtain ⟨_, hbase, h31, h64, h42, h52, h9, h29, h30, h50, h8, h16, h57, heqn⟩ := hchk
   simp only [checkBase53, Bool.and_eq_true] at hbase
-  have hbase0 : call53 p 30 0 = .ok (.lit 0) := eq_ok_lit_of_isOkLit hbase.1
-  have hbase1 : call53 p 30 1 = .ok (.lit 1) := eq_ok_lit_of_isOkLit hbase.2
+  have hbase0 : call53 p 40 0 = .ok (.lit 0) := eq_ok_lit_of_isOkLit hbase.1
+  have hbase1 : call53 p 40 1 = .ok (.lit 1) := eq_ok_lit_of_isOkLit hbase.2
   obtain ⟨_, b53, d53, eMot, rm, rn, b0, d0, e0, re0, b1, d1, e1, re1,
     b2, d2, tAdd1, rRec1, rA1, tAdd2, rA3, tOne, rA4, rRec2, rA2, re2,
-    hres53, hb53, hb0, hb1, hb2, hrm, hrn, hre0, hre1, hre2,
-    he0, he1, htOne, htAdd1, htAdd2, hrRec1, hrA1, hrA3, hrA4, hrRec2, hrA2⟩ :=
+    hres53, hb53, hb2, hrm, hrn, hre0, hre1, hre2,
+    htOne, htAdd1, htAdd2, hrRec1, hrA1, hrA3, hrA4, hrRec2, hrA2⟩ :=
     isEqn53Res_spec heqn
   intro n
   induction n using Nat.strongRecOn with
   | ind n ih =>
     match n with
-    | 0 => exact ⟨30, hbase0⟩
-    | 1 => exact ⟨30, hbase1⟩
+    | 0 => exact ⟨40, hbase0⟩
+    | 1 => exact ⟨40, hbase1⟩
     | m + 2 =>
       obtain ⟨k1, hk1⟩ := ih m (by omega)
       obtain ⟨k2, hk2⟩ := ih (m + 1) (by omega)
@@ -1117,23 +1093,23 @@ private theorem call53_eq_fib {p : Src.Program} (hchk : checkFibSrc p = true) :
                   (.app (.const 53 [])
                     (.app (.app tAdd2 (.var 0) .strict rA3) tOne .strict rA4) .strict rRec2)
                   .strict rA2)) .strict re2) [] []) := by
-        rw [Src.evalConst_eq, hres53, Sem.later_succ, Src.eval_lam]
+        rw [Src.evalConst_eq, hres53]
+        dsimp only
+        rw [Sem.later_succ, Src.eval_lam]
       rw [h53c, Sem.Result.bind_ok]
       refine apply_clo_step hb53 ?_
-      refine eval_c57_succ2 h20 h16 h57 (k := K + 3) (m := m)
+      refine eval_c57_succ2 h16 h57 (k := K + 3) (m := m)
         hrm hrn hre0 hre1 hre2
-        (by rw [Src.eval_var_of rfl, Src.force_val])
+        (eval_var_val 0 rfl)
         (Src.eval_lam ..) (Src.eval_lam ..) (Src.eval_lam ..)
-        (apply_clo_step hb0 (eval_ofNat h31 h64 h42 (k := K + 5) he0))
-        (apply_clo_step hb1 (eval_ofNat h31 h64 h42 (k := K + 3) he1))
         (apply_clo_step hb2 ?_)
       have hLeft : Src.eval p (K + 2) [] [.val (.lit m), .val (.lit (m + 2))]
           (.app (.const 53 []) (.var 0) .strict rRec1) = .ok (.lit (K1.fib m)) :=
-        eval_call53_app hrRec1 (by rw [Src.eval_var_of rfl, Src.force_val]) hm1
+        eval_call53_app hrRec1 (eval_var_val 0 rfl) hm1
       have hArg2 : Src.eval p (K + 2) [] [.val (.lit m), .val (.lit (m + 2))]
           (.app (.app tAdd2 (.var 0) .strict rA3) tOne .strict rA4) = .ok (.lit (m + 1)) :=
         eval_hAdd h52 h9 h29 h30 h50 h8 htAdd2 hrA3 hrA4
-          (by rw [Src.eval_var_of rfl, Src.force_val])
+          (eval_var_val 0 rfl)
           (eval_ofNat h31 h64 h42 (k := K + 1) htOne)
       have hRight : Src.eval p (K + 2) [] [.val (.lit m), .val (.lit (m + 2))]
           (.app (.const 53 [])
@@ -1166,7 +1142,7 @@ theorem fib_src_eval {f : Recheck.FrontFir} (hf : Recheck.runFir cfg program cer
   have hr46 : checkRoot46 f.src = true := by
     simp only [checkFibSrc, Bool.and_eq_true, and_assoc] at hchk
     exact hchk.1
-  obtain ⟨_, hres46, lv, ty, b, d, r, hdecl46, hb, hr⟩ := checkRoot46_parts hr46
+  obtain ⟨_, hres46, _, _, b, d, r, hdecl46, hb, hr⟩ := checkRoot46_parts hr46
   obtain ⟨k, hk⟩ := call53_eq_fib hchk n
   refine ⟨k + 1, ?_⟩
   rw [Src.run_eq]
@@ -1177,7 +1153,7 @@ theorem fib_src_eval {f : Recheck.FrontFir} (hf : Recheck.runFir cfg program cer
   have happ : Src.apply f.src (k + 1)
       (.clo b d (.app (.const 53 []) (.var 0) .strict r) [] []) (.val (.lit n)) =
       .ok (.lit (K1.fib n)) :=
-    apply_clo_step hb (eval_call53_app hr (by rw [Src.eval_var_of rfl, Src.force_val]) hk)
+    apply_clo_step hb (eval_call53_app hr (eval_var_val 0 rfl) hk)
   rw [happ, Sem.Result.bind_ok, Src.applyAll_nil]
 
 /-- **Any `Nat` observation produced by `CheckedProgram` on `fib` at input `x`
@@ -1413,7 +1389,7 @@ theorem exists_lowerProgram {f : Recheck.FrontFir}
   rw [hf] at h
   cases hl : lowerProgram f.fir with
   | ok prog => exact ⟨prog, rfl⟩
-  | error _ => rw [hl] at h; simp [untypedLowerOk, exceptIsOk] at h
+  | error _ => simp [untypedLowerOk, hl, exceptIsOk] at h
 
 /-! ## Axiom Fences -/
 
