@@ -111,7 +111,7 @@ def checkArtifactGrounded (cfg : Recheck.Config) (inp : Recheck.Input)
       | .error msg => throw { stage := .cert, code := "ground.tier1", message := msg }
     | .plainRc =>
       let cert ← (Recheck.RcReplay.Cert.ofText certText).mapError fun e =>
-        Exe.err "exe.cert.ground" e.render
+        Exe.err "exe.cert.ground" e
       let rcArt ← Recheck.RcReplay.runUnified cfg inp.program cert
       match IxCC.Correct.groundShapeCheckRc inp cert rcArt sc target with
       | .ok abi => pure abi
@@ -975,7 +975,9 @@ theorem verifyExeBytesShaped_sound_at {exeBytes : ByteArray}
       obtain ⟨payload, hdecM, h⟩ := except_bind_ok h
       have hdec := except_mapError_ok hdecM
       obtain ⟨_, hlvU, h⟩ := except_bind_ok h
-      have hlvEq : m02.certLevel = payload.certLevel := beq_iff_eq.mp (requireBool_ok hlvU)
+      have hlvEq : m02.certLevel = payload.certLevel := by
+        have hlv := requireBool_ok hlvU
+        cases h1 : m02.certLevel <;> cases h2 : payload.certLevel <;> simp [h1, h2] at hlv <;> rfl
       obtain ⟨claim, hclmE, h⟩ := except_bind_ok h
       have hclm := optionToExcept_ok hclmE
       obtain ⟨roleTableAddr, hroleE, h⟩ := except_bind_ok h
@@ -1109,14 +1111,14 @@ private theorem checkArtifactGrounded_spec {cfg : Recheck.Config} {inp : Recheck
   | plain =>
     dsimp only at hg
     cases hbn : BigNatReplay.isBigNatCertText certText with
-    | true => simp [hbn, throw, throwThe, MonadExceptOf.throw] at hg
+    | true => simp [hbn, throw, throwThe, MonadExceptOf.throw, bind, Except.bind, pure, Except.pure] at hg
     | false =>
       simp only [hbn, Bool.false_eq_true, ↓reduceIte] at hg
       cases hopt1 : OptReplay.isOptCertText certText with
-      | true => simp [hopt1, throw, throwThe, MonadExceptOf.throw] at hg
+      | true => simp [hopt1, throw, throwThe, MonadExceptOf.throw, bind, Except.bind, pure, Except.pure] at hg
       | false =>
         cases hopt2 : OptReplay.isRcOptCertText certText with
-        | true => simp [hopt1, hopt2, throw, throwThe, MonadExceptOf.throw] at hg
+        | true => simp [hopt1, hopt2, throw, throwThe, MonadExceptOf.throw, bind, Except.bind, pure, Except.pure] at hg
         | false =>
           simp only [hopt1, hopt2, Bool.or_self, Bool.false_eq_true, ↓reduceIte] at hg
           refine ⟨rfl, rfl, rfl, rfl, ?_, ?_⟩
@@ -1193,8 +1195,10 @@ private theorem verifyCertSinglePass_nonOpt_plainRc
   obtain ⟨_, -, hsingle⟩ := except_bind_ok hsingle
   obtain ⟨rcArt, hrun, hsingle⟩ := except_bind_ok hsingle
   obtain ⟨_, -, hsingle⟩ := except_bind_ok hsingle
+  obtain ⟨a', hto, hsingle⟩ := except_bind_ok hsingle
   obtain ⟨_, -, hsingle⟩ := except_bind_ok hsingle
-  exact ⟨cert, rcArt, except_mapError_ok hcertM, hrun, hsingle⟩
+  cases hsingle
+  exact ⟨cert, rcArt, except_mapError_ok hcertM, hrun, hto⟩
 
 /-- **End-to-end soundness of `verifyExeBytesGrounded` at arbitrary kernel `limits`**:
 gives a plain, non-BigNat, non-opt certified executable with exact trailer verification,
@@ -1271,19 +1275,22 @@ theorem verifyExeBytesGrounded_sound {exeBytes : ByteArray}
     refine ⟨hnoBn, hkind, payloadBytes, payload, envBytes, equations, certText, inp, tc, cl, a, expectedCore,
       hext, hclm, hing, henvRoot, hroleAddr, hchk, hshape, hPlain hkind, ?_⟩
     cases hpol : claim.policy with
-    | immortal | zeroRc =>
-      have hp : claim.policy = .immortal ∨ claim.policy = .zeroRc := by
-        rw [hpol]; first | exact .inl rfl | exact .inr rfl
-      obtain ⟨cert, hcert, hgs⟩ := hGImm hp
-      obtain ⟨cert', hcert', hrun⟩ := verifyCertSinglePass_nonOpt_immortal hsingle hp hnoBnText hnoOpt1
+    | immortal =>
+      obtain ⟨cert, hcert, hgs⟩ := hGImm (.inl hpol)
+      obtain ⟨cert', hcert', hrun⟩ := verifyCertSinglePass_nonOpt_immortal hsingle (.inl hpol) hnoBnText hnoOpt1
       rw [hcert] at hcert'; cases hcert'
-      exact .inl ⟨hp, cert, hcert, hrun, hgs⟩
+      exact .inl ⟨.inl rfl, cert, hcert, hrun, hgs⟩
+    | zeroRc =>
+      obtain ⟨cert, hcert, hgs⟩ := hGImm (.inr hpol)
+      obtain ⟨cert', hcert', hrun⟩ := verifyCertSinglePass_nonOpt_immortal hsingle (.inr hpol) hnoBnText hnoOpt1
+      rw [hcert] at hcert'; cases hcert'
+      exact .inl ⟨.inr rfl, cert, hcert, hrun, hgs⟩
     | plainRc =>
       obtain ⟨cert, rcArt, hcert, hrun, hgs⟩ := hGRc hpol
       obtain ⟨cert', rcArt', hcert', hrun', hto⟩ := verifyCertSinglePass_nonOpt_plainRc hsingle hpol hnoOpt2
       rw [hcert] at hcert'; cases hcert'
       rw [hrun] at hrun'; cases hrun'
-      exact .inr ⟨hpol, cert, rcArt, hcert, hrun, hto, hgs⟩
+      exact .inr ⟨rfl, cert, rcArt, hcert, hrun, hto, hgs⟩
   · split at h
     · -- Mode 0x02
       obtain ⟨m02, -, h⟩ := except_bind_ok h
@@ -1323,19 +1330,22 @@ theorem verifyExeBytesGrounded_sound {exeBytes : ByteArray}
       refine ⟨hnoBn, hkind, payloadBytes, payload, envBytes, equations, certText, inp, tc, cl, a, expectedCore,
         hext, hclm, hing, henvRoot, hroleAddr, hchk, hshape, hPlain hkind, ?_⟩
       cases hpol : claim.policy with
-      | immortal | zeroRc =>
-        have hp : claim.policy = .immortal ∨ claim.policy = .zeroRc := by
-          rw [hpol]; first | exact .inl rfl | exact .inr rfl
-        obtain ⟨cert, hcert, hgs⟩ := hGImm hp
-        obtain ⟨cert', hcert', hrun⟩ := verifyCertSinglePass_nonOpt_immortal hsingle hp hnoBnText hnoOpt1
+      | immortal =>
+        obtain ⟨cert, hcert, hgs⟩ := hGImm (.inl hpol)
+        obtain ⟨cert', hcert', hrun⟩ := verifyCertSinglePass_nonOpt_immortal hsingle (.inl hpol) hnoBnText hnoOpt1
         rw [hcert] at hcert'; cases hcert'
-        exact .inl ⟨hp, cert, hcert, hrun, hgs⟩
+        exact .inl ⟨.inl rfl, cert, hcert, hrun, hgs⟩
+      | zeroRc =>
+        obtain ⟨cert, hcert, hgs⟩ := hGImm (.inr hpol)
+        obtain ⟨cert', hcert', hrun⟩ := verifyCertSinglePass_nonOpt_immortal hsingle (.inr hpol) hnoBnText hnoOpt1
+        rw [hcert] at hcert'; cases hcert'
+        exact .inl ⟨.inr rfl, cert, hcert, hrun, hgs⟩
       | plainRc =>
         obtain ⟨cert, rcArt, hcert, hrun, hgs⟩ := hGRc hpol
         obtain ⟨cert', rcArt', hcert', hrun', hto⟩ := verifyCertSinglePass_nonOpt_plainRc hsingle hpol hnoOpt2
         rw [hcert] at hcert'; cases hcert'
         rw [hrun] at hrun'; cases hrun'
-        exact .inr ⟨hpol, cert, rcArt, hcert, hrun, hto, hgs⟩
+        exact .inr ⟨rfl, cert, rcArt, hcert, hrun, hto, hgs⟩
     · cases h
 
 end IxCC.Exe.Cert
