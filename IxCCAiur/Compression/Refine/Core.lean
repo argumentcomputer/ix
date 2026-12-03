@@ -1,5 +1,6 @@
 import IxCCAiur.Compression.WireBridge.Prim
 import Ix.Cert.MultiStarkSource.ByteStream
+import Ix.Cert.ProgramBridge.Retained
 
 /-! # Representation of the mirror's data in the deployed programs' heaps (`Refine.Core`)
 
@@ -49,11 +50,20 @@ def fieldArgsAt (name : String) (j : Nat) (cs : List (Call F)) : List F :=
       | _ => none
     else none
 
-/-- The functions of the deployed programs that are compiled to circuits of their own: those not
-declared `inline` (`Aiur.Generic.Specialized.inlineNames`). Only their calls are claims of the
-memo table; an inlined call is evaluated inside its caller's row. -/
+/-- The functions compiled to circuits of their own in BOTH deployed programs: the names of the
+aggregator's retained functions (`Ix.Cert.ProgramBridge.retainedNamesAggr`, the functions of its
+certified compilation that are not inlined) that are also retained in the recursive verifier
+(`retainedNamesRec`). Only calls of retained functions are claims of the memo table; an inlined
+call is evaluated inside its caller's row. Generic functions appear under their instance
+symbols, the names calls are recorded with. -/
 def retainedNames : List String :=
-  (MultiStarkSource.Aggregate.program.functions.filter (!·.isInline)).map (·.name)
+  Ix.Cert.ProgramBridge.retainedNamesAggr.filter (· ∈ Ix.Cert.ProgramBridge.retainedNamesRec)
+
+/-- **The execution bound of an aggregator execution**: as `FieldArgsBounded`, over every function
+retained in the aggregator. -/
+def FieldArgsBoundedAggr (cs : List (Call F)) (N : Nat) : Prop :=
+  ∀ name, name ∈ Ix.Cert.ProgramBridge.retainedNamesAggr → ∀ j,
+    (fieldArgsAt name j cs).dedup.length ≤ N
 
 /-- **The execution bound**: at most `N` distinct field elements at every argument position of
 every function of `retainedNames`. -/
@@ -78,6 +88,11 @@ theorem FieldArgsBounded.mono {cs cs' : List (Call F)} {N : Nat} (sub : cs ⊆ c
   simp only [fieldArgsAt, List.mem_filterMap] at hx ⊢
   obtain ⟨c, hc, hx⟩ := hx
   exact ⟨c, sub hc, hx⟩
+/-- An aggregator execution bound restricts to the functions retained in both programs. -/
+theorem FieldArgsBoundedAggr.toShared {cs : List (Call F)} {N : Nat}
+    (h : FieldArgsBoundedAggr cs N) : FieldArgsBounded cs N :=
+  fun name hn j => h name (List.mem_of_mem_filter hn) j
+
 
 /-! ## Scalars -/
 
