@@ -65,11 +65,13 @@ structure Options where
   anfMaxSpecs : Option Nat := none
   fuelErase : Bool := true
   fuelEraseMin : Nat := FuelErase.depthRowBound
+  fuelEraseMinExplicit : Bool := false
   deadFieldErase : Bool := true
   constFold : Bool := true
   embeddedMeta : Bool := true
   certifiedCompile : Bool := false
   certifiedBuild : Bool := false
+  uncertified : Bool := false
   certifiedLink : Bool := false
   paramsEntry : Bool := false
   certifiedWordPrimsOnly : Bool := false
@@ -104,7 +106,7 @@ def usage : String :=
 [--entry-name NAME] [--assert-ok] [--emulate-goldilocks] [--link-blake3] [--witness-io] \
 [--max-ixe-bytes N] [--max-back-work N] [--anf-inline-size N] [--anf-inline-rounds N] [--anf-max-specs N] \
 [--no-fuel-erase] [--fuel-erase-min N] [--no-dead-field-erase] [--no-const-fold] [--no-embedded-meta] [--no-inline] [--inline-max-nodes N] [--front-noinline] [--no-front-noinline] [--pair-table] [--stats] \
-[--certified-compile] [--certified-build] [--certified-link] [--certified-word-prims] [--no-certified-word-prims] [--params-entry] [--max-degree N] [--drop-intrinsics PREFIX,PREFIX,...]"
+[--certified-compile] [--certified-build] [--uncertified] [--certified-link] [--certified-word-prims] [--no-certified-word-prims] [--params-entry] [--max-degree N] [--drop-intrinsics PREFIX,PREFIX,...]"
 
 def parseVecSlotMode? : String → Option Aiur.Optimized.Vectorize.VectorizeSlotMode
   | "pinned" => some .pinned
@@ -113,27 +115,52 @@ def parseVecSlotMode? : String → Option Aiur.Optimized.Vectorize.VectorizeSlot
   | _ => none
 
 /-- Apply a named CLI option preset.
-- `ixvm`: standard compiled-`IxVM` flags (`--typed --inline-fuse --degree-budget
-  --log-blowup 2 --link-blake3 --witness-io --entry-name IxVM::verify_claim
-  --assert-ok --front-noinline`), preserving any explicit `--entry-name` /
-  `--front-noinline` / `--no-front-noinline` / `--log-blowup` overrides.
-  Callers pass `--skip-shape-check` explicitly when skipping the `SrcShape`
-  diagnostic on large witness-IO closures. -/
+- `ixvm`: standard compiled-`IxVM` performance preset (`--typed --inline-fuse --degree-budget
+  --log-blowup 2 --link-blake3 --witness-io --entry-name IxVM::verify_claim --assert-ok
+  --front-noinline`), explicitly labelled `UNCERTIFIED` (`certified_build: false`) unless
+  combined with `--certified-build`. When `--certified-build` is active (before or after
+  `--preset ixvm`), enforces the airtight fail-closed certified pipeline (`--params-entry`,
+  `--fuel-erase-min >= 2^55`, unfused, `constFold=false`, `certifiedWordPrimsOnly=true`,
+  passthrough `IxVM::verify_claim` alias). -/
 def applyPreset (name : String) (o : Options) : Except String Options :=
   match name with
   | "ixvm" =>
-    .ok {
-      o with
-      typed := true
-      inlineFuse := !o.certifiedBuild
-      degreeBudget := true
-      certifiedCompile := true
-      linkBlake3 := true
-      witnessIO := true
-      entryName := o.entryName.orElse (fun _ => some "IxVM::verify_claim")
-      assertOk := true
-      frontNoInline := o.frontNoInline.orElse (fun _ => some true)
-    }
+    if o.certifiedBuild && !o.uncertified then
+      .ok {
+        o with
+        typed := true
+        certifiedBuild := true
+        certifiedCompile := true
+        certifiedLink := true
+        paramsEntry := true
+        constFold := false
+        inlineFuse := false
+        certifiedWordPrimsOnly := true
+        fuelEraseMin := if o.fuelEraseMinExplicit then o.fuelEraseMin else FuelErase.minFuel55Bound
+        degreeBudget := true
+        linkBlake3 := true
+        witnessIO := true
+        entryName := o.entryName.orElse (fun _ => some "IxVM::verify_claim")
+        assertOk := false
+        frontNoInline := o.frontNoInline.orElse (fun _ => some true)
+      }
+    else
+      .ok {
+        o with
+        typed := true
+        inlineFuse := true
+        constFold := true
+        certifiedBuild := false
+        certifiedLink := false
+        certifiedWordPrimsOnly := false
+        degreeBudget := true
+        certifiedCompile := true
+        linkBlake3 := true
+        witnessIO := true
+        entryName := o.entryName.orElse (fun _ => some "IxVM::verify_claim")
+        assertOk := true
+        frontNoInline := o.frontNoInline.orElse (fun _ => some true)
+      }
   | _ => .error s!"unknown --preset '{name}' (expected ixvm)"
 
 def parseNats (s : String) : Except String (List Nat) :=
@@ -222,7 +249,7 @@ def parse : List String → Options → Except String Options
   | "--no-fuel-erase" :: rest, o => parse rest { o with fuelErase := false }
   | "--fuel-erase-min" :: nStr :: rest, o =>
     match nStr.toNat? with
-    | some n => parse rest { o with fuelEraseMin := n }
+    | some n => parse rest { o with fuelEraseMin := n, fuelEraseMinExplicit := true }
     | none => .error s!"invalid --fuel-erase-min '{nStr}' (expected natural number)"
   | "--no-dead-field-erase" :: rest, o => parse rest { o with deadFieldErase := false }
   | "--no-const-fold" :: rest, o => parse rest { o with constFold := false }
@@ -231,12 +258,33 @@ def parse : List String → Options → Except String Options
   | "--certified-build" :: rest, o =>
     parse rest {
       o with
+      uncertified := false
+      typed := true
       certifiedBuild := true
       certifiedCompile := true
       certifiedLink := true
+      paramsEntry := true
       constFold := false
       inlineFuse := false
       certifiedWordPrimsOnly := true
+      fuelEraseMin := if o.fuelEraseMinExplicit then o.fuelEraseMin else FuelErase.minFuel55Bound
+      linkBlake3 := true
+      witnessIO := true
+      entryName := o.entryName.orElse (fun _ => some "IxVM::verify_claim")
+      assertOk := false
+    }
+  | "--uncertified" :: rest, o =>
+    parse rest {
+      o with
+      uncertified := true
+      certifiedBuild := false
+      certifiedLink := false
+      constFold := true
+      inlineFuse := true
+      paramsEntry := false
+      certifiedWordPrimsOnly := false
+      assertOk := true
+      fuelEraseMin := if o.fuelEraseMinExplicit then o.fuelEraseMin else FuelErase.depthRowBound
     }
   | "--certified-link" :: rest, o => parse rest { o with certifiedLink := true }
   | "--certified-word-prims" :: rest, o => parse rest { o with certifiedWordPrimsOnly := true }
@@ -309,7 +357,10 @@ def writePackageAndPin (path : String) (closureBytes : ByteArray)
     (equationsBytes? : Option ByteArray) (roots : List String) (exportIdx : Nat)
     (entry : String) (args : List Nat) (compiled : Driver.Compiled)
     (compileMs : Nat) (showStats : Bool)
-    (certifiedBuild : Bool := false) (constFold : Bool := true) : IO Unit := do
+    (certifiedBuild : Bool := false) (constFold : Bool := true)
+    (paramsEntry : Bool := false) (inlineFuse : Bool := false)
+    (fuelEraseMin : Nat := FuelErase.depthRowBound)
+    (rootAddr? : Option Ixon.Address := none) : IO Unit := do
   if showStats then
     printChipStats compiled.chips compileMs
   Aiur.Artifact.write path compiled.bytes
@@ -319,14 +370,16 @@ def writePackageAndPin (path : String) (closureBytes : ByteArray)
     format v{compiled.artifactFormatVersion}, maxDegree {compiled.chosenMaxDegree}, \
     chips {compiled.chips.length}{grpStr}{vecStr}, blake3 {compiled.digest} ({compileMs} ms)"
   let pinStart ← IO.monoMsNow
-  let pin := Driver.pinJson closureBytes equationsBytes? roots exportIdx entry args compiled
-    certifiedBuild constFold
+  let pin := Driver.pinJsonWithProvenance closureBytes equationsBytes? roots exportIdx entry args compiled
+    certifiedBuild constFold paramsEntry inlineFuse fuelEraseMin rootAddr?
   let pinPath := s!"{path}.pin.json"
   IO.FS.writeFile pinPath (pin.pretty ++ "\n")
-  IO.println s!"pin: {pinPath}, program {compiled.programBytes.size} bytes, \
+  let certLabel := if certifiedBuild then "CERTIFIED" else "UNCERTIFIED"
+  IO.println s!"pin: {pinPath} [{certLabel}], program {compiled.programBytes.size} bytes, \
     program_blake3 {compiled.programDigest}, package_blake3 {compiled.digest}, \
     certified_build {certifiedBuild}, certified_artifact {compiled.certifiedArtifact}, \
-    const_fold {constFold}, vectorized {compiled.vectorizedCount != 0} \
+    const_fold {constFold}, params_entry {paramsEntry}, inline_fuse {inlineFuse}, \
+    fuel_erase_min {fuelEraseMin}, vectorized {compiled.vectorizedCount != 0} \
     ({(← IO.monoMsNow) - pinStart} ms)"
 
 /-- Write `PATH.demand.json` (`Driver.demandAdviceJson`): which compiled functions the
@@ -620,6 +673,23 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
     if o.autoVectorize || o.vectorizePlan.isSome then
       IO.eprintln "ixcc-aiur: --certified-build forbids unproved vectorization (--auto-vectorize / --vectorize-plan)"
       return 1
+    if o.inlineFuse then
+      IO.eprintln "ixcc-aiur: --certified-build forbids --inline-fuse (pass --uncertified for fused perf runs)"
+      return 1
+    if !o.paramsEntry then
+      IO.eprintln "ixcc-aiur: --certified-build requires --params-entry"
+      return 1
+    if !o.certifiedWordPrimsOnly then
+      IO.eprintln "ixcc-aiur: --certified-build requires --certified-word-prims"
+      return 1
+    if o.fuelEraseMin < FuelErase.minFuel55Bound then
+      IO.eprintln s!"ixcc-aiur: --certified-build requires --fuel-erase-min >= {FuelErase.minFuel55Bound} (2^55), got {o.fuelEraseMin}"
+      return 1
+    if o.maxDegree.isSome then
+      IO.eprintln "ixcc-aiur: --certified-build forbids --max-degree (compileAndReplayParCertified path required; pass --uncertified for manual max-degree)"
+      return 1
+  else if o.witnessIO || o.linkBlake3 || o.paramsEntry then
+    IO.println "ixcc-aiur: UNCERTIFIED build (pass --certified-build for the fail-closed certified gate; pin stamped certified_build=false)"
   if o.field.isWide then
     return ← runTypedWide o front baseSched closureBytes equationsBytes?
   let fir := front.levels.fir
@@ -705,8 +775,10 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
       noDollarMaps={cr.noDollarMapsOk}, libNoProgCalls(strict={cr.libNoProgCallsStrictOk}, \
       exceptWrapper={cr.libNoProgCallsExceptWrapperOk}), \
       helpersSelfContained={cr.helpersSelfContainedOk}, \
+      unfusedOnly={cut.unfusedOnlyOk}, fuelFloor55={cut.fuelFloor55Ok}, \
+      blake3World={cut.blake3WorldOk}, ixvmIOWorld={cut.ixvmIOWorldOk}, aliasSelected={cut.aliasSelectedOk}, \
       paramsEntry(active={cr.paramsEntryActive},matches={cr.paramsDescMatchesOk},clean={cr.paramsBigRepCleanOk},bigCoreLow={cut.bigCoreLowOk},matchesLow={cut.paramsDescLowMatchesOk},cleanLow={cut.paramsBigRepCleanLowOk},fnsOrReaders={cr.paramsFnsOrReadersOk},entryFn={cut.paramsEntryFnOk},alias={cut.paramsAliasOk}), \
-      h3PureVerify(firEq={cut.frontFirMatchesInputOk},cids={cut.frontPureVerifyCIdsFound},arity9={cut.frontPureVerifyArityOk},frontCtors={cut.frontPureVerifyCtorsOk},frontDesc={cut.frontPureVerifyDescOk},p4Ctors={cut.frontPureVerifyP4Ok})"
+      h3PureVerify(firEq={cut.frontFirMatchesInputOk},rootVerify={cut.frontPureVerifyRootNameOk},cids={cut.frontPureVerifyCIdsFound},arity9={cut.frontPureVerifyArityOk},frontCtors={cut.frontPureVerifyCtorsOk},frontDesc={cut.frontPureVerifyDescOk},p4Ctors={cut.frontPureVerifyP4Ok})"
     IO.println s!"linker-trace: certifiedLink={cr.certifiedLinkMode}, \
       byteListElim={cr.byteListElimFired}, opaqueContainerElim={cr.opaqueContainerElimFired}, \
       linkedBindings={cr.totalLinkedBindings} (canInline={cr.inlinedBindingsCount}), \
@@ -827,13 +899,20 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
         inlinedFns={compiled.inlinedFnCount}, maxExpandDepth={compiled.maxExpandDepth}, \
         fuelEraseMin={o.fuelEraseMin}, hfuelMaxRows(slopes=0,u32D=0)={maxRows}, \
         staticHfuel55(slopes=0,u32D=0)={static55}"
+      if o.certifiedBuild && !static55 then
+        IO.eprintln s!"ixcc-aiur: --certified-build failed closed on staticHfuel55 \
+          (fuelEraseMin={o.fuelEraseMin}, inlinedFns={compiled.inlinedFnCount}, \
+          maxExpandDepth={compiled.maxExpandDepth}); no package written"
+        return 1
     else if (o.certifiedCompile || o.certifiedBuild) && compiled.vectorizedCount > 0 then
       IO.println s!"certified-compile: ArtifactValid=false \
         (vectorized chips={compiled.vectorizedCount}; no bounded vectorized soundness headline)"
     if o.degreeBudget then
       IO.println s!"degree-budget: logBlowup {o.logBlowup}, chosen maxDegree {compiled.chosenMaxDegree}"
+    let rootAddr? := front.levels.src.roots[0]?.map Prod.fst
     writePackageAndPin path closureBytes equationsBytes? front.input.names 0 linked.entry
       (o.args.getD []) compiled elapsed o.stats o.certifiedBuild o.constFold
+      o.paramsEntry o.inlineFuse o.fuelEraseMin rootAddr?
     if let some vecPath := o.vecOut then
       let vecBytes ← IO.ofExcept (Aiur.Trace.encodeVectorizationEntries compiled.vectorizedSpecs)
       Aiur.Artifact.write vecPath vecBytes

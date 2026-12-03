@@ -1141,6 +1141,73 @@ theorem paramsAliasWorld_of_check {F : Type} [Field F] [DecidableEq F]
   simp only [Bool.and_eq_true, bne_iff_ne] at h
   exact World.worldHasFn_of_check s h.1 h.2
 
+/-- Strict version of `checkParamsAliasWorld`: REQUIRES `aliasSpec? = some spec` (refuses `none`),
+non-`$` name, zero type params, `ParamsEntry.paramsEntryParamNames`, and exact passthrough body
+`.call (qualified entryLocal) (some []) (paramsEntryParamNames.map .var)`. -/
+def checkParamsAliasWorldStrict {F : Type} [Field F] [DecidableEq F]
+    (s : Generic.Source F) (aliasSpec? : Option CompressionIntrinsics.AliasSpec)
+    (entryLocal : String) : Bool :=
+  match aliasSpec? with
+  | none => false
+  | some spec => checkParamsAliasWorld s (some spec) entryLocal
+
+/-- Soundness of `checkParamsAliasWorldStrict`: guarantees `aliasSpec? = some spec` AND `hAlias`. -/
+theorem paramsAliasWorldStrict_of_check {F : Type} [Field F] [DecidableEq F]
+    {s : Generic.Source F} {aliasSpec? : Option CompressionIntrinsics.AliasSpec} {entryLocal : String}
+    (h : checkParamsAliasWorldStrict s aliasSpec? entryLocal = true) :
+    ∃ spec, aliasSpec? = some spec ∧
+      Gadgets.WorldHasFn s.world spec.entry ParamsEntry.paramsEntryParamNames
+        (.call (qualified entryLocal) (some [])
+          (ParamsEntry.paramsEntryParamNames.map (Aiur.Generic.Expr.var (α := F)))) := by
+  cases aliasSpec? with
+  | none => cases h
+  | some spec => exact ⟨spec, rfl, paramsAliasWorld_of_check h⟩
+
+/-- Check that `l.aliasSpec? = some spec`, `spec.entry == l.entry`, and `l.prepared.find? l.entry`
+selects an entry whose resolved name equals `l.entry`. -/
+def checkAliasSelected (l : Driver.TypedLinked) : Bool :=
+  match l.aliasSpec? with
+  | none => false
+  | some spec =>
+    (spec.entry == l.entry) &&
+    match l.prepared.find? l.entry with
+    | some entry => entry.resolved.name == l.entry
+    | none => false
+
+/-- Soundness of `checkAliasSelected`: discharges `hAliasSpec`, `selected`, and `hEntryEq`. -/
+theorem aliasSelected_of_check {l : Driver.TypedLinked}
+    (h : checkAliasSelected l = true) :
+    ∃ spec, l.aliasSpec? = some spec ∧ spec.entry = l.entry ∧
+      ∃ entry, l.prepared.find? l.entry = some entry ∧ entry.resolved.name = l.entry := by
+  unfold checkAliasSelected at h
+  cases hSpec : l.aliasSpec? with
+  | none => rw [hSpec] at h; cases h
+  | some spec =>
+    rw [hSpec] at h
+    simp only [Bool.and_eq_true, beq_iff_eq] at h
+    obtain ⟨hEqEntry, hFind⟩ := h
+    cases hSel : l.prepared.find? l.entry with
+    | none => rw [hSel] at hFind; cases hFind
+    | some entry =>
+      rw [hSel] at hFind
+      exact ⟨spec, rfl, hEqEntry, entry, rfl, beq_iff_eq.mp hFind⟩
+
+/-- Expected canonical certified verifier root name. -/
+def expectedCertifiedRootName : String := "IxCCAiur.IxVM.verify"
+
+/-- Check that root `rootIdx` of `fr` is labeled `"IxCCAiur.IxVM.verify"` AND its Ixon address
+matches the `.ixe` §4 name table entry for `"IxCCAiur.IxVM.verify"` (refusing any other root
+such as `Entry.verifyPure` or an arbitrary `--root NAME=ADDR` alias). -/
+def checkFrontPureVerifyRootName (fr : Driver.Front) (rootIdx : Nat) : Bool :=
+  (fr.input.names[rootIdx]? == some expectedCertifiedRootName) &&
+  match (IxCC.Src.AutoHints.extractNamedMap fr.input.env).toOption with
+  | none => false
+  | some named =>
+    match named[expectedCertifiedRootName]?, fr.levels.src.roots[rootIdx]? with
+    | some verifyAddr, some (rootAddr, srcRoot) =>
+      (rootAddr == verifyAddr) && (fr.levels.src.lookup verifyAddr == some srcRoot)
+    | _, _ => false
+
 /-- Automatically extract the 7 `VerifyParams` source constructor CIds directly from `(env, src)`
 via the `.ixe` §4 name table (`IxCC.Src.AutoHints.extractNamedMap`). -/
 def FrontPureVerifyCIds.ofEnvSrc? (env : IxCC.Ixon.V3.Env) (src : IxCC.Src.Program) :
@@ -1217,43 +1284,65 @@ def checkFrontPureVerifyP4 (front : IxCC.Recheck.FrontFir) (P4 : Program)
   checkFrontCtorMatchesP4 front P4 cids.listCons desc.tagsList.idxCons 2 &&
   checkFrontCtorMatchesP4 front P4 cids.paramsMk desc.params.idxMk 7
 
-/-- Complete S6 cutover report extending `CertifiedChecksReport` with:
+/-- Airtight S7 certified-cutover report extending `CertifiedChecksReport` with mandatory:
+- Unfused-only enforcement (`unfusedOnlyOk`: refuses `inlineFuseEnabled = true`),
+- `2^55` fuel floor enforcement (`fuelFloor55Ok`: refuses `fuelEraseMin < 2^55`),
 - Unfused bound-intrinsic `BigLoweredWorld` checking (`unfusedBigLoweredWorldOk`),
-- Unfused `--params-entry` `hentry` (`paramsEntryFnOk`) and `hAlias` (`paramsAliasOk`) checks,
+- Decidable `Blake3` + `IxVMIO` world checking (`blake3WorldOk`, `ixvmIOWorldOk`, discharging `hix`),
+- Strict alias selection & wrapper checks (`aliasSelectedOk`, `paramsAliasOk` refusing `none`),
+- Unconditional `--params-entry` and `front? = some fr` enforcement (no vacuous skip branches),
+- Root-identity check against `"IxCCAiur.IxVM.verify"` (`frontPureVerifyRootNameOk`),
 - In-band `H3` `PureVerify` front-half checks (`frontFirMatchesInputOk`, `frontPureVerifyCIdsFound`,
   `frontPureVerifyArityOk`, `frontPureVerifyCtorsOk`, `frontPureVerifyDescOk`, `frontPureVerifyP4Ok`). -/
 structure CertifiedCutoverReport where
   base : CertifiedChecksReport
+  /-- True iff `inlineFuseEnabled = false` (fused mode is refused by the certified cutover gate). -/
+  unfusedOnlyOk : Bool
+  /-- True iff `FuelErase.minFuel55Bound ≤ fuelEraseMin` (`2^55` floor). -/
+  fuelFloor55Ok : Bool
   /-- True iff `l.loweredRaw? = some lpRaw` and `checkUnfusedBigLoweredWorld s lpRaw bigNatPlan boundFunIds`. -/
   unfusedBigLoweredWorldOk : Bool
+  /-- True iff `Blake3Spec.checkBlake3World s = true` (needed for `IxVMIOWorld`). -/
+  blake3WorldOk : Bool
+  /-- True iff `WitnessIO.checkIxvmIOFunctions s = true` (discharges `hix : IxVMIOWorld`). -/
+  ixvmIOWorldOk : Bool
+  /-- True iff `checkAliasSelected l = true` (discharges `hAliasSpec`, `selected`, `hEntryEq`). -/
+  aliasSelectedOk : Bool
   /-- True iff `bigCoreProgram { l.firWork with exports := [] } l.lowered.cert l.bigNatPlan = true`. -/
   bigCoreLowOk : Bool
-  /-- True iff `!paramsEntryActive` or `desc.matches { l.firWork with exports := [] } l.lowered.cert root = true`. -/
+  /-- True iff `l.paramsDesc? = some desc` and `desc.matches { l.firWork with exports := [] } l.lowered.cert root = true`. -/
   paramsDescLowMatchesOk : Bool
-  /-- True iff `!paramsEntryActive` or `paramsBigRepClean { l.firWork with exports := [] } l.lowered.cert l.bigNatPlan desc root = true`. -/
+  /-- True iff `l.paramsDesc? = some desc` and `paramsBigRepClean { l.firWork with exports := [] } l.lowered.cert l.bigNatPlan desc root = true`. -/
   paramsBigRepCleanLowOk : Bool
-  /-- True iff `!paramsEntryActive` or `checkParamsEntryFnWorld s desc entryLocal root = true`. -/
+  /-- True iff `l.paramsDesc? = some desc` and `checkParamsEntryFnWorld s desc entryLocal root = true`. -/
   paramsEntryFnOk : Bool
-  /-- True iff `!paramsEntryActive` or `checkParamsAliasWorld s l.aliasSpec? entryLocal = true`. -/
+  /-- True iff `l.paramsDesc? = some desc` and `checkParamsAliasWorldStrict s l.aliasSpec? entryLocal = true`. -/
   paramsAliasOk : Bool
-  /-- Whether `front? = some front` was supplied for in-band `H3` front-half checking. -/
+  /-- Whether `front? = some front` was supplied (REQUIRED by `mandatoryOk`). -/
   frontProvided : Bool
-  /-- True iff `!frontProvided` or `Driver.firProgramEq front.levels.fir l.firInput = true`. -/
+  /-- True iff `front? = some fr` and `Driver.firProgramEq fr.levels.fir l.firInput = true`. -/
   frontFirMatchesInputOk : Bool
-  /-- True iff `!frontProvided` or `FrontPureVerifyCIds.ofEnvSrc?` extracted all 7 CIds. -/
+  /-- True iff `front? = some fr` and `checkFrontPureVerifyRootName fr rootIdx = true`. -/
+  frontPureVerifyRootNameOk : Bool
+  /-- True iff `front? = some fr` and `FrontPureVerifyCIds.ofEnvSrc?` extracted all 7 CIds. -/
   frontPureVerifyCIdsFound : Bool
-  /-- True iff `!frontProvided` or `checkFrontPureVerifyArity front.levels rootIdx srcRoot = true`. -/
+  /-- True iff `front? = some fr` and `checkFrontPureVerifyArity fr.levels rootIdx srcRoot = true`. -/
   frontPureVerifyArityOk : Bool
-  /-- True iff `!frontProvided` or `checkFrontPureVerifyCtors front.levels cids = true`. -/
+  /-- True iff `front? = some fr` and `checkFrontPureVerifyCtors fr.levels cids = true`. -/
   frontPureVerifyCtorsOk : Bool
-  /-- True iff `!frontProvided` or `checkFrontPureVerifyDesc front.levels desc cids = true`. -/
+  /-- True iff `front? = some fr`, `l.paramsDesc? = some desc`, and `checkFrontPureVerifyDesc fr.levels desc cids = true`. -/
   frontPureVerifyDescOk : Bool
-  /-- True iff `!frontProvided` or `checkFrontPureVerifyP4 front.levels l.firWork desc cids = true`. -/
+  /-- True iff `front? = some fr`, `l.paramsDesc? = some desc`, and `checkFrontPureVerifyP4 fr.levels l.firWork desc cids = true`. -/
   frontPureVerifyP4Ok : Bool
 
-/-- Fail-closed S6 cutover gate: verifies EVERY decidable hypothesis of `IxVMCertChain`
-(unfused with bound intrinsics or fused) plus in-band `H3` `PureVerify` front-half checks
-whenever `paramsEntryActive && frontProvided`. -/
+/-- Airtight fail-closed S7 certified-cutover gate: unconditionally refuses `inlineFuse = true`,
+`fuelEraseMin < 2^55`, `paramsEntry = false`, `aliasSpec? = none`, missing `front?`, or any root
+other than `IxCCAiur.IxVM.verify`, and checks all decidable hypotheses of
+`Translate.h10_ixvmC_sound_of_certifiedCutover` (including `Blake3` + `IxVMIO` world for `hix`,
+alias selection, `BigLoweredWorld`, `{ firWork with exports := [] }`, and structural `H3`).
+Remaining obligations outside this boolean gate: `hRun` (translator execution), `hBound` (bound
+intrinsics), `hbud` (`ptrEq` clock budget), `hfuel` with concrete slopes/ROM depth, and
+proof-time trace/verifier acceptance hypotheses. -/
 def CertifiedCutoverReport.mandatoryOk (r : CertifiedCutoverReport) : Bool :=
   let b := r.base
   b.noConstFold &&
@@ -1275,25 +1364,31 @@ def CertifiedCutoverReport.mandatoryOk (r : CertifiedCutoverReport) : Bool :=
   b.progNonGenericOk &&
   b.noDollarMapsOk &&
   b.libNoProgCallsExceptWrapperOk &&
-  (if b.inlineFuseEnabled then
-    b.runTierEqOk &&
-    b.runSubOk &&
-    b.inlineFuseSideCondOk &&
-    b.prunedFnsOk &&
-    b.onlyPrunedOk &&
-    b.helpersSelfContainedOk
-  else
-    r.unfusedBigLoweredWorldOk) &&
-  (!b.paramsEntryActive ||
-    (b.paramsDescMatchesOk && b.paramsBigRepCleanOk && b.paramsFnsOrReadersOk &&
-      r.bigCoreLowOk && r.paramsDescLowMatchesOk && r.paramsBigRepCleanLowOk &&
-      (b.inlineFuseEnabled || (r.paramsEntryFnOk && r.paramsAliasOk)) &&
-      (!r.frontProvided ||
-        (r.frontFirMatchesInputOk && r.frontPureVerifyCIdsFound &&
-         r.frontPureVerifyArityOk && r.frontPureVerifyCtorsOk &&
-         r.frontPureVerifyDescOk && r.frontPureVerifyP4Ok))))
+  r.unfusedOnlyOk &&
+  r.fuelFloor55Ok &&
+  r.unfusedBigLoweredWorldOk &&
+  r.blake3WorldOk &&
+  r.ixvmIOWorldOk &&
+  r.aliasSelectedOk &&
+  b.paramsEntryActive &&
+  b.paramsDescMatchesOk &&
+  b.paramsBigRepCleanOk &&
+  b.paramsFnsOrReadersOk &&
+  r.bigCoreLowOk &&
+  r.paramsDescLowMatchesOk &&
+  r.paramsBigRepCleanLowOk &&
+  r.paramsEntryFnOk &&
+  r.paramsAliasOk &&
+  r.frontProvided &&
+  r.frontFirMatchesInputOk &&
+  r.frontPureVerifyRootNameOk &&
+  r.frontPureVerifyCIdsFound &&
+  r.frontPureVerifyArityOk &&
+  r.frontPureVerifyCtorsOk &&
+  r.frontPureVerifyDescOk &&
+  r.frontPureVerifyP4Ok
 
-/-- Human-readable list of failed mandatory S6 cutover checks. -/
+/-- Human-readable list of failed mandatory S7 certified-cutover checks. -/
 def CertifiedCutoverReport.failedMandatory (r : CertifiedCutoverReport) : List String :=
   let b := r.base
   let checks : List (String × Bool) :=
@@ -1315,40 +1410,37 @@ def CertifiedCutoverReport.failedMandatory (r : CertifiedCutoverReport) : List S
      ("checkNoDollarCalls", b.noDollarCallsOk),
      ("checkProgNonGeneric", b.progNonGenericOk),
      ("checkNoDollarMaps", b.noDollarMapsOk),
-     ("checkLibNoProgCallsExcept", b.libNoProgCallsExceptWrapperOk)] ++
-    (if b.inlineFuseEnabled then
-      [("runTierEq(lpRun,lpOrig)", b.runTierEqOk),
-       ("checkRunSub(lpOrig,lpRun)", b.runSubOk),
-       ("checkInlineFuseSideCond(lpRun)", b.inlineFuseSideCondOk),
-       ("checkPrunedFunctions(lpRun)", b.prunedFnsOk),
-       ("checkOnlyPruned(lpRun)", b.onlyPrunedOk),
-       ("checkHelpersSelfContained(lpRun)", b.helpersSelfContainedOk)]
-     else
-      [("checkUnfusedBigLoweredWorld(lpRaw)", r.unfusedBigLoweredWorldOk)]) ++
-    (if b.paramsEntryActive then
-      [("paramsDesc.matches", b.paramsDescMatchesOk),
-       ("paramsBigRepClean", b.paramsBigRepCleanOk),
-       ("paramsFnsOrReaders", b.paramsFnsOrReadersOk),
-       ("bigCoreProgram(exports=[])", r.bigCoreLowOk),
-       ("paramsDesc.matches(exports=[])", r.paramsDescLowMatchesOk),
-       ("paramsBigRepClean(exports=[])", r.paramsBigRepCleanLowOk)] ++
-      (if b.inlineFuseEnabled then []
-       else [("checkParamsEntryFnWorld", r.paramsEntryFnOk),
-             ("checkParamsAliasWorld", r.paramsAliasOk)]) ++
-      (if r.frontProvided then
-        [("h3:frontFirEqInput", r.frontFirMatchesInputOk),
-         ("h3:pureVerifyCIdsFound", r.frontPureVerifyCIdsFound),
-         ("h3:rootArity9", r.frontPureVerifyArityOk),
-         ("h3:frontCtorsOk", r.frontPureVerifyCtorsOk),
-         ("h3:frontDescOk", r.frontPureVerifyDescOk),
-         ("h3:p4CtorsMatch", r.frontPureVerifyP4Ok)]
-       else [])
-     else [])
+     ("checkLibNoProgCallsExcept", b.libNoProgCallsExceptWrapperOk),
+     ("unfusedOnly(!inlineFuse)", r.unfusedOnlyOk),
+     ("fuelFloor>=2^55", r.fuelFloor55Ok),
+     ("checkUnfusedBigLoweredWorld(lpRaw)", r.unfusedBigLoweredWorldOk),
+     ("checkBlake3World", r.blake3WorldOk),
+     ("checkIxvmIOFunctions", r.ixvmIOWorldOk),
+     ("checkAliasSelected", r.aliasSelectedOk),
+     ("paramsEntryActive", b.paramsEntryActive),
+     ("paramsDesc.matches", b.paramsDescMatchesOk),
+     ("paramsBigRepClean", b.paramsBigRepCleanOk),
+     ("paramsFnsOrReaders", b.paramsFnsOrReadersOk),
+     ("bigCoreProgram(exports=[])", r.bigCoreLowOk),
+     ("paramsDesc.matches(exports=[])", r.paramsDescLowMatchesOk),
+     ("paramsBigRepClean(exports=[])", r.paramsBigRepCleanLowOk),
+     ("checkParamsEntryFnWorld", r.paramsEntryFnOk),
+     ("checkParamsAliasWorldStrict", r.paramsAliasOk),
+     ("frontProvided", r.frontProvided),
+     ("h3:frontFirEqInput", r.frontFirMatchesInputOk),
+     ("h3:rootNameVerify", r.frontPureVerifyRootNameOk),
+     ("h3:pureVerifyCIdsFound", r.frontPureVerifyCIdsFound),
+     ("h3:rootArity9", r.frontPureVerifyArityOk),
+     ("h3:frontCtorsOk", r.frontPureVerifyCtorsOk),
+     ("h3:frontDescOk", r.frontPureVerifyDescOk),
+     ("h3:p4CtorsMatch", r.frontPureVerifyP4Ok)]
   (checks.filter (!·.2)).map Prod.fst
 
-/-- Evaluate every decidable S6 cutover hypothesis on `(l, front?)`. -/
+/-- Evaluate every decidable S7 certified-cutover check on `(l, front?)`.
+Unconditionally refuses `inlineFuseEnabled = true`, `fuelEraseMin < 2^55`, `l.paramsDesc? = none`,
+`l.aliasSpec? = none`, `front? = none`, or any root other than `IxCCAiur.IxVM.verify`. -/
 def evaluateCertifiedCutoverChecks (l : Driver.TypedLinked)
-    (fuelEraseMin : Nat := FuelErase.depthRowBound)
+    (fuelEraseMin : Nat := FuelErase.minFuel55Bound)
     (inlineFuseEnabled : Bool := false)
     (rootIdx : Nat := 0)
     (front? : Option Driver.Front := none) : CertifiedCutoverReport :=
@@ -1356,61 +1448,60 @@ def evaluateCertifiedCutoverChecks (l : Driver.TypedLinked)
   let s := l.prepared.environment.source
   let entryLocal := l.paramsEntryName?.getD (entryName 0)
   let firLow : Program := { l.firWork with exports := [] }
+  let unfusedOnlyOk := !inlineFuseEnabled
+  let fuelFloor55Ok := decide (FuelErase.minFuel55Bound ≤ fuelEraseMin)
   let unfusedBigLoweredWorldOk := match l.loweredRaw? with
     | some lpRaw => checkUnfusedBigLoweredWorld s lpRaw l.bigNatPlan l.boundFunIds
     | none => false
+  let blake3WorldOk := Blake3Spec.checkBlake3World s
+  let ixvmIOWorldOk := WitnessIO.checkIxvmIOFunctions s
+  let aliasSelectedOk := checkAliasSelected l
   let bigCoreLowOk := bigCoreProgram firLow l.lowered.cert l.bigNatPlan
   let paramsDescLowMatchesOk := match l.paramsDesc?, l.firInput.exports[rootIdx]? with
     | some desc, some root => desc.matches firLow l.lowered.cert root
-    | none, _ => true
-    | some _, none => false
+    | _, _ => false
   let paramsBigRepCleanLowOk := match l.paramsDesc?, l.firInput.exports[rootIdx]? with
     | some desc, some root => paramsBigRepClean firLow l.lowered.cert l.bigNatPlan desc root
-    | none, _ => true
-    | some _, none => false
+    | _, _ => false
   let paramsEntryFnOk := match l.paramsDesc?, l.firInput.exports[rootIdx]? with
     | some desc, some root => checkParamsEntryFnWorld s desc entryLocal root
-    | none, _ => true
-    | some _, none => false
+    | _, _ => false
   let paramsAliasOk := match l.paramsDesc? with
-    | some _ => checkParamsAliasWorld s l.aliasSpec? entryLocal
-    | none => true
+    | some _ => checkParamsAliasWorldStrict s l.aliasSpec? entryLocal
+    | none => false
   let frontProvided := front?.isSome
   let frontFirMatchesInputOk := match front? with
-    | none => true
+    | none => false
     | some fr => Driver.firProgramEq fr.levels.fir l.firInput
+  let frontPureVerifyRootNameOk := match front? with
+    | none => false
+    | some fr => checkFrontPureVerifyRootName fr rootIdx
   let frontCids? : Option FrontPureVerifyCIds := match front? with
     | none => none
     | some fr => FrontPureVerifyCIds.ofEnvSrc? fr.input.env fr.levels.src
-  let frontPureVerifyCIdsFound := match front?, l.paramsDesc? with
-    | some _, some _ => frontCids?.isSome
-    | _, _ => true
-  let frontPureVerifyArityOk := match front?, l.paramsDesc? with
-    | some fr, some _ =>
+  let frontPureVerifyCIdsFound := frontCids?.isSome
+  let frontPureVerifyArityOk := match front? with
+    | some fr =>
       match fr.levels.src.roots[rootIdx]? with
       | some (_, srcRoot) => checkFrontPureVerifyArity fr.levels rootIdx srcRoot
       | none => false
-    | _, _ => true
-  let frontPureVerifyCtorsOk := match front?, l.paramsDesc? with
-    | some fr, some _ =>
-      match frontCids? with
-      | some cids => checkFrontPureVerifyCtors fr.levels cids
-      | none => false
-    | _, _ => true
-  let frontPureVerifyDescOk := match front?, l.paramsDesc? with
-    | some fr, some desc =>
-      match frontCids? with
-      | some cids => checkFrontPureVerifyDesc fr.levels desc cids
-      | none => false
-    | _, _ => true
-  let frontPureVerifyP4Ok := match front?, l.paramsDesc? with
-    | some fr, some desc =>
-      match frontCids? with
-      | some cids => checkFrontPureVerifyP4 fr.levels l.firWork desc cids
-      | none => false
-    | _, _ => true
+    | none => false
+  let frontPureVerifyCtorsOk := match front?, frontCids? with
+    | some fr, some cids => checkFrontPureVerifyCtors fr.levels cids
+    | _, _ => false
+  let frontPureVerifyDescOk := match front?, l.paramsDesc?, frontCids? with
+    | some fr, some desc, some cids => checkFrontPureVerifyDesc fr.levels desc cids
+    | _, _, _ => false
+  let frontPureVerifyP4Ok := match front?, l.paramsDesc?, frontCids? with
+    | some fr, some desc, some cids => checkFrontPureVerifyP4 fr.levels l.firWork desc cids
+    | _, _, _ => false
   { base
+    unfusedOnlyOk
+    fuelFloor55Ok
     unfusedBigLoweredWorldOk
+    blake3WorldOk
+    ixvmIOWorldOk
+    aliasSelectedOk
     bigCoreLowOk
     paramsDescLowMatchesOk
     paramsBigRepCleanLowOk
@@ -1418,17 +1509,20 @@ def evaluateCertifiedCutoverChecks (l : Driver.TypedLinked)
     paramsAliasOk
     frontProvided
     frontFirMatchesInputOk
+    frontPureVerifyRootNameOk
     frontPureVerifyCIdsFound
     frontPureVerifyArityOk
     frontPureVerifyCtorsOk
     frontPureVerifyDescOk
     frontPureVerifyP4Ok }
 
-/-- Complete bundle of decidable S6 cutover theorem hypotheses discharged whenever
+/-- Complete bundle of decidable S7 certified-cutover theorem hypotheses discharged whenever
 `(evaluateCertifiedCutoverChecks l fuelEraseMin inlineFuseEnabled rootIdx front?).mandatoryOk = true`. -/
 structure CertifiedCutoverHyps (l : Driver.TypedLinked)
     (fuelEraseMin : Nat) (inlineFuseEnabled : Bool) (rootIdx : Nat)
     (front? : Option Driver.Front) : Prop where
+  unfused : inlineFuseEnabled = false
+  fuelFloor55 : FuelErase.minFuel55Bound ≤ fuelEraseMin
   constFoldEq : l.firWork = l.firBase
   firChain :
     FirPassCompose.FirChain l.firInput l.fuelErase.program l.firDead l.firPoly l.firBase
@@ -1442,6 +1536,10 @@ structure CertifiedCutoverHyps (l : Driver.TypedLinked)
   skipNonIxVMIO :
     (match l.aliasSpec? with | some spec => [spec.entry] | none => []).all
       (fun nm => !isIxVMIOQName nm) = true
+  ixvmIOWorld : WitnessIO.IxVMIOWorld l.prepared.environment.source.world
+  aliasSelected :
+    ∃ spec, l.aliasSpec? = some spec ∧ spec.entry = l.entry ∧
+      ∃ entry, l.prepared.find? l.entry = some entry ∧ entry.resolved.name = l.entry
   rootInfo :
     ∃ root fd,
       l.firInput.exports[rootIdx]? = some root ∧
@@ -1449,22 +1547,11 @@ structure CertifiedCutoverHyps (l : Driver.TypedLinked)
       l.firWork.fun? root = some fd ∧
       root < l.firWork.size ∧
       l.fuelErase.plan.get? root = none
-  inlineFuseHyps :
-    inlineFuseEnabled = true →
-    ∃ lpOrig,
-      l.loweredRaw? = some lpOrig ∧
-      let lpRun := l.loweredPreFuse?.getD l.lowered
-      let skip := match l.aliasSpec? with | some spec => [spec.entry] | none => []
-      let roots := [l.paramsEntryName?.getD (entryName 0)]
-      lpRun.tier = lpOrig.tier ∧
-      (∀ g ∈ lpOrig.program.functions,
-        isUnboundFnName l.boundFunIds g.name → g ∈ lpRun.program.functions) ∧
-      checkInlineFuseDriverExcept skip l.prepared.environment.source roots lpRun = true
   unfusedHyps :
-    inlineFuseEnabled = false →
     ∃ lpRaw,
       l.loweredRaw? = some lpRaw ∧
       checkUnfusedBigLoweredWorld l.prepared.environment.source lpRaw l.bigNatPlan l.boundFunIds = true
+  paramsActive : ∃ desc, l.paramsDesc? = some desc
   paramsHyps :
     ∀ desc, l.paramsDesc? = some desc →
     ∀ root, l.firInput.exports[rootIdx]? = some root →
@@ -1475,29 +1562,21 @@ structure CertifiedCutoverHyps (l : Driver.TypedLinked)
       bigCoreProgram firLow l.lowered.cert l.bigNatPlan = true ∧
       desc.matches firLow l.lowered.cert root = true ∧
       paramsBigRepClean firLow l.lowered.cert l.bigNatPlan desc root = true ∧
-      (inlineFuseEnabled = true →
-        let lpRun := l.loweredPreFuse?.getD l.lowered
-        ParamsEntry.paramsEntryFn desc entryLocal (funName root) ∈ lpRun.program.functions ∧
-        WitnessIO.streamToDataByteListFn desc.byteListDesc ∈ lpRun.program.functions ∧
-        ParamsEntry.checkU32Fn ∈ lpRun.program.functions ∧
-        ParamsEntry.readDigestFn desc ∈ lpRun.program.functions ∧
-        ParamsEntry.readKeyedBytesFn desc ∈ lpRun.program.functions ∧
-        ParamsEntry.readKeyedTagsFn desc ∈ lpRun.program.functions ∧
-        ParamsEntry.readParamsFn desc ∈ lpRun.program.functions) ∧
-      (inlineFuseEnabled = false →
-        ParamsEntry.ParamsReadersWorld l.prepared.environment.source.world desc ∧
-        Gadgets.WorldHasFn l.prepared.environment.source.world (qualified entryLocal)
+      ParamsEntry.ParamsReadersWorld l.prepared.environment.source.world desc ∧
+      Gadgets.WorldHasFn l.prepared.environment.source.world (qualified entryLocal)
+        ParamsEntry.paramsEntryParamNames
+        (Lower.qualifyExprF Driver.F (ParamsEntry.paramsEntryBody desc (funName root))) ∧
+      (∀ spec, l.aliasSpec? = some spec →
+        Gadgets.WorldHasFn l.prepared.environment.source.world spec.entry
           ParamsEntry.paramsEntryParamNames
-          (Lower.qualifyExprF Driver.F (ParamsEntry.paramsEntryBody desc (funName root))) ∧
-        (∀ spec, l.aliasSpec? = some spec →
-          Gadgets.WorldHasFn l.prepared.environment.source.world spec.entry
-            ParamsEntry.paramsEntryParamNames
-            (.call (qualified entryLocal) (some [])
-              (ParamsEntry.paramsEntryParamNames.map (Aiur.Generic.Expr.var (α := Driver.F))))))
+          (.call (qualified entryLocal) (some [])
+            (ParamsEntry.paramsEntryParamNames.map (Aiur.Generic.Expr.var (α := Driver.F)))))
+  frontPresent : ∃ fr, front? = some fr
   frontHyps :
     ∀ fr, front? = some fr →
     ∀ desc, l.paramsDesc? = some desc →
       fr.levels.fir = l.firInput ∧
+      checkFrontPureVerifyRootName fr rootIdx = true ∧
       ∃ rootAddr srcRoot cids,
         fr.levels.src.roots[rootIdx]? = some (rootAddr, srcRoot) ∧
         FrontPureVerifyCIds.ofEnvSrc? fr.input.env fr.levels.src = some cids ∧
@@ -1506,10 +1585,12 @@ structure CertifiedCutoverHyps (l : Driver.TypedLinked)
         checkFrontPureVerifyDesc fr.levels desc cids = true ∧
         checkFrontPureVerifyP4 fr.levels l.firWork desc cids = true
 
-/-- **Soundness of the S6 cutover `--certified-build` boolean gate (`certifiedCutoverChecks_implies_hyps`)**:
+/-- **Soundness of the airtight S7 certified-cutover boolean gate (`certifiedCutoverChecks_implies_hyps`)**:
 passing `(evaluateCertifiedCutoverChecks l fuelEraseMin inlineFuseEnabled rootIdx front?).mandatoryOk = true`
-formally proves every decidable compiler, FirChain, unfused/fused world, `ParamsEntry`
-(`ParamsReadersWorld` + `hentry` + `hAlias`), and `H3` `PureVerify` front-half hypothesis. -/
+formally proves `inlineFuseEnabled = false`, `2^55 ≤ fuelEraseMin`, `FirChain`, unfused
+`BigLoweredWorld`, `WitnessIO.IxVMIOWorld` (`hix`), alias selection (`selected`/`hEntryEq`),
+`ParamsEntry` (`ParamsReadersWorld` + `hentry` + `hAlias`), root-name identity against
+`IxCCAiur.IxVM.verify`, and all structural `H3` front-half checks. -/
 theorem certifiedCutoverChecks_implies_hyps
     (l : Driver.TypedLinked) (fuelEraseMin : Nat) (inlineFuseEnabled : Bool)
     (rootIdx : Nat) (front? : Option Driver.Front)
@@ -1518,9 +1599,17 @@ theorem certifiedCutoverChecks_implies_hyps
   unfold CertifiedCutoverReport.mandatoryOk evaluateCertifiedCutoverChecks evaluateCertifiedChecks at h
   dsimp only at h
   simp only [Bool.and_eq_true] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hNoCF, hFuel⟩, hDead⟩, hPoly⟩, hSplit⟩, hBC⟩, _hWR⟩, hTWFinal⟩,
-    hKpB⟩, hEmptyB⟩, hP4Root⟩, hSkipNP⟩, hSkipIO⟩, hNoCallsSkip⟩, hTierPre⟩, hNoDolC⟩, hProgNG⟩,
-    hNoDolM⟩, hLibExc⟩, hFuseBranch⟩, hParamsBranch⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hNoCF, hFuel⟩, hDead⟩, hPoly⟩, hSplit⟩, hBC⟩,
+    _hWR⟩, hTWFinal⟩, hKpB⟩, hEmptyB⟩, hP4Root⟩, _hSkipNP⟩, hSkipIO⟩, _hNoCallsSkip⟩,
+    _hTierPre⟩, _hNoDolC⟩, _hProgNG⟩, _hNoDolM⟩, _hLibExc⟩, hUnfOnly⟩, hFloor55⟩, hUnfBig⟩,
+    hB3W⟩, hIxIO⟩, hAliasSel⟩, hParamsAct⟩, hMatch⟩, hClean⟩, hFnsOrR⟩, hBCLow⟩, hMatchLow⟩,
+    hCleanLow⟩, hEntryFn⟩, hAliasW⟩, hFrontProv⟩, hFirEq⟩, hRootNm⟩, hCIdsFound⟩, hArity⟩,
+    hCtors⟩, hDescOk⟩, hP4Ok⟩ := h
+  have hNIF : inlineFuseEnabled = false := by
+    cases inlineFuseEnabled with
+    | false => rfl
+    | true => cases hUnfOnly
+  have hFloor : FuelErase.minFuel55Bound ≤ fuelEraseMin := of_decide_eq_true hFloor55
   have hCF : l.firWork = l.firBase := (Driver.firProgramEq_eq hNoCF).symm
   have hFuelChain :
       l.fuelErase.program = l.firInput ∨
@@ -1556,7 +1645,9 @@ theorem certifiedCutoverChecks_implies_hyps
     · exact Or.inl (Driver.firProgramEq_eq hEq).symm
     · exact Or.inr hChk
   refine
-    { constFoldEq := hCF
+    { unfused := hNIF
+      fuelFloor55 := hFloor
+      constFoldEq := hCF
       firChain := ⟨hFuelChain, hDeadChain, hPolyChain, hSplitChain⟩
       bigCore := hBC
       typedWorldFinal := hTWFinal
@@ -1567,47 +1658,41 @@ theorem certifiedCutoverChecks_implies_hyps
         rw [he, Bool.not_true, Bool.false_or] at hEmptyB
         exact List.isEmpty_iff.mp hEmptyB
       skipNonIxVMIO := hSkipIO
+      ixvmIOWorld := WitnessIO.ixvmIOWorld_of_blake3 (Blake3Spec.blake3LibraryWorld_of_check hB3W) hIxIO
+      aliasSelected := aliasSelected_of_check hAliasSel
       rootInfo := checkP4Root_sound hP4Root
-      inlineFuseHyps := fun hIF => by
-        simp only [hIF, ↓reduceIte, Bool.and_eq_true] at hFuseBranch
-        obtain ⟨⟨⟨⟨⟨hTierEq, hSubB⟩, hSC⟩, hPruned⟩, hOnly⟩, hHelp⟩ := hFuseBranch
+      unfusedHyps := by
         cases hRaw : l.loweredRaw? with
-        | none => rw [hRaw] at hTierEq; cases hTierEq
-        | some lpOrig =>
-          rw [hRaw] at hTierEq hSubB
-          refine ⟨lpOrig, rfl, beq_iff_eq.mp hTierEq, LinkPasses.runSub_of_checkRunSub hSubB, ?_⟩
-          simp only [checkInlineFuseDriverExcept, Bool.and_eq_true]
-          exact ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hSkipNP, hSC⟩, hTierPre⟩, hPruned⟩, hOnly⟩, hNoDolC⟩, hNoCallsSkip⟩,
-            hProgNG⟩, hNoDolM⟩, hLibExc⟩, hHelp⟩
-      unfusedHyps := fun hNIF => by
-        rw [hNIF] at hFuseBranch
-        simp only [Bool.false_eq_true, ↓reduceIte] at hFuseBranch
-        cases hRaw : l.loweredRaw? with
-        | none => rw [hRaw] at hFuseBranch; cases hFuseBranch
+        | none => rw [hRaw] at hUnfBig; cases hUnfBig
         | some lpRaw =>
-          rw [hRaw] at hFuseBranch
-          exact ⟨lpRaw, rfl, hFuseBranch⟩
+          rw [hRaw] at hUnfBig
+          exact ⟨lpRaw, rfl, hUnfBig⟩
+      paramsActive := by
+        cases hD : l.paramsDesc? with
+        | none => rw [hD] at hParamsAct; cases hParamsAct
+        | some desc => exact ⟨desc, rfl⟩
       paramsHyps := fun desc hDesc root hRoot => by
-        rw [hDesc, hRoot] at hParamsBranch
-        simp only [Option.isSome_some, Bool.not_true, Bool.false_or, Bool.and_eq_true] at hParamsBranch
-        obtain ⟨⟨⟨⟨⟨⟨⟨hMatch, hClean⟩, hFnsOrR⟩, hBCLow⟩, hMatchLow⟩, hCleanLow⟩, hEntryAlias⟩, _hFront⟩ := hParamsBranch
-        refine ⟨hMatch, hClean, hBCLow, hMatchLow, hCleanLow, fun hIF => ?_, fun hNIF => ?_⟩
-        · simp only [hIF, ↓reduceIte] at hFnsOrR
-          exact checkParamsFnsMem_sound hFnsOrR
-        · rw [hNIF] at hFnsOrR hEntryAlias
-          simp only [Bool.false_eq_true, ↓reduceIte] at hFnsOrR
-          simp only [Bool.false_or, Bool.and_eq_true] at hEntryAlias
-          obtain ⟨hEntryFn, hAlias⟩ := hEntryAlias
-          refine ⟨ParamsEntry.paramsReadersWorld_of_check hFnsOrR,
-                  paramsEntryFnWorld_of_check hEntryFn, fun spec hSpec => ?_⟩
-          rw [hSpec] at hAlias
-          exact paramsAliasWorld_of_check hAlias
+        rw [hDesc, hRoot] at hMatch hClean hFnsOrR hMatchLow hCleanLow hEntryFn
+        rw [hDesc] at hAliasW
+        dsimp only at hMatch hClean hFnsOrR hMatchLow hCleanLow hEntryFn hAliasW
+        rw [hNIF] at hFnsOrR
+        simp only [Bool.false_eq_true, ↓reduceIte] at hFnsOrR
+        refine ⟨hMatch, hClean, hBCLow, hMatchLow, hCleanLow,
+          ParamsEntry.paramsReadersWorld_of_check hFnsOrR,
+          paramsEntryFnWorld_of_check hEntryFn, fun spec hSpec => ?_⟩
+        obtain ⟨spec', hSpec', hW⟩ := paramsAliasWorldStrict_of_check hAliasW
+        rw [hSpec, Option.some.injEq] at hSpec'
+        subst hSpec'
+        exact hW
+      frontPresent := by
+        cases hF : front? with
+        | none => rw [hF] at hFrontProv; cases hFrontProv
+        | some fr => exact ⟨fr, rfl⟩
       frontHyps := fun fr hFr desc hDesc => by
-        rw [hFr, hDesc] at hParamsBranch
-        simp only [Option.isSome_some, Bool.not_true, Bool.false_or, Bool.and_eq_true] at hParamsBranch
-        obtain ⟨_, hFront⟩ := hParamsBranch
-        obtain ⟨⟨⟨⟨⟨hFirEq, hCIdsFound⟩, hArity⟩, hCtors⟩, hDescOk⟩, hP4Ok⟩ := hFront
-        refine ⟨Driver.firProgramEq_eq hFirEq, ?_⟩
+        rw [hFr] at hFirEq hRootNm hCIdsFound hArity hCtors hDescOk hP4Ok
+        rw [hDesc] at hDescOk hP4Ok
+        dsimp only at hFirEq hRootNm hCIdsFound hArity hCtors hDescOk hP4Ok
+        refine ⟨Driver.firProgramEq_eq hFirEq, hRootNm, ?_⟩
         cases hCIds : FrontPureVerifyCIds.ofEnvSrc? fr.input.env fr.levels.src with
         | none =>
           rw [hCIds] at hCIdsFound

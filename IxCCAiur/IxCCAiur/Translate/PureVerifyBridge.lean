@@ -810,7 +810,8 @@ theorem checkFrontPureVerifyP4_eq (front : IxCC.Recheck.FrontFir) (P4 : IxCC.Fir
 /-- **In-band `H3` `CD3RootAgreement` Discharge from `CertifiedBuild.CertifiedCutoverHyps`:**
 Discharges `IxVMCertChain.CD3RootAgreement` directly from the `--certified-build` boolean gate's
 `CertifiedCutoverHyps` (`FirChain` + `rootArity9` + `frontCtorsOk` + `frontDescOk`) together with
-the CD3 translator's `IxccAll.verify_run_of_agrees` theorem. -/
+the translator execution hypothesis `hRun` (supplied by the CD3 translator generated via
+`ixvm-translate` / `Tools/box/mkall.sh`). -/
 theorem cd3RootAgreement_of_certifiedCutoverHyps
     {l : Driver.TypedLinked} {fr : Driver.Front}
     {fuelEraseMin : Nat} {inlineFuseEnabled : Bool} {rootIdx : Nat}
@@ -827,7 +828,7 @@ theorem cd3RootAgreement_of_certifiedCutoverHyps
         .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7))) :
     IxVMCertChain.CD3RootAgreement fr.cfg fr.input.program fr.cert fr.levels rootIdx srcRoot desc
       l.firWork := by
-  obtain ⟨hFirEq, rA, sR, c0, hRoot', hCIds', hArity, hCtors, hDescOk, _⟩ :=
+  obtain ⟨hFirEq, _, rA, sR, c0, hRoot', hCIds', hArity, hCtors, hDescOk, _⟩ :=
     hCut.frontHyps fr rfl desc hDesc
   rw [hRoot, Option.some.injEq, Prod.mk.injEq] at hRoot'
   obtain ⟨rfl, rfl⟩ := hRoot'
@@ -842,19 +843,74 @@ theorem cd3RootAgreement_of_certifiedCutoverHyps
   rw [checkFrontPureVerifyDesc_eq] at hDescOk
   exact cd3RootAgreement_of_frontCtorsOk_firChain hc hArity hCtors hDescOk hRun
 
+/-- Decidable alignment check equating the certified gate's `.ixe` §4 constructor CIds
+(`CertifiedBuild.FrontPureVerifyCIds.ofEnvSrc?`) and root CId (`front.src.roots[rootIdx]?`)
+with the translator manifest's `manifestRoot` and `transCIds` (closing `C1d-2`). -/
+def checkTranslatorBinding (front : IxCC.Recheck.FrontFir) (env : IxCC.Ixon.V3.Env)
+    (rootIdx : Nat) (manifestRoot : IxCC.Src.CId) (transCIds : PureVerifyCIds) : Bool :=
+  match front.src.roots[rootIdx]?, CertifiedBuild.FrontPureVerifyCIds.ofEnvSrc? env front.src with
+  | some (_, srcRoot), some cids =>
+    decide (srcRoot = manifestRoot) && decide (toPureVerifyCIds cids = transCIds)
+  | _, _ => false
+
+/-- Soundness of `checkTranslatorBinding`: identifies `front.src.roots[rootIdx]?` with
+`manifestRoot` and `toPureVerifyCIds cids` with `transCIds`. -/
+theorem checkTranslatorBinding_sound {front : IxCC.Recheck.FrontFir} {env : IxCC.Ixon.V3.Env}
+    {rootIdx : Nat} {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
+    (h : checkTranslatorBinding front env rootIdx manifestRoot transCIds = true) :
+    (∃ rootAddr, front.src.roots[rootIdx]? = some (rootAddr, manifestRoot)) ∧
+    ∃ cids, CertifiedBuild.FrontPureVerifyCIds.ofEnvSrc? env front.src = some cids ∧
+      toPureVerifyCIds cids = transCIds := by
+  unfold checkTranslatorBinding at h
+  cases hr : front.src.roots[rootIdx]? with
+  | none => rw [hr] at h; cases h
+  | some rs =>
+    rcases rs with ⟨rootAddr, srcRoot⟩
+    rw [hr] at h
+    cases hc : CertifiedBuild.FrontPureVerifyCIds.ofEnvSrc? env front.src with
+    | none => rw [hc] at h; cases h
+    | some cids =>
+      rw [hc] at h
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+      obtain ⟨rfl, hEqC⟩ := h
+      exact ⟨⟨rootAddr, rfl⟩, cids, rfl, hEqC⟩
+
+/-- Bridge `CertifiedCutoverHyps` + `checkTranslatorBinding = true` + a translator execution
+theorem stated at `(manifestRoot, transCIds)` directly into `CD3RootAgreement` (closing `C1d-2`). -/
+theorem cd3RootAgreement_of_certifiedCutoverHyps_translator
+    {l : Driver.TypedLinked} {fr : Driver.Front}
+    {fuelEraseMin : Nat} {inlineFuseEnabled : Bool} {rootIdx : Nat}
+    {desc : ParamsEntry.ParamsDesc} {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
+    (hCut : CertifiedBuild.CertifiedCutoverHyps l fuelEraseMin inlineFuseEnabled rootIdx (some fr))
+    (hDesc : l.paramsDesc? = some desc)
+    (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+      ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
+        [encVerifyParams transCIds p, .lit d0, .lit d1, .lit d2, .lit d3,
+         .lit d4, .lit d5, .lit d6, .lit d7] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7))) :
+    IxVMCertChain.CD3RootAgreement fr.cfg fr.input.program fr.cert fr.levels rootIdx manifestRoot
+      desc l.firWork := by
+  obtain ⟨⟨_rootAddr, hRoot⟩, cids, hCIds, hEqC⟩ := checkTranslatorBinding_sound hBind
+  exact cd3RootAgreement_of_certifiedCutoverHyps hCut hDesc hRoot hCIds
+    (by rw [hEqC]; exact hRunTrans)
+
 end CertifiedBuildH3Bridge
 
-/-! ## Section 5: `H10` Concrete Artifact Instantiation Template -/
+/-! ## Section 5: `H10` Artifact Pin Manifest & Driver-Discharged Instantiation Templates -/
 
 section H10InstantiationTemplate
 
 universe w u
 
-/-- Concrete artifact-pin metadata record matching `<artifact>.ixa.pin.json` emitted by
-`ixcc-aiur --preset ixvm --params-entry --certified-build` (ready to stamp with the live
-compiled artifact's BLAKE3 digests and circuit parameters). -/
+/-- Artifact-pin metadata record matching `Driver.pinJsonWithProvenance` (`<artifact>.ixa.pin.json`,
+format `"ixcc-aiur-pin/1"`), including root list, optional root Ixon address, build flags
+(`certifiedBuild`, `certifiedArtifact`, `constFold`, `paramsEntry`, `inlineFuse`), and static
+circuit metrics (`chosenMaxDegree`, `inlinedFnCount`, `maxExpandDepth`, `fuelEraseMin`). -/
 structure PinnedArtifactManifest where
   entry : String
+  roots : List String
+  rootAddrHex : Option String
   closureDigestHex : String
   equationsDigestHex : Option String
   programDigestHex : String
@@ -866,13 +922,51 @@ structure PinnedArtifactManifest where
   certifiedBuild : Bool
   certifiedArtifact : Bool
   constFold : Bool
+  paramsEntry : Bool
+  inlineFuse : Bool
   deriving BEq, DecidableEq, Repr, Inhabited
 
-/-- Stamped manifest of the live `--preset ixvm --params-entry --certified-build` artifact
-compiled from `IxCCAiur.IxVM.verify` (`mandatoryOk=true`, `ArtifactValid=true`, `9/9`
-`paramsEntry`, `6/6` `h3PureVerify`, `3201` chips, `837` groups, `20,176,247 B` v2 `.ixa`). -/
+/-- Compare a parsed `<artifact>.ixa.pin.json` (`Lean.Json`) against a `PinnedArtifactManifest`
+record, checking format, entry, roots, digests, provenance flags, and circuit parameters. -/
+def PinnedArtifactManifest.checkPinJson (m : PinnedArtifactManifest) (j : Lean.Json) : Bool :=
+  let getStr (k : String) : Option String := (j.getObjValAs? String k).toOption
+  let getBool (k : String) : Option Bool := (j.getObjValAs? Bool k).toOption
+  let getNat (k : String) : Option Nat := (j.getObjValAs? Nat k).toOption
+  let getOptStr (k : String) : Option (Option String) :=
+    match j.getObjVal? k with
+    | .ok .null => some none
+    | .ok (.str s) => some (some s)
+    | _ => none
+  let getStrList (k : String) : Option (List String) :=
+    (j.getObjValAs? (Array String) k).toOption.map Array.toList
+  (getStr "format" == some "ixcc-aiur-pin/1") &&
+  (getStr "entry" == some m.entry) &&
+  (getStrList "roots" == some m.roots) &&
+  (match m.rootAddrHex with
+   | none => true
+   | some h => getOptStr "root_address" == some (some h)) &&
+  (getStr "closure_blake3" == some m.closureDigestHex) &&
+  (getOptStr "equations_blake3" == some m.equationsDigestHex) &&
+  (getStr "program_blake3" == some m.programDigestHex) &&
+  (getStr "package_blake3" == some m.packageDigestHex) &&
+  (getBool "certified_build" == some m.certifiedBuild) &&
+  (getBool "certified_artifact" == some m.certifiedArtifact) &&
+  (getBool "const_fold" == some m.constFold) &&
+  (getBool "params_entry" == some m.paramsEntry) &&
+  (getBool "inline_fuse" == some m.inlineFuse) &&
+  (getNat "fuel_erase_min" == some m.fuelEraseMin) &&
+  (getNat "chosen_max_degree" == some m.chosenMaxDegree) &&
+  (getNat "inlined_fn_count" == some m.inlinedFnCount) &&
+  (getNat "max_expand_depth" == some m.maxExpandDepth)
+
+/-- Reference manifest recorded from the S6 R5 (`c75641b2a4`) `--preset ixvm --params-entry
+--certified-build --fuel-erase-min 36028797018963968 --root IxCCAiur.IxVM.verify` build
+(must be refreshed against a fresh `.ixa.pin.json` via `PinnedArtifactManifest.checkPinJson`
+whenever lowering parameters change). -/
 def s6PureVerifyCertManifest : PinnedArtifactManifest := {
   entry := "IxVM::verify_claim"
+  roots := ["IxCCAiur.IxVM.verify"]
+  rootAddrHex := none
   closureDigestHex := "7c3ef2a50d61b3fbbb9811bdb7ba951f1925d59ea35c797fb0d2c2bfeaa49e55"
   equationsDigestHex := some "25f279f186f8dd99588a1ad33c8293bef265be14b944d5ed0c57aaa5638e87ab"
   programDigestHex := "645c38878e38cf53ce87a1a0ea824809325e15a22aecab7f2a4b039a3bc01c82"
@@ -884,16 +978,51 @@ def s6PureVerifyCertManifest : PinnedArtifactManifest := {
   certifiedBuild := true
   certifiedArtifact := true
   constFold := false
+  paramsEntry := true
+  inlineFuse := false
 }
 
-/-- The stamped live artifact's `(inlinedFnCount = 3394, maxExpandDepth = 5, fuelEraseMin = 2^55)`
-satisfies the static `2^55` `hfuel` discharge predicate (`H6`, `3394 * 6 = 20364 ≤ 2^15`). -/
+/-- The reference manifest's `(inlinedFnCount = 3394, maxExpandDepth = 5, fuelEraseMin = 2^55)`
+satisfies the zero-slope static `2^55` `hfuel` arithmetic check (`3394 * 6 = 20364 ≤ 2^15`). -/
 theorem s6PureVerifyCertManifest_staticHfuel55_ok :
     CertifiedBuild.checkStaticHfuel55 false
       s6PureVerifyCertManifest.fuelEraseMin
       s6PureVerifyCertManifest.inlinedFnCount
       s6PureVerifyCertManifest.maxExpandDepth = true := by
   decide
+
+/-- Definitional equality linking `CertifiedBuild.groupedClockBoundVal` to
+`IxVMCertChain.ixvmGroupedClockBound` (closing `C2d-6` / `C2d-11`). -/
+theorem groupedClockBoundVal_eq_ixvmGroupedClockBound
+    {moduleProg : Aiur.Modules.Program IxVMCertChain.G}
+    {prepared : Aiur.Modules.Prepared moduleProg}
+    (compiled : Aiur.Optimized.ModulesArtifact prepared)
+    (rom : Aiur.WidthROM IxVMCertChain.G)
+    (numRows bindSlope bindSlack ptrSlope ptrSlack : Nat) :
+    CertifiedBuild.groupedClockBoundVal
+      compiled.circuit.inlined.program.functions.length
+      compiled.circuit.inlined.maxExpandDepth numRows
+      bindSlope bindSlack ptrSlope ptrSlack
+      (BigNatChainBridge.romValDepthBound (BigNatChainBridge.decodedTraceROM compiled rom)) =
+    IxVMCertChain.ixvmGroupedClockBound compiled rom numRows
+      bindSlope bindSlack ptrSlope ptrSlack := rfl
+
+/-- Discharge `IxVMCertChain.ixvmGroupedClockBound ≤ minFuel` directly from
+`CertifiedBuild.checkStaticHfuel55 false minFuel ... = true` and `numRows ≤ 2^39`. -/
+theorem ixvmGroupedClockBound_le_of_checkStaticHfuel55
+    {moduleProg : Aiur.Modules.Program IxVMCertChain.G}
+    {prepared : Aiur.Modules.Prepared moduleProg}
+    (compiled : Aiur.Optimized.ModulesArtifact prepared)
+    (rom : Aiur.WidthROM IxVMCertChain.G)
+    {minFuel numRows bindSlope bindSlack ptrSlope ptrSlack : Nat}
+    (hchk : CertifiedBuild.checkStaticHfuel55 false minFuel
+      compiled.circuit.inlined.program.functions.length
+      compiled.circuit.inlined.maxExpandDepth 0 bindSlope bindSlack ptrSlope ptrSlack
+      (BigNatChainBridge.romValDepthBound (BigNatChainBridge.decodedTraceROM compiled rom)) = true)
+    (hrows : numRows ≤ 2 ^ 39) :
+    IxVMCertChain.ixvmGroupedClockBound compiled rom numRows
+      bindSlope bindSlack ptrSlope ptrSlack ≤ minFuel :=
+  CertifiedBuild.checkStaticHfuel55_grouped_sound hchk hrows
 
 private theorem evalRhs_withExports (P : IxCC.Fir.Program) (es : List IxCC.Fir.FunId)
     (ρ : IxCC.Fir.Env) (r : IxCC.Fir.Rhs) :
@@ -1258,19 +1387,131 @@ private theorem certifiedBuild_paramsBigRepClean_eq (P : IxCC.Fir.Program)
     CertifiedBuild.paramsBigRepClean P cert plan desc root =
       IxVMCertChain.paramsBigRepClean P cert plan desc root := rfl
 
-/-- **Concrete `H10` End-to-End Instantiation Template (`h10_ixvmC_sound_of_certifiedCutover`):**
-Composes:
-1. `CertifiedBuild.CertifiedCutoverHyps` (discharged in one step by
-   `CertifiedBuild.certifiedCutoverChecks_implies_hyps` on the live `--certified-build` artifact),
-2. `cd3RootAgreement_of_certifiedCutoverHyps` (`H3`, from `IxccAll.verify_run_of_agrees`),
-3. `Aiur.Trace.compileAndReplayParCertified` (`ArtifactValid` via `IxVMCertChain.compiledOfCertified`),
-4. `ixvmC_sound_alias` (`IxVM::verify_claim` → `Prog::params_main0`, on `{ l.firWork with exports := [] }`),
-yielding `ArtifactValid` AND `IxVMKernelConclusion V p (goldilocksDigestWords d0..d7)`. -/
+/-- **Consumer-Usable `VSet.{u}` `no-False` Corollary for the Certified Unfused Alias Variant
+(`ixvmC_alias_check_no_False_genuine_VSet`, closing `A0d-3`):**
+Composes `ixvmC_sound_alias` directly with `ixvmC_conclusion_check_no_False_genuine_VSet`
+(eliminating `∀ rt` quantifiers and `ByteList` `Blake3CollisionAt`; ready to wire to `S7-1`'s
+run-scoped collision refinement as a 1-line drop-in). -/
+theorem ixvmC_alias_check_no_False_genuine_VSet
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {P0 P1 P2 P3 P4 : IxCC.Fir.Program}
+    {fuelPlan : FuelErase.FuelPlan} {minFuel : Nat} {isDead : IxCC.Key.CtorKey → Nat → Bool}
+    {origOf : Array IxCC.Fir.FunId}
+    (hc : FirPassCompose.FirChain P0 P1 P2 P3 P4 fuelPlan minFuel isDead origOf)
+    {exportsLow : List IxCC.Fir.FunId}
+    {cert : IxCC.Fir.Shape.ShapeCert} {sched : Schedule.CircuitSchedule}
+    {lp : TypedLower.LoweredProgram} {bigPlan : BigNatLower.BigNatPlan}
+    {bindings : List (IxCC.Fir.FunId × String)}
+    {moduleProg : Aiur.Modules.Program IxVMCertChain.G}
+    {id : String → Except String Nat}
+    (prepared : Aiur.Modules.Prepared moduleProg)
+    (lw : BigNatWholeProof.BigLoweredWorld { P4 with exports := exportsLow } cert sched lp bigPlan
+      prepared.environment.source.world (bindings.map Prod.fst))
+    (hbc : BigNatWholeProof.bigCoreProgram { P4 with exports := exportsLow } cert bigPlan = true)
+    (hix : WitnessIO.IxVMIOWorld prepared.environment.source.world)
+    (compiled : Aiur.Optimized.ModulesArtifact prepared)
+    (physical : Aiur.Optimized.Physical.Prepared compiled.circuit.artifact)
+    {cfg : Aiur.Optimized.Depth.Config}
+    (certified : Aiur.Optimized.Physical.Prepared.DepthCertified compiled.circuit physical cfg)
+    (bits : cfg.bits ≤ 24)
+    (groupPlan : Aiur.Optimized.Grouping.Plan (Aiur.Optimized.Depth.system cfg physical.system) id)
+    (activated : groupPlan.WellFormedActivation)
+    {external entryName : String}
+    {entry : Aiur.Modules.Selection moduleProg prepared.environment.assembly.instances}
+    (selected : prepared.find? external = some entry)
+    (hAlias : Gadgets.WorldHasFn prepared.environment.source.world entry.resolved.name
+      ParamsEntry.paramsEntryParamNames
+      (.call (Lower.qualified entryName) (some [])
+        (ParamsEntry.paramsEntryParamNames.map (Aiur.Generic.Expr.var (α := IxVMCertChain.G)))))
+    {root : IxCC.Fir.FunId} {fd : IxCC.Fir.Fun}
+    (hfun : P4.fun? root = some fd) (hsz : root < P4.size)
+    (hplan : fuelPlan.get? root = none) (hexp0 : root ∈ P0.exports)
+    (desc : ParamsEntry.ParamsDesc) (hdesc : desc.matches { P4 with exports := exportsLow } cert root = true)
+    (hclean : IxVMCertChain.paramsBigRepClean { P4 with exports := exportsLow } cert bigPlan desc root = true)
+    (hentry : Gadgets.WorldHasFn prepared.environment.source.world (Lower.qualified entryName)
+      ParamsEntry.paramsEntryParamNames
+      (Lower.qualifyExprF IxVMCertChain.G (ParamsEntry.paramsEntryBody desc (Lower.funName root))))
+    (hreaders : ParamsEntry.ParamsReadersWorld prepared.environment.source.world desc)
+    {recheckCfg : IxCC.Recheck.Config} {Psrc : IxCC.Src.Program} {recheckCert : IxCC.Recheck.Cert}
+    {front : IxCC.Recheck.FrontFir} {rootIdx : Nat}
+    {rootAddr : IxCC.Ixon.Address} {srcRoot : IxCC.Src.CId}
+    (hFront : IxCC.Recheck.runFir recheckCfg Psrc recheckCert = .ok front)
+    (hP0 : front.fir = P0)
+    (hsrc : front.src.roots[rootIdx]? = some (rootAddr, srcRoot))
+    (hexpFront : front.fir.exports[rootIdx]? = some root)
+    (hCD3 : IxVMCertChain.CD3RootAgreement recheckCfg Psrc recheckCert front rootIdx srcRoot desc P4)
+    {rom : Aiur.WidthROM IxVMCertChain.G} (valid : rom.Valid)
+    {d0 d1 d2 d3 d4 d5 d6 d7 : IxVMCertChain.G}
+    {wires : List (Aiur.WireValue IxVMCertChain.G)} {output : Aiur.WireValue IxVMCertChain.G}
+    (signed : Aiur.Circuit.Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    {rootMsg : Aiur.Circuit.Message IxVMCertChain.G}
+    (rooted : Aiur.Optimized.Depth.erase cfg rootMsg =
+      Aiur.Circuit.Erasure.message compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    (outside : rootMsg.channel ∉ cfg.names)
+    {rows : List (Aiur.Circuit.WeightedRow IxVMCertChain.G)}
+    {bindSlope bindSlack ptrSlope ptrSlack : Nat}
+    (hrows : rows.length ≤ 2 ^ 39)
+    (checked : groupPlan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) rootMsg rows = .ok ())
+    (arguments : Aiur.DecodesValues compiled.specialized.program.enums wires
+      (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7].map Aiur.Value.field)))
+    (decoded : output.decode compiled.specialized.program.enums = some (.tuple []))
+    (hbud : BigNatWholeProof.BigPtrEqClockBudgetRelative { P4 with exports := exportsLow } cert sched bigPlan ptrSlope ptrSlack)
+    (hBound : bigPlan.isEmpty = false → ∀ g chip, (g, chip) ∈ bindings →
+      BigNatChainBridge.BigBoundSoundRelative { P4 with exports := exportsLow } cert bigPlan prepared.environment.source.world g chip
+        bindSlope bindSlack)
+    (hEmpty : bigPlan.isEmpty = true → bindings = [])
+    (hfuel : IxVMCertChain.ixvmGroupedClockBound compiled rom rows.length
+      bindSlope bindSlack ptrSlope ptrSlack ≤ minFuel)
+    {refClaim refRoleBytes refConstBytes : ByteArray}
+    {rt : IxCCAiur.IxVM.IxonWire.WRoleTable} {falseAddr : IxCCAiur.IxVM.Wire.DigestWords}
+    (hRef : IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refClaim) =
+      IxVMCertChain.goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7)
+    (hKind : (IxCCAiur.IxVM.Wire.parseClaimHeader
+      (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).kind = .check)
+    (hSC : IxCCAiur.IxVM.VerifySemantics.ClaimBytesSelfContained
+      (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim))
+    (hRoleHash : IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refRoleBytes) =
+      (IxCCAiur.IxVM.ClaimVerify.parseClaimContext
+        (IxCCAiur.IxVM.Wire.parseClaimHeader
+          (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).rest).bindingAddr)
+    (hRoleParse : IxCCAiur.IxVM.IxonWire.parseWRoleTableExact
+      (IxCCAiur.IxVM.Wire.byteListOfByteArray refRoleBytes) = some rt)
+    (hConstHash : IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refConstBytes) =
+      (IxCCAiur.IxVM.Wire.parseAddrWords
+        (IxCCAiur.IxVM.ClaimVerify.parseClaimContext
+          (IxCCAiur.IxVM.Wire.parseClaimHeader
+            (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).rest).rest).addr)
+    (hFalseConst : IxCCAiur.IxVM.AxiomsTreeSemantics.IsRefFalseConst rt refConstBytes falseAddr) :
+    ∃ p : ParamsEntry.VerifyParams,
+      IxCCAiur.IxVM.AxiomsTreeSemantics.ClaimBytesCollision (IxVMCertChain.toPureVerifyParams p) refClaim ∨
+      IxCCAiur.IxVM.AxiomsTreeSemantics.RoleTableBytesCollision (IxVMCertChain.toPureVerifyParams p)
+        (IxCCAiur.IxVM.ClaimVerify.parseClaimContext
+          (IxCCAiur.IxVM.Wire.parseClaimHeader
+            (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).rest).bindingAddr
+        refRoleBytes ∨
+      IxCCAiur.IxVM.AxiomsTreeSemantics.GenuineBlake3CollisionAt refConstBytes ∨
+      (p.advice ≠ [] ∧ ∃ st : IxCCAiur.IxVM.ClaimVerify.LoadedEnv,
+        IxCCAiur.IxVM.VerifySemantics.LoadedEnvInv (IxVMCertChain.toPureVerifyParams p).index st ∧
+        (IxCCAiur.IxVM.IxonWire.addrModelLookup st.modelKeys falseAddr).isSome) := by
+  let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
+  obtain ⟨p, hConc⟩ :=
+    ixvmC_sound_alias.{u + 1} Ix.Kernel.VSet.{u} hc prepared lw hbc hix compiled physical certified
+      bits groupPlan activated selected hAlias hfun hsz hplan hexp0 desc hdesc hclean hentry hreaders
+      hFront hP0 hsrc hexpFront hCD3 valid signed rooted outside hrows checked arguments decoded
+      hbud hBound hEmpty hfuel
+  exact ⟨p,
+    IxCCAiur.IxVM.ConsistencyCorollary.ixvmC_conclusion_check_no_False_genuine_VSet hΩ hRef hConc
+      hKind hSC hRoleHash hRoleParse hConstHash hFalseConst⟩
+
+/-- **Gate-Composed `H10` Instantiation Template (`h10_ixvmC_sound_of_certifiedCutover`):**
+Composes `CertifiedBuild.CertifiedCutoverHyps` (which discharges `hDesc`, `hAliasSpec`, `selected`,
+`hEntryEq`, `hix : IxVMIOWorld`, `FirChain`, `BigLoweredWorld`, `ParamsEntry`, and structural `H3`),
+`cd3RootAgreement_of_certifiedCutoverHyps`, `Aiur.Trace.compileAndReplayParCertified` (`ArtifactValid`),
+and `ixvmC_sound_alias`. See `h10_ixvmC_sound_of_driverCertified` for the full driver-discharged
+variant eliminating `hFront`, `hRaw`, `hlow`, and `hCut`. -/
 theorem h10_ixvmC_sound_of_certifiedCutover (V : Type w) [Ix.Kernel.SetTheory V]
     (l : Driver.TypedLinked) (fr : Driver.Front) (fuelEraseMin rootIdx : Nat)
     (hCut : CertifiedBuild.CertifiedCutoverHyps l fuelEraseMin false rootIdx (some fr))
-    {desc : ParamsEntry.ParamsDesc} (hDesc : l.paramsDesc? = some desc)
-    {spec : CompressionIntrinsics.AliasSpec} (hAliasSpec : l.aliasSpec? = some spec)
     {lpOrig : TypedLower.LoweredProgram} (hRaw : l.loweredRaw? = some lpOrig)
     (hlow : BigNatLower.lowerProgramWithBigNat { l.firWork with exports := [] } l.lowered.cert l.resolvedSched =
       .ok (lpOrig, l.bigNatPlan))
@@ -1288,7 +1529,6 @@ theorem h10_ixvmC_sound_of_certifiedCutover (V : Type w) [Ix.Kernel.SetTheory V]
     {logBlowup extDegree : Nat} {isZk : Bool}
     (hcomp : (Aiur.Trace.compileAndReplayParCertified l.prepared compCfg perChipDegreeBudget
       logBlowup extDegree isZk).isOk = true)
-    (hix : WitnessIO.IxVMIOWorld l.prepared.environment.source.world)
     {id : String → Except String Nat}
     (physical : Aiur.Optimized.Physical.Prepared
       (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
@@ -1301,10 +1541,6 @@ theorem h10_ixvmC_sound_of_certifiedCutover (V : Type w) [Ix.Kernel.SetTheory V]
     (bits : cfg.bits ≤ 24)
     (groupPlan : Aiur.Optimized.Grouping.Plan (Aiur.Optimized.Depth.system cfg physical.system) id)
     (activated : groupPlan.WellFormedActivation)
-    {external : String}
-    {entry : Aiur.Modules.Selection l.program l.prepared.environment.assembly.instances}
-    (selected : l.prepared.find? external = some entry)
-    (hEntryEq : entry.resolved.name = spec.entry)
     {bindings : List (IxCC.Fir.FunId × String)}
     (hBindFids : bindings.map Prod.fst = l.boundFunIds)
     {rom : Aiur.WidthROM IxVMCertChain.G} (valid : rom.Valid)
@@ -1313,13 +1549,13 @@ theorem h10_ixvmC_sound_of_certifiedCutover (V : Type w) [Ix.Kernel.SetTheory V]
     (signed : Aiur.Circuit.Erasure.Signed
       (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
         logBlowup extDegree isZk hcomp).circuit.system
-      ⟨entry.resolved.name, wires, output⟩)
+      ⟨l.entry, wires, output⟩)
     {rootMsg : Aiur.Circuit.Message IxVMCertChain.G}
     (rooted : Aiur.Optimized.Depth.erase cfg rootMsg =
       Aiur.Circuit.Erasure.message
         (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
           logBlowup extDegree isZk hcomp).circuit.system
-        ⟨entry.resolved.name, wires, output⟩)
+        ⟨l.entry, wires, output⟩)
     (outside : rootMsg.channel ∉ cfg.names)
     {rows : List (Aiur.Circuit.WeightedRow IxVMCertChain.G)}
     {bindSlope bindSlack ptrSlope ptrSlack : Nat}
@@ -1353,9 +1589,11 @@ theorem h10_ixvmC_sound_of_certifiedCutover (V : Type w) [Ix.Kernel.SetTheory V]
           (IxVMCertChain.goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7) := by
   obtain ⟨hValid, hEqOk⟩ := IxVMCertChain.compiledOfCertified_spec l.prepared compCfg
     perChipDegreeBudget logBlowup extDegree isZk hcomp
+  obtain ⟨desc, hDesc⟩ := hCut.paramsActive
+  obtain ⟨spec, hAliasSpec, hSpecEntry, entry, selected, hEntryEq⟩ := hCut.aliasSelected
   obtain ⟨hFirEq, _⟩ := hCut.frontHyps fr rfl desc hDesc
   obtain ⟨root, fd, hexp0Get, hexp0Mem, hfun, hsz, hplan⟩ := hCut.rootInfo
-  obtain ⟨lpRaw, hRaw', hUnfChk⟩ := hCut.unfusedHyps rfl
+  obtain ⟨lpRaw, hRaw', hUnfChk⟩ := hCut.unfusedHyps
   rw [hRaw, Option.some.injEq] at hRaw'
   subst hRaw'
   have lw : BigNatWholeProof.BigLoweredWorld { l.firWork with exports := [] } l.lowered.cert l.resolvedSched lpOrig
@@ -1367,14 +1605,14 @@ theorem h10_ixvmC_sound_of_certifiedCutover (V : Type w) [Ix.Kernel.SetTheory V]
       l.fuelErase.plan fuelEraseMin l.deadIsDead l.polyOrigOf := by
     rw [hCut.constFoldEq]
     exact hCut.firChain
-  obtain ⟨_hdescM, _hcleanB, hbcLow, hdescLow, hcleanLow, _, hUnfParams⟩ := hCut.paramsHyps desc hDesc root hexp0Get
+  obtain ⟨_hdescM, _hcleanB, hbcLow, hdescLow, hcleanLow, hreaders, hentry, hAliasAll⟩ :=
+    hCut.paramsHyps desc hDesc root hexp0Get
   rw [certifiedBuild_paramsBigRepClean_eq] at hcleanLow
-  obtain ⟨hreaders, hentry, hAliasAll⟩ := hUnfParams rfl
   have hAlias : Gadgets.WorldHasFn l.prepared.environment.source.world entry.resolved.name
       ParamsEntry.paramsEntryParamNames
       (.call (Lower.qualified (l.paramsEntryName?.getD (Lower.entryName 0))) (some [])
         (ParamsEntry.paramsEntryParamNames.map (Aiur.Generic.Expr.var (α := IxVMCertChain.G)))) := by
-    rw [hEntryEq]
+    rw [hEntryEq, ← hSpecEntry]
     exact hAliasAll spec hAliasSpec
   have hCD3 := cd3RootAgreement_of_certifiedCutoverHyps hCut hDesc hRoot hCIds hRun
   have hexpFront : fr.levels.fir.exports[rootIdx]? = some root := by
@@ -1386,24 +1624,219 @@ theorem h10_ixvmC_sound_of_certifiedCutover (V : Type w) [Ix.Kernel.SetTheory V]
     cases bindings with
     | nil => rfl
     | cons _ _ => cases hNil
+  rw [← hEntryEq] at signed rooted
   exact ⟨hValid, hEqOk,
-    ixvmC_sound_alias V hc l.prepared lw hbcLow hix
+    ixvmC_sound_alias V hc l.prepared lw hbcLow hCut.ixvmIOWorld
       (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
         logBlowup extDegree isZk hcomp)
       physical certified bits groupPlan activated selected hAlias hfun hsz hplan hexp0Mem
       desc hdescLow hcleanLow hentry hreaders hFront hFirEq hRoot hexpFront hCD3 valid signed rooted
       outside hrows checked arguments decoded hbud hBound hEmpty hfuel⟩
 
-/-- **Concrete `VSet.{u}` `H10` `no-False` Corollary (`h10_ixvmC_check_no_False_VSet_of_certifiedCutover`):**
-Eliminates the abstract `SetTheory V` typeclass via `Ix.Kernel.VSet.OmegaUniverses.{u}` and
-yields the byte-tied `Check` `no-False` refutation (either a BLAKE3 collision against `refClaim`
-or a BLAKE3 collision at `raw`) directly from `CertifiedBuild.CertifiedCutoverHyps`. -/
-theorem h10_ixvmC_check_no_False_VSet_of_certifiedCutover
+/-- **Driver-Discharged `H10` End-to-End Soundness (`h10_ixvmC_sound_of_driverCertified`):**
+Takes the actual certified `Driver.frontCertified`, `Driver.linkTypedWithEnv`, and boolean
+`(CertifiedBuild.evaluateCertifiedCutoverChecks ...).mandatoryOk = true` directly — formally
+discharging `hCut`, `hFront`, `hRaw`, `hlow`, `hDesc`, `hAliasSpec`, `selected`, `hEntryEq`,
+and `hix : WitnessIO.IxVMIOWorld` with zero opaque driver hypotheses. -/
+theorem h10_ixvmC_sound_of_driverCertified (V : Type w) [Ix.Kernel.SetTheory V]
+    {bytes : ByteArray} {equations : Lean.Json} {roots : List String}
+    {noInlineAddrs : List IxCC.Ixon.Address} {limits : Ix.Kernel.Admission.Limits}
+    {frontOpts : Driver.FrontOptions} {fr : Driver.Front}
+    (hFrontDrv : Driver.frontCertified bytes equations roots noInlineAddrs limits frontOpts = .ok fr)
+    {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : Schedule.CircuitSchedule}
+    {compression : Driver.CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
+    {deadFieldErase partialEvalTargeted : Bool} {l : Driver.TypedLinked}
+    (hLinkDrv : Driver.linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
+      false false false compression fuelErase fuelEraseMin deadFieldErase
+      false partialEvalTargeted true true = .ok l)
+    (hGate : (CertifiedBuild.evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).mandatoryOk = true)
+    {rootAddr : IxCC.Ixon.Address} {srcRoot : IxCC.Src.CId}
+    {cids : CertifiedBuild.FrontPureVerifyCIds}
+    (hRoot : fr.levels.src.roots[rootIdx]? = some (rootAddr, srcRoot))
+    (hCIds : CertifiedBuild.FrontPureVerifyCIds.ofEnvSrc? fr.input.env fr.levels.src = some cids)
+    (hRun : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+      ∃ k, IxCC.Src.run fr.levels.src k srcRoot
+        [encVerifyParams (toPureVerifyCIds cids) p, .lit d0, .lit d1, .lit d2, .lit d3,
+         .lit d4, .lit d5, .lit d6, .lit d7] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+    {compCfg : Aiur.Optimized.Config} {perChipDegreeBudget : Bool}
+    {logBlowup extDegree : Nat} {isZk : Bool}
+    (hcomp : (Aiur.Trace.compileAndReplayParCertified l.prepared compCfg perChipDegreeBudget
+      logBlowup extDegree isZk).isOk = true)
+    {id : String → Except String Nat}
+    (physical : Aiur.Optimized.Physical.Prepared
+      (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
+        logBlowup extDegree isZk hcomp).circuit.artifact)
+    {cfg : Aiur.Optimized.Depth.Config}
+    (certified : Aiur.Optimized.Physical.Prepared.DepthCertified
+      (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
+        logBlowup extDegree isZk hcomp).circuit
+      physical cfg)
+    (bits : cfg.bits ≤ 24)
+    (groupPlan : Aiur.Optimized.Grouping.Plan (Aiur.Optimized.Depth.system cfg physical.system) id)
+    (activated : groupPlan.WellFormedActivation)
+    {bindings : List (IxCC.Fir.FunId × String)}
+    (hBindFids : bindings.map Prod.fst = l.boundFunIds)
+    {rom : Aiur.WidthROM IxVMCertChain.G} (valid : rom.Valid)
+    {d0 d1 d2 d3 d4 d5 d6 d7 : IxVMCertChain.G}
+    {wires : List (Aiur.WireValue IxVMCertChain.G)} {output : Aiur.WireValue IxVMCertChain.G}
+    (signed : Aiur.Circuit.Erasure.Signed
+      (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
+        logBlowup extDegree isZk hcomp).circuit.system
+      ⟨l.entry, wires, output⟩)
+    {rootMsg : Aiur.Circuit.Message IxVMCertChain.G}
+    (rooted : Aiur.Optimized.Depth.erase cfg rootMsg =
+      Aiur.Circuit.Erasure.message
+        (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
+          logBlowup extDegree isZk hcomp).circuit.system
+        ⟨l.entry, wires, output⟩)
+    (outside : rootMsg.channel ∉ cfg.names)
+    {rows : List (Aiur.Circuit.WeightedRow IxVMCertChain.G)}
+    {bindSlope bindSlack ptrSlope ptrSlack : Nat}
+    (hrows : rows.length ≤ 2 ^ 39)
+    (checked : groupPlan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) rootMsg rows = .ok ())
+    (arguments : Aiur.DecodesValues
+      (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
+        logBlowup extDegree isZk hcomp).specialized.program.enums
+      wires (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7].map Aiur.Value.field)))
+    (decoded : output.decode
+      (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
+        logBlowup extDegree isZk hcomp).specialized.program.enums = some (.tuple []))
+    (hbud : BigNatWholeProof.BigPtrEqClockBudgetRelative { l.firWork with exports := [] } l.lowered.cert l.resolvedSched
+      l.bigNatPlan ptrSlope ptrSlack)
+    (hBound : l.bigNatPlan.isEmpty = false → ∀ g chip, (g, chip) ∈ bindings →
+      BigNatChainBridge.BigBoundSoundRelative { l.firWork with exports := [] } l.lowered.cert l.bigNatPlan
+        l.prepared.environment.source.world g chip bindSlope bindSlack)
+    (hfuel : IxVMCertChain.ixvmGroupedClockBound
+      (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
+        logBlowup extDegree isZk hcomp)
+      rom rows.length bindSlope bindSlack ptrSlope ptrSlack ≤ fuelEraseMin) :
+    let compiled := IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
+      logBlowup extDegree isZk hcomp
+    Aiur.Optimized.ArtifactValid compiled.circuit.inlined.program l.prepared.entries
+        compiled.circuit.artifact ∧
+      (∃ replays maxChosenDeg,
+        Aiur.Trace.compileAndReplayParCertified l.prepared compCfg perChipDegreeBudget
+          logBlowup extDegree isZk = .ok (compiled, replays, maxChosenDeg)) ∧
+      ∃ p : ParamsEntry.VerifyParams,
+        IxVMCertChain.IxVMKernelConclusion V p
+          (IxVMCertChain.goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7) := by
+  have hCut := CertifiedBuild.certifiedCutoverChecks_implies_hyps l fuelEraseMin false rootIdx (some fr) hGate
+  have hFront := Driver.frontCertified_runFir hFrontDrv
+  obtain ⟨_, lpOrig, hRaw, hlow⟩ := Driver.linkTypedWithEnv_certified_low hLinkDrv
+  exact h10_ixvmC_sound_of_certifiedCutover V l fr fuelEraseMin rootIdx hCut hRaw hlow
+    hRoot hCIds hFront hRun hcomp physical certified bits groupPlan activated hBindFids
+    valid signed rooted outside hrows checked arguments decoded hbud hBound hfuel
+
+/-- **Translator-Aligned + Static-`2^55`-Fuel Driver-Discharged `H10` Soundness
+(`h10_ixvmC_sound_of_driverCertified_translator`):**
+Further discharges `hRoot` and `hCIds` via `checkTranslatorBinding` (aligning the gate's §4
+CIds/root with the translator manifest's `(manifestRoot, transCIds)`) and discharges `hfuel`
+directly via `CertifiedBuild.checkStaticHfuel55`. -/
+theorem h10_ixvmC_sound_of_driverCertified_translator (V : Type w) [Ix.Kernel.SetTheory V]
+    {bytes : ByteArray} {equations : Lean.Json} {roots : List String}
+    {noInlineAddrs : List IxCC.Ixon.Address} {limits : Ix.Kernel.Admission.Limits}
+    {frontOpts : Driver.FrontOptions} {fr : Driver.Front}
+    (hFrontDrv : Driver.frontCertified bytes equations roots noInlineAddrs limits frontOpts = .ok fr)
+    {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : Schedule.CircuitSchedule}
+    {compression : Driver.CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
+    {deadFieldErase partialEvalTargeted : Bool} {l : Driver.TypedLinked}
+    (hLinkDrv : Driver.linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
+      false false false compression fuelErase fuelEraseMin deadFieldErase
+      false partialEvalTargeted true true = .ok l)
+    (hGate : (CertifiedBuild.evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).mandatoryOk = true)
+    {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
+    (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+      ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
+        [encVerifyParams transCIds p, .lit d0, .lit d1, .lit d2, .lit d3,
+         .lit d4, .lit d5, .lit d6, .lit d7] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+    {compCfg : Aiur.Optimized.Config} {perChipDegreeBudget : Bool}
+    {logBlowup extDegree : Nat} {isZk : Bool}
+    (hcomp : (Aiur.Trace.compileAndReplayParCertified l.prepared compCfg perChipDegreeBudget
+      logBlowup extDegree isZk).isOk = true)
+    {id : String → Except String Nat}
+    (physical : Aiur.Optimized.Physical.Prepared
+      (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
+        logBlowup extDegree isZk hcomp).circuit.artifact)
+    {cfg : Aiur.Optimized.Depth.Config}
+    (certified : Aiur.Optimized.Physical.Prepared.DepthCertified
+      (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
+        logBlowup extDegree isZk hcomp).circuit
+      physical cfg)
+    (bits : cfg.bits ≤ 24)
+    (groupPlan : Aiur.Optimized.Grouping.Plan (Aiur.Optimized.Depth.system cfg physical.system) id)
+    (activated : groupPlan.WellFormedActivation)
+    {bindings : List (IxCC.Fir.FunId × String)}
+    (hBindFids : bindings.map Prod.fst = l.boundFunIds)
+    {rom : Aiur.WidthROM IxVMCertChain.G} (valid : rom.Valid)
+    {d0 d1 d2 d3 d4 d5 d6 d7 : IxVMCertChain.G}
+    {wires : List (Aiur.WireValue IxVMCertChain.G)} {output : Aiur.WireValue IxVMCertChain.G}
+    (signed : Aiur.Circuit.Erasure.Signed
+      (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
+        logBlowup extDegree isZk hcomp).circuit.system
+      ⟨l.entry, wires, output⟩)
+    {rootMsg : Aiur.Circuit.Message IxVMCertChain.G}
+    (rooted : Aiur.Optimized.Depth.erase cfg rootMsg =
+      Aiur.Circuit.Erasure.message
+        (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
+          logBlowup extDegree isZk hcomp).circuit.system
+        ⟨l.entry, wires, output⟩)
+    (outside : rootMsg.channel ∉ cfg.names)
+    {rows : List (Aiur.Circuit.WeightedRow IxVMCertChain.G)}
+    {bindSlope bindSlack ptrSlope ptrSlack : Nat}
+    (hrows : rows.length ≤ 2 ^ 39)
+    (checked : groupPlan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) rootMsg rows = .ok ())
+    (arguments : Aiur.DecodesValues
+      (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
+        logBlowup extDegree isZk hcomp).specialized.program.enums
+      wires (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7].map Aiur.Value.field)))
+    (decoded : output.decode
+      (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
+        logBlowup extDegree isZk hcomp).specialized.program.enums = some (.tuple []))
+    (hbud : BigNatWholeProof.BigPtrEqClockBudgetRelative { l.firWork with exports := [] } l.lowered.cert l.resolvedSched
+      l.bigNatPlan ptrSlope ptrSlack)
+    (hBound : l.bigNatPlan.isEmpty = false → ∀ g chip, (g, chip) ∈ bindings →
+      BigNatChainBridge.BigBoundSoundRelative { l.firWork with exports := [] } l.lowered.cert l.bigNatPlan
+        l.prepared.environment.source.world g chip bindSlope bindSlack)
+    (hStatic55 : CertifiedBuild.checkStaticHfuel55 false fuelEraseMin
+      (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
+        logBlowup extDegree isZk hcomp).circuit.inlined.program.functions.length
+      (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
+        logBlowup extDegree isZk hcomp).circuit.inlined.maxExpandDepth
+      0 bindSlope bindSlack ptrSlope ptrSlack
+      (BigNatChainBridge.romValDepthBound
+        (BigNatChainBridge.decodedTraceROM
+          (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
+            logBlowup extDegree isZk hcomp) rom)) = true) :
+    let compiled := IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
+      logBlowup extDegree isZk hcomp
+    Aiur.Optimized.ArtifactValid compiled.circuit.inlined.program l.prepared.entries
+        compiled.circuit.artifact ∧
+      (∃ replays maxChosenDeg,
+        Aiur.Trace.compileAndReplayParCertified l.prepared compCfg perChipDegreeBudget
+          logBlowup extDegree isZk = .ok (compiled, replays, maxChosenDeg)) ∧
+      ∃ p : ParamsEntry.VerifyParams,
+        IxVMCertChain.IxVMKernelConclusion V p
+          (IxVMCertChain.goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7) := by
+  obtain ⟨⟨_rootAddr, hRoot⟩, cids, hCIds, hEqC⟩ := checkTranslatorBinding_sound hBind
+  have hfuel := ixvmGroupedClockBound_le_of_checkStaticHfuel55
+    (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
+      logBlowup extDegree isZk hcomp) rom hStatic55 hrows
+  exact h10_ixvmC_sound_of_driverCertified V hFrontDrv hLinkDrv hGate hRoot hCIds
+    (by rw [hEqC]; exact hRunTrans) hcomp physical certified bits groupPlan activated hBindFids
+    valid signed rooted outside hrows checked arguments decoded hbud hBound hfuel
+
+/-- **Consumer-Usable `VSet.{u}` `H10` `no-False` Corollary (`h10_ixvmC_check_no_False_genuine_VSet_of_certifiedCutover`,
+replacing the vacuous `∀ rt` / `ByteList` form, closing `A0d-1` / `A1d-4` / `C1d-6` / `C2d-3`):**
+Eliminates `SetTheory V` via `Ix.Kernel.VSet.OmegaUniverses.{u}` and composes directly with
+`IxCCAiur.IxVM.ConsistencyCorollary.ixvmC_conclusion_check_no_False_genuine_VSet` (ready to wire
+to `S7-1`'s upgraded run-scoped collision predicate). -/
+theorem h10_ixvmC_check_no_False_genuine_VSet_of_certifiedCutover
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     (l : Driver.TypedLinked) (fr : Driver.Front) (fuelEraseMin rootIdx : Nat)
     (hCut : CertifiedBuild.CertifiedCutoverHyps l fuelEraseMin false rootIdx (some fr))
-    {desc : ParamsEntry.ParamsDesc} (hDesc : l.paramsDesc? = some desc)
-    {spec : CompressionIntrinsics.AliasSpec} (hAliasSpec : l.aliasSpec? = some spec)
     {lpOrig : TypedLower.LoweredProgram} (hRaw : l.loweredRaw? = some lpOrig)
     (hlow : BigNatLower.lowerProgramWithBigNat { l.firWork with exports := [] } l.lowered.cert l.resolvedSched =
       .ok (lpOrig, l.bigNatPlan))
@@ -1421,7 +1854,6 @@ theorem h10_ixvmC_check_no_False_VSet_of_certifiedCutover
     {logBlowup extDegree : Nat} {isZk : Bool}
     (hcomp : (Aiur.Trace.compileAndReplayParCertified l.prepared compCfg perChipDegreeBudget
       logBlowup extDegree isZk).isOk = true)
-    (hix : WitnessIO.IxVMIOWorld l.prepared.environment.source.world)
     {id : String → Except String Nat}
     (physical : Aiur.Optimized.Physical.Prepared
       (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
@@ -1434,10 +1866,6 @@ theorem h10_ixvmC_check_no_False_VSet_of_certifiedCutover
     (bits : cfg.bits ≤ 24)
     (groupPlan : Aiur.Optimized.Grouping.Plan (Aiur.Optimized.Depth.system cfg physical.system) id)
     (activated : groupPlan.WellFormedActivation)
-    {external : String}
-    {entry : Aiur.Modules.Selection l.program l.prepared.environment.assembly.instances}
-    (selected : l.prepared.find? external = some entry)
-    (hEntryEq : entry.resolved.name = spec.entry)
     {bindings : List (IxCC.Fir.FunId × String)}
     (hBindFids : bindings.map Prod.fst = l.boundFunIds)
     {rom : Aiur.WidthROM IxVMCertChain.G} (valid : rom.Valid)
@@ -1446,13 +1874,13 @@ theorem h10_ixvmC_check_no_False_VSet_of_certifiedCutover
     (signed : Aiur.Circuit.Erasure.Signed
       (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
         logBlowup extDegree isZk hcomp).circuit.system
-      ⟨entry.resolved.name, wires, output⟩)
+      ⟨l.entry, wires, output⟩)
     {rootMsg : Aiur.Circuit.Message IxVMCertChain.G}
     (rooted : Aiur.Optimized.Depth.erase cfg rootMsg =
       Aiur.Circuit.Erasure.message
         (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
           logBlowup extDegree isZk hcomp).circuit.system
-        ⟨entry.resolved.name, wires, output⟩)
+        ⟨l.entry, wires, output⟩)
     (outside : rootMsg.channel ∉ cfg.names)
     {rows : List (Aiur.Circuit.WeightedRow IxVMCertChain.G)}
     {bindSlope bindSlack ptrSlope ptrSlack : Nat}
@@ -1474,50 +1902,177 @@ theorem h10_ixvmC_check_no_False_VSet_of_certifiedCutover
       (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
         logBlowup extDegree isZk hcomp)
       rom rows.length bindSlope bindSlack ptrSlope ptrSlack ≤ fuelEraseMin)
-    {refClaim : ByteArray} {raw : IxCCAiur.IxVM.Wire.ByteList}
-    {pc : IxCCAiur.IxVM.IxonWire.ParsedWConst}
+    {refClaim refRoleBytes refConstBytes : ByteArray}
+    {rt : IxCCAiur.IxVM.IxonWire.WRoleTable} {falseAddr : IxCCAiur.IxVM.Wire.DigestWords}
     (hRef : IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refClaim) =
       IxVMCertChain.goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7)
     (hKind : (IxCCAiur.IxVM.Wire.parseClaimHeader
       (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).kind = .check)
     (hSC : IxCCAiur.IxVM.VerifySemantics.ClaimBytesSelfContained
       (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim))
-    (hRawHash : IxCCAiur.IxVM.blake3PureWords raw =
+    (hRoleHash : IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refRoleBytes) =
+      (IxCCAiur.IxVM.ClaimVerify.parseClaimContext
+        (IxCCAiur.IxVM.Wire.parseClaimHeader
+          (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).rest).bindingAddr)
+    (hRoleParse : IxCCAiur.IxVM.IxonWire.parseWRoleTableExact
+      (IxCCAiur.IxVM.Wire.byteListOfByteArray refRoleBytes) = some rt)
+    (hConstHash : IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refConstBytes) =
       (IxCCAiur.IxVM.Wire.parseAddrWords
         (IxCCAiur.IxVM.ClaimVerify.parseClaimContext
           (IxCCAiur.IxVM.Wire.parseClaimHeader
             (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).rest).rest).addr)
-    (hParse : IxCCAiur.IxVM.IxonWire.parseWConstantWithRefs raw = some pc)
-    (hSing : (∃ wd, pc.c.info = .defn wd) ∨ (∃ a, pc.c.info = .axio a))
-    (hNotRes : ∀ rt, Ix.Kernel.reservedBasisNames.contains
-      (IxCCAiur.IxVM.IxonWire.keyOfAddr rt (IxCCAiur.IxVM.blake3PureWords raw)) = false)
-    (hTypeFalse : ∀ rt mk blobs hintTag d₀ pre1,
-      IxCCAiur.IxVM.VerifySemantics.ModelKeysOnlyAux mk →
-      IxCCAiur.IxVM.IxonWire.wSingletonToDeclPreWith rt mk
-        (IxCCAiur.IxVM.blake3PureWords raw) pc.c (IxCCAiur.IxVM.ClaimVerify.hintOfTag hintTag)
-        blobs = some (d₀, pre1) →
-      match d₀ with
-      | .defnDecl cv _ _ | .thmDecl cv _ | .opaqueDecl cv _ | .axiomDecl cv =>
-        cv.type = .const Ix.Kernel.falseName []
-      | _ => False) :
+    (hFalseConst : IxCCAiur.IxVM.AxiomsTreeSemantics.IsRefFalseConst rt refConstBytes falseAddr) :
     let compiled := IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
       logBlowup extDegree isZk hcomp
     Aiur.Optimized.ArtifactValid compiled.circuit.inlined.program l.prepared.entries
         compiled.circuit.artifact ∧
       ∃ p : ParamsEntry.VerifyParams,
-        IxVMCertChain.CollidesWith (IxVMCertChain.toPureVerifyParams p) refClaim ∨
-          IxCCAiur.IxVM.VerifySemantics.Blake3CollisionAt raw := by
+        IxCCAiur.IxVM.AxiomsTreeSemantics.ClaimBytesCollision (IxVMCertChain.toPureVerifyParams p) refClaim ∨
+        IxCCAiur.IxVM.AxiomsTreeSemantics.RoleTableBytesCollision (IxVMCertChain.toPureVerifyParams p)
+          (IxCCAiur.IxVM.ClaimVerify.parseClaimContext
+            (IxCCAiur.IxVM.Wire.parseClaimHeader
+              (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).rest).bindingAddr
+          refRoleBytes ∨
+        IxCCAiur.IxVM.AxiomsTreeSemantics.GenuineBlake3CollisionAt refConstBytes ∨
+        (p.advice ≠ [] ∧ ∃ st : IxCCAiur.IxVM.ClaimVerify.LoadedEnv,
+          IxCCAiur.IxVM.VerifySemantics.LoadedEnvInv (IxVMCertChain.toPureVerifyParams p).index st ∧
+          (IxCCAiur.IxVM.IxonWire.addrModelLookup st.modelKeys falseAddr).isSome) := by
   let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
   obtain ⟨hValid, _, p, hConc⟩ :=
     h10_ixvmC_sound_of_certifiedCutover.{u + 1} Ix.Kernel.VSet.{u} l fr fuelEraseMin rootIdx
-      hCut hDesc hAliasSpec hRaw hlow hRoot hCIds hFront hRun hcomp hix physical certified bits
-      groupPlan activated selected hEntryEq hBindFids valid signed rooted outside hrows checked
+      hCut hRaw hlow hRoot hCIds hFront hRun hcomp physical certified bits
+      groupPlan activated hBindFids valid signed rooted outside hrows checked
       arguments decoded hbud hBound hfuel
   exact ⟨hValid, p,
-    IxCCAiur.IxVM.ConsistencyCorollary.ixvmC_conclusion_check_no_False_VSet hΩ hRef hConc
-      hKind hSC hRawHash hParse hSing
-      (fun rt _ => hNotRes rt)
-      (fun rt mk blobs ht d₀ pre1 _ hmk _ hsing => hTypeFalse rt mk blobs ht d₀ pre1 hmk hsing)⟩
+    IxCCAiur.IxVM.ConsistencyCorollary.ixvmC_conclusion_check_no_False_genuine_VSet hΩ hRef hConc
+      hKind hSC hRoleHash hRoleParse hConstHash hFalseConst⟩
+
+/-- **Driver-Discharged Consumer-Usable `VSet.{u}` `H10` `no-False` Corollary
+(`h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified`):**
+End-to-end composition from `Driver.frontCertified` + `Driver.linkTypedWithEnv` +
+`CertifiedBuild.evaluateCertifiedCutoverChecks` + `checkTranslatorBinding` + `checkStaticHfuel55`
+directly to `ArtifactValid` and consumer-usable `VSet.{u}` `no-False`. -/
+theorem h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {bytes : ByteArray} {equations : Lean.Json} {roots : List String}
+    {noInlineAddrs : List IxCC.Ixon.Address} {limits : Ix.Kernel.Admission.Limits}
+    {frontOpts : Driver.FrontOptions} {fr : Driver.Front}
+    (hFrontDrv : Driver.frontCertified bytes equations roots noInlineAddrs limits frontOpts = .ok fr)
+    {env? : Option IxCC.Ixon.V3.Env} {rootIdx : Nat} {sched : Schedule.CircuitSchedule}
+    {compression : Driver.CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
+    {deadFieldErase partialEvalTargeted : Bool} {l : Driver.TypedLinked}
+    (hLinkDrv : Driver.linkTypedWithEnv env? fr.levels.src fr.levels.fir rootIdx sched
+      false false false compression fuelErase fuelEraseMin deadFieldErase
+      false partialEvalTargeted true true = .ok l)
+    (hGate : (CertifiedBuild.evaluateCertifiedCutoverChecks l fuelEraseMin false rootIdx (some fr)).mandatoryOk = true)
+    {manifestRoot : IxCC.Src.CId} {transCIds : PureVerifyCIds}
+    (hBind : checkTranslatorBinding fr.levels fr.input.env rootIdx manifestRoot transCIds = true)
+    (hRunTrans : ∀ (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat),
+      ∃ k, IxCC.Src.run fr.levels.src k manifestRoot
+        [encVerifyParams transCIds p, .lit d0, .lit d1, .lit d2, .lit d3,
+         .lit d4, .lit d5, .lit d6, .lit d7] =
+        .ok (.lit (IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7)))
+    {compCfg : Aiur.Optimized.Config} {perChipDegreeBudget : Bool}
+    {logBlowup extDegree : Nat} {isZk : Bool}
+    (hcomp : (Aiur.Trace.compileAndReplayParCertified l.prepared compCfg perChipDegreeBudget
+      logBlowup extDegree isZk).isOk = true)
+    {id : String → Except String Nat}
+    (physical : Aiur.Optimized.Physical.Prepared
+      (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
+        logBlowup extDegree isZk hcomp).circuit.artifact)
+    {cfg : Aiur.Optimized.Depth.Config}
+    (certified : Aiur.Optimized.Physical.Prepared.DepthCertified
+      (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
+        logBlowup extDegree isZk hcomp).circuit
+      physical cfg)
+    (bits : cfg.bits ≤ 24)
+    (groupPlan : Aiur.Optimized.Grouping.Plan (Aiur.Optimized.Depth.system cfg physical.system) id)
+    (activated : groupPlan.WellFormedActivation)
+    {bindings : List (IxCC.Fir.FunId × String)}
+    (hBindFids : bindings.map Prod.fst = l.boundFunIds)
+    {rom : Aiur.WidthROM IxVMCertChain.G} (valid : rom.Valid)
+    {d0 d1 d2 d3 d4 d5 d6 d7 : IxVMCertChain.G}
+    {wires : List (Aiur.WireValue IxVMCertChain.G)} {output : Aiur.WireValue IxVMCertChain.G}
+    (signed : Aiur.Circuit.Erasure.Signed
+      (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
+        logBlowup extDegree isZk hcomp).circuit.system
+      ⟨l.entry, wires, output⟩)
+    {rootMsg : Aiur.Circuit.Message IxVMCertChain.G}
+    (rooted : Aiur.Optimized.Depth.erase cfg rootMsg =
+      Aiur.Circuit.Erasure.message
+        (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
+          logBlowup extDegree isZk hcomp).circuit.system
+        ⟨l.entry, wires, output⟩)
+    (outside : rootMsg.channel ∉ cfg.names)
+    {rows : List (Aiur.Circuit.WeightedRow IxVMCertChain.G)}
+    {bindSlope bindSlack ptrSlope ptrSlack : Nat}
+    (hrows : rows.length ≤ 2 ^ 39)
+    (checked : groupPlan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) rootMsg rows = .ok ())
+    (arguments : Aiur.DecodesValues
+      (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
+        logBlowup extDegree isZk hcomp).specialized.program.enums
+      wires (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7].map Aiur.Value.field)))
+    (decoded : output.decode
+      (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
+        logBlowup extDegree isZk hcomp).specialized.program.enums = some (.tuple []))
+    (hbud : BigNatWholeProof.BigPtrEqClockBudgetRelative { l.firWork with exports := [] } l.lowered.cert l.resolvedSched
+      l.bigNatPlan ptrSlope ptrSlack)
+    (hBound : l.bigNatPlan.isEmpty = false → ∀ g chip, (g, chip) ∈ bindings →
+      BigNatChainBridge.BigBoundSoundRelative { l.firWork with exports := [] } l.lowered.cert l.bigNatPlan
+        l.prepared.environment.source.world g chip bindSlope bindSlack)
+    (hStatic55 : CertifiedBuild.checkStaticHfuel55 false fuelEraseMin
+      (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
+        logBlowup extDegree isZk hcomp).circuit.inlined.program.functions.length
+      (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
+        logBlowup extDegree isZk hcomp).circuit.inlined.maxExpandDepth
+      0 bindSlope bindSlack ptrSlope ptrSlack
+      (BigNatChainBridge.romValDepthBound
+        (BigNatChainBridge.decodedTraceROM
+          (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
+            logBlowup extDegree isZk hcomp) rom)) = true)
+    {refClaim refRoleBytes refConstBytes : ByteArray}
+    {rt : IxCCAiur.IxVM.IxonWire.WRoleTable} {falseAddr : IxCCAiur.IxVM.Wire.DigestWords}
+    (hRef : IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refClaim) =
+      IxVMCertChain.goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7)
+    (hKind : (IxCCAiur.IxVM.Wire.parseClaimHeader
+      (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).kind = .check)
+    (hSC : IxCCAiur.IxVM.VerifySemantics.ClaimBytesSelfContained
+      (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim))
+    (hRoleHash : IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refRoleBytes) =
+      (IxCCAiur.IxVM.ClaimVerify.parseClaimContext
+        (IxCCAiur.IxVM.Wire.parseClaimHeader
+          (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).rest).bindingAddr)
+    (hRoleParse : IxCCAiur.IxVM.IxonWire.parseWRoleTableExact
+      (IxCCAiur.IxVM.Wire.byteListOfByteArray refRoleBytes) = some rt)
+    (hConstHash : IxCCAiur.IxVM.WireLift.digestWordsOfAddress (_root_.Address.blake3Pure refConstBytes) =
+      (IxCCAiur.IxVM.Wire.parseAddrWords
+        (IxCCAiur.IxVM.ClaimVerify.parseClaimContext
+          (IxCCAiur.IxVM.Wire.parseClaimHeader
+            (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).rest).rest).addr)
+    (hFalseConst : IxCCAiur.IxVM.AxiomsTreeSemantics.IsRefFalseConst rt refConstBytes falseAddr) :
+    let compiled := IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
+      logBlowup extDegree isZk hcomp
+    Aiur.Optimized.ArtifactValid compiled.circuit.inlined.program l.prepared.entries
+        compiled.circuit.artifact ∧
+      ∃ p : ParamsEntry.VerifyParams,
+        IxCCAiur.IxVM.AxiomsTreeSemantics.ClaimBytesCollision (IxVMCertChain.toPureVerifyParams p) refClaim ∨
+        IxCCAiur.IxVM.AxiomsTreeSemantics.RoleTableBytesCollision (IxVMCertChain.toPureVerifyParams p)
+          (IxCCAiur.IxVM.ClaimVerify.parseClaimContext
+            (IxCCAiur.IxVM.Wire.parseClaimHeader
+              (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).rest).bindingAddr
+          refRoleBytes ∨
+        IxCCAiur.IxVM.AxiomsTreeSemantics.GenuineBlake3CollisionAt refConstBytes ∨
+        (p.advice ≠ [] ∧ ∃ st : IxCCAiur.IxVM.ClaimVerify.LoadedEnv,
+          IxCCAiur.IxVM.VerifySemantics.LoadedEnvInv (IxVMCertChain.toPureVerifyParams p).index st ∧
+          (IxCCAiur.IxVM.IxonWire.addrModelLookup st.modelKeys falseAddr).isSome) := by
+  let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
+  obtain ⟨hValid, _, p, hConc⟩ :=
+    h10_ixvmC_sound_of_driverCertified_translator.{u + 1} Ix.Kernel.VSet.{u} hFrontDrv hLinkDrv
+      hGate hBind hRunTrans hcomp physical certified bits groupPlan activated hBindFids valid
+      signed rooted outside hrows checked arguments decoded hbud hBound hStatic55
+  exact ⟨hValid, p,
+    IxCCAiur.IxVM.ConsistencyCorollary.ixvmC_conclusion_check_no_False_genuine_VSet hΩ hRef hConc
+      hKind hSC hRoleHash hRoleParse hConstHash hFalseConst⟩
 
 end H10InstantiationTemplate
 
@@ -1554,10 +2109,22 @@ info: 'IxCC.AiurBackend.Translate.cd3RootAgreement_of_certifiedCutoverHyps' depe
 #print axioms cd3RootAgreement_of_certifiedCutoverHyps
 
 /--
+info: 'IxCC.AiurBackend.Translate.cd3RootAgreement_of_certifiedCutoverHyps_translator' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
+#print axioms cd3RootAgreement_of_certifiedCutoverHyps_translator
+
+/--
 info: 'IxCC.AiurBackend.Translate.ixvmC_sound_alias' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in
 #print axioms ixvmC_sound_alias
+
+/--
+info: 'IxCC.AiurBackend.Translate.ixvmC_alias_check_no_False_genuine_VSet' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
+#print axioms ixvmC_alias_check_no_False_genuine_VSet
 
 /--
 info: 'IxCC.AiurBackend.Translate.h10_ixvmC_sound_of_certifiedCutover' depends on axioms: [propext, Classical.choice, Quot.sound]
@@ -1566,9 +2133,27 @@ info: 'IxCC.AiurBackend.Translate.h10_ixvmC_sound_of_certifiedCutover' depends o
 #print axioms h10_ixvmC_sound_of_certifiedCutover
 
 /--
-info: 'IxCC.AiurBackend.Translate.h10_ixvmC_check_no_False_VSet_of_certifiedCutover' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.AiurBackend.Translate.h10_ixvmC_sound_of_driverCertified' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in
-#print axioms h10_ixvmC_check_no_False_VSet_of_certifiedCutover
+#print axioms h10_ixvmC_sound_of_driverCertified
+
+/--
+info: 'IxCC.AiurBackend.Translate.h10_ixvmC_sound_of_driverCertified_translator' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
+#print axioms h10_ixvmC_sound_of_driverCertified_translator
+
+/--
+info: 'IxCC.AiurBackend.Translate.h10_ixvmC_check_no_False_genuine_VSet_of_certifiedCutover' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
+#print axioms h10_ixvmC_check_no_False_genuine_VSet_of_certifiedCutover
+
+/--
+info: 'IxCC.AiurBackend.Translate.h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
+#print axioms h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified
 
 end IxCC.AiurBackend.Translate
