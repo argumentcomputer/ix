@@ -612,6 +612,19 @@ and on-chain verification properties:
 | **Zero-Knowledge Posture** | `v6`: transparent non-ZK; `v6-zk`: hiding PCS by design (16B salt, $2\times$ odd-coset, $W_R \ge 4$, 1-circuit); `CertiFRI` `4f563b7` proves an HVZK theorem in the ROM for a Lean model of `v6-zk` (including the `max_log_arity` minimum-degree floor fix) with distinguishing bound $N_{\text{RO}} \cdot L_{\text{unopened}} / |\text{Salt}|$ ($|\text{Salt}_{16}| = 2^{128}$), while no hiding theorem covers the shipped Rust prover | Final PLONK: ZK by design (no hiding theorem for the Rust prover); bare recursive KZG: succinct non-ZK | Final PLONK: ZK by design (no hiding theorem for the Rust prover); bare recursive KZG: succinct non-ZK |
 | **Target Environment** | Off-chain / transparent verification | **Ethereum Pectra+ (EIP-2537)** & 128-bit-class pairing verification | **Pre-Pectra EVM (EIP-196/197)**; current `ix compress` default and the only endpoint with bundled release keys |
 
+**These rows are per-component figures, not end-to-end theorems.** The headline rows are
+cryptanalytic estimates (curve, setup, target-group DLP) or CertiFRI random-oracle figures for one
+natively verified STARK proof. The end-to-end statements and their proved and heuristic terms are
+in [recursion soundness §12](recursion-soundness.md#12-what-a-consumer-verifies-what-is-proved-what-is-heuristic):
+when the consumer verifies the aggregation root STARK natively (`ix verify`), the root term is
+CertiFRI's proved bound (about `10 Q / 2^128`) and the IxVM children are a heuristic term; when the
+consumer verifies only the terminal PLONK proof of Endpoint 2 or 3, every STARK (stage 1, the
+aggregation root, the IxVM children) is verified inside a circuit, so no CertiFRI figure in this
+document is a proved term of that bound. There the only proved terms are the BN254 `q`-DLOG
+reductions of the two SHPLONK stage steps, `(tQ43 + tQ32) / 2^100` at the estimated 100-bit level;
+for BLS12-381 no term is proved. Endpoint 1 has no shrinker soundness theorem in Ix
+([endpoint security review](endpoint-security-review.md)).
+
 ### Component-by-Component Security Derivation
 
 #### 1. Endpoint 1 — Native `Fp^3` STARK (`v6` and `v6-zk`)

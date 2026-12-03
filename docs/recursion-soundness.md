@@ -14,7 +14,9 @@ assumption recursion rests on. The Lean statements are in `Ix/Cert/Aggr/Recursio
 `Ix/Cert/Aggr/RecursionPinnedTight.lean` and `RecursionPcdIxTight.lean` (the tight root term and the
 headline), `Ix/Cert/Aggr/RecursionPcdDepth.lean` (trees of any depth),
 `Ix/Cert/Aggr/RecursionChain.lean` (the aggregation crossing in the finite-sample-space chain of the
-compression pipeline) and `Ix/Cert/Aggr/RecursionAudit.lean` (pinned statements and axioms).
+compression pipeline), `Ix/Cert/Aggr/RecursionAudit.lean` (pinned statements and axioms) and
+`IxCCAiur/Compression/PipelineConsumer.lean` with `PipelineAudit.lean` (the final statements of the
+pairing-wrapped pipeline, §12).
 
 **CertiFRI pin.** `lakefile.lean` requires `certifri` and `certifri-proofs` from the local URL
 `file:///home/sam/repos/CertiFRI.verified128` at commit
@@ -471,7 +473,7 @@ own; the cost of each level is in its `κ k`. Controls: `childKnowledge_of_foral
 | Root is an IxVM proof (no aggregation) | `Ix.Cert.IxVMBridge.ixvm_two_run_soundness` / `_end_to_end`: random-oracle theorem, policy from `verifyBatchBytes` | `IxVMLink`; no recursion assumption. The aggregation theorems say nothing about such a root (its pruned tree is empty) |
 | Aggregation root, IxVM children at depth 1 | `ix_aggregation_consumer_sound_pcd_tight` (headline), `ix_aggregation_consumer_sound_pcd` (loose), or `ix_consumer_one_le` (knowledge form, `κ 0`) | `AggregateSourceRefines`, `RecursionSourceSound`, `ChildPolicyRefines`, `ChildSoundAfter` (or `ChildKnowledgeAfter` and `AggregateExecRefines`) |
 | Aggregation root with aggregation inner nodes, IxVM leaves at depth ≤ `d` | `ix_aggregation_consumer_sound_pcd_depth` (loose root term), `ix_consumer_depth_le` (any root term, e.g. the tight one) | `AggregateExecRefines`, `RecursionSourceSound`, `ChildKnowledgeAfter` with per-level `κ k` |
-| Aggregation root verified inside the compression pipeline (not natively) | `RecursionChain.pipeline_consumer_sound` (§11a) | every in-circuit crossing of the pipeline, the root included, is a named heuristic |
+| Aggregation root verified inside the compression pipeline (not natively) | `PipelineConsumer.ixvm_pipeline_consumer_sound_bn254` (`_bits`, `_bls12381`), instances of `RecursionChain.pipeline_consumer_sound` (§11a, §12) | every in-circuit crossing of the pipeline, the root included, is a named heuristic; the only proved terms are the BN254 `q`-DLOG terms |
 
 Deployed trees can be deeper than one level; for them only the depth theorem applies.
 
@@ -1089,8 +1091,9 @@ childrenOf t ∧ ∀ c ∈ cs, childOk c`, verifier `AcceptRoot`); `rootChildren
 `pipeline_consumer_sound` is `hT :=` that theorem, `Kr := ksRootC … ByteNode … childOk` with
 `childOk c := IsVmNode kA kV c → VmChildAccepted kV c`, `childrenOf := fun _ cs => cs` (so `hrel`
 holds by the relation's last conjunct), `hR := hRC`, `A := advRoot P A`, `hCV := fun _ h => h.2`
-(both verifiers are `AcceptRoot`), so `ε_root` is counted once. That instance lives on the merged
-tree; neither branch imports the other. With them the composed statement is
+(both verifiers are `AcceptRoot`), so `ε_root` is counted once. The instance is
+`IxCCAiur.Compression.PipelineConsumer.ixvm_pipeline_consumer_sound_bn254` (`_bits`,
+`_bls12381`), stated in §12. The composed statement is
 
 ```
 Pr[terminal verifier accepts ∧ (some stage conclusion fails ∨ the root relation fails ∨
@@ -1103,3 +1106,111 @@ terminal PLONK term itself an assumption (`PlonkBsb22KnowledgeSound`, AGM, concr
 only the KZG/q-DLOG terms proved. The children's in-circuit acceptance (`childOk`, `batchPolicyOk`
 included) is where the open source-refinement Props enter: `RootChildrenKnowledgeSound` for that
 `childOk` is justified only if the root circuit's child verification is the mirror (§10).
+
+## 12. What a consumer verifies, what is proved, what is heuristic
+
+A consumer of an Ix aggregation runs exactly one native verifier. Which one decides which terms of
+the final bound are theorems. In both deployments the event bounded is "the native verifier
+accepts ∧ some IxVM leaf under the aggregation root has a failing consumer statement"
+(`¬ ConsumerHolds d` for the claim of `verify_claim(d)`, or `¬ Consumer2` for a `binding` and a
+typing leaf, §6b).
+
+| Deployment | What the consumer verifies natively | Final theorem | Proved terms | Heuristic terms (one per in-circuit crossing) |
+|---|---|---|---|---|
+| Aggregation root STARK, not wrapped | the root Multi-STARK proof, `ix verify` (`verifyBatchBytes` under the pinned aggregation key) | `Ix.Cert.Aggr.RecursionPcdIxTight.ix_aggregation_consumer_sound_pcd_tight` (IxVM children at depth one; `_formal_tight` for the Lean-computed IxVM key), `Ix.Cert.Aggr.RecursionPcdDepth.ix_aggregation_consumer_sound_pcd_depth` / `ix_consumer_depth_le` (any depth) | the root term `∑ i, twoKeyTightErr i NS N Q W`: CertiFRI's random-oracle knowledge bound for the natively verified root, about `10 Q / 2^128` (64.67 / 54.67 / 44.67 bits at `Q = 2^60 / 2^70 / 2^80`, §6c) | `κ Q` (`ChildSoundAfter`: the IxVM children verified inside `ix_aggr`); at depth `d`, `∑ k < d, κ k Q` (`ChildKnowledgeAfter`, one per level) |
+| Pairing-wrapped, BN254 | the terminal PLONK proof only (`ix verify` on the L3 proof, `l3_verifier.rs`, `IxL3PlonkVerifier.sol`) | `IxCCAiur.Compression.PipelineConsumer.ixvm_pipeline_consumer_sound_bn254` (`_bits`) | `εQ tQ43 + εQ tQ32`: the AGM SHPLONK pairing steps 4 → 3 and 3 → 2, reduced to `q`-DLOG (`ks43BN254_knowledgeSound`, `ks32BN254_knowledgeSound`). With `QDlogHard` at `t / 2^100` (`_bits`) the term is `(tQ43 + tQ32) / 2^100`, i.e. `100 - log2(tQ43 + tQ32)` bits (39 bits at `tQ43 = tQ32 = 2^60`); the 100-bit level of `q`-DLOG on the Ignition setup is a cryptanalytic estimate, not a theorem | `εT` (native terminal PLONK, concrete SHA-256, AGM), `εI43`, `εI32` (SHPLONK IOP steps), `ε21` (stage 2 → 1 STARK), `εR` (root STARK → accepted tree and its children), `εL` (children → IxVM statements), `εK`, `εB` (BLAKE3 collisions of the run), `εF` (fold challenge) |
+| Pairing-wrapped, BLS12-381 | the terminal PLONK proof only | `IxCCAiur.Compression.PipelineConsumer.ixvm_pipeline_consumer_sound_bls12381` | none (KZG binding at `t / 2^113` is proved, `bls12381_kzg_endpoint_binding`, but the packed-SHPLONK stage reduction is BN254-only) | `εT`, `ε43`, `ε32` (stage steps, heuristic in full), `ε21`, `εR`, `εL`, `εK`, `εB`, `εF` |
+
+In the pairing-wrapped pipeline the aggregation root STARK is verified inside the stage-1 (or
+stage-2) circuit with keyed BLAKE3, not natively, so CertiFRI's random-oracle root term of the
+first row does not apply there and appears in neither bound; the root crossing is the heuristic
+`εR` (`RootChildrenKnowledgeSound`). No STARK proof of the wrapped pipeline is natively verified.
+
+### The final statements of the wrapped pipeline
+
+`ixvm_pipeline_consumer_sound_bn254`: for every adversary `A` of the class `𝒜` (it outputs root
+claims `c`, a terminal proof and its representations), there is an extractor `E` for the root step
+such that
+
+```
+Pr[ plonkVerify vkBytes (terminalPublics (pol.terminalDigest rootKeyPin c)) proof
+    ∧ ( ¬ (L3RunNonRootConclusionBN254 P anchors c ∧ AcceptRoot P rootStmt(c) rootProof(c))
+      ∨ ¬ (∃ rootStmt (t : AcceptedAggrTree sem batchClaim rootStmt),
+             claimsBindStmt c rootStmt ∧ E(root output) = childrenOf t ∧
+             ∀ c' ∈ E(root output), childOkVm kA kV c')
+      ∨ consumerFailsList kA kV idx (E(root output)) ) ]
+  ≤ (εQ tQ43 + εQ tQ32) + (εT + εI43 + εI32 + ε21 + εR + εL) + (εK + εB + εF)
+```
+
+(`_bits`: the first group is `(tQ43 + tQ32) / 2^100`). `ixvm_pipeline_consumer_sound_bls12381` is
+the same event with `L3RunNonRootConclusionBLS12381`, `terminalPublicsBls`, bounded by
+`εT + (ε43 + ε32 + ε21 + εR + εL) + (εK + εB + εF)`. The event contains "terminal accepts ∧ some
+IxVM child of the extracted root has a failing consumer statement", the target statement; it also
+contains failure of any stage conclusion and failure of the root relation, so outside it the
+extracted children are the children of an accepted `ix_aggr` tree bound to `c`, each accepted
+in-circuit, and every IxVM child has its consumer statement. Every failure event is an event of the
+experiment over `Ω`; no disjunct is a closed existential. The full statements are locked in
+`IxCCAiur/Compression/PipelineAudit.lean` (`pp.deepTerms`, no `⋯`) and their definitional closure in
+`IxCCAiur/Compression/PipelineClosureManifest.lean` (`Tests/Fixtures/pipeline-closure-manifest.txt`).
+
+### Hypotheses of the wrapped-pipeline theorems
+
+| Hypothesis | Kind |
+|---|---|
+| `decodeKey vkV = some kV` | Runnable check: `CertiFri.P3.Wire.decodeKey`, run by `verifyBatchBytes` and `ixVerifyAccepts` on the IxVM key bytes |
+| `(aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true` | Runnable check: CertiFRI's `Profile.keyChecksPinnedImported`; implied by `ixVerifyAccepts` with `FixedTables.programKeyCheck` (`keyChecksPinnedImported_of_ixVerify`). `vm_key_facts` derives from it and the next row the commitment, key-family and `FixedOk` facts the bridge needs |
+| `kV.toPinnedSystem = some sysV` | Runnable check: `Key.toPinnedSystem`, evaluated by `keyOk` |
+| `L : IxVMLink kV sysV TV idx` | Bridge link; from runnable checks for the Lean-computed IxVM key (`ixvmLink_formalKey_of_checks`, §6b) |
+| `hPinned : ManifestPinned sha256 P.manifest` | Equalities on the stage manifest bytes (format, BLAKE3 caller pin, SHA-256 package pins); decidable, but no function in the tree evaluates it and no release manifest inhabits it (only a toy manifest) |
+| `hCfgPol : P.cfg.policyDigest = blake3HashWords (encode manifest.policy)` | Equality on the pinned final configuration; decidable, not evaluated on a release configuration |
+| `bridges : CompilerBridgesBN254 key arg P anch` (`TerminalToStage4BN254`), `CompilerBridgesBLS12381` | Open Prop: correctness of the PLONK export of the stage-4 program |
+| `childrenOf` (tree → its child nodes as bytes), `childOkVm` in the root relation | Source refinement: `RootChildrenKnowledgeSound` for `childOkVm` is justified only if the root circuit's child verification is the pure mirror (`AggregateSourceRefines.verifies`, `ChildMirrorRefines`; §10) |
+| `hHonest : ∀ ω, HonestAnchors …`, `Kz`, `hτ` | Setup model: the pinned anchors are those of the setup trapdoor (one honest contributor) |
+| `hQ : QDlogHard Kz BudQ εQ` (BN254) | Standard hardness assumption; the proved terms are reductions to it |
+| `hT : PlonkBsb22KnowledgeSound[Bls] key arg 𝒜T εT` | Named heuristic: native terminal verifier with concrete SHA-256, AGM, class `𝒜T` |
+| `hI43`, `hI32 : ShplonkIopKnowledgeSound …` (BN254); `h43`, `h32 : Stage{43,32}KnowledgeSoundBLS12381` | Named heuristic: in-circuit stage steps with concrete BLAKE3 transcript, classes `𝒜43`, `𝒜32` |
+| `h21 : Stage21KnowledgeSound` | Named heuristic: stage-2 circuit's STARK verification of stage 1, class `𝒜21` |
+| `hRC : RootChildrenKnowledgeSound … ByteNode @childrenOf (childOkVm kA kV) 𝒜R εR` | Named heuristic: the root STARK verified in-circuit, extracting an accepted tree bound to the claims and its children |
+| `hL : KnowledgeSoundAgainst (ksLeaf S kA kV sysV TV) 𝒜L εL` | Named heuristic: the recursive-composition assumption for the IxVM children (§11a) |
+| `hK : KzgBlake3CollisionResistant`, `hB3 : Blake3CollisionResistant` | Named heuristic: collision resistance of concrete BLAKE3 against a class (false for the class of all adversaries, `ChainAudit.not_blake3CollisionResistant_all`) |
+| `hF : FoldChallengeBound{BN254,BLS12381}` | Named heuristic: the run's fold challenge avoids its bad set |
+| `𝒜 A`; `closure : ChainClosureToRoot{BN254,BLS12381} …`; `closureR : ∀ A, 𝒜 A → 𝒜R (advRoot P A)`; `hclose : ∀ E, 𝒜L (leafAdv … (advRoot P A) E)`; `hRed43`, `hRed32` (BN254) | Adversary class and its closure: each composed adversary of `A` (`advTerminal`, `adv43`, `adv32`, `adv21`, `advRoot`, the collision pickers, the fold query, and the root adversary followed by any root extractor) lies in the class of the assumption it is fed to; the `q`-DLOG root-finding reductions lie in the `q`-DLOG budgets |
+| `hAlgT`, `hAlg43`, `hAlg32` | Adversary class: the adversary is algebraic (its representations are correct) |
+
+### Controls
+
+Every hypothesis that is not a runnable check or an open bridge is satisfiable, and none makes the
+bound trivial:
+
+* `bn254_pipeline_hypotheses_one`, `bls12381_pipeline_hypotheses_one`: with every class
+  `fun _ => True` and every error `1`, all assumptions and closures hold (the bound is then `≥ 1`).
+* `bn254_pipeline_hypotheses_honest`, `bls12381_pipeline_hypotheses_honest`: for the honest classes
+  every assumption holds with error `0`; the chain's closures hold for the class of adversaries
+  whose run is honest and whose root adversary has an honest tree (`HonestRunBN254 ∧
+  HonestRootChildren ∘ advRoot`); the leaf closure `hclose` (which ranges over every root
+  extractor) holds when the in-circuit verifier accepts no false IxVM child (`AcceptedVmHolds`).
+* `not_pipeline_new_assumptions_all`: against all adversaries at an error below `1`, the leaf
+  assumption fails as soon as a child list is accepted in-circuit with a false IxVM child, and
+  the root assumption with children fails as soon as the root verifier always accepts claims all
+  of whose bound trees have a child not accepted in-circuit; the chain's own refutations are in
+  `ChainModels` (`not_…_of_false_accept`, `not_…_of_forall`).
+* `pipeline_event_not_trivial`: if the terminal is always accepted while a stage conclusion
+  fails, the event holds everywhere for every extractor, so no bound below `1` holds.
+
+### Bits
+
+The proved terms (theorems, under the stated hypotheses):
+
+| Deployment | Proved term | Bits |
+|---|---|---|
+| Not wrapped (native root) | `∑ i, twoKeyTightErr i NS N Q W` | 64.67 / 54.67 / 44.67 at `Q = 2^60 / 2^70 / 2^80` (§6c) |
+| Wrapped, BN254 | `(tQ43 + tQ32) / 2^100` | `100 - log2(tQ43 + tQ32)`; 39 / 29 / 19 at `tQ43 = tQ32 = 2^60 / 2^70 / 2^80`, with the 100-bit `q`-DLOG level a cryptanalytic estimate |
+| Wrapped, BLS12-381 | none | — |
+
+The heuristic terms have no proved value. The figures one would expect if each concrete hash
+behaved as its idealisation (`docs/endpoint-security-review.md`, run-chain section) are estimates,
+not theorems: `εT ≈ t / 2^100` (BN254) or `t / 2^113` (BLS12-381); `εI ≈ (t+1) d / r`; `ε21`, `εR`
+≈ CertiFRI's single-proof figure `(3/4) t / 2^128 + (3/2) t^2 / 2^256`; `εL` (and `κ Q` of the
+native-root row) ≈ CertiFRI's figure for the IxVM key, about `5 Q / 2^128`; `εK`, `εB ≈ t^2 / 2^256`;
+`εF ≈ t / r`. Under those estimates the wrapped BN254 total is dominated by `εT` and the `q`-DLOG
+terms, about `100 - log2(3 t)` bits; that figure is a statement about the heuristic.

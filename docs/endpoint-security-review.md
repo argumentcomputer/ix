@@ -620,6 +620,7 @@ Per term:
 | `εI43`, `εI32`: SHPLONK IOP step, in-circuit | — | `(t+1)·d/r` |
 | `ε21`: stage-2 STARK verification of stage 1, in-circuit (two-layer policy) | — | the CertiFRI single-proof figure, `(3/4)·t/2^128 + (3/2)·t²/2^256` (about 127.3 bits at 32-byte BLAKE3) |
 | `εR`: root STARK verification, in-circuit | — | as `ε21` |
+| `εL`: IxVM children verified by the root circuit (`ixvm_pipeline_consumer_sound_*` only) | — | CertiFRI's figure for the IxVM key, about `5t/2^128` |
 | `εK`, `εB`: BLAKE3 collisions (in-circuit and pure) | — | `t²/2^256` each |
 | `εF`: fold challenge | — | `t/r` |
 
@@ -638,6 +639,24 @@ What this means:
   the `q`-DLOG terms of the BN254 SHPLONK pairing steps.
 - The truth of the root statement comes only from `RootKnowledgeSound`, and in
   the two-layer policy also from `Stage21KnowledgeSound`.
+
+**Down to the IxVM leaves.**
+`IxCCAiur/Compression/PipelineConsumer.lean` composes the chain up to the root
+(`l3_run_chain_to_root_sound_*`) with the root step that exposes the
+aggregation children (`RootChildrenKnowledgeSound`) and the recursive-composition
+assumption for the IxVM children (`KnowledgeSoundAgainst (ksLeaf …)`,
+`Ix/Cert/Aggr/RecursionChain.lean`). `ixvm_pipeline_consumer_sound_bn254`
+(`_bits`) and `ixvm_pipeline_consumer_sound_bls12381` bound the probability that
+the native terminal verifier accepts while a stage conclusion fails, the root
+relation fails, or some IxVM child under the extracted root fails its consumer
+statement, by the bounds of the table above plus one more heuristic term `εL`
+(IxVM children, in-circuit, about CertiFRI's figure for the IxVM key, `5t/2^128`,
+as an estimate). The root error `εR` is counted once. No CertiFRI
+random-oracle term appears: CertiFRI's root theorem applies only where the
+aggregation root STARK is verified natively (`ix verify` on the root,
+`ix_aggregation_consumer_sound_pcd_tight`). The hypothesis classification,
+controls and the comparison of the two deployments are in
+`docs/recursion-soundness.md` §12.
 
 **Hypotheses that are neither enforced by a verifier nor evaluated on a real
 fixture:**
