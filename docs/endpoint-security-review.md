@@ -573,54 +573,61 @@ statement.
 - **Failure events.** Every failure event is an event of the run: an extractor
   failure on a composed adversary's output, a collision among the values the
   run produced, or the run's fold challenge landing in the bad set.
-- **Proved part.** At the BN254 stages 4 → 3 and 3 → 2, the AGM pairing step of
+- **Reduction to `q`-DLOG.** At the BN254 stages 4 → 3 and 3 → 2, the AGM pairing step of
   the packed-SHPLONK opening is proved to reduce to `q`-DLOG
   (`shplonk_stage_extract`, `ks43BN254_knowledgeSound`,
-  `ks32BN254_knowledgeSound`); its error `εQ(tQ)` appears as its own term.
+  `ks32BN254_knowledgeSound`); its error `εQ(cost43 tA tET)`, `εQ(cost32 tA tET tE43)` appears
+  as its own term. The reduction is proved; that it runs within the budget is the unproved
+  hypothesis `hRed43`/`hRed32` (abstract cost functions of the adversary's and the class
+  extractors' budgets; the root finder and the SHPLONK term decomposition are classical
+  definitions in Lean). So the term is not a proved figure
+  (`docs/recursion-soundness.md` §12, "The `q`-DLOG terms").
   For BLS12-381 this reduction is not formalised: KZG binding is proved
   (`bls12381_kzg_endpoint_binding`), but the packed-SHPLONK stage reduction is
   BN254-only, so the BLS12-381 stage errors are heuristic in full.
-- **Heuristic assumptions**, each a `Prop` with an adversary class `𝒜` and a
-  fixed error `ε`, about a verifier that evaluates a concrete hash:
-  `PlonkBsb22KnowledgeSound[Bls]` (native terminal, SHA-256),
+- **Heuristic assumptions**, each a `Prop` with an adversary class `𝒜`, an
+  extractor class `ℰ` (`KnowledgeSoundWith`; intended reading: extractors efficient given the
+  adversary) and a fixed error `ε`, about a verifier that evaluates a concrete hash:
+  `PlonkBsb22KnowledgeSoundWith` / `PlonkBsb22KnowledgeSoundBls` (native terminal, SHA-256),
   `ShplonkIopKnowledgeSound` (BN254 IOP step at 4 → 3 and 3 → 2),
   `Stage43KnowledgeSoundBLS12381`, `Stage32KnowledgeSoundBLS12381`,
   `Stage21KnowledgeSound`, `RootKnowledgeSound`, `KzgBlake3CollisionResistant`,
   `Blake3CollisionResistant`, `FoldChallengeBound{BN254,BLS12381}`.
-- **Closure.** The chain feeds composed adversaries (`advTerminal`, `adv43`,
-  `adv32`, `adv21`, `advRoot`, the collision pickers and the fold query) to
-  those assumptions, so it assumes that each lies in the class of its
-  assumption (`ChainClosureBN254`, `ChainClosureBLS12381`), and that the
-  `q`-DLOG root-finding reductions lie within the `q`-DLOG budget
-  (`hRed43`, `hRed32`). These are satisfiable: with every class
-  `fun _ => True` and `ε = 1` all hypotheses hold
-  (`bn254_chain_assumptions_consistent`,
-  `bls12381_chain_assumptions_consistent`), and for the honest classes every
-  assumption holds with `ε = 0` and the composed adversaries of an honest run
-  lie in them (`bn254_chain_assumptions_honest`,
-  `bls12381_chain_assumptions_honest`).
+- **Closure.** Each composed adversary is defined as the top adversary followed by
+  the previous crossings' extractors and a fixed post-processing (`adv43 A ET`, `adv32 A ET E43`,
+  …); none picks a witness by `Classical.choice`. The closure hypotheses
+  (`ChainClosureBN254`, `ChainClosureBLS12381`) ask that the composition with extractors *of the
+  classes* lies in the next class, never with every function: with every function the
+  hypotheses are contradictory below error `1` (`ChainModels.not_closure_all_extractors_43_bn254`).
+  Consistency: with every class `fun _ => True` and `ε = 1` all hypotheses hold
+  (`bn254_chain_assumptions_consistent`, `bls12381_chain_assumptions_consistent`); with honest
+  extractor classes every assumption holds with `ε = 0` for the class of adversaries whose run is
+  honest (`bn254_chain_assumptions_honest`, `bls12381_chain_assumptions_honest`). These classes
+  contain no cheating adversary; that the intended class of real adversaries satisfies the
+  assumptions is the heuristic.
 - **Open compiler bridges**, separate from the cryptographic assumptions:
   `CompilerBridgesBN254.terminalToStage4` and
   `CompilerBridgesBLS12381.terminalToStage4` (correctness of the PLONK export
-  of the stage-4 program).
+  of the stage-4 program, and the readout `dec4` of stage 4's key and input
+  bytes from the export's wires).
 
 The `_bits` theorems state
 
 | Endpoint | Bound (`_bits`) |
 |---|---|
-| BN254 | `(tQ43 + tQ32)/2^100 + (εT + εI43 + εI32 + ε21 + εR) + (εK + εB + εF)` |
+| BN254 | `(cost43 tA tET + cost32 tA tET tE43)/2^100 + (εT + εI43 + εI32 + ε21 + εR) + (εK + εB + εF)` |
 | BLS12-381 | `(tQ43 + tQ32)/2^113 + (εT + εI43 + εI32 + ε21 + εR) + (εK + εB + εF)`, where for BLS12-381 the first term is part of the stage assumptions |
 
 Per term:
 
 | Term | Proved (model) | Assumed heuristic level |
 |---|---|---|
-| `εQ(tQ43)`, `εQ(tQ32)`: KZG/SHPLONK pairing step at stages 4 → 3, 3 → 2 | AGM + `q`-DLOG: `t/2^100` (BN254, `QDlogHard`, proved reduction); BLS12-381: KZG binding at `t/2^113` is proved, the SHPLONK stage reduction is not formalised | — (BLS12-381: `t/2^113`, inside the stage assumption) |
+| `εQ(cost43 …)`, `εQ(cost32 …)`: KZG/SHPLONK pairing step at stages 4 → 3, 3 → 2 | AGM + `q`-DLOG: `t/2^100` (BN254, `QDlogHard`, proved reduction under the unproved budget hypotheses `hRed43`, `hRed32`); BLS12-381: KZG binding at `t/2^113` is proved, the SHPLONK stage reduction is not formalised | — (BLS12-381: `t/2^113`, inside the stage assumption) |
 | `εT`: native terminal PLONK | — | `t/2^100` (BN254), `t/2^113` (BLS12-381) |
 | `εI43`, `εI32`: SHPLONK IOP step, in-circuit | — | `(t+1)·d/r` |
 | `ε21`: stage-2 STARK verification of stage 1, in-circuit (two-layer policy) | — | the CertiFRI single-proof figure, `(3/4)·t/2^128 + (3/2)·t²/2^256` (about 127.3 bits at 32-byte BLAKE3) |
 | `εR`: root STARK verification, in-circuit | — | as `ε21` |
-| `εL`: IxVM children verified by the root circuit (`ixvm_pipeline_consumer_sound_*` only) | — | CertiFRI's figure for the IxVM key, about `5t/2^128` |
+| `εL`: IxVM children accepted by the root circuit's own child check (`ixvm_pipeline_consumer_sound_*` only) | — | none stated: CertiFRI's `5t/2^128` is the figure for a natively verified proof; for the circuit's check it is an estimate only if keyed BLAKE3 behaves as the oracle and the checks the circuit does not make are irrelevant to soundness (argued, not proved; `docs/recursion-soundness.md` §12) |
 | `εK`, `εB`: BLAKE3 collisions (in-circuit and pure) | — | `t²/2^256` each |
 | `εF`: fold challenge | — | `t/r` |
 
@@ -635,8 +642,9 @@ What this means:
 
 - CertiFRI's random-oracle theorem covers only a natively verified proof. No
   STARK proof in this chain is natively verified.
-- Nothing proved crosses an in-circuit verification. The only proved terms are
-  the `q`-DLOG terms of the BN254 SHPLONK pairing steps.
+- Nothing proved crosses an in-circuit verification. The `q`-DLOG terms of the
+  BN254 SHPLONK pairing steps rest on a proved reduction plus an unproved
+  efficiency hypothesis on it; no term of the wrapped bound is a proved figure.
 - The truth of the root statement comes only from `RootKnowledgeSound`, and in
   the two-layer policy also from `Stage21KnowledgeSound`.
 
@@ -644,14 +652,14 @@ What this means:
 `IxCCAiur/Compression/PipelineConsumer.lean` composes the chain up to the root
 (`l3_run_chain_to_root_sound_*`) with the root step that exposes the
 aggregation children (`RootChildrenKnowledgeSound`) and the recursive-composition
-assumption for the IxVM children (`KnowledgeSoundAgainst (ksLeaf …)`,
-`Ix/Cert/Aggr/RecursionChain.lean`). `ixvm_pipeline_consumer_sound_bn254`
+assumption for the IxVM children (`KnowledgeSoundAgainst (ksLeaf … (ChildAcceptedInCircuit dV dA))`,
+`Ix/Cert/Aggr/RecursionChain.lean`: children accepted by the circuit's own check have true
+statements, base-field statement and runtime facts, except with probability `εL`). `ixvm_pipeline_consumer_sound_bn254`
 (`_bits`) and `ixvm_pipeline_consumer_sound_bls12381` bound the probability that
 the native terminal verifier accepts while a stage conclusion fails, the root
 relation fails, or some IxVM child under the extracted root fails its consumer
 statement, by the bounds of the table above plus one more heuristic term `εL`
-(IxVM children, in-circuit, about CertiFRI's figure for the IxVM key, `5t/2^128`,
-as an estimate). The root error `εR` is counted once. No CertiFRI
+(IxVM children, in-circuit; no figure is stated, see the table). The root error `εR` is counted once. No CertiFRI
 random-oracle term appears: CertiFRI's root theorem applies only where the
 aggregation root STARK is verified natively (`ix verify` on the root,
 `ix_aggregation_consumer_sound_pcd_tight`). The hypothesis classification,
@@ -663,7 +671,9 @@ fixture:**
 
 - the manifest pin (`ManifestPinned`; only a toy manifest inhabits it);
 - the compiler bridges `CompilerBridgesBN254`, `CompilerBridgesBLS12381`;
-- the adversary classes and their closure;
+- the adversary and extractor classes and their closure, and the `q`-DLOG
+  budget hypotheses `hRed43`, `hRed32`;
+- `ClaimsBindingPinned` (root claims bytes and aggregation statements determine each other);
 - the AGM representation hypotheses;
 - `HonestAnchors` (setup honesty);
 - the heuristic assumptions above and `QDlogHard`.
