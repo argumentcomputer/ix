@@ -227,25 +227,22 @@ theorem checkArtifactShape_immortal_checks {policy : CompilePolicy} {kind : ExeK
     SrcShape.certOk a.src sc = true ∧
     SrcShape.rootOk a.front sc 0 (match kind with | .plain => arity | .machine => 2) = true := by
   unfold checkArtifactShape at h
-  try simp only at h
-  split at h
-  · cases h
-  · split at h
-    · rename_i hc
-      rcases hpol with rfl | rfl
+  dsimp only at h
+  set sc₀ := SrcShape.Produce.produceAll a.src (a.src.roots.map (·.2))
+  by_cases hlen : 4000 < sc₀.insts.length
+  · rw [if_pos hlen] at h; cases h
+  · rw [if_neg hlen] at h
+    by_cases hc : SrcShape.certOk a.src sc₀ = true
+    · rw [if_pos hc] at h
+      rcases hpol with rfl | rfl <;>
       · dsimp only at h
-        split at h
-        · rename_i hr
-          cases h
+        by_cases hr : SrcShape.rootOk a.front sc₀ 0
+            (match kind with | .plain => arity | .machine => 2) = true
+        · rw [if_pos hr] at h
+          rw [← Except.ok.inj h]
           exact ⟨hc, hr⟩
-        · cases h
-      · dsimp only at h
-        split at h
-        · rename_i hr
-          cases h
-          exact ⟨hc, hr⟩
-        · cases h
-    · cases h
+        · rw [if_neg hr] at h; cases h
+    · rw [if_neg hc] at h; cases h
 
 /-- What `checkArtifactShape` checked for `.plainRc`: `SrcShape.certOk` and
 `SrcShape.natRootOk` at the executable's parameter count. -/
@@ -255,17 +252,20 @@ theorem checkArtifactShape_plainRc_checks {kind : ExeKind}
     SrcShape.certOk a.src sc = true ∧
     SrcShape.natRootOk a.src sc 0 (match kind with | .plain => arity | .machine => 2) = true := by
   unfold checkArtifactShape at h
-  try simp only at h
-  split at h
-  · cases h
-  · split at h
-    · rename_i hc
-      split at h
-      · rename_i hr
-        cases h
+  dsimp only at h
+  set sc₀ := SrcShape.Produce.produceAll a.src (a.src.roots.map (·.2))
+  by_cases hlen : 4000 < sc₀.insts.length
+  · rw [if_pos hlen] at h; cases h
+  · rw [if_neg hlen] at h
+    by_cases hc : SrcShape.certOk a.src sc₀ = true
+    · rw [if_pos hc] at h
+      by_cases hr : SrcShape.natRootOk a.src sc₀ 0
+          (match kind with | .plain => arity | .machine => 2) = true
+      · rw [if_pos hr] at h
+        rw [← Except.ok.inj h]
         exact ⟨hc, hr⟩
-      · cases h
-    · cases h
+      · rw [if_neg hr] at h; cases h
+    · rw [if_neg hc] at h; cases h
 
 /-- **No input of the executable's arity goes wrong** (immortal / zero-RC): acceptance by
 `checkArtifactShape` empties `a.front.GoesWrong` at root 0. -/
@@ -482,8 +482,10 @@ theorem verifyExeBytesShaped_refines {exeBytes : ByteArray}
   unfold verifyExeBytes
   obtain ⟨⟨coreSz, payloadBytes⟩, hextM, h⟩ := except_bind_ok h
   rw [except_bind_eq hextM]
+  dsimp only at h ⊢
   obtain ⟨mode, hmodeM, h⟩ := except_bind_ok h
   rw [except_bind_eq hmodeM]
+  dsimp only at h ⊢
   by_cases hm1 : (mode == modeRecheck) = true
   · rw [if_pos hm1] at h ⊢
     obtain ⟨payload, h1, h⟩ := except_bind_ok h; dsimp only at h ⊢; rw [except_bind_eq h1]

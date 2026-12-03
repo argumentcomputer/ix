@@ -625,10 +625,10 @@ theorem compileCertifiedGrounded_sound.{u} {envBytes : ByteArray} {target : Ixon
         have hp : ∀ ns : List Nat, ns.length = inp'.arity → NeverWrong a.front.source (0, ns) :=
           fun ns hns => hs.neverWrong ns (hns.trans harity.symm)
         have hadm : Admits.{u} claim envBytes c.inp.kernel.acc :=
-          admits_of_accept ⟨c.inp.env, hdec, henv.symm, by rw [hrt]; exact hrole,
+          admits_of_accept.{u} ⟨c.inp.env, hdec, henv.symm, by rw [hrt]; exact hrole,
             by rw [hopts]; exact haccept, hs.ground.target_key⟩
         have hcore : Tier1Core.{u} claim c.inp.kernel.acc ce.bytes :=
-          plain_exe_tier1Core_shaped hrun hb hgs
+          plain_exe_tier1Core_shaped.{u} hrun hb hgs
         have htier1 : Tier1.{u} claim envBytes ce.bytes := by
           refine ⟨c.inp.kernel.acc, hadm, fun args hargs s₀ hload σ hσ => ?_⟩
           unfold FileTrace at hσ
