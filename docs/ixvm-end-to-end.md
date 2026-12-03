@@ -134,9 +134,11 @@ proof or a witness:
 
 For the key Lean computes from a certified compilation of `IxVM.source`
 (`FormalKey.buildExported`, `FormalKey.formalKeyOfCert`), `ixvmLink_formalKey`
-(`LinkFormalKey.lean`) proves `IxVMLink` and the commitment `hroot` from the key-graph theorems,
-given `key.preprocessedCommit.isSome` (a runnable check) and the root-message facts
-(`RootFacts`), which remain to be proved. That the deployed key bytes are the bytes of this
+(`LinkFormalKey.lean`) proves `IxVMLink` and the commitment `hroot` from the key-graph theorems
+(`formalKeyOfCert` fails closed unless the key commits to fixed traces) and the root-message facts
+(`RootFacts`). `ixvmLink_formalKey_of_fastChecks` (`RootFacts.lean`) derives the root-message
+facts from the runnable check `rootChecksB`, which the runner `Tests/Ix/RootChecks.lean` evaluates on
+the IxVM certificate. That the deployed key bytes are the bytes of this
 Lean-computed key is an evaluated fact (see `docs/key-provenance.md`), not a kernel theorem.
 
 ## Not covered

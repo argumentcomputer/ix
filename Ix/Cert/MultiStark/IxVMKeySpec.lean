@@ -41,7 +41,8 @@ theorem buildExported_id {groups : List (String × List String)}
 
 /-- **The IxVM key of a certificate built by `buildExported`, and its facts**: the callable
 numbering `id` of the certificate agrees with `callableIndexOf` of the certificate's bytecode
-wherever it succeeds, `IxVM.entry` has number `entryIndex`, and the key satisfies `PlanKeyFacts`
+wherever it succeeds, `IxVM.entry` has number `entryIndex`, the key commits to fixed traces, and the
+key satisfies `PlanKeyFacts`
 with `cert.plan`, the fixed-map metadata and the ROM widths of the bytecode. -/
 theorem formalKeyOfCert_spec {groups : List (String × List String)}
     {id : String → Except String Nat} {cert : IxVM.CompiledCert id}
@@ -51,18 +52,15 @@ theorem formalKeyOfCert_spec {groups : List (String × List String)}
     (hk : formalKeyOfCert cert ex = .ok key) :
     (∀ x n, id x = .ok n → n = callableIndexOf (certBytecode cert ex) x) ∧
       callableIndexOf (certBytecode cert ex) IxVM.entry = entryIndex ∧
+      key.preprocessedCommit.isSome = true ∧
       ∃ fixedMaps, fixedMapsOf (certBytecode cert ex) = .ok fixedMaps ∧
         PlanKeyFacts key cert.plan (callableIndexOf (certBytecode cert ex)) fixedMaps
           (romWidthsOfPlan (certBytecode cert ex) cert.plan) := by
   obtain ⟨ex', hex', hid⟩ := buildExported_id hb
   rw [hex] at hex'
   cases hex'
-  unfold formalKeyOfCert at hk
-  dsimp only at hk
-  split at hk
-  · rename_i hentry
-    exact ⟨fun x n h => buildIdOf_ok (hid ▸ h), hentry, keyOfPlan_spec hk⟩
-  · cases hk
+  obtain ⟨hentry, hkp, hc⟩ := formalKeyOfCert_ok hk
+  exact ⟨fun x n h => buildIdOf_ok (hid ▸ h), hentry, hc, keyOfPlan_spec hkp⟩
 
 end Ix.Cert.MultiStark.FormalKey
 

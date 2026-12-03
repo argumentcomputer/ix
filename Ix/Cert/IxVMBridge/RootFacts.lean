@@ -259,8 +259,7 @@ theorem rootChecksB_spec {id : String → Except String Nat} {cert : IxVM.Compil
 
 open Ix.Cert.MultiStark.FormalKey in
 /-- **The link for the Lean-computed IxVM key, from runnable checks only.** The key computed from
-the certificate `buildExported` builds, with pinned system `sys` and a fixed-trace commitment,
-commits to the root of the fixed traces `T` of its bytecode and satisfies
+the certificate `buildExported` builds, with pinned system `sys`, commits to the root of the fixed traces `T` of its bytecode and satisfies
 `IxVMLink key sys T entryIndex`, when the root checks (`rootChecksB`) pass on the certificate. -/
 theorem ixvmLink_formalKey_of_checks {groups : List (String × List String)}
     {id : String → Except String Nat} {cert : IxVM.CompiledCert id}
@@ -269,13 +268,12 @@ theorem ixvmLink_formalKey_of_checks {groups : List (String × List String)}
     (hb : buildExported groups = .ok ⟨id, cert⟩)
     (hex : IxVM.source.exportExecution [IxVM.entry] = .ok ex)
     (hk : formalKeyOfCert cert ex = .ok key) (hsys : key.toPinnedSystem = some sys)
-    (hc : key.preprocessedCommit.isSome = true)
     (hchk : rootChecksB cert (callableIndexOf (certBytecode cert ex)) entryIndex = true) :
     let T := Ix.Cert.MultiStark.FixedTables.fixedTrace sys
       (fixedSourceOf ZMod.val (certBytecode cert ex)).fixedTables
     key.preprocessedCommit = some #[CertiFri.P3.FixedKeygen.fixedRoot sys T] ∧
       Nonempty (IxVMLink key sys T entryIndex) :=
-  ixvmLink_formalKey hb hex hk hsys hc (rootFacts_of_checks (rootChecksB_spec hchk))
+  ixvmLink_formalKey hb hex hk hsys (rootFacts_of_checks (rootChecksB_spec hchk))
 
 open Ix.Cert.MultiStark.FormalKey in
 /-- `ixvmLink_formalKey_of_checks` with the root checks evaluated at the callable numbering
@@ -287,13 +285,12 @@ theorem ixvmLink_formalKey_of_fastChecks {groups : List (String × List String)}
     (hb : buildExported groups = .ok ⟨id, cert⟩)
     (hex : IxVM.source.exportExecution [IxVM.entry] = .ok ex)
     (hk : formalKeyOfCert cert ex = .ok key) (hsys : key.toPinnedSystem = some sys)
-    (hc : key.preprocessedCommit.isSome = true)
     (hchk : rootChecksB cert (callableIndexFast (certBytecode cert ex)) entryIndex = true) :
     let T := Ix.Cert.MultiStark.FixedTables.fixedTrace sys
       (fixedSourceOf ZMod.val (certBytecode cert ex)).fixedTables
     key.preprocessedCommit = some #[CertiFri.P3.FixedKeygen.fixedRoot sys T] ∧
       Nonempty (IxVMLink key sys T entryIndex) := by
   rw [callableIndexFast_eq] at hchk
-  exact ixvmLink_formalKey_of_checks hb hex hk hsys hc hchk
+  exact ixvmLink_formalKey_of_checks hb hex hk hsys hchk
 
 end Ix.Cert.IxVMBridge

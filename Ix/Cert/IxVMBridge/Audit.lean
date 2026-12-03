@@ -130,18 +130,17 @@ info: @Ix.Cert.IxVMBridge.ixvmLink_formalKey : ∀ {groups : List (String × Lis
     IxVM.source.exportExecution [IxVM.entry] = Except.ok ex →
       Ix.Cert.MultiStark.FormalKey.formalKeyOfCert cert ex = Except.ok key →
         key.toPinnedSystem = some sys →
-          key.preprocessedCommit.isSome = true →
-            ∀
-              (R :
-                Ix.Cert.IxVMBridge.RootFacts cert
-                  (Ix.Cert.MultiStark.FormalKey.callableIndexOf (Ix.Cert.MultiStark.FormalKey.certBytecode cert ex))
-                  Ix.Cert.MultiStark.FormalKey.entryIndex),
-              have T :=
-                Ix.Cert.MultiStark.FixedTables.fixedTrace sys
-                  (Ix.Cert.MultiStark.FormalKey.fixedSourceOf ZMod.val
-                      (Ix.Cert.MultiStark.FormalKey.certBytecode cert ex)).fixedTables;
-              key.preprocessedCommit = some #[CertiFri.P3.FixedKeygen.fixedRoot sys T] ∧
-                Nonempty (Ix.Cert.IxVMBridge.IxVMLink key sys T Ix.Cert.MultiStark.FormalKey.entryIndex)
+          ∀
+            (R :
+              Ix.Cert.IxVMBridge.RootFacts cert
+                (Ix.Cert.MultiStark.FormalKey.callableIndexOf (Ix.Cert.MultiStark.FormalKey.certBytecode cert ex))
+                Ix.Cert.MultiStark.FormalKey.entryIndex),
+            have T :=
+              Ix.Cert.MultiStark.FixedTables.fixedTrace sys
+                (Ix.Cert.MultiStark.FormalKey.fixedSourceOf ZMod.val
+                    (Ix.Cert.MultiStark.FormalKey.certBytecode cert ex)).fixedTables;
+            key.preprocessedCommit = some #[CertiFri.P3.FixedKeygen.fixedRoot sys T] ∧
+              Nonempty (Ix.Cert.IxVMBridge.IxVMLink key sys T Ix.Cert.MultiStark.FormalKey.entryIndex)
 -/
 #guard_msgs in
 #check @Ix.Cert.IxVMBridge.ixvmLink_formalKey
@@ -154,17 +153,16 @@ info: @Ix.Cert.IxVMBridge.ixvmLink_formalKey_of_checks : ∀ {groups : List (Str
     IxVM.source.exportExecution [IxVM.entry] = Except.ok ex →
       Ix.Cert.MultiStark.FormalKey.formalKeyOfCert cert ex = Except.ok key →
         key.toPinnedSystem = some sys →
-          key.preprocessedCommit.isSome = true →
-            Ix.Cert.IxVMBridge.rootChecksB cert
-                  (Ix.Cert.MultiStark.FormalKey.callableIndexOf (Ix.Cert.MultiStark.FormalKey.certBytecode cert ex))
-                  Ix.Cert.MultiStark.FormalKey.entryIndex =
-                true →
-              have T :=
-                Ix.Cert.MultiStark.FixedTables.fixedTrace sys
-                  (Ix.Cert.MultiStark.FormalKey.fixedSourceOf ZMod.val
-                      (Ix.Cert.MultiStark.FormalKey.certBytecode cert ex)).fixedTables;
-              key.preprocessedCommit = some #[CertiFri.P3.FixedKeygen.fixedRoot sys T] ∧
-                Nonempty (Ix.Cert.IxVMBridge.IxVMLink key sys T Ix.Cert.MultiStark.FormalKey.entryIndex)
+          Ix.Cert.IxVMBridge.rootChecksB cert
+                (Ix.Cert.MultiStark.FormalKey.callableIndexOf (Ix.Cert.MultiStark.FormalKey.certBytecode cert ex))
+                Ix.Cert.MultiStark.FormalKey.entryIndex =
+              true →
+            have T :=
+              Ix.Cert.MultiStark.FixedTables.fixedTrace sys
+                (Ix.Cert.MultiStark.FormalKey.fixedSourceOf ZMod.val
+                    (Ix.Cert.MultiStark.FormalKey.certBytecode cert ex)).fixedTables;
+            key.preprocessedCommit = some #[CertiFri.P3.FixedKeygen.fixedRoot sys T] ∧
+              Nonempty (Ix.Cert.IxVMBridge.IxVMLink key sys T Ix.Cert.MultiStark.FormalKey.entryIndex)
 -/
 #guard_msgs in
 #check @Ix.Cert.IxVMBridge.ixvmLink_formalKey_of_checks
@@ -177,17 +175,16 @@ info: @Ix.Cert.IxVMBridge.ixvmLink_formalKey_of_fastChecks : ∀ {groups : List 
     IxVM.source.exportExecution [IxVM.entry] = Except.ok ex →
       Ix.Cert.MultiStark.FormalKey.formalKeyOfCert cert ex = Except.ok key →
         key.toPinnedSystem = some sys →
-          key.preprocessedCommit.isSome = true →
-            Ix.Cert.IxVMBridge.rootChecksB cert
-                  (Ix.Cert.IxVMBridge.callableIndexFast (Ix.Cert.MultiStark.FormalKey.certBytecode cert ex))
-                  Ix.Cert.MultiStark.FormalKey.entryIndex =
-                true →
-              have T :=
-                Ix.Cert.MultiStark.FixedTables.fixedTrace sys
-                  (Ix.Cert.MultiStark.FormalKey.fixedSourceOf ZMod.val
-                      (Ix.Cert.MultiStark.FormalKey.certBytecode cert ex)).fixedTables;
-              key.preprocessedCommit = some #[CertiFri.P3.FixedKeygen.fixedRoot sys T] ∧
-                Nonempty (Ix.Cert.IxVMBridge.IxVMLink key sys T Ix.Cert.MultiStark.FormalKey.entryIndex)
+          Ix.Cert.IxVMBridge.rootChecksB cert
+                (Ix.Cert.IxVMBridge.callableIndexFast (Ix.Cert.MultiStark.FormalKey.certBytecode cert ex))
+                Ix.Cert.MultiStark.FormalKey.entryIndex =
+              true →
+            have T :=
+              Ix.Cert.MultiStark.FixedTables.fixedTrace sys
+                (Ix.Cert.MultiStark.FormalKey.fixedSourceOf ZMod.val
+                    (Ix.Cert.MultiStark.FormalKey.certBytecode cert ex)).fixedTables;
+            key.preprocessedCommit = some #[CertiFri.P3.FixedKeygen.fixedRoot sys T] ∧
+              Nonempty (Ix.Cert.IxVMBridge.IxVMLink key sys T Ix.Cert.MultiStark.FormalKey.entryIndex)
 -/
 #guard_msgs in
 #check @Ix.Cert.IxVMBridge.ixvmLink_formalKey_of_fastChecks

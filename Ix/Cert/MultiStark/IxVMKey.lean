@@ -80,12 +80,39 @@ def certBytecode {id : String → Except String Nat} (cert : IxVM.CompiledCert i
   Trace.depthBytecode cert.cfg ex.bytecode
 
 /-- **The IxVM verifying key of a compiled certificate**, failing closed unless `IxVM.entry` has
-callable number `entryIndex` or `keyOfPlan` fails. -/
+callable number `entryIndex`, `keyOfPlan` succeeds, and the key commits to fixed traces. -/
 def formalKeyOfCert {id : String → Except String Nat} (cert : IxVM.CompiledCert id)
     (ex : Execution.Export IxVM.F) : Except String Key :=
   let bc := certBytecode cert ex
-  if callableIndexOf bc IxVM.entry = entryIndex then keyOfPlan bc (callableIndexOf bc) cert.plan
+  if callableIndexOf bc IxVM.entry = entryIndex then
+    match keyOfPlan bc (callableIndexOf bc) cert.plan with
+    | .ok key =>
+      if key.preprocessedCommit.isSome then .ok key
+      else .error "the IxVM key commits to no fixed traces"
+    | .error e => .error e
   else .error s!"IxVM.entry is not callable {entryIndex}"
+
+/-- What `formalKeyOfCert` checks: the entry number, the key `keyOfPlan` computes, and its
+commitment to fixed traces. -/
+theorem formalKeyOfCert_ok {id : String → Except String Nat} {cert : IxVM.CompiledCert id}
+    {ex : Execution.Export IxVM.F} {key : Key} (hk : formalKeyOfCert cert ex = .ok key) :
+    callableIndexOf (certBytecode cert ex) IxVM.entry = entryIndex ∧
+      keyOfPlan (certBytecode cert ex) (callableIndexOf (certBytecode cert ex)) cert.plan =
+        .ok key ∧
+      key.preprocessedCommit.isSome = true := by
+  unfold formalKeyOfCert at hk
+  dsimp only at hk
+  split at hk
+  · rename_i hentry
+    split at hk
+    · rename_i k hkp
+      split at hk
+      · rename_i hc
+        cases hk
+        exact ⟨hentry, hkp, hc⟩
+      · cases hk
+    · cases hk
+  · cases hk
 
 /-- The circuit inputs `formalKeyOfCert` keys (`planInputs`). -/
 def certInputs {id : String → Except String Nat} (cert : IxVM.CompiledCert id)
