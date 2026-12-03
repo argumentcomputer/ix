@@ -653,13 +653,15 @@ theorem constTrieLookup_insert_mem (t : ConstTrie) (k k' : DigestWords) (v' : Lo
     exact constTrieLookupAux_insertAux_mem k k' v' (splitRadix6Fast k.w0) (splitRadix6Fast k'.w0)
       6 0 (.bucket es) h
 
-private def ConstTrieDepthLe : Nat → ConstTrie → Prop
-  | _, .empty => True
-  | _, .leaf _ _ => True
-  | _, .bucket _ => True
-  | 0, .branch _ _ _ _ => False
-  | n + 1, .branch c0 c1 c2 c3 =>
-      ConstTrieDepthLe n c0 ∧ ConstTrieDepthLe n c1 ∧ ConstTrieDepthLe n c2 ∧ ConstTrieDepthLe n c3
+private def ConstTrieDepthLe (n : Nat) : ConstTrie → Prop
+  | .empty => True
+  | .leaf _ _ => True
+  | .bucket _ => True
+  | .branch c0 c1 c2 c3 =>
+      match n with
+      | 0 => False
+      | m + 1 =>
+          ConstTrieDepthLe m c0 ∧ ConstTrieDepthLe m c1 ∧ ConstTrieDepthLe m c2 ∧ ConstTrieDepthLe m c3
 
 private theorem constTrieInsertAux_depthLe (k : DigestWords) (v : LoadedConst) (r : SplitRadix6) :
     ∀ (rem depth : Nat) (t : ConstTrie),
@@ -830,9 +832,7 @@ private theorem constTrieLookupAux_insertAux_ne {k k' : DigestWords} (hne : k �
     cases hq' : quadAt r' depth <;> dsimp only [constTrieLookupAux] <;>
       cases hq : quadAt (splitRadix6Fast k.w0) depth <;> dsimp only
     all_goals
-      first
-      | exact constTrieLookupAux_insertAux_ne hne v r' rem (Nat.succ depth) _
-      | rfl
+      exact constTrieLookupAux_insertAux_ne hne v r' rem (Nat.succ depth) _
 
 private theorem constTrieLookup_insert_self {t : ConstTrie} (hd : ConstTrieDepthLe 6 t)
     (k : DigestWords) (v : LoadedConst) :
@@ -868,13 +868,15 @@ private theorem constTrieLookup_insert_ne (t : ConstTrie) {k k' : DigestWords} (
 
 /-- Depth invariant for `AddrNatTrie` (always ≤ 6 for any trie built from `.empty` via
 `addrSetInsert`), ensuring `addrNatInsert` never hits the `rem = 0, .branch` no-op arm. -/
-private def AddrTrieDepthLe : Nat → AddrNatTrie → Prop
-  | _, .empty => True
-  | _, .leaf _ _ => True
-  | _, .bucket _ => True
-  | 0, .branch _ _ _ _ => False
-  | n + 1, .branch c0 c1 c2 c3 =>
-      AddrTrieDepthLe n c0 ∧ AddrTrieDepthLe n c1 ∧ AddrTrieDepthLe n c2 ∧ AddrTrieDepthLe n c3
+private def AddrTrieDepthLe (n : Nat) : AddrNatTrie → Prop
+  | .empty => True
+  | .leaf _ _ => True
+  | .bucket _ => True
+  | .branch c0 c1 c2 c3 =>
+      match n with
+      | 0 => False
+      | m + 1 =>
+          AddrTrieDepthLe m c0 ∧ AddrTrieDepthLe m c1 ∧ AddrTrieDepthLe m c2 ∧ AddrTrieDepthLe m c3
 
 private theorem addrNatInsertAux_depthLe (k : DigestWords) (v : Nat) (r : SplitRadix6) :
     ∀ (rem depth : Nat) (t : AddrNatTrie),
@@ -1046,9 +1048,7 @@ private theorem addrNatLookupAux_insertAux_ne {k k' : DigestWords} (hne : k ≠ 
     cases hq' : quadAt r' depth <;> dsimp only [addrNatLookupAux] <;>
       cases hq : quadAt (splitRadix6Fast k.w0) depth <;> dsimp only
     all_goals
-      first
-      | exact addrNatLookupAux_insertAux_ne hne v r' rem (Nat.succ depth) _
-      | rfl
+      exact addrNatLookupAux_insertAux_ne hne v r' rem (Nat.succ depth) _
 
 private theorem addrNatLookup_eq_aux (t : AddrNatTrie) (k : DigestWords) :
     addrNatLookup t k = addrNatLookupAux k (splitRadix6Fast k.w0) 0 t := by
