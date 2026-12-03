@@ -841,11 +841,13 @@ mirror's — schedule, folding challenges, grinding checks, query indices — wi
 the mirror's (`ChalAgree`, with `WeightsAgree`, which `pcsChallenges_weightsAgree` gives
 unconditionally):
 
-* `PcsInputAgree`: CertiFRI's pruned-MMCS input check (`restorePaths`, i.e. `Pruned.walk` over the
-  sorted, deduplicated leaves, then `Merkle.verifyOpenings`) passes when the mirror's
-  `mmcsVerifyMulti` (`frontierLeaves`, `frontierSortFuel`, `frontierFold`) accepts. The two walks
-  consume siblings in the same order and deduplicate the same way; the node-by-node simulation, the
-  batch layout (`batchDims` against `heightsAll`/`heightsPrep`) and the prep index shift remain.
+* `PcsInputAgree`: **proved** (`pcsInputAgree_of_checks`, `PcsInput.lean`) from acceptance, `FriRel`,
+  equal query counts and two runnable checks, `inputLayoutOk` (claims and CertiFRI's proof laid out
+  as the mirror's batches; the fixed batch has a matrix, which is genuinely needed: the mirror accepts
+  an empty fixed batch that CertiFRI's `restorePaths` rejects) and `openedBytesOk` (opened words are
+  bytes). The core is `walk_sim` (`PrunedWalk.lean`): CertiFRI's `Pruned.walk` and the mirror's
+  `frontierFold` take the same steps, so `mmcsVerifyMulti_prunedMmcs`: an opening the mirror
+  accepts is one `prunedMmcs` accepts, with no collision clause.
 * `PcsQueriesAgreeW`: each query's checks pass; the core is the mirror's bucket reduced openings
   equal to `reducedOpeningsTensor` (`RollRel`): regrouping by point, the order of the opening
   weights, `tensorWeightsLoop = tensorWeightsList`, the distinct-point check. The original
