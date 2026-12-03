@@ -6,6 +6,7 @@ import Ix.Cert.MultiStark.FixedTables
 import Ix.Cert.MultiStark.OuterChecks
 import Ix.Cert.MultiStark.OuterZkChecks
 import Ix.Cert.MultiStark.OuterSound
+import Ix.Cert.MultiStark.OuterZkSound
 
 /-! # Multi-STARK Soundness Audit Surface (`Ix.Cert.MultiStark.Audit`)
 
@@ -1178,6 +1179,19 @@ info: @Ix.Cert.MultiStark.OuterCompact.outerVerify_sound : ∀ {profile : String
                   k.toSystem = some sys ∧ Ix.Cert.MultiStark.OuterCompact.OuterSoundNoFixed P key k sys)
 -/
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.MultiStark.OuterCompact.outerVerify_sound
+
+/--
+info: @Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound : ∀ {profile : String} {key claims proof fixed : ByteArray},
+  Ix.Cert.MultiStark.OuterCompact.outerAccepts true profile key claims proof = true →
+    Ix.Cert.MultiStark.OuterCompact.outerKeyChecks true profile key fixed = true →
+      ∃ P T k sys,
+        Ix.Cert.MultiStark.OuterCompact.outerProfile true profile = some P ∧
+          Ix.Cert.MultiStark.OuterCompact.fixedTraceOfBytes fixed = some T ∧
+            P.verifyCompactZkBytes key claims proof = true ∧
+              CertiFri.P3.Wire.decodeZkKey key = some k ∧
+                k.toSystem = some sys ∧ Ix.Cert.MultiStark.OuterCompact.OuterZkSoundImported P key k sys T
+-/
+#guard_msgs (whitespace := lax) in #check @Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound
 
 /--
 info: @Ix.Cert.MultiStark.Pinned.tableBalanceFp_of_field : ∀ {key : CertiFri.P3.Wire.Key}

@@ -123,9 +123,9 @@ produces after accepting the envelope (`OuterProofInputs`):
   `tightBound 1 N_T N SQ Q W`, for transparent proofs. What that says about
   the inner aggregate proof is the in-circuit verification the outer circuit
   performs, which only the recursive-composition heuristic covers
-  (`docs/recursion-soundness.md` on the recursion branch). Hiding proofs end
-  in the hypotheses of CertiFRI's hiding imported-key theorems
-  (`outerVerify_zk_hypotheses`).
+  (`docs/recursion-soundness.md` on the recursion branch). For hiding proofs, `OuterCompact.outerVerify_zk_sound`
+  (`OuterZkSound.lean`) gives CertiFRI's hiding statement
+  (`OneShardStatementHoldsFieldPlainFixedBaseZk`) with its bound.
 - **Hiding proofs** are verified in Lean (`verifyCompactZkBytes`), and their
   keys pass CertiFRI's `zkKeyChecksSingleImported` on the same fixed traces,
   which recomputes their hiding root (`OuterCompact.outerZkKeyCheck`,
@@ -151,7 +151,7 @@ shrinker.
 | Lean verifier of the compact proof: `verifyCompactSingleBytes` / `verifyCompactZkBytes` | `Ix/Cli/BatchVerifier.lean:216` (`OuterCompact.outerAccepts`) | Lean | yes | yes |
 | Fixed-table CONTENT of the outer system | `OuterProofInputs.fixed_bytes` | Rust | yes | yes |
 | Key checks and fixed-trace shape and root = the key's commitment: `keyChecksOneShardImported` / `zkKeyChecksSingleImported` (field balance, plain) | `Ix/Cli/BatchVerifier.lean:230` (`OuterCompact.outerKeyChecks`, cached) | Lean | yes | yes |
-| Soundness of the outer STARK: `OuterCompact.outerVerify_sound` (`tightBound 1 N_T N SQ Q W`) | proved (`Ix/Cert/MultiStark/OuterSound.lean`) | theorem | yes | hypotheses only (`outerVerify_zk_hypotheses`) |
+| Soundness of the outer STARK: `OuterCompact.outerVerify_sound` (`tightBound 1 N_T N SQ Q W`), `OuterCompact.outerVerify_zk_sound` (CertiFRI's hiding bound, no tight form) | proved (`Ix/Cert/MultiStark/OuterSound.lean`, `OuterZkSound.lean`) | theorem | yes | yes |
 | The inner aggregate proof verifies (what the outer statement means for it) | in-circuit, in the recursive verifier the outer proof executes | heuristic (recursive composition, `docs/recursion-soundness.md`) | yes | yes |
 
 ### Development keys (`--dev-keys`)
