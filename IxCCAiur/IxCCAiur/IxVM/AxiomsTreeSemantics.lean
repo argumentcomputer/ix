@@ -2369,11 +2369,27 @@ theorem consumer_no_False_hyps_satisfiable :
         { ok := true, val := .ref 0 .nil,
           refs := recordConstRefIdx emptyWConstRefs 0,
           rest := .cons 0 (.cons 1
-            (prependDigestWords zeroDigestWords (.cons 0 (.cons 0 .nil)))) } := rfl
+            (prependDigestWords zeroDigestWords (.cons 0 (.cons 0 .nil)))) } := by
+      unfold parseWExprFuel
+      have hT32 : ∀ s : ByteList,
+          parseTagN4 (.cons 32 s) = { ok := true, flag := 2, lo32 := 0, hi32 := 0, rest := s } :=
+        fun _ => rfl
+      rw [hT32]
+      dsimp only
+      unfold parseWRef
+      rw [hN0 0 _ (by decide)]
+    have hShare : ∀ (rAcc : WConstRefs) (s : ByteList),
+        parseWExprListFuel (f + 1) 0 rAcc s =
+        { ok := true, vals := [], refs := rAcc, rest := s } := by
+      intro rAcc s
+      unfold parseWExprListFuel
+      rfl
     rw [hExpr]
     dsimp only
     rw [hN0 0 _ (by decide)]
-    dsimp only [parseWExprListFuel]
+    dsimp only
+    rw [hShare]
+    dsimp only
     rw [hN0 1 _ (by decide)]
     dsimp only
     rw [hRefParse]
