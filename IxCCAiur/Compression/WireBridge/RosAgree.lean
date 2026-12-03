@@ -484,4 +484,137 @@ theorem rosAgree_core {params : FriParams} {claims : PcsClaims} {proof : PcsProo
     rw [GoldilocksExt3.toModel_sub, GoldilocksExt3.toModel_zero, hx] at this
     exact this
 
+/-! ## `MirrorRosAgree` -/
+
+/-- The openings of the mirror's query `t` on the opened rows of its input batches, with the
+column weights `cw`. -/
+abbrev PcsArgs.queryItemsAt (a : PcsArgs) (cw : List Fp3Model) (boS1 boS2 boQ : BatchMultiOpening)
+    (p : U64List3) (t : Nat) : List OpenItem :=
+  queryItems cw a.logBlowup a.logDegrees (rowsAt boS1.openedValues t) (rowsAt boS2.openedValues t)
+    (rowsAt boQ.openedValues t) (prepRowAt a.prepOpt p t) a.stage1 a.stage2 a.qOpened a.prepOpt
+    a.prepIndices
+
+/-- **The openings agree at every query**: for the opened rows of the mirror's input batches, at
+every query and for any column weights, CertiFRI's opening groups of the claims are the mirror's
+openings (`ItemsAgree`). -/
+def PcsItemsAgree (a : PcsArgs) (params : FriParams) (claims : PcsClaims) (proof : PcsProof) :
+    Prop :=
+  ∀ (boS1 boS2 boQ : BatchMultiOpening) (io3 : BatchMultiOpeningList) (p : U64List3),
+    a.opening.inputOpenings = .cons boS1 (.cons boS2 (.cons boQ io3)) →
+    PrepRows a.prepOpt io3 p →
+  ∀ t, t < params.numQueries → ∀ cw : List Fp3Model,
+    ItemsAgree cw params.logBlowup (claimShape claims) (claimPoints claims) (claimValues claims)
+      (queryRows proof t) a.zeta a.z0 (a.queryItemsAt cw boS1 boS2 boQ p t)
+
+/-- **`MirrorRosAgree` from the agreement of the openings.** For an accepted mirror PCS check
+under pinning, CertiFRI parameters with the mirror's `logBlowup` and query count and a constant
+final polynomial, claims whose first domain is the mirror's (`logMaxHeight = logGmax`) with the
+mirror's log-degrees (`ShapeDegrees`), the runnable `pcsLayoutOk` (the same widest matrix and
+largest number of openings at one height, so the same tensor weights), and openings that agree
+at every query (`PcsItemsAgree`), `MirrorRosAgree` holds. -/
+theorem mirrorRosAgree_of_items {a : PcsArgs} {params : FriParams} {claims : PcsClaims}
+    {proof : PcsProof} (hacc : a.Accepts) (hpin : a.pinning = 1)
+    (hlb : params.logBlowup = a.logBlowup) (hlf : params.logFinalPolyLen = 0)
+    (hnq : params.numQueries = a.numQueries)
+    (hn : logMaxHeight params.logBlowup (claimShape claims) = a.logGmax)
+    (hsd : ShapeDegrees a.logDegrees (claimShape claims))
+    (hlay : pcsLayoutOk a params claims = true)
+    (hitems : PcsItemsAgree a params claims proof) :
+    MirrorRosAgree a params claims proof := by
+  intro ch hag hw boS1 boS2 boQ io3 p hio hprep t ht hqb hfin b0 roRest hrb
+  simp only [pcsLayoutOk, Bool.and_eq_true, decide_eq_true_eq, bne_iff_ne, ne_eq,
+    beq_iff_eq] at hlay
+  obtain ⟨⟨⟨-, -⟩, hW⟩, hO⟩ := hlay
+  obtain ⟨-, -, -, -, hgm33, -, -⟩ := PcsArgs.accepts_spec hacc
+  set Wl := (extGlListToList a.openWeights).map toF3 with hWldef
+  set cw := (extGlListToList a.colWeights).map toF3 with hcwdef
+  have hWl : Wl = ch.schedule.openWeights.toList.map GoldilocksExt3.toModel := by
+    rw [hWldef, PcsArgs.openWeights, tensorWeights_model _ ch.schedule.openChallenges.toList _
+      (map_toF3_of_lrel hag.open_), hw.2, hO]
+    rfl
+  have hcw : cw = ch.schedule.colWeights.toList.map GoldilocksExt3.toModel := by
+    rw [hcwdef, PcsArgs.colWeights, tensorWeights_model _ ch.schedule.colChallenges.toList _
+      (map_toF3_of_lrel hag.col), hw.1, hW]
+    rfl
+  have hsorted := collectHeightsDesc_sorted a.logDegrees .nil a.logBlowup List.Pairwise.nil
+  have hinit : BucketsOk Wl [] a.initBuckets :=
+    bucketsOk_buildInitBuckets a.openWeights a.heights
+      (hsorted.imp fun h => Nat.ne_of_gt h)
+  obtain ⟨hB, hheights⟩ := queryBuckets_spec Wl hqb hinit
+  generalize hQB : queryBuckets (rowsAt boS1.openedValues t) (rowsAt boS2.openedValues t)
+    (rowsAt boQ.openedValues t) (prepRowAt a.prepOpt p t) a.initBuckets a.colWeights a.stage1
+    a.stage2 a.qOpened a.prepOpt a.prepIndices a.logDegrees a.logBlowup a.pinning = qb
+    at hqb hfin hrb hB hheights
+  rw [show a.heightInfos = buildHeightInfos a.heights a.logBlowup a.zeta from rfl] at hfin hrb
+  rw [show bucketHeights a.initBuckets = natListToList a.heights from
+    bucketHeights_buildInitBuckets _ _] at hheights
+  have hlenIdx : bitListListLen a.indices = a.numQueries :=
+    bitListListLen_sampleQueryIndices _ _ _
+  have hidxLen : ch.indices.toList.length = a.numQueries := by
+    rw [← hag.indices.length_eq]
+    exact (len_bitListListToList _).trans hlenIdx
+  have hbits : bitsAt a.indices t =
+      bitsOfNat a.logGmax (ch.indices.getD t 0 >>> (a.logGmax - a.logGmax)) := by
+    rw [bitsAt_eq_bitsOfNat (lg := a.logGmax) a.indices ch.indices.toList hag.indices hag.valid t
+      (by omega), Nat.sub_self, Nat.shiftRight_zero]
+    congr 1
+    rw [Array.getD_eq_getD_getElem?, List.getD_eq_getElem?_getD, Array.getElem?_toList]
+  rw [hbits, hpin] at hfin hrb
+  have hmemH : ∀ h ∈ natListToList a.heights, ∃ ld ∈ natListToList a.logDegrees,
+      h = ld + a.logBlowup := by
+    intro h hh
+    rcases mem_collectHeightsDesc_inv a.logDegrees .nil a.logBlowup h hh with hh | hh
+    · simp [natListToList] at hh
+    · exact hh
+  have hmaxeq := logMaxHeight_eq hsd params.logBlowup
+  rw [natListToList_heightsAll] at hmaxeq
+  have hle : ∀ h ∈ natListToList a.heights, h ≤ a.logGmax := by
+    intro h hh
+    obtain ⟨ld, hld, rfl⟩ := hmemH h hh
+    rw [← hn, hmaxeq, hlb]
+    exact le_foldr_max_of_mem (List.mem_map_of_mem hld)
+  have hfr := finalizeBuckets_spec a.zeta a.z0 a.logBlowup a.logGmax (ch.indices.getD t 0)
+    (by omega) a.heights _ a.logGmax hheights hsorted hle le_rfl hfin
+  rw [hrb] at hfr
+  have hne : natListToList a.logDegrees ≠ [] := by
+    intro h0
+    have hh0 : natListToList a.heights = [] := by
+      apply List.eq_nil_iff_forall_not_mem.mpr
+      intro h hh
+      obtain ⟨ld, hld, -⟩ := hmemH h hh
+      rw [h0] at hld
+      cases hld
+    rw [hh0] at hheights
+    have hbl := hfr.length_eq
+    unfold bucketHeights at hheights
+    rw [List.map_eq_nil_iff] at hheights
+    rw [hheights] at hbl
+    simp [rollBucketListToList] at hbl
+  have htop : logMaxHeight params.logBlowup (claimShape claims) ∈
+      bucketHeights qb.buckets := by
+    rw [hheights, hmaxeq, hlb]
+    obtain ⟨y, hy, hyeq⟩ := List.mem_map.mp
+      (foldr_max_mem _ (by simpa using hne) :
+        ((natListToList a.logDegrees).map (· + a.logBlowup)).foldr max 0 ∈
+          (natListToList a.logDegrees).map (· + a.logBlowup))
+    rw [← hyeq]
+    exact (mem_collectHeightsDesc a.logDegrees .nil a.logBlowup).2 y hy
+  have hrange : ∀ h ∈ bucketHeights qb.buckets, params.logBlowup ≤ h ∧
+        h ≤ logMaxHeight params.logBlowup (claimShape claims) := by
+    intro h hh
+    rw [hheights] at hh
+    refine ⟨?_, by rw [hn]; exact hle h hh⟩
+    obtain ⟨ld, -, rfl⟩ := hmemH h hh
+    omega
+  have hag' := hitems boS1 boS2 boQ io3 p hio hprep t ht cw
+  rw [← hn, ← hlb] at hfr
+  have hsorted' : (bucketHeights qb.buckets).Pairwise (· > ·) := by
+    rw [hheights]; exact hsorted
+  have hcore := rosAgree_core (sched := ch.schedule) (idx := ch.indices.getD t 0)
+    (by omega) hlf hWl hcw hB hsorted' hrange htop hfr hag'
+  obtain ⟨h1, h2, h3⟩ := hcore
+  refine ⟨h1, ?_, h3⟩
+  rw [← hn]
+  exact h2
+
 end WireBridge
