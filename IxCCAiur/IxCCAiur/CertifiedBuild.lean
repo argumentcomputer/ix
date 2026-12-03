@@ -1674,6 +1674,7 @@ theorem certifiedCutoverChecks_implies_hyps
       paramsHyps := fun desc hDesc root hRoot => by
         rw [hDesc, hRoot] at hMatch hClean hFnsOrR hMatchLow hCleanLow hEntryFn
         rw [hDesc] at hAliasW
+        dsimp only at hMatch hClean hFnsOrR hMatchLow hCleanLow hEntryFn hAliasW
         rw [hNIF] at hFnsOrR
         simp only [Bool.false_eq_true, ↓reduceIte] at hFnsOrR
         refine ⟨hMatch, hClean, hBCLow, hMatchLow, hCleanLow,
@@ -1690,6 +1691,7 @@ theorem certifiedCutoverChecks_implies_hyps
       frontHyps := fun fr hFr desc hDesc => by
         rw [hFr] at hFirEq hRootNm hCIdsFound hArity hCtors hDescOk hP4Ok
         rw [hDesc] at hDescOk hP4Ok
+        dsimp only at hFirEq hRootNm hCIdsFound hArity hCtors hDescOk hP4Ok
         refine ⟨Driver.firProgramEq_eq hFirEq, hRootNm, ?_⟩
         cases hCIds : FrontPureVerifyCIds.ofEnvSrc? fr.input.env fr.levels.src with
         | none =>

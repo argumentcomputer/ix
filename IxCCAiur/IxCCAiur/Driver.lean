@@ -6047,47 +6047,17 @@ private def diagnoseParamsDesc (P : Fir.Program) (cert : Fir.Shape.ShapeCert)
       | _ => s!"{pStr}, {cStr}"
   | _ => pStr
 
-/-- `lowerTyped` with optional `.ixe` `env?` enabling `VerifyParams`-seeded polyvariant shape
-inference when `paramsEntry = true` (zero TCB expansion: `Fir.Shape.check PBase cert` verifies
-the certificate against unmodified `PBase`). -/
-def lowerTypedWithEnv (env? : Option Ixon.V3.Env) (src : Src.Program) (P : Fir.Program) (i : Nat)
-    (sched : Schedule.CircuitSchedule := {})
-    (inlineFuse : Bool := false)
-    (partialEval : Bool := false)
-    (fieldLower : Bool := false)
-    (fieldTarget : FieldTarget := .goldilocks)
-    (compression : CompressionOptions := {})
-    (fuelErase : Bool := true)
-    (fuelEraseMin : Nat := FuelErase.depthRowBound)
-    (deadFieldErase : Bool := true)
-    (constFold : Bool := true)
-    (partialEvalTargeted : Bool := false)
-    (certifiedLink : Bool := false)
-    (paramsEntry : Bool := false) : Except String TypedLoweredResult := do
-  let resolvedSched := resolveSchedule src P sched
-  let feRes : FuelErase.FuelEraseResult :=
-    if fuelErase then FuelErase.runFuelErase src P resolvedSched fuelEraseMin false
-    else { program := P, plan := .leaf, erasedCount := 0, peelCount := 0, passCount := 0, exact2Pow39 := true }
-  let (PDead, deadFieldsErased, deadIsDead) :=
-    if deadFieldErase then
-      runDeadFieldEraseWithPred feRes.program (protectedIntrinsicFuns resolvedSched)
-    else (feRes.program, 0, fun _ _ => false)
-  let (PPoly0, origOf, polyClones0) :=
-    PolyFunSpecialize.runPolyFunSpecialize PDead (TypedRep.shapeInferConfig src)
-      (protectedPolyFuns src PDead resolvedSched)
-      (isPolyInd := PolyShapeInfer.isPolyIndOfSrc src)
-      (srcSelfRecFields := PolyShapeInfer.ctorSelfRecFieldsOfSrc src)
-      (isPolyFun := PolyFunSpecialize.isPolyFunOfSrc src)
-  let (PPoly, polyClones) :=
-    if PolyFunSpecialize.checkCloneProgram PDead PPoly0 origOf then (PPoly0, polyClones0)
-    else (PDead, 0)
-  let resolvedSched := propagateScheduleToClones PPoly origOf resolvedSched
-  let (PBase, splitFastpathArms) := SplitFastpath.runSplitFastpath PPoly resolvedSched
-  let (cert0, shapeAccepted0, shapeDiag) :=
-    match paramsEntry, env?, PBase.exports[i]? with
-    | true, some env, some root => inferParamsEntryShapesWithDiag env src PBase root
-    | _, _, _ => TypedRep.inferCheckedShapesWithDiag src PBase
-  let (cert, _) := if shapeAccepted0 then refineUnseenNatFields src PBase cert0 else (cert0, 0)
+private def lowerTypedWithEnvTail (src : Src.Program) (P : Fir.Program) (i : Nat)
+    (resolvedSched : Schedule.CircuitSchedule)
+    (feRes : FuelErase.FuelEraseResult)
+    (PDead : Fir.Program) (deadFieldsErased : Nat) (deadIsDead : Key.CtorKey → Nat → Bool)
+    (PPoly : Fir.Program) (origOf : Array Fir.FunId) (polyClones : Nat)
+    (PBase : Fir.Program) (splitFastpathArms : Nat)
+    (cert : Fir.Shape.ShapeCert) (shapeAccepted0 : Bool) (shapeDiag : String)
+    (inlineFuse : Bool) (partialEval : Bool) (fieldLower : Bool)
+    (fieldTarget : FieldTarget) (compression : CompressionOptions)
+    (constFold : Bool) (partialEvalTargeted : Bool)
+    (certifiedLink : Bool) (paramsEntry : Bool) : Except String TypedLoweredResult := do
   let (PWork, shapeAccepted, foldedOk) :=
     if constFold then
       let folded := GuessLower.foldWord64 (GuessLower.foldOversizedNatCmp PBase cert) cert
@@ -6152,6 +6122,52 @@ def lowerTypedWithEnv (env? : Option Ixon.V3.Env) (src : Src.Program) (P : Fir.P
     paramsEntryName?
     ptrEqWrapFns
   }
+
+/-- `lowerTyped` with optional `.ixe` `env?` enabling `VerifyParams`-seeded polyvariant shape
+inference when `paramsEntry = true` (zero TCB expansion: `Fir.Shape.check PBase cert` verifies
+the certificate against unmodified `PBase`). -/
+def lowerTypedWithEnv (env? : Option Ixon.V3.Env) (src : Src.Program) (P : Fir.Program) (i : Nat)
+    (sched : Schedule.CircuitSchedule := {})
+    (inlineFuse : Bool := false)
+    (partialEval : Bool := false)
+    (fieldLower : Bool := false)
+    (fieldTarget : FieldTarget := .goldilocks)
+    (compression : CompressionOptions := {})
+    (fuelErase : Bool := true)
+    (fuelEraseMin : Nat := FuelErase.depthRowBound)
+    (deadFieldErase : Bool := true)
+    (constFold : Bool := true)
+    (partialEvalTargeted : Bool := false)
+    (certifiedLink : Bool := false)
+    (paramsEntry : Bool := false) : Except String TypedLoweredResult :=
+  let resolvedSched := resolveSchedule src P sched
+  let feRes : FuelErase.FuelEraseResult :=
+    if fuelErase then FuelErase.runFuelErase src P resolvedSched fuelEraseMin false
+    else { program := P, plan := .leaf, erasedCount := 0, peelCount := 0, passCount := 0, exact2Pow39 := true }
+  let (PDead, deadFieldsErased, deadIsDead) :=
+    if deadFieldErase then
+      runDeadFieldEraseWithPred feRes.program (protectedIntrinsicFuns resolvedSched)
+    else (feRes.program, 0, fun _ _ => false)
+  let (PPoly0, origOf, polyClones0) :=
+    PolyFunSpecialize.runPolyFunSpecialize PDead (TypedRep.shapeInferConfig src)
+      (protectedPolyFuns src PDead resolvedSched)
+      (isPolyInd := PolyShapeInfer.isPolyIndOfSrc src)
+      (srcSelfRecFields := PolyShapeInfer.ctorSelfRecFieldsOfSrc src)
+      (isPolyFun := PolyFunSpecialize.isPolyFunOfSrc src)
+  let (PPoly, polyClones) :=
+    if PolyFunSpecialize.checkCloneProgram PDead PPoly0 origOf then (PPoly0, polyClones0)
+    else (PDead, 0)
+  let resolvedSched := propagateScheduleToClones PPoly origOf resolvedSched
+  let (PBase, splitFastpathArms) := SplitFastpath.runSplitFastpath PPoly resolvedSched
+  let (cert0, shapeAccepted0, shapeDiag) :=
+    match paramsEntry, env?, PBase.exports[i]? with
+    | true, some env, some root => inferParamsEntryShapesWithDiag env src PBase root
+    | _, _, _ => TypedRep.inferCheckedShapesWithDiag src PBase
+  let (cert, _) := if shapeAccepted0 then refineUnseenNatFields src PBase cert0 else (cert0, 0)
+  lowerTypedWithEnvTail src P i resolvedSched feRes PDead deadFieldsErased deadIsDead
+    PPoly origOf polyClones PBase splitFastpathArms cert shapeAccepted0 shapeDiag
+    inlineFuse partialEval fieldLower fieldTarget compression constFold
+    partialEvalTargeted certifiedLink paramsEntry
 
 /-- `linkTyped` with optional `.ixe` `env?` enabling `VerifyParams`-seeded polyvariant shape
 inference when `paramsEntry = true`. -/
@@ -6287,7 +6303,11 @@ private theorem withRetry_eq_ok {α : Type} {cfg : Recheck.Config}
   unfold Compile.withRetry at h
   split at h
   · cases h1 : attempt cfg with
-    | ok _ => rw [h1] at h; cases h; exact Or.inl h1
+    | ok a' =>
+      rw [h1] at h
+      rw [Except.ok.injEq] at h
+      subst h
+      exact Or.inl h1
     | error _ => rw [h1] at h; exact Or.inr h
   · exact Or.inl h
 
@@ -6309,20 +6329,13 @@ theorem frontOfInput_runFir {input : Recheck.Input} {noInlineAddrs : List Ixon.A
       Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels := by
     intro cfg ha
     obtain ⟨cert, _, ha1⟩ := except_bind_eq_ok ha
-    have ha2 : (Recheck.runFir cfg input.program cert >>= fun levels =>
-        pure ({ input, cfg, cert, levels } : Front)) = .ok fr := by
-      first
-      | (obtain ⟨_, _, h2⟩ := except_bind_eq_ok ha1; exact h2)
-      | (split at ha1
-         · cases ha1
-         · exact ha1)
-      | (split at ha1
-         · exact ha1
-         · cases ha1)
-    obtain ⟨levels, hrun, ha3⟩ := except_bind_eq_ok ha2
-    dsimp only [pure, Except.pure] at ha3
-    cases ha3
-    exact hrun
+    split at ha1
+    · obtain ⟨levels, hrun, ha3⟩ := except_bind_eq_ok ha1
+      dsimp only [pure, Except.pure] at ha3
+      cases ha3
+      exact hrun
+    · dsimp only [throw, throwThe, MonadExceptOf.throw] at ha1
+      cases ha1
   rcases withRetry_eq_ok h1 with hTry | hTry
   · exact hAttempt _ hTry
   · exact hAttempt _ hTry
@@ -6334,10 +6347,18 @@ theorem frontCertified_runFir {bytes : ByteArray} {equations : Lean.Json} {roots
     (h : frontCertified bytes equations roots noInlineAddrs limits opts = .ok fr) :
     Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels := by
   unfold frontCertified at h
-  repeat (first
-    | exact frontOfInput_runFir h
-    | (obtain ⟨_, _, h⟩ := except_bind_eq_ok h)
-    | (split at h <;> first | cases h | skip))
+  obtain ⟨_, _, h⟩ := except_bind_eq_ok h
+  obtain ⟨_, _, h⟩ := except_bind_eq_ok h
+  obtain ⟨_, _, h⟩ := except_bind_eq_ok h
+  split at h
+  · dsimp only [throw, throwThe, MonadExceptOf.throw] at h
+    cases h
+  · obtain ⟨_, _, h⟩ := except_bind_eq_ok h
+    obtain ⟨_, _, h⟩ := except_bind_eq_ok h
+    obtain ⟨_, _, h⟩ := except_bind_eq_ok h
+    obtain ⟨_, _, h⟩ := except_bind_eq_ok h
+    obtain ⟨_, _, h⟩ := except_bind_eq_ok h
+    exact frontOfInput_runFir h
 
 /-- Any `Front` returned by `Driver.frontAutoCertified` formally satisfies `Recheck.runFir` (`hFront`). -/
 theorem frontAutoCertified_runFir {bytes : ByteArray} {roots : List String}
@@ -6346,19 +6367,29 @@ theorem frontAutoCertified_runFir {bytes : ByteArray} {roots : List String}
     (h : frontAutoCertified bytes roots limits noInlineAddrs opts = .ok fr) :
     Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels := by
   unfold frontAutoCertified at h
-  repeat (first
-    | exact frontOfInput_runFir h
-    | (obtain ⟨_, _, h⟩ := except_bind_eq_ok h)
-    | (split at h <;> first | cases h | skip))
+  obtain ⟨_, _, h⟩ := except_bind_eq_ok h
+  obtain ⟨_, _, h⟩ := except_bind_eq_ok h
+  obtain ⟨_, _, h⟩ := except_bind_eq_ok h
+  obtain ⟨_, _, h⟩ := except_bind_eq_ok h
+  obtain ⟨_, _, h⟩ := except_bind_eq_ok h
+  obtain ⟨_, _, h⟩ := except_bind_eq_ok h
+  obtain ⟨_, _, h⟩ := except_bind_eq_ok h
+  exact frontOfInput_runFir h
 
 private theorem typedLower_lowerProgram_cert {P : Fir.Program} {cert : Fir.Shape.ShapeCert}
     {sched : Schedule.CircuitSchedule} {lp : TypedLower.LoweredProgram}
     (h : TypedLower.lowerProgram P cert sched = .ok lp) : lp.cert = cert := by
   unfold TypedLower.lowerProgram at h
-  repeat (first
-    | (dsimp only [pure, Except.pure] at h; cases h; rfl)
-    | (obtain ⟨_, _, h⟩ := except_bind_eq_ok h)
-    | (split at h <;> first | cases h | skip))
+  split at h
+  · split at h
+    · obtain ⟨_, _, h⟩ := except_bind_eq_ok h
+      dsimp only [pure, Except.pure] at h
+      cases h
+      rfl
+    · dsimp only [throw, throwThe, MonadExceptOf.throw] at h
+      cases h
+  · dsimp only [throw, throwThe, MonadExceptOf.throw] at h
+    cases h
 
 /-- `BigNatLower.lowerProgramWithBigNat` preserves `cert` verbatim on `.ok (lp, plan)`. -/
 theorem bigNatLower_lowerProgramWithBigNat_cert {P : Fir.Program} {cert : Fir.Shape.ShapeCert}
@@ -6368,23 +6399,33 @@ theorem bigNatLower_lowerProgramWithBigNat_cert {P : Fir.Program} {cert : Fir.Sh
     lp.cert = cert := by
   unfold BigNatLower.lowerProgramWithBigNat at h
   split at h
-  · obtain ⟨lp0, htl, h1⟩ := except_bind_eq_ok h
-    dsimp only [pure, Except.pure] at h1
-    cases h1
-    exact typedLower_lowerProgram_cert htl
-  · repeat (first
-      | (dsimp only [pure, Except.pure] at h; cases h; rfl)
-      | (obtain ⟨_, _, h⟩ := except_bind_eq_ok h)
-      | (split at h <;> first | cases h | skip))
+  · cases htl : TypedLower.lowerProgram P cert sched with
+    | error _ =>
+      rw [htl] at h
+      dsimp only [bind, Except.bind, pure, Except.pure, Functor.map, Except.map] at h
+      cases h
+    | ok lp0 =>
+      rw [htl] at h
+      dsimp only [bind, Except.bind, pure, Except.pure, Functor.map, Except.map] at h
+      cases h
+      exact typedLower_lowerProgram_cert htl
+  · split at h
+    · split at h
+      · obtain ⟨_, _, h⟩ := except_bind_eq_ok h
+        dsimp only [pure, Except.pure] at h
+        cases h
+        rfl
+      · dsimp only [throw, throwThe, MonadExceptOf.throw] at h
+        cases h
+    · dsimp only [throw, throwThe, MonadExceptOf.throw] at h
+      cases h
 
-private theorem loweredProgram_cert_ite_upd (b : Bool) (lp : TypedLower.LoweredProgram)
-    (p : Aiur.Generic.Program Nat) (t : TypedLower.TableTier) :
-    (if b then { lp with program := p, tier := t } else lp).cert = lp.cert := by
+private theorem ite_cert_eq (b : Bool) (lp₁ lp₂ : TypedLower.LoweredProgram) :
+    (if b then lp₁ else lp₂).cert = if b then lp₁.cert else lp₂.cert := by
   cases b <;> rfl
 
-private theorem loweredProgram_cert_ite_upd' (b : Bool) (lp : TypedLower.LoweredProgram)
-    (p : Aiur.Generic.Program Nat) (t : TypedLower.TableTier) :
-    (if b then lp else { lp with program := p, tier := t }).cert = lp.cert := by
+private theorem ite_cert_self (b : Bool) (c : Fir.Shape.ShapeCert) :
+    (if b then c else c) = c := by
   cases b <;> rfl
 
 private theorem applyTypedOptsCheckedWithTrace_certified_cert
@@ -6408,9 +6449,39 @@ private theorem applyTypedOptsCheckedWithTrace_certified_cert
   cases h5
   rcases paramsAppend? with _ | ⟨desc, entryLocal, root⟩
   · simp only [applyPostPrimOpts, Bool.false_and, Bool.false_eq_true, ↓reduceIte,
-      loweredProgram_cert_ite_upd, loweredProgram_cert_ite_upd']
+      ite_cert_eq, ite_cert_self]
   · simp only [applyPostPrimOpts, Bool.false_and, Bool.false_eq_true, ↓reduceIte,
-      appendParamsEntryFns, loweredProgram_cert_ite_upd, loweredProgram_cert_ite_upd']
+      appendParamsEntryFns, ite_cert_eq, ite_cert_self]
+
+private theorem lowerTypedWithEnvTail_certified_low
+    {src : Src.Program} {P : Fir.Program} {i : Nat}
+    {resolvedSched : Schedule.CircuitSchedule} {feRes : FuelErase.FuelEraseResult}
+    {PDead : Fir.Program} {deadFieldsErased : Nat} {deadIsDead : Key.CtorKey → Nat → Bool}
+    {PPoly : Fir.Program} {origOf : Array Fir.FunId} {polyClones : Nat}
+    {PBase : Fir.Program} {splitFastpathArms : Nat}
+    {cert : Fir.Shape.ShapeCert} {shapeAccepted0 : Bool} {shapeDiag : String}
+    {fieldTarget : FieldTarget} {compression : CompressionOptions}
+    {partialEvalTargeted : Bool} {res : TypedLoweredResult}
+    (h : lowerTypedWithEnvTail src P i resolvedSched feRes PDead deadFieldsErased deadIsDead
+      PPoly origOf polyClones PBase splitFastpathArms cert shapeAccepted0 shapeDiag
+      false false false fieldTarget compression false partialEvalTargeted true true = .ok res) :
+    res.firInput = P ∧
+    ∃ lpOrig,
+      res.loweredRaw? = some lpOrig ∧
+      BigNatLower.lowerProgramWithBigNat { res.firWork with exports := [] }
+        res.lowered.cert res.resolvedSched = .ok (lpOrig, res.bigNatPlan) := by
+  unfold lowerTypedWithEnvTail at h
+  simp only [Bool.false_and, Bool.false_eq_true, ↓reduceIte] at h
+  obtain ⟨⟨lowered0, bigNatPlan⟩, hlowErr, h2⟩ := except_bind_eq_ok h
+  have hlow0 := except_mapError_eq_ok hlowErr
+  have hcert0 := bigNatLower_lowerProgramWithBigNat_cert hlow0
+  obtain ⟨paramsAppend?, _, h3⟩ := except_bind_eq_ok h2
+  obtain ⟨optsTrace, htr, h4⟩ := except_bind_eq_ok h3
+  have hcert1 := applyTypedOptsCheckedWithTrace_certified_cert htr
+  obtain ⟨_, _, h5⟩ := except_bind_eq_ok h4
+  dsimp only [pure, Except.pure] at h5
+  cases h5
+  exact ⟨rfl, lowered0, rfl, by rw [hcert1, hcert0]; exact hlow0⟩
 
 /-- Any certified unfused `--params-entry` `TypedLoweredResult` returned by `Driver.lowerTypedWithEnv`
 formally satisfies `hlow` on `{ res.firWork with exports := [] }` and preserves `res.firInput = P`. -/
@@ -6425,19 +6496,8 @@ theorem lowerTypedWithEnv_certified_low
     ∃ lpOrig,
       res.loweredRaw? = some lpOrig ∧
       BigNatLower.lowerProgramWithBigNat { res.firWork with exports := [] }
-        res.lowered.cert res.resolvedSched = .ok (lpOrig, res.bigNatPlan) := by
-  unfold lowerTypedWithEnv at h
-  simp only [Bool.false_eq_true, ↓reduceIte] at h
-  obtain ⟨⟨lowered0, bigNatPlan⟩, hlowErr, h2⟩ := except_bind_eq_ok h
-  have hlow0 := except_mapError_eq_ok hlowErr
-  have hcert0 := bigNatLower_lowerProgramWithBigNat_cert hlow0
-  obtain ⟨paramsAppend?, _, h3⟩ := except_bind_eq_ok h2
-  obtain ⟨optsTrace, htr, h4⟩ := except_bind_eq_ok h3
-  have hcert1 := applyTypedOptsCheckedWithTrace_certified_cert htr
-  obtain ⟨_, _, h5⟩ := except_bind_eq_ok h4
-  dsimp only [pure, Except.pure] at h5
-  cases h5
-  exact ⟨rfl, lowered0, rfl, by rw [hcert1, hcert0]; exact hlow0⟩
+        res.lowered.cert res.resolvedSched = .ok (lpOrig, res.bigNatPlan) :=
+  lowerTypedWithEnvTail_certified_low h
 
 /-- Any certified unfused `--params-entry` `TypedLinked` returned by `Driver.linkTypedWithEnv`
 formally discharges `hRaw`, `hlow` on `{ l.firWork with exports := [] }`, and `l.firInput = P`. -/

@@ -115,33 +115,17 @@ def parseVecSlotMode? : String → Option Aiur.Optimized.Vectorize.VectorizeSlot
   | _ => none
 
 /-- Apply a named CLI option preset.
-- `ixvm`: **certified by default** (`--typed --certified-build --params-entry
-  --fuel-erase-min 2^55 --degree-budget --log-blowup 2 --link-blake3 --witness-io
-  --entry-name IxVM::verify_claim --front-noinline`), compiling `IxCCAiur.IxVM.verify`
-  through the airtight fail-closed `CertifiedBuild.evaluateCertifiedCutoverChecks` gate.
-  Pass `--uncertified` (before or after `--preset ixvm`) to opt out into the legacy
-  fused/folded/vectorizable performance configuration (`--inline-fuse --assert-ok`). -/
+- `ixvm`: standard compiled-`IxVM` performance preset (`--typed --inline-fuse --degree-budget
+  --log-blowup 2 --link-blake3 --witness-io --entry-name IxVM::verify_claim --assert-ok
+  --front-noinline`), explicitly labelled `UNCERTIFIED` (`certified_build: false`) unless
+  combined with `--certified-build`. When `--certified-build` is active (before or after
+  `--preset ixvm`), enforces the airtight fail-closed certified pipeline (`--params-entry`,
+  `--fuel-erase-min >= 2^55`, unfused, `constFold=false`, `certifiedWordPrimsOnly=true`,
+  passthrough `IxVM::verify_claim` alias). -/
 def applyPreset (name : String) (o : Options) : Except String Options :=
   match name with
   | "ixvm" =>
-    if o.uncertified then
-      .ok {
-        o with
-        typed := true
-        inlineFuse := true
-        constFold := true
-        certifiedBuild := false
-        certifiedLink := false
-        certifiedWordPrimsOnly := false
-        degreeBudget := true
-        certifiedCompile := true
-        linkBlake3 := true
-        witnessIO := true
-        entryName := o.entryName.orElse (fun _ => some "IxVM::verify_claim")
-        assertOk := true
-        frontNoInline := o.frontNoInline.orElse (fun _ => some true)
-      }
-    else
+    if o.certifiedBuild && !o.uncertified then
       .ok {
         o with
         typed := true
@@ -158,6 +142,23 @@ def applyPreset (name : String) (o : Options) : Except String Options :=
         witnessIO := true
         entryName := o.entryName.orElse (fun _ => some "IxVM::verify_claim")
         assertOk := false
+        frontNoInline := o.frontNoInline.orElse (fun _ => some true)
+      }
+    else
+      .ok {
+        o with
+        typed := true
+        inlineFuse := true
+        constFold := true
+        certifiedBuild := false
+        certifiedLink := false
+        certifiedWordPrimsOnly := false
+        degreeBudget := true
+        certifiedCompile := true
+        linkBlake3 := true
+        witnessIO := true
+        entryName := o.entryName.orElse (fun _ => some "IxVM::verify_claim")
+        assertOk := true
         frontNoInline := o.frontNoInline.orElse (fun _ => some true)
       }
   | _ => .error s!"unknown --preset '{name}' (expected ixvm)"
@@ -266,7 +267,7 @@ def parse : List String → Options → Except String Options
       constFold := false
       inlineFuse := false
       certifiedWordPrimsOnly := true
-      fuelEraseMin := max o.fuelEraseMin FuelErase.minFuel55Bound
+      fuelEraseMin := if o.fuelEraseMinExplicit then o.fuelEraseMin else FuelErase.minFuel55Bound
       linkBlake3 := true
       witnessIO := true
       entryName := o.entryName.orElse (fun _ => some "IxVM::verify_claim")
@@ -373,7 +374,8 @@ def writePackageAndPin (path : String) (closureBytes : ByteArray)
     certifiedBuild constFold paramsEntry inlineFuse fuelEraseMin rootAddr?
   let pinPath := s!"{path}.pin.json"
   IO.FS.writeFile pinPath (pin.pretty ++ "\n")
-  IO.println s!"pin: {pinPath}, program {compiled.programBytes.size} bytes, \
+  let certLabel := if certifiedBuild then "CERTIFIED" else "UNCERTIFIED"
+  IO.println s!"pin: {pinPath} [{certLabel}], program {compiled.programBytes.size} bytes, \
     program_blake3 {compiled.programDigest}, package_blake3 {compiled.digest}, \
     certified_build {certifiedBuild}, certified_artifact {compiled.certifiedArtifact}, \
     const_fold {constFold}, params_entry {paramsEntry}, inline_fuse {inlineFuse}, \
@@ -686,6 +688,8 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
     if o.maxDegree.isSome then
       IO.eprintln "ixcc-aiur: --certified-build forbids --max-degree (compileAndReplayParCertified path required; pass --uncertified for manual max-degree)"
       return 1
+  else if o.witnessIO || o.linkBlake3 || o.paramsEntry then
+    IO.println "ixcc-aiur: UNCERTIFIED build (pass --certified-build for the fail-closed certified gate; pin stamped certified_build=false)"
   if o.field.isWide then
     return ← runTypedWide o front baseSched closureBytes equationsBytes?
   let fir := front.levels.fir
