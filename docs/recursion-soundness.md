@@ -1280,10 +1280,13 @@ its labels: "proved", "argued, not proved", "enforced (citation)".
 | `proofLayoutOk`, `pcsLayoutOk`, most of `inputLayoutOk` | No known violating case; hold on the three fixtures | At worst CertiFRI rejects (completeness), since the circuit absorbs every value it reads before sampling (argued; the identities are not proved) |
 | Non-empty fixed batch | No (proved for the mirror, `Canonical.lean`) | — |
 | Transcript buffer bounds | Argued unreachable from trace heights (argued, not proved) | — |
-| Rejection-sampling cap | Probability ≤ `Q · 2^-2048` | — |
+| Rejection-sampling cap | Yes: the deployed samplers have no fuel bound, the strict mirror caps at 64 rejected words and CertiFRI's verifier at 256. The circuit's child check is the lenient mirror (`aggrVerifyChildBytesF fuel`, `ChildAcceptedInCircuitL`, at a fuel derived from the execution bound); the CertiFRI bridge applies when every sample rejects fewer than 256 words, a runnable child condition. This is the third acceptance difference between the deployed circuit and CertiFRI (after the quotient-domain bound and the buffer bounds) | Estimate under a random hash: a sample rejecting 256 words has probability about `Q · 2^-2048`; not a theorem |
 
 No soundness break of the deployed circuit is known. CertiFRI acceptance of every circuit-accepted
-child is false (quotient-domain row), so no hypothesis of the headlines asserts it. Once the
+child is false (quotient-domain, buffer-bound and rejection-sampling rows), so no hypothesis of the
+headlines asserts it. The by-kind child predicates (`WireBridge.AggrChildren.WholeVmAccepted`,
+`AggrAccepted`, `ExternalAccepted`, §6c) are stated over the strict `aggrVerifyChildBytes` and
+`verifyBatchBytesCore`; they move to the lenient mirror when it lands. Once the
 deployed program is the strict entry (`verifyRootBytesStrict`, every runnable check inside;
 `verifyBatchBytesPinned_of_strict`), every accepted child is runnable and the leaf heuristic's
 content is the base-field statement alone (`vmChildStatement_of_strict`).
