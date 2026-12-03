@@ -863,9 +863,30 @@ tensor weights and points it reads are unconstrained; `WeightsAgree` (which
 Non-vacuity: each runnable PCS check has an instance (`pcsLayoutOk_ex`, `witnessBytesOk_ex`,
 `pcsBufferOk_ex`, `inputLayoutOk_ex`, `openedBytesOk_ex`), as do an accepted pinned opening with a
 fixed round (`pinnedOpenings_some_ex`) and a one-round accepted binary query
-(`verifyQueryMulti_rows_ex`). No accepting floor-1 run of the whole mirror exists as a fixture (it
-needs real BLAKE3 Merkle and proof-of-work values), so no instance of all hypotheses at once is
-exhibited.
+(`verifyQueryMulti_rows_ex`); the joint instance on real proofs follows.
+
+**Non-vacuity on honest proofs.** `WireBridge.MirrorFixture`
+(`IxCCAiur/Compression/WireBridge/MirrorFixture.lean`) checks by compiled evaluation (`#guard`; a
+kernel-checked instance would need BLAKE3 and full verification over 33–38 KB proofs) that the
+hypotheses of `verifyBatchBytesPinned_of_mirrorRunnable` and
+`verifyBatchBytesPinned_of_recursionEntry_mirrorRunnable` hold jointly on the three pinned
+multi-stark batches of `Tests/Fixtures/MultiStark` — `grouped_prep` (one shard, fixed table),
+`memseg_two_shard` (two shards, a MEMSEG closure pair), `prep_first` (fixed table first): the
+mirror's `verifyRootBytesWithFloor 1` (zero reserved words, statement digest of key and claims) and
+`verifyMultiStarkProofPure` accept, the key decodes and passes `Pinned.keyOk`, and
+`mirrorRunnableFullB` holds, which implies `MirrorRunnableFull` (`mirrorRunnableFull_of_b`; it is
+false when the batch fails to decode or the shard counts differ, so it is never vacuously true);
+CertiFRI's `Pinned.verifyBatchBytesPinned` accepts them too, and a one-bit change to a claimed value
+at `z₀` makes both verifiers reject. The mirror has no completeness gap on these honest proofs.
+
+**Which runnable checks the compiled program must make.** For the compiled mirror to accept only
+inputs the theorem covers, it must enforce every check of `MirrorRunnableFull`:
+
+| Class | Checks | Status |
+|---|---|---|
+| Enforced by the deployed circuit | `shardMirrorShapeOk` (widths `Pcs.lean:287ff`, depth `Pcs.lean:~990`, constant final polynomial `StarkVerifier.lean:1229`, `Pcs.lean:953-954`, binary schedule `StarkVerifier.lean:1230`, `Pcs.lean:904`, `:762`), `witnessBytesOk`, `openedBytesOk` (`read_u64_at` range checks, `ProofDeserialize.lean:113-119`), `zetaOk` (`StarkVerifier.lean:1298`, `:147-155`), `pinningPointOk` (`StarkVerifier.lean:1203-1218`, `:1305`) | the mirror must gain them as checks (ShapeChecks.lean states them) |
+| Properties of every batch CertiFRI accepts, not checked by the circuit | `preambleClaimsOk` (`pinnedPreambleChecks`), `shapeOk` (`shardOkPinned`), `tensorCapOk` (the circuit checks only `log_gmax < 33`, `Pcs.lean:993`), `proofLayoutOk` (`Fri.shapeOk`) | the compiled program must add them; the deployed circuit accepts some inputs these reject (e.g. two claims per shard, `preambleCoveredOk_two_claims`) |
+| Neither | `pcsLayoutOk`, `inputLayoutOk` (agreement of the two decoders' layouts; the fixed batch's nonemptiness is genuinely needed), the four challenger-buffer bounds (linear in the decoded byte lengths; 120–446 bytes on the fixtures) | obligations of the compiled mirror: identities and bounds on the decoded bytes, to be added as checks or proved from the decoders |
 
 ### Checks the deployed verifier makes and the pure mirror does not
 
