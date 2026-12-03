@@ -635,11 +635,16 @@ pub(super) fn verify_with_htensor_cap(
 /// `AIUR_HOST_TRACE_CACHE_BYTES` (`0` disables).
 const DEFAULT_HOST_TRACE_CACHE_CAP_BYTES: u64 = 24 << 30;
 
-/// Default VRAM safety cushion (5 GiB) preserved above each shard's estimated
+/// Default VRAM safety cushion (4 GiB) preserved above each shard's estimated
 /// Stage-1 commit and Round-2 proving peak when retaining evictable 1× device
 /// traces across the barrier. Override with
 /// `MULTI_STARK_STAGE1_RETAIN_1X_RESERVE_BYTES`.
-const DEFAULT_RETAIN_1X_RESERVE_BYTES: usize = 5 << 30;
+const DEFAULT_RETAIN_1X_RESERVE_BYTES: usize = 4 << 30;
+
+/// One-time CUDA/sppark stream memory-pool warmup overhead (8 GiB) deducted
+/// from initial `idle_free` during upfront 1× knapsack planning so planned
+/// retention matches live post-Stage-1 free memory without R2 churn.
+const CUDA_POOL_OVERHEAD_BYTES: usize = 8 << 30;
 
 /// Strategy for retaining Round-1 1× device traces across the challenge barrier
 /// for unretained shards (`MULTI_STARK_STAGE1_RETAIN_1X_MODE`).
@@ -1155,7 +1160,7 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
         &r2_unretained,
         schedule.shard_vram,
         retain_1x_mode,
-        free as u128,
+        free.saturating_sub(CUDA_POOL_OVERHEAD_BYTES) as u128,
         retain_1x_reserve as u128,
       )
     } else {
