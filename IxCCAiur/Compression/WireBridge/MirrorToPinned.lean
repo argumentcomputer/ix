@@ -1,6 +1,7 @@
 import IxCCAiur.Compression.WireBridge.Runnable
 import IxCCAiur.Compression.WireBridge.PcsRunBatch
 import IxCCAiur.Compression.WireBridge.AggrChildEntry
+import IxCCAiur.Compression.WireBridge.TensorWeights
 
 /-! # From the mirror accepts to `verifyBatchBytesPinned` (`WireBridge.MirrorToPinned`)
 
@@ -10,8 +11,9 @@ passing `Pinned.keyOk`, only two kinds of hypotheses on the decoded objects:
 * `MirrorRunnable`: runnable checks, each a `Bool` equation or a size bound. These are those of
   `RunnableChecks` and, for every shard, `pcsLayoutOk`, `witnessBytesOk` and `pcsBufferOk` at the
   mirror's PCS arguments of the shard (`mirrorShardArgs`) and CertiFRI's pinned opening claims.
-* `MirrorPcsAgree`: for every shard, the three residual props `PcsInputAgree`, `PcsQueriesAgree`
-  and `PcsCommitsAgree` at the same arguments.
+* `MirrorPcsAgree`: for every shard, the three residual props `PcsInputAgree`,
+  `PcsQueriesAgreeW` and `PcsCommitsAgreeW` at the same arguments (the last two at challenges
+  whose tensor weights are those of their challenges, `WeightsAgree`).
 
 Every other conjunct of `BatchChecksM` is derived: the residual sum (`residual_of_root`),
 `PrepAligned` (`prepAligned_of_root`), `claimsShapeOk` (`claimsShapeOk_of_layout` with
@@ -69,9 +71,9 @@ structure MirrorPcsShardAgree (k : Key) (m : SysKey) (S : System Goldilocks Dige
     (mb : StarkWire.BatchProof) (a : PinnedBatch) (i : Nat) (p : StarkWire.ShardProof)
     (P : Wire.ShardProof) : Prop where
   inputs : PcsInputAgree (mirrorShardArgs m mb i p) S.fri (shardClaims k S a i P) P.openingProof
-  queries : PcsQueriesAgree (mirrorShardArgs m mb i p) S.fri (shardClaims k S a i P)
+  queries : PcsQueriesAgreeW (mirrorShardArgs m mb i p) S.fri (shardClaims k S a i P)
     P.openingProof
-  commits : PcsCommitsAgree (mirrorShardArgs m mb i p) S.fri (shardClaims k S a i P)
+  commits : PcsCommitsAgreeW (mirrorShardArgs m mb i p) S.fri (shardClaims k S a i P)
     P.openingProof
 
 /-- `MirrorPcsShardAgree` for every shard of the decoded objects. -/
@@ -118,6 +120,15 @@ theorem pcsTail_of_agree {a : PcsArgs} {s : CertiFri.P3.ChallengerState} {params
     (hq : PcsQueriesAgree a params claims proof) (hc : PcsCommitsAgree a params claims proof) :
     PcsTail a s params claims proof :=
   fun hag => ⟨hin _ hag, hq _ hag, hc _ hag⟩
+
+/-- CertiFRI's own challenges satisfy `WeightsAgree` (`pcsChallenges_weightsAgree`), so the
+weight-conditioned props give the tail. -/
+theorem pcsTail_of_agreeW {a : PcsArgs} {s : CertiFri.P3.ChallengerState} {params : FriParams}
+    {claims : PcsClaims} {proof : PcsProof} (hin : PcsInputAgree a params claims proof)
+    (hq : PcsQueriesAgreeW a params claims proof) (hc : PcsCommitsAgreeW a params claims proof) :
+    PcsTail a s params claims proof :=
+  fun hag => ⟨hin _ hag, hq _ hag (pcsChallenges_weightsAgree s params claims proof),
+    hc _ hag (pcsChallenges_weightsAgree s params claims proof)⟩
 
 /-- **The PCS check of one shard from the mirror and the PCS tail.** As `pcs_of_mirror`, with
 the three agreement props replaced by `PcsTail` at the state after the shard's main
@@ -208,7 +219,7 @@ def MirrorPcsTail (kb pb : ByteArray) (k : Key) : Prop :=
 theorem mirrorPcsTail_of_agree {kb pb : ByteArray} {k : Key} (h : MirrorPcsAgree kb pb k) :
     MirrorPcsTail kb pb k := fun a S ha hS i p P hp hP =>
   have hg := h a S ha hS i p P hp hP
-  pcsTail_of_agree hg.inputs hg.queries hg.commits
+  pcsTail_of_agreeW hg.inputs hg.queries hg.commits
 
 /-! ## The batch -/
 
