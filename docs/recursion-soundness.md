@@ -1160,7 +1160,7 @@ experiment over `Ω`; no disjunct is a closed existential. The full statements a
 | `decodeKey vkV = some kV` | Runnable check: `CertiFri.P3.Wire.decodeKey`, run by `verifyBatchBytes` and `ixVerifyAccepts` on the IxVM key bytes |
 | `(aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true` | Runnable check: CertiFRI's `Profile.keyChecksPinnedImported`; implied by `ixVerifyAccepts` with `FixedTables.programKeyCheck` (`keyChecksPinnedImported_of_ixVerify`). `vm_key_facts` derives from it and the next row the commitment, key-family and `FixedOk` facts the bridge needs |
 | `kV.toPinnedSystem = some sysV` | Runnable check: `Key.toPinnedSystem`, evaluated by `keyOk` |
-| `L : IxVMLink kV sysV TV idx` | Bridge link; from runnable checks for the Lean-computed IxVM key (`ixvmLink_formalKey_of_checks`, §6b) |
+| `L : IxVMLink kV sysV TV idx` | Bridge link; from runnable checks for the Lean-computed IxVM key (`ixvmLink_formalKey_of_checks`, `_of_fastChecks`, §6b): `buildExported`, `exportExecution`, `formalKeyOfCert` (fails closed unless the key commits to fixed traces, so no commitment hypothesis remains), `toPinnedSystem`, `rootChecksB` (shape check `shapedCheckFast`). Evaluated as below |
 | `hPinned : ManifestPinned sha256 P.manifest` | Equalities on the stage manifest bytes (format, BLAKE3 caller pin, SHA-256 package pins); decidable, but no function in the tree evaluates it and no release manifest inhabits it (only a toy manifest) |
 | `hCfgPol : P.cfg.policyDigest = blake3HashWords (encode manifest.policy)` | Equality on the pinned final configuration; decidable, not evaluated on a release configuration |
 | `bridges : CompilerBridgesBN254 key arg P anch` (`TerminalToStage4BN254`), `CompilerBridgesBLS12381` | Open Prop: correctness of the PLONK export of the stage-4 program |
@@ -1176,6 +1176,21 @@ experiment over `Ω`; no disjunct is a closed existential. The full statements a
 | `hF : FoldChallengeBound{BN254,BLS12381}` | Named heuristic: the run's fold challenge avoids its bad set |
 | `𝒜 A`; `closure : ChainClosureToRoot{BN254,BLS12381} …`; `closureR : ∀ A, 𝒜 A → 𝒜R (advRoot P A)`; `hclose : ∀ E, 𝒜L (leafAdv … (advRoot P A) E)`; `hRed43`, `hRed32` (BN254) | Adversary class and its closure: each composed adversary of `A` (`advTerminal`, `adv43`, `adv32`, `adv21`, `advRoot`, the collision pickers, the fold query, and the root adversary followed by any root extractor) lies in the class of the assumption it is fed to; the `q`-DLOG root-finding reductions lie in the `q`-DLOG budgets |
 | `hAlgT`, `hAlg43`, `hAlg32` | Adversary class: the adversary is algebraic (its representations are correct) |
+
+### Evaluated checks for the IxVM key link
+
+These are results of running compiled code, not kernel theorems: the compiled Lean functions are
+trusted to agree with their definitions (the compiler and runtime are in the trusted base), and
+no `decide`/`native_decide` proof records them.
+
+* **Root checks.** The compiled `root-checks` executable (`Tests/Ix/RootChecks.lean`, `lean_exe
+  root-checks`) on the real IxVM certificate evaluates every conjunct of `rootChecksB` to `true`
+  (`shapedCheckFast` 107 s, the whole check 100 s, 270 s wall clock). With
+  `ixvmLink_formalKey_of_fastChecks` this is the hypothesis `rootChecksB … = true` from which
+  `IxVMLink` follows for the Lean-computed IxVM key.
+* **Key parity.** The compiled key-parity test (`Tests/Ix/KeyParity.lean`) finds the Lean-computed
+  IxVM key bytes (`formalKeyOfCert`) byte-equal to the deployed key, 1,459,440 bytes. That equality
+  is what carries the link from the Lean-computed key to the key `ix verify` uses.
 
 ### Controls
 
