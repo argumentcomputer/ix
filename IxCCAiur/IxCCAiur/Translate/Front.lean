@@ -41,6 +41,48 @@ def frontSrc (bytes : ByteArray) (equations : Lean.Json) (root : String) :
   let (f, named) ← frontDriver bytes equations root
   return (f.levels.src, named)
 
+/-- Run the certified driver front half (`Driver.frontCertified`) with the exact same
+`baseSched` intrinsic dropping and `noInlineAddrs`/`inlineAddrs` calculation as
+`Main.run` under `--certified-build`, guaranteeing bit-for-bit identical `Src.Program`
+AND unfolding table between `ixvm-translate` and `ixcc-aiur --preset ixvm`. -/
+def frontDriverCertified (bytes : ByteArray) (equations : Lean.Json) (root : String) :
+    Except String (Driver.Front × Std.HashMap String IxCC.Ixon.Address) := do
+  let embedded? ← IxonSchedule.fromIxeBytesFast bytes
+  let (baseSched0, loaded) : Schedule.CircuitSchedule × Bool := match embedded? with
+    | some (s, _) => (s, true)
+    | none => ({}, false)
+  let (baseSched, _) := Driver.dropIntrinsics Driver.uncertifiedTypeErasureIntrinsics baseSched0
+  let noInlineAddrs :=
+    (Driver.intrinsicAddresses baseSched ++
+      (if loaded then Driver.noInlineAddresses baseSched else [])).eraseDups
+  let frontOpts : Driver.FrontOptions := { inlineAddrs := Driver.inlineAddresses baseSched }
+  let limits := Driver.admissionLimitsFor Driver.defaultMaxIxeBytes
+  let f ← Driver.frontCertified bytes equations [root] noInlineAddrs limits frontOpts
+  let env ← IxCC.Ixon.V3.decodeAnonymousEnv bytes frontOpts.maxIxeBytes frontOpts.maxIxeEntries
+    frontOpts.maxObjectBytes
+  let named ← IxCC.Src.AutoHints.extractNamedMap env
+  return (f, named)
+
+/-- Return only the certified checked `Src.Program` and §4 name table from `frontDriverCertified`. -/
+def frontSrcCertified (bytes : ByteArray) (equations : Lean.Json) (root : String) :
+    Except String (Src.Program × Std.HashMap String IxCC.Ixon.Address) := do
+  let (f, named) ← frontDriverCertified bytes equations root
+  return (f.levels.src, named)
+
+/-- Read the closure and its sidecar and run the certified driver front half (`Driver.Front`). -/
+def frontDriverCertifiedOfFiles (ixe eq root : String) :
+    IO (Driver.Front × Std.HashMap String IxCC.Ixon.Address) := do
+  let bytes ← IO.FS.readBinFile ixe
+  let text ← IO.FS.readFile eq
+  let json ← IO.ofExcept (Lean.Json.parse text)
+  IO.ofExcept (frontDriverCertified bytes json root)
+
+/-- Read the closure and its sidecar and run the certified front half (`Src.Program`). -/
+def frontCertifiedOfFiles (ixe eq root : String) :
+    IO (Src.Program × Std.HashMap String IxCC.Ixon.Address) := do
+  let (f, named) ← frontDriverCertifiedOfFiles ixe eq root
+  return (f.levels.src, named)
+
 /-- Read the closure and its sidecar and run the full driver front half (`Driver.Front`). -/
 def frontDriverOfFiles (ixe eq root : String) :
     IO (Driver.Front × Std.HashMap String IxCC.Ixon.Address) := do

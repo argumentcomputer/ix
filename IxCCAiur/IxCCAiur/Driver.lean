@@ -5871,10 +5871,9 @@ def filterCertifiedProposals (pins : Src.Pins) (proposals : Array Src.Proposal) 
     | .array | .limb => false
     | _ => true
 
-/-- Certified twin of `Driver.front`: ingests `Src.Program` from the exact unfiltered `hints`
-(preserving bit-for-bit CId parity with `Translate.frontDriver` / `IxccAll.manifest`), then
-filters table proposals via `filterCertifiedProposals` before `Recheck.runFir` so `Fir` stays
-strictly inside `BigNatWholeProof.bigAllowedPrim`. -/
+/-- Certified twin of `Driver.front`: ingests `Src.Program` from the exact unfiltered `hints`,
+then filters table proposals via `filterCertifiedProposals` before `Recheck.runFir` so `Fir` stays
+strictly inside `BigNatWholeProof.bigAllowedPrim` (matching `Translate.frontDriverCertified`). -/
 def frontCertified (bytes : ByteArray) (equations : Lean.Json) (roots : List String)
     (noInlineAddrs : List Ixon.Address := [])
     (limits : Ix.Kernel.Admission.Limits := admissionLimitsFor defaultMaxIxeBytes)
@@ -6211,18 +6210,256 @@ def linkTypedWithEnv (env? : Option Ixon.V3.Env) (src : Src.Program) (P : Fir.Pr
 
 /-- Certified convenience wrapper around `Driver.linkTypedWithEnv`: automatically strips
 `uncertifiedTypeErasureIntrinsics` from `sched` and enforces `constFold := false`,
-`certifiedLink := true`, `partialEval := false`, and `fieldLower := false`. -/
+`certifiedLink := true`, `partialEval := false`, `fieldLower := false`, `inlineFuse := false`,
+`paramsEntry := true`, and `fuelEraseMin := FuelErase.minFuel55Bound` (`2^55`). -/
 def linkTypedCertified (src : Src.Program) (P : Fir.Program) (i : Nat)
     (sched : Schedule.CircuitSchedule := {})
     (inlineFuse : Bool := false)
     (compression : CompressionOptions := {})
     (fuelErase : Bool := true)
-    (fuelEraseMin : Nat := FuelErase.depthRowBound)
+    (fuelEraseMin : Nat := FuelErase.minFuel55Bound)
     (deadFieldErase : Bool := true)
     (paramsEntry : Bool := true)
     (env? : Option Ixon.V3.Env := none) : Except String TypedLinked :=
   let (schedCert, _) := dropIntrinsics uncertifiedTypeErasureIntrinsics sched
   linkTypedWithEnv env? src P i schedCert inlineFuse false false compression
     fuelErase fuelEraseMin deadFieldErase false false true paramsEntry
+
+/-- JSON pin (`PACKAGE.ixa.pin.json`, format `"ixcc-aiur-pin/1"`) extending `pinJson` with
+complete certified-build provenance (`params_entry`, `inline_fuse`, `fuel_erase_min`,
+`chosen_max_degree`, `inlined_fn_count`, `max_expand_depth`, `root_address`). -/
+def pinJsonWithProvenance (closure : ByteArray) (equations? : Option ByteArray) (roots : List String)
+    (exportIdx : Nat) (entry : String) (args : List Nat) (c : Compiled)
+    (certifiedBuild : Bool := false) (constFold : Bool := true)
+    (paramsEntry : Bool := false) (inlineFuse : Bool := false)
+    (fuelEraseMin : Nat := FuelErase.depthRowBound)
+    (rootAddr? : Option Ixon.Address := none) : Lean.Json :=
+  Lean.Json.mkObj [
+    ("format", "ixcc-aiur-pin/1"),
+    ("closure_blake3", blake3Hex closure),
+    ("equations_blake3", match equations? with
+      | some eq => .str (blake3Hex eq)
+      | none => .null),
+    ("roots", Lean.toJson roots),
+    ("root_address", match rootAddr? with
+      | some a => .str a.toHex
+      | none => .null),
+    ("export", exportIdx),
+    ("entry", entry),
+    ("args", Lean.toJson args),
+    ("artifact_format_version", c.artifactFormatVersion),
+    ("program_bytes", c.programBytes.size),
+    ("program_blake3", c.programDigest.toHex),
+    ("package_bytes", c.bytes.size),
+    ("package_blake3", c.digest.toHex),
+    ("certified_build", certifiedBuild),
+    ("certified_artifact", c.certifiedArtifact),
+    ("const_fold", constFold),
+    ("params_entry", paramsEntry),
+    ("inline_fuse", inlineFuse),
+    ("fuel_erase_min", fuelEraseMin),
+    ("chosen_max_degree", c.chosenMaxDegree),
+    ("inlined_fn_count", c.inlinedFnCount),
+    ("max_expand_depth", c.maxExpandDepth),
+    ("vectorized", c.vectorizedCount != 0),
+    ("vectorized_count", c.vectorizedCount)]
+
+/-! ## S7 Driver Discharge Lemmas (`hFront`, `hlow`, `hRaw`) -/
+
+section DriverDischarge
+
+private theorem except_bind_eq_ok {ε α β : Type} {m : Except ε α} {f : α → Except ε β} {b : β}
+    (h : (m >>= f) = .ok b) : ∃ a, m = .ok a ∧ f a = .ok b := by
+  cases m with
+  | error _ => cases h
+  | ok a => exact ⟨a, rfl, h⟩
+
+private theorem except_mapError_eq_ok {ε₁ ε₂ α : Type} {f : ε₁ → ε₂} {m : Except ε₁ α} {a : α}
+    (h : m.mapError f = .ok a) : m = .ok a := by
+  cases m with
+  | error _ => cases h
+  | ok _ => cases h; rfl
+
+private theorem withRetry_eq_ok {α : Type} {cfg : Recheck.Config}
+    {attempt : Recheck.Config → Except Recheck.Err α} {a : α}
+    (h : Compile.withRetry cfg attempt = .ok a) :
+    attempt cfg = .ok a ∨ attempt cfg.noRetry = .ok a := by
+  unfold Compile.withRetry at h
+  split at h
+  · cases h1 : attempt cfg with
+    | ok _ => rw [h1] at h; cases h; exact Or.inl h1
+    | error _ => rw [h1] at h; exact Or.inr h
+  · exact Or.inl h
+
+/-- Any `Front` returned by `Driver.frontOfInput` formally satisfies `Recheck.runFir`. -/
+theorem frontOfInput_runFir {input : Recheck.Input} {noInlineAddrs : List Ixon.Address}
+    {opts : FrontOptions} {fr : Front}
+    (h : frontOfInput input noInlineAddrs opts = .ok fr) :
+    Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels := by
+  unfold frontOfInput at h
+  have h1 := except_mapError_eq_ok h
+  have hAttempt : ∀ cfg,
+      (do
+        let cert ← produceFirAdaptive cfg input opts.inlineAddrs
+        unless Recheck.checkCanonicalRelevance cfg input cert.table cert.relevance do
+          throw ({ stage := .relevance, code := "relevance-canonical",
+                   message := "certificate relevance annotation does not match canonical annotator output" } : Recheck.Err)
+        let levels ← Recheck.runFir cfg input.program cert
+        return ({ input, cfg, cert, levels } : Front)) = .ok fr →
+      Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels := by
+    intro cfg ha
+    obtain ⟨cert, _, ha1⟩ := except_bind_eq_ok ha
+    have ha2 : (Recheck.runFir cfg input.program cert >>= fun levels =>
+        pure ({ input, cfg, cert, levels } : Front)) = .ok fr := by
+      first
+      | (obtain ⟨_, _, h2⟩ := except_bind_eq_ok ha1; exact h2)
+      | (split at ha1
+         · cases ha1
+         · exact ha1)
+      | (split at ha1
+         · exact ha1
+         · cases ha1)
+    obtain ⟨levels, hrun, ha3⟩ := except_bind_eq_ok ha2
+    dsimp only [pure, Except.pure] at ha3
+    cases ha3
+    exact hrun
+  rcases withRetry_eq_ok h1 with hTry | hTry
+  · exact hAttempt _ hTry
+  · exact hAttempt _ hTry
+
+/-- Any `Front` returned by `Driver.frontCertified` formally satisfies `Recheck.runFir` (`hFront`). -/
+theorem frontCertified_runFir {bytes : ByteArray} {equations : Lean.Json} {roots : List String}
+    {noInlineAddrs : List Ixon.Address} {limits : Ix.Kernel.Admission.Limits}
+    {opts : FrontOptions} {fr : Front}
+    (h : frontCertified bytes equations roots noInlineAddrs limits opts = .ok fr) :
+    Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels := by
+  unfold frontCertified at h
+  repeat (first
+    | exact frontOfInput_runFir h
+    | (obtain ⟨_, _, h⟩ := except_bind_eq_ok h)
+    | (split at h <;> first | cases h | skip))
+
+/-- Any `Front` returned by `Driver.frontAutoCertified` formally satisfies `Recheck.runFir` (`hFront`). -/
+theorem frontAutoCertified_runFir {bytes : ByteArray} {roots : List String}
+    {limits : Ix.Kernel.Admission.Limits} {noInlineAddrs : List Ixon.Address}
+    {opts : FrontOptions} {fr : Front}
+    (h : frontAutoCertified bytes roots limits noInlineAddrs opts = .ok fr) :
+    Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels := by
+  unfold frontAutoCertified at h
+  repeat (first
+    | exact frontOfInput_runFir h
+    | (obtain ⟨_, _, h⟩ := except_bind_eq_ok h)
+    | (split at h <;> first | cases h | skip))
+
+private theorem typedLower_lowerProgram_cert {P : Fir.Program} {cert : Fir.Shape.ShapeCert}
+    {sched : Schedule.CircuitSchedule} {lp : TypedLower.LoweredProgram}
+    (h : TypedLower.lowerProgram P cert sched = .ok lp) : lp.cert = cert := by
+  unfold TypedLower.lowerProgram at h
+  repeat (first
+    | (dsimp only [pure, Except.pure] at h; cases h; rfl)
+    | (obtain ⟨_, _, h⟩ := except_bind_eq_ok h)
+    | (split at h <;> first | cases h | skip))
+
+/-- `BigNatLower.lowerProgramWithBigNat` preserves `cert` verbatim on `.ok (lp, plan)`. -/
+theorem bigNatLower_lowerProgramWithBigNat_cert {P : Fir.Program} {cert : Fir.Shape.ShapeCert}
+    {sched : Schedule.CircuitSchedule} {lp : TypedLower.LoweredProgram}
+    {plan : BigNatLower.BigNatPlan}
+    (h : BigNatLower.lowerProgramWithBigNat P cert sched = .ok (lp, plan)) :
+    lp.cert = cert := by
+  unfold BigNatLower.lowerProgramWithBigNat at h
+  split at h
+  · obtain ⟨lp0, htl, h1⟩ := except_bind_eq_ok h
+    dsimp only [pure, Except.pure] at h1
+    cases h1
+    exact typedLower_lowerProgram_cert htl
+  · repeat (first
+      | (dsimp only [pure, Except.pure] at h; cases h; rfl)
+      | (obtain ⟨_, _, h⟩ := except_bind_eq_ok h)
+      | (split at h <;> first | cases h | skip))
+
+private theorem loweredProgram_cert_ite_upd (b : Bool) (lp : TypedLower.LoweredProgram)
+    (p : Aiur.Generic.Program Nat) (t : TypedLower.TableTier) :
+    (if b then { lp with program := p, tier := t } else lp).cert = lp.cert := by
+  cases b <;> rfl
+
+private theorem loweredProgram_cert_ite_upd' (b : Bool) (lp : TypedLower.LoweredProgram)
+    (p : Aiur.Generic.Program Nat) (t : TypedLower.TableTier) :
+    (if b then lp else { lp with program := p, tier := t }).cert = lp.cert := by
+  cases b <;> rfl
+
+private theorem applyTypedOptsCheckedWithTrace_certified_cert
+    {src : Src.Program} {P : Fir.Program} {i : Nat}
+    {resolvedSched : Schedule.CircuitSchedule} {lowered0 : TypedLower.LoweredProgram}
+    {fieldTarget : FieldTarget} {compression : CompressionOptions}
+    {diagTail : String} {partialEvalTargeted : Bool}
+    {paramsAppend? : Option (ParamsEntry.ParamsDesc × String × Fir.FunId)}
+    {tr : TypedOptsTrace}
+    (h : applyTypedOptsCheckedWithTrace src P i resolvedSched lowered0
+      false false false fieldTarget false compression diagTail partialEvalTargeted
+      true paramsAppend? = .ok tr) :
+    tr.lowered.cert = lowered0.cert := by
+  unfold applyTypedOptsCheckedWithTrace at h
+  obtain ⟨_, _, h1⟩ := except_bind_eq_ok h
+  obtain ⟨_, _, h2⟩ := except_bind_eq_ok h1
+  obtain ⟨_, _, h3⟩ := except_bind_eq_ok h2
+  obtain ⟨_, _, h4⟩ := except_bind_eq_ok h3
+  obtain ⟨_, _, h5⟩ := except_bind_eq_ok h4
+  dsimp only [pure, Except.pure] at h5
+  cases h5
+  rcases paramsAppend? with _ | ⟨desc, entryLocal, root⟩
+  · simp only [applyPostPrimOpts, Bool.false_and, Bool.false_eq_true, ↓reduceIte,
+      loweredProgram_cert_ite_upd, loweredProgram_cert_ite_upd']
+  · simp only [applyPostPrimOpts, Bool.false_and, Bool.false_eq_true, ↓reduceIte,
+      appendParamsEntryFns, loweredProgram_cert_ite_upd, loweredProgram_cert_ite_upd']
+
+/-- Any certified unfused `--params-entry` `TypedLoweredResult` returned by `Driver.lowerTypedWithEnv`
+formally satisfies `hlow` on `{ res.firWork with exports := [] }` and preserves `res.firInput = P`. -/
+theorem lowerTypedWithEnv_certified_low
+    {env? : Option Ixon.V3.Env} {src : Src.Program} {P : Fir.Program} {i : Nat}
+    {sched : Schedule.CircuitSchedule} {fieldTarget : FieldTarget}
+    {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
+    {deadFieldErase : Bool} {partialEvalTargeted : Bool} {res : TypedLoweredResult}
+    (h : lowerTypedWithEnv env? src P i sched false false false fieldTarget compression
+      fuelErase fuelEraseMin deadFieldErase false partialEvalTargeted true true = .ok res) :
+    res.firInput = P ∧
+    ∃ lpOrig,
+      res.loweredRaw? = some lpOrig ∧
+      BigNatLower.lowerProgramWithBigNat { res.firWork with exports := [] }
+        res.lowered.cert res.resolvedSched = .ok (lpOrig, res.bigNatPlan) := by
+  unfold lowerTypedWithEnv at h
+  simp only [Bool.false_eq_true, ↓reduceIte] at h
+  obtain ⟨⟨lowered0, bigNatPlan⟩, hlowErr, h2⟩ := except_bind_eq_ok h
+  have hlow0 := except_mapError_eq_ok hlowErr
+  have hcert0 := bigNatLower_lowerProgramWithBigNat_cert hlow0
+  obtain ⟨paramsAppend?, _, h3⟩ := except_bind_eq_ok h2
+  obtain ⟨optsTrace, htr, h4⟩ := except_bind_eq_ok h3
+  have hcert1 := applyTypedOptsCheckedWithTrace_certified_cert htr
+  obtain ⟨_, _, h5⟩ := except_bind_eq_ok h4
+  dsimp only [pure, Except.pure] at h5
+  cases h5
+  exact ⟨rfl, lowered0, rfl, by rw [hcert1, hcert0]; exact hlow0⟩
+
+/-- Any certified unfused `--params-entry` `TypedLinked` returned by `Driver.linkTypedWithEnv`
+formally discharges `hRaw`, `hlow` on `{ l.firWork with exports := [] }`, and `l.firInput = P`. -/
+theorem linkTypedWithEnv_certified_low
+    {env? : Option Ixon.V3.Env} {src : Src.Program} {P : Fir.Program} {i : Nat}
+    {sched : Schedule.CircuitSchedule} {compression : CompressionOptions}
+    {fuelErase : Bool} {fuelEraseMin : Nat} {deadFieldErase : Bool}
+    {partialEvalTargeted : Bool} {l : TypedLinked}
+    (h : linkTypedWithEnv env? src P i sched false false false compression
+      fuelErase fuelEraseMin deadFieldErase false partialEvalTargeted true true = .ok l) :
+    l.firInput = P ∧
+    ∃ lpOrig,
+      l.loweredRaw? = some lpOrig ∧
+      BigNatLower.lowerProgramWithBigNat { l.firWork with exports := [] }
+        l.lowered.cert l.resolvedSched = .ok (lpOrig, l.bigNatPlan) := by
+  unfold linkTypedWithEnv at h
+  obtain ⟨res, hRes, h2⟩ := except_bind_eq_ok h
+  obtain ⟨_, _, h3⟩ := except_bind_eq_ok h2
+  dsimp only [pure, Except.pure] at h3
+  cases h3
+  exact lowerTypedWithEnv_certified_low hRes
+
+end DriverDischarge
 
 end IxCC.AiurBackend.Driver
