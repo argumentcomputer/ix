@@ -333,12 +333,11 @@ CertiFRI; the conclusion has the same `Balanced` as the non-hiding one, and
 `oneShardTuple`. Steps 2 to 5 therefore apply to its content unchanged:
 `trimmed_ledger_zero_of_balanced` takes any `Balanced` list, and the memo lemma
 (`lowerFullSystem_satisfied_implies_checkMemo_sharded`) takes `LoweredSystemSatisfiedSharded`.
-Not covered: `loweredSystemSatisfiedSharded_of_fieldPlainBase` takes
+`loweredSystemSatisfiedSharded_of_fieldPlainBase` itself does not apply: it takes
 `BatchStatementHoldsFieldPlainBase`, whose degree conjunct (`≤ 2^k`) a hiding tuple does not
 meet and whose tables are indexed by `(shard, header, (circuit, position))` rather than by
-`Fin (activeIndices hdr.active).length`. No Ix lemma consumes the hiding statement beyond
-`outerVerify_zk_sound`. The missing lemma, in `Ix.Cert.IxVMBridge` with the variables of
-`Adapt.lean`:
+`Fin (activeIndices hdr.active).length`. Its hiding counterpart is proved in
+`Ix/Cert/IxVMBridge/AdaptZk.lean` (proved):
 
 ```lean
 theorem loweredSystemSatisfiedSharded_of_fieldPlainFixedBaseZk
@@ -369,16 +368,19 @@ theorem loweredSystemSatisfiedSharded_of_fieldPlainFixedBaseZk
         segmented extDegree romLayout).length)
 ```
 
-Its proof is the body of `loweredSystemSatisfiedSharded_of_fieldPlainBase`, which uses only
-`Balanced` and the three table facts (not the degree bound), at
-`t' q = if h : q.2.2.2 < (activeIndices hdr.active).length then t ⟨q.2.2.2, h⟩ else 0` and
-`w = fun h p => projTuple1 _ (oneShardTuple sys hdr V h p)`, with balance from
-`FieldWitnessZk.balanced`. Two further obligations are the outer agent's: `KeyGraphSem` and
+`loweredSystemSatisfiedSharded_of_tables` (same file) states the non-hiding adapter's argument
+with only what it uses: stage-1 tuples `w`, base-field tables `t` per pair of `shardPairs`, their
+agreement on the trace domain, fixed columns, vanishing zeros, and `Balanced`; no degree bound.
+The hiding lemma instantiates it at the tables re-indexed by `oneShardTables`
+(`t' q = t ⟨q.2.2.2, _⟩` on the active positions), the tuples
+`w = fun h p => projTuple1 _ (oneShardTuple sys hdr V h p)` (`oneShardTuple_pair`), the pairs of
+one header (`mem_shardPairs_of_one`), and balance from `FieldWitnessZk.balanced`; `tableRowZk` is
+`tableRow` by definition. Two obligations remain with the outer agent: `KeyGraphSem` and
 `FixedTableSem` for the hiding key's system (its lowering sets the tables' lookup group size to 1
 and retunes the quotient degree; that these leave the lowered constraints and lookup messages
-unchanged is not yet proved), and an `OuterZkConsumer` that
-replaces the call in `OuterConsumer.lean`. Until then the hiding outer hop ends at CertiFRI's
-statement about the outer system: it gives no source execution.
+unchanged is not yet proved), and an `OuterZkConsumer` that calls the hiding lemma where
+`OuterConsumer.lean` calls the non-hiding one. Until both exist the hiding outer hop ends at
+CertiFRI's statement about the outer system: it gives no source execution.
 
 ## 6c. One aggregation step under the recursive-composition assumption (the headline)
 
