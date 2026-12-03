@@ -1,4 +1,4 @@
-import IxCCAiur.Compression.RunChainBls
+import IxCCAiur.Compression.RunChainChildren
 import Ix.Cert.Crypto.Models
 
 /-! # Models of the heuristic chain assumptions and of the closure hypotheses
@@ -24,6 +24,11 @@ that these hypotheses are neither inconsistent nor trivially true.
   `chainClosureBN254_honest` / `chainClosureBLS12381_honest`: for the honest classes, the
   composed adversaries of an adversary whose run is honest (`HonestRunBN254`,
   `HonestRunBLS12381`) lie in the classes, and every assumption holds there with `ε = 0`.
+* **The root step with its children.** `RootChildrenKnowledgeSound` (`RunChain.ksRootC`) holds
+  with error `1` for every class and with error `0` for the provers whose claims always carry
+  an accepted bound tree with good children (`HonestRootChildren`); it fails for all
+  adversaries below `1` as soon as the root verifier accepts claims all of whose accepted bound
+  trees have a child failing `childOk` (`not_rootChildrenKnowledgeSound_of_false_accept`).
 -/
 
 set_option autoImplicit false
@@ -213,6 +218,64 @@ theorem not_rootKnowledgeSound_of_false_accept [Nonempty Ω] (A : (ksRoot S P).A
     (hnw : ∀ ω, ¬ RelRoot P (A.output ω).1) {ε : ℝ} (hε : ε < 1) :
     ¬ RootKnowledgeSound S P (fun _ => True) ε :=
   not_knowledgeSoundAgainst_of_false_accept _ A (fun _ => trivial) hacc (fun ω _ => hnw ω) hε
+
+section RootChildren
+
+variable (Child : Type)
+  (childrenOf : ∀ {rootStmt : _root_.Aggr.AggrNodeStmt Address Address
+      Ix.DynamicLink.EvalAssumption Address Ix.Cert.MultiStark.K
+      Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry},
+    Ix.Cert.Aggr.AcceptedAggrTree P.sem P.batchClaim rootStmt → List Child)
+  (childOk : Child → Prop)
+
+/-- Honest root provers with children: an accepted aggregation tree bound to the claims, all of
+whose children satisfy `childOk`, always exists. -/
+def HonestRootChildren (B : Adversary S ((List UInt8 × List UInt8) × List UInt8 × Unit)) :
+    Prop :=
+  ∀ ω, ∃ (rootStmt : _root_.Aggr.AggrNodeStmt Address Address Ix.DynamicLink.EvalAssumption
+      Address Ix.Cert.MultiStark.K Ix.DynamicLink.DynamicLinkStatement
+      Ix.DynamicLink.LinkedCircuitEntry) (t : Ix.Cert.Aggr.AcceptedAggrTree P.sem P.batchClaim rootStmt),
+    P.claimsBindStmt (B.output ω).1.1 rootStmt ∧ ∀ c ∈ childrenOf t, childOk c
+
+theorem rootChildrenKnowledgeSound_one
+    (𝒜 : StageClass (ksRootC S P Child @childrenOf childOk)) :
+    RootChildrenKnowledgeSound S P Child @childrenOf childOk 𝒜 1 :=
+  knowledgeSoundAgainst_one _ [] 𝒜
+
+theorem rootChildrenKnowledgeSound_honest :
+    RootChildrenKnowledgeSound S P Child @childrenOf childOk
+      (HonestRootChildren S P Child @childrenOf childOk) 0 := by
+  intro B hB _
+  refine ⟨fun o : (List UInt8 × List UInt8) × List UInt8 × Unit =>
+      @Classical.epsilon (List Child) ⟨[]⟩ fun cs => ∃ (rootStmt : _root_.Aggr.AggrNodeStmt Address
+        Address Ix.DynamicLink.EvalAssumption Address Ix.Cert.MultiStark.K
+        Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry)
+        (t : Ix.Cert.Aggr.AcceptedAggrTree P.sem P.batchClaim rootStmt),
+        P.claimsBindStmt o.1.1 rootStmt ∧ cs = childrenOf t ∧ ∀ c ∈ cs, childOk c,
+    (prob_eq_zero_of_forall_not fun ω hf => hf.2 ?_).le⟩
+  obtain ⟨rs, t, hb, hok⟩ := hB ω
+  exact Classical.epsilon_spec ⟨childrenOf t, rs, t, hb, rfl, hok⟩
+
+/-- Refutability: if the root verifier accepts, on every sample point, claims for which every
+accepted bound tree has a child failing `childOk` (in particular, claims with no accepted bound
+tree), the assumption fails for the class of all adversaries at every error below `1`. -/
+theorem not_rootChildrenKnowledgeSound_of_false_accept [Nonempty Ω]
+    (A : (ksRootC S P Child @childrenOf childOk).Adv)
+    (hacc : ∀ ω, AcceptRoot P (A.output ω).1 (A.output ω).2.1)
+    (hnw : ∀ ω (rootStmt : _root_.Aggr.AggrNodeStmt Address Address
+        Ix.DynamicLink.EvalAssumption Address Ix.Cert.MultiStark.K
+        Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry)
+        (t : Ix.Cert.Aggr.AcceptedAggrTree P.sem P.batchClaim rootStmt),
+      P.claimsBindStmt (A.output ω).1.1 rootStmt → ∃ c ∈ childrenOf t, ¬ childOk c)
+    {ε : ℝ} (hε : ε < 1) :
+    ¬ RootChildrenKnowledgeSound S P Child @childrenOf childOk (fun _ => True) ε :=
+  not_knowledgeSoundAgainst_of_false_accept _ A (fun _ => trivial) hacc
+    (fun ω _ hr => by
+      obtain ⟨rs, t, hb, hcs, hok⟩ := hr
+      obtain ⟨c, hc, hn⟩ := hnw ω rs t hb
+      exact hn (hok c (hcs ▸ hc))) hε
+
+end RootChildren
 
 variable (hHonest : ∀ ω, ShplonkAgm.HonestAnchors P.bp g (anch (S.srs ω)) (τOf ω))
 
@@ -438,6 +501,61 @@ theorem not_rootKnowledgeSoundBls_of_false_accept [Nonempty Ω] (A : (Bls.ksRoot
     (hnw : ∀ ω, ¬ Bls.RelRoot P (A.output ω).1) {ε : ℝ} (hε : ε < 1) :
     ¬ Bls.RootKnowledgeSound S P (fun _ => True) ε :=
   not_knowledgeSoundAgainst_of_false_accept _ A (fun _ => trivial) hacc (fun ω _ => hnw ω) hε
+
+section RootChildrenBls
+
+variable (Child : Type)
+  (childrenOf : ∀ {rootStmt : _root_.Aggr.AggrNodeStmt Address Address
+      Ix.DynamicLink.EvalAssumption Address Ix.Cert.MultiStark.K
+      Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry},
+    Ix.Cert.Aggr.AcceptedAggrTree P.sem P.batchClaim rootStmt → List Child)
+  (childOk : Child → Prop)
+
+/-- Honest root provers with children (BLS12-381 chain). -/
+def HonestRootChildrenBls (B : Adversary S ((List UInt8 × List UInt8) × List UInt8 × Unit)) :
+    Prop :=
+  ∀ ω, ∃ (rootStmt : _root_.Aggr.AggrNodeStmt Address Address Ix.DynamicLink.EvalAssumption
+      Address Ix.Cert.MultiStark.K Ix.DynamicLink.DynamicLinkStatement
+      Ix.DynamicLink.LinkedCircuitEntry) (t : Ix.Cert.Aggr.AcceptedAggrTree P.sem P.batchClaim rootStmt),
+    P.claimsBindStmt (B.output ω).1.1 rootStmt ∧ ∀ c ∈ childrenOf t, childOk c
+
+theorem rootChildrenKnowledgeSoundBls_one
+    (𝒜 : Bls.StageClass (Bls.ksRootC S P Child @childrenOf childOk)) :
+    Bls.RootChildrenKnowledgeSound S P Child @childrenOf childOk 𝒜 1 :=
+  knowledgeSoundAgainst_one _ [] 𝒜
+
+theorem rootChildrenKnowledgeSoundBls_honest :
+    Bls.RootChildrenKnowledgeSound S P Child @childrenOf childOk
+      (HonestRootChildrenBls S P Child @childrenOf childOk) 0 := by
+  intro B hB _
+  refine ⟨fun o : (List UInt8 × List UInt8) × List UInt8 × Unit =>
+      @Classical.epsilon (List Child) ⟨[]⟩ fun cs => ∃ (rootStmt : _root_.Aggr.AggrNodeStmt Address
+        Address Ix.DynamicLink.EvalAssumption Address Ix.Cert.MultiStark.K
+        Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry)
+        (t : Ix.Cert.Aggr.AcceptedAggrTree P.sem P.batchClaim rootStmt),
+        P.claimsBindStmt o.1.1 rootStmt ∧ cs = childrenOf t ∧ ∀ c ∈ cs, childOk c,
+    (prob_eq_zero_of_forall_not fun ω hf => hf.2 ?_).le⟩
+  obtain ⟨rs, t, hb, hok⟩ := hB ω
+  exact Classical.epsilon_spec ⟨childrenOf t, rs, t, hb, rfl, hok⟩
+
+/-- Refutability (BLS12-381 chain): as `not_rootChildrenKnowledgeSound_of_false_accept`. -/
+theorem not_rootChildrenKnowledgeSoundBls_of_false_accept [Nonempty Ω]
+    (A : (Bls.ksRootC S P Child @childrenOf childOk).Adv)
+    (hacc : ∀ ω, Bls.AcceptRoot P (A.output ω).1 (A.output ω).2.1)
+    (hnw : ∀ ω (rootStmt : _root_.Aggr.AggrNodeStmt Address Address
+        Ix.DynamicLink.EvalAssumption Address Ix.Cert.MultiStark.K
+        Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry)
+        (t : Ix.Cert.Aggr.AcceptedAggrTree P.sem P.batchClaim rootStmt),
+      P.claimsBindStmt (A.output ω).1.1 rootStmt → ∃ c ∈ childrenOf t, ¬ childOk c)
+    {ε : ℝ} (hε : ε < 1) :
+    ¬ Bls.RootChildrenKnowledgeSound S P Child @childrenOf childOk (fun _ => True) ε :=
+  not_knowledgeSoundAgainst_of_false_accept _ A (fun _ => trivial) hacc
+    (fun ω _ hr => by
+      obtain ⟨rs, t, hb, hcs, hok⟩ := hr
+      obtain ⟨c, hc, hn⟩ := hnw ω rs t hb
+      exact hn (hok c (hcs ▸ hc))) hε
+
+end RootChildrenBls
 
 end StagesBLS
 
