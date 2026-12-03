@@ -7,6 +7,11 @@
 //! `log_degrees`, and `FriParameters`. Stripping those redundant fixed-shape
 //! length prefixes saves ~20–40 KB per proof with zero change to soundness, ZK,
 //! or the underlying `Proof<SC>` verified by `System::verify_multiple_claims`.
+//!
+//! The FRI commit phase is laid out from the tallest active trace, so a proof
+//! with an inactive circuit whose fixed trace is taller than every active trace
+//! is outside the codec's domain and is rejected by both the encoder and the
+//! decoder with an explicit error (see `check_inactive_fixed_height`).
 
 use multi_stark::{
   config::ProofConfig,
@@ -46,6 +51,45 @@ fn expected_cap_roots(cap_height: usize, log_height: usize) -> usize {
   1usize << cap_height.min(log_height)
 }
 
+/// Rejects an inactive circuit whose fixed trace is taller than every active
+/// trace.
+///
+/// The fixed commitment holds every circuit's fixed trace whether or not the
+/// circuit is active, and FRI folds from the tallest matrix of all committed
+/// rounds, so such a trace would start the fold above `max_log_lde`, which is
+/// derived from the active `log_degrees` alone. The compact layout does not
+/// cover that shape: it is rejected here, identically by the encoder and the
+/// decoder, rather than surfacing as a FRI round-count mismatch. Ix's outer
+/// proofs never take this shape, since `WideOuterBackend::check_outer_shape`
+/// requires every fixed table to be active at its fixed height, both before
+/// proving and before verifying.
+fn check_inactive_fixed_height(
+  ci: usize,
+  fixed_height: usize,
+  max_active_log_degree: usize,
+) -> Result<(), String> {
+  let fixed_log = fixed_height.checked_ilog2().ok_or_else(|| {
+    format!("compact codec: circuit {ci} has an empty fixed trace")
+  })?;
+  let fixed_log = usize::try_from(fixed_log).map_err(|err| {
+    format!("compact codec: fixed log height overflow: {err}")
+  })?;
+  if fixed_log > max_active_log_degree {
+    return Err(format!(
+      "compact codec: inactive circuit {ci} has a fixed trace of height \
+       2^{fixed_log}, taller than every active trace (2^{max_active_log_degree}); \
+       the compact layout requires every inactive fixed trace to be no taller \
+       than the tallest active trace"
+    ));
+  }
+  Ok(())
+}
+
+/// Layout of a proof from trusted `System` metadata and the proof's
+/// `(active, log_degrees)`.
+///
+/// Precondition (checked): no inactive circuit has a fixed trace taller than
+/// the tallest active trace; see [`check_inactive_fixed_height`].
 fn compute_layout<SC>(
   system: &System<SC>,
   cap_height: usize,
@@ -123,6 +167,9 @@ where
     {
       if prep_idx.is_some() {
         let c = &system.circuits[ci];
+        if !is_active {
+          check_inactive_fixed_height(ci, c.preprocessed_height, max_log_deg)?;
+        }
         let pts = if is_active {
           1 + usize::from(system.opens_next_row(ci, Source::Preprocessed))
         } else {
@@ -936,4 +983,163 @@ pub fn decode_v6_zk(
     stage_1_opened_values,
     stage_2_opened_values,
   })
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::params::OuterFriParams;
+  use multi_stark::{
+    expr::Expr, lookup::Lookup, p3_adapter::zk::ZK_RANDOMIZER_WIDTH,
+    p3_field::PrimeCharacteristicRing, p3_matrix::dense::RowMajorMatrix,
+    system::CircuitInputs, types::FriBatching,
+  };
+
+  const PARAMS: OuterFriParams = OuterFriParams {
+    log_blowup: 3,
+    num_queries: 8,
+    commit_proof_of_work_bits: 0,
+    query_proof_of_work_bits: 0,
+    cap_height: 2,
+    max_log_arity: 1,
+    log_final_poly_len: 0,
+  };
+
+  /// A square check `x^2 = y` pulling the claim `[1, 0, x, y]`, and a circuit
+  /// with a fixed table of `2^fixed_log` rows.
+  fn circuits(fixed_log: usize) -> Vec<CircuitInputs<Val>> {
+    let x = Expr::main(0);
+    let y = Expr::main(1);
+    let square = CircuitInputs {
+      main_width: 3,
+      constraints: vec![x.clone() * x.clone() - y.clone()],
+      lookups: vec![Lookup::pull(
+        Expr::main(2),
+        vec![Expr::constant(Val::ONE), Expr::constant(Val::ZERO), x, y],
+      )],
+      ..Default::default()
+    };
+    let table = CircuitInputs {
+      main_width: 1,
+      preprocessed: Some(RowMajorMatrix::new(
+        (0..1usize << fixed_log).map(Val::from_usize).collect(),
+        1,
+      )),
+      constraints: vec![Expr::main(0) - Expr::preprocessed(0)],
+      ..Default::default()
+    };
+    vec![square, table]
+  }
+
+  /// Stage-1 traces: the square circuit at `2^active_log` rows and the table
+  /// circuit empty, hence inactive.
+  fn traces(active_log: usize) -> Vec<RowMajorMatrix<Val>> {
+    let mut square = Val::zero_vec(3 << active_log);
+    square[0] = Val::from_u64(5);
+    square[1] = Val::from_u64(25);
+    square[2] = Val::ONE;
+    vec![RowMajorMatrix::new(square, 3), RowMajorMatrix::new(vec![], 1)]
+  }
+
+  fn claim() -> Vec<Val> {
+    vec![Val::ONE, Val::ZERO, Val::from_u64(5), Val::from_u64(25)]
+  }
+
+  fn prove_v6(
+    active_log: usize,
+    fixed_log: usize,
+  ) -> (System<GoldilocksBlake3V6Config>, Proof<GoldilocksBlake3V6Config>) {
+    let config = GoldilocksBlake3V6Config::with_device(
+      PARAMS.commitment(),
+      PARAMS.fri(),
+      FriBatching::Tensor,
+      None,
+    );
+    let (system, key) = System::new(config, circuits(fixed_log));
+    let stage_1 = system.prove_stage_1_streaming(traces(active_log));
+    let proof = system.prove_committed(&key, &[claim().as_slice()], stage_1);
+    (system, proof)
+  }
+
+  /// A hiding proof with the active circuit at the minimum height and the
+  /// inactive fixed table `fixed_extra` log rows taller than it.
+  fn prove_v6_zk(
+    fixed_extra: usize,
+  ) -> (System<GoldilocksBlake3V6ZkConfig>, Proof<GoldilocksBlake3V6ZkConfig>)
+  {
+    let config = GoldilocksBlake3V6ZkConfig::with_options(
+      PARAMS.commitment(),
+      PARAMS.fri(),
+      FriBatching::Tensor,
+      ZK_RANDOMIZER_WIDTH,
+      None,
+    );
+    let active_log = config.min_log_degree();
+    let (system, key) = System::new(config, circuits(active_log + fixed_extra));
+    let stage_1 = system.prove_stage_1_streaming(traces(active_log));
+    let proof = system.prove_committed(&key, &[claim().as_slice()], stage_1);
+    (system, proof)
+  }
+
+  fn assert_tall_inactive_fixed_error(err: &str) {
+    assert!(
+      err.contains("inactive circuit 1 has a fixed trace"),
+      "unexpected error: {err}"
+    );
+  }
+
+  /// An honest proof whose inactive fixed table is taller than every active
+  /// trace verifies, and the compact codec refuses it with the explicit
+  /// precondition error.
+  #[test]
+  fn tall_inactive_fixed_trace_is_rejected_explicitly() {
+    let (system, proof) = prove_v6(3, 6);
+    assert_eq!(proof.active, [true, false]);
+    system.verify(&claim(), &proof).expect("v6 proof verifies");
+    assert_tall_inactive_fixed_error(&encode_v6(&system, &proof).unwrap_err());
+
+    let (system, proof) = prove_v6_zk(2);
+    assert_eq!(proof.active, [true, false]);
+    system.verify(&claim(), &proof).expect("v6-zk proof verifies");
+    assert_tall_inactive_fixed_error(
+      &encode_v6_zk(&system, &proof).unwrap_err(),
+    );
+  }
+
+  /// An inactive fixed table no taller than the tallest active trace stays
+  /// inside the layout: the encoding decodes to a verifying proof and
+  /// re-encodes to the same bytes.
+  #[test]
+  fn inactive_fixed_trace_round_trips() {
+    for fixed_log in [2, 3] {
+      let (system, proof) = prove_v6(3, fixed_log);
+      assert_eq!(proof.active, [true, false]);
+      let bytes = encode_v6(&system, &proof).unwrap();
+      let decoded = decode_v6(&system, &bytes).unwrap();
+      system.verify(&claim(), &decoded).expect("decoded v6 proof verifies");
+      assert_eq!(encode_v6(&system, &decoded).unwrap(), bytes);
+    }
+
+    let (system, proof) = prove_v6_zk(0);
+    assert_eq!(proof.active, [true, false]);
+    let bytes = encode_v6_zk(&system, &proof).unwrap();
+    let decoded = decode_v6_zk(&system, &bytes).unwrap();
+    system.verify(&claim(), &decoded).expect("decoded v6-zk proof verifies");
+    assert_eq!(encode_v6_zk(&system, &decoded).unwrap(), bytes);
+  }
+
+  /// Lowering the active circuit's declared log degree below the inactive
+  /// fixed table's height is refused by the decoder's precondition check.
+  #[test]
+  fn decoder_rejects_tampered_log_degree_below_inactive_fixed_trace() {
+    let (system, proof) = prove_v6(3, 3);
+    let mut bytes = encode_v6(&system, &proof).unwrap();
+    // Version byte, one bitmap byte for two circuits, then `log_degrees`.
+    assert_eq!(bytes[2], 3);
+    bytes[2] = 2;
+    let Err(err) = decode_v6(&system, &bytes) else {
+      panic!("tampered log degree decoded");
+    };
+    assert_tall_inactive_fixed_error(&err);
+  }
 }
