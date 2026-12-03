@@ -1931,15 +1931,15 @@ theorem primEqnEnv_lift_thmBlind {env env' : Env .anon}
     (h : PrimEqnEnv env.eraseThmVals) (hx : EnvExtThmBlind env env') :
     PrimEqnEnv env' where
   intOfNatStored :=
-    let ⟨ci, hci⟩ := h.intOfNatStored
+    let ⟨_, hci⟩ := h.intOfNatStored
     let ⟨ci', hci', _, _⟩ := hx.find_erase_any hci
     ⟨ci', hci'⟩
   intNegSuccStored :=
-    let ⟨ci, hci⟩ := h.intNegSuccStored
+    let ⟨_, hci⟩ := h.intNegSuccStored
     let ⟨ci', hci', _, _⟩ := hx.find_erase_any hci
     ⟨ci', hci'⟩
   intOpStored := fun r hr =>
-    let ⟨ci, hci⟩ := h.intOpStored r hr
+    let ⟨_, hci⟩ := h.intOpStored r hr
     let ⟨ci', hci', _, _⟩ := hx.find_erase_any hci
     ⟨ci', hci'⟩
   intNeg := fun d x => Rules.redND_to_red hx (h.intNeg d x)
@@ -1953,31 +1953,31 @@ theorem primEqnEnv_lift_thmBlind {env env' : Env .anon}
   intBmod := fun d x m => Rules.redND_to_red hx (h.intBmod d x m)
   intBdiv := fun d x m => Rules.redND_to_red hx (h.intBdiv d x m)
   strOpStored := fun r hr =>
-    let ⟨ci, hci⟩ := h.strOpStored r hr
+    let ⟨_, hci⟩ := h.strOpStored r hr
     let ⟨ci', hci', _, _⟩ := hx.find_erase_any hci
     ⟨ci', hci'⟩
   charOfNatStored :=
-    let ⟨ci, hci⟩ := h.charOfNatStored
+    let ⟨_, hci⟩ := h.charOfNatStored
     let ⟨ci', hci', _, _⟩ := hx.find_erase_any hci
     ⟨ci', hci'⟩
   byteArrayEmptyStored :=
-    let ⟨ci, hci⟩ := h.byteArrayEmptyStored
+    let ⟨_, hci⟩ := h.byteArrayEmptyStored
     let ⟨ci', hci', _, _⟩ := hx.find_erase_any hci
     ⟨ci', hci'⟩
   stringStored :=
-    let ⟨ci, hci⟩ := h.stringStored
+    let ⟨_, hci⟩ := h.stringStored
     let ⟨ci', hci', _, _⟩ := hx.find_erase_any hci
     ⟨ci', hci'⟩
   eqStored :=
-    let ⟨ci, hci⟩ := h.eqStored
+    let ⟨_, hci⟩ := h.eqStored
     let ⟨ci', hci', _, _⟩ := hx.find_erase_any hci
     ⟨ci', hci'⟩
   eqReflStored :=
-    let ⟨ci, hci⟩ := h.eqReflStored
+    let ⟨_, hci⟩ := h.eqReflStored
     let ⟨ci', hci', _, _⟩ := hx.find_erase_any hci
     ⟨ci', hci'⟩
   decidableIsTrueStored :=
-    let ⟨ci, hci⟩ := h.decidableIsTrueStored
+    let ⟨_, hci⟩ := h.decidableIsTrueStored
     let ⟨ci', hci', _, _⟩ := hx.find_erase_any hci
     ⟨ci', hci'⟩
   charUtf8Size := fun d c => Rules.redND_to_red hx (h.charUtf8Size d c)
@@ -1987,11 +1987,11 @@ theorem primEqnEnv_lift_thmBlind {env env' : Env .anon}
   strDecEqRefl := fun d s => Rules.redND_to_red hx (h.strDecEqRefl d s)
   strAppend := fun d s₁ s₂ => Rules.redND_to_red hx (h.strAppend d s₁ s₂)
   bitVecOpStored := fun r hr =>
-    let ⟨ci, hci⟩ := h.bitVecOpStored r hr
+    let ⟨_, hci⟩ := h.bitVecOpStored r hr
     let ⟨ci', hci', _, _⟩ := hx.find_erase_any hci
     ⟨ci', hci'⟩
   bitVecOfNatStored :=
-    let ⟨ci, hci⟩ := h.bitVecOfNatStored
+    let ⟨_, hci⟩ := h.bitVecOfNatStored
     let ⟨ci', hci', _, _⟩ := hx.find_erase_any hci
     ⟨ci', hci'⟩
   bitVecToNat := fun d w n hw => Rules.redND_to_red hx (h.bitVecToNat d w n hw)
@@ -3521,65 +3521,30 @@ private theorem stdAxiomOk_eraseThmVals (env : Env .anon) (cvA : ConstantVal .an
   unfold stdAxiomOk
   by_cases hp : cvA.name = propextName
   · rw [ite_eq_left hp, ite_eq_left hp]
-    have hEq : decide (env.eraseThmVals.find? eqName = some eqA) =
-        decide (env.find? eqName = some eqA) := by
-      rw [Env.find?_eraseThmVals]
-      cases env.find? eqName with
-      | none => rfl
-      | some ci => cases ci <;> rfl
-    have hIff :
-        (match env.eraseThmVals.find? iffName with
-         | some (.indInfo cvI _) => ConstantVal.matchesPin cvI iffA.toConstantVal
-         | _ => false) =
-        (match env.find? iffName with
-         | some (.indInfo cvI _) => ConstantVal.matchesPin cvI iffA.toConstantVal
-         | _ => false) := by
-      rw [Env.find?_eraseThmVals]; cases env.find? iffName with | none => rfl | some ci => cases ci <;> rfl
-    have hIffI :
-        (match env.eraseThmVals.find? iffIntroName with
-         | some (.ctorInfo cvIi 2 2) => ConstantVal.matchesPin cvIi iffIntroA.toConstantVal
-         | _ => false) =
-        (match env.find? iffIntroName with
-         | some (.ctorInfo cvIi 2 2) => ConstantVal.matchesPin cvIi iffIntroA.toConstantVal
-         | _ => false) := by
-      rw [Env.find?_eraseThmVals]; cases env.find? iffIntroName with | none => rfl | some ci => cases ci <;> rfl
-    have hIffR :
-        (match env.eraseThmVals.find? iffRecName with
-         | some (.recInfo cvIr 4 4 _) => ConstantVal.matchesPin cvIr iffRecA.toConstantVal
-         | _ => false) =
-        (match env.find? iffRecName with
-         | some (.recInfo cvIr 4 4 _) => ConstantVal.matchesPin cvIr iffRecA.toConstantVal
-         | _ => false) := by
-      rw [Env.find?_eraseThmVals]; cases env.find? iffRecName with | none => rfl | some ci => cases ci <;> rfl
-    rw [hEq, hIff, hIffI, hIffR]
+    congr 1
+    congr 1
+    · congr 1
+      · congr 1
+        · rw [Env.find?_eraseThmVals]
+          cases env.find? eqName with | none => rfl | some ci => cases ci <;> rfl
+        · rw [Env.find?_eraseThmVals]
+          cases env.find? iffName with | none => rfl | some ci => cases ci <;> rfl
+      · rw [Env.find?_eraseThmVals]
+        cases env.find? iffIntroName with | none => rfl | some ci => cases ci <;> rfl
+    · rw [Env.find?_eraseThmVals]
+      cases env.find? iffRecName with | none => rfl | some ci => cases ci <;> rfl
   · rw [ite_eq_right hp, ite_eq_right hp]
     by_cases hc : cvA.name = choiceName
     · rw [ite_eq_left hc, ite_eq_left hc]
-      have hN :
-          (match env.eraseThmVals.find? nonemptyName with
-           | some (.indInfo cvN _) => ConstantVal.matchesPin cvN nonemptyA.toConstantVal
-           | _ => false) =
-          (match env.find? nonemptyName with
-           | some (.indInfo cvN _) => ConstantVal.matchesPin cvN nonemptyA.toConstantVal
-           | _ => false) := by
-        rw [Env.find?_eraseThmVals]; cases env.find? nonemptyName with | none => rfl | some ci => cases ci <;> rfl
-      have hNi :
-          (match env.eraseThmVals.find? nonemptyIntroName with
-           | some (.ctorInfo cvNi 1 1) => ConstantVal.matchesPin cvNi nonemptyIntroA.toConstantVal
-           | _ => false) =
-          (match env.find? nonemptyIntroName with
-           | some (.ctorInfo cvNi 1 1) => ConstantVal.matchesPin cvNi nonemptyIntroA.toConstantVal
-           | _ => false) := by
-        rw [Env.find?_eraseThmVals]; cases env.find? nonemptyIntroName with | none => rfl | some ci => cases ci <;> rfl
-      have hNr :
-          (match env.eraseThmVals.find? nonemptyRecName with
-           | some (.recInfo cvNr 3 3 _) => ConstantVal.matchesPin cvNr nonemptyRecA.toConstantVal
-           | _ => false) =
-          (match env.find? nonemptyRecName with
-           | some (.recInfo cvNr 3 3 _) => ConstantVal.matchesPin cvNr nonemptyRecA.toConstantVal
-           | _ => false) := by
-        rw [Env.find?_eraseThmVals]; cases env.find? nonemptyRecName with | none => rfl | some ci => cases ci <;> rfl
-      rw [hN, hNi, hNr]
+      congr 1
+      congr 1
+      · congr 1
+        · rw [Env.find?_eraseThmVals]
+          cases env.find? nonemptyName with | none => rfl | some ci => cases ci <;> rfl
+        · rw [Env.find?_eraseThmVals]
+          cases env.find? nonemptyIntroName with | none => rfl | some ci => cases ci <;> rfl
+      · rw [Env.find?_eraseThmVals]
+        cases env.find? nonemptyRecName with | none => rfl | some ci => cases ci <;> rfl
     · rw [ite_eq_right hc, ite_eq_right hc]
 
 private theorem boolPinned_eraseThmVals {env : Env .anon} (h : BoolPinned env) :
@@ -3698,7 +3663,11 @@ theorem checkOneRoleEqPureStrict_soundND {env : Env .anon} {ctx : FinalEnv .anon
     EqnValid env.eraseThmVals r eq := by
   have heqAE : env.eraseThmVals.find? eqName = some eqA :=
     Env.find?_eraseThmVals_nonThm_mpr heqA rfl
-  have hatom : eqnAtomsOk eq = true := all_role_eqns_atomsOk r lv ty eqs hspec eq hmem
+  have hmemR : eq ∈ eqnsOfRole r := by
+    simp only [eqnsOfRole, hspec]
+    exact hmem
+  have hatom : eqnAtomsOk eq = true :=
+    List.all_eq_true.mp (all_role_eqns_atomsOk r) eq hmemR
   have hlvR : roleSpecLevels r = some lv := by
     simp [roleSpecLevels, specDecl, hspec]
   unfold checkOneRoleEqPureStrict at hchk
@@ -4165,17 +4134,17 @@ private theorem checkNatOpCodFinalFO_eq (ctx : FinalEnv .anon) (c : KKey) (e : K
     by_cases h1 : c = natBeqName <;> by_cases h2 : c = natBleName <;> simp [h1, h2]
   rw [hcond]
   by_cases hcb : (c = natBeqName || c = natBleName) = true
-  · rw [hcb, ite_eq_left hcb]
-    dsimp only
-    rw [isConstNilFO_eq]
+  · rw [hcb]
+    simp only [↓reduceIte, isConstNilFO_eq]
     cases finalFind? ctx.trie boolName with
     | none => rfl
     | some ci =>
-      cases ci.toConstantVal.levelParams with
-      | nil => simp only [List.isEmpty_nil, Bool.true_and, isSortOneFO_eq]
-      | cons _ _ => simp only [List.isEmpty_cons, Bool.false_and]
+      cases hlp : ci.toConstantVal.levelParams with
+      | nil => simp only [hlp, List.isEmpty_nil, Bool.true_and, isSortOneFO_eq]
+      | cons _ _ => simp only [hlp, List.isEmpty_cons, Bool.false_and]
   · have hcbF : (c = natBeqName || c = natBleName) = false := Bool.eq_false_iff.mpr hcb
-    rw [hcbF, ite_eq_right hcb]
+    rw [hcbF]
+    simp only [Bool.false_eq_true, ↓reduceIte]
     exact isConstNilFO_eq natName e
 
 private theorem checkNatOpTyPinnedFinalFO_eq (ctx : FinalEnv .anon) (c : KKey) (ty : KExpr) :
@@ -4206,9 +4175,9 @@ private theorem checkNatOpStoredOkFinalFO_eq (ctx : FinalEnv .anon) (n : KKey) :
   | some ci =>
     cases ci with
     | defnInfo cv _ _ =>
-      cases cv.levelParams with
-      | nil => simp only [List.isEmpty_nil, Bool.true_and, checkNatOpTyPinnedFinalFO_eq]
-      | cons _ _ => simp only [List.isEmpty_cons, Bool.false_and]
+      cases hlp : cv.levelParams with
+      | nil => simp only [hlp, List.isEmpty_nil, Bool.true_and, checkNatOpTyPinnedFinalFO_eq]
+      | cons _ _ => simp only [hlp, List.isEmpty_cons, Bool.false_and]
     | axiomInfo _ | thmInfo _ _ | indInfo _ _ | ctorInfo _ _ _ | recInfo _ _ _ _ | projInfo _ => rfl
 
 private theorem checkAllNatOpsStoredOkFO_sound {ctx : FinalEnv .anon}
