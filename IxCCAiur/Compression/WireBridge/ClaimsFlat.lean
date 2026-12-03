@@ -39,7 +39,8 @@ def claimsPts (lb : Nat) : Nat → List (CommitmentOpening GoldilocksExt3 Digest
 /-! ## The shape, the points and the values -/
 
 theorem pointRefs_batch (lb b : Nat) : ∀ (mi : Nat) (ms : List (MatrixOpening GoldilocksExt3)),
-    ((ms.map fun m => (⟨m.logDegree, claimedWidth m, m.points.size⟩ : MatrixShape)).zipIdx mi).flatMap
+    ((ms.map fun m =>
+        (⟨m.logDegree, claimedWidth m, m.points.size⟩ : MatrixShape)).zipIdx mi).flatMap
       (fun (m, matrix) => List.replicate m.numPoints
         (⟨b, matrix, m.logDegree + lb, m.width⟩ : PointRef)) =
       (batchPts lb b mi ms).map (·.1)
@@ -52,7 +53,8 @@ theorem pointRefs_batch (lb b : Nat) : ∀ (mi : Nat) (ms : List (MatrixOpening 
     intro i h1 h2
     simp
 
-theorem pointRefs_claims (lb : Nat) : ∀ (b : Nat) (cs : List (CommitmentOpening GoldilocksExt3 Digest)),
+theorem pointRefs_claims (lb : Nat) :
+    ∀ (b : Nat) (cs : List (CommitmentOpening GoldilocksExt3 Digest)),
     ((cs.map fun c => c.matrices.toList.map fun m =>
         (⟨m.logDegree, claimedWidth m, m.points.size⟩ : MatrixShape)).zipIdx b).flatMap
       (fun (mats, batch) => mats.zipIdx.flatMap fun (m, matrix) =>
@@ -71,7 +73,8 @@ theorem pointRefs_claimShape (lb : Nat) (claims : PcsClaims) :
   unfold pointRefs claimShape
   exact pointRefs_claims lb 0 claims.toList
 
-theorem claimPoints_claims (lb : Nat) : ∀ (b : Nat) (cs : List (CommitmentOpening GoldilocksExt3 Digest)),
+theorem claimPoints_claims (lb : Nat) :
+    ∀ (b : Nat) (cs : List (CommitmentOpening GoldilocksExt3 Digest)),
     (cs.flatMap fun c => c.matrices.toList.flatMap fun m => m.points.toList.map (·.point)) =
       (claimsPts lb b cs).map (·.2.1)
   | _, [] => rfl
@@ -79,7 +82,8 @@ theorem claimPoints_claims (lb : Nat) : ∀ (b : Nat) (cs : List (CommitmentOpen
     rw [List.flatMap_cons, claimPoints_claims lb (b + 1) cs, claimsPts, List.map_append]
     congr 1
     have : ∀ (mi : Nat) (ms : List (MatrixOpening GoldilocksExt3)),
-        (ms.flatMap fun m => m.points.toList.map (·.point)) = (batchPts lb b mi ms).map (·.2.1) := by
+        (ms.flatMap fun m => m.points.toList.map (·.point)) =
+          (batchPts lb b mi ms).map (·.2.1) := by
       intro mi ms
       induction ms generalizing mi with
       | nil => rfl
@@ -95,8 +99,10 @@ theorem claimPoints_toList (lb : Nat) (claims : PcsClaims) :
   rw [List.toList_toArray]
   exact claimPoints_claims lb 0 claims.toList
 
-theorem claimValues_claims (lb : Nat) : ∀ (b : Nat) (cs : List (CommitmentOpening GoldilocksExt3 Digest)),
-    (cs.flatMap fun c => c.matrices.toList.flatMap fun m => m.points.toList.flatMap (·.values.toList)) =
+theorem claimValues_claims (lb : Nat) :
+    ∀ (b : Nat) (cs : List (CommitmentOpening GoldilocksExt3 Digest)),
+    (cs.flatMap fun c => c.matrices.toList.flatMap fun m =>
+        m.points.toList.flatMap (·.values.toList)) =
       (claimsPts lb b cs).flatMap (·.2.2.toList)
   | _, [] => rfl
   | b, c :: cs => by
@@ -173,7 +179,8 @@ theorem claimedRow_of_drop {values : Array GoldilocksExt3} {arr : Array Goldiloc
     rw [e1, h, List.getElem?_append_left (by simpa using h2), Array.getElem?_toList,
       Array.getElem?_eq_getElem h2, Option.getD_some]
 
-theorem openingRefs_go_pts : ∀ (es : List PtEntry) (k v : Nat) (points values : Array GoldilocksExt3)
+theorem openingRefs_go_pts :
+    ∀ (es : List PtEntry) (k v : Nat) (points values : Array GoldilocksExt3)
     (rp rv : List GoldilocksExt3),
     points.toList.drop k = es.map (·.2.1) ++ rp →
     values.toList.drop v = es.flatMap (·.2.2.toList) ++ rv →

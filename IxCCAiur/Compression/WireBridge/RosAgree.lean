@@ -211,7 +211,8 @@ theorem toModel_queryRos (params : FriParams) (claims : PcsClaims)
           (logMaxHeight params.logBlowup (claimShape claims)) j).map fun o =>
           (GoldilocksExt3.toModel ((claimPoints claims).getD o.pointIdx 0),
             GoldilocksExt3.toModel (tensorColAcc sched.colWeights
-              (claimedRow (claimValues claims) o) (openedRow (queryRows proof t) o.batch o.matrix))))
+              (claimedRow (claimValues claims) o)
+              (openedRow (queryRows proof t) o.batch o.matrix))))
     := by
   have hj' : j < numRounds params (claimShape claims) + 1 := by omega
   have hlev : pcsLevels params claims j = levelOpenings params.logBlowup (claimShape claims)
@@ -254,7 +255,8 @@ def ItemsAgree (cw : List Fp3Model) (lb : Nat) (shape : ClaimShape)
 /-- **One level of CertiFRI's claims is the mirror's openings at its height.** -/
 theorem levelOpenings_of_itemsAgree {cw : List Fp3Model} {lb : Nat} {shape : ClaimShape}
     {points values : Array GoldilocksExt3} {rows : Array (Array (Array Goldilocks))}
-    {zeta z0 : ExtGl} {items : List OpenItem} (hag : ItemsAgree cw lb shape points values rows zeta z0 items)
+    {zeta z0 : ExtGl} {items : List OpenItem}
+    (hag : ItemsAgree cw lb shape points values rows zeta z0 items)
     {n j : Nat} (hle : ∀ i ∈ items, i.1 ≤ n) (hj : j ≤ n) :
     (levelOpenings lb shape n j).map (fun o =>
         (GoldilocksExt3.toModel (points.getD o.pointIdx 0),
@@ -353,7 +355,8 @@ theorem rosAgree_core {params : FriParams} {claims : PcsClaims} {proof : PcsProo
     (hrange : ∀ h ∈ bucketHeights bs, params.logBlowup ≤ h ∧
       h ≤ logMaxHeight params.logBlowup (claimShape claims))
     (htop : logMaxHeight params.logBlowup (claimShape claims) ∈ bucketHeights bs)
-    (hfin : LRel (FinRel zeta z0 params.logBlowup (logMaxHeight params.logBlowup (claimShape claims))
+    (hfin : LRel (FinRel zeta z0 params.logBlowup
+      (logMaxHeight params.logBlowup (claimShape claims))
       idx) (bucketsToList bs) (b0 :: rollBucketListToList roRest))
     (hag : ItemsAgree cw params.logBlowup (claimShape claims) (claimPoints claims)
       (claimValues claims) (queryRows proof t) zeta z0 items) :
@@ -378,7 +381,8 @@ theorem rosAgree_core {params : FriParams} {claims : PcsClaims} {proof : PcsProo
     omega
   have hitemsle : ∀ i ∈ items, i.1 ≤ n := fun i hi => (hrange _ (hB.mem i hi)).2
   have hkey : ∀ h, lb ≤ h → h ≤ n → GoldilocksExt3.toModel (ros.getD (n - h) 0) =
-      wsum Wl (queryPt n idx h) ((itemsAt h items).map fun c => (slotPt zeta z0 lb h c.1, c.2)) := by
+      wsum Wl (queryPt n idx h)
+        ((itemsAt h items).map fun c => (slotPt zeta z0 lb h c.1, c.2)) := by
     intro h h1 h2
     rw [hros, toModel_queryRos params claims sched proof t idx (n - h) (by rw [hR]; omega)]
     have hlev := levelOpenings_of_itemsAgree hag hitemsle (j := n - h) (Nat.sub_le _ _)

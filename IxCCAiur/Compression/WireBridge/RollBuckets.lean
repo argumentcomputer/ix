@@ -87,10 +87,13 @@ theorem finalizeBuckets_spec (zeta z0 : ExtGl) (lb n idx : Nat) (hn : n ≤ 32) 
       LRel (FinRel zeta z0 lb n idx) (bucketsToList bs)
         (rollBucketListToList (finalizeBuckets bs (buildHeightInfos hs lb zeta)
           (bitsOfNat prevH (idx >>> (n - prevH))) prevH lb zeta 1 z0).rollBuckets)
-  | .nil, .nil, _, _, _, _, _, _ => by simp [finalizeBuckets, buildHeightInfos, rollBucketListToList, bucketsToList,
+  | .nil, .nil, _, _, _, _, _, _ => by
+    simp [finalizeBuckets, buildHeightInfos, rollBucketListToList, bucketsToList,
       LRel]
-  | .nil, .cons _ _, _, hh, _, _, _, _ => by simp [bucketHeights, bucketsToList, natListToList] at hh
-  | .cons _ _, .nil, _, hh, _, _, _, _ => by simp [bucketHeights, bucketsToList, natListToList] at hh
+  | .nil, .cons _ _, _, hh, _, _, _, _ => by
+    simp [bucketHeights, bucketsToList, natListToList] at hh
+  | .cons _ _, .nil, _, hh, _, _, _, _ => by
+    simp [bucketHeights, bucketsToList, natListToList] at hh
   | .cons h rest, .cons b brest, prevH, hh, hsort, hle, hpn, hok => by
     simp only [bucketHeights, bucketsToList, natListToList, List.map_cons, List.cons.injEq] at hh
     obtain ⟨hbh, hrest⟩ := hh

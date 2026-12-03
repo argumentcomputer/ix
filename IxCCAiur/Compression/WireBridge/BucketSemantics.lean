@@ -57,7 +57,8 @@ def bucketHeights (bs : BucketList) : List Nat := (bucketsToList bs).map Bucket.
 /-- The openings of one matrix of log-height `h` with opened row `px`, one per point. -/
 def matItems (cw : List Fp3Model) (h : Nat) (px : U64List) (pts : List ExtGlList) :
     List OpenItem :=
-  (pts.zipIdx).map fun (pz, s) => (h, s, colAccModel cw ((extGlListToList pz).map toF3) (laneModel px))
+  (pts.zipIdx).map fun (pz, s) =>
+    (h, s, colAccModel cw ((extGlListToList pz).map toF3) (laneModel px))
 
 /-- The openings of one round, matrix by matrix. -/
 def roundItems (cw : List Fp3Model) (lb : Nat) : NatList → U64ListList → OpenedRound →
@@ -71,7 +72,8 @@ def prepItems (cw : List Fp3Model) (lb : Nat) : NatList → OptIdxList → U64Li
     List OpenItem
   | .cons _ ldRest, .cons .noIdx piRest, rows, round => prepItems cw lb ldRest piRest rows round
   | .cons ld ldRest, .cons (.someIdx _) piRest, .cons px brRest, .cons mat prRest =>
-    matItems cw (ld + lb) px (extGlListListToList mat) ++ prepItems cw lb ldRest piRest brRest prRest
+    matItems cw (ld + lb) px (extGlListListToList mat) ++
+      prepItems cw lb ldRest piRest brRest prRest
   | _, _, _, _ => []
 
 /-- The openings of the fixed round, none without one. -/
@@ -82,7 +84,8 @@ def prepOptItems (cw : List Fp3Model) (lb : Nat) (lds : NatList) (pis : OptIdxLi
 
 /-- The openings of one query, in the mirror's order: the main trace, the lookup trace, the
 quotient and the fixed traces. -/
-def queryItems (cw : List Fp3Model) (lb : Nat) (lds : NatList) (rowsS1 rowsS2 rowsQ rowsP : U64ListList)
+def queryItems (cw : List Fp3Model) (lb : Nat) (lds : NatList)
+    (rowsS1 rowsS2 rowsQ rowsP : U64ListList)
     (stage1 stage2 qOpened : OpenedRound) (prepOpt : PreprocessedOpt) (pis : OptIdxList) :
     List OpenItem :=
   roundItems cw lb lds rowsS1 stage1 ++ roundItems cw lb lds rowsS2 stage2 ++

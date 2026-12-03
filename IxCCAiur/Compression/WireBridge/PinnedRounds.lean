@@ -207,7 +207,8 @@ theorem rowsAgree_of_words (rows : Array (Array (Array Goldilocks))) (b : Nat)
       rw [hd] at hw
       obtain ⟨hpx, hrest⟩ := hw
       obtain ⟨hget, hdrop⟩ := drop_eq_cons #[] hd
-      refine ⟨?_, rowsAgree_of_words rows b R hR k (mi + 1) lds pxs round hs (by rw [hdrop]; exact hrest)⟩
+      refine ⟨?_, rowsAgree_of_words rows b R hR k (mi + 1) lds pxs round hs
+        (by rw [hdrop]; exact hrest)⟩
       have : openedRow rows b mi = r := by
         unfold openedRow
         rw [hR, Array.getD_eq_getD_getElem?, ← Array.getElem?_toList, ← List.getD_eq_getElem?_getD]
@@ -224,7 +225,8 @@ theorem words2_rowsAt : ∀ (L : U64List3) (A : Array (Array (Array Goldilocks))
     Words3Rel L A → ∀ t, LRel WordsRel (u64ListListToList (rowsAt L t)) (A.getD t #[]).toList := by
   intro L A h t
   unfold Words3Rel at h
-  have key : ∀ (L : U64List3) (l : List (Array (Array Goldilocks))), LRel Words2Rel (u64List3ToList L) l →
+  have key : ∀ (L : U64List3) (l : List (Array (Array Goldilocks))),
+      LRel Words2Rel (u64List3ToList L) l →
       ∀ t, LRel WordsRel (u64ListListToList (rowsAt L t)) (l.getD t #[]).toList := by
     intro L
     induction L with
@@ -248,7 +250,8 @@ theorem words2_rowsAt : ∀ (L : U64List3) (A : Array (Array (Array Goldilocks))
 /-! ## The claims -/
 
 theorem lrel_points (zeta z0 : ExtGl) (lb ld : Nat) :
-    ∀ (s : Nat) (L : List ExtGlList) (pts : List GoldilocksExt3) (rows : List (Array GoldilocksExt3)),
+    ∀ (s : Nat) (L : List ExtGlList) (pts : List GoldilocksExt3)
+      (rows : List (Array GoldilocksExt3)),
       LRel ExtListRel L rows → L.length ≤ pts.length →
       (∀ i, i < pts.length → GoldilocksExt3.toModel pts[i]! =
         slotPt zeta z0 lb (ld + lb) (s + i)) →
@@ -273,32 +276,34 @@ theorem lrel_points (zeta z0 : ExtGl) (lb ld : Nat) :
 /-- **The claims of one batch.** CertiFRI's matrices built by `matrixOpening` from a list of
 (log-degree, rows), with the points `ptsF ld` of the slots, against a mirror round of the
 accepted shape whose matrices are related to the rows. -/
-theorem claimRoundAgree_of_list (zeta z0 : ExtGl) (lb k : Nat) (ptsF : Nat → List GoldilocksExt3)
-    (hpts : ∀ ld, k ≤ (ptsF ld).length ∧ ∀ i, i < (ptsF ld).length →
-      GoldilocksExt3.toModel (ptsF ld)[i]! = slotPt zeta z0 lb (ld + lb) i) :
+theorem claimRoundAgree_of_list (zeta z0 : ExtGl) (lb k : Nat) (ptsF : Nat → List GoldilocksExt3) :
     ∀ (fl : List (Nat × Array (Array GoldilocksExt3))) (lds : NatList) (pxs : U64ListList)
       (round : OpenedRound),
+      (∀ q ∈ fl, k ≤ (ptsF q.1).length ∧ ∀ i, i < (ptsF q.1).length →
+        GoldilocksExt3.toModel (ptsF q.1)[i]! = slotPt zeta z0 lb (q.1 + lb) i) →
       natListToList lds = fl.map (·.1) →
       LRel ExtListListRel (openedRoundToList round) (fl.map (·.2)) →
       RoundShape k lds pxs round →
       ClaimRoundAgree zeta z0 lb lds round
         (fl.map fun q => matrixOpening q.1 (ptsF q.1) q.2)
-  | [], .nil, .nil, .nil, _, _, _ => trivial
-  | (ld', R) :: fl, .cons ld lds, .cons _ pxs, .cons mat round, hld, hrows, ⟨hk, hs⟩ => by
+  | [], .nil, .nil, .nil, _, _, _, _ => trivial
+  | (ld', R) :: fl, .cons ld lds, .cons _ pxs, .cons mat round, hpts, hld, hrows, ⟨hk, hs⟩ => by
     simp only [natListToList, List.map_cons, List.cons.injEq] at hld
     obtain ⟨rfl, hld⟩ := hld
     simp only [List.map_cons, openedRoundToList] at hrows
     obtain ⟨hmat, hrest⟩ := hrows
-    refine ⟨rfl, ?_, claimRoundAgree_of_list zeta z0 lb k ptsF hpts fl lds pxs round hld hrest hs⟩
+    have hp := hpts (ld, R) List.mem_cons_self
+    refine ⟨rfl, ?_, claimRoundAgree_of_list zeta z0 lb k ptsF fl lds pxs round
+      (fun q hq => hpts q (List.mem_cons_of_mem _ hq)) hld hrest hs⟩
     unfold matrixOpening
-    have := lrel_points zeta z0 lb ld 0 (extGlListListToList mat) (ptsF ld) R.toList hmat
-      (by rw [hk]; exact (hpts ld).1) (fun i hi => by rw [Nat.zero_add]; exact (hpts ld).2 i hi)
-    exact this
-  | [], .cons _ _, _, _, hld, _, _ => by simp [natListToList] at hld
-  | _ :: _, .nil, _, _, hld, _, _ => by simp [natListToList] at hld
-  | [], .nil, _, .cons _ _, _, hrows, _ => by simp [openedRoundToList] at hrows; exact absurd hrows id
-  | [], .nil, .cons _ _, .nil, _, _, h => absurd h id
-  | _ :: _, .cons _ _, .nil, _, _, _, h => absurd h id
-  | _ :: _, .cons _ _, .cons _ _, .nil, _, _, h => absurd h id
+    exact lrel_points zeta z0 lb ld 0 (extGlListListToList mat) (ptsF ld) R.toList hmat
+      (by rw [hk]; exact hp.1) (fun i hi => by rw [Nat.zero_add]; exact hp.2 i hi)
+  | [], .cons _ _, _, _, _, hld, _, _ => by simp [natListToList] at hld
+  | _ :: _, .nil, _, _, _, hld, _, _ => by simp [natListToList] at hld
+  | [], .nil, _, .cons _ _, _, _, hrows, _ => by
+    simp [openedRoundToList] at hrows; exact absurd hrows id
+  | [], .nil, .cons _ _, .nil, _, _, _, h => absurd h id
+  | _ :: _, .cons _ _, .nil, _, _, _, _, h => absurd h id
+  | _ :: _, .cons _ _, .cons _ _, .nil, _, _, _, h => absurd h id
 
 end WireBridge
