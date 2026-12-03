@@ -538,7 +538,9 @@ theorem inputLayoutOk_of_shard {m : SysKey} {k : Key} {sys : System Goldilocks D
     (hok : (verifyShardWithFloor 1 m header shard p input lch fch z0m pinsM).ok = 1)
     {P : Wire.ShardProof} (hP : ShardRel p P) (hprep : PrepOk p.preprocessedOpened)
     {ζ z0 : GoldilocksExt3} {pins : Array (Array GoldilocksExt3)} (hpr : ExtListListRel pinsM pins)
-    (hshape : Stark.shapeOk sys P = true) (hpins : Stark.shardPinsOk sys P.active pins = true)
+    {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+    (hshape : Stark.shapeOkWith qlog sys P = true)
+    (hpins : Stark.shardPinsOk sys P.active pins = true)
     (hfa : FixedActive sys P.active) (hmshape : shardMirrorShapeOk m p = true)
     (hlay : proofLayoutOk (claimShape (openingClaimsPinned sys P ζ z0 pins)) P.openingProof = true)
     {s : CertiFri.P3.ChallengerState}
@@ -550,11 +552,11 @@ theorem inputLayoutOk_of_shard {m : SysKey} {k : Key} {sys : System Goldilocks D
   have hpo := hsa.pinned_openings_ok
   rw [hp1] at hpo
   obtain ⟨-, hnone, hsome⟩ := pinnedOpenings_parts hpo
-  have hFix := fixedClaimsRel_of_pinned hrel hchk hs hrank hP hshape hfa hsc hsp
+  have hFix := fixedClaimsRel_of_pinnedWith hrel hchk hs hrank hP hshape hfa hsc hsp
     hsa.prep_presence_match hpr hpins hpo ζ z0
-  have hcl := claimsShapeOk_of_layout hshape hfixed hpins hfa hlay
+  have hcl := claimsShapeOk_of_layoutWith hshape hfixed hpins hfa hlay
   have hsd := shapeDegrees_of_claimsShapeOk hP hcl
-  have hshapeEq := claimShape_openingClaimsPinned sys P hshape hfixed ζ z0 pins hpins
+  have hshapeEq := claimShape_openingClaimsPinnedWith sys P hshape hfixed ζ z0 pins hpins
   have hdeg : ExtensionOps.degree (F := Goldilocks) (EF := GoldilocksExt3) = 3 := rfl
   rw [hdeg] at hshapeEq
   have hms := hmshape
@@ -814,7 +816,8 @@ theorem inputLayoutOk_of_root
     (hS : k.toPinnedSystem = some S) {i : Nat} {p : StarkWire.ShardProof} {P : Wire.ShardProof}
     (hp : (shardProofListToList (readBatchProof 1 (ofBytes pb.data.toList)).val.proofs)[i]? =
       some p)
-    (hP' : a.batch.proofs[i]? = some P) (hsh : Stark.shapeOk S P = true)
+    (hP' : a.batch.proofs[i]? = some P) {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+    (hsh : Stark.shapeOkWith qlog S P = true)
     (hms : shardMirrorShapeOk (readSystem (ofBytes kb.data.toList)).val p = true)
     (hlay : proofLayoutOk (claimShape (shardClaims k S a i P)) P.openingProof = true)
     (hbuf : pcsBufferOk (mainChallenges challenger3V6Batch (shardState k S a i) P).state S.fri

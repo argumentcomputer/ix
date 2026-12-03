@@ -11,7 +11,7 @@ the shape of CertiFRI's pinned claims (`proofLayoutOk_of_root`):
   fourth; at every query its trace batches have one row per log-degree and its fixed batch one row
   per entry of `heightsPrep` (`accepts_rowCounts`, from `queryLoop_len`);
 * `FriRel` carries these counts to CertiFRI's input openings (`opening_rows`, `rows_of_lrel`);
-* the claim shape is `starkShapePinned` (`claimShape_openingClaimsPinned`), whose first three
+* the claim shape is `starkShapePinned` (`claimShape_openingClaimsPinnedWith`), whose first three
   batches have one matrix per active circuit, that is per log-degree (`shapeOk`); the claims after
   the first three are empty without a fixed round and one batch with one matrix per entry of
   `prepLds` with one (`FixedClaimsRel`, `fixedClaimsRel_of_pinned`), and `prepLds` and
@@ -320,12 +320,13 @@ theorem proofLayoutOk_of_accepts {pa : PcsArgs} (hacc : pa.Accepts) {proof : Pcs
 /-- **The claim lengths of the pinned claims**: under `shapeOk`, `FixedOk` and `shardPinsOk`, the
 first three batches of `openingClaimsPinned` have one matrix per log-degree of the proof. -/
 theorem lengths_openingClaimsPinned {sys : System Goldilocks Digest} {P : Wire.ShardProof}
-    (hsh : Stark.shapeOk sys P = true) (hfixed : sys.FixedOk) (ζ z0 : GoldilocksExt3)
+    {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+    (hsh : Stark.shapeOkWith qlog sys P = true) (hfixed : sys.FixedOk) (ζ z0 : GoldilocksExt3)
     {pins : Array (Array GoldilocksExt3)} (hpins : shardPinsOk sys P.active pins = true) :
     (claimShape (openingClaimsPinned sys P ζ z0 pins)).map List.length =
       P.logDegrees.size :: P.logDegrees.size :: P.logDegrees.size ::
         ((openingClaimsPinned sys P ζ z0 pins).toList.drop 3).map (·.matrices.size) := by
-  have hshape := claimShape_openingClaimsPinned sys P hsh hfixed ζ z0 pins hpins
+  have hshape := claimShape_openingClaimsPinnedWith sys P hsh hfixed ζ z0 pins hpins
   obtain ⟨R, hR⟩ := lengths_starkShapePinned sys (ExtensionOps.degree (F := Goldilocks)
     (EF := GoldilocksExt3)) P.active P.logDegrees
   obtain ⟨-, hlds, -, -⟩ := shapeOk_facts hsh
@@ -349,7 +350,9 @@ theorem proofLayoutOk_of_shard {m : SysKey} {k : Key} {sys : System Goldilocks D
     (hok : (verifyShardWithFloor 1 m header shard p input lch fch z0m pinsM).ok = 1)
     {P : Wire.ShardProof} (hP : ShardRel p P)
     {pins : Array (Array GoldilocksExt3)} (hpr : ExtListListRel pinsM pins)
-    (hshape : Stark.shapeOk sys P = true) (hpins : Stark.shardPinsOk sys P.active pins = true)
+    {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+    (hshape : Stark.shapeOkWith qlog sys P = true)
+    (hpins : Stark.shardPinsOk sys P.active pins = true)
     (hfa : FixedActive sys P.active) (ζ z0 : GoldilocksExt3) :
     proofLayoutOk (claimShape (openingClaimsPinned sys P ζ z0 pins)) P.openingProof = true := by
   have hsa := verifyShard_sound (show (verifyShard m header shard p input lch fch z0m pinsM).ok = 1
@@ -362,7 +365,7 @@ theorem proofLayoutOk_of_shard {m : SysKey} {k : Key} {sys : System Goldilocks D
       p.preprocessedOpened).ok = 1 := by
     have h := hsa.pinned_openings_ok
     rwa [hp1] at h
-  have hFix := fixedClaimsRel_of_pinned hrel hchk hs hrank hP hshape hfa hsc hsp
+  have hFix := fixedClaimsRel_of_pinnedWith hrel hchk hs hrank hP hshape hfa hsc hsp
     hsa.prep_presence_match hpr hpins hpo ζ z0
   have hLD : natListLen p.logDegrees = P.logDegrees.size := by
     rw [← natListLen_toList, lrel_eq hP.2.2.2.2.2.1, Array.length_toList]
@@ -391,7 +394,8 @@ theorem proofLayoutOk_of_root
     (hS : k.toPinnedSystem = some S) {i : Nat} {p : StarkWire.ShardProof} {P : Wire.ShardProof}
     (hp : (shardProofListToList (readBatchProof 1 (ofBytes pb.data.toList)).val.proofs)[i]? =
       some p)
-    (hP' : a.batch.proofs[i]? = some P) (hsh : Stark.shapeOk S P = true) :
+    (hP' : a.batch.proofs[i]? = some P) {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+    (hsh : Stark.shapeOkWith qlog S P = true) :
     proofLayoutOk (claimShape (shardClaims k S a i P)) P.openingProof = true := by
   obtain ⟨hpin, -, S₀, hS₀, -, -, hadm, -, -⟩ := Ix.Cert.MultiStark.Pinned.keyOk_checks hkey
   obtain rfl : S = S₀ := Option.some.inj (hS.symm.trans hS₀)

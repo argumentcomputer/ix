@@ -331,11 +331,11 @@ theorem pinnedOpenings_parts {z0 : ExtGl} {lds : NatList} {lb : Nat} {acirc : Sy
 
 /-- The sizes `shapeOk` fixes. -/
 theorem shapeOk_facts {sys : System Goldilocks Digest} {P : Wire.ShardProof}
-    (h : Stark.shapeOk sys P = true) :
+    {qlog : CertiFri.Stark.Circuit Goldilocks → Nat} (h : Stark.shapeOkWith qlog sys P = true) :
     P.active.size = sys.circuits.size ∧ P.logDegrees.size = (activeIndices P.active).length ∧
       P.preprocessedOpened.size = (sys.preprocessedIndices.toList.filter Option.isSome).length ∧
       P.stage1Opened.size = (activeIndices P.active).length := by
-  unfold Stark.shapeOk at h
+  unfold Stark.shapeOkWith at h
   simp only [Bool.and_eq_true, bne_iff_ne, beq_iff_eq, ne_eq] at h
   obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨-, h2⟩, -⟩, h4⟩, -⟩, h6⟩, h7⟩, -⟩, -⟩, -⟩, -⟩, -⟩ := h
   exact ⟨h2, h4, h6, h7⟩
@@ -353,10 +353,10 @@ theorem shardPinsOk_size {sys : System Goldilocks Digest} {active : Array Bool}
 circuits and indices the mirror selects for a shard related to CertiFRI's (`ShardRel`), under the
 key relation, CertiFRI's `shapeOk`, and claimed values at `z₀` related to CertiFRI's and passing
 `shardPinsOk`, the mirror's stage-1 round is related to CertiFRI's pinned rows. -/
-theorem stage1ClaimsRel_of_pinned {m : SysKey} {k : Key} {sys : System Goldilocks Digest}
+theorem stage1ClaimsRel_of_pinnedWith {m : SysKey} {k : Key} {sys : System Goldilocks Digest}
     (hrel : SysKeyRel m k) (hchk : k.check = true) (hs : k.toPinnedSystem = some sys)
     {p : StarkWire.ShardProof} {P : Wire.ShardProof} (hP : ShardRel p P)
-    (hsh : Stark.shapeOk sys P = true)
+    {qlog : CertiFri.Stark.Circuit Goldilocks → Nat} (hsh : Stark.shapeOkWith qlog sys P = true)
     (hsc : (selectActiveCircuits m.circuits p.active).ok = 1)
     (hsp : (selectActivePrep m.prepIndices p.active).ok = 1)
     {pinsM : ExtGlListList} {pins : Array (Array GoldilocksExt3)} (hpr : ExtListListRel pinsM pins)
@@ -378,5 +378,24 @@ theorem stage1ClaimsRel_of_pinned {m : SysKey} {k : Key} {sys : System Goldilock
   refine stage1ClaimsRel_of_mains hok hP.2.2.2.2.2.2.2.2.2.1 hs1.symm ?_
   simp only [mainPinsList, pinnedFixedWidth_certSel]
   exact hm
+
+/-- `stage1ClaimsRel_of_pinnedWith` with the shipped shape check. -/
+theorem stage1ClaimsRel_of_pinned {m : SysKey} {k : Key} {sys : System Goldilocks Digest}
+    (hrel : SysKeyRel m k) (hchk : k.check = true) (hs : k.toPinnedSystem = some sys)
+    {p : StarkWire.ShardProof} {P : Wire.ShardProof} (hP : ShardRel p P)
+    (hsh : Stark.shapeOk sys P = true)
+    (hsc : (selectActiveCircuits m.circuits p.active).ok = 1)
+    (hsp : (selectActivePrep m.prepIndices p.active).ok = 1)
+    {pinsM : ExtGlListList} {pins : Array (Array GoldilocksExt3)} (hpr : ExtListListRel pinsM pins)
+    (hpins : Stark.shardPinsOk sys P.active pins = true) {z0 : ExtGl} {lb : Nat}
+    (hpo : (pinnedOpenings 1 z0 p.logDegrees lb (selectActiveCircuits m.circuits p.active).circuits
+      (selectActivePrep m.prepIndices p.active).prepIndices pinsM p.stage1Opened
+      p.preprocessedOpened).ok = 1) :
+    Stage1ClaimsRel (pinnedOpenings 1 z0 p.logDegrees lb
+      (selectActiveCircuits m.circuits p.active).circuits
+      (selectActivePrep m.prepIndices p.active).prepIndices pinsM p.stage1Opened
+      p.preprocessedOpened).stage1 sys P pins :=
+  stage1ClaimsRel_of_pinnedWith (qlog := Stark.quotientLog) hrel hchk hs hP hsh hsc hsp hpr hpins
+    hpo
 
 end WireBridge

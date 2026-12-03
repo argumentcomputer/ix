@@ -584,13 +584,14 @@ def shardMirrorShapeOk (m : SysKey) (p : StarkWire.ShardProof) : Bool :=
 /-- What one shard needs beyond the mirror's acceptance, with the PCS check replaced: the
 conjuncts of `ShardObligations` other than `pcs`, the runnable checks `shardMirrorShapeOk` (on the
 mirror's shard) and `claimsShapeOk` (on CertiFRI's claims), and `PcsRun`. -/
-structure ShardChecks (m : SysKey) (sys : System Goldilocks Digest) (p : StarkWire.ShardProof)
+structure ShardChecksQ (qlog : CertiFri.Stark.Circuit Goldilocks → Nat)
+    (m : SysKey) (sys : System Goldilocks Digest) (p : StarkWire.ShardProof)
     (P : Wire.ShardProof) (pinsA : Array (Array GoldilocksExt3)) (z0 : GoldilocksExt3)
     (s : CertiFri.P3.ChallengerState) (shard : Nat) : Prop where
   bufSize : (challenger3V6Batch.observeAll (challenger3V6Batch.observe s (observeNat shard))
     (secondMessage P)).input.size ≤ 1024 * 2 ^ 64
   prep : PrepAligned m sys p P
-  shape : shapeOk sys P = true
+  shape : Stark.shapeOkWith qlog sys P = true
   zeta : zetaOk P
     (mainChallenges challenger3V6Batch (challenger3V6Batch.observe s (observeNat shard)) P).zeta
     = true
@@ -610,7 +611,8 @@ structure ShardChecks (m : SysKey) (sys : System Goldilocks Digest) (p : StarkWi
 
 /-- What the batch needs beyond the mirror's acceptance: as `BatchObligations`, with
 `ShardChecks` for every shard. -/
-structure BatchChecks (k : Key) (m : SysKey) (sys : System Goldilocks Digest)
+structure BatchChecksQ (qlog : CertiFri.Stark.Circuit Goldilocks → Nat)
+    (k : Key) (m : SysKey) (sys : System Goldilocks Digest)
     (mb : StarkWire.BatchProof) (a : PinnedBatch) : Prop where
   firstSize : (challenger3V6Batch.observeAll (v6BatchInit k)
     (batchFirstMessage sys a.batch.preamble)).input.size ≤ 1024 * 2 ^ 64
@@ -621,20 +623,26 @@ structure BatchChecks (k : Key) (m : SysKey) (sys : System Goldilocks Digest)
       (msgsOf a)).2 == 0) = true
   shards : ∀ (i : Nat) (p : StarkWire.ShardProof) (P : Wire.ShardProof),
     (shardProofListToList mb.proofs)[i]? = some p → a.batch.proofs[i]? = some P →
-    ShardChecks m sys p P (a.pinned.getD i #[]) (zOf (v6BatchInit k) sys a).1
+    ShardChecksQ qlog m sys p P (a.pinned.getD i #[]) (zOf (v6BatchInit k) sys a).1
       (lcOf (v6BatchInit k) sys a).2.2 i
 
+/-- `ShardChecksQ` with the shipped shape check. -/
+abbrev ShardChecks := ShardChecksQ Stark.quotientLog
+
+/-- `BatchChecksQ` with the shipped shape check. -/
+abbrev BatchChecks := BatchChecksQ Stark.quotientLog
+
 /-- `BatchChecks` give `BatchObligations` for a batch the root verifier accepts. -/
-theorem batchObligations_of_checks
+theorem batchObligations_of_checks {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
     {r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 : Nat} {kb cb pb : ByteArray} {k : Key}
     (hacc : verifyRootBytesWithFloor 1 r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7
       (ofBytes kb.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1)
     (hk : decodeKey kb = some k) (hkey : Ix.Cert.MultiStark.Pinned.keyOk k = true)
     {a : PinnedBatch} {S : System Goldilocks Digest} (ha : decodeBatchPinned pb = some a)
     (hS : k.toPinnedSystem = some S)
-    (hc : BatchChecks k (readSystem (ofBytes kb.data.toList)).val S
+    (hc : BatchChecksQ qlog k (readSystem (ofBytes kb.data.toList)).val S
       (readBatchProof 1 (ofBytes pb.data.toList)).val a) :
-    BatchObligations k (readSystem (ofBytes kb.data.toList)).val S
+    BatchObligationsQ qlog k (readSystem (ofBytes kb.data.toList)).val S
       (readBatchProof 1 (ofBytes pb.data.toList)).val a := by
   obtain ⟨hpin, -, -⟩ := Ix.Cert.MultiStark.Pinned.keyOk_checks hkey
   obtain ⟨hrel, -, hpb, -⟩ := verifyRootBytesWithFloor_decoders hacc hk
@@ -685,6 +693,24 @@ theorem verifyBatchBytesPinned_of_checks
         (readBatchProof 1 (ofBytes pb.data.toList)).val a) :
     Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned kb cb pb = true :=
   verifyBatchBytesPinned_of_obligations hacc hk hkey hcov hK fun a S ha hS =>
+    batchObligations_of_checks hacc hk hkey ha hS (hc a S ha hS)
+
+
+/-- `verifyBatchBytesPinned_of_checks` for `Pinned.verifyBatchBytesPinnedQ qlog`. -/
+theorem verifyBatchBytesPinnedQ_of_checks {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+    {r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 : Nat} {kb cb pb : ByteArray} {k : Key}
+    (hacc : verifyRootBytesWithFloor 1 r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7
+      (ofBytes kb.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1)
+    (hk : decodeKey kb = some k) (hkey : Ix.Cert.MultiStark.Pinned.keyOk k = true)
+    (hcov : ∀ a, decodeBatchPinned pb = some a → preambleClaimsOk k a.batch.preamble = true)
+    (hK : ∀ kc ∈ k.circuits.toList, GraphEarlier kc.graph.nodes ∧ 1 ≤ kc.lookupGroupSize ∧
+      kc.maxConstraintDegree ≤ 33)
+    (hc : ∀ a S, decodeBatchPinned pb = some a → k.toPinnedSystem = some S →
+      BatchChecksQ qlog k (readSystem (ofBytes kb.data.toList)).val S
+        (readBatchProof 1 (ofBytes pb.data.toList)).val a) :
+    Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinnedQ qlog kb cb
+      (Ix.Cert.MultiStark.Pinned.proofMessagesBytes pb) pb = true :=
+  verifyBatchBytesPinnedQ_of_obligations hacc hk hkey hcov hK fun a S ha hS =>
     batchObligations_of_checks hacc hk hkey ha hS (hc a S ha hS)
 
 end WireBridge

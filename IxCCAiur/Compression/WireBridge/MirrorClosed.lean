@@ -53,7 +53,8 @@ theorem pcsTail_of_pinned {a : PcsArgs} (hacc : a.Accepts) {params : FriParams}
     (hbytes : openedBytesOk a.opening = true) (hpin : a.pinning = 1)
     (hlay : pcsLayoutOk a params (openingClaimsPinned sys P ζ z0 pins) = true)
     (hz : ExtRel a.zeta ζ) (hz0 : ExtRel a.z0 z0)
-    (hsh : Stark.shapeOk sys P = true) (hfixed : sys.FixedOk)
+    {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+    (hsh : Stark.shapeOkWith qlog sys P = true) (hfixed : sys.FixedOk)
     (hpins : Stark.shardPinsOk sys P.active pins = true)
     (hLD : natListToList a.logDegrees = P.logDegrees.toList)
     (hS2 : RoundRel a.stage2 P.stage2Opened) (hQ : RoundRel a.qOpened P.quotientOpened)
@@ -69,7 +70,7 @@ theorem pcsTail_of_pinned {a : PcsArgs} (hacc : a.Accepts) {params : FriParams}
       a.logGmax := by
     rw [hlb, logMaxHeight_of_treeDepthOk hsd hd]
     exact (logGmax_of_shape hsch hf).symm
-  have hros := mirrorRosAgree_of_pinned hacc hpin hlb (hfp.trans hlfa) hnq hn hsd hlay hz hz0 hsh
+  have hros := mirrorRosAgree_of_pinnedWith hacc hpin hlb (hfp.trans hlfa) hnq hn hsd hlay hz hz0 hsh
     hfixed hpins hLD hS2 hQ hF hS1 hFix
   exact pcsTail_of_agreeW hin (pcsQueriesAgreeW_of_rosAgree hacc hF hshape hlb hfp hnq hsd hin hros)
     (pcsCommitsAgreeW_of_rosAgree hacc hF hshape hlb hfp hnq hsd hros)
@@ -110,7 +111,9 @@ theorem pcsTail_of_shard {m : SysKey} {k : Key} {sys : System Goldilocks Digest}
       (secondMessage P)).input.size ≤ 1024 * 2 ^ 64)
     {z0 : GoldilocksExt3} (hz0 : ExtRel z0m z0)
     {pins : Array (Array GoldilocksExt3)} (hpr : ExtListListRel pinsM pins)
-    (hshape : Stark.shapeOk sys P = true) (hpins : Stark.shardPinsOk sys P.active pins = true)
+    {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+    (hshape : Stark.shapeOkWith qlog sys P = true)
+    (hpins : Stark.shardPinsOk sys P.active pins = true)
     (hfa : FixedActive sys P.active) (hmshape : shardMirrorShapeOk m p = true)
     (hcl : claimsShapeOk sys.fri P.logDegrees (openingClaimsPinned sys P
       (mainChallenges challenger3V6Batch (challenger3V6Batch.observe s (observeNat shard)) P).zeta
@@ -143,8 +146,8 @@ theorem pcsTail_of_shard {m : SysKey} {k : Key} {sys : System Goldilocks Digest}
       p.preprocessedOpened).ok = 1 := by
     have h := hsa.pinned_openings_ok
     rwa [hp1] at h
-  have hS1 := stage1ClaimsRel_of_pinned hrel hchk hs hP hshape hsc hsp hpr hpins hpo
-  have hFix := fixedClaimsRel_of_pinned hrel hchk hs hrank hP hshape hfa hsc hsp
+  have hS1 := stage1ClaimsRel_of_pinnedWith hrel hchk hs hP hshape hsc hsp hpr hpins hpo
+  have hFix := fixedClaimsRel_of_pinnedWith hrel hchk hs hrank hP hshape hfa hsc hsp
     hsa.prep_presence_match hpr hpins hpo
     (mainChallenges challenger3V6Batch (challenger3V6Batch.observe s (observeNat shard)) P).zeta z0
   refine pcsTail_of_pinned hacc hP.2.2.2.2.2.2.1 hmshape hlb hlfp hnq
@@ -202,12 +205,36 @@ structure MirrorInputShard (k : Key) (m : SysKey) (S : System Goldilocks Digest)
 
 /-- **All runnable checks on the decoded objects**: `MirrorRunnableAt`, and `MirrorInputShard`
 for every shard. -/
+structure MirrorRunnableFullAtQ (qlog : CertiFri.Stark.Circuit Goldilocks → Nat)
+    (k : Key) (m : SysKey) (S : System Goldilocks Digest)
+    (mb : StarkWire.BatchProof) (a : PinnedBatch) : Prop where
+  base : MirrorRunnableAtQ qlog k m S mb a
+  inputs : ∀ (i : Nat) (p : StarkWire.ShardProof) (P : Wire.ShardProof),
+    (shardProofListToList mb.proofs)[i]? = some p → a.batch.proofs[i]? = some P →
+    MirrorInputShard k m S mb a i p P
+
+/-- **All runnable checks on the decoded objects**: `MirrorRunnableAt`, and `MirrorInputShard`
+for every shard. -/
 structure MirrorRunnableFullAt (k : Key) (m : SysKey) (S : System Goldilocks Digest)
     (mb : StarkWire.BatchProof) (a : PinnedBatch) : Prop where
   base : MirrorRunnableAt k m S mb a
   inputs : ∀ (i : Nat) (p : StarkWire.ShardProof) (P : Wire.ShardProof),
     (shardProofListToList mb.proofs)[i]? = some p → a.batch.proofs[i]? = some P →
     MirrorInputShard k m S mb a i p P
+
+theorem MirrorRunnableFullAt.toQ {k : Key} {m : SysKey} {S : System Goldilocks Digest}
+    {mb : StarkWire.BatchProof} {a : PinnedBatch} (h : MirrorRunnableFullAt k m S mb a) :
+    MirrorRunnableFullAtQ Stark.quotientLog k m S mb a :=
+  ⟨h.base.toQ, h.inputs⟩
+
+/-- **All runnable checks of the bytes `kb`, `pb` under the decoded key `k`**:
+`MirrorRunnableFullAt` on the mirror's decoded key and batch and CertiFRI's decoded pinned batch
+and system. -/
+def MirrorRunnableFullQ (qlog : CertiFri.Stark.Circuit Goldilocks → Nat) (kb pb : ByteArray)
+    (k : Key) : Prop :=
+  ∀ a S, decodeBatchPinned pb = some a → k.toPinnedSystem = some S →
+    MirrorRunnableFullAtQ qlog k (readSystem (ofBytes kb.data.toList)).val S
+      (readBatchProof 1 (ofBytes pb.data.toList)).val a
 
 /-- **All runnable checks of the bytes `kb`, `pb` under the decoded key `k`**:
 `MirrorRunnableFullAt` on the mirror's decoded key and batch and CertiFRI's decoded pinned batch
@@ -217,18 +244,24 @@ def MirrorRunnableFull (kb pb : ByteArray) (k : Key) : Prop :=
     MirrorRunnableFullAt k (readSystem (ofBytes kb.data.toList)).val S
       (readBatchProof 1 (ofBytes pb.data.toList)).val a
 
-theorem mirrorRunnable_of_full {kb pb : ByteArray} {k : Key} (h : MirrorRunnableFull kb pb k) :
-    MirrorRunnable kb pb k := fun a S ha hS => (h a S ha hS).base
+theorem MirrorRunnableFull.toQ {kb pb : ByteArray} {k : Key} (h : MirrorRunnableFull kb pb k) :
+    MirrorRunnableFullQ Stark.quotientLog kb pb k :=
+  fun a S ha hS => (h a S ha hS).toQ
+
+theorem mirrorRunnable_of_full {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+    {kb pb : ByteArray}
+    {k : Key} (h : MirrorRunnableFullQ qlog kb pb k) : MirrorRunnableQ qlog kb pb k :=
+  fun a S ha hS => (h a S ha hS).base
 
 /-! ## The batch -/
 
 /-- **The PCS tail of every shard from the mirror and the runnable checks.** -/
-theorem mirrorPcsTail_of_runnable
+theorem mirrorPcsTail_of_runnable {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
     {r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 : Nat} {kb cb pb : ByteArray} {k : Key}
     (hacc : verifyRootBytesWithFloor 1 r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7
       (ofBytes kb.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1)
     (hk : decodeKey kb = some k) (hkey : Ix.Cert.MultiStark.Pinned.keyOk k = true)
-    (hrun : MirrorRunnableFull kb pb k) : MirrorPcsTail kb pb k := by
+    (hrun : MirrorRunnableFullQ qlog kb pb k) : MirrorPcsTail kb pb k := by
   intro a S ha hS i p P hp hP'
   obtain ⟨hpin, -, S₀, hS₀, -, -, hadm, -, -⟩ := Ix.Cert.MultiStark.Pinned.keyOk_checks hkey
   obtain rfl : S = S₀ := Option.some.inj (hS.symm.trans hS₀)
@@ -291,7 +324,7 @@ theorem mirrorPcsTail_of_runnable
     (readSystem_sound _ hsys1).2.2.2.2.2.1.prepIndices_ranked
   exact pcsTail_of_shard hrel (decodeKey_check hk) hS hrank hfixed hp1 hok hPrel hch2 hsh
     hs.bufSize hz0' (pins_rel hrelB.2 i) hs.shape hpins hfa hs.mirrorShape
-    (claimsShapeOk_of_layout hs.shape hfixed hpins hfa hs.layout) hq.layout hin.inputLayout
+    (claimsShapeOk_of_layoutWith hs.shape hfixed hpins hfa hs.layout) hq.layout hin.inputLayout
     hin.openedBytes _
 
 /-- **CertiFRI's pinned byte-level verifier from the mirror and runnable checks.** If the mirror's
@@ -304,9 +337,10 @@ theorem verifyBatchBytesPinned_of_mirrorRunnable
       (ofBytes kb.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1)
     (hk : decodeKey kb = some k) (hkey : Ix.Cert.MultiStark.Pinned.keyOk k = true)
     (hrun : MirrorRunnableFull kb pb k) :
-    Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned kb cb pb = true :=
-  verifyBatchBytesPinned_of_mirrorTail hacc hk hkey (mirrorRunnable_of_full hrun)
-    (mirrorPcsTail_of_runnable hacc hk hkey hrun)
+    Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned kb cb pb = true := by
+  rw [Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned_eq_q]
+  exact verifyBatchBytesPinnedQ_of_mirrorTail hacc hk hkey (mirrorRunnable_of_full hrun.toQ)
+    (mirrorPcsTail_of_runnable hacc hk hkey hrun.toQ)
 
 /-- **The recursion entry's mirror and runnable checks give CertiFRI's pinned verifier.** As
 `verifyBatchBytesPinned_of_mirrorRunnable`, for an accepting run of `verifyMultiStarkProofPure sd
@@ -340,6 +374,36 @@ theorem verifyBatchBytesPinned_of_aggrChild_mirrorRunnable
   obtain ⟨hpinned, hs, -⟩ :=
     verifyBatchBytesPinned_of_recursionEntry_mirrorRunnable hacc hk hkey hrun
   exact ⟨hpinned, hs⟩
+
+/-- `verifyBatchBytesPinned_of_mirrorRunnable` for `Pinned.verifyBatchBytesPinnedQ qlog`: the
+runtime checks with the shape check `shapeOkWith qlog` give CertiFRI's verifier with the same
+shape check. -/
+theorem verifyBatchBytesPinnedQ_of_mirrorRunnable {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+    {r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 : Nat} {kb cb pb : ByteArray} {k : Key}
+    (hacc : verifyRootBytesWithFloor 1 r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7
+      (ofBytes kb.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1)
+    (hk : decodeKey kb = some k) (hkey : Ix.Cert.MultiStark.Pinned.keyOk k = true)
+    (hrun : MirrorRunnableFullQ qlog kb pb k) :
+    Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinnedQ qlog kb cb
+      (Ix.Cert.MultiStark.Pinned.proofMessagesBytes pb) pb = true :=
+  verifyBatchBytesPinnedQ_of_mirrorTail hacc hk hkey (mirrorRunnable_of_full hrun)
+    (mirrorPcsTail_of_runnable hacc hk hkey hrun)
+
+/-- **A child the aggregator's mirror accepts passes CertiFRI's pinned verifier without the
+quotient-domain bound**, given the runtime checks with the weak shape check. -/
+theorem verifyBatchBytesPinnedWeak_of_aggrChild_mirrorRunnable
+    {kind : Nat} {ixvmVkDigest selfVkDigest : Digest32Words} {kb cb pb : ByteArray} {k : Key}
+    (hacc : aggrVerifyChildBytes kind ixvmVkDigest selfVkDigest
+      (ofBytes kb.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1)
+    (hk : decodeKey kb = some k) (hkey : Ix.Cert.MultiStark.Pinned.keyOk k = true)
+    (hrun : MirrorRunnableFullQ (fun _ => 0) kb pb k) :
+    Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinnedWeak kb cb pb = true ∧
+      packDigest (blake3HashBytes (ofBytes kb.data.toList)) =
+        childVkDigest kind ixvmVkDigest selfVkDigest := by
+  rw [aggrVerifyChildBytes_eq_entry] at hacc
+  obtain ⟨hs, hcl, -⟩ := verifyMultiStarkProofWithFloor_eq_one_iff.1 hacc
+  exact ⟨verifyBatchBytesPinnedQ_of_mirrorRunnable (qlog := fun _ => 0)
+    (recursionEntry_mirrorAccepts hacc) hk hkey hrun, hs⟩
 
 end WireBridge
 

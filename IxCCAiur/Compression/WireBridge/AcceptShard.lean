@@ -81,7 +81,8 @@ theorem shardOkPinned_of_verifyShard (ma : Bool) {e : Nat} {m : SysKey} {k : Key
           (selectActivePrep m.prepIndices p.active).prepIndices j).prepNext
           ((preprocessedRows sys P ((activeIndices P.active).getD j 0)).getD 1 #[]))
     {pinsA : Array (Array GoldilocksExt3)}
-    (hshape : shapeOk sys P = true)
+    {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+    (hshape : Stark.shapeOkWith qlog sys P = true)
     (hzeta : zetaOk P
       (mainChallenges challenger3V6Batch (challenger3V6Batch.observe s (observeNat shard)) P).zeta
       = true)
@@ -102,8 +103,8 @@ theorem shardOkPinned_of_verifyShard (ma : Bool) {e : Nat} {m : SysKey} {k : Key
           (openingClaimsPinned sys P (mainChallenges challenger3V6Batch
             (challenger3V6Batch.observe s (observeNat shard)) P).zeta z0 pinsA) P.openingProof)
       = true) :
-    shardOkPinned ma v6InputMmcs v6FriMmcs challenger3V6Batch sys s beta gamma z0 shard H pinsA P
-      = true := by
+    shardOkPinnedWith qlog ma v6InputMmcs v6FriMmcs challenger3V6Batch sys s beta gamma z0 shard H
+      pinsA P = true := by
   obtain ⟨-, -, -, hca, -, hact, hs1, hld, -⟩ := verifyShard_ood hok
   obtain ⟨hacc1, hacc2⟩ := claimsAcc_bridge hb hg hH.2.2.2 hca
   have hcons := constraintsOk_of_verifyShard hrel hs hok hP hb hg hch hsh hsz hacc2.symm hK hprep
@@ -121,7 +122,7 @@ theorem shardOkPinned_of_verifyShard (ma : Bool) {e : Nat} {m : SysKey} {k : Key
     have h1 := hH.2.2.1
     rw [hld] at h1
     exact lrelEq_unique h1 hP.2.2.2.2.2.1
-  unfold shardOkPinned checkAfterChallengesPinned
+  unfold shardOkPinnedWith checkAfterChallengesPinned
   simp only [Bool.and_eq_true, beq_iff_eq]
   exact ⟨⟨⟨⟨hshape, hA⟩, hS⟩, hL⟩, hacc1, ⟨⟨⟨⟨hzeta, hpp⟩, htc⟩, hpcs⟩, hcons⟩⟩
 

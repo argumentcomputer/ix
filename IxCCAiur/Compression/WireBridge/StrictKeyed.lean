@@ -24,11 +24,12 @@ open CertiFri CertiFri.Fri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire
 
 open MirrorFixture in
 /-- `MirrorFixture.shardB` without the tensor cap. -/
-def shardRestB (k : Key) (m : SysKey) (S : System Goldilocks Digest) (mb : StarkWire.BatchProof)
+def shardRestBQ (qlog : CertiFri.Stark.Circuit Goldilocks → Nat)
+    (k : Key) (m : SysKey) (S : System Goldilocks Digest) (mb : StarkWire.BatchProof)
     (a : PinnedBatch) (i : Nat) (p : StarkWire.ShardProof) (P : Wire.ShardProof) : Bool :=
   decide ((challenger3V6Batch.observeAll (shardState k S a i) (secondMessage P)).input.size
       ≤ 1024 * 2 ^ 64)
-    && Stark.shapeOk S P
+    && Stark.shapeOkWith qlog S P
     && zetaOk P (mainChallenges challenger3V6Batch (shardState k S a i) P).zeta
     && pinningPointOk S.fri.logBlowup P (zOf (v6BatchInit k) S a).1
     && proofLayoutOk (claimShape (shardClaims k S a i P)) P.openingProof
@@ -40,16 +41,19 @@ def shardRestB (k : Key) (m : SysKey) (S : System Goldilocks Digest) (mb : Stark
     && inputLayoutOk (mirrorShardArgs m mb i p) S.fri (shardClaims k S a i P) P.openingProof
     && openedBytesOk p.openingProof
 
-theorem shardB_eq (k : Key) (m : SysKey) (S : System Goldilocks Digest)
+theorem shardB_eq (qlog : CertiFri.Stark.Circuit Goldilocks → Nat)
+    (k : Key) (m : SysKey) (S : System Goldilocks Digest)
     (mb : StarkWire.BatchProof) (a : PinnedBatch) (i : Nat) (p : StarkWire.ShardProof)
     (P : Wire.ShardProof) :
-    MirrorFixture.shardB k m S mb a i p P =
-      (tensorCapOk S.fri (claimShape (shardClaims k S a i P)) && shardRestB k m S mb a i p P) := by
-  unfold MirrorFixture.shardB shardRestB
+    MirrorFixture.shardBQ qlog k m S mb a i p P =
+      (tensorCapOk S.fri (claimShape (shardClaims k S a i P)) &&
+        shardRestBQ qlog k m S mb a i p P) := by
+  unfold MirrorFixture.shardBQ shardRestBQ
   cases tensorCapOk S.fri (claimShape (shardClaims k S a i P)) <;> simp
 
 /-- `restAtB` with `shardRestB` in place of `shardB`. -/
-def restKeyedAtB (k : Key) (m : SysKey) (S : System Goldilocks Digest)
+def restKeyedAtBQ (qlog : CertiFri.Stark.Circuit Goldilocks → Nat)
+    (k : Key) (m : SysKey) (S : System Goldilocks Digest)
     (mb : StarkWire.BatchProof) (a : PinnedBatch) : Bool :=
   decide ((challenger3V6Batch.observeAll (v6BatchInit k)
       (batchFirstMessage S a.batch.preamble)).input.size ≤ 1024 * 2 ^ 64)
@@ -58,28 +62,42 @@ def restKeyedAtB (k : Key) (m : SysKey) (S : System Goldilocks Digest)
     && (shardProofListToList mb.proofs).length == a.batch.proofs.size
     && (List.range (shardProofListToList mb.proofs).length).all fun i =>
       match (shardProofListToList mb.proofs)[i]?, a.batch.proofs[i]? with
-      | some p, some P => shardRestB k m S mb a i p P
+      | some p, some P => shardRestBQ qlog k m S mb a i p P
       | _, _ => false
 
+/-- `shardRestBQ` with the shipped shape check. -/
+abbrev shardRestB := shardRestBQ Stark.quotientLog
+
+/-- `restKeyedAtBQ` with the shipped shape check. -/
+abbrev restKeyedAtB := restKeyedAtBQ Stark.quotientLog
+
 /-- `restKeyedAtB` on the decoded bytes, false when the batch or the system does not decode. -/
-def restKeyedB (kb pb : ByteArray) (k : Key) : Bool :=
+def restKeyedBQ (qlog : CertiFri.Stark.Circuit Goldilocks → Nat) (kb pb : ByteArray)
+    (k : Key) : Bool :=
   match decodeBatchPinned pb, k.toPinnedSystem with
   | some a, some S =>
-    restKeyedAtB k (readSystem (ofBytes kb.data.toList)).val S
+    restKeyedAtBQ qlog k (readSystem (ofBytes kb.data.toList)).val S
       (readBatchProof 1 (ofBytes pb.data.toList)).val a
   | _, _ => false
 
 /-- **The strict root entry with the tensor cap moved to the key**: the mirror's root verifier,
 at most one claim no longer than the key's longest lookup message, and `restKeyedB`. -/
-def verifyRootBytesStrictKeyed (r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 : Nat)
+def verifyRootBytesStrictKeyedQ (qlog : CertiFri.Stark.Circuit Goldilocks → Nat)
+    (r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 : Nat)
     (kb cb pb : ByteArray) : Bool :=
   verifyRootBytesWithFloor 1 r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7
       (ofBytes kb.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) == 1
     && claimsAtMostOneOk (readSystem (ofBytes kb.data.toList)).val
       (readClaims (ofBytes cb.data.toList)).val == 1
     && match decodeKey kb with
-      | some k => restKeyedB kb pb k
+      | some k => restKeyedBQ qlog kb pb k
       | none => false
+
+/-- `restKeyedBQ` with the shipped shape check. -/
+abbrev restKeyedB := restKeyedBQ Stark.quotientLog
+
+/-- `verifyRootBytesStrictKeyedQ` with the shipped shape check. -/
+abbrev verifyRootBytesStrictKeyed := verifyRootBytesStrictKeyedQ Stark.quotientLog
 
 /-- The per-shard tensor cap under a key that passes `keyOk` and the tensor bound. -/
 theorem tensorCap_of_bounds {r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 : Nat}
@@ -92,7 +110,8 @@ theorem tensorCap_of_bounds {r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 : N
     {i : Nat} {p : StarkWire.ShardProof} {P : Wire.ShardProof}
     (hp : (shardProofListToList (readBatchProof 1 (ofBytes pb.data.toList)).val.proofs)[i]? =
       some p)
-    (hP : a.batch.proofs[i]? = some P) (hshape : Stark.shapeOk S P = true) :
+    (hP : a.batch.proofs[i]? = some P) {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+    (hshape : Stark.shapeOkWith qlog S P = true) :
     tensorCapOk S.fri (claimShape (shardClaims k S a i P)) = true := by
   obtain ⟨-, -, S₀, hS₀, -, -, hadm, -, -⟩ := Ix.Cert.MultiStark.Pinned.keyOk_checks hkey
   obtain rfl : S = S₀ := Option.some.inj (hS.symm.trans hS₀)
@@ -104,23 +123,24 @@ theorem tensorCap_of_bounds {r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 : N
 `verifyRootBytesStrictKeyed` accepts `kb`, `cb`, `pb`, `decodeKey kb = some k`, `Pinned.keyOk k`
 and the key passes `FixedTables.programKeyBoundsOk`, then `Pinned.verifyBatchBytesPinned kb cb pb`
 accepts. -/
-theorem verifyBatchBytesPinned_of_strictKeyed
+theorem verifyBatchBytesPinnedQ_of_strictKeyed {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
     {r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 : Nat} {kb cb pb : ByteArray} {k : Key}
-    (h : verifyRootBytesStrictKeyed r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 kb cb pb =
+    (h : verifyRootBytesStrictKeyedQ qlog r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 kb cb pb =
       true)
     (hk : decodeKey kb = some k) (hkey : Ix.Cert.MultiStark.Pinned.keyOk k = true)
     (hbounds : Ix.Cert.MultiStark.FixedTables.programKeyBoundsOk kb = true) :
-    Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned kb cb pb = true := by
-  simp only [verifyRootBytesStrictKeyed, hk, Bool.and_eq_true, beq_iff_eq] at h
+    Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinnedQ qlog kb cb
+      (Ix.Cert.MultiStark.Pinned.proofMessagesBytes pb) pb = true := by
+  simp only [verifyRootBytesStrictKeyedQ, hk, Bool.and_eq_true, beq_iff_eq] at h
   obtain ⟨⟨hacc, hone⟩, hrest⟩ := h
-  refine verifyBatchBytesPinned_of_strict (r0 := r0) (r1 := r1) (r2 := r2) (r3 := r3) (r4 := r4)
+  refine verifyBatchBytesPinnedQ_of_strict (r0 := r0) (r1 := r1) (r2 := r2) (r3 := r3) (r4 := r4)
     (r5 := r5) (r6 := r6) (r7 := r7) (s0 := s0) (s1 := s1) (s2 := s2) (s3 := s3) (s4 := s4)
     (s5 := s5) (s6 := s6) (s7 := s7) ?_ hk hkey
-  simp only [verifyRootBytesStrict, hk, hacc, hone, beq_self_eq_true, Bool.true_and]
+  simp only [verifyRootBytesStrictQ, hk, hacc, hone, beq_self_eq_true, Bool.true_and]
   unfold Ix.Cert.MultiStark.FixedTables.programKeyBoundsOk at hbounds
   rw [hk] at hbounds
-  unfold restKeyedB at hrest
-  unfold restRunnableB
+  unfold restKeyedBQ at hrest
+  unfold restRunnableBQ
   cases ha : decodeBatchPinned pb with
   | none => simp [ha] at hrest
   | some a =>
@@ -129,8 +149,8 @@ theorem verifyBatchBytesPinned_of_strictKeyed
     | some S =>
       simp only [hS] at hbounds
       simp only [ha, hS] at hrest ⊢
-      unfold restKeyedAtB at hrest
-      unfold restAtB
+      unfold restKeyedAtBQ at hrest
+      unfold restAtBQ
       simp only [Bool.and_eq_true, List.all_eq_true, List.mem_range] at hrest ⊢
       obtain ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩ := hrest
       refine ⟨⟨⟨h1, h2⟩, h3⟩, fun i hi => ?_⟩
@@ -139,11 +159,22 @@ theorem verifyBatchBytesPinned_of_strictKeyed
       · rename_i p P hp hP
         simp only [hp, hP]
         rw [shardB_eq, hi', Bool.and_true]
-        have hshape : Stark.shapeOk S P = true := by
-          simp only [shardRestB, Bool.and_eq_true] at hi'
+        have hshape : Stark.shapeOkWith qlog S P = true := by
+          simp only [shardRestBQ, Bool.and_eq_true] at hi'
           exact hi'.1.1.1.1.1.1.1.1.1.2
         exact tensorCap_of_bounds hacc hk hkey ha hS hbounds hp hP hshape
       · exact absurd hi' (by simp)
+
+/-- `verifyBatchBytesPinnedQ_of_strictKeyed` with the shipped shape check. -/
+theorem verifyBatchBytesPinned_of_strictKeyed
+    {r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 : Nat} {kb cb pb : ByteArray} {k : Key}
+    (h : verifyRootBytesStrictKeyed r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 kb cb pb =
+      true)
+    (hk : decodeKey kb = some k) (hkey : Ix.Cert.MultiStark.Pinned.keyOk k = true)
+    (hbounds : Ix.Cert.MultiStark.FixedTables.programKeyBoundsOk kb = true) :
+    Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned kb cb pb = true := by
+  rw [Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned_eq_q]
+  exact verifyBatchBytesPinnedQ_of_strictKeyed (qlog := Stark.quotientLog) h hk hkey hbounds
 
 end WireBridge
 

@@ -8,9 +8,9 @@ import CertiFriProofs.Exec.Stark.CompletenessShard.Nested
 `Fri.shapeOk` that read the layout of the claims `openingClaimsPinned sys P ζ z0 pins` and of the
 input openings of the opening proof. The claim-side conjuncts follow from CertiFRI's shard checks:
 
-* uniform widths (`widthsUniform_openingClaimsPinned`) and the counts of points and of values
+* uniform widths (`widthsUniform_openingClaimsPinnedWith`) and the counts of points and of values
   (`size_claimPoints`, `size_claimValues_of_uniform`);
-* the shape of the claims is `starkShapePinned` (`claimShape_openingClaimsPinned`), given
+* the shape of the claims is `starkShapePinned` (`claimShape_openingClaimsPinnedWith`), given
   `shapeOk`, `sys.FixedOk` and `shardPinsOk`; its matrices are opened at one to three points, the
   first batch has one matrix per active circuit (there is one, `shapeOk`), and when every circuit
   with a fixed trace is active (`FixedActive`), the log-degrees of the matrices are exactly the
@@ -142,18 +142,19 @@ theorem starkShapePinned_facts {D : Type} {sys : System Goldilocks D} {d : Nat}
 with claimed values at `z0` passing `shardPinsOk`, under `sys.FixedOk`, with every circuit with a
 fixed trace active, the claims `openingClaimsPinned` pass `claimsShapeOk` when the opening proof
 passes the runnable `proofLayoutOk` against their shape. -/
-theorem claimsShapeOk_of_layout {sys : System Goldilocks Digest} {P : Wire.ShardProof}
+theorem claimsShapeOk_of_layoutWith {sys : System Goldilocks Digest} {P : Wire.ShardProof}
     {ζ z0 : GoldilocksExt3} {pins : Array (Array GoldilocksExt3)}
-    (hsh : Stark.shapeOk sys P = true) (hfixed : sys.FixedOk)
+    {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+    (hsh : Stark.shapeOkWith qlog sys P = true) (hfixed : sys.FixedOk)
     (hpins : shardPinsOk sys P.active pins = true) (hfa : FixedActive sys P.active)
     (hlay : proofLayoutOk (claimShape (openingClaimsPinned sys P ζ z0 pins)) P.openingProof
       = true) :
     claimsShapeOk sys.fri P.logDegrees (openingClaimsPinned sys P ζ z0 pins) P.openingProof
       = true := by
-  have hw := widthsUniform_openingClaimsPinned sys P hsh hfixed ζ z0 pins hpins
-  have hshape := claimShape_openingClaimsPinned sys P hsh hfixed ζ z0 pins hpins
+  have hw := widthsUniform_openingClaimsPinnedWith sys P hsh hfixed ζ z0 pins hpins
+  have hshape := claimShape_openingClaimsPinnedWith sys P hsh hfixed ζ z0 pins hpins
   have hsh' := hsh
-  unfold Stark.shapeOk at hsh'
+  unfold Stark.shapeOkWith at hsh'
   simp only [Bool.and_eq_true, bne_iff_ne, beq_iff_eq, ne_eq] at hsh'
   obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨-, hasz⟩, hne⟩, hlen⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩ := hsh'
   have hne' : activeIndices P.active ≠ [] := by simpa using hne
@@ -179,5 +180,16 @@ theorem claimsShapeOk_of_layout {sys : System Goldilocks Digest} {P : Wire.Shard
     intro x hx
     obtain ⟨m, hm, hmx⟩ := hdegs x hx
     exact List.any_eq_true.mpr ⟨m, hm, beq_iff_eq.mpr hmx⟩
+
+/-- `claimsShapeOk_of_layoutWith` with the shipped shape check. -/
+theorem claimsShapeOk_of_layout {sys : System Goldilocks Digest} {P : Wire.ShardProof}
+    {ζ z0 : GoldilocksExt3} {pins : Array (Array GoldilocksExt3)}
+    (hsh : Stark.shapeOk sys P = true) (hfixed : sys.FixedOk)
+    (hpins : shardPinsOk sys P.active pins = true) (hfa : FixedActive sys P.active)
+    (hlay : proofLayoutOk (claimShape (openingClaimsPinned sys P ζ z0 pins)) P.openingProof
+      = true) :
+    claimsShapeOk sys.fri P.logDegrees (openingClaimsPinned sys P ζ z0 pins) P.openingProof
+      = true :=
+  claimsShapeOk_of_layoutWith (qlog := Stark.quotientLog) hsh hfixed hpins hfa hlay
 
 end WireBridge

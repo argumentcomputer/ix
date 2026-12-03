@@ -44,6 +44,35 @@ abbrev shardClaims (k : Key) (S : System Goldilocks Digest) (a : PinnedBatch) (i
 /-- **The runnable checks of one shard**: the challenger buffer after the shard's second message,
 CertiFRI's `shapeOk`, `zetaOk`, `pinningPointOk`, `tensorCapOk`, the input-opening layout
 `proofLayoutOk` against the claims' shape, and `shardMirrorShapeOk` on the mirror's shard. -/
+structure RunnableShardQ (qlog : CertiFri.Stark.Circuit Goldilocks → Nat)
+    (k : Key) (m : SysKey) (S : System Goldilocks Digest) (a : PinnedBatch)
+    (i : Nat) (p : StarkWire.ShardProof) (P : Wire.ShardProof) : Prop where
+  bufSize : (challenger3V6Batch.observeAll (shardState k S a i) (secondMessage P)).input.size
+    ≤ 1024 * 2 ^ 64
+  shape : Stark.shapeOkWith qlog S P = true
+  zeta : zetaOk P (mainChallenges challenger3V6Batch (shardState k S a i) P).zeta = true
+  pinPoint : pinningPointOk S.fri.logBlowup P (zOf (v6BatchInit k) S a).1 = true
+  tensorCap : tensorCapOk S.fri (claimShape (shardClaims k S a i P)) = true
+  layout : proofLayoutOk (claimShape (shardClaims k S a i P)) P.openingProof = true
+  mirrorShape : shardMirrorShapeOk m p = true
+
+/-- **The runnable checks of a batch**: CertiFRI's claims bound `preambleClaimsOk`, the two
+challenger buffers of the preamble, and `RunnableShard` for every shard. -/
+structure RunnableChecksQ (qlog : CertiFri.Stark.Circuit Goldilocks → Nat)
+    (k : Key) (m : SysKey) (S : System Goldilocks Digest)
+    (mb : StarkWire.BatchProof) (a : PinnedBatch) : Prop where
+  claimsCov : preambleClaimsOk k a.batch.preamble = true
+  firstSize : (challenger3V6Batch.observeAll (v6BatchInit k)
+    (batchFirstMessage S a.batch.preamble)).input.size ≤ 1024 * 2 ^ 64
+  pinnedSize : (challenger3V6Batch.observeAll (zOf (v6BatchInit k) S a).2
+    (pinnedMessage a.pinned)).input.size ≤ 1024 * 2 ^ 64
+  shards : ∀ (i : Nat) (p : StarkWire.ShardProof) (P : Wire.ShardProof),
+    (shardProofListToList mb.proofs)[i]? = some p → a.batch.proofs[i]? = some P →
+    RunnableShardQ qlog k m S a i p P
+
+/-- **The runnable checks of one shard**: the challenger buffer after the shard's second message,
+CertiFRI's `shapeOk`, `zetaOk`, `pinningPointOk`, `tensorCapOk`, the input-opening layout
+`proofLayoutOk` against the claims' shape, and `shardMirrorShapeOk` on the mirror's shard. -/
 structure RunnableShard (k : Key) (m : SysKey) (S : System Goldilocks Digest) (a : PinnedBatch)
     (i : Nat) (p : StarkWire.ShardProof) (P : Wire.ShardProof) : Prop where
   bufSize : (challenger3V6Batch.observeAll (shardState k S a i) (secondMessage P)).input.size
@@ -67,6 +96,16 @@ structure RunnableChecks (k : Key) (m : SysKey) (S : System Goldilocks Digest)
   shards : ∀ (i : Nat) (p : StarkWire.ShardProof) (P : Wire.ShardProof),
     (shardProofListToList mb.proofs)[i]? = some p → a.batch.proofs[i]? = some P →
     RunnableShard k m S a i p P
+
+theorem RunnableShard.toQ {k : Key} {m : SysKey} {S : System Goldilocks Digest} {a : PinnedBatch}
+    {i : Nat} {p : StarkWire.ShardProof} {P : Wire.ShardProof} (h : RunnableShard k m S a i p P) :
+    RunnableShardQ Stark.quotientLog k m S a i p P :=
+  ⟨h.bufSize, h.shape, h.zeta, h.pinPoint, h.tensorCap, h.layout, h.mirrorShape⟩
+
+theorem RunnableChecks.toQ {k : Key} {m : SysKey} {S : System Goldilocks Digest}
+    {mb : StarkWire.BatchProof} {a : PinnedBatch} (h : RunnableChecks k m S mb a) :
+    RunnableChecksQ Stark.quotientLog k m S mb a :=
+  ⟨h.claimsCov, h.firstSize, h.pinnedSize, fun i p P hp hP => (h.shards i p P hp hP).toQ⟩
 
 /-- **The PCS run of every shard** (the residual proof obligation): for every shard, `PcsRun` at
 the state after the shard's main challenges, on the shard's pinned opening claims. -/

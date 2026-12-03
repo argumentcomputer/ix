@@ -197,7 +197,8 @@ theorem preambleClaimsOk_of_claimsAtMostOne
 open MirrorFixture in
 /-- The runnable checks of `MirrorFixture.fullAtB` other than the claims bound: the two
 challenger buffers of the preamble, equal shard counts, and `shardB` at every shard. -/
-def restAtB (k : Key) (m : SysKey) (S : System Goldilocks Digest) (mb : StarkWire.BatchProof)
+def restAtBQ (qlog : CertiFri.Stark.Circuit Goldilocks → Nat)
+    (k : Key) (m : SysKey) (S : System Goldilocks Digest) (mb : StarkWire.BatchProof)
     (a : PinnedBatch) : Bool :=
   decide ((challenger3V6Batch.observeAll (v6BatchInit k)
       (batchFirstMessage S a.batch.preamble)).input.size ≤ 1024 * 2 ^ 64)
@@ -206,51 +207,65 @@ def restAtB (k : Key) (m : SysKey) (S : System Goldilocks Digest) (mb : StarkWir
     && (shardProofListToList mb.proofs).length == a.batch.proofs.size
     && (List.range (shardProofListToList mb.proofs).length).all fun i =>
       match (shardProofListToList mb.proofs)[i]?, a.batch.proofs[i]? with
-      | some p, some P => shardB k m S mb a i p P
+      | some p, some P => shardBQ qlog k m S mb a i p P
       | _, _ => false
 
-theorem fullAtB_eq (k : Key) (m : SysKey) (S : System Goldilocks Digest)
+/-- `restAtBQ` with the shipped shape check. -/
+abbrev restAtB := restAtBQ Stark.quotientLog
+
+theorem fullAtB_eq (qlog : CertiFri.Stark.Circuit Goldilocks → Nat)
+    (k : Key) (m : SysKey) (S : System Goldilocks Digest)
     (mb : StarkWire.BatchProof) (a : PinnedBatch) :
-    MirrorFixture.fullAtB k m S mb a =
-      (preambleClaimsOk k a.batch.preamble && restAtB k m S mb a) := by
-  simp only [MirrorFixture.fullAtB, restAtB, Bool.and_assoc]
+    MirrorFixture.fullAtBQ qlog k m S mb a =
+      (preambleClaimsOk k a.batch.preamble && restAtBQ qlog k m S mb a) := by
+  simp only [MirrorFixture.fullAtBQ, restAtBQ, Bool.and_assoc]
   rfl
 
 /-- `restAtB` on the decoded bytes, false when the batch or the system does not decode. -/
-def restRunnableB (kb pb : ByteArray) (k : Key) : Bool :=
+def restRunnableBQ (qlog : CertiFri.Stark.Circuit Goldilocks → Nat) (kb pb : ByteArray)
+    (k : Key) : Bool :=
   match decodeBatchPinned pb, k.toPinnedSystem with
   | some a, some S =>
-    restAtB k (readSystem (ofBytes kb.data.toList)).val S
+    restAtBQ qlog k (readSystem (ofBytes kb.data.toList)).val S
       (readBatchProof 1 (ofBytes pb.data.toList)).val a
   | _, _ => false
 
 /-- **The strict root entry**: the mirror's root verifier, at most one claim, no longer than the
 key's longest lookup message (`claimsAtMostOneOk`), and the remaining runnable checks
 (`restRunnableB`) under CertiFRI's decoding of the key. -/
-def verifyRootBytesStrict (r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 : Nat)
+def verifyRootBytesStrictQ (qlog : CertiFri.Stark.Circuit Goldilocks → Nat)
+    (r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 : Nat)
     (kb cb pb : ByteArray) : Bool :=
   verifyRootBytesWithFloor 1 r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7
       (ofBytes kb.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) == 1
     && claimsAtMostOneOk (readSystem (ofBytes kb.data.toList)).val
       (readClaims (ofBytes cb.data.toList)).val == 1
     && match decodeKey kb with
-      | some k => restRunnableB kb pb k
+      | some k => restRunnableBQ qlog kb pb k
       | none => false
+
+/-- `restRunnableBQ` with the shipped shape check. -/
+abbrev restRunnableB := restRunnableBQ Stark.quotientLog
+
+/-- `verifyRootBytesStrictQ` with the shipped shape check. -/
+abbrev verifyRootBytesStrict := verifyRootBytesStrictQ Stark.quotientLog
 
 /-- **The strict entry gives CertiFRI's pinned verifier, under the key check alone.** If
 `verifyRootBytesStrict` accepts `kb`, `cb`, `pb`, `decodeKey kb = some k` and `Pinned.keyOk k`,
 then `Pinned.verifyBatchBytesPinned kb cb pb` accepts. -/
-theorem verifyBatchBytesPinned_of_strict
+theorem verifyBatchBytesPinnedQ_of_strict {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
     {r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 : Nat} {kb cb pb : ByteArray} {k : Key}
-    (h : verifyRootBytesStrict r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 kb cb pb = true)
+    (h : verifyRootBytesStrictQ qlog r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 kb cb pb =
+      true)
     (hk : decodeKey kb = some k) (hkey : Ix.Cert.MultiStark.Pinned.keyOk k = true) :
-    Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned kb cb pb = true := by
-  simp only [verifyRootBytesStrict, hk, Bool.and_eq_true, beq_iff_eq] at h
+    Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinnedQ qlog kb cb
+      (Ix.Cert.MultiStark.Pinned.proofMessagesBytes pb) pb = true := by
+  simp only [verifyRootBytesStrictQ, hk, Bool.and_eq_true, beq_iff_eq] at h
   obtain ⟨⟨hacc, hone⟩, hrest⟩ := h
-  refine verifyBatchBytesPinned_of_mirrorRunnable hacc hk hkey
+  refine verifyBatchBytesPinnedQ_of_mirrorRunnable hacc hk hkey
     (MirrorFixture.mirrorRunnableFull_of_b ?_)
-  unfold MirrorFixture.mirrorRunnableFullB
-  unfold restRunnableB at hrest
+  unfold MirrorFixture.mirrorRunnableFullBQ
+  unfold restRunnableBQ at hrest
   cases ha : decodeBatchPinned pb with
   | none => simp [ha] at hrest
   | some a =>
@@ -260,6 +275,15 @@ theorem verifyBatchBytesPinned_of_strict
       simp only [ha, hS] at hrest ⊢
       rw [fullAtB_eq, preambleClaimsOk_of_claimsAtMostOne hacc hk hkey hone ha, hrest]
       rfl
+
+/-- `verifyBatchBytesPinnedQ_of_strict` with the shipped shape check. -/
+theorem verifyBatchBytesPinned_of_strict
+    {r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 : Nat} {kb cb pb : ByteArray} {k : Key}
+    (h : verifyRootBytesStrict r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 kb cb pb = true)
+    (hk : decodeKey kb = some k) (hkey : Ix.Cert.MultiStark.Pinned.keyOk k = true) :
+    Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned kb cb pb = true := by
+  rw [Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned_eq_q]
+  exact verifyBatchBytesPinnedQ_of_strict (qlog := Stark.quotientLog) h hk hkey
 
 end WireBridge
 

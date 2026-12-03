@@ -234,7 +234,8 @@ openings. -/
 theorem fixedRows_eq {m : SysKey} {k : Key} {sys : System Goldilocks Digest}
     (hrel : SysKeyRel m k) (hchk : k.check = true) (hs : k.toPinnedSystem = some sys)
     (hrank : OptIdxRanked 0 m.prepIndices) {P : Wire.ShardProof}
-    (hsh : Stark.shapeOk sys P = true) (hfa : FixedActive sys P.active) :
+    {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+    (hsh : Stark.shapeOkWith qlog sys P = true) (hfa : FixedActive sys P.active) :
     (activeIndices P.active).zipIdx.filterMap (fun x =>
         if (sys.preprocessedIndices.getD x.1 none).isNone then none
         else some (preprocessedRows sys P x.1)) = P.preprocessedOpened.toList := by
@@ -279,11 +280,12 @@ ranked key related to CertiFRI's, CertiFRI's `shapeOk`, every circuit with an in
 mirror's fixed round present exactly with a fixed commitment, and claimed values at `z₀` related
 to CertiFRI's and passing `shardPinsOk`, the fixed batch of CertiFRI's pinned claims is the
 mirror's fixed round. -/
-theorem fixedClaimsRel_of_pinned {m : SysKey} {k : Key} {sys : System Goldilocks Digest}
+theorem fixedClaimsRel_of_pinnedWith {m : SysKey} {k : Key} {sys : System Goldilocks Digest}
     (hrel : SysKeyRel m k) (hchk : k.check = true) (hs : k.toPinnedSystem = some sys)
     (hrank : OptIdxRanked 0 m.prepIndices)
     {p : StarkWire.ShardProof} {P : Wire.ShardProof} (hP : ShardRel p P)
-    (hsh : Stark.shapeOk sys P = true) (hfa : FixedActive sys P.active)
+    {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+    (hsh : Stark.shapeOkWith qlog sys P = true) (hfa : FixedActive sys P.active)
     (hsc : (selectActiveCircuits m.circuits p.active).ok = 1)
     (hsp : (selectActivePrep m.prepIndices p.active).ok = 1)
     (hpm : (m.prepCommit = .noCommit ∧ p.preprocessedOpened = .noPreprocessed) ∨
@@ -401,5 +403,29 @@ theorem fixedClaimsRel_of_pinned {m : SysKey} {k : Key} {sys : System Goldilocks
         cases o <;> rfl
       rw [← hPn]
       exact hfx
+
+/-- `fixedClaimsRel_of_pinnedWith` with the shipped shape check. -/
+theorem fixedClaimsRel_of_pinned {m : SysKey} {k : Key} {sys : System Goldilocks Digest}
+    (hrel : SysKeyRel m k) (hchk : k.check = true) (hs : k.toPinnedSystem = some sys)
+    (hrank : OptIdxRanked 0 m.prepIndices)
+    {p : StarkWire.ShardProof} {P : Wire.ShardProof} (hP : ShardRel p P)
+    (hsh : Stark.shapeOk sys P = true) (hfa : FixedActive sys P.active)
+    (hsc : (selectActiveCircuits m.circuits p.active).ok = 1)
+    (hsp : (selectActivePrep m.prepIndices p.active).ok = 1)
+    (hpm : (m.prepCommit = .noCommit ∧ p.preprocessedOpened = .noPreprocessed) ∨
+      (∃ c r, m.prepCommit = .someCommit c ∧ p.preprocessedOpened = .somePreprocessed r))
+    {pinsM : ExtGlListList} {pins : Array (Array GoldilocksExt3)} (hpr : ExtListListRel pinsM pins)
+    (hpins : Stark.shardPinsOk sys P.active pins = true) {z0m : ExtGl} {lb : Nat}
+    (hpo : (pinnedOpenings 1 z0m p.logDegrees lb (selectActiveCircuits m.circuits p.active).circuits
+      (selectActivePrep m.prepIndices p.active).prepIndices pinsM p.stage1Opened
+      p.preprocessedOpened).ok = 1)
+    (ζ z0 : GoldilocksExt3) :
+    FixedClaimsRel p.logDegrees (selectActivePrep m.prepIndices p.active).prepIndices ζ z0
+      ((openingClaimsPinned sys P ζ z0 pins).toList.drop 3)
+      (pinnedOpenings 1 z0m p.logDegrees lb (selectActiveCircuits m.circuits p.active).circuits
+        (selectActivePrep m.prepIndices p.active).prepIndices pinsM p.stage1Opened
+        p.preprocessedOpened).prepOpt :=
+  fixedClaimsRel_of_pinnedWith (qlog := Stark.quotientLog) hrel hchk hs hrank hP hsh hfa hsc hsp
+    hpm hpr hpins hpo ζ z0
 
 end WireBridge

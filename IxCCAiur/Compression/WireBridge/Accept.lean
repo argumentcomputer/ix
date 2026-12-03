@@ -1,6 +1,7 @@
 import IxCCAiur.Compression.WireBridge.ComposePolicy
 import IxCCAiur.Compression.WireBridge.FixedActive
 import IxCCAiur.Compression.WireBridge.ClaimsBound
+import Ix.Cert.MultiStark.PinnedWeak
 
 /-! # The pinned byte-level verifier from the root verifier (`WireBridge.Accept`)
 
@@ -226,6 +227,48 @@ theorem verifyBatchBytesPinned_of_root
       simpa using hfix
     · exact hpow
   exact Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinnedWith_of hk hkey hS hcs hdm ha
+    (by simp [hmsg, hrows, hpow]) hpre (hcore a S ha hS) hcl rfl
+    (by simp [Profile.statementAdmitted, Ix.Cert.MultiStark.Pinned.aiurProfile])
+
+
+/-- `verifyBatchBytesPinned_of_root` for `Pinned.verifyBatchBytesPinnedQ qlog`, from CertiFRI's
+pinned STARK verifier with the shape check `shapeOkWith qlog`. -/
+theorem verifyBatchBytesPinnedQ_of_root {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+    {r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 : Nat} {kb cb pb : ByteArray} {k : Key}
+    (hacc : verifyRootBytesWithFloor 1 r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7
+      (ofBytes kb.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1)
+    (hk : decodeKey kb = some k) (hkey : Ix.Cert.MultiStark.Pinned.keyOk k = true)
+    (hcov : ∀ a, decodeBatchPinned pb = some a → preambleClaimsOk k a.batch.preamble = true)
+    (hcore : ∀ a S, decodeBatchPinned pb = some a → k.toPinnedSystem = some S →
+      (Ix.Cert.MultiStark.Pinned.aiurProfile k).verifyBatchPinnedWith qlog (v6BatchInit k) S a =
+        true) :
+    Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinnedQ qlog kb cb
+      (Ix.Cert.MultiStark.Pinned.proofMessagesBytes pb) pb = true := by
+  obtain ⟨a, ha, hmsg, hrows, hpow, hdm, -⟩ := verifyRootBytesWithFloor_pinned_policy hacc hk hkey
+  obtain ⟨⟨cs, hcs, hcrel⟩, a', S, ha', hS, hrelB, hbud⟩ :=
+    verifyRootBytesWithFloor_pinned_decode_rowBudget hacc hk hkey
+  rw [ha] at ha'
+  cases ha'
+  obtain ⟨hpin, -, -⟩ := Ix.Cert.MultiStark.Pinned.keyOk_checks hkey
+  obtain ⟨hrel, -, -, -⟩ := verifyRootBytesWithFloor_decoders hacc hk
+  have hp1 : (readSystem (ofBytes kb.data.toList)).val.params.pinning = 1 := by
+    rw [hrel.1.2.2.2.2.2.2.2, hpin]; rfl
+  obtain ⟨-, -, hvb, hsame⟩ := verifyRootBytesWithFloor_assertClaims hacc
+  rw [hp1] at hvb hsame
+  have hcl : CertiFri.P3.batchClaims a.batch = cs := by
+    refine batchClaims_eq hrelB.1.1 hcrel ?_
+    rw [← verifyBatchWithFloor_claims hvb]
+    exact (CompressWrapSpec.assertSameClaims_eq_one_iff _ _).mp hsame
+  obtain ⟨input, lch, fch, z0, acc, hsh⟩ := verifyBatchWithFloor_shards hvb
+  have hfix : Stark.Admissible.fixedActiveOk S a.batch.preamble = true :=
+    fixedActiveOk_of_verifyShards hrel hS hrelB.1.1 hsh
+  have hpre : (Ix.Cert.MultiStark.Pinned.aiurProfile k).pinnedPreambleChecks S a.batch = true := by
+    simp only [Profile.pinnedPreambleChecks, Profile.preambleChecks, Bool.and_eq_true]
+    refine ⟨⟨hcov a ha, ?_, ?_⟩, hbud⟩
+    · show (!true || _) = true
+      simpa using hfix
+    · exact hpow
+  exact Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinnedQ_of hk hkey hS hcs hdm ha
     (by simp [hmsg, hrows, hpow]) hpre (hcore a S ha hS) hcl rfl
     (by simp [Profile.statementAdmitted, Ix.Cert.MultiStark.Pinned.aiurProfile])
 

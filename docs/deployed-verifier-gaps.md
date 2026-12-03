@@ -27,14 +27,12 @@ kinds remain:
   the bound follows from mirror acceptance, `decodeKey` and `keyOk`
   (`WireBridge.preambleClaimsOk_of_claimsAtMostOne`), except for the claim's length, which is a
   property of the key (row 2).
-* **Reachable, not soundness-relevant, but a completeness gap of CertiFRI against the circuit.**
-  The quotient-domain conjunct of `Stark.shapeOk` (row 4): a proof with a trace of `2^k` rows,
-  `k > 32 − logBlowup − log₂ qd`, made honestly (the quotient domain of `2^(k + log₂ qd)` points
-  exists in Goldilocks while `k + log₂ qd ≤ 32`), is accepted by the circuit and rejected by
-  CertiFRI.
-  This needs at least `2^(33 − logBlowup − log₂ qd)` rows in one trace. Such a child makes the
-  extraction hypothesis of review item H2 (`RootChildrenKnowledgeSound` stated with CertiFRI
-  acceptance) false for the deployed circuit, until the circuit or CertiFRI changes.
+* **Closed by targeting CertiFRI's weak verifier.** The quotient-domain conjunct of
+  `Stark.shapeOk` (row 4) is reachable (traces of `2^29` and `2^30` rows) but completeness-only:
+  CertiFRI proves soundness and knowledge soundness for the pinned verifier without it
+  (`Profile.verifyBytesPinnedWeak`), and the bridge reaches that verifier
+  (`verifyBatchBytesPinnedWeak_of_strictDerived`). An extraction hypothesis stated with
+  CertiFRI's weak acceptance holds for children with such traces.
 * **Identities between the two decoders, unproved.** `pcsLayoutOk`, `proofLayoutOk` and part of
   `inputLayoutOk` say that the mirror and CertiFRI lay out the same decoded bytes the same way.
   They hold on the three honest fixtures (`WireBridge.MirrorFixture`), and no counterexample is
@@ -48,7 +46,7 @@ kinds remain:
 | 1 | At most one claim per shard (`preambleClaimsOk`, `Admissible.preambleCoveredOk` with `bounds.claims = 1`) | No per-shard bound: `claims_acc` folds every claim of a header (`StarkVerifier.lean:478-485`); the batch's claims are the concatenation of the headers' claims (`batch_claims`, `:1358-1365`) and must equal the claims bytes (`verify_batch_at`, `:1392-1398`) | For a batch alone, yes (`WireBridge.preambleCoveredOk_two_claims`). Not under a deployed consumer: the aggregator takes exactly one claim per child (`aggr_only_claim`, `Aggregation.lean:677-681`), and the root's claims bytes are bound by digest (`CompressWrap.lean:24-38`, `Recursion.lean:27`, `:31`) to the one-claim serialization `ix verify` computes (`Ix/Cli/FormalAggregate.lean:68`, `:137`) | Only for the size of the error term, not for which statement is proved: the shard a claim sits in does not enter the check (one global LogUp sum, `verify_shards` `StarkVerifier.lean:1324-1337`, `:1388`), and every claim is in the claims bytes. In CertiFRI `B.claims` enters only the item counts of the numeric bounds (`itemBound`, `rowItemBound`, `boundsMax`, `CertiFri/Stark/Admissible.lean:202-251`) | **Proved**: `WireBridge.preambleClaimsOk_of_claimsAtMostOne` (`IxCCAiur/Compression/WireBridge/StrictEntry.lean`): mirror acceptance, `decodeKey kb = some k`, `keyOk k` and claims bytes holding no claim or one claim no longer than the key's longest lookup message give `preambleClaimsOk k a.batch.preamble` | `claimsAtMostOneOk` (same file), checked in `verifyRootBytesStrict` |
 | 2 | Claim length `≤ max 3 (maxLookupLen k)` (same check) | No bound: `fingerprint_vals` reads any length (`StarkVerifier.lean:469-476`); the aggregator fixes the child claim's length to `10` (IxVM) or `18` (aggregation) (`Aggregation.lean:719`, `:725`) | Only if the key's longest lookup message is shorter than the claim the consumer pins, a property of the pinned key | No, if the key has a lookup message at least as long as the claim: an Aiur claim is a function-channel message that the entry function's circuit provides, so the honest key has such a lookup. A claim longer than every provided message balances only by a collision of fingerprints (Schwartz–Zippel in the fingerprint challenge, degree the claim length) | **Executed per key**: `KeyBounds.claimLenOk` (`Ix/Cert/MultiStark/KeyBoundsCore.lean`, spec `claimLenOk_spec`); `key-parity bounds` (compiled) finds `maxLookupLen 163` on the IxVM, verifier and aggregation keys computed from the sources, so `claimLenOk` holds at `10` and `18` | Closed for those keys by the per-key check; `claimsAtMostOneOk` in the strict entries checks the same length against `messageLenMax` (`= max 3 (maxLookupLen k)`, `messageLenMax_eq_maxLookupLen`) |
 | 3 | At most `2^16` shards, `2 · 2^16` messages of at most `max 3 (maxLookupLen k)` words (rest of the same check) | `assert_shard_count_ok` (`StarkVerifier.lean:682-690`, `1 ≤ n ≤ 2^16`); `assert_closure_pairs_n` (`:1049-1081`, fewer than `2^16` pairs of 3-word messages) | No | — | **Proved**, as part of `preambleClaimsOk_of_claimsAtMostOne` (from `verifyBatchWithFloor_parts`, `assertClosurePairs_len`, `assertClosurePairs_args`) | none |
-| 4 | Quotient domain `k + log₂ qd ≤ maxLogDegree = 32 − logBlowup` per active circuit (`Stark.shapeOk`, `CertiFri/Stark/Verifier.lean:161`) | Only `k < 32` (`StarkVerifier.lean:427`), `k ≤ 32` (`log_degree_ok`, `:656-664`), and `k + logBlowup ≤ log_gmax ≤ 32` (`heights_fit`, `Pcs.lean:388-394`, `:987-988`); the batch row bound is `2^39` (`at_most_row_bound`, `StarkVerifier.lean:861-865`) | Yes: a proof with a trace of `2^k` rows, `32 − logBlowup − log₂ qd < k ≤ 32 − logBlowup`, made honestly (its quotient domain exists while `k + log₂ qd ≤ 32`), passes the circuit and fails CertiFRI. It needs at least `2^(33 − logBlowup − log₂ qd)` rows | Argument that it is not: the circuit checks `C(ζ)/Z_H(ζ) = Σᵢ ζ^(2^k·i) Qᵢ(ζ)` (`ood_loop`, `StarkVerifier.lean:457-463`) with each chunk `Qᵢ` committed and FRI-checked at height `k + logBlowup ≤ 32`; the identity argument (Schwartz–Zippel in `ζ`) does not need a quotient domain of size `2^(k + log₂ qd)` in the field. In CertiFRI, the lemmas that destructure `shapeOk` (`shapeOk_active`, `Exec/Stark/Link.lean:206`; `shapeOk_activeJ`, `JohnsonShardLink.lean:307`; `shapeOk_activeO`, `JohnsonOpenLink.lean:107`; `shapeOk_rows`, `Preamble.lean:155`; `sizes_of_shapeOk`, `Lookups.lean:234`) discard this conjunct, and a search of `Proofs/` finds the expression only in completeness proofs | Search and argument; not proved that no CertiFRI lemma needs it (a rebuild of CertiFRI with the conjunct replaced by `k ≤ maxLogDegree` would settle it; not done here). On the keys computed from the sources (`key-parity bounds`): `logBlowup 2`, `maxLogDegree 30`, largest quotient degree `4`, so the conjunct holds for every trace of at most `2^28` rows (`KeyBounds.quotientDomainOk sys 28`); the circuit admits `2^29` and `2^30` | Honest provers (traces of at most `2^26` rows): closed by the per-key check `quotientDomainOk sys 26`. Adversarial `k ∈ {29, 30}`: the deployed circuit lacks the check; either add `k + log₂ qd ≤ 32 − logBlowup` to `ood_loop` (next to `:427`), or restate CertiFRI's pinned soundness theorems without the conjunct |
+| 4 | Quotient domain `k + log₂ qd ≤ maxLogDegree = 32 − logBlowup` per active circuit (`Stark.shapeOk`, `CertiFri/Stark/Verifier.lean:161`) | Only `k < 32` (`StarkVerifier.lean:427`), `k ≤ 32` (`log_degree_ok`, `:656-664`), and `k + logBlowup ≤ log_gmax ≤ 32` (`heights_fit`, `Pcs.lean:388-394`, `:987-988`); the batch row bound is `2^39` (`at_most_row_bound`, `StarkVerifier.lean:861-865`) | Yes, for traces of `2^29` and `2^30` rows on the source keys (`logBlowup 2`, largest quotient degree `4`) | **Completeness-only.** CertiFRI 04ebc3a proves the pinned soundness and knowledge-soundness theorems, with the same bounds and conclusions, for `Profile.verifyBytesPinnedWeak` (`shapeOkWeak`: `k ≤ maxLogDegree` in place of the quotient-domain bound; `CertiFriProofs/P3/VerifyBytesPinnedWeak.lean`, `VerifyBytesPinnedWeakExtract.lean`) | **Proved**: `WireBridge.verifyBatchBytesPinnedWeak_of_strictDerived` (`StrictDerived.lean`): the strict entry with the weak shape check (`verifyRootBytesStrictDerivedWeak`) gives `Pinned.verifyBatchBytesPinnedWeak` under `decodeKey`, `keyOk` and `programKeyBoundsOk`; the bridge is proved for `shapeOkWith qlog`, every `qlog` | Closed: target the weak verifier; no circuit change needed |
 | 5 | The other conjuncts of `Stark.shapeOk` | Enforced: one bit per circuit (`StarkVerifier.lean:1277-1278`), an active circuit (`:1273`, `:1281`), one log-degree, row group and accumulator per active circuit (`:1274-1276`, `:1281`, `:1287`), widths of the opened rows (`:441-446`, quotient `:459-461`), fixed height (`:450`), every circuit with a fixed trace active (`select_active_circuits` `:504`, `select_active_prep` `:516`), no fixed rows left over (`ood_loop` `:416-420`); the commitment/fixed-circuit correspondence is a key property (`readSystem`'s `trailerOk`, `keyOk`) | No | — | The circuit checks are cited; `WireBridge.Canonical` proves the fixed-round part for the mirror (`oodLoop_eq_zero_of_ranked`); the full conjunct is not derived in Lean | Restate each as a mirror-side check and derive `Stark.shapeOk` from it and the decoder relation |
 | 6 | Tensor challenge cap `kCol + kOpen ≤ 32`, `logMaxHeight ≤ 32` (`tensorCapOk`, `CertiFri/Stark/Verifier.lean:487-492`) | Counts computed and used without a cap (`Pcs.lean:963-977`); `log_gmax ≤ 32` (`:987`). On the aggregation key: widest matrix `821`, `97` circuits, `10 + 10` challenges | Only through the key: `kCol` is `tensorNumChallenges` of the widest opened row, whose widths are pinned to the key's (row 5), and `kOpen` of the openings per height, at most `5 + pinning + 2 + pinning` per active circuit (`openings_at_height`, `Pcs.lean:188-212`) | CertiFRI uses the cap for its tensor-batching proximity bound (`tensor_le_of_tensorCapOk`, `Proofs/CertiFriProofs/P3/ByteQueries.lean:1013`). It is a key property | **Proved**: `KeyBounds.tensorCapOk_of_keyOk` (`Ix/Cert/MultiStark/KeyBounds.lean`): a shard passing `Stark.shapeOk` with claimed values at `z₀` of its bitmap's layout, under an admissible system passing the per-key `tensorKeyOk` (widest matrix and `9` openings per circuit within `32` challenges; `maxLogDegree + logBlowup ≤ 32`), passes `tensorCapOk`. `ix verify`'s key check runs `tensorKeyOk` (`FixedTables.programKeyBoundsOk` in `programKeyCheck`, spec `programKeyCheck_bounds`). `WireBridge.verifyBatchBytesPinned_of_strictKeyed` drops the per-shard cap from the strict entry | Closed: per-key check |
 | 7 | One input batch per commitment and one row per matrix at every query (`proofLayoutOk`, `WireBridge/ClaimsLayout.lean:33`) | Enforced on the circuit's own decoded proof: `3 + prep_count` input openings (`Pcs.lean:951`); rows walked in lockstep with the matrices (§8, `inputWidthsOk`) | No proof the circuit accepts fails it unless the mirror and CertiFRI decode the opening proof differently; they are related field by field (`FriRel`, `PinnedBatchRel`) | — | Argument from `FriRel` and `inputWidthsOk`; the composition is not proved | Derive from `FriRel`, `shardMirrorShapeOk` and the input-opening count |
@@ -91,8 +89,8 @@ true`. It accepts the three fixtures and rejects a changed claimed value (`#guar
 must become a check on the mirror's objects with a lemma back to CertiFRI's, in this order of
 work:
 
-1. row 4: the quotient-domain comparison, a new check (the only one with no counterpart in the
-   circuit);
+1. row 4: none; the bridge targets CertiFRI's weak verifier, whose shape check is the bound the
+   circuit makes (`verifyBatchBytesPinnedWeak_of_strictDerived`);
 2. rows 2 and 6: key-level checks at admission, run once per pinned key;
 3. rows 5 and 13: restate the checks the circuit already makes in the mirror (`ShapeChecks.lean`
    has the shape checks) and derive `Stark.shapeOk`, `zetaOk`, `pinningPointOk`;
@@ -116,13 +114,14 @@ what the deployed circuit does:
 | Remaining per-proof condition | Deployed circuit | What closes it |
 |---|---|---|
 | `claimsAtMostOneOk` | performs the equivalent in every consumer (one claim of `10` or `18` words) plus `maxLookupLen ≥ 18` per key | a lemma from the consumer's claim check; not written |
-| `Stark.shapeOk`, quotient-domain conjunct (row 4) | **lacks** it for `k ∈ {29, 30}` | circuit check, or CertiFRI restated without the conjunct |
+| `Stark.shapeOk`, quotient-domain conjunct (row 4) | does not check it for `k ∈ {29, 30}` | closed: the weak strict entry checks `shapeOkWeak`, and CertiFRI's soundness holds for the weak verifier |
 | `Stark.shapeOk`, other conjuncts; `zetaOk`, `pinningPointOk`, `shardMirrorShapeOk`, `witnessBytesOk`, `openedBytesOk` (rows 5, 13) | performs them | mirror-side checks and lemmas back to CertiFRI; not written |
 | `proofLayoutOk`, `pcsLayoutOk`, `inputLayoutOk` (rows 7, 8, 10) | performs the layout on its own decoded proof | decoder identities; not proved. `WireBridge.Canonical.queryLoop_len` already gives one row per active circuit (trace batches) and per fixed height (fixed batch) at every query, the mirror half of `proofLayoutOk` |
 | four challenger-buffer bounds (row 11) | **lacks** them | circuit assertion on the stream length |
 
-So the deployed circuit lacks exactly two things the bridge needs: the quotient-domain comparison
-for traces of `2^29` and `2^30` rows, and a bound on the transcript buffers. Everything else it
+So the deployed circuit lacks exactly one thing the bridge needs: a bound on the transcript
+buffers. (The quotient-domain comparison is not needed once the bridge targets CertiFRI's weak
+verifier.) Everything else it
 performs, and the gap to CertiFRI there is unproved decoder bookkeeping, not a missing check.
 
 The keys `Ix.FormalKeyLean.formalKey` computes from the sources and the keys the Rust build
@@ -166,6 +165,18 @@ No counterexample exists to any of them. `WireBridge.verifyRootBytesStrictDerive
 (`StrictDerived.lean`) drops the three from the per-shard checks;
 `verifyBatchBytesPinned_of_strictDerived` needs only `decodeKey`, `keyOk` and
 `programKeyBoundsOk`. The per-proof checks it still makes are `claimsAtMostOneOk`, the buffer
-bounds (row 11, which the deployed circuit lacks), `Stark.shapeOk` (whose quotient-domain conjunct,
-row 4, the deployed circuit lacks for traces of `2^29` and `2^30` rows), `zetaOk`,
-`pinningPointOk`, `shardMirrorShapeOk` and the byte checks, all of which the deployed circuit makes.
+bounds (row 11, which the deployed circuit lacks), `Stark.shapeOk`, `zetaOk`, `pinningPointOk`,
+`shardMirrorShapeOk` and the byte checks. Its weak form `verifyRootBytesStrictDerivedWeak` checks
+`Stark.shapeOkWeak` in place of `Stark.shapeOk` and gives `Pinned.verifyBatchBytesPinnedWeak`
+(`verifyBatchBytesPinnedWeak_of_strictDerived`); its per-proof checks are then exactly those the
+deployed circuit makes, and the buffer bounds.
+
+## A child the aggregator accepts
+
+`WireBridge.verifyBatchBytesPinnedWeak_of_childAccepted` (`ChildWeak.lean`): the aggregator's
+child check (`aggrVerifyChildBytes`, i.e. `RunChain.ChildAcceptedInCircuit` unfolded) and its
+one-claim check of `len` words, with `decodeKey`, `keyOk`, `programKeyBoundsOk` and
+`claimLenOk k len` on the key and `restDerivedBQ (fun _ => 0)` (the per-shard checks the deployed
+circuit makes, and the buffer bounds), give `Pinned.verifyBatchBytesPinnedWeak`.
+`claimsAtMostOneOk_of_onlyClaim` (`ConsumerClaims.lean`) derives the strict entry's claims
+condition from the one-claim check and `claimLenOk`.

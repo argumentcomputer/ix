@@ -167,7 +167,7 @@ proof passing CertiFRI's `shapeOk` with claimed values of the layout of its bitm
 the proof's (as `ShardRel` relates them), and the claimed values of the main batch
 (`Stage1ClaimsRel`) and of the fixed batch (`FixedClaimsRel`) the mirror's, `MirrorRosAgree`
 holds. -/
-theorem mirrorRosAgree_of_pinned {a : PcsArgs} {params : FriParams}
+theorem mirrorRosAgree_of_pinnedWith {a : PcsArgs} {params : FriParams}
     {sys : System Goldilocks Digest} {P : Wire.ShardProof} {ζ z0 : GoldilocksExt3}
     {pins : Array (Array GoldilocksExt3)}
     (hacc : a.Accepts) (hpin : a.pinning = 1)
@@ -178,7 +178,8 @@ theorem mirrorRosAgree_of_pinned {a : PcsArgs} {params : FriParams}
     (hsd : ShapeDegrees a.logDegrees (claimShape (openingClaimsPinned sys P ζ z0 pins)))
     (hlay : pcsLayoutOk a params (openingClaimsPinned sys P ζ z0 pins) = true)
     (hz : ExtRel a.zeta ζ) (hz0 : ExtRel a.z0 z0)
-    (hsh : Stark.shapeOk sys P = true) (hfixed : sys.FixedOk)
+    {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+    (hsh : Stark.shapeOkWith qlog sys P = true) (hfixed : sys.FixedOk)
     (hpins : shardPinsOk sys P.active pins = true)
     (hLD : natListToList a.logDegrees = P.logDegrees.toList)
     (hS2 : RoundRel a.stage2 P.stage2Opened) (hQ : RoundRel a.qOpened P.quotientOpened)
@@ -200,7 +201,7 @@ theorem mirrorRosAgree_of_pinned {a : PcsArgs} {params : FriParams}
     rw [← hmaxeq, hn] at this
     omega
   have hsh' := hsh
-  unfold Stark.shapeOk at hsh'
+  unfold Stark.shapeOkWith at hsh'
   simp only [Bool.and_eq_true, bne_iff_ne, beq_iff_eq, ne_eq] at hsh'
   obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨-, -⟩, -⟩, hlen⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩ := hsh'
   have hLDlen : (natListToList a.logDegrees).length = P.logDegrees.size := by
@@ -284,7 +285,8 @@ theorem mirrorRosAgree_of_pinned {a : PcsArgs} {params : FriParams}
     (by rw [e3]; exact hQ) s3
   rw [hlb]
   refine itemsAgree_of_rounds cw a.zeta a.z0 a.logBlowup
-    (widthsUniform_openingClaimsPinned sys P hsh hfixed ζ z0 pins hpins) hcl h1 r1 h2 r2 h3 r3 ?_
+    (widthsUniform_openingClaimsPinnedWith sys P hsh hfixed ζ z0 pins hpins) hcl h1 r1 h2 r2 h3 r3
+    ?_
   -- the fixed batch
   cases hpo : a.prepOpt with
   | noPreprocessed =>
@@ -310,6 +312,30 @@ theorem mirrorRosAgree_of_pinned {a : PcsArgs} {params : FriParams}
     · exact rowsAgree_of_words (queryRows P.openingProof t) 3 _ (hg 3 O4 (by rw [hIO]; rfl)) 3 0
         _ _ round sP (by rw [List.drop_zero]; exact words2_rowsAt _ _ hO4.1 t)
 
+/-- `mirrorRosAgree_of_pinnedWith` with the shipped shape check. -/
+theorem mirrorRosAgree_of_pinned {a : PcsArgs} {params : FriParams}
+    {sys : System Goldilocks Digest} {P : Wire.ShardProof} {ζ z0 : GoldilocksExt3}
+    {pins : Array (Array GoldilocksExt3)}
+    (hacc : a.Accepts) (hpin : a.pinning = 1)
+    (hlb : params.logBlowup = a.logBlowup) (hlf : params.logFinalPolyLen = 0)
+    (hnq : params.numQueries = a.numQueries)
+    (hn : logMaxHeight params.logBlowup (claimShape (openingClaimsPinned sys P ζ z0 pins)) =
+      a.logGmax)
+    (hsd : ShapeDegrees a.logDegrees (claimShape (openingClaimsPinned sys P ζ z0 pins)))
+    (hlay : pcsLayoutOk a params (openingClaimsPinned sys P ζ z0 pins) = true)
+    (hz : ExtRel a.zeta ζ) (hz0 : ExtRel a.z0 z0)
+    (hsh : Stark.shapeOk sys P = true) (hfixed : sys.FixedOk)
+    (hpins : shardPinsOk sys P.active pins = true)
+    (hLD : natListToList a.logDegrees = P.logDegrees.toList)
+    (hS2 : RoundRel a.stage2 P.stage2Opened) (hQ : RoundRel a.qOpened P.quotientOpened)
+    (hF : FriRel a.opening P.openingProof)
+    (hS1 : Stage1ClaimsRel a.stage1 sys P pins)
+    (hFix : FixedClaimsRel a.logDegrees a.prepIndices ζ z0
+      ((openingClaimsPinned sys P ζ z0 pins).toList.drop 3) a.prepOpt) :
+    MirrorRosAgree a params (openingClaimsPinned sys P ζ z0 pins) P.openingProof :=
+  mirrorRosAgree_of_pinnedWith (qlog := Stark.quotientLog) hacc hpin hlb hlf hnq hn hsd hlay hz
+    hz0 hsh hfixed hpins hLD hS2 hQ hF hS1 hFix
+
 /-- **Every query of CertiFRI's tensor check at the pinned claims, from the mirror.** As
 `pcsQueriesAgreeW_of_rosAgree` at the claims `openingClaimsPinned sys P ζ z0 pins`, with
 `MirrorRosAgree` from `mirrorRosAgree_of_pinned`: beyond the input commitments
@@ -328,7 +354,8 @@ theorem pcsQueriesAgreeW_of_pinned {a : PcsArgs} (hacc : a.Accepts) {params : Fr
     (hpin : a.pinning = 1)
     (hlay : pcsLayoutOk a params (openingClaimsPinned sys P ζ z0 pins) = true)
     (hz : ExtRel a.zeta ζ) (hz0 : ExtRel a.z0 z0)
-    (hsh : Stark.shapeOk sys P = true) (hfixed : sys.FixedOk)
+    {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+    (hsh : Stark.shapeOkWith qlog sys P = true) (hfixed : sys.FixedOk)
     (hpins : shardPinsOk sys P.active pins = true)
     (hLD : natListToList a.logDegrees = P.logDegrees.toList)
     (hS2 : RoundRel a.stage2 P.stage2Opened) (hQ : RoundRel a.qOpened P.quotientOpened)
@@ -343,7 +370,7 @@ theorem pcsQueriesAgreeW_of_pinned {a : PcsArgs} (hacc : a.Accepts) {params : Fr
     rw [hlb, logMaxHeight_of_treeDepthOk hsd hd]
     exact (logGmax_of_shape hsch hf).symm
   exact pcsQueriesAgreeW_of_rosAgree hacc hF hshape hlb hfp hnq hsd hin
-    (mirrorRosAgree_of_pinned hacc hpin hlb (hfp.trans hlfa) hnq hn hsd hlay hz hz0 hsh hfixed
+    (mirrorRosAgree_of_pinnedWith hacc hpin hlb (hfp.trans hlfa) hnq hn hsd hlay hz hz0 hsh hfixed
       hpins hLD hS2 hQ hF hS1 hFix)
 
 end WireBridge

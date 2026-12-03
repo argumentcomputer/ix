@@ -33,11 +33,12 @@ open CertiFri CertiFri.Fri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire
 /-! ## The runnable checks as one Boolean -/
 
 /-- `RunnableShard`, `MirrorPcsShard` and `MirrorInputShard` of shard `i` as one Boolean. -/
-def shardB (k : Key) (m : SysKey) (S : System Goldilocks Digest) (mb : StarkWire.BatchProof)
+def shardBQ (qlog : CertiFri.Stark.Circuit Goldilocks → Nat)
+    (k : Key) (m : SysKey) (S : System Goldilocks Digest) (mb : StarkWire.BatchProof)
     (a : PinnedBatch) (i : Nat) (p : StarkWire.ShardProof) (P : Wire.ShardProof) : Bool :=
   decide ((challenger3V6Batch.observeAll (shardState k S a i) (secondMessage P)).input.size
       ≤ 1024 * 2 ^ 64)
-    && Stark.shapeOk S P
+    && Stark.shapeOkWith qlog S P
     && zetaOk P (mainChallenges challenger3V6Batch (shardState k S a i) P).zeta
     && pinningPointOk S.fri.logBlowup P (zOf (v6BatchInit k) S a).1
     && tensorCapOk S.fri (claimShape (shardClaims k S a i P))
@@ -52,7 +53,8 @@ def shardB (k : Key) (m : SysKey) (S : System Goldilocks Digest) (mb : StarkWire
 
 /-- `MirrorRunnableFullAt` as one Boolean: the batch-level checks, equal shard counts, and
 `shardB` at every shard. -/
-def fullAtB (k : Key) (m : SysKey) (S : System Goldilocks Digest) (mb : StarkWire.BatchProof)
+def fullAtBQ (qlog : CertiFri.Stark.Circuit Goldilocks → Nat)
+    (k : Key) (m : SysKey) (S : System Goldilocks Digest) (mb : StarkWire.BatchProof)
     (a : PinnedBatch) : Bool :=
   preambleClaimsOk k a.batch.preamble
     && decide ((challenger3V6Batch.observeAll (v6BatchInit k)
@@ -62,37 +64,48 @@ def fullAtB (k : Key) (m : SysKey) (S : System Goldilocks Digest) (mb : StarkWir
     && (shardProofListToList mb.proofs).length == a.batch.proofs.size
     && (List.range (shardProofListToList mb.proofs).length).all fun i =>
       match (shardProofListToList mb.proofs)[i]?, a.batch.proofs[i]? with
-      | some p, some P => shardB k m S mb a i p P
+      | some p, some P => shardBQ qlog k m S mb a i p P
       | _, _ => false
 
+/-- `shardBQ` with the shipped shape check. -/
+abbrev shardB := shardBQ Stark.quotientLog
+
+/-- `fullAtBQ` with the shipped shape check. -/
+abbrev fullAtB := fullAtBQ Stark.quotientLog
+
 /-- `MirrorRunnableFull` as one Boolean, false when the batch or the system does not decode. -/
-def mirrorRunnableFullB (kb pb : ByteArray) (k : Key) : Bool :=
+def mirrorRunnableFullBQ (qlog : CertiFri.Stark.Circuit Goldilocks → Nat) (kb pb : ByteArray)
+    (k : Key) : Bool :=
   match decodeBatchPinned pb, k.toPinnedSystem with
   | some a, some S =>
-    fullAtB k (readSystem (ofBytes kb.data.toList)).val S
+    fullAtBQ qlog k (readSystem (ofBytes kb.data.toList)).val S
       (readBatchProof 1 (ofBytes pb.data.toList)).val a
   | _, _ => false
 
-theorem fullAt_of_b {k : Key} {m : SysKey} {S : System Goldilocks Digest}
-    {mb : StarkWire.BatchProof} {a : PinnedBatch} (h : fullAtB k m S mb a = true) :
-    MirrorRunnableFullAt k m S mb a := by
-  simp only [fullAtB, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, List.all_eq_true,
+/-- `mirrorRunnableFullBQ` with the shipped shape check. -/
+abbrev mirrorRunnableFullB := mirrorRunnableFullBQ Stark.quotientLog
+
+theorem fullAt_of_b {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+    {k : Key} {m : SysKey} {S : System Goldilocks Digest}
+    {mb : StarkWire.BatchProof} {a : PinnedBatch} (h : fullAtBQ qlog k m S mb a = true) :
+    MirrorRunnableFullAtQ qlog k m S mb a := by
+  simp only [fullAtBQ, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, List.all_eq_true,
     List.mem_range] at h
   obtain ⟨⟨⟨⟨hcl, hfs⟩, hps⟩, -⟩, hall⟩ := h
   have hsh : ∀ (i : Nat) (p : StarkWire.ShardProof) (P : Wire.ShardProof),
       (shardProofListToList mb.proofs)[i]? = some p → a.batch.proofs[i]? = some P →
-      shardB k m S mb a i p P = true := by
+      shardBQ qlog k m S mb a i p P = true := by
     intro i p P hp hP
     have hi := hall i (List.getElem?_eq_some_iff.mp hp).1
     rw [hp, hP] at hi
     exact hi
   have hs : ∀ (i : Nat) (p : StarkWire.ShardProof) (P : Wire.ShardProof),
       (shardProofListToList mb.proofs)[i]? = some p → a.batch.proofs[i]? = some P →
-      RunnableShard k m S a i p P ∧ MirrorPcsShard k m S mb a i p P ∧
+      RunnableShardQ qlog k m S a i p P ∧ MirrorPcsShard k m S mb a i p P ∧
         MirrorInputShard k m S mb a i p P := by
     intro i p P hp hP
     have h := hsh i p P hp hP
-    simp only [shardB, Bool.and_eq_true, decide_eq_true_eq] at h
+    simp only [shardBQ, Bool.and_eq_true, decide_eq_true_eq] at h
     obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hbuf, hshape⟩, hz⟩, hpp⟩, htc⟩, hlay⟩, hms⟩, hpl⟩, hwb⟩, hpb⟩, hin⟩,
       hob⟩ := h
     exact ⟨⟨hbuf, hshape, hz, hpp, htc, hlay, hms⟩, ⟨hpl, hwb, hpb⟩, ⟨hin, hob⟩⟩
@@ -100,10 +113,12 @@ theorem fullAt_of_b {k : Key} {m : SysKey} {S : System Goldilocks Digest}
     fun i p P hp hP => (hs i p P hp hP).2.1⟩, fun i p P hp hP => (hs i p P hp hP).2.2⟩
 
 /-- **The Boolean form is sound**: `mirrorRunnableFullB` gives `MirrorRunnableFull`. -/
-theorem mirrorRunnableFull_of_b {kb pb : ByteArray} {k : Key}
-    (h : mirrorRunnableFullB kb pb k = true) : MirrorRunnableFull kb pb k := by
+theorem mirrorRunnableFull_of_b {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+    {kb pb : ByteArray}
+    {k : Key} (h : mirrorRunnableFullBQ qlog kb pb k = true) :
+    MirrorRunnableFullQ qlog kb pb k := by
   intro a S ha hS
-  simp only [mirrorRunnableFullB, ha, hS] at h
+  simp only [mirrorRunnableFullBQ, ha, hS] at h
   exact fullAt_of_b h
 
 /-! ## The fixtures -/

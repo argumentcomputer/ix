@@ -495,7 +495,7 @@ theorem lrel_rows_size {r : OpenedRound} {A : List (Array (Array GoldilocksExt3)
 
 /-- The row counts and the main widths `shapeOk` fixes. -/
 theorem shapeOk_rows {sys : System Goldilocks Digest} {P : Wire.ShardProof}
-    (h : Stark.shapeOk sys P = true) :
+    {qlog : CertiFri.Stark.Circuit Goldilocks → Nat} (h : Stark.shapeOkWith qlog sys P = true) :
     activeIndices P.active ≠ [] ∧ P.active.size = sys.circuits.size ∧
       P.logDegrees.size = (activeIndices P.active).length ∧
       P.stage2Opened.size = (activeIndices P.active).length ∧
@@ -505,7 +505,7 @@ theorem shapeOk_rows {sys : System Goldilocks Digest} {P : Wire.ShardProof}
         (P.stage1Opened.getD x.2 #[]).all
           (·.size == (sys.circuits.getD x.1 default).mainWidth) = true ∧
         (P.stage2Opened.getD x.2 #[]).size = 2 ∧ (P.quotientOpened.getD x.2 #[]).size = 1 := by
-  unfold Stark.shapeOk at h
+  unfold Stark.shapeOkWith at h
   simp only [Bool.and_eq_true, bne_iff_ne, beq_iff_eq, ne_eq] at h
   obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨-, h2⟩, h3⟩, h4⟩, -⟩, -⟩, -⟩, h8⟩, h9⟩, -⟩, -⟩, h12⟩ := h
   refine ⟨?_, h2, h4, h8, h9, fun x hx => ?_⟩
@@ -524,7 +524,8 @@ abbrev mainRows (sys : System Goldilocks Digest) (P : Wire.ShardProof)
   (activeIndices P.active).zipIdx.map fun x => stage1Rows sys P pins x.1 x.2
 
 theorem mainRows_ne {sys : System Goldilocks Digest} {P : Wire.ShardProof}
-    (hsh : Stark.shapeOk sys P = true) (hmw : Stark.Admissible.mainWidthOk sys = true)
+    {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+    (hsh : Stark.shapeOkWith qlog sys P = true) (hmw : Stark.Admissible.mainWidthOk sys = true)
     (pins : Array (Array GoldilocksExt3)) : (mainRows sys P pins).flatMap rowsVals ≠ [] := by
   obtain ⟨hne, hasz, -, -, -, hrows⟩ := shapeOk_rows hsh
   obtain ⟨ci, rest, hact⟩ := List.exists_cons_of_ne_nil hne
@@ -563,7 +564,8 @@ theorem mainRows_ne {sys : System Goldilocks Digest} {P : Wire.ShardProof}
 lookup and quotient rows, their claimed widths the first-row widths of these rows, and their
 openings three, two and one per active circuit at its log-height. -/
 theorem first3 {sys : System Goldilocks Digest} {P : Wire.ShardProof} {ζ z0 : GoldilocksExt3}
-    {pins : Array (Array GoldilocksExt3)} (hsh : Stark.shapeOk sys P = true) (lb : Nat) :
+    {pins : Array (Array GoldilocksExt3)} {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+    (hsh : Stark.shapeOkWith qlog sys P = true) (lb : Nat) :
     let cs := (openingClaimsPinned sys P ζ z0 pins).toList
     let A := mainRows sys P pins ++ P.stage2Opened.toList ++ P.quotientOpened.toList
     (cs.flatMap fun c => c.matrices.toList.flatMap mVals) =
@@ -700,7 +702,8 @@ theorem pcsLayoutOk_of_rels {a : PcsArgs} {params : FriParams}
     {sys : System Goldilocks Digest} {P : Wire.ShardProof} {ζ z0 : GoldilocksExt3}
     {pins : Array (Array GoldilocksExt3)}
     (hpin : a.pinning = 1) (hlb : params.logBlowup = a.logBlowup)
-    (hsh : Stark.shapeOk sys P = true) (hmw : Stark.Admissible.mainWidthOk sys = true)
+    {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+    (hsh : Stark.shapeOkWith qlog sys P = true) (hmw : Stark.Admissible.mainWidthOk sys = true)
     (hLD : natListToList a.logDegrees = P.logDegrees.toList)
     (hPI : (optIdxListToList a.prepIndices).length = (natListToList a.logDegrees).length)
     (hS1 : Stage1ClaimsRel a.stage1 sys P pins)
@@ -779,7 +782,9 @@ theorem pcsLayoutOk_of_shard {m : SysKey} {k : Key} {sys : System Goldilocks Dig
     (hok : (verifyShardWithFloor 1 m header shard p input lch fch z0m pinsM).ok = 1)
     {P : Wire.ShardProof} (hP : ShardRel p P)
     {pins : Array (Array GoldilocksExt3)} (hpr : ExtListListRel pinsM pins)
-    (hshape : Stark.shapeOk sys P = true) (hpins : Stark.shardPinsOk sys P.active pins = true)
+    {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+    (hshape : Stark.shapeOkWith qlog sys P = true)
+    (hpins : Stark.shardPinsOk sys P.active pins = true)
     (hfa : FixedActive sys P.active) (ζ z0 : GoldilocksExt3) :
     pcsLayoutOk (shardPcsArgs m p input shard z0m pinsM) sys.fri
       (openingClaimsPinned sys P ζ z0 pins) = true := by
@@ -794,8 +799,8 @@ theorem pcsLayoutOk_of_shard {m : SysKey} {k : Key} {sys : System Goldilocks Dig
       p.preprocessedOpened).ok = 1 := by
     have h := hsa.pinned_openings_ok
     rwa [hp1] at h
-  have hS1 := stage1ClaimsRel_of_pinned hrel hchk hs hP hshape hsc hsp hpr hpins hpo
-  have hFix := fixedClaimsRel_of_pinned hrel hchk hs hrank hP hshape hfa hsc hsp
+  have hS1 := stage1ClaimsRel_of_pinnedWith hrel hchk hs hP hshape hsc hsp hpr hpins hpo
+  have hFix := fixedClaimsRel_of_pinnedWith hrel hchk hs hrank hP hshape hfa hsc hsp
     hsa.prep_presence_match hpr hpins hpo ζ z0
   have hLD : natListToList p.logDegrees = P.logDegrees.toList := lrel_eq hP.2.2.2.2.2.1
   have hPI : (optIdxListToList (selectActivePrep m.prepIndices p.active).prepIndices).length =
@@ -844,7 +849,8 @@ theorem pcsLayoutOk_of_root
     (hS : k.toPinnedSystem = some S) {i : Nat} {p : StarkWire.ShardProof} {P : Wire.ShardProof}
     (hp : (shardProofListToList (readBatchProof 1 (ofBytes pb.data.toList)).val.proofs)[i]? =
       some p)
-    (hP' : a.batch.proofs[i]? = some P) (hsh : Stark.shapeOk S P = true)
+    (hP' : a.batch.proofs[i]? = some P) {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+    (hsh : Stark.shapeOkWith qlog S P = true)
     (ζ z0 : GoldilocksExt3) :
     pcsLayoutOk (mirrorShardArgs (readSystem (ofBytes kb.data.toList)).val
         (readBatchProof 1 (ofBytes pb.data.toList)).val i p) S.fri
@@ -895,7 +901,8 @@ theorem pcsLayoutOk_shardClaims
     (hS : k.toPinnedSystem = some S) {i : Nat} {p : StarkWire.ShardProof} {P : Wire.ShardProof}
     (hp : (shardProofListToList (readBatchProof 1 (ofBytes pb.data.toList)).val.proofs)[i]? =
       some p)
-    (hP' : a.batch.proofs[i]? = some P) (hsh : Stark.shapeOk S P = true) :
+    (hP' : a.batch.proofs[i]? = some P) {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+    (hsh : Stark.shapeOkWith qlog S P = true) :
     pcsLayoutOk (mirrorShardArgs (readSystem (ofBytes kb.data.toList)).val
         (readBatchProof 1 (ofBytes pb.data.toList)).val i p) S.fri (shardClaims k S a i P) = true :=
   pcsLayoutOk_of_root hacc hk hkey ha hS hp hP' hsh _ _

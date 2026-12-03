@@ -126,7 +126,8 @@ def msgsOf (a : PinnedBatch) : List (Array Goldilocks × Goldilocks) :=
   a.batch.preamble.messages.toList.map fun m => (m.args, m.multiplicity)
 
 /-- **CertiFRI's pinned batch verifier, conjunct by conjunct.** -/
-theorem verifyBatchPinned_of_parts (ma : Bool) (init : CertiFri.P3.ChallengerState)
+theorem verifyBatchPinned_of_parts {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+    (ma : Bool) (init : CertiFri.P3.ChallengerState)
     (sys : System Goldilocks Digest) (a : PinnedBatch)
     (hne : a.batch.preamble.headers.size ≠ 0)
     (hsz : a.batch.preamble.headers.size = a.batch.proofs.size)
@@ -134,13 +135,13 @@ theorem verifyBatchPinned_of_parts (ma : Bool) (init : CertiFri.P3.ChallengerSta
     (hmsg : (messagesAccumulator (lcOf init sys a).1 (lcOf init sys a).2.1 (msgsOf a)).1 = true)
     (hshards : ∀ (i : Nat) (H : Stark.ShardHeader Goldilocks Digest) (P : Wire.ShardProof),
       a.batch.preamble.headers[i]? = some H → a.batch.proofs[i]? = some P →
-      shardOkPinned ma v6InputMmcs v6FriMmcs challenger3V6Batch sys (lcOf init sys a).2.2
-        (lcOf init sys a).1 (lcOf init sys a).2.1 (zOf init sys a).1 i H (a.pinned.getD i #[]) P
-        = true)
+      shardOkPinnedWith qlog ma v6InputMmcs v6FriMmcs challenger3V6Batch sys
+        (lcOf init sys a).2.2 (lcOf init sys a).1 (lcOf init sys a).2.1 (zOf init sys a).1 i H
+        (a.pinned.getD i #[]) P = true)
     (hres : (a.batch.proofs.foldl (fun total proof => total + residual proof)
       (messagesAccumulator (lcOf init sys a).1 (lcOf init sys a).2.1 (msgsOf a)).2 == 0) = true) :
-    verifyBatchPinned ma v6InputMmcs v6FriMmcs challenger3V6Batch init sys a = true := by
-  unfold verifyBatchPinned
+    verifyBatchPinnedWith qlog ma v6InputMmcs v6FriMmcs challenger3V6Batch init sys a = true := by
+  unfold verifyBatchPinnedWith
   simp only [Bool.and_eq_true]
   refine ⟨⟨⟨by rw [bne_iff_ne]; exact hne, by rw [beq_iff_eq]; exact hsz⟩, hpins⟩, ⟨hmsg, ?_⟩,
     hres⟩
@@ -165,6 +166,15 @@ theorem profile_verifyBatchPinned (P : Profile) (init : CertiFri.P3.ChallengerSt
   unfold Profile.verifyBatchPinned verifyBatchTensorMultiArityPinned verifyBatchTensorPinned
   cases P.multiArity <;> rfl
 
+theorem profile_verifyBatchPinnedWith (qlog : CertiFri.Stark.Circuit Goldilocks → Nat)
+    (P : Profile)
+    (init : CertiFri.P3.ChallengerState) (sys : System Goldilocks Digest) (a : PinnedBatch) :
+    P.verifyBatchPinnedWith qlog init sys a =
+      verifyBatchPinnedWith qlog P.multiArity v6InputMmcs v6FriMmcs challenger3V6Batch init sys
+        a := by
+  unfold Profile.verifyBatchPinnedWith
+  cases P.multiArity <;> rfl
+
 /-! ## The obligations -/
 
 /-- The fixed rows `oodLoop` hands each active position of the mirror's shard `p` are CertiFRI's
@@ -184,13 +194,14 @@ def PrepAligned (m : SysKey) (sys : System Goldilocks Digest) (p : StarkWire.Sha
 /-- What one shard needs beyond the mirror's acceptance: the challenger's buffer, the fixed rows,
 and the conjuncts of `shardOkPinned` that read the shape of the proof and the opening proof, at
 the challenges `mainChallenges` draws from the state `s` after the shard index. -/
-structure ShardObligations (ma : Bool) (m : SysKey) (sys : System Goldilocks Digest)
+structure ShardObligationsQ (qlog : CertiFri.Stark.Circuit Goldilocks → Nat)
+    (ma : Bool) (m : SysKey) (sys : System Goldilocks Digest)
     (p : StarkWire.ShardProof) (P : Wire.ShardProof) (pinsA : Array (Array GoldilocksExt3))
     (z0 : GoldilocksExt3) (s : CertiFri.P3.ChallengerState) (shard : Nat) : Prop where
   bufSize : (challenger3V6Batch.observeAll (challenger3V6Batch.observe s (observeNat shard))
     (secondMessage P)).input.size ≤ 1024 * 2 ^ 64
   prep : PrepAligned m sys p P
-  shape : shapeOk sys P = true
+  shape : Stark.shapeOkWith qlog sys P = true
   zeta : zetaOk P
     (mainChallenges challenger3V6Batch (challenger3V6Batch.observe s (observeNat shard)) P).zeta
     = true
@@ -214,7 +225,8 @@ structure ShardObligations (ma : Bool) (m : SysKey) (sys : System Goldilocks Dig
 
 /-- What the batch needs beyond the mirror's acceptance: the challenger's buffers of the preamble,
 the sum of the residuals, and `ShardObligations` for every shard. -/
-structure BatchObligations (k : Key) (m : SysKey) (sys : System Goldilocks Digest)
+structure BatchObligationsQ (qlog : CertiFri.Stark.Circuit Goldilocks → Nat)
+    (k : Key) (m : SysKey) (sys : System Goldilocks Digest)
     (mb : StarkWire.BatchProof) (a : PinnedBatch) : Prop where
   firstSize : (challenger3V6Batch.observeAll (v6BatchInit k)
     (batchFirstMessage sys a.batch.preamble)).input.size ≤ 1024 * 2 ^ 64
@@ -225,14 +237,20 @@ structure BatchObligations (k : Key) (m : SysKey) (sys : System Goldilocks Diges
       (msgsOf a)).2 == 0) = true
   shards : ∀ (i : Nat) (p : StarkWire.ShardProof) (P : Wire.ShardProof),
     (shardProofListToList mb.proofs)[i]? = some p → a.batch.proofs[i]? = some P →
-    ShardObligations (Ix.Cert.MultiStark.Pinned.aiurProfile k).multiArity m sys p P
+    ShardObligationsQ qlog (Ix.Cert.MultiStark.Pinned.aiurProfile k).multiArity m sys p P
       (a.pinned.getD i #[]) (zOf (v6BatchInit k) sys a).1 (lcOf (v6BatchInit k) sys a).2.2 i
+
+/-- `ShardObligationsQ` with the shipped shape check. -/
+abbrev ShardObligations := ShardObligationsQ Stark.quotientLog
+
+/-- `BatchObligationsQ` with the shipped shape check. -/
+abbrev BatchObligations := BatchObligationsQ Stark.quotientLog
 
 /-! ## The composition -/
 
 /-- **CertiFRI's pinned STARK verifier from the root verifier**: the decoded batch `a` passes
 `(aiurProfile k).verifyBatchPinned` under `k`'s system `S`, given `hK` and `BatchObligations`. -/
-theorem verifyBatchPinned_of_root
+theorem verifyBatchPinnedQ_of_root {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
     {r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 : Nat} {kb cb pb : ByteArray} {k : Key}
     (hacc : verifyRootBytesWithFloor 1 r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7
       (ofBytes kb.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1)
@@ -241,9 +259,10 @@ theorem verifyBatchPinned_of_root
       kc.maxConstraintDegree ≤ 33)
     {a : PinnedBatch} {S : System Goldilocks Digest} (ha : decodeBatchPinned pb = some a)
     (hS : k.toPinnedSystem = some S)
-    (hob : BatchObligations k (readSystem (ofBytes kb.data.toList)).val S
+    (hob : BatchObligationsQ qlog k (readSystem (ofBytes kb.data.toList)).val S
       (readBatchProof 1 (ofBytes pb.data.toList)).val a) :
-    (Ix.Cert.MultiStark.Pinned.aiurProfile k).verifyBatchPinned (v6BatchInit k) S a = true := by
+    (Ix.Cert.MultiStark.Pinned.aiurProfile k).verifyBatchPinnedWith qlog (v6BatchInit k) S a =
+      true := by
   obtain ⟨hpin, -, -⟩ := Ix.Cert.MultiStark.Pinned.keyOk_checks hkey
   obtain ⟨hrel, -, hpb, -⟩ := verifyRootBytesWithFloor_decoders hacc hk
   have hp1 : (readSystem (ofBytes kb.data.toList)).val.params.pinning = 1 := by
@@ -267,7 +286,7 @@ theorem verifyBatchPinned_of_root
       a.batch.proofs.size := by
     rw [hrelB.1.2.2.length_eq, Array.length_toList]
   have hne0 := ne_of_eq_of_ne hshs (by decide : (1 : Nat) ≠ 0)
-  rw [profile_verifyBatchPinned]
+  rw [profile_verifyBatchPinnedWith]
   refine verifyBatchPinned_of_parts _ _ _ _ ?_ ?_ ?_ ?_ ?_ hob.residual
   · rw [← hHlen, ← shardHeaderListLen_eq]
     exact hn0
@@ -307,6 +326,22 @@ theorem verifyBatchPinned_of_root
     exact shardOkPinned_of_verifyShard _ hrel hS hok hH hP hlch hfch hch hsh hobi.bufSize hK
       hobi.prep hobi.shape hobi.zeta hobi.pinPoint hobi.tensorCap hobi.pcs
 
+/-- `verifyBatchPinnedQ_of_root` with the shipped shape check. -/
+theorem verifyBatchPinned_of_root
+    {r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 : Nat} {kb cb pb : ByteArray} {k : Key}
+    (hacc : verifyRootBytesWithFloor 1 r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7
+      (ofBytes kb.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1)
+    (hk : decodeKey kb = some k) (hkey : Ix.Cert.MultiStark.Pinned.keyOk k = true)
+    (hK : ∀ kc ∈ k.circuits.toList, GraphEarlier kc.graph.nodes ∧ 1 ≤ kc.lookupGroupSize ∧
+      kc.maxConstraintDegree ≤ 33)
+    {a : PinnedBatch} {S : System Goldilocks Digest} (ha : decodeBatchPinned pb = some a)
+    (hS : k.toPinnedSystem = some S)
+    (hob : BatchObligations k (readSystem (ofBytes kb.data.toList)).val S
+      (readBatchProof 1 (ofBytes pb.data.toList)).val a) :
+    (Ix.Cert.MultiStark.Pinned.aiurProfile k).verifyBatchPinned (v6BatchInit k) S a = true := by
+  rw [Profile.verifyBatchPinned_eq_with]
+  exact verifyBatchPinnedQ_of_root (qlog := Stark.quotientLog) hacc hk hkey hK ha hS hob
+
 /-- **The pinned byte-level verifier from the root verifier, with the remaining obligations.**
 If the mirror's root verifier accepts the bytes `kb`, `cb`, `pb` and CertiFRI decodes `kb` to a key
 `k` that passes `Pinned.keyOk`, then `Pinned.verifyBatchBytesPinned` accepts `kb`, `cb`, `pb`,
@@ -326,5 +361,23 @@ theorem verifyBatchBytesPinned_of_obligations
     Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned kb cb pb = true :=
   verifyBatchBytesPinned_of_root hacc hk hkey hcov fun a S ha hS =>
     verifyBatchPinned_of_root hacc hk hkey hK ha hS (hob a S ha hS)
+
+
+/-- `verifyBatchBytesPinned_of_obligations` for `Pinned.verifyBatchBytesPinnedQ qlog`. -/
+theorem verifyBatchBytesPinnedQ_of_obligations {qlog : CertiFri.Stark.Circuit Goldilocks → Nat}
+    {r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 : Nat} {kb cb pb : ByteArray} {k : Key}
+    (hacc : verifyRootBytesWithFloor 1 r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7
+      (ofBytes kb.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1)
+    (hk : decodeKey kb = some k) (hkey : Ix.Cert.MultiStark.Pinned.keyOk k = true)
+    (hcov : ∀ a, decodeBatchPinned pb = some a → preambleClaimsOk k a.batch.preamble = true)
+    (hK : ∀ kc ∈ k.circuits.toList, GraphEarlier kc.graph.nodes ∧ 1 ≤ kc.lookupGroupSize ∧
+      kc.maxConstraintDegree ≤ 33)
+    (hob : ∀ a S, decodeBatchPinned pb = some a → k.toPinnedSystem = some S →
+      BatchObligationsQ qlog k (readSystem (ofBytes kb.data.toList)).val S
+        (readBatchProof 1 (ofBytes pb.data.toList)).val a) :
+    Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinnedQ qlog kb cb
+      (Ix.Cert.MultiStark.Pinned.proofMessagesBytes pb) pb = true :=
+  verifyBatchBytesPinnedQ_of_root hacc hk hkey hcov fun a S ha hS =>
+    verifyBatchPinnedQ_of_root hacc hk hkey hK ha hS (hob a S ha hS)
 
 end WireBridge
