@@ -5905,6 +5905,196 @@ theorem blake3_hash_words_boundSound_of_check {P : Program} {cert : ShapeCert}
 
 end Blake3Instantiation
 
+/-! ## Section 5.5: Clock-Bounded Redirect & `FrontFir` Dischargers (`S7-3`) -/
+
+section ClockedRedirectHelpers
+
+variable {F : Type} [Field F] [DecidableEq F]
+
+/-- Reflexive depth-preserving redirect when `chip = qualified (funName g)` directly
+(e.g. adapted `KernelPrim`, `Blake3`, or `BytesPrim` precompile stubs emitted inline at
+`Prog::f<g>`). -/
+theorem evalFnN_redirect_refl {world : World F} {g : FunId} :
+    ∀ d' ws h r h',
+      EvalFnN world d' (qualified (funName g)) ws h r h' →
+      EvalFnN world d' (qualified (funName g)) ws h r h' :=
+  fun _ _ _ _ _ ev => ev
+
+/-- Reflexive `≤`-depth redirect when `chip = qualified (funName g)` directly. -/
+theorem evalFnN_redirect_refl_le {world : World F} {g : FunId} :
+    ∀ d' ws h r h',
+      EvalFnN world d' (qualified (funName g)) ws h r h' →
+      ∃ d'', d'' ≤ d' ∧ EvalFnN world d'' (qualified (funName g)) ws h r h' :=
+  fun d' _ _ _ _ ev => ⟨d', Nat.le_refl _, ev⟩
+
+/-- Depth-decreasing redirect for a 1-argument canonical forwarding stub
+`Prog::f<g>(p0) = chip(p0)`. -/
+theorem evalFnN_redirect_of_direct_call1 {world : World F} {g : FunId}
+    {chip p0 : String}
+    (hwf : WorldHasFn world (qualified (funName g)) [p0]
+      (.call chip (some []) [.var p0])) :
+    ∀ d' ws h r h',
+      EvalFnN world d' (qualified (funName g)) ws h r h' →
+      ∃ d'', d'' ≤ d' ∧ EvalFnN world d'' chip ws h r h' := by
+  intro d' ws h r h' evN
+  have hplain : isPlainExpr (.call chip (some []) [.var p0] : Aiur.Generic.Expr F) = true := rfl
+  obtain ⟨hlen, body⟩ := evalFnN_plain_inv hwf hplain evN
+  rcases ws with _ | ⟨w0, _ | _⟩
+  · simp at hlen
+  · cases body with
+    | call hlt hargs hfn =>
+      cases hargs with
+      | cons ev0 hnil =>
+        cases hnil
+        cases ev0 with
+        | var hlk =>
+          simp only [List.zip, List.find?, beq_self_eq_true, Option.some.injEq, Prod.mk.injEq,
+            true_and] at hlk
+          subst hlk
+          have hsym : Aiur.Generic.SourceSemantics.instanceName [] chip (some []) = chip := by
+            simp [Aiur.Generic.SourceSemantics.instanceName, Aiur.Generic.Instance.symbol]
+          rw [hsym] at hfn
+          exact ⟨_, Nat.le_of_lt hlt, hfn⟩
+  · simp at hlen
+
+/-- Depth-decreasing redirect for a 2-argument canonical forwarding stub
+`Prog::f<g>(p0, p1) = chip(p0, p1)`. -/
+theorem evalFnN_redirect_of_direct_call2 {world : World F} {g : FunId}
+    {chip p0 p1 : String} (hne : p0 ≠ p1)
+    (hwf : WorldHasFn world (qualified (funName g)) [p0, p1]
+      (.call chip (some []) [.var p0, .var p1])) :
+    ∀ d' ws h r h',
+      EvalFnN world d' (qualified (funName g)) ws h r h' →
+      ∃ d'', d'' ≤ d' ∧ EvalFnN world d'' chip ws h r h' := by
+  intro d' ws h r h' evN
+  have hplain : isPlainExpr (.call chip (some []) [.var p0, .var p1] : Aiur.Generic.Expr F) = true := rfl
+  obtain ⟨hlen, body⟩ := evalFnN_plain_inv hwf hplain evN
+  rcases ws with _ | ⟨w0, _ | ⟨w1, _ | _⟩⟩
+  · simp at hlen
+  · simp at hlen
+  · cases body with
+    | call hlt hargs hfn =>
+      cases hargs with
+      | cons ev0 hrest1 =>
+        cases hrest1 with
+        | cons ev1 hnil =>
+          cases hnil
+          cases ev0 with
+          | var hlk0 =>
+            cases ev1 with
+            | var hlk1 =>
+              simp only [List.zip, List.find?, beq_self_eq_true, Option.some.injEq, Prod.mk.injEq,
+                true_and] at hlk0
+              subst hlk0
+              have hneB : (p0 == p1) = false := beq_false_of_ne hne
+              simp only [List.zip, List.find?, hneB, beq_self_eq_true, Option.some.injEq,
+                Prod.mk.injEq, true_and] at hlk1
+              subst hlk1
+              have hsym : Aiur.Generic.SourceSemantics.instanceName [] chip (some []) = chip := by
+                simp [Aiur.Generic.SourceSemantics.instanceName, Aiur.Generic.Instance.symbol]
+              rw [hsym] at hfn
+              exact ⟨_, Nat.le_of_lt hlt, hfn⟩
+  · simp at hlen
+
+/-- Depth-decreasing redirect for a 3-argument canonical forwarding stub
+`Prog::f<g>(p0, p1, p2) = chip(p0, p1, p2)`. -/
+theorem evalFnN_redirect_of_direct_call3 {world : World F} {g : FunId}
+    {chip p0 p1 p2 : String} (h01 : p0 ≠ p1) (h02 : p0 ≠ p2) (h12 : p1 ≠ p2)
+    (hwf : WorldHasFn world (qualified (funName g)) [p0, p1, p2]
+      (.call chip (some []) [.var p0, .var p1, .var p2])) :
+    ∀ d' ws h r h',
+      EvalFnN world d' (qualified (funName g)) ws h r h' →
+      ∃ d'', d'' ≤ d' ∧ EvalFnN world d'' chip ws h r h' := by
+  intro d' ws h r h' evN
+  have hplain : isPlainExpr
+      (.call chip (some []) [.var p0, .var p1, .var p2] : Aiur.Generic.Expr F) = true := rfl
+  obtain ⟨hlen, body⟩ := evalFnN_plain_inv hwf hplain evN
+  rcases ws with _ | ⟨w0, _ | ⟨w1, _ | ⟨w2, _ | _⟩⟩⟩
+  · simp at hlen
+  · simp at hlen
+  · simp at hlen
+  · cases body with
+    | call hlt hargs hfn =>
+      cases hargs with
+      | cons ev0 hrest1 =>
+        cases hrest1 with
+        | cons ev1 hrest2 =>
+          cases hrest2 with
+          | cons ev2 hnil =>
+            cases hnil
+            cases ev0 with
+            | var hlk0 =>
+              cases ev1 with
+              | var hlk1 =>
+                cases ev2 with
+                | var hlk2 =>
+                  simp only [List.zip, List.find?, beq_self_eq_true, Option.some.injEq,
+                    Prod.mk.injEq, true_and] at hlk0
+                  subst hlk0
+                  have h01b : (p0 == p1) = false := beq_false_of_ne h01
+                  simp only [List.zip, List.find?, h01b, beq_self_eq_true, Option.some.injEq,
+                    Prod.mk.injEq, true_and] at hlk1
+                  subst hlk1
+                  have h02b : (p0 == p2) = false := beq_false_of_ne h02
+                  have h12b : (p1 == p2) = false := beq_false_of_ne h12
+                  simp only [List.zip, List.find?, h02b, h12b, beq_self_eq_true, Option.some.injEq,
+                    Prod.mk.injEq, true_and] at hlk2
+                  subst hlk2
+                  have hsym : Aiur.Generic.SourceSemantics.instanceName [] chip (some []) = chip := by
+                    simp [Aiur.Generic.SourceSemantics.instanceName, Aiur.Generic.Instance.symbol]
+                  rw [hsym] at hfn
+                  exact ⟨_, Nat.le_of_lt hlt, hfn⟩
+  · simp at hlen
+
+/-- Discharge a depth-relative `hBody` obligation from a concrete clock witness `clockFn`
+whose `Fir.run` evaluates to `v` within `budget d'`. -/
+theorem body_spec_of_clock_fn {P : Program} {g : FunId}
+    {budget : Nat → Nat} {firSpec : Nat → List IxCC.Fir.Val → IxCC.Fir.Val → Prop}
+    (clockFn : Nat → List IxCC.Fir.Val → Nat)
+    (hRun : ∀ d' vs v, firSpec d' vs v → IxCC.Fir.run P (clockFn d' vs) g vs = .ok v)
+    (hLe : ∀ d' vs v, firSpec d' vs v → clockFn d' vs ≤ budget d') :
+    ∀ d' vs v, firSpec d' vs v → ∃ k, k ≤ budget d' ∧ IxCC.Fir.run P k g vs = .ok v :=
+  fun d' vs v hs => ⟨clockFn d' vs, hLe d' vs v hs, hRun d' vs v hs⟩
+
+/-- Upgrade an unbounded `FrontFir` forward simulation witness (`body_spec_of_front_fir_obs`,
+whose `IxCC.Recheck.front_fir_structured_forward` does not itself expose a Fir clock bound)
+to a depth-relative `hBody` witness once an explicit per-call clock bound `hClock` is given
+(discharging `Fir.run` agreement from `FrontFir` + monotonicity `IxCC.Fir.run_mono`). -/
+theorem body_spec_of_front_fir_clocked
+    {cfg : IxCC.Recheck.Config} {P : IxCC.Src.Program} {c : IxCC.Recheck.Cert}
+    {f : IxCC.Recheck.FrontFir} (hf : IxCC.Recheck.runFir cfg P c = .ok f)
+    {idx : Nat} {addr : IxCC.Ixon.Address} {root : IxCC.Src.CId} {g : FunId}
+    (hsrc : f.src.roots[idx]? = some (addr, root))
+    (hexp : f.fir.exports[idx]? = some g)
+    {budget : Nat → Nat} {firSpec : Nat → List IxCC.Fir.Val → IxCC.Fir.Val → Prop}
+    (htrans : ∀ d' vs v, firSpec d' vs v →
+      ∃ (srcArgs : List IxCC.Src.Value) (kSrc : Nat) (vSrc : IxCC.Src.Value),
+        IxCC.Recheck.StructuredArgs f srcArgs vs ∧
+        f.CoveredFO cfg c idx vs.length ∧
+        (∀ gd, f.anf.global? g = some gd → vs.length = gd.ps.length) ∧
+        IxCC.Src.run f.src kSrc root srcArgs = .ok vSrc ∧
+        (∀ w, f.srcObs vSrc = IxCC.Fir.obsV w → w = v))
+    (hClock : ∀ d' vs v, firSpec d' vs v →
+      ∃ k w, k ≤ budget d' ∧ IxCC.Fir.run f.fir k g vs = .ok w) :
+    ∀ d' vs v, firSpec d' vs v → ∃ k, k ≤ budget d' ∧ IxCC.Fir.run f.fir k g vs = .ok v := by
+  intro d' vs v hs
+  obtain ⟨kUnb, hRunUnb⟩ := body_spec_of_front_fir_obs hf hsrc hexp
+    (firSpec := firSpec d') (fun vs' v' hs' => htrans d' vs' v' hs') vs v hs
+  obtain ⟨kB, wB, hkB, hRunB⟩ := hClock d' vs v hs
+  have hwEq : wB = v := by
+    have hmono := IxCC.Fir.run_mono f.fir g vs
+    have h1 : IxCC.Fir.run f.fir (Nat.max kB kUnb) g vs = .ok wB := by
+      rw [hmono (Nat.le_max_left kB kUnb) (by rw [hRunB]; intro h; cases h), hRunB]
+    have h2 : IxCC.Fir.run f.fir (Nat.max kB kUnb) g vs = .ok v := by
+      rw [hmono (Nat.le_max_right kB kUnb) (by rw [hRunUnb]; intro h; cases h), hRunUnb]
+    rw [h1] at h2
+    cases h2
+    rfl
+  subst hwEq
+  exact ⟨kB, hkB, hRunB⟩
+
+end ClockedRedirectHelpers
+
 /-! ## Section 6: Standard Axiom Fences -/
 
 /-- info: 'IxCC.AiurBackend.BoundLink.typed_backward_sound_bound' depends on axioms: [propext, Classical.choice, Quot.sound] -/

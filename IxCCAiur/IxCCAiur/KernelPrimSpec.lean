@@ -818,6 +818,24 @@ theorem repInt_mono [DecidableEq F] {h₁ h₂ : Heap F} (ext : Heap.Extends h�
   obtain ⟨s, p, n, hs, rfl, hrc, hz, heq⟩ := r
   exact ⟨s, p, n, hs, rfl, repLimbsC_mono ext hrc, hz, heq⟩
 
+/-- Relaxed signed-magnitude `Int` relation `(sign : Field, mag : Limbs)` on heap `h`
+(allowing non-canonical limbs and unnormalized negative zero `s = 1, n = 0`, matching `BTVR`
+on a lowered 2-field `SignedNat` struct). Every `KernelPrim::int_*` chip accepts `RepIntRaw`
+inputs and normalizes its output to canonical `RepInt`. -/
+def RepIntRaw [DecidableEq F] (h : Heap F) (z : Int) (v : SourceValue F) : Prop :=
+  ∃ (s : F) (p : SourceValue F) (n : Nat),
+    (s = 0 ∨ s = 1) ∧ v = .tuple [.field s, p] ∧ RepLimbs h n p ∧ intOfSignMag s n = z
+
+theorem RepInt.toRaw [DecidableEq F] {h : Heap F} {z : Int} {v : SourceValue F}
+    (r : RepInt h z v) : RepIntRaw h z v :=
+  let ⟨s, p, n, hs, hv, hrc, _, heq⟩ := r
+  ⟨s, p, n, hs, hv, hrc.toRepLimbs, heq⟩
+
+theorem repIntRaw_mono [DecidableEq F] {h₁ h₂ : Heap F} (ext : Heap.Extends h₁ h₂)
+    {z : Int} {v : SourceValue F} (r : RepIntRaw h₁ z v) : RepIntRaw h₂ z v := by
+  obtain ⟨s, p, n, hs, rfl, hm, heq⟩ := r
+  exact ⟨s, p, n, hs, rfl, repLimbs_mono ext hm, heq⟩
+
 theorem repU64_eq_u64v (h : Heap F) (w : UInt64) :
     RepU64 h w (u64v w : SourceValue F) := by
   rw [RepU64, Blake3Spec.u64v_eq]
@@ -5436,12 +5454,12 @@ theorem eval_int_norm (w : KernelPrimWorld world)
     · simp [hn, hs]
   · intro hn; simp [hn]
 
-theorem eval_int_neg (w : KernelPrimWorld world)
+theorem eval_int_neg_raw (w : KernelPrimWorld world)
     {z : Int} {va r : SourceValue F} {h h' : Heap F}
-    (ha : RepInt h z va)
+    (ha : RepIntRaw h z va)
     (ev : EvalFn world "KernelPrim::int_neg" [va] h r h') :
     Heap.Extends h h' ∧ RepInt h' (-z) r := by
-  obtain ⟨s, p, n, hs, rfl, hmc, _, rfl⟩ := ha
+  obtain ⟨s, p, n, hs, rfl, hmc, rfl⟩ := ha
   obtain ⟨d, evN⟩ := evalFn_to_evalFnN ev
   obtain ⟨_, body⟩ := kpEvalFnN_inv w evN (by simp [expectedKernelPrimFnsNat]; exact ⟨rfl, rfl⟩) rfl
   obtain ⟨vs, vm, _, eva, k1⟩ := evalExprN_let_tuple2_inv body
@@ -5454,17 +5472,24 @@ theorem eval_int_neg (w : KernelPrimWorld world)
   obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evs'
   obtain rfl := binop_sub opSub
   obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evm'
-  obtain ⟨ext, hr⟩ := eval_int_norm w (bit_sub_one hs) hmc.toRepLimbs (evalFnN_to_evalFn calN)
+  obtain ⟨ext, hr⟩ := eval_int_norm w (bit_sub_one hs) hmc (evalFnN_to_evalFn calN)
   have hneg : intOfSignMag (1 - s) n = -(intOfSignMag s n) := by
     rcases hs with rfl | rfl <;> simp [intOfSignMag_zero, intOfSignMag_one]
   exact ⟨ext, hneg ▸ hr⟩
 
-theorem eval_int_nat_abs (w : KernelPrimWorld world)
+theorem eval_int_neg (w : KernelPrimWorld world)
     {z : Int} {va r : SourceValue F} {h h' : Heap F}
     (ha : RepInt h z va)
+    (ev : EvalFn world "KernelPrim::int_neg" [va] h r h') :
+    Heap.Extends h h' ∧ RepInt h' (-z) r :=
+  eval_int_neg_raw w ha.toRaw ev
+
+theorem eval_int_nat_abs_raw (w : KernelPrimWorld world)
+    {z : Int} {va r : SourceValue F} {h h' : Heap F}
+    (ha : RepIntRaw h z va)
     (ev : EvalFn world "KernelPrim::int_nat_abs" [va] h r h') :
     Heap.Extends h h' ∧ RepLimbsC h' z.natAbs r := by
-  obtain ⟨s, p, n, hs, rfl, hmc, _, rfl⟩ := ha
+  obtain ⟨s, p, n, hs, rfl, hmc, rfl⟩ := ha
   obtain ⟨d, evN⟩ := evalFn_to_evalFnN ev
   obtain ⟨_, body⟩ := kpEvalFnN_inv w evN (by simp [expectedKernelPrimFnsNat]; exact ⟨rfl, rfl⟩) rfl
   obtain ⟨_, vm, _, eva, k1⟩ := evalExprN_let_tuple2_wild_left_inv body
@@ -5473,16 +5498,23 @@ theorem eval_int_nat_abs (w : KernelPrimWorld world)
   obtain ⟨_, rfl⟩ := hva
   obtain ⟨_, vm', _, _, evm', calN⟩ := evalExprN_call1_inv k1
   obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evm'
-  obtain ⟨ext, hr⟩ := eval_klimbs_normalize w hmc.toRepLimbs (evalFnN_to_evalFn calN)
+  obtain ⟨ext, hr⟩ := eval_klimbs_normalize w hmc (evalFnN_to_evalFn calN)
   exact ⟨ext, by rwa [intOfSignMag_natAbs s n hs]⟩
 
-theorem eval_int_add (fc : FieldCompatible F) (w : KernelPrimWorld world)
+theorem eval_int_nat_abs (w : KernelPrimWorld world)
+    {z : Int} {va r : SourceValue F} {h h' : Heap F}
+    (ha : RepInt h z va)
+    (ev : EvalFn world "KernelPrim::int_nat_abs" [va] h r h') :
+    Heap.Extends h h' ∧ RepLimbsC h' z.natAbs r :=
+  eval_int_nat_abs_raw w ha.toRaw ev
+
+theorem eval_int_add_raw (fc : FieldCompatible F) (w : KernelPrimWorld world)
     {za zb : Int} {va vb r : SourceValue F} {h h' : Heap F}
-    (ha : RepInt h za va) (hb : RepInt h zb vb)
+    (ha : RepIntRaw h za va) (hb : RepIntRaw h zb vb)
     (ev : EvalFn world "KernelPrim::int_add" [va, vb] h r h') :
     Heap.Extends h h' ∧ RepInt h' (za + zb) r := by
-  obtain ⟨sa, pa, na, hsa, rfl, hma, _, rfl⟩ := ha
-  obtain ⟨sb, pb, nb, hsb, rfl, hmb, _, rfl⟩ := hb
+  obtain ⟨sa, pa, na, hsa, rfl, hma, rfl⟩ := ha
+  obtain ⟨sb, pb, nb, hsb, rfl, hmb, rfl⟩ := hb
   obtain ⟨d, evN⟩ := evalFn_to_evalFnN ev
   obtain ⟨_, body⟩ := kpEvalFnN_inv w evN (by simp [expectedKernelPrimFnsNat]; exact ⟨rfl, rfl⟩) rfl
   obtain ⟨vsa, vma, _, eva, k1⟩ := evalExprN_let_tuple2_inv body
@@ -5504,7 +5536,7 @@ theorem eval_int_add (fc : FieldCompatible F) (w : KernelPrimWorld world)
     obtain ⟨_, vma', vmb', _, _, _, evma', evmb', calAdd⟩ := evalExprN_call2_inv evsum
     obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evma'
     obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evmb'
-    obtain ⟨ext1, hadd⟩ := eval_klimbs_add fc w hma.toRepLimbs hmb.toRepLimbs (evalFnN_to_evalFn calAdd)
+    obtain ⟨ext1, hadd⟩ := eval_klimbs_add fc w hma hmb (evalFnN_to_evalFn calAdd)
     obtain ⟨ext2, hr⟩ := eval_int_norm w hsa hadd (evalFnN_to_evalFn calN)
     exact ⟨ext1.trans ext2, (intOfSignMag_add_same sa na nb hsa) ▸ hr⟩
   · have hsne : sa ≠ sb := fun h => hdiffNe (by simp [h])
@@ -5512,7 +5544,7 @@ theorem eval_int_add (fc : FieldCompatible F) (w : KernelPrimWorld world)
     obtain ⟨_, vma', vmb', _, _, _, evma', evmb', calLe⟩ := evalExprN_call2_inv evLe
     obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evma'
     obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evmb'
-    obtain ⟨ext1, hle⟩ := eval_klimbs_le fc w hma.toRepLimbs hmb.toRepLimbs (evalFnN_to_evalFn calLe)
+    obtain ⟨ext1, hle⟩ := eval_klimbs_le fc w hma hmb (evalFnN_to_evalFn calLe)
     rcases hcase2 with ⟨hv1, evLe1⟩ | ⟨hvne, evGt⟩
     · have hnab : na ≤ nb := by
         by_contra hlt; rw [ite_eq_right hlt] at hle; exact one_ne_zero (Value.field.inj (hv1.symm.trans hle))
@@ -5521,8 +5553,8 @@ theorem eval_int_add (fc : FieldCompatible F) (w : KernelPrimWorld world)
       obtain ⟨_, vmb'', vma'', _, _, _, evmb'', evma'', calSub⟩ := evalExprN_call2_inv evsub
       obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evmb''
       obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evma''
-      obtain ⟨ext2, hsub⟩ := eval_klimbs_sub fc w (repLimbs_mono ext1 hmb.toRepLimbs)
-        (repLimbs_mono ext1 hma.toRepLimbs) (evalFnN_to_evalFn calSub)
+      obtain ⟨ext2, hsub⟩ := eval_klimbs_sub fc w (repLimbs_mono ext1 hmb)
+        (repLimbs_mono ext1 hma) (evalFnN_to_evalFn calSub)
       obtain ⟨ext3, hr⟩ := eval_int_norm w hsb hsub.toRepLimbs (evalFnN_to_evalFn calN)
       exact ⟨(ext1.trans ext2).trans ext3, (intOfSignMag_add_diff_le hsa hsb hsne hnab) ▸ hr⟩
     · have hgt : ¬ na ≤ nb := by
@@ -5532,14 +5564,21 @@ theorem eval_int_add (fc : FieldCompatible F) (w : KernelPrimWorld world)
       obtain ⟨_, vma'', vmb'', _, _, _, evma'', evmb'', calSub⟩ := evalExprN_call2_inv evsub
       obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evma''
       obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evmb''
-      obtain ⟨ext2, hsub⟩ := eval_klimbs_sub fc w (repLimbs_mono ext1 hma.toRepLimbs)
-        (repLimbs_mono ext1 hmb.toRepLimbs) (evalFnN_to_evalFn calSub)
+      obtain ⟨ext2, hsub⟩ := eval_klimbs_sub fc w (repLimbs_mono ext1 hma)
+        (repLimbs_mono ext1 hmb) (evalFnN_to_evalFn calSub)
       obtain ⟨ext3, hr⟩ := eval_int_norm w hsa hsub.toRepLimbs (evalFnN_to_evalFn calN)
       exact ⟨(ext1.trans ext2).trans ext3, (intOfSignMag_add_diff_gt hsa hsb hsne hgt) ▸ hr⟩
 
-theorem eval_int_sub (fc : FieldCompatible F) (w : KernelPrimWorld world)
+theorem eval_int_add (fc : FieldCompatible F) (w : KernelPrimWorld world)
     {za zb : Int} {va vb r : SourceValue F} {h h' : Heap F}
     (ha : RepInt h za va) (hb : RepInt h zb vb)
+    (ev : EvalFn world "KernelPrim::int_add" [va, vb] h r h') :
+    Heap.Extends h h' ∧ RepInt h' (za + zb) r :=
+  eval_int_add_raw fc w ha.toRaw hb.toRaw ev
+
+theorem eval_int_sub_raw (fc : FieldCompatible F) (w : KernelPrimWorld world)
+    {za zb : Int} {va vb r : SourceValue F} {h h' : Heap F}
+    (ha : RepIntRaw h za va) (hb : RepIntRaw h zb vb)
     (ev : EvalFn world "KernelPrim::int_sub" [va, vb] h r h') :
     Heap.Extends h h' ∧ RepInt h' (za - zb) r := by
   obtain ⟨d, evN⟩ := evalFn_to_evalFnN ev
@@ -5548,17 +5587,24 @@ theorem eval_int_sub (fc : FieldCompatible F) (w : KernelPrimWorld world)
   obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) eva'
   obtain ⟨_, vb', _, _, evb', calNeg⟩ := evalExprN_call1_inv evnb
   obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evb'
-  obtain ⟨ext1, hneg⟩ := eval_int_neg w hb (evalFnN_to_evalFn calNeg)
-  obtain ⟨ext2, hr⟩ := eval_int_add fc w (repInt_mono ext1 ha) hneg (evalFnN_to_evalFn calAdd)
+  obtain ⟨ext1, hneg⟩ := eval_int_neg_raw w hb (evalFnN_to_evalFn calNeg)
+  obtain ⟨ext2, hr⟩ := eval_int_add_raw fc w (repIntRaw_mono ext1 ha) hneg.toRaw (evalFnN_to_evalFn calAdd)
   exact ⟨ext1.trans ext2, by rwa [Int.sub_eq_add_neg]⟩
 
-theorem eval_int_mul (fc : FieldCompatible F) (w : KernelPrimWorld world)
+theorem eval_int_sub (fc : FieldCompatible F) (w : KernelPrimWorld world)
     {za zb : Int} {va vb r : SourceValue F} {h h' : Heap F}
     (ha : RepInt h za va) (hb : RepInt h zb vb)
+    (ev : EvalFn world "KernelPrim::int_sub" [va, vb] h r h') :
+    Heap.Extends h h' ∧ RepInt h' (za - zb) r :=
+  eval_int_sub_raw fc w ha.toRaw hb.toRaw ev
+
+theorem eval_int_mul_raw (fc : FieldCompatible F) (w : KernelPrimWorld world)
+    {za zb : Int} {va vb r : SourceValue F} {h h' : Heap F}
+    (ha : RepIntRaw h za va) (hb : RepIntRaw h zb vb)
     (ev : EvalFn world "KernelPrim::int_mul" [va, vb] h r h') :
     Heap.Extends h h' ∧ RepInt h' (za * zb) r := by
-  obtain ⟨sa, pa, na, hsa, rfl, hma, _, rfl⟩ := ha
-  obtain ⟨sb, pb, nb, hsb, rfl, hmb, _, rfl⟩ := hb
+  obtain ⟨sa, pa, na, hsa, rfl, hma, rfl⟩ := ha
+  obtain ⟨sb, pb, nb, hsb, rfl, hmb, rfl⟩ := hb
   obtain ⟨d, evN⟩ := evalFn_to_evalFnN ev
   obtain ⟨_, body⟩ := kpEvalFnN_inv w evN (by simp [expectedKernelPrimFnsNat]; exact ⟨rfl, rfl⟩) rfl
   obtain ⟨vsa, vma, _, eva, k1⟩ := evalExprN_let_tuple2_inv body
@@ -5588,7 +5634,7 @@ theorem eval_int_mul (fc : FieldCompatible F) (w : KernelPrimWorld world)
   obtain ⟨rfl, rfl⟩ := evalExprN_literal_inv ev1a
   obtain ⟨_, vma', _, _, evma', calZa⟩ := evalExprN_call1_inv evza
   obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evma'
-  obtain ⟨hza, rfl⟩ := eval_klimbs_is_zero w hma.toRepLimbs (evalFnN_to_evalFn calZa)
+  obtain ⟨hza, rfl⟩ := eval_klimbs_is_zero w hma (evalFnN_to_evalFn calZa)
   subst hza; obtain rfl := binop_sub opSub1; obtain rfl := binop_mul opM3
   obtain ⟨vs2', _, evS2, k5⟩ := evalExprN_let_bind_inv k4
   obtain ⟨vs1'', v1zb, _, evs1'', ev1zb, opM4⟩ := evalExprN_binary_inv evS2
@@ -5597,14 +5643,14 @@ theorem eval_int_mul (fc : FieldCompatible F) (w : KernelPrimWorld world)
   obtain ⟨rfl, rfl⟩ := evalExprN_literal_inv ev1b
   obtain ⟨_, vmb', _, _, evmb', calZb⟩ := evalExprN_call1_inv evzb
   obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evmb'
-  obtain ⟨hzb, rfl⟩ := eval_klimbs_is_zero w hmb.toRepLimbs (evalFnN_to_evalFn calZb)
+  obtain ⟨hzb, rfl⟩ := eval_klimbs_is_zero w hmb (evalFnN_to_evalFn calZb)
   subst hzb; obtain rfl := binop_sub opSub2; obtain rfl := binop_mul opM4
   obtain ⟨_, vs2'', vmul, _, _, _, evs2'', evmul, calN⟩ := evalExprN_call2_inv k5
   obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evs2''
   obtain ⟨_, vma'', vmb'', _, _, _, evma'', evmb'', calMul⟩ := evalExprN_call2_inv evmul
   obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evma''
   obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evmb''
-  obtain ⟨ext1, hmul⟩ := eval_klimbs_mul fc w hma.toRepLimbs hmb.toRepLimbs (evalFnN_to_evalFn calMul)
+  obtain ⟨ext1, hmul⟩ := eval_klimbs_mul fc w hma hmb (evalFnN_to_evalFn calMul)
   have hbit : (((sa + sb - (2 : F) * sa * sb) * (1 - if na = 0 then (1 : F) else 0)) *
       (1 - if nb = 0 then (1 : F) else 0) = 0) ∨
       (((sa + sb - (2 : F) * sa * sb) * (1 - if na = 0 then (1 : F) else 0)) *
@@ -5614,13 +5660,20 @@ theorem eval_int_mul (fc : FieldCompatible F) (w : KernelPrimWorld world)
   obtain ⟨ext2, hr⟩ := eval_int_norm w (by simpa using hbit) hmul (evalFnN_to_evalFn calN)
   exact ⟨ext1.trans ext2, by simpa [intOfSignMag_mul sa sb na nb hsa hsb] using hr⟩
 
-theorem eval_int_emod (fc : FieldCompatible F) (w : KernelPrimWorld world)
+theorem eval_int_mul (fc : FieldCompatible F) (w : KernelPrimWorld world)
     {za zb : Int} {va vb r : SourceValue F} {h h' : Heap F}
     (ha : RepInt h za va) (hb : RepInt h zb vb)
+    (ev : EvalFn world "KernelPrim::int_mul" [va, vb] h r h') :
+    Heap.Extends h h' ∧ RepInt h' (za * zb) r :=
+  eval_int_mul_raw fc w ha.toRaw hb.toRaw ev
+
+theorem eval_int_emod_raw (fc : FieldCompatible F) (w : KernelPrimWorld world)
+    {za zb : Int} {va vb r : SourceValue F} {h h' : Heap F}
+    (ha : RepIntRaw h za va) (hb : RepIntRaw h zb vb)
     (ev : EvalFn world "KernelPrim::int_emod" [va, vb] h r h') :
     Heap.Extends h h' ∧ RepInt h' (za.emod zb) r := by
-  obtain ⟨sa, pa, na, hsa, rfl, hma, _, rfl⟩ := ha
-  obtain ⟨sb, pb, nb, hsb, rfl, hmb, _, rfl⟩ := hb
+  obtain ⟨sa, pa, na, hsa, rfl, hma, rfl⟩ := ha
+  obtain ⟨sb, pb, nb, hsb, rfl, hmb, rfl⟩ := hb
   rw [intOfSignMag_emod_sign_indep sa sb na nb hsb]
   obtain ⟨d, evN⟩ := evalFn_to_evalFnN ev
   obtain ⟨_, body⟩ := kpEvalFnN_inv w evN (by simp [expectedKernelPrimFnsNat]; exact ⟨rfl, rfl⟩) rfl
@@ -5633,7 +5686,7 @@ theorem eval_int_emod (fc : FieldCompatible F) (w : KernelPrimWorld world)
   obtain ⟨vscr, _, evScr, hcase⟩ := evalExprN_match_lit_wild_inv k2
   obtain ⟨_, vmb', _, _, evmb', calZb⟩ := evalExprN_call1_inv evScr
   obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evmb'
-  obtain ⟨hzb, rfl⟩ := eval_klimbs_is_zero w hmb.toRepLimbs (evalFnN_to_evalFn calZb)
+  obtain ⟨hzb, rfl⟩ := eval_klimbs_is_zero w hmb (evalFnN_to_evalFn calZb)
   rcases hcase with ⟨hv1, evB0⟩ | ⟨hvne, evBNz⟩
   · have hb0 : nb = 0 := by
       by_contra hne; rw [ite_eq_right hne] at hzb; exact one_ne_zero (Value.field.inj (hv1.symm.trans hzb))
@@ -5641,7 +5694,7 @@ theorem eval_int_emod (fc : FieldCompatible F) (w : KernelPrimWorld world)
     obtain ⟨_, vsa', vma', _, _, _, evsa', evma', calN⟩ := evalExprN_call2_inv evB0
     obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evsa'
     obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evma'
-    obtain ⟨ext, hr⟩ := eval_int_norm w hsa hma.toRepLimbs (evalFnN_to_evalFn calN)
+    obtain ⟨ext, hr⟩ := eval_int_norm w hsa hma (evalFnN_to_evalFn calN)
     have hmod0 : (intOfSignMag sa na).emod (intOfSignMag sb 0) = intOfSignMag sa na := by
       rw [intOfSignMag_zero_mag]; exact Int.emod_zero _
     exact ⟨ext, hmod0.symm ▸ hr⟩
@@ -5650,7 +5703,7 @@ theorem eval_int_emod (fc : FieldCompatible F) (w : KernelPrimWorld world)
     obtain ⟨_, vma', vmb'', _, _, _, evma', evmb'', calMod⟩ := evalExprN_call2_inv evR0
     obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evma'
     obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evmb''
-    obtain ⟨ext1, hr0⟩ := eval_klimbs_mod fc w hma.toRepLimbs hmb.toRepLimbs (evalFnN_to_evalFn calMod)
+    obtain ⟨ext1, hr0⟩ := eval_klimbs_mod fc w hma hmb (evalFnN_to_evalFn calMod)
     obtain ⟨vscr2, _, evScr2, hcase2⟩ := evalExprN_match_lit_wild_inv k3
     obtain ⟨vsa', v1zr, _, evsa', ev1zr, opMul⟩ := evalExprN_binary_inv evScr2
     obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evsa'
@@ -5674,7 +5727,7 @@ theorem eval_int_emod (fc : FieldCompatible F) (w : KernelPrimWorld world)
       obtain ⟨_, vmb3, vr0'', _, _, _, evmb3, evr0'', calSub⟩ := evalExprN_call2_inv evsub
       obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evmb3
       obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evr0''
-      obtain ⟨ext2, hsub⟩ := eval_klimbs_sub fc w (repLimbs_mono ext1 hmb.toRepLimbs) hr0.toRepLimbs
+      obtain ⟨ext2, hsub⟩ := eval_klimbs_sub fc w (repLimbs_mono ext1 hmb) hr0.toRepLimbs
         (evalFnN_to_evalFn calSub)
       obtain ⟨ext3, hr⟩ := eval_int_norm w (.inl rfl) hsub.toRepLimbs (evalFnN_to_evalFn calN)
       rw [intOfSignMag_emod_pos_neg_nz hbnz hrnz, ← intOfSignMag_zero (F := F)]
@@ -5692,13 +5745,20 @@ theorem eval_int_emod (fc : FieldCompatible F) (w : KernelPrimWorld world)
       rw [intOfSignMag_emod_pos_other hsa hbnz hcond, ← intOfSignMag_zero (F := F)]
       exact ⟨ext1.trans ext2, hr⟩
 
-theorem eval_int_ediv (fc : FieldCompatible F) (w : KernelPrimWorld world)
+theorem eval_int_emod (fc : FieldCompatible F) (w : KernelPrimWorld world)
     {za zb : Int} {va vb r : SourceValue F} {h h' : Heap F}
     (ha : RepInt h za va) (hb : RepInt h zb vb)
+    (ev : EvalFn world "KernelPrim::int_emod" [va, vb] h r h') :
+    Heap.Extends h h' ∧ RepInt h' (za.emod zb) r :=
+  eval_int_emod_raw fc w ha.toRaw hb.toRaw ev
+
+theorem eval_int_ediv_raw (fc : FieldCompatible F) (w : KernelPrimWorld world)
+    {za zb : Int} {va vb r : SourceValue F} {h h' : Heap F}
+    (ha : RepIntRaw h za va) (hb : RepIntRaw h zb vb)
     (ev : EvalFn world "KernelPrim::int_ediv" [va, vb] h r h') :
     Heap.Extends h h' ∧ RepInt h' (za.ediv zb) r := by
-  obtain ⟨sa, pa, na, hsa, rfl, hma, _, rfl⟩ := ha
-  obtain ⟨sb, pb, nb, hsb, rfl, hmb, _, rfl⟩ := hb
+  obtain ⟨sa, pa, na, hsa, rfl, hma, rfl⟩ := ha
+  obtain ⟨sb, pb, nb, hsb, rfl, hmb, rfl⟩ := hb
   obtain ⟨d, evN⟩ := evalFn_to_evalFnN ev
   obtain ⟨_, body⟩ := kpEvalFnN_inv w evN (by simp [expectedKernelPrimFnsNat]; exact ⟨rfl, rfl⟩) rfl
   obtain ⟨vsa, vma, _, eva, k1⟩ := evalExprN_let_tuple2_inv body
@@ -5710,7 +5770,7 @@ theorem eval_int_ediv (fc : FieldCompatible F) (w : KernelPrimWorld world)
   obtain ⟨vscr, _, evScr, hcase⟩ := evalExprN_match_lit_wild_inv k2
   obtain ⟨_, vmb', _, _, evmb', calZb⟩ := evalExprN_call1_inv evScr
   obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evmb'
-  obtain ⟨hzb, rfl⟩ := eval_klimbs_is_zero w hmb.toRepLimbs (evalFnN_to_evalFn calZb)
+  obtain ⟨hzb, rfl⟩ := eval_klimbs_is_zero w hmb (evalFnN_to_evalFn calZb)
   rcases hcase with ⟨hv1, evB0⟩ | ⟨hvne, evBNz⟩
   · have hb0 : nb = 0 := by
       by_contra hne; rw [ite_eq_right hne] at hzb; exact one_ne_zero (Value.field.inj (hv1.symm.trans hzb))
@@ -5727,13 +5787,13 @@ theorem eval_int_ediv (fc : FieldCompatible F) (w : KernelPrimWorld world)
     obtain ⟨_, vma1, vmb1, _, _, _, evma1, evmb1, calDiv⟩ := evalExprN_call2_inv evQ0
     obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evma1
     obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evmb1
-    obtain ⟨ext1, hq0⟩ := eval_klimbs_div fc w hma.toRepLimbs hmb.toRepLimbs (evalFnN_to_evalFn calDiv)
+    obtain ⟨ext1, hq0⟩ := eval_klimbs_div fc w hma hmb (evalFnN_to_evalFn calDiv)
     obtain ⟨vr0, _, evR0, k4⟩ := evalExprN_let_bind_inv k3
     obtain ⟨_, vma2, vmb2, _, _, _, evma2, evmb2, calMod⟩ := evalExprN_call2_inv evR0
     obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evma2
     obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evmb2
-    obtain ⟨ext2, hr0⟩ := eval_klimbs_mod fc w (repLimbs_mono ext1 hma.toRepLimbs)
-      (repLimbs_mono ext1 hmb.toRepLimbs) (evalFnN_to_evalFn calMod)
+    obtain ⟨ext2, hr0⟩ := eval_klimbs_mod fc w (repLimbs_mono ext1 hma)
+      (repLimbs_mono ext1 hmb) (evalFnN_to_evalFn calMod)
     obtain ⟨vq, hmQ, evQ, k5⟩ := evalExprN_let_bind_inv k4
     obtain ⟨vscr2, hmS, evScr2, hcase2⟩ := evalExprN_match_lit_wild_inv evQ
     obtain ⟨vsa', v1zr, _, evsa', ev1zr, opMul⟩ := evalExprN_binary_inv evScr2
@@ -5792,12 +5852,19 @@ theorem eval_int_ediv (fc : FieldCompatible F) (w : KernelPrimWorld world)
     have hed := intOfSignMag_ediv_pos (na := na) hsa hsb hbnz
     exact ⟨((ext1.trans ext2).trans ext3).trans ext4, by simpa [qNat, hed] using hr⟩
 
-theorem eval_int_bmod (fc : FieldCompatible F) (w : KernelPrimWorld world)
+theorem eval_int_ediv (fc : FieldCompatible F) (w : KernelPrimWorld world)
+    {za zb : Int} {va vb r : SourceValue F} {h h' : Heap F}
+    (ha : RepInt h za va) (hb : RepInt h zb vb)
+    (ev : EvalFn world "KernelPrim::int_ediv" [va, vb] h r h') :
+    Heap.Extends h h' ∧ RepInt h' (za.ediv zb) r :=
+  eval_int_ediv_raw fc w ha.toRaw hb.toRaw ev
+
+theorem eval_int_bmod_raw (fc : FieldCompatible F) (w : KernelPrimWorld world)
     {za : Int} {nm : Nat} {va pm r : SourceValue F} {h h' : Heap F}
-    (ha : RepInt h za va) (hm : RepLimbs h nm pm)
+    (ha : RepIntRaw h za va) (hm : RepLimbs h nm pm)
     (ev : EvalFn world "KernelPrim::int_bmod" [va, pm] h r h') :
     Heap.Extends h h' ∧ RepInt h' (za.bmod nm) r := by
-  obtain ⟨sa, pa, na, hsa, rfl, hma, _, rfl⟩ := ha
+  obtain ⟨sa, pa, na, hsa, rfl, hma, rfl⟩ := ha
   obtain ⟨d, evN⟩ := evalFn_to_evalFnN ev
   obtain ⟨_, body⟩ := kpEvalFnN_inv w evN (by simp [expectedKernelPrimFnsNat]; exact ⟨rfl, rfl⟩) rfl
   obtain ⟨vsa, vma, _, eva, k1⟩ := evalExprN_let_tuple2_inv body
@@ -5814,14 +5881,14 @@ theorem eval_int_bmod (fc : FieldCompatible F) (w : KernelPrimWorld world)
     obtain ⟨_, vsa', vma', _, _, _, evsa', evma', calN⟩ := evalExprN_call2_inv evM0
     obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evsa'
     obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evma'
-    obtain ⟨ext, hr⟩ := eval_int_norm w hsa hma.toRepLimbs (evalFnN_to_evalFn calN)
+    obtain ⟨ext, hr⟩ := eval_int_norm w hsa hma (evalFnN_to_evalFn calN)
     exact ⟨ext, by simpa [Int.bmod] using hr⟩
   · have hmnz : nm ≠ 0 := by intro h0; rw [ite_eq_left h0] at hzm; exact hvne hzm
     obtain ⟨vr0, _, evR0, k2⟩ := evalExprN_let_bind_inv evMNz
     obtain ⟨_, vma1, vm1, _, _, _, evma1, evm1, calMod⟩ := evalExprN_call2_inv evR0
     obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evma1
     obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evm1
-    obtain ⟨ext1, hr0⟩ := eval_klimbs_mod fc w hma.toRepLimbs hm (evalFnN_to_evalFn calMod)
+    obtain ⟨ext1, hr0⟩ := eval_klimbs_mod fc w hma hm (evalFnN_to_evalFn calMod)
     obtain ⟨vr, hmR, evR, k3⟩ := evalExprN_let_bind_inv k2
     obtain ⟨vscr2, hmS, evScr2, hcase2⟩ := evalExprN_match_lit_wild_inv evR
     obtain ⟨vsa', v1zr, _, evsa', ev1zr, opMul⟩ := evalExprN_binary_inv evScr2
@@ -5893,12 +5960,19 @@ theorem eval_int_bmod (fc : FieldCompatible F) (w : KernelPrimWorld world)
       exact ⟨(((ext1.trans ext2).trans extH).trans ext5).trans ext6,
         by simpa [rNat, hbm, hlt] using hr⟩
 
-theorem eval_int_bdiv (fc : FieldCompatible F) (w : KernelPrimWorld world)
+theorem eval_int_bmod (fc : FieldCompatible F) (w : KernelPrimWorld world)
     {za : Int} {nm : Nat} {va pm r : SourceValue F} {h h' : Heap F}
     (ha : RepInt h za va) (hm : RepLimbs h nm pm)
+    (ev : EvalFn world "KernelPrim::int_bmod" [va, pm] h r h') :
+    Heap.Extends h h' ∧ RepInt h' (za.bmod nm) r :=
+  eval_int_bmod_raw fc w ha.toRaw hm ev
+
+theorem eval_int_bdiv_raw (fc : FieldCompatible F) (w : KernelPrimWorld world)
+    {za : Int} {nm : Nat} {va pm r : SourceValue F} {h h' : Heap F}
+    (ha : RepIntRaw h za va) (hm : RepLimbs h nm pm)
     (ev : EvalFn world "KernelPrim::int_bdiv" [va, pm] h r h') :
     Heap.Extends h h' ∧ RepInt h' (za.bdiv nm) r := by
-  obtain ⟨sa, pa, na, hsa, rfl, hma, _, rfl⟩ := ha
+  obtain ⟨sa, pa, na, hsa, rfl, hma, rfl⟩ := ha
   obtain ⟨d, evN⟩ := evalFn_to_evalFnN ev
   obtain ⟨_, body⟩ := kpEvalFnN_inv w evN (by simp [expectedKernelPrimFnsNat]; exact ⟨rfl, rfl⟩) rfl
   obtain ⟨vsa, vma, _, eva, k1⟩ := evalExprN_let_tuple2_inv body
@@ -5923,7 +5997,7 @@ theorem eval_int_bdiv (fc : FieldCompatible F) (w : KernelPrimWorld world)
     obtain ⟨_, vma1, vm1, _, _, _, evma1, evm1, calMod⟩ := evalExprN_call2_inv evR0
     obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evma1
     obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evm1
-    obtain ⟨ext1, hr0⟩ := eval_klimbs_mod fc w hma.toRepLimbs hm (evalFnN_to_evalFn calMod)
+    obtain ⟨ext1, hr0⟩ := eval_klimbs_mod fc w hma hm (evalFnN_to_evalFn calMod)
     obtain ⟨vr, hmR, evR, k3⟩ := evalExprN_let_bind_inv k2
     obtain ⟨vscr2, hmS, evScr2, hcase2⟩ := evalExprN_match_lit_wild_inv evR
     obtain ⟨vsa', v1zr, _, evsa', ev1zr, opMul⟩ := evalExprN_binary_inv evScr2
@@ -5956,7 +6030,7 @@ theorem eval_int_bdiv (fc : FieldCompatible F) (w : KernelPrimWorld world)
     obtain ⟨_, vma2, vm2, _, _, _, evma2, evm2, calDiv0⟩ := evalExprN_call2_inv evQ0
     obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evma2
     obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evm2
-    obtain ⟨ext3, hq0⟩ := eval_klimbs_div fc w (repLimbs_mono (ext1.trans ext2) hma.toRepLimbs)
+    obtain ⟨ext3, hq0⟩ := eval_klimbs_div fc w (repLimbs_mono (ext1.trans ext2) hma)
       (repLimbs_mono (ext1.trans ext2) hm) (evalFnN_to_evalFn calDiv0)
     obtain ⟨vqmag, hmQ, evQm, k5⟩ := evalExprN_let_bind_inv k4
     obtain ⟨vscr3, hmS2, evScr3, hcase3⟩ := evalExprN_match_lit_wild_inv evQm
@@ -6047,12 +6121,19 @@ theorem eval_int_bdiv (fc : FieldCompatible F) (w : KernelPrimWorld world)
       exact ⟨(((extToQ.trans extQToH).trans ext7).trans extOne).trans ext8,
         by simpa [rNat, qNat, qsign, hbd, hge] using hr⟩
 
-theorem eval_int_pow (fc : FieldCompatible F) (w : KernelPrimWorld world)
+theorem eval_int_bdiv (fc : FieldCompatible F) (w : KernelPrimWorld world)
+    {za : Int} {nm : Nat} {va pm r : SourceValue F} {h h' : Heap F}
+    (ha : RepInt h za va) (hm : RepLimbs h nm pm)
+    (ev : EvalFn world "KernelPrim::int_bdiv" [va, pm] h r h') :
+    Heap.Extends h h' ∧ RepInt h' (za.bdiv nm) r :=
+  eval_int_bdiv_raw fc w ha.toRaw hm ev
+
+theorem eval_int_pow_raw (fc : FieldCompatible F) (w : KernelPrimWorld world)
     {za : Int} {ne : Nat} {va pe r : SourceValue F} {h h' : Heap F}
-    (ha : RepInt h za va) (he : RepLimbs h ne pe)
+    (ha : RepIntRaw h za va) (he : RepLimbs h ne pe)
     (ev : EvalFn world "KernelPrim::int_pow" [va, pe] h r h') :
     Heap.Extends h h' ∧ RepInt h' (za ^ ne) r := by
-  obtain ⟨sa, pa, na, hsa, rfl, hma, _, rfl⟩ := ha
+  obtain ⟨sa, pa, na, hsa, rfl, hma, rfl⟩ := ha
   obtain ⟨d, evN⟩ := evalFn_to_evalFnN ev
   obtain ⟨_, body⟩ := kpEvalFnN_inv w evN (by simp [expectedKernelPrimFnsNat]; exact ⟨rfl, rfl⟩) rfl
   obtain ⟨vsa, vma, _, eva, k1⟩ := evalExprN_let_tuple2_inv body
@@ -6079,7 +6160,7 @@ theorem eval_int_pow (fc : FieldCompatible F) (w : KernelPrimWorld world)
   obtain ⟨_, vma', ve'', _, _, _, evma', eve'', calPow⟩ := evalExprN_call2_inv evpow
   obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) evma'
   obtain ⟨rfl, rfl⟩ := evalExprN_var_eq (by simp; rfl) eve''
-  obtain ⟨ext2, hpow⟩ := eval_klimbs_pow fc w (repLimbs_mono (ext0.trans ext1) hma.toRepLimbs)
+  obtain ⟨ext2, hpow⟩ := eval_klimbs_pow fc w (repLimbs_mono (ext0.trans ext1) hma)
     (repLimbs_mono (ext0.trans ext1) he) (evalFnN_to_evalFn calPow)
   have hbit : sa * (1 - if ne % 2 = 0 then (1 : F) else 0) = 0 ∨
       sa * (1 - if ne % 2 = 0 then (1 : F) else 0) = 1 :=
@@ -6087,6 +6168,13 @@ theorem eval_int_pow (fc : FieldCompatible F) (w : KernelPrimWorld world)
   obtain ⟨ext3, hr⟩ := eval_int_norm w hbit hpow (evalFnN_to_evalFn calN)
   exact ⟨((ext0.trans ext1).trans ext2).trans ext3,
     by simpa [intOfSignMag_pow sa na ne hsa] using hr⟩
+
+theorem eval_int_pow (fc : FieldCompatible F) (w : KernelPrimWorld world)
+    {za : Int} {ne : Nat} {va pe r : SourceValue F} {h h' : Heap F}
+    (ha : RepInt h za va) (he : RepLimbs h ne pe)
+    (ev : EvalFn world "KernelPrim::int_pow" [va, pe] h r h') :
+    Heap.Extends h h' ∧ RepInt h' (za ^ ne) r :=
+  eval_int_pow_raw fc w ha.toRaw he ev
 
 /-! ### 4.6 Arbitrary-Width `BitVec` Chip Contracts -/
 
@@ -7770,6 +7858,110 @@ theorem KernelPrimIxCKContractsN.ofCheck (fc : FieldCompatible F) {s : Generic.S
 theorem KernelPrimIxCKContractsN.ofCheckGoldilocks {s : Generic.Source Aiur.Library.U32.Goldilocks.F}
     (h : checkKernelPrimWorld s = true) : KernelPrimIxCKContractsN s.world :=
   KernelPrimIxCKContractsN.ofCheck goldilocks_fieldCompatible h
+
+/-- Relaxed heap representation of `Ix.Kernel.SignedNat` (`RepIntRaw h a.toInt v`), accepting
+arbitrary non-canonical limb representations and unnormalized negative zero `(true, 0)` from
+`BTVR` on a 2-field lowered `SignedNat` struct. -/
+def RepSignedNatRaw (h : Heap F) (a : Ix.Kernel.SignedNat) (v : SourceValue F) : Prop :=
+  RepIntRaw h a.toInt v
+
+theorem repSignedNatRaw_of_parts {h : Heap F} {a : Ix.Kernel.SignedNat} {p : SourceValue F}
+    (hmag : RepLimbs h a.mag p) :
+    RepSignedNatRaw h a (.tuple [.field (if a.neg then 1 else 0), p]) := by
+  refine ⟨if a.neg then 1 else 0, p, a.mag, ?_, rfl, hmag, ?_⟩
+  · cases a.neg <;> simp
+  · unfold intOfSignMag Ix.Kernel.SignedNat.toInt
+    cases a.neg
+    · by_cases h0 : a.mag = 0 <;> simp [h0]
+    · by_cases h0 : a.mag = 0 <;> simp [h0, one_ne_zero]
+
+/-- **Relaxed-input `IxCK` operational contracts (`KernelPrimIxCKContractsRaw`, `S7-3`/`C3d-1`/`C3d-6`):**
+extends `KernelPrimIxCKContractsN` with `RepSignedNatRaw`-input contracts for all 10
+`KernelPrim::int_*` chips (matching `BTVR` on lowered 2-field `SignedNat` structs with zero
+unproved input-normalization preconditions) and depth-bounded `bytestream_len` + `klimbs_of_field`
+soundness (`C3d-5`). -/
+structure KernelPrimIxCKContractsRaw (world : World F) : Prop
+    extends KernelPrimIxCKContractsN world where
+  primIntNeg_raw : ∀ a va h r h', RepSignedNatRaw h a va →
+    EvalFn world "KernelPrim::int_neg" [va] h r h' →
+    Heap.Extends h h' ∧ RepSignedNat h' (Ix.Kernel.primIntNeg a) r
+  primIntNatAbs_raw : ∀ a va h r h', RepSignedNatRaw h a va →
+    EvalFn world "KernelPrim::int_nat_abs" [va] h r h' →
+    Heap.Extends h h' ∧ RepLimbsC h' (Ix.Kernel.primIntNatAbs a) r
+  primIntAdd_raw : ∀ a b va vb h r h', RepSignedNatRaw h a va → RepSignedNatRaw h b vb →
+    EvalFn world "KernelPrim::int_add" [va, vb] h r h' →
+    Heap.Extends h h' ∧ RepSignedNat h' (Ix.Kernel.primIntAdd a b) r
+  primIntSub_raw : ∀ a b va vb h r h', RepSignedNatRaw h a va → RepSignedNatRaw h b vb →
+    EvalFn world "KernelPrim::int_sub" [va, vb] h r h' →
+    Heap.Extends h h' ∧ RepSignedNat h' (Ix.Kernel.primIntSub a b) r
+  primIntMul_raw : ∀ a b va vb h r h', RepSignedNatRaw h a va → RepSignedNatRaw h b vb →
+    EvalFn world "KernelPrim::int_mul" [va, vb] h r h' →
+    Heap.Extends h h' ∧ RepSignedNat h' (Ix.Kernel.primIntMul a b) r
+  primIntEdiv_raw : ∀ a b va vb h r h', RepSignedNatRaw h a va → RepSignedNatRaw h b vb →
+    EvalFn world "KernelPrim::int_ediv" [va, vb] h r h' →
+    Heap.Extends h h' ∧ RepSignedNat h' (Ix.Kernel.primIntEdiv a b) r
+  primIntEmod_raw : ∀ a b va vb h r h', RepSignedNatRaw h a va → RepSignedNatRaw h b vb →
+    EvalFn world "KernelPrim::int_emod" [va, vb] h r h' →
+    Heap.Extends h h' ∧ RepSignedNat h' (Ix.Kernel.primIntEmod a b) r
+  primIntBdiv_raw : ∀ a m va pm h r h', RepSignedNatRaw h a va → RepLimbs h m pm →
+    EvalFn world "KernelPrim::int_bdiv" [va, pm] h r h' →
+    Heap.Extends h h' ∧ RepSignedNat h' (Ix.Kernel.primIntBdiv a m) r
+  primIntBmod_raw : ∀ a m va pm h r h', RepSignedNatRaw h a va → RepLimbs h m pm →
+    EvalFn world "KernelPrim::int_bmod" [va, pm] h r h' →
+    Heap.Extends h h' ∧ RepSignedNat h' (Ix.Kernel.primIntBmod a m) r
+  primIntPow_raw : ∀ a e va pe h r h', RepSignedNatRaw h a va → RepLimbs h e pe →
+    EvalFn world "KernelPrim::int_pow" [va, pe] h r h' →
+    Heap.Extends h h' ∧ RepSignedNat h' (Ix.Kernel.primIntPow a e) r
+  primBytesLen_klimbs_N : ∀ d sa pa h vLen h1 r h',
+    d < natLimit → ByteStreamRel h sa pa →
+    EvalFnN world d "KernelPrim::bytestream_len" [pa] h vLen h1 →
+    EvalFn world "KernelPrim::klimbs_of_field" [vLen] h1 r h' →
+    Heap.Extends h h' ∧ RepLimbsC h' (Ix.Kernel.primBytesLen sa) r ∧ sa.length ≤ d
+
+theorem KernelPrimIxCKContractsRaw.ofWorld (fc : FieldCompatible F) {world : World F}
+    (w : KernelPrimWorld world) : KernelPrimIxCKContractsRaw world where
+  toKernelPrimIxCKContractsN := KernelPrimIxCKContractsN.ofWorld fc w
+  primIntNeg_raw := fun a va h r h' ha ev => by
+    obtain ⟨ext, hr⟩ := eval_int_neg_raw w ha ev
+    exact ⟨ext, by rw [RepSignedNat, Ix.Kernel.primIntNeg_toInt]; exact hr⟩
+  primIntNatAbs_raw := fun a va h r h' ha ev => by
+    rw [Ix.Kernel.primIntNatAbs_eq]
+    exact eval_int_nat_abs_raw w ha ev
+  primIntAdd_raw := fun a b va vb h r h' ha hb ev => by
+    obtain ⟨ext, hr⟩ := eval_int_add_raw fc w ha hb ev
+    exact ⟨ext, by rw [RepSignedNat, Ix.Kernel.primIntAdd_toInt]; exact hr⟩
+  primIntSub_raw := fun a b va vb h r h' ha hb ev => by
+    obtain ⟨ext, hr⟩ := eval_int_sub_raw fc w ha hb ev
+    exact ⟨ext, by rw [RepSignedNat, Ix.Kernel.primIntSub_toInt]; exact hr⟩
+  primIntMul_raw := fun a b va vb h r h' ha hb ev => by
+    obtain ⟨ext, hr⟩ := eval_int_mul_raw fc w ha hb ev
+    exact ⟨ext, by rw [RepSignedNat, Ix.Kernel.primIntMul_toInt]; exact hr⟩
+  primIntEdiv_raw := fun a b va vb h r h' ha hb ev => by
+    obtain ⟨ext, hr⟩ := eval_int_ediv_raw fc w ha hb ev
+    exact ⟨ext, by rw [RepSignedNat, Ix.Kernel.primIntEdiv_toInt]; exact hr⟩
+  primIntEmod_raw := fun a b va vb h r h' ha hb ev => by
+    obtain ⟨ext, hr⟩ := eval_int_emod_raw fc w ha hb ev
+    exact ⟨ext, by rw [RepSignedNat, Ix.Kernel.primIntEmod_toInt]; exact hr⟩
+  primIntBdiv_raw := fun a m va pm h r h' ha hm ev => by
+    obtain ⟨ext, hr⟩ := eval_int_bdiv_raw fc w ha hm ev
+    exact ⟨ext, by rw [RepSignedNat, Ix.Kernel.primIntBdiv_toInt]; exact hr⟩
+  primIntBmod_raw := fun a m va pm h r h' ha hm ev => by
+    obtain ⟨ext, hr⟩ := eval_int_bmod_raw fc w ha hm ev
+    exact ⟨ext, by rw [RepSignedNat, Ix.Kernel.primIntBmod_toInt]; exact hr⟩
+  primIntPow_raw := fun a e va pe h r h' ha he ev => by
+    obtain ⟨ext, hr⟩ := eval_int_pow_raw fc w ha he ev
+    exact ⟨ext, by rw [RepSignedNat, Ix.Kernel.primIntPow_toInt]; exact hr⟩
+  primBytesLen_klimbs_N := fun d sa pa h vLen h1 r h' hdLt hsa evLen evKof => by
+    obtain ⟨rfl, rfl, hlen⟩ := eval_bytestream_len_N_bound w d hsa evLen
+    have hlt : sa.length < natLimit := lt_of_le_of_lt hlen hdLt
+    obtain ⟨ext, hrc⟩ :=
+      (KernelPrimContracts.ofWorld fc w).klimbs_of_field_nat fc hlt evKof
+    rw [Ix.Kernel.primBytesLen_list]
+    exact ⟨ext, hrc, hlen⟩
+
+theorem KernelPrimIxCKContractsRaw.ofCheck (fc : FieldCompatible F) {s : Generic.Source F}
+    (h : checkKernelPrimWorld s = true) : KernelPrimIxCKContractsRaw s.world :=
+  KernelPrimIxCKContractsRaw.ofWorld fc (kernelPrimWorld_of_check fc h)
 
 end BundledContracts
 
