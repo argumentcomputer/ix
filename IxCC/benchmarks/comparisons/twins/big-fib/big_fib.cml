@@ -1,0 +1,85 @@
+(* IxCC benchmark twin, CakeML v3479: fixture `big-fib`, rung K5.
+
+   Ports BigFibBench.bitLen (with its local findHi and bsearch, lifted to
+   top level with v as a parameter, as Lean lambda-lifts them),
+   bignumDigest, fibPairAux (fast doubling, returning (F(n), F(n+1)), fuel
+   64), fastFib and `entry` from IxCC/benchmarks/fixtures/big-fib/BigFib.lean.
+
+   Numbers: Lean `Nat` is CakeML `int` (arbitrary precision, exact). This
+   basis has no shift or bitwise operation on `int` (Int has + - * div mod,
+   the comparisons, gcd and the string conversions; bit operations exist
+   only on Word8 and Word64), so Lean's `v >>> k` is `shr v k = v div 2^k`
+   and `v <<< k` is `shl v k = v * 2^k`, with 2^k from `pow2` (repeated
+   squaring). Lean shifts in time linear in the operand (GMP's 2exp
+   functions); here a shift costs a squaring chain plus a long division or
+   multiplication, and bitLen makes about 2 log2(bitLen v) of them. That
+   cost is CakeML's and is part of the measured row (STATUS.md gives the
+   share of the digest where it matters).
+   Lean's `2 * b - a` never truncates (F(n+1) >= F(n)), so it is `int`
+   subtraction.
+
+   Deviations: none beyond the shift emulation above.
+
+   I/O: ./big_fib N prints `entry N`, as the Lean `main`. Build (from
+   IxCC/benchmarks/comparisons):
+     $BENCH_CAKE --target=x64 --reg_alg=2 --gc=simple < twins/big-fib/big_fib.cml > big_fib.S
+     $BENCH_GCC -O2 -o big_fib big_fib.S $BENCH_CAKE_FFI -lm *)
+
+(* Lean's Nat shifts on non-negative ints. This basis has no shift or
+   bitwise operation on `int`, so v >>> k is v div 2^k and v <<< k is
+   v * 2^k, with 2^k by repeated squaring. *)
+fun pow2 k =
+  if k = 0 then 1
+  else
+    let val h = pow2 (k div 2) val h2 = h * h
+    in if k mod 2 = 0 then h2 else 2 * h2 end;
+
+fun shr v k = v div pow2 k;
+
+fun shl v k = v * pow2 k;
+
+(* bitLen, with Lean's local findHi and bsearch lifted to top level. *)
+fun find_hi v fuel hi =
+  if fuel = 0 then hi
+  else if shr v hi = 0 then hi
+  else find_hi v (fuel - 1) (hi * 2);
+
+fun bsearch v fuel lo hi =
+  if fuel = 0 then lo + 1
+  else if lo + 1 >= hi then lo + 1
+  else
+    let val mid = (lo + hi) div 2
+    in if shr v mid = 0 then bsearch v (fuel - 1) lo mid else bsearch v (fuel - 1) mid hi end;
+
+fun bit_len v =
+  if v = 0 then 0
+  else let val hi = find_hi v 32 1 in bsearch v 32 (hi div 2) hi end;
+
+fun bignum_digest v =
+  let
+    val bl = bit_len v
+    val top = if bl > 32 then shr v (bl - 32) else v
+    val rem = v mod 1000000007
+  in bl * 1000000007 + ((rem * 31 + top) mod 1000000007) end;
+
+fun fib_pair_aux fuel n =
+  if fuel = 0 then (0, 1)
+  else if n = 0 then (0, 1)
+  else
+    let
+      val (a, b) = fib_pair_aux (fuel - 1) (n div 2)
+      val c = a * (2 * b - a)
+      val d = a * a + b * b
+    in if n mod 2 = 0 then (c, d) else (d, c + d) end;
+
+fun fast_fib n = case fib_pair_aux 64 n of (f, _) => f;
+
+fun entry n = bignum_digest (fast_fib n);
+
+val _ =
+  case CommandLine.arguments () of
+    [s] =>
+      (case Int.fromNatString s of
+         Some n => let val r = entry n in TextIO.print (Int.toString r ^ "\n") end
+       | None => (TextIO.print_err "usage: big-fib N\n"; Runtime.exit 1))
+  | _ => (TextIO.print_err "usage: big-fib N\n"; Runtime.exit 1);

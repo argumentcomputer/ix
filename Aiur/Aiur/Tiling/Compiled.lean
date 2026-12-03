@@ -639,7 +639,7 @@ theorem depth_claim_channel {source : Generic.Source F} {entries : List String}
       compiled.artifact.deduplication.2.2.2.1
     rw [prepared_mapClaims, unmerged] at member
     have := claim_channel member
-    rwa [(compile_stages compiled.compiled).2.2.2.2.2] at this
+    rwa [compiled.valid.unmerged] at this
   · right
     have channel := claim_channel h
     simp only [Depth.system, List.map_append, List.mem_append, List.map_map, List.mem_map,
@@ -1007,8 +1007,8 @@ theorem static_of_compiled {source : Generic.Source F} {entries : List String}
     Bridge.Shaped.check (Depth.system cfg prepared.system) plan.singles idOf root bound = true ∧
       (Depth.system cfg prepared.system).checkContext (Erasure.rawROM ⟨[]⟩) root = .ok () := by
   have entry' : name ∈ compiled.artifact.entries := by
-    rw [(compile_stages compiled.compiled).2.2.1]; exact entry
-  have entryChip := compile_entry_chip compiled.compiled entry
+    rw [compiled.valid.entries_eq]; exact entry
+  have entryChip := compiled.valid.entry_chip entry
   exact ⟨Shaped.check_of (shaped_of_compiled prepared certified entry' signed rooted outside entryPlain
       entryChip idOf bound chanIds chanBound),
     context_of_compiled prepared certified rooted entryPlain entryChip⟩

@@ -14,6 +14,7 @@ import Aiur.CheckerCorrectness
 import Aiur.Generic
 import Aiur.Modules
 import Aiur.Optimized
+import Aiur.Optimized.Vectorize.Plan
 import Aiur.HeapMono
 import Aiur.StepLemmas
 import Aiur.Library.List.Correctness
@@ -21,4 +22,5 @@ import Aiur.Library.Bytes.Correctness
 import Aiur.Library.RBTreeMap.Correctness
 import Aiur.Library.IxVMRep
 import Aiur.MultiStarkSpec
+import Aiur.MultiStarkBridge
 import Aiur.Audit

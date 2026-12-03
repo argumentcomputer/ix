@@ -19,6 +19,7 @@ use crate::kzg::{
   curve::{Bn254, KzgCurve},
   field::CurveScalar,
 };
+use multi_stark::config::ProofConfig;
 use multi_stark::plonkish::{Assignment, Circuit};
 use multi_stark::prover::Proof;
 use multi_stark::system::System;
@@ -74,9 +75,16 @@ impl FriVerifier {
     expected: &[Val],
   ) -> Result<()> {
     let claims = self.statement.claims(expected)?;
-    self
-      .key
-      .system()
+    let system = self.key.system();
+    stark_key::security::check_shard_htensor_cap(
+      system,
+      &proof.active,
+      &proof.log_degrees,
+      system.config.log_blowup(),
+      stark_key::security::DEFAULT_HTENSOR_CAP,
+    )
+    .map_err(|e| format!("FRI compression proof htensor cap: {e}"))?;
+    system
       .verify_multiple_claims(
         &claims.iter().map(Vec::as_slice).collect::<Vec<_>>(),
         proof,
@@ -356,8 +364,13 @@ pub(in crate::pipeline) fn prove_lowered<C: KzgCurve>(
   let transcript = config.transcript_kind();
   let committed = lowered.commit(config, None, 0)?;
   let prover::Proved { mut system, proof, .. } = committed.prove(&claims)?;
-  system.config =
+  let mut verifier_config =
     KzgConfig::verifier_only(params, 2).with_transcript(transcript);
+  if let Some(digest) = system.config.key_digest().copied() {
+    verifier_config = verifier_config.with_key_digest(digest);
+  }
+  system.config = verifier_config;
+  crate::kzg::config::bind_system_key(&mut system);
   Ok((KzgVerifier::new(system, statement)?, proof))
 }
 
@@ -461,8 +474,13 @@ impl<C: KzgCurve> KzgVerifier<C> {
     let transcript = config.transcript_kind();
     let mut system = prover::setup(config, &compiled)?;
     drop(compiled);
-    system.config =
+    let mut verifier_config =
       KzgConfig::verifier_only(params, 2).with_transcript(transcript);
+    if let Some(digest) = system.config.key_digest().copied() {
+      verifier_config = verifier_config.with_key_digest(digest);
+    }
+    system.config = verifier_config;
+    crate::kzg::config::bind_system_key(&mut system);
     Self::new(system, statement)
   }
 
@@ -505,15 +523,14 @@ impl<C: KzgCurve> KzgVerifier<C> {
       _ => return Err("unsupported KZG transcript".into()),
     };
     let indices = (0..circuits.len()).map(Some).collect();
-    Self::new(
-      System {
-        config: KzgConfig::verifier_only(params, 2).with_transcript(transcript),
-        circuits,
-        preprocessed_commit: preprocessing,
-        preprocessed_indices: indices,
-        vk_digest: [0u8; 32],
-      },
-      statement,
-    )
+    let mut system = System {
+      config: KzgConfig::verifier_only(params, 2).with_transcript(transcript),
+      circuits,
+      preprocessed_commit: preprocessing,
+      preprocessed_indices: indices,
+      vk_digest: [0u8; 32],
+    };
+    crate::kzg::config::bind_system_key(&mut system);
+    Self::new(system, statement)
   }
 }

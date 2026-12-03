@@ -15,6 +15,7 @@ use crate::{
   cuda::{CompiledCircuit, Selection, emit},
 };
 use std::{
+  collections::HashSet,
   env,
   fmt::Write as _,
   path::{Path, PathBuf},
@@ -89,6 +90,10 @@ fn try_build(config: &Config<'_>) -> Result<(), String> {
     PathBuf::from(env::var_os("OUT_DIR").ok_or("Cargo did not set OUT_DIR")?);
   let directory = config.directory;
   println!("cargo:rerun-if-changed={}", directory.display());
+  let binding_path = directory.join(BINDING);
+  if binding_path.is_file() {
+    println!("cargo:rerun-if-changed={}", binding_path.display());
+  }
   let mut units = vec![];
   for entry in std::fs::read_dir(directory)
     .map_err(|e| format!("{}: {e}", directory.display()))?
@@ -126,9 +131,10 @@ fn binding(
   for c in circuits {
     let _ = writeln!(
       s,
-      "fn {}(device: i32, circuit: *const ::core::ffi::c_void, callees: *const u32, \
-       callee_count: u32, output: *mut u64, base: u64, first: u64, rows: u64, height: u64, \
-       error: *mut ::core::ffi::c_void, status: *mut ::core::ffi::c_void) -> i32;",
+      "fn {}(device: i32, circuit: *const ::core::ffi::c_void, arenas: *const ::core::ffi::c_void, \
+       arena_count: u64, callees: *const u32, callee_count: u32, output: *mut u64, base: u64, \
+       first: u64, rows: u64, height: u64, error: *mut ::core::ffi::c_void, \
+       status: *mut ::core::ffi::c_void) -> i32;",
       c.symbol
     );
   }
@@ -268,9 +274,9 @@ fn compile(
       let mut hash = key.clone();
       hash.update(u.source.as_bytes());
       let name = u.file.strip_suffix(".cu").unwrap_or(&u.file);
-      let stem =
-        out.join(format!("{name}-{}", &hash.finalize().to_hex()[..32]));
-      (u, stem)
+      let stem_name = format!("{name}-{}", &hash.finalize().to_hex()[..32]);
+      let stem = out.join(&stem_name);
+      (u, name, stem_name, stem)
     })
     .collect();
   let workers =
@@ -283,7 +289,7 @@ fn compile(
           let mut results = vec![];
           loop {
             let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let Some((u, stem)) = jobs.get(i) else { break };
+            let Some((u, _, _, stem)) = jobs.get(i) else { break };
             results.push(unit(&nvcc, &flags, &include, u, stem));
           }
           results
@@ -297,7 +303,7 @@ fn compile(
   });
   results.into_iter().collect::<Result<Vec<_>, _>>()?;
   let mut report = String::new();
-  for (u, stem) in &jobs {
+  for (u, _, _, stem) in &jobs {
     let log =
       std::fs::read_to_string(stem.with_extension("ptxas")).unwrap_or_default();
     let _ = writeln!(report, "== {}", u.file);
@@ -315,7 +321,7 @@ fn compile(
       .arg("--lib")
       .arg("-o")
       .arg(&archive)
-      .args(jobs.iter().map(|(_, stem)| stem.with_extension("o")))
+      .args(jobs.iter().map(|(_, _, _, stem)| stem.with_extension("o")))
       .status()
       .map_err(|e| format!("cannot run nvcc --lib: {e}"))?;
     if !status.success() {
@@ -324,7 +330,59 @@ fn compile(
     println!("cargo:rustc-link-search=native={}", out.display());
     println!("cargo:rustc-link-lib=static={library}");
   }
+  let unit_names: HashSet<&str> =
+    jobs.iter().map(|(_, name, _, _)| *name).collect();
+  let keep_stems: HashSet<&str> =
+    jobs.iter().map(|(_, _, stem_name, _)| stem_name.as_str()).collect();
+  prune_stale_cache(out, library, &unit_names, &keep_stems);
   Ok(report)
+}
+
+fn is_hex_hash(s: &str) -> bool {
+  s.len() == 32 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// Remove unreferenced hash-stamped `<unit>-<hash>.{o,cu,ptxas}` files in
+/// `out` belonging to `library` (or any unit in `unit_names`) so iterative
+/// GPU builds do not accumulate stale objects in `$OUT_DIR`.
+fn prune_stale_cache(
+  out: &Path,
+  library: &str,
+  unit_names: &HashSet<&str>,
+  keep_stems: &HashSet<&str>,
+) {
+  let Ok(entries) = std::fs::read_dir(out) else {
+    return;
+  };
+  let library_prefix = format!("{library}_");
+  for entry in entries.flatten() {
+    let path = entry.path();
+    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+      continue;
+    };
+    if !matches!(ext, "o" | "cu" | "ptxas") {
+      continue;
+    }
+    let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+      continue;
+    };
+    if keep_stems.contains(stem) {
+      continue;
+    }
+    let Some((base, hash)) = stem.rsplit_once('-') else {
+      continue;
+    };
+    if !is_hex_hash(hash) {
+      continue;
+    }
+    let belongs_to_library =
+      base.strip_prefix(&library_prefix).is_some_and(|idx| {
+        !idx.is_empty() && idx.bytes().all(|b| b.is_ascii_digit())
+      });
+    if belongs_to_library || unit_names.contains(base) {
+      let _ = std::fs::remove_file(&path);
+    }
+  }
 }
 
 fn unit(
@@ -361,4 +419,89 @@ fn unit(
   }
   std::fs::write(stem.with_extension("ptxas"), &output.stderr)
     .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use std::sync::atomic::{AtomicUsize, Ordering};
+
+  fn fresh_temp_dir(label: &str) -> PathBuf {
+    static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
+    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    let dir = env::temp_dir().join(format!(
+      "aiur-tracegen-bundle-{label}-{}-{id}",
+      std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+  }
+
+  #[test]
+  fn hex_hash_validation_accepts_only_32_lowercase_hex_digits() {
+    assert!(is_hex_hash("0123456789abcdef0123456789abcdef"));
+    assert!(!is_hex_hash("0123456789abcdef0123456789abcde"));
+    assert!(!is_hex_hash("0123456789abcdef0123456789abcdef0"));
+    assert!(!is_hex_hash("0123456789ABCDEF0123456789abcdef"));
+    assert!(!is_hex_hash("0123456789abcdeg0123456789abcdef"));
+  }
+
+  #[test]
+  fn prune_stale_cache_removes_only_unreferenced_bundle_files() {
+    let dir = fresh_temp_dir("prune");
+    let old_hash = "00000000000000000000000000000000";
+    let new_hash = "11111111111111111111111111111111";
+
+    let should_keep = [
+      format!("aiur_tracegen_ixvm_0-{new_hash}.o"),
+      format!("aiur_tracegen_ixvm_0-{new_hash}.cu"),
+      format!("aiur_tracegen_ixvm_0-{new_hash}.ptxas"),
+      format!("custom_unit-{new_hash}.o"),
+      // Other bundles and prefix-colliding tags must stay intact.
+      format!("aiur_tracegen_other_0-{old_hash}.o"),
+      format!("aiur_tracegen_other_0-{old_hash}.cu"),
+      format!("aiur_tracegen_ixvm_v2_0-{old_hash}.o"),
+      // Archives, summaries, and non-hash files must stay intact.
+      "libaiur_tracegen_ixvm.a".to_owned(),
+      "ixvm.ptxas".to_owned(),
+      "aiur_tracegen_ixvm_0-notahash.o".to_owned(),
+    ];
+    let should_remove = [
+      // Previous hash of an existing circuit.
+      format!("aiur_tracegen_ixvm_0-{old_hash}.o"),
+      format!("aiur_tracegen_ixvm_0-{old_hash}.cu"),
+      format!("aiur_tracegen_ixvm_0-{old_hash}.ptxas"),
+      // Circuit index no longer emitted by the current bundle.
+      format!("aiur_tracegen_ixvm_99-{old_hash}.o"),
+      format!("aiur_tracegen_ixvm_99-{old_hash}.cu"),
+      format!("aiur_tracegen_ixvm_99-{old_hash}.ptxas"),
+      // Previous hash of an explicitly named custom unit.
+      format!("custom_unit-{old_hash}.o"),
+      format!("custom_unit-{old_hash}.cu"),
+      format!("custom_unit-{old_hash}.ptxas"),
+    ];
+
+    for name in should_keep.iter().chain(&should_remove) {
+      std::fs::write(dir.join(name), b"stub").unwrap();
+    }
+
+    let unit_names: HashSet<&str> =
+      ["aiur_tracegen_ixvm_0", "custom_unit"].into_iter().collect();
+    let keep_0 = format!("aiur_tracegen_ixvm_0-{new_hash}");
+    let keep_custom = format!("custom_unit-{new_hash}");
+    let keep_stems: HashSet<&str> =
+      [keep_0.as_str(), keep_custom.as_str()].into_iter().collect();
+
+    prune_stale_cache(&dir, "aiur_tracegen_ixvm", &unit_names, &keep_stems);
+
+    for name in &should_keep {
+      assert!(dir.join(name).is_file(), "expected {name} to be kept");
+    }
+    for name in &should_remove {
+      assert!(!dir.join(name).exists(), "expected {name} to be pruned");
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+  }
 }

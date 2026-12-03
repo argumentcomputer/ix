@@ -1,0 +1,205 @@
+# Endpoint 1: Side-by-Side Plonkish EP1-Turbo & Lean-Compiled Aiur STARK Shrinker (`IXSTARK6\0`)
+
+`ix compress --stark-128` / `--stark-128-zk` support both Endpoint 1 shrinkers
+side-by-side:
+
+| Claim & Flag | Shrinker | Envelope |
+|---|---|---|
+| `CheckEnv` (default) | 1-circuit Plonkish `FixedRoot` EP1-Turbo (`crates/stark-shrinker/src/plonkish.rs`; add `--blake3-air --compact-root --ep1-cache-mode compact` for v3 `Blake3Air`) | `IXSTARK6\0` v2 (`B3_All`) or v3 (`Blake3Air`, 141-byte header) |
+| `CheckEnv` + `--aiur-shrinker` | Lean-compiled Aiur (`crates/stark-shrinker/src/aiur_shrinker.rs`) | `IXSTARK6\0` v3 (143-byte header) |
+| `Catalog` | standalone `.ixa` Aiur (`crates/stark-shrinker/src/lib.rs`) | `IXSTARK6\0` v1 |
+
+The Lean-compiled Aiur v3 path goes through `rs_stark_shrinker_shrink_aiur` /
+`rs_stark_shrinker_verify_aiur`, the Plonkish v2/v3 path through
+`rs_stark_shrinker_shrink_fixed_root_with_options` /
+`rs_stark_shrinker_verify_fixed_root_with_system`, and the standalone v1 path
+through `rs_stark_shrinker_shrink` / `rs_stark_shrinker_verify`.
+
+`ix verify` dispatches all three automatically (`envelopeVersion` +
+`isAiurWideEnvelope` disambiguating the 143-byte Aiur v3 header from the
+141-byte Plonkish v3 header).
+
+## Pinned verifying keys
+
+The v3 verifier rebuilds the outer proof system from local inputs and derives
+`shrinker_vk_digest` from it. That digest is compared with a committed pin in
+`tools/formal-aiur.keys`, one `shrinker` line per admitted `(mode, profile)`:
+
+```text
+shrinker <stark-128|stark-128-zk> <balanced|fast|compact> 1 compiled-trace-v1 <digest>
+```
+
+Keys are pinned for one configuration only (`PINNED_HOPS`,
+`PINNED_LOWERING` in `aiur_shrinker.rs`): one hop, `compiled-trace-v1`
+lowering, over the recursive verifier artifact whose identity the `verifier`
+line pins. That configuration depends on nothing but the pinned package and
+the Rust lowering; `lean-wide-v1` would also depend on a separately built Lean
+exporter and its writable cache, and two hops on a `CompressWrap` package and
+layout that the repository does not pin. Both are development-only.
+
+Without `--dev-keys`:
+
+- `ix compress --stark-128[-zk]` on a `CheckEnv` root shrinks in the pinned
+  configuration and compares the derived key with its pin before proving.
+- `ix verify` requires a v3 envelope to be a pinned-key proof of the pinned
+  configuration whose header key equals the pin, and the key derived from the
+  local verifier artifact to equal it too.
+- A configuration without a pin fails closed. A mismatch names the
+  configuration and both digests.
+- `IX_STARK_SHRINK_ARTIFACT`, `IX_COMPRESS_WRAP_ARTIFACT`,
+  `IX_COMPRESS_WRAP_LAYOUT`, `IX_WIDE_EXPORT` and `IX_WIDE_EXPORT_CACHE` are
+  ignored (a note lists any that are set), as is the checkout's `wide_export`
+  binary.
+
+Regenerate the pins with the existing key gate, in a commit of its own once a
+change is ready for review:
+
+```sh
+lake env lean --run Scripts/CheckFormalKeys.lean --update   # write
+lake env lean --run Scripts/CheckFormalKeys.lean            # check (CI)
+```
+
+`lake exe formal-keys` derives the `shrinker` lines with
+`rs_stark_shrinker_aiur_pins`, which builds the outer system of each of the six
+profiles on the CPU (fixed tables and their preprocessed commitments, no
+proving).
+
+### Development keys (`--dev-keys`)
+
+`ix compress`, `ix prove --compress` and `ix verify` accept `--dev-keys`. Each
+prints one warning line. With it the pins are not read, the variables above
+and the checkout's `wide_export` are honoured, and the packages they name are
+not checked against any digest. The envelope's `key_policy` byte is set to
+development; the byte is hashed into `shrinker_vk_digest`, so a development key
+never equals a pinned key for the same circuits, and changing the byte changes
+the key the verifier derives. `ix verify` without `--dev-keys` refuses such a
+proof, saying it was made with unpinned development keys. `ix verify --dev-keys`
+also accepts pinned-key proofs. `--dev-keys` does not apply to `Catalog` roots
+(v1 envelopes).
+
+## Pipeline
+
+- **1 hop** (`Catalog`; `CheckEnv` with pinned keys, or with `--dev-keys` and
+  no `CompressWrap` package configured): the outer circuit verifies the inner
+  Protocol `v6` proof directly.
+- **2 hops** (`CheckEnv` with `--dev-keys` and `IX_COMPRESS_WRAP_ARTIFACT` or
+  `IX_STARK_SHRINK_ARTIFACT` set): Hop 1 runs `CompressWrap::verify_root` under
+  `Parameters::DEFAULT` (`lb=2, q=128, qpow=20, mla=1, lfp=0`) and normalizes the
+  root to one shard; Hop 2 runs the outer `StarkShrink` program
+  (`WideOuterBackend`) under the Endpoint 1 `OuterFriParams`.
+
+The outer system is the standalone compiled-trace lowering
+(`compiled-trace-v1`), or, with `--dev-keys`, the Lean `WideExport` lowering
+(`lean-wide-v1`) when `IX_WIDE_EXPORT` / `IX_WIDE_EXPORT_CACHE` are set or the
+checkout's `MultiStark/.lake/build/bin/wide_export` exists. Both use non-segmented ROMs, so `v6-zk` proofs
+carry no `MEMSEG` boundary messages. `MultiStark/MultiStark/StarkShrink.lean`
+defines the FRI-oriented function grouping (6 groups plus the
+`CompressWrap::verify_root` and `Blake3::compress` singletons) and the
+`--stark-shrink` export of the `StarkShrink` package.
+
+### Statement chaining (2 hops)
+
+The verifier does not need Hop 1's prover key. `Hop1Pin { vk_digest,
+entry_call_channel, entry_fn_index }`, derived from the local Hop-1 package, is
+hashed into the v3 `shrinker_vk_digest`. From the trusted
+`(root_vk_digest, root_claims_digest)` the verifier rebuilds Hop 1's 18-word
+claim, the Hop-2 statement
+`(hop1_vk_digest, BLAKE3(claims_bytes([hop1_claim])))`, and the outer claim.
+
+### Height alignment and the zero-knowledge floor
+
+With `max_log_arity = 3` every active trace height is aligned to
+`max_log - 3k` so FRI never takes a forced lower-arity round. The minimum
+active log height is:
+
+- `v6`: `lfp + 1 = 9` (at `lfp = 8`).
+- `v6-zk`: `max(min_zk_log_degree_for_arity(q, 3, max_log_arity), lfp)`, the
+  arity-aware floor from `stark_key::security`. Each query opens a
+  `2^max_log_arity`-element coset, so the floor is 9 for the 8-ary profiles
+  (`q = 55, 58, 62`).
+
+Map tables pad by repeating row 0 with zero multiplicity; ROM address tables
+pad with fresh addresses; dynamic traces pad with inactive zero rows.
+`max_align_cells` (default `2^28`) skips alignment padding for very wide
+circuits.
+
+The v3 prover and verifier enforce the outer security floor
+(`OUTER_SHAPE_LIMITS`, `AiurShrinkerOptions::enforce_security_floor`, on by
+default).
+
+## Profiles
+
+The verifier admits only these `(mode, params)` pairs (`AIUR_PROFILES`); the
+outer system is derived from the matching constant, not from the envelope.
+
+| Profile | `lb` | `q` | `qpow` | `mla` | `lfp` | Selection |
+|---|---:|---:|---:|---:|---:|---|
+| `COMPACT_400KB_BALANCED` | 4 | 58 | 28 | 3 | 8 | default |
+| `COMPACT_400KB_FAST` | 4 | 62 | 24 | 3 | 8 | `IX_AIUR_SHRINK_FAST_POW=1` |
+| `ULTRA_COMPACT_400KB_ZK` | 4 | 55 | 30 | 3 | 8 | `--compact` |
+
+Security figures for these profiles are the classical query-phase estimates in
+`OuterFriParams` (`crates/stark-shrinker/src/params.rs`).
+
+## Proof size and prover time
+
+Not measured. Any size or latency figures for the Aiur path (including those in
+earlier design notes) are projections, not results. The intended measurement is
+`ProofBreakdown::summary_line()` and wall time per profile for the same root.
+
+## Artifacts
+
+Without `--dev-keys` the outer package is the recursive verifier artifact,
+whose bytes must hash to the `verifier` identity in `tools/formal-aiur.keys`.
+With `--dev-keys` these variables apply (no digest variables exist; the
+`*_DIGEST` variables of earlier versions are gone):
+
+| Variable | Meaning |
+|---|---|
+| `IX_STARK_SHRINK_ARTIFACT` | outer `StarkShrink` `.ixa` |
+| `IX_COMPRESS_WRAP_ARTIFACT` | Hop-1 `CompressWrap` `.ixa` |
+| `IX_COMPRESS_WRAP_LAYOUT` | optional Hop-1 layout (`LayoutConfig` or bare `Layout` JSON) |
+| `IX_WIDE_EXPORT`, `IX_WIDE_EXPORT_CACHE` | Lean `wide_export` binary and cache |
+
+The prover and `ix verify --dev-keys` resolve packages and lowering
+identically, so both must see the same environment.
+
+## Wire format (143-byte header)
+
+```text
+Offset  Size  Field
+  0       9   magic = "IXSTARK6\0"
+  9       2   envelope_version = 3
+ 11       2   protocol_version = 6
+ 13       2   extension_degree = 3
+ 15       1   mode (1 = v6, 2 = v6-zk)
+ 16       1   fri_batching = 1 (Tensor)
+ 17       1   payload_codec (1 = compact-v1; any other tag, including 0 = bincode, is rejected)
+ 18       1   hops (1 or 2)
+ 19       1   lowering (1 = lean-wide-v1, 2 = compiled-trace-v1, 3 = reserved)
+ 20      18   9 x u16: lb, cap_height, lfp, mla, q, cpow, qpow, zk_randomizer_width, min_log_degree
+ 38      32   shrinker_vk_digest
+ 70      32   inner_vk_digest
+102      32   claim_digest
+134       1   key_policy (0 = pinned, 1 = development; hashed into shrinker_vk_digest)
+135       8   proof_len (exact remaining length)
+143      ..   proof bytes
+```
+
+Envelopes written before `key_policy` existed are refused.
+
+## Benchmarking
+
+```bash
+(cd MultiStark && lake build stark-export wide_export)
+MultiStark/.lake/build/bin/stark-export export-trace .lake/aiur/compress-wrap.ixa --compress-wrap
+MultiStark/.lake/build/bin/stark-export export-trace .lake/aiur/stark-shrink.ixa --stark-shrink
+
+export IX_WIDE_EXPORT=$PWD/MultiStark/.lake/build/bin/wide_export
+export IX_WIDE_EXPORT_CACHE=$PWD/.lake/aiur/wide-export-cache
+export IX_COMPRESS_WRAP_ARTIFACT=$PWD/.lake/aiur/compress-wrap.ixa
+export IX_STARK_SHRINK_ARTIFACT=$PWD/.lake/aiur/stark-shrink.ixa
+
+ix compress --stark-128-zk --aiur-shrinker --dev-keys --gpu-device 0 <root>
+ix verify --aggregate --dev-keys <shrunk-addr>
+```

@@ -9,10 +9,7 @@
 use super::*;
 use multi_stark::{
   config::ProofConfig,
-  p3_adapter::{
-    domain_blake3::Blake3Domain,
-    zk::{ZK_RANDOMIZER_WIDTH, min_zk_log_degree},
-  },
+  p3_adapter::{domain_blake3::Blake3Domain, zk::ZK_RANDOMIZER_WIDTH},
   system::compute_vk_digest_with_domain,
   types::GoldilocksBlake3V6ZkConfig,
 };
@@ -29,6 +26,7 @@ pub struct ZkBackend<'p, 'a, B: WitnessField = PrimeField> {
   lookup_plans: Vec<witness::LookupPlan>,
   member_lookup_plans: Vec<witness::MemberLookupPlan>,
   circuit_chips: Vec<Vec<usize>>,
+  circuit_lanes: Vec<usize>,
   members: Vec<Vec<usize>>,
   placements: Vec<grouping::Placement>,
   parameters: Parameters,
@@ -107,7 +105,11 @@ impl<'p, 'a, B: WitnessField> ZkBackend<'p, 'a, B> {
     let ext_degree =
       multi_stark::system::extension_params::<GoldilocksBlake3V6ZkConfig>()
         .degree;
-    let min_log_deg = min_zk_log_degree(parameters.num_queries, ext_degree);
+    let min_log_deg = stark_key::security::min_zk_log_degree_for_arity(
+      parameters.num_queries,
+      ext_degree,
+      parameters.fri().max_log_arity,
+    );
     let max_log_deg = 32usize
       .checked_sub(1 + parameters.log_blowup)
       .ok_or("log_blowup exceeds Goldilocks two-adicity")?;
@@ -182,8 +184,10 @@ impl<'p, 'a, B: WitnessField> ZkBackend<'p, 'a, B> {
     let member_lookup_plans =
       witness::compile_member_lookup_plans(&placements, &system.circuits)?;
     let mut circuit_chips = vec![vec![]; function_circuits];
+    let mut circuit_lanes = vec![1usize; function_circuits];
     for (chip, placement) in placements.iter().enumerate() {
       circuit_chips[placement.circuit].push(chip);
+      circuit_lanes[placement.circuit] = placement.lanes;
     }
     let mut members = vec![vec![]; function_circuits];
     for (function, &chip) in plan.members.iter().enumerate() {
@@ -199,6 +203,7 @@ impl<'p, 'a, B: WitnessField> ZkBackend<'p, 'a, B> {
       lookup_plans,
       member_lookup_plans,
       circuit_chips,
+      circuit_lanes,
       members,
       placements,
       parameters,
@@ -214,6 +219,7 @@ impl<'p, 'a, B: WitnessField> ZkBackend<'p, 'a, B> {
       lookup_plans: &self.lookup_plans,
       member_lookup_plans: &self.member_lookup_plans,
       circuit_chips: &self.circuit_chips,
+      circuit_lanes: &self.circuit_lanes,
       members: &self.members,
       placements: &self.placements,
     }
@@ -228,7 +234,15 @@ impl<'p, 'a, B: WitnessField> ZkBackend<'p, 'a, B> {
   }
 
   pub fn min_log_degree(&self) -> usize {
-    self.system.config.min_log_degree()
+    let ext_degree =
+      multi_stark::system::extension_params::<GoldilocksBlake3V6ZkConfig>()
+        .degree;
+    let arity_min = stark_key::security::min_zk_log_degree_for_arity(
+      self.parameters.num_queries,
+      ext_degree,
+      self.parameters.fri().max_log_arity,
+    );
+    self.system.config.min_log_degree().max(arity_min)
   }
 
   pub fn zk_randomizer_width(&self) -> usize {
@@ -247,12 +261,9 @@ impl<'p, 'a, B: WitnessField> ZkBackend<'p, 'a, B> {
   fn check_shape(&self, active: &[bool], degrees: &[u8]) -> Result<(), String> {
     check_shape_for(
       &self.system.circuits,
-      self.members.len(),
-      self.tables.len(),
-      &self.rom,
       self.parameters.log_blowup,
       1,
-      self.system.config.min_log_degree(),
+      self.min_log_degree(),
       active,
       degrees,
     )
@@ -266,7 +277,7 @@ impl<'p, 'a, B: WitnessField> ZkBackend<'p, 'a, B> {
     entry: &str,
     args: &[B::Element],
   ) -> Result<SystemWitness<Val>, String> {
-    let min_height = 1usize << self.system.config.min_log_degree();
+    let min_height = 1usize << self.min_log_degree();
     let witness = self.witness_view().generate_with_min_active_height::<true>(
       record,
       Some((entry, args)),
@@ -287,7 +298,7 @@ impl<'p, 'a, B: WitnessField> ZkBackend<'p, 'a, B> {
     entry: &str,
     args: &[B::Element],
   ) -> Result<Vec<RowMajorMatrix<Val>>, String> {
-    let min_height = 1usize << self.system.config.min_log_degree();
+    let min_height = 1usize << self.min_log_degree();
     let witness =
       self.witness_view().generate_with_min_active_height::<false>(
         record,
@@ -335,7 +346,8 @@ impl<'p, 'a, B: WitnessField> ZkBackend<'p, 'a, B> {
     Ok(self.system.prove_streaming(&self.key, &claim, traces))
   }
 
-  /// Verify a `v6-zk` proof using the trusted compiled system and public claim.
+  /// Verify a `v6-zk` proof using the trusted compiled system and public claim,
+  /// enforcing the default proved `htensor` cap.
   pub fn verify(
     &self,
     entry: &str,
@@ -343,8 +355,34 @@ impl<'p, 'a, B: WitnessField> ZkBackend<'p, 'a, B> {
     output: &[B::Element],
     proof: &ZkProof,
   ) -> Result<(), String> {
+    self.verify_with_htensor_cap(
+      entry,
+      args,
+      output,
+      proof,
+      stark_key::security::DEFAULT_HTENSOR_CAP,
+    )
+  }
+
+  /// Verify a `v6-zk` proof with an explicit `htensor` volume cap
+  /// (`2^(kCol + kOpen) * 2^logMaxHeight <= max_htensor_volume`).
+  pub fn verify_with_htensor_cap(
+    &self,
+    entry: &str,
+    args: &[B::Element],
+    output: &[B::Element],
+    proof: &ZkProof,
+    max_htensor_volume: u128,
+  ) -> Result<(), String> {
     let claim = self.claim(entry, args, output)?;
     self.check_shape(&proof.active, &proof.log_degrees)?;
+    stark_key::security::check_shard_htensor_cap(
+      &self.system,
+      &proof.active,
+      &proof.log_degrees,
+      self.parameters.log_blowup,
+      max_htensor_volume,
+    )?;
     self
       .system
       .verify(&claim, proof)

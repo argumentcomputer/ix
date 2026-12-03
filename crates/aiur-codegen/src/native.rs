@@ -10,7 +10,9 @@
 //! fall-through of the entry before it, and is emitted inline after it. No
 //! block is duplicated.
 use aiur::bytecode::Binary;
-use aiur::native::{NativeFunction, NativeOp, NativePlan};
+use aiur::native::{
+  DirectHint, DirectIoRead, NativeFunction, NativeOp, NativePlan,
+};
 use std::fmt::Write;
 
 pub(crate) struct Kernel<'a> {
@@ -33,7 +35,8 @@ pub(crate) fn kernel(k: &Kernel<'_>) -> String {
   );
   s.push_str("const _: () = {\n");
   s.push_str(
-    "use ::aiur::native::{Begin, Failed, Kernel, Runtime, grow};\n\
+    "#[allow(unused_imports)]\n\
+     use ::aiur::native::{Begin, Failed, Kernel, Runtime, grow};\n\
      use ::aiur::field::FieldBackend;\n\
 ",
   );
@@ -56,7 +59,7 @@ pub(crate) fn kernel(k: &Kernel<'_>) -> String {
   let closed = closed_forms(k.program);
   for (id, f) in k.plan.functions.iter().enumerate() {
     call_wrapper(&mut s, id, f);
-    body(&mut s, k.plan, &closed, id, f);
+    body(&mut s, k.program, k.plan, &closed, id, f);
   }
   s.push_str("};\n");
   s
@@ -64,18 +67,33 @@ pub(crate) fn kernel(k: &Kernel<'_>) -> String {
 
 fn call_wrapper(s: &mut String, id: usize, f: &NativeFunction) {
   let (n, m) = (f.inputs, f.outputs);
-  let _ = writeln!(
-    s,
-    "#[inline(never)]\n#[allow(non_snake_case, clippy::all)]\n\
-     fn c_{id}<B: FieldBackend<Word = u64>>(rt: &mut Runtime<'_, B>, caller: usize, pc: usize, \
-     a: [B::Element; {n}]) -> Result<[B::Element; {m}], Failed> {{\n\
-     match rt.begin::<{n}, {m}>(caller, pc, {id}, &a)? {{\n\
-     Begin::Cached(row) => {{ let mut o = [rt.field().zero(); {m}]; \
-     rt.read_output({id}, row, &mut o); Ok(o) }}\n\
-     Begin::Started(row) => grow(65536 + 2 * {regs} * ::core::mem::size_of::<B::Element>(), \
-     || f_{id}::<B>(rt, row, a)),\n}}\n}}",
-    regs = f.registers
-  );
+  if m <= 8 {
+    let _ = writeln!(
+      s,
+      "#[inline(never)]\n#[allow(non_snake_case, clippy::all)]\n\
+       fn c_{id}<B: FieldBackend<Word = u64>>(rt: &mut Runtime<'_, B>, caller: usize, pc: usize, \
+       a: [B::Element; {n}]) -> Result<[B::Element; {m}], Failed> {{\n\
+       let mut o = [rt.field().zero(); {m}];\n\
+       match rt.begin_or_read::<{n}, {m}>(caller, pc, {id}, &a, &mut o)? {{\n\
+       None => Ok(o),\n\
+       Some(row) => grow(65536 + 2 * {regs} * ::core::mem::size_of::<B::Element>(), \
+       || f_{id}::<B>(rt, row, a)),\n}}\n}}",
+      regs = f.registers
+    );
+  } else {
+    let _ = writeln!(
+      s,
+      "#[inline(never)]\n#[allow(non_snake_case, clippy::all)]\n\
+       fn c_{id}<B: FieldBackend<Word = u64>>(rt: &mut Runtime<'_, B>, caller: usize, pc: usize, \
+       a: [B::Element; {n}]) -> Result<[B::Element; {m}], Failed> {{\n\
+       match rt.begin::<{n}, {m}>(caller, pc, {id}, &a)? {{\n\
+       Begin::Cached(row) => {{ let mut o = [rt.field().zero(); {m}]; \
+       rt.read_output({id}, row, &mut o); Ok(o) }}\n\
+       Begin::Started(row) => grow(65536 + 2 * {regs} * ::core::mem::size_of::<B::Element>(), \
+       || f_{id}::<B>(rt, row, a)),\n}}\n}}",
+      regs = f.registers
+    );
+  }
 }
 
 fn regs(list: &[usize]) -> String {
@@ -202,6 +220,7 @@ fn op_writes(op: &NativeOp) -> &[usize] {
     NativeOp::Literal { dest, .. }
     | NativeOp::Neg { dest, .. }
     | NativeOp::Binary { dest, .. }
+    | NativeOp::PtrEq { dest, .. }
     | NativeOp::Store { dest, .. } => std::slice::from_ref(dest),
     NativeOp::Copy { dest, .. }
     | NativeOp::Call { dest, .. }
@@ -282,12 +301,14 @@ fn prefetch(s: &mut String, id: usize, e: &aiur::native::NativeEntry) {
 
 fn body(
   s: &mut String,
+  program: &aiur::Program,
   plan: &NativePlan,
   closed: &[Option<ClosedForm>],
   id: usize,
   f: &NativeFunction,
 ) {
   let functions = plan.functions.len();
+  let source_code = &program.functions[id].code;
   let entries = &f.entries;
   let mut preds = vec![0usize; entries.len()];
   let mut targets = vec![false; entries.len()];
@@ -496,25 +517,61 @@ fn body(
           );
         },
         NativeOp::Hint { key, dest } => {
-          let _ = writeln!(
-            s,
-            "{{ let mut o = [fd.zero(); {}]; rt.hint({id}, {pc}, &[{}], &mut o)?; {} }}",
-            dest.len(),
-            regs(key),
-            writes(dest, "o")
-          );
-        },
-        NativeOp::Assert { left, right, message } => {
-          let differs = left
-            .iter()
-            .zip(right)
-            .map(|(a, b)| format!("r[{a}] != r[{b}]"))
-            .collect::<Vec<_>>()
-            .join(" || ");
-          if !differs.is_empty() {
+          if let Some(direct) = source_code
+            .get(pc)
+            .and_then(DirectHint::match_instruction)
+            .filter(|d| key.len() == d.inputs() && dest.len() == d.outputs())
+          {
+            let method = direct.runtime_method();
             let _ = writeln!(
               s,
-              "if {differs} {{ return Err(rt.fail({id}, {pc}, {message:?})); }}"
+              "{{ let o = rt.{method}({id}, {pc}, &[{}])?; {} }}",
+              regs(key),
+              writes(dest, "o")
+            );
+          } else if let Some(io) = source_code
+            .get(pc)
+            .and_then(DirectIoRead::match_instruction)
+            .filter(|d| key.len() == 2 && dest.len() == d.outputs())
+          {
+            let out_len = io.outputs();
+            let _ = writeln!(
+              s,
+              "{{ let o = rt.hint_io_read::<{out_len}>({id}, {pc}, &[{}])?; {} }}",
+              regs(key),
+              writes(dest, "o")
+            );
+          } else {
+            let _ = writeln!(
+              s,
+              "{{ let mut o = [fd.zero(); {}]; rt.hint({id}, {pc}, &[{}], &mut o)?; {} }}",
+              dest.len(),
+              regs(key),
+              writes(dest, "o")
+            );
+          }
+        },
+        NativeOp::Assert { left, right, message } => {
+          if let ([a], [b]) = (left.as_slice(), right.as_slice()) {
+            let _ = writeln!(
+              s,
+              "if r[{a}] != r[{b}] {{ let l = fd.to_u64(r[{a}]); let rv = fd.to_u64(r[{b}]); \
+               let m = format!(\"{{}} (got=0x{{l:x}} ({{l}}), expected=0x{{rv:x}} ({{rv}}))\", {message:?}); \
+               return Err(rt.fail({id}, {pc}, &m)); }}"
+            );
+          } else if !left.is_empty() {
+            let pairs = left
+              .iter()
+              .zip(right)
+              .map(|(a, b)| format!("(r[{a}], r[{b}])"))
+              .collect::<Vec<_>>()
+              .join(", ");
+            let _ = writeln!(
+              s,
+              "for (idx, (lv, rv)) in [{pairs}].into_iter().enumerate() {{ \
+               if lv != rv {{ let l = fd.to_u64(lv); let r_val = fd.to_u64(rv); \
+               let m = format!(\"{{}} (word {{idx}}: got=0x{{l:x}} ({{l}}), expected=0x{{r_val:x}} ({{r_val}}))\", {message:?}); \
+               return Err(rt.fail({id}, {pc}, &m)); }} }}"
             );
           }
         },
@@ -563,4 +620,315 @@ fn body(
     s.push_str("}\n");
   }
   s.push_str("_ => unreachable!(\"invalid block\"),\n}\n}\n}\n");
+}
+
+#[cfg(test)]
+mod tests {
+  use aiur::{
+    bytecode::{Entry, Function, Instruction, Program, Type, VERSION},
+    value::IoType,
+  };
+
+  const GOLDILOCKS: u64 = 0xffff_ffff_0000_0001;
+
+  #[test]
+  fn assert_codegen_formats_mismatched_values_for_scalar_and_slice() {
+    let pair = Type::Tuple { items: vec![Type::Field; 2] };
+    let io_pair = IoType::Tuple { items: vec![IoType::Field; 2] };
+    let program = Program {
+      version: VERSION,
+      modulus: GOLDILOCKS,
+      functions: vec![
+        Function {
+          name: "scalar".into(),
+          params: vec![Type::Field, Type::Field],
+          result: Type::Field,
+          registers: 2,
+          code: vec![
+            Instruction::AssertEq {
+              left: vec![0],
+              right: vec![1],
+              message: Some("verifier returned non-1".into()),
+              runtime_check: true,
+            },
+            Instruction::Ret { value: vec![0] },
+          ],
+        },
+        Function {
+          name: "slice".into(),
+          params: vec![pair.clone(), pair],
+          result: Type::Field,
+          registers: 4,
+          code: vec![
+            Instruction::AssertEq {
+              left: vec![0, 1],
+              right: vec![2, 3],
+              message: Some("pair mismatch".into()),
+              runtime_check: true,
+            },
+            Instruction::Ret { value: vec![0] },
+          ],
+        },
+      ],
+      enums: vec![],
+      tables: vec![],
+      maps: vec![],
+      entries: vec![
+        Entry {
+          name: "scalar".into(),
+          function: 0,
+          inputs: vec![IoType::Field, IoType::Field],
+          output: Some(IoType::Field),
+        },
+        Entry {
+          name: "slice".into(),
+          function: 1,
+          inputs: vec![io_pair.clone(), io_pair],
+          output: Some(IoType::Field),
+        },
+      ],
+    }
+    .check()
+    .unwrap();
+
+    let source = crate::native_executor(&program, "AssertDiag").unwrap();
+    assert!(
+      source.contains(
+        "format!(\"{} (got=0x{l:x} ({l}), expected=0x{rv:x} ({rv}))\", \"verifier returned non-1\")"
+      ),
+      "{source}"
+    );
+    assert!(
+      source.contains(
+        "format!(\"{} (word {idx}: got=0x{l:x} ({l}), expected=0x{r_val:x} ({r_val}))\", \"pair mismatch\")"
+      ),
+      "{source}"
+    );
+  }
+
+  #[test]
+  fn direct_hint_codegen_emits_inline_methods_and_preserves_generic_fallback() {
+    let fields = |n: usize| Type::Tuple { items: vec![Type::Field; n] };
+    let io_fields = |n: usize| IoType::Tuple { items: vec![IoType::Field; n] };
+    let bytes = fields(4);
+    let io_bytes = io_fields(4);
+    let pair = fields(2);
+    let io_pair = io_fields(2);
+    let word8 = fields(8);
+    let io_word8 = io_fields(8);
+    let words = |n: usize| Type::Tuple { items: vec![bytes.clone(); n] };
+    let io_words =
+      |n: usize| IoType::Tuple { items: vec![io_bytes.clone(); n] };
+
+    let specs = [
+      (
+        "f_u32_bytes",
+        "u32.bytes",
+        Type::Field,
+        bytes.clone(),
+        IoType::Field,
+        io_bytes.clone(),
+        1usize,
+        4usize,
+      ),
+      (
+        "f_u32_sub",
+        "u32.sub",
+        pair.clone(),
+        bytes.clone(),
+        io_pair.clone(),
+        io_bytes.clone(),
+        2,
+        4,
+      ),
+      (
+        "f_u32_add",
+        "u32.add",
+        words(2),
+        bytes.clone(),
+        io_words(2),
+        io_bytes.clone(),
+        8,
+        4,
+      ),
+      (
+        "f_u32_add3",
+        "u32.add3",
+        words(3),
+        bytes.clone(),
+        io_words(3),
+        io_bytes.clone(),
+        12,
+        4,
+      ),
+      (
+        "f_u32_lt",
+        "u32.lt",
+        pair.clone(),
+        words(3),
+        io_pair.clone(),
+        io_words(3),
+        2,
+        12,
+      ),
+      (
+        "f_bytes_le",
+        "bytes_le",
+        Type::Field,
+        word8.clone(),
+        IoType::Field,
+        io_word8.clone(),
+        1,
+        8,
+      ),
+      (
+        "f_divmod",
+        "ixcc.divmod",
+        pair.clone(),
+        pair,
+        io_pair.clone(),
+        io_pair,
+        2,
+        2,
+      ),
+      (
+        "f_divmod64",
+        "ixcc.divmod64",
+        Type::Tuple { items: vec![word8.clone(), word8] },
+        bytes,
+        IoType::Tuple { items: vec![io_word8.clone(), io_word8] },
+        io_bytes,
+        16,
+        4,
+      ),
+      // Non-direct custom hint must stay on generic rt.hint.
+      (
+        "f_custom",
+        "custom.io",
+        Type::Field,
+        Type::Field,
+        IoType::Field,
+        IoType::Field,
+        1,
+        1,
+      ),
+      // Wrong-signature u32.bytes must stay on generic rt.hint.
+      (
+        "f_wrong_sig",
+        "u32.bytes",
+        Type::Field,
+        Type::Field,
+        IoType::Field,
+        IoType::Field,
+        1,
+        1,
+      ),
+      // Direct IO read hints (IxVM scalar + Stark 1/8/64-element reads).
+      (
+        "f_ixvm_read",
+        "ixvm.io.read",
+        fields(2),
+        Type::Field,
+        io_fields(2),
+        IoType::Field,
+        2,
+        1,
+      ),
+      (
+        "f_stark_read8",
+        "stark.io.read8",
+        fields(2),
+        fields(8),
+        io_fields(2),
+        io_fields(8),
+        2,
+        8,
+      ),
+      (
+        "f_stark_read64",
+        "stark.io.read64",
+        fields(2),
+        fields(64),
+        io_fields(2),
+        io_fields(64),
+        2,
+        64,
+      ),
+      // Wrong-signature ixvm.io.read must stay on generic rt.hint.
+      (
+        "f_wrong_io",
+        "ixvm.io.read",
+        Type::Field,
+        Type::Field,
+        IoType::Field,
+        IoType::Field,
+        1,
+        1,
+      ),
+    ];
+
+    let mut functions = Vec::with_capacity(specs.len());
+    let mut entries = Vec::with_capacity(specs.len());
+    for (id, (name, channel, key_type, out_type, io_key, io_out, kw, ow)) in
+      specs.into_iter().enumerate()
+    {
+      functions.push(Function {
+        name: name.into(),
+        params: vec![key_type.clone()],
+        result: out_type.clone(),
+        registers: kw + ow,
+        code: vec![
+          Instruction::Hint {
+            channel: channel.into(),
+            r#type: out_type,
+            key_type,
+            key: (0..kw).collect(),
+            dest: (kw..kw + ow).collect(),
+          },
+          Instruction::Ret { value: (kw..kw + ow).collect() },
+        ],
+      });
+      entries.push(Entry {
+        name: name.into(),
+        function: id,
+        inputs: vec![io_key],
+        output: Some(io_out),
+      });
+    }
+
+    let program = Program {
+      version: VERSION,
+      modulus: GOLDILOCKS,
+      functions,
+      enums: vec![],
+      tables: vec![],
+      maps: vec![],
+      entries,
+    }
+    .check()
+    .unwrap();
+
+    let source = crate::native_executor(&program, "DirectHints").unwrap();
+    for expected in [
+      "rt.hint_u32_bytes(0, 0,",
+      "rt.hint_u32_sub(1, 0,",
+      "rt.hint_u32_add(2, 0,",
+      "rt.hint_u32_add3(3, 0,",
+      "rt.hint_u32_lt(4, 0,",
+      "rt.hint_bytes_le(5, 0,",
+      "rt.hint_ixcc_divmod(6, 0,",
+      "rt.hint_ixcc_divmod64(7, 0,",
+      "rt.hint(8, 0,",
+      "rt.hint(9, 0,",
+      "rt.hint_io_read::<1>(10, 0,",
+      "rt.hint_io_read::<8>(11, 0,",
+      "rt.hint_io_read::<64>(12, 0,",
+      "rt.hint(13, 0,",
+      "rt.begin_or_read::<2, 1>(caller, pc, 10,",
+      "rt.begin_or_read::<2, 8>(caller, pc, 11,",
+      "rt.begin::<2, 64>(caller, pc, 12,",
+    ] {
+      assert!(source.contains(expected), "missing {expected} in:\n{source}");
+    }
+  }
 }

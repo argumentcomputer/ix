@@ -2,10 +2,12 @@ import Aiur.Library.Blake3.Correctness
 import Mathlib.Algebra.Field.Defs
 import Mathlib.Tactic.Ring
 
-/-! # Flat Degree-2 Plonkish Circuit IR and Sharded Multi-STARK Lowering
+/-! # Flat Degree-2 Plonkish Circuit IR and Sharded Multi-STARK Lowering (Schematic Model)
 
-Formalization of `multi_stark::plonkish::Circuit<F>` and its sharded lowering
-(`crates/proof-compression/src/pipeline/lowering.rs`):
+Schematic Lean model of flat degree-2 Plonkish circuits and sharded Multi-STARK lowering,
+inspired by — **not** a direct formalization of — `multi_stark::plonkish::Circuit<F>` or
+`crates/proof-compression/src/pipeline/lowering.rs`, and not tied to the hand-written
+circuits behind `verifying-keys/0.6/recursive-vk.bin`:
 1. Core Plonkish IR types (`Wire`, `Gate`, `TableSpec`, `LookupConstraint`,
    `Blake3Constraint`, `Circuit`) and satisfaction predicate `Satisfies`.
 2. Stateful circuit builder monad `PlonkishM F` and compositional Hoare/WP

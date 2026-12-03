@@ -90,9 +90,22 @@ fn isolate_stages_from_env() -> Result<bool> {
   }
 }
 
+fn worker_stage(name: &str, exit: Option<&OsStr>) -> Result<Stage> {
+  let stage = Stage::parse(name)?;
+  if exit != Some(OsStr::new("1")) {
+    return Err(format!(
+      "{STAGE_ENV} selects a single compression stage and requires {STAGE_EXIT_ENV}=1; a stage cannot return a compressed proof"
+    ).into());
+  }
+  Ok(stage)
+}
+
 fn requested_stage_from_env() -> Result<Option<Stage>> {
   match std::env::var(STAGE_ENV) {
-    Ok(value) => Stage::parse(&value).map(Some),
+    Ok(value) => {
+      worker_stage(&value, std::env::var_os(STAGE_EXIT_ENV).as_deref())
+        .map(Some)
+    },
     Err(std::env::VarError::NotPresent) => Ok(None),
     Err(error) => Err(error.into()),
   }
@@ -381,20 +394,13 @@ impl CompressConfig {
     final_proof
       .validate_setup(self.setup.class() == SetupClass::Development)?;
     match final_proof.system {
-      FinalSystem::Plonk if !cfg!(feature = "plonk") => {
-        return Err(
-          "this ix was built without PLONK; rebuild with IX_PLONK=1".into(),
-        );
-      },
-      FinalSystem::Groth16 if !cfg!(feature = "groth16") => {
-        return Err(
-          "this ix was built without Groth16; rebuild with IX_GROTH16=1".into(),
-        );
+      FinalSystem::Plonk => {
+        return Err(plonk::retired_error());
       },
       FinalSystem::Groth16 => {
-        groth16::preflight_for(self.curve, final_proof.allow_development)?
+        return Err(groth16::retired_error());
       },
-      _ => {},
+      FinalSystem::None => {},
     }
     if std::env::var_os("IX_ROOT_GENERIC_HASHES").is_some() {
       return Err(
@@ -623,33 +629,21 @@ pub fn compress(
 ) -> Result<Vec<u8>> {
   let words = super::check_claim(input.claim, input.statement)?;
   config.validate()?;
-  if config.final_proof.system == FinalSystem::Groth16
-    && !config.final_proof.allow_development
-  {
-    groth16::check_statement_for(config.curve, &words)?;
-  }
   let requested_stage = requested_stage_from_env()?;
   let files = root_files(input.vk, input.proof, &words, input.fixed_root)?;
   open_output(input.out, &files, config.fresh && requested_stage.is_none())?;
   drop(files);
   if let Some(stage) = requested_stage {
     let _monitor = MemoryMonitor::start();
-    let result = run_single_stage(input.out, stage, config, &words);
-    if std::env::var_os(STAGE_EXIT_ENV).as_deref() == Some(OsStr::new("1")) {
-      match result {
-        Ok(()) => {
-          let _ = io::stderr().flush();
-          std::process::exit(0);
-        },
-        Err(error) => {
-          eprintln!("compression {} failed: {error}", stage.as_str());
-          let _ = io::stderr().flush();
-          std::process::exit(1);
-        },
-      }
-    }
-    result?;
-    return Ok(Vec::new());
+    let status = match run_single_stage(input.out, stage, config, &words) {
+      Ok(()) => 0,
+      Err(error) => {
+        eprintln!("compression {} failed: {error}", stage.as_str());
+        1
+      },
+    };
+    let _ = io::stderr().flush();
+    std::process::exit(status);
   }
   let runner = if isolate_stages_from_env()? {
     SubprocessRunner::for_current_process()?
@@ -965,28 +959,6 @@ fn check_final<C: KzgCurve>(
   verifying_keys::check_statement(C::CURVE, &vk.id(), words)
 }
 
-#[cfg(feature = "plonk")]
-fn prove_plonk<C: KzgCurve>(
-  final_dir: &Path,
-  out: &Path,
-  words: &statement::Statement,
-  config: &CompressConfig,
-) -> Result<()> {
-  let verifier = final_dir.join("vk.bin");
-  let trusted = blake3::hash(&fs::read(&verifier)?).to_hex();
-  plonk::wrap_packet_for::<C>(
-    &verifier,
-    &final_dir.join("kzg/packet.bin"),
-    trusted.as_str(),
-    words,
-    &config.plonk_cache,
-    out,
-    &config.setup,
-    config.final_proof.allow_development,
-  )
-}
-
-#[cfg(not(feature = "plonk"))]
 #[allow(clippy::extra_unused_type_parameters)]
 fn prove_plonk<C: KzgCurve>(
   _final_dir: &Path,
@@ -994,31 +966,9 @@ fn prove_plonk<C: KzgCurve>(
   _words: &statement::Statement,
   _config: &CompressConfig,
 ) -> Result<()> {
-  Err("this ix was built without PLONK; rebuild with IX_PLONK=1".into())
+  Err(plonk::retired_error())
 }
 
-#[cfg(feature = "groth16")]
-fn prove_groth16<C: KzgCurve>(
-  final_dir: &Path,
-  out: &Path,
-  words: &statement::Statement,
-  config: &CompressConfig,
-) -> Result<()> {
-  let verifier = final_dir.join("vk.bin");
-  let trusted = blake3::hash(&fs::read(&verifier)?).to_hex();
-  groth16::wrap_packet_for::<C>(
-    &verifier,
-    &final_dir.join("kzg/packet.bin"),
-    trusted.as_str(),
-    words,
-    out,
-    config.final_proof.allow_development,
-    &config.setup,
-    &config.groth16_cache,
-  )
-}
-
-#[cfg(not(feature = "groth16"))]
 #[allow(clippy::extra_unused_type_parameters)]
 fn prove_groth16<C: KzgCurve>(
   _final_dir: &Path,
@@ -1026,7 +976,7 @@ fn prove_groth16<C: KzgCurve>(
   _words: &statement::Statement,
   _config: &CompressConfig,
 ) -> Result<()> {
-  Err("this ix was built without Groth16; rebuild with IX_GROTH16=1".into())
+  Err(groth16::retired_error())
 }
 
 /// Logs the process's resident and peak resident size every 30 seconds
@@ -1225,6 +1175,9 @@ mod tests {
       ("groth16", Stage::Groth16),
     ] {
       assert_eq!(Stage::parse(name).unwrap(), expected);
+      assert_eq!(worker_stage(name, Some(OsStr::new("1"))).unwrap(), expected);
+      assert!(worker_stage(name, None).is_err());
+      assert!(worker_stage(name, Some(OsStr::new("0"))).is_err());
       assert_eq!(expected.as_str(), name);
     }
     assert!(Stage::parse("unknown").is_err());

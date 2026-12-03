@@ -1,0 +1,21 @@
+(* IxCC benchmark twin, CakeML v3479: fixture `even-odd`, rung K1.
+
+   Ports the mutual recursion Scalar.isEven / Scalar.isOdd (MLton's
+   even-odd.sml) and `entry` (1 when n is even, else 0) from
+   IxCC/benchmarks/fixtures/even-odd/EvenOdd.lean.
+
+   Numbers: Lean `Nat` is CakeML `int` (exact); the decrement is on a
+   positive value.
+
+   Deviations: none. CakeML compiles the sibling calls as tail calls (one
+   jump per step, constant stack), as the C twin's clang does; the
+   Lean-compiled program's stack grows with n instead (see the manifest's
+   bench_args_source). Not standalone: compile as
+   `cat ../cakeml/bench_entry.cml even_odd.cml` (see bench_entry.cml). *)
+
+fun is_even n = if n = 0 then True else is_odd (n - 1)
+and is_odd n = if n = 0 then False else is_even (n - 1);
+
+fun entry n = if is_even n then 1 else 0;
+
+val _ = bench_main1 "even-odd N" entry;

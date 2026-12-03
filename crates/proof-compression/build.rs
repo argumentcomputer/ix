@@ -1,9 +1,10 @@
 //! Native proving backends.
 //!
 //! Without the `cuda` feature the crate needs neither nvcc nor the CUDA
-//! toolkit. With it, the BN254 KZG kernels (plus, with `plonk`, gnark's BN254
+//! toolkit. With it, the BN254 KZG kernels (plus, with `plonk`, the BN254
 //! PLONK kernels) are linked against sppark into `libix_bn254_cuda.so`, and
-//! the BLS12-381 KZG kernels are linked into `libix_bls12_381_cuda.so`.
+//! the BLS12-381 KZG kernels (plus, with `plonk`, the BLS12-381 PLONK kernels)
+//! are linked into `libix_bls12_381_cuda.so`.
 //! Each library carries a private C++ runtime, unwinder and CUDA runtime and
 //! exports only its curve-prefixed C entry points, so both curves coexist
 //! cleanly alongside a process that links a different C++ runtime (the Lean
@@ -13,8 +14,7 @@
 //! this crate must ship beside itself, as a JSON array of
 //! `{"source": <absolute path>, "path": <path relative to lib/>, "link": <bool>}`.
 //! A Rust static archive does not carry its shared-library dependencies, so a
-//! final link of one must also link each `"link": true` library. The others,
-//! ICICLE's CUDA backend plugins, are only loaded at runtime.
+//! final link of one must also link each `"link": true` library.
 
 use std::env;
 use std::ffi::OsString;
@@ -34,6 +34,7 @@ const SOURCES: &[&str] = &[
   "cuda/kzg_runtime.cpp",
   "cuda/plonk/plonk.cu",
   "cuda/plonk/ix_plonk_bn254.h",
+  "cuda/plonk/ix_plonk_bls12_381.h",
 ];
 
 const BN254_LIBRARY: &str = "libix_bn254_cuda.so";
@@ -45,7 +46,7 @@ const BN254_EXPORTS: &str = r"{
 };";
 
 const BLS12_381_EXPORTS: &str = r"{
-    global: ix_kzg_bls12_381_*;
+    global: ix_kzg_bls12_381_*; ix_plonk_bls12_381_*;
     local: *;
 };";
 
@@ -56,12 +57,10 @@ struct RuntimeArtifact {
   link: bool,
 }
 
-#[cfg(any(feature = "plonk", feature = "groth16"))]
-#[path = "build/gnark.rs"]
-mod gnark;
-
 fn main() {
   println!("cargo:rerun-if-changed=build.rs");
+  println!("cargo:rerun-if-changed=../../tools/formal-aiur.keys");
+  generate_release_pins();
   for source in SOURCES {
     println!("cargo:rerun-if-changed={source}");
   }
@@ -98,9 +97,6 @@ fn main() {
       link: true,
     });
   }
-  // cgo links the PLONK entry points against the library built above.
-  #[cfg(any(feature = "plonk", feature = "groth16"))]
-  artifacts.extend(gnark::build());
   println!("cargo:rustc-env=IX_RUNTIME_ARTIFACTS={}", manifest(&artifacts));
 }
 
@@ -318,7 +314,7 @@ fn build_kzg_cuda() -> (PathBuf, PathBuf) {
     exports: BLS12_381_EXPORTS,
     feature_flag: "-DFEATURE_BLS12_381",
     domain_flag: "-DMAX_LG_DOMAIN_SIZE=32",
-    include_plonk: false,
+    include_plonk: true,
   });
   println!("cargo:rustc-link-arg=-Wl,-rpath,{}", out.display());
   // Tests query the CUDA runtime directly.
@@ -358,4 +354,149 @@ fn cuda_compile_command(
     ));
   }
   command
+}
+
+/// Derive `RELEASE_KEYS_ROOT`, `RELEASE_ROOT_VK_BLAKE3`, and
+/// `RELEASE_STATEMENT_PREFIX` directly from `tools/formal-aiur.keys` so the
+/// Rust verifier shares one source of truth with Lean's `FormalKeys`.
+fn generate_release_pins() {
+  let manifest_dir = PathBuf::from(
+    env::var_os("CARGO_MANIFEST_DIR").expect("Cargo sets CARGO_MANIFEST_DIR"),
+  );
+  let keys_path = manifest_dir.join("../../tools/formal-aiur.keys");
+  let raw_bytes = std::fs::read(&keys_path).unwrap_or_else(|error| {
+    panic!("failed to read {}: {error}", keys_path.display())
+  });
+  let keys_root = blake3::hash(&raw_bytes).to_hex();
+  let text = std::str::from_utf8(&raw_bytes).unwrap_or_else(|error| {
+    panic!("{} is not valid UTF-8: {error}", keys_path.display())
+  });
+
+  let mut ixvm: Option<([u8; 32], u64)> = None;
+  let mut aggregation: Option<(String, [u8; 32], u64)> = None;
+
+  for (line_no, raw_line) in text.lines().enumerate() {
+    let line = raw_line.trim();
+    if line.is_empty() || line.starts_with('#') {
+      continue;
+    }
+    let fields: Vec<&str> = line.split_whitespace().collect();
+    match fields.as_slice() {
+      ["ixvm", identity_hex, key_hex, entry_str] => {
+        assert!(
+          ixvm.is_none(),
+          "{}:{}: duplicate `ixvm` line",
+          keys_path.display(),
+          line_no + 1
+        );
+        let _ = parse_lowercase_hex32(identity_hex, "ixvm identity", line_no);
+        let key = parse_lowercase_hex32(key_hex, "ixvm key", line_no);
+        let entry: u64 = entry_str.parse().unwrap_or_else(|error| {
+          panic!(
+            "tools/formal-aiur.keys:{}: invalid ixvm entry index {entry_str:?}: {error}",
+            line_no + 1
+          )
+        });
+        ixvm = Some((key, entry));
+      },
+      ["aggregation", identity_hex, key_hex, entry_str] => {
+        assert!(
+          aggregation.is_none(),
+          "{}:{}: duplicate `aggregation` line",
+          keys_path.display(),
+          line_no + 1
+        );
+        let _ =
+          parse_lowercase_hex32(identity_hex, "aggregation identity", line_no);
+        let key = parse_lowercase_hex32(key_hex, "aggregation key", line_no);
+        let entry: u64 = entry_str.parse().unwrap_or_else(|error| {
+          panic!(
+            "tools/formal-aiur.keys:{}: invalid aggregation entry index {entry_str:?}: {error}",
+            line_no + 1
+          )
+        });
+        aggregation = Some(((*key_hex).to_owned(), key, entry));
+      },
+      _ => {},
+    }
+  }
+
+  let (ixvm_key, ixvm_entry) = ixvm.unwrap_or_else(|| {
+    panic!("{} is missing an `ixvm` pin line", keys_path.display())
+  });
+  let (aggr_key_hex, aggr_key, aggr_entry) = aggregation.unwrap_or_else(|| {
+    panic!("{} is missing an `aggregation` pin line", keys_path.display())
+  });
+
+  // Match `Aggr.allowedOfDigests` / `statement::backend_prefix`:
+  // ixvm_vk_blake3 (32) || ixvm_entry (le u64) || aggr_vk_blake3 (32) || aggr_entry (le u64).
+  let mut blob = Vec::with_capacity(80);
+  blob.extend_from_slice(&ixvm_key);
+  blob.extend_from_slice(&ixvm_entry.to_le_bytes());
+  blob.extend_from_slice(&aggr_key);
+  blob.extend_from_slice(&aggr_entry.to_le_bytes());
+  let blob_digest = blake3::hash(&blob);
+  let mut prefix = [0u64; 10];
+  prefix[0] = 1;
+  prefix[1] = aggr_entry;
+  for (word, chunk) in
+    prefix[2..].iter_mut().zip(blob_digest.as_bytes().as_chunks::<4>().0)
+  {
+    *word = u64::from(u32::from_le_bytes(*chunk));
+  }
+
+  let out_dir =
+    PathBuf::from(env::var_os("OUT_DIR").expect("Cargo sets OUT_DIR"));
+  let dest = out_dir.join("release_pins.rs");
+  let contents = format!(
+    "/// BLAKE3 root commitment to the exact `tools/formal-aiur.keys` pin file\n\
+     /// used to derive [`RELEASE_ROOT_VK_BLAKE3`] and [`RELEASE_STATEMENT_PREFIX`].\n\
+     pub const RELEASE_KEYS_ROOT: &str = \"{keys_root}\";\n\n\
+     /// Serialized aggregation backend key of this release, derived at build\n\
+     /// time from `tools/formal-aiur.keys` (`aggregation` line).\n\
+     pub const RELEASE_ROOT_VK_BLAKE3: &str = \"{aggr_key_hex}\";\n\n\
+     /// Backend and entrypoint words of the aggregation program, the statement\n\
+     /// prefix every compressed claim of this release carries, derived at build\n\
+     /// time from `tools/formal-aiur.keys` (`ixvm` and `aggregation` lines).\n\
+     pub const RELEASE_STATEMENT_PREFIX: [u64; 10] = [\n\
+     \x20 {}, {}, {}, {}, {}, {}, {}, {}, {}, {},\n\
+     ];\n",
+    prefix[0],
+    prefix[1],
+    prefix[2],
+    prefix[3],
+    prefix[4],
+    prefix[5],
+    prefix[6],
+    prefix[7],
+    prefix[8],
+    prefix[9],
+  );
+  std::fs::write(&dest, contents).unwrap_or_else(|error| {
+    panic!("failed to write {}: {error}", dest.display())
+  });
+}
+
+fn parse_lowercase_hex32(hex: &str, label: &str, line_no: usize) -> [u8; 32] {
+  assert!(
+    hex.len() == 64
+      && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
+    "tools/formal-aiur.keys:{}: {label} must be 64 lowercase hex characters, got {hex:?}",
+    line_no + 1
+  );
+  let mut out = [0u8; 32];
+  for (dst, pair) in out.iter_mut().zip(hex.as_bytes().as_chunks::<2>().0) {
+    let hi = hex_nibble(pair[0]);
+    let lo = hex_nibble(pair[1]);
+    *dst = (hi << 4) | lo;
+  }
+  out
+}
+
+fn hex_nibble(byte: u8) -> u8 {
+  match byte {
+    b'0'..=b'9' => byte - b'0',
+    b'a'..=b'f' => byte - b'a' + 10,
+    _ => unreachable!("validated lowercase hex"),
+  }
 }

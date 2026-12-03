@@ -1,7 +1,8 @@
 # Packed-SHPLONK KZG for Aiur BN stages: soundness argument
 
-Status: written argument for independent review (2026-11-13). Not adopted;
-no release pin depends on it.
+Status: written argument for independent review (2026-11-13; updated 2026-11-28).
+Adopted by the Aiur L3 compression stages (`CompressGL` and `CompressNarrowFixed`);
+no bundled release L3 pin depends on it yet.
 
 Code:
 - native PCS: `crates/proof-compression/src/kzg/shplonk.rs` (opening),

@@ -347,7 +347,19 @@ impl FixedRoot {
     key: &AiurVerifyingKey,
     limits: VerifierLimits,
   ) -> Result<Built> {
+    self.build_with_backend(key, limits, false)
+  }
+
+  fn build_with_backend(
+    &self,
+    key: &AiurVerifyingKey,
+    limits: VerifierLimits,
+    blake3_air: bool,
+  ) -> Result<Built> {
     let mut b = CircuitBuilder::new();
+    if blake3_air {
+      b.enable_blake3_air();
+    }
     let BoundInputs { public, ends, inputs, shape } =
       self.constrain(key, limits, &mut b)?;
     Ok(Built { circuit: b.finish(), public, ends, inputs, shape })
@@ -372,6 +384,16 @@ impl FixedRoot {
     limits: VerifierLimits,
   ) -> Result<Circuit<Val>> {
     Ok(self.build(key, limits)?.circuit)
+  }
+
+  /// Construct the verifier using the native 16-row `Blake3Air` hash backend
+  /// directly (avoiding Plonkish custom-gate recipe allocation).
+  pub fn circuit_with_blake3_air(
+    &self,
+    key: &AiurVerifyingKey,
+    limits: VerifierLimits,
+  ) -> Result<Circuit<Val>> {
+    Ok(self.build_with_backend(key, limits, true)?.circuit)
   }
 
   pub(in crate::pipeline) fn check_instance(
@@ -430,8 +452,31 @@ impl FixedRoot {
     expected: &[Val],
     limits: VerifierLimits,
   ) -> Result<Prepared<Val>> {
+    self.prepare_with_backend(key, proof, expected, limits, false)
+  }
+
+  /// Prepare the fixed verifier circuit and witness using the native 16-row
+  /// `Blake3Air` hash backend directly.
+  pub fn prepare_with_blake3_air(
+    &self,
+    key: &AiurVerifyingKey,
+    proof: &AiurProof,
+    expected: &[Val],
+    limits: VerifierLimits,
+  ) -> Result<Prepared<Val>> {
+    self.prepare_with_backend(key, proof, expected, limits, true)
+  }
+
+  fn prepare_with_backend(
+    &self,
+    key: &AiurVerifyingKey,
+    proof: &AiurProof,
+    expected: &[Val],
+    limits: VerifierLimits,
+    blake3_air: bool,
+  ) -> Result<Prepared<Val>> {
     let ends = self.check_instance(key, proof, expected)?;
-    let built = self.build(key, limits)?;
+    let built = self.build_with_backend(key, limits, blake3_air)?;
     let expanded = expand_batch_witness(
       key.system(),
       std::slice::from_ref(&built.shape),

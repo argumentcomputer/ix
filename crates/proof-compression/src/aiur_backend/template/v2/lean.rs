@@ -46,13 +46,15 @@
 //! `narrow_circuit`, `compact_circuit` and `compile_graph` lowering are only
 //! compared with them on request ([`Backend::rust_cross_check`]).
 
-use super::super::{decimal, parse_scalar, usize_of};
+use super::super::{decimal_for, parse_scalar_for, usize_of};
 use super::{
   Backend, Config, LaneUse, Placement, Row, SlotDef, Stacked, Target, Template,
   Term, ts,
 };
-use crate::aiur_backend::{Bn254, kzg::Compiler};
-use crate::kzg::{KzgConfig, Scalar};
+use crate::aiur_backend::{AiurCurve, AiurField, kzg::Compiler};
+use crate::kzg::{
+  Curve, CurveScalar, KzgConfig, KzgCurve, Scalar, curve::Bn254 as Bn254Curve,
+};
 use aiur::trace::TracePlan;
 use multi_stark::{
   expr::{ColRef, Expr, RowOffset, Source},
@@ -71,23 +73,28 @@ use std::{
   time::Instant,
 };
 
+fn modulus_decimal<C: AiurCurve>() -> String {
+  use ark_ff::BigInteger;
+  num_bigint::BigUint::from_bytes_le(
+    &<C::Fr as ark_ff::PrimeField>::MODULUS.to_bytes_le(),
+  )
+  .to_string()
+}
+
 /// An exported v2 layout, not yet validated.
-pub struct Layout {
+pub struct Layout<C: AiurCurve = Bn254Curve> {
   pub out: Value,
   pub fixed_rows: usize,
   pub fixed_width: usize,
-  pub fixed: Vec<Scalar>,
+  pub fixed: Vec<CurveScalar<C>>,
   /// The compact tables' fixed matrices (`tables.bin`), map table first, as
   /// `(rows, width, values)`; empty for a stacked-table export.
-  pub tables: Vec<(usize, usize, Vec<Scalar>)>,
+  pub tables: Vec<(usize, usize, Vec<CurveScalar<C>>)>,
 }
 
-impl Layout {
+impl Layout<Bn254Curve> {
   pub fn load(output: &Path, fixed: &Path) -> Result<Self, String> {
-    let file = std::fs::File::open(fixed)
-      .map_err(|e| format!("{}: {e}", fixed.display()))?;
-    let (fixed_rows, fixed_width, fixed) = read_fixed(file, None)?;
-    Self::with_fixed(output, fixed_rows, fixed_width, fixed, None)
+    Self::load_for(output, fixed)
   }
 
   /// A stored export: the layout `output`, the fixed matrix `fixed` (read
@@ -99,10 +106,7 @@ impl Layout {
     tables: Option<&Path>,
     height: usize,
   ) -> Result<Self, String> {
-    let file = std::fs::File::open(fixed)
-      .map_err(|e| format!("{}: {e}", fixed.display()))?;
-    let (fixed_rows, fixed_width, fixed) = read_fixed(file, Some(height))?;
-    Self::with_fixed(output, fixed_rows, fixed_width, fixed, tables)
+    Self::load_export_for(output, fixed, tables, height)
   }
 
   /// Runs `exporter input output /dev/stdout` (stderr to `log`) and reads
@@ -112,6 +116,41 @@ impl Layout {
   /// With `tables`, the exporter also writes the compact tables there
   /// (`narrow_heap_sound_compact`), which the layout then carries.
   pub fn export(
+    exporter: &Path,
+    input: &Path,
+    output: &Path,
+    log: &Path,
+    height: usize,
+    tables: Option<&Path>,
+  ) -> Result<(Self, f64), String> {
+    Self::export_for(exporter, input, output, log, height, tables)
+  }
+}
+
+impl<C: AiurCurve> Layout<C> {
+  pub fn load_for(output: &Path, fixed: &Path) -> Result<Self, String> {
+    let file = std::fs::File::open(fixed)
+      .map_err(|e| format!("{}: {e}", fixed.display()))?;
+    let (fixed_rows, fixed_width, fixed) = read_fixed_for::<C>(file, None)?;
+    Self::with_fixed_for(output, fixed_rows, fixed_width, fixed, None)
+  }
+
+  /// Curve-generic [`Layout::load_export`].
+  pub fn load_export_for(
+    output: &Path,
+    fixed: &Path,
+    tables: Option<&Path>,
+    height: usize,
+  ) -> Result<Self, String> {
+    let file = std::fs::File::open(fixed)
+      .map_err(|e| format!("{}: {e}", fixed.display()))?;
+    let (fixed_rows, fixed_width, fixed) =
+      read_fixed_for::<C>(file, Some(height))?;
+    Self::with_fixed_for(output, fixed_rows, fixed_width, fixed, tables)
+  }
+
+  /// Curve-generic [`Layout::export`].
+  pub fn export_for(
     exporter: &Path,
     input: &Path,
     output: &Path,
@@ -133,7 +172,7 @@ impl Layout {
       .spawn()
       .map_err(|e| format!("{}: {e}", exporter.display()))?;
     let stdout = child.stdout.take().ok_or("exporter without stdout")?;
-    let read = read_fixed(stdout, Some(height));
+    let read = read_fixed_for::<C>(stdout, Some(height));
     if read.is_err() {
       let _ = child.kill();
     }
@@ -148,16 +187,16 @@ impl Layout {
     }
     let (fixed_rows, fixed_width, fixed) = read?;
     Ok((
-      Self::with_fixed(output, fixed_rows, fixed_width, fixed, tables)?,
+      Self::with_fixed_for(output, fixed_rows, fixed_width, fixed, tables)?,
       seconds,
     ))
   }
 
-  fn with_fixed(
+  fn with_fixed_for(
     output: &Path,
     fixed_rows: usize,
     fixed_width: usize,
-    fixed: Vec<Scalar>,
+    fixed: Vec<CurveScalar<C>>,
     tables: Option<&Path>,
   ) -> Result<Self, String> {
     let tables = match tables {
@@ -167,7 +206,7 @@ impl Layout {
         let mut rest = &bytes[..];
         let mut blocks = vec![];
         while !rest.is_empty() {
-          let (block, used) = read_block(rest)?;
+          let (block, used) = read_block_for::<C>(rest)?;
           blocks.push(block);
           rest = &rest[used..];
         }
@@ -183,14 +222,30 @@ impl Layout {
     if out["format"] != "ix-tiling-v2-layout-1" {
       return Err("not a v2 tiling layout".into());
     }
+    if let Some(field) = out.get("field").filter(|v| !v.is_null())
+      && field.as_str() != Some(C::NAME)
+    {
+      return Err(format!(
+        "v2 tiling layout field {field} differs from expected {}",
+        C::NAME
+      ));
+    }
+    if let Some(modulus) = out.get("modulus").filter(|v| !v.is_null()) {
+      let expected = modulus_decimal::<C>();
+      if modulus.as_str() != Some(expected.as_str()) {
+        return Err(format!("the v2 tiling layout is not over {}", C::NAME));
+      }
+    }
     Ok(Self { out, fixed_rows, fixed_width, fixed, tables })
   }
 }
 
-/// One `IXTLFX01` block at the start of `bytes`, and the bytes it used.
-pub(crate) fn read_block(
+/// One `IXTLFX01` block at the start of `bytes`, and the bytes it used,
+/// decoded into curve `C`'s scalar field.
+#[allow(clippy::type_complexity)]
+pub(crate) fn read_block_for<C: AiurCurve>(
   bytes: &[u8],
-) -> Result<((usize, usize, Vec<Scalar>), usize), String> {
+) -> Result<((usize, usize, Vec<CurveScalar<C>>), usize), String> {
   use ark_ff::{BigInt, PrimeField};
   if bytes.len() < 24 || &bytes[..8] != b"IXTLFX01" {
     return Err("not a tiling fixed matrix block".into());
@@ -213,8 +268,8 @@ pub(crate) fn read_block(
     for (i, b) in bytes[p + 1..p + 1 + len].iter().enumerate() {
       limbs[i / 8] |= u64::from(*b) << (8 * (i % 8));
     }
-    values.push(Scalar::new(
-      ark_bn254::Fr::from_bigint(BigInt(limbs))
+    values.push(CurveScalar::<C>::new(
+      C::Fr::from_bigint(BigInt(limbs))
         .ok_or("fixed entry is not below the modulus")?,
     ));
     p += 1 + len;
@@ -223,12 +278,14 @@ pub(crate) fn read_block(
 }
 
 /// Decodes an `IXTLFX01` matrix (`rows`, `width` as u64, then every entry as
-/// a length byte and that many little-endian bytes) from a stream. Blocks are
-/// split at row boundaries sequentially and decoded in parallel.
-fn read_fixed(
+/// a length byte and that many little-endian bytes) from a stream into curve
+/// `C`'s scalar field. Blocks are split at row boundaries sequentially and
+/// decoded in parallel.
+#[allow(clippy::type_complexity)]
+fn read_fixed_for<C: AiurCurve>(
   mut r: impl Read,
   height: Option<usize>,
-) -> Result<(usize, usize, Vec<Scalar>), String> {
+) -> Result<(usize, usize, Vec<CurveScalar<C>>), String> {
   use ark_ff::{BigInt, PrimeField};
   let mut header = [0u8; 24];
   r.read_exact(&mut header).map_err(|e| format!("fixed matrix header: {e}"))?;
@@ -245,7 +302,7 @@ fn read_fixed(
   if width == 0 {
     return Err("fixed matrix without columns".into());
   }
-  let mut values: Vec<Scalar> =
+  let mut values: Vec<CurveScalar<C>> =
     Vec::with_capacity(height.unwrap_or(rows).max(rows) * width);
   let mut pending: Vec<u8> = vec![];
   let mut block = vec![0u8; 64 << 20];
@@ -278,7 +335,7 @@ fn read_fixed(
       starts.push(at);
       at = p;
     }
-    values.resize((done + starts.len()) * width, Scalar::ZERO);
+    values.resize((done + starts.len()) * width, CurveScalar::<C>::ZERO);
     let bytes = &pending;
     values[done * width..]
       .par_chunks_mut(width)
@@ -291,8 +348,8 @@ fn read_fixed(
           for (i, b) in bytes[p + 1..p + 1 + len].iter().enumerate() {
             limbs[i / 8] |= u64::from(*b) << (8 * (i % 8));
           }
-          *x = Scalar::new(
-            ark_bn254::Fr::from_bigint(BigInt(limbs))
+          *x = CurveScalar::<C>::new(
+            C::Fr::from_bigint(BigInt(limbs))
               .ok_or("fixed entry is not below the modulus")?,
           );
           p += 1 + len;
@@ -315,17 +372,17 @@ fn read_fixed(
 }
 
 /// A template in the JSON format of `Export2.template`, prototype slots only.
-pub fn template_json(t: &Template, wide: usize) -> Value {
-  let term = |t: &Term| match *t {
-    Term::Linear(c, s) => json!(["lin", decimal(c), s]),
-    Term::Product(c, a, b) => json!(["prod", decimal(c), a, b]),
+pub fn template_json<C: AiurCurve>(t: &Template<C>, wide: usize) -> Value {
+  let term = |t: &Term<C>| match *t {
+    Term::Linear(c, s) => json!(["lin", decimal_for::<C>(c), s]),
+    Term::Product(c, a, b) => json!(["prod", decimal_for::<C>(c), a, b]),
   };
   let slots: Vec<Value> = t
     .slots
     .iter()
     .map(|s| match s {
       SlotDef::Column { body, col } => json!({"column": body * wide + col}),
-      SlotDef::Sum(terms, k) => json!({"sum": {"terms": terms.iter().map(term).collect::<Vec<_>>(), "k": decimal(*k)}}),
+      SlotDef::Sum(terms, k) => json!({"sum": {"terms": terms.iter().map(term).collect::<Vec<_>>(), "k": decimal_for::<C>(*k)}}),
       SlotDef::Key(m) => json!({"key": m}),
     })
     .collect();
@@ -336,25 +393,25 @@ pub fn template_json(t: &Template, wide: usize) -> Value {
       Row::Gate { lanes, spans } => json!({"gate": {
         "lanes": lanes.iter().map(|l| match l {
           LaneUse::Empty => json!("empty"),
-          LaneUse::Gate { qm, q, qc, cells } => json!({"gate": {"qm": decimal(*qm),
-            "q": q.iter().map(|&x| decimal(x)).collect::<Vec<_>>(), "qc": decimal(*qc), "cells": cells.to_vec()}}),
-          LaneUse::Message { ts, mk, mc, cells } => json!({"msg": {"ts": decimal(*ts), "mk": decimal(*mk),
-            "mc": decimal(*mc), "cells": cells.to_vec()}}),
+          LaneUse::Gate { qm, q, qc, cells } => json!({"gate": {"qm": decimal_for::<C>(*qm),
+            "q": q.iter().map(|&x| decimal_for::<C>(x)).collect::<Vec<_>>(), "qc": decimal_for::<C>(*qc), "cells": cells.to_vec()}}),
+          LaneUse::Message { ts, mk, mc, cells } => json!({"msg": {"ts": decimal_for::<C>(*ts), "mk": decimal_for::<C>(*mk),
+            "mc": decimal_for::<C>(*mc), "cells": cells.to_vec()}}),
         }).collect::<Vec<_>>(),
         "spans": spans.iter().map(|&(s, n)| json!([s, n])).collect::<Vec<_>>()}}),
-      Row::Message { ts, mk, mc, receive_key, cells } => json!({"message": {"ts": decimal(*ts), "mk": decimal(*mk),
-        "mc": decimal(*mc), "key": receive_key, "cells": cells}}),
+      Row::Message { ts, mk, mc, receive_key, cells } => json!({"message": {"ts": decimal_for::<C>(*ts), "mk": decimal_for::<C>(*mk),
+        "mc": decimal_for::<C>(*mc), "key": receive_key, "cells": cells}}),
     })
     .collect();
   json!({"slots": slots, "rows": rows})
 }
 
 /// Writes `values` (`rows × width`, row-major) in the `IXTLFX01` format.
-pub fn write_fixed(
+pub fn write_fixed<C: AiurCurve>(
   path: &Path,
   rows: usize,
   width: usize,
-  values: &[Scalar],
+  values: &[CurveScalar<C>],
 ) -> Result<(), String> {
   let mut out = b"IXTLFX01".to_vec();
   out.extend_from_slice(&(rows as u64).to_le_bytes());
@@ -372,7 +429,7 @@ pub fn write_fixed(
 /// The slots the verified layout appends to the prototype's: the invocation
 /// slot, then one virtual slot `mk + mc·x` (or `mk`) per message with a
 /// virtual multiplicity, in message order.
-pub fn logical_extra(t: &Template) -> Vec<Value> {
+pub fn logical_extra<C: AiurCurve>(t: &Template<C>) -> Vec<Value> {
   let mut out = vec![];
   if t
     .messages
@@ -382,9 +439,12 @@ pub fn logical_extra(t: &Template) -> Vec<Value> {
     out.push(json!({"invocation": true}));
   }
   for m in t.messages.iter().filter(|m| m.is_virtual()) {
-    let terms: Vec<Value> =
-      m.mult.map(|x| json!(["lin", decimal(m.mc), x])).into_iter().collect();
-    out.push(json!({"sum": {"terms": terms, "k": decimal(m.mk)}}));
+    let terms: Vec<Value> = m
+      .mult
+      .map(|x| json!(["lin", decimal_for::<C>(m.mc), x]))
+      .into_iter()
+      .collect();
+    out.push(json!({"sum": {"terms": terms, "k": decimal_for::<C>(m.mk)}}));
   }
   out
 }
@@ -392,8 +452,8 @@ pub fn logical_extra(t: &Template) -> Vec<Value> {
 /// A stacked table's descriptor in the exporter's format (`tableJson`).
 pub fn table_json(t: &Stacked) -> Value {
   json!({
-    "tag": decimal(Scalar::from_u64(t.tag)),
-    "sub": decimal(Scalar::from_u64(t.sub)),
+    "tag": Value::String(t.tag.to_string()),
+    "sub": Value::String(t.sub.to_string()),
     "rows": t.rows,
     "key_base": t.key_base,
     "main_width": t.main_width,
@@ -411,16 +471,19 @@ fn naturals(v: &Value, key: &str) -> Result<Vec<usize>, String> {
 }
 
 /// `u` without trailing zeros.
-fn trimmed(u: &[Scalar]) -> &[Scalar] {
-  let n = u.iter().rposition(|x| *x != Scalar::ZERO).map_or(0, |i| i + 1);
+fn trimmed<C: AiurCurve>(u: &[CurveScalar<C>]) -> &[CurveScalar<C>] {
+  let n =
+    u.iter().rposition(|x| *x != CurveScalar::<C>::ZERO).map_or(0, |i| i + 1);
   &u[..n]
 }
 
 /// `input` in the exporter's graph format (`graphJson`), through
 /// `compile_graph`: fixed column `j` is variable `main_width + j`.
-fn circuit_json(input: &CircuitInputs<Scalar>) -> Result<Value, String> {
+fn circuit_json<C: AiurCurve>(
+  input: &CircuitInputs<CurveScalar<C>>,
+) -> Result<Value, String> {
   let g = input
-    .compile_graph(&extension_params::<KzgConfig>())
+    .compile_graph(&extension_params::<KzgConfig<C>>())
     .map_err(|e| format!("{e:?}"))?;
   let w = input.main_width;
   let nodes = g
@@ -428,7 +491,7 @@ fn circuit_json(input: &CircuitInputs<Scalar>) -> Result<Value, String> {
     .iter()
     .map(|n| {
       Ok(match *n {
-        Node::Const(k) => json!(["const", decimal(k)]),
+        Node::Const(k) => json!(["const", decimal_for::<C>(k)]),
         Node::Var(c)
           if c.offset == RowOffset::Current && c.source == Source::Main =>
         {
@@ -461,11 +524,11 @@ fn circuit_json(input: &CircuitInputs<Scalar>) -> Result<Value, String> {
   }))
 }
 
-impl Backend<'_, '_, '_> {
+impl<F: AiurField> Backend<'_, '_, '_, F> {
   /// The layout the exporter produces for this configuration, derived from
   /// this backend's lowering, numbering and shard circuits: a round-trip
   /// check of [`Self::adopt_lean`] in the backend's tests.
-  pub fn lean_reference(&self) -> Result<Layout, String> {
+  pub fn lean_reference(&self) -> Result<Layout<F::Curve>, String> {
     let c = self.cols();
     let w = self.config.width;
     let mut templates = vec![];
@@ -488,9 +551,9 @@ impl Backend<'_, '_, '_> {
       .map(|&(code, lane)| {
         let code = code.canonical_u64().expect("bus codes are below 2^64");
         json!([
-          decimal(Scalar::from_u64(code % 4)),
-          decimal(Scalar::from_u64(code / 4)),
-          decimal(Scalar::from_u64(code)),
+          decimal_for::<F::Curve>(CurveScalar::<F::Curve>::from_u64(code % 4)),
+          decimal_for::<F::Curve>(CurveScalar::<F::Curve>::from_u64(code / 4)),
+          decimal_for::<F::Curve>(CurveScalar::<F::Curve>::from_u64(code)),
           lane
         ])
       })
@@ -498,11 +561,14 @@ impl Backend<'_, '_, '_> {
     let entry =
       self.entry_circuit.ok_or("the Lean layout needs Config::entry")?;
     let recv = &self.templates[entry].messages[0];
-    let mut claim = vec![Scalar::from_u64(super::CALL), Scalar::ZERO];
+    let mut claim = vec![
+      CurveScalar::<F::Curve>::from_u64(super::CALL),
+      CurveScalar::<F::Curve>::ZERO,
+    ];
     claim[1] = match recv.target {
       Target::Receive => {
         let functions = self.plan.program().program().functions.len();
-        Scalar::from_u64(
+        CurveScalar::<F::Curve>::from_u64(
           (0..functions)
             .find(|&f| self.callee_circuit[f] == entry)
             .ok_or("entry function")? as u64,
@@ -510,18 +576,20 @@ impl Backend<'_, '_, '_> {
       },
       _ => return Err("entry message is not a receive".into()),
     };
-    claim.resize(2 + recv.payload.len(), Scalar::ZERO);
+    claim.resize(2 + recv.payload.len(), CurveScalar::<F::Curve>::ZERO);
     let pad = if recv.placement == Placement::Lane { 4 } else { w };
     let request: Vec<Value> = self
-      .claims(&claim, Scalar::ZERO)
+      .claims(&claim, CurveScalar::<F::Curve>::ZERO)
       .into_iter()
       .map(|mut t| {
-        t.resize(t.len().max(pad), Scalar::ZERO);
-        json!(t.into_iter().map(decimal).collect::<Vec<_>>())
+        t.resize(t.len().max(pad), CurveScalar::<F::Curve>::ZERO);
+        json!(t.into_iter().map(decimal_for::<F::Curve>).collect::<Vec<_>>())
       })
       .collect();
     let out = json!({
       "format": "ix-tiling-v2-layout-1",
+      "field": F::Curve::NAME,
+      "modulus": modulus_decimal::<F::Curve>(),
       "width": w,
       "shards": self.shards,
       "caps": self.order.iter().map(|&f| self.per_shard[f]).collect::<Vec<_>>(),
@@ -534,7 +602,7 @@ impl Backend<'_, '_, '_> {
       "request": request,
       "tables": self.stacked().iter().map(table_json).collect::<Vec<_>>(),
       "narrow_circuits": (0..self.shards)
-        .map(|s| circuit_json(&self.narrow_circuit(s, Some(RowMajorMatrix::new(vec![Scalar::ZERO; c.width()], c.width())))))
+        .map(|s| circuit_json::<F::Curve>(&self.narrow_circuit(s, Some(RowMajorMatrix::new(vec![CurveScalar::<F::Curve>::ZERO; c.width()], c.width())))))
         .collect::<Result<Vec<_>, _>>()?,
     });
     let mut fixed = self.narrow_fixed().values;
@@ -550,7 +618,7 @@ impl Backend<'_, '_, '_> {
 
   /// Validates `layout` against this backend's circuits and numbering and
   /// makes its fixed matrix the shared narrow fixed matrix.
-  pub fn adopt_lean(&mut self, layout: Layout) -> Result<(), String> {
+  pub fn adopt_lean(&mut self, layout: Layout<F::Curve>) -> Result<(), String> {
     let out = &layout.out;
     let c = self.cols();
     if usize_of(&out["width"])? != self.config.width
@@ -615,13 +683,18 @@ impl Backend<'_, '_, '_> {
         return Err("bus entries are [tag, sub, code, lane]".into());
       };
       exported.push((
-        parse_scalar(code)?.canonical_u64().ok_or("bus code")?,
+        parse_scalar_for::<F::Curve>(code)?
+          .canonical_u64()
+          .ok_or("bus code")?,
         lane.as_bool().ok_or("bus lane flag")?,
       ));
-      let (tag, sub) = (parse_scalar(tag)?, parse_scalar(sub)?);
+      let (tag, sub) = (
+        parse_scalar_for::<F::Curve>(tag)?,
+        parse_scalar_for::<F::Curve>(sub)?,
+      );
       let tag = tag.canonical_u64().ok_or("bus tag")?;
       let sub = sub.canonical_u64().ok_or("bus sub")?;
-      if parse_scalar(code)? != ts(tag, sub) {
+      if parse_scalar_for::<F::Curve>(code)? != ts::<F::Curve>(tag, sub) {
         return Err(format!(
           "bus ({tag}, {sub}) has code {code}, not tag + 4·sub"
         ));
@@ -681,18 +754,18 @@ impl Backend<'_, '_, '_> {
             "compact table {k} does not have the exported shape"
           ));
         }
-        let mut t = super::CompactTable {
+        let mut t = super::CompactTable::<F::Curve> {
           n_fixed: n,
           main_width: w - n,
           rows: *rows,
           fixed: RowMajorMatrix::new(vec![], 3 + n),
         };
         let mut v = values.clone();
-        v.resize(t.height() * (3 + n), Scalar::ZERO);
+        v.resize(t.height() * (3 + n), CurveScalar::<F::Curve>::ZERO);
         t.fixed = RowMajorMatrix::new(v, 3 + n);
         tables.push(t);
       }
-      let [map, rom]: [super::CompactTable; 2] = tables
+      let [map, rom]: [super::CompactTable<F::Curve>; 2] = tables
         .try_into()
         .map_err(|t: Vec<_>| format!("{} compact tables, not two", t.len()))?;
       Some([map, rom])
@@ -700,7 +773,7 @@ impl Backend<'_, '_, '_> {
     let n = layout.fixed_rows * layout.fixed_width;
     let mut values = layout.fixed;
     values.truncate(n);
-    values.resize(self.height * c.width(), Scalar::ZERO);
+    values.resize(self.height * c.width(), CurveScalar::<F::Curve>::ZERO);
     let request = out["request"]
       .as_array()
       .ok_or("layout without request")?
@@ -709,16 +782,16 @@ impl Backend<'_, '_, '_> {
         t.as_array()
           .ok_or("bad request tuple")?
           .iter()
-          .map(parse_scalar)
+          .map(parse_scalar_for::<F::Curve>)
           .collect::<Result<Vec<_>, _>>()
       })
       .collect::<Result<Vec<_>, _>>()?;
-    let graphs = |key: &str| -> Result<Vec<Graph>, String> {
+    let graphs = |key: &str| -> Result<Vec<Graph<F::Curve>>, String> {
       out[key]
         .as_array()
         .ok_or(format!("layout without {key}"))?
         .iter()
-        .map(Graph::parse)
+        .map(Graph::<F::Curve>::parse)
         .collect()
     };
     let narrow = graphs("narrow_circuits")?;
@@ -761,7 +834,7 @@ impl Backend<'_, '_, '_> {
   /// exported payload is a placeholder.
   pub fn check_lean_request(
     &self,
-    claims: &[Vec<Scalar>],
+    claims: &[Vec<CurveScalar<F::Curve>>],
   ) -> Result<(), String> {
     let Some(lean) = &self.lean else { return Ok(()) };
     let keyed = self.entry_circuit.is_some_and(|f| {
@@ -773,7 +846,7 @@ impl Backend<'_, '_, '_> {
         a.len() >= header
           && b.len() >= a.len()
           && a[..header] == b[..header]
-          && trimmed(&b[a.len()..]).is_empty()
+          && trimmed::<F::Curve>(&b[a.len()..]).is_empty()
       });
     if same {
       Ok(())
@@ -789,15 +862,15 @@ impl Backend<'_, '_, '_> {
 /// `v − width`; every `zeros` node is a constraint and every lookup is
 /// `push(node m, [node a…])`.
 #[derive(Clone, Debug)]
-pub struct Graph {
+pub struct Graph<C: AiurCurve = Bn254Curve> {
   pub width: usize,
   pub fixed_width: usize,
-  pub nodes: Vec<Node<Scalar>>,
+  pub nodes: Vec<Node<CurveScalar<C>>>,
   pub zeros: Vec<NodeId>,
   pub lookups: Vec<Lookup<NodeId>>,
 }
 
-impl Graph {
+impl<C: AiurCurve> Graph<C> {
   pub fn parse(v: &Value) -> Result<Self, String> {
     let width = usize_of(&v["width"])?;
     let fixed_width = v.get("fixed_width").map_or(Ok(0), usize_of)?;
@@ -817,17 +890,24 @@ impl Graph {
         id(c)
       };
       nodes.push(match op {
-        "const" => Node::Const(parse_scalar(n.get(1).ok_or("constant without value")?)?),
+        "const" => Node::Const(parse_scalar_for::<C>(
+          n.get(1).ok_or("constant without value")?,
+        )?),
         "var" => {
-          let x = n.get(1).map_or(Err("variable without index".to_owned()), usize_of)?;
+          let x = n
+            .get(1)
+            .map_or(Err("variable without index".to_owned()), usize_of)?;
           let (source, index) = if x < width {
             (Source::Main, x)
           } else if x < width + fixed_width {
             (Source::Preprocessed, x - width)
           } else {
-            return Err(format!("variable {x} outside {width} main and {fixed_width} fixed columns"));
+            return Err(format!(
+              "variable {x} outside {width} main and {fixed_width} fixed columns"
+            ));
           };
-          let index = u32::try_from(index).map_err(|e| format!("variable {x}: {e}"))?;
+          let index =
+            u32::try_from(index).map_err(|e| format!("variable {x}: {e}"))?;
           Node::Var(ColRef { source, offset: RowOffset::Current, index })
         },
         "add" => Node::Add(child(1)?, child(2)?),
@@ -871,7 +951,9 @@ impl Graph {
 
   /// The one-row constraint graph the template lowering reads (no fixed
   /// columns).
-  pub fn constraint_graph(&self) -> Result<ConstraintGraph<Scalar>, String> {
+  pub fn constraint_graph(
+    &self,
+  ) -> Result<ConstraintGraph<CurveScalar<C>>, String> {
     if self.fixed_width != 0 {
       return Err("a function circuit graph has no fixed columns".into());
     }
@@ -902,8 +984,8 @@ impl Graph {
     })
   }
 
-  fn exprs(&self) -> Vec<Expr<Scalar>> {
-    let mut e: Vec<Expr<Scalar>> = Vec::with_capacity(self.nodes.len());
+  fn exprs(&self) -> Vec<Expr<CurveScalar<C>>> {
+    let mut e: Vec<Expr<CurveScalar<C>>> = Vec::with_capacity(self.nodes.len());
     for n in &self.nodes {
       let x = match *n {
         Node::Const(k) => Expr::Const(k),
@@ -928,18 +1010,19 @@ impl Graph {
   /// its fixed matrix and the lookup grouping of `lookup_budget`.
   pub fn circuit_inputs(
     &self,
-    fixed: Option<RowMajorMatrix<Scalar>>,
+    fixed: Option<RowMajorMatrix<CurveScalar<C>>>,
     lookup_budget: usize,
-  ) -> CircuitInputs<Scalar> {
+  ) -> CircuitInputs<CurveScalar<C>> {
     let mut input = self.inputs(None);
     input.preprocessed = (self.fixed_width > 0).then(|| {
       RowMajorMatrix::new(
-        vec![Scalar::ZERO; self.fixed_width],
+        vec![CurveScalar::<C>::ZERO; self.fixed_width],
         self.fixed_width,
       )
     });
     // Group sizes depend only on expression shapes.
-    input.lookup_group_size = super::super::group_size(&input, lookup_budget);
+    input.lookup_group_size =
+      super::super::group_size_for::<C>(&input, lookup_budget);
     input.preprocessed = fixed;
     input
   }
@@ -947,8 +1030,8 @@ impl Graph {
   /// [`Self::circuit_inputs`] without lookup grouping.
   pub fn inputs(
     &self,
-    fixed: Option<RowMajorMatrix<Scalar>>,
-  ) -> CircuitInputs<Scalar> {
+    fixed: Option<RowMajorMatrix<CurveScalar<C>>>,
+  ) -> CircuitInputs<CurveScalar<C>> {
     let e = self.exprs();
     CircuitInputs {
       main_width: self.width,
@@ -969,11 +1052,11 @@ impl Graph {
   }
 }
 
-fn eval_expr(
-  e: &Expr<Scalar>,
-  main: &[Scalar],
-  fixed: &[Scalar],
-) -> Result<Scalar, String> {
+fn eval_expr<C: AiurCurve>(
+  e: &Expr<CurveScalar<C>>,
+  main: &[CurveScalar<C>],
+  fixed: &[CurveScalar<C>],
+) -> Result<CurveScalar<C>, String> {
   Ok(match e {
     Expr::Const(k) => *k,
     Expr::Var(c) if c.offset == RowOffset::Current => match c.source {
@@ -981,24 +1064,31 @@ fn eval_expr(
       Source::Preprocessed => fixed[c.index as usize],
       Source::Stage2 => return Err("stage-two variable".into()),
     },
-    Expr::Add(a, b) => eval_expr(a, main, fixed)? + eval_expr(b, main, fixed)?,
-    Expr::Sub(a, b) => eval_expr(a, main, fixed)? - eval_expr(b, main, fixed)?,
-    Expr::Mul(a, b) => eval_expr(a, main, fixed)? * eval_expr(b, main, fixed)?,
-    Expr::Neg(a) => -eval_expr(a, main, fixed)?,
+    Expr::Add(a, b) => {
+      eval_expr::<C>(a, main, fixed)? + eval_expr::<C>(b, main, fixed)?
+    },
+    Expr::Sub(a, b) => {
+      eval_expr::<C>(a, main, fixed)? - eval_expr::<C>(b, main, fixed)?
+    },
+    Expr::Mul(a, b) => {
+      eval_expr::<C>(a, main, fixed)? * eval_expr::<C>(b, main, fixed)?
+    },
+    Expr::Neg(a) => -eval_expr::<C>(a, main, fixed)?,
     _ => return Err("row selector, public or next-row variable".into()),
   })
 }
 
-/// Whether two one-row circuits agree as constraint and lookup multisets at
-/// `trials` pseudo-random points: every constraint value and every lookup's
-/// multiplicity and arguments.
-pub fn same_circuit(
-  a: &CircuitInputs<Scalar>,
-  b: &CircuitInputs<Scalar>,
+/// Whether two one-row circuits over curve `C` agree as constraint and lookup
+/// multisets at `trials` pseudo-random points: every constraint value and every
+/// lookup's multiplicity and arguments.
+pub fn same_circuit_for<C: AiurCurve>(
+  a: &CircuitInputs<CurveScalar<C>>,
+  b: &CircuitInputs<CurveScalar<C>>,
   trials: usize,
 ) -> Result<bool, String> {
-  let fw =
-    |c: &CircuitInputs<Scalar>| c.preprocessed.as_ref().map_or(0, |m| m.width);
+  let fw = |c: &CircuitInputs<CurveScalar<C>>| {
+    c.preprocessed.as_ref().map_or(0, |m| m.width)
+  };
   if a.main_width != b.main_width
     || fw(a) != fw(b)
     || a.lookups.len() != b.lookups.len()
@@ -1010,18 +1100,18 @@ pub fn same_circuit(
     seed ^= seed << 13;
     seed ^= seed >> 7;
     seed ^= seed << 17;
-    Scalar::from_u64(seed)
+    CurveScalar::<C>::from_u64(seed)
   };
   type Point = (Vec<String>, Vec<Vec<String>>);
-  let at = |c: &CircuitInputs<Scalar>,
-            main: &[Scalar],
-            fixed: &[Scalar]|
+  let at = |c: &CircuitInputs<CurveScalar<C>>,
+            main: &[CurveScalar<C>],
+            fixed: &[CurveScalar<C>]|
    -> Result<Point, String> {
-    let text = |x: Scalar| x.0.to_string();
+    let text = |x: CurveScalar<C>| x.0.to_string();
     let mut zeros: Vec<String> = c
       .constraints
       .iter()
-      .map(|z| eval_expr(z, main, fixed).map(text))
+      .map(|z| eval_expr::<C>(z, main, fixed).map(text))
       .collect::<Result<_, _>>()?;
     zeros.retain(|z| z != "0");
     zeros.sort();
@@ -1032,7 +1122,7 @@ pub fn same_circuit(
       .map(|l| {
         std::iter::once(&l.multiplicity)
           .chain(&l.args)
-          .map(|x| eval_expr(x, main, fixed).map(text))
+          .map(|x| eval_expr::<C>(x, main, fixed).map(text))
           .collect()
       })
       .collect::<Result<_, String>>()?;
@@ -1040,8 +1130,8 @@ pub fn same_circuit(
     Ok((zeros, lookups))
   };
   for _ in 0..trials {
-    let main: Vec<Scalar> = (0..a.main_width).map(|_| next()).collect();
-    let fixed: Vec<Scalar> = (0..fw(a)).map(|_| next()).collect();
+    let main: Vec<CurveScalar<C>> = (0..a.main_width).map(|_| next()).collect();
+    let fixed: Vec<CurveScalar<C>> = (0..fw(a)).map(|_| next()).collect();
     if at(a, &main, &fixed)? != at(b, &main, &fixed)? {
       return Ok(false);
     }
@@ -1049,12 +1139,22 @@ pub fn same_circuit(
   Ok(true)
 }
 
+/// Whether two one-row BN254 circuits agree as constraint and lookup multisets
+/// at `trials` pseudo-random points.
+pub fn same_circuit(
+  a: &CircuitInputs<Scalar>,
+  b: &CircuitInputs<Scalar>,
+  trials: usize,
+) -> Result<bool, String> {
+  same_circuit_for::<Bn254Curve>(a, b, trials)
+}
+
 /// The function circuits in layout order (the entry's first) and, per
 /// compiler function circuit, the callable it implements; the unrolled
 /// `Blake3::compress` circuit and its stage count if `config` asks for it.
-fn layout_order(
-  compiler: &Compiler<'_, '_>,
-  plan: &TracePlan<'_, Bn254>,
+fn layout_order<F: AiurField>(
+  compiler: &Compiler<'_, '_, F>,
+  plan: &TracePlan<'_, F>,
   config: &Config,
 ) -> Result<(Vec<usize>, Option<(usize, usize)>), String> {
   let nf = compiler.function_circuits();
@@ -1075,7 +1175,8 @@ fn layout_order(
     && let Some(f) =
       program.functions.iter().position(|f| f.name == super::COMPRESS)
   {
-    Some((callee[f], super::compress_stages(&program.functions[f])?))
+    let stages = super::compress_stages(&program.functions[f])?;
+    (stages > 1).then_some((callee[f], stages))
   } else {
     None
   };
@@ -1088,9 +1189,9 @@ fn layout_order(
 /// `config` must fix the shard count. `artifact_blake3` names the artifact's
 /// contents, so that a cache keyed by the input file distinguishes artifacts
 /// at one path.
-pub fn input2(
-  compiler: &Compiler<'_, '_>,
-  plan: &TracePlan<'_, Bn254>,
+pub fn input2<F: AiurField>(
+  compiler: &Compiler<'_, '_, F>,
+  plan: &TracePlan<'_, F>,
   config: &Config,
   artifact: &Path,
   artifact_blake3: &str,
@@ -1135,6 +1236,9 @@ pub fn input2(
     "circuits": circuits,
     "rom": widths.iter().zip(&config.rom_capacities).map(|(w, c)| json!([w, c])).collect::<Vec<_>>(),
   });
+  if F::Curve::CURVE == Curve::Bls12381 {
+    v["field"] = json!(F::Curve::NAME);
+  }
   if let Some(&first) = order.first()
     && config.entry.is_some()
   {
@@ -1143,16 +1247,16 @@ pub fn input2(
   Ok(v)
 }
 
-impl<'c, 'p, 'a> Backend<'c, 'p, 'a> {
+impl<'c, 'p, 'a, F: AiurField> Backend<'c, 'p, 'a, F> {
   /// The backend over the exported circuits of a format-2 layout: each
   /// function circuit's template is this crate's lowering of the exporter's
   /// `Bridge.lower` graph (`circuits[k].wide`), and the layout is then
   /// validated and adopted ([`Self::adopt_lean`]).
   pub fn from_lean(
-    compiler: &'c Compiler<'p, 'a>,
-    plan: &'p TracePlan<'a, Bn254>,
+    compiler: &'c Compiler<'p, 'a, F>,
+    plan: &'p TracePlan<'a, F>,
     config: Config,
-    layout: Layout,
+    layout: Layout<F::Curve>,
   ) -> Result<Self, String> {
     let nf = compiler.function_circuits();
     let (order, unrolled) = layout_order(compiler, plan, &config)?;
@@ -1162,7 +1266,7 @@ impl<'c, 'p, 'a> Backend<'c, 'p, 'a> {
     if exported.len() != order.len() {
       return Err("one exported circuit per function circuit".into());
     }
-    let mut graphs: Vec<Option<ConstraintGraph<Scalar>>> =
+    let mut graphs: Vec<Option<ConstraintGraph<CurveScalar<F::Curve>>>> =
       (0..nf).map(|_| None).collect();
     for (&c, v) in order.iter().zip(exported) {
       let name = &compiler.names()[c];
@@ -1175,7 +1279,8 @@ impl<'c, 'p, 'a> Backend<'c, 'p, 'a> {
       {
         return Err(format!("{name}: exported unrolling differs"));
       }
-      let g = Graph::parse(&v["wide"]).map_err(|e| format!("{name}: {e}"))?;
+      let g = Graph::<F::Curve>::parse(&v["wide"])
+        .map_err(|e| format!("{name}: {e}"))?;
       if g.width != compiler.inputs()[c].main_width {
         return Err(format!(
           "{name}: exported graph has {} columns, the wide trace {}",
@@ -1214,11 +1319,13 @@ impl<'c, 'p, 'a> Backend<'c, 'p, 'a> {
       .map(|&f| self.compiler.names()[f].as_str())
       .collect();
     let budget = self.config.lookup_budget;
-    let probe = |w: usize| Some(RowMajorMatrix::new(vec![Scalar::ZERO; w], w));
+    let probe = |w: usize| {
+      Some(RowMajorMatrix::new(vec![CurveScalar::<F::Curve>::ZERO; w], w))
+    };
     let mut narrow_same = true;
     for (s, g) in lean.narrow.iter().enumerate() {
       let mine = self.narrow_circuit(s, probe(g.fixed_width));
-      narrow_same &= same_circuit(
+      narrow_same &= same_circuit_for::<F::Curve>(
         &g.circuit_inputs(probe(g.fixed_width), budget),
         &mine,
         4,
@@ -1229,9 +1336,12 @@ impl<'c, 'p, 'a> Backend<'c, 'p, 'a> {
       for (t, g) in tables.iter().zip(&lean.compact_circuits) {
         let mine = self.compact_circuit(
           t,
-          RowMajorMatrix::new(vec![Scalar::ZERO; t.fixed.width], t.fixed.width),
+          RowMajorMatrix::new(
+            vec![CurveScalar::<F::Curve>::ZERO; t.fixed.width],
+            t.fixed.width,
+          ),
         );
-        compact_same &= same_circuit(
+        compact_same &= same_circuit_for::<F::Curve>(
           &g.circuit_inputs(probe(g.fixed_width), budget),
           &mine,
           4,
@@ -1246,5 +1356,119 @@ impl<'c, 'p, 'a> Backend<'c, 'p, 'a> {
       "narrow_circuit_equal": narrow_same,
       "compact_circuit_equal": compact_same,
     }))
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::{kzg::curve::Bls12381 as Bls12381Curve, test_support::TempDir};
+  use ark_ff::PrimeField as ArkPrimeField;
+
+  #[test]
+  fn bls12_381_layout_parses_values_above_bn254_modulus() {
+    let dir = TempDir::new("template-v2-bls12-381-ixtlfx01");
+    let bn_mod =
+      ark_bls12_381::Fr::from_bigint(ark_bn254::Fr::MODULUS).unwrap();
+    let above_bn = CurveScalar::<Bls12381Curve>::new(
+      bn_mod + ark_bls12_381::Fr::from(42u64),
+    );
+    let values = vec![
+      CurveScalar::<Bls12381Curve>::ZERO,
+      CurveScalar::<Bls12381Curve>::ONE,
+      above_bn,
+      CurveScalar::<Bls12381Curve>::NEG_ONE,
+    ];
+
+    let fixed_path = dir.join("fixed.bin");
+    let tables_path = dir.join("tables.bin");
+    let layout_path = dir.join("layout.json");
+    write_fixed(&fixed_path, 2, 2, &values).unwrap();
+    let block_bytes = std::fs::read(&fixed_path).unwrap();
+    std::fs::write(&tables_path, &block_bytes).unwrap();
+    std::fs::write(
+      &layout_path,
+      serde_json::to_vec(&json!({
+        "format": "ix-tiling-v2-layout-1",
+        "field": "bls12-381",
+        "modulus": modulus_decimal::<Bls12381Curve>(),
+      }))
+      .unwrap(),
+    )
+    .unwrap();
+
+    let ((rows, width, decoded), used) =
+      read_block_for::<Bls12381Curve>(&block_bytes).unwrap();
+    assert_eq!((rows, width, used), (2, 2, block_bytes.len()));
+    assert_eq!(decoded, values);
+    assert!(read_block_for::<Bn254Curve>(&block_bytes).is_err());
+
+    let layout = Layout::<Bls12381Curve>::load_export_for(
+      &layout_path,
+      &fixed_path,
+      Some(&tables_path),
+      4,
+    )
+    .unwrap();
+    assert_eq!(layout.fixed_rows, 2);
+    assert_eq!(layout.fixed_width, 2);
+    assert_eq!(layout.fixed, values);
+    assert_eq!(layout.tables.len(), 1);
+    assert_eq!(layout.tables[0], (2, 2, values));
+
+    assert!(Layout::<Bn254Curve>::load(&layout_path, &fixed_path).is_err());
+
+    let graph_json = json!({
+      "width": 1,
+      "fixed_width": 0,
+      "nodes": [["const", decimal_for::<Bls12381Curve>(above_bn)]],
+      "zeros": [0],
+      "lookups": [],
+    });
+    let g = Graph::<Bls12381Curve>::parse(&graph_json).unwrap();
+    assert!(matches!(g.nodes[0], Node::Const(v) if v == above_bn));
+    assert!(Graph::<Bn254Curve>::parse(&graph_json).is_err());
+  }
+
+  #[test]
+  fn layout_field_and_modulus_must_match_the_curve() {
+    let dir = TempDir::new("template-v2-layout-field");
+    let fixed_path = dir.join("fixed.bin");
+    let values = vec![CurveScalar::<Bn254Curve>::ONE; 2];
+    write_fixed(&fixed_path, 1, 2, &values).unwrap();
+    let write = |name: &str, out: Value| {
+      let path = dir.join(name);
+      std::fs::write(&path, serde_json::to_vec(&out).unwrap()).unwrap();
+      path
+    };
+    let unlabeled = write(
+      "unlabeled.json",
+      json!({
+        "format": "ix-tiling-v2-layout-1",
+      }),
+    );
+    assert!(Layout::<Bn254Curve>::load(&unlabeled, &fixed_path).is_ok());
+    let bn = write(
+      "bn254.json",
+      json!({
+        "format": "ix-tiling-v2-layout-1",
+        "field": "bn254",
+        "modulus": modulus_decimal::<Bn254Curve>(),
+      }),
+    );
+    assert!(Layout::<Bn254Curve>::load(&bn, &fixed_path).is_ok());
+    assert!(
+      Layout::<Bls12381Curve>::load_for(&bn, &fixed_path).is_err(),
+      "a BN254 layout must not load as BLS12-381"
+    );
+    let wrong_modulus = write(
+      "wrong-modulus.json",
+      json!({
+        "format": "ix-tiling-v2-layout-1",
+        "field": "bn254",
+        "modulus": modulus_decimal::<Bls12381Curve>(),
+      }),
+    );
+    assert!(Layout::<Bn254Curve>::load(&wrong_modulus, &fixed_path).is_err());
   }
 }

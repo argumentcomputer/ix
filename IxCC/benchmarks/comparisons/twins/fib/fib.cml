@@ -1,0 +1,21 @@
+(* IxCC benchmark twin, CakeML v3479: fixture `fib`, rung K1.
+
+   Ports K1.fib (structural recursion on 0 / 1 / n + 2) and `entry` from
+   IxCC/benchmarks/fixtures/fib/Fib.lean; `entry n = fib n`.
+
+   Numbers: Lean `Nat` is CakeML `int` (arbitrary precision, exact). The
+   Lean patterns 0 / 1 / n + 2 are tests on n, with fib (n - 2) + fib (n - 1)
+   for the n + 2 case (the left operand is the Lean `fib n`).
+
+   Deviations: none. Not standalone: compile as
+   `cat ../cakeml/bench_entry.cml fib.cml` (see bench_entry.cml for the
+   build line and the process / --entry profiles). *)
+
+fun fib n =
+  if n = 0 then 0
+  else if n = 1 then 1
+  else fib (n - 2) + fib (n - 1);
+
+fun entry n = fib n;
+
+val _ = bench_main1 "fib N" entry;

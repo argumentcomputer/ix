@@ -77,7 +77,7 @@ use multi_stark::{
   graph::{ConstraintGraph, Node, NodeId},
   lookup::Lookup,
   p3_adapter::fri_batching::FriBatching,
-  p3_field::{PrimeCharacteristicRing, PrimeField64},
+  p3_field::{PrimeCharacteristicRing, PrimeField64, TwoAdicField},
   system::{Circuit, System, compute_vk_digest},
   types::{
     Commitment, CommitmentParameters, ExtVal3, FriParameters,
@@ -96,27 +96,317 @@ pub const FRI_BATCHING_TENSOR: u16 = 1;
 const NO_PREP_INDEX: u16 = u16::MAX;
 
 // ════════════════════════════════════════════════════════════════════════════
+// Wire-format bounds & diagnostics
+// ════════════════════════════════════════════════════════════════════════════
+
+/// Per-circuit Protocol v6 verifying-key wire-format counts and bounds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CircuitWireStats {
+  pub index: usize,
+  pub name: Option<String>,
+  pub main_width: usize,
+  pub preprocessed_width: usize,
+  pub preprocessed_height: usize,
+  pub max_constraint_degree: usize,
+  pub lookup_group_size: usize,
+  pub nodes: usize,
+  pub lookup_prefix_len: usize,
+  pub zeros: usize,
+  pub lookups: usize,
+  pub max_lookup_args: usize,
+  pub max_col_index: usize,
+  pub max_public_index: usize,
+  pub max_node_id: u32,
+}
+
+impl CircuitWireStats {
+  /// Human-readable circuit identifier (`circuit[i] (name)` or `circuit[i]`).
+  pub fn label(&self) -> String {
+    match &self.name {
+      Some(name) => format!("circuit[{}] ({name})", self.index),
+      None => format!("circuit[{}]", self.index),
+    }
+  }
+
+  /// Largest `u16`-bounded count/index in this circuit (useful for sorting
+  /// circuits closest to or above the `65535` Protocol v6 wire limit).
+  pub fn max_u16_field(&self) -> usize {
+    let max_node_id = usize::try_from(self.max_node_id).unwrap_or(usize::MAX);
+    self
+      .nodes
+      .max(self.zeros)
+      .max(self.lookup_prefix_len)
+      .max(self.lookups)
+      .max(self.main_width)
+      .max(self.preprocessed_width)
+      .max(self.max_constraint_degree)
+      .max(self.max_lookup_args)
+      .max(self.max_col_index)
+      .max(max_node_id)
+  }
+
+  /// Exact Protocol v6 wire-format limit violations for this circuit (empty if
+  /// the circuit fits within all `u8`/`u16`/`u32` wire fields).
+  pub fn violations(&self) -> Vec<String> {
+    let u16_max = usize::from(u16::MAX);
+    let u8_max = usize::from(u8::MAX);
+    let mut out = Vec::new();
+    if self.main_width > u16_max {
+      out.push(format!("main_width={} > {u16_max}", self.main_width));
+    }
+    if self.preprocessed_width > u16_max {
+      out.push(format!(
+        "preprocessed_width={} > {u16_max}",
+        self.preprocessed_width
+      ));
+    }
+    if u32::try_from(self.preprocessed_height).is_err() {
+      out.push(format!(
+        "preprocessed_height={} > {}",
+        self.preprocessed_height,
+        u32::MAX
+      ));
+    }
+    if self.max_constraint_degree > u16_max {
+      out.push(format!(
+        "max_constraint_degree={} > {u16_max}",
+        self.max_constraint_degree
+      ));
+    }
+    if self.lookup_group_size > u8_max {
+      out.push(format!(
+        "lookup_group_size={} > {u8_max}",
+        self.lookup_group_size
+      ));
+    }
+    if self.nodes > u16_max {
+      out.push(format!("nodes={} > {u16_max}", self.nodes));
+    }
+    if self.lookup_prefix_len > u16_max {
+      out.push(format!(
+        "lookup_prefix_len={} > {u16_max}",
+        self.lookup_prefix_len
+      ));
+    }
+    if self.zeros > u16_max {
+      out.push(format!("zeros={} > {u16_max}", self.zeros));
+    }
+    if self.lookups > u16_max {
+      out.push(format!("lookups={} > {u16_max}", self.lookups));
+    }
+    if self.max_lookup_args > u16_max {
+      out.push(format!("max_lookup_args={} > {u16_max}", self.max_lookup_args));
+    }
+    if self.max_col_index > u16_max {
+      out.push(format!("col_index={} > {u16_max}", self.max_col_index));
+    }
+    if self.max_public_index > u8_max {
+      out.push(format!("public_index={} > {u8_max}", self.max_public_index));
+    }
+    if self.max_node_id > u32::from(u16::MAX) {
+      out.push(format!("NodeId={} > {u16_max}", self.max_node_id));
+    }
+    out
+  }
+}
+
+fn circuit_label(index: usize, names: Option<&[String]>) -> String {
+  match names.and_then(|ns| ns.get(index)) {
+    Some(name) => format!("circuit[{index}] ({name})"),
+    None => format!("circuit[{index}]"),
+  }
+}
+
+/// Inspect Protocol v6 wire-format sizes for every circuit in `system`.
+pub fn circuit_wire_stats(
+  system: &System<AiurConfig>,
+  circuit_names: Option<&[String]>,
+) -> Vec<CircuitWireStats> {
+  system
+    .circuits
+    .iter()
+    .enumerate()
+    .map(|(index, circuit)| {
+      let compiled = &circuit.graph;
+      let mut max_col_index = 0usize;
+      let mut max_public_index = 0usize;
+      let mut max_node_id = 0u32;
+      for node in &compiled.nodes {
+        match node {
+          Node::Var(col) => {
+            max_col_index = max_col_index
+              .max(usize::try_from(col.index).unwrap_or(usize::MAX));
+          },
+          Node::Public(i) => {
+            max_public_index =
+              max_public_index.max(usize::try_from(*i).unwrap_or(usize::MAX));
+          },
+          Node::Add(a, b) | Node::Sub(a, b) | Node::Mul(a, b) => {
+            max_node_id = max_node_id.max(a.0).max(b.0);
+          },
+          Node::Neg(a) => max_node_id = max_node_id.max(a.0),
+          Node::Const(_)
+          | Node::IsFirstRow
+          | Node::IsLastRow
+          | Node::IsTransition => {},
+        }
+      }
+      for &z in &compiled.zeros {
+        max_node_id = max_node_id.max(z.0);
+      }
+      let mut max_lookup_args = 0usize;
+      for lookup in &compiled.lookups {
+        max_node_id = max_node_id.max(lookup.multiplicity.0);
+        max_lookup_args = max_lookup_args.max(lookup.args.len());
+        for &arg in &lookup.args {
+          max_node_id = max_node_id.max(arg.0);
+        }
+      }
+      CircuitWireStats {
+        index,
+        name: circuit_names.and_then(|ns| ns.get(index)).cloned(),
+        main_width: circuit.main_width,
+        preprocessed_width: circuit.preprocessed_width,
+        preprocessed_height: circuit.preprocessed_height,
+        max_constraint_degree: circuit.max_constraint_degree,
+        lookup_group_size: circuit.lookup_group_size,
+        nodes: compiled.nodes.len(),
+        lookup_prefix_len: compiled.lookup_prefix_len,
+        zeros: compiled.zeros.len(),
+        lookups: compiled.lookups.len(),
+        max_lookup_args,
+        max_col_index,
+        max_public_index,
+        max_node_id,
+      }
+    })
+    .collect()
+}
+
+/// Check that every circuit in `system` fits in the Protocol v6 verifying-key
+/// wire format (`u16`/`u8` fields), returning a detailed error listing every
+/// overflowing circuit and field vs `65535` if any limit is exceeded.
+pub fn check_wire_limits(
+  system: &System<AiurConfig>,
+  circuit_names: Option<&[String]>,
+) -> Result<(), String> {
+  use std::fmt::Write as _;
+  let u16_max = usize::from(u16::MAX);
+  if system.circuits.len() > u16_max {
+    return Err(format!(
+      "stark-key v6 wire format overflow: circuit_count={} exceeds u16::MAX ({u16_max})",
+      system.circuits.len()
+    ));
+  }
+  let mut bad: Vec<(CircuitWireStats, Vec<String>)> =
+    circuit_wire_stats(system, circuit_names)
+      .into_iter()
+      .filter_map(|s| {
+        let v = s.violations();
+        if v.is_empty() { None } else { Some((s, v)) }
+      })
+      .collect();
+  if bad.is_empty() {
+    return Ok(());
+  }
+  bad.sort_by(|a, b| {
+    b.0
+      .max_u16_field()
+      .cmp(&a.0.max_u16_field())
+      .then_with(|| a.0.index.cmp(&b.0.index))
+  });
+  let total = bad.len();
+  let mut msg = format!(
+    "stark-key v6 wire format overflow: {total} circuit(s) exceed u16/u8 limits (max {u16_max}):"
+  );
+  let shown = total.min(32);
+  for (stats, violations) in &bad[..shown] {
+    let _ = write!(
+      msg,
+      "\n  - {}: {} (nodes={}, zeros={}, lookup_prefix_len={}, lookups={}, main_width={})",
+      stats.label(),
+      violations.join(", "),
+      stats.nodes,
+      stats.zeros,
+      stats.lookup_prefix_len,
+      stats.lookups,
+      stats.main_width,
+    );
+  }
+  if total > shown {
+    let _ =
+      write!(msg, "\n  ... and {} more overflowing circuit(s)", total - shown);
+  }
+  Err(msg)
+}
+
+// ════════════════════════════════════════════════════════════════════════════
 // Encoder — System<AiurConfig> -> bytes
 // ════════════════════════════════════════════════════════════════════════════
 
-fn push_u16(buf: &mut Vec<u8>, v: usize) {
-  let v = u16::try_from(v).expect("vk header field exceeds u16");
-  buf.extend_from_slice(&v.to_le_bytes());
+fn push_u8(
+  buf: &mut Vec<u8>,
+  v: usize,
+  context: &str,
+  field: &str,
+) -> Result<(), String> {
+  let v = u8::try_from(v).map_err(|_err| {
+    format!("{context}: {field}={v} exceeds u8::MAX ({})", u8::MAX)
+  })?;
+  buf.push(v);
+  Ok(())
 }
 
-fn push_u32(buf: &mut Vec<u8>, v: usize) {
-  let v = u32::try_from(v).expect("vk field exceeds u32");
+fn push_u16(
+  buf: &mut Vec<u8>,
+  v: usize,
+  context: &str,
+  field: &str,
+) -> Result<(), String> {
+  let v = u16::try_from(v).map_err(|_err| {
+    format!("{context}: {field}={v} exceeds u16::MAX ({})", u16::MAX)
+  })?;
   buf.extend_from_slice(&v.to_le_bytes());
+  Ok(())
+}
+
+fn push_u32(
+  buf: &mut Vec<u8>,
+  v: usize,
+  context: &str,
+  field: &str,
+) -> Result<(), String> {
+  let v = u32::try_from(v).map_err(|_err| {
+    format!("{context}: {field}={v} exceeds u32::MAX ({})", u32::MAX)
+  })?;
+  buf.extend_from_slice(&v.to_le_bytes());
+  Ok(())
 }
 
 /// Node ids on the wire are u16: per-circuit graphs are far below 65k
 /// nodes (the whole kernel system is ~140k across 800+ circuits).
-fn push_node_id(buf: &mut Vec<u8>, id: NodeId) {
-  let id = u16::try_from(id.0).expect("node id exceeds u16 (vk wire format)");
-  buf.extend_from_slice(&id.to_le_bytes());
+fn push_node_id(
+  buf: &mut Vec<u8>,
+  id: NodeId,
+  context: &str,
+  field: &str,
+) -> Result<(), String> {
+  let id_u16 = u16::try_from(id.0).map_err(|_err| {
+    format!(
+      "{context}: {field} NodeId={} exceeds u16::MAX ({})",
+      id.0,
+      u16::MAX
+    )
+  })?;
+  buf.extend_from_slice(&id_u16.to_le_bytes());
+  Ok(())
 }
 
-fn push_node(buf: &mut Vec<u8>, node: &Node<Val>) {
+fn push_node(
+  buf: &mut Vec<u8>,
+  node: &Node<Val>,
+  context: &str,
+) -> Result<(), String> {
   match node {
     Node::Const(c) => {
       // Small/big constant split: most constants (selector weights, small
@@ -129,6 +419,7 @@ fn push_node(buf: &mut Vec<u8>, node: &Node<Val>) {
         buf.push(1);
         buf.extend_from_slice(&v.to_le_bytes());
       }
+      Ok(())
     },
     Node::Var(col) => {
       // Var tag packs (source, offset): 10 + 2·source + offset.
@@ -142,35 +433,54 @@ fn push_node(buf: &mut Vec<u8>, node: &Node<Val>) {
         RowOffset::Next => 1,
       };
       buf.push(10 + 2 * source + offset);
-      let index = u16::try_from(col.index)
-        .expect("column index exceeds u16 (vk wire format)");
+      let index = u16::try_from(col.index).map_err(|_err| {
+        format!(
+          "{context}: col.index={} exceeds u16::MAX ({})",
+          col.index,
+          u16::MAX
+        )
+      })?;
       buf.extend_from_slice(&index.to_le_bytes());
+      Ok(())
     },
     Node::Public(i) => {
       buf.push(2);
-      buf.push(u8::try_from(*i).expect("public index exceeds u8"));
+      let idx = u8::try_from(*i).map_err(|_err| {
+        format!("{context}: public_index={i} exceeds u8::MAX ({})", u8::MAX)
+      })?;
+      buf.push(idx);
+      Ok(())
     },
-    Node::IsFirstRow => buf.push(3),
-    Node::IsLastRow => buf.push(4),
-    Node::IsTransition => buf.push(5),
+    Node::IsFirstRow => {
+      buf.push(3);
+      Ok(())
+    },
+    Node::IsLastRow => {
+      buf.push(4);
+      Ok(())
+    },
+    Node::IsTransition => {
+      buf.push(5);
+      Ok(())
+    },
     Node::Add(a, b) => {
       buf.push(6);
-      push_node_id(buf, *a);
-      push_node_id(buf, *b);
+      push_node_id(buf, *a, context, "Add.lhs")?;
+      push_node_id(buf, *b, context, "Add.rhs")
     },
     Node::Sub(a, b) => {
       buf.push(7);
-      push_node_id(buf, *a);
-      push_node_id(buf, *b);
+      push_node_id(buf, *a, context, "Sub.lhs")?;
+      push_node_id(buf, *b, context, "Sub.rhs")
     },
     Node::Mul(a, b) => {
       buf.push(8);
-      push_node_id(buf, *a);
-      push_node_id(buf, *b);
+      push_node_id(buf, *a, context, "Mul.lhs")?;
+      push_node_id(buf, *b, context, "Mul.rhs")
     },
     Node::Neg(a) => {
       buf.push(9);
-      push_node_id(buf, *a);
+      push_node_id(buf, *a, context, "Neg")
     },
   }
 }
@@ -181,36 +491,172 @@ fn push_node(buf: &mut Vec<u8>, node: &Node<Val>) {
 /// and `lookup_prefix_len` (= 1 + max node id reachable from the lookups)
 /// are all recomputed on decode, and the Lean reader derives the observed
 /// shape limbs the same way.
-fn encode_circuit(buf: &mut Vec<u8>, circuit: &Circuit<Val>) {
+fn encode_circuit(
+  buf: &mut Vec<u8>,
+  circuit: &Circuit<Val>,
+  context: &str,
+) -> Result<(), String> {
   let compiled = &circuit.graph;
-  push_u16(buf, circuit.main_width);
-  push_u16(buf, circuit.preprocessed_width);
+  push_u16(buf, circuit.main_width, context, "main_width")?;
+  push_u16(buf, circuit.preprocessed_width, context, "preprocessed_width")?;
   // u32: the Bytes2 table height is exactly 65536.
-  push_u32(buf, circuit.preprocessed_height);
+  push_u32(buf, circuit.preprocessed_height, context, "preprocessed_height")?;
   // Combined max degree (user graph + analytic logUp), as observed. Not
   // derivable cheaply in-circuit (it would need a full degree pass).
-  push_u16(buf, circuit.max_constraint_degree);
+  push_u16(
+    buf,
+    circuit.max_constraint_degree,
+    context,
+    "max_constraint_degree",
+  )?;
   // The lookup group size is a free per-circuit choice (it changes the
   // constraint structure, not just counts), so it must be serialized.
-  buf
-    .push(u8::try_from(circuit.lookup_group_size).expect("group size fits u8"));
-  push_u16(buf, compiled.nodes.len());
-  push_u16(buf, compiled.lookup_prefix_len);
+  push_u8(buf, circuit.lookup_group_size, context, "lookup_group_size")?;
+  push_u16(buf, compiled.nodes.len(), context, "nodes.len")?;
+  push_u16(buf, compiled.lookup_prefix_len, context, "lookup_prefix_len")?;
   for node in &compiled.nodes {
-    push_node(buf, node);
+    push_node(buf, node, context)?;
   }
-  push_u16(buf, compiled.zeros.len());
+  push_u16(buf, compiled.zeros.len(), context, "zeros.len")?;
   for &z in &compiled.zeros {
-    push_node_id(buf, z);
+    push_node_id(buf, z, context, "zeros")?;
   }
-  push_u16(buf, compiled.lookups.len());
+  push_u16(buf, compiled.lookups.len(), context, "lookups.len")?;
   for lookup in &compiled.lookups {
-    push_node_id(buf, lookup.multiplicity);
-    push_u16(buf, lookup.args.len());
+    push_node_id(buf, lookup.multiplicity, context, "lookup.multiplicity")?;
+    push_u16(buf, lookup.args.len(), context, "lookup.args.len")?;
     for &arg in &lookup.args {
-      push_node_id(buf, arg);
+      push_node_id(buf, arg, context, "lookup.arg")?;
     }
   }
+  Ok(())
+}
+
+/// Fallible verifying-key serializer returning exact per-circuit overflow
+/// diagnostics (including optional circuit names) if any Protocol v6 wire
+/// field exceeds its `u8`/`u16`/`u32` bound. Output bytes are bit-identical
+/// to [`to_bytes`].
+pub fn try_to_bytes_named(
+  system: &System<AiurConfig>,
+  commitment_parameters: CommitmentParameters,
+  fri_parameters: FriParameters,
+  circuit_names: Option<&[String]>,
+) -> Result<Vec<u8>, String> {
+  if system.config.protocol_version() != ProtocolVersion::V6 {
+    return Err("stark-key only encodes Protocol v6 systems".into());
+  }
+  if system.config.fri_batching() != FriBatching::Tensor {
+    return Err("stark-key requires FriBatching::Tensor".into());
+  }
+  check_wire_limits(system, circuit_names)?;
+  let mut buf = Vec::new();
+  push_u16(
+    &mut buf,
+    usize::from(PROTOCOL_VERSION),
+    "vk header",
+    "protocol_version",
+  )?;
+  push_u16(
+    &mut buf,
+    usize::from(EXTENSION_DEGREE),
+    "vk header",
+    "extension_degree",
+  )?;
+  push_u16(
+    &mut buf,
+    usize::from(FRI_BATCHING_TENSOR),
+    "vk header",
+    "fri_batching",
+  )?;
+  buf.extend_from_slice(&system.vk_digest);
+  push_u16(
+    &mut buf,
+    commitment_parameters.log_blowup,
+    "vk header",
+    "log_blowup",
+  )?;
+  push_u16(
+    &mut buf,
+    commitment_parameters.cap_height,
+    "vk header",
+    "cap_height",
+  )?;
+  push_u16(
+    &mut buf,
+    fri_parameters.log_final_poly_len,
+    "vk header",
+    "log_final_poly_len",
+  )?;
+  push_u16(
+    &mut buf,
+    fri_parameters.max_log_arity,
+    "vk header",
+    "max_log_arity",
+  )?;
+  push_u16(&mut buf, fri_parameters.num_queries, "vk header", "num_queries")?;
+  push_u16(
+    &mut buf,
+    fri_parameters.commit_proof_of_work_bits,
+    "vk header",
+    "commit_proof_of_work_bits",
+  )?;
+  push_u16(
+    &mut buf,
+    fri_parameters.query_proof_of_work_bits,
+    "vk header",
+    "query_proof_of_work_bits",
+  )?;
+  push_u16(&mut buf, system.circuits.len(), "vk header", "circuit_count")?;
+  for (ci, circuit) in system.circuits.iter().enumerate() {
+    let label = circuit_label(ci, circuit_names);
+    encode_circuit(&mut buf, circuit, &label)?;
+  }
+  match &system.preprocessed_commit {
+    None => buf.push(0),
+    Some(c) => {
+      buf.push(1);
+      push_u16(
+        &mut buf,
+        c.roots().len(),
+        "vk trailer",
+        "preprocessed_cap_roots",
+      )?;
+      for digest in c.roots() {
+        buf.extend_from_slice(digest);
+      }
+    },
+  }
+  for (ci, idx) in system.preprocessed_indices.iter().enumerate() {
+    match idx {
+      None => buf.extend_from_slice(&NO_PREP_INDEX.to_le_bytes()),
+      Some(i) => {
+        let label = circuit_label(ci, circuit_names);
+        let v = u16::try_from(*i).map_err(|_err| {
+          format!(
+            "{label}: preprocessed_index={i} exceeds u16::MAX ({})",
+            u16::MAX
+          )
+        })?;
+        if v == NO_PREP_INDEX {
+          return Err(format!(
+            "{label}: preprocessed_index={v} collides with NO_PREP_INDEX sentinel ({NO_PREP_INDEX})"
+          ));
+        }
+        buf.extend_from_slice(&v.to_le_bytes());
+      },
+    }
+  }
+  Ok(buf)
+}
+
+/// Fallible counterpart to [`to_bytes`] returning exact circuit-index and
+/// field overflow errors instead of panicking.
+pub fn try_to_bytes(
+  system: &System<AiurConfig>,
+  commitment_parameters: CommitmentParameters,
+  fri_parameters: FriParameters,
+) -> Result<Vec<u8>, String> {
+  try_to_bytes_named(system, commitment_parameters, fri_parameters, None)
 }
 
 /// Serialize the verifying key `System<AiurConfig>` (preprocessed traces are
@@ -222,56 +668,8 @@ pub fn to_bytes(
   commitment_parameters: CommitmentParameters,
   fri_parameters: FriParameters,
 ) -> Vec<u8> {
-  assert_eq!(
-    system.config.protocol_version(),
-    ProtocolVersion::V6,
-    "stark-key only encodes Protocol v6 systems"
-  );
-  assert_eq!(
-    system.config.fri_batching(),
-    FriBatching::Tensor,
-    "stark-key requires FriBatching::Tensor"
-  );
-  let mut buf = Vec::new();
-  push_u16(&mut buf, usize::from(PROTOCOL_VERSION));
-  push_u16(&mut buf, usize::from(EXTENSION_DEGREE));
-  push_u16(&mut buf, usize::from(FRI_BATCHING_TENSOR));
-  buf.extend_from_slice(&system.vk_digest);
-  push_u16(&mut buf, commitment_parameters.log_blowup);
-  push_u16(&mut buf, commitment_parameters.cap_height);
-  push_u16(&mut buf, fri_parameters.log_final_poly_len);
-  push_u16(&mut buf, fri_parameters.max_log_arity);
-  push_u16(&mut buf, fri_parameters.num_queries);
-  push_u16(&mut buf, fri_parameters.commit_proof_of_work_bits);
-  push_u16(&mut buf, fri_parameters.query_proof_of_work_bits);
-  push_u16(&mut buf, system.circuits.len());
-  for circuit in &system.circuits {
-    encode_circuit(&mut buf, circuit);
-  }
-  match &system.preprocessed_commit {
-    None => buf.push(0),
-    Some(c) => {
-      buf.push(1);
-      push_u16(&mut buf, c.roots().len());
-      for digest in c.roots() {
-        buf.extend_from_slice(digest);
-      }
-    },
-  }
-  for idx in &system.preprocessed_indices {
-    match idx {
-      None => buf.extend_from_slice(&NO_PREP_INDEX.to_le_bytes()),
-      Some(i) => {
-        let v = u16::try_from(*i).expect("preprocessed index exceeds u16");
-        assert!(
-          v != NO_PREP_INDEX,
-          "preprocessed index collides with sentinel"
-        );
-        buf.extend_from_slice(&v.to_le_bytes());
-      },
-    }
-  }
-  buf
+  try_to_bytes(system, commitment_parameters, fri_parameters)
+    .unwrap_or_else(|err| panic!("{err}"))
 }
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -492,6 +890,7 @@ fn decode_circuit(seg: &mut Seg<'_>) -> Result<Circuit<Val>, String> {
       "lookup_prefix_len {lookup_prefix_len} smaller than required {min_lookup_prefix_len}"
     ));
   }
+  check_compiler_contexts(&nodes, &zeros, lookup_prefix_len)?;
   let mut lookup_degree = 1u64;
   for group in lookups.chunks(lookup_group_size) {
     let mut m_degs = Vec::with_capacity(group.len());
@@ -549,6 +948,66 @@ fn decode_circuit(seg: &mut Seg<'_>) -> Result<Circuit<Val>, String> {
   })
 }
 
+/// Reject graphs multi-stark's compiler cannot produce for an Aiur key:
+/// - lookup expressions are compiled in a context that reads the preprocessed
+///   and main traces only (`multi_stark::graph`, `Context::Lookup`): a public
+///   value, a row selector or a stage-2 column there is a compile error. Every
+///   node a lookup reaches lies in the prefix (lookup roots are inside it,
+///   checked by the caller, and children precede parents), and the compiler
+///   interns nothing else there, so the whole prefix is checked;
+/// - a base constraint that reads stage 2 is a compile error
+///   (`Stage2InBaseContext`), and Aiur keys carry no extension constraints,
+///   so no constraint root may reach a stage-2 column.
+fn check_compiler_contexts(
+  nodes: &[Node<Val>],
+  zeros: &[NodeId],
+  lookup_prefix_len: usize,
+) -> Result<(), String> {
+  for (id, node) in nodes[..lookup_prefix_len].iter().enumerate() {
+    let forbidden = match node {
+      Node::Public(_) => Some("a public value"),
+      Node::IsFirstRow | Node::IsLastRow | Node::IsTransition => {
+        Some("a row selector")
+      },
+      Node::Var(col) if col.source == Source::Stage2 => {
+        Some("a stage-2 column")
+      },
+      _ => None,
+    };
+    if let Some(what) = forbidden {
+      return Err(format!(
+        "lookup prefix node {id} reads {what}, which a lookup may not read"
+      ));
+    }
+  }
+  // Mark the nodes reachable from a constraint root; children precede parents
+  // (checked by `recompute_degrees`), so one descending sweep suffices.
+  let mut reached = vec![false; nodes.len()];
+  for z in zeros {
+    reached[z.0 as usize] = true;
+  }
+  for id in (0..nodes.len()).rev() {
+    if !reached[id] {
+      continue;
+    }
+    match nodes[id] {
+      Node::Var(col) if col.source == Source::Stage2 => {
+        return Err(format!(
+          "constraint node {id} reads stage-2 column {}, which an Aiur constraint may not read",
+          col.index
+        ));
+      },
+      Node::Add(a, b) | Node::Sub(a, b) | Node::Mul(a, b) => {
+        reached[a.0 as usize] = true;
+        reached[b.0 as usize] = true;
+      },
+      Node::Neg(a) => reached[a.0 as usize] = true,
+      _ => {},
+    }
+  }
+  Ok(())
+}
+
 /// The folded constraint count: user roots + the directly-evaluated logUp
 /// values (mirrors `multi_stark::lookup::logup_constraint_count`).
 fn zeros_plus_logup(
@@ -569,17 +1028,31 @@ pub type Decoded = (System<AiurConfig>, CommitmentParameters, FriParameters);
 /// every byte is consumed and that the parameters meet the security floor
 /// ([`security::check`]).
 pub fn from_bytes(bytes: &[u8]) -> Result<Decoded, String> {
-  decode(bytes, true)
+  decode(bytes, Some(security::ShapeLimits::BINARY))
+}
+
+/// Deserialize a `System<AiurConfig>` from [`to_bytes`] output, enforcing the
+/// Protocol v6 128-bit security floor under an explicit FRI shape limit
+/// ([`security::check_with_shape`]), such as compact 8-ary normalized roots
+/// (`max_log_arity <= 3`, `log_final_poly_len <= 8`, `cap_height == 0`).
+pub fn from_bytes_with_shape(
+  bytes: &[u8],
+  shape: security::ShapeLimits,
+) -> Result<Decoded, String> {
+  decode(bytes, Some(shape))
 }
 
 /// [`from_bytes`] without the security floor, for tests whose toy keys keep
 /// recursive circuits small. A verifier must never trust a key decoded this way.
 #[doc(hidden)]
 pub fn from_bytes_below_floor(bytes: &[u8]) -> Result<Decoded, String> {
-  decode(bytes, false)
+  decode(bytes, None)
 }
 
-fn decode(bytes: &[u8], floor: bool) -> Result<Decoded, String> {
+fn decode(
+  bytes: &[u8],
+  floor: Option<security::ShapeLimits>,
+) -> Result<Decoded, String> {
   let mut r = Seg { buf: bytes, pos: 0 };
   let protocol_version = r.u16()?;
   if protocol_version != PROTOCOL_VERSION {
@@ -612,8 +1085,34 @@ fn decode(bytes: &[u8], floor: bool) -> Result<Decoded, String> {
     commit_proof_of_work_bits: r.u16()? as usize,
     query_proof_of_work_bits: r.u16()? as usize,
   };
-  if floor {
-    security::check(&commitment_parameters, &fri_parameters)?;
+  if let Some(shape) = floor {
+    security::check_with_shape(&commitment_parameters, &fri_parameters, shape)?;
+  } else {
+    // The waiver lifts the security floor only. Proof-of-work counts above
+    // the cap would abort the verifier's grinding check (`sample_bits`), and
+    // `log_blowup` outside `1..=Val::TWO_ADICITY` would underflow
+    // `Val::TWO_ADICITY - log_blowup` or overflow `1 << log_blowup`, so both
+    // are refused here too.
+    if commitment_parameters.log_blowup == 0
+      || commitment_parameters.log_blowup > Val::TWO_ADICITY
+    {
+      return Err(format!(
+        "log_blowup {} is outside 1..={}",
+        commitment_parameters.log_blowup,
+        Val::TWO_ADICITY
+      ));
+    }
+    for (phase, bits) in [
+      ("commit", fri_parameters.commit_proof_of_work_bits),
+      ("query", fri_parameters.query_proof_of_work_bits),
+    ] {
+      if bits > security::MAX_PROOF_OF_WORK_BITS {
+        return Err(format!(
+          "{phase} proof of work of {bits} bits exceeds {}",
+          security::MAX_PROOF_OF_WORK_BITS
+        ));
+      }
+    }
   }
   let n_circuits = r.u16()? as usize;
   let mut circuits = Vec::with_capacity(n_circuits);
@@ -636,6 +1135,14 @@ fn decode(bytes: &[u8], floor: bool) -> Result<Decoded, String> {
         let mut d = [0u8; 32];
         d.copy_from_slice(r.take(32)?);
         caps.push(d);
+      }
+      // `Commitment::from` asserts a power-of-two root count; check it first
+      // so a malformed key is an error, not an abort. The exact count is
+      // checked against the parameters and heights below.
+      if !n.is_power_of_two() {
+        return Err(format!(
+          "preprocessed commitment has {n} roots, not a power of two"
+        ));
       }
       Some(Commitment::from(caps))
     },
@@ -895,8 +1402,11 @@ mod tests {
           || error.contains("exceeds"),
         "{error}"
       );
-      // The waiver decodes the same bytes, for tests only.
-      if field != 0 || value != 0 {
+      // The waiver decodes the same bytes, for tests only, except proof of
+      // work above the cap and invalid log_blowup, which it refuses too.
+      if (field, value) == (5, 33) || (field, value) == (0, 0) {
+        assert!(from_bytes_below_floor(&bytes).is_err());
+      } else {
         from_bytes_below_floor(&bytes).unwrap();
       }
     }
@@ -934,9 +1444,15 @@ mod tests {
   ) -> Vec<u8> {
     let (cp, fp) = floor_parameters();
     let mut buf = Vec::new();
-    push_u16(&mut buf, usize::from(PROTOCOL_VERSION));
-    push_u16(&mut buf, usize::from(EXTENSION_DEGREE));
-    push_u16(&mut buf, usize::from(FRI_BATCHING_TENSOR));
+    let put_u16 = |b: &mut Vec<u8>, v: usize| {
+      push_u16(b, v, "test", "field").unwrap();
+    };
+    let put_u32 = |b: &mut Vec<u8>, v: usize| {
+      push_u32(b, v, "test", "field").unwrap();
+    };
+    put_u16(&mut buf, usize::from(PROTOCOL_VERSION));
+    put_u16(&mut buf, usize::from(EXTENSION_DEGREE));
+    put_u16(&mut buf, usize::from(FRI_BATCHING_TENSOR));
     let digest_offset = buf.len();
     buf.extend_from_slice(&[0u8; 32]);
     for v in [
@@ -949,25 +1465,25 @@ mod tests {
       fp.query_proof_of_work_bits,
       1usize, // n_circuits
     ] {
-      push_u16(&mut buf, v);
+      put_u16(&mut buf, v);
     }
     let circuit_offset = buf.len();
-    push_u16(&mut buf, main_width as usize);
-    push_u16(&mut buf, 0); // preprocessed_width
-    push_u32(&mut buf, 0); // preprocessed_height
-    push_u16(&mut buf, max_constraint_degree as usize);
+    put_u16(&mut buf, usize::from(main_width));
+    put_u16(&mut buf, 0); // preprocessed_width
+    put_u32(&mut buf, 0); // preprocessed_height
+    put_u16(&mut buf, usize::from(max_constraint_degree));
     buf.push(1); // lookup_group_size
-    push_u16(&mut buf, nodes_raw.len());
-    push_u16(&mut buf, 0); // lookup_prefix_len
+    put_u16(&mut buf, nodes_raw.len());
+    put_u16(&mut buf, 0); // lookup_prefix_len
     for &(tag, payload) in nodes_raw {
       buf.push(tag);
       buf.extend_from_slice(payload);
     }
-    push_u16(&mut buf, zeros.len());
+    put_u16(&mut buf, zeros.len());
     for &z in zeros {
-      push_u16(&mut buf, z as usize);
+      put_u16(&mut buf, usize::from(z));
     }
-    push_u16(&mut buf, 0); // lookup_count
+    put_u16(&mut buf, 0); // lookup_count
     // If the circuit decodes cleanly, populate its real canonical vk_digest so
     // valid-circuit boundary tests pass the vk_digest check.
     let mut probe = Seg { buf: &buf[circuit_offset..], pos: 0 };
@@ -1091,6 +1607,134 @@ mod tests {
     assert!(err.contains("preprocessed_height"), "{err}");
   }
 
+  /// A preprocessed-commitment root count that is not a power of two (0, or
+  /// 2^32 truncated to 0, or 3) used to reach `MerkleCap`'s assertion and
+  /// abort; it must be an error, through
+  /// both decoders.
+  #[test]
+  fn rejects_malformed_preprocessed_root_count_without_panicking() {
+    let bytes = encoded();
+    // Trailer: flag (1) + root count (2) + one 32-byte root + two u16 indices.
+    let trailer = bytes.len() - (1 + 2 + 32 + 2 * 2);
+    assert_eq!(bytes[trailer], 1, "preprocessed commit flag");
+    let root = &bytes[trailer + 3..trailer + 35];
+    let indices = &bytes[trailer + 35..];
+    for n in [0u16, 3, 5] {
+      let mut bad = bytes[..=trailer].to_vec();
+      bad.extend_from_slice(&n.to_le_bytes());
+      for _ in 0..n {
+        bad.extend_from_slice(root);
+      }
+      bad.extend_from_slice(indices);
+      let err =
+        from_bytes(&bad).err().expect("accepted a malformed root count");
+      assert!(err.contains("roots"), "{n}: {err}");
+      let err = from_bytes_below_floor(&bad)
+        .err()
+        .expect("below_floor accepted a malformed root count");
+      assert!(err.contains("roots"), "{n}: {err}");
+    }
+    // A power-of-two count other than the expected one is still refused.
+    let mut bad = bytes[..=trailer].to_vec();
+    bad.extend_from_slice(&2u16.to_le_bytes());
+    bad.extend_from_slice(root);
+    bad.extend_from_slice(root);
+    bad.extend_from_slice(indices);
+    let err = from_bytes(&bad).err().expect("accepted 2 roots for cap 0");
+    assert!(err.contains("roots"), "{err}");
+  }
+
+  /// The below-floor decoder still refuses proof-of-work counts above
+  /// the cap, which would abort the verifier's grinding check.
+  #[test]
+  fn below_floor_refuses_excessive_proof_of_work() {
+    for (field, value) in [(5, 33u16), (6, 33), (5, u16::MAX), (6, 64)] {
+      let bytes = with_header(field, value);
+      let err = from_bytes_below_floor(&bytes)
+        .err()
+        .unwrap_or_else(|| panic!("accepted field {field} = {value}"));
+      assert!(err.contains("exceeds"), "{err}");
+      assert!(from_bytes(&bytes).is_err());
+    }
+  }
+
+  /// The below-floor decoder bounds `log_blowup` to `1..=Val::TWO_ADICITY`
+  /// so `Val::TWO_ADICITY - log_blowup` and `1 << log_blowup` cannot panic.
+  #[test]
+  fn below_floor_refuses_invalid_log_blowup() {
+    for bad in [0u16, 33, 64, u16::MAX] {
+      let bytes = with_header(0, bad);
+      let err = from_bytes_below_floor(&bytes)
+        .err()
+        .unwrap_or_else(|| panic!("accepted log_blowup = {bad}"));
+      assert!(err.contains("log_blowup"), "{bad}: {err}");
+      assert!(from_bytes(&bytes).is_err());
+    }
+    for good in [1u16, 32] {
+      let bytes = with_header(0, good);
+      let (_, cp, _) = from_bytes_below_floor(&bytes)
+        .unwrap_or_else(|e| panic!("rejected log_blowup = {good}: {e}"));
+      assert_eq!(cp.log_blowup, usize::from(good));
+    }
+  }
+
+  /// Lookup expressions may read only the preprocessed and main traces
+  /// (multi-stark's `Context::Lookup`); constraint roots may not reach stage 2.
+  #[test]
+  fn rejects_graphs_the_compiler_forbids() {
+    let (cp, fp) = floor_parameters();
+    let base = test_system(cp, fp);
+    let prefix_var = base.circuits[0].graph.nodes
+      [..base.circuits[0].graph.lookup_prefix_len]
+      .iter()
+      .position(|n| matches!(n, Node::Var(c) if c.source == Source::Main))
+      .expect("a main-trace variable in circuit 0's lookup prefix");
+    let stage2 = Node::Var(ColRef {
+      source: Source::Stage2,
+      offset: RowOffset::Current,
+      index: 0,
+    });
+    for replacement in [
+      Node::Public(0),
+      Node::IsFirstRow,
+      Node::IsLastRow,
+      Node::IsTransition,
+      stage2,
+    ] {
+      let mut system = test_system(cp, fp);
+      system.circuits[0].graph.nodes[prefix_var] = replacement;
+      // A self-consistent key: its digest covers the changed graph.
+      system.vk_digest = compute_vk_digest::<Val, ExtVal3>(&system.circuits);
+      let err = from_bytes(&to_bytes(&system, cp, fp))
+        .err()
+        .unwrap_or_else(|| panic!("accepted {replacement:?} in a lookup"));
+      assert!(err.contains("lookup prefix"), "{replacement:?}: {err}");
+    }
+    // A constraint root reading a stage-2 column.
+    let idx0 = 0u16.to_le_bytes();
+    let bytes = raw_single_circuit_vk(1, 1, &[(14, &idx0)], &[0]);
+    let err =
+      from_bytes(&bytes).err().expect("accepted stage 2 in a constraint");
+    assert!(err.contains("stage-2"), "{err}");
+    assert!(from_bytes_below_floor(&bytes).is_err());
+    // Stage 2 reached through an operation, two levels down.
+    let mul = [0u8, 0, 0, 0]; // Mul(0, 0)
+    let neg = [1u8, 0]; // Neg(1)
+    let bytes =
+      raw_single_circuit_vk(1, 2, &[(14, &idx0), (8, &mul), (9, &neg)], &[2]);
+    let err = from_bytes(&bytes).err().expect("accepted reachable stage 2");
+    assert!(err.contains("stage-2"), "{err}");
+    // An honest key, and selectors and publics in constraints, still decode.
+    from_bytes(&encoded()).unwrap();
+    let bytes = raw_single_circuit_vk(
+      1,
+      2,
+      &[(12, &idx0), (3, &[]), (8, &[0, 0, 1, 0])],
+      &[2],
+    );
+    from_bytes(&bytes).unwrap();
+  }
+
   #[test]
   fn rejects_unsupported_structural_header_parameters() {
     // Field 1: cap_height != 0; field 2: log_final_poly_len != 0;
@@ -1146,5 +1790,28 @@ mod tests {
         .expect("accepted wrong preprocessed cap root count");
       assert!(err.contains("roots"), "{err}");
     }
+  }
+
+  #[test]
+  fn try_to_bytes_named_reports_exact_u16_overflow_circuit_and_fields() {
+    let (cp, fp) = floor_parameters();
+    let mut system = test_system(cp, fp);
+    let names = vec!["Prog::small".to_owned(), "Prog::huge_chip".to_owned()];
+
+    // Valid system: try_to_bytes_named matches to_bytes bit-for-bit.
+    let bytes = try_to_bytes_named(&system, cp, fp, Some(&names))
+      .expect("valid system must serialize");
+    assert_eq!(bytes, to_bytes(&system, cp, fp));
+
+    // Overflow circuit[1]'s node count and NodeId past u16::MAX (65535).
+    let huge = &mut system.circuits[1];
+    huge.graph.nodes = vec![Node::Const(Val::ZERO); 70_000];
+    huge.graph.zeros.push(NodeId(69_999));
+
+    let err = try_to_bytes_named(&system, cp, fp, Some(&names))
+      .expect_err("overflowing circuit must fail wire limit check");
+    assert!(err.contains("circuit[1] (Prog::huge_chip)"), "{err}");
+    assert!(err.contains("nodes=70000 > 65535"), "{err}");
+    assert!(err.contains("NodeId=69999 > 65535"), "{err}");
   }
 }

@@ -167,7 +167,7 @@ impl<F> MapOverrides<F> {
     checked: &CheckedProgram<B>,
   ) -> Result<Vec<Arc<PreparedMap<B>>>, String>
   where
-    F: Copy,
+    F: Copy + PartialEq,
   {
     for name in self.entries.keys() {
       if !checked.program.maps.iter().any(|map| &map.name == name) {
@@ -188,6 +188,8 @@ impl<F> MapOverrides<F> {
                 }) {
                     return Err(format!("map override {:?} signature mismatch", map.name));
                 }
+                #[cfg(feature = "native")]
+                let mut override_mismatch = None;
                 if let Some(provider) = provider {
                     // Verify the numbering once, outside execution/population.
                     // Answers remain untrusted witnesses certified by the tables.
@@ -202,6 +204,12 @@ impl<F> MapOverrides<F> {
                                 "map override {:?} row index mismatch: expected {row}, got {actual}",
                                 map.name
                             ));
+                        }
+                        #[cfg(feature = "native")]
+                        if override_mismatch.is_none()
+                            && output != checked.tables[map.output][row]
+                        {
+                            override_mismatch = Some(row);
                         }
                     }
                 }
@@ -222,6 +230,8 @@ impl<F> MapOverrides<F> {
                     field: checked.field,
                     function: provider.map(|p| p.function.clone()),
                     direct,
+                    #[cfg(feature = "native")]
+                    override_mismatch,
                 }))
             })
             .collect()
@@ -240,6 +250,11 @@ pub(crate) struct PreparedMap<B: FieldBackend = PrimeField> {
   field: B,
   function: Option<Arc<MapFunction<B::Element>>>,
   pub(crate) direct: Option<DirectMapKind>,
+  /// First row where an override's output differed from its certifying table,
+  /// recorded once during [`MapOverrides::bind`] so `bind_native` checks it in
+  /// O(1) without re-scanning every table row.
+  #[cfg(feature = "native")]
+  override_mismatch: Option<usize>,
 }
 
 impl<B: FieldBackend> fmt::Debug for PreparedMap<B> {
@@ -263,21 +278,15 @@ impl<B: FieldBackend> PreparedMap<B> {
     &self.tables[self.output][row]
   }
   /// For an overridden map, require the override to return every table row's
-  /// own index and output. Binding only checks row indices: an override's
-  /// answers are otherwise certified later, by the tables in the proof.
+  /// own index and output. Binding already verified row indices and checked
+  /// each row's output once against the table.
   #[cfg(feature = "native")]
   pub(crate) fn override_matches_table(&self) -> Result<(), String> {
-    let Some(function) = &self.function else { return Ok(()) };
-    let mut output = vec![self.field.zero(); self.output_layout.width()];
-    for row in 0..self.rows() {
-      output.fill(self.field.zero());
-      let answer = function(self.input(row), &mut output);
-      if answer.as_ref().ok() != Some(&row) || output != self.output(row) {
-        return Err(format!(
-          "override of map {} disagrees with its table at row {row}",
-          self.id
-        ));
-      }
+    if let Some(row) = self.override_mismatch {
+      return Err(format!(
+        "override of map {} disagrees with its table at row {row}",
+        self.id
+      ));
     }
     Ok(())
   }
@@ -319,11 +328,25 @@ impl<B: FieldBackend> PreparedMap<B> {
 pub(crate) struct MapRecord<B: FieldBackend = PrimeField> {
   pub(crate) binding: Arc<PreparedMap<B>>,
   pub(crate) counts: Box<[u64]>,
+  pub(crate) track_counts: bool,
 }
 
 impl<B: FieldBackend> MapRecord<B> {
   pub(crate) fn new(binding: Arc<PreparedMap<B>>) -> Self {
-    Self { counts: vec![0; binding.rows()].into_boxed_slice(), binding }
+    Self {
+      counts: vec![0; binding.rows()].into_boxed_slice(),
+      binding,
+      track_counts: true,
+    }
+  }
+  /// Uncounted map record for pure advice evaluation: evaluates map rows with
+  /// zero multiplicity-buffer allocation (`0` bytes instead of `rows * 8`).
+  pub(crate) fn new_uncounted(binding: Arc<PreparedMap<B>>) -> Self {
+    Self { counts: Box::new([]), binding, track_counts: false }
+  }
+  #[inline(always)]
+  pub(crate) fn counts_mut(&mut self) -> Option<&mut [u64]> {
+    self.track_counts.then_some(&mut self.counts)
   }
   pub(crate) fn call(
     &mut self,
@@ -331,6 +354,9 @@ impl<B: FieldBackend> MapRecord<B> {
     output: &mut [B::Element],
   ) -> Result<(), String> {
     let row = self.binding.evaluate(args, output)?;
-    host::bump(&mut self.counts, row)
+    if self.track_counts {
+      host::bump(&mut self.counts, row)?;
+    }
+    Ok(())
   }
 }

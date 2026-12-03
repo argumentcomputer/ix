@@ -1,10 +1,14 @@
 import Ix.Cert.Compression.Plonkish
 import Aiur.Library.U32.Goldilocks
 
-/-! # Goldilocks-in-BN254 Plonkish Circuit-to-Circuit Compiler
+/-! # Goldilocks-in-BN254 Plonkish Circuit-to-Circuit Compiler (Schematic Model)
 
-Formalization and soundness proofs for `crates/proof-compression/src/foreign.rs`
-(`src/foreign/interval.rs`, `src/foreign/quotient.rs`):
+Schematic Lean model inspired by — **not** a direct formalization of — the Rust
+foreign-field translator (`crates/proof-compression/src/foreign.rs`,
+`src/foreign/interval.rs`, `src/foreign/quotient.rs`). In particular, the Rust
+bound/interval analysis is not formalized here, and no theorem links `foreignCompile`
+to `GoldilocksCircuit::translate` or the hand-written circuits behind
+`verifying-keys/0.6/recursive-vk.bin`:
 1. Moduli and field definitions (`goldilocksP`, `bn254FrModulus`, `GoldilocksF`,
    `BN254Fr`, `goldilocksP_lt_bn254FrModulus`, `two_pow_194_lt_bn254FrModulus`).
 2. Signed coefficients (`signedCoeff`, `signedCoeff_mod_eq`, `abs_signedCoeff_le`)
@@ -1011,9 +1015,10 @@ theorem mem_allReferencedWires_of_lookup {c : Circuit GoldilocksF} {l : LookupCo
 def maxWireBound (c : Circuit GoldilocksF) : Nat :=
   (allReferencedWires c).foldl Nat.max c.numWires + 1
 
-/-- **Goldilocks-to-BN254 Plonkish Circuit Compiler (`foreignCompile`)**:
+/-- **Schematic Goldilocks-to-BN254 Plonkish Circuit Compiler Model (`foreignCompile`)**:
 Translates any `c : Plonkish.Circuit GoldilocksF` into a `Plonkish.Circuit BN254Fr`
-(`crates/proof-compression/src/foreign.rs:GoldilocksCircuit::translate`). -/
+(a schematic Lean model inspired by, not proved equivalent to,
+`crates/proof-compression/src/foreign.rs:GoldilocksCircuit::translate`). -/
 def foreignCompile (c : Circuit GoldilocksF) : Circuit BN254Fr :=
   let refs := allReferencedWires c
   let base0 := maxWireBound c

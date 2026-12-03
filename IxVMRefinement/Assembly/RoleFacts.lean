@@ -1,11 +1,11 @@
 import IxVMRefinement.Core.Ctx
 import Ix.IxVM.Refinement.Claim
 import Ix.IxVM.Consistency.Statement
-import IxC.Kernel.Verify.Rules.Bridge
-import IxC.Kernel.Verify.Abstract
-import IxC.Kernel.Rules.Inversion
-import IxC.Kernel.Rules.Transport
-import IxC.Kernel.Model.StoreCompanions
+import IxCK.Kernel.Verify.Rules.Bridge
+import IxCK.Kernel.Verify.Abstract
+import IxCK.Kernel.Rules.Inversion
+import IxCK.Kernel.Rules.Transport
+import IxCK.Kernel.Model.StoreCompanions
 
 /-! # Pure kernel role-fact bridges (`TableAdmitted` → `Core.EnvFacts` role fields)
 
@@ -1204,6 +1204,9 @@ theorem infer {envA env : Ix.Kernel.Env .anon} (hS : ThmSimAt envA env) :
   | _, _, _, _, .lam hs hu hbt hchain hbtt hv hz =>
     .lam (fun hg => infer hS (hs hg)) (fun hg => red hS (hu hg)) (infer hS hbt) hchain
       (fun h => infer hS (hbtt h)) (fun h => red hS (hv h)) hz
+  | _, _, _, _, .lamPW hs hu hbt hnone htspw =>
+    .lamPW (fun hg => infer hS (hs hg)) (fun hg => red hS (hu hg)) (infer hS hbt) hnone
+      (hS.typeSortPW_mono htspw)
   | _, _, _, _, .app htf hw hta hd' =>
     .app (infer hS htf) (red hS hw) (infer hS hta) (defEq hS hd')
   | _, _, _, _, .appSkip htf hw hnev =>

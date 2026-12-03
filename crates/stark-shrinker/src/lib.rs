@@ -9,16 +9,19 @@
 //! 149.03b finite-`m` Johnson soundness).
 //!
 //! - Zero trusted setup (transparent).
-//! - Post-quantum ready (hash-based BLAKE3 `derive_key` + `Fp^3` FRI).
+//! - Hash-based (BLAKE3 `derive_key`, 32-byte digests: ~128-bit classical,
+//!   ~85-bit quantum collision resistance) + `Fp^3` FRI.
 //! - Fail-closed Protocol `v6` / `Fp^3` / `FriBatching::Tensor` enforcement;
 //!   `v5` and `Fp^2` are retired and rejected.
 //! - Standalone (non-segmented) ROM eliminates cleartext `MEMSEG` count leakage
 //!   in `--stark-128-zk` proofs.
 
+pub mod aiur_shrinker;
 pub mod breakdown;
 pub mod circuit_merge;
 pub mod compact_codec;
 pub mod envelope;
+pub mod params;
 pub mod plonkish;
 
 use aiur::{
@@ -27,7 +30,9 @@ use aiur::{
   field::NativeField,
   trace::{
     TraceArtifact, TracePlan,
-    stark::{Backend, BatchProof, Parameters, Proof, ZkBackend, ZkProof},
+    stark::{
+      Backend, BatchProof, Parameters, Proof, VerifyingKey, ZkBackend, ZkProof,
+    },
   },
 };
 use envelope::{
@@ -40,16 +45,41 @@ use multi_stark::{
 };
 use std::{path::Path, time::Instant};
 
-pub use envelope::{
-  COMPACT_PARAMS, DEFAULT_PARAMS, ENVELOPE_MAGIC, HEADER_LEN, is_shrunk,
+pub use aiur_shrinker::{
+  AIUR_CODEC_COMPACT_V1, AIUR_COMPACT_PARAMS, AIUR_DEFAULT_PARAMS,
+  AIUR_FAST_PARAMS, AIUR_PROFILE_NAMES, AIUR_PROFILES, AIUR_WIDE_HEADER_LEN,
+  AiurEntrypoint, AiurKeyPolicy, AiurKeys, AiurPackages, AiurPin, AiurPins,
+  AiurProveConfig, AiurShrinkEnvelope, AiurShrinkHeader, AiurShrinkOutput,
+  AiurShrinkVerifyReport, AiurShrinkerOptions, AiurStarkShrinker,
+  AiurStarkShrinkerVerifier, AiurVkPreimage, Hop1Layout, Hop1Pin, InnerProof,
+  MAX_AIUR_HOPS, PIN_UPDATE_COMMAND, PINNED_HOPS, PINNED_LOWERING,
+  WideExportTool, admitted_aiur_profile, aiur_profile_name,
+  compute_aiur_shrinker_vk_digest, default_wide_capacities_log,
+  derive_aiur_pins, derive_hop1_pin, peek_aiur_header, read_package,
+  shrink_aiur_1hop_with_package, shrink_aiur_2hop_with_packages,
+  verify_aiur_with_package,
 };
+pub use envelope::{
+  AIUR_WIDE_ENVELOPE_VERSION, AiurLowering, COMPACT_PARAMS,
+  COMPRESS_WRAP_ENTRYPOINT, DEFAULT_PARAMS, ENVELOPE_MAGIC, HEADER_LEN,
+  envelope_version, is_aiur_wide_envelope, is_shrunk,
+};
+pub use multi_stark::cache::CacheMode;
 pub use plonkish::{
-  MAX_PLONKISH_HOPS, OuterFriParams, PLONKISH_ENVELOPE_VERSION,
+  CircuitStatistics, EP1_CACHE_DIR_ENV, EP1_CACHE_MODE_ENV, HopStatistics,
+  MAX_PLONKISH_HOPS, OUTER_SHAPE_LIMITS, OuterFriParams,
+  PLONKISH_BLAKE3_AIR_ENVELOPE_VERSION, PLONKISH_ENVELOPE_VERSION,
   PLONKISH_HEADER_LEN, PlonkishCircuitVerifier, PlonkishEnvelope,
   PlonkishHeader, PlonkishOptions, PlonkishShrinkOutput, PlonkishVerifyReport,
-  decode_single_claim_bytes, hash_publics, peek_plonkish_header,
-  prove_plonkish_circuit, shrink_fixed_root, shrink_fixed_root_1hop,
-  shrink_single_batch_1hop, shrink_single_batch_2hop,
+  decode_single_claim_bytes, derive_circuit_hop_statistics_with_cache,
+  derive_circuit_hop_statistics_with_cache_mode,
+  derive_fixed_root_hop_statistics,
+  derive_fixed_root_hop_statistics_with_cache,
+  derive_fixed_root_hop_statistics_with_cache_mode, hash_publics,
+  peek_plonkish_header, prove_plonkish_circuit, shrink_fixed_root,
+  shrink_fixed_root_1hop, shrink_fixed_root_with_cache,
+  shrink_fixed_root_with_cache_mode, shrink_single_batch_1hop,
+  shrink_single_batch_2hop,
 };
 
 /// Convert a 32-byte BLAKE3 digest into the 8 canonical Goldilocks `u32` limb
@@ -137,17 +167,17 @@ impl VerifyReport {
           .to_owned()
       },
       ShrinkMode::Stark128Zk => format!(
-        "ZERO-KNOWLEDGE (128-bit statistical+ROM ZK: 2x odd-coset hiding PCS, W_R={} randomizer, 128-bit BLAKE3-CTR leaf salts, telescoping quotient blinding, blinded accumulators, min_log_degree={})",
+        "BLINDED (v6-zk hiding-PCS construction: 2x odd-coset blinding, W_R={} randomizer, 16-byte BLAKE3-CTR leaf salts, telescoping quotient blinding, blinded accumulators, min_log_degree={}; CertiFRI proves Lean-model ROM HVZK, while no hiding property is proved for the shipped Rust prover)",
         self.zk_randomizer_width, self.min_log_degree
       ),
     };
     format!(
       "Endpoint 1 Native Fp^3 STARK Shrinker ({flag} / {proto})\n\
        \x20 Field/PCS : Fp^3 = Fp[X]/(X^3 - X - 1) | BLAKE3 derive_key | FriBatching::Tensor\n\
-       \x20 Soundness : {johnson_whole}.{johnson_frac:02}b finite-m Johnson (m=16) | {ud_whole}.{ud_frac:02}b provable UD | {conj}b conjectured (lb={lb}, q={q}, cpow={cpow}, qpow={qpow})\n\
-       \x20 Trust     : Post-quantum ready | Transparent (zero trusted setup)\n\
+       \x20 FRI query : {johnson_whole}.{johnson_frac:02}b finite-m Johnson (m=16) | {ud_whole}.{ud_frac:02}b unique-decoding | {conj}b conjectured; query-phase floor terms (lb={lb}, q={q}, cpow={cpow}, qpow={qpow})\n\
+       \x20 Trust     : Transparent (zero trusted setup) | 32-byte BLAKE3: ~128-bit classical, ~85-bit quantum collision resistance\n\
        \x20 Privacy   : {zk_line}\n\
-       \x20 Pinned VK : {svk}\n\
+       \x20 Outer VK  : {svk} (derived by the verifier from the pinned package)\n\
        \x20 Inner VK  : {ivk}\n\
        \x20 Claim     : {claim}\n\
        \x20 Proof     : {env} bytes ({raw} B STARK payload) | verified in {ms:.2} ms",
@@ -358,6 +388,35 @@ pub struct StarkShrinker<'p, 'a> {
   backend: ShrinkerBackend<'p, 'a>,
 }
 
+fn validate_inner_v6_batch(
+  inner_key_bytes: &[u8],
+  inner_claims_bytes: &[u8],
+  inner_proof_bytes: &[u8],
+) -> Result<(), String> {
+  // 1. Validate inner v6 key & 128-bit floor fail-closed (rejects v5 / Fp^2 /
+  //    Horner) and decode inner claims.
+  let vk = VerifyingKey::from_bytes(inner_key_bytes)
+    .map_err(|e| format!("inner verifying key rejected: {e}"))?;
+  let claims =
+    stark_verifier::compress_wrap::decode_claims(inner_claims_bytes)?;
+  if claims.is_empty() {
+    return Err("inner claims list is empty".into());
+  }
+  // 2. Validate canonical wire encoding, 2^39 weighted row cap, Goldilocks
+  //    lookup budget, and per-shard htensor cap (kCol + kOpen <= 32, D2-7) via
+  //    native verification before `MultiStark::verify_multi_stark_proof`.
+  let inner_proof = BatchProof::from_bytes(inner_proof_bytes)
+    .map_err(|e| format!("inner proof decode failed: {e}"))?;
+  let canonical_inner = inner_proof
+    .to_bytes()
+    .map_err(|e| format!("inner proof re-encode failed: {e}"))?;
+  if canonical_inner != inner_proof_bytes {
+    return Err("noncanonical or trailing inner proof bytes".into());
+  }
+  vk.verify(&claims, &inner_proof)
+    .map_err(|e| format!("inner v6 proof failed native verification: {e}"))
+}
+
 impl<'p, 'a> StarkShrinker<'p, 'a> {
   pub fn new(
     verifier: &'a CompiledVerifier,
@@ -403,20 +462,11 @@ impl<'p, 'a> StarkShrinker<'p, 'a> {
     inner_claims_bytes: &[u8],
     inner_proof_bytes: &[u8],
   ) -> Result<ShrinkOutput, String> {
-    // 1. Validate inner v6 key & 128-bit floor fail-closed (rejects v5 / Fp^2 / Horner).
-    let _ = stark_key::from_bytes(inner_key_bytes)
-      .map_err(|e| format!("inner verifying key rejected: {e}"))?;
-    // 2. Validate inner v6 proof canonical wire encoding before executing recursion.
-    let inner_proof = BatchProof::from_bytes(inner_proof_bytes)
-      .map_err(|e| format!("inner proof decode failed: {e}"))?;
-    let canonical_inner = inner_proof
-      .to_bytes()
-      .map_err(|e| format!("inner proof re-encode failed: {e}"))?;
-    if canonical_inner != inner_proof_bytes {
-      return Err("noncanonical or trailing inner proof bytes".into());
-    }
-    drop(inner_proof);
-    drop(canonical_inner);
+    validate_inner_v6_batch(
+      inner_key_bytes,
+      inner_claims_bytes,
+      inner_proof_bytes,
+    )?;
 
     let start = Instant::now();
     let inner_vk_digest = *blake3::hash(inner_key_bytes).as_bytes();
@@ -464,20 +514,18 @@ impl<'p, 'a> StarkShrinker<'p, 'a> {
     let envelope_bytes = envelope.to_bytes()?;
 
     // 5. Independently self-verify the complete serialized envelope before returning.
-    let report = self.verify_envelope(
-      &envelope_bytes,
-      Some(&inner_vk_digest),
-      Some(&claim_digest),
-    )?;
+    let report =
+      self.verify_envelope(&envelope_bytes, &inner_vk_digest, &claim_digest)?;
     Ok(ShrinkOutput { envelope_bytes, report, prove_ms })
   }
 
-  /// Verify an `IXSTARK6\0` envelope against this shrinker's pinned verifying key.
+  /// Verify an `IXSTARK6\0` envelope against this shrinker's pinned verifying
+  /// key, the caller's inner-key digest and the caller's claim digest.
   pub fn verify_envelope(
     &self,
     envelope_bytes: &[u8],
-    expected_inner_vk_digest: Option<&[u8; 32]>,
-    expected_claim_digest: Option<&[u8; 32]>,
+    expected_inner_vk_digest: &[u8; 32],
+    expected_claim_digest: &[u8; 32],
   ) -> Result<VerifyReport, String> {
     verify_against_backend(
       &self.backend,
@@ -522,11 +570,14 @@ impl<'p, 'a> StarkShrinkerVerifier<'p, 'a> {
     &self.vk_digest
   }
 
+  /// Verify an envelope against this verifier's key, the caller's inner-key
+  /// digest and the caller's claim digest (both mandatory: the proof's public
+  /// arguments are these two digests).
   pub fn verify(
     &self,
     envelope_bytes: &[u8],
-    expected_inner_vk_digest: Option<&[u8; 32]>,
-    expected_claim_digest: Option<&[u8; 32]>,
+    expected_inner_vk_digest: &[u8; 32],
+    expected_claim_digest: &[u8; 32],
   ) -> Result<VerifyReport, String> {
     verify_against_backend(
       &self.backend,
@@ -546,8 +597,8 @@ fn verify_against_backend(
   expected_params: Parameters,
   pinned_vk_digest: &[u8; 32],
   envelope_bytes: &[u8],
-  expected_inner_vk_digest: Option<&[u8; 32]>,
-  expected_claim_digest: Option<&[u8; 32]>,
+  expected_inner_vk_digest: &[u8; 32],
+  expected_claim_digest: &[u8; 32],
 ) -> Result<VerifyReport, String> {
   let start = Instant::now();
   let envelope = ShrinkEnvelope::from_bytes(envelope_bytes)?;
@@ -573,26 +624,24 @@ fn verify_against_backend(
       hex_digest(&header.shrinker_vk_digest)
     ));
   }
-  if let Some(expected_inner) = expected_inner_vk_digest
-    && &header.inner_vk_digest != expected_inner
-  {
+  if &header.inner_vk_digest != expected_inner_vk_digest {
     return Err(format!(
       "inner VK digest mismatch: expected {} != envelope {}",
-      hex_digest(expected_inner),
+      hex_digest(expected_inner_vk_digest),
       hex_digest(&header.inner_vk_digest)
     ));
   }
-  if let Some(expected_claim) = expected_claim_digest
-    && &header.claim_digest != expected_claim
-  {
+  if &header.claim_digest != expected_claim_digest {
     return Err(format!(
       "claim digest mismatch: expected {} != envelope {}",
-      hex_digest(expected_claim),
+      hex_digest(expected_claim_digest),
       hex_digest(&header.claim_digest)
     ));
   }
 
-  let args = public_args(&header.inner_vk_digest, &header.claim_digest);
+  // The proof's public arguments are the caller's digests (equal to the
+  // header's, checked above).
+  let args = public_args(expected_inner_vk_digest, expected_claim_digest);
   backend.verify_raw_proof(&args, &envelope.proof_bytes)?;
   let verify_ms = start.elapsed().as_secs_f64() * 1000.0;
   Ok(VerifyReport::build(header, envelope_bytes.len(), verify_ms))
@@ -616,35 +665,77 @@ pub fn shrink_with_package(
   shrinker.shrink(inner_key_bytes, inner_claims_bytes, inner_proof_bytes)
 }
 
-/// One-shot convenience API (used by FFI / CLI): parse an `IXSTARK6\0` envelope
-/// header fail-closed, independently derive the trusted verifying key from the
-/// compiled verifier package at `package_path`, and verify the envelope.
-///
-/// The verifier key is NEVER trusted from the envelope: `header.params` and
-/// `header.mode` are first validated against the 128-bit Protocol `v6`/`v6-zk`
-/// security floor, then the trusted local package compiles its own independent
-/// `shrinker_vk_digest` and rejects any mismatch.
-pub fn verify_with_package(
-  package_path: &Path,
+/// The (mode, parameters) pairs a v1 `IXSTARK6\0` verifier admits: the two
+/// presets the v1 shrinker produces ([`DEFAULT_PARAMS`], `--compact`
+/// [`COMPACT_PARAMS`]) in both modes. The verifier builds its backend from
+/// these constants; an envelope declaring any other parameters is rejected.
+pub const V1_PROFILES: [(ShrinkMode, Parameters); 4] = [
+  (ShrinkMode::Stark128, DEFAULT_PARAMS),
+  (ShrinkMode::Stark128, COMPACT_PARAMS),
+  (ShrinkMode::Stark128Zk, DEFAULT_PARAMS),
+  (ShrinkMode::Stark128Zk, COMPACT_PARAMS),
+];
+
+/// The admitted `(mode, parameters)` pair equal to a v1 envelope header's.
+pub fn admitted_v1_profile(
+  header: &EnvelopeHeader,
+  admitted: &[(ShrinkMode, Parameters)],
+) -> Result<(ShrinkMode, Parameters), String> {
+  admitted
+    .iter()
+    .copied()
+    .find(|&(mode, params)| mode == header.mode && params == header.params)
+    .ok_or_else(|| {
+      format!(
+        "{} envelope under parameters {:?} is not an admitted v1 shrinker profile (admitted: {admitted:?})",
+        header.mode.cli_flag(),
+        header.params
+      )
+    })
+}
+
+/// Verify a v1 `IXSTARK6\0` envelope with an already pinned compiled verifier:
+/// the mode and parameters must be an admitted profile ([`V1_PROFILES`]), the
+/// backend is derived from that constant and `compiled`, and the inner-key and
+/// claim digests must equal the caller's.
+pub fn verify_v1_pinned(
+  compiled: &CompiledVerifier,
   envelope_bytes: &[u8],
-  expected_mode: Option<ShrinkMode>,
-  expected_inner_vk_digest: Option<&[u8; 32]>,
-  expected_claim_digest: Option<&[u8; 32]>,
+  expected_inner_vk_digest: &[u8; 32],
+  expected_claim_digest: &[u8; 32],
 ) -> Result<VerifyReport, String> {
   let header = peek_header(envelope_bytes)?;
-  if let Some(mode) = expected_mode
-    && header.mode != mode
-  {
+  let (mode, params) = admitted_v1_profile(&header, &V1_PROFILES)?;
+  let plan = compiled.trace_plan()?;
+  let verifier = StarkShrinkerVerifier::new(&plan, mode, params)?;
+  verifier.verify(
+    envelope_bytes,
+    expected_inner_vk_digest,
+    expected_claim_digest,
+  )
+}
+
+/// One-shot convenience API: verify a v1 `IXSTARK6\0` envelope with the
+/// compiled verifier package at `package_path`, which must hash to
+/// `expected_package_digest` (as the FFI entry requires), against the caller's
+/// inner-key and claim digests ([`verify_v1_pinned`]).
+pub fn verify_with_package(
+  package_path: &Path,
+  expected_package_digest: &[u8; 32],
+  envelope_bytes: &[u8],
+  expected_inner_vk_digest: &[u8; 32],
+  expected_claim_digest: &[u8; 32],
+) -> Result<VerifyReport, String> {
+  let compiled = CompiledVerifier::from_package_path(package_path)?;
+  if compiled.artifact_digest() != expected_package_digest {
     return Err(format!(
-      "shrink mode mismatch: expected {}, got {}",
-      mode.cli_flag(),
-      header.mode.cli_flag()
+      "verifier artifact digest mismatch: pinned {} != loaded {}",
+      hex_digest(expected_package_digest),
+      hex_digest(compiled.artifact_digest())
     ));
   }
-  let compiled = CompiledVerifier::from_package_path(package_path)?;
-  let plan = compiled.trace_plan()?;
-  let verifier = StarkShrinkerVerifier::new(&plan, header.mode, header.params)?;
-  verifier.verify(
+  verify_v1_pinned(
+    &compiled,
     envelope_bytes,
     expected_inner_vk_digest,
     expected_claim_digest,
@@ -733,7 +824,11 @@ mod tests {
   fn dummy_envelope(mode: ShrinkMode, params: Parameters) -> Vec<u8> {
     let rw = u16::try_from(mode.expected_randomizer_width()).unwrap();
     let mld =
-      u16::try_from(mode.expected_min_log_degree(params.num_queries)).unwrap();
+      u16::try_from(mode.expected_min_log_degree(
+        params.num_queries,
+        params.fri().max_log_arity,
+      ))
+      .unwrap();
     ShrinkEnvelope {
       header: EnvelopeHeader {
         mode,
@@ -851,11 +946,123 @@ mod tests {
         "{name} below 220b conjectured"
       );
       assert_eq!(
-        ShrinkMode::Stark128Zk.expected_min_log_degree(params.num_queries),
+        ShrinkMode::Stark128Zk
+          .expected_min_log_degree(params.num_queries, fp.max_log_arity),
         8,
         "{name} min_zk_log_degree"
       );
     }
+  }
+
+  /// Endpoint 1 v1 path: the verifier admits only the two v1 presets, in both
+  /// modes, and builds its backend from the constant, not the envelope.
+  #[test]
+  fn v1_verifier_admits_only_the_shipped_profiles() {
+    let header = |mode, params| EnvelopeHeader {
+      mode,
+      params,
+      zk_randomizer_width: 0,
+      min_log_degree: 0,
+      shrinker_vk_digest: [0; 32],
+      inner_vk_digest: [0; 32],
+      claim_digest: [0; 32],
+      proof_len: 1,
+    };
+    for mode in [ShrinkMode::Stark128, ShrinkMode::Stark128Zk] {
+      for params in [DEFAULT_PARAMS, COMPACT_PARAMS] {
+        assert_eq!(
+          admitted_v1_profile(&header(mode, params), &V1_PROFILES).unwrap(),
+          (mode, params)
+        );
+      }
+      // Floor-passing but not shipped: rejected.
+      for params in [
+        Parameters { num_queries: 79, ..DEFAULT_PARAMS },
+        Parameters { query_proof_of_work_bits: 32, ..COMPACT_PARAMS },
+        Parameters {
+          log_blowup: 1,
+          num_queries: 211,
+          commit_proof_of_work_bits: 0,
+          query_proof_of_work_bits: 32,
+        },
+      ] {
+        params.check().unwrap();
+        let err =
+          admitted_v1_profile(&header(mode, params), &V1_PROFILES).unwrap_err();
+        assert!(err.contains("not an admitted"), "{err}");
+      }
+    }
+  }
+
+  #[test]
+  fn compiled_verifier_and_verify_with_package_reject_corrupted_and_wrong_digest()
+   {
+    assert!(CompiledVerifier::from_package_bytes(&[]).is_err());
+    assert!(CompiledVerifier::from_package_bytes(b"IXAIUR-truncated").is_err());
+    assert!(CompiledVerifier::from_package_bytes(&[0xff; 64]).is_err());
+
+    let dir = std::env::temp_dir()
+      .join(format!("ix-stark-shrinker-pkg-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let bad_path = dir.join("corrupt.ixa");
+    std::fs::write(&bad_path, b"not a valid aiur package").unwrap();
+    let env = dummy_envelope(ShrinkMode::Stark128, DEFAULT_PARAMS);
+    assert!(
+      verify_with_package(
+        &bad_path,
+        &[0x11; 32],
+        &env,
+        &[0x22; 32],
+        &[0x33; 32]
+      )
+      .is_err()
+    );
+    assert!(
+      verify_with_package(
+        &dir.join("missing.ixa"),
+        &[0x11; 32],
+        &env,
+        &[0x22; 32],
+        &[0x33; 32]
+      )
+      .is_err()
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+  }
+
+  #[test]
+  fn validate_inner_v6_batch_enforces_key_claims_canonicality_and_verify() {
+    let (inner_key, inner_claims, inner_proof) =
+      build_production_inner_v6_proof();
+    validate_inner_v6_batch(&inner_key, &inner_claims, &inner_proof).unwrap();
+
+    // v5 key rejected.
+    let mut v5_key = inner_key.clone();
+    v5_key[8..10].copy_from_slice(&5u16.to_le_bytes());
+    assert!(
+      validate_inner_v6_batch(&v5_key, &inner_claims, &inner_proof).is_err()
+    );
+
+    // Empty claims rejected.
+    let empty_claims = 0u64.to_le_bytes();
+    assert!(
+      validate_inner_v6_batch(&inner_key, &empty_claims, &inner_proof).is_err()
+    );
+
+    // Tampered claim fails native verification.
+    let mut bad_claims = inner_claims.clone();
+    let last = bad_claims.len() - 1;
+    bad_claims[last] ^= 0x01;
+    assert!(
+      validate_inner_v6_batch(&inner_key, &bad_claims, &inner_proof).is_err()
+    );
+
+    // Trailing bytes on inner proof rejected.
+    let mut trailing = inner_proof;
+    trailing.push(0);
+    assert!(
+      validate_inner_v6_batch(&inner_key, &inner_claims, &trailing).is_err()
+    );
   }
 
   #[test]
@@ -921,15 +1128,12 @@ mod tests {
       .shrink(&inner_key, &inner_claims, &inner_proof)
       .expect("--stark-128 shrink failed");
     let rep_v6 = verifier_v6
-      .verify(
-        &out_v6.envelope_bytes,
-        Some(&inner_vk_digest),
-        Some(&claim_digest),
-      )
+      .verify(&out_v6.envelope_bytes, &inner_vk_digest, &claim_digest)
       .expect("--stark-128 verify failed");
     assert_eq!(rep_v6.mode, ShrinkMode::Stark128);
     assert!(rep_v6.banner().contains("NON-ZK"));
-    assert!(rep_v6.banner().contains("Post-quantum ready"));
+    assert!(rep_v6.banner().contains("~85-bit quantum"));
+    assert!(!rep_v6.banner().contains("Post-quantum ready"));
     eprintln!(
       "\n[BENCH --stark-128 lb=3 q=78 qpow=20] prove={:.1}ms verify={:.2}ms envelope={}B raw={}B\n{}\n",
       out_v6.prove_ms,
@@ -944,14 +1148,15 @@ mod tests {
       .shrink(&inner_key, &inner_claims, &inner_proof)
       .expect("--stark-128-zk shrink failed");
     let rep_zk = verifier_zk
-      .verify(
-        &out_zk.envelope_bytes,
-        Some(&inner_vk_digest),
-        Some(&claim_digest),
-      )
+      .verify(&out_zk.envelope_bytes, &inner_vk_digest, &claim_digest)
       .expect("--stark-128-zk verify failed");
     assert_eq!(rep_zk.mode, ShrinkMode::Stark128Zk);
-    assert!(rep_zk.banner().contains("ZERO-KNOWLEDGE"));
+    assert!(rep_zk.banner().contains("BLINDED"));
+    assert!(
+      rep_zk
+        .banner()
+        .contains("no hiding property is proved for the shipped Rust prover")
+    );
     assert!(rep_zk.banner().contains("W_R=4"));
     assert!(rep_zk.banner().contains("min_log_degree=8"));
     eprintln!(
@@ -973,11 +1178,7 @@ mod tests {
       "v6-zk proofs must be freshly randomized"
     );
     verifier_zk
-      .verify(
-        &out_zk_2.envelope_bytes,
-        Some(&inner_vk_digest),
-        Some(&claim_digest),
-      )
+      .verify(&out_zk_2.envelope_bytes, &inner_vk_digest, &claim_digest)
       .expect("--stark-128-zk second proof verify failed");
 
     // 4. Negative controls across BOTH modes
@@ -989,9 +1190,7 @@ mod tests {
       let mut wrong_claim = claim_digest;
       wrong_claim[0] ^= 0x01;
       assert!(
-        verifier
-          .verify(env_bytes, Some(&inner_vk_digest), Some(&wrong_claim))
-          .is_err(),
+        verifier.verify(env_bytes, &inner_vk_digest, &wrong_claim).is_err(),
         "{label}: accepted wrong expected claim digest"
       );
 
@@ -999,19 +1198,28 @@ mod tests {
       let mut wrong_inner = inner_vk_digest;
       wrong_inner[0] ^= 0x01;
       assert!(
-        verifier
-          .verify(env_bytes, Some(&wrong_inner), Some(&claim_digest))
-          .is_err(),
+        verifier.verify(env_bytes, &wrong_inner, &claim_digest).is_err(),
         "{label}: accepted wrong expected inner VK digest"
       );
 
-      // 4c. Tampered claim_digest inside envelope (even without expected_claim pin)
+      // 4c. Tampered claim_digest inside envelope: rejected against the true
+      // expected digest, and rejected by the proof check when the caller
+      // expects the tampered digest itself.
       let mut tampered = ShrinkEnvelope::from_bytes(env_bytes).unwrap();
       tampered.header.claim_digest[0] ^= 0x80;
+      let tampered_claim = tampered.header.claim_digest;
       let tampered_bytes = tampered.to_bytes().unwrap();
       assert!(
-        verifier.verify(&tampered_bytes, None, None).is_err(),
+        verifier
+          .verify(&tampered_bytes, &inner_vk_digest, &claim_digest)
+          .is_err(),
         "{label}: accepted tampered claim digest in envelope"
+      );
+      assert!(
+        verifier
+          .verify(&tampered_bytes, &inner_vk_digest, &tampered_claim)
+          .is_err(),
+        "{label}: proof verified under a tampered claim digest"
       );
 
       // 4d. Tampered shrinker_vk_digest inside envelope
@@ -1019,7 +1227,9 @@ mod tests {
       tampered.header.shrinker_vk_digest[31] ^= 0x01;
       let tampered_bytes = tampered.to_bytes().unwrap();
       assert!(
-        verifier.verify(&tampered_bytes, None, None).is_err(),
+        verifier
+          .verify(&tampered_bytes, &inner_vk_digest, &claim_digest)
+          .is_err(),
         "{label}: accepted wrong shrinker VK digest"
       );
 
@@ -1030,7 +1240,7 @@ mod tests {
       let tampered_bytes = tampered.to_bytes().unwrap();
       assert!(
         verifier
-          .verify(&tampered_bytes, Some(&inner_vk_digest), Some(&claim_digest))
+          .verify(&tampered_bytes, &inner_vk_digest, &claim_digest)
           .is_err(),
         "{label}: accepted corrupted proof bytes"
       );
@@ -1039,9 +1249,7 @@ mod tests {
       let mut trailing = env_bytes.clone();
       trailing.push(0x42);
       assert!(
-        verifier
-          .verify(&trailing, Some(&inner_vk_digest), Some(&claim_digest))
-          .is_err(),
+        verifier.verify(&trailing, &inner_vk_digest, &claim_digest).is_err(),
         "{label}: accepted trailing bytes"
       );
     }
@@ -1049,22 +1257,14 @@ mod tests {
     // 5. Cross-mode replay attacks (header level AND re-headered raw proof level!)
     assert!(
       verifier_zk
-        .verify(
-          &out_v6.envelope_bytes,
-          Some(&inner_vk_digest),
-          Some(&claim_digest)
-        )
+        .verify(&out_v6.envelope_bytes, &inner_vk_digest, &claim_digest)
         .unwrap_err()
         .contains("cross-mode"),
       "v6-zk verifier accepted v6 envelope"
     );
     assert!(
       verifier_v6
-        .verify(
-          &out_zk.envelope_bytes,
-          Some(&inner_vk_digest),
-          Some(&claim_digest)
-        )
+        .verify(&out_zk.envelope_bytes, &inner_vk_digest, &claim_digest)
         .unwrap_err()
         .contains("cross-mode"),
       "v6 verifier accepted v6-zk envelope"
@@ -1089,7 +1289,7 @@ mod tests {
     .unwrap();
     assert!(
       verifier_zk
-        .verify(&forged_as_zk, Some(&inner_vk_digest), Some(&claim_digest))
+        .verify(&forged_as_zk, &inner_vk_digest, &claim_digest)
         .is_err(),
       "v6-zk verifier accepted re-headered raw v6 proof"
     );
@@ -1113,7 +1313,7 @@ mod tests {
     .unwrap();
     assert!(
       verifier_v6
-        .verify(&forged_as_v6, Some(&inner_vk_digest), Some(&claim_digest))
+        .verify(&forged_as_v6, &inner_vk_digest, &claim_digest)
         .is_err(),
       "v6 verifier accepted re-headered raw v6-zk proof"
     );
@@ -1143,11 +1343,7 @@ mod tests {
       let out =
         shrinker.shrink(&inner_key, &inner_claims, &inner_proof).unwrap();
       let rep = verifier
-        .verify(
-          &out.envelope_bytes,
-          Some(&inner_vk_digest),
-          Some(&claim_digest),
-        )
+        .verify(&out.envelope_bytes, &inner_vk_digest, &claim_digest)
         .unwrap();
       eprintln!(
         "[BENCH {} lb=4 q=66 qpow=20] prove={:.1}ms verify={:.2}ms envelope={}B raw={}B",

@@ -381,7 +381,7 @@ checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 [[package]]
 name = "bignat"
 version = "0.1.0"
-source = "git+https://github.com/argumentcomputer/lean-ffi.git?rev=18d03379aa14986d16640eaa2400b9164dbd1ead#18d03379aa14986d16640eaa2400b9164dbd1ead"
+source = "git+https://github.com/argumentcomputer/lean-ffi.git?rev=4c31ba55e5c32c467cc9ecc887659f3db86fc00f#4c31ba55e5c32c467cc9ecc887659f3db86fc00f"
 dependencies = [
  "num-bigint 0.4.6",
 ]
@@ -750,9 +750,9 @@ dependencies = [
 
 [[package]]
 name = "curve25519-dalek"
-version = "5.0.0"
+version = "5.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b5eed333089e2e1c1ac8c6c0398e5e2497b4c9926ca6d0365ed1e099afa5bc23"
+checksum = "94c1aa5a9b7626ed65ac0cf5ea9d4f1547af89017fbac20bd4de40022fff516f"
 dependencies = [
  "cfg-if",
  "cpufeatures 0.3.0",
@@ -1950,7 +1950,6 @@ dependencies = [
  "ark-poly",
  "ark-serialize",
  "bincode",
- "bindgen",
  "blake2b_simd",
  "blake3",
  "blst",
@@ -2141,7 +2140,7 @@ checksum = "bbd2bcb4c963f2ddae06a2efc7e9f3591312473c50c6685e1f298068316e66fe"
 [[package]]
 name = "lean-ffi"
 version = "0.1.0"
-source = "git+https://github.com/argumentcomputer/lean-ffi.git?rev=18d03379aa14986d16640eaa2400b9164dbd1ead#18d03379aa14986d16640eaa2400b9164dbd1ead"
+source = "git+https://github.com/argumentcomputer/lean-ffi.git?rev=4c31ba55e5c32c467cc9ecc887659f3db86fc00f#4c31ba55e5c32c467cc9ecc887659f3db86fc00f"
 dependencies = [
  "bignat",
  "bindgen",
@@ -2305,7 +2304,7 @@ dependencies = [
 [[package]]
 name = "multi-stark"
 version = "0.1.0"
-source = "git+https://github.com/argumentcomputer/multi-stark.git?rev=48e6e06a33173ef880039257354080b2b1f2b6d6#48e6e06a33173ef880039257354080b2b1f2b6d6"
+source = "git+https://github.com/argumentcomputer/CertiFRI.git?rev=7712efe9ea14464519723599bba080ef3a6f2ff5#7712efe9ea14464519723599bba080ef3a6f2ff5"
 dependencies = [
  "bincode",
  "blake3",
@@ -3603,7 +3602,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.4.15",
- "windows-sys 0.59.0",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -4047,10 +4046,12 @@ dependencies = [
  "aiur",
  "bincode",
  "blake3",
+ "ix-common",
  "ix-proof-compression",
  "multi-stark",
  "p3-fri",
  "p3-merkle-tree",
+ "rayon",
  "serde",
  "stark-key",
  "stark-verifier",
@@ -4989,15 +4990,6 @@ name = "windows-sys"
 version = "0.52.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "282be5f36a8ce781fad8c8ae18fa3f9beff57ec1b52cb3de0789201425d9a33d"
-dependencies = [
- "windows-targets 0.52.6",
-]
-
-[[package]]
-name = "windows-sys"
-version = "0.59.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1e38bc4d79ed67fd075bcc251a1c39b32a1776bbe92e5bef1f0bf1f8c531853b"
 dependencies = [
  "windows-targets 0.52.6",
 ]

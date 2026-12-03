@@ -485,9 +485,10 @@ impl<B: FieldBackend<Word = u64>> TracePlan<'_, B> {
         },
         FunctionCircuit::Chip(ci) => {
           let chip = &self.artifact.chips[ci];
+          let lanes = layout.placements[ci].lanes;
           CircuitDescription {
             name: chip.name.clone(),
-            width: chip.width + 1,
+            width: lanes * (chip.width + 1),
             members: vec![],
           }
         },
@@ -770,11 +771,11 @@ impl MemberDescription {
 }
 
 /// Version of the interface between compiled row writers and the device
-/// record: the `AiurCircuit`, `AiurFunction`, `AiurCallee` and
+/// record: the `AiurCircuit`, `AiurFunction`, `AiurCallee`, `AiurArena` and
 /// `AiurPopulationError` layouts, the callee index hash, the launch
-/// signature, the lookup slots (callees, then ROM widths) and the error
-/// codes of `cuda/population.cu`.
-pub const COMPILED_ABI_VERSION: u32 = 5;
+/// signature (including advice arenas), the lookup slots (callees, then ROM
+/// widths) and the error codes of `cuda/population.cu`.
+pub const COMPILED_ABI_VERSION: u32 = 6;
 
 /// What a compiled writer reads per row: the member's recorded query row of
 /// canonical words (inputs, then outputs) and its full-width multiplicity.

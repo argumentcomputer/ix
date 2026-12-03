@@ -1,0 +1,98 @@
+(* IxCC benchmark twin, CakeML v3479: fixture `const_fold`, rung K3.
+
+   Ports Expr, mkExpr, appendAdd, appendMul, reassoc, constFolding, eval
+   and `entry` from IxCC/benchmarks/fixtures/const_fold/ConstFold.lean
+   (Lean tests/compile_bench/const_fold.lean, unchanged above `entry`),
+   clause for clause: constFolding folds both subterms first (left, then
+   right) and then matches, as Lean's does. `entry n` builds
+   `mkExpr n 1`, evaluates it, reassociates and folds it, evaluates again,
+   and returns both values.
+
+   Numbers: Lean `Nat` is CakeML `int` (exact). Lean's `v - 1` in mkExpr
+   truncates at zero (mkExpr reaches v = 0), so it is `pred` here.
+
+   Deviations: `size` and `toStringAux` are not ported; they stay unused
+   in the Lean file, as upstream. reassoc and appendAdd recurse about 2^n
+   deep at size n (2^23 at the bench size), as in Lean, so the run needs a
+   large CML_STACK_SIZE (the Lean fixture sets LEAN_STACK_SIZE_KB=4194304).
+
+   I/O: ./const_fold N prints "V1 V2", as the Lean `main`. Build (from
+   IxCC/benchmarks/comparisons):
+     $BENCH_CAKE --target=x64 --reg_alg=2 --gc=simple < twins/const_fold/const_fold.cml > const_fold.S
+     $BENCH_GCC -O2 -o const_fold const_fold.S $BENCH_CAKE_FFI -lm *)
+
+datatype expr = Var int | Val int | Add expr expr | Mul expr expr;
+
+fun pred v = if v = 0 then 0 else v - 1;
+
+fun mk_expr n v =
+  if n = 0 then (if v = 0 then Var 1 else Val v)
+  else Add (mk_expr (n - 1) (v + 1)) (mk_expr (n - 1) (pred v));
+
+fun append_add e1 e3 =
+  case e1 of
+    Add e1 e2 => Add e1 (append_add e2 e3)
+  | _ => Add e1 e3;
+
+fun append_mul e1 e3 =
+  case e1 of
+    Mul e1 e2 => Mul e1 (append_mul e2 e3)
+  | _ => Mul e1 e3;
+
+fun reassoc e =
+  case e of
+    Add e1 e2 =>
+      let val e1' = reassoc e1 val e2' = reassoc e2 in append_add e1' e2' end
+  | Mul e1 e2 =>
+      let val e1' = reassoc e1 val e2' = reassoc e2 in append_mul e1' e2' end
+  | _ => e;
+
+fun const_folding e =
+  case e of
+    Add e1 e2 =>
+      let
+        val e1 = const_folding e1
+        val e2 = const_folding e2
+      in
+        case (e1, e2) of
+          (Val a, Val b) => Val (a + b)
+        | (Val a, Add e (Val b)) => Add (Val (a + b)) e
+        | (Val a, Add (Val b) e) => Add (Val (a + b)) e
+        | _ => Add e1 e2
+      end
+  | Mul e1 e2 =>
+      let
+        val e1 = const_folding e1
+        val e2 = const_folding e2
+      in
+        case (e1, e2) of
+          (Val a, Val b) => Val (a * b)
+        | (Val a, Mul e (Val b)) => Mul (Val (a * b)) e
+        | (Val a, Mul (Val b) e) => Mul (Val (a * b)) e
+        | _ => Mul e1 e2
+      end
+  | _ => e;
+
+fun eval e =
+  case e of
+    Var x => 0
+  | Val v => v
+  | Add l r => eval l + eval r
+  | Mul l r => eval l * eval r;
+
+fun entry n =
+  let
+    val e = mk_expr n 1
+    val v1 = eval e
+    val v2 = eval (const_folding (reassoc e))
+  in (v1, v2) end;
+
+val _ =
+  case CommandLine.arguments () of
+    [s] =>
+      (case Int.fromNatString s of
+         Some n =>
+           let val (v1, v2) = entry n
+           in TextIO.print (Int.toString v1 ^ " " ^ Int.toString v2 ^ "\n") end
+       | None => Runtime.exit 1)
+  | _ => Runtime.exit 1;

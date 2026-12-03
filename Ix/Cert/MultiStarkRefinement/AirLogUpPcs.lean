@@ -700,4 +700,202 @@ theorem verifyBatch_of_witness {sys : StarkSystem} {batch : BatchProof}
       rw [List.take_succ_eq_append_getElem (by simpa using hs)]; rfl
     simp only [inv, htake_r, htake_h, List.foldl_append, List.foldl_cons, List.foldl_nil, headers]
 
+/-! ## 4. PCS Optimization Equivalences (OOD Dot-Product Hoisting & Distinct-Height Membership) -/
+
+/-- Multiplying a cubic extension element `w : K` by an embedded base field element
+`⟨x, 0, 0⟩ : K` equals componentwise base-field multiplication (3 Goldilocks muls). -/
+theorem eg_mul_base_eq (w : K) (x : Fp) :
+    w * (⟨x, 0, 0⟩ : K) = ⟨w.c0 * x, w.c1 * x, w.c2 * x⟩ := by
+  ext
+  · simp only [Fp3Model.mul_c0, mul_zero, add_zero]; rfl
+  · simp only [Fp3Model.mul_c1, mul_zero, zero_add, add_zero]; rfl
+  · simp only [Fp3Model.mul_c2, mul_zero, zero_add, add_zero]; rfl
+
+/-- Model of precomputed OOD dot product `Σ w_j * z_j` (`Pcs::ro_fold_2pt` per point). -/
+def tensorDotExtModel : List K → List K → K
+  | [], _ => 0
+  | _, [] => 0
+  | w :: ws, z :: zs => w * z + tensorDotExtModel ws zs
+
+/-- Model of query-side base×ext dot product `Pcs::ro_fold_1pt` (`Σ (w_j * x_j)` via 3 GL muls). -/
+def tensorDotBaseModel : List K → List Fp → K
+  | [], _ => 0
+  | _, [] => 0
+  | w :: ws, x :: xs => ⟨w.c0 * x, w.c1 * x, w.c2 * x⟩ + tensorDotBaseModel ws xs
+
+/-- Model of unhoisted tensor row fold `Σ w_j * (z_j - ⟨x_j, 0, 0⟩)`. -/
+def tensorRoFoldModel : List Fp → List K → List K → K
+  | [], _, _ => 0
+  | _ :: _, [], _ => 0
+  | _ :: _, _ :: _, [] => 0
+  | x :: xs, z :: zs, w :: ws => w * (z - ⟨x, 0, 0⟩) + tensorRoFoldModel xs zs ws
+
+/-- Certifies hoisting the OOD dot product out of `Pcs::query_loop`:
+`Σ w_j * (z_j - x_j) = (Σ w_j * z_j) - (Σ w_j * x_j)`. -/
+theorem tensorRoFold_eq_sub_hoisted :
+    ∀ (xs : List Fp) (zs ws : List K),
+      xs.length = zs.length →
+      zs.length ≤ ws.length →
+      tensorRoFoldModel xs zs ws = tensorDotExtModel ws zs - tensorDotBaseModel ws xs
+  | [], [], ws, _, _ => by
+      cases ws <;> simp [tensorRoFoldModel, tensorDotExtModel, tensorDotBaseModel]
+  | [], _ :: _, _, hlen, _ => by simp at hlen
+  | _ :: _, [], _, hlen, _ => by simp at hlen
+  | _ :: _, _ :: _, [], _, hw => by simp at hw
+  | x :: xs, z :: zs, w :: ws, hlen, hw => by
+      have hlen' : xs.length = zs.length := by simp only [List.length_cons] at hlen; omega
+      have hw' : zs.length ≤ ws.length := by simp only [List.length_cons] at hw; omega
+      dsimp only [tensorRoFoldModel, tensorDotExtModel, tensorDotBaseModel]
+      rw [tensorRoFold_eq_sub_hoisted xs zs ws hlen' hw', ← eg_mul_base_eq w x]
+      ring
+
+/-- 2-point hoisting corollary: both OOD points `z0s` and `z1s` share the single query-side
+base×ext dot product `tensorDotBaseModel ws xs`. -/
+theorem tensorRoFold_2pt_hoisted {xs : List Fp} {z0s z1s ws : List K}
+    (h0 : xs.length = z0s.length) (h1 : xs.length = z1s.length)
+    (hw : z0s.length ≤ ws.length) :
+    (tensorRoFoldModel xs z0s ws, tensorRoFoldModel xs z1s ws) =
+      (tensorDotExtModel ws z0s - tensorDotBaseModel ws xs,
+       tensorDotExtModel ws z1s - tensorDotBaseModel ws xs) := by
+  have hw1 : z1s.length ≤ ws.length := by omega
+  rw [tensorRoFold_eq_sub_hoisted xs z0s ws h0 hw,
+      tensorRoFold_eq_sub_hoisted xs z1s ws h1 hw1]
+
+/-- Model of accumulating opening-weight-scaled terms `Σ w_m * s_m` into a height bucket. -/
+def bucketAccModel : List K → List K → K
+  | [], _ => 0
+  | _, [] => 0
+  | w :: ws, s :: ss => w * s + bucketAccModel ws ss
+
+/-- Certifies pre-accumulating `ood_ro = Σ w_m * ood_m` once into `Pcs::HeightInfo`
+outside `Pcs::query_loop`, accumulating `rx = Σ w_m * sx_m` per query, and taking
+`ood_ro - rx` once per distinct height in `Pcs::finalize_buckets`. -/
+theorem bucket_hoist_ood_eq :
+    ∀ (openWs oods sxs : List K),
+      openWs.length = oods.length →
+      oods.length = sxs.length →
+      bucketAccModel openWs (List.zipWith (· - ·) oods sxs) =
+        bucketAccModel openWs oods - bucketAccModel openWs sxs
+  | [], [], [], _, _ => by simp [bucketAccModel]
+  | [], _ :: _, _, h1, _ => by simp at h1
+  | _ :: _, [], _, h1, _ => by simp at h1
+  | _ :: _, _ :: _, [], _, h2 => by simp at h2
+  | w :: ws, o :: os, x :: xs, h1, h2 => by
+      have h1' : ws.length = os.length := by simp only [List.length_cons] at h1; omega
+      have h2' : os.length = xs.length := by simp only [List.length_cons] at h2; omega
+      dsimp only [List.zipWith, bucketAccModel]
+      rw [bucket_hoist_ood_eq ws os xs h1' h2']
+      ring
+
+/-- Exact model of `Pcs::has_height(hs, target)` over `Fp`. -/
+def hasHeightModel : List Fp → Fp → Fp
+  | [], _ => 0
+  | h :: rest, target => if isZeroFp (h - target) = 1 then 1 else hasHeightModel rest target
+
+theorem hasHeightModel_eq_ite (hs : List Fp) (target : Fp) :
+    hasHeightModel hs target = if target ∈ hs then 1 else 0 := by
+  have h10 : (1 : Fp) ≠ 0 := by decide
+  induction hs with
+  | nil => simp [hasHeightModel]
+  | cons h rest ih =>
+    dsimp only [hasHeightModel, isZeroFp]
+    by_cases hht : h = target
+    · subst hht
+      simp only [sub_self, ↓reduceIte, List.mem_cons, true_or]
+    · have hne : ¬ (h - target = 0) := mt sub_eq_zero.mp hht
+      have hth : target ≠ h := Ne.symm hht
+      simp only [hne, ↓reduceIte, h10.symm, List.mem_cons, hth, false_or]
+      exact ih
+
+/-- Model of `Pcs::insert_height_desc` parametric on any comparison predicate `lt`. -/
+def insertHeightDescModel (lt : Fp → Fp → Bool) : List Fp → Fp → List Fp
+  | [], lh => [lh]
+  | h :: rest, lh =>
+      if isZeroFp (h - lh) = 1 then h :: rest
+      else if lt h lh then lh :: h :: rest
+      else h :: insertHeightDescModel lt rest lh
+
+theorem mem_insertHeightDescModel (lt : Fp → Fp → Bool) (hs : List Fp) (lh x : Fp) :
+    x ∈ insertHeightDescModel lt hs lh ↔ x = lh ∨ x ∈ hs := by
+  have h10 : (1 : Fp) ≠ 0 := by decide
+  induction hs with
+  | nil => simp [insertHeightDescModel]
+  | cons h rest ih =>
+    dsimp only [insertHeightDescModel, isZeroFp]
+    by_cases hhl : h = lh
+    · subst hhl
+      simp only [sub_self, ↓reduceIte, List.mem_cons]
+      exact ⟨fun hm => Or.inr hm, fun hm => hm.elim Or.inl id⟩
+    · have hne : ¬ (h - lh = 0) := mt sub_eq_zero.mp hhl
+      simp only [hne, ↓reduceIte, h10.symm]
+      cases lt h lh with
+      | true => simp only [↓reduceIte, List.mem_cons]
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte, List.mem_cons, ih]
+        constructor
+        · rintro (rfl | rfl | hr)
+          · exact Or.inr (Or.inl rfl)
+          · exact Or.inl rfl
+          · exact Or.inr (Or.inr hr)
+        · rintro (rfl | rfl | hr)
+          · exact Or.inr (Or.inl rfl)
+          · exact Or.inl rfl
+          · exact Or.inr (Or.inr hr)
+
+/-- Model of `Pcs::collect_heights_desc` accumulating distinct heights. -/
+def collectHeightsDescModel (lt : Fp → Fp → Bool) : List Fp → List Fp → List Fp
+  | [], acc => acc
+  | h :: rest, acc => collectHeightsDescModel lt rest (insertHeightDescModel lt acc h)
+
+theorem mem_collectHeightsDescModel (lt : Fp → Fp → Bool) (hs acc : List Fp) (x : Fp) :
+    x ∈ collectHeightsDescModel lt hs acc ↔ x ∈ hs ∨ x ∈ acc := by
+  induction hs generalizing acc with
+  | nil => simp [collectHeightsDescModel]
+  | cons h rest ih =>
+    dsimp only [collectHeightsDescModel]
+    rw [ih (insertHeightDescModel lt acc h), mem_insertHeightDescModel]
+    simp only [List.mem_cons]
+    constructor
+    · rintro (hr | rfl | ha)
+      · exact Or.inl (Or.inr hr)
+      · exact Or.inl (Or.inl rfl)
+      · exact Or.inr ha
+    · rintro ((rfl | hr) | ha)
+      · exact Or.inr (Or.inl rfl)
+      · exact Or.inl hr
+      · exact Or.inr (Or.inr ha)
+
+/-- Certifies `Mmcs::frontier_fold` calling `Pcs::has_height(distinct_hs, next_lh)` instead of
+scanning the full per-circuit height list `hall`. -/
+theorem hasHeight_distinct_eq (lt : Fp → Fp → Bool) (hs : List Fp) (target : Fp) :
+    hasHeightModel (collectHeightsDescModel lt hs []) target = hasHeightModel hs target := by
+  rw [hasHeightModel_eq_ite, hasHeightModel_eq_ite]
+  have hiff : target ∈ collectHeightsDescModel lt hs [] ↔ target ∈ hs := by
+    rw [mem_collectHeightsDescModel]; simp
+  by_cases h : target ∈ hs
+  · have h' := hiff.mpr h; simp only [h, h', ↓reduceIte]
+  · have h' := mt hiff.mp h; simp only [h, h', ↓reduceIte]
+
+/-- Model of right-folded distinct-height accumulation in `Pcs::heights_prep`. -/
+def collectHeightsDescFoldrModel (lt : Fp → Fp → Bool) : List Fp → List Fp
+  | [] => []
+  | h :: rest => insertHeightDescModel lt (collectHeightsDescFoldrModel lt rest) h
+
+theorem mem_collectHeightsDescFoldrModel (lt : Fp → Fp → Bool) (hs : List Fp) (x : Fp) :
+    x ∈ collectHeightsDescFoldrModel lt hs ↔ x ∈ hs := by
+  induction hs with
+  | nil => simp [collectHeightsDescFoldrModel]
+  | cons h rest ih =>
+    dsimp only [collectHeightsDescFoldrModel]
+    rw [mem_insertHeightDescModel, ih, List.mem_cons]
+
+/-- Certifies `Pcs::heights_prep`'s deduplicated `distinct_ph` height list for preprocessed MMCS. -/
+theorem hasHeight_distinct_foldr_eq (lt : Fp → Fp → Bool) (hs : List Fp) (target : Fp) :
+    hasHeightModel (collectHeightsDescFoldrModel lt hs) target = hasHeightModel hs target := by
+  rw [hasHeightModel_eq_ite, hasHeightModel_eq_ite]
+  have hiff := mem_collectHeightsDescFoldrModel lt hs target
+  by_cases h : target ∈ hs
+  · have h' := hiff.mpr h; simp only [h, h', ↓reduceIte]
+  · have h' := mt hiff.mp h; simp only [h, h', ↓reduceIte]
+
 end Ix.Cert.MultiStarkRefinement

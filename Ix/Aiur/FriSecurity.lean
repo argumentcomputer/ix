@@ -12,11 +12,16 @@ KEY PROOF` for an Aiur proof, or `fri_sizing --statistics outer-vk.bin` for the
 compression stage's FRI key. `lake exe fri-security` (`Scripts/FriSecurity.lean`)
 prints the terms.
 
-The formulas follow `p3-security` at Plonky3 3152b14a for the unique-decoding,
-conjectured and DEEP/ALI terms. The Johnson commit and batching terms are given
-both in that revision's BCHKS25 form and in the DKT26 line-count form of Plonky3
-main at 4615dcd. Lookups use multi-stark's documented `(W + 2) N / |F|` bound.
-Each regime's security is its weakest term, as `p3-security` reports it.
+The formulas follow `p3-security` at Plonky3 3152b14a and `soundcalc` (BCHKS25
+Theorem 4.2 / Corollary 1.4) for the unique-decoding, Johnson, conjectured, and
+DEEP/ALI terms, with Protocol `v6` `FriBatching::Tensor` multilinear batching
+(`kCol + kOpen` challenges) by default for `extensionDegree ≥ 3, protocolVersion ≥ 6`
+and legacy `powers` (Horner) batching available via `--batching powers`. The
+`CertiFRI proven UD` and `CertiFRI proven Johnson` regimes track `CertiFRI 4f563b7`'s
+Lean-verified `Tensor2DMCA` (`pcsErrTensor`) and Tier-2 `BatchedLineListCA` +
+`GoldilocksExt3JohnsonStark` bounds. Lookups use multi-stark's documented
+`(W + 2) N / |F|` bound. Each regime's security is its weakest term, as
+`p3-security` reports it.
 -/
 
 public section
@@ -27,11 +32,15 @@ namespace Aiur.FriSecurity
 def fieldBits : Float := 192
 /-- Field bit-width for a degree-`extensionDegree` Goldilocks extension (`64 * extensionDegree`). -/
 def fieldBitsFor (extensionDegree : Nat) : Float := 64.0 * Float.ofNat (max extensionDegree 1)
-/-- BLAKE3 collision resistance (default 32-byte digest: 128 bits). -/
-def collisionBits : Float := 128
-/-- Collision resistance in bits for a BLAKE3 / BLAKE3-XOF digest of `digestBytes` bytes
-(`4 * digestBytes`: `128` for 32B, `192` for 48B XOF). -/
-def collisionBitsFor (digestBytes : Nat) : Float := 4.0 * Float.ofNat digestBytes
+/-- Classical collision resistance in bits of a sponge digest of `digestBytes`
+bytes: the `log₂ N` at which CertiFRI's collision bound `3N²/(2·2^(8·digestBytes))`
+reaches 1 (`P3/DigestCard.lean`, `digest_sponge_collision_exceeds_one_at_128`),
+`8·digestBytes/2 − log₂(3/2)/2`: about 127.71 for 32 bytes, 191.71 for 48 and
+255.71 for 64. -/
+def collisionBitsFor (digestBytes : Nat) : Float :=
+  4.0 * Float.ofNat digestBytes - Float.log2 1.5 / 2.0
+/-- Collision resistance of the production 32-byte BLAKE3 digest (about 127.71 bits). -/
+def collisionBits : Float := collisionBitsFor 32
 
 /-- One circuit of an instance, as the statistics JSON gives it. -/
 structure Circuit where
@@ -46,6 +55,35 @@ structure Circuit where
   maxLookupWidth : Nat
   deriving Inhabited
 
+/-- FRI batching mode:
+- `tensor`: Protocol `v6` multilinear tensor batching (`FriBatching::Tensor`,
+  `crates/proof-compression/src/fri/batch.rs`, `CertiFri/TensorBatching.lean`),
+  using `kCol + kOpen` independent challenges with BCHKS25 multilinear batching
+  and `CertiFRI 4f563b7`'s linear `(kCol + kOpen)` `Tensor2DMCA` / `BatchedLineListCA`
+  bounds.
+- `powers`: legacy Protocol `v5` Horner / power batching (`1, α, α², …`), with
+  linear `nf - 1` / `claimRefs` batching loss. -/
+inductive Batching where
+  | tensor
+  | powers
+  deriving BEq, Repr, Inhabited
+
+def Batching.parse? : String → Option Batching
+  | "tensor" => some .tensor
+  | "powers" | "horner" => some .powers
+  | _ => none
+
+def Batching.label : Batching → String
+  | .tensor => "tensor"
+  | .powers => "powers"
+
+/-- Number of independent extension-field challenges needed to index `count`
+items under `FriBatching::Tensor`: `0` when `count ≤ 1`, else `⌈log₂ count⌉`
+(matching `CertiFri.Fri.tensorNumChallenges` and `multi-stark`'s
+`tensor_num_challenges`). -/
+def tensorNumChallenges (count : Nat) : Nat :=
+  if count ≤ 1 then 0 else Nat.log2 (count - 1) + 1
+
 /-- The FRI parameters the terms depend on. -/
 structure Parameters where
   logBlowup : Nat
@@ -55,7 +93,15 @@ structure Parameters where
   logArity : Nat
   extensionDegree : Nat := 3
   digestBytes : Nat := 32
+  protocolVersion : Nat := 6
+  batching : Option Batching := none
   deriving Inhabited
+
+/-- Effective FRI batching mode: explicit override if set, otherwise `tensor`
+(`FriBatching::Tensor`) for Protocol `v6` (`extensionDegree ≥ 3 ∧ protocolVersion ≥ 6`)
+and `powers` (Horner) for legacy `v5` / `Fp^2` profiles. -/
+def Parameters.effectiveBatching (p : Parameters) : Batching :=
+  p.batching.getD (if p.extensionDegree ≥ 3 && p.protocolVersion ≥ 6 then .tensor else .powers)
 
 /-- The parameters every Aiur proof uses (`Aiur.defaultFriParameters`). -/
 def Parameters.default : Parameters where
@@ -66,6 +112,8 @@ def Parameters.default : Parameters where
   logArity := defaultFriParameters.maxLogArity
   extensionDegree := 3
   digestBytes := 32
+  protocolVersion := 6
+  batching := none
 
 /-- `log_blowup · queries + query_pow`, the ethSTARK conjecture's metric. -/
 def Parameters.conjecturedBits (p : Parameters) : Nat :=
@@ -96,6 +144,12 @@ structure Instance where
   claimRefs : Option Nat := none
   /-- Maximum quotient-chunk count across circuits (`none` derived from `maxDegree`). -/
   maxQuotient : Option Nat := none
+  /-- Maximum single committed matrix width across active circuits
+  (`max(main, stage2, pre, extDeg * quotient)`), matching `CertiFri.Exec.Stark.maxWidthBound`. -/
+  maxWidth : Option Nat := none
+  /-- Maximum number of `(matrix, point)` opening groups at any single height across
+  active circuits, matching `CertiFri.Fri.maxOpeningsPerHeight`. -/
+  maxOpeningsPerHeight : Option Nat := none
   deriving Inhabited
 
 open Lean in
@@ -110,13 +164,26 @@ def Circuit.fromJson? (j : Json) : Except String Circuit := do
 open Lean in
 def Key.fromJson? (j : Json) : Except String Key := do
   let circuits ← (← j.getObjValAs? (Array Json) "circuits").mapM Circuit.fromJson?
+  let extensionDegree := (j.getObjValAs? Nat "extension_degree").toOption.getD 3
+  let protocolVersion :=
+    (j.getObjValAs? Nat "protocol_version").toOption.getD (if extensionDegree ≥ 3 then 6 else 5)
+  let batching : Option Batching :=
+    match (j.getObjValAs? String "fri_batching").toOption.bind Batching.parse? with
+    | some b => some b
+    | none =>
+      match (j.getObjValAs? Nat "fri_batching").toOption with
+      | some 1 => some .tensor
+      | some 0 => some .powers
+      | _ => none
   return {
     parameters := {
       logBlowup := ← j.getObjValAs? Nat "log_blowup", queries := ← j.getObjValAs? Nat "num_queries"
       queryPow := ← j.getObjValAs? Nat "query_pow", commitPow := ← j.getObjValAs? Nat "commit_pow"
       logArity := ← j.getObjValAs? Nat "max_log_arity"
-      extensionDegree := (j.getObjValAs? Nat "extension_degree").toOption.getD 3
-      digestBytes := (j.getObjValAs? Nat "digest_bytes").toOption.getD 32 }
+      extensionDegree
+      digestBytes := (j.getObjValAs? Nat "digest_bytes").toOption.getD 32
+      protocolVersion
+      batching }
     circuits
     shards := (j.getObjValAs? Nat "shards").toOption
     proofBytes := (j.getObjValAs? Nat "proof_bytes").toOption }
@@ -151,6 +218,30 @@ def Instance.effectiveClaimRefs (inst : Instance) : Nat :=
 def Instance.effectiveQuotient (inst : Instance) : Nat :=
   inst.maxQuotient.getD (2 ^ bitLength (max inst.maxDegree 2 - 2))
 
+/-- Effective column tensor challenge count `kCol = ⌈log₂ maxWidth⌉` when per-circuit
+widths are available. -/
+def Instance.effectiveKCol (inst : Instance) : Option Nat :=
+  inst.maxWidth.map tensorNumChallenges
+
+/-- Effective opening-group tensor challenge count `kOpen = ⌈log₂ maxOpeningsPerHeight⌉`
+when per-circuit heights are available. -/
+def Instance.effectiveKOpen (inst : Instance) : Option Nat :=
+  inst.maxOpeningsPerHeight.map tensorNumChallenges
+
+/-- Effective tensor challenge count `kCol + kOpen` under `FriBatching::Tensor`:
+`max 1 (⌈log₂ maxWidth⌉ + ⌈log₂ maxOpeningsPerHeight⌉)` when per-circuit geometry
+is available (`CertiFri.Fri.tensorNumChallenges`), or
+`max 1 ⌈log₂ effectiveClaimRefs⌉` when constructed from `--instance`. -/
+def Instance.effectiveTensorChallenges (inst : Instance) : Nat :=
+  match inst.maxWidth, inst.maxOpeningsPerHeight with
+  | some w, some m => max 1 (tensorNumChallenges w + tensorNumChallenges m)
+  | _, _ => max 1 (tensorNumChallenges (max inst.effectiveClaimRefs 2))
+
+/-- Whether `(inst, p)` lies within `CertiFRI 4f563b7`'s Tier-2 full-Goldilocks
+runtime tensor cap (`tensorCapOk`: `logMaxHeight ≤ 32 ∧ kCol + kOpen ≤ 32`). -/
+def tensorCapOk (inst : Instance) (p : Parameters) : Bool :=
+  inst.logTrace + p.logBlowup ≤ 32 && inst.effectiveTensorChallenges ≤ 32
+
 def instanceOf (circuits : Array Circuit) (extensionDegree : Nat := 3) : Instance where
   logTrace := (circuits.foldl (fun m (c : Circuit) => max m c.height) 0).log2
   columns := circuits.foldl
@@ -171,6 +262,24 @@ def instanceOf (circuits : Array Circuit) (extensionDegree : Nat := 3) : Instanc
     (fun s (c : Circuit) =>
       s + 2 * (c.main + c.pre + c.stage2) + extensionDegree * c.quotient) 0
   maxQuotient := some <| circuits.foldl (fun m (c : Circuit) => max m c.quotient) 1
+  maxWidth := some <| circuits.foldl (fun m (c : Circuit) =>
+    if c.height == 0 then m
+    else max m (max (max c.main c.stage2) (max (extensionDegree * c.quotient) c.pre))) 0
+  maxOpeningsPerHeight := some <| Id.run do
+    let mut byHeight : Array (Nat × Nat) := #[]
+    for c in circuits do
+      if c.height == 0 then continue
+      let ops := (if c.main > 0 then 2 else 0) +
+        (if c.stage2 > 0 then 2 else 0) +
+        (if c.quotient > 0 then 1 else 0) +
+        (if c.pre > 0 then 2 else 0)
+      match byHeight.findIdx? (·.1 == c.height) with
+      | some idx =>
+        let (h, cur) := byHeight[idx]!
+        byHeight := byHeight.set! idx (h, cur + ops)
+      | none =>
+        byHeight := byHeight.push (c.height, ops)
+    return byHeight.foldl (fun m (_, ops) => max m ops) 0
 
 private def log2 (x : Float) : Float := Float.log2 x
 private def nat (n : Nat) : Float := Float.ofNat n
@@ -213,20 +322,75 @@ structure Regime where
 def Regime.limit (r : Regime) : String × Float :=
   r.terms.foldl (fun best t => if t.2 < best.2 then t else best) ("none", 1.0e300)
 
+/-- The weakest interactive (non-collision) term, used to break ties when
+`limit` is capped by the hash collision bound so reports still show the optimal
+proximity radius `m` / `θ`. -/
+def Regime.iopLimit (r : Regime) : String × Float :=
+  r.terms.foldl (fun best t =>
+    if t.1 == "collision" then best
+    else if t.2 < best.2 then t else best) ("none", 1.0e300)
+
+/-- True when regime `a` strictly improves on `b` (higher overall `limit`, or tied
+overall `limit` with a higher interactive `iopLimit`). -/
+private def Regime.betterThan (a b : Regime) : Bool :=
+  let la := a.limit.2
+  let lb := b.limit.2
+  la > lb || (la == lb && a.iopLimit.2 > b.iopLimit.2)
+
+/-- Floating-point evaluation of `CertiFRI 4f563b7`'s exact Guruswami–Sudan
+`CurveListCAProof.curveListCoeff n d A` at agreement `A = ceil(theta * n)`
+(requiring the Johnson gap `n * (d - 1) < A ^ 2`). -/
+private def certCurveListCoeff (n d theta : Float) : Option Float :=
+  let a := Float.ceil (theta * n)
+  let dm1 := max (d - 1.0) 0.0
+  if d ≤ 0.0 then some n
+  else if d ≤ 1.0 then some (n * (Float.floor (n / max a 1.0) + 1.0))
+  else
+    let gap := a * a - n * dm1
+    if gap ≤ 0.0 then none
+    else
+      let r := Float.floor (2.0 * dm1 * n / gap) + 1.0
+      let dX := r * a - 1.0
+      let lY := Float.floor (dX / dm1)
+      let dZ := (r + 1.0) * lY
+      let b3 := ((lY * lY + 4.0 * lY + 4.0) + 2.0 * d * lY * (lY * lY + 4.0 * lY + 1.0)) * dZ
+      let b4 := (4.0 * lY + 2.0) * dZ + n * (dZ + lY)
+      some (max ((2.0 * lY + 1.0) * dX) (2.0 * dZ + lY * max b3 b4))
+
+/-- `x` to two decimals. -/
+def fmt (x : Float) : String :=
+  if x.isNaN then "nan" else if x.isInf then (if x > 0 then "inf" else "-inf") else
+  let r := (x * 100).round
+  let sign := if r < 0 then "-" else ""
+  let n := r.abs.toUInt64.toNat
+  let frac := toString (n % 100)
+  s!"{sign}{n / 100}.{if frac.length < 2 then "0" ++ frac else frac}"
+
 /-- Every regime's terms for `inst` under `p`:
-1. `CertiFRI proven UD`: matches the exact Lean-verified theorems
-   (`goldilocks_pruned_fri_soundness` quadratic Berlekamp–Welch batching/commit over
-   `(Fri.claimRefs ...).length` with folding arity `2^logArity`, `DecodeMarginOff`
-   `2δ + ρ + 1/|D_min| ≤ 1` degree-slack radius at `ℓ_min`, `fractionLE_zeta_ood`
-   tight off-domain `2*|D| + max(degreeTerm, (quotient + 1) * k)`, and
-   `fractionLE_logup_pair_or_zero_denom` `(lookupWidth + 2) * lookupRows / |K|`).
-2. `unique decoding`: ideal linear unique-decoding bound (`p3-security`).
-3. `Johnson, BCHKS25` and `Johnson, DKT26`: list-decoding bounds (including `- log2 list`
-   on ALI, DEEP, and lookup; DKT26 falls back to BCHKS25 when `logTrace = 0`).
-4. `conjectured (2025/2010)`: ethSTARK / proximity-gap conjecture. -/
+1. `CertiFRI proven UD`: matches the exact Lean-verified theorems in `CertiFRI 4f563b7`:
+   - under `FriBatching::Tensor` (Protocol `v6` default): linear `Tensor2DMCA` /
+     `pcsErrTensor` batching `(kCol + kOpen) * (1 + δ) * |D| / |K|` and folding
+     `(1 + δ) * |D| / |K| / 2^commitPow`;
+   - under `powers` (legacy `v5` Horner): quadratic Berlekamp–Welch `certClaims * certQuad`;
+   with `DecodeMarginOff` `2δ + ρ + 1/|D_min| ≤ 1` degree-slack radius at `ℓ_min`,
+   off-domain DEEP `2*|D| + max(degreeTerm, (quotient + 1) * k)`, and LogUp
+   `(lookupWidth + 2) * lookupRows / |K|`.
+2. `CertiFRI proven Johnson`: matches `CertiFRI 4f563b7`'s unconditional Tier-2
+   `BatchedLineListCA` (`tensor2DMCA_johnson_of_curveListCA` linear `(kCol + kOpen)`
+   batching over `curveListCoeff`) + `GoldilocksExt3JohnsonStark` DEEP-ALI constraint
+   soundness (noting LogUp balance remains unique-decoding only in `CertiFRI 4f563b7`).
+3. `unique decoding`: BCHKS25 Corollary 1.4 linear unique-decoding bound (`p3-security` /
+   `soundcalc` UDR), with multilinear `kCol + kOpen` batching for `tensor` or `nf - 1`
+   for `powers`.
+4. `Johnson, BCHKS25` and `Johnson, DKT26`: list-decoding bounds using exact BCHKS25
+   Theorem 4.2 multilinear batching `ε_lin * (kCol + kOpen)` for `tensor` (matching
+   `soundcalc` JBR) or `ε_lin * (nf - 1)` for `powers`, including `- log2 list` on
+   ALI, DEEP, and lookup (DKT26 falls back to BCHKS25 when `logTrace = 0`).
+5. `conjectured (2025/2010)`: ethSTARK / proximity-gap conjecture. -/
 def terms (inst : Instance) (p : Parameters) : Array Regime := Id.run do
   let F := fieldBitsFor p.extensionDegree
   let colBits := collisionBitsFor p.digestBytes
+  let batchingMode := p.effectiveBatching
   let lt := nat inst.logTrace
   let lb := nat p.logBlowup
   let n := pow2 (lt + lb)
@@ -245,13 +409,22 @@ def terms (inst : Instance) (p : Parameters) : Array Regime := Id.run do
   let lookup := F - log2 (max ((nat inst.lookupWidth + 2) * nat inst.lookupRows) 1)
   let nf := max (nat inst.columns) 2
   let certClaims := max (nat inst.effectiveClaimRefs) 2
+  let kTensor := nat inst.effectiveTensorChallenges
+  let batchFactor := match batchingMode with
+    | .tensor => kTensor
+    | .powers => nf - 1.0
   let ellMin := inst.effectiveMinLogTrace
   let deltaUd := certDeltaUd ellMin p.logBlowup
-  let certQuad := n * (deltaUd * n + 1.0) + 1.0
   let certDeep := F - log2 (max (2.0 * n + certDegreeTerm) 1)
   let certLookup := F - log2 (max ((nat inst.lookupWidth + 2) * nat inst.lookupRows) 1)
-  let certBatch := F - log2 (max (certClaims * certQuad) 1)
-  let certCommit := F - log2 (max (arity * certQuad) 1) + commitPow
+  let (certBatch, certCommit) := match batchingMode with
+    | .tensor =>
+      (F - log2 (max (kTensor * (1.0 + deltaUd) * n) 1),
+        F - log2 (max ((1.0 + deltaUd) * n) 1) + commitPow)
+    | .powers =>
+      let certQuad := n * (deltaUd * n + 1.0) + 1.0
+      (F - log2 (max (certClaims * certQuad) 1),
+        F - log2 (max (arity * certQuad) 1) + commitPow)
   let certQuery := queryPow - queries * log2 (1.0 - deltaUd)
   let alpha := (1 + (k + combo) / n) / 2
   let udrCommit := F - log2 (max (fold * (n + 1)) 1) + commitPow
@@ -259,11 +432,47 @@ def terms (inst : Instance) (p : Parameters) : Array Regime := Id.run do
     { name := "CertiFRI proven UD"
       terms := #[("ALI", ali), ("DEEP", certDeep), ("lookup", certLookup),
         ("batching", certBatch), ("commit", certCommit),
-        ("query", certQuery), ("collision", colBits)] },
-    { name := "unique decoding"
-      terms := #[("ALI", ali), ("DEEP", deep), ("lookup", lookup),
-        ("batching", F - ((lt + lb) + log2 (nf - 1))), ("commit", udrCommit),
-        ("query", queryPow - queries * log2 alpha), ("collision", colBits)] }]
+        ("query", certQuery), ("collision", colBits)] }]
+  -- CertiFRI 4f563b7 Tier-2 BatchedLineListCA + GoldilocksExt3JohnsonStark regime
+  let mut bestCertJ : Option (Float × Regime) := none
+  if p.logBlowup ≥ 1 then
+    let sqrtRho := Float.sqrt rho
+    for step in [2:120] do
+      let theta := (1.0 + 1.0 / nat step) * sqrtRho
+      if theta < 1.0 && rho < theta * theta then
+        let lJ := (theta - rho) / (theta * theta - rho)
+        if let some cT := certCurveListCoeff n k theta then
+          let hkmOk : Bool := match batchingMode with
+            | .tensor =>
+              decide (log2 (max (cT + lJ * (1.0 - theta) * n + 1.0) 1) + kTensor ≤ F)
+            | .powers => true
+          if hkmOk then
+            let jBatch := match batchingMode with
+              | .tensor => F - log2 (max (kTensor * (cT + 2.0 * lJ * (1.0 - theta) * n)) 1)
+              | .powers => F - log2 (max ((certClaims - 1.0) * cT + lJ * (1.0 - theta) * n) 1)
+            let jCommit := F - log2 (max (arity * cT + lJ * (1.0 - theta) * n) 1) + commitPow
+            let jAli := F - log2 (max (lJ * max (nat inst.constraints) 1) 1)
+            let jDeep := F - log2 (max (lJ * certDegreeTerm + 2.0 * n) 1)
+            let jQuery := queryPow - queries * log2 theta
+            let r : Regime := {
+              name := "CertiFRI proven Johnson"
+              terms := #[("ALI", jAli), ("DEEP", jDeep), ("batching", jBatch),
+                ("commit", jCommit), ("query", jQuery), ("collision", colBits)] }
+            match bestCertJ with
+            | some (_, b) => if r.betterThan b then bestCertJ := some (theta, r)
+            | none => bestCertJ := some (theta, r)
+  match bestCertJ with
+  | some (theta, r) =>
+    regimes := regimes.push { r with name := s!"{r.name} (θ={fmt theta})" }
+  | none =>
+    regimes := regimes.push {
+      name := "CertiFRI proven Johnson"
+      terms := #[("hKM", 0.0), ("collision", colBits)] }
+  regimes := regimes.push {
+    name := "unique decoding"
+    terms := #[("ALI", ali), ("DEEP", deep), ("lookup", lookup),
+      ("batching", F - ((lt + lb) + log2 batchFactor)), ("commit", udrCommit),
+      ("query", queryPow - queries * log2 alpha), ("collision", colBits)] }
   for (label, lineCount) in [("Johnson, BCHKS25 (3152b14a)", false),
       ("Johnson, DKT26 (4615dcd)", true)] do
     let useLineCount := lineCount && inst.logTrace > 0
@@ -273,13 +482,13 @@ def terms (inst : Instance) (p : Parameters) : Array Regime := Id.run do
       let (commitLinear, batching) :=
         if useLineCount then
           let lc := 3 + (lt + lb) + 3 * log2 ms - log2 3 - (log2 (1 - pow2 (-lt)) - lb)
-          (F - lc - log2 fold + commitPow, F - (lc + log2 (nf - 1)))
+          (F - lc - log2 fold + commitPow, F - (lc + log2 batchFactor))
         else
           let pp := 1 - Float.sqrt rho * (1 + 0.5 / nat m)
-          let eps := ((2 * Float.pow ms 5 + 3 * ms * pp * rho) * n / (3 * rho * Float.sqrt rho)
-            + ms / Float.sqrt rho) * fold
-          (F - log2 (max eps 1) + commitPow,
-            F - ((lt + lb) + log2 (2 * Float.pow ms 5 / 3) + 1.5 * lb + log2 (nf - 1)))
+          let epsLin := (2 * Float.pow ms 5 + 3 * ms * pp * rho) * n / (3 * rho * Float.sqrt rho)
+            + ms / Float.sqrt rho
+          (F - log2 (max (epsLin * fold) 1) + commitPow,
+            F - log2 (max (epsLin * batchFactor) 1))
       let commit := min commitLinear
         (F - nat p.logArity - log2 (n + 1) - log2 (2 * nat m + 1) + 0.5 * log2 rho + commitPow)
       let list := ms / Float.sqrt rho
@@ -293,7 +502,7 @@ def terms (inst : Instance) (p : Parameters) : Array Regime := Id.run do
           ("query", queryPow - queries * log2 ((1 + 0.5 / nat m) * Float.sqrt rho)),
           ("collision", colBits)] }
       match best with
-      | some (_, b) => if regime.limit.2 > b.limit.2 then best := some (m, regime)
+      | some (_, b) => if regime.betterThan b then best := some (m, regime)
       | none => best := some (m, regime)
     if let some (m, r) := best then
       regimes := regimes.push { r with name := s!"{r.name}, m={m}" }
@@ -304,15 +513,6 @@ def terms (inst : Instance) (p : Parameters) : Array Regime := Id.run do
       ("query", queries * (-log2 (rho + eta)) + queryPow), ("collision", colBits)] }
   return regimes
 
-/-- `x` to two decimals. -/
-def fmt (x : Float) : String :=
-  if x.isNaN then "nan" else if x.isInf then (if x > 0 then "inf" else "-inf") else
-  let r := (x * 100).round
-  let sign := if r < 0 then "-" else ""
-  let n := r.abs.toUInt64.toNat
-  let frac := toString (n % 100)
-  s!"{sign}{n / 100}.{if frac.length < 2 then "0" ++ frac else frac}"
-
 /-- One parameter set's report: every regime's terms for `inst` (described by
 `source`) under `p`. -/
 def report (source : String) (inst : Instance) (p : Parameters) : String := Id.run do
@@ -320,15 +520,21 @@ def report (source : String) (inst : Instance) (p : Parameters) : String := Id.r
   let minUdStr := match minLogTraceForUdBits p with
     | some ell => s!"ℓ ≥ {ell}"
     | none => "unreachable"
+  let tensorDetail := match inst.effectiveKCol, inst.effectiveKOpen with
+    | some kc, some ko => s!"kCol+kOpen = {kc + ko} (kCol={kc}, kOpen={ko})"
+    | _, _ => s!"kTensor = {inst.effectiveTensorChallenges} (from claimRefs)"
   let mut lines := #[
-    s!"key: {source}, ext Fp^{p.extensionDegree}, blowup 2^{p.logBlowup}, " ++
+    s!"key: {source}, proto v{p.protocolVersion}, ext Fp^{p.extensionDegree}, " ++
+      s!"batching {p.effectiveBatching.label}, digest {p.digestBytes}B, blowup 2^{p.logBlowup}, " ++
       s!"{p.queries} queries, query pow {p.queryPow}, commit pow {p.commitPow}, " ++
       s!"arity 2^{p.logArity}, {p.conjecturedBits} conjectured query bits",
     s!"instance: trace 2^{inst.logTrace} (min trace 2^{ellMin}), {inst.columns} batched columns " ++
       s!"({inst.effectiveClaimRefs} FRI claim refs), {inst.constraints} constraints, " ++
       s!"max degree {inst.maxDegree} (quotient {inst.effectiveQuotient}), " ++
       s!"lookup rows {inst.lookupRows}, lookup width {inst.lookupWidth}",
-    s!"CertiFRI DecodeMarginOff: δ(ℓ_min={ellMin}) = {fmt (certDeltaUd ellMin p.logBlowup)}, " ++
+    s!"CertiFRI Tensor/Cap: {tensorDetail}, logMaxHeight = {inst.logTrace + p.logBlowup}, " ++
+      s!"Tier-2 tensorCapOk (≤32,≤32) = {tensorCapOk inst p}; " ++
+      s!"DecodeMarginOff δ(ℓ_min={ellMin}) = {fmt (certDeltaUd ellMin p.logBlowup)}, " ++
       s!"min ℓ for δ > 0: ℓ ≥ {minPositiveUdLogTrace p.logBlowup}, " ++
       s!"min ℓ for ≥{Aiur.minProvableUdBits}b UD: {minUdStr}"]
   for r in terms inst p do
@@ -340,18 +546,21 @@ def report (source : String) (inst : Instance) (p : Parameters) : String := Id.r
 /-- Security regime targeted by `--require-min-bits` / `--regime`. -/
 inductive RegimeKind where
   | proven
+  | provenJohnson
   | johnson
   | conjectured
   deriving BEq, Repr
 
 def RegimeKind.parse? : String → Option RegimeKind
   | "proven" => some .proven
+  | "proven-johnson" | "certifri-johnson" => some .provenJohnson
   | "johnson" => some .johnson
   | "conjectured" => some .conjectured
   | _ => none
 
 def RegimeKind.label : RegimeKind → String
   | .proven => "proven"
+  | .provenJohnson => "proven-johnson"
   | .johnson => "johnson"
   | .conjectured => "conjectured"
 
@@ -362,6 +571,7 @@ def regimeSecurity (inst : Instance) (p : Parameters) (kind : RegimeKind) :
   let rs : Array Regime := terms inst p
   let selected : Array Regime := match kind with
     | .proven => rs.filter fun (r : Regime) => r.name == "CertiFRI proven UD"
+    | .provenJohnson => rs.filter fun (r : Regime) => r.name.startsWith "CertiFRI proven Johnson"
     | .johnson => rs.filter fun (r : Regime) => r.name.startsWith "Johnson"
     | .conjectured => rs.filter fun (r : Regime) => r.name.startsWith "conjectured"
   selected.foldl (init := ("none", "none", 1.0e300)) fun best (r : Regime) =>

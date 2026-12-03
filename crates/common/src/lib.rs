@@ -2,10 +2,47 @@
 //!
 //! Provides content-addressed identifiers ([`Address`](address::Address)),
 //! interned hierarchical names and scalar binder/constant metadata ([`env`]),
-//! and primitive constant addresses ([`prim_addrs::PrimAddrs`]).
+//! primitive constant addresses ([`prim_addrs::PrimAddrs`]), and shared host
+//! allocator purging ([`release_host_memory`]).
 
 pub mod address;
 pub mod prim_addrs;
+
+/// Best-effort host allocator purge at stage, shard, and partition boundaries
+/// so released multi-gigabyte arenas return to the OS promptly instead of
+/// ratcheting RSS across long runs.
+///
+/// On Linux glibc, serializes calls via a mutex, asks mimalloc (if linked in
+/// the process and exposing `mi_collect`) to purge abandoned arenas via
+/// `mi_collect(true)`, and calls `malloc_trim(0)` to return free glibc heap
+/// pages. No-op on other targets.
+pub fn release_host_memory() {
+  #[cfg(all(target_os = "linux", target_env = "gnu"))]
+  {
+    use std::ffi::{c_char, c_void};
+    use std::sync::{Mutex, PoisonError};
+
+    unsafe extern "C" {
+      fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+      fn malloc_trim(pad: usize) -> i32;
+    }
+
+    static TRIM_LOCK: Mutex<()> = Mutex::new(());
+    let _guard = TRIM_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+
+    // RTLD_DEFAULT is NULL on glibc Linux. If the embedding binary links
+    // mimalloc, ask it to purge abandoned arenas before trimming glibc heaps.
+    let mi_collect =
+      unsafe { dlsym(std::ptr::null_mut(), c"mi_collect".as_ptr()) };
+    if !mi_collect.is_null() {
+      // SAFETY: `mi_collect` has C signature `void mi_collect(bool force)`.
+      let collect: unsafe extern "C" fn(bool) =
+        unsafe { std::mem::transmute(mi_collect) };
+      unsafe { collect(true) };
+    }
+    let _ = unsafe { malloc_trim(0) };
+  }
+}
 
 /// Hierarchical names and scalar metadata shared across crates.
 pub mod env {
@@ -301,6 +338,20 @@ pub mod env {
       assert!(!table.contains_key(&absent));
       // Valid neighbour: an equal name built separately is found.
       assert_eq!(table.get(&Name::str(Name::anon(), "x".into())), Some(&1));
+    }
+
+    #[test]
+    fn release_host_memory_is_safe_under_concurrency() {
+      std::thread::scope(|scope| {
+        for _ in 0..4 {
+          scope.spawn(|| {
+            let scratch = vec![0u8; 64 * 1024];
+            let _ = std::hint::black_box(&scratch);
+            drop(scratch);
+            crate::release_host_memory();
+          });
+        }
+      });
     }
   }
 }

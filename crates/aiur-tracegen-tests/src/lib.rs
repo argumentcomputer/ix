@@ -1,5 +1,14 @@
 //! Tests only: see `tests/compiled.rs`. With feature `cuda`, the compiled
-//! trace bundles of `aiur`'s depth, grouping and memory fixtures.
+//! trace bundles of `aiur`'s depth, grouping, memory and arena-read fixtures.
+
+#[cfg(feature = "cuda")]
+pub mod arena_fixture;
+
+#[cfg(feature = "cuda")]
+#[allow(warnings, clippy::all, clippy::pedantic)]
+pub mod arena {
+  include!(concat!(env!("OUT_DIR"), "/arena/bundle.rs"));
+}
 
 #[cfg(feature = "cuda")]
 #[allow(warnings, clippy::all, clippy::pedantic)]

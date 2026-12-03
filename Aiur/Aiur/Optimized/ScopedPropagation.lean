@@ -1,5 +1,7 @@
 import Aiur.Optimized.ControlCertificate
 import Aiur.Optimized.AffineEquation
+import Std.Data.HashMap
+import Std.Data.HashSet
 
 namespace Aiur.Optimized.ScopedPropagation
 
@@ -223,9 +225,245 @@ def identity (chip : ScopedChip F) : Degree.Checked chip :=
   ⟨chip, ⟨fun _ a valid => ⟨a, valid, rfl, rfl⟩,
     fun _ a valid => ⟨a, valid, rfl, rfl⟩⟩, rfl, rfl, rfl⟩
 
+/-! ## Certified O(E) Hash-Indexed Scoped Propagation -/
+
+private def ancestorSets (chip : ScopedChip F) : Array (Std.HashSet ScopeId) :=
+  chip.scopes.map fun scope =>
+    scope.path.foldl (init := ({} : Std.HashSet ScopeId)) fun acc tag =>
+      match (chip.choices[tag.1]?).bind fun choice => choice.children[tag.2]? with
+      | some owner => acc.insert owner
+      | none => acc
+
+private def availableFast (anc : Array (Std.HashSet ScopeId)) (owner current : ScopeId) : Bool :=
+  owner == 0 || owner == current || (anc[current]?.map (·.contains owner)).getD false
+
+private def taggedEntries (chip : ScopedChip F) (anc : Array (Std.HashSet ScopeId)) :
+    Array (Equation F × Option (Witness × Polynomial F) × Bool) :=
+  let defs := chip.equations.map fun eq => (eq, definition? eq.polynomial)
+  let byId := defs.foldl (init := ({} : Std.HashMap Witness (List ScopeId))) fun acc (eq, d?) =>
+    match d? with
+    | none => acc
+    | some (id, _) => acc.insert id (eq.scope :: acc.getD id [])
+  defs.map fun (eq, d?) =>
+    let kept := eq.scope == 0 || match d? with
+      | none => false
+      | some (id, _) =>
+          !(byId.getD id []).any fun sc => sc < eq.scope && availableFast anc sc eq.scope
+    (eq, d?, kept)
+
+private theorem taggedEntries_fst (chip : ScopedChip F) (anc : Array (Std.HashSet ScopeId)) :
+    (taggedEntries chip anc).map (·.1) = chip.equations := by
+  unfold taggedEntries
+  simp [Array.map_map, Function.comp_def]
+
+private def basisOfTagged (chip : ScopedChip F)
+    (tagged : Array (Equation F × Option (Witness × Polynomial F) × Bool)) : ScopedChip F :=
+  { chip with equations := (tagged.filter (·.2.2)).map (·.1), cells := #[] }
+
+private def keptFactsOfTagged (chip : ScopedChip F)
+    (tagged : Array (Equation F × Option (Witness × Polynomial F) × Bool)) :
+    List (Fact (basisOfTagged chip tagged)) :=
+  let basis := basisOfTagged chip tagged
+  (tagged.filter (·.2.2)).toList.attach.filterMap fun ⟨entry, hmem⟩ =>
+    match entry.2.1 with
+    | none => none
+    | some (id, value) =>
+        if checked : entry.1.polynomial.solution? id = some value then
+          have eqMem : entry.1 ∈ basis.equations.toList := by
+            simp only [basis, basisOfTagged, Array.toList_map, List.mem_map]
+            exact ⟨entry, hmem, rfl⟩
+          some ⟨entry.1.scope, id, value, fun _ a valid active =>
+            Polynomial.solution?_sound checked a
+              ((mul_eq_zero.mp (valid.1 entry.1 eqMem)).resolve_left active)⟩
+        else none
+
+private def indexFacts {basis : ScopedChip F} (fs : List (Fact basis)) :
+    Std.HashMap Witness (List (Fact basis)) :=
+  fs.foldr (fun fact acc => acc.insert fact.id (fact :: acc.getD fact.id [])) {}
+
+private def replacementMap {basis : ScopedChip F}
+    (anc : Array (Std.HashSet ScopeId))
+    (factMap : Std.HashMap Witness (List (Fact basis))) (scope : ScopeId)
+    (id : Witness) : Polynomial F :=
+  match factMap[id]? with
+  | none => .var id
+  | some bucket =>
+      match bucket.find? (fun fact =>
+          fact.id == id && availableFast anc fact.scope scope && available basis fact.scope scope) with
+      | none => .var id
+      | some fact => fact.value
+
+private theorem replacementMap_denote {basis : ScopedChip F} (checked : Control.Certificate basis)
+    (anc : Array (Std.HashSet ScopeId))
+    (factMap : Std.HashMap Witness (List (Fact basis))) {rom : WireROM F} {a : Witness → F}
+    (valid : basis.ValidAssignment rom a) {scope : ScopeId}
+    (active : (basis.activation scope).denote a ≠ 0) (id : Witness) :
+    (replacementMap anc factMap scope id).denote a = a id := by
+  unfold replacementMap
+  split
+  · rfl
+  · split
+    · rfl
+    · rename_i fact found
+      have selected := List.find?_some found
+      simp only [Bool.and_eq_true, beq_iff_eq] at selected
+      obtain ⟨⟨same, _⟩, avail⟩ := selected
+      exact same ▸ (fact.sound rom a valid (available_active checked valid avail active)).symm
+
+private def expressionMap {basis : ScopedChip F}
+    (anc : Array (Std.HashSet ScopeId))
+    (factMap : Std.HashMap Witness (List (Fact basis))) (scope : ScopeId)
+    (p : Polynomial F) : Polynomial F :=
+  (p.subst (replacementMap anc factMap scope)).simplify
+
+private theorem expressionMap_denote {basis : ScopedChip F} (checked : Control.Certificate basis)
+    (anc : Array (Std.HashSet ScopeId))
+    (factMap : Std.HashMap Witness (List (Fact basis))) {rom : WireROM F} {a : Witness → F}
+    (valid : basis.ValidAssignment rom a) {scope : ScopeId}
+    (active : (basis.activation scope).denote a ≠ 0) (p : Polynomial F) :
+    (expressionMap anc factMap scope p).denote a = p.denote a := by
+  simp only [expressionMap, Polynomial.denote_simplify, Polynomial.denote_subst]
+  exact Polynomial.denote_congr p (fun id _ => replacementMap_denote checked anc factMap valid active id)
+
+private def transformFast (chip : ScopedChip F)
+    (tagged : Array (Equation F × Option (Witness × Polynomial F) × Bool))
+    (anc : Array (Std.HashSet ScopeId))
+    (factMap : Std.HashMap Witness (List (Fact (basisOfTagged chip tagged)))) : ScopedChip F :=
+  let expr := expressionMap anc factMap
+  { chip with
+    equations := tagged.map fun (eq, _, kept) =>
+      if kept then eq else { eq with polynomial := expr eq.scope eq.polynomial }
+    calls := chip.calls.map fun call =>
+      { call with args := call.args.map (WireValue.map (expr call.scope)) }
+    cells := chip.cells.map fun cell =>
+      { cell with address := expr cell.scope cell.address, value := cell.value.map (expr cell.scope) } }
+
+private theorem basisOfTagged_of_source {chip : ScopedChip F}
+    {tagged : Array (Equation F × Option (Witness × Polynomial F) × Bool)}
+    (htag : tagged.map (·.1) = chip.equations)
+    {rom : WireROM F} {a : Witness → F} (valid : chip.ValidAssignment rom a) :
+    (basisOfTagged chip tagged).ValidAssignment rom a := by
+  refine ⟨?_, by simp [basisOfTagged]⟩
+  intro eq member
+  simp only [basisOfTagged, Array.toList_map, Array.toList_filter, List.mem_map, List.mem_filter] at member
+  obtain ⟨entry, ⟨hmem, _⟩, rfl⟩ := member
+  have hmemEq : entry.1 ∈ chip.equations.toList := by
+    rw [← htag, Array.toList_map]
+    exact List.mem_map.mpr ⟨entry, hmem, rfl⟩
+  exact valid.1 entry.1 hmemEq
+
+private theorem basisOfTagged_of_target {chip : ScopedChip F}
+    {tagged : Array (Equation F × Option (Witness × Polynomial F) × Bool)}
+    {anc : Array (Std.HashSet ScopeId)}
+    {factMap : Std.HashMap Witness (List (Fact (basisOfTagged chip tagged)))}
+    {rom : WireROM F} {a : Witness → F}
+    (valid : (transformFast chip tagged anc factMap).ValidAssignment rom a) :
+    (basisOfTagged chip tagged).ValidAssignment rom a := by
+  refine ⟨?_, by simp [basisOfTagged]⟩
+  intro eq member
+  simp only [basisOfTagged, Array.toList_map, Array.toList_filter, List.mem_map, List.mem_filter] at member
+  obtain ⟨entry, ⟨hmem, hkept⟩, rfl⟩ := member
+  have present : entry.1 ∈ (transformFast chip tagged anc factMap).equations.toList := by
+    simp only [transformFast, Array.toList_map, List.mem_map]
+    exact ⟨entry, hmem, by simp [hkept]⟩
+  exact valid.1 entry.1 present
+
+private theorem valid_iff_fast {chip : ScopedChip F}
+    {tagged : Array (Equation F × Option (Witness × Polynomial F) × Bool)}
+    {anc : Array (Std.HashSet ScopeId)}
+    {factMap : Std.HashMap Witness (List (Fact (basisOfTagged chip tagged)))}
+    (htag : tagged.map (·.1) = chip.equations)
+    (checked : Control.Certificate (basisOfTagged chip tagged))
+    {rom : WireROM F} {a : Witness → F}
+    (valid : (basisOfTagged chip tagged).ValidAssignment rom a) :
+    (transformFast chip tagged anc factMap).ValidAssignment rom a ↔ chip.ValidAssignment rom a := by
+  have expr {scope : ScopeId} (active : (chip.activation scope).denote a ≠ 0) (p : Polynomial F) :=
+    expressionMap_denote checked anc factMap valid active p
+  unfold ScopedChip.ValidAssignment
+  apply and_congr
+  · rw [← htag]
+    simp only [transformFast, Array.toList_map, List.forall_mem_map]
+    apply forall_congr'
+    intro entry
+    apply forall_congr'
+    intro _
+    rcases entry with ⟨eq, _, kept⟩
+    cases kept with
+    | true => rfl
+    | false =>
+        change (chip.activation eq.scope).denote a *
+            (expressionMap anc factMap eq.scope eq.polynomial).denote a = 0 ↔
+          (chip.activation eq.scope).denote a * eq.polynomial.denote a = 0
+        by_cases active : (chip.activation eq.scope).denote a = 0
+        · simp [active]
+        · rw [expr active]
+  · simp only [transformFast, Array.toList_map, List.forall_mem_map]
+    apply forall_congr'
+    intro cell
+    apply forall_congr'
+    intro _
+    apply imp_congr_right
+    intro active
+    change (chip.activation cell.scope).denote a = 1 at active
+    have nonzero : (chip.activation cell.scope).denote a ≠ 0 := by rw [active]; exact one_ne_zero
+    simp only [WireValue.map_map, Function.comp_def, expr nonzero]
+
+private theorem premises_eq_fast {chip : ScopedChip F}
+    {tagged : Array (Equation F × Option (Witness × Polynomial F) × Bool)}
+    {anc : Array (Std.HashSet ScopeId)}
+    {factMap : Std.HashMap Witness (List (Fact (basisOfTagged chip tagged)))}
+    (checked : Control.Certificate (basisOfTagged chip tagged))
+    {rom : WireROM F} {a : Witness → F}
+    (valid : (basisOfTagged chip tagged).ValidAssignment rom a) :
+    (transformFast chip tagged anc factMap).premises a = chip.premises a := by
+  simp only [ScopedChip.premises, transformFast, Array.toList_map, List.filterMap_map]
+  apply List.filterMap_congr
+  intro call _
+  change (if (chip.activation call.scope).denote a = 1 then _ else _) = _
+  split
+  · rename_i active
+    have nonzero : (chip.activation call.scope).denote a ≠ 0 := by rw [active]; exact one_ne_zero
+    have args : call.args.map (WireValue.map (fun p =>
+        (expressionMap anc factMap call.scope p).denote a)) =
+        call.args.map (WireValue.map (Circuit.ArithExpr.denote a)) := by
+      apply List.map_congr_left
+      intro wire _
+      exact WireValue.map_congr wire (fun p _ => expressionMap_denote checked anc factMap valid nonzero p)
+    simp only [Call.message, List.map_map, WireValue.map_map, Function.comp_def, args]
+  · rfl
+
+private theorem equivalent_fast (chip : ScopedChip F)
+    (tagged : Array (Equation F × Option (Witness × Polynomial F) × Bool))
+    (anc : Array (Std.HashSet ScopeId))
+    (factMap : Std.HashMap Witness (List (Fact (basisOfTagged chip tagged))))
+    (htag : tagged.map (·.1) = chip.equations)
+    (checked : Control.Certificate (basisOfTagged chip tagged)) :
+    chip.Equivalent (transformFast chip tagged anc factMap) := by
+  constructor
+  · intro rom a valid
+    have basis := basisOfTagged_of_source htag valid
+    exact ⟨a, (valid_iff_fast htag checked basis).mpr valid, rfl, premises_eq_fast checked basis⟩
+  · intro rom a valid
+    have basis := basisOfTagged_of_target valid
+    exact ⟨a, (valid_iff_fast htag checked basis).mp valid, rfl, (premises_eq_fast checked basis).symm⟩
+
+/-- O(E) hash-indexed equivalent of `transform`, sharing the exact same
+transformation pipeline as `run`. -/
+def transformIndexed (chip : ScopedChip F) : ScopedChip F :=
+  let anc := ancestorSets chip
+  let tagged := taggedEntries chip anc
+  let factMap := indexFacts (keptFactsOfTagged chip tagged)
+  transformFast chip tagged anc factMap
+
 def run (chip : ScopedChip F) : Except String (Degree.Checked chip) := do
-  if checked : Control.Certificate (anchors chip) then
-    return ⟨transform chip, equivalent chip checked, rfl, rfl, rfl⟩
+  let anc := ancestorSets chip
+  let tagged := taggedEntries chip anc
+  let basis := basisOfTagged chip tagged
+  if checked : Control.Certificate basis then
+    let factMap := indexFacts (keptFactsOfTagged chip tagged)
+    return ⟨transformFast chip tagged anc factMap,
+      equivalent_fast chip tagged anc factMap (taggedEntries_fst chip anc) checked,
+      rfl, rfl, rfl⟩
   else throw s!"invalid scoped-propagation control certificate in {chip.name}"
 
 end Aiur.Optimized.ScopedPropagation

@@ -10,7 +10,7 @@ use crate::{
 use ix_common::address::Address;
 use ixon::shard::AggNode;
 use rustc_hash::FxHashMap;
-use std::sync::Arc;
+use std::{cmp::Reverse, collections::BinaryHeap, sync::Arc};
 
 pub const WRAP_RAM_BYTES: usize = 195 * GIB;
 
@@ -319,4 +319,142 @@ pub fn subtree_plan(
   }
   let upper: Vec<usize> = (0..ops.len()).filter(|&i| above[i]).collect();
   (frontier, upper)
+}
+
+fn node_height(tree: &AggNode) -> usize {
+  match tree {
+    AggNode::Leaf(_) => 0,
+    AggNode::Internal(left, right) => {
+      1 + node_height(left).max(node_height(right))
+    },
+  }
+}
+
+fn subtree_stats(
+  tree: &AggNode,
+  leaf_cost: &FxHashMap<u32, u64>,
+) -> (u64, u32) {
+  match tree {
+    AggNode::Leaf(id) => (leaf_cost.get(id).copied().unwrap_or(1).max(1), *id),
+    AggNode::Internal(left, right) => {
+      let (lc, lmin) = subtree_stats(left, leaf_cost);
+      let (rc, rmin) = subtree_stats(right, leaf_cost);
+      (lc.saturating_add(rc), lmin.min(rmin))
+    },
+  }
+}
+
+fn collect_bottom_subtrees(
+  tree: &AggNode,
+  keep_bottom_levels: usize,
+  out: &mut Vec<AggNode>,
+) {
+  if node_height(tree) <= keep_bottom_levels {
+    out.push(tree.clone());
+    return;
+  }
+  match tree {
+    AggNode::Leaf(_) => out.push(tree.clone()),
+    AggNode::Internal(left, right) => {
+      collect_bottom_subtrees(left, keep_bottom_levels, out);
+      collect_bottom_subtrees(right, keep_bottom_levels, out);
+    },
+  }
+}
+
+/// Reshapes only the top levels of `tree` above `keep_bottom_levels` by
+/// predicted leaf cost (Huffman / lightest-first pairing), keeping every bottom
+/// min-cut subtree of height `<= keep_bottom_levels` intact so cross-shard
+/// assumptions still discharge locally while the heaviest / slowest subtree
+/// meets the root directly to shorten the serial top-of-tree tail.
+///
+/// Deterministic: ties break by smallest minimum leaf id. Note that changing
+/// the tree shape changes structural root statement bytes, so callers must
+/// opt in explicitly and persist the reshaped manifest for verification.
+pub fn reshape_top_levels_by_cost(
+  tree: &AggNode,
+  leaf_cost: &FxHashMap<u32, u64>,
+  keep_bottom_levels: usize,
+) -> AggNode {
+  let mut subtrees = Vec::new();
+  collect_bottom_subtrees(tree, keep_bottom_levels, &mut subtrees);
+  if subtrees.len() <= 2 {
+    return tree.clone();
+  }
+  let mut nodes: Vec<Option<AggNode>> =
+    subtrees.into_iter().map(Some).collect();
+  let mut heap: BinaryHeap<Reverse<(u64, u32, usize)>> = BinaryHeap::new();
+  for (idx, node) in nodes.iter().enumerate() {
+    let (cost, min_id) = subtree_stats(node.as_ref().unwrap(), leaf_cost);
+    heap.push(Reverse((cost, min_id, idx)));
+  }
+  while heap.len() > 1 {
+    let Reverse((lc, lmin, lidx)) = heap.pop().unwrap();
+    let Reverse((rc, rmin, ridx)) = heap.pop().unwrap();
+    let left = nodes[lidx].take().unwrap();
+    let right = nodes[ridx].take().unwrap();
+    let merged = AggNode::Internal(Box::new(left), Box::new(right));
+    let next_idx = nodes.len();
+    nodes.push(Some(merged));
+    heap.push(Reverse((lc.saturating_add(rc), lmin.min(rmin), next_idx)));
+  }
+  let Reverse((_, _, root_idx)) = heap.pop().unwrap();
+  nodes[root_idx].take().unwrap()
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  fn balanced(ids: &[u32]) -> AggNode {
+    if ids.len() == 1 {
+      return AggNode::Leaf(ids[0]);
+    }
+    let (l, r) = ids.split_at(ids.len() / 2);
+    AggNode::Internal(Box::new(balanced(l)), Box::new(balanced(r)))
+  }
+
+  fn leaves(tree: &AggNode, out: &mut Vec<u32>) {
+    match tree {
+      AggNode::Leaf(id) => out.push(*id),
+      AggNode::Internal(l, r) => {
+        leaves(l, out);
+        leaves(r, out);
+      },
+    }
+  }
+
+  #[test]
+  fn reshape_top_levels_preserves_bottom_subtrees_and_lifts_straggler() {
+    let ids: Vec<u32> = (0..16).collect();
+    let tree = balanced(&ids);
+    let mut costs: FxHashMap<u32, u64> =
+      ids.iter().map(|&id| (id, 10u64)).collect();
+    // Make the last 2-leaf bottom subtree (14, 15) a heavy straggler.
+    costs.insert(14, 500);
+    costs.insert(15, 500);
+
+    // Keep bottom 1 level (each 2-leaf min-cut pair intact), reshape above.
+    let reshaped = reshape_top_levels_by_cost(&tree, &costs, 1);
+
+    // Exact same leaf set.
+    let mut got = Vec::new();
+    leaves(&reshaped, &mut got);
+    got.sort_unstable();
+    assert_eq!(got, ids);
+
+    // The heavy bottom pair (14, 15) must sit directly as a child of the root
+    // (depth 1 instead of depth 3), cutting serial top-of-tree tail depth.
+    let AggNode::Internal(left, right) = &reshaped else {
+      panic!("expected internal root");
+    };
+    let expected_heavy = AggNode::Internal(
+      Box::new(AggNode::Leaf(14)),
+      Box::new(AggNode::Leaf(15)),
+    );
+    assert!(
+      left.as_ref() == &expected_heavy || right.as_ref() == &expected_heavy,
+      "heavy bottom pair should join directly at the root: {reshaped:?}"
+    );
+  }
 }

@@ -7,56 +7,41 @@ Blake3 Merkle commitments and `FriBatching::Tensor`. Curve arithmetic starts
 when the FRI verifier is translated into curve scalar-field constraints.
 
 BN254 is unconditional, including builds with `--no-default-features`.
-The main Cargo features are `parallel`, `plonk`, `groth16`, and `cuda`. Either
-final feature builds one shared gnark C archive. Combining a final
-feature with `cuda` enables its GPU backend.
-Compression runs inside `ix`. Lake enables the final features only for the
-`ix` executable, so other executables and tests never compile Go.
+The main Cargo features are `parallel`, `plonk`, `groth16`, and `cuda`.
+Final PLONK and Groth16 run natively in pure Rust (+ optional CUDA via sppark;
+the legacy Go/gnark C archive and `tools/gnark` have been removed).
 
 ```sh
 lake build ix
 IX_CUDA=1 lake build ix
-IX_CUDA=1 IX_PLONK=1 IX_GROTH16=1 lake build ix
 ```
 
-Lake's switches select these Cargo features: `IX_PLONK` and
-`IX_GROTH16` (both off by default, so compression ends at the ~2.1 KB
-recursive KZG proof and the default build needs no Go) select the final
-backends, and `IX_CUDA`
-enables CUDA for Aiur, FRI, KZG, and each selected final backend. Native
-BN254 arithmetic uses shared sppark/BLST support, and Rust calls stock gnark
-through its C archive. Groth16 CUDA links a separately installed, pinned ICICLE.
-Lake and Cargo default to `/usr/local`; `IX_GROTH16_ICICLE_ROOT` overrides the
-installation prefix. Core libraries belong in `<prefix>/lib` and CUDA modules
-in `<prefix>/lib/backend`. Lake validates and copies those libraries into
-`.lake/build/lib` beside `ix`. Provision ICICLE before building Ix; Lake does
-not compile it. Nix builds the pinned installation as `.#icicle-bn254`.
-Those libraries may contain other curves; Ix exposes only BN254.
+Lake's `IX_CUDA` switch enables CUDA for Aiur, FRI, KZG, and native PLONK/Groth16.
+Native BN254 and BLS12-381 arithmetic use arkworks and shared sppark/BLST support
+with zero Go or CGo dependencies.
 
 KZG uses authenticated Ignition parameters or explicit known-trapdoor
-development parameters. Final setup is independent: PLONK defaults to Ignition,
-while `--dev-final-srs` prepares local keys for either PLONK or Groth16. With
-`--dev-kzg-srs` as well, neither stage needs Ignition.
-Default verification pins one version of the verifying keys,
-[`0.5`](verifying-keys/0.5): one key per proof system, with the root layout,
+development parameters. Default verification pins one version of the verifying keys,
+[`0.7`](verifying-keys/0.7): recursive KZG verifying key and fixed root layout,
 statement prefix and Ignition parameters they were derived for. They belong to
 the formal IxVM and aggregation backends under the default STARK parameters
 ([STARK parameters](../../docs/stark-parameters.md)); see
 [Deriving the verifying keys](#deriving-the-verifying-keys) for how they are
 made. `ix verify` selects the key by the proof's tag and requires
 the packet's key identifier to name it; there is no catalog of alternatives.
-Bundled recursive KZG and PLONK proofs verify under Ignition. The release Groth16 key
-comes from a development setup, so Groth16 proving requires `--dev-final-srs`
-and verification requires `--dev-srs`. Use
-`ix compress PROOF --groth16 --dev-final-srs`, where `PROOF` is a
-store address or a serialized `Ixon.Proof` file containing its claim. File
-inputs are read without importing them into the store. See the
-[final backend guide](../../tools/gnark/README.md#bn254-groth16-final).
+Bundled recursive KZG proofs verify under Ignition; the legacy hand-written
+final PLONK and Groth16 (`pipeline::plonk`, `pipeline::groth16`) paths are
+retired and fail closed (`ix verify` rejects them). The archived 0.5 Groth16
+development key is `#[cfg(test)]`-only; no production Groth16 verifier exists.
+For final PLONK proofs over the Lean-compiled Aiur L3 stages, use the pure-Rust
+native PLONK backend (`aiur_backend/plonk/native/`, verified via
+`ix verify --l3-verifier <bundle> --l3-verifier-blake3 <pin>` or
+`IxL3PlonkVerifier.sol`).
 The library's `verify_with_vk` can
 verify recursive KZG proofs under an independently pinned key and statement.
-Local final keys use `verify_with_development_verifier`. The CLI requires
-`--verifier-bundle`, its independent `--verifier-bundle-blake3` pin, and
-`--dev-srs`; see [local development compression](../../docs/development-compression.md).
+Local development final keys use `verify_with_development_verifier`; the CLI
+requires `--verifier-bundle`, its independent `--verifier-bundle-blake3` pin,
+and `--dev-srs`.
 
 BN254 supports radix-2 domains through `2^28`; traces and quotient domains
 must both fit. Existing BN254 proof and verifier encodings are retained.
@@ -88,40 +73,28 @@ loading. Use `--dev-final-srs` as well for development final PLONK/Groth16 keys.
 statement, requiring `allow_development` when its parameters differ from the
 release. The default verifier accepts only the bundled keys.
 
-### Preparing a parameter release
+### Parameter release provenance
 
-The offline tool uses the same `gnark-ignition-verifier` revision and final two
-contributions as SP1: MAIN IGNITION manifest indices 174 and 175, positions 196
-and 197. It checks both complete contributions and their link, performs a KZG
-opening sanity check, and writes the retained prefix using gnark serialization.
-It does not verify contributor signatures. Authenticate the ceremony source as
-part of release review, and distribute the approved SRS alongside the release.
-
-```sh
-cd tools/gnark
-go run ./cmd/ignition -cache /path/to/transcripts -out /path/to/srs.bin
-```
-
-This is a release operation: it downloads both complete contributions if absent
-and holds their point arrays in memory. It is not run during builds or proving.
-The output retains the shifted basis beginning at `tau * G1`; the release key
-carries the full ceremony's public degree independently of the retained prefix.
-
-The parameter publisher must upload `srs.bin` to the existing
-`bn254/ignition/main-197/` release location before `ix compress setup` can
-install it.
+The pinned Ignition SRS file (`bn254-ignition-main-197/srs.bin`) is the trust
+root for BN254 recursive KZG proving: `ix compress setup` and
+`pipeline::prepare::check_release_srs` verify its exact SHA-256 digest and its
+G1/G2 anchors against the bundled recursive verifying key. The historical offline
+Go transcript-conversion tool (`tools/gnark/cmd/ignition`) has been removed;
+ceremony provenance rests on release review of the pinned `srs.bin` (MAIN
+IGNITION positions 196–197). To reproduce and check release-key derivation from
+a clean state, run `tools/rederive-release-keys.sh`.
 
 ## Proving and verification
 
 `ix compress ROOT` and `ix prove ... --compress kzg|plonk|groth16` automatically
 normalize the formal aggregate root (an `IXAGGR2` proof) using the versioned
-[version 0.5 layout](verifying-keys/0.5/root-layout.ixl).
+[version 0.7 layout](verifying-keys/0.7/root-layout.ixl).
 `--fixed-root` is an optional layout override from `ix compress layout`, and
 `ix compress normalize` writes the root input directory without compressing. The
 default layout covers `Nat.add_comm`, `Init+Std`, and full `Mathlib` 4.34.1
 roots with one more doubling of every circuit (`--headroom 1`). Its root
 verifier is the formal Protocol `v6` aggregation key, BLAKE3
-`d3813ae554af0aa6a24c5c72c796e17403756aa1f9cabbb08519ed4d767c9f13`.
+`5e7e50a2332f5c992863cac44263f265455e97b52e4df7647b460e6f8e73d000`.
 The default rejects another backend key, and normalization rejects executions
 that exceed the fixed bounds before allocating traces. A larger supported
 layout is a new release; `ix compress layout` derives one when a release is
@@ -225,48 +198,42 @@ ix compress layout --headroom 1 root-layout.ixl ROOT_ADDRESS...
 # the bundled keys do not cover yet, setup stops after this check.
 ix compress setup
 
-# The recursive key and the pins it fixes, then the PLONK key and a Groth16
-# development key (the final keys need Go 1.26.8 or later). Both publish their
-# caches where `ix compress` reads them.
+# The recursive key and the pins it fixes (no Go required). It publishes its
+# caches where `ix compress` reads them and refuses a cache directory that
+# already holds entries, as well as IX_KZG_SRS and IX_KZG_*_CACHE overrides.
+# Run `tools/rederive-release-keys.sh` for a clean-state reproduction check.
 cargo run --release --locked -p ix-proof-compression --example release_keys -- \
   ixvm-key aggr-key root-layout.ixl release ~/.ix/compression/cache
-cargo run --release --locked -p ix-proof-compression --features plonk,groth16 \
-  --example release_keys -- --finals ixvm-key aggr-key release/recursive-vk.bin \
-  release ~/.ix/compression/cache
 ```
 
 The four roots of version 0.2 need the same heights, so the root wrap's
 execution depends on the aggregation program rather than on the root's shape;
 the doubling is headroom. The recursive key took 1,256 s and 99 GB of peak
-memory, and the PLONK and Groth16 keys 492 s (289 s and 203 s) and 15 GB.
-Compressing a root under the new keys then took 2,326 s and 389 GB; a PLONK
-or Groth16 proof of it, resuming that run, about 2 minutes more. The Groth16
-key comes from a fresh development setup and differs on every run.
+memory (re-deriving 0.5's at 16 threads peaked at 115.6 GB).
+Compressing a root under the new keys then took 2,326 s and 389 GB.
 
-`release` then holds `root-layout.ixl`, `recursive-vk.bin`,
-`plonk-verifying-key.bin` and `groth16-development-verifying-key.bin`, and the
-tool prints every pin of `src/pipeline/verifying_keys.rs`. To publish them:
+`release` holds `root-layout.ixl` and `recursive-vk.bin`, and the tool prints
+the pins for `src/pipeline/verifying_keys.rs`. (Legacy Go/gnark final
+`plonk-verifying-key.bin` and `groth16-development-verifying-key.bin` derivation
+is retired.) To publish them:
 
-1. Copy the four files to `verifying-keys/VERSION/`, and set `VERSION` and the
-   printed pins in `src/pipeline/verifying_keys.rs`.
-2. Regenerate the PLONK Solidity verifier and its test proof
-   ([`contracts/plonk`](../../contracts/plonk/README.md)).
-3. Compress the wrapped root (`ix compress ROOT_ADDRESS`), check the result
+1. Copy `root-layout.ixl` and `recursive-vk.bin` to `verifying-keys/VERSION/`,
+   and set `VERSION` and the printed pins in `src/pipeline/verifying_keys.rs`.
+2. Compress the wrapped root (`ix compress ROOT_ADDRESS`), check the result
    with `ix verify`, and replace the proof `lake test -- compression-cli`
    verifies, `Tests/Fixtures/Compression/nat-add-comm.ixon-proof`, with it.
 
-## Final PLONK
+## Final PLONK (Aiur L3 native backend)
 
-```sh
-ix compress ROOT_PROOF_ADDRESS --plonk --out /path/to/empty-output
-```
-
-Install the released SRS or select a local copy with `IX_KZG_SRS`. The result
-includes the proof envelope, native and Solidity proof encodings, generated
-Solidity verifier and verifying key, which must equal the bundled key for
-`ix verify` to accept the proof. See the [gnark backend guide](../../tools/gnark/README.md)
-for Rust FFI tests, CUDA configuration, and artifact cache rules. On-chain verification uses the final PLONK verifier
-and [claim adapter](../../contracts/plonk/README.md).
+The legacy hand-written `ix compress --plonk` and `--groth16` paths (which
+previously invoked Go/gnark) are retired and return an error. Final PLONK
+proving and Solidity verifier export now run through the pure-Rust native
+PLONK-SCS backend (`src/aiur_backend/plonk/native/`) on the Lean-compiled Aiur
+L3 stages (`ix compress --aiur-stages`), verified via
+`ix verify --l3-verifier <bundle> --l3-verifier-blake3 <pin>` or on-chain via
+[`contracts/plonk`](../../contracts/plonk/README.md) (`IxL3PlonkVerifier.sol`).
+See [docs/aiur-compression-architecture.md](../../docs/aiur-compression-architecture.md)
+and [docs/ixcc-aiur-compiler.md](../../docs/ixcc-aiur-compiler.md).
 
 ## CUDA and profiling
 

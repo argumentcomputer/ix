@@ -1,5 +1,6 @@
 import Aiur.Tiling.Compiled
 import Aiur.Library.Field.BN254.Prime
+import Aiur.Library.Field.BLS12381.Prime
 
 /-!
 # Grouped circuits
@@ -1511,8 +1512,8 @@ theorem static_of_compiled_grouped {source : Generic.Source F} {entries : List S
     Shaped.check (Depth.system cfg prepared.system) (allChips plan) idOf root bound = true ∧
       (Depth.system cfg prepared.system).checkContext (Erasure.rawROM ⟨[]⟩) root = .ok () := by
   have entry' : name ∈ compiled.artifact.entries := by
-    rw [(Optimized.compile_stages compiled.compiled).2.2.1]; exact entry
-  have entryChip := Compiled.compile_entry_chip compiled.compiled entry
+    rw [compiled.valid.entries_eq]; exact entry
+  have entryChip := compiled.valid.entry_chip entry
   have sub : ∀ c ∈ allChips plan, c ∈ (Depth.system cfg prepared.system).chips := by
     intro c hc
     rcases List.mem_append.mp hc with hc | hc
@@ -1751,6 +1752,175 @@ theorem grouped_heap_sound_bn254_compiled {source : Generic.Source BF} {entries 
     entryPlain arguments decoded idOf idOk names chipsIn unrolled groupsIn capacity widths romCaps romWidths
     (bn254_smallCast hbound) tags lookups (bn254_characteristic hbits) chanIds chanBound enablesOk memWidth holds holdsG balanced
 
+/-- `grouped_heap_sound_shared_compiled` over BN254. -/
+theorem grouped_heap_sound_shared_bn254_compiled {source : Generic.Source BF} {entries : List String}
+    {specialized : Generic.Specialized source entries} (compiled : GenericArtifact specialized)
+    (prepared : Physical.Prepared compiled.artifact) {cfg : Depth.Config}
+    (certified : Depth.Certified cfg prepared.system) {id : String → Except String Nat}
+    (plan : Grouping.Plan (Depth.system cfg prepared.system) id) (activated : plan.WellFormedActivation)
+    {name : String} (entry : name ∈ entries)
+    {args : List (SourceValue BF)} {result : Value BF} {wires : List (WireValue BF)} {output : WireValue BF}
+    (signed : Erasure.Signed compiled.system ⟨name, wires, output⟩)
+    {root : Circuit.Message BF}
+    (rooted : Depth.erase cfg root = Erasure.message compiled.system ⟨name, wires, output⟩)
+    (outside : root.channel ∉ cfg.names)
+    (entryPlain : cfg.recursive name = false)
+    (arguments : DecodesValues specialized.program.enums wires (entryValues args))
+    (decoded : output.decode specialized.program.enums = some result)
+    (idOf : String → Nat) (idOk : ∀ x n, id x = .ok n → n = idOf x) (names : (circuitNames plan).Nodup)
+    {units : List ((Chip BF × Option (Unroll BF)) × Nat)}
+    (chipsIn : ∀ u ∈ units, u.1.1 ∈ plan.singles) (unrolled : ∀ u ∈ units, unitOk idOf u.1 = true)
+    {groups : List (Grouping.Packed BF id × Nat)} (groupsIn : ∀ x ∈ groups, x.1 ∈ plan.groups)
+    (capacity : WideStage.unitCapRows units + (groups.map (·.2)).sum ≤ 2 ^ 39)
+    {shared : List (SharedTable BF)}
+    (sharedOk : ∀ T ∈ shared, T.check ((Depth.system cfg prepared.system).mapClaims.map (encode idOf)) = true)
+    {roms : List (Nat × Nat)} (widths : (roms.map Prod.fst).Nodup)
+    {bound : Nat} (romCaps : ∀ r ∈ roms, r.2 ≤ bound) (romWidths : ∀ r ∈ roms, r.1 < bound)
+    (hbound : bound ≤ 2 ^ 63) (tags : 2 < bound)
+    (lookups : WideStage.unitCapLookups units + (groups.map fun x => x.2 * groupCost x.1).sum < bound)
+    (hbits : cfg.bits ≤ 24)
+    (chanIds : ∀ x ∈ Bridge.channels (Depth.system cfg prepared.system) (allChips plan) root,
+      ∀ y ∈ Bridge.channels (Depth.system cfg prepared.system) (allChips plan) root, idOf x = idOf y → x = y)
+    (chanBound : ∀ x ∈ Bridge.channels (Depth.system cfg prepared.system) (allChips plan) root, idOf x < bound)
+    (enablesOk : ∀ c ∈ allChips plan, checkEnables bound c = true)
+    (memWidth : ∀ c ∈ allChips plan, ∀ m ∈ c.memory, m.value.words.length < bound)
+    {mainU mainG mainM mainR : Nat → Nat → Scalar.Circuit.Var → BF}
+    (holds : WideStage.StageHolds (WideStage.unitAirs idOf units) mainU)
+    (holdsG : WideStage.StageHolds (groupAirs groups) mainG)
+    (balanced : Finsupp.mapDomain trimZeros
+      (WideStage.stageLedger (WideStage.unitAirs idOf units) mainU +
+        WideStage.stageLedger (groupAirs groups) mainG +
+        WideStage.stageLedger (shared.map SharedTable.air) mainM +
+        WideStage.stageLedger (WideStage.romAirs roms) mainR + Finsupp.single (encode idOf root) 1) = 0) :
+    (WideStage.wideRom roms mainR).Valid ∧
+      ∃ value heap, Generic.SourceSemantics.EvalFn source.world name args [] value heap ∧
+        Represents ((Erasure.typedROM compiled.system (WideStage.wideRom roms mainR)).decode
+          specialized.program.enums) heap value result :=
+  grouped_heap_sound_shared_compiled compiled prepared certified plan activated entry signed rooted outside
+    entryPlain arguments decoded idOf idOk names chipsIn unrolled groupsIn capacity sharedOk widths romCaps romWidths
+    (bn254_smallCast hbound) tags lookups (bn254_characteristic hbits) chanIds chanBound enablesOk memWidth holds
+    holdsG balanced
+
 end BN
+
+section BLS12381
+
+local notation "BLS" => ZMod Aiur.Library.Field.BLS12381.modulus
+
+theorem bls12381_two_pow_63_lt : 2 ^ 63 < Aiur.Library.Field.BLS12381.modulus :=
+  Aiur.Library.Field.BLS12381.two_pow_63_lt_modulus
+
+theorem bls12381_smallCast {bound : Nat} (hbound : bound ≤ 2 ^ 63) : SmallCast BLS bound :=
+  smallCast_zmod _ (by have := bls12381_two_pow_63_lt; omega)
+
+theorem bls12381_characteristic {cfg : Depth.Config} (hbits : cfg.bits ≤ 24) :
+    ∀ n : Nat, 0 < n → n ≤ 2 ^ 39 * 2 ^ cfg.bits → (n : BLS) ≠ 0 := by
+  intro n positive le e
+  have : 2 ^ 39 * 2 ^ cfg.bits ≤ 2 ^ 39 * 2 ^ 24 :=
+    Nat.mul_le_mul_left _ (Nat.pow_le_pow_right (by norm_num) hbits)
+  have h63 : (2 : Nat) ^ 39 * 2 ^ 24 = 2 ^ 63 := by norm_num
+  have small : SmallCast BLS (2 ^ 63 + 1) :=
+    smallCast_zmod _ (by have := bls12381_two_pow_63_lt; omega)
+  have := small n (by omega) e
+  omega
+
+/-- `grouped_heap_sound_compiled` over BLS12-381 (CompressGL, CompressBLS). -/
+theorem grouped_heap_sound_bls12381_compiled {source : Generic.Source BLS} {entries : List String}
+    {specialized : Generic.Specialized source entries} (compiled : GenericArtifact specialized)
+    (prepared : Physical.Prepared compiled.artifact) {cfg : Depth.Config}
+    (certified : Depth.Certified cfg prepared.system) {id : String → Except String Nat}
+    (plan : Grouping.Plan (Depth.system cfg prepared.system) id) (activated : plan.WellFormedActivation)
+    {name : String} (entry : name ∈ entries)
+    {args : List (SourceValue BLS)} {result : Value BLS} {wires : List (WireValue BLS)} {output : WireValue BLS}
+    (signed : Erasure.Signed compiled.system ⟨name, wires, output⟩)
+    {root : Circuit.Message BLS}
+    (rooted : Depth.erase cfg root = Erasure.message compiled.system ⟨name, wires, output⟩)
+    (outside : root.channel ∉ cfg.names)
+    (entryPlain : cfg.recursive name = false)
+    (arguments : DecodesValues specialized.program.enums wires (entryValues args))
+    (decoded : output.decode specialized.program.enums = some result)
+    (idOf : String → Nat) (idOk : ∀ x n, id x = .ok n → n = idOf x) (names : (circuitNames plan).Nodup)
+    {units : List ((Chip BLS × Option (Unroll BLS)) × Nat)}
+    (chipsIn : ∀ u ∈ units, u.1.1 ∈ plan.singles) (unrolled : ∀ u ∈ units, unitOk idOf u.1 = true)
+    {groups : List (Grouping.Packed BLS id × Nat)} (groupsIn : ∀ x ∈ groups, x.1 ∈ plan.groups)
+    (capacity : WideStage.unitCapRows units + (groups.map (·.2)).sum ≤ 2 ^ 39)
+    {mapCap : Nat → Nat} {roms : List (Nat × Nat)} (widths : (roms.map Prod.fst).Nodup)
+    {bound : Nat} (romCaps : ∀ r ∈ roms, r.2 ≤ bound) (romWidths : ∀ r ∈ roms, r.1 < bound)
+    (hbound : bound ≤ 2 ^ 63) (tags : 2 < bound)
+    (lookups : WideStage.unitCapLookups units + (groups.map fun x => x.2 * groupCost x.1).sum < bound)
+    (hbits : cfg.bits ≤ 24)
+    (chanIds : ∀ x ∈ Bridge.channels (Depth.system cfg prepared.system) (allChips plan) root,
+      ∀ y ∈ Bridge.channels (Depth.system cfg prepared.system) (allChips plan) root, idOf x = idOf y → x = y)
+    (chanBound : ∀ x ∈ Bridge.channels (Depth.system cfg prepared.system) (allChips plan) root, idOf x < bound)
+    (enablesOk : ∀ c ∈ allChips plan, checkEnables bound c = true)
+    (memWidth : ∀ c ∈ allChips plan, ∀ m ∈ c.memory, m.value.words.length < bound)
+    {mainU mainG mainM mainR : Nat → Nat → Scalar.Circuit.Var → BLS}
+    (holds : WideStage.StageHolds (WideStage.unitAirs idOf units) mainU)
+    (holdsG : WideStage.StageHolds (groupAirs groups) mainG)
+    (balanced : Finsupp.mapDomain trimZeros
+      (WideStage.stageLedger (WideStage.unitAirs idOf units) mainU +
+        WideStage.stageLedger (groupAirs groups) mainG +
+        WideStage.stageLedger (WideStage.mapAirs
+          ((Depth.system cfg prepared.system).mapClaims.map (encode idOf)) mapCap) mainM +
+        WideStage.stageLedger (WideStage.romAirs roms) mainR + Finsupp.single (encode idOf root) 1) = 0) :
+    (WideStage.wideRom roms mainR).Valid ∧
+      ∃ value heap, Generic.SourceSemantics.EvalFn source.world name args [] value heap ∧
+        Represents ((Erasure.typedROM compiled.system (WideStage.wideRom roms mainR)).decode
+          specialized.program.enums) heap value result :=
+  grouped_heap_sound_compiled compiled prepared certified plan activated entry signed rooted outside
+    entryPlain arguments decoded idOf idOk names chipsIn unrolled groupsIn capacity widths romCaps romWidths
+    (bls12381_smallCast hbound) tags lookups (bls12381_characteristic hbits) chanIds chanBound enablesOk memWidth
+    holds holdsG balanced
+
+/-- `grouped_heap_sound_shared_compiled` over BLS12-381. -/
+theorem grouped_heap_sound_shared_bls12381_compiled {source : Generic.Source BLS} {entries : List String}
+    {specialized : Generic.Specialized source entries} (compiled : GenericArtifact specialized)
+    (prepared : Physical.Prepared compiled.artifact) {cfg : Depth.Config}
+    (certified : Depth.Certified cfg prepared.system) {id : String → Except String Nat}
+    (plan : Grouping.Plan (Depth.system cfg prepared.system) id) (activated : plan.WellFormedActivation)
+    {name : String} (entry : name ∈ entries)
+    {args : List (SourceValue BLS)} {result : Value BLS} {wires : List (WireValue BLS)} {output : WireValue BLS}
+    (signed : Erasure.Signed compiled.system ⟨name, wires, output⟩)
+    {root : Circuit.Message BLS}
+    (rooted : Depth.erase cfg root = Erasure.message compiled.system ⟨name, wires, output⟩)
+    (outside : root.channel ∉ cfg.names)
+    (entryPlain : cfg.recursive name = false)
+    (arguments : DecodesValues specialized.program.enums wires (entryValues args))
+    (decoded : output.decode specialized.program.enums = some result)
+    (idOf : String → Nat) (idOk : ∀ x n, id x = .ok n → n = idOf x) (names : (circuitNames plan).Nodup)
+    {units : List ((Chip BLS × Option (Unroll BLS)) × Nat)}
+    (chipsIn : ∀ u ∈ units, u.1.1 ∈ plan.singles) (unrolled : ∀ u ∈ units, unitOk idOf u.1 = true)
+    {groups : List (Grouping.Packed BLS id × Nat)} (groupsIn : ∀ x ∈ groups, x.1 ∈ plan.groups)
+    (capacity : WideStage.unitCapRows units + (groups.map (·.2)).sum ≤ 2 ^ 39)
+    {shared : List (SharedTable BLS)}
+    (sharedOk : ∀ T ∈ shared, T.check ((Depth.system cfg prepared.system).mapClaims.map (encode idOf)) = true)
+    {roms : List (Nat × Nat)} (widths : (roms.map Prod.fst).Nodup)
+    {bound : Nat} (romCaps : ∀ r ∈ roms, r.2 ≤ bound) (romWidths : ∀ r ∈ roms, r.1 < bound)
+    (hbound : bound ≤ 2 ^ 63) (tags : 2 < bound)
+    (lookups : WideStage.unitCapLookups units + (groups.map fun x => x.2 * groupCost x.1).sum < bound)
+    (hbits : cfg.bits ≤ 24)
+    (chanIds : ∀ x ∈ Bridge.channels (Depth.system cfg prepared.system) (allChips plan) root,
+      ∀ y ∈ Bridge.channels (Depth.system cfg prepared.system) (allChips plan) root, idOf x = idOf y → x = y)
+    (chanBound : ∀ x ∈ Bridge.channels (Depth.system cfg prepared.system) (allChips plan) root, idOf x < bound)
+    (enablesOk : ∀ c ∈ allChips plan, checkEnables bound c = true)
+    (memWidth : ∀ c ∈ allChips plan, ∀ m ∈ c.memory, m.value.words.length < bound)
+    {mainU mainG mainM mainR : Nat → Nat → Scalar.Circuit.Var → BLS}
+    (holds : WideStage.StageHolds (WideStage.unitAirs idOf units) mainU)
+    (holdsG : WideStage.StageHolds (groupAirs groups) mainG)
+    (balanced : Finsupp.mapDomain trimZeros
+      (WideStage.stageLedger (WideStage.unitAirs idOf units) mainU +
+        WideStage.stageLedger (groupAirs groups) mainG +
+        WideStage.stageLedger (shared.map SharedTable.air) mainM +
+        WideStage.stageLedger (WideStage.romAirs roms) mainR + Finsupp.single (encode idOf root) 1) = 0) :
+    (WideStage.wideRom roms mainR).Valid ∧
+      ∃ value heap, Generic.SourceSemantics.EvalFn source.world name args [] value heap ∧
+        Represents ((Erasure.typedROM compiled.system (WideStage.wideRom roms mainR)).decode
+          specialized.program.enums) heap value result :=
+  grouped_heap_sound_shared_compiled compiled prepared certified plan activated entry signed rooted outside
+    entryPlain arguments decoded idOf idOk names chipsIn unrolled groupsIn capacity sharedOk widths romCaps romWidths
+    (bls12381_smallCast hbound) tags lookups (bls12381_characteristic hbits) chanIds chanBound enablesOk memWidth
+    holds holdsG balanced
+
+end BLS12381
 
 end Aiur.Tiling.Grouped

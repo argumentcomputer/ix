@@ -376,4 +376,383 @@ def verifyBatchBytes (vkBytes claimsBytes proofBytes : ByteArray)
     (maxLogDeg? : Option Nat := none) : Bool :=
   verifyBatchBytesWithFloor vkBytes claimsBytes proofBytes maxLogDeg? false false
 
+/-- Compute the PCS `ClaimShape` of shard `p` under `sys` (independent of the OOD point `ζ`). -/
+def shardPcsShape (sys : StarkSystem) (p : ShardProof) : Fri.ClaimShape :=
+  let activeIndices := activeCircuitIndices p.active
+  let s1 := (activeIndices.toList.zipIdx).map fun (ci, pos) =>
+    let c := sys.circuits.getD ci default
+    { logDegree := p.logDegrees.getD pos 0, width := c.mainWidth, numPoints := 2 }
+  let s2 := (activeIndices.toList.zipIdx).map fun (ci, pos) =>
+    let c := sys.circuits.getD ci default
+    { logDegree := p.logDegrees.getD pos 0, width := c.stage2Width, numPoints := 2 }
+  let q := (activeIndices.toList.zipIdx).map fun (ci, pos) =>
+    let c := sys.circuits.getD ci default
+    { logDegree := p.logDegrees.getD pos 0, width := 3 * c.quotientDegree, numPoints := 1 }
+  let base : Fri.ClaimShape := [s1, s2, q]
+  match sys.preprocessedCommit.bind fun cap => cap[0]? with
+  | none => base
+  | some _ =>
+    let prep := (List.range sys.circuits.size).filterMap fun ci =>
+      if (sys.preprocessedIndices.getD ci none).isNone then none
+      else
+        let c := sys.circuits.getD ci default
+        match activeIndices.toList.idxOf? ci with
+        | some pos =>
+          some { logDegree := p.logDegrees.getD pos 0, width := c.preprocessedWidth, numPoints := 2 }
+        | none =>
+          some { logDegree := Nat.log2 c.preprocessedHeight, width := c.preprocessedWidth, numPoints := 1 }
+    base ++ [prep]
+
+/-- Tier-2 tensor challenge cap check (`kCol + kOpen ≤ 32`, matching
+`CertiFri.Stark.defaultTensorChallengeCap`) for one shard proof. -/
+def shardTensorChallengeCapOk (sys : StarkSystem) (p : ShardProof) : Bool :=
+  let shape := shardPcsShape sys p
+  let kCol := Fri.tensorNumChallenges (Fri.maxWidth shape)
+  let kOpen := Fri.tensorNumChallenges (Fri.maxOpeningsPerHeight sys.params.logBlowup shape)
+  decide (kCol + kOpen ≤ 32)
+
+/-- Production batch verifier with explicit Tier-2 tensor challenge cap enforcement
+(`kCol + kOpen ≤ 32` for every shard, matching `CertiFri.Stark.tensorCapOk`). -/
+def verifyBatchTensorCapped (sys : StarkSystem) (batch : BatchProof)
+    (maxLogDeg : Nat := 32 - sys.params.logBlowup) : Option (Array (Array F)) :=
+  if batch.proofs.all (shardTensorChallengeCapOk sys) then
+    verifyBatch sys batch maxLogDeg
+  else
+    none
+
+/-- End-to-end production byte-level batch verifier with explicit Tier-2 tensor challenge
+cap enforcement (`kCol + kOpen ≤ 32` for every shard). -/
+def verifyBatchBytesTensorCapped (vkBytes claimsBytes proofBytes : ByteArray)
+    (maxLogDeg? : Option Nat := none) : Bool :=
+  match StarkSystem.fromBytes vkBytes, decodeClaims claimsBytes, BatchProof.fromBytes proofBytes with
+  | .ok sys, .ok expectedClaims, .ok batch =>
+    let maxLog := maxLogDeg?.getD (32 - sys.params.logBlowup)
+    match verifyBatchTensorCapped sys batch maxLog with
+    | some foundClaims => foundClaims == expectedClaims
+    | none => false
+  | _, _, _ => false
+
+private theorem option_bind_eq_some_v {α β : Type} {o : Option α} {f : α → Option β} {b : β}
+    (h : o.bind f = some b) : ∃ a, o = some a ∧ f a = some b := by
+  cases o with
+  | none => cases h
+  | some a => exact ⟨a, rfl, h⟩
+
+private theorem ite_none_bind_eq_some_v {c : Prop} [Decidable c] {α β : Type} {f : α → Option β}
+    {rest : Option β} {r : β} (h : (if c then (none : Option α) >>= f else rest) = some r) :
+    ¬ c ∧ rest = some r := by
+  by_cases hc : c
+  · simp [hc] at h
+  · simp only [hc, ↓reduceIte] at h; exact ⟨hc, h⟩
+
+private theorem pushOpenedRound_toList (vals : Array EF) (round : OpenedRound) :
+    (pushOpenedRound vals round).toList =
+      vals.toList ++ round.toList.flatMap fun mat => mat.toList.flatMap Array.toList := by
+  unfold pushOpenedRound
+  rw [← Array.foldl_toList]
+  have hpt : ∀ (l : List EF) (acc : Array EF),
+      (l.foldl (fun a v => a.push v) acc).toList = acc.toList ++ l := by
+    intro l
+    induction l with
+    | nil => intro acc; simp
+    | cons v vs ih =>
+      intro acc
+      rw [List.foldl_cons, ih, Array.toList_push, List.append_assoc]
+      rfl
+  have hmat : ∀ (l : List (Array EF)) (acc : Array EF),
+      (l.foldl (fun a pt => pt.foldl (fun a' v => a'.push v) a) acc).toList =
+        acc.toList ++ l.flatMap Array.toList := by
+    intro l
+    induction l with
+    | nil => intro acc; simp
+    | cons pt pts ih =>
+      intro acc
+      rw [List.foldl_cons, ih, ← Array.foldl_toList, hpt, List.flatMap_cons, List.append_assoc]
+  have hrnd : ∀ (l : List (Array (Array EF))) (acc : Array EF),
+      (l.foldl (fun a mat => mat.foldl (fun a' pt => pt.foldl (fun a'' v => a''.push v) a') a) acc).toList =
+        acc.toList ++ l.flatMap fun mat => mat.toList.flatMap Array.toList := by
+    intro l
+    induction l with
+    | nil => intro acc; simp
+    | cons mat mats ih =>
+      intro acc
+      rw [List.foldl_cons, ih, ← Array.foldl_toList, hmat, List.flatMap_cons, List.append_assoc]
+  exact hrnd round.toList vals
+
+/-- Exact flattened evaluation list produced by `buildPcsInputsWithOpts?`. -/
+theorem buildPcsInputsWithOpts?_values_toList {sys : StarkSystem} {activeIndices : Array Nat}
+    {proof : ShardProof} {zeta : EF} {allowInactivePrep : Bool}
+    {shape : Fri.ClaimShape} {commits : Array D} {points values : Array EF}
+    (h : buildPcsInputsWithOpts? sys activeIndices proof zeta allowInactivePrep =
+      some (shape, commits, points, values)) :
+    values.toList =
+      (proof.stage1OpenedValues.toList.flatMap fun mat => mat.toList.flatMap Array.toList) ++
+      (proof.stage2OpenedValues.toList.flatMap fun mat => mat.toList.flatMap Array.toList) ++
+      (proof.quotientOpenedValues.toList.flatMap fun mat => mat.toList.flatMap Array.toList) ++
+      match proof.preprocessedOpenedValues with
+      | some prep => prep.toList.flatMap fun mat => mat.toList.flatMap Array.toList
+      | none => [] := by
+  unfold buildPcsInputsWithOpts? at h
+  dsimp only at h
+  obtain ⟨_, h⟩ := ite_none_bind_eq_some_v h
+  obtain ⟨_, h⟩ := ite_none_bind_eq_some_v h
+  obtain ⟨_, h⟩ := ite_none_bind_eq_some_v h
+  obtain ⟨_, _, h⟩ := option_bind_eq_some_v h
+  obtain ⟨_, _, h⟩ := option_bind_eq_some_v h
+  obtain ⟨_, _, h⟩ := option_bind_eq_some_v h
+  obtain ⟨_, _, h⟩ := option_bind_eq_some_v h
+  obtain ⟨_, _, h⟩ := option_bind_eq_some_v h
+  obtain ⟨_, _, h⟩ := option_bind_eq_some_v h
+  cases hpc : sys.preprocessedCommit <;> cases hpo : proof.preprocessedOpenedValues <;>
+    simp only [hpc, hpo] at h
+  · have h' := Option.some.inj h
+    simp only [Prod.mk.injEq] at h'
+    obtain ⟨_, _, _, rfl⟩ := h'
+    simp [pushOpenedRound_toList, List.append_assoc]
+  · cases h
+  · cases h
+  · obtain ⟨_, h⟩ := ite_none_bind_eq_some_v h
+    obtain ⟨_, _, h⟩ := option_bind_eq_some_v h
+    obtain ⟨_, _, h⟩ := option_bind_eq_some_v h
+    obtain ⟨_, _, h⟩ := option_bind_eq_some_v h
+    obtain ⟨_, h⟩ := ite_none_bind_eq_some_v h
+    have h' := Option.some.inj h
+    simp only [Prod.mk.injEq] at h'
+    obtain ⟨_, _, _, rfl⟩ := h'
+    simp [pushOpenedRound_toList, List.append_assoc]
+
+private theorem claimRefs_length_v (logBlowup : Nat) (shape : Fri.ClaimShape) :
+    (Fri.claimRefs logBlowup shape).length =
+      ((Fri.pointRefs logBlowup shape).map (·.width)).sum := by
+  unfold Fri.claimRefs
+  rw [List.length_map, List.length_zipIdx, List.length_flatMap]
+  have h : ∀ (l : List Fri.PointRef) (k : Nat),
+      ((l.zipIdx k).map (fun x => x.1.width)).sum = (l.map (·.width)).sum := by
+    intro l
+    induction l with
+    | nil => intro _; simp
+    | cons p ps ih =>
+      intro k
+      simp only [List.zipIdx_cons, List.map_cons, List.sum_cons]
+      rw [ih (k + 1)]
+  simpa [List.length_map, List.length_range] using h (Fri.pointRefs logBlowup shape) 0
+
+private theorem openingRefs_go_valueEnd_le :
+    ∀ (ps : List Fri.PointRef) (ptIdx valStart : Nat) (o : Fri.OpeningRef),
+      o ∈ Fri.openingRefs.go ps ptIdx valStart →
+      o.valueStart + o.width ≤ valStart + (ps.map (·.width)).sum
+  | [], _, _, _, h => nomatch h
+  | p :: ps, ptIdx, valStart, o, h => by
+    simp only [Fri.openingRefs.go, List.mem_cons] at h
+    rcases h with rfl | hmem
+    · simp only [List.map_cons, List.sum_cons]
+      omega
+    · have ih := openingRefs_go_valueEnd_le ps (ptIdx + 1) (valStart + p.width) o hmem
+      simp only [List.map_cons, List.sum_cons]
+      omega
+
+private theorem openingRefs_valueEnd_le (logBlowup : Nat) (shape : Fri.ClaimShape)
+    {o : Fri.OpeningRef} (ho : o ∈ Fri.openingRefs logBlowup shape) :
+    o.valueStart + o.width ≤ (Fri.claimRefs logBlowup shape).length := by
+  rw [claimRefs_length_v]
+  simpa using openingRefs_go_valueEnd_le (Fri.pointRefs logBlowup shape) 0 0 o ho
+
+private theorem pointRefEntries_eq_openingRefs (logBlowup : Nat) (shape : Fri.ClaimShape) :
+    pointRefEntries logBlowup shape =
+      (Fri.openingRefs logBlowup shape).map fun o =>
+        (⟨o.batch, o.matrix, o.logHeight, o.width⟩, o.pointIdx, o.valueStart) := by
+  unfold pointRefEntries Fri.openingRefs
+  have hgo : ∀ (ps : List Fri.PointRef) (out : List (Fri.PointRef × Nat × Nat)) (ptIdx valOff : Nat),
+      (Id.run (forIn ps (out, ptIdx, valOff) fun p s =>
+        pure (.yield (s.1 ++ [(p, s.2.1, s.2.2)], s.2.1 + 1, s.2.2 + p.width)))).1 =
+        out ++ (Fri.openingRefs.go ps ptIdx valOff).map fun o =>
+          (⟨o.batch, o.matrix, o.logHeight, o.width⟩, o.pointIdx, o.valueStart) := by
+    intro ps
+    induction ps with
+    | nil => intro out ptIdx valOff; simp [Fri.openingRefs.go]
+    | cons p ps ih =>
+      intro out ptIdx valOff
+      rw [List.forIn_cons]
+      change (Id.run (forIn ps (out ++ [(p, ptIdx, valOff)], ptIdx + 1, valOff + p.width) fun p s =>
+        pure (.yield (s.1 ++ [(p, s.2.1, s.2.2)], s.2.1 + 1, s.2.2 + p.width)))).1 = _
+      rw [ih, Fri.openingRefs.go, List.map_cons, List.append_assoc]
+      rfl
+  simpa using hgo (Fri.pointRefs logBlowup shape) [] 0 0
+
+private theorem extract_eq_claimedRow (values : Array EF) (o : Fri.OpeningRef)
+    (hle : o.valueStart + o.width ≤ values.size) :
+    values.extract o.valueStart (o.valueStart + o.width) = Fri.claimedRow values o := by
+  unfold Fri.claimedRow
+  apply Array.ext
+  · simp [Array.size_extract]; omega
+  · intro i h1 h2
+    have hi : i < o.width := by simpa using h2
+    simp only [Array.getElem_extract, Array.getElem_ofFn, Array.getD_eq_getD_getElem?,
+      Array.getElem?_eq_getElem (by omega : o.valueStart + i < values.size), Option.getD_some]
+
+private theorem zipIdx_map_eq {α β : Type} (f : α → β) :
+    ∀ (l : List α) (k : Nat), (l.map f).zipIdx k = (l.zipIdx k).map fun p => (f p.1, p.2)
+  | [], _ => rfl
+  | _ :: xs, k => by simp [List.zipIdx_cons, zipIdx_map_eq f xs (k + 1)]
+
+private theorem list_foldl_congr_mem {α β : Type} (l : List α) (init : β) (f g : β → α → β)
+    (h : ∀ acc a, a ∈ l → f acc a = g acc a) : l.foldl f init = l.foldl g init := by
+  induction l generalizing init with
+  | nil => rfl
+  | cons a rest ih =>
+    rw [List.foldl_cons, List.foldl_cons, h init a (List.mem_cons_self ..)]
+    exact ih _ (fun acc x hx => h acc x (List.mem_cons_of_mem _ hx))
+
+private theorem reducedOpeningTensorLevel_eq (sched : Fri.TensorSchedule EF) (x : EF)
+    (points values : Array EF) (rows : Array (Array (Array F)))
+    (l : List Fri.OpeningRef)
+    (hbound : ∀ o ∈ l, o.valueStart + o.width ≤ values.size) :
+    reducedOpeningTensorLevel sched x points values rows
+        (l.map fun o => (⟨o.batch, o.matrix, o.logHeight, o.width⟩, o.pointIdx, o.valueStart)) =
+      Fri.reducedOpeningTensor sched x
+        (l.zipIdx.map fun (o, oIdx) =>
+          (oIdx, points.getD o.pointIdx 0, Fri.claimedRow values o,
+            Fri.openedRow rows o.batch o.matrix)) := by
+  unfold reducedOpeningTensorLevel Fri.reducedOpeningTensor
+  rw [zipIdx_map_eq, List.foldl_map, List.foldl_map]
+  apply list_foldl_congr_mem
+  intro acc ⟨o, oIdx⟩ hmem
+  have ho : o ∈ l := List.mem_of_getElem? (List.mem_zipIdx_iff_getElem?.mp hmem)
+  dsimp only
+  rw [extract_eq_claimedRow values o (hbound o ho)]
+  rfl
+
+/-- Express `verifyFriTensorWith` purely in terms of CertiFRI's public `Fri.levelOpenings`
+and `Fri.reducedOpeningsTensor` (eliminating private helpers), leaving only `widthsOk` as
+the difference from `Fri.verifyWithTensor`. -/
+theorem verifyFriTensorWith_eq_certifri_parts
+    {inputMmcs : Mmcs F D} {friMmcs : Mmcs EF D} {params : FriParams} {shape : Fri.ClaimShape}
+    {commitments : Array D} {points values : Array EF}
+    {proof : FriProof F EF D inputMmcs.MultiProof friMmcs.MultiProof}
+    {ch : TensorFriChallenges EF}
+    (hvals : values.size = (Fri.claimRefs params.logBlowup shape).length) :
+    verifyFriTensorWith inputMmcs friMmcs params shape commitments points values proof ch =
+      let n := Fri.logMaxHeight params.logBlowup shape
+      let rounds := Fri.numRounds params shape
+      let levelArr := Array.ofFn (n := rounds + 1) fun j =>
+        Fri.levelOpenings params.logBlowup shape n j.val
+      let results := Array.ofFn (n := params.numQueries) fun t =>
+        let idx := ch.indices.getD t.val 0
+        let rows := Fri.queryRows proof t.val
+        let ros := Fri.reducedOpeningsTensor (F := F) n rounds (fun j => levelArr.getD j [])
+          ch.schedule points values rows idx
+        let chain := Fri.foldChain (F := F) n ros (fun i => Fri.sibling proof i t.val)
+          ch.betas idx rounds
+        let distinct := (Fri.pointRefs params.logBlowup shape).zipIdx.all fun (p, pointIdx) =>
+          !(points.getD pointIdx 0 -
+            Fri.cosetPoint (F := F) n (n - p.logHeight) (idx >>> (n - p.logHeight)) == 0)
+        let constOk := params.logFinalPolyLen != 0 || ros.getD rounds 0 == 0
+        let finalOk := chain.1 ==
+          CertiFri.horner proof.finalPoly
+            (ExtensionOps.embed (Fri.domainPoint (F := F) n rounds (idx >>> rounds)))
+        ({ ok := distinct && constOk && finalOk, rows := chain.2 } : Fri.QueryResult EF)
+      ch.powOk && ch.indices.size == params.numQueries
+        && (List.range params.numQueries).all (fun t => decide (ch.indices.getD t 0 < 2 ^ n))
+        && Fri.inputChecks inputMmcs params shape commitments proof.inputOpenings ch.indices
+        && results.all (·.ok)
+        && Fri.commitChecks friMmcs params.numQueries n rounds proof.commitPhaseCommits
+            proof.commitPhaseOpenings ch.indices (results.map (·.rows)) := by
+  unfold verifyFriTensorWith
+  dsimp only
+  let n := Fri.logMaxHeight params.logBlowup shape
+  let rounds := Fri.numRounds params shape
+  let toEntry : Fri.OpeningRef → Fri.PointRef × Nat × Nat := fun o =>
+    (⟨o.batch, o.matrix, o.logHeight, o.width⟩, o.pointIdx, o.valueStart)
+  have hgetD_ofFn : ∀ {α : Type} {m : Nat} (f : Fin m → α) (j : Nat) (d : α),
+      (Array.ofFn f).getD j d = if h : j < m then f ⟨j, h⟩ else d := by
+    intro α m f j d
+    rw [Array.getD_eq_getD_getElem?]
+    by_cases hj : j < m
+    · have hsz : j < (Array.ofFn f).size := by simpa using hj
+      rw [Array.getElem?_eq_getElem hsz, Option.getD_some, Array.getElem_ofFn]
+      simp [hj]
+    · have hsz : (Array.ofFn f).size ≤ j := by simp; omega
+      rw [Array.getElem?_eq_none hsz, Option.getD_none]
+      simp [hj]
+  have hlevel : ∀ j : Nat,
+      (Array.ofFn (n := rounds + 1) fun (k : Fin (rounds + 1)) =>
+        (pointRefEntries params.logBlowup shape).filter fun (p, _, _) => p.logHeight + k.val == n).getD j [] =
+      ((Array.ofFn (n := rounds + 1) fun (k : Fin (rounds + 1)) =>
+        Fri.levelOpenings params.logBlowup shape n k.val).getD j []).map toEntry := by
+    intro j
+    rw [hgetD_ofFn, hgetD_ofFn]
+    by_cases hj : j < rounds + 1
+    · simp only [hj, ↓reduceDIte, pointRefEntries_eq_openingRefs, Fri.levelOpenings]
+      rw [List.filter_map]
+      rfl
+    · simp only [hj, ↓reduceDIte, List.map_nil]
+  have hros : ∀ (t : Fin params.numQueries),
+      (Array.ofFn (n := rounds + 1) fun j =>
+        reducedOpeningTensorLevel ch.schedule
+          (Fri.cosetPoint (F := F) n j.val (ch.indices.getD t.val 0 >>> j.val))
+          points values (Fri.queryRows proof t.val)
+          ((Array.ofFn (n := rounds + 1) fun (k : Fin (rounds + 1)) =>
+            (pointRefEntries params.logBlowup shape).filter fun (p, _, _) =>
+              p.logHeight + k.val == n).getD j.val [])) =
+      Fri.reducedOpeningsTensor (F := F) n rounds
+        (fun j => (Array.ofFn (n := rounds + 1) fun (k : Fin (rounds + 1)) =>
+          Fri.levelOpenings params.logBlowup shape n k.val).getD j [])
+        ch.schedule points values (Fri.queryRows proof t.val) (ch.indices.getD t.val 0) := by
+    intro t
+    unfold Fri.reducedOpeningsTensor
+    congr 1
+    funext j
+    rw [hlevel j.val]
+    apply reducedOpeningTensorLevel_eq
+    intro o ho
+    rw [hgetD_ofFn] at ho
+    simp only [j.isLt, ↓reduceDIte] at ho
+    have hmem : o ∈ Fri.openingRefs params.logBlowup shape :=
+      (List.mem_filter.mp ho).1
+    rw [hvals]
+    exact openingRefs_valueEnd_le params.logBlowup shape hmem
+  have hres :
+      (Array.ofFn (n := params.numQueries) fun t =>
+        let idx := ch.indices.getD t.val 0
+        let rows := Fri.queryRows proof t.val
+        let ros := Array.ofFn (n := rounds + 1) fun j =>
+          reducedOpeningTensorLevel ch.schedule
+            (Fri.cosetPoint (F := F) n j.val (idx >>> j.val))
+            points values rows
+            ((Array.ofFn (n := rounds + 1) fun (k : Fin (rounds + 1)) =>
+              (pointRefEntries params.logBlowup shape).filter fun (p, _, _) =>
+                p.logHeight + k.val == n).getD j.val [])
+        let chain := Fri.foldChain (F := F) n ros (fun i => Fri.sibling proof i t.val)
+          ch.betas idx rounds
+        let distinct := (Fri.pointRefs params.logBlowup shape).zipIdx.all fun (p, pointIdx) =>
+          !(points.getD pointIdx 0 -
+            Fri.cosetPoint (F := F) n (n - p.logHeight) (idx >>> (n - p.logHeight)) == 0)
+        let constOk := params.logFinalPolyLen != 0 || ros.getD rounds 0 == 0
+        let finalOk := chain.1 ==
+          CertiFri.horner proof.finalPoly
+            (ExtensionOps.embed (Fri.domainPoint (F := F) n rounds (idx >>> rounds)))
+        ({ ok := distinct && constOk && finalOk, rows := chain.2 } : Fri.QueryResult EF)) =
+      (Array.ofFn (n := params.numQueries) fun t =>
+        let idx := ch.indices.getD t.val 0
+        let rows := Fri.queryRows proof t.val
+        let ros := Fri.reducedOpeningsTensor (F := F) n rounds
+          (fun j => (Array.ofFn (n := rounds + 1) fun (k : Fin (rounds + 1)) =>
+            Fri.levelOpenings params.logBlowup shape n k.val).getD j [])
+          ch.schedule points values rows idx
+        let chain := Fri.foldChain (F := F) n ros (fun i => Fri.sibling proof i t.val)
+          ch.betas idx rounds
+        let distinct := (Fri.pointRefs params.logBlowup shape).zipIdx.all fun (p, pointIdx) =>
+          !(points.getD pointIdx 0 -
+            Fri.cosetPoint (F := F) n (n - p.logHeight) (idx >>> (n - p.logHeight)) == 0)
+        let constOk := params.logFinalPolyLen != 0 || ros.getD rounds 0 == 0
+        let finalOk := chain.1 ==
+          CertiFri.horner proof.finalPoly
+            (ExtensionOps.embed (Fri.domainPoint (F := F) n rounds (idx >>> rounds)))
+        ({ ok := distinct && constOk && finalOk, rows := chain.2 } : Fri.QueryResult EF)) := by
+    congr 1
+    funext t
+    dsimp only
+    rw [hros t]
+  rw [hres]
+
 end Ix.Cert.MultiStark

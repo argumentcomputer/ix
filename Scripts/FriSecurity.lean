@@ -8,15 +8,16 @@ open Aiur.FriSecurity
 
 def usage : String := "usage: fri-security [STATISTICS | -] [--instance LOG_TRACE,COLUMNS,CONSTRAINTS,MAX_DEGREE,LOOKUP_ROWS,LOOKUP_WIDTH]
     [--log-blowup N] [--queries N] [--query-pow N] [--commit-pow N] [--log-arity N]
-    [--extension-degree N] [--digest-bytes N]
+    [--extension-degree N] [--digest-bytes N] [--protocol-version N] [--batching tensor|powers]
     [--parameters LOG_BLOWUP,QUERIES,COMMIT_POW,QUERY_POW]... [--drop I,J,...] [--set I:LOG_HEIGHT:MAIN,...]
-    [--require-min-bits N] [--regime proven|johnson|conjectured] [--table]
+    [--require-min-bits N] [--regime proven|proven-johnson|johnson|conjectured] [--table]
 
 STATISTICS is the JSON of `stark-verifier statistics KEY PROOF` (an Aiur proof)
 or `fri_sizing --statistics outer-vk.bin` (the compression stage's FRI key), or
 - for standard input. --instance gives an instance's facts directly instead.
 Each --parameters set gets its own report; the other options override the
 key's parameters, which default to Aiur's when only --instance is given.
+--batching overrides FRI batching (default: tensor for v6 Fp^3, powers for legacy v5).
 --require-min-bits N exits non-zero if any evaluated parameter set falls below N
 bits in the selected --regime (default: proven).
 --table prints one line per parameter set with each regime's weakest term."
@@ -51,12 +52,18 @@ def parse : List String → Options → Except String Options
       let v ← one; parse rest { o with overrides := o.overrides ++ [({ · with extensionDegree := v })] }
     | "--digest-bytes" =>
       let v ← one; parse rest { o with overrides := o.overrides ++ [({ · with digestBytes := v })] }
+    | "--protocol-version" =>
+      let v ← one; parse rest { o with overrides := o.overrides ++ [({ · with protocolVersion := v })] }
+    | "--batching" =>
+      match Batching.parse? value with
+      | some b => parse rest { o with overrides := o.overrides ++ [({ · with batching := some b })] }
+      | none => .error s!"--batching must be one of: tensor, powers (got {value})"
     | "--require-min-bits" =>
       let v ← one; parse rest { o with requireMinBits := some v }
     | "--regime" =>
       match RegimeKind.parse? value with
       | some r => parse rest { o with regime := r }
-      | none => .error s!"--regime must be one of: proven, johnson, conjectured (got {value})"
+      | none => .error s!"--regime must be one of: proven, proven-johnson, johnson, conjectured (got {value})"
     | "--parameters" =>
       match ← natList value with
       | [b, q, c, p] => parse rest { o with sets := o.sets.push (b, q, c, p) }
@@ -118,7 +125,9 @@ def main (args : List String) : IO UInt32 := do
       IO.println s!"instance: trace 2^{inst.logTrace}, {inst.columns} batched columns, \
         {inst.constraints} constraints, max degree {inst.maxDegree}, lookup rows \
         {inst.lookupRows}, lookup width {inst.lookupWidth}"
-      let names := (terms inst base).map fun r => (r.name.splitOn ", m=").headD r.name
+      let names := (terms inst base).map fun r =>
+        let s := (r.name.splitOn ", m=").headD r.name
+        (s.splitOn " (θ=").headD s
       IO.println s!"| log_blowup | queries | commit pow | query pow | conjectured | \
         {" | ".intercalate names.toList} |"
       for p in sets do IO.println (tableRow inst p)

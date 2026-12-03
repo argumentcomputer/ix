@@ -7,7 +7,7 @@
 //! `challenge_19` ($2^{27}$) phase-one powers of tau from the cache named by
 //! `IX_KZG_FILECOIN_CACHE` (or `$IX_PARAMS_DIR/bls12-381-filecoin-challenge19/filecoin-prefix-2p27.bin`),
 //! pinned by `IX_KZG_FILECOIN_MANIFEST` or the built-in `2^27` receipt.
-use super::{storage, verifying_keys};
+use super::{prepare, storage, verifying_keys};
 use crate::kzg::{
   KzgConfig, PublicSetup, Srs, TranscriptKind, VerifierParams,
   curve::{Bls12381, Bn254, Curve, KzgCurve},
@@ -215,6 +215,17 @@ impl SetupConfig {
     let Some(srs) = path.filter(|path| path.is_file()) else {
       return bn254_development_refused();
     };
+    if prepare::sha256_file(&srs)?
+      != verifying_keys::decode(prepare::IGNITION_SRS_SHA256)?
+    {
+      return Err(
+        format!(
+          "{} differs from the released Ignition SRS; delete it or fix {IGNITION_SRS_VAR} and rerun",
+          srs.display()
+        )
+        .into(),
+      );
+    }
     let config = Self::Ignition { srs };
     config.for_stage::<Bn254>(FIRST_SEED, 2)?.srs(2, false)?;
     Ok(config)
@@ -404,10 +415,10 @@ impl<C: KzgCurve> SetupSource<C> {
   pub(crate) fn security_description(&self) -> &'static str {
     match self.policy {
       Policy::Ignition { .. } => {
-        "Aztec Ignition BN254 powers of tau (~100b classical / 0b PQ, pre-Pectra EVM, AGM/q-SDH + Ignition SRS; gnark ZK vs non-ZK final-kzg). Verification uses the fixed release keys.\n"
+        "Aztec Ignition BN254 powers of tau (~100b classical / 0b PQ, pre-Pectra EVM, AGM/q-SDH + Ignition SRS; PLONK/Groth16 ZK vs non-ZK final-kzg). Verification uses the fixed release keys.\n"
       },
       Policy::Filecoin { .. } => {
-        "Filecoin challenge_19 (2^27) BLS12-381 phase-one powers of tau (~126–128b classical / 0b PQ, EIP-2537, AGM/q-SDH + Filecoin challenge_19 SRS; gnark ZK vs non-ZK final-kzg).\n"
+        "Filecoin challenge_19 (2^27) BLS12-381 phase-one powers of tau (~126–128b exTNFS / ~113.44b Cheon q-SDH / 0b PQ, EIP-2537, AGM/q-SDH + Filecoin challenge_19 SRS; PLONK/Groth16 ZK vs non-ZK final-kzg).\n"
       },
       Policy::Development { .. } => {
         "Known-trapdoor development public-degree KZG. Not ceremony parameters. For development and testing only.\n"

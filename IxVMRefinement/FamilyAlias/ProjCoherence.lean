@@ -1,14 +1,14 @@
 import IxVMRefinement.FamilyAlias.ProjFacts
 import IxVMRefinement.Assembly.FoldClause
 import IxVMRefinement.Assembly.NativeAliasOpenTrace
-import IxC.Kernel.Model.DeclIndRen
-import IxC.Kernel.Model.IndRenJudge
-import IxC.Kernel.Model.IndMembers
-import IxC.Kernel.Model.IndEtaLaw
-import IxC.Kernel.Model.IndUnitLaw
-import IxC.Kernel.Model.JudgeRules
-import IxC.Kernel.Rules.Inversion
-import IxC.Kernel.SetModel.TreeUnpack
+import IxCK.Kernel.Model.DeclIndRen
+import IxCK.Kernel.Model.IndRenJudge
+import IxCK.Kernel.Model.IndMembers
+import IxCK.Kernel.Model.IndEtaLaw
+import IxCK.Kernel.Model.IndUnitLaw
+import IxCK.Kernel.Model.JudgeRules
+import IxCK.Kernel.Rules.Inversion
+import IxCK.Kernel.SetModel.TreeUnpack
 
 /-! # Coherence of modeled structure projections
 
@@ -575,6 +575,7 @@ theorem Infer.lam_inv {env : Env .anon} {g : Ix.Kernel.Rules.Grade} {d : Nat}
       t = .forallE ty (bt.abstract1 d) mb := by
   cases h with
   | lam _ _ hbt _ _ _ _ => exact ⟨_, hbt, rfl⟩
+  | lamPW _ _ hbt _ _ => exact ⟨_, hbt, rfl⟩
 
 /-! ## Section 5: `Eq.refl` interpretation and `aux` fibre disjointness -/
 

@@ -30,6 +30,8 @@ open Aiur.Ixon Execution
 def packageMagic : ByteArray := "IXAIURP\x00".toUTF8
 def executionMagic : ByteArray := "IXAIURX\x00".toUTF8
 def groupsMagic : ByteArray := "IXAIURG\x00".toUTF8
+/-- Certified horizontal chip vectorization overlay (`Trace.exportVectorization`). -/
+def vectorizationMagic : ByteArray := "IXAIURV\x00".toUTF8
 /-- The default grammar version for the existing artifact writers. -/
 def formatVersion : Nat := 2
 /-- Opt-in package grammar with canonical field integers of at most 256 bits. -/

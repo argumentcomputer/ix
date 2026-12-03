@@ -981,7 +981,9 @@ impl<C: KzgCurve> KzgPcs<C> {
         }
         all_equal
       })
-      .reduce(|| true, |a, b| a && b);
+      .collect::<Vec<bool>>()
+      .into_iter()
+      .all(core::convert::identity);
     is_constant.then_some(first)
   }
 
@@ -1863,6 +1865,7 @@ impl<C: KzgCurve> Pcs for KzgPcs<C> {
       if commitment.0.len() != matrices.len()
         || matrices.iter().any(|(domain, _)| {
           domain.log_size > self.verifier.max_trace_len().ilog2() as usize
+            || domain.shift.0 != C::FR_ONE
         })
       {
         return Err(KzgError::ShapeMismatch);
@@ -1870,6 +1873,13 @@ impl<C: KzgCurve> Pcs for KzgPcs<C> {
     }
     // Mirror `open`'s traversal exactly: observe claimed values and
     // batch (commitment, value) pairs per distinct point.
+    //
+    // Note: opening points `z` are intentionally not re-observed into
+    // `challenger` here so the transcript stays byte-compatible with
+    // `MultiStark/MultiStark/BN/KzgPcs.lean` and the Aiur KZG verifier circuits.
+    // In the enclosing MultiSTARK protocol, every opening point (`zeta` or
+    // `zeta * g`) is deterministically fixed by the already-absorbed `zeta`,
+    // `domain.log_size`, and `domain.shift == 1` (enforced above).
     struct PointBatch<C: KzgCurve> {
       z: C::Fr,
       commitments: Vec<G1AffineOf<C>>,
@@ -2244,6 +2254,273 @@ mod tests {
   fn kzg_pcs_suite_passes_for_both_curves() {
     check_pcs_suite::<Bn254>();
     check_pcs_suite::<Bls12381>();
+  }
+
+  fn check_verify_rejects_non_unit_domain_shift<C: KzgCurve>() {
+    let pcs = KzgPcs::<C>::new(
+      Arc::new(Srs::<C>::unsafe_dev_setup(16, b"unit-shift-check")),
+      2,
+    );
+    let domain = pcs.natural_domain_for_degree(8);
+    let (commitment, data) = pcs.commit(vec![(
+      domain,
+      RowMajorMatrix::new_col(
+        (0..8).map(|i| CurveScalar::<C>::from_u8(i + 1)).collect(),
+      ),
+    )]);
+    let z = CurveScalar::<C>::from_u8(19);
+    let (values, proof) = pcs
+      .open(vec![(&data, vec![vec![z]])], &mut KzgTranscript::<C>::default());
+    let verifier = KzgPcs::<C>::verifier_only(pcs.verifier.clone(), 2);
+    // Sanity check: unshifted domain verifies.
+    verifier
+      .verify(
+        vec![(
+          commitment.clone(),
+          vec![(domain, vec![(z, values[0][0][0].clone())])],
+        )],
+        &proof,
+        &mut KzgTranscript::<C>::default(),
+      )
+      .unwrap();
+    // Non-unit coset shifts (including zero) must be rejected.
+    for bad_shift in [CurveScalar::<C>::from_u8(7), CurveScalar::<C>::ZERO] {
+      let shifted = Radix2Coset { shift: bad_shift, ..domain };
+      let err = verifier
+        .verify(
+          vec![(
+            commitment.clone(),
+            vec![(shifted, vec![(z, values[0][0][0].clone())])],
+          )],
+          &proof,
+          &mut KzgTranscript::<C>::default(),
+        )
+        .unwrap_err();
+      assert!(
+        matches!(err, KzgError::ShapeMismatch),
+        "expected ShapeMismatch, got {err:?}"
+      );
+    }
+  }
+
+  #[test]
+  fn kzg_pcs_verify_rejects_non_unit_domain_shift() {
+    check_verify_rejects_non_unit_domain_shift::<Bn254>();
+    check_verify_rejects_non_unit_domain_shift::<Bls12381>();
+  }
+
+  fn check_verify_negative_tamper_controls<C: KzgCurve>() {
+    use ark_ec::PrimeGroup;
+
+    let pcs = KzgPcs::<C>::new(
+      Arc::new(Srs::<C>::unsafe_dev_setup(16, b"kzg-verify-tamper")),
+      2,
+    );
+    let domain = pcs.natural_domain_for_degree(8);
+    let (commitment, data) = pcs.commit(vec![(
+      domain,
+      RowMajorMatrix::new(
+        (0..8)
+          .flat_map(|i| {
+            [CurveScalar::<C>::from_u8(i + 1), CurveScalar::<C>::from_u8(3 * i)]
+          })
+          .collect(),
+        2,
+      ),
+    )]);
+    let z = CurveScalar::<C>::from_u8(23);
+    let (values, proof) = pcs
+      .open(vec![(&data, vec![vec![z]])], &mut KzgTranscript::<C>::default());
+    let verifier = KzgPcs::<C>::verifier_only(pcs.verifier.clone(), 2);
+    let honest_vals = values[0][0][0].clone();
+    verifier
+      .verify(
+        vec![(
+          commitment.clone(),
+          vec![(domain, vec![(z, honest_vals.clone())])],
+        )],
+        &proof,
+        &mut KzgTranscript::<C>::default(),
+      )
+      .expect("honest opening verifies");
+
+    // 1. Mutated opened value fails pairing check.
+    let mut bad_vals = honest_vals.clone();
+    bad_vals[0] += CurveScalar::<C>::ONE;
+    assert!(matches!(
+      verifier.verify(
+        vec![(commitment.clone(), vec![(domain, vec![(z, bad_vals)])])],
+        &proof,
+        &mut KzgTranscript::<C>::default(),
+      ),
+      Err(KzgError::PairingCheckFailed)
+    ));
+
+    // 2. Mutated opening witness G1 point fails pairing check.
+    let shift_g1 = |p: G1AffineOf<C>| {
+      (G1ProjectiveOf::<C>::from(p) + G1ProjectiveOf::<C>::generator())
+        .into_affine()
+    };
+    let bad_witness = KzgProof(vec![shift_g1(proof.0[0])]);
+    assert!(matches!(
+      verifier.verify(
+        vec![(
+          commitment.clone(),
+          vec![(domain, vec![(z, honest_vals.clone())])]
+        )],
+        &bad_witness,
+        &mut KzgTranscript::<C>::default(),
+      ),
+      Err(KzgError::PairingCheckFailed)
+    ));
+
+    // 3. Mutated commitment G1 point fails pairing check.
+    let mut bad_comm = commitment.clone();
+    bad_comm.0[0][0] = shift_g1(bad_comm.0[0][0]);
+    assert!(matches!(
+      verifier.verify(
+        vec![(bad_comm, vec![(domain, vec![(z, honest_vals.clone())])])],
+        &proof,
+        &mut KzgTranscript::<C>::default(),
+      ),
+      Err(KzgError::PairingCheckFailed)
+    ));
+
+    // 4. Diverged Fiat-Shamir transcript fails pairing check.
+    let mut diverged = KzgTranscript::<C>::default();
+    diverged.observe_challenge(CurveScalar::<C>::from_u8(99));
+    assert!(matches!(
+      verifier.verify(
+        vec![(
+          commitment.clone(),
+          vec![(domain, vec![(z, honest_vals.clone())])]
+        )],
+        &proof,
+        &mut diverged,
+      ),
+      Err(KzgError::PairingCheckFailed)
+    ));
+
+    // 5. Shape mismatches: wrong witness count, wrong opened value count,
+    //    oversized domain.log_size.
+    assert!(matches!(
+      verifier.verify(
+        vec![(
+          commitment.clone(),
+          vec![(domain, vec![(z, honest_vals.clone())])]
+        )],
+        &KzgProof(vec![]),
+        &mut KzgTranscript::<C>::default(),
+      ),
+      Err(KzgError::ShapeMismatch)
+    ));
+    let mut short_vals = honest_vals.clone();
+    short_vals.pop();
+    assert!(matches!(
+      verifier.verify(
+        vec![(commitment.clone(), vec![(domain, vec![(z, short_vals)])])],
+        &proof,
+        &mut KzgTranscript::<C>::default(),
+      ),
+      Err(KzgError::ShapeMismatch)
+    ));
+    let huge_domain = Radix2Coset { log_size: 5, ..domain };
+    assert!(matches!(
+      verifier.verify(
+        vec![(commitment, vec![(huge_domain, vec![(z, honest_vals)])])],
+        &proof,
+        &mut KzgTranscript::<C>::default(),
+      ),
+      Err(KzgError::ShapeMismatch)
+    ));
+  }
+
+  #[test]
+  fn kzg_pcs_verify_negative_tamper_controls_both_curves_and_invalid_points() {
+    check_verify_negative_tamper_controls::<Bn254>();
+    check_verify_negative_tamper_controls::<Bls12381>();
+
+    // Off-curve BN254 G1 point rejected as InvalidPoint.
+    let off_curve_bn = ark_bn254::G1Affine::new_unchecked(
+      ark_bn254::Fq::from(1u64),
+      ark_bn254::Fq::from(3u64), // 3^2 != 1^3 + 3 = 4
+    );
+    assert!(!off_curve_bn.is_on_curve());
+    let bn_pcs = KzgPcs::<Bn254>::new(
+      Arc::new(Srs::<Bn254>::unsafe_dev_setup(8, b"kzg-off-curve")),
+      2,
+    );
+    let bn_domain = bn_pcs.natural_domain_for_degree(4);
+    let (bn_comm, bn_data) = bn_pcs.commit(vec![(
+      bn_domain,
+      RowMajorMatrix::new_col(vec![CurveScalar::<Bn254>::ONE; 4]),
+    )]);
+    let z_bn = CurveScalar::<Bn254>::from_u8(5);
+    let (bn_vals, _bn_proof) = bn_pcs.open(
+      vec![(&bn_data, vec![vec![z_bn]])],
+      &mut KzgTranscript::<Bn254>::default(),
+    );
+    let bn_ver = KzgPcs::<Bn254>::verifier_only(bn_pcs.verifier.clone(), 2);
+    assert!(matches!(
+      bn_ver.verify(
+        vec![(
+          bn_comm,
+          vec![(bn_domain, vec![(z_bn, bn_vals[0][0][0].clone())])]
+        )],
+        &KzgProof(vec![off_curve_bn]),
+        &mut KzgTranscript::<Bn254>::default(),
+      ),
+      Err(KzgError::InvalidPoint)
+    ));
+
+    // On-curve non-subgroup BLS12-381 torsion point (0, 2) rejected as InvalidPoint
+    // in both commitment and witness positions.
+    let torsion_bls = ark_bls12_381::G1Affine::new_unchecked(
+      ark_bls12_381::Fq::from(0u64),
+      ark_bls12_381::Fq::from(2u64),
+    );
+    assert!(torsion_bls.is_on_curve());
+    assert!(!torsion_bls.is_in_correct_subgroup_assuming_on_curve());
+    let bls_pcs = KzgPcs::<Bls12381>::new(
+      Arc::new(Srs::<Bls12381>::unsafe_dev_setup(8, b"kzg-bls-torsion")),
+      2,
+    );
+    let bls_domain = bls_pcs.natural_domain_for_degree(4);
+    let (bls_comm, bls_data) = bls_pcs.commit(vec![(
+      bls_domain,
+      RowMajorMatrix::new_col(vec![CurveScalar::<Bls12381>::ONE; 4]),
+    )]);
+    let z_bls = CurveScalar::<Bls12381>::from_u8(5);
+    let (bls_vals, bls_proof) = bls_pcs.open(
+      vec![(&bls_data, vec![vec![z_bls]])],
+      &mut KzgTranscript::<Bls12381>::default(),
+    );
+    let bls_ver =
+      KzgPcs::<Bls12381>::verifier_only(bls_pcs.verifier.clone(), 2);
+    let mut bad_bls_comm = bls_comm.clone();
+    bad_bls_comm.0[0][0] = torsion_bls;
+    assert!(matches!(
+      bls_ver.verify(
+        vec![(
+          bad_bls_comm,
+          vec![(bls_domain, vec![(z_bls, bls_vals[0][0][0].clone())])]
+        )],
+        &bls_proof,
+        &mut KzgTranscript::<Bls12381>::default(),
+      ),
+      Err(KzgError::InvalidPoint)
+    ));
+    assert!(matches!(
+      bls_ver.verify(
+        vec![(
+          bls_comm,
+          vec![(bls_domain, vec![(z_bls, bls_vals[0][0][0].clone())])]
+        )],
+        &KzgProof(vec![torsion_bls]),
+        &mut KzgTranscript::<Bls12381>::default(),
+      ),
+      Err(KzgError::InvalidPoint)
+    ));
   }
 
   #[test]

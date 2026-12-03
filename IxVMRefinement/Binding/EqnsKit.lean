@@ -1,8 +1,8 @@
 import IxVMRefinement.Binding.RenderedSpecs
 import IxVMRefinement.RoleVal.GroupWalkLim
 import IxVMRefinement.RoleOps.Guards
-import IxC.Kernel.Rules.Derived
-import IxC.Kernel.Rules.Transport
+import IxCK.Kernel.Rules.Derived
+import IxCK.Kernel.Rules.Transport
 
 /-! # Closed-equation reduction kit (`EqnsKit`)
 
@@ -151,6 +151,9 @@ private theorem infer_toIO_aux {env : Ix.Kernel.Env .anon} :
   | _, _, _, _, .lam _ _ hbt hpw hbtt hrt hz =>
     .lam (s := .sort .zero) (u := .zero) (fun h => nomatch h) (fun h => nomatch h)
       (infer_toIO_aux hbt) hpw hbtt hrt hz
+  | _, _, _, _, .lamPW _ _ hbt hnone htspw =>
+    .lamPW (s := .sort .zero) (u := .zero) (fun h => nomatch h) (fun h => nomatch h)
+      (infer_toIO_aux hbt) hnone htspw
   | _, _, _, _, .app hf hrf ha hde => .app (infer_toIO_aux hf) hrf (infer_toIO_aux ha) hde
   | _, _, _, _, .appSkip hf hrf hnev => .appSkip (infer_toIO_aux hf) hrf hnev
   | _, _, _, _, .proj hpe hrp hfn hfp hlen hus hfs =>

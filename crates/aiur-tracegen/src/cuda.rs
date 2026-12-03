@@ -135,7 +135,7 @@ const PRELUDE: &str = r#"#include <cuda_runtime.h>
 using namespace multi_stark_cuda;
 
 // Layouts shared with `crates/aiur/src/trace/stark/gpu.rs` and
-// `crates/aiur/cuda/population.cu` (compiled ABI version 5).
+// `crates/aiur/cuda/population.cu` (compiled ABI version 6).
 struct AiurFunction {
     const uint32_t* code;
     const uint64_t* constants;
@@ -177,6 +177,15 @@ struct AiurPopulationError {
     int32_t code;
     uint32_t op;
     uint64_t row;
+};
+struct AiurArena {
+    const uint8_t* bytes;
+    const uint64_t* words;
+    uint64_t len;
+};
+struct AiurArenas {
+    const AiurArena* arenas;
+    uint64_t count;
 };
 
 namespace {
@@ -353,8 +362,8 @@ impl Unit<'_> {
     s.push_str(&unit.s);
     let _ = writeln!(
       s,
-      "__global__ void __launch_bounds__(BLOCK) circuit_kernel(AiurCircuit circuit, Slots slots,\n\
-       uint64_t* output, uint64_t base, uint64_t first, uint64_t rows, uint64_t height,\n\
+      "__global__ void __launch_bounds__(BLOCK) circuit_kernel(AiurCircuit circuit, AiurArenas arenas,\n\
+       Slots slots, uint64_t* output, uint64_t base, uint64_t first, uint64_t rows, uint64_t height,\n\
        AiurPopulationError* error) {{\n\
        const uint64_t threads = uint64_t(gridDim.x) * blockDim.x;\n\
        for (uint64_t r = uint64_t(blockIdx.x) * blockDim.x + threadIdx.x; r < rows; r += threads) {{\n\
@@ -369,7 +378,7 @@ impl Unit<'_> {
     for m in 0..circuit.members.len() {
       let _ = writeln!(
         s,
-        "case {m}: fill_{m}(f, circuit.callees, slots, index - f.first - f.offset, index, row, error); break;"
+        "case {m}: fill_{m}(f, circuit.callees, arenas, slots, index - f.first - f.offset, index, row, error); break;"
       );
     }
     let _ = writeln!(
@@ -378,9 +387,10 @@ impl Unit<'_> {
     );
     let _ = writeln!(
       s,
-      "extern \"C\" int {symbol}(int device, const AiurCircuit* circuit, const uint32_t* callees,\n\
-       uint32_t callee_count, uint64_t* output, uint64_t base, uint64_t first, uint64_t rows,\n\
-       uint64_t height, AiurPopulationError* error, AiurPopulationError* status) {{\n\
+      "extern \"C\" int {symbol}(int device, const AiurCircuit* circuit, const AiurArena* arenas,\n\
+       uint64_t arena_count, const uint32_t* callees, uint32_t callee_count, uint64_t* output,\n\
+       uint64_t base, uint64_t first, uint64_t rows, uint64_t height, AiurPopulationError* error,\n\
+       AiurPopulationError* status) {{\n\
        *status = AiurPopulationError{{}};\n\
        if (callee_count != {count}u || circuit->width != {width}u\n\
            || circuit->member_count != {members}u || height == 0)\n\
@@ -396,8 +406,9 @@ impl Unit<'_> {
        for (uint32_t i = 0; i < callee_count; ++i) slots.v[i] = callees[i];\n\
        const uint64_t wanted = (rows + BLOCK - 1) / BLOCK;\n\
        const unsigned blocks = unsigned(wanted < 65536 ? wanted : 65536);\n\
-       circuit_kernel<<<blocks, BLOCK, 0, stream>>>(*circuit, slots, output, base, first, rows,\n\
-                                                    height, error);\n\
+       circuit_kernel<<<blocks, BLOCK, 0, stream>>>(*circuit, AiurArenas{{arenas, arena_count}},\n\
+                                                    slots, output, base, first, rows, height,\n\
+                                                    error);\n\
        result = cudaGetLastError();\n\
        if (result != cudaSuccess) return int(result);\n\
        result = cudaMemcpyAsync(status, error, sizeof(AiurPopulationError),\n\
@@ -545,8 +556,8 @@ impl Unit<'_> {
     let _ = writeln!(
       b,
       "// {}\n__device__ __noinline__ void fill_{m}(const AiurFunction& f, const AiurCallee* callees,\n\
-       const Slots& slots, uint64_t query, uint64_t row_index, uint64_t* __restrict__ row,\n\
-       AiurPopulationError* error) {{\n\
+       AiurArenas arenas, const Slots& slots, uint64_t query, uint64_t row_index,\n\
+       uint64_t* __restrict__ row, AiurPopulationError* error) {{\n\
        const uint64_t* __restrict__ recorded = f.rows + query * f.stride;",
       f.name.replace('\n', " ")
     );
@@ -747,7 +758,7 @@ impl Unit<'_> {
         NodeDescription::Hint { site, key } => {
           let hint = WordHint::of(site).ok_or_else(|| {
             format!(
-              "hint channel {:?} is outside the word hint contract",
+              "hint channel {:?} is neither a word hint nor an arena read",
               site.channel
             )
           })?;

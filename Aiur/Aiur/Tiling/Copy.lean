@@ -20,8 +20,8 @@ variable {F : Type} [Field F] [DecidableEq F]
 /-- Naturals below `bound` are nonzero in `F` unless zero. -/
 def SmallCast (F : Type) [Field F] (bound : Nat) : Prop := ∀ n < bound, (n : F) = 0 → n = 0
 
-/-- `SmallCast` in a prime field holds up to the characteristic: BN254 and
-Goldilocks (`p = 2^64 − 2^32 + 1`) at any `bound ≤ p`. -/
+/-- `SmallCast` in a prime field holds up to the characteristic: BN254, BLS12-381,
+and Goldilocks (`p = 2^64 − 2^32 + 1`) at any `bound ≤ p`. -/
 theorem smallCast_zmod (p : Nat) [Fact p.Prime] {bound : Nat} (h : bound ≤ p) : SmallCast (ZMod p) bound := by
   intro n hn e
   rw [ZMod.natCast_eq_zero_iff] at e

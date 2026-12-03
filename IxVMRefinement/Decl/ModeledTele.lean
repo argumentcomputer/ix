@@ -3,7 +3,7 @@ import IxVMRefinement.Subst.Steps
 import IxVM.Obs.KernelModeled
 import IxVM.Obs.KernelCheck
 import IxVM.Obs.KernelWhnf
-import IxC.Kernel.Verify.InstLevels
+import IxCK.Kernel.Verify.InstLevels
 
 /-! # Telescope, spine, renaming, and major-pin helpers for modeled declarations
 
@@ -205,7 +205,7 @@ private theorem infer_noProjIn_aux {bad : List KKey} :
     cases hinf with
     | sort | const _ _ _ | natLit _ | strLit _ => rfl
     | fvar _ => exact hfv.1
-    | forallE | lam | app | proj => simp only [teleExprDepth] at hdep; omega
+    | forallE | lam | lamPW | app | proj => simp only [teleExprDepth] at hdep; omega
     | appSkip => nomatch hg
   | succ n ih =>
     intro env g d e t hdep hinf hg hproj hfv
@@ -220,6 +220,13 @@ private theorem infer_noProjIn_aux {bad : List KKey} :
       simp only [NoProjIn, Bool.and_eq_true]
       exact ⟨hty_np, noProjIn_of_instantiate1 0 hbo_np⟩
     | lam hty _ hbo _ _ _ _ =>
+      simp only [teleExprDepth] at hdep
+      have hty_np := ih (by omega) (hty hg) rfl hproj hfv.1
+      have hbo_np := ih (by rw [teleExprDepth_instantiate1_fvar]; omega) hbo hg hproj
+        (fvarNoProjIn_instantiate1 (v := .fvar _ _) ⟨hty_np, hfv.1⟩ 0 hfv.2)
+      simp only [NoProjIn, Bool.and_eq_true]
+      exact ⟨hty_np, noProjIn_of_instantiate1 0 hbo_np⟩
+    | lamPW hty _ hbo _ _ =>
       simp only [teleExprDepth] at hdep
       have hty_np := ih (by omega) (hty hg) rfl hproj hfv.1
       have hbo_np := ih (by rw [teleExprDepth_instantiate1_fvar]; omega) hbo hg hproj

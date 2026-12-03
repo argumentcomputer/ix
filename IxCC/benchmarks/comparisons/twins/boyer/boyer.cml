@@ -1,0 +1,377 @@
+(* IxCC benchmark twin, CakeML v3479: fixture `boyer`, rung K3.
+
+   Ports BoyerBench from IxCC/benchmarks/fixtures/boyer/Boyer.lean: Gabriel /
+   CompCert / CakeML / nofib / MLton Boyer-Moore term-rewriting tautology prover.
+
+   Numbers: Lean `Nat` is CakeML `int` (exact). Test n = 6 (191794),
+   bench n = 300 (9589700).
+
+   I/O: ./boyer N prints `entry N`, as the Lean `main`. Build (from
+   IxCC/benchmarks/comparisons):
+     $BENCH_CAKE --target=x64 --reg_alg=2 --gc=simple < twins/boyer/boyer.cml > boyer.S
+     $BENCH_GCC -O2 -o boyer boyer.S $BENCH_CAKE_FFI -lm *)
+
+val sym_false = 0;
+val sym_true = 1;
+val sym_if = 2;
+val sym_not = 3;
+val sym_and = 4;
+val sym_or = 5;
+val sym_implies = 6;
+val sym_iff = 7;
+val sym_equal = 8;
+val sym_zero = 9;
+val sym_one = 10;
+val sym_two = 11;
+val sym_add1 = 12;
+val sym_sub1 = 13;
+val sym_zerop = 14;
+val sym_fix = 15;
+val sym_numberp = 16;
+val sym_plus = 17;
+val sym_difference = 18;
+val sym_times = 19;
+val sym_quotient = 20;
+val sym_remainder = 21;
+val sym_lessp = 22;
+val sym_nil = 23;
+val sym_cons = 24;
+val sym_append = 25;
+val sym_reverse = 26;
+val sym_member = 27;
+val sym_length = 28;
+val sym_f = 29;
+val sym_a = 30;
+val sym_b = 31;
+val sym_c = 32;
+val sym_d = 33;
+val sym_x = 34;
+val sym_y = 35;
+val sym_boolean = 36;
+
+datatype term =
+    Var int
+  | Prop int (term list);
+
+val v0 = Var 0;
+val v1 = Var 1;
+val v2 = Var 2;
+val v3 = Var 3;
+val v4 = Var 4;
+
+fun p0 h = Prop h [];
+fun p1 h a = Prop h [a];
+fun p2 h a b = Prop h [a, b];
+fun p3 h a b c = Prop h [a, b, c];
+
+val t_false = p0 sym_false;
+val t_true = p0 sym_true;
+val t_zero = p0 sym_zero;
+val t_one = p0 sym_one;
+val t_two = p0 sym_two;
+val t_nil = p0 sym_nil;
+val t_a = p0 sym_a;
+val t_b = p0 sym_b;
+val t_c = p0 sym_c;
+val t_d = p0 sym_d;
+val t_x = p0 sym_x;
+val t_y = p0 sym_y;
+
+fun term_eq a b =
+  case (a, b) of
+    (Var x, Var y) => x = y
+  | (Prop h1 a1, Prop h2 a2) => h1 = h2 andalso terms_eq a1 a2
+  | _ => False
+and terms_eq a b =
+  case (a, b) of
+    ([], []) => True
+  | (x :: xs, y :: ys) => term_eq x y andalso terms_eq xs ys
+  | _ => False;
+
+fun term_size t =
+  case t of
+    Var _ => 1
+  | Prop _ args => 1 + terms_size args
+and terms_size ts =
+  case ts of
+    [] => 0
+  | t :: rest => term_size t + terms_size rest;
+
+fun lookup_subst v s =
+  case s of
+    [] => None
+  | (w, t) :: rest => if v = w then Some t else lookup_subst v rest;
+
+fun apply_subst s t =
+  case t of
+    Var v => (case lookup_subst v s of Some r => r | None => Var v)
+  | Prop h args => Prop h (apply_subst_list s args)
+and apply_subst_list s ts =
+  case ts of
+    [] => []
+  | t :: rest => apply_subst s t :: apply_subst_list s rest;
+
+fun one_way_unify1 s pat t =
+  case (pat, t) of
+    (Var v, t) =>
+      (case lookup_subst v s of
+         Some t' => if term_eq t t' then Some s else None
+       | None => Some ((v, t) :: s))
+  | (Prop h1 a1, Prop h2 a2) => if h1 = h2 then one_way_unify_list s a1 a2 else None
+  | _ => None
+and one_way_unify_list s ps ts =
+  case (ps, ts) of
+    ([], []) => Some s
+  | (p :: ps, t :: ts) =>
+      (case one_way_unify1 s p t of
+         Some s' => one_way_unify_list s' ps ts
+       | None => None)
+  | _ => None;
+
+val lemmas_implies = [(p2 sym_implies v0 v1, p3 sym_if v0 (p3 sym_if v1 t_true t_false) t_true)];
+val lemmas_and = [(p2 sym_and v0 v1, p3 sym_if v0 (p3 sym_if v1 t_true t_false) t_false)];
+val lemmas_or = [(p2 sym_or v0 v1, p3 sym_if v0 t_true (p3 sym_if v1 t_true t_false))];
+val lemmas_not = [(p1 sym_not v0, p3 sym_if v0 t_false t_true)];
+val lemmas_iff = [(p2 sym_iff v0 v1, p2 sym_and (p2 sym_implies v0 v1) (p2 sym_implies v1 v0))];
+val lemmas_boolean = [(p1 sym_boolean v0, p2 sym_or (p2 sym_equal v0 t_true) (p2 sym_equal v0 t_false))];
+val lemmas_if = [(p3 sym_if (p3 sym_if v0 v1 v2) v3 v4, p3 sym_if v0 (p3 sym_if v1 v3 v4) (p3 sym_if v2 v3 v4))];
+
+val lemmas_equal =
+  [(p2 sym_equal (p2 sym_plus v0 v1) t_zero, p2 sym_and (p1 sym_zerop v0) (p1 sym_zerop v1)),
+   (p2 sym_equal (p2 sym_plus v0 v1) (p2 sym_plus v0 v2), p2 sym_equal (p1 sym_fix v1) (p1 sym_fix v2)),
+   (p2 sym_equal t_zero (p2 sym_difference v0 v1), p1 sym_not (p2 sym_lessp v1 v0)),
+   (p2 sym_equal v0 (p2 sym_difference v0 v1), p2 sym_and (p1 sym_numberp v0) (p2 sym_or (p2 sym_equal v0 t_zero) (p1 sym_zerop v1))),
+   (p2 sym_equal (p2 sym_times v0 v1) t_zero, p2 sym_or (p1 sym_zerop v0) (p1 sym_zerop v1)),
+   (p2 sym_equal (p2 sym_append v0 v1) (p2 sym_append v0 v2), p2 sym_equal v1 v2),
+   (p2 sym_equal v1 (p2 sym_times v0 v1), p2 sym_or (p2 sym_equal v1 t_zero) (p2 sym_and (p1 sym_numberp v1) (p2 sym_equal v0 t_one))),
+   (p2 sym_equal v0 (p2 sym_times v0 v1), p2 sym_or (p2 sym_equal v0 t_zero) (p2 sym_and (p1 sym_numberp v0) (p2 sym_equal v1 t_one))),
+   (p2 sym_equal (p2 sym_times v0 v1) t_one,
+    p2 sym_and (p1 sym_not (p2 sym_equal v0 t_zero))
+      (p2 sym_and (p1 sym_not (p2 sym_equal v1 t_zero))
+        (p2 sym_and (p1 sym_numberp v0)
+          (p2 sym_and (p1 sym_numberp v1)
+            (p2 sym_and (p2 sym_equal (p1 sym_sub1 v0) t_zero)
+                        (p2 sym_equal (p1 sym_sub1 v1) t_zero)))))),
+   (p2 sym_equal (p2 sym_difference v0 v1) (p2 sym_difference v2 v1),
+    p3 sym_if (p2 sym_lessp v0 v1) (p1 sym_not (p2 sym_lessp v1 v2))
+      (p3 sym_if (p2 sym_lessp v2 v1) (p1 sym_not (p2 sym_lessp v1 v0))
+        (p2 sym_equal (p1 sym_fix v0) (p1 sym_fix v2)))),
+   (p2 sym_equal (p2 sym_lessp v0 v1) v2, p3 sym_if (p2 sym_lessp v0 v1) (p2 sym_equal t_true v2) (p2 sym_equal t_false v2)),
+   (p2 sym_equal v0 v0, t_true),
+   (p2 sym_equal t_true t_false, t_false),
+   (p2 sym_equal t_false t_true, t_false)];
+
+val lemmas_plus =
+  [(p2 sym_plus (p2 sym_plus v0 v1) v2, p2 sym_plus v0 (p2 sym_plus v1 v2)),
+   (p2 sym_plus (p2 sym_remainder v0 v1) (p2 sym_times v1 (p2 sym_quotient v0 v1)), p1 sym_fix v0),
+   (p2 sym_plus v0 (p1 sym_add1 v1), p3 sym_if (p1 sym_numberp v1) (p1 sym_add1 (p2 sym_plus v0 v1)) (p1 sym_add1 v0)),
+   (p2 sym_plus v0 t_zero, p1 sym_fix v0),
+   (p2 sym_plus t_zero v0, p1 sym_fix v0)];
+
+val lemmas_difference =
+  [(p2 sym_difference v0 v0, t_zero),
+   (p2 sym_difference (p2 sym_plus v0 v1) v0, p1 sym_fix v1),
+   (p2 sym_difference (p2 sym_plus v1 v0) v0, p1 sym_fix v1),
+   (p2 sym_difference (p2 sym_plus v0 v1) (p2 sym_plus v0 v2), p2 sym_difference v1 v2),
+   (p2 sym_difference (p2 sym_times v1 v2) (p2 sym_times v1 v0), p2 sym_times v1 (p2 sym_difference v2 v0)),
+   (p2 sym_difference (p1 sym_add1 (p2 sym_plus v1 v2)) v2, p1 sym_add1 v1),
+   (p2 sym_difference (p1 sym_add1 (p1 sym_add1 v0)) t_two, p1 sym_fix v0)];
+
+val lemmas_times =
+  [(p2 sym_times v0 (p2 sym_plus v1 v2), p2 sym_plus (p2 sym_times v0 v1) (p2 sym_times v0 v2)),
+   (p2 sym_times (p2 sym_times v0 v1) v2, p2 sym_times v0 (p2 sym_times v1 v2)),
+   (p2 sym_times v0 (p2 sym_difference v2 v3), p2 sym_difference (p2 sym_times v2 v0) (p2 sym_times v3 v0)),
+   (p2 sym_times v0 (p1 sym_add1 v1), p3 sym_if (p1 sym_numberp v1) (p2 sym_plus v0 (p2 sym_times v0 v1)) (p1 sym_fix v0))];
+
+val lemmas_remainder =
+  [(p2 sym_remainder v0 t_one, t_zero),
+   (p2 sym_remainder v0 v0, t_zero),
+   (p2 sym_remainder (p2 sym_times v0 v1) v0, t_zero),
+   (p2 sym_remainder (p2 sym_times v0 v1) v1, t_zero)];
+
+val lemmas_quotient =
+  [(p2 sym_quotient (p2 sym_plus v0 (p2 sym_plus v0 v1)) t_two, p2 sym_plus v0 (p2 sym_quotient v1 t_two)),
+   (p2 sym_quotient (p2 sym_times v1 v0) v1, p3 sym_if (p1 sym_zerop v1) t_zero (p1 sym_fix v0))];
+
+val lemmas_lessp =
+  [(p2 sym_lessp (p2 sym_remainder v0 v1) v1, p1 sym_not (p1 sym_zerop v1)),
+   (p2 sym_lessp (p2 sym_quotient v0 v1) v0,
+    p2 sym_and (p1 sym_not (p1 sym_zerop v0))
+      (p3 sym_if (p1 sym_zerop v1) t_true (p1 sym_not (p2 sym_equal v1 t_one)))),
+   (p2 sym_lessp (p2 sym_remainder v0 v1) v0,
+    p2 sym_and (p1 sym_not (p1 sym_zerop v1))
+      (p2 sym_and (p1 sym_not (p1 sym_zerop v0)) (p1 sym_not (p2 sym_lessp v0 v1)))),
+   (p2 sym_lessp (p2 sym_plus v0 v1) (p2 sym_plus v0 v2), p2 sym_lessp v1 v2),
+   (p2 sym_lessp (p2 sym_times v0 v2) (p2 sym_times v1 v2), p2 sym_and (p1 sym_not (p1 sym_zerop v2)) (p2 sym_lessp v0 v1)),
+   (p2 sym_lessp v1 (p2 sym_plus v0 v1), p1 sym_not (p1 sym_zerop v0))];
+
+val lemmas_zerop = [(p1 sym_zerop v0, p2 sym_equal v0 t_zero)];
+val lemmas_fix = [(p1 sym_fix v0, p3 sym_if (p1 sym_numberp v0) v0 t_zero)];
+
+val lemmas_numberp =
+  [(p1 sym_numberp (p2 sym_plus v0 v1), t_true),
+   (p1 sym_numberp (p2 sym_times v0 v1), t_true),
+   (p1 sym_numberp (p2 sym_difference v0 v1), t_true),
+   (p1 sym_numberp (p2 sym_remainder v0 v1), t_true),
+   (p1 sym_numberp (p2 sym_quotient v0 v1), t_true),
+   (p1 sym_numberp (p1 sym_length v0), t_true),
+   (p1 sym_numberp (p1 sym_add1 v0), t_true),
+   (p1 sym_numberp t_zero, t_true)];
+
+val lemmas_append =
+  [(p2 sym_append (p2 sym_append v0 v1) v2, p2 sym_append v0 (p2 sym_append v1 v2)),
+   (p2 sym_append v0 t_nil, v0)];
+
+val lemmas_reverse =
+  [(p1 sym_reverse (p2 sym_append v0 v1), p2 sym_append (p1 sym_reverse v1) (p1 sym_reverse v0)),
+   (p1 sym_reverse t_nil, t_nil)];
+
+val lemmas_member =
+  [(p2 sym_member v0 (p2 sym_append v1 v2), p2 sym_or (p2 sym_member v0 v1) (p2 sym_member v0 v2)),
+   (p2 sym_member v0 (p1 sym_reverse v1), p2 sym_member v0 v1),
+   (p2 sym_member v0 t_nil, t_false)];
+
+val lemmas_length =
+  [(p1 sym_length (p1 sym_reverse v0), p1 sym_length v0),
+   (p1 sym_length (p2 sym_append v0 v1), p2 sym_plus (p1 sym_length v0) (p1 sym_length v1))];
+
+fun lemmas_for head =
+  if head = sym_implies then lemmas_implies
+  else if head = sym_and then lemmas_and
+  else if head = sym_or then lemmas_or
+  else if head = sym_not then lemmas_not
+  else if head = sym_iff then lemmas_iff
+  else if head = sym_boolean then lemmas_boolean
+  else if head = sym_if then lemmas_if
+  else if head = sym_equal then lemmas_equal
+  else if head = sym_plus then lemmas_plus
+  else if head = sym_difference then lemmas_difference
+  else if head = sym_times then lemmas_times
+  else if head = sym_remainder then lemmas_remainder
+  else if head = sym_quotient then lemmas_quotient
+  else if head = sym_lessp then lemmas_lessp
+  else if head = sym_zerop then lemmas_zerop
+  else if head = sym_fix then lemmas_fix
+  else if head = sym_numberp then lemmas_numberp
+  else if head = sym_append then lemmas_append
+  else if head = sym_reverse then lemmas_reverse
+  else if head = sym_member then lemmas_member
+  else if head = sym_length then lemmas_length
+  else [];
+
+fun rewrite_with_lemmas rewr term lms =
+  case lms of
+    [] => term
+  | (lhs, rhs) :: rest =>
+      (case one_way_unify1 [] lhs term of
+         Some s => rewr (apply_subst s rhs)
+       | None => rewrite_with_lemmas rewr term rest);
+
+fun rewrite fuel t =
+  if fuel = 0 then t
+  else
+    case t of
+      Var v => Var v
+    | Prop h args =>
+        let
+          fun map_args xs =
+            case xs of
+              [] => []
+            | a :: rest => rewrite (fuel - 1) a :: map_args rest
+          val t' = Prop h (map_args args)
+        in
+          rewrite_with_lemmas (rewrite (fuel - 1)) t' (lemmas_for h)
+        end;
+
+fun mem_term x ys =
+  case ys of
+    [] => False
+  | y :: rest => term_eq x y orelse mem_term x rest;
+
+fun truep x lst =
+  case x of
+    Prop h [] => if h = sym_true then True else mem_term x lst
+  | _ => mem_term x lst;
+
+fun falsep x lst =
+  case x of
+    Prop h [] => if h = sym_false then True else mem_term x lst
+  | _ => mem_term x lst;
+
+fun tautologyp fuel x true_lst false_lst =
+  if fuel = 0 then False
+  else if truep x true_lst then True
+  else if falsep x false_lst then False
+  else
+    case x of
+      Prop h [a, b, c] =>
+        if h = sym_if then
+          if truep a true_lst then tautologyp (fuel - 1) b true_lst false_lst
+          else if falsep a false_lst then tautologyp (fuel - 1) c true_lst false_lst
+          else
+            tautologyp (fuel - 1) b (a :: true_lst) false_lst
+            andalso tautologyp (fuel - 1) c true_lst (a :: false_lst)
+        else False
+    | _ => False;
+
+fun tautp t =
+  let
+    val r = rewrite 128 t
+  in
+    (tautologyp 256 r [] [], term_size r)
+  end;
+
+val gabriel_subst =
+  [(0, p1 sym_f (p2 sym_plus (p2 sym_plus t_a t_b) (p2 sym_plus t_c t_zero))),
+   (1, p1 sym_f (p2 sym_times (p2 sym_times t_a t_b) (p2 sym_plus t_c t_d))),
+   (2, p1 sym_f (p1 sym_reverse (p2 sym_append (p2 sym_append t_a t_b) t_nil))),
+   (3, p2 sym_equal (p2 sym_plus t_a t_b) (p2 sym_difference t_x t_y)),
+   (4, p2 sym_lessp (p2 sym_remainder t_a t_b) (p2 sym_member t_a (p1 sym_length t_b)))];
+
+val gabriel_formula =
+  p2 sym_implies
+    (p2 sym_and (p2 sym_implies v0 v1)
+      (p2 sym_and (p2 sym_implies v1 v2)
+        (p2 sym_and (p2 sym_implies v2 v3) (p2 sym_implies v3 v4))))
+    (p2 sym_implies v0 v4);
+
+val contrapositive_formula =
+  p2 sym_implies
+    (p2 sym_and (p2 sym_implies v0 v1) (p2 sym_implies v1 v2))
+    (p2 sym_implies (p1 sym_not v2) (p1 sym_not v0));
+
+val non_taut_formula =
+  p2 sym_implies
+    (p2 sym_and (p2 sym_implies v0 v1) (p2 sym_implies v2 v3))
+    (p2 sym_implies v0 v4);
+
+fun mk_obligation idx =
+  case idx mod 3 of
+    0 => apply_subst gabriel_subst gabriel_formula
+  | 1 => apply_subst gabriel_subst contrapositive_formula
+  | _ => apply_subst gabriel_subst non_taut_formula;
+
+fun run_iters fuel idx acc =
+  if fuel = 0 then acc
+  else
+    let
+      val (ok, sz) = tautp (mk_obligation idx)
+      val step = sz * 3 + (if ok then 1 else 0)
+    in
+      run_iters (fuel - 1) (idx + 1) (acc + step)
+    end;
+
+fun entry n =
+  let
+    val iters = if n = 0 then 1 else n
+  in
+    run_iters iters 0 0
+  end;
+
+val _ =
+  case CommandLine.arguments () of
+    [s] =>
+      (case Int.fromNatString s of
+         Some n => TextIO.print (Int.toString (entry n) ^ "\n")
+       | None => (TextIO.print_err "usage: boyer N\n"; Runtime.exit 1))
+  | _ => (TextIO.print_err "usage: boyer N\n"; Runtime.exit 1);
