@@ -433,10 +433,44 @@ C3 and C4 need: an accepting run of `MultiStark::ix_aggr` (and of the child veri
 it) evaluates the pure mirror of each function it calls. The programs are the Aiur modules of
 `MultiStark/MultiStark/Program.lean`.
 
-**Direction.** The hand-written high-level Aiur verifier and aggregator are to be replaced by the
-IxCC compilation of the pure mirror, with hand-written Aiur kept only for precompiles (§8). Their
-per-function refinement (estimated at 250–350 equality lemmas, Pcs/FRI and the StarkVerifier the
-bulk) is therefore not pursued: those lemmas would be discarded with the code.
+**Direction.** The hand-written Aiur verifier and aggregator stay the deployed programs, so the
+link "deployed program ⇒ pure mirror" is proved directly from the source semantics, one
+refinement lemma per deployed function (`IxCCAiur/Compression/Refine/`).
+
+**Method.** Every lemma is a simulation in the aggregator's source world
+`MultiStarkSource.Aggregate.W` (which contains every verifier function; derivations of the
+recursive verifier's world move into it with `Transfer.EvalFn.transfer`):
+
+```
+RepX h x v → … → EvalFn W "M::f" [v, …] h r h' →
+  Heap.Extends h h' ∧ (mirrorF x …).ok = 1 ∧ RepY h' (mirrorF x …).val r
+```
+
+* Representations (`Refine.Core`, `Refine.Rep.*`): scalars are functions into source values
+  (`natV`, `u64V`, `extV`, `digestV`, with canonicity `Canon`, `U64Ok`, `ExtOk`); lists, streams
+  and records are heap relations through `Aiur.Library.List.RepList`, each monotone in heap
+  extension.
+* Proofs invert the body with the derived path lemmas `Obs.«M::f».obs`
+  (`Ix/Cert/MultiStarkSource/Obs/M*.lean`). Recursive functions are proved by induction on the
+  length of the recorded call list. Precompiles go through their contracts
+  (`MultiStarkSource/*`) and the mirror-side equalities to CertiFRI's objects.
+* Proof bytes. Hints are unconstrained advice. The verifier reads the proof once, in
+  `ProofDeserialize::read_batch`, and verifies the parsed batch. The mirror's verification is a
+  function of the parsed batch. So the reader lemmas are shape lemmas (the result represents some
+  well-formed mirror batch), and the proof bytes of a child are, by definition, the canonical
+  encoding `encodeBatchProof pin B` of the batch `B` the execution verified, with
+  `readBatchProof pin (encodeBatchProof pin B) = B`. Key and claims bytes are the real bytes:
+  they are stream arguments of the recorded `read_system` / `read_claims` calls. The children of
+  an `ix_aggr` execution are therefore a definition from its recorded calls.
+* Sizes. The mirror is stricter than the deployed code on very large inputs (e.g. `readCount`
+  rejects counts `≥ 2^32`; `UInt64::to_field` accepts up to `2^56`). The circuit is a memo table,
+  so an accepted execution bounds the number of distinct non-inlined calls (`2^39` rows), not
+  the heap or the number of calls. The lemmas take the uniform condition
+  `FieldArgsBounded calls 2^39` (at most `2^39` distinct field values at each argument position
+  of each function), which bounds every counter loop. Its derivation from the STARK statement
+  needs a strengthened Aiur headline (each non-inlined recorded call is a claim of an accepted
+  row).
+
 `WireBridge.Deployed.recursion_read_u64_at_refines_readU64LE`
 (`IxCCAiur/Compression/WireBridge/DeployedReadU64.lean`: the deployed `ProofDeserialize::read_u64_at`
 simulates `StarkWire.readU64LE` under a cursor relation, from the contract `Leaf.read_u64_at_spec`
@@ -480,12 +514,8 @@ Further gaps:
 * No `CompressionCert` instance exists, and `VerifyAggregateStepEvalSound` is a free hypothesis
   about an IxCC-compiled world rather than about `Source.aggregate`.
 
-Route chosen: the deployed program becomes the IxCC compilation of the mirror with contracted
-precompiles (§8). The IxCC compilation of the mirror is a different Aiur program from the current
-hand-written one (different signatures, cursors instead of lists, different unrolling), so it
-closes the open Props of §10 only once it is the deployed program; for the current program the
-direct route (derived mirrors through `Aiur.Generic.Derive.deriveMirrors`/`deriveObs`, then
-equalities to `StarkWire`/`CompressWrapPure`) is the only one, and it is not pursued.
+The direct route (path lemmas through `Aiur.Generic.Derive.deriveObs`, then equalities to
+`StarkWire`/`CompressWrapPure`) is the one taken; the per-function status is the table above.
 
 ## 8. Compiling the verifier and aggregator with IxCC
 
