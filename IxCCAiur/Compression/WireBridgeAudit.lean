@@ -1,4 +1,5 @@
 import IxCCAiur.Compression.WireBridge.MirrorToPinned
+import IxCCAiur.Compression.WireBridge.MirrorClosed
 import IxCCAiur.Compression.WireBridge.PcsCommitsAgree
 import IxCCAiur.Compression.WireBridge.PcsInput
 import IxCCAiur.Compression.WireBridge.AggrChildPolicy
@@ -14,10 +15,11 @@ set_option autoImplicit false
 
 Full-statement locks (`#check` with deep terms, `#print` of the definitions the statements name)
 and axiom pins for the bridge from the pure mirror's acceptance to CertiFRI's
-`Pinned.verifyBatchBytesPinned`: the batch theorem with runnable checks
-(`verifyBatchBytesPinned_of_mirror`) and its forms for the recursion entry and the aggregator's
-child check, the PCS agreements (`PcsInputAgree` proved; `PcsQueriesAgreeW` and `PcsCommitsAgreeW`
-from `MirrorRosAgree`), the derivation of `ChildPolicyRefines` from the aggregation program's child
+`Pinned.verifyBatchBytesPinned`: the batch theorem with runnable checks only
+(`verifyBatchBytesPinned_of_mirrorRunnable`, from `MirrorRunnableFull`; `verifyBatchBytesPinned_of_mirror`
+with the PCS agreements as hypotheses) and its forms for the recursion entry and the aggregator's
+child check, the PCS agreements (all proved: `PcsInputAgree`, and `PcsQueriesAgreeW`, `PcsCommitsAgreeW` from
+`MirrorRosAgree`, itself from the pinned claims), the derivation of `ChildPolicyRefines` from the aggregation program's child
 check, the transcript-sampler gadgets against the mirror, and the one deployed-function refinement
 `recursion_read_u64_at_refines_readU64LE`. Every pinned theorem depends on
 `[propext, Classical.choice, Quot.sound]` at most.
@@ -759,3 +761,266 @@ fun preparedA childrenOf kA kV ixvmDig selfDig =>
 #guard_msgs (whitespace := lax) in #print axioms WireBridge.Deployed.recursion_read_u64_at_refines_readU64LE
 /-- info: 'WireBridge.recursionEntry_digests' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms WireBridge.recursionEntry_digests
+
+/-! ## Mirror to CertiFRI with runnable checks only -/
+
+/-- info: @WireBridge.verifyBatchBytesPinned_of_mirrorRunnable : ∀ {r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 : ℕ}
+  {kb cb pb : ByteArray} {k : CertiFri.P3.Wire.Key},
+  CompressWrapPure.verifyRootBytesWithFloor 1 r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7
+        (WireBridge.ofBytes kb.data.toList) (WireBridge.ofBytes cb.data.toList) (WireBridge.ofBytes pb.data.toList) =
+      1 →
+    CertiFri.P3.Wire.decodeKey kb = some k →
+      Ix.Cert.MultiStark.Pinned.keyOk k = true →
+        WireBridge.MirrorRunnableFull kb pb k → Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned kb cb pb = true -/
+#guard_msgs (whitespace := lax) in #check @WireBridge.verifyBatchBytesPinned_of_mirrorRunnable
+/-- info: @WireBridge.verifyBatchBytesPinned_of_recursionEntry_mirrorRunnable : ∀ {sd cd : StarkWire.Digest32Words}
+  {kb cb pb : ByteArray} {k : CertiFri.P3.Wire.Key},
+  RecursionEntryPure.verifyMultiStarkProofPure sd cd (WireBridge.ofBytes kb.data.toList)
+        (WireBridge.ofBytes cb.data.toList) (WireBridge.ofBytes pb.data.toList) =
+      1 →
+    CertiFri.P3.Wire.decodeKey kb = some k →
+      Ix.Cert.MultiStark.Pinned.keyOk k = true →
+        WireBridge.MirrorRunnableFull kb pb k →
+          Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned kb cb pb = true ∧
+            StarkWire.packDigest (StarkWire.blake3HashBytes (WireBridge.ofBytes kb.data.toList)) = sd ∧
+              StarkWire.packDigest (StarkWire.blake3HashBytes (WireBridge.ofBytes cb.data.toList)) = cd -/
+#guard_msgs (whitespace := lax) in #check @WireBridge.verifyBatchBytesPinned_of_recursionEntry_mirrorRunnable
+/-- info: @WireBridge.verifyBatchBytesPinned_of_aggrChild_mirrorRunnable : ∀ {kind : ℕ}
+  {ixvmVkDigest selfVkDigest : StarkWire.Digest32Words} {kb cb pb : ByteArray} {k : CertiFri.P3.Wire.Key},
+  RecursionEntryPure.aggrVerifyChildBytes kind ixvmVkDigest selfVkDigest (WireBridge.ofBytes kb.data.toList)
+        (WireBridge.ofBytes cb.data.toList) (WireBridge.ofBytes pb.data.toList) =
+      1 →
+    CertiFri.P3.Wire.decodeKey kb = some k →
+      Ix.Cert.MultiStark.Pinned.keyOk k = true →
+        WireBridge.MirrorRunnableFull kb pb k →
+          Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned kb cb pb = true ∧
+            StarkWire.packDigest (StarkWire.blake3HashBytes (WireBridge.ofBytes kb.data.toList)) =
+              WireBridge.childVkDigest kind ixvmVkDigest selfVkDigest -/
+#guard_msgs (whitespace := lax) in #check @WireBridge.verifyBatchBytesPinned_of_aggrChild_mirrorRunnable
+/-- info: def WireBridge.MirrorRunnableFull : ByteArray → ByteArray → CertiFri.P3.Wire.Key → Prop :=
+fun kb pb k =>
+  ∀ (a : CertiFri.P3.Wire.PinnedBatch) (S : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest),
+    CertiFri.P3.Wire.decodeBatchPinned pb = some a →
+      k.toPinnedSystem = some S →
+        WireBridge.MirrorRunnableFullAt k (StarkWire.readSystem (WireBridge.ofBytes kb.data.toList)).val S
+          (StarkWire.readBatchProof 1 (WireBridge.ofBytes pb.data.toList)).val a -/
+#guard_msgs (whitespace := lax) in #print WireBridge.MirrorRunnableFull
+/-- info: structure WireBridge.MirrorRunnableFullAt (k : CertiFri.P3.Wire.Key) (m : StarkWire.SysKey)
+  (S : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest) (mb : StarkWire.BatchProof)
+  (a : CertiFri.P3.Wire.PinnedBatch) : Prop
+number of parameters: 5
+fields:
+  WireBridge.MirrorRunnableFullAt.base : WireBridge.MirrorRunnableAt k m S mb a
+  WireBridge.MirrorRunnableFullAt.inputs : ∀ (i : ℕ) (p : StarkWire.ShardProof) (P : CertiFri.P3.Wire.ShardProof),
+      (WireBridge.shardProofListToList mb.proofs)[i]? = some p →
+        a.batch.proofs[i]? = some P → WireBridge.MirrorInputShard k m S mb a i p P
+constructor:
+  WireBridge.MirrorRunnableFullAt.mk {k : CertiFri.P3.Wire.Key} {m : StarkWire.SysKey}
+    {S : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest} {mb : StarkWire.BatchProof}
+    {a : CertiFri.P3.Wire.PinnedBatch} (base : WireBridge.MirrorRunnableAt k m S mb a)
+    (inputs :
+      ∀ (i : ℕ) (p : StarkWire.ShardProof) (P : CertiFri.P3.Wire.ShardProof),
+        (WireBridge.shardProofListToList mb.proofs)[i]? = some p →
+          a.batch.proofs[i]? = some P → WireBridge.MirrorInputShard k m S mb a i p P) :
+    WireBridge.MirrorRunnableFullAt k m S mb a -/
+#guard_msgs (whitespace := lax) in #print WireBridge.MirrorRunnableFullAt
+/-- info: structure WireBridge.MirrorInputShard (k : CertiFri.P3.Wire.Key) (m : StarkWire.SysKey)
+  (S : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest) (mb : StarkWire.BatchProof)
+  (a : CertiFri.P3.Wire.PinnedBatch) (i : ℕ) (p : StarkWire.ShardProof) (P : CertiFri.P3.Wire.ShardProof) : Prop
+number of parameters: 8
+fields:
+  WireBridge.MirrorInputShard.inputLayout : WireBridge.inputLayoutOk (WireBridge.mirrorShardArgs m mb i p) S.fri
+        (WireBridge.shardClaims k S a i P) P.openingProof =
+      true
+  WireBridge.MirrorInputShard.openedBytes : WireBridge.openedBytesOk p.openingProof = true
+constructor:
+  WireBridge.MirrorInputShard.mk {k : CertiFri.P3.Wire.Key} {m : StarkWire.SysKey}
+    {S : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest} {mb : StarkWire.BatchProof}
+    {a : CertiFri.P3.Wire.PinnedBatch} {i : ℕ} {p : StarkWire.ShardProof} {P : CertiFri.P3.Wire.ShardProof}
+    (inputLayout :
+      WireBridge.inputLayoutOk (WireBridge.mirrorShardArgs m mb i p) S.fri (WireBridge.shardClaims k S a i P)
+          P.openingProof =
+        true)
+    (openedBytes : WireBridge.openedBytesOk p.openingProof = true) : WireBridge.MirrorInputShard k m S mb a i p P -/
+#guard_msgs (whitespace := lax) in #print WireBridge.MirrorInputShard
+/-- info: structure WireBridge.RunnableChecks (k : CertiFri.P3.Wire.Key) (m : StarkWire.SysKey)
+  (S : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest) (mb : StarkWire.BatchProof)
+  (a : CertiFri.P3.Wire.PinnedBatch) : Prop
+number of parameters: 5
+fields:
+  WireBridge.RunnableChecks.claimsCov : WireBridge.preambleClaimsOk k a.batch.preamble = true
+  WireBridge.RunnableChecks.firstSize : (CertiFri.P3.challenger3V6Batch.observeAll (CertiFri.P3.v6BatchInit k)
+            (CertiFri.Stark.batchFirstMessage S a.batch.preamble)).input.size ≤
+      1024 * 2 ^ 64
+  WireBridge.RunnableChecks.pinnedSize : (CertiFri.P3.challenger3V6Batch.observeAll
+            (WireBridge.zOf (CertiFri.P3.v6BatchInit k) S a).2 (CertiFri.Stark.pinnedMessage a.pinned)).input.size ≤
+      1024 * 2 ^ 64
+  WireBridge.RunnableChecks.shards : ∀ (i : ℕ) (p : StarkWire.ShardProof) (P : CertiFri.P3.Wire.ShardProof),
+      (WireBridge.shardProofListToList mb.proofs)[i]? = some p →
+        a.batch.proofs[i]? = some P → WireBridge.RunnableShard k m S a i p P
+constructor:
+  WireBridge.RunnableChecks.mk {k : CertiFri.P3.Wire.Key} {m : StarkWire.SysKey}
+    {S : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest} {mb : StarkWire.BatchProof}
+    {a : CertiFri.P3.Wire.PinnedBatch} (claimsCov : WireBridge.preambleClaimsOk k a.batch.preamble = true)
+    (firstSize :
+      (CertiFri.P3.challenger3V6Batch.observeAll (CertiFri.P3.v6BatchInit k)
+              (CertiFri.Stark.batchFirstMessage S a.batch.preamble)).input.size ≤
+        1024 * 2 ^ 64)
+    (pinnedSize :
+      (CertiFri.P3.challenger3V6Batch.observeAll (WireBridge.zOf (CertiFri.P3.v6BatchInit k) S a).2
+              (CertiFri.Stark.pinnedMessage a.pinned)).input.size ≤
+        1024 * 2 ^ 64)
+    (shards :
+      ∀ (i : ℕ) (p : StarkWire.ShardProof) (P : CertiFri.P3.Wire.ShardProof),
+        (WireBridge.shardProofListToList mb.proofs)[i]? = some p →
+          a.batch.proofs[i]? = some P → WireBridge.RunnableShard k m S a i p P) :
+    WireBridge.RunnableChecks k m S mb a -/
+#guard_msgs (whitespace := lax) in #print WireBridge.RunnableChecks
+/-- info: structure WireBridge.RunnableShard (k : CertiFri.P3.Wire.Key) (m : StarkWire.SysKey)
+  (S : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest) (a : CertiFri.P3.Wire.PinnedBatch) (i : ℕ)
+  (p : StarkWire.ShardProof) (P : CertiFri.P3.Wire.ShardProof) : Prop
+number of parameters: 7
+fields:
+  WireBridge.RunnableShard.bufSize : (CertiFri.P3.challenger3V6Batch.observeAll (WireBridge.shardState k S a i)
+            (CertiFri.Stark.secondMessage P)).input.size ≤
+      1024 * 2 ^ 64
+  WireBridge.RunnableShard.shape : CertiFri.Stark.shapeOk S P = true
+  WireBridge.RunnableShard.zeta : CertiFri.Stark.zetaOk P
+        (CertiFri.Stark.mainChallenges CertiFri.P3.challenger3V6Batch (WireBridge.shardState k S a i) P).zeta =
+      true
+  WireBridge.RunnableShard.pinPoint : CertiFri.Stark.pinningPointOk S.fri.logBlowup P
+        (WireBridge.zOf (CertiFri.P3.v6BatchInit k) S a).1 =
+      true
+  WireBridge.RunnableShard.tensorCap : CertiFri.Stark.tensorCapOk S.fri
+        (CertiFri.Fri.claimShape (WireBridge.shardClaims k S a i P)) =
+      true
+  WireBridge.RunnableShard.layout : WireBridge.proofLayoutOk
+        (CertiFri.Fri.claimShape (WireBridge.shardClaims k S a i P)) P.openingProof =
+      true
+  WireBridge.RunnableShard.mirrorShape : WireBridge.shardMirrorShapeOk m p = true
+constructor:
+  WireBridge.RunnableShard.mk {k : CertiFri.P3.Wire.Key} {m : StarkWire.SysKey}
+    {S : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest} {a : CertiFri.P3.Wire.PinnedBatch} {i : ℕ}
+    {p : StarkWire.ShardProof} {P : CertiFri.P3.Wire.ShardProof}
+    (bufSize :
+      (CertiFri.P3.challenger3V6Batch.observeAll (WireBridge.shardState k S a i)
+              (CertiFri.Stark.secondMessage P)).input.size ≤
+        1024 * 2 ^ 64)
+    (shape : CertiFri.Stark.shapeOk S P = true)
+    (zeta :
+      CertiFri.Stark.zetaOk P
+          (CertiFri.Stark.mainChallenges CertiFri.P3.challenger3V6Batch (WireBridge.shardState k S a i) P).zeta =
+        true)
+    (pinPoint :
+      CertiFri.Stark.pinningPointOk S.fri.logBlowup P (WireBridge.zOf (CertiFri.P3.v6BatchInit k) S a).1 = true)
+    (tensorCap : CertiFri.Stark.tensorCapOk S.fri (CertiFri.Fri.claimShape (WireBridge.shardClaims k S a i P)) = true)
+    (layout :
+      WireBridge.proofLayoutOk (CertiFri.Fri.claimShape (WireBridge.shardClaims k S a i P)) P.openingProof = true)
+    (mirrorShape : WireBridge.shardMirrorShapeOk m p = true) : WireBridge.RunnableShard k m S a i p P -/
+#guard_msgs (whitespace := lax) in #print WireBridge.RunnableShard
+/-- info: @WireBridge.mirrorRosAgree_of_pinned : ∀ {a : WireBridge.PcsArgs} {params : CertiFri.FriParams}
+  {sys : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest} {P : CertiFri.P3.Wire.ShardProof}
+  {ζ z0 : CertiFri.P3.GoldilocksExt3} {pins : Array (Array CertiFri.P3.GoldilocksExt3)},
+  a.Accepts →
+    a.pinning = 1 →
+      params.logBlowup = a.logBlowup →
+        params.logFinalPolyLen = 0 →
+          params.numQueries = a.numQueries →
+            CertiFri.Fri.logMaxHeight params.logBlowup
+                  (CertiFri.Fri.claimShape (CertiFri.Stark.openingClaimsPinned sys P ζ z0 pins)) =
+                a.logGmax →
+              WireBridge.ShapeDegrees a.logDegrees
+                  (CertiFri.Fri.claimShape (CertiFri.Stark.openingClaimsPinned sys P ζ z0 pins)) →
+                WireBridge.pcsLayoutOk a params (CertiFri.Stark.openingClaimsPinned sys P ζ z0 pins) = true →
+                  WireBridge.ExtRel a.zeta ζ →
+                    WireBridge.ExtRel a.z0 z0 →
+                      CertiFri.Stark.shapeOk sys P = true →
+                        sys.FixedOk →
+                          CertiFri.Stark.shardPinsOk sys P.active pins = true →
+                            WireBridge.natListToList a.logDegrees = P.logDegrees.toList →
+                              WireBridge.RoundRel a.stage2 P.stage2Opened →
+                                WireBridge.RoundRel a.qOpened P.quotientOpened →
+                                  WireBridge.FriRel a.opening P.openingProof →
+                                    WireBridge.Stage1ClaimsRel a.stage1 sys P pins →
+                                      WireBridge.FixedClaimsRel a.logDegrees a.prepIndices ζ z0
+                                          (List.drop 3 (CertiFri.Stark.openingClaimsPinned sys P ζ z0 pins).toList)
+                                          a.prepOpt →
+                                        WireBridge.MirrorRosAgree a params
+                                          (CertiFri.Stark.openingClaimsPinned sys P ζ z0 pins) P.openingProof -/
+#guard_msgs (whitespace := lax) in #check @WireBridge.mirrorRosAgree_of_pinned
+/-- info: @WireBridge.stage1ClaimsRel_of_pinned : ∀ {m : StarkWire.SysKey} {k : CertiFri.P3.Wire.Key}
+  {sys : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest},
+  WireBridge.SysKeyRel m k →
+    k.check = true →
+      k.toPinnedSystem = some sys →
+        ∀ {p : StarkWire.ShardProof} {P : CertiFri.P3.Wire.ShardProof},
+          WireBridge.ShardRel p P →
+            CertiFri.Stark.shapeOk sys P = true →
+              (CompressWrapPure.selectActiveCircuits m.circuits p.active).ok = 1 →
+                (CompressWrapPure.selectActivePrep m.prepIndices p.active).ok = 1 →
+                  ∀ {pinsM : StarkWire.ExtGlListList} {pins : Array (Array CertiFri.P3.GoldilocksExt3)},
+                    WireBridge.ExtListListRel pinsM pins →
+                      CertiFri.Stark.shardPinsOk sys P.active pins = true →
+                        ∀ {z0 : StarkWire.ExtGl} {lb : ℕ},
+                          (CompressWrapPure.pinnedOpenings 1 z0 p.logDegrees lb
+                                  (CompressWrapPure.selectActiveCircuits m.circuits p.active).circuits
+                                  (CompressWrapPure.selectActivePrep m.prepIndices p.active).prepIndices pinsM
+                                  p.stage1Opened p.preprocessedOpened).ok =
+                              1 →
+                            WireBridge.Stage1ClaimsRel
+                              (CompressWrapPure.pinnedOpenings 1 z0 p.logDegrees lb
+                                  (CompressWrapPure.selectActiveCircuits m.circuits p.active).circuits
+                                  (CompressWrapPure.selectActivePrep m.prepIndices p.active).prepIndices pinsM
+                                  p.stage1Opened p.preprocessedOpened).stage1
+                              sys P pins -/
+#guard_msgs (whitespace := lax) in #check @WireBridge.stage1ClaimsRel_of_pinned
+/-- info: @WireBridge.fixedClaimsRel_of_pinned : ∀ {m : StarkWire.SysKey} {k : CertiFri.P3.Wire.Key}
+  {sys : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest},
+  WireBridge.SysKeyRel m k →
+    k.check = true →
+      k.toPinnedSystem = some sys →
+        CompressWrapSpec.OptIdxRanked 0 m.prepIndices →
+          ∀ {p : StarkWire.ShardProof} {P : CertiFri.P3.Wire.ShardProof},
+            WireBridge.ShardRel p P →
+              CertiFri.Stark.shapeOk sys P = true →
+                WireBridge.FixedActive sys P.active →
+                  (CompressWrapPure.selectActiveCircuits m.circuits p.active).ok = 1 →
+                    (CompressWrapPure.selectActivePrep m.prepIndices p.active).ok = 1 →
+                      (m.prepCommit = StarkWire.OptCommit.noCommit ∧
+                            p.preprocessedOpened = StarkWire.PreprocessedOpt.noPreprocessed ∨
+                          ∃ c r,
+                            m.prepCommit = StarkWire.OptCommit.someCommit c ∧
+                              p.preprocessedOpened = StarkWire.PreprocessedOpt.somePreprocessed r) →
+                        ∀ {pinsM : StarkWire.ExtGlListList} {pins : Array (Array CertiFri.P3.GoldilocksExt3)},
+                          WireBridge.ExtListListRel pinsM pins →
+                            CertiFri.Stark.shardPinsOk sys P.active pins = true →
+                              ∀ {z0m : StarkWire.ExtGl} {lb : ℕ},
+                                (CompressWrapPure.pinnedOpenings 1 z0m p.logDegrees lb
+                                        (CompressWrapPure.selectActiveCircuits m.circuits p.active).circuits
+                                        (CompressWrapPure.selectActivePrep m.prepIndices p.active).prepIndices pinsM
+                                        p.stage1Opened p.preprocessedOpened).ok =
+                                    1 →
+                                  ∀ (ζ z0 : CertiFri.P3.GoldilocksExt3),
+                                    WireBridge.FixedClaimsRel p.logDegrees
+                                      (CompressWrapPure.selectActivePrep m.prepIndices p.active).prepIndices ζ z0
+                                      (List.drop 3 (CertiFri.Stark.openingClaimsPinned sys P ζ z0 pins).toList)
+                                      (CompressWrapPure.pinnedOpenings 1 z0m p.logDegrees lb
+                                          (CompressWrapPure.selectActiveCircuits m.circuits p.active).circuits
+                                          (CompressWrapPure.selectActivePrep m.prepIndices p.active).prepIndices pinsM
+                                          p.stage1Opened p.preprocessedOpened).prepOpt -/
+#guard_msgs (whitespace := lax) in #check @WireBridge.fixedClaimsRel_of_pinned
+/-- info: WireBridge.pinnedOpenings_some_ex : (CompressWrapPure.pinnedOpenings 1 StarkWire.extOne StarkWire.NatList.nil 1
+      StarkWire.SysCircuitList.nil StarkWire.OptIdxList.nil StarkWire.ExtGlListList.nil StarkWire.OpenedRound.nil
+      (StarkWire.PreprocessedOpt.somePreprocessed StarkWire.OpenedRound.nil)).ok =
+  1 -/
+#guard_msgs (whitespace := lax) in #check @WireBridge.pinnedOpenings_some_ex
+/-- info: 'WireBridge.verifyBatchBytesPinned_of_mirrorRunnable' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms WireBridge.verifyBatchBytesPinned_of_mirrorRunnable
+/-- info: 'WireBridge.verifyBatchBytesPinned_of_recursionEntry_mirrorRunnable' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms WireBridge.verifyBatchBytesPinned_of_recursionEntry_mirrorRunnable
+/-- info: 'WireBridge.verifyBatchBytesPinned_of_aggrChild_mirrorRunnable' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
+#guard_msgs (whitespace := lax) in #print axioms WireBridge.verifyBatchBytesPinned_of_aggrChild_mirrorRunnable
