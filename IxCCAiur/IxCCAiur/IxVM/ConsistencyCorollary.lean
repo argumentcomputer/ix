@@ -57,7 +57,7 @@ set_option autoImplicit false
 namespace IxCCAiur.IxVM.ConsistencyCorollary
 
 open Ix.Kernel (Env ConstantInfo Key PrimEnable PrimEnableValid PrimEnableValidND
-  EnvExt EnvExtThmBlind VSet falseName emptyName)
+  EnvExt EnvExtThmBlind VSet falseName emptyName reservedBasisNames)
 open Ix.Kernel.Model (EnvModelT)
 open IxCC.Fir (Program Fun FunId)
 open IxCC.Ixon (Address)
@@ -106,7 +106,7 @@ theorem verify_selfContained_semantic_VSet (hΩ : VSet.OmegaUniverses.{u})
     (hSC : ClaimBytesSelfContained p.claim) :
     @VerifySelfContainedSemantic.{u + 1} VSet.{u} (VSet.setTheoryOfOmegaUniverses hΩ)
       p ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ := by
-  letI : Ix.Kernel.SetTheory VSet.{u} := VSet.setTheoryOfOmegaUniverses hΩ
+  let : Ix.Kernel.SetTheory VSet.{u} := VSet.setTheoryOfOmegaUniverses hΩ
   exact verify_selfContained_semantic.{u + 1} VSet.{u} h hKind
     (claimStoreFrontier_eq_none_of_claimBytes hSC)
 
@@ -469,14 +469,18 @@ theorem ixvmC_conclusion_check_no_False_VSet (hΩ : VSet.OmegaUniverses.{u})
     have hv := hConc.2.2.2.2.1
     have hClaimEq : (toPureVerifyParams p).claim = byteListOfByteArray refClaim := by
       rw [← hClaimArrEq, WireLift.byteListOfByteArray_ofByteList hByteOk]
-    exact Or.inr (verify_check_no_False_anyAdvice_VSet hΩ hv
-      (by rwa [hClaimEq]) (by rwa [hClaimEq]) (by rwa [hClaimEq])
-      hParse hSing (by rwa [hClaimEq]) (by rwa [hClaimEq]))
+    exact Or.inr (verify_check_no_False_anyAdvice_VSet (raw := raw) (pc := pc) hΩ hv
+      (by rw [hClaimEq]; exact hKind)
+      (by rw [hClaimEq]; exact hSC)
+      (by rw [hClaimEq]; exact hRawHash)
+      hParse hSing
+      (by rw [hClaimEq]; exact hNotRes)
+      (by rw [hClaimEq]; exact hTypeFalse))
 
 /-- **Concrete `VSet.{u}` Specialization of `ixvmC_sound` (zero `SetTheory` parameter remaining).** -/
 theorem ixvmC_sound_VSet (hΩ : VSet.OmegaUniverses.{u})
     {P0 P1 P2 P3 P4 : Program}
-    {fuelPlan : IxCC.Fir.FuelErase.FuelPlan} {minFuel : Nat} {isDead : CtorKey → Nat → Bool}
+    {fuelPlan : IxCC.AiurBackend.FuelErase.FuelPlan} {minFuel : Nat} {isDead : CtorKey → Nat → Bool}
     {origOf : Array FunId}
     (hc : FirChain P0 P1 P2 P3 P4 fuelPlan minFuel isDead origOf)
     {cert : ShapeCert} {sched : CircuitSchedule}
@@ -540,7 +544,7 @@ theorem ixvmC_sound_VSet (hΩ : VSet.OmegaUniverses.{u})
     ∃ p : IxCC.AiurBackend.ParamsEntry.VerifyParams,
       @IxVMKernelConclusion.{u + 1} VSet.{u} (VSet.setTheoryOfOmegaUniverses hΩ) p
         (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7) := by
-  letI : Ix.Kernel.SetTheory VSet.{u} := VSet.setTheoryOfOmegaUniverses hΩ
+  let : Ix.Kernel.SetTheory VSet.{u} := VSet.setTheoryOfOmegaUniverses hΩ
   exact ixvmC_sound.{u + 1} VSet.{u} hc prepared lw hbc hix compiled physical certified bits
     groupPlan activated selected hname hfun hsz hplan hexp0 desc hdesc hclean hentry hreaders
     hFront hP0 hsrc hexpFront hCD3 valid signed rooted outside hrows checked arguments decoded
@@ -552,7 +556,7 @@ targeting a non-reserved singleton `raw` of type `False`, under `VSet.OmegaUnive
 the trace-extracted witness `p` satisfies `CollidesWith (toPureVerifyParams p) refClaim ∨ Blake3CollisionAt raw`. -/
 theorem ixvmC_sound_check_no_False_VSet (hΩ : VSet.OmegaUniverses.{u})
     {P0 P1 P2 P3 P4 : Program}
-    {fuelPlan : IxCC.Fir.FuelErase.FuelPlan} {minFuel : Nat} {isDead : CtorKey → Nat → Bool}
+    {fuelPlan : IxCC.AiurBackend.FuelErase.FuelPlan} {minFuel : Nat} {isDead : CtorKey → Nat → Bool}
     {origOf : Array FunId}
     (hc : FirChain P0 P1 P2 P3 P4 fuelPlan minFuel isDead origOf)
     {cert : ShapeCert} {sched : CircuitSchedule}
@@ -643,7 +647,7 @@ theorem ixvmC_sound_check_no_False_VSet (hΩ : VSet.OmegaUniverses.{u})
 (zero `SetTheory` parameter remaining).** -/
 theorem ixvmC_sound_of_compileAndReplayParCertified_VSet (hΩ : VSet.OmegaUniverses.{u})
     {P0 P1 P2 P3 P4 : Program}
-    {fuelPlan : IxCC.Fir.FuelErase.FuelPlan} {minFuel : Nat} {isDead : CtorKey → Nat → Bool}
+    {fuelPlan : IxCC.AiurBackend.FuelErase.FuelPlan} {minFuel : Nat} {isDead : CtorKey → Nat → Bool}
     {origOf : Array FunId}
     (hc : FirChain P0 P1 P2 P3 P4 fuelPlan minFuel isDead origOf)
     {cert : ShapeCert} {sched : CircuitSchedule}
@@ -728,7 +732,7 @@ theorem ixvmC_sound_of_compileAndReplayParCertified_VSet (hΩ : VSet.OmegaUniver
       ∃ p : IxCC.AiurBackend.ParamsEntry.VerifyParams,
         @IxVMKernelConclusion.{u + 1} VSet.{u} (VSet.setTheoryOfOmegaUniverses hΩ) p
           (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7) := by
-  letI : Ix.Kernel.SetTheory VSet.{u} := VSet.setTheoryOfOmegaUniverses hΩ
+  let : Ix.Kernel.SetTheory VSet.{u} := VSet.setTheoryOfOmegaUniverses hΩ
   exact ixvmC_sound_of_compileAndReplayParCertified.{u + 1} VSet.{u} hc prepared lw hbc hix hcomp
     physical certified bits groupPlan activated selected hname hfun hsz hplan hexp0 desc hdesc
     hclean hentry hreaders hFront hP0 hsrc hexpFront hCD3 valid signed rooted outside hrows
@@ -738,7 +742,7 @@ theorem ixvmC_sound_of_compileAndReplayParCertified_VSet (hΩ : VSet.OmegaUniver
 zero `SetTheory` parameter remaining. -/
 theorem ixvmC_certified_check_no_False_VSet (hΩ : VSet.OmegaUniverses.{u})
     {P0 P1 P2 P3 P4 : Program}
-    {fuelPlan : IxCC.Fir.FuelErase.FuelPlan} {minFuel : Nat} {isDead : CtorKey → Nat → Bool}
+    {fuelPlan : IxCC.AiurBackend.FuelErase.FuelPlan} {minFuel : Nat} {isDead : CtorKey → Nat → Bool}
     {origOf : Array FunId}
     (hc : FirChain P0 P1 P2 P3 P4 fuelPlan minFuel isDead origOf)
     {cert : ShapeCert} {sched : CircuitSchedule}
@@ -843,7 +847,7 @@ theorem ixvmC_certified_check_no_False_VSet (hΩ : VSet.OmegaUniverses.{u})
 (zero `SetTheory` parameter remaining).** -/
 theorem ixvmC_sound_inlineFuse_VSet (hΩ : VSet.OmegaUniverses.{u})
     {P0 P1 P2 P3 P4 : Program}
-    {fuelPlan : IxCC.Fir.FuelErase.FuelPlan} {minFuel : Nat} {isDead : CtorKey → Nat → Bool}
+    {fuelPlan : IxCC.AiurBackend.FuelErase.FuelPlan} {minFuel : Nat} {isDead : CtorKey → Nat → Bool}
     {origOf : Array FunId}
     (hc : FirChain P0 P1 P2 P3 P4 fuelPlan minFuel isDead origOf)
     {cert : ShapeCert} {sched : CircuitSchedule}
@@ -919,7 +923,7 @@ theorem ixvmC_sound_inlineFuse_VSet (hΩ : VSet.OmegaUniverses.{u})
     ∃ p : IxCC.AiurBackend.ParamsEntry.VerifyParams,
       @IxVMKernelConclusion.{u + 1} VSet.{u} (VSet.setTheoryOfOmegaUniverses hΩ) p
         (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7) := by
-  letI : Ix.Kernel.SetTheory VSet.{u} := VSet.setTheoryOfOmegaUniverses hΩ
+  let : Ix.Kernel.SetTheory VSet.{u} := VSet.setTheoryOfOmegaUniverses hΩ
   exact ixvmC_sound_inlineFuse.{u + 1} VSet.{u} hc prepared hlow hbc hRunTier hRunSub hKp hix hdrv
     spec0 compiled physical certified bits groupPlan activated selected hname hfun hsz hplan hexp0
     desc hdesc hclean hEntryMem hR1 hR2 hR3 hR4 hR5 hR6 hbud hBound hEmpty hFront hP0 hsrc
@@ -929,7 +933,7 @@ theorem ixvmC_sound_inlineFuse_VSet (hΩ : VSet.OmegaUniverses.{u})
 zero `SetTheory` parameter remaining. -/
 theorem ixvmC_fused_check_no_False_VSet (hΩ : VSet.OmegaUniverses.{u})
     {P0 P1 P2 P3 P4 : Program}
-    {fuelPlan : IxCC.Fir.FuelErase.FuelPlan} {minFuel : Nat} {isDead : CtorKey → Nat → Bool}
+    {fuelPlan : IxCC.AiurBackend.FuelErase.FuelPlan} {minFuel : Nat} {isDead : CtorKey → Nat → Bool}
     {origOf : Array FunId}
     (hc : FirChain P0 P1 P2 P3 P4 fuelPlan minFuel isDead origOf)
     {cert : ShapeCert} {sched : CircuitSchedule}
@@ -1033,7 +1037,7 @@ theorem ixvmC_fused_check_no_False_VSet (hΩ : VSet.OmegaUniverses.{u})
 theorem ixvmC_sound_inlineFuse_except_VSet (hΩ : VSet.OmegaUniverses.{u})
     {skip : List String}
     {P0 P1 P2 P3 P4 : Program}
-    {fuelPlan : IxCC.Fir.FuelErase.FuelPlan} {minFuel : Nat} {isDead : CtorKey → Nat → Bool}
+    {fuelPlan : IxCC.AiurBackend.FuelErase.FuelPlan} {minFuel : Nat} {isDead : CtorKey → Nat → Bool}
     {origOf : Array FunId}
     (hc : FirChain P0 P1 P2 P3 P4 fuelPlan minFuel isDead origOf)
     {cert : ShapeCert} {sched : CircuitSchedule}
@@ -1110,7 +1114,7 @@ theorem ixvmC_sound_inlineFuse_except_VSet (hΩ : VSet.OmegaUniverses.{u})
     ∃ p : IxCC.AiurBackend.ParamsEntry.VerifyParams,
       @IxVMKernelConclusion.{u + 1} VSet.{u} (VSet.setTheoryOfOmegaUniverses hΩ) p
         (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7) := by
-  letI : Ix.Kernel.SetTheory VSet.{u} := VSet.setTheoryOfOmegaUniverses hΩ
+  let : Ix.Kernel.SetTheory VSet.{u} := VSet.setTheoryOfOmegaUniverses hΩ
   exact ixvmC_sound_inlineFuse_except.{u + 1} VSet.{u} hc prepared hlow hbc hRunTier hRunSub hKp
     hix hskipIO hdrv spec0 compiled physical certified bits groupPlan activated selected hname hfun
     hsz hplan hexp0 desc hdesc hclean hEntryMem hR1 hR2 hR3 hR4 hR5 hR6 hbud hBound hEmpty hFront
@@ -1131,7 +1135,7 @@ theorem ixvmC_partition_glued_sound_VSet (hΩ : VSet.OmegaUniverses.{u}) {n : Na
     (∀ (k : Fin n) (name : Key .anon) (c : ConstantInfo .anon),
       (leafEnvs k).find? name = some c →
       c.toConstantVal.type = .const emptyName [] → False) := by
-  letI : Ix.Kernel.SetTheory VSet.{u} := VSet.setTheoryOfOmegaUniverses hΩ
+  let : Ix.Kernel.SetTheory VSet.{u} := VSet.setTheoryOfOmegaUniverses hΩ
   exact ixvmC_partition_glued_sound.{u + 1} VSet.{u} hsched
 
 /-! ## Section 3: Mechanical Axiom Audit Fences -/
