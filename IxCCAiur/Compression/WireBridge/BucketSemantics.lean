@@ -104,6 +104,7 @@ structure BucketsOk (Wl : List Fp3Model) (items : List OpenItem) (bs : BucketLis
   each : ∀ b ∈ bucketsToList bs, BucketOkL Wl (itemsAt b.height items) b
   nodup : (bucketHeights bs).Nodup
   mem : ∀ i ∈ items, i.1 ∈ bucketHeights bs
+  slot : ∀ i ∈ items, i.2.1 < 3
 
 theorem slotSum_append {K : Type} [Field K] (W : Nat → K) (s : Nat) :
     ∀ (L L' : List (Nat × K)) (off : Nat),
@@ -142,6 +143,13 @@ theorem fst_mem_matItems {cw : List Fp3Model} {h : Nat} {px : U64List} {pts : Li
   unfold matItems at hi
   obtain ⟨⟨pz, s⟩, -, rfl⟩ := List.mem_map.mp hi
   rfl
+
+theorem slot_lt_matItems {cw : List Fp3Model} {h : Nat} {px : U64List} {pts : List ExtGlList}
+    {i : OpenItem} (hi : i ∈ matItems cw h px pts) : i.2.1 < pts.length := by
+  unfold matItems at hi
+  obtain ⟨⟨pz, s⟩, hs, rfl⟩ := List.mem_map.mp hi
+  have := (List.mem_zipIdx hs).2.1
+  simpa using this
 
 theorem itemsAt_matItems_self (cw : List Fp3Model) (h : Nat) (px : U64List) (pts : List ExtGlList) :
     itemsAt h (matItems cw h px pts) = (matItems cw h px pts).map Prod.snd := by
@@ -351,13 +359,17 @@ theorem bucketUpdate3pt_spec (items : List OpenItem) (lh : Nat) (px : U64List)
 
 theorem bucketsOk_of_update {items new : List OpenItem} {lh : Nat} {bs out : BucketList}
     (hbs : BucketsOk Wl items bs) (hu : UpdateOk Wl items new lh bs out)
-    (hnew : ∀ i ∈ new, i.1 = lh) : BucketsOk Wl (items ++ new) out := by
+    (hnew : ∀ i ∈ new, i.1 = lh) (hslot : ∀ i ∈ new, i.2.1 < 3) :
+    BucketsOk Wl (items ++ new) out := by
   obtain ⟨hh, hlh, heach⟩ := hu
-  refine ⟨heach, hh ▸ hbs.nodup, fun i hi => ?_⟩
+  refine ⟨heach, hh ▸ hbs.nodup, fun i hi => ?_, fun i hi => ?_⟩
   rw [hh]
   rcases List.mem_append.mp hi with hi | hi
   · exact hbs.mem i hi
   · rw [hnew i hi]; exact hlh
+  · rcases List.mem_append.mp hi with hi | hi
+    · exact hbs.slot i hi
+    · exact hslot i hi
 
 end Update
 
@@ -392,7 +404,8 @@ theorem openBatch2pt_spec : ∀ (lds : NatList) (bs : BucketList) (rows : U64Lis
     rw [ite_eq_right (by simpa using hr)] at h ⊢
     have hu := bucketUpdate2pt_spec Wl colWs items (ld + lb) px pz0 pz1 bs hr hbs.nodup hbs.each
     obtain ⟨ih1, ih2⟩ := openBatch2pt_spec ldRest _ brRest opRest _ h
-      (bucketsOk_of_update Wl hbs hu (fun i hi => fst_mem_matItems hi))
+      (bucketsOk_of_update Wl hbs hu (fun i hi => fst_mem_matItems hi)
+        (fun i hi => lt_of_lt_of_le (slot_lt_matItems hi) (by simp)))
     refine ⟨?_, ih2.trans hu.1⟩
     simpa [roundItems, extGlListListToList, List.append_assoc] using ih1
   | .nil, _, .cons _ _, _, _, h, _ => by simp [openBatch2pt] at h
@@ -430,7 +443,8 @@ theorem openBatch3pt_spec : ∀ (lds : NatList) (bs : BucketList) (rows : U64Lis
     have hu := bucketUpdate3pt_spec Wl colWs items (ld + lb) px pz0 pz1 pz2 bs hr hbs.nodup
       hbs.each
     obtain ⟨ih1, ih2⟩ := openBatch3pt_spec ldRest _ brRest opRest _ h
-      (bucketsOk_of_update Wl hbs hu (fun i hi => fst_mem_matItems hi))
+      (bucketsOk_of_update Wl hbs hu (fun i hi => fst_mem_matItems hi)
+        (fun i hi => lt_of_lt_of_le (slot_lt_matItems hi) (by simp)))
     refine ⟨?_, ih2.trans hu.1⟩
     simpa [roundItems, extGlListListToList, List.append_assoc] using ih1
   | .nil, _, .cons _ _, _, _, h, _ => by simp [openBatch3pt] at h
@@ -468,7 +482,8 @@ theorem openQuotient_spec : ∀ (lds : NatList) (bs : BucketList) (rows : U64Lis
     rw [ite_eq_right (by simpa using hr)] at h ⊢
     have hu := bucketUpdate1pt_spec Wl colWs items (ld + lb) px pz0 bs hr hbs.nodup hbs.each
     obtain ⟨ih1, ih2⟩ := openQuotient_spec ldRest _ brRest opRest _ h
-      (bucketsOk_of_update Wl hbs hu (fun i hi => fst_mem_matItems hi))
+      (bucketsOk_of_update Wl hbs hu (fun i hi => fst_mem_matItems hi)
+        (fun i hi => lt_of_lt_of_le (slot_lt_matItems hi) (by simp)))
     refine ⟨?_, ih2.trans hu.1⟩
     simpa [roundItems, extGlListListToList, List.append_assoc] using ih1
   | .nil, _, .cons _ _, _, _, h, _ => by simp [openQuotient] at h
@@ -507,7 +522,8 @@ theorem openPrep_spec : ∀ (lds : NatList) (bs : BucketList) (pis : OptIdxList)
     rw [ite_eq_right (by simpa using hr)] at h ⊢
     have hu := bucketUpdate2pt_spec Wl colWs items (ld + lb) px pz0 pz1 bs hr hbs.nodup hbs.each
     obtain ⟨ih1, ih2⟩ := openPrep_spec ldRest _ piRest brRest opRest _ h
-      (bucketsOk_of_update Wl hbs hu (fun i hi => fst_mem_matItems hi))
+      (bucketsOk_of_update Wl hbs hu (fun i hi => fst_mem_matItems hi)
+        (fun i hi => lt_of_lt_of_le (slot_lt_matItems hi) (by simp)))
     refine ⟨?_, ih2.trans hu.1⟩
     simpa [prepItems, extGlListListToList, List.append_assoc] using ih1
   | .nil, _, .cons _ _, _, _, _, h, _ => by simp [openPrep] at h
@@ -553,7 +569,8 @@ theorem openPrep3pt_spec : ∀ (lds : NatList) (bs : BucketList) (pis : OptIdxLi
     have hu := bucketUpdate3pt_spec Wl colWs items (ld + lb) px pz0 pz1 pz2 bs hr hbs.nodup
       hbs.each
     obtain ⟨ih1, ih2⟩ := openPrep3pt_spec ldRest _ piRest brRest opRest _ h
-      (bucketsOk_of_update Wl hbs hu (fun i hi => fst_mem_matItems hi))
+      (bucketsOk_of_update Wl hbs hu (fun i hi => fst_mem_matItems hi)
+        (fun i hi => lt_of_lt_of_le (slot_lt_matItems hi) (by simp)))
     refine ⟨?_, ih2.trans hu.1⟩
     simpa [prepItems, extGlListListToList, List.append_assoc] using ih1
   | .nil, _, .cons _ _, _, _, _, h, _ => by simp [openPrep3pt] at h
@@ -644,7 +661,8 @@ theorem bucketHeights_buildInitBuckets (ws : ExtGlList) : ∀ hs : NatList,
 theorem bucketsOk_buildInitBuckets (ws : ExtGlList) (hs : NatList)
     (hnd : (natListToList hs).Nodup) :
     BucketsOk ((extGlListToList ws).map toF3) [] (buildInitBuckets hs ws) := by
-  refine ⟨?_, by rw [bucketHeights_buildInitBuckets]; exact hnd, fun i hi => by cases hi⟩
+  refine ⟨?_, by rw [bucketHeights_buildInitBuckets]; exact hnd, (fun i hi => by cases hi),
+    (fun i hi => by cases hi)⟩
   intro b hb
   have hall : ∀ hs : NatList, ∀ b ∈ bucketsToList (buildInitBuckets hs ws),
       b.openWs = ws ∧ b.ro0 = extZero ∧ b.ro1 = extZero ∧ b.ro2 = extZero := by
