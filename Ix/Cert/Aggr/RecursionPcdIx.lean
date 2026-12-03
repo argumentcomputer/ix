@@ -319,11 +319,10 @@ theorem ix_aggregation_consumer_sound_pcd_formal {vkA vkV : ByteArray} {kA kV : 
                 (vmKeyedErr (aiurProfile kV) (sysA.withFixedCommit default)
                   (sysV.withFixedCommit default) TA TV) i
               (NS + ((NS + (Q + R.verifier.queries)) + R.verifier.queries))) + κ Q := by
-  obtain ⟨sysV', hsV', -, hrootV, -⟩ := deployed_family hdecV hchkV
+  obtain ⟨sysV', hsV', -⟩ := deployed_family hdecV hchkV
   have eV : sysV' = sysV := Option.some.inj (hsV'.symm.trans hsV)
   subst sysV'
-  have hc : kV.preprocessedCommit.isSome = true := by rw [hrootV]; rfl
-  obtain ⟨-, ⟨L⟩⟩ := Ix.Cert.IxVMBridge.ixvmLink_formalKey_of_checks hb hex hk hsV hc hroots
+  obtain ⟨-, ⟨L⟩⟩ := Ix.Cert.IxVMBridge.ixvmLink_formalKey_of_checks hb hex hk hsV hroots
   subst hTV
   exact ix_aggregation_consumer_sound_pcd hdecA hchkA hsA hdecV hchkV hsV L s₀
 

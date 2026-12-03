@@ -1,4 +1,5 @@
 import Ix.Cert.IxVMBridge.LinkFormalKey
+import Ix.Cert.IxVMBridge.RootCheck
 
 set_option autoImplicit false
 
@@ -32,8 +33,6 @@ open IxVM.Refinement (digestValue)
 
 /-! ## Field tuples -/
 
-/-- The type of a tuple of `n` fields. -/
-abbrev fieldTupleTy (n : ℕ) : Ty := .tuple (List.replicate n .field)
 
 theorem checkNames_fieldTuple (decls : Declarations) (n : ℕ) :
     (fieldTupleTy n).checkNames decls = .ok () := by
@@ -111,20 +110,6 @@ theorem decode_fieldTuple (decls : Declarations) (ws : List Fp) :
 
 /-! ## The root message -/
 
-/-- The argument of `verify_claim(d)`: the tuple of the eight words of `d`. -/
-def digestWire (d : Digest8) : WireValue Fp := ⟨fieldTupleTy 8, List.ofFn d⟩
-
-/-- The output of `verify_claim`: the unit tuple. -/
-def unitWireFp : WireValue Fp := ⟨fieldTupleTy 0, []⟩
-
-/-- The source message of `verify_claim(d)`. -/
-def entryMessage (d : Digest8) : Message Fp := ⟨IxVM.entry, [digestWire d], unitWireFp⟩
-
-/-- The root message of `verify_claim(d)`: its message in the compiled system. -/
-def rootMessage {id : String → Except String Nat} (cert : IxVM.CompiledCert id) (d : Digest8) :
-    Message Fp :=
-  Erasure.message cert.compiled.system (entryMessage d)
-
 theorem rootMessage_channel {id : String → Except String Nat} (cert : IxVM.CompiledCert id)
     (d : Digest8) : (rootMessage cert d).channel = IxVM.entry := by
   unfold rootMessage Erasure.message
@@ -199,8 +184,6 @@ theorem publicArguments_rootMessage {id : String → Except String Nat}
 
 /-! ## The checks -/
 
-/-- The zero digest. -/
-def zeroDigest : Digest8 := fun _ => 0
 
 /-- **The checks of the root message**, evaluated on the certificate at the zero digest. -/
 structure RootChecks {id : String → Except String Nat} (cert : IxVM.CompiledCert id)
@@ -254,29 +237,12 @@ def rootFacts_of_checks {id : String → Except String Nat} {cert : IxVM.Compile
     exact System.checkContext_iff.mpr ⟨wellFormed_rootMessage cert _ d,
       publicArguments_rootMessage cert _ d, hrom, hwf⟩
 
-/-- **The checks of the root message, as one runnable test.** -/
-def rootChecksB {id : String → Except String Nat} (cert : IxVM.CompiledCert id)
-    (callableId : String → Nat) (idx : ℕ) : Bool :=
-  !cert.cfg.recursive IxVM.entry &&
-    !cert.cfg.names.contains IxVM.entry &&
-    (match cert.compiled.system.findChip? IxVM.entry with
-      | some target =>
-        decide (Erasure.messageShape (entryMessage zeroDigest) = Erasure.signature target)
-      | none => true) &&
-    Shaped.check (Depth.system cert.cfg cert.prepared.system) (allChips cert.plan) callableId
-      (rootMessage cert zeroDigest) (2 ^ 63) &&
-    (match (Depth.system cert.cfg cert.prepared.system).checkContext
-        (Erasure.rawROM ⟨[]⟩) (rootMessage cert zeroDigest) with
-      | .ok () => true
-      | .error _ => false) &&
-    callableId IxVM.entry == idx
-
 theorem rootChecksB_spec {id : String → Except String Nat} {cert : IxVM.CompiledCert id}
     {callableId : String → Nat} {idx : ℕ} (h : rootChecksB cert callableId idx = true) :
     RootChecks cert callableId idx := by
   simp only [rootChecksB, Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq] at h
   obtain ⟨⟨⟨⟨⟨hrec, hnames⟩, hsig⟩, hshaped⟩, hctx⟩, hidx⟩ := h
-  refine ⟨hrec, ?_, ?_, hshaped, ?_, hidx⟩
+  refine ⟨hrec, ?_, ?_, shapedCheck_of_shaped (shapedCheckFast_spec hshaped), ?_, hidx⟩
   · intro hmem
     rw [List.contains_eq_any_beq] at hnames
     simp only [List.any_eq_false, beq_iff_eq] at hnames
@@ -293,8 +259,7 @@ theorem rootChecksB_spec {id : String → Except String Nat} {cert : IxVM.Compil
 
 open Ix.Cert.MultiStark.FormalKey in
 /-- **The link for the Lean-computed IxVM key, from runnable checks only.** The key computed from
-the certificate `buildExported` builds, with pinned system `sys` and a fixed-trace commitment,
-commits to the root of the fixed traces `T` of its bytecode and satisfies
+the certificate `buildExported` builds, with pinned system `sys`, commits to the root of the fixed traces `T` of its bytecode and satisfies
 `IxVMLink key sys T entryIndex`, when the root checks (`rootChecksB`) pass on the certificate. -/
 theorem ixvmLink_formalKey_of_checks {groups : List (String × List String)}
     {id : String → Except String Nat} {cert : IxVM.CompiledCert id}
@@ -303,12 +268,29 @@ theorem ixvmLink_formalKey_of_checks {groups : List (String × List String)}
     (hb : buildExported groups = .ok ⟨id, cert⟩)
     (hex : IxVM.source.exportExecution [IxVM.entry] = .ok ex)
     (hk : formalKeyOfCert cert ex = .ok key) (hsys : key.toPinnedSystem = some sys)
-    (hc : key.preprocessedCommit.isSome = true)
     (hchk : rootChecksB cert (callableIndexOf (certBytecode cert ex)) entryIndex = true) :
     let T := Ix.Cert.MultiStark.FixedTables.fixedTrace sys
       (fixedSourceOf ZMod.val (certBytecode cert ex)).fixedTables
     key.preprocessedCommit = some #[CertiFri.P3.FixedKeygen.fixedRoot sys T] ∧
       Nonempty (IxVMLink key sys T entryIndex) :=
-  ixvmLink_formalKey hb hex hk hsys hc (rootFacts_of_checks (rootChecksB_spec hchk))
+  ixvmLink_formalKey hb hex hk hsys (rootFacts_of_checks (rootChecksB_spec hchk))
+
+open Ix.Cert.MultiStark.FormalKey in
+/-- `ixvmLink_formalKey_of_checks` with the root checks evaluated at the callable numbering
+`callableIndexFast`, the form the `root-checks` runner evaluates. -/
+theorem ixvmLink_formalKey_of_fastChecks {groups : List (String × List String)}
+    {id : String → Except String Nat} {cert : IxVM.CompiledCert id}
+    {ex : Aiur.Execution.Export IxVM.F} {key : CertiFri.P3.Wire.Key}
+    {sys : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest}
+    (hb : buildExported groups = .ok ⟨id, cert⟩)
+    (hex : IxVM.source.exportExecution [IxVM.entry] = .ok ex)
+    (hk : formalKeyOfCert cert ex = .ok key) (hsys : key.toPinnedSystem = some sys)
+    (hchk : rootChecksB cert (callableIndexFast (certBytecode cert ex)) entryIndex = true) :
+    let T := Ix.Cert.MultiStark.FixedTables.fixedTrace sys
+      (fixedSourceOf ZMod.val (certBytecode cert ex)).fixedTables
+    key.preprocessedCommit = some #[CertiFri.P3.FixedKeygen.fixedRoot sys T] ∧
+      Nonempty (IxVMLink key sys T entryIndex) := by
+  rw [callableIndexFast_eq] at hchk
+  exact ixvmLink_formalKey_of_checks hb hex hk hsys hchk
 
 end Ix.Cert.IxVMBridge

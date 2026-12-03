@@ -32,11 +32,7 @@ theorem formalKeyOfCert_fixedTableSem {id : String → Except String Nat}
         (Depth.system cert.cfg cert.prepared.system) (callableIndexOf (certBytecode cert ex))
         (lowerPlanFunctionsOrdered (callableIndexOf (certBytecode cert ex)) cert.plan).length
         (lowerFixedTables (F := Fp) fixedMaps 2) := by
-  unfold formalKeyOfCert at hk
-  dsimp only at hk
-  split at hk
-  · exact keyOfPlan_fixedTableSem hk hsys
-  · cases hk
+  exact keyOfPlan_fixedTableSem (formalKeyOfCert_ok hk).2.1 hsys
 
 /-- `formalKeyOfCert_fixedTableSem` for a key that commits to fixed traces: the commitment is the
 root of `T`. -/

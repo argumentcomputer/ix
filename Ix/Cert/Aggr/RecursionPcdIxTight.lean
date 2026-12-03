@@ -210,11 +210,10 @@ theorem ix_aggregation_consumer_sound_pcd_formal_tight {vkA vkV : ByteArray} {kA
               (sysV.withFixedCommit default) TV) adv) root) [] ≤
             (∑ i, twoKeyTightErr (aiurProfile kA) (aiurProfile kV) (sysA.withFixedCommit default)
                 (sysV.withFixedCommit default) TA TV NS R.verifier.queries Q W i) + κ Q := by
-  obtain ⟨sysV', hsV', -, hrootV, -⟩ := deployed_family hdecV hchkV
+  obtain ⟨sysV', hsV', -⟩ := deployed_family hdecV hchkV
   have eV : sysV' = sysV := Option.some.inj (hsV'.symm.trans hsV)
   subst sysV'
-  have hc : kV.preprocessedCommit.isSome = true := by rw [hrootV]; rfl
-  obtain ⟨-, ⟨L⟩⟩ := Ix.Cert.IxVMBridge.ixvmLink_formalKey_of_checks hb hex hk hsV hc hroots
+  obtain ⟨-, ⟨L⟩⟩ := Ix.Cert.IxVMBridge.ixvmLink_formalKey_of_checks hb hex hk hsV hroots
   subst hTV
   exact ix_aggregation_consumer_sound_pcd_tight hdecA hchkA hsA hdecV hchkV hsV L s₀
 
@@ -281,11 +280,10 @@ theorem ix_aggregation_consumer_sound_pcd_formal_of_tight {vkA vkV : ByteArray} 
     (s₀ : Digest) :
     type_of% (ix_aggregation_consumer_sound_pcd_formal hdecA hchkA hsA hdecV hb hex hk hsV hroots
       hTV hchkV s₀) := by
-  obtain ⟨sysV', hsV', -, hrootV, -⟩ := deployed_family hdecV hchkV
+  obtain ⟨sysV', hsV', -⟩ := deployed_family hdecV hchkV
   have eV : sysV' = sysV := Option.some.inj (hsV'.symm.trans hsV)
   subst sysV'
-  have hc : kV.preprocessedCommit.isSome = true := by rw [hrootV]; rfl
-  obtain ⟨-, ⟨L⟩⟩ := Ix.Cert.IxVMBridge.ixvmLink_formalKey_of_checks hb hex hk hsV hc hroots
+  obtain ⟨-, ⟨L⟩⟩ := Ix.Cert.IxVMBridge.ixvmLink_formalKey_of_checks hb hex hk hsV hroots
   subst hTV
   exact ix_aggregation_consumer_sound_pcd_of_tight hdecA hchkA hsA hdecV hchkV hsV L s₀
 

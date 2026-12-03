@@ -59,23 +59,21 @@ structure RootFacts {id : String → Except String Nat} (cert : IxVM.CompiledCer
     (Erasure.rawROM ⟨[]⟩) (rootOf d) = .ok ()
 
 /-- **The link for the Lean-computed IxVM key.** Let `key` be the key `formalKeyOfCert` computes
-from the certificate `buildExported` builds, with pinned system `sys` and a fixed-trace
-commitment, and let `T` be the fixed traces of its bytecode. Then `key` commits to the root of
-`T`, and, given the root-message facts at the entry index, `IxVMLink key sys T entryIndex`
-holds. -/
+from the certificate `buildExported` builds, with pinned system `sys`, and let `T` be the fixed
+traces of its bytecode. Then `key` commits to the root of `T`, and, given the root-message facts
+at the entry index, `IxVMLink key sys T entryIndex` holds. -/
 theorem ixvmLink_formalKey {groups : List (String × List String)}
     {id : String → Except String Nat} {cert : IxVM.CompiledCert id}
     {ex : Aiur.Execution.Export IxVM.F} {key : Key} {sys : System Goldilocks Digest}
     (hb : buildExported groups = .ok ⟨id, cert⟩)
     (hex : IxVM.source.exportExecution [IxVM.entry] = .ok ex)
     (hk : formalKeyOfCert cert ex = .ok key) (hsys : key.toPinnedSystem = some sys)
-    (hc : key.preprocessedCommit.isSome = true)
     (R : RootFacts cert (callableIndexOf (certBytecode cert ex)) entryIndex) :
     let T := Ix.Cert.MultiStark.FixedTables.fixedTrace sys (fixedSourceOf ZMod.val (certBytecode cert ex)).fixedTables
     key.preprocessedCommit = some #[FixedKeygen.fixedRoot sys T] ∧
       Nonempty (IxVMLink key sys T entryIndex) := by
   intro T
-  obtain ⟨hidOk, -, fm, hfm, P⟩ := formalKeyOfCert_spec hb hex hk
+  obtain ⟨hidOk, -, hc, fm, hfm, P⟩ := formalKeyOfCert_spec hb hex hk
   obtain ⟨fm', hfm', hroot, hfix⟩ := formalKeyOfCert_fixedTableSem_of_isSome hk hsys hc
   rw [hfm] at hfm'
   cases hfm'

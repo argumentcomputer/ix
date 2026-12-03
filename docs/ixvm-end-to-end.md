@@ -114,7 +114,8 @@ existential escape such as "there is a collision" or "there is an accepting proo
 | trace heights, two-adicity, lookup-row budget, claims of the batch | derived from acceptance (`facts_of_accepted`) |
 | `keyedBaseOk`, `keyedPlainOk`, `noFixedOk = false`, `fixedTraceOk`, `hroot`, `logBlowup = 2`, `128 ≤ numQueries`, `queryPowBits = 20` | runnable on the decoded key and `T`; made run-time checks of `ix verify` by the key-pinning work (P0) |
 | `ClaimsFor idx d (ixvmClaimsBytes idx claim)` for `d = packDigest (blake3 (ser claim))` | proved (`claimsFor_ixvmClaimsBytes`) |
-| `IxVMLink key sys T idx` | named assumption: the link between the Rust-produced key and the IxVM program (below) |
+| `IxVMLink key sys T idx` | for the Lean-computed IxVM key: proved from runnable checks (`ixvmLink_formalKey_of_fastChecks`): `buildExported`, `exportExecution` and `formalKeyOfCert` succeed, `key.toPinnedSystem = some sys`, and `rootChecksB` holds; evaluated on the real IxVM program by `root-checks` (all conjuncts true) |
+| the deployed key bytes are the bytes of the Lean-computed key | evaluated: `key-parity source ixvm` prints BYTE-EQUAL against the Rust v7 key (blake3 `8e96c1d0…fb77`); not a kernel theorem |
 | random oracle | model assumption: CertiFRI's bound is about an experiment with a uniformly random oracle; reading it for keyed BLAKE3 is the usual heuristic |
 
 `IxVMLink` collects, as one structure, statements about fixed objects only (the key, the
@@ -134,9 +135,11 @@ proof or a witness:
 
 For the key Lean computes from a certified compilation of `IxVM.source`
 (`FormalKey.buildExported`, `FormalKey.formalKeyOfCert`), `ixvmLink_formalKey`
-(`LinkFormalKey.lean`) proves `IxVMLink` and the commitment `hroot` from the key-graph theorems,
-given `key.preprocessedCommit.isSome` (a runnable check) and the root-message facts
-(`RootFacts`), which remain to be proved. That the deployed key bytes are the bytes of this
+(`LinkFormalKey.lean`) proves `IxVMLink` and the commitment `hroot` from the key-graph theorems
+(`formalKeyOfCert` fails closed unless the key commits to fixed traces) and the root-message facts
+(`RootFacts`). `ixvmLink_formalKey_of_fastChecks` (`RootFacts.lean`) derives the root-message
+facts from the runnable check `rootChecksB`, which the runner `Tests/Ix/RootChecks.lean` evaluates on
+the IxVM certificate. That the deployed key bytes are the bytes of this
 Lean-computed key is an evaluated fact (see `docs/key-provenance.md`), not a kernel theorem.
 
 ## Not covered

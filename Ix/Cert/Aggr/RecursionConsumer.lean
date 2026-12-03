@@ -538,10 +538,9 @@ theorem ix_aggregation_consumer_sound_formal {vkA vkV : ByteArray} {kA kV : Key}
                       (sysV.withFixedCommit default) TA TV) i
                   (NS + ((NS + (Q + R.verifier.queries)) + R.verifier.queries))) +
                 δ (NS + (Q + R.verifier.queries))) := by
-  obtain ⟨sysV', hsV', -, hrootV, -⟩ := deployed_family hdecV hchkV
+  obtain ⟨sysV', hsV', -⟩ := deployed_family hdecV hchkV
   obtain rfl : sysV' = sysV := Option.some.inj (hsV'.symm.trans hsV)
-  have hc : kV.preprocessedCommit.isSome = true := by rw [hrootV]; rfl
-  obtain ⟨-, ⟨L⟩⟩ := Ix.Cert.IxVMBridge.ixvmLink_formalKey_of_checks hb hex hk hsV hc hroots
+  obtain ⟨-, ⟨L⟩⟩ := Ix.Cert.IxVMBridge.ixvmLink_formalKey_of_checks hb hex hk hsV hroots
   subst hTV
   exact ix_aggregation_consumer_sound hdecA hchkA hsA hdecV hchkV hsV L s₀
 
