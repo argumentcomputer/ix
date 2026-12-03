@@ -2040,46 +2040,34 @@ private theorem collectOwnedSetEnvStoreFuel_target {s : Store} {rt : WRoleTable}
                   | none => rw [h3] at h; exact nomatch h
                   | some blobs' =>
                     rw [h3] at h; dsimp only at h
-                    have hLoad : ∀ (refInfo : WConstRefs),
-                        let st1 : LoadedEnv := match ac with
-                          | true => { st with blobs := blobs' }
-                          | false => recordLoadedConst
-                              { addr := addr, c := pc.c, hintTag := constHintTagStore s addr pc.c.info,
-                                usedRefs := refInfo, refsExact := true }
-                              { st with blobs := blobs' }
-                        ConstTrieAuthPred s (fun a => a ≠ target) st1.consts ∧
-                        ConstTrieDepthLe 6 st1.consts ∧
-                        (constTrieLookup st1.consts addr).isSome = true ∧
-                        (∀ x, (constTrieLookup st.consts x).isSome = true →
-                          (constTrieLookup st1.consts x).isSome = true) := by
-                      intro refInfo
-                      rcases hMainSelf with ⟨rfl, hSome⟩ | ⟨rfl, cBytes, hrc, hp⟩
-                      · exact ⟨hP, hdC, hSome, fun _ => id⟩
-                      · dsimp only
-                        exact ⟨constTrieAuthPred_recordLoadedConst hP ⟨cBytes, pc, hrc, rfl, Or.inl hp⟩,
-                          recordLoadedConst_depthLe _ hdC,
-                          recordLoadedConst_lookup_self _ hdC,
-                          fun _ h => recordLoadedConst_lookup_mono _ (st := { st with blobs := blobs' }) h⟩
-                    obtain ⟨hP1, hdC1, hAddr1, hMono1⟩ := hLoad _
-                    have hEvBoth : ∀ (st1 : LoadedEnv),
+                    have hStep : ∀ (st1 : LoadedEnv),
                         ConstTrieAuthPred s (fun a => a ≠ target) st1.consts →
-                        let r := loadEvProofsStore s rt (evProofAddrsForDivMod rt addr) st1
-                        ConstTrieAuthPred s (fun a => a ≠ target) r.st.consts ∧
-                        (ConstTrieDepthLe 6 st1.consts → ConstTrieDepthLe 6 r.st.consts) ∧
-                        (∀ a, (constTrieLookup st1.consts a).isSome = true →
-                          (constTrieLookup r.st.consts a).isSome = true) := fun st1 hP1' =>
-                      let hA := loadEvProofsStore_authPred (s := s) (rt := rt) (evProofAddrsForDivMod rt addr) st1 hP1'
-                      let hM := loadEvProofsStore_mono s rt (evProofAddrsForDivMod rt addr) st1
-                      ⟨hA.1, hM.1, hM.2⟩
-                    obtain ⟨hEvA1, hEvM1, hEvM2⟩ := hEvBoth _ hP1
-                    cases hevOk : (loadEvProofsStore s rt (evProofAddrsForDivMod rt addr) _).ok with
-                    | false => rw [hevOk] at h; exact nomatch h
-                    | true =>
-                      rw [hevOk] at h; dsimp only at h
-                      have hCanEv : addrSetContains asmSet target = false ∨
-                          (constTrieLookup (loadEvProofsStore s rt (evProofAddrsForDivMod rt addr) _).st.consts target).isSome = true :=
-                        hCan.imp_right (fun hs => hEvM2 target (hMono1 target hs))
-                      split at h
+                        ConstTrieDepthLe 6 st1.consts →
+                        (constTrieLookup st1.consts addr).isSome = true →
+                        (∀ x, (constTrieLookup st.consts x).isSome = true →
+                          (constTrieLookup st1.consts x).isSome = true) →
+                        ∀ (st2 : LoadedEnv),
+                          (loadEvProofsStore s rt (evProofAddrsForDivMod rt addr) st1).st = st2 ∨
+                          preloadIndRefsStore s rt asmSet cDeps
+                            (loadEvProofsStore s rt (evProofAddrsForDivMod rt addr) st1).st = some st2 →
+                        ConstTrieAuthPred s (fun a => a ≠ target) st2.consts ∧
+                        ConstTrieDepthLe 6 st2.consts ∧
+                        (constTrieLookup st2.consts addr).isSome = true ∧
+                        (∀ x, (constTrieLookup st.consts x).isSome = true →
+                          (constTrieLookup st2.consts x).isSome = true) := by
+                      intro st1 hP1 hdC1 hAddr1 hMono1 st2 hOr
+                      have hEvA := loadEvProofsStore_authPred (s := s) (rt := rt) (evProofAddrsForDivMod rt addr) st1 hP1
+                      have hEvM := loadEvProofsStore_mono s rt (evProofAddrsForDivMod rt addr) st1
+                      rcases hOr with rfl | hPre
+                      · exact ⟨hEvA.1, hEvM.1 hdC1, hEvM.2 addr hAddr1, fun x hx => hEvM.2 x (hMono1 x hx)⟩
+                      · have hCanEv : addrSetContains asmSet target = false ∨
+                            (constTrieLookup (loadEvProofsStore s rt (evProofAddrsForDivMod rt addr) st1).st.consts target).isSome = true :=
+                          hCan.imp_right (fun hs => hEvM.2 target (hMono1 target hs))
+                        obtain ⟨hP2, hd2, hM2⟩ := preloadIndRefsStore_target cDeps _ st2 hEvA.1 (hEvM.1 hdC1) hCanEv hPre
+                        exact ⟨hP2, hd2, hM2 addr (hEvM.2 addr hAddr1), fun x hx => hM2 x (hEvM.2 x (hMono1 x hx))⟩
+                    split at h
+                    · exact nomatch h
+                    · split at h
                       · exact nomatch h
                       · rename_i st2 hPre2
                         have hSt2 : ConstTrieAuthPred s (fun a => a ≠ target) st2.consts ∧
@@ -2087,13 +2075,52 @@ private theorem collectOwnedSetEnvStoreFuel_target {s : Store} {rt : WRoleTable}
                             (constTrieLookup st2.consts addr).isSome = true ∧
                             (∀ x, (constTrieLookup st.consts x).isSome = true →
                               (constTrieLookup st2.consts x).isSome = true) := by
-                          split at hPre2
-                          · cases hPre2
-                            exact ⟨hEvA1, hEvM1 hdC1, hEvM2 addr hAddr1,
-                              fun x hx => hEvM2 x (hMono1 x hx)⟩
-                          · obtain ⟨hP2, hd2, hM2⟩ := preloadIndRefsStore_target cDeps _ st2 hEvA1 (hEvM1 hdC1) hCanEv hPre2
-                            exact ⟨hP2, hd2, hM2 addr (hEvM2 addr hAddr1),
-                              fun x hx => hM2 x (hEvM2 x (hMono1 x hx))⟩
+                          rcases hMainSelf with ⟨rfl, hSome⟩ | ⟨rfl, cBytes, hrc, hp⟩
+                          · dsimp only at hPre2
+                            split at hPre2
+                            · cases hPre2
+                              exact hStep { st with blobs := blobs' } hP hdC hSome (fun _ => id) _ (Or.inl rfl)
+                            · exact hStep { st with blobs := blobs' } hP hdC hSome (fun _ => id) st2 (Or.inr hPre2)
+                          · dsimp only at hPre2
+                            cases hre : pc.refsExact with
+                            | true =>
+                              rw [hre] at hPre2; dsimp only at hPre2
+                              let lc1 : LoadedConst :=
+                                { addr := addr, c := pc.c, hintTag := constHintTagStore s addr pc.c.info,
+                                  usedRefs := pc.usedRefs, refsExact := true }
+                              let st1 := recordLoadedConst lc1 { st with blobs := blobs' }
+                              have hP1 : ConstTrieAuthPred s (fun a => a ≠ target) st1.consts :=
+                                constTrieAuthPred_recordLoadedConst (lc := lc1) (st := { st with blobs := blobs' })
+                                  hP ⟨cBytes, pc, hrc, rfl, Or.inl hp⟩
+                              split at hPre2
+                              · cases hPre2
+                                exact hStep st1 hP1 (recordLoadedConst_depthLe lc1 hdC)
+                                  (recordLoadedConst_lookup_self lc1 hdC)
+                                  (fun _ hx => recordLoadedConst_lookup_mono lc1 (st := { st with blobs := blobs' }) hx)
+                                  _ (Or.inl rfl)
+                              · exact hStep st1 hP1 (recordLoadedConst_depthLe lc1 hdC)
+                                  (recordLoadedConst_lookup_self lc1 hdC)
+                                  (fun _ hx => recordLoadedConst_lookup_mono lc1 (st := { st with blobs := blobs' }) hx)
+                                  st2 (Or.inr hPre2)
+                            | false =>
+                              rw [hre] at hPre2; dsimp only at hPre2
+                              let lc1 : LoadedConst :=
+                                { addr := addr, c := pc.c, hintTag := constHintTagStore s addr pc.c.info,
+                                  usedRefs := usedRefIdxsOfWConst pc.c, refsExact := true }
+                              let st1 := recordLoadedConst lc1 { st with blobs := blobs' }
+                              have hP1 : ConstTrieAuthPred s (fun a => a ≠ target) st1.consts :=
+                                constTrieAuthPred_recordLoadedConst (lc := lc1) (st := { st with blobs := blobs' })
+                                  hP ⟨cBytes, pc, hrc, rfl, Or.inl hp⟩
+                              split at hPre2
+                              · cases hPre2
+                                exact hStep st1 hP1 (recordLoadedConst_depthLe lc1 hdC)
+                                  (recordLoadedConst_lookup_self lc1 hdC)
+                                  (fun _ hx => recordLoadedConst_lookup_mono lc1 (st := { st with blobs := blobs' }) hx)
+                                  _ (Or.inl rfl)
+                              · exact hStep st1 hP1 (recordLoadedConst_depthLe lc1 hdC)
+                                  (recordLoadedConst_lookup_self lc1 hdC)
+                                  (fun _ hx => recordLoadedConst_lookup_mono lc1 (st := { st with blobs := blobs' }) hx)
+                                  st2 (Or.inr hPre2)
                         obtain ⟨hP2, hdC2, hAddr2, hMono2⟩ := hSt2
                         have hCan2 : addrSetContains asmSet target = false ∨
                             (constTrieLookup st2.consts target).isSome = true :=
