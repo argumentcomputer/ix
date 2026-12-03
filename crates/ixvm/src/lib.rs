@@ -26,6 +26,11 @@ use std::{
 pub mod fft;
 pub mod fixture;
 mod io;
+mod params;
+pub use params::{
+  PARAMS_CLAIM_LEN_CHANNEL, PARAMS_COUNT_CHANNEL, PARAMS_KEY_CHANNEL,
+  PARAMS_SPAN_CHANNEL, PARAMS_TAGKEY_CHANNEL,
+};
 pub mod pin;
 
 /// Host hint channel for optional lazy-assumed skip hints (`ixvm.io.tag(8, ...)`).
@@ -228,7 +233,7 @@ pub fn prepare_advice_with_shared_and_lazy<'a, B: FieldBackend<Word = u64>>(
     shared.register_into(&mut channels, None)?;
   }
   let data = bind_stream_metadata(
-    program.field(),
+    program,
     advice,
     needed_assumed,
     info_observer,
@@ -448,13 +453,14 @@ fn register_guess_channels<B: FieldBackend<Word = u64>>(
 }
 
 fn bind_stream_metadata<B: FieldBackend>(
-  field: B,
+  program: &CheckedProgram<B>,
   arenas: &impl StreamAdvice<B>,
   needed_assumed: Option<Arc<HashSet<[u8; 32]>>>,
   info_observer: Option<Arc<InfoKeyObserver>>,
   channels: &mut HintChannels<B::Element>,
 ) -> Result<Vec<HintEntry>, String> {
   use aiur::bytecode::Type;
+  let field = program.field();
   let address_key = address_key_type();
   let info_entries = arenas.metadata(
     "ixvm.io.info",
@@ -463,19 +469,13 @@ fn bind_stream_metadata<B: FieldBackend>(
     |channel, _| [1, 2, 4, 6, 7].contains(&channel),
     false,
   )?;
-  let mut data = if let Some(observer) = info_observer {
-    register_observed_info_channel(field, &info_entries, observer, channels)?;
-    Vec::new()
-  } else {
-    info_entries
-  };
-  data.extend(arenas.metadata(
+  let claim_entries = arenas.metadata(
     "ixvm.io.claim",
     &Type::Tuple { items: vec![Type::Field; 8] },
     Some(0),
     |channel, _| channel == 0,
     false,
-  )?);
+  )?;
   let tag_entries = arenas.metadata(
     "ixvm.io.tag",
     &address_key,
@@ -483,6 +483,16 @@ fn bind_stream_metadata<B: FieldBackend>(
     |channel, _| channel == 3,
     true,
   )?;
+  if params::used_by(program) {
+    params::register(field, &claim_entries, &info_entries, &tag_entries, channels)?;
+  }
+  let mut data = if let Some(observer) = info_observer {
+    register_observed_info_channel(field, &info_entries, observer, channels)?;
+    Vec::new()
+  } else {
+    info_entries
+  };
+  data.extend(claim_entries);
   register_tag_channel(field, &tag_entries, needed_assumed, channels)?;
   Ok(data)
 }
@@ -497,7 +507,7 @@ fn bind_streams<'a, B: FieldBackend>(
   aiur::library::ixcc::register(&mut channels, program.field())?;
   arenas.register_read::<1>(io::READ_CHANNEL, true, &mut channels)?;
   let data =
-    bind_stream_metadata(program.field(), arenas, None, None, &mut channels)?;
+    bind_stream_metadata(program, arenas, None, None, &mut channels)?;
   let hints = program.prepare_hint_channels(&data, &channels)?;
   let mut maps = MapOverrides::new();
   aiur::library::u8::register_maps(program, &mut maps)?;
@@ -531,7 +541,7 @@ fn bind_streams_with<'a, B: FieldBackend<Word = u64>>(
   let (guess_channels, tamper_hits) =
     register_guess_channels(&mut channels, program, config)?;
   let data = bind_stream_metadata(
-    program.field(),
+    program,
     arenas,
     config.needed_assumed.clone(),
     config.info_observer.clone(),
@@ -551,10 +561,11 @@ pub fn prepare<'a, B: FieldBackend>(
   program: &'a CheckedProgram<B>,
   entries: &[HintEntry],
 ) -> Result<PreparedHints<'a, B>, String> {
+  let mut channels = HintChannels::new();
+  params::register_entries(program, entries, &mut channels)?;
   let hints = if std::env::var_os("AIUR_IXVM_DATA_HINTS").is_some() {
-    program.prepare_hints(entries)?
+    program.prepare_hint_channels(entries, &channels)?
   } else {
-    let mut channels = HintChannels::new();
     aiur::library::u32::register(&mut channels, program.field())?;
     aiur::library::u64::register(&mut channels, program.field())?;
     aiur::library::ixcc::register(&mut channels, program.field())?;
@@ -595,11 +606,12 @@ pub fn prepare_with<'a, B: FieldBackend<Word = u64>>(
   entries: &[HintEntry],
   config: &AdviceConfig<'_>,
 ) -> Result<PreparedAdvice<'a, B>, String> {
+  let mut channels = HintChannels::new();
+  params::register_entries(program, entries, &mut channels)?;
   let (hints, guess_channels, tamper_hits) =
     if std::env::var_os("AIUR_IXVM_DATA_HINTS").is_some() {
-      (program.prepare_hints(entries)?, Vec::new(), None)
+      (program.prepare_hint_channels(entries, &channels)?, Vec::new(), None)
     } else {
-      let mut channels = HintChannels::new();
       aiur::library::u32::register(&mut channels, program.field())?;
       aiur::library::u64::register(&mut channels, program.field())?;
       register_ixcc_word_hints(
