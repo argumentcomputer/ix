@@ -127,19 +127,24 @@ results), the scalar family's twenty-three and the boundary family's, each
 family in one object. Every closure here is under 2.7 MB (role-bound), and each
 compile runs the certified kernel's acceptance at ingress. -/
 private def compiledSet : List Compiled :=
-  ["fib", "sum-loop", "ackermann", "tak", "gcd"].map benchK1 ++
-  [{ name := "k1", args := ["fixtures/ixon-v4/k1/k1.ixe", "--equations", "fixtures/ixon-v4/k1/equations.json",
+  ["fib", "ackermann", "tak", "gcd"].map benchK1 ++
+  [{ name := "sum-loop", args := (benchK1 "sum-loop").args ++ ["--shape-only"],
+     exports := ["cx_init", "cx_entry"] },
+   { name := "k1", args := ["fixtures/ixon-v4/k1/k1.ixe", "--equations", "fixtures/ixon-v4/k1/equations.json",
+        "--shape-only",
         "--root", "K1.fib", "--root", "K1.sumLoop", "--root", "K1.ack", "--root", "K1.tak", "--root", "K1.gcd"],
       exports := ["cx_init", "cx_K1_fib", "cx_K1_sumLoop", "cx_K1_ack", "cx_K1_tak", "cx_K1_gcd"] },
    { name := "rc-real-source", args := ["fixtures/rc/real-source/anonymous.ixe", "--equations",
-        "fixtures/rc/real-source/consumer.equations.json", "--rc", "on"],
+        "fixtures/rc/real-source/consumer.equations.json", "--rc", "on", "--uncertified"],
       exports := ["cx_init", "cx_drop"] },
    { name := "gcd-zero-rc", args := (benchK1 "gcd").args ++ ["--rc", "auto"],
      exports := ["cx_init", "cx_entry"], prints := some "rc policy: zero-rc" },
-   corpusRoots "phase1-abi" "phase1-abi" "abi" abiRoots,
-   corpusRoots "phase1-scalar" "phase1-scalar" "scalar" scalarRoots,
+   { (corpusRoots "phase1-abi" "phase1-abi" "abi" abiRoots) with
+      args := (corpusRoots "phase1-abi" "phase1-abi" "abi" abiRoots).args ++ ["--shape-only"] },
+   { (corpusRoots "phase1-scalar" "phase1-scalar" "scalar" scalarRoots) with
+      args := (corpusRoots "phase1-scalar" "phase1-scalar" "scalar" scalarRoots).args ++ ["--uncertified"] },
    { name := "phase1-boundary", args := ["fixtures/corpus/phase1-boundary/boundary.ixe", "--equations",
-        "fixtures/corpus/phase1-boundary/boundary.equations.json"],
+        "fixtures/corpus/phase1-boundary/boundary.equations.json", "--uncertified"],
       exports := ["cx_init", "cx_Boundary_add", "cx_Boundary_shl"] }]
 
 private def hexValue (text : String) : Option Nat :=

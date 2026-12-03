@@ -521,7 +521,7 @@ private theorem rc_toRecheck_fields {rc : Recheck.RcReplay.Artifact} {c : Rechec
       subst hto
       exact ⟨rfl, rfl⟩
 
-private theorem rc_recheck_arityR {cfg : Recheck.Config} {P : Src.Program}
+theorem rc_recheck_arityR {cfg : Recheck.Config} {P : Src.Program}
     {c : Recheck.RcReplay.Cert} {rc : Recheck.RcReplay.Artifact}
     (h : Recheck.RcReplay.runUnified cfg P c = .ok rc)
     {a' : Recheck.Artifact} (hto : rc.toRecheckArtifact c = .ok a')
@@ -593,7 +593,7 @@ private theorem neverWrong_of_groundShapeR {r : EnvReading} {a : Recheck.Artifac
     rw [hv]
     exact Option.some_ne_none _
 
-private theorem rc_neverWrong_of_groundShapeR {r : EnvReading} {rc : Recheck.RcReplay.Artifact}
+theorem rc_neverWrong_of_groundShapeR {r : EnvReading} {rc : Recheck.RcReplay.Artifact}
     {target : Ixon.Address} {abi : Abi}
     (hok : GroundOkR r rc.front.src (Lam.Erase.Input.ofProgram rc.front.src rc.front.checked)
       (rc.front.view 0) target abi)
@@ -1218,5 +1218,46 @@ theorem verifySoundObjExt_sound {claim : Claim} {envBytes obj : ByteArray} {r : 
 
 /-- info: 'IxCC.Correct.verifySoundObjExt_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.verifySoundObjExt_sound
+
+/-- Soundness of production `groundShapeCheckRc` (plain-RC): extracts `GroundOk`, `certOk`,
+and root-0 `shapeRootB` on `rc.front.src`. -/
+theorem groundShapeCheckRc_sound {inp : Recheck.Input} {c : Recheck.RcReplay.Cert}
+    {rc : Recheck.RcReplay.Artifact} {sc : SrcShape.Cert} {target : Ixon.Address} {abi : Abi}
+    (h : groundShapeCheckRc inp c rc sc target = .ok abi) :
+    GroundOk inp.kernel.acc rc.front.src
+      (Lam.Erase.Input.ofProgram rc.front.src rc.front.checked) (rc.front.view 0) target abi ∧
+    SrcShape.certOk rc.front.src sc = true ∧
+    ∃ (root : CId) (res : FoTy),
+      rc.front.src.roots.head? = some (target, root) ∧
+      resTy rc.front.src root = some res ∧
+      shapeRootB rc.front.src sc root (arityOf rc.front.src root) res = true := by
+  unfold groundShapeCheckRc at h
+  cases hg : groundCheckRc inp c rc target with
+  | error e => rw [hg] at h; cases h
+  | ok abi' =>
+    rw [hg] at h; dsimp only at h
+    have hok := groundCheckRc_sound hg
+    cases hr : rc.front.src.roots.head? with
+    | none => rw [hr] at h; cases h
+    | some ar =>
+      obtain ⟨addr, root⟩ := ar
+      rw [hr] at h; dsimp only at h
+      cases hres : resTy rc.front.src root with
+      | none => rw [hres] at h; cases h
+      | some res =>
+        rw [hres] at h; dsimp only at h
+        split at h
+        · rename_i hc
+          split at h
+          · rename_i hs
+            simp only [Except.ok.injEq] at h
+            subst h
+            have hok0 := hok
+            obtain ⟨-, -, -, -, -, root', -, hroot', -⟩ := hok0
+            have haddr : addr = target := (Prod.mk.inj (Option.some.inj (hr.symm.trans hroot'))).1
+            subst haddr
+            exact ⟨hok, hc, root, res, rfl, hres, hs⟩
+          · cases h
+        · cases h
 
 end IxCC.Correct

@@ -1,4 +1,5 @@
 import IxCCGrounding.Graded
+import IxCC.Ground.ExtraCheck
 
 /-!
 # Typing at every run-term site from `graded` (`IxCCGrounding.GradedHead`)
@@ -59,18 +60,12 @@ universe w
 
 /-! ## Level chains -/
 
-/-- Level instantiations, innermost first: `(ks, vs)` reads a datum over `ks` at `vs`. -/
-abbrev LChain := List (List LevelParam × List Level)
+-- `LChain`, `pwChain` live in production `IxCC.Ground.ExtraCheck`.
 
 /-- The assignment a chain induces from the enclosing constant's `φ`. -/
 def chainFn (φ : LevelParam → Nat) : LChain → LevelParam → Nat
   | [] => φ
   | (ks, vs) :: ch => Level.substFn (chainFn φ ch) ks vs
-
-/-- A datum read through the chain, down to the enclosing constant's parameters. -/
-def pwChain : LChain → PropWhen → PropWhen
-  | [], pw => pw
-  | (ks, vs) :: ch, pw => pwChain ch (Level.substPW ks vs pw)
 
 theorem holds_pwChain (φ : LevelParam → Nat) :
     ∀ (ch : LChain) (pw : PropWhen), (pwChain ch pw).holds φ = pw.holds (chainFn φ ch)
@@ -93,21 +88,7 @@ theorem mkAppN_append_list : ∀ (xs ys : List KExpr) (f : KExpr),
 
 /-! ## Reading a type, and a value spine, through δ and β -/
 
-/-- Peel `k` λs, with their data. -/
-def lamPeel : Nat → KExpr → Option (List PropWhen × KExpr)
-  | 0, e => some ([], e)
-  | k + 1, .lam _ b m => (lamPeel k b).map fun r => (m.pw :: r.1, r.2)
-  | _ + 1, _ => none
-
-/-- Peel at most `k` λs: their data, the body, and how many were peeled (the η-short step). -/
-def lamPeelMax : Nat → KExpr → List PropWhen × KExpr × Nat
-  | 0, e => ([], e, 0)
-  | k + 1, .lam _ b m => let r := lamPeelMax k b; (m.pw :: r.1, r.2.1, r.2.2 + 1)
-  | _ + 1, e => ([], e, 0)
-
-/-- What a type's bound variables stand for, innermost first: an argument of the site (a term of
-the site's context) the reading consumed at a `∀`, or nothing known (`none`, or past the end). -/
-abbrev Bnd := List (Option KExpr)
+-- `lamPeel`, `lamPeelMax`, `Bnd` live in production `IxCC.Ground.ExtraCheck`.
 
 /-- **Reading a type through δ and β against the site's arguments** `as` (terms of the site's
 context, one consumed per `∀`), then one more `∀` (the site's own); `ds` the data read (each `∀`'s,
@@ -179,175 +160,9 @@ def HeadRegime (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → L
 
 /-! ## The decision -/
 
-/-- The bound on δ steps, bound-variable steps and λ steps per site. -/
-def headFuel : Nat := 16
-
-/-- `TyRead`, decided (the producer: whatever it returns is checked by `tyRead_of_check`). Its measure
-is the `Nat` `fuel + as.length` (every call lowers the fuel or drops an argument), so it compiles
-to `WellFounded.Nat.fix`, which a kernel unfolds, not to a lexicographic `WellFounded.fix`. -/
-def tyReadB (tab : KTab) : Nat → List KExpr → LChain → Bnd → KExpr → Option (List PropWhen)
-  | _, [], ch, _, .forallE _ _ m => some [pwChain ch m.pw]
-  | fuel, a :: as, ch, bnd, .forallE _ b m =>
-    (tyReadB tab fuel as ch (some a :: bnd) b).map (pwChain ch m.pw :: ·)
-  | 0, _, _, _, _ => none
-  | fuel + 1, as, ch, bnd, T =>
-    match T.getAppFn with
-    | .const D vs =>
-      match tab[D]? with
-      | some (.defnInfo cv val _) =>
-        if vs.length = cv.levelParams.length then
-          match lamPeel T.getAppArgs.length val with
-          | some (lds, body) =>
-            (tyReadB tab fuel as ((cv.levelParams, vs) :: ch) [] body).map
-              (lds.map (pwChain ((cv.levelParams, vs) :: ch)) ++ ·)
-          | none =>
-            -- η-short (`deltaShort`): fewer λs than arguments, a definition with no level parameter
-            if cv.levelParams = [] then
-              (tyReadB tab fuel as ch []
-                (Expr.mkAppN (lamPeelMax T.getAppArgs.length val).2.1
-                  ((T.getAppArgs.drop (lamPeelMax T.getAppArgs.length val).2.2).map
-                    (·.liftLooseBVars (lamPeelMax T.getAppArgs.length val).2.2 0)))).map
-                ((lamPeelMax T.getAppArgs.length val).1.map (pwChain ch) ++ ·)
-            else none
-        else none
-      | _ => none
-    | .bvar i =>
-      match bnd[i]? with
-      | some (some a) =>
-        match lamPeel T.getAppArgs.length a with
-        | some (lds, body) => (tyReadB tab fuel as [] [] body).map (lds ++ ·)
-        | none => none
-      | _ => none
-    | _ => none
-termination_by fuel as => fuel + as.length
-
-/-- `SpineRead`, decided. -/
-def spineReadB (tab : KTab) : Nat → List KExpr → KExpr → List KExpr → Option (List PropWhen)
-  | fuel, _, .const k us, as =>
-    match tab[k]? with
-    | some ci =>
-      if us.length = ci.toConstantVal.levelParams.length then
-        tyReadB tab fuel as [(ci.toConstantVal.levelParams, us)] [] ci.toConstantVal.type
-      else none
-    | none => none
-  | fuel, Γ, .bvar i, as =>
-    match Γ[i]? with
-    | some T => tyReadB tab fuel as [] [] T
-    | none => none
-  | _, _, .lam _ _ m, [] => some [m.pw]
-  | fuel + 1, Γ, .lam d b m, _ :: as =>
-    (spineReadB tab fuel (d :: Γ) b.getAppFn (b.getAppArgs ++ as.map (·.liftLooseBVars 1 0))).map
-      (m.pw :: ·)
-  | _, _, _, _ => none
-
-/-- `evalSites`, each site with the profiles (of `P`) at which it is evaluated. -/
-def evalSitesPs : List IxCC.Src.Profile → List KExpr → Term → KExpr →
-    List (Site × List IxCC.Src.Profile)
-  | P, Γ, .app f a _ r, .app f' a' =>
-    let P' := P.filter fun prof => !r.irrP prof
-    ((Γ, f', a'), P) :: (evalSitesPs P Γ f f' ++ (if P'.isEmpty then [] else evalSitesPs P' Γ a a'))
-  | P, Γ, .lam _ _ body, .lam d' body' _ => evalSitesPs P (d' :: Γ) body body'
-  | P, Γ, .proj _ _ e, .proj _ _ e' => evalSitesPs P Γ e e'
-  | P, Γ, .letE _ _ r _ v b, e =>
-    (match zcopy b e with
-      | some v' =>
-        if !subAt0B v' e then [] else
-          let P' := P.filter fun prof => !r.irrP prof
-          if P'.isEmpty then [] else evalSitesPs P' Γ v v'
-      | none => []) ++
-    ((match cloSite? b e with
-      | some (A, cp) =>
-        let P' := P.filter fun prof => !r.irrP prof
-        if P'.isEmpty then [] else evalSitesPs P' (A :: Γ) v cp
-      | none => []) ++
-    ((match witSite? b e with
-      | some (Δ, cp) =>
-        let P' := P.filter fun prof => !r.irrP prof
-        if P'.isEmpty then [] else evalSitesPs P' (Δ.reverse ++ Γ) v cp
-      | none => []) ++ evalSitesPs P Γ b e))
-  | _, _, _, _ => []
-
-/-- `headRegimeGB` at one constant, its level parameters `lps` computed once (an `lpsOf` that
-searches the reading costs the reading's length per call). -/
-def headRegimeGB1 (tab : KTab) (lps : List Nat) (p : Program) (env : KEnv) (κ : CId → KKey)
-    (ann : IxCC.Src.Relevance.Ann) (c : CId) : Bool :=
-  decide (lvlsOf p c ≤ maxDirectParams) && (runPairsB p env κ c).all fun x =>
-    (evalSitesPs (okProfiles p ann c) [] x.1 x.2).all fun sP =>
-      match spineReadB tab headFuel sP.1.1 sP.1.2.1.getAppFn sP.1.2.1.getAppArgs with
-      | some ds => sP.2.all fun prof => ds.all fun pw => pwAt lps prof pw == some false
-      | none => false
-
-/-- **`HeadRegime`, decided per site** (the reference reading, quadratic in a spine's length): every
-site of every run pair of `Sl`, its data read once, each datum false at every `Ok` profile the site
-is evaluated at; a constant with more than `maxDirectParams` level parameters refused. -/
-def headRegimeGB (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
-    (ann : IxCC.Src.Relevance.Ann) (Sl : List CId) : Bool :=
-  let tab := KTab.of env
-  Sl.all fun c => headRegimeGB1 tab (lpsOf c) p env κ ann c
-
-/-- A maximal application spine of a run term: its context, its kernel head, its arguments (each
-site of the spine is the head applied to a proper prefix of them), and the profiles at which
-SrcEval evaluates it. -/
-structure SpineAt where
-  ctx : List KExpr
-  head : KExpr
-  args : List KExpr
-  profs : List IxCC.Src.Profile
-
-/-- The spine ending at `e` with the arguments `acc` peeled above it (none when `acc` is empty: no
-site): its head is `e`'s, its arguments `e`'s then `acc`. -/
-def spineHere (P : List IxCC.Src.Profile) (Γ : List KExpr) (e : KExpr) (acc : List KExpr) :
-    List SpineAt :=
-  if acc.isEmpty then [] else [⟨Γ, e.getAppFn, e.getAppArgs ++ acc, P⟩]
-
-/-- **The maximal spines SrcEval may evaluate**, with their profiles, `acc` the arguments already
-peeled above `e` (each evaluated spine once; walked as `evalSites`: through a `let`, its value's spines at its copy when the value is relevant and the copy sits at depth 0, then its body's against the same kernel term, the arguments peeled above carried on, since the reduct is that term). -/
-def spinesPs : List IxCC.Src.Profile → List KExpr → Term → KExpr → List KExpr → List SpineAt
-  | P, Γ, .app f a _ r, .app f' a', acc =>
-    spinesPs P Γ f f' (a' :: acc) ++
-      (let P' := P.filter fun prof => !r.irrP prof
-       if P'.isEmpty then [] else spinesPs P' Γ a a' [])
-  | P, Γ, .lam _ _ body, .lam d' body' m, acc =>
-    spineHere P Γ (.lam d' body' m) acc ++ spinesPs P (d' :: Γ) body body' []
-  | P, Γ, .proj _ _ x, .proj s i x', acc =>
-    spineHere P Γ (.proj s i x') acc ++ spinesPs P Γ x x' []
-  | P, Γ, .letE _ _ r _ v b, e, acc =>
-    (match zcopy b e with
-      | some v' =>
-        if !subAt0B v' e then [] else
-          let P' := P.filter fun prof => !r.irrP prof
-          if P'.isEmpty then [] else spinesPs P' Γ v v' []
-      | none => []) ++
-    ((match cloSite? b e with
-      | some (A, cp) =>
-        let P' := P.filter fun prof => !r.irrP prof
-        if P'.isEmpty then [] else spinesPs P' (A :: Γ) v cp []
-      | none => []) ++
-    ((match witSite? b e with
-      | some (Δ, cp) =>
-        let P' := P.filter fun prof => !r.irrP prof
-        if P'.isEmpty then [] else spinesPs P' (Δ.reverse ++ Γ) v cp []
-      | none => []) ++ spinesPs P Γ b e acc))
-  | P, Γ, _, e, acc => spineHere P Γ e acc
-
-/-- `headRegimeSB` at one constant, its level parameters `lps` computed once (an `lpsOf` that
-searches the reading costs the reading's length per call). -/
-def headRegimeSB1 (tab : KTab) (lps : List Nat) (p : Program) (env : KEnv) (κ : CId → KKey)
-    (ann : IxCC.Src.Relevance.Ann) (c : CId) : Bool :=
-  decide (lvlsOf p c ≤ maxDirectParams) && (runPairsB p env κ c).all fun x =>
-    (spinesPs (okProfiles p ann c) [] x.1 x.2 []).all fun sp =>
-      match spineReadB tab headFuel sp.ctx sp.head sp.args.dropLast with
-      | some ds => sp.profs.all fun prof => ds.all fun pw => pwAt lps prof pw == some false
-      | none => false
-
-/-- **`HeadRegime`, decided per maximal spine** (the decision the root theorem reads): each spine
-of each run pair of `Sl` read once, against its arguments less the last (the longest site's
-function), each datum false at every `Ok` profile the spine is evaluated at; a constant with more
-than `maxDirectParams` level parameters refused. Linear in the run terms times the profiles. -/
-def headRegimeSB (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
-    (ann : IxCC.Src.Relevance.Ann) (Sl : List CId) : Bool :=
-  let tab := KTab.of env
-  Sl.all fun c => headRegimeSB1 tab (lpsOf c) p env κ ann c
+-- `headFuel`, `tyReadB`, `spineReadB`, `evalSitesPs`, `headRegimeGB1`, `headRegimeGB`,
+-- `SpineAt`, `spineHere`, `spinesPs`, `headRegimeSB1`, `headRegimeSB` live in
+-- production `IxCC.Ground.ExtraCheck`.
 
 /-! ## The decision's soundness -/
 

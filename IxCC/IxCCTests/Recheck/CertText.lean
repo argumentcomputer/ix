@@ -119,7 +119,7 @@ def depthLimit (r : IO.Ref Nat) (work : FilePath) : IO (Array String) := do
   let obj := work / "deep240.on.o"
   let cert := work / "deep240.on.cert"
   let code ← ixcc (["compile"] ++ base ++ ["--root", "IxCCTests.Cert.Deep.deep240", "--rc", "on",
-    "-o", obj.toString, "--emit-cert", cert.toString])
+    "--uncertified", "-o", obj.toString, "--emit-cert", cert.toString])
   expect r (code == 1) s!"deep240 --rc on: exit {code}, expected 1"
   expect r (!(← obj.pathExists) && !(← cert.pathExists)) "deep240 --rc on: an object or a certificate was written"
   let case240 : Case := { label := "deep240", closure := dir / "anonymous.ixe"
@@ -145,7 +145,7 @@ def depthLimit (r : IO.Ref Nat) (work : FilePath) : IO (Array String) := do
     let obj := work / s!"{root}.{mode}.o"
     let cert := work / s!"{root}.{mode}.cert"
     let rootArgs := ["--root", s!"IxCCTests.Cert.Deep.{root}"]
-    let code ← ixcc (["compile"] ++ base ++ rootArgs ++ ["--rc", mode, "-o", obj.toString,
+    let code ← ixcc (["compile"] ++ base ++ rootArgs ++ ["--rc", mode, "--uncertified", "-o", obj.toString,
       "--emit-cert", cert.toString])
     expect r (code == 0) s!"{root} --rc {mode}: compile exit {code}"
     if code != 0 then continue

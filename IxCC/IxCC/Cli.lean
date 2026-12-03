@@ -242,10 +242,15 @@ structure Options where
   layoutGiven : Bool := false
   /-- `--machine`: the executable runs a numeric state machine (`Exe.buildMachine`). -/
   machine : Bool := false
-  /-- `--certified` / `--strict-shape`: enforce HOOK (a) shape verification
-  (`Compile.checkShape` / `Exe.Cert.checkArtifactShape` / `Exe.Cert.verifyExeBytesShaped`),
-  eliminating the "source goes wrong" escape and refusing unproved `--bignat`. -/
-  certified : Bool := false
+  /-- Certification level enforced by `compile` and `verify-exe` (default `.grounded`):
+  - `.grounded` (`--certified` / `--grounded`, default): replay + HOOK (a) shape + HOOK (b)
+    kernel-meaning grounding (`Compile.compileCertifiedGrounded` / `Exe.Cert.verifyExeBytesGrounded`).
+  - `.shaped` (`--shape-only` / `--strict-shape`): replay + HOOK (a) shape only (`CompiledSound`,
+    no stuck-source escape; grounding not run).
+  - `.replayOnly` (`--uncertified` / `--replay-only`): mandatory certificate replay only
+    (neither shape nor grounding enforced; required for `--bignat` and loops outside shape). -/
+  certLevel : X86.Exe.Cert.CertLevel := .grounded
+  certLevelExplicit : Bool := false
   /-- The kernel-limit flags as given, in order (`settingsOf`). -/
   kernel : List (Ix.Kernel.Host.Setting × String) := []
   deriving Inhabited
@@ -254,25 +259,32 @@ def usage : String :=
   "\n".intercalate [
     "usage:",
     "  ixcc compile CLOSURE.ixe [--equations EQ.json] [--root NAME|ADDR|NAME=ADDR]... -o OUT.o",
-    "      [--rc off|on|auto] [--opt] [--bignat [--bignat-lib FILE]] [--certified|--strict-shape]",
+    "      [--rc off|on|auto] [--opt] [--bignat [--bignat-lib FILE]]",
+    "      [--certified|--grounded|--shape-only|--strict-shape|--uncertified|--replay-only]",
     "      [--cert FILE] [--emit-cert FILE] [--signatures FILE] [--dump-ir LEVEL]... [--stats]",
     "      [--exe FILE [--embed-cert [--cert-mode 01|02]] [--machine] [--stack BYTES] [--region BYTES]]",
     "  ixcc check-cert CLOSURE.ixe [--equations EQ.json] [--root NAME|ADDR|NAME=ADDR]... --cert FILE",
     "      [--bignat-lib FILE] [--expect-bignat-digest ADDR] [-o OUT.o] [--signatures FILE] [--stats]",
     "  ixcc verify-exe FILE [--closure CLOSURE.ixe] [--equations EQ.json]",
-    "      [--certified|--strict-shape] [--expect-target ADDR] [--expect-env ADDR]",
+    "      [--certified|--grounded|--shape-only|--strict-shape|--uncertified|--replay-only]",
+    "      [--expect-target ADDR] [--expect-env ADDR]",
     "      [--bignat-lib FILE] [--expect-bignat-digest ADDR] [--stats]",
     "dump levels: lam anf fir cfg lir xv xl all",
-    "--certified (alias --strict-shape) enforces HOOK (a) shape verification on compile and verify-exe",
-    "      (eliminates the stuck-source escape; refuses --bignat; full kernel-meaning Tier1/Tier2",
-    "      grounding HOOK (b) runs via IxCCCorrect.compileCertifiedGrounded / verifySoundShipped);",
+    "certification levels (compile and verify-exe; recorded in .ix.cert trailers):",
+    "  --certified / --grounded (DEFAULT): replay + HOOK (a) shape + HOOK (b) kernel-meaning Tier1/Tier2",
+    "      grounding (fail-closed; refuses --bignat, --opt, --machine, and ungrounded programs);",
+    "  --shape-only / --strict-shape: replay + HOOK (a) shape only (eliminates the stuck-source escape;",
+    "      grounding not run — kernel meaning not established; refuses --bignat);",
+    "  --uncertified / --replay-only: mandatory certificate replay only (neither shape nor grounding",
+    "      enforced; stuck-source escape present; required for --bignat and loops outside shape);",
     "--opt runs certified validated Lir SSA optimization (OptReplay, ixcc/opt-cert/1 or ixcc/rc-opt-cert/1);",
     "--bignat runs lib-pinned partial-replay arbitrary-precision Nat compilation (BigNatReplay,",
-    "      ixcc/bignat-cert/1; front+back replayed, lowerRepBig refinement unproved; check-cert and",
-    "      verify-exe fail closed without --bignat-lib FILE or --expect-bignat-digest ADDR);",
-    "--embed-cert writes the executable only once verify-exe's verifier accepts its bytes;",
-    "      verify-exe prints the claim's target and environment, --expect-target/--expect-env",
-    "      ADDR (64 hex digits) reject another",
+    "      ixcc/bignat-cert/1; front+back replayed, lowerRepBig refinement unproved; requires",
+    "      --uncertified / --replay-only; check-cert and verify-exe fail closed without --bignat-lib or",
+    "      --expect-bignat-digest);",
+    "--embed-cert records the certification level in .ix.cert and writes the executable only once",
+    "      verify-exe's verifier accepts its bytes at that level; verify-exe refuses downgrades below",
+    "      the requested or embedded level; --expect-target/--expect-env ADDR (64 hex digits) reject another",
     "outputs (-o, --exe, --emit-cert, --signatures) are written together once everything is computed;",
     "      a failed run writes none and removes the files they name",
     "kernel limits (compile, check-cert, verify-exe): --max-records N --max-blobs N --max-total-bytes N",
@@ -286,6 +298,12 @@ def usage : String :=
 
 def dumpLevels : List String := ["lam", "anf", "fir", "cfg", "lir", "xv", "xl"]
 
+def setCertLevel (o : Options) (lvl : X86.Exe.Cert.CertLevel) : Except String Options :=
+  if o.certLevelExplicit && o.certLevel != lvl then
+    throw s!"conflicting certification level flags ({o.certLevel.render} vs {lvl.render})"
+  else
+    pure { o with certLevel := lvl, certLevelExplicit := true }
+
 def parseRest (o : Options) : List String → Except String Options
   | [] => pure o
   | "--closure" :: f :: rest => parseRest { o with closure := some f } rest
@@ -297,16 +315,18 @@ def parseRest (o : Options) : List String → Except String Options
     | some mode => parseRest { o with rc := mode, rcExplicit := true } rest
     | none => throw s!"unknown --rc mode {m}"
   | "--opt" :: rest => parseRest { o with opt := true } rest
-  | "--certified" :: rest => parseRest { o with certified := true } rest
-  | "--strict-shape" :: rest => parseRest { o with certified := true } rest
+  | "--certified" :: rest => do parseRest (← setCertLevel o .grounded) rest
+  | "--grounded" :: rest => do parseRest (← setCertLevel o .grounded) rest
+  | "--shape-only" :: rest => do parseRest (← setCertLevel o .shaped) rest
+  | "--strict-shape" :: rest => do parseRest (← setCertLevel o .shaped) rest
+  | "--uncertified" :: rest => do parseRest (← setCertLevel o .replayOnly) rest
+  | "--replay-only" :: rest => do parseRest (← setCertLevel o .replayOnly) rest
   | "--bignat" :: rest => parseRest { o with bignat := true } rest
   | "--bignat-lib" :: f :: rest => parseRest { o with bignatLib := some f } rest
   | "--expect-bignat-digest" :: a :: rest =>
     match Ixon.Address.fromString a with
     | some d => parseRest { o with expectBigNatDigest := some d } rest
     | none => throw s!"--expect-bignat-digest takes an address of 64 hexadecimal digits, not {a}"
-  | "--uncertified" :: _ =>
-    throw "--uncertified has been retired: use certified --rc/--opt or lib-pinned --bignat"
   | "--expect-target" :: a :: rest =>
     match Ixon.Address.fromString a with
     | some t => parseRest { o with expectTarget := some t } rest
@@ -393,9 +413,14 @@ def parse : List String → Except String Options
       if o.certModeExplicit && !o.embedCert then throw "--cert-mode applies to --embed-cert"
       if o.opt && cmd == "check-cert" then throw "--opt applies only to compile"
       if o.opt && o.cert.isSome then throw "cannot combine --opt with --cert"
-      if o.certified && cmd == "check-cert" then throw "--certified applies to compile and verify-exe"
-      if o.certified && o.bignat then
-        throw "cannot combine --certified with --bignat (BigNat lowering lacks a source-to-object soundness proof)"
+      if o.certLevelExplicit && cmd == "check-cert" then
+        throw "--certified, --shape-only, and --uncertified apply to compile and verify-exe"
+      if cmd == "compile" && o.certLevel != .replayOnly && o.bignat then
+        throw s!"{o.certLevel.render} mode refuses --bignat (BigNat lowering lacks a source-to-object soundness proof; pass --uncertified / --replay-only)"
+      if cmd == "compile" && o.certLevel == .grounded && o.opt then
+        throw "default --certified (grounded) refuses --opt (HOOK (b) grounding does not yet cover --opt; pass --shape-only or --uncertified)"
+      if cmd == "compile" && o.certLevel == .grounded && o.machine then
+        throw "default --certified (grounded) refuses --machine (HOOK (b) grounding covers plain executables only; pass --shape-only or --uncertified)"
       if o.bignat && cmd == "check-cert" then throw "--bignat applies only to compile"
       if o.bignat && o.cert.isSome then throw "cannot combine --bignat with --cert"
       if o.bignat && o.machine then throw "cannot combine --bignat with --machine"
@@ -419,11 +444,12 @@ def parse : List String → Except String Options
           o.bignat || o.layoutGiven ||
           o.machine || o.embedCert || o.certModeExplicit || !o.roots.isEmpty then
         throw "verify-exe accepts only FILE [--closure FILE] [--equations FILE] \
-          [--certified|--strict-shape] [--expect-target ADDR] [--expect-env ADDR] \
+          [--certified|--grounded|--shape-only|--strict-shape|--uncertified|--replay-only] \
+          [--expect-target ADDR] [--expect-env ADDR] \
           [--bignat-lib FILE] [--expect-bignat-digest ADDR] [--stats] and kernel limits"
-      if o.certified && (o.bignatLib.isSome || o.expectBigNatDigest.isSome) then
-        throw "cannot combine --certified with --bignat-lib or --expect-bignat-digest \
-          (BigNat lowering lacks a source-to-object soundness proof)"
+      if o.certLevel != .replayOnly && (o.bignatLib.isSome || o.expectBigNatDigest.isSome) then
+        throw s!"{o.certLevel.render} mode refuses --bignat-lib or --expect-bignat-digest \
+          (BigNat lowering lacks a source-to-object soundness proof; pass --uncertified / --replay-only)"
       pure o
     else throw s!"unknown command {cmd}"
   | [] => throw "no command"
@@ -907,19 +933,22 @@ def embedCertified (cfg : Config) (inp : Input) (rootSelection : List String) (c
     (envBytes eqBytes : ByteArray) (limits : Ix.Kernel.Admission.Limits)
     (verify : ByteArray → Except Err Exe.Cert.VerifiedExe :=
       fun b => Exe.Cert.verifyExeBytes b none none limits)
-    (certMode : UInt8 := X86.Exe.Cert.modeRecheck) :
+    (certMode : UInt8 := X86.Exe.Cert.modeRecheck)
+    (certLevel : X86.Exe.Cert.CertLevel := .replayOnly) :
     ExceptT Failure IO Exe.Cert.BuiltCertifiedExe := do
   let isPlainRc := cc.isPlainRc
   let policy ← phase .rejected (lift fun _ => Exe.Cert.policyOfArtifact cfg inp a isPlainRc text)
   let built ← phase .declined (lift fun _ =>
     if certMode == X86.Exe.Cert.modeSuccinct then
       Exe.Cert.buildCertifiedExeMode02 inp rootSelection policy text a kind layout envBytes eqBytes
+        (certLevel := certLevel)
     else
-      Exe.Cert.buildCertifiedExe inp rootSelection policy text a kind layout envBytes eqBytes)
+      Exe.Cert.buildCertifiedExe inp rootSelection policy text a kind layout envBytes eqBytes
+        (certLevel := certLevel))
   let v ← phase .rejected (lift fun _ => verify built.bytes)
-  unless v.claim == built.claim && v.certMode == built.certMode do
+  unless v.claim == built.claim && v.certMode == built.certMode && v.certLevel == certLevel do
     failure .rejected (Exe.err "exe.cert.claim"
-      "the executable verifier returned another claim or cert mode than the one built")
+      "the executable verifier returned another claim, cert mode, or cert level than the one built")
   pure built
 
 /-! ## The default path: the pure compiler -/
@@ -977,7 +1006,8 @@ def embedOutput (envBytes : ByteArray) (opts : Compile.Options) (c : Compile.Che
     (out : Compile.Output) (limits : Ix.Kernel.Admission.Limits)
     (verify : ByteArray → Except Err Exe.Cert.VerifiedExe :=
       fun b => Exe.Cert.verifyExeBytes b none none limits)
-    (certMode : UInt8 := X86.Exe.Cert.modeRecheck) :
+    (certMode : UInt8 := X86.Exe.Cert.modeRecheck)
+    (certLevel : X86.Exe.Cert.CertLevel := .replayOnly) :
     ExceptT Failure IO (ByteArray × Nat × CompileClaim) := do
   let payload : X86.Exe.Cert.Payload := {
     exeKind := opts.kind
@@ -987,7 +1017,8 @@ def embedOutput (envBytes : ByteArray) (opts : Compile.Options) (c : Compile.Che
     claimBytes := out.claim.legacy.toClaimBytes
     certBytes := out.cert.toUTF8
     envBytes
-    eqBytes := (Src.Hints.toK1Json c.inp.hints).compress.toUTF8 }
+    eqBytes := (Src.Hints.toK1Json c.inp.hints).compress.toUTF8
+    certLevel }
   let (file, paySz) ←
     if certMode == X86.Exe.Cert.modeSuccinct then do
       let (file, paySz, _, _) ← phase .declined (lift fun _ =>
@@ -999,10 +1030,25 @@ def embedOutput (envBytes : ByteArray) (opts : Compile.Options) (c : Compile.Che
         Exe.err "exe.cert.attach" e.render)
       pure (file, encoded.size)
   let v ← phase .rejected (lift fun _ => verify file)
-  unless v.claim == out.claim.legacy && v.certMode == certMode do
+  unless v.claim == out.claim.legacy && v.certMode == certMode && v.certLevel == certLevel do
     failure .rejected (Exe.err "exe.cert.claim"
-      "the executable verifier returned another claim or cert mode than the one compiled")
+      "the executable verifier returned another claim, cert mode, or cert level than the one compiled")
   pure (file, paySz, out.claim.legacy)
+
+/-- Honest user-facing status line for each enforced certification level. -/
+def certStatusLine (lvl : X86.Exe.Cert.CertLevel) (viaDefaultExe : Bool := false) : String :=
+  match lvl with
+  | .grounded =>
+    if viaDefaultExe then
+      "certification: grounded (HOOK (a) shape + HOOK (b) kernel-meaning Tier1/Tier2 grounding \
+        verified; Compile.compileCertifiedGrounded)"
+    else
+      "certification: grounded (HOOK (a) shape + HOOK (b) kernel-meaning Tier1/Tier2 grounding verified)"
+  | .shaped =>
+    "certification: shaped (HOOK (a) shape verified, no stuck-source escape; \
+      grounding not run — kernel meaning not established)"
+  | .replayOnly =>
+    "certification: replay-only (shape and grounding NOT enforced; stuck-source escape present)"
 
 /-- **The default path** (`Options.defaultPath`): read the closure, resolve `--root` to one
 address and name (`Src.AutoHints.resolveRoots`, a pure step; the name is an option of
@@ -1034,37 +1080,41 @@ def defaultPlan? (o : Options) (limits : Ix.Kernel.Admission.Limits) :
   if let some f := o.out then outputs := outputs.push { path := f, bytes := a.object }
   if let some f := o.exe then
     let out ← compileStep fun _ => Compile.build target opts c
-    if o.certified then
+    match o.certLevel with
+    | .grounded =>
+      let sc ← compileStep fun _ =>
+        Compile.checkShape c.replay (Compile.paramsOf opts.kind out.claim.arity)
+      let () ← compileStep fun _ => Compile.groundHookTier1 c out sc
+    | .shaped =>
       let _ ← compileStep fun _ =>
         Compile.checkShape c.replay (Compile.paramsOf opts.kind out.claim.arity)
+    | .replayOnly => pure ()
     let (exeBytes, certInfo?) ← if o.embedCert then do
-        let verifyFn :=
-          if o.certified then
-            fun b => (Exe.Cert.verifyExeBytesShaped b none none limits).map (·.verified)
-          else
-            fun b => Exe.Cert.verifyExeBytes b none none limits
+        let verifyFn := fun b =>
+          (Exe.Cert.verifyExeBytesCertified o.certLevel b none none limits).map (·.verified)
         let (file, paySz, claim) ← embedOutput bytes opts c out limits
-          (verify := verifyFn) (certMode := o.certMode)
+          (verify := verifyFn) (certMode := o.certMode) (certLevel := o.certLevel)
         pure (file, some (paySz, claim))
       else pure (out.exe, none)
     outputs := outputs.push { path := f, bytes := exeBytes, executable := true }
     if let some (_, claim) := certInfo? then stdout := stdout.push (claimLine claim)
-    if o.certified then
-      stdout := stdout.push "certified: shape verified (HOOK (a), no stuck-source escape; \
-        CompiledSound; kernel-meaning Tier1/Tier2 grounding HOOK (b) runs via \
-        IxCCCorrect.compileCertifiedGrounded / verifySoundShipped)"
+    stdout := stdout.push (certStatusLine o.certLevel (viaDefaultExe := true))
     if o.stats then
       let sizes := match certInfo? with
         | some (paySz, _) => s!"core {out.exe.size}, .ix.cert {paySz}, "
         | none => ""
       stdout := stdout.push s!"executable: {exeBytes.size} bytes ({sizes}object text \
         {a.backend.encoded.text.size}), stack {o.layout.stack} bytes, region {o.layout.region} bytes"
-  else if o.certified then
+  else
     let arity := (a.roots.head?.map (·.params)).getD 0
-    let _ ← compileStep fun _ => Compile.checkShape c.replay (Compile.paramsOf opts.kind arity)
-    stdout := stdout.push "certified: shape verified (HOOK (a), no stuck-source escape; \
-      CompiledSound; kernel-meaning Tier1/Tier2 grounding HOOK (b) runs via \
-      IxCCCorrect.compileCertifiedGrounded / verifySoundShipped)"
+    match o.certLevel with
+    | .grounded =>
+      let sc ← compileStep fun _ => Compile.checkShape c.replay (Compile.paramsOf opts.kind arity)
+      let _ ← compileStep fun _ => Compile.checkGroundReplay c.inp c.replay opts.kind target sc
+    | .shaped =>
+      let _ ← compileStep fun _ => Compile.checkShape c.replay (Compile.paramsOf opts.kind arity)
+    | .replayOnly => pure ()
+    stdout := stdout.push (certStatusLine o.certLevel)
   if let some f := o.emitCert then outputs := outputs.push { path := f, bytes := c.cert.toUTF8 }
   if let some f := o.signatures then
     outputs := outputs.push { path := f, bytes := ((signaturesJson a).pretty ++ "\n").toUTF8 }
@@ -1106,11 +1156,9 @@ def verifyPlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fai
   let bigNatTrust : Exe.Cert.BigNatTrust :=
     { expectedDigest? := o.expectBigNatDigest
       trustedLib? := extBigNatLib? }
-  let (v, tVerify) ← phase .rejected (timed (lift fun _ =>
-    if o.certified then
-      (Exe.Cert.verifyExeBytesShaped exeBytes extEnv? extEq? limits).map (·.verified)
-    else
-      Exe.Cert.verifyExeBytes exeBytes extEnv? extEq? limits bigNatTrust))
+  let (vc, tVerify) ← phase .rejected (timed (lift fun _ =>
+    Exe.Cert.verifyExeBytesCertified o.certLevel exeBytes extEnv? extEq? limits bigNatTrust))
+  let v := vc.verified
   if let some t := o.expectTarget then
     unless v.claim.target == t do
       failure .rejected (Exe.err "exe.cert.expect"
@@ -1135,17 +1183,12 @@ def verifyPlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fai
       front+back replayed, lowerRepBig refinement unproved)"
   if v.certMode == X86.Exe.Cert.modeSuccinct then
     if let some ch := v.coreHash? then
-      out := out.push s!"cert-mode: 0x02 (replay-backed soundness envelope, no succinct proof), \
+      out := out.push s!"cert-mode: 0x02 (replay-backed envelope, cert-level {v.certLevel.render}, no succinct proof), \
         core-hash {ch}, envelope-hash {X86.Exe.Cert.envelopeHashOf exeBytes}"
     if let some m := v.metrics? then
       out := out.push s!"metrics: code {m.codeBytes} bytes, static-cost {m.staticCost}, \
         max-stack {m.maxStackBytes} bytes, elf {m.elfBytes} bytes, policy-tier {m.policyTier}"
-  if o.certified then
-    out := out.push "shape: verified (HOOK (a), no stuck-source escape; \
-      kernel-meaning Tier1/Tier2 grounding HOOK (b) runs via IxCCCorrect.verifySoundShipped)"
-  else if o.stats then
-    out := out.push "shape: not enforced (pass --certified / --strict-shape to eliminate \
-      the stuck-source escape)"
+  out := out.push (certStatusLine vc.enforcedLevel)
   if o.stats then
     out := out.push s!"layout: stack {v.layout.stack} bytes, region {v.layout.region} bytes, roots {v.rootNames}"
     out := out.push s!"time: read {tRead} ms, verify {tVerify} ms"
@@ -1222,32 +1265,55 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fa
   if let some l := Src.Table.wordHintLine hints then IO.eprintln l
   let mut outputs : Array Output := #[]
   let mut stdout : Array String := #[]
-  if o.certified then
-    if cliCert matches .bigNat _ then
-      failure .rejected (Exe.err "exe.cert.bignat"
-        "--certified refuses BigNat certificates (lowerRepBig refinement unproved)")
-    let certPolicy ← phase .rejected (lift fun _ =>
-      Exe.Cert.policyOfArtifact cfg inp a cliCert.isPlainRc text)
-    let exeKind : X86.Exe.Cert.ExeKind := if o.machine then .machine else .plain
-    let arity := (a.roots.head?.map (·.params)).getD 0
-    let _ ← phase .declined (lift fun _ =>
-      Exe.Cert.checkArtifactShape certPolicy exeKind arity a)
-    stdout := stdout.push "certified: shape verified (HOOK (a), no stuck-source escape; \
-      CompiledSound; kernel-meaning Tier1/Tier2 grounding HOOK (b) runs via \
-      IxCCCorrect.compileCertifiedGrounded / verifySoundShipped)"
+  if o.command == "compile" then
+    match o.certLevel with
+    | .grounded =>
+      if cliCert matches .bigNat _ then
+        failure .rejected (Exe.err "exe.cert.bignat"
+          "default --certified (grounded) refuses BigNat certificates (pass --uncertified / --replay-only)")
+      if OptReplay.isOptCertText text || OptReplay.isRcOptCertText text then
+        failure .declined (Exe.err "ground.opt"
+          "default --certified (grounded) does not yet cover --opt certificates (pass --shape-only or --uncertified)")
+      if a.roots.length != 1 then
+        failure .declined (Exe.err "ground.multiroot"
+          s!"default --certified (grounded) covers single-root plain builds only, got {a.roots.length} roots (pass --shape-only or --uncertified)")
+      let shapePolicy : CompilePolicy := if cliCert.isPlainRc then .plainRc else .immortal
+      let exeKind : X86.Exe.Cert.ExeKind := if o.machine then .machine else .plain
+      let arity := (a.roots.head?.map (·.params)).getD 0
+      let some (target, _) := inp.program.roots.head?
+        | failure .declined (Exe.err "exe.cert.root" "ingested program has no root")
+      let sc ← phase .declined (lift fun _ =>
+        Exe.Cert.checkArtifactShape shapePolicy exeKind arity a)
+      let _ ← phase .declined (lift fun _ =>
+        Exe.Cert.checkArtifactGrounded cfg inp shapePolicy target exeKind text a sc)
+      stdout := stdout.push (certStatusLine .grounded)
+    | .shaped =>
+      if cliCert matches .bigNat _ then
+        failure .rejected (Exe.err "exe.cert.bignat"
+          "--shape-only refuses BigNat certificates (lowerRepBig refinement unproved; pass --uncertified)")
+      let shapePolicy : CompilePolicy := if cliCert.isPlainRc then .plainRc else .immortal
+      let exeKind : X86.Exe.Cert.ExeKind := if o.machine then .machine else .plain
+      if a.roots.length == 1 then
+        let arity := (a.roots.head?.map (·.params)).getD 0
+        let _ ← phase .declined (lift fun _ =>
+          Exe.Cert.checkArtifactShape shapePolicy exeKind arity a)
+      else
+        let _ ← phase .declined (lift fun _ =>
+          Exe.Cert.checkAllRootsShape shapePolicy a)
+      stdout := stdout.push (certStatusLine .shaped)
+    | .replayOnly =>
+      stdout := stdout.push (certStatusLine .replayOnly)
   if let some f := o.out then outputs := outputs.push { path := f, bytes := a.object }
   if let some f := o.exe then
     -- the bytes and the placement of the executable `--exe` or `--machine` writes
     let (exeBytes, p, certInfo?) ← if o.embedCert then do
         let exeKind : X86.Exe.Cert.ExeKind := if o.machine then .machine else .plain
-        let verifyFn :=
-          if o.certified then
-            fun b => (Exe.Cert.verifyExeBytesShaped b none none limits).map (·.verified)
-          else
-            fun b => Exe.Cert.verifyExeBytes b none none limits bigNatTrust
+        let verifyFn := fun b =>
+          (Exe.Cert.verifyExeBytesCertified o.certLevel b none none limits bigNatTrust).map (·.verified)
         let built ← embedCertified cfg inp certRoots cliCert text a exeKind o.layout bytes eqBytes limits
           (verify := verifyFn)
           (certMode := o.certMode)
+          (certLevel := o.certLevel)
         pure (built.bytes, built.placement, some (built.coreSize, built.payloadSize, built.claim))
       else if o.machine then do
         let L : X86.Exe.Machine.Layout := { stack := o.layout.stack, region := o.layout.region }

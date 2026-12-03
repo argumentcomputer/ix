@@ -5,6 +5,7 @@ import IxCC.Exe
 import IxCC.X86.Exe.Cert
 import IxCC.Shape.Src.Hook
 import IxCC.Shape.Src.Produce
+import IxCC.Ground.Pipeline
 
 /-! # `compile`: the compiler as one pure function (`IxCC.Compile`)
 
@@ -481,13 +482,14 @@ certified-route entry points below wire the two further decisions on top of `che
   inputs and the "source goes wrong" case of the checker's soundness theorem is empty
   (`IxCC.Compile.checkShapeZero_notWrong`, `IxCC.Compile.checkShapeRc_notWrong`,
   `IxCC.Correct.compileShaped_sound`).
-* **HOOK (b), the grounding checks** (`compileGrounded`, parametric in `GroundHook`):
+* **HOOK (b), the grounding checks** (`groundHookTier1`, `compileGrounded`,
+  `compileCertifiedGrounded`, via production `IxCC.Ground.Pipeline`):
   verifies that the checked source's table and constants agree with the kernel's reading
-  of the admitted environment (`c.inp.kernel`). Production `IxCC` must stay free of
-  `IxCCGrounding`, `IxCCCorrect`, and `IxCK.Kernel.Denotes` (`IxCC.Tools.BuildGraph`),
-  so `compileGrounded` takes `ground : GroundHook` as a parameter and `IxCCCorrect`
-  instantiates it (`IxCC.Correct.compileCertifiedGrounded`, establishing `LayoutIs`,
-  `Tier1`, and `Tier2`). The target's logical tier is established in `check` already
+  of the admitted environment (`c.inp.kernel`) via the exact Denotes-free `groundShapeCheck` /
+  `groundShapeCheckRc` decision that `IxCCCorrect` proves `Admits ∧ LayoutIs ∧ Tier1 ∧ Tier2`
+  for (`IxCC.Correct.compileCertifiedGrounded_sound`), while keeping production `IxCC`
+  100% free of `IxCCGrounding`, `IxCCCorrect`, and `IxCK.Kernel.Denotes`
+  (`IxCC.Tools.BuildGraph`). The target's logical tier is established in `check` already
   (`seedClosure`).
 
 **`--opt` is not here.** `Lir.Opt.run` is a total function with a clocked
@@ -572,13 +574,35 @@ def checkShape : Replay → Nat → Except Err SrcShape.Cert
   | .plain _ rc _, n => checkShapeRc rc n
 
 /-- **HOOK (b): parametric grounding hook** run after `check`, `build`, and HOOK (a)
-(`checkShape`). Production `IxCC` stays free of `IxCCGrounding`, `IxCCCorrect`, and
-`IxCK.Kernel.Denotes` (`IxCC.Tools.BuildGraph`); `IxCCCorrect` instantiates this hook
-with `groundShapeCheck` (`IxCC.Correct.compileCertifiedGrounded`). -/
+(`checkShape`). Instantiated in production by `groundHookTier1` (`compileCertifiedGrounded`). -/
 abbrev GroundHook := Checked → Output → SrcShape.Cert → Except Err Unit
 
-/-- Trivial no-op grounding hook (runs HOOK (a) shape enforcement only). -/
-def noGroundHook : GroundHook := fun _ _ _ => .ok ()
+/-- **HOOK (b) on a `Compile.Replay`** for a plain executable or object: runs the exact
+production Denotes-free grounding + shape decision (`IxCC.Correct.groundShapeCheck` on
+zero-RC / immortal replay, `IxCC.Correct.groundShapeCheckRc` on plain-RC replay) against
+the shape certificate `sc` already checked by HOOK (a), returning the validated `Abi`.
+Refuses machine executables cleanly (`ground.kind`). -/
+def checkGroundReplay (inp : Recheck.Input) (rep : Replay) (kind : X86.Exe.Cert.ExeKind)
+    (target : Ixon.Address) (sc : SrcShape.Cert) : Except Err IxCC.Correct.Abi :=
+  match kind, rep with
+  | .plain, .zero cert a =>
+    match IxCC.Correct.groundShapeCheck inp cert a sc target with
+    | .ok abi => .ok abi
+    | .error msg => .error { stage := .cert, code := "ground.tier1", message := msg }
+  | .plain, .plain cert rc _ =>
+    match IxCC.Correct.groundShapeCheckRc inp cert rc sc target with
+    | .ok abi => .ok abi
+    | .error msg => .error { stage := .cert, code := "ground.tier1", message := msg }
+  | .machine, _ =>
+    .error { stage := .cert, code := "ground.kind",
+             message := "grounding covers plain executables only (use --shape-only for machines)" }
+
+/-- **HOOK (b): production kernel-meaning grounding hook** for `compileGrounded`.
+Runs `IxCC.Correct.groundShapeCheck` (zero-RC / immortal) or `groundShapeCheckRc`
+(plain-RC) on the exact replay artifact and shape certificate `sc` verified by HOOK (a),
+requiring a plain executable (`.plain`). -/
+def groundHookTier1 : GroundHook := fun c out sc =>
+  (checkGroundReplay c.inp c.replay out.claim.options.kind out.claim.target sc).map fun _ => ()
 
 /-- **Shipped shaped compiler (HOOK (a) wired).** Runs `Compile.check`, `Compile.build`,
 and `checkShape` at `paramsOf opts.kind out.claim.arity`, failing closed with `shape.*`
@@ -603,5 +627,14 @@ def compileGrounded (ground : GroundHook) (envBytes : ByteArray) (target : Ixon.
   let sc ← checkShape c.replay (paramsOf opts.kind out.claim.arity)
   let () ← ground c out sc
   pure out
+
+/-- **Production grounded certified compiler (HOOK (a) + HOOK (b) wired)**:
+runs `Compile.check`, `Compile.build`, production HOOK (a) (`checkShape`), and
+production HOOK (b) (`groundHookTier1`). Shipped `ixcc compile` executes these exact
+stages by default (`--certified`). `IxCC.Correct.compileCertifiedGrounded_sound` proves
+`Binds ∧ CompiledSound ∧ LayoutIs ∧ Tier1 ∧ Tier2` for every accepted output. -/
+def compileCertifiedGrounded (envBytes : ByteArray) (target : Ixon.Address)
+    (opts : Options) : Except Err Output :=
+  compileGrounded groundHookTier1 envBytes target opts
 
 end IxCC.Compile

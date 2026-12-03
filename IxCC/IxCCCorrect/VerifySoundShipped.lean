@@ -742,6 +742,120 @@ theorem verifySoundShippedMode02Ext_sound
   exact ⟨hadm, htier1, htier2, hlay, hch, henvH, henvA, hroleA, htgtA, hlayEq, hmet,
     rep, hrep, hmetrics, root, res, hroot, hExt⟩
 
+/-- **End-to-end kernel-meaning soundness of shipped `ixcc verify-exe` (`verifyExeBytesGrounded`)
+at ANY kernel `limits`** (covering BOTH immortal/zero-RC and plain-RC `.ix.cert` executables):
+whenever `IxCC.Exe.Cert.verifyExeBytesGrounded exe extEnv? extEq? limits = .ok vg` and the
+verified claim names a role table `roleTable`, there exist committed environment bytes
+`envBytes` such that for the corresponding public `Claim` (at `limits`, `vg.abi`, and
+`vg.verified.layout`), **`LayoutIs claim exe ∧ Tier1 claim envBytes exe ∧ Tier2 claim exe`**
+hold directly on the shipped `.ix.cert` file `exe` (zero `SrcEval`, zero `goesWrong`). -/
+theorem correctGroundedShipped_of_verifyExeBytesGrounded {exe : ByteArray}
+    {extEnv? extEq? : Option ByteArray} {limits : Ix.Kernel.Admission.Limits}
+    {vg : IxCC.Exe.Cert.VerifiedExeGrounded} {roleTable : Ixon.Address}
+    (h : IxCC.Exe.Cert.verifyExeBytesGrounded exe extEnv? extEq? limits = .ok vg)
+    (hroleSome : vg.verified.claim.roleTable = some roleTable) :
+    ∃ envBytes : ByteArray,
+      let v := vg.verified
+      let claim : Claim := {
+        env := v.claim.env
+        roleTable
+        target := v.claim.target
+        exeCore := Ixon.Address.replicate 0
+        platform := .x86_64Linux
+        abi := vg.abi
+        policy := v.claim.policy
+        resources := {
+          stack := v.layout.stack
+          region := v.layout.region
+          stackBound := none
+          heapBound := none
+        }
+        kernelLimits := limits
+        checker := Ixon.Address.replicate 0
+        tiers := { functional := true, safety := true, total := false }
+      }
+      LayoutIs claim exe ∧ Tier1.{u} claim envBytes exe ∧ Tier2 claim exe := by
+  obtain ⟨-, -, payloadBytes, payload, envBytes, equations, certText, inp, tc, cl, a, expectedCore,
+    -, -, hing, henv, hrole, hchk, -, ⟨inp', ce, hb, hceEq⟩, hGround⟩ :=
+    IxCC.Exe.Cert.verifyExeBytesGrounded_sound h
+  subst hceEq
+  obtain ⟨r1, -, hinp⟩ := IxCC.Exe.Plain.build_spec hb
+  let claim : Claim := {
+    env := vg.verified.claim.env
+    roleTable
+    target := vg.verified.claim.target
+    exeCore := Ixon.Address.replicate 0
+    platform := .x86_64Linux
+    abi := vg.abi
+    policy := vg.verified.claim.policy
+    resources := {
+      stack := vg.verified.layout.stack
+      region := vg.verified.layout.region
+      stackBound := none
+      heapBound := none
+    }
+    kernelLimits := limits
+    checker := Ixon.Address.replicate 0
+    tiers := { functional := true, safety := true, total := false }
+  }
+  have hlay : inp'.layout = claim.layout := by
+    change inp'.layout = { stack := vg.verified.layout.stack, region := vg.verified.layout.region }
+    rw [hinp]
+  have hlayShipped : LayoutIs claim exe := layoutIs_trailer hlay ce hchk
+  have himg := execImage_trailer (Certified.checked ce) hchk
+  have hag := execAgree_trailer hchk
+  have hroleEq : inp.env.bindingAddress = some claim.roleTable := by
+    dsimp only [claim]; rw [hrole]; exact hroleSome
+  refine ⟨envBytes, hlayShipped, ?_⟩
+  rcases hGround with ⟨-, cert, -, hrun, hgs⟩ | ⟨-, cert, rcArt, -, hrun, hto, hgs⟩
+  · have hs := groundShapeCheck_sound hgs
+    have hadm : Admits.{u} claim envBytes inp.kernel.acc :=
+      admits_of_ingress.{u} hing henv hroleEq hs.ground.target_key
+    have harity : claim.abi.arity = inp'.arity := recheck_arity (claim := claim) hrun hb hs.ground
+    have hp : ∀ ns : List Nat, ns.length = inp'.arity → NeverWrong a.front.source (0, ns) :=
+      fun ns hns => hs.neverWrong ns (hns.trans harity.symm)
+    have hcanon : ∀ ns : List Nat, ns.length = inp'.arity → ReturnsCanon a.src ns :=
+      fun ns hns => hs.canon ns (hns.trans harity.symm)
+    have htier1 : Tier1.{u} claim envBytes exe := by
+      refine ⟨inp.kernel.acc, hadm, fun args hargs s₀ hload σ hσ => ?_⟩
+      obtain ⟨hcoreLoad, hargCore, heq⟩ := loadedFile_trailer_to_core (Certified.checked ce) hchk hload
+      have hσ' : Trace (exe.extract 0 (alignUp ce.bytes.size certPageSize)) s₀ σ := by
+        unfold FileTrace at hσ; rwa [himg] at hσ
+      have hout := plainExeOutcome_mono (fun ns hlen hgw => not_goesWrong_iff.mpr (hp ns hlen) hgw)
+        (IxCC.Exe.Plain.plain_exe_trailer_sound hrun hb hag hargs hcoreLoad hargCore heq hσ')
+      exact tier1Clauses_of_outcomeR (claim := claim) (r := inp.kernel.acc) (view := a.front.view)
+        (GroundOkR.of_groundOk hs.ground) (viewNat_viewOf _ _ 0) harity hcanon hout
+    exact ⟨htier1, tier2_plain_shipped hrun hb hp hchk claim⟩
+  · obtain ⟨hok, hc, root, res, hroot, hres, hsr0⟩ := groundShapeCheckRc_sound hgs
+    have hadm : Admits.{u} claim envBytes inp.kernel.acc :=
+      admits_of_ingress.{u} hing henv hroleEq hok.target_key
+    have harity : claim.abi.arity = inp'.arity :=
+      rc_recheck_arityR (claim := claim) (r := inp.kernel.acc) hrun hto hb (GroundOkR.of_groundOk hok)
+    have hsr : ∀ ns : List Nat, ns.length = inp'.arity →
+        shapeRootB rcArt.front.src vg.shapeCert root ns.length res = true := fun ns hns => by
+      have hlen : ns.length = arityOf rcArt.front.src root := by
+        obtain ⟨-, -, -, -, -, root', -, hroot', -, -, hparams, -⟩ := hok
+        have hrr := (Prod.mk.inj (Option.some.inj (hroot'.symm.trans hroot))).2
+        rw [hns, ← harity]
+        dsimp only [claim]
+        simp [Abi.arity, hparams, hrr]
+      rw [hlen]; exact hsr0
+    have hp : ∀ ns : List Nat, ns.length = inp'.arity → NeverWrong rcArt.front.source (0, ns) :=
+      fun ns hns => rc_neverWrong_of_groundShapeR (r := inp.kernel.acc)
+        (GroundOkR.of_groundOk hok) hc hroot hres (hsr ns hns)
+    have hcanon : ∀ ns : List Nat, ns.length = inp'.arity → ReturnsCanon rcArt.front.src ns :=
+      fun ns hns => returnsCanon_of_shape hc hroot hres (hsr ns hns)
+    have htier1 : Tier1.{u} claim envBytes exe := by
+      refine ⟨inp.kernel.acc, hadm, fun args hargs s₀ hload σ hσ => ?_⟩
+      obtain ⟨hcoreLoad, hargCore, heq⟩ := loadedFile_trailer_to_core (Certified.checked ce) hchk hload
+      have hσ' : Trace (exe.extract 0 (alignUp ce.bytes.size certPageSize)) s₀ σ := by
+        unfold FileTrace at hσ; rwa [himg] at hσ
+      have hout := plainExeOutcome_mono (fun ns hlen hgw => rc_not_goesWrong_iff.mpr (hp ns hlen) hgw)
+        (IxCC.Exe.Plain.Rc.plain_exe_trailer_sound hrun hto hb hag hargs hcoreLoad hargCore heq hσ')
+      exact tier1Clauses_of_outcomeR (claim := claim) (r := inp.kernel.acc) (view := rcArt.front.view)
+        (GroundOkR.of_groundOk hok) (viewNat_treeViewOf _ _ 0) harity hcanon hout
+    exact ⟨htier1, Rc.tier2_plain_shipped hrun hto hb hp hchk claim⟩
+
 /-- info: 'IxCC.Correct.verifySoundShippedExt_tier12Core' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.verifySoundShippedExt_tier12Core
 
@@ -750,5 +864,10 @@ theorem verifySoundShippedMode02Ext_sound
 
 /-- info: 'IxCC.Correct.verifySoundShippedMode02Ext_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.verifySoundShippedMode02Ext_sound
+
+/-- info: 'IxCC.Correct.correctGroundedShipped_of_verifyExeBytesGrounded' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.correctGroundedShipped_of_verifyExeBytesGrounded
 
 end IxCC.Correct

@@ -267,10 +267,10 @@ def suite (dir : FilePath) : IO (Nat × Nat) := do
   n := n + 1
   let statuses : List (String × Array String × UInt32 × String) :=
     [("--root naming nothing", #["--root", "nosuch"], 2, "cli.root"),
-     ("--opt certified", #["--opt", "--stats"], 0, "lir.opt: enabled"),
-     ("--uncertified retired", #["--uncertified"], 2, "retired"),
-     ("--uncertified --opt retired", #["--uncertified", "--opt"], 2, "retired"),
-     ("--uncertified --bignat retired", #["--uncertified", "--bignat"], 2, "retired")]
+     ("--opt --shape-only certified", #["--opt", "--shape-only", "--stats"], 0, "lir.opt: enabled"),
+     ("--opt under default grounded refused", #["--opt"], 2, "refuses --opt"),
+     ("--bignat under default grounded refused", #["--bignat"], 2, "refuses --bignat"),
+     ("--certified --uncertified conflict refused", #["--certified", "--uncertified"], 2, "conflicting")]
   for (label, flags, status, needle) in statuses do
     let r ← run (compile "status.o" flags) plain
     check (r.exitCode == status && has r needle) s!"{label}: exit {r.exitCode}, expected {status}\n{r.stderr}"
