@@ -1025,7 +1025,67 @@ theorem verifyExeBytesShaped_sound_at {exeBytes : ByteArray}
 /-- Specialization of `verifyExeBytesShaped_sound_at` at `defaultLimits`. -/
 theorem verifyExeBytesShaped_sound {exeBytes : ByteArray}
     {extEnv? extEq? : Option ByteArray} {vs : VerifiedExeShaped}
-    (h : verifyExeBytesShaped exeBytes extEnv? extEq? Src.KernelFront.defaultLimits = .ok vs) :=
+    (h : verifyExeBytesShaped exeBytes extEnv? extEq? Src.KernelFront.defaultLimits = .ok vs) :
+    vs.verified.isBigNat = false ∧
+    ∃ (payloadBytes : ByteArray) (payload : Payload) (envBytes : ByteArray)
+      (equations : Lean.Json) (certText : String) (inp : Recheck.Input)
+      (tc : Src.Table.TableCert)
+      (cl : CompileClaim.ClosureAccepted inp vs.verified.claim.target tc Src.KernelFront.defaultLimits)
+      (a : Recheck.Artifact) (expectedCore : ByteArray),
+      let v := vs.verified
+      let selCfg : Recheck.Config := { names := v.rootNames }
+      let cfg : Recheck.Config := Recheck.Config.forInput selCfg inp
+      extractTrailer exeBytes = .ok (v.coreSize, payloadBytes) ∧
+      ((v.certMode = modeRecheck ∧ Payload.decode payloadBytes = .ok payload) ∨
+       (v.certMode = modeSuccinct ∧ ∃ m02,
+          decodeMode02Payload payloadBytes = .ok m02 ∧
+          m02.certKind = .soundness ∧
+          m02.proofBytes.isEmpty = true ∧
+          Payload.decode m02.bundleBytes = .ok payload ∧
+          m02.certLevel = payload.certLevel ∧
+          v.mode02? = some m02 ∧
+          v.coreHash? = some m02.coreHash ∧
+          v.metrics? = some m02.metrics ∧
+          v.claim.roleTable = some m02.roleTableAddr ∧
+          IxCC.checkMode02Header m02 expectedCore v.claim.env m02.roleTableAddr v.claim.target v.layout
+            (IxCC.computeQualityMetrics a expectedCore (policyTierOf v.claim.policy)) = true)) ∧
+      CompileClaim.ofClaimBytes payload.claimBytes = some v.claim ∧
+      Recheck.ingress envBytes equations
+        (CompileClaim.selectTargetRoots selCfg equations v.claim.target)
+        Src.KernelFront.defaultLimits = .ok inp ∧
+      inp.env.root = v.claim.env ∧
+      inp.env.bindingAddress = v.claim.roleTable ∧
+      checkCertSeedClosure inp v.claim.target v.claim.policy certText
+        Src.KernelFront.defaultLimits = .ok ⟨tc, cl⟩ ∧
+      Ix.Kernel.Admission.checkBytes Src.KernelFront.hash cl.defBinding
+        Src.KernelFront.defaultLimits cl.records cl.blobs cl.hints.lookup = .ok cl.env ∧
+      CompileClaim.tableRestrictsDefault inp.kernel.acc.table cl.defTable = true ∧
+      CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs = .ok () ∧
+      checkCertCanonicalRelevance cfg inp v.claim.policy certText = true ∧
+      checkCertDefAsserts cfg inp v.claim.policy certText {} = true ∧
+      verifyProgramAny cfg inp.program v.claim certText {} = true ∧
+      checkTrailer expectedCore payloadBytes exeBytes = true ∧
+      checkArtifactShape v.claim.policy v.exeKind v.claim.abiArity a = .ok vs.shapeCert ∧
+      (∃ r, a.roots.head? = some r ∧ r.params = v.claim.abiArity) ∧
+      ((v.claim.policy = .immortal ∨ v.claim.policy = .zeroRc) →
+        (∃ cert, Recheck.Cert.ofText certText = .ok cert ∧ Recheck.run cfg inp.program cert = .ok a) ∨
+        (∃ cert optArt, OptReplay.OptReplayCert.ofText certText = .ok cert ∧
+          OptReplay.runOpt cfg inp.program cert = .ok optArt ∧
+          optArt.toRecheckArtifact = a)) ∧
+      (v.claim.policy = .plainRc →
+        (∃ cert rcArt, Recheck.RcReplay.Cert.ofText certText = .ok cert ∧
+          Recheck.RcReplay.runUnified cfg inp.program cert = .ok rcArt ∧
+          rcArt.toRecheckArtifact cert = .ok a) ∨
+        (∃ cert rcOptArt, OptReplay.RcOptReplayCert.ofText certText = .ok cert ∧
+          OptReplay.runOptRc cfg inp.program cert = .ok rcOptArt ∧
+          rcOptArt.toRecheckArtifact = a)) ∧
+      (v.exeKind = .plain →
+        ∃ (i : X86.Exe.Input) (ce : X86.Exe.Certified i),
+          Exe.build a v.layout = .ok ⟨i, ce⟩ ∧ ce.bytes = expectedCore) ∧
+      (v.exeKind = .machine →
+        let L : X86.Exe.Machine.Layout := { stack := v.layout.stack, region := v.layout.region }
+        ∃ (root : Recheck.Root) (ce : X86.Exe.Machine.Certified L root.symbol a.object),
+          Exe.buildMachine a L = .ok ⟨root, ce⟩ ∧ ce.checked.bytes = expectedCore) :=
   verifyExeBytesShaped_sound_at h
 
 private theorem checkArtifactGrounded_spec {cfg : Recheck.Config} {inp : Recheck.Input}

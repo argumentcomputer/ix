@@ -1305,7 +1305,47 @@ theorem verifyExePayload_body_sound
     (hsingle : verifyCertSinglePass (Recheck.Config.forInput { names := payload.rootNames } inp)
       inp claim certText Src.KernelFront.defaultLimits bigNatTrust = .ok a)
     (hcore : rebuildExpectedCore a payload.exeKind { stack := payload.stack, region := payload.region } =
-      .ok expectedCore) :=
+      .ok expectedCore) :
+    let selCfg : Recheck.Config := { names := payload.rootNames }
+    let cfg : Recheck.Config := Recheck.Config.forInput selCfg inp
+    ∃ (tc : Src.Table.TableCert)
+      (cl : CompileClaim.ClosureAccepted inp claim.target tc Src.KernelFront.defaultLimits),
+      checkCertSeedClosure inp claim.target claim.policy certText
+        Src.KernelFront.defaultLimits = .ok ⟨tc, cl⟩ ∧
+      Ix.Kernel.Admission.checkBytes Src.KernelFront.hash cl.defBinding
+        Src.KernelFront.defaultLimits cl.records cl.blobs cl.hints.lookup = .ok cl.env ∧
+      CompileClaim.tableRestrictsDefault inp.kernel.acc.table cl.defTable = true ∧
+      CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs = .ok () ∧
+      checkCertCanonicalRelevance cfg inp claim.policy certText = true ∧
+      checkCertDefAsserts cfg inp claim.policy certText bigNatTrust = true ∧
+      verifyProgramAny cfg inp.program claim certText bigNatTrust = true ∧
+      (((claim.policy == .immortal) && BigNatReplay.isBigNatCertText certText) = false →
+        (claim.policy = .immortal ∨ claim.policy = .zeroRc) →
+        (∃ cert, Recheck.Cert.ofText certText = .ok cert ∧ Recheck.run cfg inp.program cert = .ok a) ∨
+        (∃ cert optArt, OptReplay.OptReplayCert.ofText certText = .ok cert ∧
+          OptReplay.runOpt cfg inp.program cert = .ok optArt ∧
+          optArt.toRecheckArtifact = a)) ∧
+      (((claim.policy == .immortal) && BigNatReplay.isBigNatCertText certText) = true →
+        claim.policy = .immortal ∧
+        ∃ cert lib bnArt, BigNatReplay.BigNatReplayCert.ofText certText = .ok cert ∧
+          resolveBigNatLib bigNatTrust cert = .ok lib ∧
+          BigNatReplay.run cfg lib inp.program cert = .ok bnArt ∧
+          bnArt.toRecheckArtifact = a) ∧
+      (claim.policy = .plainRc →
+        (∃ cert rcArt, Recheck.RcReplay.Cert.ofText certText = .ok cert ∧
+          Recheck.RcReplay.runUnified cfg inp.program cert = .ok rcArt ∧
+          rcArt.toRecheckArtifact cert = .ok a) ∨
+        (∃ cert rcOptArt, OptReplay.RcOptReplayCert.ofText certText = .ok cert ∧
+          OptReplay.runOptRc cfg inp.program cert = .ok rcOptArt ∧
+          rcOptArt.toRecheckArtifact = a)) ∧
+      (payload.exeKind = .plain →
+        ∃ (i : X86.Exe.Input) (ce : X86.Exe.Certified i),
+          Exe.build a { stack := payload.stack, region := payload.region } = .ok ⟨i, ce⟩ ∧
+          ce.bytes = expectedCore) ∧
+      (payload.exeKind = .machine →
+        let L : X86.Exe.Machine.Layout := { stack := payload.stack, region := payload.region }
+        ∃ (root : Recheck.Root) (ce : X86.Exe.Machine.Certified L root.symbol a.object),
+          Exe.buildMachine a L = .ok ⟨root, ce⟩ ∧ ce.checked.bytes = expectedCore) :=
   verifyExePayload_body_sound_at hsingle hcore
 
 /-- **End-to-end soundness of `verifyExeBytes`** (covering BOTH `.ix.cert` Mode `0x01`

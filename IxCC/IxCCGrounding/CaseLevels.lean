@@ -361,6 +361,13 @@ theorem eval_φAt {φ : LevelParam → Nat} {lps : List Nat} {ls : Levels} (hlv 
 
 -- `instCheckB`, `instWalk` live in production `IxCC.Ground.ExtraCheck`.
 
+theorem levelEval_eq (φ : LevelParam → Nat) : ∀ l : Level, levelEval φ l = Level.eval φ l
+  | .zero => rfl
+  | .succ l => by simp [levelEval, Level.eval, levelEval_eq φ l]
+  | .max l r => by simp [levelEval, Level.eval, levelEval_eq φ l, levelEval_eq φ r]
+  | .imax l r => by simp [levelEval, Level.eval, levelEval_eq φ l, levelEval_eq φ r]
+  | .param _ => rfl
+
 /-- **`instCheckB` is sound.** -/
 theorem instFacts_of_check {p : Program} {env : KEnv} {κ : CId → KKey} {lpsOf : CId → List Nat}
     {seeds : List CId} {Inst : List (CId × Levels)}
@@ -380,7 +387,7 @@ theorem instFacts_of_check {p : Program} {env : KEnv} {κ : CId → KKey} {lpsOf
   simp only [hd', bne_self_eq_false, Bool.false_or, beq_iff_eq] at h5
   subst h5
   refine ⟨by simp, fun k l hl => ?_⟩
-  simp only [List.getElem?_map, hl, Option.map_some,
+  simp only [List.getElem?_map, hl, Option.map_some, levelEval_eq,
     eval_φAt hlv (hdef l (List.mem_of_getElem? hl))]
 
 /-- **Uniformity gives agreement at `OkIn`**, at the shape the check reads. -/

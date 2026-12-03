@@ -60,7 +60,12 @@ universe w
 
 /-! ## Level chains -/
 
--- `LChain`, `chainFn`, `pwChain` live in production `IxCC.Ground.ExtraCheck`.
+-- `LChain`, `pwChain` live in production `IxCC.Ground.ExtraCheck`.
+
+/-- The assignment a chain induces from the enclosing constant's `φ`. -/
+def chainFn (φ : LevelParam → Nat) : LChain → LevelParam → Nat
+  | [] => φ
+  | (ks, vs) :: ch => Level.substFn (chainFn φ ch) ks vs
 
 theorem holds_pwChain (φ : LevelParam → Nat) :
     ∀ (ch : LChain) (pw : PropWhen), (pwChain ch pw).holds φ = pw.holds (chainFn φ ch)

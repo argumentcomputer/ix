@@ -87,6 +87,14 @@ def φAt (lps : List Nat) (ls : Levels) : LevelParam → Nat := fun q =>
   | some k => ls.getD k 0
   | none => 0
 
+/-- Pure universe-level evaluation (identical to `Ix.Kernel.Level.eval`, without importing `IxCK.Kernel.Verify`). -/
+def levelEval (φ : LevelParam → Nat) : Level → Nat
+  | .zero => 0
+  | .succ l => levelEval φ l + 1
+  | .max l r => Max.max (levelEval φ l) (levelEval φ r)
+  | .imax l r => if levelEval φ r = 0 then 0 else Max.max (levelEval φ l) (levelEval φ r)
+  | .param n => φ n
+
 /-- **The restriction, decided on a given `Inst`** (computed by the instance walk; the check
 verifies, so the walk is not trusted). -/
 def instCheckB (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
@@ -103,7 +111,7 @@ def instCheckB (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → L
         Inst.all fun y =>
           match p.decl? y.1 with
           | some (.ctor _ _ ind' _ _ _ _) =>
-            ind' != ind || y.2 == sh.indLevels.map (Level.eval (φAt (lpsOf x.1) x.2))
+            ind' != ind || y.2 == sh.indLevels.map (levelEval (φAt (lpsOf x.1) x.2))
           | _ => true
       | _, _ => true
     | _ => true) &&
@@ -143,11 +151,6 @@ def noCanonAB (p : Program) (env : KEnv) (κ : CId → KKey) (Sl : List CId) : B
 
 /-- Level instantiations, innermost first: `(ks, vs)` reads a datum over `ks` at `vs`. -/
 abbrev LChain := List (List LevelParam × List Level)
-
-/-- The assignment a chain induces from the enclosing constant's `φ`. -/
-def chainFn (φ : LevelParam → Nat) : LChain → LevelParam → Nat
-  | [] => φ
-  | (ks, vs) :: ch => Level.substFn (chainFn φ ch) ks vs
 
 /-- A datum read through the chain, down to the enclosing constant's parameters. -/
 def pwChain : LChain → PropWhen → PropWhen
