@@ -22,7 +22,11 @@ fixed-table circuits.
 
 `IX_FIXED_TABLES_REAL=<package.ixa>:<tables.txt>:<key.vk>[,…]` compares the tables of other
 programs (Rust's dumps: `AIUR_DUMP_FIXED_TABLES` in the Rust test) and runs the whole check of the
-key consumer on their keys, with CertiFRI's bundled key checker.
+key consumer on their keys, with CertiFRI's bundled key checker. The package, dump and key must
+come from the same build of the checkout under test; a key of another revision checks another
+program. For the IxVM, verifier and aggregation programs of the current build,
+`formal-keys --export <dir>` writes the keys and fixed sources and
+`key-parity keycheck <program> <key> <source>` runs `ix verify`'s key check on them.
 
 `IX_OUTER_PROOFS=<dir>` runs CertiFRI's compact verifiers (`OuterCompact.outerAccepts`) on the
 outer proofs in `<dir>` (`stark_shrinker` test `export_small_outer_proofs`), and on each with one

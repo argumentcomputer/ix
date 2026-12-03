@@ -125,12 +125,14 @@ So the deployed circuit lacks exactly two things the bridge needs: the quotient-
 for traces of `2^29` and `2^30` rows, and a bound on the transcript buffers. Everything else it
 performs, and the gap to CertiFRI there is unproved decoder bookkeeping, not a missing check.
 
-The key numbers are those of the keys `Ix.FormalKeyLean.formalKey` computes from the sources at
-this commit. Their BLAKE3 digests (`key-parity bounds`) differ from the ones `tools/formal-aiur.keys`
-pins for the verifier and aggregation programs (`key-parity pins` reports the mismatch), so the
-per-key checks must be rerun on the pinned key bytes; `ix verify` does this for
-`programKeyBoundsOk`, which is part of `programKeyCheck`. `claimLenOk` is not yet part of
-`programKeyCheck`, since the claim length depends on the consumer.
+The keys `Ix.FormalKeyLean.formalKey` computes from the sources and the keys the Rust build
+exports (`formal-keys --export`) are byte-equal for the IxVM, verifier and aggregation programs,
+and so are their fixed sources; `tools/formal-aiur.keys` pins these keys. On them, compiled
+(`key-parity keycheck`): `programKeyCheckCore` (CertiFRI's `keyChecksPinnedImported .binary … false
+true` with the fixed root recomputed from the program's fixed tables) is `true` in about 6 s per
+key, `programKeyBoundsOk` is `true`, and `claimLenOk` holds at `10` (IxVM) and `18`
+(aggregation). `ix verify` runs all three as `ConsumerKeyCheck.consumerKeyCheck`, with the claim
+length of the consumer.
 
 ## Row 11: the assertion the compiled program must add
 
