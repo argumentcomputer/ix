@@ -676,7 +676,7 @@ weaknesses Today.lean lists.
 | driver passes (InlineFuse, PartialEval, FieldLower, GuessLower, FuelErase, BigNatLower) | not composed; the cert pins the `TypedLower` output, not the deployed artifact |
 | Aiur `EvalFn` → `Sem.Lang.run` | proved only for flat `Nat` arguments below `2^56`; for byte-stream arguments the free hypotheses `VerifyRootEvalSound` / `VerifyAggregateStepEvalSound` stand in |
 | `Src.Program` → the Lean function | not done for StarkWire / CompressWrapPure |
-| pure mirror → `Pinned.verifyBatchBytesPinned` | proved up to the PCS query phase: `verifyBatchBytesPinned_of_mirror` (`WireBridge/MirrorToPinned.lean`) from mirror acceptance, `keyOk`, runnable checks (`MirrorRunnable`) and `MirrorPcsAgree` (`PcsInputAgree`, `PcsQueriesAgreeW`, `PcsCommitsAgreeW`; see "The mirror's acceptance with runnable checks only") |
+| pure mirror → `Pinned.verifyBatchBytesPinned` | proved: `verifyBatchBytesPinned_of_mirrorRunnable` (`WireBridge/MirrorClosed.lean`) from mirror acceptance, `decodeKey`, `keyOk` and runnable checks (`MirrorRunnableFull`) only |
 
 ### How precompiles enter
 
@@ -804,25 +804,48 @@ and `claimShape_openingClaimsPinned` given `sys.FixedOk` and the shard pins) and
 (`restorePaths` against the mirror's frontier walk), and per query the reduced openings equal to
 `reducedOpeningsTensor` (the `RollRel` hypothesis of the FRI-fold lemmas).
 
-### The mirror's acceptance with runnable checks only (current residue)
+### The mirror's acceptance with runnable checks only (closed)
 
-`WireBridge.verifyBatchBytesPinned_of_mirror` (`IxCCAiur/Compression/WireBridge/MirrorToPinned.lean`):
-if the mirror's root verifier accepts (`verifyRootBytesWithFloor 1 …`), CertiFRI decodes the key
-bytes to `k` with `Pinned.keyOk k`, `MirrorRunnable kb pb k` holds and `MirrorPcsAgree kb pb k`
-holds, then `Pinned.verifyBatchBytesPinned kb cb pb = true`.
-`verifyBatchBytesPinned_of_recursionEntry_mirror` and `verifyBatchBytesPinned_of_aggrChild_mirror`
-state the same for `verifyMultiStarkProofPure` and `aggrVerifyChildBytes`, with the key-digest pins.
+**Headline.** `WireBridge.verifyBatchBytesPinned_of_mirrorRunnable`
+(`IxCCAiur/Compression/WireBridge/MirrorClosed.lean`): if the mirror's root verifier accepts
+(`verifyRootBytesWithFloor 1 … kb cb pb = 1`), `decodeKey kb = some k`, `Pinned.keyOk k`, and the
+runnable checks `MirrorRunnableFull kb pb k` pass, then `Pinned.verifyBatchBytesPinned kb cb pb =
+true`. `verifyBatchBytesPinned_of_recursionEntry_mirrorRunnable` and
+`verifyBatchBytesPinned_of_aggrChild_mirrorRunnable` state the same for `verifyMultiStarkProofPure`
+(with the key and claims digests) and `aggrVerifyChildBytes` (with the pinned key digest). The
+hypotheses are mirror acceptance, CertiFRI's key decoder and key check, and Bool checks or size
+bounds on decoded objects; there is no proof obligation left between the mirror and CertiFRI's
+pinned byte-level verifier. Locked in `IxCCAiur/Compression/WireBridgeAudit.lean`; axioms
+`[propext, Classical.choice, Quot.sound]`.
 
-Derived from acceptance and `keyOk` (no longer hypotheses): the key circuits' shapes
-(`GraphEarlier`, group size, degree: `keyCircuits_of_keyOk`, from `decodeKey`'s `KeyCircuit.validate`,
-`recomputeDegrees?` and the floor `logBlowup ≤ 4`), the residual sum (`residual_of_root`),
-`PrepAligned` (`prepAligned_of_root`), `claimsShapeOk` (`claimsShapeOk_of_layout`,
-`pins_fixedActive_of_root`), each shard's challenger relation (from the mirror's batch challenges
-through `pinnedFiatShamir_of_bytes`), and, from it, agreement of CertiFRI's PCS transcript with the
-mirror's — schedule, folding challenges, grinding checks, query indices — with `PcsRun.powOk`
-(`pcsChallenges_bridge`, `pcsChallenges_agree`, `PcsTranscript.lean`).
+Derived from acceptance and `keyOk`: the key circuits' shapes (`GraphEarlier`, group size, degree:
+`keyCircuits_of_keyOk`, from `decodeKey`'s `KeyCircuit.validate`, `recomputeDegrees?` and the floor
+`logBlowup ≤ 4`), the residual sum (`residual_of_root`), `PrepAligned` (`prepAligned_of_root`),
+`claimsShapeOk` (`claimsShapeOk_of_layout`, `pins_fixedActive_of_root`), each shard's challenger
+relation (through `pinnedFiatShamir_of_bytes`) and from it agreement of CertiFRI's PCS transcript
+with the mirror's — schedule, folding challenges, grinding checks, query indices, `PcsRun.powOk`
+(`pcsChallenges_bridge`, `pcsChallenges_agree`) — and per shard the rest of `PcsRun`
+(`pcsTail_of_shard`):
 
-`MirrorRunnable` collects the runnable checks on the decoded objects:
+* the input commitments, `PcsInputAgree` (`pcsInputAgree_of_checks`): CertiFRI's `Pruned.walk` and
+  the mirror's `frontierFold` take the same steps (`walk_sim`), so an opening the mirror accepts is
+  one `prunedMmcs` accepts (`mmcsVerifyMulti_prunedMmcs`), with no collision clause;
+* the queries, `PcsQueriesAgreeW` (`pcsQueriesAgreeW_of_rosAgree`, `checkQueryTensor_ok_of_mirror`):
+  the mirror's finalized buckets carry CertiFRI's reduced openings (`MirrorRosAgree`,
+  `mirrorRosAgree_of_pinned`: `queryBuckets_spec`, `finalizeBuckets_spec`, `toModel_queryRos`,
+  `regroup_by_slot`, `tensorWeights_model`), with the main batch's claimed values
+  (`stage1ClaimsRel_of_pinned`, from the mirror's `splitPins` and `appendPinRows`) and the fixed batch
+  (`fixedClaimsRel_of_pinned`: ranked preprocessed indices from `readSystem`, every fixed circuit
+  active, the fixed commitment present exactly when the shard has a fixed round);
+* the commit phase, `PcsCommitsAgreeW` (`pcsCommitsAgreeW_of_rosAgree`): `verifyCommitMulti` unrolled
+  on the binary schedule is, round by round, `commitRound_prunedMmcs`, and the mirror's round rows
+  are the flattenings of CertiFRI's fold-chain rows.
+
+`PcsQueriesAgree` as first stated (agreement on challenges only, abstract claims) is unprovable: the
+tensor weights and points it reads are unconstrained; `WeightsAgree` (which
+`pcsChallenges_weightsAgree` gives at CertiFRI's own challenges) and the pinned claims replace it.
+
+`MirrorRunnableFull` collects the runnable checks:
 
 | Check | Why deployed inputs pass |
 |---|---|
@@ -833,46 +856,16 @@ mirror's — schedule, folding challenges, grinding checks, query indices — wi
 | `tensorCapOk` | deployed widths and opening counts are within the default cap |
 | `proofLayoutOk` | the prover's opening layout |
 | `shardMirrorShapeOk` | enforced by the deployed verifier (next subsection) |
-| `pcsLayoutOk` | mirror and CertiFRI read the same opened-value bytes in the same order; it should become a lemma from the shard and pins relations |
-| `witnessBytesOk` | grinding witnesses read from a byte array are bytes |
+| `pcsLayoutOk` | mirror and CertiFRI read the same opened-value bytes in the same order |
+| `witnessBytesOk`, `openedBytesOk` | words read from a byte array are bytes |
+| `inputLayoutOk` | claims and opening proof laid out as the mirror's batches; the fixed batch has a matrix (genuinely needed: the mirror accepts an empty fixed batch that CertiFRI's `restorePaths` rejects) |
 
-`MirrorPcsAgree` is the only non-runnable hypothesis. Per shard, at the mirror's PCS arguments
-(`mirrorShardArgs`) and CertiFRI's pinned opening claims, and at CertiFRI challenges agreeing with
-the mirror's (`ChalAgree`, with `WeightsAgree`, which `pcsChallenges_weightsAgree` gives
-unconditionally):
-
-* `PcsInputAgree`: **proved** (`pcsInputAgree_of_checks`, `PcsInput.lean`) from acceptance, `FriRel`,
-  equal query counts and two runnable checks, `inputLayoutOk` (claims and CertiFRI's proof laid out
-  as the mirror's batches; the fixed batch has a matrix, which is genuinely needed: the mirror accepts
-  an empty fixed batch that CertiFRI's `restorePaths` rejects) and `openedBytesOk` (opened words are
-  bytes). The core is `walk_sim` (`PrunedWalk.lean`): CertiFRI's `Pruned.walk` and the mirror's
-  `frontierFold` take the same steps, so `mmcsVerifyMulti_prunedMmcs`: an opening the mirror
-  accepts is one `prunedMmcs` accepts, with no collision clause.
-* `PcsQueriesAgreeW`: reduced to `MirrorRosAgree` (`pcsQueriesAgreeW_of_rosAgree`,
-  `PcsQueriesAgree.lean`; the fold chain, `constOk` and `finalOk` closed by
-  `checkQueryTensor_ok_of_mirror`). The core, `MirrorRosAgree` (the mirror's finalized buckets carry
-  CertiFRI's reduced openings, `RollRel`), is proved at CertiFRI's pinned claims
-  (`mirrorRosAgree_of_pinned`, `pcsQueriesAgreeW_of_pinned`, `PinnedRos.lean`): the buckets carry per
-  point slot the weighted column sums of the openings at their height (`queryBuckets_spec`), their
-  finalization is CertiFRI's coset point with nonzero differences (`finalizeBuckets_spec`), and
-  CertiFRI's reduced opening of a level is the same sum (`toModel_queryRos`, `certItems_eq`,
-  `regroup_by_slot`, `tensorWeights_model`), up to two claim-layout relations: `Stage1ClaimsRel`
-  (the main pins split by `splitPins` against CertiFRI's `mainPinsList`) and `FixedClaimsRel` (the
-  fixed batch; trivial without a fixed commitment, `fixedClaimsRel_none`). The original
-  `PcsQueriesAgree` without `WeightsAgree` and with abstract claims is unprovable (the weights and
-  points it reads are unconstrained) and is superseded.
-* `PcsCommitsAgreeW`: **proved from `MirrorRosAgree`** (`pcsCommitsAgreeW_of_rosAgree`,
-  `PcsCommitsAgree.lean`): the mirror's `verifyCommitMulti` unrolled on the binary schedule
-  (`verifyCommitMulti_rounds`) is, round by round, `commitRound_prunedMmcs` at shift `i + 1`
-  (extension rows through `prunedMmcs_ext3`), and with the reduced openings agreeing the row the
-  mirror emits in round `i` is the flattening of CertiFRI's fold-chain row (`verifyQueryMulti_rows`,
-  `queryRows_of_mirror`, `rowsRel_flatten2`). `pcsRun_of_rosAgree` closes `PcsRun` from
-  `PcsInputAgree` and `MirrorRosAgree` alone.
-
-They are needed only at CertiFRI's own challenges: `PcsTail` states that, and
-`verifyBatchBytesPinned_of_mirrorTail` takes it directly. Non-vacuity: `pcsLayoutOk_ex`,
-`witnessBytesOk_ex`, `pcsBufferOk_ex` exhibit each runnable PCS check; no accepting floor-1 run of
-the mirror exists as a fixture, so no instance of all hypotheses at once is exhibited.
+Non-vacuity: each runnable PCS check has an instance (`pcsLayoutOk_ex`, `witnessBytesOk_ex`,
+`pcsBufferOk_ex`, `inputLayoutOk_ex`, `openedBytesOk_ex`), as do an accepted pinned opening with a
+fixed round (`pinnedOpenings_some_ex`) and a one-round accepted binary query
+(`verifyQueryMulti_rows_ex`). No accepting floor-1 run of the whole mirror exists as a fixture (it
+needs real BLAKE3 Merkle and proof-of-work values), so no instance of all hypotheses at once is
+exhibited.
 
 ### Checks the deployed verifier makes and the pure mirror does not
 
@@ -981,8 +974,8 @@ run of a deployed Aiur program is a run of the pure mirror. They close together,
 condition: **the deployed program is the IxCC compilation of the mirror (`RecursionEntryPure`,
 `CompressWrapPure`, `AggregatePure` with the IO decoder of §8) with contracted precompiles, and the
 compiler is correct for it** (the certificate of §8 inhabited, the blockers of §8 removed). Given
-that, the bridge `WireBridge.verifyBatchBytesPinned_of_runnable` turns each mirror acceptance into
-CertiFRI's `Pinned.verifyBatchBytesPinned`, with the residue stated in §8.
+that, `WireBridge.verifyBatchBytesPinned_of_mirrorRunnable` turns each mirror acceptance, with runnable
+checks only, into CertiFRI's `Pinned.verifyBatchBytesPinned` (§8).
 
 | Prop | Asserts | Reduced to |
 |---|---|---|
