@@ -110,9 +110,9 @@ reads an 80-byte allowed blob whose packed BLAKE3 digest is its first public inp
 child check in its calls accepts its child with the key digests `allowedV`, `allowedA` of the
 blob (or is the external check of `aggr_dynamic_link`). -/
 def IxAggrGood (R : RepIface) : Prop :=
-  ∀ {args : List (SourceValue F)} {r : SourceValue F} {h : Heap F} {cs : List (Call F)},
-    ObsFn W "MultiStark::ix_aggr" args [] r h cs → FieldArgsBounded cs callBound →
-    ∃ blob : List UInt8, blob.length = 80 ∧ args.head? = some (wordsV (keyDigest blob)) ∧
+  ∀ {ad od r : SourceValue F} {h : Heap F} {cs : List (Call F)},
+    ObsFn W "MultiStark::ix_aggr" [ad, od] [] r h cs → FieldArgsBounded cs callBound →
+    ∃ blob : List UInt8, blob.length = 80 ∧ ad = wordsV (keyDigest blob) ∧
       Good R (wordsV (allowedV blob)) (wordsV (allowedA blob)) cs
 
 /-! ## The headline -/
