@@ -1226,6 +1226,12 @@ structure CertifiedCutoverReport where
   base : CertifiedChecksReport
   /-- True iff `l.loweredRaw? = some lpRaw` and `checkUnfusedBigLoweredWorld s lpRaw bigNatPlan boundFunIds`. -/
   unfusedBigLoweredWorldOk : Bool
+  /-- True iff `bigCoreProgram { l.firWork with exports := [] } l.lowered.cert l.bigNatPlan = true`. -/
+  bigCoreLowOk : Bool
+  /-- True iff `!paramsEntryActive` or `desc.matches { l.firWork with exports := [] } l.lowered.cert root = true`. -/
+  paramsDescLowMatchesOk : Bool
+  /-- True iff `!paramsEntryActive` or `paramsBigRepClean { l.firWork with exports := [] } l.lowered.cert l.bigNatPlan desc root = true`. -/
+  paramsBigRepCleanLowOk : Bool
   /-- True iff `!paramsEntryActive` or `checkParamsEntryFnWorld s desc entryLocal root = true`. -/
   paramsEntryFnOk : Bool
   /-- True iff `!paramsEntryActive` or `checkParamsAliasWorld s l.aliasSpec? entryLocal = true`. -/
@@ -1280,6 +1286,7 @@ def CertifiedCutoverReport.mandatoryOk (r : CertifiedCutoverReport) : Bool :=
     r.unfusedBigLoweredWorldOk) &&
   (!b.paramsEntryActive ||
     (b.paramsDescMatchesOk && b.paramsBigRepCleanOk && b.paramsFnsOrReadersOk &&
+      r.bigCoreLowOk && r.paramsDescLowMatchesOk && r.paramsBigRepCleanLowOk &&
       (b.inlineFuseEnabled || (r.paramsEntryFnOk && r.paramsAliasOk)) &&
       (!r.frontProvided ||
         (r.frontFirMatchesInputOk && r.frontPureVerifyCIdsFound &&
@@ -1321,7 +1328,10 @@ def CertifiedCutoverReport.failedMandatory (r : CertifiedCutoverReport) : List S
     (if b.paramsEntryActive then
       [("paramsDesc.matches", b.paramsDescMatchesOk),
        ("paramsBigRepClean", b.paramsBigRepCleanOk),
-       ("paramsFnsOrReaders", b.paramsFnsOrReadersOk)] ++
+       ("paramsFnsOrReaders", b.paramsFnsOrReadersOk),
+       ("bigCoreProgram(exports=[])", r.bigCoreLowOk),
+       ("paramsDesc.matches(exports=[])", r.paramsDescLowMatchesOk),
+       ("paramsBigRepClean(exports=[])", r.paramsBigRepCleanLowOk)] ++
       (if b.inlineFuseEnabled then []
        else [("checkParamsEntryFnWorld", r.paramsEntryFnOk),
              ("checkParamsAliasWorld", r.paramsAliasOk)]) ++
@@ -1345,9 +1355,19 @@ def evaluateCertifiedCutoverChecks (l : Driver.TypedLinked)
   let base := evaluateCertifiedChecks l fuelEraseMin inlineFuseEnabled rootIdx
   let s := l.prepared.environment.source
   let entryLocal := l.paramsEntryName?.getD (entryName 0)
+  let firLow : Program := { l.firWork with exports := [] }
   let unfusedBigLoweredWorldOk := match l.loweredRaw? with
     | some lpRaw => checkUnfusedBigLoweredWorld s lpRaw l.bigNatPlan l.boundFunIds
     | none => false
+  let bigCoreLowOk := bigCoreProgram firLow l.lowered.cert l.bigNatPlan
+  let paramsDescLowMatchesOk := match l.paramsDesc?, l.firInput.exports[rootIdx]? with
+    | some desc, some root => desc.matches firLow l.lowered.cert root
+    | none, _ => true
+    | some _, none => false
+  let paramsBigRepCleanLowOk := match l.paramsDesc?, l.firInput.exports[rootIdx]? with
+    | some desc, some root => paramsBigRepClean firLow l.lowered.cert l.bigNatPlan desc root
+    | none, _ => true
+    | some _, none => false
   let paramsEntryFnOk := match l.paramsDesc?, l.firInput.exports[rootIdx]? with
     | some desc, some root => checkParamsEntryFnWorld s desc entryLocal root
     | none, _ => true
@@ -1391,6 +1411,9 @@ def evaluateCertifiedCutoverChecks (l : Driver.TypedLinked)
     | _, _ => true
   { base
     unfusedBigLoweredWorldOk
+    bigCoreLowOk
+    paramsDescLowMatchesOk
+    paramsBigRepCleanLowOk
     paramsEntryFnOk
     paramsAliasOk
     frontProvided
@@ -1446,8 +1469,12 @@ structure CertifiedCutoverHyps (l : Driver.TypedLinked)
     ∀ desc, l.paramsDesc? = some desc →
     ∀ root, l.firInput.exports[rootIdx]? = some root →
       let entryLocal := l.paramsEntryName?.getD (entryName 0)
+      let firLow : Program := { l.firWork with exports := [] }
       desc.matches l.firWork l.lowered.cert root = true ∧
       paramsBigRepClean l.firWork l.lowered.cert l.bigNatPlan desc root = true ∧
+      bigCoreProgram firLow l.lowered.cert l.bigNatPlan = true ∧
+      desc.matches firLow l.lowered.cert root = true ∧
+      paramsBigRepClean firLow l.lowered.cert l.bigNatPlan desc root = true ∧
       (inlineFuseEnabled = true →
         let lpRun := l.loweredPreFuse?.getD l.lowered
         ParamsEntry.paramsEntryFn desc entryLocal (funName root) ∈ lpRun.program.functions ∧
@@ -1563,8 +1590,8 @@ theorem certifiedCutoverChecks_implies_hyps
       paramsHyps := fun desc hDesc root hRoot => by
         rw [hDesc, hRoot] at hParamsBranch
         simp only [Option.isSome_some, Bool.not_true, Bool.false_or, Bool.and_eq_true] at hParamsBranch
-        obtain ⟨⟨⟨⟨hMatch, hClean⟩, hFnsOrR⟩, hEntryAlias⟩, _hFront⟩ := hParamsBranch
-        refine ⟨hMatch, hClean, fun hIF => ?_, fun hNIF => ?_⟩
+        obtain ⟨⟨⟨⟨⟨⟨⟨hMatch, hClean⟩, hFnsOrR⟩, hBCLow⟩, hMatchLow⟩, hCleanLow⟩, hEntryAlias⟩, _hFront⟩ := hParamsBranch
+        refine ⟨hMatch, hClean, hBCLow, hMatchLow, hCleanLow, fun hIF => ?_, fun hNIF => ?_⟩
         · simp only [hIF, ↓reduceIte] at hFnsOrR
           exact checkParamsFnsMem_sound hFnsOrR
         · rw [hNIF] at hFnsOrR hEntryAlias

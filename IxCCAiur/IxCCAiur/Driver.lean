@@ -6098,15 +6098,16 @@ def lowerTypedWithEnv (env? : Option Ixon.V3.Env) (src : Src.Program) (P : Fir.P
       (PBase, shapeAccepted0, false)
   let constFoldChangedFns :=
     if constFold && foldedOk then firProgramBodiesChanged PBase PWork else []
-  let (lowered0, bigNatPlan) ← (BigNatLower.lowerProgramWithBigNat PWork cert resolvedSched).mapError fun e =>
+  let PWorkLower := if paramsEntry then { PWork with exports := [] } else PWork
+  let (lowered0, bigNatPlan) ← (BigNatLower.lowerProgramWithBigNat PWorkLower cert resolvedSched).mapError fun e =>
     e ++ diagnoseLargeLit src PWork cert shapeAccepted0 foldedOk e
   let ptrEqWrapFns := collectPtrEqWrapFns src PWork resolvedSched lowered0
   let paramsAppend? : Option (ParamsEntry.ParamsDesc × String × Fir.FunId) ←
     if paramsEntry then
       let some root := PWork.exports[i]?
         | throw s!"params-entry: missing export index {i}"
-      let some desc := inferParamsDesc? PWork cert root
-        | throw s!"params-entry: export {i} (f{root}) does not match VerifyParams(p, d0..d7) -> Nat shape [shapeAccepted={shapeAccepted}, shapeDiag={shapeDiag}; {diagnoseParamsDesc PWork cert root}]"
+      let some desc := inferParamsDesc? PWorkLower cert root
+        | throw s!"params-entry: export {i} (f{root}) does not match VerifyParams(p, d0..d7) -> Nat shape [shapeAccepted={shapeAccepted}, shapeDiag={shapeDiag}; {diagnoseParamsDesc PWorkLower cert root}]"
       pure (some (desc, paramsEntryName i, root))
     else
       pure none

@@ -868,25 +868,221 @@ structure PinnedArtifactManifest where
   constFold : Bool
   deriving BEq, DecidableEq, Repr, Inhabited
 
+private theorem evalRhs_withExports (P : IxCC.Fir.Program) (es : List IxCC.Fir.FunId)
+    (ρ : IxCC.Fir.Env) (r : IxCC.Fir.Rhs) :
+    IxCC.Fir.evalRhs { P with exports := es } ρ r = IxCC.Fir.evalRhs P ρ r := by
+  cases r <;> rfl
+
+private theorem eval_withExports_aux (P : IxCC.Fir.Program) (es : List IxCC.Fir.FunId) :
+    ∀ k : Nat,
+      (∀ ρ J c, IxCC.Fir.eval { P with exports := es } k ρ J c = IxCC.Fir.eval P k ρ J c) ∧
+      (∀ f vs, IxCC.Fir.evalCall { P with exports := es } k f vs = IxCC.Fir.evalCall P k f vs) := by
+  intro k
+  induction k using Nat.strongRecOn with
+  | ind k ihK =>
+    let P' : IxCC.Fir.Program := { P with exports := es }
+    have hCall : ∀ f vs, IxCC.Fir.evalCall P' k f vs = IxCC.Fir.evalCall P k f vs := by
+      intro f vs
+      rw [IxCC.Fir.evalCall.eq_def, IxCC.Fir.evalCall.eq_def]
+      dsimp only [P']
+      cases P.fun? f with
+      | none => rfl
+      | some fd =>
+        dsimp only
+        split
+        · cases k with
+          | zero => rfl
+          | succ k' => exact (ihK k' (Nat.lt_succ_self k')).1 _ [] fd.body
+        · rfl
+    have hJumpCharged : ∀ ρ' J' c',
+        (match k with | 0 => .timeout | k' + 1 => IxCC.Fir.eval P' k' ρ' J' c') =
+        (match k with | 0 => .timeout | k' + 1 => IxCC.Fir.eval P k' ρ' J' c') := by
+      cases k with
+      | zero => intro _ _ _; rfl
+      | succ k' => intro ρ' J' c'; exact (ihK k' (Nat.lt_succ_self k')).1 ρ' J' c'
+    have hEvalM : ∀ m : Nat,
+        (∀ ρ J c, c.size + IxCC.Fir.jweight J ≤ m →
+          IxCC.Fir.eval P' k ρ J c = IxCC.Fir.eval P k ρ J c) ∧
+        (∀ ρ J key alts d,
+          IxCC.Fir.Code.altsSize alts + IxCC.Fir.Code.optSize d + IxCC.Fir.jweight J + 1 ≤ m →
+          IxCC.Fir.evalAlts P' k ρ J key alts d = IxCC.Fir.evalAlts P k ρ J key alts d) := by
+      intro m
+      induction m with
+      | zero =>
+        refine ⟨fun _ _ c hle => ?_, fun _ _ _ _ _ hle => by omega⟩
+        have := IxCC.Fir.Code.size_pos c
+        omega
+      | succ m ihM =>
+        refine ⟨?_, ?_⟩
+        · intro ρ J c hle
+          cases c with
+          | bind x r c' =>
+            have hsz : c'.size + IxCC.Fir.jweight J ≤ m := by
+              simp only [IxCC.Fir.Code.size] at hle; omega
+            cases r with
+            | call f as =>
+              rw [IxCC.Fir.eval.eq_def, IxCC.Fir.eval.eq_def]; dsimp only
+              cases IxCC.Fir.evalArgs ρ as with
+              | none => rfl
+              | some vs =>
+                dsimp only
+                rw [hCall f vs]
+                cases IxCC.Fir.evalCall P k f vs with
+                | ok v => exact ihM.1 _ J c' hsz
+                | timeout | resource _ | trap | stuck => rfl
+            | arg _ | ctor _ _ | proj _ _ _ | prim _ _ =>
+              rw [IxCC.Fir.eval.eq_def, IxCC.Fir.eval.eq_def]; dsimp only
+              rw [evalRhs_withExports P es]
+              cases IxCC.Fir.evalRhs P ρ _ with
+              | ok v => exact ihM.1 _ J c' hsz
+              | timeout | resource _ | trap | stuck => rfl
+          | jp j ps isRec b c' =>
+            rw [IxCC.Fir.eval.eq_def, IxCC.Fir.eval.eq_def]; dsimp only
+            have hsz : c'.size +
+                IxCC.Fir.jweight ({ id := j, charged := false, env := ρ, params := ps, body := b, isRec } :: J) ≤ m := by
+              simp only [IxCC.Fir.Code.size, IxCC.Fir.jweight, IxCC.Fir.JEntry.weight,
+                Bool.false_eq_true, ↓reduceIte] at hle ⊢
+              omega
+            exact ihM.1 ρ _ c' hsz
+          | jmp j as =>
+            cases hl : IxCC.Fir.lookupJ j J with
+            | none =>
+              rw [IxCC.Fir.eval.eq_def, IxCC.Fir.eval.eq_def]; dsimp only
+              rw [hl]
+            | some er =>
+              rcases er with ⟨e, rest⟩
+              rw [IxCC.Fir.eval.eq_def, IxCC.Fir.eval.eq_def]; dsimp only
+              rw [hl]
+              cases IxCC.Fir.evalArgs ρ as with
+              | none => rfl
+              | some vs =>
+                dsimp only
+                split
+                · split
+                  · exact hJumpCharged _ _ e.body
+                  · rename_i hnc
+                    have hcf : e.charged = false := Bool.eq_false_iff.mpr hnc
+                    have hw := IxCC.Fir.lookupJ_weight j hl
+                    have hsz : e.body.size + IxCC.Fir.jweight (e.after rest) ≤ m := by
+                      rw [IxCC.Fir.JEntry.jweight_after]
+                      simp only [IxCC.Fir.JEntry.weight, hcf, Bool.false_eq_true, ↓reduceIte] at hw
+                      simp only [IxCC.Fir.Code.size] at hle; omega
+                    exact ihM.1 _ _ e.body hsz
+                · rfl
+          | case x alts d =>
+            rw [IxCC.Fir.eval.eq_def, IxCC.Fir.eval.eq_def]; dsimp only [P']
+            cases ρ.get? x with
+            | none => rfl
+            | some v =>
+              dsimp only
+              cases v.asCtor P.known with
+              | none => rfl
+              | some kc =>
+                exact ihM.2 ρ J kc.1 alts d (by simp only [IxCC.Fir.Code.size] at hle; omega)
+          | ret _ | trap =>
+            rw [IxCC.Fir.eval.eq_def, IxCC.Fir.eval.eq_def]
+          | tcall f as =>
+            rw [IxCC.Fir.eval.eq_def, IxCC.Fir.eval.eq_def]; dsimp only
+            cases IxCC.Fir.evalArgs ρ as with
+            | none => rfl
+            | some vs => exact hCall f vs
+        · intro ρ J key alts d hle
+          cases alts with
+          | nil =>
+            rw [IxCC.Fir.evalAlts.eq_def, IxCC.Fir.evalAlts.eq_def]; dsimp only
+            cases d with
+            | none => rfl
+            | some c =>
+              exact ihM.1 ρ J c (by
+                simp only [IxCC.Fir.Code.altsSize, IxCC.Fir.Code.optSize] at hle; omega)
+          | cons hd tl =>
+            rcases hd with ⟨key', body⟩
+            rw [IxCC.Fir.evalAlts.eq_def, IxCC.Fir.evalAlts.eq_def]; dsimp only
+            split
+            · exact ihM.1 ρ J body (by
+                simp only [IxCC.Fir.Code.altsSize, IxCC.Fir.Code.optSize] at hle; omega)
+            · exact ihM.2 ρ J key tl d (by
+                simp only [IxCC.Fir.Code.altsSize, IxCC.Fir.Code.optSize] at hle
+                have := IxCC.Fir.Code.size_pos body; omega)
+    exact ⟨fun ρ J c => (hEvalM (c.size + IxCC.Fir.jweight J)).1 ρ J c (Nat.le_refl _), hCall⟩
+
+/-- `IxCC.Fir.run` does not depend on `P.exports`. -/
+theorem firRun_withExports (P : IxCC.Fir.Program) (es : List IxCC.Fir.FunId)
+    (k : Nat) (f : IxCC.Fir.FunId) (args : List IxCC.Fir.Val) :
+    IxCC.Fir.run { P with exports := es } k f args = IxCC.Fir.run P k f args :=
+  (eval_withExports_aux P es k).2 f args
+
+private theorem firEncBytes_withExports (P : IxCC.Fir.Program) (es : List IxCC.Fir.FunId)
+    (desc : ParamsEntry.ParamsDesc) (bs : List UInt8) :
+    ParamsEntry.firEncBytes { P with exports := es } desc bs =
+      ParamsEntry.firEncBytes P desc bs := by
+  induction bs with
+  | nil => rfl
+  | cons b _ ih =>
+    exact congrArg
+      (fun tl => IxCC.Fir.Val.ctor (ParamsEntry.ctorInfoAt P desc.bytes.idxCons)
+        [.lit (.nat b.toNat), tl]) ih
+
+private theorem firEncBytesList_withExports (P : IxCC.Fir.Program) (es : List IxCC.Fir.FunId)
+    (desc : ParamsEntry.ParamsDesc) (xs : List (IxCCAiur.IxVM.Wire.DigestWords × List UInt8)) :
+    ParamsEntry.firEncBytesList { P with exports := es } desc xs =
+      ParamsEntry.firEncBytesList P desc xs := by
+  induction xs with
+  | nil => rfl
+  | cons kb _ ih =>
+    have hhd : ParamsEntry.firEncBytesPair { P with exports := es } desc kb =
+        ParamsEntry.firEncBytesPair P desc kb :=
+      congrArg
+        (fun b => IxCC.Fir.Val.ctor (ParamsEntry.ctorInfoAt P desc.bytesPair.idxMk)
+          [ParamsEntry.firEncDigestVal P desc kb.1, b])
+        (firEncBytes_withExports P es desc kb.2)
+    exact congrArg₂
+      (fun hd tl => IxCC.Fir.Val.ctor (ParamsEntry.ctorInfoAt P desc.bytesList.idxCons) [hd, tl])
+      hhd ih
+
+private theorem firEncTagsList_withExports (P : IxCC.Fir.Program) (es : List IxCC.Fir.FunId)
+    (desc : ParamsEntry.ParamsDesc) (xs : List (IxCCAiur.IxVM.Wire.DigestWords × Nat)) :
+    ParamsEntry.firEncTagsList { P with exports := es } desc xs =
+      ParamsEntry.firEncTagsList P desc xs := by
+  induction xs with
+  | nil => rfl
+  | cons kt _ ih =>
+    exact congrArg
+      (fun tl => IxCC.Fir.Val.ctor (ParamsEntry.ctorInfoAt P desc.tagsList.idxCons)
+        [ParamsEntry.firEncTagsPair P desc kt, tl]) ih
+
+/-- `ParamsEntry.firEncParams` does not depend on `P.exports`. -/
+theorem firEncParams_withExports (P : IxCC.Fir.Program) (es : List IxCC.Fir.FunId)
+    (desc : ParamsEntry.ParamsDesc) (p : ParamsEntry.VerifyParams) :
+    ParamsEntry.firEncParams { P with exports := es } desc p =
+      ParamsEntry.firEncParams P desc p := by
+  change IxCC.Fir.Val.ctor (ParamsEntry.ctorInfoAt P desc.params.idxMk) _ =
+    IxCC.Fir.Val.ctor (ParamsEntry.ctorInfoAt P desc.params.idxMk) _
+  congr 1
+  simp only [firEncBytes_withExports, firEncBytesList_withExports, firEncTagsList_withExports]
+
 /-- **Unfused Alias-Wrapper Soundness (`ixvmC_sound_alias`):**
 Unfused counterpart of `IxVMCertChain.ixvmC_sound_inlineFuse_except_alias` supporting a
 passthrough alias entrypoint `entry.resolved.name` (such as `"IxVM::verify_claim"`) forwarding
-`paramsEntryParamNames` directly to `Prog::<entryName>` (`"Prog::params_main0"`). Peels the
-single alias step via `IxVMCertChain.evalFnN_alias_step` with zero clock-bound overhead. -/
+`paramsEntryParamNames` directly to `Prog::<entryName>` (`"Prog::params_main0"`), and supporting
+`--params-entry` lowering on `{ P4 with exports := exportsLow }` (e.g. `exportsLow = []`,
+omitting the `Nat`-only `main0` wrapper while preserving exact `Fir.run` semantics via
+`firRun_withExports`). -/
 theorem ixvmC_sound_alias (V : Type w) [Ix.Kernel.SetTheory V]
     {P0 P1 P2 P3 P4 : IxCC.Fir.Program}
     {fuelPlan : FuelErase.FuelPlan} {minFuel : Nat} {isDead : IxCC.Key.CtorKey → Nat → Bool}
     {origOf : Array IxCC.Fir.FunId}
     (hc : FirPassCompose.FirChain P0 P1 P2 P3 P4 fuelPlan minFuel isDead origOf)
+    {exportsLow : List IxCC.Fir.FunId}
     {cert : IxCC.Fir.Shape.ShapeCert} {sched : Schedule.CircuitSchedule}
     {lp : TypedLower.LoweredProgram} {bigPlan : BigNatLower.BigNatPlan}
     {bindings : List (IxCC.Fir.FunId × String)}
     {moduleProg : Aiur.Modules.Program IxVMCertChain.G}
     {id : String → Except String Nat}
     (prepared : Aiur.Modules.Prepared moduleProg)
-    (lw : BigNatWholeProof.BigLoweredWorld P4 cert sched lp bigPlan
+    (lw : BigNatWholeProof.BigLoweredWorld { P4 with exports := exportsLow } cert sched lp bigPlan
       prepared.environment.source.world (bindings.map Prod.fst))
-    (hbc : BigNatWholeProof.bigCoreProgram P4 cert bigPlan = true)
+    (hbc : BigNatWholeProof.bigCoreProgram { P4 with exports := exportsLow } cert bigPlan = true)
     (hix : WitnessIO.IxVMIOWorld prepared.environment.source.world)
     (compiled : Aiur.Optimized.ModulesArtifact prepared)
     (physical : Aiur.Optimized.Physical.Prepared compiled.circuit.artifact)
@@ -905,8 +1101,8 @@ theorem ixvmC_sound_alias (V : Type w) [Ix.Kernel.SetTheory V]
     {root : IxCC.Fir.FunId} {fd : IxCC.Fir.Fun}
     (hfun : P4.fun? root = some fd) (hsz : root < P4.size)
     (hplan : fuelPlan.get? root = none) (hexp0 : root ∈ P0.exports)
-    (desc : ParamsEntry.ParamsDesc) (hdesc : desc.matches P4 cert root = true)
-    (hclean : IxVMCertChain.paramsBigRepClean P4 cert bigPlan desc root = true)
+    (desc : ParamsEntry.ParamsDesc) (hdesc : desc.matches { P4 with exports := exportsLow } cert root = true)
+    (hclean : IxVMCertChain.paramsBigRepClean { P4 with exports := exportsLow } cert bigPlan desc root = true)
     (hentry : Gadgets.WorldHasFn prepared.environment.source.world (Lower.qualified entryName)
       ParamsEntry.paramsEntryParamNames
       (Lower.qualifyExprF IxVMCertChain.G (ParamsEntry.paramsEntryBody desc (Lower.funName root))))
@@ -934,9 +1130,9 @@ theorem ixvmC_sound_alias (V : Type w) [Ix.Kernel.SetTheory V]
     (arguments : Aiur.DecodesValues compiled.specialized.program.enums wires
       (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7].map Aiur.Value.field)))
     (decoded : output.decode compiled.specialized.program.enums = some (.tuple []))
-    (hbud : BigNatWholeProof.BigPtrEqClockBudgetRelative P4 cert sched bigPlan ptrSlope ptrSlack)
+    (hbud : BigNatWholeProof.BigPtrEqClockBudgetRelative { P4 with exports := exportsLow } cert sched bigPlan ptrSlope ptrSlack)
     (hBound : bigPlan.isEmpty = false → ∀ g chip, (g, chip) ∈ bindings →
-      BigNatChainBridge.BigBoundSoundRelative P4 cert bigPlan prepared.environment.source.world g chip
+      BigNatChainBridge.BigBoundSoundRelative { P4 with exports := exportsLow } cert bigPlan prepared.environment.source.world g chip
         bindSlope bindSlack)
     (hEmpty : bigPlan.isEmpty = true → bindings = [])
     (hfuel : IxVMCertChain.ixvmGroupedClockBound compiled rom rows.length
@@ -944,6 +1140,7 @@ theorem ixvmC_sound_alias (V : Type w) [Ix.Kernel.SetTheory V]
     ∃ p : ParamsEntry.VerifyParams,
       IxVMCertChain.IxVMKernelConclusion V p
         (IxVMCertChain.goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7) := by
+  let P4Low : IxCC.Fir.Program := { P4 with exports := exportsLow }
   obtain ⟨value, heap, hevalBnd, hrep, hcells, hromValid⟩ :=
     BigNatChainBridge.prepared_depth_grouped_activated_heap_sound_bounded_cells prepared compiled physical
       certified bits groupPlan activated selected valid signed rooted outside hrows
@@ -954,24 +1151,80 @@ theorem ixvmC_sound_alias (V : Type w) [Ix.Kernel.SetTheory V]
     IxVMCertChain.evalFnN_alias_step (by decide : ParamsEntry.paramsEntryParamNames.Nodup) hAlias
       (Backward.EvalFnN.ofEvalFnBounded hevalBnd)
   have hcap : ∀ (dId : Nat) (v : IxCC.Fir.Val) (w : Aiur.SourceValue IxVMCertChain.G),
-      (BigNatWholeProof.bigFast P4 cert).isPtrData dId = true →
-      BigNatWholeProof.BTVR P4 cert bigPlan (BigNatWholeProof.bigFast P4 cert) heap (.base (.data dId)) v w →
+      (BigNatWholeProof.bigFast P4Low cert).isPtrData dId = true →
+      BigNatWholeProof.BTVR P4Low cert bigPlan (BigNatWholeProof.bigFast P4Low cert) heap (.base (.data dId)) v w →
       BigNatWholeProof.firValCtorDepth v ≤
         BigNatChainBridge.romValDepthBound (BigNatChainBridge.decodedTraceROM compiled rom) :=
     fun _ _ _ hptr hbtvr =>
       BigNatChainBridge.btvr_firValCtorDepth_le_romValDepthBound hromValid hcells hptr hbtvr
-  obtain ⟨p, d, k, _, hds, hdLt, hKeys, hHints, _, hrun0, _⟩ :=
-    IxVMCertChain.paramsEntry_backward_big_bound_firChain_bounded hc
-      TypedGadgets.fieldCompatible64_goldilocks
-      lw hbc hix hfun hsz hplan hexp0 desc hdesc hclean hentry hreaders hbud hBound hEmpty
-      hcap (Backward.EvalFnN.mono (Nat.le_of_lt hltAlias) evEntry) hfuel
+  obtain ⟨p, d, _, _, dRoot, hlt, hds, hdLt, hKeys, hHints, hPRel, evRoot⟩ :=
+    ParamsEntry.paramsEntry_eval_root_N hix hreaders hentry
+      (Backward.EvalFnN.mono (Nat.le_of_lt hltAlias) evEntry)
+  have hStep : ∃ k : Nat,
+      k ≤ IxVMCertChain.ixvmGroupedClockBound compiled rom rows.length
+        bindSlope bindSlack ptrSlope ptrSlack ∧
+      IxCC.Fir.run P4Low k root (ParamsEntry.firEncParams P4Low desc p :: ParamsEntry.firEncDigestArgs d) =
+        .ok (.lit (.nat 1)) := by
+    cases hemp : bigPlan.isEmpty with
+    | false =>
+      obtain ⟨hbtvrs, hvalsOk, hRetEq, hRetFn⟩ :=
+        IxVMCertChain.paramsAndDigest_to_btvrs_valsOk (P := P4Low) hfun hdesc hclean hKeys hHints hPRel hdLt
+      obtain ⟨k, v, hk, hrun4, hbtvr⟩ :=
+        BigNatChainBridge.typed_backward_sound_big_bound_nonempty_relative
+          TypedGadgets.fieldCompatible64_goldilocks lw hemp hbc hbud hcap (hBound hemp)
+          hfun hsz (Aiur.Generic.SourceSemantics.Heap.Extends.refl heap) hbtvrs hvalsOk evRoot
+      rw [hRetEq] at hbtvr
+      have hv1 : v = .lit (.nat 1) :=
+        IxVMCertChain.btvr_fieldNat_eq_one TypedGadgets.fieldCompatible64_goldilocks hRetFn hbtvr
+      subst hv1
+      have hmul : (bindSlope + 1) * (dRoot + 1) ≤
+          (bindSlope + 1) * BigNatChainBridge.groupedCircuitDepth compiled rows.length :=
+        Nat.mul_le_mul_left (bindSlope + 1) hlt
+      exact ⟨k, by unfold IxVMCertChain.ixvmGroupedClockBound; omega, hrun4⟩
+    | true =>
+      have hbindNil : bindings = [] := hEmpty hemp
+      subst hbindNil
+      obtain ⟨htvrs, hvalsOk, hRetFn⟩ :=
+        ParamsEntry.paramsAndDigest_to_tvrs_valsOk (P := P4Low) hfun hdesc hKeys hHints hPRel hdLt
+      have hcore := BigNatWholeProof.coreProgram_of_bigCoreProgram_empty (P := P4Low) hbc hemp
+      obtain ⟨k, v, hk, hrun4, htvr⟩ :=
+        TypedBackward.typed_backward_sound_bounded TypedGadgets.fieldCompatible64_goldilocks
+          (lw.toTypedLoweredWorld hemp) hcore hfun hsz
+          (BigNatChainBridge.bigPtrEqClockBudgetRelative_to_ptrEqClockBudget hbc hemp hbud hcap)
+          htvrs hvalsOk evRoot
+      have hv1 : v = .lit (.nat 1) :=
+        IxVMCertChain.tvr_fieldNat_eq_one_cc TypedGadgets.fieldCompatible64_goldilocks hRetFn htvr
+      subst hv1
+      have hdLe : BigNatChainBridge.groupedCircuitDepth compiled rows.length ≤
+          (bindSlope + 1) * BigNatChainBridge.groupedCircuitDepth compiled rows.length :=
+        Nat.le_mul_of_pos_left _ (Nat.succ_pos bindSlope)
+      have hmaxR : ptrSlope * BigNatChainBridge.romValDepthBound (BigNatChainBridge.decodedTraceROM compiled rom) + ptrSlack ≤
+          Nat.max bindSlack (ptrSlope * BigNatChainBridge.romValDepthBound (BigNatChainBridge.decodedTraceROM compiled rom) + ptrSlack) :=
+        Nat.le_max_right _ _
+      exact ⟨k, by unfold IxVMCertChain.ixvmGroupedClockBound; omega, hrun4⟩
+  obtain ⟨k, hk, hrun4Low⟩ := hStep
+  have hrun4 : IxCC.Fir.run P4 k root
+      (ParamsEntry.firEncParams P4 desc p :: ParamsEntry.firEncDigestArgs d) =
+      .ok (.lit (.nat 1)) := by
+    dsimp only [P4Low] at hrun4Low
+    rw [firRun_withExports P4 exportsLow, firEncParams_withExports P4 exportsLow] at hrun4Low
+    exact hrun4Low
+  have hkMin : k ≤ minFuel := hk.trans hfuel
+  have heval4 : IxCC.Fir.evalCall P4 k root
+      (ParamsEntry.firEncParams P4 desc p :: ParamsEntry.firEncDigestArgs d) =
+      .ok (.lit (.nat 1)) := by
+    rwa [IxCC.Fir.run_eq] at hrun4
+  obtain ⟨v0, h0, hrel⟩ := FirPassCompose.evalCall_firChain hc hkMin hplan hexp0 heval4
+  have hv01 : v0 = .lit (.nat 1) := DeadFieldErase.ValRel.eq_of_lit hrel
+  subst hv01
   obtain ⟨hdEq, hdLt'⟩ := IxVMCertChain.digestWords_eq_goldilocks hds hdLt
   subst hdEq
   have hrunFront : IxCC.Fir.run front.fir k root
       (ParamsEntry.firEncParams P4 desc p ::
         ParamsEntry.firEncDigestArgs (IxVMCertChain.goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7)) =
       .ok (.lit (.nat 1)) := by
-    rwa [hP0]
+    rw [hP0, IxCC.Fir.run_eq]
+    exact h0
   have hv := IxVMCertChain.verify_eq_one_of_fir_run_one hFront hsrc hexpFront hCD3 hKeys hHints hdLt' hrunFront
   exact ⟨p, IxVMCertChain.ixvmKernelConclusion_of_verify_eq_one V hdLt' hKeys hHints hv⟩
 
@@ -987,7 +1240,7 @@ Composes:
    `CertifiedBuild.certifiedCutoverChecks_implies_hyps` on the live `--certified-build` artifact),
 2. `cd3RootAgreement_of_certifiedCutoverHyps` (`H3`, from `IxccAll.verify_run_of_agrees`),
 3. `Aiur.Trace.compileAndReplayParCertified` (`ArtifactValid` via `IxVMCertChain.compiledOfCertified`),
-4. `ixvmC_sound_alias` (`IxVM::verify_claim` → `Prog::params_main0`),
+4. `ixvmC_sound_alias` (`IxVM::verify_claim` → `Prog::params_main0`, on `{ l.firWork with exports := [] }`),
 yielding `ArtifactValid` AND `IxVMKernelConclusion V p (goldilocksDigestWords d0..d7)`. -/
 theorem h10_ixvmC_sound_of_certifiedCutover (V : Type w) [Ix.Kernel.SetTheory V]
     (l : Driver.TypedLinked) (fr : Driver.Front) (fuelEraseMin rootIdx : Nat)
@@ -995,7 +1248,7 @@ theorem h10_ixvmC_sound_of_certifiedCutover (V : Type w) [Ix.Kernel.SetTheory V]
     {desc : ParamsEntry.ParamsDesc} (hDesc : l.paramsDesc? = some desc)
     {spec : CompressionIntrinsics.AliasSpec} (hAliasSpec : l.aliasSpec? = some spec)
     {lpOrig : TypedLower.LoweredProgram} (hRaw : l.loweredRaw? = some lpOrig)
-    (hlow : BigNatLower.lowerProgramWithBigNat l.firWork l.lowered.cert l.resolvedSched =
+    (hlow : BigNatLower.lowerProgramWithBigNat { l.firWork with exports := [] } l.lowered.cert l.resolvedSched =
       .ok (lpOrig, l.bigNatPlan))
     {rootAddr : IxCC.Ixon.Address} {srcRoot : IxCC.Src.CId}
     {cids : CertifiedBuild.FrontPureVerifyCIds}
@@ -1055,10 +1308,10 @@ theorem h10_ixvmC_sound_of_certifiedCutover (V : Type w) [Ix.Kernel.SetTheory V]
     (decoded : output.decode
       (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
         logBlowup extDegree isZk hcomp).specialized.program.enums = some (.tuple []))
-    (hbud : BigNatWholeProof.BigPtrEqClockBudgetRelative l.firWork l.lowered.cert l.resolvedSched
+    (hbud : BigNatWholeProof.BigPtrEqClockBudgetRelative { l.firWork with exports := [] } l.lowered.cert l.resolvedSched
       l.bigNatPlan ptrSlope ptrSlack)
     (hBound : l.bigNatPlan.isEmpty = false → ∀ g chip, (g, chip) ∈ bindings →
-      BigNatChainBridge.BigBoundSoundRelative l.firWork l.lowered.cert l.bigNatPlan
+      BigNatChainBridge.BigBoundSoundRelative { l.firWork with exports := [] } l.lowered.cert l.bigNatPlan
         l.prepared.environment.source.world g chip bindSlope bindSlack)
     (hfuel : IxVMCertChain.ixvmGroupedClockBound
       (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
@@ -1081,7 +1334,7 @@ theorem h10_ixvmC_sound_of_certifiedCutover (V : Type w) [Ix.Kernel.SetTheory V]
   obtain ⟨lpRaw, hRaw', hUnfChk⟩ := hCut.unfusedHyps rfl
   rw [hRaw, Option.some.injEq] at hRaw'
   subst hRaw'
-  have lw : BigNatWholeProof.BigLoweredWorld l.firWork l.lowered.cert l.resolvedSched lpOrig
+  have lw : BigNatWholeProof.BigLoweredWorld { l.firWork with exports := [] } l.lowered.cert l.resolvedSched lpOrig
       l.bigNatPlan l.prepared.environment.source.world (bindings.map Prod.fst) := by
     rw [hBindFids]
     exact CertifiedBuild.bigLoweredWorld_of_checkUnfused TypedGadgets.fieldCompatible64_goldilocks
@@ -1090,8 +1343,8 @@ theorem h10_ixvmC_sound_of_certifiedCutover (V : Type w) [Ix.Kernel.SetTheory V]
       l.fuelErase.plan fuelEraseMin l.deadIsDead l.polyOrigOf := by
     rw [hCut.constFoldEq]
     exact hCut.firChain
-  obtain ⟨hdescM, hcleanB, _, hUnfParams⟩ := hCut.paramsHyps desc hDesc root hexp0Get
-  rw [certifiedBuild_paramsBigRepClean_eq] at hcleanB
+  obtain ⟨_hdescM, _hcleanB, hbcLow, hdescLow, hcleanLow, _, hUnfParams⟩ := hCut.paramsHyps desc hDesc root hexp0Get
+  rw [certifiedBuild_paramsBigRepClean_eq] at hcleanLow
   obtain ⟨hreaders, hentry, hAliasAll⟩ := hUnfParams rfl
   have hAlias : Gadgets.WorldHasFn l.prepared.environment.source.world entry.resolved.name
       ParamsEntry.paramsEntryParamNames
@@ -1110,11 +1363,11 @@ theorem h10_ixvmC_sound_of_certifiedCutover (V : Type w) [Ix.Kernel.SetTheory V]
     | nil => rfl
     | cons _ _ => cases hNil
   exact ⟨hValid, hEqOk,
-    ixvmC_sound_alias V hc l.prepared lw hCut.bigCore hix
+    ixvmC_sound_alias V hc l.prepared lw hbcLow hix
       (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
         logBlowup extDegree isZk hcomp)
       physical certified bits groupPlan activated selected hAlias hfun hsz hplan hexp0Mem
-      desc hdescM hcleanB hentry hreaders hFront hFirEq hRoot hexpFront hCD3 valid signed rooted
+      desc hdescLow hcleanLow hentry hreaders hFront hFirEq hRoot hexpFront hCD3 valid signed rooted
       outside hrows checked arguments decoded hbud hBound hEmpty hfuel⟩
 
 /-- **Concrete `VSet.{u}` `H10` `no-False` Corollary (`h10_ixvmC_check_no_False_VSet_of_certifiedCutover`):**
@@ -1128,7 +1381,7 @@ theorem h10_ixvmC_check_no_False_VSet_of_certifiedCutover
     {desc : ParamsEntry.ParamsDesc} (hDesc : l.paramsDesc? = some desc)
     {spec : CompressionIntrinsics.AliasSpec} (hAliasSpec : l.aliasSpec? = some spec)
     {lpOrig : TypedLower.LoweredProgram} (hRaw : l.loweredRaw? = some lpOrig)
-    (hlow : BigNatLower.lowerProgramWithBigNat l.firWork l.lowered.cert l.resolvedSched =
+    (hlow : BigNatLower.lowerProgramWithBigNat { l.firWork with exports := [] } l.lowered.cert l.resolvedSched =
       .ok (lpOrig, l.bigNatPlan))
     {rootAddr : IxCC.Ixon.Address} {srcRoot : IxCC.Src.CId}
     {cids : CertifiedBuild.FrontPureVerifyCIds}
@@ -1188,10 +1441,10 @@ theorem h10_ixvmC_check_no_False_VSet_of_certifiedCutover
     (decoded : output.decode
       (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
         logBlowup extDegree isZk hcomp).specialized.program.enums = some (.tuple []))
-    (hbud : BigNatWholeProof.BigPtrEqClockBudgetRelative l.firWork l.lowered.cert l.resolvedSched
+    (hbud : BigNatWholeProof.BigPtrEqClockBudgetRelative { l.firWork with exports := [] } l.lowered.cert l.resolvedSched
       l.bigNatPlan ptrSlope ptrSlack)
     (hBound : l.bigNatPlan.isEmpty = false → ∀ g chip, (g, chip) ∈ bindings →
-      BigNatChainBridge.BigBoundSoundRelative l.firWork l.lowered.cert l.bigNatPlan
+      BigNatChainBridge.BigBoundSoundRelative { l.firWork with exports := [] } l.lowered.cert l.bigNatPlan
         l.prepared.environment.source.world g chip bindSlope bindSlack)
     (hfuel : IxVMCertChain.ixvmGroupedClockBound
       (IxVMCertChain.compiledOfCertified l.prepared compCfg perChipDegreeBudget
