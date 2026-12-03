@@ -625,14 +625,18 @@ theorem compileCertifiedGrounded_sound.{u} {envBytes : ByteArray} {target : Ixon
         have hp : ∀ ns : List Nat, ns.length = inp'.arity → NeverWrong a.front.source (0, ns) :=
           fun ns hns => hs.neverWrong ns (hns.trans harity.symm)
         have hadm : Admits.{u} claim envBytes c.inp.kernel.acc :=
-          admits_of_accept.{u} ⟨c.inp.env, hdec, henv.symm, by rw [hrt]; exact hrole,
-            by rw [hopts]; exact haccept, hs.ground.target_key⟩
+          admits_of_accept.{u} ⟨c.inp.env, hdec, henv.symm,
+            by dsimp only [claim]; rw [hrt]; exact hrole,
+            by dsimp only [claim]; rw [hopts]; exact haccept,
+            hs.ground.target_key⟩
         have hcore : Tier1Core.{u} claim c.inp.kernel.acc ce.bytes :=
           plain_exe_tier1Core_shaped.{u} (claim := claim) hrun hb hgs
         have htier1 : Tier1.{u} claim envBytes ce.bytes := by
+          have he : execImage ce.bytes = ce.bytes :=
+            execImage_checked (IxCC.X86.Exe.Plain.Certified.checked ce)
           refine ⟨c.inp.kernel.acc, hadm, fun args hargs s₀ hload σ hσ => ?_⟩
           unfold FileTrace at hσ
-          rw [execImage_checked (IxCC.X86.Exe.Plain.Certified.checked ce)] at hσ
+          rw [he] at hσ
           exact hcore args hargs s₀ hload σ hσ
         rw [hexeEq]
         exact ⟨layoutIs_checked hlay ce, htier1, tier2_plain_core hrun hb hp claim⟩
