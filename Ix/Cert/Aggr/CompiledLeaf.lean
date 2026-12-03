@@ -2394,7 +2394,8 @@ theorem posControl_compiledPartitionCoherence_ofStepGlue
   refine CompiledPartitionCoherence.ofStepGlue (Inv := Inv) ?_
   refine
     { inv_model := fun _ _ hInv W _ => by
-        obtain ⟨rfl, _⟩ := hInv
+        obtain ⟨hEq, _⟩ := hInv
+        rw [hEq]
         exact hMod₁ W
       bindingStep := fun bindingBytes bindingSpec bindBlobs _ _ hV => by
         obtain ⟨tblBytes, t, hmem, hhash, hof, hchk, hall, hci⟩ := hBindV bindingBytes bindingSpec bindBlobs hV
@@ -2402,8 +2403,8 @@ theorem posControl_compiledPartitionCoherence_ofStepGlue
       shardStep := fun _ _ _ _ _ _ _ _ _ _ _ k hk _ hInvK _ _ => by
         have hk0 : k = 0 := by simp only [List.length_singleton] at hk; omega
         subst hk0
-        obtain ⟨rfl, hci⟩ := hInvK
-        refine Or.inr ⟨env₁, ⟨rfl, hci⟩, fun _ ci hf => ⟨ci, hf⟩, fun s' hs' => ?_⟩
+        obtain ⟨hEq, hci⟩ := hInvK
+        refine Or.inr ⟨env₁, ⟨rfl, hci⟩, fun _ ci hf => ⟨ci, hEq ▸ hf⟩, fun s' hs' => ?_⟩
         simp only [List.getElem_cons_zero, hSeeds, List.mem_singleton] at hs'
         subst hs'
         exact Or.inl hci }
