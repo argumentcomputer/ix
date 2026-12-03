@@ -1,6 +1,7 @@
 import Ix.Cert.Compression.OuterRelation
 import Ix.Cert.Compression.RecursiveKzg
 import Ix.Cert.Compression.FriVerifier
+import Ix.Cert.MultiStark.HandwrittenIxvmBridge
 
 /-! # Proof-Compression Certification Composition Scaffold
 

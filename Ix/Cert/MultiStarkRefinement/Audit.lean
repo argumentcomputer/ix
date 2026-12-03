@@ -1,4 +1,5 @@
 import Ix.Cert.MultiStarkRefinement.EndToEnd
+import Ix.Cert.MultiStarkRefinement.HandwrittenIxvmBridge
 import Ix.Cert.MultiStarkRefinement.MutationControl
 
 /-! # Recursive Verifier Refinement Audit Surface (`Ix.Cert.MultiStarkRefinement.Audit`)

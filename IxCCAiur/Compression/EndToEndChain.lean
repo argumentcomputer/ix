@@ -4461,16 +4461,16 @@ theorem l3_ixcc_statement_binding_unique {pol₁ pol₂ : StatementPolicy}
   aiur_compression_statement_binding_unique c₁ c₂ hSameKind hAgree
 
 /-- **End-to-End L3 BN254 Corollary for Dynamically Linked Roots (`l3_ixcc_compiled_chain_linked_evalAbi_sound_bn254`):**
-Specializes `l3_ixcc_compiled_chain_sound_bn254` to `AggregateSpec.ixvmShardedAggrSemantics_withEvalAbi`
+Specializes `l3_ixcc_compiled_chain_sound_bn254` to `AggregateSpec.compiledLeafShardedAggrSemantics_withEvalAbi`
 (with `hLinkSound` discharged unconditionally from `EvalAbi.evalAbi_sound_typedCert` via
 `AggregateSpec.evalAbi_discharges_hLinkSound`) when Stage 0's `rootClaimsBytes` binds to a
 dynamically linked validator-`12`/`13` root (`.linked b₀` or `.bindingLinked b₀`) whose committed
 external circuits are admitted by the consumer allowlist `allowlist`.
 
 Concludes — barring an explicit cryptographic escape `L3IxccCompiledEscapeBN254` — an actual
-set-theoretic `Nonempty (Ix.Kernel.Model W (claimedEnv env))` (plus `SeedsNotFalse`,
-`SeedsInhabited`, `Dep`-closure, child-proof verification, and per-entry `EvalAbiAllowlistEntry`
-backing) with **ZERO undischarged `hLinkSound` hypothesis**! -/
+set-theoretic `Nonempty (Ix.Kernel.Model W env)` and `Ix.Kernel.Consistent env` (storing every
+seed via `SeedStoredAt`, plus `Dep`-closure, child-proof verification, and per-entry
+`EvalAbiAllowlistEntry` backing) with **ZERO undischarged `hLinkSound` hypothesis**! -/
 theorem l3_ixcc_compiled_chain_linked_evalAbi_sound_bn254.{u} (W : Type u) [Ix.Kernel.SetTheory W]
     {sha256 : List UInt8 → List UInt8}
     {manifest : StageManifest}
@@ -4483,9 +4483,10 @@ theorem l3_ixcc_compiled_chain_linked_evalAbi_sound_bn254.{u} (W : Type u) [Ix.K
     {M : BN254G1Model bp}
     {vk : AiurScsVerifyingKey bp sha256}
     {stmtLow stmtHigh : Nat}
-    {allCalls callsB : List (Aiur.Generic.SourceSemantics.Call IxVM.F)}
-    {shardBytes : List ByteArray} {bytesB : ByteArray}
-    {V : IxVM.Refinement.View} {b₀ : Address} {seeds : List Address}
+    {cfg : Ix.Cert.Aggr.CompiledLeaf.CompiledLeafConfig}
+    {V : IxVM.Refinement.View}
+    {hashedBlobs refs : List ByteArray}
+    {b₀ : Address} {seeds : List Address}
     {Dep : Address → Address → Prop}
     {AxHolds : Address → Address → Prop}
     {EvalHolds : Address → Ix.DynamicLink.EvalAssumption → Prop}
@@ -4509,7 +4510,7 @@ theorem l3_ixcc_compiled_chain_linked_evalAbi_sound_bn254.{u} (W : Type u) [Ix.K
       batchClaim batchId mode S A Ax EvalA →
       ((mode.bindingCond (fun b => b = b₀) → ∀ x, S x →
           Ix.Cert.Aggr.ConditionalCheckedWithLinks AxHolds EvalHolds allowlist.Admits
-            (fun _ x => x ∈ seeds → AggregateSpec.ShardedKernelModel.{u} allCalls callsB shardBytes bytesB V b₀ seeds)
+            (fun _ x => x ∈ seeds → AggregateSpec.CompiledShardedKernelModel.{u} V hashedBlobs refs b₀ seeds)
             mode.bindingOf Ax EvalA (fun _ => False) x) ∧
         (∀ x y, S x → Dep x y → S y ∨ A y))}
     {batchClaim : Nat → _root_.Aggr.ValidatorMode Address → (Address → Prop) → (Address → Prop) →
@@ -4528,32 +4529,27 @@ theorem l3_ixcc_compiled_chain_linked_evalAbi_sound_bn254.{u} (W : Type u) [Ix.K
     (acc : AiurScsOuterAccepted vk stmtLow stmtHigh)
     (chain : L3IxccCompiledChainBN254 sha256 manifest stmtPolicy rootClaimsBytes
       finalCfgCert finalHeaders finalCfgPure bp M vk stmtLow stmtHigh
-      (AggregateSpec.ixvmShardedAggrSemantics_withEvalAbi.{u} allCalls callsB shardBytes bytesB V
+      (AggregateSpec.compiledLeafShardedAggrSemantics_withEvalAbi.{u} cfg V hashedBlobs refs
         b₀ seeds Dep AxHolds EvalHolds LiteralClassOf DynamicLinkValid allowlist
         hClassAx hClassEval hClassLink shardCount shardResidual messagesAccFn hBatchSound)
       batchClaim claimsBindStmt ε) :
     L3IxccCompiledEscapeBN254 acc ∨
       ((∀ x, S x → x ∈ seeds →
-        V.HashedCollision (shardBytes ++ bytesB :: IxVM.Consistency.committedFootprint) (allCalls ++ callsB) ∨
-          IxVM.Consistency.ComposedWith.{u}
-            (fun tRole R envT =>
-              (∃ (E₀ : Ixon.Env) (env : Ix.Kernel.Env .anon),
-                IxVM.Consistency.LoadedBy allCalls E₀ ∧
-                (∀ ci ∈ envT.consts, ci ∈ env.consts) ∧
-                (∀ s ∈ seeds, ∀ s', IxVM.Consistency.SeedConstant E₀ s s' →
-                  ∃ ci, env.find? (IxVM.Consistency.keyOf tRole s') = some ci ∧
-                    (IxVM.Consistency.PinnedBasis ci ∨
-                      IxVM.Consistency.KeptIn tRole (IxVM.Consistency.storeOver E₀ R)
-                        (IxVM.Consistency.blobOver E₀ R) s' ci)) ∧
-                Nonempty (Ix.Kernel.Model W (IxVM.Consistency.claimedEnv env))) ∧
-              IxVM.Consistency.SeedsNotFalse allCalls tRole R seeds ∧
-              IxVM.Consistency.SeedsInhabited.{u} allCalls tRole R seeds)
-            callsB b₀) ∧
+        Ix.Cert.Aggr.CompiledLeaf.RunOrViewCollision V hashedBlobs refs ∨
+          ∃ (tblBytes : ByteArray) (tRole : Ix.Kernel.RoleTable) (env : Ix.Kernel.Env .anon),
+            tblBytes ∈ hashedBlobs ∧
+            Address.blake3Pure tblBytes = b₀ ∧
+            Ix.Kernel.RoleTable.ofBytes tblBytes = some tRole ∧
+            tRole.check = .ok () ∧
+            IxVM.Consistency.AllBound tRole ∧
+            (∀ s ∈ seeds, Ix.Cert.Aggr.CompiledLeaf.SeedStoredAt tRole hashedBlobs env s) ∧
+            Nonempty (Ix.Kernel.Model W env) ∧
+            Ix.Kernel.Consistent env) ∧
        (∀ x y, S x → Dep x y → S y) ∧
        (∀ l, Linked l → Nonempty (AggregateSpec.EvalAbiAllowlistEntry DynamicLinkValid EvalHolds b₀ l)) ∧
        ∃ (rootKeyBytes : List UInt8)
          (t : AcceptedAggrTree
-           (AggregateSpec.ixvmShardedAggrSemantics_withEvalAbi.{u} allCalls callsB shardBytes bytesB V
+           (AggregateSpec.compiledLeafShardedAggrSemantics_withEvalAbi.{u} cfg V hashedBlobs refs
              b₀ seeds Dep AxHolds EvalHolds LiteralClassOf DynamicLinkValid allowlist
              hClassAx hClassEval hClassLink shardCount shardResidual messagesAccFn hBatchSound)
            batchClaim (.checkEnv mode S (fun _ => False) Ax (fun _ => False) Linked))
@@ -4576,8 +4572,9 @@ theorem l3_ixcc_compiled_chain_linked_evalAbi_sound_bn254.{u} (W : Type u) [Ix.K
 
 /-- **End-to-End L3 BLS12-381 Corollary for Dynamically Linked Roots (`l3_ixcc_compiled_chain_linked_evalAbi_sound_bls12381`):**
 BLS12-381 optimal Ate pairing analogue of `l3_ixcc_compiled_chain_linked_evalAbi_sound_bn254`,
-reaching actual `Ix.Kernel.Model W` over dynamically linked validator-`12`/`13` roots with
-`hLinkSound` discharged unconditionally from `EvalAbi.evalAbi_sound_typedCert`! -/
+reaching actual `Ix.Kernel.Model W env` and `Ix.Kernel.Consistent env` over dynamically linked
+validator-`12`/`13` roots with `hLinkSound` discharged unconditionally from
+`EvalAbi.evalAbi_sound_typedCert`! -/
 theorem l3_ixcc_compiled_chain_linked_evalAbi_sound_bls12381.{u} (W : Type u) [Ix.Kernel.SetTheory W]
     {sha256 : List UInt8 → List UInt8}
     {manifest : StageManifest}
@@ -4590,9 +4587,10 @@ theorem l3_ixcc_compiled_chain_linked_evalAbi_sound_bls12381.{u} (W : Type u) [I
     {M : BLS12381G1Model bp}
     {anchors : bp.G2 × bp.G2}
     {stmtLow stmtHigh : Nat}
-    {allCalls callsB : List (Aiur.Generic.SourceSemantics.Call IxVM.F)}
-    {shardBytes : List ByteArray} {bytesB : ByteArray}
-    {V : IxVM.Refinement.View} {b₀ : Address} {seeds : List Address}
+    {cfg : Ix.Cert.Aggr.CompiledLeaf.CompiledLeafConfig}
+    {V : IxVM.Refinement.View}
+    {hashedBlobs refs : List ByteArray}
+    {b₀ : Address} {seeds : List Address}
     {Dep : Address → Address → Prop}
     {AxHolds : Address → Address → Prop}
     {EvalHolds : Address → Ix.DynamicLink.EvalAssumption → Prop}
@@ -4616,7 +4614,7 @@ theorem l3_ixcc_compiled_chain_linked_evalAbi_sound_bls12381.{u} (W : Type u) [I
       batchClaim batchId mode S A Ax EvalA →
       ((mode.bindingCond (fun b => b = b₀) → ∀ x, S x →
           Ix.Cert.Aggr.ConditionalCheckedWithLinks AxHolds EvalHolds allowlist.Admits
-            (fun _ x => x ∈ seeds → AggregateSpec.ShardedKernelModel.{u} allCalls callsB shardBytes bytesB V b₀ seeds)
+            (fun _ x => x ∈ seeds → AggregateSpec.CompiledShardedKernelModel.{u} V hashedBlobs refs b₀ seeds)
             mode.bindingOf Ax EvalA (fun _ => False) x) ∧
         (∀ x y, S x → Dep x y → S y ∨ A y))}
     {batchClaim : Nat → _root_.Aggr.ValidatorMode Address → (Address → Prop) → (Address → Prop) →
@@ -4634,32 +4632,27 @@ theorem l3_ixcc_compiled_chain_linked_evalAbi_sound_bls12381.{u} (W : Type u) [I
     {ε : ℝ}
     (chain : L3IxccCompiledChainBLS12381 sha256 manifest stmtPolicy rootClaimsBytes
       finalCfgCert finalHeaders finalCfgPure bp M anchors stmtLow stmtHigh
-      (AggregateSpec.ixvmShardedAggrSemantics_withEvalAbi.{u} allCalls callsB shardBytes bytesB V
+      (AggregateSpec.compiledLeafShardedAggrSemantics_withEvalAbi.{u} cfg V hashedBlobs refs
         b₀ seeds Dep AxHolds EvalHolds LiteralClassOf DynamicLinkValid allowlist
         hClassAx hClassEval hClassLink shardCount shardResidual messagesAccFn hBatchSound)
       batchClaim claimsBindStmt ε) :
     L3IxccCompiledEscapeBLS12381 anchors ∨
       ((∀ x, S x → x ∈ seeds →
-        V.HashedCollision (shardBytes ++ bytesB :: IxVM.Consistency.committedFootprint) (allCalls ++ callsB) ∨
-          IxVM.Consistency.ComposedWith.{u}
-            (fun tRole R envT =>
-              (∃ (E₀ : Ixon.Env) (env : Ix.Kernel.Env .anon),
-                IxVM.Consistency.LoadedBy allCalls E₀ ∧
-                (∀ ci ∈ envT.consts, ci ∈ env.consts) ∧
-                (∀ s ∈ seeds, ∀ s', IxVM.Consistency.SeedConstant E₀ s s' →
-                  ∃ ci, env.find? (IxVM.Consistency.keyOf tRole s') = some ci ∧
-                    (IxVM.Consistency.PinnedBasis ci ∨
-                      IxVM.Consistency.KeptIn tRole (IxVM.Consistency.storeOver E₀ R)
-                        (IxVM.Consistency.blobOver E₀ R) s' ci)) ∧
-                Nonempty (Ix.Kernel.Model W (IxVM.Consistency.claimedEnv env))) ∧
-              IxVM.Consistency.SeedsNotFalse allCalls tRole R seeds ∧
-              IxVM.Consistency.SeedsInhabited.{u} allCalls tRole R seeds)
-            callsB b₀) ∧
+        Ix.Cert.Aggr.CompiledLeaf.RunOrViewCollision V hashedBlobs refs ∨
+          ∃ (tblBytes : ByteArray) (tRole : Ix.Kernel.RoleTable) (env : Ix.Kernel.Env .anon),
+            tblBytes ∈ hashedBlobs ∧
+            Address.blake3Pure tblBytes = b₀ ∧
+            Ix.Kernel.RoleTable.ofBytes tblBytes = some tRole ∧
+            tRole.check = .ok () ∧
+            IxVM.Consistency.AllBound tRole ∧
+            (∀ s ∈ seeds, Ix.Cert.Aggr.CompiledLeaf.SeedStoredAt tRole hashedBlobs env s) ∧
+            Nonempty (Ix.Kernel.Model W env) ∧
+            Ix.Kernel.Consistent env) ∧
        (∀ x y, S x → Dep x y → S y) ∧
        (∀ l, Linked l → Nonempty (AggregateSpec.EvalAbiAllowlistEntry DynamicLinkValid EvalHolds b₀ l)) ∧
        ∃ (rootKeyBytes : List UInt8)
          (t : AcceptedAggrTree
-           (AggregateSpec.ixvmShardedAggrSemantics_withEvalAbi.{u} allCalls callsB shardBytes bytesB V
+           (AggregateSpec.compiledLeafShardedAggrSemantics_withEvalAbi.{u} cfg V hashedBlobs refs
              b₀ seeds Dep AxHolds EvalHolds LiteralClassOf DynamicLinkValid allowlist
              hClassAx hClassEval hClassLink shardCount shardResidual messagesAccFn hBatchSound)
            batchClaim (.checkEnv mode S (fun _ => False) Ax (fun _ => False) Linked))
