@@ -18,7 +18,8 @@ use crate::{
   },
 };
 use aiur::trace::stark::{
-  BatchProof as AiurBatchProof, VerifyingKey as AiurVerifyingKey,
+  BatchProof as AiurBatchProof, MAX_BATCH_ROWS,
+  VerifyingKey as AiurVerifyingKey,
 };
 use ix_proof_compression::{
   fri::{
@@ -123,6 +124,19 @@ fn resolve_ep1_cache_with_mode(
     return Some(ProverKeyCache::new(val).with_mode(mode));
   }
   ProverKeyCache::from_env().map(|c| c.with_mode(mode))
+}
+
+/// Resolve an optional verifier-side cache ONLY when explicitly supplied by
+/// the caller. Never reads ambient environment variables (`IX_EP1_CACHE_DIR`
+/// or `MULTI_STARK_PREPROC_CACHE_DIR`), preventing untrusted env injection
+/// into independent verification (`G1-6`).
+fn resolve_ep1_verifier_cache(
+  explicit: Option<&Path>,
+  explicit_mode: Option<CacheMode>,
+) -> Option<ProverKeyCache> {
+  let dir = explicit?;
+  let mode = explicit_mode.unwrap_or(CacheMode::Full);
+  Some(ProverKeyCache::new(dir).with_mode(mode))
 }
 
 fn hash_outer_fri_params(hasher: &mut blake3::Hasher, params: OuterFriParams) {
@@ -2071,10 +2085,12 @@ impl OuterSystem {
           cache,
           caller_key,
         );
-        debug_assert_eq!(
-          system.vk_digest,
-          compute_vk_digest::<Val, ExtVal3>(&system.circuits)
-        );
+        let expected_vk = compute_vk_digest::<Val, ExtVal3>(&system.circuits);
+        if system.vk_digest != expected_vk {
+          return Err(
+            "outer v6 system vk_digest mismatch after build/cache load".into(),
+          );
+        }
         let vk_d = system.vk_digest;
         let prep_roots =
           system.preprocessed_commit.as_ref().map(|c| c.roots().to_vec());
@@ -2100,13 +2116,16 @@ impl OuterSystem {
           cache,
           caller_key,
         );
-        debug_assert_eq!(
-          system.vk_digest,
-          compute_vk_digest_with_domain::<Val, ExtVal3>(
-            &system.circuits,
-            Blake3Domain::ZkVerifyingKey,
-          )
+        let expected_vk = compute_vk_digest_with_domain::<Val, ExtVal3>(
+          &system.circuits,
+          Blake3Domain::ZkVerifyingKey,
         );
+        if system.vk_digest != expected_vk {
+          return Err(
+            "outer v6-zk system vk_digest mismatch after build/cache load"
+              .into(),
+          );
+        }
         let vk_d = system.vk_digest;
         let prep_roots =
           system.preprocessed_commit.as_ref().map(|c| c.roots().to_vec());
@@ -2282,6 +2301,14 @@ impl OuterSystem {
           }
           p
         };
+        check_outer_row_and_lookup_bounds(
+          system,
+          &proof.active,
+          &proof.log_degrees,
+          params.log_blowup,
+          0,
+          claims.len(),
+        )?;
         check_shard_htensor_cap(
           system,
           &proof.active,
@@ -2325,6 +2352,14 @@ impl OuterSystem {
             ));
           }
         }
+        check_outer_row_and_lookup_bounds(
+          system,
+          &proof.active,
+          &proof.log_degrees,
+          params.log_blowup,
+          1,
+          claims.len(),
+        )?;
         check_shard_htensor_cap(
           system,
           &proof.active,
@@ -2338,6 +2373,57 @@ impl OuterSystem {
       },
     }
   }
+}
+
+fn check_outer_row_and_lookup_bounds<SC: ProofConfig>(
+  system: &System<SC>,
+  active: &[bool],
+  log_degrees: &[u8],
+  log_blowup: usize,
+  extra_blowup: usize,
+  claims_len: usize,
+) -> Result<(), String> {
+  if active.len() != system.circuits.len() || !active.contains(&true) {
+    return Err("invalid outer circuit activation".into());
+  }
+  let mut degrees = log_degrees.iter();
+  let mut rows = 0u128;
+  let mut budget = u128::try_from(claims_len)
+    .map_err(|err| format!("claim count overflow: {err}"))?;
+  for (ci, (circuit, &on)) in system.circuits.iter().zip(active).enumerate() {
+    if !on {
+      continue;
+    }
+    let log = *degrees.next().ok_or("missing outer trace height")?;
+    let log_usize = usize::from(log);
+    if log_usize + extra_blowup + log_blowup > 32 {
+      return Err(format!(
+        "outer circuit {ci} trace domain (log={log}, extra={extra_blowup}, lb={log_blowup}) exceeds Goldilocks capacity"
+      ));
+    }
+    let height = 1u128 << log_usize;
+    if circuit.preprocessed_height != 0
+      && u128::try_from(circuit.preprocessed_height).ok() != Some(height)
+    {
+      return Err(format!("outer fixed table {ci} height mismatch"));
+    }
+    rows = rows
+      .checked_add(height)
+      .filter(|&r| r <= u128::from(MAX_BATCH_ROWS))
+      .ok_or("outer trace rows exceed the row bound (2^39)")?;
+    let lookups = u128::try_from(circuit.num_lookups.max(1))
+      .map_err(|err| format!("lookup count overflow: {err}"))?;
+    budget = budget
+      .checked_add(
+        height.checked_mul(lookups).ok_or("outer lookup budget overflow")?,
+      )
+      .filter(|&n| n < u128::from(Val::ORDER_U64))
+      .ok_or("outer height/lookup budget exceeds Goldilocks field")?;
+  }
+  if degrees.next().is_some() {
+    return Err("extra outer trace heights".into());
+  }
+  Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2545,7 +2631,7 @@ impl PlonkishCircuitVerifier {
   }
 
   /// Derive the verifier independently from the circuit description alone
-  /// (without any proof or witness).
+  /// (without any proof, witness, or ambient environment cache).
   pub fn derive(
     circuit: Circuit<Val>,
     mode: ShrinkMode,
@@ -2553,7 +2639,6 @@ impl PlonkishCircuitVerifier {
     options: PlonkishOptions,
     hops: u8,
   ) -> Result<Self, String> {
-    let cache = resolve_ep1_cache(None);
     let (_compiled, definitions, schema, _merged) =
       lower_circuit_for_mode(circuit, options, mode, params)?;
     Self::from_lowered(
@@ -2563,7 +2648,7 @@ impl PlonkishCircuitVerifier {
       params,
       options,
       hops,
-      cache.as_ref(),
+      None,
       None,
     )
   }
@@ -2587,9 +2672,9 @@ impl PlonkishCircuitVerifier {
     )
   }
 
-  /// Like [`Self::derive_fixed_root`], with an optional persistent
-  /// [`ProverKeyCache`] directory (`cache_dir` overrides [`EP1_CACHE_DIR_ENV`]
-  /// and `MULTI_STARK_PREPROC_CACHE_DIR`).
+  /// Like [`Self::derive_fixed_root`], with an optional explicitly supplied
+  /// [`ProverKeyCache`] directory (never reads [`EP1_CACHE_DIR_ENV`] or
+  /// `MULTI_STARK_PREPROC_CACHE_DIR`).
   pub fn derive_fixed_root_with_cache(
     inner_key: &AiurVerifyingKey,
     layout: &FixedRoot,
@@ -2604,8 +2689,7 @@ impl PlonkishCircuitVerifier {
   }
 
   /// Like [`Self::derive_fixed_root_with_cache`], with an explicit optional
-  /// [`CacheMode`] (`cache_mode` overrides [`EP1_CACHE_MODE_ENV`] and
-  /// `MULTI_STARK_PREPROC_CACHE_MODE`).
+  /// [`CacheMode`] (never reads ambient environment variables).
   pub fn derive_fixed_root_with_cache_mode(
     inner_key: &AiurVerifyingKey,
     layout: &FixedRoot,
@@ -2615,7 +2699,7 @@ impl PlonkishCircuitVerifier {
     cache_dir: Option<&Path>,
     cache_mode: Option<CacheMode>,
   ) -> Result<Self, String> {
-    let cache = resolve_ep1_cache_with_mode(cache_dir, cache_mode);
+    let cache = resolve_ep1_verifier_cache(cache_dir, cache_mode);
     let root_id = layout.identity(inner_key);
     let mut prev_hop: Option<([u8; 32], Option<Vec<[u8; 32]>>)> = None;
     let mut circuit = if options.blake3_air {
@@ -2986,9 +3070,9 @@ pub fn derive_fixed_root_hop_statistics(
   )
 }
 
-/// Like [`derive_fixed_root_hop_statistics`], with an optional persistent
-/// [`ProverKeyCache`] directory (`cache_dir` overrides [`EP1_CACHE_DIR_ENV`]
-/// and `MULTI_STARK_PREPROC_CACHE_DIR`).
+/// Like [`derive_fixed_root_hop_statistics`], with an optional explicitly
+/// supplied [`ProverKeyCache`] directory (never reads [`EP1_CACHE_DIR_ENV`] or
+/// `MULTI_STARK_PREPROC_CACHE_DIR`).
 pub fn derive_fixed_root_hop_statistics_with_cache(
   inner_key: &AiurVerifyingKey,
   layout: &FixedRoot,
@@ -3063,7 +3147,7 @@ pub fn derive_circuit_hop_statistics_with_cache_mode(
   cache_dir: Option<&Path>,
   cache_mode: Option<CacheMode>,
 ) -> Result<(Vec<HopStatistics>, PlonkishCircuitVerifier), String> {
-  let cache = resolve_ep1_cache_with_mode(cache_dir, cache_mode);
+  let cache = resolve_ep1_verifier_cache(cache_dir, cache_mode);
   let mut prev_hop: Option<([u8; 32], Option<Vec<[u8; 32]>>)> = None;
   let mut stats = Vec::new();
   for hop in 1..=MAX_PLONKISH_HOPS {
@@ -5802,5 +5886,59 @@ mod tests {
     }
 
     let _ = std::fs::remove_dir_all(&cache_root);
+  }
+
+  #[test]
+  fn verifier_cache_never_uses_ambient_env_and_outer_row_bounds_fail_closed() {
+    // G1-6: verifier cache resolution ignores ambient env when explicit=None.
+    assert!(resolve_ep1_verifier_cache(None, None).is_none());
+    assert!(
+      resolve_ep1_verifier_cache(None, Some(CacheMode::CompactNoLde)).is_none()
+    );
+    assert!(
+      resolve_ep1_verifier_cache(Some(Path::new("/tmp")), None).is_some()
+    );
+
+    // D2-7: outer row & lookup bounds enforce domain <= 32, rows <= 2^39,
+    // exact active/degree counts, and Goldilocks lookup budget < p.
+    let cp = CommitmentParameters { log_blowup: 4, cap_height: 0 };
+    let fp = FriParameters {
+      log_final_poly_len: 0,
+      max_log_arity: 1,
+      num_queries: 66,
+      commit_proof_of_work_bits: 0,
+      query_proof_of_work_bits: 20,
+    };
+    let (sys, _) = System::new_without_preprocessed(
+      GoldilocksBlake3V6Config::new(cp, fp),
+      vec![CircuitInputs { main_width: 1, ..Default::default() }],
+    );
+
+    check_outer_row_and_lookup_bounds(&sys, &[true], &[16], 4, 0, 1).unwrap();
+    check_outer_row_and_lookup_bounds(&sys, &[true], &[27], 4, 1, 1).unwrap();
+
+    // All-inactive, wrong active length, missing or extra degrees fail closed.
+    assert!(
+      check_outer_row_and_lookup_bounds(&sys, &[false], &[], 4, 0, 1).is_err()
+    );
+    assert!(
+      check_outer_row_and_lookup_bounds(&sys, &[true, false], &[16], 4, 0, 1)
+        .is_err()
+    );
+    assert!(
+      check_outer_row_and_lookup_bounds(&sys, &[true], &[], 4, 0, 1).is_err()
+    );
+    assert!(
+      check_outer_row_and_lookup_bounds(&sys, &[true], &[16, 16], 4, 0, 1)
+        .is_err()
+    );
+
+    // Domain overflow: log=29 + lb=4 = 33 > 32, and zk log=28 + 1 + 4 = 33.
+    assert!(
+      check_outer_row_and_lookup_bounds(&sys, &[true], &[29], 4, 0, 1).is_err()
+    );
+    assert!(
+      check_outer_row_and_lookup_bounds(&sys, &[true], &[28], 4, 1, 1).is_err()
+    );
   }
 }

@@ -30,7 +30,9 @@ use aiur::{
   field::NativeField,
   trace::{
     TraceArtifact, TracePlan,
-    stark::{Backend, BatchProof, Parameters, Proof, ZkBackend, ZkProof},
+    stark::{
+      Backend, BatchProof, Parameters, Proof, VerifyingKey, ZkBackend, ZkProof,
+    },
   },
 };
 use envelope::{
@@ -386,6 +388,35 @@ pub struct StarkShrinker<'p, 'a> {
   backend: ShrinkerBackend<'p, 'a>,
 }
 
+fn validate_inner_v6_batch(
+  inner_key_bytes: &[u8],
+  inner_claims_bytes: &[u8],
+  inner_proof_bytes: &[u8],
+) -> Result<(), String> {
+  // 1. Validate inner v6 key & 128-bit floor fail-closed (rejects v5 / Fp^2 /
+  //    Horner) and decode inner claims.
+  let vk = VerifyingKey::from_bytes(inner_key_bytes)
+    .map_err(|e| format!("inner verifying key rejected: {e}"))?;
+  let claims =
+    stark_verifier::compress_wrap::decode_claims(inner_claims_bytes)?;
+  if claims.is_empty() {
+    return Err("inner claims list is empty".into());
+  }
+  // 2. Validate canonical wire encoding, 2^39 weighted row cap, Goldilocks
+  //    lookup budget, and per-shard htensor cap (kCol + kOpen <= 32, D2-7) via
+  //    native verification before `MultiStark::verify_multi_stark_proof`.
+  let inner_proof = BatchProof::from_bytes(inner_proof_bytes)
+    .map_err(|e| format!("inner proof decode failed: {e}"))?;
+  let canonical_inner = inner_proof
+    .to_bytes()
+    .map_err(|e| format!("inner proof re-encode failed: {e}"))?;
+  if canonical_inner != inner_proof_bytes {
+    return Err("noncanonical or trailing inner proof bytes".into());
+  }
+  vk.verify(&claims, &inner_proof)
+    .map_err(|e| format!("inner v6 proof failed native verification: {e}"))
+}
+
 impl<'p, 'a> StarkShrinker<'p, 'a> {
   pub fn new(
     verifier: &'a CompiledVerifier,
@@ -431,20 +462,11 @@ impl<'p, 'a> StarkShrinker<'p, 'a> {
     inner_claims_bytes: &[u8],
     inner_proof_bytes: &[u8],
   ) -> Result<ShrinkOutput, String> {
-    // 1. Validate inner v6 key & 128-bit floor fail-closed (rejects v5 / Fp^2 / Horner).
-    let _ = stark_key::from_bytes(inner_key_bytes)
-      .map_err(|e| format!("inner verifying key rejected: {e}"))?;
-    // 2. Validate inner v6 proof canonical wire encoding before executing recursion.
-    let inner_proof = BatchProof::from_bytes(inner_proof_bytes)
-      .map_err(|e| format!("inner proof decode failed: {e}"))?;
-    let canonical_inner = inner_proof
-      .to_bytes()
-      .map_err(|e| format!("inner proof re-encode failed: {e}"))?;
-    if canonical_inner != inner_proof_bytes {
-      return Err("noncanonical or trailing inner proof bytes".into());
-    }
-    drop(inner_proof);
-    drop(canonical_inner);
+    validate_inner_v6_batch(
+      inner_key_bytes,
+      inner_claims_bytes,
+      inner_proof_bytes,
+    )?;
 
     let start = Instant::now();
     let inner_vk_digest = *blake3::hash(inner_key_bytes).as_bytes();
@@ -1006,6 +1028,41 @@ mod tests {
       .is_err()
     );
     let _ = std::fs::remove_dir_all(&dir);
+  }
+
+  #[test]
+  fn validate_inner_v6_batch_enforces_key_claims_canonicality_and_verify() {
+    let (inner_key, inner_claims, inner_proof) =
+      build_production_inner_v6_proof();
+    validate_inner_v6_batch(&inner_key, &inner_claims, &inner_proof).unwrap();
+
+    // v5 key rejected.
+    let mut v5_key = inner_key.clone();
+    v5_key[8..10].copy_from_slice(&5u16.to_le_bytes());
+    assert!(
+      validate_inner_v6_batch(&v5_key, &inner_claims, &inner_proof).is_err()
+    );
+
+    // Empty claims rejected.
+    let empty_claims = 0u64.to_le_bytes();
+    assert!(
+      validate_inner_v6_batch(&inner_key, &empty_claims, &inner_proof).is_err()
+    );
+
+    // Tampered claim fails native verification.
+    let mut bad_claims = inner_claims.clone();
+    let last = bad_claims.len() - 1;
+    bad_claims[last] ^= 0x01;
+    assert!(
+      validate_inner_v6_batch(&inner_key, &bad_claims, &inner_proof).is_err()
+    );
+
+    // Trailing bytes on inner proof rejected.
+    let mut trailing = inner_proof;
+    trailing.push(0);
+    assert!(
+      validate_inner_v6_batch(&inner_key, &inner_claims, &trailing).is_err()
+    );
   }
 
   #[test]

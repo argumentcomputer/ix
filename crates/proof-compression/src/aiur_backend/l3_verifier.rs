@@ -530,14 +530,17 @@ impl L3VerifierPins {
       &self.root_statement_prefix,
       "root_statement_prefix",
     )?;
-    if !allow_development {
+    // Release root binding: always enforced for ceremony setups (Ignition /
+    // Filecoin) even when `--dev-srs` is passed (D2b-2), and relaxed only for
+    // explicit `SetupClass::Development` bundles under `--dev-srs`.
+    if !allow_development || self.setup != SetupClass::Development {
       let expected_root_vk = parse_hex_32(
         crate::pipeline::statement::RELEASE_ROOT_VK_BLAKE3,
         "compiled-in RELEASE_ROOT_VK_BLAKE3",
       )?;
       if self.root_vk_blake3 != expected_root_vk {
         return Err(format!(
-          "L3 root_vk_blake3 {} differs from this release's compiled-in aggregation key {}; pass --dev-srs only for custom/dev bundles",
+          "L3 root_vk_blake3 {} differs from this release's compiled-in aggregation key {} (ceremony bundles must bind the release root key even with --dev-srs)",
           encode_hex(&self.root_vk_blake3),
           crate::pipeline::statement::RELEASE_ROOT_VK_BLAKE3,
         ));
@@ -546,7 +549,7 @@ impl L3VerifierPins {
         != crate::pipeline::statement::RELEASE_STATEMENT_PREFIX
       {
         return Err(
-          "L3 root_statement_prefix differs from this release's compiled-in aggregation prefix; pass --dev-srs only for custom/dev bundles"
+          "L3 root_statement_prefix differs from this release's compiled-in aggregation prefix (ceremony bundles must bind the release statement prefix even with --dev-srs)"
             .into(),
         );
       }
@@ -1151,17 +1154,18 @@ mod tests {
     };
     pins.validate(false).unwrap();
 
-    // Production verification must reject bundles carrying a non-release root VK
-    // or non-release statement prefix (B2 trust-root pinning).
+    // Ceremony bundles must reject a non-release root VK or non-release
+    // statement prefix even when `--dev-srs` (`allow_development = true`) is
+    // passed (D2b-2).
     let mut spoofed_root_vk = pins.clone();
     spoofed_root_vk.root_vk_blake3 = [0x11; 32];
     assert!(spoofed_root_vk.validate(false).is_err());
-    assert!(spoofed_root_vk.validate(true).is_ok());
+    assert!(spoofed_root_vk.validate(true).is_err());
 
     let mut spoofed_prefix = pins.clone();
     spoofed_prefix.root_statement_prefix[0] ^= 1;
     assert!(spoofed_prefix.validate(false).is_err());
-    assert!(spoofed_prefix.validate(true).is_ok());
+    assert!(spoofed_prefix.validate(true).is_err());
 
     // Bundle round-trip under exact BLAKE3 pin.
     let bundle_bytes = serde_json::to_vec(&pins.to_bundle(None)).unwrap();
@@ -1198,7 +1202,8 @@ mod tests {
       Sha256::digest(&garbage_vk.terminal_vk).into();
     assert!(garbage_vk.validate(true).is_err());
 
-    // Development setup refused by default, accepted only with explicit opt-in.
+    // Development setup refused by default, accepted only with explicit opt-in
+    // (including custom development root VK / statement prefix).
     let dev_pins = L3VerifierPins {
       setup: SetupClass::Development,
       terminal_vk_sha256: dev_fixture.vk_sha256,
@@ -1208,6 +1213,12 @@ mod tests {
     };
     assert!(dev_pins.validate(false).is_err());
     assert!(dev_pins.validate(true).is_ok());
+
+    let mut dev_custom_root = dev_pins;
+    dev_custom_root.root_vk_blake3 = [0x11; 32];
+    dev_custom_root.root_statement_prefix[0] ^= 1;
+    assert!(dev_custom_root.validate(false).is_err());
+    assert!(dev_custom_root.validate(true).is_ok());
 
     // Non-canonical Goldilocks prefix word rejected.
     let mut bad_prefix = pins.clone();
@@ -1703,8 +1714,9 @@ mod tests {
       C::NAME
     );
 
-    // 4. End-to-end production `verify_l3_proof` (`allow_development = false`)
-    //    must reject a ceremony bundle carrying non-release root VK or prefix.
+    // 4. Ceremony bundles must reject a non-release root VK or prefix both by
+    //    default (`allow_development = false`) and under `--dev-srs`
+    //    (`allow_development = true`, D2b-2).
     if setup_class != SetupClass::Development {
       let mut non_release_vk_pins = pins.clone();
       non_release_vk_pins.root_vk_blake3[0] ^= 1;
@@ -1712,11 +1724,29 @@ mod tests {
         verify_l3_proof(fx::CLAIM_BYTES, &honest_env, &non_release_vk_pins)
           .is_err()
       );
+      assert!(
+        verify_l3_proof_with_options(
+          fx::CLAIM_BYTES,
+          &honest_env,
+          &non_release_vk_pins,
+          true
+        )
+        .is_err()
+      );
       let mut non_release_prefix_pins = pins;
       non_release_prefix_pins.root_statement_prefix[1] ^= 1;
       assert!(
         verify_l3_proof(fx::CLAIM_BYTES, &honest_env, &non_release_prefix_pins)
           .is_err()
+      );
+      assert!(
+        verify_l3_proof_with_options(
+          fx::CLAIM_BYTES,
+          &honest_env,
+          &non_release_prefix_pins,
+          true
+        )
+        .is_err()
       );
     }
   }

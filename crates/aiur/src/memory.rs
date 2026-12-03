@@ -275,7 +275,7 @@ impl<F: Copy + Eq + Hash + Send + Sync> Memory<F> {
   }
 
   /// The cell at `address` among those of `type_id`'s width.
-  #[cfg(any(test, feature = "native"))]
+  #[cfg(feature = "native")]
   #[inline(always)]
   pub(crate) fn cell(&self, type_id: usize, address: usize) -> Option<CellAt> {
     let bucket = self.layout.type_buckets[type_id];

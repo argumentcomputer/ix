@@ -1019,6 +1019,10 @@ pub struct AiurShrinkVerifyReport {
   pub hops: u8,
   pub lowering: AiurLowering,
   pub key_policy: AiurKeyPolicy,
+  /// Whether the outer verifying key was actually compared against a committed
+  /// `tools/formal-aiur.keys` pin during verification (`false` under
+  /// `--dev-keys` or direct unpinned verifier calls, closing `D2b-9`).
+  pub pin_verified: bool,
   pub shrinker_vk_digest: [u8; 32],
   pub inner_vk_digest: [u8; 32],
   pub claim_digest: [u8; 32],
@@ -1041,6 +1045,7 @@ impl AiurShrinkVerifyReport {
     verify_ms: f64,
     active_circuits: usize,
     total_circuits: usize,
+    pin_verified: bool,
   ) -> Self {
     Self {
       mode: header.mode,
@@ -1048,6 +1053,7 @@ impl AiurShrinkVerifyReport {
       hops: header.hops,
       lowering: header.lowering,
       key_policy: header.key_policy,
+      pin_verified,
       shrinker_vk_digest: header.shrinker_vk_digest,
       inner_vk_digest: header.inner_vk_digest,
       claim_digest: header.claim_digest,
@@ -1081,9 +1087,12 @@ impl AiurShrinkVerifyReport {
       ),
     };
     let (kib_whole, kib_tenth) = breakdown::kib_tenths(self.envelope_bytes);
-    let key_label = match self.key_policy {
-      AiurKeyPolicy::Pinned => "Pinned VK : ",
-      AiurKeyPolicy::Development => {
+    let key_label = match (self.key_policy, self.pin_verified) {
+      (AiurKeyPolicy::Pinned, true) => "Pinned VK : ",
+      (AiurKeyPolicy::Pinned, false) => {
+        "Unchecked : UNVERIFIED pin (--dev-keys / no pin checked) "
+      },
+      (AiurKeyPolicy::Development, _) => {
         "Dev VK    : UNPINNED development key (--dev-keys) "
       },
     };
@@ -1684,6 +1693,7 @@ impl AiurStarkShrinker {
       verify_ms,
       active_circuits,
       backend.num_circuits(),
+      self.outer.key_policy == AiurKeyPolicy::Pinned,
     );
     Ok(AiurShrinkOutput {
       envelope_bytes,
@@ -1805,6 +1815,7 @@ impl AiurStarkShrinkerVerifier {
       verify_ms,
       active_circuits,
       backend.num_circuits(),
+      false,
     ))
   }
 }
@@ -2145,7 +2156,13 @@ pub fn verify_aiur_with_package(
     header.key_policy,
   )?;
   keys.check_derived(mode, params, verifier.vk_digest())?;
-  verifier.verify(envelope_bytes, &expected.key_digest, &expected.claims_digest)
+  let mut report = verifier.verify(
+    envelope_bytes,
+    &expected.key_digest,
+    &expected.claims_digest,
+  )?;
+  report.pin_verified = matches!(keys, AiurKeys::Pinned(_));
+  Ok(report)
 }
 
 /// The pins of the pinned configuration for every admitted profile, derived
@@ -2776,7 +2793,8 @@ mod tests {
       AiurLowering::CompiledTraceV1,
     );
     let header = peek_aiur_header(&bytes).unwrap();
-    let zk = AiurShrinkVerifyReport::build(&header, 1536, 1.0, 3, 5).banner();
+    let zk =
+      AiurShrinkVerifyReport::build(&header, 1536, 1.0, 3, 5, true).banner();
     assert!(zk.contains("BLINDED"), "{zk}");
     assert!(zk.contains("not fixed by the verifier"), "{zk}");
     assert!(zk.contains("no hiding property is proved"), "{zk}");
@@ -2785,12 +2803,17 @@ mod tests {
     assert!(zk.contains("1536 bytes (1.5 KiB;"), "{zk}");
     assert!(zk.contains("3/5 circuits active"), "{zk}");
     assert!(zk.contains("Pinned VK"), "{zk}");
+    let unverified_pin =
+      AiurShrinkVerifyReport::build(&header, 1536, 1.0, 3, 5, false).banner();
+    assert!(unverified_pin.contains("UNVERIFIED pin"), "{unverified_pin}");
+    assert!(!unverified_pin.contains("Pinned VK"), "{unverified_pin}");
     let dev = AiurShrinkVerifyReport::build(
       &AiurShrinkHeader { key_policy: AiurKeyPolicy::Development, ..header },
       1536,
       1.0,
       3,
       5,
+      false,
     )
     .banner();
     assert!(dev.contains("UNPINNED development key"), "{dev}");

@@ -1526,7 +1526,9 @@ impl DevicePlans {
             let Source::Function(f) = image.tables[m.table].source else {
               continue;
             };
-            let first = m.first as usize;
+            let Ok(first) = usize::try_from(m.first) else {
+              continue;
+            };
             let lo = slice_lo.max(first);
             let hi = slice_hi.min(first + tables[f].len());
             if lo >= hi {
@@ -1604,7 +1606,9 @@ impl DevicePlans {
                   let Source::Function(f) = image.tables[m.table].source else {
                     continue;
                   };
-                  let first = m.first as usize;
+                  let Ok(first) = usize::try_from(m.first) else {
+                    continue;
+                  };
                   let lo = slice_lo.max(first);
                   let hi = slice_hi.min(first + tables[f].len());
                   if lo < hi {
@@ -1923,7 +1927,7 @@ impl DevicePlans {
       *reasons.entry(causes.join("+")).or_default() += 1;
     }
     let mut reasons: Vec<_> = reasons.into_iter().collect();
-    reasons.sort_by(|a, b| b.1.cmp(&a.1));
+    reasons.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
     let reasons: Vec<String> = reasons
       .iter()
       .map(|(causes, count)| format!("{count} {causes}"))
@@ -3307,7 +3311,8 @@ impl Image {
         let Source::Function(f) = self.tables[m.table].source else {
           return Err("device circuit member is not a function".into());
         };
-        let first = m.first as usize;
+        let first = usize::try_from(m.first)
+          .map_err(|err| format!("member offset exceeds host range: {err}"))?;
         let end = first + record.queries.tables[f].len();
         let lo = slice_lo.max(first);
         let hi = slice_hi.min(end);
@@ -3405,7 +3410,8 @@ impl Image {
         let Source::Function(f) = self.tables[m.table].source else {
           return Err("device circuit member is not a function".into());
         };
-        let first = m.first as usize;
+        let first = usize::try_from(m.first)
+          .map_err(|err| format!("member offset exceeds host range: {err}"))?;
         let end = first + tables[f].len();
         let lo = slice_lo.max(first);
         let hi = slice_hi.min(end);
@@ -3469,7 +3475,8 @@ impl Image {
           .members
           .iter()
           .map(|m| {
-            let lo = slice_lo.saturating_sub(m.first as usize);
+            let lo = usize::try_from(m.first)
+              .map_or(0, |first| slice_lo.saturating_sub(first));
             let position = match u32::try_from(lo) {
               Ok(lo_u32) => ids[m.table].partition_point(|&id| id < lo_u32),
               Err(_) => ids[m.table].len(),
