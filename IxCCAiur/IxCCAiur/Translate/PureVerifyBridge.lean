@@ -868,6 +868,33 @@ structure PinnedArtifactManifest where
   constFold : Bool
   deriving BEq, DecidableEq, Repr, Inhabited
 
+/-- Stamped manifest of the live `--preset ixvm --params-entry --certified-build` artifact
+compiled from `IxCCAiur.IxVM.verify` (`mandatoryOk=true`, `ArtifactValid=true`, `9/9`
+`paramsEntry`, `6/6` `h3PureVerify`, `3201` chips, `837` groups, `20,176,247 B` v2 `.ixa`). -/
+def s6PureVerifyCertManifest : PinnedArtifactManifest := {
+  entry := "IxVM::verify_claim"
+  closureDigestHex := "7c3ef2a50d61b3fbbb9811bdb7ba951f1925d59ea35c797fb0d2c2bfeaa49e55"
+  equationsDigestHex := some "25f279f186f8dd99588a1ad33c8293bef265be14b944d5ed0c57aaa5638e87ab"
+  programDigestHex := "645c38878e38cf53ce87a1a0ea824809325e15a22aecab7f2a4b039a3bc01c82"
+  packageDigestHex := "654e8a4e02f961448229cfb3ee7b4e8af213ad8c17b40d60f15a918af7e3377f"
+  chosenMaxDegree := 5
+  inlinedFnCount := 3394
+  maxExpandDepth := 5
+  fuelEraseMin := 36028797018963968
+  certifiedBuild := true
+  certifiedArtifact := true
+  constFold := false
+}
+
+/-- The stamped live artifact's `(inlinedFnCount = 3394, maxExpandDepth = 5, fuelEraseMin = 2^55)`
+satisfies the static `2^55` `hfuel` discharge predicate (`H6`, `3394 * 6 = 20364 ≤ 2^15`). -/
+theorem s6PureVerifyCertManifest_staticHfuel55_ok :
+    CertifiedBuild.checkStaticHfuel55 false
+      s6PureVerifyCertManifest.fuelEraseMin
+      s6PureVerifyCertManifest.inlinedFnCount
+      s6PureVerifyCertManifest.maxExpandDepth = true := by
+  decide
+
 private theorem evalRhs_withExports (P : IxCC.Fir.Program) (es : List IxCC.Fir.FunId)
     (ρ : IxCC.Fir.Env) (r : IxCC.Fir.Rhs) :
     IxCC.Fir.evalRhs { P with exports := es } ρ r = IxCC.Fir.evalRhs P ρ r := by
@@ -883,20 +910,21 @@ private theorem eval_withExports_aux (P : IxCC.Fir.Program) (es : List IxCC.Fir.
     let P' : IxCC.Fir.Program := { P with exports := es }
     have hCall : ∀ f vs, IxCC.Fir.evalCall P' k f vs = IxCC.Fir.evalCall P k f vs := by
       intro f vs
-      rw [IxCC.Fir.evalCall.eq_def, IxCC.Fir.evalCall.eq_def]
-      dsimp only [P']
+      have hfunEq : P'.fun? f = P.fun? f := rfl
+      rw [IxCC.Fir.evalCall.eq_def, IxCC.Fir.evalCall.eq_def, hfunEq]
       cases P.fun? f with
       | none => rfl
       | some fd =>
         dsimp only
-        split
-        · cases k with
+        by_cases hlen : vs.length = fd.params.length
+        · simp only [hlen, ↓reduceIte]
+          cases k with
           | zero => rfl
           | succ k' => exact (ihK k' (Nat.lt_succ_self k')).1 _ [] fd.body
-        · rfl
+        · simp only [hlen, ↓reduceIte]
     have hJumpCharged : ∀ ρ' J' c',
-        (match k with | 0 => .timeout | k' + 1 => IxCC.Fir.eval P' k' ρ' J' c') =
-        (match k with | 0 => .timeout | k' + 1 => IxCC.Fir.eval P k' ρ' J' c') := by
+        (match k with | 0 => IxCC.Sem.Result.timeout | k' + 1 => IxCC.Fir.eval P' k' ρ' J' c') =
+        (match k with | 0 => IxCC.Sem.Result.timeout | k' + 1 => IxCC.Fir.eval P k' ρ' J' c') := by
       cases k with
       | zero => intro _ _ _; rfl
       | succ k' => intro ρ' J' c'; exact (ihK k' (Nat.lt_succ_self k')).1 ρ' J' c'
@@ -1000,9 +1028,9 @@ private theorem eval_withExports_aux (P : IxCC.Fir.Program) (es : List IxCC.Fir.
             rw [IxCC.Fir.evalAlts.eq_def, IxCC.Fir.evalAlts.eq_def]; dsimp only
             split
             · exact ihM.1 ρ J body (by
-                simp only [IxCC.Fir.Code.altsSize, IxCC.Fir.Code.optSize] at hle; omega)
+                simp only [IxCC.Fir.Code.altsSize] at hle; omega)
             · exact ihM.2 ρ J key tl d (by
-                simp only [IxCC.Fir.Code.altsSize, IxCC.Fir.Code.optSize] at hle
+                simp only [IxCC.Fir.Code.altsSize] at hle
                 have := IxCC.Fir.Code.size_pos body; omega)
     exact ⟨fun ρ J c => (hEvalM (c.size + IxCC.Fir.jweight J)).1 ρ J c (Nat.le_refl _), hCall⟩
 
@@ -1172,7 +1200,7 @@ theorem ixvmC_sound_alias (V : Type w) [Ix.Kernel.SetTheory V]
       obtain ⟨k, v, hk, hrun4, hbtvr⟩ :=
         BigNatChainBridge.typed_backward_sound_big_bound_nonempty_relative
           TypedGadgets.fieldCompatible64_goldilocks lw hemp hbc hbud hcap (hBound hemp)
-          hfun hsz (Aiur.Generic.SourceSemantics.Heap.Extends.refl heap) hbtvrs hvalsOk evRoot
+          hfun hsz (Aiur.Heap.Extends.refl heap) hbtvrs hvalsOk evRoot
       rw [hRetEq] at hbtvr
       have hv1 : v = .lit (.nat 1) :=
         IxVMCertChain.btvr_fieldNat_eq_one TypedGadgets.fieldCompatible64_goldilocks hRetFn hbtvr
