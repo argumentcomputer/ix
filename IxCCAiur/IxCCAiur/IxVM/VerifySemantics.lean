@@ -2952,7 +2952,7 @@ private theorem collectStandaloneRecs_origin {rt : WRoleTable} {st : LoadedEnv}
       | nil => dsimp only at h; exact collectStandaloneRecs_origin hsubRest h c₀ hm
       | cons m more =>
         cases more with
-        | cons _ _ => exact collectStandaloneRecs_origin hsubRest h c₀ hm
+        | cons _ _ => cases m <;> exact collectStandaloneRecs_origin hsubRest h c₀ hm
         | nil =>
           cases m with
           | recr _ =>
@@ -3087,7 +3087,7 @@ private theorem convertModelRecBlock_origin {rt : WRoleTable} {st : LoadedEnv}
       generalize (0 : Nat) = j at h
       generalize hrms : rms = rms' at h
       clear hrms
-      revert j out h
+      revert h; revert out; revert j
       induction rms' with
       | nil =>
         intro _ _ h
@@ -3135,7 +3135,8 @@ private theorem convertMutsIndBlock_origin {rt : WRoleTable} {st : LoadedEnv}
     generalize (0 : Nat) = idx at hInds
     generalize hms : ms = ms' at hInds
     clear hms
-    revert idx indInfos ctorInfos ctorKeys numParams indIndices indLvls firstIndAddr hInds
+    revert hInds; revert firstIndAddr; revert indLvls; revert indIndices
+    revert numParams; revert ctorKeys; revert ctorInfos; revert indInfos; revert idx
     induction ms' with
     | nil =>
       intro _ _ _ _ _ _ _ _ hInds
@@ -3162,7 +3163,9 @@ private theorem convertMutsIndBlock_origin {rt : WRoleTable} {st : LoadedEnv}
         · rcases mem_listAppendConstInfo.mp hm with h1 | h2
           · exact convertWCtors_origin hctors c₀ h1
           · exact hC c₀ h2
-      | defn _ | recr _ => exact ih _ _ _ _ _ _ _ _ hInds
+      | defn _ | recr _ =>
+        dsimp only at hInds
+        exact ih _ _ _ _ _ _ _ _ hInds
   cases hmod : addrDigestLookup st.modelRecBlocks blockAddr with
   | some recBlock =>
     rw [hmod] at h; dsimp only at h
@@ -3185,7 +3188,7 @@ private theorem convertMutsIndBlock_origin {rt : WRoleTable} {st : LoadedEnv}
       generalize (0 : Nat) = idx at hBRecs
       generalize hms : ms = ms' at hBRecs
       clear hms
-      revert idx blockRecs hBRecs
+      revert hBRecs; revert blockRecs; revert idx
       induction ms' with
       | nil =>
         intro _ _ hBRecs
@@ -3207,7 +3210,9 @@ private theorem convertMutsIndBlock_origin {rt : WRoleTable} {st : LoadedEnv}
                 Or.inl (convertWRec_name hrInfo)⟩))
             | tail _ htl => exact ih _ _ hrest c₀ htl
           · exact nomatch hBRecs
-        | indc _ | defn _ => exact ih _ _ hBRecs
+        | indc _ | defn _ =>
+          dsimp only at hBRecs
+          exact ih _ _ hBRecs
     try dsimp only at h
     split at h; · exact nomatch h
     rename_i extRecs hExtRecs
@@ -3266,7 +3271,7 @@ private theorem convertMutsDefnBlock_origin {rt : WRoleTable} {st : LoadedEnv}
   generalize (0 : Nat) = idx at h
   generalize hms : ms = ms' at h
   clear hms
-  revert idx rootOff ds pre h
+  revert h; revert pre; revert ds; revert rootOff; revert idx
   induction ms' with
   | nil =>
     intro _ _ _ _ h
@@ -3373,7 +3378,7 @@ theorem buildDeclsFromLoaded_decl_source {rt : WRoleTable} {st : LoadedEnv}
   generalize true = pre0 at hbl
   generalize false = pu0 at hbl
   generalize st.order = ord at hbl
-  revert emitted revDs pre0 pu0 hbl hrevInv
+  revert hrevInv; revert hbl; revert pu0; revert pre0; revert revDs; revert emitted
   induction ord with
   | nil =>
     intro _ _ _ _ hbl hrevInv
@@ -3590,7 +3595,7 @@ private theorem serWProjConstant_parse_ne_defn_axio {v idx : Nat} {optCidx : Opt
         · dsimp only at hok ⊢
           cases h3 : (parseAddrWords (parseTagN0Small (parseTagN0Small rest).rest).rest).ok <;> rw [h3] at hok
           · exact nomatch hok
-          · exact ⟨fun _ h => nomatch h, fun _ h => nomatch h⟩
+          · exact ⟨(fun _ h => nomatch h), (fun _ h => nomatch h)⟩
     · have hred : parseWConstInfo wireParseFuel emptyWConstRefs (prependTagN4 13 5 rest) =
           parseWConstFlag13 wireParseFuel 5 emptyWConstRefs rest := rfl
       rw [hred] at hok ⊢
@@ -3601,7 +3606,7 @@ private theorem serWProjConstant_parse_ne_defn_axio {v idx : Nat} {optCidx : Opt
       · dsimp only at hok ⊢
         cases h2 : (parseAddrWords (parseTagN0Small rest).rest).ok <;> rw [h2] at hok
         · exact nomatch hok
-        · exact ⟨fun _ h => nomatch h, fun _ h => nomatch h⟩
+        · exact ⟨(fun _ h => nomatch h), (fun _ h => nomatch h)⟩
     · have hred : parseWConstInfo wireParseFuel emptyWConstRefs (prependTagN4 13 6 rest) =
           parseWConstFlag13 wireParseFuel 6 emptyWConstRefs rest := rfl
       rw [hred] at hok ⊢
@@ -3612,7 +3617,7 @@ private theorem serWProjConstant_parse_ne_defn_axio {v idx : Nat} {optCidx : Opt
       · dsimp only at hok ⊢
         cases h2 : (parseAddrWords (parseTagN0Small rest).rest).ok <;> rw [h2] at hok
         · exact nomatch hok
-        · exact ⟨fun _ h => nomatch h, fun _ h => nomatch h⟩
+        · exact ⟨(fun _ h => nomatch h), (fun _ h => nomatch h)⟩
     · have hred : parseWConstInfo wireParseFuel emptyWConstRefs (prependTagN4 13 7 rest) =
           parseWConstFlag13 wireParseFuel 7 emptyWConstRefs rest := rfl
       rw [hred] at hok ⊢
@@ -3623,7 +3628,7 @@ private theorem serWProjConstant_parse_ne_defn_axio {v idx : Nat} {optCidx : Opt
       · dsimp only at hok ⊢
         cases h2 : (parseAddrWords (parseTagN0Small rest).rest).ok <;> rw [h2] at hok
         · exact nomatch hok
-        · exact ⟨fun _ h => nomatch h, fun _ h => nomatch h⟩
+        · exact ⟨(fun _ h => nomatch h), (fun _ h => nomatch h)⟩
   unfold parseWConstantWithRefs at hp
   dsimp only at hp
   unfold serWProjConstant at hp
@@ -4018,123 +4023,43 @@ theorem claimStoreFrontier_eq_none_of_claimBytes {p : VerifyParams}
       | reveal | contains | binding | retired | unknown => rfl
       | check =>
         rw [hk] at hSC; dsimp only at hSC
-        unfold checkStoreFrontier prepareCheckStore
-        cases isCheckValidator hdr.validator with
-        | false => rfl
-        | true =>
-          dsimp only
-          cases (parseClaimContext hdr.rest).ok with
-          | false => rfl
-          | true =>
-            dsimp only
-            cases (parseAddrWords (parseClaimContext hdr.rest).rest).ok with
-            | false => rfl
-            | true =>
-              dsimp only
-              cases (parseOptAddrWords (parseAddrWords (parseClaimContext hdr.rest).rest).rest).ok with
-              | false => rfl
-              | true =>
-                dsimp only
-                cases checkTrailingRest hdr.validator (parseOptAddrWords (parseAddrWords (parseClaimContext hdr.rest).rest).rest).rest with
-                | false => rfl
-                | true =>
-                  dsimp only
-                  cases axiomsTreeOkStore p.index (parseClaimContext hdr.rest).hasAxioms (parseClaimContext hdr.rest).axiomsAddr with
-                  | false => rfl
-                  | true =>
-                    dsimp only
-                    cases loadRoleTableStore p.index (parseClaimContext hdr.rest).bindingAddr with
-                    | none => rfl
-                    | some rt =>
-                      dsimp only
-                      cases addrIsInertRole rt (parseAddrWords (parseClaimContext hdr.rest).rest).addr with
-                      | true => rfl
-                      | false =>
-                        dsimp only
-                        rw [hSC]; dsimp only
-                        repeat (split <;> try rfl)
+        unfold checkStoreFrontier
+        suffices ∀ x, prepareCheckStore p.index hdr.validator hdr.rest = x →
+            (match x with
+             | some (.compositional rt st _) => some (rt, st)
+             | some (.selfContained ..) | none => none) = none from
+          this _ rfl
+        intro x hx
+        unfold prepareCheckStore at hx; dsimp only at hx
+        rw [hSC] at hx; dsimp only at hx
+        repeat (split at hx <;> try (cases hx; rfl))
       | checkEnv =>
         rw [hk] at hSC; dsimp only at hSC
-        unfold checkEnvStoreFrontier prepareCheckEnvStore
-        cases isCheckValidator hdr.validator with
-        | false => rfl
-        | true =>
-          dsimp only
-          cases (parseClaimContext hdr.rest).ok with
-          | false => rfl
-          | true =>
-            dsimp only
-            cases (parseAddrWords (parseClaimContext hdr.rest).rest).ok with
-            | false => rfl
-            | true =>
-              dsimp only
-              cases (parseOptAddrWords (parseAddrWords (parseClaimContext hdr.rest).rest).rest).ok with
-              | false => rfl
-              | true =>
-                dsimp only
-                cases checkTrailingRest hdr.validator (parseOptAddrWords (parseAddrWords (parseClaimContext hdr.rest).rest).rest).rest with
-                | false => rfl
-                | true =>
-                  dsimp only
-                  cases axiomsTreeOkStore p.index (parseClaimContext hdr.rest).hasAxioms (parseClaimContext hdr.rest).axiomsAddr with
-                  | false => rfl
-                  | true =>
-                    dsimp only
-                    cases loadRoleTableStore p.index (parseClaimContext hdr.rest).bindingAddr with
-                    | none => rfl
-                    | some rt =>
-                      dsimp only
-                      cases (loadAssumptionTreeStore p.index (parseAddrWords (parseClaimContext hdr.rest).rest).addr).ok with
-                      | false => rfl
-                      | true =>
-                        dsimp only
-                        cases (loadAssumptionTreeStore p.index (parseAddrWords (parseClaimContext hdr.rest).rest).addr).leaves with
-                        | nil => rfl
-                        | cons hd tl =>
-                          dsimp only
-                          cases anyAddrIsInertRole rt (digestWordsListToList (.cons hd tl)) with
-                          | true => rfl
-                          | false =>
-                            dsimp only
-                            rw [hSC]; dsimp only
-                            repeat (split <;> try rfl)
+        unfold checkEnvStoreFrontier
+        suffices ∀ x, prepareCheckEnvStore p.index hdr.validator hdr.rest = x →
+            (match x with
+             | some (.compositional rt st _) => some (rt, st)
+             | some (.selfContained ..) | none => none) = none from
+          this _ rfl
+        intro x hx
+        unfold prepareCheckEnvStore at hx; dsimp only at hx
+        rw [hSC] at hx; dsimp only at hx
+        repeat (split at hx <;> try (cases hx; rfl))
       | eval =>
         rw [hk] at hSC; dsimp only at hSC
-        unfold evalStoreFrontier prepareEvalStore
-        cases Nat.beq hdr.validator 3 with
-        | false => rfl
-        | true =>
-          dsimp only
-          cases (parseClaimContext hdr.rest).ok with
-          | false => rfl
-          | true =>
-            dsimp only
-            cases (parseAddrWords (parseClaimContext hdr.rest).rest).ok with
-            | false => rfl
-            | true =>
-              dsimp only
-              cases (parseAddrWords (parseAddrWords (parseClaimContext hdr.rest).rest).rest).ok with
-              | false => rfl
-              | true =>
-                dsimp only
-                cases (parseOptAddrWords (parseAddrWords (parseAddrWords (parseClaimContext hdr.rest).rest).rest).rest).ok with
-                | false => rfl
-                | true =>
-                  dsimp only
-                  cases (parseOptAddrWords (parseAddrWords (parseAddrWords (parseClaimContext hdr.rest).rest).rest).rest).rest with
-                  | cons _ _ => rfl
-                  | nil =>
-                    dsimp only
-                    cases axiomsTreeOkStore p.index (parseClaimContext hdr.rest).hasAxioms (parseClaimContext hdr.rest).axiomsAddr with
-                    | false => rfl
-                    | true =>
-                      dsimp only
-                      cases loadRoleTableStore p.index (parseClaimContext hdr.rest).bindingAddr with
-                      | none => rfl
-                      | some _ =>
-                        dsimp only
-                        rw [hSC]; dsimp only
-                        repeat (split <;> try rfl)
+        unfold evalStoreFrontier
+        suffices ∀ x, prepareEvalStore p.index hdr.validator hdr.rest = x →
+            (match x with
+             | some pe =>
+               match pe.kernel with
+               | .compositional rt st _ => some (rt, st)
+               | .selfContained .. => none
+             | none => none) = none from
+          this _ rfl
+        intro x hx
+        unfold prepareEvalStore at hx; dsimp only at hx
+        rw [hSC] at hx; dsimp only at hx
+        repeat (split at hx <;> try (cases hx; rfl))
 
 theorem claimStoreFrontier_eq_none_of_binding {p : VerifyParams}
     {d0 d1 d2 d3 d4 d5 d6 d7 : Nat}
