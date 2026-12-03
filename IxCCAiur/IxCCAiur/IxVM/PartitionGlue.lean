@@ -25,7 +25,7 @@ compositional `runInterleavedWith` shards) accepted by `IxCCAiur.IxVM.verify`:
 2. **Collector Provenance, Collector-Pinned Witnesses, & Seed-to-Byte Tie (`§2`, closing `N1`, `A3d-1`, `A3`):**
    - `BindingLeafWitness` (`N1` fix): pins `stB` directly via `collectStoreFuel ... = some stB`,
      making `(rtB, stB, dsB, evB, preB, resB)` uniquely determined by `(pB, b)`
-     (`bindingLeafWitness_unique`), and derives unconditional `PrimEqnsBridge.PrimEqnEnv resB.2.eraseThmVals`
+     (`bindingLeafWitness_unique`), and derives unconditional `Ix.Kernel.Binding.PrimEqnEnv resB.2.eraseThmVals`
      + `∀ X, EnvExt resB.2 X → ∀ p, PrimEnableValidND p X ∧ PrimEnableValid p X`
      (`bindingLeafWitness_primEqnEnv`).
    - `ShardCollectorExec` & `ShardPreparedAt` (`A3d-1` fix): pins ALL 9 fields of `st : LoadedEnv`,
@@ -3909,7 +3909,7 @@ theorem bindingLeafWitness_unique {pB : VerifyParams} {b : Address}
   exact ⟨rfl, rfl, rfl, rfl, rfl, Option.some.inj (hrun1.symm.trans hrun2)⟩
 
 /-- **Unconditional Binding-to-Glued Native-Primitive Validity (`B2`):**
-any `BindingLeafWitness` delivers `PrimEqnsBridge.PrimEqnEnv resB.2.eraseThmVals` and therefore
+any `BindingLeafWitness` delivers `Ix.Kernel.Binding.PrimEqnEnv resB.2.eraseThmVals` and therefore
 both `PrimEnableValidND p X` and `PrimEnableValid p X` for EVERY `p : PrimEnable` (including
 `PrimEnable.all`) on EVERY environment `X` extending `resB.2`! -/
 theorem bindingLeafWitness_primEqnEnv (V : Type w) [SetTheory V]
@@ -3917,7 +3917,7 @@ theorem bindingLeafWitness_primEqnEnv (V : Type w) [SetTheory V]
     {dsB : List (Declaration .anon)} {evB : Evidences .anon} {preB : Bool}
     {resB : FinalEnv .anon × Env .anon}
     (hBindW : BindingLeafWitness pB b rtB stB dsB evB preB resB) :
-    PrimEqnsBridge.PrimEqnEnv resB.2.eraseThmVals ∧
+    Ix.Kernel.Binding.PrimEqnEnv resB.2.eraseThmVals ∧
     (∀ X : Env .anon, EnvExt resB.2 X →
       ∀ p : PrimEnable, PrimEnableValidND p X ∧ PrimEnableValid p X) := by
   rcases resB with ⟨ctxB, envB⟩
@@ -3934,7 +3934,7 @@ theorem bindingLeafWitness_primEqnEnv (V : Type w) [SetTheory V]
     PrimEqnsBridge.checkRoleEquationsStrict_of_FO hchkFO
   have hmin : PrimEqnsBridge.checkBindingRoleShapesMinFinal ctxB = true :=
     PrimEqnsBridge.checkBindingRoleShapesMinFinal_of_FO hshFO
-  have hpeE : PrimEqnsBridge.PrimEqnEnv envB.eraseThmVals :=
+  have hpeE : Ix.Kernel.Binding.PrimEqnEnv envB.eraseThmVals :=
     PrimEqnsBridge.primEqnEnv_eraseThmVals_of_checkRoleEquationsStrict_of_allEqnsBound
       hm hfa hwfT hfind hwf hrc hnop hprim hprimND hstr hall hmin hstrict
   refine ⟨hpeE, fun X hExt p => ?_⟩
@@ -4130,6 +4130,8 @@ theorem shardCollectorExec_unique {rt1 rt2 : WRoleTable} {s : ShardLeafInput}
     (h1 : ShardCollectorExec rt1 s st1 seeds1 res1)
     (h2 : ShardCollectorExec rt2 s st2 seeds2 res2) :
     rt1 = rt2 ∧ st1 = st2 ∧ seeds1 = seeds2 ∧ res1 = res2 := by
+  unfold ShardCollectorExec at h1 h2
+  dsimp only at h1 h2
   rcases h1 with ⟨ds1, ev1, pre1, hp1, hr1, _⟩ | ⟨hp1, hr1, _⟩ <;>
   rcases h2 with ⟨ds2, ev2, pre2, hp2, hr2, _⟩ | ⟨hp2, hr2, _⟩
   · have hEq := Option.some.inj (hp1.symm.trans hp2)
@@ -5371,8 +5373,8 @@ theorem partitionScheduleFrom_const_origin {n : Nat} {X₀ X_final : Env .anon}
   | @step _ _ _ _ _ hst ih =>
     intro c hc
     cases hst with
-    | assumed _ _ _ _ _ _ => exact ih c hc
-    | ownedIdemp _ _ _ _ _ _ _ _ _ _ _ _ => exact ih c hc
+    | assumed .. => exact ih c hc
+    | ownedIdemp .. => exact ih c hc
     | @owned _ _ _ _ fuel pre ev ctx ctx' limit limit' envLeaf' d
         _ _ _ _ _ _ _ _ _ hcheck _ _ _ _ hXeq =>
       rcases hXeq with ⟨_, rfl⟩ | ⟨added, hEnvEq, hX'Eq⟩
@@ -5393,7 +5395,7 @@ with:
 - Content-tied bound role-table bytes (`pBind.index.readRole (digestWordsOfAddress b) = some bsB`,
   `blake3PureWords bsB = digestWordsOfAddress b`, `parseWRoleTableExact bsB = some rtB`,
   `checkWRoleTable rtB = true`),
-- Unconditional native-primitive validity (`PrimEqnsBridge.PrimEqnEnv resB.2.eraseThmVals` and
+- Unconditional native-primitive validity (`Ix.Kernel.Binding.PrimEqnEnv resB.2.eraseThmVals` and
   `∀ p : PrimEnable, PrimEnableValidND p X_final ∧ PrimEnableValid p X_final`, `B2`),
 - `EnvExt resB.2 X_final` and `EnvModelT V .verified X_final`,
 - **Universal models across EVERY `SetTheory W` in ANY universe `u`**:
@@ -5421,7 +5423,7 @@ theorem gluePartition_actually_hashed_byte_tied (V : Type w) [SetTheory V]
         blake3PureWords bsB = digestWordsOfAddress b ∧
         parseWRoleTableExact bsB = some rtB ∧
         checkWRoleTable rtB = true) ∧
-      PrimEqnsBridge.PrimEqnEnv resB.2.eraseThmVals ∧
+      Ix.Kernel.Binding.PrimEqnEnv resB.2.eraseThmVals ∧
       (∀ p : PrimEnable, PrimEnableValidND p X_final ∧ PrimEnableValid p X_final) ∧
       EnvExt resB.2 X_final ∧
       EnvModelT V .verified X_final ∧

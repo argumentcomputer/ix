@@ -27,7 +27,7 @@ arbitrary `envLeaf`, `envLeaf'`, or `X`:
    - `AssumedBatchCoherentGlued envLeaf X cis` & `AssumedBatchCoherent.of_glued_binding`:
      factors out the `primValid` obligation and discharges `PrimEnableValidND prim` for
      **arbitrary** `prim : PrimEnable` (including `PrimEnable.all`) directly from a verified
-     binding's `PrimEqnsBridge.PrimEqnEnv envB.eraseThmVals` whenever `installIdempSpec envLeaf cis`
+     binding's `Ix.Kernel.Binding.PrimEqnEnv envB.eraseThmVals` whenever `installIdempSpec envLeaf cis`
      extends `envB` theorem-blindly (`EnvExtThmBlind envB (installIdempSpec envLeaf cis)`).
      **Honest scope note (`IxCK` leaf-prim seam):** for partial compositional leaves whose
      `envLeaf` omits `envB`'s certificate theorems (e.g. `Int.pow` equation witnesses that live
@@ -382,7 +382,7 @@ carries the four structural/coherence obligations of `AssumedBatchCoherent` with
 Discharges `AssumedBatchCoherent` unconditionally for `PrimEnable.none` (`of_glued_none`), and
 for **arbitrary** `prim : PrimEnable` (including `PrimEnable.all`) whenever the leaf after
 installing `cis` extends a verified binding environment `envB` satisfying
-`PrimEqnsBridge.PrimEqnEnv envB.eraseThmVals` (`of_glued_binding`).
+`Ix.Kernel.Binding.PrimEqnEnv envB.eraseThmVals` (`of_glued_binding`).
 
 **Honest scope note (`IxCK` leaf-prim seam):** `IxCK/Kernel/Verify/{CoreFast,CoreFinal,CoreFastThmBlind}`
 currently parameterizes `checkDeclTrieFinal_step_rulesJND` by `PrimEnableValidND ctx.prim envLeaf`
@@ -418,12 +418,12 @@ theorem AssumedBatchCoherent.of_glued_none {envLeaf X : Env .anon}
 /-- **Binding-Backed Native-Primitive Discharge (`AssumedBatchCoherent.of_glued_binding`, `B2`):**
 upgrades `AssumedBatchCoherentGlued` to `AssumedBatchCoherent envLeaf X prim cis` for ANY
 `prim : PrimEnable` (including `PrimEnable.all` / `validator = 3`/`4`) whenever `envB` carries
-verified primitive equations (`PrimEqnsBridge.PrimEqnEnv envB.eraseThmVals`, discharged from
+verified primitive equations (`Ix.Kernel.Binding.PrimEqnEnv envB.eraseThmVals`, discharged from
 `BindingLeafWitness` in `PartitionGlue.bindingLeafWitness_primEqnEnv`) and
 `installIdempSpec envLeaf cis` extends `envB` theorem-blindly. -/
 theorem AssumedBatchCoherent.of_glued_binding {envB envLeaf X : Env .anon} {prim : PrimEnable}
     {cis : List (ConstantInfo .anon)}
-    (hpe : PrimEqnsBridge.PrimEqnEnv envB.eraseThmVals)
+    (hpe : Ix.Kernel.Binding.PrimEqnEnv envB.eraseThmVals)
     (hExtB : EnvExtThmBlind envB (installIdempSpec envLeaf cis))
     (h : AssumedBatchCoherentGlued envLeaf X cis) :
     AssumedBatchCoherent envLeaf X prim cis where
@@ -2628,11 +2628,11 @@ theorem assumedBatchCoherent_of_singleton {envLeaf X : Env .anon} {ci : Constant
   primValid := fun _ => PrimEnableValidND.none _
 
 /-- Construct `AssumedBatchCoherent envLeaf X prim [ci]` for **arbitrary** `prim : PrimEnable`
-from a verified binding environment `envB` satisfying `PrimEqnsBridge.PrimEqnEnv envB.eraseThmVals`
+from a verified binding environment `envB` satisfying `Ix.Kernel.Binding.PrimEqnEnv envB.eraseThmVals`
 whenever `installIdempSpec envLeaf [ci]` extends `envB` theorem-blindly (`B2`). -/
 theorem assumedBatchCoherent_of_singleton_prim {envB envLeaf X : Env .anon} {prim : PrimEnable}
     {ci : ConstantInfo .anon}
-    (hpe : PrimEqnsBridge.PrimEqnEnv envB.eraseThmVals)
+    (hpe : Ix.Kernel.Binding.PrimEqnEnv envB.eraseThmVals)
     (hExtB : EnvExtThmBlind envB (installIdempSpec envLeaf [ci]))
     (hcoh : CoherentAssumed envLeaf X [ci])
     (hres : ConstResolvesIn (installIdempSpec envLeaf [ci]) ci)
