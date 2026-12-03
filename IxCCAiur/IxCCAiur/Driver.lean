@@ -5859,7 +5859,7 @@ def uncertifiedTypeErasureIntrinsics : List String :=
 (`UInt32`/`UInt64`, e.g. inside `Blake3.Pure.hash`) therefore compile from their pure Lean
 `Nat` kernel bodies so `(TypedRep.scanFeatures P).usesW32 = false` and `bigCoreProgram = true`,
 while `blake3.hash_words` binds `blake3PureWords` to the verified `Blake3` chip. -/
-def filterCertifiedProposals (pins : Src.Pinned.Pins) (proposals : Array Src.Proposal) :
+def filterCertifiedProposals (pins : Src.Pins) (proposals : Array Src.Proposal) :
     Array Src.Proposal :=
   proposals.filter fun pr =>
     match pr.kind with
