@@ -3060,7 +3060,7 @@ theorem eraseCode?_mono_minFuel {P : Program} {plan : FuelPlan}
           generalize hrestEq : rest = restVal
           cases restVal with
           | case b' alts d =>
-            rw [hrestEq] at h ⊢
+            rw [hrestEq] at h
             dsimp only at h ⊢
             cases hcond : (y == b' && isSuccEqZero sv as) with
             | true =>
@@ -3091,7 +3091,7 @@ theorem eraseCode?_mono_minFuel {P : Program} {plan : FuelPlan}
               simp only [hcond, Bool.false_eq_true, ↓reduceIte] at h ⊢
               exact hFallback .natBeq (.case b' alts d) (by rw [hrestEq]; exact Nat.le_refl _) h
           | bind _ _ _ | jp _ _ _ _ _ | jmp _ _ | ret _ | tcall _ _ | trap =>
-            rw [hrestEq] at h ⊢
+            rw [hrestEq] at h
             exact hFallback .natBeq _ (by rw [hrestEq]; exact Nat.le_refl _) h
         | _ => exact hFallback _ _ (Nat.le_refl _) h
   | .jp j ps isRec b c2 =>
