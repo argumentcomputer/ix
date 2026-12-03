@@ -238,4 +238,148 @@ theorem verifyOneQuery_spec {idxBits : BitList} {rowsS1 rowsS2 rowsQ rowsP : U64
         exact h rfl
     · simp [c6] at h
 
+
+/-! ## The query loop of an accepted PCS check -/
+
+namespace PcsArgs
+
+/-- The column weights. -/
+def colWeights (a : PcsArgs) : ExtGlList := CompressWrapPure.tensorWeights a.colRes.vals a.maxW
+
+/-- The opening weights. -/
+def openWeights (a : PcsArgs) : ExtGlList := CompressWrapPure.tensorWeights a.openRes.vals a.maxOpen
+
+/-- The distinct heights, tallest first. -/
+def heights (a : PcsArgs) : NatList := collectHeightsDesc a.logDegrees a.logBlowup .nil
+
+/-- The initial buckets: one per height, every opening weight remaining. -/
+def initBuckets (a : PcsArgs) : BucketList := buildInitBuckets a.heights a.openWeights
+
+/-- The point data of every height. -/
+def heightInfos (a : PcsArgs) : HeightInfoList := buildHeightInfos a.heights a.logBlowup a.zeta
+
+/-- The query loop of the mirror's PCS check, on the opened rows `s1 s2 q p` of the input
+batches. -/
+def queryLoopOn (a : PcsArgs) (s1 s2 q p : U64List3) : QueryLoopOut :=
+  queryLoop a.indices s1 s2 q p (extractStepSibs a.opening.commitPhaseOpenings)
+    (extractStepArities a.opening.commitPhaseOpenings) a.initBuckets a.heightInfos a.colWeights
+    a.stage1 a.stage2 a.qOpened a.prepOpt a.prepIndices a.logDegrees a.zeta a.logBlowup a.logGmax
+    (a.logBlowup + a.logFinalPolyLen) a.maxLogArity a.betaRes.vals a.opening.finalPoly a.pinning
+    a.z0
+
+end PcsArgs
+
+/-- The opened rows of the fixed-trace batch that an accepted query loop reads: none without a
+fixed round, else the rows of the one batch after the first three. -/
+def PrepRows (prepOpt : PreprocessedOpt) (io3 : BatchMultiOpeningList) (p : U64List3) : Prop :=
+  match prepOpt with
+  | .noPreprocessed => io3 = .nil ∧ p = .nil
+  | .somePreprocessed _ => ∃ boP, io3 = .cons boP .nil ∧ p = boP.openedValues
+
+/-- **The query loop of an accepted PCS check**: the opening proof has the three trace batches
+and, with a fixed round, one fixed batch, and the query loop on their rows accepts. -/
+theorem accepts_queryLoop {a : PcsArgs} (hok : a.Accepts) :
+    ∃ (boS1 boS2 boQ : BatchMultiOpening) (io3 : BatchMultiOpeningList) (p : U64List3),
+      a.opening.inputOpenings = .cons boS1 (.cons boS2 (.cons boQ io3)) ∧
+      PrepRows a.prepOpt io3 p ∧
+      (a.queryLoopOn boS1.openedValues boS2.openedValues boQ.openedValues p).ok ≠ 0 := by
+  unfold PcsArgs.Accepts pcsFriVerify at hok
+  dsimp only at hok
+  have hstep : ∀ {c : Prop} [Decidable c] {t : Nat}, (if c then 0 else t) = 1 → t = 1 := by
+    intro c _ t h
+    by_cases hc : c
+    · rw [ite_eq_left hc] at h; cases h
+    · rw [ite_eq_right hc] at h; exact h
+  have hok := hstep (hstep (hstep (hstep hok)))
+  generalize hcolEq : sampleExtN _ _ = colRes at hok
+  have hcolA : a.colRes = colRes := hcolEq
+  by_cases hcol0 : colRes.ok = 0
+  · simp [hcol0] at hok
+  rw [ite_eq_right (by rw [beq_iff_eq]; exact hcol0)] at hok
+  generalize hopenEq : sampleExtN colRes.state _ = openRes at hok
+  have hopenA : a.openRes = openRes := by rw [← hopenEq, ← hcolA]; rfl
+  by_cases hopen0 : openRes.ok = 0
+  · simp [hopen0] at hok
+  rw [ite_eq_right (by rw [beq_iff_eq]; exact hopen0)] at hok
+  generalize hbetaEq : pcsBetas openRes.state.input a.opening.commitPhaseCommits
+    a.opening.commitPowWitnesses a.commitPowBits = betaRes at hok
+  have hbetaA : a.betaRes = betaRes := by rw [← hbetaEq, ← hopenA]; rfl
+  by_cases hbeta0 : betaRes.ok = 0
+  · simp [hbeta0] at hok
+  rw [ite_eq_right (by rw [beq_iff_eq]; exact hbeta0)] at hok
+  generalize hqpwEq : pcsCheckWitness _ a.opening.queryPowWitness a.queryPowBits = qpwRes at hok
+  have hqpwA : a.qpwRes = qpwRes := by rw [← hqpwEq, ← hbetaA]; rfl
+  by_cases hqpw0 : qpwRes.ok = 0
+  · simp [hqpw0] at hok
+  rw [ite_eq_right (by rw [beq_iff_eq]; exact hqpw0)] at hok
+  have hidxA : a.indices = sampleQueryIndices qpwRes.state a.numQueries a.logGmax := by
+    rw [← hqpwA]; rfl
+  rw [show sumNatList (extractStepArities a.opening.commitPhaseOpenings) +
+    (a.logBlowup + a.logFinalPolyLen) = a.logGmax from rfl] at hok
+  by_cases hgm : a.logGmax ≥ 33
+  · rw [ite_eq_left hgm] at hok; cases hok
+  rw [ite_eq_right hgm] at hok
+  by_cases hhf : heightsFit a.logDegrees a.logBlowup a.logGmax = 0
+  · simp [hhf] at hok
+  rw [ite_eq_right (by rw [beq_iff_eq]; exact hhf)] at hok
+  cases hio : a.opening.inputOpenings with
+  | nil => rw [hio] at hok; cases hok
+  | cons boS1 io1 =>
+  cases io1 with
+  | nil => rw [hio] at hok; cases hok
+  | cons boS2 io2 =>
+  cases io2 with
+  | nil => rw [hio] at hok; cases hok
+  | cons boQ io3 =>
+  rw [hio] at hok
+  dsimp only at hok
+  refine ⟨boS1, boS2, boQ, io3, ?_⟩
+  by_cases hs1 : mmcsVerifyMulti a.s1c boS1.openedValues (heightsAll a.logDegrees a.logBlowup)
+      (sampleQueryIndices qpwRes.state a.numQueries a.logGmax) boS1.openingProof a.logGmax = 0
+  · simp [hs1] at hok
+  rw [ite_eq_right (by rw [beq_iff_eq]; exact hs1)] at hok
+  by_cases hs2 : mmcsVerifyMulti a.s2c boS2.openedValues (heightsAll a.logDegrees a.logBlowup)
+      (sampleQueryIndices qpwRes.state a.numQueries a.logGmax) boS2.openingProof a.logGmax = 0
+  · simp [hs2] at hok
+  rw [ite_eq_right (by rw [beq_iff_eq]; exact hs2)] at hok
+  by_cases hsq : mmcsVerifyMulti a.qc boQ.openedValues (heightsAll a.logDegrees a.logBlowup)
+      (sampleQueryIndices qpwRes.state a.numQueries a.logGmax) boQ.openingProof a.logGmax = 0
+  · simp [hsq] at hok
+  rw [ite_eq_right (by rw [beq_iff_eq]; exact hsq)] at hok
+  cases hpo : a.prepOpt with
+  | noPreprocessed =>
+    rw [hpo] at hok
+    cases io3 with
+    | cons _ _ => simp at hok
+    | nil =>
+      dsimp only at hok
+      refine ⟨.nil, rfl, ⟨rfl, rfl⟩, ?_⟩
+      unfold PcsArgs.queryLoopOn PcsArgs.initBuckets PcsArgs.heightInfos PcsArgs.colWeights
+        PcsArgs.openWeights PcsArgs.heights PcsArgs.maxW PcsArgs.maxOpen
+      rw [hidxA, hcolA, hopenA, hbetaA, hpo]
+      intro hz
+      simp [hz] at hok
+  | somePreprocessed round =>
+    rw [hpo] at hok
+    cases io3 with
+    | nil => simp at hok
+    | cons boP io4 =>
+    cases io4 with
+    | cons _ _ => simp at hok
+    | nil =>
+      dsimp only at hok
+      refine ⟨boP.openedValues, rfl, ⟨boP, rfl, rfl⟩, ?_⟩
+      unfold PcsArgs.queryLoopOn PcsArgs.initBuckets PcsArgs.heightInfos PcsArgs.colWeights
+        PcsArgs.openWeights PcsArgs.heights PcsArgs.maxW PcsArgs.maxOpen
+      rw [hidxA, hcolA, hopenA, hbetaA, hpo]
+      intro hz
+      by_cases hp0 : mmcsVerifyMulti a.prepCommit boP.openedValues
+          (heightsPrep a.logDegrees a.logBlowup a.prepIndices)
+          (dropIndexBits (sampleQueryIndices qpwRes.state a.numQueries a.logGmax)
+            (a.logGmax - heightsMax (heightsPrep a.logDegrees a.logBlowup a.prepIndices)))
+          boP.openingProof (heightsMax (heightsPrep a.logDegrees a.logBlowup a.prepIndices)) = 0
+      · simp [hp0] at hok
+      rw [ite_eq_right (by rw [beq_iff_eq]; exact hp0)] at hok
+      simp [hz] at hok
+
 end WireBridge
