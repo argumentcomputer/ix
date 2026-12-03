@@ -4482,9 +4482,9 @@ A consumer policy pins, for a committed `LinkedCircuitEntry` under binding `b`,
    `Progress.checkShape`, `StarkIO`/`KzgIO`, `checkBlake3World`, and `evalAbiWrapperBody`),
 2. a cryptographic Multi-STARK → `EvalAbiAccepted` refinement link for `(entry.vkDigest, entry.entryIdx)`
    (dischargeable concretely from `evalAbiAccepted_of_loweredSystem_unsegmented`), and
-3. a semantic bridge from `EvalAbiPairConclusion` (`WellFormedEvalPair` + `SrcEvalNatRel` up to
-   BLAKE3 collision) to the target `EvalHolds b e₀` predicate (e.g., `EvalAbiEvalHolds` or
-   kernel `EvalLeafSound` / `GroundedEval`). -/
+3. a semantic bridge from `EvalAbiPairConclusion` (`WellFormedEvalPair` + `SrcEvalNatRel` up to a
+   BLAKE3 collision with the run's input stream) to the target `EvalHolds b e₀` predicate (e.g.,
+   `EvalAbiEvalHolds` or kernel `EvalLeafSound` / `GroundedEval`). -/
 structure EvalAbiAllowlistEntry
     (DynamicLinkValid : Ix.DynamicLink.DynamicLinkStatement → Prop)
     (EvalHolds : _root_.Address → Ix.DynamicLink.EvalAssumption → Prop)
@@ -4572,9 +4572,9 @@ def EvalAbiDynamicLinkValid (reg : EvalAbiCircuitRegistry)
 
 /-- Concrete `EvalHolds` predicate discharged directly by `EvalAbi.evalAbi_sound_typedCert`:
 there exists a registered `TypedEvalAbiCert` matching `e₀`'s `(lhs, rhs, typ)` and binding `b`
-whose `EvalAbiPairConclusion` holds (for every committed `bytesInRef` hashing to `e₀.lhs`,
-either a concrete BLAKE3 collision occurs OR `WellFormedEvalPair` + `SrcEvalNatRel` holds
-with output hashing to `e₀.rhs`). -/
+whose `EvalAbiPairConclusion` holds (the run read witness streams hashing to `e₀.lhs` and
+`e₀.rhs`, and for every committed `bytesInRef` hashing to `e₀.lhs`, either the read input stream
+and `bytesInRef` are a BLAKE3 collision OR `WellFormedEvalPair` + `SrcEvalNatRel` holds). -/
 def EvalAbiEvalHolds (reg : EvalAbiCircuitRegistry)
     (b : _root_.Address) (e₀ : Ix.DynamicLink.EvalAssumption) : Prop :=
   ∃ (entry : Ix.DynamicLink.LinkedCircuitEntry) (hE : reg.Entry entry)

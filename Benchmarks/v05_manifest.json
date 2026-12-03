@@ -431,8 +431,8 @@
     "threads": 16,
     "hLinkSound_discharged_theorem": "IxCCAiur.Compression.evalAbi_discharges_hLinkSound",
     "linked_l3_theorems": [
-      "l3_ixcc_compiled_chain_linked_evalAbi_sound_bn254",
-      "l3_ixcc_compiled_chain_linked_evalAbi_sound_bls12381"
+      "IxCCAiur.Compression.RunChain.l3_run_chain_sound_bn254",
+      "IxCCAiur.Compression.RunChain.Bls.l3_run_chain_sound_bls12381"
     ],
     "eval_abi_fib10": {
       "circuits": 33,

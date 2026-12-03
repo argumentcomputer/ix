@@ -6655,7 +6655,8 @@ def toyTwoGaps :
 Constructively inhabits the ENTIRE hypothesis bundle of `aiur_compression_l3_bn254_sound`
 (`AiurScsOuterAccepted` + `Bn254AiurCompressionTcbGaps`) on a non-trivial bilinear pairing
 (`e(1, 1) ≠ 1`) with real kernel-compiled stage witnesses for ALL FOUR L3 stages, AND proves
-`¬ Bn254AiurEscape` so `aiur_compression_l3_bn254_sound` reaches the main non-escape soundness
+that no run satisfies `Bn254AiurEscape`, so `aiur_compression_l3_bn254_sound`
+reaches the main non-escape soundness
 branch! -/
 theorem bn254AiurCompression_consistent :
     ∃ (sha256 : List UInt8 → List UInt8)
@@ -6684,7 +6685,8 @@ theorem bn254AiurCompression_consistent :
         finalCfg finalHeaders bp vk packedCodec stmtLow stmtHigh
         wrapSrc wrapEntries glSrc glEntries narrowSrc narrowEntries finalSrc finalEntries
         sem batchClaim claimsBindStmt),
-      (∃ P Q, bp.e P Q ≠ 1) ∧ ¬ Bn254AiurEscape acc gaps := by
+      (∃ P Q, bp.e P Q ≠ 1) ∧
+        ∀ run : Bn254AiurRun acc gaps, ¬ Bn254AiurEscape run := by
   refine ⟨toySha256, toyManifest (aiurScsMagic ++ [0x01]), toyWrapPolicy, toyRootClaimsBytes,
     toyFinalCfg, toyFinalHeaders, toyPairing, toyTwoVk, toyPackedCodec,
     toyTwoLimbs.1, toyTwoLimbs.2,
@@ -6801,7 +6803,7 @@ def toyOneGaps :
 /-- **Mandatory Non-Vacuity & Constructive Consistency Gate (Single-Layer Direct Mode):**
 Constructively inhabits the entire `StatementPolicy.singleLayerDirect` hypothesis bundle of
 `aiur_compression_l3_bn254_sound` on `toyPairing` (`e(1, 1) ≠ 1`) with real kernel-compiled
-stage witnesses and proves `¬ Bn254AiurEscape`! -/
+stage witnesses and proves that no run satisfies `Bn254AiurEscape`! -/
 theorem bn254AiurCompression_singleLayer_consistent :
     ∃ (sha256 : List UInt8 → List UInt8)
       (manifest : StageManifest)
@@ -6828,7 +6830,8 @@ theorem bn254AiurCompression_singleLayer_consistent :
         finalCfg finalHeaders bp vk packedCodec stmtLow stmtHigh
         wrapSrc wrapEntries glSrc glEntries narrowSrc narrowEntries finalSrc finalEntries
         sem batchClaim claimsBindStmt),
-      (∃ P Q, bp.e P Q ≠ 1) ∧ ¬ Bn254AiurEscape acc gaps := by
+      (∃ P Q, bp.e P Q ≠ 1) ∧
+        ∀ run : Bn254AiurRun acc gaps, ¬ Bn254AiurEscape run := by
   refine ⟨toySha256, toyManifest (aiurScsMagic ++ [0x02]), toyRootClaimsBytes,
     toyFinalCfg, toyFinalHeaders, toyPairing, toyOneVk, toyPackedCodec,
     toyOneLimbs.1, toyOneLimbs.2,

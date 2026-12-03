@@ -814,19 +814,101 @@ def InnerEvalAbiSound {F : Type} [Field F] [DecidableEq F] {Arg Res : Type}
     Blake3.Pure.NativeInput bsOut ∧
     WellFormedEvalPair targetAddr codec Rel ⟨bsIn.toArray⟩ ⟨bsOut.toArray⟩
 
+/-- Witness streams read by an accepting evaluation of the `ixonAddrPair` wrapper on
+`(inAddr, outAddr)`: the wrapper read `bsIn` and `bsOut` from its witness channels, hashed
+`bsIn` to `inAddr` and `bsOut` to `outAddr` (for streams of native BLAKE3 length), and the inner
+checker `checkFnName` returned `1` on pointers to the two streams. -/
+def EvalAbiWitnessStreams {F : Type} [Field F] [DecidableEq F]
+    (world : World F) (checkFnName : String) (inAddr outAddr : IxCC.Ixon.Address)
+    (bsIn bsOut : List UInt8) : Prop :=
+  ∃ (ptrIn ptrOut : SourceValue F) (hMid hCheck : Heap F),
+    ByteStreamRel hMid bsIn ptrIn ∧
+    ByteStreamRel hMid bsOut ptrOut ∧
+    (Blake3.Pure.NativeInput bsIn → IxCC.Ixon.Address.blake3Pure ⟨bsIn.toArray⟩ = inAddr) ∧
+    (Blake3.Pure.NativeInput bsOut → IxCC.Ixon.Address.blake3Pure ⟨bsOut.toArray⟩ = outAddr) ∧
+    SourceSemantics.EvalFn world checkFnName [ptrIn, ptrOut] hMid (.field 1) hCheck
+
+/-- An accepted Goldilocks `ixonAddrPair` wrapper run on `(inAddr, outAddr)` read witness
+streams `(bsIn, bsOut)` satisfying `EvalAbiWitnessStreams`. -/
+theorem evalAbiAccepted_witnessStreams
+    {moduleProg : Aiur.Modules.Program G}
+    {prepared : Aiur.Modules.Prepared moduleProg}
+    (hsio : StarkIOWorld prepared.environment.source.world)
+    (hkio : KzgIOWorld prepared.environment.source.world)
+    (hblake3Chk : checkBlake3World prepared.environment.source = true)
+    {wrapperEntry checkFnName : String}
+    {chKind : WitnessChannelKind} {chIn chOut : Nat}
+    (hchkQual : hasDoubleColon checkFnName.toList = true)
+    (hwrap : WorldHasFn prepared.environment.source.world wrapperEntry inParamNames
+      (qualifyExprF G (evalAbiWrapperBody chKind chIn chOut checkFnName)))
+    {inAddr outAddr : IxCC.Ixon.Address}
+    (acc : EvalAbiAccepted prepared wrapperEntry inAddr outAddr) :
+    ∃ bsIn bsOut : List UInt8,
+      EvalAbiWitnessStreams prepared.environment.source.world checkFnName inAddr outAddr
+        bsIn bsOut := by
+  obtain ⟨h', evWrap⟩ := evalAbiAccepted_evalFn acc
+  have hB3 := Blake3Contracts.ofCheckGoldilocks hblake3Chk
+  obtain ⟨bsIn, bsOut, ptrIn, ptrOut, hMid, hCheck, outAddr', _, _, _, _, _,
+    hInRel, hOutRel, _, hNativeIn, evChk, _, hNativeOut, hRetEq⟩ :=
+    evalAbiWrapper_eval_inv Aiur.Library.U32.Goldilocks.compatible hsio hkio hB3
+      hchkQual hwrap evWrap
+  have hOutAddrEq : outAddr = outAddr' := by
+    apply pack32Fields_inj Aiur.Library.U32.Goldilocks.compatible
+    have hT := Value.tuple.inj hRetEq
+    apply List.ext_getElem
+    · simp [pack32Fields_length]
+    · intro i hi1 _
+      have hget := congrArg (fun l : List (SourceValue G) => l[i]?) hT
+      have hlen1 : i < (pack32Fields G outAddr).length := hi1
+      have hlen2 : i < (pack32Fields G outAddr').length := by
+        simpa [pack32Fields_length] using hi1
+      simp only [List.getElem?_map,
+        List.getElem?_eq_getElem hlen1, List.getElem?_eq_getElem hlen2,
+        Option.map_some, Option.some.injEq, Value.field.injEq] at hget
+      exact hget
+  subst hOutAddrEq
+  exact ⟨bsIn, bsOut, ptrIn, ptrOut, hMid, hCheck, hInRel, hOutRel, hNativeIn, hNativeOut, evChk⟩
+
+/-- Per-run `EvalAbi` soundness: for witness streams `(bsIn, bsOut)` read by an accepting
+wrapper evaluation on `(inAddr, outAddr)` and ANY committed input constant `bytesInRef` with
+`blake3Pure bytesInRef = inAddr`, the streams hash to `(inAddr, outAddr)`, and either the
+stream `bsIn` and `bytesInRef` are a BLAKE3 collision, OR
+`WellFormedEvalPair targetAddr codec Rel bytesInRef bsOut` holds. -/
+theorem evalAbiWitnessStreams_sound {F : Type} [Field F] [DecidableEq F] {Arg Res : Type}
+    {world : World F} {checkFnName : String}
+    {targetAddr : IxCC.Ixon.Address} {codec : ValueCodec Arg Res} {Rel : Arg → Res → Prop}
+    (hInner : InnerEvalAbiSound world checkFnName targetAddr codec Rel)
+    {inAddr outAddr : IxCC.Ixon.Address} {bsIn bsOut : List UInt8}
+    (hw : EvalAbiWitnessStreams world checkFnName inAddr outAddr bsIn bsOut)
+    {bytesInRef : ByteArray}
+    (hRefAddr : IxCC.Ixon.Address.blake3Pure bytesInRef = inAddr) :
+    IxCC.Ixon.Address.blake3Pure ⟨bsIn.toArray⟩ = inAddr ∧
+    IxCC.Ixon.Address.blake3Pure ⟨bsOut.toArray⟩ = outAddr ∧
+    (Blake3Collision ⟨bsIn.toArray⟩ bytesInRef ∨
+      WellFormedEvalPair targetAddr codec Rel bytesInRef ⟨bsOut.toArray⟩) := by
+  obtain ⟨ptrIn, ptrOut, hMid, hCheck, hInRel, hOutRel, hNativeIn, hNativeOut, evChk⟩ := hw
+  obtain ⟨hNatIn, hNatOut, hWF⟩ := hInner bsIn bsOut ptrIn ptrOut hMid hCheck hInRel hOutRel evChk
+  have hInHash : IxCC.Ixon.Address.blake3Pure ⟨bsIn.toArray⟩ = inAddr := hNativeIn hNatIn
+  refine ⟨hInHash, hNativeOut hNatOut, ?_⟩
+  by_cases hEq : (⟨bsIn.toArray⟩ : ByteArray) = bytesInRef
+  · exact Or.inr (hEq ▸ hWF)
+  · exact Or.inl ⟨hEq, hInHash.trans hRefAddr.symm⟩
+
 /-- **Headline Bridge Theorem (`evalAbi_sound`)**:
 If an authenticated Goldilocks `ixonAddrPair` wrapper accepts `(inAddr, outAddr)` under
 checked `StarkIO` / `KzgIO` ingress, `checkBlake3World`, and inner compiled circuit
-soundness `InnerEvalAbiSound`, then there exist authenticated BLAKE3 preimages
-`(bytesIn, bytesOut)` with `blake3Pure bytesIn = inAddr` and `blake3Pure bytesOut = outAddr`
+soundness `InnerEvalAbiSound`, then the run read witness streams `(bsIn, bsOut)`
+(`EvalAbiWitnessStreams`) with `blake3Pure bsIn = inAddr` and `blake3Pure bsOut = outAddr`
 such that, for ANY committed input constant `bytesInRef` with `blake3Pure bytesInRef = inAddr`,
-either there is a BLAKE3 collision between `bytesIn` and `bytesInRef`, OR:
+either the read stream `bsIn` and `bytesInRef` are a BLAKE3 collision, OR:
 - `bytesInRef` canonically decodes to a well-formed `App(Ref A_F, argExprs)` definition
   (`kind = .defn`, `safety = .safe`, `lvls = 0`, `refs[0] = targetAddr`),
 - `codec.decodeArgs` yields `args`,
 - `Rel args res` holds (target function execution `F(args) = res`), and
-- `bytesOut` is the canonical output constant encoding `res` with identical erased type
-  bytes to `bytesInRef` and `blake3Pure bytesOut = outAddr`. -/
+- `bsOut` is the canonical output constant encoding `res` with identical erased type
+  bytes to `bytesInRef` and `blake3Pure bsOut = outAddr`.
+`evalAbiWitnessStreams_sound` states the same conclusion for every pair of streams the
+wrapper accepts. -/
 theorem evalAbi_sound {Arg Res : Type}
     {moduleProg : Aiur.Modules.Program G}
     {prepared : Aiur.Modules.Prepared moduleProg}
@@ -844,39 +926,16 @@ theorem evalAbi_sound {Arg Res : Type}
     (acc : EvalAbiAccepted prepared wrapperEntry inAddr outAddr)
     {bytesInRef : ByteArray}
     (hRefAddr : IxCC.Ixon.Address.blake3Pure bytesInRef = inAddr) :
-    ∃ (bytesIn bytesOut : ByteArray),
-      IxCC.Ixon.Address.blake3Pure bytesIn = inAddr ∧
-      IxCC.Ixon.Address.blake3Pure bytesOut = outAddr ∧
-      (Blake3Collision bytesIn bytesInRef ∨
-        WellFormedEvalPair targetAddr codec Rel bytesInRef bytesOut) := by
-  obtain ⟨h', evWrap⟩ := evalAbiAccepted_evalFn acc
-  have hB3 := Blake3Contracts.ofCheckGoldilocks hblake3Chk
-  obtain ⟨bsIn, bsOut, ptrIn, ptrOut, hMid, hCheck, outAddr', _, _, _, _, _,
-    hInRel, hOutRel, _, hNativeIn, evChk, _, hNativeOut, hRetEq⟩ :=
-    evalAbiWrapper_eval_inv Aiur.Library.U32.Goldilocks.compatible hsio hkio hB3
-      hchkQual hwrap evWrap
-  obtain ⟨hNatIn, hNatOut, hWF⟩ := hInner bsIn bsOut ptrIn ptrOut hMid hCheck hInRel hOutRel evChk
-  have hInHash : IxCC.Ixon.Address.blake3Pure ⟨bsIn.toArray⟩ = inAddr := hNativeIn hNatIn
-  have hOutAddrEq : outAddr = outAddr' := by
-    apply pack32Fields_inj Aiur.Library.U32.Goldilocks.compatible
-    have hT := Value.tuple.inj hRetEq
-    apply List.ext_getElem
-    · simp [pack32Fields_length]
-    · intro i hi1 _
-      have hget := congrArg (fun l : List (SourceValue G) => l[i]?) hT
-      have hlen1 : i < (pack32Fields G outAddr).length := hi1
-      have hlen2 : i < (pack32Fields G outAddr').length := by
-        simpa [pack32Fields_length] using hi1
-      simp only [List.getElem?_map,
-        List.getElem?_eq_getElem hlen1, List.getElem?_eq_getElem hlen2,
-        Option.map_some, Option.some.injEq, Value.field.injEq] at hget
-      exact hget
-  subst hOutAddrEq
-  have hOutHash : IxCC.Ixon.Address.blake3Pure ⟨bsOut.toArray⟩ = outAddr := hNativeOut hNatOut
-  refine ⟨⟨bsIn.toArray⟩, ⟨bsOut.toArray⟩, hInHash, hOutHash, ?_⟩
-  by_cases hEq : (⟨bsIn.toArray⟩ : ByteArray) = bytesInRef
-  · exact Or.inr (hEq ▸ hWF)
-  · exact Or.inl ⟨hEq, hInHash.trans hRefAddr.symm⟩
+    ∃ bsIn bsOut : List UInt8,
+      EvalAbiWitnessStreams prepared.environment.source.world checkFnName inAddr outAddr
+        bsIn bsOut ∧
+      IxCC.Ixon.Address.blake3Pure ⟨bsIn.toArray⟩ = inAddr ∧
+      IxCC.Ixon.Address.blake3Pure ⟨bsOut.toArray⟩ = outAddr ∧
+      (Blake3Collision ⟨bsIn.toArray⟩ bytesInRef ∨
+        WellFormedEvalPair targetAddr codec Rel bytesInRef ⟨bsOut.toArray⟩) := by
+  obtain ⟨bsIn, bsOut, hw⟩ :=
+    evalAbiAccepted_witnessStreams hsio hkio hblake3Chk hchkQual hwrap acc
+  exact ⟨bsIn, bsOut, hw, evalAbiWitnessStreams_sound hInner hw hRefAddr⟩
 
 /-- Certified `SrcEval` natural-number evaluation relation backed by `CompiledCert.TypedCert`
 and `TypedClaim.typed_accepted_nat` (zero escape disjunct via `Progress.checkShape`). -/
@@ -939,12 +998,14 @@ theorem evalAbi_sound_typedCert
     (acc : EvalAbiAccepted prepared wrapperEntry inAddr outAddr)
     {bytesInRef : ByteArray}
     (hRefAddr : IxCC.Ixon.Address.blake3Pure bytesInRef = inAddr) :
-    ∃ (bytesIn bytesOut : ByteArray),
-      IxCC.Ixon.Address.blake3Pure bytesIn = inAddr ∧
-      IxCC.Ixon.Address.blake3Pure bytesOut = outAddr ∧
-      (Blake3Collision bytesIn bytesInRef ∨
+    ∃ bsIn bsOut : List UInt8,
+      EvalAbiWitnessStreams prepared.environment.source.world checkFnName inAddr outAddr
+        bsIn bsOut ∧
+      IxCC.Ixon.Address.blake3Pure ⟨bsIn.toArray⟩ = inAddr ∧
+      IxCC.Ixon.Address.blake3Pure ⟨bsOut.toArray⟩ = outAddr ∧
+      (Blake3Collision ⟨bsIn.toArray⟩ bytesInRef ∨
         WellFormedEvalPair targetAddr natValueCodec (SrcEvalNatRel f exportIdx)
-          bytesInRef bytesOut) := by
+          bytesInRef ⟨bsOut.toArray⟩) := by
   refine evalAbi_sound hsio hkio hblake3Chk hchkQual hwrap ?_ acc hRefAddr
   intro bsIn bsOut ptrIn ptrOut hMid hCheck hInRel hOutRel evChk
   obtain ⟨hNatIn, hNatOut, dec, dIn, argExprs, as, y, dOut,
@@ -1019,21 +1080,24 @@ structure TypedEvalAbiCert (targetAddr : IxCC.Ixon.Address) where
         IxCC.Ixon.V3.constantBytes (natValueCodec.encodeOutput dIn y.val)
 
 /-- Semantic evaluation conclusion certified by a `TypedEvalAbiCert` for an authenticated
-`(inAddr, outAddr)` pair: for EVERY committed input constant `bytesInRef` hashing to `inAddr`,
-there exist authenticated preimages `(bytesIn, bytesOut)` hashing to `(inAddr, outAddr)` such
-that either a concrete BLAKE3 collision occurred against `bytesInRef` OR
-`WellFormedEvalPair targetAddr natValueCodec (SrcEvalNatRel C.f C.exportIdx) bytesInRef bytesOut`
+`(inAddr, outAddr)` pair: the run read witness streams `(bsIn, bsOut)`
+(`EvalAbiWitnessStreams`) hashing to `(inAddr, outAddr)` such that, for EVERY committed input
+constant `bytesInRef` hashing to `inAddr`, either the read stream `bsIn` and `bytesInRef` are a
+BLAKE3 collision OR
+`WellFormedEvalPair targetAddr natValueCodec (SrcEvalNatRel C.f C.exportIdx) bytesInRef bsOut`
 holds (certified `SrcEval` execution + identical erased type bytes). -/
 def EvalAbiPairConclusion {targetAddr : IxCC.Ixon.Address}
     (C : TypedEvalAbiCert targetAddr) (inAddr outAddr : IxCC.Ixon.Address) : Prop :=
-  ∀ bytesInRef : ByteArray,
-    IxCC.Ixon.Address.blake3Pure bytesInRef = inAddr →
-    ∃ (bytesIn bytesOut : ByteArray),
-      IxCC.Ixon.Address.blake3Pure bytesIn = inAddr ∧
-      IxCC.Ixon.Address.blake3Pure bytesOut = outAddr ∧
-      (Blake3Collision bytesIn bytesInRef ∨
+  ∃ bsIn bsOut : List UInt8,
+    EvalAbiWitnessStreams C.prepared.environment.source.world C.checkFnName inAddr outAddr
+      bsIn bsOut ∧
+    IxCC.Ixon.Address.blake3Pure ⟨bsIn.toArray⟩ = inAddr ∧
+    IxCC.Ixon.Address.blake3Pure ⟨bsOut.toArray⟩ = outAddr ∧
+    ∀ bytesInRef : ByteArray,
+      IxCC.Ixon.Address.blake3Pure bytesInRef = inAddr →
+      (Blake3Collision ⟨bsIn.toArray⟩ bytesInRef ∨
         WellFormedEvalPair targetAddr natValueCodec (SrcEvalNatRel C.f C.exportIdx)
-          bytesInRef bytesOut)
+          bytesInRef ⟨bsOut.toArray⟩)
 
 /-- Bundled soundness theorem for `TypedEvalAbiCert`, delegating directly to
 `evalAbi_sound_typedCert`. -/
@@ -1043,59 +1107,75 @@ theorem TypedEvalAbiCert.sound {targetAddr : IxCC.Ixon.Address}
     (acc : EvalAbiAccepted C.prepared C.wrapperEntry inAddr outAddr)
     {bytesInRef : ByteArray}
     (hRefAddr : IxCC.Ixon.Address.blake3Pure bytesInRef = inAddr) :
-    ∃ (bytesIn bytesOut : ByteArray),
-      IxCC.Ixon.Address.blake3Pure bytesIn = inAddr ∧
-      IxCC.Ixon.Address.blake3Pure bytesOut = outAddr ∧
-      (Blake3Collision bytesIn bytesInRef ∨
+    ∃ bsIn bsOut : List UInt8,
+      EvalAbiWitnessStreams C.prepared.environment.source.world C.checkFnName inAddr outAddr
+        bsIn bsOut ∧
+      IxCC.Ixon.Address.blake3Pure ⟨bsIn.toArray⟩ = inAddr ∧
+      IxCC.Ixon.Address.blake3Pure ⟨bsOut.toArray⟩ = outAddr ∧
+      (Blake3Collision ⟨bsIn.toArray⟩ bytesInRef ∨
         WellFormedEvalPair targetAddr natValueCodec (SrcEvalNatRel C.f C.exportIdx)
-          bytesInRef bytesOut) :=
+          bytesInRef ⟨bsOut.toArray⟩) :=
   evalAbi_sound_typedCert C.hf C.cert C.hexp C.hret C.hfn C.hsio C.hkio C.hblake3Chk
     C.hchkQual C.hwrap C.hInnerTyped acc hRefAddr
+
+/-- The inner checker of a `TypedEvalAbiCert` satisfies `InnerEvalAbiSound` for the certified
+`SrcEvalNatRel` relation. -/
+theorem TypedEvalAbiCert.innerSound {targetAddr : IxCC.Ixon.Address}
+    (C : TypedEvalAbiCert targetAddr) :
+    InnerEvalAbiSound C.prepared.environment.source.world C.checkFnName targetAddr
+      natValueCodec (SrcEvalNatRel C.f C.exportIdx) := by
+  intro bsIn bsOut ptrIn ptrOut hMid hCheck hInRel hOutRel evChk
+  obtain ⟨hNatIn, hNatOut, dec, dIn, argExprs, as, y, dOut,
+    hDec, hCall, hArgs, hInnerAcc, hCov, hShape, hOutShape, hOutBytes⟩ :=
+    C.hInnerTyped bsIn bsOut ptrIn ptrOut hMid hCheck hInRel hOutRel evChk
+  have hSrc : SrcEvalNatRel C.f C.exportIdx (as.map ZMod.val) y.val :=
+    TypedClaim.typed_accepted_nat C.hf C.cert.natCoreOk C.cert.lowered C.innerPrepared
+      C.cert.worldOk C.hexp C.hret C.hfn hInnerAcc hCov hShape
+  exact ⟨hNatIn, hNatOut, dec, dIn, argExprs, as.map ZMod.val, y.val, dOut,
+    hDec, hCall, hArgs, hSrc, hOutShape, hOutBytes⟩
 
 /-- Direct `EvalAbiPairConclusion` extraction from `EvalAbiAccepted` for any `TypedEvalAbiCert`. -/
 theorem TypedEvalAbiCert.pairConclusion_of_accepted {targetAddr : IxCC.Ixon.Address}
     (C : TypedEvalAbiCert targetAddr)
     {inAddr outAddr : IxCC.Ixon.Address}
     (acc : EvalAbiAccepted C.prepared C.wrapperEntry inAddr outAddr) :
-    EvalAbiPairConclusion C inAddr outAddr :=
-  fun _ hRef => C.sound acc hRef
+    EvalAbiPairConclusion C inAddr outAddr := by
+  obtain ⟨bsIn, bsOut, hw⟩ :=
+    evalAbiAccepted_witnessStreams C.hsio C.hkio C.hblake3Chk C.hchkQual C.hwrap acc
+  have hInner := C.innerSound
+  obtain ⟨ptrIn, ptrOut, hMid, hCheck, hInRel, hOutRel, hNativeIn, hNativeOut, evChk⟩ := id hw
+  obtain ⟨hNatIn, hNatOut, _⟩ := hInner bsIn bsOut ptrIn ptrOut hMid hCheck hInRel hOutRel evChk
+  exact ⟨bsIn, bsOut, hw, hNativeIn hNatIn, hNativeOut hNatOut,
+    fun _ hRef => (evalAbiWitnessStreams_sound hInner hw hRef).2.2⟩
 
 /-- **Headline Bridge Theorem (`evalAbi_deterministic_output`)**:
 For any deterministic target function `F` (`∀ a r₁ r₂, Rel a r₁ → Rel a r₂ → r₁ = r₂`)
-and any fixed committed input `bytesInRef` (`blake3Pure bytesInRef = inAddr`), if the
-authenticated `ixonAddrPair` wrapper accepts both `(inAddr, outAddr₁)` and
-`(inAddr, outAddr₂)`, then `outAddr₁ = outAddr₂` up to a BLAKE3 collision against
-`bytesInRef`. -/
-theorem evalAbi_deterministic_output {Arg Res : Type}
-    {moduleProg : Aiur.Modules.Program G}
-    {prepared : Aiur.Modules.Prepared moduleProg}
-    (hsio : StarkIOWorld prepared.environment.source.world)
-    (hkio : KzgIOWorld prepared.environment.source.world)
-    (hblake3Chk : checkBlake3World prepared.environment.source = true)
-    {wrapperEntry checkFnName : String}
-    {chKind : WitnessChannelKind} {chIn chOut : Nat}
-    (hchkQual : hasDoubleColon checkFnName.toList = true)
-    (hwrap : WorldHasFn prepared.environment.source.world wrapperEntry inParamNames
-      (qualifyExprF G (evalAbiWrapperBody chKind chIn chOut checkFnName)))
+and any fixed committed input `bytesInRef` (`blake3Pure bytesInRef = inAddr`), if two runs of
+the authenticated `ixonAddrPair` wrapper on `(inAddr, outAddr₁)` and `(inAddr, outAddr₂)` read
+witness streams `(bsIn₁, bsOut₁)` and `(bsIn₂, bsOut₂)` (`EvalAbiWitnessStreams`, obtained
+from `EvalAbiAccepted` by `evalAbiAccepted_witnessStreams`), then `outAddr₁ = outAddr₂`, or one
+of the read input streams `bsIn₁`, `bsIn₂` and `bytesInRef` are a BLAKE3 collision. -/
+theorem evalAbi_deterministic_output {F : Type} [Field F] [DecidableEq F] {Arg Res : Type}
+    {world : World F} {checkFnName : String}
     {targetAddr : IxCC.Ixon.Address} {codec : ValueCodec Arg Res} {Rel : Arg → Res → Prop}
     (hDet : ∀ a r₁ r₂, Rel a r₁ → Rel a r₂ → r₁ = r₂)
-    (hInner : InnerEvalAbiSound prepared.environment.source.world checkFnName targetAddr codec Rel)
-    {inAddr outAddr₁ outAddr₂ : IxCC.Ixon.Address}
-    (acc₁ : EvalAbiAccepted prepared wrapperEntry inAddr outAddr₁)
-    (acc₂ : EvalAbiAccepted prepared wrapperEntry inAddr outAddr₂)
+    (hInner : InnerEvalAbiSound world checkFnName targetAddr codec Rel)
+    {inAddr outAddr₁ outAddr₂ : IxCC.Ixon.Address} {bsIn₁ bsOut₁ bsIn₂ bsOut₂ : List UInt8}
+    (hw₁ : EvalAbiWitnessStreams world checkFnName inAddr outAddr₁ bsIn₁ bsOut₁)
+    (hw₂ : EvalAbiWitnessStreams world checkFnName inAddr outAddr₂ bsIn₂ bsOut₂)
     {bytesInRef : ByteArray}
     (hRefAddr : IxCC.Ixon.Address.blake3Pure bytesInRef = inAddr) :
-    outAddr₁ = outAddr₂ ∨ ∃ bytesIn', Blake3Collision bytesIn' bytesInRef := by
-  obtain ⟨bytesIn₁, bytesOut₁, _, hOut₁, hCase₁⟩ :=
-    evalAbi_sound hsio hkio hblake3Chk hchkQual hwrap hInner acc₁ hRefAddr
-  obtain ⟨bytesIn₂, bytesOut₂, _, hOut₂, hCase₂⟩ :=
-    evalAbi_sound hsio hkio hblake3Chk hchkQual hwrap hInner acc₂ hRefAddr
+    outAddr₁ = outAddr₂ ∨
+      Blake3Collision ⟨bsIn₁.toArray⟩ bytesInRef ∨
+      Blake3Collision ⟨bsIn₂.toArray⟩ bytesInRef := by
+  obtain ⟨_, hOut₁, hCase₁⟩ := evalAbiWitnessStreams_sound hInner hw₁ hRefAddr
+  obtain ⟨_, hOut₂, hCase₂⟩ := evalAbiWitnessStreams_sound hInner hw₂ hRefAddr
   rcases hCase₁ with hCol₁ | hWF₁
-  · exact Or.inr ⟨bytesIn₁, hCol₁⟩
+  · exact Or.inr (Or.inl hCol₁)
   · rcases hCase₂ with hCol₂ | hWF₂
-    · exact Or.inr ⟨bytesIn₂, hCol₂⟩
+    · exact Or.inr (Or.inr hCol₂)
     · left
-      have hBytesEq : bytesOut₁ = bytesOut₂ :=
+      have hBytesEq : (⟨bsOut₁.toArray⟩ : ByteArray) = ⟨bsOut₂.toArray⟩ :=
         wellFormedEvalPair_unique_output hDet hWF₁ hWF₂
       rw [← hOut₁, ← hOut₂, hBytesEq]
 
@@ -1112,6 +1192,18 @@ info: 'IxCC.AiurBackend.EvalAbi.evalAbiWrapper_eval_inv' depends on axioms: [pro
 -/
 #guard_msgs (whitespace := lax) in
 #print axioms evalAbiWrapper_eval_inv
+
+/--
+info: 'IxCC.AiurBackend.EvalAbi.evalAbiAccepted_witnessStreams' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
+#print axioms evalAbiAccepted_witnessStreams
+
+/--
+info: 'IxCC.AiurBackend.EvalAbi.evalAbiWitnessStreams_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
+#print axioms evalAbiWitnessStreams_sound
 
 /--
 info: 'IxCC.AiurBackend.EvalAbi.evalAbi_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
