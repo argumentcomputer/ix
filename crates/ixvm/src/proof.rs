@@ -610,14 +610,22 @@ fn main() -> Result<(), Box<dyn Error>> {
   let (raw_artifact, artifact) = aiur::artifact::read(cli[2].as_ref())?;
   let pin_report = match &flags.pin {
     Some(pin_path) => {
-      let expected_entry =
-        if mode == "test" { None } else { Some("IxVM::verify_claim") };
-      Some(ixvm::pin::check_pin(
-        pin_path.as_ref(),
-        &raw_artifact,
-        artifact,
-        expected_entry,
-      )?)
+      let report =
+        ixvm::pin::check_pin(pin_path.as_ref(), &raw_artifact, artifact, None)?;
+      if mode != "test"
+        && let Some(got) = report.entry.as_deref()
+        && !ixvm::is_ixvm_entry(got)
+      {
+        return Err(
+          format!(
+            "pin {pin_path} refused: entry: expected {:?} or {:?}, pin {got:?}",
+            ixvm::IXVM_ENTRY,
+            ixvm::PARAMS_ENTRY,
+          )
+          .into(),
+        );
+      }
+      Some(report)
     },
     None => None,
   };
@@ -669,6 +677,15 @@ fn main() -> Result<(), Box<dyn Error>> {
   }
   let artifact_resident = aiur::trace::stark::planning::resident_memory();
   if mode == "key" {
+    let entry = ixvm::resolve_entry(&program)?;
+    if let Some(got) = pin_report.as_ref().and_then(|pin| pin.entry.as_deref())
+      && got != entry
+    {
+      return Err(
+        format!("pin entry {got:?} does not match artifact entry {entry:?}")
+          .into(),
+      );
+    }
     let plan = TracePlan::new(
       &program,
       package.trace.ok_or("artifact has no circuits")?,
@@ -676,11 +693,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let backend =
       Backend::for_batch_verification(&plan, Parameters::default())?;
     let key = backend.verifying_key_bytes()?;
-    let claim = backend.claim(
-      "IxVM::verify_claim",
-      &program.field().decode(&[0; 8])?,
-      &[],
-    )?;
+    let claim = backend.claim(entry, &program.field().decode(&[0; 8])?, &[])?;
     let dir = std::path::Path::new(&cli[3]);
     std::fs::create_dir_all(dir)?;
     std::fs::write(dir.join("key.bin"), &key)?;
@@ -739,6 +752,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     };
     let run_case =
       |case: &aiur::artifact::Case| -> Result<CaseOutcome, String> {
+        let entry =
+          ixvm::resolve_invocation_entry(&program, &case.invocation.entry)?;
         let args = program.field().decode(&case.invocation.args)?;
         let start = Instant::now();
         let result = ixvm::prepare_streams_with(
@@ -747,7 +762,7 @@ fn main() -> Result<(), Box<dyn Error>> {
           &test_advice_cfg,
         )?
         .hints
-        .execute(&case.invocation.entry, args);
+        .execute(entry, args);
         let seconds = start.elapsed().as_secs_f64();
         let stats = match (&backend, &result) {
           (Some(backend), Ok(record)) => Some(
@@ -864,7 +879,7 @@ fn main() -> Result<(), Box<dyn Error>> {
   let input = if cli[3] == "-" {
     let args = flags.args.ok_or("INPUT.ixi '-' requires --args w0,...,w7")?;
     Invocation {
-      entry: "IxVM::verify_claim".to_owned(),
+      entry: ixvm::resolve_entry(&program)?.to_owned(),
       args,
       streams: Streams::default(),
     }
@@ -877,8 +892,25 @@ fn main() -> Result<(), Box<dyn Error>> {
   };
   let args = program.field().decode(&input.args)?;
   // A production claim has precisely eight public digest words and no result.
-  if input.entry != "IxVM::verify_claim" || args.len() != 8 {
-    return Err("expected IxVM::verify_claim and eight digest words".into());
+  if !ixvm::is_ixvm_entry(&input.entry) || args.len() != 8 {
+    return Err(
+      format!(
+        "expected {} (or {}) and eight digest words",
+        ixvm::IXVM_ENTRY,
+        ixvm::PARAMS_ENTRY,
+      )
+      .into(),
+    );
+  }
+  let entry =
+    ixvm::resolve_invocation_entry(&program, &input.entry)?.to_owned();
+  if let Some(got) = pin_report.as_ref().and_then(|pin| pin.entry.as_deref())
+    && got != entry
+  {
+    return Err(
+      format!("pin entry {got:?} does not match artifact entry {entry:?}")
+        .into(),
+    );
   }
   if mode == "execute" {
     let advice_cfg = ixvm::AdviceConfig {
@@ -890,7 +922,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let prepared =
       ixvm::prepare_streams_with(&program, &input.streams, &advice_cfg)?;
     let guess_channels = prepared.guess_channels;
-    let result = prepared.hints.execute(&input.entry, args)?;
+    let result = prepared.hints.execute(&entry, args)?;
     if !result.output.is_empty() {
       return Err("claim verifier returned a value".into());
     }
@@ -954,7 +986,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     if proof.to_bytes()? != bytes {
       return Err("noncanonical or trailing proof bytes".into());
     }
-    backend.verify_batch(&input.entry, &args, &[], &proof)?;
+    backend.verify_batch(&entry, &args, &[], &proof)?;
     println!(
       "verified formal Aiur proof ({} trace shards, artifact {artifact})",
       proof.proofs.len()
@@ -1008,7 +1040,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     None
   };
   let start = Instant::now();
-  let record = hints.execute(&input.entry, args.clone())?;
+  let record = hints.execute(&entry, args.clone())?;
   let execute = start.elapsed().as_secs_f64();
   if !record.output.is_empty() {
     return Err("claim verifier returned a value".into());
@@ -1067,7 +1099,7 @@ fn main() -> Result<(), Box<dyn Error>> {
   std::fs::write(format!("{path}.layout.json"), serde_json::to_vec(layout)?)?;
   let result = backend.prove_incremental_timed(
     &record,
-    &input.entry,
+    &entry,
     &args,
     &[],
     layout,
@@ -1082,7 +1114,7 @@ fn main() -> Result<(), Box<dyn Error>> {
   let mut bytes = MAGIC.to_vec();
   bytes.extend(&raw);
   let key = backend.verifying_key_bytes()?;
-  let claim = backend.claim(&input.entry, &args, &[])?;
+  let claim = backend.claim(&entry, &args, &[])?;
   let vk = VerifyingKey::from_bytes(&key)?;
   let verify_start = Instant::now();
   vk.verify(std::slice::from_ref(&claim), &proof)?;
@@ -1114,7 +1146,7 @@ fn main() -> Result<(), Box<dyn Error>> {
       &vk,
       &proof,
       &options,
-      &input.entry,
+      &entry,
       &args,
       &streams,
       advice_program.as_ref(),
