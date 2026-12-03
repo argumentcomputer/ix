@@ -696,6 +696,49 @@ def L3RunConclusionBLS12381 (P : ChainParamsBLS12381) (anchors : P.bp.G2 × P.bp
     Blake3.Pure.digest rootKeyBytes = P.manifest.rootKeyPin ∧
     Nonempty (AcceptedAggrTree P.sem P.batchClaim rootStmt) ∧ P.claimsBindStmt c rootStmt
 
+/-- The conjuncts of `L3RunConclusionBLS12381` below the root: stage 4, stage 3, stage 2 and,
+under the two-layer policy, stage 1. -/
+def L3RunNonRootConclusionBLS12381 (P : ChainParamsBLS12381) (anchors : P.bp.G2 × P.bp.G2)
+    (c : List UInt8) : Prop :=
+  (∃ (s₄ : Stage4Wit P anchors c) (polB₄ claimsB₄ proofB₄ : List UInt8),
+    (extractWidthROM s₄.romWidths s₄.romLayout
+      (romTracesOf s₄.callableId s₄.cert.plan s₄.fixedMaps s₄.logBlowup s₄.traces)).Valid ∧
+    chainPolicyToCert (KzgWire.readChainPolicy (uint8ListToByteList polB₄)).policy =
+      P.manifest.policy ∧
+    KzgWire.seedBindsPackedKey KzgWire.bls12381CurveParams s₄.key.seed s₄.key.circuits s₄.key.fixed = 1 ∧
+    KzgWire.fListLen (final4 P s₄.key c (polB₄, claimsB₄, proofB₄)).affineWords =
+      22) ∧
+  (∃ (s₃ : Stage3Wit P c) (polB₃ : List UInt8),
+    (extractWidthROM s₃.romWidths s₃.romLayout
+      (romTracesOf s₃.callableId s₃.cert.plan s₃.fixedMaps s₃.logBlowup s₃.traces)).Valid ∧
+    chainPolicyToCert (KzgWire.readChainPolicy (uint8ListToByteList polB₃)).policy =
+      P.manifest.policy ∧
+    KzgWire.seedBindsPackedKey KzgWire.bls12381CurveParams s₃.key.seed s₃.key.circuits s₃.key.fixed = 1) ∧
+  (∃ keyB₂ claimsB₂ proofB₂ : List UInt8,
+    CompressWrapAccepted 0 0 0 0 0 0 0 0
+      ((P.glWords c).getD 0 0) ((P.glWords c).getD 1 0) ((P.glWords c).getD 2 0)
+      ((P.glWords c).getD 3 0) ((P.glWords c).getD 4 0) ((P.glWords c).getD 5 0)
+      ((P.glWords c).getD 6 0) ((P.glWords c).getD 7 0)
+      (ofUInt8List keyB₂) (ofUInt8List claimsB₂) (ofUInt8List proofB₂)) ∧
+  (P.pol.whenTwoLayer fun _ =>
+    ∃ keyB₁ proofB₁ : List UInt8,
+      Blake3.Pure.digest keyB₁ = P.manifest.rootKeyPin ∧
+      CompressWrapAccepted 0 0 0 0 0 0 0 0
+        ((P.rootWords c).getD 0 0) ((P.rootWords c).getD 1 0) ((P.rootWords c).getD 2 0)
+        ((P.rootWords c).getD 3 0) ((P.rootWords c).getD 4 0) ((P.rootWords c).getD 5 0)
+        ((P.rootWords c).getD 6 0) ((P.rootWords c).getD 7 0)
+        (ofUInt8List keyB₁) (ofUInt8List c) (ofUInt8List proofB₁))
+
+/-- The non-root conjuncts, an accepted root proof under key bytes `rk` and the root relation
+for `(c, rk)` give the chain conclusion. -/
+theorem l3RunConclusionBLS12381_of_root (P : ChainParamsBLS12381) {anchors : P.bp.G2 × P.bp.G2}
+    {c rk rp : List UInt8} (hS : L3RunNonRootConclusionBLS12381 P anchors c)
+    (hacc : AcceptRoot P (c, rk) rp) (hrel : RelRoot P (c, rk)) :
+    L3RunConclusionBLS12381 P anchors c := by
+  obtain ⟨h4, h3, h2, h1⟩ := hS
+  obtain ⟨rootStmt, ht, hBind⟩ := hrel
+  exact ⟨h4, h3, h2, h1, rk, rootStmt, hacc.1, ht, hBind⟩
+
 /-! ## Deterministic core: no stage failure and no escape on a run gives the conclusion -/
 
 theorem vector32_eq_of_list_eq {v₁ v₂ : Vector UInt8 32} (h : v₁.toList = v₂.toList) :
@@ -754,19 +797,22 @@ def RunBlake3Collision (P : ChainParamsBLS12381) (c : List UInt8) : Prop :=
 def RunFoldBad (P : ChainParamsBLS12381) (anchors : P.bp.G2 × P.bp.G2) (c : List UInt8) : Prop :=
   ∃ x, foldQueryOf P anchors c = some x ∧ FoldBadBLS12381 P.bp P.M anchors x
 
-/-- **Deterministic core of the run chain (BLS12381).** For root claims `c` with a stage-4 witness,
-if no stage step fails and no escape event occurs on the values extracted from that witness,
-the chain conclusion holds. -/
-theorem run_chain_core_bls12381 {sha256 : List UInt8 → List UInt8} (P : ChainParamsBLS12381)
+/-- **Deterministic core of the run chain up to the root (BLS12381).** For root claims `c` with
+a stage-4 witness, if no stage step below the root fails and no escape event occurs on the
+values extracted from that witness, the non-root conjuncts of the chain conclusion hold and the
+root proof of the run (`rootBytesOf`) is accepted under its key bytes on `c`. -/
+theorem run_chain_core_to_root_bls12381 {sha256 : List UInt8 → List UInt8}
+    (P : ChainParamsBLS12381)
     (hPinned : ManifestPinned sha256 P.manifest)
     (hCfgPol : P.cfg.policyDigest =
       KzgWire.blake3HashWords (uint8ListToByteList P.manifest.policy.encode))
     (anchors : P.bp.G2 × P.bp.G2) (c : List UInt8)
     (h4 : Nonempty (Stage4Wit P anchors c))
     (n43 : ¬ Fail43 P anchors c) (n32 : ¬ Fail32 P anchors c) (n21 : ¬ Fail21 P c)
-    (nR : ¬ FailRoot P c) (nK : ¬ RunKzgCollision P anchors c)
+    (nK : ¬ RunKzgCollision P anchors c)
     (nB : ¬ RunBlake3Collision P c) (nF : ¬ RunFoldBad P anchors c) :
-    L3RunConclusionBLS12381 P anchors c := by
+    L3RunNonRootConclusionBLS12381 P anchors c ∧
+      AcceptRoot P (c, (rootBytesOf P c).1) (rootBytesOf P c).2 := by
   have ⟨hfrPos, hfrLt⟩ := bls12381CurveParams_frMod_bounds
   -- Stage 4
   obtain ⟨s₄, ⟨polB₄', claimsB₄', proofB₄'⟩, hd4, hAcc₄, hTerm₄⟩ := run4BLS12381_spec P h4
@@ -895,21 +941,6 @@ theorem run_chain_core_bls12381 {sha256 : List UInt8 → List UInt8} (P : ChainP
   have hGlLen : (P.glWords c).length = 8 :=
     P.pol.terminalStatementWords_length P.manifest.rootKeyPin c
   replace hStmt₂ := (list_eq_eight_getD hGlLen).symm.trans hStmt₂
-  -- Root step
-  have hFinishAggr : ∀ rk rp : List UInt8, rootBytesOf P c = (rk, rp) →
-      AcceptRoot P (c, rk) rp →
-      ∃ (rootKeyBytes : List UInt8)
-        (rootStmt : _root_.Aggr.AggrNodeStmt Address Address Ix.DynamicLink.EvalAssumption Address K
-          Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry),
-        Blake3.Pure.digest rootKeyBytes = P.manifest.rootKeyPin ∧
-        Nonempty (AcceptedAggrTree P.sem P.batchClaim rootStmt) ∧ P.claimsBindStmt c rootStmt := by
-    intro rk rp hrb hacc
-    have hRel : RelRoot P (c, rk) := by
-      by_contra hn
-      exact nR ⟨by rw [hrb]; exact hacc, by rw [hrb]; exact hn⟩
-    obtain ⟨hpin, _⟩ := hacc
-    obtain ⟨rootStmt, ht, hBind⟩ := hRel
-    exact ⟨rk, rootStmt, hpin, ht, hBind⟩
   have hStage4 : ∃ (s₄ : Stage4Wit P anchors c) (polB₄ claimsB₄ proofB₄ : List UInt8),
       (extractWidthROM s₄.romWidths s₄.romLayout
         (romTracesOf s₄.callableId s₄.cert.plan s₄.fixedMaps s₄.logBlowup s₄.traces)).Valid ∧
@@ -945,9 +976,8 @@ theorem run_chain_core_bls12381 {sha256 : List UInt8 → List UInt8} (P : ChainP
       exact h
     have hrb : rootBytesOf P c = (keyB₂, proofB₂) := by
       simp only [rootBytesOf, hPolCase, hd2, Option.elim]
-    exact ⟨hStage4, hStage3, ⟨keyB₂, claimsB₂, proofB₂, hAcc₂⟩,
-      by simp only [StatementPolicy.whenTwoLayer, hPolCase],
-      hFinishAggr keyB₂ proofB₂ hrb hAccR⟩
+    exact ⟨⟨hStage4, hStage3, ⟨keyB₂, claimsB₂, proofB₂, hAcc₂⟩,
+      by simp only [StatementPolicy.whenTwoLayer, hPolCase]⟩, by rw [hrb]; exact hAccR⟩
   | twoLayerWrap wp =>
     have hW : P.glWords c = wp.glStatementWords (P.rootWords c) := by
       simp only [ChainParamsBLS12381.glWords, StatementPolicy.terminalStatementWords, hPolCase,
@@ -985,9 +1015,26 @@ theorem run_chain_core_bls12381 {sha256 : List UInt8 → List UInt8} (P : ChainP
       exact h
     have hrb : rootBytesOf P c = (keyB₁, proofB₁) := by
       simp only [rootBytesOf, hPolCase, hd1, Option.elim]
-    exact ⟨hStage4, hStage3, ⟨keyB₂, claimsB₂, proofB₂, hAcc₂⟩,
-      by simp only [StatementPolicy.whenTwoLayer, hPolCase]; exact ⟨keyB₁, proofB₁, hRkPin, hAccR.2⟩,
-      hFinishAggr keyB₁ proofB₁ hrb hAccR⟩
+    exact ⟨⟨hStage4, hStage3, ⟨keyB₂, claimsB₂, proofB₂, hAcc₂⟩,
+      by simp only [StatementPolicy.whenTwoLayer, hPolCase]; exact ⟨keyB₁, proofB₁, hRkPin, hAccR.2⟩⟩,
+      by rw [hrb]; exact hAccR⟩
+
+/-- **Deterministic core of the run chain (BLS12381).** For root claims `c` with a stage-4 witness,
+if no stage step fails and no escape event occurs on the values extracted from that witness,
+the chain conclusion holds. -/
+theorem run_chain_core_bls12381 {sha256 : List UInt8 → List UInt8} (P : ChainParamsBLS12381)
+    (hPinned : ManifestPinned sha256 P.manifest)
+    (hCfgPol : P.cfg.policyDigest =
+      KzgWire.blake3HashWords (uint8ListToByteList P.manifest.policy.encode))
+    (anchors : P.bp.G2 × P.bp.G2) (c : List UInt8)
+    (h4 : Nonempty (Stage4Wit P anchors c))
+    (n43 : ¬ Fail43 P anchors c) (n32 : ¬ Fail32 P anchors c) (n21 : ¬ Fail21 P c)
+    (nR : ¬ FailRoot P c) (nK : ¬ RunKzgCollision P anchors c)
+    (nB : ¬ RunBlake3Collision P c) (nF : ¬ RunFoldBad P anchors c) :
+    L3RunConclusionBLS12381 P anchors c := by
+  obtain ⟨hS, hacc⟩ := run_chain_core_to_root_bls12381 P hPinned hCfgPol anchors c h4 n43 n32 n21
+    nK nB nF
+  exact l3RunConclusionBLS12381_of_root P hS hacc (not_not.mp fun hn => nR ⟨hacc, hn⟩)
 
 /-! ## The composed adversaries -/
 
@@ -1093,24 +1140,56 @@ structure ChainClosureBLS12381 {Ω : Type} {S : Setting Ω} {R : Type} (P : Chai
   blake3Collision : ∀ A, 𝒜 A → 𝒜B (advBlake3 P A)
   fold : ∀ A, 𝒜 A → 𝒜F (advFold P anch A)
 
-/-! ## The run-chain theorem (BLS12381 terminal) -/
+/-- **Closure of the adversary classes below the root (BLS12-381).** The fields of
+`ChainClosureBLS12381` other than `root`. -/
+structure ChainClosureToRootBLS12381 {Ω : Type} {S : Setting Ω} {R : Type}
+    (P : ChainParamsBLS12381) (anch : S.SRS → P.bp.G2 × P.bp.G2)
+    (rep43 rep32 : S.SRS → List UInt8 × List UInt8 × R → KzgWire.G1Point → BLS12381Fr[X])
+    (𝒜 : Adversary S (List UInt8 × List UInt8 × R) → Prop)
+    (𝒜T : Adversary S (Vector UInt8 32 × List UInt8 × R) → Prop)
+    (𝒜43 : Adversary S (Stmt43 × List UInt8 × (KzgWire.G1Point → BLS12381Fr[X])) → Prop)
+    (𝒜32 : Adversary S (Stmt32 × List UInt8 × (KzgWire.G1Point → BLS12381Fr[X])) → Prop)
+    (𝒜21 : Adversary S ((List UInt8 × List UInt8) × List UInt8 × Unit) → Prop)
+    (𝒜K : Adversary S (KzgWire.ByteList × KzgWire.ByteList) → Prop)
+    (𝒜B : Adversary S (List UInt8 × List UInt8) → Prop)
+    (𝒜F : Adversary S (Option FoldQuery) → Prop) : Prop where
+  terminal : ∀ A, 𝒜 A → 𝒜T (advTerminal P A)
+  stage43 : ∀ A, 𝒜 A → 𝒜43 (adv43 P anch rep43 A)
+  stage32 : ∀ A, 𝒜 A → 𝒜32 (adv32 P anch rep32 A)
+  stage21 : ∀ A, 𝒜 A → 𝒜21 (adv21 P A)
+  kzgCollision : ∀ A, 𝒜 A → 𝒜K (advKzg P anch A)
+  blake3Collision : ∀ A, 𝒜 A → 𝒜B (advBlake3 P A)
+  fold : ∀ A, 𝒜 A → 𝒜F (advFold P anch A)
 
-/-- **End-to-end soundness of the compiled L3 chain for the shipped `verify_v1` terminal over
-BLS12-381, as a probability over one run.**
+theorem ChainClosureBLS12381.toRoot {Ω : Type} {S : Setting Ω} {R : Type}
+    {P : ChainParamsBLS12381} {anch : S.SRS → P.bp.G2 × P.bp.G2}
+    {rep43 rep32 : S.SRS → List UInt8 × List UInt8 × R → KzgWire.G1Point → BLS12381Fr[X]}
+    {𝒜 : Adversary S (List UInt8 × List UInt8 × R) → Prop}
+    {𝒜T : Adversary S (Vector UInt8 32 × List UInt8 × R) → Prop}
+    {𝒜43 : Adversary S (Stmt43 × List UInt8 × (KzgWire.G1Point → BLS12381Fr[X])) → Prop}
+    {𝒜32 : Adversary S (Stmt32 × List UInt8 × (KzgWire.G1Point → BLS12381Fr[X])) → Prop}
+    {𝒜21 𝒜R : Adversary S ((List UInt8 × List UInt8) × List UInt8 × Unit) → Prop}
+    {𝒜K : Adversary S (KzgWire.ByteList × KzgWire.ByteList) → Prop}
+    {𝒜B : Adversary S (List UInt8 × List UInt8) → Prop}
+    {𝒜F : Adversary S (Option FoldQuery) → Prop}
+    (h : ChainClosureBLS12381 P anch rep43 rep32 𝒜 𝒜T 𝒜43 𝒜32 𝒜21 𝒜R 𝒜K 𝒜B 𝒜F) :
+    ChainClosureToRootBLS12381 P anch rep43 rep32 𝒜 𝒜T 𝒜43 𝒜32 𝒜21 𝒜K 𝒜B 𝒜F :=
+  ⟨h.terminal, h.stage43, h.stage32, h.stage21, h.kzgCollision, h.blake3Collision, h.fold⟩
 
-The natively verified layer is the terminal PLONK only. For an adversary `A` in the class `𝒜`,
-the probability that the native terminal verifier accepts (`arg.plonkVerify` on the limbs of
-`S = pol.terminalDigest pin c` with the pinned key bytes) while the chain conclusion
-`L3RunConclusionBLS12381` fails for the setup anchors of the sample point is at most
+/-! ## The run-chain theorem up to the root (BLS12381 terminal) -/
 
-  `εT + ε43 + ε32 + ε21 + εR` (heuristic: native terminal and one per in-circuit crossing)
-  `+ εK + εB + εF` (heuristic: the two BLAKE3 collision terms and the fold challenge).
+/-- **Soundness of the compiled L3 chain up to the root proof (BLS12-381), over one run.**
 
-The AGM `q`-DLOG pairing step of the SHPLONK stages is formalised for BN254 only, so here it is
-part of `ε43` and `ε32`. Hypotheses: the open compiler bridge `bridges`, the heuristic
-assumptions about the concrete-hash verifiers for their classes and errors, the closure of the
-classes under the chain's reductions (`closure`) and correct algebraic representations. -/
-theorem l3_run_chain_sound_bls12381 {Ω : Type} [Fintype Ω] {sha256 : List UInt8 → List UInt8}
+With the hypotheses of `l3_run_chain_sound_bls12381` except the root assumption, its error and
+its closure field, the probability that the native terminal verifier accepts while either a
+non-root conjunct of the chain conclusion fails (`L3RunNonRootConclusionBLS12381`) or the root
+FRI verifier rejects the root adversary's output (`(ksRoot …).verify` on `advRoot P A`, i.e.
+`AcceptRoot`) is at most
+
+  `εT + ε43 + ε32 + ε21` (heuristic: native terminal and the crossings below the root)
+  `+ εK + εB + εF` (heuristic: the two BLAKE3 collision terms and the fold challenge). -/
+theorem l3_run_chain_to_root_sound_bls12381 {Ω : Type} [Fintype Ω]
+    {sha256 : List UInt8 → List UInt8}
     {key : AiurScsTerminalKeyBls sha256} {arg : TerminalArgumentBls Ω}
     (P : ChainParamsBLS12381) (anch : arg.setting.SRS → P.bp.G2 × P.bp.G2)
     (g : P.bp.G1) (τOf : Ω → BLS12381Fr)
@@ -1126,8 +1205,6 @@ theorem l3_run_chain_sound_bls12381 {Ω : Type} [Fintype Ω] {sha256 : List UInt
     {ε32 : ℝ} (h32 : Stage32KnowledgeSoundBLS12381 arg.setting P anch g τOf 𝒜32 ε32)
     {𝒜21 : Adversary arg.setting ((List UInt8 × List UInt8) × List UInt8 × Unit) → Prop}
     {ε21 : ℝ} (h21 : Stage21KnowledgeSound arg.setting P 𝒜21 ε21)
-    {𝒜R : Adversary arg.setting ((List UInt8 × List UInt8) × List UInt8 × Unit) → Prop}
-    {εR : ℝ} (hR : RootKnowledgeSound arg.setting P 𝒜R εR)
     {𝒜K : Adversary arg.setting (KzgWire.ByteList × KzgWire.ByteList) → Prop} {εK : ℝ}
     (hK : KzgBlake3CollisionResistant arg.setting 𝒜K εK)
     {𝒜B : Adversary arg.setting (List UInt8 × List UInt8) → Prop} {εB : ℝ}
@@ -1137,7 +1214,7 @@ theorem l3_run_chain_sound_bls12381 {Ω : Type} [Fintype Ω] {sha256 : List UInt
     (rep43 rep32 : arg.setting.SRS → List UInt8 × List UInt8 × arg.Rep →
       KzgWire.G1Point → BLS12381Fr[X])
     {𝒜 : Adversary arg.setting (List UInt8 × List UInt8 × arg.Rep) → Prop}
-    (closure : ChainClosureBLS12381 P anch rep43 rep32 𝒜 𝒜T 𝒜43 𝒜32 𝒜21 𝒜R 𝒜K 𝒜B 𝒜F)
+    (closure : ChainClosureToRootBLS12381 P anch rep43 rep32 𝒜 𝒜T 𝒜43 𝒜32 𝒜21 𝒜K 𝒜B 𝒜F)
     (A : Adversary arg.setting (List UInt8 × List UInt8 × arg.Rep)) (hA : 𝒜 A)
     (hAlgT : ∀ ω, arg.repValid ω ((advTerminal P A).output ω))
     (hAlg43 : ∀ ω Q, AgmRepBls P.M g (τOf ω) Q (rep43 (arg.setting.srs ω) (A.output ω) Q))
@@ -1146,8 +1223,9 @@ theorem l3_run_chain_sound_bls12381 {Ω : Type} [Fintype Ω] {sha256 : List UInt
       arg.plonkVerify ω key.vkBytes
         (terminalPublicsBls (P.pol.terminalDigest P.manifest.rootKeyPin (A.output ω).1))
         (A.output ω).2.1 ∧
-      ¬ L3RunConclusionBLS12381 P (anch (arg.setting.srs ω)) (A.output ω).1) ≤
-    εT + ε43 + ε32 + ε21 + εR + εK + εB + εF := by
+      ¬ (L3RunNonRootConclusionBLS12381 P (anch (arg.setting.srs ω)) (A.output ω).1 ∧
+        (ksRoot arg.setting P).verify ω ((advRoot P A).output ω).1 ((advRoot P A).output ω).2.1)) ≤
+    εT + ε43 + ε32 + ε21 + εK + εB + εF := by
   -- Terminal → stage 4
   have houtT : ∀ ω, (advTerminal P A).output ω =
       (P.pol.terminalDigest P.manifest.rootKeyPin (A.output ω).1, (A.output ω).2.1,
@@ -1213,18 +1291,6 @@ theorem l3_run_chain_sound_bls12381 {Ω : Type} [Fintype Ω] {sha256 : List UInt
       (closure.stage21 A hA) (fun _ => trivial)
       (fun ω => Rel21 P (stmt21Of P (A.output ω).1))
       (fun ω w hw => by erw [hout21] at hw; exact hw))
-  -- Root step
-  have houtR : ∀ ω, (advRoot P A).output ω =
-      (((A.output ω).1, (rootBytesOf P (A.output ω).1).1), (rootBytesOf P (A.output ω).1).2, ()) :=
-    fun ω => Adversary.output_post _ _ _
-  have hE5 : prob (fun ω => FailRoot P (A.output ω).1) ≤ εR :=
-    (prob_mono fun ω h => by
-      show (ksRoot arg.setting P).verify ω _ _ ∧ _
-      erw [houtR]; exact h).trans
-    (KnowledgeSoundAgainst.consequence (K := ksRoot arg.setting P) hR (advRoot P A)
-      (closure.root A hA) (fun _ => trivial)
-      (fun ω => RelRoot P ((A.output ω).1, (rootBytesOf P (A.output ω).1).1))
-      (fun ω w hw => by erw [houtR] at hw; exact hw))
   -- Collisions and the fold challenge
   have hE6 : prob (fun ω => RunKzgCollision P (anch (arg.setting.srs ω)) (A.output ω).1) ≤ εK :=
     (prob_mono fun ω h => by
@@ -1244,13 +1310,17 @@ theorem l3_run_chain_sound_bls12381 {Ω : Type} [Fintype Ω] {sha256 : List UInt
       rw [show (advFold P anch A).output ω = _ from Adversary.output_post _ _ _]
       exact h).trans
     (hF _ (closure.fold A hA))
-  -- Cover
+  -- Cover; the root slot of the cover is empty
+  have houtR : ∀ ω, (advRoot P A).output ω =
+      (((A.output ω).1, (rootBytesOf P (A.output ω).1).1), (rootBytesOf P (A.output ω).1).2, ()) :=
+    fun ω => Adversary.output_post _ _ _
   have hcover := prob_le_of_cover8
     (Q := fun ω =>
       arg.plonkVerify ω key.vkBytes
         (terminalPublicsBls (P.pol.terminalDigest P.manifest.rootKeyPin (A.output ω).1))
         (A.output ω).2.1 ∧
-      ¬ L3RunConclusionBLS12381 P (anch (arg.setting.srs ω)) (A.output ω).1)
+      ¬ (L3RunNonRootConclusionBLS12381 P (anch (arg.setting.srs ω)) (A.output ω).1 ∧
+        (ksRoot arg.setting P).verify ω ((advRoot P A).output ω).1 ((advRoot P A).output ω).2.1))
     (E1 := fun ω =>
       arg.plonkVerify ω key.vkBytes
         (terminalPublicsBls (P.pol.terminalDigest P.manifest.rootKeyPin (A.output ω).1))
@@ -1259,7 +1329,7 @@ theorem l3_run_chain_sound_bls12381 {Ω : Type} [Fintype Ω] {sha256 : List UInt
     (E2 := fun ω => Fail43 P (anch (arg.setting.srs ω)) (A.output ω).1)
     (E3 := fun ω => Fail32 P (anch (arg.setting.srs ω)) (A.output ω).1)
     (E4 := fun ω => Fail21 P (A.output ω).1)
-    (E5 := fun ω => FailRoot P (A.output ω).1)
+    (E5 := fun _ => False)
     (E6 := fun ω => RunKzgCollision P (anch (arg.setting.srs ω)) (A.output ω).1)
     (E7 := fun ω => RunBlake3Collision P (A.output ω).1)
     (E8 := fun ω => RunFoldBad P (anch (arg.setting.srs ω)) (A.output ω).1)
@@ -1267,9 +1337,112 @@ theorem l3_run_chain_sound_bls12381 {Ω : Type} [Fintype Ω] {sha256 : List UInt
       by_cases h4 : Nonempty (Stage4Wit P (anch (arg.setting.srs ω)) (A.output ω).1)
       · by_contra hno
         simp only [not_or] at hno
-        obtain ⟨_, n43, n32, n21, nR, nK, nB, nF⟩ := hno
-        exact hCω (run_chain_core_bls12381 P hPinned hCfgPol _ _ h4 n43 n32 n21 nR nK nB nF)
+        obtain ⟨_, n43, n32, n21, _, nK, nB, nF⟩ := hno
+        obtain ⟨hS, hacc⟩ :=
+          run_chain_core_to_root_bls12381 P hPinned hCfgPol _ _ h4 n43 n32 n21 nK nB nF
+        refine hCω ⟨hS, ?_⟩
+        show (ksRoot arg.setting P).verify ω _ _
+        erw [houtR]
+        exact hacc
       · exact Or.inl ⟨hTω, h4⟩)
+  have h0 : prob (fun _ : Ω => False) = 0 := RunChain.prob_false
+  linarith
+
+/-! ## The run-chain theorem (BLS12381 terminal) -/
+
+/-- **End-to-end soundness of the compiled L3 chain for the shipped `verify_v1` terminal over
+BLS12-381, as a probability over one run.**
+
+The natively verified layer is the terminal PLONK only. For an adversary `A` in the class `𝒜`,
+the probability that the native terminal verifier accepts (`arg.plonkVerify` on the limbs of
+`S = pol.terminalDigest pin c` with the pinned key bytes) while the chain conclusion
+`L3RunConclusionBLS12381` fails for the setup anchors of the sample point is at most
+
+  `εT + ε43 + ε32 + ε21 + εR` (heuristic: native terminal and one per in-circuit crossing)
+  `+ εK + εB + εF` (heuristic: the two BLAKE3 collision terms and the fold challenge).
+
+The AGM `q`-DLOG pairing step of the SHPLONK stages is formalised for BN254 only, so here it is
+part of `ε43` and `ε32`. Hypotheses: the open compiler bridge `bridges`, the heuristic
+assumptions about the concrete-hash verifiers for their classes and errors, the closure of the
+classes under the chain's reductions (`closure`) and correct algebraic representations. -/
+theorem l3_run_chain_sound_bls12381 {Ω : Type} [Fintype Ω] {sha256 : List UInt8 → List UInt8}
+    {key : AiurScsTerminalKeyBls sha256} {arg : TerminalArgumentBls Ω}
+    (P : ChainParamsBLS12381) (anch : arg.setting.SRS → P.bp.G2 × P.bp.G2)
+    (g : P.bp.G1) (τOf : Ω → BLS12381Fr)
+    (hPinned : ManifestPinned sha256 P.manifest)
+    (hCfgPol : P.cfg.policyDigest =
+      KzgWire.blake3HashWords (uint8ListToByteList P.manifest.policy.encode))
+    (bridges : CompilerBridgesBLS12381 key arg P anch)
+    {𝒜T : Adversary arg.setting (Vector UInt8 32 × List UInt8 × arg.Rep) → Prop} {εT : ℝ}
+    (hT : PlonkBsb22KnowledgeSoundBls key arg 𝒜T εT)
+    {𝒜43 : Adversary arg.setting (Stmt43 × List UInt8 × (KzgWire.G1Point → BLS12381Fr[X])) → Prop}
+    {ε43 : ℝ} (h43 : Stage43KnowledgeSoundBLS12381 arg.setting P anch g τOf 𝒜43 ε43)
+    {𝒜32 : Adversary arg.setting (Stmt32 × List UInt8 × (KzgWire.G1Point → BLS12381Fr[X])) → Prop}
+    {ε32 : ℝ} (h32 : Stage32KnowledgeSoundBLS12381 arg.setting P anch g τOf 𝒜32 ε32)
+    {𝒜21 : Adversary arg.setting ((List UInt8 × List UInt8) × List UInt8 × Unit) → Prop}
+    {ε21 : ℝ} (h21 : Stage21KnowledgeSound arg.setting P 𝒜21 ε21)
+    {𝒜R : Adversary arg.setting ((List UInt8 × List UInt8) × List UInt8 × Unit) → Prop}
+    {εR : ℝ} (hR : RootKnowledgeSound arg.setting P 𝒜R εR)
+    {𝒜K : Adversary arg.setting (KzgWire.ByteList × KzgWire.ByteList) → Prop} {εK : ℝ}
+    (hK : KzgBlake3CollisionResistant arg.setting 𝒜K εK)
+    {𝒜B : Adversary arg.setting (List UInt8 × List UInt8) → Prop} {εB : ℝ}
+    (hB3 : Blake3CollisionResistant arg.setting 𝒜B εB)
+    {𝒜F : Adversary arg.setting (Option FoldQuery) → Prop} {εF : ℝ}
+    (hF : FoldChallengeBoundBLS12381 arg.setting P.bp P.M anch 𝒜F εF)
+    (rep43 rep32 : arg.setting.SRS → List UInt8 × List UInt8 × arg.Rep →
+      KzgWire.G1Point → BLS12381Fr[X])
+    {𝒜 : Adversary arg.setting (List UInt8 × List UInt8 × arg.Rep) → Prop}
+    (closure : ChainClosureBLS12381 P anch rep43 rep32 𝒜 𝒜T 𝒜43 𝒜32 𝒜21 𝒜R 𝒜K 𝒜B 𝒜F)
+    (A : Adversary arg.setting (List UInt8 × List UInt8 × arg.Rep)) (hA : 𝒜 A)
+    (hAlgT : ∀ ω, arg.repValid ω ((advTerminal P A).output ω))
+    (hAlg43 : ∀ ω Q, AgmRepBls P.M g (τOf ω) Q (rep43 (arg.setting.srs ω) (A.output ω) Q))
+    (hAlg32 : ∀ ω Q, AgmRepBls P.M g (τOf ω) Q (rep32 (arg.setting.srs ω) (A.output ω) Q)) :
+    prob (fun ω =>
+      arg.plonkVerify ω key.vkBytes
+        (terminalPublicsBls (P.pol.terminalDigest P.manifest.rootKeyPin (A.output ω).1))
+        (A.output ω).2.1 ∧
+      ¬ L3RunConclusionBLS12381 P (anch (arg.setting.srs ω)) (A.output ω).1) ≤
+    εT + ε43 + ε32 + ε21 + εR + εK + εB + εF := by
+  have hmain := l3_run_chain_to_root_sound_bls12381 P anch g τOf hPinned hCfgPol bridges hT h43
+    h32 h21 hK hB3 hF rep43 rep32 closure.toRoot A hA hAlgT hAlg43 hAlg32
+  -- Root step
+  have houtR : ∀ ω, (advRoot P A).output ω =
+      (((A.output ω).1, (rootBytesOf P (A.output ω).1).1), (rootBytesOf P (A.output ω).1).2, ()) :=
+    fun ω => Adversary.output_post _ _ _
+  have hE5 : prob (fun ω => FailRoot P (A.output ω).1) ≤ εR :=
+    (prob_mono fun ω h => by
+      show (ksRoot arg.setting P).verify ω _ _ ∧ _
+      erw [houtR]; exact h).trans
+    (KnowledgeSoundAgainst.consequence (K := ksRoot arg.setting P) hR (advRoot P A)
+      (closure.root A hA) (fun _ => trivial)
+      (fun ω => RelRoot P ((A.output ω).1, (rootBytesOf P (A.output ω).1).1))
+      (fun ω w hw => by erw [houtR] at hw; exact hw))
+  -- A run whose non-root conjuncts hold and whose root proof is accepted fails the conclusion
+  -- only through the root relation.
+  have hcover : prob (fun ω =>
+      arg.plonkVerify ω key.vkBytes
+        (terminalPublicsBls (P.pol.terminalDigest P.manifest.rootKeyPin (A.output ω).1))
+        (A.output ω).2.1 ∧
+      ¬ L3RunConclusionBLS12381 P (anch (arg.setting.srs ω)) (A.output ω).1) ≤
+      prob (fun ω =>
+        arg.plonkVerify ω key.vkBytes
+          (terminalPublicsBls (P.pol.terminalDigest P.manifest.rootKeyPin (A.output ω).1))
+          (A.output ω).2.1 ∧
+        ¬ (L3RunNonRootConclusionBLS12381 P (anch (arg.setting.srs ω)) (A.output ω).1 ∧
+          (ksRoot arg.setting P).verify ω ((advRoot P A).output ω).1
+            ((advRoot P A).output ω).2.1)) +
+      prob (fun ω => FailRoot P (A.output ω).1) :=
+    (prob_mono fun ω h => by
+      obtain ⟨hTω, hCω⟩ := h
+      by_cases hC : L3RunNonRootConclusionBLS12381 P (anch (arg.setting.srs ω)) (A.output ω).1 ∧
+          (ksRoot arg.setting P).verify ω ((advRoot P A).output ω).1 ((advRoot P A).output ω).2.1
+      · refine Or.inr ?_
+        obtain ⟨hS, hv⟩ := hC
+        have hacc : AcceptRoot P ((A.output ω).1, (rootBytesOf P (A.output ω).1).1)
+            (rootBytesOf P (A.output ω).1).2 := by
+          erw [houtR] at hv; exact hv
+        exact ⟨hacc, fun hrel => hCω (l3RunConclusionBLS12381_of_root P hS hacc hrel)⟩
+      · exact Or.inl ⟨hTω, hC⟩).trans (prob_or_le _ _)
   linarith
 
 /-- **Headline bound with the levels made explicit (BLS12-381).** Under the hypotheses of
