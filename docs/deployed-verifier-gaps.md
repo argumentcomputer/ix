@@ -150,3 +150,22 @@ constant. The compiled program must assert, where it reads its inputs:
 with the obligation to prove each buffer at most `c · (slen + clen + len) + d` for constants
 `c ≤ 2^10`, `d ≤ 2^20` read off the transcript code; then every buffer is below `2^51` bytes,
 far inside `1024 · 2^64`. Until both exist, the bounds stay runnable checks of the strict entries.
+
+## Rows 7, 8 and 10 closed
+
+The three layout identities are derived facts of the mirror's acceptance and the key checks,
+given CertiFRI's shape check of the shard (a check the deployed circuit performs, row 5):
+
+* `proofLayoutOk_of_root` (`IxCCAiur/Compression/WireBridge/ProofLayoutDerived.lean`);
+* `pcsLayoutOk_shardClaims` (`PcsLayoutDerived.lean`): the mirror absorbs CertiFRI's claimed
+  values byte for byte in CertiFRI's order, and its tensor counts are CertiFRI's;
+* `inputLayoutOk_of_root` (`InputLayoutDerived.lean`), which also takes `shardMirrorShapeOk` and
+  `pcsBufferOk`; the row-size bound comes from the transcript bound.
+
+No counterexample exists to any of them. `WireBridge.verifyRootBytesStrictDerived`
+(`StrictDerived.lean`) drops the three from the per-shard checks;
+`verifyBatchBytesPinned_of_strictDerived` needs only `decodeKey`, `keyOk` and
+`programKeyBoundsOk`. The per-proof checks it still makes are `claimsAtMostOneOk`, the buffer
+bounds (row 11, which the deployed circuit lacks), `Stark.shapeOk` (whose quotient-domain conjunct,
+row 4, the deployed circuit lacks for traces of `2^29` and `2^30` rows), `zetaOk`,
+`pinningPointOk`, `shardMirrorShapeOk` and the byte checks, all of which the deployed circuit makes.
