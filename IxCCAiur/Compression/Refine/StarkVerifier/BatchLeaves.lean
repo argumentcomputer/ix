@@ -1,0 +1,225 @@
+import IxCCAiur.Compression.Refine.StarkVerifier.BatchRep
+import IxCCAiur.Compression.CompressWrapPure
+import Ix.Cert.MultiStarkSource.Obs.Names
+
+/-! # The callees of `StarkVerifier::verify_batch` (`Refine.StarkVerifier.BatchLeaves`)
+
+`StarkVerifier::verify_batch` refines `CompressWrapPure.verifyBatchWithFloor 1` through the
+refinement lemmas of its callees. This file states those lemmas as propositions (`…Leaf`), in
+the uniform shape of the refinement template: a recorded derivation (`ObsFn`) of the callee on
+arguments representing mirror values, with the execution bound on its calls, yields an extension
+of the heap, the acceptance of the mirror where the mirror can reject, and a result representing
+the mirror's result.
+
+A deployed check that asserts internally and returns `1` is stated against a `0`/`1` mirror
+function: its result is `natV` of that function, so an accepting derivation (result `1`) makes
+the mirror accept. Where the mirror inlines the check into `verifyBatchWithFloor`, the function
+is a small helper here (`shardCountOk`, `batchBoundsOk`, `closureWidthsOk`).
+
+`VerifyBatchLeaves` bundles the leaves whose proofs live outside this directory. -/
+
+set_option autoImplicit false
+
+namespace Refine.StarkVerifier
+
+open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
+open StarkWire CompressWrapPure
+open MultiStark (F)
+open Refine.ProofDes (headersL proofsL messagesL roundL extssL extsL countBound)
+
+/-- The source world of every lemma. -/
+abbrev W : World F := MultiStarkSource.Aggregate.W
+
+/-- The execution bound on recorded calls. -/
+abbrev Bounded (cs : List (Call F)) : Prop := FieldArgsBounded cs callBound
+
+/-! ## Mirror checks the mirror inlines -/
+
+/-- The shard count `n` is in `1 ..= 2^16` (`StarkVerifier::assert_shard_count_ok`). -/
+def shardCountOk (n : Nat) : Nat := if n == 0 || n > 65536 then 0 else 1
+
+/-- The lookup counts of the key and the row bounds of the headers
+(`StarkVerifier::assert_batch_bounds`). -/
+def batchBoundsOk (S : SysKey) (H : ShardHeaderList) : Nat :=
+  if lookupsCountOk S.circuits == 0 then 0
+  else batchRowsOk (circuitRowWeights S.circuits) H 0
+
+/-- Every closure pull names a ROM width of the key, and there are at most
+`#shards · #widths` pulls (`StarkVerifier::assert_closure_widths_ok`). -/
+def closureWidthsOk (C : SysCircuitList) (H : ShardHeaderList) (M : BatchMessageList) : Nat :=
+  let rw := systemRomWidths C
+  let cw := assertClosureWidthsLoop M rw 0
+  if cw.fst == 0 || cw.snd > shardHeaderListLen H * natListLen rw then 0 else 1
+
+/-! ## The key's bounds
+
+PROVISIONAL: stands in for the well-formedness of a key that `SystemDeserialize::read_system`
+yields (parameters and widths are `u16` limbs, the pinning flag is `0` or `1`, there are fewer
+than `2^16` circuits, one fixed-trace index per circuit). -/
+
+/-- The bounds of a decoded verifying key. -/
+def SysOk (S : SysKey) : Prop :=
+  S.params.logBlowup < 2 ^ 16 ∧ S.params.capHeight < 2 ^ 16 ∧
+    S.params.logFinalPolyLen < 2 ^ 16 ∧ S.params.maxLogArity < 2 ^ 16 ∧
+    S.params.numQueries < 2 ^ 16 ∧ S.params.commitPowBits < 2 ^ 16 ∧
+    S.params.queryPowBits < 2 ^ 16 ∧ S.params.pinning < 2 ∧
+    (circuitsL S.circuits).length < 2 ^ 16 ∧
+    (optIdxsL S.prepIndices).length = (circuitsL S.circuits).length ∧
+    ∀ c ∈ circuitsL S.circuits, c.mainWidth < 2 ^ 16 ∧ c.prepWidth < 2 ^ 16
+
+/-! ## Library leaves -/
+
+/-- `Lists::length` at the instance `fname` of the node enum `ename`: the length as a field
+element, heap unchanged. -/
+def LengthLeaf (fname ename : String) : Prop :=
+  ∀ {α : Type} (R : Heap F → α → SourceValue F → Prop) {xs : List α} {v r : SourceValue F}
+    {h h' : Heap F} {cs : List (Call F)},
+    Aiur.Library.List.RepList ename R h xs v → ObsFn W fname [v] h r h' cs →
+    h' = h ∧ r = .field (xs.length : F)
+
+/-- `Lists::concat` at the instance `fname` of the node enum `ename`: a list holding the
+concatenation, in an extension of the heap. -/
+def ConcatLeaf (fname ename : String) : Prop :=
+  ∀ {α : Type} (R : Heap F → α → SourceValue F → Prop), HeapMono₂ R →
+    ∀ {xs ys : List α} {xv yv r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
+    Aiur.Library.List.RepList ename R h xs xv → Aiur.Library.List.RepList ename R h ys yv →
+    ObsFn W fname [xv, yv] h r h' cs →
+    Heap.Extends h h' ∧ Aiur.Library.List.RepList ename R h' (xs ++ ys) r
+
+/-! ## Extension arithmetic -/
+
+/-- `Pcs::eg3_add` is `extAdd` on canonical elements. -/
+def Eg3AddLeaf : Prop :=
+  ∀ {a b : ExtGl} {av bv r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
+    RepExt h a av → RepExt h b bv → ObsFn W "Pcs::eg3_add" [av, bv] h r h' cs →
+    Heap.Extends h h' ∧ RepExt h' (extAdd a b) r
+
+/-- `StarkVerifier::ext_is_zero` is `extIsZero` on canonical elements. -/
+def ExtIsZeroLeaf : Prop :=
+  ∀ {e : ExtGl} {v r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
+    RepExt h e v → ObsFn W "StarkVerifier::ext_is_zero" [v] h r h' cs →
+    Heap.Extends h h' ∧ r = natV (extIsZero e)
+
+/-! ## Batch checks -/
+
+/-- `StarkVerifier::assert_shard_count_ok(k)`. -/
+def ShardCountLeaf : Prop :=
+  ∀ {x : F} {r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
+    ObsFn W "StarkVerifier::assert_shard_count_ok" [.field x] h r h' cs → Bounded cs →
+    Heap.Extends h h' ∧ r = natV (shardCountOk x.val)
+
+/-- `StarkVerifier::assert_batch_bounds(sys, headers)`. -/
+def BatchBoundsLeaf : Prop :=
+  ∀ {S : SysKey} {H : ShardHeaderList} {sv hv r : SourceValue F} {h h' : Heap F}
+    {cs : List (Call F)},
+    RepSys h S sv → SysOk S → RepHeaders h H hv → ProofDes.ShardHeaderListWf countBound H →
+    ObsFn W "StarkVerifier::assert_batch_bounds" [sv, hv] h r h' cs → Bounded cs →
+    Heap.Extends h h' ∧ r = natV (batchBoundsOk S H)
+
+/-- `StarkVerifier::assert_row_budget(sys, headers)`. -/
+def RowBudgetLeaf : Prop :=
+  ∀ {S : SysKey} {H : ShardHeaderList} {sv hv r : SourceValue F} {h h' : Heap F}
+    {cs : List (Call F)},
+    RepSys h S sv → SysOk S → RepHeaders h H hv → ProofDes.ShardHeaderListWf countBound H →
+    ObsFn W "StarkVerifier::assert_row_budget" [sv, hv] h r h' cs → Bounded cs →
+    Heap.Extends h h' ∧ r = natV (rowBudgetOk S H)
+
+/-- `StarkVerifier::assert_closure_pairs(messages, 0, 0)`. -/
+def ClosurePairsLeaf : Prop :=
+  ∀ {M : BatchMessageList} {mv r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
+    RepMessages h M mv → ProofDes.BatchMessageListWf countBound M →
+    ObsFn W "StarkVerifier::assert_closure_pairs" [mv, .field 0, .field 0] h r h' cs →
+    Bounded cs →
+    Heap.Extends h h' ∧ r = natV (assertClosurePairs M u64Zero u64Zero 0)
+
+/-- `StarkVerifier::assert_closure_widths_ok(circuits, headers, messages)`. -/
+def ClosureWidthsLeaf : Prop :=
+  ∀ {S : SysKey} {H : ShardHeaderList} {M : BatchMessageList} {cv hv mv r : SourceValue F}
+    {h h' : Heap F} {cs : List (Call F)},
+    RepSysCircuits h S.circuits cv → SysOk S → RepHeaders h H hv →
+    ProofDes.ShardHeaderListWf countBound H → RepMessages h M mv →
+    ProofDes.BatchMessageListWf countBound M →
+    ObsFn W "StarkVerifier::assert_closure_widths_ok" [cv, hv, mv] h r h' cs → Bounded cs →
+    Heap.Extends h h' ∧ r = natV (closureWidthsOk S.circuits H M)
+
+/-- `StarkVerifier::messages_acc(acc, messages, β, γ)`. -/
+def MessagesAccLeaf : Prop :=
+  ∀ {acc lch fch : ExtGl} {M : BatchMessageList} {av mv lv fv r : SourceValue F}
+    {h h' : Heap F} {cs : List (Call F)},
+    RepExt h acc av → RepMessages h M mv → ProofDes.BatchMessageListWf countBound M →
+    RepExt h lch lv → RepExt h fch fv →
+    ObsFn W "StarkVerifier::messages_acc" [av, mv, lv, fv] h r h' cs → Bounded cs →
+    Heap.Extends h h' ∧ (messagesAcc acc M lch fch).ok = 1 ∧
+      RepExt h' (messagesAcc acc M lch fch).lastAcc r
+
+/-! ## Batch transcript -/
+
+/-- `Transcript::batch_fiat_shamir(tlimbs, prep_cap, headers, messages)` (no pinning): the
+mirror accepts and the result is `(β, γ, input)`. -/
+def BatchFsLeaf : Prop :=
+  ∀ {tl : U64List} {cap : DigestBytesList} {H : ShardHeaderList} {M : BatchMessageList}
+    {tv cv hv mv r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
+    RepU64List h tl tv → RepDigestList h cap cv → RepHeaders h H hv →
+    ProofDes.ShardHeaderListWf countBound H → RepMessages h M mv →
+    ProofDes.BatchMessageListWf countBound M →
+    ObsFn W "Transcript::batch_fiat_shamir" [tv, cv, hv, mv] h r h' cs → Bounded cs →
+    Heap.Extends h h' ∧ (batchFiatShamir tl cap H M).ok = 1 ∧
+      ∃ lv fv iv, r = .tuple [lv, fv, iv] ∧ RepExt h' (batchFiatShamir tl cap H M).lch lv ∧
+        RepExt h' (batchFiatShamir tl cap H M).fch fv ∧
+        RepBytes h' (batchFiatShamir tl cap H M).input iv
+
+/-- `Transcript::pinned_fiat_shamir(tlimbs, prep_cap, headers, messages, pinned)`: the mirror
+accepts and the result is `(z₀, β, γ, input)`. -/
+def PinnedFsLeaf : Prop :=
+  ∀ {tl : U64List} {cap : DigestBytesList} {H : ShardHeaderList} {M : BatchMessageList}
+    {P : OpenedRound} {tv cv hv mv pv r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
+    RepU64List h tl tv → RepDigestList h cap cv → RepHeaders h H hv →
+    ProofDes.ShardHeaderListWf countBound H → RepMessages h M mv →
+    ProofDes.BatchMessageListWf countBound M → RepRound h P pv →
+    ProofDes.OpenedRoundWf countBound P →
+    ObsFn W "Transcript::pinned_fiat_shamir" [tv, cv, hv, mv, pv] h r h' cs → Bounded cs →
+    Heap.Extends h h' ∧ (pinnedFiatShamir tl cap H M P).ok = 1 ∧
+      ∃ zv lv fv iv, r = .tuple [zv, lv, fv, iv] ∧
+        RepExt h' (pinnedFiatShamir tl cap H M P).z0 zv ∧
+        RepExt h' (pinnedFiatShamir tl cap H M P).lch lv ∧
+        RepExt h' (pinnedFiatShamir tl cap H M P).fch fv ∧
+        RepBytes h' (pinnedFiatShamir tl cap H M P).input iv
+
+/-! ## The shard verifier -/
+
+/-- **`StarkVerifier::verify_shard(sys, header, shard, proof, input, β, γ, z₀, pins)`** is
+`verifyShardWithFloor 1`: the mirror accepts and the result is the shard's last accumulator. -/
+def VerifyShardLeaf : Prop :=
+  ∀ {S : SysKey} {hd : ShardHeader} {shard : Nat} {p : ShardProof} {inp : ByteList}
+    {lch fch z0 : ExtGl} {pins : ExtGlListList}
+    {sv hv pv iv lv fv zv nv r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
+    RepSys h S sv → SysOk S → RepHeader h hd hv → ProofDes.ShardHeaderWf countBound hd →
+    Canon shard → RepProof h p pv → ProofDes.ShardProofWf countBound p → RepBytes h inp iv →
+    RepExt h lch lv → RepExt h fch fv → RepExt h z0 zv → RepExtListList h pins nv →
+    ProofDes.ExtListListWf countBound pins →
+    ObsFn W "StarkVerifier::verify_shard" [sv, hv, natV shard, pv, iv, lv, fv, zv, nv] h r h' cs →
+    Bounded cs →
+    Heap.Extends h h' ∧ (verifyShardWithFloor 1 S hd shard p inp lch fch z0 pins).ok = 1 ∧
+      RepExt h' (verifyShardWithFloor 1 S hd shard p inp lch fch z0 pins).lastAcc r
+
+/-! ## The bundle -/
+
+open MultiStarkSource.Aggregate.Obs.Names in
+/-- **The callees of `StarkVerifier::verify_batch` proved outside this directory**. -/
+structure VerifyBatchLeaves : Prop where
+  lenHeaders : LengthLeaf «Lists::length<ProofDeserialize::ShardHeader>» headerNodeEnum
+  lenProofs : LengthLeaf «Lists::length<ProofDeserialize::Proof>» proofNodeEnum
+  concatClaims : ConcatLeaf «Lists::concat<&Lists::Node<[Field; 8]>>» u64ListNodeEnum
+  eg3Add : Eg3AddLeaf
+  extIsZero : ExtIsZeroLeaf
+  shardCount : ShardCountLeaf
+  batchBounds : BatchBoundsLeaf
+  rowBudget : RowBudgetLeaf
+  closurePairs : ClosurePairsLeaf
+  closureWidths : ClosureWidthsLeaf
+  messagesAcc : MessagesAccLeaf
+  batchFs : BatchFsLeaf
+  pinnedFs : PinnedFsLeaf
+  verifyShard : VerifyShardLeaf
+
+end Refine.StarkVerifier
