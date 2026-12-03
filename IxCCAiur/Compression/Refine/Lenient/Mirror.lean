@@ -112,6 +112,62 @@ def pcsBetasF (fuel : Nat) (input : ByteList) (comms : MerkleCapList) (witnesses
           { ok := tail.ok, vals := .cons sb.val tail.vals, state := tail.state }
 termination_by structural comms
 
+/-- The part of `pcsFriVerify` after the three samples: the query phase, given the column and
+opening challenges and the folding challenges. It draws no fuel-dependent sample. -/
+def pcsFriTail (stage1 stage2 qOpened : OpenedRound) (prepOpt : PreprocessedOpt)
+    (opening : FriProof) (s1c s2c qc prepCommit : DigestBytesList) (prepIndices : OptIdxList)
+    (logDegrees : NatList) (zeta : ExtGl)
+    (logBlowup logFinalPolyLen maxLogArity numQueries queryPowBits : Nat)
+    (pinning : Nat) (z0 : ExtGl) (distinctHs : NatList) (maxW maxOpen : Nat)
+    (colRes openRes betaRes : SampleExtNOut) : Nat :=
+  let colWeights := tensorWeights colRes.vals maxW
+  let openWeights := tensorWeights openRes.vals maxOpen
+  let inp1 := byteListAppend betaRes.state.input (extRowOnto opening.finalPoly .nil)
+  let inp2 := obsLogArities inp1 opening.commitPhaseOpenings
+  let qpwRes := pcsCheckWitness inp2 opening.queryPowWitness queryPowBits
+  if qpwRes.ok == 0 then 0 else
+  let arities := extractStepArities opening.commitPhaseOpenings
+  let logFinal := logBlowup + logFinalPolyLen
+  let logGmax := sumNatList arities + logFinal
+  if logGmax ≥ 33 then 0
+  else if heightsFit logDegrees logBlowup logGmax == 0 then 0
+  else
+    let indices := sampleQueryIndices qpwRes.state numQueries logGmax
+    match opening.inputOpenings with
+    | .cons boS1 (.cons boS2 (.cons boQ io3)) =>
+      let hall := heightsAll logDegrees logBlowup
+      if mmcsVerifyMulti s1c boS1.openedValues hall indices boS1.openingProof logGmax == 0 then 0
+      else if mmcsVerifyMulti s2c boS2.openedValues hall indices boS2.openingProof logGmax == 0 then 0
+      else if mmcsVerifyMulti qc boQ.openedValues hall indices boQ.openingProof logGmax == 0 then 0
+      else
+        let pCheck : PrepBatchCheckOut := match prepOpt with
+          | .noPreprocessed =>
+            match io3 with
+            | .nil => { ok := 1, rows := .nil }
+            | .cons _ _ => { ok := 0, rows := .nil }
+          | .somePreprocessed _ =>
+            match io3 with
+            | .cons boP .nil =>
+              let ph := heightsPrep logDegrees logBlowup prepIndices
+              let lp := heightsMax ph
+              let pIndices := dropIndexBits indices (logGmax - lp)
+              let ok := mmcsVerifyMulti prepCommit boP.openedValues ph pIndices boP.openingProof lp
+              { ok := ok, rows := boP.openedValues }
+            | _ => { ok := 0, rows := .nil }
+        if pCheck.ok == 0 then 0
+        else
+          let initBuckets := buildInitBuckets distinctHs openWeights
+          let heightInfos := buildHeightInfos distinctHs logBlowup zeta
+          let stepSibs := extractStepSibs opening.commitPhaseOpenings
+          let qLoop := queryLoop indices boS1.openedValues boS2.openedValues boQ.openedValues pCheck.rows
+            stepSibs arities initBuckets heightInfos colWeights stage1 stage2 qOpened prepOpt
+            prepIndices logDegrees zeta logBlowup logGmax logFinal maxLogArity betaRes.vals opening.finalPoly
+            pinning z0
+          if qLoop.ok == 0 then 0
+          else verifyCommitMulti opening.commitPhaseOpenings opening.commitPhaseCommits qLoop.allRows
+            indices logGmax maxLogArity
+    | _ => 0
+
 /-- `pcsFriVerify` with sampler fuel `fuel` in place of `64`. -/
 def pcsFriVerifyF (fuel : Nat) (postZetaInput : ByteList) (stage1 stage2 qOpened : OpenedRound)
     (prepOpt : PreprocessedOpt) (opening : FriProof)
@@ -142,55 +198,11 @@ def pcsFriVerifyF (fuel : Nat) (postZetaInput : ByteList) (stage1 stage2 qOpened
     if colRes.ok == 0 then 0 else
     let openRes := sampleExtNF fuel colRes.state kOpen
     if openRes.ok == 0 then 0 else
-    let colWeights := tensorWeights colRes.vals maxW
-    let openWeights := tensorWeights openRes.vals maxOpen
     let betaRes := pcsBetasF fuel openRes.state.input opening.commitPhaseCommits opening.commitPowWitnesses commitPowBits
     if betaRes.ok == 0 then 0 else
-    let inp1 := byteListAppend betaRes.state.input (extRowOnto opening.finalPoly .nil)
-    let inp2 := obsLogArities inp1 opening.commitPhaseOpenings
-    let qpwRes := pcsCheckWitness inp2 opening.queryPowWitness queryPowBits
-    if qpwRes.ok == 0 then 0 else
-    let arities := extractStepArities opening.commitPhaseOpenings
-    let logFinal := logBlowup + logFinalPolyLen
-    let logGmax := sumNatList arities + logFinal
-    if logGmax ≥ 33 then 0
-    else if heightsFit logDegrees logBlowup logGmax == 0 then 0
-    else
-      let indices := sampleQueryIndices qpwRes.state numQueries logGmax
-      match opening.inputOpenings with
-      | .cons boS1 (.cons boS2 (.cons boQ io3)) =>
-        let hall := heightsAll logDegrees logBlowup
-        if mmcsVerifyMulti s1c boS1.openedValues hall indices boS1.openingProof logGmax == 0 then 0
-        else if mmcsVerifyMulti s2c boS2.openedValues hall indices boS2.openingProof logGmax == 0 then 0
-        else if mmcsVerifyMulti qc boQ.openedValues hall indices boQ.openingProof logGmax == 0 then 0
-        else
-          let pCheck : PrepBatchCheckOut := match prepOpt with
-            | .noPreprocessed =>
-              match io3 with
-              | .nil => { ok := 1, rows := .nil }
-              | .cons _ _ => { ok := 0, rows := .nil }
-            | .somePreprocessed _ =>
-              match io3 with
-              | .cons boP .nil =>
-                let ph := heightsPrep logDegrees logBlowup prepIndices
-                let lp := heightsMax ph
-                let pIndices := dropIndexBits indices (logGmax - lp)
-                let ok := mmcsVerifyMulti prepCommit boP.openedValues ph pIndices boP.openingProof lp
-                { ok := ok, rows := boP.openedValues }
-              | _ => { ok := 0, rows := .nil }
-          if pCheck.ok == 0 then 0
-          else
-            let initBuckets := buildInitBuckets distinctHs openWeights
-            let heightInfos := buildHeightInfos distinctHs logBlowup zeta
-            let stepSibs := extractStepSibs opening.commitPhaseOpenings
-            let qLoop := queryLoop indices boS1.openedValues boS2.openedValues boQ.openedValues pCheck.rows
-              stepSibs arities initBuckets heightInfos colWeights stage1 stage2 qOpened prepOpt
-              prepIndices logDegrees zeta logBlowup logGmax logFinal maxLogArity betaRes.vals opening.finalPoly
-              pinning z0
-            if qLoop.ok == 0 then 0
-            else verifyCommitMulti opening.commitPhaseOpenings opening.commitPhaseCommits qLoop.allRows
-              indices logGmax maxLogArity
-      | _ => 0
+    pcsFriTail stage1 stage2 qOpened prepOpt opening s1c s2c qc prepCommit prepIndices logDegrees
+      zeta logBlowup logFinalPolyLen maxLogArity numQueries queryPowBits pinning z0 distinctHs maxW
+      maxOpen colRes openRes betaRes
 /-- `pinnedFiatShamir` with sampler fuel `fuel` in place of `64`. -/
 def pinnedFiatShamirF (fuel : Nat) (tlimbs : U64List) (prep : DigestBytesList)
     (headers : ShardHeaderList) (messages : BatchMessageList) (pinned : OpenedRound) : BatchChOut :=
@@ -407,7 +419,7 @@ theorem pcsBetasF_64 : pcsBetasF 64 = pcsBetas := by
 
 theorem pcsFriVerifyF_64 : pcsFriVerifyF 64 = pcsFriVerify := by
   funext
-  simp only [pcsFriVerifyF, pcsFriVerify, sampleExtNF_64, pcsBetasF_64]
+  simp only [pcsFriVerifyF, pcsFriTail, pcsFriVerify, sampleExtNF_64, pcsBetasF_64]
   rfl
 
 theorem batchChallengesF_64 : batchChallengesF 64 = batchChallenges := by
