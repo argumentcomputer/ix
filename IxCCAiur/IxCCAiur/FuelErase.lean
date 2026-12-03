@@ -3057,8 +3057,10 @@ theorem eraseCode?_mono_minFuel {P : Program} {plan : FuelPlan}
           | false => simp only [hfree, Bool.false_eq_true, ↓reduceIte] at hfb; cases hfb
         cases op with
         | natBeq =>
-          cases rest with
+          generalize hrestEq : rest = restVal
+          cases restVal with
           | case b' alts d =>
+            rw [hrestEq] at h ⊢
             dsimp only at h ⊢
             cases hcond : (y == b' && isSuccEqZero sv as) with
             | true =>
@@ -3078,14 +3080,19 @@ theorem eraseCode?_mono_minFuel {P : Program} {plan : FuelPlan}
                     rw [hfb] at h
                     simp only [Option.map_some, Option.some.injEq] at h
                     subst h
-                    have _ := selectAlt_size_le hsel
+                    have _ : falseBody.size < rest.size := by
+                      rw [hrestEq]
+                      have := selectAlt_size_le hsel
+                      simp only [Code.size]
+                      omega
                     rw [eraseCode?_mono_minFuel hle falseBody (hsub.ofEraseAssoc y) hfb]
                     rfl
             | false =>
               simp only [hcond, Bool.false_eq_true, ↓reduceIte] at h ⊢
-              exact hFallback .natBeq (.case b' alts d) (Nat.le_refl _) h
+              exact hFallback .natBeq (.case b' alts d) (by rw [hrestEq]; exact Nat.le_refl _) h
           | bind _ _ _ | jp _ _ _ _ _ | jmp _ _ | ret _ | tcall _ _ | trap =>
-            exact hFallback .natBeq _ (Nat.le_refl _) h
+            rw [hrestEq] at h ⊢
+            exact hFallback .natBeq _ (by rw [hrestEq]; exact Nat.le_refl _) h
         | _ => exact hFallback _ _ (Nat.le_refl _) h
   | .jp j ps isRec b c2 =>
     unfold eraseCode? at h ⊢
