@@ -57,19 +57,16 @@ knowledge error of the dispatching verifier after the key generation at `Q` quer
 
 with `κV = vmKeyedErr`, `κV Q = keyedBound PV sysV TV (NT_A + Q)`, for Ix's verifier.
 
-and the tree bound (`prob_tree_not_good_le_after`, `TwoKeyTreeBound`) at `Q` adversary queries is
-`nodeBound b d · (∑ i, twoKeyErr i (NS + (M + N_D)) + δ M)` with `M = NS + (Q + N_D)`.
-
 ## The two keys
 
 CertiFRI's keyed theorem bounds the experiment that generates the key first. With two keys one of
 them is generated second. The first (the aggregation key) is covered by
 `knowledgeSoundAfter_pairSetup`: the generation of the IxVM key is a public computation its
 adversary runs. The second is covered by CertiFRI's two-key theorem, whose experiment generates
-the root of the aggregation key's fixed traces before the IxVM key's. `twoKey_tree_not_good_le`
+the root of the aggregation key's fixed traces before the IxVM key's. `twoKey_knowledgeSoundAfter`
 takes the second as the statement `VmKeyedBound` (`KeyedKnowledgeBound` with setup `twoKeySetup`
 and key `Prod.snd`) with error `κV`; `vmKeyedBound_v6_569` proves it with
-`κV = vmKeyedErr = keyedBound PV sysV TV ∘ (NT_A + ·)`, and `ix_tree_not_good_le` uses that.
+`κV = vmKeyedErr = keyedBound PV sysV TV ∘ (NT_A + ·)`, and `ix_knowledgeSoundAfter` uses that.
 -/
 
 namespace Ix.Cert.Aggr.RecursionPinned
@@ -277,43 +274,28 @@ theorem vmKeyedBound_v6_569 {PV : Profile} {kV : Key} {sysV : System Goldilocks 
       hTV hmaV hblV hqnV hqpowV hcpowV hadmV hpinOkV hmainOkV hplainCV s₀ sysA TA
   exact ⟨vV, hvV, h⟩
 
-/-- **The tree bound for two generated keys.** There are computations of the two node checks
-such that, for every choice of the aggregation circuit's children and hash tables satisfying
-`CircuitVerifies` and the recursion heuristic after the key generation, every adversary that runs
-after the key generation, reads both roots and makes at most `Q` queries, and every depth `d`:
-the probability that the tree's verifier accepts the root while some node at depth at most `d` of
-the extracted tree has an invalid witness is at most
-`nodeBound b d · (∑ i, twoKeyErr i (NS + (M + N_D)) + δ M)`, `M = NS + (Q + N_D)`, `NS` the
-query bound of the key generation and `N_D` that of the tree's verifier. -/
-def TwoKeyTreeBound (PA PV : Profile) (kA kV : Key) (msgsOf : ByteArray → ByteArray)
+/-- **Knowledge soundness of the two-key verifier.** There are computations of the two node
+checks such that the verifier of the tree, which dispatches on the family of the node's key, is
+knowledge-sound after the key generation `twoKeySetup`, with the validity of the node's family and
+error `Q ↦ ∑ i, twoKeyErr i (NS + (Q + N_D))`, `NS` the query bound of the key generation and
+`N_D` that of the dispatching verifier. -/
+def TwoKeyKnowledgeBound (PA PV : Profile) (kA kV : Key) (msgsOf : ByteArray → ByteArray)
     (sysA sysV : System Goldilocks Digest) (TA TV : FixedTrace Goldilocks) (κV : ℕ → ℝ) : Prop :=
   ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
     (hvA : ComputesByteVerifier (fixedCheckOf PA kA sysA TA) (nodeQueries PA sysA TA) vA)
     (vV : Digest × PinnedBatch → OracleComp ByteAns Bool)
     (hvV : ComputesByteVerifier (fixedCheckOf PV kV sysV TV) (nodeQueries PV sysV TV) vV),
-    ∀ (children : Log ByteAns → ByteNode → List ByteNode)
-      (calls : Log ByteAns → ByteNode → ByteNode → Log ByteAns) (b : ℕ),
-      CircuitVerifies (twoKeyRecSystem PA PV kA kV msgsOf hvA hvV children calls) b →
-      ∀ δ : ℕ → ℝ,
-      InCircuitHashesAreOracleQueriesAfter (twoKeySetup sysA TA sysV TV)
-        (twoKeyRecSystem PA PV kA kV msgsOf hvA hvV children calls) δ →
-      ∀ (A : Type) (adv : Digest × Digest → OracleComp ByteAns A) (Q : ℕ),
-        (∀ k, (adv k).QueryBound Q) → ∀ (root : (Digest × Digest) × A → ByteNode) (d : ℕ),
-        let R := twoKeyRecSystem PA PV kA kV msgsOf hvA hvV children calls
-        let NS := fixedRootQueries starkModel sysA TA + fixedRootQueries starkModel sysV TV
-        prob (fun r l => r.2 = true ∧ ∃ p : List ℕ, p.length ≤ d ∧
-            ∃ n, nodeAt R.children l (root r.1) p = some n ∧ ¬ R.Good l n)
-          (experiment R.verifier (afterSetup (twoKeySetup sysA TA sysV TV) adv) root) [] ≤
-          (nodeBound b d : ℝ) *
-            ((∑ i, twoKeyErr PA PV sysA sysV TA TV κV i
-                (NS + ((NS + (Q + R.verifier.queries)) + R.verifier.queries))) +
-              δ (NS + (Q + R.verifier.queries)))
+    KnowledgeSoundAfter (twoKeySetup sysA TA sysV TV) (twoKeyVerifier PA PV kA kV msgsOf hvA hvV)
+      (twoKeyGood PA PV kA kV sysA sysV TA TV)
+      fun Q => ∑ i, twoKeyErr PA PV sysA sysV TA TV κV i
+        ((fixedRootQueries starkModel sysA TA + fixedRootQueries starkModel sysV TV) +
+          (Q + (twoKeyVerifier PA PV kA kV msgsOf hvA hvV).queries))
 
-/-- **Recursive knowledge soundness of the two-key tree of the pinned verifier**, from the
-hypotheses of CertiFRI's keyed knowledge theorem for the aggregation template, the hypotheses
-that make the IxVM template's keys read back, and CertiFRI's keyed bound for the IxVM key
-generated second (`VmKeyedBound`). -/
-theorem twoKey_tree_not_good_le {PA PV : Profile} {kA kV : Key}
+/-- **Knowledge soundness of the two-key verifier of the pinned verifier**, from the hypotheses of
+CertiFRI's keyed knowledge theorem for the aggregation template, the hypotheses that make the
+IxVM template's keys read back, and CertiFRI's keyed bound for the IxVM key generated second
+(`VmKeyedBound`). -/
+theorem twoKey_knowledgeSoundAfter {PA PV : Profile} {kA kV : Key}
     {sysA sysV : System Goldilocks Digest} {TA TV : FixedTrace Goldilocks}
     (msgsOf : ByteArray → ByteArray)
     (hwA : kA.wireOk = true) (hckA : (keyWith kA default).check = true)
@@ -327,12 +309,11 @@ theorem twoKey_tree_not_good_le {PA PV : Profile} {kA kV : Key}
     (hwV : kV.wireOk = true) (hckV : (keyWith kV default).check = true)
     (hksV : (keyWith kV default).toPinnedSystem = some sysV) {κV : ℕ → ℝ}
     (hVM : VmKeyedBound PV kV sysA sysV TA TV κV) :
-    TwoKeyTreeBound PA PV kA kV msgsOf sysA sysV TA TV κV := by
-  unfold TwoKeyTreeBound
+    TwoKeyKnowledgeBound PA PV kA kV msgsOf sysA sysV TA TV κV := by
   obtain ⟨vA, hvA, hKA⟩ := keyedKnowledgeBound_v6_569 hwA hckA hksA hTA hmaA hblA hqnA hqpowA
     hcpowA hadmA hpinOkA hmainOkA hplainCA s₀
   obtain ⟨vV, hvV, hKV⟩ := hVM
-  refine ⟨vA, hvA, vV, hvV, fun children calls b hC δ hH A adv Q hQ root d => ?_⟩
+  refine ⟨vA, hvA, vV, hvV, ?_⟩
   have hSA : (keygenRoot sysA TA).QueryBound (fixedRootQueries starkModel sysA TA) :=
     queryBound_keygenRootComp .v6Batch sysA TA
   have hSV : (keygenRoot sysV TV).QueryBound (fixedRootQueries starkModel sysV TV) :=
@@ -355,20 +336,18 @@ theorem twoKey_tree_not_good_le {PA PV : Profile} {kA kV : Key}
       (VerifyBytesPinnedKeyed.decodeKey_keyWith (Key.wireOk_spec hwV) hckV)
       (VerifyBytesPinnedKeyed.keyWith_toPinnedSystem hksV) hS Prod.snd
       (fun _ _ hk => rootIs_pairSetup hk) hKV
-  have hD := knowledgeSoundAfter_dispatch hS (familyIdx kA kV)
+  exact knowledgeSoundAfter_dispatch hS (familyIdx kA kV)
     (twoKeyVerifiers PA PV kA kV msgsOf hvA hvV) (twoKeyGoods PA PV kA kV sysA sysV TA TV)
     (twoKeyErr PA PV sysA sysV TA TV κV) fun i => by cases i; exacts [hV, hA]
-  exact prob_tree_not_good_le_after (twoKeyRecSystem PA PV kA kV msgsOf hvA hvV children calls) hC
-    hS hD hH adv hQ root d
 
 /-! ## Ix's verifier -/
 
-/-- **The tree of `Ix.Cert.MultiStark.verifyBatchBytes`**: `twoKey_tree_not_good_le` at the Aiur
-profiles of the two keys (`Pinned.aiurProfile`) with the messages a proof carries
+/-- **The two-key verifier of `Ix.Cert.MultiStark.verifyBatchBytes`**: `twoKey_knowledgeSoundAfter`
+at the Aiur profiles of the two keys (`Pinned.aiurProfile`) with the messages a proof carries
 (`Pinned.proofMessagesBytes`), the arguments `verifyBatchBytes` passes to the pinned byte-level
 verifier (`Pinned.verifyBatchBytes_pinnedOf`), with the IxVM key's bound from CertiFRI's two-key
 theorem (`vmKeyedBound_v6_569`). -/
-theorem ix_tree_not_good_le {kA kV : Key} {sysA sysV : System Goldilocks Digest}
+theorem ix_knowledgeSoundAfter {kA kV : Key} {sysA sysV : System Goldilocks Digest}
     {TA TV : FixedTrace Goldilocks}
     (hwA : kA.wireOk = true) (hckA : (keyWith kA default).check = true)
     (hksA : (keyWith kA default).toPinnedSystem = some sysA) (hTA : fixedTraceOk sysA TA = true)
@@ -394,12 +373,12 @@ theorem ix_tree_not_good_le {kA kV : Key} {sysA sysV : System Goldilocks Digest}
       (Ix.Cert.MultiStark.Pinned.aiurProfile kV).bounds sysV = true)
     (hmainOkV : Admissible.mainWidthOk sysV = true)
     (hplainCV : Admissible.constraintsPlainOk sysV = true) :
-    TwoKeyTreeBound (Ix.Cert.MultiStark.Pinned.aiurProfile kA)
+    TwoKeyKnowledgeBound (Ix.Cert.MultiStark.Pinned.aiurProfile kA)
       (Ix.Cert.MultiStark.Pinned.aiurProfile kV) kA kV Ix.Cert.MultiStark.Pinned.proofMessagesBytes
       sysA sysV TA TV
       (vmKeyedErr (Ix.Cert.MultiStark.Pinned.aiurProfile kV) sysA sysV TA TV) :=
-  twoKey_tree_not_good_le _ hwA hckA hksA hTA hmaA hblA hqnA hqpowA hcpowA hadmA hpinOkA hmainOkA
-    hplainCA s₀ hwV hckV hksV (vmKeyedBound_v6_569 sysA TA hwV hckV hksV hTV hmaV hblV hqnV hqpowV
-      hcpowV hadmV hpinOkV hmainOkV hplainCV s₀)
+  twoKey_knowledgeSoundAfter _ hwA hckA hksA hTA hmaA hblA hqnA hqpowA hcpowA hadmA hpinOkA
+    hmainOkA hplainCA s₀ hwV hckV hksV (vmKeyedBound_v6_569 sysA TA hwV hckV hksV hTV hmaV hblV
+      hqnV hqpowV hcpowV hadmV hpinOkV hmainOkV hplainCV s₀)
 
 end Ix.Cert.Aggr.RecursionPinned

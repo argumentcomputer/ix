@@ -3,13 +3,13 @@ import CertiFriProofs.Theory.Oracle.Replay
 
 set_option autoImplicit false
 
-/-! # Knowledge soundness of recursive proof trees in the random-oracle model (`Ix.Cert.Aggr.Recursion`)
+/-! # Verifiers and experiments in the random-oracle model (`Ix.Cert.Aggr.Recursion`)
 
 A recursive proof system verifies, inside the circuit of a parent proof, the proofs of its
 children. A random-oracle soundness theorem for the verifier does not transfer through such a
 circuit: the verifier queries an oracle, the circuit evaluates a concrete hash function. This file
-states the composition in the random-oracle model of `CertiFri.Oracle` with the gap isolated in
-one named hypothesis, and proves everything else.
+sets up the model of `CertiFri.Oracle` in which the root proof is analysed; the children are
+covered by the recursive-composition assumption of `Ix.Cert.Aggr.RecursionPcd`.
 
 ## The model
 
@@ -25,39 +25,21 @@ one named hypothesis, and proves everything else.
 * `RecSystem`: the verifier, the validity `Good` of the extracted witness, the child nodes the
   extracted witness carries (`children`), and for each child the hash evaluations the circuit
   used to verify it (`calls`), as a table of query/answer pairs.
-* `CircuitVerifies R b`: what the circuit enforces on a valid extracted witness: at most `b`
-  children, and for each child, the verifier answered from the circuit's table accepts without
-  any evaluation outside the table.
+* `nodeAt`: the node at a path of child indices in the tree extracted from a log.
 
-## The named assumption
-
-`InCircuitHashesAreOracleQueries R δ`: for every adversary with at most `Q` queries, the
-probability that the verifier accepts a node whose extracted witness is valid while some
-hash evaluation the circuit used to verify a child is not the oracle's logged answer is at most
-`δ Q`. This is the recursion heuristic: the circuit's evaluations of the hash function are treated
-as oracle queries of the prover. It is a hypothesis, not a theorem: a circuit computing a fixed
-hash function cannot be shown to agree with a random oracle, and for a literal uniformly random
-oracle and a table of concrete hash values it fails (`not_inCircuitHashesAreOracleQueries`
-exhibits a circuit table the oracle never answered). It is the idealisation under which recursive
-arguments built from hash-based SNARKs are analysed; an attack on the instantiated system that
-the idealised bound excludes refutes it.
-
-## The theorem
-
-`prob_tree_not_good_le`: for every adversary with at most `Q` queries outputting a root node, and
-every depth `d`, the probability that the root verifier accepts while some node at depth at most
-`d` of the tree extracted from the final log has an invalid witness is at most
-`(∑_{k ≤ d} b ^ k) · (κ (Q + N) + δ (Q + N))`, with `N` the verifier's query bound. The tree is
-extracted straight-line: every node is read off the one final log. The error is one knowledge
-error and one heuristic error per node position, at the query budget of the adversary followed
-by one verification; on the event bounded, the verifications of the children add no queries.
-`prob_tree_not_holds_le` turns invalid witnesses into false node statements through any
-predicate that valid witnesses imply.
-
-The proof goes through `logged`, a run that returns its own log, so that a reduction can run the
-adversary and the verifier and then read a node off the log, as a straight-line extractor does;
+`logged` is a run that returns its own log, so that a reduction can run the adversary and the
+verifier and then read a node off the log, as a straight-line extractor does;
 `prob_le_experiment_logged` bounds an event of the root experiment by an event of an experiment
 whose output is that node.
+
+## A refuted shape
+
+`InCircuitHashesAreOracleQueries R δ` asks that the hash evaluations a valid witness's circuit
+used to verify its children be, outside an event of probability `δ Q`, the answers the oracle gave
+in the experiment. A circuit that evaluates a fixed hash computes these values without querying
+the oracle, so the shape fails: `not_inCircuitHashesAreOracleQueries` exhibits an accepted node
+with a valid witness whose circuit table holds an evaluation the oracle never answered, which
+forces `δ 0 ≥ 1`.
 -/
 
 namespace Ix.Cert.Aggr.Recursion
@@ -177,23 +159,6 @@ theorem outcome_eq_of_stays {c : OracleComp Y α} {l l' : Log Y} {a a' : α}
 def CallsLogged (T l : Log Y) : Prop :=
   ∀ x y, T.dlookup x = some y → l.dlookup x = some y
 
-/-- A run answered entirely from the table `T`, whose answers the log `l` holds, is answered
-entirely from `l`, with the same result. -/
-theorem outcome_of_callsLogged {c : OracleComp Y α} {T l : Log Y} {a : α}
-    (h : Outcome c T a T) (hT : CallsLogged T l) : Outcome c l a l := by
-  induction c with
-  | pure b => exact ⟨h.1, rfl⟩
-  | queryBind x k ih =>
-    cases hx : T.dlookup x with
-    | some y =>
-      exact (outcome_queryBind_of_lookup (hT x y hx) k a l).mpr
-        (ih y ((outcome_queryBind_of_lookup hx k a T).mp h))
-    | none =>
-      obtain ⟨y, hy⟩ := (outcome_queryBind_of_fresh hx k a T).mp h
-      have := hy.prefix.length_le
-      rw [List.length_append, List.length_singleton] at this
-      omega
-
 end Stays
 
 /-! ## Verifiers, experiments and knowledge soundness -/
@@ -264,29 +229,16 @@ structure RecSystem (Y : X → Type) (Node : Type) where
   /-- The hash evaluations the circuit of the node used to verify the child. -/
   calls : Log Y → Node → Node → Log Y
 
-/-- **What the recursive circuit enforces on a valid witness**: at most `b` children, and for
-every child, the verifier answered from the circuit's table of hash evaluations accepts it
-without an evaluation outside the table. -/
-structure CircuitVerifies (R : RecSystem Y Node) (b : ℕ) : Prop where
-  /-- A valid witness carries at most `b` children. -/
-  arity : ∀ l n, R.Good l n → (R.children l n).length ≤ b
-  /-- The in-circuit verifier, answered from the circuit's table, accepts every child. -/
-  verifies : ∀ l n, R.Good l n → ∀ c ∈ R.children l n,
-    Outcome (R.verifier.verifyM c) (R.calls l n c) true (R.calls l n c)
+/-- **A refuted shape: the circuit's hash evaluations as oracle queries.** For every adversary
+with at most `Q` queries and every output map, the probability that the verifier accepts the
+output, its extracted witness is valid, and some hash evaluation its circuit used to verify a
+child is not the answer the oracle gave in the experiment (`¬ CallsLogged`) is at most `δ Q`.
 
-/-- **The recursion heuristic (the named assumption).** For every adversary with at most `Q`
-queries and every output map, the probability that the verifier accepts the output, its
-extracted witness is valid, and some hash evaluation its circuit used to verify a child is not
-the answer the oracle gave in the experiment (`¬ CallsLogged`) is at most `δ Q`.
-
-In words: the circuit's hash evaluations behave as queries of the prover to the random oracle.
-This cannot be proved for a circuit that evaluates a fixed hash function, and it is false for a
-literal uniformly random oracle against a table of concrete hash values
-(`not_inCircuitHashesAreOracleQueries`). For a circuit computing a concrete hash (the deployed
-aggregation circuit computes keyed BLAKE3) it fails with `δ` close to `1`: an honest prover
-computes the child tables without oracle queries, so they are not the oracle's answers. Theorems
-under it are lemmas about idealised systems, not soundness of the deployed system; the
-recursive-composition assumption of `Ix.Cert.Aggr.RecursionPcd` replaces it. -/
+The shape fails for a circuit that evaluates a fixed hash function. The circuit computes its
+table entries itself, so the experiment need not query the oracle at them, and an accepted node
+with a valid witness whose table holds an unqueried entry makes the event certain
+(`not_inCircuitHashesAreOracleQueries`: `δ 0 ≥ 1`). For the deployed aggregation circuit, which
+computes keyed BLAKE3, an honest prover produces such tables with no oracle query at all. -/
 def InCircuitHashesAreOracleQueries (R : RecSystem Y Node) (δ : ℕ → ℝ) : Prop :=
   ∀ (A : Type) (adv : OracleComp Y A) (Q : ℕ), adv.QueryBound Q → ∀ out : A → Node,
     prob (fun r l => Accepts R.verifier l (out r.1) ∧ R.Good l (out r.1) ∧
@@ -302,98 +254,6 @@ def nodeAt (children : Log Y → Node → List Node) (l : Log Y) : Node → List
     match (children l n)[i]? with
     | some c => nodeAt children l c p
     | none => none
-
-/-- The node at the path `p` below `n₀` exists, its verifier accepts from `l` without a fresh
-query, and its extracted witness is not valid. -/
-def NodeFails (R : RecSystem Y Node) (l : Log Y) (n₀ : Node) (p : List ℕ) : Prop :=
-  ∃ n, nodeAt R.children l n₀ p = some n ∧ Outcome (R.verifier.verifyM n) l true l ∧
-    ¬ R.Good l n
-
-/-- The node at the path `p` below `n₀` exists, its verifier accepts from `l` without a fresh
-query, its extracted witness is valid, and its circuit verified a child with a hash evaluation
-that is not the logged answer. -/
-def NodeCallsUnlogged (R : RecSystem Y Node) (l : Log Y) (n₀ : Node) (p : List ℕ) : Prop :=
-  ∃ n, nodeAt R.children l n₀ p = some n ∧ Outcome (R.verifier.verifyM n) l true l ∧
-    R.Good l n ∧ ∃ c ∈ R.children l n, ¬ CallsLogged (R.calls l n c) l
-
-omit [∀ x, Fintype (Y x)] in
-/-- **The deterministic core.** Below a node whose verifier accepts from `l` without a fresh
-query, an invalid witness at depth `|p|` gives, at a path no longer than `p` with indices below
-the arity bound, a node whose witness is invalid though its verifier accepts, or a node whose
-circuit verified a child with an unlogged hash evaluation. -/
-theorem exists_bad_of_not_good {R : RecSystem Y Node} {b : ℕ} (hC : CircuitVerifies R b)
-    {l : Log Y} :
-    ∀ (p : List ℕ) (n m : Node), Outcome (R.verifier.verifyM n) l true l →
-      nodeAt R.children l n p = some m → ¬ R.Good l m →
-      ∃ q : List ℕ, q.length ≤ p.length ∧ (∀ i ∈ q, i < b) ∧
-        (NodeFails R l n q ∨ NodeCallsUnlogged R l n q)
-  | [], n, m, hacc, hm, hbad => by
-    simp only [nodeAt, Option.some.injEq] at hm
-    subst hm
-    exact ⟨[], le_rfl, by simp, Or.inl ⟨n, rfl, hacc, hbad⟩⟩
-  | i :: p, n, m, hacc, hm, hbad => by
-    by_cases hG : R.Good l n
-    · cases hci : (R.children l n)[i]? with
-      | none => simp [nodeAt, hci] at hm
-      | some c =>
-        obtain ⟨hlt, hceq⟩ := List.getElem?_eq_some_iff.mp hci
-        have hmem : c ∈ R.children l n := hceq ▸ List.getElem_mem hlt
-        have hi : i < b := lt_of_lt_of_le hlt (hC.arity l n hG)
-        by_cases hT : CallsLogged (R.calls l n c) l
-        · have hacc' := outcome_of_callsLogged (hC.verifies l n hG c hmem) hT
-          have hm' : nodeAt R.children l c p = some m := by simpa [nodeAt, hci] using hm
-          obtain ⟨q, hq, hqb, hbadq⟩ := exists_bad_of_not_good hC p c m hacc' hm' hbad
-          have hnode : ∀ q', nodeAt R.children l n (i :: q') = nodeAt R.children l c q' :=
-            fun q' => by simp [nodeAt, hci]
-          refine ⟨i :: q, by simp only [List.length_cons]; omega, ?_, ?_⟩
-          · intro j hj
-            rcases List.mem_cons.mp hj with rfl | hj
-            · exact hi
-            · exact hqb j hj
-          · unfold NodeFails NodeCallsUnlogged
-            simp only [hnode]
-            exact hbadq
-        · exact ⟨[], by simp, by simp, Or.inr ⟨n, rfl, hacc, hG, c, hmem, hT⟩⟩
-    · exact ⟨[], by simp, by simp, Or.inl ⟨n, rfl, hacc, hG⟩⟩
-
-/-! ## Node positions -/
-
-/-- The paths of length `k` with every index below `b`. -/
-def pathsOfLength (b : ℕ) : ℕ → List (List ℕ)
-  | 0 => [[]]
-  | k + 1 => (List.range b).flatMap fun i => (pathsOfLength b k).map (i :: ·)
-
-/-- The paths of length at most `d` with every index below `b`. -/
-def paths (b d : ℕ) : List (List ℕ) := (List.range (d + 1)).flatMap (pathsOfLength b)
-
-/-- The number of node positions in a tree of arity `b` and depth `d`. -/
-def nodeBound (b d : ℕ) : ℕ := ∑ k ∈ Finset.range (d + 1), b ^ k
-
-theorem mem_pathsOfLength {b : ℕ} : ∀ {p : List ℕ}, (∀ i ∈ p, i < b) →
-    p ∈ pathsOfLength b p.length
-  | [], _ => by simp [pathsOfLength]
-  | i :: p, h => by
-    simp only [List.length_cons, pathsOfLength, List.mem_flatMap, List.mem_range, List.mem_map]
-    exact ⟨i, h i (by simp), p, mem_pathsOfLength fun j hj => h j (by simp [hj]), rfl⟩
-
-theorem mem_paths {b d : ℕ} {p : List ℕ} (hp : p.length ≤ d) (hb : ∀ i ∈ p, i < b) :
-    p ∈ paths b d := by
-  simp only [paths, List.mem_flatMap, List.mem_range]
-  exact ⟨p.length, by omega, mem_pathsOfLength hb⟩
-
-theorem length_pathsOfLength (b : ℕ) : ∀ k, (pathsOfLength b k).length = b ^ k
-  | 0 => rfl
-  | k + 1 => by
-    simp [pathsOfLength, List.length_flatMap, length_pathsOfLength b k, pow_succ, mul_comm]
-
-theorem length_paths (b d : ℕ) : (paths b d).length = nodeBound b d := by
-  induction d with
-  | zero => simp [paths, nodeBound, length_pathsOfLength]
-  | succ d ih =>
-    have hsplit : paths b (d + 1) = paths b d ++ pathsOfLength b (d + 1) := by
-      simp [paths, List.range_succ, List.flatMap_append]
-    rw [hsplit, List.length_append, ih, length_pathsOfLength, nodeBound, nodeBound,
-      Finset.sum_range_succ _ (d + 1)]
 
 /-- The union bound over a list of events. -/
 theorem prob_exists_mem_le [∀ x, Nonempty (Y x)] {α β : Type} (E : β → α → Log Y → Prop)
@@ -457,89 +317,7 @@ theorem root_stays {V : RomVerifier Y Node} {A : Type} {adv : OracleComp Y A} {r
   subst hacc
   exact hv.replay (List.prefix_refl _)
 
-/-! ## The composition theorem -/
-
-/-- **Knowledge soundness of recursive proof trees.** For a recursive system whose circuit
-verifies at most `b` children of a valid witness (`CircuitVerifies`), whose verifier is
-knowledge-sound with error `κ` (`KnowledgeSound`), under the recursion heuristic with error `δ`
-(`InCircuitHashesAreOracleQueries`): for every adversary with at most `Q` queries outputting a
-root node and every depth `d`, the probability that the verifier accepts the root while some
-node at depth at most `d` of the tree extracted from the final log has an invalid witness is at
-most `nodeBound b d · (κ (Q + N) + δ (Q + N))`, `N` the verifier's query bound and
-`nodeBound b d = ∑_{k ≤ d} b ^ k` the number of node positions. -/
-theorem prob_tree_not_good_le [Inhabited Node] (R : RecSystem Y Node) {b : ℕ}
-    (hC : CircuitVerifies R b) {κ δ : ℕ → ℝ} (hKS : KnowledgeSound R.verifier R.Good κ)
-    (hH : InCircuitHashesAreOracleQueries R δ) {A : Type} (adv : OracleComp Y A) {Q : ℕ}
-    (hQ : adv.QueryBound Q) (root : A → Node) (d : ℕ) :
-    prob (fun r l => r.2 = true ∧ ∃ p : List ℕ, p.length ≤ d ∧
-        ∃ n, nodeAt R.children l (root r.1) p = some n ∧ ¬ R.Good l n)
-      (experiment R.verifier adv root) [] ≤
-      (nodeBound b d : ℝ) * (κ (Q + R.verifier.queries) + δ (Q + R.verifier.queries)) := by
-  set N := Q + R.verifier.queries
-  set E₀ := experiment R.verifier adv root
-  have hE₀ : E₀.QueryBound N := queryBound_experiment R.verifier hQ root
-  have hL : (logged E₀ []).QueryBound N := queryBound_logged hE₀ []
-  let pick : List ℕ → A × Bool → Log Y → Node := fun q r l =>
-    (nodeAt R.children l (root r.1) q).getD default
-  have hpick : ∀ {q r l n}, nodeAt R.children l (root (r : A × Bool).1) q = some n →
-      pick q r l = n := fun h => by simp only [pick, h, Option.getD_some]
-  have hFails : ∀ q, prob (fun r l => NodeFails R l (root r.1) q) E₀ [] ≤ κ N := fun q =>
-    (prob_le_experiment_logged R.verifier E₀ (pick q) (fun l n => ¬ R.Good l n)
-      (fun r l => NodeFails R l (root r.1) q) fun r l _ h => by
-        obtain ⟨n, hn, hacc, hbad⟩ := h
-        rw [hpick hn]
-        exact ⟨hacc, hbad⟩).trans
-      (hKS _ (logged E₀ []) N hL fun r => pick q r.1 r.2)
-  have hCalls : ∀ q, prob (fun r l => NodeCallsUnlogged R l (root r.1) q) E₀ [] ≤ δ N :=
-    fun q =>
-    (prob_le_experiment_logged R.verifier E₀ (pick q)
-      (fun l n => R.Good l n ∧ ∃ c ∈ R.children l n, ¬ CallsLogged (R.calls l n c) l)
-      (fun r l => NodeCallsUnlogged R l (root r.1) q) fun r l _ h => by
-        obtain ⟨n, hn, hacc, hG, hc⟩ := h
-        rw [hpick hn]
-        exact ⟨hacc, hG, hc⟩).trans
-      (hH _ (logged E₀ []) N hL fun r => pick q r.1 r.2)
-  have hcover : prob (fun r l => r.2 = true ∧ ∃ p : List ℕ, p.length ≤ d ∧
-        ∃ n, nodeAt R.children l (root r.1) p = some n ∧ ¬ R.Good l n) E₀ [] ≤
-      prob (fun r l => ∃ q ∈ paths b d,
-        NodeFails R l (root r.1) q ∨ NodeCallsUnlogged R l (root r.1) q) E₀ [] := by
-    refine prob_mono_of_outcome fun r l hr ⟨hacc, p, hp, n, hn, hbad⟩ => ?_
-    obtain ⟨q, hq, hqb, hbadq⟩ :=
-      exists_bad_of_not_good hC p (root r.1) n (root_stays hr hacc) hn hbad
-    exact ⟨q, mem_paths (hq.trans hp) hqb, hbadq⟩
-  refine hcover.trans ((prob_exists_mem_le _ E₀ [] (paths b d)).trans ?_)
-  calc ((paths b d).map fun q => prob (fun r l =>
-          NodeFails R l (root r.1) q ∨ NodeCallsUnlogged R l (root r.1) q) E₀ []).sum
-      ≤ ((paths b d).map fun _ => κ N + δ N).sum :=
-        List.sum_le_sum fun q _ =>
-          (prob_or_le _ _ E₀ []).trans (add_le_add (hFails q) (hCalls q))
-    _ = (nodeBound b d : ℝ) * (κ N + δ N) := by
-        rw [List.map_const', List.sum_replicate, nsmul_eq_mul, length_paths]
-
-/-- **Node statements.** Under the hypotheses of `prob_tree_not_good_le`, for any predicate
-`Holds` that a valid extracted witness implies (for a leaf: its statement holds; for an
-aggregation node: its local aggregation relation), the probability that the verifier accepts the
-root while some node at depth at most `d` of the extracted tree does not satisfy `Holds` has the
-same bound. -/
-theorem prob_tree_not_holds_le [Inhabited Node] (R : RecSystem Y Node) {b : ℕ}
-    (hC : CircuitVerifies R b) {κ δ : ℕ → ℝ} (hKS : KnowledgeSound R.verifier R.Good κ)
-    (hH : InCircuitHashesAreOracleQueries R δ) (Holds : Log Y → Node → Prop)
-    (hHolds : ∀ l n, R.Good l n → Holds l n) {A : Type} (adv : OracleComp Y A) {Q : ℕ}
-    (hQ : adv.QueryBound Q) (root : A → Node) (d : ℕ) :
-    prob (fun r l => r.2 = true ∧ ∃ p : List ℕ, p.length ≤ d ∧
-        ∃ n, nodeAt R.children l (root r.1) p = some n ∧ ¬ Holds l n)
-      (experiment R.verifier adv root) [] ≤
-      (nodeBound b d : ℝ) * (κ (Q + R.verifier.queries) + δ (Q + R.verifier.queries)) :=
-  (prob_mono (fun _ _ ⟨hacc, p, hp, n, hn, hnh⟩ =>
-    ⟨hacc, p, hp, n, hn, fun hg => hnh (hHolds _ _ hg)⟩) _ _).trans
-    (prob_tree_not_good_le R hC hKS hH adv hQ root d)
-
-/-! ## Controls
-
-`chain` satisfies every hypothesis of `prob_tree_not_good_le` with an extracted tree of every
-depth, so the hypotheses are jointly satisfiable and the theorem is not vacuous. `unloggedCall`
-shows that `InCircuitHashesAreOracleQueries` is not automatic: a circuit table holding an
-evaluation the oracle was never asked for forces `δ 0 ≥ 1`. -/
+/-! ## Controls -/
 
 section Controls
 
@@ -554,34 +332,6 @@ def acceptAll (Node : Type) : RomVerifier BitAns Node where
   run_eq _ _ := rfl
   queryBound _ := trivial
 
-/-- Every node `n` has the one child `n + 1`, which the circuit verifies without a hash
-evaluation. -/
-def chain : RecSystem BitAns ℕ where
-  verifier := acceptAll ℕ
-  Good _ _ := True
-  children _ n := [n + 1]
-  calls _ _ _ := []
-
-theorem chain_circuitVerifies : CircuitVerifies chain 1 :=
-  ⟨fun _ _ _ => le_rfl, fun _ _ _ _ _ => ⟨rfl, rfl⟩⟩
-
-theorem chain_knowledgeSound : KnowledgeSound chain.verifier chain.Good fun _ => 0 :=
-  fun _ _ _ _ _ => (prob_eq_zero_of_outcome fun _ _ _ h => h.2 trivial).le
-
-theorem chain_inCircuit : InCircuitHashesAreOracleQueries chain fun _ => 0 :=
-  fun _ _ _ _ _ => (prob_eq_zero_of_outcome fun _ _ _ ⟨_, _, _, _, hc⟩ =>
-    hc fun _ _ h => by simp [chain] at h).le
-
-/-- The hypotheses of `prob_tree_not_good_le` hold together for `chain`, whose extracted tree has
-a node at every depth. -/
-theorem chain_tree_bound {A : Type} (adv : OracleComp BitAns A) {Q : ℕ} (hQ : adv.QueryBound Q)
-    (root : A → ℕ) (d : ℕ) :
-    prob (fun r l => r.2 = true ∧ ∃ p : List ℕ, p.length ≤ d ∧
-        ∃ n, nodeAt chain.children l (root r.1) p = some n ∧ ¬ chain.Good l n)
-      (experiment chain.verifier adv root) [] ≤ 0 := by
-  simpa using prob_tree_not_good_le chain chain_circuitVerifies chain_knowledgeSound
-    chain_inCircuit adv hQ root d
-
 /-- The circuit verifies its one child with the evaluation `() ↦ true`, which the experiment
 never asks the oracle for. -/
 def unloggedCall : RecSystem BitAns Unit where
@@ -590,9 +340,11 @@ def unloggedCall : RecSystem BitAns Unit where
   children _ _ := [()]
   calls _ _ _ := [⟨(), true⟩]
 
-/-- **The recursion heuristic is a constraint.** For `unloggedCall`, the adversary that outputs
-the root without a query has a valid accepted node whose circuit used an evaluation the oracle
-never answered, with probability one. -/
+/-- **Negative result: `InCircuitHashesAreOracleQueries` fails as soon as a circuit table holds a
+value the oracle was not asked for.** For `unloggedCall`, whose circuit verifies its one child
+with the evaluation `() ↦ true`, the adversary that outputs the root without a query has, with
+probability one, an accepted node with a valid witness whose table entry is absent from the log.
+So every error `δ` for which the shape holds has `δ 0 ≥ 1`. -/
 theorem not_inCircuitHashesAreOracleQueries {δ : ℕ → ℝ}
     (h : InCircuitHashesAreOracleQueries unloggedCall δ) : 1 ≤ δ 0 := by
   have hb := h Unit (.pure ()) 0 trivial id

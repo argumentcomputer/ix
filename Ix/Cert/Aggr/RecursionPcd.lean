@@ -153,6 +153,15 @@ def RootKnowledgeAfter {K : Type} (setup : OracleComp Y K) (R : RecSystem Y Node
       prob (fun r l => r.2 = true ∧ ¬ R.Good l (root r.1))
         (experiment R.verifier (afterSetup setup adv) root) [] ≤ κ₀ Q
 
+/-- **The root's knowledge error from knowledge soundness after the setup**: if the verifier of
+`R` is knowledge-sound after `setup` (at most `NS` queries) with error `κ`, the root's knowledge
+error at `Q` adversary queries is `κ (NS + (Q + N))`, `N` the verifier's query bound. -/
+theorem rootKnowledgeAfter_of_knowledgeSoundAfter {K : Type} {setup : OracleComp Y K} {NS : ℕ}
+    (hS : setup.QueryBound NS) {R : RecSystem Y Node} {κ : ℕ → ℝ}
+    (h : KnowledgeSoundAfter setup R.verifier R.Good κ) :
+    RootKnowledgeAfter setup R fun Q => κ (NS + (Q + R.verifier.queries)) :=
+  fun _ adv _ hQ root => prob_root_not_good_le_after R.verifier hS h adv hQ root
+
 omit [∀ x, Nonempty (Y x)] in
 /-- **Depth one.** Under the root's knowledge error `κ₀` and the soundness form with error `κ`,
 the probability that the root is accepted while some child of its extracted witness has a false

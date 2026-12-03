@@ -31,22 +31,20 @@ on its result. CertiFRI's knowledge theorems for keys with fixed traces have thi
 straight-line extractor reads the order of the log, and a run that generates the key after the
 adversary has another log.
 
-The reductions of `prob_tree_not_good_le` run the root experiment with its log. If the root
-adversary starts with the key generation, so do they: the reduction runs `setup`, then runs the
-whole root experiment again with its log (`rerun`). The second run of `setup` asks only queries
-already in the log, so it gets the same key and the same log (`outcome_logged_self`), and the log
-the reduction carries is the log of the experiment. A reduction therefore needs the knowledge
-bound only for adversaries that ignore the generated key (they recompute it), at `NS` more
-queries, `NS` the query bound of `setup`:
+A reduction runs the root experiment with its log. If the root adversary starts with the key
+generation, so does the reduction: it runs `setup`, then runs the whole root experiment again
+with its log (`rerun`). The second run of `setup` asks only queries already in the log, so it gets
+the same key and the same log (`outcome_logged_self`), and the log the reduction carries is the
+log of the experiment. A reduction therefore needs the knowledge bound only for adversaries that
+ignore the generated key (they recompute it), at `NS` more queries, `NS` the query bound of
+`setup`:
 
-* `KnowledgeSoundAfter setup V Good κ`, `InCircuitHashesAreOracleQueriesAfter setup R δ`: the
-  hypotheses of `Ix.Cert.Aggr.Recursion` for experiments that run `setup` first, against
-  adversaries that do not read its result. They follow from the unrestricted ones
-  (`knowledgeSoundAfter_of_knowledgeSound`, `inCircuitAfter_of_inCircuit`).
+* `KnowledgeSoundAfter setup V Good κ`: `KnowledgeSound` for experiments that run `setup` first,
+  against adversaries that do not read its result. It follows from the unrestricted form
+  (`knowledgeSoundAfter_of_knowledgeSound`).
 * `prob_le_experiment_after`: the reduction.
-* `prob_tree_not_good_le_after`: the tree bound of `prob_tree_not_good_le` for a root adversary
-  that runs `setup` first and reads its result, with error
-  `nodeBound b d · (κ (NS + (Q + N)) + δ (NS + (Q + N)))`.
+* `prob_root_not_good_le_after`: for a root adversary that runs `setup` first and reads its
+  result, Pr[root accepted ∧ its extracted witness invalid] ≤ `κ (NS + (Q + N))`.
 * `knowledgeSoundAfter_dispatch`: dispatching after a setup, with error
   `Q ↦ ∑ i, κ i (NS + (Q + N))`.
 
@@ -267,15 +265,6 @@ def KnowledgeSoundAfter {K : Type} (setup : OracleComp Y K) (V : RomVerifier Y N
     prob (fun r l => Accepts V l (out r.1) ∧ ¬ Good l (out r.1))
       (experiment V (afterSetup setup fun _ => adv) out) [] ≤ κ Q
 
-/-- **The recursion heuristic after a setup**: `InCircuitHashesAreOracleQueries` for the
-experiments that run `setup` first, against adversaries that do not read its result. -/
-def InCircuitHashesAreOracleQueriesAfter {K : Type} (setup : OracleComp Y K)
-    (R : RecSystem Y Node) (δ : ℕ → ℝ) : Prop :=
-  ∀ (A : Type) (adv : OracleComp Y A) (Q : ℕ), adv.QueryBound Q → ∀ out : K × A → Node,
-    prob (fun r l => Accepts R.verifier l (out r.1) ∧ R.Good l (out r.1) ∧
-        ∃ c ∈ R.children l (out r.1), ¬ CallsLogged (R.calls l (out r.1) c) l)
-      (experiment R.verifier (afterSetup setup fun _ => adv) out) [] ≤ δ Q
-
 omit [∀ x, Nonempty (Y x)] in
 /-- Knowledge soundness against every adversary gives it after any setup with at most `NS`
 queries, at `NS` more queries. -/
@@ -283,16 +272,6 @@ theorem knowledgeSoundAfter_of_knowledgeSound {K : Type} {setup : OracleComp Y K
     (hS : setup.QueryBound NS) {V : RomVerifier Y Node} {Good : Log Y → Node → Prop}
     {κ : ℕ → ℝ} (h : KnowledgeSound V Good κ) :
     KnowledgeSoundAfter setup V Good fun Q => κ (NS + Q) :=
-  fun _ adv _ hQ out => h _ (afterSetup setup fun _ => adv) _
-    (queryBound_afterSetup hS fun _ => hQ) out
-
-omit [∀ x, Nonempty (Y x)] in
-/-- The recursion heuristic against every adversary gives it after any setup with at most `NS`
-queries, at `NS` more queries. -/
-theorem inCircuitAfter_of_inCircuit {K : Type} {setup : OracleComp Y K} {NS : ℕ}
-    (hS : setup.QueryBound NS) {R : RecSystem Y Node} {δ : ℕ → ℝ}
-    (h : InCircuitHashesAreOracleQueries R δ) :
-    InCircuitHashesAreOracleQueriesAfter setup R fun Q => δ (NS + Q) :=
   fun _ adv _ hQ out => h _ (afterSetup setup fun _ => adv) _
     (queryBound_afterSetup hS fun _ => hQ) out
 
@@ -359,7 +338,7 @@ theorem knowledgeSoundAfter_dispatch {K ι : Type} [Fintype ι] {setup : OracleC
       exact stays_of_accepts hr hacc
   exact hred.trans (hK i _ _ _ hL fun p => out p.2.1.1)
 
-/-! ## The tree after a setup -/
+/-! ## The root after a setup -/
 
 omit [∀ x, Fintype (Y x)] [∀ x, Nonempty (Y x)] in
 /-- An accepting root verification after a setup is replayed from the final log of the experiment
@@ -370,73 +349,32 @@ theorem root_stays_after {V : RomVerifier Y Node} {K A : Type} {setup : OracleCo
     Outcome (V.verifyM (root r.1)) l true l :=
   root_stays hr hacc
 
-/-- **Knowledge soundness of recursive proof trees whose keys are generated with the oracle.**
-The hypotheses of `prob_tree_not_good_le`, with knowledge soundness and the recursion heuristic
-after the key generation `setup` (at most `NS` queries): for every adversary that runs after
-`setup`, reads its result and makes at most `Q` queries, and every depth `d`, the probability that
-the verifier accepts the root while some node at depth at most `d` of the tree extracted from the
-final log has an invalid witness is at most `nodeBound b d · (κ (NS + (Q + N)) + δ (NS + (Q + N)))`,
-`N` the verifier's query bound. -/
-theorem prob_tree_not_good_le_after [Inhabited Node] (R : RecSystem Y Node) {b : ℕ}
-    (hC : CircuitVerifies R b) {K : Type} {setup : OracleComp Y K} {NS : ℕ}
-    (hS : setup.QueryBound NS) {κ δ : ℕ → ℝ} (hKS : KnowledgeSoundAfter setup R.verifier R.Good κ)
-    (hH : InCircuitHashesAreOracleQueriesAfter setup R δ) {A : Type} (adv : K → OracleComp Y A)
-    {Q : ℕ} (hQ : ∀ k, (adv k).QueryBound Q) (root : K × A → Node) (d : ℕ) :
-    prob (fun r l => r.2 = true ∧ ∃ p : List ℕ, p.length ≤ d ∧
-        ∃ n, nodeAt R.children l (root r.1) p = some n ∧ ¬ R.Good l n)
-      (experiment R.verifier (afterSetup setup adv) root) [] ≤
-      (nodeBound b d : ℝ) *
-        (κ (NS + (Q + R.verifier.queries)) + δ (NS + (Q + R.verifier.queries))) := by
-  set N := NS + (Q + R.verifier.queries)
-  set E₀ := experiment R.verifier (afterSetup setup adv) root
+/-- **The root's knowledge error when the key is generated with the oracle.** If the verifier is
+knowledge-sound after the key generation `setup` (at most `NS` queries) with error `κ`, then for
+every adversary that runs after `setup`, reads its result and makes at most `Q` queries, the
+probability that the verifier accepts the root while the witness extracted from the final log is
+not valid is at most `κ (NS + (Q + N))`, `N` the verifier's query bound. The reduction reruns
+`setup` and the root experiment with their log (`prob_le_experiment_after`). -/
+theorem prob_root_not_good_le_after (V : RomVerifier Y Node) {Good : Log Y → Node → Prop}
+    {K : Type} {setup : OracleComp Y K} {NS : ℕ} (hS : setup.QueryBound NS) {κ : ℕ → ℝ}
+    (hKS : KnowledgeSoundAfter setup V Good κ) {A : Type} (adv : K → OracleComp Y A) {Q : ℕ}
+    (hQ : ∀ k, (adv k).QueryBound Q) (root : K × A → Node) :
+    prob (fun r l => r.2 = true ∧ ¬ Good l (root r.1))
+      (experiment V (afterSetup setup adv) root) [] ≤ κ (NS + (Q + V.queries)) := by
   let E₁ : K → OracleComp Y ((K × A) × Bool) := fun k =>
-    experiment R.verifier ((adv k).bind fun a => .pure (k, a)) root
-  have hE : E₀ = setup.bind E₁ := experiment_afterSetup _ _ _ _
-  have hL : (rerun setup E₁).QueryBound N :=
+    experiment V ((adv k).bind fun a => .pure (k, a)) root
+  have hE : experiment V (afterSetup setup adv) root = setup.bind E₁ :=
+    experiment_afterSetup _ _ _ _
+  have hL : (rerun setup E₁).QueryBound (NS + (Q + V.queries)) :=
     queryBound_rerun hS fun k => queryBound_experiment _ (queryBound_bind_pure (hQ k) _) root
-  let pick : List ℕ → (K × A) × Bool → Log Y → Node := fun q r l =>
-    (nodeAt R.children l (root r.1) q).getD default
-  have hpick : ∀ {q r l n}, nodeAt R.children l (root (r : (K × A) × Bool).1) q = some n →
-      pick q r l = n := fun h => by simp only [pick, h, Option.getD_some]
-  have hFails : ∀ q, prob (fun r l => NodeFails R l (root r.1) q) E₀ [] ≤ κ N := fun q => by
-    rw [hE]
-    exact (prob_le_experiment_after R.verifier setup E₁ (fun _ bt => pick q bt.1 bt.2)
-      (fun _ bt l => ¬ R.Good l (pick q bt.1 bt.2))
-      (fun r l => NodeFails R l (root r.1) q) fun k s r l _ _ h => by
-        obtain ⟨n, hn, hacc, hbad⟩ := h
-        dsimp only
-        rw [hpick hn]
-        exact ⟨hacc, hbad⟩).trans
-      (hKS _ (rerun setup E₁) N hL fun p => pick q p.2.1 p.2.2)
-  have hCalls : ∀ q, prob (fun r l => NodeCallsUnlogged R l (root r.1) q) E₀ [] ≤ δ N :=
-    fun q => by
-    rw [hE]
-    exact (prob_le_experiment_after R.verifier setup E₁ (fun _ bt => pick q bt.1 bt.2)
-      (fun _ bt l => R.Good l (pick q bt.1 bt.2) ∧
-        ∃ c ∈ R.children l (pick q bt.1 bt.2),
-          ¬ CallsLogged (R.calls l (pick q bt.1 bt.2) c) l)
-      (fun r l => NodeCallsUnlogged R l (root r.1) q) fun k s r l _ _ h => by
-        obtain ⟨n, hn, hacc, hG, hc⟩ := h
-        dsimp only
-        rw [hpick hn]
-        exact ⟨hacc, hG, hc⟩).trans
-      (hH _ (rerun setup E₁) N hL fun p => pick q p.2.1 p.2.2)
-  have hcover : prob (fun r l => r.2 = true ∧ ∃ p : List ℕ, p.length ≤ d ∧
-        ∃ n, nodeAt R.children l (root r.1) p = some n ∧ ¬ R.Good l n) E₀ [] ≤
-      prob (fun r l => ∃ q ∈ paths b d,
-        NodeFails R l (root r.1) q ∨ NodeCallsUnlogged R l (root r.1) q) E₀ [] := by
-    refine prob_mono_of_outcome fun r l hr ⟨hacc, p, hp, n, hn, hbad⟩ => ?_
-    obtain ⟨q, hq, hqb, hbadq⟩ :=
-      exists_bad_of_not_good hC p (root r.1) n (root_stays_after hr hacc) hn hbad
-    exact ⟨q, mem_paths (hq.trans hp) hqb, hbadq⟩
-  refine hcover.trans ((prob_exists_mem_le _ E₀ [] (paths b d)).trans ?_)
-  calc ((paths b d).map fun q => prob (fun r l =>
-          NodeFails R l (root r.1) q ∨ NodeCallsUnlogged R l (root r.1) q) E₀ []).sum
-      ≤ ((paths b d).map fun _ => κ N + δ N).sum :=
-        List.sum_le_sum fun q _ =>
-          (prob_or_le _ _ E₀ []).trans (add_le_add (hFails q) (hCalls q))
-    _ = (nodeBound b d : ℝ) * (κ N + δ N) := by
-        rw [List.map_const', List.sum_replicate, nsmul_eq_mul, length_paths]
+  refine (prob_mono_of_outcome (E' := fun r l => Outcome (V.verifyM (root r.1)) l true l ∧
+      ¬ Good l (root r.1)) fun r l hr ⟨hacc, hbad⟩ => ⟨root_stays_after hr hacc, hbad⟩).trans ?_
+  rw [hE]
+  exact (prob_le_experiment_after V setup E₁ (fun _ bt => root bt.1.1)
+    (fun _ bt l => ¬ Good l (root bt.1.1))
+    (fun r l => Outcome (V.verifyM (root r.1)) l true l ∧ ¬ Good l (root r.1))
+    fun _ _ _ _ _ _ h => h).trans
+    (hKS _ (rerun setup E₁) _ hL fun p => root p.2.1.1)
 
 /-! ## CertiFRI's keyed statement shape -/
 

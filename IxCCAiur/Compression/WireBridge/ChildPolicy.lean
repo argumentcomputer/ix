@@ -1,30 +1,22 @@
 import IxCCAiur.Compression.WireBridge.ComposePolicy
 import Ix.Cert.Aggr.RecursionConsumer
 
-/-! # Ix's batch policy on the IxVM children of the tree, from the mirror (`WireBridge.ChildPolicy`)
+/-! # Ix's batch policy on mirror-accepted IxVM children (`WireBridge.ChildPolicy`)
 
-`Ix.Cert.Aggr.RecursionConsumer.ChildPolicyRefines preparedR kA kV R` asks, under
-`RecursionSourceSound preparedR`, that every IxVM child of a valid aggregation node passes
-`Pinned.batchPolicyOk kV` on its proof bytes. `WireBridge.verifyRootBytesWithFloor_pinned_policy`
-proves `batchPolicyOk` at the decoded key from an accepting run of the pure mirror
-`verifyRootBytesWithFloor 1` on the key, claims and proof bytes, for a key passing `keyOk`.
+`WireBridge.verifyRootBytesWithFloor_pinned_policy` proves `Pinned.batchPolicyOk` at the decoded
+key from an accepting run of the pure mirror `verifyRootBytesWithFloor 1` on the key, claims and
+proof bytes, for a key passing `keyOk`.
 
 * `MirrorAccepts kb cb pb`: the mirror's root verifier, with floor enforcement, the reserved
   limbs zero and the statement limbs the statement digest of `kb`, `cb`, accepts `pb`.
-* `ChildMirrorRefines preparedR kA kV R`: under `RecursionSourceSound preparedR`, every IxVM child
-  of a valid aggregation node is accepted by the mirror (`MirrorAccepts` on its three byte
-  strings).
-* `childPolicyRefines_of_mirror`: `ChildMirrorRefines` gives `ChildPolicyRefines`, given the key
-  facts `vm_key_facts` derives from the imported-key checker of the deployed IxVM key (the IxVM
-  key's commitment is one root, every key of its family reads back from its encoding) and
-  `keyOk kV`. A child's key is `keyWith kV d` for some root `d`; `keyOk` and `batchPolicyOk` do
+* `batchPolicyOk_of_mirrorAccepts`: a mirror-accepted node whose key is a member
+  `keyWith k d` of the family of a key `k` with a single root that passes `keyOk`, and whose
+  family reads back from its encoding, passes `batchPolicyOk k`. `keyOk` and `batchPolicyOk` do
   not read the root (`keyOk_keyWith`, `batchPolicyOk_keyWith`), so the mirror theorem at
-  `keyWith kV d` is the statement at `kV`.
+  `keyWith k d` is the statement at `k`.
 * `AggrMirrorRefines preparedA childrenOf kA kV`: every accepting execution of
   `MultiStark::ix_aggr` accepts, in the mirror, every IxVM child it determines. It is a statement
-  about the aggregation program alone. With `AggregateSourceRefines` (whose `execution` field
-  makes the tree's children those of an accepting execution) it gives `ChildMirrorRefines`
-  (`childMirrorRefines_of_aggregate`), without `RecursionSourceSound`.
+  about the aggregation program alone.
 -/
 
 set_option autoImplicit false
@@ -111,30 +103,7 @@ theorem batchPolicyOk_of_mirrorAccepts {k : Key} {r : CertiFri.P3.Digest}
   rw [← batchPolicyOk_keyWith k d]
   exact hpol
 
-/-! ## The tree -/
-
-/-- **Each in-circuit verification of an IxVM child is an accepting run of the mirror.** Under
-`RecursionSourceSound preparedR`, for every log `l`, every aggregation node `n` whose extracted
-witness is valid and every IxVM child `c` of `n`, the mirror's root verifier with floor
-enforcement accepts the key, claims and proof bytes of `c` (`MirrorAccepts`). -/
-def ChildMirrorRefines (preparedR : Aiur.Modules.Prepared MultiStark.recursionProgram)
-    (kA kV : Key) (R : RecSystem ByteAns ByteNode) : Prop :=
-  RecursionSourceSound preparedR → ∀ l n, IsAggrNode kA kV n → R.Good l n →
-    ∀ c ∈ R.children l n, IsVmNode kA kV c → MirrorAccepts c.1 c.2.1 c.2.2
-
-/-- **`ChildPolicyRefines` from the mirror.** `ChildMirrorRefines` gives `ChildPolicyRefines` for
-an IxVM key `kV` with a single commitment root `r`, whose family's keys read back from their
-encoding, that passes `keyOk`. The three key facts are those `vm_key_facts` and
-`ConsumerChecks.ixVerifyAccepts` give for the deployed IxVM key. -/
-theorem childPolicyRefines_of_mirror
-    {preparedR : Aiur.Modules.Prepared MultiStark.recursionProgram} {kA kV : Key}
-    {R : RecSystem ByteAns ByteNode} {r : CertiFri.P3.Digest}
-    (hroot : kV.preprocessedCommit = some #[r]) (hkey : keyOk kV = true)
-    (hdec : ∀ e, decodeKey (encodeKey (keyWith kV e)) = some (keyWith kV e))
-    (hM : ChildMirrorRefines preparedR kA kV R) : ChildPolicyRefines preparedR kA kV R := by
-  intro hRec l n hA hG c hc hV
-  obtain ⟨d, hd⟩ := exists_root_of_isVmNode hV
-  exact batchPolicyOk_of_mirrorAccepts hroot hkey hdec hd (hM hRec l n hA hG c hc hV)
+/-! ## The aggregation program -/
 
 /-- **The aggregation program verifies its IxVM children as the mirror does.** Every accepting
 execution of `MultiStark::ix_aggr` (on any public inputs) with calls `cs` is such that the mirror
@@ -148,39 +117,6 @@ def AggrMirrorRefines (preparedA : Aiur.Modules.Prepared MultiStark.aggregatePro
     (cs : List (Aiur.Generic.SourceSemantics.Call Fp)),
     preparedA.ObsFn ixAggrEntry args value heap cs →
       ∀ c ∈ childrenOf cs, IsVmNode kA kV c → MirrorAccepts c.1 c.2.1 c.2.2
-
-/-- **`ChildMirrorRefines` from the aggregator's source refinement.** `AggregateSourceRefines`
-makes the children of a valid aggregation node those of an accepting execution of
-`MultiStark::ix_aggr`; `AggrMirrorRefines` accepts each IxVM one in the mirror. -/
-theorem childMirrorRefines_of_aggregate
-    {preparedA : Aiur.Modules.Prepared MultiStark.aggregateProgram}
-    {preparedR : Aiur.Modules.Prepared MultiStark.recursionProgram} {kA kV : Key}
-    {R : RecSystem ByteAns ByteNode} {argsOf : ByteArray → List (Aiur.SourceValue Fp)}
-    {childrenOf : List (Aiur.Generic.SourceSemantics.Call Fp) → List ByteNode}
-    {callsOf : List (Aiur.Generic.SourceSemantics.Call Fp) → ByteNode → Log ByteAns} {b : ℕ}
-    (hAgg : AggregateSourceRefines preparedA preparedR (IsAggrNode kA kV) R argsOf childrenOf
-      callsOf b)
-    (hM : AggrMirrorRefines preparedA childrenOf kA kV) : ChildMirrorRefines preparedR kA kV R := by
-  intro _ l n hA hG c hc hV
-  obtain ⟨value, heap, cs, hobs, hch, -, -⟩ := hAgg.execution l n hA hG
-  rw [hch] at hc
-  exact hM _ value heap cs hobs c hc hV
-
-/-- **`ChildPolicyRefines` from the aggregator's refinements**: `AggregateSourceRefines` and
-`AggrMirrorRefines`, with the key facts of `childPolicyRefines_of_mirror`. -/
-theorem childPolicyRefines_of_aggregate
-    {preparedA : Aiur.Modules.Prepared MultiStark.aggregateProgram}
-    {preparedR : Aiur.Modules.Prepared MultiStark.recursionProgram} {kA kV : Key}
-    {R : RecSystem ByteAns ByteNode} {argsOf : ByteArray → List (Aiur.SourceValue Fp)}
-    {childrenOf : List (Aiur.Generic.SourceSemantics.Call Fp) → List ByteNode}
-    {callsOf : List (Aiur.Generic.SourceSemantics.Call Fp) → ByteNode → Log ByteAns} {b : ℕ}
-    {r : CertiFri.P3.Digest} (hroot : kV.preprocessedCommit = some #[r])
-    (hkey : keyOk kV = true)
-    (hdec : ∀ e, decodeKey (encodeKey (keyWith kV e)) = some (keyWith kV e))
-    (hAgg : AggregateSourceRefines preparedA preparedR (IsAggrNode kA kV) R argsOf childrenOf
-      callsOf b)
-    (hM : AggrMirrorRefines preparedA childrenOf kA kV) : ChildPolicyRefines preparedR kA kV R :=
-  childPolicyRefines_of_mirror hroot hkey hdec (childMirrorRefines_of_aggregate hAgg hM)
 
 /-! ## Non-vacuity -/
 

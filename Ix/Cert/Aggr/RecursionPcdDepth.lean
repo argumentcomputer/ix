@@ -33,8 +33,8 @@ the circuit's own child check enters.
 
 * `ix_consumer_depth_le` (root error a parameter `κ₀`, `RootKnowledgeAfter`) and
   `ix_aggregation_consumer_sound_pcd_depth` (deployed keys, `κ₀` the loose two-key bound through
-  `rootKnowledge_of_treeBound`): for every adversary of the class there is an extractor such that
-  Pr[root accepted ∧ `ConsumerFails` over the extractor's tree at depth ≤ d] ≤
+  `rootKnowledgeAfter_of_knowledgeSoundAfter`): for every adversary of the class there is an
+  extractor such that Pr[root accepted ∧ `ConsumerFails` over the extractor's tree at depth ≤ d] ≤
   `κ₀ Q + ∑ k < d, κ k Q`.
 * `ix_consumer_one_le`: at `d = 1` the event over `R.children` (the depth-one shape of
   `ix_aggregation_consumer_sound_pcd`) has the bound `κ₀ Q + κ 0 Q`.
@@ -438,7 +438,8 @@ theorem ix_consumer_one_le {PA : Profile} {kA kV : Key}
 recursive-composition assumption in its knowledge form.**
 
 `vkA`, `vkV` are the deployed aggregation and IxVM key bytes with fixed traces `TA`, `TV`, pinned
-systems `sysA`, `sysV`, the checks of `ix_aggregation_consumer_sound`, and the IxVM link `L`.
+systems `sysA`, `sysV`, the key checks of `ix_aggregation_consumer_sound_pcd`, and the IxVM
+link `L`.
 There are computations `vA`, `vV` of the node checks such that, for the recursive system `R` of
 the tree (any children and hash tables), with the children an `ix_aggr` execution determines read
 off its child checks (`ChildArgsDecode` with decoder `dec`), and under the recursive-composition
@@ -455,8 +456,8 @@ Pr[root accepted ∧ ConsumerFails kA kV idx children root d]
 ```
 
 The consumer event is over the extractor's `children`. The first term is CertiFRI's knowledge
-error of the root (the non-tight keyed two-key bound, through `rootKnowledge_of_treeBound`); any
-other root error enters through `ix_consumer_depth_le`. The extractor of level `k` runs on the
+error of the root (the non-tight keyed two-key bound, through
+`rootKnowledgeAfter_of_knowledgeSoundAfter`); any other root error enters through `ix_consumer_depth_le`. The extractor of level `k` runs on the
 adversary composed with the extractors of the levels above it, so its cost and error can grow with
 `k`; the theorem has no depth restriction, and that cost is in `κ k`. -/
 theorem ix_aggregation_consumer_sound_pcd_depth {vkA vkV : ByteArray} {kA kV : Key}
@@ -527,25 +528,17 @@ theorem ix_aggregation_consumer_sound_pcd_depth {vkA vkV : ByteArray} {kA kV : K
     hplainCV⟩ := checked_hyps hchkV' htsV
   refine ⟨fun c p m h => (hcongA _ _ c _ p).symm.trans (verifyBatchBytes_pinnedOf hdecA hpinA h),
     ?_⟩
-  obtain ⟨vA, hvA, vV, hvV, H⟩ := ix_tree_not_good_le hwA hckA hksA hTA hmaA hblA hqnA hqpowA
+  obtain ⟨vA, hvA, vV, hvV, H⟩ := ix_knowledgeSoundAfter hwA hckA hksA hTA hmaA hblA hqnA hqpowA
     hcpowA hadmA hpinOkA hmainOkA hplainCA s₀ hwV hckV hksV hTV hmaV hblV hqnV hqpowV hcpowV hadmV
     hpinOkV hmainOkV hplainCV
   refine ⟨vA, hvA, vV, hvV, ?_⟩
   intro preparedA argsOf dec childrenOf children calls R _ Class κ hK A adv Q hQ root hcl d _
-  have h₀ := rootKnowledge_of_treeBound (κ₀ := fun Q => ∑ i, twoKeyErr (aiurProfile kA)
-      (aiurProfile kV) (sysA.withFixedCommit default) (sysV.withFixedCommit default) TA TV
-      (vmKeyedErr (aiurProfile kV) (sysA.withFixedCommit default)
-        (sysV.withFixedCommit default) TA TV) i
-      ((fixedRootQueries starkModel (sysA.withFixedCommit default) TA +
-          fixedRootQueries starkModel (sysV.withFixedCommit default) TV) +
-        (((fixedRootQueries starkModel (sysA.withFixedCommit default) TA +
-          fixedRootQueries starkModel (sysV.withFixedCommit default) TV) +
-          (Q + R.verifier.queries)) + R.verifier.queries)))
-    (fun calls' hCV' hH' A' adv' Q' hQ' root' => by
-      have := H (fun _ _ => []) calls' 0 hCV' (fun _ => 0) hH' A' adv' Q' hQ' root' 0
-      refine this.trans (le_of_eq ?_)
-      rw [show (nodeBound 0 0 : ℝ) = 1 by simp [nodeBound], one_mul, add_zero]
-      rfl) children calls
-  exact ix_consumer_depth_le L h₀ hK adv hQ root hcl d
+  have hS : (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default)
+      TV).QueryBound (fixedRootQueries starkModel (sysA.withFixedCommit default) TA +
+        fixedRootQueries starkModel (sysV.withFixedCommit default) TV) :=
+    queryBound_pairSetup (queryBound_keygenRootComp .v6Batch _ _)
+      (queryBound_keygenRootComp .v6Batch _ _)
+  exact ix_consumer_depth_le L (rootKnowledgeAfter_of_knowledgeSoundAfter (R := R) hS H) hK adv hQ
+    root hcl d
 
 end Ix.Cert.Aggr.RecursionPcdDepth

@@ -21,7 +21,7 @@ recursion entry on the packed digests it computed; on the mirror side:
   (`verifyBatchBytesPinned_of_recursionEntry`).
 * `packDigest8_blake3Pure_eq`: the mirror's packed digest of `ofBytes b.data.toList` is
   `packDigest8 (Address.blake3Pure b)`, the public-input form of
-  `Ix.Cert.MultiStarkRefinement.RecursionSourceSound` (`recursionEntry_digests`).
+  `MultiStark::verify_multi_stark_proof` on the digests of the bytes (`recursionEntry_digests`).
 -/
 
 set_option autoImplicit false
@@ -253,7 +253,7 @@ theorem packDigest8_blake3Pure_eq (b : ByteArray) (hb : b.size < 2 ^ 64) :
   fin_cases j <;> rfl
 
 /-- The public inputs of an accepting entry run are `packDigest8 (Address.blake3Pure kb)` and
-`packDigest8 (Address.blake3Pure cb)`, the form `RecursionSourceSound` quantifies over. -/
+`packDigest8 (Address.blake3Pure cb)`, the packed BLAKE3 digests of the key and claims bytes. -/
 theorem recursionEntry_digests {ef : Nat} {sd cd : Digest32Words} {kb cb pb : ByteArray}
     (hacc : verifyMultiStarkProofWithFloor ef sd cd
       (ofBytes kb.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1)

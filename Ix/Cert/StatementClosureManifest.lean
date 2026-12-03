@@ -132,7 +132,6 @@ def roots : Array Lean.Name := #[
   ``Ix.Cert.MultiStarkRefinement.verifyBatch_of_witness,
   ``Ix.Cert.MultiStarkRefinement.prepared_obs_of_extracted_trace,
   ``Ix.Cert.MultiStarkRefinement.recursion_obs_refines_verifyBatch,
-  ``Ix.Cert.MultiStarkRefinement.recursionProgram_refines_multiStark_verify,
   ``Ix.Cert.MultiStarkRefinement.recursive_step_to_ixvm_circuit_sound,
   ``Ix.Cert.MultiStarkRefinement.mutated_drop_ext_is_zero_fails_pin,
   ``Ix.Cert.MultiStarkRefinement.mutated_drop_fixed_height_fails_pins,

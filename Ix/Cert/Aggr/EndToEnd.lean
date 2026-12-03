@@ -36,8 +36,8 @@ The theorems here are deterministic: they say nothing about the child proofs the
 Against a fixed hash (BLAKE3) accepting proofs of false statements exist, so no deterministic
 statement about acceptance implies a child statement. Turning a child the circuit accepted into
 a true child statement, with an error bound summed over the tree's verifications, needs
-knowledge soundness and the recursion heuristic; that probabilistic composition is
-`Ix.Cert.Aggr.Recursion.prob_tree_not_good_le` (`docs/recursion-soundness.md`).
+knowledge soundness of the root and the recursive-composition assumption for the children; that
+probabilistic composition is `Ix.Cert.Aggr.RecursionPcdDepth.ix_aggregation_consumer_sound_pcd_depth` (`docs/recursion-soundness.md`).
 
 Also includes five constructive negative controls verifying rejection of:
 1. Weak Shape 17 security envelopes (`< 220` conjectured security bits),
@@ -80,7 +80,8 @@ Then:
   all 19 shapes `0..18`).
 
 The probabilistic composition over the child proofs of `t` is
-`Ix.Cert.Aggr.Recursion.prob_tree_not_good_le` (`docs/recursion-soundness.md`). -/
+`Ix.Cert.Aggr.RecursionPcdDepth.ix_aggregation_consumer_sound_pcd_depth`, under the
+recursive-composition assumption (`docs/recursion-soundness.md`). -/
 theorem aggregated_root_sound
     -- Outer `MultiStark.aggregateProgram` trace extraction
     (prepared : Aiur.Modules.Prepared MultiStark.aggregateProgram)

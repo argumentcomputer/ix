@@ -79,41 +79,6 @@ theorem not_consumerFails_of_statements {kA kV : Key} {sysV : System Goldilocks 
   · exact hnot (consumer2_of_leafFacts L (facts pB nB dB hneB hpB hnB hVB hclB)
       (facts pA nA dA hneA hpA hnA hVA hclA))
 
-/-- **The root's knowledge error from a tree bound.** The tree bound at depth `0`, for the system
-with no children and the recursion heuristic at error `0` (which holds when there are no
-children), is the knowledge error of the root: the probability that the root is accepted while
-its extracted witness is invalid. The verifier and the validity do not depend on the children. -/
-theorem rootKnowledge_of_treeBound {PA PV : Profile} {kA kV : Key}
-    {sysA sysV : System Goldilocks Digest} {TA TV : FixedTrace Goldilocks} {NA NV : ℕ}
-    {vA vV : Digest × PinnedBatch → OracleComp ByteAns Bool}
-    {hvA : ComputesByteVerifier (fixedCheckOf PA kA sysA TA) NA vA}
-    {hvV : ComputesByteVerifier (fixedCheckOf PV kV sysV TV) NV vV}
-    {msgsOf : ByteArray → ByteArray} {κ₀ : ℕ → ℝ}
-    (H : ∀ (calls : Log ByteAns → ByteNode → ByteNode → Log ByteAns),
-      CircuitVerifies (twoKeyRecSystem PA PV kA kV msgsOf hvA hvV (fun _ _ => []) calls) 0 →
-      InCircuitHashesAreOracleQueriesAfter (twoKeySetup sysA TA sysV TV)
-        (twoKeyRecSystem PA PV kA kV msgsOf hvA hvV (fun _ _ => []) calls) (fun _ => 0) →
-      ∀ (A : Type) (adv : Digest × Digest → OracleComp ByteAns A) (Q : ℕ),
-        (∀ k, (adv k).QueryBound Q) → ∀ (root : (Digest × Digest) × A → ByteNode),
-        prob (fun r l => r.2 = true ∧ ∃ p : List ℕ, p.length ≤ 0 ∧
-            ∃ n, nodeAt (fun _ _ => []) l (root r.1) p = some n ∧
-              ¬ (twoKeyRecSystem PA PV kA kV msgsOf hvA hvV (fun _ _ => []) calls).Good l n)
-          (experiment (twoKeyVerifier PA PV kA kV msgsOf hvA hvV)
-            (afterSetup (twoKeySetup sysA TA sysV TV) adv) root) [] ≤ κ₀ Q)
-    (children : Log ByteAns → ByteNode → List ByteNode)
-    (calls : Log ByteAns → ByteNode → ByteNode → Log ByteAns) :
-    RootKnowledgeAfter (twoKeySetup sysA TA sysV TV)
-      (twoKeyRecSystem PA PV kA kV msgsOf hvA hvV children calls) κ₀ := by
-  intro A adv Q hQ root
-  have hCV : CircuitVerifies
-      (twoKeyRecSystem PA PV kA kV msgsOf hvA hvV (fun _ _ => []) calls) 0 :=
-    ⟨fun _ _ _ => le_rfl, fun _ _ _ _ hc => by cases hc⟩
-  have hH : InCircuitHashesAreOracleQueriesAfter (twoKeySetup sysA TA sysV TV)
-      (twoKeyRecSystem PA PV kA kV msgsOf hvA hvV (fun _ _ => []) calls) (fun _ => 0) :=
-    fun _ _ _ _ _ => (prob_eq_zero_of_outcome fun _ _ _ ⟨_, _, _, hc, _⟩ => by cases hc).le
-  refine (prob_mono (fun r l ⟨hacc, hng⟩ => ⟨hacc, [], le_rfl, root r.1, rfl, hng⟩) _ _).trans
-    (H calls hCV hH A adv Q hQ root)
-
 /-- **Depth one from the root's error and the soundness form.** For any recursive system `R`
 whose root has knowledge error `κ₀` and whose children satisfy the soundness form with
 `Holds := VmChildStatement`, Pr[root accepted ∧ `ConsumerFails` at depth one] ≤ `κ₀ Q + κ Q`. -/
@@ -136,7 +101,9 @@ theorem prob_consumerFails_one_le {K : Type} {setup : OracleComp ByteAns K}
 recursive-composition assumption.**
 
 `vkA`, `vkV` are the deployed aggregation and IxVM key bytes with fixed traces `TA`, `TV`, pinned
-systems `sysA`, `sysV`, the checks of `ix_aggregation_consumer_sound`, and the IxVM link `L`.
+systems `sysA`, `sysV`; each decodes (`decodeKey`) and passes CertiFRI's imported-key checker at
+its Aiur profile (implied by what `ix verify` runs, `keyChecksPinnedImported_of_ixVerify`). `L`
+links the IxVM key to the IxVM program at the entry index `idx`.
 There are computations `vA`, `vV` of the node checks such that, for the recursive system `R` of
 the aggregation circuit whose children are those of the root's witness, an accepting execution of
 `MultiStark::ix_aggr` (`AggregateExecution`), read off that execution's child checks
@@ -214,26 +181,18 @@ theorem ix_aggregation_consumer_sound_pcd {vkA vkV : ByteArray} {kA kV : Key}
     hplainCV⟩ := checked_hyps hchkV' htsV
   refine ⟨fun c p m h => (hcongA _ _ c _ p).symm.trans (verifyBatchBytes_pinnedOf hdecA hpinA h),
     ?_⟩
-  obtain ⟨vA, hvA, vV, hvV, H⟩ := ix_tree_not_good_le hwA hckA hksA hTA hmaA hblA hqnA hqpowA
+  obtain ⟨vA, hvA, vV, hvV, H⟩ := ix_knowledgeSoundAfter hwA hckA hksA hTA hmaA hblA hqnA hqpowA
     hcpowA hadmA hpinOkA hmainOkA hplainCA s₀ hwV hckV hksV hTV hmaV hblV hqnV hqpowV hcpowV hadmV
     hpinOkV hmainOkV hplainCV
   refine ⟨vA, hvA, vV, hvV, ?_⟩
   intro preparedA argsOf dec childrenOf children calls R _ _ Class κ hC A adv Q hQ root hcl _
-  have h₀ := rootKnowledge_of_treeBound (κ₀ := fun Q => ∑ i, twoKeyErr (aiurProfile kA)
-      (aiurProfile kV) (sysA.withFixedCommit default) (sysV.withFixedCommit default) TA TV
-      (vmKeyedErr (aiurProfile kV) (sysA.withFixedCommit default)
-        (sysV.withFixedCommit default) TA TV) i
-      ((fixedRootQueries starkModel (sysA.withFixedCommit default) TA +
-          fixedRootQueries starkModel (sysV.withFixedCommit default) TV) +
-        (((fixedRootQueries starkModel (sysA.withFixedCommit default) TA +
-          fixedRootQueries starkModel (sysV.withFixedCommit default) TV) +
-          (Q + R.verifier.queries)) + R.verifier.queries)))
-    (fun calls' hCV' hH' A' adv' Q' hQ' root' => by
-      have := H (fun _ _ => []) calls' 0 hCV' (fun _ => 0) hH' A' adv' Q' hQ' root' 0
-      refine this.trans (le_of_eq ?_)
-      rw [show (nodeBound 0 0 : ℝ) = 1 by simp [nodeBound], one_mul, add_zero]
-      rfl) children calls
-  exact prob_consumerFails_one_le L h₀ hC adv hQ root hcl
+  have hS : (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default)
+      TV).QueryBound (fixedRootQueries starkModel (sysA.withFixedCommit default) TA +
+        fixedRootQueries starkModel (sysV.withFixedCommit default) TV) :=
+    queryBound_pairSetup (queryBound_keygenRootComp .v6Batch _ _)
+      (queryBound_keygenRootComp .v6Batch _ _)
+  exact prob_consumerFails_one_le L (rootKnowledgeAfter_of_knowledgeSoundAfter (R := R) hS H) hC
+    adv hQ root hcl
 
 /-- **`ix_aggregation_consumer_sound_pcd` for the Lean-computed IxVM key**, with the IxVM link
 from runnable checks (`ixvmLink_formalKey_of_checks`): the certified compilation

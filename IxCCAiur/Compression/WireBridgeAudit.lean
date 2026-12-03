@@ -20,8 +20,8 @@ and axiom pins for the bridge from the pure mirror's acceptance to CertiFRI's
 (`verifyBatchBytesPinned_of_mirrorRunnable`, from `MirrorRunnableFull`; `verifyBatchBytesPinned_of_mirror`
 with the PCS agreements as hypotheses) and its forms for the recursion entry and the aggregator's
 child check, the PCS agreements (all proved: `PcsInputAgree`, and `PcsQueriesAgreeW`, `PcsCommitsAgreeW` from
-`MirrorRosAgree`, itself from the pinned claims), the derivation of `ChildPolicyRefines` from the aggregation program's child
-check, the transcript-sampler gadgets against the mirror, and the one deployed-function refinement
+`MirrorRosAgree`, itself from the pinned claims), the mirror acceptance of the IxVM children
+of the aggregation program from its child check (`AggrMirrorRefines`), the transcript-sampler gadgets against the mirror, and the one deployed-function refinement
 `recursion_read_u64_at_refines_readU64LE`. Every pinned theorem depends on
 `[propext, Classical.choice, Quot.sound]` at most.
 -/
@@ -531,17 +531,6 @@ fun a params claims proof =>
     RecursionEntryPure.aggrVerifyChildBytes kind ap.ixvmVkDigest ap.selfVkDigest w.vkBytes w.claimsBytes w.proofBytes =
       1 -/
 #guard_msgs (whitespace := lax) in #check @WireBridge.aggrVerifyChildBytes_of_verifyChildDigest
-/-- info: def WireBridge.ChildMirrorRefines : Aiur.Modules.Prepared MultiStark.recursionProgram →
-  CertiFri.P3.Wire.Key →
-    CertiFri.P3.Wire.Key →
-      Ix.Cert.Aggr.Recursion.RecSystem CertiFri.P3.ByteOracle.ByteAns Ix.Cert.Aggr.Recursion.ByteNode → Prop :=
-fun preparedR kA kV R =>
-  Ix.Cert.MultiStarkRefinement.RecursionSourceSound preparedR →
-    ∀ (l : CertiFri.Oracle.Log CertiFri.P3.ByteOracle.ByteAns) (n : Ix.Cert.Aggr.Recursion.ByteNode),
-      Ix.Cert.Aggr.RecursionIx.IsAggrNode kA kV n →
-        R.Good l n →
-          ∀ c ∈ R.children l n, Ix.Cert.Aggr.RecursionIx.IsVmNode kA kV c → WireBridge.MirrorAccepts c.1 c.2.1 c.2.2 -/
-#guard_msgs (whitespace := lax) in #print WireBridge.ChildMirrorRefines
 /-- info: def WireBridge.AggrMirrorRefines : Aiur.Modules.Prepared MultiStark.aggregateProgram →
   (List (Aiur.Generic.SourceSemantics.Call Ix.Cert.MultiStark.Fp) → List Ix.Cert.Aggr.Recursion.ByteNode) →
     CertiFri.P3.Wire.Key → CertiFri.P3.Wire.Key → Prop :=
@@ -564,50 +553,6 @@ fun preparedA childrenOf kA kV ixvmDig selfDig =>
               (WireBridge.ofBytes c.2.1.data.toList) (WireBridge.ofBytes c.2.2.data.toList) =
             1 -/
 #guard_msgs (whitespace := lax) in #print WireBridge.AggrChildBytesRefines
-/-- info: @WireBridge.childPolicyRefines_of_mirror : ∀ {preparedR : Aiur.Modules.Prepared MultiStark.recursionProgram}
-  {kA kV : CertiFri.P3.Wire.Key}
-  {R : Ix.Cert.Aggr.Recursion.RecSystem CertiFri.P3.ByteOracle.ByteAns Ix.Cert.Aggr.Recursion.ByteNode}
-  {r : CertiFri.P3.Digest},
-  kV.preprocessedCommit = some #[r] →
-    Ix.Cert.MultiStark.Pinned.keyOk kV = true →
-      (∀ (e : CertiFri.P3.Digest),
-          CertiFri.P3.Wire.decodeKey (CertiFri.P3.Wire.encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith kV e)) =
-            some (CertiFri.P3.ByteLinkPinnedFixed.keyWith kV e)) →
-        WireBridge.ChildMirrorRefines preparedR kA kV R →
-          Ix.Cert.Aggr.RecursionConsumer.ChildPolicyRefines preparedR kA kV R -/
-#guard_msgs (whitespace := lax) in #check @WireBridge.childPolicyRefines_of_mirror
-/-- info: @WireBridge.childMirrorRefines_of_aggregate : ∀ {preparedA : Aiur.Modules.Prepared MultiStark.aggregateProgram}
-  {preparedR : Aiur.Modules.Prepared MultiStark.recursionProgram} {kA kV : CertiFri.P3.Wire.Key}
-  {R : Ix.Cert.Aggr.Recursion.RecSystem CertiFri.P3.ByteOracle.ByteAns Ix.Cert.Aggr.Recursion.ByteNode}
-  {argsOf : ByteArray → List (Aiur.SourceValue Ix.Cert.MultiStark.Fp)}
-  {childrenOf : List (Aiur.Generic.SourceSemantics.Call Ix.Cert.MultiStark.Fp) → List Ix.Cert.Aggr.Recursion.ByteNode}
-  {callsOf :
-    List (Aiur.Generic.SourceSemantics.Call Ix.Cert.MultiStark.Fp) →
-      Ix.Cert.Aggr.Recursion.ByteNode → CertiFri.Oracle.Log CertiFri.P3.ByteOracle.ByteAns}
-  {b : ℕ},
-  Ix.Cert.Aggr.RecursionIx.AggregateSourceRefines preparedA preparedR (Ix.Cert.Aggr.RecursionIx.IsAggrNode kA kV) R
-      argsOf childrenOf callsOf b →
-    WireBridge.AggrMirrorRefines preparedA childrenOf kA kV → WireBridge.ChildMirrorRefines preparedR kA kV R -/
-#guard_msgs (whitespace := lax) in #check @WireBridge.childMirrorRefines_of_aggregate
-/-- info: @WireBridge.childPolicyRefines_of_aggregate : ∀ {preparedA : Aiur.Modules.Prepared MultiStark.aggregateProgram}
-  {preparedR : Aiur.Modules.Prepared MultiStark.recursionProgram} {kA kV : CertiFri.P3.Wire.Key}
-  {R : Ix.Cert.Aggr.Recursion.RecSystem CertiFri.P3.ByteOracle.ByteAns Ix.Cert.Aggr.Recursion.ByteNode}
-  {argsOf : ByteArray → List (Aiur.SourceValue Ix.Cert.MultiStark.Fp)}
-  {childrenOf : List (Aiur.Generic.SourceSemantics.Call Ix.Cert.MultiStark.Fp) → List Ix.Cert.Aggr.Recursion.ByteNode}
-  {callsOf :
-    List (Aiur.Generic.SourceSemantics.Call Ix.Cert.MultiStark.Fp) →
-      Ix.Cert.Aggr.Recursion.ByteNode → CertiFri.Oracle.Log CertiFri.P3.ByteOracle.ByteAns}
-  {b : ℕ} {r : CertiFri.P3.Digest},
-  kV.preprocessedCommit = some #[r] →
-    Ix.Cert.MultiStark.Pinned.keyOk kV = true →
-      (∀ (e : CertiFri.P3.Digest),
-          CertiFri.P3.Wire.decodeKey (CertiFri.P3.Wire.encodeKey (CertiFri.P3.ByteLinkPinnedFixed.keyWith kV e)) =
-            some (CertiFri.P3.ByteLinkPinnedFixed.keyWith kV e)) →
-        Ix.Cert.Aggr.RecursionIx.AggregateSourceRefines preparedA preparedR (Ix.Cert.Aggr.RecursionIx.IsAggrNode kA kV)
-            R argsOf childrenOf callsOf b →
-          WireBridge.AggrMirrorRefines preparedA childrenOf kA kV →
-            Ix.Cert.Aggr.RecursionConsumer.ChildPolicyRefines preparedR kA kV R -/
-#guard_msgs (whitespace := lax) in #check @WireBridge.childPolicyRefines_of_aggregate
 /-- info: @WireBridge.aggrMirrorRefines_of_childBytes : ∀ {preparedA : Aiur.Modules.Prepared MultiStark.aggregateProgram}
   {childrenOf : List (Aiur.Generic.SourceSemantics.Call Ix.Cert.MultiStark.Fp) → List Ix.Cert.Aggr.Recursion.ByteNode}
   {kA kV : CertiFri.P3.Wire.Key} {ixvmDig selfDig : StarkWire.Digest32Words},
@@ -750,8 +695,6 @@ fun preparedA childrenOf kA kV ixvmDig selfDig =>
 #guard_msgs (whitespace := lax) in #print axioms WireBridge.pcsInputAgree_of_checks
 /-- info: 'WireBridge.pcsRun_of_rosAgree' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms WireBridge.pcsRun_of_rosAgree
-/-- info: 'WireBridge.childPolicyRefines_of_aggregate' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs (whitespace := lax) in #print axioms WireBridge.childPolicyRefines_of_aggregate
 /-- info: 'WireBridge.aggrMirrorRefines_of_childBytes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms WireBridge.aggrMirrorRefines_of_childBytes
 /-- info: 'WireBridge.ch_sample_field_eq_chSampleGl' depends on axioms: [propext, Classical.choice, Quot.sound] -/

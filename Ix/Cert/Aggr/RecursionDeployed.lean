@@ -5,10 +5,10 @@ import Ix.Cert.MultiStark.ConsumerChecks
 
 set_option autoImplicit false
 
-/-! # Soundness of Ix aggregation on the deployed key bytes (`Ix.Cert.Aggr.RecursionDeployed`)
+/-! # The deployed key bytes of the aggregation tree (`Ix.Cert.Aggr.RecursionDeployed`)
 
-`Ix.Cert.Aggr.RecursionIx.ix_aggregation_sound` is stated for templates `kA`, `kV` and their key
-families `keyWith k d`. The deployed aggregation and IxVM keys are byte strings `vkA`, `vkV` that
+The two-key tree of `Ix.Cert.Aggr.RecursionPinned` is stated for templates `kA`, `kV` and their
+key families `keyWith k d`. The deployed aggregation and IxVM keys are byte strings `vkA`, `vkV` that
 commit to their fixed traces `TA`, `TV` by one root. CertiFRI's checker of such bytes is
 `Profile.keyChecksPinnedImported`: the bytes decode to a key `k` that passes the wire and key
 checks and has a pinned system `sys`, `T` has the shape `sys` asks for, the commitment of `k` is
@@ -154,116 +154,5 @@ theorem twoKeySetup_keyed {kA kV : Key} {sysA sysV : System Goldilocks Digest}
   have e₁ : FixedKeygen.fixedRoot sysA TA = k₁ := (FixedKeygenEq.fixedRoot_eq sysA TA).trans hr₁
   have e₂ : FixedKeygen.fixedRoot sysV TV = k₂ := (FixedKeygenEq.fixedRoot_eq sysV TV).trans hr₂
   exact ⟨e₁ ▸ hA, e₂ ▸ hV⟩
-
-/-- **Soundness of Ix aggregation on the deployed key bytes.**
-
-`vkA` and `vkV` are the deployed aggregation and IxVM key bytes, with fixed traces `TA`, `TV`.
-The hypotheses are the checks run on them: each decodes (`decodeKey`) and passes CertiFRI's
-imported-key checker `Profile.keyChecksPinnedImported .binary vk T false true` at its Aiur
-profile. Then there are pinned systems `sysA`, `sysV` of the decoded keys such that:
-
-* each decoded key is the member of its own family at the root its bytes commit to, carries the
-  stage-1 pinning flag, and passes the family hypotheses of `ix_aggregation_sound`
-  (`Profile.keyChecksPinned .binary k T false true`, template system `sys.withFixedCommit
-  default`);
-* on every run of the key generation whose log agrees with keyed BLAKE3, the generated keys are
-  the decoded deployed keys;
-* `verifyBatchBytes` on `vkA` (resp. `vkV`) accepts only what the pinned byte-level verifier of the
-  key's Aiur profile accepts with keyed BLAKE3 on `encodeKey kA` (resp. `encodeKey kV`), the bytes
-  of the root node of the tree;
-* the tree bound of `ix_aggregation_sound`, at the template systems: under
-  `AggregateSourceRefines`, `RecursionSourceSound` and `InCircuitHashesAreOracleQueriesAfter`, for
-  every adversary that runs after the key generation, reads both roots and makes at most `Q`
-  queries, the probability that the root is accepted while some IxVM node at depth at most `d`
-  has a false base-field statement (`¬ LeafHolds`) is at most
-  `nodeBound b d · (∑ i, twoKeyErr i (NS + ((NS + (Q + N)) + N)) + δ (NS + (Q + N)))`. -/
-theorem ix_aggregation_sound_deployed {vkA vkV : ByteArray} {kA kV : Key}
-    {TA TV : FixedTrace Goldilocks}
-    (hdecA : decodeKey vkA = some kA)
-    (hchkA : (aiurProfile kA).keyChecksPinnedImported .binary vkA TA false true = true)
-    (hdecV : decodeKey vkV = some kV)
-    (hchkV : (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true)
-    (s₀ : Digest) :
-    ∃ sysA sysV : System Goldilocks Digest,
-    kA.toPinnedSystem = some sysA ∧ kV.toPinnedSystem = some sysV ∧
-    kA.params.stage1Pinning = true ∧ kV.params.stage1Pinning = true ∧
-    keyWith kA (FixedKeygen.fixedRoot sysA TA) = kA ∧
-    keyWith kV (FixedKeygen.fixedRoot sysV TV) = kV ∧
-    (aiurProfile kA).keyChecksPinned .binary kA TA false true = true ∧
-    (aiurProfile kV).keyChecksPinned .binary kV TV false true = true ∧
-    (templateKey kA).toPinnedSystem = some (sysA.withFixedCommit default) ∧
-    (templateKey kV).toPinnedSystem = some (sysV.withFixedCommit default) ∧
-    (∀ (k : Digest × Digest) (s : Log ByteAns),
-      Outcome (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV)
-        [] k s →
-      (∀ x y, s.dlookup x = some y → CertiFri.P3.Encoding.keyedDigest x = y) →
-      keyWith kA k.1 = kA ∧ keyWith kV k.2 = kV) ∧
-    MultiStark.aggregateDigest = pinnedAggregateDigest ∧
-    (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
-      verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
-          claimsBytes (proofMessagesBytes proofBytes) proofBytes = true) ∧
-    (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
-      verifyBatchBytes vkV claimsBytes proofBytes maxLogDeg? = true →
-        (aiurProfile kV).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kV)
-          claimsBytes (proofMessagesBytes proofBytes) proofBytes = true) ∧
-    ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
-      (hvA : ComputesByteVerifier
-        (fixedCheckOf (aiurProfile kA) kA (sysA.withFixedCommit default) TA)
-        (nodeQueries (aiurProfile kA) (sysA.withFixedCommit default) TA) vA)
-      (vV : Digest × PinnedBatch → OracleComp ByteAns Bool)
-      (hvV : ComputesByteVerifier
-        (fixedCheckOf (aiurProfile kV) kV (sysV.withFixedCommit default) TV)
-        (nodeQueries (aiurProfile kV) (sysV.withFixedCommit default) TV) vV),
-      ∀ (preparedA : Aiur.Modules.Prepared MultiStark.aggregateProgram)
-        (preparedR : Aiur.Modules.Prepared MultiStark.recursionProgram)
-        (argsOf : ByteArray → List (Aiur.SourceValue Fp))
-        (childrenOf : List (Aiur.Generic.SourceSemantics.Call Fp) → List ByteNode)
-        (callsOf : List (Aiur.Generic.SourceSemantics.Call Fp) → ByteNode → Log ByteAns)
-        (children : Log ByteAns → ByteNode → List ByteNode)
-        (calls : Log ByteAns → ByteNode → ByteNode → Log ByteAns) (b : ℕ),
-        let R := twoKeyRecSystem (aiurProfile kA) (aiurProfile kV) kA kV proofMessagesBytes
-          hvA hvV children calls
-        AggregateSourceRefines preparedA preparedR (IsAggrNode kA kV) R argsOf childrenOf
-          callsOf b →
-        RecursionSourceSound preparedR →
-        ∀ δ : ℕ → ℝ, InCircuitHashesAreOracleQueriesAfter
-          (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV) R δ →
-        ∀ (A : Type) (adv : Digest × Digest → OracleComp ByteAns A) (Q : ℕ),
-          (∀ k, (adv k).QueryBound Q) → ∀ (root : (Digest × Digest) × A → ByteNode) (d : ℕ),
-          let NS := fixedRootQueries GoldilocksExt3.starkModel (sysA.withFixedCommit default) TA +
-            fixedRootQueries GoldilocksExt3.starkModel (sysV.withFixedCommit default) TV
-          prob (fun r l => r.2 = true ∧ ∃ p : List ℕ, p.length ≤ d ∧
-              ∃ n, nodeAt R.children l (root r.1) p = some n ∧ IsVmNode kA kV n ∧
-                ¬ LeafHolds kV (sysV.withFixedCommit default) TV n)
-            (experiment R.verifier (afterSetup (twoKeySetup (sysA.withFixedCommit default) TA
-              (sysV.withFixedCommit default) TV) adv) root) [] ≤
-            (nodeBound b d : ℝ) *
-              ((∑ i, twoKeyErr (aiurProfile kA) (aiurProfile kV) (sysA.withFixedCommit default)
-                    (sysV.withFixedCommit default) TA TV
-                    (vmKeyedErr (aiurProfile kV) (sysA.withFixedCommit default)
-                      (sysV.withFixedCommit default) TA TV) i
-                  (NS + ((NS + (Q + R.verifier.queries)) + R.verifier.queries))) +
-                δ (NS + (Q + R.verifier.queries))) := by
-  obtain ⟨sysA, hsA, hpinA, -, hkdA, -, hcongA, hchkA', htsA⟩ := deployed_family hdecA hchkA
-  obtain ⟨sysV, hsV, hpinV, -, hkdV, -, hcongV, hchkV', htsV⟩ := deployed_family hdecV hchkV
-  obtain ⟨hwA, hckA, hksA, hTA, hmaA, hblA, hqnA, hqpowA, hcpowA, hadmA, hpinOkA, hmainOkA,
-    hplainCA⟩ := checked_hyps hchkA' htsA
-  obtain ⟨hwV, hckV, hksV, hTV, hmaV, hblV, hqnV, hqpowV, hcpowV, hadmV, hpinOkV, hmainOkV,
-    hplainCV⟩ := checked_hyps hchkV' htsV
-  refine ⟨sysA, sysV, hsA, hsV, hpinA, hpinV, hkdA, hkdV, hchkA', hchkV', htsA, htsV,
-    fun k s hk hG => twoKeySetup_keyed hkdA hkdV hk hG, aggregateDigest_eq,
-    fun c p m h => (hcongA _ _ c _ p).symm.trans (verifyBatchBytes_pinnedOf hdecA hpinA h),
-    fun c p m h => (hcongV _ _ c _ p).symm.trans (verifyBatchBytes_pinnedOf hdecV hpinV h), ?_⟩
-  obtain ⟨vA, hvA, vV, hvV, H⟩ := ix_tree_not_good_le hwA hckA hksA hTA hmaA hblA hqnA hqpowA
-    hcpowA hadmA hpinOkA hmainOkA hplainCA s₀ hwV hckV hksV hTV hmaV hblV hqnV hqpowV hcpowV hadmV
-    hpinOkV hmainOkV hplainCV
-  refine ⟨vA, hvA, vV, hvV, ?_⟩
-  intro preparedA preparedR argsOf childrenOf callsOf children calls b R hAgg hRec δ hH A adv Q hQ
-    root d _
-  exact (prob_mono (fun _ _ ⟨hacc, p, hp, n, hn, hV, hnh⟩ =>
-    ⟨hacc, p, hp, n, hn, fun hG => hnh (leafHolds_of_good hV hG)⟩) _ _).trans
-    (H children calls b (circuitVerifies_of_aggregateSourceRefines hAgg hRec) δ hH A adv Q hQ
-      root d)
 
 end Ix.Cert.Aggr.RecursionDeployed

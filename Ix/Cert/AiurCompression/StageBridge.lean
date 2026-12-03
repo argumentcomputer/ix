@@ -477,7 +477,8 @@ theorem PlonkSharedTerminalWitness.eval_sound
 binds `rootStmt` directly to `rootClaimsBytes` via `claimsBindStmt`, pins `rootKeyBytes` to
 `rootKeyPin`, and carries `AggrNodeHolds` from `Ix.Cert.Aggr.acceptedAggrTree_refines_derivation19`.
 The probabilistic composition over the child proofs of `t` is
-`Ix.Cert.Aggr.Recursion.prob_tree_not_good_le` (`docs/recursion-soundness.md`). -/
+`Ix.Cert.Aggr.RecursionPcdDepth.ix_aggregation_consumer_sound_pcd_depth`, under the
+recursive-composition assumption (`docs/recursion-soundness.md`). -/
 structure RootAggrCertified (rootKeyPin : Vector UInt8 32)
     (rootKeyBytes rootClaimsBytes : List UInt8)
     {sem : _root_.Aggr.AggrSemantics Address Address Ix.DynamicLink.EvalAssumption Address K

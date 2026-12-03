@@ -25,7 +25,7 @@ Covers Workstreams `1B` and `5A`/`5B` + `A7`:
 5. **19-Shape Recursive Aggregation Tree Refinement (`acceptedAggrTree_refines_derivation19`):**
    Inductively refines an `AcceptedAggrTree` across ALL 19 shapes (`0..18`) into
    `Aggr.AggrDerivation19`. The probabilistic composition over child proofs is
-   `Ix.Cert.Aggr.Recursion.prob_tree_not_good_le`.
+   `Ix.Cert.Aggr.RecursionPcdDepth.ix_aggregation_consumer_sound_pcd_depth`.
 
 Zero `sorry`, zero `native_decide`, zero `bv_decide`, standard axioms only.
 -/
@@ -451,7 +451,7 @@ theorem securityEnvelopeOk_iff (p : StarkParams) :
 /-- **Sum of `M` reals each at most `ε` (`tree_rom_error_bound`):** `∑ p_i ≤ M ε`. This is the
 arithmetic step of a union bound; the `p_i` are not tied to any experiment here. The
 probabilistic composition over an aggregation tree is
-`Ix.Cert.Aggr.Recursion.prob_tree_not_good_le`. -/
+`Ix.Cert.Aggr.RecursionPcdDepth.ix_aggregation_consumer_sound_pcd_depth`. -/
 theorem tree_rom_error_bound (probs : List ℝ) {ε : ℝ} (hbound : ∀ p ∈ probs, p ≤ ε) :
     probs.sum ≤ (probs.length : ℝ) * ε := by
   induction probs with
@@ -837,7 +837,8 @@ For ANY accepted aggregation tree `t` across all 19 shapes (`0..18`), the root s
 into `Aggr.AggrDerivation19 sem batchClaim stmt`. This is a deterministic consequence of the
 tree's shape constraints. That every child proof accepted by the verifier carries a true child
 statement is a probabilistic property of the recursive proof system, composed in
-`Ix.Cert.Aggr.Recursion.prob_tree_not_good_le` (`docs/recursion-soundness.md`). -/
+`Ix.Cert.Aggr.RecursionPcdDepth.ix_aggregation_consumer_sound_pcd_depth`, under the
+recursive-composition assumption (`docs/recursion-soundness.md`). -/
 theorem acceptedAggrTree_refines_derivation19
     {sem : AggrSemantics Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
     {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →

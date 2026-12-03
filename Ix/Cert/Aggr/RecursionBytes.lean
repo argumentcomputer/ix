@@ -11,8 +11,7 @@ pinned keys) for a computation `verifyM` of the verifier (`ComputesByteVerifier`
 experiment `byteExperiment`, with the acceptance event "the verifier accepts against an oracle
 agreeing with the final log". These are the verifier, the experiment and the acceptance event of
 `Ix.Cert.Aggr.Recursion` (`experiment_ofComputes`, `accepts_ofComputes`), so a CertiFRI
-knowledge-soundness bound of that shape is a `KnowledgeSound` hypothesis of
-`prob_tree_not_good_le` as it stands.
+knowledge-soundness bound of that shape is a `KnowledgeSound` statement as it stands.
 -/
 
 namespace Ix.Cert.Aggr.Recursion

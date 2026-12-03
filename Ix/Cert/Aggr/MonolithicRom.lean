@@ -15,9 +15,10 @@ itself; nothing here derives it from a verifier, from an accepted aggregation pr
 in-circuit verifier, and `NodeForges` is an arbitrary predicate. All nodes are verified against
 one oracle, which identifies the recursive circuit's hash evaluations with oracle queries
 without stating it. The `starkTensor` instance also needs `shards ≤ 2` (at most three digests per
-sponge step). `Ix.Cert.Aggr.Recursion.prob_tree_not_good_le` is the composition with neither
-`hExtract` nor a shard limit, with the recursion heuristic stated as one named hypothesis
-(`InCircuitHashesAreOracleQueries`); see `docs/recursion-soundness.md`.
+sponge step). The composition with neither `hExtract` nor a shard limit is
+`Ix.Cert.Aggr.RecursionPcdDepth.ix_aggregation_consumer_sound_pcd_depth`: CertiFRI's knowledge
+bound for the root and the recursive-composition assumption for the children; see
+`docs/recursion-soundness.md`.
 
 ## Content
 
@@ -359,7 +360,8 @@ Conjoins the conditional single-oracle bound `(Q + M_verif) * εmax + c * N^2 / 
 `monolithic_multiNode_rom_sound` (under `hExtract`) with the 19-shape derivation invariant
 (`AggrNodeHolds sem rootStmt`) of `acceptedAggrTree_refines_derivation19`. `NodeForges` is not
 related to `t`; the probabilistic composition over the child proofs of `t` is
-`Ix.Cert.Aggr.Recursion.prob_tree_not_good_le` (`docs/recursion-soundness.md`). -/
+`Ix.Cert.Aggr.RecursionPcdDepth.ix_aggregation_consumer_sound_pcd_depth`, under the
+recursive-composition assumption (`docs/recursion-soundness.md`). -/
 theorem monolithic_aggrTree_rom_sound
     {sem : _root_.Aggr.AggrSemantics _root_.Address _root_.Address Ix.DynamicLink.EvalAssumption
       _root_.Address Ix.Cert.MultiStark.K Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry}
@@ -985,7 +987,8 @@ Composes `monolithic_sponge_multiNode_rom_sound` directly with 19-shape aggregat
 (`AcceptedAggrTree`), yielding log-interpreted `SpongeCommitted` extraction (`c = 3 / 2`)
 with zero `-log₂ M` penalty alongside `AggrNodeHolds sem rootStmt`. `NodeForges` is not related
 to `t`; the probabilistic composition over the child proofs of `t` is
-`Ix.Cert.Aggr.Recursion.prob_tree_not_good_le` (`docs/recursion-soundness.md`). -/
+`Ix.Cert.Aggr.RecursionPcdDepth.ix_aggregation_consumer_sound_pcd_depth`, under the
+recursive-composition assumption (`docs/recursion-soundness.md`). -/
 theorem monolithic_sponge_aggrTree_rom_sound
     {sem : _root_.Aggr.AggrSemantics _root_.Address _root_.Address Ix.DynamicLink.EvalAssumption
       _root_.Address Ix.Cert.MultiStark.K Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry}
