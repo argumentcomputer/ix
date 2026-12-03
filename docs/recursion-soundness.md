@@ -300,6 +300,79 @@ hints and passes only the parsed batch on). Until a source semantics records hin
 their channel, or the inverse of `read_batch` on the pinned wire format is defined, the children
 are pinned relative to `dec` only.
 
+**Children by kind (restated headlines).** The statements above take the children of an execution
+to be the byte strings its child checks consume. The deployed aggregator (19 shapes) has children
+no single child check consumes, and one child check whose key is pinned by no digest:
+
+* `vm`: an IxVM batch verified whole by one child check (`aggr_load_sys(0)`, key hash `dV`);
+* `range`: an IxVM batch verified piecewise by a range tree (shapes `10`–`12`): the range root
+  reads the key and preamble and makes the batch-level checks, the range leaves below it verify
+  the shard proofs, the joins add adjacent residuals (`RangeAccepted`). Its node is the assembled
+  batch (`rangeAssembledNode`: key bytes, claims of the preamble's headers, canonical encoding of
+  the preamble with the leaves' shard proofs);
+* `aggr`: a recursive aggregation proof (`aggr_load_sys(1)`, key hash `dA`);
+* `external`: the external proof of shape `17`, checked by the security envelope, the BLAKE3
+  address of its key bytes equal to the `vkDigest` of the node's output statement, and the core
+  (`ExternalAccepted`).
+
+`WireBridge.AggrChildren` (in `IxCCAiur/Compression/Refine/H3/AggrChildren.lean`) defines the kinds
+(`AggrChild`), what the circuit checks of each (`AggrChildAccepted`), the one notion of an accepted
+IxVM batch, whole or range-assembled (`VmBatchAccepted`, `VmBatchNodeAccepted`), and `vmBatches`.
+`Refine.H3.aggrChildrenDec` (`Refine/H3/Children.lean`) reads the children by kind off the
+recorded calls (built on `Refine.Aggr.childDec`), and `Refine.H3.execChildrenDec` is the relation
+of the calls to the nodes of the children. The restated headlines take that relation as a
+parameter and no `ChildArgsDecode`:
+
+* `Ix.Cert.Aggr.RecursionPcdKinds` (`Ix/Cert/Aggr/RecursionPcdKinds.lean`):
+  `AggregateExecutionRel preparedA isAggr R argsOf execChildren` (the calls relate to the
+  children by `execChildren`; a decoder's `AggregateExecution` is the instance at `execOf`,
+  `aggregateExecutionRel_of_aggregateExecution`),
+  `ix_aggregation_consumer_sound_pcd_by_kind`, `_formal_by_kind`, `_tight_by_kind`,
+  `_formal_tight_by_kind`, `_of_tight_by_kind`, and the knowledge form `AggrWitnessedRel`,
+  `ix_consumer_depth_le_by_kind`, `ix_consumer_one_le_by_kind`,
+  `ix_aggregation_consumer_sound_pcd_depth_by_kind`. Inner range nodes (shapes `10`, `11`) are
+  aggregation nodes and fall under the knowledge form like every recursive child; the
+  range-assembled batch is an IxVM node (a leaf) and carries `VmChildStatement`. In the depth-one
+  soundness form the assembled batch's acceptance includes shard proofs verified below the root's
+  recursive child, so for range trees the depth form is the faithful one.
+* `WireBridge.NativeRootConsumer.ix_aggregation_consumer_sound_pcd_tight_by_kind`
+  (`Refine/H3/NativeRootConsumerV2.lean`): the native-root headline at the deployed keys, with
+  the content of the heuristic on runnable children of both kinds
+  (`vmChildStatement_of_runnable_batch`, under `RangeAssembly`).
+
+**Per-shape coverage.** "Leaf heuristic" is `ChildSoundAfter`/`ChildKnowledgeAfter` with
+`VmChildStatement` (native root) or `KnowledgeSoundAgainst (ksLeaf … (VmBatchNodeAccepted dV dA))`
+(pipeline); "knowledge form" is the recursive-composition assumption for inner aggregation
+nodes. A child check is `aggr_load_sys(kind)` (key hash `dV` for kind `0`, `dA` otherwise, then
+`read_system`), `aggr_verify_child` (claims, `verify_batch_at`) and `aggr_only_claim`.
+
+| Shape | Function | Children (kind) | What the circuit checks of them | Status |
+|---|---|---|---|---|
+| 0, 1 | `aggr_wrap(kind)` | one: `vm` (kind 0) or `aggr` (kind 1) | child check; one claim of 10 (IxVM, `verify_idx`) or 18 words (aggregation, `aggr_idx`, allowed digest); claim digest = output | `vm`: leaf heuristic; `aggr`: knowledge form |
+| 2–5 | `aggr_pair` | two, `vm` or `aggr` by the shape's kinds | two child checks; fold, cross-discharge, axiom merge | as 0, 1 |
+| 6–9 | `aggr_pair_structural` | two, `vm` or `aggr` | two child checks; structural Merkle paths, axiom merge | as 0, 1 |
+| 10 | `aggr_range_leaf` | none; holds the shard proofs `[lo, hi)` of an IxVM batch | key hash `dV`; preamble hash = statement's batch digest; batch challenges; `verify_shard` per shard; residual sum | piece of a `range` batch (a leaf of `RangeAccepted`); as a node: knowledge form |
+| 11 | `aggr_range_join` | two `aggr` (range statements) | two child checks (kind 1); same batch, adjacent, residuals add | knowledge form; the tiling is part of `RangeAccepted` |
+| 12 | `aggr_range_root` | one `aggr` (range `[0, k)`) and one `range` batch | child check (kind 1); key hash `dV`; preamble hash `d`; shard count, batch bounds, row budget, closure pairs and widths, balance, one 10-word `verify_claim` claim = output | `range`: leaf heuristic over `VmBatchNodeAccepted`; `aggr`: knowledge form |
+| 13, 14 | `aggr_discharge_binding` | two: `vm`/`aggr` by kind, then a `vm` binding batch | two child checks; context and binding equalities | as 0, 1 |
+| 15 | `aggr_cross_binding` | two `aggr` | two child checks; literal class, structural join | knowledge form |
+| 16 | `aggr_catalog_join` | two `aggr` | two child checks; catalog union | knowledge form |
+| 17 | `aggr_dynamic_link` | one `external`, optionally a bridge certificate (`vm`/`aggr`) | external: security envelope, BLAKE3 address of key bytes = `vkDigest` of the output statement, core (`ExternalAccepted`); bridge: child check | `external`: no statement about the key's meaning; its digest is exposed in the output statement and the root statement's consumer is responsible for it. Bridge: as 0, 1 |
+| 18 | `aggr_discharge_eval` | two, `vm`/`aggr` by the auxiliary kinds | two child checks; eval removal, axiom merge | as 0, 1 |
+
+That the circuit's checks are what `AggrChildAccepted` states is the refinement fact
+`Refine.H3.AggrExecH2` (a named hypothesis; `aggrExecH2_uniform` derives from it the conclusion of
+`Refine.Aggr.ix_aggr_children_accepted`, so it adds to `Refine.Aggr.IxAggrGood` the kind-faithful
+key digest and the envelope and address binding of shape `17`). The whole acceptance of a range
+batch is `WireBridge.AggrChildren.RangeAssembly` (a named hypothesis used only for
+`vmChildStatement_of_runnable_batch`; `Refine.Range.range_assembly` proves the corresponding
+statement over its own node records up to a BLAKE3 collision and well-formedness). Controls:
+`AggrChildren.range_event_new_not_old` (a range-assembled batch with a false statement is in the
+event over `vmBatches`, not in the event over the byte-node children),
+`RunChain.not_forall_childAcceptedInCircuit_external` (shape `17` refutes the uniform child
+statement), `AggrChildren.ksLeafV_honest`, `not_ksLeafV_all_range` (refuted by one accepted
+false range batch), `leafV_hypotheses_honest`. Locks: `Refine/H3/Audit.lean`.
+
 ### The tight root error (the headline)
 
 `Ix.Cert.Aggr.RecursionPcdIxTight.ix_aggregation_consumer_sound_pcd_tight` (and `_formal_tight`)
@@ -879,6 +952,15 @@ is missing to define `dec` is in §6c, "Which children") and `AggregateExecution
 witness is an accepting `ix_aggr` execution on the node's public inputs whose children are
 `childrenOf` of its calls).
 
+The by-kind headlines (§6c, "Children by kind") take one open Prop,
+`RecursionPcdKinds.AggregateExecutionRel` (the calls of the execution relate to the children by
+`execChildren`, pinned by its instance `Refine.H3.execChildrenDec`), and no `ChildArgsDecode`. The
+refinement facts the children by kind need are named hypotheses with exact statements until
+their owners prove them: `Refine.H3.AggrExecH2` (every classified child check of an accepting
+execution within the execution bound is accepted as its kind requires, for the digests of the
+allowed blob) and `WireBridge.AggrChildren.RangeAssembly` (a batch accepted piecewise by a range
+tree is accepted whole).
+
 **Removed Props.** `RecursionSourceSound` (the verifier modules of `MultiStark.recursionProgram`
 refine `verifyBatchBytes` on every accepting run) is false for the deployed program: the circuit
 accepts inputs `verifyBatchBytes` rejects (`docs/deployed-verifier-gaps.md`, the quotient-domain
@@ -1007,6 +1089,23 @@ The pipeline's instance (`IxCCAiur/Compression/RunChainChildren.lean`, `Pipeline
   `hrel` is the relation's last conjunct, and both the chain's conclusion and `ksRootC` use
   `AcceptRoot`, so the root error is counted once.
 
+**Children by kind.** `RunChain.ksRootByKind S P dV dA chDec` (`Refine/H3/RunChainChildrenV2.lean`)
+restates the root argument with `Wit := List AggrChild` and the relation
+`∃ rootStmt (t : AcceptedAggrTree …), P.claimsBindStmt x.1 rootStmt ∧ AggrExecChildren dV dA chDec x.1 cs`:
+an accepting `MultiStark::ix_aggr` execution on the public inputs of the root claims
+(`aggrArgsOf`: the allowed digest and the output claim digest of the one claim), whose recorded
+calls give the children with their range leaves forgotten (`chDec`, defined as
+`Refine.H3.aggrChildrenDec`), each accepted as its kind requires. The relation of `ksRootC`
+(`childKeyClaims t` with `ChildAcceptedInCircuit`) is wrong in two directions: it has no node for
+a range-assembled batch, and the uniform check is false for the external child of shape `17`
+(`not_forall_childAcceptedInCircuit_external`). The leaf crossing is
+`ksLeaf … (VmBatchNodeAccepted dV dA)` over `fun _ cs => vmBatches cs`. Theorems:
+`RunChain.l3_run_chain_children_by_kind_sound_bn254`, `Bls.l3_run_chain_children_by_kind_sound_bls12381`,
+`PipelineConsumer.ixvm_pipeline_consumer_sound_bn254_by_kind` (`_bits_by_kind`,
+`_bls12381_by_kind`) and the controls `ChainModels.rootChildrenByKindKnowledgeSound_one`,
+`_honest`, `not_rootChildrenByKindKnowledgeSound_of_false_accept` (BLS likewise),
+`PipelineConsumer.*_by_kind`.
+
 The composed statement is
 
 ```
@@ -1038,6 +1137,15 @@ In the pairing-wrapped pipeline the aggregation root STARK is verified inside th
 stage-2) circuit with keyed BLAKE3, not natively, so CertiFRI's random-oracle root term of the
 first row does not apply there and appears in neither bound; the root crossing is the heuristic
 `εR` (`RootChildrenKnowledgeSound`). No STARK proof of the wrapped pipeline is natively verified.
+
+Over the children by kind (§6c) the same rows hold with the by-kind theorems:
+`RecursionPcdKinds.ix_aggregation_consumer_sound_pcd_tight_by_kind`,
+`WireBridge.NativeRootConsumer.ix_aggregation_consumer_sound_pcd_tight_by_kind`,
+`RecursionPcdKinds.ix_aggregation_consumer_sound_pcd_depth_by_kind` (native root, open Prop
+`AggregateExecutionRel` instead of `ChildArgsDecode` and `AggregateExecution`), and
+`PipelineConsumer.ixvm_pipeline_consumer_sound_bn254_by_kind`, `_bls12381_by_kind` (wrapped, `εR`
+from `RootChildrenByKindKnowledgeSound`, `εL` over the IxVM batches the circuit accepts, whole or
+range-assembled). External children (shape `17`) carry no IxVM statement in either bound.
 
 ### The `q`-DLOG terms
 
