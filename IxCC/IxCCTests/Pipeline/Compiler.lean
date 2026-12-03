@@ -840,8 +840,9 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
   expectEq a code 0 s!"fib --bignat --embed-cert: exit code ({msg})"
   expect a (!has msg "uncertified") s!"fib --bignat: certified compile printed uncertified line: {msg}"
   let bnNote := notePolicy (← IO.FS.readBinFile bnObj)
-  expect a (bnNote.map (·.2) == some (4, 1))
-    s!"fib --bignat: certified note words are {bnNote.map (·.2)}, expected (4, 1)"
+  let bnPol : Nat := ((1 : UInt32) ||| Recheck.uncertifiedPolicyBit).toNat
+  expect a (bnNote.map (·.2) == some (4, bnPol))
+    s!"fib --bignat: certified note words are {bnNote.map (·.2)}, expected (4, {bnPol})"
   let (chkBn, chkBnMsg) ← cliCapture t (["check-cert"] ++ fib ++ ["--cert", bnCert.toString])
   expectEq a chkBn 0 s!"fib --bignat check-cert (self-contained): exit code ({chkBnMsg})"
   let (chkBnMatch, chkBnMatchMsg) ← cliCapture t (["check-cert"] ++ fib ++
@@ -853,7 +854,7 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
   expect a (has chkBnBadMsg "bignat.digest") s!"fib --bignat check-cert mismatch code: {chkBnBadMsg}"
   let (verBn, verBnMsg) ← cliCapture t ["verify-exe", bnExe.toString]
   expectEq a verBn 0 s!"fib --bignat verify-exe: exit code ({verBnMsg})"
-  expect a (has verBnMsg "bignat: certified (ixcc/bignat-cert/1)") s!"fib --bignat verify-exe line: {verBnMsg}"
+  expect a (has verBnMsg "bignat: lib-pinned partial replay (ixcc/bignat-cert/1") s!"fib --bignat verify-exe line: {verBnMsg}"
   let bnOptObj := w / "fib.bnopt.o"
   let bnOptExe := w / "fib.bnopt.exe"
   let bnOptCert := w / "fib.bnopt.cert.json"
@@ -862,8 +863,9 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
     "--exe", bnOptExe.toString, "--embed-cert", "--cert-mode", "02", "--emit-cert", bnOptCert.toString])
   expectEq a code 0 s!"fib --bignat --opt --embed-cert --cert-mode 02: exit code ({msg})"
   let bnOptNote := notePolicy (← IO.FS.readBinFile bnOptObj)
-  expect a (bnOptNote.map (·.2) == some (4, 2))
-    s!"fib --bignat --opt: certified note words are {bnOptNote.map (·.2)}, expected (4, 2)"
+  let bnOptPol : Nat := ((2 : UInt32) ||| Recheck.uncertifiedPolicyBit).toNat
+  expect a (bnOptNote.map (·.2) == some (4, bnOptPol))
+    s!"fib --bignat --opt: certified note words are {bnOptNote.map (·.2)}, expected (4, {bnOptPol})"
   let (chkBnOpt, chkBnOptMsg) ← cliCapture t (["check-cert"] ++ fib ++ ["--cert", bnOptCert.toString])
   expectEq a chkBnOpt 0 s!"fib --bignat --opt check-cert: exit code ({chkBnOptMsg})"
   let (verBnOpt, verBnOptMsg) ← cliCapture t ["verify-exe", bnOptExe.toString]

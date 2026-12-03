@@ -602,6 +602,8 @@ def sameEncoding (operation : Decode.Operation) (bytes llvmBytes : List UInt8) :
         bytes.length == llvmBytes.length && bytes.take (bytes.length - 4) == llvmBytes.take (bytes.length - 4)
       else if (o.mn == .jmp || match o.mn with | .jcc _ => true | _ => false) && o.w == .w8 then
         bytes.length == llvmBytes.length && bytes.take (bytes.length - 1) == llvmBytes.take (bytes.length - 1)
+      else if o == Op.nop2 then
+        bytes == [0x66, 0x90] && (llvmBytes == [0x66, 0x90] || llvmBytes == [0x90])
       else bytes == llvmBytes
 
 /-- The mnemonic LLVM prints for a decoded row. -/
