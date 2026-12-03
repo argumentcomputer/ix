@@ -2,6 +2,7 @@ import Ix.Cert.MultiStark.KeyBoundsCore
 import CertiFriProofs.Exec.Stark.PinnedLink
 import CertiFriProofs.Exec.Stark.PcsSoundTensor
 import CertiFriProofs.Exec.Stark.AdmissibleSound
+import CertiFriProofs.Exec.Stark.Shard
 
 /-! # Per-key bounds that replace per-proof runnable checks (`Ix.Cert.MultiStark.KeyBounds`)
 
@@ -158,23 +159,26 @@ variable {F EF D IP CP : Type} [FieldOps F] [FieldOps EF] [TwoAdicOps F] [Extens
   [Inhabited D]
 
 /-- **The tensor cap of every shard from the system's tensor bound.** For a proof that passes
-CertiFRI's shape check, with claimed values at `z₀` of the layout of its bitmap, under a system
-whose fixed traces are well formed and no taller than its largest trace, the pinned opening
-claims pass `tensorCapOk` when the system passes `tensorKeyOk`. -/
-theorem tensorCapOk_of_keyOk (sys : System F D) (proof : Proof F EF D IP CP)
+CertiFRI's shape check with any quotient-domain bound `qlog`, with claimed values at `z₀` of the
+layout of its bitmap, under a system whose fixed traces are well formed and no taller than its
+largest trace, the pinned opening claims pass `tensorCapOk` when the system passes
+`tensorKeyOk`. -/
+theorem tensorCapOk_of_keyOk {qlog : Circuit F → Nat} (sys : System F D)
+    (proof : Proof F EF D IP CP)
     (hkey : tensorKeyOk sys (ExtensionOps.degree (F := F) (EF := EF)) = true)
-    (h : shapeOk sys proof = true) (hfixed : sys.FixedOk) (hheight : sys.HeightOk) (ζ z0 : EF)
+    (h : shapeOkWith qlog sys proof = true) (hfixed : sys.FixedOk) (hheight : sys.HeightOk)
+    (ζ z0 : EF)
     (pins : Array (Array EF)) (hpins : shardPinsOk sys proof.active pins = true) :
     tensorCapOk sys.fri (claimShape (openingClaimsPinned sys proof ζ z0 pins)) = true := by
-  rw [claimShape_openingClaimsPinned sys proof h hfixed ζ z0 pins hpins]
+  rw [claimShape_openingClaimsPinnedWith sys proof h hfixed ζ z0 pins hpins]
   have hact : proof.active.size ≤ sys.circuits.size :=
-    Nat.le_of_eq (sizes_of_shapeOk h).1
+    Nat.le_of_eq (sizes_of_shapeOkWith h).1
   simp only [tensorKeyOk, Bool.and_eq_true, decide_eq_true_eq] at hkey
   obtain ⟨hcap, hdom⟩ := hkey
   simp only [tensorCapOk, Bool.and_eq_true, decide_eq_true_eq]
   refine ⟨?_, ?_⟩
   · rw [logMaxHeight_starkShapePinned]
-    exact (logMaxHeight_starkShape_le hheight h _).trans hdom
+    exact (logMaxHeight_starkShape_leWith hheight h _).trans hdom
   · exact (Nat.add_le_add
       (tensorNumChallenges_mono (maxWidth_starkShapePinned_le sys _ hact proof.logDegrees))
       (tensorNumChallenges_mono
