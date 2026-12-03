@@ -4626,7 +4626,7 @@ theorem verifyShard_unpack_runHashed {hashed refs : List ByteArray} {b : Address
                 | true =>
                   refine ⟨rt, st, [digestWordsOfAddress target], res, hrt, hAuth, ?_, by rw [hcl]; rfl,
                     .selfContained ds ev preOk hbd hrk hss,
-                    Or.inl ⟨ds, ev, preOk, by dsimp only; rw [hcl]; dsimp only; exact hp, hrk, hss⟩⟩
+                    Or.inl ⟨ds, ev, preOk, by rw [hcl]; exact hp, hrk, hss⟩⟩
                   intro a ha
                   simp only [List.mem_cons, List.not_mem_nil, or_false] at ha
                   subst ha; exact ⟨hNA, hFull, hOrd⟩
@@ -4646,7 +4646,7 @@ theorem verifyShard_unpack_runHashed {hashed refs : List ByteArray} {b : Address
                 | true =>
                   refine ⟨rt, st, [digestWordsOfAddress target], res, hrt, hAuth, ?_, by rw [hcl]; rfl,
                     .compositional _ hri hss,
-                    Or.inr ⟨by dsimp only; rw [hcl]; dsimp only; exact hp, hri, hss⟩⟩
+                    Or.inr ⟨by rw [hcl]; exact hp, hri, hss⟩⟩
                   intro a ha
                   simp only [List.mem_cons, List.not_mem_nil, or_false] at ha
                   subst ha; exact ⟨hNA, hFull, hOrd⟩
@@ -4700,7 +4700,7 @@ theorem verifyShard_unpack_runHashed {hashed refs : List ByteArray} {b : Address
                 | true =>
                   exact ⟨rt, st, digestWordsListToList (.cons hd tl), res, hrt, hAuth, hSeedsProv,
                     by rw [hcl]; exact hSeedsEq, .selfContained ds ev preOk hbd hrk hss,
-                    Or.inl ⟨ds, ev, preOk, by dsimp only; rw [hcl]; dsimp only; exact hp, hrk, hss⟩⟩
+                    Or.inl ⟨ds, ev, preOk, by rw [hcl]; exact hp, hrk, hss⟩⟩
             | compositional rt st seeds =>
               dsimp only at hVer hbr
               obtain ⟨hrt, rfl, hAuth, hSeedsProv⟩ := hbr
@@ -4717,7 +4717,7 @@ theorem verifyShard_unpack_runHashed {hashed refs : List ByteArray} {b : Address
                 | true =>
                   exact ⟨rt, st, digestWordsListToList (.cons hd tl), res, hrt, hAuth, hSeedsProv,
                     by rw [hcl]; exact hSeedsEq, .compositional _ hri hss,
-                    Or.inr ⟨by dsimp only; rw [hcl]; dsimp only; exact hp, hri, hss⟩⟩
+                    Or.inr ⟨by rw [hcl]; exact hp, hri, hss⟩⟩
         | eval _ _ _ _ | reveal _ _ _ | contains _ _ | catalog _ | binding _ _ | compile _ =>
           rw [hcl] at hScope; exact False.elim hScope
       · exact Or.inl hCol
@@ -5373,8 +5373,8 @@ theorem partitionScheduleFrom_const_origin {n : Nat} {X₀ X_final : Env .anon}
   | @step _ _ _ _ _ hst ih =>
     intro c hc
     cases hst with
-    | assumed .. => exact ih c hc
-    | ownedIdemp .. => exact ih c hc
+    | @assumed _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ => exact ih c hc
+    | @ownedIdemp _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ => exact ih c hc
     | @owned _ _ _ _ fuel pre ev ctx ctx' limit limit' envLeaf' d
         _ _ _ _ _ _ _ _ _ hcheck _ _ _ _ hXeq =>
       rcases hXeq with ⟨_, rfl⟩ | ⟨added, hEnvEq, hX'Eq⟩
@@ -5546,7 +5546,7 @@ theorem gluePartition_no_False_seed (V : Type w) [SetTheory V]
     obtain ⟨hPrepJ, hCov⟩ := hJ j
     refine ⟨hPrepJ, fun a ha => ?_⟩
     have hTied := (hCov a ha).2
-    obtain ⟨lc, raw, pc, hlk, hrc, hc, hparse, _⟩ := hTied
+    obtain ⟨lc, raw, pc, hlk, hrc, hc, hparse, _⟩ := (hCov a ha).2
     exact ⟨lc, raw, pc, hlk, hrc, hc, hparse, fun hSing d0 p1 hw =>
       seedSingletonByteTied_no_False hCons hTied hlk hSing hw⟩
 
@@ -6101,7 +6101,8 @@ theorem compiledPartitionCoherence_of_partitionGlue (V0 : Type w) [SetTheory V0]
       induction hF with
       | nil =>
         intro _ _
-        exact Or.inr ⟨[], [], rfl, fun _ hm => nomatch hm, .nil, .nil, .nil⟩
+        exact Or.inr ⟨[], [], rfl, (fun _ hm => nomatch hm),
+          List.Forall₂.nil, List.Forall₂.nil, List.Forall₂.nil⟩
       | @cons e blobs es bss hHead _ ih =>
         intro hSubE hSubB
         obtain ⟨hDeK, hInScK, ⟨ctxK, hCtxK, hBindK⟩, hSeedsK, _, hVerdictK⟩ := hHead
