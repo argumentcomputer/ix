@@ -3174,7 +3174,6 @@ theorem eraseCode?_mono_minFuel {P : Program} {plan : FuelPlan}
     exact h
 termination_by c.size
 decreasing_by
-  all_goals simp_wf
   all_goals first
     | omega
     | (simp only [Code.size]; omega)
@@ -3231,7 +3230,6 @@ theorem eraseOpt?_mono_minFuel {P : Program} {plan : FuelPlan}
       rfl
 termination_by Code.optSize d + 1
 decreasing_by
-  all_goals simp_wf
   all_goals simp only [Code.optSize]
   all_goals omega
 
