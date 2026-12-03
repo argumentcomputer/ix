@@ -1081,7 +1081,7 @@ private theorem listAppendKey_length (xs ys : List (Key .anon)) :
   | nil => simp [collectBlockTypeAndCtorKeysAux.listAppendKey]
   | cons _ _ ih =>
     simp only [collectBlockTypeAndCtorKeysAux.listAppendKey, List.length_cons, ih]
-    omega
+    exact (Nat.succ_add _ _).symm
 
 private theorem collectBlockTypeAndCtorKeysAux_lengths
     (rt : WRoleTable) (hashWordsFn : ByteList → DigestWords) (blockAddr : DigestWords) :
@@ -1101,8 +1101,9 @@ private theorem collectBlockTypeAndCtorKeysAux_lengths
         unfold collectBlockTypeAndCtorKeysAux.goCtors
         simp only [List.length_cons, ihc]
     dsimp only
-    rw [listAppendKey_length, hGo ind.ctors, ih.1, ih.2]
-    exact ⟨rfl, rfl⟩
+    refine ⟨?_, ?_⟩
+    · simp only [List.length_cons, ih.1]
+    · rw [listAppendKey_length, hGo ind.ctors, ih.2]
   | idx, .defn _ :: rest => by
     unfold collectBlockTypeAndCtorKeysAux mutsTypeAndCtorCounts
     exact collectBlockTypeAndCtorKeysAux_lengths rt hashWordsFn blockAddr (Nat.succ idx) rest
@@ -1222,11 +1223,14 @@ private theorem insertProjModelPairsAux_preserves_pred {P : DigestWords → Prop
       ∀ x e, addrModelLookup acc' x = some e → P x
   | _, _, _, [], hacc, _, h => by cases h; exact hacc
   | _, _, _, [_], _, _, h => nomatch h
-  | _, _, _, pAddr :: ioAddr :: rest, hacc, hps, h => by
+  | i, _, _, pAddr :: ioAddr :: rest, hacc, hps, h => by
     unfold insertProjModelPairsAux at h
-    have hacc1 := addrModelInsert_preserves_pred hacc (hps pAddr List.mem_cons_self)
-    have hacc2 := addrModelInsert_preserves_pred hacc1
-      (hps ioAddr (List.mem_cons_of_mem pAddr List.mem_cons_self))
+    have hacc1 := addrModelInsert_preserves_pred
+      (e := { key := projModelName tKey i, remapLarge := false, indLvls := 0 })
+      hacc (hps pAddr List.mem_cons_self)
+    have hacc2 := addrModelInsert_preserves_pred
+      (e := { key := auxKey (projModelName tKey i) .projIota, remapLarge := false, indLvls := 0 })
+      hacc1 (hps ioAddr (List.mem_cons_of_mem pAddr List.mem_cons_self))
     exact insertProjModelPairsAux_preserves_pred hacc2
       (fun x hx => hps x (List.mem_cons_of_mem pAddr (List.mem_cons_of_mem ioAddr hx))) h
 
@@ -2080,7 +2084,7 @@ private theorem loadModelAdviceStore_authStrict {s : Store} {rt : WRoleTable}
         cases hreadAdv : s.readAdvice blockAddr with
         | none => rw [hreadAdv] at hres; cases hres; exact hfail
         | some payloadBytes =>
-          rw [hreadAdv] at hres; dsimp only at hres
+          rw [hreadAdv] at hres
           cases payloadBytes with
           | nil => cases hres; exact hfail
           | cons b bs =>
@@ -2277,8 +2281,7 @@ private theorem collectStoreFuel_selfContained_authStrict
   | _ + 1, [], _, _, _, h, hinv, _, _ => by
     unfold collectStoreFuel at h
     cases h
-    exact ⟨⟨hinv.consts, hinv.blobs, hinv.recs, hinv.modelKeysAux, hinv.modelKeysNoAdv, hinv.assumedEmpty⟩,
-      fun _ _ hm => nomatch hm⟩
+    exact ⟨hinv, fun _ _ hm => nomatch hm⟩
   | fuel + 1, item :: todo, visiting, st, st', h, hinv, hvis, hexit => by
     unfold collectStoreFuel at h
     cases item with
@@ -3496,11 +3499,12 @@ private theorem convertModelRecBlock_origin {rt : WRoleTable} {st : LoadedEnv}
       set rRefsTree := buildIdxDigestTree recLC.c.refs
       set rRefKeysTree := buildRefKeysTreeWith rt st.modelKeys recLC.c.refs
       set rRecurKeysTree := buildIdxKeyTree (mutRecurKeys rt blake3PureWords recBlock 0 rms)
-      have hShift0 : ∀ k x, rms[k]? = some x → rms[0 + k]? = some x := fun k x hx => by simpa using hx
-      generalize (0 : Nat) = j at h hShift0
-      generalize hrms : rms = rms' at h hShift0
+      generalize hrms : rms = rms' at h
+      have hShift0 : ∀ k x, rms'[k]? = some x → rms[0 + k]? = some x :=
+        fun k x hx => by rw [← hrms] at hx; simpa using hx
       clear hrms
-      revert h hShift0 out j
+      generalize (0 : Nat) = j at h hShift0
+      revert h; revert hShift0; revert out; revert j
       induction rms' with
       | nil =>
         intro _ _ _ h
@@ -3551,12 +3555,14 @@ private theorem convertMutsIndBlock_origin {rt : WRoleTable} {st : LoadedEnv}
   have hIndsOrig : (∀ c₀ ∈ indInfos, IndBlockMemberOrigin rt st c₀) ∧
       (∀ c₀ ∈ ctorInfos, IndBlockMemberOrigin rt st c₀) := by
     clear h
-    have hShift0 : ∀ k x, ms[k]? = some x → ms[Nat.add 0 0 + k]? = some x := fun k x hx => by simpa using hx
+    generalize hms : ms = ms' at hInds
+    have hShift0 : ∀ k x, ms'[k]? = some x → ms[Nat.add 0 0 + k]? = some x :=
+      fun k x hx => by rw [← hms] at hx; simpa using hx
+    clear hms
     rw (occs := .pos [2]) [show (0 : Nat) = Nat.add 0 0 from rfl] at hInds
     generalize (Nat.add 0 0) = idx at hInds hShift0
-    generalize hms : ms = ms' at hInds hShift0
-    clear hms
-    revert hInds hShift0 firstIndAddr indLvls indIndices numParams ctorKeys ctorInfos indInfos idx
+    revert hInds; revert hShift0; revert firstIndAddr; revert indLvls; revert indIndices
+    revert numParams; revert ctorKeys; revert ctorInfos; revert indInfos; revert idx
     induction ms' with
     | nil =>
       intro _ _ _ _ _ _ _ _ _ hInds
@@ -3611,11 +3617,12 @@ private theorem convertMutsIndBlock_origin {rt : WRoleTable} {st : LoadedEnv}
     rename_i blockRecs hBRecs
     have hBRecsOrig : ∀ c₀ ∈ blockRecs, IndBlockMemberOrigin rt st c₀ := by
       clear h
-      have hShift0 : ∀ k x, ms[k]? = some x → ms[0 + k]? = some x := fun k x hx => by simpa using hx
-      generalize (0 : Nat) = idx at hBRecs hShift0
-      generalize hms : ms = ms' at hBRecs hShift0
+      generalize hms : ms = ms' at hBRecs
+      have hShift0 : ∀ k x, ms'[k]? = some x → ms[0 + k]? = some x :=
+        fun k x hx => by rw [← hms] at hx; simpa using hx
       clear hms
-      revert hBRecs hShift0 blockRecs idx
+      generalize (0 : Nat) = idx at hBRecs hShift0
+      revert hBRecs; revert hShift0; revert blockRecs; revert idx
       induction ms' with
       | nil =>
         intro _ _ _ hBRecs
@@ -3701,13 +3708,14 @@ private theorem convertMutsDefnBlock_origin {rt : WRoleTable} {st : LoadedEnv}
       univsTree := buildIdxLevelTree (mapWUnivs c.univs)
       blobs := st.blobs }
   set rctx := mkRootConvCtx conv c.binders false 0 c.sharing
-  have hShift0 : ∀ k x, ms[k]? = some x → ms[0 + k]? = some x := fun k x hx => by simpa using hx
+  generalize hms : ms = ms' at h
+  have hShift0 : ∀ k x, ms'[k]? = some x → ms[0 + k]? = some x :=
+    fun k x hx => by rw [← hms] at hx; simpa using hx
+  clear hms
   rw (occs := .pos [2]) [show (0 : Nat) = Nat.add 0 0 from rfl] at h
   generalize (Nat.add 0 0) = rootOff at h
   generalize (0 : Nat) = idx at h hShift0
-  generalize hms : ms = ms' at h hShift0
-  clear hms
-  revert h hShift0 pre ds rootOff idx
+  revert h; revert hShift0; revert pre; revert ds; revert rootOff; revert idx
   induction ms' with
   | nil =>
     intro _ _ _ _ _ h
