@@ -1,4 +1,5 @@
 import Ix.Cert.MultiStark.PinnedVerifier
+import Ix.Cert.MultiStark.KeyBoundsCore
 import CertiFriP3.FixedKeygen
 import CertiFriP3.KeyChecks
 
@@ -139,13 +140,14 @@ def Source.ofBytes (b : ByteArray) : Option Source := do
   if pos != b.size then none
   return { tables, maps }
 
-/-- **The key check `ix verify` runs** on a key and its program's source: CertiFRI's bundled
-checker of the pinned theorems at the binary preset, with balance in the field and plain
-constraints, under the key's Aiur profile (`Pinned.aiurProfile`). A key without fixed traces runs
-`Profile.keyChecksPinnedNoFixed`; a key with fixed traces runs `Profile.keyChecksPinnedImported`
-on the fixed traces the program's fixed tables give on the key's pinned system, which recomputes
-the key's root from them. -/
-def programKeyCheck (keyBytes sourceBytes : ByteArray) : Bool :=
+/-- **The core of the key check `ix verify` runs** on a key and its program's source:
+CertiFRI's bundled checker of the pinned theorems at the binary preset, with balance in the
+field and plain constraints, under the key's Aiur profile (`Pinned.aiurProfile`). A key without
+fixed traces runs `Profile.keyChecksPinnedNoFixed`; a key with fixed traces runs
+`Profile.keyChecksPinnedImported` on the fixed traces the program's fixed tables give on the
+key's pinned system, which recomputes the key's root from them. `programKeyCheck` adds the per-key bounds
+(`programKeyBoundsOk`). -/
+def programKeyCheckCore (keyBytes sourceBytes : ByteArray) : Bool :=
   match Wire.decodeKey keyBytes with
   | none => false
   | some key =>
@@ -157,5 +159,20 @@ def programKeyCheck (keyBytes sourceBytes : ByteArray) : Bool :=
         (Pinned.aiurProfile key).keyChecksPinnedImported .binary keyBytes
           (fixedTrace sys src.fixedTables) false true
       | _, _ => false
+
+/-- **The per-key bounds** of a key: its pinned system passes `KeyBounds.tensorKeyOk` over the
+cubic extension, so that every shard passes CertiFRI's tensor cap
+(`KeyBounds.tensorCapOk_of_keyOk`). -/
+def programKeyBoundsOk (keyBytes : ByteArray) : Bool :=
+  match Wire.decodeKey keyBytes with
+  | none => false
+  | some key =>
+    match key.toPinnedSystem with
+    | some sys => KeyBounds.tensorKeyOk sys 3
+    | none => false
+
+/-- **The key check `ix verify` runs**: `programKeyCheckCore` and `programKeyBoundsOk`. -/
+def programKeyCheck (keyBytes sourceBytes : ByteArray) : Bool :=
+  programKeyCheckCore keyBytes sourceBytes && programKeyBoundsOk keyBytes
 
 end Ix.Cert.MultiStark.FixedTables

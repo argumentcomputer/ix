@@ -108,7 +108,7 @@ trace and passes CertiFRI's `keyChecksPinnedNoFixed`, or it has fixed traces and
 system, both at the binary preset with balance in the field and plain constraints, under its
 Aiur profile. -/
 theorem programKeyCheck_spec {keyBytes sourceBytes : ByteArray}
-    (h : programKeyCheck keyBytes sourceBytes = true) :
+    (h' : programKeyCheck keyBytes sourceBytes = true) :
     ∃ key, Wire.decodeKey keyBytes = some key ∧
       ((Pinned.noFixedOk key = true ∧
           (Pinned.aiurProfile key).keyChecksPinnedNoFixed .binary key false true = true) ∨
@@ -116,7 +116,8 @@ theorem programKeyCheck_spec {keyBytes sourceBytes : ByteArray}
           key.toPinnedSystem = some sys ∧
           (Pinned.aiurProfile key).keyChecksPinnedImported .binary keyBytes
             (fixedTrace sys src.fixedTables) false true = true)) := by
-  unfold programKeyCheck at h
+  have h := ((Bool.and_eq_true _ _).mp h').1
+  unfold programKeyCheckCore at h
   cases hk : Wire.decodeKey keyBytes with
   | none => simp [hk] at h
   | some key =>
@@ -136,5 +137,22 @@ theorem programKeyCheck_spec {keyBytes sourceBytes : ByteArray}
         | some src =>
           simp only [hs, hsrc] at h
           exact ⟨sys, src, rfl, rfl, h⟩
+
+/-- **The per-key bounds of a checked key**: the key decodes, has a pinned system, and the system
+passes `KeyBounds.tensorKeyOk` over the cubic extension. -/
+theorem programKeyCheck_bounds {keyBytes sourceBytes : ByteArray}
+    (h : programKeyCheck keyBytes sourceBytes = true) :
+    ∃ key sys, Wire.decodeKey keyBytes = some key ∧ key.toPinnedSystem = some sys ∧
+      KeyBounds.tensorKeyOk sys 3 = true := by
+  have hb := ((Bool.and_eq_true _ _).mp h).2
+  unfold programKeyBoundsOk at hb
+  cases hk : Wire.decodeKey keyBytes with
+  | none => simp [hk] at hb
+  | some key =>
+    cases hs : key.toPinnedSystem with
+    | none => simp [hk, hs] at hb
+    | some sys =>
+      simp only [hk, hs] at hb
+      exact ⟨key, sys, rfl, hs, hb⟩
 
 end Ix.Cert.MultiStark.FixedTables

@@ -191,7 +191,7 @@ def cachedKeyCheck (dir : System.FilePath) (r : KeyCheckRecord) (run : IO Bool) 
 
 /-- The batch key check whose answers the cache holds. Change it whenever the check's answers
 may change, so that older entries are no longer read. -/
-def fixedCheckVersion : String := "key-checks/2"
+def fixedCheckVersion : String := "key-checks/3"
 
 /-- The cache record of a batch key check. `programKeyCheck key source` reads only the key bytes
 and the program source (its FRI profile is the one the key names), so mode and profile are
