@@ -226,24 +226,43 @@ theorem checkArtifactShape_immortal_checks {policy : CompilePolicy} {kind : ExeK
     (h : checkArtifactShape policy kind arity a = .ok sc) :
     SrcShape.certOk a.src sc = true ∧
     SrcShape.rootOk a.front sc 0 (match kind with | .plain => arity | .machine => 2) = true := by
-  unfold checkArtifactShape at h
-  dsimp only at h
-  by_cases hlen : 4000 < (SrcShape.Produce.produceAll a.src (a.src.roots.map (·.2))).insts.length
-  · simp only [hlen, ↓reduceIte] at h; cases h
-  · simp only [hlen, ↓reduceIte] at h
-    cases hc : SrcShape.certOk a.src (SrcShape.Produce.produceAll a.src (a.src.roots.map (·.2))) with
-    | false => simp only [hc, Bool.false_eq_true, ↓reduceIte] at h; cases h
-    | true =>
-      simp only [hc, ↓reduceIte] at h
-      rcases hpol with rfl | rfl <;>
-      · dsimp only at h
-        cases hr : SrcShape.rootOk a.front (SrcShape.Produce.produceAll a.src (a.src.roots.map (·.2))) 0
-            (match kind with | .plain => arity | .machine => 2) with
-        | false => simp only [hr, Bool.false_eq_true, ↓reduceIte] at h; cases h
-        | true =>
-          simp only [hr, ↓reduceIte, Except.ok.injEq] at h
-          subst h
-          exact ⟨hc, hr⟩
+  cases kind with
+  | plain =>
+    unfold checkArtifactShape at h
+    dsimp only at h ⊢
+    by_cases hlen : 4000 < (SrcShape.Produce.produceAll a.src (a.src.roots.map (·.2))).insts.length
+    · simp only [hlen, ↓reduceIte] at h; cases h
+    · simp only [hlen, ↓reduceIte] at h
+      cases hc : SrcShape.certOk a.src (SrcShape.Produce.produceAll a.src (a.src.roots.map (·.2))) with
+      | false => simp only [hc, Bool.false_eq_true, ↓reduceIte] at h; cases h
+      | true =>
+        simp only [hc, ↓reduceIte] at h
+        rcases hpol with rfl | rfl <;>
+        · dsimp only at h
+          cases hr : SrcShape.rootOk a.front (SrcShape.Produce.produceAll a.src (a.src.roots.map (·.2))) 0 arity with
+          | false => simp only [hr, Bool.false_eq_true, ↓reduceIte] at h; cases h
+          | true =>
+            simp only [hr, ↓reduceIte, Except.ok.injEq] at h
+            subst h
+            exact ⟨hc, hr⟩
+  | machine =>
+    unfold checkArtifactShape at h
+    dsimp only at h ⊢
+    by_cases hlen : 4000 < (SrcShape.Produce.produceAll a.src (a.src.roots.map (·.2))).insts.length
+    · simp only [hlen, ↓reduceIte] at h; cases h
+    · simp only [hlen, ↓reduceIte] at h
+      cases hc : SrcShape.certOk a.src (SrcShape.Produce.produceAll a.src (a.src.roots.map (·.2))) with
+      | false => simp only [hc, Bool.false_eq_true, ↓reduceIte] at h; cases h
+      | true =>
+        simp only [hc, ↓reduceIte] at h
+        rcases hpol with rfl | rfl <;>
+        · dsimp only at h
+          cases hr : SrcShape.rootOk a.front (SrcShape.Produce.produceAll a.src (a.src.roots.map (·.2))) 0 2 with
+          | false => simp only [hr, Bool.false_eq_true, ↓reduceIte] at h; cases h
+          | true =>
+            simp only [hr, ↓reduceIte, Except.ok.injEq] at h
+            subst h
+            exact ⟨hc, hr⟩
 
 /-- What `checkArtifactShape` checked for `.plainRc`: `SrcShape.certOk` and
 `SrcShape.natRootOk` at the executable's parameter count. -/
@@ -252,22 +271,39 @@ theorem checkArtifactShape_plainRc_checks {kind : ExeKind}
     (h : checkArtifactShape .plainRc kind arity a = .ok sc) :
     SrcShape.certOk a.src sc = true ∧
     SrcShape.natRootOk a.src sc 0 (match kind with | .plain => arity | .machine => 2) = true := by
-  unfold checkArtifactShape at h
-  dsimp only at h
-  by_cases hlen : 4000 < (SrcShape.Produce.produceAll a.src (a.src.roots.map (·.2))).insts.length
-  · simp only [hlen, ↓reduceIte] at h; cases h
-  · simp only [hlen, ↓reduceIte] at h
-    cases hc : SrcShape.certOk a.src (SrcShape.Produce.produceAll a.src (a.src.roots.map (·.2))) with
-    | false => simp only [hc, Bool.false_eq_true, ↓reduceIte] at h; cases h
-    | true =>
-      simp only [hc, ↓reduceIte] at h
-      cases hr : SrcShape.natRootOk a.src (SrcShape.Produce.produceAll a.src (a.src.roots.map (·.2))) 0
-          (match kind with | .plain => arity | .machine => 2) with
-      | false => simp only [hr, Bool.false_eq_true, ↓reduceIte] at h; cases h
+  cases kind with
+  | plain =>
+    unfold checkArtifactShape at h
+    dsimp only at h ⊢
+    by_cases hlen : 4000 < (SrcShape.Produce.produceAll a.src (a.src.roots.map (·.2))).insts.length
+    · simp only [hlen, ↓reduceIte] at h; cases h
+    · simp only [hlen, ↓reduceIte] at h
+      cases hc : SrcShape.certOk a.src (SrcShape.Produce.produceAll a.src (a.src.roots.map (·.2))) with
+      | false => simp only [hc, Bool.false_eq_true, ↓reduceIte] at h; cases h
       | true =>
-        simp only [hr, ↓reduceIte, Except.ok.injEq] at h
-        subst h
-        exact ⟨hc, hr⟩
+        simp only [hc, ↓reduceIte] at h
+        cases hr : SrcShape.natRootOk a.src (SrcShape.Produce.produceAll a.src (a.src.roots.map (·.2))) 0 arity with
+        | false => simp only [hr, Bool.false_eq_true, ↓reduceIte] at h; cases h
+        | true =>
+          simp only [hr, ↓reduceIte, Except.ok.injEq] at h
+          subst h
+          exact ⟨hc, hr⟩
+  | machine =>
+    unfold checkArtifactShape at h
+    dsimp only at h ⊢
+    by_cases hlen : 4000 < (SrcShape.Produce.produceAll a.src (a.src.roots.map (·.2))).insts.length
+    · simp only [hlen, ↓reduceIte] at h; cases h
+    · simp only [hlen, ↓reduceIte] at h
+      cases hc : SrcShape.certOk a.src (SrcShape.Produce.produceAll a.src (a.src.roots.map (·.2))) with
+      | false => simp only [hc, Bool.false_eq_true, ↓reduceIte] at h; cases h
+      | true =>
+        simp only [hc, ↓reduceIte] at h
+        cases hr : SrcShape.natRootOk a.src (SrcShape.Produce.produceAll a.src (a.src.roots.map (·.2))) 0 2 with
+        | false => simp only [hr, Bool.false_eq_true, ↓reduceIte] at h; cases h
+        | true =>
+          simp only [hr, ↓reduceIte, Except.ok.injEq] at h
+          subst h
+          exact ⟨hc, hr⟩
 
 /-- **No input of the executable's arity goes wrong** (immortal / zero-RC): acceptance by
 `checkArtifactShape` empties `a.front.GoesWrong` at root 0. -/
@@ -505,6 +541,7 @@ theorem verifyExeBytesShaped_refines {exeBytes : ByteArray}
     cases h
     simp only [bind, Except.bind, pure, Except.pure,
       h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11]
+    rfl
   | false =>
     simp only [hm1, Bool.false_eq_true, ↓reduceIte] at h ⊢
     cases hm2 : (mode == modeSuccinct) with
@@ -530,6 +567,7 @@ theorem verifyExeBytesShaped_refines {exeBytes : ByteArray}
       cases h
       simp only [bind, Except.bind, pure, Except.pure,
         h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16]
+      rfl
     | false =>
       simp only [hm2, Bool.false_eq_true, ↓reduceIte] at h
       cases h
