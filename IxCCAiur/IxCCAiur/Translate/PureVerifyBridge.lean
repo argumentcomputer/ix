@@ -549,7 +549,7 @@ theorem ctorMatchesStructured_of_front {front : IxCC.Recheck.FrontFir} {P4 : IxC
   cases hdecl : I.decl? c with
   | none => rw [hdecl] at hFront; cases hFront
   | some d =>
-    rw [hdecl] at hFront ⊢
+    rw [hdecl] at hFront
     cases d with
     | ctor _ _ ind _ _ nf' _ =>
       simp only [Bool.and_eq_true] at hFront ⊢
@@ -743,7 +743,7 @@ info: 'IxCC.AiurBackend.Translate.verify_eq_one_of_pureVerifyRun' depends on axi
 #print axioms verify_eq_one_of_pureVerifyRun
 
 /--
-info: 'IxCC.AiurBackend.Translate.firChain_ctors_eq' depends on axioms: [propext, Quot.sound]
+info: 'IxCC.AiurBackend.Translate.firChain_ctors_eq' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in
 #print axioms firChain_ctors_eq
