@@ -92,6 +92,12 @@ def pcsOpenState (postZetaInput : ByteList) (stage1 stage2 qOpened : OpenedRound
   (colRes, sampleExtN colRes.state
     (tensorNumChallenges (pcsMaxOpen logDegrees logBlowup prepOpt prepIndices pinning)))
 
+/-- The commit-phase arities as the deployed transcript observes them: one word `1` per
+commitment (`Pcs::obs_log_arities` iterates over the commitments). -/
+def obsOnes (input : ByteList) : MerkleCapList → ByteList
+  | .nil => input
+  | .cons _ rest => obsOnes (snocU64 input (u64BytesOfU32 1)) rest
+
 /-- **The challenger side condition of one PCS run** on the rounds the mirror opens: the input
 after `ζ` and the opened values is hashable, the column and opening challenges are sampled
 without exhausting the mirror's rejection fuel, so are the β challenges (`BetasSampleOk`), and
@@ -107,8 +113,8 @@ def PcsSamplesOk (postZetaInput : ByteList) (stage1 stage2 qOpened : OpenedRound
       commitPowBits ∧
     (let betaRes := pcsBetas st.2.state.input opening.commitPhaseCommits
         opening.commitPowWitnesses commitPowBits
-     let inp2 := obsLogArities (byteListAppend betaRes.state.input
-        (extRowOnto opening.finalPoly .nil)) opening.commitPhaseOpenings
+     let inp2 := obsOnes (byteListAppend betaRes.state.input
+        (extRowOnto opening.finalPoly .nil)) opening.commitPhaseCommits
      byteListLen inp2 + 8 < 2 ^ 64)
 
 end Refine.Pcs
