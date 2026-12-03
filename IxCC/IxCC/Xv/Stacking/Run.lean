@@ -109,8 +109,30 @@ def exportReps (reps : FunId → Option (List ArgRep)) (fn : FunId) (f : Func Lo
 
 /-- The labels of a function's cold blocks, as program blocks. -/
 def coldBlocks (pl : Placed) : List Nat :=
-  let shift := if FrameLayout.checked pl.facts pl.layout then 1 else 0
-  pl.func.blocks.toList.zipIdx.filterMap fun (b, l) => if b.cold then some (pl.start + shift + l) else none
+  let chk := FrameLayout.checked pl.facts pl.layout
+  match ShrinkPlan.compute pl.func pl.layout pl.facts with
+  | none =>
+      let shift := if chk then 1 else 0
+      pl.func.blocks.toList.zipIdx.filterMap fun (b, l) => if b.cold then some (pl.start + shift + l) else none
+  | some plan =>
+      let stride := if chk then 2 else 1
+      let bridgeBase := pl.start + plan.preLabels.length
+      let framedBase := bridgeBase + plan.targets.length * stride
+      let preCold := plan.preLabels.zipIdx.filterMap fun (L, i) =>
+        match pl.func.blocks[L]? with
+        | some b => if b.cold then some (pl.start + i) else none
+        | none => none
+      let bridgeCold := plan.targets.zipIdx.flatMap fun (t, k) =>
+        match pl.func.blocks[t]? with
+        | some b =>
+            if b.cold then
+              if chk then [bridgeBase + 2 * k, bridgeBase + 2 * k + 1]
+              else [bridgeBase + k]
+            else []
+        | none => []
+      let framedCold := pl.func.blocks.toList.zipIdx.filterMap fun (b, l) =>
+        if b.cold then some (framedBase + l) else none
+      preCold ++ bridgeCold ++ framedCold
 
 /-- The functions a function calls or tail-calls. -/
 def callees (f : Func Loc) : List FunId :=

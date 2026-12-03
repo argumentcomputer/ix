@@ -361,6 +361,67 @@ private theorem bindParams_nodup_getElem? :
   | [], _ :: _, _, _, _, _, _, _, h, _, _ | _ :: _, [], _, _, _, _, _, _, h, _, _ => by
       simp [bindParams] at h
 
+private theorem env_insert_isSome {ρ : Env} {x y : VReg} {v : Word}
+    (h : ρ[y]?.isSome = true) : (ρ.insert x v)[y]?.isSome = true := by
+  by_cases hxy : x = y
+  · subst hxy; rw [env_insert_self]; rfl
+  · rw [env_insert_ne _ _ hxy]; exact h
+
+private theorem bindParams_preserves_isSome : ∀ {ps : List VReg} {vs : List Word} {ρ ρ' : Env} {y : VReg},
+    bindParams ρ ps vs = some ρ' → ρ[y]?.isSome = true → ρ'[y]?.isSome = true
+  | [], [], _, _, _, hbp, hy => by simp [bindParams] at hbp; subst hbp; exact hy
+  | _ :: ps, _ :: vs, _, _, _, hbp, hy => by
+      simp only [bindParams] at hbp
+      exact bindParams_preserves_isSome hbp (env_insert_isSome hy)
+  | [], _ :: _, _, _, _, hbp, _ | _ :: _, [], _, _, _, hbp, _ => by simp [bindParams] at hbp
+
+private theorem bindParams_mem_isSome : ∀ {ps : List VReg} {vs : List Word} {ρ ρ' : Env},
+    bindParams ρ ps vs = some ρ' → ∀ r ∈ ps, ρ'[r]?.isSome = true
+  | [], [], _, _, _, _, hr => by cases hr
+  | p :: ps, v :: vs, ρ, ρ', hbp, r, hr => by
+      simp only [bindParams] at hbp
+      simp only [List.mem_cons] at hr
+      rcases hr with rfl | hmem
+      · exact bindParams_preserves_isSome hbp (by rw [env_insert_self]; rfl)
+      · exact bindParams_mem_isSome hbp r hmem
+  | [], _ :: _, _, _, hbp, _, _ | _ :: _, [], _, _, hbp, _, _ => by simp [bindParams] at hbp
+
+private theorem stmt_exec_preserves_isSome {s : Stmt} {ρ ρ' : Env} {mem mem' : X86.Memory} {ctx : Word}
+    (hx : s.exec ρ mem ctx = some (ρ', mem')) {y : VReg} (hy : ρ[y]?.isSome = true) :
+    ρ'[y]?.isSome = true := by
+  cases s with
+  | assign x r =>
+      simp only [Stmt.exec, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq, Prod.mk.injEq] at hx
+      obtain ⟨_, _, rfl, _⟩ := hx; exact env_insert_isSome hy
+  | limb r1 r2 op =>
+      simp only [Stmt.exec, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq, Prod.mk.injEq] at hx
+      obtain ⟨_, _, rfl, _⟩ := hx; exact env_insert_isSome (env_insert_isSome hy)
+  | store w m a =>
+      simp only [Stmt.exec, Option.bind_eq_bind, Option.bind_eq_some_iff] at hx
+      obtain ⟨_, _, _, _, hwr⟩ := hx
+      cases h : mem.write? w _ _ with
+      | error _ => rw [h] at hwr; cases hwr
+      | ok _ => rw [h] at hwr; simp only [Option.some.injEq, Prod.mk.injEq] at hwr; obtain ⟨rfl, _⟩ := hwr; exact hy
+  | call _ _ _ => simp [Stmt.exec] at hx
+
+private theorem stmt_exec_defs_isSome {s : Stmt} {ρ ρ' : Env} {mem mem' : X86.Memory} {ctx : Word}
+    (hx : s.exec ρ mem ctx = some (ρ', mem')) {y : VReg} (hy : y ∈ s.defs) :
+    ρ'[y]?.isSome = true := by
+  cases s with
+  | assign x r =>
+      simp only [Stmt.defs, List.mem_singleton] at hy; subst hy
+      simp only [Stmt.exec, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq, Prod.mk.injEq] at hx
+      obtain ⟨_, _, rfl, _⟩ := hx; rw [env_insert_self]; rfl
+  | limb r1 r2 op =>
+      simp [Stmt.defs] at hy
+      simp only [Stmt.exec, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq, Prod.mk.injEq] at hx
+      obtain ⟨_, _, rfl, _⟩ := hx
+      rcases hy with rfl | rfl
+      · exact env_insert_isSome (by rw [env_insert_self]; rfl)
+      · rw [env_insert_self]; rfl
+  | store _ _ _ => simp [Stmt.defs] at hy
+  | call _ _ _ => simp [Stmt.exec] at hx
+
 private theorem term_setEdges_map (t : Term) (f : Label → Label) :
     t.setEdges (t.edges.map fun e => { e with target := f e.target }) =
     match t with
@@ -1377,10 +1438,12 @@ private theorem final_ne_stuck_elim {p : Program} {mem : X86.Memory} {ctx : Word
 section UnrollLayout
 
 variable (F : Func) (h : Nat) (nodes leafExits nonLeafExits : List Nat) (U : Nat) (off : VReg)
+  (peel? : Option (List Label × Option (VReg × Word)))
 
 private def unrollCut : Nat := nodes.getLastD h + 1
 private def unrollStride : Nat := nodes.length + leafExits.length + nonLeafExits.length
 private def unrollDelta : Nat := nonLeafExits.length + (U - 1) * unrollStride nodes leafExits nonLeafExits
+private def unrollTailDispBase : Nat := F.blocks.size + unrollDelta nodes leafExits nonLeafExits U
 private def unrollCopyNodeBase (c : Nat) : Nat :=
   unrollCut h nodes + nonLeafExits.length + (c - 1) * unrollStride nodes leafExits nonLeafExits
 private def unrollCopyExitBase (c : Nat) : Nat :=
@@ -1391,9 +1454,17 @@ private def unrollCopyTrampBase (c : Nat) : Nat :=
 private def unrollRemapOrig (L : Nat) : Nat :=
   if L < unrollCut h nodes then L else L + unrollDelta nodes leafExits nonLeafExits U
 
-private def unrollRemapTarget (c : Nat) (tgt : Nat) : Nat :=
+private def unrollRemapTarget (c srcBlk tgt : Nat) : Nat :=
   if tgt == h then
-    if c + 1 < U then unrollCopyNodeBase h nodes leafExits nonLeafExits (c + 1) else h
+    match peel? with
+    | none => if c + 1 < U then unrollCopyNodeBase h nodes leafExits nonLeafExits (c + 1) else h
+    | some (fastBacks, guard?) =>
+        if c == 0 then
+          if fastBacks.contains srcBlk then
+            if guard?.isSome then unrollTailDispBase F nodes leafExits nonLeafExits U
+            else unrollCopyNodeBase h nodes leafExits nonLeafExits 2
+          else unrollCopyNodeBase h nodes leafExits nonLeafExits 1
+        else unrollCopyNodeBase h nodes leafExits nonLeafExits c
   else if (Src.NatSet.ofList nodes).contains tgt then
     if c == 0 then tgt
     else match listIndexOf nodes tgt with
@@ -1414,10 +1485,10 @@ private theorem buildUnrolled_blocks_prefix_node {b : Nat} {B : Block}
     (hb : b < unrollCut h nodes)
     (hmem : (Src.NatSet.ofList nodes).contains b = true)
     (hB : F.blocks[b]? = some B) :
-    (buildUnrolledFunc F h nodes leafExits nonLeafExits U off).blocks[b]? =
+    (buildUnrolledFunc F h nodes leafExits nonLeafExits U off peel?).blocks[b]? =
       some { B with
         term := mapLoopTerm (collectBlocksDefs F (nodes ++ leafExits)) off 0
-          (unrollRemapTarget h nodes leafExits nonLeafExits U 0) B.term } := by
+          (unrollRemapTarget F h nodes leafExits nonLeafExits U peel? 0 b) B.term } := by
   have hltF : b < F.blocks.size := by omega
   have hget : F.blocks[b]! = B := array_getElem!_of_getElem? hB
   unfold buildUnrolledFunc
@@ -1433,7 +1504,7 @@ private theorem buildUnrolled_blocks_prefix_other {b : Nat} {B : Block}
     (hb : b < unrollCut h nodes)
     (hnm : (Src.NatSet.ofList nodes).contains b = false)
     (hB : F.blocks[b]? = some B) :
-    (buildUnrolledFunc F h nodes leafExits nonLeafExits U off).blocks[b]? =
+    (buildUnrolledFunc F h nodes leafExits nonLeafExits U off peel?).blocks[b]? =
       some { B with
         term := B.term.setEdges (B.term.edges.map fun e =>
           { e with target := unrollRemapOrig h nodes leafExits nonLeafExits U e.target }) } := by
@@ -1449,7 +1520,7 @@ private theorem buildUnrolled_blocks_prefix_other {b : Nat} {B : Block}
 
 private theorem buildUnrolled_blocks_copy0_tramp {tidx x : Nat}
     (hx : nonLeafExits[tidx]? = some x) :
-    (buildUnrolledFunc F h nodes leafExits nonLeafExits U off).blocks[unrollCut h nodes + tidx]? =
+    (buildUnrolledFunc F h nodes leafExits nonLeafExits U off peel?).blocks[unrollCut h nodes + tidx]? =
       some (let nParams := (F.blocks[x]?.map (·.params.length)).getD 0
             let regStart := U * off + tidx * off
             let ps := (List.range nParams).map (regStart + ·)
@@ -1472,13 +1543,13 @@ private theorem buildUnrolled_blocks_copy0_tramp {tidx x : Nat}
 private theorem buildUnrolled_blocks_copy_node {c idx b : Nat} {B : Block}
     (hc1 : 1 ≤ c) (hcU : c < U)
     (hidx : nodes[idx]? = some b) (hB : F.blocks[b]? = some B) :
-    (buildUnrolledFunc F h nodes leafExits nonLeafExits U off).blocks[
+    (buildUnrolledFunc F h nodes leafExits nonLeafExits U off peel?).blocks[
       unrollCopyNodeBase h nodes leafExits nonLeafExits c + idx]? =
       some { params := B.params.map (loopMapReg (collectBlocksDefs F (nodes ++ leafExits)) off c)
              body := B.body.map (loopMapStmt (collectBlocksDefs F (nodes ++ leafExits)) off c)
              term := mapLoopTerm (collectBlocksDefs F (nodes ++ leafExits)) off c
-               (unrollRemapTarget h nodes leafExits nonLeafExits U c) B.term
-             cold := B.cold } := by
+               (unrollRemapTarget F h nodes leafExits nonLeafExits U peel? c b) B.term
+             cold := match peel? with | some _ => if c == 1 then true else B.cold | none => B.cold } := by
   have hidxLt : idx < nodes.length := (List.getElem?_eq_some_iff.1 hidx).1
   have hget : F.blocks[b]! = B := array_getElem!_of_getElem? hB
   unfold buildUnrolledFunc
@@ -1518,7 +1589,7 @@ private theorem buildUnrolled_blocks_copy_node {c idx b : Nat} {B : Block}
 private theorem buildUnrolled_blocks_copy_exit {c eidx b : Nat} {B : Block}
     (hc1 : 1 ≤ c) (hcU : c < U)
     (heidx : leafExits[eidx]? = some b) (hB : F.blocks[b]? = some B) :
-    (buildUnrolledFunc F h nodes leafExits nonLeafExits U off).blocks[
+    (buildUnrolledFunc F h nodes leafExits nonLeafExits U off peel?).blocks[
       unrollCopyExitBase h nodes leafExits nonLeafExits c + eidx]? =
       some { params := B.params.map (loopMapReg (collectBlocksDefs F (nodes ++ leafExits)) off c)
              body := B.body.map (loopMapStmt (collectBlocksDefs F (nodes ++ leafExits)) off c)
@@ -1562,7 +1633,7 @@ private theorem buildUnrolled_blocks_copy_exit {c eidx b : Nat} {B : Block}
 private theorem buildUnrolled_blocks_copy_tramp {c tidx x : Nat}
     (hc1 : 1 ≤ c) (hcU : c < U)
     (hx : nonLeafExits[tidx]? = some x) :
-    (buildUnrolledFunc F h nodes leafExits nonLeafExits U off).blocks[
+    (buildUnrolledFunc F h nodes leafExits nonLeafExits U off peel?).blocks[
       unrollCopyTrampBase h nodes leafExits nonLeafExits c + tidx]? =
       some (let nParams := (F.blocks[x]?.map (·.params.length)).getD 0
             let regStart := U * off + c * (nonLeafExits.length * off) + tidx * off
@@ -1612,7 +1683,7 @@ private theorem buildUnrolled_blocks_copy_tramp {c tidx x : Nat}
 
 private theorem buildUnrolled_blocks_suffix {b : Nat} {B : Block}
     (hge : unrollCut h nodes ≤ b) (hB : F.blocks[b]? = some B) :
-    (buildUnrolledFunc F h nodes leafExits nonLeafExits U off).blocks[
+    (buildUnrolledFunc F h nodes leafExits nonLeafExits U off peel?).blocks[
       b + unrollDelta nodes leafExits nonLeafExits U]? =
       some { B with
         term := B.term.setEdges (B.term.edges.map fun e =>
@@ -1639,9 +1710,55 @@ private theorem buildUnrolled_blocks_suffix {b : Nat} {B : Block}
     length_flatMap_const_len (m := unrollStride nodes leafExits nonLeafExits)
       (fun ci _ => by simp [unrollStride, buildTrampBlocks_length, Nat.add_assoc]),
     List.length_range, Nat.add_sub_cancel_left]
+  rw [List.getElem?_append_left (by simp [unrollCut] at hge ⊢; omega)]
   rw [List.getElem?_map, List.getElem?_range (by simp only [unrollCut] at hge ⊢; omega)]
   simp only [Option.map_some, hget]
   rfl
+
+private theorem buildUnrolled_blocks_tailDisp {fastBacks : List Label} {gReg : VReg} {bound : Word}
+    {hBlk : Block} (hcut : unrollCut h nodes ≤ F.blocks.size) (hhB : F.blocks[h]? = some hBlk)
+    (d : Nat) :
+    (buildUnrolledFunc F h nodes leafExits nonLeafExits U off (some (fastBacks, some (gReg, bound)))).blocks[
+      unrollTailDispBase F nodes leafExits nonLeafExits U + d]? =
+      (let dispRegBase := U * off + U * (nonLeafExits.length * off)
+       let dispParams := (List.range hBlk.params.length).map (dispRegBase + ·)
+       let base := unrollTailDispBase F nodes leafExits nonLeafExits U
+       [ { params := dispParams
+           body := #[]
+           term := .br .ult .w64 (.v gReg) (.imm bound)
+             { target := base + 2, args := [] } { target := base + 1, args := [] }
+           cold := hBlk.cold },
+         { params := []
+           body := #[]
+           term := .jump { target := unrollCopyNodeBase h nodes leafExits nonLeafExits 1, args := dispParams.map .v }
+           cold := true },
+         { params := []
+           body := #[]
+           term := .jump { target := unrollCopyNodeBase h nodes leafExits nonLeafExits 2, args := dispParams.map .v }
+           cold := hBlk.cold } ])[d]? := by
+  have hgetH : F.blocks[h]! = hBlk := array_getElem!_of_getElem? hhB
+  unfold buildUnrolledFunc
+  dsimp only
+  rw [List.getElem?_toArray]
+  simp only [List.append_assoc]
+  rw [List.getElem?_append_right (by simp only [List.length_map, List.length_range, unrollTailDispBase, unrollCut] at hcut ⊢; omega),
+    List.length_map, List.length_range]
+  have hsub1 : unrollTailDispBase F nodes leafExits nonLeafExits U + d - (nodes.getLastD h + 1) =
+      nonLeafExits.length + ((U - 1) * unrollStride nodes leafExits nonLeafExits +
+        ((F.blocks.size - (nodes.getLastD h + 1)) + d)) := by
+    simp only [unrollTailDispBase, unrollDelta, unrollCut] at hcut ⊢; omega
+  rw [hsub1]
+  rw [List.getElem?_append_right (by rw [buildTrampBlocks_length]; omega),
+    buildTrampBlocks_length, Nat.add_sub_cancel_left]
+  rw [List.getElem?_append_right (by
+    rw [length_flatMap_const_len (m := unrollStride nodes leafExits nonLeafExits)
+      (fun ci _ => by simp [unrollStride, buildTrampBlocks_length, Nat.add_assoc]), List.length_range]; omega),
+    length_flatMap_const_len (m := unrollStride nodes leafExits nonLeafExits)
+      (fun ci _ => by simp [unrollStride, buildTrampBlocks_length, Nat.add_assoc]),
+    List.length_range, Nat.add_sub_cancel_left]
+  rw [List.getElem?_append_right (by simp only [List.length_map, List.length_range]; omega), List.length_map, List.length_range,
+    Nat.add_sub_cancel_left]
+  simp only [hgetH, unrollTailDispBase, unrollDelta, unrollCopyNodeBase, unrollCut, unrollStride]
 
 end UnrollLayout
 
@@ -1802,6 +1919,7 @@ inductive UnrollFrameRel (F : Func) (fi h : Nat)
       (isTop = false → 0 < pos ∧ d₂ = d₁.map (loopMapReg (collectBlocksDefs F (nodes ++ leafExits)) off c) ∧
         (∀ d ∈ d₁, (collectBlocksDefs F (nodes ++ leafExits)).contains d = true) ∧
         ∃ g as, blk.body[pos - 1]? = some (.call d₁ g as)) →
+      (∀ x, (availAtPos av0 blk.body (if isTop then pos else pos - 1)).contains x = true → ρ₁[x]?.isSome = true) →
       LoopCopyRel (collectBlocksDefs F (nodes ++ leafExits)) off c
         (availAtPos av0 blk.body (if isTop then pos else pos - 1)) ρ₁ ρ₂ →
       UnrollFrameRel F fi h nodes leafExits nonLeafExits U off availMap isTop
@@ -1840,10 +1958,11 @@ def UnrollStateRel (F : Func) (fi h : Nat)
 
 private theorem unroll_enter_rel {p q : Program} {F : Func} {fi g h : Nat}
     {nodes leafExits nonLeafExits : List Nat} {U : Nat} {off : VReg} {availMap : Array Src.NatSet}
+    {peel? : Option (List Label × Option (VReg × Word))}
     {vs : List Word} {fr₁ : Frame}
     (hpfi : p.funcs[fi]? = some F)
     (hf : LoopCloneFacts F h nodes leafExits nonLeafExits off availMap)
-    (hq : q = { funcs := p.funcs.set! fi (buildUnrolledFunc F h nodes leafExits nonLeafExits U off), main := p.main })
+    (hq : q = { funcs := p.funcs.set! fi (buildUnrolledFunc F h nodes leafExits nonLeafExits U off peel?), main := p.main })
     (hent : enter p g vs = some fr₁) :
     ∃ fr₂, enter q g vs = some fr₂ ∧
       UnrollFrameRel F fi h nodes leafExits nonLeafExits U off availMap true fr₁ fr₂ := by
@@ -1853,9 +1972,9 @@ private theorem unroll_enter_rel {p q : Program} {F : Func} {fi g h : Nat}
   by_cases hg : g = fi
   · subst hg
     rw [hpfi] at hG; cases hG
-    have hqF : q.funcs[g]? = some (buildUnrolledFunc F h nodes leafExits nonLeafExits U off) := by
+    have hqF : q.funcs[g]? = some (buildUnrolledFunc F h nodes leafExits nonLeafExits U off peel?) := by
       rw [hq]; simp [Array.set!_eq_setIfInBounds, hfiLt]
-    have hpar : (buildUnrolledFunc F h nodes leafExits nonLeafExits U off).params = F.params := rfl
+    have hpar : (buildUnrolledFunc F h nodes leafExits nonLeafExits U off peel?).params = F.params := rfl
     have h0lt : 0 < F.blocks.size := by have := hf.h_pos; have := hf.h_lt_cut; have := hf.cut_le_size; omega
     have hb0 : F.blocks[0]? = some F.blocks[0] := Array.getElem?_eq_getElem h0lt
     have h0cut : 0 < unrollCut h nodes := by simp only [unrollCut]; omega
@@ -1872,10 +1991,14 @@ private theorem unroll_enter_rel {p q : Program} {F : Func} {fi g h : Nat}
 
 theorem unrollLoopSite_forward {p q : Program} {F : Func} {fi h : Nat}
     {nodes leafExits nonLeafExits : List Nat} {U : Nat} {off : VReg} {availMap : Array Src.NatSet}
+    {peel? : Option (List Label × Option (VReg × Word))}
     (hpfi : p.funcs[fi]? = some F)
     (hU : 2 ≤ U)
     (hok : loopCloneOk F h nodes leafExits nonLeafExits off availMap = true)
-    (hq : q = { funcs := p.funcs.set! fi (buildUnrolledFunc F h nodes leafExits nonLeafExits U off), main := p.main }) :
+    (hpeel : peel? = none ∨
+      ∃ fastBacks guard?, peel? = some (fastBacks, guard?) ∧ U = 3 ∧
+        peelSplitGuardOk F nodes leafExits fastBacks guard? off availMap = true)
+    (hq : q = { funcs := p.funcs.set! fi (buildUnrolledFunc F h nodes leafExits nonLeafExits U off peel?), main := p.main }) :
     PotentialForward (semStep p) (semStep q) Eq
       (UnrollStateRel F fi h nodes leafExits nonLeafExits U off availMap)
       (fun _ s₂ => unrollPot fi (unrollCut h nodes) nodes.length leafExits.length nonLeafExits.length U s₂) U := by
@@ -1887,7 +2010,7 @@ theorem unrollLoopSite_forward {p q : Program} {F : Func} {fi h : Nat}
   let T := nonLeafExits.length
   let stride := unrollStride nodes leafExits nonLeafExits
   let delta := unrollDelta nodes leafExits nonLeafExits U
-  let F' := buildUnrolledFunc F h nodes leafExits nonLeafExits U off
+  let F' := buildUnrolledFunc F h nodes leafExits nonLeafExits U off peel?
   have hfiLt : fi < p.funcs.size := (Array.getElem?_eq_some_iff.1 hpfi).1
   have hqfi : q.funcs[fi]? = some F' := by
     rw [hq]; simp [Array.set!_eq_setIfInBounds, hfiLt, F']
@@ -1955,7 +2078,7 @@ theorem unrollLoopSite_forward {p q : Program} {F : Func} {fi h : Nat}
                     { fn := fi, label := unrollRemapOrig h nodes leafExits nonLeafExits U b0, pos := pos0, env := ρ₂, dsts := d₁ } := rfl
                 rw [hpeq]
                 omega
-        | @loopNode b0 idx0 c0 pos0 ρ₁ ρ₂ d₁ d₂ blk0 av0 hcU hidx0 hB0 hav0 hpos0 hcall0 hcopy =>
+        | @loopNode b0 idx0 c0 pos0 ρ₁ ρ₂ d₁ d₂ blk0 av0 hcU hidx0 hB0 hav0 hpos0 hcall0 hdef0 hcopy =>
             cases hbp : bindParams ρ₁ d₁ vs with
             | none => rw [hbp] at hret; cases hret
             | some ρ₁' =>
@@ -1970,10 +2093,16 @@ theorem unrollLoopSite_forward {p q : Program} {F : Func} {fi h : Nat}
                 have havStep : d₁.foldl (fun a x => a.insert x) (availAtPos av0 blk0.body (pos0 - 1)) =
                     availAtPos av0 blk0.body pos0 := by
                   rw [← hposEq, availAtPos_succ av0 blk0.body hposPred, hstEq]; rfl
-                simp only [Bool.false_eq_true, ↓reduceIte] at hcopy'
+                simp only [Bool.false_eq_true, ↓reduceIte] at hcopy' hdef0
                 rw [havStep] at hcopy'
+                have hdef' : ∀ x, (availAtPos av0 blk0.body pos0).contains x = true → ρ₁'[x]?.isSome = true := by
+                  intro x hx
+                  rw [← havStep, natSet_contains_foldl_insert] at hx
+                  rcases hx with hmem | hav'
+                  · exact bindParams_mem_isSome hbp x hmem
+                  · exact bindParams_preserves_isSome hbp (hdef0 x hav')
                 refine ⟨_, rfl, ⟨rfl, rfl, .cons (.loopNode hcU hidx0 hB0 hav0 hpos0 (fun hc => by cases hc)
-                  (by simpa using hcopy')) hrr⟩, ?_⟩
+                  (by simpa using hdef') (by simpa using hcopy')) hrr⟩, ?_⟩
                 simp only [unrollPot, List.map_cons, List.sum_cons, Bool.toNat_false, Nat.zero_add, Nat.mul_zero]
                 have hpeq : unrollFramePot fi cut K E T U
                     { fn := fi, label := if c0 = 0 then b0 else unrollCopyNodeBase h nodes leafExits nonLeafExits c0 + idx0,
@@ -2057,11 +2186,11 @@ theorem unrollLoopSite_forward {p q : Program} {F : Func} {fi h : Nat}
                   · simp only [hlt, ↓reduceIte]
                     cases hns : (Src.NatSet.ofList nodes).contains e.target with
                     | true =>
-                        exact ⟨_, buildUnrolled_blocks_prefix_node F h nodes leafExits nonLeafExits U off hcut_le hlt hns hftgt, rfl⟩
+                        exact ⟨_, buildUnrolled_blocks_prefix_node F h nodes leafExits nonLeafExits U off peel? hcut_le hlt hns hftgt, rfl⟩
                     | false =>
-                        exact ⟨_, buildUnrolled_blocks_prefix_other F h nodes leafExits nonLeafExits U off hlt hns hftgt, rfl⟩
+                        exact ⟨_, buildUnrolled_blocks_prefix_other F h nodes leafExits nonLeafExits U off peel? hlt hns hftgt, rfl⟩
                   · simp only [hlt, ↓reduceIte]
-                    exact ⟨_, buildUnrolled_blocks_suffix F h nodes leafExits nonLeafExits U off (Nat.le_of_not_lt hlt) hftgt, rfl⟩
+                    exact ⟨_, buildUnrolled_blocks_suffix F h nodes leafExits nonLeafExits U off peel? (Nat.le_of_not_lt hlt) hftgt, rfl⟩
                 obtain ⟨tgtB', htgt2', hpar2⟩ := htgt2
                 have hchg : decide (unrollRemapOrig h nodes leafExits nonLeafExits U e.target ≤
                     unrollRemapOrig h nodes leafExits nonLeafExits U u) = decide (e.target ≤ u) :=
@@ -2118,10 +2247,12 @@ theorem unrollLoopSite_forward {p q : Program} {F : Func} {fi h : Nat}
                       rw [natSet_contains_foldl_insert]; exact .inl (havHsub x hx)
                   have hremH : unrollRemapOrig h nodes leafExits nonLeafExits U e.target = h := by
                     rw [hth]; simp only [unrollRemapOrig]; simp [show h < unrollCut h nodes from hh_lt_cut]
+                  have hdefH : ∀ x, (availAtPos avH hBlk.body 0).contains x = true → ρ₁'[x]?.isSome = true :=
+                    fun x hx => bindParams_mem_isSome hbp x (havHsub x (by simpa [availAtPos] using hx))
                   refine ⟨_, hte2, ⟨rfl, rfl, .cons ?_ hrest⟩, ?_⟩
                   · rw [hremH, hth]
                     exact .loopNode (c := 0) (by omega) hh0 hhB havH (Nat.zero_le _) (fun hc => by cases hc)
-                      (by simpa using hcopyH)
+                      (by simpa using hdefH) (by simpa using hcopyH)
                   · simp only [unrollPot, List.map_cons, List.sum_cons]
                     have := hpot_step ρ₂' d₂; omega
                 · by_cases htl : e.target ∈ leafExits
@@ -2166,15 +2297,19 @@ theorem unrollLoopSite_forward {p q : Program} {F : Func} {fi h : Nat}
                     simp only [unrollPot, List.map_cons, List.sum_cons]
                     have := hpot_step ρ₂' d₂; omega
   -- Helper 3: loop-node `takeEdge` matching in `F'` (covers all 4 edge targets: `h`, `nodes`, `leafExits`, `nonLeafExits`!)
-  have loopNodeTakeEdge : ∀ (mem : X86.Memory) (ctx : Word) (u idx c pos : Nat) (blk : Block) (av2 : Src.NatSet)
+  have loopNodeTakeEdge : ∀ (mem : X86.Memory) (ctx : Word) (u idx c pos : Nat) (blk : Block) (av0 av1 av2 : Src.NatSet)
       (ρ₁ ρ₂ ρ₂fr : Env) (d₁ d₂ : List VReg) (rest₁ rest₂ : List Frame) (e : Edge) (s₁' : State) (b : Bool),
       c < U →
       nodes[idx]? = some u →
       F.blocks[u]? = some blk →
+      availMap[u]? = some av0 →
+      checkStmtsAvail clonedDefs av0 blk.body.toList = some av1 →
+      av2 = blk.term.defs.foldl (fun a x => a.insert x) av1 →
       e ∈ blk.term.edges →
       (∀ e' ∈ blk.term.edges, ((e'.target ∈ nodes ∧ e'.target ≠ h) ∨ e'.target ∈ leafExits) →
         ∃ tBlk avT, F.blocks[e'.target]? = some tBlk ∧ availMap[e'.target]? = some avT ∧
           ∀ x, avT.contains x = true → av2.contains x = true ∨ x ∈ tBlk.params) →
+      (∀ x, av2.contains x = true → ρ₁[x]?.isSome = true) →
       LoopCopyRel clonedDefs off c av2 ρ₁ ρ₂ →
       (∀ a ∈ e.args, listLt off a.uses = true) →
       (∀ a ∈ e.args, ∀ x ∈ a.uses, clonedDefs.contains x = false ∨ av2.contains x = true) →
@@ -2182,7 +2317,7 @@ theorem unrollLoopSite_forward {p q : Program} {F : Func} {fi h : Nat}
       takeEdge F { mem := mem, ctx := ctx, stack := ⟨fi, u, pos, ρ₁, d₁⟩ :: rest₁ }
         ⟨fi, u, pos, ρ₁, d₁⟩ rest₁ ρ₁ e = .next s₁' b →
       let qLbl := if c = 0 then u else unrollCopyNodeBase h nodes leafExits nonLeafExits c + idx
-      let qEdge : Edge := { target := unrollRemapTarget h nodes leafExits nonLeafExits U c e.target,
+      let qEdge : Edge := { target := unrollRemapTarget F h nodes leafExits nonLeafExits U peel? c u e.target,
                             args := e.args.map (loopMapArg clonedDefs off c) }
       ∃ cStep s₂',
         step q { mem := mem, ctx := ctx, stack := ⟨fi, qLbl, pos, ρ₂fr, d₂⟩ :: rest₂ } =
@@ -2192,7 +2327,8 @@ theorem unrollLoopSite_forward {p q : Program} {F : Func} {fi h : Nat}
         UnrollStateRel F fi h nodes leafExits nonLeafExits U off availMap s₁' s₂' ∧
         b.toNat + unrollPot fi cut K E T U s₂' ≤
           U * cStep + unrollPot fi cut K E T U { mem := mem, ctx := ctx, stack := ⟨fi, qLbl, pos, ρ₂fr, d₂⟩ :: rest₂ } := by
-    intro mem ctx u idx c pos blk av2 ρ₁ ρ₂ ρ₂fr d₁ d₂ rest₁ rest₂ e s₁' b hcU hidx hB he havEdges hcopy heargs heav hrest hte
+    intro mem ctx u idx c pos blk av0 av1 av2 ρ₁ ρ₂ ρ₂fr d₁ d₂ rest₁ rest₂ e s₁' b
+      hcU hidx hB hav0 hchk hav2eq he havEdges hdef2 hcopy heargs heav hrest hte
     have huMem : u ∈ nodes := List.mem_of_getElem? hidx
     have huCut : u < cut := hf.node_lt_cut huMem
     have hidxLt : idx < K := (List.getElem?_eq_some_iff.1 hidx).1
@@ -2225,83 +2361,398 @@ theorem unrollLoopSite_forward {p q : Program} {F : Func} {fi h : Nat}
                   obtain rfl : hBlk = tgtB := Option.some.inj (hhB.symm.trans (hth ▸ hftgt))
                   have hparDefs : ∀ d ∈ hBlk.params, clonedDefs.contains d = true :=
                     (collectBlocksDefs_mem (List.mem_append_left _ (List.mem_of_getElem? hh0)) hhB).1
-                  by_cases hcnext : c + 1 < U
-                  · -- Jump forward to copy `c + 1` header `copyNodeBase (c + 1)` (`c_q = 0`, pot drops `U-1-c -> U-1-(c+1)`)!
-                    have hrem : unrollRemapTarget h nodes leafExits nonLeafExits U c e.target =
-                        unrollCopyNodeBase h nodes leafExits nonLeafExits (c + 1) := by
-                      unfold unrollRemapTarget; simp [hth, hcnext]
-                    have htgt2 := buildUnrolled_blocks_copy_node F h nodes leafExits nonLeafExits U off
-                      (c := c + 1) (idx := 0) (by omega) hcnext hh0 hhB
-                    simp only [Nat.add_zero] at htgt2
-                    obtain ⟨ρ₂', hbp2, hcopyN⟩ := hcopy.1.toCopyLeaf (c := c + 1) |>.bindParams_defs hparDefs hbp
-                    have hcopyH : LoopCopyRel clonedDefs off (c + 1) (availAtPos avH hBlk.body 0) ρ₁' ρ₂' :=
-                      hcopyN.mono fun x hx => by
-                        rw [natSet_contains_foldl_insert]; exact .inl (havHsub x hx)
-                    have hfwd : decide (unrollCopyNodeBase h nodes leafExits nonLeafExits (c + 1) ≤
-                        if c = 0 then u else unrollCopyNodeBase h nodes leafExits nonLeafExits c + idx) = false := by
-                      by_cases hc0 : c = 0
-                      · subst hc0; simp only [↓reduceIte, decide_eq_false_iff_not]
-                        simp only [unrollCopyNodeBase]; omega
-                      · simp only [hc0, ↓reduceIte, decide_eq_false_iff_not, unrollCopyNodeBase, Nat.add_sub_cancel]
-                        have hmul : (c - 1 + 1) * unrollStride nodes leafExits nonLeafExits =
-                            c * unrollStride nodes leafExits nonLeafExits := by congr 1; omega
-                        rw [Nat.add_mul, Nat.one_mul] at hmul
-                        simp only [unrollStride] at hmul ⊢; omega
-                    refine ⟨0, { mem := mem, ctx := ctx, stack := ⟨fi, unrollCopyNodeBase h nodes leafExits nonLeafExits (c + 1), 0, ρ₂', d₂⟩ :: rest₂ }, fun hst => ?_⟩
-                    have hte2 : takeEdge F' { mem := mem, ctx := ctx, stack := ⟨fi, if c = 0 then u else unrollCopyNodeBase h nodes leafExits nonLeafExits c + idx, pos, ρ₂fr, d₂⟩ :: rest₂ }
-                        ⟨fi, if c = 0 then u else unrollCopyNodeBase h nodes leafExits nonLeafExits c + idx, pos, ρ₂fr, d₂⟩ rest₂ ρ₂
-                        { target := unrollRemapTarget h nodes leafExits nonLeafExits U c e.target,
-                          args := e.args.map (loopMapArg clonedDefs off c) } =
-                        .next { mem := mem, ctx := ctx, stack := ⟨fi, unrollCopyNodeBase h nodes leafExits nonLeafExits (c + 1), 0, ρ₂', d₂⟩ :: rest₂ } false := by
-                      rw [hrem, ← hfwd]; exact takeEdge_ok hev2 htgt2 hbp2
-                    refine ⟨star_of_step (hst.trans hte2), ⟨rfl, rfl, .cons ?_ hrest⟩, ?_⟩
-                    · have hne0 : c + 1 ≠ 0 := by omega
-                      rw [hth]
-                      simpa [hne0] using UnrollFrameRel.loopNode (F := F) (fi := fi) (h := h)
-                        (nodes := nodes) (leafExits := leafExits) (nonLeafExits := nonLeafExits)
-                        (U := U) (off := off) (availMap := availMap) (isTop := true)
-                        (b := h) (idx := 0) (c := c + 1) (pos := 0) (d₁ := d₁) (d₂ := d₂)
-                        hcnext hh0 hhB havH (Nat.zero_le _) (fun hc => by cases hc) (by simpa using hcopyH)
-                    · simp only [unrollPot, List.map_cons, List.sum_cons, hbp1, Bool.toNat_true, Nat.mul_zero, Nat.zero_add, hpot_cur]
-                      have hpnew : unrollFramePot fi cut K E T U
-                          ⟨fi, unrollCopyNodeBase h nodes leafExits nonLeafExits (c + 1), 0, ρ₂', d₂⟩ = U - 1 - (c + 1) :=
-                        unrollFramePot_copy_node fi cut K E T U (c + 1) 0 rfl (by omega) hcnext hKpos (by simp [unrollCopyNodeBase, cut, K, E, T, unrollStride])
-                      omega
-                  · -- Wrap around from copy `c = U - 1 ≥ 1` back to copy `0` header `h` (`c_q = 1`, pot `0 -> U - 1`)!
-                    have hc_eq : c = U - 1 := by omega
-                    have hc_ne0 : c ≠ 0 := by omega
-                    have hrem : unrollRemapTarget h nodes leafExits nonLeafExits U c e.target = h := by
-                      unfold unrollRemapTarget; simp [hth, hcnext]
-                    have htgt2 := buildUnrolled_blocks_prefix_node F h nodes leafExits nonLeafExits U off
-                      hcut_le hh_lt_cut ((natSet_ofList_contains nodes h).2 (List.mem_of_getElem? hh0)) hhB
-                    obtain ⟨ρ₂', hbp2, hcopy0⟩ := hcopy.1.toCopyLeaf (c := 0) |>.bindParams_defs hparDefs hbp
-                    have hbp2' : bindParams ρ₂ hBlk.params vs = some ρ₂' := by
-                      have hmap : hBlk.params.map (loopMapReg clonedDefs off 0) = hBlk.params := by
-                        induction hBlk.params with | nil => rfl | cons x r ih => simp [loopMapReg_zero', ih]
-                      rwa [hmap] at hbp2
-                    have hcopyH : LoopCopyRel clonedDefs off 0 (availAtPos avH hBlk.body 0) ρ₁' ρ₂' :=
-                      hcopy0.mono fun x hx => by
-                        rw [natSet_contains_foldl_insert]; exact .inl (havHsub x hx)
-                    have hback : decide (h ≤ if c = 0 then u else unrollCopyNodeBase h nodes leafExits nonLeafExits c + idx) = true := by
-                      simp only [hc_ne0, ↓reduceIte, decide_eq_true_eq, unrollCopyNodeBase]; omega
-                    refine ⟨1, { mem := mem, ctx := ctx, stack := ⟨fi, h, 0, ρ₂', d₂⟩ :: rest₂ }, fun hst => ?_⟩
-                    have hte2 : takeEdge F' { mem := mem, ctx := ctx, stack := ⟨fi, if c = 0 then u else unrollCopyNodeBase h nodes leafExits nonLeafExits c + idx, pos, ρ₂fr, d₂⟩ :: rest₂ }
-                        ⟨fi, if c = 0 then u else unrollCopyNodeBase h nodes leafExits nonLeafExits c + idx, pos, ρ₂fr, d₂⟩ rest₂ ρ₂
-                        { target := unrollRemapTarget h nodes leafExits nonLeafExits U c e.target,
-                          args := e.args.map (loopMapArg clonedDefs off c) } =
-                        .next { mem := mem, ctx := ctx, stack := ⟨fi, h, 0, ρ₂', d₂⟩ :: rest₂ } true := by
-                      rw [hrem, ← hback]; exact takeEdge_ok hev2 htgt2 hbp2'
-                    refine ⟨star_of_step (hst.trans hte2), ⟨rfl, rfl, .cons ?_ hrest⟩, ?_⟩
-                    · rw [hth]
-                      simpa using UnrollFrameRel.loopNode (F := F) (fi := fi) (h := h)
-                        (nodes := nodes) (leafExits := leafExits) (nonLeafExits := nonLeafExits)
-                        (U := U) (off := off) (availMap := availMap) (isTop := true)
-                        (b := h) (idx := 0) (c := 0) (pos := 0) (d₁ := d₁) (d₂ := d₂)
-                        (by omega) hh0 hhB havH (Nat.zero_le _) (fun hc => by cases hc) (by simpa using hcopyH)
-                    · simp only [unrollPot, List.map_cons, List.sum_cons, hbp1, Bool.toNat_true, Nat.mul_one, hpot_cur]
-                      have hpnew : unrollFramePot fi cut K E T U ⟨fi, h, 0, ρ₂', d₂⟩ = U - 1 :=
-                        unrollFramePot_lt_cut fi cut K E T U rfl hh_lt_cut
-                      omega
+                  have hdefH : ∀ x, (availAtPos avH hBlk.body 0).contains x = true → ρ₁'[x]?.isSome = true :=
+                    fun x hx => bindParams_mem_isSome hbp x (havHsub x (by simpa [availAtPos] using hx))
+                  rcases hpeel with rfl | ⟨fastBacks, guard?, rfl, hU3, hgok⟩
+                  · by_cases hcnext : c + 1 < U
+                    · -- Jump forward to copy `c + 1` header `copyNodeBase (c + 1)` (`c_q = 0`, pot drops `U-1-c -> U-1-(c+1)`)!
+                      have hrem : unrollRemapTarget F h nodes leafExits nonLeafExits U none c u e.target =
+                          unrollCopyNodeBase h nodes leafExits nonLeafExits (c + 1) := by
+                        unfold unrollRemapTarget; simp [hth, hcnext]
+                      have htgt2 := buildUnrolled_blocks_copy_node F h nodes leafExits nonLeafExits U off none
+                        (c := c + 1) (idx := 0) (by omega) hcnext hh0 hhB
+                      simp only [Nat.add_zero] at htgt2
+                      obtain ⟨ρ₂', hbp2, hcopyN⟩ := hcopy.1.toCopyLeaf (c := c + 1) |>.bindParams_defs hparDefs hbp
+                      have hcopyH : LoopCopyRel clonedDefs off (c + 1) (availAtPos avH hBlk.body 0) ρ₁' ρ₂' :=
+                        hcopyN.mono fun x hx => by
+                          rw [natSet_contains_foldl_insert]; exact .inl (havHsub x hx)
+                      have hfwd : decide (unrollCopyNodeBase h nodes leafExits nonLeafExits (c + 1) ≤
+                          if c = 0 then u else unrollCopyNodeBase h nodes leafExits nonLeafExits c + idx) = false := by
+                        by_cases hc0 : c = 0
+                        · subst hc0; simp only [↓reduceIte, decide_eq_false_iff_not]
+                          simp only [unrollCopyNodeBase]; omega
+                        · simp only [hc0, ↓reduceIte, decide_eq_false_iff_not, unrollCopyNodeBase, Nat.add_sub_cancel]
+                          have hmul : (c - 1 + 1) * unrollStride nodes leafExits nonLeafExits =
+                              c * unrollStride nodes leafExits nonLeafExits := by congr 1; omega
+                          rw [Nat.add_mul, Nat.one_mul] at hmul
+                          simp only [unrollStride] at hmul ⊢; omega
+                      refine ⟨0, { mem := mem, ctx := ctx, stack := ⟨fi, unrollCopyNodeBase h nodes leafExits nonLeafExits (c + 1), 0, ρ₂', d₂⟩ :: rest₂ }, fun hst => ?_⟩
+                      have hte2 : takeEdge F' { mem := mem, ctx := ctx, stack := ⟨fi, if c = 0 then u else unrollCopyNodeBase h nodes leafExits nonLeafExits c + idx, pos, ρ₂fr, d₂⟩ :: rest₂ }
+                          ⟨fi, if c = 0 then u else unrollCopyNodeBase h nodes leafExits nonLeafExits c + idx, pos, ρ₂fr, d₂⟩ rest₂ ρ₂
+                          { target := unrollRemapTarget F h nodes leafExits nonLeafExits U none c u e.target,
+                            args := e.args.map (loopMapArg clonedDefs off c) } =
+                          .next { mem := mem, ctx := ctx, stack := ⟨fi, unrollCopyNodeBase h nodes leafExits nonLeafExits (c + 1), 0, ρ₂', d₂⟩ :: rest₂ } false := by
+                        rw [hrem, ← hfwd]; exact takeEdge_ok hev2 htgt2 hbp2
+                      refine ⟨star_of_step (hst.trans hte2), ⟨rfl, rfl, .cons ?_ hrest⟩, ?_⟩
+                      · have hne0 : c + 1 ≠ 0 := by omega
+                        rw [hth]
+                        simpa [hne0] using UnrollFrameRel.loopNode (F := F) (fi := fi) (h := h)
+                          (nodes := nodes) (leafExits := leafExits) (nonLeafExits := nonLeafExits)
+                          (U := U) (off := off) (availMap := availMap) (isTop := true)
+                          (b := h) (idx := 0) (c := c + 1) (pos := 0) (d₁ := d₁) (d₂ := d₂)
+                          hcnext hh0 hhB havH (Nat.zero_le _) (fun hc => by cases hc)
+                          (by simpa using hdefH) (by simpa using hcopyH)
+                      · simp only [unrollPot, List.map_cons, List.sum_cons, hbp1, Bool.toNat_true, Nat.mul_zero, Nat.zero_add, hpot_cur]
+                        have hpnew : unrollFramePot fi cut K E T U
+                            ⟨fi, unrollCopyNodeBase h nodes leafExits nonLeafExits (c + 1), 0, ρ₂', d₂⟩ = U - 1 - (c + 1) :=
+                          unrollFramePot_copy_node fi cut K E T U (c + 1) 0 rfl (by omega) hcnext hKpos (by simp [unrollCopyNodeBase, cut, K, E, T, unrollStride])
+                        omega
+                    · -- Wrap around from copy `c = U - 1 ≥ 1` back to copy `0` header `h` (`c_q = 1`, pot `0 -> U - 1`)!
+                      have hc_eq : c = U - 1 := by omega
+                      have hc_ne0 : c ≠ 0 := by omega
+                      have hrem : unrollRemapTarget F h nodes leafExits nonLeafExits U none c u e.target = h := by
+                        unfold unrollRemapTarget; simp [hth, hcnext]
+                      have htgt2 := buildUnrolled_blocks_prefix_node F h nodes leafExits nonLeafExits U off none
+                        hcut_le hh_lt_cut ((natSet_ofList_contains nodes h).2 (List.mem_of_getElem? hh0)) hhB
+                      obtain ⟨ρ₂', hbp2, hcopy0⟩ := hcopy.1.toCopyLeaf (c := 0) |>.bindParams_defs hparDefs hbp
+                      have hbp2' : bindParams ρ₂ hBlk.params vs = some ρ₂' := by
+                        have hmap : hBlk.params.map (loopMapReg clonedDefs off 0) = hBlk.params := by
+                          induction hBlk.params with | nil => rfl | cons x r ih => simp [loopMapReg_zero', ih]
+                        rwa [hmap] at hbp2
+                      have hcopyH : LoopCopyRel clonedDefs off 0 (availAtPos avH hBlk.body 0) ρ₁' ρ₂' :=
+                        hcopy0.mono fun x hx => by
+                          rw [natSet_contains_foldl_insert]; exact .inl (havHsub x hx)
+                      have hback : decide (h ≤ if c = 0 then u else unrollCopyNodeBase h nodes leafExits nonLeafExits c + idx) = true := by
+                        simp only [hc_ne0, ↓reduceIte, decide_eq_true_eq, unrollCopyNodeBase]; omega
+                      refine ⟨1, { mem := mem, ctx := ctx, stack := ⟨fi, h, 0, ρ₂', d₂⟩ :: rest₂ }, fun hst => ?_⟩
+                      have hte2 : takeEdge F' { mem := mem, ctx := ctx, stack := ⟨fi, if c = 0 then u else unrollCopyNodeBase h nodes leafExits nonLeafExits c + idx, pos, ρ₂fr, d₂⟩ :: rest₂ }
+                          ⟨fi, if c = 0 then u else unrollCopyNodeBase h nodes leafExits nonLeafExits c + idx, pos, ρ₂fr, d₂⟩ rest₂ ρ₂
+                          { target := unrollRemapTarget F h nodes leafExits nonLeafExits U none c u e.target,
+                            args := e.args.map (loopMapArg clonedDefs off c) } =
+                          .next { mem := mem, ctx := ctx, stack := ⟨fi, h, 0, ρ₂', d₂⟩ :: rest₂ } true := by
+                        rw [hrem, ← hback]; exact takeEdge_ok hev2 htgt2 hbp2'
+                      refine ⟨star_of_step (hst.trans hte2), ⟨rfl, rfl, .cons ?_ hrest⟩, ?_⟩
+                      · rw [hth]
+                        simpa using UnrollFrameRel.loopNode (F := F) (fi := fi) (h := h)
+                          (nodes := nodes) (leafExits := leafExits) (nonLeafExits := nonLeafExits)
+                          (U := U) (off := off) (availMap := availMap) (isTop := true)
+                          (b := h) (idx := 0) (c := 0) (pos := 0) (d₁ := d₁) (d₂ := d₂)
+                          (by omega) hh0 hhB havH (Nat.zero_le _) (fun hc => by cases hc)
+                          (by simpa using hdefH) (by simpa using hcopyH)
+                      · simp only [unrollPot, List.map_cons, List.sum_cons, hbp1, Bool.toNat_true, Nat.mul_one, hpot_cur]
+                        have hpnew : unrollFramePot fi cut K E T U ⟨fi, h, 0, ρ₂', d₂⟩ = U - 1 :=
+                          unrollFramePot_lt_cut fi cut K E T U rfl hh_lt_cut
+                        omega
+                  · -- Peel+split mode (`U = 3`): copy 0 routes `fastBacks` to `disp`/copy 2 and others to copy 1;
+                    -- copy 1 loops to copy 1; copy 2 loops to copy 2!
+                    by_cases hc0 : c = 0
+                    · subst hc0
+                      by_cases hfb : fastBacks.contains u = true
+                      · have hfbMem : u ∈ fastBacks := by simpa using hfb
+                        cases hgd : guard? with
+                        | none =>
+                            -- Copy 0 `fastBacks` without guard: direct forward jump to Copy 2 (`c_q = 0`, pot `2 -> 0`)
+                            subst hgd
+                            have hrem : unrollRemapTarget F h nodes leafExits nonLeafExits U (some (fastBacks, none)) 0 u e.target =
+                                unrollCopyNodeBase h nodes leafExits nonLeafExits 2 := by
+                              unfold unrollRemapTarget; simp [hth, hfbMem]
+                            have htgt2 := buildUnrolled_blocks_copy_node F h nodes leafExits nonLeafExits U off (some (fastBacks, none))
+                              (c := 2) (idx := 0) (by omega) (by omega) hh0 hhB
+                            simp only [Nat.add_zero] at htgt2
+                            obtain ⟨ρ₂', hbp2, hcopyN⟩ := hcopy.1.toCopyLeaf (c := 2) |>.bindParams_defs hparDefs hbp
+                            have hcopyH : LoopCopyRel clonedDefs off 2 (availAtPos avH hBlk.body 0) ρ₁' ρ₂' :=
+                              hcopyN.mono fun x hx => by
+                                rw [natSet_contains_foldl_insert]; exact .inl (havHsub x hx)
+                            have hfwd : decide (unrollCopyNodeBase h nodes leafExits nonLeafExits 2 ≤ u) = false := by
+                              apply decide_eq_false
+                              simp only [unrollCopyNodeBase]
+                              dsimp only [cut] at huCut; omega
+                            refine ⟨0, { mem := mem, ctx := ctx, stack := ⟨fi, unrollCopyNodeBase h nodes leafExits nonLeafExits 2, 0, ρ₂', d₂⟩ :: rest₂ }, fun hst => ?_⟩
+                            have hte2 : takeEdge F' { mem := mem, ctx := ctx, stack := ⟨fi, u, pos, ρ₂fr, d₂⟩ :: rest₂ }
+                                ⟨fi, u, pos, ρ₂fr, d₂⟩ rest₂ ρ₂
+                                { target := unrollRemapTarget F h nodes leafExits nonLeafExits U (some (fastBacks, none)) 0 u e.target,
+                                  args := e.args.map (loopMapArg clonedDefs off 0) } =
+                                .next { mem := mem, ctx := ctx, stack := ⟨fi, unrollCopyNodeBase h nodes leafExits nonLeafExits 2, 0, ρ₂', d₂⟩ :: rest₂ } false := by
+                              rw [hrem, ← hfwd]; exact takeEdge_ok hev2 htgt2 hbp2
+                            refine ⟨star_of_step (hst.trans hte2), ⟨rfl, rfl, .cons ?_ hrest⟩, ?_⟩
+                            · rw [hth]
+                              simpa using UnrollFrameRel.loopNode (F := F) (fi := fi) (h := h)
+                                (nodes := nodes) (leafExits := leafExits) (nonLeafExits := nonLeafExits)
+                                (U := U) (off := off) (availMap := availMap) (isTop := true)
+                                (b := h) (idx := 0) (c := 2) (pos := 0) (d₁ := d₁) (d₂ := d₂)
+                                (by omega) hh0 hhB havH (Nat.zero_le _) (fun hc => by cases hc)
+                                (by simpa using hdefH) (by simpa using hcopyH)
+                            · have hpcur : unrollFramePot fi cut K E T U ⟨fi, u, pos, ρ₂fr, d₂⟩ = U - 1 :=
+                                unrollFramePot_lt_cut fi cut K E T U rfl huCut
+                              have hpnew : unrollFramePot fi cut K E T U
+                                  ⟨fi, unrollCopyNodeBase h nodes leafExits nonLeafExits 2, 0, ρ₂', d₂⟩ = U - 1 - 2 :=
+                                unrollFramePot_copy_node fi cut K E T U 2 0 rfl (by omega) (by omega) hKpos
+                                  (by simp [unrollCopyNodeBase, cut, K, E, T, unrollStride])
+                              simp only [unrollPot, List.map_cons, List.sum_cons, hbp1, Bool.toNat_true, Nat.mul_zero, Nat.zero_add, ↓reduceIte, hpcur, hpnew]
+                              omega
+                        | some gb =>
+                            -- Copy 0 `fastBacks` with pure-register guard `(gReg, bound)`:
+                            -- 3-step dispatch `u -> disp (0) -> fastHop/slowHop (0) -> copy 2/1 (1)`, total `cStep = 1`!
+                            rcases gb with ⟨gReg, bound⟩
+                            subst hgd
+                            have hgok' := hgok
+                            simp only [peelSplitGuardOk, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at hgok'
+                            obtain ⟨⟨hgLt, hgCl⟩, hfbAll⟩ := hgok'
+                            have hfbU := hfbAll u hfbMem
+                            have hchk' : checkStmtsAvail (collectBlocksDefs F (nodes ++ leafExits)) av0 blk.body.toList = some av1 := hchk
+                            simp only [hB, hav0, hchk'] at hfbU
+                            have hgAv : av2.contains gReg = true := hav2eq ▸ hfbU.2
+                            have hgDef1 : ρ₁[gReg]?.isSome = true := hdef2 gReg hgAv
+                            obtain ⟨vg, hvg1⟩ := Option.isSome_iff_exists.1 hgDef1
+                            have hvg2 : ρ₂[gReg]? = some vg := by
+                              have hge := hcopy.get_eq hgLt (.inr hgAv)
+                              rw [loopMapReg_zero', hvg1] at hge; exact hge
+                            let dispLbl := unrollTailDispBase F nodes leafExits nonLeafExits U
+                            let dispRegBase := U * off + U * (nonLeafExits.length * off)
+                            let dispParams := (List.range hBlk.params.length).map (dispRegBase + ·)
+                            have hrem : unrollRemapTarget F h nodes leafExits nonLeafExits U (some (fastBacks, some (gReg, bound))) 0 u e.target =
+                                dispLbl := by
+                              unfold unrollRemapTarget; simp [hth, hfbMem, dispLbl]
+                            have hdisp0 : F'.blocks[dispLbl]? = some
+                                { params := dispParams
+                                  body := #[]
+                                  term := .br .ult .w64 (.v gReg) (.imm bound)
+                                    { target := dispLbl + 2, args := [] } { target := dispLbl + 1, args := [] }
+                                  cold := hBlk.cold } := by
+                              simpa [F', dispLbl, dispRegBase, dispParams] using
+                                buildUnrolled_blocks_tailDisp F h nodes leafExits nonLeafExits U off hcut_le hhB 0
+                            have hdisp1 : F'.blocks[dispLbl + 1]? = some
+                                { params := []
+                                  body := #[]
+                                  term := .jump { target := unrollCopyNodeBase h nodes leafExits nonLeafExits 1, args := dispParams.map .v }
+                                  cold := true } := by
+                              simpa [F', dispLbl, dispRegBase, dispParams] using
+                                buildUnrolled_blocks_tailDisp F h nodes leafExits nonLeafExits U off hcut_le hhB 1
+                            have hdisp2 : F'.blocks[dispLbl + 2]? = some
+                                { params := []
+                                  body := #[]
+                                  term := .jump { target := unrollCopyNodeBase h nodes leafExits nonLeafExits 2, args := dispParams.map .v }
+                                  cold := hBlk.cold } := by
+                              simpa [F', dispLbl, dispRegBase, dispParams] using
+                                buildUnrolled_blocks_tailDisp F h nodes leafExits nonLeafExits U off hcut_le hhB 2
+                            have hlenD : dispParams.length = vs.length := by
+                              simp only [dispParams, List.length_map, List.length_range]
+                              exact bindParams_len_eq hbp
+                            obtain ⟨ρDisp, hbpDisp⟩ := bindParams_of_eq_len ρ₂ dispParams vs hlenD
+                            have hndDisp : dispParams.Nodup := nodup_map_add_range dispRegBase hBlk.params.length
+                            obtain ⟨hevDisp, hpresDisp⟩ := bindParams_nodup_evalArgs hndDisp hbpDisp
+                            have hoffLeDisp : off ≤ dispRegBase :=
+                              Nat.le_trans (Nat.le_mul_of_pos_left off (by omega)) (Nat.le_add_right _ _)
+                            have hnotMemDisp : ∀ r, r < off → r ∉ dispParams := fun r hr hmem =>
+                              Nat.not_le_of_lt hr (Nat.le_trans hoffLeDisp (mem_map_add_range_ge hmem))
+                            have hvgDisp : ρDisp[gReg]? = some vg := by
+                              rw [hpresDisp gReg (hnotMemDisp gReg hgLt), hvg2]
+                            have houterDisp : LoopOuterRel clonedDefs off ρ₁ ρDisp := fun r hr hnc => by
+                              rw [hpresDisp r (hnotMemDisp r hr)]; exact hcopy.1 r hr hnc
+                            have hfwd1 : decide (dispLbl ≤ u) = false := by
+                              simp only [decide_eq_false_iff_not, dispLbl, unrollTailDispBase]
+                              dsimp only [cut] at hcut_le huCut; omega
+                            have hstepDispEv : step q { mem := mem, ctx := ctx, stack := ⟨fi, dispLbl, 0, ρDisp, d₂⟩ :: rest₂ } =
+                                takeEdge F' { mem := mem, ctx := ctx, stack := ⟨fi, dispLbl, 0, ρDisp, d₂⟩ :: rest₂ }
+                                  ⟨fi, dispLbl, 0, ρDisp, d₂⟩ rest₂ ρDisp
+                                  (if Cond.ult.holds .w64 vg bound then { target := dispLbl + 2, args := [] }
+                                   else { target := dispLbl + 1, args := [] }) := by
+                              have hs := step_term_ge (p := q) (F := F') (B :=
+                                { params := dispParams, body := #[],
+                                  term := .br .ult .w64 (.v gReg) (.imm bound)
+                                    { target := dispLbl + 2, args := [] } { target := dispLbl + 1, args := [] },
+                                  cold := hBlk.cold })
+                                (mem := mem) (ctx := ctx) (fr := ⟨fi, dispLbl, 0, ρDisp, d₂⟩) (rest := rest₂)
+                                hqfi hdisp0 (by simp)
+                              simpa [Arg.eval, hvgDisp] using hs
+                            cases hcond : Cond.ult.holds .w64 vg bound
+                            · -- Guard false: `disp -> slowHop (0) -> copy 1 (1)`
+                              rw [hcond] at hstepDispEv; simp only [Bool.false_eq_true, ↓reduceIte] at hstepDispEv
+                              have hfwd2 : decide (dispLbl + 1 ≤ dispLbl) = false := by simp
+                              have hteDisp : takeEdge F' { mem := mem, ctx := ctx, stack := ⟨fi, dispLbl, 0, ρDisp, d₂⟩ :: rest₂ }
+                                  ⟨fi, dispLbl, 0, ρDisp, d₂⟩ rest₂ ρDisp { target := dispLbl + 1, args := [] } =
+                                  .next { mem := mem, ctx := ctx, stack := ⟨fi, dispLbl + 1, 0, ρDisp, d₂⟩ :: rest₂ } false := by
+                                rw [← hfwd2]; exact takeEdge_ok rfl hdisp1 rfl
+                              have htgt2 := buildUnrolled_blocks_copy_node F h nodes leafExits nonLeafExits U off (some (fastBacks, some (gReg, bound)))
+                                (c := 1) (idx := 0) (by omega) (by omega) hh0 hhB
+                              simp only [Nat.add_zero] at htgt2
+                              obtain ⟨ρ₂', hbp2, hcopyN⟩ := houterDisp.toCopyLeaf (c := 1) |>.bindParams_defs hparDefs hbp
+                              have hcopyH : LoopCopyRel clonedDefs off 1 (availAtPos avH hBlk.body 0) ρ₁' ρ₂' :=
+                                hcopyN.mono fun x hx => by
+                                  rw [natSet_contains_foldl_insert]; exact .inl (havHsub x hx)
+                              have hback3 : decide (unrollCopyNodeBase h nodes leafExits nonLeafExits 1 ≤ dispLbl + 1) = true := by
+                                simp only [decide_eq_true_eq, unrollCopyNodeBase, dispLbl, unrollTailDispBase, unrollDelta]
+                                dsimp only [cut] at hcut_le; omega
+                              have hstep3 : step q { mem := mem, ctx := ctx, stack := ⟨fi, dispLbl + 1, 0, ρDisp, d₂⟩ :: rest₂ } =
+                                  .next { mem := mem, ctx := ctx, stack := ⟨fi, unrollCopyNodeBase h nodes leafExits nonLeafExits 1, 0, ρ₂', d₂⟩ :: rest₂ } true := by
+                                have hs := step_term_ge (p := q) (F := F') (B :=
+                                  { params := [], body := #[],
+                                    term := .jump { target := unrollCopyNodeBase h nodes leafExits nonLeafExits 1, args := dispParams.map .v },
+                                    cold := true })
+                                  (mem := mem) (ctx := ctx) (fr := ⟨fi, dispLbl + 1, 0, ρDisp, d₂⟩) (rest := rest₂)
+                                  hqfi hdisp1 (by simp)
+                                dsimp only at hs
+                                rw [hs, ← hback3]; exact takeEdge_ok hevDisp htgt2 hbp2
+                              refine ⟨1, { mem := mem, ctx := ctx, stack := ⟨fi, unrollCopyNodeBase h nodes leafExits nonLeafExits 1, 0, ρ₂', d₂⟩ :: rest₂ }, fun hst => ?_⟩
+                              have hte1 : takeEdge F' { mem := mem, ctx := ctx, stack := ⟨fi, u, pos, ρ₂fr, d₂⟩ :: rest₂ }
+                                  ⟨fi, u, pos, ρ₂fr, d₂⟩ rest₂ ρ₂
+                                  { target := unrollRemapTarget F h nodes leafExits nonLeafExits U (some (fastBacks, some (gReg, bound))) 0 u e.target,
+                                    args := e.args.map (loopMapArg clonedDefs off 0) } =
+                                  .next { mem := mem, ctx := ctx, stack := ⟨fi, dispLbl, 0, ρDisp, d₂⟩ :: rest₂ } false := by
+                                rw [hrem, ← hfwd1]; exact takeEdge_ok hev2 hdisp0 hbpDisp
+                              have hstar : Sem.Star (semStep q) { mem := mem, ctx := ctx, stack := ⟨fi, u, pos, ρ₂fr, d₂⟩ :: rest₂ } 1
+                                  { mem := mem, ctx := ctx, stack := ⟨fi, unrollCopyNodeBase h nodes leafExits nonLeafExits 1, 0, ρ₂', d₂⟩ :: rest₂ } :=
+                                Sem.Star.free (by rw [semStep_next]; exact hst.trans hte1)
+                                  (Sem.Star.free (by rw [semStep_next]; exact hstepDispEv.trans hteDisp)
+                                    (star_of_step hstep3))
+                              refine ⟨hstar, ⟨rfl, rfl, .cons ?_ hrest⟩, ?_⟩
+                              · rw [hth]
+                                simpa using UnrollFrameRel.loopNode (F := F) (fi := fi) (h := h)
+                                  (nodes := nodes) (leafExits := leafExits) (nonLeafExits := nonLeafExits)
+                                  (U := U) (off := off) (availMap := availMap) (isTop := true)
+                                  (b := h) (idx := 0) (c := 1) (pos := 0) (d₁ := d₁) (d₂ := d₂)
+                                  (by omega) hh0 hhB havH (Nat.zero_le _) (fun hc => by cases hc)
+                                  (by simpa using hdefH) (by simpa using hcopyH)
+                              · have hpcur : unrollFramePot fi cut K E T U ⟨fi, u, pos, ρ₂fr, d₂⟩ = U - 1 :=
+                                  unrollFramePot_lt_cut fi cut K E T U rfl huCut
+                                have hpnew : unrollFramePot fi cut K E T U
+                                    ⟨fi, unrollCopyNodeBase h nodes leafExits nonLeafExits 1, 0, ρ₂', d₂⟩ = U - 1 - 1 :=
+                                  unrollFramePot_copy_node fi cut K E T U 1 0 rfl (by omega) (by omega) hKpos
+                                    (by simp [unrollCopyNodeBase, cut, K, E, T, unrollStride])
+                                simp only [unrollPot, List.map_cons, List.sum_cons, hbp1, Bool.toNat_true, Nat.mul_one, ↓reduceIte, hpcur, hpnew]
+                                omega
+                            · -- Guard true: `disp -> fastHop (0) -> copy 2 (1)`
+                              rw [hcond] at hstepDispEv; simp only [↓reduceIte] at hstepDispEv
+                              have hfwd2 : decide (dispLbl + 2 ≤ dispLbl) = false := by simp
+                              have hteDisp : takeEdge F' { mem := mem, ctx := ctx, stack := ⟨fi, dispLbl, 0, ρDisp, d₂⟩ :: rest₂ }
+                                  ⟨fi, dispLbl, 0, ρDisp, d₂⟩ rest₂ ρDisp { target := dispLbl + 2, args := [] } =
+                                  .next { mem := mem, ctx := ctx, stack := ⟨fi, dispLbl + 2, 0, ρDisp, d₂⟩ :: rest₂ } false := by
+                                rw [← hfwd2]; exact takeEdge_ok rfl hdisp2 rfl
+                              have htgt2 := buildUnrolled_blocks_copy_node F h nodes leafExits nonLeafExits U off (some (fastBacks, some (gReg, bound)))
+                                (c := 2) (idx := 0) (by omega) (by omega) hh0 hhB
+                              simp only [Nat.add_zero] at htgt2
+                              obtain ⟨ρ₂', hbp2, hcopyN⟩ := houterDisp.toCopyLeaf (c := 2) |>.bindParams_defs hparDefs hbp
+                              have hcopyH : LoopCopyRel clonedDefs off 2 (availAtPos avH hBlk.body 0) ρ₁' ρ₂' :=
+                                hcopyN.mono fun x hx => by
+                                  rw [natSet_contains_foldl_insert]; exact .inl (havHsub x hx)
+                              have hback3 : decide (unrollCopyNodeBase h nodes leafExits nonLeafExits 2 ≤ dispLbl + 2) = true := by
+                                simp only [decide_eq_true_eq, unrollCopyNodeBase, dispLbl, unrollTailDispBase, unrollDelta]
+                                have hmul : 1 * unrollStride nodes leafExits nonLeafExits ≤ (U - 1) * unrollStride nodes leafExits nonLeafExits :=
+                                  Nat.mul_le_mul_right _ (by omega)
+                                dsimp only [cut] at hcut_le; omega
+                              have hstep3 : step q { mem := mem, ctx := ctx, stack := ⟨fi, dispLbl + 2, 0, ρDisp, d₂⟩ :: rest₂ } =
+                                  .next { mem := mem, ctx := ctx, stack := ⟨fi, unrollCopyNodeBase h nodes leafExits nonLeafExits 2, 0, ρ₂', d₂⟩ :: rest₂ } true := by
+                                have hs := step_term_ge (p := q) (F := F') (B :=
+                                  { params := [], body := #[],
+                                    term := .jump { target := unrollCopyNodeBase h nodes leafExits nonLeafExits 2, args := dispParams.map .v },
+                                    cold := hBlk.cold })
+                                  (mem := mem) (ctx := ctx) (fr := ⟨fi, dispLbl + 2, 0, ρDisp, d₂⟩) (rest := rest₂)
+                                  hqfi hdisp2 (by simp)
+                                dsimp only at hs
+                                rw [hs, ← hback3]; exact takeEdge_ok hevDisp htgt2 hbp2
+                              refine ⟨1, { mem := mem, ctx := ctx, stack := ⟨fi, unrollCopyNodeBase h nodes leafExits nonLeafExits 2, 0, ρ₂', d₂⟩ :: rest₂ }, fun hst => ?_⟩
+                              have hte1 : takeEdge F' { mem := mem, ctx := ctx, stack := ⟨fi, u, pos, ρ₂fr, d₂⟩ :: rest₂ }
+                                  ⟨fi, u, pos, ρ₂fr, d₂⟩ rest₂ ρ₂
+                                  { target := unrollRemapTarget F h nodes leafExits nonLeafExits U (some (fastBacks, some (gReg, bound))) 0 u e.target,
+                                    args := e.args.map (loopMapArg clonedDefs off 0) } =
+                                  .next { mem := mem, ctx := ctx, stack := ⟨fi, dispLbl, 0, ρDisp, d₂⟩ :: rest₂ } false := by
+                                rw [hrem, ← hfwd1]; exact takeEdge_ok hev2 hdisp0 hbpDisp
+                              have hstar : Sem.Star (semStep q) { mem := mem, ctx := ctx, stack := ⟨fi, u, pos, ρ₂fr, d₂⟩ :: rest₂ } 1
+                                  { mem := mem, ctx := ctx, stack := ⟨fi, unrollCopyNodeBase h nodes leafExits nonLeafExits 2, 0, ρ₂', d₂⟩ :: rest₂ } :=
+                                Sem.Star.free (by rw [semStep_next]; exact hst.trans hte1)
+                                  (Sem.Star.free (by rw [semStep_next]; exact hstepDispEv.trans hteDisp)
+                                    (star_of_step hstep3))
+                              refine ⟨hstar, ⟨rfl, rfl, .cons ?_ hrest⟩, ?_⟩
+                              · rw [hth]
+                                simpa using UnrollFrameRel.loopNode (F := F) (fi := fi) (h := h)
+                                  (nodes := nodes) (leafExits := leafExits) (nonLeafExits := nonLeafExits)
+                                  (U := U) (off := off) (availMap := availMap) (isTop := true)
+                                  (b := h) (idx := 0) (c := 2) (pos := 0) (d₁ := d₁) (d₂ := d₂)
+                                  (by omega) hh0 hhB havH (Nat.zero_le _) (fun hc => by cases hc)
+                                  (by simpa using hdefH) (by simpa using hcopyH)
+                              · have hpcur : unrollFramePot fi cut K E T U ⟨fi, u, pos, ρ₂fr, d₂⟩ = U - 1 :=
+                                  unrollFramePot_lt_cut fi cut K E T U rfl huCut
+                                have hpnew : unrollFramePot fi cut K E T U
+                                    ⟨fi, unrollCopyNodeBase h nodes leafExits nonLeafExits 2, 0, ρ₂', d₂⟩ = U - 1 - 2 :=
+                                  unrollFramePot_copy_node fi cut K E T U 2 0 rfl (by omega) (by omega) hKpos
+                                    (by simp [unrollCopyNodeBase, cut, K, E, T, unrollStride])
+                                simp only [unrollPot, List.map_cons, List.sum_cons, hbp1, Bool.toNat_true, Nat.mul_one, ↓reduceIte, hpcur, hpnew]
+                                omega
+                      · -- Copy 0 non-`fastBacks`: direct forward jump to Copy 1 (`c_q = 0`, pot `2 -> 1`)
+                        have hfbNotMem : u ∉ fastBacks := by simpa using hfb
+                        have hrem : unrollRemapTarget F h nodes leafExits nonLeafExits U (some (fastBacks, guard?)) 0 u e.target =
+                            unrollCopyNodeBase h nodes leafExits nonLeafExits 1 := by
+                          unfold unrollRemapTarget; simp [hth, hfbNotMem]
+                        have htgt2 := buildUnrolled_blocks_copy_node F h nodes leafExits nonLeafExits U off (some (fastBacks, guard?))
+                          (c := 1) (idx := 0) (by omega) (by omega) hh0 hhB
+                        simp only [Nat.add_zero] at htgt2
+                        obtain ⟨ρ₂', hbp2, hcopyN⟩ := hcopy.1.toCopyLeaf (c := 1) |>.bindParams_defs hparDefs hbp
+                        have hcopyH : LoopCopyRel clonedDefs off 1 (availAtPos avH hBlk.body 0) ρ₁' ρ₂' :=
+                          hcopyN.mono fun x hx => by
+                            rw [natSet_contains_foldl_insert]; exact .inl (havHsub x hx)
+                        have hfwd : decide (unrollCopyNodeBase h nodes leafExits nonLeafExits 1 ≤ u) = false := by
+                          apply decide_eq_false
+                          simp only [unrollCopyNodeBase]
+                          dsimp only [cut] at huCut; omega
+                        refine ⟨0, { mem := mem, ctx := ctx, stack := ⟨fi, unrollCopyNodeBase h nodes leafExits nonLeafExits 1, 0, ρ₂', d₂⟩ :: rest₂ }, fun hst => ?_⟩
+                        have hte2 : takeEdge F' { mem := mem, ctx := ctx, stack := ⟨fi, u, pos, ρ₂fr, d₂⟩ :: rest₂ }
+                            ⟨fi, u, pos, ρ₂fr, d₂⟩ rest₂ ρ₂
+                            { target := unrollRemapTarget F h nodes leafExits nonLeafExits U (some (fastBacks, guard?)) 0 u e.target,
+                              args := e.args.map (loopMapArg clonedDefs off 0) } =
+                            .next { mem := mem, ctx := ctx, stack := ⟨fi, unrollCopyNodeBase h nodes leafExits nonLeafExits 1, 0, ρ₂', d₂⟩ :: rest₂ } false := by
+                          rw [hrem, ← hfwd]; exact takeEdge_ok hev2 htgt2 hbp2
+                        refine ⟨star_of_step (hst.trans hte2), ⟨rfl, rfl, .cons ?_ hrest⟩, ?_⟩
+                        · rw [hth]
+                          simpa using UnrollFrameRel.loopNode (F := F) (fi := fi) (h := h)
+                            (nodes := nodes) (leafExits := leafExits) (nonLeafExits := nonLeafExits)
+                            (U := U) (off := off) (availMap := availMap) (isTop := true)
+                            (b := h) (idx := 0) (c := 1) (pos := 0) (d₁ := d₁) (d₂ := d₂)
+                            (by omega) hh0 hhB havH (Nat.zero_le _) (fun hc => by cases hc)
+                            (by simpa using hdefH) (by simpa using hcopyH)
+                        · have hpcur : unrollFramePot fi cut K E T U ⟨fi, u, pos, ρ₂fr, d₂⟩ = U - 1 :=
+                            unrollFramePot_lt_cut fi cut K E T U rfl huCut
+                          have hpnew : unrollFramePot fi cut K E T U
+                              ⟨fi, unrollCopyNodeBase h nodes leafExits nonLeafExits 1, 0, ρ₂', d₂⟩ = U - 1 - 1 :=
+                            unrollFramePot_copy_node fi cut K E T U 1 0 rfl (by omega) (by omega) hKpos
+                              (by simp [unrollCopyNodeBase, cut, K, E, T, unrollStride])
+                          simp only [unrollPot, List.map_cons, List.sum_cons, hbp1, Bool.toNat_true, Nat.mul_zero, Nat.zero_add, ↓reduceIte, hpcur, hpnew]
+                          omega
+                    · -- Copy `c ∈ {1, 2}` loops back to its own header `copyNodeBase c` (`c_q = 1`, pot unchanged)!
+                      have hcneB : (c == 0) = false := beq_false_of_ne hc0
+                      have hrem : unrollRemapTarget F h nodes leafExits nonLeafExits U (some (fastBacks, guard?)) c u e.target =
+                          unrollCopyNodeBase h nodes leafExits nonLeafExits c := by
+                        unfold unrollRemapTarget; simp [hth, hcneB]
+                      have htgt2 := buildUnrolled_blocks_copy_node F h nodes leafExits nonLeafExits U off (some (fastBacks, guard?))
+                        (c := c) (idx := 0) (by omega) hcU hh0 hhB
+                      simp only [Nat.add_zero] at htgt2
+                      obtain ⟨ρ₂', hbp2, hcopyN⟩ := hcopy.1.toCopyLeaf (c := c) |>.bindParams_defs hparDefs hbp
+                      have hcopyH : LoopCopyRel clonedDefs off c (availAtPos avH hBlk.body 0) ρ₁' ρ₂' :=
+                        hcopyN.mono fun x hx => by
+                          rw [natSet_contains_foldl_insert]; exact .inl (havHsub x hx)
+                      have hback : decide (unrollCopyNodeBase h nodes leafExits nonLeafExits c ≤
+                          if c = 0 then u else unrollCopyNodeBase h nodes leafExits nonLeafExits c + idx) = true := by
+                        simp only [hc0, ↓reduceIte, decide_eq_true_eq]; omega
+                      refine ⟨1, { mem := mem, ctx := ctx, stack := ⟨fi, unrollCopyNodeBase h nodes leafExits nonLeafExits c, 0, ρ₂', d₂⟩ :: rest₂ }, fun hst => ?_⟩
+                      have hte2 : takeEdge F' { mem := mem, ctx := ctx, stack := ⟨fi, if c = 0 then u else unrollCopyNodeBase h nodes leafExits nonLeafExits c + idx, pos, ρ₂fr, d₂⟩ :: rest₂ }
+                          ⟨fi, if c = 0 then u else unrollCopyNodeBase h nodes leafExits nonLeafExits c + idx, pos, ρ₂fr, d₂⟩ rest₂ ρ₂
+                          { target := unrollRemapTarget F h nodes leafExits nonLeafExits U (some (fastBacks, guard?)) c u e.target,
+                            args := e.args.map (loopMapArg clonedDefs off c) } =
+                          .next { mem := mem, ctx := ctx, stack := ⟨fi, unrollCopyNodeBase h nodes leafExits nonLeafExits c, 0, ρ₂', d₂⟩ :: rest₂ } true := by
+                        rw [hrem, ← hback]; exact takeEdge_ok hev2 htgt2 hbp2
+                      refine ⟨star_of_step (hst.trans hte2), ⟨rfl, rfl, .cons ?_ hrest⟩, ?_⟩
+                      · rw [hth]
+                        simpa [hc0] using UnrollFrameRel.loopNode (F := F) (fi := fi) (h := h)
+                          (nodes := nodes) (leafExits := leafExits) (nonLeafExits := nonLeafExits)
+                          (U := U) (off := off) (availMap := availMap) (isTop := true)
+                          (b := h) (idx := 0) (c := c) (pos := 0) (d₁ := d₁) (d₂ := d₂)
+                          hcU hh0 hhB havH (Nat.zero_le _) (fun hc => by cases hc)
+                          (by simpa using hdefH) (by simpa using hcopyH)
+                      · simp only [unrollPot, List.map_cons, List.sum_cons, hbp1, Bool.toNat_true, Nat.mul_one, hpot_cur]
+                        have hpnew : unrollFramePot fi cut K E T U
+                            ⟨fi, unrollCopyNodeBase h nodes leafExits nonLeafExits c, 0, ρ₂', d₂⟩ = U - 1 - c :=
+                          unrollFramePot_copy_node fi cut K E T U c 0 rfl (by omega) hcU hKpos
+                            (by simp [unrollCopyNodeBase, cut, K, E, T, unrollStride])
+                        omega
                 · -- Case B: Strictly forward internal edge `e.target ∈ nodes ∧ u < e.target`!
                   have ht_ne_h : e.target ≠ h := Nat.ne_of_gt (Nat.lt_of_le_of_lt (hf.h_le_node huMem) hult)
                   have hbp0 : decide (e.target ≤ u) = false := decide_eq_false (Nat.not_le.2 hult)
@@ -2325,7 +2776,12 @@ theorem unrollLoopSite_forward {p q : Program} {F : Func} {fi h : Nat}
                       rcases havTsub x hx with h1 | h2
                       · exact .inr h1
                       · exact .inl h2
-                  have hrem : unrollRemapTarget h nodes leafExits nonLeafExits U c e.target =
+                  have hdefT : ∀ x, (availAtPos avT tBlk.body 0).contains x = true → ρ₁'[x]?.isSome = true := by
+                    intro x hx
+                    rcases havTsub x (by simpa [availAtPos] using hx) with h1 | h2
+                    · exact bindParams_preserves_isSome hbp (hdef2 x h1)
+                    · exact bindParams_mem_isSome hbp x h2
+                  have hrem : unrollRemapTarget F h nodes leafExits nonLeafExits U peel? c u e.target =
                       if c = 0 then e.target else unrollCopyNodeBase h nodes leafExits nonLeafExits c + idx' := by
                     unfold unrollRemapTarget
                     have hneB : (e.target == h) = false := beq_false_of_ne ht_ne_h
@@ -2338,10 +2794,10 @@ theorem unrollLoopSite_forward {p q : Program} {F : Func} {fi h : Nat}
                     · subst hc0; simp only [↓reduceIte]
                       have hmap : tBlk.params.map (loopMapReg clonedDefs off 0) = tBlk.params := by
                         induction tBlk.params with | nil => rfl | cons x r ih => simp [loopMapReg_zero', ih]
-                      exact ⟨_, buildUnrolled_blocks_prefix_node F h nodes leafExits nonLeafExits U off
+                      exact ⟨_, buildUnrolled_blocks_prefix_node F h nodes leafExits nonLeafExits U off peel?
                         hcut_le htCut ((natSet_ofList_contains nodes e.target).2 htn) htB, hmap.symm⟩
                     · simp only [hc0, ↓reduceIte]
-                      exact ⟨_, buildUnrolled_blocks_copy_node F h nodes leafExits nonLeafExits U off
+                      exact ⟨_, buildUnrolled_blocks_copy_node F h nodes leafExits nonLeafExits U off peel?
                         (by omega) hcU hidx' htB, rfl⟩
                   obtain ⟨B', hB', hpar'⟩ := htgt2
                   have hfwd : decide ((if c = 0 then e.target else unrollCopyNodeBase h nodes leafExits nonLeafExits c + idx') ≤
@@ -2350,12 +2806,13 @@ theorem unrollLoopSite_forward {p q : Program} {F : Func} {fi h : Nat}
                   refine ⟨0, { mem := mem, ctx := ctx, stack := ⟨fi, if c = 0 then e.target else unrollCopyNodeBase h nodes leafExits nonLeafExits c + idx', 0, ρ₂', d₂⟩ :: rest₂ }, fun hst => ?_⟩
                   have hte2 : takeEdge F' { mem := mem, ctx := ctx, stack := ⟨fi, if c = 0 then u else unrollCopyNodeBase h nodes leafExits nonLeafExits c + idx, pos, ρ₂fr, d₂⟩ :: rest₂ }
                       ⟨fi, if c = 0 then u else unrollCopyNodeBase h nodes leafExits nonLeafExits c + idx, pos, ρ₂fr, d₂⟩ rest₂ ρ₂
-                      { target := unrollRemapTarget h nodes leafExits nonLeafExits U c e.target,
+                      { target := unrollRemapTarget F h nodes leafExits nonLeafExits U peel? c u e.target,
                         args := e.args.map (loopMapArg clonedDefs off c) } =
                       .next { mem := mem, ctx := ctx, stack := ⟨fi, if c = 0 then e.target else unrollCopyNodeBase h nodes leafExits nonLeafExits c + idx', 0, ρ₂', d₂⟩ :: rest₂ } false := by
                     rw [hrem, ← hfwd]; exact takeEdge_ok hev2 hB' (by rw [hpar']; exact hbp2)
                   refine ⟨star_of_step (hst.trans hte2), ⟨rfl, rfl, .cons ?_ hrest⟩, ?_⟩
-                  · exact .loopNode hcU hidx' htB havT (Nat.zero_le _) (fun hc => by cases hc) (by simpa using hcopyT)
+                  · exact .loopNode hcU hidx' htB havT (Nat.zero_le _) (fun hc => by cases hc)
+                      (by simpa using hdefT) (by simpa using hcopyT)
                   · simp only [unrollPot, List.map_cons, List.sum_cons, hbp0, Bool.toNat_false, Nat.zero_add, Nat.mul_zero, hpot_cur]
                     have hpnew : unrollFramePot fi cut K E T U
                         ⟨fi, if c = 0 then e.target else unrollCopyNodeBase h nodes leafExits nonLeafExits c + idx', 0, ρ₂', d₂⟩ = U - 1 - c := by
@@ -2380,7 +2837,7 @@ theorem unrollLoopSite_forward {p q : Program} {F : Func} {fi h : Nat}
                       rcases havTsub x hx with h1 | h2
                       · exact .inr h1
                       · exact .inl h2
-                  have hrem : unrollRemapTarget h nodes leafExits nonLeafExits U c e.target =
+                  have hrem : unrollRemapTarget F h nodes leafExits nonLeafExits U peel? c u e.target =
                       if c = 0 then unrollRemapOrig h nodes leafExits nonLeafExits U e.target
                       else unrollCopyExitBase h nodes leafExits nonLeafExits c + eidx := by
                     unfold unrollRemapTarget
@@ -2398,13 +2855,13 @@ theorem unrollLoopSite_forward {p q : Program} {F : Func} {fi h : Nat}
                       unfold unrollRemapOrig
                       by_cases hlt : e.target < unrollCut h nodes
                       · simp only [hlt, ↓reduceIte]
-                        exact ⟨_, buildUnrolled_blocks_prefix_other F h nodes leafExits nonLeafExits U off
+                        exact ⟨_, buildUnrolled_blocks_prefix_other F h nodes leafExits nonLeafExits U off peel?
                           hlt ((natSet_ofList_contains_false nodes e.target).2 htnn) htB, hmap.symm⟩
                       · simp only [hlt, ↓reduceIte]
-                        exact ⟨_, buildUnrolled_blocks_suffix F h nodes leafExits nonLeafExits U off
+                        exact ⟨_, buildUnrolled_blocks_suffix F h nodes leafExits nonLeafExits U off peel?
                           (Nat.le_of_not_lt hlt) htB, hmap.symm⟩
                     · simp only [hc0, ↓reduceIte]
-                      exact ⟨_, buildUnrolled_blocks_copy_exit F h nodes leafExits nonLeafExits U off
+                      exact ⟨_, buildUnrolled_blocks_copy_exit F h nodes leafExits nonLeafExits U off peel?
                         (by omega) hcU heidx htB, rfl⟩
                   obtain ⟨B', hB', hpar'⟩ := htgt2
                   have hfwd : decide ((if c = 0 then unrollRemapOrig h nodes leafExits nonLeafExits U e.target
@@ -2419,7 +2876,7 @@ theorem unrollLoopSite_forward {p q : Program} {F : Func} {fi h : Nat}
                           else unrollCopyExitBase h nodes leafExits nonLeafExits c + eidx, 0, ρ₂', d₂⟩ :: rest₂ }, fun hst => ?_⟩
                   have hte2 : takeEdge F' { mem := mem, ctx := ctx, stack := ⟨fi, if c = 0 then u else unrollCopyNodeBase h nodes leafExits nonLeafExits c + idx, pos, ρ₂fr, d₂⟩ :: rest₂ }
                       ⟨fi, if c = 0 then u else unrollCopyNodeBase h nodes leafExits nonLeafExits c + idx, pos, ρ₂fr, d₂⟩ rest₂ ρ₂
-                      { target := unrollRemapTarget h nodes leafExits nonLeafExits U c e.target,
+                      { target := unrollRemapTarget F h nodes leafExits nonLeafExits U peel? c u e.target,
                         args := e.args.map (loopMapArg clonedDefs off c) } =
                       .next { mem := mem, ctx := ctx, stack := ⟨fi, if c = 0 then unrollRemapOrig h nodes leafExits nonLeafExits U e.target
                           else unrollCopyExitBase h nodes leafExits nonLeafExits c + eidx, 0, ρ₂', d₂⟩ :: rest₂ } false := by
@@ -2445,7 +2902,7 @@ theorem unrollLoopSite_forward {p q : Program} {F : Func} {fi h : Nat}
                   have hbp0 : decide (e.target ≤ u) = false := decide_eq_false (Nat.not_le.2 (Nat.lt_of_lt_of_le huCut htCutGe'))
                   obtain ⟨tidx, htidxOf, htidx⟩ := mem_listIndexOf htnl
                   have htidxLt : tidx < T := (List.getElem?_eq_some_iff.1 htidx).1
-                  have hrem : unrollRemapTarget h nodes leafExits nonLeafExits U c e.target =
+                  have hrem : unrollRemapTarget F h nodes leafExits nonLeafExits U peel? c u e.target =
                       unrollCopyTrampBase h nodes leafExits nonLeafExits c + tidx := by
                     unfold unrollRemapTarget
                     have hneB : (e.target == h) = false := beq_false_of_ne ht_ne_h
@@ -2460,12 +2917,12 @@ theorem unrollLoopSite_forward {p q : Program} {F : Func} {fi h : Nat}
                           cold := cold } := by
                     by_cases hc0 : c = 0
                     · subst hc0
-                      have hb := buildUnrolled_blocks_copy0_tramp F h nodes leafExits nonLeafExits U off htidx
+                      have hb := buildUnrolled_blocks_copy0_tramp F h nodes leafExits nonLeafExits U off peel? htidx
                       have hregGe : off ≤ U * off + tidx * off :=
                         Nat.le_trans (Nat.le_mul_of_pos_left off (by omega)) (Nat.le_add_right _ _)
                       refine ⟨U * off + tidx * off, (F.blocks[e.target]?.map (·.cold)).getD false, hregGe, ?_⟩
                       simpa [unrollCopyTrampBase, hftgt, delta, F'] using hb
-                    · have hb := buildUnrolled_blocks_copy_tramp F h nodes leafExits nonLeafExits U off (by omega) hcU htidx
+                    · have hb := buildUnrolled_blocks_copy_tramp F h nodes leafExits nonLeafExits U off peel? (by omega) hcU htidx
                       have hregGe : off ≤ U * off + c * (nonLeafExits.length * off) + tidx * off :=
                         Nat.le_trans (Nat.le_mul_of_pos_left off (by omega))
                           (Nat.le_trans (Nat.le_add_right _ _) (Nat.le_add_right _ _))
@@ -2473,7 +2930,7 @@ theorem unrollLoopSite_forward {p q : Program} {F : Func} {fi h : Nat}
                         (F.blocks[e.target]?.map (·.cold)).getD false, hregGe, ?_⟩
                       simpa [hftgt, delta, F'] using hb
                   obtain ⟨regStart, cold, hregGe, htramp⟩ := htrampBlk
-                  have hsuf := buildUnrolled_blocks_suffix F h nodes leafExits nonLeafExits U off htCutGe hftgt
+                  have hsuf := buildUnrolled_blocks_suffix F h nodes leafExits nonLeafExits U off peel? htCutGe hftgt
                   have htrampLt : unrollCopyTrampBase h nodes leafExits nonLeafExits c + tidx < e.target + delta := by
                     by_cases hc0 : c = 0
                     · subst hc0; simp only [unrollCopyTrampBase, BEq.rfl, ↓reduceIte, delta, unrollDelta]; omega
@@ -2499,7 +2956,7 @@ theorem unrollLoopSite_forward {p q : Program} {F : Func} {fi h : Nat}
                   refine ⟨0, { mem := mem, ctx := ctx, stack := ⟨fi, e.target + delta, 0, ρ₂', d₂⟩ :: rest₂ }, fun hst => ?_⟩
                   have hte1 : takeEdge F' { mem := mem, ctx := ctx, stack := ⟨fi, if c = 0 then u else unrollCopyNodeBase h nodes leafExits nonLeafExits c + idx, pos, ρ₂fr, d₂⟩ :: rest₂ }
                       ⟨fi, if c = 0 then u else unrollCopyNodeBase h nodes leafExits nonLeafExits c + idx, pos, ρ₂fr, d₂⟩ rest₂ ρ₂
-                      { target := unrollRemapTarget h nodes leafExits nonLeafExits U c e.target,
+                      { target := unrollRemapTarget F h nodes leafExits nonLeafExits U peel? c u e.target,
                         args := e.args.map (loopMapArg clonedDefs off c) } =
                       .next { mem := mem, ctx := ctx, stack := ⟨fi, unrollCopyTrampBase h nodes leafExits nonLeafExits c + tidx, 0, ρ₂t, d₂⟩ :: rest₂ } false := by
                     rw [hrem, ← hfwd1]; exact takeEdge_ok hev2 htramp hbpt
@@ -2678,10 +3135,10 @@ theorem unrollLoopSite_forward {p q : Program} {F : Func} {fi h : Nat}
               unfold unrollRemapOrig
               by_cases hlt : u < unrollCut h nodes
               · simp only [hlt, ↓reduceIte]
-                exact buildUnrolled_blocks_prefix_other F h nodes leafExits nonLeafExits U off
+                exact buildUnrolled_blocks_prefix_other F h nodes leafExits nonLeafExits U off peel?
                   hlt ((natSet_ofList_contains_false nodes u).2 hun) hB
               · simp only [hlt, ↓reduceIte]
-                exact buildUnrolled_blocks_suffix F h nodes leafExits nonLeafExits U off (Nat.le_of_not_lt hlt) hB
+                exact buildUnrolled_blocks_suffix F h nodes leafExits nonLeafExits U off peel? (Nat.le_of_not_lt hlt) hB
             by_cases hltB : pos < blk.body.size
             · simp only [hltB, ↓reduceDIte] at hstep1
               have hstMem : blk.body[pos]'hltB ∈ blk.body.toList := Array.mem_toList_iff.2 (Array.getElem_mem hltB)
@@ -2837,8 +3294,8 @@ theorem unrollLoopSite_forward {p q : Program} {F : Func} {fi h : Nat}
                           have h1 := unrollFramePot_le fi cut K E T U calFr₂
                           dsimp only [cut, K, E, T] at h1; omega
               | fail _ | trap => rw [ht] at hstep1; cases hstep1
-        | @loopNode u idx c pos ρ₁ ρ₂ d₁ d₂ blk av0 hcU hidx hB hav0 hposLe _ hcopy =>
-            simp only [↓reduceIte] at hcopy
+        | @loopNode u idx c pos ρ₁ ρ₂ d₁ d₂ blk av0 hcU hidx hB hav0 hposLe _ hdef hcopy =>
+            simp only [↓reduceIte] at hdef hcopy
             unfold step at hstep1; dsimp only at hstep1
             rw [hpfi] at hstep1; dsimp only at hstep1; rw [hB] at hstep1; dsimp only at hstep1
             have huMem : u ∈ nodes := List.mem_of_getElem? hidx
@@ -2851,14 +3308,14 @@ theorem unrollLoopSite_forward {p q : Program} {F : Func} {fi h : Nat}
             have hB2 : ∃ B2, F'.blocks[qLbl]? = some B2 ∧
                 ∃ (hsz : B2.body.size = blk.body.size),
                 (∀ k (hk : k < blk.body.size), B2.body[k]'(hsz ▸ hk) = loopMapStmt clonedDefs off c (blk.body[k]'hk)) ∧
-                B2.term = mapLoopTerm clonedDefs off c (unrollRemapTarget h nodes leafExits nonLeafExits U c) blk.term := by
+                B2.term = mapLoopTerm clonedDefs off c (unrollRemapTarget F h nodes leafExits nonLeafExits U peel? c u) blk.term := by
               by_cases hc0 : c = 0
               · subst hc0
-                have hblk := buildUnrolled_blocks_prefix_node F h nodes leafExits nonLeafExits U off
+                have hblk := buildUnrolled_blocks_prefix_node F h nodes leafExits nonLeafExits U off peel?
                   hcut_le huCut ((natSet_ofList_contains nodes u).2 huMem) hB
-                refine ⟨{ blk with term := mapLoopTerm clonedDefs off 0 (unrollRemapTarget h nodes leafExits nonLeafExits U 0) blk.term },
+                refine ⟨{ blk with term := mapLoopTerm clonedDefs off 0 (unrollRemapTarget F h nodes leafExits nonLeafExits U peel? 0 u) blk.term },
                   by simpa [qLbl, clonedDefs, F'] using hblk, rfl, fun k hk => by simp [loopMapStmt_zero'], rfl⟩
-              · have hblk := buildUnrolled_blocks_copy_node F h nodes leafExits nonLeafExits U off
+              · have hblk := buildUnrolled_blocks_copy_node F h nodes leafExits nonLeafExits U off peel?
                   (by omega) hcU hidx hB
                 refine ⟨_, by simpa [qLbl, hc0] using hblk, by simp, fun k hk => by simp [clonedDefs], rfl⟩
             obtain ⟨B2, hB2, hB2sz, hB2body, hB2term⟩ := hB2
@@ -2894,7 +3351,7 @@ theorem unrollLoopSite_forward {p q : Program} {F : Func} {fi h : Nat}
                           refine .inl ⟨1, _, star_of_step hstep2,
                             ⟨rfl, rfl, .cons hcalRel (.cons (.loopNode hcU hidx hB hav0 (by omega)
                               (fun _ => ⟨by omega, rfl, hsdCl, g', as', by simpa using hcallAt⟩)
-                              (by simpa using hcopy)) hrest)⟩, ?_⟩
+                              (by simpa using hdef) (by simpa using hcopy)) hrest)⟩, ?_⟩
                           rw [unrollPot_cons, unrollPot_cons, List.map_cons, List.sum_cons, Bool.toNat_true, Nat.mul_one]
                           have h1 := unrollFramePot_le fi cut K E T U calFr₂
                           have h2 : unrollFramePot fi cut K E T U ⟨fi, qLbl, pos + 1, ρ₂, rs'.map (loopMapReg clonedDefs off c)⟩ =
@@ -2914,9 +3371,15 @@ theorem unrollLoopSite_forward {p q : Program} {F : Func} {fi h : Nat}
                         (fr := ⟨fi, qLbl, pos, ρ₂, d₂⟩) (rest := rest₂) (mem := mem₁) (ctx := ctx₁)
                         hqfi hB2 hltB2 (hB2body pos hltB) hnc hx2
                       rw [← availAtPos_succ av0 blk.body hltB] at hcopy'
+                      have hdef' : ∀ x, (availAtPos av0 blk.body (pos + 1)).contains x = true → ρ₁'[x]?.isSome = true := by
+                        intro x hxAv
+                        rw [availAtPos_succ av0 blk.body hltB, natSet_contains_foldl_insert] at hxAv
+                        rcases hxAv with hmem | hold
+                        · exact stmt_exec_defs_isSome hx' hmem
+                        · exact stmt_exec_preserves_isSome hx' (hdef x hold)
                       refine .inl ⟨0, _, star_of_step hstep2,
                         ⟨rfl, rfl, .cons (.loopNode hcU hidx hB hav0 (by omega) (fun hc => by cases hc)
-                          (by simpa using hcopy')) hrest⟩, ?_⟩
+                          (by simpa using hdef') (by simpa using hcopy')) hrest⟩, ?_⟩
                       rw [unrollPot_cons, unrollPot_cons, Bool.toNat_false, Nat.zero_add, Nat.mul_zero]
                       have h2 : unrollFramePot fi cut K E T U ⟨fi, qLbl, pos + 1, ρ₂', d₂⟩ =
                           unrollFramePot fi cut K E T U ⟨fi, qLbl, pos, ρ₂, d₂⟩ := rfl
@@ -2925,7 +3388,7 @@ theorem unrollLoopSite_forward {p q : Program} {F : Func} {fi h : Nat}
               simp only [hltB, ↓reduceDIte] at hstep1
               have hposEq : pos = blk.body.size := by omega
               subst hposEq
-              rw [checkStmtsAvail_end hchk] at hcopy
+              rw [checkStmtsAvail_end hchk] at hdef hcopy
               have hltB2 : ¬ blk.body.size < B2.body.size := by omega
               have hstep2_unfold := step_term_ge (p := q) (F := F') (B := B2) (mem := mem₁) (ctx := ctx₁)
                 (fr := ⟨fi, qLbl, blk.body.size, ρ₂, d₂⟩) (rest := rest₂) hqfi hB2 hltB2
@@ -2943,9 +3406,9 @@ theorem unrollLoopSite_forward {p q : Program} {F : Func} {fi h : Nat}
                   rw [ht] at hstep1 hstep2_unfold; dsimp only [mapLoopTerm] at hstep1 hstep2_unfold
                   have he : e ∈ blk.term.edges := by simp [ht, Term.edges]
                   have hav2 : blk.term.defs.foldl (fun a x => a.insert x) av1 = av1 := by simp [ht, Term.defs]
-                  obtain ⟨cStep, s₂', hgo⟩ := loopNodeTakeEdge mem₁ ctx₁ u idx c blk.body.size blk
+                  obtain ⟨cStep, s₂', hgo⟩ := loopNodeTakeEdge mem₁ ctx₁ u idx c blk.body.size blk av0 av1
                     (blk.term.defs.foldl (fun a x => a.insert x) av1) ρ₁ ρ₂ ρ₂ d₁ d₂ rest₁ rest₂ e s₁' b
-                    hcU hidx hB he havEdges (by rw [hav2]; exact hcopy) (hEdgeLt e he) (hEdgeAv e he) hrest hstep1
+                    hcU hidx hB hav0 hchk rfl he havEdges (by rw [hav2]; exact hdef) (by rw [hav2]; exact hcopy) (hEdgeLt e he) (hEdgeAv e he) hrest hstep1
                   exact .inl ⟨cStep, s₂', hgo hstep2_unfold⟩
               | br cond w a b' t f =>
                   rw [ht] at hstep1 hstep2_unfold htUsesLt htAv; dsimp only [mapLoopTerm] at hstep1 hstep2_unfold
@@ -2963,14 +3426,14 @@ theorem unrollLoopSite_forward {p q : Program} {F : Func} {fi h : Nat}
                           rw [ha2, hb2, ha, hb'] at hstep2_unfold; dsimp only at hstep2_unfold
                           cases hcond : cond.holds w va vb <;> simp only [hcond, Bool.false_eq_true, ↓reduceIte] at hstep1 hstep2_unfold
                           · have he : f ∈ blk.term.edges := by simp [ht, Term.edges]
-                            obtain ⟨cStep, s₂', hgo⟩ := loopNodeTakeEdge mem₁ ctx₁ u idx c blk.body.size blk
+                            obtain ⟨cStep, s₂', hgo⟩ := loopNodeTakeEdge mem₁ ctx₁ u idx c blk.body.size blk av0 av1
                               (blk.term.defs.foldl (fun a x => a.insert x) av1) ρ₁ ρ₂ ρ₂ d₁ d₂ rest₁ rest₂ f s₁' b
-                              hcU hidx hB he havEdges (by rw [hav2]; exact hcopy) (hEdgeLt f he) (hEdgeAv f he) hrest hstep1
+                              hcU hidx hB hav0 hchk rfl he havEdges (by rw [hav2]; exact hdef) (by rw [hav2]; exact hcopy) (hEdgeLt f he) (hEdgeAv f he) hrest hstep1
                             exact .inl ⟨cStep, s₂', hgo hstep2_unfold⟩
                           · have he : t ∈ blk.term.edges := by simp [ht, Term.edges]
-                            obtain ⟨cStep, s₂', hgo⟩ := loopNodeTakeEdge mem₁ ctx₁ u idx c blk.body.size blk
+                            obtain ⟨cStep, s₂', hgo⟩ := loopNodeTakeEdge mem₁ ctx₁ u idx c blk.body.size blk av0 av1
                               (blk.term.defs.foldl (fun a x => a.insert x) av1) ρ₁ ρ₂ ρ₂ d₁ d₂ rest₁ rest₂ t s₁' b
-                              hcU hidx hB he havEdges (by rw [hav2]; exact hcopy) (hEdgeLt t he) (hEdgeAv t he) hrest hstep1
+                              hcU hidx hB hav0 hchk rfl he havEdges (by rw [hav2]; exact hdef) (by rw [hav2]; exact hcopy) (hEdgeLt t he) (hEdgeAv t he) hrest hstep1
                             exact .inl ⟨cStep, s₂', hgo hstep2_unfold⟩
               | brOvf o x a b' ok ovf =>
                   rw [ht] at hstep1 hstep2_unfold htUsesLt htAv; dsimp only [mapLoopTerm] at hstep1 hstep2_unfold
@@ -2990,18 +3453,25 @@ theorem unrollLoopSite_forward {p q : Program} {F : Func} {fi h : Nat}
                           have hcopy' : LoopCopyRel clonedDefs off c (blk.term.defs.foldl (fun a z => a.insert z) av1)
                               (ρ₁.insert x (o.eval va vb).1) (ρ₂.insert (loopMapReg clonedDefs off c x) (o.eval va vb).1) := by
                             rw [hav2]; exact hcopy.insert_def hxCl _
+                          have hdef' : ∀ z, (blk.term.defs.foldl (fun a w => a.insert w) av1).contains z = true →
+                              (ρ₁.insert x (o.eval va vb).1)[z]?.isSome = true := by
+                            intro z hz
+                            rw [hav2, natSet_contains_insert, Bool.or_eq_true, beq_iff_eq] at hz
+                            rcases hz with rfl | hz'
+                            · rw [env_insert_self]; rfl
+                            · exact env_insert_isSome (hdef z hz')
                           cases hovf : (o.eval va vb).2 <;> simp only [hovf, Bool.false_eq_true, ↓reduceIte] at hstep1 hstep2_unfold
                           · have he : ok ∈ blk.term.edges := by simp [ht, Term.edges]
-                            obtain ⟨cStep, s₂', hgo⟩ := loopNodeTakeEdge mem₁ ctx₁ u idx c blk.body.size blk
+                            obtain ⟨cStep, s₂', hgo⟩ := loopNodeTakeEdge mem₁ ctx₁ u idx c blk.body.size blk av0 av1
                               (blk.term.defs.foldl (fun a z => a.insert z) av1)
                               (ρ₁.insert x (o.eval va vb).1) (ρ₂.insert (loopMapReg clonedDefs off c x) (o.eval va vb).1) ρ₂
-                              d₁ d₂ rest₁ rest₂ ok s₁' b hcU hidx hB he havEdges hcopy' (hEdgeLt ok he) (hEdgeAv ok he) hrest hstep1
+                              d₁ d₂ rest₁ rest₂ ok s₁' b hcU hidx hB hav0 hchk rfl he havEdges hdef' hcopy' (hEdgeLt ok he) (hEdgeAv ok he) hrest hstep1
                             exact .inl ⟨cStep, s₂', hgo hstep2_unfold⟩
                           · have he : ovf ∈ blk.term.edges := by simp [ht, Term.edges]
-                            obtain ⟨cStep, s₂', hgo⟩ := loopNodeTakeEdge mem₁ ctx₁ u idx c blk.body.size blk
+                            obtain ⟨cStep, s₂', hgo⟩ := loopNodeTakeEdge mem₁ ctx₁ u idx c blk.body.size blk av0 av1
                               (blk.term.defs.foldl (fun a z => a.insert z) av1)
                               (ρ₁.insert x (o.eval va vb).1) (ρ₂.insert (loopMapReg clonedDefs off c x) (o.eval va vb).1) ρ₂
-                              d₁ d₂ rest₁ rest₂ ovf s₁' b hcU hidx hB he havEdges hcopy' (hEdgeLt ovf he) (hEdgeAv ovf he) hrest hstep1
+                              d₁ d₂ rest₁ rest₂ ovf s₁' b hcU hidx hB hav0 hchk rfl he havEdges hdef' hcopy' (hEdgeLt ovf he) (hEdgeAv ovf he) hrest hstep1
                             exact .inl ⟨cStep, s₂', hgo hstep2_unfold⟩
               | ret ras =>
                   rw [ht] at hstep1 hstep2_unfold htUsesLt htAv; dsimp only [mapLoopTerm] at hstep1 hstep2_unfold
@@ -3061,19 +3531,19 @@ theorem unrollLoopSite_forward {p q : Program} {F : Func} {fi h : Nat}
                   cases ht' : blk.term <;> simp [ht', Term.edges] at hnoEdges ⊢ <;>
                     simp [Term.setEdges, mapLoopTerm, loopMapArg_zero_map]
                 by_cases hlt : u < unrollCut h nodes
-                · have hblk := buildUnrolled_blocks_prefix_other F h nodes leafExits nonLeafExits U off
+                · have hblk := buildUnrolled_blocks_prefix_other F h nodes leafExits nonLeafExits U off peel?
                     hlt ((natSet_ofList_contains_false nodes u).2 hun) hB
                   refine ⟨{ blk with term := blk.term.setEdges (blk.term.edges.map fun e =>
                       { e with target := unrollRemapOrig h nodes leafExits nonLeafExits U e.target }) },
                     by simpa [qLbl, unrollRemapOrig, hlt, F'] using hblk, rfl,
                     fun k hk => by simp [loopMapStmt_zero'], htermEq⟩
-                · have hblk := buildUnrolled_blocks_suffix F h nodes leafExits nonLeafExits U off
+                · have hblk := buildUnrolled_blocks_suffix F h nodes leafExits nonLeafExits U off peel?
                     (Nat.le_of_not_lt hlt) hB
                   refine ⟨{ blk with term := blk.term.setEdges (blk.term.edges.map fun e =>
                       { e with target := unrollRemapOrig h nodes leafExits nonLeafExits U e.target }) },
                     by simpa [qLbl, unrollRemapOrig, hlt, F'] using hblk, rfl,
                     fun k hk => by simp [loopMapStmt_zero'], htermEq⟩
-              · have hblk := buildUnrolled_blocks_copy_exit F h nodes leafExits nonLeafExits U off
+              · have hblk := buildUnrolled_blocks_copy_exit F h nodes leafExits nonLeafExits U off peel?
                   (by omega) hcU heidx hB
                 refine ⟨_, by simpa [qLbl, hc0] using hblk, by simp, fun k hk => by simp [clonedDefs], rfl⟩
             obtain ⟨B2, hB2, hB2sz, hB2body, hB2term⟩ := hB2
@@ -3223,10 +3693,10 @@ theorem unrollLoopSite_forward {p q : Program} {F : Func} {fi h : Nat}
               unfold unrollRemapOrig
               by_cases hlt : u < unrollCut h nodes
               · simp only [hlt, ↓reduceIte]
-                exact buildUnrolled_blocks_prefix_other F h nodes leafExits nonLeafExits U off
+                exact buildUnrolled_blocks_prefix_other F h nodes leafExits nonLeafExits U off peel?
                   hlt ((natSet_ofList_contains_false nodes u).2 hun) hBu
               · simp only [hlt, ↓reduceIte]
-                exact buildUnrolled_blocks_suffix F h nodes leafExits nonLeafExits U off (Nat.le_of_not_lt hlt) hBu
+                exact buildUnrolled_blocks_suffix F h nodes leafExits nonLeafExits U off peel? (Nat.le_of_not_lt hlt) hBu
             rcases hterm with ⟨res, ht, rfl⟩ | ⟨ht, rfl⟩ | ⟨ras, vs, ht, hev, hnil, rfl⟩
             · have h2 : step q { mem := mem₁, ctx := ctx₁, stack := ⟨fi, unrollRemapOrig h nodes leafExits nonLeafExits U u, pos, ρ₂, d₂⟩ :: rest₂ } = .fail res := by
                 unfold step; dsimp only; rw [hqfi]; dsimp only; rw [hB2]; simp [hltB, term_setEdges_map, ht]
@@ -3242,7 +3712,7 @@ theorem unrollLoopSite_forward {p q : Program} {F : Func} {fi h : Nat}
               have h2 : step q { mem := mem₁, ctx := ctx₁, stack := [⟨fi, unrollRemapOrig h nodes leafExits nonLeafExits U u, pos, ρ₂, d₂⟩] } = .done vs mem₁ := by
                 unfold step; dsimp only; rw [hqfi]; dsimp only; rw [hB2]; simp [hltB, term_setEdges_map, ht, hev2]
               exact .inl ⟨0, _, .ok (vs, mem₁), .refl _, by rw [semStep, h2]; exact .done, .ok rfl⟩
-        | @loopNode u idx c pos ρ₁ ρ₂ d₁ d₂ blk av0 hcU hidx hBu hav0 hposLe _ hcopy =>
+        | @loopNode u idx c pos ρ₁ ρ₂ d₁ d₂ blk av0 hcU hidx hBu hav0 hposLe _ _ hcopy =>
             simp only [↓reduceIte] at hcopy
             dsimp only at hltB
             obtain rfl : F = G := Option.some.inj (hpfi.symm.trans hG)
@@ -3257,14 +3727,14 @@ theorem unrollLoopSite_forward {p q : Program} {F : Func} {fi h : Nat}
             rw [checkStmtsAvail_end hchk] at hcopy
             let qLbl := if c = 0 then u else unrollCopyNodeBase h nodes leafExits nonLeafExits c + idx
             have hB2 : ∃ B2, F'.blocks[qLbl]? = some B2 ∧ B2.body.size = blk.body.size ∧
-                B2.term = mapLoopTerm clonedDefs off c (unrollRemapTarget h nodes leafExits nonLeafExits U c) blk.term := by
+                B2.term = mapLoopTerm clonedDefs off c (unrollRemapTarget F h nodes leafExits nonLeafExits U peel? c u) blk.term := by
               by_cases hc0 : c = 0
               · subst hc0
-                have hblk := buildUnrolled_blocks_prefix_node F h nodes leafExits nonLeafExits U off
+                have hblk := buildUnrolled_blocks_prefix_node F h nodes leafExits nonLeafExits U off peel?
                   hcut_le huCut ((natSet_ofList_contains nodes u).2 huMem) hBu
-                exact ⟨{ blk with term := mapLoopTerm clonedDefs off 0 (unrollRemapTarget h nodes leafExits nonLeafExits U 0) blk.term },
+                exact ⟨{ blk with term := mapLoopTerm clonedDefs off 0 (unrollRemapTarget F h nodes leafExits nonLeafExits U peel? 0 u) blk.term },
                   by simpa [qLbl, clonedDefs, F'] using hblk, rfl, rfl⟩
-              · have hblk := buildUnrolled_blocks_copy_node F h nodes leafExits nonLeafExits U off
+              · have hblk := buildUnrolled_blocks_copy_node F h nodes leafExits nonLeafExits U off peel?
                   (by omega) hcU hidx hBu
                 exact ⟨_, by simpa [qLbl, hc0] using hblk, by simp, rfl⟩
             obtain ⟨B2, hB2, hB2sz, hB2term⟩ := hB2
@@ -3310,16 +3780,16 @@ theorem unrollLoopSite_forward {p q : Program} {F : Func} {fi h : Nat}
                   cases ht' : blk.term <;> simp [ht', Term.edges] at hnoEdges ⊢ <;>
                     simp [Term.setEdges, mapLoopTerm, loopMapArg_zero_map]
                 by_cases hlt : u < unrollCut h nodes
-                · have hblk := buildUnrolled_blocks_prefix_other F h nodes leafExits nonLeafExits U off
+                · have hblk := buildUnrolled_blocks_prefix_other F h nodes leafExits nonLeafExits U off peel?
                     hlt ((natSet_ofList_contains_false nodes u).2 hun) hBu
                   exact ⟨{ blk with term := blk.term.setEdges (blk.term.edges.map fun e =>
                       { e with target := unrollRemapOrig h nodes leafExits nonLeafExits U e.target }) },
                     by simpa [qLbl, unrollRemapOrig, hlt, F'] using hblk, rfl, htermEq⟩
-                · have hblk := buildUnrolled_blocks_suffix F h nodes leafExits nonLeafExits U off (Nat.le_of_not_lt hlt) hBu
+                · have hblk := buildUnrolled_blocks_suffix F h nodes leafExits nonLeafExits U off peel? (Nat.le_of_not_lt hlt) hBu
                   exact ⟨{ blk with term := blk.term.setEdges (blk.term.edges.map fun e =>
                       { e with target := unrollRemapOrig h nodes leafExits nonLeafExits U e.target }) },
                     by simpa [qLbl, unrollRemapOrig, hlt, F'] using hblk, rfl, htermEq⟩
-              · have hblk := buildUnrolled_blocks_copy_exit F h nodes leafExits nonLeafExits U off (by omega) hcU heidx hBu
+              · have hblk := buildUnrolled_blocks_copy_exit F h nodes leafExits nonLeafExits U off peel? (by omega) hcU heidx hBu
                 exact ⟨_, by simpa [qLbl, hc0] using hblk, by simp, rfl⟩
             obtain ⟨B2, hB2, hB2sz, hB2term⟩ := hB2
             have hltB2 : ¬ blk.body.size < B2.body.size := by omega
@@ -3366,7 +3836,7 @@ theorem unrollLoopSite_sim {p q : Program} {fi h U : Nat}
             · rename_i hok
               cases hunroll
               have hf := loopCloneFacts_of_ok hok
-              have hfwd := unrollLoopSite_forward (U := U) hpfi (by omega) hok rfl
+              have hfwd := unrollLoopSite_forward (U := U) (peel? := none) hpfi (by omega) hok (.inl rfl) rfl
               cases hinit1 : Lir.State.initial p args mem ctx with
               | none =>
                   refine ⟨fun k _ => ⟨0, by simp [eval, hinit1]; exact .stuck⟩,
@@ -3375,7 +3845,7 @@ theorem unrollLoopSite_sim {p q : Program} {fi h U : Nat}
                   simp only [Lir.State.initial, Option.bind_eq_bind, Option.bind_eq_some_iff,
                     Option.some.injEq] at hinit1
                   obtain ⟨fr₁, hent₁, rfl⟩ := hinit1
-                  obtain ⟨fr₂, hent₂, hfrRel⟩ := unroll_enter_rel hpfi hf rfl hent₁
+                  obtain ⟨fr₂, hent₂, hfrRel⟩ := unroll_enter_rel (peel? := none) hpfi hf rfl hent₁
                   have hinit2 : Lir.State.initial
                       { funcs := p.funcs.set! fi (buildUnrolledFunc F h nodes leafExits nonLeafExits U (nextFreshVReg F)), main := p.main }
                       args mem ctx = some { mem := mem, ctx := ctx, stack := [fr₂] } := by
@@ -3430,6 +3900,99 @@ theorem unrollLoopSiteChecked_sim (p : Program) (fi h U : Nat) (hU : 1 ≤ U)
       dsimp only
       split
       · exact unrollLoopSite_sim hu args mem ctx
+      · exact hself
+
+/-- **Single-site peel+split loop simulation**:
+`peelSplitLoopSite p fi h fastBacks guard? = some q` simulates `p` with exact value/memory
+equality and linear clock map `k ↦ 3 * k + 2`. -/
+theorem peelSplitLoopSite_sim {p q : Program} {fi h : Nat}
+    {fastBacks : List Label} {guard? : Option (VReg × Word)}
+    (hpeel : peelSplitLoopSite p fi h fastBacks guard? = some q)
+    (args : List Word) (mem : X86.Memory) (ctx : Word) :
+    Sem.Sim Eq (fun k => 3 * k + 2)
+      (fun k => eval p k args mem ctx) (fun k => eval q k args mem ctx) := by
+  unfold peelSplitLoopSite at hpeel
+  cases hpfi : p.funcs[fi]? with
+  | none => rw [hpfi] at hpeel; cases hpeel
+  | some F =>
+      rw [hpfi] at hpeel; dsimp only at hpeel
+      cases hcls : classifyLoopExits F h with
+      | none => rw [hcls] at hpeel; cases hpeel
+      | some triple =>
+          rcases triple with ⟨nodes, leafExits, nonLeafExits⟩
+          rw [hcls] at hpeel; dsimp only at hpeel
+          split at hpeel
+          · rename_i hboth
+            cases hpeel
+            simp only [Bool.and_eq_true] at hboth
+            obtain ⟨hok, hgok⟩ := hboth
+            have hf := loopCloneFacts_of_ok hok
+            have hfwd := unrollLoopSite_forward (U := 3) (peel? := some (fastBacks, guard?))
+              hpfi (by omega) hok (.inr ⟨fastBacks, guard?, rfl, rfl, hgok⟩) rfl
+            cases hinit1 : Lir.State.initial p args mem ctx with
+            | none =>
+                refine ⟨fun k _ => ⟨0, by simp [eval, hinit1]; exact .stuck⟩,
+                  fun k hk => by simp [eval, hinit1] at hk⟩
+            | some s₁ =>
+                simp only [Lir.State.initial, Option.bind_eq_bind, Option.bind_eq_some_iff,
+                  Option.some.injEq] at hinit1
+                obtain ⟨fr₁, hent₁, rfl⟩ := hinit1
+                obtain ⟨fr₂, hent₂, hfrRel⟩ := unroll_enter_rel (peel? := some (fastBacks, guard?)) hpfi hf rfl hent₁
+                have hinit2 : Lir.State.initial
+                    { funcs := p.funcs.set! fi (buildUnrolledFunc F h nodes leafExits nonLeafExits 3 (nextFreshVReg F) (some (fastBacks, guard?))), main := p.main }
+                    args mem ctx = some { mem := mem, ctx := ctx, stack := [fr₂] } := by
+                  unfold Lir.State.initial; rw [hent₂]; rfl
+                have hrel0 : UnrollStateRel F fi h nodes leafExits nonLeafExits 3 (nextFreshVReg F)
+                    (computeLoopAvail F h nodes leafExits)
+                    { mem := mem, ctx := ctx, stack := [fr₁] }
+                    { mem := mem, ctx := ctx, stack := [fr₂] } :=
+                  ⟨rfl, rfl, .cons hfrRel .nil⟩
+                have hpot0 : unrollPot fi (unrollCut h nodes) nodes.length leafExits.length nonLeafExits.length 3
+                    { mem := mem, ctx := ctx, stack := [fr₂] } ≤ 3 - 1 := by
+                  simp only [unrollPot, List.map_cons, List.map_nil, List.sum_cons, List.sum_nil, Nat.add_zero]
+                  exact unrollFramePot_le ..
+                exact hfwd.sim hrel0 hpot0
+                  (runs_eval (by unfold Lir.State.initial; rw [hent₁]; rfl))
+                  (runs_eval hinit2)
+          · cases hpeel
+
+theorem peelSplitLoopSiteChecked_wellFormed {p : Program} {fi h : Nat}
+    {fastBacks : List Label} {guard? : Option (VReg × Word)}
+    (hwf : p.wellFormed = true) :
+    (peelSplitLoopSiteChecked p fi h fastBacks guard?).1.wellFormed = true := by
+  unfold peelSplitLoopSiteChecked
+  cases peelSplitLoopSite p fi h fastBacks guard? with
+  | none => exact hwf
+  | some q =>
+      dsimp only
+      split
+      · rename_i hok; simp [hwf] at hok; exact hok
+      · exact hwf
+
+theorem peelSplitLoopSiteChecked_sim (p : Program) (fi h : Nat)
+    (fastBacks : List Label) (guard? : Option (VReg × Word))
+    (args : List Word) (mem : X86.Memory) (ctx : Word) :
+    Sem.Sim Eq (fun k => 3 * k + 2)
+      (fun k => eval p k args mem ctx)
+      (fun k => eval (peelSplitLoopSiteChecked p fi h fastBacks guard?).1 k args mem ctx) := by
+  have hself : Sem.Sim Eq (fun k => 3 * k + 2)
+      (fun k => eval p k args mem ctx) (fun k => eval p k args mem ctx) := by
+    refine ⟨fun k _ => ⟨k, Sem.Result.Refines.refl (fun _ => rfl)⟩, fun k hk => ?_⟩
+    by_cases h1 : eval p k args mem ctx = .timeout
+    · exact .inl h1
+    · exfalso
+      have hle : k ≤ 3 * k + 2 := by omega
+      have hm := eval_mono p args mem ctx hle h1
+      dsimp only at hm
+      rw [hk] at hm
+      exact h1 hm.symm
+  unfold peelSplitLoopSiteChecked
+  cases hu : peelSplitLoopSite p fi h fastBacks guard? with
+  | none => exact hself
+  | some q =>
+      dsimp only
+      split
+      · exact peelSplitLoopSite_sim hu args mem ctx
       · exact hself
 
 /-! ## Part 5: Direct soundness proof for `versionOddLoopSite` (`Sem.Forward`) -/
@@ -3762,49 +4325,6 @@ def VersionStateRel (F : Func) (fi h : Nat)
     (availMap : Array Src.NatSet) (s₁ s₂ : State) : Prop :=
   (∀ fr ∈ s₁.stack, frameParamsDef F fi fr) ∧
   VersionStateRelCore F fi h nodes leafExits nonLeafExits off availMap s₁ s₂
-
-private theorem env_insert_isSome {ρ : Env} {x y : VReg} {v : Word}
-    (h : ρ[y]?.isSome = true) : (ρ.insert x v)[y]?.isSome = true := by
-  by_cases hxy : x = y
-  · subst hxy; rw [env_insert_self]; rfl
-  · rw [env_insert_ne _ _ hxy]; exact h
-
-private theorem bindParams_preserves_isSome : ∀ {ps : List VReg} {vs : List Word} {ρ ρ' : Env} {y : VReg},
-    bindParams ρ ps vs = some ρ' → ρ[y]?.isSome = true → ρ'[y]?.isSome = true
-  | [], [], _, _, _, hbp, hy => by simp [bindParams] at hbp; subst hbp; exact hy
-  | _ :: ps, _ :: vs, _, _, _, hbp, hy => by
-      simp only [bindParams] at hbp
-      exact bindParams_preserves_isSome hbp (env_insert_isSome hy)
-  | [], _ :: _, _, _, _, hbp, _ | _ :: _, [], _, _, _, hbp, _ => by simp [bindParams] at hbp
-
-private theorem bindParams_mem_isSome : ∀ {ps : List VReg} {vs : List Word} {ρ ρ' : Env},
-    bindParams ρ ps vs = some ρ' → ∀ r ∈ ps, ρ'[r]?.isSome = true
-  | [], [], _, _, _, _, hr => by cases hr
-  | p :: ps, v :: vs, ρ, ρ', hbp, r, hr => by
-      simp only [bindParams] at hbp
-      simp only [List.mem_cons] at hr
-      rcases hr with rfl | hmem
-      · exact bindParams_preserves_isSome hbp (by rw [env_insert_self]; rfl)
-      · exact bindParams_mem_isSome hbp r hmem
-  | [], _ :: _, _, _, hbp, _, _ | _ :: _, [], _, _, hbp, _, _ => by simp [bindParams] at hbp
-
-private theorem stmt_exec_preserves_isSome {s : Stmt} {ρ ρ' : Env} {mem mem' : X86.Memory} {ctx : Word}
-    (hx : s.exec ρ mem ctx = some (ρ', mem')) {y : VReg} (hy : ρ[y]?.isSome = true) :
-    ρ'[y]?.isSome = true := by
-  cases s with
-  | assign x r =>
-      simp only [Stmt.exec, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq, Prod.mk.injEq] at hx
-      obtain ⟨_, _, rfl, _⟩ := hx; exact env_insert_isSome hy
-  | limb r1 r2 op =>
-      simp only [Stmt.exec, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq, Prod.mk.injEq] at hx
-      obtain ⟨_, _, rfl, _⟩ := hx; exact env_insert_isSome (env_insert_isSome hy)
-  | store w m a =>
-      simp only [Stmt.exec, Option.bind_eq_bind, Option.bind_eq_some_iff] at hx
-      obtain ⟨_, _, _, _, hwr⟩ := hx
-      cases h : mem.write? w _ _ with
-      | error _ => rw [h] at hwr; cases hwr
-      | ok _ => rw [h] at hwr; simp only [Option.some.injEq, Prod.mk.injEq] at hwr; obtain ⟨rfl, _⟩ := hwr; exact hy
-  | call _ _ _ => simp [Stmt.exec] at hx
 
 private theorem enter_frameParamsDef {p : Program} {F : Func} {fi g : FunId} {vs : List Word} {fr : Frame}
     (hpfi : p.funcs[fi]? = some F) (hent : enter p g vs = some fr) :

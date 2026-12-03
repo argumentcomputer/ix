@@ -1100,11 +1100,25 @@ def directRangeOf (facts : List PFact) (e : SymExpr) : URange :=
     | _ => {}
   refineRangeN 4 facts e (parityOf facts e) base
 
+/-- Narrow `acc` for `e` using a non-immediate unsigned ordering fact `c.holds .w64 e other = res`
+against `directRangeOf facts other`. -/
+def refineOrdOther (facts : List PFact) (acc : URange) (c : Cond) (res : Bool) (other : SymExpr) : URange :=
+  let c' := if res then c else condNegate c
+  let ro := directRangeOf facts other
+  if ro.hi < ro.lo then acc
+  else match c' with
+  | .ult => if ro.hi == 0 then ⟨1, 0⟩ else acc.inter ⟨0, ro.hi - 1⟩
+  | .ule => acc.inter ⟨0, ro.hi⟩
+  | .ugt => if ro.lo + 1 ≥ 2 ^ 64 then ⟨1, 0⟩ else acc.inter ⟨ro.lo + 1, 2 ^ 64 - 1⟩
+  | .uge => acc.inter ⟨ro.lo, 2 ^ 64 - 1⟩
+  | _ => acc
+
 /-- Narrow `acc` for `e` using a 64-bit equality fact `(a + b) == k` when neither operand
-can wrap (`acc.hi + ro.hi < 2^64`), giving `e ∈ [k - ro.hi, k - ro.lo]`. -/
+can wrap (`acc.hi + ro.hi < 2^64`), giving `e ∈ [k - ro.hi, k - ro.lo]`, or a transitive
+unsigned ordering fact `e < y` / `e ≤ y` / `e > y` / `e ≥ y` against bounded `y`. -/
 def refineSumFact (facts : List PFact) (e : SymExpr) (acc : URange) (f : PFact) : URange :=
-  if f.width != .w64 || f.cond != .eq || !f.result then acc
-  else
+  if f.width != .w64 then acc
+  else if f.cond == .eq && f.result then
     let tryPair (lhs : SymExpr) (k : Word) : URange :=
       match lhs with
       | .bin .add .w64 a b =>
@@ -1128,6 +1142,9 @@ def refineSumFact (facts : List PFact) (e : SymExpr) (acc : URange) (f : PFact) 
     | l, .imm k => tryPair l k
     | .imm k, r => tryPair r k
     | _, _ => acc
+  else
+    let a1 := if f.lhs == e then refineOrdOther facts acc f.cond f.result f.rhs else acc
+    if f.rhs == e then refineOrdOther facts a1 (condSwap f.cond) f.result f.lhs else a1
 
 /-- Refine `r0` against all paired-sum equality facts `(a + b) == k` in `facts`,
 followed by parity tightening. -/
@@ -1243,9 +1260,10 @@ def matchTaggedRotate32Pair (facts : List PFact) (s1 s2 : SymExpr) : Option SymE
           let r2 := (c2 &&& 63).toNat
           let evenOk :=
             (xe == x && parityOf facts x == .even) ||
-            (xe == mkAdd64 x (.imm (0 - 1)) && parityOf facts x == .odd)
+            (xe == mkAdd64 x (.imm (0 - 1)) && parityOf facts x == .odd) ||
+            (xe == mkAdd64 (.bin .or .w64 x (.imm 1)) (.imm (0 - 1)))
           if 0 < r1 && r1 < 32 && r1 + r2 == 32 && evenOk then
-            let rx := rangeOfCore 4 facts x
+            let rx := rangeOfCore 6 facts x
             if rx.lo ≤ rx.hi && rx.hi ≤ 0x1ffffffff then
               let u := mkBin .shr .w64 x (.imm 1)
               let rot := .bin .ror .w32 u (.imm (UInt64.ofNat r1))
@@ -1332,9 +1350,9 @@ def SymExpr.normFactsFuel : Nat → List PFact → SymExpr → SymExpr
       | .subBHi a b c => SymExpr.norm (.subBHi (a.normFactsFuel fuel facts) (b.normFactsFuel fuel facts) (c.normFactsFuel fuel facts))
       | .load s w e a => .load s w e (a.normFactsFuel fuel facts)
 
-/-- Fact-aware normalizer bounded to depth 3. -/
+/-- Fact-aware normalizer bounded to depth 6. -/
 def SymExpr.normFacts (facts : List PFact) (e : SymExpr) : SymExpr :=
-  e.normFactsFuel 3 facts
+  e.normFactsFuel 6 facts
 
 /-- Fact-aware semantic equivalence check between two `SymExpr`s. -/
 def exprEquivFacts (facts : List PFact) (e1 e2 : SymExpr) : Bool :=
@@ -1628,7 +1646,13 @@ def symAddrDisjoint (facts : List PFact) (w1 : Width) (a1 : SymExpr) (w2 : Width
     match idx? with
     | none => false
     | some idx =>
-        let r := rangeOfCore 3 facts idx
+        let r : URange := match idx with
+          | .bin .shl .w64 u (.imm k) =>
+              let s := (k &&& 63).toNat
+              let ru := rangeOf facts u
+              if ru.lo ≤ ru.hi && ru.hi * 2 ^ s < 2 ^ 64 then ⟨ru.lo * 2 ^ s, ru.hi * 2 ^ s⟩
+              else rangeOfCore 3 facts idx
+          | _ => rangeOfCore 3 facts idx
         decide (r.lo ≤ r.hi ∧ d2 + r.hi + w2.bytes < 2 ^ 64)
   else false
 

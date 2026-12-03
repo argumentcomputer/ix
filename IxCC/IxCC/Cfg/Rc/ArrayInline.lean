@@ -103,67 +103,89 @@ def ValKind.join : ValKind → ValKind → ValKind
 def ValKind.toKinds : ValKind → ArrKind × List ArrKind
   | .u8 => (.u8, [])
   | .smallU32 => (.u8, [.u32])
-  | .wideU32 => (.u32, [.u8])
+  | .wideU32 => (.u32, [])
   | .boxed => (.boxed, [])
   | .bot => (.u8, [.u32, .boxed])
   | .top => (.u8, [.u32, .boxed])
 
-/-- Depth-bounded structural tree of array element kinds (tracks nested `Prod` / CAF-bundle
-trees and struct fields up to depth 5, arity 16; completely untrusted). -/
+/-- Depth-bounded structural tree tracking both scalar value kinds (`val`) and array element
+kinds (`arr`) across nested constructors/tuples/structs up to arity 16 (completely untrusted).
+Scalar-only subtrees are capped more tightly than array-bearing subtrees so recursive
+non-array inductive types stay O(1) while nested `Option`/`Prod`/struct scalar fields preserve
+exact value ranges. -/
 inductive FieldTree where
-  | leaf (arr : ValKind)
-  | node (arr : ValKind) (kids : List FieldTree) (defKid : ValKind)
+  | leaf (val : ValKind) (arr : ValKind)
+  | node (val : ValKind) (arr : ValKind) (kids : List FieldTree) (defVal defArr : ValKind)
   deriving BEq, Inhabited
 
+def FieldTree.valOf : FieldTree → ValKind
+  | .leaf v _ => v
+  | .node v _ _ _ _ => v
+
 def FieldTree.arrOf : FieldTree → ValKind
-  | .leaf a => a
-  | .node a _ _ => a
+  | .leaf _ a => a
+  | .node _ a _ _ _ => a
+
+mutual
+def FieldTree.hasArr : FieldTree → Bool
+  | .leaf _ a => a != .bot
+  | .node _ a kids _ da => a != .bot || da != .bot || FieldTree.hasArrList kids
+
+def FieldTree.hasArrList : List FieldTree → Bool
+  | [] => false
+  | k :: ks => k.hasArr || FieldTree.hasArrList ks
+end
 
 def FieldTree.proj (t : FieldTree) (i : Nat) : FieldTree :=
   match t with
-  | .leaf _ => .leaf .bot
-  | .node _ kids d => kids.getD i (.leaf d)
+  | .leaf _ _ => .leaf .bot .bot
+  | .node _ _ kids dv da => kids.getD i (.leaf dv da)
 
-def FieldTree.trimKids (defKid : ValKind) (kids : List FieldTree) : List FieldTree :=
-  (kids.reverse.dropWhile (· == .leaf defKid)).reverse
+def FieldTree.trimKids (dv da : ValKind) (kids : List FieldTree) : List FieldTree :=
+  (kids.reverse.dropWhile (· == .leaf dv da)).reverse
 
-def FieldTree.mkNode (arr : ValKind) (kids : List FieldTree) (defKid : ValKind) : FieldTree :=
-  let kids' := FieldTree.trimKids defKid kids
-  if kids'.isEmpty && defKid == .bot then .leaf arr
-  else .node arr kids' defKid
+def FieldTree.mkNode (v a : ValKind) (kids : List FieldTree) (dv da : ValKind) : FieldTree :=
+  let kids' := FieldTree.trimKids dv da kids
+  if kids'.isEmpty && dv == .bot && da == .bot then .leaf v a
+  else .node v a kids' dv da
 
 def FieldTree.cap : Nat → FieldTree → FieldTree
-  | 0, t => .leaf t.arrOf
-  | _, .leaf a => .leaf a
-  | d + 1, .node a kids dk => FieldTree.mkNode a (kids.map (FieldTree.cap d)) dk
+  | 0, .leaf v a => .leaf v a
+  | 0, t@(.node v a _ _ _) => FieldTree.mkNode v a [] .top (if t.hasArr then .top else .bot)
+  | _, .leaf v a => .leaf v a
+  | d + 1, .node v a kids dv da => FieldTree.mkNode v a (kids.map (FieldTree.cap d)) dv da
 
-private def FieldTree.zipJoin (f : FieldTree → FieldTree → FieldTree) (da db : ValKind) :
+private def FieldTree.zipJoin (f : FieldTree → FieldTree → FieldTree)
+    (dva daa dvb dab : ValKind) :
     List FieldTree → List FieldTree → List FieldTree
   | [], [] => []
-  | x :: xs, [] => f x (.leaf db) :: zipJoin f da db xs []
-  | [], y :: ys => f (.leaf da) y :: zipJoin f da db [] ys
-  | x :: xs, y :: ys => f x y :: zipJoin f da db xs ys
+  | x :: xs, [] => f x (.leaf dvb dab) :: zipJoin f dva daa dvb dab xs []
+  | [], y :: ys => f (.leaf dva daa) y :: zipJoin f dva daa dvb dab [] ys
+  | x :: xs, y :: ys => f x y :: zipJoin f dva daa dvb dab xs ys
 
 def FieldTree.joinAux : Nat → FieldTree → FieldTree → FieldTree
-  | 0, a, b => .leaf (a.arrOf.join b.arrOf)
-  | _, .leaf a, .leaf b => .leaf (a.join b)
-  | d + 1, .leaf a, .node b kids dk =>
-    FieldTree.mkNode (a.join b) (kids.map (FieldTree.cap d)) dk
-  | d + 1, .node a kids dk, .leaf b =>
-    FieldTree.mkNode (a.join b) (kids.map (FieldTree.cap d)) dk
-  | d + 1, .node a ka da, .node b kb db =>
-    let kids := FieldTree.zipJoin (FieldTree.joinAux d) da db ka kb
-    FieldTree.mkNode (a.join b) kids (da.join db)
+  | 0, .leaf va aa, .leaf vb ab => .leaf (va.join vb) (aa.join ab)
+  | 0, a, b =>
+    FieldTree.mkNode (a.valOf.join b.valOf) (a.arrOf.join b.arrOf) [] .top
+      (if a.hasArr || b.hasArr then .top else .bot)
+  | _, .leaf va aa, .leaf vb ab => .leaf (va.join vb) (aa.join ab)
+  | d + 1, .leaf va aa, .node vb ab kids dvb dab =>
+    FieldTree.mkNode (va.join vb) (aa.join ab) (kids.map (FieldTree.cap d)) dvb dab
+  | d + 1, .node va aa kids dva daa, .leaf vb ab =>
+    FieldTree.mkNode (va.join vb) (aa.join ab) (kids.map (FieldTree.cap d)) dva daa
+  | d + 1, .node va aa ka dva daa, .node vb ab kb dvb dab =>
+    let kids := FieldTree.zipJoin (FieldTree.joinAux d) dva daa dvb dab ka kb
+    FieldTree.mkNode (va.join vb) (aa.join ab) kids (dva.join dvb) (daa.join dab)
 
-def FieldTree.join (a b : FieldTree) : FieldTree := FieldTree.joinAux 5 a b
+def FieldTree.join (a b : FieldTree) : FieldTree := FieldTree.joinAux 4 a b
 
 /-- Flat per-register abstract summary tracking scalar value kind, array element kind,
-list element kind, and depth-5 nested struct/tuple/CAF-bundle array-field trees. -/
+list element kind, and depth-bounded nested struct/tuple/CAF-bundle field trees. -/
 structure AbsVal where
   val : ValKind := .bot
   arr : ValKind := .bot
   list : ValKind := .bot
-  tree : FieldTree := .leaf .bot
+  tree : FieldTree := .leaf .bot .bot
   deriving BEq, Inhabited
 
 def AbsVal.join (a b : AbsVal) : AbsVal where
@@ -176,7 +198,7 @@ def AbsVal.topAll : AbsVal where
   val := .top
   arr := .top
   list := .top
-  tree := FieldTree.mkNode .top [] .top
+  tree := FieldTree.mkNode .top .top [] .top .top
 
 def litValKind (w : UInt64) : ValKind :=
   if (w &&& 1) == 0 then .boxed
@@ -212,8 +234,8 @@ private def binValKind (op : Lir.BinOp) (a b : Lir.Arg) (env : FuncHints) : ValK
       else if m ≤ 0x1ffffffff then
         match (argAbs env other).val with
         | .u8 => .u8
-        | .smallU32 | .bot => .smallU32
-        | _ => .wideU32
+        | .wideU32 => .wideU32
+        | _ => .smallU32
       else (argAbs env a).val.join (argAbs env b).val
     | _, _ => (argAbs env a).val.join (argAbs env b).val
   | .or | .xor => (argAbs env a).val.join (argAbs env b).val
@@ -230,16 +252,43 @@ private def binValKind (op : Lir.BinOp) (a b : Lir.Arg) (env : FuncHints) : ValK
       else match (argAbs env a).val with
         | .u8 | .smallU32 => .smallU32
         | k => k
-    | _ => .wideU32
+    | _ =>
+      match (argAbs env a).val with
+      | .top | .boxed => .top
+      | _ => .wideU32
+  | .urem =>
+    match b with
+    | .imm m => if m ≤ 512 then .u8 else (argAbs env a).val.join (argAbs env b).val
+    | _ =>
+      match (argAbs env b).val with
+      | .u8 => .u8
+      | _ => (argAbs env a).val.join (argAbs env b).val
+  | .udiv =>
+    match (argAbs env a).val with
+    | .u8 => .u8
+    | .smallU32 => .smallU32
+    | k => k
   | .add | .sub | .mul =>
     match (argAbs env a).val.join (argAbs env b).val with
     | .u8 => .smallU32
     | k => k
   | _ => (argAbs env a).val.join (argAbs env b).val
 
+private def addrValKind (m : Lir.Addr) (env : FuncHints) : ValKind :=
+  let bv := match m.base with
+    | some (.v x) => (getAbs env x).val
+    | _ => .bot
+  let iv := match m.index with
+    | some (x, _) => (getAbs env x).val
+    | none => .bot
+  match bv.join iv with
+  | .u8 => .smallU32
+  | k => k
+
 private def rhsAbs (env : FuncHints) : Lir.Rhs → AbsVal
   | .arg a => argAbs env a
   | .bin op _ a b => { val := binValKind op a b env }
+  | .addr m => { val := addrValKind m env }
   | .select _ _ _ _ t f => (argAbs env t).join (argAbs env f)
   | .test .. => { val := .u8 }
   | .bsr64 _ => { val := .u8 }
@@ -248,7 +297,7 @@ private def rhsAbs (env : FuncHints) : Lir.Rhs → AbsVal
     if off ≥ 8 && off ≤ 128 && off % 8 == 0 then
       let idx := ((off - 8) / 8).toNat
       let sub := pv.tree.proj idx
-      { val := .top, arr := sub.arrOf, tree := sub }
+      { val := sub.valOf, arr := sub.arrOf, tree := sub }
     else { val := .top }
   | .load .w8 .zero _ => { val := .u8 }
   | .load .w16 .zero _ => { val := .wideU32 }
@@ -266,9 +315,11 @@ private def callAbs (l : Layout) (fnRets : Array AbsVal) (env : FuncHints)
     let kids := (as.take 16).map fun a =>
       let av := argAbs env a
       match av.tree with
-      | .leaf _ => .leaf av.arr
-      | .node a' ks dk => (FieldTree.mkNode (a'.join av.arr) ks dk).cap 4
-    { val := .boxed, list := listElem, tree := FieldTree.mkNode .bot kids .bot }
+      | .leaf v' a' => .leaf (v'.join av.val) (a'.join av.arr)
+      | .node v' a' ks dv da =>
+        let t := FieldTree.mkNode (v'.join av.val) (a'.join av.arr) ks dv da
+        t.cap (if t.hasArr then 3 else 1)
+    { val := .boxed, list := listElem, tree := FieldTree.mkNode .boxed .bot kids .bot .bot }
   else if f == arrOpWrapperId l 0 then
     { val := .boxed, arr := .bot }
   else if f == arrOpWrapperId l 1 then
@@ -279,8 +330,13 @@ private def callAbs (l : Layout) (fnRets : Array AbsVal) (env : FuncHints)
     { val := .smallU32 }
   else if f == arrOpWrapperId l 3 then
     match as with
-    | [a, _] => { val := (argAbs env a).arr }
-    | _ => { val := .top }
+    | [a, _] =>
+      let elemK := (argAbs env a).arr
+      let elemTree :=
+        if elemK == .boxed || elemK == .top then FieldTree.mkNode .top .top [] .top .top
+        else .leaf .bot .bot
+      { val := elemK, tree := elemTree }
+    | _ => { val := .top, tree := FieldTree.mkNode .top .top [] .top .top }
   else if f == arrOpWrapperId l 4 then
     match as with
     | [a, _, v] => { val := .boxed, arr := (argAbs env a).arr.join (argAbs env v).val }
@@ -453,7 +509,7 @@ private def inferProgramHintsCore (l : Layout) (src : Array Lir.Func) : Lir.FunI
             (envs, fp2, fr2)
       if envs' == envs && fnParams' == fnParams && fnRets' == fnRets then envs'
       else loop fuel' envs' fnParams' fnRets'
-  let finalEnvs := loop 16 initEnvs initParams initRets
+  let finalEnvs := loop 32 initEnvs initParams initRets
   fun f => finalEnvs.getD f #[]
 
 /-- Inter-procedural element-kind inference over all source functions `f < l.sourceCount`.

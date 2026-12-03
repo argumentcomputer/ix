@@ -2,7 +2,7 @@
   "format": "ixcc/x86-steps/1",
   "regenerate": "lake exe check-steps --write",
   "rows": [
-    {"name": "fib", "args": [13], "typed": 9900, "bytes": 12768, "initTyped": 114, "initBytes": 118, "status": 0, "value": 467, "obs": "233"},
+    {"name": "fib", "args": [13], "typed": 8768, "bytes": 11259, "initTyped": 114, "initBytes": 118, "status": 0, "value": 467, "obs": "233"},
     {"name": "sum-loop", "args": [5000], "typed": 20033, "bytes": 40035, "initTyped": 114, "initBytes": 118, "status": 0, "value": 24995001, "obs": "12497500"},
     {"name": "ackermann", "args": [3,3], "typed": 21690, "bytes": 28930, "initTyped": 114, "initBytes": 118, "status": 0, "value": 123, "obs": "61"},
     {"name": "tak", "args": [12,12,8,4], "typed": 39455, "bytes": 45521, "initTyped": 114, "initBytes": 118, "status": 0, "value": 11, "obs": "5"},

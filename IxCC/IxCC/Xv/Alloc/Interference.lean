@@ -374,21 +374,22 @@ def buildGraph (env : Xl.Env) (f : Func VReg) : Except String Graph := do
       let i := nb - 1 - k
       let ops := opsAt block i
       for x in opDefs ops do live := live.erase x
-      if let .call gId .. := block.body[i]! then
-        let mut cMask := regsMaskIn allowRbp (env.clobbers gId)
-        for o in ops do
-          if o.kind == .define then
-            if let .fixed r := o.con then
-              if let some c := gprToColorIn allowRbp r then cMask := cMask ||| colorBit c
-        for x in live do
-          if let some u := vregToNode[x]? then
-            crossCall := crossCall.set! u true
-            let mut m := cMask
-            for o in ops do
-              if o.kind == .use && o.v != x then
-                if let .fixed r := o.con then
-                  if let some c := gprToColorIn allowRbp r then m := m ||| colorBit c
-            callClobMask := callClobMask.modify u (· ||| m)
+      if !block.cold then
+        if let .call gId .. := block.body[i]! then
+          let mut cMask := regsMaskIn allowRbp (env.clobbers gId)
+          for o in ops do
+            if o.kind == .define then
+              if let .fixed r := o.con then
+                if let some c := gprToColorIn allowRbp r then cMask := cMask ||| colorBit c
+          for x in live do
+            if let some u := vregToNode[x]? then
+              crossCall := crossCall.set! u true
+              let mut m := cMask
+              for o in ops do
+                if o.kind == .use && o.v != x then
+                  if let .fixed r := o.con then
+                    if let some c := gprToColorIn allowRbp r then m := m ||| colorBit c
+              callClobMask := callClobMask.modify u (· ||| m)
       for x in opUses ops do live := live.insert x
     -- Operand weights (treat `.reuse`-tied uses as register-preferring, same as `.reg`;
     -- downweight cold blocks so cold RC slow paths never steal registers from hot paths).
@@ -551,8 +552,13 @@ def buildGraph (env : Xl.Env) (f : Func VReg) : Except String Graph := do
       let i := nb - k
       let ops := opsAt block i
       let opsA := ops.toArray
-      let clobMask : UInt16 :=
+      let isCallInst : Bool :=
         if h : i < nb then
+          match block.body[i] with | .call .. => true | _ => false
+        else false
+      let clobMask : UInt16 :=
+        if block.cold then 0
+        else if h : i < nb then
           match block.body[i] with
           | .call gId .. => regsMaskIn allowRbp (env.clobbers gId)
           | _ => 0
@@ -620,10 +626,13 @@ def buildGraph (env : Xl.Env) (f : Func VReg) : Except String Graph := do
               if uu != ud && (!blockHasDefer || isHomeActive deferOf b i uu) then
                 (adjList, adjSet) := addVEdge adjList adjSet ud uu
         -- Fixed def: interferes with `activeAfter \ {ud}` and adds high-priority preference `(ud, c)`.
+        -- For calls in cold blocks, skip `preMask` poisoning so hot live ranges keep caller-saved regs
+        -- (materialization spills/reloads inside the cold block only).
         if let .fixed r := od.con then
           if let some c := gprToColorIn allowRbp r then
-            for ua in activeAfter do
-              if ua != ud then preMask := addPre preMask ua c
+            if !(block.cold && isCallInst) then
+              for ua in activeAfter do
+                if ua != ud then preMask := addPre preMask ua c
             if activeD then
               moveWeights := addMove moveWeights ud c (moveWeightIn block.cold db 2800)
         -- Tied `.reuse idx` def: move edge `(ud, tiedUse)` when tiedUse dies.
@@ -655,14 +664,15 @@ def buildGraph (env : Xl.Env) (f : Func VReg) : Except String Graph := do
           if let some c := gprToColorIn allowRbp r then
             if activeU then
               moveWeights := addMove moveWeights uu c (moveWeightIn block.cold db 2800)
-            for ua in liveAcross do
-              if ua != uu then preMask := addPre preMask ua c
-            for (_, uu2) in useNodes do
-              if uu2 != uu && (!blockHasDefer || isHomeActive deferOf b i uu2) then
-                preMask := addPre preMask uu2 c
-            for (od, ud) in defNodes do
-              if od.pos == .early && ud != uu && (!blockHasDefer || isHomeActive deferOf b i ud) then
-                preMask := addPre preMask ud c
+            if !(block.cold && isCallInst) then
+              for ua in liveAcross do
+                if ua != uu then preMask := addPre preMask ua c
+              for (_, uu2) in useNodes do
+                if uu2 != uu && (!blockHasDefer || isHomeActive deferOf b i uu2) then
+                  preMask := addPre preMask uu2 c
+              for (od, ud) in defNodes do
+                if od.pos == .early && ud != uu && (!blockHasDefer || isHomeActive deferOf b i ud) then
+                  preMask := addPre preMask ud c
 
       -- Parked deferred values at `(b, i)` occupy their `cFix`.
       if blockHasDefer then

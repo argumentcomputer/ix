@@ -116,7 +116,7 @@ theorem step_done {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hol
     {ret : ReturnFrame} (hm : Match S W s m holes fr a ret [])
     {f : Func Loc} {l : FrameLayout} {pl : Placed} (htop : Top S W s m holes fr a ret f l pl)
     {b : Block Loc} {codes : List (List Instr)} {post : List Instr} {t : X86.Terminator}
-    (hpos : XlPos S fr f l pl b codes post t) (hpc : m.pc = pcOf S pl fr.label (offsetOf l fr.label fr.pos codes))
+    (hpos : XlPos S fr a f l pl b codes post t) (hpc : m.pc = actPcOf S pl a fr.label (actOffsetOf pl a fr.label fr.pos codes))
     (hend : fr.pos = b.body.size) {vs : List Loc} (hterm : b.term = .ret vs) (hcr : Xl.conventionResults vs = true)
     {vals : List Word} (hread : Xl.readAll s.regs fr vs = some vals) (hone : f.results = 1)
     (hwc : WrapCont S W) :
@@ -147,13 +147,16 @@ theorem step_done {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hol
       inFrame core₂ blk pre.length [] := by
     rw [hframe, hcont]; rfl
   rw [hM] at hst
+  have hnot15 : GPR.r15 ∉ (effLayout a l).saved := by
+    cases hafr : a.framed with
+    | true => simp only [effLayout, hafr, ↓reduceIte]; intro h; rcases saved_mem hs h with h | h | h | h | h <;> cases h
+    | false => simp [effLayout, hafr, FrameLayout.empty, FrameLayout.saved]
   have hglob : Global W s.mem (inFrame core₂ blk pre.length []) holes := by
     refine Global.mono hg (by show core₂.memory.readable = _; simp [core₂, Core.setReg, hm₁])
       (by show core₂.memory.writable = _; simp [core₂, Core.setReg, hm₁])
       (fun x _ => by show core₂.memory.bytes x = _; simp [core₂, Core.setReg, hm₁]) (fun x hx => .inl hx) ?_ (.inl rfl)
     show core₂.readReg .r15 = W.ctx
-    rw [Validate.readReg_setReg, if_neg (by decide),
-      hk _ (by decide) (fun h => by rcases saved_mem hs h with h | h | h | h | h <;> cases h)]
+    rw [Validate.readReg_setReg, if_neg (by decide), hk _ (by decide) hnot15]
     exact htop.agree.ctxReg
   have hrsp₂ : core₂.readReg .rsp = W.entrySp := by
     rw [Validate.readReg_setReg, if_pos rfl, hsp]
@@ -167,9 +170,12 @@ theorem step_done {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hol
     simp only [Lir.Conv.resultRegs, List.getElem?_cons_zero, Option.some.injEq] at hr
     subst hr
     obtain ⟨v, hv, hrd⟩ := hgetV 0 _ hvs0
+    have hns : GPR.rax ∉ (effLayout a l).saved := by
+      cases hafr : a.framed with
+      | true => simpa [effLayout, hafr] using resultReg_not_saved hs (by simp [Lir.Conv.resultRegs])
+      | false => simp [effLayout, hafr, FrameLayout.empty, FrameLayout.saved]
     have hreg : core₂.readReg .rax = v := by
-      rw [Validate.readReg_setReg, if_neg (by decide), hk .rax (by decide) (resultReg_not_saved hs (by
-        simp [Lir.Conv.resultRegs]))]
+      rw [Validate.readReg_setReg, if_neg (by decide), hk .rax (by decide) hns]
       exact htop.agree.regsRel .rax rfl v (by simpa [Xl.read, Xl.reserved] using hrd)
     obtain ⟨v', rfl⟩ := List.length_eq_one_iff.1 (hlenV.trans hvs)
     simp only [List.getElem?_cons_zero, Option.some.injEq] at hv

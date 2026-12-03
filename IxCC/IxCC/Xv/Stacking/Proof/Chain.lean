@@ -55,9 +55,9 @@ theorem Chain.mono {S : Stk} {W : Wrap} {mem mem' : Memory} {holes holes' : Hole
       Chain S W mem' holes' fr a ret below
   | fr, a, ret, [], h, _ => h
   | fr, a, ret, (fr₁, a₁, ret₁) :: rest, ⟨hex, hlink, hrest⟩, hB => by
-    obtain ⟨f₁, l₁, pl₁, hf₁⟩ := hex
+    obtain ⟨f₁, l₁, pl₁, hf₁, hfr₁⟩ := hex
     have hB₁ := hB fr₁ a₁ ret₁ rest rfl f₁ l₁ pl₁ hf₁
-    refine ⟨⟨f₁, l₁, pl₁, hf₁⟩, fun f l pl hf f₁' l₁' pl₁' hf₁' => ?_, Chain.mono htop hbytes hholes hrest ?_⟩
+    refine ⟨⟨f₁, l₁, pl₁, hf₁, hfr₁⟩, fun f l pl hf f₁' l₁' pl₁' hf₁' => ?_, Chain.mono htop hbytes hholes hrest ?_⟩
     · obtain ⟨hL, hA, hS⟩ := hlink f l pl hf f₁' l₁' pl₁' hf₁'
       obtain ⟨e₁, e₂, e₃⟩ := hf₁'.unique hf₁
       subst e₁ e₂ e₃
@@ -77,7 +77,7 @@ theorem Chain.mono {S : Stk} {W : Wrap} {mem mem' : Memory} {holes holes' : Hole
         exact ⟨hbytes _ (by rw [hb]; omega) (by rw [hb]; omega), by omega⟩
       refine ⟨hL, ⟨fun r o hro => ?_, fun r o hro => ?_, hA.allowed, hA.slot, ?_, hA.snapshot, hA.align, hA.low,
         hA.high, hA.inBound⟩, ⟨hS.call, hS.outArgs, hS.size, hS.regs, hS.r15, hS.rsp, hS.kept, fun x hx v hv => ?_,
-        hS.inArgs, hS.room⟩⟩
+        hS.inArgs, hS.room, hS.framed⟩⟩
       · have hsr := save_range hs hro
         rw [← hA.saves r o hro]
         exact read64_keep fun i hi => by
@@ -107,7 +107,8 @@ theorem Chain.mono {S : Stk} {W : Wrap} {mem mem' : Memory} {holes holes' : Hole
       obtain ⟨hL₂, -, -⟩ := hlink₂ f₁ l₁ pl₁ hf₁ f₂ l₂ pl₂ hf₂
       have hs := hf₁.checks.1
       have := hs.outArgsFit
-      have := hL₂.sp
+      have hsp₂ := hL₂.sp
+      simp only [effLayout, hfr₁, ↓reduceIte] at hsp₂
       omega
 
 end IxCC.Xv.Stacking.Proof

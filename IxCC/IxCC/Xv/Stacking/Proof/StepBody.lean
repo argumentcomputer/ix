@@ -19,10 +19,17 @@ theorem offsetOf_succ {l : FrameLayout} {label pos : Nat} {codes : List (List In
     List.flatten_nil, List.append_nil, List.length_append]
   omega
 
-theorem machine_next {m : Machine} (hr : m.status = .running) {S : Stk} {pl : Placed} {label offset : Nat}
+theorem actOffsetOf_succ {pl : Placed} {a : Act} {label pos : Nat} {codes : List (List Instr)} {code : List Instr}
+    (hc : codes[pos]? = some code) :
+    actOffsetOf pl a label (pos + 1) codes = actOffsetOf pl a label pos codes + code.length := by
+  simp only [actOffsetOf, List.take_succ, hc, Option.toList_some, List.flatten_append, List.flatten_cons,
+    List.flatten_nil, List.append_nil, List.length_append]
+  omega
+
+theorem machine_next {m : Machine} (hr : m.status = .running) {S : Stk} {pl : Placed} {a : Act} {label offset : Nat}
     {core : Core} :
-    { m with core, pc := pcOf S pl label offset } =
-      inFrame core (UInt32.ofNat ((ctxOf S.placed pl).labelBase + label)) offset m.returns := by
+    { m with core, pc := actPcOf S pl a label offset } =
+      inFrame core (UInt32.ofNat (blockOf S.placed pl a label)) offset m.returns := by
   obtain ⟨core₀, pc, returns, status⟩ := m
   simp only at hr
   subst hr
@@ -43,7 +50,7 @@ theorem step_op {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Holes
     {ret : ReturnFrame} {below : List (Xl.Frame × Act × ReturnFrame)} (hm : Match S W s m holes fr a ret below)
     {f : Func Loc} {l : FrameLayout} {pl : Placed} (htop : Top S W s m holes fr a ret f l pl)
     {b : Block Loc} {codes : List (List Instr)} {post : List Instr} {t : X86.Terminator}
-    (hpos : XlPos S fr f l pl b codes post t) (hpc : m.pc = pcOf S pl fr.label (offsetOf l fr.label fr.pos codes))
+    (hpos : XlPos S fr a f l pl b codes post t) (hpc : m.pc = actPcOf S pl a fr.label (actOffsetOf pl a fr.label fr.pos codes))
     {o : Op} {defs : List Loc} {args : List (XArg Loc)} (hx : b.body[fr.pos]? = some (.op o defs args))
     {regs' : Xl.Regs} {fr'' : Xl.Frame} {mem' : Memory}
     (hexec : Xl.execInst s.regs fr s.mem s.ctx (.op o defs args) = some (regs', fr'', mem')) :
@@ -58,7 +65,7 @@ theorem step_op {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Holes
   -- The stacked code
   obtain ⟨code, hcode, hinst⟩ := hpos.insts fr.pos _ hx
   simp only [FnCtx.inst, FnCtx.bind, hbs, bind, Except.bind, pure, Except.pure] at hinst
-  have key : ∃ xs, (ctxOf S.placed pl).rowArgs bs = .ok xs ∧ rowShape o bs xs false = true ∧
+  have key : ∃ xs, (effCtx S.placed pl a).rowArgs bs = .ok xs ∧ rowShape o bs xs false = true ∧
       code = [.op o xs] := by
     split at hinst
     · simp at hinst
@@ -89,22 +96,22 @@ theorem step_op {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Holes
     (fun y hy hc mm hmm => by
       have := hfoot.defs y (by rw [(bindRow_regs hbs).2]; exact hy) hc mm hmm
       exact nextHoles_op_clears this)
-  rwa [machine_next hm.running, offsetOf_succ hcode] at hb
+  rwa [machine_next hm.running, actOffsetOf_succ hcode] at hb
 
 /-- An instruction whose stacked code is one row: one checked step. -/
 theorem step_row {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Holes} {fr : Xl.Frame} {a : Act}
     {ret : ReturnFrame} {below : List (Xl.Frame × Act × ReturnFrame)} (hm : Match S W s m holes fr a ret below)
     {f : Func Loc} {l : FrameLayout} {pl : Placed} (htop : Top S W s m holes fr a ret f l pl)
     {b : Block Loc} {codes : List (List Instr)} {post : List Instr} {t : X86.Terminator}
-    (hpos : XlPos S fr f l pl b codes post t) (hpc : m.pc = pcOf S pl fr.label (offsetOf l fr.label fr.pos codes))
+    (hpos : XlPos S fr a f l pl b codes post t) (hpc : m.pc = actPcOf S pl a fr.label (actOffsetOf pl a fr.label fr.pos codes))
     {x : Inst Loc} (hx : b.body[fr.pos]? = some x) {o : Op} {xs : List Arg}
     (hcode : codes[fr.pos]? = some [.op o xs]) {core' : Core} {fl : ByteEval.Flags}
     (hex : o.exec xs m.core {} = .ok (core', fl)) {U D : List Loc}
-    (hfoot : Foot (ctxOf S.placed pl) o xs s.mem m.core U D)
+    (hfoot : Foot (effCtx S.placed pl a) o xs s.mem m.core U D)
     (hU : ∀ u ∈ U, u.isCell = true → ∃ v, Xl.read s.regs fr u = some v)
     (hD : ∀ y ∈ x.defs, y.isCell = true → y ∈ D)
     {regs' : Xl.Regs} {fr'' : Xl.Frame} {mem' : Memory}
-    (hafter : After (ctxOf S.placed pl) x.defs s.regs fr s.mem m.core regs' fr'' mem' W.ctx core') :
+    (hafter : After (effCtx S.placed pl a) x.defs s.regs fr s.mem m.core regs' fr'' mem' W.ctx core') :
     ∃ holes' m', SafeSteps Runtime.rejecting S.cs 1 holes m holes' m' ∧
       Match S W { s with mem := mem', regs := regs', stack := { fr'' with pos := fr.pos + 1 } :: below.map (·.1) }
         m' holes' { fr'' with pos := fr.pos + 1 } a ret below := by
@@ -115,14 +122,14 @@ theorem step_row {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hole
   refine ⟨_, _, hstep, ?_⟩
   have hb := Match.body hm htop hpos hx hafter (fun y hy => nextHoles_op_sub y hy)
     (fun y hy hc mm hmm => nextHoles_op_clears (hfoot.defs y (hD y hy hc) hc mm hmm))
-  rwa [machine_next hm.running, offsetOf_succ hcode] at hb
+  rwa [machine_next hm.running, actOffsetOf_succ hcode] at hb
 
 /-- A move: no step (a location to itself) or one row. -/
 theorem step_move {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Holes} {fr : Xl.Frame} {a : Act}
     {ret : ReturnFrame} {below : List (Xl.Frame × Act × ReturnFrame)} (hm : Match S W s m holes fr a ret below)
     {f : Func Loc} {l : FrameLayout} {pl : Placed} (htop : Top S W s m holes fr a ret f l pl)
     {b : Block Loc} {codes : List (List Instr)} {post : List Instr} {t : X86.Terminator}
-    (hpos : XlPos S fr f l pl b codes post t) (hpc : m.pc = pcOf S pl fr.label (offsetOf l fr.label fr.pos codes))
+    (hpos : XlPos S fr a f l pl b codes post t) (hpc : m.pc = actPcOf S pl a fr.label (actOffsetOf pl a fr.label fr.pos codes))
     {dst src : Loc} (hx : b.body[fr.pos]? = some (.move dst src))
     {regs' : Xl.Regs} {fr'' : Xl.Frame} {mem' : Memory}
     (hexec : Xl.execInst s.regs fr s.mem s.ctx (.move dst src) = some (regs', fr'', mem')) :
@@ -146,8 +153,8 @@ theorem step_move {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hol
       simp only [Inst.defs, List.mem_singleton] at hy
       subst hy
       exact htop.cellsData _ hc v hv mm hmm)
-    have hm' : { m with core := m.core, pc := pcOf S pl fr.label (offsetOf l fr.label (fr.pos + 1) codes) } = m := by
-      rw [offsetOf_succ hcode, List.length_nil, Nat.add_zero, ← hpc]
+    have hm' : { m with core := m.core, pc := actPcOf S pl a fr.label (actOffsetOf pl a fr.label (fr.pos + 1) codes) } = m := by
+      rw [actOffsetOf_succ hcode, List.length_nil, Nat.add_zero, ← hpc]
     rwa [hm'] at hb
   · obtain ⟨holes', m', hstep, hmatch⟩ := step_row hm htop hpos hpc hx hcode hex hfoot
       (fun u hu _ => by simp at hu; subst hu; exact ⟨v, hv⟩) (fun y hy _ => hy) hafter
@@ -158,7 +165,7 @@ theorem step_zero {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hol
     {ret : ReturnFrame} {below : List (Xl.Frame × Act × ReturnFrame)} (hm : Match S W s m holes fr a ret below)
     {f : Func Loc} {l : FrameLayout} {pl : Placed} (htop : Top S W s m holes fr a ret f l pl)
     {b : Block Loc} {codes : List (List Instr)} {post : List Instr} {t : X86.Terminator}
-    (hpos : XlPos S fr f l pl b codes post t) (hpc : m.pc = pcOf S pl fr.label (offsetOf l fr.label fr.pos codes))
+    (hpos : XlPos S fr a f l pl b codes post t) (hpc : m.pc = actPcOf S pl a fr.label (actOffsetOf pl a fr.label fr.pos codes))
     {x : Loc} (hx : b.body[fr.pos]? = some (.zero x))
     {regs' : Xl.Regs} {fr'' : Xl.Frame} {mem' : Memory}
     (hexec : Xl.execInst s.regs fr s.mem s.ctx (.zero x) = some (regs', fr'', mem')) :
@@ -181,7 +188,7 @@ theorem step_zero {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hol
     obtain ⟨fl, hex⟩ := zero_exec r m.core {}
     have hw : Xl.write s.regs fr (.reg r) 0 = some (s.regs.set r (some 0), fr) := by simp [Xl.write, hr]
     have hafter := after_reg htop.agree hw
-    have hfoot : Foot (ctxOf S.placed pl) zeroRow [.reg r, .reg r] s.mem m.core [] [] :=
+    have hfoot : Foot (effCtx S.placed pl a) zeroRow [.reg r, .reg r] s.mem m.core [] [] :=
       ⟨(fun acc h => by rw [(zero_foot r m.core).1] at h; cases h),
         (fun acc h => by rw [(zero_foot r m.core).2] at h; cases h), (fun _ h => by cases h)⟩
     exact step_row hm htop hpos hpc hx (x := .zero (.reg r)) hcode hex hfoot (fun _ h => by cases h)
@@ -255,7 +262,7 @@ theorem step_fused {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Ho
     {ret : ReturnFrame} {below : List (Xl.Frame × Act × ReturnFrame)} (hm : Match S W s m holes fr a ret below)
     {f : Func Loc} {l : FrameLayout} {pl : Placed} (htop : Top S W s m holes fr a ret f l pl)
     {b : Block Loc} {codes : List (List Instr)} {post : List Instr} {t : X86.Terminator}
-    (hpos : XlPos S fr f l pl b codes post t) (hpc : m.pc = pcOf S pl fr.label (offsetOf l fr.label fr.pos codes))
+    (hpos : XlPos S fr a f l pl b codes post t) (hpc : m.pc = actPcOf S pl a fr.label (actOffsetOf pl a fr.label fr.pos codes))
     {p q : Op} {pargs cargs : List (XArg Loc)} {defs : List Loc}
     (hx : b.body[fr.pos]? = some (.fused p pargs q defs cargs))
     {regs' : Xl.Regs} {fr'' : Xl.Frame} {mem' : Memory}
@@ -270,7 +277,7 @@ theorem step_fused {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Ho
   rw [hm.ctx] at hrun
   obtain ⟨code, hcode, hinst⟩ := hpos.insts fr.pos _ hx
   simp only [FnCtx.inst, FnCtx.bind, hpb, hqb, bind, Except.bind, pure, Except.pure] at hinst
-  have key : ∃ (pxs qxs : List Arg) (zs : List GPR), (ctxOf S.placed pl).rowArgs pb = .ok pxs ∧ (ctxOf S.placed pl).rowArgs qb = .ok qxs ∧
+  have key : ∃ (pxs qxs : List Arg) (zs : List GPR), (effCtx S.placed pl a).rowArgs pb = .ok pxs ∧ (effCtx S.placed pl a).rowArgs qb = .ok qxs ∧
       rowShape p pb pxs false = true ∧ rowShape q qb qxs true = true ∧
       (qb.filter Bound.narrowOutput).flatMap Bound.defs = zs.map Loc.reg ∧ (∀ r ∈ zs, Xl.reserved r = false) ∧
       code = zs.map zeroReg ++ [.fused p pxs q qxs] := by
@@ -336,7 +343,7 @@ theorem step_fused {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Ho
       have := footQ.defs y (by rw [(bindRow_regs hqb).2]; exact hy) hc mm hmm
       have hcl := nextHoles_op_clears (holes := holes) this
       rwa [cell_rsp hmm hcz] at hcl)
-  rw [machine_next hm.running, offsetOf_succ hcode] at hb
+  rw [machine_next hm.running, actOffsetOf_succ hcode] at hb
   simpa [Nat.add_assoc] using hb
 
 end IxCC.Xv.Stacking.Proof

@@ -485,4 +485,210 @@ private def movedKeptProg : Fir.Program :=
 #guard (Live.inferBorrows movedKeptProg).getD 1 [] == [true]
 #guard (Live.inferBorrows movedKeptProg).getD 2 [] == [false]
 
+-- 9. Wave 6 FirOpt & SpecInline regressions:
+-- (a) SpecInline folds known-ctor `case`s (propagating through `.arg (.var y)`) and reduces
+-- `.tcall` leaf constructor wrappers.
+private def knownCaseProg : Fir.Program :=
+  { funs := Src.NatMap.ofDense [
+      { key := .const 940 [], params := [(0, .tobj)],
+        body :=
+          .bind 1 (.ctor nilInfo [])
+            (.bind 2 (.arg (.var 1))
+              (.case 2 [
+                .mk nilKey (.tcall 1 [.var 0]),
+                .mk consKey (.ret (.lit (.nat 99)))] none)) },
+      { key := .const 941 [], params := [(0, .tobj)],
+        body := .bind 1 (.ctor consInfo [.var 0, .var 0]) (.ret (.var 1)) }]
+    size := 2, exports := [0], ctors := listCtors, known := listKnown }
+
+#guard match (SpecInline.run knownCaseProg).fun? 0 with
+  | some fd => match fd.body with
+    | .bind 0 (.ctor _ [.var 0, .var 0]) (.ret (.var 0)) => true
+    | _ => false
+  | none => false
+
+-- (b) SpecConstCtor + SpecInline + DeadFunStub collapses constant 0-arity closure specialization
+-- through an `apply` dispatcher and stubs the unreachable original helper and dispatcher.
+private def cloAKey : Key.CtorKey := .src 950
+private def cloBKey : Key.CtorKey := .src 951
+private def cloAInfo : Fir.CtorInfo := { key := cloAKey, tag := 0, nobj := 0, fieldKinds := [] }
+private def cloBInfo : Fir.CtorInfo := { key := cloBKey, tag := 1, nobj := 0, fieldKinds := [] }
+
+private def specClosureProg : Fir.Program :=
+  { funs := Src.NatMap.ofDense [
+      -- f0 (export): passes constant 0-arity closures cloA, cloB to f1
+      { key := .const 950 [], params := [(0, .tobj)],
+        body :=
+          .bind 1 (.ctor cloAInfo [])
+            (.bind 2 (.ctor cloBInfo [])
+              (.tcall 1 [.var 0, .var 1, .var 2])) },
+      -- f1 (match-like helper): branches on arg 0 and tail-calls apply dispatcher f2
+      { key := .const 951 [], params := [(0, .tobj), (1, .tobj), (2, .tobj)],
+        body :=
+          .case 0 [
+            .mk nilKey (.tcall 2 [.var 1, .var 0]),
+            .mk consKey (.tcall 2 [.var 2, .var 0])] none },
+      -- f2 (defunctionalized apply dispatcher): switches on 0-arity closure tag
+      { key := .const 952 [], params := [(0, .tobj), (1, .tobj)],
+        body :=
+          .case 0 [
+            .mk cloAKey (.ret (.lit (.nat 10))),
+            .mk cloBKey (.ret (.lit (.nat 20)))] none }]
+    size := 3, exports := [0]
+    ctors := listCtors ++ [
+      { key := cloAKey, tag := 0, arity := 0 },
+      { key := cloBKey, tag := 1, arity := 0 }]
+    known := listKnown }
+
+private def specClosureOpt : Fir.Program := FirOpt.run specClosureProg
+
+#guard specClosureOpt.size == 4
+#guard match specClosureOpt.fun? 1, specClosureOpt.fun? 2 with
+  | some f1, some f2 => f1.body == .trap && f2.body == .trap
+  | _, _ => false
+#guard match specClosureOpt.fun? 3 with
+  | some f3 => f3.params.length == 1 &&
+      match f3.body with
+      | .case 0 [.mk _ (.ret (.lit (.nat 10))), .mk _ (.ret (.lit (.nat 20)))] none => true
+      | _ => false
+  | none => false
+#guard
+  let (bodies, borrows, uniqs) := Live.liveMapFull specClosureOpt
+  checkOwned specClosureOpt bodies borrows uniqs
+
+-- (c) Certified 1-constructor TRMC (`append`-style): rewrites linear cons recursion into two
+-- tail-recursive loops whose `Live.liveMapFull` output places `.reset` directly before `.reuse`
+-- and passes `checkOwned`.
+private def hasAdjacentResetReuse : Code → Bool
+  | .reset s _ _ _ _ (.reuse _ s' _ _ _ _) => s == s'
+  | .act _ k | .bind _ _ k | .reset _ _ _ _ _ k | .reuse _ _ _ _ _ k | .dropSlot _ k =>
+    hasAdjacentResetReuse k
+  | .jp _ _ _ _ b k => hasAdjacentResetReuse b || hasAdjacentResetReuse k
+  | .case _ alts d =>
+    alts.any (fun | .mk _ b => hasAdjacentResetReuse b) ||
+      match d with | none => false | some b => hasAdjacentResetReuse b
+  | _ => false
+
+private def appendBody : Fir.Code :=
+  .case 0 [
+    .mk nilKey (.ret (.var 1)),
+    .mk consKey
+      (.bind 2 (.proj 0 consKey 0)
+        (.bind 3 (.proj 0 consKey 1)
+          (.bind 4 (.call 0 [.var 3, .var 1])
+            (.bind 5 (.ctor consInfo [.var 2, .var 4])
+              (.ret (.var 5))))))] none
+
+private def appendProg : Fir.Program :=
+  { funs := Src.NatMap.ofDense [
+      { key := .const 960 [], params := [(0, .tobj), (1, .tobj)], body := appendBody }]
+    size := 1, exports := [0]
+    ctors := listCtors
+    known := { listKnown with listNil := some nilKey, listCons := some consKey } }
+
+private def appendOpt : Fir.Program := FirOpt.run appendProg
+
+#guard appendOpt.size == 3
+#guard
+  let (bodies, borrows, uniqs) := Live.liveMapFull appendOpt
+  checkOwned appendOpt bodies borrows uniqs &&
+    (match bodies.get? 1, bodies.get? 2 with
+      | some b1, some b2 => hasAdjacentResetReuse b1 && hasAdjacentResetReuse b2
+      | _, _ => false)
+
+-- (d) TRMC with mixed TRMC + tail-call arms (`filter`-style) passes `checkOwned`.
+private def filterEvenBody : Fir.Code :=
+  .case 0 [
+    .mk nilKey (.bind 2 (.ctor nilInfo []) (.ret (.var 2))),
+    .mk consKey
+      (.bind 2 (.proj 0 consKey 0)
+        (.bind 3 (.proj 0 consKey 1)
+          (.case 2 [
+            .mk nilKey (.tcall 0 [.var 3]),
+            .mk consKey
+              (.bind 4 (.call 0 [.var 3])
+                (.bind 5 (.ctor consInfo [.var 2, .var 4])
+                  (.ret (.var 5))))] none)))] none
+
+private def filterProg : Fir.Program :=
+  { funs := Src.NatMap.ofDense [
+      { key := .const 961 [], params := [(0, .tobj)], body := filterEvenBody }]
+    size := 1, exports := [0]
+    ctors := listCtors
+    known := { listKnown with listNil := some nilKey, listCons := some consKey } }
+
+private def filterOpt : Fir.Program := FirOpt.run filterProg
+
+#guard filterOpt.size == 3
+#guard
+  let (bodies, borrows, uniqs) := Live.liveMapFull filterOpt
+  checkOwned filterOpt bodies borrows uniqs
+
+-- (e) DedupFun merges identical leaf helpers and identical callers bottom-up, and DeadFunStub
+-- stubs the merged duplicates to `.trap`.
+private def dedupProg : Fir.Program :=
+  { funs := Src.NatMap.ofDense [
+      -- f0 (export): dispatches to f1 or f2
+      { key := .const 970 [], params := [(0, .tobj), (1, .tobj)],
+        body :=
+          .case 0 [
+            .mk nilKey (.tcall 1 [.var 1]),
+            .mk consKey (.tcall 2 [.var 1])] none },
+      -- f1 and f2: identical callers except calling f3 vs f4
+      { key := .const 971 [], params := [(0, .tobj)],
+        body :=
+          .case 0 [
+            .mk nilKey (.ret (.lit (.nat 0))),
+            .mk consKey (.tcall 3 [.var 0])] none },
+      { key := .const 972 [], params := [(0, .tobj)],
+        body :=
+          .case 0 [
+            .mk nilKey (.ret (.lit (.nat 0))),
+            .mk consKey (.tcall 4 [.var 0])] none },
+      -- f3 and f4: identical 2-step leaf helpers
+      { key := .const 973 [], params := [(0, .tobj)],
+        body :=
+          .bind 1 (.proj 0 consKey 0)
+            (.bind 2 (.ctor consInfo [.var 1, .var 0])
+              (.ret (.var 2))) },
+      { key := .const 974 [], params := [(0, .tobj)],
+        body :=
+          .bind 1 (.proj 0 consKey 0)
+            (.bind 2 (.ctor consInfo [.var 1, .var 0])
+              (.ret (.var 2))) }]
+    size := 5, exports := [0], ctors := listCtors, known := listKnown }
+
+private def dedupOpt : Fir.Program := FirOpt.run dedupProg
+
+#guard match dedupOpt.fun? 2, dedupOpt.fun? 4 with
+  | some f2, some f4 => f2.body == .trap && f4.body == .trap
+  | _, _ => false
+#guard
+  let (bodies, borrows, uniqs) := Live.liveMapFull dedupOpt
+  checkOwned dedupOpt bodies borrows uniqs
+
+-- (f) SpecConstCtor does NOT specialize a loop-variant 0-arity ctor parameter of a
+-- self-tail-recursive function (preserving the self-tail-call `jmp` loop, e.g. `fannkuch`'s
+-- toggling `isEven : Bool` flag).
+private def flipLoopProg : Fir.Program :=
+  { funs := Src.NatMap.ofDense [
+      { key := .const 980 [], params := [(0, .tobj)],
+        body := .bind 1 (.ctor cloAInfo []) (.tcall 1 [.var 0, .var 1]) },
+      { key := .const 981 [], params := [(0, .tobj), (1, .tobj)],
+        body :=
+          .case 0 [
+            .mk nilKey (.ret (.var 1)),
+            .mk consKey
+              (.bind 2 (.proj 0 consKey 1)
+                (.case 1 [
+                  .mk cloAKey (.bind 3 (.ctor cloBInfo []) (.tcall 1 [.var 2, .var 3])),
+                  .mk cloBKey (.bind 4 (.ctor cloAInfo []) (.tcall 1 [.var 2, .var 4]))] none))] none }]
+    size := 2, exports := [0]
+    ctors := listCtors ++ [
+      { key := cloAKey, tag := 0, arity := 0 },
+      { key := cloBKey, tag := 1, arity := 0 }]
+    known := listKnown }
+
+#guard (FirOpt.SpecConstCtor.run flipLoopProg).size == 2
+
 end IxCCTests.Own.Plain.PlainTests

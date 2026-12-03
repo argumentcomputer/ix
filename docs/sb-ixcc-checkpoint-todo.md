@@ -1,16 +1,16 @@
-# `sb/ixcc` Verification Status & Release-Readiness Summary (`29dc8d8cf`)
+# `sb/ixcc` Verification Status & Release-Readiness Summary (Wave 6 Gate #5 PASSED)
 
-All Phase 1–7 & Wave 1–5 tracks on branch **`sb/ixcc` (`29dc8d8cf`)** — including the clean merge of `origin/jcb/ixcc` (`67d4f1b33`) at `ddb8fa38f` — are **independently audited & verified green** (**0 `sorry`, 0 `admit`, 0 custom `axiom`, 0 `unsafe`, 0 `opaque`, 0 `native_decide`, 0 `bv_decide`, 0 `partial`, 0 new `@[extern]`/`@[implemented_by]`**, and **0 fixture-specific hacks**).
+All Phase 1–7 & Wave 1–6 tracks on branch **`sb/ixcc`** (on top of `e2866f04d`, including the clean merge of `origin/jcb/ixcc` (`67d4f1b33`) at `ddb8fa38f`) are **independently audited & verified green** (**0 `sorry`, 0 `admit`, 0 custom `axiom`, 0 `unsafe`, 0 `opaque`, 0 `native_decide`, 0 `bv_decide`, 0 `partial`, 0 new `@[extern]`/`@[implemented_by]`**, and **0 fixture-specific hacks / 0 benchmark names in production code or comments**).
 
-> **Shared-host RAM rule:** Wrap heavy `lake` / `cargo` builds with `systemd-run --user --scope -p MemoryMax=28G <cmd>` (`44G` on dedicated host) and run strictly one heavy build at a time.
+> **Shared-host RAM rule:** Wrap heavy `lake` / `cargo` builds with `systemd-run --user --scope -p MemoryMax=16G <cmd>` (or `28G`/`44G` on dedicated host) and run strictly one heavy build at a time.
 
 ---
 
-## 1. Verified Green on `sb/ixcc` (`29dc8d8cf`)
+## 1. Verified Green on `sb/ixcc` (Waves 1–6 — Review Gates #1–#5 PASSED)
 
-- **IxCC Certified x86-64 Compiler (`IxCC/`, Waves 1–5 — Review Gates #1, #2, #3, #4 PASSED):**
-  - **Ledgers & Trust Surface:** `check-build-graph --root IxCC` **PASS** (`1,268` production modules, `8,357` exact axiom assertions, `3` runtime failure assertions); `check-trusted-externs --root IxCC` **PASS** (`0` native interfaces, `0` foreign symbols, `0` Cargo packages, `2` pure Lean dependencies, `1` proof-only) + `--linked ixcc` **PASS** (`358,747` symbols, none of a Blake3 native backend).
-  - **Soundness & Test Suites:** `IxCCCorrect` (incl. `VerifySoundShipped`) + `IxCCGrounding` + `IxCCTranslate` (30/30) + `Fences.{X86Codegen,X86PerfW3,RtRcInline,Erase}` + `tests-lir-opt` (incl. `T_w5_1`–`T_w5_6`, `25/25` mutants rejected, `100/100` fuzz) + `tests-array --require-ix` (`233` Lir/.rodata + `2,248` native Xeon + `441` WireTests + `382` RcLowerTests + `107` `FirOptTest`, incl. `rbmap_checkpoint`) + `tests-bignat-slowpath` (`18,762` checks) + `tests-anf` (`393,780` assertions) + `tests-rc-certificate` + `tests-cfg-rc` + `tests-rt-rc` + `tests-own-plain` + `tests-exe --run` (`10,656` live Linux assertions incl. `--bignat --opt --embed-cert --cert-mode 02`) + `check-x86-hardware` (`71,375` silicon cases) + `check-x86-streams` + `check-steps` (`9/9`): **ALL PASS**.
+- **IxCC Certified x86-64 Compiler (`IxCC/`, Waves 1–6 — Review Gates #1, #2, #3, #4, #5 PASSED):**
+  - **Ledgers & Trust Surface (Gate #5):** `check-build-graph --root IxCC` **PASS** (`1,268` production modules, `8,357` exact axiom assertions, `3` runtime failure assertions); `check-trusted-externs --root IxCC` **PASS** (`0` native interfaces, `0` foreign symbols, `0` Cargo packages, `2` pure Lean dependencies, `1` proof-only) + `--linked .lake/build/bin/ixcc` **PASS** (`359,088` symbols, none of a Blake3 native backend).
+  - **Soundness & 12/12 Gate Executables:** `IxCCCorrect` (incl. `VerifySoundShipped`, `289` exact assertions) + `IxCCGrounding` + `IxCCTranslate` + `Fences.{RtRcInline,LirOpt,OwnPlain,OwnReuse,StackingProof,VerifySound,VerifySoundShipped,ArrayElf,ExeCert}` + `tests-lir-opt` (incl. 4 new Wave 6 tests, `25/25` mutants rejected, `100/100` fuzz) + `tests-array --require-ix` (`233` Lir/.rodata + `2,248` native Xeon + `441` WireTests + `395` RcLowerTests incl. 11 & 12 + `107` `FirOptTest`) + `tests-bignat-slowpath` (`18,762` checks) + `tests-rc-certificate` (incl. `Closures.stateLoop` plainRc `138` / zeroRc `129`) + `tests-cfg-rc` + `tests-own-plain` (`9` complete-value + `83` clock + `88` list controls) + `tests-exe --run` (`10,656` live Linux assertions) + `check-x86-hardware` (`71,375` silicon cases) + `check-x86-streams` + `check-steps` (`9/9`, with `fib` strictly reduced `9900 → 8768` typed / `12768 → 11259` bytes): **12/12 PASS**.
   - **Major Certified Compiler Passes Landed (Waves 1–5):**
     - *Wave 1 (`846710f06`):* `VersionFunc` odd-fixnum entry versioning (`Sem.Sim Eq id`), `MergeJump` jump coalescing, `Gvn` dead-branch parity pruning, flat `"seq"` RC cert JSON (fixing `blake3` >13 min hang), `arrSig`-aware `Own.Plain.Live`, inline unique `arrPush`, nested/mutual `casesOn` + `Lam.ModesOk` propagation (`boyer`, `knuth-bendix`), `NatSet`-backed `Anf.Specialize` (`stark-key-validate`), `Fir.Rep` BigNat fix, `WireTests.testBigNatLimbArray` fix.
     - *Wave 2 (`e3610d50c`):* End-to-end certified native `Array`/`ByteArray` primitive erasure (`Lam/Erase` + 85 proof files + `IxCCGrounding`), `Lir.Opt.SinkLoad` (`Sem.Sim Eq id`), `boyer --rc on --opt` scaling, BigNat Stage 1–3 carry/mulAddCarry64 fusion + `LowerRepBigProof` Sections 7–9, 34/34 idiomatic `rustc 1.98.1` peer twins + `Peers.lean:312` fix.
@@ -22,9 +22,14 @@ All Phase 1–7 & Wave 1–5 tracks on branch **`sb/ixcc` (`29dc8d8cf`)** — in
       - **Track C (`Xv/Stacking/{Frame,Emit}` + `Own/Plain/{Live,Sink,SpecInline,UnboxProd,FirOpt}` + proofs):** Compact `push`/`pop` callee-saved prologues (`check-steps`: 10 strict step reductions on `fib`, `ackermann`, `tak`, `collatz`, `prime-count`), moved-vs-kept interprocedural borrow inference, pure-binding constructor sinking, leaf-ctor `SpecInline`, and non-self helper `UnboxProd`.
       - **Track D (`Rt/BigNat/{Link,LowerBig,LowerBigProof,LowerRepBigProof}` + `Recheck/BigNatReplayCore`):** 10 direct `NatVal` 1-limb/4×-unrolled fast wrappers, structural BigNat LIR passes (`U=4` unroll, double-BCE, prealloc push loops), pure tail-loop + divide-and-conquer arena compaction (2×+ K5 speedup & 24×–1,440× RSS reduction), Section 14 soundness lemmas, and Mode `0x02` `memEq` BigNat cert replay fix.
       - **Track E ([ixcc-sse2-simd-plan.md](file:///home/sam/repos/ix.jcb-ixcc/docs/ixcc-sse2-simd-plan.md)):** End-to-end disassembly-grounded scalar vs SSE2 attribution and minimal-TCB certified baseline SSE2 (`x86-64-v1`) architecture blueprint.
-- **Unified 34-Fixture × 10-Compiler Paired Benchmark ([ixcc-bench-results.md](file:///home/sam/repos/ix.jcb-ixcc/docs/ixcc-bench-results.md)):**
-  - **351/351** built, **702/702** checks passed (**100%** `verify-exe`/`check-cert` on all 28/28 certified RC binaries + exact bench oracles, 0 failures, 0 disturbed attempts).
-  - **Overall Certified RC (28 fixtures, `process`):** Beats **Lean 4 (`1.62×`)**, **CompCert (`1.03×` — Wave 5 flip!)**, **CakeML (`2.30×`)**, **OCaml (`1.29×`)**, and **Koka (`1.15×`)**; sits within `1.27×` of Rust `-O3`, `1.45×` of Clang `-O3`, and `1.61×` of GCC `-O3`.
+    - *Wave 6 (Gate #5 PASSED):*
+      - **Track 6A (`Cfg/Rc/{ArrayInline,Inline}` + `Proof/{InlineLayout,InlineReuseSites,Inline}`):** Dual-channel `FieldTree` (scalar + array kinds, 100% outside TCB), single-kind `.u32` dispatch for `wideU32`, certified `fusedResetReuse1` + immediate-guarded `mkDeadDecChain` dead-field `decProc` elision.
+      - **Track 6B (`Lir/Opt/{Unroll,Sym,Gvn,Check,Inline,Driver,MergeJump}` + `Lir/Proof/Opt/{Arith,Mem,Seg,Sim,Unroll}`):** Certified 1-iteration peel + fast/slow loop splitting (`peelSplitLoopSite`), scaled-store vs header `symAddrDisjoint`, `(x|1)-1` tagged `ror.32`, `crossBlockRegs` fact filtering + `widenUleCap` lattice widening, and leaf-first loop-helper inlining.
+      - **Track 6C (`Own/Plain/{FirOpt,SpecInline}` + `Proof/{FirOpt,SpecInline}`):** Certified `SpecConstCtor` (with `paramSelfInvariant` self-tail loop guard), 2-pass FBIP `Trmc`, bottom-up `DedupFun`, `DeadFunStub`, and known-ctor `SpecInline` (`deriv` `.text` `-81.6%`).
+      - **Track 6D (`Xv/Stacking/{Frame,Emit,Run}` + 22 proof files + `Xv/Alloc/{Interference,GraphColor}`):** Certified two-mode entry-prefix shrink-wrapping (`fib` `9900 → 8768` typed steps) and cold-block call clobber isolation.
+- **Wave 5 → Wave 6 IxCC-Only Paired Delta & 34-Fixture × 10-Compiler Baseline ([ixcc-bench-results.md](file:///home/sam/repos/ix.jcb-ixcc/docs/ixcc-bench-results.md)):**
+  - **Wave 6 IxCC-Only Paired (20 K1–K4 fixtures, pinned CPU 2, 20/20 `verify-exe`/`check-cert` + exact oracle PASS):** **+5.1% geomean (`1.051×`)** across all 20 measured fixtures (**K4 `1.086×`**: `blake3` **`1.221×`**, `stark-key-validate` **`1.196×`**, `fannkuch` **`1.080×`**, `array-qsort` **`1.073×`**; **K1 `1.040×`**: `ackermann` **`1.112×`**, `sfib` **`1.049×`**, `fib` **`1.039×`**; **K2 `1.040×`**: `reverse` **`1.059×`**; **K3 `1.033×`** 7/7 faster: `deriv` **`1.050×`** & `-81.6%` `.text`, `rbmap_checkpoint` **`1.048×`**, `rbmap` **`1.043×`**, `boyer` **`1.040×`**). Implied new peer flips: `ackermann` beats Clang `-O3` (`1.09×`), `rbmap` beats Lean 4 (`1.04×`), `deriv` beats OCaml 5.4 (`1.04×`), `boyer` beats Rust `-O3` (`1.02×`), `array-qsort` beats CakeML (`1.07×`), `rbmap_fbip` ties GCC `-O3` (`1.00×`), `sfib` ties Koka (`~1.00×`).
+  - **Wave 5 34-Fixture × 10-Compiler Baseline:** **351/351** built, **702/702** checks passed. Implied Wave 6 All-28 RC geomeans: **Lean 4 `1.68×`**, **CompCert `1.07×`**, **CakeML `2.38×`**, **OCaml `1.34×`**, **Koka `1.19×`** faster; within `1.23×` Rust `-O3`, `1.40×` Clang `-O3`, `1.55×` GCC `-O3`.
   - **Per-Rung Headlines:**
     - **K1 (entry):** Beats every functional/certified compiler (`2.49×` Lean, `1.36×` CompCert, `2.96×` CakeML, `1.41×` OCaml).
     - **K2 (process — #1 overall):** Beats **every single compiler** (`1.04×` GCC `-O3`, `1.14×` Clang `-O3`, `1.21×` Rust `-O3`, `1.25×` CompCert, `1.19×` Koka, `2.24×` Lean, `2.95×` CakeML, `4.02×` OCaml).
@@ -36,7 +41,7 @@ All Phase 1–7 & Wave 1–5 tracks on branch **`sb/ixcc` (`29dc8d8cf`)** — in
 
 ---
 
-## 2. Clean Follow-Up Items (Post-Wave-5 / Wave 6 Roadmap)
+## 2. Clean Follow-Up Items (Post-Wave-6 / Wave 7 Roadmap)
 
 - **Soundness / Security Hardening:**
   - Re-port Shape 17 in-circuit `MultiStark/Modules/SystemDeserialize.lean` hardening (`v6_vk_cv` + degree/blowup checks) onto upstream's Batch-5b keys in a dedicated PR (re-pinning `tools/formal-aiur.keys` + closure manifests).
@@ -44,8 +49,7 @@ All Phase 1–7 & Wave 1–5 tracks on branch **`sb/ixcc` (`29dc8d8cf`)** — in
   - Complete `Rt/BigNat/LowerRepBigProof.lean` end-to-end `Cfg → Lir` BigNat refinement (and move `Link.lean`'s carry/fusion passes into proved `Lir/Opt`) to retire `uncertifiedPolicyBit` on `--bignat`.
   - Prove `stream_shell_sound` for `StreamShell.lean` and extend `VerifySoundShipped` Mode `0x02` to cover `OptReplay` (`--opt`).
   - Discharge `x86-v0-local-semantics` Waves 1–5 against AWS LNSym / `sail-x86`.
-- **Wave 6 Performance (Clean General Certified Passes):**
-  - **K4 scalar parity (`blake3`, `aes`, `fannkuch`, `nsieve`, `array-qsort`, `stark-key-validate`):** Fix `Lir/Opt/Check.lean` `rangeFacts` cap so `runLocal` accepts all K4 array functions, propagate narrow `.w32`/`.w8` ranges through `arrGet` so certified `ror.32` fires in `blake3` `g`, generalize hot-helper inlining, and hoist loop-invariant array header/uniqueness checks.
-  - **Dead field-zeroing elision on `reset`/`reuse`** in `Cfg/Rc/Inline.lean` (`rbmap`, `reverse`, `binarytrees`).
+- **Wave 7 Performance (Clean General Certified Passes):**
+  - **Cold-join escape splitting / single-kind entry versioning** in `Lir/Opt/Unroll` so cold `rt_rc_arr_get` fallbacks never widen hot `.w32`/`.w8` value ranges across joins (firing native `ror.32` inside `blake3` `g` and closing remaining `array-qsort`/`nsieve`/`aes` scalar overhead).
   - **Certified Baseline SSE2 (`x86-64-v1`) SIMD:** Implement the dual-bank `VReg`/`XReg` architecture (`Vec4U32`/`Vec16U8` + unaligned `movdqu`, zero `#GP(0)` traps, zero new axioms) specified in [ixcc-sse2-simd-plan.md](file:///home/sam/repos/ix.jcb-ixcc/docs/ixcc-sse2-simd-plan.md).
 - **Note on `/home/sam/repos/ix.sb-ixcc`:** Earlier local CI edits remain preserved untouched on branch `sb/ixcc-gpu-ci-wip` (`114e1401f`).

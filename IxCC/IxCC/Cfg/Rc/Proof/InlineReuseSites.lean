@@ -564,10 +564,52 @@ theorem classifyPair_eq_fusedResetReuse {l : Layout} {s1 s2 : Lir.Stmt}
     | some site2 =>
       simp only [h1, h2] at h
       cases site1 <;> cases site2 <;> try (simp at h)
-      · obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨h1e, h2e⟩, hle⟩, hdead⟩, hdx⟩, hsx⟩, hds⟩, hnd⟩, hns⟩,
-          rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := h
-        subst h1e; subst h2e
-        exact ⟨rfl, rfl, hle, by simp [hdead], hdx, hsx, hds, hnd, hns⟩
+      · rename_i sl1 x1 idx1' lay1' cls1 m1 d2 sl2 idx2' lay2' cls2 args2
+        obtain ⟨hcond, h⟩ := h
+        cases hd : deadFields lay1'.nobj m1 with
+        | nil =>
+          simp only [hd, Option.some.injEq, RcPair.fusedResetReuse.injEq] at h
+          obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := h
+          obtain ⟨⟨⟨⟨⟨⟨⟨rfl, rfl⟩, hle⟩, hdx⟩, hsx⟩, hds⟩, hnd⟩, hns⟩ := hcond
+          exact ⟨rfl, rfl, hle, by simp [hd], hdx, hsx, hds, hnd, hns⟩
+        | cons d1 ds =>
+          cases ds with
+          | nil => simp [hd] at h
+          | cons _ _ => simp [hd] at h
+      · obtain ⟨-, h⟩ := h
+        split at h <;> simp at h
+
+theorem classifyPair_eq_fusedResetReuse1 {l : Layout} {s1 s2 : Lir.Stmt}
+    {slot x dst : Lir.VReg} {idx1 : Nat} {lay1 : Rt.Rc.CellLayout} {mask : UInt64} {deadIdx : Nat}
+    {idx2 : Nat} {lay2 : Rt.Rc.CellLayout} {cls : Nat} {args : List Lir.Arg}
+    (h : classifyPair l s1 s2 = some (.fusedResetReuse1 slot x dst idx1 lay1 mask deadIdx idx2 lay2 cls args)) :
+    classify l s1 = some (.reset slot x idx1 lay1 cls mask) ∧
+    classify l s2 = some (.reuse dst slot idx2 lay2 cls args) ∧
+    lay1.nobj ≤ lay2.nobj ∧
+    deadFields lay1.nobj mask = [deadIdx] ∧
+    dst ≠ x ∧ slot ≠ x ∧ dst ≠ slot ∧
+    argsContainVReg dst args = false ∧ argsContainVReg slot args = false := by
+  unfold classifyPair at h
+  cases h1 : classify l s1 with
+  | none => simp [h1] at h
+  | some site1 =>
+    cases h2 : classify l s2 with
+    | none => simp [h1, h2] at h
+    | some site2 =>
+      simp only [h1, h2] at h
+      cases site1 <;> cases site2 <;> try (simp at h)
+      · rename_i sl1 x1 idx1' lay1' cls1 m1 d2 sl2 idx2' lay2' cls2 args2
+        obtain ⟨hcond, h⟩ := h
+        cases hd : deadFields lay1'.nobj m1 with
+        | nil => simp [hd] at h
+        | cons d1 ds =>
+          cases ds with
+          | nil =>
+            simp only [hd, Option.some.injEq, RcPair.fusedResetReuse1.injEq] at h
+            obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := h
+            obtain ⟨⟨⟨⟨⟨⟨⟨rfl, rfl⟩, hle⟩, hdx⟩, hsx⟩, hds⟩, hnd⟩, hns⟩ := hcond
+            exact ⟨rfl, rfl, hle, hd, hdx, hsx, hds, hnd, hns⟩
+          | cons _ _ => simp [hd] at h
       · obtain ⟨-, h⟩ := h
         split at h <;> simp at h
 
@@ -590,18 +632,20 @@ theorem classifyPair_eq_fusedResetUReuseU {l : Layout} {s1 s2 : Lir.Stmt}
     | some site2 =>
       simp only [h1, h2] at h
       cases site1 <;> cases site2 <;> try (simp at h)
-      rename_i sl1 x1 idx1 lay1 cls1 m1 d2 sl2 idx2 lay2' cls2 args2
-      obtain ⟨hcond, h⟩ := h
-      cases hd : deadFields lay1.nobj m1 with
-      | nil =>
-        simp only [hd, Option.some.injEq, RcPair.fusedResetUReuseU.injEq] at h
-        obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := h
-        obtain ⟨⟨⟨⟨⟨⟨⟨rfl, rfl⟩, hle⟩, hdx⟩, hsx⟩, hds⟩, hnd⟩, hns⟩ := hcond
-        exact ⟨idx1, lay1, m1, idx2, rfl, rfl, hle, by simp [hd], hdx, hsx, hds, hnd, hns⟩
-      | cons d1 ds =>
-        cases ds with
-        | nil => simp [hd] at h
-        | cons _ _ => simp [hd] at h
+      · obtain ⟨-, h⟩ := h
+        split at h <;> simp at h
+      · rename_i sl1 x1 idx1 lay1 cls1 m1 d2 sl2 idx2 lay2' cls2 args2
+        obtain ⟨hcond, h⟩ := h
+        cases hd : deadFields lay1.nobj m1 with
+        | nil =>
+          simp only [hd, Option.some.injEq, RcPair.fusedResetUReuseU.injEq] at h
+          obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := h
+          obtain ⟨⟨⟨⟨⟨⟨⟨rfl, rfl⟩, hle⟩, hdx⟩, hsx⟩, hds⟩, hnd⟩, hns⟩ := hcond
+          exact ⟨idx1, lay1, m1, idx2, rfl, rfl, hle, by simp [hd], hdx, hsx, hds, hnd, hns⟩
+        | cons d1 ds =>
+          cases ds with
+          | nil => simp [hd] at h
+          | cons _ _ => simp [hd] at h
 
 theorem classifyPair_eq_fusedResetUReuseU1 {l : Layout} {s1 s2 : Lir.Stmt}
     {slot x dst : Lir.VReg} {lay1 : Rt.Rc.CellLayout} {mask : UInt64} {deadIdx : Nat}
@@ -623,18 +667,20 @@ theorem classifyPair_eq_fusedResetUReuseU1 {l : Layout} {s1 s2 : Lir.Stmt}
     | some site2 =>
       simp only [h1, h2] at h
       cases site1 <;> cases site2 <;> try (simp at h)
-      rename_i sl1 x1 idx1 lay1' cls1 m1 d2 sl2 idx2 lay2' cls2 args2
-      obtain ⟨hcond, h⟩ := h
-      cases hd : deadFields lay1'.nobj m1 with
-      | nil => simp [hd] at h
-      | cons d1 ds =>
-        cases ds with
-        | nil =>
-          simp only [hd, Option.some.injEq, RcPair.fusedResetUReuseU1.injEq] at h
-          obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := h
-          obtain ⟨⟨⟨⟨⟨⟨⟨rfl, rfl⟩, hle⟩, hdx⟩, hsx⟩, hds⟩, hnd⟩, hns⟩ := hcond
-          exact ⟨idx1, idx2, rfl, rfl, hle, hd, hdx, hsx, hds, hnd, hns⟩
-        | cons _ _ => simp [hd] at h
+      · obtain ⟨-, h⟩ := h
+        split at h <;> simp at h
+      · rename_i sl1 x1 idx1 lay1' cls1 m1 d2 sl2 idx2 lay2' cls2 args2
+        obtain ⟨hcond, h⟩ := h
+        cases hd : deadFields lay1'.nobj m1 with
+        | nil => simp [hd] at h
+        | cons d1 ds =>
+          cases ds with
+          | nil =>
+            simp only [hd, Option.some.injEq, RcPair.fusedResetUReuseU1.injEq] at h
+            obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := h
+            obtain ⟨⟨⟨⟨⟨⟨⟨rfl, rfl⟩, hle⟩, hdx⟩, hsx⟩, hds⟩, hnd⟩, hns⟩ := hcond
+            exact ⟨idx1, idx2, rfl, rfl, hle, hd, hdx, hsx, hds, hnd, hns⟩
+          | cons _ _ => simp [hd] at h
 
 /-! ## Pure memory models for shell writes, reuse writes, and overwrite fusion -/
 
@@ -2558,13 +2604,73 @@ theorem raw_reset_shared_exec {l : Layout} {raw : Lir.Program} (hr : RuntimeFunc
 
 /-! ## 7. Inlined `reset`, `resetU`, `fusedResetUReuseU`, and `fusedResetReuse` execution -/
 
+/-- Block-level layout of a non-empty `mkDeadDecChain` inside `F'`. -/
+structure DeadDecChainShape (decProc : Nat) (F' : Lir.Func) (chainStart : Lir.Label)
+    (deadBase : Lir.VReg) (doneEdge : Lir.Edge) (m headSz : Nat) : Prop where
+  hm : 0 < m
+  ltDone : chainStart + 2 * m ≤ doneEdge.target
+  evenBlk : ∀ i < m, ∃ blk, F'.blocks[chainStart + 2 * i]? = some blk ∧
+    (0 < i → blk.params = []) ∧
+    blk.body.size = (if i = 0 then headSz else 0) ∧
+    blk.term = .br .tnz .w64 (.v (deadBase + i)) (.imm 1)
+      (if i + 1 == m then doneEdge else ⟨chainStart + 2 * (i + 1), []⟩)
+      ⟨chainStart + 2 * i + 1, []⟩
+  oddBlk : ∀ i < m, ∃ blk, F'.blocks[chainStart + 2 * i + 1]? = some blk ∧
+    blk.params = [] ∧
+    blk.body = #[Lir.Stmt.call [] decProc [.v (deadBase + i)]] ∧
+    blk.term = .jump (if i + 1 == m then doneEdge else ⟨chainStart + 2 * (i + 1), []⟩)
+
+theorem mkDeadDecChain_shape {decProc : Nat} {F' : Lir.Func} {chainStart : Lir.Label}
+    {deadBase : Lir.VReg} {cold : Bool} {doneEdge : Lir.Edge}
+    {headParams : List Lir.VReg} {headBody : Array Lir.Stmt} {m : Nat}
+    (hm : 0 < m) (hltDone : chainStart + 2 * m ≤ doneEdge.target)
+    (hblks : ∀ k blk,
+      (mkDeadDecChain decProc deadBase cold doneEdge headParams headBody chainStart m)[k]? = some blk →
+      F'.blocks[chainStart + k]? = some blk) :
+    DeadDecChainShape decProc F' chainStart deadBase doneEdge m headBody.size where
+  hm := hm
+  ltDone := hltDone
+  evenBlk := fun i hi => by
+    cases i with
+    | zero =>
+      have h0 := hblks 0 _ (mkDeadDecChain_get_zero decProc deadBase cold doneEdge headParams headBody chainStart hm)
+      exact ⟨_, by simpa using h0, fun h => absurd h (Nat.lt_irrefl 0), by simp, by simp⟩
+    | succ j =>
+      have hj := hblks (2 * (j + 1)) _
+        (mkDeadDecChain_get_succ_even decProc deadBase cold doneEdge headParams headBody chainStart (Nat.succ_pos j) hi)
+      exact ⟨_, hj, fun _ => rfl, by simp, rfl⟩
+  oddBlk := fun i hi => by
+    have hi' := hblks (2 * i + 1) _
+      (mkDeadDecChain_get_odd decProc deadBase cold doneEdge headParams headBody chainStart hi)
+    exact ⟨_, blocks_idx_cast hi' (by dsimp only [Lir.Label]; omega), rfl, rfl, rfl⟩
+
+private theorem deadResetBlocks_eq_one_of_nil {xs : List Nat} (h : xs = []) :
+    deadResetBlocks xs.length = 1 := by
+  subst h; rfl
+
+private theorem deadResetBlocks_eq_two_mul_of_pos {m : Nat} (hm : 0 < m) :
+    deadResetBlocks m = 2 * m := by
+  unfold deadResetBlocks
+  have hne : (m == 0) = false := beq_eq_false_iff_ne.mpr (by omega)
+  simp [hne]
+
+private theorem hotBlks_length (decProc : Nat) (deadBase : Lir.VReg) (cold : Bool)
+    (doneEdge : Lir.Edge) (hotPre : Array Lir.Stmt) (cur : Lir.Label) (dead : List Nat) :
+    (if dead.isEmpty then [{ body := hotPre, term := .jump doneEdge, cold }]
+     else mkDeadDecChain decProc deadBase cold doneEdge [] hotPre cur dead.length).length =
+      deadResetBlocks dead.length := by
+  cases dead with
+  | nil => rfl
+  | cons _ _ =>
+    simp [deadResetBlocks, mkDeadDecChain_length]
+
 /-- Helper: advance `inl` on `reset` (dynamic) when `evalUniqueCheck xVal mem = .unique` and
-`loadFieldsMem` + `writeShellMem` succeeded, stopping at the start of `mkDeadDecs` in block `fr.label + 2`. -/
-theorem inl_reset_hot_prefix {l : Layout} {raw : Lir.Program}
+`deadFields lay.nobj mask = []`: executes `mkShellStores` and jumps directly to `joinLbl([.v x])`. -/
+theorem inl_reset_hot_nil_exec {l : Layout} {raw : Lir.Program}
     {F : Lir.Func} {B : Lir.Block} {fr : Lir.Frame} {rest : List Lir.Frame}
     {mem mem₁ : X86.Memory} {ctx : Lir.Word} {b rawPos tmp : Nat} {params : List Lir.VReg}
     {acc rest0 restStmts : List Lir.Stmt} {dst x : Lir.VReg} {idx : Nat}
-    {lay : Rt.Rc.CellLayout} {cls : Nat} {mask xVal : Lir.Word} {allVals : List Lir.Word}
+    {lay : Rt.Rc.CellLayout} {cls : Nat} {mask xVal : Lir.Word}
     (hltFn : fr.fn < l.sourceCount) (hF : raw.funcs[fr.fn]? = some F)
     (hdsts : fr.dsts = [])
     (hcp : ChunkAt l F b B rawPos fr.label fr.pos tmp params acc rest0)
@@ -2577,32 +2683,19 @@ theorem inl_reset_hot_prefix {l : Layout} {raw : Lir.Program}
     (hgetB : B.body[rawPos] = .call [dst] (l.resetWrapper idx) [.v x, .imm mask])
     (hx : fr.env[x]? = some xVal) (hxLt : (x : Nat) < freshBase F)
     (huniq : evalUniqueCheck xVal mem = .unique)
-    (hlf : loadFieldsMem mem xVal (List.range lay.nobj) = some allVals)
+    (hdeadNil : deadFields lay.nobj mask = [])
     (hws : writeShellMem mem xVal (Rt.Rc.dynamicHeader lay.nobj cls lay.tag 1) lay.nobj = some mem₁) :
     let inl := inlineProgram l raw
-    let dead := deadFields lay.nobj mask
     let live := liveFields lay.nobj mask
     let joinLbl := if live.length ≤ maxInlineResetLive then fr.label + 8 + 5 * live.length else fr.label + 4
-    let deadBase := if live.length ≤ maxInlineResetLive then tmp + 1 else tmp + 2
-    let hdr := Rt.Rc.dynamicHeader lay.nobj cls lay.tag 1
-    let hotBody : List Lir.Stmt :=
-      mkDeadLoads x deadBase dead ++ mkShellStores x hdr lay.nobj ++ mkDeadDecs l.decProc deadBase dead
     ChunkPos l F b B (rawPos + 1) joinLbl 0 ∧
-    (inlineFunc l F).blocks[fr.label + 2]? =
-      some { body := hotBody.toArray, term := .jump ⟨joinLbl, [.v x]⟩, cold := B.cold } ∧
-    (∃ jb, (inlineFunc l F).blocks[joinLbl]? = some jb ∧ jb.params = [dst]) ∧
     ∃ env' s₂,
       Lir.semStep inl { mem, ctx, stack := fr :: rest } = .next s₂ false ∧
       Sem.Star (Lir.semStep inl) s₂ 0
-        { mem := mem₁, ctx, stack :=
-          { fr with label := fr.label + 2, pos := dead.length + (1 + lay.nobj), env := env', dsts := [] } :: rest } ∧
-      AgreeBelow (freshBase F) fr.env env' ∧
-      env'[x]? = some xVal ∧
-      (∀ i, (hi : i < dead.length) →
-        env'[deadBase + i]? = some (allVals[dead[i]]'(by
-          have h1 := loadFieldsMem_length hlf; simp at h1
-          have h2 := deadFields_lt lay.nobj mask (List.getElem_mem hi); omega))) := by
-  intro inl dead live joinLbl deadBase hdr hotBody
+        { mem := mem₁, ctx, stack := { fr with label := joinLbl, pos := 0, env := env', dsts := [] } :: rest } ∧
+      AgreeBelow (freshBase F) (fr.env.insert dst xVal) env' := by
+  intro inl live joinLbl
+  let hdr := Rt.Rc.dynamicHeader lay.nobj cls lay.tag 1
   have hexp : expandStmts l (newLabel l F) B.term B.cold rest0 fr.label tmp params acc =
       let r := stepSingle l B.cold (.call [dst] (l.resetWrapper idx) [.v x, .imm mask]) fr.label tmp params acc
       let t := expandStmts l (newLabel l F) B.term B.cold restStmts r.2.1 r.2.2.1 r.2.2.2.1 r.2.2.2.2
@@ -2610,6 +2703,8 @@ theorem inl_reset_hot_prefix {l : Layout} {raw : Lir.Program}
     rw [hrest, expandStmts_cons_single _ _ _ _ _ _ _ _ _ _ hnp]
   have hF' : inl.funcs[fr.fn]? = some (inlineFunc l F) := by
     rw [inlineProgram_get_lt l raw hltFn, hF]; rfl
+  have hdBlk : deadResetBlocks (deadFields lay.nobj mask).length = 1 :=
+    deadResetBlocks_eq_one_of_nil hdeadNil
   have hsetup :
       ChunkPos l F b B (rawPos + 1) joinLbl 0 ∧
       (inlineFunc l F).blocks[fr.label]? = some {
@@ -2619,14 +2714,13 @@ theorem inl_reset_hot_prefix {l : Layout} {raw : Lir.Program}
         body := #[.assign tmp (.load .w32 .zero (cellAddr x 4))],
         term := .br .eq .w32 (.v tmp) (.imm 0) ⟨fr.label + 2, []⟩ ⟨fr.label + 3, []⟩, cold := B.cold } ∧
       (inlineFunc l F).blocks[fr.label + 2]? = some {
-        body := hotBody.toArray, term := .jump ⟨joinLbl, [.v x]⟩, cold := B.cold } ∧
+        body := (mkShellStores x hdr lay.nobj).toArray, term := .jump ⟨joinLbl, [.v x]⟩, cold := B.cold } ∧
       (∃ jb, (inlineFunc l F).blocks[joinLbl]? = some jb ∧ jb.params = [dst]) := by
     by_cases hle : live.length ≤ maxInlineResetLive
     · have hjEq : joinLbl = fr.label + 8 + 5 * live.length := by simp [joinLbl, hle]
-      have hdEq : deadBase = tmp + 1 := by simp [deadBase, hle]
       have hle' : (liveFields lay.nobj mask).length ≤ maxInlineResetLive := hle
       have cpNext : ChunkAt l F b B (rawPos + 1) (fr.label + 8 + 5 * live.length) 0
-          (tmp + 3 + dead.length + 3 * live.length) [dst] [] restStmts := {
+          (tmp + 3 + 0 + 3 * live.length) [dst] [] restStmts := {
         bLookup := hcp.bLookup
         tmpGe := by have := hcp.tmpGe; omega
         split := by
@@ -2637,7 +2731,8 @@ theorem inl_reset_hot_prefix {l : Layout} {raw : Lir.Program}
         posLe := by omega
         blocksMatch := fun k blk hk => by
           have h := hcp.blocksMatch ((8 + 5 * live.length) + k) blk (by
-            rw [hexp]; dsimp only [stepSingle]; rw [hclsSite]; simp only [hle', ↓reduceIte]
+            rw [hexp]; dsimp only [stepSingle]; rw [hclsSite]
+            simp only [hle', ↓reduceIte, hdeadNil, List.isEmpty_nil, List.length_nil, deadResetBlocks, beq_self_eq_true]
             refine (getElem?_append_right_add _ _ k ?_).trans hk
             simp only [List.length_append, List.length_cons, List.length_nil,
               mkSharedIncBlocks_length, mkSharedDecBlocks_length, live]
@@ -2647,24 +2742,27 @@ theorem inl_reset_hot_prefix {l : Layout} {raw : Lir.Program}
         endLbl := by
           have := hcp.endLbl
           rw [hrest, stmtsExtra_cons_nonPair hnp, stmtExtra, hclsSite] at this
-          simp only [siteExtra, hle', ↓reduceIte] at this
+          simp only [siteExtra, hle', ↓reduceIte, hdBlk] at this
           dsimp only [Lir.Label, live] at this ⊢; omega }
       obtain ⟨jb, _, hj0, hjp, _, _, _⟩ :=
         ChunkPos.firstBlock_of_expandStmts l (newLabel l F) B.term B.cold restStmts
-          (fr.label + 8 + 5 * live.length) (tmp + 3 + dead.length + 3 * live.length) [dst] []
+          (fr.label + 8 + 5 * live.length) (tmp + 3 + 0 + 3 * live.length) [dst] []
       have hbJ : (inlineFunc l F).blocks[fr.label + 8 + 5 * live.length]? = some jb := by
         simpa using cpNext.blocksMatch 0 jb hj0
       refine ⟨hjEq ▸ ⟨_, _, _, _, cpNext⟩, ?_, ?_, ?_, hjEq ▸ ⟨jb, hbJ, hjp⟩⟩
-      · simpa using hcp.blocksMatch 0 _ (by rw [hexp]; dsimp only [stepSingle]; rw [hclsSite]; simp only [hle', ↓reduceIte]; rfl)
-      · exact hcp.blocksMatch 1 _ (by rw [hexp]; dsimp only [stepSingle]; rw [hclsSite]; simp only [hle', ↓reduceIte]; rfl)
-      · have h2 := hcp.blocksMatch 2 _ (by rw [hexp]; dsimp only [stepSingle]; rw [hclsSite]; simp only [hle', ↓reduceIte]; rfl)
-        have hhot : hotBody = mkDeadLoads x (tmp + 1) dead ++ mkShellStores x hdr lay.nobj ++
-            mkDeadDecs l.decProc (tmp + 1) dead := by simp only [hotBody, hdEq]
-        rw [hjEq, hhot]; exact h2
+      · simpa using hcp.blocksMatch 0 _ (by
+          rw [hexp]; dsimp only [stepSingle]; rw [hclsSite]
+          simp only [hle', ↓reduceIte, hdeadNil, List.isEmpty_nil, List.length_nil, deadResetBlocks, beq_self_eq_true]; rfl)
+      · exact hcp.blocksMatch 1 _ (by
+          rw [hexp]; dsimp only [stepSingle]; rw [hclsSite]
+          simp only [hle', ↓reduceIte, hdeadNil, List.isEmpty_nil, List.length_nil, deadResetBlocks, beq_self_eq_true]; rfl)
+      · have h2 := hcp.blocksMatch 2 _ (by
+          rw [hexp]; dsimp only [stepSingle]; rw [hclsSite]
+          simp only [hle', ↓reduceIte, hdeadNil, List.isEmpty_nil, List.length_nil, deadResetBlocks, beq_self_eq_true]; rfl)
+        simpa [hjEq, mkDeadLoads, hdr] using h2
     · have hjEq : joinLbl = fr.label + 4 := by simp [joinLbl, hle]
-      have hdEq : deadBase = tmp + 2 := by simp [deadBase, hle]
       have hle' : ¬ (liveFields lay.nobj mask).length ≤ maxInlineResetLive := hle
-      have cpNext : ChunkAt l F b B (rawPos + 1) (fr.label + 4) 0 (tmp + 2 + dead.length) [dst] [] restStmts := {
+      have cpNext : ChunkAt l F b B (rawPos + 1) (fr.label + 4) 0 (tmp + 2 + 0) [dst] [] restStmts := {
         bLookup := hcp.bLookup
         tmpGe := by have := hcp.tmpGe; omega
         split := by
@@ -2675,28 +2773,32 @@ theorem inl_reset_hot_prefix {l : Layout} {raw : Lir.Program}
         posLe := by omega
         blocksMatch := fun k blk hk => by
           have h := hcp.blocksMatch (4 + k) blk (by
-            rw [hexp]; dsimp only [stepSingle]; rw [hclsSite]; simp only [hle', ↓reduceIte]
+            rw [hexp]; dsimp only [stepSingle]; rw [hclsSite]
+            simp only [hle', ↓reduceIte, hdeadNil, List.isEmpty_nil, List.length_nil, deadResetBlocks, beq_self_eq_true]
             rw [Nat.add_comm 4 k]; exact hk)
           simpa [Nat.add_assoc] using h
         inPosEq := rfl
         endLbl := by
           have := hcp.endLbl
           rw [hrest, stmtsExtra_cons_nonPair hnp, stmtExtra, hclsSite] at this
-          simp only [siteExtra, hle', ↓reduceIte] at this
+          simp only [siteExtra, hle', ↓reduceIte, hdBlk] at this
           dsimp only [Lir.Label, live] at this ⊢; omega }
       obtain ⟨jb, _, hj0, hjp, _, _, _⟩ :=
-        ChunkPos.firstBlock_of_expandStmts l (newLabel l F) B.term B.cold restStmts (fr.label + 4) (tmp + 2 + dead.length) [dst] []
+        ChunkPos.firstBlock_of_expandStmts l (newLabel l F) B.term B.cold restStmts (fr.label + 4) (tmp + 2 + 0) [dst] []
       have hbJ : (inlineFunc l F).blocks[fr.label + 4]? = some jb := by
         simpa using cpNext.blocksMatch 0 jb hj0
       refine ⟨hjEq ▸ ⟨_, _, _, _, cpNext⟩, ?_, ?_, ?_, hjEq ▸ ⟨jb, hbJ, hjp⟩⟩
-      · simpa using hcp.blocksMatch 0 _ (by rw [hexp]; dsimp only [stepSingle]; rw [hclsSite]; simp only [hle', ↓reduceIte]; rfl)
-      · exact hcp.blocksMatch 1 _ (by rw [hexp]; dsimp only [stepSingle]; rw [hclsSite]; simp only [hle', ↓reduceIte]; rfl)
-      · have h2 := hcp.blocksMatch 2 _ (by rw [hexp]; dsimp only [stepSingle]; rw [hclsSite]; simp only [hle', ↓reduceIte]; rfl)
-        have hhot : hotBody = mkDeadLoads x (tmp + 2) dead ++ mkShellStores x hdr lay.nobj ++
-            mkDeadDecs l.decProc (tmp + 2) dead := by simp only [hotBody, hdEq]
-        rw [hjEq, hhot]; exact h2
-  obtain ⟨hcpNext, hb0, hb1, hb2, hjoin⟩ := hsetup
-  have hdeadGe : tmp + 1 ≤ deadBase := by dsimp only [deadBase]; split <;> omega
+      · simpa using hcp.blocksMatch 0 _ (by
+          rw [hexp]; dsimp only [stepSingle]; rw [hclsSite]
+          simp only [hle', ↓reduceIte, hdeadNil, List.isEmpty_nil, List.length_nil, deadResetBlocks, beq_self_eq_true]; rfl)
+      · exact hcp.blocksMatch 1 _ (by
+          rw [hexp]; dsimp only [stepSingle]; rw [hclsSite]
+          simp only [hle', ↓reduceIte, hdeadNil, List.isEmpty_nil, List.length_nil, deadResetBlocks, beq_self_eq_true]; rfl)
+      · have h2 := hcp.blocksMatch 2 _ (by
+          rw [hexp]; dsimp only [stepSingle]; rw [hclsSite]
+          simp only [hle', ↓reduceIte, hdeadNil, List.isEmpty_nil, List.length_nil, deadResetBlocks, beq_self_eq_true]; rfl)
+        simpa [hjEq, mkDeadLoads, hdr] using h2
+  obtain ⟨hcpNext, hb0, hb1, hb2, jb, hbJ, hjp⟩ := hsetup
   have hpos0 : fr.pos = acc.reverse.toArray.size := by simp [hcp.inPosEq]
   unfold evalUniqueCheck at huniq
   have htagF : Lir.Cond.holds .tnz .w64 xVal 1 = false := by
@@ -2732,20 +2834,277 @@ theorem inl_reset_hot_prefix {l : Layout} {raw : Lir.Program}
       apply Lir.semStep_next.mpr
       rw [Lir.step_term (fr := { fr with label := fr.label + 1, pos := 1, env := env1 }) hF' hb1 rfl]
       simp [Lir.Arg.eval, env1, heq0, Lir.takeEdge, Lir.evalArgs, hb2, Lir.bindParams]
+    have hbody2S : ({ body := (mkShellStores x hdr lay.nobj).toArray, term := .jump ⟨joinLbl, [.v x]⟩, cold := B.cold } : Lir.Block).body.toList =
+        [] ++ mkShellStores x hdr lay.nobj ++ [] := by simp
+    have hsh := exec_mkShellStores (p := inl) (F := inlineFunc l F) (fn := fr.fn) (lbl := fr.label + 2)
+      (x := x) (xVal := xVal) (hdr := hdr) (ctx := ctx) (rest := rest) hF' hb2 hx1 hbody2S (mem := mem)
+    rw [hws] at hsh
+    have hfr2 : ({ fn := fr.fn, label := fr.label + 2, pos := 0, env := env1, dsts := [] } : Lir.Frame) =
+        { fr with label := fr.label + 2, pos := 0, env := env1 } := by
+      cases fr; dsimp only at hdsts; subst hdsts; rfl
+    have hsh' : Sem.Star (Lir.semStep inl)
+        { mem, ctx, stack := { fr with label := fr.label + 2, pos := 0, env := env1 } :: rest } 0
+        { mem := mem₁, ctx, stack := { fr with label := fr.label + 2, pos := 1 + lay.nobj, env := env1, dsts := [] } :: rest } := by
+      simpa [hfr2] using hsh
+    have hfwd : ¬ (joinLbl ≤ fr.label + 2) := by
+      dsimp only [joinLbl, Lir.Label]; split <;> omega
+    have s4 : Lir.semStep inl
+        { mem := mem₁, ctx, stack := { fr with label := fr.label + 2, pos := 1 + lay.nobj, env := env1, dsts := [] } :: rest } =
+        .next { mem := mem₁, ctx, stack := { fr with label := joinLbl, pos := 0, env := env1.insert dst xVal, dsts := [] } :: rest } false := by
+      apply Lir.semStep_next.mpr
+      rw [Lir.step_term (fr := { fr with label := fr.label + 2, pos := 1 + lay.nobj, env := env1, dsts := [] })
+        hF' hb2 (by simp [mkShellStores_length])]
+      simp [Lir.Arg.eval, hx1, Lir.takeEdge, Lir.evalArgs, hbJ, hjp, Lir.bindParams, hfwd]
+    exact ⟨hcpNext, env1.insert dst xVal, _, s1,
+      .free s2 (.free s3 (hsh'.trans (.free s4 (.refl _)))),
+      (AgreeBelow.refl.insert_ge hcp.tmpGe cnt).insert_same dst xVal⟩
+
+/-- Helper: advance `inl` on `reset` (dynamic) when `evalUniqueCheck xVal mem = .unique` and
+`0 < (deadFields lay.nobj mask).length`, running `mkDeadLoads` + `mkShellStores` in block
+`fr.label + 2` and exposing `DeadDecChainShape` at `fr.label + 2`. -/
+theorem inl_reset_hot_cons_prefix {l : Layout} {raw : Lir.Program}
+    {F : Lir.Func} {B : Lir.Block} {fr : Lir.Frame} {rest : List Lir.Frame}
+    {mem mem₁ : X86.Memory} {ctx : Lir.Word} {b rawPos tmp : Nat} {params : List Lir.VReg}
+    {acc rest0 restStmts : List Lir.Stmt} {dst x : Lir.VReg} {idx : Nat}
+    {lay : Rt.Rc.CellLayout} {cls : Nat} {mask xVal : Lir.Word} {allVals : List Lir.Word}
+    (hltFn : fr.fn < l.sourceCount) (hF : raw.funcs[fr.fn]? = some F)
+    (hdsts : fr.dsts = [])
+    (hcp : ChunkAt l F b B rawPos fr.label fr.pos tmp params acc rest0)
+    (hrest : rest0 = .call [dst] (l.resetWrapper idx) [.v x, .imm mask] :: restStmts)
+    (hnp : ∀ s2 rest2, restStmts = s2 :: rest2 →
+      classifyPair l (.call [dst] (l.resetWrapper idx) [.v x, .imm mask]) s2 = none)
+    (hclsSite : classify l (.call [dst] (l.resetWrapper idx) [.v x, .imm mask]) =
+      some (.reset dst x idx lay cls mask))
+    (hposB : rawPos < B.body.size)
+    (hgetB : B.body[rawPos] = .call [dst] (l.resetWrapper idx) [.v x, .imm mask])
+    (hx : fr.env[x]? = some xVal) (hxLt : (x : Nat) < freshBase F)
+    (huniq : evalUniqueCheck xVal mem = .unique)
+    (hdeadPos : 0 < (deadFields lay.nobj mask).length)
+    (hlf : loadFieldsMem mem xVal (List.range lay.nobj) = some allVals)
+    (hws : writeShellMem mem xVal (Rt.Rc.dynamicHeader lay.nobj cls lay.tag 1) lay.nobj = some mem₁) :
+    let inl := inlineProgram l raw
+    let dead := deadFields lay.nobj mask
+    let live := liveFields lay.nobj mask
+    let dBlks := 2 * dead.length
+    let joinLbl := if live.length ≤ maxInlineResetLive then fr.label + 7 + dBlks + 5 * live.length else fr.label + 3 + dBlks
+    let deadBase := if live.length ≤ maxInlineResetLive then tmp + 1 else tmp + 2
+    ChunkPos l F b B (rawPos + 1) joinLbl 0 ∧
+    DeadDecChainShape l.decProc (inlineFunc l F) (fr.label + 2) deadBase ⟨joinLbl, [.v x]⟩ dead.length (dead.length + (1 + lay.nobj)) ∧
+    (∃ jb, (inlineFunc l F).blocks[joinLbl]? = some jb ∧ jb.params = [dst]) ∧
+    ∃ env' s₂,
+      Lir.semStep inl { mem, ctx, stack := fr :: rest } = .next s₂ false ∧
+      Sem.Star (Lir.semStep inl) s₂ 0
+        { mem := mem₁, ctx, stack :=
+          { fr with label := fr.label + 2, pos := dead.length + (1 + lay.nobj), env := env', dsts := [] } :: rest } ∧
+      AgreeBelow (freshBase F) fr.env env' ∧
+      env'[x]? = some xVal ∧
+      (∀ i, (hi : i < dead.length) →
+        env'[deadBase + i]? = some (allVals[dead[i]]'(by
+          have h1 := loadFieldsMem_length hlf; simp at h1
+          have h2 := deadFields_lt lay.nobj mask (List.getElem_mem hi); omega))) := by
+  intro inl dead live dBlks joinLbl deadBase
+  let hdr := Rt.Rc.dynamicHeader lay.nobj cls lay.tag 1
+  let hotPre : Array Lir.Stmt :=
+    (mkDeadLoads x deadBase dead ++ mkShellStores x hdr lay.nobj).toArray
+  have hhotPreSz : hotPre.size = dead.length + (1 + lay.nobj) := by
+    simp [hotPre, mkDeadLoads_length, mkShellStores_length]
+  have hneEmpty : (deadFields lay.nobj mask).isEmpty = false := by
+    cases hd : deadFields lay.nobj mask with
+    | nil => rw [hd] at hdeadPos; simp at hdeadPos
+    | cons _ _ => rfl
+  have hdBlk : deadResetBlocks (deadFields lay.nobj mask).length = dBlks :=
+    deadResetBlocks_eq_two_mul_of_pos hdeadPos
+  have hexp : expandStmts l (newLabel l F) B.term B.cold rest0 fr.label tmp params acc =
+      let r := stepSingle l B.cold (.call [dst] (l.resetWrapper idx) [.v x, .imm mask]) fr.label tmp params acc
+      let t := expandStmts l (newLabel l F) B.term B.cold restStmts r.2.1 r.2.2.1 r.2.2.2.1 r.2.2.2.2
+      (r.1 ++ t.1, t.2) := by
+    rw [hrest, expandStmts_cons_single _ _ _ _ _ _ _ _ _ _ hnp]
+  have hF' : inl.funcs[fr.fn]? = some (inlineFunc l F) := by
+    rw [inlineProgram_get_lt l raw hltFn, hF]; rfl
+  have hsetup :
+      ChunkPos l F b B (rawPos + 1) joinLbl 0 ∧
+      (inlineFunc l F).blocks[fr.label]? = some {
+        params, body := acc.reverse.toArray,
+        term := .br .tnz .w64 (.v x) (.imm 1) ⟨fr.label + 2 + dBlks, []⟩ ⟨fr.label + 1, []⟩, cold := B.cold } ∧
+      (inlineFunc l F).blocks[fr.label + 1]? = some {
+        body := #[.assign tmp (.load .w32 .zero (cellAddr x 4))],
+        term := .br .eq .w32 (.v tmp) (.imm 0) ⟨fr.label + 2, []⟩ ⟨fr.label + 2 + dBlks, []⟩, cold := B.cold } ∧
+      (∀ k blk, (mkDeadDecChain l.decProc deadBase B.cold ⟨joinLbl, [.v x]⟩ [] hotPre (fr.label + 2) dead.length)[k]? = some blk →
+        (inlineFunc l F).blocks[(fr.label + 2) + k]? = some blk) ∧
+      (∃ jb, (inlineFunc l F).blocks[joinLbl]? = some jb ∧ jb.params = [dst]) := by
+    by_cases hle : live.length ≤ maxInlineResetLive
+    · have hjEq : joinLbl = fr.label + 7 + dBlks + 5 * live.length := by simp [joinLbl, hle]
+      have hdEq : deadBase = tmp + 1 := by simp [deadBase, hle]
+      have hle' : (liveFields lay.nobj mask).length ≤ maxInlineResetLive := hle
+      have hchainLen : (mkDeadDecChain l.decProc (tmp + 1) B.cold ⟨fr.label + 7 + dBlks + 5 * live.length, [.v x]⟩
+          [] (mkDeadLoads x (tmp + 1) dead ++ mkShellStores x hdr lay.nobj).toArray (fr.label + 2) dead.length).length = dBlks := by
+        simpa [dBlks] using mkDeadDecChain_length l.decProc (tmp + 1) B.cold _ [] _ (fr.label + 2) dead.length
+      have cpNext : ChunkAt l F b B (rawPos + 1) (fr.label + 7 + dBlks + 5 * live.length) 0
+          (tmp + 3 + dead.length + 3 * live.length) [dst] [] restStmts := {
+        bLookup := hcp.bLookup
+        tmpGe := by have := hcp.tmpGe; omega
+        split := by
+          have htake : B.body.toList.take (rawPos + 1) =
+              B.body.toList.take rawPos ++ [.call [dst] (l.resetWrapper idx) [.v x, .imm mask]] := by
+            rw [List.take_add_one, Array.getElem?_toList, Array.getElem?_eq_getElem hposB, hgetB]; simp
+          rw [htake, List.append_assoc]; simpa [hrest] using hcp.split
+        posLe := by omega
+        blocksMatch := fun k blk hk => by
+          have h := hcp.blocksMatch ((7 + dBlks + 5 * live.length) + k) blk (by
+            rw [hexp]; dsimp only [stepSingle]; rw [hclsSite]
+            simp only [hle', ↓reduceIte, hdBlk, hneEmpty, Bool.false_eq_true]
+            refine (getElem?_append_right_add _ _ k ?_).trans hk
+            simp only [List.length_append, List.length_cons, List.length_nil,
+              mkDeadDecChain_length, mkSharedIncBlocks_length, mkSharedDecBlocks_length, live, dead, dBlks]
+            omega)
+          simpa [Nat.add_assoc] using h
+        inPosEq := rfl
+        endLbl := by
+          have := hcp.endLbl
+          rw [hrest, stmtsExtra_cons_nonPair hnp, stmtExtra, hclsSite] at this
+          simp only [siteExtra, hle', ↓reduceIte, hdBlk] at this
+          dsimp only [Lir.Label, live, dBlks] at this ⊢; omega }
+      obtain ⟨jb, _, hj0, hjp, _, _, _⟩ :=
+        ChunkPos.firstBlock_of_expandStmts l (newLabel l F) B.term B.cold restStmts
+          (fr.label + 7 + dBlks + 5 * live.length) (tmp + 3 + dead.length + 3 * live.length) [dst] []
+      have hbJ : (inlineFunc l F).blocks[fr.label + 7 + dBlks + 5 * live.length]? = some jb := by
+        simpa using cpNext.blocksMatch 0 jb hj0
+      refine ⟨hjEq ▸ ⟨_, _, _, _, cpNext⟩, ?_, ?_, ?_, hjEq ▸ ⟨jb, hbJ, hjp⟩⟩
+      · simpa [hdBlk] using hcp.blocksMatch 0 _ (by
+          rw [hexp]; dsimp only [stepSingle]; rw [hclsSite]
+          simp only [hle', ↓reduceIte, hdBlk, hneEmpty, Bool.false_eq_true]; rfl)
+      · exact hcp.blocksMatch 1 _ (by
+          rw [hexp]; dsimp only [stepSingle]; rw [hclsSite]
+          simp only [hle', ↓reduceIte, hdBlk, hneEmpty, Bool.false_eq_true]; rfl)
+      · intro k blk hk
+        have hk' : (mkDeadDecChain l.decProc (tmp + 1) B.cold ⟨fr.label + 7 + dBlks + 5 * live.length, [.v x]⟩
+            [] (mkDeadLoads x (tmp + 1) dead ++ mkShellStores x hdr lay.nobj).toArray (fr.label + 2) dead.length)[k]? = some blk := by
+          simpa [hjEq, hdEq, hotPre] using hk
+        have hkLt : k < dBlks := by
+          rw [← hchainLen]; exact lt_length_of_getElem?_eq_some hk'
+        have h := hcp.blocksMatch (2 + k) blk (by
+          rw [hexp]; dsimp only [stepSingle]; rw [hclsSite]
+          simp only [hle', ↓reduceIte, hdBlk, hneEmpty, Bool.false_eq_true, List.append_assoc]
+          refine (getElem?_append_right_add [_, _] _ k (by rfl)).trans ?_
+          exact (List.getElem?_append_left (by rw [mkDeadDecChain_length]; exact hkLt)).trans hk')
+        simpa [Nat.add_assoc] using h
+    · have hjEq : joinLbl = fr.label + 3 + dBlks := by simp [joinLbl, hle]
+      have hdEq : deadBase = tmp + 2 := by simp [deadBase, hle]
+      have hle' : ¬ (liveFields lay.nobj mask).length ≤ maxInlineResetLive := hle
+      have hchainLen : (mkDeadDecChain l.decProc (tmp + 2) B.cold ⟨fr.label + 3 + dBlks, [.v x]⟩
+          [] (mkDeadLoads x (tmp + 2) dead ++ mkShellStores x hdr lay.nobj).toArray (fr.label + 2) dead.length).length = dBlks := by
+        simpa [dBlks] using mkDeadDecChain_length l.decProc (tmp + 2) B.cold _ [] _ (fr.label + 2) dead.length
+      have cpNext : ChunkAt l F b B (rawPos + 1) (fr.label + 3 + dBlks) 0 (tmp + 2 + dead.length) [dst] [] restStmts := {
+        bLookup := hcp.bLookup
+        tmpGe := by have := hcp.tmpGe; omega
+        split := by
+          have htake : B.body.toList.take (rawPos + 1) =
+              B.body.toList.take rawPos ++ [.call [dst] (l.resetWrapper idx) [.v x, .imm mask]] := by
+            rw [List.take_add_one, Array.getElem?_toList, Array.getElem?_eq_getElem hposB, hgetB]; simp
+          rw [htake, List.append_assoc]; simpa [hrest] using hcp.split
+        posLe := by omega
+        blocksMatch := fun k blk hk => by
+          have h := hcp.blocksMatch ((3 + dBlks) + k) blk (by
+            rw [hexp]; dsimp only [stepSingle]; rw [hclsSite]
+            simp only [hle', ↓reduceIte, hdBlk, hneEmpty, Bool.false_eq_true]
+            refine (getElem?_append_right_add _ _ k ?_).trans hk
+            simp only [List.length_append, List.length_cons, List.length_nil,
+              mkDeadDecChain_length, dead, dBlks]
+            omega)
+          simpa [Nat.add_assoc] using h
+        inPosEq := rfl
+        endLbl := by
+          have := hcp.endLbl
+          rw [hrest, stmtsExtra_cons_nonPair hnp, stmtExtra, hclsSite] at this
+          simp only [siteExtra, hle', ↓reduceIte, hdBlk] at this
+          dsimp only [Lir.Label, live, dBlks] at this ⊢; omega }
+      obtain ⟨jb, _, hj0, hjp, _, _, _⟩ :=
+        ChunkPos.firstBlock_of_expandStmts l (newLabel l F) B.term B.cold restStmts (fr.label + 3 + dBlks) (tmp + 2 + dead.length) [dst] []
+      have hbJ : (inlineFunc l F).blocks[fr.label + 3 + dBlks]? = some jb := by
+        simpa using cpNext.blocksMatch 0 jb hj0
+      refine ⟨hjEq ▸ ⟨_, _, _, _, cpNext⟩, ?_, ?_, ?_, hjEq ▸ ⟨jb, hbJ, hjp⟩⟩
+      · simpa [hdBlk] using hcp.blocksMatch 0 _ (by
+          rw [hexp]; dsimp only [stepSingle]; rw [hclsSite]
+          simp only [hle', ↓reduceIte, hdBlk, hneEmpty, Bool.false_eq_true]; rfl)
+      · exact hcp.blocksMatch 1 _ (by
+          rw [hexp]; dsimp only [stepSingle]; rw [hclsSite]
+          simp only [hle', ↓reduceIte, hdBlk, hneEmpty, Bool.false_eq_true]; rfl)
+      · intro k blk hk
+        have hk' : (mkDeadDecChain l.decProc (tmp + 2) B.cold ⟨fr.label + 3 + dBlks, [.v x]⟩
+            [] (mkDeadLoads x (tmp + 2) dead ++ mkShellStores x hdr lay.nobj).toArray (fr.label + 2) dead.length)[k]? = some blk := by
+          simpa [hjEq, hdEq, hotPre] using hk
+        have hkLt : k < dBlks := by
+          rw [← hchainLen]; exact lt_length_of_getElem?_eq_some hk'
+        have h := hcp.blocksMatch (2 + k) blk (by
+          rw [hexp]; dsimp only [stepSingle]; rw [hclsSite]
+          simp only [hle', ↓reduceIte, hdBlk, hneEmpty, Bool.false_eq_true, List.append_assoc]
+          refine (getElem?_append_right_add [_, _] _ k (by rfl)).trans ?_
+          exact (List.getElem?_append_left (by rw [mkDeadDecChain_length]; exact hkLt)).trans hk')
+        simpa [Nat.add_assoc] using h
+  obtain ⟨hcpNext, hb0, hb1, hchainBlks, hjoin⟩ := hsetup
+  have hltDone : (fr.label + 2) + 2 * dead.length ≤ joinLbl := by
+    dsimp only [joinLbl, dBlks, Lir.Label]; split <;> omega
+  have hshape0 := mkDeadDecChain_shape hdeadPos hltDone hchainBlks
+  have hshape : DeadDecChainShape l.decProc (inlineFunc l F) (fr.label + 2) deadBase ⟨joinLbl, [.v x]⟩
+      dead.length (dead.length + (1 + lay.nobj)) := by
+    rwa [hhotPreSz] at hshape0
+  let blk2 : Lir.Block :=
+    { params := [], body := hotPre,
+      term := .br .tnz .w64 (.v deadBase) (.imm 1)
+        (if 1 == dead.length then ⟨joinLbl, [.v x]⟩ else ⟨(fr.label + 2) + 2, []⟩)
+        ⟨(fr.label + 2) + 1, []⟩,
+      cold := B.cold }
+  have hb2 : (inlineFunc l F).blocks[fr.label + 2]? = some blk2 := by
+    simpa using hchainBlks 0 blk2
+      (mkDeadDecChain_get_zero l.decProc deadBase B.cold ⟨joinLbl, [.v x]⟩ [] hotPre (fr.label + 2) hdeadPos)
+  have hdeadGe : tmp + 1 ≤ deadBase := by dsimp only [deadBase]; split <;> omega
+  have hpos0 : fr.pos = acc.reverse.toArray.size := by simp [hcp.inPosEq]
+  unfold evalUniqueCheck at huniq
+  have htagF : Lir.Cond.holds .tnz .w64 xVal 1 = false := by
+    cases ht : Lir.Cond.holds .tnz .w64 xVal 1
+    · rfl
+    · simp [ht] at huniq
+  simp only [htagF, Bool.false_eq_true, ↓reduceIte] at huniq
+  cases hlc : Lir.loadWord mem .w32 .zero (xVal + Lir.dispWord 4) with
+  | none => simp [hlc] at huniq
+  | some cnt =>
+    simp only [hlc] at huniq
+    have hz : (X86.Width.w32.truncate cnt).toNat = 0 := by
+      by_cases h0 : (X86.Width.w32.truncate cnt).toNat = 0
+      · exact h0
+      · simp [h0] at huniq
+    have heq0 : Lir.Cond.holds .eq .w32 cnt 0 = true := by rw [w32_eq_zero]; simp [hz]
+    have s1 : Lir.semStep inl { mem, ctx, stack := fr :: rest } =
+        .next { mem, ctx, stack := { fr with label := fr.label + 1, pos := 0 } :: rest } false := by
+      apply Lir.semStep_next.mpr
+      rw [Lir.step_term hF' hb0 hpos0]
+      simp [Lir.Arg.eval, hx, htagF, Lir.takeEdge, Lir.evalArgs, hb1, Lir.bindParams]
+    let env1 := fr.env.insert tmp cnt
+    have hx1 : env1[x]? = some xVal := by
+      rw [Lir.env_insert_ne _ _ (by dsimp only [Lir.VReg] at hxLt ⊢; have := hcp.tmpGe; omega), hx]
+    have s2 : Lir.semStep inl { mem, ctx, stack := { fr with label := fr.label + 1, pos := 0 } :: rest } =
+        .next { mem, ctx, stack := { fr with label := fr.label + 1, pos := 1, env := env1 } :: rest } false := by
+      apply Lir.semStep_next.mpr
+      exact Lir.step_stmt (fr := { fr with label := fr.label + 1, pos := 0 }) (ρ' := env1) (mem' := mem)
+        hF' hb1 (by simp) rfl rfl
+        (by simp [cellAddr, Lir.Stmt.exec, Lir.Rhs.eval, addr_cell fr.env ctx x xVal 4 hx, hlc, env1])
+    have s3 : Lir.semStep inl { mem, ctx, stack := { fr with label := fr.label + 1, pos := 1, env := env1 } :: rest } =
+        .next { mem, ctx, stack := { fr with label := fr.label + 2, pos := 0, env := env1 } :: rest } false := by
+      apply Lir.semStep_next.mpr
+      rw [Lir.step_term (fr := { fr with label := fr.label + 1, pos := 1, env := env1 }) hF' hb1 rfl]
+      simp [Lir.Arg.eval, env1, heq0, Lir.takeEdge, Lir.evalArgs, hb2, blk2, Lir.bindParams]
     obtain ⟨deadVals, hdeadLoad, _, hdeadGet⟩ :=
       loadFieldsMem_sublist hlf dead (fun j hj => deadFields_lt lay.nobj mask hj)
-    have hbody2L : ({ body := hotBody.toArray, term := .jump ⟨joinLbl, [.v x]⟩, cold := B.cold } : Lir.Block).body.toList =
-        [] ++ mkDeadLoads x deadBase dead ++ (mkShellStores x hdr lay.nobj ++ mkDeadDecs l.decProc deadBase dead) := by
-      simp [hotBody, List.append_assoc]
+    have hbody2L : blk2.body.toList = [] ++ mkDeadLoads x deadBase dead ++ mkShellStores x hdr lay.nobj := by
+      simp [blk2, hotPre]
     obtain ⟨env', hdlStar, hagD, hvalsD⟩ :=
       exec_mkDeadLoads (p := inl) (F := inlineFunc l F) (fn := fr.fn) (lbl := fr.label + 2)
         (x := x) (xVal := xVal) (ctx := ctx) (rest := rest) hF' hb2
         (by dsimp only [Lir.VReg] at hxLt ⊢; have := hcp.tmpGe; omega) hx1 hbody2L hdeadLoad
     have hx' : env'[x]? = some xVal := by
       rw [hagD x (by dsimp only [Lir.VReg] at hxLt ⊢; have := hcp.tmpGe; omega)]; exact hx1
-    have hbody2S : ({ body := hotBody.toArray, term := .jump ⟨joinLbl, [.v x]⟩, cold := B.cold } : Lir.Block).body.toList =
-        mkDeadLoads x deadBase dead ++ mkShellStores x hdr lay.nobj ++ mkDeadDecs l.decProc deadBase dead := by
-      simp [hotBody]
+    have hbody2S : blk2.body.toList = mkDeadLoads x deadBase dead ++ mkShellStores x hdr lay.nobj ++ [] := by
+      simp [blk2, hotPre]
     have hsh := exec_mkShellStores (p := inl) (F := inlineFunc l F) (fn := fr.fn) (lbl := fr.label + 2)
       (x := x) (xVal := xVal) (hdr := hdr) (ctx := ctx) (rest := rest) hF' hb2 hx' hbody2S (mem := mem)
     rw [hws] at hsh
@@ -2760,7 +3119,7 @@ theorem inl_reset_hot_prefix {l : Layout} {raw : Lir.Program}
         { mem, ctx, stack := { fr with label := fr.label + 2, pos := dead.length, env := env', dsts := [] } :: rest } 0
         { mem := mem₁, ctx, stack := { fr with label := fr.label + 2, pos := dead.length + (1 + lay.nobj), env := env', dsts := [] } :: rest } := by
       simpa [mkDeadLoads_length] using hsh
-    refine ⟨hcpNext, hb2, hjoin, env', _, s1,
+    refine ⟨hcpNext, hshape, hjoin, env', _, s1,
       .free s2 (.free s3 (hdlStar'.trans hsh')),
       fun r hr => by
         rw [hagD r (by dsimp only [Lir.VReg]; have := hcp.tmpGe; omega),
@@ -2788,9 +3147,10 @@ theorem inl_reset_shared_exec {l : Layout} {raw : Lir.Program} (hr : RuntimeFunc
     (hshared : evalUniqueCheck xVal mem = .shared)
     (hle : (liveFields lay.nobj mask).length ≤ maxInlineResetLive) :
     let inl := inlineProgram l raw
+    let dBlks := deadResetBlocks (deadFields lay.nobj mask).length
     let live := liveFields lay.nobj mask
-    let decLbl := fr.label + 3 + 5 * live.length
-    let joinLbl := fr.label + 8 + 5 * live.length
+    let decLbl := fr.label + 2 + dBlks + 5 * live.length
+    let joinLbl := fr.label + 7 + dBlks + 5 * live.length
     let pFr0 : Lir.Frame := { fn := l.decProc, label := 0, pos := 0, env := ({} : Lir.Env).insert 0 xVal }
     ChunkPos l F b B (rawPos + 1) joinLbl 0 ∧
     (∃ jb, (inlineFunc l F).blocks[joinLbl]? = some jb ∧ jb.params = [dst]) ∧
@@ -2817,14 +3177,21 @@ theorem inl_reset_shared_exec {l : Layout} {raw : Lir.Program} (hr : RuntimeFunc
           Sem.Star (Lir.semStep inl) s₂ 1
             { mem := mem₁, ctx, stack := pFr0 :: { fr with label := decLbl + 4, pos := 1, env := env1, dsts := [] } :: rest } ∧
           AgreeBelow (freshBase F) fr.env env1 := by
-  intro inl live decLbl joinLbl pFr0
+  intro inl dBlks live decLbl joinLbl pFr0
   let dead := deadFields lay.nobj mask
   let hdr := Rt.Rc.dynamicHeader lay.nobj cls lay.tag 1
-  let sharedLbl := fr.label + 3
+  let sharedLbl := fr.label + 2 + dBlks
+  let hotPre : Array Lir.Stmt := (mkDeadLoads x (tmp + 1) dead ++ mkShellStores x hdr lay.nobj).toArray
+  let hotBlks : List Lir.Block :=
+    if dead.isEmpty then [{ body := hotPre, term := .jump ⟨joinLbl, [.v x]⟩, cold := B.cold }]
+    else mkDeadDecChain l.decProc (tmp + 1) B.cold ⟨joinLbl, [.v x]⟩ [] hotPre (fr.label + 2) dead.length
   let incBlks := mkSharedIncBlocks x sharedLbl (tmp + 1 + dead.length) live
   let decBlks := mkSharedDecBlocks l.decProc x decLbl (tmp + 1 + dead.length + 3 * live.length) ⟨joinLbl, [.imm 1]⟩
+  have hhotLen : hotBlks.length = dBlks := hotBlks_length l.decProc (tmp + 1) B.cold ⟨joinLbl, [.v x]⟩ hotPre (fr.label + 2) dead
   have hincLen : incBlks.length = 5 * live.length := mkSharedIncBlocks_length ..
   have hdecLen : decBlks.length = 5 := mkSharedDecBlocks_length ..
+  have hdPos : 1 ≤ dBlks := by
+    dsimp only [dBlks, deadResetBlocks]; cases hd : (deadFields lay.nobj mask).length <;> simp; omega
   have hexp : expandStmts l (newLabel l F) B.term B.cold rest0 fr.label tmp params acc =
       let r := stepSingle l B.cold (.call [dst] (l.resetWrapper idx) [.v x, .imm mask]) fr.label tmp params acc
       let t := expandStmts l (newLabel l F) B.term B.cold restStmts r.2.1 r.2.2.1 r.2.2.2.1 r.2.2.2.2
@@ -2834,13 +3201,10 @@ theorem inl_reset_shared_exec {l : Layout} {raw : Lir.Program} (hr : RuntimeFunc
       [({ params, body := acc.reverse.toArray,
           term := .br .tnz .w64 (.v x) (.imm 1) ⟨sharedLbl, []⟩ ⟨fr.label + 1, []⟩, cold := B.cold } : Lir.Block),
        { body := #[.assign tmp (.load .w32 .zero (cellAddr x 4))],
-         term := .br .eq .w32 (.v tmp) (.imm 0) ⟨fr.label + 2, []⟩ ⟨sharedLbl, []⟩, cold := B.cold },
-       { body := (mkDeadLoads x (tmp + 1) dead ++ mkShellStores x hdr lay.nobj ++
-           mkDeadDecs l.decProc (tmp + 1) dead).toArray,
-         term := .jump ⟨joinLbl, [.v x]⟩, cold := B.cold }] ++
-      (incBlks ++ (decBlks ++
+         term := .br .eq .w32 (.v tmp) (.imm 0) ⟨fr.label + 2, []⟩ ⟨sharedLbl, []⟩, cold := B.cold }] ++
+      (hotBlks ++ (incBlks ++ (decBlks ++
         (expandStmts l (newLabel l F) B.term B.cold restStmts joinLbl
-          (tmp + 3 + dead.length + 3 * live.length) [dst] []).1)) := by
+          (tmp + 3 + dead.length + 3 * live.length) [dst] []).1))) := by
     rw [hexp]; dsimp only [stepSingle]; rw [hclsSite]
     simp only [hle, ↓reduceIte, List.append_assoc]
     first | rfl | done
@@ -2855,9 +3219,10 @@ theorem inl_reset_shared_exec {l : Layout} {raw : Lir.Program} (hr : RuntimeFunc
       rw [htake, List.append_assoc]; simpa [hrest] using hcp.split
     posLe := by omega
     blocksMatch := fun k blk hk => by
-      have h := hcp.blocksMatch (3 + (5 * live.length + (5 + k))) blk (by
+      have h := hcp.blocksMatch (2 + (dBlks + (5 * live.length + (5 + k)))) blk (by
         rw [hexp1]
         refine (getElem?_append_right_add _ _ _ (by rfl)).trans ?_
+        refine (getElem?_append_right_add _ _ _ hhotLen).trans ?_
         refine (getElem?_append_right_add _ _ _ hincLen).trans ?_
         exact (getElem?_append_right_add _ _ k hdecLen).trans hk)
       exact blocks_idx_cast h (by simp only [joinLbl]; omega)
@@ -2866,7 +3231,7 @@ theorem inl_reset_shared_exec {l : Layout} {raw : Lir.Program} (hr : RuntimeFunc
       have := hcp.endLbl
       rw [hrest, stmtsExtra_cons_nonPair hnp, stmtExtra, hclsSite] at this
       simp only [siteExtra, hle, ↓reduceIte] at this
-      dsimp only [Lir.Label, joinLbl, live] at this ⊢; omega }
+      dsimp only [Lir.Label, joinLbl, live, dBlks] at this ⊢; omega }
   have hF' : inl.funcs[fr.fn]? = some (inlineFunc l F) := by
     rw [inlineProgram_get_lt l raw hltFn, hF]; rfl
   have hb0 : (inlineFunc l F).blocks[fr.label]? = some ({
@@ -2880,17 +3245,19 @@ theorem inl_reset_shared_exec {l : Layout} {raw : Lir.Program} (hr : RuntimeFunc
   have hincBlks : ∀ k blk, incBlks[k]? = some blk → (inlineFunc l F).blocks[sharedLbl + k]? = some blk := by
     intro k blk hk
     have hkLt : k < incBlks.length := lt_length_of_getElem?_eq_some hk
-    have h := hcp.blocksMatch (3 + k) blk (by
+    have h := hcp.blocksMatch (2 + (dBlks + k)) blk (by
       rw [hexp1]
-      refine (getElem?_append_right_add _ _ k (by rfl)).trans ?_
+      refine (getElem?_append_right_add _ _ _ (by rfl)).trans ?_
+      refine (getElem?_append_right_add _ _ k hhotLen).trans ?_
       exact (List.getElem?_append_left hkLt).trans hk)
     exact blocks_idx_cast h (by simp only [sharedLbl]; omega)
   have hdecBlks : ∀ k blk, decBlks[k]? = some blk → (inlineFunc l F).blocks[decLbl + k]? = some blk := by
     intro k blk hk
     have hkLt : k < decBlks.length := lt_length_of_getElem?_eq_some hk
-    have h := hcp.blocksMatch (3 + (5 * live.length + k)) blk (by
+    have h := hcp.blocksMatch (2 + (dBlks + (5 * live.length + k))) blk (by
       rw [hexp1]
       refine (getElem?_append_right_add _ _ _ (by rfl)).trans ?_
+      refine (getElem?_append_right_add _ _ _ hhotLen).trans ?_
       refine (getElem?_append_right_add _ _ k hincLen).trans ?_
       exact (List.getElem?_append_left hkLt).trans hk)
     exact blocks_idx_cast h (by simp only [decLbl]; omega)
@@ -3017,7 +3384,7 @@ theorem inl_reset_shared_exec {l : Layout} {raw : Lir.Program} (hr : RuntimeFunc
       exact ⟨env1, s₂, hs₂, by simpa [hfrD] using hincStar'.trans hdecStar, hagF1⟩
 
 /-- Helper: advance `inl` on `reset` (dynamic, fallback `live.length > maxInlineResetLive`) when `evalUniqueCheck xVal mem = .shared`,
-redirecting straight to `call [tmp + 1] (l.resetWrapper idx) [.v x, .imm mask]` in cold block `fr.label + 3`. -/
+redirecting straight to `call [tmp + 1] (l.resetWrapper idx) [.v x, .imm mask]` in cold block `fr.label + 2 + dBlks`. -/
 theorem inl_reset_cold_exec {l : Layout} {raw : Lir.Program} (hr : RuntimeFuncs l raw)
     {F : Lir.Func} {B : Lir.Block} {fr : Lir.Frame} {rest : List Lir.Frame}
     {mem : X86.Memory} {ctx : Lir.Word} {b rawPos tmp : Nat} {params : List Lir.VReg}
@@ -3037,26 +3404,49 @@ theorem inl_reset_cold_exec {l : Layout} {raw : Lir.Program} (hr : RuntimeFuncs 
     (hshared : evalUniqueCheck xVal mem = .shared)
     (hgt : ¬ (liveFields lay.nobj mask).length ≤ maxInlineResetLive) :
     let inl := inlineProgram l raw
-    ChunkPos l F b B (rawPos + 1) (fr.label + 4) 0 ∧
-    (∃ jb, (inlineFunc l F).blocks[fr.label + 4]? = some jb ∧ jb.params = [dst]) ∧
-    (inlineFunc l F).blocks[fr.label + 3]? =
+    let dBlks := deadResetBlocks (deadFields lay.nobj mask).length
+    let sharedLbl := fr.label + 2 + dBlks
+    let joinLbl := fr.label + 3 + dBlks
+    ChunkPos l F b B (rawPos + 1) joinLbl 0 ∧
+    (∃ jb, (inlineFunc l F).blocks[joinLbl]? = some jb ∧ jb.params = [dst]) ∧
+    (inlineFunc l F).blocks[sharedLbl]? =
       some { body := #[.call [tmp + 1] (l.resetWrapper idx) [.v x, .imm mask]],
-             term := .jump ⟨fr.label + 4, [.v (tmp + 1)]⟩, cold := true } ∧
+             term := .jump ⟨joinLbl, [.v (tmp + 1)]⟩, cold := true } ∧
     ∃ callee env' s₂,
       Lir.enter raw (l.resetWrapper idx) [xVal, mask] = some callee ∧
       AgreeBelow (freshBase F) fr.env env' ∧
       Lir.semStep inl { mem, ctx, stack := fr :: rest } = .next s₂ false ∧
       Sem.Star (Lir.semStep inl) s₂ 1
-        { mem, ctx, stack := callee :: { fr with label := fr.label + 3, pos := 1, env := env', dsts := [tmp + 1] } :: rest } := by
-  intro inl
+        { mem, ctx, stack := callee :: { fr with label := sharedLbl, pos := 1, env := env', dsts := [tmp + 1] } :: rest } := by
+  intro inl dBlks sharedLbl joinLbl
   obtain ⟨c, hc, _, hlay, hclsOk, _, _⟩ := classify_eq_reset hclsSite
   let dead := deadFields lay.nobj mask
+  let hdr := Rt.Rc.dynamicHeader lay.nobj cls lay.tag 1
+  let hotPre : Array Lir.Stmt := (mkDeadLoads x (tmp + 2) dead ++ mkShellStores x hdr lay.nobj).toArray
+  let hotBlks : List Lir.Block :=
+    if dead.isEmpty then [{ body := hotPre, term := .jump ⟨joinLbl, [.v x]⟩, cold := B.cold }]
+    else mkDeadDecChain l.decProc (tmp + 2) B.cold ⟨joinLbl, [.v x]⟩ [] hotPre (fr.label + 2) dead.length
+  have hhotLen : hotBlks.length = dBlks := hotBlks_length l.decProc (tmp + 2) B.cold ⟨joinLbl, [.v x]⟩ hotPre (fr.label + 2) dead
+  have hdPos : 1 ≤ dBlks := by
+    dsimp only [dBlks, deadResetBlocks]; cases hd : (deadFields lay.nobj mask).length <;> simp; omega
   have hexp : expandStmts l (newLabel l F) B.term B.cold rest0 fr.label tmp params acc =
       let r := stepSingle l B.cold (.call [dst] (l.resetWrapper idx) [.v x, .imm mask]) fr.label tmp params acc
       let t := expandStmts l (newLabel l F) B.term B.cold restStmts r.2.1 r.2.2.1 r.2.2.2.1 r.2.2.2.2
       (r.1 ++ t.1, t.2) := by
     rw [hrest, expandStmts_cons_single _ _ _ _ _ _ _ _ _ _ hnp]
-  have cpNext : ChunkAt l F b B (rawPos + 1) (fr.label + 4) 0 (tmp + 2 + dead.length) [dst] [] restStmts := {
+  have hexp1 : (expandStmts l (newLabel l F) B.term B.cold rest0 fr.label tmp params acc).1 =
+      [({ params, body := acc.reverse.toArray,
+          term := .br .tnz .w64 (.v x) (.imm 1) ⟨sharedLbl, []⟩ ⟨fr.label + 1, []⟩, cold := B.cold } : Lir.Block),
+       { body := #[.assign tmp (.load .w32 .zero (cellAddr x 4))],
+         term := .br .eq .w32 (.v tmp) (.imm 0) ⟨fr.label + 2, []⟩ ⟨sharedLbl, []⟩, cold := B.cold }] ++
+      (hotBlks ++
+        ({ body := #[.call [tmp + 1] (l.resetWrapper idx) [.v x, .imm mask]],
+           term := .jump ⟨joinLbl, [.v (tmp + 1)]⟩, cold := true } ::
+         (expandStmts l (newLabel l F) B.term B.cold restStmts joinLbl (tmp + 2 + dead.length) [dst] []).1)) := by
+    rw [hexp]; dsimp only [stepSingle]; rw [hclsSite]
+    simp only [hgt, ↓reduceIte, List.append_assoc]
+    first | rfl | done
+  have cpNext : ChunkAt l F b B (rawPos + 1) joinLbl 0 (tmp + 2 + dead.length) [dst] [] restStmts := {
     bLookup := hcp.bLookup
     tmpGe := by have := hcp.tmpGe; omega
     split := by
@@ -3066,33 +3456,39 @@ theorem inl_reset_cold_exec {l : Layout} {raw : Lir.Program} (hr : RuntimeFuncs 
       rw [htake, List.append_assoc]; simpa [hrest] using hcp.split
     posLe := by omega
     blocksMatch := fun k blk hk => by
-      have h := hcp.blocksMatch (4 + k) blk (by
-        rw [hexp]; dsimp only [stepSingle]; rw [hclsSite]; simp only [hgt, ↓reduceIte]
-        rw [Nat.add_comm 4 k]; exact hk)
-      simpa [Nat.add_assoc] using h
+      have h := hcp.blocksMatch (2 + (dBlks + (k + 1))) blk (by
+        rw [hexp1]
+        refine (getElem?_append_right_add _ _ _ (by rfl)).trans ?_
+        refine (getElem?_append_right_add _ _ (k + 1) hhotLen).trans ?_
+        exact hk)
+      exact blocks_idx_cast h (by simp only [joinLbl]; omega)
     inPosEq := rfl
     endLbl := by
       have := hcp.endLbl
       rw [hrest, stmtsExtra_cons_nonPair hnp, stmtExtra, hclsSite] at this
       simp only [siteExtra, hgt, ↓reduceIte] at this
-      dsimp only [Lir.Label] at this ⊢; omega }
+      dsimp only [Lir.Label, joinLbl, dBlks] at this ⊢; omega }
   have hF' : inl.funcs[fr.fn]? = some (inlineFunc l F) := by
     rw [inlineProgram_get_lt l raw hltFn, hF]; rfl
   have hb0 : (inlineFunc l F).blocks[fr.label]? = some {
       params, body := acc.reverse.toArray,
-      term := .br .tnz .w64 (.v x) (.imm 1) ⟨fr.label + 3, []⟩ ⟨fr.label + 1, []⟩, cold := B.cold } := by
-    simpa using hcp.blocksMatch 0 _ (by rw [hexp]; dsimp only [stepSingle]; rw [hclsSite]; simp only [hgt, ↓reduceIte]; rfl)
+      term := .br .tnz .w64 (.v x) (.imm 1) ⟨sharedLbl, []⟩ ⟨fr.label + 1, []⟩, cold := B.cold } := by
+    simpa using hcp.blocksMatch 0 _ (by rw [hexp1]; rfl)
   have hb1 : (inlineFunc l F).blocks[fr.label + 1]? = some {
       body := #[.assign tmp (.load .w32 .zero (cellAddr x 4))],
-      term := .br .eq .w32 (.v tmp) (.imm 0) ⟨fr.label + 2, []⟩ ⟨fr.label + 3, []⟩, cold := B.cold } := by
-    exact hcp.blocksMatch 1 _ (by rw [hexp]; dsimp only [stepSingle]; rw [hclsSite]; simp only [hgt, ↓reduceIte]; rfl)
-  have hb3 : (inlineFunc l F).blocks[fr.label + 3]? = some {
+      term := .br .eq .w32 (.v tmp) (.imm 0) ⟨fr.label + 2, []⟩ ⟨sharedLbl, []⟩, cold := B.cold } := by
+    exact hcp.blocksMatch 1 _ (by rw [hexp1]; rfl)
+  have hb3 : (inlineFunc l F).blocks[sharedLbl]? = some {
       body := #[.call [tmp + 1] (l.resetWrapper idx) [.v x, .imm mask]],
-      term := .jump ⟨fr.label + 4, [.v (tmp + 1)]⟩, cold := true } := by
-    exact hcp.blocksMatch 3 _ (by rw [hexp]; dsimp only [stepSingle]; rw [hclsSite]; simp only [hgt, ↓reduceIte]; rfl)
+      term := .jump ⟨joinLbl, [.v (tmp + 1)]⟩, cold := true } := by
+    have h := hcp.blocksMatch (2 + (dBlks + 0)) _ (by
+      rw [hexp1]
+      refine (getElem?_append_right_add _ _ _ (by rfl)).trans ?_
+      exact (getElem?_append_right_add _ _ 0 hhotLen).trans rfl)
+    exact blocks_idx_cast h (by simp only [sharedLbl]; omega)
   obtain ⟨jb, _, hj0, hjp, _, _, _⟩ :=
-    ChunkPos.firstBlock_of_expandStmts l (newLabel l F) B.term B.cold restStmts (fr.label + 4) (tmp + 2 + dead.length) [dst] []
-  have hb4 : (inlineFunc l F).blocks[fr.label + 4]? = some jb := by
+    ChunkPos.firstBlock_of_expandStmts l (newLabel l F) B.term B.cold restStmts joinLbl (tmp + 2 + dead.length) [dst] []
+  have hb4 : (inlineFunc l F).blocks[joinLbl]? = some jb := by
     simpa using cpNext.blocksMatch 0 jb hj0
   have hpos0 : fr.pos = acc.reverse.toArray.size := by simp [hcp.inPosEq]
   have hwrapRaw : raw.funcs[l.resetWrapper idx]? =
@@ -3110,15 +3506,16 @@ theorem inl_reset_cold_exec {l : Layout} {raw : Lir.Program} (hr : RuntimeFuncs 
   refine ⟨⟨_, _, _, _, cpNext⟩, ⟨jb, hb4, hjp⟩, hb3, ?_⟩
   unfold evalUniqueCheck at hshared
   by_cases htag : Lir.Cond.holds .tnz .w64 xVal 1 = true
-  · have s1 : Lir.semStep inl { mem, ctx, stack := fr :: rest } =
-        .next { mem, ctx, stack := { fr with label := fr.label + 3, pos := 0 } :: rest } false := by
+  · have hfwd : ¬ (sharedLbl ≤ fr.label) := by dsimp only [sharedLbl, Lir.Label]; omega
+    have s1 : Lir.semStep inl { mem, ctx, stack := fr :: rest } =
+        .next { mem, ctx, stack := { fr with label := sharedLbl, pos := 0 } :: rest } false := by
       apply Lir.semStep_next.mpr
       rw [Lir.step_term hF' hb0 hpos0]
-      simp [Lir.Arg.eval, hx, htag, Lir.takeEdge, Lir.evalArgs, hb3, Lir.bindParams]
-    have s2 : Lir.semStep inl { mem, ctx, stack := { fr with label := fr.label + 3, pos := 0 } :: rest } =
-        .next { mem, ctx, stack := callee :: { fr with label := fr.label + 3, pos := 1, dsts := [tmp + 1] } :: rest } true := by
+      simp [Lir.Arg.eval, hx, htag, Lir.takeEdge, Lir.evalArgs, hb3, Lir.bindParams, hfwd]
+    have s2 : Lir.semStep inl { mem, ctx, stack := { fr with label := sharedLbl, pos := 0 } :: rest } =
+        .next { mem, ctx, stack := callee :: { fr with label := sharedLbl, pos := 1, dsts := [tmp + 1] } :: rest } true := by
       apply Lir.semStep_next.mpr
-      exact Lir.step_call (fr := { fr with label := fr.label + 3, pos := 0 }) hF' hb3 (by simp) rfl
+      exact Lir.step_call (fr := { fr with label := sharedLbl, pos := 0 }) hF' hb3 (by simp) rfl
         (by simp [Lir.evalArgs, Lir.Arg.eval, hx]) hentInl
     exact ⟨callee, fr.env, _, hentRaw, AgreeBelow.refl, s1, .charge s2 (.refl _)⟩
   · have htagF : Lir.Cond.holds .tnz .w64 xVal 1 = false := by simpa using htag
@@ -3144,22 +3541,123 @@ theorem inl_reset_cold_exec {l : Layout} {raw : Lir.Program} (hr : RuntimeFuncs 
         exact Lir.step_stmt (fr := { fr with label := fr.label + 1, pos := 0 }) (ρ' := env1) (mem' := mem)
           hF' hb1 (by simp) rfl rfl
           (by simp [cellAddr, Lir.Stmt.exec, Lir.Rhs.eval, addr_cell fr.env ctx x xVal 4 hx, hlc, env1])
+      have hfwd : ¬ (sharedLbl ≤ fr.label + 1) := by dsimp only [sharedLbl, Lir.Label]; omega
       have s3 : Lir.semStep inl { mem, ctx, stack := { fr with label := fr.label + 1, pos := 1, env := env1 } :: rest } =
-          .next { mem, ctx, stack := { fr with label := fr.label + 3, pos := 0, env := env1 } :: rest } false := by
+          .next { mem, ctx, stack := { fr with label := sharedLbl, pos := 0, env := env1 } :: rest } false := by
         apply Lir.semStep_next.mpr
         rw [Lir.step_term (fr := { fr with label := fr.label + 1, pos := 1, env := env1 }) hF' hb1 rfl]
-        simp [Lir.Arg.eval, env1, heq0, Lir.takeEdge, Lir.evalArgs, hb3, Lir.bindParams]
-      have s4 : Lir.semStep inl { mem, ctx, stack := { fr with label := fr.label + 3, pos := 0, env := env1 } :: rest } =
-          .next { mem, ctx, stack := callee :: { fr with label := fr.label + 3, pos := 1, env := env1, dsts := [tmp + 1] } :: rest } true := by
+        simp [Lir.Arg.eval, env1, heq0, Lir.takeEdge, Lir.evalArgs, hb3, Lir.bindParams, hfwd]
+      have s4 : Lir.semStep inl { mem, ctx, stack := { fr with label := sharedLbl, pos := 0, env := env1 } :: rest } =
+          .next { mem, ctx, stack := callee :: { fr with label := sharedLbl, pos := 1, env := env1, dsts := [tmp + 1] } :: rest } true := by
         apply Lir.semStep_next.mpr
-        exact Lir.step_call (fr := { fr with label := fr.label + 3, pos := 0, env := env1 }) hF' hb3 (by simp) rfl
+        exact Lir.step_call (fr := { fr with label := sharedLbl, pos := 0, env := env1 }) hF' hb3 (by simp) rfl
           (by simp [Lir.evalArgs, Lir.Arg.eval, hx1]) hentInl
       exact ⟨callee, env1, _, hentRaw, AgreeBelow.refl.insert_ge hcp.tmpGe cnt, s1,
         .free s2 (.free s3 (.charge s4 (.refl _)))⟩
 
-/-- Helper: advance `inl` on `resetU` (static unique, 0 extra blocks!) through `mkDeadLoads` + `mkShellStores`,
-stopping right before `mkDeadDecs ++ [.assign dst (.arg (.v x))]`. -/
-theorem inl_resetU_prefix {l : Layout} {raw : Lir.Program}
+/-- Helper: advance `inl` on `resetU` (static unique, 0 dead fields, 0 extra blocks) through
+`mkShellStores` + `.assign dst (.arg (.v x))`. -/
+theorem inl_resetU_nil_exec {l : Layout} {raw : Lir.Program}
+    {F : Lir.Func} {B : Lir.Block} {fr : Lir.Frame} {rest : List Lir.Frame}
+    {mem mem₁ : X86.Memory} {ctx : Lir.Word} {b rawPos tmp : Nat} {params : List Lir.VReg}
+    {acc rest0 restStmts : List Lir.Stmt} {dst x : Lir.VReg} {idx : Nat}
+    {lay : Rt.Rc.CellLayout} {cls : Nat} {mask xVal : Lir.Word}
+    (hltFn : fr.fn < l.sourceCount) (hF : raw.funcs[fr.fn]? = some F)
+    (hdsts : fr.dsts = [])
+    (hcp : ChunkAt l F b B rawPos fr.label fr.pos tmp params acc rest0)
+    (hrest : rest0 = .call [dst] (l.resetUWrapper idx) [.v x, .imm mask] :: restStmts)
+    (hnp : ∀ s2 rest2, restStmts = s2 :: rest2 →
+      classifyPair l (.call [dst] (l.resetUWrapper idx) [.v x, .imm mask]) s2 = none)
+    (hclsSite : classify l (.call [dst] (l.resetUWrapper idx) [.v x, .imm mask]) =
+      some (.resetU dst x idx lay cls mask))
+    (hposB : rawPos < B.body.size)
+    (hgetB : B.body[rawPos] = .call [dst] (l.resetUWrapper idx) [.v x, .imm mask])
+    (hx : fr.env[x]? = some xVal)
+    (hdeadNil : deadFields lay.nobj mask = [])
+    (hws : writeShellMem mem xVal (Rt.Rc.dynamicHeader lay.nobj cls lay.tag 1) lay.nobj = some mem₁) :
+    let inl := inlineProgram l raw
+    let endPos := fr.pos + ((1 + lay.nobj) + 1)
+    ChunkPos l F b B (rawPos + 1) fr.label endPos ∧
+    ∃ s₂,
+      Lir.semStep inl { mem, ctx, stack := fr :: rest } = .next s₂ false ∧
+      Sem.Star (Lir.semStep inl) s₂ 0
+        { mem := mem₁, ctx, stack := { fr with pos := endPos, env := fr.env.insert dst xVal, dsts := [] } :: rest } := by
+  intro inl endPos
+  let hdr := Rt.Rc.dynamicHeader lay.nobj cls lay.tag 1
+  let bodyStmts : List Lir.Stmt := mkShellStores x hdr lay.nobj ++ [.assign dst (.arg (.v x))]
+  have hbodyLen : bodyStmts.length = (1 + lay.nobj) + 1 := by
+    simp [bodyStmts, mkShellStores_length]
+  have hexp : expandStmts l (newLabel l F) B.term B.cold rest0 fr.label tmp params acc =
+      expandStmts l (newLabel l F) B.term B.cold restStmts fr.label tmp params
+        (bodyStmts.reverse ++ acc) := by
+    rw [hrest, expandStmts_cons_single _ _ _ _ _ _ _ _ _ _ hnp]
+    simp [stepSingle, hclsSite, hdeadNil, bodyStmts, hdr]
+  have cpNext : ChunkAt l F b B (rawPos + 1) fr.label endPos tmp params
+      (bodyStmts.reverse ++ acc) restStmts := {
+    bLookup := hcp.bLookup
+    tmpGe := hcp.tmpGe
+    split := by
+      have htake : B.body.toList.take (rawPos + 1) =
+          B.body.toList.take rawPos ++ [.call [dst] (l.resetUWrapper idx) [.v x, .imm mask]] := by
+        rw [List.take_add_one, Array.getElem?_toList, Array.getElem?_eq_getElem hposB, hgetB]; simp
+      rw [htake, List.append_assoc]; simpa [hrest] using hcp.split
+    posLe := by omega
+    blocksMatch := fun k blk hk => hcp.blocksMatch k blk (by rw [hexp]; exact hk)
+    inPosEq := by dsimp only [endPos]; rw [hcp.inPosEq, List.length_append, List.length_reverse, hbodyLen]; omega
+    endLbl := by
+      have := hcp.endLbl
+      rw [hrest, stmtsExtra_cons_nonPair hnp, stmtExtra, hclsSite] at this
+      simpa [siteExtra, hdeadNil] using this }
+  refine ⟨⟨_, _, _, _, cpNext⟩, ?_⟩
+  have hF' : inl.funcs[fr.fn]? = some (inlineFunc l F) := by
+    rw [inlineProgram_get_lt l raw hltFn, hF]; rfl
+  obtain ⟨blk, post, h0, _, hblkBody, _, _⟩ :=
+    ChunkPos.firstBlock_of_expandStmts l (newLabel l F) B.term B.cold restStmts fr.label
+      tmp params (bodyStmts.reverse ++ acc)
+  have hblk : (inlineFunc l F).blocks[fr.label]? = some blk := by
+    simpa using cpNext.blocksMatch 0 blk h0
+  have hfull : blk.body.toList = acc.reverse ++ mkShellStores x hdr lay.nobj ++
+      ([.assign dst (.arg (.v x))] ++ post) := by
+    simpa [bodyStmts, List.reverse_append, List.reverse_reverse, List.append_assoc] using hblkBody
+  have hsh := exec_mkShellStores (p := inl) (F := inlineFunc l F) (fn := fr.fn) (lbl := fr.label)
+    (x := x) (xVal := xVal) (hdr := hdr) (ctx := ctx) (rest := rest) hF' hblk hx hfull (mem := mem)
+  rw [hws] at hsh
+  have hpreLen : acc.reverse.length = fr.pos := by rw [List.length_reverse, ← hcp.inPosEq]
+  have hfrEq : ({ fn := fr.fn, label := fr.label, pos := acc.reverse.length, env := fr.env, dsts := [] } : Lir.Frame) = fr := by
+    cases fr; simp only [hpreLen] at *; subst hdsts; rfl
+  have hfrEnd : ({ fn := fr.fn, label := fr.label, pos := acc.reverse.length + (1 + lay.nobj), env := fr.env, dsts := [] } : Lir.Frame) =
+      { fr with pos := fr.pos + (1 + lay.nobj), env := fr.env, dsts := [] } := by
+    cases fr; simp [hpreLen]
+  have hsh' : Sem.Star (Lir.semStep inl) { mem, ctx, stack := fr :: rest } 0
+      { mem := mem₁, ctx, stack := { fr with pos := fr.pos + (1 + lay.nobj), env := fr.env, dsts := [] } :: rest } := by
+    rwa [hfrEq, hfrEnd] at hsh
+  have hposA : fr.pos + (1 + lay.nobj) < blk.body.size := by
+    have := congrArg List.length hfull
+    simp only [Array.length_toList, List.length_append, List.length_cons,
+      List.length_reverse, mkShellStores_length] at this
+    have := hcp.inPosEq; omega
+  have hgetA : blk.body[fr.pos + (1 + lay.nobj)]'hposA = .assign dst (.arg (.v x)) := by
+    have h1 : blk.body.toList[fr.pos + (1 + lay.nobj)]? = some (.assign dst (.arg (.v x))) := by
+      rw [hfull, List.getElem?_append_right (by rw [List.length_append, hpreLen, mkShellStores_length]; exact Nat.le_refl _)]
+      rw [List.length_append, hpreLen, mkShellStores_length, Nat.sub_self]; rfl
+    simp only [Array.getElem?_toList, Array.getElem?_eq_getElem hposA, Option.some.injEq] at h1
+    exact h1
+  have sAssign : Lir.semStep inl
+      { mem := mem₁, ctx, stack := { fr with pos := fr.pos + (1 + lay.nobj), env := fr.env, dsts := [] } :: rest } =
+      .next { mem := mem₁, ctx, stack := { fr with pos := endPos, env := fr.env.insert dst xVal, dsts := [] } :: rest } false := by
+    apply Lir.semStep_next.mpr
+    exact Lir.step_stmt (fr := { fr with pos := fr.pos + (1 + lay.nobj), env := fr.env, dsts := [] })
+      (ρ' := fr.env.insert dst xVal) (mem' := mem₁) hF' hblk hposA hgetA rfl
+      (by simp [Lir.Stmt.exec, Lir.Rhs.eval, Lir.Arg.eval, hx])
+  have htot := hsh'.trans (.free sAssign (.refl _))
+  obtain ⟨_, hs, htail⟩ := star_zero_split htot (fun heq => by
+    have hst := congrArg (fun s => (s.stack.head?.map (·.pos))) heq
+    simp [endPos] at hst)
+  exact ⟨_, hs, htail⟩
+
+/-- Helper: advance `inl` on `resetU` (static unique, `0 < dead.length`) through `mkDeadLoads` +
+`mkShellStores` in block `fr.label`, stopping at the start of the `mkDeadDecChain` terminator. -/
+theorem inl_resetU_cons_prefix {l : Layout} {raw : Lir.Program}
     {F : Lir.Func} {B : Lir.Block} {fr : Lir.Frame} {rest : List Lir.Frame}
     {mem mem₁ : X86.Memory} {ctx : Lir.Word} {b rawPos tmp : Nat} {params : List Lir.VReg}
     {acc rest0 restStmts : List Lir.Stmt} {dst x : Lir.VReg} {idx : Nat}
@@ -3175,17 +3673,17 @@ theorem inl_resetU_prefix {l : Layout} {raw : Lir.Program}
     (hposB : rawPos < B.body.size)
     (hgetB : B.body[rawPos] = .call [dst] (l.resetUWrapper idx) [.v x, .imm mask])
     (hx : fr.env[x]? = some xVal) (hxLt : (x : Nat) < freshBase F)
+    (hdeadPos : 0 < (deadFields lay.nobj mask).length)
     (hlf : loadFieldsMem mem xVal (List.range lay.nobj) = some allVals)
     (hws : writeShellMem mem xVal (Rt.Rc.dynamicHeader lay.nobj cls lay.tag 1) lay.nobj = some mem₁) :
     let inl := inlineProgram l raw
     let dead := deadFields lay.nobj mask
-    let hdr := Rt.Rc.dynamicHeader lay.nobj cls lay.tag 1
-    let endPos := fr.pos + (dead.length + (1 + lay.nobj) + dead.length + 1)
-    ChunkPos l F b B (rawPos + 1) fr.label endPos ∧
-    ∃ blk post env' s₂,
-      (inlineFunc l F).blocks[fr.label]? = some blk ∧
-      blk.body.toList = acc.reverse ++ mkDeadLoads x tmp dead ++ mkShellStores x hdr lay.nobj ++
-        mkDeadDecs l.decProc tmp dead ++ [.assign dst (.arg (.v x))] ++ post ∧
+    let joinLbl := fr.label + 2 * dead.length
+    ChunkPos l F b B (rawPos + 1) joinLbl 1 ∧
+    DeadDecChainShape l.decProc (inlineFunc l F) fr.label tmp ⟨joinLbl, []⟩ dead.length (fr.pos + (dead.length + (1 + lay.nobj))) ∧
+    (∃ jb, (inlineFunc l F).blocks[joinLbl]? = some jb ∧ jb.params = [] ∧
+      0 < jb.body.size ∧ jb.body[0]? = some (.assign dst (.arg (.v x)))) ∧
+    ∃ env' s₂,
       Lir.semStep inl { mem, ctx, stack := fr :: rest } = .next s₂ false ∧
       Sem.Star (Lir.semStep inl) s₂ 0
         { mem := mem₁, ctx, stack :=
@@ -3196,19 +3694,33 @@ theorem inl_resetU_prefix {l : Layout} {raw : Lir.Program}
         env'[tmp + i]? = some (allVals[dead[i]]'(by
           have h1 := loadFieldsMem_length hlf; simp at h1
           have h2 := deadFields_lt lay.nobj mask (List.getElem_mem hi); omega))) := by
-  intro inl dead hdr endPos
-  let bodyStmts : List Lir.Stmt :=
-    mkDeadLoads x tmp dead ++ mkShellStores x hdr lay.nobj ++
-      mkDeadDecs l.decProc tmp dead ++ [.assign dst (.arg (.v x))]
-  have hbodyLen : bodyStmts.length = dead.length + (1 + lay.nobj) + dead.length + 1 := by
-    simp [bodyStmts, mkDeadLoads_length, mkShellStores_length, mkDeadDecs_length]; omega
+  intro inl dead joinLbl
+  let hdr := Rt.Rc.dynamicHeader lay.nobj cls lay.tag 1
+  let headBody : Array Lir.Stmt :=
+    (acc.reverse ++ mkDeadLoads x tmp dead ++ mkShellStores x hdr lay.nobj).toArray
+  have hheadSz : headBody.size = fr.pos + (dead.length + (1 + lay.nobj)) := by
+    simp only [headBody, List.size_toArray, List.length_append, List.length_reverse,
+      mkDeadLoads_length, mkShellStores_length]
+    have := hcp.inPosEq; omega
+  have hneEmpty : (deadFields lay.nobj mask).isEmpty = false := by
+    cases hd : deadFields lay.nobj mask with
+    | nil => rw [hd] at hdeadPos; simp at hdeadPos
+    | cons _ _ => rfl
+  let deadBlks := mkDeadDecChain l.decProc tmp B.cold ⟨joinLbl, []⟩ params headBody fr.label dead.length
+  have hdeadBlksLen : deadBlks.length = 2 * dead.length :=
+    mkDeadDecChain_length l.decProc tmp B.cold ⟨joinLbl, []⟩ params headBody fr.label dead.length
   have hexp : expandStmts l (newLabel l F) B.term B.cold rest0 fr.label tmp params acc =
-      expandStmts l (newLabel l F) B.term B.cold restStmts fr.label (tmp + dead.length) params
-        (bodyStmts.reverse ++ acc) := by
+      let r := stepSingle l B.cold (.call [dst] (l.resetUWrapper idx) [.v x, .imm mask]) fr.label tmp params acc
+      let t := expandStmts l (newLabel l F) B.term B.cold restStmts r.2.1 r.2.2.1 r.2.2.2.1 r.2.2.2.2
+      (r.1 ++ t.1, t.2) := by
     rw [hrest, expandStmts_cons_single _ _ _ _ _ _ _ _ _ _ hnp]
-    simp [stepSingle, hclsSite, bodyStmts, dead, hdr]
-  have cpNext : ChunkAt l F b B (rawPos + 1) fr.label endPos (tmp + dead.length) params
-      (bodyStmts.reverse ++ acc) restStmts := {
+  have hexp1 : (expandStmts l (newLabel l F) B.term B.cold rest0 fr.label tmp params acc).1 =
+      deadBlks ++
+        (expandStmts l (newLabel l F) B.term B.cold restStmts joinLbl (tmp + dead.length) [] [.assign dst (.arg (.v x))]).1 := by
+    rw [hexp]; dsimp only [stepSingle]; rw [hclsSite]
+    simp only [hneEmpty, Bool.false_eq_true, ↓reduceIte]
+    first | rfl | done
+  have cpNext : ChunkAt l F b B (rawPos + 1) joinLbl 1 (tmp + dead.length) [] [.assign dst (.arg (.v x))] restStmts := {
     bLookup := hcp.bLookup
     tmpGe := by have := hcp.tmpGe; omega
     split := by
@@ -3217,37 +3729,57 @@ theorem inl_resetU_prefix {l : Layout} {raw : Lir.Program}
         rw [List.take_add_one, Array.getElem?_toList, Array.getElem?_eq_getElem hposB, hgetB]; simp
       rw [htake, List.append_assoc]; simpa [hrest] using hcp.split
     posLe := by omega
-    blocksMatch := fun k blk hk => hcp.blocksMatch k blk (by rw [hexp]; exact hk)
-    inPosEq := by dsimp only [endPos]; rw [hcp.inPosEq, List.length_append, List.length_reverse, hbodyLen]; omega
+    blocksMatch := fun k blk hk => by
+      have h := hcp.blocksMatch (2 * dead.length + k) blk (by
+        rw [hexp1]
+        exact (getElem?_append_right_add deadBlks _ k hdeadBlksLen).trans hk)
+      exact blocks_idx_cast h (by simp only [joinLbl]; omega)
+    inPosEq := rfl
     endLbl := by
       have := hcp.endLbl
       rw [hrest, stmtsExtra_cons_nonPair hnp, stmtExtra, hclsSite] at this
-      simpa [siteExtra] using this }
-  refine ⟨⟨_, _, _, _, cpNext⟩, ?_⟩
+      simp only [siteExtra] at this
+      dsimp only [Lir.Label, joinLbl, dead] at this ⊢; omega }
   have hF' : inl.funcs[fr.fn]? = some (inlineFunc l F) := by
     rw [inlineProgram_get_lt l raw hltFn, hF]; rfl
-  obtain ⟨blk, post, h0, _, hblkBody, _, _⟩ :=
-    ChunkPos.firstBlock_of_expandStmts l (newLabel l F) B.term B.cold restStmts fr.label
-      (tmp + dead.length) params (bodyStmts.reverse ++ acc)
-  have hblk : (inlineFunc l F).blocks[fr.label]? = some blk := by
-    simpa using cpNext.blocksMatch 0 blk h0
-  have hfull : blk.body.toList = acc.reverse ++ mkDeadLoads x tmp dead ++ mkShellStores x hdr lay.nobj ++
-      mkDeadDecs l.decProc tmp dead ++ [.assign dst (.arg (.v x))] ++ post := by
-    simpa [bodyStmts, List.reverse_append, List.reverse_reverse, List.append_assoc] using hblkBody
+  have hchainBlks : ∀ k blk, deadBlks[k]? = some blk → (inlineFunc l F).blocks[fr.label + k]? = some blk := by
+    intro k blk hk
+    have hkLt : k < deadBlks.length := lt_length_of_getElem?_eq_some hk
+    exact hcp.blocksMatch k blk (by rw [hexp1]; exact (List.getElem?_append_left hkLt).trans hk)
+  have hshape0 := mkDeadDecChain_shape hdeadPos (Nat.le_refl _) hchainBlks
+  have hshape : DeadDecChainShape l.decProc (inlineFunc l F) fr.label tmp ⟨joinLbl, []⟩
+      dead.length (fr.pos + (dead.length + (1 + lay.nobj))) := by
+    rwa [hheadSz] at hshape0
+  obtain ⟨jb, postJ, hj0, hjp, hjbBody, _, _⟩ :=
+    ChunkPos.firstBlock_of_expandStmts l (newLabel l F) B.term B.cold restStmts
+      joinLbl (tmp + dead.length) [] [.assign dst (.arg (.v x))]
+  have hbJ : (inlineFunc l F).blocks[joinLbl]? = some jb := by
+    simpa using cpNext.blocksMatch 0 jb hj0
+  have hjbPos : 0 < jb.body.size := by
+    have := congrArg List.length hjbBody; simp at this; omega
+  have hjbStmt : jb.body[0]? = some (.assign dst (.arg (.v x))) := by
+    rw [← Array.getElem?_toList, hjbBody]; rfl
+  let blk0 : Lir.Block :=
+    { params, body := headBody,
+      term := .br .tnz .w64 (.v tmp) (.imm 1)
+        (if 1 == dead.length then ⟨joinLbl, []⟩ else ⟨fr.label + 2, []⟩)
+        ⟨fr.label + 1, []⟩,
+      cold := B.cold }
+  have hblk : (inlineFunc l F).blocks[fr.label]? = some blk0 := by
+    simpa using hchainBlks 0 blk0
+      (mkDeadDecChain_get_zero l.decProc tmp B.cold ⟨joinLbl, []⟩ params headBody fr.label hdeadPos)
   obtain ⟨deadVals, hdeadLoad, _, hdeadGet⟩ :=
     loadFieldsMem_sublist hlf dead (fun j hj => deadFields_lt lay.nobj mask hj)
-  have hbodyL : blk.body.toList = acc.reverse ++ mkDeadLoads x tmp dead ++
-      (mkShellStores x hdr lay.nobj ++ mkDeadDecs l.decProc tmp dead ++ [.assign dst (.arg (.v x))] ++ post) := by
-    simpa [List.append_assoc] using hfull
+  have hbodyL : blk0.body.toList = acc.reverse ++ mkDeadLoads x tmp dead ++ mkShellStores x hdr lay.nobj := by
+    simp [blk0, headBody]
   obtain ⟨env', hdlStar, hagD, hvalsD⟩ :=
     exec_mkDeadLoads (p := inl) (F := inlineFunc l F) (fn := fr.fn) (lbl := fr.label)
       (x := x) (xVal := xVal) (ctx := ctx) (rest := rest) hF' hblk
       (by dsimp only [Lir.VReg] at hxLt ⊢; have := hcp.tmpGe; omega) hx hbodyL hdeadLoad
   have hx' : env'[x]? = some xVal := by
     rw [hagD x (by dsimp only [Lir.VReg] at hxLt ⊢; have := hcp.tmpGe; omega)]; exact hx
-  have hbodyS : blk.body.toList = (acc.reverse ++ mkDeadLoads x tmp dead) ++ mkShellStores x hdr lay.nobj ++
-      (mkDeadDecs l.decProc tmp dead ++ [.assign dst (.arg (.v x))] ++ post) := by
-    simpa [List.append_assoc] using hfull
+  have hbodyS : blk0.body.toList = (acc.reverse ++ mkDeadLoads x tmp dead) ++ mkShellStores x hdr lay.nobj ++ [] := by
+    simp [blk0, headBody]
   have hsh := exec_mkShellStores (p := inl) (F := inlineFunc l F) (fn := fr.fn) (lbl := fr.label)
     (x := x) (xVal := xVal) (hdr := hdr) (ctx := ctx) (rest := rest) hF' hblk hx' hbodyS (mem := mem)
   rw [hws] at hsh
@@ -3270,7 +3802,7 @@ theorem inl_resetU_prefix {l : Layout} {raw : Lir.Program}
   obtain ⟨_, hs, htail⟩ := star_zero_split htot (fun heq => by
     have hst := congrArg (fun s => (s.stack.head?.map (·.pos))) heq
     simp at hst)
-  exact ⟨blk, post, env', _, hblk, hfull, hs, htail,
+  exact ⟨⟨_, _, _, _, cpNext⟩, hshape, ⟨jb, hbJ, hjp, hjbPos, hjbStmt⟩, env', _, hs, htail,
     fun r hr => (hagD r (by dsimp only [Lir.VReg] at hr ⊢; have := hcp.tmpGe; omega)).symm,
     hx', fun i hi => by rw [hvalsD i hi, hdeadGet i hi]⟩
 
@@ -4034,6 +4566,810 @@ theorem inl_fusedResetReuse_fallback_exec {l : Layout} {raw : Lir.Program} (hr :
             .next { mem, ctx, stack := callee :: { fr with label := fr.label + 2, pos := 1, env := env1, dsts := [tmp + 1] } :: rest } true := by
           apply Lir.semStep_next.mpr
           exact Lir.step_call (fr := { fr with label := fr.label + 2, pos := 0, env := env1 }) hF' hb2 (by simp) rfl
+            (by simp [Lir.evalArgs, Lir.Arg.eval, hx1]) hentInl
+        exact ⟨callee, env1, _, hentRaw, AgreeBelow.refl.insert_ge hcp.tmpGe cnt, s1,
+          .free s2 (.free s3 (.charge s4 (.refl _)))⟩
+
+/-- Shared unique-path immediate-dead-field helper for `fusedResetReuse1` (inline & fallback). -/
+private theorem exec_fusedResetReuse1_unique_imm {l : Layout} {raw : Lir.Program}
+    {F : Lir.Func} {pubBlk : Lir.Block} {fr : Lir.Frame} {rest : List Lir.Frame}
+    {mem mem' : X86.Memory} {ctx : Lir.Word} {tmp : Nat} {params : List Lir.VReg}
+    {acc postJ : List Lir.Stmt} {slot x dst : Lir.VReg} {deadIdx : Nat}
+    {lay2 : Rt.Rc.CellLayout} {cls : Nat} {args : List Lir.Arg}
+    {sharedLbl pubLbl : Lir.Label} {cold : Bool} {xVal deadVal : Lir.Word} {vals : List Lir.Word}
+    (hF' : (inlineProgram l raw).funcs[fr.fn]? = some (inlineFunc l F))
+    (hdsts : fr.dsts = [])
+    (hpos0 : fr.pos = acc.reverse.toArray.size)
+    (htmpGe : freshBase F ≤ tmp)
+    (hx : fr.env[x]? = some xVal) (hxLt : (x : Nat) < freshBase F)
+    (hargsLt : argsMax args 0 < freshBase F)
+    (hnd : argsContainVReg dst args = false) (hns : argsContainVReg slot args = false)
+    (hltPub : fr.label + 2 < pubLbl)
+    (hb0 : (inlineFunc l F).blocks[fr.label]? = some {
+      params, body := acc.reverse.toArray,
+      term := .br .tnz .w64 (.v x) (.imm 1) ⟨sharedLbl, []⟩ ⟨fr.label + 1, []⟩, cold })
+    (hb1 : (inlineFunc l F).blocks[fr.label + 1]? = some {
+      body := #[.assign tmp (.load .w32 .zero (cellAddr x 4))],
+      term := .br .eq .w32 (.v tmp) (.imm 0) ⟨fr.label + 2, []⟩ ⟨sharedLbl, []⟩, cold })
+    (hb2 : (inlineFunc l F).blocks[fr.label + 2]? = some {
+      body := #[.assign (tmp + 1) (.load .w64 .zero (cellAddr x (Int.ofNat (8 * (deadIdx + 1)))))],
+      term := .br .tnz .w64 (.v (tmp + 1)) (.imm 1) ⟨pubLbl, [.v x, .v x]⟩ ⟨fr.label + 3, []⟩, cold })
+    (hpub : (inlineFunc l F).blocks[pubLbl]? = some pubBlk)
+    (hpubP : pubBlk.params = [slot, dst])
+    (hpubBody : pubBlk.body.toList =
+      [.store .w64 (cellAddr dst) (.imm (Rt.Rc.dynamicHeader lay2.nobj cls lay2.tag 1))] ++
+        mkFieldStores dst 0 args ++ postJ)
+    (huniq : evalUniqueCheck xVal mem = .unique)
+    (hload : Lir.loadWord mem .w64 .zero (xVal + Lir.dispWord (Int.ofNat (8 * (deadIdx + 1)))) = some deadVal)
+    (htag : Lir.Cond.holds .tnz .w64 deadVal 1 = true)
+    (hargs : Lir.evalArgs fr.env args = some vals)
+    (hwr : writeReuseMem mem xVal (Rt.Rc.dynamicHeader lay2.nobj cls lay2.tag 1) vals = some mem') :
+    let inl := inlineProgram l raw
+    ∃ env' s',
+      AgreeBelow (freshBase F) ((fr.env.insert slot xVal).insert dst xVal) env' ∧
+      Lir.semStep inl { mem, ctx, stack := fr :: rest } = .next s' false ∧
+      Sem.Star (Lir.semStep inl) s' 0
+        { mem := mem', ctx, stack := { fr with label := pubLbl, pos := 1 + args.length, env := env', dsts := [] } :: rest } := by
+  intro inl
+  let hdr2 := Rt.Rc.dynamicHeader lay2.nobj cls lay2.tag 1
+  unfold evalUniqueCheck at huniq
+  have htagF : Lir.Cond.holds .tnz .w64 xVal 1 = false := by
+    cases ht : Lir.Cond.holds .tnz .w64 xVal 1
+    · rfl
+    · simp [ht] at huniq
+  simp only [htagF, Bool.false_eq_true, ↓reduceIte] at huniq
+  cases hlc : Lir.loadWord mem .w32 .zero (xVal + Lir.dispWord 4) with
+  | none => simp [hlc] at huniq
+  | some cnt =>
+    simp only [hlc] at huniq
+    have hz : (X86.Width.w32.truncate cnt).toNat = 0 := by
+      by_cases h0 : (X86.Width.w32.truncate cnt).toNat = 0
+      · exact h0
+      · simp [h0] at huniq
+    have heq0 : Lir.Cond.holds .eq .w32 cnt 0 = true := by rw [w32_eq_zero]; simp [hz]
+    have s1 : Lir.semStep inl { mem, ctx, stack := fr :: rest } =
+        .next { mem, ctx, stack := { fr with label := fr.label + 1, pos := 0 } :: rest } false := by
+      apply Lir.semStep_next.mpr
+      rw [Lir.step_term hF' hb0 hpos0]
+      simp [Lir.Arg.eval, hx, htagF, Lir.takeEdge, Lir.evalArgs, hb1, Lir.bindParams]
+    let env1 := fr.env.insert tmp cnt
+    have hag1 : AgreeBelow (freshBase F) fr.env env1 := AgreeBelow.refl.insert_ge htmpGe cnt
+    have hx1 : env1[x]? = some xVal := by rw [← hag1 x hxLt, hx]
+    have s2 : Lir.semStep inl { mem, ctx, stack := { fr with label := fr.label + 1, pos := 0 } :: rest } =
+        .next { mem, ctx, stack := { fr with label := fr.label + 1, pos := 1, env := env1 } :: rest } false := by
+      apply Lir.semStep_next.mpr
+      exact Lir.step_stmt (fr := { fr with label := fr.label + 1, pos := 0 }) (ρ' := env1) (mem' := mem)
+        hF' hb1 (by simp) rfl rfl
+        (by simp [cellAddr, Lir.Stmt.exec, Lir.Rhs.eval, addr_cell fr.env ctx x xVal 4 hx, hlc, env1])
+    have s3 : Lir.semStep inl { mem, ctx, stack := { fr with label := fr.label + 1, pos := 1, env := env1 } :: rest } =
+        .next { mem, ctx, stack := { fr with label := fr.label + 2, pos := 0, env := env1 } :: rest } false := by
+      apply Lir.semStep_next.mpr
+      rw [Lir.step_term (fr := { fr with label := fr.label + 1, pos := 1, env := env1 }) hF' hb1 rfl]
+      simp [Lir.Arg.eval, env1, heq0, Lir.takeEdge, Lir.evalArgs, hb2, Lir.bindParams]
+    let env2 := env1.insert (tmp + 1) deadVal
+    have hag2 : AgreeBelow (freshBase F) fr.env env2 := hag1.insert_ge (by omega) deadVal
+    have hx2 : env2[x]? = some xVal := by rw [← hag2 x hxLt, hx]
+    have s4 : Lir.semStep inl { mem, ctx, stack := { fr with label := fr.label + 2, pos := 0, env := env1 } :: rest } =
+        .next { mem, ctx, stack := { fr with label := fr.label + 2, pos := 1, env := env2 } :: rest } false := by
+      apply Lir.semStep_next.mpr
+      exact Lir.step_stmt (fr := { fr with label := fr.label + 2, pos := 0, env := env1 }) (ρ' := env2) (mem' := mem)
+        hF' hb2 (by simp) rfl rfl
+        (by
+          change (Lir.Stmt.assign (tmp + 1) (.load .w64 .zero (cellAddr x (Int.ofNat (8 * (deadIdx + 1)))))).exec env1 mem ctx = some (env2, mem)
+          simp only [cellAddr, Lir.Stmt.exec, Lir.Rhs.eval, addr_cell env1 ctx x xVal _ hx1, Option.bind_eq_bind, Option.bind_some, hload, env2])
+    let env3 := (env2.insert slot xVal).insert dst xVal
+    have s5 : Lir.semStep inl { mem, ctx, stack := { fr with label := fr.label + 2, pos := 1, env := env2 } :: rest } =
+        .next { mem, ctx, stack := { fr with label := pubLbl, pos := 0, env := env3 } :: rest } false := by
+      apply Lir.semStep_next.mpr
+      rw [Lir.step_term (fr := { fr with label := fr.label + 2, pos := 1, env := env2 }) hF' hb2 rfl]
+      have hfwd : ¬ (pubLbl ≤ fr.label + 2) := by dsimp only [Lir.Label] at hltPub ⊢; omega
+      simp [Lir.Arg.eval, env2, hx2, htag, Lir.takeEdge, Lir.evalArgs, hpub, hpubP, Lir.bindParams, hfwd, env3]
+    have hargs3 : Lir.evalArgs env3 args = some vals := by
+      simp only [env3]
+      rw [evalArgs_insert_not_mem (argsContainVReg_false hnd),
+        evalArgs_insert_not_mem (argsContainVReg_false hns),
+        ← hag2.evalArgs_eq hargsLt, hargs]
+    have hpubBody' : pubBlk.body.toList =
+        [] ++ (.store .w64 (cellAddr dst 0) (.imm hdr2) :: mkFieldStores dst 0 args) ++ postJ := by
+      simpa [cellAddr, hdr2] using hpubBody
+    have hwrStar := exec_writeReuse (p := inl) (F := inlineFunc l F) (B := pubBlk)
+      (fn := fr.fn) (lbl := pubLbl) (base := dst) (addr := xVal) (hdr := hdr2)
+      (ctx := ctx) (rest := rest) (env := env3) hF' hpub (by simp [env3]) hpubBody' hargs3 (mem := mem)
+    rw [hwr] at hwrStar
+    have hfrPub : ({ fn := fr.fn, label := pubLbl, pos := 0, env := env3, dsts := [] } : Lir.Frame) =
+        { fr with label := pubLbl, pos := 0, env := env3 } := by
+      cases fr; dsimp only at hdsts; subst hdsts; rfl
+    exact ⟨env3, _, (hag2.insert_same slot xVal).insert_same dst xVal, s1,
+      .free s2 (.free s3 (.free s4 (.free s5 (by simpa [hfrPub] using hwrStar))))⟩
+
+/-- Shared unique-path pointer-dead-field helper for `fusedResetReuse1` (inline & fallback). -/
+private theorem exec_fusedResetReuse1_unique_ptr {l : Layout} {raw : Lir.Program} (hr : RuntimeFuncs l raw)
+    {F : Lir.Func} {fr : Lir.Frame} {rest : List Lir.Frame}
+    {mem mem_sh : X86.Memory} {ctx : Lir.Word} {tmp : Nat} {params : List Lir.VReg}
+    {acc : List Lir.Stmt} {x : Lir.VReg} {deadIdx : Nat}
+    {lay1 : Rt.Rc.CellLayout} {cls : Nat}
+    {sharedLbl pubLbl : Lir.Label} {cold : Bool} {xVal deadVal : Lir.Word}
+    (hF' : (inlineProgram l raw).funcs[fr.fn]? = some (inlineFunc l F))
+    (hdsts : fr.dsts = [])
+    (hpos0 : fr.pos = acc.reverse.toArray.size)
+    (htmpGe : freshBase F ≤ tmp)
+    (hx : fr.env[x]? = some xVal) (hxLt : (x : Nat) < freshBase F)
+    (hb0 : (inlineFunc l F).blocks[fr.label]? = some {
+      params, body := acc.reverse.toArray,
+      term := .br .tnz .w64 (.v x) (.imm 1) ⟨sharedLbl, []⟩ ⟨fr.label + 1, []⟩, cold })
+    (hb1 : (inlineFunc l F).blocks[fr.label + 1]? = some {
+      body := #[.assign tmp (.load .w32 .zero (cellAddr x 4))],
+      term := .br .eq .w32 (.v tmp) (.imm 0) ⟨fr.label + 2, []⟩ ⟨sharedLbl, []⟩, cold })
+    (hb2 : (inlineFunc l F).blocks[fr.label + 2]? = some {
+      body := #[.assign (tmp + 1) (.load .w64 .zero (cellAddr x (Int.ofNat (8 * (deadIdx + 1)))))],
+      term := .br .tnz .w64 (.v (tmp + 1)) (.imm 1) ⟨pubLbl, [.v x, .v x]⟩ ⟨fr.label + 3, []⟩, cold })
+    (hb3 : (inlineFunc l F).blocks[fr.label + 3]? = some {
+      body := (mkShellStores x (Rt.Rc.dynamicHeader lay1.nobj cls lay1.tag 1) lay1.nobj ++
+        [Lir.Stmt.call [] l.decProc [.v (tmp + 1)]]).toArray,
+      term := .jump ⟨pubLbl, [.v x, .v x]⟩, cold := true })
+    (huniq : evalUniqueCheck xVal mem = .unique)
+    (hload : Lir.loadWord mem .w64 .zero (xVal + Lir.dispWord (Int.ofNat (8 * (deadIdx + 1)))) = some deadVal)
+    (htagF : Lir.Cond.holds .tnz .w64 deadVal 1 = false)
+    (hws : writeShellMem mem xVal (Rt.Rc.dynamicHeader lay1.nobj cls lay1.tag 1) lay1.nobj = some mem_sh) :
+    let inl := inlineProgram l raw
+    let pFr0 : Lir.Frame := { fn := l.decProc, label := 0, pos := 0, env := ({} : Lir.Env).insert 0 deadVal }
+    ∃ env1 s',
+      AgreeBelow (freshBase F) fr.env env1 ∧
+      Lir.semStep inl { mem, ctx, stack := fr :: rest } = .next s' false ∧
+      Sem.Star (Lir.semStep inl) s' 1
+        { mem := mem_sh, ctx, stack := pFr0 ::
+          { fr with label := fr.label + 3, pos := (1 + lay1.nobj) + 1, env := env1, dsts := [] } :: rest } := by
+  intro inl pFr0
+  let hdr1 := Rt.Rc.dynamicHeader lay1.nobj cls lay1.tag 1
+  unfold evalUniqueCheck at huniq
+  have hxTagF : Lir.Cond.holds .tnz .w64 xVal 1 = false := by
+    cases ht : Lir.Cond.holds .tnz .w64 xVal 1
+    · rfl
+    · simp [ht] at huniq
+  simp only [hxTagF, Bool.false_eq_true, ↓reduceIte] at huniq
+  cases hlc : Lir.loadWord mem .w32 .zero (xVal + Lir.dispWord 4) with
+  | none => simp [hlc] at huniq
+  | some cnt =>
+    simp only [hlc] at huniq
+    have hz : (X86.Width.w32.truncate cnt).toNat = 0 := by
+      by_cases h0 : (X86.Width.w32.truncate cnt).toNat = 0
+      · exact h0
+      · simp [h0] at huniq
+    have heq0 : Lir.Cond.holds .eq .w32 cnt 0 = true := by rw [w32_eq_zero]; simp [hz]
+    have s1 : Lir.semStep inl { mem, ctx, stack := fr :: rest } =
+        .next { mem, ctx, stack := { fr with label := fr.label + 1, pos := 0 } :: rest } false := by
+      apply Lir.semStep_next.mpr
+      rw [Lir.step_term hF' hb0 hpos0]
+      simp [Lir.Arg.eval, hx, hxTagF, Lir.takeEdge, Lir.evalArgs, hb1, Lir.bindParams]
+    let env1 := fr.env.insert tmp cnt
+    have hag1 : AgreeBelow (freshBase F) fr.env env1 := AgreeBelow.refl.insert_ge htmpGe cnt
+    have hx1 : env1[x]? = some xVal := by rw [← hag1 x hxLt, hx]
+    have s2 : Lir.semStep inl { mem, ctx, stack := { fr with label := fr.label + 1, pos := 0 } :: rest } =
+        .next { mem, ctx, stack := { fr with label := fr.label + 1, pos := 1, env := env1 } :: rest } false := by
+      apply Lir.semStep_next.mpr
+      exact Lir.step_stmt (fr := { fr with label := fr.label + 1, pos := 0 }) (ρ' := env1) (mem' := mem)
+        hF' hb1 (by simp) rfl rfl
+        (by simp [cellAddr, Lir.Stmt.exec, Lir.Rhs.eval, addr_cell fr.env ctx x xVal 4 hx, hlc, env1])
+    have s3 : Lir.semStep inl { mem, ctx, stack := { fr with label := fr.label + 1, pos := 1, env := env1 } :: rest } =
+        .next { mem, ctx, stack := { fr with label := fr.label + 2, pos := 0, env := env1 } :: rest } false := by
+      apply Lir.semStep_next.mpr
+      rw [Lir.step_term (fr := { fr with label := fr.label + 1, pos := 1, env := env1 }) hF' hb1 rfl]
+      simp [Lir.Arg.eval, env1, heq0, Lir.takeEdge, Lir.evalArgs, hb2, Lir.bindParams]
+    let env2 := env1.insert (tmp + 1) deadVal
+    have hag2 : AgreeBelow (freshBase F) fr.env env2 := hag1.insert_ge (by omega) deadVal
+    have hx2 : env2[x]? = some xVal := by rw [← hag2 x hxLt, hx]
+    have s4 : Lir.semStep inl { mem, ctx, stack := { fr with label := fr.label + 2, pos := 0, env := env1 } :: rest } =
+        .next { mem, ctx, stack := { fr with label := fr.label + 2, pos := 1, env := env2 } :: rest } false := by
+      apply Lir.semStep_next.mpr
+      exact Lir.step_stmt (fr := { fr with label := fr.label + 2, pos := 0, env := env1 }) (ρ' := env2) (mem' := mem)
+        hF' hb2 (by simp) rfl rfl
+        (by
+          change (Lir.Stmt.assign (tmp + 1) (.load .w64 .zero (cellAddr x (Int.ofNat (8 * (deadIdx + 1)))))).exec env1 mem ctx = some (env2, mem)
+          simp only [cellAddr, Lir.Stmt.exec, Lir.Rhs.eval, addr_cell env1 ctx x xVal _ hx1, Option.bind_eq_bind, Option.bind_some, hload, env2])
+    have s5 : Lir.semStep inl { mem, ctx, stack := { fr with label := fr.label + 2, pos := 1, env := env2 } :: rest } =
+        .next { mem, ctx, stack := { fr with label := fr.label + 3, pos := 0, env := env2 } :: rest } false := by
+      apply Lir.semStep_next.mpr
+      rw [Lir.step_term (fr := { fr with label := fr.label + 2, pos := 1, env := env2 }) hF' hb2 rfl]
+      simp [Lir.Arg.eval, env2, htagF, Lir.takeEdge, Lir.evalArgs, hb3, Lir.bindParams]
+    let blk3 : Lir.Block :=
+      { body := (mkShellStores x hdr1 lay1.nobj ++ [Lir.Stmt.call [] l.decProc [.v (tmp + 1)]]).toArray,
+        term := .jump ⟨pubLbl, [.v x, .v x]⟩, cold := true }
+    have hbody3 : blk3.body.toList = [] ++ mkShellStores x hdr1 lay1.nobj ++ [Lir.Stmt.call [] l.decProc [.v (tmp + 1)]] := by
+      simp [blk3]
+    have hsh := exec_mkShellStores (p := inl) (F := inlineFunc l F) (B := blk3)
+      (fn := fr.fn) (lbl := fr.label + 3) (x := x) (xVal := xVal) (hdr := hdr1)
+      (ctx := ctx) (rest := rest) (env := env2) hF' hb3 hx2 hbody3 (mem := mem)
+    rw [hws] at hsh
+    have hdecInl : inl.funcs[l.decProc]? = some Rt.Rc.Gen.dec := inlineProgram_decProc l raw hr
+    have hposCall : 1 + lay1.nobj < blk3.body.size := by
+      simp only [blk3, List.size_toArray, List.length_append, mkShellStores_length, List.length_cons,
+        List.length_nil]
+      omega
+    have hgetCall : blk3.body[1 + lay1.nobj]'hposCall = .call [] l.decProc [.v (tmp + 1)] := by
+      have h1 : blk3.body.toList[1 + lay1.nobj]? = some (.call [] l.decProc [.v (tmp + 1)]) := by
+        simp only [blk3]
+        rw [List.getElem?_append_right (by rw [mkShellStores_length]; exact Nat.le_refl _), mkShellStores_length, Nat.sub_self]; rfl
+      simp only [Array.getElem?_toList, Array.getElem?_eq_getElem hposCall, Option.some.injEq] at h1
+      exact h1
+    have sCall : Lir.semStep inl
+        { mem := mem_sh, ctx, stack := { fn := fr.fn, label := fr.label + 3, pos := 1 + lay1.nobj, env := env2, dsts := [] } :: rest } =
+        .next { mem := mem_sh, ctx, stack := pFr0 :: { fr with label := fr.label + 3, pos := (1 + lay1.nobj) + 1, env := env2, dsts := [] } :: rest } true := by
+      apply Lir.semStep_next.mpr
+      have h1 := Lir.step_call (p := inl) (F := inlineFunc l F) (B := blk3)
+        (fr := { fn := fr.fn, label := fr.label + 3, pos := 1 + lay1.nobj, env := env2, dsts := [] })
+        (mem := mem_sh) (ctx := ctx) (rest := rest)
+        (rs := []) (g := l.decProc) (as := [.v (tmp + 1)]) (vs := [deadVal]) (callee := pFr0)
+        hF' hb3 hposCall hgetCall (by simp [Lir.evalArgs, Lir.Arg.eval, env2])
+        (by simp [Lir.enter, hdecInl, Rt.Rc.Gen.dec, Lir.bindParams, pFr0])
+      cases fr; exact h1
+    have hfr3 : ({ fn := fr.fn, label := fr.label + 3, pos := 0, env := env2, dsts := [] } : Lir.Frame) =
+        { fr with label := fr.label + 3, pos := 0, env := env2 } := by
+      cases fr; dsimp only at hdsts; subst hdsts; rfl
+    have hsh' : Sem.Star (Lir.semStep inl)
+        { mem, ctx, stack := { fr with label := fr.label + 3, pos := 0, env := env2 } :: rest } 0
+        { mem := mem_sh, ctx, stack := { fn := fr.fn, label := fr.label + 3, pos := 1 + lay1.nobj, env := env2, dsts := [] } :: rest } := by
+      simpa [hfr3] using hsh
+    exact ⟨env2, _, hag2, s1, .free s2 (.free s3 (.free s4 (.free s5 (hsh'.trans (.charge sCall (.refl _))))))⟩
+
+/-- Helper: fused dynamic 1-dead-field `reset` + `reuse` inlined execution when
+`live.length ≤ maxInlineResetLive` (hot immediate-dead-field skips shell+dec; cold pointer-dead-field
+writes shell + calls `decProc`; shared path runs inline inc/dec + alloc). -/
+theorem inl_fusedResetReuse1_inline_exec {l : Layout} {raw : Lir.Program} (hr : RuntimeFuncs l raw)
+    {F : Lir.Func} {B : Lir.Block} {fr : Lir.Frame} {rest : List Lir.Frame}
+    {mem : X86.Memory} {ctx : Lir.Word} {b rawPos tmp : Nat} {params : List Lir.VReg}
+    {acc rest0 rest2 : List Lir.Stmt} {s1 s2 : Lir.Stmt}
+    {slot x dst : Lir.VReg} {idx1 : Nat} {lay1 : Rt.Rc.CellLayout} {mask : UInt64} {deadIdx : Nat}
+    {idx2 : Nat} {lay2 : Rt.Rc.CellLayout} {cls : Nat} {args : List Lir.Arg}
+    {xVal : Lir.Word}
+    (hltFn : fr.fn < l.sourceCount) (hF : raw.funcs[fr.fn]? = some F)
+    (hdsts : fr.dsts = [])
+    (hcp : ChunkAt l F b B rawPos fr.label fr.pos tmp params acc rest0)
+    (hrest : rest0 = s1 :: s2 :: rest2)
+    (hp : classifyPair l s1 s2 = some (.fusedResetReuse1 slot x dst idx1 lay1 mask deadIdx idx2 lay2 cls args))
+    (hposB1 : rawPos < B.body.size) (hgetB1 : B.body[rawPos] = s1)
+    (hposB2 : rawPos + 1 < B.body.size) (hgetB2 : B.body[rawPos + 1] = s2)
+    (hx : fr.env[x]? = some xVal) (hxLt : (x : Nat) < freshBase F)
+    (hargsLt : argsMax args 0 < freshBase F)
+    (hle : (liveFields lay1.nobj mask).length ≤ maxInlineResetLive) :
+    let inl := inlineProgram l raw
+    let live := liveFields lay1.nobj mask
+    let decLbl := fr.label + 4 + 5 * live.length
+    let allocLbl := fr.label + 9 + 5 * live.length
+    let pubLbl := fr.label + 15 + 5 * live.length
+    let aBase := tmp + 4 + 3 * live.length
+    let hdr1 := Rt.Rc.dynamicHeader lay1.nobj cls lay1.tag 1
+    let hdr2 := Rt.Rc.dynamicHeader lay2.nobj cls lay2.tag 1
+    let pFr0 : Lir.Frame := { fn := l.decProc, label := 0, pos := 0, env := ({} : Lir.Env).insert 0 xVal }
+    ChunkPos l F b B (rawPos + 2) pubLbl (1 + args.length) ∧
+    (∃ pubBlk postJ, InlineAllocShape (inlineFunc l F) allocLbl pubLbl aBase slot dst (.imm 1) lay2 cls args pubBlk postJ) ∧
+    (inlineFunc l F).blocks[decLbl + 4]? =
+      some { body := #[.call [] l.decProc [.v x]], term := .jump ⟨allocLbl, []⟩, cold := true } ∧
+    (inlineFunc l F).blocks[fr.label + 3]? =
+      some { body := (mkShellStores x hdr1 lay1.nobj ++ [Lir.Stmt.call [] l.decProc [.v (tmp + 1)]]).toArray,
+             term := .jump ⟨pubLbl, [.v x, .v x]⟩, cold := true } ∧
+    (∀ {deadVal vals mem'}, evalUniqueCheck xVal mem = .unique →
+      Lir.loadWord mem .w64 .zero (xVal + Lir.dispWord (Int.ofNat (8 * (deadIdx + 1)))) = some deadVal →
+      Lir.Cond.holds .tnz .w64 deadVal 1 = true →
+      Lir.evalArgs fr.env args = some vals →
+      writeReuseMem mem xVal hdr2 vals = some mem' →
+      ∃ env' s',
+        AgreeBelow (freshBase F) ((fr.env.insert slot xVal).insert dst xVal) env' ∧
+        Lir.semStep inl { mem, ctx, stack := fr :: rest } = .next s' false ∧
+        Sem.Star (Lir.semStep inl) s' 0
+          { mem := mem', ctx, stack := { fr with label := pubLbl, pos := 1 + args.length, env := env', dsts := [] } :: rest }) ∧
+    (∀ {deadVal mem_sh}, evalUniqueCheck xVal mem = .unique →
+      Lir.loadWord mem .w64 .zero (xVal + Lir.dispWord (Int.ofNat (8 * (deadIdx + 1)))) = some deadVal →
+      Lir.Cond.holds .tnz .w64 deadVal 1 = false →
+      writeShellMem mem xVal hdr1 lay1.nobj = some mem_sh →
+      ∃ env1 s',
+        AgreeBelow (freshBase F) fr.env env1 ∧
+        Lir.semStep inl { mem, ctx, stack := fr :: rest } = .next s' false ∧
+        Sem.Star (Lir.semStep inl) s' 1
+          { mem := mem_sh, ctx, stack :=
+            { fn := l.decProc, label := 0, pos := 0, env := ({} : Lir.Env).insert 0 deadVal } ::
+            { fr with label := fr.label + 3, pos := (1 + lay1.nobj) + 1, env := env1, dsts := [] } :: rest }) ∧
+    (evalUniqueCheck xVal mem = .shared →
+      match evalSharedIncList xVal live mem with
+      | .oom =>
+        Sem.Reaches (Lir.semStep inl) { mem, ctx, stack := fr :: rest } 0 (.resource .heap)
+      | .stuck =>
+        Sem.Reaches (Lir.semStep inl) { mem, ctx, stack := fr :: rest } 0 .stuck
+      | .ok mem₁ =>
+        match evalDecSite xVal mem₁ with
+        | .stuck =>
+          Sem.Reaches (Lir.semStep inl) { mem, ctx, stack := fr :: rest } 0 .stuck
+        | .ok mem_dec =>
+          ∃ envD s',
+            Lir.semStep inl { mem, ctx, stack := fr :: rest } = .next s' false ∧
+            Sem.Star (Lir.semStep inl) s' 0
+              { mem := mem_dec, ctx, stack := { fn := fr.fn, label := allocLbl, pos := 0, env := envD } :: rest } ∧
+            AgreeBelow (freshBase F) fr.env envD
+        | .free =>
+          ∃ env1 s',
+            Lir.semStep inl { mem, ctx, stack := fr :: rest } = .next s' false ∧
+            Sem.Star (Lir.semStep inl) s' 1
+              { mem := mem₁, ctx, stack := pFr0 :: { fr with label := decLbl + 4, pos := 1, env := env1, dsts := [] } :: rest } ∧
+            AgreeBelow (freshBase F) fr.env env1) := by
+  intro inl live decLbl allocLbl pubLbl aBase hdr1 hdr2 pFr0
+  obtain ⟨_, _, _, _, _, _, _, hnd, hns⟩ := classifyPair_eq_fusedResetReuse1 hp
+  let sharedLbl := fr.label + 4
+  let headOff := Int.ofNat (8 * cls)
+  let bytes := UInt64.ofNat (Rt.Rc.classBytes cls)
+  let pubInit : List Lir.Stmt := Lir.Stmt.store .w64 (cellAddr dst) (.imm hdr2) :: mkFieldStores dst 0 args
+  have hpubLen : pubInit.length = 1 + args.length := by
+    simp only [pubInit, List.length_cons, mkFieldStores_length]; omega
+  let incBlks := mkSharedIncBlocks x sharedLbl (tmp + 2) live
+  let decBlks := mkSharedDecBlocks l.decProc x decLbl (tmp + 2 + 3 * live.length) ⟨allocLbl, []⟩
+  have hincLen : incBlks.length = 5 * live.length := mkSharedIncBlocks_length ..
+  have hdecLen : decBlks.length = 5 := mkSharedDecBlocks_length ..
+  let allocBlks : List Lir.Block := [
+    { body := #[.assign aBase (.load .w64 .zero (ctxAddr headOff))],
+      term := .br .eq .w64 (.v aBase) (.imm 0) ⟨allocLbl + 2, []⟩ ⟨allocLbl + 1, []⟩, cold := true },
+    { body := #[.assign (aBase + 1) (.load .w64 .zero (cellAddr aBase)),
+        .store .w64 (ctxAddr headOff) (.v (aBase + 1))],
+      term := .jump ⟨pubLbl, [.imm 1, .v aBase]⟩, cold := true },
+    { body := #[.assign (aBase + 2) (.load .w64 .zero (ctxAddr Rt.bumpOff)),
+        .assign (aBase + 3) (.load .w64 .zero (ctxAddr Rt.limitOff))],
+      term := .brOvf .addC (aBase + 4) (.v (aBase + 2)) (.imm bytes) ⟨allocLbl + 3, []⟩ ⟨allocLbl + 5, []⟩, cold := true },
+    { body := #[], term := .br .ule .w64 (.v (aBase + 4)) (.v (aBase + 3)) ⟨allocLbl + 4, []⟩ ⟨allocLbl + 5, []⟩, cold := true },
+    { body := #[.store .w64 (ctxAddr Rt.bumpOff) (.v (aBase + 4))],
+      term := .jump ⟨pubLbl, [.imm 1, .v (aBase + 2)]⟩, cold := true },
+    { body := #[], term := .fail .heap, cold := true }]
+  have hexp : expandStmts l (newLabel l F) B.term B.cold rest0 fr.label tmp params acc =
+      let r := stepPair l B.cold (.fusedResetReuse1 slot x dst idx1 lay1 mask deadIdx idx2 lay2 cls args) fr.label tmp params acc
+      let t := expandStmts l (newLabel l F) B.term B.cold rest2 r.2.1 r.2.2.1 r.2.2.2.1 r.2.2.2.2
+      (r.1 ++ t.1, t.2) := by
+    rw [hrest, expandStmts_cons_pair _ _ _ _ _ _ _ _ _ _ _ hp]
+  have hexp1 : (expandStmts l (newLabel l F) B.term B.cold rest0 fr.label tmp params acc).1 =
+      [({ params, body := acc.reverse.toArray,
+          term := .br .tnz .w64 (.v x) (.imm 1) ⟨sharedLbl, []⟩ ⟨fr.label + 1, []⟩, cold := B.cold } : Lir.Block),
+       { body := #[.assign tmp (.load .w32 .zero (cellAddr x 4))],
+         term := .br .eq .w32 (.v tmp) (.imm 0) ⟨fr.label + 2, []⟩ ⟨sharedLbl, []⟩, cold := B.cold },
+       { body := #[.assign (tmp + 1) (.load .w64 .zero (cellAddr x (Int.ofNat (8 * (deadIdx + 1)))))],
+         term := .br .tnz .w64 (.v (tmp + 1)) (.imm 1) ⟨pubLbl, [.v x, .v x]⟩ ⟨fr.label + 3, []⟩, cold := B.cold },
+       { body := (mkShellStores x hdr1 lay1.nobj ++ [Lir.Stmt.call [] l.decProc [.v (tmp + 1)]]).toArray,
+         term := .jump ⟨pubLbl, [.v x, .v x]⟩, cold := true }] ++
+      (incBlks ++ (decBlks ++ (allocBlks ++
+        (expandStmts l (newLabel l F) B.term B.cold rest2 pubLbl
+          (tmp + 9 + 3 * live.length) [slot, dst] pubInit.reverse).1))) := by
+    rw [hexp]; dsimp only [stepPair]
+    simp only [hle, ↓reduceIte, List.append_assoc]
+    first | rfl | done
+  have cpNext : ChunkAt l F b B (rawPos + 2) pubLbl (1 + args.length)
+      (tmp + 9 + 3 * live.length) [slot, dst] pubInit.reverse rest2 := {
+    bLookup := hcp.bLookup
+    tmpGe := by have := hcp.tmpGe; omega
+    split := by
+      have htake1 : B.body.toList.take (rawPos + 1) = B.body.toList.take rawPos ++ [s1] := by
+        rw [List.take_add_one, Array.getElem?_toList, Array.getElem?_eq_getElem hposB1, hgetB1]; simp
+      have htake2 : B.body.toList.take (rawPos + 2) = B.body.toList.take (rawPos + 1) ++ [s2] := by
+        rw [List.take_add_one, Array.getElem?_toList, Array.getElem?_eq_getElem hposB2, hgetB2]; simp
+      rw [htake2, htake1, List.append_assoc, List.append_assoc]; simpa [hrest] using hcp.split
+    posLe := by omega
+    blocksMatch := fun k blk hk => by
+      have h := hcp.blocksMatch (4 + (5 * live.length + (5 + (6 + k)))) blk (by
+        rw [hexp1]
+        refine (getElem?_append_right_add _ _ _ (by rfl)).trans ?_
+        refine (getElem?_append_right_add _ _ _ hincLen).trans ?_
+        refine (getElem?_append_right_add _ _ _ hdecLen).trans ?_
+        exact (getElem?_append_right_add _ _ k (by rfl)).trans hk)
+      exact blocks_idx_cast h (by simp only [pubLbl]; omega)
+    inPosEq := by rw [List.length_reverse, hpubLen]
+    endLbl := by
+      have := hcp.endLbl
+      rw [hrest, stmtsExtra_cons_pair _ _ _ _ hp] at this
+      simp only [pairExtra, hle, ↓reduceIte] at this
+      dsimp only [Lir.Label, pubLbl, live] at this ⊢; omega }
+  have hF' : inl.funcs[fr.fn]? = some (inlineFunc l F) := by
+    rw [inlineProgram_get_lt l raw hltFn, hF]; rfl
+  have hb0 : (inlineFunc l F).blocks[fr.label]? = some ({
+      params, body := acc.reverse.toArray,
+      term := .br .tnz .w64 (.v x) (.imm 1) ⟨sharedLbl, []⟩ ⟨fr.label + 1, []⟩, cold := B.cold } : Lir.Block) := by
+    simpa using hcp.blocksMatch 0 _ (by rw [hexp1]; rfl)
+  have hb1 : (inlineFunc l F).blocks[fr.label + 1]? = some ({
+      body := #[.assign tmp (.load .w32 .zero (cellAddr x 4))],
+      term := .br .eq .w32 (.v tmp) (.imm 0) ⟨fr.label + 2, []⟩ ⟨sharedLbl, []⟩, cold := B.cold } : Lir.Block) :=
+    hcp.blocksMatch 1 _ (by rw [hexp1]; rfl)
+  have hb2 : (inlineFunc l F).blocks[fr.label + 2]? = some ({
+      body := #[.assign (tmp + 1) (.load .w64 .zero (cellAddr x (Int.ofNat (8 * (deadIdx + 1)))))],
+      term := .br .tnz .w64 (.v (tmp + 1)) (.imm 1) ⟨pubLbl, [.v x, .v x]⟩ ⟨fr.label + 3, []⟩, cold := B.cold } : Lir.Block) :=
+    hcp.blocksMatch 2 _ (by rw [hexp1]; rfl)
+  have hb3 : (inlineFunc l F).blocks[fr.label + 3]? = some ({
+      body := (mkShellStores x hdr1 lay1.nobj ++ [Lir.Stmt.call [] l.decProc [.v (tmp + 1)]]).toArray,
+      term := .jump ⟨pubLbl, [.v x, .v x]⟩, cold := true } : Lir.Block) :=
+    hcp.blocksMatch 3 _ (by rw [hexp1]; rfl)
+  have hincBlks : ∀ k blk, incBlks[k]? = some blk → (inlineFunc l F).blocks[sharedLbl + k]? = some blk := by
+    intro k blk hk
+    have hkLt : k < incBlks.length := lt_length_of_getElem?_eq_some hk
+    have h := hcp.blocksMatch (4 + k) blk (by
+      rw [hexp1]
+      refine (getElem?_append_right_add _ _ k (by rfl)).trans ?_
+      exact (List.getElem?_append_left hkLt).trans hk)
+    exact blocks_idx_cast h (by simp only [sharedLbl]; omega)
+  have hdecBlks : ∀ k blk, decBlks[k]? = some blk → (inlineFunc l F).blocks[decLbl + k]? = some blk := by
+    intro k blk hk
+    have hkLt : k < decBlks.length := lt_length_of_getElem?_eq_some hk
+    have h := hcp.blocksMatch (4 + (5 * live.length + k)) blk (by
+      rw [hexp1]
+      refine (getElem?_append_right_add _ _ _ (by rfl)).trans ?_
+      refine (getElem?_append_right_add _ _ k hincLen).trans ?_
+      exact (List.getElem?_append_left hkLt).trans hk)
+    exact blocks_idx_cast h (by simp only [decLbl]; omega)
+  have hallocBlks : ∀ k blk, allocBlks[k]? = some blk → (inlineFunc l F).blocks[allocLbl + k]? = some blk := by
+    intro k blk hk
+    have hkLt : k < allocBlks.length := lt_length_of_getElem?_eq_some hk
+    have h := hcp.blocksMatch (4 + (5 * live.length + (5 + k))) blk (by
+      rw [hexp1]
+      refine (getElem?_append_right_add _ _ _ (by rfl)).trans ?_
+      refine (getElem?_append_right_add _ _ _ hincLen).trans ?_
+      refine (getElem?_append_right_add _ _ k hdecLen).trans ?_
+      exact (List.getElem?_append_left hkLt).trans hk)
+    exact blocks_idx_cast h (by simp only [allocLbl]; omega)
+  obtain ⟨pubBlk, postJ, hpub0, hpubP, hpubBody0, _, _⟩ :=
+    ChunkPos.firstBlock_of_expandStmts l (newLabel l F) B.term B.cold rest2
+      pubLbl (tmp + 9 + 3 * live.length) [slot, dst] pubInit.reverse
+  have hpub : (inlineFunc l F).blocks[pubLbl]? = some pubBlk := by
+    simpa using cpNext.blocksMatch 0 pubBlk hpub0
+  have hpubBody : pubBlk.body.toList = [.store .w64 (cellAddr dst) (.imm hdr2)] ++ mkFieldStores dst 0 args ++ postJ := by
+    simpa [pubInit, List.reverse_reverse, List.cons_append] using hpubBody0
+  have hshape : InlineAllocShape (inlineFunc l F) allocLbl pubLbl aBase slot dst (.imm 1) lay2 cls args pubBlk postJ := {
+    pubGt := by dsimp only [allocLbl, pubLbl, Lir.Label]; omega
+    pubLookup := hpub
+    pubParams := hpubP
+    pubBody := hpubBody
+    b0 := by simpa [headOff] using hallocBlks 0 _ rfl
+    b1 := by simpa [headOff] using hallocBlks 1 _ rfl
+    b2 := by simpa [bytes] using hallocBlks 2 _ rfl
+    b3 := hallocBlks 3 _ rfl
+    b4 := hallocBlks 4 _ rfl
+    b5 := hallocBlks 5 _ rfl }
+  have hdec2 : (inlineFunc l F).blocks[decLbl + 4]? =
+      some { body := #[.call [] l.decProc [.v x]], term := .jump ⟨allocLbl, []⟩, cold := true } :=
+    hdecBlks 4 _ rfl
+  have hdec0 : ∃ nb, (inlineFunc l F).blocks[sharedLbl + 5 * live.length]? = some nb ∧ nb.params = [] :=
+    ⟨_, by simpa [decLbl, sharedLbl, Nat.add_assoc] using hdecBlks 0 _ rfl, rfl⟩
+  have hsharedBlk : ∃ sb, (inlineFunc l F).blocks[sharedLbl]? = some sb ∧ sb.params = [] := by
+    cases hlv : live with
+    | nil =>
+      have ⟨nb, hnb, hnbp⟩ := hdec0
+      rw [hlv] at hnb; exact ⟨nb, by simpa using hnb, hnbp⟩
+    | cons j tl =>
+      have h0 : (mkSharedIncBlocks x sharedLbl (tmp + 2) (j :: tl))[0]? = some _ := rfl
+      exact ⟨_, by simpa using hincBlks 0 _ (by simpa [incBlks, hlv] using h0), rfl⟩
+  obtain ⟨sb, hsb, hsbp⟩ := hsharedBlk
+  have hpos0 : fr.pos = acc.reverse.toArray.size := by simp [hcp.inPosEq]
+  refine ⟨⟨_, _, _, _, cpNext⟩, ⟨pubBlk, postJ, hshape⟩, hdec2, hb3, ?_, ?_, ?_⟩
+  · intro deadVal vals mem' huniq hload htag hargs hwr
+    exact exec_fusedResetReuse1_unique_imm hF' hdsts hpos0 hcp.tmpGe hx hxLt hargsLt hnd hns
+      (by dsimp only [pubLbl, Lir.Label]; omega) hb0 hb1 hb2 hpub hpubP hpubBody huniq hload htag hargs hwr
+  · intro deadVal mem_sh huniq hload htagF hws
+    exact exec_fusedResetReuse1_unique_ptr hr hF' hdsts hpos0 hcp.tmpGe hx hxLt
+      hb0 hb1 hb2 hb3 huniq hload htagF hws
+  · intro hshared
+    have htoShared : ∃ envS s₂,
+        AgreeBelow (freshBase F) fr.env envS ∧
+        Lir.semStep inl { mem, ctx, stack := fr :: rest } = .next s₂ false ∧
+        Sem.Star (Lir.semStep inl) s₂ 0
+          { mem, ctx, stack := { fn := fr.fn, label := sharedLbl, pos := 0, env := envS } :: rest } := by
+      unfold evalUniqueCheck at hshared
+      by_cases htag : Lir.Cond.holds .tnz .w64 xVal 1 = true
+      · have s1 : Lir.semStep inl { mem, ctx, stack := fr :: rest } =
+            .next { mem, ctx, stack := { fn := fr.fn, label := sharedLbl, pos := 0, env := fr.env } :: rest } false := by
+          apply Lir.semStep_next.mpr
+          rw [Lir.step_term hF' hb0 hpos0]
+          have hfwd : ¬ (sharedLbl ≤ fr.label) := by dsimp only [sharedLbl, Lir.Label]; omega
+          have hfrS : ({ fr with label := sharedLbl, pos := 0 } : Lir.Frame) =
+              { fn := fr.fn, label := sharedLbl, pos := 0, env := fr.env } := by
+            cases fr; dsimp only at hdsts; subst hdsts; rfl
+          rw [← hfrS]
+          simp [Lir.Arg.eval, hx, htag, Lir.takeEdge, Lir.evalArgs, hsb, hsbp, Lir.bindParams, hfwd]
+        exact ⟨fr.env, _, AgreeBelow.refl, s1, .refl _⟩
+      · have htagF : Lir.Cond.holds .tnz .w64 xVal 1 = false := by simpa using htag
+        simp only [htagF, Bool.false_eq_true, ↓reduceIte] at hshared
+        cases hlc : Lir.loadWord mem .w32 .zero (xVal + Lir.dispWord 4) with
+        | none => simp [hlc] at hshared
+        | some cnt =>
+          simp only [hlc] at hshared
+          have hnz : (X86.Width.w32.truncate cnt).toNat ≠ 0 := by intro hz; simp [hz] at hshared
+          have heq0 : Lir.Cond.holds .eq .w32 cnt 0 = false := by rw [w32_eq_zero]; simp [hnz]
+          have s1 : Lir.semStep inl { mem, ctx, stack := fr :: rest } =
+              .next { mem, ctx, stack := { fr with label := fr.label + 1, pos := 0 } :: rest } false := by
+            apply Lir.semStep_next.mpr
+            rw [Lir.step_term hF' hb0 hpos0]
+            simp [Lir.Arg.eval, hx, htagF, Lir.takeEdge, Lir.evalArgs, hb1, Lir.bindParams]
+          let env1 := fr.env.insert tmp cnt
+          have s2 : Lir.semStep inl { mem, ctx, stack := { fr with label := fr.label + 1, pos := 0 } :: rest } =
+              .next { mem, ctx, stack := { fr with label := fr.label + 1, pos := 1, env := env1 } :: rest } false := by
+            apply Lir.semStep_next.mpr
+            exact Lir.step_stmt (fr := { fr with label := fr.label + 1, pos := 0 }) (ρ' := env1) (mem' := mem)
+              hF' hb1 (by simp) rfl rfl
+              (by simp [cellAddr, Lir.Stmt.exec, Lir.Rhs.eval, addr_cell fr.env ctx x xVal 4 hx, hlc, env1])
+          have s3 : Lir.semStep inl { mem, ctx, stack := { fr with label := fr.label + 1, pos := 1, env := env1 } :: rest } =
+              .next { mem, ctx, stack := { fn := fr.fn, label := sharedLbl, pos := 0, env := env1 } :: rest } false := by
+            apply Lir.semStep_next.mpr
+            rw [Lir.step_term (fr := { fr with label := fr.label + 1, pos := 1, env := env1 }) hF' hb1 rfl]
+            have hfwd : ¬ (sharedLbl ≤ fr.label + 1) := by dsimp only [sharedLbl, Lir.Label]; omega
+            have hfrS : ({ fr with label := sharedLbl, pos := 0, env := env1 } : Lir.Frame) =
+                { fn := fr.fn, label := sharedLbl, pos := 0, env := env1 } := by
+              cases fr; dsimp only at hdsts; subst hdsts; rfl
+            rw [← hfrS]
+            simp [Lir.Arg.eval, env1, heq0, Lir.takeEdge, Lir.evalArgs, hsb, hsbp, Lir.bindParams, hfwd]
+          exact ⟨env1, _, AgreeBelow.refl.insert_ge hcp.tmpGe cnt, s1, .free s2 (.free s3 (.refl _))⟩
+    obtain ⟨envS, s₂, hagS, hs₂, hstarS⟩ := htoShared
+    have hxS : envS[x]? = some xVal := by rw [← hagS x hxLt, hx]
+    have hinc := inl_sharedIncBlocks_exec (p := inl) (F' := inlineFunc l F) (fn := fr.fn)
+      (x := x) (xVal := xVal) (ctx := ctx) (rest := rest) (bound := freshBase F)
+      hF' hxLt live sharedLbl (tmp + 2) envS mem (by have := hcp.tmpGe; omega) hxS hincBlks hdec0
+    cases hincEv : evalSharedIncList xVal live mem with
+    | oom =>
+      dsimp only
+      rw [hincEv] at hinc
+      exact .free hs₂ (by simpa using star_reaches hstarS hinc)
+    | stuck =>
+      dsimp only
+      rw [hincEv] at hinc
+      exact .free hs₂ (by simpa using star_reaches hstarS hinc)
+    | ok mem₁ =>
+      dsimp only
+      rw [hincEv] at hinc
+      obtain ⟨envI, hagI, hincStar⟩ := hinc
+      have hagSI : AgreeBelow (freshBase F) fr.env envI := fun r hr => (hagS r hr).trans (hagI r hr)
+      have hxI : envI[x]? = some xVal := by rw [← hagSI x hxLt, hx]
+      have hdec := inl_sharedDecBlocks_exec hr (F' := inlineFunc l F) (fn := fr.fn)
+        (decLbl := decLbl) (doneLbl := allocLbl) (tmp := tmp + 2 + 3 * live.length)
+        (bound := freshBase F) (x := x) (xVal := xVal) (ctx := ctx) (doneSlot := none)
+        (doneBlk := {
+          body := #[.assign aBase (.load .w64 .zero (ctxAddr (Int.ofNat (8 * cls))))],
+          term := .br .eq .w64 (.v aBase) (.imm 0) ⟨allocLbl + 2, []⟩ ⟨allocLbl + 1, []⟩, cold := true })
+        (env0 := envI) (mem := mem₁) (rest := rest)
+        hF' hxLt (by have := hcp.tmpGe; omega) hxI (by dsimp only [decLbl, allocLbl, Lir.Label]; omega)
+        hshape.b0 rfl hdecBlks
+      have hincStar' : Sem.Star (Lir.semStep inl) s₂ 0
+          { mem := mem₁, ctx, stack := { fn := fr.fn, label := decLbl, pos := 0, env := envI } :: rest } := by
+        simpa [decLbl, sharedLbl, Nat.add_assoc] using hstarS.trans hincStar
+      cases hdev : evalDecSite xVal mem₁ with
+      | stuck =>
+        dsimp only
+        rw [hdev] at hdec
+        exact .free hs₂ (by simpa using star_reaches hincStar' hdec)
+      | ok mem_dec =>
+        dsimp only
+        rw [hdev] at hdec
+        obtain ⟨envD, hdecStar, hagD⟩ := hdec
+        exact ⟨envD, s₂, hs₂, hincStar'.trans hdecStar, fun r hr => (hagSI r hr).trans (hagD r hr)⟩
+      | free =>
+        dsimp only
+        rw [hdev] at hdec
+        obtain ⟨env1, hag1, hdecStar⟩ := hdec
+        have hfrD : ({ fn := fr.fn, label := decLbl + 4, pos := 1, env := env1, dsts := [] } : Lir.Frame) =
+            { fr with label := decLbl + 4, pos := 1, env := env1, dsts := [] } := by cases fr; rfl
+        exact ⟨env1, s₂, hs₂, by simpa [hfrD] using hincStar'.trans hdecStar,
+          fun r hr => (hagSI r hr).trans (hag1 r hr)⟩
+
+/-- Helper: fused dynamic 1-dead-field `reset` + `reuse` inlined execution when
+`live.length > maxInlineResetLive` (hot immediate-dead-field, cold pointer-dead-field, OR cold
+`resetWrapper` fallback followed by branch into `pubLbl` or inline alloc). -/
+theorem inl_fusedResetReuse1_fallback_exec {l : Layout} {raw : Lir.Program} (hr : RuntimeFuncs l raw)
+    {F : Lir.Func} {B : Lir.Block} {fr : Lir.Frame} {rest : List Lir.Frame}
+    {mem : X86.Memory} {ctx : Lir.Word} {b rawPos tmp : Nat} {params : List Lir.VReg}
+    {acc rest0 rest2 : List Lir.Stmt} {s1 s2 : Lir.Stmt}
+    {slot x dst : Lir.VReg} {idx1 : Nat} {lay1 : Rt.Rc.CellLayout} {mask : UInt64} {deadIdx : Nat}
+    {idx2 : Nat} {lay2 : Rt.Rc.CellLayout} {cls : Nat} {args : List Lir.Arg}
+    {xVal : Lir.Word}
+    (hltFn : fr.fn < l.sourceCount) (hF : raw.funcs[fr.fn]? = some F)
+    (hdsts : fr.dsts = [])
+    (hcp : ChunkAt l F b B rawPos fr.label fr.pos tmp params acc rest0)
+    (hrest : rest0 = s1 :: s2 :: rest2)
+    (hp : classifyPair l s1 s2 = some (.fusedResetReuse1 slot x dst idx1 lay1 mask deadIdx idx2 lay2 cls args))
+    (hposB1 : rawPos < B.body.size) (hgetB1 : B.body[rawPos] = s1)
+    (hposB2 : rawPos + 1 < B.body.size) (hgetB2 : B.body[rawPos + 1] = s2)
+    (hx : fr.env[x]? = some xVal) (hxLt : (x : Nat) < freshBase F)
+    (hargsLt : argsMax args 0 < freshBase F)
+    (hgt : ¬ (liveFields lay1.nobj mask).length ≤ maxInlineResetLive) :
+    let inl := inlineProgram l raw
+    let hdr1 := Rt.Rc.dynamicHeader lay1.nobj cls lay1.tag 1
+    let hdr2 := Rt.Rc.dynamicHeader lay2.nobj cls lay2.tag 1
+    ChunkPos l F b B (rawPos + 2) (fr.label + 11) (1 + args.length) ∧
+    (∃ pubBlk postJ, InlineAllocShape (inlineFunc l F) (fr.label + 5) (fr.label + 11) (tmp + 3) slot dst (.v (tmp + 2)) lay2 cls args pubBlk postJ) ∧
+    (inlineFunc l F).blocks[fr.label + 4]? =
+      some {
+        body := #[.call [tmp + 2] (l.resetWrapper idx1) [.v x, .imm mask]],
+        term := .br .tnz .w64 (.v (tmp + 2)) (.imm 1) ⟨fr.label + 5, []⟩ ⟨fr.label + 11, [.v (tmp + 2), .v (tmp + 2)]⟩,
+        cold := true } ∧
+    (inlineFunc l F).blocks[fr.label + 3]? =
+      some { body := (mkShellStores x hdr1 lay1.nobj ++ [Lir.Stmt.call [] l.decProc [.v (tmp + 1)]]).toArray,
+             term := .jump ⟨fr.label + 11, [.v x, .v x]⟩, cold := true } ∧
+    (∀ {deadVal vals mem'}, evalUniqueCheck xVal mem = .unique →
+      Lir.loadWord mem .w64 .zero (xVal + Lir.dispWord (Int.ofNat (8 * (deadIdx + 1)))) = some deadVal →
+      Lir.Cond.holds .tnz .w64 deadVal 1 = true →
+      Lir.evalArgs fr.env args = some vals →
+      writeReuseMem mem xVal hdr2 vals = some mem' →
+      ∃ env' s',
+        AgreeBelow (freshBase F) ((fr.env.insert slot xVal).insert dst xVal) env' ∧
+        Lir.semStep inl { mem, ctx, stack := fr :: rest } = .next s' false ∧
+        Sem.Star (Lir.semStep inl) s' 0
+          { mem := mem', ctx, stack := { fr with label := fr.label + 11, pos := 1 + args.length, env := env', dsts := [] } :: rest }) ∧
+    (∀ {deadVal mem_sh}, evalUniqueCheck xVal mem = .unique →
+      Lir.loadWord mem .w64 .zero (xVal + Lir.dispWord (Int.ofNat (8 * (deadIdx + 1)))) = some deadVal →
+      Lir.Cond.holds .tnz .w64 deadVal 1 = false →
+      writeShellMem mem xVal hdr1 lay1.nobj = some mem_sh →
+      ∃ env1 s',
+        AgreeBelow (freshBase F) fr.env env1 ∧
+        Lir.semStep inl { mem, ctx, stack := fr :: rest } = .next s' false ∧
+        Sem.Star (Lir.semStep inl) s' 1
+          { mem := mem_sh, ctx, stack :=
+            { fn := l.decProc, label := 0, pos := 0, env := ({} : Lir.Env).insert 0 deadVal } ::
+            { fr with label := fr.label + 3, pos := (1 + lay1.nobj) + 1, env := env1, dsts := [] } :: rest }) ∧
+    (evalUniqueCheck xVal mem = .shared →
+      ∃ callee env' s',
+        Lir.enter raw (l.resetWrapper idx1) [xVal, mask] = some callee ∧
+        AgreeBelow (freshBase F) fr.env env' ∧
+        Lir.semStep inl { mem, ctx, stack := fr :: rest } = .next s' false ∧
+        Sem.Star (Lir.semStep inl) s' 1
+          { mem, ctx, stack := callee :: { fr with label := fr.label + 4, pos := 1, env := env', dsts := [tmp + 2] } :: rest }) := by
+  intro inl hdr1 hdr2
+  obtain ⟨hc1, _, _, _, _, _, _, hnd, hns⟩ := classifyPair_eq_fusedResetReuse1 hp
+  obtain ⟨c1, hc1', _, hlay1, hcls1, _, _⟩ := classify_eq_reset hc1
+  let pubInit : List Lir.Stmt := Lir.Stmt.store .w64 (cellAddr dst) (.imm hdr2) :: mkFieldStores dst 0 args
+  have hpubLen : pubInit.length = 1 + args.length := by
+    simp only [pubInit, List.length_cons, mkFieldStores_length]; omega
+  have hexp : expandStmts l (newLabel l F) B.term B.cold rest0 fr.label tmp params acc =
+      let r := stepPair l B.cold (.fusedResetReuse1 slot x dst idx1 lay1 mask deadIdx idx2 lay2 cls args) fr.label tmp params acc
+      let t := expandStmts l (newLabel l F) B.term B.cold rest2 r.2.1 r.2.2.1 r.2.2.2.1 r.2.2.2.2
+      (r.1 ++ t.1, t.2) := by
+    rw [hrest, expandStmts_cons_pair _ _ _ _ _ _ _ _ _ _ _ hp]
+  have cpNext : ChunkAt l F b B (rawPos + 2) (fr.label + 11) (1 + args.length) (tmp + 8) [slot, dst] pubInit.reverse rest2 := {
+    bLookup := hcp.bLookup
+    tmpGe := by have := hcp.tmpGe; omega
+    split := by
+      have htake1 : B.body.toList.take (rawPos + 1) = B.body.toList.take rawPos ++ [s1] := by
+        rw [List.take_add_one, Array.getElem?_toList, Array.getElem?_eq_getElem hposB1, hgetB1]; simp
+      have htake2 : B.body.toList.take (rawPos + 2) = B.body.toList.take (rawPos + 1) ++ [s2] := by
+        rw [List.take_add_one, Array.getElem?_toList, Array.getElem?_eq_getElem hposB2, hgetB2]; simp
+      rw [htake2, htake1, List.append_assoc, List.append_assoc]; simpa [hrest] using hcp.split
+    posLe := by omega
+    blocksMatch := fun k blk hk => by
+      have h := hcp.blocksMatch (11 + k) blk (by
+        rw [hexp]; dsimp only [stepPair]; simp only [hgt, ↓reduceIte]
+        rw [Nat.add_comm 11 k]; exact hk)
+      simpa [Nat.add_assoc] using h
+    inPosEq := by rw [List.length_reverse, hpubLen]
+    endLbl := by
+      have := hcp.endLbl
+      rw [hrest, stmtsExtra_cons_pair _ _ _ _ hp] at this
+      simp only [pairExtra, hgt, ↓reduceIte] at this
+      dsimp only [Lir.Label] at this ⊢; omega }
+  have hF' : inl.funcs[fr.fn]? = some (inlineFunc l F) := by
+    rw [inlineProgram_get_lt l raw hltFn, hF]; rfl
+  have hb0 : (inlineFunc l F).blocks[fr.label]? = some ({
+      params, body := acc.reverse.toArray,
+      term := .br .tnz .w64 (.v x) (.imm 1) ⟨fr.label + 4, []⟩ ⟨fr.label + 1, []⟩, cold := B.cold } : Lir.Block) := by
+    simpa using hcp.blocksMatch 0 _ (by rw [hexp]; dsimp only [stepPair]; simp only [hgt, ↓reduceIte]; rfl)
+  have hb1 : (inlineFunc l F).blocks[fr.label + 1]? = some ({
+      body := #[.assign tmp (.load .w32 .zero (cellAddr x 4))],
+      term := .br .eq .w32 (.v tmp) (.imm 0) ⟨fr.label + 2, []⟩ ⟨fr.label + 4, []⟩, cold := B.cold } : Lir.Block) :=
+    hcp.blocksMatch 1 _ (by rw [hexp]; dsimp only [stepPair]; simp only [hgt, ↓reduceIte]; rfl)
+  have hb2 : (inlineFunc l F).blocks[fr.label + 2]? = some ({
+      body := #[.assign (tmp + 1) (.load .w64 .zero (cellAddr x (Int.ofNat (8 * (deadIdx + 1)))))],
+      term := .br .tnz .w64 (.v (tmp + 1)) (.imm 1) ⟨fr.label + 11, [.v x, .v x]⟩ ⟨fr.label + 3, []⟩, cold := B.cold } : Lir.Block) :=
+    hcp.blocksMatch 2 _ (by rw [hexp]; dsimp only [stepPair]; simp only [hgt, ↓reduceIte]; rfl)
+  have hb3 : (inlineFunc l F).blocks[fr.label + 3]? = some ({
+      body := (mkShellStores x hdr1 lay1.nobj ++ [Lir.Stmt.call [] l.decProc [.v (tmp + 1)]]).toArray,
+      term := .jump ⟨fr.label + 11, [.v x, .v x]⟩, cold := true } : Lir.Block) :=
+    hcp.blocksMatch 3 _ (by rw [hexp]; dsimp only [stepPair]; simp only [hgt, ↓reduceIte]; rfl)
+  have hb4 : (inlineFunc l F).blocks[fr.label + 4]? = some ({
+      body := #[.call [tmp + 2] (l.resetWrapper idx1) [.v x, .imm mask]],
+      term := .br .tnz .w64 (.v (tmp + 2)) (.imm 1) ⟨fr.label + 5, []⟩ ⟨fr.label + 11, [.v (tmp + 2), .v (tmp + 2)]⟩,
+      cold := true } : Lir.Block) :=
+    hcp.blocksMatch 4 _ (by rw [hexp]; dsimp only [stepPair]; simp only [hgt, ↓reduceIte]; rfl)
+  have hb5 : (inlineFunc l F).blocks[fr.label + 5]? = some ({
+      body := #[.assign (tmp + 3) (.load .w64 .zero (ctxAddr (Int.ofNat (8 * cls))))],
+      term := .br .eq .w64 (.v (tmp + 3)) (.imm 0) ⟨fr.label + 7, []⟩ ⟨fr.label + 6, []⟩, cold := true } : Lir.Block) :=
+    hcp.blocksMatch 5 _ (by rw [hexp]; dsimp only [stepPair]; simp only [hgt, ↓reduceIte]; rfl)
+  have hb6 : (inlineFunc l F).blocks[fr.label + 6]? = some ({
+      body := #[.assign (tmp + 4) (.load .w64 .zero (cellAddr (tmp + 3))),
+        .store .w64 (ctxAddr (Int.ofNat (8 * cls))) (.v (tmp + 4))],
+      term := .jump ⟨fr.label + 11, [.v (tmp + 2), .v (tmp + 3)]⟩, cold := true } : Lir.Block) :=
+    hcp.blocksMatch 6 _ (by rw [hexp]; dsimp only [stepPair]; simp only [hgt, ↓reduceIte]; rfl)
+  have hb7 : (inlineFunc l F).blocks[fr.label + 7]? = some ({
+      body := #[.assign (tmp + 5) (.load .w64 .zero (ctxAddr Rt.bumpOff)),
+        .assign (tmp + 6) (.load .w64 .zero (ctxAddr Rt.limitOff))],
+      term := .brOvf .addC (tmp + 7) (.v (tmp + 5)) (.imm (UInt64.ofNat (Rt.Rc.classBytes cls)))
+        ⟨fr.label + 8, []⟩ ⟨fr.label + 10, []⟩, cold := true } : Lir.Block) :=
+    hcp.blocksMatch 7 _ (by rw [hexp]; dsimp only [stepPair]; simp only [hgt, ↓reduceIte]; rfl)
+  have hb8 : (inlineFunc l F).blocks[fr.label + 8]? = some ({
+      body := #[],
+      term := .br .ule .w64 (.v (tmp + 7)) (.v (tmp + 6)) ⟨fr.label + 9, []⟩ ⟨fr.label + 10, []⟩, cold := true } : Lir.Block) :=
+    hcp.blocksMatch 8 _ (by rw [hexp]; dsimp only [stepPair]; simp only [hgt, ↓reduceIte]; rfl)
+  have hb9 : (inlineFunc l F).blocks[fr.label + 9]? = some ({
+      body := #[.store .w64 (ctxAddr Rt.bumpOff) (.v (tmp + 7))],
+      term := .jump ⟨fr.label + 11, [.v (tmp + 2), .v (tmp + 5)]⟩, cold := true } : Lir.Block) :=
+    hcp.blocksMatch 9 _ (by rw [hexp]; dsimp only [stepPair]; simp only [hgt, ↓reduceIte]; rfl)
+  have hb10 : (inlineFunc l F).blocks[fr.label + 10]? = some ({ body := #[], term := .fail .heap, cold := true } : Lir.Block) :=
+    hcp.blocksMatch 10 _ (by rw [hexp]; dsimp only [stepPair]; simp only [hgt, ↓reduceIte]; rfl)
+  obtain ⟨pubBlk, postJ, hpub0, hpubP, hpubBody0, _, _⟩ :=
+    ChunkPos.firstBlock_of_expandStmts l (newLabel l F) B.term B.cold rest2
+      (fr.label + 11) (tmp + 8) [slot, dst] pubInit.reverse
+  have hpub : (inlineFunc l F).blocks[fr.label + 11]? = some pubBlk := by
+    simpa using cpNext.blocksMatch 0 pubBlk hpub0
+  have hpubBody : pubBlk.body.toList = [.store .w64 (cellAddr dst) (.imm hdr2)] ++ mkFieldStores dst 0 args ++ postJ := by
+    simpa [pubInit, List.reverse_reverse, List.cons_append] using hpubBody0
+  have hshape : InlineAllocShape (inlineFunc l F) (fr.label + 5) (fr.label + 11) (tmp + 3) slot dst (.v (tmp + 2)) lay2 cls args pubBlk postJ := {
+    pubGt := by dsimp only [Lir.Label]; omega
+    pubLookup := hpub
+    pubParams := hpubP
+    pubBody := hpubBody
+    b0 := hb5
+    b1 := by simpa [Nat.add_assoc] using hb6
+    b2 := by simpa [Nat.add_assoc] using hb7
+    b3 := by simpa [Nat.add_assoc] using hb8
+    b4 := by simpa [Nat.add_assoc] using hb9
+    b5 := by simpa [Nat.add_assoc] using hb10 }
+  have hpos0 : fr.pos = acc.reverse.toArray.size := by simp [hcp.inPosEq]
+  refine ⟨⟨_, _, _, _, cpNext⟩, ⟨pubBlk, postJ, hshape⟩, hb4, hb3, ?_, ?_, ?_⟩
+  · intro deadVal vals mem' huniq hload htag hargs hwr
+    exact exec_fusedResetReuse1_unique_imm hF' hdsts hpos0 hcp.tmpGe hx hxLt hargsLt hnd hns
+      (by dsimp only [Lir.Label]; omega) hb0 hb1 hb2 hpub hpubP hpubBody huniq hload htag hargs hwr
+  · intro deadVal mem_sh huniq hload htagF hws
+    exact exec_fusedResetReuse1_unique_ptr hr hF' hdsts hpos0 hcp.tmpGe hx hxLt
+      hb0 hb1 hb2 hb3 huniq hload htagF hws
+  · intro hshared
+    have hwrapRaw : raw.funcs[l.resetWrapper idx1]? =
+        some (mkResetWrapper l.isUniqueProc l.incProc l.decProc lay1 cls) := by
+      rw [hlay1]; exact hr.resetWrap idx1 c1 cls hc1' (by rwa [← hlay1])
+    have hwrapInl : inl.funcs[l.resetWrapper idx1]? =
+        some (mkResetWrapper l.isUniqueProc l.incProc l.decProc lay1 cls) := by
+      rw [hlay1]; exact inlineProgram_resetWrap l raw hr hc1' (by rwa [← hlay1])
+    let eW : Lir.Env := (({} : Lir.Env).insert 0 xVal).insert 1 mask
+    let callee : Lir.Frame := { fn := l.resetWrapper idx1, label := 0, pos := 0, env := eW }
+    have hentRaw : Lir.enter raw (l.resetWrapper idx1) [xVal, mask] = some callee := by
+      simp [Lir.enter, hwrapRaw, mkResetWrapper, Lir.bindParams, eW, callee]
+    have hentInl : Lir.enter inl (l.resetWrapper idx1) [xVal, mask] = some callee := by
+      simp [Lir.enter, hwrapInl, mkResetWrapper, Lir.bindParams, eW, callee]
+    unfold evalUniqueCheck at hshared
+    by_cases htag : Lir.Cond.holds .tnz .w64 xVal 1 = true
+    · have s1 : Lir.semStep inl { mem, ctx, stack := fr :: rest } =
+          .next { mem, ctx, stack := { fr with label := fr.label + 4, pos := 0 } :: rest } false := by
+        apply Lir.semStep_next.mpr
+        rw [Lir.step_term hF' hb0 hpos0]
+        simp [Lir.Arg.eval, hx, htag, Lir.takeEdge, Lir.evalArgs, hb4, Lir.bindParams]
+      have s2 : Lir.semStep inl { mem, ctx, stack := { fr with label := fr.label + 4, pos := 0 } :: rest } =
+          .next { mem, ctx, stack := callee :: { fr with label := fr.label + 4, pos := 1, dsts := [tmp + 2] } :: rest } true := by
+        apply Lir.semStep_next.mpr
+        exact Lir.step_call (fr := { fr with label := fr.label + 4, pos := 0 }) hF' hb4 (by simp) rfl
+          (by simp [Lir.evalArgs, Lir.Arg.eval, hx]) hentInl
+      exact ⟨callee, fr.env, _, hentRaw, AgreeBelow.refl, s1, .charge s2 (.refl _)⟩
+    · have htagF : Lir.Cond.holds .tnz .w64 xVal 1 = false := by simpa using htag
+      simp only [htagF, Bool.false_eq_true, ↓reduceIte] at hshared
+      cases hlc : Lir.loadWord mem .w32 .zero (xVal + Lir.dispWord 4) with
+      | none => simp [hlc] at hshared
+      | some cnt =>
+        simp only [hlc] at hshared
+        have hnz : (X86.Width.w32.truncate cnt).toNat ≠ 0 := by intro hz; simp [hz] at hshared
+        have heq0 : Lir.Cond.holds .eq .w32 cnt 0 = false := by rw [w32_eq_zero]; simp [hnz]
+        have s1 : Lir.semStep inl { mem, ctx, stack := fr :: rest } =
+            .next { mem, ctx, stack := { fr with label := fr.label + 1, pos := 0 } :: rest } false := by
+          apply Lir.semStep_next.mpr
+          rw [Lir.step_term hF' hb0 hpos0]
+          simp [Lir.Arg.eval, hx, htagF, Lir.takeEdge, Lir.evalArgs, hb1, Lir.bindParams]
+        let env1 := fr.env.insert tmp cnt
+        have hx1 : env1[x]? = some xVal := by
+          rw [Lir.env_insert_ne _ _ (by dsimp only [Lir.VReg] at hxLt ⊢; have := hcp.tmpGe; omega), hx]
+        have s2 : Lir.semStep inl { mem, ctx, stack := { fr with label := fr.label + 1, pos := 0 } :: rest } =
+            .next { mem, ctx, stack := { fr with label := fr.label + 1, pos := 1, env := env1 } :: rest } false := by
+          apply Lir.semStep_next.mpr
+          exact Lir.step_stmt (fr := { fr with label := fr.label + 1, pos := 0 }) (ρ' := env1) (mem' := mem)
+            hF' hb1 (by simp) rfl rfl
+            (by simp [cellAddr, Lir.Stmt.exec, Lir.Rhs.eval, addr_cell fr.env ctx x xVal 4 hx, hlc, env1])
+        have s3 : Lir.semStep inl { mem, ctx, stack := { fr with label := fr.label + 1, pos := 1, env := env1 } :: rest } =
+            .next { mem, ctx, stack := { fr with label := fr.label + 4, pos := 0, env := env1 } :: rest } false := by
+          apply Lir.semStep_next.mpr
+          rw [Lir.step_term (fr := { fr with label := fr.label + 1, pos := 1, env := env1 }) hF' hb1 rfl]
+          simp [Lir.Arg.eval, env1, heq0, Lir.takeEdge, Lir.evalArgs, hb4, Lir.bindParams]
+        have s4 : Lir.semStep inl { mem, ctx, stack := { fr with label := fr.label + 4, pos := 0, env := env1 } :: rest } =
+            .next { mem, ctx, stack := callee :: { fr with label := fr.label + 4, pos := 1, env := env1, dsts := [tmp + 2] } :: rest } true := by
+          apply Lir.semStep_next.mpr
+          exact Lir.step_call (fr := { fr with label := fr.label + 4, pos := 0, env := env1 }) hF' hb4 (by simp) rfl
             (by simp [Lir.evalArgs, Lir.Arg.eval, hx1]) hentInl
         exact ⟨callee, env1, _, hentRaw, AgreeBelow.refl.insert_ge hcp.tmpGe cnt, s1,
           .free s2 (.free s3 (.charge s4 (.refl _)))⟩

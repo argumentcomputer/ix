@@ -276,18 +276,24 @@ def mapLoopTerm (clonedDefs : Src.NatSet) (off c : Nat) (remapTarget : Label →
 
 /-! ## 1. `U`-way bounded loop unrolling (`unrollLoopSite`) -/
 
-/-- Build the `U`-way unrolled function for validated loop `(h, nodes, leafExits, nonLeafExits)`.
+/-- Build the `U`-way unrolled (when `peel? = none`) or 1-iteration peel+split (when
+`peel? = some (fastBacks, guard?)` with `U = 3`) function for validated loop
+`(h, nodes, leafExits, nonLeafExits)`.
 Layout:
-- `[0 .. maxNode]`: original prefix/copy-0 blocks (`nodes` back-edges redirected to copy 1;
+- `[0 .. maxNode]`: original prefix/copy-0 blocks (`nodes` back-edges redirected to copy 1
+  for unrolling, or for peel+split: `fastBacks` to `disp` / copy 2 and others to copy 1;
   non-leaf exits redirected to copy-0 trampolines at `cut .. cut + T - 1`).
 - `[cut .. cut + T - 1]`: copy-0 trampolines for `nonLeafExits`.
 - For each `c ∈ {1, ..., U - 1}` (block stride `S = K + E + T`):
-  - `K` cloned loop blocks (`nodes`),
+  - `K` cloned loop blocks (`nodes`; for peel+split, copy 1 is cold slow loop looping to
+    copy 1, and copy 2 is hot fast loop looping to copy 2),
   - `E` cloned leaf exit blocks (`leafExits`),
   - `T` trampolines for `nonLeafExits`.
-- `[cut + delta .. n + delta - 1]`: shifted suffix blocks (original `cut .. n - 1`). -/
+- `[cut + delta .. n + delta - 1]`: shifted suffix blocks (original `cut .. n - 1`).
+- `[n + delta .. n + delta + 2]` (only when `peel? = some (_, some (gReg, bound))`):
+  optional pure-register dispatch `[disp, slowHop, fastHop]` guarding `gReg < bound`. -/
 def buildUnrolledFunc (F : Func) (h : Label) (nodes leafExits nonLeafExits : List Label)
-    (U : Nat) (off : VReg) : Func :=
+    (U : Nat) (off : VReg) (peel? : Option (List Label × Option (VReg × Word)) := none) : Func :=
   let maxNode := nodes.getLastD h
   let cut := maxNode + 1
   let K := nodes.length
@@ -295,6 +301,7 @@ def buildUnrolledFunc (F : Func) (h : Label) (nodes leafExits nonLeafExits : Lis
   let T := nonLeafExits.length
   let copyStride := K + E + T
   let delta := T + (U - 1) * copyStride
+  let tailDispBase := F.blocks.size + delta
   let clonedDefs := collectBlocksDefs F (nodes ++ leafExits)
   let nodeSet := Src.NatSet.ofList nodes
   let copyNodeBase (c : Nat) : Label := cut + T + (c - 1) * copyStride
@@ -302,9 +309,16 @@ def buildUnrolledFunc (F : Func) (h : Label) (nodes leafExits nonLeafExits : Lis
   let copyTrampBase (c : Nat) : Label :=
     if c == 0 then cut else copyNodeBase c + K + E
   let remapOrig (L : Label) : Label := if L < cut then L else L + delta
-  let remapCopyTarget (c : Nat) (tgt : Label) : Label :=
+  let remapCopyTarget (c : Nat) (srcBlk tgt : Label) : Label :=
     if tgt == h then
-      if c + 1 < U then copyNodeBase (c + 1) else h
+      match peel? with
+      | none => if c + 1 < U then copyNodeBase (c + 1) else h
+      | some (fastBacks, guard?) =>
+          if c == 0 then
+            if fastBacks.contains srcBlk then
+              if guard?.isSome then tailDispBase else copyNodeBase 2
+            else copyNodeBase 1
+          else copyNodeBase c
     else if nodeSet.contains tgt then
       if c == 0 then tgt
       else match listIndexOf nodes tgt with
@@ -321,7 +335,7 @@ def buildUnrolledFunc (F : Func) (h : Label) (nodes leafExits nonLeafExits : Lis
     (List.range cut).map fun b =>
       let blk := F.blocks[b]!
       if nodeSet.contains b then
-        { blk with term := mapLoopTerm clonedDefs off 0 (remapCopyTarget 0) blk.term }
+        { blk with term := mapLoopTerm clonedDefs off 0 (remapCopyTarget 0 b) blk.term }
       else
         { blk with term := blk.term.setEdges (blk.term.edges.map fun e => { e with target := remapOrig e.target }) }
   let trampRegBase (c : Nat) : VReg := U * off + c * (T * off)
@@ -331,10 +345,13 @@ def buildUnrolledFunc (F : Func) (h : Label) (nodes leafExits nonLeafExits : Lis
       let c := ci + 1
       let cNodes : List Block := nodes.map fun b =>
         let blk := F.blocks[b]!
+        let coldFlag := match peel? with
+          | some _ => if c == 1 then true else blk.cold
+          | none => blk.cold
         { params := blk.params.map (loopMapReg clonedDefs off c)
           body := blk.body.map (loopMapStmt clonedDefs off c)
-          term := mapLoopTerm clonedDefs off c (remapCopyTarget c) blk.term
-          cold := blk.cold }
+          term := mapLoopTerm clonedDefs off c (remapCopyTarget c b) blk.term
+          cold := coldFlag }
       let cExits : List Block := leafExits.map fun b =>
         let blk := F.blocks[b]!
         { params := blk.params.map (loopMapReg clonedDefs off c)
@@ -347,7 +364,29 @@ def buildUnrolledFunc (F : Func) (h : Label) (nodes leafExits nonLeafExits : Lis
     (List.range (F.blocks.size - cut)).map fun d =>
       let blk := F.blocks[cut + d]!
       { blk with term := blk.term.setEdges (blk.term.edges.map fun e => { e with target := remapOrig e.target }) }
-  { F with blocks := (prefixBlks ++ copy0Tramps ++ copiesBlks ++ suffixBlks).toArray }
+  let dispBlks : List Block :=
+    match peel? with
+    | some (_, some (gReg, bound)) =>
+        let hBlk := F.blocks[h]!
+        let dispRegBase := U * off + U * (T * off)
+        let dispParams := (List.range hBlk.params.length).map (dispRegBase + ·)
+        let slowHopLbl := tailDispBase + 1
+        let fastHopLbl := tailDispBase + 2
+        [ { params := dispParams
+            body := #[]
+            term := .br .ult .w64 (.v gReg) (.imm bound)
+              { target := fastHopLbl, args := [] } { target := slowHopLbl, args := [] }
+            cold := hBlk.cold },
+          { params := []
+            body := #[]
+            term := .jump { target := copyNodeBase 1, args := dispParams.map .v }
+            cold := true },
+          { params := []
+            body := #[]
+            term := .jump { target := copyNodeBase 2, args := dispParams.map .v }
+            cold := hBlk.cold } ]
+    | _ => []
+  { F with blocks := (prefixBlks ++ copy0Tramps ++ copiesBlks ++ suffixBlks ++ dispBlks).toArray }
 
 /-- Collect `(nodes, leafExits, nonLeafExits)` for natural loop header `h` in `F`. -/
 def classifyLoopExits (F : Func) (h : Label) :
@@ -422,6 +461,54 @@ def unrollLoopSite (p : Program) (fi : FunId) (h : Label) (U : Nat) : Option Pro
 /-- Checked single-site loop unrolling preserving `WellFormed`. -/
 def unrollLoopSiteChecked (p : Program) (fi : FunId) (h : Label) (U : Nat) : Program × Bool :=
   match unrollLoopSite p fi h U with
+  | none => (p, false)
+  | some q => if !p.wellFormed || q.wellFormed then (q, true) else (p, false)
+
+/-- Check that an optional pure-register guard `(gReg, _)` for `peelSplitLoopSite` is guaranteed
+defined in Copy 0 at the end of every block in `fastBacks` (via `availMap`). -/
+def peelSplitGuardOk (F : Func) (nodes leafExits : List Label) (fastBacks : List Label)
+    (guard? : Option (VReg × Word)) (off : VReg) (availMap : Array Src.NatSet) : Bool :=
+  match guard? with
+  | none => true
+  | some (gReg, _) =>
+      let clonedDefs := collectBlocksDefs F (nodes ++ leafExits)
+      let nodeSet := Src.NatSet.ofList nodes
+      decide (gReg < off) &&
+      clonedDefs.contains gReg &&
+      fastBacks.all fun b =>
+        nodeSet.contains b &&
+        match F.blocks[b]?, availMap[b]? with
+        | some blk, some av0 =>
+            match checkStmtsAvail clonedDefs av0 blk.body.toList with
+            | none => false
+            | some av1 =>
+                let av2 := blk.term.defs.foldl (fun a x => a.insert x) av1
+                av2.contains gReg
+        | _, _ => false
+
+/-- Peel 1 iteration of natural loop `(fi, h)` and split into a cold slow loop (Copy 1) and
+hot fast loop (Copy 2) entered exclusively from `fastBacks` (optionally gated on a pure
+register upper-bound guard `gReg < bound` with zero speculative loads). -/
+def peelSplitLoopSite (p : Program) (fi : FunId) (h : Label)
+    (fastBacks : List Label) (guard? : Option (VReg × Word) := none) : Option Program :=
+  match p.funcs[fi]? with
+  | none => none
+  | some F =>
+      match classifyLoopExits F h with
+      | none => none
+      | some (nodes, leafExits, nonLeafExits) =>
+          let off := nextFreshVReg F
+          let availMap := computeLoopAvail F h nodes leafExits
+          if loopCloneOk F h nodes leafExits nonLeafExits off availMap &&
+             peelSplitGuardOk F nodes leafExits fastBacks guard? off availMap then
+            let F' := buildUnrolledFunc F h nodes leafExits nonLeafExits 3 off (some (fastBacks, guard?))
+            some { p with funcs := p.funcs.set! fi F' }
+          else none
+
+/-- Checked single-site peel+split loop transform preserving `WellFormed`. -/
+def peelSplitLoopSiteChecked (p : Program) (fi : FunId) (h : Label)
+    (fastBacks : List Label) (guard? : Option (VReg × Word) := none) : Program × Bool :=
+  match peelSplitLoopSite p fi h fastBacks guard? with
   | none => (p, false)
   | some q => if !p.wellFormed || q.wellFormed then (q, true) else (p, false)
 
@@ -918,6 +1005,128 @@ def findVersionOddLoopSite (F : Func) : Option (Label × List Nat × List VReg) 
                      versionOddLoopOk F h nodes leafExits nonLeafExits paramIdxs outerRegs off availMap then
                     some (h, paramIdxs, outerRegs)
                   else none
+
+/-- Find an eligible hot array/header natural loop `(h, fastBacks, guard?)` in `F` for
+1-iteration peeling + fast/slow loop splitting so invariant header/uniqueness checks
+(`[base+2]`, `[base+4]`, `[base+8]`) hoist out of the fast loop and cold fallback calls
+become unreachable inside it. -/
+def findPeelSplitLoopSite (F : Func) : Option (Label × List Label × Option (VReg × Word)) :=
+  let n := F.blocks.size
+  if n ≤ 1 || n > 320 then none
+  else
+    let doms := F.dominators
+    (List.range n).reverse.findSome? fun h =>
+      match classifyLoopExits F h with
+      | none => none
+      | some (nodes, leafExits, nonLeafExits) =>
+          match F.blocks[h]? with
+          | none => none
+          | some hBlk =>
+              if hBlk.cold then none
+              else
+                let loopStmts := nodes.foldl (fun acc b => acc + (F.blocks[b]?.map (·.body.size)).getD 0) 0
+                let extra := nonLeafExits.length + 2 * (nodes.length + leafExits.length + nonLeafExits.length) + 3
+                if nodes.length > 36 || loopStmts > 120 || n + extra > 520 then none
+                else
+                  -- Check if the loop has at least one cold call fallback OR repeated header checks
+                  -- (`[p+2]` / `[p+4]` / `[p+8]`) with a non-cold call-free back-edge!
+                  let hasColdCall := nodes.any fun b =>
+                    match F.blocks[b]? with
+                    | some blk => blk.cold && blk.body.any (fun | .call .. => true | _ => false)
+                    | none => false
+                  let hasHdrLoad (p : VReg) : Bool :=
+                    nodes.any fun b =>
+                      match F.blocks[b]? with
+                      | some blk =>
+                          !blk.cold && blk.body.any fun
+                            | .assign _ (.load .w16 .zero { base := some (.v r), index := none, disp := 2 }) => r == p
+                            | .assign _ (.load .w32 .zero { base := some (.v r), index := none, disp := 4 }) => r == p
+                            | .assign _ (.load .w64 .zero { base := some (.v r), index := none, disp := 8 }) => r == p
+                            | _ => false
+                      | none => false
+                  let hasIndexedStore (p : VReg) : Bool :=
+                    nodes.any fun b =>
+                      match F.blocks[b]? with
+                      | some blk =>
+                          !blk.cold && blk.body.any fun
+                            | .store _ { base := some (.v r), index := some _, disp := d } _ => r == p && d ≥ 24
+                            | _ => false
+                      | none => false
+                  let needsLenGuard (p : VReg) : Bool :=
+                    nodes.any fun b =>
+                      match F.blocks[b]? with
+                      | some blk =>
+                          !blk.cold && blk.body.any fun
+                            | .store _ { base := some (.v r), index := some (_, sc), disp := d } _ =>
+                                r == p && d ≥ 24 && sc != .one
+                            | _ => false
+                      | none => false
+                  let candParam? : Option (VReg × Option Nat) :=
+                    (hBlk.params.zipIdx.findSome? fun (p, idx) =>
+                      if hasHdrLoad p && (hasColdCall || hasIndexedStore p) then some (p, some idx) else none).orElse
+                    fun _ =>
+                      F.params.findSome? fun p =>
+                        if hasHdrLoad p && (hasColdCall || hasIndexedStore p) then some (p, none) else none
+                  match candParam? with
+                  | none => none
+                  | some (p, pIdx?) =>
+                      let hdrCheckBlks := nodes.filter fun b =>
+                        match F.blocks[b]? with
+                        | some blk =>
+                            !blk.cold && blk.body.any fun
+                              | .assign _ (.load .w16 .zero { base := some (.v r), index := none, disp := 2 }) => r == p
+                              | .assign _ (.load .w32 .zero { base := some (.v r), index := none, disp := 4 }) => r == p
+                              | _ => false
+                        | none => false
+                      let hotBacks := nodes.filter fun b =>
+                        match F.blocks[b]? with
+                        | none => false
+                        | some blk =>
+                            !blk.cold &&
+                            blk.term.edges.any (fun e => e.target == h)
+                      let allGoodBacks := hotBacks.filter fun b =>
+                        match F.blocks[b]? with
+                        | none => false
+                        | some blk =>
+                            !blk.body.any (fun | .call .. => true | _ => false) &&
+                            blk.term.edges.any fun e =>
+                              e.target == h &&
+                              match pIdx? with
+                              | some idx => e.args[idx]? == some (.v p)
+                              | none => true
+                      let checkedBacks := allGoodBacks.filter fun b =>
+                        hdrCheckBlks.any fun hb => Lir.Func.dominates doms hb b
+                      -- Never split if a hot back-edge would be routed into the cold slow copy
+                      -- (e.g. when a hot store and cold fallback join before the back-edge).
+                      if checkedBacks.isEmpty || !hotBacks.all (fun b => allGoodBacks.contains b) then none
+                      else
+                        let fastBacks := checkedBacks
+                        let off := nextFreshVReg F
+                        let availMap := computeLoopAvail F h nodes leafExits
+                        if !loopCloneOk F h nodes leafExits nonLeafExits off availMap then none
+                        else
+                          -- Find a dominating `len := load64 [p + 8]` available at every `fastBacks` block
+                          let lenCand? : Option VReg :=
+                            nodes.findSome? fun b =>
+                              if !fastBacks.all (fun fb => Lir.Func.dominates doms b fb) then none
+                              else match F.blocks[b]? with
+                              | none => none
+                              | some blk =>
+                                  blk.body.toList.findSome? fun
+                                    | .assign x (.load .w64 .zero { base := some (.v r), index := none, disp := 8 }) =>
+                                        if r == p then some x else none
+                                    | _ => none
+                          let guard? : Option (VReg × Word) :=
+                            match lenCand? with
+                            | some lr =>
+                                if peelSplitGuardOk F nodes leafExits fastBacks (some (lr, 0x0400000000000000)) off availMap then
+                                  some (lr, 0x0400000000000000)
+                                else none
+                            | none => none
+                          if needsLenGuard p && guard?.isNone then none
+                          else if peelSplitGuardOk F nodes leafExits fastBacks guard? off availMap then
+                            some (h, fastBacks, guard?)
+                          else none
 
 /-- Find an eligible tight call-free natural loop `(h, U)` in `F` for bounded `U`-way unrolling
 (including tight array and BigNat limb loops containing `.store`). -/

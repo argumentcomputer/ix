@@ -332,6 +332,154 @@ theorem Sound.frameless {a : Facts} {l : FrameLayout} (sound : l.Sound a) (zero 
     | false => rfl
     | true => exact absurd zero (sound.calls called)
 
+/-- The empty (frameless) layout: size 0, no slots, no saves, no outgoing arguments. -/
+def empty : FrameLayout :=
+  { size := 0, slotOff := [], saveOff := [], outArgs := 0 }
+
+theorem empty_sound : empty.Sound {} := by
+  refine ⟨rfl, Nat.zero_le _, Nat.zero_le _, ?_, ?_, List.nodup_nil, List.nodup_nil, ?_, ?_, ?_, ?_⟩
+  · intro o ho; simp [empty, cells] at ho
+  · intro o ho; simp [empty, cells] at ho
+  · intro r; simp [empty, saved, saves]
+  · intro h; cases h
+  · intro h; exact absurd rfl h
+  · decide
+
 end FrameLayout
+
+/-! ## Entry-prefix shrink-wrapping -/
+
+/-- Whether a single block can execute before the function prologue (frameless):
+no stack cells (slots, outgoing or incoming args), no calls, no writes to any
+saved register, and (when the prologue checks the stack) no writes to `r11`. -/
+def blockFrameless (chk : Bool) (l : FrameLayout) (b : Block Loc) : Bool :=
+  let bf := Facts.block {} b
+  bf.slots == 0 && bf.outArgs == 0 && bf.inArgsUsed == 0 && !bf.calls &&
+    bf.writes.all (!l.saved.contains ·) && (!chk || !bf.writes.contains .r11)
+
+/-- Whether a terminator is a fast-path exit that benefits from skipping the prologue. -/
+def isFastExit : Term Loc → Bool
+  | .ret _ | .tail .. => true
+  | _ => false
+
+/-- A shrink-wrapping plan for a framed function (`l.size ≠ 0`, `a.inArgs = 0`):
+- `preLabels`: distinct labels `< f.blocks.size`, headed by `0`, each frameless-safe.
+- `targets`: distinct labels `< f.blocks.size`, disjoint from `preLabels`,
+  covering every successor of a block in `preLabels` that lies outside `preLabels`. -/
+structure ShrinkPlan where
+  preLabels : List Label
+  targets : List Label
+  deriving DecidableEq, Repr, Inhabited
+
+/-- Kernel-evaluable validity check for a shrink-wrapping plan. -/
+def ShrinkPlan.valid (f : Func Loc) (l : FrameLayout) (a : Facts) (p : ShrinkPlan) : Bool :=
+  let chk := FrameLayout.checked a l
+  l.size != 0 &&
+  a.inArgs == 0 &&
+  p.preLabels.head? == some 0 &&
+  decide p.preLabels.Nodup &&
+  decide p.targets.Nodup &&
+  p.preLabels.all (fun L =>
+    match f.blocks[L]? with
+    | some b =>
+        blockFrameless chk l b &&
+        b.term.succs.all (fun s => p.preLabels.contains s || p.targets.contains s)
+    | none => false) &&
+  p.targets.all (fun t => decide (t < f.blocks.size) && !p.preLabels.contains t) &&
+  p.preLabels.any (fun L => match f.blocks[L]? with | some b => isFastExit b.term | none => false)
+
+/-- Maximum pre-prologue blocks considered for shrink-wrapping. -/
+def maxShrinkPre : Nat := 96
+
+/-- Maximum distinct crossing targets (prologue bridges) for shrink-wrapping. -/
+def maxShrinkTargets : Nat := 16
+
+/-- Maximum pre-prologue blocks also targeted by framed blocks (the only blocks
+duplicated in the laid-out code). -/
+def maxShrinkDup : Nat := 16
+
+/-- Breadth-first exploration of frameless-safe blocks starting from `queue`. -/
+def shrinkExplore (f : Func Loc) (chk : Bool) (l : FrameLayout) :
+    Nat → List Label → List Label → List Label → Option (List Label × List Label)
+  | _, [], preRev, tgtRev => some (preRev.reverse, tgtRev.reverse)
+  | 0, _ :: _, _, _ => none
+  | fuel + 1, L :: rest, preRev, tgtRev =>
+      if preRev.contains L || tgtRev.contains L then
+        shrinkExplore f chk l fuel rest preRev tgtRev
+      else
+        match f.blocks[L]? with
+        | none => none
+        | some b =>
+            if blockFrameless chk l b then
+              shrinkExplore f chk l fuel (rest ++ b.term.succs) (L :: preRev) tgtRev
+            else
+              shrinkExplore f chk l fuel rest preRev (L :: tgtRev)
+
+/-- Compute a validated shrink-wrapping plan for `(f, l, a)`, or `none` if
+not applicable. -/
+def ShrinkPlan.compute (f : Func Loc) (l : FrameLayout) (a : Facts) : Option ShrinkPlan :=
+  let chk := FrameLayout.checked a l
+  if l.size == 0 || a.inArgs != 0 || f.blocks.size ≤ 1 then none
+  else
+    match shrinkExplore f chk l (3 * maxShrinkPre + maxShrinkTargets + 4) [0] [] [] with
+    | none => none
+    | some (preLabels, targets) =>
+        if preLabels.length ≤ maxShrinkPre && targets.length ≤ maxShrinkTargets then
+          let plan : ShrinkPlan := { preLabels, targets }
+          let dupTargets := f.blocks.toList.zipIdx.foldl (init := ([] : List Label)) fun acc (b, lbl) =>
+            if preLabels.contains lbl then acc
+            else b.term.succs.foldl (fun acc' t =>
+              if preLabels.contains t && !acc'.contains t then t :: acc' else acc') acc
+          if dupTargets.length ≤ maxShrinkDup && plan.valid f l a then some plan else none
+        else none
+
+theorem ShrinkPlan.compute_valid {f : Func Loc} {l : FrameLayout} {a : Facts} {plan : ShrinkPlan}
+    (h : ShrinkPlan.compute f l a = some plan) : plan.valid f l a = true := by
+  unfold ShrinkPlan.compute at h
+  simp only at h
+  split at h
+  · cases h
+  · split at h
+    · cases h
+    · split at h
+      · split at h
+        · rename_i hc
+          simp only [Option.some.injEq] at h
+          subst h
+          exact (Bool.and_eq_true _ _ ▸ hc).2
+        · cases h
+      · cases h
+
+/-- Properties guaranteed by a validated shrink-wrapping plan. -/
+structure ShrinkPlan.Spec (f : Func Loc) (l : FrameLayout) (a : Facts) (p : ShrinkPlan) : Prop where
+  sizeNe : l.size ≠ 0
+  inArgsZero : a.inArgs = 0
+  headZero : p.preLabels.head? = some 0
+  preNodup : p.preLabels.Nodup
+  tgtNodup : p.targets.Nodup
+  preBlocks : ∀ L ∈ p.preLabels, ∃ b, f.blocks[L]? = some b ∧
+    blockFrameless (FrameLayout.checked a l) l b = true ∧
+    ∀ s ∈ b.term.succs, s ∈ p.preLabels ∨ s ∈ p.targets
+  tgtValid : ∀ t ∈ p.targets, t < f.blocks.size ∧ t ∉ p.preLabels
+
+theorem ShrinkPlan.valid_spec {f : Func Loc} {l : FrameLayout} {a : Facts} {p : ShrinkPlan}
+    (h : p.valid f l a = true) : p.Spec f l a := by
+  simp only [valid, Bool.and_eq_true, bne_iff_ne, ne_eq, beq_iff_eq, decide_eq_true_eq,
+    List.all_eq_true, Bool.not_eq_true'] at h
+  obtain ⟨⟨⟨⟨⟨⟨⟨hsz, hin⟩, hhead⟩, hpreNd⟩, htgtNd⟩, hpre⟩, htgt⟩, _⟩ := h
+  refine ⟨hsz, hin, hhead, hpreNd, htgtNd, ?_, ?_⟩
+  · intro L hL
+    have := hpre L hL
+    cases hb : f.blocks[L]? with
+    | none => simp [hb] at this
+    | some b =>
+      simp only [hb, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at this
+      refine ⟨b, rfl, this.1, fun s hs => ?_⟩
+      rcases this.2 s hs with h1 | h2
+      · exact .inl (List.contains_iff_mem.1 h1)
+      · exact .inr (List.contains_iff_mem.1 h2)
+  · intro t ht
+    have := htgt t ht
+    exact ⟨this.1, fun hm => by rw [List.contains_iff_mem.2 hm] at this; exact Bool.noConfusion this.2⟩
 
 end IxCC.Xv.Stacking

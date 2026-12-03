@@ -927,7 +927,38 @@ theorem symAddrDisjoint_bytes {ρ : Env} {ctx : Word} {snaps : MemSnaps} {facts 
                 · simp [hyb] at hidx
           | _ => simp at hidx
         obtain ⟨vidx, hvidx, rfl⟩ := hvb2
-        have hri := (rangeOfCore_sound hfacts 3 hvidx).2
+        have hri : vidx.toNat ≤ (match idx with
+            | .bin .shl .w64 u (.imm k) =>
+                let s := (k &&& 63).toNat
+                let ru := rangeOf facts u
+                if ru.lo ≤ ru.hi && ru.hi * 2 ^ s < 2 ^ 64 then URange.mk (ru.lo * 2 ^ s) (ru.hi * 2 ^ s)
+                else rangeOfCore 3 facts idx
+            | _ => rangeOfCore 3 facts idx).hi := by
+          cases idx with
+          | bin o w u b =>
+              cases o <;> cases w <;> try exact (rangeOfCore_sound hfacts 3 hvidx).2
+              cases b with
+              | imm k =>
+                  dsimp only
+                  split
+                  · rename_i hok
+                    simp only [Bool.and_eq_true, decide_eq_true_eq] at hok
+                    simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff,
+                      Option.some.injEq, Lir.BinOp.eval, X86.Encode.truncate64, Lir.shiftMask] at hvidx
+                    obtain ⟨vu, hu, _, rfl, rfl⟩ := hvidx
+                    have hru := rangeOf_sound hfacts hu
+                    have hsh : (vu <<< (k &&& 63)).toNat = vu.toNat * 2 ^ (k &&& 63).toNat := by
+                      have hc : (k &&& 63).toNat < 64 := Xv.Select.Proof.masked_lt .w64 k
+                      have hprod : vu.toNat * 2 ^ (k &&& 63).toNat < 2 ^ 64 :=
+                        Nat.lt_of_le_of_lt (Nat.mul_le_mul_right _ hru.2) hok.2
+                      rw [toNat_shl_word hc, Nat.mod_eq_of_lt hprod]
+                    rw [hsh]
+                    exact Nat.mul_le_mul_right _ hru.2
+                  · exact (rangeOfCore_sound hfacts 3 hvidx).2
+              | _ => exact (rangeOfCore_sound hfacts 3 hvidx).2
+          | _ => exact (rangeOfCore_sound hfacts 3 hvidx).2
+        have hbound : d2 + vidx.toNat + w2.bytes < 2 ^ 64 :=
+          Nat.lt_of_le_of_lt (Nat.add_le_add_right (Nat.add_le_add_left hri d2) w2.bytes) hdisj.2
         intro i hi j hj
         have h1eq : vb1 + UInt64.ofNat d1 + UInt64.ofNat i = vb1 + UInt64.ofNat (d1 + i) := by
           rw [UInt64.add_assoc, ← UInt64.ofNat_add]

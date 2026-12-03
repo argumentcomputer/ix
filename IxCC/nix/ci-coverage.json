@@ -780,6 +780,8 @@
   "IxCC.Rt.Rc.Array.Proof.OpsToList",
   "IxCC.Rt.Rc.Array.Proof.Release",
   "IxCC.Rt.Rc.Array.Proof.StepLemmas",
+  "IxCC.Rt.Rc.Array.Proof.UnifiedAdaptive",
+  "IxCC.Rt.Rc.Array.Proof.UnifiedAdaptiveOps",
   "IxCC.Rt.Rc.Array.Proof.UnifiedBasic",
   "IxCC.Rt.Rc.Array.Proof.UnifiedHeap",
   "IxCC.Rt.Rc.Array.Proof.UnifiedListOps",
@@ -1982,7 +1984,8 @@
  "correct_axiom_sha256":
  "25b3b80d67a7914097ce5f0317b44dbb0fb883c68bad46d2cadc8931441e53d5",
  "correct_axiom_count": 289,
- "baseline": "e3610d50c: Wave 3 (K4 CAF/packed + K2-K3 symbolic + K5 BigNat)",
+ "baseline":
+ "e2866f04d: Wave 6 (K4 packed+LIR peel/ror + Own TRMC/SpecConstCtor + Xv shrink-wrap)",
  "axiom_sha256":
- "9760579ceda9367c33a935ecb999bc42bbb760a9cd5029d5393968f9d4512c70",
+ "3fbe6f7aecdc42bce672df6ac078519ad3974fb9bd9c217c6d2e30ef236689fd",
  "axiom_count": 8357}

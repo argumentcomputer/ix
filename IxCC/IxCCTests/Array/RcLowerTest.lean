@@ -1372,7 +1372,7 @@ def run (logs : System.FilePath) : IO Nat := do
     require h (bumpAfter == bumpBefore)
       s!"spec_driver zero bump growth on boxed arrGet+inc & inline alloc (before={bumpBefore}, after={bumpAfter})"
   -- Also directly verify `inferProgramHints` & `classify` specialize `f1` to `.u8` (1-kind)
-  -- and `f2` to `.wideU32` (2-kind: .u32 primary, .u8 backup).
+  -- and `f2` to `.wideU32` (1-kind: .u32 only).
   let mut specChecks := 0
   let (cert11, _) ← match Recheck.RcReplay.produceArrFir { names := ["spec_driver"] } progSpec with
     | .ok r => pure r
@@ -1397,15 +1397,15 @@ def run (logs : System.FilePath) : IO Nat := do
   unless sawU8Single do
     throw (IO.userError "FAIL RcLowerTest 11: expected f1 arrGet to specialize to single-kind (.u8, [])")
   specChecks := specChecks + 1
-  -- In f2 (funId 2), param 0 is the wideU32 array -> must specialize arrGet to k0=.u32, ks=[.u8]!
+  -- In f2 (funId 2), param 0 is the wideU32 array -> must specialize arrGet to single-kind (.u32, [])!
   let mut sawU32Primary := false
   if let some f2 := raw11.program.funcs[2]? then
     for blk in f2.blocks do
       for s in blk.body do
-        if let some (.arrGet _ _ _ .u32 [.u8]) := Cfg.Rc.ArrayInline.classify lay11 (hints11 2) s then
+        if let some (.arrGet _ _ _ .u32 []) := Cfg.Rc.ArrayInline.classify lay11 (hints11 2) s then
           sawU32Primary := true
   unless sawU32Primary do
-    throw (IO.userError "FAIL RcLowerTest 11: expected f2 arrGet to specialize to (.u32, [.u8])")
+    throw (IO.userError "FAIL RcLowerTest 11: expected f2 arrGet to specialize to single-kind (.u32, [])")
   specChecks := specChecks + 1
   -- Verify the inlined + split-critical-edges program passes `Lir.Program.check` cleanly.
   let inl11 := (Cfg.Rc.ArrayInline.inlineProgram lay11 raw11.program).splitCriticalEdges
@@ -1413,7 +1413,60 @@ def run (logs : System.FilePath) : IO Nat := do
   | .ok () => specChecks := specChecks + 1
   | .error e => throw (IO.userError s!"FAIL RcLowerTest 11: inlineProgram Lir.Program.check failed: {e}")
   total := total + n11 + specChecks
-  IO.println s!"PASS RcLowerTest 11/11: Static ElemKind specialization + fused arrGet+inc + inline alloc [{n11 + specChecks} assertions]"
+  IO.println s!"PASS RcLowerTest 11/12: Static ElemKind specialization + fused arrGet+inc + inline alloc [{n11 + specChecks} assertions]"
+
+  -- 12: Struct-projected scalar FieldTree propagation into packed `.w32` arrays.
+  -- A struct holds `(arr : Array UInt32, flags : UInt32)` where `flags` is a wide u32 scalar.
+  -- Pushing `s.flags` into `s.arr` and reading in a helper must stay single-kind `.u32 []`!
+  let f12HelperBody : Fir.Code :=
+    .bind 2 (arr .get [v 0, v 1]) <|
+    .ret (v 2)
+  let f12DriverBody : Fir.Code :=
+    .bind 1 (arr .replicate [v 0, lit 100000]) <|
+    .bind 2 (.ctor pairCtor [v 1, lit 65537]) <|
+    .bind 3 (.proj 2 kPair 0) <|
+    .bind 4 (.proj 2 kPair 1) <|
+    .bind 5 (arr .push [v 3, v 4]) <|
+    .bind 6 (.call 1 [v 5, v 0]) <|
+    .ret (v 6)
+  let progFieldScalar : Fir.Program :=
+    mkProg
+      [mkFun 0 [0] f12DriverBody,
+       mkFun 1 [0, 1] f12HelperBody]
+      [0]
+  let n12 ← compileAndRun logs "fieldtree-scalar" progFieldScalar ["fieldtree_scalar"] fun h => do
+    let _ ← freshArena h 131072
+    checkNatAgree h progFieldScalar 0 [4] "fieldtree_scalar(4)"
+    checkNatAgree h progFieldScalar 0 [16] "fieldtree_scalar(16)"
+  let mut fieldChecks := 0
+  let (cert12, _) ← match Recheck.RcReplay.produceArrFir { names := ["fieldtree_scalar"] } progFieldScalar with
+    | .ok r => pure r
+    | .error e => throw (IO.userError s!"FAIL RcLowerTest 12 produceArrFir: {e.render}")
+  let own12 ← match Own.Plain.Certificate.admit progFieldScalar cert12.own with
+    | .ok a => pure a
+    | .error e => throw (IO.userError s!"FAIL RcLowerTest 12 admit: {e}")
+  let some cand12 := Cfg.Rc.generate progFieldScalar own12.bodies
+    | throw (IO.userError "FAIL RcLowerTest 12: Cfg.Rc.generate returned none")
+  let raw12 ← match Cfg.Rc.ArrayNative.lower { names := ["fieldtree_scalar"] } progFieldScalar own12.bodies cand12 own12.borrows own12.uniqs with
+    | .ok l => pure l
+    | .error e => throw (IO.userError s!"FAIL RcLowerTest 12: ArrayNative.lower failed: {e}")
+  let lay12 : Cfg.Rc.Native.Layout := ⟨cand12.base.size, cand12.base.ctors.filter (fun c => c.arity > 0)⟩
+  let hints12 := Cfg.Rc.ArrayInline.inferProgramHints lay12 raw12.program.funcs
+  let mut sawFieldU32Single := false
+  if let some f1 := raw12.program.funcs[1]? then
+    for blk in f1.blocks do
+      for s in blk.body do
+        if let some (.arrGet _ _ _ .u32 []) := Cfg.Rc.ArrayInline.classify lay12 (hints12 1) s then
+          sawFieldU32Single := true
+  unless sawFieldU32Single do
+    throw (IO.userError "FAIL RcLowerTest 12: expected struct-projected scalar to preserve single-kind (.u32, [])")
+  fieldChecks := fieldChecks + 1
+  let inl12 := (Cfg.Rc.ArrayInline.inlineProgram lay12 raw12.program).splitCriticalEdges
+  match Lir.Program.check inl12 with
+  | .ok () => fieldChecks := fieldChecks + 1
+  | .error e => throw (IO.userError s!"FAIL RcLowerTest 12: inlineProgram Lir.Program.check failed: {e}")
+  total := total + n12 + fieldChecks
+  IO.println s!"PASS RcLowerTest 12/12: Struct-projected scalar FieldTree propagation [{n12 + fieldChecks} assertions]"
 
   IO.println s!"PASS RcLowerTest: {total} total end-to-end certified RC array assertions"
   return total

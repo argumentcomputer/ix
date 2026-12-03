@@ -535,7 +535,11 @@ private def optStmt (sc : GvnScope) (sg : SegOpt) (fresh : VReg) (s : Stmt) :
                   ([.assign x (.arg prevArg)], sc', sg, fresh)
               | none =>
               -- 2. Try intra-segment Load CSE via `SymMem.read` snapshot canonicalization
-              let (e, snaps') := SymMem.read sg.smem sg.snaps w ext addr ca
+              let (e, snaps') :=
+                if ext == .zero && memFactSurvives sc.facts sg.smem w addr then
+                  (.load 0 w .zero addr, sg.snaps)
+                else
+                  SymMem.read sg.smem sg.snaps w ext addr ca
               let e' := e.norm
               let sg1 := { sg with snaps := snaps' }
               match lookupLoad sg1 e' with
@@ -549,7 +553,7 @@ private def optStmt (sc : GvnScope) (sg : SegOpt) (fresh : VReg) (s : Stmt) :
                       { sc with memEq := { width := w, addr, val := .reg x } :: sc.memEq }
                     else sc
                   let sc2 :=
-                    if ext == .zero && (w == .w32 || w == .w8) && sc2a.facts.length < 24 then
+                    if ext == .zero && (w == .w32 || w == .w8) && sc2a.facts.length < 48 then
                       { sc2a with facts := { cond := .ule, width := .w64, lhs := .reg x, rhs := .imm w.mask, result := true } :: sc2a.facts }
                     else sc2a
                   ([.assign x (.load w ext m)], sc2, sg2, fresh)
@@ -1192,6 +1196,420 @@ private def inferBlockSumInvs (F : Func) : Array (List PFact) :=
                         { cond := .ule, width := .w64, lhs := .reg pj, rhs := .imm sW, result := true } ]
                     else []
 
+/-- Snap an unsigned upper bound into the 7-cap bitwidth lattice (`0, 0xff, 0x1ff, 0xffff,
+0x1ffff, 0xffffffff, 0x1ffffffff`) so forward dataflow converges in ≤ 7 passes. -/
+private def rangeCapOf (n : Nat) : Option Nat :=
+  if n == 0 then some 0
+  else if n ≤ 0xff then some 0xff
+  else if n ≤ 0x1ff then some 0x1ff
+  else if n ≤ 0xffff then some 0xffff
+  else if n ≤ 0x1ffff then some 0x1ffff
+  else if n ≤ 0xffffffff then some 0xffffffff
+  else if n ≤ 0x1ffffffff then some 0x1ffffffff
+  else none
+
+private def joinCap? : Option Nat → Option Nat → Option Nat
+  | some a, some b => rangeCapOf (max a b)
+  | _, _ => none
+
+private def meetCap? : Option Nat → Option Nat → Option Nat
+  | some a, some b => some (min a b)
+  | some a, none => some a
+  | none, some b => some b
+  | none, none => none
+
+/-- Forward finite-lattice unsigned upper-bound dataflow over `F.rpo` to discover tight
+`p ≤ 0x1ff` / `p ≤ 0x1ffffffff` invariants at merge points and loop headers (unlocking
+32-bit rotate recognition and narrow-element range-check elimination). -/
+private def inferBlockRanges (F : Func) : Array (List PFact) :=
+  let n := F.blocks.size
+  if n == 0 then #[]
+  else
+    let order := F.rpo.toList
+    let rArg (rm : Src.NatMap Nat) : Arg → Option Nat
+      | .imm k => rangeCapOf k.toNat
+      | .v x => rm.get? x
+    let stepStmt (rm : Src.NatMap Nat) (am : Src.NatMap (VReg × Word)) :
+        Stmt → Src.NatMap Nat × Src.NatMap (VReg × Word)
+      | .assign x r =>
+          let am' := match r with
+            | .bin .and .w64 (.v a) (.imm k) | .bin .and .w64 (.imm k) (.v a) => am.insert x (a, k)
+            | _ => am
+          let cap? : Option Nat := match r with
+            | .arg a => rArg rm a
+            | .load .w8 .zero _ => some 0xff
+            | .load .w16 .zero _ => some 0xffff
+            | .load .w32 .zero _ => some 0xffffffff
+            | .bin .and .w64 a b => meetCap? (rArg rm a) (rArg rm b)
+            | .bin .or .w64 a b | .bin .xor .w64 a b => joinCap? (rArg rm a) (rArg rm b)
+            | .bin .shr .w64 a (.imm k) =>
+                (rArg rm a).bind fun h => rangeCapOf (h / 2 ^ (k &&& 63).toNat)
+            | .bin .shl .w64 a (.imm 1) =>
+                (rArg rm a).bind fun h => rangeCapOf (h * 2)
+            | .bin .ror .w32 _ _ | .bin .rol .w32 _ _ => some 0xffffffff
+            | .select _ _ _ _ t f => joinCap? (rArg rm t) (rArg rm f)
+            | .addr m =>
+                match m.base, m.index with
+                | some (.v r1), some (r2, .one) =>
+                    if r1 == r2 && (m.disp == 0 || m.disp == 1) then
+                      (rm.get? r1).bind fun h => rangeCapOf (h * 2 + m.disp.toNat)
+                    else none
+                | _, _ => none
+            | _ => none
+          let rm' := match cap? with | some c => rm.insert x c | none => rm
+          (rm', am')
+      | .limb .. | .call .. | .store .. => (rm, am)
+    let joinMap (a b : Src.NatMap Nat) : Src.NatMap Nat :=
+      a.toList.foldl (init := .leaf) fun acc (x, ha) =>
+        match b.get? x with
+        | some hb =>
+            match joinCap? (some ha) (some hb) with
+            | some hc => acc.insert x hc
+            | none => acc
+        | none => acc
+    let rec upsert (xs : List ((Label × Nat) × Src.NatMap Nat)) (k : Label × Nat)
+        (v : Src.NatMap Nat) : List ((Label × Nat) × Src.NatMap Nat) :=
+      match xs with
+      | [] => [(k, v)]
+      | (k', v') :: rest => if k' == k then (k, v) :: rest else (k', v') :: upsert rest k v
+    let mergeIn : List ((Label × Nat) × Src.NatMap Nat) → Src.NatMap Nat
+      | [] => .leaf
+      | (_, m) :: rest => rest.foldl (fun acc (_, m') => joinMap acc m') m
+    let refineBr (rm : Src.NatMap Nat) (am : Src.NatMap (VReg × Word))
+        (c : Cond) (w : Width) (a b : Arg) (res : Bool) : Src.NatMap Nat :=
+      if w != .w64 then rm
+      else
+        let c' := if res then c else condNegate c
+        let applySide (x : VReg) (cc : Cond) (k : Word) : Src.NatMap Nat :=
+          let cap? : Option Nat := match cc with
+            | .eq => rangeCapOf k.toNat
+            | .ule => rangeCapOf k.toNat
+            | .ult => if k.toNat > 0 then rangeCapOf (k.toNat - 1) else some 0
+            | _ => none
+          let rm1 := match cap? with
+            | some hc =>
+                match meetCap? (rm.get? x) (some hc) with
+                | some m => rm.insert x m
+                | none => rm
+            | none => rm
+          if cc == .eq && k == 1 then
+            match am.get? x with
+            | some (base, mask) =>
+                let bcap? : Option Nat :=
+                  if mask == 0xfffffffffffffe01 then some 0x1ff
+                  else if mask == 0xfffffffe00000001 then some 0x1ffffffff
+                  else none
+                match bcap? with
+                | some bc =>
+                    match meetCap? (rm1.get? base) (some bc) with
+                    | some m => rm1.insert base m
+                    | none => rm1
+                | none => rm1
+            | none => rm1
+          else rm1
+        match a, b with
+        | .v x, .imm k => applySide x c' k
+        | .imm k, .v x => applySide x (condSwap c') k
+        | _, _ => rm
+    let initBlocks : Array (Option (Src.NatMap Nat)) := (Array.replicate n none).set! 0 (some .leaf)
+    let initEdges : Array (List ((Label × Nat) × Src.NatMap Nat)) := Array.replicate n []
+    let pass (bs : Array (Option (Src.NatMap Nat)))
+        (es : Array (List ((Label × Nat) × Src.NatMap Nat))) :
+        Array (Option (Src.NatMap Nat)) × Array (List ((Label × Nat) × Src.NatMap Nat)) × Bool :=
+      order.foldl (init := (bs, es, false)) fun (cur, edges, ch) L =>
+        match cur[L]?, F.blocks[L]? with
+        | some (some rm0), some blk =>
+            let (rm1, am1) := blk.body.foldl (init := (rm0, (Src.NatMap.leaf : Src.NatMap (VReg × Word))))
+              fun (rm, am) s => stepStmt rm am s
+            let outs : List (Nat × Edge × Src.NatMap Nat) := match blk.term with
+              | .jump e => [(0, e, rm1)]
+              | .br c w a b t f =>
+                  [(0, t, refineBr rm1 am1 c w a b true),
+                   (1, f, refineBr rm1 am1 c w a b false)]
+              | .brOvf _ _ _ _ ok ovf => [(0, ok, rm1), (1, ovf, rm1)]
+              | _ => []
+            outs.foldl (init := (cur, edges, ch)) fun (cAcc, eAcc, chAcc) (eIdx, e, rmEdge) =>
+              match F.blocks[e.target]? with
+              | none => (cAcc, eAcc, chAcc)
+              | some tBlk =>
+                  if e.target < cAcc.size then
+                    let pVals := e.args.map (rArg rmEdge)
+                    let rmTgt := (tBlk.params.zip pVals).foldl (init := rmEdge) fun m (p, pv?) =>
+                      match pv? with
+                      | some hc => m.insert p hc
+                      | none => m.erase p
+                    let esTgt := upsert eAcc[e.target]! (L, eIdx) rmTgt
+                    let eAcc' := eAcc.set! e.target esTgt
+                    let merged := mergeIn esTgt
+                    match cAcc[e.target]! with
+                    | none => (cAcc.set! e.target (some merged), eAcc', true)
+                    | some old =>
+                        if merged.toList == old.toList then (cAcc, eAcc', chAcc)
+                        else (cAcc.set! e.target (some merged), eAcc', true)
+                  else (cAcc, eAcc, chAcc)
+        | _, _ => (cur, edges, ch)
+    let rec fix : Nat → Array (Option (Src.NatMap Nat)) →
+        Array (List ((Label × Nat) × Src.NatMap Nat)) → Array (Option (Src.NatMap Nat))
+      | 0, bs, _ => bs
+      | fuel + 1, bs, es =>
+          let (bs', es', ch) := pass bs es
+          if !ch then bs' else fix fuel bs' es'
+    let finalMaps := fix (min (4 * n + 4) 16) initBlocks initEdges
+    (List.range n).toArray.map fun b =>
+      match finalMaps[b]?, F.blocks[b]? with
+      | some (some rm), some blk =>
+          blk.params.filterMap fun p =>
+            (rm.get? p).map fun hi =>
+              { cond := .ule, width := .w64, lhs := .reg p, rhs := .imm (UInt64.ofNat hi), result := true }
+      | _, _ => []
+
+/-- State for optimistic forward header-memory & guard dataflow (`inferBlockMemInvs`). -/
+private structure MemFlowState where
+  /-- Header memory facts `(width, baseReg, disp, valReg)` with `disp + width.bytes ≤ 24`. -/
+  hdrMem : List (Width × VReg × Nat × VReg) := []
+  /-- Registers known even (`r &&& 1 == 0`). -/
+  evenRegs : Src.NatSet := .leaf
+  /-- Registers known equal to an immediate constant. -/
+  constEq : Src.NatMap Word := .leaf
+  /-- Registers known `≤ k` with `k < 2^60` (e.g. `len < 2^58` from peeled loop guard). -/
+  ubEq : Src.NatMap Word := .leaf
+
+/-- Optimistic forward dataflow over `F.rpo` to discover inductive header-memory facts
+(`[arr+2]`, `[arr+4]`, `[arr+8]`, `[arr+16]`) and guard facts (`arr & 1 == 0`, `tag == k`,
+`rc == 0`, `len < 2^58`) across diamonds and loop headers (skipping dead slow-path branches). -/
+private def inferBlockMemInvs (F : Func) : Array (List MemFact × List PFact) :=
+  let n := F.blocks.size
+  if n == 0 || n > 400 then Array.replicate n ([], [])
+  else
+    let order := F.rpo.toList
+    let doms := F.dominators
+    let defBlk := defBlockMap F
+    let strictlyDom (b : Label) (r : VReg) : Bool :=
+      match defBlk.get? r with
+      | some db => db != b && Lir.Func.dominates doms db b
+      | none => false
+    let rec upsert (xs : List ((Label × Nat) × MemFlowState)) (k : Label × Nat)
+        (v : MemFlowState) : List ((Label × Nat) × MemFlowState) :=
+      match xs with
+      | [] => [(k, v)]
+      | (k', v') :: rest => if k' == k then (k, v) :: rest else (k', v') :: upsert rest k v
+    let meetState (a b : MemFlowState) : MemFlowState :=
+      let hdrMem := a.hdrMem.filter fun x => b.hdrMem.contains x
+      let evenRegs := a.evenRegs.toList.foldl (init := .leaf) fun acc (r, _) =>
+        if b.evenRegs.contains r then acc.insert r else acc
+      let constEq := a.constEq.toList.foldl (init := .leaf) fun acc (r, k) =>
+        if b.constEq.get? r == some k then acc.insert r k else acc
+      let ubEq := a.ubEq.toList.foldl (init := .leaf) fun acc (r, k) =>
+        if b.ubEq.get? r == some k then acc.insert r k else acc
+      { hdrMem, evenRegs, constEq, ubEq }
+    let mergeIn : List ((Label × Nat) × MemFlowState) → MemFlowState
+      | [] => {}
+      | (_, s) :: rest => rest.foldl (fun acc (_, s') => meetState acc s') s
+    let valArg (st : MemFlowState) : Arg → Option Word
+      | .imm k => some k
+      | .v r => st.constEq.get? r
+    let evalBr (st : MemFlowState) (c : Cond) (w : Width) (a b : Arg) : Option Bool :=
+      match valArg st a, valArg st b with
+      | some va, some vb => some (c.holds w va vb)
+      | _, _ =>
+          if w == .w64 && (c == .tz || c == .tnz) then
+            let check (r : VReg) (k : Word) : Option Bool :=
+              if k == 1 && st.evenRegs.contains r then some (c == .tz) else none
+            match a, b with
+            | .v r, .imm k => check r k
+            | .imm k, .v r => check r k
+            | _, _ => none
+          else none
+    let refineBr (st : MemFlowState) (c : Cond) (w : Width) (a b : Arg) (res : Bool) : MemFlowState :=
+      if w != .w64 then st
+      else
+        let c' := if res then c else condNegate c
+        let applySide (r : VReg) (cc : Cond) (k : Word) : MemFlowState :=
+          match cc with
+          | .tz => if k &&& 1 == 1 then { st with evenRegs := st.evenRegs.insert r } else st
+          | .eq =>
+              let st1 := { st with constEq := st.constEq.insert r k }
+              let st2 := if k &&& 1 == 0 then { st1 with evenRegs := st1.evenRegs.insert r } else st1
+              if k.toNat < 2 ^ 60 then { st2 with ubEq := st2.ubEq.insert r k } else st2
+          | .ult =>
+              if k.toNat > 0 && k.toNat - 1 < 2 ^ 60 then
+                { st with ubEq := st.ubEq.insert r (UInt64.ofNat (k.toNat - 1)) }
+              else st
+          | .ule =>
+              if k.toNat < 2 ^ 60 then { st with ubEq := st.ubEq.insert r k } else st
+          | _ => st
+        match a, b with
+        | .v r, .imm k => applySide r c' k
+        | .imm k, .v r => applySide r (condSwap c') k
+        | .v r1, .v r2 =>
+            match c' with
+            | .ult =>
+                match st.ubEq.get? r2 with
+                | some k2 =>
+                    if k2.toNat > 0 then { st with ubEq := st.ubEq.insert r1 (UInt64.ofNat (k2.toNat - 1)) }
+                    else st
+                | none => st
+            | .ule =>
+                match st.ubEq.get? r2 with
+                | some k2 => { st with ubEq := st.ubEq.insert r1 k2 }
+                | none => st
+            | .ugt =>
+                match st.ubEq.get? r1 with
+                | some k1 =>
+                    if k1.toNat > 0 then { st with ubEq := st.ubEq.insert r2 (UInt64.ofNat (k1.toNat - 1)) }
+                    else st
+                | none => st
+            | .uge =>
+                match st.ubEq.get? r1 with
+                | some k1 => { st with ubEq := st.ubEq.insert r2 k1 }
+                | none => st
+            | _ => st
+        | _, _ => st
+    let initBlocks : Array (Option MemFlowState) := (Array.replicate n none).set! 0 (some {})
+    let initEdges : Array (List ((Label × Nat) × MemFlowState)) := Array.replicate n []
+    let pass (bs : Array (Option MemFlowState))
+        (es : Array (List ((Label × Nat) × MemFlowState))) :
+        Array (Option MemFlowState) × Array (List ((Label × Nat) × MemFlowState)) × Bool :=
+      order.foldl (init := (bs, es, false)) fun (cur, edges, ch) L =>
+        match cur[L]?, F.blocks[L]? with
+        | some (some st0), some blk =>
+            let (st1, _) := blk.body.foldl (init := (st0, (Src.NatMap.leaf : Src.NatMap VReg)))
+              fun (st, shr1Set) s =>
+                match s with
+                | .assign x (.arg (.v y)) =>
+                    let st1 := if st.evenRegs.contains y then { st with evenRegs := st.evenRegs.insert x } else st
+                    let st2 := match st1.constEq.get? y with | some k => { st1 with constEq := st1.constEq.insert x k } | none => st1
+                    let st3 := match st2.ubEq.get? y with | some k => { st2 with ubEq := st2.ubEq.insert x k } | none => st2
+                    (st3, shr1Set)
+                | .assign x (.bin .shr .w64 (.v _) (.imm 1)) =>
+                    (st, shr1Set.insert x x)
+                | .assign x (.load w .zero m) =>
+                    match m.base, m.index with
+                    | some (.v baseR), none =>
+                        if 0 ≤ m.disp && m.disp.toNat + w.bytes ≤ 24 then
+                          let d := m.disp.toNat
+                          match st.hdrMem.find? fun (w', b', d', _) => w' == w && b' == baseR && d' == d with
+                          | some (_, _, _, v0) =>
+                              let st1 := if st.evenRegs.contains v0 then { st with evenRegs := st.evenRegs.insert x } else st
+                              let st2 := match st1.constEq.get? v0 with | some k => { st1 with constEq := st1.constEq.insert x k } | none => st1
+                              let st3 := match st2.ubEq.get? v0 with | some k => { st2 with ubEq := st2.ubEq.insert x k } | none => st2
+                              (st3, shr1Set)
+                          | none =>
+                              let hm' := if st.hdrMem.length < 16 then (w, baseR, d, x) :: st.hdrMem else st.hdrMem
+                              ({ st with hdrMem := hm' }, shr1Set)
+                        else (st, shr1Set)
+                    | _, _ => (st, shr1Set)
+                | .store w m _ =>
+                    let hm' := st.hdrMem.filter fun (w1, b1, d1, _) =>
+                      match m.base with
+                      | some (.v b2) =>
+                          if b1 != b2 then false
+                          else match m.index with
+                          | none =>
+                              0 ≤ m.disp && m.disp.toNat < 2 ^ 31 &&
+                              (d1 + w1.bytes ≤ m.disp.toNat || m.disp.toNat + w.bytes ≤ d1)
+                          | some (idxR, sc) =>
+                              if d1 + w1.bytes ≤ 24 && 24 ≤ m.disp && m.disp.toNat < 2 ^ 31 then
+                                match sc with
+                                | .one => shr1Set.contains idxR || st.ubEq.contains idxR
+                                | _ => st.ubEq.contains idxR
+                              else false
+                      | _ => false
+                    ({ st with hdrMem := hm' }, shr1Set)
+                | .call .. => ({ st with hdrMem := [] }, shr1Set)
+                | _ => (st, shr1Set)
+            let outs : List (Nat × Edge × MemFlowState) := match blk.term with
+              | .jump e => [(0, e, st1)]
+              | .br c w a b t f =>
+                  match evalBr st1 c w a b with
+                  | some true => [(0, t, refineBr st1 c w a b true)]
+                  | some false => [(1, f, refineBr st1 c w a b false)]
+                  | none =>
+                      [(0, t, refineBr st1 c w a b true),
+                       (1, f, refineBr st1 c w a b false)]
+              | .brOvf _ _ _ _ ok ovf => [(0, ok, st1), (1, ovf, st1)]
+              | _ => []
+            outs.foldl (init := (cur, edges, ch)) fun (cAcc, eAcc, chAcc) (eIdx, e, stEdge) =>
+              match F.blocks[e.target]? with
+              | none => (cAcc, eAcc, chAcc)
+              | some tBlk =>
+                  if e.target < cAcc.size then
+                    let argToParam : List (VReg × VReg) :=
+                      (tBlk.params.zip e.args).filterMap fun (p, a) =>
+                        match a with | .v r => some (r, p) | .imm _ => none
+                    let remapR (r : VReg) : VReg :=
+                      match argToParam.find? (·.1 == r) with | some (_, p) => p | none => r
+                    let hdrTgt := stEdge.hdrMem.map fun (w, b, d, v) => (w, remapR b, d, v)
+                    let evenTgt := (tBlk.params.zip e.args).foldl (init := stEdge.evenRegs) fun s (p, a) =>
+                      match a with
+                      | .v r => if stEdge.evenRegs.contains r then s.insert p else s.erase p
+                      | .imm k => if k &&& 1 == 0 then s.insert p else s.erase p
+                    let constTgt := (tBlk.params.zip e.args).foldl (init := stEdge.constEq) fun m (p, a) =>
+                      match a with
+                      | .v r => match stEdge.constEq.get? r with | some k => m.insert p k | none => m.erase p
+                      | .imm k => m.insert p k
+                    let ubTgt := (tBlk.params.zip e.args).foldl (init := stEdge.ubEq) fun m (p, a) =>
+                      match a with
+                      | .v r => match stEdge.ubEq.get? r with | some k => m.insert p k | none => m.erase p
+                      | .imm k => if k.toNat < 2 ^ 60 then m.insert p k else m.erase p
+                    let stTgt : MemFlowState :=
+                      { hdrMem := hdrTgt, evenRegs := evenTgt, constEq := constTgt, ubEq := ubTgt }
+                    let esTgt := upsert eAcc[e.target]! (L, eIdx) stTgt
+                    let eAcc' := eAcc.set! e.target esTgt
+                    let merged := mergeIn esTgt
+                    match cAcc[e.target]! with
+                    | none => (cAcc.set! e.target (some merged), eAcc', true)
+                    | some old =>
+                        let same :=
+                          merged.hdrMem == old.hdrMem &&
+                          merged.evenRegs.toList == old.evenRegs.toList &&
+                          merged.constEq.toList == old.constEq.toList &&
+                          merged.ubEq.toList == old.ubEq.toList
+                        if same then (cAcc, eAcc', chAcc)
+                        else (cAcc.set! e.target (some merged), eAcc', true)
+                  else (cAcc, eAcc, chAcc)
+        | _, _ => (cur, edges, ch)
+    let rec fix : Nat → Array (Option MemFlowState) →
+        Array (List ((Label × Nat) × MemFlowState)) → Array (Option MemFlowState)
+      | 0, bs, _ => bs
+      | fuel + 1, bs, es =>
+          let (bs', es', ch) := pass bs es
+          if !ch then bs' else fix fuel bs' es'
+    let finalStates := fix (min (4 * n + 4) 12) initBlocks initEdges
+    (List.range n).toArray.map fun b =>
+      match finalStates[b]?, F.blocks[b]? with
+      | some (some st), some blk =>
+          let pSet := Src.NatSet.ofList blk.params
+          let validReg (r : VReg) : Bool := pSet.contains r || strictlyDom b r
+          let mems : List MemFact := st.hdrMem.filterMap fun (w, baseR, d, valR) =>
+            if validReg baseR && strictlyDom b valR then
+              let addr : SymExpr :=
+                if d == 0 then .reg baseR else mkAdd64 (.reg baseR) (.imm (UInt64.ofNat d))
+              some { width := w, addr, val := .reg valR }
+            else none
+          let pFacts : List PFact := blk.params.flatMap fun p =>
+            let f1 := if st.evenRegs.contains p then
+              [{ cond := .tz, width := .w64, lhs := .reg p, rhs := .imm 1, result := true }] else []
+            let f2 := match st.constEq.get? p with
+              | some k => [{ cond := .eq, width := .w64, lhs := .reg p, rhs := .imm k, result := true }]
+              | none => []
+            let f3 := match st.ubEq.get? p with
+              | some k => [{ cond := .ule, width := .w64, lhs := .reg p, rhs := .imm k, result := true }]
+              | none => []
+            f1 ++ f2 ++ f3
+          let vFacts : List PFact := st.hdrMem.flatMap fun (_, _, _, valR) =>
+            if strictlyDom b valR then
+              let f1 := match st.constEq.get? valR with
+                | some k => [{ cond := .eq, width := .w64, lhs := .reg valR, rhs := .imm k, result := true }]
+                | none => []
+              let f2 := match st.ubEq.get? valR with
+                | some k => [{ cond := .ule, width := .w64, lhs := .reg valR, rhs := .imm k, result := true }]
+                | none => []
+              f1 ++ f2
+            else []
+          (mems, pFacts ++ vFacts)
+      | _, _ => ([], [])
+
 /-- Dominator-tree preorder GVN + algebraic simplification + div strength reduction +
 branch/brOvf folding + store-to-load forwarding + load CSE. -/
 def gvnPassFunc (F : Func) : Func :=
@@ -1203,7 +1621,9 @@ def gvnPassFunc (F : Func) : Func :=
     let fresh0 := nextFreshVReg F
     let or1Set := or1OnlyUses F
     let blockParities := inferBlockParities F
+    let blockRanges := inferBlockRanges F
     let blockSumInvs := inferBlockSumInvs F
+    let blockMemInvs := inferBlockMemInvs F
     let rec dfs (fuel : Nat) (b : Label) (sc : GvnScope) (bs : Array Block) (fresh : VReg) :
         Array Block × VReg :=
       match fuel with
@@ -1212,8 +1632,15 @@ def gvnPassFunc (F : Func) : Func :=
           match bs[b]? with
           | none => (bs, fresh)
           | some blk =>
-              let extraP := (blockSumInvs[b]?.getD []) ++ (blockParities[b]?.getD [])
-              let scIn := if extraP.isEmpty then sc else { sc with facts := extraP ++ sc.facts }
+              let (extraMems, memFacts) := blockMemInvs[b]?.getD ([], [])
+              let extraP := (blockSumInvs[b]?.getD []) ++ (blockRanges[b]?.getD []) ++
+                (blockParities[b]?.getD []) ++ memFacts
+              let scIn0 := if extraP.isEmpty then sc else { sc with facts := extraP ++ sc.facts }
+              let scIn :=
+                if extraMems.isEmpty then scIn0
+                else
+                  let addM := extraMems.filter fun m => !scIn0.memEq.contains m
+                  { scIn0 with memEq := addM ++ scIn0.memEq }
               let (blk', sc1, edgeInfos, fresh1) := optBlock or1Set scIn fresh blk
               let bs1 := bs.set! b blk'
               let kids := children[b]?.getD []
@@ -1414,10 +1841,11 @@ def fuseMulAddCarryFunc (F : Func) : Func :=
   let uses := countUses F
   { F with blocks := F.blocks.map fun blk => { blk with body := (fuseMulAddCarryStmts uses blk.body.toList).toArray } }
 
-/-- Backward demanded low-bit mask elimination: drops redundant `x := a & m` (where
-`m = 2^n - 1`) when every use of `x` flows exclusively through `.w64` modular operations
-(`+`, `-`, `*`, `&`, `|`, `^`) into an outer low-bit mask `k` with `(k &&& m) == k`.
-Validated fail-closed by `Check.lean` via `Sym.stripLowMask`. -/
+/-- Intra-block backward demanded low-bit mask elimination: drops redundant `x := a & m`
+(where `m = 2^n - 1`) when every use of `x` stays within the same call-free block and flows
+exclusively through `.w64` modular operations (`+`, `-`, `*`, `&`, `|`, `^`, and scale-1 `.addr`)
+into an outer low-bit mask `k` with `(k &&& m) == k`. Validated fail-closed by `Check.lean`
+via `Sym.stripLowMask`. -/
 def elimRedundantMasksFunc (F : Func) : Func :=
   let fullMask : Word := 0xffffffffffffffff
   let joinMask (cur : Option Word) (m : Word) : Word :=
@@ -1433,54 +1861,68 @@ def elimRedundantMasksFunc (F : Func) : Func :=
   let isModOp : BinOp → Bool
     | .add | .sub | .mul | .and | .or | .xor => true
     | _ => false
-  let stepOnce (dm0 : Src.NatMap Word) : Src.NatMap Word :=
-    F.blocks.foldl (init := dm0) fun acc blk =>
-      let accT := markAll (markAll acc blk.term.uses) blk.term.edgeUses
-      blk.body.toList.reverse.foldl (init := accT) fun dm st =>
-        match st with
-        | .assign x r =>
-            let dx := dm.getD x 0
-            match r with
-            | .arg a =>
-                if dx == 0 then dm else markArg dm a dx
-            | .bin .and .w64 (.v a) (.imm k)
-            | .bin .and .w64 (.imm k) (.v a) =>
-                if (lowMaskExp k).isSome then
-                  let need := if dx == 0 then 0 else dx &&& k
-                  if need == 0 then dm else markArg dm (.v a) need
+  -- Collect registers used in any block `b` so cross-block uses are pinned to `fullMask`.
+  let defBlk := defBlockMap F
+  let crossBlockUses : Src.NatSet :=
+    (List.range F.blocks.size).foldl (init := .leaf) fun acc b =>
+      match F.blocks[b]? with
+      | none => acc
+      | some blk =>
+          let addIfCross (s : Src.NatSet) (r : VReg) : Src.NatSet :=
+            if defBlk.get? r != some b then s.insert r else s
+          let acc1 := (blk.term.uses ++ blk.term.edgeUses).foldl addIfCross acc
+          blk.body.foldl (init := acc1) fun s st => st.uses.foldl addIfCross s
+  let optBlockMasks (blk : Block) : Block :=
+    let initDm : Src.NatMap Word :=
+      let d0 := markAll (markAll .leaf blk.term.uses) blk.term.edgeUses
+      crossBlockUses.toList.foldl (fun m (r, _) => m.insert r fullMask) d0
+    let demanded := blk.body.toList.reverse.foldl (init := initDm) fun dm st =>
+      match st with
+      | .assign x r =>
+          let dx := dm.getD x 0
+          match r with
+          | .arg a =>
+              if dx == 0 then dm else markArg dm a dx
+          | .bin .and .w64 (.v a) (.imm k)
+          | .bin .and .w64 (.imm k) (.v a) =>
+              if (lowMaskExp k).isSome then
+                let need := if dx == 0 then 0 else dx &&& k
+                if need == 0 then dm else markArg dm (.v a) need
+              else
+                markAll dm r.uses
+          | .bin o .w64 a b =>
+              if isModOp o && (dx == 0 || (lowMaskExp dx).isSome) then
+                if dx == 0 then dm else markArg (markArg dm a dx) b dx
+              else
+                markAll dm r.uses
+          | .addr m =>
+              let scaleOk := match m.index with | none => true | some (_, .one) => true | _ => false
+              if scaleOk && (dx == 0 || (lowMaskExp dx).isSome) then
+                if dx == 0 then dm
                 else
-                  markAll dm r.uses
-            | .bin o .w64 a b =>
-                if isModOp o && (dx == 0 || (lowMaskExp dx).isSome) then
-                  if dx == 0 then dm else markArg (markArg dm a dx) b dx
-                else
-                  markAll dm r.uses
-            | _ => markAll dm r.uses
-        | .limb _ _ _ | .store .. | .call .. => markAll dm st.uses
-  let rec fix (fuel : Nat) (dm : Src.NatMap Word) : Src.NatMap Word :=
-    match fuel with
-    | 0 => dm
-    | fuel' + 1 =>
-        let dm' := stepOnce dm
-        if dm'.toList == dm.toList then dm else fix fuel' dm'
-  let demanded := fix 8 .leaf
-  let rewriteStmt : Stmt → Stmt
-    | .assign x (.bin .and .w64 (.v a) (.imm m)) =>
-        if (lowMaskExp m).isSome then
-          let dx := demanded.getD x fullMask
-          if dx != 0 && (lowMaskExp dx).isSome && (dx &&& m) == dx then
-            .assign x (.arg (.v a))
+                  let dm1 := match m.base with | some (.v b) => markArg dm (.v b) dx | _ => dm
+                  match m.index with | some (i, .one) => markArg dm1 (.v i) dx | _ => dm1
+              else markAll dm r.uses
+          | _ => markAll dm r.uses
+      | .limb _ _ _ | .store .. | .call .. => markAll dm st.uses
+    let rewriteStmt : Stmt → Stmt
+      | .assign x (.bin .and .w64 (.v a) (.imm m)) =>
+          if (lowMaskExp m).isSome then
+            let dx := demanded.getD x fullMask
+            if dx != 0 && (lowMaskExp dx).isSome && (dx &&& m) == dx then
+              .assign x (.arg (.v a))
+            else .assign x (.bin .and .w64 (.v a) (.imm m))
           else .assign x (.bin .and .w64 (.v a) (.imm m))
-        else .assign x (.bin .and .w64 (.v a) (.imm m))
-    | .assign x (.bin .and .w64 (.imm m) (.v a)) =>
-        if (lowMaskExp m).isSome then
-          let dx := demanded.getD x fullMask
-          if dx != 0 && (lowMaskExp dx).isSome && (dx &&& m) == dx then
-            .assign x (.arg (.v a))
+      | .assign x (.bin .and .w64 (.imm m) (.v a)) =>
+          if (lowMaskExp m).isSome then
+            let dx := demanded.getD x fullMask
+            if dx != 0 && (lowMaskExp dx).isSome && (dx &&& m) == dx then
+              .assign x (.arg (.v a))
+            else .assign x (.bin .and .w64 (.imm m) (.v a))
           else .assign x (.bin .and .w64 (.imm m) (.v a))
-        else .assign x (.bin .and .w64 (.imm m) (.v a))
-    | s => s
-  { F with blocks := F.blocks.map fun blk => { blk with body := blk.body.map rewriteStmt } }
+      | s => s
+    { blk with body := blk.body.map rewriteStmt }
+  { F with blocks := F.blocks.map optBlockMasks }
 
 /-- Combined mask-narrowing + GVN + DSE + DCE + `mulAddCarry64` fusion + unreachable-block pruning pass on one function. -/
 def gvnFunc (F : Func) : Func :=

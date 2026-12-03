@@ -33,6 +33,38 @@
 | **Bignums — Pure vs Pure** *(process, 3 blks)* | 6 | *(uses GMP)* | *(uses GMP)* | **IxCC 57.2× faster** | *(uses GMP)* | — | *(uses GMP)* | *(uses GMP)* | *(uses GMP)* |
 | **Bignums — Pure vs GMP Assembly** *(process)* | 6 | IxCC 4.65× slower | IxCC 6.12× slower | *(pure above)* | IxCC 5.25× slower | — | IxCC 6.50× slower | IxCC 6.65× slower | IxCC 6.58× slower |
 
+### Wave 5 (`29dc8d8cf`) → Wave 6 (IxCC-Only Interleaved Paired Delta, 20 K1–K4 Fixtures)
+
+> **Methodology:** Same-session interleaved pinned (`taskset -c 2`) 3-run medians (5-run confirmation on sub-500 ms jittery fixtures `rbmap_fbip`, `array-qsort`, `deriv`, `reverse`, `nsieve`) comparing Wave 5 `ixcc-rc-opt` (`/tmp/ixcc-bench-w5/out/{bin,entry}/ixcc-rc-opt/*`) directly against Wave 6 `ixcc-rc-opt` (`/tmp/ixcc-bench-w6/out/{bin,entry}/ixcc-rc-opt/*`, identical `--rc on --opt --embed-cert --cert-mode 01` flags) — **0 external compilers rerun, 0 untouched K5 fixtures rerun**. **20/20** Wave 6 binaries pass `ixcc verify-exe` (15 standalone ELFs) or `ixcc check-cert` (5 `.o`-harnessed) + exact bench oracle parity (**100% PASS**).
+
+| Rung | Fixture (input) | Profile | Wave 5 med | Wave 6 med | **Speedup (W5/W6)** | `.text` W5 → W6 | Cert + Oracle | Notable Implied Peer Delta *(vs W5 baseline)* |
+|---|---|---|---:|---:|---:|---:|---|---|
+| **K1** | **fib** (`40`) | `entry` | 229.2 ms | **220.5 ms** | **1.039×** | `2,113 → 2,273 B` | `verify-exe` + PASS | `check-steps` `9900 → 8768` (-11.4%); vs Lean `1.78×` |
+| **K1** | **ackermann** (`3 10`) | `entry` | 25.84 ms | **23.23 ms** | **1.112×** | `3,505 → 4,225 B` | `verify-exe` + PASS | **Flips to beat Clang `-O3` (`1.09×` faster!)**; within `1.07×` of Rust |
+| **K1** | **tak** (`24 24 16 8`) | `entry` | 3.131 ms | 3.161 ms | 0.991× | `3,521 → 3,297 B` | `verify-exe` + PASS | Tie (`.text` `-6.4%`) |
+| **K1** | **gcd** (`4.66e18, 2.88e18`) | `entry` | 219.3 ns | **216.0 ns** | **1.015×** | `1,841 → 1,841 B` | `verify-exe` + PASS | Within `1.00×` tie of Lean 4 |
+| **K1** | **sfib** (`100000000`) | `entry` | 42.67 ms | **40.68 ms** | **1.049×** | `1,873 → 2,001 B` | `verify-exe` + PASS | **Flips to tie Koka (`~1.00×`)**; vs Lean `3.13×` |
+| **K2** | **reverse** (`50000`) | `process` | 2.048 s | **1.934 s** | **1.059×** | `6,017 → 5,681 B` | `check-cert` + PASS | Certified 2-pass TRMC (`.text` `-5.6%`); vs Lean `1.17×` |
+| **K2** | **list-qsort** (`10000`) | `process` | 179.9 ms | **176.0 ms** | **1.022×** | `6,273 → 6,897 B` | `check-cert` + PASS | Widens leads vs Lean (`5.40×`) & Rust (`1.10×`) |
+| **K3** | **rbmap** (`2000000`) | `process` | 523.4 ms | **501.6 ms** | **1.043×** | `14,417 → 15,633 B` | `verify-exe` + PASS | **Flips to beat Lean 4 (`1.04×` faster!)** |
+| **K3** | **rbmap_fbip** (`2000000`) | `process` | 296.6 ms | **292.4 ms** | **1.014×** | `9,809 → 11,473 B` | `verify-exe` + PASS | **Flips to tie GCC `-O3` (`1.00×`)**; vs Clang `1.20×` |
+| **K3** | **rbmap_checkpoint** (`2000000 1`) | `process` | 4.751 s | **4.535 s** | **1.048×** | `592.4 → 592.7 KiB` | `check-cert` + PASS | Widens lead vs Lean 4 (`1.13×`) |
+| **K3** | **binarytrees** (`21`) | `process` | 3.883 s | **3.849 s** | **1.009×** | `6,382 → 6,081 B` | `check-cert` + PASS | Shrink-wrap + dedup (`.text` `-4.7%`) |
+| **K3** | **deriv** (`9`) | `process` | 26.13 ms | **24.89 ms** | **1.050×** | `384,258 → 70,705 B` | `verify-exe` + PASS | **`.text` `-81.6%`!** **Flips to beat OCaml 5.4 (`1.04×` faster!)** |
+| **K3** | **knuth-bendix** (`1500`) | `process` | 349.2 ms | **339.7 ms** | **1.028×** | `59,633 → 67,489 B` | `verify-exe` + PASS | Widens lead vs Lean 4 (`1.26×`) & CakeML (`1.61×`) |
+| **K3** | **boyer** (`300`) | `process` | 445.5 ms | **428.2 ms** | **1.040×** | `141,585 → 149,153 B` | `verify-exe` + PASS | **Flips to beat Rust `-O3` (`1.02×` faster!)** |
+| **K4** | **blake3** (`4194304`) | `process` | 103.8 ms | **85.01 ms** | **1.221×** | `50,970 → 47,706 B` | `check-cert` + PASS | **+22.1%** (`.text` `-6.4%`); vs CakeML `8.63×`, vs Lean `1.77×` slower |
+| **K4** | **array-qsort** (`1000000`) | `process` | 135.3 ms | **126.1 ms** | **1.073×** | `20,122 → 21,578 B` | `verify-exe` + PASS | **Flips to beat CakeML (`1.07×` faster!)**; within `1.12×` of Lean |
+| **K4** | **fannkuch** (`10`) | `process` | 757.2 ms | **701.4 ms** | **1.080×** | `19,962 → 23,866 B` | `verify-exe` + PASS | Widens lead vs Lean 4 (`1.32×`) |
+| **K4** | **nsieve** (`10`) | `process` | 116.3 ms | 116.7 ms | 0.997× | `8,730 → 10,986 B` | `verify-exe` + PASS | Tie (retains Lean `1.20×` & CakeML `1.15×` leads) |
+| **K4** | **aes** (`200000`) | `process` | 1.581 s | 1.623 s | 0.975× | `112.7 → 125.7 KiB` | `verify-exe` + PASS | Within host noise (remaining gap is SSE2 `InvMixColumns`) |
+| **K4** | **stark-key-validate** (`4000`) | `process` | 531.7 ms | **444.7 ms** | **1.196×** | `249.5 → 259.4 KiB` | `verify-exe` + PASS | **+19.6%**; vs CakeML `5.67×`, vs Lean `1.40×` slower |
+
+*Wave 5 → Wave 6 Paired Geomeans:* **K1 (5 measured): `1.040×`** · **K2 (2 measured): `1.040×`** · **K3 (7 measured): `1.033×`** (7/7 faster) · **K4 (6/6 measured): `1.086×`** · **All 20 measured: `1.051×`**. Holding the 8 untouched RC fixtures at `1.000×`, the implied Wave 6 full-suite ratios (`peer / ixcc`) move to:
+- **All 28 Certified RC (`×1.036`):** **Lean 4 `1.68×`**, **CompCert `1.07×`**, **CakeML `2.38×`**, **OCaml `1.34×`**, **Koka `1.19×`** faster; within **`1.23×` Rust `-O3`**, **`1.40×` Clang `-O3`**, **`1.55×` GCC `-O3`**.
+- **K3 Trees & Rewriting (8, `×1.029`):** **Lean 4 `1.30×`**, **CompCert `1.56×`**, **CakeML `1.69×`**, **OCaml `1.09×`**, **Koka `1.04×`**, **Rust `-O3` `1.54×`**, **Clang `-O3` `1.08×`** faster; within **`1.10×` GCC `-O3`**.
+- **K4 Arrays & Crypto (6, `×1.086`):** **CakeML `2.04×`** faster; closes gaps to **Lean 4 (`1.47×`)**, **OCaml (`2.44×`)**, **CompCert (`3.39×`)**, **GCC (`6.40×`)**, **Clang (`6.98×`)**, **Rust (`7.02×`)**.
+
 ### Wave 4 (`eef7cd3de`) → Wave 5 (`29dc8d8cf`) Paired Ratio Delta Summary
 
 | Rung / Suite | Paired Relative Gain (W4 → W5) | Notable Peer Flips & Structural Wins |
@@ -125,14 +157,18 @@
 
 ---
 
-## 6. Structural Boundaries vs Wave 6 Certified Compiler Roadmap
+## 6. Structural Boundaries vs Wave 6 Landed & Wave 7 Roadmap
 
 1. **Genuine Structural / ISA / Library Boundaries:**
-   - **Baseline 128-bit SSE2 (`aes` decrypt, future 4-way `blake3`):** Disassembly of the paired binaries (detailed in [ixcc-sse2-simd-plan.md](file:///home/sam/repos/ix.jcb-ixcc/docs/ixcc-sse2-simd-plan.md)) shows that `aes` splits between scalar/allocation overhead (~5–7×) and true 16-lane baseline SSE2 (`213–323` `%xmm` ops in Clang/GCC/Rust `InvMixColumns`), whereas **`blake3`'s 9–11× gap vs Rust/Clang is 100% scalar compiler overhead** (`0` `%xmm` ops inside Rust/Clang `compress`!).
-   - **Hand-written `libgmp` BMI2/ADX assembly (Bignums):** Lean, CompCert, OCaml, Rust, Clang, and GCC link `libgmp`'s hand-tuned `mulx`/`adcx`/`adox` + Toom-Cook/FFT assembly. Pure IxCC is now **57.2× faster** than CakeML's pure bignums, within **2.8×** of GMP on `big-gcd`, and already **faster than Lean+GMP and OCaml+GMP on `pi-digits 5000`**.
+   - **Baseline 128-bit SSE2 (`aes` decrypt, future 4-way `blake3`):** Disassembly of the paired binaries (detailed in [ixcc-sse2-simd-plan.md](file:///home/sam/repos/ix.jcb-ixcc/docs/ixcc-sse2-simd-plan.md)) shows that `aes` splits between scalar/allocation overhead and true 16-lane baseline SSE2 (`213–323` `%xmm` ops in Clang/GCC/Rust `InvMixColumns`), whereas **`blake3`'s remaining gap vs Rust/Clang is scalar compiler overhead** (`0` `%xmm` ops inside Rust/Clang `compress`!).
+   - **Hand-written `libgmp` BMI2/ADX assembly (Bignums):** Lean, CompCert, OCaml, Rust, Clang, and GCC link `libgmp`'s hand-tuned `mulx`/`adcx`/`adox` + Toom-Cook/FFT assembly. Pure IxCC is **57.2× faster** than CakeML's pure bignums, within **2.8×** of GMP on `big-gcd`, and **faster than Lean+GMP and OCaml+GMP on `pi-digits 5000`**.
    - **LLVM algebraic closed-form collapse (`sum-loop`):** Clang and Rust fold the loop into $n(n+1)/2$ in `O(1)` (excluded from geomeans); against actual loops (`gcc`, `compcert`), IxCC ties GCC (`20.81 ms` vs `20.80 ms`) and beats CompCert (`21.36 ms`).
    - **Certified safety invariants vs UB-assuming C (`array-qsort`, `fannkuch`, `nsieve`):** Every IxCC array access enforces bounds checks, RC uniqueness checks, and tagged scalar overflow guards, whereas C/CompCert/GCC/Clang index raw unchecked pointers.
-2. **Next Certified General Compiler Passes (Wave 6 — see [ixcc-sse2-simd-plan.md](file:///home/sam/repos/ix.jcb-ixcc/docs/ixcc-sse2-simd-plan.md)):**
-   - **K4 Scalar Parity (`blake3`, `aes`, `fannkuch`, `nsieve`, `array-qsort`, `stark-key-validate`):** Fix `Lir.Opt.Check` `rangeFacts` cap so `runLocal` accepts all K4 array functions, propagate narrow `.w32`/`.w8` ranges through `arrGet` so certified `ror.32` fires inside `blake3`'s `g`, generalize hot-helper inlining (`g`, `aes` round helpers), and hoist loop-invariant array header/uniqueness checks.
-   - **Dead Field-Zeroing Elision on `reset`/`reuse`** in `Cfg/Rc/Inline.lean` (`rbmap`, `reverse`, `binarytrees`).
+2. **Landed in Wave 6 (Certified General Compiler Passes — Gate #5 PASSED):**
+   - **Track 6A (`Cfg/Rc/{ArrayInline,Inline}` + proofs):** Dual-channel `FieldTree` scalar+array kind inference (100% outside TCB), single-kind `.u32` dispatch for `wideU32`, and certified `fusedResetReuse1` + immediate-guarded `mkDeadDecChain` dead-field `decProc` elision.
+   - **Track 6B (`Lir/Opt/{Unroll,Sym,Gvn,Check,Inline,Driver,MergeJump}` + proofs):** Certified 1-iteration peel + fast/slow loop splitting (`peelSplitLoopSite`), scaled indexed-store vs header disjointness (`symAddrDisjoint`), `(x | 1) - 1` tagged `ror.32` matching, `crossBlockRegs` fact filtering + `widenUleCap` lattice widening, and leaf-first allocation-free loop-helper inlining (`blake3` **1.221×**, `stark-key-validate` **1.196×**, `fannkuch` **1.080×**, `array-qsort` **1.073×**).
+   - **Track 6C (`Own/Plain/{FirOpt,SpecInline}` + proofs):** Certified `SpecConstCtor` (with `paramSelfInvariant` loop guard), 2-pass FBIP `Trmc`, bottom-up `DedupFun`, `DeadFunStub`, and known-ctor `SpecInline` (`deriv` `.text` **-81.6%** & **1.050×** faster; `reverse` **1.059×**; `boyer` **1.040×**).
+   - **Track 6D (`Xv/Stacking/{Frame,Emit,Run}` + 22 proof files + `Xv/Alloc/{Interference,GraphColor}`):** Certified two-mode entry-prefix shrink-wrapping (`fib` `-11.4%` steps & **1.039×**, `ackermann` **1.112×** flipping past Clang `-O3`) and cold-block call clobber isolation.
+3. **Next Certified General Compiler Passes (Wave 7):**
+   - **Cold-join escape splitting / single-kind entry versioning** in `Lir/Opt/Unroll` so cold `rt_rc_arr_get` fallbacks never poison hot `.w32`/`.w8` value ranges across joins (enabling native `ror.32` across `blake3`'s `g` rounds and closing remaining `array-qsort`/`nsieve`/`aes` scalar overhead).
    - **Certified Baseline SSE2 (`x86-64-v1`) Architecture:** Dual-bank `VReg`/`XReg` backend with `Vec4U32`/`Vec16U8` value types + unaligned `movdqu` (zero `#GP(0)` traps, zero new axioms) documented end-to-end in [ixcc-sse2-simd-plan.md](file:///home/sam/repos/ix.jcb-ixcc/docs/ixcc-sse2-simd-plan.md).

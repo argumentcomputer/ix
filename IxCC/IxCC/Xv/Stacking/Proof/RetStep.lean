@@ -38,7 +38,7 @@ theorem Chain.allow {S : Stk} {W : Wrap} {mem : Memory} {holes : Holes} {fr : Xl
     exact ⟨_, mf, hmf, h⟩
   | cons x rest =>
     obtain ⟨fr₁, a₁, ret₁⟩ := x
-    obtain ⟨⟨f₁, l₁, pl₁, hf₁⟩, hlink, -⟩ := hc
+    obtain ⟨⟨f₁, l₁, pl₁, hf₁, -⟩, hlink, -⟩ := hc
     obtain ⟨⟨-, -, -, ⟨-, g, -, -, gf, -, -, hgf, h⟩, -⟩, -, -⟩ := hlink f l pl hf f₁ l₁ pl₁ hf₁
     exact ⟨g, gf, hgf, h⟩
 
@@ -57,46 +57,54 @@ theorem ret_steps {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hol
     {ret : ReturnFrame} {below : List (Xl.Frame × Act × ReturnFrame)} (hm : Match S W s m holes fr a ret below)
     {f : Func Loc} {l : FrameLayout} {pl : Placed} (htop : Top S W s m holes fr a ret f l pl)
     {b : Block Loc} {codes : List (List Instr)} {post : List Instr} {t : X86.Terminator}
-    (hpos : XlPos S fr f l pl b codes post t) (hpc : m.pc = pcOf S pl fr.label (offsetOf l fr.label fr.pos codes))
+    (hpos : XlPos S fr a f l pl b codes post t) (hpc : m.pc = actPcOf S pl a fr.label (actOffsetOf pl a fr.label fr.pos codes))
     (hend : fr.pos = b.body.size) {vs : List Loc} (hterm : b.term = .ret vs) :
-    ∃ core₁ : Core, SafeSteps Runtime.rejecting S.cs ((epilogue l).length + 1) holes m holes
+    ∃ core₁ : Core, SafeSteps Runtime.rejecting S.cs ((epilogue (effLayout a l)).length + 1) holes m holes
         { core := core₁.setReg .rsp (ret.returnSlot + 8), pc := ret.continuation, returns := below.map (·.2.2),
           status := .running } ∧
       core₁.memory = m.core.memory ∧ core₁.readReg .rsp = ret.returnSlot ∧
       (∀ r, r ∉ a.allow → r ≠ .rsp → core₁.readReg r = a.entry r) ∧
-      (∀ r, r ≠ .rsp → r ∉ l.saved → core₁.readReg r = m.core.readReg r) := by
+      (∀ r, r ≠ .rsp → r ∉ (effLayout a l).saved → core₁.readReg r = m.core.readReg r) := by
   have hg := hm.global
   have hf := htop.fn
   have hs := hf.checks.1
   have hact := htop.act
   have span := hact.span hg.top
-  have hbd := hs.bounded
+  have heffSound : (effLayout a l).Sound (if a.framed then f.facts else {}) := by
+    cases hfr : a.framed <;> simp [effLayout, hfr, hs, FrameLayout.empty_sound]
+  have hlayEff : (effCtx S.placed pl a).layout = effLayout a l := by
+    cases hfr : a.framed with
+    | true => simp [effCtx, effLayout, ctxOf, hfr, hf.play]
+    | false =>
+      obtain ⟨plan, hplan, -⟩ := htop.preOk hfr
+      simp [effCtx, effLayout, preCtxOf, hfr, hplan]
   -- The terminator's code
   have hterm' := hpos.term
   rw [hterm] at hterm'
-  have hpt : epilogue l = post ∧ Terminator.ret = t := by
+  have hpt : epilogue (effLayout a l) = post ∧ Terminator.ret = t := by
     by_cases hcr : Xl.conventionResults vs = true
-    · simpa [FnCtx.term, hcr, pure, Except.pure, ctxOf, hf.play] using hterm'
+    · simpa [FnCtx.term, hcr, pure, Except.pure, hlayEff] using hterm'
     · simp [FnCtx.term, hcr, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at hterm'
   obtain ⟨rfl, rfl⟩ := hpt
   obtain ⟨hcode, hseg⟩ := hpos.blockCode
-  have hoffEnd : offsetOf l fr.label fr.pos codes = (preOf l fr.label ++ codes.flatten).length := by
-    simp [offsetOf, hend, ← hpos.len, List.take_length]
-  have hoffLen : offsetOf l fr.label codes.length codes = (preOf l fr.label ++ codes.flatten).length := by
-    simp [offsetOf, List.take_length]
+  have hoffEnd : actOffsetOf pl a fr.label fr.pos codes = (actPreOf pl a fr.label ++ codes.flatten).length := by
+    simp [actOffsetOf, hend, ← hpos.len, List.take_length]
+  have hoffLen : actOffsetOf pl a fr.label codes.length codes = (actPreOf pl a fr.label ++ codes.flatten).length := by
+    simp [actOffsetOf, List.take_length]
   rw [hoffEnd] at hpc
   rw [hoffLen] at hseg
   have hm₀ := machine_at hm.running hpc
   have hfits := hcode.fits
   -- The epilogue
-  have hrd : ∀ r o, (r, o) ∈ l.saveOff → ∀ i < 8, m.core.memory.readable (a.sp + UInt64.ofNat o + UInt64.ofNat i) = true := by
+  have hrd : ∀ r o, (r, o) ∈ (effLayout a l).saveOff → ∀ i < 8,
+      m.core.memory.readable (a.sp + UInt64.ofNat o + UInt64.ofNat i) = true := by
     intro r o hro i hi
-    have hsr := save_range hs hro
+    have hsr := save_range heffSound hro
     have e : a.sp + UInt64.ofNat o + UInt64.ofNat i = a.sp + UInt64.ofNat (o + i) := by
       rw [UInt64.add_assoc, ← UInt64.ofNat_add]
     rw [e]
     exact (hg.stack _ (span.byte (o := o + i) (by omega)).2).2.2.1
-  obtain ⟨core₁, hepi, hm₁, hr₁, hv₁, hk₁⟩ := epilogue_steps (returns := m.returns) (holes := holes) hs hseg
+  obtain ⟨core₁, hepi, hm₁, hr₁, hv₁, hk₁⟩ := epilogue_steps (returns := m.returns) (holes := holes) heffSound hseg
     (by simp only [List.length_append, UInt32.size] at hfits ⊢; omega) htop.rsp hrd
     (fun r o hro => hact.savesData r o hro)
   rw [← hm₀] at hepi
@@ -105,7 +113,7 @@ theorem ret_steps {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hol
   obtain ⟨gl, gpl, hfg⟩ := fnAt_of S hgf
   have hkeep : ∀ r, r ∉ a.allow → r ≠ .rsp → core₁.readReg r = a.entry r := by
     intro r hr hsp
-    by_cases hsv : r ∈ l.saved
+    by_cases hsv : r ∈ (effLayout a l).saved
     · obtain ⟨⟨r', o⟩, hro, e⟩ := List.mem_map.1 hsv
       simp only at e
       subst e
@@ -124,10 +132,11 @@ theorem ret_steps {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hol
     rw [hm₁, ← hact.retAddr]
     have h := (rangeAllowed_iff m.core.memory.readable ret.returnSlot 8).2 fun i hi => by
       rw [hact.slot]
-      have e : a.sp + UInt64.ofNat l.size + UInt64.ofNat i = a.sp + UInt64.ofNat (l.size + i) := by
+      have e : a.sp + UInt64.ofNat (effLayout a l).size + UInt64.ofNat i =
+          a.sp + UInt64.ofNat ((effLayout a l).size + i) := by
         rw [UInt64.add_assoc, ← UInt64.ofNat_add]
       rw [e]
-      exact (hg.stack _ (span.byte (o := l.size + i) (by omega)).2).2.2.1
+      exact (hg.stack _ (span.byte (o := (effLayout a l).size + i) (by omega)).2).2.2.1
     simp [Memory.read64?, Memory.read?, w64_bytes, h, Memory.read64]
   have hret := hcode.safe_ret Runtime.rejecting core₁ ret (below.map (·.2.2)) holes hslot hreadable (by
     rw [hact.snapshot]; exact calleeSavedMatch_of hcs)

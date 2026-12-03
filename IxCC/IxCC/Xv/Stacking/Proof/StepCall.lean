@@ -117,17 +117,18 @@ theorem word_eq {x y : Word} (h : x.toNat = y.toNat) : x = y := UInt64.toNat_inj
 at a call: a chain whose head activation keeps its stack pointer, entry
 registers and allowed changes is the same chain. -/
 theorem Chain.react {S : Stk} {W : Wrap} {mem : Memory} {holes : Holes} {fr : Xl.Frame} {a a' : Act}
-    {ret : ReturnFrame} (hsp : a'.sp = a.sp) (hentry : a'.entry = a.entry) (hallow : a'.allow = a.allow) :
+    {ret : ReturnFrame} (hsp : a'.sp = a.sp) (hentry : a'.entry = a.entry) (hallow : a'.allow = a.allow)
+    (hfr : a'.framed = a.framed) :
     ∀ {below : List (Xl.Frame × Act × ReturnFrame)}, Chain S W mem holes fr a ret below →
       Chain S W mem holes fr a' ret below
   | [], h => fun f l pl hf => by
       obtain ⟨h₁, h₂, h₃, h₄, h₅, h₆⟩ := h f l pl hf
-      exact ⟨h₁, by rw [hsp]; exact h₂, by rw [hentry]; exact h₃, by rw [hallow]; exact h₄, h₅, h₆⟩
+      exact ⟨h₁, by rw [hsp, effLayout, hfr]; exact h₂, by rw [hentry]; exact h₃, by rw [hallow]; exact h₄, h₅, h₆⟩
   | (_, _, _) :: _, ⟨hex, hlink, hrest⟩ =>
       ⟨hex, fun f l pl hf f₁ l₁ pl₁ hf₁ => by
         obtain ⟨⟨h₁, h₂, h₃, h₄, h₅⟩, hA, hS⟩ := hlink f l pl hf f₁ l₁ pl₁ hf₁
-        exact ⟨⟨h₁, by rw [hsp]; exact h₂, by rw [hentry]; exact h₃, by rw [hallow]; exact h₄,
-          by rw [hsp]; exact h₅⟩, hA, hS⟩, hrest⟩
+        exact ⟨⟨h₁, by rw [hsp, effLayout, hfr]; exact h₂, by rw [hentry]; exact h₃, by rw [hallow]; exact h₄,
+          by rw [hsp, effLayout, hfr]; exact h₅⟩, hA, hS⟩, hrest⟩
 
 /-- A callee's incoming cells fit in its caller's outgoing ones. -/
 theorem call_inArgs_le {S : Stk} {k : Lir.FunId} {f : Func Loc} {l : FrameLayout} {pl : Placed}

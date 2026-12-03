@@ -1061,6 +1061,150 @@ def unitStructural : IO Unit := do
   | .error e => throw (IO.userError s!"[w5-thread-const-br] {e}")
   | .ok () => pure ()
 
+  -- T_w6_1: Diamond-joined bounded 32-bit tagged values + chained tagged 32-bit rotate (`ror.32`)
+  let pChainRot := mkProg <| mkFunc [0, 1, 2] 1 #[
+    { params := [], body := #[], term := .br .eq .w64 (.v 2) (.imm 0) ⟨1, []⟩ ⟨2, []⟩ },
+    { params := []
+      body := #[
+        .assign 3 (.load .w32 .zero { base := some (.v 0), disp := 24 }),
+        .assign 4 (.bin .shl .w64 (.v 3) (.imm 1)),
+        .assign 5 (.bin .or .w64 (.v 4) (.imm 1))
+      ]
+      term := .jump ⟨3, [.v 5]⟩ },
+    { params := [], body := #[], term := .jump ⟨3, [.imm 1]⟩ },
+    { params := [6]
+      body := #[
+        -- Chain 1: `x = v6 ^ ((v1 & 0xffffffff) << 1 | 1)` (even), `(x | 1) - 1` form for tagged ror32 by 16
+        .assign 7 (.bin .and .w64 (.v 1) (.imm 0xffffffff)),
+        .assign 8 (.bin .shl .w64 (.v 7) (.imm 1)),
+        .assign 9 (.bin .or .w64 (.v 8) (.imm 1)),
+        .assign 10 (.bin .xor .w64 (.v 6) (.v 9)),
+        .assign 11 (.bin .or .w64 (.v 10) (.imm 1)),
+        .assign 12 (.bin .shr .w64 (.v 10) (.imm 16)),
+        .assign 13 (.bin .or .w64 (.v 12) (.imm 1)),
+        .assign 14 (.bin .sub .w64 (.v 11) (.imm 1)),
+        .assign 15 (.bin .shl .w64 (.v 14) (.imm 16)),
+        .assign 16 (.bin .add .w64 (.v 15) (.imm 1)),
+        .assign 17 (.bin .and .w64 (.v 16) (.imm 0x1ffffffff)),
+        .assign 18 (.bin .or .w64 (.v 13) (.v 17)),
+        -- Chain 2: `y = v18 ^ v9`, tagged ror32 by 12 using `(y | 1) - 1`
+        .assign 19 (.bin .xor .w64 (.v 18) (.v 9)),
+        .assign 20 (.bin .or .w64 (.v 19) (.imm 1)),
+        .assign 21 (.bin .shr .w64 (.v 19) (.imm 12)),
+        .assign 22 (.bin .or .w64 (.v 21) (.imm 1)),
+        .assign 23 (.bin .sub .w64 (.v 20) (.imm 1)),
+        .assign 24 (.bin .shl .w64 (.v 23) (.imm 20)),
+        .assign 25 (.bin .add .w64 (.v 24) (.imm 1)),
+        .assign 26 (.bin .and .w64 (.v 25) (.imm 0x1ffffffff)),
+        .assign 27 (.bin .or .w64 (.v 22) (.v 26))
+      ]
+      term := .ret [.v 27] }
+  ]
+  expectOk "w6-chained-tagged-ror32" pChainRot [[0x100, 0x12345678, 0], [0x100, 0xdeadbeef, 1]] (localCheck := fun q => do
+    let rorCount := q.funcs[0]!.blocks.foldl (init := 0) fun acc b =>
+      acc + b.body.foldl (init := 0) fun c s =>
+        match s with | .assign _ (.bin .ror .w32 _ _) => c + 1 | _ => c
+    unless rorCount ≥ 2 do
+      throw s!"expected ≥ 2 ror.32 instructions, got {rorCount}")
+
+  -- T_w6_2: Scaled indexed element store `[arr + idx*4 + 24]` disjoint from header `[arr + 8]` under `idx < len < 2^58`
+  let pScaledDisj := mkProg <| mkFunc [0, 1, 2] 1 #[
+    { params := []
+      body := #[.assign 3 (.load .w64 .zero { base := some (.v 0), disp := 8 })]
+      term := .br .ult .w64 (.v 3) (.imm 0x0400000000000000) ⟨1, []⟩ ⟨3, []⟩ },
+    { params := []
+      body := #[]
+      term := .br .ult .w64 (.v 1) (.v 3) ⟨2, []⟩ ⟨4, []⟩ },
+    { params := []
+      body := #[
+        .store .w32 { base := some (.v 0), index := some (1, .four), disp := 24 } (.v 2),
+        .assign 4 (.load .w64 .zero { base := some (.v 0), disp := 8 })
+      ]
+      term := .ret [.v 4] },
+    { params := [], body := #[], term := .ret [.imm 0] },
+    { params := [], body := #[], term := .ret [.imm 0] }
+  ]
+  expectOk "w6-scaled-disjoint-hdr-cse" pScaledDisj [[0x100, 0, 77], [0x100, 1, 99]] (localCheck := fun q => do
+    let loadCount := q.funcs[0]!.blocks.foldl (init := 0) fun acc b =>
+      acc + b.body.foldl (init := 0) fun c s => match s with | .assign _ (.load ..) => c + 1 | _ => c
+    unless loadCount == 1 do
+      throw s!"expected 1 header load after scaled-store CSE, got {loadCount}")
+
+  -- T_w6_3: Leaf hot-store helper inlined into caller loop
+  let pLeafStoreInline : Program :=
+    { main := 0
+      funcs := #[
+        mkFunc [0, 1] 1 #[
+          { params := [], body := #[], term := .jump ⟨1, [.imm 0]⟩ },
+          { params := [2], body := #[], term := .br .ult .w64 (.v 2) (.v 1) ⟨2, []⟩ ⟨3, []⟩ },
+          { params := []
+            body := #[
+              .call [3] 1 [.v 0, .v 2],
+              .assign 4 (.bin .add .w64 (.v 2) (.imm 1))
+            ]
+            term := .jump ⟨1, [.v 4]⟩ },
+          { params := [], body := #[], term := .ret [.v 0] }
+        ] "caller",
+        mkFunc [0, 1] 1 #[
+          { params := []
+            body := #[
+              .store .w32 { base := some (.v 0), index := some (1, .four), disp := 24 } (.v 1)
+            ]
+            term := .ret [.v 0] }
+        ] "leaf_store"
+      ] }
+  expectOk "w6-leaf-hot-store-inline" pLeafStoreInline [[0x100, 4], [0x100, 0]] (extraCheck := fun q => do
+    let callCount := q.funcs[0]!.blocks.foldl (init := 0) fun acc b =>
+      acc + b.body.foldl (init := 0) fun c s => match s with | .call .. => c + 1 | _ => c
+    unless callCount == 0 do
+      throw s!"expected leaf store helper inlined (0 calls in caller), got {callCount}")
+
+  -- T_w6_4: Peel+split loop with header/uniqueness check and cold fallback call
+  let pPeelSplit : Program :=
+    { main := 0
+      funcs := #[
+        mkFunc [0, 1] 1 #[
+          { params := [], body := #[], term := .jump ⟨1, [.v 0, .imm 0]⟩ },
+          { params := [2, 3], body := #[], term := .br .ult .w64 (.v 3) (.v 1) ⟨2, []⟩ ⟨7, []⟩ },
+          { params := []
+            body := #[
+              .assign 4 (.load .w16 .zero { base := some (.v 2), disp := 2 }),
+              .assign 5 (.load .w32 .zero { base := some (.v 2), disp := 4 }),
+              .assign 6 (.load .w64 .zero { base := some (.v 2), disp := 8 })
+            ]
+            term := .br .eq .w64 (.v 5) (.imm 0) ⟨3, []⟩ ⟨5, []⟩ },
+          { params := [], body := #[], term := .br .ult .w64 (.v 3) (.v 6) ⟨4, []⟩ ⟨6, []⟩ },
+          { params := []
+            body := #[
+              .store .w32 { base := some (.v 2), index := some (3, .four), disp := 24 } (.v 3),
+              .assign 7 (.bin .add .w64 (.v 3) (.imm 1))
+            ]
+            term := .jump ⟨1, [.v 2, .v 7]⟩ },
+          { params := []
+            body := #[
+              .call [8] 1 [.v 2, .v 3],
+              .assign 9 (.bin .add .w64 (.v 3) (.imm 1))
+            ]
+            term := .jump ⟨1, [.v 8, .v 9]⟩
+            cold := true },
+          { params := []
+            body := #[
+              .call [10] 1 [.v 2, .v 3],
+              .assign 11 (.bin .add .w64 (.v 3) (.imm 1))
+            ]
+            term := .jump ⟨1, [.v 10, .v 11]⟩
+            cold := true },
+          { params := [], body := #[], term := .ret [.v 2] }
+        ] "loop_fn",
+        mkFunc [0, 1] 1 #[
+          { params := [], body := #[], term := .ret [.v 0] }
+        ] "cold_slow"
+      ] }
+  expectOk "w6-peel-split-header-hoist" pPeelSplit [[0x100, 3], [0x100, 0]] (extraCheck := fun q => do
+    -- Ensure peel+split fired (function expanded) and remained well-formed
+    unless q.funcs[0]!.blocks.size > pPeelSplit.funcs[0]!.blocks.size do
+      throw s!"expected peel+split to specialize array loop, blocks stayed {q.funcs[0]!.blocks.size}")
+
 /-! ## 2. Negative-control unsound mutant suite -/
 
 def negativeControls : IO Nat := do
