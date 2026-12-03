@@ -612,7 +612,7 @@ completely removed (**0 `.go` files** in the repository):
   through witness channels. A release test must verify a fresh aggregate under an
   independently pinned Filecoin verifier bundle.
   [Release regression](../Tests/Fixtures/Compression/PROVENANCE.md#bls12-381-release-regression) ·
-  [Terminal measurement script](../crates/proof-compression/examples/bls12_381_terminal_measure.sh)
+  [Terminal measurement script](../scripts/bls12_381_terminal_measure.sh)
 
 #### Reproducing the Filecoin terminal compiler result
 
