@@ -1,6 +1,8 @@
 import IxCK.Kernel.Audit.ClosureManifest
 import IxCCAiur.IxVM.PureVerify
+import IxCCAiur.IxVM.ConsistencyCorollary
 import IxCCAiur.IxVMCertChain
+import IxCCAiur.CertifiedBuild
 import IxCCAiur.Translate.PureVerifyBridge
 
 /-! # The definitional closure of compiled IxVM-C, pinned (`K3` / `F1-05` / `F1b-02` / `A1b-9`)
@@ -58,6 +60,14 @@ def roots : Array Lean.Name := #[
   ``IxCC.AiurBackend.IxVMCertChain.ixvmC_aggregated_root_sharded_model,
   ``IxCC.AiurBackend.IxVMCertChain.ixvmC_partition_glued_of_runOk,
   ``IxCC.AiurBackend.IxVMCertChain.ixvmC_compiled_partition_glued_sound,
+  ``IxCCAiur.IxVM.PartitionGlue.gluePartition_actually_hashed_byte_tied,
+  ``IxCCAiur.IxVM.PartitionGlue.compiledPartitionCoherence_of_partitionGlue,
+  ``IxCCAiur.IxVM.ConsistencyCorollary.ixvmC_conclusion_check_no_False_VSet,
+  ``IxCCAiur.IxVM.ConsistencyCorollary.ixvmC_sound_check_no_False_VSet,
+  ``IxCCAiur.IxVM.ConsistencyCorollary.ixvmC_certified_check_no_False_VSet,
+  ``IxCCAiur.IxVM.ConsistencyCorollary.ixvmC_fused_check_no_False_VSet,
+  ``IxCCAiur.IxVM.ConsistencyCorollary.ixvmC_partition_glued_sound_VSet,
+  ``IxCC.AiurBackend.CertifiedBuild.certifiedBuildChecks_implies_decidable_hyps,
   ``IxCC.AiurBackend.Translate.cd3RootAgreement_of_pureVerifyRun,
   ``IxCC.AiurBackend.Translate.cd3RootAgreement_of_frontCtorsOk,
   ``IxCC.AiurBackend.Translate.cd3RootAgreement_of_frontCtorsOk_firChain]
