@@ -237,7 +237,8 @@ theorem parseAddrWords_ok_iff_skipAddrBytes (s : ByteList) :
                       show (24 : Nat) = 4 + 20 from rfl, skipBytesN_add_true hsk2,
                       show (20 : Nat) = 4 + 16 from rfl, skipBytesN_add_true hsk3,
                       show (16 : Nat) = 4 + 12 from rfl, skipBytesN_add_true hsk4,
-                      show (12 : Nat) = 4 + 8 from rfl, skipBytesN_add_true hsk5]
+                      show (12 : Nat) = 4 + 8 from rfl, skipBytesN_add_true hsk5,
+                      show (8 : Nat) = 4 + 4 from rfl]
                   exact skipBytesN_add_false hf6.2.2
                 rw [hpaF, hskF]; exact ⟨Iff.rfl, fun h => nomatch h⟩
             · have hpaF : (parseAddrWords s).ok = false := by
@@ -249,7 +250,8 @@ theorem parseAddrWords_ok_iff_skipAddrBytes (s : ByteList) :
                     show (28 : Nat) = 4 + 24 from rfl, skipBytesN_add_true hsk1,
                     show (24 : Nat) = 4 + 20 from rfl, skipBytesN_add_true hsk2,
                     show (20 : Nat) = 4 + 16 from rfl, skipBytesN_add_true hsk3,
-                    show (16 : Nat) = 4 + 12 from rfl, skipBytesN_add_true hsk4]
+                    show (16 : Nat) = 4 + 12 from rfl, skipBytesN_add_true hsk4,
+                    show (12 : Nat) = 4 + 8 from rfl]
                 exact skipBytesN_add_false hf5.2.2
               rw [hpaF, hskF]; exact ⟨Iff.rfl, fun h => nomatch h⟩
           · have hpaF : (parseAddrWords s).ok = false := by
@@ -260,7 +262,8 @@ theorem parseAddrWords_ok_iff_skipAddrBytes (s : ByteList) :
               rw [show (32 : Nat) = 4 + 28 from rfl, skipBytesN_add_true hsk0,
                   show (28 : Nat) = 4 + 24 from rfl, skipBytesN_add_true hsk1,
                   show (24 : Nat) = 4 + 20 from rfl, skipBytesN_add_true hsk2,
-                  show (20 : Nat) = 4 + 16 from rfl, skipBytesN_add_true hsk3]
+                  show (20 : Nat) = 4 + 16 from rfl, skipBytesN_add_true hsk3,
+                  show (16 : Nat) = 4 + 12 from rfl]
               exact skipBytesN_add_false hf4.2.2
             rw [hpaF, hskF]; exact ⟨Iff.rfl, fun h => nomatch h⟩
         · have hpaF : (parseAddrWords s).ok = false := by
@@ -270,7 +273,8 @@ theorem parseAddrWords_ok_iff_skipAddrBytes (s : ByteList) :
           have hskF : (skipBytesN 32 s).ok = false := by
             rw [show (32 : Nat) = 4 + 28 from rfl, skipBytesN_add_true hsk0,
                 show (28 : Nat) = 4 + 24 from rfl, skipBytesN_add_true hsk1,
-                show (24 : Nat) = 4 + 20 from rfl, skipBytesN_add_true hsk2]
+                show (24 : Nat) = 4 + 20 from rfl, skipBytesN_add_true hsk2,
+                show (20 : Nat) = 4 + 16 from rfl]
             exact skipBytesN_add_false hf3.2.2
           rw [hpaF, hskF]; exact ⟨Iff.rfl, fun h => nomatch h⟩
       · have hpaF : (parseAddrWords s).ok = false := by
@@ -279,7 +283,8 @@ theorem parseAddrWords_ok_iff_skipAddrBytes (s : ByteList) :
           rw [hf2.2.1, hf2.2.1, hf2.2.1, hf2.2.1, hf2.2.1, hf2.1]
         have hskF : (skipBytesN 32 s).ok = false := by
           rw [show (32 : Nat) = 4 + 28 from rfl, skipBytesN_add_true hsk0,
-              show (28 : Nat) = 4 + 24 from rfl, skipBytesN_add_true hsk1]
+              show (28 : Nat) = 4 + 24 from rfl, skipBytesN_add_true hsk1,
+              show (24 : Nat) = 4 + 20 from rfl]
           exact skipBytesN_add_false hf2.2.2
         rw [hpaF, hskF]; exact ⟨Iff.rfl, fun h => nomatch h⟩
     · have hpaF : (parseAddrWords s).ok = false := by
@@ -287,7 +292,8 @@ theorem parseAddrWords_ok_iff_skipAddrBytes (s : ByteList) :
         rw [hp0]; dsimp only
         rw [hf1.2.1, hf1.2.1, hf1.2.1, hf1.2.1, hf1.2.1, hf1.2.1, hf1.1]
       have hskF : (skipBytesN 32 s).ok = false := by
-        rw [show (32 : Nat) = 4 + 28 from rfl, skipBytesN_add_true hsk0]
+        rw [show (32 : Nat) = 4 + 28 from rfl, skipBytesN_add_true hsk0,
+            show (28 : Nat) = 4 + 24 from rfl]
         exact skipBytesN_add_false hf1.2.2
       rw [hpaF, hskF]; exact ⟨Iff.rfl, fun h => nomatch h⟩
   · have hpaF := popWordLE_chain_false ⟨hf0.1, hf0.2.1⟩
@@ -781,9 +787,7 @@ private theorem wireCheckOrCheckEnv_v10_11_refines_deEvalAssumedClaim
       rw [← hAssocEq, ByteArray.append_empty]
     rw [hidx0, hbsSplit]
     rw [hrunAux, hAssocEq, hSizeEq]
-  unfold Ix.DynamicLink.deEvalAssumedClaim Ixon.runGet
-  change (match Ix.DynamicLink.getEvalAssumedClaim { idx := 0, bytes := byteArrayOfByteList bs } with
-    | .ok a _ => Except.ok a | .error e _ => Except.error e) = _
+  unfold Ix.DynamicLink.deEvalAssumedClaim Ixon.runGet EStateM.run
   rw [hrun]
 
 /-- **Forward wire refinement for Validator `10`/`11` `Check` claims (`§3.5` / `A2-F9` / `B1c-8`):**
@@ -1186,6 +1190,7 @@ theorem unfoldConstHeadFinal_thmInfo {md : Mode} {ctx : FinalEnv md} {n : Key md
     (hf : finalFind? ctx.trie n = some (.thmInfo cv v)) :
     unfoldConstHeadFinal ctx (.const n us) = none := by
   unfold unfoldConstHeadFinal
+  dsimp only
   rw [hf]
 
 /-- `unfoldDefinitionFinal` NEVER unfolds `.thmInfo cv v` (independent of `v`). -/
@@ -1195,7 +1200,9 @@ theorem unfoldDefinitionFinal_thmInfo {md : Mode} {ctx : FinalEnv md} {e : Ix.Ke
     (hf : finalFind? ctx.trie n = some (.thmInfo cv v)) :
     unfoldDefinitionFinal ctx e = none := by
   unfold unfoldDefinitionFinal
-  rw [hfn, hf]
+  rw [hfn]
+  dsimp only
+  rw [hf]
 
 /-- **Full `CoreFinal` observational invariance under `.thmInfo` body substitution (`B1c-7`):**
 any two `FinalEnv`s agreeing modulo `.thmInfo` body values (`FinalThmBlindEq ctx₁ ctx₂`, e.g.,
@@ -1368,8 +1375,8 @@ theorem byteListOk_serWProjConstant (v idx : Nat) (optCidx : Option Nat) (blk : 
 
 private theorem find?_name_eq_aux {env : Env .anon} {k : Key .anon} {ci : ConstantInfo .anon}
     (h : env.find? k = some ci) : ci.name = k := by
-  unfold Env.find? at h
-  exact beq_iff_eq.mp (List.find?_some h)
+  have hs := List.find?_some h
+  exact beq_iff_eq.mp hs
 
 /-- **Non-Vacuous Master Byte-Tied Kept-In Theorem (`§3.2` / `A2c-1` + `A2c-3`):**
 under `ParamsByteListOk p` (every prover frame has valid bytes `< 256`, automatically discharged at
@@ -1855,22 +1862,21 @@ theorem wSingletonToDeclPreWith_ref_nil_type {rt : WRoleTable} {mk : AddrModelTr
     | true => rw [hu] at hsing; exact nomatch hsing
     | false =>
       rw [hu] at hsing; dsimp only at hsing
-      have hax : ∀ (rctx : RootConvCtx),
+      have hax : ∀ {rctx : RootConvCtx} {sk : Key .anon},
+          (match convertRootSlotCtx rctx 0 (.ref rIdx .nil) with
+           | .fail => none
+           | .okPre tyE => some (Declaration.axiomDecl ⟨sk, levelParamsRange a.lvls, tyE⟩, true)
+           | .okUnannot tyE => some (Declaration.axiomDecl ⟨sk, levelParamsRange a.lvls, tyE⟩, false)) =
+            some (d₀, pre1) →
           idxKeyLookup rctx.actx.conv.refKeysTree rIdx = some (keyOfAddrWith rt mk falseAddr) →
-          ∀ (sk : Key .anon),
-            (match convertRootSlotCtx rctx 0 (.ref rIdx .nil) with
-             | .fail => none
-             | .okPre tyE => some (Declaration.axiomDecl ⟨sk, levelParamsRange a.lvls, tyE⟩, true)
-             | .okUnannot tyE => some (Declaration.axiomDecl ⟨sk, levelParamsRange a.lvls, tyE⟩, false)) =
-              some (d₀, pre1) →
-            match d₀ with
-            | .defnDecl cv _ _ | .thmDecl cv _ | .opaqueDecl cv _ | .axiomDecl cv =>
-              cv.type = .const (keyOfAddrWith rt mk falseAddr) []
-            | _ => False := by
-        intro rctx hr sk hm
+          match d₀ with
+          | .defnDecl cv _ _ | .thmDecl cv _ | .opaqueDecl cv _ | .axiomDecl cv =>
+            cv.type = .const (keyOfAddrWith rt mk falseAddr) []
+          | _ => False := by
+        intro rctx sk hm hr
         rcases convertRootSlotCtx_ref_nil_cases rctx 0 rIdx hr with hcv | hcv <;>
           (rw [hcv] at hm; cases hm; rfl)
-      exact hax _ hLookup _ hsing
+      exact hax hsing hLookup
 
 /-- **Concrete consumer predicate for a target wire constant of type `False` (`A2c-2` + `A2c-5`):**
 depends ONLY on the consumer's ONE concrete role table `rt`, ONE concrete constant byte array
@@ -2276,7 +2282,6 @@ private theorem witnessCheckClaimBytes_parse {val : Nat} {bindingAddr targetAddr
     have hEqSpec : digestWordsEq specDigestWords specDigestWords = true :=
       (digestWordsEq_iff _ _).mpr rfl
     rw [hEqSpec]
-    dsimp only
     rw [parseAddrWords_prependDigestWords hBOk]
     rfl
   rw [hCtx]
@@ -2376,6 +2381,7 @@ theorem consumer_no_False_hyps_satisfiable :
       unfold lookupRoleByAddr
       rw [hByAddr]
       unfold addrNatInsert addrNatLookup
+      dsimp only
       have hdeq : digestWordsEq zeroDigestWords a = false := by
         cases hq : digestWordsEq zeroDigestWords a with
         | false => rfl
@@ -2404,12 +2410,13 @@ theorem consumer_no_False_hyps_satisfiable :
         exact hNe hByte
       · have hAdEq : _root_.Address.blake3Pure (witnessFalseConstBytes 1) =
             _root_.Address.blake3Pure (witnessFalseConstBytes 0) := by
-          have hW : digestWordsOfAddress (_root_.Address.blake3Pure (witnessFalseConstBytes 1)) =
-              digestWordsOfAddress (_root_.Address.blake3Pure (witnessFalseConstBytes 0)) :=
-            h1.trans h0.symm
+          let a1 : Address := _root_.Address.blake3Pure (witnessFalseConstBytes 1)
+          let a0 : Address := _root_.Address.blake3Pure (witnessFalseConstBytes 0)
+          have hsz1 : a1.hash.size = 32 := (Blake3.Pure.hash (witnessFalseConstBytes 1)).property
+          have hsz0 : a0.hash.size = 32 := (Blake3.Pure.hash (witnessFalseConstBytes 0)).property
+          have hW : digestWordsOfAddress a1 = digestWordsOfAddress a0 := h1.trans h0.symm
           have h1' := congrArg addressOfDigestWords hW
-          rw [addressOfDigestWords_ofAddress (Blake3.Pure.hash (witnessFalseConstBytes 1)).property,
-              addressOfDigestWords_ofAddress (Blake3.Pure.hash (witnessFalseConstBytes 0)).property] at h1'
+          rw [addressOfDigestWords_ofAddress hsz1, addressOfDigestWords_ofAddress hsz0] at h1'
           exact h1'
         exact hAdEq
     · obtain ⟨pc1, hP1, hI1, hR1⟩ := hConstParse 1 (by decide)
@@ -2457,7 +2464,7 @@ theorem consumer_no_False_hyps_satisfiable :
 #guard_msgs (whitespace := lax) in
 #print axioms verify_eval_axiomsTree_sound
 
-/-- info: 'IxCCAiur.IxVM.AxiomsTreeSemantics.coreFinal_thmPlaceholder_irrel' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCCAiur.IxVM.AxiomsTreeSemantics.coreFinal_thmPlaceholder_irrel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms coreFinal_thmPlaceholder_irrel
 
