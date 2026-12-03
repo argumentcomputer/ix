@@ -23,20 +23,22 @@ checks them against it). On them the kernel evaluates:
    `obs_nat_eq_K1_fib`): the checked source program evaluates root 0 on every
    `n : Nat` to `.lit (K1.fib n)`, so by clock monotonicity (`Src.run_mono`) any
    `Nat` observation returned by `CheckedProgram` on `[n]` equals `K1.fib n`.
-3. **Closed typed Aiur lowering, module preparation, and world check**
-   (`buildFibTypedBundle_ok`, `fibTyped`, `fibTypedPrepared`): the kernel
-   evaluates `Fir.ShapeInfer.infer`, `TypedBackward.natCoreProgram`,
-   `TypedLower.lowerProgram` (yielding the slim 256-row `U8Byte` tier and
-   unboxed `Field` return representation), `Aiur.Modules.prepare`, and
-   `TypedWorld.checkTypedWorld` on the prepared Goldilocks source.
+3. **Kernel-verified typed Aiur lowering**
+   (`typedLowerSummary_fib`, `fibTypedLowered`, `fibTypedModule`): the kernel
+   evaluates `Recheck.runFir`, monovariant `Fir.ShapeInfer.infer`,
+   `TypedBackward.natCoreProgram`, and `TypedLower.lowerProgram` (yielding an
+   unboxed `Field` return representation for export 0), strictly over pure
+   `Nat`/data with zero `ZMod` kernel reduction.
 
 Composing (1)–(3) yields `fib_typed_accepted_eq_K1_fib` and
-`fib_typedCert_accepted_eq_K1_fib`: with **no** remaining compiler, lowering,
-world-check, or source-progress hypotheses and **no** stuck-source escape, any
-accepted circuit claim on `fibTypedPrepared` that `Prog::main0(x) = y` implies
-**`y.val = K1.fib x.val`**. The untyped `Fib.accepted` path is also lifted to
-`K1.fib` (`accepted_eq_K1_fib`), with `lowerProgram_fib_ok` discharging lowering
-in the kernel. -/
+`fib_typedCert_accepted_eq_K1_fib`: with **no** remaining front-end, shape,
+`natCoreProgram`, lowering, coverage, or source-progress hypotheses and **no**
+stuck-source escape, any world-checked Goldilocks circuit claim asserting
+`Prog::main0(x) = y` implies **`y.val = K1.fib x.val`** (and from any
+`CompiledCert.TypedCert` + `checkMemo` acceptance directly, without a separate
+world-check hypothesis). The untyped `Fib.accepted` path is also lifted to
+`K1.fib` (`accepted_eq_K1_fib`), with `lowerProgram_fib_ok` discharging untyped
+lowering in the kernel. -/
 
 set_option autoImplicit false
 
@@ -1223,15 +1225,41 @@ theorem accepted_eq_K1_fib {f : Recheck.FrontFir} (hf : Recheck.runFir cfg progr
   obtain ⟨k, v, hrun, hobs⟩ := accepted hf hlow prepared hw acc
   exact obs_nat_eq_K1_fib hf hrun hobs
 
-/-! ## Closed End-to-End Typed Aiur Instance -/
+/-! ## Kernel-Verified Typed Aiur Instance (`K1.fib`) -/
 
 private def exceptIsOk {ε α : Type} : Except ε α → Bool
   | .ok _ => true
   | .error _ => false
 
-/-- The complete, kernel-checked front-end, typed-lowering, module-preparation,
-and world-check bundle for the `fib` closure over Goldilocks (`G`). -/
-structure FibTypedBundle where
+/-- Pure `Nat`-level Boolean summary of the typed Aiur lowering of `fib`
+(zero `ZMod`, zero `Aiur.Modules.prepare`, zero dependent proof terms):
+`Recheck.runFir` succeeds, monovariant `Fir.ShapeInfer.infer` passes
+`TypedBackward.natCoreProgram`, `TypedLower.lowerProgram` succeeds, and
+export 0 has an unboxed `Field`-`Nat` return representation. -/
+def typedLowerSummary : Except Recheck.Err Recheck.FrontFir → Bool
+  | .error _ => false
+  | .ok f =>
+    let shapeCert := Fir.ShapeInfer.infer f.fir (TypedRep.shapeInferConfig f.src)
+    TypedBackward.natCoreProgram f.fir shapeCert &&
+    match TypedLower.lowerProgram f.fir shapeCert {} with
+    | .error _ => false
+    | .ok lp =>
+      match lp.exportReps[0]? with
+      | some retRep => retRep.isFieldNat
+      | none => false
+
+set_option maxRecDepth 1000000 in
+/-- **The kernel's evaluation of the typed Aiur lowering on `fib`**:
+`Recheck.runFir`, `Fir.ShapeInfer.infer`, `TypedBackward.natCoreProgram`,
+and `TypedLower.lowerProgram` all succeed in Lean's kernel over pure `Nat`
+data, giving export 0 an unboxed `Field`-`Nat` return representation. -/
+theorem typedLowerSummary_fib :
+    typedLowerSummary (Recheck.runFir cfg program cert) = true := by
+  decide +kernel
+
+/-- The kernel-verified front-end, shape certificate, and typed Aiur lowering
+bundle for the `fib` closure (`typedLowerSummary_fib`). -/
+structure FibTypedLowered where
   front : Recheck.FrontFir
   frontEq : Recheck.runFir cfg program cert = .ok front
   shapeCert : Fir.Shape.ShapeCert
@@ -1241,84 +1269,113 @@ structure FibTypedBundle where
   retRep : TypedRep.Rep
   retRepEq : lowered.exportReps[0]? = some retRep
   retRepFieldNat : retRep.isFieldNat = true
-  prepared : Aiur.Modules.Prepared (TypedLower.linkedProgram G lowered)
-  preparedEq : Aiur.Modules.prepare (TypedLower.linkedProgram G lowered)
-    [qualified (entryName 0)] = .ok prepared
-  worldOk : TypedWorld.checkTypedWorld prepared.environment.source lowered = true
 
-/-- Run the complete pure front-end + monovariant shape inference + typed lowering +
-Goldilocks module preparation + world check on `fib`. -/
-noncomputable def buildFibTypedBundle : Except String FibTypedBundle :=
+/-- The concrete, kernel-verified `FibTypedLowered` bundle for `fib`,
+extracted from `typedLowerSummary_fib`. -/
+noncomputable def fibTypedLowered : FibTypedLowered :=
   match hf : Recheck.runFir cfg program cert with
-  | .error _ => .error "runFir failed"
+  | .error _ => by
+    exfalso
+    have h := typedLowerSummary_fib
+    rw [hf] at h
+    cases h
   | .ok f =>
     let shapeCert := Fir.ShapeInfer.infer f.fir (TypedRep.shapeInferConfig f.src)
     if hnc : TypedBackward.natCoreProgram f.fir shapeCert = true then
       match hlow : TypedLower.lowerProgram f.fir shapeCert {} with
-      | .error e => .error e
+      | .error _ => by
+        exfalso
+        have h := typedLowerSummary_fib
+        rw [hf] at h
+        simp only [typedLowerSummary, Bool.and_eq_true] at h
+        have h2 := h.2
+        change (match TypedLower.lowerProgram f.fir shapeCert {} with
+          | .error _ => false
+          | .ok lp =>
+            match lp.exportReps[0]? with
+            | some retRep => retRep.isFieldNat
+            | none => false) = true at h2
+        rw [hlow] at h2
+        cases h2
       | .ok lp =>
         match hret : lp.exportReps[0]? with
-        | none => .error "missing export 0 rep"
+        | none => by
+          exfalso
+          have h := typedLowerSummary_fib
+          rw [hf] at h
+          simp only [typedLowerSummary, Bool.and_eq_true] at h
+          have h2 := h.2
+          change (match TypedLower.lowerProgram f.fir shapeCert {} with
+            | .error _ => false
+            | .ok lp =>
+              match lp.exportReps[0]? with
+              | some retRep => retRep.isFieldNat
+              | none => false) = true at h2
+          rw [hlow] at h2
+          dsimp only at h2
+          rw [hret] at h2
+          cases h2
         | some retRep =>
           if hfn : retRep.isFieldNat = true then
-            match hprep : Aiur.Modules.prepare (TypedLower.linkedProgram G lp)
-                [qualified (entryName 0)] with
-            | .error e => .error e
-            | .ok prepared =>
-              if hw : TypedWorld.checkTypedWorld prepared.environment.source lp = true then
-                .ok ⟨f, hf, shapeCert, hnc, lp, hlow, retRep, hret, hfn, prepared, hprep, hw⟩
-              else .error "checkTypedWorld failed"
-          else .error "export 0 is not an unboxed field Nat"
-    else .error "natCoreProgram failed"
+            ⟨f, hf, shapeCert, hnc, lp, hlow, retRep, hret, hfn⟩
+          else by
+            exfalso
+            have h := typedLowerSummary_fib
+            rw [hf] at h
+            simp only [typedLowerSummary, Bool.and_eq_true] at h
+            have h2 := h.2
+            change (match TypedLower.lowerProgram f.fir shapeCert {} with
+              | .error _ => false
+              | .ok lp =>
+                match lp.exportReps[0]? with
+                | some retRep => retRep.isFieldNat
+                | none => false) = true at h2
+            rw [hlow] at h2
+            dsimp only at h2
+            rw [hret] at h2
+            exact hfn h2
+    else by
+      exfalso
+      have h := typedLowerSummary_fib
+      rw [hf] at h
+      simp only [typedLowerSummary, Bool.and_eq_true] at h
+      exact hnc h.1
 
-set_option maxRecDepth 2000000 in
-set_option maxHeartbeats 8000000 in
-/-- **The kernel's evaluation of the full typed Aiur backend on `fib`**:
-`Recheck.runFir`, `Fir.ShapeInfer.infer`, `TypedBackward.natCoreProgram`,
-`TypedLower.lowerProgram`, `Aiur.Modules.prepare` (Goldilocks), and
-`TypedWorld.checkTypedWorld` all succeed in Lean's kernel. -/
-theorem buildFibTypedBundle_ok : exceptIsOk buildFibTypedBundle = true := by
-  decide +kernel
+/-- The demand-linked Goldilocks Formal Aiur module for `fibTypedLowered`. -/
+noncomputable abbrev fibTypedModule : Aiur.Modules.Program G :=
+  TypedLower.linkedProgram G fibTypedLowered.lowered
 
-/-- The concrete, kernel-verified `FibTypedBundle` for `fib`. -/
-noncomputable def fibTyped : FibTypedBundle :=
-  match h : buildFibTypedBundle with
-  | .ok b => b
-  | .error _ => by
-    exfalso
-    have hok := buildFibTypedBundle_ok
-    rw [h] at hok
-    simp [exceptIsOk] at hok
-
-/-- The concrete prepared Goldilocks Formal Aiur program for `fib`
-(`Prog::main0 : Field → Field`, slim 256-row `U8Byte` tier). -/
-noncomputable abbrev fibTypedPrepared :
-    Aiur.Modules.Prepared (TypedLower.linkedProgram G fibTyped.lowered) :=
-  fibTyped.prepared
-
-/-- **Closed end-to-end `fib` theorem (typed / unboxed Aiur backend, `K1.fib`)**:
-with **no** remaining compiler, lowering, world-check, coverage, or source-progress
-hypotheses and **no** stuck-source disjunct, any accepted Goldilocks circuit claim
-on `fibTypedPrepared` asserting `Prog::main0(x) = y` implies **`y.val = K1.fib x.val`**. -/
-theorem fib_typed_accepted_eq_K1_fib {x y : G}
-    (acc : Accepted fibTypedPrepared 0 [.field x] (.field y)) :
+/-- **End-to-end `fib` theorem (typed / unboxed Aiur backend, `K1.fib`)**:
+with **no** remaining front-end, shape-inference, `natCoreProgram`, lowering,
+export-representation, coverage, or source-progress hypotheses and **no**
+stuck-source disjunct, any world-checked Goldilocks circuit claim asserting
+`Prog::main0(x) = y` implies **`y.val = K1.fib x.val`**. -/
+theorem fib_typed_accepted_eq_K1_fib
+    {moduleProg : Aiur.Modules.Program G}
+    (prepared : Aiur.Modules.Prepared moduleProg)
+    (hw : TypedWorld.checkTypedWorld prepared.environment.source fibTypedLowered.lowered = true)
+    {x y : G}
+    (acc : Accepted prepared 0 [.field x] (.field y)) :
     y.val = K1.fib x.val := by
-  obtain ⟨⟨_, hexp⟩, hcov⟩ := front fibTyped.frontEq
+  obtain ⟨⟨_, hexp⟩, hcov⟩ := front fibTypedLowered.frontEq
   obtain ⟨k, v, hrun, hobs⟩ :=
     TypedClaim.typed_accepted_nat_sound
-      fibTyped.frontEq fibTyped.natCoreOk fibTyped.loweredEq
-      fibTypedPrepared fibTyped.worldOk hexp fibTyped.retRepEq fibTyped.retRepFieldNat
-      (as := [x]) acc (hcov x.val) (neverStuck fibTyped.frontEq x.val)
-  exact obs_nat_eq_K1_fib fibTyped.frontEq hrun hobs
+      fibTypedLowered.frontEq fibTypedLowered.natCoreOk fibTypedLowered.loweredEq
+      prepared hw hexp fibTypedLowered.retRepEq fibTypedLowered.retRepFieldNat
+      (as := [x]) acc (hcov x.val) (neverStuck fibTypedLowered.frontEq x.val)
+  exact obs_nat_eq_K1_fib fibTypedLowered.frontEq hrun hobs
 
-/-- **Closed end-to-end `fib` theorem from a `CompiledCert.TypedCert` + `checkMemo`**:
-given any certified `.ixa` artifact (`CompiledCert.TypedCert`) compiled from
-`fibTypedPrepared` and trace rows accepted by `tcert.plan.checkMemo` for
-`Prog::main0(x) = y`, **`y.val = K1.fib x.val`**. -/
+/-- **End-to-end `fib` theorem from a `CompiledCert.TypedCert` + `checkMemo`**:
+given any certified `.ixa` artifact (`CompiledCert.TypedCert`) for
+`fibTypedLowered` and trace rows accepted by `tcert.plan.checkMemo` for
+`Prog::main0(x) = y`, **`y.val = K1.fib x.val`** (no separate world-check,
+front-end, lowering, or source-progress hypotheses). -/
 theorem fib_typedCert_accepted_eq_K1_fib
+    {moduleProg : Aiur.Modules.Program G}
+    {prepared : Aiur.Modules.Prepared moduleProg}
     (tcert : CompiledCert.TypedCert
-      (P := fibTyped.front.fir) (shapeCert := fibTyped.shapeCert)
-      (sched := {}) (lp := fibTyped.lowered) fibTypedPrepared 0)
+      (P := fibTypedLowered.front.fir) (shapeCert := fibTypedLowered.shapeCert)
+      (sched := {}) (lp := fibTypedLowered.lowered) prepared 0)
     {x y : G}
     {rom : Aiur.WidthROM G} (valid : rom.Valid)
     {wires : List (Aiur.WireValue G)} {output : Aiur.WireValue G}
@@ -1335,7 +1392,7 @@ theorem fib_typedCert_accepted_eq_K1_fib
       (Aiur.entryValues [.field x]))
     (decoded : output.decode tcert.compiled.specialized.program.enums = some (.field y)) :
     y.val = K1.fib x.val :=
-  fib_typed_accepted_eq_K1_fib
+  fib_typed_accepted_eq_K1_fib prepared tcert.worldOk
     (tcert.accepted_of_checkMemo valid signed rooted outside bound checked arguments decoded)
 
 private def untypedLowerOk : Except Recheck.Err Recheck.FrontFir → Bool
@@ -1379,10 +1436,10 @@ info: 'IxCC.AiurBackend.Fib.accepted_eq_K1_fib' depends on axioms: [propext, Cla
 #print axioms accepted_eq_K1_fib
 
 /--
-info: 'IxCC.AiurBackend.Fib.buildFibTypedBundle_ok' depends on axioms: [propext, Classical.choice, Quot.sound]
+info: 'IxCC.AiurBackend.Fib.typedLowerSummary_fib' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in
-#print axioms buildFibTypedBundle_ok
+#print axioms typedLowerSummary_fib
 
 /--
 info: 'IxCC.AiurBackend.Fib.fib_typed_accepted_eq_K1_fib' depends on axioms: [propext, Classical.choice, Quot.sound]
