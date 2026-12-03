@@ -140,23 +140,23 @@ def selfTest : IO Unit := do
 /-- Require that the verifying keys Lean computes from the checkout's program sources
 (`Ix.FormalKeyLean.formalKey`) are the pinned ones: BLAKE3 of `encodeKey` of each equals the
 key digest of `tools/formal-aiur.keys` (`Tests/Ix/KeyParity.lean`, mode `pins`). The pins then
-certify keys Lean computed, not only keys the Rust backend derived. It runs through the Lean
-interpreter on the built `.olean`s, so it needs no native build of the key code. -/
+certify keys Lean computed, not only keys the Rust backend derived. It runs the compiled
+`key-parity` executable. -/
 def checkLeanKeys (repoRoot : FilePath) (env : Array (String × Option String)) : IO UInt32 := do
   let buildOut ← IO.Process.output {
     cmd := "lake"
-    args := #["build", "Tests.Ix.KeyParity"]
+    args := #["build", "key-parity"]
     cwd := some repoRoot
     env
   }
   unless buildOut.exitCode == 0 do
     if !buildOut.stdout.isEmpty then IO.eprint buildOut.stdout
     if !buildOut.stderr.isEmpty then IO.eprint buildOut.stderr
-    IO.eprintln s!"[check-formal-keys] `lake build Tests.Ix.KeyParity` failed"
+    IO.eprintln s!"[check-formal-keys] `lake build key-parity` failed"
     return buildOut.exitCode
   let child ← IO.Process.spawn {
     cmd := "lake"
-    args := #["env", "lean", "--run", "Tests/Ix/KeyParity.lean", "pins", pinRelPath.toString]
+    args := #["exe", "key-parity", "pins", pinRelPath.toString]
     cwd := some repoRoot
     env
   }
