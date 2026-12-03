@@ -3089,10 +3089,10 @@ theorem eraseCode?_mono_minFuel {P : Program} {plan : FuelPlan}
                     rfl
             | false =>
               simp only [hcond, Bool.false_eq_true, ↓reduceIte] at h ⊢
-              exact hFallback .natBeq (.case b' alts d) (by rw [hrestEq]; exact Nat.le_refl _) h
+              exact hFallback .natBeq (.case b' alts d) (by rw [hrestEq]) h
           | bind _ _ _ | jp _ _ _ _ _ | jmp _ _ | ret _ | tcall _ _ | trap =>
             rw [hrestEq] at h
-            exact hFallback .natBeq _ (by rw [hrestEq]; exact Nat.le_refl _) h
+            exact hFallback .natBeq _ (by rw [hrestEq]) h
         | _ => exact hFallback _ _ (Nat.le_refl _) h
   | .jp j ps isRec b c2 =>
     unfold eraseCode? at h ⊢
