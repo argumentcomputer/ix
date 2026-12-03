@@ -850,9 +850,15 @@ unconditionally):
   accepts is one `prunedMmcs` accepts, with no collision clause.
 * `PcsQueriesAgreeW`: reduced to `MirrorRosAgree` (`pcsQueriesAgreeW_of_rosAgree`,
   `PcsQueriesAgree.lean`; the fold chain, `constOk` and `finalOk` closed by
-  `checkQueryTensor_ok_of_mirror`); the core, `MirrorRosAgree`, is the mirror's bucket reduced openings
-  equal to `reducedOpeningsTensor` (`RollRel`): regrouping by point, the order of the opening
-  weights, `tensorWeightsLoop = tensorWeightsList`, the distinct-point check. The original
+  `checkQueryTensor_ok_of_mirror`). The core, `MirrorRosAgree` (the mirror's finalized buckets carry
+  CertiFRI's reduced openings, `RollRel`), is proved at CertiFRI's pinned claims
+  (`mirrorRosAgree_of_pinned`, `pcsQueriesAgreeW_of_pinned`, `PinnedRos.lean`): the buckets carry per
+  point slot the weighted column sums of the openings at their height (`queryBuckets_spec`), their
+  finalization is CertiFRI's coset point with nonzero differences (`finalizeBuckets_spec`), and
+  CertiFRI's reduced opening of a level is the same sum (`toModel_queryRos`, `certItems_eq`,
+  `regroup_by_slot`, `tensorWeights_model`), up to two claim-layout relations: `Stage1ClaimsRel`
+  (the main pins split by `splitPins` against CertiFRI's `mainPinsList`) and `FixedClaimsRel` (the
+  fixed batch; trivial without a fixed commitment, `fixedClaimsRel_none`). The original
   `PcsQueriesAgree` without `WeightsAgree` and with abstract claims is unprovable (the weights and
   points it reads are unconstrained) and is superseded.
 * `PcsCommitsAgreeW`: **proved from `MirrorRosAgree`** (`pcsCommitsAgreeW_of_rosAgree`,
