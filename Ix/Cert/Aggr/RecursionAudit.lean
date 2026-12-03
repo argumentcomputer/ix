@@ -26,8 +26,11 @@ of `Ix.Cert.Aggr.Recursion`, `RecursionBytes`, `RecursionKeys`, `RecursionPinned
 Quot.sound]` at most, no `sorry`, no custom axiom, no `native_decide`; and the signatures of the
 headline theorems (`#check`) and of the consumer event and Props (`#print`).
 
-The headline is `RecursionPcdIx.ix_aggregation_consumer_sound_pcd`, under the recursive-composition
-assumption `ChildSoundAfter`. The theorems that hypothesise `InCircuitHashesAreOracleQueries` (in
+The headline is `RecursionPcdIxTight.ix_aggregation_consumer_sound_pcd_tight` (CertiFRI's tight root
+error; the loose `RecursionPcdIx.ix_aggregation_consumer_sound_pcd` follows from it), under the
+recursive-composition assumption `ChildSoundAfter`; trees of any depth are
+`RecursionPcdDepth.ix_aggregation_consumer_sound_pcd_depth` under `ChildKnowledgeAfter`, and the
+aggregation crossing inside the compression pipeline is `RecursionChain.pipeline_consumer_sound`. The theorems that hypothesise `InCircuitHashesAreOracleQueries` (in
 any form) are lemmas: that hypothesis fails for a circuit computing a concrete hash.
 -/
 
