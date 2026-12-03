@@ -2,6 +2,7 @@ import Aiur.Generic.Derive.Basic
 import Aiur.Generic.Refinement.ExprPath
 import Aiur.Generic.SourceSemantics
 import Aiur.Generic.ControlLower
+import Aiur.Generic.Refinement.ObsExt
 import Std.Data.HashMap
 import Std.Data.HashSet
 
@@ -14,7 +15,10 @@ function for:
   shape (a hint's value, `Constant.toValue k`): the path has one variable per component and
   the fact `Constant.toValue k = .tuple [w₁, …, wₙ]`;
 * an or-pattern of constants (`1 | 2 | 3`, `MatchesOneOf`): the arm that matched has the fact
-  `v ∈ [1, 2, 3]`, an arm that did not `v ∉ [1, 2, 3]`.
+  `v ∈ [1, 2, 3]`, an arm that did not `v ∉ [1, 2, 3]`;
+
+and by constants of compound values (`UInt64::ONE`, an array of byte constants) as
+expressions: the value is the constant's (`constValue`, `ObsExpr.global_value_inv`).
 
 Its proofs use the lemmas of `Aiur.Generic.Refinement.ObsExt` besides those of
 `Aiur.Generic.Refinement.Obs`. A function both derivers handle gets the same declarations
@@ -476,6 +480,28 @@ def constField (n : String) (t : Ty) : M F (String × String) := do
     return (field c, s!"Names.{l}")
   | _ => throw s!"const {n} is not a literal"
 
+/-- A constant's value as a term: fields and tuples. -/
+partial def valueTerm : SourceValue F → Option T
+  | .field c => some (.field (field c))
+  | .tuple vs => (vs.mapM valueTerm).map .tuple
+  | _ => none
+
+/-- A constant of a compound value (a tuple or array of literals and constants): its value,
+and the name of its fact `constValue W 16 (.global n (some t)) = some u` (proved once, by the
+kernel, in the names module). -/
+def constCompound (n : String) (t : Ty) : M F (T × String) := do
+  let some src := (← get).src | throw "no source"
+  unless (← get).typeParam.isNone do throw "constant in a generic function"
+  let some u := SourceSemantics.constValue src.world 16 (.global n (some t))
+    | throw s!"const {n} is not a value"
+  let some ut := valueTerm u | throw s!"const {n} is not a value"
+  let stmt := s!"SourceSemantics.constValue W 16 (.global {q n} (some {ty t})) = some {ut.render}"
+  let l := s!"c{(hash stmt).toNat}"
+  let s ← get
+  unless s.names.any (·.1 == l) do
+    set { s with names := s.names.push (l, stmt, "by decide +kernel") }
+  return (ut, s!"Names.{l}")
+
 /-- A constant pattern: its value and a `MatchesConst` proof. -/
 partial def constPat? : Pattern F → M F (Option (T × String))
   | .literal c => return some (.field (field c), s!"MatchesConst.literal {field c}")
@@ -889,10 +915,16 @@ mutual
       assign dh hin
       return [s!"obtain ⟨rfl, rfl, rfl⟩ := {d}.literal_inv"] ++ (← k [])
     | .global n (some t) =>
-      let (c, l) ← constField n t
-      assign dv (.field c)
-      assign dh hin
-      return [s!"obtain ⟨rfl, rfl, rfl⟩ := {d}.global_literal_inv {l}"] ++ (← k [])
+      match ← (try some <$> constField n t catch _ => pure none) with
+      | some (c, l) =>
+        assign dv (.field c)
+        assign dh hin
+        return [s!"obtain ⟨rfl, rfl, rfl⟩ := {d}.global_literal_inv {l}"] ++ (← k [])
+      | none =>
+        let (u, l) ← constCompound n t
+        assign dv u
+        assign dh hin
+        return [s!"obtain ⟨rfl, rfl, rfl⟩ := {d}.global_value_inv {l}"] ++ (← k [])
     | .tuple es | .array es =>
       let vs ← fresh "vs"; let a ← fresh "a"
       let items ← es.mapM fun _ => binder "v" "SourceValue F"
