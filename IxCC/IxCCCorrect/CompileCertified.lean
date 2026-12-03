@@ -671,6 +671,7 @@ theorem compileCertifiedGrounded_sound.{u} {envBytes : ByteArray} {target : Ixon
             obtain ⟨-, -, -, -, -, root', -, hroot', -, -, hparams, -⟩ := hok
             have hrr := (Prod.mk.inj (Option.some.inj (hroot'.symm.trans hroot))).2
             rw [hns, ← harity]
+            dsimp only [claim]
             simp [Abi.arity, hparams, hrr]
           rw [hlen]; exact hsr0
         have hp : ∀ ns : List Nat, ns.length = inp'.arity → NeverWrong rc.front.source (0, ns) :=

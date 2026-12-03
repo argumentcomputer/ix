@@ -822,7 +822,7 @@ theorem correctGroundedShipped_of_verifyExeBytesGrounded {exe : ByteArray}
       have hσ' : Trace (exe.extract 0 (alignUp ce.bytes.size certPageSize)) s₀ σ := by
         unfold FileTrace at hσ; rwa [himg] at hσ
       have hout := plainExeOutcome_mono (fun ns hlen hgw => not_goesWrong_iff.mpr (hp ns hlen) hgw)
-        (plain_exe_trailer_sound hrun hb hag hargs hcoreLoad hargCore heq hσ')
+        (IxCC.Exe.Plain.plain_exe_trailer_sound hrun hb hag hargs hcoreLoad hargCore heq hσ')
       exact tier1Clauses_of_outcomeR (claim := claim) (r := inp.kernel.acc) (view := a.front.view)
         (GroundOkR.of_groundOk hs.ground) (viewNat_viewOf _ _ 0) harity hcanon hout
     exact ⟨htier1, tier2_plain_shipped hrun hb hp hchk claim⟩
@@ -837,6 +837,7 @@ theorem correctGroundedShipped_of_verifyExeBytesGrounded {exe : ByteArray}
         obtain ⟨-, -, -, -, -, root', -, hroot', -, -, hparams, -⟩ := hok
         have hrr := (Prod.mk.inj (Option.some.inj (hroot'.symm.trans hroot))).2
         rw [hns, ← harity]
+        dsimp only [claim]
         simp [Abi.arity, hparams, hrr]
       rw [hlen]; exact hsr0
     have hp : ∀ ns : List Nat, ns.length = inp'.arity → NeverWrong rcArt.front.source (0, ns) :=
@@ -850,7 +851,7 @@ theorem correctGroundedShipped_of_verifyExeBytesGrounded {exe : ByteArray}
       have hσ' : Trace (exe.extract 0 (alignUp ce.bytes.size certPageSize)) s₀ σ := by
         unfold FileTrace at hσ; rwa [himg] at hσ
       have hout := plainExeOutcome_mono (fun ns hlen hgw => rc_not_goesWrong_iff.mpr (hp ns hlen) hgw)
-        (Rc.plain_exe_trailer_sound hrun hto hb hag hargs hcoreLoad hargCore heq hσ')
+        (IxCC.Exe.Plain.Rc.plain_exe_trailer_sound hrun hto hb hag hargs hcoreLoad hargCore heq hσ')
       exact tier1Clauses_of_outcomeR (claim := claim) (r := inp.kernel.acc) (view := rcArt.front.view)
         (GroundOkR.of_groundOk hok) (viewNat_treeViewOf _ _ 0) harity hcanon hout
     exact ⟨htier1, Rc.tier2_plain_shipped hrun hto hb hp hchk claim⟩
