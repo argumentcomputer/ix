@@ -3071,21 +3071,16 @@ theorem eraseCode?_mono_minFuel {P : Program} {plan : FuelPlan}
                 split at h
                 · cases h
                 · rename_i falseBody hsel
-                  split
-                  · rename_i hnone; rw [hsel] at hnone; cases hnone
-                  · rename_i fb2 hsel2
-                    rw [hsel, Option.some.injEq] at hsel2
-                    subst hsel2
-                    cases hfb : eraseCode? P plan m₂ allowAnyExternal
-                        (eraseVar y fv) (eraseVar y sv) (eraseAssoc y cn₂) falseBody with
-                    | none => rw [hfb] at h; cases h
-                    | some fb' =>
-                      rw [hfb] at h
-                      simp only [Option.map_some, Option.some.injEq] at h
-                      subst h
-                      have _ := selectAlt_size_le hsel
-                      rw [eraseCode?_mono_minFuel hle falseBody (hsub.ofEraseAssoc y) hfb]
-                      rfl
+                  cases hfb : eraseCode? P plan m₂ allowAnyExternal
+                      (eraseVar y fv) (eraseVar y sv) (eraseAssoc y cn₂) falseBody with
+                  | none => rw [hfb] at h; cases h
+                  | some fb' =>
+                    rw [hfb] at h
+                    simp only [Option.map_some, Option.some.injEq] at h
+                    subst h
+                    have _ := selectAlt_size_le hsel
+                    rw [eraseCode?_mono_minFuel hle falseBody (hsub.ofEraseAssoc y) hfb]
+                    rfl
             | false =>
               simp only [hcond, Bool.false_eq_true, ↓reduceIte] at h ⊢
               exact hFallback .natBeq (.case b' alts d) (Nat.le_refl _) h
@@ -3122,13 +3117,8 @@ theorem eraseCode?_mono_minFuel {P : Program} {plan : FuelPlan}
         split at h
         · cases h
         · rename_i succBody hsel
-          split
-          · rename_i hnone; rw [hsel] at hnone; cases hnone
-          · rename_i sb2 hsel2
-            rw [hsel, Option.some.injEq] at hsel2
-            subst hsel2
-            have _ := selectAlt_size_le hsel
-            exact eraseCode?_mono_minFuel hle succBody hsub h
+          have _ := selectAlt_size_le hsel
+          exact eraseCode?_mono_minFuel hle succBody hsub h
     | false =>
       simp only [hsv, Bool.false_eq_true, ↓reduceIte] at h ⊢
       cases hfree : (!fv.contains x) with
