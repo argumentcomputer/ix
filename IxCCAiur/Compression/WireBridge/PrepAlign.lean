@@ -121,7 +121,7 @@ def rowsOf (A : Array (Array (Array GoldilocksExt3))) : Option Nat → Array (Ar
   | none => #[]
 
 /-- The two rows handed to a circuit and CertiFRI's rows `M`. -/
-def RowsRel (out : PrepRowsOut) (M : Array (Array GoldilocksExt3)) : Prop :=
+def PrepRowsRel (out : PrepRowsOut) (M : Array (Array GoldilocksExt3)) : Prop :=
   LookRel out.prep (M.getD 0 #[]) ∧ LookRel out.prepNext (M.getD 1 #[])
 
 theorem oodPrepRows_someIdx (opt : PreprocessedOpt) (v : Nat) :
@@ -133,12 +133,12 @@ theorem oodPrepRows_someIdx (opt : PreprocessedOpt) (v : Nat) :
     | exact Or.inl ⟨_, _, _, rfl⟩
     | exact Or.inr rfl
 
-theorem rowsRel_nil : RowsRel { ok := 1, prep := .nil, prepNext := .nil, nextOpt := .noPreprocessed }
+theorem rowsRel_nil : PrepRowsRel { ok := 1, prep := .nil, prepNext := .nil, nextOpt := .noPreprocessed }
     #[] := by
   have h : LookRel .nil (#[] : Array GoldilocksExt3) := lookRel_of_extListRel trivial
   exact ⟨by simpa using h, by simpa using h⟩
 
-theorem rowsRel_noIdx (opt : PreprocessedOpt) : RowsRel (oodPrepRows opt .noIdx) #[] := by
+theorem rowsRel_noIdx (opt : PreprocessedOpt) : PrepRowsRel (oodPrepRows opt .noIdx) #[] := by
   have h : LookRel .nil (#[] : Array GoldilocksExt3) := lookRel_of_extListRel trivial
   exact ⟨by simpa [oodPrepRows] using h, by simpa [oodPrepRows] using h⟩
 
@@ -174,7 +174,7 @@ theorem prepRowsAt_ranked (A : Array (Array (Array GoldilocksExt3))) :
     ∀ (pis : OptIdxList) (idx : List (Option Nat)) (cnt : Nat) (opt : PreprocessedOpt)
       (ci : Nat), OptIdxRanked cnt pis → LRel IdxRel (optIdxListToList pis) idx →
       OptAt opt (A.toList.drop cnt) → (prepRowsAt opt pis ci).ok ≠ 0 →
-      RowsRel (prepRowsAt opt pis ci) (rowsOf A (idx.getD ci none))
+      PrepRowsRel (prepRowsAt opt pis ci) (rowsOf A (idx.getD ci none))
   | .nil, idx, _, opt, ci, _, hi, _, _ => by
     cases idx with
     | cons _ _ => exact absurd hi id
