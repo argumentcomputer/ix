@@ -292,15 +292,21 @@ theorem splitSignedAdd_denote (p : Polynomial F) (a : Nat → F) :
   | var v =>
       simp [splitSignedAdd, Scalar.Circuit.ArithExpr.denote]
   | add x y ihx ihy =>
-      have hsum : (Polynomial.add x y).denote a = x.denote a + y.denote a := rfl
-      rw [hsum, ← ihx, ← ihy]
       simp only [splitSignedAdd, List.map_append, List.sum_append]
-      ring
+      calc _ = (((splitSignedAdd x).1.map fun q => q.denote a).sum -
+                ((splitSignedAdd x).2.map fun q => q.denote a).sum) +
+               (((splitSignedAdd y).1.map fun q => q.denote a).sum -
+                ((splitSignedAdd y).2.map fun q => q.denote a).sum) := by ring
+        _ = x.denote a + y.denote a := congrArg₂ (· + ·) ihx ihy
+        _ = _ := rfl
   | sub x y ihx ihy =>
-      have hsub : (Polynomial.sub x y).denote a = x.denote a - y.denote a := rfl
-      rw [hsub, ← ihx, ← ihy]
       simp only [splitSignedAdd, List.map_append, List.sum_append]
-      ring
+      calc _ = (((splitSignedAdd x).1.map fun q => q.denote a).sum -
+                ((splitSignedAdd x).2.map fun q => q.denote a).sum) -
+               (((splitSignedAdd y).1.map fun q => q.denote a).sum -
+                ((splitSignedAdd y).2.map fun q => q.denote a).sum) := by ring
+        _ = x.denote a - y.denote a := congrArg₂ (· - ·) ihx ihy
+        _ = _ := rfl
   | mul x y _ _ =>
       cases x with
       | const c =>
