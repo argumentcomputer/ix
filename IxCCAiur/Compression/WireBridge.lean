@@ -12,6 +12,7 @@ import IxCCAiur.Compression.WireBridge.Accumulator
 import IxCCAiur.Compression.WireBridge.ShapeChecks
 import IxCCAiur.Compression.WireBridge.OodLoop
 import IxCCAiur.Compression.WireBridge.AcceptBatch
+import IxCCAiur.Compression.WireBridge.PcsBridge
 
 /-! # The mirror's verifier against CertiFRI's (`WireBridge`)
 
@@ -82,6 +83,15 @@ PCS check). The rest is proved: decoders, claims, batch policy and preamble chec
 (`verifyBatchBytesPinned_of_root`), the transcript, the claimed values at `z₀`, the messages'
 lookup sum, and per shard the header, the claims' lookup sum and the constraint checks
 (`shardOkPinned_of_verifyShard`, `constraintsOk_of_verifyShard`).
+
+The PCS check of a shard (`WireBridge.PcsBridge`): under `mirrorShapeOk` the profile folds by two
+(`multiArity_eq_false`), so the check is `verifyClaimsFromTensor`, which is `widthsUniform`,
+`Fri.shapeOk` and the checks of `verifyWithTensor` (`verifyClaimsFromTensor_of_parts`, `PcsRun`).
+The conjuncts of `Fri.shapeOk` that read the parameters or the opening proof follow from the
+mirror (`friShapeOk_of_mirror`, with the counts of `pcsFriVerify_counts`); those that read the
+layout of the claims are the runnable check `claimsShapeOk`. `verifyBatchBytesPinned_of_checks`
+is `verifyBatchBytesPinned_of_obligations` with `ShardChecks` (`shardMirrorShapeOk`,
+`claimsShapeOk`, `PcsRun`) in place of the PCS obligation (`pcs_of_checks`).
 -/
 
 set_option autoImplicit false
@@ -275,5 +285,31 @@ namespace WireBridge
 /-- info: 'WireBridge.verifyBatchBytesPinned_of_obligations' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms verifyBatchBytesPinned_of_obligations
+
+/-! ### The PCS check (`WireBridge.PcsBridge`) -/
+
+/-- info: 'WireBridge.multiArity_eq_false' depends on axioms: [propext] -/
+#guard_msgs (whitespace := lax) in
+#print axioms multiArity_eq_false
+
+/-- info: 'WireBridge.verifyClaimsFromTensor_of_parts' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verifyClaimsFromTensor_of_parts
+
+/-- info: 'WireBridge.pcsFriVerify_counts' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms pcsFriVerify_counts
+
+/-- info: 'WireBridge.friShapeOk_of_mirror' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms friShapeOk_of_mirror
+
+/-- info: 'WireBridge.pcs_of_checks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms pcs_of_checks
+
+/-- info: 'WireBridge.verifyBatchBytesPinned_of_checks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verifyBatchBytesPinned_of_checks
 
 end WireBridge

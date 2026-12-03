@@ -637,6 +637,17 @@ expected messages, row budget, fixed-active rows, grinding witnesses and stateme
 | Per shard: `shapeOk`, `zetaOk`, `pinningPointOk`, `tensorCapOk` | Runnable checks of CertiFRI's shard check |
 | Per shard: the PCS check `verifyClaimsFromTensor[MultiArity]` on `openingClaimsPinned` | Proof obligation: `pcsFriVerify` against `verifyWithTensorMulti` and the pruned MMCS, with the shape checks of the next subsection as runnable inputs |
 
+`WireBridge.verifyBatchBytesPinned_of_checks` (`PcsBridge.lean`) replaces the PCS hypothesis: the
+arity check reduces to the binary verifier (`multiArity_eq_false`, from `foldScheduleOk`); the
+proof-side conjuncts of CertiFRI's `Fri.shapeOk` come from mirror acceptance and `mirrorShapeOk`
+(`friShapeOk_of_mirror`); the index counts hold for any challenger run (`pcsChallenges_indices`).
+What remains of the PCS check is the runnable `claimsShapeOk` (claim-layout conjuncts of
+`Fri.shapeOk` and `widthsUniform`; each derivable from CertiFRI's `widthsUniform_openingClaimsPinned`
+and `claimShape_openingClaimsPinned` given `sys.FixedOk` and the shard pins) and the proof obligation
+`PcsRun`: the proof-of-work transcript bridge, the pruned-MMCS input and commit-phase checks
+(`restorePaths` against the mirror's frontier walk), and per query the reduced openings equal to
+`reducedOpeningsTensor` (the `RollRel` hypothesis of the FRI-fold lemmas).
+
 ### Checks the deployed verifier makes and the pure mirror does not
 
 The pure mirror accepts proofs CertiFRI rejects in four places. In each, the deployed Aiur
