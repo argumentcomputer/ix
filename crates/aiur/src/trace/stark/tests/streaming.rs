@@ -1329,6 +1329,7 @@ fn partial_and_full_stage1_retention_and_unverified_produce_bit_exact_proofs() {
       retained: Some(&mask),
       round2_order: Some(&order),
       verify: true,
+      ..Default::default()
     };
     backend
       .prove_streamed_scheduled_with(
@@ -1394,4 +1395,101 @@ fn partial_and_full_stage1_retention_and_unverified_produce_bit_exact_proofs() {
   backend
     .verify_batch("Grouped::run", &[3], &output, &unverified.proof)
     .unwrap();
+}
+
+#[test]
+fn select_retained_shards_with_r1_admits_tail_and_blocks_r1_overflow() {
+  use super::super::streaming::select_retained_shards_with_r1;
+  // Shard 0: full 2.0B shard (s1=44, s1_commit=52, extra=38 -> solo peak 82 > limit 80).
+  // Shard 1: full 2.0B shard (s1=44, s1_commit=52, extra=38).
+  // Shard 2: small 0.25x tail shard (s1=10, s1_commit=14, extra=12 -> peak 22).
+  // Under vram_limit=80:
+  // - Retaining [0, 2] fits R1 (10 + 52 = 62 <= 80) and R2 while both coexist
+  //   (shard 2 proved first: 44 + 10 + 12 = 66 <= 80; then shard 0 runs solo).
+  // - Retaining shard 1 would overflow R1 (44 + 52 = 96 > 80) and is rejected.
+  let s1 = [44u128, 44, 10];
+  let s1_commit = [52u128, 52, 14];
+  let extra = [38u128, 38, 12];
+  let (mask, order) =
+    select_retained_shards_with_r1(&s1, &s1_commit, &extra, 80);
+  assert_eq!(mask, vec![true, false, true]);
+  assert_eq!(order, vec![2, 0]);
+}
+
+#[test]
+fn plan_1x_retention_targets_prioritizes_host_then_earliest_full() {
+  use super::super::batch::{
+    Retain1xMode, ShardVramProfile, plan_1x_retention_targets,
+  };
+  let full_shard = ShardVramProfile {
+    s1_resident_bytes: 40,
+    s1_commit_bytes: 50,
+    prove_extra_bytes: 28,
+    host_1x_bytes: 3,
+    full_1x_bytes: 10,
+  };
+  // Shard 3 has a tighter proving peak (s1=40, extra=36 -> total 76), so only
+  // shard 1 (consumed before shard 3 runs) can upgrade to full-1x, while
+  // shards 2..=4 keep host-1x.
+  let mut vram = vec![full_shard; 5];
+  vram[3].prove_extra_bytes = 36;
+  let retained = [true, false, false, false, false];
+  let r2_retained = [0];
+  let r2_unretained = [1, 2, 3, 4];
+  // idle_free=100, reserve=10 -> avail at r2_ret[0]=22, at r2_unret[1..2]=22,
+  // at r2_unret[3]=14, at r1[0..4]=40.
+  let targets = plan_1x_retention_targets(
+    5,
+    &retained,
+    &r2_retained,
+    &r2_unretained,
+    Some(&vram),
+    Retain1xMode::Auto,
+    100,
+    10,
+  );
+  assert_eq!(targets[0], (false, false));
+  // Pass 1 reserves host (3 each) for shards 1..=4 (total 12 <= 14).
+  // Pass 2 upgrades shard 1 (+7, total at shard 0/r1 = 19 <= 22; shard 1 is
+  // freed before shard 3 runs, so shard 3's budget of 14 is untouched!).
+  // Shard 2 (+7 -> 26 > 22) does not upgrade.
+  assert_eq!(targets[1], (true, true));
+  assert_eq!(targets[2], (false, true));
+  assert_eq!(targets[3], (false, true));
+  assert_eq!(targets[4], (false, true));
+
+  let off = plan_1x_retention_targets(
+    5,
+    &retained,
+    &r2_retained,
+    &r2_unretained,
+    Some(&vram),
+    Retain1xMode::Off,
+    100,
+    10,
+  );
+  assert!(off.iter().all(|&t| t == (false, false)));
+}
+
+#[test]
+fn host_trace_cache_enforces_budget_and_roundtrips() {
+  use super::super::batch::HostTraceCache;
+
+  let m1 = RowMajorMatrix::new(vec![Val::from_u64(7); 16], 4); // 128 bytes
+  let m2 = RowMajorMatrix::new(vec![Val::from_u64(9); 16], 4); // 128 bytes
+  let cache = HostTraceCache::new(3, 200);
+  assert!(cache.insert(1, vec![Some(m1.clone()), None]));
+  // Second 128-byte shard exceeds 200-byte budget and is rejected cleanly.
+  assert!(!cache.insert(2, vec![Some(m2.clone()), None]));
+  let recovered = cache.take(1).expect("cached shard 1");
+  assert_eq!(recovered[0].as_ref().unwrap(), &m1);
+  assert!(recovered[1].is_none());
+  // Taking shard 1 frees its budget so shard 2 now fits.
+  assert!(cache.insert(2, vec![Some(m2.clone()), None]));
+  assert_eq!(cache.take(2).unwrap()[0].as_ref().unwrap(), &m2);
+  assert!(cache.take(2).is_none());
+
+  let disabled = HostTraceCache::new(2, 0);
+  assert!(!disabled.insert(0, vec![Some(m1)]));
+  assert!(disabled.take(0).is_none());
 }
