@@ -785,7 +785,7 @@ private theorem wireCheckOrCheckEnv_v10_11_refines_deEvalAssumedClaim
           byteArrayOfByteList cAsm) ++
           byteArrayOfByteList cEval).size = (byteArrayOfByteList bs).size := by
       rw [← hAssocEq, ByteArray.append_empty]
-    rw [hidx0, hbsSplit]
+    conv_lhs => rw [hidx0, hbsSplit]
     rw [hrunAux, hAssocEq, hSizeEq]
   unfold Ix.DynamicLink.deEvalAssumedClaim Ixon.runGet EStateM.run
   rw [hrun]
@@ -1869,14 +1869,12 @@ theorem wSingletonToDeclPreWith_ref_nil_type {rt : WRoleTable} {mk : AddrModelTr
            | .okUnannot tyE => some (Declaration.axiomDecl ⟨sk, levelParamsRange a.lvls, tyE⟩, false)) =
             some (d₀, pre1) →
           idxKeyLookup rctx.actx.conv.refKeysTree rIdx = some (keyOfAddrWith rt mk falseAddr) →
-          match d₀ with
-          | .defnDecl cv _ _ | .thmDecl cv _ | .opaqueDecl cv _ | .axiomDecl cv =>
-            cv.type = .const (keyOfAddrWith rt mk falseAddr) []
-          | _ => False := by
+          ∃ cv, d₀ = .axiomDecl cv ∧ cv.type = .const (keyOfAddrWith rt mk falseAddr) [] := by
         intro rctx sk hm hr
         rcases convertRootSlotCtx_ref_nil_cases rctx 0 rIdx hr with hcv | hcv <;>
-          (rw [hcv] at hm; cases hm; rfl)
-      exact hax hsing hLookup
+          (rw [hcv] at hm; cases hm; exact ⟨_, rfl, rfl⟩)
+      obtain ⟨cv, rfl, htyEq⟩ := hax hsing hLookup
+      exact htyEq
 
 /-- **Concrete consumer predicate for a target wire constant of type `False` (`A2c-2` + `A2c-5`):**
 depends ONLY on the consumer's ONE concrete role table `rt`, ONE concrete constant byte array
@@ -2341,9 +2339,20 @@ theorem consumer_no_False_hyps_satisfiable :
         parseTagN0Small (.cons n s) = { ok := true, val := n, rest := s } := by
       intro n s hn
       unfold parseTagN0Small parseTagN0
-      dsimp only
-      rw [if_pos hn]
-    unfold parseWConstInfo parseWConstFlag13 parseWAxiom
+      simp only [hn, ↓reduceIte]
+    have hT210 : ∀ s : ByteList,
+        parseTagN4 (.cons 210 s) = { ok := true, flag := 13, lo32 := 2, hi32 := 0, rest := s } :=
+      fun _ => rfl
+    have hU0 : ∀ s : ByteList,
+        parseU8 (.cons 0 s) = { ok := true, val := 0, rest := s } :=
+      fun _ => rfl
+    unfold parseWConstInfo
+    dsimp only
+    rw [hT210]
+    dsimp only
+    unfold parseWConstFlag13 parseWAxiom
+    dsimp only
+    rw [hU0]
     dsimp only
     rw [hN0 lvls _ hlt]
     dsimp only
@@ -2387,7 +2396,6 @@ theorem consumer_no_False_hyps_satisfiable :
         | false => rfl
         | true => exact False.elim (hne ((digestWordsEq_iff _ _).mp hq).symm)
       rw [hdeq]
-      rfl
     unfold keyOfAddr
     rw [hLkNone]
     rfl
