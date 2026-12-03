@@ -2346,16 +2346,6 @@ theorem consumer_no_False_hyps_satisfiable :
     have hU0 : ∀ s : ByteList,
         parseU8 (.cons 0 s) = { ok := true, val := 0, rest := s } :=
       fun _ => rfl
-    unfold parseWConstInfo
-    dsimp only
-    rw [hT210]
-    dsimp only
-    unfold parseWConstFlag13 parseWAxiom
-    dsimp only
-    rw [hU0]
-    dsimp only
-    rw [hN0 lvls _ hlt]
-    dsimp only
     have hZeroOk : DigestWordsOk zeroDigestWords := by unfold DigestWordsOk zeroDigestWords; decide
     have hRefParse : parseAddrWordsList 1
         (prependDigestWords zeroDigestWords (.cons 0 (.cons 0 .nil))) =
@@ -2378,13 +2368,32 @@ theorem consumer_no_False_hyps_satisfiable :
       dsimp only
       unfold parseWRef
       rw [hN0 0 _ (by decide)]
+      rfl
+    have hInfo : parseWConstInfo (f + 1) emptyWConstRefs
+        (.cons 210 (.cons 0 (.cons lvls (.cons 32 (.cons 0 (.cons 0 (.cons 1
+          (prependDigestWords zeroDigestWords (.cons 0 (.cons 0 .nil)))))))))) =
+        { ok := true,
+          val := .axio { isUnsafe := false, lvls := lvls, typ := .ref 0 .nil },
+          refs := recordConstRefIdx emptyWConstRefs 0,
+          rest := .cons 0 (.cons 1
+            (prependDigestWords zeroDigestWords (.cons 0 (.cons 0 .nil)))) } := by
+      unfold parseWConstInfo
+      rw [hT210]
+      dsimp only
+      unfold parseWConstFlag13 parseWAxiom
+      rw [hU0]
+      dsimp only
+      rw [hN0 lvls _ hlt]
+      dsimp only
+      rw [hExpr]
+      rfl
     have hShare : ∀ (rAcc : WConstRefs) (s : ByteList),
         parseWExprListFuel (f + 1) 0 rAcc s =
         { ok := true, vals := [], refs := rAcc, rest := s } := by
       intro rAcc s
       unfold parseWExprListFuel
       rfl
-    rw [hExpr]
+    rw [hInfo]
     dsimp only
     rw [hN0 0 _ (by decide)]
     dsimp only
