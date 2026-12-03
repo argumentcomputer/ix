@@ -52,49 +52,49 @@ theorem flatten_split {α : Type} {codes : List (List α)} {i : Nat} {code : Lis
   rw [h, List.append_assoc]
 
 /-- The machine at Xl's position. -/
-theorem machine_at {m : Machine} (hr : m.status = .running) {S : Stk} {pl : Placed} {a : Act} {label offset : Nat}
-    (hpc : m.pc = actPcOf S pl a label offset) :
-    m = inFrame m.core (UInt32.ofNat (blockOf S.placed pl a label)) offset m.returns := by
+theorem machine_at {m : Machine} (hr : m.status = .running) {S : Stk} {pl : Placed} {label offset : Nat}
+    (hpc : m.pc = pcOf S pl label offset) :
+    m = inFrame m.core (UInt32.ofNat ((ctxOf S.placed pl).labelBase + label)) offset m.returns := by
   obtain ⟨core, pc, returns, status⟩ := m
   simp only at hr hpc
   subst hr hpc
   rfl
 
 /-- The code of instruction `i` of Xl's block. -/
-theorem XlPos.segment {S : Stk} {fr : Xl.Frame} {a : Act} {f : Func Loc} {l : FrameLayout} {pl : Placed} {b : Block Loc}
-    {codes : List (List Instr)} {post : List Instr} {t : X86.Terminator} (hp : XlPos S fr a f l pl b codes post t)
+theorem XlPos.segment {S : Stk} {fr : Xl.Frame} {f : Func Loc} {l : FrameLayout} {pl : Placed} {b : Block Loc}
+    {codes : List (List Instr)} {post : List Instr} {t : X86.Terminator} (hp : XlPos S fr f l pl b codes post t)
     {i : Nat} {code : List Instr} (hc : codes[i]? = some code) :
-    Straight.Segment S.cs (UInt32.ofNat (blockOf S.placed pl a fr.label)) (actOffsetOf pl a fr.label i codes) code ∧
-      actOffsetOf pl a fr.label i codes + code.length < 2 ^ 32 := by
+    Straight.Segment S.cs (UInt32.ofNat ((ctxOf S.placed pl).labelBase + fr.label)) (offsetOf l fr.label i codes) code ∧
+      offsetOf l fr.label i codes + code.length < 2 ^ 32 := by
   obtain ⟨hk, hsz⟩ := block_fits (cs := S.cs) hp.found
-  have hfound : S.cs.program.blocks[(UInt32.ofNat (blockOf S.placed pl a fr.label)).toNat]? =
-      some { instructions := (actPreOf pl a fr.label ++ codes.flatten ++ post).toArray, terminator := t } := by
+  have hfound : S.cs.program.blocks[(UInt32.ofNat ((ctxOf S.placed pl).labelBase + fr.label)).toNat]? =
+      some { instructions := (preOf l fr.label ++ codes.flatten ++ post).toArray, terminator := t } := by
     rw [UInt32.toNat_ofNat_of_lt' hk]; exact hp.found
-  have hlist : ({ instructions := (actPreOf pl a fr.label ++ codes.flatten ++ post).toArray, terminator := t } : X86.Block).instructions.toList =
-      (actPreOf pl a fr.label ++ (codes.take i).flatten) ++ code ++ ((codes.drop (i + 1)).flatten ++ post) := by
+  have hlist : ({ instructions := (preOf l fr.label ++ codes.flatten ++ post).toArray, terminator := t } : X86.Block).instructions.toList =
+      (preOf l fr.label ++ (codes.take i).flatten) ++ code ++ ((codes.drop (i + 1)).flatten ++ post) := by
     simp only [List.toList_toArray, flatten_split hc, List.append_assoc]
   refine ⟨?_, ?_⟩
   · have := Straight.Segment.of_block hfound hlist
-    simpa [actOffsetOf] using this
+    simpa [offsetOf] using this
   · simp only [List.size_toArray, flatten_split hc, List.length_append] at hsz
-    simp only [actOffsetOf]
+    simp only [offsetOf]
     omega
 
 /-- The terminator's code after Xl's block body. -/
-theorem XlPos.blockCode {S : Stk} {fr : Xl.Frame} {a : Act} {f : Func Loc} {l : FrameLayout} {pl : Placed} {b : Block Loc}
-    {codes : List (List Instr)} {post : List Instr} {t : X86.Terminator} (hp : XlPos S fr a f l pl b codes post t) :
-    BlockCode S.cs (UInt32.ofNat (blockOf S.placed pl a fr.label)) (actPreOf pl a fr.label ++ codes.flatten ++ post) t ∧
-      Straight.Segment S.cs (UInt32.ofNat (blockOf S.placed pl a fr.label))
-        (actOffsetOf pl a fr.label codes.length codes) post := by
+theorem XlPos.blockCode {S : Stk} {fr : Xl.Frame} {f : Func Loc} {l : FrameLayout} {pl : Placed} {b : Block Loc}
+    {codes : List (List Instr)} {post : List Instr} {t : X86.Terminator} (hp : XlPos S fr f l pl b codes post t) :
+    BlockCode S.cs (UInt32.ofNat ((ctxOf S.placed pl).labelBase + fr.label)) (preOf l fr.label ++ codes.flatten ++ post) t ∧
+      Straight.Segment S.cs (UInt32.ofNat ((ctxOf S.placed pl).labelBase + fr.label))
+        (offsetOf l fr.label codes.length codes) post := by
   obtain ⟨hk, hsz⟩ := block_fits (cs := S.cs) hp.found
-  have hfound : S.cs.program.blocks[(UInt32.ofNat (blockOf S.placed pl a fr.label)).toNat]? =
-      some { instructions := (actPreOf pl a fr.label ++ codes.flatten ++ post).toArray, terminator := t } := by
+  have hfound : S.cs.program.blocks[(UInt32.ofNat ((ctxOf S.placed pl).labelBase + fr.label)).toNat]? =
+      some { instructions := (preOf l fr.label ++ codes.flatten ++ post).toArray, terminator := t } := by
     rw [UInt32.toNat_ofNat_of_lt' hk]; exact hp.found
   refine ⟨⟨hfound, by simpa using hsz⟩, ?_⟩
-  have hlist : ({ instructions := (actPreOf pl a fr.label ++ codes.flatten ++ post).toArray, terminator := t } : X86.Block).instructions.toList =
-      (actPreOf pl a fr.label ++ codes.flatten) ++ post ++ [] := by simp
+  have hlist : ({ instructions := (preOf l fr.label ++ codes.flatten ++ post).toArray, terminator := t } : X86.Block).instructions.toList =
+      (preOf l fr.label ++ codes.flatten) ++ post ++ [] := by simp
   have := Straight.Segment.of_block hfound hlist
-  simpa [actOffsetOf, List.take_length] using this
+  simpa [offsetOf, List.take_length] using this
 
 /-! ## Live return slots -/
 
@@ -110,7 +110,7 @@ theorem Chain.slots {S : Stk} {W : Wrap} {mem : Memory} {holes : Holes} {B : Nat
         B ≤ (x.2.2.returnSlot + UInt64.ofNat i).toNat
   | _, _, _, [], _, _, _, x, hx => by simp at hx
   | fr, a, ret, (fr₁, a₁, ret₁) :: rest, ⟨f, l, pl, hf⟩, ⟨hex, hlink, hrest⟩, hB, x, hx => by
-    obtain ⟨f₁, l₁, pl₁, hf₁, -⟩ := hex
+    obtain ⟨f₁, l₁, pl₁, hf₁⟩ := hex
     have hB₁ := hB fr₁ a₁ ret₁ rest rfl f₁ l₁ pl₁ hf₁
     obtain ⟨-, hA, -⟩ := hlink f l pl hf f₁ l₁ pl₁ hf₁
     have hs := hf₁.checks.1
@@ -128,9 +128,7 @@ theorem Chain.slots {S : Stk} {W : Wrap} {mem : Memory} {holes : Holes} {B : Nat
       subst e
       obtain ⟨-, hlink₂, -⟩ := hrest
       obtain ⟨hL₂, -, -⟩ := hlink₂ f₁ l₁ pl₁ hf₁ f₂ l₂ pl₂ hf₂
-      obtain ⟨-, -, hS₁⟩ := hlink f l pl hf f₁ l₁ pl₁ hf₁
-      have hsp₂ := hL₂.sp
-      simp only [effLayout, hS₁.framed, ↓reduceIte] at hsp₂
+      have := hL₂.sp
       omega
 
 /-- Every live return slot: the running activation's, just above its frame,
@@ -140,20 +138,20 @@ theorem Match.slot {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Ho
     {f : Func Loc} {l : FrameLayout} {pl : Placed} (htop : Top S W s m holes fr a ret f l pl)
     {frm : ReturnFrame} (hfrm : frm ∈ m.returns) {i : Nat} (hi : i < 8) :
     W.InStack (frm.returnSlot + UInt64.ofNat i) ∧
-      ((frm.returnSlot + UInt64.ofNat i).toNat = a.sp.toNat + (effLayout a l).size + i ∨
-        a.sp.toNat + (effLayout a l).size + 8 + 8 * f.facts.inArgs ≤ (frm.returnSlot + UInt64.ofNat i).toNat) := by
+      ((frm.returnSlot + UInt64.ofNat i).toNat = a.sp.toNat + l.size + i ∨
+        a.sp.toNat + l.size + 8 + 8 * f.facts.inArgs ≤ (frm.returnSlot + UInt64.ofNat i).toNat) := by
   have hg := hm.global
   have span := htop.act.span hg.top
   rw [hm.returns] at hfrm
   rcases List.mem_cons.1 hfrm with rfl | hfrm
   · rw [htop.act.slot]
-    have e : a.sp + UInt64.ofNat (effLayout a l).size + UInt64.ofNat i = a.sp + UInt64.ofNat ((effLayout a l).size + i) := by
+    have e : a.sp + UInt64.ofNat l.size + UInt64.ofNat i = a.sp + UInt64.ofNat (l.size + i) := by
       rw [UInt64.add_assoc, ← UInt64.ofNat_add]
     rw [e]
-    obtain ⟨hto, hin⟩ := span.byte (o := (effLayout a l).size + i) (by omega)
+    obtain ⟨hto, hin⟩ := span.byte (o := l.size + i) (by omega)
     exact ⟨hin, .inl (by rw [hto]; omega)⟩
   · obtain ⟨x, hx, rfl⟩ := List.mem_map.1 hfrm
-    have := Chain.slots (B := a.sp.toNat + (effLayout a l).size + 8 + 8 * f.facts.inArgs) hg.top ⟨f, l, pl, htop.fn⟩ hm.chain
+    have := Chain.slots (B := a.sp.toNat + l.size + 8 + 8 * f.facts.inArgs) hg.top ⟨f, l, pl, htop.fn⟩ hm.chain
       (fun fr₁ a₁ ret₁ rest e f₁ l₁ pl₁ hf₁ => by
         have hc := hm.chain
         rw [e] at hc
@@ -167,15 +165,12 @@ theorem Foot.safe {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hol
     {ret : ReturnFrame} {below : List (Xl.Frame × Act × ReturnFrame)} (hm : Match S W s m holes fr a ret below)
     {f : Func Loc} {l : FrameLayout} {pl : Placed} (htop : Top S W s m holes fr a ret f l pl) {o : Op}
     {xs : List Arg} {U D : List Loc} {core : Core} (hcore : core.readReg .rsp = m.core.readReg .rsp)
-    (hf : Foot (effCtx S.placed pl a) o xs s.mem core U D)
+    (hf : Foot (ctxOf S.placed pl) o xs s.mem core U D)
     (hU : ∀ u ∈ U, u.isCell = true → ∃ v, Xl.read s.regs fr u = some v) :
     OperationSafe holes m.returns (.op o xs) core := by
   have hg := hm.global
   have hs := htop.fn.checks.1
-  have hprePlan : a.framed = false → ∃ plan, shrinkOf pl = some plan := fun h => by
-    obtain ⟨plan, hp, -⟩ := htop.preOk h; exact ⟨plan, hp⟩
-  have heffSound : (effLayout a l).Sound (if a.framed then f.facts else {}) := by
-    cases hfr : a.framed <;> simp [effLayout, hfr, hs, FrameLayout.empty_sound]
+  have span := htop.act.span hg.top
   refine ⟨fun acc hacc => ?_, fun acc hacc => ?_⟩
   · rcases hf.reads acc hacc with hX | ⟨hb, u, huU, hu, mm, hmm, ha⟩
     · intro i hi hh
@@ -193,11 +188,11 @@ theorem Foot.safe {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hol
     · have := (hg.stack _ hin).2.1
       rw [e, hX j hj] at this
       cases this
-    · obtain ⟨-, o', hc, hr, hbytes⟩ := effCell_bytes htop.fn htop.act hprePlan hg.top (hcore.trans htop.rsp) hmm
+    · obtain ⟨o', hc, -, hr, hbytes⟩ := span.cell hs htop.fn.play htop.fn.pfacts hmm (hcore.trans htop.rsp)
       rw [ha] at e
       have hj8 : j < 8 := by omega
       have hto := (hbytes j hj8).1
-      obtain ⟨-, -, hside⟩ := hc.range heffSound
+      obtain ⟨-, -, hside⟩ := hc.range hs
       have := congrArg UInt64.toNat e
       rw [hto] at this
       omega

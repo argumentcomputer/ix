@@ -111,14 +111,10 @@ def boundary : IO Unit := do
 
 def closuresDir : FilePath := "fixtures/corpus/phase2-closures"
 def rootName : String := "Closures.stateLoop"
-/-- Plain-RC parameter total (function parameters; it declares no join with parameters), reduced from
-240 to 132 by P5 dead-parameter stripping and post-P8 closure optimization, to 129 by the post-P5
-single-use inline rounds (`Anf.Pipeline.produce`), and to 138 (+9 across 6 specialized closure
-dispatchers/workers `f76..f81`) by certified `Own.Plain.FirOpt.SpecConstCtor`. -/
-def rootTotal : Nat := 138
-
-/-- Zero-RC parameter total (which does not run `Own.Plain.FirOpt.SpecConstCtor`). -/
-def zeroRootTotal : Nat := 129
+/-- Its parameter total (function parameters; it declares no join with parameters), reduced from
+240 to 132 by P5 dead-parameter stripping and post-P8 closure optimization, and to 129 by the
+post-P5 single-use inline rounds (`Anf.Pipeline.produce`). -/
+def rootTotal : Nat := 129
 
 def registered : IO Unit := do
   let bytes ← IO.FS.readBinFile (closuresDir / "closures.ixe")
@@ -142,20 +138,19 @@ def registered : IO Unit := do
   unless Own.Plain.bodyMapEq p.bodies p'.bodies do
     fail s!"{rootName}: admitted as different programs at two limits"
   -- zero RC: `runWithContracts`
-  let ztotal := zeroRootTotal
   let zcert ← IO.ofExcept ((Recheck.produce cfg input).mapError (·.render))
-  match Recheck.runWithContracts cfg input.program zcert (params := ztotal - 1) with
-  | .ok _ => fail s!"{rootName}: runWithContracts accepted at a limit of {ztotal - 1}"
+  match Recheck.runWithContracts cfg input.program zcert (params := total - 1) with
+  | .ok _ => fail s!"{rootName}: runWithContracts accepted at a limit of {total - 1}"
   | .error e =>
     unless e.stage == .cert && e.code == "own.plain" &&
-        e.message.startsWith s!"own.cert.params: the program has {ztotal} parameters" do
-      fail s!"{rootName}: runWithContracts at a limit of {ztotal - 1}: {e.render}"
-  let a ← IO.ofExcept ((Recheck.runWithContracts cfg input.program zcert (params := ztotal)).mapError
+        e.message.startsWith s!"own.cert.params: the program has {total} parameters" do
+      fail s!"{rootName}: runWithContracts at a limit of {total - 1}: {e.render}"
+  let a ← IO.ofExcept ((Recheck.runWithContracts cfg input.program zcert (params := total)).mapError
     fun e => s!"{rootName}: runWithContracts refused at a limit equal to its total: {e.render}")
   let a' ← IO.ofExcept ((Recheck.runWithContracts cfg input.program zcert).mapError
     fun e => s!"{rootName}: runWithContracts refused at the default limit: {e.render}")
   unless a.object == a'.object do fail s!"{rootName}: two objects at two limits"
-  IO.println s!"PASS parameter total of a registered root ({rootName}, plainRc {total} / zeroRc {ztotal}): admit and runWithContracts refuse at total - 1, accept the same program at total and at the default {limit}"
+  IO.println s!"PASS parameter total of a registered root ({rootName}, {total}): admit and runWithContracts refuse at {total - 1}, accept the same program at {total} and at the default {limit}"
 
 def run : IO Unit := do
   boundary

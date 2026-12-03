@@ -76,14 +76,14 @@ theorem Chain.room {S : Stk} {W : Wrap} {mem : Memory} {holes : Holes} {fr : Xl.
     {ret : ReturnFrame} {below : List (Xl.Frame × Act × ReturnFrame)} (hc : Chain S W mem holes fr a ret below)
     {xm : Memory} {m : Machine} {holes' : Holes} (hg : Global W xm m holes')
     {f : Func Loc} {l : FrameLayout} {pl : Placed} (hf : FnAt S fr.fn f l pl) :
-    W.limit.toNat + slack ≤ a.sp.toNat + (effLayout a l).size + 8 := by
+    W.limit.toNat + slack ≤ a.sp.toNat + l.size + 8 := by
   cases below with
   | nil =>
     obtain ⟨-, hsp, -, -, -⟩ := hc f l pl hf
     rw [hsp]; exact hg.room
   | cons x rest =>
     obtain ⟨fr₁, a₁, ret₁⟩ := x
-    obtain ⟨⟨f₁, l₁, pl₁, hf₁, -⟩, hlink, -⟩ := hc
+    obtain ⟨⟨f₁, l₁, pl₁, hf₁⟩, hlink, -⟩ := hc
     obtain ⟨⟨-, hsp, -, -, -⟩, -, hS⟩ := hlink f l pl hf f₁ l₁ pl₁ hf₁
     rw [hsp]; exact hS.room
 
@@ -93,8 +93,7 @@ incoming cells. -/
 theorem Chain.tail {S : Stk} {W : Wrap} {mem : Memory} {holes : Holes} {fr fr' : Xl.Frame} {a a' : Act}
     {ret : ReturnFrame} {f : Func Loc} {l : FrameLayout} {pl : Placed} (hf : FnAt S fr.fn f l pl)
     {gf : Func Loc} {gl : FrameLayout} {gpl : Placed} (hfg : FnAt S fr'.fn gf gl gpl)
-    (hsp : a'.sp.toNat + (effLayout a' gl).size = a.sp.toNat + (effLayout a l).size)
-    (hentry : a'.entry = a.entry) (hallow : a'.allow = a.allow)
+    (hsp : a'.sp.toNat + gl.size = a.sp.toNat + l.size) (hentry : a'.entry = a.entry) (hallow : a'.allow = a.allow)
     (hin : gf.facts.inArgs = 0) (hres : gf.results = f.results) :
     ∀ {below : List (Xl.Frame × Act × ReturnFrame)}, Chain S W mem holes fr a ret below →
       Chain S W mem holes fr' a' ret below
@@ -112,40 +111,37 @@ theorem Chain.tail {S : Stk} {W : Wrap} {mem : Memory} {holes : Holes} {fr fr' :
        hrest⟩
 
 /-- The tail callee at entry: its frame ends at its tail caller's return slot. -/
-def tailAct (a : Act) (slot : Word) (gl : FrameLayout) (gfr : Bool := true) : Act :=
-  ⟨slot - UInt64.ofNat (if gfr then gl.size else 0), a.entry, a.allow, a.regs, gfr⟩
+def tailAct (a : Act) (slot : Word) (gl : FrameLayout) : Act :=
+  ⟨slot - UInt64.ofNat gl.size, a.entry, a.allow, a.regs⟩
 
 theorem tail_match {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Holes} {fr : Xl.Frame} {a : Act}
     {ret : ReturnFrame} {below : List (Xl.Frame × Act × ReturnFrame)} (hm : Match S W s m holes fr a ret below)
     {f : Func Loc} {l : FrameLayout} {pl : Placed} (htop : Top S W s m holes fr a ret f l pl)
     {b : Block Loc} {codes : List (List Instr)} {post : List Instr} {t : X86.Terminator}
-    (hpos : XlPos S fr a f l pl b codes post t) {g : Lir.FunId} {args : List Loc}
+    (hpos : XlPos S fr f l pl b codes post t) {g : Lir.FunId} {args : List Loc}
     (hterm : b.term = .tail g args) (hnA : args.length ≤ Xl.nArgRegs) (hconvA : Xl.conventionArgs args = true)
     {vals : List Word} (hread : Xl.readAll s.regs fr args = some vals) {callee : Xl.Frame} {regs' : Xl.Regs}
     (henter : Xl.enter S.p g vals = some (callee, regs'))
     {gf : Func Loc} {gl : FrameLayout} {gpl : Placed} (hfg : FnAt S g gf gl gpl)
-    {gfr : Bool} (hfrPlan : gfr = false → ∃ plan, shrinkOf gpl = some plan)
     {b0 : Block Loc} {codes0 : List (List Instr)} {post0 : List Instr} {t0 : X86.Terminator}
-    (hpos0 : XlPos S callee (tailAct a ret.returnSlot gl gfr) gf gl gpl b0 codes0 post0 t0)
+    (hpos0 : XlPos S callee gf gl gpl b0 codes0 post0 t0)
     {core_f : Core} {holes_f : Holes}
-    (hf_rsp : core_f.readReg .rsp = ret.returnSlot - UInt64.ofNat (if gfr then gl.size else 0))
-    (hf_regs : ∀ r, r ≠ .rsp → r ≠ .r11 → r ∉ (effLayout a l).saved → core_f.readReg r = m.core.readReg r)
+    (hf_rsp : core_f.readReg .rsp = ret.returnSlot - UInt64.ofNat gl.size)
+    (hf_regs : ∀ r, r ≠ .rsp → r ≠ .r11 → r ∉ l.saved → core_f.readReg r = m.core.readReg r)
     (hf_kept : ∀ r, r ∉ a.allow → r ≠ .rsp → core_f.readReg r = a.entry r)
     (hf_r : core_f.memory.readable = m.core.memory.readable) (hf_w : core_f.memory.writable = m.core.memory.writable)
-    (hf_bytes : ∀ x, ¬((ret.returnSlot - UInt64.ofNat (if gfr then gl.size else 0)).toNat ≤ x.toNat ∧ x.toNat < ret.returnSlot.toNat) →
+    (hf_bytes : ∀ x, ¬((ret.returnSlot - UInt64.ofNat gl.size).toNat ≤ x.toNat ∧ x.toNat < ret.returnSlot.toNat) →
       core_f.memory.bytes x = m.core.memory.bytes x)
-    (hf_saves : ∀ r o, (r, o) ∈ (effLayout (tailAct a ret.returnSlot gl gfr) gl).saveOff →
-      core_f.memory.read64 (ret.returnSlot - UInt64.ofNat (if gfr then gl.size else 0) + UInt64.ofNat o) = a.entry r)
+    (hf_saves : ∀ r o, (r, o) ∈ gl.saveOff →
+      core_f.memory.read64 (ret.returnSlot - UInt64.ofNat gl.size + UInt64.ofNat o) = a.entry r)
     (hh : ∀ x, holes_f x → holes x)
-    (hsd : ∀ r o, (r, o) ∈ (effLayout (tailAct a ret.returnSlot gl gfr) gl).saveOff →
-      ReadableData holes_f (ret.returnSlot - UInt64.ofNat (if gfr then gl.size else 0) + UInt64.ofNat o) 8)
-    (hlow : W.limit.toNat ≤ (ret.returnSlot - UInt64.ofNat (if gfr then gl.size else 0)).toNat)
-    (hroom : gfr = true → gf.facts.calls = true →
-      W.limit.toNat + slack ≤ (ret.returnSlot - UInt64.ofNat (if gfr then gl.size else 0)).toNat) :
+    (hsd : ∀ r o, (r, o) ∈ gl.saveOff →
+      ReadableData holes_f (ret.returnSlot - UInt64.ofNat gl.size + UInt64.ofNat o) 8)
+    (hlow : W.limit.toNat ≤ (ret.returnSlot - UInt64.ofNat gl.size).toNat)
+    (hroom : gf.facts.calls = true → W.limit.toNat + slack ≤ (ret.returnSlot - UInt64.ofNat gl.size).toNat) :
     Match S W { s with regs := regs', stack := callee :: below.map (·.1) }
-      (inFrame core_f (UInt32.ofNat (blockOf S.placed gpl (tailAct a ret.returnSlot gl gfr) 0))
-        (actOffsetOf gpl (tailAct a ret.returnSlot gl gfr) 0 0 codes0) m.returns)
-      holes_f callee (tailAct a ret.returnSlot gl gfr) ret below := by
+      (inFrame core_f (UInt32.ofNat ((ctxOf S.placed gpl).labelBase + 0)) (offsetOf gl 0 0 codes0) m.returns)
+      holes_f callee (tailAct a ret.returnSlot gl) ret below := by
   -- The callee
   simp only [Xl.enter, Option.bind_eq_bind, Option.bind_eq_some_iff] at henter
   obtain ⟨gf', hgf', u, hguard, he⟩ := henter
@@ -174,49 +170,36 @@ theorem tail_match {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Ho
   obtain ⟨hlenA, hgetA⟩ := readAll_get hread
   have hkin : gf'.facts.inArgs = 0 := by rw [facts_inArgs, hplen, hlenA]; omega
   have hdrop : vals.drop Xl.nArgRegs = [] := List.drop_eq_nil_of_le (by omega)
-  have hglEffSz : (effLayout (tailAct a ret.returnSlot gl gfr) gl).size = if gfr then gl.size else 0 := by
-    cases gfr <;> rfl
-  have hglEffBd : (if gfr then gl.size else 0) + slack ≤ maxFrame := by
-    cases gfr with
-    | true => exact hgbd
-    | false => show 0 + slack ≤ maxFrame; simp [slack, maxFrame]
   -- Numbers
-  have hrs : ret.returnSlot.toNat = a.sp.toNat + (effLayout a l).size := by
+  have hrs : ret.returnSlot.toNat = a.sp.toNat + l.size := by
     rw [hact.slot]; exact addr_toNat (by omega)
-  have hgle : (if gfr then gl.size else 0) ≤ ret.returnSlot.toNat := by
-    rw [hrs]; simp only [maxFrame, slack] at hlo hglEffBd; omega
-  have hRc : (ret.returnSlot - UInt64.ofNat (if gfr then gl.size else 0)).toNat =
-      a.sp.toNat + (effLayout a l).size - (if gfr then gl.size else 0) := by
-    rw [sub_ofNat_toNat hgle, hrs]
+  have hRc : (ret.returnSlot - UInt64.ofNat gl.size).toNat = a.sp.toNat + l.size - gl.size := by
+    rw [sub_ofNat_toNat (by rw [hrs]; simp only [maxFrame, slack] at hlo hgbd; omega), hrs]
+  have hgle : gl.size ≤ a.sp.toNat + l.size := by simp only [maxFrame, slack] at hlo hgbd; omega
   -- The callee's frame on the stack
-  have gspan : FrameSpan W (ret.returnSlot - UInt64.ofNat (if gfr then gl.size else 0))
-      (effLayout (tailAct a ret.returnSlot gl gfr) gl) gf'.facts.inArgs :=
-    ⟨hlow, by rw [hglEffSz, hRc, hkin]; omega, by rw [hkin]; omega, htopE⟩
+  have gspan : FrameSpan W (ret.returnSlot - UInt64.ofNat gl.size) gl gf'.facts.inArgs :=
+    ⟨hlow, by rw [hRc, hkin]; omega, by rw [hkin]; omega, htopE⟩
   -- Bytes at or above the return slot are kept
   have hkeepUp : ∀ x, ret.returnSlot.toNat ≤ x.toNat → core_f.memory.bytes x = m.core.memory.bytes x :=
     fun x hx => hf_bytes x fun ⟨_, h⟩ => by omega
-  have hInStack : ∀ x, (ret.returnSlot - UInt64.ofNat (if gfr then gl.size else 0)).toNat ≤ x.toNat → x.toNat < ret.returnSlot.toNat →
+  have hInStack : ∀ x, (ret.returnSlot - UInt64.ofNat gl.size).toNat ≤ x.toNat → x.toNat < ret.returnSlot.toNat →
       W.InStack x := fun x h₁ h₂ => ⟨by omega, by omega⟩
   have hbytesG : ∀ x, (¬W.InStack x ∨ W.entrySp.toNat ≤ x.toNat) → core_f.memory.bytes x = m.core.memory.bytes x :=
     fun x hx => hf_bytes x fun ⟨h₁, h₂⟩ => by
       rcases hx with hx | hx
       · exact hx (hInStack x h₁ h₂)
       · omega
-  have hnot15 : GPR.r15 ∉ (effLayout a l).saved := by
-    cases hafr : a.framed with
-    | true => simp only [effLayout, hafr, ↓reduceIte]; intro h; rcases saved_mem hs h with h | h | h | h | h <;> cases h
-    | false => simp [effLayout, hafr, FrameLayout.empty, FrameLayout.saved]
   have hreg15 : core_f.readReg .r15 = W.ctx := by
-    rw [hf_regs _ (by decide) (by decide) hnot15]
+    rw [hf_regs _ (by decide) (by decide) (fun h => by rcases saved_mem hs h with h | h | h | h | h <;> cases h)]
     exact htop.agree.ctxReg
   -- The global facts
-  have hglob : Global W s.mem (inFrame core_f (UInt32.ofNat (blockOf S.placed gpl (tailAct a ret.returnSlot gl gfr) 0))
-      (actOffsetOf gpl (tailAct a ret.returnSlot gl gfr) 0 0 codes0) m.returns) holes_f :=
+  have hglob : Global W s.mem (inFrame core_f (UInt32.ofNat ((ctxOf S.placed gpl).labelBase + 0))
+      (offsetOf gl 0 0 codes0) m.returns) holes_f :=
     Global.mono hg hf_r hf_w hbytesG (fun x hx => .inl (hh x hx)) hreg15 hg.entry.outer
   refine ⟨rfl, rfl, hm.returns, hm.ctx, ⟨gf', gl, gpl, ?_⟩, ?_, hglob⟩
   · -- The callee's running activation
     refine ⟨hfg, ⟨b0, codes0, post0, t0, hpos0, rfl⟩, ⟨entryRegs_size vals, ?_, hreg15, ?_, ?_, ?_⟩, hf_rsp,
-      fun r hr hsp => .inr (hf_kept r hr hsp), ?_, ?_, fun hfrT hcallsG => hroom hfrT hcallsG, ?_, ?_⟩
+      fun r hr hsp => .inr (hf_kept r hr hsp), ?_, ?_, hroom, ?_⟩
     · intro r hr v hv
       obtain ⟨i, hri, hvi⟩ := entryRegs_get hv
       have hrmem : r ∈ Lir.Conv.argRegs := List.mem_of_getElem? hri
@@ -229,12 +212,8 @@ theorem tail_match {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Ho
       rw [Xl.read_reg hr] at hrd
       have hne1 : r ≠ .rsp := by intro e; subst e; simp [Lir.Conv.argRegs] at hrmem
       have hne2 : r ≠ .r11 := by intro e; subst e; simp [Lir.Conv.argRegs] at hrmem
-      have hne3 : r ∉ (effLayout a l).saved := by
-        cases hafr : a.framed with
-        | true =>
-          simp only [effLayout, hafr, ↓reduceIte]
-          intro h; rcases saved_mem hs h with rfl | rfl | rfl | rfl | rfl <;> simp [Lir.Conv.argRegs] at hrmem
-        | false => simp [effLayout, hafr, FrameLayout.empty, FrameLayout.saved]
+      have hne3 : r ∉ l.saved := fun h => by
+        rcases saved_mem hs h with rfl | rfl | rfl | rfl | rfl <;> simp [Lir.Conv.argRegs] at hrmem
       show core_f.readReg r = v'
       rw [hf_regs r hne1 hne2 hne3]
       exact htop.agree.regsRel r hr v' hrd
@@ -257,31 +236,16 @@ theorem tail_match {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Ho
         have hv' : (vals.drop Xl.nArgRegs)[i]? = some v := by simpa [Xl.read] using hv
         rw [hdrop] at hv'
         simp at hv'
-    · cases hgfr : gfr with
-      | true =>
-        simp only [effCtx, tailAct, ↓reduceIte]
-        have gspanT : FrameSpan W (ret.returnSlot - UInt64.ofNat gl.size) gl gf'.facts.inArgs := by
-          simpa [effLayout, tailAct, hgfr] using gspan
-        exact frameCells_of hglob gs gspanT hfg.play hfg.pfacts (by rw [hgfr] at hf_rsp; exact hf_rsp)
-      | false =>
-        obtain ⟨plan, hplan⟩ := hfrPlan hgfr
-        simp only [effCtx, tailAct, Bool.false_eq_true, ↓reduceIte, hplan]
-        exact frameCells_pre
-    · refine ⟨fun r o hro => ?_, fun r o hro => ?_,
-        fun r hr => hact.allowed r (tail_allowed hf hbmem hterm hfg.func hr), ?_, ?_, hact.snapshot, ?_,
-        hlow, gspan.high, gspan.inBound⟩
-      · exact hf_saves r o hro
-      · exact hsd r o hro
-      · rw [hglEffSz]
-        simp only [tailAct]
+    · exact frameCells_of hglob gs gspan hfg.play hfg.pfacts hf_rsp
+    · refine ⟨fun r o hro => hf_saves r o hro, fun r o hro => hsd r o hro,
+        fun r hr => hact.allowed r (tail_allowed hf hbmem hterm hfg.func hr), ?_, ?_, hact.snapshot, ?_, hlow,
+        gspan.high, gspan.inBound⟩
+      · simp only [tailAct]
         exact (UInt64.sub_add_cancel _ _).symm
       · show core_f.memory.read64 ret.returnSlot = _
         rw [← hact.retAddr]
         exact read64_keep fun j hj => hkeepUp _ (by rw [addr_toNat (by omega)]; omega)
-      · rw [hglEffSz]
-        simp only [tailAct, hRc]
-        rw [hrs] at hgle
-        omega
+      · simp only [tailAct]; rw [hRc]; omega
     · intro x hx v hv mm _
       cases x with
       | reg r => simp [Loc.isCell] at hx
@@ -293,26 +257,13 @@ theorem tail_match {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Ho
         simp at hv'
     · show ((vals.drop Xl.nArgRegs).toArray).size = gf'.facts.inArgs
       rw [hkin, hdrop]; rfl
-    · intro hgfr0
-      obtain ⟨plan, hplan⟩ := hfrPlan hgfr0
-      have hsw : ShrinkPlan.compute gf' gl gf'.facts = some plan := by
-        simpa [shrinkOf, hfg.pfunc, hfg.play, hfg.pfacts] using hplan
-      have hspec := ShrinkPlan.valid_spec (ShrinkPlan.compute_valid hsw)
-      have h0mem : 0 ∈ plan.preLabels := List.mem_of_head? hspec.headZero
-      refine ⟨plan, hplan, h0mem, fun _ => entryRegs_r11_none vals _, fun y hy => ?_⟩
-      cases y with
-      | reg r => simp [Loc.isCell] at hy
-      | slot i => simp [Xl.read]
-      | outArg i => simp [Xl.read]
-      | inArg i => simp only [Xl.read, List.getElem?_toArray, hdrop, List.getElem?_nil]
   · -- The suspended activations, below the callee as they were below the tail caller
     have hres : gf'.results = f.results := by
       have := (hf.arities hbmem).2.2 g args hterm
       rw [resultsOf_eq hfg.func] at this
       exact Option.some.inj this
     refine Chain.mono (B := ret.returnSlot.toNat) htopE (fun x h₁ _ => hkeepUp x h₁) (fun x hx => .inl (hh x hx))
-      (Chain.tail (a := a) (a' := tailAct a ret.returnSlot gl gfr) hf hfg
-        (by rw [hglEffSz]; simp only [tailAct, hRc]; rw [hrs] at hgle; omega) rfl rfl
+      (Chain.tail (a := a) (a' := tailAct a ret.returnSlot gl) hf hfg (by simp only [tailAct]; rw [hRc]; omega) rfl rfl
         hkin hres hm.chain) ?_
     intro fr₁ a₁ ret₁ rest e f₁ l₁ pl₁ hf₁
     have hc0 := hm.chain

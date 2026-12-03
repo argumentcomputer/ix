@@ -245,16 +245,4 @@ theorem frameCells_of {W : Wrap} {xm : Memory} {m : Machine} {holes : Holes} (hg
     rw [(hb i hi).1, (hb' j hj).1] at this
     omega
 
-theorem preCtx_cell_err {placed : List Placed} {pl : Placed} {plan : ShrinkPlan} {x : Loc} {m : MemAddr}
-    (h : (preCtxOf placed pl plan).cell x = .ok m) : False := by
-  cases x with
-  | reg r => simp [FnCtx.cell, preCtxOf, throw, throwThe, MonadExceptOf.throw] at h
-  | slot i => simp [FnCtx.cell, preCtxOf, FrameLayout.empty, throw, throwThe, MonadExceptOf.throw] at h
-  | outArg i => simp [FnCtx.cell, preCtxOf, FrameLayout.empty, throw, throwThe, MonadExceptOf.throw] at h
-  | inArg i => simp [FnCtx.cell, preCtxOf, FrameLayout.empty, throw, throwThe, MonadExceptOf.throw] at h
-
-theorem frameCells_pre {placed : List Placed} {pl : Placed} {plan : ShrinkPlan} {xm : Memory} {core : Core} :
-    FrameCells (preCtxOf placed pl plan) xm core :=
-  ⟨fun _ _ h => (preCtx_cell_err h).elim, fun _ _ _ _ h => (preCtx_cell_err h).elim⟩
-
 end IxCC.Xv.Stacking.Proof

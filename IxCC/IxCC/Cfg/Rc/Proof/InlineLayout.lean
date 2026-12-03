@@ -522,158 +522,6 @@ theorem mkSharedIncBlocks_length (x : Lir.VReg) (cur : Lir.Label) (tmp : Lir.VRe
 theorem mkSharedDecBlocks_length (decProc : Nat) (x : Lir.VReg) (cur : Lir.Label) (tmp : Lir.VReg)
     (doneEdge : Lir.Edge) : (mkSharedDecBlocks decProc x cur tmp doneEdge).length = 5 := rfl
 
-theorem mkDeadDecTail_length (decProc : Nat) (deadBase : Lir.VReg) (cold : Bool)
-    (doneEdge : Lir.Edge) (cur : Lir.Label) (m : Nat) :
-    (mkDeadDecTail decProc deadBase cold doneEdge cur m).length = 2 * m := by
-  induction m generalizing deadBase cur with
-  | zero => rfl
-  | succ k ih =>
-    simp only [mkDeadDecTail, List.length_cons, ih]
-    omega
-
-theorem mkDeadDecChain_length (decProc : Nat) (deadBase : Lir.VReg) (cold : Bool)
-    (doneEdge : Lir.Edge) (headParams : List Lir.VReg) (headBody : Array Lir.Stmt)
-    (cur : Lir.Label) (m : Nat) :
-    (mkDeadDecChain decProc deadBase cold doneEdge headParams headBody cur m).length = 2 * m := by
-  cases m with
-  | zero => rfl
-  | succ k =>
-    simp only [mkDeadDecChain, List.length_cons, mkDeadDecTail_length]
-    omega
-
-theorem mkDeadDecTail_get_even (decProc : Nat) (cold : Bool) (doneEdge : Lir.Edge) :
-    ∀ (m : Nat) (deadBase : Lir.VReg) (cur : Lir.Label) (i : Nat), i < m →
-      (mkDeadDecTail decProc deadBase cold doneEdge cur m)[2 * i]? =
-        some { body := #[]
-               term := .br .tnz .w64 (.v (deadBase + i)) (.imm 1)
-                 (if i + 1 == m then doneEdge else ⟨cur + 2 * (i + 1), []⟩)
-                 ⟨cur + 2 * i + 1, []⟩
-               cold }
-  | 0, _, _, _, hi => absurd hi (Nat.not_lt_zero _)
-  | k + 1, deadBase, cur, 0, _ => by
-    simp only [mkDeadDecTail, Nat.mul_zero, List.getElem?_cons_zero, Nat.add_zero]
-    cases k <;> simp
-  | k + 1, deadBase, cur, i + 1, hi => by
-    have hidx : 2 * (i + 1) = (2 * i) + 2 := by omega
-    rw [hidx]
-    simp only [mkDeadDecTail, List.getElem?_cons_succ]
-    have ih := mkDeadDecTail_get_even decProc cold doneEdge k (deadBase + 1) (cur + 2) i (by omega)
-    have h1 : deadBase + 1 + i = deadBase + (i + 1) := by dsimp only [Lir.VReg]; omega
-    have h2 : cur + 2 + 2 * (i + 1) = cur + 2 * (i + 1 + 1) := by dsimp only [Lir.Label]; omega
-    have h3 : cur + 2 + 2 * i + 1 = cur + 2 * (i + 1) + 1 := by dsimp only [Lir.Label]; omega
-    have h4 : (i + 1 == k) = (i + 1 + 1 == k + 1) := by
-      cases Decidable.em (i + 1 = k) with
-      | inl h => subst h; simp
-      | inr h =>
-        have h' : ¬ (i + 1 + 1 = k + 1) := by omega
-        simp [beq_eq_false_iff_ne.mpr h, beq_eq_false_iff_ne.mpr h']
-    rw [h1, h2, h3, h4] at ih
-    exact ih
-
-theorem mkDeadDecTail_get_odd (decProc : Nat) (cold : Bool) (doneEdge : Lir.Edge) :
-    ∀ (m : Nat) (deadBase : Lir.VReg) (cur : Lir.Label) (i : Nat), i < m →
-      (mkDeadDecTail decProc deadBase cold doneEdge cur m)[2 * i + 1]? =
-        some { body := #[Lir.Stmt.call [] decProc [.v (deadBase + i)]]
-               term := .jump (if i + 1 == m then doneEdge else ⟨cur + 2 * (i + 1), []⟩)
-               cold := true }
-  | 0, _, _, _, hi => absurd hi (Nat.not_lt_zero _)
-  | k + 1, deadBase, cur, 0, _ => by
-    simp only [mkDeadDecTail, Nat.mul_zero, Nat.zero_add, List.getElem?_cons_succ,
-      List.getElem?_cons_zero, Nat.add_zero]
-    cases k <;> simp
-  | k + 1, deadBase, cur, i + 1, hi => by
-    have hidx : 2 * (i + 1) + 1 = (2 * i + 1) + 2 := by omega
-    rw [hidx]
-    simp only [mkDeadDecTail, List.getElem?_cons_succ]
-    have ih := mkDeadDecTail_get_odd decProc cold doneEdge k (deadBase + 1) (cur + 2) i (by omega)
-    have h1 : deadBase + 1 + i = deadBase + (i + 1) := by dsimp only [Lir.VReg]; omega
-    have h2 : cur + 2 + 2 * (i + 1) = cur + 2 * (i + 1 + 1) := by dsimp only [Lir.Label]; omega
-    have h4 : (i + 1 == k) = (i + 1 + 1 == k + 1) := by
-      cases Decidable.em (i + 1 = k) with
-      | inl h => subst h; simp
-      | inr h =>
-        have h' : ¬ (i + 1 + 1 = k + 1) := by omega
-        simp [beq_eq_false_iff_ne.mpr h, beq_eq_false_iff_ne.mpr h']
-    rw [h1, h2, h4] at ih
-    exact ih
-
-theorem mkDeadDecChain_get_zero (decProc : Nat) (deadBase : Lir.VReg) (cold : Bool)
-    (doneEdge : Lir.Edge) (headParams : List Lir.VReg) (headBody : Array Lir.Stmt)
-    (cur : Lir.Label) {m : Nat} (hm : 0 < m) :
-    (mkDeadDecChain decProc deadBase cold doneEdge headParams headBody cur m)[0]? =
-      some { params := headParams, body := headBody
-             term := .br .tnz .w64 (.v deadBase) (.imm 1)
-               (if 1 == m then doneEdge else ⟨cur + 2, []⟩)
-               ⟨cur + 1, []⟩
-             cold } := by
-  cases m with
-  | zero => omega
-  | succ k =>
-    simp only [mkDeadDecChain, List.getElem?_cons_zero]
-    cases k <;> simp
-
-theorem mkDeadDecChain_get_succ_even (decProc : Nat) (deadBase : Lir.VReg) (cold : Bool)
-    (doneEdge : Lir.Edge) (headParams : List Lir.VReg) (headBody : Array Lir.Stmt)
-    (cur : Lir.Label) {m i : Nat} (hi0 : 0 < i) (hi : i < m) :
-    (mkDeadDecChain decProc deadBase cold doneEdge headParams headBody cur m)[2 * i]? =
-      some { body := #[]
-             term := .br .tnz .w64 (.v (deadBase + i)) (.imm 1)
-               (if i + 1 == m then doneEdge else ⟨cur + 2 * (i + 1), []⟩)
-               ⟨cur + 2 * i + 1, []⟩
-             cold } := by
-  cases m with
-  | zero => omega
-  | succ k =>
-    cases i with
-    | zero => omega
-    | succ j =>
-      have hidx : 2 * (j + 1) = (2 * j) + 2 := by omega
-      rw [hidx]
-      simp only [mkDeadDecChain, List.getElem?_cons_succ]
-      have h := mkDeadDecTail_get_even decProc cold doneEdge k (deadBase + 1) (cur + 2) j (by omega)
-      have h1 : deadBase + 1 + j = deadBase + (j + 1) := by dsimp only [Lir.VReg]; omega
-      have h2 : cur + 2 + 2 * (j + 1) = cur + 2 * (j + 1 + 1) := by dsimp only [Lir.Label]; omega
-      have h3 : cur + 2 + 2 * j + 1 = cur + 2 * (j + 1) + 1 := by dsimp only [Lir.Label]; omega
-      have h4 : (j + 1 == k) = (j + 1 + 1 == k + 1) := by
-        cases Decidable.em (j + 1 = k) with
-        | inl he => subst he; simp
-        | inr he =>
-          have h' : ¬ (j + 1 + 1 = k + 1) := by omega
-          simp [beq_eq_false_iff_ne.mpr he, beq_eq_false_iff_ne.mpr h']
-      rw [h1, h2, h3, h4] at h
-      exact h
-
-theorem mkDeadDecChain_get_odd (decProc : Nat) (deadBase : Lir.VReg) (cold : Bool)
-    (doneEdge : Lir.Edge) (headParams : List Lir.VReg) (headBody : Array Lir.Stmt)
-    (cur : Lir.Label) {m i : Nat} (hi : i < m) :
-    (mkDeadDecChain decProc deadBase cold doneEdge headParams headBody cur m)[2 * i + 1]? =
-      some { body := #[Lir.Stmt.call [] decProc [.v (deadBase + i)]]
-             term := .jump (if i + 1 == m then doneEdge else ⟨cur + 2 * (i + 1), []⟩)
-             cold := true } := by
-  cases m with
-  | zero => omega
-  | succ k =>
-    cases i with
-    | zero =>
-      simp only [mkDeadDecChain, Nat.mul_zero, Nat.zero_add, List.getElem?_cons_succ,
-        List.getElem?_cons_zero, Nat.add_zero]
-      cases k <;> simp
-    | succ j =>
-      have hidx : 2 * (j + 1) + 1 = (2 * j + 1) + 2 := by omega
-      rw [hidx]
-      simp only [mkDeadDecChain, List.getElem?_cons_succ]
-      have h := mkDeadDecTail_get_odd decProc cold doneEdge k (deadBase + 1) (cur + 2) j (by omega)
-      have h1 : deadBase + 1 + j = deadBase + (j + 1) := by dsimp only [Lir.VReg]; omega
-      have h2 : cur + 2 + 2 * (j + 1) = cur + 2 * (j + 1 + 1) := by dsimp only [Lir.Label]; omega
-      have h4 : (j + 1 == k) = (j + 1 + 1 == k + 1) := by
-        cases Decidable.em (j + 1 = k) with
-        | inl he => subst he; simp
-        | inr he =>
-          have h' : ¬ (j + 1 + 1 = k + 1) := by omega
-          simp [beq_eq_false_iff_ne.mpr he, beq_eq_false_iff_ne.mpr h']
-      rw [h1, h2, h4] at h
-      exact h
-
 theorem stepSingle_len_tmp (l : Layout) (cold : Bool) (s : Lir.Stmt) (cur nextTmp : Nat)
     (params : List Lir.VReg) (acc : List Lir.Stmt) :
     let r := stepSingle l cold s cur nextTmp params acc
@@ -686,37 +534,10 @@ theorem stepSingle_len_tmp (l : Layout) (cold : Bool) (s : Lir.Stmt) (cur nextTm
     | reset dst x idx lay cls mask =>
       dsimp only [siteExtra, Lir.Label, Lir.VReg]
       by_cases hle : (liveFields lay.nobj mask).length ≤ maxInlineResetLive
-      · simp only [hle, ↓reduceIte]
-        cases hd : deadFields lay.nobj mask with
-        | nil =>
-          simp only [List.isEmpty_nil, ↓reduceIte, List.length_nil, deadResetBlocks, beq_self_eq_true,
-            List.length_append, List.length_cons, mkSharedIncBlocks_length, mkSharedDecBlocks_length]
-          exact ⟨by omega, by omega, by omega⟩
-        | cons _ tl =>
-          have hne : (tl.length + 1 == 0) = false := beq_eq_false_iff_ne.mpr (Nat.succ_ne_zero _)
-          simp only [List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte, List.length_cons,
-            deadResetBlocks, hne, List.length_append, List.length_nil, mkDeadDecChain_length,
-            mkSharedIncBlocks_length, mkSharedDecBlocks_length]
-          exact ⟨by omega, by omega, by omega⟩
-      · simp only [hle, ↓reduceIte]
-        cases hd : deadFields lay.nobj mask with
-        | nil =>
-          simp [deadResetBlocks]
-        | cons _ tl =>
-          have hne : (tl.length + 1 == 0) = false := beq_eq_false_iff_ne.mpr (Nat.succ_ne_zero _)
-          simp only [List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte, List.length_cons,
-            deadResetBlocks, hne, List.length_append, List.length_nil, mkDeadDecChain_length]
-          exact ⟨by omega, by omega, by omega⟩
-    | resetU dst x idx lay cls mask =>
-      dsimp only [siteExtra, Lir.Label, Lir.VReg]
-      cases hd : deadFields lay.nobj mask with
-      | nil =>
-        simp only [List.isEmpty_nil, ↓reduceIte, List.length_nil, Nat.mul_zero, Nat.add_zero]
-        exact ⟨trivial, trivial, Nat.le_refl _⟩
-      | cons _ _ =>
-        simp only [List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte, List.length_cons,
-          mkDeadDecChain_length]
-        exact ⟨trivial, trivial, by omega⟩
+      · simp only [hle, ↓reduceIte, List.length_append, List.length_cons, List.length_nil,
+          mkSharedIncBlocks_length, mkSharedDecBlocks_length]
+        exact ⟨by omega, by omega, by omega⟩
+      · simp [hle]; omega
     | _ =>
       dsimp only [siteExtra, Lir.Label, Lir.VReg]
       exact ⟨rfl, by omega, by omega⟩
@@ -727,13 +548,6 @@ theorem stepPair_len_tmp (l : Layout) (cold : Bool) (fp : RcPair) (cur nextTmp :
     r.1.length = pairExtra fp ∧ r.2.1 = cur + pairExtra fp ∧ nextTmp ≤ r.2.2.1 := by
   cases fp with
   | fusedResetReuse slot x dst idx1 lay1 mask idx2 lay2 cls args =>
-    dsimp only [stepPair, pairExtra, Lir.Label, Lir.VReg]
-    by_cases hle : (liveFields lay1.nobj mask).length ≤ maxInlineResetLive
-    · simp only [hle, ↓reduceIte, List.length_append, List.length_cons, List.length_nil,
-        mkSharedIncBlocks_length, mkSharedDecBlocks_length]
-      exact ⟨by omega, by omega, by omega⟩
-    · simp [hle]
-  | fusedResetReuse1 slot x dst idx1 lay1 mask deadIdx idx2 lay2 cls args =>
     dsimp only [stepPair, pairExtra, Lir.Label, Lir.VReg]
     by_cases hle : (liveFields lay1.nobj mask).length ≤ maxInlineResetLive
     · simp only [hle, ↓reduceIte, List.length_append, List.length_cons, List.length_nil,
@@ -1023,15 +837,6 @@ theorem firstBlock_of_expandStmts (l : Layout) (rel : Lir.Label → Lir.Label)
         · simp only [hle, ↓reduceIte, List.cons_append]
           exact ⟨_, [], rfl, rfl, (by simp),
             (fun _ _ heq hnc => by cases heq; exact absurd hnc hne), (fun h => by cases h)⟩
-      | fusedResetReuse1 slot x dst idx1 lay1 mask deadIdx idx2 lay2 cls args =>
-        dsimp only [stepPair]
-        by_cases hle : (liveFields lay1.nobj mask).length ≤ maxInlineResetLive
-        · simp only [hle, ↓reduceIte, List.cons_append, List.append_assoc]
-          exact ⟨_, [], rfl, rfl, (by simp),
-            (fun _ _ heq hnc => by cases heq; exact absurd hnc hne), (fun h => by cases h)⟩
-        · simp only [hle, ↓reduceIte, List.cons_append]
-          exact ⟨_, [], rfl, rfl, (by simp),
-            (fun _ _ heq hnc => by cases heq; exact absurd hnc hne), (fun h => by cases h)⟩
     · have hnp : ∀ s2 rest2, rest = s2 :: rest2 → classifyPair l s s2 = none := by
         intro s2 rest2 hr
         cases hc : classifyPair l s s2 with
@@ -1071,25 +876,18 @@ theorem firstBlock_of_expandStmts (l : Layout) (rel : Lir.Label → Lir.Label)
             exact ⟨_, [], rfl, rfl, (by simp),
               (fun _ _ h hnc => by cases h; rw [hc] at hnc; cases hnc), (fun h => by cases h)⟩
         | resetU dst x idx lay cls mask =>
-          cases hd : deadFields lay.nobj mask with
-          | nil =>
-            simp only [hd, List.isEmpty_nil, ↓reduceIte, List.nil_append]
-            let hdr := Rt.Rc.dynamicHeader lay.nobj cls lay.tag 1
-            let bodyStmts : List Lir.Stmt :=
-              mkShellStores x hdr lay.nobj ++ [.assign dst (.arg (.v x))]
-            obtain ⟨blk, post, h0, hpar, hbody, _, _⟩ :=
-              firstBlock_of_expandStmts l rel term cold rest cur (nextTmp + 0) params
-                (bodyStmts.reverse ++ acc)
-            refine ⟨blk, bodyStmts ++ post, h0, hpar, ?_, ?_, fun h => by cases h⟩
-            · simpa [List.reverse_append, List.reverse_reverse, List.append_assoc] using hbody
-            · intro _ _ h hnc; cases h; rw [hc] at hnc; cases hnc
-          | cons d ds =>
-            simp only [hd, List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte, List.length_cons,
-              mkDeadDecChain, List.cons_append]
-            exact ⟨_, mkDeadLoads x nextTmp (d :: ds) ++
-                mkShellStores x (Rt.Rc.dynamicHeader lay.nobj cls lay.tag 1) lay.nobj,
-              rfl, rfl, (by simp [List.append_assoc]),
-              (fun _ _ h hnc => by cases h; rw [hc] at hnc; cases hnc), (fun h => by cases h)⟩
+          dsimp only [List.nil_append]
+          let dead := deadFields lay.nobj mask
+          let hdr := Rt.Rc.dynamicHeader lay.nobj cls lay.tag 1
+          let bodyStmts : List Lir.Stmt :=
+            mkDeadLoads x nextTmp dead ++ mkShellStores x hdr lay.nobj ++
+              mkDeadDecs l.decProc nextTmp dead ++ [.assign dst (.arg (.v x))]
+          obtain ⟨blk, post, h0, hpar, hbody, _, _⟩ :=
+            firstBlock_of_expandStmts l rel term cold rest cur (nextTmp + dead.length) params
+              (bodyStmts.reverse ++ acc)
+          refine ⟨blk, bodyStmts ++ post, h0, hpar, ?_, ?_, fun h => by cases h⟩
+          · simpa [List.reverse_append, List.reverse_reverse, List.append_assoc] using hbody
+          · intro _ _ h hnc; cases h; rw [hc] at hnc; cases hnc
         | reuse dst slot idx lay cls args =>
           dsimp only [List.cons_append]
           exact ⟨_, [], rfl, rfl, (by simp),

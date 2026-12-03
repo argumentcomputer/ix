@@ -112,8 +112,6 @@ inductive RcSite where
 inductive RcPair where
   | fusedResetReuse (slot x dst : Lir.VReg) (idx1 : Nat) (lay1 : Rt.Rc.CellLayout) (mask : UInt64)
       (idx2 : Nat) (lay2 : Rt.Rc.CellLayout) (cls : Nat) (args : List Lir.Arg)
-  | fusedResetReuse1 (slot x dst : Lir.VReg) (idx1 : Nat) (lay1 : Rt.Rc.CellLayout) (mask : UInt64)
-      (deadIdx : Nat) (idx2 : Nat) (lay2 : Rt.Rc.CellLayout) (cls : Nat) (args : List Lir.Arg)
   | fusedResetUReuseU (slot x dst : Lir.VReg) (lay2 : Rt.Rc.CellLayout) (cls : Nat) (args : List Lir.Arg)
   | fusedResetUReuseU1 (slot x dst : Lir.VReg) (lay1 : Rt.Rc.CellLayout) (mask : UInt64) (deadIdx : Nat)
       (lay2 : Rt.Rc.CellLayout) (cls : Nat) (args : List Lir.Arg)
@@ -207,18 +205,16 @@ def classify (l : Layout) (s : Lir.Stmt) : Option RcSite :=
   | _ => none
 
 /-- Peephole classifier for adjacent `reset`/`reuse` (or `resetU`/`reuseU`) on the same slot
-with `0` or `1` dead fields and `lay1.nobj ≤ lay2.nobj`: fuses directly into a single `writeCell`
-with zero intermediate `resetShell` stores on the hot path and zero second branch. -/
+with all-live fields and `lay1.nobj ≤ lay2.nobj`: fuses directly into a single `writeCell`
+with zero intermediate `resetShell` stores and zero second branch. -/
 def classifyPair (l : Layout) (s1 s2 : Lir.Stmt) : Option RcPair :=
   match classify l s1, classify l s2 with
   | some (.reset slot x idx1 lay1 cls1 mask), some (.reuse dst slot2 idx2 lay2 cls2 args) =>
     if slot == slot2 && cls1 == cls2 && lay1.nobj ≤ lay2.nobj &&
+        (deadFields lay1.nobj mask).isEmpty &&
         dst != x && slot != x && dst != slot &&
         !argsContainVReg dst args && !argsContainVReg slot args then
-      match deadFields lay1.nobj mask with
-      | [] => some (.fusedResetReuse slot x dst idx1 lay1 mask idx2 lay2 cls2 args)
-      | [deadIdx] => some (.fusedResetReuse1 slot x dst idx1 lay1 mask deadIdx idx2 lay2 cls2 args)
-      | _ => none
+      some (.fusedResetReuse slot x dst idx1 lay1 mask idx2 lay2 cls2 args)
     else none
   | some (.resetU slot x _ lay1 cls1 mask), some (.reuseU dst slot2 _ lay2 cls2 args) =>
     if slot == slot2 && cls1 == cls2 && lay1.nobj ≤ lay2.nobj &&
@@ -231,20 +227,14 @@ def classifyPair (l : Layout) (s1 s2 : Lir.Stmt) : Option RcPair :=
     else none
   | _, _ => none
 
-/-- Number of blocks emitted for the unique-path dead-field decrement chain of `reset`
-(`1` when `m = 0`, `2 * m` when `m ≥ 1`). -/
-def deadResetBlocks (m : Nat) : Nat :=
-  if m == 0 then 1 else 2 * m
-
 def siteExtra : RcSite → Nat
   | .inc .. => 5
   | .dec .. => 5
   | .alloc .. => 6
   | .reset _ _ _ lay _ mask =>
-    let d := deadResetBlocks (deadFields lay.nobj mask).length
     let k := (liveFields lay.nobj mask).length
-    if k ≤ maxInlineResetLive then 7 + d + 5 * k else 3 + d
-  | .resetU _ _ _ lay _ mask => 2 * (deadFields lay.nobj mask).length
+    if k ≤ maxInlineResetLive then 8 + 5 * k else 4
+  | .resetU .. => 0
   | .reuse .. => 7
   | .reuseU .. => 0
 
@@ -252,9 +242,6 @@ def pairExtra : RcPair → Nat
   | .fusedResetReuse _ _ _ _ lay1 mask .. =>
     let k := (liveFields lay1.nobj mask).length
     if k ≤ maxInlineResetLive then 13 + 5 * k else 9
-  | .fusedResetReuse1 _ _ _ _ lay1 mask .. =>
-    let k := (liveFields lay1.nobj mask).length
-    if k ≤ maxInlineResetLive then 15 + 5 * k else 11
   | .fusedResetUReuseU .. => 0
   | .fusedResetUReuseU1 .. => 2
 
@@ -290,9 +277,6 @@ def pairTemps : RcPair → Nat
   | .fusedResetReuse _ _ _ _ lay1 mask .. =>
     let k := (liveFields lay1.nobj mask).length
     if k ≤ maxInlineResetLive then 8 + 3 * k else 7
-  | .fusedResetReuse1 _ _ _ _ lay1 mask .. =>
-    let k := (liveFields lay1.nobj mask).length
-    if k ≤ maxInlineResetLive then 9 + 3 * k else 8
   | .fusedResetUReuseU .. => 0
   | .fusedResetUReuseU1 .. => 1
 
@@ -357,40 +341,6 @@ def mkDeadDecs (decProc : Nat) (baseTmp : Lir.VReg) : List Nat → List Lir.Stmt
   | [] => []
   | _ :: rest =>
     .call [] decProc [.v baseTmp] :: mkDeadDecs decProc (baseTmp + 1) rest
-
-/-- Emit the remaining `m` `(imm-skip test, cold decProc call)` pairs for dead-field decrements
-(`2 * m` blocks), jumping to `doneEdge` after the last dead field. -/
-def mkDeadDecTail (decProc : Nat) (deadBase : Lir.VReg) (cold : Bool) (doneEdge : Lir.Edge) :
-    Lir.Label → Nat → List Lir.Block
-  | _, 0 => []
-  | cur, k + 1 =>
-    let nextEdge : Lir.Edge := if k == 0 then doneEdge else ⟨cur + 2, []⟩
-    let bTest : Lir.Block :=
-      { body := #[]
-        term := .br .tnz .w64 (.v deadBase) (.imm 1) nextEdge ⟨cur + 1, []⟩
-        cold }
-    let bCall : Lir.Block :=
-      { body := #[Lir.Stmt.call [] decProc [.v deadBase]]
-        term := .jump nextEdge
-        cold := true }
-    bTest :: bCall :: mkDeadDecTail decProc (deadBase + 1) cold doneEdge (cur + 2) k
-
-/-- Emit the full dead-field decrement chain (`2 * m` blocks for `m ≥ 1`), starting with a
-head block carrying `headParams` and `headBody` and branching on `deadBase + 0`. -/
-def mkDeadDecChain (decProc : Nat) (deadBase : Lir.VReg) (cold : Bool) (doneEdge : Lir.Edge)
-    (headParams : List Lir.VReg) (headBody : Array Lir.Stmt) (cur : Lir.Label) : Nat → List Lir.Block
-  | 0 => []
-  | k + 1 =>
-    let nextEdge : Lir.Edge := if k == 0 then doneEdge else ⟨cur + 2, []⟩
-    let bHead : Lir.Block :=
-      { params := headParams, body := headBody
-        term := .br .tnz .w64 (.v deadBase) (.imm 1) nextEdge ⟨cur + 1, []⟩
-        cold }
-    let bCall : Lir.Block :=
-      { body := #[Lir.Stmt.call [] decProc [.v deadBase]]
-        term := .jump nextEdge
-        cold := true }
-    bHead :: bCall :: mkDeadDecTail decProc (deadBase + 1) cold doneEdge (cur + 2) k
 
 /-- Inline shared-path field increments for `reset` (`5` blocks and `3` temps per live field). -/
 def mkSharedIncBlocks (x : Lir.VReg) :
@@ -559,12 +509,15 @@ def stepSingle (l : Layout) (cold : Bool) (s : Lir.Stmt) (cur : Lir.Label) (next
     let t0 := nextTmp
     let dead := deadFields lay.nobj mask
     let live := liveFields lay.nobj mask
-    let dBlks := deadResetBlocks dead.length
     let hdr := Rt.Rc.dynamicHeader lay.nobj cls lay.tag 1
     if live.length ≤ maxInlineResetLive then
-      let sharedLbl := cur + 2 + dBlks
-      let decLbl := cur + 2 + dBlks + 5 * live.length
-      let joinLbl := cur + 7 + dBlks + 5 * live.length
+      let sharedLbl := cur + 3
+      let decLbl := cur + 3 + 5 * live.length
+      let joinLbl := cur + 8 + 5 * live.length
+      let hotBody : List Lir.Stmt :=
+        mkDeadLoads x (nextTmp + 1) dead ++
+          mkShellStores x hdr lay.nobj ++
+          mkDeadDecs l.decProc (nextTmp + 1) dead
       let b0 : Lir.Block :=
         { params, body := acc.reverse.toArray
           term := .br .tnz .w64 (.v x) (.imm 1) ⟨sharedLbl, []⟩ ⟨cur + 1, []⟩
@@ -573,55 +526,48 @@ def stepSingle (l : Layout) (cold : Bool) (s : Lir.Stmt) (cur : Lir.Label) (next
         { body := #[Lir.Stmt.assign t0 (.load .w32 .zero (cellAddr x 4))]
           term := .br .eq .w32 (.v t0) (.imm 0) ⟨cur + 2, []⟩ ⟨sharedLbl, []⟩
           cold }
-      let hotPre : Array Lir.Stmt :=
-        (mkDeadLoads x (nextTmp + 1) dead ++ mkShellStores x hdr lay.nobj).toArray
-      let hotBlks : List Lir.Block :=
-        if dead.isEmpty then
-          [{ body := hotPre, term := .jump ⟨joinLbl, [.v x]⟩, cold }]
-        else
-          mkDeadDecChain l.decProc (nextTmp + 1) cold ⟨joinLbl, [.v x]⟩ [] hotPre (cur + 2) dead.length
+      let b2 : Lir.Block :=
+        { body := hotBody.toArray
+          term := .jump ⟨joinLbl, [.v x]⟩
+          cold }
       let incBlks := mkSharedIncBlocks x sharedLbl (nextTmp + 1 + dead.length) live
       let decBlks := mkSharedDecBlocks l.decProc x decLbl
         (nextTmp + 1 + dead.length + 3 * live.length) ⟨joinLbl, [.imm 1]⟩
-      ([b0, b1] ++ hotBlks ++ incBlks ++ decBlks, joinLbl,
+      ([b0, b1, b2] ++ incBlks ++ decBlks, joinLbl,
         nextTmp + 3 + dead.length + 3 * live.length, [dst], [])
     else
       let tRes := nextTmp + 1
-      let sharedLbl := cur + 2 + dBlks
-      let joinLbl := cur + 3 + dBlks
+      let joinLbl := cur + 4
+      let hotBody : List Lir.Stmt :=
+        mkDeadLoads x (nextTmp + 2) dead ++
+          mkShellStores x hdr lay.nobj ++
+          mkDeadDecs l.decProc (nextTmp + 2) dead
       let b0 : Lir.Block :=
         { params, body := acc.reverse.toArray
-          term := .br .tnz .w64 (.v x) (.imm 1) ⟨sharedLbl, []⟩ ⟨cur + 1, []⟩
+          term := .br .tnz .w64 (.v x) (.imm 1) ⟨cur + 3, []⟩ ⟨cur + 1, []⟩
           cold }
       let b1 : Lir.Block :=
         { body := #[Lir.Stmt.assign t0 (.load .w32 .zero (cellAddr x 4))]
-          term := .br .eq .w32 (.v t0) (.imm 0) ⟨cur + 2, []⟩ ⟨sharedLbl, []⟩
+          term := .br .eq .w32 (.v t0) (.imm 0) ⟨cur + 2, []⟩ ⟨cur + 3, []⟩
           cold }
-      let hotPre : Array Lir.Stmt :=
-        (mkDeadLoads x (nextTmp + 2) dead ++ mkShellStores x hdr lay.nobj).toArray
-      let hotBlks : List Lir.Block :=
-        if dead.isEmpty then
-          [{ body := hotPre, term := .jump ⟨joinLbl, [.v x]⟩, cold }]
-        else
-          mkDeadDecChain l.decProc (nextTmp + 2) cold ⟨joinLbl, [.v x]⟩ [] hotPre (cur + 2) dead.length
+      let b2 : Lir.Block :=
+        { body := hotBody.toArray
+          term := .jump ⟨joinLbl, [.v x]⟩
+          cold }
       let b3 : Lir.Block :=
         { body := #[.call [tRes] (l.resetWrapper idx) [.v x, .imm mask]]
           term := .jump ⟨joinLbl, [.v tRes]⟩
           cold := true }
-      ([b0, b1] ++ hotBlks ++ [b3], joinLbl, nextTmp + 2 + dead.length, [dst], [])
+      ([b0, b1, b2, b3], joinLbl, nextTmp + 2 + dead.length, [dst], [])
   | some (.resetU dst x _ lay cls mask) =>
     let dead := deadFields lay.nobj mask
     let hdr := Rt.Rc.dynamicHeader lay.nobj cls lay.tag 1
-    if dead.isEmpty then
-      let bodyStmts : List Lir.Stmt :=
-        mkShellStores x hdr lay.nobj ++ [.assign dst (.arg (.v x))]
-      ([], cur, nextTmp + dead.length, params, bodyStmts.reverse ++ acc)
-    else
-      let joinLbl := cur + 2 * dead.length
-      let headBody : Array Lir.Stmt :=
-        (acc.reverse ++ mkDeadLoads x nextTmp dead ++ mkShellStores x hdr lay.nobj).toArray
-      let deadBlks := mkDeadDecChain l.decProc nextTmp cold ⟨joinLbl, []⟩ params headBody cur dead.length
-      (deadBlks, joinLbl, nextTmp + dead.length, [], [.assign dst (.arg (.v x))])
+    let bodyStmts : List Lir.Stmt :=
+      mkDeadLoads x nextTmp dead ++
+        mkShellStores x hdr lay.nobj ++
+        mkDeadDecs l.decProc nextTmp dead ++
+        [.assign dst (.arg (.v x))]
+    ([], cur, nextTmp + dead.length, params, bodyStmts.reverse ++ acc)
   | some (.reuse dst slot _ lay cls args) =>
     let t0 := nextTmp
     let t1 := nextTmp + 1
@@ -809,128 +755,6 @@ def stepPair (l : Layout) (cold : Bool) (fp : RcPair) (cur : Lir.Label) (nextTmp
           term := .fail .heap
           cold := true }
       ([b0, b1, b2, b3, b4, b5, b6, b7, b8], pubLbl, nextTmp + 7, [slot, dst], pubInit.reverse)
-  | .fusedResetReuse1 slot x dst idx1 lay1 mask deadIdx _ lay2 cls args =>
-    let t0 := nextTmp
-    let tDead := nextTmp + 1
-    let headOff := Int.ofNat (8 * cls)
-    let bytes := UInt64.ofNat (Rt.Rc.classBytes cls)
-    let hdr1 := Rt.Rc.dynamicHeader lay1.nobj cls lay1.tag 1
-    let hdr2 := Rt.Rc.dynamicHeader lay2.nobj cls lay2.tag 1
-    let live := liveFields lay1.nobj mask
-    let pubInit : List Lir.Stmt :=
-      Lir.Stmt.store .w64 (cellAddr dst) (.imm hdr2) :: mkFieldStores dst 0 args
-    if live.length ≤ maxInlineResetLive then
-      let sharedLbl := cur + 4
-      let decLbl := cur + 4 + 5 * live.length
-      let allocLbl := cur + 9 + 5 * live.length
-      let pubLbl := cur + 15 + 5 * live.length
-      let aBase := nextTmp + 4 + 3 * live.length
-      let a0 := aBase
-      let a1 := aBase + 1
-      let a2 := aBase + 2
-      let a3 := aBase + 3
-      let a4 := aBase + 4
-      let b0 : Lir.Block :=
-        { params, body := acc.reverse.toArray
-          term := .br .tnz .w64 (.v x) (.imm 1) ⟨sharedLbl, []⟩ ⟨cur + 1, []⟩
-          cold }
-      let b1 : Lir.Block :=
-        { body := #[Lir.Stmt.assign t0 (.load .w32 .zero (cellAddr x 4))]
-          term := .br .eq .w32 (.v t0) (.imm 0) ⟨cur + 2, []⟩ ⟨sharedLbl, []⟩
-          cold }
-      let b2 : Lir.Block :=
-        { body := #[Lir.Stmt.assign tDead (.load .w64 .zero (cellAddr x (Int.ofNat (8 * (deadIdx + 1)))))]
-          term := .br .tnz .w64 (.v tDead) (.imm 1) ⟨pubLbl, [.v x, .v x]⟩ ⟨cur + 3, []⟩
-          cold }
-      let b3 : Lir.Block :=
-        { body := (mkShellStores x hdr1 lay1.nobj ++ [Lir.Stmt.call [] l.decProc [.v tDead]]).toArray
-          term := .jump ⟨pubLbl, [.v x, .v x]⟩
-          cold := true }
-      let incBlks := mkSharedIncBlocks x sharedLbl (nextTmp + 2) live
-      let decBlks := mkSharedDecBlocks l.decProc x decLbl (nextTmp + 2 + 3 * live.length) ⟨allocLbl, []⟩
-      let ab0 : Lir.Block :=
-        { body := #[Lir.Stmt.assign a0 (.load .w64 .zero (ctxAddr headOff))]
-          term := .br .eq .w64 (.v a0) (.imm 0) ⟨allocLbl + 2, []⟩ ⟨allocLbl + 1, []⟩
-          cold := true }
-      let ab1 : Lir.Block :=
-        { body := #[Lir.Stmt.assign a1 (.load .w64 .zero (cellAddr a0)),
-            Lir.Stmt.store .w64 (ctxAddr headOff) (.v a1)]
-          term := .jump ⟨pubLbl, [.imm 1, .v a0]⟩
-          cold := true }
-      let ab2 : Lir.Block :=
-        { body := #[Lir.Stmt.assign a2 (.load .w64 .zero (ctxAddr Rt.bumpOff)),
-            Lir.Stmt.assign a3 (.load .w64 .zero (ctxAddr Rt.limitOff))]
-          term := .brOvf .addC a4 (.v a2) (.imm bytes) ⟨allocLbl + 3, []⟩ ⟨allocLbl + 5, []⟩
-          cold := true }
-      let ab3 : Lir.Block :=
-        { body := #[]
-          term := .br .ule .w64 (.v a4) (.v a3) ⟨allocLbl + 4, []⟩ ⟨allocLbl + 5, []⟩
-          cold := true }
-      let ab4 : Lir.Block :=
-        { body := #[Lir.Stmt.store .w64 (ctxAddr Rt.bumpOff) (.v a4)]
-          term := .jump ⟨pubLbl, [.imm 1, .v a2]⟩
-          cold := true }
-      let ab5 : Lir.Block :=
-        { body := #[]
-          term := .fail .heap
-          cold := true }
-      ([b0, b1, b2, b3] ++ incBlks ++ decBlks ++ [ab0, ab1, ab2, ab3, ab4, ab5],
-        pubLbl, nextTmp + 9 + 3 * live.length, [slot, dst], pubInit.reverse)
-    else
-      let t1 := nextTmp + 2
-      let t2 := nextTmp + 3
-      let t3 := nextTmp + 4
-      let t4 := nextTmp + 5
-      let t5 := nextTmp + 6
-      let t6 := nextTmp + 7
-      let pubLbl := cur + 11
-      let b0 : Lir.Block :=
-        { params, body := acc.reverse.toArray
-          term := .br .tnz .w64 (.v x) (.imm 1) ⟨cur + 4, []⟩ ⟨cur + 1, []⟩
-          cold }
-      let b1 : Lir.Block :=
-        { body := #[Lir.Stmt.assign t0 (.load .w32 .zero (cellAddr x 4))]
-          term := .br .eq .w32 (.v t0) (.imm 0) ⟨cur + 2, []⟩ ⟨cur + 4, []⟩
-          cold }
-      let b2 : Lir.Block :=
-        { body := #[Lir.Stmt.assign tDead (.load .w64 .zero (cellAddr x (Int.ofNat (8 * (deadIdx + 1)))))]
-          term := .br .tnz .w64 (.v tDead) (.imm 1) ⟨pubLbl, [.v x, .v x]⟩ ⟨cur + 3, []⟩
-          cold }
-      let b3 : Lir.Block :=
-        { body := (mkShellStores x hdr1 lay1.nobj ++ [Lir.Stmt.call [] l.decProc [.v tDead]]).toArray
-          term := .jump ⟨pubLbl, [.v x, .v x]⟩
-          cold := true }
-      let b4 : Lir.Block :=
-        { body := #[.call [t1] (l.resetWrapper idx1) [.v x, .imm mask]]
-          term := .br .tnz .w64 (.v t1) (.imm 1) ⟨cur + 5, []⟩ ⟨pubLbl, [.v t1, .v t1]⟩
-          cold := true }
-      let b5 : Lir.Block :=
-        { body := #[Lir.Stmt.assign t2 (.load .w64 .zero (ctxAddr headOff))]
-          term := .br .eq .w64 (.v t2) (.imm 0) ⟨cur + 7, []⟩ ⟨cur + 6, []⟩
-          cold := true }
-      let b6 : Lir.Block :=
-        { body := #[Lir.Stmt.assign t3 (.load .w64 .zero (cellAddr t2)),
-            Lir.Stmt.store .w64 (ctxAddr headOff) (.v t3)]
-          term := .jump ⟨pubLbl, [.v t1, .v t2]⟩
-          cold := true }
-      let b7 : Lir.Block :=
-        { body := #[Lir.Stmt.assign t4 (.load .w64 .zero (ctxAddr Rt.bumpOff)),
-            Lir.Stmt.assign t5 (.load .w64 .zero (ctxAddr Rt.limitOff))]
-          term := .brOvf .addC t6 (.v t4) (.imm bytes) ⟨cur + 8, []⟩ ⟨cur + 10, []⟩
-          cold := true }
-      let b8 : Lir.Block :=
-        { body := #[]
-          term := .br .ule .w64 (.v t6) (.v t5) ⟨cur + 9, []⟩ ⟨cur + 10, []⟩
-          cold := true }
-      let b9 : Lir.Block :=
-        { body := #[Lir.Stmt.store .w64 (ctxAddr Rt.bumpOff) (.v t6)]
-          term := .jump ⟨pubLbl, [.v t1, .v t4]⟩
-          cold := true }
-      let b10 : Lir.Block :=
-        { body := #[]
-          term := .fail .heap
-          cold := true }
-      ([b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10], pubLbl, nextTmp + 8, [slot, dst], pubInit.reverse)
 
 /-- Expand a list of statements within one original block, returning the list of
 emitted blocks (in label order) and the next fresh temporary register.

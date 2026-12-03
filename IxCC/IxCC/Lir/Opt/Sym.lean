@@ -1100,25 +1100,11 @@ def directRangeOf (facts : List PFact) (e : SymExpr) : URange :=
     | _ => {}
   refineRangeN 4 facts e (parityOf facts e) base
 
-/-- Narrow `acc` for `e` using a non-immediate unsigned ordering fact `c.holds .w64 e other = res`
-against `directRangeOf facts other`. -/
-def refineOrdOther (facts : List PFact) (acc : URange) (c : Cond) (res : Bool) (other : SymExpr) : URange :=
-  let c' := if res then c else condNegate c
-  let ro := directRangeOf facts other
-  if ro.hi < ro.lo then acc
-  else match c' with
-  | .ult => if ro.hi == 0 then ⟨1, 0⟩ else acc.inter ⟨0, ro.hi - 1⟩
-  | .ule => acc.inter ⟨0, ro.hi⟩
-  | .ugt => if ro.lo + 1 ≥ 2 ^ 64 then ⟨1, 0⟩ else acc.inter ⟨ro.lo + 1, 2 ^ 64 - 1⟩
-  | .uge => acc.inter ⟨ro.lo, 2 ^ 64 - 1⟩
-  | _ => acc
-
 /-- Narrow `acc` for `e` using a 64-bit equality fact `(a + b) == k` when neither operand
-can wrap (`acc.hi + ro.hi < 2^64`), giving `e ∈ [k - ro.hi, k - ro.lo]`, or a transitive
-unsigned ordering fact `e < y` / `e ≤ y` / `e > y` / `e ≥ y` against bounded `y`. -/
+can wrap (`acc.hi + ro.hi < 2^64`), giving `e ∈ [k - ro.hi, k - ro.lo]`. -/
 def refineSumFact (facts : List PFact) (e : SymExpr) (acc : URange) (f : PFact) : URange :=
-  if f.width != .w64 then acc
-  else if f.cond == .eq && f.result then
+  if f.width != .w64 || f.cond != .eq || !f.result then acc
+  else
     let tryPair (lhs : SymExpr) (k : Word) : URange :=
       match lhs with
       | .bin .add .w64 a b =>
@@ -1142,9 +1128,6 @@ def refineSumFact (facts : List PFact) (e : SymExpr) (acc : URange) (f : PFact) 
     | l, .imm k => tryPair l k
     | .imm k, r => tryPair r k
     | _, _ => acc
-  else
-    let a1 := if f.lhs == e then refineOrdOther facts acc f.cond f.result f.rhs else acc
-    if f.rhs == e then refineOrdOther facts a1 (condSwap f.cond) f.result f.lhs else a1
 
 /-- Refine `r0` against all paired-sum equality facts `(a + b) == k` in `facts`,
 followed by parity tightening. -/
@@ -1223,24 +1206,6 @@ def rangeOf (facts : List PFact) (e : SymExpr) : URange :=
 
 /-! ## Fact-aware algebraic normalization (`normFacts`, `exprEquivFacts`) -/
 
-/-- Match the tagged-polynomial identity `((x >>> 1) * (x - 1)) + x = (x >>> 1) * (x + 1) + 1`
-(exact mod 2^64 for every odd 64-bit word `x`). -/
-def matchOddMulAddSelf (facts : List PFact) (a b : SymExpr) : Option SymExpr :=
-  let check (prod x : SymExpr) : Option SymExpr :=
-    if parityOf facts x != .odd then none
-    else
-      let q := SymExpr.bin .shr .w64 x (.imm 1)
-      let xm1 := mkAdd64 x (.imm (0 - 1))
-      match prod with
-      | .bin .mul .w64 p1 p2 =>
-          if (p1 == q && p2 == xm1) || (p1 == xm1 && p2 == q) then
-            some (mkAdd64 (mkBin .mul .w64 q (mkAdd64 x (.imm 1))) (.imm 1))
-          else none
-      | _ => none
-  match check a b with
-  | some r => some r
-  | none => check b a
-
 /-- Match tagged 32-bit rotate-right `((x >>> r1) ||| 1) ||| ((((xEven <<< r2) + 1) &&& 0x1ffffffff))`
 (or without `+ 1`) when `x ≤ 0x1ffffffff` and `xEven` is `x` (even) or `x - 1` (odd), returning
 `((ror.w32 (x >>> 1) r1) <<< 1) + 1`. -/
@@ -1260,10 +1225,9 @@ def matchTaggedRotate32Pair (facts : List PFact) (s1 s2 : SymExpr) : Option SymE
           let r2 := (c2 &&& 63).toNat
           let evenOk :=
             (xe == x && parityOf facts x == .even) ||
-            (xe == mkAdd64 x (.imm (0 - 1)) && parityOf facts x == .odd) ||
-            (xe == mkAdd64 (.bin .or .w64 x (.imm 1)) (.imm (0 - 1)))
+            (xe == mkAdd64 x (.imm (0 - 1)) && parityOf facts x == .odd)
           if 0 < r1 && r1 < 32 && r1 + r2 == 32 && evenOk then
-            let rx := rangeOfCore 6 facts x
+            let rx := rangeOfCore 4 facts x
             if rx.lo ≤ rx.hi && rx.hi ≤ 0x1ffffffff then
               let u := mkBin .shr .w64 x (.imm 1)
               let rot := .bin .ror .w32 u (.imm (UInt64.ofNat r1))
@@ -1279,9 +1243,8 @@ def matchTaggedRotate32 (facts : List PFact) (a b : SymExpr) : Option SymExpr :=
 
 /-- Depth-bounded fact-aware normalizer: performs `SymExpr.norm` plus parity/range-justified
 rewrites (`even ||| 1 → even + 1`, tagged 32-bit rotate `ror.w32`, range-proven redundant bitmask
-narrowing/elimination, untag-of-tag `(2*u+1)>>>1 → u`, `(even+1)>>>s → even>>>s`, and odd
-`((x >>> 1) * (x - 1)) + x → (x >>> 1) * (x + 1) + 1`) up to depth `fuel` (preventing exponential
-blowup on DAG-shared expressions). -/
+narrowing/elimination, untag-of-tag `(2*u+1)>>>1 → u`, and `(even+1)>>>s → even>>>s`) up to
+depth `fuel` (preventing exponential blowup on DAG-shared expressions). -/
 def SymExpr.normFactsFuel : Nat → List PFact → SymExpr → SymExpr
   | 0, _, e => e
   | fuel + 1, facts, e =>
@@ -1328,12 +1291,6 @@ def SymExpr.normFactsFuel : Nat → List PFact → SymExpr → SymExpr
               | .bin .add .w64 y (.imm 1) =>
                   if parityOf facts y == .even then mkBin .shr .w64 y (.imm c) else res
               | _ => res
-          | .bin .add .w64 (.bin .add .w64 p q) (.imm c) =>
-              match matchOddMulAddSelf facts p q with
-              | some r => mkAdd64 r (.imm c)
-              | none => res
-          | .bin .add .w64 p q =>
-              (matchOddMulAddSelf facts p q).getD res
           | _ => res
       | .select c w a b t f =>
           SymExpr.norm (.select c w (a.normFactsFuel fuel facts) (b.normFactsFuel fuel facts)
@@ -1350,9 +1307,9 @@ def SymExpr.normFactsFuel : Nat → List PFact → SymExpr → SymExpr
       | .subBHi a b c => SymExpr.norm (.subBHi (a.normFactsFuel fuel facts) (b.normFactsFuel fuel facts) (c.normFactsFuel fuel facts))
       | .load s w e a => .load s w e (a.normFactsFuel fuel facts)
 
-/-- Fact-aware normalizer bounded to depth 6. -/
+/-- Fact-aware normalizer bounded to depth 3. -/
 def SymExpr.normFacts (facts : List PFact) (e : SymExpr) : SymExpr :=
-  e.normFactsFuel 6 facts
+  e.normFactsFuel 3 facts
 
 /-- Fact-aware semantic equivalence check between two `SymExpr`s. -/
 def exprEquivFacts (facts : List PFact) (e1 e2 : SymExpr) : Bool :=
@@ -1646,13 +1603,7 @@ def symAddrDisjoint (facts : List PFact) (w1 : Width) (a1 : SymExpr) (w2 : Width
     match idx? with
     | none => false
     | some idx =>
-        let r : URange := match idx with
-          | .bin .shl .w64 u (.imm k) =>
-              let s := (k &&& 63).toNat
-              let ru := rangeOf facts u
-              if ru.lo ≤ ru.hi && ru.hi * 2 ^ s < 2 ^ 64 then ⟨ru.lo * 2 ^ s, ru.hi * 2 ^ s⟩
-              else rangeOfCore 3 facts idx
-          | _ => rangeOfCore 3 facts idx
+        let r := rangeOfCore 3 facts idx
         decide (r.lo ≤ r.hi ∧ d2 + r.hi + w2.bytes < 2 ^ 64)
   else false
 

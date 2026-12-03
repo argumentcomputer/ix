@@ -325,115 +325,43 @@ private def funcHasHotNonRcStore (F : Func) : Bool :=
       | .store .. => !isRcHeaderStore s
       | _ => false
 
-private def funcHasHotCall (F : Func) : Bool :=
-  F.blocks.any fun blk =>
-    !blk.cold &&
-    (blk.body.any (fun | .call .. => true | _ => false) ||
-     match blk.term with | .tail .. => true | _ => false)
-
-private def countHotCallsTo (F : Func) (g : FunId) : Nat :=
-  F.blocks.foldl (init := 0) fun acc blk =>
-    if blk.cold then acc
-    else
-      acc + blk.body.foldl (init := 0) fun n s =>
-        match s with | .call _ gi _ => if gi == g then n + 1 else n | _ => n
-
-/-- Compute the set of functions in `funcs` reachable from loop-contained hot call sites
-or repeated multi-site calls (propagated 3 hops down the call graph). Depends only on `funcs`. -/
-def hotCallGraphFuncs (funcs : Array Func) : Src.NatSet :=
-  let seed : Src.NatSet := (List.range funcs.size).foldl (init := .leaf) fun acc fi =>
-    match funcs[fi]? with
-    | none => acc
-    | some F =>
-        if F.blocks.size == 0 || F.blocks.size > 1000 then acc
-        else
-          let inLoop := loopBlockSet F
-          (List.range F.blocks.size).foldl (init := acc) fun s b =>
-            if !inLoop.contains b then s
-            else match F.blocks[b]? with
-            | none => s
-            | some blk =>
-                if blk.cold then s
-                else
-                  let s1 := blk.body.foldl (init := s) fun s' st =>
-                    match st with | .call _ gi _ => s'.insert gi | _ => s'
-                  match blk.term with | .tail gi _ => s1.insert gi | _ => s1
-  let step (hot : Src.NatSet) : Src.NatSet :=
-    hot.toList.foldl (init := hot) fun acc (fi, _) =>
-      match funcs[fi]? with
-      | none => acc
-      | some F =>
-          if F.blocks.size > 1000 then acc
-          else
-            F.blocks.foldl (init := acc) fun s blk =>
-              if blk.cold then s
-              else
-                let s1 := blk.body.foldl (init := s) fun s' st =>
-                  match st with | .call _ gi _ => s'.insert gi | _ => s'
-                match blk.term with | .tail gi _ => s1.insert gi | _ => s1
-  step (step (step seed))
-
-private def funcHasCtxAccess (F : Func) : Bool :=
-  F.blocks.any fun blk =>
-    !blk.cold && blk.body.any fun s =>
-      match s with
-      | .assign _ (.load _ _ m) | .store _ m _ => m.base == some .ctx
-      | _ => false
-
-/-- Find the next eligible non-recursive helper call site `(blk, pos)` in `fi`.
-When `leafOnly` is true, only selects leaf callees (`!funcHasHotCall callee`) for
-bottom-up inlining. Allows small allocation-free leaf helpers with indexed stores
-when called directly inside loops, while keeping caller block growth strictly bounded. -/
-def findHelperCallSite (p : Program) (fi : FunId) (leafOnly : Bool := false)
-    (hotFns? : Option Src.NatSet := none) : Option (Nat × Nat) :=
+/-- Find the next eligible non-recursive helper call site `(fi, blk, pos)` in `p`. -/
+def findHelperCallSite (p : Program) (fi : FunId) : Option (Nat × Nat) :=
   match p.funcs[fi]? with
   | none => none
   | some caller =>
-      if caller.blocks.size > 240 then none
-      else
-        let inLoop := loopBlockSet caller
-        let hotFns := hotFns?.getD (hotCallGraphFuncs p.funcs)
-        let callerHot := hotFns.contains fi
-        (List.range caller.blocks.size).findSome? fun b =>
-          match caller.blocks[b]? with
-          | none => none
-          | some blk =>
-              if blk.cold then none
-              else
-                blk.body.toList.zipIdx.findSome? fun (s, pos) =>
-                  match s with
-                  | .call rs gi as =>
-                      if gi == fi then none
-                      else match p.funcs[gi]? with
-                      | none => none
-                      | some callee =>
-                          let isLeaf := !funcHasHotCall callee
-                          if leafOnly && !isLeaf then none
-                          else
-                            let hot := inLoop.contains b || callerHot
-                            let hotBlks := funcHotBlockCount callee
-                            let hotStmts := funcHotStmtCount callee
-                            let hasNonRcStore := funcHasHotNonRcStore callee
-                            let hasRcStore := funcHasHotStore callee
-                            let smallEnough :=
-                              if hot then
-                                if hasNonRcStore then
-                                  inLoop.contains b && isLeaf && !funcHasCtxAccess callee &&
-                                  hotBlks ≤ 20 && hotStmts ≤ 64 && callee.blocks.size ≤ 64
-                                else if hasRcStore then
-                                  hotBlks ≤ 14 && hotStmts ≤ 36 && callee.blocks.size ≤ 48
-                                else
-                                  hotBlks ≤ 20 && hotStmts ≤ 60 && callee.blocks.size ≤ 80
-                              else !hasRcStore && !hasNonRcStore && hotBlks ≤ 4 && hotStmts ≤ 12
-                            if smallEnough &&
-                               caller.blocks.size + callee.blocks.size + 1 ≤ 260 &&
-                               !funcCallsFun callee gi &&
-                               !funcCallsFun callee fi &&
-                               funcHasRet callee &&
-                               calleeInlineOk callee as.length rs.length then
-                              some (b, pos)
-                            else none
-                  | _ => none
+      let inLoop := loopBlockSet caller
+      (List.range caller.blocks.size).findSome? fun b =>
+        match caller.blocks[b]? with
+        | none => none
+        | some blk =>
+            if blk.cold then none
+            else
+              blk.body.toList.zipIdx.findSome? fun (s, pos) =>
+                match s with
+                | .call rs gi as =>
+                    if gi == fi then none
+                    else match p.funcs[gi]? with
+                    | none => none
+                    | some callee =>
+                        let hot := inLoop.contains b
+                        let hotBlks := funcHotBlockCount callee
+                        let hotStmts := funcHotStmtCount callee
+                        let hasRcStore := funcHasHotStore callee
+                        let smallEnough :=
+                          if hot then
+                            if hasRcStore then hotBlks ≤ 14 && hotStmts ≤ 36 && callee.blocks.size ≤ 48
+                            else hotBlks ≤ 20 && hotStmts ≤ 60
+                          else !hasRcStore && hotBlks ≤ 4 && hotStmts ≤ 12
+                        if smallEnough &&
+                           caller.blocks.size + callee.blocks.size + 1 ≤ 200 &&
+                           !funcCallsFun callee gi &&
+                           !funcHasHotNonRcStore callee &&
+                           funcHasRet callee &&
+                           calleeInlineOk callee as.length rs.length then
+                          some (b, pos)
+                        else none
+                | _ => none
 
 /-- Find a non-recursive `.tail gi as` call site in `fi` (e.g. entry wrapper `f0(v0): tail f1(v0, 1, 1)`)
 to expose constant odd initial arguments directly to the loop body. -/

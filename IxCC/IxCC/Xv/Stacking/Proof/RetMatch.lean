@@ -29,7 +29,7 @@ theorem step_ret {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hole
     (hm : Match S W s m holes fr a ret ((fr₁, a₁, ret₁) :: rest))
     {f : Func Loc} {l : FrameLayout} {pl : Placed} (htop : Top S W s m holes fr a ret f l pl)
     {b : Block Loc} {codes : List (List Instr)} {post : List Instr} {t : X86.Terminator}
-    (hpos : XlPos S fr a f l pl b codes post t) (hpc : m.pc = actPcOf S pl a fr.label (actOffsetOf pl a fr.label fr.pos codes))
+    (hpos : XlPos S fr f l pl b codes post t) (hpc : m.pc = pcOf S pl fr.label (offsetOf l fr.label fr.pos codes))
     (hend : fr.pos = b.body.size) {vs : List Loc} (hterm : b.term = .ret vs) (hcr : Xl.conventionResults vs = true)
     {vals : List Word} (hread : Xl.readAll s.regs fr vs = some vals) (hres : fr₁.results = vals.length) :
     ∃ n m', SafeSteps Runtime.rejecting S.cs n holes m holes m' ∧
@@ -41,11 +41,11 @@ theorem step_ret {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hole
   have hs := hf.checks.1
   have hact := htop.act
   have span := hact.span hg.top
-  obtain ⟨⟨f₁, l₁, pl₁, hf₁, -⟩, hlink, hrest⟩ := hm.chain
+  obtain ⟨⟨f₁, l₁, pl₁, hf₁⟩, hlink, hrest⟩ := hm.chain
   obtain ⟨⟨⟨b₁, codes₁, post₁, t₁, hpos₁, hcont⟩, hsp, hentry, ⟨b₁', g, args, rets, gf, hb₁', hcall, hgf, hallow⟩,
     -⟩, hact₁, hsusp⟩ := hlink f l pl hf f₁ l₁ pl₁ hf₁
   obtain ⟨⟨b₁'', g', args', rets', hb₁'', hpos0, hcall', hclob, hres'⟩, -, hsize₁, hregs₁, h15₁, -, hkept₁,
-    hcells₁, hin₁, hroom₁, hfr₁⟩ := hsusp
+    hcells₁, hin₁, hroom₁⟩ := hsusp
   have e₁ : b₁'' = b₁' := Option.some.inj (hb₁''.symm.trans hb₁')
   subst e₁
   rw [hcall'] at hcall
@@ -63,8 +63,8 @@ theorem step_ret {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hole
     apply word_eq
     have h₁ := span.high
     have h₂ := span.top
-    have e₁ : (a.sp + UInt64.ofNat (effLayout a l).size).toNat = a.sp.toNat + (effLayout a l).size := addr_toNat (by omega)
-    have e₂ : (a.sp + UInt64.ofNat (effLayout a l).size + UInt64.ofNat 8).toNat = a.sp.toNat + (effLayout a l).size + 8 := by
+    have e₁ : (a.sp + UInt64.ofNat l.size).toNat = a.sp.toNat + l.size := addr_toNat (by omega)
+    have e₂ : (a.sp + UInt64.ofNat l.size + UInt64.ofNat 8).toNat = a.sp.toNat + l.size + 8 := by
       rw [addr_toNat (by omega), e₁]
     rw [show (8 : Word) = UInt64.ofNat 8 from rfl, e₂, hsp]
   have hregNew : ∀ r, r ≠ .rsp → (core₁.setReg .rsp (ret.returnSlot + 8)).readReg r = core₁.readReg r :=
@@ -124,7 +124,7 @@ theorem step_ret {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hole
   have hchain := Chain.retop (fr := fr₁) (fr' := resumed fr₁) rfl hrest
   rw [← hmem] at hchain hact₁
   refine ⟨_, _, hst, rfl, rfl, by simp, hm.ctx, ⟨f₁, l₁, pl₁, ⟨hf₁, ⟨b₁, codes₁, post₁, t₁, ⟨hpos₁.block, hpos₁.found, hpos₁.len, hpos₁.insts, hpos₁.term, hpos₁.pos⟩, hcont⟩,
-    ⟨hsizeR, ?_, h15, ?_, ?_, ?_⟩, hspNew, ?_, ?_, ?_, fun _ _ => hroom₁, hin₁, by rw [hfr₁]; intro h; cases h⟩⟩, hchain, hglob⟩
+    ⟨hsizeR, ?_, h15, ?_, ?_, ?_⟩, hspNew, ?_, ?_, ?_, fun _ => hroom₁, hin₁⟩⟩, hchain, hglob⟩
   · -- Registers
     intro r hr v hv
     rcases hgetR r v hv with ⟨i, hri, hvi⟩ | ⟨hnr, hncl, hsv⟩
@@ -139,12 +139,8 @@ theorem step_ret {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hole
       rw [Xl.read_reg hr] at hrd
       have hrR : r ∈ Lir.Conv.resultRegs := List.mem_of_getElem? hri
       have hrsp : r ≠ .rsp := by intro e; subst e; simp [Lir.Conv.resultRegs] at hrR
-      have hns : r ∉ (effLayout a l).saved := by
-        cases hfr : a.framed with
-        | true => simpa [effLayout, hfr] using resultReg_not_saved hs hrR
-        | false => simp [effLayout, hfr, FrameLayout.empty, FrameLayout.saved]
       show (core₁.setReg .rsp (ret.returnSlot + 8)).readReg r = v'
-      rw [hregNew r hrsp, hk r hrsp hns]
+      rw [hregNew r hrsp, hk r hrsp (resultReg_not_saved hs hrR)]
       exact htop.agree.regsRel r hr v' hrd
     · -- The caller's own value
       have hrsp : r ≠ .rsp := by intro e; subst e; simp [Xl.reserved] at hr
@@ -170,26 +166,24 @@ theorem step_ret {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hole
       | reg r => simp [Loc.isCell] at hx
       | _ => simpa [Xl.read, resumed] using hv
     obtain ⟨mm, hmm, hmv, -⟩ := hcells₁ x hx v hv'
-    refine ⟨mm, by simpa [effCtx, hfr₁] using hmm, ?_⟩
+    refine ⟨mm, hmm, ?_⟩
     rw [cell_rsp hmm (c₂ := atSp a₁.sp) (by rw [hspNew]; rfl)]
     show core₁.memory.read64 _ = v
     rw [hm₁]; exact hmv
-  · simpa [effCtx, hfr₁] using frameCells_of hglob hs₁ span₁ hf₁.play hf₁.pfacts hspNew
+  · exact frameCells_of hglob hs₁ span₁ hf₁.play hf₁.pfacts hspNew
   · -- Registers the caller keeps
     intro r hr hsp'
     rcases hkept₁ r hr hsp' with h | h
-    · exact .inl (by simpa [effLayout, hfr₁] using h)
+    · exact .inl h
     · exact .inr (by rw [hcallerReg r (hallowSub r hr) hsp', h])
-  · simpa [effLayout, hfr₁] using
-      (⟨hact₁.saves, hact₁.savesData, hact₁.allowed, hact₁.slot, hact₁.retAddr, hact₁.snapshot, hact₁.align,
-        hact₁.low, hact₁.high, hact₁.inBound⟩ : ActFacts S W _ holes (resumed fr₁) a₁ ret₁ f₁ l₁)
+  · exact ⟨hact₁.saves, hact₁.savesData, hact₁.allowed, hact₁.slot, hact₁.retAddr, hact₁.snapshot, hact₁.align,
+      hact₁.low, hact₁.high, hact₁.inBound⟩
   · intro x hx v hv mm hmm
     have hv' : Xl.read Xl.Regs.empty fr₁ x = some v := by
       cases x with
       | reg r => simp [Loc.isCell] at hx
       | _ => simpa [Xl.read, resumed] using hv
     obtain ⟨mm', hmm', -, hdata⟩ := hcells₁ x hx v hv'
-    simp only [effCtx, hfr₁, ↓reduceIte] at hmm
     rw [hmm] at hmm'
     cases hmm'
     rw [cell_rsp hmm (c₂ := atSp a₁.sp) (by rw [hspNew]; rfl)]

@@ -117,11 +117,10 @@ def versionOddFuncFuel : Nat := 16
 def mergeJumpFuel : Nat := 128
 def mergeJumpPassFuel : Nat := 96
 def tailInlineFuel : Nat := 4
-def helperInlineFuel : Nat := 16
+def helperInlineFuel : Nat := 8
 def versionOddFuel : Nat := 6
 def ifConvFuel : Nat := 12
 def selfInlineFuel : Nat := 16
-def peelSplitFuel : Nat := 8
 def unrollFuel : Nat := 4
 def sinkLoadFuel : Nat := 64
 def sinkLoadPassFuel : Nat := 96
@@ -156,11 +155,8 @@ def findNextTailHelperSite (p : Program) : Option (FunId × Label) :=
     (findTailHelperSite p fi).map fun b => (fi, b)
 
 def findNextHelperSite (p : Program) : Option (FunId × Nat × Nat) :=
-  let hotFns := some (hotCallGraphFuncs p.funcs)
-  ((List.range p.funcs.size).findSome? fun fi =>
-    (findHelperCallSite p fi true hotFns).map fun (b, pos) => (fi, b, pos)).orElse fun _ =>
   (List.range p.funcs.size).findSome? fun fi =>
-    (findHelperCallSite p fi false hotFns).map fun (b, pos) => (fi, b, pos)
+    (findHelperCallSite p fi).map fun (b, pos) => (fi, b, pos)
 
 def findNextSelfSite (counts : Src.NatMap Nat) (p : Program) : Option (FunId × Nat × Nat) :=
   (List.range p.funcs.size).findSome? fun fi =>
@@ -179,14 +175,6 @@ def findNextIfConvSite (p : Program) : Option (FunId × Label) :=
     match p.funcs[fi]? with
     | none => none
     | some F => (findIfConvDiamondSite F).map fun b => (fi, b)
-
-def findNextPeelSplitSite (doneFns : Src.NatSet) (p : Program) :
-    Option (FunId × Label × List Label × Option (Lir.VReg × Lir.Word)) :=
-  (List.range p.funcs.size).findSome? fun fi =>
-    if doneFns.contains fi then none
-    else match p.funcs[fi]? with
-    | none => none
-    | some F => (findPeelSplitLoopSite F).map fun (h, fbs, g?) => (fi, h, fbs, g?)
 
 def findNextUnrollSite (doneFns : Src.NatSet) (p : Program) :
     Option (FunId × Label × Nat) :=
@@ -347,18 +335,6 @@ def inlineSelfLoop : Nat → Src.NatMap Nat → Program → Program
             inlineSelfLoop fuel (counts.insert fi (counts.getD fi 0 + 1)) (mergeJumpAt (runLocalAt p1 fi) fi)
           else p
 
-/-- Iterated bounded 1-iteration peel + fast/slow loop splitting (at most one loop per
-function), cleaning up with `runLocalAt` + `mergeJumpAt` after each step so invariant
-header/uniqueness checks hoist out of the fast loop and cold fallback calls vanish. -/
-def peelSplitLoop : Nat → Src.NatSet → Program → Program
-  | 0, _, p => p
-  | fuel + 1, doneFns, p =>
-      match findNextPeelSplitSite doneFns p with
-      | none => p
-      | some (fi, h, fastBacks, guard?) =>
-          let (p1, ch) := acceptFuncStep p fi (peelSplitLoopSite p fi h fastBacks guard?)
-          if ch then peelSplitLoop fuel (doneFns.insert fi) (mergeJumpAt (runLocalAt p1 fi) fi) else p
-
 /-- Iterated bounded hot-loop unrolling (`1 ≤ U ≤ 4`, at most one loop per function),
 cleaning up with `runLocalAt` + `mergeJumpAt` after each step. -/
 def unrollLoop : Nat → Src.NatSet → Program → Program
@@ -385,8 +361,7 @@ def unrollClock : Nat → Nat → Nat
 /-- Composed clock map for `Lir.Opt.run` (independent of input program `p`). -/
 def runClock (k : Nat) : Nat :=
   inlineClock tailInlineFuel
-    (inlineClock helperInlineFuel
-      (inlineClock selfInlineFuel (unrollClock peelSplitFuel (unrollClock unrollFuel k))))
+    (inlineClock helperInlineFuel (inlineClock selfInlineFuel (unrollClock unrollFuel k)))
 
 /-- Full verified Lir SSA + structural optimizer (`--opt`):
 1. Local validated SSA opt (`runLocal`: GVN/CSE, algebraic/parity/rotate/LEA simp, LICM, DSE, DCE)
@@ -397,9 +372,7 @@ def runClock (k : Nat) : Nat :=
 6. Multi-operand odd-fixnum loop versioning (`versionOddLoop`)
 7. Branchless diamond if-conversion (`ifConvLoop`)
 8. Bounded self-recursive peeling (`inlineSelfLoop`)
-9. Bounded 1-iteration peel + fast/slow loop splitting (`peelSplitLoop`)
-10. Bounded 2×–4× hot scalar loop unrolling (`unrollLoop`)
-11. Dead-load sinking (`sinkLoadPassLoop`) -/
+9. Bounded 2×–4× hot scalar loop unrolling (`unrollLoop`) -/
 def run (p : Program) : Program :=
   let p1 := runLocal p
   let p1m := mergeJumpPassLoop mergeJumpPassFuel .leaf p1
@@ -409,8 +382,7 @@ def run (p : Program) : Program :=
   let p4 := versionOddLoop versionOddFuel .leaf p3
   let p5 := ifConvLoop ifConvFuel p4
   let p6 := inlineSelfLoop selfInlineFuel .leaf p5
-  let p6p := peelSplitLoop peelSplitFuel .leaf p6
-  let p7 := unrollLoop unrollFuel .leaf p6p
+  let p7 := unrollLoop unrollFuel .leaf p6
   sinkLoadPassLoop sinkLoadPassFuel .leaf p7
 
 /-- Validate an externally supplied optimized `Lir.Program` certificate `cert`

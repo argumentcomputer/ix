@@ -2326,10 +2326,9 @@ theorem runLocal_wellFormed {p : Program} (hwf : p.wellFormed = true) :
     have hget : ((((List.range p.funcs.size).toArray.map pairFn).map Prod.fst))[fi]? =
         some (pairFn fi).1 := by
       have hsz : (((List.range p.funcs.size).toArray.map pairFn).map Prod.fst).size = p.funcs.size := by
-        rw [Array.size_map, Array.size_map, List.size_toArray, List.length_range]
+        simp
       rw [Array.getElem?_eq_getElem (by omega)]
-      apply congrArg some
-      rw [Array.getElem_map, Array.getElem_map, List.getElem_toArray, List.getElem_range]
+      simp [Array.getElem_map]
     have hpf : p.funcs[fi]? = some p.funcs[fi] := Array.getElem?_eq_getElem hltp
     change ((((List.range p.funcs.size).toArray.map pairFn).map Prod.fst))[fi]? = p.funcs[fi]? ∨
       checkFuncWf { funcs := (((List.range p.funcs.size).toArray.map pairFn).map Prod.fst), main := p.main } fi = true
@@ -2601,22 +2600,6 @@ private theorem unrollLoopSite_sameIfaceAt {p q : Program} {fi : FunId} {hLbl : 
             split at h
             · cases h; exact sameIfaceAt_of_set hpfi rfl rfl rfl
             · cases h
-
-private theorem peelSplitLoopSite_sameIfaceAt {p q : Program} {fi : FunId} {hLbl : Label}
-    {fastBacks : List Label} {guard? : Option (VReg × Word)}
-    (h : peelSplitLoopSite p fi hLbl fastBacks guard? = some q) : SameIfaceAt p q fi := by
-  unfold peelSplitLoopSite at h
-  cases hpfi : p.funcs[fi]? with
-  | none => simp [hpfi] at h
-  | some F =>
-      simp only [hpfi] at h
-      cases hcl : classifyLoopExits F hLbl with
-      | none => simp [hcl] at h
-      | some tup =>
-          simp only [hcl] at h
-          split at h
-          · cases h; exact sameIfaceAt_of_set hpfi rfl rfl rfl
-          · cases h
 
 private theorem mergeJumpSite_sameIfaceAt {p q : Program} {fi : FunId} {a b : Label}
     (h : mergeJumpSite p fi a b = some q) : SameIfaceAt p q fi := by
@@ -3263,48 +3246,6 @@ theorem inlineSelfLoop_sim : ∀ (fuel : Nat) (counts : Src.NatMap Nat) (p : Pro
                 (sim_eq_comp (eval_mono _ args mem ctx) h2m h3)))
         · exact sim_refl_clock (eval_mono p args mem ctx) (inlineClock_ge (fuel + 1))
 
-theorem peelSplitLoop_wellFormed : ∀ (fuel : Nat) (doneFns : Src.NatSet) {p : Program},
-    p.wellFormed = true → (peelSplitLoop fuel doneFns p).wellFormed = true
-  | 0, _, _, hwf => hwf
-  | fuel + 1, doneFns, p, hwf => by
-      unfold peelSplitLoop
-      split
-      · exact hwf
-      · rename_i fi h fastBacks guard? _
-        dsimp only
-        split
-        · exact peelSplitLoop_wellFormed fuel (doneFns.insert fi)
-            (mergeJumpAt_wellFormed (runLocalAt_wellFormed
-              (acceptFuncStep_wellFormed hwf fun _ h' => peelSplitLoopSite_sameIfaceAt h')))
-        · exact hwf
-
-theorem peelSplitLoop_sim : ∀ (fuel : Nat) (doneFns : Src.NatSet) (p : Program)
-    (args : List Word) (mem : X86.Memory) (ctx : Word),
-    Sem.Sim Eq (unrollClock fuel)
-      (fun k => eval p k args mem ctx)
-      (fun k => eval (peelSplitLoop fuel doneFns p) k args mem ctx)
-  | 0, _, p, args, mem, ctx => Sem.Sim.refl (fun _ => rfl) _
-  | fuel + 1, doneFns, p, args, mem, ctx => by
-      unfold peelSplitLoop
-      split
-      · exact sim_refl_clock (eval_mono p args mem ctx) (unrollClock_ge (fuel + 1))
-      · rename_i fi h fastBacks guard? _
-        dsimp only
-        split
-        · have h1 := acceptFuncStep_sim (fi := fi) (q? := peelSplitLoopSite p fi h fastBacks guard?)
-            (f := fun k => 4 * k + 3) (fun k => by omega)
-            fun _ h' => sim_clock_le (eval_mono p args mem ctx) (fun k => by omega)
-              (peelSplitLoopSite_sim h' args mem ctx)
-          have h2 := runLocalAt_sim (acceptFuncStep p fi (peelSplitLoopSite p fi h fastBacks guard?)).1 fi args mem ctx
-          have h2m := mergeJumpAt_sim (runLocalAt (acceptFuncStep p fi (peelSplitLoopSite p fi h fastBacks guard?)).1 fi) fi args mem ctx
-          have h3 := peelSplitLoop_sim fuel (doneFns.insert fi)
-            (mergeJumpAt (runLocalAt (acceptFuncStep p fi (peelSplitLoopSite p fi h fastBacks guard?)).1 fi) fi) args mem ctx
-          exact sim_clock_le (eval_mono p args mem ctx) (fun k => by simp only [unrollClock, id]; exact Nat.le_refl _)
-            (sim_eq_comp (eval_mono _ args mem ctx) h1
-              (sim_eq_comp (eval_mono _ args mem ctx) h2
-                (sim_eq_comp (eval_mono _ args mem ctx) h2m h3)))
-        · exact sim_refl_clock (eval_mono p args mem ctx) (unrollClock_ge (fuel + 1))
-
 theorem unrollLoop_wellFormed : ∀ (fuel : Nat) (doneFns : Src.NatSet) {p : Program},
     p.wellFormed = true → (unrollLoop fuel doneFns p).wellFormed = true
   | 0, _, _, hwf => hwf
@@ -3359,10 +3300,10 @@ theorem unrollLoop_sim : ∀ (fuel : Nat) (doneFns : Src.NatSet) (p : Program)
 theorem run_wellFormed {p : Program} (hwf : p.wellFormed = true) :
     (Lir.Opt.run p).wellFormed = true := by
   unfold Lir.Opt.run
-  exact sinkLoadPassLoop_wellFormed _ _ (unrollLoop_wellFormed _ _ (peelSplitLoop_wellFormed _ _
-    (inlineSelfLoop_wellFormed _ _ (ifConvLoop_wellFormed _ (versionOddLoop_wellFormed _ _
+  exact sinkLoadPassLoop_wellFormed _ _ (unrollLoop_wellFormed _ _ (inlineSelfLoop_wellFormed _ _
+    (ifConvLoop_wellFormed _ (versionOddLoop_wellFormed _ _
       (inlineHelpersLoop_wellFormed _ (inlineTailLoop_wellFormed _
-        (versionOddFuncLoop_wellFormed _ _ (mergeJumpPassLoop_wellFormed _ _ (runLocal_wellFormed hwf))))))))))
+        (versionOddFuncLoop_wellFormed _ _ (mergeJumpPassLoop_wellFormed _ _ (runLocal_wellFormed hwf)))))))))
 
 /-- **End-to-end clocked simulation for `Lir.Opt.run`** (with composed clock map `runClock`). -/
 theorem run_sim (p : Program) (args : List Word) (mem : X86.Memory) (ctx : Word) :
@@ -3377,8 +3318,7 @@ theorem run_sim (p : Program) (args : List Word) (mem : X86.Memory) (ctx : Word)
   let p4 := versionOddLoop versionOddFuel .leaf p3
   let p5 := ifConvLoop ifConvFuel p4
   let p6 := inlineSelfLoop selfInlineFuel .leaf p5
-  let p6p := peelSplitLoop peelSplitFuel .leaf p6
-  let p7 := unrollLoop unrollFuel .leaf p6p
+  let p7 := unrollLoop unrollFuel .leaf p6
   have h1 := runLocal_sim p args mem ctx
   have h1m := mergeJumpPassLoop_sim mergeJumpPassFuel .leaf p1 args mem ctx
   have h1v := versionOddFuncLoop_sim versionOddFuncFuel .leaf p1m args mem ctx
@@ -3387,8 +3327,7 @@ theorem run_sim (p : Program) (args : List Word) (mem : X86.Memory) (ctx : Word)
   have h4 := versionOddLoop_sim versionOddFuel .leaf p3 args mem ctx
   have h5 := ifConvLoop_sim ifConvFuel p4 args mem ctx
   have h6 := inlineSelfLoop_sim selfInlineFuel .leaf p5 args mem ctx
-  have h6p := peelSplitLoop_sim peelSplitFuel .leaf p6 args mem ctx
-  have h7 := unrollLoop_sim unrollFuel .leaf p6p args mem ctx
+  have h7 := unrollLoop_sim unrollFuel .leaf p6 args mem ctx
   have h8 := sinkLoadPassLoop_sim sinkLoadPassFuel .leaf p7 args mem ctx
   exact sim_clock_le (eval_mono p args mem ctx) (fun k => by simp only [runClock, id]; exact Nat.le_refl _)
     (sim_eq_comp (eval_mono _ args mem ctx) h1
@@ -3399,8 +3338,7 @@ theorem run_sim (p : Program) (args : List Word) (mem : X86.Memory) (ctx : Word)
               (sim_eq_comp (eval_mono _ args mem ctx) h4
                 (sim_eq_comp (eval_mono _ args mem ctx) h5
                   (sim_eq_comp (eval_mono _ args mem ctx) h6
-                    (sim_eq_comp (eval_mono _ args mem ctx) h6p
-                      (sim_eq_comp (eval_mono _ args mem ctx) h7 h8))))))))))
+                    (sim_eq_comp (eval_mono _ args mem ctx) h7 h8)))))))))
 
 /-- **End-to-end behaviour refinement for `Lir.Opt.run`.** -/
 theorem run_refines (p : Program) (args : List Word) (mem : X86.Memory) (ctx : Word) :
@@ -3440,14 +3378,11 @@ theorem validateCert_refines {p cert q : Program} (h : validateCert p cert = .ok
 /-- `Lir.Opt.runClock` is everywhere at least the identity clock. -/
 theorem runClock_ge (k : Nat) : k ≤ runClock k := by
   unfold runClock
-  have h0 := unrollClock_ge unrollFuel k
-  have h1 := unrollClock_ge peelSplitFuel (unrollClock unrollFuel k)
-  have h2 := inlineClock_ge selfInlineFuel (unrollClock peelSplitFuel (unrollClock unrollFuel k))
-  have h3 := inlineClock_ge helperInlineFuel
-    (inlineClock selfInlineFuel (unrollClock peelSplitFuel (unrollClock unrollFuel k)))
+  have h1 := unrollClock_ge unrollFuel k
+  have h2 := inlineClock_ge selfInlineFuel (unrollClock unrollFuel k)
+  have h3 := inlineClock_ge helperInlineFuel (inlineClock selfInlineFuel (unrollClock unrollFuel k))
   have h4 := inlineClock_ge tailInlineFuel
-    (inlineClock helperInlineFuel
-      (inlineClock selfInlineFuel (unrollClock peelSplitFuel (unrollClock unrollFuel k))))
+    (inlineClock helperInlineFuel (inlineClock selfInlineFuel (unrollClock unrollFuel k)))
   omega
 
 private theorem runLocal_sameIface (p : Program) : SameIface p (runLocal p) := by
@@ -3575,21 +3510,6 @@ private theorem inlineSelfLoop_sameIface : ∀ (fuel : Nat) (counts : Src.NatMap
             (inlineSelfLoop_sameIface fuel (counts.insert fi (counts.getD fi 0 + 1)) _)
         · exact SameIface.refl p
 
-private theorem peelSplitLoop_sameIface : ∀ (fuel : Nat) (doneFns : Src.NatSet) (p : Program),
-    SameIface p (peelSplitLoop fuel doneFns p)
-  | 0, _, p => SameIface.refl p
-  | fuel + 1, doneFns, p => by
-      unfold peelSplitLoop
-      split
-      · exact SameIface.refl p
-      · rename_i fi hLbl fastBacks guard? _
-        dsimp only
-        split
-        · exact (((acceptFuncStep_sameIfaceAt fun _ h => peelSplitLoopSite_sameIfaceAt h).1.trans
-            (runLocalAt_sameIface _ fi)).trans (mergeJumpAt_sameIface _ fi)).trans
-            (peelSplitLoop_sameIface fuel (doneFns.insert fi) _)
-        · exact SameIface.refl p
-
 private theorem unrollLoop_sameIface : ∀ (fuel : Nat) (doneFns : Src.NatSet) (p : Program),
     SameIface p (unrollLoop fuel doneFns p)
   | 0, _, p => SameIface.refl p
@@ -3610,12 +3530,11 @@ private theorem unrollLoop_sameIface : ∀ (fuel : Nat) (doneFns : Src.NatSet) (
 /-- `Lir.Opt.run` preserves `main`, `funcs.size`, and every function's calling
 convention, parameter list, and result count. -/
 theorem run_sameIface (p : Program) : SameIface p (Lir.Opt.run p) :=
-  ((((((((((runLocal_sameIface p).trans (mergeJumpPassLoop_sameIface _ _ _)).trans
+  (((((((((runLocal_sameIface p).trans (mergeJumpPassLoop_sameIface _ _ _)).trans
     (versionOddFuncLoop_sameIface _ _ _)).trans
     (inlineTailLoop_sameIface _ _)).trans
     (inlineHelpersLoop_sameIface _ _)).trans (versionOddLoop_sameIface _ _ _)).trans
     (ifConvLoop_sameIface _ _)).trans (inlineSelfLoop_sameIface _ _ _)).trans
-    (peelSplitLoop_sameIface _ _ _)).trans
     (unrollLoop_sameIface _ _ _)).trans (sinkLoadPassLoop_sameIface _ _ _)
 
 /-- `Lir.Opt.run` preserves every function's calling convention, parameters, and result count. -/
@@ -3868,24 +3787,6 @@ private theorem unrollLoopSite_withMain (p : Program) (g fi : FunId) (hLbl : Lab
                 dsimp only
                 split <;> rfl
 
-private theorem peelSplitLoopSite_withMain (p : Program) (g fi : FunId) (hLbl : Label)
-    (fastBacks : List Label) (guard? : Option (VReg × Word)) :
-    peelSplitLoopSite { p with main := g } fi hLbl fastBacks guard? =
-      (peelSplitLoopSite p fi hLbl fastBacks guard?).map fun q => { q with main := g } := by
-  cases p with
-  | mk funcs main =>
-      unfold peelSplitLoopSite
-      dsimp only
-      cases funcs[fi]? with
-      | none => rfl
-      | some F =>
-          dsimp only
-          cases classifyLoopExits F hLbl with
-          | none => rfl
-          | some tup =>
-              dsimp only
-              split <;> rfl
-
 private theorem findNextVersionOddFuncSite_withMain (doneFns : Src.NatSet) (p : Program) (g : FunId) :
     findNextVersionOddFuncSite doneFns { p with main := g } = findNextVersionOddFuncSite doneFns p := by
   cases p; unfold findNextVersionOddFuncSite; rfl
@@ -3917,10 +3818,6 @@ private theorem findNextVersionOddSite_withMain (doneFns : Src.NatSet) (p : Prog
 private theorem findNextIfConvSite_withMain (p : Program) (g : FunId) :
     findNextIfConvSite { p with main := g } = findNextIfConvSite p := by
   cases p; unfold findNextIfConvSite; rfl
-
-private theorem findNextPeelSplitSite_withMain (doneFns : Src.NatSet) (p : Program) (g : FunId) :
-    findNextPeelSplitSite doneFns { p with main := g } = findNextPeelSplitSite doneFns p := by
-  cases p; unfold findNextPeelSplitSite; rfl
 
 private theorem findNextUnrollSite_withMain (doneFns : Src.NatSet) (p : Program) (g : FunId) :
     findNextUnrollSite doneFns { p with main := g } = findNextUnrollSite doneFns p := by
@@ -4168,24 +4065,6 @@ private theorem inlineSelfLoop_withMain : ∀ (fuel : Nat) (counts : Src.NatMap 
             exact inlineSelfLoop_withMain fuel (counts.insert fi (counts.getD fi 0 + 1)) _ g
           · rfl
 
-private theorem peelSplitLoop_withMain : ∀ (fuel : Nat) (doneFns : Src.NatSet) (p : Program) (g : FunId),
-    peelSplitLoop fuel doneFns { p with main := g } = { peelSplitLoop fuel doneFns p with main := g }
-  | 0, _, _, _ => rfl
-  | fuel + 1, doneFns, p, g => by
-      unfold peelSplitLoop
-      rw [findNextPeelSplitSite_withMain]
-      cases findNextPeelSplitSite doneFns p with
-      | none => rfl
-      | some site =>
-          obtain ⟨fi, hLbl, fastBacks, guard?⟩ := site
-          dsimp only
-          rw [peelSplitLoopSite_withMain, acceptFuncStep_withMain]
-          dsimp only
-          split
-          · rw [runLocalAt_withMain, mergeJumpAt_withMain]
-            exact peelSplitLoop_withMain fuel (doneFns.insert fi) _ g
-          · rfl
-
 private theorem unrollLoop_withMain : ∀ (fuel : Nat) (doneFns : Src.NatSet) (p : Program) (g : FunId),
     unrollLoop fuel doneFns { p with main := g } = { unrollLoop fuel doneFns p with main := g }
   | 0, _, _, _ => rfl
@@ -4214,8 +4093,7 @@ theorem run_withMain {p : Program} {g : FunId}
   dsimp only
   rw [runLocal_withMain, mergeJumpPassLoop_withMain, versionOddFuncLoop_withMain,
       inlineTailLoop_withMain, inlineHelpersLoop_withMain, versionOddLoop_withMain,
-      ifConvLoop_withMain, inlineSelfLoop_withMain, peelSplitLoop_withMain,
-      unrollLoop_withMain, sinkLoadPassLoop_withMain]
+      ifConvLoop_withMain, inlineSelfLoop_withMain, unrollLoop_withMain, sinkLoadPassLoop_withMain]
 
 /-- **Multi-entry clocked simulation for `Lir.Opt.run`**: holds at any valid entry
 function `g` (`cx_init` or any exported root) with clock map `Lir.Opt.runClock`. -/

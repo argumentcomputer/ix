@@ -253,66 +253,16 @@ theorem foldl_insert_get {β γ : Type} (key : β → Nat) (val : β → γ) :
 
 /-! ## Emitted lengths -/
 
-theorem emitBridge_length (l : FrameLayout) (chk : Bool) (fail₂ : X86.BlockId)
-    (bridgeAt framedBase : Nat) (t : Lir.Label) :
-    (emitBridge l chk fail₂ bridgeAt framedBase t).length = if chk then 2 else 1 := by
-  cases chk <;> rfl
-
-theorem sum_replicate_nat (n k : Nat) : (List.replicate n k).sum = n * k := by
-  induction n with
-  | zero => simp
-  | succ n ih => simp [List.replicate_succ, ih, Nat.succ_mul, Nat.add_comm]
-
-theorem bridges_length (l : FrameLayout) (chk : Bool) (fail₂ : X86.BlockId)
-    (bridgeBase framedBase : Nat) (targets : List Lir.Label) :
-    ((targets.zipIdx.map fun (t, k) =>
-      emitBridge l chk fail₂ (bridgeBase + k * (if chk then 2 else 1)) framedBase t).flatten).length =
-      targets.length * (if chk then 2 else 1) := by
-  rw [List.length_flatten, List.map_map]
-  have hmap : (targets.zipIdx.map (List.length ∘ fun (t, k) =>
-      emitBridge l chk fail₂ (bridgeBase + k * (if chk then 2 else 1)) framedBase t)) =
-      List.replicate targets.length (if chk then 2 else 1) := by
-    apply List.ext_getElem
-    · simp
-    · intro i h1 h2
-      simp only [List.getElem_map, Function.comp_apply, List.getElem_zipIdx, List.getElem_replicate]
-      exact emitBridge_length ..
-  rw [hmap, sum_replicate_nat]
-
 /-- What `emitFunc` checked and emitted. -/
 theorem emitFunc_ok {funcs : NatMap (Nat × Nat)} {exit : Nat} {f : Func Loc} {l : FrameLayout} {a : Facts}
     {start : Nat} {blks : List X86.Block} (h : emitFunc funcs exit f l a start = .ok blks) :
     f.blocks.size ≠ 0 ∧ a.inArgsUsed ≤ a.inArgs ∧ (∀ b ∈ f.blocks.toList, 0 ∉ b.term.succs) ∧
-      ((ShrinkPlan.compute f l a = none ∧
-        ∃ body, f.blocks.toList.zipIdx.mapM (fun (b, lbl) =>
-            ((FnCtx.mk l a.inArgs (start + if FrameLayout.checked a l then 1 else 0) f.blocks.size funcs exit none).block
-              (if lbl == 0 then prologue l else []) b).mapError (s!"block {lbl}: " ++ ·)) = .ok body ∧
-          blks = (if FrameLayout.checked a l then
-            [stackCheck l (FnCtx.failBlock (FnCtx.mk l a.inArgs (start + 1) f.blocks.size funcs exit none) 2)
-              (UInt32.ofNat (start + 1))] else []) ++ body) ∨
-       (∃ plan preCode framedCode,
-          ShrinkPlan.compute f l a = some plan ∧
-          let chk := FrameLayout.checked a l
-          let stride := if chk then 2 else 1
-          let bridgeBase := start + plan.preLabels.length
-          let framedBase := bridgeBase + plan.targets.length * stride
-          let cPre : FnCtx := {
-            layout := FrameLayout.empty, inArgs := 0, labelBase := start,
-            labels := f.blocks.size, funcs, exit,
-            targetMap := some (preTargetMap plan start bridgeBase stride) }
-          let cFramed : FnCtx := {
-            layout := l, inArgs := a.inArgs, labelBase := framedBase,
-            labels := f.blocks.size, funcs, exit }
-          plan.preLabels.mapM (fun L =>
-            match f.blocks[L]? with
-            | some b => (cPre.block [] b).mapError (s!"pre-block {L}: " ++ ·)
-            | none => throw s!"pre-block {L} is missing") = .ok preCode ∧
-          f.blocks.toList.zipIdx.mapM (fun (b, lbl) =>
-            (cFramed.block [] b).mapError (s!"block {lbl}: " ++ ·)) = .ok framedCode ∧
-          blks = preCode ++
-            (plan.targets.zipIdx.map fun (t, k) =>
-              emitBridge l chk (cFramed.failBlock 2) (bridgeBase + k * stride) framedBase t).flatten ++
-            framedCode)) := by
+      ∃ body, f.blocks.toList.zipIdx.mapM (fun (b, lbl) =>
+          ((FnCtx.mk l a.inArgs (start + if FrameLayout.checked a l then 1 else 0) f.blocks.size funcs exit).block
+            (if lbl == 0 then prologue l else []) b).mapError (s!"block {lbl}: " ++ ·)) = .ok body ∧
+        blks = (if FrameLayout.checked a l then
+          [stackCheck l (FnCtx.failBlock (FnCtx.mk l a.inArgs (start + 1) f.blocks.size funcs exit) 2)
+            (UInt32.ofNat (start + 1))] else []) ++ body := by
   unfold emitFunc at h
   simp only [bind, Except.bind, pure, Except.pure] at h
   split at h
@@ -321,37 +271,20 @@ theorem emitFunc_ok {funcs : NatMap (Nat × Nat)} {exit : Nat} {f : Func Loc} {l
     · rename_i hin
       split at h
       · rename_i hsucc
-        have hno0 : ∀ b ∈ f.blocks.toList, 0 ∉ b.term.succs := by
-          intro b hb hm
-          simp at hsucc
-          obtain ⟨i, hi, hb'⟩ := List.getElem_of_mem hb
-          rw [Array.getElem_toList] at hb'
-          subst hb'
-          exact hsucc i (by simpa using hi) hm
-        cases hsw : ShrinkPlan.compute f l a with
-        | none =>
-          rw [hsw] at h
-          dsimp only at h
-          split at h
-          · cases h
-          · rename_i body hbody
-            simp only [Except.ok.injEq] at h
-            refine ⟨by simpa using hne, by simpa using hin, hno0, .inl ⟨rfl, body, ?_, ?_⟩⟩
-            · simpa using hbody
-            · rw [← h]
-              by_cases hc : FrameLayout.checked a l = true <;> simp [hc, FnCtx.failBlock]
-        | some plan =>
-          rw [hsw] at h
-          dsimp only at h
-          split at h
-          · cases h
-          · rename_i preCode hpre
-            split at h
-            · cases h
-            · rename_i framedCode hfr
-              simp only [Except.ok.injEq] at h
-              exact ⟨by simpa using hne, by simpa using hin, hno0,
-                .inr ⟨plan, preCode, framedCode, rfl, hpre, hfr, h.symm⟩⟩
+        split at h
+        · cases h
+        · rename_i body hbody
+          simp only [Except.ok.injEq] at h
+          refine ⟨by simpa using hne, by simpa using hin, ?_, body, ?_, ?_⟩
+          · intro b hb hm
+            simp at hsucc
+            obtain ⟨i, hi, hb'⟩ := List.getElem_of_mem hb
+            rw [Array.getElem_toList] at hb'
+            subst hb'
+            exact hsucc i (by simpa using hi) hm
+          · simpa using hbody
+          · rw [← h]
+            by_cases hc : FrameLayout.checked a l = true <;> simp [hc, FnCtx.failBlock]
       · cases h
     · cases h
   · cases h
@@ -359,15 +292,10 @@ theorem emitFunc_ok {funcs : NatMap (Nat × Nat)} {exit : Nat} {f : Func Loc} {l
 theorem emitFunc_length {funcs : NatMap (Nat × Nat)} {exit : Nat} {f : Func Loc} {l : FrameLayout} {a : Facts}
     {start : Nat} {blks : List X86.Block} (h : emitFunc funcs exit f l a start = .ok blks) :
     blks.length = funcBlocks f l a := by
-  obtain ⟨-, -, -, hcases⟩ := emitFunc_ok h
-  rcases hcases with ⟨hsw, body, hbody, rfl⟩ | ⟨plan, preCode, framedCode, hsw, hpre, hfr, rfl⟩
-  · have := (mapM_ok hbody).1
-    simp only [List.length_zipIdx, Array.length_toList] at this
-    by_cases hc : FrameLayout.checked a l = true <;> simp [hc, funcBlocks, hsw, this] <;> omega
-  · have h1 := (mapM_ok hpre).1
-    have h2 := (mapM_ok hfr).1
-    simp only [List.length_zipIdx, Array.length_toList] at h2
-    simp only [funcBlocks, hsw, List.length_append, h1, h2, bridges_length]
+  obtain ⟨-, -, -, body, hbody, rfl⟩ := emitFunc_ok h
+  have := (mapM_ok hbody).1
+  simp only [List.length_zipIdx, Array.length_toList] at this
+  by_cases hc : FrameLayout.checked a l = true <;> simp [hc, funcBlocks, this] <;> omega
 
 theorem wrapper_length {entry fail₃ : X86.BlockId} {reps : List ArgRep} {start : Nat} {blks : List X86.Block}
     (h : wrapper entry fail₃ reps start = .ok blks) : blks.length = wrapperBlocks reps := by

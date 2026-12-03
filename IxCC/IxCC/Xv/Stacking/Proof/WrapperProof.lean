@@ -102,8 +102,8 @@ theorem EntryBase.inStack {core₀ : Core} {retAddr : Word} {mem : Memory} {ctx 
   omega
 
 /-- After the wrapper's head, its call to `main` from core `C` (with `rsp =
-entrySp`) and `main`'s stack check and prologue (or direct frameless entry when
-shrink-wrapped), the invariant holds for `main`'s first state. -/
+entrySp`) and `main`'s stack check and prologue (the core, memory and holes
+they leave, as hypotheses), the invariant holds for `main`'s first state. -/
 theorem entry_match {S : Stk} {core₀ : Core} {retAddr ctx : Word} {mem : Memory}
     (base : EntryBase core₀ retAddr mem ctx) {args : List Word} (hlenA : args.length ≤ Xl.nArgRegs)
     {s₀ : Xl.State} (hs₀ : Xl.State.initial S.p args mem ctx = some s₀)
@@ -117,32 +117,29 @@ theorem entry_match {S : Stk} {core₀ : Core} {retAddr ctx : Word} {mem : Memor
     (hC_limit : C.memory.read64 (ctx - 56) = limitOf core₀ ctx)
     (hC_saves : ∀ i < 7, C.memory.read64? (entrySpOf core₀ + UInt64.ofNat (8 + 8 * i)) = .ok (saveWord core₀ retAddr i))
     {mf : Func Loc} {ml : FrameLayout} {mpl : Placed} (hfm : FnAt S S.p.main mf ml mpl) (hres : mf.results = 1)
-    {mfr : Bool} (hfrPlan : mfr = false → ∃ plan, shrinkOf mpl = some plan)
     {b0 : Block Loc} {codes0 : List (List Instr)} {post0 : List Instr} {t0 : X86.Terminator}
-    (hpos0 : ∀ fr, s₀.stack = [fr] →
-      XlPos S fr (calleeAct S S.p.main mf ml (entrySpOf core₀) C mfr) mf ml mpl b0 codes0 post0 t0)
+    (hpos0 : ∀ fr, s₀.stack = [fr] → XlPos S fr mf ml mpl b0 codes0 post0 t0)
     {core_f : Core} {holes_f : Holes}
-    (hf_rsp : core_f.readReg .rsp = entrySpOf core₀ - 8 - UInt64.ofNat (if mfr then ml.size else 0))
+    (hf_rsp : core_f.readReg .rsp = entrySpOf core₀ - 8 - UInt64.ofNat ml.size)
     (hf_regs : ∀ r, r ≠ .rsp → r ≠ .r11 → core_f.readReg r = C.readReg r)
     (hf_r11 : core_f.readReg .r11 ≠ C.readReg .r11 → GPR.r11 ∈ allowedChanges S.env S.p.main mf)
     (hf_r : core_f.memory.readable = C.memory.readable) (hf_w : core_f.memory.writable = C.memory.writable)
-    (hf_bytes : ∀ x, ¬((entrySpOf core₀ - 8 - UInt64.ofNat (if mfr then ml.size else 0)).toNat ≤ x.toNat ∧
+    (hf_bytes : ∀ x, ¬((entrySpOf core₀ - 8 - UInt64.ofNat ml.size).toNat ≤ x.toNat ∧
       x.toNat < (entrySpOf core₀).toNat) → core_f.memory.bytes x = C.memory.bytes x)
     (hf_ret : core_f.memory.read64 (entrySpOf core₀ - 8) = (callFrame C blk off).continuation.encode)
-    (hf_saves : ∀ r o, (r, o) ∈ (effLayout (calleeAct S S.p.main mf ml (entrySpOf core₀) C mfr) ml).saveOff →
-      core_f.memory.read64 (entrySpOf core₀ - 8 - UInt64.ofNat (if mfr then ml.size else 0) + UInt64.ofNat o) = C.readReg r)
+    (hf_saves : ∀ r o, (r, o) ∈ ml.saveOff →
+      core_f.memory.read64 (entrySpOf core₀ - 8 - UInt64.ofNat ml.size + UInt64.ofNat o) = C.readReg r)
     (hh : ∀ x, holes_f x → (entrySpOf core₀ - 8).toNat ≤ x.toNat ∧ x.toNat < (entrySpOf core₀).toNat)
-    (hsd : ∀ r o, (r, o) ∈ (effLayout (calleeAct S S.p.main mf ml (entrySpOf core₀) C mfr) ml).saveOff →
-      ReadableData holes_f (entrySpOf core₀ - 8 - UInt64.ofNat (if mfr then ml.size else 0) + UInt64.ofNat o) 8)
-    (hlow : (limitOf core₀ ctx).toNat ≤ (entrySpOf core₀ - 8 - UInt64.ofNat (if mfr then ml.size else 0)).toNat)
-    (hroom : mfr = true → mf.facts.calls = true → (limitOf core₀ ctx).toNat + slack ≤
-      (entrySpOf core₀ - 8 - UInt64.ofNat (if mfr then ml.size else 0)).toNat) :
+    (hsd : ∀ r o, (r, o) ∈ ml.saveOff →
+      ReadableData holes_f (entrySpOf core₀ - 8 - UInt64.ofNat ml.size + UInt64.ofNat o) 8)
+    (hlow : (limitOf core₀ ctx).toNat ≤ (entrySpOf core₀ - 8 - UInt64.ofNat ml.size).toNat)
+    (hroom : mf.facts.calls = true → (limitOf core₀ ctx).toNat + slack ≤
+      (entrySpOf core₀ - 8 - UInt64.ofNat ml.size).toNat) :
     ∃ fr₀, s₀.stack = [fr₀] ∧
       Match S (entryWrap core₀ retAddr ctx C blk off) s₀
-        (inFrame core_f (UInt32.ofNat (blockOf S.placed mpl (calleeAct S S.p.main mf ml (entrySpOf core₀) C mfr) 0))
-          (actOffsetOf mpl (calleeAct S S.p.main mf ml (entrySpOf core₀) C mfr) 0 0 codes0)
+        (inFrame core_f (UInt32.ofNat ((ctxOf S.placed mpl).labelBase + 0)) (offsetOf ml 0 0 codes0)
           [callFrame C blk off])
-        holes_f fr₀ (calleeAct S S.p.main mf ml (entrySpOf core₀) C mfr) (callFrame C blk off) [] := by
+        holes_f fr₀ (calleeAct S S.p.main mf ml (entrySpOf core₀) C) (callFrame C blk off) [] := by
   -- `main`'s first state
   simp only [Xl.State.initial, Option.bind_eq_bind, Option.bind_eq_some_iff, Xl.enter] at hs₀
   obtain ⟨⟨fr₀, regs₀⟩, ⟨mf', hmf', u, hguard, he⟩, hs₀⟩ := hs₀
@@ -168,26 +165,17 @@ theorem entry_match {S : Stk} {core₀ : Core} {retAddr ctx : Word} {mem : Memor
   have hL := base.limit_toNat
   have hkin : mf'.facts.inArgs = 0 := by rw [facts_inArgs, hplen]; omega
   have hdrop : args.drop Xl.nArgRegs = [] := List.drop_eq_nil_of_le hlenA
-  have hmlEffSz : (effLayout (calleeAct S S.p.main mf' ml (entrySpOf core₀) C mfr) ml).size = if mfr then ml.size else 0 := by
-    cases mfr <;> rfl
-  have hmlEffBd : (if mfr then ml.size else 0) + slack ≤ maxFrame := by
-    cases mfr with
-    | true => exact hgbd
-    | false => show 0 + slack ≤ maxFrame; simp [slack, maxFrame]
   have hR8 : (entrySpOf core₀ - 8).toNat = (entrySpOf core₀).toNat - 8 := sub8_toNat (by
     simp only [maxFrame, slack] at hlo; omega)
-  have hRc : (entrySpOf core₀ - 8 - UInt64.ofNat (if mfr then ml.size else 0)).toNat =
-      (entrySpOf core₀).toNat - 8 - (if mfr then ml.size else 0) := by
-    rw [sub_ofNat_toNat (by rw [hR8]; simp only [maxFrame, slack] at hlo hmlEffBd; omega), hR8]
+  have hRc : (entrySpOf core₀ - 8 - UInt64.ofNat ml.size).toNat = (entrySpOf core₀).toNat - 8 - ml.size := by
+    rw [sub_ofNat_toNat (by rw [hR8]; simp only [maxFrame, slack] at hlo hgbd; omega), hR8]
   have hstk : ∀ x, (entryWrap core₀ retAddr ctx C blk off).InStack x ↔ InEntryStack core₀ ctx x := fun x => base.inStack
   have hWtop : (entryWrap core₀ retAddr ctx C blk off).entrySp.toNat + 64 ≤ 2 ^ 64 := by simp only [entryWrap]; omega
   -- The frame on the stack
-  have gspan : FrameSpan (entryWrap core₀ retAddr ctx C blk off)
-      (entrySpOf core₀ - 8 - UInt64.ofNat (if mfr then ml.size else 0))
-      (effLayout (calleeAct S S.p.main mf' ml (entrySpOf core₀) C mfr) ml) mf'.facts.inArgs :=
-    ⟨hlow, by simp only [entryWrap]; rw [hmlEffSz, hRc, hkin]; simp only [maxFrame, slack] at hlo hmlEffBd; omega,
+  have gspan : FrameSpan (entryWrap core₀ retAddr ctx C blk off) (entrySpOf core₀ - 8 - UInt64.ofNat ml.size) ml mf'.facts.inArgs :=
+    ⟨hlow, by simp only [entryWrap]; rw [hRc, hkin]; simp only [maxFrame, slack] at hlo hgbd; omega,
       by rw [hkin]; omega, hWtop⟩
-  have hInFrame : ∀ x, (entrySpOf core₀ - 8 - UInt64.ofNat (if mfr then ml.size else 0)).toNat ≤ x.toNat →
+  have hInFrame : ∀ x, (entrySpOf core₀ - 8 - UInt64.ofNat ml.size).toNat ≤ x.toNat →
       x.toNat < (entrySpOf core₀).toNat → InEntryStack core₀ ctx x := fun x h₁ h₂ => by
     simp only [InEntryStack]; rw [hRc] at h₁; rw [hE] at h₂; rw [hL] at hlow; rw [hRc] at hlow; omega
   -- Bytes outside the stack and the context cells are the caller's.
@@ -212,8 +200,7 @@ theorem entry_match {S : Stk} {core₀ : Core} {retAddr ctx : Word} {mem : Memor
     rw [addr_toNat (by rw [addr_toNat (by omega)]; omega), addr_toNat (by omega)]
   -- The machine stack's facts
   have hentry : EntryFrame (entryWrap core₀ retAddr ctx C blk off).ctx (entryWrap core₀ retAddr ctx C blk off).entrySp (entryWrap core₀ retAddr ctx C blk off).core₀ (entryWrap core₀ retAddr ctx C blk off).retAddr
-      (inFrame core_f (UInt32.ofNat (blockOf S.placed mpl (calleeAct S S.p.main mf' ml (entrySpOf core₀) C mfr) 0))
-        (actOffsetOf mpl (calleeAct S S.p.main mf' ml (entrySpOf core₀) C mfr) 0 0 codes0)
+      (inFrame core_f (UInt32.ofNat ((ctxOf S.placed mpl).labelBase + 0)) (offsetOf ml 0 0 codes0)
         [callFrame C blk off]) holes_f := by
     refine ⟨?_, ?_, .inr ⟨[], callFrame C blk off, rfl, ?_, by simp⟩, fun i hi => ?_, fun i hi j hj hx => ?_, hreg15, ?_⟩
     · show core_f.memory.read64? (ctx - 64) = .ok (entrySpOf core₀)
@@ -234,10 +221,8 @@ theorem entry_match {S : Stk} {core₀ : Core} {retAddr ctx : Word} {mem : Memor
       omega
     · show core₀.readReg .rsp = entrySpOf core₀ + 56
       simp [entrySpOf]
-  have hglob : Global (entryWrap core₀ retAddr ctx C blk off) mem
-      (inFrame core_f (UInt32.ofNat (blockOf S.placed mpl (calleeAct S S.p.main mf' ml (entrySpOf core₀) C mfr) 0))
-        (actOffsetOf mpl (calleeAct S S.p.main mf' ml (entrySpOf core₀) C mfr) 0 0 codes0)
-        [callFrame C blk off]) holes_f := by
+  have hglob : Global (entryWrap core₀ retAddr ctx C blk off) mem (inFrame core_f (UInt32.ofNat ((ctxOf S.placed mpl).labelBase + 0))
+      (offsetOf ml 0 0 codes0) [callFrame C blk off]) holes_f := by
     refine ⟨fun x hx => ?_, fun i hi => ?_, fun i hi h => ?_, fun x hx => ?_, hentry, ?_, ?_, hWtop, ?_, ?_⟩
     · obtain ⟨a, b, c, d⟩ := base.stack x ((hstk x).1 hx)
       exact ⟨c, d, by show core_f.memory.readable x = true; rw [hrd]; exact a,
@@ -262,7 +247,7 @@ theorem entry_match {S : Stk} {core₀ : Core} {retAddr ctx : Word} {mem : Memor
   refine ⟨rfl, rfl, rfl, rfl, ⟨mf', ml, mpl, ?_⟩, ?_, hglob⟩
   · -- `main`'s running activation
     refine ⟨hfm, ⟨b0, codes0, post0, t0, hpos, rfl⟩, ⟨entryRegs_size args, ?_, hreg15, ?_, ?_, ?_⟩, hf_rsp,
-      ?_, ?_, ?_, fun hfrT hcallsM => hroom hfrT hcallsM, ?_, ?_⟩
+      ?_, ?_, ?_, hroom, ?_⟩
     · intro r hr v hv
       obtain ⟨i, hri, hvi⟩ := entryRegs_get hv
       have hrmem : r ∈ Lir.Conv.argRegs := List.mem_of_getElem? hri
@@ -297,16 +282,7 @@ theorem entry_match {S : Stk} {core₀ : Core} {retAddr ctx : Word} {mem : Memor
         have hv' : (args.drop Xl.nArgRegs)[i]? = some v := by simpa [Xl.read] using hv
         rw [hdrop] at hv'
         simp at hv'
-    · cases hmfr : mfr with
-      | true =>
-        simp only [effCtx, calleeAct, ↓reduceIte]
-        have gspanT : FrameSpan (entryWrap core₀ retAddr ctx C blk off) (entrySpOf core₀ - 8 - UInt64.ofNat ml.size) ml mf'.facts.inArgs := by
-          simpa [effLayout, calleeAct, hmfr] using gspan
-        exact frameCells_of hglob gs gspanT hfm.play hfm.pfacts (by rw [hmfr] at hf_rsp; exact hf_rsp)
-      | false =>
-        obtain ⟨plan, hplan⟩ := hfrPlan hmfr
-        simp only [effCtx, calleeAct, Bool.false_eq_true, ↓reduceIte, hplan]
-        exact frameCells_pre
+    · exact frameCells_of hglob gs gspan hfm.play hfm.pfacts hf_rsp
     · intro r hr hsp
       right
       by_cases h11 : r = .r11
@@ -316,17 +292,13 @@ theorem entry_match {S : Stk} {core₀ : Core} {retAddr ctx : Word} {mem : Memor
         · exact hne
         · exact absurd (hf_r11 hne) hr
       · exact hf_regs r hsp h11
-    · refine ⟨fun r o hro => ?_, fun r o hro => ?_, fun r hr => hr, ?_, ?_, rfl,
+    · refine ⟨fun r o hro => hf_saves r o hro, fun r o hro => hsd r o hro, fun r hr => hr, ?_, ?_, rfl,
         ?_, hlow, gspan.high, gspan.inBound⟩
-      · exact hf_saves r o hro
-      · exact hsd r o hro
-      · rw [hmlEffSz]
-        simp only [callFrame, calleeAct, hC_rsp]
+      · simp only [callFrame, calleeAct, hC_rsp]
         exact (UInt64.sub_add_cancel _ _).symm
       · simp only [callFrame, hC_rsp]
         exact hf_ret
-      · rw [hmlEffSz]
-        simp only [calleeAct, hRc, hE]; simp only [maxFrame, slack] at hlo hmlEffBd; omega
+      · simp only [calleeAct]; rw [hRc, hE]; simp only [maxFrame, slack] at hlo hgbd; omega
     · intro x hx v hv mm _
       cases x with
       | reg r => simp [Loc.isCell] at hx
@@ -338,25 +310,12 @@ theorem entry_match {S : Stk} {core₀ : Core} {retAddr ctx : Word} {mem : Memor
         simp at hv'
     · show ((args.drop Xl.nArgRegs).toArray).size = mf'.facts.inArgs
       rw [hkin, hdrop]; rfl
-    · intro hmfr0
-      obtain ⟨plan, hplan⟩ := hfrPlan hmfr0
-      have hsw : ShrinkPlan.compute mf' ml mf'.facts = some plan := by
-        simpa [shrinkOf, hfm.pfunc, hfm.play, hfm.pfacts] using hplan
-      have hspec := ShrinkPlan.valid_spec (ShrinkPlan.compute_valid hsw)
-      have h0mem : 0 ∈ plan.preLabels := List.mem_of_head? hspec.headZero
-      refine ⟨plan, hplan, h0mem, fun _ => entryRegs_r11_none args _, fun y hy => ?_⟩
-      cases y with
-      | reg r => simp [Loc.isCell] at hy
-      | slot i => simp [Xl.read]
-      | outArg i => simp [Xl.read]
-      | inArg i => simp only [Xl.read, List.getElem?_toArray, hdrop, List.getElem?_nil]
   · -- `main` returns to the wrapper.
     intro f l pl hf
     obtain ⟨e₁, e₂, -⟩ := hfm.unique hf
     subst e₁ e₂
     refine ⟨rfl, ?_, fun r _ => rfl, ⟨_, hfm.func, rfl⟩, hkin, hres⟩
-    rw [hmlEffSz]
     simp only [calleeAct, entryWrap]
-    rw [hRc]; simp only [maxFrame, slack] at hlo hmlEffBd; omega
+    rw [hRc]; simp only [maxFrame, slack] at hlo hgbd; omega
 
 end IxCC.Xv.Stacking.Proof

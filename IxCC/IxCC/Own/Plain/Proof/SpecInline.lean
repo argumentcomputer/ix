@@ -134,27 +134,28 @@ private theorem simpCodeFV_spec (P : Program) (cenv : Src.NatMap CtorInfo) :
       simp only [simpCodeFV, simpCode]
       cases simplifyCall P cenv maxSteps g as with
       | none =>
-        simp only [Option.getD_none, nextCEnv]
+        simp only [Option.getD_none]
         exact hstep (.call g as) (cenv.erase y) (simpCodeFV_spec P (cenv.erase y) body)
       | some r' =>
         simp only [Option.getD_some]
-        exact hstep r' (nextCEnv cenv y r') (simpCodeFV_spec P (nextCEnv cenv y r') body)
+        cases r' with
+        | ctor ci args => exact hstep (.ctor ci args) (cenv.insert y ci) (simpCodeFV_spec P (cenv.insert y ci) body)
+        | arg a => exact hstep (.arg a) (cenv.erase y) (simpCodeFV_spec P (cenv.erase y) body)
+        | proj z ck i => exact hstep (.proj z ck i) (cenv.erase y) (simpCodeFV_spec P (cenv.erase y) body)
+        | prim op ps => exact hstep (.prim op ps) (cenv.erase y) (simpCodeFV_spec P (cenv.erase y) body)
+        | call h bs => exact hstep (.call h bs) (cenv.erase y) (simpCodeFV_spec P (cenv.erase y) body)
     | ctor ci args =>
       simp only [simpCodeFV, simpCode]
-      exact hstep (.ctor ci args) (nextCEnv cenv y (.ctor ci args))
-        (simpCodeFV_spec P (nextCEnv cenv y (.ctor ci args)) body)
+      exact hstep (.ctor ci args) (cenv.insert y ci) (simpCodeFV_spec P (cenv.insert y ci) body)
     | arg a =>
       simp only [simpCodeFV, simpCode]
-      exact hstep (.arg a) (nextCEnv cenv y (.arg a))
-        (simpCodeFV_spec P (nextCEnv cenv y (.arg a)) body)
+      exact hstep (.arg a) (cenv.erase y) (simpCodeFV_spec P (cenv.erase y) body)
     | proj z ck i =>
       simp only [simpCodeFV, simpCode]
-      exact hstep (.proj z ck i) (nextCEnv cenv y (.proj z ck i))
-        (simpCodeFV_spec P (nextCEnv cenv y (.proj z ck i)) body)
+      exact hstep (.proj z ck i) (cenv.erase y) (simpCodeFV_spec P (cenv.erase y) body)
     | prim op ps =>
       simp only [simpCodeFV, simpCode]
-      exact hstep (.prim op ps) (nextCEnv cenv y (.prim op ps))
-        (simpCodeFV_spec P (nextCEnv cenv y (.prim op ps)) body)
+      exact hstep (.prim op ps) (cenv.erase y) (simpCodeFV_spec P (cenv.erase y) body)
   | .jp j ps rec b body => by
     simp only [simpCodeFV, simpCode]
     have ihb := simpCodeFV_spec P (eraseAll cenv ps) b
@@ -171,66 +172,17 @@ private theorem simpCodeFV_spec (P : Program) (cenv : Src.NatMap CtorInfo) :
     refine ⟨rfl, fun x => ?_⟩
     simp only [simpCodeFV, simpCode, usesVar, contains_addArgsSet, contains_leaf, Bool.or_false]
   | .case s alts d => by
-    have hfallback :
-        (let (alts', altsFV) := simpAltsFV P cenv alts
-         let (d', dFV) := simpOptFV P cenv d
-         (Code.case s alts' d', (unionSet altsFV dFV).insert s)).1 =
-          Code.case s (simpAlts P cenv alts) (simpOpt P cenv d) ∧
-        ∀ x,
-          (let (alts', altsFV) := simpAltsFV P cenv alts
-           let (d', dFV) := simpOptFV P cenv d
-           (Code.case s alts' d', (unionSet altsFV dFV).insert s)).2.contains x =
-            usesVar x (Code.case s (simpAlts P cenv alts) (simpOpt P cenv d)) := by
-      have iha := simpAltsFV_spec P cenv alts
-      have ihd := simpOptFV_spec P cenv d
-      rcases hfa : simpAltsFV P cenv alts with ⟨alts', altsFV⟩
-      rcases hfd : simpOptFV P cenv d with ⟨d', dFV⟩
-      rw [hfa] at iha; rw [hfd] at ihd
-      obtain ⟨ha1, ha2⟩ := iha
-      obtain ⟨hd1, hd2⟩ := ihd
-      dsimp only at ha1 ha2 hd1 hd2 ⊢
-      refine ⟨by rw [ha1, hd1], fun x => ?_⟩
-      simp only [usesVar, contains_insert, contains_unionSet, ha2 x, hd2 x, Bool.or_assoc]
     simp only [simpCodeFV, simpCode]
-    cases cenv.get? s with
-    | none => exact hfallback
-    | some ci =>
-      dsimp only
-      by_cases hnn : isNonNatCtor P.known ci = true
-      · simp only [hnn, ↓reduceIte]
-        have hkn := simpCaseAltsFV_spec P cenv ci.key alts
-        cases hfk : simpCaseAltsFV P cenv ci.key alts with
-        | none =>
-          rw [hfk] at hkn
-          cases hk2 : simpCaseAlts P cenv ci.key alts with
-          | none =>
-            have ihd := simpOptFV_spec P cenv d
-            rcases hfd : simpOptFV P cenv d with ⟨d', dFV⟩
-            rw [hfd] at ihd
-            obtain ⟨hd1, hd2⟩ := ihd
-            dsimp only at hd1 hd2 ⊢
-            cases d' with
-            | some dc' =>
-              rw [← hd1] at hd2 ⊢; dsimp only
-              refine ⟨rfl, fun x => ?_⟩
-              simpa [optUsesVar] using hd2 x
-            | none =>
-              rw [← hd1]; dsimp only
-              have iha := simpAltsFV_spec P cenv alts
-              rcases hfa : simpAltsFV P cenv alts with ⟨alts', altsFV⟩
-              rw [hfa] at iha
-              obtain ⟨ha1, ha2⟩ := iha
-              dsimp only at ha1 ha2 ⊢
-              refine ⟨by rw [ha1], fun x => ?_⟩
-              simp only [usesVar, optUsesVar, contains_insert, ha2 x, Bool.or_false]
-          | some _ => rw [hk2] at hkn; cases hkn
-        | some res =>
-          rw [hfk] at hkn
-          cases hk2 : simpCaseAlts P cenv ci.key alts with
-          | none => rw [hk2] at hkn; cases hkn
-          | some b' => rw [hk2] at hkn; exact hkn
-      · simp only [hnn, Bool.false_eq_true, ↓reduceIte]
-        exact hfallback
+    have iha := simpAltsFV_spec P cenv alts
+    have ihd := simpOptFV_spec P cenv d
+    rcases hfa : simpAltsFV P cenv alts with ⟨alts', altsFV⟩
+    rcases hfd : simpOptFV P cenv d with ⟨d', dFV⟩
+    rw [hfa] at iha; rw [hfd] at ihd
+    obtain ⟨ha1, ha2⟩ := iha
+    obtain ⟨hd1, hd2⟩ := ihd
+    dsimp only at ha1 ha2 hd1 hd2 ⊢
+    refine ⟨by rw [ha1, hd1], fun x => ?_⟩
+    simp only [usesVar, contains_insert, contains_unionSet, ha2 x, hd2 x, Bool.or_assoc]
   | .ret a => by
     refine ⟨rfl, fun x => ?_⟩
     simp only [simpCodeFV, simpCode, usesVar, contains_addArgSet, contains_leaf, Bool.or_false]
@@ -252,27 +204,13 @@ private theorem simpCodeFV_spec (P : Program) (cenv : Src.NatMap CtorInfo) :
         refine ⟨rfl, fun x => ?_⟩
         simp only [usesVar, rhsUsesVar, argUsesVar, contains_addArgsSet, contains_leaf, Bool.or_false]
         by_cases hx : x = 0 <;> simp [hx]
-      | ctor ci as' =>
+      | ctor _ _ =>
         refine ⟨rfl, fun x => ?_⟩
-        simp only [usesVar, rhsUsesVar, argUsesVar, contains_addArgsSet, contains_leaf, Bool.or_false]
-        by_cases hx : x = 0 <;> simp [hx]
+        simp only [usesVar, contains_addArgsSet, contains_leaf, Bool.or_false]
       | proj _ _ _ =>
         refine ⟨rfl, fun x => ?_⟩
         simp only [usesVar, contains_addArgsSet, contains_leaf, Bool.or_false]
   | .trap => ⟨rfl, fun _ => rfl⟩
-
-private theorem simpCaseAltsFV_spec (P : Program) (cenv : Src.NatMap CtorInfo) (key : Key.CtorKey) :
-    ∀ (alts : List Alt),
-      match simpCaseAltsFV P cenv key alts, simpCaseAlts P cenv key alts with
-      | none, none => True
-      | some res, some b' => res.1 = b' ∧ ∀ x, res.2.contains x = usesVar x b'
-      | _, _ => False
-  | [] => trivial
-  | .mk ak ab :: rest => by
-    simp only [simpCaseAltsFV, simpCaseAlts]
-    by_cases h : ak = key
-    · simp only [h, ↓reduceIte]; exact simpCodeFV_spec P cenv ab
-    · simp only [h, ↓reduceIte]; exact simpCaseAltsFV_spec P cenv key rest
 
 private theorem simpAltsFV_spec (P : Program) (cenv : Src.NatMap CtorInfo) :
     ∀ (alts : List Alt),
@@ -477,31 +415,6 @@ private theorem cenvOk_erase {cenv : Src.NatMap CtorInfo} {ρ : Env}
   · rw [nm_get?_erase_ne hyx] at hy
     rw [nm_get?_insert_ne hyx]
     exact h y cy hy
-
-private theorem cenvOk_nextCEnv_arg {P : Program} {cenv : Src.NatMap CtorInfo} {ρ : Env}
-    (h : CEnvOk cenv ρ) (x : Var) (a : Arg) {v : Val}
-    (hok : evalRhs P ρ (.arg a) = .ok v) :
-    CEnvOk (nextCEnv cenv x (.arg a)) (ρ.insert x v) := by
-  cases a with
-  | lit _ | erased => exact cenvOk_erase h x v
-  | var y =>
-    simp only [nextCEnv]
-    cases hcy : cenv.get? y with
-    | none => exact cenvOk_erase h x v
-    | some ci =>
-      obtain ⟨vs, hρy⟩ := h y ci hcy
-      simp only [evalRhs, Arg.eval, hρy, Result.ofOption, Result.ok.injEq] at hok
-      subst hok
-      exact cenvOk_insert_ctor h x ci vs
-
-@[simp] private theorem nextCEnv_ctor (cenv : Src.NatMap CtorInfo) (x : Var) (ci : CtorInfo) (as : List Arg) :
-    nextCEnv cenv x (.ctor ci as) = cenv.insert x ci := rfl
-@[simp] private theorem nextCEnv_prim (cenv : Src.NatMap CtorInfo) (x : Var) (op : Lam.Prim) (as : List Arg) :
-    nextCEnv cenv x (.prim op as) = cenv.erase x := rfl
-@[simp] private theorem nextCEnv_call (cenv : Src.NatMap CtorInfo) (x : Var) (g : FunId) (as : List Arg) :
-    nextCEnv cenv x (.call g as) = cenv.erase x := rfl
-@[simp] private theorem nextCEnv_proj (cenv : Src.NatMap CtorInfo) (x y : Var) (ck : Key.CtorKey) (i : Nat) :
-    nextCEnv cenv x (.proj y ck i) = cenv.erase x := rfl
 
 private theorem cenvOk_eraseAll_bindAll :
     ∀ {ps : List Var} {vs : List Val} {cenv : Src.NatMap CtorInfo} {ρ : Env},
@@ -926,49 +839,6 @@ private theorem asCtor_nonNat {known : Lam.Known} {ci : CtorInfo} {vs : List Val
     (_h : isNonNatCtor known ci = true) :
     (Val.ctor ci vs).asCtor known = some (ci.key, vs) := by
   simp only [Val.asCtor]
-
-private theorem simpCaseAlts_eq (P : Program) (cenv : Src.NatMap CtorInfo) (key : Key.CtorKey) :
-    ∀ (alts : List Alt),
-      simpCaseAlts P cenv key alts = (findAlt key alts none).map (simpCode P cenv)
-  | [] => rfl
-  | .mk ak ab :: rest => by
-    simp only [simpCaseAlts, findAlt]
-    by_cases h : ak = key
-    · simp [h]
-    · simp [h, simpCaseAlts_eq P cenv key rest]
-
-private theorem simpOpt_eq (P : Program) (cenv : Src.NatMap CtorInfo) :
-    ∀ (d : Option Code), simpOpt P cenv d = d.map (simpCode P cenv)
-  | none => rfl
-  | some _ => rfl
-
-private theorem findAlt_split (key : Key.CtorKey) :
-    ∀ (alts : List Alt) (d : Option Code),
-      findAlt key alts d = match findAlt key alts none with
-        | some arm => some arm
-        | none => d
-  | [], _ => rfl
-  | .mk ak ab :: rest, d => by
-    simp only [findAlt]
-    by_cases h : ak = key
-    · simp [h]
-    · simp [h, findAlt_split key rest d]
-
-private theorem findAlt_size_le (key : Key.CtorKey) :
-    ∀ {alts : List Alt} {d : Option Code} {arm : Code},
-      findAlt key alts d = some arm →
-      arm.size ≤ Code.altsSize alts + Code.optSize d
-  | [], none, _, h => by simp [findAlt] at h
-  | [], some c, arm, h => by
-    simp only [findAlt, Option.some.injEq] at h; subst h; simp [Code.altsSize, Code.optSize]
-  | .mk ak ab :: rest, d, arm, h => by
-    simp only [findAlt] at h
-    by_cases hkeq : ak = key
-    · simp only [hkeq, ↓reduceIte, Option.some.injEq] at h; subst h
-      simp [Code.altsSize]; omega
-    · simp only [hkeq, ↓reduceIte] at h
-      have ih := findAlt_size_le key h
-      simp [Code.altsSize]; omega
 
 private theorem eval_matchSimple (P : Program) (k : Nat) {ρ : Env} {ps : List Var} {as : List Arg}
     {vs : List Val} {c : Code} {sb : SimpleBody}
@@ -1631,7 +1501,7 @@ private theorem eval_forward_step (P : Program) (k : Nat)
         simp only [simpCode]
         cases hsimp : simplifyCall P cenv maxSteps g as with
         | none =>
-          simp only [Option.getD_none, nextCEnv_call, isDroppableRhs, Bool.false_and, Bool.false_eq_true, ↓reduceIte, eval]
+          simp only [Option.getD_none, isDroppableRhs, Bool.false_and, Bool.false_eq_true, ↓reduceIte, eval]
           simp only [eval] at hnt
           cases hev : evalArgs ρ as with
           | none => exact .stuck
@@ -1665,7 +1535,7 @@ private theorem eval_forward_step (P : Program) (k : Nat)
               · rw [hst]; exact .stuck
               · cases rhs' with
                 | prim op pargs =>
-                  dsimp only [nextCEnv] at hspec ⊢; rw [hspec] at hnt ⊢
+                  dsimp only at hspec; rw [hspec] at hnt ⊢
                   by_cases hdrop : (isDroppableRhs (.prim op pargs) && !usesVar x (simpCode P (cenv.erase x) body)) = true
                   · simp only [hdrop, ↓reduceIte]
                     simp only [Bool.and_eq_true, Bool.not_eq_true'] at hdrop
@@ -1679,20 +1549,20 @@ private theorem eval_forward_step (P : Program) (k : Nat)
                         (cenvOk_erase hcenv x v) hJ hbn)
                 | arg a' =>
                   dsimp only at hspec; rw [hspec] at hnt ⊢
-                  by_cases hdrop : (isDroppableRhs (.arg a') && !usesVar x (simpCode P (nextCEnv cenv x (.arg a')) body)) = true
+                  by_cases hdrop : (isDroppableRhs (.arg a') && !usesVar x (simpCode P (cenv.erase x) body)) = true
                   · simp only [hdrop, ↓reduceIte]
                     simp only [Bool.and_eq_true, Bool.not_eq_true'] at hdrop
                     exact refines_drop_rhs P k ρ J₁ J₂ x (.arg a') body _ hdrop.1 hdrop.2
-                      (fun v hok hbn => ih (nextCEnv cenv x (.arg a')) body (ρ.insert x v) J₁ J₂ hbodySz
-                        (cenvOk_nextCEnv_arg hcenv x a' hok) hJ hbn) hnt
+                      (fun v _ hbn => ih (cenv.erase x) body (ρ.insert x v) J₁ J₂ hbodySz
+                        (cenvOk_erase hcenv x v) hJ hbn) hnt
                   · simp only [hdrop, Bool.false_eq_true, ↓reduceIte, eval, evalRhs_run]
                     exact refines_of_ne_timeout_bind hnt
                       (fun _ => Result.Refines.refl (fun _ => rfl))
-                      (fun v hok hbn => ih (nextCEnv cenv x (.arg a')) body (ρ.insert x v) J₁ J₂ hbodySz
-                        (cenvOk_nextCEnv_arg hcenv x a' hok) hJ hbn)
+                      (fun v _ hbn => ih (cenv.erase x) body (ρ.insert x v) J₁ J₂ hbodySz
+                        (cenvOk_erase hcenv x v) hJ hbn)
                 | call h as' =>
                   dsimp only at hspec
-                  simp only [nextCEnv_call, isDroppableRhs, Bool.false_and, Bool.false_eq_true, ↓reduceIte, eval]
+                  simp only [isDroppableRhs, Bool.false_and, Bool.false_eq_true, ↓reduceIte, eval]
                   rw [hspec] at hnt ⊢
                   cases hev' : evalArgs ρ as' with
                   | none => exact .stuck
@@ -1703,7 +1573,7 @@ private theorem eval_forward_step (P : Program) (k : Nat)
                       (fun v _ hbn => ih (cenv.erase x) body (ρ.insert x v) J₁ J₂ hbodySz
                         (cenvOk_erase hcenv x v) hJ hbn)
                 | ctor ci cargs =>
-                  dsimp only [nextCEnv] at hspec ⊢; rw [hspec] at hnt ⊢
+                  dsimp only at hspec; rw [hspec] at hnt ⊢
                   by_cases hdrop : (isDroppableRhs (.ctor ci cargs) && !usesVar x (simpCode P (cenv.insert x ci) body)) = true
                   · simp only [hdrop, ↓reduceIte]
                     simp only [Bool.and_eq_true, Bool.not_eq_true'] at hdrop
@@ -1718,7 +1588,7 @@ private theorem eval_forward_step (P : Program) (k : Nat)
                 | proj _ _ _ => exact False.elim hspec
             · rw [hst]; exact .stuck
       | ctor ci as =>
-        simp only [simpCode, nextCEnv_ctor]
+        simp only [simpCode]
         simp only [eval] at hnt ⊢
         by_cases hdrop : (isDroppableRhs (.ctor ci as) && !usesVar x (simpCode P (cenv.insert x ci) body)) = true
         · simp only [hdrop, ↓reduceIte]
@@ -1734,19 +1604,19 @@ private theorem eval_forward_step (P : Program) (k : Nat)
       | arg a =>
         simp only [simpCode]
         simp only [eval] at hnt ⊢
-        by_cases hdrop : (isDroppableRhs (.arg a) && !usesVar x (simpCode P (nextCEnv cenv x (.arg a)) body)) = true
+        by_cases hdrop : (isDroppableRhs (.arg a) && !usesVar x (simpCode P (cenv.erase x) body)) = true
         · simp only [hdrop, ↓reduceIte]
           simp only [Bool.and_eq_true, Bool.not_eq_true'] at hdrop
           exact refines_drop_rhs P k ρ J₁ J₂ x (.arg a) body _ hdrop.1 hdrop.2
-            (fun v hok hbn => ih (nextCEnv cenv x (.arg a)) body (ρ.insert x v) J₁ J₂ hbodySz
-              (cenvOk_nextCEnv_arg hcenv x a hok) hJ hbn) hnt
+            (fun v _ hbn => ih (cenv.erase x) body (ρ.insert x v) J₁ J₂ hbodySz
+              (cenvOk_erase hcenv x v) hJ hbn) hnt
         · simp only [hdrop, Bool.false_eq_true, ↓reduceIte, eval, evalRhs_run]
           exact refines_of_ne_timeout_bind hnt
             (fun _ => Result.Refines.refl (fun _ => rfl))
-            (fun v hok hbn => ih (nextCEnv cenv x (.arg a)) body (ρ.insert x v) J₁ J₂ hbodySz
-              (cenvOk_nextCEnv_arg hcenv x a hok) hJ hbn)
+            (fun v _ hbn => ih (cenv.erase x) body (ρ.insert x v) J₁ J₂ hbodySz
+              (cenvOk_erase hcenv x v) hJ hbn)
       | prim op as =>
-        simp only [simpCode, nextCEnv_prim]
+        simp only [simpCode]
         simp only [eval] at hnt ⊢
         by_cases hdrop : (isDroppableRhs (.prim op as) && !usesVar x (simpCode P (cenv.erase x) body)) = true
         · simp only [hdrop, ↓reduceIte]
@@ -1760,7 +1630,7 @@ private theorem eval_forward_step (P : Program) (k : Nat)
             (fun v _ hbn => ih (cenv.erase x) body (ρ.insert x v) J₁ J₂ hbodySz
               (cenvOk_erase hcenv x v) hJ hbn)
       | proj y ck i =>
-        simp only [simpCode, nextCEnv_proj, isDroppableRhs, Bool.false_and, Bool.false_eq_true, ↓reduceIte, eval, evalRhs_run]
+        simp only [simpCode, isDroppableRhs, Bool.false_and, Bool.false_eq_true, ↓reduceIte, eval, evalRhs_run]
         simp only [eval] at hnt
         exact refines_of_ne_timeout_bind hnt
           (fun _ => Result.Refines.refl (fun _ => rfl))
@@ -1819,78 +1689,39 @@ private theorem eval_forward_step (P : Program) (k : Nat)
                   (cenvOk_eraseAll_bindAll hcenvJ) (simpJRel_after hje hr) hnt
             · simp only [hlen, ↓reduceIte]; exact .stuck
     | case s alts d =>
-      have hCaseFallback :
-          Result.Refines Eq (eval P k ρ J₁ (.case s alts d))
-            (eval (run P) k ρ J₂ (.case s (simpAlts P cenv alts) (simpOpt P cenv d))) := by
-        simp only [eval, run_known] at hnt ⊢
-        cases hs : ρ.get? s with
+      simp only [simpCode, eval, run_known] at hnt ⊢
+      cases hs : ρ.get? s with
+      | none => exact .stuck
+      | some v =>
+        rw [hs] at hnt; dsimp only at hnt ⊢
+        cases hac : v.asCtor P.known with
         | none => exact .stuck
-        | some v =>
-          rw [hs] at hnt; dsimp only at hnt ⊢
-          cases hac : v.asCtor P.known with
-          | none => exact .stuck
-          | some kv =>
-            obtain ⟨key, _⟩ := kv; rw [hac] at hnt; dsimp only at hnt ⊢
-            have hAlts : ∀ (as' : List Alt),
-                Code.altsSize as' + Code.optSize d + jweight J₁ ≤ m →
-                evalAlts P k ρ J₁ key as' d ≠ .timeout →
-                Result.Refines Eq (evalAlts P k ρ J₁ key as' d)
-                  (evalAlts (run P) k ρ J₂ key (simpAlts P cenv as') (simpOpt P cenv d)) := by
-              intro as'; induction as' with
-              | nil =>
+        | some kv =>
+          obtain ⟨key, _⟩ := kv; rw [hac] at hnt; dsimp only at hnt ⊢
+          have hAlts : ∀ (as' : List Alt),
+              Code.altsSize as' + Code.optSize d + jweight J₁ ≤ m →
+              evalAlts P k ρ J₁ key as' d ≠ .timeout →
+              Result.Refines Eq (evalAlts P k ρ J₁ key as' d)
+                (evalAlts (run P) k ρ J₂ key (simpAlts P cenv as') (simpOpt P cenv d)) := by
+            intro as'; induction as' with
+            | nil =>
+              intro hsz hnt'
+              cases d with
+              | none => simp only [evalAlts, simpAlts, simpOpt]; exact .stuck
+              | some dc =>
+                simp only [evalAlts, simpAlts, simpOpt] at hnt' ⊢
+                exact ih cenv dc ρ J₁ J₂ (by simp [Code.optSize] at hsz; omega) hcenv hJ hnt'
+            | cons alt rest ihA =>
+              cases alt with
+              | mk ak ab =>
                 intro hsz hnt'
-                cases d with
-                | none => simp only [evalAlts, simpAlts, simpOpt]; exact .stuck
-                | some dc =>
-                  simp only [evalAlts, simpAlts, simpOpt] at hnt' ⊢
-                  exact ih cenv dc ρ J₁ J₂ (by simp [Code.optSize] at hsz; omega) hcenv hJ hnt'
-              | cons alt rest ihA =>
-                cases alt with
-                | mk ak ab =>
-                  intro hsz hnt'
-                  simp only [simpAlts, evalAlts] at hnt' ⊢
-                  by_cases hkeq : ak = key
-                  · simp only [hkeq, ↓reduceIte] at hnt' ⊢
-                    exact ih cenv ab ρ J₁ J₂ (by simp [Code.altsSize] at hsz; omega) hcenv hJ hnt'
-                  · simp only [hkeq, ↓reduceIte] at hnt' ⊢
-                    exact ihA (by simp [Code.altsSize] at hsz; omega) hnt'
-            exact hAlts alts (by simp [Code.size] at hm; omega) hnt
-      simp only [simpCode]
-      cases hcs : cenv.get? s with
-      | none => exact hCaseFallback
-      | some ci =>
-        dsimp only
-        by_cases hnn : isNonNatCtor P.known ci = true
-        · simp only [hnn, ↓reduceIte]
-          rw [simpCaseAlts_eq, simpOpt_eq]
-          have hfold : ∀ arm, findAlt ci.key alts d = some arm →
-              Result.Refines Eq (eval P k ρ J₁ (.case s alts d))
-                (eval (run P) k ρ J₂ (simpCode P cenv arm)) := by
-            intro arm hfa
-            obtain ⟨fvs, hρs⟩ := hcenv s ci hcs
-            have hsrcEq : eval P k ρ J₁ (.case s alts d) = eval P k ρ J₁ arm := by
-              simp only [eval, hρs, asCtor_nonNat hnn]
-              exact evalAlts_findAlt P k ρ J₁ ci.key alts d arm hfa
-            rw [hsrcEq] at hnt ⊢
-            have harmSz := findAlt_size_le ci.key hfa
-            exact ih cenv arm ρ J₁ J₂ (by simp [Code.size] at hm; omega) hcenv hJ hnt
-          cases hfa : findAlt ci.key alts none with
-          | some arm =>
-            simp only [Option.map_some]
-            exact hfold arm (by rw [findAlt_split, hfa])
-          | none =>
-            simp only [Option.map_none]
-            cases hd : d with
-            | some arm =>
-              simp only [Option.map_some]
-              rw [← hd]
-              exact hfold arm (by rw [findAlt_split, hfa, hd])
-            | none =>
-              simp only [Option.map_none]
-              rw [← hd]
-              simpa [hd, simpOpt] using hCaseFallback
-        · simp only [hnn, Bool.false_eq_true, ↓reduceIte]
-          exact hCaseFallback
+                simp only [simpAlts, evalAlts] at hnt' ⊢
+                by_cases hkeq : ak = key
+                · simp only [hkeq, ↓reduceIte] at hnt' ⊢
+                  exact ih cenv ab ρ J₁ J₂ (by simp [Code.altsSize] at hsz; omega) hcenv hJ hnt'
+                · simp only [hkeq, ↓reduceIte] at hnt' ⊢
+                  exact ihA (by simp [Code.altsSize] at hsz; omega) hnt'
+          exact hAlts alts (by simp [Code.size] at hm; omega) hnt
     | ret a =>
       simp only [simpCode, eval]; exact Result.Refines.refl (fun _ => rfl)
     | tcall g as =>
@@ -1940,15 +1771,9 @@ private theorem eval_forward_step (P : Program) (k : Nat)
                 | trap => exact .trap
                 | timeout => exact .timeout
                 | resource f => exact .resource f
-              | ctor ci cargs =>
-                dsimp only at hspec
-                simp only [eval, hev, evalRhs_run]; rw [hspec]
-                cases evalRhs P ρ (.ctor ci cargs) with
-                | ok v => simp [Arg.eval, nm_get?_insert_self, Result.ofOption]; exact .ok rfl
-                | stuck => exact .stuck
-                | trap => exact .trap
-                | timeout => exact .timeout
-                | resource f => exact .resource f
+              | ctor _ _ =>
+                simp only [eval, hev]
+                exact hCallLe k (Nat.le_refl k) g vs hnt
               | proj _ _ _ => exact False.elim hspec
           · simp only [eval, hev, hst]; exact .stuck
     | trap => simp only [simpCode, eval]; exact .trap
@@ -2148,7 +1973,7 @@ private theorem eval_not_timeout_step (P : Program) (k : Nat)
           dsimp only
           cases hsimp : simplifyCall P cenv maxSteps g as with
           | none =>
-            simp only [hsimp, Option.getD_none, nextCEnv_call, isDroppableRhs, Bool.false_and, Bool.false_eq_true,
+            simp only [hsimp, Option.getD_none, isDroppableRhs, Bool.false_and, Bool.false_eq_true,
               ↓reduceIte, eval, hev] at hnt
             have hcn : evalCall (run P) k g vs ≠ .timeout := by
               intro hto; rw [hto] at hnt; exact hnt rfl
@@ -2229,7 +2054,7 @@ private theorem eval_not_timeout_step (P : Program) (k : Nat)
             · rw [hst]; intro hc; cases hc
             · cases rhs' with
               | prim op pargs =>
-                dsimp only [nextCEnv] at hspec hnt; rw [hspec]
+                dsimp only at hspec; rw [hspec]
                 by_cases hdrop : (isDroppableRhs (.prim op pargs) && !usesVar x (simpCode P (cenv.erase x) body)) = true
                 · simp only [hdrop, ↓reduceIte] at hnt
                   simp only [Bool.and_eq_true, Bool.not_eq_true'] at hdrop
@@ -2246,23 +2071,23 @@ private theorem eval_not_timeout_step (P : Program) (k : Nat)
                   | timeout => rw [hpr] at hnt; exact absurd rfl hnt
               | arg a' =>
                 dsimp only at hspec; rw [hspec]
-                by_cases hdrop : (isDroppableRhs (.arg a') && !usesVar x (simpCode P (nextCEnv cenv x (.arg a')) body)) = true
+                by_cases hdrop : (isDroppableRhs (.arg a') && !usesVar x (simpCode P (cenv.erase x) body)) = true
                 · simp only [hdrop, ↓reduceIte] at hnt
                   simp only [Bool.and_eq_true, Bool.not_eq_true'] at hdrop
-                  exact hDropHelp (.arg a') (nextCEnv cenv x (.arg a')) hdrop.1 hdrop.2
-                    (fun v hok => cenvOk_nextCEnv_arg hcenv x a' hok) hnt
+                  exact hDropHelp (.arg a') (cenv.erase x) hdrop.1 hdrop.2
+                    (fun v _ => cenvOk_erase hcenv x v) hnt
                 · simp only [hdrop, Bool.false_eq_true, ↓reduceIte, eval, evalRhs_run] at hnt
                   cases hpr : evalRhs P ρ (.arg a') with
                   | ok v =>
                     rw [hpr] at hnt
                     exact eval_ne_timeout_mono P (ρ.insert x v) J₁ body hsBodyLe
-                      (ih (nextCEnv cenv x (.arg a')) body (ρ.insert x v) J₁ J₂ hbodySz
-                        (cenvOk_nextCEnv_arg hcenv x a' hpr) hJ hbodyBm hJb hnt)
+                      (ih (cenv.erase x) body (ρ.insert x v) J₁ J₂ hbodySz
+                        (cenvOk_erase hcenv x v) hJ hbodyBm hJb hnt)
                   | stuck | trap | resource _ => intro hc; cases hc
                   | timeout => rw [hpr] at hnt; exact absurd rfl hnt
               | call h as' =>
                 dsimp only at hspec
-                simp only [nextCEnv_call, isDroppableRhs, Bool.false_and, Bool.false_eq_true, ↓reduceIte, eval] at hnt
+                simp only [isDroppableRhs, Bool.false_and, Bool.false_eq_true, ↓reduceIte, eval] at hnt
                 rw [hspec]
                 cases hev' : evalArgs ρ as' with
                 | none => intro hc; cases hc
@@ -2337,7 +2162,7 @@ private theorem eval_not_timeout_step (P : Program) (k : Nat)
                             exact absurd htc ((eval_and_call_ne_resource (run P) f (s - d)).1 h vs')
                       · simp [evalCall, hf, hlen]
               | ctor ci cargs =>
-                dsimp only [nextCEnv] at hspec hnt; rw [hspec]
+                dsimp only at hspec; rw [hspec]
                 by_cases hdrop : (isDroppableRhs (.ctor ci cargs) && !usesVar x (simpCode P (cenv.insert x ci) body)) = true
                 · simp only [hdrop, ↓reduceIte] at hnt
                   simp only [Bool.and_eq_true, Bool.not_eq_true'] at hdrop
@@ -2353,7 +2178,7 @@ private theorem eval_not_timeout_step (P : Program) (k : Nat)
                   | timeout => rw [hpr] at hnt; exact absurd rfl hnt
               | proj _ _ _ => exact False.elim hspec
       | ctor ci as =>
-        simp only [simpCode, nextCEnv_ctor] at hnt
+        simp only [simpCode] at hnt
         simp only [eval]
         by_cases hdrop : (isDroppableRhs (.ctor ci as) && !usesVar x (simpCode P (cenv.insert x ci) body)) = true
         · simp only [hdrop, ↓reduceIte] at hnt
@@ -2371,21 +2196,21 @@ private theorem eval_not_timeout_step (P : Program) (k : Nat)
       | arg a =>
         simp only [simpCode] at hnt
         simp only [eval]
-        by_cases hdrop : (isDroppableRhs (.arg a) && !usesVar x (simpCode P (nextCEnv cenv x (.arg a)) body)) = true
+        by_cases hdrop : (isDroppableRhs (.arg a) && !usesVar x (simpCode P (cenv.erase x) body)) = true
         · simp only [hdrop, ↓reduceIte] at hnt
           simp only [Bool.and_eq_true, Bool.not_eq_true'] at hdrop
-          exact hDropHelp (.arg a) (nextCEnv cenv x (.arg a)) hdrop.1 hdrop.2 (fun v hok => cenvOk_nextCEnv_arg hcenv x a hok) hnt
+          exact hDropHelp (.arg a) (cenv.erase x) hdrop.1 hdrop.2 (fun v _ => cenvOk_erase hcenv x v) hnt
         · simp only [hdrop, Bool.false_eq_true, ↓reduceIte, eval, evalRhs_run] at hnt
           cases hr : evalRhs P ρ (.arg a) with
           | ok v =>
             rw [hr] at hnt
             exact eval_ne_timeout_mono P (ρ.insert x v) J₁ body hsBodyLe
-              (ih (nextCEnv cenv x (.arg a)) body (ρ.insert x v) J₁ J₂ hbodySz
-                (cenvOk_nextCEnv_arg hcenv x a hr) hJ hbodyBm hJb hnt)
+              (ih (cenv.erase x) body (ρ.insert x v) J₁ J₂ hbodySz
+                (cenvOk_erase hcenv x v) hJ hbodyBm hJb hnt)
           | stuck | trap | resource _ => intro hc; cases hc
           | timeout => rw [hr] at hnt; exact absurd rfl hnt
       | prim op as =>
-        simp only [simpCode, nextCEnv_prim] at hnt
+        simp only [simpCode] at hnt
         simp only [eval]
         by_cases hdrop : (isDroppableRhs (.prim op as) && !usesVar x (simpCode P (cenv.erase x) body)) = true
         · simp only [hdrop, ↓reduceIte] at hnt
@@ -2401,7 +2226,7 @@ private theorem eval_not_timeout_step (P : Program) (k : Nat)
           | stuck | trap | resource _ => intro hc; cases hc
           | timeout => rw [hr] at hnt; exact absurd rfl hnt
       | proj y ck i =>
-        simp only [simpCode, nextCEnv_proj, isDroppableRhs, Bool.false_and, Bool.false_eq_true, ↓reduceIte, eval, evalRhs_run] at hnt
+        simp only [simpCode, isDroppableRhs, Bool.false_and, Bool.false_eq_true, ↓reduceIte, eval, evalRhs_run] at hnt
         simp only [eval]
         cases hr : evalRhs P ρ (.proj y ck i) with
         | ok v =>
@@ -2490,104 +2315,57 @@ private theorem eval_not_timeout_step (P : Program) (k : Nat)
                     (cenvOk_eraseAll_bindAll hcenvJ) (simpJRel_after hje hr) hjbl.1 hjbl.2 hnt)
             · simp only [hlen, ↓reduceIte]; intro hc; cases hc
     | case s' alts d =>
-      have hCaseFallback :
-          eval (run P) k ρ J₂ (.case s' (simpAlts P cenv alts) (simpOpt P cenv d)) ≠ .timeout →
-          eval P s ρ J₁ (.case s' alts d) ≠ .timeout := by
-        intro hntF
-        simp only [eval, run_known] at hntF ⊢
-        cases hs : ρ.get? s' with
+      simp only [simpCode, eval, run_known] at hnt ⊢
+      cases hs : ρ.get? s' with
+      | none => intro hc; cases hc
+      | some v =>
+        rw [hs] at hnt; dsimp only at hnt ⊢
+        cases hac : v.asCtor P.known with
         | none => intro hc; cases hc
-        | some v =>
-          rw [hs] at hntF; dsimp only at hntF ⊢
-          cases hac : v.asCtor P.known with
-          | none => intro hc; cases hc
-          | some kv =>
-            obtain ⟨key, _⟩ := kv; rw [hac] at hntF; dsimp only at hntF ⊢
-            have hAlts : ∀ (as' : List Alt),
-                Code.altsSize as' + Code.optSize d + jweight J₁ ≤ m →
-                Code.altsSize as' + Code.optSize d + jweight J₁ ≤ maxBodySz P →
-                Code.altsSize as' + Code.optSize d + jweight J₁ ≤ (Code.case s' alts d).size + jweight J₁ →
-                evalAlts (run P) k ρ J₂ key (simpAlts P cenv as') (simpOpt P cenv d) ≠ .timeout →
-                evalAlts P s ρ J₁ key as' d ≠ .timeout := by
-              intro as'; induction as' with
-              | nil =>
+        | some kv =>
+          obtain ⟨key, _⟩ := kv; rw [hac] at hnt; dsimp only at hnt ⊢
+          have hAlts : ∀ (as' : List Alt),
+              Code.altsSize as' + Code.optSize d + jweight J₁ ≤ m →
+              Code.altsSize as' + Code.optSize d + jweight J₁ ≤ maxBodySz P →
+              Code.altsSize as' + Code.optSize d + jweight J₁ ≤ (Code.case s' alts d).size + jweight J₁ →
+              evalAlts (run P) k ρ J₂ key (simpAlts P cenv as') (simpOpt P cenv d) ≠ .timeout →
+              evalAlts P s ρ J₁ key as' d ≠ .timeout := by
+            intro as'; induction as' with
+            | nil =>
+              intro hsz hbm' hle hnt'
+              cases d with
+              | none => simp only [evalAlts]; intro hc; cases hc
+              | some dc =>
+                simp only [evalAlts, simpAlts, simpOpt] at hnt' ⊢
+                exact eval_ne_timeout_mono P ρ J₁ dc
+                  (by
+                    have hmul := mul_steps_le (a := dc.size + jweight J₁)
+                      (b := (Code.case s' alts (some dc)).size + jweight J₁)
+                      (by simp [Code.optSize] at hle; omega)
+                    simp only [s]; omega)
+                  (ih cenv dc ρ J₁ J₂ (by simp [Code.optSize] at hsz; omega)
+                    hcenv hJ (by simp [Code.optSize] at hbm'; omega) hJb hnt')
+            | cons alt rest ihA =>
+              cases alt with
+              | mk ak ab =>
                 intro hsz hbm' hle hnt'
-                cases d with
-                | none => simp only [evalAlts]; intro hc; cases hc
-                | some dc =>
-                  simp only [evalAlts, simpAlts, simpOpt] at hnt' ⊢
-                  exact eval_ne_timeout_mono P ρ J₁ dc
+                simp only [simpAlts, evalAlts] at hnt' ⊢
+                by_cases hkeq : ak = key
+                · simp only [hkeq, ↓reduceIte] at hnt' ⊢
+                  exact eval_ne_timeout_mono P ρ J₁ ab
                     (by
-                      have hmul := mul_steps_le (a := dc.size + jweight J₁)
-                        (b := (Code.case s' alts (some dc)).size + jweight J₁)
-                        (by simp [Code.optSize] at hle; omega)
+                      have hmul := mul_steps_le (a := ab.size + jweight J₁)
+                        (b := (Code.case s' alts d).size + jweight J₁)
+                        (by simp [Code.altsSize] at hle; omega)
                       simp only [s]; omega)
-                    (ih cenv dc ρ J₁ J₂ (by simp [Code.optSize] at hsz; omega)
-                      hcenv hJ (by simp [Code.optSize] at hbm'; omega) hJb hnt')
-              | cons alt rest ihA =>
-                cases alt with
-                | mk ak ab =>
-                  intro hsz hbm' hle hnt'
-                  simp only [simpAlts, evalAlts] at hnt' ⊢
-                  by_cases hkeq : ak = key
-                  · simp only [hkeq, ↓reduceIte] at hnt' ⊢
-                    exact eval_ne_timeout_mono P ρ J₁ ab
-                      (by
-                        have hmul := mul_steps_le (a := ab.size + jweight J₁)
-                          (b := (Code.case s' alts d).size + jweight J₁)
-                          (by simp [Code.altsSize] at hle; omega)
-                        simp only [s]; omega)
-                      (ih cenv ab ρ J₁ J₂ (by simp [Code.altsSize] at hsz; omega)
-                        hcenv hJ (by simp [Code.altsSize] at hbm'; omega) hJb hnt')
-                  · simp only [hkeq, ↓reduceIte] at hnt' ⊢
-                    exact ihA (by simp [Code.altsSize] at hsz; omega)
-                      (by simp [Code.altsSize] at hbm'; omega)
-                      (by simp [Code.altsSize] at hle; omega) hnt'
-            exact hAlts alts (by simp [Code.size] at hm; omega)
-              (by simp [Code.size] at hbm; omega) (by simp [Code.size]) hntF
-      simp only [simpCode] at hnt
-      cases hcs : cenv.get? s' with
-      | none => rw [hcs] at hnt; exact hCaseFallback hnt
-      | some ci =>
-        rw [hcs] at hnt; dsimp only at hnt
-        by_cases hnn : isNonNatCtor P.known ci = true
-        · simp only [hnn, ↓reduceIte] at hnt
-          rw [simpCaseAlts_eq, simpOpt_eq] at hnt
-          have hfold : ∀ arm, findAlt ci.key alts d = some arm →
-              eval (run P) k ρ J₂ (simpCode P cenv arm) ≠ .timeout →
-              eval P s ρ J₁ (.case s' alts d) ≠ .timeout := by
-            intro arm hfa hntA
-            obtain ⟨fvs, hρs⟩ := hcenv s' ci hcs
-            have hsrcEq : eval P s ρ J₁ (.case s' alts d) = eval P s ρ J₁ arm := by
-              simp only [eval, hρs, asCtor_nonNat hnn]
-              exact evalAlts_findAlt P s ρ J₁ ci.key alts d arm hfa
-            rw [hsrcEq]
-            have harmSz := findAlt_size_le ci.key hfa
-            exact eval_ne_timeout_mono P ρ J₁ arm
-              (by
-                have hmul := mul_steps_le (a := arm.size + jweight J₁)
-                  (b := (Code.case s' alts d).size + jweight J₁)
-                  (by simp [Code.size]; omega)
-                simp only [s]; omega)
-              (ih cenv arm ρ J₁ J₂ (by simp [Code.size] at hm; omega)
-                hcenv hJ (by simp [Code.size] at hbm; omega) hJb hntA)
-          cases hfa : findAlt ci.key alts none with
-          | some arm =>
-            rw [hfa] at hnt; simp only [Option.map_some] at hnt
-            exact hfold arm (by rw [findAlt_split, hfa]) hnt
-          | none =>
-            rw [hfa] at hnt; simp only [Option.map_none] at hnt
-            cases hd : d with
-            | some arm =>
-              rw [hd] at hnt; simp only [Option.map_some] at hnt
-              rw [← hd]
-              exact hfold arm (by rw [findAlt_split, hfa, hd]) hnt
-            | none =>
-              rw [hd] at hnt; simp only [Option.map_none] at hnt
-              rw [← hd]
-              exact hCaseFallback (by simpa [hd, simpOpt] using hnt)
-        · simp only [hnn, Bool.false_eq_true, ↓reduceIte] at hnt
-          exact hCaseFallback hnt
+                    (ih cenv ab ρ J₁ J₂ (by simp [Code.altsSize] at hsz; omega)
+                      hcenv hJ (by simp [Code.altsSize] at hbm'; omega) hJb hnt')
+                · simp only [hkeq, ↓reduceIte] at hnt' ⊢
+                  exact ihA (by simp [Code.altsSize] at hsz; omega)
+                    (by simp [Code.altsSize] at hbm'; omega)
+                    (by simp [Code.altsSize] at hle; omega) hnt'
+          exact hAlts alts (by simp [Code.size] at hm; omega)
+            (by simp [Code.size] at hbm; omega) (by simp [Code.size]) hnt
     | ret a =>
       simp only [eval]; cases Arg.eval ρ a <;> simp [Result.ofOption]
     | tcall g as =>

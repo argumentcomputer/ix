@@ -216,7 +216,7 @@ def findMergeJumpSite (F : Func) : Option (Label × Label) :=
             match F.blocks[b]? with
             | none => none
             | some blkB =>
-                if blkA.body.size + blkB.body.size ≤ 128 then
+                if blkA.body.size + blkB.body.size ≤ 64 then
                   match mergeJumpMode F a b with
                   | some true => some (a, b)
                   | some false =>

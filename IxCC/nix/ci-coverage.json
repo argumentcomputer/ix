@@ -1985,7 +1985,7 @@
  "25b3b80d67a7914097ce5f0317b44dbb0fb883c68bad46d2cadc8931441e53d5",
  "correct_axiom_count": 289,
  "baseline":
- "e2866f04d: Wave 6 (K4 packed+LIR peel/ror + Own TRMC/SpecConstCtor + Xv shrink-wrap)",
+ "e2866f04d: Wave 6 lean (ArrayInline dual-channel FieldTree + Xv/Alloc cold-call isolation)",
  "axiom_sha256":
  "3fbe6f7aecdc42bce672df6ac078519ad3974fb9bd9c217c6d2e30ef236689fd",
  "axiom_count": 8357}

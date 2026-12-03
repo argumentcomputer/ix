@@ -23,7 +23,7 @@ namespace IxCC.Own.Plain.SpecInline
 open IxCC.Fir
 
 /-- Maximum chained call reductions performed at a single call site. -/
-def maxSteps : Nat := 8
+def maxSteps : Nat := 4
 
 /-- Whether all variable IDs in `xs` are pairwise distinct. -/
 def allDistinct : List Var → Bool
@@ -179,57 +179,31 @@ def isDroppableRhs : Rhs → Bool
   | .arg _ => true
   | _ => false
 
-/-- Update `cenv` after binding `x := r'`, propagating known constructors through `.ctor` and `.arg (.var y)`. -/
-def nextCEnv (cenv : Src.NatMap CtorInfo) (x : Var) : Rhs → Src.NatMap CtorInfo
-  | .ctor ci _ => cenv.insert x ci
-  | .arg (.var y) =>
-    match cenv.get? y with
-    | some ci => cenv.insert x ci
-    | none => cenv.erase x
-  | _ => cenv.erase x
-
 mutual
-/-- Rewrite known-ctor dispatch calls, leaf wrappers, known-ctor `case`s, and dead pure bindings in `Code`. -/
+/-- Rewrite known-ctor dispatch calls, leaf wrappers, and dead pure bindings in `Code`. -/
 def simpCode (P : Program) (cenv : Src.NatMap CtorInfo) : Code → Code
   | .bind x r body =>
     let r' := match r with
       | .call g as => (simplifyCall P cenv maxSteps g as).getD r
       | _ => r
-    let cenv' := nextCEnv cenv x r'
+    let cenv' := match r' with
+      | .ctor ci _ => cenv.insert x ci
+      | _ => cenv.erase x
     let body' := simpCode P cenv' body
     if isDroppableRhs r' && !usesVar x body' then body'
     else .bind x r' body'
   | .jp j ps rec b body =>
     .jp j ps rec (simpCode P (eraseAll cenv ps) b) (simpCode P cenv body)
   | .jmp j as => .jmp j as
-  | .case s alts d =>
-    match cenv.get? s with
-    | some ci =>
-      if isNonNatCtor P.known ci then
-        match simpCaseAlts P cenv ci.key alts with
-        | some b' => b'
-        | none =>
-          match simpOpt P cenv d with
-          | some d' => d'
-          | none => .case s (simpAlts P cenv alts) none
-      else .case s (simpAlts P cenv alts) (simpOpt P cenv d)
-    | none => .case s (simpAlts P cenv alts) (simpOpt P cenv d)
+  | .case s alts d => .case s (simpAlts P cenv alts) (simpOpt P cenv d)
   | .ret a => .ret a
   | .tcall g as =>
     match simplifyCall P cenv maxSteps g as with
     | some (.call h as') => .tcall h as'
     | some (.arg a') => .ret a'
     | some (.prim op as') => .bind 0 (.prim op as') (.ret (.var 0))
-    | some (.ctor ci as') => .bind 0 (.ctor ci as') (.ret (.var 0))
     | _ => .tcall g as
   | .trap => .trap
-
-def simpCaseAlts (P : Program) (cenv : Src.NatMap CtorInfo) (key : Key.CtorKey) :
-    List Alt → Option Code
-  | [] => none
-  | .mk ak ab :: rest =>
-    if ak = key then some (simpCode P cenv ab)
-    else simpCaseAlts P cenv key rest
 
 def simpAlts (P : Program) (cenv : Src.NatMap CtorInfo) : List Alt → List Alt
   | [] => []
@@ -276,7 +250,9 @@ def simpCodeFV (P : Program) (cenv : Src.NatMap CtorInfo) : Code → Code × Src
     let r' := match r with
       | .call g as => (simplifyCall P cenv maxSteps g as).getD r
       | _ => r
-    let cenv' := nextCEnv cenv x r'
+    let cenv' := match r' with
+      | .ctor ci _ => cenv.insert x ci
+      | _ => cenv.erase x
     let (body', bodyFV) := simpCodeFV P cenv' body
     if isDroppableRhs r' && !bodyFV.contains x then (body', bodyFV)
     else (.bind x r' body', addRhsSet (bodyFV.erase x) r')
@@ -286,41 +262,17 @@ def simpCodeFV (P : Program) (cenv : Src.NatMap CtorInfo) : Code → Code × Src
     (.jp j ps rec b' body', unionSet (eraseAllSet bFV ps) bodyFV)
   | .jmp j as => (.jmp j as, addArgsSet .leaf as)
   | .case s alts d =>
-    match cenv.get? s with
-    | some ci =>
-      if isNonNatCtor P.known ci then
-        match simpCaseAltsFV P cenv ci.key alts with
-        | some res => res
-        | none =>
-          match simpOptFV P cenv d with
-          | (some d', dFV) => (d', dFV)
-          | (none, _) =>
-            let (alts', altsFV) := simpAltsFV P cenv alts
-            (.case s alts' none, altsFV.insert s)
-      else
-        let (alts', altsFV) := simpAltsFV P cenv alts
-        let (d', dFV) := simpOptFV P cenv d
-        (.case s alts' d', (unionSet altsFV dFV).insert s)
-    | none =>
-      let (alts', altsFV) := simpAltsFV P cenv alts
-      let (d', dFV) := simpOptFV P cenv d
-      (.case s alts' d', (unionSet altsFV dFV).insert s)
+    let (alts', altsFV) := simpAltsFV P cenv alts
+    let (d', dFV) := simpOptFV P cenv d
+    (.case s alts' d', (unionSet altsFV dFV).insert s)
   | .ret a => (.ret a, addArgSet .leaf a)
   | .tcall g as =>
     match simplifyCall P cenv maxSteps g as with
     | some (.call h as') => (.tcall h as', addArgsSet .leaf as')
     | some (.arg a') => (.ret a', addArgSet .leaf a')
     | some (.prim op as') => (.bind 0 (.prim op as') (.ret (.var 0)), addArgsSet .leaf as')
-    | some (.ctor ci as') => (.bind 0 (.ctor ci as') (.ret (.var 0)), addArgsSet .leaf as')
     | _ => (.tcall g as, addArgsSet .leaf as)
   | .trap => (.trap, .leaf)
-
-def simpCaseAltsFV (P : Program) (cenv : Src.NatMap CtorInfo) (key : Key.CtorKey) :
-    List Alt → Option (Code × Src.NatSet)
-  | [] => none
-  | .mk ak ab :: rest =>
-    if ak = key then some (simpCodeFV P cenv ab)
-    else simpCaseAltsFV P cenv key rest
 
 def simpAltsFV (P : Program) (cenv : Src.NatMap CtorInfo) : List Alt → List Alt × Src.NatSet
   | [] => ([], .leaf)

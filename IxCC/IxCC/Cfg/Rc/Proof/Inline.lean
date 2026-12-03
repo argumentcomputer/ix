@@ -38,21 +38,22 @@ inductive FrameRel (l : Layout) (raw : Lir.Program) : Lir.Frame → Lir.Frame �
       (hdsts : fr₂.dsts = fr₁.dsts) :
       FrameRel l raw fr₁ fr₂
 
-/-- How an inlined `reset` (`doneEdge = ⟨joinLbl, [.v x]⟩`) or `resetU` (`doneEdge = ⟨joinLbl, []⟩`,
-followed by `dst := x` at `joinLbl, pos = 0`) finishes when the dead-field chain takes `doneEdge`. -/
+/-- How an inlined `reset` (jump to join block) or `resetU` (in-place assign) finishes
+after its dead-field `decProc` calls complete. -/
 inductive ResetFinish (l : Layout) (F : Lir.Func) (b : Lir.Label) (B : Lir.Block)
-    (rawPos : Nat) (dst x : Lir.VReg) (doneEdge : Lir.Edge) : Prop
+    (rawPos : Nat) (dst x : Lir.VReg) (inBlk : Lir.Block) (inLbl : Lir.Label) (decEndPos : Nat) : Prop
   | jump (joinLbl : Lir.Label)
-      (hedge : doneEdge = ⟨joinLbl, [.v x]⟩)
+      (hltLbl : inLbl < joinLbl)
+      (hlen : decEndPos = inBlk.body.size)
+      (hterm : inBlk.term = .jump ⟨joinLbl, [.v x]⟩)
       (hjoin : ∃ jb, (inlineFunc l F).blocks[joinLbl]? = some jb ∧ jb.params = [dst])
       (hcp : ChunkPos l F b B rawPos joinLbl 0) :
-      ResetFinish l F b B rawPos dst x doneEdge
-  | assign (joinLbl : Lir.Label)
-      (hedge : doneEdge = ⟨joinLbl, []⟩)
-      (hjoin : ∃ jb, (inlineFunc l F).blocks[joinLbl]? = some jb ∧ jb.params = [] ∧
-        0 < jb.body.size ∧ jb.body[0]? = some (.assign dst (.arg (.v x))))
-      (hcp : ChunkPos l F b B rawPos joinLbl 1) :
-      ResetFinish l F b B rawPos dst x doneEdge
+      ResetFinish l F b B rawPos dst x inBlk inLbl decEndPos
+  | assign
+      (hpos : decEndPos < inBlk.body.size)
+      (hstmt : inBlk.body[decEndPos]? = some (.assign dst (.arg (.v x))))
+      (hcp : ChunkPos l F b B rawPos inLbl (decEndPos + 1)) :
+      ResetFinish l F b B rawPos dst x inBlk inLbl decEndPos
 
 /-- How an inlined shared-path `decProc` call (`mkSharedDecBlocks`) finishes after `decProc`
 returns `[]` (`reset` jumps to `joinLbl([.imm 1])`, `fusedResetReuse` jumps to `allocLbl`). -/
@@ -130,12 +131,10 @@ inductive StackRel (l : Layout) (raw : Lir.Program) : List Lir.Frame → List Li
       (hagree : AgreeBelow (freshBase F) caller₁.env caller₂.env)
       (hrest : StackRel l raw rest₁ rest₂) :
       StackRel l raw (caller₁ :: rest₁) (caller₂ :: rest₂)
-  /-- Active `dec`-loop alignment for `.reset` hot path and `.resetU` (ready at block `base + 2 * k`
-  in `raw` and at the `br .tnz` terminator of `chainStart + 2 * i` in `inl`, `i < dead.length`). -/
-  | consResetDec {F W : Lir.Func} {B : Lir.Block} {wFr caller₁ caller₂ : Lir.Frame}
+  /-- Active `dec`-loop alignment for `.reset` hot path and `.resetU` (ready at block `base + 2 * k`). -/
+  | consResetDec {F W : Lir.Func} {B inBlk : Lir.Block} {wFr caller₁ caller₂ : Lir.Frame}
       {rest₁ rest₂ : List Lir.Frame} {dst x deadBase : Lir.VReg}
-      {n base oldBase k i headSz : Nat} {xVal mask : Lir.Word} {chainStart : Lir.Label}
-      {doneEdge : Lir.Edge}
+      {n base oldBase k i decBasePos : Nat} {xVal mask : Lir.Word} {inLbl : Lir.Label}
       (hW : raw.funcs[wFr.fn]? = some W)
       (hshape : DecLoopShape l.decProc n base oldBase W)
       (hwPos : wFr.label = base + 2 * k ∧ wFr.pos = 0 ∧ wFr.dsts = [])
@@ -148,23 +147,23 @@ inductive StackRel (l : Layout) (raw : Lir.Program) : List Lir.Frame → List Li
       (hF : raw.funcs[caller₁.fn]? = some F)
       (hdsts₁ : caller₁.dsts = [dst])
       (hdsts₂ : caller₂.dsts = [])
-      (hinPos : caller₂.label = chainStart + 2 * i ∧ caller₂.pos = (if i = 0 then headSz else 0))
-      (hchain : DeadDecChainShape l.decProc (inlineFunc l F) chainStart deadBase doneEdge (deadFields n mask).length headSz)
+      (hinPos : caller₂.label = inLbl ∧ caller₂.pos = decBasePos + i)
+      (hinBlk : (inlineFunc l F).blocks[inLbl]? = some inBlk)
       (hdrop : (deadFields n mask).drop i = deadFrom n mask k)
-      (hiLt : i < (deadFields n mask).length)
+      (hiLe : i ≤ (deadFields n mask).length)
+      (hdecs : ∀ idx < (deadFields n mask).length,
+        inBlk.body[decBasePos + idx]? = some (.call [] l.decProc [.v (deadBase + idx)]))
       (hvals : ∀ idx, (hi : idx < (deadFields n mask).length) →
         caller₂.env[deadBase + idx]? = wFr.env[oldBase + (deadFields n mask)[idx]]?)
       (hx : caller₂.env[x]? = some xVal)
-      (hfin : ResetFinish l F caller₁.label B caller₁.pos dst x doneEdge)
+      (hfin : ResetFinish l F caller₁.label B caller₁.pos dst x inBlk inLbl (decBasePos + (deadFields n mask).length))
       (hagree : AgreeBelow (freshBase F) caller₁.env caller₂.env)
       (hrest : StackRel l raw rest₁ rest₂) :
       StackRel l raw (wFr :: caller₁ :: rest₁) (caller₂ :: rest₂)
-  /-- Suspended `dec`-loop frame inside `call [] decProc` (at `base + 2 * j + 1, pos = 1` in `raw`
-  and at `chainStart + 2 * i + 1, pos = 1` in `inl`). -/
-  | consResetDecCall {F W : Lir.Func} {B : Lir.Block} {wFr caller₁ caller₂ : Lir.Frame}
+  /-- Suspended `dec`-loop frame inside `call [] decProc` (at `base + 2 * j + 1, pos = 1`). -/
+  | consResetDecCall {F W : Lir.Func} {B inBlk : Lir.Block} {wFr caller₁ caller₂ : Lir.Frame}
       {rest₁ rest₂ : List Lir.Frame} {dst x deadBase : Lir.VReg}
-      {n base oldBase j i headSz : Nat} {xVal mask : Lir.Word} {chainStart : Lir.Label}
-      {doneEdge : Lir.Edge}
+      {n base oldBase j i decBasePos : Nat} {xVal mask : Lir.Word} {inLbl : Lir.Label}
       (hW : raw.funcs[wFr.fn]? = some W)
       (hshape : DecLoopShape l.decProc n base oldBase W)
       (hwPos : wFr.label = base + 2 * j + 1 ∧ wFr.pos = 1 ∧ wFr.dsts = [])
@@ -177,18 +176,20 @@ inductive StackRel (l : Layout) (raw : Lir.Program) : List Lir.Frame → List Li
       (hF : raw.funcs[caller₁.fn]? = some F)
       (hdsts₁ : caller₁.dsts = [dst])
       (hdsts₂ : caller₂.dsts = [])
-      (hinPos : caller₂.label = chainStart + 2 * i + 1 ∧ caller₂.pos = 1)
-      (hchain : DeadDecChainShape l.decProc (inlineFunc l F) chainStart deadBase doneEdge (deadFields n mask).length headSz)
-      (hdrop : (deadFields n mask).drop (i + 1) = deadFrom n mask (j + 1))
-      (hiLt : i < (deadFields n mask).length)
+      (hinPos : caller₂.label = inLbl ∧ caller₂.pos = decBasePos + i)
+      (hinBlk : (inlineFunc l F).blocks[inLbl]? = some inBlk)
+      (hdrop : (deadFields n mask).drop i = deadFrom n mask (j + 1))
+      (hiLe : i ≤ (deadFields n mask).length)
+      (hdecs : ∀ idx < (deadFields n mask).length,
+        inBlk.body[decBasePos + idx]? = some (.call [] l.decProc [.v (deadBase + idx)]))
       (hvals : ∀ idx, (hi : idx < (deadFields n mask).length) →
         caller₂.env[deadBase + idx]? = wFr.env[oldBase + (deadFields n mask)[idx]]?)
       (hx : caller₂.env[x]? = some xVal)
-      (hfin : ResetFinish l F caller₁.label B caller₁.pos dst x doneEdge)
+      (hfin : ResetFinish l F caller₁.label B caller₁.pos dst x inBlk inLbl (decBasePos + (deadFields n mask).length))
       (hagree : AgreeBelow (freshBase F) caller₁.env caller₂.env)
       (hrest : StackRel l raw rest₁ rest₂) :
       StackRel l raw (wFr :: caller₁ :: rest₁) (caller₂ :: rest₂)
-  /-- Suspended shared-path `decProc` call inside inlined `.reset` / `.fusedResetReuse` / `.fusedResetReuse1` (`live.length ≤ maxInlineResetLive`). -/
+  /-- Suspended shared-path `decProc` call inside inlined `.reset` / `.fusedResetReuse` (`live.length ≤ maxInlineResetLive`). -/
   | consResetSharedDec {F : Lir.Func} {B : Lir.Block} {wFr caller₁ caller₂ : Lir.Frame}
       {rest₁ rest₂ : List Lir.Frame} {slot x : Lir.VReg} {idx1 : Nat} {c1 : Lam.CtorInfo}
       {lay1 : Rt.Rc.CellLayout} {cls1 : Nat} {decLbl : Lir.Label}
@@ -206,11 +207,11 @@ inductive StackRel (l : Layout) (raw : Lir.Program) : List Lir.Frame → List Li
       (hagree : AgreeBelow (freshBase F) caller₁.env caller₂.env)
       (hrest : StackRel l raw rest₁ rest₂) :
       StackRel l raw (wFr :: caller₁ :: rest₁) (caller₂ :: rest₂)
-  /-- Fused `reset`+`reuse` (0 or 1 dead field) fallback (`live.length > maxInlineResetLive`) — stage 1 (under `resetWrapper idx1`). -/
+  /-- Fused `reset`+`reuse` fallback (`live.length > maxInlineResetLive`) — stage 1 (under `resetWrapper idx1`). -/
   | consFusedCold1 {F : Lir.Func} {B pubBlk : Lir.Block} {caller₁ caller₂ : Lir.Frame}
-      {rest₁ rest₂ : List Lir.Frame} {slot x dst resTmp : Lir.VReg} {idx1 idx2 : Nat}
+      {rest₁ rest₂ : List Lir.Frame} {slot x dst : Lir.VReg} {idx1 idx2 tmp : Nat}
       {c2 : Lam.CtorInfo} {lay2 : Rt.Rc.CellLayout} {cls : Nat} {mask : UInt64}
-      {args : List Lir.Arg} {postJ : List Lir.Stmt} {coldLbl : Lir.Label}
+      {args : List Lir.Arg} {postJ : List Lir.Stmt} {inLbl : Lir.Label}
       (hlt : caller₁.fn < l.sourceCount)
       (hfn : caller₂.fn = caller₁.fn)
       (hF : raw.funcs[caller₁.fn]? = some F)
@@ -223,23 +224,23 @@ inductive StackRel (l : Layout) (raw : Lir.Program) : List Lir.Frame → List Li
       (hargsLt : argsMax args 0 < freshBase F)
       (hds : dst ≠ slot) (hnd : argsContainVReg dst args = false) (hns : argsContainVReg slot args = false)
       (hdsts₁ : caller₁.dsts = [slot])
-      (hdsts₂ : caller₂.dsts = [resTmp])
-      (htmpGe : freshBase F ≤ resTmp)
-      (hcoldPos : caller₂.label = coldLbl ∧ caller₂.pos = 1)
-      (hcoldBlk : (inlineFunc l F).blocks[coldLbl]? =
-        some { body := #[.call [resTmp] (l.resetWrapper idx1) [.v x, .imm mask]],
-               term := .br .tnz .w64 (.v resTmp) (.imm 1) ⟨coldLbl + 1, []⟩ ⟨coldLbl + 7, [.v resTmp, .v resTmp]⟩,
+      (hdsts₂ : caller₂.dsts = [tmp + 1])
+      (htmpGe : freshBase F ≤ tmp)
+      (hcoldPos : caller₂.label = inLbl + 2 ∧ caller₂.pos = 1)
+      (hcoldBlk : (inlineFunc l F).blocks[inLbl + 2]? =
+        some { body := #[.call [tmp + 1] (l.resetWrapper idx1) [.v x, .imm mask]],
+               term := .br .tnz .w64 (.v (tmp + 1)) (.imm 1) ⟨inLbl + 3, []⟩ ⟨inLbl + 9, [.v (tmp + 1), .v (tmp + 1)]⟩,
                cold := true })
-      (halloc : InlineAllocShape (inlineFunc l F) (coldLbl + 1) (coldLbl + 7) (resTmp + 1) slot dst (.v resTmp) lay2 cls args pubBlk postJ)
-      (hcpNext : ChunkPos l F caller₁.label B (caller₁.pos + 1) (coldLbl + 7) (1 + args.length))
+      (halloc : InlineAllocShape (inlineFunc l F) (inLbl + 3) (inLbl + 9) (tmp + 2) slot dst (.v (tmp + 1)) lay2 cls args pubBlk postJ)
+      (hcpNext : ChunkPos l F caller₁.label B (caller₁.pos + 1) (inLbl + 9) (1 + args.length))
       (hagree : AgreeBelow (freshBase F) caller₁.env caller₂.env)
       (hrest : StackRel l raw rest₁ rest₂) :
       StackRel l raw (caller₁ :: rest₁) (caller₂ :: rest₂)
-  /-- Fused `reset`+`reuse` (0 or 1 dead field) fallback (`live.length > maxInlineResetLive`) — stage 2 (after `resetWrapper` returns `slotVal`). -/
+  /-- Fused `reset`+`reuse` fallback (`live.length > maxInlineResetLive`) — stage 2 (after `resetWrapper` returns `slotVal`). -/
   | consFusedColdMid {F : Lir.Func} {B pubBlk : Lir.Block} {caller₁ caller₂ : Lir.Frame}
-      {rest₁ rest₂ : List Lir.Frame} {slot x dst resTmp : Lir.VReg} {idx1 idx2 : Nat}
+      {rest₁ rest₂ : List Lir.Frame} {slot x dst : Lir.VReg} {idx1 idx2 tmp : Nat}
       {c2 : Lam.CtorInfo} {lay2 : Rt.Rc.CellLayout} {cls : Nat} {mask : UInt64}
-      {args : List Lir.Arg} {postJ : List Lir.Stmt} {coldLbl : Lir.Label} {slotVal : Lir.Word}
+      {args : List Lir.Arg} {postJ : List Lir.Stmt} {inLbl : Lir.Label} {slotVal : Lir.Word}
       (hlt : caller₁.fn < l.sourceCount)
       (hfn : caller₂.fn = caller₁.fn)
       (hF : raw.funcs[caller₁.fn]? = some F)
@@ -253,16 +254,16 @@ inductive StackRel (l : Layout) (raw : Lir.Program) : List Lir.Frame → List Li
       (hds : dst ≠ slot) (hnd : argsContainVReg dst args = false) (hns : argsContainVReg slot args = false)
       (hdsts₁ : caller₁.dsts = [])
       (hdsts₂ : caller₂.dsts = [])
-      (htmpGe : freshBase F ≤ resTmp)
+      (htmpGe : freshBase F ≤ tmp)
       (hslot₁ : caller₁.env[slot]? = some slotVal)
-      (hslot₂ : caller₂.env[resTmp]? = some slotVal)
-      (hcoldPos : caller₂.label = coldLbl ∧ caller₂.pos = 1)
-      (hcoldBlk : (inlineFunc l F).blocks[coldLbl]? =
-        some { body := #[.call [resTmp] (l.resetWrapper idx1) [.v x, .imm mask]],
-               term := .br .tnz .w64 (.v resTmp) (.imm 1) ⟨coldLbl + 1, []⟩ ⟨coldLbl + 7, [.v resTmp, .v resTmp]⟩,
+      (hslot₂ : caller₂.env[tmp + 1]? = some slotVal)
+      (hcoldPos : caller₂.label = inLbl + 2 ∧ caller₂.pos = 1)
+      (hcoldBlk : (inlineFunc l F).blocks[inLbl + 2]? =
+        some { body := #[.call [tmp + 1] (l.resetWrapper idx1) [.v x, .imm mask]],
+               term := .br .tnz .w64 (.v (tmp + 1)) (.imm 1) ⟨inLbl + 3, []⟩ ⟨inLbl + 9, [.v (tmp + 1), .v (tmp + 1)]⟩,
                cold := true })
-      (halloc : InlineAllocShape (inlineFunc l F) (coldLbl + 1) (coldLbl + 7) (resTmp + 1) slot dst (.v resTmp) lay2 cls args pubBlk postJ)
-      (hcpNext : ChunkPos l F caller₁.label B (caller₁.pos + 1) (coldLbl + 7) (1 + args.length))
+      (halloc : InlineAllocShape (inlineFunc l F) (inLbl + 3) (inLbl + 9) (tmp + 2) slot dst (.v (tmp + 1)) lay2 cls args pubBlk postJ)
+      (hcpNext : ChunkPos l F caller₁.label B (caller₁.pos + 1) (inLbl + 9) (1 + args.length))
       (hagreeNe : ∀ r < freshBase F, r ≠ slot → caller₁.env[r]? = caller₂.env[r]?)
       (hrest : StackRel l raw rest₁ rest₂) :
       StackRel l raw (caller₁ :: rest₁) (caller₂ :: rest₂)
@@ -304,49 +305,6 @@ inductive StackRel (l : Layout) (raw : Lir.Program) : List Lir.Frame → List Li
         (.store .w64 (cellAddr x 0) (.imm (Rt.Rc.dynamicHeader lay2.nobj cls lay2.tag 1)) ::
           mkFieldStores x 0 args) ++ [.assign slot (.arg (.v x)), .assign dst (.arg (.v x))] ++ postJ)
       (hcpNext : ChunkPos l F caller₁.label B (caller₁.pos + 1) (inLbl + 2) (3 + args.length))
-      (hagree : AgreeBelow (freshBase F) caller₁.env caller₂.env)
-      (hrest : StackRel l raw rest₁ rest₂) :
-      StackRel l raw (wFr :: caller₁ :: rest₁) (caller₂ :: rest₂)
-  /-- Suspended cold pointer `decProc` call inside fused 1-dead-field dynamic `reset`+`reuse`. -/
-  | consFusedReset1Dec {F : Lir.Func} {B pubBlk : Lir.Block} {wFr caller₁ caller₂ : Lir.Frame}
-      {rest₁ rest₂ : List Lir.Frame} {slot x dst : Lir.VReg} {idx1 idx2 deadIdx tmp : Nat}
-      {c1 c2 : Lam.CtorInfo} {lay1 lay2 : Rt.Rc.CellLayout} {cls : Nat} {mask xVal : Lir.Word}
-      {args : List Lir.Arg} {postJ : List Lir.Stmt} {inLbl pubLbl : Lir.Label}
-      (hc1 : l.ctors[idx1]? = some c1)
-      (hlay1 : lay1 = Rt.Rc.CellLayout.ofFields c1.arity c1.tag)
-      (hcls1 : lay1.cls? = some cls)
-      (hc2 : l.ctors[idx2]? = some c2)
-      (hlay2 : lay2 = Rt.Rc.CellLayout.ofFields c2.arity c2.tag)
-      (hcls2 : lay2.cls? = some cls) (hlen2 : args.length = c2.arity)
-      (hdead : deadFields lay1.nobj mask = [deadIdx])
-      (hwPos : wFr.fn = l.resetWrapper idx1 ∧ wFr.label = 2 + 2 * deadIdx + 1 ∧ wFr.pos = 1 ∧ wFr.dsts = [])
-      (hw0 : wFr.env[0]? = some xVal)
-      (hw1 : wFr.env[1]? = some mask)
-      (hwvals : ∀ j < lay1.nobj, ∃ v, wFr.env[3 + j]? = some v)
-      (htagF : Lir.Cond.holds .tnz .w64 xVal 1 = false)
-      (hlt : caller₁.fn < l.sourceCount)
-      (hfn : caller₂.fn = caller₁.fn)
-      (hF : raw.funcs[caller₁.fn]? = some F)
-      (hB : F.blocks[caller₁.label]? = some B)
-      (hpos₂ : caller₁.pos < B.body.size)
-      (hstmt₂ : B.body[caller₁.pos] = .call [dst] (l.reuseWrapper idx2) (.v slot :: args))
-      (hnd : argsContainVReg dst args = false) (hns : argsContainVReg slot args = false)
-      (hxLt : (x : Nat) < freshBase F) (hargsLt : argsMax args 0 < freshBase F)
-      (hx : caller₁.env[x]? = some xVal)
-      (hdsts₁ : caller₁.dsts = [slot])
-      (hdsts₂ : caller₂.dsts = [])
-      (hinPos : caller₂.label = inLbl + 3 ∧ caller₂.pos = (1 + lay1.nobj) + 1)
-      (hltPub : inLbl + 3 < pubLbl)
-      (hb3 : (inlineFunc l F).blocks[inLbl + 3]? =
-        some { body := (mkShellStores x (Rt.Rc.dynamicHeader lay1.nobj cls lay1.tag 1) lay1.nobj ++
-                 [Lir.Stmt.call [] l.decProc [.v (tmp + 1)]]).toArray,
-               term := .jump ⟨pubLbl, [.v x, .v x]⟩, cold := true })
-      (hpub : (inlineFunc l F).blocks[pubLbl]? = some pubBlk)
-      (hpubP : pubBlk.params = [slot, dst])
-      (hpubBody : pubBlk.body.toList =
-        [.store .w64 (cellAddr dst) (.imm (Rt.Rc.dynamicHeader lay2.nobj cls lay2.tag 1))] ++
-          mkFieldStores dst 0 args ++ postJ)
-      (hcpNext : ChunkPos l F caller₁.label B (caller₁.pos + 1) pubLbl (1 + args.length))
       (hagree : AgreeBelow (freshBase F) caller₁.env caller₂.env)
       (hrest : StackRel l raw rest₁ rest₂) :
       StackRel l raw (wFr :: caller₁ :: rest₁) (caller₂ :: rest₂)
@@ -570,68 +528,13 @@ private theorem raw_reset_stuck {l : Layout} {raw : Lir.Program} (hr : RuntimeFu
   rw [hstk] at hU
   exact .charge sCallWrap (.charge sCallU hU)
 
-/-- Take `doneEdge` of a `ResetFinish` (either `.jump` directly to `joinLbl([.v x])`, or `.assign`
-to `joinLbl([])` followed by `dst := x`), producing a 0-charge trace matching `caller₁.env.insert dst xVal`. -/
-private theorem exec_resetFinish_edge {l : Layout} {raw : Lir.Program}
-    {F : Lir.Func} {B : Lir.Block} {caller₁ caller₂ : Lir.Frame} {rest₂ : List Lir.Frame}
-    {dst x : Lir.VReg} {doneEdge : Lir.Edge} {xVal ctx : Lir.Word} {mem : X86.Memory}
-    (hlt : caller₁.fn < l.sourceCount) (hfn : caller₂.fn = caller₁.fn)
-    (hF : raw.funcs[caller₁.fn]? = some F)
-    (hdsts₂ : caller₂.dsts = [])
-    (hltDone : caller₂.label < doneEdge.target)
-    (hx : caller₂.env[x]? = some xVal)
-    (hfin : ResetFinish l F caller₁.label B caller₁.pos dst x doneEdge)
-    (hagree : AgreeBelow (freshBase F) caller₁.env caller₂.env)
-    (hstep : Lir.step (inlineProgram l raw) { mem, ctx, stack := caller₂ :: rest₂ } =
-      Lir.takeEdge (inlineFunc l F) { mem, ctx, stack := caller₂ :: rest₂ } caller₂ rest₂ caller₂.env doneEdge) :
-    ∃ s₂' fr₂',
-      Lir.semStep (inlineProgram l raw) { mem, ctx, stack := caller₂ :: rest₂ } = .next s₂' false ∧
-      Sem.Star (Lir.semStep (inlineProgram l raw)) s₂' 0 { mem, ctx, stack := fr₂' :: rest₂ } ∧
-      fr₂'.fn = caller₁.fn ∧
-      fr₂'.dsts = [] ∧
-      ChunkPos l F caller₁.label B caller₁.pos fr₂'.label fr₂'.pos ∧
-      AgreeBelow (freshBase F) (caller₁.env.insert dst xVal) fr₂'.env := by
-  have hF' : (inlineProgram l raw).funcs[caller₂.fn]? = some (inlineFunc l F) := by
-    rw [hfn, inlineProgram_get_lt l raw hlt, hF]; rfl
-  cases hfin with
-  | jump joinLbl hedge hjoin hcp =>
-    subst hedge
-    obtain ⟨jb, hbJ, hjp⟩ := hjoin
-    have hfwd : ¬ (joinLbl ≤ caller₂.label) := by dsimp only [Lir.Label] at hltDone ⊢; omega
-    have hs₂ : Lir.semStep (inlineProgram l raw) { mem, ctx, stack := caller₂ :: rest₂ } =
-        .next { mem, ctx, stack := { caller₂ with label := joinLbl, pos := 0, env := caller₂.env.insert dst xVal, dsts := [] } :: rest₂ } false := by
-      apply Lir.semStep_next.mpr
-      rw [hstep]
-      simp [Lir.takeEdge, Lir.evalArgs, Lir.Arg.eval, hx, hbJ, hjp, Lir.bindParams, hfwd, hdsts₂]
-    exact ⟨_, _, hs₂, .refl _, hfn, rfl, hcp, hagree.insert_same dst xVal⟩
-  | assign joinLbl hedge hjoin hcp =>
-    subst hedge
-    obtain ⟨jb, hbJ, hjp, hpos0, hstmt0⟩ := hjoin
-    have hfwd : ¬ (joinLbl ≤ caller₂.label) := by dsimp only [Lir.Label] at hltDone ⊢; omega
-    have hs₂_1 : Lir.semStep (inlineProgram l raw) { mem, ctx, stack := caller₂ :: rest₂ } =
-        .next { mem, ctx, stack := { caller₂ with label := joinLbl, pos := 0, dsts := [] } :: rest₂ } false := by
-      apply Lir.semStep_next.mpr
-      rw [hstep]
-      simp [Lir.takeEdge, Lir.evalArgs, hbJ, hjp, Lir.bindParams, hfwd, hdsts₂]
-    have hget0 : jb.body[0]'hpos0 = .assign dst (.arg (.v x)) := by
-      rw [Array.getElem?_eq_getElem hpos0, Option.some.injEq] at hstmt0; exact hstmt0
-    have hs₂_2 : Lir.semStep (inlineProgram l raw)
-        { mem, ctx, stack := { caller₂ with label := joinLbl, pos := 0, dsts := [] } :: rest₂ } =
-        .next { mem, ctx, stack := { caller₂ with label := joinLbl, pos := 1, env := caller₂.env.insert dst xVal, dsts := [] } :: rest₂ } false := by
-      apply Lir.semStep_next.mpr
-      exact Lir.step_stmt (fr := { caller₂ with label := joinLbl, pos := 0, dsts := [] })
-        (mem := mem) (ctx := ctx) (rest := rest₂) (ρ' := caller₂.env.insert dst xVal) (mem' := mem)
-        hF' hbJ hpos0 hget0 rfl (by simp [Lir.Stmt.exec, Lir.Rhs.eval, Lir.Arg.eval, hx])
-    exact ⟨_, _, hs₂_1, .free hs₂_2 (.refl _), hfn, rfl, hcp, hagree.insert_same dst xVal⟩
-
-/-- Step a synchronized `reset`/`resetU` `dec`-loop state (`consResetDec`), matching either
-the immediate-skip branch (`br .tnz` true) against `raw_decProc_imm` or the pointer branch
-(`br .tnz` false + `call decProc`) against `raw_decLoop_step`. -/
+/-- Step a synchronized `reset`/`resetU` `dec`-loop state (`consResetDec`), returning the
+synchronized post-state pair (so `consResetDecCall` can prepend `raw_decLoop_after_call`). -/
 private theorem step_resetDec_sync {l : Layout} {raw : Lir.Program} (hr : RuntimeFuncs l raw)
-    {F W : Lir.Func} {B : Lir.Block} {wFr caller₁ caller₂ : Lir.Frame}
+    {F W : Lir.Func} {B inBlk : Lir.Block} {wFr caller₁ caller₂ : Lir.Frame}
     {rest₁ rest₂ : List Lir.Frame} {dst x deadBase : Lir.VReg}
-    {n base oldBase k i headSz : Nat} {xVal mask ctx : Lir.Word} {chainStart : Lir.Label}
-    {doneEdge : Lir.Edge} {mem : X86.Memory}
+    {n base oldBase k i decBasePos : Nat} {xVal mask ctx : Lir.Word} {inLbl : Lir.Label}
+    {mem : X86.Memory}
     (hW : raw.funcs[wFr.fn]? = some W)
     (hshape : DecLoopShape l.decProc n base oldBase W)
     (hwPos : wFr.label = base + 2 * k ∧ wFr.pos = 0 ∧ wFr.dsts = [])
@@ -644,17 +547,25 @@ private theorem step_resetDec_sync {l : Layout} {raw : Lir.Program} (hr : Runtim
     (hF : raw.funcs[caller₁.fn]? = some F)
     (hdsts₁ : caller₁.dsts = [dst])
     (hdsts₂ : caller₂.dsts = [])
-    (hinPos : caller₂.label = chainStart + 2 * i ∧ caller₂.pos = (if i = 0 then headSz else 0))
-    (hchain : DeadDecChainShape l.decProc (inlineFunc l F) chainStart deadBase doneEdge (deadFields n mask).length headSz)
+    (hinPos : caller₂.label = inLbl ∧ caller₂.pos = decBasePos + i)
+    (hinBlk : (inlineFunc l F).blocks[inLbl]? = some inBlk)
     (hdrop : (deadFields n mask).drop i = deadFrom n mask k)
-    (hiLt : i < (deadFields n mask).length)
+    (hiLe : i ≤ (deadFields n mask).length)
+    (hdecs : ∀ idx < (deadFields n mask).length,
+      inBlk.body[decBasePos + idx]? = some (.call [] l.decProc [.v (deadBase + idx)]))
     (hvals : ∀ idx, (hi : idx < (deadFields n mask).length) →
       caller₂.env[deadBase + idx]? = wFr.env[oldBase + (deadFields n mask)[idx]]?)
     (hx : caller₂.env[x]? = some xVal)
-    (hfin : ResetFinish l F caller₁.label B caller₁.pos dst x doneEdge)
+    (hfin : ResetFinish l F caller₁.label B caller₁.pos dst x inBlk inLbl (decBasePos + (deadFields n mask).length))
     (hagree : AgreeBelow (freshBase F) caller₁.env caller₂.env)
     (hrest : StackRel l raw rest₁ rest₂) :
-    MatchedStep l raw { mem, ctx, stack := wFr :: caller₁ :: rest₁ } { mem, ctx, stack := caller₂ :: rest₂ } := by
+    ∃ s₁' s₂' s₁'' s₂'' b₁ b₂ c₁ c₂,
+      Lir.semStep raw { mem, ctx, stack := wFr :: caller₁ :: rest₁ } = .next s₁' b₁ ∧
+      Sem.Star (Lir.semStep raw) s₁' c₁ s₁'' ∧
+      Lir.semStep (inlineProgram l raw) { mem, ctx, stack := caller₂ :: rest₂ } = .next s₂' b₂ ∧
+      Sem.Star (Lir.semStep (inlineProgram l raw)) s₂' c₂ s₂'' ∧
+      b₁.toNat + c₁ ≤ b₂.toNat + c₂ + 12 ∧
+      StateRel l raw s₁'' s₂'' := by
   have hF' : (inlineProgram l raw).funcs[caller₂.fn]? = some (inlineFunc l F) := by
     rw [hfn, inlineProgram_get_lt l raw hlt, hF]; rfl
   have hwEq : ({ fn := wFr.fn, label := base + 2 * k, pos := 0, env := wFr.env, dsts := [] } : Lir.Frame) = wFr := by
@@ -662,12 +573,51 @@ private theorem step_resetDec_sync {l : Layout} {raw : Lir.Program} (hr : Runtim
   have hloop := raw_decLoop_step hr hW hshape hw0 hw1 hdsts₁ hwvals k hkLe (mem := mem) (ctx := ctx) (rest := rest₁)
   cases hdf : deadFrom n mask k with
   | nil =>
-    rw [hdf] at hdrop
-    have hlen := congrArg List.length hdrop
-    simp only [List.length_drop, List.length_nil] at hlen; omega
+    rw [hdf] at hloop hdrop
+    have hiEq : i = (deadFields n mask).length := by
+      have hlen := congrArg List.length hdrop
+      simp only [List.length_drop, List.length_nil] at hlen; omega
+    have hstar₁ : Sem.Star (Lir.semStep raw) { mem, ctx, stack := wFr :: caller₁ :: rest₁ } 0
+        { mem, ctx, stack := { caller₁ with env := caller₁.env.insert dst xVal, dsts := [] } :: rest₁ } := by
+      rwa [hwEq] at hloop
+    obtain ⟨s₁', hs₁, htail₁⟩ := star_zero_split hstar₁ (fun heq => by
+      have hlen := congrArg (fun s => s.stack.length) heq
+      simp at hlen)
+    cases hfin with
+    | jump joinLbl hltLbl hlen hterm hjoin hcp =>
+      obtain ⟨jb, hbJ, hjp⟩ := hjoin
+      have hs₂ : Lir.semStep (inlineProgram l raw) { mem, ctx, stack := caller₂ :: rest₂ } =
+          .next { mem, ctx, stack := { caller₂ with label := joinLbl, pos := 0, env := caller₂.env.insert dst xVal, dsts := [] } :: rest₂ } false := by
+        apply Lir.semStep_next.mpr
+        rw [Lir.step_term (fr := caller₂) hF' (by rw [hinPos.1]; exact hinBlk) (by rw [hinPos.2, hiEq, hlen])]
+        have hfwd : ¬ (joinLbl ≤ caller₂.label) := by rw [hinPos.1]; dsimp only [Lir.Label] at hltLbl ⊢; omega
+        simp [hterm, Lir.takeEdge, Lir.evalArgs, Lir.Arg.eval, hx, hbJ, hjp, Lir.bindParams, hfwd, hdsts₂]
+      refine ⟨s₁', _, _, _, false, false, 0, 0, hs₁, htail₁, hs₂, .refl _, by omega, ?_⟩
+      exact ⟨rfl, rfl, .cons (.source hlt hfn hF hcp (hagree.insert_same dst xVal) rfl) hrest,
+        fun _ _ h => by cases h; rfl⟩
+    | assign hpos hstmt hcp =>
+      have hget : inBlk.body[caller₂.pos]'(by rw [hinPos.2, hiEq]; exact hpos) = .assign dst (.arg (.v x)) := by
+        have h1 : inBlk.body[caller₂.pos]? = some (.assign dst (.arg (.v x))) := by rw [hinPos.2, hiEq]; exact hstmt
+        rw [Array.getElem?_eq_getElem (by rw [hinPos.2, hiEq]; exact hpos), Option.some.injEq] at h1; exact h1
+      have hs₂ : Lir.semStep (inlineProgram l raw) { mem, ctx, stack := caller₂ :: rest₂ } =
+          .next { mem, ctx, stack := { caller₂ with label := inLbl, pos := decBasePos + (deadFields n mask).length + 1, env := caller₂.env.insert dst xVal, dsts := [] } :: rest₂ } false := by
+        apply Lir.semStep_next.mpr
+        have h1 := Lir.step_stmt (fr := caller₂) (mem := mem) (ctx := ctx) (rest := rest₂)
+          (ρ' := caller₂.env.insert dst xVal) (mem' := mem)
+          hF' (by rw [hinPos.1]; exact hinBlk) (by rw [hinPos.2, hiEq]; exact hpos) hget rfl
+          (by simp [Lir.Stmt.exec, Lir.Rhs.eval, Lir.Arg.eval, hx])
+        cases caller₂; dsimp only at hinPos hdsts₂; obtain ⟨rfl, rfl⟩ := hinPos; subst hdsts₂; subst hiEq; exact h1
+      refine ⟨s₁', _, _, _, false, false, 0, 0, hs₁, htail₁, hs₂, .refl _, by omega, ?_⟩
+      exact ⟨rfl, rfl, .cons (.source hlt hfn hF hcp (hagree.insert_same dst xVal) rfl) hrest,
+        fun _ _ h => by cases h; rfl⟩
   | cons j rem =>
     rw [hdf] at hloop hdrop
     obtain ⟨hjLt, val, hval, hrem, hstar₁⟩ := hloop
+    have hiLt : i < (deadFields n mask).length := by
+      by_cases hlt' : i < (deadFields n mask).length
+      · exact hlt'
+      · have : (deadFields n mask).drop i = [] := List.drop_eq_nil_of_le (by omega)
+        rw [this] at hdrop; cases hdrop
     have hdj : (deadFields n mask)[i] = j := by
       have h1 : ((deadFields n mask).drop i)[0]? = some j := by rw [hdrop]; rfl
       rw [List.getElem?_drop, Nat.add_zero, List.getElem?_eq_getElem hiLt, Option.some.injEq] at h1
@@ -679,111 +629,51 @@ private theorem step_resetDec_sync {l : Layout} {raw : Lir.Program} (hr : Runtim
     have hval₂ : caller₂.env[deadBase + i]? = some val := by
       have h1 := hvals i hiLt
       rw [hdj, hval] at h1; exact h1
-    obtain ⟨evenBlk, heven, _, hevenSz, hevenTerm⟩ := hchain.evenBlk i hiLt
+    have hstmt₂ := hdecs i hiLt
+    have hpos₂ : caller₂.pos < inBlk.body.size := by
+      rw [hinPos.2]
+      by_cases hlt' : decBasePos + i < inBlk.body.size
+      · exact hlt'
+      · rw [Array.getElem?_eq_none (by omega)] at hstmt₂; cases hstmt₂
+    have hget₂ : inBlk.body[caller₂.pos]'hpos₂ = .call [] l.decProc [.v (deadBase + i)] := by
+      have h1 : inBlk.body[caller₂.pos]? = some (.call [] l.decProc [.v (deadBase + i)]) := by
+        rw [hinPos.2]; exact hstmt₂
+      rw [Array.getElem?_eq_getElem hpos₂, Option.some.injEq] at h1; exact h1
+    have hdecInl : (inlineProgram l raw).funcs[l.decProc]? = some Rt.Rc.Gen.dec := by
+      rw [inlineProgram_get_ge l raw (by simp [Layout.decProc, Layout.incProc]; omega)]
+      exact hr.decProc
+    have hs₂ : Lir.semStep (inlineProgram l raw) { mem, ctx, stack := caller₂ :: rest₂ } =
+        .next { mem, ctx, stack :=
+          { fn := l.decProc, label := 0, pos := 0, env := ({} : Lir.Env).insert 0 val } ::
+          { caller₂ with pos := decBasePos + (i + 1), dsts := [] } :: rest₂ } true := by
+      apply Lir.semStep_next.mpr
+      have h1 := Lir.step_call (mem := mem) (ctx := ctx) (rest := rest₂) (fr := caller₂) (vs := [val])
+        (callee := { fn := l.decProc, label := 0, pos := 0, env := ({} : Lir.Env).insert 0 val })
+        hF' (by rw [hinPos.1]; exact hinBlk)
+        hpos₂ hget₂ (by simp [Lir.evalArgs, Lir.Arg.eval, hval₂])
+        (by simp [Lir.enter, hdecInl, Rt.Rc.Gen.dec, Lir.bindParams])
+      have hidx : caller₂.pos + 1 = decBasePos + (i + 1) := by rw [hinPos.2]; omega
+      simpa [hidx] using h1
     have hstar₁' : Sem.Star (Lir.semStep raw) { mem, ctx, stack := wFr :: caller₁ :: rest₁ } 1
         { mem, ctx, stack :=
           { fn := l.decProc, label := 0, pos := 0, env := ({} : Lir.Env).insert 0 val } ::
           { fn := wFr.fn, label := base + 2 * j + 1, pos := 1, env := wFr.env, dsts := [] } :: caller₁ :: rest₁ } := by
       rwa [hwEq] at hstar₁
-    by_cases htag : Lir.Cond.holds .tnz .w64 val 1 = true
-    · -- Immediate dead field: raw calls decProc(imm) and returns in 0 charges; inl skips decProc!
-      have hdecImm := raw_decProc_imm hr
-        (caller := { fn := wFr.fn, label := base + 2 * j + 1, pos := 1, env := wFr.env, dsts := [] })
-        (rest := caller₁ :: rest₁) (ctx := ctx) (mem := mem) rfl htag
-      have sAfter := raw_decLoop_after_call (wEnv := wFr.env) (ctx := ctx) (mem := mem)
-        (caller := caller₁) (rest := rest₁) hW hshape hjLt
-      by_cases hlast : i + 1 = (deadFields n mask).length
-      · -- Last dead field: raw finishes decLoop and returns xVal; inl takes doneEdge.
-        have hremNil : deadFrom n mask (j + 1) = [] := by
-          rw [← hdropNext]; exact List.drop_eq_nil_of_le (by omega)
-        have hloopEnd := raw_decLoop_step hr hW hshape hw0 hw1 hdsts₁ hwvals (j + 1) (by omega)
-          (mem := mem) (ctx := ctx) (rest := rest₁)
-        rw [hremNil] at hloopEnd; dsimp only at hloopEnd
-        have htot₁ : Sem.Star (Lir.semStep raw) { mem, ctx, stack := wFr :: caller₁ :: rest₁ } 1
-            { mem, ctx, stack := { caller₁ with env := caller₁.env.insert dst xVal, dsts := [] } :: rest₁ } :=
-          hstar₁'.trans (hdecImm.trans (.free sAfter hloopEnd))
-        have hstep₂ : Lir.step (inlineProgram l raw) { mem, ctx, stack := caller₂ :: rest₂ } =
-            Lir.takeEdge (inlineFunc l F) { mem, ctx, stack := caller₂ :: rest₂ } caller₂ rest₂ caller₂.env doneEdge := by
-          rw [Lir.step_term (fr := caller₂) hF' (by rw [hinPos.1]; exact heven) (by rw [hinPos.2, hevenSz])]
-          simp [hevenTerm, beq_iff_eq.mpr hlast, Lir.Arg.eval, hval₂, htag]
-        have hltDone : caller₂.label < doneEdge.target := by
-          have := hchain.ltDone; rw [hinPos.1]; dsimp only [Lir.Label] at this ⊢; omega
-        obtain ⟨s₂', fr₂', hs₂, hstar₂, hfn', hdsts', hcp', hagree'⟩ :=
-          exec_resetFinish_edge hlt hfn hF hdsts₂ hltDone hx hfin hagree hstep₂
-        cases htot₁ with
-        | free hs₁ htail₁ =>
-          refine .sync hs₁ htail₁ hs₂ hstar₂ (by simp) ?_
-          exact ⟨rfl, rfl, .cons (.source hlt hfn' hF hcp' hagree' (by simp [hdsts'])) hrest,
-            fun _ _ h => by cases h; rfl⟩
-        | charge hs₁ htail₁ =>
-          refine .sync hs₁ htail₁ hs₂ hstar₂ (by simp) ?_
-          exact ⟨rfl, rfl, .cons (.source hlt hfn' hF hcp' hagree' (by simp [hdsts'])) hrest,
-            fun _ _ h => by cases h; rfl⟩
-      · -- Not last dead field: raw reaches base + 2*(j+1); inl branches to chainStart + 2*(i+1).
-        have hiNext : i + 1 < (deadFields n mask).length := by omega
-        obtain ⟨nextBlk, hnextBlk, hnextP, _, _⟩ := hchain.evenBlk (i + 1) hiNext
-        have htot₁ : Sem.Star (Lir.semStep raw) { mem, ctx, stack := wFr :: caller₁ :: rest₁ } 1
-            { mem, ctx, stack :=
-              { fn := wFr.fn, label := base + 2 * (j + 1), pos := 0, env := wFr.env, dsts := [] } :: caller₁ :: rest₁ } :=
-          hstar₁'.trans (hdecImm.trans (.free sAfter (.refl _)))
-        have hbeqF : (i + 1 == (deadFields n mask).length) = false := beq_eq_false_iff_ne.mpr hlast
-        have hs₂ : Lir.semStep (inlineProgram l raw) { mem, ctx, stack := caller₂ :: rest₂ } =
-            .next { mem, ctx, stack := { caller₂ with label := chainStart + 2 * (i + 1), pos := 0, dsts := [] } :: rest₂ } false := by
-          apply Lir.semStep_next.mpr
-          rw [Lir.step_term (fr := caller₂) hF' (by rw [hinPos.1]; exact heven) (by rw [hinPos.2, hevenSz])]
-          have hfwd : ¬ (chainStart + 2 * (i + 1) ≤ caller₂.label) := by
-            rw [hinPos.1]; dsimp only [Lir.Label]; omega
-          simp [hevenTerm, hbeqF, Lir.Arg.eval, hval₂, htag, Lir.takeEdge, Lir.evalArgs,
-            hnextBlk, hnextP (Nat.succ_pos i), Lir.bindParams, hfwd, hdsts₂]
-        cases htot₁ with
-        | free hs₁ htail₁ =>
-          refine .sync hs₁ htail₁ hs₂ (.refl _) (by simp) ?_
-          exact ⟨rfl, rfl, .consResetDec hW hshape ⟨rfl, rfl, rfl⟩ (by omega) hw0 hw1 hwvals
-            hlt hfn hF hdsts₁ rfl ⟨rfl, by simp⟩ hchain hdropNext hiNext hvals hx hfin hagree hrest,
-            fun _ _ h => by cases h; rfl⟩
-        | charge hs₁ htail₁ =>
-          refine .sync hs₁ htail₁ hs₂ (.refl _) (by simp) ?_
-          exact ⟨rfl, rfl, .consResetDec hW hshape ⟨rfl, rfl, rfl⟩ (by omega) hw0 hw1 hwvals
-            hlt hfn hF hdsts₁ rfl ⟨rfl, by simp⟩ hchain hdropNext hiNext hvals hx hfin hagree hrest,
-            fun _ _ h => by cases h; rfl⟩
-    · -- Pointer dead field: both sides call decProc(val) and enter consResetDecCall.
-      have htagF : Lir.Cond.holds .tnz .w64 val 1 = false := by simpa using htag
-      obtain ⟨oddBlk, hoddBlk, hoddP, hoddBody, _⟩ := hchain.oddBlk i hiLt
-      have hs₂_br : Lir.semStep (inlineProgram l raw) { mem, ctx, stack := caller₂ :: rest₂ } =
-          .next { mem, ctx, stack := { caller₂ with label := chainStart + 2 * i + 1, pos := 0, dsts := [] } :: rest₂ } false := by
-        apply Lir.semStep_next.mpr
-        rw [Lir.step_term (fr := caller₂) hF' (by rw [hinPos.1]; exact heven) (by rw [hinPos.2, hevenSz])]
-        have hfwd : ¬ (chainStart + 2 * i + 1 ≤ caller₂.label) := by
-          rw [hinPos.1]; dsimp only [Lir.Label]; omega
-        simp [hevenTerm, Lir.Arg.eval, hval₂, htagF, Lir.takeEdge, Lir.evalArgs, hoddBlk, hoddP, Lir.bindParams, hfwd, hdsts₂]
-      have hdecInl : (inlineProgram l raw).funcs[l.decProc]? = some Rt.Rc.Gen.dec := inlineProgram_decProc l raw hr
-      have hs₂_call : Lir.semStep (inlineProgram l raw)
-          { mem, ctx, stack := { caller₂ with label := chainStart + 2 * i + 1, pos := 0, dsts := [] } :: rest₂ } =
-          .next { mem, ctx, stack :=
-            { fn := l.decProc, label := 0, pos := 0, env := ({} : Lir.Env).insert 0 val } ::
-            { caller₂ with label := chainStart + 2 * i + 1, pos := 1, dsts := [] } :: rest₂ } true := by
-        apply Lir.semStep_next.mpr
-        exact Lir.step_call (mem := mem) (ctx := ctx) (rest := rest₂)
-          (fr := { caller₂ with label := chainStart + 2 * i + 1, pos := 0, dsts := [] })
-          (rs := []) (g := l.decProc) (as := [.v (deadBase + i)]) (vs := [val])
-          (callee := { fn := l.decProc, label := 0, pos := 0, env := ({} : Lir.Env).insert 0 val })
-          hF' hoddBlk (by simp [hoddBody]) (by simp [hoddBody])
-          (by simp [Lir.evalArgs, Lir.Arg.eval, hval₂])
-          (by simp [Lir.enter, hdecInl, Rt.Rc.Gen.dec, Lir.bindParams])
-      have hdecGe : l.sourceCount ≤ l.decProc := by simp [Layout.decProc, Layout.incProc]; omega
-      cases hstar₁' with
-      | free hs₁ htail₁ =>
-        refine .sync hs₁ htail₁ hs₂_br (.charge hs₂_call (.refl _)) (by simp) ?_
-        exact ⟨rfl, rfl, .cons (.runtime hdecGe)
-          (.consResetDecCall hW hshape ⟨rfl, rfl, rfl⟩ hjLt hw0 hw1 hwvals hlt hfn hF hdsts₁ rfl
-            ⟨rfl, rfl⟩ hchain hdropNext hiLt hvals hx hfin hagree hrest),
-          fun _ _ h => by cases h; rfl⟩
-      | charge hs₁ htail₁ =>
-        refine .sync hs₁ htail₁ hs₂_br (.charge hs₂_call (.refl _)) (by simp) ?_
-        exact ⟨rfl, rfl, .cons (.runtime hdecGe)
-          (.consResetDecCall hW hshape ⟨rfl, rfl, rfl⟩ hjLt hw0 hw1 hwvals hlt hfn hF hdsts₁ rfl
-            ⟨rfl, rfl⟩ hchain hdropNext hiLt hvals hx hfin hagree hrest),
-          fun _ _ h => by cases h; rfl⟩
+    have hdecGe : l.sourceCount ≤ l.decProc := by simp [Layout.decProc, Layout.incProc]; omega
+    -- Split off the first step of `hstar₁'` (which has 1 charged step, hence ≥ 1 step)
+    cases hstar₁' with
+    | free hs₁ htail₁ =>
+      refine ⟨_, _, _, _, false, true, 1, 0, hs₁, htail₁, hs₂, .refl _, by simp, ?_⟩
+      exact ⟨rfl, rfl, .cons (.runtime hdecGe)
+        (.consResetDecCall hW hshape ⟨rfl, rfl, rfl⟩ hjLt hw0 hw1 hwvals hlt hfn hF hdsts₁ rfl
+          ⟨hinPos.1, rfl⟩ hinBlk hdropNext (by omega) hdecs hvals hx hfin hagree hrest),
+        fun _ _ h => by cases h; rfl⟩
+    | charge hs₁ htail₁ =>
+      refine ⟨_, _, _, _, true, true, 0, 0, hs₁, htail₁, hs₂, .refl _, by simp, ?_⟩
+      exact ⟨rfl, rfl, .cons (.runtime hdecGe)
+        (.consResetDecCall hW hshape ⟨rfl, rfl, rfl⟩ hjLt hw0 hw1 hwvals hlt hfn hF hdsts₁ rfl
+          ⟨hinPos.1, rfl⟩ hinBlk hdropNext (by omega) hdecs hvals hx hfin hagree hrest),
+        fun _ _ h => by cases h; rfl⟩
 
 private theorem matched_of_ret {l : Layout} {raw : Lir.Program} {mem : X86.Memory} {ctx : Lir.Word}
     {fr₁ fr₂ : Lir.Frame} {rest₁ rest₂ : List Lir.Frame} {vals : List Lir.Word}
@@ -877,23 +767,23 @@ private theorem matched_of_ret {l : Layout} {raw : Lir.Program} {mem : X86.Memor
         refine .sync hs₁ (.refl _) hs₂_1 (.free hs₂_2 (.refl _)) (by omega) ?_
         exact ⟨rfl, rfl, .cons (.source hlt hfn hF hcpNext ((hagree.insert_ge htmpGe v).insert_same dst v) rfl) hrest',
           fun _ _ h => by cases h; rfl⟩
-  | consResetDec hW hshape hwPos hkLe hw0 hw1 hwvals hlt hfn hF hdsts₁ hdsts₂ hinPos hchain
-      hdrop hiLt hvals hx hfin hagree hrest' =>
+  | consResetDec hW hshape hwPos hkLe hw0 hw1 hwvals hlt hfn hF hdsts₁ hdsts₂ hinPos hinBlk
+      hdrop hiLe hdecs hvals hx hfin hagree hrest' =>
     cases vals with
     | nil =>
       refine .sync (Lir.semStep_next.mpr (by simpa [hwPos.2.2, Lir.bindParams] using hstep₁)) (.refl _)
         (Lir.semStep_next.mpr (by simpa [hdsts₂, Lir.bindParams] using hstep₂)) (.refl _) (by omega) ?_
       exact ⟨rfl, rfl, .consResetDec hW hshape ⟨hwPos.1, hwPos.2.1, rfl⟩ hkLe hw0 hw1 hwvals hlt hfn hF hdsts₁ rfl
-        hinPos hchain hdrop hiLt hvals hx hfin hagree hrest', fun _ _ h => by cases h; rfl⟩
+        hinPos hinBlk hdrop hiLe hdecs hvals hx hfin hagree hrest', fun _ _ h => by cases h; rfl⟩
     | cons _ _ => exact .rawStuck (by simpa [hwPos.2.2, Lir.bindParams] using hstep₁)
-  | consResetDecCall hW hshape hwPos hjLt hw0 hw1 hwvals hlt hfn hF hdsts₁ hdsts₂ hinPos hchain
-      hdrop hiLt hvals hx hfin hagree hrest' =>
+  | consResetDecCall hW hshape hwPos hjLt hw0 hw1 hwvals hlt hfn hF hdsts₁ hdsts₂ hinPos hinBlk
+      hdrop hiLe hdecs hvals hx hfin hagree hrest' =>
     cases vals with
     | nil =>
       refine .sync (Lir.semStep_next.mpr (by simpa [hwPos.2.2, Lir.bindParams] using hstep₁)) (.refl _)
         (Lir.semStep_next.mpr (by simpa [hdsts₂, Lir.bindParams] using hstep₂)) (.refl _) (by omega) ?_
       exact ⟨rfl, rfl, .consResetDecCall hW hshape ⟨hwPos.1, hwPos.2.1, rfl⟩ hjLt hw0 hw1 hwvals hlt hfn hF hdsts₁ rfl
-        hinPos hchain hdrop hiLt hvals hx hfin hagree hrest', fun _ _ h => by cases h; rfl⟩
+        hinPos hinBlk hdrop hiLe hdecs hvals hx hfin hagree hrest', fun _ _ h => by cases h; rfl⟩
     | cons _ _ => exact .rawStuck (by simpa [hwPos.2.2, Lir.bindParams] using hstep₁)
   | consResetSharedDec hc1 hlay1 hcls1 hwPos hlt hfn hF hdsts₁ hdsts₂ hinPos hfin hagree hrest' =>
     cases vals with
@@ -903,7 +793,7 @@ private theorem matched_of_ret {l : Layout} {raw : Lir.Program} {mem : X86.Memor
       exact ⟨rfl, rfl, .consResetSharedDec hc1 hlay1 hcls1 ⟨hwPos.1, hwPos.2.1, hwPos.2.2.1, rfl⟩
         hlt hfn hF hdsts₁ rfl hinPos hfin hagree hrest', fun _ _ h => by cases h; rfl⟩
     | cons _ _ => exact .rawStuck (by simpa [hwPos.2.2.2, Lir.bindParams] using hstep₁)
-  | @consFusedCold1 F B pubBlk caller₁ caller₂ rest₁' rest₂' slot x dst resTmp idx1 idx2 c2 lay2 cls mask args postJ coldLbl
+  | @consFusedCold1 F B pubBlk caller₁ caller₂ rest₁' rest₂' slot x dst idx1 idx2 tmp c2 lay2 cls mask args postJ inLbl
       hlt hfn hF hB hpos₂ hc2 hlay2 hcls2 hok2 hlen2 hstmt₂ hargsLt hds hnd hns hdsts₁ hdsts₂ htmpGe
       hcoldPos hcoldBlk halloc hcpNext hagree hrest' =>
     cases vals with
@@ -941,18 +831,6 @@ private theorem matched_of_ret {l : Layout} {raw : Lir.Program} {mem : X86.Memor
       exact ⟨rfl, rfl, .consFusedResetU1Dec hc1 hlay1 hcls1 hc2 hlay2 hcls2 hlen2 hdead
         ⟨hwPos.1, hwPos.2.1, hwPos.2.2.1, rfl⟩ hw0 hw1 hwvals
         hlt hfn hF hB hpos₂ hstmt₂ hsx hns hxLt hargsLt hx hdsts₁ rfl hinPos hb1 hjb hjbP hjbBody
-        hcpNext hagree hrest', fun _ _ h => by cases h; rfl⟩
-    | cons _ _ => exact .rawStuck (by simpa [hwPos.2.2.2, Lir.bindParams] using hstep₁)
-  | consFusedReset1Dec hc1 hlay1 hcls1 hc2 hlay2 hcls2 hlen2 hdead hwPos hw0 hw1 hwvals htagF
-      hlt hfn hF hB hpos₂ hstmt₂ hnd hns hxLt hargsLt hx hdsts₁ hdsts₂ hinPos hltPub hb3 hpub hpubP hpubBody
-      hcpNext hagree hrest' =>
-    cases vals with
-    | nil =>
-      refine .sync (Lir.semStep_next.mpr (by simpa [hwPos.2.2.2, Lir.bindParams] using hstep₁)) (.refl _)
-        (Lir.semStep_next.mpr (by simpa [hdsts₂, Lir.bindParams] using hstep₂)) (.refl _) (by omega) ?_
-      exact ⟨rfl, rfl, .consFusedReset1Dec hc1 hlay1 hcls1 hc2 hlay2 hcls2 hlen2 hdead
-        ⟨hwPos.1, hwPos.2.1, hwPos.2.2.1, rfl⟩ hw0 hw1 hwvals htagF
-        hlt hfn hF hB hpos₂ hstmt₂ hnd hns hxLt hargsLt hx hdsts₁ rfl hinPos hltPub hb3 hpub hpubP hpubBody
         hcpNext hagree hrest', fun _ _ h => by cases h; rfl⟩
     | cons _ _ => exact .rawStuck (by simpa [hwPos.2.2.2, Lir.bindParams] using hstep₁)
 
@@ -1189,16 +1067,16 @@ theorem step_match {l : Layout} {raw : Lir.Program} (hr : RuntimeFuncs l raw)
     have h0 := htopDsts _ _ rfl; rw [hdsts₁] at h0; cases h0
   | consFusedCold1 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hdsts₁ _ _ _ _ _ _ _ _ =>
     have h0 := htopDsts _ _ rfl; rw [hdsts₁] at h0; cases h0
-  | @consResetDec F W B wFr caller₁ caller₂ rest₁ rest₂ dst x deadBase n base oldBase k i headSz
-      xVal mask chainStart doneEdge hW hshape hwPos hkLe hw0 hw1 hwvals hlt hfn hF hdsts₁ hdsts₂ hinPos hchain
-      hdrop hiLt hvals hx hfin hagree hrest =>
-    exact step_resetDec_sync hr hW hshape hwPos hkLe hw0 hw1 hwvals hlt hfn hF hdsts₁ hdsts₂ hinPos hchain
-      hdrop hiLt hvals hx hfin hagree hrest (mem := mem₁) (ctx := ctx₁)
-  | @consResetDecCall F W B wFr caller₁ caller₂ rest₁ rest₂ dst x deadBase n base oldBase j i headSz
-      xVal mask chainStart doneEdge hW hshape hwPos hjLt hw0 hw1 hwvals hlt hfn hF hdsts₁ hdsts₂ hinPos hchain
-      hdrop hiLt hvals hx hfin hagree hrest =>
-    have hF' : (inlineProgram l raw).funcs[caller₂.fn]? = some (inlineFunc l F) := by
-      rw [hfn, inlineProgram_get_lt l raw hlt, hF]; rfl
+  | @consResetDec F W B inBlk wFr caller₁ caller₂ rest₁ rest₂ dst x deadBase n base oldBase k i decBasePos
+      xVal mask inLbl hW hshape hwPos hkLe hw0 hw1 hwvals hlt hfn hF hdsts₁ hdsts₂ hinPos hinBlk
+      hdrop hiLe hdecs hvals hx hfin hagree hrest =>
+    obtain ⟨s₁', s₂', s₁'', s₂'', b₁, b₂, c₁, c₂, hs₁, hst₁, hs₂, hst₂, hchg, hrel'⟩ :=
+      step_resetDec_sync hr hW hshape hwPos hkLe hw0 hw1 hwvals hlt hfn hF hdsts₁ hdsts₂ hinPos hinBlk
+        hdrop hiLe hdecs hvals hx hfin hagree hrest (mem := mem₁) (ctx := ctx₁)
+    exact .sync hs₁ hst₁ hs₂ hst₂ hchg hrel'
+  | @consResetDecCall F W B inBlk wFr caller₁ caller₂ rest₁ rest₂ dst x deadBase n base oldBase j i decBasePos
+      xVal mask inLbl hW hshape hwPos hjLt hw0 hw1 hwvals hlt hfn hF hdsts₁ hdsts₂ hinPos hinBlk
+      hdrop hiLe hdecs hvals hx hfin hagree hrest =>
     have hwEq : ({ fn := wFr.fn, label := base + 2 * j + 1, pos := 1, env := wFr.env, dsts := [] } : Lir.Frame) = wFr := by
       cases wFr; dsimp only at hwPos; obtain ⟨rfl, rfl, rfl⟩ := hwPos; rfl
     have sAfter : Lir.semStep raw { mem := mem₁, ctx := ctx₁, stack := wFr :: caller₁ :: rest₁ } =
@@ -1206,38 +1084,11 @@ theorem step_match {l : Layout} {raw : Lir.Program} (hr : RuntimeFuncs l raw)
           { fn := wFr.fn, label := base + 2 * (j + 1), pos := 0, env := wFr.env, dsts := [] } :: caller₁ :: rest₁ } false := by
       rw [← hwEq]
       exact raw_decLoop_after_call hW hshape hjLt
-    obtain ⟨oddBlk, hoddBlk, _, hoddBody, hoddTerm⟩ := hchain.oddBlk i hiLt
-    by_cases hlast : i + 1 = (deadFields n mask).length
-    · have hremNil : deadFrom n mask (j + 1) = [] := by
-        rw [← hdrop]; exact List.drop_eq_nil_of_le (by omega)
-      have hloopEnd := raw_decLoop_step hr hW hshape hw0 hw1 hdsts₁ hwvals (j + 1) (by omega)
-        (mem := mem₁) (ctx := ctx₁) (rest := rest₁)
-      rw [hremNil] at hloopEnd; dsimp only at hloopEnd
-      have hstep₂ : Lir.step (inlineProgram l raw) { mem := mem₁, ctx := ctx₁, stack := caller₂ :: rest₂ } =
-          Lir.takeEdge (inlineFunc l F) { mem := mem₁, ctx := ctx₁, stack := caller₂ :: rest₂ } caller₂ rest₂ caller₂.env doneEdge := by
-        rw [Lir.step_term (fr := caller₂) hF' (by rw [hinPos.1]; exact hoddBlk) (by rw [hinPos.2, hoddBody]; rfl)]
-        simp [hoddTerm, beq_iff_eq.mpr hlast]
-      have hltDone : caller₂.label < doneEdge.target := by
-        have := hchain.ltDone; rw [hinPos.1]; dsimp only [Lir.Label] at this ⊢; omega
-      obtain ⟨s₂', fr₂', hs₂, hstar₂, hfn', hdsts', hcp', hagree'⟩ :=
-        exec_resetFinish_edge hlt hfn hF hdsts₂ hltDone hx hfin hagree hstep₂
-      refine .sync sAfter hloopEnd hs₂ hstar₂ (by simp) ?_
-      exact ⟨rfl, rfl, .cons (.source hlt hfn' hF hcp' hagree' (by simp [hdsts'])) hrest,
-        fun _ _ h => by cases h; rfl⟩
-    · have hiNext : i + 1 < (deadFields n mask).length := by omega
-      obtain ⟨nextBlk, hnextBlk, hnextP, _, _⟩ := hchain.evenBlk (i + 1) hiNext
-      have hbeqF : (i + 1 == (deadFields n mask).length) = false := beq_eq_false_iff_ne.mpr hlast
-      have hs₂ : Lir.semStep (inlineProgram l raw) { mem := mem₁, ctx := ctx₁, stack := caller₂ :: rest₂ } =
-          .next { mem := mem₁, ctx := ctx₁, stack := { caller₂ with label := chainStart + 2 * (i + 1), pos := 0, dsts := [] } :: rest₂ } false := by
-        apply Lir.semStep_next.mpr
-        rw [Lir.step_term (fr := caller₂) hF' (by rw [hinPos.1]; exact hoddBlk) (by rw [hinPos.2, hoddBody]; rfl)]
-        have hfwd : ¬ (chainStart + 2 * (i + 1) ≤ caller₂.label) := by
-          rw [hinPos.1]; dsimp only [Lir.Label]; omega
-        simp [hoddTerm, hbeqF, Lir.takeEdge, Lir.evalArgs, hnextBlk, hnextP (Nat.succ_pos i), Lir.bindParams, hfwd, hdsts₂]
-      refine .sync sAfter (.refl _) hs₂ (.refl _) (by simp) ?_
-      exact ⟨rfl, rfl, .consResetDec hW hshape ⟨rfl, rfl, rfl⟩ (by omega) hw0 hw1 hwvals
-        hlt hfn hF hdsts₁ rfl ⟨rfl, by simp⟩ hchain hdrop hiNext hvals hx hfin hagree hrest,
-        fun _ _ h => by cases h; rfl⟩
+    obtain ⟨s₁', s₂', s₁'', s₂'', b₁, b₂, c₁, c₂, hs₁, hst₁, hs₂, hst₂, hchg, hrel'⟩ :=
+      step_resetDec_sync hr (wFr := { fn := wFr.fn, label := base + 2 * (j + 1), pos := 0, env := wFr.env, dsts := [] })
+        hW hshape (k := j + 1) ⟨rfl, rfl, rfl⟩ (by omega) hw0 hw1 hwvals hlt hfn hF
+        hdsts₁ hdsts₂ hinPos hinBlk hdrop hiLe hdecs hvals hx hfin hagree hrest (mem := mem₁) (ctx := ctx₁)
+    exact .sync sAfter (Sem.Star.head hs₁ hst₁) hs₂ hst₂ (by cases b₁ <;> simp at hchg ⊢ <;> omega) hrel'
   | @consResetSharedDec F B wFr caller₁ caller₂ rest₁ rest₂ slot x idx1 c1 lay1 cls1 decLbl
       hc1 hlay1 hcls1 hwPos hlt hfn hF hdsts₁ hdsts₂ hinPos hfin hagree hrest =>
     have hF' : (inlineProgram l raw).funcs[caller₂.fn]? = some (inlineFunc l F) := by
@@ -1276,8 +1127,8 @@ theorem step_match {l : Layout} {raw : Lir.Program} (hr : RuntimeFuncs l raw)
         simp [Lir.takeEdge, Lir.evalArgs, halloc.b0, Lir.bindParams, hfwd]
       exact match_fused_shared_alloc hr hlt hfn hF hB hpos₂ hc2 hlay2 hcls2 hok2 hlen2 hstmt₂
         hargsLt hds hnd hns haGe halloc hcpNext hagree hrest (by simp) hs₁ (.refl _) hs₂ (.refl _)
-  | @consFusedColdMid F B pubBlk caller₁ caller₂ rest₁ rest₂ slot x dst resTmp idx1 idx2 c2 lay2 cls mask
-      args postJ coldLbl slotVal hlt hfn hF hB hpos₂ hc2 hlay2 hcls2 hok2 hlen2 hstmt₂ hargsLt hds hnd hns
+  | @consFusedColdMid F B pubBlk caller₁ caller₂ rest₁ rest₂ slot x dst idx1 idx2 tmp c2 lay2 cls mask
+      args postJ inLbl slotVal hlt hfn hF hB hpos₂ hc2 hlay2 hcls2 hok2 hlen2 hstmt₂ hargsLt hds hnd hns
       hdsts₁ hdsts₂ htmpGe hslot₁ hslot₂ hcoldPos hcoldBlk halloc hcpNext hagreeNe hrest =>
     have hF' : (inlineProgram l raw).funcs[caller₂.fn]? = some (inlineFunc l F) := by
       rw [hfn, inlineProgram_get_lt l raw hlt, hF]; rfl
@@ -1292,24 +1143,24 @@ theorem step_match {l : Layout} {raw : Lir.Program} (hr : RuntimeFuncs l raw)
       · have hraw := raw_reuse_cold_exec hr hF hB hpos₂ hc2 hlay2 hcls2 hok2 hlen2 hstmt₂ hslot₁ hargs htag
           (rest := rest₁) (mem := mem₁) (ctx := ctx₁)
         have sBr : Lir.semStep (inlineProgram l raw) { mem := mem₁, ctx := ctx₁, stack := caller₂ :: rest₂ } =
-            .next { mem := mem₁, ctx := ctx₁, stack := { fn := caller₂.fn, label := coldLbl + 1, pos := 0, env := caller₂.env } :: rest₂ } false := by
+            .next { mem := mem₁, ctx := ctx₁, stack := { fn := caller₂.fn, label := inLbl + 3, pos := 0, env := caller₂.env } :: rest₂ } false := by
           apply Lir.semStep_next.mpr
           rw [Lir.step_term (fr := caller₂) hF' (by rw [hcoldPos.1]; exact hcoldBlk) (by rw [hcoldPos.2]; rfl)]
-          have hfwd : ¬ (coldLbl + 1 ≤ caller₂.label) := by rw [hcoldPos.1]; dsimp only [Lir.Label]; omega
-          have hfr3 : ({ caller₂ with label := coldLbl + 1, pos := 0 } : Lir.Frame) =
-              { fn := caller₂.fn, label := coldLbl + 1, pos := 0, env := caller₂.env } := by
+          have hfwd : ¬ (inLbl + 3 ≤ caller₂.label) := by rw [hcoldPos.1]; dsimp only [Lir.Label]; omega
+          have hfr3 : ({ caller₂ with label := inLbl + 3, pos := 0 } : Lir.Frame) =
+              { fn := caller₂.fn, label := inLbl + 3, pos := 0, env := caller₂.env } := by
             cases caller₂; dsimp only at hdsts₂; subst hdsts₂; rfl
           rw [← hfr3]
           simp [Lir.Arg.eval, hslot₂, htag, Lir.takeEdge, Lir.evalArgs, halloc.b0, Lir.bindParams, hfwd]
         have hinl := exec_inlineAlloc_blocks (p := inlineProgram l raw) (F' := inlineFunc l F)
-          (pubBlk := pubBlk) (fn := caller₂.fn) (base := coldLbl + 1) (pubLbl := coldLbl + 7)
-          (aBase := resTmp + 1) (bound := freshBase F) (dst := dst) (lay := lay2) (cls := cls)
-          (args := args) (vals := vals) (postJ := postJ) (pre := some (slot, .v resTmp, slotVal))
+          (pubBlk := pubBlk) (fn := caller₂.fn) (base := inLbl + 3) (pubLbl := inLbl + 9)
+          (aBase := tmp + 2) (bound := freshBase F) (dst := dst) (lay := lay2) (cls := cls)
+          (args := args) (vals := vals) (postJ := postJ) (pre := some (slot, .v (tmp + 1), slotVal))
           (env0 := caller₂.env) (mem := mem₁) (ctx := ctx₁) (rest := rest₂)
           hF' halloc.pubGt (by omega) hargsLt hnd
           (fun sl a w h => by
             cases h; exact ⟨hds, hns, fun env' hagA => by
-              simp only [Lir.Arg.eval]; rw [← hagA resTmp (by omega), hslot₂]⟩)
+              simp only [Lir.Arg.eval]; rw [← hagA (tmp + 1) (by omega), hslot₂]⟩)
           (by rw [← hargsEq, hargs]) halloc.pubParams halloc.pubBody
           halloc.b0 halloc.b1 halloc.b2 halloc.b3 halloc.b4 halloc.b5 halloc.pubLookup
         cases hres : evalAllocReserve lay2 cls mem₁ ctx₁ with
@@ -1343,12 +1194,12 @@ theorem step_match {l : Layout} {raw : Lir.Program} (hr : RuntimeFuncs l raw)
         dsimp only at hraw
         let envPub := (caller₂.env.insert slot slotVal).insert dst slotVal
         have sBr : Lir.semStep (inlineProgram l raw) { mem := mem₁, ctx := ctx₁, stack := caller₂ :: rest₂ } =
-            .next { mem := mem₁, ctx := ctx₁, stack := { fn := caller₂.fn, label := coldLbl + 7, pos := 0, env := envPub } :: rest₂ } false := by
+            .next { mem := mem₁, ctx := ctx₁, stack := { fn := caller₂.fn, label := inLbl + 9, pos := 0, env := envPub } :: rest₂ } false := by
           apply Lir.semStep_next.mpr
           rw [Lir.step_term (fr := caller₂) hF' (by rw [hcoldPos.1]; exact hcoldBlk) (by rw [hcoldPos.2]; rfl)]
-          have hfwd : ¬ (coldLbl + 7 ≤ caller₂.label) := by rw [hcoldPos.1]; dsimp only [Lir.Label]; omega
-          have hfrP : ({ caller₂ with label := coldLbl + 7, pos := 0, env := envPub } : Lir.Frame) =
-              { fn := caller₂.fn, label := coldLbl + 7, pos := 0, env := envPub } := by
+          have hfwd : ¬ (inLbl + 9 ≤ caller₂.label) := by rw [hcoldPos.1]; dsimp only [Lir.Label]; omega
+          have hfrP : ({ caller₂ with label := inLbl + 9, pos := 0, env := envPub } : Lir.Frame) =
+              { fn := caller₂.fn, label := inLbl + 9, pos := 0, env := envPub } := by
             cases caller₂; dsimp only at hdsts₂; subst hdsts₂; rfl
           rw [← hfrP]
           simp [Lir.Arg.eval, hslot₂, hcell, Lir.takeEdge, Lir.evalArgs, halloc.pubLookup, halloc.pubParams, Lir.bindParams, hfwd, envPub]
@@ -1360,7 +1211,7 @@ theorem step_match {l : Layout} {raw : Lir.Program} (hr : RuntimeFuncs l raw)
             [] ++ (.store .w64 (cellAddr dst 0) (.imm (Rt.Rc.dynamicHeader lay2.nobj cls lay2.tag 1)) :: mkFieldStores dst 0 args) ++ postJ := by
           simpa [cellAddr] using halloc.pubBody
         have hwr := exec_writeReuse (p := inlineProgram l raw) (F := inlineFunc l F) (B := pubBlk)
-          (fn := caller₂.fn) (lbl := coldLbl + 7) (base := dst) (addr := slotVal)
+          (fn := caller₂.fn) (lbl := inLbl + 9) (base := dst) (addr := slotVal)
           (hdr := Rt.Rc.dynamicHeader lay2.nobj cls lay2.tag 1)
           (ctx := ctx₁) (rest := rest₂) (env := envPub)
           hF' halloc.pubLookup (by simp [envPub]) hpubBody' hargsPub (mem := mem₁)
@@ -1445,82 +1296,6 @@ theorem step_match {l : Layout} {raw : Lir.Program} (hr : RuntimeFuncs l raw)
           (xVal := xVal) (ctx := ctx₁) (vals := vals) (env := caller₂.env) (mem := mem₁) (mem' := mem') (rest := rest₂)
           hF' hjb hsx hx₂ (by rw [← hargsEq, hargs]) hjbBody hwm
         refine .sync sAfter (hloop.trans (.charge hs₁₂ hstar₂)) sJmp hjoin (by simp) ?_
-        exact ⟨rfl, rfl, .cons (.source hlt hfn hF hcpNext ((hagree.insert_same slot xVal).insert_same dst xVal) rfl) hrest,
-          fun _ _ h => by cases h; rfl⟩
-  | @consFusedReset1Dec F B pubBlk wFr caller₁ caller₂ rest₁ rest₂ slot x dst idx1 idx2 deadIdx tmp
-      c1 c2 lay1 lay2 cls mask xVal args postJ inLbl pubLbl
-      hc1 hlay1 hcls1 hc2 hlay2 hcls2 hlen2 hdead hwPos hw0 hw1 hwvals htagF
-      hlt hfn hF hB hpos₂ hstmt₂ hnd hns hxLt hargsLt hx hdsts₁ hdsts₂ hinPos hltPub hb3 hpub hpubP hpubBody
-      hcpNext hagree hrest =>
-    have hF' : (inlineProgram l raw).funcs[caller₂.fn]? = some (inlineFunc l F) := by
-      rw [hfn, inlineProgram_get_lt l raw hlt, hF]; rfl
-    have hwF : raw.funcs[wFr.fn]? = some (mkResetWrapper l.isUniqueProc l.incProc l.decProc lay1 cls) := by
-      rw [hwPos.1, hlay1]; exact hr.resetWrap idx1 c1 cls hc1 (by rwa [← hlay1])
-    have hshape := mkResetWrapper_decLoopShape l.isUniqueProc l.incProc l.decProc lay1 cls
-    obtain ⟨hdeadLt, _, hdeadNext⟩ := deadFields_singleton_split hdead
-    have hwEq : ({ fn := wFr.fn, label := 2 + 2 * deadIdx + 1, pos := 1, env := wFr.env, dsts := [] } : Lir.Frame) = wFr := by
-      cases wFr; dsimp only at hwPos; obtain ⟨_, rfl, rfl, rfl⟩ := hwPos; rfl
-    have sAfter : Lir.semStep raw { mem := mem₁, ctx := ctx₁, stack := wFr :: caller₁ :: rest₁ } =
-        .next { mem := mem₁, ctx := ctx₁, stack :=
-          { fn := wFr.fn, label := 2 + 2 * (deadIdx + 1), pos := 0, env := wFr.env, dsts := [] } :: caller₁ :: rest₁ } false := by
-      rw [← hwEq]; exact raw_decLoop_after_call hwF hshape hdeadLt
-    have hloop := raw_decLoop_step hr hwF hshape hw0 hw1 hdsts₁ hwvals (deadIdx + 1) (by omega)
-      (mem := mem₁) (ctx := ctx₁) (rest := rest₁)
-    rw [hdeadNext] at hloop; dsimp only at hloop
-    have hargsIns : Lir.evalArgs (caller₁.env.insert slot xVal) args = Lir.evalArgs caller₁.env args :=
-      evalArgs_eq_of_agree_ne (bound := freshBase F) (slot := slot)
-        (fun r _ hne => Lir.env_insert_ne _ _ (Ne.symm hne)) hargsLt hns
-    have hargsEq : Lir.evalArgs caller₁.env args = Lir.evalArgs caller₂.env args :=
-      hagree.evalArgs_eq hargsLt
-    cases hargs : Lir.evalArgs caller₁.env args with
-    | none =>
-      have hargs' : List.mapM (Lir.Arg.eval (caller₁.env.insert slot xVal)) args = none := hargsIns.trans hargs
-      have hstk : Lir.step raw
-          { mem := mem₁, ctx := ctx₁, stack := { caller₁ with env := caller₁.env.insert slot xVal, dsts := [] } :: rest₁ } = .stuck := by
-        unfold Lir.step
-        simp [hF, hB, hpos₂, hstmt₂, Lir.evalArgs, Lir.Arg.eval, hargs']
-      exact .rawStuckWithin (by omega)
-        (.free sAfter (reaches_of_star_reaches hloop (.final (k := 0) (by rw [Lir.semStep, hstk]; exact .stuck))))
-    | some vals =>
-      have hraw2 := raw_reuse_hot_exec hr (slotVal := xVal)
-        (fr := { caller₁ with env := caller₁.env.insert slot xVal, dsts := [] })
-        hF hB hpos₂ hc2 hlay2 hcls2 hlen2 hstmt₂ (by simp) (by rw [hargsIns, hargs]) htagF
-        (rest := rest₁) (mem := mem₁) (ctx := ctx₁)
-      dsimp only at hraw2
-      cases hwm : writeReuseMem mem₁ xVal (Rt.Rc.dynamicHeader lay2.nobj cls lay2.tag 1) vals with
-      | none =>
-        rw [hwm] at hraw2
-        exact .rawStuckWithin (by omega) (.free sAfter (reaches_of_star_reaches hloop hraw2))
-      | some mem' =>
-        rw [hwm] at hraw2
-        obtain ⟨s₁'', hs₁₂, hstar₂⟩ := hraw2
-        have hx₂ : caller₂.env[x]? = some xVal := by rw [← hagree x hxLt, hx]
-        let envPub := (caller₂.env.insert slot xVal).insert dst xVal
-        have sJmp : Lir.semStep (inlineProgram l raw) { mem := mem₁, ctx := ctx₁, stack := caller₂ :: rest₂ } =
-            .next { mem := mem₁, ctx := ctx₁, stack := { fn := caller₂.fn, label := pubLbl, pos := 0, env := envPub, dsts := [] } :: rest₂ } false := by
-          apply Lir.semStep_next.mpr
-          rw [Lir.step_term (fr := caller₂) hF' (by rw [hinPos.1]; exact hb3)
-            (by rw [hinPos.2]; simp [mkShellStores_length])]
-          have hfwd : ¬ (pubLbl ≤ caller₂.label) := by rw [hinPos.1]; dsimp only [Lir.Label] at hltPub ⊢; omega
-          have hfrP : ({ caller₂ with label := pubLbl, pos := 0, env := envPub } : Lir.Frame) =
-              { fn := caller₂.fn, label := pubLbl, pos := 0, env := envPub, dsts := [] } := by
-            cases caller₂; dsimp only at hdsts₂; subst hdsts₂; rfl
-          rw [← hfrP]
-          simp [Lir.Arg.eval, hx₂, Lir.takeEdge, Lir.evalArgs, hpub, hpubP, Lir.bindParams, hfwd, envPub]
-        have hargsPub : Lir.evalArgs envPub args = some vals := by
-          simp only [envPub]
-          rw [evalArgs_insert_not_mem (argsContainVReg_false hnd),
-            evalArgs_insert_not_mem (argsContainVReg_false hns), ← hargsEq, hargs]
-        have hpubBody' : pubBlk.body.toList =
-            [] ++ (.store .w64 (cellAddr dst 0) (.imm (Rt.Rc.dynamicHeader lay2.nobj cls lay2.tag 1)) :: mkFieldStores dst 0 args) ++ postJ := by
-          simpa [cellAddr] using hpubBody
-        have hwr := exec_writeReuse (p := inlineProgram l raw) (F := inlineFunc l F) (B := pubBlk)
-          (fn := caller₂.fn) (lbl := pubLbl) (base := dst) (addr := xVal)
-          (hdr := Rt.Rc.dynamicHeader lay2.nobj cls lay2.tag 1)
-          (ctx := ctx₁) (rest := rest₂) (env := envPub)
-          hF' hpub (by simp [envPub]) hpubBody' hargsPub (mem := mem₁)
-        rw [hwm] at hwr
-        refine .sync sAfter (hloop.trans (.charge hs₁₂ hstar₂)) sJmp (by simpa using hwr) (by simp) ?_
         exact ⟨rfl, rfl, .cons (.source hlt hfn hF hcpNext ((hagree.insert_same slot xVal).insert_same dst xVal) rfl) hrest,
           fun _ _ h => by cases h; rfl⟩
   | @cons fr₁ fr₂ rest₁ rest₂ hfr hrest =>
@@ -1766,10 +1541,8 @@ theorem step_match {l : Layout} {raw : Lir.Program} (hr : RuntimeFuncs l raw)
                   have hposEq : fr₁.pos + 1 + 1 = fr₁.pos + 2 := by omega
                   refine .sync hs₁ (.refl _) hs₂ hstar₂ (by simp) ?_
                   exact ⟨rfl, rfl, .cons (.runtime (by rw [hcalleeFn.1]; exact hwrapGe))
-                    (.consFusedCold1 (coldLbl := fr₂.label + 2) (resTmp := tmp + 1)
-                      hlt hfn hF hB hpos2 hc2' hlay2 hcls2 hok2 hlen2 hs2Eq hargsLt hds hnd hns
-                      rfl rfl (by have := hcp.tmpGe; dsimp only [Lir.VReg]; omega) ⟨rfl, rfl⟩
-                      hcoldBlk halloc (by simpa [hposEq] using hcpNext) hagree' hrest),
+                    (.consFusedCold1 hlt hfn hF hB hpos2 hc2' hlay2 hcls2 hok2 hlen2 hs2Eq hargsLt hds hnd hns
+                      rfl rfl hcp.tmpGe ⟨rfl, rfl⟩ hcoldBlk halloc (by simpa [hposEq] using hcpNext) hagree' hrest),
                     fun _ _ h => by cases h; exact hcalleeFn.2⟩
               | unique =>
                 have hraw1 := raw_reset_hot_prefix hr hF hB hpos hc1' hlay1 hcls1 hs1Eq hx hu
@@ -1869,257 +1642,6 @@ theorem step_match {l : Layout} {raw : Lir.Program} (hr : RuntimeFuncs l raw)
                           refine .sync hs₁ htot₁ hs₂ hstar₂ (by simp) ?_
                           exact ⟨rfl, rfl, .cons (.source hlt hfn hF hcpNext hagree' rfl) hrest,
                             fun _ _ h => by cases h; rfl⟩
-          | fusedResetReuse1 slot x dst idx1 lay1 mask deadIdx idx2 lay2 cls args =>
-            obtain ⟨hc1, hc2, hle, hdead, hdx, hsx, hds, hnd, hns⟩ := classifyPair_eq_fusedResetReuse1 hp
-            obtain ⟨c1, hc1', hs1Eq0, hlay1, hcls1, _, _⟩ := classify_eq_reset hc1
-            obtain ⟨c2, hc2', hs2Eq0, hlay2, hcls2, hlen2, hok2, _, _⟩ := classify_eq_reuse hc2
-            have hs1Eq : B.body[fr₁.pos] = .call [slot] (l.resetWrapper idx1) [.v x, .imm mask] := hs1Eq0
-            have hs2Eq : B.body[fr₁.pos + 1] = .call [dst] (l.reuseWrapper idx2) (.v slot :: args) := hget2.trans hs2Eq0
-            have hxLt : (x : Nat) < freshBase F := by
-              have h1 := call_args_lt_freshBase hB (by rw [← hs1Eq]; exact hsMem)
-              have h2 : x ≤ argsMax [.v x, .imm mask] 0 := mem_le_argsMax (by simp)
-              dsimp only [Lir.VReg] at h2 ⊢; omega
-            have hargsLt : argsMax args 0 < freshBase F := by
-              have h1 := call_args_lt_freshBase hB (by rw [← hs2Eq, hget2]; exact hs2Mem)
-              have h2 : argsMax args 0 ≤ argsMax (.v slot :: args) 0 := by
-                unfold argsMax; rw [List.foldl_cons]; exact argsMax_mono_local args (Nat.zero_le _)
-              omega
-            have hxEq : fr₁.env[x]? = fr₂.env[x]? := hagree x hxLt
-            cases hx : fr₁.env[x]? with
-            | none =>
-              exact .rawStuck (by unfold Lir.step; simp [hF, hB, hpos, hs1Eq, Lir.evalArgs, Lir.Arg.eval, hx])
-            | some xVal =>
-              cases hu : evalUniqueCheck xVal mem₁ with
-              | stuck =>
-                exact .rawStuckWithin (by omega)
-                  (raw_reset_stuck hr hF hB hpos hc1' hlay1 hcls1 hs1Eq hx hu)
-              | shared =>
-                by_cases hliveLe : (liveFields lay1.nobj mask).length ≤ maxInlineResetLive
-                · obtain ⟨hcpNext, ⟨pubBlk, postJ, halloc⟩, hdec2, _, _, _, hinlShared⟩ :=
-                    inl_fusedResetReuse1_inline_exec hr (hfn ▸ hlt) (by rwa [hfn]) hdsts₂ hcp hrestPair hp
-                      hpos rfl hpos2 hget2 (by rw [← hxEq, hx]) hxLt hargsLt hliveLe
-                      (rest := rest₂) (mem := mem₁) (ctx := ctx₁)
-                  have hrawS := raw_reset_shared_exec hr hF hB hpos hc1' hlay1 hcls1 hs1Eq hx hu
-                    (rest := rest₁) (mem := mem₁) (ctx := ctx₁)
-                  dsimp only at hrawS
-                  have hinlS := hinlShared hu
-                  have hmaxL : (liveFields lay1.nobj mask).length ≤ 6 := hliveLe
-                  cases hincEv : evalSharedIncList xVal (liveFields lay1.nobj mask) mem₁ with
-                  | oom =>
-                    rw [hincEv] at hrawS hinlS
-                    exact .sameOom (by omega) hrawS hinlS
-                  | stuck =>
-                    rw [hincEv] at hrawS
-                    exact .rawStuckWithin (by omega) hrawS
-                  | ok mem_inc =>
-                    rw [hincEv] at hrawS hinlS
-                    dsimp only at hrawS hinlS
-                    cases hdecEv : evalDecSite xVal mem_inc with
-                    | stuck =>
-                      rw [hdecEv] at hrawS
-                      exact .rawStuckWithin (by omega) hrawS
-                    | free =>
-                      rw [hdecEv] at hrawS hinlS
-                      obtain ⟨wEnv', s₁', hs₁, hstar₁⟩ := hrawS
-                      obtain ⟨env1, s₂', hs₂, hstar₂, hag1⟩ := hinlS
-                      have hagree' : AgreeBelow (freshBase F) fr₁.env env1 := fun r hr' => (hagree r hr').trans (hag1 r hr')
-                      have hdecGe : l.sourceCount ≤ l.decProc := by simp [Layout.decProc, Layout.incProc]; omega
-                      have hposEq : fr₁.pos + 1 + 1 = fr₁.pos + 2 := by omega
-                      refine .sync hs₁ hstar₁ hs₂ hstar₂ (by simp; omega) ?_
-                      refine ⟨rfl, rfl, .cons (.runtime hdecGe)
-                        (.consResetSharedDec hc1' hlay1 hcls1 ⟨rfl, rfl, rfl, rfl⟩ hlt hfn hF rfl rfl ⟨rfl, rfl⟩
-                          (.fused dst idx2 c2 lay2 cls args _ _ _ pubBlk postJ hB hpos2 hc2' hlay2 hcls2 hok2 hlen2
-                            hs2Eq hargsLt hds hnd hns (by have := hcp.tmpGe; omega)
-                            (by dsimp only [Lir.Label]; omega) hdec2 halloc (by simpa [hposEq] using hcpNext))
-                          hagree' hrest),
-                        fun _ _ h => by cases h; rfl⟩
-                    | ok mem_dec =>
-                      rw [hdecEv] at hrawS hinlS
-                      obtain ⟨s₁', hs₁, hstar₁⟩ := hrawS
-                      obtain ⟨envD, s₂', hs₂, hstar₂, hagD⟩ := hinlS
-                      have hagreeD : AgreeBelow (freshBase F) fr₁.env envD := fun r hr' => (hagree r hr').trans (hagD r hr')
-                      have hposEq : fr₁.pos + 1 + 1 = fr₁.pos + 2 := by omega
-                      exact match_fused_shared_alloc hr (caller₁ := { fr₁ with pos := fr₁.pos + 1 })
-                        (caller₂ := fr₂) hlt hfn hF hB hpos2 hc2' hlay2 hcls2 hok2 hlen2 hs2Eq
-                        hargsLt hds hnd hns (by have := hcp.tmpGe; omega) halloc
-                        (by simpa [hposEq] using hcpNext) hagreeD hrest (by simp; omega)
-                        hs₁ hstar₁ hs₂ hstar₂
-                · obtain ⟨hcpNext, ⟨pubBlk, postJ, halloc⟩, hcoldBlk, _, _, _, hinlCold⟩ :=
-                    inl_fusedResetReuse1_fallback_exec hr (hfn ▸ hlt) (by rwa [hfn]) hdsts₂ hcp hrestPair hp
-                      hpos rfl hpos2 hget2 (by rw [← hxEq, hx]) hxLt hargsLt hliveLe
-                      (rest := rest₂) (mem := mem₁) (ctx := ctx₁)
-                  obtain ⟨callee, env', s₂', hentRaw, hag', hs₂, hstar₂⟩ := hinlCold hu
-                  have hs₁ : Lir.semStep raw { mem := mem₁, ctx := ctx₁, stack := fr₁ :: rest₁ } =
-                      .next { mem := mem₁, ctx := ctx₁, stack := callee :: { fr₁ with pos := fr₁.pos + 1, dsts := [slot] } :: rest₁ } true := by
-                    apply Lir.semStep_next.mpr
-                    exact Lir.step_call hF hB hpos hs1Eq (by simp [Lir.evalArgs, Lir.Arg.eval, hx]) hentRaw
-                  have hwrapGe : l.sourceCount ≤ l.resetWrapper idx1 := by
-                    simp [Layout.resetWrapper, Layout.init, Layout.incProc]; omega
-                  have hcalleeFn : callee.fn = l.resetWrapper idx1 ∧ callee.dsts = [] := by
-                    simp only [Lir.enter] at hentRaw
-                    cases hrf : raw.funcs[l.resetWrapper idx1]? with
-                    | none => simp [hrf] at hentRaw
-                    | some wf =>
-                      simp only [hrf, Option.bind_eq_bind, Option.bind_some] at hentRaw
-                      cases hbp : Lir.bindParams {} wf.params [xVal, mask] with
-                      | none => simp [hbp] at hentRaw
-                      | some ρ => simp only [hbp, Option.bind_some, Option.some.injEq] at hentRaw; subst hentRaw; exact ⟨rfl, rfl⟩
-                  have hagree' : AgreeBelow (freshBase F) fr₁.env env' := fun r hr' => (hagree r hr').trans (hag' r hr')
-                  have hposEq : fr₁.pos + 1 + 1 = fr₁.pos + 2 := by omega
-                  refine .sync hs₁ (.refl _) hs₂ hstar₂ (by simp) ?_
-                  exact ⟨rfl, rfl, .cons (.runtime (by rw [hcalleeFn.1]; exact hwrapGe))
-                    (.consFusedCold1 (coldLbl := fr₂.label + 4) (resTmp := tmp + 2)
-                      hlt hfn hF hB hpos2 hc2' hlay2 hcls2 hok2 hlen2 hs2Eq hargsLt hds hnd hns
-                      rfl rfl (by have := hcp.tmpGe; dsimp only [Lir.VReg]; omega) ⟨rfl, rfl⟩
-                      hcoldBlk halloc (by simpa [hposEq] using hcpNext) hagree' hrest),
-                    fun _ _ h => by cases h; exact hcalleeFn.2⟩
-              | unique =>
-                have hraw1 := raw_reset_hot_prefix hr hF hB hpos hc1' hlay1 hcls1 hs1Eq hx hu
-                  (rest := rest₁) (mem := mem₁) (ctx := ctx₁)
-                cases hlf : loadFieldsMem mem₁ xVal (List.range lay1.nobj) with
-                | none =>
-                  rw [hlf] at hraw1; exact .rawStuckWithin (by omega) hraw1
-                | some allVals =>
-                  rw [hlf] at hraw1; dsimp only at hraw1
-                  cases hws : writeShellMem mem₁ xVal (Rt.Rc.dynamicHeader lay1.nobj cls lay1.tag 1) lay1.nobj with
-                  | none =>
-                    rw [hws] at hraw1; exact .rawStuckWithin (by omega) hraw1
-                  | some mem_sh =>
-                    rw [hws] at hraw1
-                    obtain ⟨wEnv, s₁', hw0, hw1, hwvals, hs₁, hstar1⟩ := hraw1
-                    obtain ⟨hdeadLt, hdead0, hdeadNext⟩ := deadFields_singleton_split hdead
-                    have hallLen : allVals.length = lay1.nobj := by have := loadFieldsMem_length hlf; simpa using this
-                    let deadVal := allVals[deadIdx]'(by omega)
-                    have hloadDead : Lir.loadWord mem₁ .w64 .zero (xVal + Lir.dispWord (Int.ofNat (8 * (deadIdx + 1)))) = some deadVal := by
-                      have h1 := loadFieldsMem_get hlf deadIdx (by simp [hdeadLt])
-                      simpa [deadVal] using h1
-                    have hwF : raw.funcs[l.resetWrapper idx1]? =
-                        some (mkResetWrapper l.isUniqueProc l.incProc l.decProc lay1 cls) := by
-                      rw [hlay1]; exact hr.resetWrap idx1 c1 cls hc1' (by rwa [← hlay1])
-                    have hshape := mkResetWrapper_decLoopShape l.isUniqueProc l.incProc l.decProc lay1 cls
-                    have hwvals' : ∀ j < lay1.nobj, ∃ v, wEnv[3 + j]? = some v := fun j hj =>
-                      ⟨allVals[j]'(by omega), by rw [hwvals j hj, List.getElem?_eq_getElem (by omega)]⟩
-                    have hloop0 := raw_decLoop_step hr hwF hshape hw0 hw1
-                      (caller := { fr₁ with pos := fr₁.pos + 1, dsts := [slot] }) rfl hwvals' 0 (Nat.zero_le _)
-                      (mem := mem_sh) (ctx := ctx₁) (rest := rest₁)
-                    rw [hdead0] at hloop0; dsimp only at hloop0
-                    obtain ⟨_, deadVal', hdeadEnv, _, hloopStar0⟩ := hloop0
-                    have hdeadEq : deadVal' = deadVal := by
-                      have h1 := hwvals deadIdx hdeadLt
-                      rw [hdeadEnv, List.getElem?_eq_getElem (by omega), Option.some.injEq] at h1
-                      exact h1
-                    subst hdeadEq
-                    have hxTagF : Lir.Cond.holds .tnz .w64 xVal 1 = false := by
-                      unfold evalUniqueCheck at hu
-                      cases ht : Lir.Cond.holds .tnz .w64 xVal 1
-                      · rfl
-                      · simp [ht] at hu
-                    by_cases htag : Lir.Cond.holds .tnz .w64 deadVal 1 = true
-                    · have hdecImm := raw_decProc_imm hr
-                        (caller := { fn := l.resetWrapper idx1, label := 2 + 2 * deadIdx + 1, pos := 1, env := wEnv, dsts := [] })
-                        (rest := { fr₁ with pos := fr₁.pos + 1, dsts := [slot] } :: rest₁)
-                        (ctx := ctx₁) (mem := mem_sh) rfl htag
-                      have sAfter := raw_decLoop_after_call (wEnv := wEnv) (ctx := ctx₁) (mem := mem_sh)
-                        (caller := { fr₁ with pos := fr₁.pos + 1, dsts := [slot] }) (rest := rest₁) hwF hshape hdeadLt
-                      have hloop1 := raw_decLoop_step hr hwF hshape hw0 hw1
-                        (caller := { fr₁ with pos := fr₁.pos + 1, dsts := [slot] }) rfl hwvals' (deadIdx + 1) (by omega)
-                        (mem := mem_sh) (ctx := ctx₁) (rest := rest₁)
-                      rw [hdeadNext] at hloop1; dsimp only at hloop1
-                      have hstar1' : Sem.Star (Lir.semStep raw) s₁' 2
-                          { mem := mem_sh, ctx := ctx₁,
-                            stack := { fr₁ with pos := fr₁.pos + 1, env := fr₁.env.insert slot xVal, dsts := [] } :: rest₁ } :=
-                        hstar1.trans (hloopStar0.trans (hdecImm.trans (.free sAfter hloop1)))
-                      have hargsIns : Lir.evalArgs (fr₁.env.insert slot xVal) args = Lir.evalArgs fr₁.env args :=
-                        evalArgs_eq_of_agree_ne (bound := freshBase F) (slot := slot)
-                          (fun r _ hne => Lir.env_insert_ne _ _ (Ne.symm hne)) hargsLt hns
-                      have hargsEq : Lir.evalArgs fr₁.env args = Lir.evalArgs fr₂.env args := hagree.evalArgs_eq hargsLt
-                      cases hargs : Lir.evalArgs fr₁.env args with
-                      | none =>
-                        have hargs' : List.mapM (Lir.Arg.eval (fr₁.env.insert slot xVal)) args = none := hargsIns.trans hargs
-                        have hstk2 : Lir.step raw
-                            { mem := mem_sh, ctx := ctx₁,
-                              stack := { fr₁ with pos := fr₁.pos + 1, env := fr₁.env.insert slot xVal, dsts := [] } :: rest₁ } = .stuck := by
-                          unfold Lir.step; simp [hF, hB, hpos2, hs2Eq, Lir.evalArgs, Lir.Arg.eval, hargs']
-                        exact .rawStuckWithin (c₁ := 3) (by omega)
-                          (.charge hs₁ (reaches_of_star_reaches hstar1' (.final (k := 0) (by rw [Lir.semStep, hstk2]; exact .stuck))))
-                      | some vals =>
-                        have hraw2 := raw_reuse_hot_exec hr
-                          (fr := { fr₁ with pos := fr₁.pos + 1, env := fr₁.env.insert slot xVal, dsts := [] })
-                          hF hB hpos2 hc2' hlay2 hcls2 hlen2 hs2Eq (by simp) (by rw [hargsIns, hargs]) hxTagF
-                          (rest := rest₁) (mem := mem_sh) (ctx := ctx₁)
-                        dsimp only at hraw2
-                        have hvlen : vals.length = lay2.nobj := by
-                          have := evalArgs_length hargs; rw [hlay2]; dsimp [Rt.Rc.CellLayout.ofFields]; omega
-                        have hover : writeReuseMem mem_sh xVal (Rt.Rc.dynamicHeader lay2.nobj cls lay2.tag 1) vals =
-                            writeReuseMem mem₁ xVal (Rt.Rc.dynamicHeader lay2.nobj cls lay2.tag 1) vals :=
-                          writeReuseMem_after_writeShellMem (by omega) hws
-                        rw [hover] at hraw2
-                        cases hwm : writeReuseMem mem₁ xVal (Rt.Rc.dynamicHeader lay2.nobj cls lay2.tag 1) vals with
-                        | none =>
-                          rw [hwm] at hraw2
-                          exact .rawStuckWithin (by omega)
-                            (.charge hs₁ (reaches_of_star_reaches hstar1' hraw2))
-                        | some mem' =>
-                          rw [hwm] at hraw2
-                          obtain ⟨s₁'', hs₁₂, hstar2⟩ := hraw2
-                          have hposEq : fr₁.pos + 1 + 1 = fr₁.pos + 2 := by omega
-                          have htot₁ : Sem.Star (Lir.semStep raw) s₁' 3
-                              { mem := mem', ctx := ctx₁,
-                                stack := { fr₁ with pos := fr₁.pos + 2, env := (fr₁.env.insert slot xVal).insert dst xVal, dsts := [] } :: rest₁ } := by
-                            simpa [hposEq] using hstar1'.trans (.charge hs₁₂ hstar2)
-                          by_cases hliveLe : (liveFields lay1.nobj mask).length ≤ maxInlineResetLive
-                          · obtain ⟨hcpNext, _, _, _, hinlHot, _, _⟩ :=
-                              inl_fusedResetReuse1_inline_exec hr (hfn ▸ hlt) (by rwa [hfn]) hdsts₂ hcp hrestPair hp
-                                hpos rfl hpos2 hget2 (by rw [← hxEq, hx]) hxLt hargsLt hliveLe
-                                (rest := rest₂) (mem := mem₁) (ctx := ctx₁)
-                            obtain ⟨env2, s₂', hag2, hs₂, hstar₂⟩ := hinlHot hu hloadDead htag (by rw [← hargsEq, hargs]) hwm
-                            have hagree' : AgreeBelow (freshBase F) ((fr₁.env.insert slot xVal).insert dst xVal) env2 :=
-                              fun r hr' => ((hagree.insert_same slot xVal).insert_same dst xVal r hr').trans (hag2 r hr')
-                            refine .sync hs₁ htot₁ hs₂ hstar₂ (by simp) ?_
-                            exact ⟨rfl, rfl, .cons (.source hlt hfn hF hcpNext hagree' rfl) hrest,
-                              fun _ _ h => by cases h; rfl⟩
-                          · obtain ⟨hcpNext, _, _, _, hinlHot, _, _⟩ :=
-                              inl_fusedResetReuse1_fallback_exec hr (hfn ▸ hlt) (by rwa [hfn]) hdsts₂ hcp hrestPair hp
-                                hpos rfl hpos2 hget2 (by rw [← hxEq, hx]) hxLt hargsLt hliveLe
-                                (rest := rest₂) (mem := mem₁) (ctx := ctx₁)
-                            obtain ⟨env2, s₂', hag2, hs₂, hstar₂⟩ := hinlHot hu hloadDead htag (by rw [← hargsEq, hargs]) hwm
-                            have hagree' : AgreeBelow (freshBase F) ((fr₁.env.insert slot xVal).insert dst xVal) env2 :=
-                              fun r hr' => ((hagree.insert_same slot xVal).insert_same dst xVal r hr').trans (hag2 r hr')
-                            refine .sync hs₁ htot₁ hs₂ hstar₂ (by simp) ?_
-                            exact ⟨rfl, rfl, .cons (.source hlt hfn hF hcpNext hagree' rfl) hrest,
-                              fun _ _ h => by cases h; rfl⟩
-                    · have htagF : Lir.Cond.holds .tnz .w64 deadVal 1 = false := by simpa using htag
-                      have hdecGe : l.sourceCount ≤ l.decProc := by simp [Layout.decProc, Layout.incProc]; omega
-                      have hposEq : fr₁.pos + 1 + 1 = fr₁.pos + 2 := by omega
-                      by_cases hliveLe : (liveFields lay1.nobj mask).length ≤ maxInlineResetLive
-                      · obtain ⟨hcpNext, ⟨pubBlk, postJ, halloc⟩, _, hb3, _, hinlPtr, _⟩ :=
-                          inl_fusedResetReuse1_inline_exec hr (hfn ▸ hlt) (by rwa [hfn]) hdsts₂ hcp hrestPair hp
-                            hpos rfl hpos2 hget2 (by rw [← hxEq, hx]) hxLt hargsLt hliveLe
-                            (rest := rest₂) (mem := mem₁) (ctx := ctx₁)
-                        obtain ⟨env1, s₂', hag1, hs₂, hstar₂⟩ := hinlPtr hu hloadDead htagF hws
-                        have hagree' : AgreeBelow (freshBase F) fr₁.env env1 := fun r hr' => (hagree r hr').trans (hag1 r hr')
-                        refine .sync hs₁ (hstar1.trans hloopStar0) hs₂ hstar₂ (by simp) ?_
-                        exact ⟨rfl, rfl, .cons (.runtime hdecGe)
-                          (.consFusedReset1Dec hc1' hlay1 hcls1 hc2' hlay2 hcls2 hlen2 hdead
-                            ⟨rfl, rfl, rfl, rfl⟩ hw0 hw1 hwvals' hxTagF hlt hfn hF hB hpos2 hs2Eq
-                            hnd hns hxLt hargsLt hx rfl rfl ⟨rfl, rfl⟩ (by dsimp only [Lir.Label]; omega)
-                            hb3 halloc.pubLookup halloc.pubParams halloc.pubBody
-                            (by simpa [hposEq] using hcpNext) hagree' hrest),
-                          fun _ _ h => by cases h; rfl⟩
-                      · obtain ⟨hcpNext, ⟨pubBlk, postJ, halloc⟩, _, hb3, _, hinlPtr, _⟩ :=
-                          inl_fusedResetReuse1_fallback_exec hr (hfn ▸ hlt) (by rwa [hfn]) hdsts₂ hcp hrestPair hp
-                            hpos rfl hpos2 hget2 (by rw [← hxEq, hx]) hxLt hargsLt hliveLe
-                            (rest := rest₂) (mem := mem₁) (ctx := ctx₁)
-                        obtain ⟨env1, s₂', hag1, hs₂, hstar₂⟩ := hinlPtr hu hloadDead htagF hws
-                        have hagree' : AgreeBelow (freshBase F) fr₁.env env1 := fun r hr' => (hagree r hr').trans (hag1 r hr')
-                        refine .sync hs₁ (hstar1.trans hloopStar0) hs₂ hstar₂ (by simp) ?_
-                        exact ⟨rfl, rfl, .cons (.runtime hdecGe)
-                          (.consFusedReset1Dec hc1' hlay1 hcls1 hc2' hlay2 hcls2 hlen2 hdead
-                            ⟨rfl, rfl, rfl, rfl⟩ hw0 hw1 hwvals' hxTagF hlt hfn hF hB hpos2 hs2Eq
-                            hnd hns hxLt hargsLt hx rfl rfl ⟨rfl, rfl⟩ (by dsimp only [Lir.Label]; omega)
-                            hb3 halloc.pubLookup halloc.pubParams halloc.pubBody
-                            (by simpa [hposEq] using hcpNext) hagree' hrest),
-                          fun _ _ h => by cases h; rfl⟩
           | fusedResetUReuseU slot x dst lay2 cls args =>
             obtain ⟨idx1, lay1, mask, idx2, hc1, hc2, hle, hdead, hdx, hsx, hds, hnd, hns⟩ :=
               classifyPair_eq_fusedResetUReuseU hp
@@ -2633,6 +2155,10 @@ theorem step_match {l : Layout} {raw : Lir.Program} (hr : RuntimeFuncs l raw)
                     | some mem_sh =>
                       rw [hws] at hraw
                       obtain ⟨wEnv, s₁', hw0, hw1, hwvals, hs₁, hstar₁⟩ := hraw
+                      obtain ⟨hcpNext, hb2, hjoinBlk, env', s₂', hs₂, hstar₂, hag', hx', hdeadVals⟩ :=
+                        inl_reset_hot_prefix (raw := raw) (hfn ▸ hlt) (by rwa [hfn]) hdsts₂ hcp
+                          (by rwa [← hsEq]) (by rwa [← hsEq]) (by rwa [← hsEq]) hpos hsEq
+                          (by rw [← hxEq, hx]) hxLt hu hlf hws (rest := rest₂) (ctx := ctx₁)
                       have hwF : raw.funcs[l.resetWrapper idx]? =
                           some (mkResetWrapper l.isUniqueProc l.incProc l.decProc lay cls) := by
                         rw [hlay]; exact hr.resetWrap idx c cls hc (by rwa [← hlay])
@@ -2640,47 +2166,39 @@ theorem step_match {l : Layout} {raw : Lir.Program} (hr : RuntimeFuncs l raw)
                       have hwvals' : ∀ j < lay.nobj, ∃ v, wEnv[3 + j]? = some v := fun j hj => by
                         have hlen : allVals.length = lay.nobj := by have := loadFieldsMem_length hlf; simpa using this
                         exact ⟨allVals[j]'(by omega), by rw [hwvals j hj, List.getElem?_eq_getElem (by omega)]⟩
-                      cases hdead : deadFields lay.nobj mask with
-                      | nil =>
-                        have hloop := raw_decLoop_step hr hwF hshape hw0 hw1
-                          (caller := { fr₁ with pos := fr₁.pos + 1, dsts := [dst] })
-                          rfl hwvals' 0 (Nat.zero_le _) (mem := mem_sh) (ctx := ctx₁) (rest := rest₁)
-                        rw [deadFrom_zero, hdead] at hloop; dsimp only at hloop
-                        obtain ⟨hcpNext, env', s₂', hs₂, hstar₂, hag'⟩ :=
-                          inl_reset_hot_nil_exec (raw := raw) (hfn ▸ hlt) (by rwa [hfn]) hdsts₂ hcp
-                            (by rwa [← hsEq]) (by rwa [← hsEq]) (by rwa [← hsEq]) hpos hsEq
-                            (by rw [← hxEq, hx]) hxLt hu hdead hws (rest := rest₂) (ctx := ctx₁)
-                        have hagree' : AgreeBelow (freshBase F) (fr₁.env.insert dst xVal) env' :=
-                          fun r hr' => ((hagree.insert_same dst xVal) r hr').trans (hag' r hr')
-                        refine .sync hs₁ (hstar₁.trans hloop) hs₂ hstar₂ (by simp) ?_
-                        exact ⟨rfl, rfl, .cons (.source hlt hfn hF hcpNext hagree' rfl) hrest,
-                          fun _ _ h => by cases h; rfl⟩
-                      | cons d0 ds =>
-                        have hdeadPos : 0 < (deadFields lay.nobj mask).length := by rw [hdead]; simp
-                        obtain ⟨hcpNext, hchain, hjoinBlk, env', s₂', hs₂, hstar₂, hag', hx', hdeadVals⟩ :=
-                          inl_reset_hot_cons_prefix (raw := raw) (hfn ▸ hlt) (by rwa [hfn]) hdsts₂ hcp
-                            (by rwa [← hsEq]) (by rwa [← hsEq]) (by rwa [← hsEq]) hpos hsEq
-                            (by rw [← hxEq, hx]) hxLt hu hdeadPos hlf hws (rest := rest₂) (ctx := ctx₁)
-                        have hagree' : AgreeBelow (freshBase F) fr₁.env env' := fun r hr' => (hagree r hr').trans (hag' r hr')
-                        let dead := deadFields lay.nobj mask
-                        let live := liveFields lay.nobj mask
-                        let dBlks := 2 * dead.length
-                        let joinLbl := if live.length ≤ maxInlineResetLive then fr₂.label + 7 + dBlks + 5 * live.length else fr₂.label + 3 + dBlks
-                        let deadBase := if live.length ≤ maxInlineResetLive then tmp + 1 else tmp + 2
-                        have hfin : ResetFinish l F fr₁.label B (fr₁.pos + 1) dst x ⟨joinLbl, [.v x]⟩ :=
-                          .jump joinLbl rfl hjoinBlk hcpNext
-                        refine .sync hs₁ hstar₁ hs₂ hstar₂ (by simp) ?_
-                        refine ⟨rfl, rfl, .consResetDec (W := mkResetWrapper l.isUniqueProc l.incProc l.decProc lay cls)
-                          (B := B) (n := lay.nobj) (base := 2) (oldBase := 3) (k := 0) (i := 0)
-                          (headSz := dead.length + (1 + lay.nobj)) (chainStart := fr₂.label + 2)
-                          (doneEdge := ⟨joinLbl, [.v x]⟩) (deadBase := deadBase)
-                          hwF hshape ⟨rfl, rfl, rfl⟩ (Nat.zero_le _) hw0 hw1 hwvals' hlt hfn hF rfl rfl
-                          ⟨by simp, by simp [dead]⟩ hchain (by simp [deadFrom_zero]) hdeadPos ?_ hx' hfin hagree' hrest,
-                          fun _ _ h => by cases h; rfl⟩
+                      have hagree' : AgreeBelow (freshBase F) fr₁.env env' := fun r hr' => (hagree r hr').trans (hag' r hr')
+                      let dead := deadFields lay.nobj mask
+                      let live := liveFields lay.nobj mask
+                      let joinLbl := if live.length ≤ maxInlineResetLive then fr₂.label + 8 + 5 * live.length else fr₂.label + 4
+                      let deadBase := if live.length ≤ maxInlineResetLive then tmp + 1 else tmp + 2
+                      let hdr := Rt.Rc.dynamicHeader lay.nobj cls lay.tag 1
+                      let hotBody : List Lir.Stmt :=
+                        mkDeadLoads x deadBase dead ++ mkShellStores x hdr lay.nobj ++ mkDeadDecs l.decProc deadBase dead
+                      let inBlk : Lir.Block := { body := hotBody.toArray, term := .jump ⟨joinLbl, [.v x]⟩, cold := B.cold }
+                      have hdecs : ∀ q < dead.length,
+                          inBlk.body[(dead.length + (1 + lay.nobj)) + q]? = some (.call [] l.decProc [.v (deadBase + q)]) := by
                         intro q hq
-                        have hltN := deadFields_lt lay.nobj mask (List.getElem_mem hq)
-                        have hlen : allVals.length = lay.nobj := by have := loadFieldsMem_length hlf; simpa using this
-                        rw [hdeadVals q hq, hwvals _ hltN, List.getElem?_eq_getElem (by omega)]
+                        simp only [inBlk, hotBody, List.getElem?_toArray]
+                        have hpre : (mkDeadLoads x deadBase dead ++ mkShellStores x hdr lay.nobj).length = dead.length + (1 + lay.nobj) := by
+                          simp [mkDeadLoads_length, mkShellStores_length]
+                        rw [List.getElem?_append_right (by omega), hpre, Nat.add_sub_cancel_left]
+                        exact mkDeadDecs_getElem? l.decProc deadBase dead q hq
+                      have hfin : ResetFinish l F fr₁.label B (fr₁.pos + 1) dst x inBlk (fr₂.label + 2)
+                          ((dead.length + (1 + lay.nobj)) + dead.length) :=
+                        .jump joinLbl (by dsimp only [joinLbl, Lir.Label]; split <;> omega)
+                          (by simp [inBlk, hotBody, mkDeadLoads_length, mkShellStores_length, mkDeadDecs_length]; omega)
+                          rfl hjoinBlk hcpNext
+                      refine .sync hs₁ hstar₁ hs₂ hstar₂ (by simp) ?_
+                      refine ⟨rfl, rfl, .consResetDec (W := mkResetWrapper l.isUniqueProc l.incProc l.decProc lay cls)
+                        (B := B) (inBlk := inBlk) (n := lay.nobj) (base := 2) (oldBase := 3) (k := 0) (i := 0)
+                        (decBasePos := dead.length + (1 + lay.nobj)) (deadBase := deadBase)
+                        hwF hshape ⟨rfl, rfl, rfl⟩ (Nat.zero_le _) hw0 hw1 hwvals' hlt hfn hF rfl rfl
+                        ⟨rfl, by simp [dead]⟩ hb2 (by simp [deadFrom_zero]) (Nat.zero_le _) hdecs ?_ hx' hfin hagree' hrest,
+                        fun _ _ h => by cases h; rfl⟩
+                      intro q hq
+                      have hltN := deadFields_lt lay.nobj mask (List.getElem_mem hq)
+                      have hlen : allVals.length = lay.nobj := by have := loadFieldsMem_length hlf; simpa using this
+                      rw [hdeadVals q hq, hwvals _ hltN, List.getElem?_eq_getElem (by omega)]
             | resetU dst x idx lay cls mask =>
               obtain ⟨c, hc, hsEq0, hlay, hclsOk, _, _⟩ := classify_eq_resetU hcls
               have hsEq : B.body[fr₁.pos] = .call [dst] (l.resetUWrapper idx) [.v x, .imm mask] := hsEq0
@@ -2706,6 +2224,10 @@ theorem step_match {l : Layout} {raw : Lir.Program} (hr : RuntimeFuncs l raw)
                   | some mem_sh =>
                     rw [hws] at hraw
                     obtain ⟨wEnv, s₁', hw0, hw1, hwvals, hs₁, hstar₁⟩ := hraw
+                    obtain ⟨hcpNext, inBlk, post, env', s₂', hinBlk, hfull, hs₂, hstar₂, hag', hx', hdeadVals⟩ :=
+                      inl_resetU_prefix (raw := raw) (hfn ▸ hlt) (by rwa [hfn]) hdsts₂ hcp
+                        (by rwa [← hsEq]) (by rwa [← hsEq]) (by rwa [← hsEq]) hpos hsEq
+                        (by rw [← hxEq, hx]) hxLt hlf hws (rest := rest₂) (ctx := ctx₁)
                     have hwF : raw.funcs[l.resetUWrapper idx]? =
                         some (mkResetUWrapper l.decProc lay cls) := by
                       rw [hlay]; exact hr.resetUWrap idx c cls hc (by rwa [← hlay])
@@ -2713,42 +2235,58 @@ theorem step_match {l : Layout} {raw : Lir.Program} (hr : RuntimeFuncs l raw)
                     have hwvals' : ∀ j < lay.nobj, ∃ v, wEnv[2 + j]? = some v := fun j hj => by
                       have hlen : allVals.length = lay.nobj := by have := loadFieldsMem_length hlf; simpa using this
                       exact ⟨allVals[j]'(by omega), by rw [hwvals j hj, List.getElem?_eq_getElem (by omega)]⟩
-                    cases hdead : deadFields lay.nobj mask with
-                    | nil =>
-                      have hloop := raw_decLoop_step hr hwF hshape hw0 hw1
-                        (caller := { fr₁ with pos := fr₁.pos + 1, dsts := [dst] })
-                        rfl hwvals' 0 (Nat.zero_le _) (mem := mem_sh) (ctx := ctx₁) (rest := rest₁)
-                      rw [deadFrom_zero, hdead] at hloop; dsimp only at hloop
-                      obtain ⟨hcpNext, s₂', hs₂, hstar₂⟩ :=
-                        inl_resetU_nil_exec (raw := raw) (hfn ▸ hlt) (by rwa [hfn]) hdsts₂ hcp
-                          (by rwa [← hsEq]) (by rwa [← hsEq]) (by rwa [← hsEq]) hpos hsEq
-                          (by rw [← hxEq, hx]) hdead hws (rest := rest₂) (ctx := ctx₁)
-                      refine .sync hs₁ (hstar₁.trans hloop) hs₂ hstar₂ (by simp) ?_
-                      exact ⟨rfl, rfl, .cons (.source hlt hfn hF hcpNext (hagree.insert_same dst xVal) rfl) hrest,
-                        fun _ _ h => by cases h; rfl⟩
-                    | cons d0 ds =>
-                      have hdeadPos : 0 < (deadFields lay.nobj mask).length := by rw [hdead]; simp
-                      obtain ⟨hcpNext, hchain, hjoinBlk, env', s₂', hs₂, hstar₂, hag', hx', hdeadVals⟩ :=
-                        inl_resetU_cons_prefix (raw := raw) (hfn ▸ hlt) (by rwa [hfn]) hdsts₂ hcp
-                          (by rwa [← hsEq]) (by rwa [← hsEq]) (by rwa [← hsEq]) hpos hsEq
-                          (by rw [← hxEq, hx]) hxLt hdeadPos hlf hws (rest := rest₂) (ctx := ctx₁)
-                      have hagree' : AgreeBelow (freshBase F) fr₁.env env' := fun r hr' => (hagree r hr').trans (hag' r hr')
-                      let dead := deadFields lay.nobj mask
-                      let joinLbl := fr₂.label + 2 * dead.length
-                      have hfin : ResetFinish l F fr₁.label B (fr₁.pos + 1) dst x ⟨joinLbl, []⟩ :=
-                        .assign joinLbl rfl hjoinBlk hcpNext
-                      refine .sync hs₁ hstar₁ hs₂ hstar₂ (by simp) ?_
-                      refine ⟨rfl, rfl, .consResetDec (W := mkResetUWrapper l.decProc lay cls)
-                        (B := B) (n := lay.nobj) (base := 1) (oldBase := 2) (k := 0) (i := 0)
-                        (headSz := fr₂.pos + (dead.length + (1 + lay.nobj))) (chainStart := fr₂.label)
-                        (doneEdge := ⟨joinLbl, []⟩) (deadBase := tmp)
-                        hwF hshape ⟨rfl, rfl, rfl⟩ (Nat.zero_le _) hw0 hw1 hwvals' hlt hfn hF rfl rfl
-                        ⟨by simp, by simp [dead]⟩ hchain (by simp [deadFrom_zero]) hdeadPos ?_ hx' hfin hagree' hrest,
-                        fun _ _ h => by cases h; rfl⟩
+                    have hagree' : AgreeBelow (freshBase F) fr₁.env env' := fun r hr' => (hagree r hr').trans (hag' r hr')
+                    let dead := deadFields lay.nobj mask
+                    let hdr := Rt.Rc.dynamicHeader lay.nobj cls lay.tag 1
+                    let decBasePos := fr₂.pos + (dead.length + (1 + lay.nobj))
+                    have hpreLen : (acc.reverse ++ mkDeadLoads x tmp dead ++ mkShellStores x hdr lay.nobj).length = decBasePos := by
+                      simp [decBasePos, hcp.inPosEq, mkDeadLoads_length, mkShellStores_length]
+                    have hdecs : ∀ q < dead.length,
+                        inBlk.body[decBasePos + q]? = some (.call [] l.decProc [.v (tmp + q)]) := by
                       intro q hq
-                      have hltN := deadFields_lt lay.nobj mask (List.getElem_mem hq)
-                      have hlen : allVals.length = lay.nobj := by have := loadFieldsMem_length hlf; simpa using this
-                      rw [hdeadVals q hq, hwvals _ hltN, List.getElem?_eq_getElem (by omega)]
+                      rw [← Array.getElem?_toList, hfull]
+                      have hsplit : acc.reverse ++ mkDeadLoads x tmp dead ++ mkShellStores x hdr lay.nobj ++
+                          mkDeadDecs l.decProc tmp dead ++ [.assign dst (.arg (.v x))] ++ post =
+                          (acc.reverse ++ mkDeadLoads x tmp dead ++ mkShellStores x hdr lay.nobj) ++
+                            (mkDeadDecs l.decProc tmp dead ++ ([.assign dst (.arg (.v x))] ++ post)) := by
+                        simp [List.append_assoc]
+                      rw [hsplit, List.getElem?_append_right (by omega), hpreLen, Nat.add_sub_cancel_left,
+                        List.getElem?_append_left (by rw [mkDeadDecs_length]; exact hq)]
+                      exact mkDeadDecs_getElem? l.decProc tmp dead q hq
+                    have hposEnd : decBasePos + dead.length < inBlk.body.size := by
+                      have := congrArg List.length hfull
+                      simp only [Array.length_toList, List.length_append, List.length_cons,
+                        List.length_reverse, mkDeadLoads_length, mkShellStores_length, mkDeadDecs_length] at this
+                      have := hcp.inPosEq
+                      dsimp only [decBasePos, dead] at this ⊢; omega
+                    have hstmtEnd : inBlk.body[decBasePos + dead.length]? = some (.assign dst (.arg (.v x))) := by
+                      rw [← Array.getElem?_toList, hfull]
+                      have hsplit : acc.reverse ++ mkDeadLoads x tmp dead ++ mkShellStores x hdr lay.nobj ++
+                          mkDeadDecs l.decProc tmp dead ++ [.assign dst (.arg (.v x))] ++ post =
+                          (acc.reverse ++ mkDeadLoads x tmp dead ++ mkShellStores x hdr lay.nobj ++ mkDeadDecs l.decProc tmp dead) ++
+                            ([.assign dst (.arg (.v x))] ++ post) := by
+                        simp [List.append_assoc]
+                      have hpre2 : (acc.reverse ++ mkDeadLoads x tmp dead ++ mkShellStores x hdr lay.nobj ++
+                          mkDeadDecs l.decProc tmp dead).length = decBasePos + dead.length := by
+                        rw [List.length_append, hpreLen, mkDeadDecs_length]
+                      rw [hsplit, List.getElem?_append_right (by omega), hpre2, Nat.sub_self]; rfl
+                    have hcpEnd : ChunkPos l F fr₁.label B (fr₁.pos + 1) fr₂.label (decBasePos + dead.length + 1) := by
+                      have hidx : fr₂.pos + ((deadFields lay.nobj mask).length + (1 + lay.nobj) + (deadFields lay.nobj mask).length + 1) = decBasePos + dead.length + 1 := by
+                        dsimp only [decBasePos, dead]; omega
+                      simpa [hidx] using hcpNext
+                    have hfin : ResetFinish l F fr₁.label B (fr₁.pos + 1) dst x inBlk fr₂.label (decBasePos + dead.length) :=
+                      .assign hposEnd hstmtEnd hcpEnd
+                    refine .sync hs₁ hstar₁ hs₂ hstar₂ (by simp) ?_
+                    refine ⟨rfl, rfl, .consResetDec (W := mkResetUWrapper l.decProc lay cls)
+                      (B := B) (inBlk := inBlk) (n := lay.nobj) (base := 1) (oldBase := 2) (k := 0) (i := 0)
+                      (decBasePos := decBasePos) (deadBase := tmp)
+                      hwF hshape ⟨rfl, rfl, rfl⟩ (Nat.zero_le _) hw0 hw1 hwvals' hlt hfn hF rfl rfl
+                      ⟨rfl, by simp [decBasePos, dead]⟩ hinBlk (by simp [deadFrom_zero]) (Nat.zero_le _) hdecs ?_ hx' hfin hagree' hrest,
+                      fun _ _ h => by cases h; rfl⟩
+                    intro q hq
+                    have hltN := deadFields_lt lay.nobj mask (List.getElem_mem hq)
+                    have hlen : allVals.length = lay.nobj := by have := loadFieldsMem_length hlf; simpa using this
+                    rw [hdeadVals q hq, hwvals _ hltN, List.getElem?_eq_getElem (by omega)]
             | reuse dst slot idx lay cls args =>
               obtain ⟨c, hc, hsEq0, hlay, hclsOk, hlen, hok, _, _⟩ := classify_eq_reuse hcls
               have hsEq : B.body[fr₁.pos] = .call [dst] (l.reuseWrapper idx) (.v slot :: args) := hsEq0
