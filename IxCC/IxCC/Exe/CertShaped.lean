@@ -977,7 +977,8 @@ theorem verifyExeBytesShaped_sound_at {exeBytes : ByteArray}
       obtain ⟨_, hlvU, h⟩ := except_bind_ok h
       have hlvEq : m02.certLevel = payload.certLevel := by
         have hlv := requireBool_ok hlvU
-        cases h1 : m02.certLevel <;> cases h2 : payload.certLevel <;> simp [h1, h2] at hlv <;> rfl
+        cases h1 : m02.certLevel <;> cases h2 : payload.certLevel <;>
+          rw [h1, h2] at hlv <;> first | rfl | cases hlv
       obtain ⟨claim, hclmE, h⟩ := except_bind_ok h
       have hclm := optionToExcept_ok hclmE
       obtain ⟨roleTableAddr, hroleE, h⟩ := except_bind_ok h

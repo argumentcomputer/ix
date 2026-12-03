@@ -1252,7 +1252,8 @@ theorem groundShapeCheckRc_sound {inp : Recheck.Input} {c : Recheck.RcReplay.Cer
           · rename_i hs
             simp only [Except.ok.injEq] at h
             subst h
-            have ⟨-, -, -, -, -, root', -, hroot', -⟩ := hok
+            have hok0 := hok
+            obtain ⟨-, -, -, -, -, root', -, hroot', -⟩ := hok0
             have haddr : addr = target := (Prod.mk.inj (Option.some.inj (hr.symm.trans hroot'))).1
             rw [haddr] at hr
             exact ⟨hok, hc, root, res, hr, hres, hs⟩
