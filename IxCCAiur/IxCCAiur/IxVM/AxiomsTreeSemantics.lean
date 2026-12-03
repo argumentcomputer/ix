@@ -1311,8 +1311,7 @@ def ModelAdviceRemapsAddr (p : VerifyParams) (targetAddr : DigestWords) : Prop :
     blake3PureWords recRaw = pHead.recBlock ∧
     parseWConstantWithRefs recRaw = some recPC ∧
     recBlockCounts? recPC.c = some (numRecs, numRules) ∧
-    let (numTypes, numCtors) := mutsTypeAndCtorCounts ms
-    let pTail := parseModelPayloadTail numTypes numCtors numRecs numRules pHead.tail
+    let pTail := parseModelPayloadTail (mutsTypeAndCtorCounts ms).1 (mutsTypeAndCtorCounts ms).2 numRecs numRules pHead.tail
     pTail.ok = true ∧
     (targetAddr ∈ pTail.typeModels ∨
      targetAddr ∈ pTail.ctorModels ∨
@@ -1329,11 +1328,7 @@ theorem adviceRemapsAddrStore_to_verifyParams {p : VerifyParams} {targetAddr : D
     hTailOk, hMem⟩ := h
   obtain ⟨hLkBlk, hHashBlk⟩ := readAuth_sound hReadBlk
   obtain ⟨hLkRec, hHashRec⟩ := readAuth_sound hReadRec
-  have hMemAdv : (blockAddr, payloadBytes) ∈ p.advice := by
-    unfold Store.readAdvice at hReadAdv
-    rcases blobTrieOfList_lookup_mem p.advice .empty hReadAdv with hIn | hEmpty
-    · exact hIn
-    · exact nomatch hEmpty
+  have hMemAdv : (blockAddr, payloadBytes) ∈ p.advice := index_advice_mem hReadAdv
   exact ⟨blockAddr, blkRaw, payloadBytes, blkPC, ms, recRaw, recPC, numRecs, numRules,
     index_consts_mem hLkBlk, hHashBlk, hParseBlk, hBlkInfo, hMemAdv, hNeNil, hHeadOk,
     index_consts_mem hLkRec, hHashRec, hParseRec, hCounts, hTailOk, hMem⟩
@@ -1659,7 +1654,7 @@ theorem no_user_axiom_stored_runHashed {p : VerifyParams} {rAddr : DigestWords}
   have hciMem := List.mem_of_find?_eq_some hFind
   rcases singleton_keptIn_of_origin_runHashed hPOk hRawOk hRT hInv hFind (hOrig ci hciMem)
       hHash hParse (Or.inr ⟨a, hAxInfo⟩) with hMatch | hRes | hCol
-  · obtain ⟨hNoMod, hintTag, d₀, d, pre1, hsing, hdEq, hStored⟩ := hMatch
+  · obtain ⟨hNoMod, _, _, _, _, hsing, hdEq, hStored⟩ := hMatch
     rcases hdEq with rfl | ⟨_, _, _, _, _, _, hDefn, _, _, _⟩
     · unfold wSingletonToDeclPreWith at hsing
       rw [hNoMod, hAxInfo] at hsing; dsimp only at hsing
@@ -2077,7 +2072,7 @@ private theorem refFalse_contradiction_or_collision_or_advice
       | some entry =>
         exact Or.inr (adviceRemapsAddrStore_to_verifyParams (hInv.modelKeysFromAdvice falseAddr entry hAdvLk))
       | none =>
-        obtain ⟨hintTag, d₀, pre1, cv₀, hsing, hcv0, _, _, hAnn⟩ :=
+        obtain ⟨_, d₀, _, cv₀, hsing, hcv0, _, _, hAnn⟩ :=
           declMatchesSingleton_type_annot hMatch hKind
         have hTy0 := wSingletonToDeclPreWith_ref_nil_type hTyp hRef hLt hsing
         have hKeyFalse : keyOfAddrWith rt st.modelKeys falseAddr = falseName := by

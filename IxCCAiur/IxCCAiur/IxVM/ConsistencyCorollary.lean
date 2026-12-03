@@ -1684,13 +1684,13 @@ private theorem eval_withExports_aux_cc (P : Program) (es : List FunId) :
                 dsimp only
                 rw [hCall f vs]
                 cases IxCC.Fir.evalCall P k f vs with
-                | ok v => exact ihM.1 _ J c' hsz
+                | ok _ => exact ihM.1 _ J c' hsz
                 | timeout | resource _ | trap | stuck => rfl
             | arg _ | ctor _ _ | proj _ _ _ | prim _ _ =>
               rw [IxCC.Fir.eval.eq_def, IxCC.Fir.eval.eq_def]; dsimp only
               rw [evalRhs_withExports_cc P es]
               cases IxCC.Fir.evalRhs P ρ _ with
-              | ok v => exact ihM.1 _ J c' hsz
+              | ok _ => exact ihM.1 _ J c' hsz
               | timeout | resource _ | trap | stuck => rfl
           | jp j ps isRec b c' =>
             rw [IxCC.Fir.eval.eq_def, IxCC.Fir.eval.eq_def]; dsimp only

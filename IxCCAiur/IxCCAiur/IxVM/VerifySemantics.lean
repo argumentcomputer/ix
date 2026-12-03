@@ -1058,8 +1058,7 @@ def AdviceRemapsAddrStore (s : Store) (targetAddr : DigestWords) : Prop :=
     s.readConst pHead.recBlock = some recRaw ∧
     parseWConstantWithRefs recRaw = some recPC ∧
     recBlockCounts? recPC.c = some (numRecs, numRules) ∧
-    let (numTypes, numCtors) := mutsTypeAndCtorCounts ms
-    let pTail := parseModelPayloadTail numTypes numCtors numRecs numRules pHead.tail
+    let pTail := parseModelPayloadTail (mutsTypeAndCtorCounts ms).1 (mutsTypeAndCtorCounts ms).2 numRecs numRules pHead.tail
     pTail.ok = true ∧
     (targetAddr ∈ pTail.typeModels ∨
      targetAddr ∈ pTail.ctorModels ∨
@@ -2154,7 +2153,7 @@ private theorem loadModelAdviceStore_authStrict {s : Store} {rt : WRoleTable}
                               refine ⟨blockAddr, blkRaw, .cons b bs, blkPC, ms, recRaw, recPC,
                                 recMetas.length, sumModelRecRules recMetas,
                                 hReadBlk, hParseBlk, hBlkCEq.symm ▸ hinfoBlk,
-                                hreadAdv, fun h => nomatch h, hHeadOk, hReadRec, hParseRec, hCounts,
+                                hreadAdv, (fun h => nomatch h), hHeadOk, hReadRec, hParseRec, hCounts,
                                 hPTailEq ▸ hTailOk, ?_⟩
                               rw [← hPTailEq, hBlkCEq]
                               exact ha
@@ -2281,7 +2280,9 @@ private theorem collectStoreFuel_selfContained_authStrict
   | _ + 1, [], _, _, _, h, hinv, _, _ => by
     unfold collectStoreFuel at h
     cases h
-    exact ⟨hinv, fun _ _ hm => nomatch hm⟩
+    exact ⟨⟨hinv.consts, hinv.blobs, hinv.recs, hinv.modelKeysAux,
+            hinv.modelKeysNoAdv, hinv.modelKeysFromAdvice, hinv.assumedEmpty⟩,
+           fun _ _ hm => nomatch hm⟩
   | fuel + 1, item :: todo, visiting, st, st', h, hinv, hvis, hexit => by
     unfold collectStoreFuel at h
     cases item with
@@ -3530,7 +3531,7 @@ private theorem convertModelRecBlock_origin {rt : WRoleTable} {st : LoadedEnv}
               exact Or.inr (Or.inr (Or.inl ⟨5, j, none, recBlock, Or.inr (Or.inl rfl),
                 ⟨recLC, rms, Or.inl hlk, hinfo, Or.inr (Or.inl ⟨rfl, ⟨r, hAt⟩, rfl⟩)⟩,
                 Or.inr (convertWRec_name hrInfo)⟩))
-            | tail _ htl => exact ih (Nat.succ j) _ hShiftNext hrest c₀ htl
+            | tail _ htl => exact ih (Nat.succ j) hShiftNext hrest c₀ htl
           · exact nomatch h
         | indc _ | defn _ => exact nomatch h
     | defn _ | axio _ | quot _ | cPrj _ _ _ | rPrj _ _ | iPrj _ _ | dPrj _ _ =>
@@ -3762,7 +3763,7 @@ private theorem convertMutsDefnBlock_origin {rt : WRoleTable} {st : LoadedEnv}
       intro d hm
       cases hm with
       | head => exact hdeclShape
-      | tail _ htl => exact ih (Nat.succ idx) (Nat.add rootOff 2) _ _ hShiftNext hrest d htl
+      | tail _ htl => exact ih (Nat.succ idx) (Nat.add rootOff 2) hShiftNext hrest d htl
 
 private theorem rewriteMutsDefnDecls_origin {rt : WRoleTable} {st : LoadedEnv}
     {trie : FinalTrie .anon} {blockAddr : DigestWords} {c : WConstant} :
