@@ -33,11 +33,11 @@ def main : IO UInt32 := do
       let root := rootMessage cert zeroDigest
       let sys := Aiur.Optimized.Depth.system cert.cfg cert.prepared.system
       let ta ← IO.monoMsNow
-      let shaped := Aiur.Tiling.Bridge.Shaped.check sys (Aiur.Tiling.Grouped.allChips cert.plan) idOf
+      let shaped := shapedCheckFast sys (Aiur.Tiling.Grouped.allChips cert.plan) idOf
         root (2 ^ 63)
-      IO.println s!"Shaped.check = {shaped}"
+      IO.println s!"shapedCheckFast = {shaped}"
       let tb ← IO.monoMsNow
-      IO.println s!"Shaped.check {tb - ta} ms"
+      IO.println s!"shapedCheckFast {tb - ta} ms"
       (← IO.getStdout).flush
       let ctx := match sys.checkContext (Aiur.Circuit.Erasure.rawROM ⟨[]⟩) root with
         | .ok () => true

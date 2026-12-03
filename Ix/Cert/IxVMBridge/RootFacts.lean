@@ -222,7 +222,7 @@ def rootFacts_of_checks {id : String → Except String Nat} {cert : IxVM.Compile
     have := decode_fieldTuple cert.specialized.program.enums (List.ofFn d)
     simp only [List.length_ofFn] at this
     rw [show digestWire d = ⟨fieldTupleTy 8, List.ofFn d⟩ from rfl, this]
-    simp [digestValue, entryValues, Value.mapAddress, List.map_ofFn, Function.comp_def]
+    simp [digestValue, Value.mapAddress]
   decoded := by
     simpa [unitWireFp] using decode_fieldTuple cert.specialized.program.enums []
   rootEncode d := by
@@ -242,7 +242,7 @@ theorem rootChecksB_spec {id : String → Except String Nat} {cert : IxVM.Compil
     RootChecks cert callableId idx := by
   simp only [rootChecksB, Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq] at h
   obtain ⟨⟨⟨⟨⟨hrec, hnames⟩, hsig⟩, hshaped⟩, hctx⟩, hidx⟩ := h
-  refine ⟨hrec, ?_, ?_, hshaped, ?_, hidx⟩
+  refine ⟨hrec, ?_, ?_, shapedCheck_of_shaped (shapedCheckFast_spec hshaped), ?_, hidx⟩
   · intro hmem
     rw [List.contains_eq_any_beq] at hnames
     simp only [List.any_eq_false, beq_iff_eq] at hnames
