@@ -1,6 +1,7 @@
 import Ix.FormalKeyLean
 import Ix.Address.Pure
 import Ix.Cert.MultiStark.ConsumerKeyCheck
+import Ix.Cert.ProgramBridge.MultiStarkKeys
 
 /-! # Byte parity of the Lean verifying keys with Rust's (`key-parity`)
 
@@ -17,7 +18,14 @@ key-parity bounds [<ixvm|verifier|aggregation>…]
 key-parity digest <key.bin>…
 key-parity export-lean <dir> [<program>…]
 key-parity keycheck <program> <key.bin> <source.bin>
+key-parity cert <verifier|aggregation> [<rust.key>]
+key-parity cert-pins <pin file> [<verifier|aggregation>…]
 ```
+
+`cert` and `cert-pins` compute the key of the aggregation program or of the recursive verifier
+through the certified compilation the link theorems are stated for
+(`Ix.Cert.ProgramBridge.ProgramSpec.build`: `buildExportedOf`, `formalKeyOfCertOf` at the pinned
+entry index) and compare it with a key Rust wrote or with the pinned digest.
 
 `source` computes the key from the program source (`FormalKeyLean.formalKey`); `ixa` from a
 compiled package (`FormalKeyLean.ixaKeyInputs`). Without a key file, `source` prints the BLAKE3
@@ -170,6 +178,13 @@ def programOf : String → Option Program
   | "aggregation" => some .aggregation
   | _ => none
 
+/-- The aggregation program and the recursive verifier, as the link theorems of
+`Ix.Cert.ProgramBridge.MultiStarkPrograms` instantiate them. -/
+def certSpecOf : String → Option Ix.Cert.ProgramBridge.ProgramSpec
+  | "verifier" => some Ix.Cert.ProgramBridge.recursionSpec
+  | "aggregation" => some Ix.Cert.ProgramBridge.aggrSpec
+  | _ => none
+
 /-- The bytes of a program's fixed tables and maps as `FixedTables.Source.ofBytes` reads them. -/
 def sourceBytes (s : Ix.Cert.MultiStark.FixedTables.Source) : ByteArray := Id.run do
   let u64 (n : Nat) : ByteArray :=
@@ -284,6 +299,37 @@ def run : List String → IO UInt32
         {claimOk}, maxLogDegree {sys.maxLogDegree}, quotientDomainOk up to log height \
         {quotientH}, at 26: {Ix.Cert.MultiStark.KeyBounds.quotientDomainOk sys 26}"
       unless bounds && claimOk && Ix.Cert.MultiStark.KeyBounds.quotientDomainOk sys 26 do
+        failed := true
+    return if failed then 1 else 0
+  | "cert" :: prog :: rest => do
+    let some s := certSpecOf prog | IO.eprintln s!"unknown program {prog}"; return 2
+    let t0 ← IO.monoMsNow
+    let (_, _, names, key) ← force fun _ => s.build
+    IO.eprintln s!"[key-parity] {prog} certificate key: {(← IO.monoMsNow) - t0} ms"
+    match rest with
+    | [rustKey] =>
+      let ok ← compare names key (← IO.FS.readBinFile rustKey)
+      return if ok then 0 else 1
+    | _ =>
+      let bytes := encodeKey key
+      IO.println s!"{prog} certificate key: {bytes.size} bytes, blake3 {keyDigest bytes}"
+      return 0
+  | "cert-pins" :: pinFile :: progs => do
+    let pins ← IO.ofExcept (pinnedKeys (← IO.FS.readFile pinFile))
+    let progs := if progs.isEmpty then ["verifier", "aggregation"] else progs
+    let mut failed := false
+    for prog in progs do
+      let some s := certSpecOf prog | IO.eprintln s!"unknown program {prog}"; return 2
+      let some pinned := pins.lookup prog
+        | IO.eprintln s!"{pinFile} pins no {prog} key"; return 1
+      let t0 ← IO.monoMsNow
+      let (_, _, _, key) ← force fun _ => s.build
+      let derived := keyDigest (encodeKey key)
+      IO.eprintln s!"[key-parity] {prog}: {(← IO.monoMsNow) - t0} ms"
+      if derived == pinned then
+        IO.println s!"{prog}: the certificate key is the pinned key {pinned}"
+      else
+        IO.eprintln s!"{prog}: the certificate key {derived} is not the pinned key {pinned}"
         failed := true
     return if failed then 1 else 0
   | ["ixa-circuits", pkg, rustKey] => do
