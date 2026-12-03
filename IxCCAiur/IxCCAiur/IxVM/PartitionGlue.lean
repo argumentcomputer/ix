@@ -1,4 +1,5 @@
 import IxCCAiur.IxVM.ConditionalSound
+import IxCCAiur.IxVM.PrimEqnsBridge
 import IxCCAiur.IxVM.WireLift
 import IxCCAiur.IxVM.Soundness
 import IxCK.Kernel.Model.PartitionCoherence
@@ -6,7 +7,7 @@ import IxCK.Kernel.Model.Capstone
 import IxCK.Kernel.Audit.Axioms
 import Ix.Cert.Aggr.CompiledLeaf
 
-/-! # Real Closed-Ordered-Partition Gluing for `IxCCAiur.IxVM.verify` (`S2`, `A1`, `A3`, `A4`, `A5`)
+/-! # Real Closed-Ordered-Partition Gluing for `IxCCAiur.IxVM.verify` (`S2`, `A1`, `A3`, `A4`, `A5`, `S7-4`)
 
 Constructive multi-leaf gluing over a verified `Binding` leaf and a topologically ordered list of
 verified `Check` / `CheckEnv` leaves (supporting both self-contained `runCertifiedKernelTrie` and
@@ -16,43 +17,57 @@ compositional `runInterleavedWith` shards) accepted by `IxCCAiur.IxVM.verify`:
    - `leafClaimRoleHashedBytes` & `partitionRunHashedBytes`: ONLY the byte arrays that
      `verifyClaimStore` / `loadRoleTableStore` actually authenticate via `blake3PureWords`
      (`p.claim` and, when loaded, `p.index.readRole (digestWordsOfAddress b)`). Never includes
-     `advice`, `trees`, `hints`, `consts`, `blobs`, or unread `roles` entries!
+     `advice`, `trees`, `hints`, `consts`, `blobs`, or unread `roles` entries.
    - `ActuallyHashedCollision`: refines `Ix.Cert.Aggr.CompiledLeaf.RunHashedCollision` directly
      over `partitionRunHashedBytes` vs `bindRef :: shards.map Prod.snd`, with explicit anti-padding
      invariance theorems (`actuallyHashedCollision_pad_{advice,trees,consts,blobs,hints}_irrel`)
      and implication into legacy `HashedCollision (partitionHashedBytes ...)`.
-2. **Collector Provenance & Seed-to-Byte Tie (`§2`, closing `A3`):**
-   - `ConstTrieAuthBoth`: proves across ALL pure-store collectors (`collectOwnedSetEnvStoreFuel`,
-     `collectStoreFuel` for both self-contained and compositional modes, and
-     `promoteAssumedModeledLoopStore`) that every `(addr, lc)` in `st.consts` comes from an
-     authenticated `s.readConst addr = some raw` (`blake3PureWords raw = addr`) decoded by
-     `parseWConstantWithRefs` or `parseWConstantAssumedWithRefs`.
-   - `collectStoreFuel_owned_seed_provenance` & `promoteAssumedModeledLoopStore_owned_seed_provenance`:
-     for every owned seed `a ∈ seeds` (`addrSetContains st.assumedSet a = false`), proves BOTH
-     `a ∈ st.order` AND full `parseWConstantWithRefs raw = some pc` (never the truncated assumed
-     shortcut).
-   - `buildDeclsFromLoaded_emits_owned_singleton` & `planInterleavedLoop_emits_owned_singleton`:
-     links every owned singleton seed to its emitted `Declaration .anon`, tying `X_final.find?`
-     back to the authenticated wire bytes `raw` via `DeclKeptIn` (`SeedSingletonByteTied`) and
-     yielding the direct corollary `gluePartition_no_False_seed` (no shard can claim an
-     authenticated singleton seed of wire type `False`).
-3. **Universe-Free Execution-Coupled Gluing Chain (`§3–§4`, closing `A1`):**
+2. **Collector Provenance, Collector-Pinned Witnesses, & Seed-to-Byte Tie (`§2`, closing `N1`, `A3d-1`, `A3`):**
+   - `BindingLeafWitness` (`N1` fix): pins `stB` directly via `collectStoreFuel ... = some stB`,
+     making `(rtB, stB, dsB, evB, preB, resB)` uniquely determined by `(pB, b)`
+     (`bindingLeafWitness_unique`), and derives unconditional `Ix.Kernel.Binding.PrimEqnEnv resB.2.eraseThmVals`
+     + `∀ X, EnvExt resB.2 X → ∀ p, PrimEnableValidND p X ∧ PrimEnableValid p X`
+     (`bindingLeafWitness_primEqnEnv`).
+   - `ShardCollectorExec` & `ShardPreparedAt` (`A3d-1` fix): pins ALL 9 fields of `st : LoadedEnv`,
+     `seeds`, the execution mode (`selfContained` vs `compositional`), and the exact native-prim
+     flag `validatorAllowsNativePrims hdr.validator` deterministically to `prepareCheckStore` /
+     `prepareCheckEnvStore` (`shardPreparedAt_unique`).
+   - `ConstTrieAuthBoth`, `collectStoreFuel_owned_seed_provenance`,
+     `promoteAssumedModeledLoopStore_owned_seed_provenance`, and `SeedSingletonByteTied`:
+     tie every owned singleton seed's stored `ConstantInfo` in `X_final` back to the authenticated
+     wire bytes `raw`.
+3. **Universe-Free Execution-Coupled Gluing Chain (`§3–§4`, closing `A1`, `N4`, `N5`, `B1d-2`, `B2`):**
    - `ShardGluesFrom` & `ShardExecChain`: couple concrete `ShardExec` runs directly to
      `DeclsGlueFrom` / `InterleavedStepsGlue` on the actual accumulated environment sequence
-     `resB.2 = X₀ → X₁ → ... → Xₙ` (replacing the vacuous universal `∀ X` quantification while
-     keeping the public signature of `PartitionOrderedCoherent` backwards-compatible with
-     `IxVMCertChain.lean`).
-   - `gluePartition_actually_hashed_byte_tied` (headline `A1`+`A3`+`A4` theorem) and
-     backwards-compatible `gluePartition_schedule_and_model` & `gluePartition_discharges_coherence`.
-4. **Constructive 2-Shard Non-Vacuity Witness (`A1`) & `CompiledPartitionCoherence` Bridge (`§5`, closing `A5`):**
-   - `partitionGluesChain_inhabited_two_shard`: concrete 2-shard compositional positive control
-     constructing `ShardExecChain` on `witnessStDefn` + `witnessStAssumedAndOwned` and executing
-     `shardExecChain_sound` end-to-end into `EnvModelT W .verified ⟨[witnessCi4, witnessCi1]⟩`.
+     `resB.2 = X₀ → X₁ → ... → Xₙ` (keeping the public signature of `PartitionOrderedCoherent`
+     backwards-compatible with `IxVMCertChain.lean`).
+   - `gluePartition_actually_hashed_byte_tied` (`N4` + `B2`): exposes content-tied bound `rtB`,
+     `BindingLeafWitness`, `PrimEqnEnv resB.2.eraseThmVals`, `∀ p, PrimEnableValidND p X_final ∧ PrimEnableValid p X_final`,
+     collector-pinned `ShardPreparedAt` per shard, `SeedStoredInEnv`, and `SeedSingletonByteTied`.
+   - `gluePartition_no_False_seed` (`N5`): pins `rtB` (bound & content-tied to `b`) and every
+     `leafSts j` via `BindingLeafWitness` & `ShardPreparedAt`.
+   - `partitionScheduleFrom_const_origin` & `gluePartition_no_assumed_only_const_in_glued` (`B1d-2`):
+     proves that `PartitionStep.assumed` never modifies `X`, so every constant in `X_final.consts`
+     originates either in `resB.2.consts` or in a checked owned `checkDeclTrieFinal` step (never
+     smuggled solely via an unchecked assumed `.axio`).
+   - Backwards-compatible wrappers `gluePartition_schedule_and_model` & `gluePartition_discharges_coherence`.
+4. **Synthetic 2-Shard Non-Vacuity Positive Control & Execution-Coupled `CompiledPartitionCoherence` Bridge (`§5`, closing `N3`):**
+   - `partitionGluesChain_inhabited_two_shard`: synthetic 2-shard compositional positive control on
+     `witnessStDefn` + `witnessStAssumedAndOwned` under `default` role table and `PrimEnable.none`
+     (demonstrating `ShardExecChain` non-vacuity; NOT a full `VerifiedPartition` / native-prim shard).
    - `RoleTableRefinesSpec`, `seedStoredAt_of_seedStoredInEnv`, and
-     `compiledPartitionCoherence_of_partitionGlue`: constructs
-     `Ix.Cert.Aggr.CompiledLeaf.CompiledPartitionCoherence.{u}` directly via
-     `CompiledPartitionCoherence.ofStepGlue`.
-5. **Axiom Hygiene Fences (`§6`):**
+     `compiledPartitionCoherence_of_partitionGlue` (`N3` fix): constructs
+     `Ix.Cert.Aggr.CompiledLeaf.CompiledPartitionCoherence.{u}` directly from execution-coupled
+     `PartitionOrderedCoherent` on the actual unpacked `VerifiedPartition` (no false universal
+     step-local `hStepCoh` over arbitrary `env_k`, and `hCidx` scoped to verified shard `p`s).
+5. **Honest Scope Notes (`N8`, `B1d-2`, `B2`):**
+   - `ClaimVerify.stepAssumedAt` does not itself cross-check assumed `.axio` entries against the
+     shard's axioms tree; `gluePartition_no_assumed_only_const_in_glued` proves only that no
+     assumed-only constant can enter `X_final` in a closed partition satisfying `PartitionOrderedCoherent`.
+   - For partial compositional leaves whose `envLeaf` omits `envB`'s certificate theorems (e.g.
+     `Int.pow` equation witnesses in `envB ⊆ X`), eliminating `AssumedBatchCoherent.primValid`
+     requires generalizing `IxCK/Kernel/Verify/{CoreFast,CoreFinal,CoreFastThmBlind}` outside this module.
+6. **Axiom Hygiene Fences (`§6`):**
    - Whole-module `#guard_module_axioms IxCCAiur.IxVM.ConditionalSound` plus
      `#guard_msgs #print axioms` on every headline theorem (`[propext, Classical.choice, Quot.sound]`).
 
@@ -3853,18 +3868,79 @@ theorem runCertifiedKernelTrie_envModelT_facts (V : Type w) [SetTheory V]
         · simp only [hlim] at hchk
           exact nomatch hchk
 
-/-- Extracted semantic witness of an accepted `Binding` leaf verification at binding hash `b`. -/
+/-- Extracted collector-pinned semantic witness of an accepted `Binding` leaf verification at
+binding hash `b` (`N1` fix: includes the exact `collectStoreFuel` equation so `stB` and all
+subsequent outputs are deterministically pinned to `(pB, b)`). -/
 def BindingLeafWitness (pB : VerifyParams) (b : Address)
     (rtB : WRoleTable) (stB : LoadedEnv) (dsB : List (Declaration .anon))
     (evB : Evidences .anon) (preB : Bool) (resB : FinalEnv .anon × Env .anon) : Prop :=
   loadRoleTableStore pB.index (digestWordsOfAddress b) = some rtB ∧
   allRolesBoundB rtB = true ∧
+  collectStoreFuel pB.index rtB false false .empty .empty claimWalkFuel
+      (listAppendWorkItem (mkWorkItems false (bindingAddrs rtB.bound))
+        (mkWorkItems false (collectEvProofAddrs rtB.evidence)))
+      .empty default = some stB ∧
   buildDeclsFromLoaded rtB blake3PureWords stB = some (dsB, evB, preB) ∧
   runCertifiedKernelTrie preB evB dsB = some resB ∧
   (checkRoleEquationsStrictFO resB.1 rtB evB = true ∧
    resB.1.hasStr = true ∧
    checkBindingRoleShapesFO resB.1 = true) ∧
   seedsStored rtB blake3PureWords stB resB.1.trie (nonInertBindingAddrs rtB.bound) = true
+
+/-- **Determinism of `BindingLeafWitness` (`N1` closure):**
+`(rtB, stB, dsB, evB, preB, resB)` are uniquely determined by `(pB, b)` — no synthetic or
+arbitrary `stB` can satisfy `BindingLeafWitness`. -/
+theorem bindingLeafWitness_unique {pB : VerifyParams} {b : Address}
+    {rt1 rt2 : WRoleTable} {st1 st2 : LoadedEnv}
+    {ds1 ds2 : List (Declaration .anon)} {ev1 ev2 : Evidences .anon}
+    {pre1 pre2 : Bool} {res1 res2 : FinalEnv .anon × Env .anon}
+    (h1 : BindingLeafWitness pB b rt1 st1 ds1 ev1 pre1 res1)
+    (h2 : BindingLeafWitness pB b rt2 st2 ds2 ev2 pre2 res2) :
+    rt1 = rt2 ∧ st1 = st2 ∧ ds1 = ds2 ∧ ev1 = ev2 ∧ pre1 = pre2 ∧ res1 = res2 := by
+  obtain ⟨hrt1, _, hcol1, hbd1, hrun1, _, _⟩ := h1
+  obtain ⟨hrt2, _, hcol2, hbd2, hrun2, _, _⟩ := h2
+  have hrt : rt1 = rt2 := Option.some.inj (hrt1.symm.trans hrt2)
+  subst hrt
+  have hst : st1 = st2 := Option.some.inj (hcol1.symm.trans hcol2)
+  subst hst
+  have hbd : (ds1, ev1, pre1) = (ds2, ev2, pre2) := Option.some.inj (hbd1.symm.trans hbd2)
+  obtain ⟨rfl, h23⟩ := Prod.mk.inj hbd
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj h23
+  exact ⟨rfl, rfl, rfl, rfl, rfl, Option.some.inj (hrun1.symm.trans hrun2)⟩
+
+/-- **Unconditional Binding-to-Glued Native-Primitive Validity (`B2`):**
+any `BindingLeafWitness` delivers `Ix.Kernel.Binding.PrimEqnEnv resB.2.eraseThmVals` and therefore
+both `PrimEnableValidND p X` and `PrimEnableValid p X` for EVERY `p : PrimEnable` (including
+`PrimEnable.all`) on EVERY environment `X` extending `resB.2`! -/
+theorem bindingLeafWitness_primEqnEnv (V : Type w) [SetTheory V]
+    {pB : VerifyParams} {b : Address} {rtB : WRoleTable} {stB : LoadedEnv}
+    {dsB : List (Declaration .anon)} {evB : Evidences .anon} {preB : Bool}
+    {resB : FinalEnv .anon × Env .anon}
+    (hBindW : BindingLeafWitness pB b rtB stB dsB evB preB resB) :
+    Ix.Kernel.Binding.PrimEqnEnv resB.2.eraseThmVals ∧
+    (∀ X : Env .anon, EnvExt resB.2 X →
+      ∀ p : PrimEnable, PrimEnableValidND p X ∧ PrimEnableValid p X) := by
+  rcases resB with ⟨ctxB, envB⟩
+  obtain ⟨_, hallB, _, _, hrun, ⟨hchkFO, hstr, hshFO⟩, _⟩ := hBindW
+  obtain ⟨_, hfa, hfind, hwf, _, hrc, hnop, hm, hprim⟩ :=
+    PrimEqnsBridge.runCertifiedKernelTrie_facts V hrun
+  obtain ⟨hwfT, hprimNone⟩ :=
+    PrimEqnsBridge.runCertifiedKernelTrie_trieWF_and_prim V hrun
+  have hprimND : PrimEnableValidND ctxB.prim envB := by
+    rw [hprimNone]; exact PrimEnableValidND.none envB
+  have hall : PrimEqnsBridge.AllEqnsBound rtB :=
+    PrimEqnsBridge.allEqnsBound_of_allRolesBoundB hallB
+  have hstrict : PrimEqnsBridge.checkRoleEquationsStrict ctxB rtB evB = true :=
+    PrimEqnsBridge.checkRoleEquationsStrict_of_FO hchkFO
+  have hmin : PrimEqnsBridge.checkBindingRoleShapesMinFinal ctxB = true :=
+    PrimEqnsBridge.checkBindingRoleShapesMinFinal_of_FO hshFO
+  have hpeE : Ix.Kernel.Binding.PrimEqnEnv envB.eraseThmVals :=
+    PrimEqnsBridge.primEqnEnv_eraseThmVals_of_checkRoleEquationsStrict_of_allEqnsBound
+      hm hfa hwfT hfind hwf hrc hnop hprim hprimND hstr hall hmin hstrict
+  refine ⟨hpeE, fun X hExt p => ?_⟩
+  have hExtTB : EnvExtThmBlind envB X := EnvExtThmBlind.of_envExt hExt
+  exact ⟨PrimEqnsBridge.primEnableValidND_of_primEqnEnv_erase_weaken hpeE hExtTB p,
+    PrimEqnsBridge.primEnableValid_of_primEqnEnv_erase_weaken hpeE hExtTB p⟩
 
 /-- Unpack an accepted `IxCCAiur.IxVM.verify pB dB = 1` on a `Binding` claim with strictly
 verifier-hashed collision predicate (`CompiledLeaf.RunHashedCollision hashed refs`). -/
@@ -3955,7 +4031,7 @@ theorem verifyBinding_unpack_runHashed {hashed refs : List ByteArray} {pB : Veri
                             (nonInertBindingAddrs rtB.bound) with
                         | false => rw [hss] at hVer; exact absurd_zero_eq_one hVer
                         | true =>
-                          exact ⟨rtB, stB, dsB, evB, preB, resB, hrt, hall, hbd, hrk,
+                          exact ⟨rtB, stB, dsB, evB, preB, resB, hrt, hall, hcol, hbd, hrk,
                             ⟨hre, hstr, hsh⟩, hss⟩
       · exact Or.inl hCol
 
@@ -4024,9 +4100,55 @@ structure ShardLeafInput where
   claimBytes : ByteArray
   claim : Ix.Claim
 
-/-- Full authenticated shard witness unpacked from `IxCCAiur.IxVM.verify = 1` under shared role
-table `rt` at binding `b`, carrying BOTH collector constant provenance (`ConstTrieAuthBoth`) AND
-per-seed ownership/order/full-wire-parse provenance (`A3`)! -/
+/-- Exact collector-to-executor binding for an accepted `Check` or `CheckEnv` shard (`A3d-1` fix):
+pins `rt`, ALL 9 fields of `st : LoadedEnv` (`consts`, `blobs`, `modelKeys`, `adviceSet`,
+`recsByMajor`, `modelRecBlocks`, `assumedSet`, `order`, `orderSet`), `seeds`, the preparation
+mode (`selfContained` vs `compositional`), and the exact native-prim flag
+`validatorAllowsNativePrims hdr.validator` deterministically to `prepareCheckStore` /
+`prepareCheckEnvStore` on `(s.params.index, hdr.validator, hdr.rest)`. -/
+def ShardCollectorExec (rt : WRoleTable) (s : ShardLeafInput)
+    (st : LoadedEnv) (seeds : List DigestWords) (res : FinalEnv .anon × Env .anon) : Prop :=
+  let hdr := parseClaimHeader (byteListOfByteArray s.claimBytes)
+  let prepOpt : Option PreparedKernelClaim :=
+    match s.claim with
+    | .check _ _ _ => prepareCheckStore s.params.index hdr.validator hdr.rest
+    | .checkEnv _ _ _ => prepareCheckEnvStore s.params.index hdr.validator hdr.rest
+    | _ => none
+  (∃ ds ev preOk,
+      prepOpt = some (.selfContained rt st seeds ds ev preOk) ∧
+      runCertifiedKernelTrie preOk ev ds = some res ∧
+      seedsStored rt blake3PureWords st res.1.trie seeds = true) ∨
+  (prepOpt = some (.compositional rt st seeds) ∧
+   runInterleavedWith (validatorAllowsNativePrims hdr.validator) rt blake3PureWords st = some res ∧
+   seedsStored rt blake3PureWords st res.1.trie seeds = true)
+
+/-- **Determinism of `ShardCollectorExec` (`A3d-1` closure):**
+`(rt, st, seeds, res)` are uniquely determined by `s : ShardLeafInput`! -/
+theorem shardCollectorExec_unique {rt1 rt2 : WRoleTable} {s : ShardLeafInput}
+    {st1 st2 : LoadedEnv} {seeds1 seeds2 : List DigestWords}
+    {res1 res2 : FinalEnv .anon × Env .anon}
+    (h1 : ShardCollectorExec rt1 s st1 seeds1 res1)
+    (h2 : ShardCollectorExec rt2 s st2 seeds2 res2) :
+    rt1 = rt2 ∧ st1 = st2 ∧ seeds1 = seeds2 ∧ res1 = res2 := by
+  unfold ShardCollectorExec at h1 h2
+  dsimp only at h1 h2
+  rcases h1 with ⟨ds1, ev1, pre1, hp1, hr1, _⟩ | ⟨hp1, hr1, _⟩ <;>
+  rcases h2 with ⟨ds2, ev2, pre2, hp2, hr2, _⟩ | ⟨hp2, hr2, _⟩
+  · have hEq := Option.some.inj (hp1.symm.trans hp2)
+    injection hEq with hrt hst hsd hds hev hpre
+    subst hrt; subst hst; subst hsd; subst hds; subst hev; subst hpre
+    exact ⟨rfl, rfl, rfl, Option.some.inj (hr1.symm.trans hr2)⟩
+  · exact nomatch (Option.some.inj (hp1.symm.trans hp2))
+  · exact nomatch (Option.some.inj (hp1.symm.trans hp2))
+  · have hEq := Option.some.inj (hp1.symm.trans hp2)
+    injection hEq with hrt hst hsd
+    subst hrt; subst hst; subst hsd
+    exact ⟨rfl, rfl, rfl, Option.some.inj (hr1.symm.trans hr2)⟩
+
+/-- Full authenticated, collector-pinned shard witness unpacked from `IxCCAiur.IxVM.verify = 1`
+under shared role table `rt` at binding `b`, carrying collector constant provenance
+(`ConstTrieAuthBoth`), per-seed ownership/order/full-wire-parse provenance (`A3`), AND exact
+collector determinism (`ShardCollectorExec`, closing `A3d-1`)! -/
 def ShardPreparedAt (rt : WRoleTable) (b : Address) (s : ShardLeafInput)
     (st : LoadedEnv) (seeds : List DigestWords) (res : FinalEnv .anon × Env .anon) : Prop :=
   loadRoleTableStore s.params.index (digestWordsOfAddress b) = some rt ∧
@@ -4038,7 +4160,19 @@ def ShardPreparedAt (rt : WRoleTable) (b : Address) (s : ShardLeafInput)
         parseWConstantWithRefs raw = some pc) ∧
     (s.params.index.absent a = false → a ∈ st.order)) ∧
   shardSeedsOf s.params s.claim = some seeds ∧
-  ShardExec rt st seeds res
+  ShardExec rt st seeds res ∧
+  ShardCollectorExec rt s st seeds res
+
+/-- **Determinism of `ShardPreparedAt` (`A3d-1` closure):**
+all 9 fields of `st`, `seeds`, and `res` are uniquely determined by `s : ShardLeafInput` — no
+synthetic `LoadedEnv` or flipped `allowNativePrims`/execution mode can satisfy `ShardPreparedAt`. -/
+theorem shardPreparedAt_unique {rt1 rt2 : WRoleTable} {b : Address} {s : ShardLeafInput}
+    {st1 st2 : LoadedEnv} {seeds1 seeds2 : List DigestWords}
+    {res1 res2 : FinalEnv .anon × Env .anon}
+    (h1 : ShardPreparedAt rt1 b s st1 seeds1 res1)
+    (h2 : ShardPreparedAt rt2 b s st2 seeds2 res2) :
+    rt1 = rt2 ∧ st1 = st2 ∧ seeds1 = seeds2 ∧ res1 = res2 :=
+  shardCollectorExec_unique h1.2.2.2.2.2 h2.2.2.2.2.2
 
 private theorem prepareCheckStore_extract {s : Store} {validator : Nat} {payload : ByteList}
     {p : PreparedKernelClaim}
@@ -4482,7 +4616,7 @@ theorem verifyShard_unpack_runHashed {hashed refs : List ByteArray} {b : Address
               dsimp only at hVer hex
               obtain ⟨_, _, hrt, rfl, hAuth, hNA, hFull, hOrd, hbd⟩ := hex
               rw [hBindDig] at hrt
-              rw [hTgtDig] at hVer hNA hFull hOrd
+              rw [hTgtDig] at hp hVer hNA hFull hOrd
               cases hrk : runCertifiedKernelTrie preOk ev ds with
               | none => rw [hrk] at hVer; exact absurd_zero_eq_one hVer
               | some res =>
@@ -4491,7 +4625,8 @@ theorem verifyShard_unpack_runHashed {hashed refs : List ByteArray} {b : Address
                 | false => rw [hss] at hVer; exact absurd_zero_eq_one hVer
                 | true =>
                   refine ⟨rt, st, [digestWordsOfAddress target], res, hrt, hAuth, ?_, by rw [hcl]; rfl,
-                    .selfContained ds ev preOk hbd hrk hss⟩
+                    .selfContained ds ev preOk hbd hrk hss,
+                    Or.inl ⟨ds, ev, preOk, by rw [hcl]; exact hp, hrk, hss⟩⟩
                   intro a ha
                   simp only [List.mem_cons, List.not_mem_nil, or_false] at ha
                   subst ha; exact ⟨hNA, hFull, hOrd⟩
@@ -4499,7 +4634,7 @@ theorem verifyShard_unpack_runHashed {hashed refs : List ByteArray} {b : Address
               dsimp only at hVer hex
               obtain ⟨_, _, hrt, rfl, hAuth, hNA, hFull, hOrd⟩ := hex
               rw [hBindDig] at hrt
-              rw [hTgtDig] at hVer hNA hFull hOrd
+              rw [hTgtDig] at hp hVer hNA hFull hOrd
               cases hri : runInterleavedWith
                   (validatorAllowsNativePrims (parseClaimHeader (byteListOfByteArray s.claimBytes)).validator)
                   rt blake3PureWords st with
@@ -4510,7 +4645,8 @@ theorem verifyShard_unpack_runHashed {hashed refs : List ByteArray} {b : Address
                 | false => rw [hss] at hVer; exact absurd_zero_eq_one hVer
                 | true =>
                   refine ⟨rt, st, [digestWordsOfAddress target], res, hrt, hAuth, ?_, by rw [hcl]; rfl,
-                    .compositional _ hri hss⟩
+                    .compositional _ hri hss,
+                    Or.inr ⟨by rw [hcl]; exact hp, hri, hss⟩⟩
                   intro a ha
                   simp only [List.mem_cons, List.not_mem_nil, or_false] at ha
                   subst ha; exact ⟨hNA, hFull, hOrd⟩
@@ -4563,7 +4699,8 @@ theorem verifyShard_unpack_runHashed {hashed refs : List ByteArray} {b : Address
                 | false => rw [hss] at hVer; exact absurd_zero_eq_one hVer
                 | true =>
                   exact ⟨rt, st, digestWordsListToList (.cons hd tl), res, hrt, hAuth, hSeedsProv,
-                    by rw [hcl]; exact hSeedsEq, .selfContained ds ev preOk hbd hrk hss⟩
+                    by rw [hcl]; exact hSeedsEq, .selfContained ds ev preOk hbd hrk hss,
+                    Or.inl ⟨ds, ev, preOk, by rw [hcl]; exact hp, hrk, hss⟩⟩
             | compositional rt st seeds =>
               dsimp only at hVer hbr
               obtain ⟨hrt, rfl, hAuth, hSeedsProv⟩ := hbr
@@ -4579,7 +4716,8 @@ theorem verifyShard_unpack_runHashed {hashed refs : List ByteArray} {b : Address
                 | false => rw [hss] at hVer; exact absurd_zero_eq_one hVer
                 | true =>
                   exact ⟨rt, st, digestWordsListToList (.cons hd tl), res, hrt, hAuth, hSeedsProv,
-                    by rw [hcl]; exact hSeedsEq, .compositional _ hri hss⟩
+                    by rw [hcl]; exact hSeedsEq, .compositional _ hri hss,
+                    Or.inr ⟨by rw [hcl]; exact hp, hri, hss⟩⟩
         | eval _ _ _ _ | reveal _ _ _ | contains _ _ | catalog _ | binding _ _ | compile _ =>
           rw [hcl] at hScope; exact False.elim hScope
       · exact Or.inl hCol
@@ -4600,7 +4738,7 @@ theorem verifyShard_unpack {pool : List ByteArray} {b : Address} {s : ShardLeafI
         shardSeedsOf s.params s.claim = some seeds ∧
         ShardExec rt st seeds res := by
   rcases verifyShard_unpack_runHashed hok hpMem hrMem hDe hScope hVer with
-    ⟨x, hx, y, hy, hne, heq⟩ | ⟨rt, st, seeds, res, hrt, _, _, hSm, hExec⟩
+    ⟨x, hx, y, hy, hne, heq⟩ | ⟨rt, st, seeds, res, hrt, _, _, hSm, hExec, _⟩
   · refine Or.inl ⟨x, hx, y, ?_, hne, heq⟩
     rcases List.mem_append.mp hy with hy1 | hy2
     · exact hy1
@@ -5211,40 +5349,92 @@ private theorem forall₂_getElem {α β : Type} {P : α → β → Prop} :
     | zero => exact h
     | succ k => exact hget k (Nat.lt_of_succ_lt_succ hx) (Nat.lt_of_succ_lt_succ hy)
 
-/-- **Headline Strictly-Hashed, Byte-Tied, Execution-Coupled Partition Gluing Theorem (`A1`+`A3`+`A4`)**:
+/-- **Constant-Origin Provenance along `PartitionScheduleFrom` (`B1d-2`):**
+`PartitionStep.assumed` and `PartitionStep.ownedIdemp` never modify the glued environment `X`,
+so every constant `c ∈ X_final.consts` originates EITHER in the base environment `X₀.consts` OR
+in the freshly checked `added` slice of an owned declaration accepted by `checkDeclTrieFinal` —
+never injected solely by an assumed step. -/
+theorem partitionScheduleFrom_const_origin {n : Nat} {X₀ X_final : Env .anon}
+    {leafEnvs : Fin n → Env .anon}
+    (hSched : PartitionScheduleFrom n X₀ leafEnvs X_final) :
+    ∀ c ∈ X_final.consts,
+      c ∈ X₀.consts ∨
+      ∃ (fuel : Nat) (pre : Bool) (ev : Evidences .anon)
+        (ctx ctx' : FinalEnv .anon) (limit limit' : Nat)
+        (envLeaf envLeaf' : Env .anon) (d : Declaration .anon)
+        (added : List (ConstantInfo .anon)),
+        checkDeclTrieFinal fuel pre ev (ctx, limit, envLeaf) d = .ok (ctx', limit', envLeaf') ∧
+        envLeaf' = ⟨added ++ envLeaf.consts⟩ ∧
+        c ∈ added := by
+  induction hSched with
+  | empty =>
+    intro c hc
+    exact Or.inl hc
+  | @step _ _ _ _ _ hst ih =>
+    intro c hc
+    cases hst with
+    | @assumed _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ => exact ih c hc
+    | @ownedIdemp _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ => exact ih c hc
+    | @owned _ _ _ _ fuel pre ev ctx ctx' limit limit' envLeaf' d
+        _ _ _ _ _ _ _ _ _ hcheck _ _ _ _ hXeq =>
+      rcases hXeq with ⟨_, rfl⟩ | ⟨added, hEnvEq, hX'Eq⟩
+      · exact ih c hc
+      · rw [hX'Eq] at hc
+        rcases List.mem_append.mp hc with hInAdd | hInPrev
+        · exact Or.inr ⟨fuel, pre, ev, ctx, ctx', limit, limit', _, envLeaf', d, added,
+            hcheck, hEnvEq, hInAdd⟩
+        · exact ih c hInPrev
+
+/-- **Headline Strictly-Hashed, Byte-Tied, Collector-Pinned, Execution-Coupled Partition Gluing Theorem (`A1`+`A3`+`A4`+`N1`+`A3d-1`+`N4`+`B2`)**:
 From a `VerifiedPartition` and execution-coupled `PartitionOrderedCoherent V`, discharges EITHER
 a strictly verifier-hashed `ActuallyHashedCollision` (ZERO witness padding in `advice`, `trees`,
-`hints`, `consts`, `blobs`, or unread `roles`!) OR a single unified glued environment `X_final`
+`hints`, `consts`, `blobs`, or unread `roles`) OR a single unified glued environment `X_final`
 with:
-- `allRolesBoundB rtB = true`,
-- `EnvExt envB X_final` and `EnvModelT V .verified X_final`,
+- Collector-pinned `BindingLeafWitness pBind b rtB stB dsB evB preB resB` (`N1`, unique by
+  `bindingLeafWitness_unique`),
+- Content-tied bound role-table bytes (`pBind.index.readRole (digestWordsOfAddress b) = some bsB`,
+  `blake3PureWords bsB = digestWordsOfAddress b`, `parseWRoleTableExact bsB = some rtB`,
+  `checkWRoleTable rtB = true`),
+- Unconditional native-primitive validity (`Ix.Kernel.Binding.PrimEqnEnv resB.2.eraseThmVals` and
+  `∀ p : PrimEnable, PrimEnableValidND p X_final ∧ PrimEnableValid p X_final`, `B2`),
+- `EnvExt resB.2 X_final` and `EnvModelT V .verified X_final`,
 - **Universal models across EVERY `SetTheory W` in ANY universe `u`**:
   `∀ (W : Type u) [SetTheory W], Nonempty (Ix.Kernel.Model W X_final)`,
 - `Ix.Kernel.Consistent X_final` (no `False`) and no `Empty`,
-- `PartitionScheduleFrom shards.length envB leafEnvs X_final` with `EnvExtThmBlind (leafEnvs j) X_final`,
-- Authenticated collector provenance (`ConstTrieAuthBoth`), concrete `SeedStoredInEnv`, AND
-  authenticated byte-to-`ConstantInfo` tie **`SeedSingletonByteTied`** for every seed of every shard! -/
+- `PartitionScheduleFrom shards.length resB.2 (fun j => (leafRess j).2) X_final` with
+  `EnvExtThmBlind (leafRess j).2 X_final`,
+- Collector-pinned `ShardPreparedAt rtB b (shards[j]) (leafSts j) (leafSeeds j) (leafRess j)`
+  per shard (`A3d-1`, unique by `shardPreparedAt_unique`, pinning `modelKeys`/`blobs`/`order`/mode/prims),
+- Concrete `SeedStoredInEnv` AND authenticated byte-to-`ConstantInfo` tie `SeedSingletonByteTied`
+  for every seed of every shard! -/
 theorem gluePartition_actually_hashed_byte_tied (V : Type w) [SetTheory V]
     {pBind : VerifyParams} {bindRef : ByteArray} {b : Address} {shards : List ShardLeafInput}
     (hPart : VerifiedPartition pBind bindRef b shards)
     (hCoh : PartitionOrderedCoherent V pBind b shards) :
     ActuallyHashedCollision pBind bindRef b (shards.map fun s => (s.params, s.claimBytes)) ∨
-    ∃ (rtB : WRoleTable) (stB : LoadedEnv) (envB X_final : Env .anon)
+    ∃ (rtB : WRoleTable) (stB : LoadedEnv) (dsB : List (Declaration .anon))
+      (evB : Evidences .anon) (preB : Bool) (resB : FinalEnv .anon × Env .anon)
+      (X_final : Env .anon)
       (leafSts : Fin shards.length → LoadedEnv)
       (leafSeeds : Fin shards.length → List DigestWords)
-      (leafEnvs : Fin shards.length → Env .anon),
-      allRolesBoundB rtB = true ∧
-      EnvExt envB X_final ∧
+      (leafRess : Fin shards.length → FinalEnv .anon × Env .anon),
+      BindingLeafWitness pBind b rtB stB dsB evB preB resB ∧
+      (∃ bsB, pBind.index.readRole (digestWordsOfAddress b) = some bsB ∧
+        blake3PureWords bsB = digestWordsOfAddress b ∧
+        parseWRoleTableExact bsB = some rtB ∧
+        checkWRoleTable rtB = true) ∧
+      Ix.Kernel.Binding.PrimEqnEnv resB.2.eraseThmVals ∧
+      (∀ p : PrimEnable, PrimEnableValidND p X_final ∧ PrimEnableValid p X_final) ∧
+      EnvExt resB.2 X_final ∧
       EnvModelT V .verified X_final ∧
       (∀ (W : Type u) [SetTheory W], Nonempty (Ix.Kernel.Model W X_final)) ∧
       Ix.Kernel.Consistent X_final ∧
       (∀ c ∈ X_final.consts, c.toConstantVal.type = .const emptyName [] → False) ∧
-      PartitionScheduleFrom shards.length envB leafEnvs X_final ∧
-      (∀ j : Fin shards.length, EnvExtThmBlind (leafEnvs j) X_final) ∧
+      PartitionScheduleFrom shards.length resB.2 (fun j => (leafRess j).2) X_final ∧
+      (∀ j : Fin shards.length, EnvExtThmBlind (leafRess j).2 X_final) ∧
       (∀ s ∈ nonInertBindingAddrs rtB.bound, SeedStoredInEnv rtB blake3PureWords stB X_final s) ∧
       (∀ j : Fin shards.length,
-        ConstTrieAuthBoth (shards[j.1]'j.2).params.index (leafSts j).consts ∧
-        shardSeedsOf (shards[j.1]'j.2).params (shards[j.1]'j.2).claim = some (leafSeeds j) ∧
+        ShardPreparedAt rtB b (shards[j.1]'j.2) (leafSts j) (leafSeeds j) (leafRess j) ∧
         ∀ a ∈ leafSeeds j,
           SeedStoredInEnv rtB blake3PureWords (leafSts j) X_final a ∧
           SeedSingletonByteTied rtB (leafSts j) (shards[j.1]'j.2).params X_final a) := by
@@ -5267,16 +5457,18 @@ theorem gluePartition_actually_hashed_byte_tied (V : Type w) [SetTheory V]
     · exact Or.inl (hColCast hCol)
     · obtain ⟨X_final, hChain⟩ := hCoh rtB stB dsB evB preB resB execs hBindW hF2
       obtain ⟨hLen, hGet⟩ := forall₂_getElem hF2
-      obtain ⟨hMBV, _, _, hFindB⟩ := runCertifiedKernelTrie_envModelT_facts V hBindW.2.2.2.1
+      obtain ⟨hMBV, _, _, hFindB⟩ := runCertifiedKernelTrie_envModelT_facts V hBindW.2.2.2.2.1
       obtain ⟨hExtB, hMFin, hSchedEx, hExtEx, hSeedsEx, hKeptEx⟩ :=
         shardExecChain_sound V hMBV hChain
+      obtain ⟨bsB, hrBsB, _, hhBsB, hpBsB, hcBsB⟩ := loadRoleTableStore_bytes hPart.bindOk hBindW.1
+      obtain ⟨hPeB, hPrimX⟩ := bindingLeafWitness_primEqnEnv V hBindW
       have hBindSeeds0 : ∀ s ∈ nonInertBindingAddrs rtB.bound,
           SeedStoredInEnv rtB blake3PureWords stB resB.2 s :=
-        seedsStored_to_glued hFindB (EnvExtThmBlind.refl resB.2) hBindW.2.2.2.2.2
+        seedsStored_to_glued hFindB (EnvExtThmBlind.refl resB.2) hBindW.2.2.2.2.2.2
       have hUniv : ∀ (W : Type u) [SetTheory W], Nonempty (Ix.Kernel.Model W X_final) := by
         intro W _
         have hMBW : EnvModelT W .verified resB.2 :=
-          (runCertifiedKernelTrie_envModelT_facts W hBindW.2.2.2.1).1
+          (runCertifiedKernelTrie_envModelT_facts W hBindW.2.2.2.2.1).1
         exact (partitionScheduleFrom_envModelT W hMBW hSchedEx).2.2.1
       obtain ⟨_, _, _, hCons, hNoEmpty⟩ := partitionScheduleFrom_envModelT V hMBV hSchedEx
       -- Reindex `execs.length` to `shards.length` via `hLen : shards.length = execs.length`
@@ -5287,33 +5479,45 @@ theorem gluePartition_actually_hashed_byte_tied (V : Type w) [SetTheory V]
       have hSchedSh : PartitionScheduleFrom shards.length resB.2
           (fun j : Fin shards.length => (execs[j.1]'(hLen ▸ j.2)).2.2.2) X_final :=
         hReidx hLen hSchedEx
-      refine Or.inr ⟨rtB, stB, resB.2, X_final,
+      refine Or.inr ⟨rtB, stB, dsB, evB, preB, resB, X_final,
         fun j => (execs[j.1]'(hLen ▸ j.2)).1,
         fun j => (execs[j.1]'(hLen ▸ j.2)).2.1,
-        fun j => (execs[j.1]'(hLen ▸ j.2)).2.2.2,
-        hBindW.2.1, hExtB, hMFin, hUniv, hCons, hNoEmpty, hSchedSh,
+        fun j => (execs[j.1]'(hLen ▸ j.2)).2.2,
+        hBindW, ⟨bsB, hrBsB, hhBsB, hpBsB, hcBsB⟩, hPeB, hPrimX X_final hExtB,
+        hExtB, hMFin, hUniv, hCons, hNoEmpty, hSchedSh,
         fun j => hExtEx ⟨j.1, hLen ▸ j.2⟩,
         fun s hs => (hBindSeeds0 s hs).weaken hExtB,
         fun j => ?_⟩
       have hPrepJ := hGet j.1 j.2 (hLen ▸ j.2)
-      refine ⟨hPrepJ.2.1, hPrepJ.2.2.2.1, fun a ha => ?_⟩
+      refine ⟨hPrepJ, fun a ha => ?_⟩
       have hSeedA := hSeedsEx ⟨j.1, hLen ▸ j.2⟩ a ha
       exact ⟨hSeedA, seedSingletonByteTied_of_prepared hPrepJ hSeedA (hKeptEx ⟨j.1, hLen ▸ j.2⟩) ha⟩
 
-/-- **Headline `A3` Non-Contradiction Corollary (`gluePartition_no_False_seed`)**:
+/-- **Headline Collector-Pinned `A3` Non-Contradiction Corollary (`gluePartition_no_False_seed`, closing `N5`)**:
 in any verified closed-ordered partition satisfying `PartitionOrderedCoherent`, either a strictly
-verifier-hashed `ActuallyHashedCollision` occurred OR NO shard can claim an authenticated singleton
-seed (`a ∈ seeds`) whose `wSingletonToDeclPreWith`-decoded declaration is a definition, theorem,
-non-compiler-trust opaque, or non-compiler-trust/non-quotSound/non-sorryAx axiom of type `False`! -/
+verifier-hashed `ActuallyHashedCollision` occurred OR — for the uniquely determined, content-tied
+bound role table `rtB` (`BindingLeafWitness`) and collector-pinned shard states `leafSts j`
+(`ShardPreparedAt`, fixing `modelKeys` and `blobs`) — NO shard can claim an authenticated singleton
+seed (`a ∈ leafSeeds j`) whose `wSingletonToDeclPreWith`-decoded declaration is a definition,
+theorem, non-compiler-trust opaque, or non-compiler-trust/non-quotSound/non-sorryAx axiom of type
+`False`! -/
 theorem gluePartition_no_False_seed (V : Type w) [SetTheory V]
     {pBind : VerifyParams} {bindRef : ByteArray} {b : Address} {shards : List ShardLeafInput}
     (hPart : VerifiedPartition pBind bindRef b shards)
     (hCoh : PartitionOrderedCoherent V pBind b shards) :
     ActuallyHashedCollision pBind bindRef b (shards.map fun s => (s.params, s.claimBytes)) ∨
-    ∃ (rtB : WRoleTable) (leafSts : Fin shards.length → LoadedEnv)
-      (leafSeeds : Fin shards.length → List DigestWords),
+    ∃ (rtB : WRoleTable) (stB : LoadedEnv) (dsB : List (Declaration .anon))
+      (evB : Evidences .anon) (preB : Bool) (resB : FinalEnv .anon × Env .anon)
+      (leafSts : Fin shards.length → LoadedEnv)
+      (leafSeeds : Fin shards.length → List DigestWords)
+      (leafRess : Fin shards.length → FinalEnv .anon × Env .anon),
+      BindingLeafWitness pBind b rtB stB dsB evB preB resB ∧
+      (∃ bsB, pBind.index.readRole (digestWordsOfAddress b) = some bsB ∧
+        blake3PureWords bsB = digestWordsOfAddress b ∧
+        parseWRoleTableExact bsB = some rtB ∧
+        checkWRoleTable rtB = true) ∧
       ∀ (j : Fin shards.length),
-        shardSeedsOf (shards[j.1]'j.2).params (shards[j.1]'j.2).claim = some (leafSeeds j) ∧
+        ShardPreparedAt rtB b (shards[j.1]'j.2) (leafSts j) (leafSeeds j) (leafRess j) ∧
         ∀ a ∈ leafSeeds j,
           ∃ lc raw pc,
             constTrieLookup (leafSts j).consts a = some lc ∧
@@ -5334,15 +5538,52 @@ theorem gluePartition_no_False_seed (V : Type w) [SetTheory V]
                   cv.name ≠ sorryAxName →
                   cv.type ≠ .const falseName [])) := by
   rcases gluePartition_actually_hashed_byte_tied.{w, w} V hPart hCoh with
-    hCol | ⟨rtB, _, _, X_final, leafSts, leafSeeds, _, _, _, _, _, hCons, _, _, _, _, hJ⟩
+    hCol | ⟨rtB, stB, dsB, evB, preB, resB, X_final, leafSts, leafSeeds, leafRess,
+      hBindW, hRoleBytes, _, _, _, _, _, hCons, _, _, _, _, hJ⟩
   · exact Or.inl hCol
-  · refine Or.inr ⟨rtB, leafSts, leafSeeds, fun j => ?_⟩
-    obtain ⟨_, hSm, hCov⟩ := hJ j
-    refine ⟨hSm, fun a ha => ?_⟩
+  · refine Or.inr ⟨rtB, stB, dsB, evB, preB, resB, leafSts, leafSeeds, leafRess,
+      hBindW, hRoleBytes, fun j => ?_⟩
+    obtain ⟨hPrepJ, hCov⟩ := hJ j
+    refine ⟨hPrepJ, fun a ha => ?_⟩
     have hTied := (hCov a ha).2
     obtain ⟨lc, raw, pc, hlk, hrc, hc, hparse, _⟩ := (hCov a ha).2
     exact ⟨lc, raw, pc, hlk, hrc, hc, hparse, fun hSing d0 p1 hw =>
       seedSingletonByteTied_no_False hCons hTied hlk hSing hw⟩
+
+/-- **Sharded Assumed-`.axio` Non-Smuggling Theorem (`gluePartition_no_assumed_only_const_in_glued`, `B1d-2`):**
+in any verified closed-ordered partition satisfying `PartitionOrderedCoherent`, either a strictly
+verifier-hashed `ActuallyHashedCollision` occurred OR every constant `c ∈ X_final.consts` in the
+glued environment originates EITHER in the verified binding environment `resB.2.consts` OR in an
+owned declaration accepted by `checkDeclTrieFinal` (never inserted solely by `PartitionStep.assumed`).
+
+**Honest scope note (`B1d-2`):** `ClaimVerify.stepAssumedAt` itself does not cross-check assumed
+`.axio` records against the shard's axioms tree; this theorem establishes that in any closed
+glued partition (`PartitionOrderedCoherent`), no unchecked assumed `.axio` can enter `X_final`. -/
+theorem gluePartition_no_assumed_only_const_in_glued (V : Type w) [SetTheory V]
+    {pBind : VerifyParams} {bindRef : ByteArray} {b : Address} {shards : List ShardLeafInput}
+    (hPart : VerifiedPartition pBind bindRef b shards)
+    (hCoh : PartitionOrderedCoherent V pBind b shards) :
+    ActuallyHashedCollision pBind bindRef b (shards.map fun s => (s.params, s.claimBytes)) ∨
+    ∃ (rtB : WRoleTable) (stB : LoadedEnv) (dsB : List (Declaration .anon))
+      (evB : Evidences .anon) (preB : Bool) (resB : FinalEnv .anon × Env .anon)
+      (X_final : Env .anon),
+      BindingLeafWitness pBind b rtB stB dsB evB preB resB ∧
+      Ix.Kernel.Consistent X_final ∧
+      ∀ c ∈ X_final.consts,
+        c ∈ resB.2.consts ∨
+        ∃ (fuel : Nat) (pre : Bool) (ev : Evidences .anon)
+          (ctx ctx' : FinalEnv .anon) (limit limit' : Nat)
+          (envLeaf envLeaf' : Env .anon) (d : Declaration .anon)
+          (added : List (ConstantInfo .anon)),
+          checkDeclTrieFinal fuel pre ev (ctx, limit, envLeaf) d = .ok (ctx', limit', envLeaf') ∧
+          envLeaf' = ⟨added ++ envLeaf.consts⟩ ∧
+          c ∈ added := by
+  rcases gluePartition_actually_hashed_byte_tied.{w, w} V hPart hCoh with
+    hCol | ⟨rtB, stB, dsB, evB, preB, resB, X_final, _, _, _,
+      hBindW, _, _, _, _, _, _, hCons, _, hSched, _, _, _⟩
+  · exact Or.inl hCol
+  · exact Or.inr ⟨rtB, stB, dsB, evB, preB, resB, X_final, hBindW, hCons,
+      partitionScheduleFrom_const_origin hSched⟩
 
 /-- **Backwards-compatible Headline Real Partition Gluing Theorem (`S2`, `A3-F3`)**:
 derived directly from `gluePartition_actually_hashed_byte_tied` + `actuallyHashedCollision_imp_hashedCollision`. -/
@@ -5368,12 +5609,12 @@ theorem gluePartition_schedule_and_model (V : Type w) [SetTheory V]
         shardSeedsOf (shards[j.1]'j.2).params (shards[j.1]'j.2).claim = some (leafSeeds j) ∧
         ∀ a ∈ leafSeeds j, SeedStoredInEnv rtB blake3PureWords (leafSts j) X_final a) := by
   rcases gluePartition_actually_hashed_byte_tied.{w, u} V hPart hCoh with
-    hCol | ⟨rtB, stB, envB, X_final, leafSts, leafSeeds, leafEnvs, hAllRoles, hExtB, hMFin,
-      hUniv, hCons, hNoEmpty, hSched, hLeafExt, hBindSeeds, hShards⟩
+    hCol | ⟨rtB, stB, _, _, _, resB, X_final, leafSts, leafSeeds, leafRess,
+      hBindW, _, _, _, hExtB, hMFin, hUniv, hCons, hNoEmpty, hSched, hLeafExt, hBindSeeds, hShards⟩
   · exact Or.inl (actuallyHashedCollision_imp_hashedCollision hCol)
-  · exact Or.inr ⟨rtB, stB, envB, X_final, leafSts, leafSeeds, leafEnvs, hAllRoles, hExtB, hMFin,
-      hUniv, hCons, hNoEmpty, hSched, hLeafExt, hBindSeeds,
-      fun j => ⟨(hShards j).2.1, fun a ha => ((hShards j).2.2 a ha).1⟩⟩
+  · exact Or.inr ⟨rtB, stB, resB.2, X_final, leafSts, leafSeeds, fun j => (leafRess j).2,
+      hBindW.2.1, hExtB, hMFin, hUniv, hCons, hNoEmpty, hSched, hLeafExt, hBindSeeds,
+      fun j => ⟨(hShards j).1.2.2.2.1, fun a ha => ((hShards j).2 a ha).1⟩⟩
 
 /-- Concrete, non-vacuous seed coverage predicate over the glued partition's authenticated
 role table `rtB` and shard `LoadedEnv`s. -/
@@ -5453,13 +5694,15 @@ theorem gluePartition_discharges_coherence (V : Type w) [SetTheory V]
 
 /-! ## Section 5: 2-Shard Non-Vacuity Witness (`A1`) & `CompiledLeaf.CompiledPartitionCoherence` Bridge (`A5`) -/
 
-/-- **Concrete 2-Shard Compositional Positive Control (`partitionGluesChain_inhabited_two_shard`, `A1`)**:
-constructs an explicit 2-shard `ShardExecChain` on two real accepted shards:
+/-- **Synthetic 2-Shard Compositional Positive Control (`partitionGluesChain_inhabited_two_shard`, `A1`, `N8`):**
+constructs an explicit 2-shard `ShardExecChain` on two synthetic `LoadedEnv` shards under
+`default` role table and `PrimEnable.none` (positive control against vacuity of `ShardExecChain`,
+NOT a full `VerifiedPartition` / native-prim shard):
 - Shard 1 (`witnessStDefn`): owns `d₁ : Type 0 := Prop`, checked from `Env.empty` into `X₁ = ⟨[witnessCi1]⟩`;
 - Shard 2 (`witnessStAssumedAndOwned`): assumes `d₁` and owns `d₄ : Type 0 := d₁`, glued onto `X₁`
   into `X₂ = ⟨[witnessCi4, witnessCi1]⟩`;
 and runs `shardExecChain_sound` end-to-end into `EnvModelT W .verified X₂`, `PartitionScheduleFrom`,
-`SeedStoredInEnv`, and `ShardDeclKeptIn` in EVERY set theory `W`! -/
+`SeedStoredInEnv`, and `ShardDeclKeptIn` in EVERY set theory `W`. -/
 theorem partitionGluesChain_inhabited_two_shard (W : Type u) [SetTheory W] :
     ∃ (res1 res2 : FinalEnv .anon × Env .anon),
       ShardExecChain default Env.empty
@@ -5757,14 +6000,17 @@ def LeafVerdictToVerifyParams
       (∀ ctx root asm, c = .checkEnv ctx root asm →
         ctx.spec = addressOfDigestWords specDigestWords ∧ ctx.literalClass = false)
 
-/-- **Constructive Bridge from `PartitionGlue` to `CompiledLeaf.CompiledPartitionCoherence` (`A5`)**:
+/-- **Constructive Bridge from `PartitionGlue` to `CompiledLeaf.CompiledPartitionCoherence` (`A5`, closing `N3`)**:
 builds `Ix.Cert.Aggr.CompiledLeaf.CompiledPartitionCoherence.{u} Verdict b assumed V entries`
-DIRECTLY via `CompiledPartitionCoherence.ofStepGlue` from:
+DIRECTLY (without `ofStepGlue`'s false universal quantification over arbitrary `env_k`) from:
 - `LeafVerdictToVerifyParams Verdict b`,
 - `RoleTableRefinesSpec` on accepted binding role tables,
 - per-shard seed alignment (between `e.seeds` and `shardSeedsOf`),
-- constructor-index well-formedness on `.muts` seeds, and
-- step-by-step execution-coupled `ShardGluesFrom`! -/
+- constructor-index well-formedness scoped strictly to verified shard `VerifyParams`
+  (`ParamsByteListOk p` ∧ `IxCCAiur.IxVM.verify p ... = 1`), and
+- execution-coupled `PartitionOrderedCoherent V0 pB b shards` on the ACTUAL unpacked
+  `VerifiedPartition pB bindingBytes b shards` matching `entries` (threading the actual
+  `resB.2 → ... → X_final` chain, with collector-pinned `BindingLeafWitness` & `ShardPreparedAt`)! -/
 theorem compiledPartitionCoherence_of_partitionGlue (V0 : Type w) [SetTheory V0]
     {Verdict : Address → ByteArray → Ix.Claim → List ByteArray → Prop}
     {b : Address} {assumed : Bool} {V : IxVM.Refinement.View}
@@ -5777,82 +6023,97 @@ theorem compiledPartitionCoherence_of_partitionGlue (V0 : Type w) [SetTheory V0]
       checkWRoleTable rtB = true →
       allRolesBoundB rtB = true →
       ∃ t, RoleTableRefinesSpec tblBytes rtB t)
-    (hRoleSpecShard : ∀ (tblBytes : ByteArray) (t : Ix.Kernel.RoleTable) (rtK : WRoleTable),
-      Ix.Kernel.RoleTable.ofBytes tblBytes = some t →
-      t.check = .ok () →
-      IxVM.Consistency.AllBound t →
-      parseWRoleTableExact (byteListOfByteArray tblBytes) = some rtK →
-      checkWRoleTable rtK = true →
-      RoleTableRefinesSpec tblBytes rtK t)
     (hSeedsAlign : ∀ (e : Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry) (p : VerifyParams)
       (seeds : List DigestWords),
       e ∈ entries →
       Ix.Cert.Aggr.ShardClaimSeeds e.claim V e.seeds →
       shardSeedsOf p e.claim = some seeds →
       ∀ s ∈ e.seeds, s.hash.size = 32 ∧ digestWordsOfAddress s ∈ seeds)
-    (hCidx : ∀ (p : VerifyParams) (s : Address) (raw : ByteList)
-      (c : Ixon.Constant) (ms : Array Ixon.MutConst),
+    (hCidx : ∀ (e : Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry) (p : VerifyParams)
+      (s : Address) (raw : ByteList) (c : Ixon.Constant) (ms : Array Ixon.MutConst),
+      e ∈ entries →
+      ParamsByteListOk p →
+      (let d := digestWordsOfAddress (Address.blake3Pure e.claimBytes)
+       IxCCAiur.IxVM.verify p d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1) →
       p.index.readConst (digestWordsOfAddress s) = some raw →
       Ixon.deConstantExact (byteArrayOfByteList raw) = .ok c →
       c.info = .muts ms →
       ∀ (i : Nat) (ind : Ixon.Inductive), ms[i]? = some (Ixon.MutConst.indc ind) →
       ∀ j < ind.ctors.size, ∃ ct ∈ ind.ctors.toList, ct.cidx.toNat = j)
-    (hStepCoh : ∀ (tblBytes : ByteArray) (rtB : WRoleTable) (t : Ix.Kernel.RoleTable),
-      RoleTableRefinesSpec tblBytes rtB t →
-      ∀ (k : Nat) (hk : k < entries.length) (env_k : Env .anon)
-        (p_k : VerifyParams) (st_k : LoadedEnv) (seeds_k : List DigestWords)
-        (res_k : FinalEnv .anon × Env .anon),
-        EnvModelT V0 .verified env_k →
-        ShardPreparedAt rtB b ⟨p_k, entries[k].claimBytes, entries[k].claim⟩ st_k seeds_k res_k →
-        ∃ env_next, ShardGluesFrom rtB st_k seeds_k res_k env_k env_next) :
+    (hCoh : ∀ (pB : VerifyParams) (bindingBytes : ByteArray) (shards : List ShardLeafInput),
+      shards.map (fun s => (s.claimBytes, s.claim)) =
+        entries.map (fun e => (e.claimBytes, e.claim)) →
+      VerifiedPartition pB bindingBytes b shards →
+      PartitionOrderedCoherent V0 pB b shards) :
     Ix.Cert.Aggr.CompiledLeaf.CompiledPartitionCoherence.{u} Verdict b assumed V entries := by
-  let Inv : Ix.Kernel.RoleTable → Env .anon → Prop :=
-    fun _ env =>
-      EnvModelT V0 .verified env ∧
-      (∀ (W : Type u) [SetTheory W], EnvModelT W .verified env)
-  refine Ix.Cert.Aggr.CompiledLeaf.CompiledPartitionCoherence.ofStepGlue (Inv := Inv)
-    { inv_model := fun _ _ hInv W _ =>
-        let ⟨⟨mp, _⟩, _⟩ := hInv.2 W
-        ⟨Model.ofEnvModelM mp⟩
-      bindingStep := fun bindingBytes bindingSpec bindBlobs entryBlobs hBindDe hBindV => by
-        obtain ⟨pB, hokB, hVerB, hClaimInB, hRoleInB, _, hSpecEq, _, _⟩ :=
-          hToParams (Address.blake3Pure bindingBytes) bindingBytes (.binding bindingSpec b) bindBlobs rfl hBindV
-        have hSpecB := hSpecEq bindingSpec rfl
-        subst hSpecB
-        rcases verifyBinding_unpack_runHashed
-            (hashed := bindBlobs ++ entryBlobs.flatten)
-            (refs := bindingBytes :: Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry.allBytes entries)
-            hokB (List.mem_append_left _ hClaimInB) List.mem_cons_self hBindDe hVerB with
-          hCol | ⟨rtB, _, _, _, _, resB, hBindW⟩
-        · exact Or.inl (Ix.Cert.Aggr.CompiledLeaf.RunOrViewCollision.of_runHashed hCol)
-        · obtain ⟨bs, hrBs, hokBs, hHashBs, hParseBs, hChkBs⟩ :=
-            loadRoleTableStore_bytes hokB hBindW.1
-          let tblBytes := byteArrayOfByteList bs
-          have hTblHash : Address.blake3Pure tblBytes = b :=
-            addressBlake3_eq_of_blake3PureWords_eq hbSize hHashBs
-          have hParseTbl : parseWRoleTableExact (byteListOfByteArray tblBytes) = some rtB := by
-            rw [byteListOfByteArray_ofByteList hokBs]; exact hParseBs
-          obtain ⟨t, hSpec⟩ := hRoleSpecBind tblBytes rtB hTblHash hParseTbl hChkBs hBindW.2.1
-          refine Or.inr ⟨tblBytes, t, resB.2, hRoleInB bs hrBs, hTblHash,
-            hSpec.ofBytes, hSpec.checked, hSpec.allBound,
-            (runCertifiedKernelTrie_envModelT_facts V0 hBindW.2.2.2.1).1,
-            fun W _ => (runCertifiedKernelTrie_envModelT_facts W hBindW.2.2.2.1).1⟩
-      shardStep := fun bindingBytes bindBlobs entryBlobs tblBytes t htblMem htblHash hOfT hChkT hAllT
-          hEntries k hk env_k hInvK _ _ => by
-        obtain ⟨hLenE, hGetE⟩ := forall₂_getElem hEntries
-        have hkB : k < entryBlobs.length := hLenE ▸ hk
-        obtain ⟨hDeK, hInScK, ⟨ctxK, hCtxK, hBindK⟩, hSeedsK, _, hVerdictK⟩ := hGetE k hk hkB
-        let eK := entries[k]'hk
-        let blobsK := entryBlobs[k]'hkB
-        have hBlobsSub : ∀ x ∈ blobsK, x ∈ bindBlobs ++ entryBlobs.flatten := fun x hx =>
-          List.mem_append_right bindBlobs
-            (List.mem_flatten.mpr ⟨blobsK, List.getElem_mem hkB, hx⟩)
-        have hRefKMem : eK.claimBytes ∈ bindingBytes :: Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry.allBytes entries :=
-          List.mem_cons_of_mem _ (List.mem_map.mpr ⟨eK, List.getElem_mem hk, rfl⟩)
+  refine ⟨fun bindingBytes bindingSpec bindBlobs entryBlobs hBindDe hBindV hEntries _ => ?_⟩
+  let hashed := bindBlobs ++ entryBlobs.flatten
+  let refs := bindingBytes :: Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry.allBytes entries
+  obtain ⟨pB, hokB, hVerB, hClaimInB, hRoleInB, _, hSpecEq, _, _⟩ :=
+    hToParams (Address.blake3Pure bindingBytes) bindingBytes (.binding bindingSpec b) bindBlobs rfl hBindV
+  have hSpecB := hSpecEq bindingSpec rfl
+  subst hSpecB
+  rcases verifyBinding_unpack_runHashed (hashed := hashed) (refs := refs)
+      hokB (List.mem_append_left _ hClaimInB) List.mem_cons_self hBindDe hVerB with
+    hCol | ⟨rtB, stB, dsB, evB, preB, resB, hBindW⟩
+  · exact Or.inl (Ix.Cert.Aggr.CompiledLeaf.RunOrViewCollision.of_runHashed hCol)
+  · obtain ⟨bsB, hrBsB, hokBsB, hHashBsB, hParseBsB, hChkBsB⟩ :=
+      loadRoleTableStore_bytes hokB hBindW.1
+    let tblBytes := byteArrayOfByteList bsB
+    have hTblHash : Address.blake3Pure tblBytes = b :=
+      addressBlake3_eq_of_blake3PureWords_eq hbSize hHashBsB
+    have hParseTbl : parseWRoleTableExact (byteListOfByteArray tblBytes) = some rtB := by
+      rw [byteListOfByteArray_ofByteList hokBsB]; exact hParseBsB
+    obtain ⟨t, hSpec⟩ := hRoleSpecBind tblBytes rtB hTblHash hParseTbl hChkBsB hBindW.2.1
+    have hExtract :
+        ∀ {subE : List Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry}
+          {subB : List (List ByteArray)},
+          List.Forall₂
+            (fun e blobs =>
+              Ix.Claim.de e.claimBytes = .ok e.claim ∧
+              Ix.Cert.Aggr.InScopeConditionalTyping assumed e.claim ∧
+              (∃ ctx, e.claim.context? = some ctx ∧ ctx.binding = b) ∧
+              Ix.Cert.Aggr.ShardClaimSeeds e.claim V e.seeds ∧
+              Ix.Cert.Aggr.ShardClaimAssumptions e.claim V e.asms ∧
+              Verdict e.claimDigest e.claimBytes e.claim blobs)
+            subE subB →
+          (∀ e ∈ subE, e ∈ entries) →
+          (∀ bs ∈ subB, ∀ x ∈ bs, x ∈ hashed) →
+          Ix.Cert.Aggr.CompiledLeaf.RunHashedCollision hashed refs ∨
+            ∃ (shards : List ShardLeafInput)
+              (execs : List (LoadedEnv × List DigestWords × (FinalEnv .anon × Env .anon))),
+              shards.map (fun s => (s.claimBytes, s.claim)) =
+                subE.map (fun e => (e.claimBytes, e.claim)) ∧
+              (∀ s ∈ shards,
+                ParamsByteListOk s.params ∧
+                Ix.Claim.de s.claimBytes = .ok s.claim ∧
+                ShardClaimInScope b s.claim ∧
+                let d := digestWordsOfAddress (Address.blake3Pure s.claimBytes)
+                IxCCAiur.IxVM.verify s.params d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1) ∧
+              List.Forall₂ (fun s ex => ShardPreparedAt rtB b s ex.1 ex.2.1 ex.2.2) shards execs ∧
+              List.Forall₂ (fun _ s =>
+                ∀ a raw, s.params.index.readConst a = some raw → byteArrayOfByteList raw ∈ hashed)
+                subE shards ∧
+              List.Forall₂ (fun e ex =>
+                ∀ s ∈ e.seeds, s.hash.size = 32 ∧ digestWordsOfAddress s ∈ ex.2.1)
+                subE execs := by
+      intro subE subB hF
+      induction hF with
+      | nil =>
+        intro _ _
+        exact Or.inr ⟨[], [], rfl, (fun _ hm => nomatch hm),
+          List.Forall₂.nil, List.Forall₂.nil, List.Forall₂.nil⟩
+      | @cons e blobs es bss hHead _ ih =>
+        intro hSubE hSubB
+        obtain ⟨hDeK, hInScK, ⟨ctxK, hCtxK, hBindK⟩, hSeedsK, _, hVerdictK⟩ := hHead
+        have hBlobsSub : ∀ x ∈ blobs, x ∈ hashed := hSubB blobs List.mem_cons_self
+        have hEMem : e ∈ entries := hSubE e List.mem_cons_self
+        have hRefKMem : e.claimBytes ∈ refs :=
+          List.mem_cons_of_mem _ (List.mem_map.mpr ⟨e, hEMem, rfl⟩)
         obtain ⟨pK, hokK, hVerK, hClaimInK, hRoleInK, hConstInK, _, hChkSpec, hChkEnvSpec⟩ :=
-          hToParams eK.claimDigest eK.claimBytes eK.claim blobsK rfl hVerdictK
-        have hScopeK : ShardClaimInScope b eK.claim := by
-          cases hcl : eK.claim with
+          hToParams e.claimDigest e.claimBytes e.claim blobs rfl hVerdictK
+        have hScopeK : ShardClaimInScope b e.claim := by
+          cases hcl : e.claim with
           | check ctx tgt asm =>
             rw [hcl] at hCtxK
             simp only [Ix.Claim.context?, Option.some.injEq] at hCtxK
@@ -5867,43 +6128,91 @@ theorem compiledPartitionCoherence_of_partitionGlue (V0 : Type w) [SetTheory V0]
           | eval _ _ _ _ | reveal _ _ _ | contains _ _ | catalog _ | binding _ _ | compile _ =>
             rw [hcl] at hInScK
             exact False.elim hInScK
-        let sLeafK : ShardLeafInput := ⟨pK, eK.claimBytes, eK.claim⟩
-        rcases verifyShard_unpack_runHashed
-            (hashed := bindBlobs ++ entryBlobs.flatten)
-            (refs := bindingBytes :: Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry.allBytes entries)
-            (s := sLeafK) hokK (hBlobsSub _ hClaimInK) hRefKMem hDeK hScopeK hVerK with
+        let sLeafK : ShardLeafInput := ⟨pK, e.claimBytes, e.claim⟩
+        rcases verifyShard_unpack_runHashed (hashed := hashed) (refs := refs) (s := sLeafK)
+            hokK (hBlobsSub _ hClaimInK) hRefKMem hDeK hScopeK hVerK with
           hCol | ⟨rtK, stK, seedsK, resK, hPrepK⟩
-        · exact Or.inl (Ix.Cert.Aggr.CompiledLeaf.RunOrViewCollision.of_runHashed hCol)
-        · obtain ⟨bsK, hrBsK, hokBsK, hHashBsK, hParseBsK, hChkBsK⟩ :=
+        · exact Or.inl hCol
+        · obtain ⟨bsK, hrBsK, hokBsK, hHashBsK, hParseBsK, _⟩ :=
             loadRoleTableStore_bytes hokK hPrepK.1
           have hAddrK : Address.blake3Pure (byteArrayOfByteList bsK) = b :=
             addressBlake3_eq_of_blake3PureWords_eq hbSize hHashBsK
           by_cases hEqTbl : byteArrayOfByteList bsK = tblBytes
-          · have hParseTblK : parseWRoleTableExact (byteListOfByteArray tblBytes) = some rtK := by
-              rw [← hEqTbl, byteListOfByteArray_ofByteList hokBsK]; exact hParseBsK
-            have hSpecK : RoleTableRefinesSpec tblBytes rtK t :=
-              hRoleSpecShard tblBytes t rtK hOfT hChkT hAllT hParseTblK hChkBsK
-            obtain ⟨env_next, hGlueK⟩ :=
-              hStepCoh tblBytes rtK t hSpecK k hk env_k pK stK seedsK resK hInvK.1 hPrepK
-            obtain ⟨hExtK, hMV0Next, _, hSeedsNext, _, _⟩ :=
-              shardGluesFrom_advance V0 hInvK.1 hGlueK
-            refine Or.inr ⟨env_next,
-              ⟨hMV0Next, fun W _ => (shardGluesFrom_advance W (hInvK.2 W) hGlueK).2.1⟩,
-              fun _ ci hf => ⟨ci, hExtK.find hf⟩,
-              fun s hs => ?_⟩
-            obtain ⟨hsSize, hsInK⟩ := hSeedsAlign eK pK seedsK (List.getElem_mem hk) hSeedsK hPrepK.2.2.2.1 s hs
-            exact seedStoredAt_of_seedStoredInEnv hsSize hSpecK hokK hPrepK.2.1
-              (fun raw hrc => hBlobsSub _ (hConstInK _ raw hrc))
-              (fun raw c ms hrc hde hc => hCidx pK s raw c ms hrc hde hc)
-              (hSeedsNext _ hsInK)
-          · exact Or.inl (Ix.Cert.Aggr.CompiledLeaf.RunOrViewCollision.of_runHashed
+          · have hbsEq : bsK = bsB := by
+              rw [← byteListOfByteArray_ofByteList hokBsK, hEqTbl,
+                byteListOfByteArray_ofByteList hokBsB]
+            have hrtEq : rtK = rtB := by
+              rw [hbsEq] at hParseBsK
+              exact Option.some.inj (hParseBsK.symm.trans hParseBsB)
+            subst hrtEq
+            rcases ih (fun x hx => hSubE x (List.mem_cons_of_mem _ hx))
+                (fun bs hbs => hSubB bs (List.mem_cons_of_mem _ hbs)) with
+              hCol | ⟨shRest, exRest, hMapR, hValR, hPrepR, hConstR, hSeedsR⟩
+            · exact Or.inl hCol
+            · refine Or.inr ⟨sLeafK :: shRest, (stK, seedsK, resK) :: exRest, ?_, ?_,
+                .cons hPrepK hPrepR,
+                .cons (fun a raw hrc => hBlobsSub _ (hConstInK a raw hrc)) hConstR,
+                .cons (hSeedsAlign e pK seedsK hEMem hSeedsK hPrepK.2.2.2.1) hSeedsR⟩
+              · rw [List.map_cons, List.map_cons, hMapR]
+              · intro s hs
+                rcases List.mem_cons.mp hs with rfl | hmem
+                · exact ⟨hokK, hDeK, hScopeK, hVerK⟩
+                · exact hValR s hmem
+          · exact Or.inl
               ⟨byteArrayOfByteList bsK, hBlobsSub _ (hRoleInK bsK hrBsK),
-               tblBytes, List.mem_append_left _ (List.mem_append_left _ htblMem),
-               hEqTbl, by rw [hAddrK, htblHash]⟩) }
+               tblBytes, List.mem_append_left refs (List.mem_append_left _ (hRoleInB bsB hrBsB)),
+               hEqTbl, by rw [hAddrK, hTblHash]⟩
+    rcases hExtract hEntries (fun _ h => h)
+        (fun bs hbs x hx => List.mem_append_right bindBlobs (List.mem_flatten.mpr ⟨bs, hbs, hx⟩)) with
+      hCol | ⟨shards, execs, hMapEq, hShardsValid, hF2Prep, hF2Const, hF2Seeds⟩
+    · exact Or.inl (Ix.Cert.Aggr.CompiledLeaf.RunOrViewCollision.of_runHashed hCol)
+    · have hVP : VerifiedPartition pB bindingBytes b shards :=
+        ⟨hokB, hBindDe, hVerB, hShardsValid⟩
+      obtain ⟨X_final, hChain⟩ :=
+        hCoh pB bindingBytes shards hMapEq hVP rtB stB dsB evB preB resB execs hBindW hF2Prep
+      have hMBV0 : EnvModelT V0 .verified resB.2 :=
+        (runCertifiedKernelTrie_envModelT_facts V0 hBindW.2.2.2.2.1).1
+      obtain ⟨_, _, hSchedEx, _, hSeedsEx, _⟩ := shardExecChain_sound V0 hMBV0 hChain
+      obtain ⟨_, hGetPrep⟩ := forall₂_getElem hF2Prep
+      obtain ⟨hLenEC, hGetConst⟩ := forall₂_getElem hF2Const
+      obtain ⟨hLenES, hGetSeeds⟩ := forall₂_getElem hF2Seeds
+      refine Or.inr ⟨tblBytes, t, X_final,
+        List.mem_append_left _ (hRoleInB bsB hrBsB), hTblHash,
+        hSpec.ofBytes, hSpec.checked, hSpec.allBound, ?_, ?_⟩
+      · intro s hs
+        dsimp only [Ix.Cert.Aggr.CompiledLeaf.CompiledShardEntry.allSeeds] at hs
+        obtain ⟨e, he, hse⟩ := List.mem_flatMap.mp hs
+        obtain ⟨k, hkE, rfl⟩ := List.mem_iff_getElem.mp he
+        have hkSh : k < shards.length := hLenEC ▸ hkE
+        have hkEx : k < execs.length := hLenES ▸ hkE
+        have hPrepK := hGetPrep k hkSh hkEx
+        have hConstK := hGetConst k hkE hkSh
+        have hAlignK := hGetSeeds k hkE hkEx s hse
+        obtain ⟨hokK, _, _, hVerK⟩ := hShardsValid (shards[k]'hkSh) (List.getElem_mem hkSh)
+        have hClaimBytesEq : (shards[k]'hkSh).claimBytes = (entries[k]'hkE).claimBytes := by
+          have hGetMap := congrArg (fun l => l[k]?) hMapEq
+          simp only [List.getElem?_map, List.getElem?_eq_getElem hkSh,
+            List.getElem?_eq_getElem hkE, Option.map_some, Option.some.injEq, Prod.mk.injEq] at hGetMap
+          exact hGetMap.1
+        rw [hClaimBytesEq] at hVerK
+        exact seedStoredAt_of_seedStoredInEnv hAlignK.1 hSpec hokK hPrepK.2.1
+          (fun raw hrc => hConstK (digestWordsOfAddress s) raw hrc)
+          (fun raw c ms hrc hde hc =>
+            hCidx (entries[k]'hkE) (shards[k]'hkSh).params s raw c ms
+              (List.getElem_mem hkE) hokK hVerK hrc hde hc)
+          (hSeedsEx ⟨k, hkEx⟩ (digestWordsOfAddress s) hAlignK.2)
+      · intro W _
+        exact (partitionScheduleFrom_envModelT W
+          (runCertifiedKernelTrie_envModelT_facts W hBindW.2.2.2.2.1).1 hSchedEx).2.2.1
 
 /-! ## Section 6: Whole-Module & Headline Axiom Hygiene Fences -/
 
 #guard_module_axioms IxCCAiur.IxVM.ConditionalSound
+
+/--
+info: 'IxCCAiur.IxVM.PartitionGlue.bindingLeafWitness_primEqnEnv' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms bindingLeafWitness_primEqnEnv
 
 /--
 info: 'IxCCAiur.IxVM.PartitionGlue.partitionScheduleFrom_envModelT' depends on axioms: [propext, Classical.choice, Quot.sound]
@@ -5919,6 +6228,11 @@ info: 'IxCCAiur.IxVM.PartitionGlue.gluePartition_actually_hashed_byte_tied' depe
 info: 'IxCCAiur.IxVM.PartitionGlue.gluePartition_no_False_seed' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in #print axioms gluePartition_no_False_seed
+
+/--
+info: 'IxCCAiur.IxVM.PartitionGlue.gluePartition_no_assumed_only_const_in_glued' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms gluePartition_no_assumed_only_const_in_glued
 
 /--
 info: 'IxCCAiur.IxVM.PartitionGlue.gluePartition_schedule_and_model' depends on axioms: [propext, Classical.choice, Quot.sound]

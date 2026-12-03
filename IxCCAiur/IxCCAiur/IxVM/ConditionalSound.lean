@@ -1,4 +1,5 @@
 import IxCCAiur.IxVM.PureVerify
+import IxCCAiur.IxVM.PrimEqnsBridge
 import IxCK.Kernel.Model.PartitionCoherence
 import IxCK.Kernel.Verify.Cached.FinalRef
 
@@ -23,6 +24,18 @@ arbitrary `envLeaf`, `envLeaf'`, or `X`:
      the current leaf (`ConstResolvesIn`), with projection-table heads and `Nat`-op guards, and
      preserving `PrimEnableValidND prim` (automatic when `prim = PrimEnable.none`).
      Requires **zero** `EnvModelT` / **zero** `ThmValOk` on `envLeaf`.
+   - `AssumedBatchCoherentGlued envLeaf X cis` & `AssumedBatchCoherent.of_glued_binding`:
+     factors out the `primValid` obligation and discharges `PrimEnableValidND prim` for
+     **arbitrary** `prim : PrimEnable` (including `PrimEnable.all`) directly from a verified
+     binding's `Ix.Kernel.Binding.PrimEqnEnv envB.eraseThmVals` whenever `installIdempSpec envLeaf cis`
+     extends `envB` theorem-blindly (`EnvExtThmBlind envB (installIdempSpec envLeaf cis)`).
+     **Honest scope note (`IxCK` leaf-prim seam):** for partial compositional leaves whose
+     `envLeaf` omits `envB`'s certificate theorems (e.g. `Int.pow` equation witnesses that live
+     in `envB ⊆ X` rather than in `envLeaf`), `IxCK/Kernel/Verify/{CoreFast,CoreFinal,CoreFastThmBlind}`
+     currently requires `PrimEnableValidND ctx.prim envLeaf` on `envLeaf` itself rather than on
+     the enclosing glued `X`; removing `primValid` for such partial leaves requires generalizing
+     those `IxCK` verification modules to separate the primitive-equation environment `X` from
+     the leaf lookup environment `envLeaf`.
    - `DeclsGlueFrom` & `InterleavedStepsGlue`: inductive execution-coupled step relations tied
      to the checker's ACTUAL `(ctx, limit, envLeaf)` and ACTUAL evolving glued environment
      `X → X'` (supporting both fresh `LeafStep.owned` and idempotent `LeafStep.ownedIdemp`).
@@ -51,9 +64,11 @@ arbitrary `envLeaf`, `envLeaf'`, or `X`:
      and `assumedBatchCoherent_of_singleton` dispatchers.
 6. **Concrete Fuel-Independent Non-Vacuity Witnesses (§6, `A1`/`A2`/`§3.3`):**
    - Proves `SelfContainedLeafCoherent` and `InterleavedLeafCoherent` are constructively inhabited
-     on concrete defn, opaque, theorem (`∀ P : Prop, P → P`), compositional assumed+owned
-     (exercising `stepAssumedAt_coherent_of_builders`!), and idempotent re-check leaves —
-     parametric in `fuel ≥ 5` so immune to fuel constant changes (`2^40 → 2^55+`).
+     (positive control against vacuity, NOT a full production native-prim shard) on five synthetic
+     `LoadedEnv` leaves running under `PrimEnable.none`: defn, opaque, theorem
+     (`∀ P : Prop, P → P`), compositional assumed+owned (exercising
+     `stepAssumedAt_coherent_of_builders`), and idempotent re-check — parametric in `fuel ≥ 5` so
+     immune to fuel constant changes (`2^40 → 2^55+`).
 -/
 
 set_option autoImplicit false
@@ -361,6 +376,62 @@ structure AssumedBatchCoherent (envLeaf X : Env .anon) (prim : PrimEnable)
     natOpGuard (installIdempSpec envLeaf cis) c.name = true
   primValid : PrimEnableValidND prim envLeaf →
     PrimEnableValidND prim (installIdempSpec envLeaf cis)
+
+/-- **Prim-free assumed-batch coherence contract (`AssumedBatchCoherentGlued`, `B2`):**
+carries the four structural/coherence obligations of `AssumedBatchCoherent` without `primValid`.
+Discharges `AssumedBatchCoherent` unconditionally for `PrimEnable.none` (`of_glued_none`), and
+for **arbitrary** `prim : PrimEnable` (including `PrimEnable.all`) whenever the leaf after
+installing `cis` extends a verified binding environment `envB` satisfying
+`Ix.Kernel.Binding.PrimEqnEnv envB.eraseThmVals` (`of_glued_binding`).
+
+**Honest scope note (`IxCK` leaf-prim seam):** `IxCK/Kernel/Verify/{CoreFast,CoreFinal,CoreFastThmBlind}`
+currently parameterizes `checkDeclTrieFinal_step_rulesJND` by `PrimEnableValidND ctx.prim envLeaf`
+on the leaf environment itself. For a partial leaf whose `envLeaf` omits `envB`'s certificate
+theorems (e.g. `Int.pow` equation witnesses stored in `envB ⊆ X` rather than in `envLeaf`),
+`of_glued_binding`'s `EnvExtThmBlind envB (installIdempSpec envLeaf cis)` premise does not hold;
+eliminating `primValid` for such partial leaves requires generalizing those `IxCK` modules to
+evaluate native-primitive validity against the enclosing glued environment `X`. -/
+structure AssumedBatchCoherentGlued (envLeaf X : Env .anon)
+    (cis : List (ConstantInfo .anon)) : Prop where
+  coh : CoherentAssumed envLeaf X cis
+  resolves : ∀ c ∈ cis, ConstResolvesIn (installIdempSpec envLeaf cis) c
+  projHeads : ∀ c ∈ cis, ∀ tbl, c = .projInfo tbl →
+    ((installIdempSpec envLeaf cis).find? tbl.structName).isSome = true ∧
+    ((installIdempSpec envLeaf cis).find? tbl.ctor).isSome = true ∧
+    (tbl.off ≤ 1 ∨ ∀ i, i < tbl.numFields →
+      ((installIdempSpec envLeaf cis).find? (projChainKey tbl.structName i)).isSome = true)
+  natOps : ∀ c ∈ cis, (c.name ∈ natOpNames ∨ c.name ∈ natDivModNames) →
+    natOpStored (installIdempSpec envLeaf cis) c.name = true →
+    natOpGuard (installIdempSpec envLeaf cis) c.name = true
+
+/-- Every `AssumedBatchCoherentGlued` upgrades to `AssumedBatchCoherent` under `PrimEnable.none`. -/
+theorem AssumedBatchCoherent.of_glued_none {envLeaf X : Env .anon}
+    {cis : List (ConstantInfo .anon)}
+    (h : AssumedBatchCoherentGlued envLeaf X cis) :
+    AssumedBatchCoherent envLeaf X PrimEnable.none cis where
+  coh := h.coh
+  resolves := h.resolves
+  projHeads := h.projHeads
+  natOps := h.natOps
+  primValid := fun _ => PrimEnableValidND.none _
+
+/-- **Binding-Backed Native-Primitive Discharge (`AssumedBatchCoherent.of_glued_binding`, `B2`):**
+upgrades `AssumedBatchCoherentGlued` to `AssumedBatchCoherent envLeaf X prim cis` for ANY
+`prim : PrimEnable` (including `PrimEnable.all` / `validator = 3`/`4`) whenever `envB` carries
+verified primitive equations (`Ix.Kernel.Binding.PrimEqnEnv envB.eraseThmVals`, discharged from
+`BindingLeafWitness` in `PartitionGlue.bindingLeafWitness_primEqnEnv`) and
+`installIdempSpec envLeaf cis` extends `envB` theorem-blindly. -/
+theorem AssumedBatchCoherent.of_glued_binding {envB envLeaf X : Env .anon} {prim : PrimEnable}
+    {cis : List (ConstantInfo .anon)}
+    (hpe : Ix.Kernel.Binding.PrimEqnEnv envB.eraseThmVals)
+    (hExtB : EnvExtThmBlind envB (installIdempSpec envLeaf cis))
+    (h : AssumedBatchCoherentGlued envLeaf X cis) :
+    AssumedBatchCoherent envLeaf X prim cis where
+  coh := h.coh
+  resolves := h.resolves
+  projHeads := h.projHeads
+  natOps := h.natOps
+  primValid := fun _ => PrimEqnsBridge.primEnableValidND_of_primEqnEnv_erase_weaken hpe hExtB prim
 
 /-- Per-declaration gluing condition for an owned declaration `d` checked from `envLeaf` to
 `envLeaf'` against glued environment `X`:
@@ -2556,6 +2627,33 @@ theorem assumedBatchCoherent_of_singleton {envLeaf X : Env .anon} {ci : Constant
     · exact absurd h2 hnotNat.2
   primValid := fun _ => PrimEnableValidND.none _
 
+/-- Construct `AssumedBatchCoherent envLeaf X prim [ci]` for **arbitrary** `prim : PrimEnable`
+from a verified binding environment `envB` satisfying `Ix.Kernel.Binding.PrimEqnEnv envB.eraseThmVals`
+whenever `installIdempSpec envLeaf [ci]` extends `envB` theorem-blindly (`B2`). -/
+theorem assumedBatchCoherent_of_singleton_prim {envB envLeaf X : Env .anon} {prim : PrimEnable}
+    {ci : ConstantInfo .anon}
+    (hpe : Ix.Kernel.Binding.PrimEqnEnv envB.eraseThmVals)
+    (hExtB : EnvExtThmBlind envB (installIdempSpec envLeaf [ci]))
+    (hcoh : CoherentAssumed envLeaf X [ci])
+    (hres : ConstResolvesIn (installIdempSpec envLeaf [ci]) ci)
+    (hnotProj : ∀ tbl, ci ≠ .projInfo tbl)
+    (hnotNat : ci.name ∉ natOpNames ∧ ci.name ∉ natDivModNames) :
+    AssumedBatchCoherent envLeaf X prim [ci] :=
+  AssumedBatchCoherent.of_glued_binding hpe hExtB
+    { coh := hcoh
+      resolves := fun c hc => by
+        simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
+        subst hc; exact hres
+      projHeads := fun c hc tbl hEq => by
+        simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
+        subst hc; exact absurd hEq (hnotProj tbl)
+      natOps := fun c hc hnat _ => by
+        simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
+        subst hc
+        rcases hnat with h1 | h2
+        · exact absurd h1 hnotNat.1
+        · exact absurd h2 hnotNat.2 }
+
 /-! ## Section 6: Concrete Fuel-Independent Non-Vacuity Witnesses (`A1`, `A2`, `§3.3`)
 
 Proves that `SelfContainedLeafCoherent` and `InterleavedLeafCoherent` are constructively
@@ -3697,6 +3795,16 @@ info: 'IxCCAiur.IxVM.ConditionalSound.runCertifiedKernelTrie_leafSchedule_keptIn
 info: 'IxCCAiur.IxVM.ConditionalSound.interleavedLeafCoherent_inhabited' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in #print axioms interleavedLeafCoherent_inhabited
+
+/--
+info: 'IxCCAiur.IxVM.ConditionalSound.AssumedBatchCoherent.of_glued_binding' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms AssumedBatchCoherent.of_glued_binding
+
+/--
+info: 'IxCCAiur.IxVM.ConditionalSound.assumedBatchCoherent_of_singleton_prim' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms assumedBatchCoherent_of_singleton_prim
 
 end IxCCAiur.IxVM.ConditionalSound
 
