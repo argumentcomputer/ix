@@ -179,6 +179,116 @@ theorem pcsRun_of_agree {a : PcsArgs} (hacc : a.Accepts)
     PcsRun s params claims proof := by
   obtain ⟨hpow, hag⟩ := pcsChallenges_agree hacc hrel hF hshape hlb hfp hma hnq hcb hqb hcb32
     hqb32 hsd hne htc hlay hwb hbuf
-  exact ⟨hpow, hin _ hag, hq _ hag, hc _ hag⟩
+  exact ⟨hpow, hin _ hag, hq _ hag, hc _ hag⟩/-! ## One shard -/
+
+/-- The arguments of the mirror's PCS check of the shard `p` under the key `m`, from the
+challenger input `input`, at the shard index `shard`, the point `z0` and the claimed values
+`pins` (`verifyShard`). -/
+def shardPcsArgs (m : SysKey) (p : StarkWire.ShardProof) (input : ByteList) (shard : Nat)
+    (z0 : ExtGl) (pins : ExtGlListList) : PcsArgs where
+  postZetaInput := (shardFiatShamir input shard p.commitments.stage2 p.commitments.quotient
+    p.intermediateAccs).postZetaInput
+  stage1 := (pinnedOpenings m.params.pinning z0 p.logDegrees m.params.logBlowup
+    (selectActiveCircuits m.circuits p.active).circuits
+    (selectActivePrep m.prepIndices p.active).prepIndices pins p.stage1Opened
+    p.preprocessedOpened).stage1
+  stage2 := p.stage2Opened
+  qOpened := p.quotientOpened
+  prepOpt := (pinnedOpenings m.params.pinning z0 p.logDegrees m.params.logBlowup
+    (selectActiveCircuits m.circuits p.active).circuits
+    (selectActivePrep m.prepIndices p.active).prepIndices pins p.stage1Opened
+    p.preprocessedOpened).prepOpt
+  opening := p.openingProof
+  s1c := p.commitments.stage1
+  s2c := p.commitments.stage2
+  qc := p.commitments.quotient
+  prepCommit := optCommitCap m.prepCommit
+  prepIndices := (selectActivePrep m.prepIndices p.active).prepIndices
+  logDegrees := p.logDegrees
+  zeta := (shardFiatShamir input shard p.commitments.stage2 p.commitments.quotient
+    p.intermediateAccs).zeta
+  logBlowup := m.params.logBlowup
+  logFinalPolyLen := m.params.logFinalPolyLen
+  maxLogArity := m.params.maxLogArity
+  numQueries := m.params.numQueries
+  commitPowBits := m.params.commitPowBits
+  queryPowBits := m.params.queryPowBits
+  pinning := m.params.pinning
+  z0 := z0
+
+/-- **The PCS check of one shard from the mirror, with `PcsRun` reduced.** For a shard the
+mirror's `verifyShardWithFloor` accepts from the input `input`, and a CertiFRI state `s` related
+to it, the PCS conjunct of `checkAfterChallengesPinned` holds at the state `mainChallenges` reaches
+after the shard index, under the conditions of `pcs_of_checks` other than `PcsRun`, the runnable
+checks `pcsLayoutOk`, `witnessBytesOk`, `pcsBufferOk`, and `PcsInputAgree`, `PcsQueriesAgree`,
+`PcsCommitsAgree` for the shard's PCS arguments. -/
+theorem pcs_of_mirror {m : SysKey} {k : Key} {sys : System Goldilocks Digest}
+    (hrel : SysKeyRel m k) (hs : k.toPinnedSystem = some sys)
+    {header : StarkWire.ShardHeader} {shard : Nat} {p : StarkWire.ShardProof} {input : ByteList}
+    {lch fch z0m : ExtGl} {pins : ExtGlListList}
+    (hok : (verifyShardWithFloor 1 m header shard p input lch fch z0m pins).ok = 1)
+    {P : Wire.ShardProof} (hP : ShardRel p P) {s : CertiFri.P3.ChallengerState}
+    (hch : ChallengerRel { input := input, output := .nil } s) (hsh : shard < 2 ^ 32)
+    (hbuf : (challenger3V6Batch.observeAll (challenger3V6Batch.observe s (observeNat shard))
+      (secondMessage P)).input.size ≤ 1024 * 2 ^ 64)
+    {claims : PcsClaims}
+    (hshape : shardMirrorShapeOk m p = true)
+    (htc : tensorCapOk sys.fri (claimShape claims) = true)
+    (hcl : claimsShapeOk sys.fri P.logDegrees claims P.openingProof = true)
+    (hlay : pcsLayoutOk (shardPcsArgs m p input shard z0m pins) sys.fri claims = true)
+    (hwb : witnessBytesOk p.openingProof = true)
+    (hpb : pcsBufferOk (mainChallenges challenger3V6Batch
+      (challenger3V6Batch.observe s (observeNat shard)) P).state sys.fri claims P.openingProof
+      = true)
+    (hin : PcsInputAgree (shardPcsArgs m p input shard z0m pins) sys.fri claims P.openingProof)
+    (hq : PcsQueriesAgree (shardPcsArgs m p input shard z0m pins) sys.fri claims P.openingProof)
+    (hc : PcsCommitsAgree (shardPcsArgs m p input shard z0m pins) sys.fri claims
+      P.openingProof) :
+    (if (Ix.Cert.MultiStark.Pinned.aiurProfile k).multiArity then
+        verifyClaimsFromTensorMultiArity v6InputMmcs v6FriMmcs challenger3V6Batch
+          (mainChallenges challenger3V6Batch (challenger3V6Batch.observe s (observeNat shard))
+            P).state sys.fri claims P.openingProof
+      else
+        verifyClaimsFromTensor v6InputMmcs v6FriMmcs challenger3V6Batch
+          (mainChallenges challenger3V6Batch (challenger3V6Batch.observe s (observeNat shard))
+            P).state sys.fri claims P.openingProof) = true := by
+  have hsa := verifyShard_sound (show (verifyShard m header shard p input lch fch z0m pins).ok = 1
+    from hok)
+  have hacc : (shardPcsArgs m p input shard z0m pins).Accepts := hsa.pcs_accepted.raw_accepted
+  obtain ⟨-, -, ⟨o, hrelZ⟩⟩ := shardFiatShamir_bridge hch hsh hP.2.2.1 hP.2.2.2.1
+    hP.2.2.2.2.1 hbuf hsa.fs_ok
+  have hfri := toPinnedSystem_fri hs
+  have hlb : sys.fri.logBlowup = m.params.logBlowup := by rw [hfri, hrel.1.1]; rfl
+  have hlfp : sys.fri.logFinalPolyLen = m.params.logFinalPolyLen := by
+    rw [hfri, hrel.1.2.2.1]; rfl
+  have hmla : sys.fri.maxLogArity = m.params.maxLogArity := by rw [hfri, hrel.1.2.2.2.1]; rfl
+  have hnq : sys.fri.numQueries = m.params.numQueries := by rw [hfri, hrel.1.2.2.2.2.1]; rfl
+  have hcb : sys.fri.commitPowBits = m.params.commitPowBits := by
+    rw [hfri, hrel.1.2.2.2.2.2.1]; rfl
+  have hqb : sys.fri.queryPowBits = m.params.queryPowBits := by
+    rw [hfri, hrel.1.2.2.2.2.2.2.1]; rfl
+  have hcl' := hcl
+  simp only [claimsShapeOk, Bool.and_eq_true] at hcl'
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨-, hflat⟩, -⟩, -⟩, -⟩, -⟩, -⟩, hdeg1⟩, hdeg2⟩ := hcl'
+  have hLD : natListToList p.logDegrees = P.logDegrees.toList := lrel_eq hP.2.2.2.2.2.1
+  have hsd : ShapeDegrees p.logDegrees (claimShape claims) := by
+    constructor
+    · intro x hx
+      rw [hLD]
+      exact of_decide_eq_true (List.all_eq_true.mp hdeg1 x hx)
+    · intro d hd'
+      rw [hLD] at hd'
+      obtain ⟨x, hx, hxd⟩ := List.any_eq_true.mp (List.all_eq_true.mp hdeg2 d hd')
+      exact ⟨x, hx, beq_iff_eq.mp hxd⟩
+  have hne : p.logDegrees ≠ .nil := by
+    intro h0
+    have hf0 : (claimShape claims).flatten ≠ [] := by simpa using hflat
+    obtain ⟨x, hx⟩ := List.exists_mem_of_ne_nil _ hf0
+    have := hsd.1 x hx
+    rw [h0] at this
+    simp [natListToList] at this
+  have hrun := pcsRun_of_agree hacc hrelZ hP.2.2.2.2.2.2.1 hshape hlb hlfp hmla hnq hcb hqb
+    hsa.securityFloor.commitPow_le hsa.securityFloor.queryPow_le hsd hne htc hlay hwb hpb hin hq hc
+  exact pcs_of_checks hrel hs hok hP hshape htc hcl hrun
 
 end WireBridge
