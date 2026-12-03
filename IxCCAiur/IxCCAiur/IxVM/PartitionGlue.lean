@@ -64,7 +64,7 @@ set_option maxHeartbeats 1600000
 namespace IxCCAiur.IxVM.PartitionGlue
 
 open Ix
-open Ix.Kernel Ix.Kernel.Model Ix.Kernel.Semantics
+open Ix.Kernel Ix.Kernel.Model Ix.Kernel.Semantics Ix.Kernel.Open
 open IxCCAiur.IxVM IxCCAiur.IxVM.Wire IxCCAiur.IxVM.IxonWire
 open IxCCAiur.IxVM.ClaimVerify IxCCAiur.IxVM.WireLift IxCCAiur.IxVM.ConditionalSound
 
@@ -1156,7 +1156,7 @@ theorem parseWConstantAssumedWithRefs_of_not_thmOpaq {raw : ByteList} {pc : Pars
         cases hkc : (splitQuad (splitTag4 (parseU8 (parseTagN4 raw).rest).val).r).q with
         | zero => rw [hkc] at h; exact h
         | succ k =>
-          rw [hkc] at h; dsimp only at h
+          rw [hkc] at h
           repeat (first | exact nomatch h | split at h)
           cases h
           have hkDefn := hNotTO _ rfl
@@ -1239,12 +1239,14 @@ private theorem targetPinnedFull_recordLoadedConst {s : Store} {target : DigestW
   | some _ => exact hPin
   | none =>
     have hne : lc.addr ≠ target := fun heq => by
-      subst heq; rw [hcur] at hPin; exact nomatch hPin.2
-    refine ⟨constTrieAuthPred_recordLoadedConst hPin.1 ?_, ?_⟩
-    · obtain ⟨raw, pc, hrc, hc, hp⟩ := hSelfBoth
-      rcases hp with h1 | ⟨_, h2⟩
-      · exact ⟨raw, pc, hrc, hc, Or.inl h1⟩
-      · exact ⟨raw, pc, hrc, hc, Or.inr ⟨hne, h2⟩⟩
+      subst heq; have h2 := hPin.2; rw [hcur] at h2; exact nomatch h2
+    refine ⟨fun addr lc' hlk => ?_, ?_⟩
+    · rcases constTrieLookup_insert_mem st.consts addr lc.addr lc hlk with ⟨rfl, rfl⟩ | hOld
+      · obtain ⟨raw, pc, hrc, hc, hp⟩ := hSelfBoth
+        rcases hp with h1 | ⟨_, h2⟩
+        · exact ⟨raw, pc, hrc, hc, Or.inl h1⟩
+        · exact ⟨raw, pc, hrc, hc, Or.inr ⟨hne, h2⟩⟩
+      · exact hPin.1 addr lc' hOld
     · rw [constTrieLookup_insert_ne st.consts hne.symm lc]
       exact hPin.2
 
@@ -1252,7 +1254,7 @@ private theorem targetPinnedFull_not_absent {s : Store} {target : DigestWords} {
     (hPin : TargetPinnedFull s target consts) :
     s.absent target = false := by
   cases hlk : constTrieLookup consts target with
-  | none => rw [hlk] at hPin; exact nomatch hPin.2
+  | none => have h2 := hPin.2; rw [hlk] at h2; exact nomatch h2
   | some lc =>
     obtain ⟨raw, _, hrc, _, _⟩ := hPin.1 target lc hlk
     unfold Store.absent
@@ -1331,99 +1333,21 @@ private theorem loadOneEvConstStore_authPred {s : Store} {rt : WRoleTable} {addr
     r.st.order = st.order ∧ r.st.orderSet = st.orderSet ∧ r.st.assumedSet = st.assumedSet := by
   unfold loadOneEvConstStore
   dsimp only
-  have hBlk : ∀ (st1 : LoadedEnv),
-      ConstTrieAuthPred s P st1.consts →
-      st1.order = st.order → st1.orderSet = st.orderSet → st1.assumedSet = st.assumedSet →
-      ∀ (blk : DigestWords) (bpc : ParsedWConst) (blkCached : Bool),
-      (match constTrieLookup st1.consts blk with
-       | some existing =>
-         some ({ c := existing.c, usedRefs := existing.usedRefs, refsExact := existing.refsExact }, true)
-       | none =>
-         match s.readConst blk with
-         | none => none
-         | some blkBytes =>
-           match parseWConstantWithRefs blkBytes with
-           | none => none
-           | some bpc => some (bpc, false)) = some (bpc, blkCached) →
-      ∀ (blobs2 : BlobTrie) (bRefInfo : WConstRefs),
-      let st2 : LoadedEnv :=
-        match blkCached with
-        | true => { st1 with blobs := blobs2 }
-        | false =>
-          recordLoadedConst { addr := blk, c := bpc.c, hintTag := 0, usedRefs := bRefInfo, refsExact := true }
-            { st1 with blobs := blobs2 }
-      ConstTrieAuthPred s P st2.consts ∧
-      st2.order = st.order ∧ st2.orderSet = st.orderSet ∧ st2.assumedSet = st.assumedSet := by
-    intro st1 hP1 ho1 hos1 ha1 blk bpc blkCached hOpt blobs2 bRefInfo
-    cases hlkB : constTrieLookup st1.consts blk with
-    | some _ => rw [hlkB] at hOpt; cases hOpt; exact ⟨hP1, ho1, hos1, ha1⟩
-    | none =>
-      rw [hlkB] at hOpt
-      cases hrcB : s.readConst blk with
-      | none => rw [hrcB] at hOpt; exact nomatch hOpt
-      | some blkBytes =>
-        rw [hrcB] at hOpt
-        cases hpB : parseWConstantWithRefs blkBytes with
-        | none => rw [hpB] at hOpt; exact nomatch hOpt
-        | some bpc0 =>
-          rw [hpB] at hOpt; cases hOpt
-          have hord := recordLoadedConst_order_eq
-            { addr := blk, c := bpc0.c, hintTag := 0, usedRefs := bRefInfo, refsExact := true }
-            { st1 with blobs := blobs2 }
-          exact ⟨constTrieAuthPred_recordLoadedConst hP1 ⟨blkBytes, bpc0, hrcB, rfl, Or.inl hpB⟩,
-            hord.1.trans ho1, hord.2.1.trans hos1, hord.2.2.trans ha1⟩
-  have hMain : ∀ (pc : ParsedWConst) (ac : Bool),
-      (match constTrieLookup st.consts addr with
-       | some existing =>
-         some ({ c := existing.c, usedRefs := existing.usedRefs, refsExact := existing.refsExact }, true)
-       | none =>
-         match s.readConst addr with
-         | none => none
-         | some cBytes =>
-           match parseWConstantWithRefs cBytes with
-           | none => none
-           | some pc => some (pc, false)) = some (pc, ac) →
-      ∀ (blobs' : BlobTrie) (refInfo : WConstRefs),
-      let st1 : LoadedEnv :=
-        match ac with
-        | true => { st with blobs := blobs' }
-        | false =>
-          recordLoadedConst { addr, c := pc.c, hintTag := constHintTagStore s addr pc.c.info,
-            usedRefs := refInfo, refsExact := true } { st with blobs := blobs' }
-      ConstTrieAuthPred s P st1.consts ∧
-      st1.order = st.order ∧ st1.orderSet = st.orderSet ∧ st1.assumedSet = st.assumedSet := by
-    intro pc ac hOpt blobs' refInfo
-    cases hlk : constTrieLookup st.consts addr with
-    | some _ => rw [hlk] at hOpt; cases hOpt; exact ⟨hP, rfl, rfl, rfl⟩
-    | none =>
-      rw [hlk] at hOpt
-      cases hrc : s.readConst addr with
-      | none => rw [hrc] at hOpt; exact nomatch hOpt
-      | some cBytes =>
-        rw [hrc] at hOpt
-        cases hp : parseWConstantWithRefs cBytes with
-        | none => rw [hp] at hOpt; exact nomatch hOpt
-        | some pc0 =>
-          rw [hp] at hOpt; cases hOpt
-          have hord := recordLoadedConst_order_eq
-            { addr, c := pc0.c, hintTag := constHintTagStore s addr pc0.c.info,
-              usedRefs := refInfo, refsExact := true }
-            { st with blobs := blobs' }
-          exact ⟨constTrieAuthPred_recordLoadedConst hP ⟨cBytes, pc0, hrc, rfl, Or.inl hp⟩,
-            hord.1, hord.2.1, hord.2.2⟩
-  cases hload : (match constTrieLookup st.consts addr with
-    | some existing =>
-      some ({ c := existing.c, usedRefs := existing.usedRefs, refsExact := existing.refsExact }, true)
-    | none =>
-      match s.readConst addr with
-      | none => none
-      | some cBytes =>
-        match parseWConstantWithRefs cBytes with
-        | none => none
-        | some pc => some (pc, false)) with
-  | none => exact ⟨hP, rfl, rfl, rfl⟩
-  | some p =>
-    obtain ⟨pc, ac⟩ := p
+  split
+  · exact ⟨hP, rfl, rfl, rfl⟩
+  · rename_i pc ac hload
+    have hMainSelf : ac = true ∨ ∃ cBytes, s.readConst addr = some cBytes ∧ parseWConstantWithRefs cBytes = some pc := by
+      cases hlk : constTrieLookup st.consts addr with
+      | some _ => rw [hlk] at hload; cases hload; exact Or.inl rfl
+      | none =>
+        rw [hlk] at hload; dsimp only at hload
+        cases hrc : s.readConst addr with
+        | none => rw [hrc] at hload; exact nomatch hload
+        | some cBytes =>
+          rw [hrc] at hload; dsimp only at hload
+          cases hp : parseWConstantWithRefs cBytes with
+          | none => rw [hp] at hload; exact nomatch hload
+          | some pc0 => rw [hp] at hload; cases hload; exact Or.inr ⟨cBytes, hrc, hp⟩
     dsimp only
     cases wConstIsUnsafe pc.c with
     | true => exact ⟨hP, rfl, rfl, rfl⟩
@@ -1441,42 +1365,127 @@ private theorem loadOneEvConstStore_authPred {s : Store} {rt : WRoleTable} {addr
           | none => exact ⟨hP, rfl, rfl, rfl⟩
           | some blobs' =>
             dsimp only
-            obtain ⟨hP1, ho1, hos1, ha1⟩ := hMain pc ac hload blobs' _
-            cases pc.c.info with
-            | dPrj _ blk =>
-              dsimp only
-              cases hblk : (match constTrieLookup _ blk with
-                | some existing =>
-                  some ({ c := existing.c, usedRefs := existing.usedRefs, refsExact := existing.refsExact }, true)
-                | none =>
-                  match s.readConst blk with
-                  | none => none
-                  | some blkBytes =>
-                    match parseWConstantWithRefs blkBytes with
-                    | none => none
-                    | some bpc => some (bpc, false)) with
-              | none => exact ⟨hP1, ho1, hos1, ha1⟩
-              | some pb =>
-                obtain ⟨bpc, blkCached⟩ := pb
-                dsimp only
-                cases wConstIsUnsafe bpc.c with
-                | true => exact ⟨hP1, ho1, hos1, ha1⟩
-                | false =>
+            cases ac
+            · dsimp only
+              rcases hMainSelf with htf | ⟨cBytes, hrc, hp⟩
+              · exact nomatch htf
+              · have hord := recordLoadedConst_order_eq
+                  { addr := addr, c := pc.c, hintTag := constHintTagStore s addr pc.c.info,
+                    usedRefs := match pc.refsExact with | true => pc.usedRefs | false => usedRefIdxsOfWConst pc.c,
+                    refsExact := true }
+                  { st with blobs := blobs' }
+                have hP1 : ConstTrieAuthPred s P (recordLoadedConst
+                    { addr := addr, c := pc.c, hintTag := constHintTagStore s addr pc.c.info,
+                      usedRefs := match pc.refsExact with | true => pc.usedRefs | false => usedRefIdxsOfWConst pc.c,
+                      refsExact := true }
+                    { st with blobs := blobs' }).consts :=
+                  constTrieAuthPred_recordLoadedConst hP ⟨cBytes, pc, hrc, rfl, Or.inl hp⟩
+                obtain ⟨ho1, hos1, ha1⟩ := hord
+                cases pc.c.info with
+                | dPrj _ blk =>
                   dsimp only
-                  cases resolveRefAddrsTree _ _ with
-                  | none => exact ⟨hP1, ho1, hos1, ha1⟩
-                  | some _ =>
+                  split
+                  · exact ⟨hP1, ho1, hos1, ha1⟩
+                  · rename_i bpc blkCached hblk
+                    have hBlkSelf : blkCached = true ∨
+                        ∃ blkBytes, s.readConst blk = some blkBytes ∧ parseWConstantWithRefs blkBytes = some bpc := by
+                      cases hlkB : constTrieLookup _ blk with
+                      | some _ => rw [hlkB] at hblk; cases hblk; exact Or.inl rfl
+                      | none =>
+                        rw [hlkB] at hblk; dsimp only at hblk
+                        cases hrcB : s.readConst blk with
+                        | none => rw [hrcB] at hblk; exact nomatch hblk
+                        | some blkBytes =>
+                          rw [hrcB] at hblk; dsimp only at hblk
+                          cases hpB : parseWConstantWithRefs blkBytes with
+                          | none => rw [hpB] at hblk; exact nomatch hblk
+                          | some bpc0 => rw [hpB] at hblk; cases hblk; exact Or.inr ⟨blkBytes, hrcB, hpB⟩
+                    dsimp only
+                    cases wConstIsUnsafe bpc.c with
+                    | true => exact ⟨hP1, ho1, hos1, ha1⟩
+                    | false =>
+                      dsimp only
+                      cases resolveRefAddrsTree _ _ with
+                      | none => exact ⟨hP1, ho1, hos1, ha1⟩
+                      | some _ =>
+                        dsimp only
+                        cases resolveRefAddrsTree _ _ with
+                        | none => exact ⟨hP1, ho1, hos1, ha1⟩
+                        | some _ =>
+                          dsimp only
+                          cases loadBlobsStore s _ _ with
+                          | none => exact ⟨hP1, ho1, hos1, ha1⟩
+                          | some blobs2 =>
+                            dsimp only
+                            cases blkCached with
+                            | true => exact ⟨hP1, ho1, hos1, ha1⟩
+                            | false =>
+                              rcases hBlkSelf with htf | ⟨blkBytes, hrcB, hpB⟩
+                              · exact nomatch htf
+                              · have hord2 := recordLoadedConst_order_eq
+                                  { addr := blk, c := bpc.c, hintTag := 0,
+                                    usedRefs := match bpc.refsExact with | true => bpc.usedRefs | false => usedRefIdxsOfWConst bpc.c,
+                                    refsExact := true }
+                                  { recordLoadedConst
+                                      { addr := addr, c := pc.c, hintTag := constHintTagStore s addr pc.c.info,
+                                        usedRefs := match pc.refsExact with | true => pc.usedRefs | false => usedRefIdxsOfWConst pc.c,
+                                        refsExact := true }
+                                      { st with blobs := blobs' } with blobs := blobs2 }
+                                exact ⟨constTrieAuthPred_recordLoadedConst hP1 ⟨blkBytes, bpc, hrcB, rfl, Or.inl hpB⟩,
+                                  hord2.1.trans ho1, hord2.2.1.trans hos1, hord2.2.2.trans ha1⟩
+                | defn _ | recr _ | axio _ | quot _ | cPrj _ _ _ | rPrj _ _ | iPrj _ _ | muts _ =>
+                  exact ⟨hP1, ho1, hos1, ha1⟩
+            · dsimp only
+              cases pc.c.info with
+              | dPrj _ blk =>
+                dsimp only
+                split
+                · exact ⟨hP, rfl, rfl, rfl⟩
+                · rename_i bpc blkCached hblk
+                  have hBlkSelf : blkCached = true ∨
+                      ∃ blkBytes, s.readConst blk = some blkBytes ∧ parseWConstantWithRefs blkBytes = some bpc := by
+                    cases hlkB : constTrieLookup st.consts blk with
+                    | some _ => rw [hlkB] at hblk; cases hblk; exact Or.inl rfl
+                    | none =>
+                      rw [hlkB] at hblk; dsimp only at hblk
+                      cases hrcB : s.readConst blk with
+                      | none => rw [hrcB] at hblk; exact nomatch hblk
+                      | some blkBytes =>
+                        rw [hrcB] at hblk; dsimp only at hblk
+                        cases hpB : parseWConstantWithRefs blkBytes with
+                        | none => rw [hpB] at hblk; exact nomatch hblk
+                        | some bpc0 => rw [hpB] at hblk; cases hblk; exact Or.inr ⟨blkBytes, hrcB, hpB⟩
+                  dsimp only
+                  cases wConstIsUnsafe bpc.c with
+                  | true => exact ⟨hP, rfl, rfl, rfl⟩
+                  | false =>
                     dsimp only
                     cases resolveRefAddrsTree _ _ with
-                    | none => exact ⟨hP1, ho1, hos1, ha1⟩
+                    | none => exact ⟨hP, rfl, rfl, rfl⟩
                     | some _ =>
                       dsimp only
-                      cases loadBlobsStore s _ _ with
-                      | none => exact ⟨hP1, ho1, hos1, ha1⟩
-                      | some blobs2 =>
-                        exact hBlk _ hP1 ho1 hos1 ha1 blk bpc blkCached hblk blobs2 _
-            | defn _ | recr _ | axio _ | quot _ | cPrj _ _ _ | rPrj _ _ | iPrj _ _ | muts _ =>
-              exact ⟨hP1, ho1, hos1, ha1⟩
+                      cases resolveRefAddrsTree _ _ with
+                      | none => exact ⟨hP, rfl, rfl, rfl⟩
+                      | some _ =>
+                        dsimp only
+                        cases loadBlobsStore s _ _ with
+                        | none => exact ⟨hP, rfl, rfl, rfl⟩
+                        | some blobs2 =>
+                          dsimp only
+                          cases blkCached with
+                          | true => exact ⟨hP, rfl, rfl, rfl⟩
+                          | false =>
+                            rcases hBlkSelf with htf | ⟨blkBytes, hrcB, hpB⟩
+                            · exact nomatch htf
+                            · have hord2 := recordLoadedConst_order_eq
+                                { addr := blk, c := bpc.c, hintTag := 0,
+                                  usedRefs := match bpc.refsExact with | true => bpc.usedRefs | false => usedRefIdxsOfWConst bpc.c,
+                                  refsExact := true }
+                                { st with blobs := blobs2 }
+                              exact ⟨constTrieAuthPred_recordLoadedConst hP ⟨blkBytes, bpc, hrcB, rfl, Or.inl hpB⟩,
+                                hord2.1, hord2.2.1, hord2.2.2⟩
+              | defn _ | recr _ | axio _ | quot _ | cPrj _ _ _ | rPrj _ _ | iPrj _ _ | muts _ =>
+                exact ⟨hP, rfl, rfl, rfl⟩
 
 private theorem loadEvProofsStore_authPred {s : Store} {rt : WRoleTable} {P : DigestWords → Prop} :
     ∀ (ps : List DigestWords) (st : LoadedEnv),
@@ -1529,132 +1538,51 @@ private theorem loadModelAdviceStore_authPred {s : Store} {rt : WRoleTable} {blk
             | true =>
               dsimp only
               let recBlock := (parseModelPayloadHead (.cons b0 brest)).recBlock
-              have hRec : ∀ recC st1 recDeps,
-                  (match constTrieLookup st.consts recBlock with
-                   | some existing =>
-                     let rRefInfo := match existing.refsExact with
-                       | true => existing.usedRefs
-                       | false => usedRefIdxsOfWConst existing.c
-                     let rRefsTree := buildIdxDigestTree existing.c.refs
-                     match resolveRefAddrsTree rRefsTree rRefInfo.constRefs with
-                     | none => none
-                     | some rcDeps =>
-                       let rImpl := implicitDepsForConst rt recBlock rRefInfo.hasNatLit rRefInfo.hasStrLit
-                       some (existing.c, st, listAppendDigestWords rcDeps rImpl)
-                   | none =>
-                     match s.readConst recBlock with
-                     | none => none
-                     | some recBytes =>
-                       match parseWConstantWithRefs recBytes with
-                       | none => none
-                       | some recPC =>
-                         let recC := recPC.c
-                         match wConstIsUnsafe recC with
-                         | true => none
-                         | false =>
-                           let rRefInfo := recPC.usedRefs
-                           let rRefsTree := buildIdxDigestTree recC.refs
-                           match resolveRefAddrsTree rRefsTree rRefInfo.constRefs with
-                           | none => none
-                           | some rcDeps =>
-                             match resolveRefAddrsTree rRefsTree rRefInfo.blobRefs with
-                             | none => none
-                             | some rbDeps =>
-                               match loadBlobsStore s rbDeps st.blobs with
-                               | none => none
-                               | some blobs' =>
-                                 let recLC : LoadedConst :=
-                                   { addr := recBlock, c := recC, hintTag := 0,
-                                     usedRefs := rRefInfo, refsExact := true }
-                                 let st1 := recordLoadedConst recLC { st with blobs := blobs' }
-                                 let rImpl := implicitDepsForConst rt recBlock rRefInfo.hasNatLit rRefInfo.hasStrLit
-                                 some (recC, st1, listAppendDigestWords rcDeps rImpl)) =
-                    some (recC, st1, recDeps) →
-                  ConstTrieAuthPred s P st1.consts ∧
-                  st1.order = st.order ∧ st1.orderSet = st.orderSet ∧ st1.assumedSet = st.assumedSet := by
-                intro recC st1 recDeps hrl
-                cases hlkR : constTrieLookup st.consts recBlock with
-                | some _ =>
-                  rw [hlkR] at hrl; dsimp only at hrl
-                  cases resolveRefAddrsTree _ _ with
-                  | none => exact nomatch hrl
-                  | some _ => cases hrl; exact ⟨hP, rfl, rfl, rfl⟩
-                | none =>
-                  rw [hlkR] at hrl; dsimp only at hrl
-                  cases hrcR : s.readConst recBlock with
-                  | none => rw [hrcR] at hrl; exact nomatch hrl
-                  | some recBytes =>
-                    rw [hrcR] at hrl; dsimp only at hrl
-                    cases hpR : parseWConstantWithRefs recBytes with
-                    | none => rw [hpR] at hrl; exact nomatch hrl
-                    | some recPC =>
-                      rw [hpR] at hrl; dsimp only at hrl
-                      cases huns : wConstIsUnsafe recPC.c with
-                      | true => rw [huns] at hrl; exact nomatch hrl
-                      | false =>
-                        rw [huns] at hrl; dsimp only at hrl
-                        cases h1 : resolveRefAddrsTree _ _ with
-                        | none => rw [h1] at hrl; exact nomatch hrl
-                        | some _ =>
-                          rw [h1] at hrl; dsimp only at hrl
-                          cases h2 : resolveRefAddrsTree _ _ with
-                          | none => rw [h2] at hrl; exact nomatch hrl
-                          | some _ =>
-                            rw [h2] at hrl; dsimp only at hrl
-                            cases h3 : loadBlobsStore s _ st.blobs with
-                            | none => rw [h3] at hrl; exact nomatch hrl
-                            | some blobs' =>
-                              rw [h3] at hrl; cases hrl
-                              have hord := recordLoadedConst_order_eq
-                                { addr := recBlock, c := recPC.c, hintTag := 0,
-                                  usedRefs := recPC.usedRefs, refsExact := true }
-                                { st with blobs := blobs' }
-                              exact ⟨constTrieAuthPred_recordLoadedConst hP ⟨recBytes, recPC, hrcR, rfl, Or.inl hpR⟩,
-                                hord.1, hord.2.1, hord.2.2⟩
-              cases hrl : (match constTrieLookup st.consts recBlock with
-                | some existing =>
-                  let rRefInfo := match existing.refsExact with
-                    | true => existing.usedRefs
-                    | false => usedRefIdxsOfWConst existing.c
-                  let rRefsTree := buildIdxDigestTree existing.c.refs
-                  match resolveRefAddrsTree rRefsTree rRefInfo.constRefs with
-                  | none => none
-                  | some rcDeps =>
-                    let rImpl := implicitDepsForConst rt recBlock rRefInfo.hasNatLit rRefInfo.hasStrLit
-                    some (existing.c, st, listAppendDigestWords rcDeps rImpl)
-                | none =>
-                  match s.readConst recBlock with
-                  | none => none
-                  | some recBytes =>
-                    match parseWConstantWithRefs recBytes with
-                    | none => none
-                    | some recPC =>
-                      let recC := recPC.c
-                      match wConstIsUnsafe recC with
-                      | true => none
-                      | false =>
-                        let rRefInfo := recPC.usedRefs
-                        let rRefsTree := buildIdxDigestTree recC.refs
-                        match resolveRefAddrsTree rRefsTree rRefInfo.constRefs with
-                        | none => none
-                        | some rcDeps =>
-                          match resolveRefAddrsTree rRefsTree rRefInfo.blobRefs with
-                          | none => none
-                          | some rbDeps =>
-                            match loadBlobsStore s rbDeps st.blobs with
-                            | none => none
-                            | some blobs' =>
-                              let recLC : LoadedConst :=
-                                { addr := recBlock, c := recC, hintTag := 0,
-                                  usedRefs := rRefInfo, refsExact := true }
-                              let st1 := recordLoadedConst recLC { st with blobs := blobs' }
-                              let rImpl := implicitDepsForConst rt recBlock rRefInfo.hasNatLit rRefInfo.hasStrLit
-                              some (recC, st1, listAppendDigestWords rcDeps rImpl)) with
-              | none => exact ⟨hP, rfl, rfl, rfl, hNoExitNil⟩
-              | some p =>
-                obtain ⟨recC, st1, recDeps⟩ := p
+              split
+              · exact ⟨hP, rfl, rfl, rfl, hNoExitNil⟩
+              · rename_i recC st1 recDeps hrl
                 dsimp only
-                obtain ⟨hP1, ho1, hos1, ha1⟩ := hRec recC st1 recDeps hrl
+                have hRec : ConstTrieAuthPred s P st1.consts ∧
+                    st1.order = st.order ∧ st1.orderSet = st.orderSet ∧ st1.assumedSet = st.assumedSet := by
+                  cases hlkR : constTrieLookup st.consts recBlock with
+                  | some _ =>
+                    rw [hlkR] at hrl; dsimp only at hrl
+                    cases hres : resolveRefAddrsTree _ _ with
+                    | none => rw [hres] at hrl; exact nomatch hrl
+                    | some _ => rw [hres] at hrl; cases hrl; exact ⟨hP, rfl, rfl, rfl⟩
+                  | none =>
+                    rw [hlkR] at hrl; dsimp only at hrl
+                    cases hrcR : s.readConst recBlock with
+                    | none => rw [hrcR] at hrl; exact nomatch hrl
+                    | some recBytes =>
+                      rw [hrcR] at hrl; dsimp only at hrl
+                      cases hpR : parseWConstantWithRefs recBytes with
+                      | none => rw [hpR] at hrl; exact nomatch hrl
+                      | some recPC =>
+                        rw [hpR] at hrl; dsimp only at hrl
+                        cases huns : wConstIsUnsafe recPC.c with
+                        | true => rw [huns] at hrl; exact nomatch hrl
+                        | false =>
+                          rw [huns] at hrl; dsimp only at hrl
+                          cases h1 : resolveRefAddrsTree _ _ with
+                          | none => rw [h1] at hrl; exact nomatch hrl
+                          | some _ =>
+                            rw [h1] at hrl; dsimp only at hrl
+                            cases h2 : resolveRefAddrsTree _ _ with
+                            | none => rw [h2] at hrl; exact nomatch hrl
+                            | some _ =>
+                              rw [h2] at hrl; dsimp only at hrl
+                              cases h3 : loadBlobsStore s _ st.blobs with
+                              | none => rw [h3] at hrl; exact nomatch hrl
+                              | some blobs' =>
+                                rw [h3] at hrl; cases hrl
+                                have hord := recordLoadedConst_order_eq
+                                  { addr := recBlock, c := recPC.c, hintTag := 0,
+                                    usedRefs := recPC.usedRefs, refsExact := true }
+                                  { st with blobs := blobs' }
+                                exact ⟨constTrieAuthPred_recordLoadedConst hP ⟨recBytes, recPC, hrcR, rfl, Or.inl hpR⟩,
+                                  hord.1, hord.2.1, hord.2.2⟩
+                obtain ⟨hP1, ho1, hos1, ha1⟩ := hRec
                 cases findFirstIndc 0 ms with
                 | none => exact ⟨hP, rfl, rfl, rfl, hNoExitNil⟩
                 | some _ =>
@@ -1699,11 +1627,11 @@ private theorem loadBlockCachedStore_authPred {s : Store} {st : LoadedEnv} {blk 
   cases hlk : constTrieLookup st.consts blk with
   | some _ => rw [hlk] at h; cases h; exact ⟨hP, rfl, rfl, rfl⟩
   | none =>
-    rw [hlk] at h
+    rw [hlk] at h; dsimp only at h
     cases hrc : s.readConst blk with
     | none => rw [hrc] at h; exact nomatch h
     | some blkBytes =>
-      rw [hrc] at h
+      rw [hrc] at h; dsimp only at h
       cases hp : parseWConstantWithRefs blkBytes with
       | none => rw [hp] at h; exact nomatch h
       | some pc =>
@@ -1724,19 +1652,10 @@ private theorem loadOneEvConstStore_mono (s : Store) (rt : WRoleTable) (addr : D
         (constTrieLookup (recordLoadedConst lc s0).consts a).isSome = true) := fun lc s0 =>
     ⟨recordLoadedConst_depthLe lc, fun _ h => recordLoadedConst_lookup_mono lc h⟩
   unfold loadOneEvConstStore; dsimp only
-  cases hld : (match constTrieLookup st.consts addr with
-    | some existing =>
-      some ({ c := existing.c, usedRefs := existing.usedRefs, refsExact := existing.refsExact }, true)
-    | none =>
-      match s.readConst addr with
-      | none => none
-      | some cBytes =>
-        match parseWConstantWithRefs cBytes with
-        | none => none
-        | some pc => some (pc, false)) with
-  | none => exact ⟨id, fun _ => id⟩
-  | some p =>
-    obtain ⟨pc, ac⟩ := p; dsimp only
+  split
+  · exact ⟨id, fun _ => id⟩
+  · rename_i pc ac _
+    dsimp only
     cases wConstIsUnsafe pc.c with
     | true => exact ⟨id, fun _ => id⟩
     | false =>
@@ -1753,61 +1672,70 @@ private theorem loadOneEvConstStore_mono (s : Store) (rt : WRoleTable) (addr : D
           | none => exact ⟨id, fun _ => id⟩
           | some blobs' =>
             dsimp only
-            have h1 : (ConstTrieDepthLe 6 st.consts →
-                ConstTrieDepthLe 6 (match ac with
-                  | true => { st with blobs := blobs' }
-                  | false => recordLoadedConst
-                      { addr, c := pc.c, hintTag := constHintTagStore s addr pc.c.info,
-                        usedRefs := match pc.refsExact with | true => pc.usedRefs | false => usedRefIdxsOfWConst pc.c,
-                        refsExact := true } { st with blobs := blobs' }).consts) ∧
-                (∀ a, (constTrieLookup st.consts a).isSome = true →
-                  (constTrieLookup (match ac with
-                    | true => { st with blobs := blobs' }
-                    | false => recordLoadedConst
-                        { addr, c := pc.c, hintTag := constHintTagStore s addr pc.c.info,
-                          usedRefs := match pc.refsExact with | true => pc.usedRefs | false => usedRefIdxsOfWConst pc.c,
-                          refsExact := true } { st with blobs := blobs' }).consts a).isSome = true) := by
-              cases ac
-              · exact hrec _ { st with blobs := blobs' }
-              · exact ⟨id, fun _ => id⟩
-            cases pc.c.info with
-            | dPrj _ blk =>
-              dsimp only
-              cases (match constTrieLookup _ blk with
-                | some existing =>
-                  some ({ c := existing.c, usedRefs := existing.usedRefs, refsExact := existing.refsExact }, true)
-                | none =>
-                  match s.readConst blk with
-                  | none => none
-                  | some blkBytes =>
-                    match parseWConstantWithRefs blkBytes with
-                    | none => none
-                    | some bpc => some (bpc, false)) with
-              | none => exact h1
-              | some pb =>
-                obtain ⟨bpc, blkCached⟩ := pb; dsimp only
-                cases wConstIsUnsafe bpc.c with
-                | true => exact h1
-                | false =>
+            cases ac <;> dsimp only
+            · have h1 := hrec
+                { addr := addr, c := pc.c, hintTag := constHintTagStore s addr pc.c.info,
+                  usedRefs := match pc.refsExact with | true => pc.usedRefs | false => usedRefIdxsOfWConst pc.c,
+                  refsExact := true }
+                { st with blobs := blobs' }
+              cases pc.c.info with
+              | dPrj _ blk =>
+                dsimp only
+                split
+                · exact h1
+                · rename_i bpc blkCached _
                   dsimp only
-                  cases resolveRefAddrsTree _ _ with
-                  | none => exact h1
-                  | some _ =>
+                  cases wConstIsUnsafe bpc.c with
+                  | true => exact h1
+                  | false =>
                     dsimp only
                     cases resolveRefAddrsTree _ _ with
                     | none => exact h1
                     | some _ =>
                       dsimp only
-                      cases loadBlobsStore s _ _ with
+                      cases resolveRefAddrsTree _ _ with
                       | none => exact h1
-                      | some blobs2 =>
+                      | some _ =>
                         dsimp only
-                        cases blkCached
-                        · exact ⟨fun hd => recordLoadedConst_depthLe _ (h1.1 hd),
-                            fun a ha => recordLoadedConst_lookup_mono _ (h1.2 a ha)⟩
-                        · exact h1
-            | defn _ | recr _ | axio _ | quot _ | cPrj _ _ _ | rPrj _ _ | iPrj _ _ | muts _ =>
-              exact h1
+                        cases loadBlobsStore s _ _ with
+                        | none => exact h1
+                        | some blobs2 =>
+                          dsimp only
+                          cases blkCached
+                          · exact ⟨fun hd => recordLoadedConst_depthLe _ (h1.1 hd),
+                              fun a ha => recordLoadedConst_lookup_mono _ (h1.2 a ha)⟩
+                          · exact h1
+              | defn _ | recr _ | axio _ | quot _ | cPrj _ _ _ | rPrj _ _ | iPrj _ _ | muts _ =>
+                exact h1
+            · cases pc.c.info with
+              | dPrj _ blk =>
+                dsimp only
+                split
+                · exact ⟨id, fun _ => id⟩
+                · rename_i bpc blkCached _
+                  dsimp only
+                  cases wConstIsUnsafe bpc.c with
+                  | true => exact ⟨id, fun _ => id⟩
+                  | false =>
+                    dsimp only
+                    cases resolveRefAddrsTree _ _ with
+                    | none => exact ⟨id, fun _ => id⟩
+                    | some _ =>
+                      dsimp only
+                      cases resolveRefAddrsTree _ _ with
+                      | none => exact ⟨id, fun _ => id⟩
+                      | some _ =>
+                        dsimp only
+                        cases loadBlobsStore s _ _ with
+                        | none => exact ⟨id, fun _ => id⟩
+                        | some blobs2 =>
+                          dsimp only
+                          cases blkCached
+                          · exact ⟨fun hd => recordLoadedConst_depthLe _ hd,
+                              fun a ha => recordLoadedConst_lookup_mono _ ha⟩
+                          · exact ⟨id, fun _ => id⟩
+              | defn _ | recr _ | axio _ | quot _ | cPrj _ _ _ | rPrj _ _ | iPrj _ _ | muts _ =>
+                exact ⟨id, fun _ => id⟩
 
 private theorem loadEvProofsStore_mono (s : Store) (rt : WRoleTable) :
     ∀ (ps : List DigestWords) (st : LoadedEnv),
@@ -1856,127 +1784,47 @@ private theorem loadModelAdviceStore_mono (s : Store) (rt : WRoleTable) (blk : D
             | true =>
               dsimp only
               let recBlock := (parseModelPayloadHead (.cons b0 brest)).recBlock
-              have hRec : ∀ recC st1 recDeps,
-                  (match constTrieLookup st.consts recBlock with
-                   | some existing =>
-                     let rRefInfo := match existing.refsExact with
-                       | true => existing.usedRefs
-                       | false => usedRefIdxsOfWConst existing.c
-                     let rRefsTree := buildIdxDigestTree existing.c.refs
-                     match resolveRefAddrsTree rRefsTree rRefInfo.constRefs with
-                     | none => none
-                     | some rcDeps =>
-                       let rImpl := implicitDepsForConst rt recBlock rRefInfo.hasNatLit rRefInfo.hasStrLit
-                       some (existing.c, st, listAppendDigestWords rcDeps rImpl)
-                   | none =>
-                     match s.readConst recBlock with
-                     | none => none
-                     | some recBytes =>
-                       match parseWConstantWithRefs recBytes with
-                       | none => none
-                       | some recPC =>
-                         let recC := recPC.c
-                         match wConstIsUnsafe recC with
-                         | true => none
-                         | false =>
-                           let rRefInfo := recPC.usedRefs
-                           let rRefsTree := buildIdxDigestTree recC.refs
-                           match resolveRefAddrsTree rRefsTree rRefInfo.constRefs with
-                           | none => none
-                           | some rcDeps =>
-                             match resolveRefAddrsTree rRefsTree rRefInfo.blobRefs with
-                             | none => none
-                             | some rbDeps =>
-                               match loadBlobsStore s rbDeps st.blobs with
-                               | none => none
-                               | some blobs' =>
-                                 let recLC : LoadedConst :=
-                                   { addr := recBlock, c := recC, hintTag := 0,
-                                     usedRefs := rRefInfo, refsExact := true }
-                                 let st1 := recordLoadedConst recLC { st with blobs := blobs' }
-                                 let rImpl := implicitDepsForConst rt recBlock rRefInfo.hasNatLit rRefInfo.hasStrLit
-                                 some (recC, st1, listAppendDigestWords rcDeps rImpl)) =
-                    some (recC, st1, recDeps) →
-                  (ConstTrieDepthLe 6 st.consts → ConstTrieDepthLe 6 st1.consts) ∧
-                  (∀ a, (constTrieLookup st.consts a).isSome = true →
-                    (constTrieLookup st1.consts a).isSome = true) := by
-                intro recC st1 recDeps hrl
-                cases hlkR : constTrieLookup st.consts recBlock with
-                | some _ =>
-                  rw [hlkR] at hrl; dsimp only at hrl
-                  cases resolveRefAddrsTree _ _ with
-                  | none => exact nomatch hrl
-                  | some _ => cases hrl; exact ⟨id, fun _ => id⟩
-                | none =>
-                  rw [hlkR] at hrl; dsimp only at hrl
-                  cases hrcR : s.readConst recBlock with
-                  | none => rw [hrcR] at hrl; exact nomatch hrl
-                  | some recBytes =>
-                    rw [hrcR] at hrl; dsimp only at hrl
-                    cases hpR : parseWConstantWithRefs recBytes with
-                    | none => rw [hpR] at hrl; exact nomatch hrl
-                    | some recPC =>
-                      rw [hpR] at hrl; dsimp only at hrl
-                      cases hu : wConstIsUnsafe recPC.c with
-                      | true => rw [hu] at hrl; exact nomatch hrl
-                      | false =>
-                        rw [hu] at hrl; dsimp only at hrl
-                        cases h1 : resolveRefAddrsTree _ _ with
-                        | none => rw [h1] at hrl; exact nomatch hrl
-                        | some _ =>
-                          rw [h1] at hrl; dsimp only at hrl
-                          cases h2 : resolveRefAddrsTree _ _ with
-                          | none => rw [h2] at hrl; exact nomatch hrl
+              split
+              · exact ⟨id, fun _ => id⟩
+              · rename_i recC st1 recDeps hrl
+                dsimp only
+                have hR : (ConstTrieDepthLe 6 st.consts → ConstTrieDepthLe 6 st1.consts) ∧
+                    (∀ a, (constTrieLookup st.consts a).isSome = true →
+                      (constTrieLookup st1.consts a).isSome = true) := by
+                  cases hlkR : constTrieLookup st.consts recBlock with
+                  | some _ =>
+                    rw [hlkR] at hrl; dsimp only at hrl
+                    cases hres : resolveRefAddrsTree _ _ with
+                    | none => rw [hres] at hrl; exact nomatch hrl
+                    | some _ => rw [hres] at hrl; cases hrl; exact ⟨id, fun _ => id⟩
+                  | none =>
+                    rw [hlkR] at hrl; dsimp only at hrl
+                    cases hrcR : s.readConst recBlock with
+                    | none => rw [hrcR] at hrl; exact nomatch hrl
+                    | some recBytes =>
+                      rw [hrcR] at hrl; dsimp only at hrl
+                      cases hpR : parseWConstantWithRefs recBytes with
+                      | none => rw [hpR] at hrl; exact nomatch hrl
+                      | some recPC =>
+                        rw [hpR] at hrl; dsimp only at hrl
+                        cases hu : wConstIsUnsafe recPC.c with
+                        | true => rw [hu] at hrl; exact nomatch hrl
+                        | false =>
+                          rw [hu] at hrl; dsimp only at hrl
+                          cases h1 : resolveRefAddrsTree _ _ with
+                          | none => rw [h1] at hrl; exact nomatch hrl
                           | some _ =>
-                            rw [h2] at hrl; dsimp only at hrl
-                            cases h3 : loadBlobsStore s _ st.blobs with
-                            | none => rw [h3] at hrl; exact nomatch hrl
-                            | some blobs' =>
-                              rw [h3] at hrl; cases hrl
-                              exact ⟨recordLoadedConst_depthLe _, fun _ => recordLoadedConst_lookup_mono _⟩
-              cases hrl : (match constTrieLookup st.consts recBlock with
-                | some existing =>
-                  let rRefInfo := match existing.refsExact with
-                    | true => existing.usedRefs
-                    | false => usedRefIdxsOfWConst existing.c
-                  let rRefsTree := buildIdxDigestTree existing.c.refs
-                  match resolveRefAddrsTree rRefsTree rRefInfo.constRefs with
-                  | none => none
-                  | some rcDeps =>
-                    let rImpl := implicitDepsForConst rt recBlock rRefInfo.hasNatLit rRefInfo.hasStrLit
-                    some (existing.c, st, listAppendDigestWords rcDeps rImpl)
-                | none =>
-                  match s.readConst recBlock with
-                  | none => none
-                  | some recBytes =>
-                    match parseWConstantWithRefs recBytes with
-                    | none => none
-                    | some recPC =>
-                      let recC := recPC.c
-                      match wConstIsUnsafe recC with
-                      | true => none
-                      | false =>
-                        let rRefInfo := recPC.usedRefs
-                        let rRefsTree := buildIdxDigestTree recC.refs
-                        match resolveRefAddrsTree rRefsTree rRefInfo.constRefs with
-                        | none => none
-                        | some rcDeps =>
-                          match resolveRefAddrsTree rRefsTree rRefInfo.blobRefs with
-                          | none => none
-                          | some rbDeps =>
-                            match loadBlobsStore s rbDeps st.blobs with
-                            | none => none
-                            | some blobs' =>
-                              let recLC : LoadedConst :=
-                                { addr := recBlock, c := recC, hintTag := 0,
-                                  usedRefs := rRefInfo, refsExact := true }
-                              let st1 := recordLoadedConst recLC { st with blobs := blobs' }
-                              let rImpl := implicitDepsForConst rt recBlock rRefInfo.hasNatLit rRefInfo.hasStrLit
-                              some (recC, st1, listAppendDigestWords rcDeps rImpl)) with
-              | none => exact ⟨id, fun _ => id⟩
-              | some p =>
-                obtain ⟨recC, st1, recDeps⟩ := p; dsimp only
-                have hR := hRec recC st1 recDeps hrl
+                            rw [h1] at hrl; dsimp only at hrl
+                            cases h2 : resolveRefAddrsTree _ _ with
+                            | none => rw [h2] at hrl; exact nomatch hrl
+                            | some _ =>
+                              rw [h2] at hrl; dsimp only at hrl
+                              cases h3 : loadBlobsStore s _ st.blobs with
+                              | none => rw [h3] at hrl; exact nomatch hrl
+                              | some blobs' =>
+                                rw [h3] at hrl; cases hrl
+                                exact ⟨fun hd => recordLoadedConst_depthLe _ hd,
+                                  fun a ha => recordLoadedConst_lookup_mono _ ha⟩
                 cases findFirstIndc 0 ms with
                 | none => exact ⟨id, fun _ => id⟩
                 | some _ =>
@@ -2046,8 +1894,9 @@ private theorem preloadIndRefsStore_target {s : Store} {rt : WRoleTable} {asmSet
             | none => rw [hp] at h; exact nomatch h
             | some pc =>
               rw [hp] at h; dsimp only at h
-              let lc : LoadedConst := { addr := a, c := pc.c, hintTag := constHintTagStore s a pc.c.info,
-                usedRefs := pc.usedRefs, refsExact := pc.refsExact }
+              let lc : LoadedConst :=
+                { addr := a, c := pc.c, hintTag := constHintTagStore s a pc.c.info,
+                  usedRefs := pc.usedRefs, refsExact := pc.refsExact }
               have hP1 := constTrieAuthPred_recordLoadedConst hP ⟨cBytes, pc, hrc, rfl, Or.inl hp⟩
               have hd1 := recordLoadedConst_depthLe lc hd
               have hCan1 : addrSetContains asmSet target = false ∨
@@ -2061,8 +1910,9 @@ private theorem preloadIndRefsStore_target {s : Store} {rt : WRoleTable} {asmSet
             | none => rw [hp] at h; exact nomatch h
             | some pc =>
               rw [hp] at h; dsimp only at h
-              let lc : LoadedConst := { addr := a, c := pc.c, hintTag := constHintTagStore s a pc.c.info,
-                usedRefs := pc.usedRefs, refsExact := pc.refsExact }
+              let lc : LoadedConst :=
+                { addr := a, c := pc.c, hintTag := constHintTagStore s a pc.c.info,
+                  usedRefs := pc.usedRefs, refsExact := pc.refsExact }
               have hP1 := constTrieAuthPred_recordLoadedConst hP ⟨cBytes, pc, hrc, rfl, Or.inr ⟨hne, hp⟩⟩
               have hd1 := recordLoadedConst_depthLe lc hd
               have hCan1 : addrSetContains asmSet target = false ∨
@@ -2120,15 +1970,9 @@ private theorem collectOwnedSetEnvStoreFuel_target {s : Store} {rt : WRoleTable}
         exact collectOwnedSetEnvStoreFuel_target fuel _ ownedSet r.st hmA.1 (hmM.1 hdC) hdO hCan' hTrack' h
     | enter addr checkStrict =>
       dsimp only at h
-      cases hstOk : (match checkStrict with
-        | false => true
-        | true =>
-          match addrSetContains asmSet addr with
-          | true => true
-          | false => addrSetContains origOwnedSet addr || addrSetContains st.adviceSet addr) with
-      | false => rw [hstOk] at h; exact nomatch h
-      | true =>
-        rw [hstOk] at h; dsimp only at h
+      split at h
+      · exact nomatch h
+      · dsimp only at h
         cases hskip : (addrSetContains ownedSet addr || (addrSetContains asmSet addr && !addrSetContains st.adviceSet addr)) with
         | true =>
           rw [hskip] at h; dsimp only at h
@@ -2148,60 +1992,23 @@ private theorem collectOwnedSetEnvStoreFuel_target {s : Store} {rt : WRoleTable}
           exact collectOwnedSetEnvStoreFuel_target fuel todo ownedSet st hP hdC hdO hCan hTrack' h
         | false =>
           rw [hskip] at h; dsimp only at h
-          have hLoad : ∀ (pc : ParsedWConst) (ac : Bool),
-              (match constTrieLookup st.consts addr with
-               | some existing =>
-                 some ({ c := existing.c, usedRefs := existing.usedRefs, refsExact := existing.refsExact }, true)
-               | none =>
-                 match s.readConst addr with
-                 | none => none
-                 | some cBytes =>
-                   match parseWConstantWithRefs cBytes with
-                   | none => none
-                   | some pc => some (pc, false)) = some (pc, ac) →
-              ∀ (blobs' : BlobTrie) (refInfo : WConstRefs),
-              let st1 : LoadedEnv := match ac with
-                | true => { st with blobs := blobs' }
-                | false => recordLoadedConst { addr, c := pc.c, hintTag := constHintTagStore s addr pc.c.info,
-                    usedRefs := refInfo, refsExact := true } { st with blobs := blobs' }
-              ConstTrieAuthPred s (fun a => a ≠ target) st1.consts ∧
-              ConstTrieDepthLe 6 st1.consts ∧
-              (constTrieLookup st1.consts addr).isSome = true ∧
-              (∀ x, (constTrieLookup st.consts x).isSome = true →
-                (constTrieLookup st1.consts x).isSome = true) := by
-            intro pc ac hOpt blobs' refInfo
-            cases hlk : constTrieLookup st.consts addr with
-            | some _ =>
-              rw [hlk] at hOpt; cases hOpt
-              exact ⟨hP, hdC, by simp [hlk], fun _ => id⟩
-            | none =>
-              rw [hlk] at hOpt
-              cases hrc : s.readConst addr with
-              | none => rw [hrc] at hOpt; exact nomatch hOpt
-              | some cBytes =>
-                rw [hrc] at hOpt
-                cases hp : parseWConstantWithRefs cBytes with
-                | none => rw [hp] at hOpt; exact nomatch hOpt
-                | some pc0 =>
-                  rw [hp] at hOpt; cases hOpt
-                  exact ⟨constTrieAuthPred_recordLoadedConst hP ⟨cBytes, pc0, hrc, rfl, Or.inl hp⟩,
-                    recordLoadedConst_depthLe _ hdC,
-                    recordLoadedConst_lookup_self _ hdC,
-                    fun _ => recordLoadedConst_lookup_mono _⟩
-          cases hld : (match constTrieLookup st.consts addr with
-            | some existing =>
-              some ({ c := existing.c, usedRefs := existing.usedRefs, refsExact := existing.refsExact }, true)
-            | none =>
-              match s.readConst addr with
-              | none => none
-              | some cBytes =>
-                match parseWConstantWithRefs cBytes with
-                | none => none
-                | some pc => some (pc, false)) with
-          | none => rw [hld] at h; exact nomatch h
-          | some p =>
-            obtain ⟨pc, ac⟩ := p
-            rw [hld] at h; dsimp only at h
+          split at h
+          · exact nomatch h
+          · rename_i pc ac hld
+            dsimp only at h
+            have hMainSelf : (ac = true ∧ (constTrieLookup st.consts addr).isSome = true) ∨
+                (ac = false ∧ ∃ cBytes, s.readConst addr = some cBytes ∧ parseWConstantWithRefs cBytes = some pc) := by
+              cases hlk : constTrieLookup st.consts addr with
+              | some _ => rw [hlk] at hld; cases hld; exact Or.inl ⟨rfl, by simp [hlk]⟩
+              | none =>
+                rw [hlk] at hld; dsimp only at hld
+                cases hrc : s.readConst addr with
+                | none => rw [hrc] at hld; exact nomatch hld
+                | some cBytes =>
+                  rw [hrc] at hld; dsimp only at hld
+                  cases hp : parseWConstantWithRefs cBytes with
+                  | none => rw [hp] at hld; exact nomatch hld
+                  | some pc0 => rw [hp] at hld; cases hld; exact Or.inr ⟨rfl, cBytes, hrc, hp⟩
             cases huns : wConstIsUnsafe pc.c with
             | true => rw [huns] at h; exact nomatch h
             | false =>
@@ -2218,7 +2025,26 @@ private theorem collectOwnedSetEnvStoreFuel_target {s : Store} {rt : WRoleTable}
                   | none => rw [h3] at h; exact nomatch h
                   | some blobs' =>
                     rw [h3] at h; dsimp only at h
-                    obtain ⟨hP1, hdC1, hAddr1, hMono1⟩ := hLoad pc ac hld blobs' _
+                    have hLoad : ∀ (refInfo : WConstRefs),
+                        let st1 : LoadedEnv := match ac with
+                          | true => { st with blobs := blobs' }
+                          | false => recordLoadedConst
+                              { addr := addr, c := pc.c, hintTag := constHintTagStore s addr pc.c.info,
+                                usedRefs := refInfo, refsExact := true }
+                              { st with blobs := blobs' }
+                        ConstTrieAuthPred s (fun a => a ≠ target) st1.consts ∧
+                        ConstTrieDepthLe 6 st1.consts ∧
+                        (constTrieLookup st1.consts addr).isSome = true ∧
+                        (∀ x, (constTrieLookup st.consts x).isSome = true →
+                          (constTrieLookup st1.consts x).isSome = true) := by
+                      intro refInfo
+                      rcases hMainSelf with ⟨rfl, hSome⟩ | ⟨rfl, cBytes, hrc, hp⟩
+                      · exact ⟨hP, hdC, hSome, fun _ => id⟩
+                      · exact ⟨constTrieAuthPred_recordLoadedConst hP ⟨cBytes, pc, hrc, rfl, Or.inl hp⟩,
+                          recordLoadedConst_depthLe _ hdC,
+                          recordLoadedConst_lookup_self _ hdC,
+                          fun _ => recordLoadedConst_lookup_mono _⟩
+                    obtain ⟨hP1, hdC1, hAddr1, hMono1⟩ := hLoad _
                     have hEvA := loadEvProofsStore_authPred (s := s) (rt := rt) (evProofAddrsForDivMod rt addr) _ hP1
                     have hEvM := loadEvProofsStore_mono s rt (evProofAddrsForDivMod rt addr) _
                     cases hevOk : (loadEvProofsStore s rt (evProofAddrsForDivMod rt addr) _).ok with
@@ -2228,68 +2054,44 @@ private theorem collectOwnedSetEnvStoreFuel_target {s : Store} {rt : WRoleTable}
                       have hCanEv : addrSetContains asmSet target = false ∨
                           (constTrieLookup (loadEvProofsStore s rt (evProofAddrsForDivMod rt addr) _).st.consts target).isSome = true :=
                         hCan.imp_right (fun hs => hEvM.2 target (hMono1 target hs))
-                      cases hPre2 : (match (match pc.c.info with
-                        | .muts ms => mutsHasIndc ms && Nat.beq (mutsIndcCount ms) 1
-                        | _ => false) with
-                        | false => some (loadEvProofsStore s rt (evProofAddrsForDivMod rt addr) _).st
-                        | true => preloadIndRefsStore s rt asmSet cDeps
-                            (loadEvProofsStore s rt (evProofAddrsForDivMod rt addr) _).st) with
-                      | none => rw [hPre2] at h; exact nomatch h
-                      | some st2 =>
-                        rw [hPre2] at h; dsimp only at h
+                      split at h
+                      · exact nomatch h
+                      · rename_i st2 hPre2
+                        dsimp only at h
                         have hSt2 : ConstTrieAuthPred s (fun a => a ≠ target) st2.consts ∧
                             ConstTrieDepthLe 6 st2.consts ∧
                             (constTrieLookup st2.consts addr).isSome = true ∧
                             (∀ x, (constTrieLookup st.consts x).isSome = true →
                               (constTrieLookup st2.consts x).isSome = true) := by
-                          cases hneed : (match pc.c.info with
-                            | .muts ms => mutsHasIndc ms && Nat.beq (mutsIndcCount ms) 1
-                            | _ => false) with
-                          | false =>
-                            rw [hneed] at hPre2; cases hPre2
+                          split at hPre2
+                          · cases hPre2
                             exact ⟨hEvA.1, hEvM.1 hdC1, hEvM.2 addr hAddr1,
                               fun x hx => hEvM.2 x (hMono1 x hx)⟩
-                          | true =>
-                            rw [hneed] at hPre2
-                            obtain ⟨hP2, hd2, hM2⟩ := preloadIndRefsStore_target cDeps _ st2 hEvA.1 (hEvM.1 hdC1) hCanEv hPre2
+                          · obtain ⟨hP2, hd2, hM2⟩ := preloadIndRefsStore_target cDeps _ st2 hEvA.1 (hEvM.1 hdC1) hCanEv hPre2
                             exact ⟨hP2, hd2, hM2 addr (hEvM.2 addr hAddr1),
                               fun x hx => hM2 x (hEvM.2 x (hMono1 x hx))⟩
                         obtain ⟨hP2, hdC2, hAddr2, hMono2⟩ := hSt2
                         have hCan2 : addrSetContains asmSet target = false ∨
                             (constTrieLookup st2.consts target).isSome = true :=
                           hCan.imp_right (hMono2 target)
-                        have hTrack2 : (constTrieLookup st2.consts target).isSome = true ∨
-                            (addrSetContains asmSet target = false ∧
-                              (∃ cs, OwnedSetItem.enter target cs ∈
-                                listAppendOwnedSetItem (mkOwnedSetItems (strictOwned && addrSetContains origOwnedSet addr) (constOwnerDeps pc.c.info))
-                                  (listAppendOwnedSetItem (mkOwnedSetItems (strictOwned && addrSetContains origOwnedSet addr) cDeps)
-                                    (listAppendOwnedSetItem (mkOwnedSetItems false (implicitDepsForConst rt addr
-                                        (match pc.refsExact with | true => pc.usedRefs | false => usedRefIdxsOfWConst pc.c).hasNatLit
-                                        (match pc.refsExact with | true => pc.usedRefs | false => usedRefIdxsOfWConst pc.c).hasStrLit))
-                                      (listAppendOwnedSetItem (mkOwnedSetItems false (loadEvProofsStore s rt (evProofAddrsForDivMod rt addr) _).childDeps)
-                                        (match (match pc.c.info with | .muts ms => mutsHasIndc ms | _ => false) with
-                                         | true => OwnedSetItem.checkModel addr :: todo
-                                         | false => todo))))) ∧
-                              (addrSetContains (addrSetInsert ownedSet addr) target = true →
-                                (constTrieLookup st2.consts target).isSome = true)) := by
-                          by_cases hat : target = addr
-                          · subst hat; exact Or.inl hAddr2
-                          · rcases hTrack with hSome | ⟨hNA, ⟨cs, hMem⟩, hImp⟩
-                            · exact Or.inl (hMono2 target hSome)
-                            · rcases List.mem_cons.mp hMem with hEq | hRest
-                              · injection hEq with ha _; exact absurd ha.symm hat
-                              · refine Or.inr ⟨hNA, ⟨cs, ?_⟩, fun ho => ?_⟩
-                                · rw [listAppendOwnedSetItem_mem]; right
-                                  rw [listAppendOwnedSetItem_mem]; right
-                                  rw [listAppendOwnedSetItem_mem]; right
-                                  rw [listAppendOwnedSetItem_mem]; right
-                                  cases (match pc.c.info with | .muts ms => mutsHasIndc ms | _ => false)
-                                  · exact hRest
-                                  · exact List.mem_cons_of_mem _ hRest
-                                · rw [addrSetContains_insert_ne ownedSet hat] at ho
-                                  exact hMono2 target (hImp ho)
-                        exact collectOwnedSetEnvStoreFuel_target fuel _ (addrSetInsert ownedSet addr) st2
-                          hP2 hdC2 (addrSetInsert_depthLe hdO addr) hCan2 hTrack2 h
+                        refine collectOwnedSetEnvStoreFuel_target fuel _ (addrSetInsert ownedSet addr) st2
+                          hP2 hdC2 (addrSetInsert_depthLe hdO addr) hCan2 ?_ h
+                        by_cases hat : target = addr
+                        · subst hat; exact Or.inl hAddr2
+                        · rcases hTrack with hSome | ⟨hNA, ⟨cs, hMem⟩, hImp⟩
+                          · exact Or.inl (hMono2 target hSome)
+                          · rcases List.mem_cons.mp hMem with hEq | hRest
+                            · injection hEq with ha _; exact absurd ha hat
+                            · refine Or.inr ⟨hNA, ⟨cs, ?_⟩, fun ho => ?_⟩
+                              · rw [listAppendOwnedSetItem_mem]; right
+                                rw [listAppendOwnedSetItem_mem]; right
+                                rw [listAppendOwnedSetItem_mem]; right
+                                rw [listAppendOwnedSetItem_mem]; right
+                                split
+                                · exact List.mem_cons_of_mem _ hRest
+                                · exact hRest
+                              · rw [addrSetContains_insert_ne ownedSet hat] at ho
+                                exact hMono2 target (hImp ho)
 
 private theorem cacheAssumedSelf_authPred {s : Store} {P : DigestWords → Prop}
     {ac : Bool} {addr : DigestWords} {c : WConstant} {st : LoadedEnv}
@@ -2370,8 +2172,8 @@ private theorem finishAssumedRefsStore_invs {s : Store} {rt : WRoleTable} {P : D
           | true =>
             cases usedShare with
             | none => exact ⟨hP, rfl, rfl, rfl⟩
-            | some _ =>
-              have hord := recordLoadedConst_order_eq { addr, c, hintTag := 0, usedShare := some _ } { st with blobs := blobs' }
+            | some us =>
+              have hord := recordLoadedConst_order_eq { addr, c, hintTag := 0, usedShare := some us } { st with blobs := blobs' }
               exact ⟨constTrieAuthPred_recordLoadedConst hP hSelf, hord.1, hord.2.1, hord.2.2⟩
           | false =>
             have hord := recordLoadedConst_order_eq
@@ -2412,7 +2214,7 @@ private theorem collectAssumedNodeStore_invs {s : Store} {rt : WRoleTable} {owne
   cases hbad : (addrIsInertRole rt addr || wConstIsUnsafe pc.c) with
   | true => rw [hbad] at hok; exact nomatch hok
   | false =>
-    rw [hbad] at hok ⊢; dsimp only at hok ⊢
+    rw [hbad] at hok; dsimp only at hok ⊢
     have hCache := cacheAssumedSelf_authPred (ac := ac) (addr := addr) (c := pc.c) hP hSelf
     have hEnterExit : ∀ (bAddr : DigestWords),
         WorkItem.exit addr true ∈ (WorkItem.enter bAddr false true :: WorkItem.exit addr true :: todo) ∧
@@ -2442,58 +2244,58 @@ private theorem collectAssumedNodeStore_invs {s : Store} {rt : WRoleTable} {owne
            · exact Or.inr h3⟩
     cases hinfo : pc.c.info with
     | quot _ =>
-      rw [hinfo] at hok ⊢; dsimp only at hok ⊢
+      rw [hinfo] at hok; dsimp only at hok ⊢
       exact ⟨hCache.1, hCache.2.1, hCache.2.2.1, hCache.2.2.2, hAsmExit _⟩
     | axio _ =>
-      rw [hinfo] at hok ⊢; dsimp only at hok ⊢
+      rw [hinfo] at hok; dsimp only at hok ⊢
       cases hq : isQuotSoundKey (keyOfAddr rt addr) with
       | true =>
-        rw [hq] at hok ⊢; dsimp only at hok ⊢
+        rw [hq] at hok; dsimp only at hok ⊢
         exact ⟨hCache.1, hCache.2.1, hCache.2.2.1, hCache.2.2.2, hAsmExit _⟩
       | false =>
-        rw [hq] at hok ⊢; dsimp only at hok ⊢
+        rw [hq] at hok; dsimp only at hok ⊢
         have hf := finishAssumedRefsStore_invs (s := s) (rt := rt) (addr := addr) (c := pc.c)
           (ac := ac) (refInfo := match pc.refsExact with | true => pc.usedRefs | false => usedRefIdxsOfAssumedWConst pc.c)
           (refs := pc.c.refs) (ownerDeps := []) (todo := todo) (usedShare := none) hP hSelf
         exact ⟨hf.1, hf.2.1, hf.2.2.1, hf.2.2.2.1, hf.2.2.2.2 hok⟩
     | iPrj _ blk =>
-      rw [hinfo] at hok ⊢; dsimp only at hok ⊢
+      rw [hinfo] at hok; dsimp only at hok ⊢
       exact ⟨hCache.1, hCache.2.1, hCache.2.2.1, hCache.2.2.2, hEnterExit blk⟩
     | cPrj _ _ blk =>
-      rw [hinfo] at hok ⊢; dsimp only at hok ⊢
+      rw [hinfo] at hok; dsimp only at hok ⊢
       exact ⟨hCache.1, hCache.2.1, hCache.2.2.1, hCache.2.2.2, hEnterExit blk⟩
     | rPrj idx blk =>
-      rw [hinfo] at hok ⊢; dsimp only at hok ⊢
+      rw [hinfo] at hok; dsimp only at hok ⊢
       cases hb : basisKindOfRoleAddr? rt addr with
       | some _ =>
-        rw [hb] at hok ⊢; dsimp only at hok ⊢
+        rw [hb] at hok; dsimp only at hok ⊢
         exact ⟨hCache.1, hCache.2.1, hCache.2.2.1, hCache.2.2.2, hEnterExit blk⟩
       | none =>
-        rw [hb] at hok ⊢; dsimp only at hok ⊢
+        rw [hb] at hok; dsimp only at hok ⊢
         cases hlb : loadBlockCachedStore s st blk with
         | none => rw [hlb] at hok; exact nomatch hok
         | some p0 =>
           obtain ⟨blkC, st0⟩ := p0
-          rw [hlb] at hok ⊢; dsimp only at hok ⊢
+          rw [hlb] at hok; dsimp only at hok ⊢
           obtain ⟨hP0, ho0, hos0, ha0⟩ := loadBlockCachedStore_authPred hP hlb
           cases hu : wConstIsUnsafe blkC with
           | true => rw [hu] at hok; exact nomatch hok
           | false =>
-            rw [hu] at hok ⊢; dsimp only at hok ⊢
+            rw [hu] at hok; dsimp only at hok ⊢
             have hCache0 := cacheAssumedSelf_authPred (ac := ac) (addr := addr) (c := pc.c) hP0 hSelf
             cases hbi : blkC.info with
             | muts ms =>
-              rw [hbi] at hok ⊢; dsimp only at hok ⊢
+              rw [hbi] at hok; dsimp only at hok ⊢
               cases hi : mutsHasIndc ms with
               | false =>
-                rw [hi] at hok ⊢; dsimp only at hok ⊢
+                rw [hi] at hok; dsimp only at hok ⊢
                 exact ⟨hCache0.1, hCache0.2.1.trans ho0, hCache0.2.2.1.trans hos0, hCache0.2.2.2.trans ha0, hEnterExit blk⟩
               | true =>
-                rw [hi] at hok ⊢; dsimp only at hok ⊢
+                rw [hi] at hok; dsimp only at hok ⊢
                 cases hn : nthMutConst? idx ms with
                 | none => rw [hn] at hok; exact nomatch hok
                 | some mc =>
-                  rw [hn] at hok ⊢; dsimp only at hok ⊢
+                  rw [hn] at hok; dsimp only at hok ⊢
                   cases mc with
                   | recr r =>
                     dsimp only at hok ⊢
@@ -2506,52 +2308,52 @@ private theorem collectAssumedNodeStore_invs {s : Store} {rt : WRoleTable} {owne
                     exact ⟨hf.1, hf.2.1.trans ho0, hf.2.2.1.trans hos0, hf.2.2.2.1.trans ha0, hf.2.2.2.2 hok⟩
                   | indc _ | defn _ => exact nomatch hok
             | defn _ | recr _ | axio _ | quot _ | cPrj _ _ _ | rPrj _ _ | iPrj _ _ | dPrj _ _ =>
-              rw [hbi] at hok ⊢; dsimp only at hok ⊢
+              rw [hbi] at hok; dsimp only at hok ⊢
               exact ⟨hCache0.1, hCache0.2.1.trans ho0, hCache0.2.2.1.trans hos0, hCache0.2.2.2.trans ha0, hEnterExit blk⟩
     | dPrj idx blk =>
-      rw [hinfo] at hok ⊢; dsimp only at hok ⊢
+      rw [hinfo] at hok; dsimp only at hok ⊢
       cases hown : (addrSetContains ownedSet blk || addrSetContains st.adviceSet blk) with
       | true =>
-        rw [hown] at hok ⊢; dsimp only at hok ⊢
+        rw [hown] at hok; dsimp only at hok ⊢
         exact ⟨hCache.1, hCache.2.1, hCache.2.2.1, hCache.2.2.2, hEnterExit blk⟩
       | false =>
-        rw [hown] at hok ⊢; dsimp only at hok ⊢
+        rw [hown] at hok; dsimp only at hok ⊢
         cases hlb : loadBlockCachedStore s st blk with
         | none => rw [hlb] at hok; exact nomatch hok
         | some p0 =>
           obtain ⟨blkC, st0⟩ := p0
-          rw [hlb] at hok ⊢; dsimp only at hok ⊢
+          rw [hlb] at hok; dsimp only at hok ⊢
           obtain ⟨hP0, ho0, hos0, ha0⟩ := loadBlockCachedStore_authPred hP hlb
           cases hu : wConstIsUnsafe blkC with
           | true => rw [hu] at hok; exact nomatch hok
           | false =>
-            rw [hu] at hok ⊢; dsimp only at hok ⊢
+            rw [hu] at hok; dsimp only at hok ⊢
             cases hbi : blkC.info with
             | muts ms =>
-              rw [hbi] at hok ⊢; dsimp only at hok ⊢
+              rw [hbi] at hok; dsimp only at hok ⊢
               cases hn : nthMutConst? idx ms with
               | none => rw [hn] at hok; exact nomatch hok
               | some mc =>
-                rw [hn] at hok ⊢; dsimp only at hok ⊢
+                rw [hn] at hok; dsimp only at hok ⊢
                 cases mc with
                 | defn d =>
                   dsimp only at hok ⊢
                   cases h1 : resolveRefAddrsTree _ _ with
                   | none => rw [h1] at hok; exact nomatch hok
                   | some cDeps =>
-                    rw [h1] at hok ⊢; dsimp only at hok ⊢
+                    rw [h1] at hok; dsimp only at hok ⊢
                     cases h2 : resolveRefAddrsTree _ _ with
                     | none => rw [h2] at hok; exact nomatch hok
                     | some bDeps =>
-                      rw [h2] at hok ⊢; dsimp only at hok ⊢
+                      rw [h2] at hok; dsimp only at hok ⊢
                       cases h3 : loadBlobsStore s bDeps st0.blobs with
                       | none => rw [h3] at hok; exact nomatch hok
                       | some blobs' =>
-                        rw [h3] at hok ⊢; dsimp only at hok ⊢
+                        rw [h3] at hok; dsimp only at hok ⊢
                         cases h4 : resolveRecurSiblingAddrs blake3PureWords blk idx ms _ with
                         | none => rw [h4] at hok; exact nomatch hok
                         | some recurDeps =>
-                          rw [h4] at hok ⊢; dsimp only at hok ⊢
+                          rw [h4] at hok; dsimp only at hok ⊢
                           have hSt1 : ConstTrieAuthPred s P (match d.kind with
                               | .defn => recordLoadedConst { addr, c := pc.c, hintTag := s.readHint addr } { st0 with blobs := blobs' }
                               | .thm | .opaq =>
@@ -2606,10 +2408,10 @@ private theorem collectAssumedNodeStore_invs {s : Store} {rt : WRoleTable} {owne
             | defn _ | recr _ | axio _ | quot _ | cPrj _ _ _ | rPrj _ _ | iPrj _ _ | dPrj _ _ =>
               rw [hbi] at hok; exact nomatch hok
     | muts ms =>
-      rw [hinfo] at hok ⊢; dsimp only at hok ⊢
+      rw [hinfo] at hok; dsimp only at hok ⊢
       cases hi : mutsHasIndc ms with
       | false =>
-        rw [hi] at hok ⊢; dsimp only at hok ⊢
+        rw [hi] at hok; dsimp only at hok ⊢
         have hf := finishAssumedRefsStore_invs (s := s) (rt := rt) (addr := addr) (c := pc.c)
           (ac := ac) (refInfo := match mutsHasThmOrOpaq ms with
             | true => usedRefIdxsOfAssumedWConst pc.c
@@ -2617,22 +2419,22 @@ private theorem collectAssumedNodeStore_invs {s : Store} {rt : WRoleTable} {owne
           (refs := pc.c.refs) (ownerDeps := []) (todo := todo) (usedShare := none) hP hSelf
         exact ⟨hf.1, hf.2.1, hf.2.2.1, hf.2.2.2.1, hf.2.2.2.2 hok⟩
       | true =>
-        rw [hi] at hok ⊢; dsimp only at hok ⊢
+        rw [hi] at hok; dsimp only at hok ⊢
         cases hfi : findFirstIndc 0 ms with
         | none => rw [hfi] at hok; exact nomatch hok
         | some pF =>
           obtain ⟨firstPos, firstInd⟩ := pF
-          rw [hfi] at hok ⊢; dsimp only at hok ⊢
+          rw [hfi] at hok; dsimp only at hok ⊢
           cases hbk : basisKindOfKey? (keyOfAddr rt (mutMemberProjAddr blake3PureWords addr firstPos (.indc firstInd))) with
           | some _ =>
-            rw [hbk] at hok ⊢; dsimp only at hok ⊢
+            rw [hbk] at hok; dsimp only at hok ⊢
             refine ⟨hCache.1, hCache.2.1, hCache.2.2.1, hCache.2.2.2,
               List.mem_cons_self, fun w hw => List.mem_cons_of_mem _ hw, fun a b hm => ?_⟩
             rcases List.mem_cons.mp hm with hEq | hT
             · injection hEq with ha hb; exact Or.inl ⟨ha, hb⟩
             · exact Or.inr hT
           | none =>
-            rw [hbk] at hok ⊢; dsimp only at hok ⊢
+            rw [hbk] at hok; dsimp only at hok ⊢
             have hf := finishAssumedRefsStore_invs (s := s) (rt := rt) (addr := addr) (c := pc.c)
               (ac := ac) (refInfo := (collectWIndMutsOnlyRefs (buildRawWExprTree pc.c.sharing)
                 { refs := emptyWConstRefs, visitedShare := .empty } ms).refs)
@@ -2641,19 +2443,19 @@ private theorem collectAssumedNodeStore_invs {s : Store} {rt : WRoleTable} {owne
                 { refs := emptyWConstRefs, visitedShare := .empty } ms).visitedShare) hP hSelf
             exact ⟨hf.1, hf.2.1, hf.2.2.1, hf.2.2.2.1, hf.2.2.2.2 hok⟩
     | defn d =>
-      rw [hinfo] at hok ⊢; dsimp only at hok ⊢
+      rw [hinfo] at hok; dsimp only at hok ⊢
       cases hk : d.kind with
       | thm | opaq =>
-        rw [hk] at hok ⊢; dsimp only at hok ⊢
+        rw [hk] at hok; dsimp only at hok ⊢
         cases hre : pc.refsExact with
         | true =>
-          rw [hre] at hok ⊢; dsimp only at hok ⊢
+          rw [hre] at hok; dsimp only at hok ⊢
           have hf := finishAssumedRefsStore_invs (s := s) (rt := rt) (addr := addr) (c := pc.c)
             (ac := ac) (refInfo := pc.usedRefs) (refs := pc.c.refs) (ownerDeps := []) (todo := todo)
             (usedShare := some .empty) hP hSelf
           exact ⟨hf.1, hf.2.1, hf.2.2.1, hf.2.2.2.1, hf.2.2.2.2 hok⟩
         | false =>
-          rw [hre] at hok ⊢; dsimp only at hok ⊢
+          rw [hre] at hok; dsimp only at hok ⊢
           have hf := finishAssumedRefsStore_invs (s := s) (rt := rt) (addr := addr) (c := pc.c)
             (ac := ac) (refInfo := (collectWExprRefsFollowShareFuel (buildRawWExprTree pc.c.sharing)
               wExprDepthFuel { refs := emptyWConstRefs, visitedShare := .empty } d.typ).refs)
@@ -2662,13 +2464,13 @@ private theorem collectAssumedNodeStore_invs {s : Store} {rt : WRoleTable} {owne
               wExprDepthFuel { refs := emptyWConstRefs, visitedShare := .empty } d.typ).visitedShare) hP hSelf
           exact ⟨hf.1, hf.2.1, hf.2.2.1, hf.2.2.2.1, hf.2.2.2.2 hok⟩
       | defn =>
-        rw [hk] at hok ⊢; dsimp only at hok ⊢
+        rw [hk] at hok; dsimp only at hok ⊢
         have hf := finishAssumedRefsStore_invs (s := s) (rt := rt) (addr := addr) (c := pc.c)
           (ac := ac) (refInfo := match pc.refsExact with | true => pc.usedRefs | false => usedRefIdxsOfWConst pc.c)
           (refs := pc.c.refs) (ownerDeps := []) (todo := todo) (usedShare := none) hP hSelf
         exact ⟨hf.1, hf.2.1, hf.2.2.1, hf.2.2.2.1, hf.2.2.2.2 hok⟩
     | recr _ =>
-      rw [hinfo] at hok ⊢; dsimp only at hok ⊢
+      rw [hinfo] at hok; dsimp only at hok ⊢
       have hf := finishAssumedRefsStore_invs (s := s) (rt := rt) (addr := addr) (c := pc.c)
         (ac := ac) (refInfo := match pc.refsExact with | true => pc.usedRefs | false => usedRefIdxsOfWConst pc.c)
         (refs := pc.c.refs) (ownerDeps := []) (todo := todo) (usedShare := none) hP hSelf
@@ -2692,65 +2494,56 @@ private theorem collectOwnedNodeStore_invs {s : Store} {rt : WRoleTable} {useAss
   cases hu : wConstIsUnsafe pc.c with
   | true => rw [hu] at hok; exact nomatch hok
   | false =>
-    rw [hu] at hok ⊢; dsimp only at hok ⊢
+    rw [hu] at hok; dsimp only at hok ⊢
     cases h1 : resolveRefAddrsTree _ _ with
     | none => rw [h1] at hok; exact nomatch hok
     | some cDeps =>
-      rw [h1] at hok ⊢; dsimp only at hok ⊢
+      rw [h1] at hok; dsimp only at hok ⊢
       cases h2 : resolveRefAddrsTree _ _ with
       | none => rw [h2] at hok; exact nomatch hok
       | some bDeps =>
-        rw [h2] at hok ⊢; dsimp only at hok ⊢
+        rw [h2] at hok; dsimp only at hok ⊢
         cases h3 : loadBlobsStore s bDeps st.blobs with
         | none => rw [h3] at hok; exact nomatch hok
         | some blobs' =>
-          rw [h3] at hok ⊢; dsimp only at hok ⊢
-          have hSt1 : ConstTrieAuthPred s P (match ac with
-              | true => { st with blobs := blobs' }
-              | false => recordLoadedConst { addr, c := pc.c, hintTag := constHintTagStore s addr pc.c.info,
-                  usedRefs := match pc.refsExact with | true => pc.usedRefs | false => usedRefIdxsOfWConst pc.c,
-                  refsExact := true } { st with blobs := blobs' }).consts ∧
-              (match ac with
-              | true => { st with blobs := blobs' }
-              | false => recordLoadedConst { addr, c := pc.c, hintTag := constHintTagStore s addr pc.c.info,
-                  usedRefs := match pc.refsExact with | true => pc.usedRefs | false => usedRefIdxsOfWConst pc.c,
-                  refsExact := true } { st with blobs := blobs' }).order = st.order ∧
-              (match ac with
-              | true => { st with blobs := blobs' }
-              | false => recordLoadedConst { addr, c := pc.c, hintTag := constHintTagStore s addr pc.c.info,
-                  usedRefs := match pc.refsExact with | true => pc.usedRefs | false => usedRefIdxsOfWConst pc.c,
-                  refsExact := true } { st with blobs := blobs' }).orderSet = st.orderSet ∧
-              (match ac with
-              | true => { st with blobs := blobs' }
-              | false => recordLoadedConst { addr, c := pc.c, hintTag := constHintTagStore s addr pc.c.info,
-                  usedRefs := match pc.refsExact with | true => pc.usedRefs | false => usedRefIdxsOfWConst pc.c,
-                  refsExact := true } { st with blobs := blobs' }).assumedSet = st.assumedSet := by
+          rw [h3] at hok; dsimp only at hok ⊢
+          have hSt1 : ∀ (refInfo : WConstRefs),
+              let st1 : LoadedEnv := match ac with
+                | true => { st with blobs := blobs' }
+                | false => recordLoadedConst
+                    { addr := addr, c := pc.c, hintTag := constHintTagStore s addr pc.c.info,
+                      usedRefs := refInfo, refsExact := true }
+                    { st with blobs := blobs' }
+              ConstTrieAuthPred s P st1.consts ∧
+              st1.order = st.order ∧ st1.orderSet = st.orderSet ∧ st1.assumedSet = st.assumedSet := by
+            intro refInfo
             cases ac with
             | true => exact ⟨hP, rfl, rfl, rfl⟩
             | false =>
               have hord := recordLoadedConst_order_eq
-                { addr, c := pc.c, hintTag := constHintTagStore s addr pc.c.info,
-                  usedRefs := match pc.refsExact with | true => pc.usedRefs | false => usedRefIdxsOfWConst pc.c,
-                  refsExact := true } { st with blobs := blobs' }
+                { addr := addr, c := pc.c, hintTag := constHintTagStore s addr pc.c.info,
+                  usedRefs := refInfo, refsExact := true }
+                { st with blobs := blobs' }
               exact ⟨constTrieAuthPred_recordLoadedConst hP hSelf, hord.1, hord.2.1, hord.2.2⟩
-          have hEv := loadEvProofsStore_authPred (s := s) (rt := rt) (evProofAddrsForDivMod rt addr) _ hSt1.1
+          obtain ⟨hP1, ho1, hos1, ha1⟩ := hSt1 _
+          have hEv := loadEvProofsStore_authPred (s := s) (rt := rt) (evProofAddrsForDivMod rt addr) _ hP1
           cases hevOk : (loadEvProofsStore s rt (evProofAddrsForDivMod rt addr) _).ok with
           | false => rw [hevOk] at hok; exact nomatch hok
           | true =>
-            rw [hevOk] at hok ⊢; dsimp only at hok ⊢
-            refine ⟨hEv.1, hEv.2.1.trans hSt1.2.1, hEv.2.2.1.trans hSt1.2.2.1, hEv.2.2.2.trans hSt1.2.2.2,
+            rw [hevOk] at hok; dsimp only at hok ⊢
+            refine ⟨hEv.1, hEv.2.1.trans ho1, hEv.2.2.1.trans hos1, hEv.2.2.2.trans ha1,
               ?_, ?_, ?_⟩
             · rw [listAppendWorkItem_mem]; right; rw [listAppendWorkItem_mem]; right
               rw [listAppendWorkItem_mem]; right; rw [listAppendWorkItem_mem]; right
-              cases (match pc.c.info with | .muts ms => mutsHasIndc ms | _ => false)
-              · exact List.mem_cons_self
+              split
               · exact List.mem_cons_of_mem _ List.mem_cons_self
+              · exact List.mem_cons_self
             · intro w hw
               rw [listAppendWorkItem_mem]; right; rw [listAppendWorkItem_mem]; right
               rw [listAppendWorkItem_mem]; right; rw [listAppendWorkItem_mem]; right
-              cases (match pc.c.info with | .muts ms => mutsHasIndc ms | _ => false)
-              · exact List.mem_cons_of_mem _ hw
+              split
               · exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hw)
+              · exact List.mem_cons_of_mem _ hw
             · intro a b hm
               rcases (listAppendWorkItem_mem _ _ _).mp hm with h1 | hm
               · exact False.elim (mkWorkItems_no_exit _ _ a b h1)
@@ -2760,15 +2553,15 @@ private theorem collectOwnedNodeStore_invs {s : Store} {rt : WRoleTable} {useAss
                   · exact False.elim (mkWorkItems_no_exit _ _ a b h3)
                   · rcases (listAppendWorkItem_mem _ _ _).mp hm with h4 | hm
                     · exact False.elim (mkWorkItems_no_exit _ _ a b h4)
-                    · cases (match pc.c.info with | .muts ms => mutsHasIndc ms | _ => false)
-                      · rcases List.mem_cons.mp hm with hEq | hT
-                        · injection hEq with ha hb; exact Or.inl ⟨ha, hb⟩
-                        · exact Or.inr hT
+                    · split at hm
                       · rcases List.mem_cons.mp hm with hC | hm
                         · exact nomatch hC
                         · rcases List.mem_cons.mp hm with hEq | hT
                           · injection hEq with ha hb; exact Or.inl ⟨ha, hb⟩
                           · exact Or.inr hT
+                      · rcases List.mem_cons.mp hm with hEq | hT
+                        · injection hEq with ha hb; exact Or.inl ⟨ha, hb⟩
+                        · exact Or.inr hT
 
 /-- Exit-uniqueness invariant for a single target in `collectStoreFuel`. -/
 private def TargetExitInv (target : DigestWords) (todo : List WorkItem) (visiting : AddrNatTrie) : Prop :=
@@ -2882,7 +2675,7 @@ private theorem collectStoreFuel_both_invs {s : Store} {rt : WRoleTable}
               | false => exact h2
               | true => exact addrSetContains_insert_mono hdA h2
             · rcases List.mem_cons.mp hEx with hEq | hRest
-              · injection hEq with ha _; exact absurd ha.symm hat
+              · injection hEq with ha _; exact absurd ha hat
               · exact Or.inr (Or.inr ⟨hRest, by rw [addrSetContains_insert_ne st.orderSet hat]; exact hNotOs⟩)
         have hOrd' : s.absent target = false → TargetOrderTracked target todo visiting
             { st with orderSet := addrSetInsert st.orderSet addr, order := addr :: st.order, assumedSet := assumed' } := by
@@ -2898,7 +2691,7 @@ private theorem collectStoreFuel_both_invs {s : Store} {rt : WRoleTable}
                 · exact nomatch hEq
                 · exact Or.inr (Or.inl ⟨e, f, hRest⟩)
               · rcases List.mem_cons.mp hEx with hEq | hRest
-                · injection hEq with ha _; exact absurd ha.symm hat
+                · injection hEq with ha _; exact absurd ha hat
                 · exact Or.inr (Or.inr ⟨b, hRest⟩)
             · intro hos
               rw [addrSetContains_insert_ne st.orderSet hat] at hos
@@ -2907,7 +2700,7 @@ private theorem collectStoreFuel_both_invs {s : Store} {rt : WRoleTable}
               rcases hVisImp hv with hIn | ⟨b, hEx⟩
               · exact Or.inl (List.mem_cons_of_mem _ hIn)
               · rcases List.mem_cons.mp hEx with hEq | hRest
-                · injection hEq with ha _; exact absurd ha.symm hat
+                · injection hEq with ha _; exact absurd ha hat
                 · exact Or.inr ⟨b, hRest⟩
         exact collectStoreFuel_both_invs fuel todo visiting _ st' hB hdV
           (addrSetInsert_depthLe hdO addr) hdA' hExInv' hFA' hOrd' h
@@ -2941,6 +2734,7 @@ private theorem collectStoreFuel_both_invs {s : Store} {rt : WRoleTable}
             TargetOrderTracked target (listAppendWorkItem r.nextWork todo) visiting r.st := by
           intro hNotAbs
           obtain ⟨hTr, hOsImp, hVisImp⟩ := hOrd hNotAbs
+          unfold TargetOrderTracked
           rw [hm.2.1, hm.2.2.1]
           refine ⟨?_, hOsImp, ?_⟩
           · rcases hTr with hIn | ⟨e, f, hEn⟩ | ⟨b, hEx⟩
@@ -2971,15 +2765,9 @@ private theorem collectStoreFuel_both_invs {s : Store} {rt : WRoleTable}
         · rcases List.mem_cons.mp hEx with hEq | hRest
           · exact nomatch hEq
           · exact Or.inr (Or.inr ⟨hRest, hNotOs⟩)
-      cases hOwnOk : (match enforceOwned with
-        | false => true
-        | true =>
-          match addrSetContains asmSet addr with
-          | true => true
-          | false => addrSetContains ownedSet addr || addrSetContains st.adviceSet addr) with
-      | false => rw [hOwnOk] at h; exact nomatch h
-      | true =>
-        rw [hOwnOk] at h; dsimp only at h
+      split at h
+      · exact nomatch h
+      · dsimp only at h
         cases hSeen : (addrSetContains st.orderSet addr || addrSetContains visiting addr) with
         | true =>
           rw [hSeen] at h; dsimp only at h
@@ -3019,16 +2807,8 @@ private theorem collectStoreFuel_both_invs {s : Store} {rt : WRoleTable}
             cases h1 : addrSetContains visiting addr with
             | false => rfl
             | true => rw [hNotOsAddr, h1] at hSeen; exact nomatch hSeen
-          let isAssumed0 :=
-            match useAssumed with
-            | false => false
-            | true =>
-              match addrSetContains ownedSet addr || addrSetContains st.adviceSet addr with
-              | true => false
-              | false => addrSetContains asmSet addr || fromAssumed
-          cases hAbs : (isAssumed0 && s.absent addr) with
-          | true =>
-            rw [hAbs] at h; dsimp only at h
+          split at h
+          · rename_i hAbs
             have hsAbs : s.absent addr = true := ((Bool.and_eq_true _ _).mp hAbs).2
             have hExInv' : TargetExitInv target todo (addrSetInsert visiting addr) :=
               ⟨fun b hm => addrSetContains_insert_mono hdV (hExInvDrop.1 b hm), hExInvDrop.2⟩
@@ -3041,7 +2821,7 @@ private theorem collectStoreFuel_both_invs {s : Store} {rt : WRoleTable}
               · rcases hTr with hIn | ⟨e, f, hEn⟩ | ⟨b, hEx⟩
                 · exact Or.inl hIn
                 · rcases List.mem_cons.mp hEn with hEq | hRest
-                  · injection hEq with ha _ _; exact absurd ha.symm hne
+                  · injection hEq with ha _ _; exact absurd ha hne
                   · exact Or.inr (Or.inl ⟨e, f, hRest⟩)
                 · rcases List.mem_cons.mp hEx with hEq | hRest
                   · exact nomatch hEq
@@ -3055,48 +2835,24 @@ private theorem collectStoreFuel_both_invs {s : Store} {rt : WRoleTable}
                   · exact Or.inr ⟨b, hRest⟩
             exact collectStoreFuel_both_invs fuel todo (addrSetInsert visiting addr) st st'
               hB (addrSetInsert_depthLe hdV addr) hdO hdA hExInv' hFADrop hOrd' h
-          | false =>
-            rw [hAbs] at h; dsimp only at h
-            cases hLd : (match constTrieLookup st.consts addr with
-              | some existing =>
-                some ({ c := existing.c, usedRefs := existing.usedRefs, refsExact := existing.refsExact }, true)
-              | none =>
-                match s.readConst addr with
-                | none => none
-                | some cBytes =>
-                  let parsed := match isAssumed0 with
-                    | true =>
-                      match isEvProofAddr rt addr with
-                      | true => parseWConstantWithRefs cBytes
-                      | false => parseWConstantAssumedWithRefs cBytes
-                    | false => parseWConstantWithRefs cBytes
-                  match parsed with
-                  | none => none
-                  | some pc => some (pc, false)) with
-            | none => rw [hLd] at h; exact nomatch h
-            | some p =>
-              obtain ⟨pc, ac⟩ := p
-              rw [hLd] at h; dsimp only at h
+          · dsimp only at h
+            split at h
+            · exact nomatch h
+            · rename_i pc ac hLd
+              dsimp only at h
               have hSelfBoth : ∃ raw pc', s.readConst addr = some raw ∧ pc.c = pc'.c ∧
                   (parseWConstantWithRefs raw = some pc' ∨ (True ∧ parseWConstantAssumedWithRefs raw = some pc')) := by
                 cases hlk : constTrieLookup st.consts addr with
                 | some existing =>
                   rw [hlk] at hLd; cases hLd; exact hB addr existing hlk
                 | none =>
-                  rw [hlk] at hLd
+                  rw [hlk] at hLd; dsimp only at hLd
                   cases hrc : s.readConst addr with
                   | none => rw [hrc] at hLd; exact nomatch hLd
                   | some cBytes =>
                     rw [hrc] at hLd; dsimp only at hLd
-                    cases hA0 : isAssumed0 with
-                    | false =>
-                      rw [hA0] at hLd; dsimp only at hLd
-                      cases hp : parseWConstantWithRefs cBytes with
-                      | none => rw [hp] at hLd; exact nomatch hLd
-                      | some pc0 => rw [hp] at hLd; cases hLd; exact ⟨cBytes, pc0, hrc, rfl, Or.inl hp⟩
-                    | true =>
-                      rw [hA0] at hLd; dsimp only at hLd
-                      cases hev : isEvProofAddr rt addr with
+                    split at hLd
+                    · cases hev : isEvProofAddr rt addr with
                       | true =>
                         rw [hev] at hLd; dsimp only at hLd
                         cases hp : parseWConstantWithRefs cBytes with
@@ -3107,69 +2863,13 @@ private theorem collectStoreFuel_both_invs {s : Store} {rt : WRoleTable}
                         cases hp : parseWConstantAssumedWithRefs cBytes with
                         | none => rw [hp] at hLd; exact nomatch hLd
                         | some pc0 => rw [hp] at hLd; cases hLd; exact ⟨cBytes, pc0, hrc, rfl, Or.inr ⟨trivial, hp⟩⟩
-              have hSelfFullOrThmOpaq : ConstTrieAuthPred s (fun a => a ≠ target) st.consts →
-                  (∃ raw pc', s.readConst addr = some raw ∧ pc.c = pc'.c ∧
-                    (parseWConstantWithRefs raw = some pc' ∨
-                      (addr ≠ target ∧ parseWConstantAssumedWithRefs raw = some pc'))) ∨
-                  (addr = target ∧ isAssumed0 = true ∧ ∃ d, pc.c.info = .defn d ∧ d.kind ≠ .defn) := by
-                intro hF
-                by_cases hat : addr = target
-                · cases hlk : constTrieLookup st.consts addr with
-                  | some existing =>
-                    rw [hlk] at hLd; cases hLd
-                    exact Or.inl (hF addr existing hlk)
-                  | none =>
-                    rw [hlk] at hLd
-                    cases hrc : s.readConst addr with
-                    | none => rw [hrc] at hLd; exact nomatch hLd
-                    | some cBytes =>
-                      rw [hrc] at hLd; dsimp only at hLd
-                      cases hA0 : isAssumed0 with
-                      | false =>
-                        rw [hA0] at hLd; dsimp only at hLd
-                        cases hp : parseWConstantWithRefs cBytes with
-                        | none => rw [hp] at hLd; exact nomatch hLd
-                        | some pc0 => rw [hp] at hLd; cases hLd; exact Or.inl ⟨cBytes, pc0, hrc, rfl, Or.inl hp⟩
-                      | true =>
-                        rw [hA0] at hLd; dsimp only at hLd
-                        cases hev : isEvProofAddr rt addr with
-                        | true =>
-                          rw [hev] at hLd; dsimp only at hLd
-                          cases hp : parseWConstantWithRefs cBytes with
-                          | none => rw [hp] at hLd; exact nomatch hLd
-                          | some pc0 => rw [hp] at hLd; cases hLd; exact Or.inl ⟨cBytes, pc0, hrc, rfl, Or.inl hp⟩
-                        | false =>
-                          rw [hev] at hLd; dsimp only at hLd
-                          cases hp : parseWConstantAssumedWithRefs cBytes with
-                          | none => rw [hp] at hLd; exact nomatch hLd
-                          | some pc0 =>
-                            rw [hp] at hLd; cases hLd
-                            by_cases hNotTO : ∀ d, pc0.c.info = .defn d → d.kind = .defn
-                            · exact Or.inl ⟨cBytes, pc0, hrc, rfl,
-                                Or.inl (parseWConstantAssumedWithRefs_of_not_thmOpaq hp hNotTO)⟩
-                            · right
-                              refine ⟨hat, hA0, ?_⟩
-                              cases hi : pc0.c.info with
-                              | defn d =>
-                                cases hk : d.kind with
-                                | defn =>
-                                  exfalso; apply hNotTO; intro d' hd'
-                                  rw [hi] at hd'; cases hd'; exact hk
-                                | thm => exact ⟨d, rfl, fun heq => nomatch heq⟩
-                                | opaq => exact ⟨d, rfl, fun heq => nomatch heq⟩
-                              | recr _ | axio _ | quot _ | cPrj _ _ _ | rPrj _ _ | iPrj _ _ | dPrj _ _ | muts _ =>
-                                exfalso; apply hNotTO; intro d' hd'; rw [hi] at hd'; exact nomatch hd'
-                · obtain ⟨raw, pc', hrc, hc, hp⟩ := hSelfBoth
-                  rcases hp with h1 | ⟨_, h2⟩
-                  · exact Or.inl ⟨raw, pc', hrc, hc, Or.inl h1⟩
-                  · exact Or.inl ⟨raw, pc', hrc, hc, Or.inr ⟨hat, h2⟩⟩
+                    · cases hp : parseWConstantWithRefs cBytes with
+                      | none => rw [hp] at hLd; exact nomatch hLd
+                      | some pc0 => rw [hp] at hLd; cases hLd; exact ⟨cBytes, pc0, hrc, rfl, Or.inl hp⟩
               let visiting' := addrSetInsert visiting addr
               have hdV' : AddrTrieDepthLe 6 visiting' := addrSetInsert_depthLe hdV addr
-              cases hIsAsm : (match isAssumed0 with
-                | false => false
-                | true => match ownerInAdvice st.adviceSet pc.c.info with | true => false | false => true) with
-              | true =>
-                rw [hIsAsm] at h; dsimp only at h
+              split at h
+              · dsimp only at h
                 cases hStepOk : (collectAssumedNodeStore s rt ownedSet addr pc ac st todo).ok with
                 | false => rw [hStepOk] at h; exact nomatch h
                 | true =>
@@ -3190,15 +2890,24 @@ private theorem collectStoreFuel_both_invs {s : Store} {rt : WRoleTable}
                         · exact hExInvDrop.2 ⟨h1Old, h2Old⟩
                   have hFA' : TargetFullOrAssumed s target step.nextTodo step.st := by
                     rcases hFADrop with hF | hAsm | ⟨hEx, hNotOs⟩
-                    · rcases hSelfFullOrThmOpaq hF with hSF | ⟨rfl, _, _⟩
-                      · exact Or.inl (collectAssumedNodeStore_invs hF hSF hStepOk).1
-                      · exact Or.inr (Or.inr ⟨hExIn, hos'.symm ▸ hNotOsAddr⟩)
+                    · by_cases hat : addr = target
+                      · subst hat
+                        exact Or.inr (Or.inr ⟨hExIn, hos'.symm ▸ hNotOsAddr⟩)
+                      · have hSF : ∃ raw pc', s.readConst addr = some raw ∧ pc.c = pc'.c ∧
+                            (parseWConstantWithRefs raw = some pc' ∨
+                              (addr ≠ target ∧ parseWConstantAssumedWithRefs raw = some pc')) := by
+                          obtain ⟨raw, pc', hrc, hc, hp⟩ := hSelfBoth
+                          rcases hp with h1 | ⟨_, h2⟩
+                          · exact ⟨raw, pc', hrc, hc, Or.inl h1⟩
+                          · exact ⟨raw, pc', hrc, hc, Or.inr ⟨hat, h2⟩⟩
+                        exact Or.inl (collectAssumedNodeStore_invs hF hSF hStepOk).1
                     · exact Or.inr (Or.inl (ha'.symm ▸ hAsm))
                     · exact Or.inr (Or.inr ⟨hTodoSub _ hEx, hos'.symm ▸ hNotOs⟩)
                   have hOrd' : s.absent target = false →
                       TargetOrderTracked target step.nextTodo visiting' step.st := by
                     intro hNotAbs
                     obtain ⟨hTr, hOsImp, hVisImp⟩ := hOrd hNotAbs
+                    unfold TargetOrderTracked
                     rw [ho', hos']
                     refine ⟨?_, hOsImp, ?_⟩
                     · rcases hTr with hIn | ⟨e, f, hEn⟩ | ⟨b, hEx⟩
@@ -3220,8 +2929,8 @@ private theorem collectStoreFuel_both_invs {s : Store} {rt : WRoleTable}
                           · exact Or.inr ⟨b, hTodoSub _ hRest⟩
                   exact collectStoreFuel_both_invs fuel step.nextTodo visiting' step.st st'
                     hB' hdV' (hos'.symm ▸ hdO) (ha'.symm ▸ hdA) hExInv' hFA' hOrd' h
-              | false =>
-                rw [hIsAsm] at h; dsimp only at h
+              · rename_i hIsAsm
+                dsimp only at h
                 cases hStepOk : (collectOwnedNodeStore s rt useAssumed asmSet ownedSet addr pc ac
                     (strictOwned && addrSetContains ownedSet addr) st todo).ok with
                 | false => rw [hStepOk] at h; exact nomatch h
@@ -3244,16 +2953,55 @@ private theorem collectStoreFuel_both_invs {s : Store} {rt : WRoleTable}
                         · exact hExInvDrop.2 ⟨h1Old, h2Old⟩
                   have hFA' : TargetFullOrAssumed s target step.nextTodo step.st := by
                     rcases hFADrop with hF | hAsm | ⟨hEx, hNotOs⟩
-                    · rcases hSelfFullOrThmOpaq hF with hSF | ⟨_, hA0, d, hDef, _⟩
-                      · exact Or.inl (collectOwnedNodeStore_invs hF hSF hStepOk).1
-                      · rw [hA0, hDef] at hIsAsm
-                        exact nomatch hIsAsm
+                    · have hSF : ∃ raw pc', s.readConst addr = some raw ∧ pc.c = pc'.c ∧
+                          (parseWConstantWithRefs raw = some pc' ∨
+                            (addr ≠ target ∧ parseWConstantAssumedWithRefs raw = some pc')) := by
+                        by_cases hat : addr = target
+                        · cases hlk : constTrieLookup st.consts addr with
+                          | some existing =>
+                            rw [hlk] at hLd; cases hLd; exact hF addr existing hlk
+                          | none =>
+                            rw [hlk] at hLd; dsimp only at hLd
+                            cases hrc : s.readConst addr with
+                            | none => rw [hrc] at hLd; exact nomatch hLd
+                            | some cBytes =>
+                              rw [hrc] at hLd; dsimp only at hLd
+                              split at hLd
+                              · rename_i hA0
+                                cases hev : isEvProofAddr rt addr with
+                                | true =>
+                                  rw [hev] at hLd; dsimp only at hLd
+                                  cases hp : parseWConstantWithRefs cBytes with
+                                  | none => rw [hp] at hLd; exact nomatch hLd
+                                  | some pc0 => rw [hp] at hLd; cases hLd; exact ⟨cBytes, pc0, hrc, rfl, Or.inl hp⟩
+                                | false =>
+                                  rw [hev] at hLd; dsimp only at hLd
+                                  cases hp : parseWConstantAssumedWithRefs cBytes with
+                                  | none => rw [hp] at hLd; exact nomatch hLd
+                                  | some pc0 =>
+                                    rw [hp] at hLd; cases hLd
+                                    have hNotTO : ∀ d, pc0.c.info = .defn d → d.kind = .defn := by
+                                      intro d hDef
+                                      rw [hA0, hDef] at hIsAsm
+                                      dsimp only [ownerInAdvice] at hIsAsm
+                                      exact nomatch hIsAsm
+                                    exact ⟨cBytes, pc0, hrc, rfl,
+                                      Or.inl (parseWConstantAssumedWithRefs_of_not_thmOpaq hp hNotTO)⟩
+                              · cases hp : parseWConstantWithRefs cBytes with
+                                | none => rw [hp] at hLd; exact nomatch hLd
+                                | some pc0 => rw [hp] at hLd; cases hLd; exact ⟨cBytes, pc0, hrc, rfl, Or.inl hp⟩
+                        · obtain ⟨raw, pc', hrc, hc, hp⟩ := hSelfBoth
+                          rcases hp with h1 | ⟨_, h2⟩
+                          · exact ⟨raw, pc', hrc, hc, Or.inl h1⟩
+                          · exact ⟨raw, pc', hrc, hc, Or.inr ⟨hat, h2⟩⟩
+                      exact Or.inl (collectOwnedNodeStore_invs hF hSF hStepOk).1
                     · exact Or.inr (Or.inl (ha'.symm ▸ hAsm))
                     · exact Or.inr (Or.inr ⟨hTodoSub _ hEx, hos'.symm ▸ hNotOs⟩)
                   have hOrd' : s.absent target = false →
                       TargetOrderTracked target step.nextTodo visiting' step.st := by
                     intro hNotAbs
                     obtain ⟨hTr, hOsImp, hVisImp⟩ := hOrd hNotAbs
+                    unfold TargetOrderTracked
                     rw [ho', hos']
                     refine ⟨?_, hOsImp, ?_⟩
                     · rcases hTr with hIn | ⟨e, f, hEn⟩ | ⟨b, hEx⟩
@@ -3305,7 +3053,8 @@ private theorem collectStoreFuel_from_empty_selfContained {s : Store} {rt : WRol
     have hOrd0 : s.absent target = false →
         TargetOrderTracked target (mkWorkItems false roots) .empty default :=
       fun _ => ⟨Or.inr (Or.inl ⟨false, false, mkWorkItems_enter_mem false htMem⟩),
-        fun h => nomatch h, fun h => nomatch h⟩
+        fun h => by simp [addrSetContains, addrNatLookup] at h,
+        fun h => by simp [addrSetContains, addrNatLookup] at h⟩
     obtain ⟨hB', hFull', hInOrd'⟩ := collectStoreFuel_both_invs fuel (mkWorkItems false roots)
       .empty default st' hBoth0 trivial trivial trivial hEx0 (Or.inl hFull0) hOrd0 hCol
     refine ⟨hB', fun hNotAsm lc hlk => ?_, hInOrd'⟩
@@ -3353,7 +3102,8 @@ private theorem collectStoreFuel_from_pinned {s : Store} {rt : WRoleTable}
         TargetOrderTracked target (mkWorkItems strictOwned roots) .empty
           { (default : LoadedEnv) with consts := consts0, blobs := blobs0, recsByMajor := recs0, adviceSet := adv0 } :=
       fun _ => ⟨Or.inr (Or.inl ⟨strictOwned, false, mkWorkItems_enter_mem strictOwned htMem⟩),
-        fun h => nomatch h, fun h => nomatch h⟩
+        fun h => by simp [addrSetContains, addrNatLookup] at h,
+        fun h => by simp [addrSetContains, addrNatLookup] at h⟩
     obtain ⟨hB', hFull', hInOrd'⟩ := collectStoreFuel_both_invs fuel (mkWorkItems strictOwned roots)
       .empty _ st' hBoth0 trivial trivial trivial hEx0 (Or.inl hP0.1) hOrd0 hCol
     refine ⟨hB', fun hNotAsm lc hlk => ?_, hInOrd' (targetPinnedFull_not_absent hP0)⟩
@@ -3408,7 +3158,8 @@ private theorem promoteAssumedModeledLoopStore_invs {s : Store} {rt : WRoleTable
         cases ho : collectOwnedSetEnvStoreFuel s rt false asmNext origOwnedSet claimWalkFuel
             (mkOwnedSetItems false (findAssumedModeledMajorsStore s rt stCur stCur.order extraAdvCur [] false).2.1)
             ownedCur
-            { (default : LoadedEnv) with consts := stPreCur.consts, blobs := stPreCur.blobs,
+            { (default : LoadedEnv) with
+              consts := stPreCur.consts, blobs := stPreCur.blobs,
               recsByMajor := stPreCur.recsByMajor,
               adviceSet := addrSetInsertList stPreCur.adviceSet
                 (findAssumedModeledMajorsStore s rt stCur stCur.order extraAdvCur [] false).2.1 } with
@@ -3605,11 +3356,11 @@ private theorem buildDeclsFromLoaded_buildList_mono (rt : WRoleTable)
             cases hi : mutsHasIndc ms with
             | true =>
               rw [hi] at h; dsimp only at h
-              repeat (first | exact nomatch h | split at h)
-              all_goals
-                first
-                | exact buildDeclsFromLoaded_buildList_mono rt hashWordsFn st rest _ _ _ _ h d hd
-                | exact buildDeclsFromLoaded_buildList_mono rt hashWordsFn st rest _ _ _ _ h d (List.mem_cons_of_mem _ hd)
+              split at h
+              · exact buildDeclsFromLoaded_buildList_mono rt hashWordsFn st rest _ _ _ _ h d hd
+              · split at h
+                · exact nomatch h
+                · exact buildDeclsFromLoaded_buildList_mono rt hashWordsFn st rest _ _ _ _ h d (List.mem_cons_of_mem _ hd)
             | false =>
               rw [hi] at h; dsimp only at h
               cases har : mutsAllRecr ms with
@@ -3673,7 +3424,7 @@ private theorem buildDeclsFromLoaded_buildList_emits_singleton (rt : WRoleTable)
             cases d0 <;> simp [SingletonDeclHeaderMatch]
           cases hm : isModeledProjDefn st lc.c wd with
           | false =>
-            rw [hm] at h
+            rw [hm] at h; dsimp only at h
             exact ⟨d0, p1, d0, hw, hSelfMatch,
               buildDeclsFromLoaded_buildList_mono rt hashWordsFn st rest _ _ _ _ h d0 List.mem_cons_self⟩
           | true =>
@@ -3688,24 +3439,24 @@ private theorem buildDeclsFromLoaded_buildList_emits_singleton (rt : WRoleTable)
                 rw [hpl] at h; dsimp only at h
                 cases hrw : tryProjRewriteDefn rt hashWordsFn st acc.trie lc.c wd cv valE with
                 | none =>
-                  rw [hrw] at h
+                  rw [hrw] at h; dsimp only at h
                   exact ⟨.defnDecl cv valE hint, p1, .defnDecl cv valE hint, hd0 ▸ hw, ⟨valE, rfl⟩,
                     buildDeclsFromLoaded_buildList_mono rt hashWordsFn st rest _ _ _ _ h _ List.mem_cons_self⟩
                 | some valR =>
                   rw [hrw] at h; dsimp only at h
                   cases hpu : (indexedFind? acc.trie 0 punitName).isNone with
                   | true =>
-                    rw [hpu] at h
+                    rw [hpu] at h; dsimp only at h
                     exact ⟨.defnDecl cv valE hint, p1, .defnDecl cv valR hint, hd0 ▸ hw, ⟨valR, rfl⟩,
                       buildDeclsFromLoaded_buildList_mono rt hashWordsFn st rest _ _ _ _ h _ List.mem_cons_self⟩
                   | false =>
-                    rw [hpu] at h
+                    rw [hpu] at h; dsimp only at h
                     exact ⟨.defnDecl cv valE hint, p1, .defnDecl cv valR hint, hd0 ▸ hw, ⟨valR, rfl⟩,
                       buildDeclsFromLoaded_buildList_mono rt hashWordsFn st rest _ _ _ _ h _ List.mem_cons_self⟩
             | axiomDecl _ | thmDecl _ _ | opaqueDecl _ _ | basisDecl _ | indDecl _ _ | quotDecl _ _ =>
-              rw [hd0] at h
+              rw [hd0] at h; dsimp only at h
               exact ⟨d0, p1, d0, hw, hSelfMatch,
-                buildDeclsFromLoaded_buildList_mono rt hashWordsFn st rest _ _ _ _ h _ (hd0 ▸ List.mem_cons_self)⟩
+                buildDeclsFromLoaded_buildList_mono rt hashWordsFn st rest _ _ _ _ h d0 (by rw [hd0]; exact List.mem_cons_self)⟩
       · rw [hinfo] at h; dsimp only at h
         cases hw : wSingletonToDeclPreWith rt st.modelKeys a lc.c (hintOfTag lc.hintTag) st.blobs with
         | none => rw [hw] at h; exact nomatch h
@@ -3717,10 +3468,11 @@ private theorem buildDeclsFromLoaded_buildList_emits_singleton (rt : WRoleTable)
           exact ⟨d0, p1, d0, hw, hSelfMatch,
             buildDeclsFromLoaded_buildList_mono rt hashWordsFn st rest _ _ _ _ h d0 List.mem_cons_self⟩
     · unfold buildDeclsFromLoaded.buildList at h
-      repeat (first | exact nomatch h | split at h)
-      all_goals
-        exact buildDeclsFromLoaded_buildList_emits_singleton rt hashWordsFn st hNotAsm hlkA hSing
-          rest _ _ _ _ hRest h
+      repeat (first
+        | exact nomatch h
+        | exact buildDeclsFromLoaded_buildList_emits_singleton rt hashWordsFn st hNotAsm hlkA hSing
+            rest _ _ _ _ hRest h
+        | split at h)
 
 /-- Any owned singleton seed (`a ∈ st.order`, `addrSetContains st.assumedSet a = false`,
 `lc.c.info` is `.defn` or `.axio`) is emitted into `ds` by `buildDeclsFromLoaded` with its exact
@@ -3833,29 +3585,45 @@ private theorem planInterleavedLoop_emits_owned_singleton_aux (rt : WRoleTable)
                   rw [hd0] at hbo; dsimp only at hbo
                   cases hrw : tryProjRewriteDefn rt hashWordsFn st acc.trie lc.c wd cv valE with
                   | none =>
-                    rw [hrw] at hbo; cases hbo
+                    rw [hrw] at hbo; dsimp only at hbo
+                    have hdsEq : dsA = [.defnDecl cv valE hint] :=
+                      (congrArg (fun x => x.2.1) (Option.some.inj hbo)).symm
+                    rw [hdsEq]
                     exact ⟨.defnDecl cv valE hint, p1, .defnDecl cv valE hint, hd0 ▸ hw,
                       List.cons_ne_nil _ _, ⟨valE, rfl⟩, List.mem_cons_self⟩
                   | some valR =>
                     rw [hrw] at hbo; dsimp only at hbo
                     cases hpu : (indexedFind? acc.trie 0 punitName).isNone with
                     | true =>
-                      rw [hpu] at hbo; cases hbo
+                      rw [hpu] at hbo; dsimp only at hbo
+                      have hdsEq : dsA = [.basisDecl .punitK, .defnDecl cv valR hint] :=
+                        (congrArg (fun x => x.2.1) (Option.some.inj hbo)).symm
+                      rw [hdsEq]
                       exact ⟨.defnDecl cv valE hint, p1, .defnDecl cv valR hint, hd0 ▸ hw,
                         List.cons_ne_nil _ _, ⟨valR, rfl⟩, List.mem_cons_of_mem _ List.mem_cons_self⟩
                     | false =>
-                      rw [hpu] at hbo; cases hbo
+                      rw [hpu] at hbo; dsimp only at hbo
+                      have hdsEq : dsA = [.defnDecl cv valR hint] :=
+                        (congrArg (fun x => x.2.1) (Option.some.inj hbo)).symm
+                      rw [hdsEq]
                       exact ⟨.defnDecl cv valE hint, p1, .defnDecl cv valR hint, hd0 ▸ hw,
                         List.cons_ne_nil _ _, ⟨valR, rfl⟩, List.mem_cons_self⟩
                 | axiomDecl _ | thmDecl _ _ | opaqueDecl _ _ | basisDecl _ | indDecl _ _ | quotDecl _ _ =>
-                  rw [hd0] at hbo; cases hbo
-                  exact ⟨d0, p1, d0, hw, List.cons_ne_nil _ _, hSelfMatch, hd0 ▸ List.mem_cons_self⟩
+                  rw [hd0] at hbo; dsimp only at hbo
+                  have hdsEq : dsA = [d0] := by
+                    have h1 := (congrArg (fun x => x.2.1) (Option.some.inj hbo)).symm
+                    rw [hd0]; exact h1
+                  rw [hdsEq]
+                  exact ⟨d0, p1, d0, hw, List.cons_ne_nil _ _, hSelfMatch, List.mem_cons_self⟩
             · rw [hinfo] at hbo; dsimp only at hbo
               cases hw : wSingletonToDeclPreWith rt st.modelKeys a lc.c (hintOfTag lc.hintTag) st.blobs with
               | none => rw [hw] at hbo; exact nomatch hbo
               | some res =>
                 obtain ⟨d0, p1⟩ := res
-                rw [hw] at hbo; cases hbo
+                rw [hw] at hbo; dsimp only at hbo
+                have hdsEq : dsA = [d0] :=
+                  (congrArg (fun x => x.2.1) (Option.some.inj hbo)).symm
+                rw [hdsEq]
                 have hSelfMatch : SingletonDeclHeaderMatch d0 d0 := by
                   cases d0 <;> simp [SingletonDeclHeaderMatch]
                 exact ⟨d0, p1, d0, hw, List.cons_ne_nil _ _, hSelfMatch, List.mem_cons_self⟩
@@ -4228,7 +3996,12 @@ private theorem prepareCheckStore_extract {s : Store} {validator : Nat} {payload
                   let tgt := (parseAddrWords (parseClaimContext payload).rest).addr
                   cases hHas : (parseOptAddrWords (parseAddrWords (parseClaimContext payload).rest).rest).hasAddr with
                   | false =>
-                    rw [hHas] at hp; dsimp only at hp
+                    rw [hHas] at hp; dsimp only [addrSetOfDigestWordsList, addrSetContains, addrNatLookup] at hp
+                    have hstInitEq :
+                        { (default : LoadedEnv) with
+                          consts := (default : LoadedEnv).consts, blobs := (default : LoadedEnv).blobs,
+                          recsByMajor := (default : LoadedEnv).recsByMajor } = (default : LoadedEnv) := rfl
+                    rw [hstInitEq] at hp
                     cases hcol : collectStoreFuel s rt false false .empty .empty claimWalkFuel
                         [.enter tgt false false] .empty default with
                     | none => rw [hcol] at hp; exact nomatch hp
@@ -4293,16 +4066,22 @@ private theorem prepareCheckStore_extract {s : Store} {validator : Nat} {payload
                                     | true => rw [hok] at hc; dsimp only at hc; exact ih _ os _ hdo hc
                                   | enter addr _ =>
                                     dsimp only at hc
-                                    cases hsk : (addrSetContains os addr || (addrSetContains asmSet addr && !addrSetContains st0.adviceSet addr)) with
-                                    | true => rw [hsk] at hc; dsimp only at hc; exact ih rest os st0 hdo hc
-                                    | false =>
-                                      rw [hsk] at hc; dsimp only at hc
-                                      repeat (first | exact nomatch hc | split at hc)
-                                      exact ih _ (addrSetInsert os addr) _ (addrSetInsert_depthLe hdo addr) hc
+                                    split at hc
+                                    · exact nomatch hc
+                                    · dsimp only at hc
+                                      cases hsk : (addrSetContains os addr || (addrSetContains asmSet addr && !addrSetContains st0.adviceSet addr)) with
+                                      | true => rw [hsk] at hc; exact ih rest os st0 hdo hc
+                                      | false =>
+                                        rw [hsk] at hc; dsimp only at hc
+                                        repeat (first
+                                          | exact nomatch hc
+                                          | exact ih _ (addrSetInsert os addr) _ (addrSetInsert_depthLe hdo addr) hc
+                                          | split at hc)
                             exact hAux claimWalkFuel _ .empty default trivial hpo
                           cases hcol1 : collectStoreFuel s rt true false asmSet ownedSet claimWalkFuel
                               [.enter tgt false false] .empty
-                              { (default : LoadedEnv) with consts := stPre.consts, blobs := stPre.blobs,
+                              { (default : LoadedEnv) with
+                                consts := stPre.consts, blobs := stPre.blobs,
                                 recsByMajor := stPre.recsByMajor } with
                           | none => rw [hcol1] at hp; exact nomatch hp
                           | some st1 =>
@@ -4406,7 +4185,12 @@ private theorem prepareCheckEnvStore_extract {s : Store} {validator : Nat} {payl
                       rw [hinert] at hp; dsimp only at hp
                       cases hHas : (parseOptAddrWords (parseAddrWords (parseClaimContext payload).rest).rest).hasAddr with
                       | false =>
-                        rw [hHas] at hp; dsimp only at hp
+                        rw [hHas] at hp; dsimp only [addrSetOfDigestWordsList] at hp
+                        have hstInitEq :
+                            { (default : LoadedEnv) with
+                              consts := (default : LoadedEnv).consts, blobs := (default : LoadedEnv).blobs,
+                              recsByMajor := (default : LoadedEnv).recsByMajor } = (default : LoadedEnv) := rfl
+                        rw [hstInitEq] at hp
                         cases hna0 : anyDigestInSet .empty ownedList with
                         | true => rw [hna0] at hp; exact nomatch hp
                         | false =>
@@ -4483,15 +4267,22 @@ private theorem prepareCheckEnvStore_extract {s : Store} {validator : Nat} {payl
                                         | true => rw [hok] at hc; dsimp only at hc; exact ih _ os _ hdo hc
                                       | enter addr _ =>
                                         dsimp only at hc
-                                        repeat (first | exact nomatch hc | split at hc)
-                                        all_goals
-                                          first
-                                          | exact ih rest os st0 hdo hc
-                                          | exact ih _ (addrSetInsert os addr) _ (addrSetInsert_depthLe hdo addr) hc
+                                        split at hc
+                                        · exact nomatch hc
+                                        · dsimp only at hc
+                                          cases hsk : (addrSetContains os addr || (addrSetContains asmSet addr && !addrSetContains st0.adviceSet addr)) with
+                                          | true => rw [hsk] at hc; exact ih rest os st0 hdo hc
+                                          | false =>
+                                            rw [hsk] at hc; dsimp only at hc
+                                            repeat (first
+                                              | exact nomatch hc
+                                              | exact ih _ (addrSetInsert os addr) _ (addrSetInsert_depthLe hdo addr) hc
+                                              | split at hc)
                                 exact hAux claimWalkFuel _ .empty default trivial hpo
                               cases hcol1 : collectStoreFuel s rt true true asmSet ownedSet claimWalkFuel
                                   (mkWorkItems true ownedList) .empty
-                                  { (default : LoadedEnv) with consts := stPre.consts, blobs := stPre.blobs,
+                                  { (default : LoadedEnv) with
+                                    consts := stPre.consts, blobs := stPre.blobs,
                                     recsByMajor := stPre.recsByMajor } with
                               | none => rw [hcol1] at hp; exact nomatch hp
                               | some st1 =>
@@ -4589,7 +4380,7 @@ theorem verifyShard_unpack_runHashed {hashed refs : List ByteArray} {b : Address
                 cases hss : seedsStored rt blake3PureWords st res.1.trie [digestWordsOfAddress target] with
                 | false => rw [hss] at hVer; exact absurd_zero_eq_one hVer
                 | true =>
-                  refine ⟨rt, st, [digestWordsOfAddress target], res, hrt, hAuth, ?_, rfl,
+                  refine ⟨rt, st, [digestWordsOfAddress target], res, hrt, hAuth, ?_, by rw [hcl]; rfl,
                     .selfContained ds ev preOk hbd hrk hss⟩
                   intro a ha
                   simp only [List.mem_cons, List.not_mem_nil, or_false] at ha
@@ -4608,7 +4399,7 @@ theorem verifyShard_unpack_runHashed {hashed refs : List ByteArray} {b : Address
                 cases hss : seedsStored rt blake3PureWords st res.1.trie [digestWordsOfAddress target] with
                 | false => rw [hss] at hVer; exact absurd_zero_eq_one hVer
                 | true =>
-                  refine ⟨rt, st, [digestWordsOfAddress target], res, hrt, hAuth, ?_, rfl,
+                  refine ⟨rt, st, [digestWordsOfAddress target], res, hrt, hAuth, ?_, by rw [hcl]; rfl,
                     .compositional _ hri hss⟩
                   intro a ha
                   simp only [List.mem_cons, List.not_mem_nil, or_false] at ha
@@ -4662,7 +4453,7 @@ theorem verifyShard_unpack_runHashed {hashed refs : List ByteArray} {b : Address
                 | false => rw [hss] at hVer; exact absurd_zero_eq_one hVer
                 | true =>
                   exact ⟨rt, st, digestWordsListToList (.cons hd tl), res, hrt, hAuth, hSeedsProv,
-                    hSeedsEq, .selfContained ds ev preOk hbd hrk hss⟩
+                    by rw [hcl]; exact hSeedsEq, .selfContained ds ev preOk hbd hrk hss⟩
             | compositional rt st seeds =>
               dsimp only at hVer hbr
               obtain ⟨hrt, rfl, hAuth, hSeedsProv⟩ := hbr
@@ -4678,7 +4469,7 @@ theorem verifyShard_unpack_runHashed {hashed refs : List ByteArray} {b : Address
                 | false => rw [hss] at hVer; exact absurd_zero_eq_one hVer
                 | true =>
                   exact ⟨rt, st, digestWordsListToList (.cons hd tl), res, hrt, hAuth, hSeedsProv,
-                    hSeedsEq, .compositional _ hri hss⟩
+                    by rw [hcl]; exact hSeedsEq, .compositional _ hri hss⟩
         | eval _ _ _ _ | reveal _ _ _ | contains _ _ | catalog _ | binding _ _ | compile _ =>
           rw [hcl] at hScope; exact False.elim hScope
       · exact Or.inl hCol
@@ -4897,18 +4688,25 @@ theorem shardGluesFrom_advance (V : Type w) [SetTheory V]
     let p : PrimEnable := match allowNativePrims with
       | true => primEnableForPlan (mkFinalTrie planned) steps
       | false => PrimEnable.none
-    let ctx0 := mkFinalEnvWithPrim p (mkFinalTrie planned) 0
+    have hrun' : (match execInterleavedFinalLoop (resolveEvEntries rt blake3PureWords st rt.evidence).1
+          (mkFinalEnvWithPrim p (mkFinalTrie planned) 0, 0, Env.empty) steps with
+        | none => none
+        | some (ctx', limit', env') =>
+          match Nat.beq limit' planned.length with
+          | true => some (ctx', env')
+          | false => none) = some res := by
+      cases allowNativePrims <;> exact hrun
     cases hexec : execInterleavedFinalLoop (resolveEvEntries rt blake3PureWords st rt.evidence).1
-        (ctx0, 0, Env.empty) steps with
-    | none => rw [hexec] at hrun; exact nomatch hrun
+        (mkFinalEnvWithPrim p (mkFinalTrie planned) 0, 0, Env.empty) steps with
+    | none => rw [hexec] at hrun'; exact nomatch hrun'
     | some st1 =>
       obtain ⟨ctx', limit', env'⟩ := st1
-      rw [hexec] at hrun; dsimp only at hrun
+      rw [hexec] at hrun'; dsimp only at hrun'
       cases hlim : Nat.beq limit' planned.length with
-      | false => rw [hlim] at hrun; exact nomatch hrun
+      | false => rw [hlim] at hrun'; exact nomatch hrun'
       | true =>
-        rw [hlim] at hrun
-        obtain rfl := Option.some.inj hrun
+        rw [hlim] at hrun'
+        obtain rfl := Option.some.inj hrun'
         have hlimEq : limit' = planned.length := (natBeq_eq_true limit' planned.length).mp hlim
         have hinv := mkFinalTrie_inv planned
         have hwfT := mkFinalTrie_wf planned
@@ -4961,42 +4759,55 @@ private theorem shardExecChain_prefix_sound (V : Type w) [SetTheory V] {rtB : WR
       PartitionScheduleFrom (n + 1) X₀'
         (fun j : Fin (n + 1) => match j with | ⟨0, _⟩ => e0 | ⟨k + 1, hk⟩ => tailEnvs ⟨k, Nat.lt_of_succ_lt_succ hk⟩) X₂' := by
     intro n X₀' X₁' X₂' e0 tailEnvs hHead hTail
+    have hFun : ∀ (l1 : Fin n → Env .anon) (k : Fin n) (e' : Env .anon),
+        (fun j : Fin (n + 1) =>
+          if j = ⟨k.1 + 1, Nat.succ_lt_succ k.2⟩ then e'
+          else match j with | ⟨0, _⟩ => e0 | ⟨m + 1, hm⟩ => l1 ⟨m, Nat.lt_of_succ_lt_succ hm⟩) =
+        (fun j : Fin (n + 1) => match j with
+          | ⟨0, _⟩ => e0
+          | ⟨m + 1, hm⟩ =>
+            (if ⟨m, Nat.lt_of_succ_lt_succ hm⟩ = k then e' else l1 ⟨m, Nat.lt_of_succ_lt_succ hm⟩)) := by
+      intro l1 k e'
+      funext j
+      cases j with
+      | mk v hv =>
+        cases v with
+        | zero => simp
+        | succ m =>
+          by_cases hmk : m = k.1
+          · have h1 : (⟨m + 1, hv⟩ : Fin (n + 1)) = ⟨k.1 + 1, Nat.succ_lt_succ k.2⟩ := Fin.ext (by omega)
+            have h2 : (⟨m, Nat.lt_of_succ_lt_succ hv⟩ : Fin n) = k := Fin.ext hmk
+            simp [h1, h2]
+          · have h1 : (⟨m + 1, hv⟩ : Fin (n + 1)) ≠ ⟨k.1 + 1, Nat.succ_lt_succ k.2⟩ :=
+              fun heq => hmk (by have := congrArg Fin.val heq; omega)
+            have h2 : (⟨m, Nat.lt_of_succ_lt_succ hv⟩ : Fin n) ≠ k :=
+              fun heq => hmk (congrArg Fin.val heq)
+            simp [h1, h2]
     induction hTail with
     | empty => exact hHead
     | @step l1 l2 Xa Xb _ hst ih =>
       cases hst with
-      | @leaf k e' hleaf =>
-        have hst' : PartitionStep (n + 1)
-            (fun j : Fin (n + 1) => match j with | ⟨0, _⟩ => e0 | ⟨m + 1, hm⟩ => l1 ⟨m, Nat.lt_of_succ_lt_succ hm⟩) Xa
-            (fun j : Fin (n + 1) =>
-              if j = ⟨k.1 + 1, Nat.succ_lt_succ k.2⟩ then e'
-              else match j with | ⟨0, _⟩ => e0 | ⟨m + 1, hm⟩ => l1 ⟨m, Nat.lt_of_succ_lt_succ hm⟩) Xb :=
-          @PartitionStep.leaf _ (n + 1)
-            (fun j : Fin (n + 1) => match j with | ⟨0, _⟩ => e0 | ⟨m + 1, hm⟩ => l1 ⟨m, Nat.lt_of_succ_lt_succ hm⟩)
-            Xa Xb ⟨k.1 + 1, Nat.succ_lt_succ k.2⟩ e' hleaf
-        have hFun : (fun j : Fin (n + 1) =>
-              if j = ⟨k.1 + 1, Nat.succ_lt_succ k.2⟩ then e'
-              else match j with | ⟨0, _⟩ => e0 | ⟨m + 1, hm⟩ => l1 ⟨m, Nat.lt_of_succ_lt_succ hm⟩) =
-            (fun j : Fin (n + 1) => match j with
-              | ⟨0, _⟩ => e0
-              | ⟨m + 1, hm⟩ =>
-                (if ⟨m, Nat.lt_of_succ_lt_succ hm⟩ = k then e' else l1 ⟨m, Nat.lt_of_succ_lt_succ hm⟩)) := by
-          funext j
-          cases j with
-          | mk v hv =>
-            cases v with
-            | zero => simp
-            | succ m =>
-              by_cases hmk : m = k.1
-              · have h1 : (⟨m + 1, hv⟩ : Fin (n + 1)) = ⟨k.1 + 1, Nat.succ_lt_succ k.2⟩ := Fin.ext (by omega)
-                have h2 : (⟨m, Nat.lt_of_succ_lt_succ hv⟩ : Fin n) = k := Fin.ext hmk
-                simp [h1, h2]
-              · have h1 : (⟨m + 1, hv⟩ : Fin (n + 1)) ≠ ⟨k.1 + 1, Nat.succ_lt_succ k.2⟩ :=
-                  fun heq => hmk (by have := congrArg Fin.val heq; omega)
-                have h2 : (⟨m, Nat.lt_of_succ_lt_succ hv⟩ : Fin n) ≠ k :=
-                  fun heq => hmk (congrArg Fin.val heq)
-                simp [h1, h2]
-        rw [hFun] at hst'
+      | @assumed k _ _ ctx ctx' limit limit' envLeaf' cis hinv hag hcaps hrc hadv hcoh =>
+        have hst' := @PartitionStep.assumed _ (n + 1) ⟨k.1 + 1, Nat.succ_lt_succ k.2⟩
+          (fun j : Fin (n + 1) => match j with | ⟨0, _⟩ => e0 | ⟨m + 1, hm⟩ => l1 ⟨m, Nat.lt_of_succ_lt_succ hm⟩)
+          Xa ctx ctx' limit limit' envLeaf' cis hinv hag hcaps hrc hadv hcoh
+        rw [hFun l1 k envLeaf'] at hst'
+        exact PartitionScheduleFrom.step ih hst'
+      | @owned k _ _ _ fuel pre ev ctx ctx' limit limit' envLeaf' d
+          hinv hwfT hag hnla hcaps hwf hrc hnop hprim hcheck hnlm hfresh hfreshInd hfreshPt hXeq =>
+        have hst' := @PartitionStep.owned _ (n + 1) ⟨k.1 + 1, Nat.succ_lt_succ k.2⟩
+          (fun j : Fin (n + 1) => match j with | ⟨0, _⟩ => e0 | ⟨m + 1, hm⟩ => l1 ⟨m, Nat.lt_of_succ_lt_succ hm⟩)
+          Xa Xb fuel pre ev ctx ctx' limit limit' envLeaf' d
+          hinv hwfT hag hnla hcaps hwf hrc hnop hprim hcheck hnlm hfresh hfreshInd hfreshPt hXeq
+        rw [hFun l1 k envLeaf'] at hst'
+        exact PartitionScheduleFrom.step ih hst'
+      | @ownedIdemp k _ _ fuel pre ev ctx ctx' limit limit' envLeaf' d added
+          hinv hwfT hag hnla hcaps hwf hrc hnop hprim hcheck hadded hcoh =>
+        have hst' := @PartitionStep.ownedIdemp _ (n + 1) ⟨k.1 + 1, Nat.succ_lt_succ k.2⟩
+          (fun j : Fin (n + 1) => match j with | ⟨0, _⟩ => e0 | ⟨m + 1, hm⟩ => l1 ⟨m, Nat.lt_of_succ_lt_succ hm⟩)
+          Xa fuel pre ev ctx ctx' limit limit' envLeaf' d added
+          hinv hwfT hag hnla hcaps hwf hrc hnop hprim hcheck hadded hcoh
+        rw [hFun l1 k envLeaf'] at hst'
         exact PartitionScheduleFrom.step ih hst'
   induction hChain with
   | nil X =>
