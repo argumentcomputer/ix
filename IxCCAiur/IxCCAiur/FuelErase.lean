@@ -2747,7 +2747,7 @@ theorem lookupAssoc_eraseAssocs_mem {xs : List Var} {y : Var} {cs : List (Var ×
 theorem ConstNatsSub.refl (cn : List (Var × Nat)) : ConstNatsSub cn cn :=
   fun _ _ h => h
 
-theorem ConstNatsSub.eraseAssoc {cn₂ cn₁ : List (Var × Nat)} (y : Var)
+theorem ConstNatsSub.ofEraseAssoc {cn₂ cn₁ : List (Var × Nat)} (y : Var)
     (h : ConstNatsSub cn₂ cn₁) :
     ConstNatsSub (eraseAssoc y cn₂) (eraseAssoc y cn₁) := by
   intro x c hx
@@ -2756,7 +2756,7 @@ theorem ConstNatsSub.eraseAssoc {cn₂ cn₁ : List (Var × Nat)} (y : Var)
   · rw [lookupAssoc_eraseAssoc_ne hxy] at hx ⊢
     exact h x c hx
 
-theorem ConstNatsSub.eraseAssocs {cn₂ cn₁ : List (Var × Nat)} (xs : List Var)
+theorem ConstNatsSub.ofEraseAssocs {cn₂ cn₁ : List (Var × Nat)} (xs : List Var)
     (h : ConstNatsSub cn₂ cn₁) :
     ConstNatsSub (eraseAssocs xs cn₂) (eraseAssocs xs cn₁) := by
   intro x c hx
@@ -2772,7 +2772,7 @@ theorem ConstNatsSub.cons_same {cn₂ cn₁ : List (Var × Nat)} (y : Var) (v : 
   simp only [lookupAssoc] at hx ⊢
   split at hx
   · exact hx
-  · exact h.eraseAssoc y x c hx
+  · exact h.ofEraseAssoc y x c hx
 
 theorem ConstNatsSub.cons_right {cn₂ cn₁ : List (Var × Nat)} (y : Var) (v : Nat)
     (h : ConstNatsSub cn₂ cn₁) :
@@ -2782,7 +2782,7 @@ theorem ConstNatsSub.cons_right {cn₂ cn₁ : List (Var × Nat)} (y : Var) (v :
   · subst hxy; rw [lookupAssoc_eraseAssoc_self] at hx; cases hx
   · have hyx : (y == x) = false := beq_false_of_ne (Ne.symm hxy)
     simp only [lookupAssoc, hyx, Bool.false_eq_true, ↓reduceIte]
-    exact h.eraseAssoc y x c hx
+    exact h.ofEraseAssoc y x c hx
 
 theorem ConstNatsSub.insert_if_le {cn₂ cn₁ : List (Var × Nat)} {m₁ m₂ : Nat}
     (hle : m₁ ≤ m₂) (y : Var) (c : Nat) (h : ConstNatsSub cn₂ cn₁) :
@@ -2798,7 +2798,7 @@ theorem ConstNatsSub.insert_if_le {cn₂ cn₁ : List (Var × Nat)} {m₁ m₂ :
     · simp only [h1, ↓reduceIte]
       exact h.cons_right y c
     · simp only [h1, ↓reduceIte]
-      exact h.eraseAssoc y
+      exact h.ofEraseAssoc y
 
 theorem ConstNatsSub.copy_var {cn₂ cn₁ : List (Var × Nat)} (y z : Var)
     (h : ConstNatsSub cn₂ cn₁) :
@@ -2816,7 +2816,7 @@ theorem ConstNatsSub.copy_var {cn₂ cn₁ : List (Var × Nat)} (y z : Var)
   | none =>
     cases hz1 : lookupAssoc z cn₁ with
     | some c => exact h.cons_right y c
-    | none => exact h.eraseAssoc y
+    | none => exact h.ofEraseAssoc y
 
 theorem isValidFuelArg_mono_minFuel {fv : List Var} {cn₂ cn₁ : List (Var × Nat)}
     {m₁ m₂ : Nat} {allowAnyExternal : Bool} {a : Arg}
@@ -2861,42 +2861,48 @@ theorem eraseCode?_mono_minFuel {P : Program} {plan : FuelPlan}
       cases hpl : plan.get? g with
       | none =>
         simp only [hpl] at h ⊢
-        split at h
-        · rename_i hfree
-          simp only [hfree, ↓reduceIte]
-          have hsub' : ConstNatsSub
-              (if as.isEmpty then
-                match constNatFunVal? P g with
-                | some cv => if m₂ ≤ cv then (y, cv) :: eraseAssoc y cn₂ else eraseAssoc y cn₂
-                | none => eraseAssoc y cn₂
-               else eraseAssoc y cn₂)
-              (if as.isEmpty then
-                match constNatFunVal? P g with
-                | some cv => if m₁ ≤ cv then (y, cv) :: eraseAssoc y cn₁ else eraseAssoc y cn₁
-                | none => eraseAssoc y cn₁
-               else eraseAssoc y cn₁) := by
+        by_cases hfree : as.all (argFreeOf fv) = true
+        · simp only [hfree, ↓reduceIte] at h ⊢
+          dsimp only at h ⊢
+          set cn₂' :=
+            if as.isEmpty then
+              match constNatFunVal? P g with
+              | some cv => if m₂ ≤ cv then (y, cv) :: eraseAssoc y cn₂ else eraseAssoc y cn₂
+              | none => eraseAssoc y cn₂
+            else eraseAssoc y cn₂
+          set cn₁' :=
+            if as.isEmpty then
+              match constNatFunVal? P g with
+              | some cv => if m₁ ≤ cv then (y, cv) :: eraseAssoc y cn₁ else eraseAssoc y cn₁
+              | none => eraseAssoc y cn₁
+            else eraseAssoc y cn₁
+          have hsub' : ConstNatsSub cn₂' cn₁' := by
+            dsimp only [cn₂', cn₁']
             cases as.isEmpty with
-            | false => exact hsub.eraseAssoc y
+            | false => exact hsub.ofEraseAssoc y
             | true =>
               cases constNatFunVal? P g with
-              | none => exact hsub.eraseAssoc y
+              | none => exact hsub.ofEraseAssoc y
               | some cv => exact hsub.insert_if_le hle y cv
-          cases hrest : eraseCode? P plan m₂ allowAnyExternal (eraseVar y fv) (eraseVar y sv) _ rest with
-          | none => simp [hrest] at h
+          cases hrest : eraseCode? P plan m₂ allowAnyExternal (eraseVar y fv) (eraseVar y sv) cn₂' rest with
+          | none => rw [hrest] at h; cases h
           | some rest' =>
-            simp only [hrest, Option.map_some, Option.some.injEq] at h
+            rw [hrest] at h
+            simp only [Option.map_some, Option.some.injEq] at h
             subst h
             rw [eraseCode?_mono_minFuel hle rest hsub' hrest]
             rfl
-        · cases h
+        · simp only [hfree, ↓reduceIte] at h; cases h
       | some spec =>
         simp only [hpl] at h ⊢
         cases hslot : as[spec.slot]? with
-        | none => simp [hslot] at h
+        | none => simp only [hslot] at h; cases h
         | some aFuel =>
           simp only [hslot] at h ⊢
-          split at h
-          · rename_i hcond
+          dsimp only at h ⊢
+          by_cases hcond : (isValidFuelArg fv cn₂ m₂ allowAnyExternal aFuel &&
+              (removeAt spec.slot as).all (argFreeOf fv)) = true
+          · simp only [hcond, ↓reduceIte] at h
             simp only [Bool.and_eq_true] at hcond
             have hcond1 : (isValidFuelArg fv cn₁ m₁ allowAnyExternal aFuel &&
                 (removeAt spec.slot as).all (argFreeOf fv)) = true :=
@@ -2904,13 +2910,14 @@ theorem eraseCode?_mono_minFuel {P : Program} {plan : FuelPlan}
             simp only [hcond1, ↓reduceIte]
             cases hrest : eraseCode? P plan m₂ allowAnyExternal
                 (eraseVar y fv) (eraseVar y sv) (eraseAssoc y cn₂) rest with
-            | none => simp [hrest] at h
+            | none => rw [hrest] at h; cases h
             | some rest' =>
-              simp only [hrest, Option.map_some, Option.some.injEq] at h
+              rw [hrest] at h
+              simp only [Option.map_some, Option.some.injEq] at h
               subst h
-              rw [eraseCode?_mono_minFuel hle rest (hsub.eraseAssoc y) hrest]
+              rw [eraseCode?_mono_minFuel hle rest (hsub.ofEraseAssoc y) hrest]
               rfl
-          · cases h
+          · simp only [hcond, ↓reduceIte] at h; cases h
     | arg a =>
       cases a with
       | var z =>
@@ -2918,12 +2925,16 @@ theorem eraseCode?_mono_minFuel {P : Program} {plan : FuelPlan}
         dsimp only at h ⊢
         by_cases hz : fv.contains z = true
         · simp only [hz, ↓reduceIte] at h ⊢
-          exact eraseCode?_mono_minFuel hle rest (hsub.eraseAssoc y) h
+          exact eraseCode?_mono_minFuel hle rest (hsub.ofEraseAssoc y) h
         · simp only [hz, ↓reduceIte] at h ⊢
-          cases hrest : eraseCode? P plan m₂ allowAnyExternal (eraseVar y fv) (eraseVar y sv) _ rest with
-          | none => simp [hrest] at h
+          set cn₂' := match lookupAssoc z cn₂ with
+            | some c => (y, c) :: eraseAssoc y cn₂
+            | none => eraseAssoc y cn₂
+          cases hrest : eraseCode? P plan m₂ allowAnyExternal (eraseVar y fv) (eraseVar y sv) cn₂' rest with
+          | none => rw [hrest] at h; cases h
           | some rest' =>
-            simp only [hrest, Option.map_some, Option.some.injEq] at h
+            rw [hrest] at h
+            simp only [Option.map_some, Option.some.injEq] at h
             subst h
             rw [eraseCode?_mono_minFuel hle rest (hsub.copy_var y z) hrest]
             rfl
@@ -2932,10 +2943,12 @@ theorem eraseCode?_mono_minFuel {P : Program} {plan : FuelPlan}
         | nat cv =>
           unfold eraseCode? at h ⊢
           dsimp only at h ⊢
-          cases hrest : eraseCode? P plan m₂ allowAnyExternal (eraseVar y fv) (eraseVar y sv) _ rest with
-          | none => simp [hrest] at h
+          set cn₂' := if m₂ ≤ cv then (y, cv) :: eraseAssoc y cn₂ else eraseAssoc y cn₂
+          cases hrest : eraseCode? P plan m₂ allowAnyExternal (eraseVar y fv) (eraseVar y sv) cn₂' rest with
+          | none => rw [hrest] at h; cases h
           | some rest' =>
-            simp only [hrest, Option.map_some, Option.some.injEq] at h
+            rw [hrest] at h
+            simp only [Option.map_some, Option.some.injEq] at h
             subst h
             rw [eraseCode?_mono_minFuel hle rest (hsub.insert_if_le hle y cv) hrest]
             rfl
@@ -2944,63 +2957,65 @@ theorem eraseCode?_mono_minFuel {P : Program} {plan : FuelPlan}
           dsimp only at h ⊢
           cases hrest : eraseCode? P plan m₂ allowAnyExternal
               (eraseVar y fv) (eraseVar y sv) (eraseAssoc y cn₂) rest with
-          | none => simp [hrest] at h
+          | none => rw [hrest] at h; cases h
           | some rest' =>
-            simp only [hrest, Option.map_some, Option.some.injEq] at h
+            rw [hrest] at h
+            simp only [Option.map_some, Option.some.injEq] at h
             subst h
-            rw [eraseCode?_mono_minFuel hle rest (hsub.eraseAssoc y) hrest]
+            rw [eraseCode?_mono_minFuel hle rest (hsub.ofEraseAssoc y) hrest]
             rfl
       | erased =>
         unfold eraseCode? at h ⊢
         dsimp only at h ⊢
         cases hrest : eraseCode? P plan m₂ allowAnyExternal
             (eraseVar y fv) (eraseVar y sv) (eraseAssoc y cn₂) rest with
-        | none => simp [hrest] at h
+        | none => rw [hrest] at h; cases h
         | some rest' =>
-          simp only [hrest, Option.map_some, Option.some.injEq] at h
+          rw [hrest] at h
+          simp only [Option.map_some, Option.some.injEq] at h
           subst h
-          rw [eraseCode?_mono_minFuel hle rest (hsub.eraseAssoc y) hrest]
+          rw [eraseCode?_mono_minFuel hle rest (hsub.ofEraseAssoc y) hrest]
           rfl
     | ctor ci as =>
       unfold eraseCode? at h ⊢
       dsimp only at h ⊢
-      split at h
-      · rename_i hfree
-        simp only [hfree, ↓reduceIte]
+      by_cases hfree : as.all (argFreeOf fv) = true
+      · simp only [hfree, ↓reduceIte] at h ⊢
         cases hrest : eraseCode? P plan m₂ allowAnyExternal
             (eraseVar y fv) (eraseVar y sv) (eraseAssoc y cn₂) rest with
-        | none => simp [hrest] at h
+        | none => rw [hrest] at h; cases h
         | some rest' =>
-          simp only [hrest, Option.map_some, Option.some.injEq] at h
+          rw [hrest] at h
+          simp only [Option.map_some, Option.some.injEq] at h
           subst h
-          rw [eraseCode?_mono_minFuel hle rest (hsub.eraseAssoc y) hrest]
+          rw [eraseCode?_mono_minFuel hle rest (hsub.ofEraseAssoc y) hrest]
           rfl
-      · cases h
+      · simp only [hfree, ↓reduceIte] at h; cases h
     | proj x kC i =>
       unfold eraseCode? at h ⊢
       dsimp only at h ⊢
       by_cases hdrop : (i == 0 && sv.contains x && P.known.natSucc == some kC) = true
       · simp only [hdrop, ↓reduceIte] at h ⊢
-        exact eraseCode?_mono_minFuel hle rest (hsub.eraseAssoc y) h
+        exact eraseCode?_mono_minFuel hle rest (hsub.ofEraseAssoc y) h
       · simp only [hdrop, ↓reduceIte] at h ⊢
-        split at h
-        · rename_i hfree
-          simp only [hfree, ↓reduceIte]
+        by_cases hfree : (!fv.contains x) = true
+        · simp only [hfree, ↓reduceIte] at h ⊢
           cases hrest : eraseCode? P plan m₂ allowAnyExternal
               (eraseVar y fv) (eraseVar y sv) (eraseAssoc y cn₂) rest with
-          | none => simp [hrest] at h
+          | none => rw [hrest] at h; cases h
           | some rest' =>
-            simp only [hrest, Option.map_some, Option.some.injEq] at h
+            rw [hrest] at h
+            simp only [Option.map_some, Option.some.injEq] at h
             subst h
-            rw [eraseCode?_mono_minFuel hle rest (hsub.eraseAssoc y) hrest]
+            rw [eraseCode?_mono_minFuel hle rest (hsub.ofEraseAssoc y) hrest]
             rfl
-        · cases h
+        · simp only [hfree, ↓reduceIte] at h; cases h
     | prim op as =>
       unfold eraseCode? at h ⊢
       dsimp only at h ⊢
       by_cases hdrop : isDropFuelSub sv op as = true
       · simp only [hdrop, ↓reduceIte] at h ⊢
-        exact eraseCode?_mono_minFuel hle rest (hsub.eraseAssoc y) h
+        exact eraseCode?_mono_minFuel hle rest (hsub.ofEraseAssoc y) h
       · simp only [hdrop, ↓reduceIte] at h ⊢
         have hFallback : ∀ (op' : Lam.Prim) (rest0 : Code),
             rest0.size ≤ rest.size →
@@ -3015,18 +3030,18 @@ theorem eraseCode?_mono_minFuel {P : Program} {plan : FuelPlan}
                 (.bind y (.prim op' as))
             else none) = some c' := by
           intro op' rest0 hsz hfb
-          split at hfb
-          · rename_i hfree
-            simp only [hfree, ↓reduceIte]
+          by_cases hfree : as.all (argFreeOf fv) = true
+          · simp only [hfree, ↓reduceIte] at hfb ⊢
             cases hrest : eraseCode? P plan m₂ allowAnyExternal
                 (eraseVar y fv) (eraseVar y sv) (eraseAssoc y cn₂) rest0 with
-            | none => simp [hrest] at hfb
+            | none => rw [hrest] at hfb; cases hfb
             | some rest' =>
-              simp only [hrest, Option.map_some, Option.some.injEq] at hfb
+              rw [hrest] at hfb
+              simp only [Option.map_some, Option.some.injEq] at hfb
               subst hfb
-              rw [eraseCode?_mono_minFuel hle rest0 (hsub.eraseAssoc y) hrest]
+              rw [eraseCode?_mono_minFuel hle rest0 (hsub.ofEraseAssoc y) hrest]
               rfl
-          · cases hfb
+          · simp only [hfree, ↓reduceIte] at hfb; cases hfb
         cases op with
         | natBeq =>
           cases rest with
@@ -3035,22 +3050,28 @@ theorem eraseCode?_mono_minFuel {P : Program} {plan : FuelPlan}
             by_cases hcond : (y == b' && isSuccEqZero sv as) = true
             · simp only [hcond, ↓reduceIte] at h ⊢
               cases hci : boolFalseCtor? P with
-              | none => simp [hci] at h
+              | none => rw [hci] at h; cases h
               | some ci =>
-                simp only [hci] at h ⊢
-                cases hsel : selectAlt ci.key alts d with
-                | none => simp [hsel] at h
-                | some falseBody =>
-                  simp only [hsel] at h ⊢
-                  cases hfb : eraseCode? P plan m₂ allowAnyExternal
-                      (eraseVar y fv) (eraseVar y sv) (eraseAssoc y cn₂) falseBody with
-                  | none => simp [hfb] at h
-                  | some fb' =>
-                    simp only [hfb, Option.map_some, Option.some.injEq] at h
-                    subst h
-                    have _ := selectAlt_size_le hsel
-                    rw [eraseCode?_mono_minFuel hle falseBody (hsub.eraseAssoc y) hfb]
-                    rfl
+                rw [hci] at h ⊢
+                dsimp only at h ⊢
+                split at h
+                · cases h
+                · rename_i falseBody hsel
+                  split
+                  · rename_i hnone; rw [hsel] at hnone; cases hnone
+                  · rename_i fb2 hsel2
+                    rw [hsel, Option.some.injEq] at hsel2
+                    subst hsel2
+                    cases hfb : eraseCode? P plan m₂ allowAnyExternal
+                        (eraseVar y fv) (eraseVar y sv) (eraseAssoc y cn₂) falseBody with
+                    | none => rw [hfb] at h; cases h
+                    | some fb' =>
+                      rw [hfb] at h
+                      simp only [Option.map_some, Option.some.injEq] at h
+                      subst h
+                      have _ := selectAlt_size_le hsel
+                      rw [eraseCode?_mono_minFuel hle falseBody (hsub.ofEraseAssoc y) hfb]
+                      rfl
             · simp only [hcond, ↓reduceIte] at h ⊢
               exact hFallback .natBeq (.case b' alts d) (Nat.le_refl _) h
           | bind _ _ _ | jp _ _ _ _ _ | jmp _ _ | ret _ | tcall _ _ | trap =>
@@ -3060,14 +3081,15 @@ theorem eraseCode?_mono_minFuel {P : Program} {plan : FuelPlan}
     unfold eraseCode? at h ⊢
     cases hb : eraseCode? P plan m₂ allowAnyExternal (eraseVars ps fv) (eraseVars ps sv)
         (eraseAssocs ps cn₂) b with
-    | none => simp [hb] at h
+    | none => rw [hb] at h; cases h
     | some b' =>
       cases hc2 : eraseCode? P plan m₂ allowAnyExternal fv sv cn₂ c2 with
-      | none => simp [hb, hc2] at h
+      | none => rw [hb, hc2] at h; cases h
       | some c2' =>
-        simp only [hb, hc2, Option.some.injEq] at h
+        rw [hb, hc2] at h
+        simp only [Option.some.injEq] at h
         subst h
-        rw [eraseCode?_mono_minFuel hle b (hsub.eraseAssocs ps) hb,
+        rw [eraseCode?_mono_minFuel hle b (hsub.ofEraseAssocs ps) hb,
             eraseCode?_mono_minFuel hle c2 hsub hc2]
   | .jmp j as =>
     unfold eraseCode? at h ⊢
@@ -3077,30 +3099,35 @@ theorem eraseCode?_mono_minFuel {P : Program} {plan : FuelPlan}
     by_cases hsv : sv.contains x = true
     · simp only [hsv, ↓reduceIte] at h ⊢
       cases hk : P.known.natSucc with
-      | none => simp [hk] at h
+      | none => rw [hk] at h; cases h
       | some kSucc =>
-        simp only [hk] at h ⊢
-        cases hsel : selectAlt kSucc alts d with
-        | none => simp [hsel] at h
-        | some succBody =>
-          simp only [hsel] at h ⊢
-          have _ := selectAlt_size_le hsel
-          exact eraseCode?_mono_minFuel hle succBody hsub h
+        rw [hk] at h ⊢
+        dsimp only at h ⊢
+        split at h
+        · cases h
+        · rename_i succBody hsel
+          split
+          · rename_i hnone; rw [hsel] at hnone; cases hnone
+          · rename_i sb2 hsel2
+            rw [hsel, Option.some.injEq] at hsel2
+            subst hsel2
+            have _ := selectAlt_size_le hsel
+            exact eraseCode?_mono_minFuel hle succBody hsub h
     · simp only [hsv, ↓reduceIte] at h ⊢
-      split at h
-      · rename_i hfree
-        simp only [hfree, ↓reduceIte]
+      by_cases hfree : (!fv.contains x) = true
+      · simp only [hfree, ↓reduceIte] at h ⊢
         cases halts : eraseAlts? P plan m₂ allowAnyExternal fv sv cn₂ alts with
-        | none => simp [halts] at h
+        | none => rw [halts] at h; cases h
         | some alts' =>
           cases hd : eraseOpt? P plan m₂ allowAnyExternal fv sv cn₂ d with
-          | none => simp [halts, hd] at h
+          | none => rw [halts, hd] at h; cases h
           | some d' =>
-            simp only [halts, hd, Option.some.injEq] at h
+            rw [halts, hd] at h
+            simp only [Option.some.injEq] at h
             subst h
             rw [eraseAlts?_mono_minFuel hle alts hsub halts,
                 eraseOpt?_mono_minFuel hle d hsub hd]
-      · cases h
+      · simp only [hfree, ↓reduceIte] at h; cases h
   | .ret a =>
     unfold eraseCode? at h ⊢
     exact h
@@ -3113,18 +3140,20 @@ theorem eraseCode?_mono_minFuel {P : Program} {plan : FuelPlan}
     | some spec =>
       simp only [hpl] at h ⊢
       cases hslot : as[spec.slot]? with
-      | none => simp [hslot] at h
+      | none => rw [hslot] at h; cases h
       | some aFuel =>
         simp only [hslot] at h ⊢
-        split at h
-        · rename_i hcond
+        dsimp only at h ⊢
+        by_cases hcond : (isValidFuelArg fv cn₂ m₂ allowAnyExternal aFuel &&
+            (removeAt spec.slot as).all (argFreeOf fv)) = true
+        · simp only [hcond, ↓reduceIte] at h
           simp only [Bool.and_eq_true] at hcond
           have hcond1 : (isValidFuelArg fv cn₁ m₁ allowAnyExternal aFuel &&
               (removeAt spec.slot as).all (argFreeOf fv)) = true :=
             Bool.and_eq_true_iff.mpr ⟨isValidFuelArg_mono_minFuel hle hsub hcond.1, hcond.2⟩
           simp only [hcond1, ↓reduceIte]
           exact h
-        · cases h
+        · simp only [hcond, ↓reduceIte] at h; cases h
   | .trap =>
     unfold eraseCode? at h ⊢
     exact h
@@ -3148,12 +3177,13 @@ theorem eraseAlts?_mono_minFuel {P : Program} {plan : FuelPlan}
   | .mk k b :: rest =>
     unfold eraseAlts? at h ⊢
     cases hb : eraseCode? P plan m₂ allowAnyExternal fv sv cn₂ b with
-    | none => simp [hb] at h
+    | none => rw [hb] at h; cases h
     | some b' =>
       cases hr : eraseAlts? P plan m₂ allowAnyExternal fv sv cn₂ rest with
-      | none => simp [hb, hr] at h
+      | none => rw [hb, hr] at h; cases h
       | some rest' =>
-        simp only [hb, hr, Option.some.injEq] at h
+        rw [hb, hr] at h
+        simp only [Option.some.injEq] at h
         subst h
         have _ := Code.size_pos b
         rw [eraseCode?_mono_minFuel hle b hsub hb,
@@ -3177,9 +3207,10 @@ theorem eraseOpt?_mono_minFuel {P : Program} {plan : FuelPlan}
   | some c =>
     unfold eraseOpt? at h ⊢
     cases hc : eraseCode? P plan m₂ allowAnyExternal fv sv cn₂ c with
-    | none => simp [hc] at h
+    | none => rw [hc] at h; cases h
     | some c' =>
-      simp only [hc, Option.map_some, Option.some.injEq] at h
+      rw [hc] at h
+      simp only [Option.map_some, Option.some.injEq] at h
       subst h
       rw [eraseCode?_mono_minFuel hle c hsub hc]
       rfl
@@ -3201,28 +3232,29 @@ theorem eraseFun?_mono_minFuel {P : Program} {plan : FuelPlan}
   | none =>
     simp only [hpl] at h ⊢
     cases hb : eraseCode? P plan m₂ allowAnyExternal [] [] [] fd.body with
-    | none => simp [hb] at h
+    | none => rw [hb] at h; cases h
     | some body' =>
-      simp only [hb, Option.map_some, Option.some.injEq] at h
+      rw [hb] at h
+      simp only [Option.map_some, Option.some.injEq] at h
       subst h
       rw [eraseCode?_mono_minFuel hle fd.body (ConstNatsSub.refl []) hb]
       rfl
   | some spec =>
     simp only [hpl] at h ⊢
-    split at h
-    · cases h
-    · rename_i hnd
-      simp only [hnd, ↓reduceIte]
+    by_cases hnd : (!varsNodup (fd.params.map (·.1))) = true
+    · simp only [hnd, ↓reduceIte] at h; cases h
+    · simp only [hnd, ↓reduceIte] at h ⊢
       cases hslot : fd.params[spec.slot]? with
-      | none => simp [hslot] at h
+      | none => rw [hslot] at h; cases h
       | some p =>
         rcases p with ⟨pFuel, _⟩
         simp only [hslot] at h ⊢
         cases hb : eraseCode? P plan m₂ allowAnyExternal [pFuel]
             (match spec.mode with | .peel => [pFuel] | .pass => []) [] fd.body with
-        | none => simp [hb] at h
+        | none => rw [hb] at h; cases h
         | some body' =>
-          simp only [hb, Option.map_some, Option.some.injEq] at h
+          rw [hb] at h
+          simp only [Option.map_some, Option.some.injEq] at h
           subst h
           rw [eraseCode?_mono_minFuel hle fd.body (ConstNatsSub.refl []) hb]
           rfl

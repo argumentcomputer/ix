@@ -7715,7 +7715,7 @@ extends `KernelPrimIxCKContracts` with `EvalFnN`-depth input-size bounds for all
 `ixvm.prim.str_*` chips (`bytestream_eq`, `bytestream_concat`, `bytestream_len`,
 `utf8_last_codepoint`). All 10 `int_*`, 2 `bitvec_*`, and `str_utf8_encode` chips correspond
 to O(1) non-recursive `Fir` primitive bodies. -/
-structure KernelPrimIxCKContractsN (world : World F) extends KernelPrimIxCKContracts world : Prop where
+structure KernelPrimIxCKContractsN (world : World F) : Prop extends KernelPrimIxCKContracts world where
   primBytesEq_N : ∀ d sa sb pa pb h r h', ByteStreamRel h sa pa → ByteStreamRel h sb pb →
     EvalFnN world d "KernelPrim::bytestream_eq" [pa, pb] h r h' →
     r = .field (if Ix.Kernel.primBytesEq sa sb then 1 else 0) ∧ h' = h ∧
