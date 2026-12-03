@@ -11,7 +11,7 @@ two nodes with one parent, take the sibling of any other node from the front of 
 inject the rows of the left node.
 
 This module proves the simulation one level at a time (`ascend_sim`) and over the whole walk
-(`walk_sim`). The nodes of the two walks are related by `NodeRel`: same index, the mirror's digest
+(`walk_sim`). The nodes of the two walks are related by `PNodeRel`: same index, the mirror's digest
 is the bytes of CertiFRI's, and CertiFRI's rows are the opened rows of a query that the mirror's
 rows encode. Along the way, every entry `(index, path)` that CertiFRI records below a node
 satisfies `BelowOk`: the recorded siblings, leaf level first, climb from the leaf of a query at
@@ -139,7 +139,7 @@ theorem ascend_unpaired (ds : List Dimensions) (h : Nat) (n n2 : PNode) (ns : Li
 
 /-- A node of the mirror's frontier and a node of CertiFRI's: the same index, the digest's bytes,
 and rows that are the opened rows `r` of a query, which the mirror's rows encode. -/
-def NodeRel (opened : Array (Array (Array Goldilocks))) (m : FrontierNode) (n : PNode) : Prop :=
+def PNodeRel (opened : Array (Array (Array Goldilocks))) (m : FrontierNode) (n : PNode) : Prop :=
   m.idx = n.index ∧ m.digest = digestBytesOf n.digest ∧
     ∃ r ∈ opened.toList, n.rows = r.toList ∧ RowsRel m.rows r
 
@@ -192,14 +192,14 @@ theorem groupRows_eq_of_selectRows {lhs : NatList} {ds : List Dimensions} (hl : 
 
 /-! ## One level -/
 
-theorem nodeRel_parent {lhs : NatList} {ds : List Dimensions} (hl : HeightsRel lhs ds)
+theorem pNodeRel_parent {lhs : NatList} {ds : List Dimensions} (hl : HeightsRel lhs ds)
     {opened : Array (Array (Array Goldilocks))}
     (hB : ∀ r ∈ opened.toList, 8 * (r.toList.map Array.size).sum ≤ 1024 * 2 ^ 64)
-    {a : FrontierNode} {n : PNode} (hna : NodeRel opened a n) (h : Nat) (X : Digest)
+    {a : FrontierNode} {n : PNode} (hna : PNodeRel opened a n) (h : Nat) (X : Digest)
     (pidx : Nat) (pbits : BitList) (hpidx : pidx = n.index / 2) (C : DigestBytes)
     (hC : C = digestBytesOf X) :
     (injectMaybe a.rows lhs h C).ok = 1 ∧
-    NodeRel opened (FrontierNode.mk pidx pbits a.rows (injectMaybe a.rows lhs h C).digest)
+    PNodeRel opened (FrontierNode.mk pidx pbits a.rows (injectMaybe a.rows lhs h C).digest)
       (Pruned.Node.mk (n.index / 2) (Merkle.inject v6Hasher ds n.rows h X) n.rows []) := by
   obtain ⟨-, -, r, hr, hnr, hrr⟩ := hna
   obtain ⟨hok, hdig⟩ := injectMaybe_eq hrr hl (hB r hr) h X
@@ -216,12 +216,12 @@ theorem ascend_sim (lhs : NatList) (ds : List Dimensions)
     ∀ (fuel : Nat) (M : FrontierList) (N : List PNode) (proof : DigestBytesList)
       (sup : List Digest),
       FrontierAllWF (h + 1) M → FrontierStrictlySorted M →
-      LRel (NodeRel opened) (frontierToList M) N →
+      LRel (PNodeRel opened) (frontierToList M) N →
       (∀ n ∈ N, ∀ e ∈ n.below, BelowOk ds idxs opened top (h + 1) n e) →
       LRel DigestRel (digestBytesListToList proof) sup →
       (frontierLevelFuel fuel M proof lhs h).ok = 1 →
       ∃ N' sup', Pruned.ascend v6Hasher ds h N sup = some (N', sup') ∧
-        LRel (NodeRel opened) (frontierToList (frontierLevelFuel fuel M proof lhs h).nodes) N' ∧
+        LRel (PNodeRel opened) (frontierToList (frontierLevelFuel fuel M proof lhs h).nodes) N' ∧
         LRel DigestRel (digestBytesListToList (frontierLevelFuel fuel M proof lhs h).proof) sup' ∧
         (∀ n ∈ N', ∀ e ∈ n.below, BelowOk ds idxs opened top h n e) ∧
         (∀ n ∈ N, ∀ e ∈ n.below, ∃ n' ∈ N', ∃ e' ∈ n'.below, e'.1 = e.1)
@@ -270,7 +270,7 @@ theorem ascend_sim (lhs : NatList) (ds : List Dimensions)
         have hC : compressOrdered abit a.digest sib =
             digestBytesOf (Merkle.parent v6Hasher n.index n.digest s) := by
           rw [hna.2.1, hsib, compressOrdered_eq hab01, digestBytesToP3_digestBytesOf, hnIdx]
-        obtain ⟨-, hpr⟩ := nodeRel_parent hl hB hna h _ (bitsToNum aPB) aPB haDiv _ hC
+        obtain ⟨-, hpr⟩ := pNodeRel_parent hl hB hna h _ (bitsToNum aPB) aPB haDiv _ hC
         refine ⟨[n.parent v6Hasher ds h s []], sup', ascend_single ds h n s sup', ?_, hPs, ?_, ?_⟩
         · exact ⟨hpr, trivial⟩
         · intro p hp e he
@@ -331,7 +331,7 @@ theorem ascend_sim (lhs : NatList) (ds : List Dimensions)
         have hC : v6MerkleCompress a.digest b.digest =
             digestBytesOf (Merkle.parent v6Hasher n.index n.digest n2.digest) := by
           rw [hna.2.1, hnb.2.1, v6MerkleCompress_digestBytesOf, parent_even hev]
-        obtain ⟨-, hpr⟩ := nodeRel_parent hl hB hna h _ (bitsToNum aPB) aPB haDiv _ hC
+        obtain ⟨-, hpr⟩ := pNodeRel_parent hl hB hna h _ (bitsToNum aPB) aPB haDiv _ hC
         -- rows of the two paired nodes agree up to height `h`
         obtain ⟨-, -, ra, hra, hnra, hrra⟩ := hna
         obtain ⟨-, -, rb, hrb, hnrb, hrrb⟩ := hnb
@@ -390,7 +390,7 @@ theorem ascend_sim (lhs : NatList) (ds : List Dimensions)
           have hC : compressOrdered abit a.digest sib =
               digestBytesOf (Merkle.parent v6Hasher n.index n.digest s) := by
             rw [hna.2.1, hsib, compressOrdered_eq hab01, digestBytesToP3_digestBytesOf, hnIdx]
-          obtain ⟨-, hpr⟩ := nodeRel_parent hl hB hna h _ (bitsToNum aPB) aPB haDiv _ hC
+          obtain ⟨-, hpr⟩ := pNodeRel_parent hl hB hna h _ (bitsToNum aPB) aPB haDiv _ hC
           have hasc := ascend_unpaired ds h n n2 ns' s sup' hpar' ihAsc
           refine ⟨_, ihS, hasc, ⟨hpr, ihR⟩, ihP, ?_, ?_⟩
           · intro p hp e he
@@ -419,12 +419,12 @@ theorem walk_sim (lhs : NatList) (ds : List Dimensions)
     ∀ (g : Nat) (M : FrontierList) (N : List PNode) (proof : DigestBytesList)
       (sup : List Digest), g ≤ top →
       FrontierAllWF g M → FrontierStrictlySorted M →
-      LRel (NodeRel opened) (frontierToList M) N →
+      LRel (PNodeRel opened) (frontierToList M) N →
       (∀ n ∈ N, ∀ e ∈ n.below, BelowOk ds idxs opened top g n e) →
       LRel DigestRel (digestBytesListToList proof) sup →
       (frontierFold M proof lhs g).ok = 1 →
       ∃ N' sup', Pruned.walk v6Hasher ds g N sup = some (N', sup') ∧
-        LRel (NodeRel opened) (frontierToList (frontierFold M proof lhs g).nodes) N' ∧
+        LRel (PNodeRel opened) (frontierToList (frontierFold M proof lhs g).nodes) N' ∧
         LRel DigestRel (digestBytesListToList (frontierFold M proof lhs g).proof) sup' ∧
         (∀ n ∈ N', ∀ e ∈ n.below, BelowOk ds idxs opened top 0 n e) ∧
         (∀ n ∈ N, ∀ e ∈ n.below, ∃ n' ∈ N', ∃ e' ∈ n'.below, e'.1 = e.1)

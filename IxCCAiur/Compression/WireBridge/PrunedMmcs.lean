@@ -381,16 +381,16 @@ theorem mmcsVerifyMulti_prunedMmcs {cap : DigestBytesList} {rows : U64List3} {lh
   have hRq : ∀ (t : Nat) (ht : t < idxs.size) (ho : t < opened.size) (m : FrontierNode),
       m.idx = idxs[t] → m.rows = Q[t]'(by omega) →
       m.digest = (leafHashAt (Q[t]'(by omega)) lhs logMax).digest →
-      NodeRel opened m (mk (idxs[t], opened[t].toList)) := by
+      PNodeRel opened m (mk (idxs[t], opened[t].toList)) := by
     intro t ht ho m hmi hmr hmd
     have hrt := hQt t (by omega) ho
     obtain ⟨-, hdig⟩ := leafHashAt_eq hrt hl (hbound _ (Array.getElem_mem_toList ho)) logMax
     refine ⟨hmi, ?_, opened[t], Array.getElem_mem_toList ho, rfl, hmr ▸ hrt⟩
     rw [hmd, hdig]
 
-  have hR0 : LRel (NodeRel opened) (frontierToList S) (E.map mk) := by
+  have hR0 : LRel (PNodeRel opened) (frontierToList S) (E.map mk) := by
     refine LRel.map_right mk (fun _ _ h => h) ?_
-    refine lrel_of_sorted (fun m q => NodeRel opened m (mk q)) (·.idx) Prod.fst
+    refine lrel_of_sorted (fun m q => PNodeRel opened m (mk q)) (·.idx) Prod.fst
       (fun _ _ h => h.1) _ _ (frontierToList_sorted hsorted.2.1) hE1 ?_ ?_
     · intro a ha
       have haS := mem_frontierToList.mp ha
