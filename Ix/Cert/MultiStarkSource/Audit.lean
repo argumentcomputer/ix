@@ -6,6 +6,8 @@ import Ix.Cert.MultiStarkSource.Mmcs
 import Ix.Cert.MultiStarkSource.FriFold
 import Ix.Cert.MultiStarkSource.Sample
 import Ix.Cert.MultiStarkSource.Rows
+import Ix.Cert.MultiStarkSource.SampleField
+import Ix.Cert.MultiStarkSource.LeafHash
 
 set_option autoImplicit false
 
@@ -515,4 +517,103 @@ statement or a new axiom in its proof fails the corresponding `#guard_msgs`. -/
  -/
 #guard_msgs (whitespace := lax) in
 #check @MultiStarkSource.Aggregate.Rows.b3_rows_rowBytes_spec
+
+
+/-- info: 'MultiStarkSource.Aggregate.Sample.ch_sample_field_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+ -/
+#guard_msgs (whitespace := lax) in
+#print axioms MultiStarkSource.Aggregate.Sample.ch_sample_field_spec
+
+/-- info: @MultiStarkSource.Aggregate.Sample.ch_sample_field_spec : ∀ {inp out : List UInt8}
+  {ip op r : Aiur.SourceValue MultiStark.F} {h h' : Aiur.Heap MultiStark.F},
+  Aiur.Generic.SourceSemantics.EvalFn MultiStarkSource.Aggregate.W "Transcript::ch_sample_field" [ip, op] h r h' →
+    MultiStarkSource.Aggregate.Leaf.Stream h inp ip →
+      MultiStarkSource.Aggregate.Leaf.Stream h out op →
+        inp.length < 2 ^ 64 →
+          h.Extends h' ∧
+            ∃ k a s' i' o',
+              (∀ (fuel : ℕ),
+                  CertiFri.P3.ChallengerState.sampleBaseWith
+                      (CertiFri.P3.blake3Transcript CertiFri.P3.DomainSep.v6Batch) fuel
+                      { input := { data := inp.toArray }, output := out } =
+                    if k < fuel then some (a, s') else none) ∧
+                r = Aiur.Value.tuple [IxVM.Refinement.Ingress.u64v a.val, i', o'] ∧
+                  MultiStarkSource.Aggregate.Leaf.Stream h' s'.input.data.toList i' ∧
+                    MultiStarkSource.Aggregate.Leaf.Stream h' s'.output o'
+ -/
+#guard_msgs (whitespace := lax) in
+#check @MultiStarkSource.Aggregate.Sample.ch_sample_field_spec
+
+/-- info: 'MultiStarkSource.Aggregate.Sample.ch_sample_ext_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+ -/
+#guard_msgs (whitespace := lax) in
+#print axioms MultiStarkSource.Aggregate.Sample.ch_sample_ext_spec
+
+/-- info: @MultiStarkSource.Aggregate.Sample.ch_sample_ext_spec : ∀ {inp out : List UInt8}
+  {ip op r : Aiur.SourceValue MultiStark.F} {h h' : Aiur.Heap MultiStark.F},
+  Aiur.Generic.SourceSemantics.EvalFn MultiStarkSource.Aggregate.W "Transcript::ch_sample_ext" [ip, op] h r h' →
+    MultiStarkSource.Aggregate.Leaf.Stream h inp ip →
+      MultiStarkSource.Aggregate.Leaf.Stream h out op →
+        inp.length < 2 ^ 64 →
+          h.Extends h' ∧
+            ∃ k0 k1 k2 a s' i' o',
+              (CertiFri.P3.ChallengerState.sampleExt3? (CertiFri.P3.blake3Transcript CertiFri.P3.DomainSep.v6Batch)
+                    { input := { data := inp.toArray }, output := out } =
+                  if
+                      k0 < CertiFri.P3.ChallengerState.rejectionFuel ∧
+                        k1 < CertiFri.P3.ChallengerState.rejectionFuel ∧
+                          k2 < CertiFri.P3.ChallengerState.rejectionFuel then
+                    some (a, s')
+                  else none) ∧
+                r =
+                    Aiur.Value.tuple
+                      [IxVM.Refinement.Ingress.u64v a.c0.val, IxVM.Refinement.Ingress.u64v a.c1.val,
+                        IxVM.Refinement.Ingress.u64v a.c2.val, i', o'] ∧
+                  MultiStarkSource.Aggregate.Leaf.Stream h' s'.input.data.toList i' ∧
+                    MultiStarkSource.Aggregate.Leaf.Stream h' s'.output o'
+ -/
+#guard_msgs (whitespace := lax) in
+#check @MultiStarkSource.Aggregate.Sample.ch_sample_ext_spec
+
+/-- info: 'MultiStarkSource.Aggregate.LeafHash.select_rows_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+ -/
+#guard_msgs (whitespace := lax) in
+#print axioms MultiStarkSource.Aggregate.LeafHash.select_rows_spec
+
+/-- info: @MultiStarkSource.Aggregate.LeafHash.select_rows_spec : ∀ {t : MultiStark.F} {rs : List (List UInt64)}
+  {ls : List MultiStark.F} {rp lp r : Aiur.SourceValue MultiStark.F} {h h' : Aiur.Heap MultiStark.F},
+  Aiur.Generic.SourceSemantics.EvalFn MultiStarkSource.Aggregate.W "Pcs::select_rows" [rp, lp, Aiur.Value.field t] h r
+      h' →
+    MultiStarkSource.Aggregate.Rows.RowList h rs rp →
+      MultiStarkSource.Aggregate.FriFold.FList h ls lp →
+        h.Extends h' ∧
+          MultiStarkSource.Aggregate.Rows.RowList h' (MultiStarkSource.Aggregate.LeafHash.selectRows t rs ls) r
+ -/
+#guard_msgs (whitespace := lax) in
+#check @MultiStarkSource.Aggregate.LeafHash.select_rows_spec
+
+/-- info: 'MultiStarkSource.Aggregate.LeafHash.leaf_hash_at_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+ -/
+#guard_msgs (whitespace := lax) in
+#print axioms MultiStarkSource.Aggregate.LeafHash.leaf_hash_at_spec
+
+/-- info: @MultiStarkSource.Aggregate.LeafHash.leaf_hash_at_spec : ∀ {t : MultiStark.F} {rs : List (List UInt64)}
+  {ls : List MultiStark.F} {rp lp r : Aiur.SourceValue MultiStark.F} {h h' : Aiur.Heap MultiStark.F},
+  Aiur.Generic.SourceSemantics.EvalFn MultiStarkSource.Aggregate.W "Pcs::leaf_hash_at" [rp, lp, Aiur.Value.field t] h r
+      h' →
+    MultiStarkSource.Aggregate.Rows.RowList h rs rp →
+      MultiStarkSource.Aggregate.FriFold.FList h ls lp →
+        8 * rs.flatten.length < 2 ^ 64 →
+          h.Extends h' ∧
+            ∃ gs,
+              List.map (fun x => List.map (fun x => x.val) x) gs =
+                  MultiStarkSource.Aggregate.LeafHash.selectRows t rs ls ∧
+                Aiur.loadValue h' r =
+                  Except.ok
+                    (MultiStarkSource.Aggregate.Mmcs.digV
+                      (Ix.Cert.MultiStark.digestToCV
+                        (CertiFri.P3.Blake3Domain.merkleLeaf.hash (CertiFri.P3.Hashers.rowBytes gs.flatten.toArray))))
+ -/
+#guard_msgs (whitespace := lax) in
+#check @MultiStarkSource.Aggregate.LeafHash.leaf_hash_at_spec
 
