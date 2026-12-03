@@ -114,7 +114,7 @@ theorem circuitRowWeightFull_ge_one (c : SysCircuit) : 1 ≤ circuitRowWeightFul
       · simp only [hcond, ↓reduceIte]
         simp only [Bool.and_eq_true, decide_eq_true_eq] at hcond
         omega
-      · simp only [hcond, ↓reduceIte]
+      · simp only [hcond]
         exact Nat.le_refl 1
     · exact Nat.le_max_right _ 1
 

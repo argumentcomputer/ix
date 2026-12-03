@@ -10,6 +10,7 @@ import IxCCAiur.KernelPrimLink
 import IxCCAiur.BytesPrimLink
 import IxCCAiur.CodecPrimLink
 import IxCCAiur.ContainerPrimLink
+import IxCCAiur.LinkPasses
 import IxCCAiur.BigNatLower
 import IxCCAiur.ParamsEntrySound
 import IxCCAiur.FuelErase
@@ -3320,111 +3321,6 @@ def appendParamsEntryFns (desc : ParamsEntry.ParamsDesc) (entryLocal : String)
   { lp with
     program := { lp.program with functions := lp.program.functions ++ freshFns } }
 
-/-- Generalization of `CompressionIntrinsics.aliasEntry` targeting an arbitrary local `Prog`
-function `targetLocal` (used by `--params-entry` to wrap `Prog::params_main<i>(d0..d7) -> ()`
-under `IxVM::verify_claim(d0..d7) -> ()` with `assertOk := false`). -/
-def aliasEntryForName (prog : Aiur.Generic.Program Nat) (targetLocal : String)
-    (entryName? : Option String := none) (assertOk : Bool := false) :
-    Except String CompressionIntrinsics.AliasSpec := do
-  let targetQ := qualified targetLocal
-  let some origFn := prog.functions.find? (·.name == targetLocal)
-    | throw s!"aliasEntryForName: missing entry function '{targetQ}'"
-  unless origFn.typeParams.isEmpty do
-    throw s!"aliasEntryForName: entry '{targetQ}' must be monomorphic"
-  let paramNames := origFn.params.map Prod.fst
-  unless allDistinct paramNames do
-    throw s!"aliasEntryForName: entry '{targetQ}' has duplicate parameter names"
-  if assertOk && origFn.result != .field then
-    throw s!"aliasEntryForName: --assert-ok requires '{targetQ}' to return Field"
-  match entryName?, assertOk with
-  | none, false =>
-    return {
-      entry := targetQ
-      modName := moduleName
-      fnName := targetLocal
-      targetEntry := targetQ
-      paramNames
-      assertOk := false
-      hasWrapper := false
-      prog
-      extraModule? := none
-    }
-  | _, _ =>
-    let parsed : CompressionIntrinsics.ParsedEntryName ← match entryName? with
-      | some raw => CompressionIntrinsics.parseEntryName raw
-      | none => pure { modName := "Verify", fnName := targetLocal }
-    if parsed.modName == moduleName then
-      if parsed.fnName == targetLocal then
-        if assertOk then
-          throw s!"aliasEntryForName: --assert-ok cannot overwrite '{targetQ}' in place"
-        else
-          return {
-            entry := targetQ
-            modName := moduleName
-            fnName := targetLocal
-            targetEntry := targetQ
-            paramNames
-            assertOk := false
-            hasWrapper := false
-            prog
-            extraModule? := none
-          }
-      else
-        let collides :=
-          prog.functions.any (·.name == parsed.fnName) ||
-          prog.nominals.any (·.name == parsed.fnName) ||
-          prog.aliases.any (·.name == parsed.fnName) ||
-          prog.consts.any (·.name == parsed.fnName) ||
-          prog.tables.any (·.name == parsed.fnName) ||
-          prog.maps.any (·.name == parsed.fnName)
-        if collides then
-          throw s!"aliasEntryForName: '{parsed.qualified}' collides with an existing member of '{moduleName}'"
-        let wrapperFn : Fn := {
-          name := parsed.fnName
-          typeParams := []
-          params := origFn.params
-          result := if assertOk then .tuple [] else origFn.result
-          body := CompressionIntrinsics.aliasEntryBody targetLocal paramNames assertOk
-          isInline := false
-        }
-        return {
-          entry := parsed.qualified
-          modName := parsed.modName
-          fnName := parsed.fnName
-          targetEntry := targetQ
-          paramNames
-          assertOk
-          hasWrapper := true
-          prog := { prog with functions := prog.functions ++ [wrapperFn] }
-          extraModule? := none
-        }
-    else
-      let qualifiedParams := origFn.params.map fun (n, t) => (n, CompressionIntrinsics.qualifyProgTy t)
-      let qualifiedResult := if assertOk then .tuple [] else CompressionIntrinsics.qualifyProgTy origFn.result
-      let wrapperFn : Fn := {
-        name := parsed.fnName
-        typeParams := []
-        params := qualifiedParams
-        result := qualifiedResult
-        body := CompressionIntrinsics.aliasEntryBody targetQ paramNames assertOk
-        isInline := false
-      }
-      let wrapperMod : Aiur.Modules.Module Nat := {
-        name := parsed.modName
-        body := .definitions { program := { functions := [wrapperFn] } }
-      }
-      return {
-        entry := parsed.qualified
-        modName := parsed.modName
-        fnName := parsed.fnName
-        targetEntry := targetQ
-        paramNames
-        assertOk
-        hasWrapper := true
-        prog
-        extraModule? := some wrapperMod
-      }
-
 /-- Return all function IDs whose `Fir.Code` body differs between `P1` and `P2` (or exists
 in only one of them). -/
 def firProgramBodiesChanged (P1 P2 : Fir.Program) : List Fir.FunId :=
@@ -4339,7 +4235,7 @@ def lowerTyped (src : Src.Program) (P : Fir.Program) (i : Nat)
   let lowered := optsTrace.lowered
   let aliasSpec ← match paramsEntryName? with
     | some pEntry =>
-      aliasEntryForName lowered.program pEntry compression.entryName false
+      LinkPasses.aliasEntryForName lowered.program pEntry compression.entryName false
     | none =>
       CompressionIntrinsics.aliasEntry lowered.program i
         compression.entryName compression.assertOk

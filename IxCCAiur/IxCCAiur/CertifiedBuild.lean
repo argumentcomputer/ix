@@ -944,8 +944,7 @@ theorem certifiedBuildChecks_implies_decidable_hyps
       | none => rw [hfe] at hOpt; cases hOpt
       | some P1 =>
         rw [hfe] at hOpt
-        rw [Driver.firProgramEq_eq hOpt] at hfe
-        exact Or.inr hfe
+        exact Or.inr (congrArg some (Driver.firProgramEq_eq hOpt))
   have hDeadChain :
       l.firDead = l.fuelErase.program ∨
       DeadFieldErase.eraseProgram? l.fuelErase.program l.deadIsDead = some l.firDead := by
@@ -955,8 +954,7 @@ theorem certifiedBuildChecks_implies_decidable_hyps
       | none => rw [hde] at hOpt; cases hOpt
       | some P2 =>
         rw [hde] at hOpt
-        rw [Driver.firProgramEq_eq hOpt] at hde
-        exact Or.inr hde
+        exact Or.inr (congrArg some (Driver.firProgramEq_eq hOpt))
   have hPolyChain :
       l.firPoly = l.firDead ∨
       PolyFunSpecialize.checkCloneProgram l.firDead l.firPoly l.polyOrigOf = true := by
@@ -1021,19 +1019,19 @@ end SoundnessImplication
 #guard_msgs (whitespace := lax) in
 #print axioms certifiedBuildChecks_implies_decidable_hyps
 
-/-- info: 'IxCC.AiurBackend.CertifiedBuild.groupedClockBoundVal_le_of_le_maxRows' depends on axioms: [propext] -/
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.groupedClockBoundVal_le_of_le_maxRows' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms groupedClockBoundVal_le_of_le_maxRows
 
-/-- info: 'IxCC.AiurBackend.CertifiedBuild.inlineFuseClockBoundVal_le_of_le_maxRows' depends on axioms: [propext] -/
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.inlineFuseClockBoundVal_le_of_le_maxRows' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms inlineFuseClockBoundVal_le_of_le_maxRows
 
-/-- info: 'IxCC.AiurBackend.CertifiedBuild.checkStaticHfuel55_grouped_sound' depends on axioms: [propext] -/
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.checkStaticHfuel55_grouped_sound' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms checkStaticHfuel55_grouped_sound
 
-/-- info: 'IxCC.AiurBackend.CertifiedBuild.checkStaticHfuel55_inlineFuse_sound' depends on axioms: [propext] -/
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.checkStaticHfuel55_inlineFuse_sound' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms checkStaticHfuel55_inlineFuse_sound
 
