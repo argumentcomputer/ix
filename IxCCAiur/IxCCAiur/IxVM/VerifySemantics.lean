@@ -67,6 +67,20 @@ satisfiable by `Env.empty`).
      across any `EnvExt` or `EnvExtThmBlind` extension `X`, with zero `PrimOpsPreserved` needed).
    - `VerifySelfContainedSemantic`, `verify_selfContained_semantic`, and
      `verifySelfContainedSemantic_nonempty_env`.
+
+## Honest Scope Note (`A2c-1`, `A2c-3`, `A2c-4`, `A2c-7`)
+- `Blake3CollisionAt` and `RoleTableCollisionAt` in this module compare raw `Wire.ByteList`s
+  (whose entries are unbounded `Nat`s while `blake3PureWords` hashes `UInt8.ofNat`, mod 256).
+  Those legacy predicates and theorem signatures are retained unchanged here for `ClosureManifest`
+  compatibility; for **non-vacuous `ByteArray` collision escapes** (`GenuineBlake3CollisionAt`,
+  `GenuineRoleTableCollisionAt`, `ClaimBytesCollision`, `RoleTableBytesCollision`) under
+  `PartitionGlue.ParamsByteListOk p` (discharged automatically at the compiled-circuit level by
+  `IxVMCertChain.paramsByteListOk_toPureVerifyParams`), validators `10`/`11` (`eval_root`),
+  axioms-tree non-installation, and consumer-usable `no-False` theorems with zero unsatisfiable
+  hypotheses, see **`IxCCAiur.IxVM.AxiomsTreeSemantics`** and Section 3 of
+  **`IxCCAiur.IxVM.ConsistencyCorollary`**.
+- `DeclMatchesSingleton` ties singleton `.defn` (`.defn`/`.thm`/`.opaq`) and `.axio` constants
+  at the `Rules.Annot` level; inductive/mutual blocks are tied by name and kind (`IndBlockMemberOrigin`).
 -/
 
 set_option autoImplicit false
@@ -3571,7 +3585,7 @@ def DeclMatchesSingleton (rt : WRoleTable) (modelKeys : AddrModelTrie) (blobs : 
         d₀ = .defnDecl cv valE hint ∧ d = .defnDecl cv valR hint) ∧
     StoredFromDecl d ci
 
-private theorem serWProjConstant_parse_ne_defn_axio {v idx : Nat} {optCidx : Option Nat}
+theorem serWProjConstant_parse_ne_defn_axio {v idx : Nat} {optCidx : Option Nat}
     {blk : DigestWords} {pc : ParsedWConst}
     (hv : v = 4 ∨ v = 5 ∨ v = 6 ∨ v = 7)
     (hp : parseWConstantWithRefs (serWProjConstant v idx optCidx blk) = some pc) :
@@ -3671,7 +3685,7 @@ private theorem find?_name_eq {env : Env .anon} {k : Key .anon} {ci : ConstantIn
   have hs := List.find?_some h
   exact beq_iff_eq.mp hs
 
-private theorem wSingletonToDeclPreWith_decl_name {rt : WRoleTable} {mk : AddrModelTrie}
+theorem wSingletonToDeclPreWith_decl_name {rt : WRoleTable} {mk : AddrModelTrie}
     {srcAddr : DigestWords} {c : WConstant} {hint : ReducibilityHint} {blobs : BlobTrie}
     {d₀ : Declaration .anon} {pre1 : Bool}
     (h : wSingletonToDeclPreWith rt mk srcAddr c hint blobs = some (d₀, pre1)) :
