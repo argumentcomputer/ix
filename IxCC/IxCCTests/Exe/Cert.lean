@@ -1,5 +1,6 @@
 import IxCCTests.Exe.Run
 import IxCC.Exe.Cert
+import IxCC.Exe.CertShaped
 import IxCC.CompileClaim
 
 /-! # Hardened `.ix.cert` v1, `ixcc verify-exe`, and `KF-4`/`FE-4` Controls
@@ -523,6 +524,41 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
     runChecked a "fib_bignat_opt_m02_cert 25" fibBnOptM2Exe ["25"] 0 "75025\n" ""
   out := out.push s!"lib-pinned --bignat (Mode 01 & --opt Mode 02) + C-1 forgery & M-6 controls: \
     core {vFibBn.coreSize}/{vFibBnOptM2.coreSize} B, {nBnTamper + 18} negative controls refused"
+
+  -- 9. S6-C1: `--certified` / `--strict-shape` (`Compile.compileShaped` + `verifyExeBytesShaped`)
+  let fibTargetHex := "bff09ab49091f7e949d3d5ea3cfd4612a58c2e9fe82bd9d93993c2ae83e9d529"
+  let fibCertExe := work / "fib_certified_default"
+  let cCertDef ← IxCC.Cli.main ["compile", s!"{fx}/fib.ixe", "--root", fibTargetHex,
+    "--certified", "--exe", fibCertExe.toString, "--embed-cert"]
+  expectEq a cCertDef 0 "S6-C1: ixcc compile --certified --exe --embed-cert (fib default path)"
+  let fibCertBytes ← IO.FS.readBinFile fibCertExe
+  let vsFib ← match verifyExeBytesShaped fibCertBytes with
+    | .ok vs => pure vs
+    | .error e => throw (IO.userError s!"S6-C1: verifyExeBytesShaped (fib): {e.render}")
+  expect a (!vsFib.verified.isBigNat && vsFib.verified.exeKind == .plain)
+    "S6-C1: verifyExeBytesShaped verified fib (non-BigNat, plain)"
+  let vcCert ← IxCC.Cli.main ["verify-exe", fibCertExe.toString, "--certified"]
+  expectEq a vcCert 0 "S6-C1: ixcc verify-exe --certified (fib)"
+  let fibOptCertExe := work / "fib_opt_certified_m02"
+  let cOptCert ← IxCC.Cli.main ["compile", s!"{fx}/fib.ixe", "--equations", s!"{fx}/fib.equations.json",
+    "--opt", "--strict-shape", "--exe", fibOptCertExe.toString, "--embed-cert", "--cert-mode", "02"]
+  expectEq a cOptCert 0 "S6-C1: ixcc compile --opt --strict-shape --exe --embed-cert --cert-mode 02 (fib)"
+  let vcOptCert ← IxCC.Cli.main ["verify-exe", fibOptCertExe.toString, "--strict-shape"]
+  expectEq a vcOptCert 0 "S6-C1: ixcc verify-exe --strict-shape mode 0x02 (fib --opt)"
+  -- Negative controls: `--certified` refuses `--bignat` on both compile and verify-exe
+  let cCertBn ← IxCC.Cli.main ["compile", s!"{fx}/fib.ixe", "--certified", "--bignat",
+    "--exe", (work / "fib_cert_bn_refused").toString]
+  expectEq a cCertBn 2 "S6-C1: ixcc compile --certified --bignat rejected as usage error (exit 2)"
+  expect a (!(verifyExeBytesShaped fibBnBytes).isOk)
+    "S6-C1: verifyExeBytesShaped refuses BigNat exe"
+  let vcCertBn ← IxCC.Cli.main ["verify-exe", fibBnExe.toString, "--certified"]
+  expectEq a vcCertBn 3 "S6-C1: ixcc verify-exe --certified refuses BigNat exe (exit 3)"
+  let vcCertBnDig ← IxCC.Cli.main ["verify-exe", fibBnExe.toString, "--certified",
+    "--expect-bignat-digest", bnDig.toHex]
+  expectEq a vcCertBnDig 2 "S6-C1: ixcc verify-exe --certified --expect-bignat-digest rejected (exit 2)"
+  if o.run then
+    runChecked a "fib_certified_default 25" fibCertExe ["25"] 0 "75025\n" ""
+  out := out.push s!"S6-C1 --certified/--strict-shape: default & --opt Mode 02 passed, 4 BigNat controls refused"
   return out
 
 end IxCCTests.Exe.Cert

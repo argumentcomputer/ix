@@ -92,8 +92,10 @@ propositions that elaborate, and what the existing theorems establish today.
   (`recheck_agrees`, `plain_exe_tier1Stdout`), under `NeverWrong` and `ReturnsCanon`.
 * `IxCCCorrect.GroundShape`: the same with the shape check deciding both hypotheses
   (`groundShapeCheck_sound`, `recheck_agrees_shaped`, `plain_exe_tier1Stdout_shaped`), and the
-  check a `compile` calls (`tier1Check`, `tier1Check_sound`: `Admits` and the first clause of
-  `Tier1` for the checked core).
+  tier-1 check (`tier1Check`, `tier1Check_sound`: `Admits` and the first clause of `Tier1` for
+  the checked core; wired into `IxCC.Compile.compileGrounded` via
+  `IxCCCorrect.CompileCertified.compileCertifiedGrounded` and into shipped `.ix.cert` files via
+  `IxCCCorrect.Trailer.correct_tier1_tier2_shipped` and `IxCCCorrect.VerifySoundShipped`).
 * `IxCCCorrect.ComposeExit`: the second clause of `Tier1` (a trace that exits with status 0 wrote
   the whole rendering of an agreeing answer), and `tier1Check_sound_core`: `Admits` and both
   clauses for the checked core (`Tier1Core`), all but the shipped-file link of `Tier1`.

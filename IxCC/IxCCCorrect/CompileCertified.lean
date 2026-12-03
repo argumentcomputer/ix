@@ -1,6 +1,7 @@
 import IxCCCorrect.Compile
 import IxCCCorrect.ShapeHook
 import IxCCCorrect.Shape2Produce
+import IxCCCorrect.Trailer
 
 /-!
 # The certified route's compiler (`IxCCCorrect.CompileCertified`)
@@ -424,5 +425,220 @@ theorem compileCertified_seedClosure {envBytes : ByteArray} {target : Ixon.Addre
   obtain ⟨c, hcheck, -, -⟩ := compileCertified_parts h
   obtain ⟨acc, hacc⟩ := Compile.check_seedClosure hcheck
   exact ⟨c, acc, hcheck, hacc⟩
+
+/-! ## Production `Compile.compileShaped` and grounded `compileCertifiedGrounded` -/
+
+/-- `ExecutableSound` directly from production `Compile.checkShape`. -/
+theorem executable_sound_of_checkShape {cfg : Recheck.Config} {P : Src.Program} {text : String}
+    {policy : CompilePolicy} {replay : Compile.Replay}
+    (hacc : replay.Accepted cfg P text policy)
+    {kind : X86.Exe.Cert.ExeKind} {layout : Layout} {x : Compile.Executable}
+    (hx : Compile.executable kind layout replay.artifact = .ok x)
+    {sc : SrcShape.Cert}
+    (hs : Compile.checkShape replay (Compile.paramsOf kind x.arity) = .ok sc) :
+    ExecutableSound kind cfg P x.bytes x.arity x.result := by
+  cases kind with
+  | plain =>
+    show ∃ (srcEval : List Nat → Option Sem.Obs → Prop) (goesWrong : List Nat → Prop) (data : Nat),
+      SourceToday cfg P srcEval goesWrong ∧ (∀ ns : List Nat, ns.length = x.arity → ¬ goesWrong ns) ∧
+      ∀ args, ArgsOk args → ∀ s₀, LoadedFile x.bytes args s₀ → ∀ σ, FileTrace x.bytes s₀ σ →
+        IxCC.Exe.Plain.PlainExeOutcome srcEval (fun _ => False) x.arity x.result data args σ
+    cases replay with
+    | zero cert a =>
+      obtain ⟨-, hrun, -⟩ := hacc
+      have hw := Compile.checkShapeZero_notWrong (a := a) (n := x.arity) hs
+      obtain ⟨i, ce, hb, hbytes, harity, hresult⟩ := Compile.executable_plain hx
+      refine ⟨_, _, fileBase + ce.plan.placement.dataOffset, .replay hrun, hw, ?_⟩
+      intro args hargs s₀ hload σ hσ
+      rw [hbytes] at hload hσ
+      rw [harity, hresult]
+      rw [harity] at hw
+      exact plainExeOutcome_mono (fun ns hlen hg => hw ns hlen hg)
+        (plain_file_sound hrun hb hargs hload hσ)
+    | plain cert rc a =>
+      obtain ⟨-, hrun, hto, -⟩ := hacc
+      have hw := Compile.checkShapeRc_notWrong (a := rc) (n := x.arity) hs
+      obtain ⟨i, ce, hb, hbytes, harity, hresult⟩ := Compile.executable_plain hx
+      refine ⟨_, _, fileBase + ce.plan.placement.dataOffset, .rcReplay hrun, hw, ?_⟩
+      intro args hargs s₀ hload σ hσ
+      rw [hbytes] at hload hσ
+      rw [harity, hresult]
+      rw [harity] at hw
+      exact plainExeOutcome_mono (fun ns hlen hg => hw ns hlen hg)
+        (plain_file_sound_rc hrun hto hb hargs hload hσ)
+  | machine =>
+    show ∃ (srcCall : IxCC.Exe.Machine.Call) (goesWrong : Nat → Nat → Prop) (data : Nat),
+      SourceMachineToday cfg P srcCall goesWrong ∧ (∀ s e, ¬ goesWrong s e) ∧
+      ∀ args, ArgsOk args → ∀ s₀, LoadedFile x.bytes args s₀ → ∀ σ, FileTrace x.bytes s₀ σ →
+        Outcome srcCall (fun _ _ => False) data args σ
+    cases replay with
+    | zero cert a =>
+      obtain ⟨-, hrun, -⟩ := hacc
+      have hw : ∀ s e, ¬ a.front.GoesWrong (0, [s, e]) := fun s e =>
+        Compile.checkShapeZero_notWrong (a := a) (n := 2) hs [s, e] rfl
+      obtain ⟨root, ce, hb, hbytes, -, -⟩ := Compile.executable_machine hx
+      refine ⟨_, _, fileBase + ce.checked.plan.placement.dataOffset, .replay hrun, hw, ?_⟩
+      intro args hargs s₀ hload σ hσ
+      rw [hbytes] at hload hσ
+      exact outcome_noWrong hw (machine_file_sound hrun hb hargs hload hσ)
+    | plain cert rc a =>
+      obtain ⟨-, hrun, hto, -⟩ := hacc
+      have hw : ∀ s e, ¬ rc.front.GoesWrong (0, [s, e]) := fun s e =>
+        Compile.checkShapeRc_notWrong (a := rc) (n := 2) hs [s, e] rfl
+      obtain ⟨root, ce, hb, hbytes, -, -⟩ := Compile.executable_machine hx
+      refine ⟨_, _, fileBase + ce.checked.plan.placement.dataOffset, .rcReplay hrun, hw, ?_⟩
+      intro args hargs s₀ hload σ hσ
+      rw [hbytes] at hload hσ
+      exact outcome_noWrong hw (machine_file_sound_rc hrun hto hb hargs hload hσ)
+
+/-- **Shipped production `IxCC.Compile.compileShaped` eliminates the stuck-source escape**:
+whenever `Compile.compileShaped envBytes target opts = .ok out`, `CompiledSound` holds
+with `goesWrong` empty. -/
+theorem compileShaped_sound {envBytes : ByteArray} {target : Ixon.Address}
+    {opts : Compile.Options} {out : Compile.Output}
+    (h : Compile.compileShaped envBytes target opts = .ok out) :
+    out.claim.target = target ∧ out.claim.options = opts ∧
+    Binds out.claim out.exe ∧ CompiledSound out.claim envBytes out.exe := by
+  obtain ⟨c, sc, hcheck, hbuild, hshape⟩ := Compile.compileShaped_parts h
+  refine compiledAs_of_stages hcheck hbuild fun x hacc hx hbytes harity hresult => ?_
+  show ExecutableSound out.claim.options.kind c.cfg c.inp.program out.exe out.claim.arity
+    out.claim.result
+  rw [(Compile.build_spec hbuild).2.1, hbytes, harity, hresult]
+  rw [harity] at hshape
+  exact executable_sound_of_checkShape hacc hx hshape
+
+/-- Shipped production `Compile.compileShaped` meets `CertifiedRouteSound` with no escape. -/
+theorem compileShaped_route : CertifiedRouteSound Compile.compileShaped :=
+  fun _ _ _ _ h => compileShaped_sound h
+
+/-- **HOOK (b): `IxCCCorrect` grounding hook for production `Compile.compileGrounded`.**
+Runs `groundShapeCheck` on the zero-RC / immortal replay artifact `a` using the exact
+shape certificate `sc` verified by HOOK (a) (`Compile.checkShape`), requiring a plain
+executable (`.plain`). Refuses machine and plain-RC executables cleanly (`verifySoundShipped`
+covers plain-RC separately). -/
+def groundHookTier1 : Compile.GroundHook := fun c out sc =>
+  match out.claim.options.kind, c.replay with
+  | .plain, .zero cert a =>
+    match groundShapeCheck c.inp cert a sc out.claim.target with
+    | .ok _ => .ok ()
+    | .error msg =>
+      .error { stage := .cert, code := "ground.tier1", message := msg }
+  | .machine, _ =>
+    .error { stage := .cert, code := "ground.kind",
+             message := "groundHookTier1 covers plain executables only" }
+  | .plain, .plain _ _ _ =>
+    .error { stage := .cert, code := "ground.rc",
+             message := "groundHookTier1 covers zero-RC / immortal replay (plain-RC uses verifySoundShipped)" }
+
+/-- **Grounded certified compiler (HOOK (a) + HOOK (b) wired onto production
+`Compile.compileGrounded`)**: runs `Compile.check`, `Compile.build`, production HOOK (a)
+(`Compile.checkShape`), and `IxCCCorrect` HOOK (b) (`groundHookTier1`). -/
+def compileCertifiedGrounded (envBytes : ByteArray) (target : Ixon.Address)
+    (opts : Compile.Options) : Except Recheck.Err Compile.Output :=
+  Compile.compileGrounded groundHookTier1 envBytes target opts
+
+/-- **End-to-end grounded soundness of `compileCertifiedGrounded`**: whenever
+`compileCertifiedGrounded envBytes target opts = .ok out`, the claim names `target` and
+`opts`, `Binds` and `CompiledSound` (no stuck-source escape) hold, AND there is an `abi`
+such that for the corresponding public `Claim`, **`LayoutIs`, `Tier1` (functional
+agreement with kernel meaning, zero `SrcEval` / zero `goesWrong`), and `Tier2`
+(`SysAllowed ∧ ¬ Unspecified ∧ Kept`)** all hold directly on `out.exe`. -/
+theorem compileCertifiedGrounded_sound.{u} {envBytes : ByteArray} {target : Ixon.Address}
+    {opts : Compile.Options} {out : Compile.Output}
+    (h : compileCertifiedGrounded envBytes target opts = .ok out) :
+    out.claim.target = target ∧ out.claim.options = opts ∧
+    Binds out.claim out.exe ∧ CompiledSound out.claim envBytes out.exe ∧
+    ∃ abi : Abi,
+      let claim : Claim := {
+        env := out.claim.env
+        roleTable := out.claim.roleTable
+        target := out.claim.target
+        exeCore := out.claim.exe
+        platform := .x86_64Linux
+        abi
+        policy := out.claim.policy
+        resources := {
+          stack := out.claim.options.layout.stack
+          region := out.claim.options.layout.region
+          stackBound := none
+          heapBound := none
+        }
+        kernelLimits := out.claim.options.kernelLimits
+        checker := Ixon.Address.replicate 0
+        tiers := { functional := true, safety := true, total := false }
+      }
+      LayoutIs claim out.exe ∧
+      Tier1.{u} claim envBytes out.exe ∧
+      Tier2 claim out.exe := by
+  have hshaped := Compile.compileGrounded_refines_shaped h
+  obtain ⟨htgt, hopts, hbinds, hcsound⟩ := compileShaped_sound hshaped
+  obtain ⟨c, sc, hcheck, hbuild, -, hground⟩ := Compile.compileGrounded_parts h
+  obtain ⟨hing, -, hrole, -, hacc⟩ := Compile.check_sound hcheck
+  obtain ⟨_, _, henv, hrt, -, -, -, -, x, hx, hbytes, _, _⟩ := Compile.build_spec hbuild
+  obtain ⟨hdec, -, haccept, -, -, -⟩ := Compile.ingressAs_parts hing
+  refine ⟨htgt, hopts, hbinds, hcsound, ?_⟩
+  unfold groundHookTier1 at hground
+  cases hkind : out.claim.options.kind with
+  | machine => rw [hkind] at hground; cases hground
+  | plain =>
+    cases hrep : c.replay with
+    | plain cert rc a => rw [hkind, hrep] at hground; cases hground
+    | zero cert a =>
+      rw [hkind, hrep] at hground
+      dsimp only at hground
+      cases hgs : groundShapeCheck c.inp cert a sc out.claim.target with
+      | error msg => rw [hgs] at hground; cases hground
+      | ok abi =>
+        have hkindO : opts.kind = .plain := by rw [← hopts]; exact hkind
+        rw [hrep] at hacc
+        obtain ⟨-, hrun, -⟩ := hacc
+        rw [hkindO, hrep] at hx
+        obtain ⟨inp', ce, hb, hxbytes, -, -⟩ := Compile.executable_plain hx
+        have hexeEq : out.exe = ce.bytes := hbytes.trans hxbytes
+        obtain ⟨_, -, hinp⟩ := IxCC.Exe.Plain.build_spec hb
+        refine ⟨abi, ?_⟩
+        dsimp only
+        let claim : Claim := {
+          env := out.claim.env
+          roleTable := out.claim.roleTable
+          target := out.claim.target
+          exeCore := out.claim.exe
+          platform := .x86_64Linux
+          abi
+          policy := out.claim.policy
+          resources := {
+            stack := out.claim.options.layout.stack
+            region := out.claim.options.layout.region
+            stackBound := none
+            heapBound := none
+          }
+          kernelLimits := out.claim.options.kernelLimits
+          checker := Ixon.Address.replicate 0
+          tiers := { functional := true, safety := true, total := false }
+        }
+        have hlay : inp'.layout = claim.layout := by
+          change inp'.layout = { stack := out.claim.options.layout.stack,
+                                 region := out.claim.options.layout.region }
+          rw [hinp, hopts]
+        have hs := groundShapeCheck_sound hgs
+        have harity := recheck_arity (claim := claim) hrun hb hs.ground
+        have hp : ∀ ns : List Nat, ns.length = inp'.arity → NeverWrong a.front.source (0, ns) :=
+          fun ns hns => hs.neverWrong ns (hns.trans harity.symm)
+        have hadm : Admits.{u} claim envBytes c.inp.kernel.acc :=
+          admits_of_accept.{u} ⟨c.inp.env, hdec, henv.symm,
+            by dsimp only [claim]; rw [hrt]; exact hrole,
+            by dsimp only [claim]; rw [hopts]; exact haccept,
+            hs.ground.target_key⟩
+        have hcore : Tier1Core.{u} claim c.inp.kernel.acc ce.bytes :=
+          plain_exe_tier1Core_shaped.{u} (claim := claim) hrun hb hgs
+        have htier1 : Tier1.{u} claim envBytes ce.bytes := by
+          have he : execImage ce.bytes = ce.bytes :=
+            execImage_checked (IxCC.X86.Exe.Plain.Certified.checked ce)
+          refine ⟨c.inp.kernel.acc, hadm, fun args hargs s₀ hload σ hσ => ?_⟩
+          unfold FileTrace at hσ
+          rw [he] at hσ
+          exact hcore args hargs s₀ hload σ hσ
+        rw [hexeEq]
+        exact ⟨layoutIs_checked hlay ce, htier1, tier2_plain_core hrun hb hp claim⟩
 
 end IxCC.Correct

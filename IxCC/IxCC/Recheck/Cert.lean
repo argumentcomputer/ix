@@ -62,17 +62,16 @@ Phase 1 pipeline (lowering version 1) under its default pass policy
 (version 1). -/
 def defaultProvenance (root : Ixon.Address) : X86.ELF.Provenance := .ixir1Policy root 1 1
 
-/-! ## Provenance of an object no certificate replay covers
+/-! ## Provenance of an object not fully covered by certificate replay
 
 An `ixir1Policy` provenance note ends in two little-endian 32-bit words, the lowering version and
 the pass-policy version (`X86.ELF.Provenance.bytes`). Every object the certified routes write has
-pass policy 1 and lowering 1 (zero RC, `defaultProvenance`) or 3 (plain RC). An object `ixcc
-compile --uncertified` writes, which no certificate replay covers, has the top bit of its
-pass-policy word set (`uncertifiedPolicyBit`), so a consumer of the file can tell it apart from
-the note alone: with `--opt` its pass policy is 2 (`optPassPolicy`: the Lir SSA optimizer and a
-back end run after the replay), on the replay's lowering (1 or 3); with `--bignat` its lowering is
-4 (`bigNatLowering`: no certificate at all), pass policy 1, or 2 with `--opt`. The certified
-routes' notes are unchanged. -/
+pass policy 1 (or 2 for certified `OptReplay` `--opt`) and lowering 1 (zero RC, `defaultProvenance`)
+or 3 (plain RC). The `--uncertified` flag has been retired; `uncertifiedPolicyBit` (the top bit of
+the pass-policy word) now marks objects whose lowering is not end-to-end covered by a soundness
+theorem — specifically lib-pinned partial-replay `--bignat` objects (lowering `4 = bigNatLowering`,
+pass policy `1` or `2` with `uncertifiedPolicyBit` set), so a consumer can tell them apart from the
+note alone. The certified routes' notes are unchanged. -/
 
 /-- The bit of the pass-policy word that marks an object no certificate replay covers. -/
 def uncertifiedPolicyBit : UInt32 := 0x80000000

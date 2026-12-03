@@ -601,6 +601,7 @@ import IxCC.CompileClaim.Closure
 import IxCC.X86.Exe.Cert
 import IxCC.Exe.Cert
 import IxCC.Exe.Cert.Proof
+import IxCC.Exe.CertShaped
 import IxCC.X86.Exe.Plain.Proof.Spec
 import IxCC.X86.Exe.Plain.Proof.Blocks
 import IxCC.X86.Exe.Plain.Proof.Report

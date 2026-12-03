@@ -4126,7 +4126,11 @@
    "imports": ["IxCCTests.Exe.Run", "IxCCTests.Anf.FoldGuard"]},
   "IxCCTests.Exe.Cert":
   {"path": "IxCCTests/Exe/Cert.lean",
-   "imports": ["IxCCTests.Exe.Run", "IxCC.Exe.Cert", "IxCC.CompileClaim"]},
+   "imports":
+   ["IxCCTests.Exe.Run",
+    "IxCC.Exe.Cert",
+    "IxCC.Exe.CertShaped",
+    "IxCC.CompileClaim"]},
   "IxCCTests.EvalCert.VmProbes":
   {"path": "IxCCTests/EvalCert/VmProbes.lean", "imports": ["Std.Data.HashMap"]},
   "IxCCTests.EvalCert.VerifySoundProbe":
@@ -4925,7 +4929,10 @@
   "IxCCCorrect.Trailer":
   {"path": "IxCCCorrect/Trailer.lean",
    "imports":
-   ["IxCC.Exe.Plain.Kept", "IxCCCorrect.ComposeExit", "IxCCCorrect.Today"]},
+   ["IxCC.Exe.Plain.Kept",
+    "IxCC.Exe.CertShaped",
+    "IxCCCorrect.ComposeExit",
+    "IxCCCorrect.Today"]},
   "IxCCCorrect.Today":
   {"path": "IxCCCorrect/Today.lean",
    "imports": ["IxCC.Exe.Plain.Exe", "IxCCCorrect.Process"]},
@@ -5054,7 +5061,8 @@
    "imports":
    ["IxCCCorrect.Compile",
     "IxCCCorrect.ShapeHook",
-    "IxCCCorrect.Shape2Produce"]},
+    "IxCCCorrect.Shape2Produce",
+    "IxCCCorrect.Trailer"]},
   "IxCCCorrect.CompileAdmitted":
   {"path": "IxCCCorrect/CompileAdmitted.lean",
    "imports": ["IxCCCorrect.CompileCertified", "IxCC.Compile.Admitted"]},
@@ -8944,6 +8952,10 @@
     "IxCC.CompileClaim.Proof",
     "IxCC.Recheck.OptReplay",
     "IxCC.Recheck.BigNatReplay"]},
+  "IxCC.Exe.CertShaped":
+  {"path": "IxCC/Exe/CertShaped.lean",
+   "imports":
+   ["IxCC.Exe.Cert.Proof", "IxCC.Shape.Src.Hook", "IxCC.Shape.Src.Produce"]},
   "IxCC.Exe.Cert":
   {"path": "IxCC/Exe/Cert.lean",
    "imports":
@@ -9000,7 +9012,9 @@
     "IxCC.Recheck.Rc.Produce",
     "IxCC.Src.AutoHints",
     "IxCC.Exe",
-    "IxCC.X86.Exe.Cert"]},
+    "IxCC.X86.Exe.Cert",
+    "IxCC.Shape.Src.Hook",
+    "IxCC.Shape.Src.Produce"]},
   "IxCC.Cli.Main": {"path": "IxCC/Cli/Main.lean", "imports": ["IxCC.Cli"]},
   "IxCC.Cli":
   {"path": "IxCC/Cli.lean",
@@ -9018,6 +9032,7 @@
     "IxCC.Xv.Print",
     "IxCC.Exe",
     "IxCC.Exe.Cert",
+    "IxCC.Exe.CertShaped",
     "IxCC.Rt.BigNat.Link",
     "IxCC.Rt.BigNat.LowerBig",
     "IxCK.Host.Limits"]},
@@ -11491,6 +11506,7 @@
     "IxCC.X86.Exe.Cert",
     "IxCC.Exe.Cert",
     "IxCC.Exe.Cert.Proof",
+    "IxCC.Exe.CertShaped",
     "IxCC.X86.Exe.Plain.Proof.Spec",
     "IxCC.X86.Exe.Plain.Proof.Blocks",
     "IxCC.X86.Exe.Plain.Proof.Report",
