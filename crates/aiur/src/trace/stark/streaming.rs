@@ -285,6 +285,7 @@ fn padded(rows: usize) -> Result<usize, String> {
 /// including shard zero, which round one commits last) and returns
 /// `(retained_mask, round2_order)` ordered by ascending `extra_peak` to
 /// minimize peak residency `max_i (extra_peak[r_i] + sum_{j >= i} s1[r_j])`.
+#[cfg(test)]
 pub(super) fn select_retained_shards(
   s1_vram: &[u128],
   extra_peak: &[u128],
@@ -301,6 +302,69 @@ pub(super) fn select_retained_shards(
     let mut held: u128 = order.iter().map(|&s| s1_vram[s]).sum();
     for s in order {
       if held.saturating_add(extra_peak[s]) > vram_limit {
+        return false;
+      }
+      held = held.saturating_sub(s1_vram[s]);
+    }
+    true
+  };
+  let mut candidates: Vec<usize> = (1..shards).collect();
+  candidates.sort_by_key(|&s| (s1_vram[s], extra_peak[s], s));
+  for s in candidates {
+    let mut trial = selected.clone();
+    trial.push(s);
+    if fits(&trial) {
+      selected = trial;
+    }
+  }
+  selected.sort_by_key(|&s| (extra_peak[s], s));
+  let mut mask = vec![false; shards];
+  for &s in &selected {
+    mask[s] = true;
+  }
+  (mask, selected)
+}
+
+/// Greedily selects shards to retain across the challenge barrier while
+/// checking both Round-1 commit peaks (shards `shards-1..=0` while higher
+/// retained shards stay resident) and Round-2 co-resident peaks, without
+/// falsely rejecting small tail shards when the final solo shard runs alone.
+pub(super) fn select_retained_shards_with_r1(
+  s1_vram: &[u128],
+  s1_commit: &[u128],
+  extra_peak: &[u128],
+  vram_limit: u128,
+) -> (Vec<bool>, Vec<usize>) {
+  let shards = s1_vram.len();
+  if shards == 0 {
+    return (Vec::new(), Vec::new());
+  }
+  let mut selected = vec![0usize];
+  let fits = |candidate: &[usize]| -> bool {
+    let mut is_ret = vec![false; shards];
+    for &s in candidate {
+      is_ret[s] = true;
+    }
+    // Round 1 commits `shards-1..=0`: when committing shard `k`, all retained
+    // shards `r > k` sit in VRAM simultaneously.
+    let mut r1_held = 0u128;
+    for k in (0..shards).rev() {
+      if r1_held > 0 && r1_held.saturating_add(s1_commit[k]) > vram_limit {
+        return false;
+      }
+      if is_ret[k] {
+        r1_held = r1_held.saturating_add(s1_vram[k]);
+      }
+    }
+    // Round 2 proves retained shards in ascending `extra_peak` order: check
+    // peak whenever at least one other retained shard remains co-resident.
+    let mut order = candidate.to_vec();
+    order.sort_by_key(|&s| (extra_peak[s], s));
+    let mut held: u128 = order.iter().map(|&s| s1_vram[s]).sum();
+    for (pos, s) in order.iter().copied().enumerate() {
+      if pos + 1 < order.len()
+        && held.saturating_add(extra_peak[s]) > vram_limit
+      {
         return false;
       }
       held = held.saturating_sub(s1_vram[s]);
@@ -1472,7 +1536,7 @@ impl<B: WitnessField> Backend<'_, '_, B> {
     shard: &ShardLayout,
   ) -> Result<PreparedWitness<Val>, String> {
     self
-      .timed_witness_inner(prepared, shard, 0, None)
+      .timed_witness_inner(prepared, shard, 0, None, None)
       .map(|(witness, _)| witness)
   }
 
@@ -1486,6 +1550,7 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       &std::sync::Mutex<RangeCounts>,
       &std::sync::Mutex<Option<Vec<Vec<u64>>>>,
     )>,
+    cached_host: Option<Vec<Option<RowMajorMatrix<Val>>>>,
   ) -> Result<(PreparedWitness<Val>, ShardTime), String> {
     let start = Instant::now();
     if !std::sync::Arc::ptr_eq(
@@ -1514,18 +1579,31 @@ impl<B: WitnessField> Backend<'_, '_, B> {
     let collect_ranges = round == 0 && deferred.is_some();
 
     let populate_one =
-      |ci: usize, slice: CircuitSlice, counts: &[Vec<u64>], collect: bool| {
+      |ci: usize,
+       slice: CircuitSlice,
+       counts: &[Vec<u64>],
+       collect: bool,
+       cached_mat: Option<RowMajorMatrix<Val>>| {
         let mut time = CircuitTime::default();
-        let (trace, ranges) = self.populate_slice(
-          prepared,
-          shard,
-          rows.as_ref(),
-          counts,
-          ci,
-          slice,
-          collect,
-          &mut time,
-        )?;
+        let (trace, ranges) = if let Some(mat) = cached_mat
+          && !collect
+          && slice.height != 0
+          && mat.height() == slice.height
+          && mat.width == self.system.circuits[ci].main_width
+        {
+          (TraceSource::Host(mat), RangeCounts::default())
+        } else {
+          self.populate_slice(
+            prepared,
+            shard,
+            rows.as_ref(),
+            counts,
+            ci,
+            slice,
+            collect,
+            &mut time,
+          )?
+        };
         let (trace, lookup) = if self.gpu_lookup_only {
           let circuit = &self.system.circuits[ci];
           let widths: Vec<_> =
@@ -1574,13 +1652,17 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       let non_fixed_done = non_fixed
         .par_iter()
         .copied()
-        .map(|(ci, slice)| populate_one(ci, slice, &prepared.counts, true))
+        .map(|(ci, slice)| {
+          populate_one(ci, slice, &prepared.counts, true, None)
+        })
         .collect::<Result<Vec<_>, _>>()?;
       #[cfg(not(feature = "parallel"))]
       let non_fixed_done = non_fixed
         .iter()
         .copied()
-        .map(|(ci, slice)| populate_one(ci, slice, &prepared.counts, true))
+        .map(|(ci, slice)| {
+          populate_one(ci, slice, &prepared.counts, true, None)
+        })
         .collect::<Result<Vec<_>, _>>()?;
 
       let mut combined = {
@@ -1604,13 +1686,13 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       let fixed_done = fixed
         .par_iter()
         .copied()
-        .map(|(ci, slice)| populate_one(ci, slice, &merged_counts, false))
+        .map(|(ci, slice)| populate_one(ci, slice, &merged_counts, false, None))
         .collect::<Result<Vec<_>, _>>()?;
       #[cfg(not(feature = "parallel"))]
       let fixed_done = fixed
         .iter()
         .copied()
-        .map(|(ci, slice)| populate_one(ci, slice, &merged_counts, false))
+        .map(|(ci, slice)| populate_one(ci, slice, &merged_counts, false, None))
         .collect::<Result<Vec<_>, _>>()?;
       for (ci, trace, lookup, time, _) in fixed_done {
         slots[ci] = Some((trace, lookup, time));
@@ -1635,21 +1717,30 @@ impl<B: WitnessField> Backend<'_, '_, B> {
         None
       };
       let counts = cached_counts.as_deref().unwrap_or(&prepared.counts);
-      #[cfg(feature = "parallel")]
-      let populated = shard
-        .circuits
-        .par_iter()
-        .copied()
-        .enumerate()
-        .map(|(ci, slice)| populate_one(ci, slice, counts, collect_ranges))
-        .collect::<Result<Vec<_>, _>>()?;
-      #[cfg(not(feature = "parallel"))]
-      let populated = shard
+      let cached_slots: Vec<Option<RowMajorMatrix<Val>>> = cached_host
+        .filter(|v| v.len() == shard.circuits.len())
+        .unwrap_or_else(|| (0..shard.circuits.len()).map(|_| None).collect());
+      let work: Vec<(usize, CircuitSlice, Option<RowMajorMatrix<Val>>)> = shard
         .circuits
         .iter()
         .copied()
+        .zip(cached_slots)
         .enumerate()
-        .map(|(ci, slice)| populate_one(ci, slice, counts, collect_ranges))
+        .map(|(ci, (slice, mat))| (ci, slice, mat))
+        .collect();
+      #[cfg(feature = "parallel")]
+      let populated = work
+        .into_par_iter()
+        .map(|(ci, slice, mat)| {
+          populate_one(ci, slice, counts, collect_ranges, mat)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+      #[cfg(not(feature = "parallel"))]
+      let populated = work
+        .into_iter()
+        .map(|(ci, slice, mat)| {
+          populate_one(ci, slice, counts, collect_ranges, mat)
+        })
         .collect::<Result<Vec<_>, _>>()?;
       let mut shard_ranges = RangeCounts::default();
       let mut traces = Vec::with_capacity(populated.len());
@@ -2119,54 +2210,25 @@ impl<B: WitnessField> Backend<'_, '_, B> {
     )
   }
 
-  /// Plans bounded multi-shard stage-1 retention for `layout` so small/tail
-  /// shards (or whole small multi-shard proofs) stay resident across the
-  /// challenge barrier without exceeding VRAM headroom. Returns
-  /// `(retained_mask, round2_order)`.
+  /// Plans bounded multi-shard stage-1 retention and per-shard dynamic VRAM
+  /// profiles for `layout` so small/tail shards (or whole small multi-shard
+  /// proofs) stay resident across the challenge barrier without exceeding VRAM
+  /// headroom. Returns `(retained_mask, round2_order, shard_vram)`.
   ///
-  /// Setting `AIUR_STAGE1_RETAIN_VRAM_BYTES=0` disables extra retention (only
-  /// shard zero is retained, matching baseline behavior for A/B benchmarks).
+  /// Setting `AIUR_STAGE1_RETAIN_VRAM_BYTES=0` disables extra full-Stage1
+  /// retention (only shard zero is retained as full `Stage1`).
   pub(super) fn plan_stage1_retention(
     &self,
     record: &Execution<B>,
     layout: &BatchLayout,
     retention: Retention,
-  ) -> Result<(Vec<bool>, Vec<usize>), String> {
+  ) -> Result<(Vec<bool>, Vec<usize>, Vec<batch::ShardVramProfile>), String> {
     let shards = layout.shards.len();
     let base = self.resolve_retained_flags(shards, retention, None)?;
-    if shards <= 1 || !self.requires_regeneration(shards) {
-      let order: Vec<usize> = (0..shards).collect();
-      return Ok((base, order));
-    }
-    let env_budget = match std::env::var("AIUR_STAGE1_RETAIN_VRAM_BYTES") {
-      Ok(value) => {
-        let bytes = value.parse::<u64>().map_err(|error| {
-          format!("AIUR_STAGE1_RETAIN_VRAM_BYTES must be a non-negative integer: {error}")
-        })?;
-        Some(bytes)
-      },
-      Err(std::env::VarError::NotPresent) => None,
-      Err(error) => {
-        return Err(format!("AIUR_STAGE1_RETAIN_VRAM_BYTES: {error}"));
-      },
-    };
-    let vram_limit = match env_budget {
-      Some(0) => return Ok((base, vec![0])),
-      Some(bytes) => u128::from(bytes),
-      None => {
-        #[cfg(feature = "cuda")]
-        {
-          let budget = gpu::memory_budget(self.device)?;
-          u128::from(budget) * 85 / 100
-        }
-        #[cfg(not(feature = "cuda"))]
-        {
-          let _ = record;
-          return Ok((base, vec![0]));
-        }
-      },
-    };
     let terms = self.layout_terms(layout);
+    let generated: Vec<bool> = (0..self.system.circuits.len())
+      .map(|ci| self.generated_circuit(record, ci))
+      .collect();
     #[cfg(feature = "cuda")]
     let shard_record_bytes = match self.device_plans_for(record) {
       Some(p) if record.host_population.sharded() => {
@@ -2183,23 +2245,7 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       None
     };
     let blowup = 1u128 << self.parameters.log_blowup;
-    let s1_vram: Vec<u128> = terms
-      .shards
-      .iter()
-      .map(|shard| {
-        let main_cells: u128 = shard.main.iter().map(|&(_, c)| c).sum();
-        let lookup_main_cells: u128 = shard
-          .main
-          .iter()
-          .filter(|&&(ci, _)| self.system.circuits[ci].num_lookups > 0)
-          .map(|&(_, c)| c)
-          .sum();
-        main_cells * 8 * blowup
-          + lookup_main_cells * 8
-          + shard.tallest as u128 * blowup * 64
-      })
-      .collect();
-    let extra_peak: Vec<u128> = terms
+    let shard_vram: Vec<batch::ShardVramProfile> = terms
       .shards
       .iter()
       .enumerate()
@@ -2208,20 +2254,101 @@ impl<B: WitnessField> Backend<'_, '_, B> {
           .as_ref()
           .and_then(|v| v.get(s).copied())
           .unwrap_or(0);
-        let peak = if cfg!(feature = "cuda") {
-          self.device_peak(
-            shard.committed,
-            shard.population,
-            rec,
-            shard.tallest,
-          )
-        } else {
-          shard.committed * 8 * blowup + shard.tallest as u128 * blowup * 440
-        };
-        peak.saturating_sub(s1_vram[s])
+        let main_cells: u128 = shard.main.iter().map(|&(_, c)| c).sum();
+        let lookup_main_cells: u128 = shard
+          .main
+          .iter()
+          .filter(|&&(ci, _)| self.system.circuits[ci].num_lookups > 0)
+          .map(|&(_, c)| c)
+          .sum();
+        let host_1x_bytes: u128 = shard
+          .main
+          .iter()
+          .filter(|&&(ci, _)| !generated[ci])
+          .map(|&(_, c)| c * 8)
+          .sum();
+        let full_1x_bytes = main_cells * 8;
+        let tallest_lde = shard.tallest as u128 * blowup;
+        let s1_resident_bytes =
+          main_cells * 8 * blowup + lookup_main_cells * 8 + tallest_lde * 64;
+        let s1_commit_bytes = main_cells * 8 * (blowup + 1)
+          + tallest_lde * 96
+          + u128::from(rec)
+          + (2u128 << 30);
+        let stage2_peak = shard.population * 8 * blowup
+          + lookup_main_cells * 8
+          + tallest_lde * 160;
+        let quotient_fri_peak = shard.committed * 8 * blowup
+          + tallest_lde * 440
+          + u128::from(rec)
+          + (2u128 << 30);
+        let prove_total = stage2_peak.max(quotient_fri_peak);
+        let prove_extra_bytes = prove_total.saturating_sub(s1_resident_bytes);
+        batch::ShardVramProfile {
+          s1_resident_bytes,
+          s1_commit_bytes,
+          prove_extra_bytes,
+          host_1x_bytes,
+          full_1x_bytes,
+        }
       })
       .collect();
-    Ok(select_retained_shards(&s1_vram, &extra_peak, vram_limit))
+    if shards <= 1 || !self.requires_regeneration(shards) {
+      let order: Vec<usize> = (0..shards).collect();
+      return Ok((base, order, shard_vram));
+    }
+    let env_budget = match std::env::var("AIUR_STAGE1_RETAIN_VRAM_BYTES") {
+      Ok(value) => {
+        let bytes = value.parse::<u64>().map_err(|error| {
+          format!("AIUR_STAGE1_RETAIN_VRAM_BYTES must be a non-negative integer: {error}")
+        })?;
+        Some(bytes)
+      },
+      Err(std::env::VarError::NotPresent) => None,
+      Err(error) => {
+        return Err(format!("AIUR_STAGE1_RETAIN_VRAM_BYTES: {error}"));
+      },
+    };
+    let fixed_vram: u128 = self
+      .system
+      .circuits
+      .iter()
+      .map(|c| {
+        c.preprocessed_height as u128
+          * (8 * (1 + blowup) * c.preprocessed_width as u128 + 64 * blowup)
+      })
+      .sum();
+    let vram_limit = match env_budget {
+      Some(0) => return Ok((base, vec![0], shard_vram)),
+      Some(bytes) => u128::from(bytes),
+      None => {
+        #[cfg(feature = "cuda")]
+        {
+          let budget = gpu::memory_budget(self.device)?;
+          u128::from(budget)
+            .saturating_sub(fixed_vram)
+            .saturating_sub(12u128 << 30)
+        }
+        #[cfg(not(feature = "cuda"))]
+        {
+          let _ = fixed_vram;
+          return Ok((base, vec![0], shard_vram));
+        }
+      },
+    };
+    let s1_vram: Vec<u128> =
+      shard_vram.iter().map(|v| v.s1_resident_bytes).collect();
+    let s1_commit: Vec<u128> =
+      shard_vram.iter().map(|v| v.s1_commit_bytes).collect();
+    let extra_peak: Vec<u128> =
+      shard_vram.iter().map(|v| v.prove_extra_bytes).collect();
+    let (mask, order) = select_retained_shards_with_r1(
+      &s1_vram,
+      &s1_commit,
+      &extra_peak,
+      vram_limit,
+    );
+    Ok((mask, order, shard_vram))
   }
 
   #[allow(clippy::too_many_arguments)]
@@ -2257,8 +2384,11 @@ impl<B: WitnessField> Backend<'_, '_, B> {
     let times = std::sync::Mutex::new(Vec::new());
     let host_ranges = std::sync::Mutex::new(RangeCounts::default());
     let final_counts = std::sync::Mutex::new(None);
-    let (retained_mask, round2_order) =
+    let (retained_mask, round2_order, shard_vram) =
       self.plan_stage1_retention(record, layout, retention)?;
+    let host_cache_bytes = batch::configured_host_trace_cache_bytes()?;
+    let host_cache =
+      batch::HostTraceCache::new(layout.shards.len(), host_cache_bytes);
     // A pipelined supply of one shard overlaps the proving of the previous
     // one, and its witness prefetches its device image: reserve that image
     // before the previous witness is handed over.
@@ -2272,6 +2402,9 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       retained: Some(&retained_mask),
       round2_order: Some(&round2_order),
       verify,
+      allow_1x_retention: true,
+      shard_vram: Some(&shard_vram),
+      host_cache: (host_cache_bytes > 0).then_some(&host_cache),
     };
     let streamed = self.prove_streamed_scheduled_with(
       entry,
@@ -2288,11 +2421,14 @@ impl<B: WitnessField> Backend<'_, '_, B> {
         let deferred = prepared
           .deferred_host_ranges
           .then_some((&host_ranges, &final_counts));
+        let cached_host =
+          (round == 1).then(|| host_cache.take(shard)).flatten();
         let (witness, time) = self.timed_witness_inner(
           &prepared,
           &layout.shards[shard],
           round,
           deferred,
+          cached_host,
         )?;
         #[cfg(feature = "cuda")]
         if pipelined

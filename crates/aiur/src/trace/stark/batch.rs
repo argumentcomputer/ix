@@ -35,6 +35,12 @@ pub struct PhaseTimings {
   pub shards_retained: usize,
   pub shards_regenerated: usize,
   pub stage1_trees_reused: usize,
+  #[serde(default)]
+  pub stage1_1x_reused: usize,
+  #[serde(default)]
+  pub stage1_1x_evicted: usize,
+  #[serde(default)]
+  pub host_cache_shards: usize,
 }
 
 /// A streamed proof, the time its prover waited for witnesses, whether
@@ -623,6 +629,291 @@ pub(super) fn verify_with_htensor_cap(
     .map_err(|e| format!("STARK batch verification failed: {e:?}"))
 }
 
+/// Default cap (24 GiB) on host RAM used to cache Round-1 host-populated 1×
+/// trace matrices across the challenge barrier (also capped to 25% of the
+/// process's default host RAM budget). Override with
+/// `AIUR_HOST_TRACE_CACHE_BYTES` (`0` disables).
+const DEFAULT_HOST_TRACE_CACHE_CAP_BYTES: u64 = 24 << 30;
+
+/// Default VRAM safety cushion (12 GiB) preserved above each shard's estimated
+/// Stage-1 commit and Round-2 proving peak when retaining evictable 1× device
+/// traces across the barrier. Override with
+/// `MULTI_STARK_STAGE1_RETAIN_1X_RESERVE_BYTES`.
+const DEFAULT_RETAIN_1X_RESERVE_BYTES: usize = 12 << 30;
+
+/// Strategy for retaining Round-1 1× device traces across the challenge barrier
+/// for unretained shards (`MULTI_STARK_STAGE1_RETAIN_1X_MODE`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Retain1xMode {
+  /// Host-1× first across unretained shards (highest speedup per GiB), then
+  /// upgrade earliest Round-2 shards to full-1× using remaining headroom.
+  Auto,
+  /// Attempt full-1× retention (host + generated) with dynamic live eviction.
+  Full,
+  /// Retain host-populated 1× device traces only.
+  Host,
+  /// Disable 1× device trace retention.
+  Off,
+}
+
+pub(super) fn configured_retain_1x_mode() -> Result<Retain1xMode, String> {
+  match std::env::var("MULTI_STARK_STAGE1_RETAIN_1X_MODE") {
+    Ok(raw) => match raw.trim().to_ascii_lowercase().as_str() {
+      "" | "auto" => Ok(Retain1xMode::Auto),
+      "full" | "all" => Ok(Retain1xMode::Full),
+      "host" => Ok(Retain1xMode::Host),
+      "off" | "0" | "false" | "none" => Ok(Retain1xMode::Off),
+      other => Err(format!(
+        "MULTI_STARK_STAGE1_RETAIN_1X_MODE must be auto|full|host|off, got {other:?}"
+      )),
+    },
+    Err(std::env::VarError::NotPresent) => Ok(Retain1xMode::Auto),
+    Err(e) => Err(format!("MULTI_STARK_STAGE1_RETAIN_1X_MODE: {e}")),
+  }
+}
+
+pub(super) fn configured_retain_1x_reserve_bytes() -> Result<usize, String> {
+  match std::env::var("MULTI_STARK_STAGE1_RETAIN_1X_RESERVE_BYTES") {
+    Ok(raw) => raw.trim().parse::<usize>().map_err(|e| {
+      format!(
+        "MULTI_STARK_STAGE1_RETAIN_1X_RESERVE_BYTES must be a non-negative integer: {e}"
+      )
+    }),
+    Err(std::env::VarError::NotPresent) => Ok(DEFAULT_RETAIN_1X_RESERVE_BYTES),
+    Err(e) => Err(format!("MULTI_STARK_STAGE1_RETAIN_1X_RESERVE_BYTES: {e}")),
+  }
+}
+
+pub(super) fn configured_host_trace_cache_bytes() -> Result<usize, String> {
+  match std::env::var("AIUR_HOST_TRACE_CACHE_BYTES") {
+    Ok(raw) => raw.trim().parse::<usize>().map_err(|e| {
+      format!("AIUR_HOST_TRACE_CACHE_BYTES must be a non-negative integer: {e}")
+    }),
+    Err(std::env::VarError::NotPresent) => {
+      let cap = planning::default_budget()
+        .map_or(DEFAULT_HOST_TRACE_CACHE_CAP_BYTES, |b| {
+          (b / 4).min(DEFAULT_HOST_TRACE_CACHE_CAP_BYTES)
+        });
+      Ok(usize::try_from(cap).unwrap_or(usize::MAX))
+    },
+    Err(e) => Err(format!("AIUR_HOST_TRACE_CACHE_BYTES: {e}")),
+  }
+}
+
+struct HostTraceCacheInner {
+  slots: Vec<Option<Vec<Option<RowMajorMatrix<Val>>>>>,
+  cached_bytes: usize,
+}
+
+/// Bounded host-RAM cache of Round-1 host-populated 1× trace matrices,
+/// indexed by shard (`0..shards`) and system circuit (`0..circuits`).
+///
+/// Populated in Round 1 via zero-copy moves from `Stage1` right before the
+/// unretained shard's 4× LDEs are dropped, and moved back into Round-2 witness
+/// supply so host circuits skip allocation and CPU row re-population.
+pub(super) struct HostTraceCache {
+  inner: std::sync::Mutex<HostTraceCacheInner>,
+  budget_bytes: usize,
+}
+
+impl HostTraceCache {
+  pub(super) fn new(num_shards: usize, budget_bytes: usize) -> Self {
+    Self {
+      inner: std::sync::Mutex::new(HostTraceCacheInner {
+        slots: (0..num_shards).map(|_| None).collect(),
+        cached_bytes: 0,
+      }),
+      budget_bytes,
+    }
+  }
+
+  fn matrix_list_bytes(mats: &[Option<RowMajorMatrix<Val>>]) -> usize {
+    mats
+      .iter()
+      .flatten()
+      .map(|m| m.values.len().saturating_mul(size_of::<Val>()))
+      .fold(0usize, usize::saturating_add)
+  }
+
+  pub(super) fn insert(
+    &self,
+    shard: usize,
+    mats: Vec<Option<RowMajorMatrix<Val>>>,
+  ) -> bool {
+    if self.budget_bytes == 0 {
+      return false;
+    }
+    let bytes = Self::matrix_list_bytes(&mats);
+    if bytes == 0 {
+      return false;
+    }
+    let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+    if shard >= guard.slots.len()
+      || guard.cached_bytes.saturating_add(bytes) > self.budget_bytes
+    {
+      return false;
+    }
+    if let Some(prev) = guard.slots[shard].take() {
+      let prev_bytes = Self::matrix_list_bytes(&prev);
+      guard.cached_bytes = guard.cached_bytes.saturating_sub(prev_bytes);
+    }
+    guard.slots[shard] = Some(mats);
+    guard.cached_bytes = guard.cached_bytes.saturating_add(bytes);
+    true
+  }
+
+  pub(super) fn take(
+    &self,
+    shard: usize,
+  ) -> Option<Vec<Option<RowMajorMatrix<Val>>>> {
+    if self.budget_bytes == 0 {
+      return None;
+    }
+    let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+    let mats = guard.slots.get_mut(shard)?.take()?;
+    let bytes = Self::matrix_list_bytes(&mats);
+    guard.cached_bytes = guard.cached_bytes.saturating_sub(bytes);
+    Some(mats)
+  }
+}
+
+/// Per-shard dynamic VRAM estimates (above idle context/fixed tables) used for
+/// upfront 1× retention knapsack planning and live dynamic pre-eviction.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct ShardVramProfile {
+  /// Stage-1 4× LDE + retained lookup 1× + Merkle resident size.
+  pub s1_resident_bytes: u128,
+  /// Peak VRAM needed during Round-1 Stage-1 commitment.
+  pub s1_commit_bytes: u128,
+  /// Peak additional VRAM allocated by `prove_batch_shard` above
+  /// `s1_resident_bytes`.
+  pub prove_extra_bytes: u128,
+  /// Estimated 1× bytes of host-populated circuits in this shard.
+  pub host_1x_bytes: u128,
+  /// Estimated 1× bytes of all active circuits (host + generated).
+  pub full_1x_bytes: u128,
+}
+
+/// Plans per-shard `(keep_all_1x, keep_host_1x)` retention targets across the
+/// batch execution timeline.
+///
+/// Under [`Retain1xMode::Auto`], prioritizes host-populated 1× traces first
+/// across unretained shards (highest speedup per GiB of VRAM), then upgrades
+/// earliest Round-2 shards to full 1× (host + generated) while remaining
+/// timeline headroom permits.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn plan_1x_retention_targets(
+  shards: usize,
+  retained_flags: &[bool],
+  r2_retained: &[usize],
+  r2_unretained: &[usize],
+  shard_vram: Option<&[ShardVramProfile]>,
+  mode: Retain1xMode,
+  idle_free_bytes: u128,
+  reserve_bytes: u128,
+) -> Vec<(bool, bool)> {
+  let mut targets = vec![(false, false); shards];
+  match mode {
+    Retain1xMode::Off => return targets,
+    Retain1xMode::Full => {
+      for &s in r2_unretained {
+        targets[s] = (true, true);
+      }
+      return targets;
+    },
+    Retain1xMode::Host => {
+      for &s in r2_unretained {
+        targets[s] = (false, true);
+      }
+      return targets;
+    },
+    Retain1xMode::Auto => {},
+  }
+  let Some(vram) = shard_vram.filter(|v| v.len() == shards) else {
+    for &s in r2_unretained {
+      targets[s] = (false, true);
+    }
+    return targets;
+  };
+
+  // Remaining headroom at each Round-1 step `k` (`0..shards`), each retained
+  // Round-2 step, and each unretained Round-2 step.
+  let mut r1_avail = vec![0u128; shards];
+  for (k, slot) in r1_avail.iter_mut().enumerate() {
+    let held_above: u128 = retained_flags
+      .iter()
+      .enumerate()
+      .skip(k + 1)
+      .filter(|&(_, &keep)| keep)
+      .map(|(r, _)| vram[r].s1_resident_bytes)
+      .sum();
+    let used = held_above
+      .saturating_add(vram[k].s1_commit_bytes)
+      .saturating_add(reserve_bytes);
+    *slot = idle_free_bytes.saturating_sub(used);
+  }
+  let mut r2_ret_avail = vec![0u128; r2_retained.len()];
+  let mut held_ret: u128 =
+    r2_retained.iter().map(|&r| vram[r].s1_resident_bytes).sum();
+  for (i, &r) in r2_retained.iter().enumerate() {
+    let used = held_ret
+      .saturating_add(vram[r].prove_extra_bytes)
+      .saturating_add(reserve_bytes);
+    r2_ret_avail[i] = idle_free_bytes.saturating_sub(used);
+    held_ret = held_ret.saturating_sub(vram[r].s1_resident_bytes);
+  }
+  let mut r2_unret_avail = vec![0u128; r2_unretained.len()];
+  for (pos, &s) in r2_unretained.iter().enumerate() {
+    let used = vram[s]
+      .s1_resident_bytes
+      .saturating_add(vram[s].prove_extra_bytes)
+      .saturating_add(reserve_bytes);
+    r2_unret_avail[pos] = idle_free_bytes.saturating_sub(used);
+  }
+
+  let mut try_alloc = |shard: usize, pos: usize, bytes: u128| -> bool {
+    if bytes == 0 {
+      return false;
+    }
+    let fits = r1_avail[..shard].iter().all(|&a| a >= bytes)
+      && r2_ret_avail.iter().all(|&a| a >= bytes)
+      && r2_unret_avail[..pos].iter().all(|&a| a >= bytes);
+    if !fits {
+      return false;
+    }
+    for a in &mut r1_avail[..shard] {
+      *a -= bytes;
+    }
+    for a in &mut r2_ret_avail {
+      *a -= bytes;
+    }
+    for a in &mut r2_unret_avail[..pos] {
+      *a -= bytes;
+    }
+    true
+  };
+
+  // Pass 1: reserve host-populated 1× traces first across unretained shards.
+  for (pos, &s) in r2_unretained.iter().enumerate() {
+    if try_alloc(s, pos, vram[s].host_1x_bytes) {
+      targets[s].1 = true;
+    }
+  }
+  // Pass 2: upgrade earliest Round-2 shards to full 1× (host + generated).
+  for (pos, &s) in r2_unretained.iter().enumerate() {
+    let full = vram[s].full_1x_bytes;
+    if full == 0 {
+      continue;
+    }
+    let already = if targets[s].1 { vram[s].host_1x_bytes } else { 0 };
+    let extra = full.saturating_sub(already);
+    if extra == 0 || try_alloc(s, pos, extra) {
+      targets[s] = (true, true);
+    }
+  }
+  targets
+}
+
 /// Internal retention and verification controls for streamed batch proving.
 #[derive(Clone, Copy, Default)]
 pub(super) struct StreamSchedule<'a> {
@@ -636,6 +927,14 @@ pub(super) struct StreamSchedule<'a> {
   pub round2_order: Option<&'a [usize]>,
   /// Whether to run [`Backend::verify_batch`] inline before returning.
   pub verify: bool,
+  /// Enables evictable Round-1 1× device trace retention across the barrier
+  /// (only when Round-2 witnesses come from the same immutable record).
+  pub allow_1x_retention: bool,
+  /// Optional per-shard VRAM profile for 1× knapsack sizing and live
+  /// pre-eviction guards.
+  pub shard_vram: Option<&'a [ShardVramProfile]>,
+  /// Optional bounded host-RAM cache of Round-1 host-populated 1× matrices.
+  pub host_cache: Option<&'a HostTraceCache>,
 }
 
 impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
@@ -740,8 +1039,7 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     plan: StreamPlan,
     supply: impl FnMut(usize) -> Result<PreparedWitness<Val>, String>,
   ) -> Result<BatchProof, String> {
-    let schedule =
-      StreamSchedule { retained: None, round2_order: None, verify: true };
+    let schedule = StreamSchedule { verify: true, ..Default::default() };
     self
       .prove_streamed_inner(entry, args, output, plan, schedule, supply)
       .map(|(proof, _)| proof)
@@ -758,8 +1056,7 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     plan: StreamPlan,
     supply: impl FnMut(usize) -> Result<PreparedWitness<Val>, String>,
   ) -> Result<BatchProof, String> {
-    let schedule =
-      StreamSchedule { retained: None, round2_order: None, verify: false };
+    let schedule = StreamSchedule { verify: false, ..Default::default() };
     self
       .prove_streamed_inner(entry, args, output, plan, schedule, supply)
       .map(|(proof, _)| proof)
@@ -811,49 +1108,9 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     )?;
     let shards_retained = retained_flags.iter().filter(|&&keep| keep).count();
     let shards_regenerated = plan.shards - shards_retained;
-    let mut headers: Vec<_> = (0..plan.shards).map(|_| None).collect();
-    let mut retained: Vec<_> = (0..plan.shards).map(|_| None).collect();
-    let mut retained_trees: Vec<
-      Option<multi_stark::config::RetainedStage1Tree>,
-    > = (0..plan.shards).map(|_| None).collect();
-    let mut lookup_budget = 1u128;
-    let mut s1_commit_r1_seconds = 0.0;
-    let round1_start = std::time::Instant::now();
-    for shard in (0..plan.shards).rev() {
-      let witness = supply(shard)?;
-      self.check_prepared_shape(&witness)?;
-      for (trace, circuit) in witness.traces.iter().zip(&self.system.circuits) {
-        lookup_budget +=
-          trace.height() as u128 * circuit.num_lookups.max(1) as u128;
-      }
-      if lookup_budget >= u128::from(Val::ORDER_U64) {
-        return Err("batch height/lookup budget exceeds field".into());
-      }
-      let s1_start = std::time::Instant::now();
-      let stage = if retained_flags[shard] {
-        self.system.prove_stage_1(witness)
-      } else {
-        self.system.prove_stage_1_header_only(witness)
-      };
-      s1_commit_r1_seconds += s1_start.elapsed().as_secs_f64();
-      let claims = if shard == 0 { vec![claim.as_slice()] } else { vec![] };
-      headers[shard] = Some(stage.header(&claims));
-      if retained_flags[shard] {
-        retained[shard] = Some(stage);
-      } else {
-        retained_trees[shard] = self.system.extract_stage_1_tree(&stage);
-      }
-    }
-    let round1_seconds = round1_start.elapsed().as_secs_f64();
-    let headers = headers.into_iter().map(Option::unwrap).collect();
-    let preamble = multi_stark::batch::BatchPreamble { headers, messages };
-    let transcript = self.system.batch_transcript(&preamble);
-    let pins = multi_stark::pinning::BatchPins::default();
 
-    // Prove retained shards first (in the caller's peak-minimizing order so
-    // retained commitments free VRAM as early as possible), then regenerate
-    // and prove any unretained shards in ascending shard order (matching
-    // `supply_order_with_retained`).
+    // Resolve Round-2 shard order up front so Round-1 1× retention planning
+    // knows the exact execution timeline across the challenge barrier.
     let mut r2_retained = Vec::with_capacity(shards_retained);
     let mut seen = vec![false; plan.shards];
     if let Some(order_hint) = schedule.round2_order {
@@ -876,10 +1133,138 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       .filter_map(|(shard, &keep)| (!keep).then_some(shard))
       .collect();
 
+    let retain_1x_mode =
+      if schedule.allow_1x_retention && shards_regenerated > 0 {
+        configured_retain_1x_mode()?
+      } else {
+        Retain1xMode::Off
+      };
+    let retain_1x_reserve = if retain_1x_mode != Retain1xMode::Off {
+      configured_retain_1x_reserve_bytes()?
+    } else {
+      0
+    };
+    let idle_free = (retain_1x_mode != Retain1xMode::Off)
+      .then(|| self.system.device_memory_free_bytes())
+      .flatten();
+    let retain_1x_targets = if let Some(free) = idle_free {
+      plan_1x_retention_targets(
+        plan.shards,
+        &retained_flags,
+        &r2_retained,
+        &r2_unretained,
+        schedule.shard_vram,
+        retain_1x_mode,
+        free as u128,
+        retain_1x_reserve as u128,
+      )
+    } else {
+      vec![(false, false); plan.shards]
+    };
+
+    let mut headers: Vec<_> = (0..plan.shards).map(|_| None).collect();
+    let mut retained: Vec<_> = (0..plan.shards).map(|_| None).collect();
+    let mut retained_trees: Vec<
+      Option<multi_stark::config::RetainedStage1Tree>,
+    > = (0..plan.shards).map(|_| None).collect();
+    let mut retained_1x: Vec<
+      Option<multi_stark::config::RetainedStage1Traces>,
+    > = (0..plan.shards).map(|_| None).collect();
+    let mut stage1_1x_evicted = 0usize;
+    let mut host_cache_shards = 0usize;
+
+    let evict_retained_1x_for =
+      |retained_1x: &mut [Option<
+        multi_stark::config::RetainedStage1Traces,
+      >],
+       evicted: &mut usize,
+       min_free_bytes: usize| {
+        if min_free_bytes == 0 {
+          return;
+        }
+        let Some(mut free) = self.system.device_memory_free_bytes() else {
+          return;
+        };
+        while free < min_free_bytes {
+          let Some(victim) = retained_1x.iter().rposition(Option::is_some)
+          else {
+            break;
+          };
+          retained_1x[victim] = None;
+          *evicted += 1;
+          free = self.system.device_memory_free_bytes().unwrap_or(usize::MAX);
+        }
+      };
+
+    let mut lookup_budget = 1u128;
+    let mut s1_commit_r1_seconds = 0.0;
+    let round1_start = std::time::Instant::now();
+    for shard in (0..plan.shards).rev() {
+      let witness = supply(shard)?;
+      self.check_prepared_shape(&witness)?;
+      for (trace, circuit) in witness.traces.iter().zip(&self.system.circuits) {
+        lookup_budget +=
+          trace.height() as u128 * circuit.num_lookups.max(1) as u128;
+      }
+      if lookup_budget >= u128::from(Val::ORDER_U64) {
+        return Err("batch height/lookup budget exceeds field".into());
+      }
+      if idle_free.is_some()
+        && let Some(vram) = schedule.shard_vram.and_then(|v| v.get(shard))
+      {
+        let needed = usize::try_from(
+          vram.s1_commit_bytes.saturating_add(retain_1x_reserve as u128),
+        )
+        .unwrap_or(usize::MAX);
+        evict_retained_1x_for(&mut retained_1x, &mut stage1_1x_evicted, needed);
+      }
+      let (want_all_1x, want_host_1x) = retain_1x_targets[shard];
+      let s1_start = std::time::Instant::now();
+      let mut stage = if retained_flags[shard] {
+        self.system.prove_stage_1(witness)
+      } else if want_all_1x || want_host_1x {
+        self.system.prove_stage_1_header_only_retain_1x(
+          witness,
+          want_all_1x,
+          want_host_1x,
+        )
+      } else {
+        self.system.prove_stage_1_header_only(witness)
+      };
+      s1_commit_r1_seconds += s1_start.elapsed().as_secs_f64();
+      let claims = if shard == 0 { vec![claim.as_slice()] } else { vec![] };
+      headers[shard] = Some(stage.header(&claims));
+      if retained_flags[shard] {
+        retained[shard] = Some(stage);
+      } else {
+        retained_trees[shard] = self.system.extract_stage_1_tree(&stage);
+        if want_all_1x || want_host_1x {
+          retained_1x[shard] = self.system.take_stage_1_device_traces(
+            &mut stage,
+            want_all_1x,
+            want_host_1x,
+          );
+        }
+        if let Some(cache) = schedule.host_cache {
+          let host_mats = self.system.take_stage_1_host_traces(&mut stage);
+          if !host_mats.is_empty() && cache.insert(shard, host_mats) {
+            host_cache_shards += 1;
+          }
+        }
+        drop(stage);
+      }
+    }
+    let round1_seconds = round1_start.elapsed().as_secs_f64();
+    let headers = headers.into_iter().map(Option::unwrap).collect();
+    let preamble = multi_stark::batch::BatchPreamble { headers, messages };
+    let transcript = self.system.batch_transcript(&preamble);
+    let pins = multi_stark::pinning::BatchPins::default();
+
     let mut proofs: Vec<_> = (0..plan.shards).map(|_| None).collect();
     let mut s1_commit_r2_seconds = 0.0;
     let mut shard_prove_seconds = 0.0;
     let mut stage1_trees_reused = 0usize;
+    let mut stage1_1x_reused = 0usize;
     let round2_start = std::time::Instant::now();
     for shard in r2_retained.into_iter().chain(r2_unretained) {
       let claims = if shard == 0 { vec![claim.as_slice()] } else { vec![] };
@@ -889,18 +1274,57 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
         let witness = supply(shard)?;
         self.check_prepared_shape(&witness)?;
         let retained_tree = retained_trees[shard].take();
+        let dev_1x = retained_1x[shard].take();
+        if idle_free.is_some()
+          && let Some(vram) = schedule.shard_vram.and_then(|v| v.get(shard))
+        {
+          let already_1x =
+            dev_1x.as_ref().map_or(0u128, |t| t.device_bytes() as u128);
+          let recommit_needed = usize::try_from(
+            vram
+              .s1_resident_bytes
+              .saturating_sub(already_1x)
+              .saturating_add(2u128 << 30)
+              .saturating_add(retain_1x_reserve as u128),
+          )
+          .unwrap_or(usize::MAX);
+          evict_retained_1x_for(
+            &mut retained_1x,
+            &mut stage1_1x_evicted,
+            recommit_needed,
+          );
+        }
         if retained_tree.is_some() {
           stage1_trees_reused += 1;
         }
+        if dev_1x.is_some() {
+          stage1_1x_reused += 1;
+        }
         let s1_start = std::time::Instant::now();
-        let stage =
-          self.system.prove_stage_1_with_retained_tree(witness, retained_tree);
+        let stage = self.system.prove_stage_1_with_retained(
+          witness,
+          retained_tree,
+          dev_1x,
+        );
         s1_commit_r2_seconds += s1_start.elapsed().as_secs_f64();
         if stage.header(&claims) != preamble.headers[shard] {
           return Err(format!("streamed shard {shard} changed between rounds"));
         }
         stage
       };
+      if idle_free.is_some()
+        && let Some(vram) = schedule.shard_vram.and_then(|v| v.get(shard))
+      {
+        let prove_needed = usize::try_from(
+          vram.prove_extra_bytes.saturating_add(retain_1x_reserve as u128),
+        )
+        .unwrap_or(usize::MAX);
+        evict_retained_1x_for(
+          &mut retained_1x,
+          &mut stage1_1x_evicted,
+          prove_needed,
+        );
+      }
       let prove_start = std::time::Instant::now();
       let shard_proof = self
         .system
@@ -930,18 +1354,25 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       shards_retained,
       shards_regenerated,
       stage1_trees_reused,
+      stage1_1x_reused,
+      stage1_1x_evicted,
+      host_cache_shards,
     };
     if std::env::var_os("AIUR_PHASE_TIMERS").is_some()
       || std::env::var_os("AIUR_POPULATION_REPORT").is_some()
     {
       eprintln!(
         "[aiur/stark] phases: shards={} retained={} regen={} trees_reused={} \
+         1x_reused={} 1x_evicted={} host_cached={} \
          round1={:.3}s (s1_commit={:.3}s) round2={:.3}s (s1_recommit={:.3}s, \
          prove={:.3}s) verify={:.3}s",
         phases.shards_total,
         phases.shards_retained,
         phases.shards_regenerated,
         phases.stage1_trees_reused,
+        phases.stage1_1x_reused,
+        phases.stage1_1x_evicted,
+        phases.host_cache_shards,
         phases.round1_seconds,
         phases.s1_commit_r1_seconds,
         phases.round2_seconds,
@@ -992,8 +1423,7 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
   where
     Self: Sync,
   {
-    let schedule =
-      StreamSchedule { retained: None, round2_order: None, verify: true };
+    let schedule = StreamSchedule { verify: true, ..Default::default() };
     self.prove_streamed_scheduled_with(
       entry, args, output, plan, schedule, feed, supply,
     )
