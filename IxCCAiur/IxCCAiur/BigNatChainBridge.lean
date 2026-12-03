@@ -333,8 +333,13 @@ theorem BigChipSpec.toBigChipSpecN {P : Program} {cert : ShapeCert} {plan : BigN
 /-- **Call-Depth-Relative Clock-Bounded Link Rule (`BigBoundSoundRelative`, closes `H5`/`R1-2`):**
 Every `EvalFnN` call to `Prog::f<g>` at call depth `d'` simulates `Fir.run P k g vs = .ok v`
 within `k ≤ (slope + 1) * (d' + 1) + slack` Fir clock steps, composing directly with
-`RelClockBound (some (slope, slack)) (d' + 1) k`. Unlike uniform `BigBoundSoundBounded`, this
-is satisfiable for recursive bound precompiles (`addrNatInsert`, `skipBytesN`, `blake3Hash`). -/
+`RelClockBound (some (slope, slack)) (d' + 1) k`.
+
+Because `firSpec : Nat → List IxCC.Fir.Val → IxCC.Fir.Val → Prop` is indexed by the `EvalFnN`
+depth `d'`, recursive bound precompiles (`addrNatInsert`, `skipBytesN`, `read_bytes_slice`,
+`blake3Hash`, `bytestream_*`, `utf8_last_codepoint`) can expose depth-derived input-size or
+step bounds inside `firSpec d' vs v` so `hbody` is satisfiable under fuel erasure (unlike
+depth-independent `BigBoundSoundBounded` / `ofBigChipSpec`, which are only for O(1) chips). -/
 def BigBoundSoundRelative (P : Program) (cert : ShapeCert) (plan : BigNatPlan) (world : World F)
     (g : FunId) (chip : String) (slope slack : Nat) : Prop :=
   ∃ (firSpec : Nat → List IxCC.Fir.Val → IxCC.Fir.Val → Prop),
@@ -351,6 +356,19 @@ def BigBoundSoundRelative (P : Program) (cert : ShapeCert) (plan : BigNatPlan) (
     (∀ (d' : Nat) (ws : List (SourceValue F)) (h : Heap F) (r : SourceValue F) (h' : Heap F),
       EvalFnN world d' (qualified (funName g)) ws h r h' → EvalFnN world d' chip ws h r h')
 
+/-- Lift a depth-decreasing redirect (`∃ d'' ≤ d', EvalFnN world d'' chip ...`) into the
+exact-depth redirect expected by `BigBoundSoundRelative`, via `EvalFnN.mono`. -/
+theorem evalFnN_redirect_of_le {world : World F} {g : FunId} {chip : String}
+    (hred : ∀ d' ws h r h',
+      EvalFnN world d' (qualified (funName g)) ws h r h' →
+      ∃ d'', d'' ≤ d' ∧ EvalFnN world d'' chip ws h r h') :
+    ∀ d' ws h r h',
+      EvalFnN world d' (qualified (funName g)) ws h r h' →
+      EvalFnN world d' chip ws h r h' := by
+  intro d' ws h r h' evN
+  obtain ⟨d'', hd'', evChip⟩ := hred d' ws h r h' evN
+  exact evChip.mono hd''
+
 theorem BigBoundSoundRelative.ofChipAndBody {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
     {world : World F} {g : FunId} {chip : String} {slope slack : Nat}
     {firSpec : Nat → List IxCC.Fir.Val → IxCC.Fir.Val → Prop}
@@ -362,6 +380,23 @@ theorem BigBoundSoundRelative.ofChipAndBody {P : Program} {cert : ShapeCert} {pl
     BigBoundSoundRelative P cert plan world g chip slope slack :=
   ⟨firSpec, hchip.chip_specN, hbody, hred⟩
 
+/-- Variant of `BigBoundSoundRelative.ofChipAndBody` accepting a depth-non-increasing redirect
+`∃ d'' ≤ d', EvalFnN world d'' chip ...` (discharged via `EvalFnN.mono`). -/
+theorem BigBoundSoundRelative.ofChipAndBodyLe {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
+    {world : World F} {g : FunId} {chip : String} {slope slack : Nat}
+    {firSpec : Nat → List IxCC.Fir.Val → IxCC.Fir.Val → Prop}
+    (hchip : BigChipSpecN P cert plan world g chip firSpec)
+    (hbody : ∀ d' vs v, firSpec d' vs v →
+      ∃ k, k ≤ (slope + 1) * (d' + 1) + slack ∧ IxCC.Fir.run P k g vs = .ok v)
+    (hred : ∀ d' ws h r h',
+      EvalFnN world d' (qualified (funName g)) ws h r h' →
+      ∃ d'', d'' ≤ d' ∧ EvalFnN world d'' chip ws h r h') :
+    BigBoundSoundRelative P cert plan world g chip slope slack :=
+  BigBoundSoundRelative.ofChipAndBody hchip hbody (evalFnN_redirect_of_le hred)
+
+/-- Lift a depth-independent `BigChipSpec` (for O(1) non-recursive chips) into
+`BigBoundSoundRelative`. For recursive chips, construct `BigChipSpecN` and use
+`BigBoundSoundRelative.ofChipAndBody` / `ofChipAndBodyLe` instead. -/
 theorem BigBoundSoundRelative.ofBigChipSpec {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
     {world : World F} {g : FunId} {chip : String} {slope slack : Nat}
     {firSpec : List IxCC.Fir.Val → IxCC.Fir.Val → Prop}
@@ -433,6 +468,17 @@ theorem BigBoundSoundRelative.evalFnN_sound {P : Program} {cert : ShapeCert} {pl
   obtain ⟨v, hspec, hbtvr⟩ := hchip fd hfun d' vs ws h r h' hbtvrs hvsOk (hred d' ws h r h' evN)
   obtain ⟨k, hk, hrun⟩ := hbody d' vs v hspec
   exact ⟨k, v, hk, hrun, hbtvr⟩
+
+/-- Assemble `BigNatWholeProof.BigBoundHook P cert plan world (bindings.map Prod.fst) (some (slope, slack))`
+directly from per-binding `BigBoundSoundRelative` proofs. -/
+theorem bigBoundHook_of_bigBoundSoundRelative_list {P : Program} {cert : ShapeCert}
+    {plan : BigNatPlan} {world : World F} {bindings : List (FunId × String)} {slope slack : Nat}
+    (hAll : ∀ g chip, (g, chip) ∈ bindings →
+      BigBoundSoundRelative P cert plan world g chip slope slack) :
+    BigBoundHook P cert plan world (bindings.map Prod.fst) (some (slope, slack)) := by
+  intro f hf fd hfun _ d' vs ws h r h' hbtvrs hvsOk evN
+  obtain ⟨⟨g, chip⟩, hmem, rfl⟩ := List.mem_map.mp hf
+  exact (hAll g chip hmem).evalFnN_sound hfun hbtvrs hvsOk evN
 
 /-- Direct `BigBoundSoundRelative` instantiation for `Blake3::pack_word` on a (possibly non-empty)
 `BigNatPlan` directly from `checkBlake3World s = true` and `FieldCompatible64 F`. -/
@@ -4490,6 +4536,10 @@ end BigCircuitHeadlines
 /-- info: 'IxCC.AiurBackend.BigNatChainBridge.blake3_pack_word_bigBoundSoundRelative_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms blake3_pack_word_bigBoundSoundRelative_of_check
+
+/-- info: 'IxCC.AiurBackend.BigNatChainBridge.bigBoundHook_of_bigBoundSoundRelative_list' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms bigBoundHook_of_bigBoundSoundRelative_list
 
 /-- info: 'IxCC.AiurBackend.BigNatChainBridge.blake3_hash_words_bigChipSpec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

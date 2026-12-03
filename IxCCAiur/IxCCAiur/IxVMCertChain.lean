@@ -33,22 +33,26 @@ target satisfiability witness:
    `ParamsEntry.paramsEntry_eval_root_N` + `BigNatChainBridge` with call-depth-relative
    `BigBoundSoundRelative` and constructor-depth-relative `BigPtrEqClockBudgetRelative` (with
    constructor depth bounded via trace-ROM pigeonhole `romValDepthBound`) + `FirChain` under an
-   explicit arithmetic `hfuel` bound (discharged automatically from `rows.length ≤ 2^39` when
-   `minFuel ≥ 2^55` and static parameter caps hold).
+   explicit arithmetic `hfuel` bound (discharged automatically via parametric `(rowCap, slopeCap, slackCap)`
+   row-cap budgets or the `minFuel ≥ 2^55` specialization; note `hSlackCap` depends on the trace ROM's
+   `romValDepthBound` whenever `ptrSlope > 0` and is purely static when `ptrSlope = 0`).
 3. **Depth-bounded `InlineFuseDriverBridge` composition (`ixvmIOWorld_unfusedWorld`,
-   `ixvmIOWorld_unfusedWorldExcept`, `paramsEntry_inlineFuse_big_bound_firChain`,
-   `paramsEntry_inlineFuse_except_big_bound_firChain`):**
+   `ixvmIOWorld_unfusedWorldExcept`, `evalFnN_alias_step`,
+   `paramsEntry_inlineFuse_big_bound_firChain`, `paramsEntry_inlineFuse_except_big_bound_firChain`):**
    transfers `WitnessIO.IxVMIOWorld` and `ParamsReadersWorld` onto `unfusedWorld` /
    `unfusedWorldExcept skip` and composes depth-bounded `inlineFuse_driver_entry_backward_bounded`
-   / `_except_bounded` (under `U32WorldSpecBounded`) + relative-bound `BigNat` + `FirChain`,
-   eliminating the universal `hclock` hypothesis from the fused pipeline.
+   / `_except_bounded` (under `U32WorldSpecBounded`) + thin passthrough alias peeling (supporting
+   canonical `"IxVM::verify_claim"` entries forwarding to `Prog::<entryName>`) + relative-bound
+   `BigNat` + `FirChain`, eliminating the universal `hclock` hypothesis from the fused pipeline.
 4. **Parametric translator agreement (`CD3RootAgreement`) & `IxCC.Recheck.StructuredFront`:**
    connects `Fir.run front.fir k root (firEncParams P4 desc p :: firEncDigestArgs d) = .ok (.lit (.nat 1))`
    to `IxCCAiur.IxVM.verify (toPureVerifyParams p) d.w0 ... d.w7 = 1` via
    `IxCC.Recheck.verify_of_fir_run_one`.
-5. **Top-level end-to-end headlines (`ixvmC_sound`, `ixvmC_sound_of_minFuel55`,
+5. **Top-level end-to-end headlines (`ixvmC_sound`, `ixvmC_sound_of_rowCap`, `ixvmC_sound_of_minFuel55`,
    `ixvmC_sound_of_compileAndReplayParCertified`, `ixvmC_sound_inlineFuse`,
-   `ixvmC_sound_inlineFuse_of_minFuel55`, `ixvmC_sound_inlineFuse_except`,
+   `ixvmC_sound_inlineFuse_of_rowCap`, `ixvmC_sound_inlineFuse_of_minFuel55`,
+   `ixvmC_sound_inlineFuse_except`, `ixvmC_sound_inlineFuse_except_of_rowCap`,
+   `ixvmC_sound_inlineFuse_except_of_minFuel55`, `ixvmC_sound_inlineFuse_except_alias`,
    `ixvmC_sound_consumer_ref`):**
    conditional on their explicit compiler, precompile-contract (`BigBoundSoundRelative`,
    `BigPtrEqClockBudgetRelative`, `U32WorldSpecBounded`), translator (`CD3RootAgreement`), and
@@ -1238,6 +1242,84 @@ theorem paramsEntry_inlineFuse_except_big_bound_firChain (fc : FieldCompatible64
     hfun hsz hplan hexp0 desc hdesc hclean hentryOrig hreadersOrig hbud hBound hEmpty hcap
     evUnfused hfuel
 
+/-- Invert a single thin passthrough alias wrapper (`fn alias(p_0..p_k) { target(p_0..p_k) }`,
+such as the canonical `"IxVM::verify_claim"` wrapper forwarding to `Prog::<entryName>` emitted by
+`CompressionIntrinsics.aliasEntry ... false`): reduces `EvalFnN world depth aliasName args h r h'`
+to `EvalFnN world d' targetName args h r h'` with `d' < depth` (`A1b-8`). -/
+theorem evalFnN_alias_step {world : World F}
+    {depth : Nat} {aliasName targetName : String} {paramNames : List String}
+    {args : List (SourceValue F)} {h h' : Heap F} {r : SourceValue F}
+    (hnd : paramNames.Nodup)
+    (hAlias : WorldHasFn world aliasName paramNames
+      (.call targetName (some []) (paramNames.map .var)))
+    (ev : EvalFnN world depth aliasName args h r h') :
+    ∃ d', d' < depth ∧ EvalFnN world d' targetName args h r h' := by
+  have hplainList : ∀ ps : List String,
+      Lower.isPlainList (ps.map (Aiur.Generic.Expr.var (α := F))) = true := by
+    intro ps
+    induction ps with
+    | nil => rfl
+    | cons _ _ ih => simp [Lower.isPlainList, Lower.isPlainExpr, ih]
+  have hplain : Lower.isPlainExpr
+      (Aiur.Generic.Expr.call (α := F) targetName (some []) (paramNames.map .var)) = true :=
+    hplainList paramNames
+  obtain ⟨hLen, evBody⟩ := Backward.evalFnN_plain_inv hAlias hplain ev
+  obtain ⟨d', vs, hm, hlt, hArgs, hCal⟩ := Backward.evalExprN_call_inv evBody
+  have hevalVars : ∀ (ps : List String) (ws : List (SourceValue F)) (locals : Environment F Nat)
+      {vs' : List (SourceValue F)} {h0 h1 : Heap F},
+      (hlen : ps.length = ws.length) →
+      (∀ i (hi : i < ps.length),
+        locals.find? (·.1 == ps[i]) = some (ps[i], ws[i]'(hlen ▸ hi))) →
+      Backward.EvalArgsN world depth [] locals (ps.map .var) h0 vs' h1 →
+      vs' = ws ∧ h1 = h0 := by
+    intro ps
+    induction ps with
+    | nil =>
+      intro ws locals vs' h0 h1 hlen _ hA
+      cases ws with
+      | nil => cases hA; exact ⟨rfl, rfl⟩
+      | cons _ _ => cases hlen
+    | cons p rest ih =>
+      intro ws locals vs' h0 h1 hlen hlook hA
+      cases ws with
+      | nil => cases hlen
+      | cons w wtl =>
+        cases hA with
+        | cons ehd etl =>
+          have hp0 : locals.find? (·.1 == p) = some (p, w) := hlook 0 (by simp)
+          obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq hp0 ehd
+          have hlen' : rest.length = wtl.length := by simpa using hlen
+          have hlook' : ∀ i (hi : i < rest.length),
+              locals.find? (·.1 == rest[i]) = some (rest[i], wtl[i]'(hlen' ▸ hi)) :=
+            fun i hi => hlook (i + 1) (Nat.succ_lt_succ hi)
+          obtain ⟨rfl, rfl⟩ := ih wtl locals hlen' hlook' etl
+          exact ⟨rfl, rfl⟩
+  have hzipLook : ∀ (ps : List String) (ws : List (SourceValue F)),
+      ps.Nodup → (hlen : ps.length = ws.length) →
+      ∀ i (hi : i < ps.length),
+        (ps.zip ws).find? (·.1 == ps[i]) = some (ps[i], ws[i]'(hlen ▸ hi)) := by
+    intro ps
+    induction ps with
+    | nil => intro _ _ _ i hi; cases hi
+    | cons p rest ih =>
+      intro ws hnd' hlen i hi
+      cases ws with
+      | nil => cases hlen
+      | cons w wtl =>
+        rw [List.nodup_cons] at hnd'
+        cases i with
+        | zero => simp
+        | succ j =>
+          have hj : j < rest.length := Nat.lt_of_succ_lt_succ hi
+          have hlen' : rest.length = wtl.length := by simpa using hlen
+          have hne : p ≠ rest[j] := fun heq => hnd'.1 (heq ▸ List.getElem_mem hj)
+          simp only [List.zip_cons_cons, List.find?_cons, List.getElem_cons_succ]
+          rw [beq_false_of_ne hne]
+          exact ih wtl hnd'.2 hlen' j hj
+  obtain ⟨rfl, rfl⟩ := hevalVars paramNames args (paramNames.zip args) hLen.symm
+    (hzipLook paramNames args hnd hLen.symm) hArgs
+  exact ⟨d', hlt, hCal⟩
+
 end InlineFuseParams
 
 /-! ## Section 4: Parametric Translator Agreement (`CD3RootAgreement`) & Kernel Conclusion -/
@@ -1385,20 +1467,27 @@ def ixvmInlineFuseClockBound {moduleProg : Aiur.Modules.Program G}
   (bindSlope + 1) * inlineFuseDepthBound u32D (groupedCircuitDepth compiled numRows) +
     Nat.max bindSlack (ptrSlope * romValDepthBound (decodedTraceROM compiled rom) + ptrSlack)
 
-/-- Static `minFuel ≥ 2 ^ 55` discharge lemma (`H6`): when `numRows ≤ 2 ^ 39`,
-`(bindSlope + 1) * functions.length * (maxExpandDepth + 1) ≤ 2 ^ 15`, and the additive
-slack term is `≤ 2 ^ 54`, `ixvmGroupedClockBound ≤ minFuel` follows automatically. -/
-theorem ixvmGroupedClockBound_le_two_pow_55 {moduleProg : Aiur.Modules.Program G}
+/-- Parametric row-cap fuel discharge lemma (`H6` / `A1b-5`):
+for any `(rowCap, slopeCap, slackCap)` satisfying `rowCap * slopeCap + slackCap ≤ minFuel`,
+`numRows ≤ rowCap`, `(bindSlope + 1) * functions.length * (maxExpandDepth + 1) ≤ slopeCap`, and
+`(bindSlope + 1) * maxExpandDepth + Nat.max bindSlack (ptrSlope * romValDepthBound (decodedTraceROM compiled rom) + ptrSlack) ≤ slackCap`,
+`ixvmGroupedClockBound ... ≤ minFuel` follows directly with no hardcoded `2^15` slope cap.
+
+Scope note (`A1b-11`): `hSlopeCap` is purely static (compile-time); `hSlackCap` depends on the
+trace ROM via `romValDepthBound (decodedTraceROM compiled rom)` whenever `ptrSlope > 0`, and is
+purely static when `ptrSlope = 0` (e.g., when no recursive `ptrEq` wrappers are active). -/
+theorem ixvmGroupedClockBound_le_of_rowCap {moduleProg : Aiur.Modules.Program G}
     {prepared : Aiur.Modules.Prepared moduleProg}
     (compiled : Aiur.Optimized.ModulesArtifact prepared)
-    (rom : Aiur.WidthROM G) {numRows bindSlope bindSlack ptrSlope ptrSlack minFuel : Nat}
-    (hrows : numRows ≤ 2 ^ 39)
-    (hminFuel : 2 ^ 55 ≤ minFuel)
+    (rom : Aiur.WidthROM G)
+    {numRows bindSlope bindSlack ptrSlope ptrSlack rowCap slopeCap slackCap minFuel : Nat}
+    (hrows : numRows ≤ rowCap)
     (hSlopeCap : (bindSlope + 1) * compiled.circuit.inlined.program.functions.length *
-      (compiled.circuit.inlined.maxExpandDepth + 1) ≤ 2 ^ 15)
+      (compiled.circuit.inlined.maxExpandDepth + 1) ≤ slopeCap)
     (hSlackCap : (bindSlope + 1) * compiled.circuit.inlined.maxExpandDepth +
       Nat.max bindSlack (ptrSlope * romValDepthBound (decodedTraceROM compiled rom) + ptrSlack) ≤
-      2 ^ 54) :
+      slackCap)
+    (hBudget : rowCap * slopeCap + slackCap ≤ minFuel) :
     ixvmGroupedClockBound compiled rom numRows bindSlope bindSlack ptrSlope ptrSlack ≤ minFuel := by
   unfold ixvmGroupedClockBound groupedCircuitDepth
   rw [Nat.mul_add]
@@ -1411,23 +1500,52 @@ theorem ixvmGroupedClockBound_le_two_pow_55 {moduleProg : Aiur.Modules.Program G
       Nat.mul_comm (bindSlope + 1) numRows, Nat.mul_assoc numRows, Nat.mul_assoc numRows]
   have hlinLe : (bindSlope + 1) *
       ((numRows * compiled.circuit.inlined.program.functions.length) *
-        (compiled.circuit.inlined.maxExpandDepth + 1)) ≤ 2 ^ 39 * 2 ^ 15 := by
+        (compiled.circuit.inlined.maxExpandDepth + 1)) ≤ rowCap * slopeCap := by
     rw [hlinEq]
     exact Nat.mul_le_mul hrows hSlopeCap
   omega
 
-/-- Static `minFuel ≥ 2 ^ 55` discharge lemma for the `InlineFuse` clock bound (`H4` + `H6`). -/
-theorem ixvmInlineFuseClockBound_le_two_pow_55 {moduleProg : Aiur.Modules.Program G}
+/-- Specialized `minFuel ≥ 2 ^ 55` discharge lemma (`H6`): instantiates
+`ixvmGroupedClockBound_le_of_rowCap` at `rowCap = 2 ^ 39`, `slopeCap = 2 ^ 15`, `slackCap = 2 ^ 54`.
+
+Scope note (`A1b-11`): `hSlopeCap` is purely static, whereas `hSlackCap` depends on the trace ROM
+via `romValDepthBound (decodedTraceROM compiled rom)` whenever `ptrSlope > 0` (and is purely
+static when `ptrSlope = 0`). For circuits whose slope exceeds `2^15`, use the parametric
+`ixvmGroupedClockBound_le_of_rowCap`. -/
+theorem ixvmGroupedClockBound_le_two_pow_55 {moduleProg : Aiur.Modules.Program G}
     {prepared : Aiur.Modules.Prepared moduleProg}
     (compiled : Aiur.Optimized.ModulesArtifact prepared)
-    (rom : Aiur.WidthROM G) {u32D numRows bindSlope bindSlack ptrSlope ptrSlack minFuel : Nat}
+    (rom : Aiur.WidthROM G) {numRows bindSlope bindSlack ptrSlope ptrSlack minFuel : Nat}
     (hrows : numRows ≤ 2 ^ 39)
     (hminFuel : 2 ^ 55 ≤ minFuel)
-    (hSlopeCap : 8 * (bindSlope + 1) * compiled.circuit.inlined.program.functions.length *
+    (hSlopeCap : (bindSlope + 1) * compiled.circuit.inlined.program.functions.length *
       (compiled.circuit.inlined.maxExpandDepth + 1) ≤ 2 ^ 15)
-    (hSlackCap : (bindSlope + 1) * (8 * compiled.circuit.inlined.maxExpandDepth + 15 * u32D + 22) +
+    (hSlackCap : (bindSlope + 1) * compiled.circuit.inlined.maxExpandDepth +
       Nat.max bindSlack (ptrSlope * romValDepthBound (decodedTraceROM compiled rom) + ptrSlack) ≤
       2 ^ 54) :
+    ixvmGroupedClockBound compiled rom numRows bindSlope bindSlack ptrSlope ptrSlack ≤ minFuel :=
+  ixvmGroupedClockBound_le_of_rowCap compiled rom hrows hSlopeCap hSlackCap
+    (Nat.le_trans (by decide : 2 ^ 39 * 2 ^ 15 + 2 ^ 54 ≤ 2 ^ 55) hminFuel)
+
+/-- Parametric row-cap fuel discharge lemma for the `InlineFuse` clock bound (`H4` + `H6` / `A1b-5`):
+for any `(rowCap, slopeCap, slackCap)` satisfying `rowCap * slopeCap + slackCap ≤ minFuel`,
+discharges `ixvmInlineFuseClockBound ... ≤ minFuel` without fixing a hardcoded `2^15` slope cap.
+
+Scope note (`A1b-11`): `hSlopeCap` is purely static (compile-time); `hSlackCap` depends on the
+trace ROM via `romValDepthBound (decodedTraceROM compiled rom)` whenever `ptrSlope > 0`, and is
+purely static when `ptrSlope = 0`. -/
+theorem ixvmInlineFuseClockBound_le_of_rowCap {moduleProg : Aiur.Modules.Program G}
+    {prepared : Aiur.Modules.Prepared moduleProg}
+    (compiled : Aiur.Optimized.ModulesArtifact prepared)
+    (rom : Aiur.WidthROM G)
+    {u32D numRows bindSlope bindSlack ptrSlope ptrSlack rowCap slopeCap slackCap minFuel : Nat}
+    (hrows : numRows ≤ rowCap)
+    (hSlopeCap : 8 * (bindSlope + 1) * compiled.circuit.inlined.program.functions.length *
+      (compiled.circuit.inlined.maxExpandDepth + 1) ≤ slopeCap)
+    (hSlackCap : (bindSlope + 1) * (8 * compiled.circuit.inlined.maxExpandDepth + 15 * u32D + 22) +
+      Nat.max bindSlack (ptrSlope * romValDepthBound (decodedTraceROM compiled rom) + ptrSlack) ≤
+      slackCap)
+    (hBudget : rowCap * slopeCap + slackCap ≤ minFuel) :
     ixvmInlineFuseClockBound compiled rom u32D numRows bindSlope bindSlack ptrSlope ptrSlack ≤
       minFuel := by
   unfold ixvmInlineFuseClockBound inlineFuseDepthBound groupedCircuitDepth
@@ -1453,10 +1571,32 @@ theorem ixvmInlineFuseClockBound_le_two_pow_55 {moduleProg : Aiur.Modules.Progra
       Nat.mul_assoc numRows, Nat.mul_assoc numRows]
   have hlinLe : (bindSlope + 1) *
       (8 * ((numRows * compiled.circuit.inlined.program.functions.length) *
-        (compiled.circuit.inlined.maxExpandDepth + 1))) ≤ 2 ^ 39 * 2 ^ 15 := by
+        (compiled.circuit.inlined.maxExpandDepth + 1))) ≤ rowCap * slopeCap := by
     rw [hlinEq]
     exact Nat.mul_le_mul hrows hSlopeCap
   omega
+
+/-- Specialized `minFuel ≥ 2 ^ 55` discharge lemma for the `InlineFuse` clock bound (`H4` + `H6`).
+
+Scope note (`A1b-11`): `hSlopeCap` is purely static, whereas `hSlackCap` depends on the trace ROM
+via `romValDepthBound (decodedTraceROM compiled rom)` whenever `ptrSlope > 0` (and is purely
+static when `ptrSlope = 0`). For circuits whose fused slope exceeds `2^15`, use the parametric
+`ixvmInlineFuseClockBound_le_of_rowCap`. -/
+theorem ixvmInlineFuseClockBound_le_two_pow_55 {moduleProg : Aiur.Modules.Program G}
+    {prepared : Aiur.Modules.Prepared moduleProg}
+    (compiled : Aiur.Optimized.ModulesArtifact prepared)
+    (rom : Aiur.WidthROM G) {u32D numRows bindSlope bindSlack ptrSlope ptrSlack minFuel : Nat}
+    (hrows : numRows ≤ 2 ^ 39)
+    (hminFuel : 2 ^ 55 ≤ minFuel)
+    (hSlopeCap : 8 * (bindSlope + 1) * compiled.circuit.inlined.program.functions.length *
+      (compiled.circuit.inlined.maxExpandDepth + 1) ≤ 2 ^ 15)
+    (hSlackCap : (bindSlope + 1) * (8 * compiled.circuit.inlined.maxExpandDepth + 15 * u32D + 22) +
+      Nat.max bindSlack (ptrSlope * romValDepthBound (decodedTraceROM compiled rom) + ptrSlack) ≤
+      2 ^ 54) :
+    ixvmInlineFuseClockBound compiled rom u32D numRows bindSlope bindSlack ptrSlope ptrSlack ≤
+      minFuel :=
+  ixvmInlineFuseClockBound_le_of_rowCap compiled rom hrows hSlopeCap hSlackCap
+    (Nat.le_trans (by decide : 2 ^ 39 * 2 ^ 15 + 2 ^ 54 ≤ 2 ^ 55) hminFuel)
 
 /-- **Primary Goldilocks End-to-End `ixvmC_sound` Theorem (Call-Depth-Relative Bounds & ROM Pigeonhole):**
 Given an accepted Goldilocks grouped depth-checked circuit trace for `Prog::<entryName>(d0..d7)`
@@ -1565,9 +1705,94 @@ theorem ixvmC_sound (V : Type w) [Ix.Kernel.SetTheory V]
   have hv := verify_eq_one_of_fir_run_one hFront hsrc hexpFront hCD3 hKeys hHints hdLt' hrunFront
   exact ⟨p, ixvmKernelConclusion_of_verify_eq_one V hdLt' hKeys hHints hv⟩
 
-/-- **Static `minFuel ≥ 2 ^ 55` Corollary of `ixvmC_sound` (`H6`):**
-Automatically discharges `hfuel` from the circuit row bound `rows.length ≤ 2 ^ 39` whenever
-`2 ^ 55 ≤ minFuel` and the static slope/slack bounds hold. -/
+/-- **Parametric Row-Cap Corollary of `ixvmC_sound` (`H6` / `A1b-5`):**
+Automatically discharges `hfuel` for ANY `(rowCap, slopeCap, slackCap)` with `rowCap ≤ 2 ^ 39`
+and `rowCap * slopeCap + slackCap ≤ minFuel`, removing the hardcoded `2^15` slope bottleneck.
+
+Scope note (`A1b-11`): `hSlopeCap` is purely static (compile-time); `hSlackCap` depends on the
+trace ROM via `romValDepthBound (decodedTraceROM compiled rom)` whenever `ptrSlope > 0`, and is
+purely static when `ptrSlope = 0`. -/
+theorem ixvmC_sound_of_rowCap (V : Type w) [Ix.Kernel.SetTheory V]
+    {P0 P1 P2 P3 P4 : Program}
+    {fuelPlan : FuelErase.FuelPlan} {minFuel : Nat} {isDead : CtorKey → Nat → Bool}
+    {origOf : Array FunId}
+    (hc : FirChain P0 P1 P2 P3 P4 fuelPlan minFuel isDead origOf)
+    {cert : ShapeCert} {sched : CircuitSchedule}
+    {lp : LoweredProgram} {bigPlan : BigNatPlan}
+    {bindings : List (FunId × String)}
+    {moduleProg : Aiur.Modules.Program G}
+    {id : String → Except String Nat}
+    (prepared : Aiur.Modules.Prepared moduleProg)
+    (lw : BigLoweredWorld P4 cert sched lp bigPlan prepared.environment.source.world
+      (bindings.map Prod.fst))
+    (hbc : bigCoreProgram P4 cert bigPlan = true)
+    (hix : IxVMIOWorld prepared.environment.source.world)
+    (compiled : Aiur.Optimized.ModulesArtifact prepared)
+    (physical : Aiur.Optimized.Physical.Prepared compiled.circuit.artifact)
+    {cfg : Aiur.Optimized.Depth.Config}
+    (certified : Aiur.Optimized.Physical.Prepared.DepthCertified compiled.circuit physical cfg)
+    (bits : cfg.bits ≤ 24)
+    (groupPlan : Aiur.Optimized.Grouping.Plan (Aiur.Optimized.Depth.system cfg physical.system) id)
+    (activated : groupPlan.WellFormedActivation)
+    {external entryName : String}
+    {entry : Aiur.Modules.Selection moduleProg prepared.environment.assembly.instances}
+    (selected : prepared.find? external = some entry)
+    (hname : entry.resolved.name = qualified entryName)
+    {root : FunId} {fd : Fun} (hfun : P4.fun? root = some fd) (hsz : root < P4.size)
+    (hplan : fuelPlan.get? root = none) (hexp0 : root ∈ P0.exports)
+    (desc : ParamsDesc) (hdesc : desc.matches P4 cert root = true)
+    (hclean : paramsBigRepClean P4 cert bigPlan desc root = true)
+    (hentry : WorldHasFn prepared.environment.source.world (qualified entryName)
+      paramsEntryParamNames (Lower.qualifyExprF G (paramsEntryBody desc (funName root))))
+    (hreaders : ParamsReadersWorld prepared.environment.source.world desc)
+    {recheckCfg : IxCC.Recheck.Config} {Psrc : IxCC.Src.Program} {recheckCert : IxCC.Recheck.Cert}
+    {front : IxCC.Recheck.FrontFir} {rootIdx : Nat}
+    {rootAddr : IxCC.Ixon.Address} {srcRoot : IxCC.Src.CId}
+    (hFront : IxCC.Recheck.runFir recheckCfg Psrc recheckCert = .ok front)
+    (hP0 : front.fir = P0)
+    (hsrc : front.src.roots[rootIdx]? = some (rootAddr, srcRoot))
+    (hexpFront : front.fir.exports[rootIdx]? = some root)
+    (hCD3 : CD3RootAgreement recheckCfg Psrc recheckCert front rootIdx srcRoot desc P4)
+    {rom : Aiur.WidthROM G} (valid : rom.Valid)
+    {d0 d1 d2 d3 d4 d5 d6 d7 : G}
+    {wires : List (Aiur.WireValue G)} {output : Aiur.WireValue G}
+    (signed : Aiur.Circuit.Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    {rootMsg : Aiur.Circuit.Message G}
+    (rooted : Aiur.Optimized.Depth.erase cfg rootMsg =
+      Aiur.Circuit.Erasure.message compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    (outside : rootMsg.channel ∉ cfg.names)
+    {rows : List (Aiur.Circuit.WeightedRow G)}
+    {bindSlope bindSlack ptrSlope ptrSlack rowCap slopeCap slackCap : Nat}
+    (hrows : rows.length ≤ rowCap)
+    (hRowCapLe39 : rowCap ≤ 2 ^ 39)
+    (checked : groupPlan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) rootMsg rows = .ok ())
+    (arguments : Aiur.DecodesValues compiled.specialized.program.enums wires
+      (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7].map Aiur.Value.field)))
+    (decoded : output.decode compiled.specialized.program.enums = some (.tuple []))
+    (hbud : BigPtrEqClockBudgetRelative P4 cert sched bigPlan ptrSlope ptrSlack)
+    (hBound : bigPlan.isEmpty = false → ∀ g chip, (g, chip) ∈ bindings →
+      BigBoundSoundRelative P4 cert bigPlan prepared.environment.source.world g chip
+        bindSlope bindSlack)
+    (hEmpty : bigPlan.isEmpty = true → bindings = [])
+    (hSlopeCap : (bindSlope + 1) * compiled.circuit.inlined.program.functions.length *
+      (compiled.circuit.inlined.maxExpandDepth + 1) ≤ slopeCap)
+    (hSlackCap : (bindSlope + 1) * compiled.circuit.inlined.maxExpandDepth +
+      Nat.max bindSlack (ptrSlope * romValDepthBound (decodedTraceROM compiled rom) + ptrSlack) ≤
+      slackCap)
+    (hBudget : rowCap * slopeCap + slackCap ≤ minFuel) :
+    ∃ p : ParamsEntry.VerifyParams,
+      IxVMKernelConclusion V p (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7) :=
+  ixvmC_sound V hc prepared lw hbc hix compiled physical certified bits groupPlan activated
+    selected hname hfun hsz hplan hexp0 desc hdesc hclean hentry hreaders hFront hP0 hsrc
+    hexpFront hCD3 valid signed rooted outside (hrows.trans hRowCapLe39) checked arguments decoded
+    hbud hBound hEmpty
+    (ixvmGroupedClockBound_le_of_rowCap compiled rom hrows hSlopeCap hSlackCap hBudget)
+
+/-- **Specialized `minFuel ≥ 2 ^ 55` Corollary of `ixvmC_sound` (`H6`):**
+Discharges `hfuel` from `rows.length ≤ 2 ^ 39` when `2 ^ 55 ≤ minFuel`, the static slope cap
+`≤ 2^15` holds, and `hSlackCap ≤ 2^54` holds (note `A1b-11`: `hSlackCap` depends on the trace ROM
+via `romValDepthBound (decodedTraceROM compiled rom)` whenever `ptrSlope > 0`, and is purely static
+when `ptrSlope = 0`). For larger circuit slopes, use `ixvmC_sound_of_rowCap`. -/
 theorem ixvmC_sound_of_minFuel55 (V : Type w) [Ix.Kernel.SetTheory V]
     {P0 P1 P2 P3 P4 : Program}
     {fuelPlan : FuelErase.FuelPlan} {minFuel : Nat} {isDead : CtorKey → Nat → Bool}
@@ -1889,7 +2114,105 @@ theorem ixvmC_sound_inlineFuse (V : Type w) [Ix.Kernel.SetTheory V]
   have hv := verify_eq_one_of_fir_run_one hFront hsrc hexpFront hCD3 hKeys hHints hdLt' hrunFront
   exact ⟨p, ixvmKernelConclusion_of_verify_eq_one V hdLt' hKeys hHints hv⟩
 
-/-- **Static `minFuel ≥ 2 ^ 55` Corollary of `ixvmC_sound_inlineFuse` (`H4` + `H5` + `H6`).** -/
+/-- **Parametric Row-Cap Corollary of `ixvmC_sound_inlineFuse` (`H4` + `H5` + `H6` / `A1b-5`):**
+Discharges `hfuel` for any `(rowCap, slopeCap, slackCap)` with `rowCap ≤ 2 ^ 39` and
+`rowCap * slopeCap + slackCap ≤ minFuel`, removing the hardcoded `2^15` slope bottleneck.
+
+Scope note (`A1b-11`): `hSlopeCap` is purely static (compile-time); `hSlackCap` depends on the
+trace ROM via `romValDepthBound (decodedTraceROM compiled rom)` whenever `ptrSlope > 0`, and is
+purely static when `ptrSlope = 0`. -/
+theorem ixvmC_sound_inlineFuse_of_rowCap (V : Type w) [Ix.Kernel.SetTheory V]
+    {P0 P1 P2 P3 P4 : Program}
+    {fuelPlan : FuelErase.FuelPlan} {minFuel : Nat} {isDead : CtorKey → Nat → Bool}
+    {origOf : Array FunId}
+    (hc : FirChain P0 P1 P2 P3 P4 fuelPlan minFuel isDead origOf)
+    {cert : ShapeCert} {sched : CircuitSchedule}
+    {lpOrig lpRun : LoweredProgram} {bigPlan : BigNatPlan}
+    {bindings : List (FunId × String)} {roots : List String}
+    {moduleProg : Aiur.Modules.Program G}
+    {id : String → Except String Nat}
+    (prepared : Aiur.Modules.Prepared moduleProg)
+    (hlow : lowerProgramWithBigNat P4 cert sched = .ok (lpOrig, bigPlan))
+    (hbc : bigCoreProgram P4 cert bigPlan = true)
+    (hRunTier : lpRun.tier = lpOrig.tier)
+    (hRunSub : ∀ g ∈ lpOrig.program.functions,
+      isUnboundFnName (bindings.map Prod.fst) g.name → g ∈ lpRun.program.functions)
+    (hKp : bigPlan.isEmpty = false →
+      KernelPrimSpec.checkKernelPrimWorld prepared.environment.source = true)
+    (hix : IxVMIOWorld prepared.environment.source.world)
+    (hdrv : checkInlineFuseDriver prepared.environment.source roots lpRun = true)
+    {u32D bindSlope bindSlack ptrSlope ptrSlack rowCap slopeCap slackCap : Nat}
+    (spec0 : U32WorldSpecBounded
+      (unfusedWorld prepared.environment.source.world lpRun.program.functions) u32D)
+    (compiled : Aiur.Optimized.ModulesArtifact prepared)
+    (physical : Aiur.Optimized.Physical.Prepared compiled.circuit.artifact)
+    {cfg : Aiur.Optimized.Depth.Config}
+    (certified : Aiur.Optimized.Physical.Prepared.DepthCertified compiled.circuit physical cfg)
+    (bits : cfg.bits ≤ 24)
+    (groupPlan : Aiur.Optimized.Grouping.Plan (Aiur.Optimized.Depth.system cfg physical.system) id)
+    (activated : groupPlan.WellFormedActivation)
+    {external entryName : String}
+    {entry : Aiur.Modules.Selection moduleProg prepared.environment.assembly.instances}
+    (selected : prepared.find? external = some entry)
+    (hname : entry.resolved.name = qualified entryName)
+    {root : FunId} {fd : Fun} (hfun : P4.fun? root = some fd) (hsz : root < P4.size)
+    (hplan : fuelPlan.get? root = none) (hexp0 : root ∈ P0.exports)
+    (desc : ParamsDesc) (hdesc : desc.matches P4 cert root = true)
+    (hclean : paramsBigRepClean P4 cert bigPlan desc root = true)
+    (hEntryMem : paramsEntryFn desc entryName (funName root) ∈ lpRun.program.functions)
+    (hR1 : streamToDataByteListFn desc.byteListDesc ∈ lpRun.program.functions)
+    (hR2 : checkU32Fn ∈ lpRun.program.functions)
+    (hR3 : readDigestFn desc ∈ lpRun.program.functions)
+    (hR4 : readKeyedBytesFn desc ∈ lpRun.program.functions)
+    (hR5 : readKeyedTagsFn desc ∈ lpRun.program.functions)
+    (hR6 : readParamsFn desc ∈ lpRun.program.functions)
+    (hbud : BigPtrEqClockBudgetRelative P4 cert sched bigPlan ptrSlope ptrSlack)
+    (hBound : bigPlan.isEmpty = false → ∀ g chip, (g, chip) ∈ bindings →
+      BigBoundSoundRelative P4 cert bigPlan
+        (unfusedWorld prepared.environment.source.world lpRun.program.functions) g chip
+        bindSlope bindSlack)
+    (hEmpty : bigPlan.isEmpty = true → bindings = [])
+    {recheckCfg : IxCC.Recheck.Config} {Psrc : IxCC.Src.Program} {recheckCert : IxCC.Recheck.Cert}
+    {front : IxCC.Recheck.FrontFir} {rootIdx : Nat}
+    {rootAddr : IxCC.Ixon.Address} {srcRoot : IxCC.Src.CId}
+    (hFront : IxCC.Recheck.runFir recheckCfg Psrc recheckCert = .ok front)
+    (hP0 : front.fir = P0)
+    (hsrc : front.src.roots[rootIdx]? = some (rootAddr, srcRoot))
+    (hexpFront : front.fir.exports[rootIdx]? = some root)
+    (hCD3 : CD3RootAgreement recheckCfg Psrc recheckCert front rootIdx srcRoot desc P4)
+    {rom : Aiur.WidthROM G} (valid : rom.Valid)
+    {d0 d1 d2 d3 d4 d5 d6 d7 : G}
+    {wires : List (Aiur.WireValue G)} {output : Aiur.WireValue G}
+    (signed : Aiur.Circuit.Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    {rootMsg : Aiur.Circuit.Message G}
+    (rooted : Aiur.Optimized.Depth.erase cfg rootMsg =
+      Aiur.Circuit.Erasure.message compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    (outside : rootMsg.channel ∉ cfg.names)
+    {rows : List (Aiur.Circuit.WeightedRow G)}
+    (bound : rows.length ≤ rowCap)
+    (hRowCapLe39 : rowCap ≤ 2 ^ 39)
+    (checked : groupPlan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) rootMsg rows = .ok ())
+    (arguments : Aiur.DecodesValues compiled.specialized.program.enums wires
+      (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7].map Aiur.Value.field)))
+    (decoded : output.decode compiled.specialized.program.enums = some (.tuple []))
+    (hSlopeCap : 8 * (bindSlope + 1) * compiled.circuit.inlined.program.functions.length *
+      (compiled.circuit.inlined.maxExpandDepth + 1) ≤ slopeCap)
+    (hSlackCap : (bindSlope + 1) * (8 * compiled.circuit.inlined.maxExpandDepth + 15 * u32D + 22) +
+      Nat.max bindSlack (ptrSlope * romValDepthBound (decodedTraceROM compiled rom) + ptrSlack) ≤
+      slackCap)
+    (hBudget : rowCap * slopeCap + slackCap ≤ minFuel) :
+    ∃ p : ParamsEntry.VerifyParams,
+      IxVMKernelConclusion V p (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7) :=
+  ixvmC_sound_inlineFuse V hc prepared hlow hbc hRunTier hRunSub hKp hix hdrv spec0 compiled
+    physical certified bits groupPlan activated selected hname hfun hsz hplan hexp0 desc hdesc
+    hclean hEntryMem hR1 hR2 hR3 hR4 hR5 hR6 hbud hBound hEmpty hFront hP0 hsrc hexpFront hCD3
+    valid signed rooted outside (bound.trans hRowCapLe39) checked arguments decoded
+    (ixvmInlineFuseClockBound_le_of_rowCap compiled rom bound hSlopeCap hSlackCap hBudget)
+
+/-- **Specialized `minFuel ≥ 2 ^ 55` Corollary of `ixvmC_sound_inlineFuse` (`H4` + `H5` + `H6`).**
+Scope note (`A1b-11`): `hSlopeCap` is purely static, whereas `hSlackCap` depends on the trace ROM
+via `romValDepthBound (decodedTraceROM compiled rom)` whenever `ptrSlope > 0` (and is purely static
+when `ptrSlope = 0`). For larger fused circuit slopes, use `ixvmC_sound_inlineFuse_of_rowCap`. -/
 theorem ixvmC_sound_inlineFuse_of_minFuel55 (V : Type w) [Ix.Kernel.SetTheory V]
     {P0 P1 P2 P3 P4 : Program}
     {fuelPlan : FuelErase.FuelPlan} {minFuel : Nat} {isDead : CtorKey → Nat → Bool}
@@ -2084,6 +2407,403 @@ theorem ixvmC_sound_inlineFuse_except (V : Type w) [Ix.Kernel.SetTheory V]
     rwa [hP0]
   have hv := verify_eq_one_of_fir_run_one hFront hsrc hexpFront hCD3 hKeys hHints hdLt' hrunFront
   exact ⟨p, ixvmKernelConclusion_of_verify_eq_one V hdLt' hKeys hHints hv⟩
+
+/-- **Parametric Row-Cap Corollary of `ixvmC_sound_inlineFuse_except` (`A1-7` + `H4` + `H5` + `H6` / `A1b-5`).**
+Scope note (`A1b-11`): `hSlopeCap` is purely static; `hSlackCap` depends on the trace ROM via
+`romValDepthBound (decodedTraceROM compiled rom)` whenever `ptrSlope > 0` (and is purely static
+when `ptrSlope = 0`). -/
+theorem ixvmC_sound_inlineFuse_except_of_rowCap (V : Type w) [Ix.Kernel.SetTheory V]
+    {skip : List String}
+    {P0 P1 P2 P3 P4 : Program}
+    {fuelPlan : FuelErase.FuelPlan} {minFuel : Nat} {isDead : CtorKey → Nat → Bool}
+    {origOf : Array FunId}
+    (hc : FirChain P0 P1 P2 P3 P4 fuelPlan minFuel isDead origOf)
+    {cert : ShapeCert} {sched : CircuitSchedule}
+    {lpOrig lpRun : LoweredProgram} {bigPlan : BigNatPlan}
+    {bindings : List (FunId × String)} {roots : List String}
+    {moduleProg : Aiur.Modules.Program G}
+    {id : String → Except String Nat}
+    (prepared : Aiur.Modules.Prepared moduleProg)
+    (hlow : lowerProgramWithBigNat P4 cert sched = .ok (lpOrig, bigPlan))
+    (hbc : bigCoreProgram P4 cert bigPlan = true)
+    (hRunTier : lpRun.tier = lpOrig.tier)
+    (hRunSub : ∀ g ∈ lpOrig.program.functions,
+      isUnboundFnName (bindings.map Prod.fst) g.name → g ∈ lpRun.program.functions)
+    (hKp : bigPlan.isEmpty = false →
+      KernelPrimSpec.checkKernelPrimWorld prepared.environment.source = true)
+    (hix : IxVMIOWorld prepared.environment.source.world)
+    (hskipIO : skip.all (fun nm => !isIxVMIOQName nm) = true)
+    (hdrv : checkInlineFuseDriverExcept skip prepared.environment.source roots lpRun = true)
+    {u32D bindSlope bindSlack ptrSlope ptrSlack rowCap slopeCap slackCap : Nat}
+    (spec0 : U32WorldSpecBounded
+      (unfusedWorldExcept skip prepared.environment.source.world lpRun.program.functions) u32D)
+    (compiled : Aiur.Optimized.ModulesArtifact prepared)
+    (physical : Aiur.Optimized.Physical.Prepared compiled.circuit.artifact)
+    {cfg : Aiur.Optimized.Depth.Config}
+    (certified : Aiur.Optimized.Physical.Prepared.DepthCertified compiled.circuit physical cfg)
+    (bits : cfg.bits ≤ 24)
+    (groupPlan : Aiur.Optimized.Grouping.Plan (Aiur.Optimized.Depth.system cfg physical.system) id)
+    (activated : groupPlan.WellFormedActivation)
+    {external entryName : String}
+    {entry : Aiur.Modules.Selection moduleProg prepared.environment.assembly.instances}
+    (selected : prepared.find? external = some entry)
+    (hname : entry.resolved.name = qualified entryName)
+    {root : FunId} {fd : Fun} (hfun : P4.fun? root = some fd) (hsz : root < P4.size)
+    (hplan : fuelPlan.get? root = none) (hexp0 : root ∈ P0.exports)
+    (desc : ParamsDesc) (hdesc : desc.matches P4 cert root = true)
+    (hclean : paramsBigRepClean P4 cert bigPlan desc root = true)
+    (hEntryMem : paramsEntryFn desc entryName (funName root) ∈ lpRun.program.functions)
+    (hR1 : streamToDataByteListFn desc.byteListDesc ∈ lpRun.program.functions)
+    (hR2 : checkU32Fn ∈ lpRun.program.functions)
+    (hR3 : readDigestFn desc ∈ lpRun.program.functions)
+    (hR4 : readKeyedBytesFn desc ∈ lpRun.program.functions)
+    (hR5 : readKeyedTagsFn desc ∈ lpRun.program.functions)
+    (hR6 : readParamsFn desc ∈ lpRun.program.functions)
+    (hbud : BigPtrEqClockBudgetRelative P4 cert sched bigPlan ptrSlope ptrSlack)
+    (hBound : bigPlan.isEmpty = false → ∀ g chip, (g, chip) ∈ bindings →
+      BigBoundSoundRelative P4 cert bigPlan
+        (unfusedWorldExcept skip prepared.environment.source.world lpRun.program.functions) g chip
+        bindSlope bindSlack)
+    (hEmpty : bigPlan.isEmpty = true → bindings = [])
+    {recheckCfg : IxCC.Recheck.Config} {Psrc : IxCC.Src.Program} {recheckCert : IxCC.Recheck.Cert}
+    {front : IxCC.Recheck.FrontFir} {rootIdx : Nat}
+    {rootAddr : IxCC.Ixon.Address} {srcRoot : IxCC.Src.CId}
+    (hFront : IxCC.Recheck.runFir recheckCfg Psrc recheckCert = .ok front)
+    (hP0 : front.fir = P0)
+    (hsrc : front.src.roots[rootIdx]? = some (rootAddr, srcRoot))
+    (hexpFront : front.fir.exports[rootIdx]? = some root)
+    (hCD3 : CD3RootAgreement recheckCfg Psrc recheckCert front rootIdx srcRoot desc P4)
+    {rom : Aiur.WidthROM G} (valid : rom.Valid)
+    {d0 d1 d2 d3 d4 d5 d6 d7 : G}
+    {wires : List (Aiur.WireValue G)} {output : Aiur.WireValue G}
+    (signed : Aiur.Circuit.Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    {rootMsg : Aiur.Circuit.Message G}
+    (rooted : Aiur.Optimized.Depth.erase cfg rootMsg =
+      Aiur.Circuit.Erasure.message compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    (outside : rootMsg.channel ∉ cfg.names)
+    {rows : List (Aiur.Circuit.WeightedRow G)}
+    (bound : rows.length ≤ rowCap)
+    (hRowCapLe39 : rowCap ≤ 2 ^ 39)
+    (checked : groupPlan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) rootMsg rows = .ok ())
+    (arguments : Aiur.DecodesValues compiled.specialized.program.enums wires
+      (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7].map Aiur.Value.field)))
+    (decoded : output.decode compiled.specialized.program.enums = some (.tuple []))
+    (hSlopeCap : 8 * (bindSlope + 1) * compiled.circuit.inlined.program.functions.length *
+      (compiled.circuit.inlined.maxExpandDepth + 1) ≤ slopeCap)
+    (hSlackCap : (bindSlope + 1) * (8 * compiled.circuit.inlined.maxExpandDepth + 15 * u32D + 22) +
+      Nat.max bindSlack (ptrSlope * romValDepthBound (decodedTraceROM compiled rom) + ptrSlack) ≤
+      slackCap)
+    (hBudget : rowCap * slopeCap + slackCap ≤ minFuel) :
+    ∃ p : ParamsEntry.VerifyParams,
+      IxVMKernelConclusion V p (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7) :=
+  ixvmC_sound_inlineFuse_except V hc prepared hlow hbc hRunTier hRunSub hKp hix hskipIO hdrv spec0
+    compiled physical certified bits groupPlan activated selected hname hfun hsz hplan hexp0 desc
+    hdesc hclean hEntryMem hR1 hR2 hR3 hR4 hR5 hR6 hbud hBound hEmpty hFront hP0 hsrc hexpFront
+    hCD3 valid signed rooted outside (bound.trans hRowCapLe39) checked arguments decoded
+    (ixvmInlineFuseClockBound_le_of_rowCap compiled rom bound hSlopeCap hSlackCap hBudget)
+
+/-- **Specialized `minFuel ≥ 2 ^ 55` Corollary of `ixvmC_sound_inlineFuse_except` (`A1-7` + `H4` + `H5` + `H6`).**
+Scope note (`A1b-11`): `hSlopeCap` is purely static; `hSlackCap` depends on the trace ROM via
+`romValDepthBound (decodedTraceROM compiled rom)` whenever `ptrSlope > 0` (and is purely static
+when `ptrSlope = 0`). -/
+theorem ixvmC_sound_inlineFuse_except_of_minFuel55 (V : Type w) [Ix.Kernel.SetTheory V]
+    {skip : List String}
+    {P0 P1 P2 P3 P4 : Program}
+    {fuelPlan : FuelErase.FuelPlan} {minFuel : Nat} {isDead : CtorKey → Nat → Bool}
+    {origOf : Array FunId}
+    (hc : FirChain P0 P1 P2 P3 P4 fuelPlan minFuel isDead origOf)
+    {cert : ShapeCert} {sched : CircuitSchedule}
+    {lpOrig lpRun : LoweredProgram} {bigPlan : BigNatPlan}
+    {bindings : List (FunId × String)} {roots : List String}
+    {moduleProg : Aiur.Modules.Program G}
+    {id : String → Except String Nat}
+    (prepared : Aiur.Modules.Prepared moduleProg)
+    (hlow : lowerProgramWithBigNat P4 cert sched = .ok (lpOrig, bigPlan))
+    (hbc : bigCoreProgram P4 cert bigPlan = true)
+    (hRunTier : lpRun.tier = lpOrig.tier)
+    (hRunSub : ∀ g ∈ lpOrig.program.functions,
+      isUnboundFnName (bindings.map Prod.fst) g.name → g ∈ lpRun.program.functions)
+    (hKp : bigPlan.isEmpty = false →
+      KernelPrimSpec.checkKernelPrimWorld prepared.environment.source = true)
+    (hix : IxVMIOWorld prepared.environment.source.world)
+    (hskipIO : skip.all (fun nm => !isIxVMIOQName nm) = true)
+    (hdrv : checkInlineFuseDriverExcept skip prepared.environment.source roots lpRun = true)
+    {u32D bindSlope bindSlack ptrSlope ptrSlack : Nat}
+    (spec0 : U32WorldSpecBounded
+      (unfusedWorldExcept skip prepared.environment.source.world lpRun.program.functions) u32D)
+    (compiled : Aiur.Optimized.ModulesArtifact prepared)
+    (physical : Aiur.Optimized.Physical.Prepared compiled.circuit.artifact)
+    {cfg : Aiur.Optimized.Depth.Config}
+    (certified : Aiur.Optimized.Physical.Prepared.DepthCertified compiled.circuit physical cfg)
+    (bits : cfg.bits ≤ 24)
+    (groupPlan : Aiur.Optimized.Grouping.Plan (Aiur.Optimized.Depth.system cfg physical.system) id)
+    (activated : groupPlan.WellFormedActivation)
+    {external entryName : String}
+    {entry : Aiur.Modules.Selection moduleProg prepared.environment.assembly.instances}
+    (selected : prepared.find? external = some entry)
+    (hname : entry.resolved.name = qualified entryName)
+    {root : FunId} {fd : Fun} (hfun : P4.fun? root = some fd) (hsz : root < P4.size)
+    (hplan : fuelPlan.get? root = none) (hexp0 : root ∈ P0.exports)
+    (desc : ParamsDesc) (hdesc : desc.matches P4 cert root = true)
+    (hclean : paramsBigRepClean P4 cert bigPlan desc root = true)
+    (hEntryMem : paramsEntryFn desc entryName (funName root) ∈ lpRun.program.functions)
+    (hR1 : streamToDataByteListFn desc.byteListDesc ∈ lpRun.program.functions)
+    (hR2 : checkU32Fn ∈ lpRun.program.functions)
+    (hR3 : readDigestFn desc ∈ lpRun.program.functions)
+    (hR4 : readKeyedBytesFn desc ∈ lpRun.program.functions)
+    (hR5 : readKeyedTagsFn desc ∈ lpRun.program.functions)
+    (hR6 : readParamsFn desc ∈ lpRun.program.functions)
+    (hbud : BigPtrEqClockBudgetRelative P4 cert sched bigPlan ptrSlope ptrSlack)
+    (hBound : bigPlan.isEmpty = false → ∀ g chip, (g, chip) ∈ bindings →
+      BigBoundSoundRelative P4 cert bigPlan
+        (unfusedWorldExcept skip prepared.environment.source.world lpRun.program.functions) g chip
+        bindSlope bindSlack)
+    (hEmpty : bigPlan.isEmpty = true → bindings = [])
+    {recheckCfg : IxCC.Recheck.Config} {Psrc : IxCC.Src.Program} {recheckCert : IxCC.Recheck.Cert}
+    {front : IxCC.Recheck.FrontFir} {rootIdx : Nat}
+    {rootAddr : IxCC.Ixon.Address} {srcRoot : IxCC.Src.CId}
+    (hFront : IxCC.Recheck.runFir recheckCfg Psrc recheckCert = .ok front)
+    (hP0 : front.fir = P0)
+    (hsrc : front.src.roots[rootIdx]? = some (rootAddr, srcRoot))
+    (hexpFront : front.fir.exports[rootIdx]? = some root)
+    (hCD3 : CD3RootAgreement recheckCfg Psrc recheckCert front rootIdx srcRoot desc P4)
+    {rom : Aiur.WidthROM G} (valid : rom.Valid)
+    {d0 d1 d2 d3 d4 d5 d6 d7 : G}
+    {wires : List (Aiur.WireValue G)} {output : Aiur.WireValue G}
+    (signed : Aiur.Circuit.Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    {rootMsg : Aiur.Circuit.Message G}
+    (rooted : Aiur.Optimized.Depth.erase cfg rootMsg =
+      Aiur.Circuit.Erasure.message compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    (outside : rootMsg.channel ∉ cfg.names)
+    {rows : List (Aiur.Circuit.WeightedRow G)}
+    (bound : rows.length ≤ 2 ^ 39)
+    (checked : groupPlan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) rootMsg rows = .ok ())
+    (arguments : Aiur.DecodesValues compiled.specialized.program.enums wires
+      (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7].map Aiur.Value.field)))
+    (decoded : output.decode compiled.specialized.program.enums = some (.tuple []))
+    (hminFuel : 2 ^ 55 ≤ minFuel)
+    (hSlopeCap : 8 * (bindSlope + 1) * compiled.circuit.inlined.program.functions.length *
+      (compiled.circuit.inlined.maxExpandDepth + 1) ≤ 2 ^ 15)
+    (hSlackCap : (bindSlope + 1) * (8 * compiled.circuit.inlined.maxExpandDepth + 15 * u32D + 22) +
+      Nat.max bindSlack (ptrSlope * romValDepthBound (decodedTraceROM compiled rom) + ptrSlack) ≤
+      2 ^ 54) :
+    ∃ p : ParamsEntry.VerifyParams,
+      IxVMKernelConclusion V p (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7) :=
+  ixvmC_sound_inlineFuse_except V hc prepared hlow hbc hRunTier hRunSub hKp hix hskipIO hdrv spec0
+    compiled physical certified bits groupPlan activated selected hname hfun hsz hplan hexp0 desc
+    hdesc hclean hEntryMem hR1 hR2 hR3 hR4 hR5 hR6 hbud hBound hEmpty hFront hP0 hsrc hexpFront
+    hCD3 valid signed rooted outside bound checked arguments decoded
+    (ixvmInlineFuseClockBound_le_two_pow_55 compiled rom bound hminFuel hSlopeCap hSlackCap)
+
+/-- **Aliased Canonical Entry (`IxVM::verify_claim`) `InlineFuse` Headline (`A1b-8` + `A1-7` + `H4` + `H5`):**
+Lifts an accepted grouped depth-checked circuit trace whose selected entry is an external
+passthrough alias wrapper `entry.resolved.name` (such as `"IxVM::verify_claim"` emitted by
+`CompressionIntrinsics.aliasEntry ... (some "IxVM::verify_claim") false`, exempted in `skip`)
+forwarding `paramsEntryParamNames` directly to `Prog::<entryName>` without requiring
+`entry.resolved.name = qualified entryName`. Peels the single alias call via `evalFnN_alias_step`
+and preserves the exact `ixvmInlineFuseClockBound` budget. -/
+theorem ixvmC_sound_inlineFuse_except_alias (V : Type w) [Ix.Kernel.SetTheory V]
+    {skip : List String}
+    {P0 P1 P2 P3 P4 : Program}
+    {fuelPlan : FuelErase.FuelPlan} {minFuel : Nat} {isDead : CtorKey → Nat → Bool}
+    {origOf : Array FunId}
+    (hc : FirChain P0 P1 P2 P3 P4 fuelPlan minFuel isDead origOf)
+    {cert : ShapeCert} {sched : CircuitSchedule}
+    {lpOrig lpRun : LoweredProgram} {bigPlan : BigNatPlan}
+    {bindings : List (FunId × String)} {roots : List String}
+    {moduleProg : Aiur.Modules.Program G}
+    {id : String → Except String Nat}
+    (prepared : Aiur.Modules.Prepared moduleProg)
+    (hlow : lowerProgramWithBigNat P4 cert sched = .ok (lpOrig, bigPlan))
+    (hbc : bigCoreProgram P4 cert bigPlan = true)
+    (hRunTier : lpRun.tier = lpOrig.tier)
+    (hRunSub : ∀ g ∈ lpOrig.program.functions,
+      isUnboundFnName (bindings.map Prod.fst) g.name → g ∈ lpRun.program.functions)
+    (hKp : bigPlan.isEmpty = false →
+      KernelPrimSpec.checkKernelPrimWorld prepared.environment.source = true)
+    (hix : IxVMIOWorld prepared.environment.source.world)
+    (hskipIO : skip.all (fun nm => !isIxVMIOQName nm) = true)
+    (hdrv : checkInlineFuseDriverExcept skip prepared.environment.source roots lpRun = true)
+    {u32D bindSlope bindSlack ptrSlope ptrSlack : Nat}
+    (spec0 : U32WorldSpecBounded
+      (unfusedWorldExcept skip prepared.environment.source.world lpRun.program.functions) u32D)
+    (compiled : Aiur.Optimized.ModulesArtifact prepared)
+    (physical : Aiur.Optimized.Physical.Prepared compiled.circuit.artifact)
+    {cfg : Aiur.Optimized.Depth.Config}
+    (certified : Aiur.Optimized.Physical.Prepared.DepthCertified compiled.circuit physical cfg)
+    (bits : cfg.bits ≤ 24)
+    (groupPlan : Aiur.Optimized.Grouping.Plan (Aiur.Optimized.Depth.system cfg physical.system) id)
+    (activated : groupPlan.WellFormedActivation)
+    {external entryName : String}
+    {entry : Aiur.Modules.Selection moduleProg prepared.environment.assembly.instances}
+    (selected : prepared.find? external = some entry)
+    (hAlias : WorldHasFn prepared.environment.source.world entry.resolved.name paramsEntryParamNames
+      (.call (qualified entryName) (some []) (paramsEntryParamNames.map .var)))
+    {root : FunId} {fd : Fun} (hfun : P4.fun? root = some fd) (hsz : root < P4.size)
+    (hplan : fuelPlan.get? root = none) (hexp0 : root ∈ P0.exports)
+    (desc : ParamsDesc) (hdesc : desc.matches P4 cert root = true)
+    (hclean : paramsBigRepClean P4 cert bigPlan desc root = true)
+    (hEntryMem : paramsEntryFn desc entryName (funName root) ∈ lpRun.program.functions)
+    (hR1 : streamToDataByteListFn desc.byteListDesc ∈ lpRun.program.functions)
+    (hR2 : checkU32Fn ∈ lpRun.program.functions)
+    (hR3 : readDigestFn desc ∈ lpRun.program.functions)
+    (hR4 : readKeyedBytesFn desc ∈ lpRun.program.functions)
+    (hR5 : readKeyedTagsFn desc ∈ lpRun.program.functions)
+    (hR6 : readParamsFn desc ∈ lpRun.program.functions)
+    (hbud : BigPtrEqClockBudgetRelative P4 cert sched bigPlan ptrSlope ptrSlack)
+    (hBound : bigPlan.isEmpty = false → ∀ g chip, (g, chip) ∈ bindings →
+      BigBoundSoundRelative P4 cert bigPlan
+        (unfusedWorldExcept skip prepared.environment.source.world lpRun.program.functions) g chip
+        bindSlope bindSlack)
+    (hEmpty : bigPlan.isEmpty = true → bindings = [])
+    {recheckCfg : IxCC.Recheck.Config} {Psrc : IxCC.Src.Program} {recheckCert : IxCC.Recheck.Cert}
+    {front : IxCC.Recheck.FrontFir} {rootIdx : Nat}
+    {rootAddr : IxCC.Ixon.Address} {srcRoot : IxCC.Src.CId}
+    (hFront : IxCC.Recheck.runFir recheckCfg Psrc recheckCert = .ok front)
+    (hP0 : front.fir = P0)
+    (hsrc : front.src.roots[rootIdx]? = some (rootAddr, srcRoot))
+    (hexpFront : front.fir.exports[rootIdx]? = some root)
+    (hCD3 : CD3RootAgreement recheckCfg Psrc recheckCert front rootIdx srcRoot desc P4)
+    {rom : Aiur.WidthROM G} (valid : rom.Valid)
+    {d0 d1 d2 d3 d4 d5 d6 d7 : G}
+    {wires : List (Aiur.WireValue G)} {output : Aiur.WireValue G}
+    (signed : Aiur.Circuit.Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    {rootMsg : Aiur.Circuit.Message G}
+    (rooted : Aiur.Optimized.Depth.erase cfg rootMsg =
+      Aiur.Circuit.Erasure.message compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    (outside : rootMsg.channel ∉ cfg.names)
+    {rows : List (Aiur.Circuit.WeightedRow G)}
+    (bound : rows.length ≤ 2 ^ 39)
+    (checked : groupPlan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) rootMsg rows = .ok ())
+    (arguments : Aiur.DecodesValues compiled.specialized.program.enums wires
+      (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7].map Aiur.Value.field)))
+    (decoded : output.decode compiled.specialized.program.enums = some (.tuple []))
+    (hfuel : ixvmInlineFuseClockBound compiled rom u32D rows.length
+      bindSlope bindSlack ptrSlope ptrSlack ≤ minFuel) :
+    ∃ p : ParamsEntry.VerifyParams,
+      IxVMKernelConclusion V p (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7) := by
+  obtain ⟨value, heap, hevalBnd, hrep, hcells, hromValid⟩ :=
+    prepared_depth_grouped_activated_heap_sound_bounded_cells prepared compiled physical
+      certified bits groupPlan activated selected valid signed rooted outside bound
+      Aiur.Optimized.Depth.goldilocks_characteristic checked arguments decoded
+  have hvalUnit : value = .tuple [] := represents_tuple_nil_eq hrep
+  subst hvalUnit
+  obtain ⟨dAlias, hltAlias, evEntry⟩ :=
+    evalFnN_alias_step (by decide : paramsEntryParamNames.Nodup) hAlias
+      (EvalFnN.ofEvalFnBounded hevalBnd)
+  have hcap : ∀ (dId : Nat) (v : Fir.Val) (w : SourceValue G),
+      (bigFast P4 cert).isPtrData dId = true →
+      BTVR P4 cert bigPlan (bigFast P4 cert) heap (.base (.data dId)) v w →
+      firValCtorDepth v ≤ romValDepthBound (decodedTraceROM compiled rom) :=
+    fun _ _ _ hptr hbtvr => btvr_firValCtorDepth_le_romValDepthBound hromValid hcells hptr hbtvr
+  obtain ⟨p, d, k, _, hds, hdLt, hKeys, hHints, _, hrun0, _⟩ :=
+    paramsEntry_inlineFuse_except_big_bound_firChain fieldCompatible64_goldilocks hc hlow hbc
+      hRunTier hRunSub hKp hix hskipIO hdrv spec0 hfun hsz hplan hexp0 desc hdesc hclean
+      hEntryMem hR1 hR2 hR3 hR4 hR5 hR6 hbud hBound hEmpty hcap
+      (EvalFnN.mono (Nat.le_of_lt hltAlias) evEntry) hfuel
+  obtain ⟨hdEq, hdLt'⟩ := digestWords_eq_goldilocks hds hdLt
+  subst hdEq
+  have hrunFront : IxCC.Fir.run front.fir k root
+      (firEncParams P4 desc p :: firEncDigestArgs (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7)) =
+      .ok (.lit (.nat 1)) := by
+    rwa [hP0]
+  have hv := verify_eq_one_of_fir_run_one hFront hsrc hexpFront hCD3 hKeys hHints hdLt' hrunFront
+  exact ⟨p, ixvmKernelConclusion_of_verify_eq_one V hdLt' hKeys hHints hv⟩
+
+/-- **Parametric Row-Cap Corollary of `ixvmC_sound_inlineFuse_except_alias` (`A1b-8` + `A1b-5` + `H6`).**
+Scope note (`A1b-11`): `hSlopeCap` is purely static; `hSlackCap` depends on the trace ROM via
+`romValDepthBound (decodedTraceROM compiled rom)` whenever `ptrSlope > 0` (and is purely static
+when `ptrSlope = 0`). -/
+theorem ixvmC_sound_inlineFuse_except_alias_of_rowCap (V : Type w) [Ix.Kernel.SetTheory V]
+    {skip : List String}
+    {P0 P1 P2 P3 P4 : Program}
+    {fuelPlan : FuelErase.FuelPlan} {minFuel : Nat} {isDead : CtorKey → Nat → Bool}
+    {origOf : Array FunId}
+    (hc : FirChain P0 P1 P2 P3 P4 fuelPlan minFuel isDead origOf)
+    {cert : ShapeCert} {sched : CircuitSchedule}
+    {lpOrig lpRun : LoweredProgram} {bigPlan : BigNatPlan}
+    {bindings : List (FunId × String)} {roots : List String}
+    {moduleProg : Aiur.Modules.Program G}
+    {id : String → Except String Nat}
+    (prepared : Aiur.Modules.Prepared moduleProg)
+    (hlow : lowerProgramWithBigNat P4 cert sched = .ok (lpOrig, bigPlan))
+    (hbc : bigCoreProgram P4 cert bigPlan = true)
+    (hRunTier : lpRun.tier = lpOrig.tier)
+    (hRunSub : ∀ g ∈ lpOrig.program.functions,
+      isUnboundFnName (bindings.map Prod.fst) g.name → g ∈ lpRun.program.functions)
+    (hKp : bigPlan.isEmpty = false →
+      KernelPrimSpec.checkKernelPrimWorld prepared.environment.source = true)
+    (hix : IxVMIOWorld prepared.environment.source.world)
+    (hskipIO : skip.all (fun nm => !isIxVMIOQName nm) = true)
+    (hdrv : checkInlineFuseDriverExcept skip prepared.environment.source roots lpRun = true)
+    {u32D bindSlope bindSlack ptrSlope ptrSlack rowCap slopeCap slackCap : Nat}
+    (spec0 : U32WorldSpecBounded
+      (unfusedWorldExcept skip prepared.environment.source.world lpRun.program.functions) u32D)
+    (compiled : Aiur.Optimized.ModulesArtifact prepared)
+    (physical : Aiur.Optimized.Physical.Prepared compiled.circuit.artifact)
+    {cfg : Aiur.Optimized.Depth.Config}
+    (certified : Aiur.Optimized.Physical.Prepared.DepthCertified compiled.circuit physical cfg)
+    (bits : cfg.bits ≤ 24)
+    (groupPlan : Aiur.Optimized.Grouping.Plan (Aiur.Optimized.Depth.system cfg physical.system) id)
+    (activated : groupPlan.WellFormedActivation)
+    {external entryName : String}
+    {entry : Aiur.Modules.Selection moduleProg prepared.environment.assembly.instances}
+    (selected : prepared.find? external = some entry)
+    (hAlias : WorldHasFn prepared.environment.source.world entry.resolved.name paramsEntryParamNames
+      (.call (qualified entryName) (some []) (paramsEntryParamNames.map .var)))
+    {root : FunId} {fd : Fun} (hfun : P4.fun? root = some fd) (hsz : root < P4.size)
+    (hplan : fuelPlan.get? root = none) (hexp0 : root ∈ P0.exports)
+    (desc : ParamsDesc) (hdesc : desc.matches P4 cert root = true)
+    (hclean : paramsBigRepClean P4 cert bigPlan desc root = true)
+    (hEntryMem : paramsEntryFn desc entryName (funName root) ∈ lpRun.program.functions)
+    (hR1 : streamToDataByteListFn desc.byteListDesc ∈ lpRun.program.functions)
+    (hR2 : checkU32Fn ∈ lpRun.program.functions)
+    (hR3 : readDigestFn desc ∈ lpRun.program.functions)
+    (hR4 : readKeyedBytesFn desc ∈ lpRun.program.functions)
+    (hR5 : readKeyedTagsFn desc ∈ lpRun.program.functions)
+    (hR6 : readParamsFn desc ∈ lpRun.program.functions)
+    (hbud : BigPtrEqClockBudgetRelative P4 cert sched bigPlan ptrSlope ptrSlack)
+    (hBound : bigPlan.isEmpty = false → ∀ g chip, (g, chip) ∈ bindings →
+      BigBoundSoundRelative P4 cert bigPlan
+        (unfusedWorldExcept skip prepared.environment.source.world lpRun.program.functions) g chip
+        bindSlope bindSlack)
+    (hEmpty : bigPlan.isEmpty = true → bindings = [])
+    {recheckCfg : IxCC.Recheck.Config} {Psrc : IxCC.Src.Program} {recheckCert : IxCC.Recheck.Cert}
+    {front : IxCC.Recheck.FrontFir} {rootIdx : Nat}
+    {rootAddr : IxCC.Ixon.Address} {srcRoot : IxCC.Src.CId}
+    (hFront : IxCC.Recheck.runFir recheckCfg Psrc recheckCert = .ok front)
+    (hP0 : front.fir = P0)
+    (hsrc : front.src.roots[rootIdx]? = some (rootAddr, srcRoot))
+    (hexpFront : front.fir.exports[rootIdx]? = some root)
+    (hCD3 : CD3RootAgreement recheckCfg Psrc recheckCert front rootIdx srcRoot desc P4)
+    {rom : Aiur.WidthROM G} (valid : rom.Valid)
+    {d0 d1 d2 d3 d4 d5 d6 d7 : G}
+    {wires : List (Aiur.WireValue G)} {output : Aiur.WireValue G}
+    (signed : Aiur.Circuit.Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    {rootMsg : Aiur.Circuit.Message G}
+    (rooted : Aiur.Optimized.Depth.erase cfg rootMsg =
+      Aiur.Circuit.Erasure.message compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    (outside : rootMsg.channel ∉ cfg.names)
+    {rows : List (Aiur.Circuit.WeightedRow G)}
+    (bound : rows.length ≤ rowCap)
+    (hRowCapLe39 : rowCap ≤ 2 ^ 39)
+    (checked : groupPlan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) rootMsg rows = .ok ())
+    (arguments : Aiur.DecodesValues compiled.specialized.program.enums wires
+      (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7].map Aiur.Value.field)))
+    (decoded : output.decode compiled.specialized.program.enums = some (.tuple []))
+    (hSlopeCap : 8 * (bindSlope + 1) * compiled.circuit.inlined.program.functions.length *
+      (compiled.circuit.inlined.maxExpandDepth + 1) ≤ slopeCap)
+    (hSlackCap : (bindSlope + 1) * (8 * compiled.circuit.inlined.maxExpandDepth + 15 * u32D + 22) +
+      Nat.max bindSlack (ptrSlope * romValDepthBound (decodedTraceROM compiled rom) + ptrSlack) ≤
+      slackCap)
+    (hBudget : rowCap * slopeCap + slackCap ≤ minFuel) :
+    ∃ p : ParamsEntry.VerifyParams,
+      IxVMKernelConclusion V p (goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7) :=
+  ixvmC_sound_inlineFuse_except_alias V hc prepared hlow hbc hRunTier hRunSub hKp hix hskipIO hdrv
+    spec0 compiled physical certified bits groupPlan activated selected hAlias hfun hsz hplan hexp0
+    desc hdesc hclean hEntryMem hR1 hR2 hR3 hR4 hR5 hR6 hbud hBound hEmpty hFront hP0 hsrc
+    hexpFront hCD3 valid signed rooted outside (bound.trans hRowCapLe39) checked arguments decoded
+    (ixvmInlineFuseClockBound_le_of_rowCap compiled rom bound hSlopeCap hSlackCap hBudget)
 
 /-- **Run-Scoped Consumer Reference-Claim Soundness (`ixvmC_sound_consumer_ref_of_conclusion`, `S3`/`A2-F5`):**
 Given consumer reference claim bytes `refClaim : ByteArray` whose BLAKE3 digest words equal
@@ -2739,6 +3459,10 @@ theorem ixvmC_binding_108_nonvacuous (V : Type w) [Ix.Kernel.SetTheory V] :
 #guard_msgs (whitespace := lax) in
 #print axioms ixvmC_sound
 
+/-- info: 'IxCC.AiurBackend.IxVMCertChain.ixvmC_sound_of_rowCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms ixvmC_sound_of_rowCap
+
 /-- info: 'IxCC.AiurBackend.IxVMCertChain.ixvmC_sound_of_minFuel55' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms ixvmC_sound_of_minFuel55
@@ -2751,6 +3475,10 @@ theorem ixvmC_binding_108_nonvacuous (V : Type w) [Ix.Kernel.SetTheory V] :
 #guard_msgs (whitespace := lax) in
 #print axioms ixvmC_sound_inlineFuse
 
+/-- info: 'IxCC.AiurBackend.IxVMCertChain.ixvmC_sound_inlineFuse_of_rowCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms ixvmC_sound_inlineFuse_of_rowCap
+
 /-- info: 'IxCC.AiurBackend.IxVMCertChain.ixvmC_sound_inlineFuse_of_minFuel55' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms ixvmC_sound_inlineFuse_of_minFuel55
@@ -2758,6 +3486,22 @@ theorem ixvmC_binding_108_nonvacuous (V : Type w) [Ix.Kernel.SetTheory V] :
 /-- info: 'IxCC.AiurBackend.IxVMCertChain.ixvmC_sound_inlineFuse_except' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms ixvmC_sound_inlineFuse_except
+
+/-- info: 'IxCC.AiurBackend.IxVMCertChain.ixvmC_sound_inlineFuse_except_of_rowCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms ixvmC_sound_inlineFuse_except_of_rowCap
+
+/-- info: 'IxCC.AiurBackend.IxVMCertChain.ixvmC_sound_inlineFuse_except_of_minFuel55' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms ixvmC_sound_inlineFuse_except_of_minFuel55
+
+/-- info: 'IxCC.AiurBackend.IxVMCertChain.ixvmC_sound_inlineFuse_except_alias' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms ixvmC_sound_inlineFuse_except_alias
+
+/-- info: 'IxCC.AiurBackend.IxVMCertChain.ixvmC_sound_inlineFuse_except_alias_of_rowCap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms ixvmC_sound_inlineFuse_except_alias_of_rowCap
 
 /-- info: 'IxCC.AiurBackend.IxVMCertChain.ixvmC_sound_consumer_ref' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
