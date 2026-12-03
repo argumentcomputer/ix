@@ -477,6 +477,31 @@ def SeedStoredAt (t : Ix.Kernel.RoleTable) (hashedBlobs : List ByteArray)
       (∀ ind, m = .indc ind → ∀ j < ind.ctors.size,
         ∃ ci, env.find? (IxVM.Consistency.keyOf t (IxVM.Consistency.ctorAddr s i j)) = some ci)
 
+/-- `SeedStoredAt` is monotone under blob-list widening. -/
+theorem SeedStoredAt.mono_blobs {t : Ix.Kernel.RoleTable} {blobs₁ blobs₂ : List ByteArray}
+    {env : Ix.Kernel.Env .anon} {s : Address}
+    (hsub : ∀ x ∈ blobs₁, x ∈ blobs₂)
+    (h : SeedStoredAt t blobs₁ env s) :
+    SeedStoredAt t blobs₂ env s := by
+  rcases h with h1 | ⟨raw, c, ms, hmem, hhash, hde, hinfo, hpos, hall⟩
+  · exact Or.inl h1
+  · exact Or.inr ⟨raw, c, ms, hsub raw hmem, hhash, hde, hinfo, hpos, hall⟩
+
+/-- `SeedStoredAt` is monotone under any lookup-preserving environment extension
+(in particular both `Ix.Kernel.EnvExt` and `Ix.Kernel.EnvExtThmBlind`). -/
+theorem SeedStoredAt.mono_env {t : Ix.Kernel.RoleTable} {hashedBlobs : List ByteArray}
+    {env env' : Ix.Kernel.Env .anon} {s : Address}
+    (hmono : ∀ key ci, env.find? key = some ci → ∃ ci', env'.find? key = some ci')
+    (h : SeedStoredAt t hashedBlobs env s) :
+    SeedStoredAt t hashedBlobs env' s := by
+  rcases h with ⟨ci, hf⟩ | ⟨raw, c, ms, hmem, hhash, hde, hinfo, hpos, hall⟩
+  · exact Or.inl (hmono _ _ hf)
+  · refine Or.inr ⟨raw, c, ms, hmem, hhash, hde, hinfo, hpos, fun i m hm => ?_⟩
+    obtain ⟨⟨ci, hf⟩, hctors⟩ := hall i m hm
+    exact ⟨hmono _ _ hf, fun ind hind j hj =>
+      let ⟨ciC, hfC⟩ := hctors ind hind j hj
+      hmono _ _ hfC⟩
+
 /-- **Compiled-Leaf Set-Theoretic Model Conclusion (`CompiledLeafKernelModel`):**
 States that the hashed blobs contain valid role-table bytes `tblBytes` at `b` admitting as a
 well-formed, fully-bound `Ix.Kernel.RoleTable` `t`, and there exists a kernel environment
@@ -564,6 +589,131 @@ structure CompiledPartitionCoherence
           (bindingBytes :: CompiledShardEntry.allBytes entries) ∨
         CompiledLeafKernelModel.{u} b (bindBlobs ++ entryBlobs.flatten)
           (CompiledShardEntry.allSeeds entries)
+
+/-- **Constructive Step-by-Step Partition Gluing Witness (`CompiledPartitionStepGlue`, `A5`):**
+Decomposes `CompiledPartitionCoherence` into an inductive binding step plus per-shard gluing steps
+over a universe-free kernel invariant `Inv : Ix.Kernel.RoleTable → Ix.Kernel.Env .anon → Prop`:
+1. `inv_model`: any environment satisfying `Inv t env` admits `Ix.Kernel.Model W env` in EVERY
+   `SetTheory W` (universe `u`);
+2. `bindingStep`: turns an accepted `binding` verdict into either a `RunOrViewCollision` or an
+   admitted, fully-bound `RoleTable` `t` (from `tblBytes ∈ bindBlobs`) and base environment `env₀`
+   satisfying `Inv t env₀`;
+3. `shardStep`: at topological index `k < entries.length`, given the ACTUAL accumulated environment
+   `env_k` satisfying `Inv t env_k` and covering every earlier shard `j < k`'s seeds (and therefore
+   every assumption `x ∈ entries[k].asms` via DAG closure), glues shard `k` into either a
+   `RunOrViewCollision` or a lookup-preserving extension `env_next` satisfying `Inv t env_next`
+   and storing every seed `s ∈ entries[k].seeds` via `SeedStoredAt`! -/
+structure CompiledPartitionStepGlue
+    (Verdict : Address → ByteArray → Ix.Claim → List ByteArray → Prop)
+    (b : Address) (assumed : Bool) (V : IxVM.Refinement.View)
+    (entries : List CompiledShardEntry)
+    (Inv : Ix.Kernel.RoleTable → Ix.Kernel.Env .anon → Prop) : Prop where
+  inv_model : ∀ t env, Inv t env →
+    ∀ (W : Type u) [Ix.Kernel.SetTheory W], Nonempty (Ix.Kernel.Model W env)
+  bindingStep :
+    ∀ (bindingBytes : ByteArray) (bindingSpec : Address) (bindBlobs : List ByteArray)
+      (entryBlobs : List (List ByteArray)),
+      Ix.Claim.de bindingBytes = .ok (.binding bindingSpec b) →
+      Verdict (Address.blake3Pure bindingBytes) bindingBytes (.binding bindingSpec b) bindBlobs →
+      RunOrViewCollision V (bindBlobs ++ entryBlobs.flatten)
+          (bindingBytes :: CompiledShardEntry.allBytes entries) ∨
+        ∃ (tblBytes : ByteArray) (t : Ix.Kernel.RoleTable) (env₀ : Ix.Kernel.Env .anon),
+          tblBytes ∈ bindBlobs ∧
+          Address.blake3Pure tblBytes = b ∧
+          Ix.Kernel.RoleTable.ofBytes tblBytes = some t ∧
+          t.check = .ok () ∧
+          IxVM.Consistency.AllBound t ∧
+          Inv t env₀
+  shardStep :
+    ∀ (bindingBytes : ByteArray) (bindBlobs : List ByteArray)
+      (entryBlobs : List (List ByteArray))
+      (tblBytes : ByteArray) (t : Ix.Kernel.RoleTable),
+      tblBytes ∈ bindBlobs →
+      Address.blake3Pure tblBytes = b →
+      Ix.Kernel.RoleTable.ofBytes tblBytes = some t →
+      t.check = .ok () →
+      IxVM.Consistency.AllBound t →
+      List.Forall₂
+        (fun e blobs =>
+          Ix.Claim.de e.claimBytes = .ok e.claim ∧
+          InScopeConditionalTyping assumed e.claim ∧
+          (∃ ctx, e.claim.context? = some ctx ∧ ctx.binding = b) ∧
+          ShardClaimSeeds e.claim V e.seeds ∧
+          ShardClaimAssumptions e.claim V e.asms ∧
+          Verdict e.claimDigest e.claimBytes e.claim blobs)
+        entries entryBlobs →
+      ∀ (k : Nat) (hk : k < entries.length) (env_k : Ix.Kernel.Env .anon),
+        Inv t env_k →
+        (∀ (j : Nat) (hj : j < entries.length), j < k →
+          ∀ s ∈ entries[j].seeds,
+            SeedStoredAt t (bindBlobs ++ entryBlobs.flatten) env_k s) →
+        (∀ x ∈ entries[k].asms,
+          SeedStoredAt t (bindBlobs ++ entryBlobs.flatten) env_k x) →
+        RunOrViewCollision V (bindBlobs ++ entryBlobs.flatten)
+            (bindingBytes :: CompiledShardEntry.allBytes entries) ∨
+          ∃ (env_next : Ix.Kernel.Env .anon),
+            Inv t env_next ∧
+            (∀ key ci, env_k.find? key = some ci → ∃ ci', env_next.find? key = some ci') ∧
+            (∀ s ∈ entries[k].seeds,
+              SeedStoredAt t (bindBlobs ++ entryBlobs.flatten) env_next s)
+
+/-- **Constructive Builder (`CompiledPartitionCoherence.ofStepGlue`, `A5`):**
+Inductively constructs `CompiledPartitionCoherence.{u}` from `CompiledPartitionStepGlue`
+across all `k ≤ entries.length` shards, automatically discharging each shard's assumptions
+from strictly earlier shards via `dag_closed`. -/
+theorem CompiledPartitionCoherence.ofStepGlue
+    {Verdict : Address → ByteArray → Ix.Claim → List ByteArray → Prop}
+    {b : Address} {assumed : Bool} {V : IxVM.Refinement.View}
+    {entries : List CompiledShardEntry}
+    {Inv : Ix.Kernel.RoleTable → Ix.Kernel.Env .anon → Prop}
+    (hStep : CompiledPartitionStepGlue.{u} Verdict b assumed V entries Inv) :
+    CompiledPartitionCoherence.{u} Verdict b assumed V entries where
+  glue := by
+    intro bindingBytes bindingSpec bindBlobs entryBlobs hBindDe hBindV hEntries hDag
+    rcases hStep.bindingStep bindingBytes bindingSpec bindBlobs entryBlobs hBindDe hBindV with
+      hCol | ⟨tblBytes, t, env₀, htblMem, htblHash, hof, hchk, hall, hInv0⟩
+    · exact Or.inl hCol
+    · have hPrefix : ∀ k, k ≤ entries.length →
+          RunOrViewCollision V (bindBlobs ++ entryBlobs.flatten)
+              (bindingBytes :: CompiledShardEntry.allBytes entries) ∨
+            ∃ env : Ix.Kernel.Env .anon,
+              Inv t env ∧
+              (∀ (j : Nat) (hj : j < entries.length), j < k →
+                ∀ s ∈ entries[j].seeds,
+                  SeedStoredAt t (bindBlobs ++ entryBlobs.flatten) env s) := by
+        intro k
+        induction k with
+        | zero =>
+          intro _
+          exact Or.inr ⟨env₀, hInv0, fun _ _ hj => by omega⟩
+        | succ k ih =>
+          intro hle
+          have hk : k < entries.length := Nat.lt_of_succ_le hle
+          rcases ih (Nat.le_of_lt hk) with hCol | ⟨env_k, hInvK, hPrevK⟩
+          · exact Or.inl hCol
+          · have hAsmsK : ∀ x ∈ entries[k].asms,
+                SeedStoredAt t (bindBlobs ++ entryBlobs.flatten) env_k x := by
+              intro x hx
+              obtain ⟨j, hj, hlt, hmem⟩ := hDag k hk x hx
+              exact hPrevK j hj hlt x hmem
+            rcases hStep.shardStep bindingBytes bindBlobs entryBlobs tblBytes t
+                htblMem htblHash hof hchk hall hEntries k hk env_k hInvK hPrevK hAsmsK with
+              hCol | ⟨env_next, hInvNext, hMono, hSeedsK⟩
+            · exact Or.inl hCol
+            · refine Or.inr ⟨env_next, hInvNext, fun j hj hlt s hs => ?_⟩
+              by_cases hjk : j = k
+              · subst hjk
+                exact hSeedsK s hs
+              · exact (hPrevK j hj (by omega) s hs).mono_env hMono
+      rcases hPrefix entries.length (Nat.le_refl _) with hCol | ⟨envFin, hInvFin, hAllCov⟩
+      · exact Or.inl hCol
+      · refine Or.inr ⟨tblBytes, t, envFin, List.mem_append_left entryBlobs.flatten htblMem,
+          htblHash, hof, hchk, hall, ?_, hStep.inv_model t envFin hInvFin⟩
+        intro s hs
+        dsimp only [CompiledShardEntry.allSeeds] at hs
+        obtain ⟨e, he, hse⟩ := List.mem_flatMap.mp hs
+        obtain ⟨j, hj, rfl⟩ := List.mem_iff_getElem.mp he
+        exact hAllCov j hj hj s hse
 
 private theorem exists_forall₂_of_forall_mem {α β : Type} {P : α → β → Prop} :
     ∀ (l : List α), (∀ a ∈ l, ∃ b, P a b) → ∃ bs : List β, List.Forall₂ P l bs
@@ -1191,6 +1341,53 @@ theorem compiledLeaf_aggregated_root_sharded_model (W : Type u) [Ix.Kernel.SetTh
       compiledLeafKernelModel_consistent W hMod
     exact Or.inr ⟨tblBytes, tRole, env, hmem, hhash, hof, hchk, hall,
       fun s hs => hcov s ((hS s).mp hs), hmodel, hcons⟩
+
+/-- **Compiled-Leaf Sharded Aggregated Root → Set-Theoretic `Ix.Kernel.Model` via Constructive
+Step Gluing (`compiledLeaf_aggregated_root_sharded_model_of_stepGlue`, `A5`):**
+Eliminates a monolithic black-box `CompiledPartitionCoherence` premise by constructing it
+inductively via `CompiledPartitionCoherence.ofStepGlue hStep` from a step-by-step
+`CompiledPartitionStepGlue` witness over `Inv`. -/
+theorem compiledLeaf_aggregated_root_sharded_model_of_stepGlue (W : Type u) [Ix.Kernel.SetTheory W]
+    {cfg : CompiledLeafConfig}
+    {RunOk : Address → List ByteArray → Prop}
+    {Verdict : Address → ByteArray → Ix.Claim → List ByteArray → Prop}
+    {sem : AggrSemantics Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
+    {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
+      (Address → Prop) → (EvalAssumption → Prop) → Prop}
+    {mode : ValidatorMode Address} (hDis : mode.isBindingDischarged = true)
+    {b : Address} {assumed : Bool} {V : IxVM.Refinement.View}
+    {entries : List CompiledShardEntry} {S : Address → Prop}
+    {Inv : Ix.Kernel.RoleTable → Ix.Kernel.Env .anon → Prop}
+    (hLeaf : CompiledLeafSound cfg RunOk Verdict)
+    (hPart : CompiledClosedPartition cfg b assumed V entries)
+    (hStep : CompiledPartitionStepGlue.{u} Verdict b assumed V entries Inv)
+    (hS : ∀ x, S x ↔ x ∈ CompiledShardEntry.allSeeds entries)
+    (t : AcceptedAggrTree sem batchClaim
+      (.checkEnv mode S (fun _ => False) (fun _ => False) (fun _ => False) (fun _ => False))) :
+    (∀ x, S x → sem.Checked mode.bindingOf (fun _ => False) (fun _ => False) (fun _ => False) x) ∧
+    (∀ x y, S x → sem.Dep x y → S y) ∧
+    t.dynamicLinkDischarges = 0 ∧
+    (t.HasTreeCollision ∨
+      ∀ vp ∈ t.childProofs, ∃ proofBytes,
+        verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true) ∧
+    (∃ (bindingBytes : ByteArray) (bindBlobs : List ByteArray)
+        (entryBlobs : List (List ByteArray)),
+      (∃ bindingSpec, Ix.Claim.de bindingBytes = .ok (.binding bindingSpec b)) ∧
+      RunOk (Address.blake3Pure bindingBytes) bindBlobs ∧
+      List.Forall₂ (fun e blobs => RunOk e.claimDigest blobs) entries entryBlobs ∧
+      (RunOrViewCollision V (bindBlobs ++ entryBlobs.flatten)
+          (bindingBytes :: CompiledShardEntry.allBytes entries) ∨
+        ∃ (tblBytes : ByteArray) (tRole : Ix.Kernel.RoleTable) (env : Ix.Kernel.Env .anon),
+          tblBytes ∈ bindBlobs ++ entryBlobs.flatten ∧
+          Address.blake3Pure tblBytes = b ∧
+          Ix.Kernel.RoleTable.ofBytes tblBytes = some tRole ∧
+          tRole.check = .ok () ∧
+          IxVM.Consistency.AllBound tRole ∧
+          (∀ s, S s → SeedStoredAt tRole (bindBlobs ++ entryBlobs.flatten) env s) ∧
+          Nonempty (Ix.Kernel.Model W env) ∧
+          Ix.Kernel.Consistent env)) :=
+  compiledLeaf_aggregated_root_sharded_model W hDis hLeaf hPart
+    (CompiledPartitionCoherence.ofStepGlue hStep) hS t
 
 /-- **Compiled-Leaf Unlinked `CheckEnv` Root Soundness (`compiledLeaf_aggregated_root_checkEnv_sound`):**
 Specializes `aggregated_root_checkEnv_sound` with compiled-leaf VK pinning. -/
@@ -2170,6 +2367,48 @@ theorem negControl_seedStoredAt_empty_false (t : Ix.Kernel.RoleTable)
     obtain ⟨⟨ci, hfind⟩, _⟩ := hmem 0 (ms[0]'hpos) h0
     simp [Ix.Kernel.Env.empty, Ix.Kernel.Env.find?] at hfind
 
+/-- **Positive Control (`A5`):** `CompiledPartitionCoherence.ofStepGlue` constructively inhabits
+`CompiledPartitionCoherence.{u}` on a non-empty 1-shard partition whenever the binding verdict
+delivers an admitted `AllBound` `RoleTable` and the shard verdict delivers a model-admitting
+kernel environment storing its seed `s` at `IxVM.Consistency.keyOf t s`. -/
+theorem posControl_compiledPartitionCoherence_ofStepGlue
+    (b s : Address) (assumed : Bool) (V : IxVM.Refinement.View)
+    (e₀ : CompiledShardEntry) (hSeeds : e₀.seeds = [s])
+    (env₁ : Ix.Kernel.Env .anon)
+    (hMod₁ : ∀ (W : Type u) [Ix.Kernel.SetTheory W], Nonempty (Ix.Kernel.Model W env₁))
+    (Verdict : Address → ByteArray → Ix.Claim → List ByteArray → Prop)
+    (hBindV : ∀ bs sp blobs,
+      Verdict (Address.blake3Pure bs) bs (.binding sp b) blobs →
+      ∃ tblBytes t,
+        tblBytes ∈ blobs ∧
+        Address.blake3Pure tblBytes = b ∧
+        Ix.Kernel.RoleTable.ofBytes tblBytes = some t ∧
+        t.check = .ok () ∧
+        IxVM.Consistency.AllBound t ∧
+        ∃ ci, env₁.find? (IxVM.Consistency.keyOf t s) = some ci) :
+    CompiledPartitionCoherence.{u} Verdict b assumed V [e₀] := by
+  let Inv : Ix.Kernel.RoleTable → Ix.Kernel.Env .anon → Prop :=
+    fun t env =>
+      env = env₁ ∧
+      ∃ ci, env₁.find? (IxVM.Consistency.keyOf t s) = some ci
+  refine CompiledPartitionCoherence.ofStepGlue (Inv := Inv) ?_
+  refine
+    { inv_model := fun _ _ hInv W _ => by
+        obtain ⟨hEq, _⟩ := hInv
+        rw [hEq]
+        exact hMod₁ W
+      bindingStep := fun bindingBytes bindingSpec bindBlobs _ _ hV => by
+        obtain ⟨tblBytes, t, hmem, hhash, hof, hchk, hall, hci⟩ := hBindV bindingBytes bindingSpec bindBlobs hV
+        exact Or.inr ⟨tblBytes, t, env₁, hmem, hhash, hof, hchk, hall, rfl, hci⟩
+      shardStep := fun _ _ _ _ _ _ _ _ _ _ _ k hk _ hInvK _ _ => by
+        have hk0 : k = 0 := by simp only [List.length_singleton] at hk; omega
+        subst hk0
+        obtain ⟨hEq, hci⟩ := hInvK
+        refine Or.inr ⟨env₁, ⟨rfl, hci⟩, fun _ ci hf => ⟨ci, hEq ▸ hf⟩, fun s' hs' => ?_⟩
+        simp only [List.getElem_cons_zero, hSeeds, List.mem_singleton] at hs'
+        subst hs'
+        exact Or.inl hci }
+
 /-! ## 7. Executable Sanity `#guard`s -/
 
 #guard (compiledLeafClaimWords 7 (Address.blake3Pure ByteArray.empty)).size == 10
@@ -2209,6 +2448,10 @@ end Ix.Cert.Aggr.CompiledLeaf
 /-- info: 'Ix.Cert.Aggr.CompiledLeaf.compiledLeaf_aggregated_root_sharded_model' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Ix.Cert.Aggr.CompiledLeaf.compiledLeaf_aggregated_root_sharded_model
+
+/-- info: 'Ix.Cert.Aggr.CompiledLeaf.compiledLeaf_aggregated_root_sharded_model_of_stepGlue' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Ix.Cert.Aggr.CompiledLeaf.compiledLeaf_aggregated_root_sharded_model_of_stepGlue
 
 /-- info: 'Ix.Cert.Aggr.CompiledLeaf.compiledLeaf_aggregated_root_checkEnv_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
