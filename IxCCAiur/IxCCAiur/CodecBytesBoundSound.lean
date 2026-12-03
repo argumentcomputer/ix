@@ -5992,6 +5992,7 @@ theorem BigBoundSoundRelative.ofChipSpecConst {P : Program} {cert : ShapeCert} {
 
 /-! #### 8.1.1 `CodecPrim`: `IxCodec::skip_bytes_n` and `IxCodec::read_bytes_slice` -/
 
+omit [Field F] in
 private theorem selectArm_lit_step_loc {world : World F} {h : Heap F} {x k : F}
     {body : Aiur.Generic.Expr F} {rest : List (Aiur.Generic.Pattern F × Aiur.Generic.Expr F)}
     {bs : Environment F Nat} {arm : Aiur.Generic.Expr F}
@@ -5999,18 +6000,19 @@ private theorem selectArm_lit_step_loc {world : World F} {h : Heap F} {x k : F}
     (x = k ∧ bs = [] ∧ arm = body) ∨
     (x ≠ k ∧ selectArm world [] h (.field x) rest = .ok (some (bs, arm))) := by
   rcases selectArm_cons_inv hsel with ⟨hm, rfl⟩ | ⟨hno, hrest⟩
-  · simp only [World.matchPattern, matchPatternWith, Value.field.injEq] at hm
-    split at hm
-    · rename_i heq
-      simp only [pure, Except.pure, Except.ok.injEq, Option.some.injEq] at hm
-      exact .inl ⟨beq_iff_eq.mp heq, hm.symm, rfl⟩
-    · simp [pure, Except.pure] at hm
-  · simp only [World.matchPattern, matchPatternWith, Value.field.injEq] at hno
-    split at hno
-    · simp [pure, Except.pure] at hno
-    · rename_i hne
-      exact .inr ⟨by simpa [beq_iff_eq] using hne, hrest⟩
+  · simp only [World.matchPattern, matchPatternWith, Aiur.Pattern.bindings,
+      pure, Except.pure] at hm
+    by_cases hkx : k = x
+    · simp only [hkx, ↓reduceIte, Except.ok.injEq, Option.some.injEq] at hm
+      exact .inl ⟨hkx.symm, hm.symm, rfl⟩
+    · simp only [hkx, ↓reduceIte, Except.ok.injEq, reduceCtorEq] at hm
+  · simp only [World.matchPattern, matchPatternWith, Aiur.Pattern.bindings,
+      pure, Except.pure] at hno
+    by_cases hkx : k = x
+    · simp only [hkx, ↓reduceIte, Except.ok.injEq, reduceCtorEq] at hno
+    · exact .inr ⟨Ne.symm hkx, hrest⟩
 
+omit [Field F] in
 private theorem selectArm_wild_only_loc {world : World F} {h : Heap F} {v : SourceValue F}
     {body : Aiur.Generic.Expr F} {bs : Environment F Nat} {arm : Aiur.Generic.Expr F}
     (hsel : selectArm world [] h v [(.wildcard, body)] = .ok (some (bs, arm))) :
@@ -6079,30 +6081,30 @@ private theorem evalExprN_pop8_stream_loc {world : World F} {d : Nat}
       (pfx ++ locals).find? (·.1 == "r8") = some ("r8", r8Ptr) ∧
       Backward.EvalExprN world d [] (pfx ++ locals) contExpr h r h') := by
   rcases evalExprN_popOne_stream_loc hlook hbs ev with rfl | ⟨_, tl0, vb0, vr0, rfl, htl0, ev1⟩
-  · exact .inl (by decide)
-  rcases evalExprN_popOne_stream_loc (by simp; rfl) htl0 ev1 with rfl | ⟨_, tl1, vb1, vr1, rfl, htl1, ev2⟩
-  · exact .inl (by decide)
-  rcases evalExprN_popOne_stream_loc (by simp; rfl) htl1 ev2 with rfl | ⟨_, tl2, vb2, vr2, rfl, htl2, ev3⟩
-  · exact .inl (by decide)
-  rcases evalExprN_popOne_stream_loc (by simp; rfl) htl2 ev3 with rfl | ⟨_, tl3, vb3, vr3, rfl, htl3, ev4⟩
-  · exact .inl (by decide)
-  rcases evalExprN_popOne_stream_loc (by simp; rfl) htl3 ev4 with rfl | ⟨_, tl4, vb4, vr4, rfl, htl4, ev5⟩
-  · exact .inl (by decide)
-  rcases evalExprN_popOne_stream_loc (by simp; rfl) htl4 ev5 with rfl | ⟨_, tl5, vb5, vr5, rfl, htl5, ev6⟩
-  · exact .inl (by decide)
-  rcases evalExprN_popOne_stream_loc (by simp; rfl) htl5 ev6 with rfl | ⟨_, tl6, vb6, vr6, rfl, htl6, ev7⟩
-  · exact .inl (by decide)
-  rcases evalExprN_popOne_stream_loc (by simp; rfl) htl6 ev7 with rfl | ⟨_, tl7, vb7, vr8, rfl, htl7, ev8⟩
-  · exact .inl (by decide)
+  · exact .inl (by simp)
+  rcases evalExprN_popOne_stream_loc rfl htl0 ev1 with rfl | ⟨_, tl1, vb1, vr1, rfl, htl1, ev2⟩
+  · exact .inl (by simp)
+  rcases evalExprN_popOne_stream_loc rfl htl1 ev2 with rfl | ⟨_, tl2, vb2, vr2, rfl, htl2, ev3⟩
+  · exact .inl (by simp)
+  rcases evalExprN_popOne_stream_loc rfl htl2 ev3 with rfl | ⟨_, tl3, vb3, vr3, rfl, htl3, ev4⟩
+  · exact .inl (by simp)
+  rcases evalExprN_popOne_stream_loc rfl htl3 ev4 with rfl | ⟨_, tl4, vb4, vr4, rfl, htl4, ev5⟩
+  · exact .inl (by simp)
+  rcases evalExprN_popOne_stream_loc rfl htl4 ev5 with rfl | ⟨_, tl5, vb5, vr5, rfl, htl5, ev6⟩
+  · exact .inl (by simp)
+  rcases evalExprN_popOne_stream_loc rfl htl5 ev6 with rfl | ⟨_, tl6, vb6, vr6, rfl, htl6, ev7⟩
+  · exact .inl (by simp)
+  rcases evalExprN_popOne_stream_loc rfl htl6 ev7 with rfl | ⟨_, tl7, vb7, vr8, rfl, htl7, ev8⟩
+  · exact .inl (by simp)
   refine .inr ⟨tl7, vr8,
     [("b7", vb7), ("r8", vr8), ("b6", vb6), ("b6_r", vr6), ("b5", vb5), ("b5_r", vr5),
      ("b4", vb4), ("b4_r", vr4), ("b3", vb3), ("b3_r", vr3), ("b2", vb2), ("b2_r", vr2),
      ("b1", vb1), ("b1_r", vr1), ("b0", vb0), ("b0_r", vr0)],
-    by simp; omega, htl7, ?_, by simp; rfl, ev8⟩
+    by simp only [List.length_cons]; omega, htl7, ?_, rfl, ev8⟩
   intro p hp
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hp
   rcases hp with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-    rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> decide
+    rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp
 
 private theorem codecWorld_skip_bytes_n_fn {world : World F}
     (w : CodecPrimSpec.CodecPrimWorld world) :
@@ -6146,23 +6148,31 @@ theorem eval_skip_bytes_n_N_bound (fc : FieldCompatible F) {world : World F}
     simp only [CodecPrimSpec.codecSkipBytesNBody, Lower.matchE, Lower.vE, Lower.litE,
       Lower.subE, Lower.callE, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map] at body
     obtain ⟨vn, _, _, _, evN, hsel, evArm⟩ := evalExprN_match_inv body
-    obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evN
+    obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evN
     rcases selectArm_lit_step_loc hsel with ⟨hn0, _, _⟩ | ⟨hne0, hsel1⟩
-    · have := fc.natCast_inj56 hn (by unfold natLimit; omega) hn0; omega
+    · have := fc.natCast_inj56 hn (by unfold natLimit; omega) hn0
+      exact Nat.le_trans (Nat.min_le_left _ _) (by omega)
     rcases selectArm_lit_step_loc hsel1 with ⟨hn1, _, _⟩ | ⟨hne1, hsel2⟩
-    · have := fc.natCast_inj56 hn (by unfold natLimit; omega) hn1; omega
+    · have := fc.natCast_inj56 hn (by unfold natLimit; omega) hn1
+      exact Nat.le_trans (Nat.min_le_left _ _) (by omega)
     rcases selectArm_lit_step_loc hsel2 with ⟨hn2, _, _⟩ | ⟨hne2, hsel3⟩
-    · have := fc.natCast_inj56 hn (by unfold natLimit; omega) hn2; omega
+    · have := fc.natCast_inj56 hn (by unfold natLimit; omega) hn2
+      exact Nat.le_trans (Nat.min_le_left _ _) (by omega)
     rcases selectArm_lit_step_loc hsel3 with ⟨hn3, _, _⟩ | ⟨hne3, hsel4⟩
-    · have := fc.natCast_inj56 hn (by unfold natLimit; omega) hn3; omega
+    · have := fc.natCast_inj56 hn (by unfold natLimit; omega) hn3
+      exact Nat.le_trans (Nat.min_le_left _ _) (by omega)
     rcases selectArm_lit_step_loc hsel4 with ⟨hn4, _, _⟩ | ⟨hne4, hsel5⟩
-    · have := fc.natCast_inj56 hn (by unfold natLimit; omega) hn4; omega
+    · have := fc.natCast_inj56 hn (by unfold natLimit; omega) hn4
+      exact Nat.le_trans (Nat.min_le_left _ _) (by omega)
     rcases selectArm_lit_step_loc hsel5 with ⟨hn5, _, _⟩ | ⟨hne5, hsel6⟩
-    · have := fc.natCast_inj56 hn (by unfold natLimit; omega) hn5; omega
+    · have := fc.natCast_inj56 hn (by unfold natLimit; omega) hn5
+      exact Nat.le_trans (Nat.min_le_left _ _) (by omega)
     rcases selectArm_lit_step_loc hsel6 with ⟨hn6, _, _⟩ | ⟨hne6, hsel7⟩
-    · have := fc.natCast_inj56 hn (by unfold natLimit; omega) hn6; omega
+    · have := fc.natCast_inj56 hn (by unfold natLimit; omega) hn6
+      exact Nat.le_trans (Nat.min_le_left _ _) (by omega)
     rcases selectArm_lit_step_loc hsel7 with ⟨hn7, _, _⟩ | ⟨hne7, hselW⟩
-    · have := fc.natCast_inj56 hn (by unfold natLimit; omega) hn7; omega
+    · have := fc.natCast_inj56 hn (by unfold natLimit; omega) hn7
+      exact Nat.le_trans (Nat.min_le_left _ _) (by omega)
     obtain ⟨rfl, rfl⟩ := selectArm_wild_only_loc hselW
     rw [List.nil_append] at evArm
     have hnGe8 : 8 ≤ n := by
@@ -6171,9 +6181,9 @@ theorem eval_skip_bytes_n_N_bound (fc : FieldCompatible F) {world : World F}
          fun h => hne3 (by simp [h]), fun h => hne4 (by simp [h]), fun h => hne5 (by simp [h]),
          fun h => hne6 (by simp [h]), fun h => hne7 (by simp [h])⟩
       omega
-    rcases evalExprN_pop8_stream_loc (by simp; rfl) hbs evArm with
+    rcases evalExprN_pop8_stream_loc rfl hbs evArm with
       hlt8 | ⟨tl, r8Ptr, pfx, hlenEq, htl, hpfx, hr8, evCont⟩
-    · omega
+    · exact Nat.le_trans (Nat.min_le_right _ _) (by omega)
     · have hN' : (pfx ++ [("n", .field (n : F)), ("s", sPtr)]).find? (·.1 == "n") =
           some ("n", .field (n : F)) := by
         rw [find?_behind_extEnv hpfx (by decide)]; simp
@@ -6182,13 +6192,14 @@ theorem eval_skip_bytes_n_N_bound (fc : FieldCompatible F) {world : World F}
       obtain ⟨_, _, _, eNv, e8, opSub⟩ := Backward.evalExprN_binary_inv eSub
       obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq hN' eNv
       obtain ⟨rfl, rfl⟩ := Backward.evalExprN_literal_inv e8
-      simp only [applyBinary, pure, Except.pure, Except.ok.injEq] at opSub
+      simp only [evalBinOp, Except.ok.injEq] at opSub
       subst opSub
       obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq hr8 eR8
       have hsubEq : (n : F) - ((8 : Nat) : F) = ((n - 8 : Nat) : F) := by rw [Nat.cast_sub hnGe8]
       rw [hsubEq] at calRec
       have hrec := ih d' hlt (n := n - 8) (by omega) htl calRec
-      omega
+      simp only [Nat.min_def] at hrec ⊢
+      split at hrec <;> split <;> omega
 
 private theorem evalExprN_let_tuple3_val_inv {world : World F} {d : Nat} {types : Types}
     {locals : Environment F Nat} {x y z : String} {e b : Aiur.Generic.Expr F}
@@ -6218,23 +6229,31 @@ theorem eval_read_bytes_slice_N_bound (fc : FieldCompatible F) {world : World F}
     simp only [CodecPrimSpec.codecReadBytesSliceBody, Lower.matchE, Lower.vE, Lower.litE,
       Lower.subE, Lower.callE, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map] at body
     obtain ⟨vn, _, _, _, evN, hsel, evArm⟩ := evalExprN_match_inv body
-    obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evN
+    obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evN
     rcases selectArm_lit_step_loc hsel with ⟨hn0, _, _⟩ | ⟨hne0, hsel1⟩
-    · have := fc.natCast_inj56 hn (by unfold natLimit; omega) hn0; omega
+    · have := fc.natCast_inj56 hn (by unfold natLimit; omega) hn0
+      exact Nat.le_trans (Nat.min_le_left _ _) (by omega)
     rcases selectArm_lit_step_loc hsel1 with ⟨hn1, _, _⟩ | ⟨hne1, hsel2⟩
-    · have := fc.natCast_inj56 hn (by unfold natLimit; omega) hn1; omega
+    · have := fc.natCast_inj56 hn (by unfold natLimit; omega) hn1
+      exact Nat.le_trans (Nat.min_le_left _ _) (by omega)
     rcases selectArm_lit_step_loc hsel2 with ⟨hn2, _, _⟩ | ⟨hne2, hsel3⟩
-    · have := fc.natCast_inj56 hn (by unfold natLimit; omega) hn2; omega
+    · have := fc.natCast_inj56 hn (by unfold natLimit; omega) hn2
+      exact Nat.le_trans (Nat.min_le_left _ _) (by omega)
     rcases selectArm_lit_step_loc hsel3 with ⟨hn3, _, _⟩ | ⟨hne3, hsel4⟩
-    · have := fc.natCast_inj56 hn (by unfold natLimit; omega) hn3; omega
+    · have := fc.natCast_inj56 hn (by unfold natLimit; omega) hn3
+      exact Nat.le_trans (Nat.min_le_left _ _) (by omega)
     rcases selectArm_lit_step_loc hsel4 with ⟨hn4, _, _⟩ | ⟨hne4, hsel5⟩
-    · have := fc.natCast_inj56 hn (by unfold natLimit; omega) hn4; omega
+    · have := fc.natCast_inj56 hn (by unfold natLimit; omega) hn4
+      exact Nat.le_trans (Nat.min_le_left _ _) (by omega)
     rcases selectArm_lit_step_loc hsel5 with ⟨hn5, _, _⟩ | ⟨hne5, hsel6⟩
-    · have := fc.natCast_inj56 hn (by unfold natLimit; omega) hn5; omega
+    · have := fc.natCast_inj56 hn (by unfold natLimit; omega) hn5
+      exact Nat.le_trans (Nat.min_le_left _ _) (by omega)
     rcases selectArm_lit_step_loc hsel6 with ⟨hn6, _, _⟩ | ⟨hne6, hsel7⟩
-    · have := fc.natCast_inj56 hn (by unfold natLimit; omega) hn6; omega
+    · have := fc.natCast_inj56 hn (by unfold natLimit; omega) hn6
+      exact Nat.le_trans (Nat.min_le_left _ _) (by omega)
     rcases selectArm_lit_step_loc hsel7 with ⟨hn7, _, _⟩ | ⟨hne7, hselW⟩
-    · have := fc.natCast_inj56 hn (by unfold natLimit; omega) hn7; omega
+    · have := fc.natCast_inj56 hn (by unfold natLimit; omega) hn7
+      exact Nat.le_trans (Nat.min_le_left _ _) (by omega)
     obtain ⟨rfl, rfl⟩ := selectArm_wild_only_loc hselW
     rw [List.nil_append] at evArm
     have hnGe8 : 8 ≤ n := by
@@ -6243,9 +6262,9 @@ theorem eval_read_bytes_slice_N_bound (fc : FieldCompatible F) {world : World F}
          fun h => hne3 (by simp [h]), fun h => hne4 (by simp [h]), fun h => hne5 (by simp [h]),
          fun h => hne6 (by simp [h]), fun h => hne7 (by simp [h])⟩
       omega
-    rcases evalExprN_pop8_stream_loc (by simp; rfl) hbs evArm with
+    rcases evalExprN_pop8_stream_loc rfl hbs evArm with
       hlt8 | ⟨tl, r8Ptr, pfx, hlenEq, htl, hpfx, hr8, evCont⟩
-    · omega
+    · exact Nat.le_trans (Nat.min_le_right _ _) (by omega)
     · have hN' : (pfx ++ [("n", .field (n : F)), ("s", sPtr)]).find? (·.1 == "n") =
           some ("n", .field (n : F)) := by
         rw [find?_behind_extEnv hpfx (by decide)]; simp
@@ -6254,13 +6273,14 @@ theorem eval_read_bytes_slice_N_bound (fc : FieldCompatible F) {world : World F}
       obtain ⟨_, _, _, eNv, e8, opSub⟩ := Backward.evalExprN_binary_inv eSub
       obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq hN' eNv
       obtain ⟨rfl, rfl⟩ := Backward.evalExprN_literal_inv e8
-      simp only [applyBinary, pure, Except.pure, Except.ok.injEq] at opSub
+      simp only [evalBinOp, Except.ok.injEq] at opSub
       subst opSub
       obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq hr8 eR8
       have hsubEq : (n : F) - ((8 : Nat) : F) = ((n - 8 : Nat) : F) := by rw [Nat.cast_sub hnGe8]
       rw [hsubEq] at calRec
       have hrec := ih d' hlt (n := n - 8) (by omega) htl calRec
-      omega
+      simp only [Nat.min_def] at hrec ⊢
+      split at hrec <;> split <;> omega
 
 /-! #### 8.1.2 `Blake3`: `Blake3::hash_blocks` and `Blake3::hash` -/
 
@@ -6332,6 +6352,67 @@ private def b3HashBody : Aiur.Generic.Expr F :=
        .store (.var "IV"),
        .store (.construct "Blake3::LayerNode" (some []) "Nil" [])]]
 
+omit [Field F] in
+private theorem match_tuple2_lw_loc (world : World F) (h : Heap F) (a x : F) (y : SourceValue F) :
+    world.matchPattern [] h (.tuple [.literal a, .wildcard]) (.tuple [.field x, y]) =
+      .ok (if a = x then some [] else none) := by
+  change matchPatternWith world.constant world.constDepth [] h _ _ = _
+  rw [matchPatternWith]
+  simp only [List.length_cons, List.length_nil, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte,
+    List.attach_cons, List.attach_nil, List.map_cons, List.map_nil, matchListWith,
+    bind, Except.bind, pure, Except.pure]
+  rw [matchPatternWith, matchPatternWith]
+  simp only [Aiur.Pattern.bindings, pure, Except.pure]
+  by_cases ha : a = x <;> simp [ha]
+
+omit [Field F] in
+private theorem match_tuple2_wl_val_loc (world : World F) (h : Heap F) (b : F) (x y : SourceValue F)
+    {bs : Environment F Nat}
+    (hm : world.matchPattern [] h (.tuple [.wildcard, .literal b]) (.tuple [x, y]) = .ok (some bs)) :
+    bs = [] := by
+  change matchPatternWith world.constant world.constDepth [] h _ _ = _ at hm
+  rw [matchPatternWith] at hm
+  simp only [List.length_cons, List.length_nil, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte,
+    List.attach_cons, List.attach_nil, List.map_cons, List.map_nil, matchListWith,
+    bind, Except.bind, pure, Except.pure] at hm
+  rw [matchPatternWith, matchPatternWith] at hm
+  cases y with
+  | field y' =>
+    simp only [Aiur.Pattern.bindings, pure, Except.pure] at hm
+    by_cases hby : b = y'
+    · simp only [hby, ↓reduceIte, List.nil_append, Except.ok.injEq, Option.some.injEq] at hm
+      exact hm.symm
+    · simp only [hby, ↓reduceIte] at hm; cases hm
+  | tuple _ | ptr _ _ | construct _ _ _ =>
+    simp only [Aiur.Pattern.bindings, pure, Except.pure] at hm; cases hm
+
+omit [Field F] in
+private theorem match_tuple2_ww_loc (world : World F) (h : Heap F) (x y : SourceValue F) :
+    world.matchPattern [] h (.tuple [.wildcard, .wildcard]) (.tuple [x, y]) = .ok (some []) := by
+  change matchPatternWith world.constant world.constDepth [] h _ _ = _
+  rw [matchPatternWith]
+  simp only [List.length_cons, List.length_nil, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte,
+    List.attach_cons, List.attach_nil, List.map_cons, List.map_nil, matchListWith,
+    bind, Except.bind, pure, Except.pure]
+  rw [matchPatternWith, matchPatternWith]
+  rfl
+
+private theorem evalFnN_noControl_inv {world : World F} {d : Nat} {name : String}
+    {paramNames : List String} {body : Aiur.Generic.Expr F} {args : List (SourceValue F)}
+    {h h' : Heap F} {r : SourceValue F}
+    (hfn : WorldHasFn world name paramNames body)
+    (hnc : Blake3Spec.hasNoControl body = true)
+    (ev : EvalFnN world d name args h r h') :
+    args.length = paramNames.length ∧
+    Backward.EvalExprN world d [] (paramNames.zip args) body h r h' := by
+  cases ev with
+  | intro hprep hev =>
+    obtain ⟨rfl, hlen, rfl, rfl⟩ := hfn _ _ _ _ hprep
+    exact ⟨hlen, hev⟩
+  | returned hprep hex =>
+    obtain ⟨rfl, _, rfl, rfl⟩ := hfn _ _ _ _ hprep
+    exact False.elim (Blake3Spec.no_evalExit_of_noControl hnc hex.toEvalExit)
+
 /-- **Depth-indexed input-size bound for `Blake3::hash_blocks` (`C3b-2`):**
 every `EvalFnN world d` call to `Blake3::hash_blocks` on a byte stream `bytes` satisfies
 `bytes.length ≤ 64 * (d + 1)`. -/
@@ -6349,10 +6430,10 @@ theorem eval_blake3_hash_blocks_N_bound {world : World F}
     have hfn : WorldHasFn world "Blake3::hash_blocks"
         ["input", "block_no", "chunk_count", "cv", "layer"] b3HashBlocksBody :=
       lib.blake3_hash_blocks
-    obtain ⟨_, body⟩ := evalFnN_plain_inv hfn (by rfl) ev
+    obtain ⟨_, body⟩ := evalFnN_plain_inv hfn rfl ev
     obtain ⟨vTB, hTB, bsTB, armTB, evTB, hselTB, dbTB⟩ := evalExprN_match_inv body
     obtain ⟨_, vinp', _, _, evinp', calTB⟩ := evalExprN_call1_inv evTB
-    obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evinp'
+    obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evinp'
     obtain ⟨rfl, hTBRes⟩ := Blake3Spec.eval_take_block lib hs calTB.toEvalFn
     rcases hTBRes with ⟨hlt64, _⟩ | ⟨hle64, tailPtr, rfl, htail⟩
     · omega
@@ -6370,7 +6451,7 @@ theorem eval_blake3_hash_blocks_N_bound {world : World F}
           obtain ⟨_, _, evRT, k3⟩ := Backward.evalExprN_let_bind_inv k2
           obtain ⟨rfl, rfl⟩ := Backward.evalExprN_literal_inv evRT
           obtain ⟨vEm, _, evEm, k4⟩ := Backward.evalExprN_let_bind_inv k3
-          rcases KernelPrimSpec.evalExprN_match_list_nil_wild_var_inv (by simp; rfl) htail evEm with
+          rcases KernelPrimSpec.evalExprN_match_list_nil_wild_var_inv rfl htail evEm with
             ⟨hDropNil, _⟩ | ⟨_, evZero⟩
           · have hDropLen : (bytes.drop 64).length = 0 := by simp [hDropNil]
             rw [List.length_drop] at hDropLen
@@ -6382,33 +6463,18 @@ theorem eval_blake3_hash_blocks_N_bound {world : World F}
             obtain ⟨_, h8, ev8, k8⟩ := Backward.evalExprN_let_bind_inv k7
             obtain ⟨_, h9, ev9, k9⟩ := Backward.evalExprN_let_bind_inv k8
             obtain ⟨_, h10, ev10, k10⟩ := Backward.evalExprN_let_bind_inv k9
-            have ext10 : Heap.Extends h h10 :=
+            have ext10 :=
               ((((ev5.heap_extends.trans ev6.heap_extends).trans ev7.heap_extends).trans
                 ev8.heap_extends).trans ev9.heap_extends).trans ev10.heap_extends
             obtain ⟨vsc, _, bsSc, armSc, evSc, hselSc, dbSc⟩ := evalExprN_match_inv k10
             obtain ⟨vem', vat', _, evem', evat', rfl⟩ := KernelPrimSpec.evalExprN_tuple2_inv evSc
-            obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evem'
-            obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evat'
+            obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evem'
+            obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evat'
             rcases selectArm_cons_inv hselSc with ⟨hmc1, _⟩ | ⟨_, hselSc2⟩
-            · exfalso
-              simp only [World.matchPattern, matchPatternWith, matchListWith,
-                bind, Except.bind, pure, Except.pure, Value.field.injEq] at hmc1
-              have h01 : ((0 : F) == (1 : F)) = false := beq_false_of_ne zero_ne_one
-              have h10 : ((1 : F) == (0 : F)) = false := beq_false_of_ne one_ne_zero
-              simp [h01, h10] at hmc1
+            · rw [match_tuple2_lw_loc] at hmc1
+              simp [one_ne_zero] at hmc1
             · rcases selectArm_cons_inv hselSc2 with ⟨hmc2, rfl⟩ | ⟨_, hselSc3⟩
-              · have hbsNil : bsSc = [] := by
-                  cases vAt with
-                  | field x =>
-                    simp only [World.matchPattern, matchPatternWith, matchListWith,
-                      bind, Except.bind, pure, Except.pure] at hmc2
-                    split at hmc2
-                    · simp only [Option.some.injEq, Except.ok.injEq] at hmc2
-                      exact hmc2.symm
-                    · simp at hmc2
-                  | ptr _ _ | tuple _ | construct _ _ _ =>
-                    simp [World.matchPattern, matchPatternWith, matchListWith,
-                      bind, Except.bind, pure, Except.pure] at hmc2
+              · have hbsNil : bsSc = [] := match_tuple2_wl_val_loc _ _ _ _ _ hmc2
                 subst hbsNil
                 simp only [List.nil_append] at dbSc
                 obtain ⟨_, _, evIV, k11⟩ := Backward.evalExprN_let_bind_inv dbSc
@@ -6419,17 +6485,16 @@ theorem eval_blake3_hash_blocks_N_bound {world : World F}
                 cases r3 with | cons e3 r4 =>
                 cases r4 with | cons e4 r5 =>
                 cases r5
-                obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) e0
-                have extAll : Heap.Extends h hCall :=
+                obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl e0
+                have extAll :=
                   ((((ext10.trans evIV.heap_extends).trans e1.heap_extends).trans
                     e2.heap_extends).trans e3.heap_extends).trans e4.heap_extends
                 have hrec := ih d' hlt (htail.mono extAll) calRec
                 rw [List.length_drop] at hrec
                 omega
               · rcases selectArm_cons_inv hselSc3 with ⟨hmc3, rfl⟩ | ⟨_, hselSc4⟩
-                · simp only [World.matchPattern, matchPatternWith, matchListWith,
-                    bind, Except.bind, pure, Except.pure, Except.ok.injEq, Option.some.injEq] at hmc3
-                  subst hmc3
+                · rw [match_tuple2_ww_loc] at hmc3
+                  cases hmc3
                   simp only [List.nil_append] at dbSc
                   obtain ⟨d', vs, hCall, hlt, hArgs, calRec⟩ := Backward.evalExprN_call_inv dbSc
                   cases hArgs with | cons e0 r1 =>
@@ -6438,8 +6503,8 @@ theorem eval_blake3_hash_blocks_N_bound {world : World F}
                   cases r3 with | cons e3 r4 =>
                   cases r4 with | cons e4 r5 =>
                   cases r5
-                  obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) e0
-                  have extAll : Heap.Extends h hCall :=
+                  obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl e0
+                  have extAll :=
                     (((ext10.trans e1.heap_extends).trans e2.heap_extends).trans
                       e3.heap_extends).trans e4.heap_extends
                   have hrec := ih d' hlt (htail.mono extAll) calRec
@@ -6460,7 +6525,7 @@ theorem eval_blake3_hash_N_bound {world : World F}
     (ev : EvalFnN world d "Blake3::hash" [inp] h r h') :
     bytes.length ≤ 64 * d := by
   have hfn : WorldHasFn world "Blake3::hash" ["input"] b3HashBody := lib.blake3_hash
-  obtain ⟨_, body⟩ := evalFnN_plain_inv hfn (by rfl) ev
+  obtain ⟨_, body⟩ := evalFnN_noControl_inv hfn rfl ev
   obtain ⟨_, _, evIV, k1⟩ := Backward.evalExprN_let_bind_inv body
   obtain ⟨_, _, _, _, evLay, _⟩ := evalExprN_call1_inv k1
   obtain ⟨d', vs, hCall, hlt, hArgs, calHB⟩ := Backward.evalExprN_call_inv evLay
@@ -6470,8 +6535,8 @@ theorem eval_blake3_hash_N_bound {world : World F}
   cases r3 with | cons e3 r4 =>
   cases r4 with | cons e4 r5 =>
   cases r5
-  obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) e0
-  have extAll : Heap.Extends h hCall :=
+  obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl e0
+  have extAll :=
     (((evIV.heap_extends.trans e1.heap_extends).trans e2.heap_extends).trans
       e3.heap_extends).trans e4.heap_extends
   have hrec := eval_blake3_hash_blocks_N_bound lib d' (hs.mono extAll) calHB
@@ -6502,42 +6567,8 @@ def radixSearchStepsGo {α : Type*} (depth : Nat) :
 def radixSearchSteps {α : Type*} (t : RadixMap α) (q : Aiur.Library.Bytes.Address) : Nat :=
   radixSearchStepsGo 0 t q
 
-private def cpQualLoc : String → String
-  | "pick4" => "ContainerPrim::pick4"
-  | "set4" => "ContainerPrim::set4"
-  | "branch_pick" => "ContainerPrim::branch_pick"
-  | "branch_set" => "ContainerPrim::branch_set"
-  | "nibble_bits" => "ContainerPrim::nibble_bits"
-  | "split_u16" => "ContainerPrim::split_u16"
-  | "addr_head2" => "ContainerPrim::addr_head2"
-  | "word32_to_bytes4" => "ContainerPrim::word32_to_bytes4"
-  | "addr_of_words8" => "ContainerPrim::addr_of_words8"
-  | "idx_nil" => "ContainerPrim::idx_nil"
-  | "idx_cons" => "ContainerPrim::idx_cons"
-  | "idx_drop" => "ContainerPrim::idx_drop"
-  | "idx_lookup" => "ContainerPrim::idx_lookup"
-  | "idx_lookup_or_default" => "ContainerPrim::idx_lookup_or_default"
-  | "Idx16Node" => "ContainerPrim::Idx16Node"
-  | "idx16_empty" => "ContainerPrim::idx16_empty"
-  | "idx16_get_go" => "ContainerPrim::idx16_get_go"
-  | "idx16_get" => "ContainerPrim::idx16_get"
-  | "idx16_mk_branch" => "ContainerPrim::idx16_mk_branch"
-  | "idx16_split_leaf" => "ContainerPrim::idx16_split_leaf"
-  | "idx16_set_go" => "ContainerPrim::idx16_set_go"
-  | "idx16_set" => "ContainerPrim::idx16_set"
-  | "AddrBucket" => "ContainerPrim::AddrBucket"
-  | "RadixNode" => "ContainerPrim::RadixNode"
-  | "bucket_find" => "ContainerPrim::bucket_find"
-  | "bucket_insert" => "ContainerPrim::bucket_insert"
-  | "addr_empty" => "ContainerPrim::addr_empty"
-  | "addr_find_go" => "ContainerPrim::addr_find_go"
-  | "addr_find" => "ContainerPrim::addr_find"
-  | "addr_find_or_default" => "ContainerPrim::addr_find_or_default"
-  | "addr_mk_branch" => "ContainerPrim::addr_mk_branch"
-  | "addr_split_leaf" => "ContainerPrim::addr_split_leaf"
-  | "addr_insert_go" => "ContainerPrim::addr_insert_go"
-  | "addr_insert" => "ContainerPrim::addr_insert"
-  | nm => "ContainerPrim::" ++ nm
+private def cpQualLoc (nm : String) : String :=
+  "ContainerPrim::" ++ nm
 
 private theorem evalFnN_generic_plain_inv {world : World F} {d : Nat} {name tp : String}
     {paramNames : List String} {body : Aiur.Generic.Expr F} {ty : Aiur.Generic.Ty}
@@ -6644,13 +6675,7 @@ private theorem evalExprN_gcall6_inv {world : World F} {d : Nat} {types : Types}
     cases t5
     exact ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hlt, h0, h1, h2, h3, h4, h5, hcal⟩
 
-private theorem cpLoadPtr_eq {h : Heap F} {ty : Aiur.Ty} {addr : Nat} {v w : SourceValue F}
-    (hcell : h[addr]? = some v) (hty : v.type = ty)
-    (hld : loadValue h (.ptr ty addr) = .ok w) : w = v := by
-  simp only [loadValue, hcell, hty, beq_self_eq_true, ↓reduceIte, pure, Except.pure,
-    Except.ok.injEq] at hld
-  exact hld.symm
-
+omit [Field F] [DecidableEq F] in
 private theorem cpProjTuple_eq {vs : List (SourceValue F)} {i : Nat} {v w : SourceValue F}
     (hget : vs[i]? = some v) (hp : projectValue (.tuple vs) i = .ok w) : w = v := by
   simp only [projectValue, hget, pure, Except.pure, Except.ok.injEq] at hp
@@ -6659,14 +6684,19 @@ private theorem cpProjTuple_eq {vs : List (SourceValue F)} {i : Nat} {v w : Sour
 private theorem cpWorld_mono {world : World F} (w : ContainerPrimSpec.ContainerPrimWorld world)
     {nm : String} {ps : List String} {body : Lower.Expr}
     (hmem : (nm, ps, body) ∈ ContainerPrimSpec.expectedMonoContainerFnsNat) :
-    WorldHasFn world nm ps (body.map (Nat.cast : Nat → F)) :=
-  w.hasMono _ (List.mem_map_of_mem hmem)
+    WorldHasFn world nm ps (body.map (Nat.cast : Nat → F)) := by
+  have hIn : (nm, ps, body.map (Nat.cast : Nat → F)) ∈ ContainerPrimSpec.expectedMonoContainerFns :=
+    List.mem_map.mpr ⟨(nm, ps, body), hmem, rfl⟩
+  exact w.hasMono _ hIn
 
 private theorem cpWorld_gen {world : World F} (w : ContainerPrimSpec.ContainerPrimWorld world)
     {nm tp : String} {ps : List String} {body : Lower.Expr}
     (hmem : (nm, tp, ps, body) ∈ ContainerPrimSpec.expectedGenericContainerFnsNat) :
-    ContainerPrimSpec.WorldHasGenericFn world nm tp ps (body.map (Nat.cast : Nat → F)) :=
-  w.hasGeneric _ (List.mem_map_of_mem hmem)
+    ContainerPrimSpec.WorldHasGenericFn world nm tp ps (body.map (Nat.cast : Nat → F)) := by
+  have hIn : (nm, tp, ps, body.map (Nat.cast : Nat → F)) ∈
+      ContainerPrimSpec.expectedGenericContainerFns :=
+    List.mem_map.mpr ⟨(nm, tp, ps, body), hmem, rfl⟩
+  exact w.hasGeneric _ hIn
 
 private theorem eval_cp_addr_head2 {world : World F}
     (w : ContainerPrimSpec.ContainerPrimWorld world)
@@ -6683,14 +6713,14 @@ private theorem eval_cp_addr_head2 {world : World F}
     Aiur.Generic.Pattern.map, List.map] at body
   obtain ⟨varr, _, evLd, k1⟩ := Backward.evalExprN_let_bind_inv body
   obtain ⟨vpa', evpa', hld⟩ := evalExprN_load_inv evLd
-  obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evpa'
+  obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evpa'
   rw [ContainerPrimSpec.addrRefRel_load ha, Except.ok.injEq] at hld; subst hld
   obtain ⟨v0, v1, _, ev0, ev1, rfl⟩ := KernelPrimSpec.evalExprN_tuple2_inv k1
   obtain ⟨_, ea0, p0⟩ := KernelPrimSpec.evalExprN_index_inv ev0
-  obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) ea0
+  obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl ea0
   rw [Blake3Spec.proj_digestV a 0 (by omega), Except.ok.injEq] at p0; subst p0
   obtain ⟨_, ea1, p1⟩ := KernelPrimSpec.evalExprN_index_inv ev1
-  obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) ea1
+  obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl ea1
   rw [Blake3Spec.proj_digestV a 1 (by omega), Except.ok.injEq] at p1; subst p1
   exact ⟨rfl, rfl⟩
 
@@ -6711,7 +6741,7 @@ private theorem eval_cp_pick4 {world : World F}
     Aiur.Generic.Pattern.map, List.map, Nat.cast_zero] at body
   obtain ⟨vp0, vp1, hm, evM0, k1⟩ := KernelPrimSpec.evalExprN_let_tuple2_inv body
   obtain ⟨vb0, _, evb0, hcase0⟩ := KernelPrimSpec.evalExprN_match_lit_wild_inv evM0
-  obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evb0
+  obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evb0
   have hmid : hm = h ∧ ((b0 = 0 ∧ vp0 = v0 ∧ vp1 = v2) ∨ (b0 = 1 ∧ vp0 = v1 ∧ vp1 = v3)) := by
     rcases hcase0 with ⟨h0, evT⟩ | ⟨hne, evT⟩
     · have hb0z : b0 = 0 := by
@@ -6721,10 +6751,10 @@ private theorem eval_cp_pick4 {world : World F}
       subst hb0z
       obtain ⟨xa, xb, _, eva, evb, ht⟩ := KernelPrimSpec.evalExprN_tuple2_inv evT
       obtain ⟨_, evqa, pa⟩ := KernelPrimSpec.evalExprN_index_inv eva
-      obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evqa
+      obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evqa
       obtain rfl := cpProjTuple_eq rfl pa
       obtain ⟨_, evqb, pb⟩ := KernelPrimSpec.evalExprN_index_inv evb
-      obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evqb
+      obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evqb
       obtain rfl := cpProjTuple_eq rfl pb
       simp only [Value.tuple.injEq, List.cons.injEq, and_true] at ht
       exact ⟨rfl, .inl ⟨rfl, ht.1, ht.2⟩⟩
@@ -6735,30 +6765,30 @@ private theorem eval_cp_pick4 {world : World F}
       subst hb0o
       obtain ⟨xa, xb, _, eva, evb, ht⟩ := KernelPrimSpec.evalExprN_tuple2_inv evT
       obtain ⟨_, evqa, pa⟩ := KernelPrimSpec.evalExprN_index_inv eva
-      obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evqa
+      obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evqa
       obtain rfl := cpProjTuple_eq rfl pa
       obtain ⟨_, evqb, pb⟩ := KernelPrimSpec.evalExprN_index_inv evb
-      obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evqb
+      obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evqb
       obtain rfl := cpProjTuple_eq rfl pb
       simp only [Value.tuple.injEq, List.cons.injEq, and_true] at ht
       exact ⟨rfl, .inr ⟨rfl, ht.1, ht.2⟩⟩
   obtain ⟨rfl, hpair⟩ := hmid
   obtain ⟨vb1, _, evb1, hcase1⟩ := KernelPrimSpec.evalExprN_match_lit_wild_inv k1
-  obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evb1
+  obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evb1
   rcases hcase1 with ⟨h1, evRes⟩ | ⟨hne1, evRes⟩
   · have hb1z : b1 = 0 := by
       rcases (by omega : b1 = 0 ∨ b1 = 1) with rfl | rfl
       · rfl
       · exact absurd (by simpa using Value.field.inj h1) (one_ne_zero (α := F))
     subst hb1z
-    obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evRes
+    obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evRes
     rcases hpair with ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ <;> exact ⟨rfl, rfl⟩
   · have hb1o : b1 = 1 := by
       rcases (by omega : b1 = 0 ∨ b1 = 1) with rfl | rfl
       · exact absurd (by simp) hne1
       · rfl
     subst hb1o
-    obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evRes
+    obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evRes
     rcases hpair with ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ <;> exact ⟨rfl, rfl⟩
 
 private theorem eval_cp_branch_pick {α : Type*} {world : World F}
@@ -6780,12 +6810,12 @@ private theorem eval_cp_branch_pick {α : Type*} {world : World F}
     Aiur.Generic.Pattern.map, List.map, cpQualLoc] at body
   obtain ⟨vqp, hQp, evQp, k1⟩ := Backward.evalExprN_let_bind_inv body
   obtain ⟨_, vqs', vb2', vb3', ha, hb, hc, _, evqs', evb2', evb3', calP1⟩ := evalExprN_gcall3_inv evQp
-  obtain ⟨rfl, hha⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evqs'; subst ha
+  obtain ⟨rfl, hha⟩ := KernelPrimSpec.evalExprN_var_eq rfl evqs'; subst ha
   obtain ⟨_, en2, pn2⟩ := KernelPrimSpec.evalExprN_index_inv evb2'
-  obtain ⟨rfl, hhb⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) en2; subst hb
+  obtain ⟨rfl, hhb⟩ := KernelPrimSpec.evalExprN_var_eq rfl en2; subst hb
   obtain rfl := cpProjTuple_eq rfl pn2
   obtain ⟨_, en3, pn3⟩ := KernelPrimSpec.evalExprN_index_inv evb3'
-  obtain ⟨rfl, hhc⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) en3; subst hc
+  obtain ⟨rfl, hhc⟩ := KernelPrimSpec.evalExprN_var_eq rfl en3; subst hc
   obtain rfl := cpProjTuple_eq rfl pn3
   have hInst1 : instanceName [("T", ty)] "ContainerPrim::pick4" (some [.ptr (.array (.param "T") 4)]) =
       genericFnSym "ContainerPrim::pick4" (.ptr (.array ty 4)) := by
@@ -6797,12 +6827,12 @@ private theorem eval_cp_branch_pick {α : Type*} {world : World F}
   subst hQp
   obtain ⟨_, vqLoad, vb0', vb1', ha2, hb2h, hc2, _, evqLoad, evb0', evb1', calP2⟩ := evalExprN_gcall3_inv k1
   obtain ⟨vqp', evqp', hld⟩ := evalExprN_load_inv evqLoad
-  obtain ⟨rfl, hha2⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evqp'; subst ha2
+  obtain ⟨rfl, hha2⟩ := KernelPrimSpec.evalExprN_var_eq rfl evqp'; subst ha2
   obtain ⟨_, en0, pn0⟩ := KernelPrimSpec.evalExprN_index_inv evb0'
-  obtain ⟨rfl, hhb2h⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) en0; subst hb2h
+  obtain ⟨rfl, hhb2h⟩ := KernelPrimSpec.evalExprN_var_eq rfl en0; subst hb2h
   obtain rfl := cpProjTuple_eq rfl pn0
   obtain ⟨_, en1, pn1⟩ := KernelPrimSpec.evalExprN_index_inv evb1'
-  obtain ⟨rfl, hhc2⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) en1; subst hc2
+  obtain ⟨rfl, hhc2⟩ := KernelPrimSpec.evalExprN_var_eq rfl en1; subst hc2
   obtain rfl := cpProjTuple_eq rfl pn1
   have hInst2 : instanceName [("T", ty)] "ContainerPrim::pick4" (some [.param "T"]) =
       genericFnSym "ContainerPrim::pick4" ty := by
@@ -6815,7 +6845,8 @@ private theorem eval_cp_branch_pick {α : Type*} {world : World F}
       h' = h ∧ R h (c ⟨b0 + 2 * b1 + 4 * k, by omega⟩) r := by
     intro k hk hqk
     obtain ⟨addr, e0, e1, e2, e3, rfl, hcell, ht0, ht1, ht2, ht3, hr0, hr1, hr2, hr3⟩ := hqk
-    obtain rfl := cpLoadPtr_eq hcell (by simp [Value.type, ht0, ht1, ht2, ht3]) hld
+    obtain rfl := ContainerPrimSpec.loadValue_ptr_eq hcell
+      (by simp [Value.type, ContainerPrimSpec.quadCoreTy, ht0, ht1, ht2, ht3]) hld
     obtain ⟨rfl, rfl⟩ := eval_cp_pick4 w ty hb0 hb1 calP2.toEvalFn
     refine ⟨rfl, ?_⟩
     rcases (by omega : b0 = 0 ∨ b0 = 1) with rfl | rfl <;>
@@ -6845,11 +6876,10 @@ private theorem eval_cp_nibble_bits (fc : FieldCompatible F) {world : World F}
     cpWorld_mono w List.mem_cons_self
   obtain ⟨_, body⟩ := evalFnN_plain_inv hfn (by rw [Lower.isPlainExpr_map]; rfl) evN
   simp only [ContainerPrimSpec.cpNibbleBitsBody, Lower.matchE, Lower.letE, Lower.vE, Lower.litE,
-    Lower.callE, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map, Nat.cast_zero,
-    Nat.cast_one, Nat.cast_ofNat] at body
+    Lower.callE, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map] at body
   obtain ⟨vbyte, vhi, hm, evM0, k1⟩ := KernelPrimSpec.evalExprN_let_tuple2_inv body
   obtain ⟨vdep, _, _, _, evDep, hsel0, evArm0⟩ := evalExprN_match_inv evM0
-  obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evDep
+  obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evDep
   have hbyteHi : ∃ (selB : UInt8) (hi : Nat),
       vbyte = bv selB ∧ vhi = .field (hi : F) ∧ hi < 2 ∧
       (if hi = 0 then selB.toNat % 16 else selB.toNat / 16) =
@@ -6860,20 +6890,20 @@ private theorem eval_cp_nibble_bits (fc : FieldCompatible F) {world : World F}
     · rcases selectArm_lit_step_loc hsel0 with ⟨_, rfl, rfl⟩ | ⟨h0, _⟩
       · rw [List.nil_append] at evArm0
         obtain ⟨_, _, _, eva, evb, ht⟩ := KernelPrimSpec.evalExprN_tuple2_inv evArm0
-        obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) eva
+        obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl eva
         obtain ⟨rfl, rfl⟩ := Backward.evalExprN_literal_inv evb
         simp only [Value.tuple.injEq, List.cons.injEq, and_true] at ht
-        exact ⟨b0, 0, ht.1, by simpa using ht.2, by omega, rfl, rfl⟩
+        exact ⟨b0, 0, ht.1, ht.2, by omega, rfl, rfl⟩
       · exact absurd rfl h0
     · rcases selectArm_lit_step_loc hsel0 with ⟨h10, _, _⟩ | ⟨_, hsel1⟩
       · exact absurd h10 (hne 1 0 (by omega) (by omega) (by omega))
       · rcases selectArm_lit_step_loc hsel1 with ⟨_, rfl, rfl⟩ | ⟨h1, _⟩
         · rw [List.nil_append] at evArm0
           obtain ⟨_, _, _, eva, evb, ht⟩ := KernelPrimSpec.evalExprN_tuple2_inv evArm0
-          obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) eva
+          obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl eva
           obtain ⟨rfl, rfl⟩ := Backward.evalExprN_literal_inv evb
           simp only [Value.tuple.injEq, List.cons.injEq, and_true] at ht
-          exact ⟨b0, 1, ht.1, by simpa using ht.2, by omega, rfl, rfl⟩
+          exact ⟨b0, 1, ht.1, ht.2, by omega, rfl, rfl⟩
         · exact absurd rfl h1
     · rcases selectArm_lit_step_loc hsel0 with ⟨h20, _, _⟩ | ⟨_, hsel1⟩
       · exact absurd h20 (hne 2 0 (by omega) (by omega) (by omega))
@@ -6882,10 +6912,10 @@ private theorem eval_cp_nibble_bits (fc : FieldCompatible F) {world : World F}
         · rcases selectArm_lit_step_loc hsel2 with ⟨_, rfl, rfl⟩ | ⟨h2, _⟩
           · rw [List.nil_append] at evArm0
             obtain ⟨_, _, _, eva, evb, ht⟩ := KernelPrimSpec.evalExprN_tuple2_inv evArm0
-            obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) eva
+            obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl eva
             obtain ⟨rfl, rfl⟩ := Backward.evalExprN_literal_inv evb
             simp only [Value.tuple.injEq, List.cons.injEq, and_true] at ht
-            exact ⟨b1, 0, ht.1, by simpa using ht.2, by omega, rfl, rfl⟩
+            exact ⟨b1, 0, ht.1, ht.2, by omega, rfl, rfl⟩
           · exact absurd rfl h2
     · rcases selectArm_lit_step_loc hsel0 with ⟨h30, _, _⟩ | ⟨_, hsel1⟩
       · exact absurd h30 (hne 3 0 (by omega) (by omega) (by omega))
@@ -6896,14 +6926,14 @@ private theorem eval_cp_nibble_bits (fc : FieldCompatible F) {world : World F}
           · obtain ⟨rfl, rfl⟩ := selectArm_wild_only_loc hsel3
             rw [List.nil_append] at evArm0
             obtain ⟨_, _, _, eva, evb, ht⟩ := KernelPrimSpec.evalExprN_tuple2_inv evArm0
-            obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) eva
+            obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl eva
             obtain ⟨rfl, rfl⟩ := Backward.evalExprN_literal_inv evb
             simp only [Value.tuple.injEq, List.cons.injEq, and_true] at ht
-            exact ⟨b1, 1, ht.1, by simpa using ht.2, by omega, rfl, rfl⟩
+            exact ⟨b1, 1, ht.1, ht.2, by omega, rfl, rfl⟩
   obtain ⟨selB, hi, rfl, rfl, hhi, hnibEq, rfl⟩ := hbyteHi
   obtain ⟨vbits, _, evBD, k2⟩ := Backward.evalExprN_let_bind_inv k1
   obtain ⟨_, vba, _, _, evba, calBD⟩ := evalExprN_gcall1_inv evBD
-  obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evba
+  obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evba
   have hInstBD : instanceName [] "UInt8::bit_decomposition" (some []) = "UInt8::bit_decomposition" := by
     simp [instanceName, Instance.symbol]
   rw [hInstBD] at calBD
@@ -6912,7 +6942,7 @@ private theorem eval_cp_nibble_bits (fc : FieldCompatible F) {world : World F}
     fc.natCast_inj (by omega) (by have := selB.toNat_lt; omega) (Value.field.inj hbeq).symm
   subst hbnEq
   obtain ⟨vhi', _, evhi', hcaseHi⟩ := KernelPrimSpec.evalExprN_match_lit_wild_inv k2
-  obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evhi'
+  obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evhi'
   have hProjBit : ∀ (i : Nat), i < 8 →
       projectValue (.tuple ((List.range 8).map fun j =>
         (Value.field (((selB.toNat / 2 ^ j) % 2 : Nat) : F) : SourceValue F))) i =
@@ -6928,36 +6958,36 @@ private theorem eval_cp_nibble_bits (fc : FieldCompatible F) {world : World F}
     subst hhiz
     obtain ⟨c0, c1, c2, c3, _, _, _, e0, e1, e2, e3, rfl⟩ := KernelPrimSpec.evalExprN_array4_inv evA
     obtain ⟨_, eb0, p0⟩ := KernelPrimSpec.evalExprN_index_inv e0
-    obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) eb0
+    obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl eb0
     rw [hProjBit 0 (by omega), Except.ok.injEq] at p0; subst p0
     obtain ⟨_, eb1, p1⟩ := KernelPrimSpec.evalExprN_index_inv e1
-    obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) eb1
+    obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl eb1
     rw [hProjBit 1 (by omega), Except.ok.injEq] at p1; subst p1
     obtain ⟨_, eb2, p2⟩ := KernelPrimSpec.evalExprN_index_inv e2
-    obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) eb2
+    obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl eb2
     rw [hProjBit 2 (by omega), Except.ok.injEq] at p2; subst p2
     obtain ⟨_, eb3, p3⟩ := KernelPrimSpec.evalExprN_index_inv e3
-    obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) eb3
+    obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl eb3
     rw [hProjBit 3 (by omega), Except.ok.injEq] at p3; subst p3
     have hlt256 : selB.toNat < 256 := selB.toNat_lt
     exact ⟨rfl, _, _, _, _, by omega, by omega, by omega, by omega, by simp at hnibEq; omega, rfl⟩
   · have hhio : hi = 1 := by
       rcases (by omega : hi = 0 ∨ hi = 1) with rfl | rfl
-      · exact absurd (by simp) hhiNe
+      · exact absurd rfl hhiNe
       · rfl
     subst hhio
     obtain ⟨c0, c1, c2, c3, _, _, _, e0, e1, e2, e3, rfl⟩ := KernelPrimSpec.evalExprN_array4_inv evA
     obtain ⟨_, eb0, p0⟩ := KernelPrimSpec.evalExprN_index_inv e0
-    obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) eb0
+    obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl eb0
     rw [hProjBit 4 (by omega), Except.ok.injEq] at p0; subst p0
     obtain ⟨_, eb1, p1⟩ := KernelPrimSpec.evalExprN_index_inv e1
-    obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) eb1
+    obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl eb1
     rw [hProjBit 5 (by omega), Except.ok.injEq] at p1; subst p1
     obtain ⟨_, eb2, p2⟩ := KernelPrimSpec.evalExprN_index_inv e2
-    obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) eb2
+    obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl eb2
     rw [hProjBit 6 (by omega), Except.ok.injEq] at p2; subst p2
     obtain ⟨_, eb3, p3⟩ := KernelPrimSpec.evalExprN_index_inv e3
-    obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) eb3
+    obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl eb3
     rw [hProjBit 7 (by omega), Except.ok.injEq] at p3; subst p3
     have hlt256 : selB.toNat < 256 := selB.toNat_lt
     exact ⟨rfl, _, _, _, _, by omega, by omega, by omega, by omega, by simp at hnibEq; omega, rfl⟩
@@ -7025,16 +7055,18 @@ theorem eval_bucket_find_N_bound {α : Type*} {world : World F}
       cpWorld_gen w (by
         repeat (first | exact List.mem_cons_self | apply List.mem_cons_of_mem))
     obtain ⟨_, body⟩ := evalFnN_generic_plain_inv hfn (by rw [Lower.isPlainExpr_map]; rfl) evN
+    simp only [ContainerPrimSpec.cpBucketFindBody, Lower.matchE, Lower.vE, Lower.callE,
+      Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map, cpQualLoc, Nat.cast_one] at body
     have hCtorNm : constructorName [("V", valTy)] (.named "ContainerPrim::AddrBucket" [.param "V"]) =
         addrBucketEnum valTy := by
       simp [constructorName, addrBucketEnum, Generic.Ty.subst, Generic.Ty.toCore]
     obtain ⟨_, _, _, _, evLoad, hsel, evArm⟩ := evalExprN_match_addrBucket_inv body
     obtain ⟨vp', evp', hld⟩ := evalExprN_load_inv evLoad
-    obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evp'
+    obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evp'
     cases hes with
     | nil _ => exact Nat.zero_le _
     | @cons _ ek evVal rest vek vev vrest hcell hek _ hrest =>
-      obtain rfl := cpLoadPtr_eq hcell (by simp only [Value.type]) hld
+      obtain rfl := ContainerPrimSpec.loadValue_ptr_eq hcell (by simp only [Value.type]) hld
       rcases selectArm_cons_inv hsel with ⟨hm1, _⟩ | ⟨_, hsel2⟩
       · exfalso; simp [World.matchPattern, matchPatternWith, hCtorNm, pure, Except.pure] at hm1
       · rcases selectArm_cons_inv hsel2 with ⟨hm2, rfl⟩ | ⟨hno2, _⟩
@@ -7043,8 +7075,8 @@ theorem eval_bucket_find_N_bound {α : Type*} {world : World F}
           subst hm2
           obtain ⟨veq, _, evEq, hcase⟩ := KernelPrimSpec.evalExprN_match_lit_wild_inv evArm
           obtain ⟨_, vek', vq', _, _, _, evek', evq', calEq⟩ := evalExprN_gcall2_inv evEq
-          obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evek'
-          obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evq'
+          obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evek'
+          obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evq'
           have hInstEq : instanceName [("V", valTy)] "Bytes::address_eq" (some []) =
               "Bytes::address_eq" := by simp [instanceName, Instance.symbol]
           rw [hInstEq] at calEq
@@ -7058,8 +7090,8 @@ theorem eval_bucket_find_N_bound {α : Type*} {world : World F}
             simp [heq]
           · have hne' : ek ≠ q := fun h => hne (by simp [h])
             obtain ⟨d', vr', vq'', _, _, hlt, evr', evq'', calRec⟩ := evalExprN_gcall2_inv evRec
-            obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evr'
-            obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evq''
+            obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evr'
+            obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evq''
             have hInstRec : instanceName [("V", valTy)] "ContainerPrim::bucket_find" (some [.param "V"]) =
                 genericFnSym "ContainerPrim::bucket_find" valTy := by
               simp [instanceName, genericFnSym, Generic.Ty.subst]
@@ -7090,16 +7122,18 @@ theorem eval_bucket_insert_N_bound {α : Type*} {world : World F}
       cpWorld_gen w (by
         repeat (first | exact List.mem_cons_self | apply List.mem_cons_of_mem))
     obtain ⟨_, body⟩ := evalFnN_generic_plain_inv hfn (by rw [Lower.isPlainExpr_map]; rfl) evN
+    simp only [ContainerPrimSpec.cpBucketInsertBody, Lower.matchE, Lower.vE, Lower.callE,
+      Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map, cpQualLoc, Nat.cast_one] at body
     have hCtorNm : constructorName [("V", valTy)] (.named "ContainerPrim::AddrBucket" [.param "V"]) =
         addrBucketEnum valTy := by
       simp [constructorName, addrBucketEnum, Generic.Ty.subst, Generic.Ty.toCore]
     obtain ⟨_, _, _, _, evLoad, hsel, evArm⟩ := evalExprN_match_addrBucket_inv body
     obtain ⟨vp', evp', hld⟩ := evalExprN_load_inv evLoad
-    obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evp'
+    obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evp'
     cases hes with
     | nil _ => exact Nat.zero_le _
     | @cons _ ek evVal rest vek vev vrest hcell hek _ hrest =>
-      obtain rfl := cpLoadPtr_eq hcell (by simp only [Value.type]) hld
+      obtain rfl := ContainerPrimSpec.loadValue_ptr_eq hcell (by simp only [Value.type]) hld
       rcases selectArm_cons_inv hsel with ⟨hm1, _⟩ | ⟨_, hsel2⟩
       · exfalso; simp [World.matchPattern, matchPatternWith, hCtorNm, pure, Except.pure] at hm1
       · rcases selectArm_cons_inv hsel2 with ⟨hm2, rfl⟩ | ⟨hno2, _⟩
@@ -7108,8 +7142,8 @@ theorem eval_bucket_insert_N_bound {α : Type*} {world : World F}
           subst hm2
           obtain ⟨veq, hEq, evEq, hcase⟩ := KernelPrimSpec.evalExprN_match_lit_wild_inv evArm
           obtain ⟨_, vek', vk', ha, hb, _, evek', evk', calEq⟩ := evalExprN_gcall2_inv evEq
-          obtain ⟨rfl, hha⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evek'; subst ha
-          obtain ⟨rfl, hhb⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evk'; subst hb
+          obtain ⟨rfl, hha⟩ := KernelPrimSpec.evalExprN_var_eq rfl evek'; subst ha
+          obtain ⟨rfl, hhb⟩ := KernelPrimSpec.evalExprN_var_eq rfl evk'; subst hb
           have hInstEq : instanceName [("V", valTy)] "Bytes::address_eq" (some []) =
               "Bytes::address_eq" := by simp [instanceName, Instance.symbol]
           rw [hInstEq] at calEq
@@ -7130,13 +7164,13 @@ theorem eval_bucket_insert_N_bound {α : Type*} {world : World F}
               cases r1 with | cons evev'' r2 =>
               cases r2 with | cons evRec r3 =>
               cases r3
-              obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evek''
-              obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evev''
+              obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evek''
+              obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evev''
               obtain ⟨d', vr', vk'', vv'', _, _, _, hlt, evr', evk'', evv'', calRec⟩ :=
                 evalExprN_gcall3_inv evRec
-              obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evr'
-              obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evk''
-              obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evv''
+              obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evr'
+              obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evk''
+              obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evv''
               have hInstRec : instanceName [("V", valTy)] "ContainerPrim::bucket_insert" (some [.param "V"]) =
                   genericFnSym "ContainerPrim::bucket_insert" valTy := by
                 simp [instanceName, genericFnSym, Generic.Ty.subst]
@@ -7168,12 +7202,15 @@ private theorem eval_addr_find_go_N_bound {α : Type*} (fc : FieldCompatible F) 
       cpWorld_gen w (by
         repeat (first | exact List.mem_cons_self | apply List.mem_cons_of_mem))
     obtain ⟨_, body⟩ := evalFnN_generic_plain_inv hfn (by rw [Lower.isPlainExpr_map]; rfl) evN
+    simp only [ContainerPrimSpec.cpAddrFindGoBody, Lower.matchE, Lower.letE, Lower.vE,
+      Lower.addE, Lower.litE, Lower.callE, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map,
+      List.map, cpQualLoc] at body
     have hCtorNm : constructorName [("V", valTy)] (.named "ContainerPrim::RadixNode" [.param "V"]) =
         radixNodeEnum valTy := by
       simp [constructorName, radixNodeEnum, Generic.Ty.subst, Generic.Ty.toCore]
     obtain ⟨_, _, _, _, evLoad, hsel, evArm⟩ := evalExprN_match_radixNode_inv body
     obtain ⟨vp', evp', hld⟩ := evalExprN_load_inv evLoad
-    obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evp'
+    obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evp'
     cases t with
     | empty => exact Nat.zero_le _
     | leaf _ _ => exact Nat.zero_le _
@@ -7182,7 +7219,7 @@ private theorem eval_addr_find_go_N_bound {α : Type*} (fc : FieldCompatible F) 
       change ContainerPrimSpec.RepBranch16 (.ptr (.enum (radixNodeEnum valTy)))
         (RepRadixMap (radixNodeEnum valTy) (addrBucketEnum valTy) R) h cs vqs at hbr
       obtain ⟨hd4, hwfCs⟩ := hwf
-      obtain rfl := cpLoadPtr_eq hcell (by simp only [Value.type]) hld
+      obtain rfl := ContainerPrimSpec.loadValue_ptr_eq hcell (by simp only [Value.type]) hld
       rcases selectArm_cons_inv hsel with ⟨hm1, _⟩ | ⟨_, hsel2⟩
       · exfalso; simp [World.matchPattern, matchPatternWith, hCtorNm, pure, Except.pure] at hm1
       · rcases selectArm_cons_inv hsel2 with ⟨hm2, _⟩ | ⟨_, hsel3⟩
@@ -7194,9 +7231,9 @@ private theorem eval_addr_find_go_N_bound {α : Type*} (fc : FieldCompatible F) 
             obtain ⟨vnib, _, evNib, k1⟩ := Backward.evalExprN_let_bind_inv evArm
             obtain ⟨_, vb0', vb1', vd', _, _, _, _, evb0', evb1', evd', calNib⟩ :=
               evalExprN_gcall3_inv evNib
-            obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evb0'
-            obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evb1'
-            obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evd'
+            obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evb0'
+            obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evb1'
+            obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evd'
             have hInstNib : instanceName [("V", valTy)] "ContainerPrim::nibble_bits" (some []) =
                 "ContainerPrim::nibble_bits" := by simp [instanceName, Instance.symbol]
             change EvalFnN world _ (instanceName [("V", valTy)] "ContainerPrim::nibble_bits" (some []))
@@ -7206,8 +7243,8 @@ private theorem eval_addr_find_go_N_bound {α : Type*} (fc : FieldCompatible F) 
               eval_cp_nibble_bits fc w hd4 calNib.toEvalFn
             obtain ⟨vch, _, evPick, k2⟩ := Backward.evalExprN_let_bind_inv k1
             obtain ⟨_, vqs', vnib', _, _, _, evqs', evnib', calPick⟩ := evalExprN_gcall2_inv evPick
-            obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evqs'
-            obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evnib'
+            obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evqs'
+            obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evnib'
             have hInstPick : instanceName [("V", valTy)] "ContainerPrim::branch_pick"
                 (some [.ptr (.named "ContainerPrim::RadixNode" [.param "V"])]) =
                 genericFnSym "ContainerPrim::branch_pick"
@@ -7219,14 +7256,14 @@ private theorem eval_addr_find_go_N_bound {α : Type*} (fc : FieldCompatible F) 
             obtain ⟨rfl, hch⟩ := eval_cp_branch_pick w _ hc0 hc1 hc2 hc3 hbr calPick.toEvalFn
             obtain ⟨d', vch', vq', vb0'', vb1'', vd'', _, _, _, _, _, hlt,
               evch', evq', evb0'', evb1'', evd'', calRec⟩ := evalExprN_gcall5_inv k2
-            obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evch'
-            obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evq'
-            obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evb0''
-            obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evb1''
+            obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evch'
+            obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evq'
+            obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evb0''
+            obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evb1''
             obtain ⟨vd1, v1', _, evd1, ev1', opa⟩ := Backward.evalExprN_binary_inv evd''
-            obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evd1
+            obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evd1
             obtain ⟨rfl, rfl⟩ := Backward.evalExprN_literal_inv ev1'
-            simp only [applyBinary, pure, Except.pure, Except.ok.injEq] at opa
+            simp only [evalBinOp, Except.ok.injEq] at opa
             subst opa
             have hInstRec : instanceName [("V", valTy)] "ContainerPrim::addr_find_go" (some [.param "V"]) =
                 genericFnSym "ContainerPrim::addr_find_go" valTy := by
@@ -7245,7 +7282,7 @@ private theorem eval_addr_find_go_N_bound {α : Type*} (fc : FieldCompatible F) 
               matchListWith, bind, Except.bind, pure, Except.pure] at hno3
     | bucket es =>
       obtain ⟨addr, ves, rfl, hcell, hes⟩ := ht
-      obtain rfl := cpLoadPtr_eq hcell (by simp only [Value.type]) hld
+      obtain rfl := ContainerPrimSpec.loadValue_ptr_eq hcell (by simp only [Value.type]) hld
       rcases selectArm_cons_inv hsel with ⟨hm1, _⟩ | ⟨_, hsel2⟩
       · exfalso; simp [World.matchPattern, matchPatternWith, hCtorNm, pure, Except.pure] at hm1
       · rcases selectArm_cons_inv hsel2 with ⟨hm2, _⟩ | ⟨_, hsel3⟩
@@ -7257,8 +7294,8 @@ private theorem eval_addr_find_go_N_bound {α : Type*} (fc : FieldCompatible F) 
                 matchListWith, bind, Except.bind, pure, Except.pure] at hm4
               subst hm4
               obtain ⟨d', ves', vq', _, _, hlt, eves', evq', calBF⟩ := evalExprN_gcall2_inv evArm
-              obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) eves'
-              obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evq'
+              obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl eves'
+              obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evq'
               have hInstBF : instanceName [("V", valTy)] "ContainerPrim::bucket_find" (some [.param "V"]) =
                   genericFnSym "ContainerPrim::bucket_find" valTy := by
                 simp [instanceName, genericFnSym, Generic.Ty.subst]
@@ -7288,10 +7325,10 @@ theorem eval_addr_find_N_bound {α : Type*} (fc : FieldCompatible F) {world : Wo
       repeat (first | exact List.mem_cons_self | apply List.mem_cons_of_mem))
   obtain ⟨_, body⟩ := evalFnN_generic_plain_inv hfn (by rw [Lower.isPlainExpr_map]; rfl) evN
   simp only [ContainerPrimSpec.cpAddrFindBody, Lower.vE, Lower.litE, Lower.callE,
-    Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map, cpQualLoc, Nat.cast_zero] at body
+    Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map, cpQualLoc] at body
   obtain ⟨vb0, vb1, _, evH2, k1⟩ := KernelPrimSpec.evalExprN_let_tuple2_inv body
   obtain ⟨_, vq', _, _, evq', calH2⟩ := evalExprN_gcall1_inv evH2
-  obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evq'
+  obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evq'
   have hInstH2 : instanceName [("V", valTy)] "ContainerPrim::addr_head2" (some []) =
       "ContainerPrim::addr_head2" := by simp [instanceName, Instance.symbol]
   rw [hInstH2] at calH2
@@ -7300,10 +7337,10 @@ theorem eval_addr_find_N_bound {α : Type*} (fc : FieldCompatible F) {world : Wo
   obtain ⟨rfl, rfl⟩ := htup
   obtain ⟨d', vp', vq'', vb0', vb1', v0', _, _, _, _, _, hlt,
     evp', evq'', evb0', evb1', ev0', calGo⟩ := evalExprN_gcall5_inv k1
-  obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evp'
-  obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evq''
-  obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evb0'
-  obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evb1'
+  obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evp'
+  obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evq''
+  obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evb0'
+  obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evb1'
   obtain ⟨rfl, rfl⟩ := Backward.evalExprN_literal_inv ev0'
   have hInstGo : instanceName [("V", valTy)] "ContainerPrim::addr_find_go" (some [.param "V"]) =
       genericFnSym "ContainerPrim::addr_find_go" valTy := by
@@ -7311,7 +7348,7 @@ theorem eval_addr_find_N_bound {α : Type*} (fc : FieldCompatible F) {world : Wo
   change EvalFnN world d' (instanceName [("V", valTy)] "ContainerPrim::addr_find_go"
     (some [.param "V"])) _ _ _ _ at calGo
   rw [hInstGo] at calGo
-  have hgo := eval_addr_find_go_N_bound fc w valTy d' hwf ht hq (by simpa using calGo)
+  have hgo := eval_addr_find_go_N_bound fc w valTy d' hwf ht hq calGo
   unfold radixSearchSteps; omega
 
 /-- **Depth-indexed step bound for `ContainerPrim::addr_find_or_default<V>` (`C3b-2`):**
@@ -7337,8 +7374,8 @@ theorem eval_addr_find_or_default_N_bound {α : Type*} (fc : FieldCompatible F) 
     Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map, cpQualLoc] at body
   obtain ⟨_, _, _, _, evFind, _, _⟩ := evalExprN_match_inv body
   obtain ⟨d', vp', vq', _, _, hlt, evp', evq', calFind⟩ := evalExprN_gcall2_inv evFind
-  obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evp'
-  obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evq'
+  obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evp'
+  obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evq'
   have hInstF : instanceName [("V", valTy)] "ContainerPrim::addr_find" (some [.param "V"]) =
       genericFnSym "ContainerPrim::addr_find" valTy := by
     simp [instanceName, genericFnSym, Generic.Ty.subst]
@@ -7368,12 +7405,15 @@ private theorem eval_addr_insert_go_N_bound {α : Type*} (fc : FieldCompatible F
       cpWorld_gen w (by
         repeat (first | exact List.mem_cons_self | apply List.mem_cons_of_mem))
     obtain ⟨_, body⟩ := evalFnN_generic_plain_inv hfn (by rw [Lower.isPlainExpr_map]; rfl) evN
+    simp only [ContainerPrimSpec.cpAddrInsertGoBody, Lower.matchE, Lower.letE, Lower.vE,
+      Lower.addE, Lower.litE, Lower.callE, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map,
+      List.map, cpQualLoc] at body
     have hCtorNm : constructorName [("V", valTy)] (.named "ContainerPrim::RadixNode" [.param "V"]) =
         radixNodeEnum valTy := by
       simp [constructorName, radixNodeEnum, Generic.Ty.subst, Generic.Ty.toCore]
     obtain ⟨_, _, _, _, evLoad, hsel, evArm⟩ := evalExprN_match_radixNode_inv body
     obtain ⟨vp', evp', hld⟩ := evalExprN_load_inv evLoad
-    obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evp'
+    obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evp'
     cases t with
     | empty => exact Nat.zero_le _
     | leaf _ _ => exact Nat.zero_le _
@@ -7382,7 +7422,7 @@ private theorem eval_addr_insert_go_N_bound {α : Type*} (fc : FieldCompatible F
       change ContainerPrimSpec.RepBranch16 (.ptr (.enum (radixNodeEnum valTy)))
         (RepRadixMap (radixNodeEnum valTy) (addrBucketEnum valTy) R) h cs vqs at hbr
       obtain ⟨hd4, hwfCs⟩ := hwf
-      obtain rfl := cpLoadPtr_eq hcell (by simp only [Value.type]) hld
+      obtain rfl := ContainerPrimSpec.loadValue_ptr_eq hcell (by simp only [Value.type]) hld
       rcases selectArm_cons_inv hsel with ⟨hm1, _⟩ | ⟨_, hsel2⟩
       · exfalso; simp [World.matchPattern, matchPatternWith, hCtorNm, pure, Except.pure] at hm1
       · rcases selectArm_cons_inv hsel2 with ⟨hm2, _⟩ | ⟨_, hsel3⟩
@@ -7394,9 +7434,9 @@ private theorem eval_addr_insert_go_N_bound {α : Type*} (fc : FieldCompatible F
             obtain ⟨vnib, _, evNib, k1⟩ := Backward.evalExprN_let_bind_inv evArm
             obtain ⟨_, vb0', vb1', vd', _, _, _, _, evb0', evb1', evd', calNib⟩ :=
               evalExprN_gcall3_inv evNib
-            obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evb0'
-            obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evb1'
-            obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evd'
+            obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evb0'
+            obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evb1'
+            obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evd'
             have hInstNib : instanceName [("V", valTy)] "ContainerPrim::nibble_bits" (some []) =
                 "ContainerPrim::nibble_bits" := by simp [instanceName, Instance.symbol]
             change EvalFnN world _ (instanceName [("V", valTy)] "ContainerPrim::nibble_bits" (some []))
@@ -7406,8 +7446,8 @@ private theorem eval_addr_insert_go_N_bound {α : Type*} (fc : FieldCompatible F
               eval_cp_nibble_bits fc w hd4 calNib.toEvalFn
             obtain ⟨vold, _, evPick, k2⟩ := Backward.evalExprN_let_bind_inv k1
             obtain ⟨_, vqs', vnib', _, _, _, evqs', evnib', calPick⟩ := evalExprN_gcall2_inv evPick
-            obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evqs'
-            obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evnib'
+            obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evqs'
+            obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evnib'
             have hInstPick : instanceName [("V", valTy)] "ContainerPrim::branch_pick"
                 (some [.ptr (.named "ContainerPrim::RadixNode" [.param "V"])]) =
                 genericFnSym "ContainerPrim::branch_pick"
@@ -7420,15 +7460,15 @@ private theorem eval_addr_insert_go_N_bound {α : Type*} (fc : FieldCompatible F
             obtain ⟨_, _, evRec, _⟩ := Backward.evalExprN_let_bind_inv k2
             obtain ⟨d', vo', vk', vv', vb0'', vb1'', vd'', _, _, _, _, _, _, hlt,
               evo', evk', evv', evb0'', evb1'', evd'', calRec⟩ := evalExprN_gcall6_inv evRec
-            obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evo'
-            obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evk'
-            obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evv'
-            obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evb0''
-            obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evb1''
+            obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evo'
+            obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evk'
+            obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evv'
+            obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evb0''
+            obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evb1''
             obtain ⟨vd1, v1', _, evd1, ev1', opa⟩ := Backward.evalExprN_binary_inv evd''
-            obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evd1
+            obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evd1
             obtain ⟨rfl, rfl⟩ := Backward.evalExprN_literal_inv ev1'
-            simp only [applyBinary, pure, Except.pure, Except.ok.injEq] at opa
+            simp only [evalBinOp, Except.ok.injEq] at opa
             subst opa
             have hInstRec : instanceName [("V", valTy)] "ContainerPrim::addr_insert_go" (some [.param "V"]) =
                 genericFnSym "ContainerPrim::addr_insert_go" valTy := by
@@ -7447,7 +7487,7 @@ private theorem eval_addr_insert_go_N_bound {α : Type*} (fc : FieldCompatible F
               matchListWith, bind, Except.bind, pure, Except.pure] at hno3
     | bucket es =>
       obtain ⟨addr, ves, rfl, hcell, hes⟩ := ht
-      obtain rfl := cpLoadPtr_eq hcell (by simp only [Value.type]) hld
+      obtain rfl := ContainerPrimSpec.loadValue_ptr_eq hcell (by simp only [Value.type]) hld
       rcases selectArm_cons_inv hsel with ⟨hm1, _⟩ | ⟨_, hsel2⟩
       · exfalso; simp [World.matchPattern, matchPatternWith, hCtorNm, pure, Except.pure] at hm1
       · rcases selectArm_cons_inv hsel2 with ⟨hm2, _⟩ | ⟨_, hsel3⟩
@@ -7465,9 +7505,9 @@ private theorem eval_addr_insert_go_N_bound {α : Type*} (fc : FieldCompatible F
                 cases r1
                 obtain ⟨d', ves', vk', vv', _, _, _, hlt, eves', evk', evv', calBI⟩ :=
                   evalExprN_gcall3_inv evBI
-                obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) eves'
-                obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evk'
-                obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evv'
+                obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl eves'
+                obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evk'
+                obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evv'
                 have hInstBI : instanceName [("V", valTy)] "ContainerPrim::bucket_insert" (some [.param "V"]) =
                     genericFnSym "ContainerPrim::bucket_insert" valTy := by
                   simp [instanceName, genericFnSym, Generic.Ty.subst]
@@ -7497,10 +7537,10 @@ theorem eval_addr_insert_N_bound {α : Type*} (fc : FieldCompatible F) {world : 
       repeat (first | exact List.mem_cons_self | apply List.mem_cons_of_mem))
   obtain ⟨_, body⟩ := evalFnN_generic_plain_inv hfn (by rw [Lower.isPlainExpr_map]; rfl) evN
   simp only [ContainerPrimSpec.cpAddrInsertBody, Lower.vE, Lower.litE, Lower.callE,
-    Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map, cpQualLoc, Nat.cast_zero] at body
+    Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map, cpQualLoc] at body
   obtain ⟨vb0, vb1, _, evH2, k1⟩ := KernelPrimSpec.evalExprN_let_tuple2_inv body
   obtain ⟨_, vk', _, _, evk', calH2⟩ := evalExprN_gcall1_inv evH2
-  obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evk'
+  obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evk'
   have hInstH2 : instanceName [("V", valTy)] "ContainerPrim::addr_head2" (some []) =
       "ContainerPrim::addr_head2" := by simp [instanceName, Instance.symbol]
   rw [hInstH2] at calH2
@@ -7509,11 +7549,11 @@ theorem eval_addr_insert_N_bound {α : Type*} (fc : FieldCompatible F) {world : 
   obtain ⟨rfl, rfl⟩ := htup
   obtain ⟨d', vp', vk'', vv', vb0', vb1', v0', _, _, _, _, _, _, hlt,
     evp', evk'', evv', evb0', evb1', ev0', calGo⟩ := evalExprN_gcall6_inv k1
-  obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evp'
-  obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evk''
-  obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evv'
-  obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evb0'
-  obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evb1'
+  obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evp'
+  obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evk''
+  obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evv'
+  obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evb0'
+  obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq rfl evb1'
   obtain ⟨rfl, rfl⟩ := Backward.evalExprN_literal_inv ev0'
   have hInstGo : instanceName [("V", valTy)] "ContainerPrim::addr_insert_go" (some [.param "V"]) =
       genericFnSym "ContainerPrim::addr_insert_go" valTy := by
@@ -7521,7 +7561,7 @@ theorem eval_addr_insert_N_bound {α : Type*} (fc : FieldCompatible F) {world : 
   change EvalFnN world d' (instanceName [("V", valTy)] "ContainerPrim::addr_insert_go"
     (some [.param "V"])) _ _ _ _ at calGo
   rw [hInstGo] at calGo
-  have hgo := eval_addr_insert_go_N_bound fc w valTy d' hwf ht hk (by simpa using calGo)
+  have hgo := eval_addr_insert_go_N_bound fc w valTy d' hwf ht hk calGo
   unfold radixSearchSteps; omega
 
 /-! ### Section 8.2: All 24 `BytesPrim` / `Blake3` / `CodecPrim` / `ContainerPrim` `BigBoundSoundRelative` Theorems -/
@@ -7856,7 +7896,7 @@ theorem blake3_hash_words_bigBoundSoundRelative {P : Program} {cert : ShapeCert}
   obtain ⟨_, h1, evCall, evNode⟩ := Backward.evalExprN_let_bind_inv evBody
   obtain ⟨_, _, _, _, evHashExpr, calPack⟩ := evalExprN_call1_inv evCall
   obtain ⟨dHash, _, _, hltHash, evVar, calHash⟩ := evalExprN_call1_inv evHashExpr
-  obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evVar
+  obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp) evVar
   have hLen : bytes.length ≤ 64 * (d' + 1) := by
     have h1 := eval_blake3_hash_N_bound lib hstr calHash
     omega
@@ -7884,7 +7924,7 @@ theorem blake3_hash_words_bigBoundSoundRelative {P : Program} {cert : ShapeCert}
         intro _ _ _ hlt ha
         cases ha with | cons hd tl =>
         obtain ⟨_, evV, hproj⟩ := evalExpr_index_inv hd
-        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) evV
+        obtain ⟨rfl, rfl⟩ := evalExpr_var_eq rfl evV
         have hi : i < xs.length := hlt i List.mem_cons_self
         simp only [projectValue, List.getElem?_eq_getElem hi, pure, Except.pure,
           Except.ok.injEq] at hproj
@@ -7892,7 +7932,7 @@ theorem blake3_hash_words_bigBoundSoundRelative {P : Program} {cert : ShapeCert}
         obtain ⟨rfl, rfl⟩ := ih (fun j hj => hlt j (List.mem_cons_of_mem _ hj)) tl
         simp [List.getD_eq_getElem?_getD, hi]
     obtain ⟨rfl, rfl⟩ := hidx (List.range 8) (fun i hi => by simp only [List.mem_range] at hi; omega) hargs
-    refine ⟨rfl, congrArg (.construct (dataQName dOut) (ctorNameOf idx cOut.key)) ?_⟩
+    refine ⟨rfl, congrArg (Aiur.Value.construct (dataQName dOut) (ctorNameOf idx cOut.key)) ?_⟩
     apply List.ext_getElem (by simp [hxsLen])
     intro i hi1 hi2
     simp [List.getD_eq_getElem?_getD, hi2]
@@ -7913,8 +7953,8 @@ theorem blake3_hash_words_bigBoundSoundRelative {P : Program} {cert : ShapeCert}
         some (.construct (dataQName dOut) (ctorNameOf idx cOut.key) xs) := by simp
     exact ⟨firDigestWords cOut (Aiur.Library.Blake3.hashModel bytes),
       ⟨v0, bytes, rfl, hfb, hnat, hLen, rfl⟩,
-      by simpa [Value.type] using TVR_firDigestWords_boxed hlay hptr _
-        (Aiur.Library.Blake3.hashModel bytes) hat⟩
+      (by simpa [Value.type] using TVR_firDigestWords_boxed hlay hptr _
+        (Aiur.Library.Blake3.hashModel bytes) hat)⟩
 
 /-- 10. `BigBoundSoundRelative` for `ixvm.codec.read_tag0` (`IxCodec::read_tag0`, O(1)). -/
 theorem codecPrim_read_tag0_bigBoundSoundRelative {P : Program} {cert : ShapeCert}
@@ -8152,12 +8192,12 @@ theorem codecPrim_read_bytes_slice_bigBoundSoundRelative {P : Program} {cert : S
       | field _ | ptr _ _ | construct _ _ _ => simp [World.matchPattern, matchPatternWith] at hm
   obtain ⟨dSub, vn, sPtr, _, hS1, hltSub, evN', evUnwrap, calSlice⟩ :=
     KernelPrimSpec.evalExprN_call2_inv evCall
-  obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evN'
+  obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp) evN'
   obtain ⟨_, bs, hfb, hStr⟩ := sIn.eval_unwrap sNm _
     (by simp [beq_false_of_ne hns]) htvrS evUnwrap.toEvalExpr
   have hMinBound : Nat.min n bs.length ≤ 8 * (d' + 1) := by
     have hB := eval_read_bytes_slice_N_bound fc w dSub hnLt hStr calSlice
-    omega
+    exact Nat.le_trans hB (by omega)
   obtain ⟨ext1, hDec⟩ := hc.read_bytes_slice n bs sPtr hS1 _ h1 hnLt hStr calSlice.toEvalFn
   have hBuild : ∀ (ok : Bool) (slBs restBs : List UInt8) (slPtr restPtr : SourceValue F),
       vOk = .field (if ok then (1 : F) else 0) → vSl = slPtr → vRest = restPtr →
@@ -8279,12 +8319,12 @@ theorem codecPrim_skip_bytes_n_bigBoundSoundRelative {P : Program} {cert : Shape
   have evPost := evPostN.toEvalExpr
   obtain ⟨dSub, vn, sPtr, _, hS1, hltSub, evN', evUnwrap, calSkip⟩ :=
     KernelPrimSpec.evalExprN_call2_inv evCall
-  obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp; rfl) evN'
+  obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq (by simp) evN'
   obtain ⟨_, bs, hfb, hStr⟩ := sIn.eval_unwrap sNm _
     (by simp [beq_false_of_ne hns]) htvrS evUnwrap.toEvalExpr
   have hMinBound : Nat.min n bs.length ≤ 8 * (d' + 1) := by
     have hB := eval_skip_bytes_n_N_bound fc w dSub hnLt hStr calSkip
-    omega
+    exact Nat.le_trans hB (by omega)
   obtain ⟨rfl, hDec⟩ := hc.skip_bytes_n n bs sPtr hS1 _ h1 hnLt hStr calSkip.toEvalFn
   have hBuild : ∀ (ok : Bool) (restBs : List UInt8) (restPtr : SourceValue F),
       vOk = .field (if ok then (1 : F) else 0) → vRest = restPtr →
@@ -8482,7 +8522,7 @@ theorem containerPrim_addr_insert_bigBoundSoundRelative {P : Program} {cert : Sh
   have hMono := TVR_heapMono₂ (F := F) P cert rVal
   have hInst : instanceName [] "ContainerPrim::addr_insert" (some [valTy]) =
       genericFnSym "ContainerPrim::addr_insert" valTy := by
-    simp [instanceName, genericFnSym, Generic.Ty.subst_nil]
+    simp [instanceName, genericFnSym]
   rw [hInst] at calIns
   have hSteps : radixSearchSteps t k ≤ d' := by
     have h1 := eval_addr_insert_N_bound fc w valTy hwfT (hRepT.mono hMono ext1) hAddr calIns
@@ -8548,7 +8588,7 @@ theorem containerPrim_addr_find_bigBoundSoundRelative {P : Program} {cert : Shap
   have hMono := TVR_heapMono₂ (F := F) P cert rVal
   have hInst : instanceName [] "ContainerPrim::addr_find" (some [valTy]) =
       genericFnSym "ContainerPrim::addr_find" valTy := by
-    simp [instanceName, genericFnSym, Generic.Ty.subst_nil]
+    simp [instanceName, genericFnSym]
   rw [hInst] at calFind
   have hSteps : radixSearchSteps t k ≤ d' := by
     have h1 := eval_addr_find_N_bound fc w valTy hwfT (hRepT.mono hMono ext1) hAddr calFind
@@ -8619,7 +8659,7 @@ theorem containerPrim_addr_find_or_default_bigBoundSoundRelative {P : Program} {
   have hMono := TVR_heapMono₂ (F := F) P cert rVal
   have hInst : instanceName [] "ContainerPrim::addr_find_or_default" (some [valTy]) =
       genericFnSym "ContainerPrim::addr_find_or_default" valTy := by
-    simp [instanceName, genericFnSym, Generic.Ty.subst_nil]
+    simp [instanceName, genericFnSym]
   rw [hInst] at calFind
   have hSteps : radixSearchSteps t k ≤ d' := by
     have h1 := eval_addr_find_or_default_N_bound fc w valTy hwfT (hRepT.mono hMono ext1) hAddr calFind
@@ -8685,7 +8725,7 @@ theorem containerPrim_addr_find_or_zero_bigBoundSoundRelative {P : Program} {cer
     simpa using TVR.nat (F := F) (P := P) (cert := cert) (feat := scanFeatures P) (h := h2) hlt
   have hInst : instanceName [] "ContainerPrim::addr_find_or_default" (some [.field]) =
       genericFnSym "ContainerPrim::addr_find_or_default" .field := by
-    simp [instanceName, genericFnSym, Generic.Ty.subst_nil]
+    simp [instanceName, genericFnSym]
   rw [hInst] at calFind
   have hSteps : radixSearchSteps t k ≤ d' := by
     have h1 := eval_addr_find_or_default_N_bound fc w .field hwfT (hRepT.mono hMono ext1) hAddr calFind

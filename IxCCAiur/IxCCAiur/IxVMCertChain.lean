@@ -1254,19 +1254,19 @@ theorem evalFnN_alias_step {world : World F}
       (.call targetName (some []) (paramNames.map .var)))
     (ev : EvalFnN world depth aliasName args h r h') :
     ∃ d', d' < depth ∧ EvalFnN world d' targetName args h r h' := by
-  have hplain : Backward.isPlainExpr
+  have hplain : Lower.isPlainExpr
       (Aiur.Generic.Expr.call (F := F) targetName (some []) (paramNames.map .var)) = true := by
-    simp only [Backward.isPlainExpr, Bool.and_true]
+    simp only [Lower.isPlainExpr, Bool.and_true]
     induction paramNames with
     | nil => rfl
-    | cons _ _ ih => simp [Backward.isPlainList, Backward.isPlainExpr, ih]
+    | cons _ _ ih => simp [Lower.isPlainList, Lower.isPlainExpr, ih]
   obtain ⟨hLen, evBody⟩ := Backward.evalFnN_plain_inv hAlias hplain ev
   obtain ⟨d', vs, hm, hlt, hArgs, hCal⟩ := Backward.evalExprN_call_inv evBody
   have hevalVars : ∀ (ps : List String) (ws : List (SourceValue F)) (locals : Environment F Nat)
       {vs' : List (SourceValue F)} {h0 h1 : Heap F},
-      ps.length = ws.length →
+      (hlen : ps.length = ws.length) →
       (∀ i (hi : i < ps.length),
-        locals.find? (·.1 == ps[i]) = some (ps[i], ws[i]'(by omega))) →
+        locals.find? (·.1 == ps[i]) = some (ps[i], ws[i]'(hlen ▸ hi))) →
       Backward.EvalArgsN world depth [] locals (ps.map .var) h0 vs' h1 →
       vs' = ws ∧ h1 = h0 := by
     intro ps
@@ -1285,15 +1285,16 @@ theorem evalFnN_alias_step {world : World F}
         | cons ehd etl =>
           have hp0 : locals.find? (·.1 == p) = some (p, w) := hlook 0 (by simp)
           obtain ⟨rfl, rfl⟩ := KernelPrimSpec.evalExprN_var_eq hp0 ehd
+          have hlen' : rest.length = wtl.length := by simpa using hlen
           have hlook' : ∀ i (hi : i < rest.length),
-              locals.find? (·.1 == rest[i]) = some (rest[i], wtl[i]'(by simp at hlen; omega)) :=
-            fun i hi => hlook (i + 1) (by simp; omega)
-          obtain ⟨rfl, rfl⟩ := ih wtl locals (by simp at hlen; omega) hlook' etl
+              locals.find? (·.1 == rest[i]) = some (rest[i], wtl[i]'(hlen' ▸ hi)) :=
+            fun i hi => hlook (i + 1) (Nat.succ_lt_succ hi)
+          obtain ⟨rfl, rfl⟩ := ih wtl locals hlen' hlook' etl
           exact ⟨rfl, rfl⟩
   have hzipLook : ∀ (ps : List String) (ws : List (SourceValue F)),
-      ps.Nodup → ps.length = ws.length →
+      ps.Nodup → (hlen : ps.length = ws.length) →
       ∀ i (hi : i < ps.length),
-        (ps.zip ws).find? (·.1 == ps[i]) = some (ps[i], ws[i]'(by omega)) := by
+        (ps.zip ws).find? (·.1 == ps[i]) = some (ps[i], ws[i]'(hlen ▸ hi)) := by
     intro ps
     induction ps with
     | nil => intro _ _ _ i hi; cases hi
@@ -1306,12 +1307,13 @@ theorem evalFnN_alias_step {world : World F}
         cases i with
         | zero => simp
         | succ j =>
-          have hj : j < rest.length := by simpa using hi
+          have hj : j < rest.length := Nat.lt_of_succ_lt_succ hi
+          have hlen' : rest.length = wtl.length := by simpa using hlen
           have hne : p ≠ rest[j] := fun heq => hnd'.1 (heq ▸ List.getElem_mem hj)
           simp only [List.zip_cons_cons, List.find?_cons, List.getElem_cons_succ]
           dsimp only
           rw [beq_false_of_ne hne]
-          exact ih wtl hnd'.2 (by simp at hlen; omega) j hj
+          exact ih wtl hnd'.2 hlen' j hj
   obtain ⟨rfl, rfl⟩ := hevalVars paramNames args (paramNames.zip args) hLen.symm
     (hzipLook paramNames args hnd hLen.symm) hArgs
   exact ⟨d', hlt, hCal⟩
@@ -1520,7 +1522,8 @@ theorem ixvmGroupedClockBound_le_two_pow_55 {moduleProg : Aiur.Modules.Program G
       Nat.max bindSlack (ptrSlope * romValDepthBound (decodedTraceROM compiled rom) + ptrSlack) ≤
       2 ^ 54) :
     ixvmGroupedClockBound compiled rom numRows bindSlope bindSlack ptrSlope ptrSlack ≤ minFuel :=
-  ixvmGroupedClockBound_le_of_rowCap compiled rom hrows hSlopeCap hSlackCap (by omega)
+  ixvmGroupedClockBound_le_of_rowCap compiled rom hrows hSlopeCap hSlackCap
+    (Nat.le_trans (by decide : 2 ^ 39 * 2 ^ 15 + 2 ^ 54 ≤ 2 ^ 55) hminFuel)
 
 /-- Parametric row-cap fuel discharge lemma for the `InlineFuse` clock bound (`H4` + `H6` / `A1b-5`):
 for any `(rowCap, slopeCap, slackCap)` satisfying `rowCap * slopeCap + slackCap ≤ minFuel`,
@@ -1590,7 +1593,8 @@ theorem ixvmInlineFuseClockBound_le_two_pow_55 {moduleProg : Aiur.Modules.Progra
       2 ^ 54) :
     ixvmInlineFuseClockBound compiled rom u32D numRows bindSlope bindSlack ptrSlope ptrSlack ≤
       minFuel :=
-  ixvmInlineFuseClockBound_le_of_rowCap compiled rom hrows hSlopeCap hSlackCap (by omega)
+  ixvmInlineFuseClockBound_le_of_rowCap compiled rom hrows hSlopeCap hSlackCap
+    (Nat.le_trans (by decide : 2 ^ 39 * 2 ^ 15 + 2 ^ 54 ≤ 2 ^ 55) hminFuel)
 
 /-- **Primary Goldilocks End-to-End `ixvmC_sound` Theorem (Call-Depth-Relative Bounds & ROM Pigeonhole):**
 Given an accepted Goldilocks grouped depth-checked circuit trace for `Prog::<entryName>(d0..d7)`
