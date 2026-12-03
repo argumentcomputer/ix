@@ -495,14 +495,18 @@ abbrev PcsArgs.queryItemsAt (a : PcsArgs) (cw : List Fp3Model) (boS1 boS2 boQ : 
     a.prepIndices
 
 /-- **The openings agree at every query**: for the opened rows of the mirror's input batches, at
-every query and for any column weights, CertiFRI's opening groups of the claims are the mirror's
-openings (`ItemsAgree`). -/
+every query whose batch openings the mirror accepts and for any column weights, CertiFRI's opening
+groups of the claims are the mirror's openings (`ItemsAgree`). -/
 def PcsItemsAgree (a : PcsArgs) (params : FriParams) (claims : PcsClaims) (proof : PcsProof) :
     Prop :=
   ∀ (boS1 boS2 boQ : BatchMultiOpening) (io3 : BatchMultiOpeningList) (p : U64List3),
     a.opening.inputOpenings = .cons boS1 (.cons boS2 (.cons boQ io3)) →
     PrepRows a.prepOpt io3 p →
-  ∀ t, t < params.numQueries → ∀ cw : List Fp3Model,
+  ∀ t, t < params.numQueries →
+    (queryBuckets (rowsAt boS1.openedValues t) (rowsAt boS2.openedValues t)
+      (rowsAt boQ.openedValues t) (prepRowAt a.prepOpt p t) a.initBuckets a.colWeights a.stage1
+      a.stage2 a.qOpened a.prepOpt a.prepIndices a.logDegrees a.logBlowup a.pinning).ok ≠ 0 →
+  ∀ cw : List Fp3Model,
     ItemsAgree cw params.logBlowup (claimShape claims) (claimPoints claims) (claimValues claims)
       (queryRows proof t) a.zeta a.z0 (a.queryItemsAt cw boS1 boS2 boQ p t)
 
@@ -606,7 +610,7 @@ theorem mirrorRosAgree_of_items {a : PcsArgs} {params : FriParams} {claims : Pcs
     refine ⟨?_, by rw [hn]; exact hle h hh⟩
     obtain ⟨ld, -, rfl⟩ := hmemH h hh
     omega
-  have hag' := hitems boS1 boS2 boQ io3 p hio hprep t ht cw
+  have hag' := hitems boS1 boS2 boQ io3 p hio hprep t ht (by rw [hQB]; exact hqb) cw
   rw [← hn, ← hlb] at hfr
   have hsorted' : (bucketHeights qb.buckets).Pairwise (· > ·) := by
     rw [hheights]; exact hsorted
