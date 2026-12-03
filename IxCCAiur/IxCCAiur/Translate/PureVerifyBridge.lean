@@ -922,12 +922,6 @@ private theorem eval_withExports_aux (P : IxCC.Fir.Program) (es : List IxCC.Fir.
           | zero => rfl
           | succ k' => exact (ihK k' (Nat.lt_succ_self k')).1 _ [] fd.body
         · simp only [hlen, ↓reduceIte]
-    have hJumpCharged : ∀ ρ' J' c',
-        (match k with | 0 => IxCC.Sem.Result.timeout | k' + 1 => IxCC.Fir.eval P' k' ρ' J' c') =
-        (match k with | 0 => IxCC.Sem.Result.timeout | k' + 1 => IxCC.Fir.eval P k' ρ' J' c') := by
-      cases k with
-      | zero => intro _ _ _; rfl
-      | succ k' => intro ρ' J' c'; exact (ihK k' (Nat.lt_succ_self k')).1 ρ' J' c'
     have hEvalM : ∀ m : Nat,
         (∀ ρ J c, c.size + IxCC.Fir.jweight J ≤ m →
           IxCC.Fir.eval P' k ρ J c = IxCC.Fir.eval P k ρ J c) ∧
@@ -987,7 +981,9 @@ private theorem eval_withExports_aux (P : IxCC.Fir.Program) (es : List IxCC.Fir.
                 dsimp only
                 split
                 · split
-                  · exact hJumpCharged _ _ e.body
+                  · cases k with
+                    | zero => rfl
+                    | succ k' => exact (ihK k' (Nat.lt_succ_self k')).1 _ _ e.body
                   · rename_i hnc
                     have hcf : e.charged = false := Bool.eq_false_iff.mpr hnc
                     have hw := IxCC.Fir.lookupJ_weight j hl
