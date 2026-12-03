@@ -1,5 +1,6 @@
 import Ix.FormalKeyLean
 import Ix.Address.Pure
+import Ix.Cert.MultiStark.FixedTablesCore
 
 /-! # Byte parity of the Lean verifying keys with Rust's (`key-parity`)
 
@@ -12,11 +13,15 @@ the constraint roots and the lookups.
 ```
 key-parity source <ixvm|verifier|aggregation> [<rust.key>]
 key-parity ixa <package.ixa> <rust.key>
+key-parity bounds [<ixvm|verifier|aggregation>…]
 ```
 
 `source` computes the key from the program source (`FormalKeyLean.formalKey`); `ixa` from a
 compiled package (`FormalKeyLean.ixaKeyInputs`). Without a key file, `source` prints the BLAKE3
-digest of the key, which `tools/formal-aiur.keys` pins.
+digest of the key, which `tools/formal-aiur.keys` pins. `bounds` runs the per-key bounds
+(`FixedTables.programKeyBoundsOk`, `KeyBounds.claimLenOk` at the length of the claim the
+aggregator accepts from a child of the key, `KeyBounds.quotientDomainOk` at log trace height 26)
+on the keys computed from the sources, and fails when one does not hold.
 -/
 
 namespace Tests.Ix.KeyParity
@@ -198,6 +203,32 @@ def run : List String → IO UInt32
         IO.eprintln s!"{prog}: the Lean key {derived} is not the pinned key {pinned}"
         failed := true
     return if failed then 1 else 0
+  | "bounds" :: progs => do
+    let progs := if progs.isEmpty then ["ixvm", "verifier", "aggregation"] else progs
+    let mut failed := false
+    for prog in progs do
+      let some p := programOf prog | IO.eprintln s!"unknown program {prog}"; return 2
+      let key ← force fun _ => formalKey p
+      let bytes := encodeKey key
+      let bounds := Ix.Cert.MultiStark.FixedTables.programKeyBoundsOk bytes
+      -- The claim the in-circuit aggregator accepts from a child of this key
+      -- (`Aggregation.lean`, `aggr_child_check_env_digest`).
+      let claimLen? : Option Nat := match p with
+        | .ixvm => some 10
+        | .aggregation => some 18
+        | .verifier => none
+      let claimOk := claimLen?.all (Ix.Cert.MultiStark.KeyBounds.claimLenOk key)
+      let some sys := key.toPinnedSystem
+        | IO.eprintln s!"{prog}: the key has no pinned system"; return 1
+      let quotientH := (List.range 33).foldl (fun acc h =>
+        if Ix.Cert.MultiStark.KeyBounds.quotientDomainOk sys h then h else acc) 0
+      IO.println s!"{prog}: blake3 {keyDigest bytes}, programKeyBoundsOk {bounds}, \
+        maxLookupLen {Ix.Cert.MultiStark.Pinned.maxLookupLen key}, claim length {claimLen?} ok \
+        {claimOk}, maxLogDegree {sys.maxLogDegree}, quotientDomainOk up to log height \
+        {quotientH}, at 26: {Ix.Cert.MultiStark.KeyBounds.quotientDomainOk sys 26}"
+      unless bounds && claimOk && Ix.Cert.MultiStark.KeyBounds.quotientDomainOk sys 26 do
+        failed := true
+    return if failed then 1 else 0
   | ["ixa-circuits", pkg, rustKey] => do
     let bytes ← IO.FS.readBinFile pkg
     let inputs ← timed "decode+lower" (force fun _ => ixaKeyInputs bytes)
@@ -222,7 +253,7 @@ def run : List String → IO UInt32
     return if ok then 0 else 1
   | _ => do
     IO.eprintln "usage: key-parity source <ixvm|verifier|aggregation> [<rust.key>] | \
-      key-parity ixa <package.ixa> <rust.key>"
+      key-parity ixa <package.ixa> <rust.key> | key-parity bounds [<program>…]"
     return 2
 
 end Tests.Ix.KeyParity
