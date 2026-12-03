@@ -64,9 +64,9 @@ namespace IxCC.AiurBackend.CertifiedBindings23
 open Aiur Aiur.Generic Aiur.Generic.SourceSemantics Aiur.Library
 open IxCC.Fir (Program FunId Fun CtorInfo)
 open IxCC.Fir.Shape (ShapeCert)
-open IxCC.AiurBackend.Lower (funName qualified qualifyExprF dataName natLimit)
+open IxCC.AiurBackend.Lower (funName qualified qualifyExprF natLimit)
 open IxCC.AiurBackend.Gadgets (WorldHasFn)
-open IxCC.AiurBackend.TypedRep (Rep dataIsPtr scanFeatures)
+open IxCC.AiurBackend.TypedRep (Rep dataName dataIsPtr scanFeatures)
 open IxCC.AiurBackend.BoundLink (funParamReps funRetRep)
 open IxCC.AiurBackend.BigNatLower (BigNatPlan BigRep)
 open IxCC.AiurBackend.BigNatWholeProof
@@ -162,7 +162,7 @@ theorem all23CertifiedBindings_symbols_nodup :
 
 theorem all23CertifiedBindings_complete (k : CertifiedBindingKind) :
     k ∈ all23CertifiedBindings := by
-  cases k <;> decide
+  cases k <;> simp [all23CertifiedBindings]
 
 /-! ## Section 2: Pure Lean ↔ Chip-Model Mathematical Equivalences (`C3d-2`) -/
 
@@ -184,7 +184,6 @@ theorem byteListToUInt8List_ofUInt8List :
 theorem byteArrayOfByteList_ofUInt8List (bs : List UInt8) :
     byteArrayOfByteList (byteListOfUInt8List bs) = ⟨bs.toArray⟩ := by
   simp only [byteArrayOfByteList, byteListToUInt8List_ofUInt8List]
-  rfl
 
 theorem byteListOfByteArray_ofList (bs : List UInt8) :
     byteListOfByteArray ⟨bs.toArray⟩ = byteListOfUInt8List bs := by
@@ -215,7 +214,7 @@ private theorem wordBytes_toList (w : UInt32) :
   apply List.ext_getElem (by simp)
   intro i hi1 _
   have hi : i < 4 := by simpa using hi1
-  rcases i with _ | _ | _ | _ | i <;> first | rfl | omega
+  interval_cases i <;> rfl
 
 private theorem cvBytes_toList_eq (cv : Blake3.Pure.CV) :
     (Blake3.Pure.cvBytes cv).toList =
@@ -236,28 +235,33 @@ private theorem wordBytes_sum_eq (w : UInt32) :
         256 * ((Blake3.Pure.wordBytes w)[2].toNat +
           256 * (Blake3.Pure.wordBytes w)[3].toNat)) = w.toNat := by
   have h := congrArg UInt32.toNat (Aiur.Library.Blake3.wordOfBytes_wordBytes w)
-  rw [Aiur.Library.Blake3.wordOfBytes_toNat] at h
+  simp only [Aiur.Library.Blake3.wordOfBytes_toNat, Aiur.Library.U32.pack] at h
   omega
+
+private theorem splitWord4_bytes (b0 b1 b2 b3 : Nat)
+    (h0 : b0 < 256) (h1 : b1 < 256) (h2 : b2 < 256) (h3 : b3 < 256) :
+    let w := b0 + 256 * (b1 + 256 * (b2 + 256 * b3))
+    (IxCCAiur.IxVM.Wire.splitWord4 w).b0 = b0 ∧
+    (IxCCAiur.IxVM.Wire.splitWord4 w).b1 = b1 ∧
+    (IxCCAiur.IxVM.Wire.splitWord4 w).b2 = b2 ∧
+    (IxCCAiur.IxVM.Wire.splitWord4 w).b3 = b3 := by
+  dsimp only [IxCCAiur.IxVM.Wire.splitWord4]
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · change (b0 + 256 * (b1 + 256 * (b2 + 256 * b3))) % 256 = b0; omega
+  · change ((b0 + 256 * (b1 + 256 * (b2 + 256 * b3))) / 256) % 256 = b1; omega
+  · change (((b0 + 256 * (b1 + 256 * (b2 + 256 * b3))) / 256) / 256) % 256 = b2; omega
+  · change ((((b0 + 256 * (b1 + 256 * (b2 + 256 * b3))) / 256) / 256) / 256) % 256 = b3; omega
 
 private theorem prependWordLE_wordBytes (w : UInt32) (rest : List UInt8) :
     prependWordLE w.toNat (byteListOfUInt8List rest) =
       byteListOfUInt8List ((Blake3.Pure.wordBytes w).toList ++ rest) := by
   rw [wordBytes_toList]
   have hsum := wordBytes_sum_eq w
-  have hb0 := (Blake3.Pure.wordBytes w)[0].toNat_lt
-  have hb1 := (Blake3.Pure.wordBytes w)[1].toNat_lt
-  have hb2 := (Blake3.Pure.wordBytes w)[2].toNat_lt
-  have hb3 := (Blake3.Pure.wordBytes w)[3].toNat_lt
-  simp only [prependWordLE, IxCCAiur.IxVM.Wire.splitWord4, List.cons_append, List.nil_append,
-    byteListOfUInt8List]
-  congr 1
-  · omega
-  · congr 1
-    · omega
-    · congr 1
-      · omega
-      · congr 1
-        omega
+  obtain ⟨hb0, hb1, hb2, hb3⟩ := splitWord4_bytes _ _ _ _
+    (Blake3.Pure.wordBytes w)[0].toNat_lt (Blake3.Pure.wordBytes w)[1].toNat_lt
+    (Blake3.Pure.wordBytes w)[2].toNat_lt (Blake3.Pure.wordBytes w)[3].toNat_lt
+  simp only [prependWordLE, ← hsum, hb0, hb1, hb2, hb3,
+    List.cons_append, List.nil_append, byteListOfUInt8List]
 
 /-- `Wire.prependDigestWords` of `digestWordsOfCV ws` prepends the exact 32 bytes
 `(Blake3.Pure.cvBytes ws).toList`. -/
@@ -276,7 +280,7 @@ theorem digestWordsToByteList_ofCV (ws : Blake3.Pure.CV) :
     digestWordsToByteList (digestWordsOfCV ws) =
       byteListOfUInt8List (Blake3.Pure.cvBytes ws).toList := by
   unfold digestWordsToByteList
-  simpa using prependDigestWords_ofCV ws []
+  simpa [byteListOfUInt8List] using prependDigestWords_ofCV ws []
 
 private theorem popWordLE_wordBytes (w : UInt32) (rest : ByteList) :
     IxCCAiur.IxVM.Wire.popWordLE
@@ -503,7 +507,7 @@ def CertifiedBindingEntry.ofUnconditional {P : Program} {cert : ShapeCert} {plan
     (fid : FunId) (chip : String)
     (h : BigBoundSoundRelative P cert plan s.world fid chip slope slack) :
     CertifiedBindingEntry P cert plan s slope slack maxDepth k :=
-  { fid, chip, soundBelow := h.toBelow maxDepth }
+  { fid, chip, soundBelow := BigBoundSoundRelative.toBelow maxDepth h }
 
 /-- Construct the `.blake3Hash` certified entry directly from Section 9's repaired certified-linker
 template (`blake3_hash_certified_bigBoundSoundRelativeBelow`, ZERO false `hNative`). -/
