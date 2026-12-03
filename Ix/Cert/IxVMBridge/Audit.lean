@@ -45,3 +45,7 @@ build. -/
 /-- info: 'Ix.Cert.IxVMBridge.ixvmLink_formalKey_of_checks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Ix.Cert.IxVMBridge.ixvmLink_formalKey_of_checks
+
+/-- info: 'Ix.Cert.IxVMBridge.ixvmLink_formalKey_of_fastChecks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Ix.Cert.IxVMBridge.ixvmLink_formalKey_of_fastChecks

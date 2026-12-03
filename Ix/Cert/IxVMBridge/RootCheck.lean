@@ -53,4 +53,58 @@ def rootChecksB {id : String → Except String Nat} (cert : IxVM.CompiledCert id
       | .error _ => false) &&
     callableId IxVM.entry == idx
 
+/-! ## A callable numbering computed once
+
+`Ix.Cert.MultiStark.FormalKey.callableIndexOf bc name` is the first position of `name` among the
+callables of `bc`; partially applied, it recomputes the list of callables on every call. The
+checks call the numbering once per pair of channel names, so the runner evaluates them with
+`callableIndexFast bc`, a hash table built once, which `callableIndexFast_eq` shows is the same
+function. -/
+
+/-- Insert each name of `l` with its position, counted from `i`, unless it is already present. -/
+def indexTable : List String → Nat → Std.HashMap String Nat → Std.HashMap String Nat
+  | [], _, m => m
+  | s :: rest, i, m => indexTable rest (i + 1) (m.insertIfNew s i)
+
+theorem indexTable_spec (l : List String) (i : Nat) (m : Std.HashMap String Nat) (s : String)
+    (fb : Nat) :
+    (s ∈ indexTable l i m ↔ s ∈ m ∨ s ∈ l) ∧
+    (indexTable l i m).getD s fb =
+      if s ∈ m then m.getD s fb else if s ∈ l then i + l.idxOf s else fb := by
+  induction l generalizing i m with
+  | nil =>
+    refine ⟨by simp [indexTable], ?_⟩
+    simp only [indexTable, List.not_mem_nil, ite_false]
+    split
+    · rfl
+    · exact Std.HashMap.getD_eq_fallback ‹_›
+  | cons a rest ih =>
+    obtain ⟨hmem, hget⟩ := ih (i + 1) (m.insertIfNew a i)
+    refine ⟨?_, ?_⟩
+    · rw [indexTable, hmem, Std.HashMap.mem_insertIfNew, beq_iff_eq, List.mem_cons]
+      constructor
+      · rintro ((rfl | h) | h) <;> simp_all
+      · rintro (h | rfl | h) <;> simp_all
+    · rw [indexTable, hget]
+      simp only [Std.HashMap.mem_insertIfNew, Std.HashMap.getD_insertIfNew, List.idxOf_cons,
+        List.mem_cons, beq_iff_eq]
+      by_cases hm : s ∈ m <;> by_cases has : a = s <;> by_cases hr : s ∈ rest <;>
+        simp_all [eq_comm (a := s)] <;> omega
+
+/-- The callable numbering of `bc`, as a hash table built once. -/
+def callableIndexFast {F : Type} (bc : Aiur.Execution.Bytecode F) : String → Nat :=
+  let names := Ix.Cert.MultiStark.FormalKey.callableNamesOf bc
+  let tbl := indexTable names 0 ∅
+  fun s => tbl.getD s names.length
+
+theorem callableIndexFast_eq {F : Type} (bc : Aiur.Execution.Bytecode F) :
+    callableIndexFast bc = Ix.Cert.MultiStark.FormalKey.callableIndexOf bc := by
+  funext s
+  simp only [callableIndexFast, Ix.Cert.MultiStark.FormalKey.callableIndexOf]
+  rw [(indexTable_spec _ 0 ∅ s _).2]
+  simp only [Std.HashMap.not_mem_empty, ite_false, Nat.zero_add]
+  split
+  · rfl
+  · exact (List.idxOf_eq_length ‹_›).symm
+
 end Ix.Cert.IxVMBridge
