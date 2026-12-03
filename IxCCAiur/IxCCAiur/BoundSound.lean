@@ -6084,9 +6084,9 @@ theorem body_spec_of_front_fir_clocked
   have hwEq : wB = v := by
     have hmono := IxCC.Fir.run_mono f.fir g vs
     have h1 : IxCC.Fir.run f.fir (Nat.max kB kUnb) g vs = .ok wB :=
-      (hmono (Nat.le_max_left kB kUnb) (by rw [hRunB]; intro h; cases h)).trans hRunB
+      (hmono (Nat.le_max_left kB kUnb) (by dsimp only; rw [hRunB]; intro h; cases h)).trans hRunB
     have h2 : IxCC.Fir.run f.fir (Nat.max kB kUnb) g vs = .ok v :=
-      (hmono (Nat.le_max_right kB kUnb) (by rw [hRunUnb]; intro h; cases h)).trans hRunUnb
+      (hmono (Nat.le_max_right kB kUnb) (by dsimp only; rw [hRunUnb]; intro h; cases h)).trans hRunUnb
     rw [h1] at h2
     cases h2
     rfl
