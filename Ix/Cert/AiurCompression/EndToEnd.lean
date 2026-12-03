@@ -19,6 +19,12 @@ TCB gap bundle `Bn254AiurCompressionTcbGaps`:
     → Stage 0: `ix_aggr` root (`RootAggrCertified` tied directly to `rootClaimsBytes`)
 ```
 
+**Superseded.** The extraction bridges of `Bn254AiurCompressionTcbGaps` state that every accepted
+stage proof has a witness, which is false for any computationally sound but not perfectly
+knowledge-sound argument; `aiur_compression_l3_bn254_sound` therefore describes the toy models of
+`Consistency` only. The chain's soundness statement is
+`IxCCAiur.Compression.RunChain.l3_run_chain_sound_bn254`.
+
 **Terminal Status & Scope Honesty (post-`32a819797` / C-1):**
 - `OuterRelation` and Stage 4 here model the **deferred-output**
   `CompressFinalNarrow::verify_accumulator_v1` external-pairing contract (18 output wires carrying
@@ -528,7 +534,17 @@ ones, or the run's Stage 4 folding challenge `w₂` in a bad set of cardinality 
 4. Stage 2 (`CompressGL`) executed on `glStmtWords` (and in `twoLayerWrap` mode, Stage 1
    `CompressWrap` also executed on `rootStatementWords manifest.rootKeyPin rootClaimsBytes`); and
 5. Stage 0 (`ix_aggr`) is certified (`RootAggrCertified`) for `rootClaimsBytes` under
-   `manifest.rootKeyPin`, tying `rootStmt` directly to `rootClaimsBytes` via `claimsBindStmt`! -/
+   `manifest.rootKeyPin`, tying `rootStmt` directly to `rootClaimsBytes` via `claimsBindStmt`.
+
+**Superseded; not a soundness statement for the deployed system.** The bundle
+`Bn254AiurCompressionTcbGaps` contains fields (`outerToFinalScs`, `narrowKzgToTiling`,
+`glKzgToGroupedWide`, `wrapFriToWideGoldilocks`, `rootFriToAggr`) stating that every accepted
+proof of a stage has a witness. Those hypotheses are false for any computationally sound but not
+perfectly knowledge-sound argument, which every deployed stage argument is: such an argument has
+accepted proofs of false statements, found only by infeasible computation
+(`IxCCAiur.Compression.ChainAudit.perfectExtraction_false_of_computationally_sound`). The theorem
+is kept as a statement about the toy models of `Ix.Cert.AiurCompression.Consistency` only. The
+soundness statement of the chain is `IxCCAiur.Compression.RunChain.l3_run_chain_sound_bn254`. -/
 theorem aiur_compression_l3_bn254_sound
     {sha256 : List UInt8 → List UInt8}
     {manifest : StageManifest}

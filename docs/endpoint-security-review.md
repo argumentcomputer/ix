@@ -431,16 +431,32 @@ taken as a hypothesis; there are no axioms.
 ### Probability model
 
 `Ix/Cert/Crypto/Extraction.lean` fixes the experiment: a finite sample space
-whose points fix the setup trapdoor and the random-oracle tables, with the
-uniform distribution. An adversary sees only the published setup and has
-oracle access, with a query bound. Its running time is an abstract budget,
-because running time is not definable for Lean functions.
+whose points fix the setup trapdoor, with the uniform distribution. An
+adversary sees only the published setup.
 
-Knowledge soundness of a proof system is `KnowledgeSound K Budget ε`. It
-quantifies over algebraic adversaries, which output each group element with
-its coefficients over the setup. Each such adversary within time `t` and `q`
-queries must have an extractor that fails on an accepted proof with
-probability at most `ε t q`.
+Every verifier in the chain evaluates a concrete hash: the native terminal runs
+SHA-256, and each stage program runs BLAKE3 (`KzgWire.blake3Hash`,
+`Blake3.Pure`) inside the next stage's circuit. An adversary that evaluates the
+concrete hash itself makes no oracle queries, so an error indexed by a number of
+oracle queries is refuted for it. The assumptions about these verifiers are
+therefore stated as `KnowledgeSoundAgainst K 𝒜 ε`: for an abstract adversary
+class `𝒜` (read: a running-time bound, which is not definable for Lean
+functions) and a fixed error `ε`, every algebraic adversary in `𝒜` (it outputs
+each group element with its coefficients over the setup) has an extractor that
+fails on an accepted proof with probability at most `ε`. These are heuristic
+assumptions about the concrete-hash verifiers, not consequences of an idealised
+model. The random-oracle form `KnowledgeSound K Budget ε`, indexed by time and
+queries, is kept for a native verifier whose hash is the oracle of the sample
+point; nothing in the chain uses it.
+
+Each such assumption has a non-vacuity and a refutability lemma: it holds with
+error `1` for every class and with error `0` for its honest provers, and with
+the class of all adversaries and an error below `1` it fails as soon as one
+accepted proof without a witness exists (`not_knowledgeSoundAgainst_alwaysAccept`
+for the never-reject verifier; `IxCCAiur/Compression/ChainModels.lean` for each
+chain assumption). `Blake3CollisionResistant` with the class of all adversaries
+is false outright, because a collision exists
+(`ChainAudit.not_blake3CollisionResistant_all`).
 
 ### The terminal the code ships
 
@@ -465,7 +481,7 @@ modules still use it. It does not describe the shipped code.
 
 | Assumption | Where | Extracts | Model |
 |---|---|---|---|
-| `PlonkBsb22KnowledgeSound` | `TerminalRelation.lean` | a wire assignment satisfying the pinned SCS on `terminalPublics S` | AGM over the BN254 setup of the terminal's degree; SHA-256 as a random oracle; setup with at least one honest contributor; the BSB22 challenge modelled as the oracle on the committed values |
+| `PlonkBsb22KnowledgeSound` | `TerminalRelation.lean` | a wire assignment satisfying the pinned SCS on `terminalPublics S` | heuristic assumption about the native verifier with its concrete SHA-256, against an adversary class `𝒜` with error `ε`; AGM over the BN254 setup of the terminal's degree; setup with at least one honest contributor |
 | `QDlogHard` | `Ix/Cert/Crypto/KzgAgm.lean` | nothing; this is the hardness of finding `τ` from the published setup | `q`-DLOG for the setup degree |
 | `OptimalAteBilinearBN254`, `OptimalAteBilinearBLS12381` | `IxCCAiur/Compression/PairingBilinear.lean` | nothing; see below | bilinearity of the executable reduced optimal Ate map in the `G1` argument, and the nonvanishing of its Miller value |
 | `HonestAnchors` | `IxCCAiur/Compression/ShplonkAgm.lean` | nothing; see below | `e(P, [τ]₂) = e(P, [1]₂)^τ` and `e(G, [1]₂) ≠ 1` for the pinned anchors |
@@ -522,13 +538,13 @@ challenge.
 
 `Ix/Cert/AiurCompression/EndpointSecurity.lean`:
 
-- **BN254, `bn254_terminal_endpoint_sound`.** Under `PlonkBsb22KnowledgeSound`
-  with error `t/2^100 + (q+1)n/r`: an algebraic adversary with time `t` and `q`
-  SHA-256 queries gets the verifier to accept a statement `S` for which no
-  satisfying assignment carries the limbs of `S`. It succeeds with probability
-  at most `t/2^100 + (q+1)n/r`.
+- **BN254, `bn254_terminal_endpoint_sound`.** Under the heuristic assumption
+  `PlonkBsb22KnowledgeSound` for a class `𝒜` with the error estimate
+  `t/2^100 + (t+1)n/r`: an algebraic adversary in `𝒜` gets the verifier to
+  accept a statement `S` for which no satisfying assignment carries the limbs of
+  `S` with probability at most that estimate.
 - **The second term is negligible** (`bn254_terminal_sz_term_le`): it is at
-  most `2^-160` for `n ≤ 2^28` gates and `q ≤ 2^64` queries.
+  most `2^-160` for `n ≤ 2^28` gates and `t ≤ 2^64`.
 - **KZG binding, `bn254_kzg_endpoint_binding` and
   `bls12381_kzg_endpoint_binding`.** These are bounded by `t'/2^100` and
   `t'/2^113` under `QDlogHard` at those levels.
@@ -540,55 +556,110 @@ challenge.
 ### End-to-end run-indexed chain
 
 `IxCCAiur/Compression/RunChain.lean` and `RunChainBls.lean` compose the shipped
-`verify_v1` terminal with the stage chain down to the STARK statement digest.
+`verify_v1` terminal with the stage chain down to the root aggregation
+statement.
 
-- **What the theorems bound.**
-  - The headline theorems are `l3_run_chain_sound_bn254_bits` and
-    `l3_run_chain_sound_bls12381_bits`.
-  - Each bounds the probability that the terminal verifier accepts the
-    statement digest of a root claim while the run's chain conclusion fails.
-  - The run's chain conclusion is `L3RunConclusionBN254` or
-    `L3RunConclusionBLS12381`: stage executions, policy and anchor binding, and
-    an accepted aggregation tree bound to the claim.
+- **What the deployment verifies.** The natively verified layer is the
+  terminal PLONK only (`ix verify`, `l3_verifier.rs`, `IxL3PlonkVerifier.sol`).
+  Every other verification (stage 4 checking stage 3, 3 checking 2, 2 checking
+  1, and the root STARK) runs inside a circuit. The theorems therefore read:
+  the native terminal verifier accepts the statement digest `S` of root claims
+  `c` ⇒ (except with the bound below) stage 4, 3, 2 (and 1) executions exist
+  ⇒ an accepted aggregation tree whose root statement `c` binds exists.
+- **What the theorems bound.** `l3_run_chain_sound_bn254`,
+  `l3_run_chain_sound_bls12381` and their `_bits` forms bound the probability
+  that the terminal verifier accepts while the run's chain conclusion
+  (`L3RunConclusionBN254`, `L3RunConclusionBLS12381`) fails.
 - **Failure events.** Every failure event is an event of the run: an extractor
-  failure on the composed adversary's output, a collision among the values the
+  failure on a composed adversary's output, a collision among the values the
   run produced, or the run's fold challenge landing in the bad set.
-- **Named assumptions** (`ShplonkStageKs.lean`, `RunChain*.lean`):
-  - `PlonkBsb22KnowledgeSound` (and its BLS12-381 form);
-  - `Stage43KnowledgeSound` and `Stage32KnowledgeSound`, derived for BN254 from
-    `QDlogHard` and `ShplonkIopKnowledgeSound` (the SHPLONK IOP step, BLAKE3 as a
-    random oracle, error `(q+1)·d/r`);
-  - `Stage21KnowledgeSound` and `RootKnowledgeSound` (FRI, random-oracle model);
-  - BLAKE3 collision resistance on the run's values;
-  - the fold-challenge bound.
+- **Proved part.** At the BN254 stages 4 → 3 and 3 → 2, the AGM pairing step of
+  the packed-SHPLONK opening is proved to reduce to `q`-DLOG
+  (`shplonk_stage_extract`, `ks43BN254_knowledgeSound`,
+  `ks32BN254_knowledgeSound`); its error `εQ(tQ)` appears as its own term.
+  For BLS12-381 this reduction is not formalised: KZG binding is proved
+  (`bls12381_kzg_endpoint_binding`), but the packed-SHPLONK stage reduction is
+  BN254-only, so the BLS12-381 stage errors are heuristic in full.
+- **Heuristic assumptions**, each a `Prop` with an adversary class `𝒜` and a
+  fixed error `ε`, about a verifier that evaluates a concrete hash:
+  `PlonkBsb22KnowledgeSound[Bls]` (native terminal, SHA-256),
+  `ShplonkIopKnowledgeSound` (BN254 IOP step at 4 → 3 and 3 → 2),
+  `Stage43KnowledgeSoundBLS12381`, `Stage32KnowledgeSoundBLS12381`,
+  `Stage21KnowledgeSound`, `RootKnowledgeSound`, `KzgBlake3CollisionResistant`,
+  `Blake3CollisionResistant`, `FoldChallengeBound{BN254,BLS12381}`.
+- **Closure.** The chain feeds composed adversaries (`advTerminal`, `adv43`,
+  `adv32`, `adv21`, `advRoot`, the collision pickers and the fold query) to
+  those assumptions, so it assumes that each lies in the class of its
+  assumption (`ChainClosureBN254`, `ChainClosureBLS12381`), and that the
+  `q`-DLOG root-finding reductions lie within the `q`-DLOG budget
+  (`hRed43`, `hRed32`). These are satisfiable: with every class
+  `fun _ => True` and `ε = 1` all hypotheses hold
+  (`bn254_chain_assumptions_consistent`,
+  `bls12381_chain_assumptions_consistent`), and for the honest classes every
+  assumption holds with `ε = 0` and the composed adversaries of an honest run
+  lie in them (`bn254_chain_assumptions_honest`,
+  `bls12381_chain_assumptions_honest`).
+- **Open compiler bridges**, separate from the cryptographic assumptions:
+  `CompilerBridgesBN254.terminalToStage4` and
+  `CompilerBridgesBLS12381.terminalToStage4` (correctness of the PLONK export
+  of the stage-4 program).
 
-| Endpoint | Bound proved (`_bits`) | Intended `kP`, `kF` | Level |
-|---|---|---|---|
-| BN254 | `3(t+q)/2^kP + 2(t+q)/2^kF + q²/2^256 + q/2^253` | 100, 128 | about 98 bits (100 − log₂ 3 − 1 for the summed terms) |
-| BLS12-381 | `3(t+q)/2^kP + 2(t+q)/2^kF + q²/2^256 + q/2^254` | 113, 128 | about 111 bits |
+The `_bits` theorems state
 
-The values of `kP` and `kF` are hypotheses on the error functions of the named
-assumptions. They come from the cryptanalytic estimates above (the field sieve
-for BN254 and Cheon's attack for BLS12-381) and from the FRI parameters; they
-are not theorems.
+| Endpoint | Bound (`_bits`) |
+|---|---|
+| BN254 | `(tQ43 + tQ32)/2^100 + (εT + εI43 + εI32 + ε21 + εR) + (εK + εB + εF)` |
+| BLS12-381 | `(tQ43 + tQ32)/2^113 + (εT + εI43 + εI32 + ε21 + εR) + (εK + εB + εF)`, where for BLS12-381 the first term is part of the stage assumptions |
+
+Per term:
+
+| Term | Proved (model) | Assumed heuristic level |
+|---|---|---|
+| `εQ(tQ43)`, `εQ(tQ32)`: KZG/SHPLONK pairing step at stages 4 → 3, 3 → 2 | AGM + `q`-DLOG: `t/2^100` (BN254, `QDlogHard`, proved reduction); BLS12-381: KZG binding at `t/2^113` is proved, the SHPLONK stage reduction is not formalised | — (BLS12-381: `t/2^113`, inside the stage assumption) |
+| `εT`: native terminal PLONK | — | `t/2^100` (BN254), `t/2^113` (BLS12-381) |
+| `εI43`, `εI32`: SHPLONK IOP step, in-circuit | — | `(t+1)·d/r` |
+| `ε21`: stage-2 STARK verification of stage 1, in-circuit (two-layer policy) | — | the CertiFRI single-proof figure, `(3/4)·t/2^128 + (3/2)·t²/2^256` (about 127.3 bits at 32-byte BLAKE3) |
+| `εR`: root STARK verification, in-circuit | — | as `ε21` |
+| `εK`, `εB`: BLAKE3 collisions (in-circuit and pure) | — | `t²/2^256` each |
+| `εF`: fold challenge | — | `t/r` |
+
+Here `t` is the adversary's running time, `d` the constraint degree times the
+domain size and `r` the scalar-field order. The heuristic column gives the
+value each `ε` would have if the concrete hash behaved as the idealisation; each
+entry is a heuristic estimate, not a theorem. The 100- and 113-bit levels in
+both columns are cryptanalytic estimates (field sieve for BN254, Cheon's attack
+for BLS12-381).
+
+What this means:
+
+- CertiFRI's random-oracle theorem covers only a natively verified proof. No
+  STARK proof in this chain is natively verified.
+- Nothing proved crosses an in-circuit verification. The only proved terms are
+  the `q`-DLOG terms of the BN254 SHPLONK pairing steps.
+- The truth of the root statement comes only from `RootKnowledgeSound`, and in
+  the two-layer policy also from `Stage21KnowledgeSound`.
 
 **Hypotheses that are neither enforced by a verifier nor evaluated on a real
 fixture:**
 
 - the manifest pin (`ManifestPinned`; only a toy manifest inhabits it);
-- the compiler bridge `TerminalToStage4` (correctness of the PLONK export);
-- the time budgets;
+- the compiler bridges `CompilerBridgesBN254`, `CompilerBridgesBLS12381`;
+- the adversary classes and their closure;
 - the AGM representation hypotheses;
 - `HonestAnchors` (setup honesty);
-- the named cryptographic assumptions.
+- the heuristic assumptions above and `QDlogHard`.
 
 The verifier enforces the statement digest and its limbs, the SHA-256 pin of
 the verifying key, and the anchor bytes.
 
-`L3LoweredStarkEscapeBN254` (`EndToEndChain.lean`) is indexed by one run
-`L3LoweredStarkRunBN254 acc ch`: the stage executions extracted from the outer
-witness through the chain's stage bridges. `l3_loweredStark_chain_sound_bn254`
-holds for every run, and `L3LoweredStarkRunBN254.nonempty` shows runs exist.
+**Superseded deterministic chains.** `EndToEndChain.l3_loweredStark_chain_sound_bn254`
+and `Ix.Cert.AiurCompression.aiur_compression_l3_bn254_sound` take hypothesis
+bundles (`L3LoweredStarkChainBN254`, `Bn254AiurCompressionTcbGaps`) with fields
+stating that every accepted stage proof has a witness. Those fields are false
+for any argument that is computationally sound but not perfectly knowledge
+sound (`ChainAudit.perfectExtraction_false_of_computationally_sound`). Both
+theorems are kept as statements about toy models only and are no longer
+headline theorems, audit roots or manifest roots.
 
 ### Finding: vacuous escape clauses
 
@@ -616,12 +687,12 @@ events of the experiment. The binding lemmas below are stated that way:
   both runs and names them.
 - `Ix/Cert/AiurCompression/EndToEnd.lean`: `Bn254AiurEscape` is indexed by a
   run `Bn254AiurRun acc gaps` (the stage executions extracted from the outer
-  witness), and `aiur_compression_l3_bn254_sound` holds for every run;
-  `Bn254AiurRun.nonempty` shows runs exist.
+  witness); `Bn254AiurRun.nonempty` shows runs exist. The theorem using it,
+  `aiur_compression_l3_bn254_sound`, is superseded (see above).
 - `IxCCAiur/Compression/EndToEndChain.lean`: `L3LoweredStarkEscapeBN254` is
-  indexed by a run `L3LoweredStarkRunBN254 acc ch` in the same way, and
-  `l3_loweredStark_chain_sound_bn254` holds for every run;
-  `L3LoweredStarkRunBN254.nonempty` shows runs exist.
+  indexed by a run `L3LoweredStarkRunBN254 acc ch` in the same way;
+  `L3LoweredStarkRunBN254.nonempty` shows runs exist. The theorem using it,
+  `l3_loweredStark_chain_sound_bn254`, is superseded (see above).
 
 ## Open items
 

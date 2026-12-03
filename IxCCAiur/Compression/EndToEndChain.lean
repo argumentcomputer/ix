@@ -59,13 +59,11 @@ Key architectural guarantees:
    - The compiled chain over one run, with stage-to-stage knowledge-soundness steps and
      run-indexed escape events, is `RunChain.l3_run_chain_sound_bn254` and
      `RunChain.Bls.l3_run_chain_sound_bls12381` (`RunChain.lean`, `RunChainBls.lean`).
-   - `l3_loweredStark_chain_sound_bn254` establishes the unified lowered-STARK multi-stage chain
-     theorem (with `l3_ixcc_statement_binding_unique` for cross-chain statement uniqueness),
-     constructively proved satisfiable and non-vacuous in `l3_ixcc_compiled_chain_consistent`
-     using real kernel-compiled `LoweredSystemSatisfied` + `checkDepthPlan = true` +
-     `checkChipEnables = true` witnesses over `GLF`, `BN254Fr`, and `BLS12381Fr` on non-trivial
-     bilinear pairings (`e(1, 1) ≠ 1`), where no run satisfies the run-indexed escape predicate
-     `L3LoweredStarkEscapeBN254`.
+   - `l3_ixcc_statement_binding_unique` gives cross-chain statement uniqueness.
+   - `l3_loweredStark_chain_sound_bn254` is superseded: its hypothesis bundle
+     `L3LoweredStarkChainBN254` states that every accepted stage proof has a witness, which is
+     false for any computationally sound but not perfectly knowledge-sound argument. It and
+     its consistency witness `l3_ixcc_compiled_chain_consistent` describe toy models only.
 
 Strictly pure Lean 4, total (zero `partial`/`unsafe`), zero `sorry`, zero `admit`, zero custom
 `axiom`, zero `native_decide`, zero `bv_decide`, strictly `⊆ [propext, Classical.choice, Quot.sound]`.
@@ -2923,7 +2921,16 @@ Stage 1 + BN254 Stages 2–4), composed directly with `OuterRelation.aiur_scs_ou
 `DeferredFold.bn254_foldStep_sound`, `StatementBinding`, and `RootAggrCertified`.
 
 Constructively proved satisfiable (non-vacuous on `toyPairing` with `e(1, 1) ≠ 1` and real
-kernel-compiled `LoweredSystemSatisfied` witnesses for every stage) in Section 5! -/
+kernel-compiled `LoweredSystemSatisfied` witnesses for every stage) in Section 5.
+
+**Superseded; not a soundness statement for the deployed system.** The fields `outerToStage4`,
+`stage4ToStage3`, `stage3ToStage2`, `stage2ToStage1` and `rootFriToAggr` state that every
+accepted proof of a stage has a witness (perfect deterministic extraction). These fields are
+false for any argument that is computationally sound but not perfectly knowledge sound: such an
+argument has accepted proofs of false statements, found only by infeasible computation
+(`ChainAudit.perfectExtraction_false_of_computationally_sound`). The toy models of Section 5
+satisfy them because their verifiers have no such proofs. The soundness statement of the chain
+is `RunChain.l3_run_chain_sound_bn254`. -/
 structure L3LoweredStarkChainBN254
     (sha256 : List UInt8 → List UInt8)
     (manifest : StageManifest)
@@ -3339,7 +3346,13 @@ stage, `prevAcc = bn254FoldStep bp w₁ (0, 0) cur₁`, individual pairing check
 
 The conclusion holds for every run `run` of the chain behind `acc` (`L3LoweredStarkRunBN254`,
 which exists by `L3LoweredStarkRunBN254.nonempty`): either an escape event occurred on that run's
-values (`L3LoweredStarkEscapeBN254 run`), or the soundness conclusion holds. -/
+values (`L3LoweredStarkEscapeBN254 run`), or the soundness conclusion holds.
+
+**Superseded.** The hypothesis `L3LoweredStarkChainBN254` contains fields stating that every
+accepted proof has a witness; those hypotheses are false for any computationally sound but not
+perfectly knowledge-sound system, which every deployed stage argument is. The theorem is kept
+as a statement about the toy models of Section 5 only. The soundness statement of the chain is
+`RunChain.l3_run_chain_sound_bn254`. -/
 theorem l3_loweredStark_chain_sound_bn254
     {sha256 : List UInt8 → List UInt8} {manifest : StageManifest} {stmtPolicy : StatementPolicy}
     {rootClaimsBytes : List UInt8} {finalCfg : _root_.MultiStark.Final.Configuration}
