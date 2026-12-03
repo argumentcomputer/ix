@@ -289,6 +289,52 @@ theorem pcs_of_mirror {m : SysKey} {k : Key} {sys : System Goldilocks Digest}
     simp [natListToList] at this
   have hrun := pcsRun_of_agree hacc hrelZ hP.2.2.2.2.2.2.1 hshape hlb hlfp hmla hnq hcb hqb
     hsa.securityFloor.commitPow_le hsa.securityFloor.queryPow_le hsd hne htc hlay hwb hpb hin hq hc
-  exact pcs_of_checks hrel hs hok hP hshape htc hcl hrun
+  exact pcs_of_checks hrel hs hok hP hshape htc hcl hrun/-! ## Satisfiability of the runnable checks -/
+
+/-- A round of one matrix opened at two points, one zero column. -/
+def exRound2 : OpenedRound :=
+  .cons (.cons (.cons (extGlOf 0) .nil) (.cons (.cons (extGlOf 0) .nil) .nil)) .nil
+
+/-- A round of one matrix opened at one point, one zero column. -/
+def exRound1 : OpenedRound := .cons (.cons (.cons (extGlOf 0) .nil) .nil) .nil
+
+/-- The mirror's PCS arguments of one circuit of log-degree `0`, unpinned and without a fixed
+trace, opened at `ζ`, `ζ·g` (main, stage 2) and `ζ` (quotient), every value zero. -/
+def exArgs : PcsArgs where
+  postZetaInput := .nil
+  stage1 := exRound2
+  stage2 := exRound2
+  qOpened := exRound1
+  prepOpt := .noPreprocessed
+  opening := shapeProof 0 .nil (.cons extZero .nil)
+  s1c := .nil
+  s2c := .nil
+  qc := .nil
+  prepCommit := .nil
+  prepIndices := .cons .noIdx .nil
+  logDegrees := .cons 0 .nil
+  zeta := extZero
+  logBlowup := 1
+  logFinalPolyLen := 0
+  maxLogArity := 1
+  numQueries := 1
+  commitPowBits := 0
+  queryPowBits := 0
+  pinning := 0
+  z0 := extZero
+
+/-- CertiFRI's claims of the same openings. -/
+def exClaims : PcsClaims :=
+  #[⟨default, #[⟨0, #[⟨0, #[0]⟩, ⟨0, #[0]⟩]⟩]⟩, ⟨default, #[⟨0, #[⟨0, #[0]⟩, ⟨0, #[0]⟩]⟩]⟩,
+    ⟨default, #[⟨0, #[⟨0, #[0]⟩]⟩]⟩]
+
+/-- `pcsLayoutOk` holds on claims laid out as the mirror's rounds. -/
+theorem pcsLayoutOk_ex : pcsLayoutOk exArgs { (default : FriParams) with logBlowup := 1 } exClaims
+    = true := by
+  decide +kernel
+
+/-- `witnessBytesOk` holds on a proof with no commit-phase witness and a zero query witness. -/
+theorem witnessBytesOk_ex : witnessBytesOk (shapeProof 0 .nil (.cons extZero .nil)) = true := by
+  decide
 
 end WireBridge
