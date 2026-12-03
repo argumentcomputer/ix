@@ -1116,7 +1116,7 @@ theorem verifyCertSinglePass_ok_iff {cfg : Recheck.Config} {inp : Recheck.Input}
   | zeroRc => exact verifyCertSinglePass_zeroRc_iff hpol
   | plainRc => exact verifyCertSinglePass_plainRc_iff hpol
 
-private theorem verifyExePayload_body_sound
+theorem verifyExePayload_body_sound
     {payload : Payload} {claim : CompileClaim} {inp : Recheck.Input}
     {certText : String} {bigNatTrust : BigNatTrust} {a : Recheck.Artifact}
     {expectedCore : ByteArray}

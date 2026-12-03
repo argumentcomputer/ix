@@ -382,4 +382,140 @@ theorem compile_deterministic {envBytes : ByteArray} {target : Ixon.Address} {op
     (h' : compile envBytes target opts = .ok out') : out = out' :=
   Except.ok.inj (h.symm.trans h')
 
+/-! ## HOOK (a) (`compileShaped`) and HOOK (b) (`compileGrounded`) -/
+
+private theorem except_bind_eq {α β : Type} {x : Except Err α} {f : α → Except Err β} {a : α}
+    (hx : x = .ok a) : (x >>= f) = f a := by
+  rw [hx]; rfl
+
+/-- What `checkShapeZero` checked: the proposed certificate passes `SrcShape.certOk` and
+`SrcShape.rootOk` at `n` parameters. -/
+theorem checkShapeZero_checks {a : Recheck.Artifact} {n : Nat} {sc : SrcShape.Cert}
+    (h : checkShapeZero a n = .ok sc) :
+    sc = shapeCertOf a.src ∧
+    SrcShape.certOk a.src sc = true ∧
+    SrcShape.rootOk a.front sc 0 n = true := by
+  unfold checkShapeZero at h
+  try simp only at h
+  split at h
+  · cases h
+  · split at h
+    · rename_i hc
+      split at h
+      · rename_i hr
+        cases h
+        exact ⟨rfl, hc, hr⟩
+      · cases h
+    · cases h
+
+/-- What `checkShapeRc` checked: the proposed certificate passes `SrcShape.certOk` and
+`SrcShape.natRootOk` at `n` parameters. -/
+theorem checkShapeRc_checks {a : Recheck.RcReplay.Artifact} {n : Nat} {sc : SrcShape.Cert}
+    (h : checkShapeRc a n = .ok sc) :
+    sc = shapeCertOf a.front.src ∧
+    SrcShape.certOk a.front.src sc = true ∧
+    SrcShape.natRootOk a.front.src sc 0 n = true := by
+  unfold checkShapeRc at h
+  try simp only at h
+  split at h
+  · cases h
+  · split at h
+    · rename_i hc
+      split at h
+      · rename_i hr
+        cases h
+        exact ⟨rfl, hc, hr⟩
+      · cases h
+    · cases h
+
+/-- **No input of arity `n` goes wrong** (zero-RC-format path): acceptance by
+`checkShapeZero` empties `a.front.GoesWrong` at root 0. -/
+theorem checkShapeZero_notWrong {a : Recheck.Artifact} {n : Nat} {sc : SrcShape.Cert}
+    (h : checkShapeZero a n = .ok sc) (ns : List Nat) (hns : ns.length = n) :
+    ¬ a.front.GoesWrong (0, ns) := by
+  obtain ⟨-, hc, hr⟩ := checkShapeZero_checks h
+  rw [← hns] at hr
+  apply IxCC.Progress.not_goesWrong_iff.2
+  unfold SrcShape.rootOk at hr
+  simp only [Bool.or_eq_true] at hr
+  rcases hr with hn | hn
+  · exact SrcShape.neverWrong_of_check (f := a.front) hc ns hn
+  · exact SrcShape.neverWrong_of_enumRoot (f := a.front) hc ns hn
+
+/-- **No input of arity `n` goes wrong** (plain-RC path): acceptance by `checkShapeRc`
+empties `a.front.GoesWrong` at root 0. -/
+theorem checkShapeRc_notWrong {a : Recheck.RcReplay.Artifact} {n : Nat} {sc : SrcShape.Cert}
+    (h : checkShapeRc a n = .ok sc) (ns : List Nat) (hns : ns.length = n) :
+    ¬ a.front.GoesWrong (0, ns) := by
+  obtain ⟨-, hc, hr⟩ := checkShapeRc_checks h
+  rw [← hns] at hr
+  exact IxCC.Progress.rc_not_goesWrong_iff.2 (SrcShape.rc_neverWrong_of_check hc ns hr)
+
+/-- **A successful `compileShaped` is a successful `check`, `build`, and HOOK (a)
+`checkShape`.** -/
+theorem compileShaped_parts {envBytes : ByteArray} {target : Ixon.Address} {opts : Options}
+    {out : Output} (h : compileShaped envBytes target opts = .ok out) :
+    ∃ c sc, check envBytes target opts = .ok c ∧ build target opts c = .ok out ∧
+      checkShape c.replay (paramsOf opts.kind out.claim.arity) = .ok sc := by
+  unfold compileShaped at h
+  obtain ⟨c, hc, h⟩ := bind_ok h
+  obtain ⟨out', hb, h⟩ := bind_ok h
+  obtain ⟨sc, hs, h⟩ := bind_ok h
+  cases h
+  exact ⟨c, sc, hc, hb, hs⟩
+
+/-- **`compileShaped` refines `compile`**: it only refuses more. -/
+theorem compileShaped_refines {envBytes : ByteArray} {target : Ixon.Address} {opts : Options}
+    {out : Output} (h : compileShaped envBytes target opts = .ok out) :
+    compile envBytes target opts = .ok out := by
+  obtain ⟨c, -, hc, hb, -⟩ := compileShaped_parts h
+  unfold compile
+  rw [except_bind_eq hc]
+  exact hb
+
+theorem compileShaped_deterministic {envBytes : ByteArray} {target : Ixon.Address}
+    {opts : Options} {out out' : Output}
+    (h : compileShaped envBytes target opts = .ok out)
+    (h' : compileShaped envBytes target opts = .ok out') : out = out' :=
+  Except.ok.inj (h.symm.trans h')
+
+/-- **A successful `compileGrounded` is a successful `check`, `build`, HOOK (a)
+`checkShape`, and HOOK (b) `ground`.** -/
+theorem compileGrounded_parts {ground : GroundHook} {envBytes : ByteArray}
+    {target : Ixon.Address} {opts : Options} {out : Output}
+    (h : compileGrounded ground envBytes target opts = .ok out) :
+    ∃ c sc, check envBytes target opts = .ok c ∧ build target opts c = .ok out ∧
+      checkShape c.replay (paramsOf opts.kind out.claim.arity) = .ok sc ∧
+      ground c out sc = .ok () := by
+  unfold compileGrounded at h
+  obtain ⟨c, hc, h⟩ := bind_ok h
+  obtain ⟨out', hb, h⟩ := bind_ok h
+  obtain ⟨sc, hs, h⟩ := bind_ok h
+  obtain ⟨⟨⟩, hg, h⟩ := bind_ok h
+  cases h
+  exact ⟨c, sc, hc, hb, hs, hg⟩
+
+/-- **`compileGrounded` refines `compileShaped`**: HOOK (b) only refuses more. -/
+theorem compileGrounded_refines_shaped {ground : GroundHook} {envBytes : ByteArray}
+    {target : Ixon.Address} {opts : Options} {out : Output}
+    (h : compileGrounded ground envBytes target opts = .ok out) :
+    compileShaped envBytes target opts = .ok out := by
+  obtain ⟨c, sc, hc, hb, hs, -⟩ := compileGrounded_parts h
+  unfold compileShaped
+  rw [except_bind_eq hc, except_bind_eq hb, except_bind_eq hs]
+  rfl
+
+/-- **`compileGrounded` refines `compile`**: both hooks only refuse more. -/
+theorem compileGrounded_refines {ground : GroundHook} {envBytes : ByteArray}
+    {target : Ixon.Address} {opts : Options} {out : Output}
+    (h : compileGrounded ground envBytes target opts = .ok out) :
+    compile envBytes target opts = .ok out :=
+  compileShaped_refines (compileGrounded_refines_shaped h)
+
+theorem compileGrounded_deterministic {ground : GroundHook} {envBytes : ByteArray}
+    {target : Ixon.Address} {opts : Options} {out out' : Output}
+    (h : compileGrounded ground envBytes target opts = .ok out)
+    (h' : compileGrounded ground envBytes target opts = .ok out') : out = out' :=
+  Except.ok.inj (h.symm.trans h')
+
 end IxCC.Compile

@@ -103,6 +103,7 @@ structure Tally where
   roots : Nat := 0
   compiled : Nat := 0
   certified : Nat := 0
+  grounded : Nat := 0
   reasons : List (String × Nat) := []
 
 def Tally.decline (t : Tally) (reason : String) : Tally :=
@@ -160,6 +161,27 @@ def run (args : List String) : IO UInt32 := do
           fail r s!"{c.label}: declined with compile's reason {e.render}, and compile accepts"
         | .error _, .ok _ => pure ()
         | .error d, .error e' => fail r s!"{c.label}: declined at {reasonOf d}, and compile refuses: {e'.render}"
+        -- Spot-check production `Compile.compileShaped` and HOOK (b) `compileCertifiedGrounded`
+        -- on the first 2 roots of each family (keeping suite wall-time lean).
+        if t.roots < 2 then
+          let (_, shaped) ← IO.lazyPure fun _ => (3, Compile.compileShaped bytes c.target opts)
+          match first, shaped with
+          | .ok _, .ok _ =>
+            expect r (Res.ofCompile shaped == a)
+              s!"{c.label}: production Compile.compileShaped output disagrees with compileCertified"
+          | .error _, .error _ => pure ()
+          | .ok _, .error e =>
+            fail r s!"{c.label}: compileCertified accepted but Compile.compileShaped refused: {e.render}"
+          | .error d, .ok _ =>
+            fail r s!"{c.label}: compileCertified declined ({reasonOf d}) but Compile.compileShaped accepted"
+          if opts.kind == .plain then
+            let (_, grounded) ← IO.lazyPure fun _ => (4, Correct.compileCertifiedGrounded bytes c.target opts)
+            match grounded with
+            | .ok _ =>
+              expect r (Res.ofCompile grounded == a)
+                s!"{c.label}: compileCertifiedGrounded output disagrees with compileCertified"
+              t := { t with grounded := t.grounded + 1 }
+            | .error _ => pure ()
         t := { t with roots := t.roots + 1 }
         if plain matches .ok _ then t := { t with compiled := t.compiled + 1 }
         match first with
@@ -167,18 +189,21 @@ def run (args : List String) : IO UInt32 := do
         | .error d => t := t.decline (reasonOf d)
         IO.println s!"  {c.label}: {a.describe} ({t1 - t0} ms)"
       IO.println s!"  {family}: {t.roots} roots, compile accepts {t.compiled}, the certified route accepts \
-        {t.certified}"
+        {t.certified} (grounded spot-check: {t.grounded})"
       for (reason, n) in t.reasons do
         IO.println s!"    declined {n}: {reason}"
       table := table.push (family, t)
-    IO.println "summary (family: roots, compile accepts, certified accepts; declines)"
+    IO.println "summary (family: roots, compile accepts, certified accepts, grounded spot-checks; declines)"
     let mut all : Tally := {}
     for (family, t) in table do
-      IO.println s!"  {family}: {t.roots}, {t.compiled}, {t.certified}; \
+      IO.println s!"  {family}: {t.roots}, {t.compiled}, {t.certified}, {t.grounded}; \
         {", ".intercalate (t.reasons.map fun (reason, n) => s!"{reason} {n}")}"
       all := { all with roots := all.roots + t.roots, compiled := all.compiled + t.compiled
-                        certified := all.certified + t.certified }
-    IO.println s!"  all: {all.roots} roots, compile accepts {all.compiled}, the certified route accepts {all.certified}"
+                        certified := all.certified + t.certified, grounded := all.grounded + t.grounded }
+    IO.println s!"  all: {all.roots} roots, compile accepts {all.compiled}, the certified route accepts {all.certified}, grounded spot-checks {all.grounded}"
+    if only.isNone then
+      expect r (all.certified > 0) "tests-compile-certified: expected at least one shape-certified root"
+      expect r (all.grounded > 0) "tests-compile-certified: expected at least one Tier1/Tier2 grounded root"
   let failures ← r.get
   if failures == 0 then
     IO.println "tests-compile-certified: ok"
