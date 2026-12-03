@@ -3126,13 +3126,13 @@ private theorem convertMutsIndBlock_origin {rt : WRoleTable} {st : LoadedEnv}
   set recurKeysTree := buildIdxKeyTree (mutRecurKeys rt blake3PureWords blockAddr 0 ms)
   set univsTree := buildIdxLevelTree (mapWUnivs c.univs)
   set ctx : ConvCtx := { refsTree, refKeysTree, recurKeysTree, univsTree, blobs := st.blobs }
-  set shareTree : IdxExprTree := match c.sharing with | [] => .empty | _ :: _ => buildSharingTreeAux ctx 0 .empty c.sharing
   split at h; · exact nomatch h
   rename_i indInfos ctorInfos ctorKeys numParams indIndices indLvls firstIndAddr hInds
   have hIndsOrig : (∀ c₀ ∈ indInfos, IndBlockMemberOrigin rt st c₀) ∧
       (∀ c₀ ∈ ctorInfos, IndBlockMemberOrigin rt st c₀) := by
     clear h
-    generalize (0 : Nat) = idx at hInds
+    rw (occs := .pos [2]) [show (0 : Nat) = Nat.add 0 0 from rfl] at hInds
+    generalize (Nat.add 0 0) = idx at hInds
     generalize hms : ms = ms' at hInds
     clear hms
     revert hInds; revert firstIndAddr; revert indLvls; revert indIndices
@@ -3441,9 +3441,9 @@ theorem buildDeclsFromLoaded_decl_source {rt : WRoleTable} {st : LoadedEnv}
                     cases hx with
                     | head => exact hOrigR
                     | tail _ ht => exact hrevInv x ht
-                · exact ih _ _ _ _ hbl hCons
+                · rw [hd] at hCons; exact ih _ _ _ _ hbl hCons
               | axiomDecl _ | thmDecl _ _ | opaqueDecl _ _ | basisDecl _ | indDecl _ _ | quotDecl _ _ =>
-                rw [hd] at hbl; exact ih _ _ _ _ hbl hCons
+                rw [hd] at hbl hCons; exact ih _ _ _ _ hbl hCons
         | axio _ =>
           rw [hinfo] at hbl; dsimp only at hbl
           cases hsing : wSingletonToDeclPreWith rt st.modelKeys addr lc.c (hintOfTag lc.hintTag) st.blobs with
