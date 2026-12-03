@@ -99,52 +99,125 @@ abbrev FixedChecker := ByteArray → ByteArray → Bool
 /-- The key check this program runs, installed at startup (`installFixed`). -/
 initialize fixedCheckerRef : IO.Ref (Option FixedChecker) ← IO.mkRef none
 
-/-- The keys this process has checked. -/
-initialize fixedCheckedRef : IO.Ref (Array ByteArray) ← IO.mkRef #[]
+/-- The (key, program source) pairs this process has checked. -/
+initialize fixedCheckedRef : IO.Ref (Array (ByteArray × ByteArray)) ← IO.mkRef #[]
 
 /-- Install the key check this program runs. -/
 def installFixed (c : FixedChecker) : IO Unit := fixedCheckerRef.set (some c)
 
-/-- The key check whose answers the cache holds. Change it whenever the check's answers
-may change, so that older entries are no longer read. -/
-def fixedCheckVersion : String := "key-checks/1"
+/-! ## The cache of passed key checks
 
-/-- The record of a passed key check: `~/.ix/cache/key-checks/<key>/<source>`, by the
-BLAKE3 digests of the key and of the program's fixed data. It is the local user's own record of
-an earlier run, as the table-admission cache is, not evidence a proof carries. -/
-def fixedCachePath (key source : ByteArray) : IO System.FilePath := do
-  let home ← StoreIO.toIO Store.getHomeDir
-  return home / ".ix" / "cache" / "key-checks" / toString (Address.blake3 key) /
-    toString (Address.blake3 source)
+A key check (`checkFixed`, `checkOuter`) is a pure function of its inputs, and on the IxVM,
+aggregation and outer keys it costs seconds, so a pass is recorded on disk and not rerun.
+
+**Trust model.** The cache is a local file tree under the user's home directory
+(`~/.ix/cache/key-checks`, `~/.ix/cache/outer-key-checks`). It is an optimisation, not evidence:
+anyone who can write it can make `ix verify` skip a key check, and with it the key hypothesis of
+the soundness theorem the check discharges (`Pinned.ixVerify_hypotheses`,
+`OuterCompact.outerVerify_hypotheses`, `OuterZkChecks.outerVerify_zk_hypotheses`). Setting the
+environment variable `IX_NO_KEY_CHECK_CACHE` to a non-empty value other than `0` makes every key
+check run, and the cache is then neither read nor written.
+
+**Keying.** An entry records every input the check's answer depends on (`KeyCheckRecord`): the
+checker and its version, the mode (batch, transparent outer or hiding outer), the profile name,
+and the BLAKE3 digests of the key bytes and of the remaining input bytes (program source or fixed
+traces). Its file is named by all of them (`KeyCheckRecord.path`) and holds the record's rendering
+(`KeyCheckRecord.render`); it counts as a pass only when its contents equal the rendering of the
+record of the current inputs exactly. A missing, unreadable or differing entry means the check
+runs. -/
+
+/-- The inputs a key check's answer depends on, as the cache records them: `check` names the
+checker and its version, `mode` and `profile` the verifier configuration it runs under, and
+`keyDigest` and `inputDigest` the BLAKE3 digests of the key bytes and of the other input bytes. -/
+structure KeyCheckRecord where
+  check : String
+  mode : String
+  profile : String
+  keyDigest : String
+  inputDigest : String
+  deriving BEq, Repr, Inhabited
+
+/-- The bytes of `s` in lowercase hexadecimal: file-name-safe and injective. -/
+def hexOfString (s : String) : String :=
+  let digit (n : Nat) : Char := "0123456789abcdef".toList[n]!
+  s.toUTF8.foldl (fun acc b => (acc.push (digit (b.toNat / 16))).push (digit (b.toNat % 16))) ""
+
+/-- The contents of a cache entry: one line per field, each field hex-encoded so that no field's
+contents can be read as another field. -/
+def KeyCheckRecord.render (r : KeyCheckRecord) : String :=
+  s!"check {hexOfString r.check}\nmode {hexOfString r.mode}\nprofile {hexOfString r.profile}\n\
+    key {hexOfString r.keyDigest}\ninput {hexOfString r.inputDigest}\n"
+
+/-- The cache entry of `r` under `root`: `<root>/<key>/<input>/<check>.<mode>.<profile>`, each
+field hex-encoded. -/
+def KeyCheckRecord.path (root : System.FilePath) (r : KeyCheckRecord) : System.FilePath :=
+  root / hexOfString r.keyDigest / hexOfString r.inputDigest /
+    s!"{hexOfString r.check}.{hexOfString r.mode}.{hexOfString r.profile}"
+
+/-- The directory the key-check caches live under, when not `~/.ix/cache`. -/
+initialize cacheRootRef : IO.Ref (Option System.FilePath) ← IO.mkRef none
+
+/-- The key-check cache directory `name`: `~/.ix/cache/<name>`, or `<root>/<name>` when
+`cacheRootRef` holds `root`. -/
+def keyCheckCacheDir (name : String) : IO System.FilePath := do
+  match ← cacheRootRef.get with
+  | some root => return root / name
+  | none => return (← StoreIO.toIO Store.getHomeDir) / ".ix" / "cache" / name
+
+/-- Whether `IX_NO_KEY_CHECK_CACHE` disables the key-check cache. -/
+def keyCheckCacheDisabled : IO Bool := do
+  match ← IO.getEnv "IX_NO_KEY_CHECK_CACHE" with
+  | some v => return v != "" && v != "0"
+  | none => return false
+
+/-- **Run a key check through the cache** in directory `dir`: if the entry of `r` holds exactly
+`r.render`, `run` is skipped and the answer is `true`; otherwise `run` decides, and a pass is
+recorded (written to a temporary file and renamed, so that a reader sees a whole entry or none). -/
+def cachedKeyCheck (dir : System.FilePath) (r : KeyCheckRecord) (run : IO Bool) : IO Bool := do
+  let disabled ← keyCheckCacheDisabled
+  let path := r.path dir
+  let hit ← if disabled then pure false else
+    try pure ((← IO.FS.readFile path) == r.render) catch _ => pure false
+  if hit then return true
+  let ok ← run
+  if ok && !disabled then
+    try
+      if let some d := path.parent then IO.FS.createDirAll d
+      let tmp := path.withExtension s!"tmp.{← IO.Process.getPID}"
+      IO.FS.writeFile tmp r.render
+      IO.FS.rename tmp path
+    catch _ => pure ()
+  return ok
+
+/-- The batch key check whose answers the cache holds. Change it whenever the check's answers
+may change, so that older entries are no longer read. -/
+def fixedCheckVersion : String := "key-checks/2"
+
+/-- The cache record of a batch key check. `programKeyCheck key source` reads only the key bytes
+and the program source (its FRI profile is the one the key names), so mode and profile are
+constant. -/
+def fixedRecord (key source : ByteArray) : KeyCheckRecord :=
+  { check := fixedCheckVersion, mode := "batch", profile := "",
+    keyDigest := toString (Address.blake3 key), inputDigest := toString (Address.blake3 source) }
 
 /-- **Check a key** in `Mode.lean` with CertiFRI's bundled key checker, on the fixed traces of
-its program's fixed tables if it has any (`Ix.Cert.MultiStark.FixedTables.programKeyCheck`). The
-check costs seconds on the IxVM and aggregation keys, so a pass is recorded (`fixedCachePath`)
-and not rerun for the same key and program, in this process or a later one. Throws when the
-check fails or this program has none. -/
+its program's fixed tables if it has any (`Ix.Cert.MultiStark.FixedTables.programKeyCheck`). A pass
+is recorded for the pair of key and program source, in this process (`fixedCheckedRef`) and in the
+cache (`cachedKeyCheck` on `fixedRecord`), and not rerun for the same pair. Throws when the check
+fails or this program has none. -/
 def checkFixed (label : String) (key : ByteArray) (source : IO ByteArray) : IO Unit := do
   unless (← modeRef.get) == .lean do return
-  if (← fixedCheckedRef.get).contains key then return
   let some check ← fixedCheckerRef.get
     | throw (IO.userError s!"{label}: this program has no Lean key check; \
         pass --{rustFlag} to verify with the Rust verifier alone")
   let src ← source
-  let path ← fixedCachePath key src
-  let recorded ← try
-      pure ((← IO.FS.readFile path).trimAscii.toString == fixedCheckVersion)
-    catch _ => pure false
-  unless recorded do
-    let ok ← IO.lazyPure fun _ => check key src
-    unless ok do
-      throw (IO.userError s!"{label}: the key fails CertiFRI's key checks for its program's \
-        fixed traces")
-    try
-      if let some dir := path.parent then IO.FS.createDirAll dir
-      let tmp := path.withExtension s!"tmp.{← IO.Process.getPID}"
-      IO.FS.writeFile tmp s!"{fixedCheckVersion}\n"
-      IO.FS.rename tmp path
-    catch _ => pure ()
-  fixedCheckedRef.modify (·.push key)
+  if (← fixedCheckedRef.get).any (fun (k, s) => k == key && s == src) then return
+  let ok ← cachedKeyCheck (← keyCheckCacheDir "key-checks") (fixedRecord key src)
+    (IO.lazyPure fun _ => check key src)
+  unless ok do
+    throw (IO.userError s!"{label}: the key fails CertiFRI's key checks for its program's \
+      fixed traces")
+  fixedCheckedRef.modify (·.push (key, src))
 
 /-- The Lean verifier of an outer (`IXSTARK6\0` v3) proof: hiding or not, the outer FRI profile's
 name, the outer key, the expected claim and the compact proof bytes
@@ -191,16 +264,23 @@ def outerZkNotice : String :=
   bundled checker of hiding keys the outer key and fixed traces the Rust shrinker derived from the \
   pinned package"
 
-/-- The version the cache of passed outer key checks records, as `fixedCheckVersion` does for
-batch keys. -/
-def outerKeyCheckVersion : String := "outer-key-checks/2"
+/-- The outer key check whose answers the cache holds, as `fixedCheckVersion` is for batch
+keys. -/
+def outerKeyCheckVersion : String := "outer-key-checks/3"
+
+/-- The cache record of an outer key check. `outerKeyChecks zk profile key fixed` reads the mode
+(hiding or not), the profile name (through `outerProfile` and `outerPreset`), the key bytes and
+the fixed-trace bytes, and the record holds all four. -/
+def outerRecord (zk : Bool) (profile : String) (key fixed : ByteArray) : KeyCheckRecord :=
+  { check := outerKeyCheckVersion, mode := if zk then "zk" else "transparent", profile,
+    keyDigest := toString (Address.blake3 key), inputDigest := toString (Address.blake3 fixed) }
 
 /-- **Decide acceptance of an outer proof** in `Mode.lean`, after the Rust verifier accepted it:
 the outer claim must carry the inner key and statement digests `ix verify` computed
-(`innerVk`, `stmt`), the Lean outer verifier must accept the inputs the Rust verifier read, and for
-the outer key must pass the Lean key check on the outer fixed traces, hiding or not
-(recorded under `~/.ix/cache/outer-key-checks/<key>/<fixed traces>` by BLAKE3 digest, not
-rerun). A check that fails or cannot run throws, naming `label`. -/
+(`innerVk`, `stmt`), the Lean outer verifier must accept the inputs the Rust verifier read, and
+the outer key must pass the Lean key check on the outer fixed traces in this mode and profile
+(through the cache, `cachedKeyCheck` on `outerRecord`). A check that fails or cannot run throws,
+naming `label`. -/
 def checkOuter (label : String) (zk : Bool) (profile : String)
     (key claims proof fixed innerVk stmt : ByteArray) : IO Unit := do
   unless (← modeRef.get) == .lean do return
@@ -220,23 +300,11 @@ def checkOuter (label : String) (zk : Bool) (profile : String)
   let some keyCheck ← outerKeyCheckerRef.get
     | throw (IO.userError s!"{label}: this program has no Lean outer key check; \
         pass --{rustFlag} to verify with the Rust verifier alone")
-  let home ← StoreIO.toIO Store.getHomeDir
-  let path := home / ".ix" / "cache" / "outer-key-checks" / toString (Address.blake3 key) /
-    toString (Address.blake3 fixed)
-  let recorded ← try
-      pure ((← IO.FS.readFile path).trimAscii.toString == outerKeyCheckVersion)
-    catch _ => pure false
-  unless recorded do
-    let ok ← IO.lazyPure fun _ => keyCheck zk profile key fixed
-    unless ok do
-      throw (IO.userError s!"{label}: the outer key fails CertiFRI's key checks for its \
-        fixed traces")
-    try
-      if let some dir := path.parent then IO.FS.createDirAll dir
-      let tmp := path.withExtension s!"tmp.{← IO.Process.getPID}"
-      IO.FS.writeFile tmp s!"{outerKeyCheckVersion}\n"
-      IO.FS.rename tmp path
-    catch _ => pure ()
+  let ok ← cachedKeyCheck (← keyCheckCacheDir "outer-key-checks")
+    (outerRecord zk profile key fixed) (IO.lazyPure fun _ => keyCheck zk profile key fixed)
+  unless ok do
+    throw (IO.userError s!"{label}: the outer key fails CertiFRI's key checks for its \
+      fixed traces")
 
 end Ix.Cli.BatchVerifier
 
