@@ -411,7 +411,7 @@ public def runRelease : IO Unit := do
     IO.FS.removeDirAll home
 
 private def natAddCommClaimDigest : String :=
-  "7276777b46265570e99e572d223026bcab0647c82ed340b7790c6033433e7763"
+  "77257c5dc6b2de881deafbf2f090ce22b762ac6ff206a34c72b32e8db7e6e81a"
 
 private def blsWorkDir : IO System.FilePath := do
   return System.FilePath.mk ((← IO.getEnv "IX_BLS_WORK").getD ".lake/bls-release-input")
