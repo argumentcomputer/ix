@@ -63,10 +63,10 @@ theorem extss_eq_nil {E : ExtGlListList} (e : extssL E = []) : E = .nil := by
   | nil => rfl
   | cons _ _ => simp [extssL] at e
 
-theorem extGlListLen_eq : ∀ es : ExtGlList, extGlListLen es = (extsL es).length
+theorem extGlListLen_eq_pins : ∀ es : ExtGlList, extGlListLen es = (extsL es).length
   | .nil => rfl
   | .cons _ rest => by
-    rw [extGlListLen, extGlListLen_eq rest]
+    rw [extGlListLen, extGlListLen_eq_pins rest]
     simp [extsL]
     omega
 
@@ -222,7 +222,7 @@ theorem shard_pins_ok_refines
           fun es hm => wf.2 es (by simp [extssL]; exact .inr hm)⟩
       have := ih hcr hIr' hAr' hPr' wf' (fun c' hm => hw c' (by simp [circuitsL]; exact .inr hm))
         eRec
-      simpa [shardPinsOk, hb, extGlListLen_eq, hlen] using this
+      simpa [shardPinsOk, hb, extGlListLen_eq_pins, hlen] using this
 
 /-! ## `pins_ok` -/
 

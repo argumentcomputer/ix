@@ -218,7 +218,7 @@ theorem batchProofWf_of_accept (Lsb : ShardBoundsLeaf) (Lcp : ClosurePairsBounds
       refine ⟨by omega, fun es he => ⟨?_, (hNw.2 ess hm).2 es he |>.2⟩⟩
       obtain ⟨c, hcm, o, e⟩ := hrow es he
       have hw := hS.widths c hcm
-      rw [extGlListLen_eq] at e
+      rw [extGlListLen_eq_pins] at e
       rw [e]
       unfold pinnedWidth
       split <;> omega
