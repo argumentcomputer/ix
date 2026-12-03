@@ -852,7 +852,8 @@ def failClosed (a : Assert) (t : Tools) : IO (Array String) := do
   let (chkBnBad, chkBnBadMsg) ← cliCapture t (["check-cert"] ++ fib ++
     ["--cert", bnCert.toString, "--bignat-lib", bnLibAltPath.toString])
   expectEq a chkBnBad 3 s!"fib --bignat check-cert (mismatched --bignat-lib): exit code ({chkBnBadMsg})"
-  expect a (has chkBnBadMsg "bignat.digest") s!"fib --bignat check-cert mismatch code: {chkBnBadMsg}"
+  expect a (has chkBnBadMsg "exe.cert.bignat" && has chkBnBadMsg "does not match trusted library digest")
+    s!"fib --bignat check-cert mismatch code: {chkBnBadMsg}"
   let (verBnUnpin, verBnUnpinMsg) ← cliCapture t ["verify-exe", bnExe.toString]
   expectEq a verBnUnpin 3 s!"fib --bignat verify-exe (without --bignat-lib fails closed): exit code ({verBnUnpinMsg})"
   let (verBn, verBnMsg) ← cliCapture t ["verify-exe", bnExe.toString, "--bignat-lib", bnLibPath.toString]
