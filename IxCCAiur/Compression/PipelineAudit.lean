@@ -8,6 +8,12 @@ Axiom pins and full-statement locks for the final statements of the pairing-wrap
 (`Ix.Cert.Aggr.RecursionChain.pipeline_consumer_sound`, `leaf_consumer_sound`) and the controls
 on their hypotheses. The locks print every binder type, hypothesis and conclusion in full
 (`pp.deepTerms`, `pp.proofs`), so no `⋯` stands for part of a statement.
+
+For both curves the `q`-DLOG terms of these statements come from a reduction that is a
+definition (`ShplonkStageKs.rootReduction`) with proved correctness
+(`ShplonkStageKs.rootReduction_correct`, no hypothesis about running time); `q`-DLOG hardness
+(`QDlogHard`) is assumed; and the budget statements `hRed43`, `hRed32` are the only assumptions
+about running time, which Lean cannot express.
 -/
 
 set_option autoImplicit false
@@ -217,7 +223,7 @@ info: @PipelineConsumer.ixvm_pipeline_consumer_sound_bn254 : ∀ {Ω : Type} [in
                                                       Prop},
                                                   RunChain.ChainClosureToRootBN254 P dec4 rep43 rep32 𝒜 𝒜T ℰT 𝒜43 ℰ43
                                                       𝒜32 ℰ32 𝒜21 ℰ21 𝒜K 𝒜B 𝒜F →
-                                                    ∀ (tA tET tE43 : ℕ) (cost43 : ℕ → ℕ → ℕ) (cost32 : ℕ → ℕ → ℕ → ℕ),
+                                                    ∀ (tA tET tE43 : ℕ) (rc43 rc32 : ShplonkStageKs.ReductionCost),
                                                       (∀
                                                           (A' :
                                                             Ix.Cert.Crypto.Adversary
@@ -230,7 +236,7 @@ info: @PipelineConsumer.ixvm_pipeline_consumer_sound_bn254 : ∀ {Ω : Type} [in
                                                               (Ix.Cert.AiurCompression.terminalKsSpec key arg)),
                                                           𝒜 A' →
                                                             ℰT (RunChain.advTerminal P A') ET →
-                                                              BudQ (cost43 tA tET)
+                                                              BudQ (RunChain.budget43 tA tET rc43 D)
                                                                 (Ix.Cert.Crypto.Adversary.run
                                                                   (ShplonkStageKs.rootReduction Kz
                                                                     (RunChain.view43BN254
@@ -256,7 +262,7 @@ info: @PipelineConsumer.ixvm_pipeline_consumer_sound_bn254 : ∀ {Ω : Type} [in
                                                             𝒜 A' →
                                                               ℰT (RunChain.advTerminal P A') ET →
                                                                 ℰ43 (RunChain.adv43 P dec4 rep43 A' ET) E43 →
-                                                                  BudQ (cost32 tA tET tE43)
+                                                                  BudQ (RunChain.budget32 tA tET tE43 rc32 D)
                                                                     (Ix.Cert.Crypto.Adversary.run
                                                                       (ShplonkStageKs.rootReduction Kz
                                                                         (RunChain.view32BN254
@@ -590,10 +596,13 @@ info: @PipelineConsumer.ixvm_pipeline_consumer_sound_bn254 : ∀ {Ω : Type} [in
                                                                                                               E43 E32
                                                                                                               E21)
                                                                                                             ω)))) ≤
-                                                                                              εQ (cost43 tA tET) +
+                                                                                              εQ
+                                                                                                      (RunChain.budget43
+                                                                                                        tA tET rc43 D) +
                                                                                                     εQ
-                                                                                                      (cost32 tA tET
-                                                                                                        tE43) +
+                                                                                                      (RunChain.budget32
+                                                                                                        tA tET tE43 rc32
+                                                                                                        D) +
                                                                                                   (εT + εI43 + εI32 +
                                                                                                         ε21 +
                                                                                                       εR +
@@ -739,7 +748,7 @@ info: @PipelineConsumer.ixvm_pipeline_consumer_sound_bn254_bits : ∀ {Ω : Type
                                                       Prop},
                                                   RunChain.ChainClosureToRootBN254 P dec4 rep43 rep32 𝒜 𝒜T ℰT 𝒜43 ℰ43
                                                       𝒜32 ℰ32 𝒜21 ℰ21 𝒜K 𝒜B 𝒜F →
-                                                    ∀ (tA tET tE43 : ℕ) (cost43 : ℕ → ℕ → ℕ) (cost32 : ℕ → ℕ → ℕ → ℕ),
+                                                    ∀ (tA tET tE43 : ℕ) (rc43 rc32 : ShplonkStageKs.ReductionCost),
                                                       (∀
                                                           (A' :
                                                             Ix.Cert.Crypto.Adversary
@@ -752,7 +761,7 @@ info: @PipelineConsumer.ixvm_pipeline_consumer_sound_bn254_bits : ∀ {Ω : Type
                                                               (Ix.Cert.AiurCompression.terminalKsSpec key arg)),
                                                           𝒜 A' →
                                                             ℰT (RunChain.advTerminal P A') ET →
-                                                              BudQ (cost43 tA tET)
+                                                              BudQ (RunChain.budget43 tA tET rc43 D)
                                                                 (Ix.Cert.Crypto.Adversary.run
                                                                   (ShplonkStageKs.rootReduction Kz
                                                                     (RunChain.view43BN254
@@ -778,7 +787,7 @@ info: @PipelineConsumer.ixvm_pipeline_consumer_sound_bn254_bits : ∀ {Ω : Type
                                                             𝒜 A' →
                                                               ℰT (RunChain.advTerminal P A') ET →
                                                                 ℰ43 (RunChain.adv43 P dec4 rep43 A' ET) E43 →
-                                                                  BudQ (cost32 tA tET tE43)
+                                                                  BudQ (RunChain.budget32 tA tET tE43 rc32 D)
                                                                     (Ix.Cert.Crypto.Adversary.run
                                                                       (ShplonkStageKs.rootReduction Kz
                                                                         (RunChain.view32BN254
@@ -1112,9 +1121,11 @@ info: @PipelineConsumer.ixvm_pipeline_consumer_sound_bn254_bits : ∀ {Ω : Type
                                                                                                               E43 E32
                                                                                                               E21)
                                                                                                             ω)))) ≤
-                                                                                              (↑(cost43 tA tET) +
-                                                                                                      ↑(cost32 tA tET
-                                                                                                          tE43)) /
+                                                                                              (↑(RunChain.budget43 tA
+                                                                                                          tET rc43 D) +
+                                                                                                      ↑(RunChain.budget32
+                                                                                                          tA tET tE43
+                                                                                                          rc32 D)) /
                                                                                                     2 ^ 100 +
                                                                                                   (εT + εI43 + εI32 +
                                                                                                         ε21 +
@@ -1144,344 +1155,1495 @@ info: @PipelineConsumer.ixvm_pipeline_consumer_sound_bls12381 : ∀ {Ω : Type} 
       RunChain.ClaimsBindingPinned (RunChain.Bls.ChainParamsBLS12381.claimsBindStmt P) →
         ∀ (dec4 : (ℕ → Ix.Cert.Compression.Bls12381.Field.BLS12381Fr) → RunChain.Bls.Data4),
           RunChain.Bls.CompilerBridgesBLS12381 key arg P anch dec4 →
-            ∀ {𝒜T : Ix.Cert.Crypto.KsSpec.Adv (RunChain.Bls.terminalKsSpecBls key arg) → Prop}
-              {ℰT : Ix.Cert.Crypto.KsSpec.ExtClass (RunChain.Bls.terminalKsSpecBls key arg)} {εT : ℝ},
-              RunChain.Bls.PlonkBsb22KnowledgeSoundBls key arg 𝒜T ℰT εT →
+            ∀
+              (hHonest :
+                ∀ (ω : Ω),
+                  ShplonkAgm.HonestAnchorsBls (RunChain.Bls.ChainParamsBLS12381.bp P) g
+                    (anch (Ix.Cert.Crypto.Setting.srs (RunChain.Bls.TerminalArgumentBls.setting arg) ω)) (τOf ω))
+              {PS : Ix.Cert.Crypto.KzgAgm.PairingSetting Ix.Cert.Compression.Bls12381.Field.BLS12381Fr} {D : ℕ}
+              (Kz : Ix.Cert.Crypto.KzgAgm.KzgSetting (RunChain.Bls.TerminalArgumentBls.setting arg) PS D),
+              (∀ (ω : Ω), Ix.Cert.Crypto.KzgAgm.KzgSetting.τOf Kz ω = τOf ω) →
                 ∀
-                  {𝒜43 :
-                    RunChain.Bls.StageClass
-                      (RunChain.Bls.ks43BLS12381 (RunChain.Bls.TerminalArgumentBls.setting arg) P anch g τOf)}
-                  {ℰ43 :
-                    Ix.Cert.Crypto.KsSpec.ExtClass
-                      (RunChain.Bls.ks43BLS12381 (RunChain.Bls.TerminalArgumentBls.setting arg) P anch g τOf)}
-                  {ε43 : ℝ},
-                  RunChain.Bls.Stage43KnowledgeSoundBLS12381 (RunChain.Bls.TerminalArgumentBls.setting arg) P anch g τOf
-                      𝒜43 ℰ43 ε43 →
-                    ∀
-                      {𝒜32 :
-                        RunChain.Bls.StageClass
-                          (RunChain.Bls.ks32BLS12381 (RunChain.Bls.TerminalArgumentBls.setting arg) P anch g τOf)}
-                      {ℰ32 :
-                        Ix.Cert.Crypto.KsSpec.ExtClass
-                          (RunChain.Bls.ks32BLS12381 (RunChain.Bls.TerminalArgumentBls.setting arg) P anch g τOf)}
-                      {ε32 : ℝ},
-                      RunChain.Bls.Stage32KnowledgeSoundBLS12381 (RunChain.Bls.TerminalArgumentBls.setting arg) P anch g
-                          τOf 𝒜32 ℰ32 ε32 →
+                  {BudQ :
+                    ℕ →
+                      (Ix.Cert.Crypto.Setting.SRS (RunChain.Bls.TerminalArgumentBls.setting arg) →
+                          Ix.Cert.Crypto.OracleComp
+                            (Ix.Cert.Crypto.Setting.Q (RunChain.Bls.TerminalArgumentBls.setting arg))
+                            (Ix.Cert.Crypto.Setting.R (RunChain.Bls.TerminalArgumentBls.setting arg))
+                            Ix.Cert.Compression.Bls12381.Field.BLS12381Fr) →
+                        Prop}
+                  {εQ : ℕ → ℝ},
+                  Ix.Cert.Crypto.KzgAgm.QDlogHard Kz BudQ εQ →
+                    ∀ {𝒜T : Ix.Cert.Crypto.KsSpec.Adv (RunChain.Bls.terminalKsSpecBls key arg) → Prop}
+                      {ℰT : Ix.Cert.Crypto.KsSpec.ExtClass (RunChain.Bls.terminalKsSpecBls key arg)} {εT : ℝ},
+                      RunChain.Bls.PlonkBsb22KnowledgeSoundBls key arg 𝒜T ℰT εT →
                         ∀
-                          {𝒜21 :
+                          {𝒜43 :
                             RunChain.Bls.StageClass
-                              (RunChain.Bls.ks21 (RunChain.Bls.TerminalArgumentBls.setting arg) P)}
-                          {ℰ21 :
+                              (RunChain.Bls.ks43BLS12381 (RunChain.Bls.TerminalArgumentBls.setting arg) P anch g τOf)}
+                          {ℰ43 :
                             Ix.Cert.Crypto.KsSpec.ExtClass
-                              (RunChain.Bls.ks21 (RunChain.Bls.TerminalArgumentBls.setting arg) P)}
-                          {ε21 : ℝ},
-                          RunChain.Bls.Stage21KnowledgeSound (RunChain.Bls.TerminalArgumentBls.setting arg) P 𝒜21 ℰ21
-                              ε21 →
+                              (RunChain.Bls.ks43BLS12381 (RunChain.Bls.TerminalArgumentBls.setting arg) P anch g τOf)}
+                          {εI43 : ℝ},
+                          ShplonkStageKs.ShplonkIopKnowledgeSound
+                              (RunChain.Bls.ks43BLS12381 (RunChain.Bls.TerminalArgumentBls.setting arg) P anch g τOf)
+                              (RunChain.Bls.view43BLS12381 (RunChain.Bls.TerminalArgumentBls.setting arg) P anch g τOf
+                                hHonest)
+                              𝒜43 ℰ43 εI43 →
                             ∀
-                              {𝒜K :
-                                Ix.Cert.Crypto.Adversary (RunChain.Bls.TerminalArgumentBls.setting arg)
-                                    (KzgWire.ByteList × KzgWire.ByteList) →
-                                  Prop}
-                              {εK : ℝ},
-                              RunChain.KzgBlake3CollisionResistant (RunChain.Bls.TerminalArgumentBls.setting arg) 𝒜K
-                                  εK →
+                              {𝒜32 :
+                                RunChain.Bls.StageClass
+                                  (RunChain.Bls.ks32BLS12381 (RunChain.Bls.TerminalArgumentBls.setting arg) P anch g
+                                    τOf)}
+                              {ℰ32 :
+                                Ix.Cert.Crypto.KsSpec.ExtClass
+                                  (RunChain.Bls.ks32BLS12381 (RunChain.Bls.TerminalArgumentBls.setting arg) P anch g
+                                    τOf)}
+                              {εI32 : ℝ},
+                              ShplonkStageKs.ShplonkIopKnowledgeSound
+                                  (RunChain.Bls.ks32BLS12381 (RunChain.Bls.TerminalArgumentBls.setting arg) P anch g
+                                    τOf)
+                                  (RunChain.Bls.view32BLS12381 (RunChain.Bls.TerminalArgumentBls.setting arg) P anch g
+                                    τOf hHonest)
+                                  𝒜32 ℰ32 εI32 →
                                 ∀
-                                  {𝒜B :
-                                    Ix.Cert.Crypto.Adversary (RunChain.Bls.TerminalArgumentBls.setting arg)
-                                        (List UInt8 × List UInt8) →
-                                      Prop}
-                                  {εB : ℝ},
-                                  RunChain.Blake3CollisionResistant (RunChain.Bls.TerminalArgumentBls.setting arg) 𝒜B
-                                      εB →
+                                  {𝒜21 :
+                                    RunChain.Bls.StageClass
+                                      (RunChain.Bls.ks21 (RunChain.Bls.TerminalArgumentBls.setting arg) P)}
+                                  {ℰ21 :
+                                    Ix.Cert.Crypto.KsSpec.ExtClass
+                                      (RunChain.Bls.ks21 (RunChain.Bls.TerminalArgumentBls.setting arg) P)}
+                                  {ε21 : ℝ},
+                                  RunChain.Bls.Stage21KnowledgeSound (RunChain.Bls.TerminalArgumentBls.setting arg) P
+                                      𝒜21 ℰ21 ε21 →
                                     ∀
-                                      {𝒜F :
+                                      {𝒜K :
                                         Ix.Cert.Crypto.Adversary (RunChain.Bls.TerminalArgumentBls.setting arg)
-                                            (Option RunChain.FoldQuery) →
+                                            (KzgWire.ByteList × KzgWire.ByteList) →
                                           Prop}
-                                      {εF : ℝ},
-                                      RunChain.Bls.FoldChallengeBoundBLS12381
-                                          (RunChain.Bls.TerminalArgumentBls.setting arg)
-                                          (RunChain.Bls.ChainParamsBLS12381.bp P) (RunChain.Bls.ChainParamsBLS12381.M P)
-                                          anch 𝒜F εF →
+                                      {εK : ℝ},
+                                      RunChain.KzgBlake3CollisionResistant
+                                          (RunChain.Bls.TerminalArgumentBls.setting arg) 𝒜K εK →
                                         ∀
-                                          (rep43 :
-                                            Ix.Cert.Crypto.Setting.SRS (RunChain.Bls.TerminalArgumentBls.setting arg) →
-                                              List UInt8 × List UInt8 × RunChain.Bls.TerminalArgumentBls.Rep arg →
-                                                RunChain.Bls.Data4 →
-                                                  KzgWire.G1Point →
-                                                    Polynomial Ix.Cert.Compression.Bls12381.Field.BLS12381Fr)
-                                          (rep32 :
-                                            Ix.Cert.Crypto.Setting.SRS (RunChain.Bls.TerminalArgumentBls.setting arg) →
-                                              List UInt8 × List UInt8 × RunChain.Bls.TerminalArgumentBls.Rep arg →
-                                                RunChain.Bls.Data3 →
-                                                  KzgWire.G1Point →
-                                                    Polynomial Ix.Cert.Compression.Bls12381.Field.BLS12381Fr)
-                                          {𝒜 :
+                                          {𝒜B :
                                             Ix.Cert.Crypto.Adversary (RunChain.Bls.TerminalArgumentBls.setting arg)
-                                                (List UInt8 × List UInt8 × RunChain.Bls.TerminalArgumentBls.Rep arg) →
-                                              Prop},
-                                          RunChain.Bls.ChainClosureToRootBLS12381 P dec4 rep43 rep32 𝒜 𝒜T ℰT 𝒜43 ℰ43 𝒜32
-                                              ℰ32 𝒜21 ℰ21 𝒜K 𝒜B 𝒜F →
-                                            ∀ (dV dA : StarkWire.Digest32Words)
-                                              {𝒜R :
-                                                RunChain.Bls.StageClass
-                                                  (RunChain.Bls.ksRootC (RunChain.Bls.TerminalArgumentBls.setting arg) P
-                                                    dV dA)}
-                                              {ℰR :
-                                                Ix.Cert.Crypto.KsSpec.ExtClass
-                                                  (RunChain.Bls.ksRootC (RunChain.Bls.TerminalArgumentBls.setting arg) P
-                                                    dV dA)}
-                                              {εR : ℝ},
-                                              RunChain.Bls.RootChildrenKnowledgeSound
-                                                  (RunChain.Bls.TerminalArgumentBls.setting arg) P dV dA 𝒜R ℰR εR →
-                                                (∀
-                                                    (A' :
-                                                      Ix.Cert.Crypto.Adversary
+                                                (List UInt8 × List UInt8) →
+                                              Prop}
+                                          {εB : ℝ},
+                                          RunChain.Blake3CollisionResistant
+                                              (RunChain.Bls.TerminalArgumentBls.setting arg) 𝒜B εB →
+                                            ∀
+                                              {𝒜F :
+                                                Ix.Cert.Crypto.Adversary (RunChain.Bls.TerminalArgumentBls.setting arg)
+                                                    (Option RunChain.FoldQuery) →
+                                                  Prop}
+                                              {εF : ℝ},
+                                              RunChain.Bls.FoldChallengeBoundBLS12381
+                                                  (RunChain.Bls.TerminalArgumentBls.setting arg)
+                                                  (RunChain.Bls.ChainParamsBLS12381.bp P)
+                                                  (RunChain.Bls.ChainParamsBLS12381.M P) anch 𝒜F εF →
+                                                ∀
+                                                  (rep43 :
+                                                    Ix.Cert.Crypto.Setting.SRS
+                                                        (RunChain.Bls.TerminalArgumentBls.setting arg) →
+                                                      List UInt8 ×
+                                                          List UInt8 × RunChain.Bls.TerminalArgumentBls.Rep arg →
+                                                        RunChain.Bls.Data4 →
+                                                          KzgWire.G1Point →
+                                                            Polynomial Ix.Cert.Compression.Bls12381.Field.BLS12381Fr)
+                                                  (rep32 :
+                                                    Ix.Cert.Crypto.Setting.SRS
+                                                        (RunChain.Bls.TerminalArgumentBls.setting arg) →
+                                                      List UInt8 ×
+                                                          List UInt8 × RunChain.Bls.TerminalArgumentBls.Rep arg →
+                                                        RunChain.Bls.Data3 →
+                                                          KzgWire.G1Point →
+                                                            Polynomial Ix.Cert.Compression.Bls12381.Field.BLS12381Fr)
+                                                  {𝒜 :
+                                                    Ix.Cert.Crypto.Adversary
                                                         (RunChain.Bls.TerminalArgumentBls.setting arg)
                                                         (List UInt8 ×
-                                                          List UInt8 × RunChain.Bls.TerminalArgumentBls.Rep arg))
-                                                    (ET :
-                                                      Ix.Cert.Crypto.KsSpec.Ext
-                                                        (RunChain.Bls.terminalKsSpecBls key arg))
-                                                    (E43 :
-                                                      Ix.Cert.Crypto.KsSpec.Ext
-                                                        (RunChain.Bls.ks43BLS12381
-                                                          (RunChain.Bls.TerminalArgumentBls.setting arg) P anch g τOf))
-                                                    (E32 :
-                                                      Ix.Cert.Crypto.KsSpec.Ext
-                                                        (RunChain.Bls.ks32BLS12381
-                                                          (RunChain.Bls.TerminalArgumentBls.setting arg) P anch g τOf))
-                                                    (E21 :
-                                                      Ix.Cert.Crypto.KsSpec.Ext
-                                                        (RunChain.Bls.ks21
-                                                          (RunChain.Bls.TerminalArgumentBls.setting arg) P)),
-                                                    𝒜 A' →
-                                                      ℰT (RunChain.Bls.advTerminal P A') ET →
-                                                        ℰ43 (RunChain.Bls.adv43 P dec4 rep43 A' ET) E43 →
-                                                          ℰ32 (RunChain.Bls.adv32 P dec4 rep43 rep32 A' ET E43) E32 →
-                                                            ℰ21 (RunChain.Bls.adv21 P dec4 rep43 rep32 A' ET E43 E32)
-                                                                E21 →
-                                                              𝒜R
-                                                                (RunChain.Bls.advRoot P dec4 rep43 rep32 A' ET E43 E32
-                                                                  E21)) →
-                                                  ∀ {kA kV : CertiFri.P3.Wire.Key}
-                                                    {sysV :
-                                                      CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest}
-                                                    {TV : CertiFri.Exec.Stark.FixedTrace CertiFri.P3.Goldilocks}
-                                                    {idx : ℕ} (L : Ix.Cert.IxVMBridge.IxVMLink kV sysV TV idx)
-                                                    {𝒜L :
-                                                      Ix.Cert.Crypto.KsSpec.Adv
-                                                          (Ix.Cert.Aggr.RecursionChain.ksLeaf
-                                                            (RunChain.Bls.TerminalArgumentBls.setting arg) kA kV sysV TV
-                                                            idx (RunChain.ChildAcceptedInCircuit dV dA)) →
-                                                        Prop}
-                                                    {εL : ℝ},
-                                                    Ix.Cert.Crypto.KnowledgeSoundAgainst
-                                                        (Ix.Cert.Aggr.RecursionChain.ksLeaf
-                                                          (RunChain.Bls.TerminalArgumentBls.setting arg) kA kV sysV TV
-                                                          idx (RunChain.ChildAcceptedInCircuit dV dA))
-                                                        𝒜L εL →
+                                                          List UInt8 × RunChain.Bls.TerminalArgumentBls.Rep arg) →
+                                                      Prop},
+                                                  RunChain.Bls.ChainClosureToRootBLS12381 P dec4 rep43 rep32 𝒜 𝒜T ℰT 𝒜43
+                                                      ℰ43 𝒜32 ℰ32 𝒜21 ℰ21 𝒜K 𝒜B 𝒜F →
+                                                    ∀ (tA tET tE43 : ℕ) (rc43 rc32 : ShplonkStageKs.ReductionCost),
                                                       (∀
-                                                          (B :
-                                                            Ix.Cert.Crypto.KsSpec.Adv
-                                                              (RunChain.Bls.ksRootC
-                                                                (RunChain.Bls.TerminalArgumentBls.setting arg) P dV dA))
-                                                          (E :
-                                                            Ix.Cert.Crypto.KsSpec.Ext
-                                                              (RunChain.Bls.ksRootC
-                                                                (RunChain.Bls.TerminalArgumentBls.setting arg) P dV
-                                                                dA)),
-                                                          𝒜R B →
-                                                            ℰR B E →
-                                                              𝒜L
-                                                                (Ix.Cert.Aggr.RecursionChain.leafAdv
-                                                                  (RunChain.Bls.ksRootC
-                                                                    (RunChain.Bls.TerminalArgumentBls.setting arg) P dV
-                                                                    dA)
-                                                                  kA kV sysV TV idx
-                                                                  (RunChain.ChildAcceptedInCircuit dV dA)
-                                                                  (fun
-                                                                      (x :
-                                                                        Ix.Cert.Crypto.KsSpec.Stmt
-                                                                          (RunChain.Bls.ksRootC
-                                                                            (RunChain.Bls.TerminalArgumentBls.setting
-                                                                              arg)
-                                                                            P dV dA))
-                                                                      (cs :
-                                                                        Ix.Cert.Crypto.KsSpec.Wit
-                                                                          (RunChain.Bls.ksRootC
-                                                                            (RunChain.Bls.TerminalArgumentBls.setting
-                                                                              arg)
-                                                                            P dV dA)) =>
-                                                                    cs)
-                                                                  B E)) →
-                                                        ∀
-                                                          (A :
+                                                          (A' :
                                                             Ix.Cert.Crypto.Adversary
                                                               (RunChain.Bls.TerminalArgumentBls.setting arg)
                                                               (List UInt8 ×
-                                                                List UInt8 × RunChain.Bls.TerminalArgumentBls.Rep arg)),
-                                                          𝒜 A →
-                                                            (∀ (ω : Ω),
-                                                                RunChain.Bls.TerminalArgumentBls.repValid arg ω
-                                                                  (Ix.Cert.Crypto.Adversary.output
-                                                                    (RunChain.Bls.advTerminal P A) ω)) →
+                                                                List UInt8 × RunChain.Bls.TerminalArgumentBls.Rep arg))
+                                                          (ET :
+                                                            Ix.Cert.Crypto.KsSpec.Ext
+                                                              (RunChain.Bls.terminalKsSpecBls key arg)),
+                                                          𝒜 A' →
+                                                            ℰT (RunChain.Bls.advTerminal P A') ET →
+                                                              BudQ (RunChain.budget43 tA tET rc43 D)
+                                                                (Ix.Cert.Crypto.Adversary.run
+                                                                  (ShplonkStageKs.rootReduction Kz
+                                                                    (RunChain.Bls.view43BLS12381
+                                                                      (RunChain.Bls.TerminalArgumentBls.setting arg) P
+                                                                      anch g τOf hHonest)
+                                                                    (RunChain.Bls.adv43 P dec4 rep43 A' ET)))) →
+                                                        (∀
+                                                            (A' :
+                                                              Ix.Cert.Crypto.Adversary
+                                                                (RunChain.Bls.TerminalArgumentBls.setting arg)
+                                                                (List UInt8 ×
+                                                                  List UInt8 ×
+                                                                    RunChain.Bls.TerminalArgumentBls.Rep arg))
+                                                            (ET :
+                                                              Ix.Cert.Crypto.KsSpec.Ext
+                                                                (RunChain.Bls.terminalKsSpecBls key arg))
+                                                            (E43 :
+                                                              Ix.Cert.Crypto.KsSpec.Ext
+                                                                (RunChain.Bls.ks43BLS12381
+                                                                  (RunChain.Bls.TerminalArgumentBls.setting arg) P anch
+                                                                  g τOf)),
+                                                            𝒜 A' →
+                                                              ℰT (RunChain.Bls.advTerminal P A') ET →
+                                                                ℰ43 (RunChain.Bls.adv43 P dec4 rep43 A' ET) E43 →
+                                                                  BudQ (RunChain.budget32 tA tET tE43 rc32 D)
+                                                                    (Ix.Cert.Crypto.Adversary.run
+                                                                      (ShplonkStageKs.rootReduction Kz
+                                                                        (RunChain.Bls.view32BLS12381
+                                                                          (RunChain.Bls.TerminalArgumentBls.setting arg)
+                                                                          P anch g τOf hHonest)
+                                                                        (RunChain.Bls.adv32 P dec4 rep43 rep32 A' ET
+                                                                          E43)))) →
+                                                          ∀ (dV dA : StarkWire.Digest32Words)
+                                                            {𝒜R :
+                                                              RunChain.Bls.StageClass
+                                                                (RunChain.Bls.ksRootC
+                                                                  (RunChain.Bls.TerminalArgumentBls.setting arg) P dV
+                                                                  dA)}
+                                                            {ℰR :
+                                                              Ix.Cert.Crypto.KsSpec.ExtClass
+                                                                (RunChain.Bls.ksRootC
+                                                                  (RunChain.Bls.TerminalArgumentBls.setting arg) P dV
+                                                                  dA)}
+                                                            {εR : ℝ},
+                                                            RunChain.Bls.RootChildrenKnowledgeSound
+                                                                (RunChain.Bls.TerminalArgumentBls.setting arg) P dV dA
+                                                                𝒜R ℰR εR →
                                                               (∀
+                                                                  (A' :
+                                                                    Ix.Cert.Crypto.Adversary
+                                                                      (RunChain.Bls.TerminalArgumentBls.setting arg)
+                                                                      (List UInt8 ×
+                                                                        List UInt8 ×
+                                                                          RunChain.Bls.TerminalArgumentBls.Rep arg))
                                                                   (ET :
                                                                     Ix.Cert.Crypto.KsSpec.Ext
-                                                                      (RunChain.Bls.terminalKsSpecBls key arg)),
-                                                                  ℰT (RunChain.Bls.advTerminal P A) ET →
-                                                                    ∀ (ω : Ω) (Q : KzgWire.G1Point),
-                                                                      RunChain.Bls.AgmRepBls
-                                                                        (RunChain.Bls.ChainParamsBLS12381.M P) g (τOf ω)
-                                                                        Q
-                                                                        (rep43
-                                                                          (Ix.Cert.Crypto.Setting.srs
-                                                                            (RunChain.Bls.TerminalArgumentBls.setting
-                                                                              arg)
-                                                                            ω)
-                                                                          (Ix.Cert.Crypto.Adversary.output A ω)
-                                                                          (RunChain.Bls.d4Of P dec4 ET
-                                                                            (Ix.Cert.Crypto.Adversary.output A ω))
-                                                                          Q)) →
-                                                                (∀
-                                                                    (ET :
-                                                                      Ix.Cert.Crypto.KsSpec.Ext
-                                                                        (RunChain.Bls.terminalKsSpecBls key arg))
-                                                                    (E43 :
-                                                                      Ix.Cert.Crypto.KsSpec.Ext
-                                                                        (RunChain.Bls.ks43BLS12381
-                                                                          (RunChain.Bls.TerminalArgumentBls.setting arg)
-                                                                          P anch g τOf)),
-                                                                    ℰT (RunChain.Bls.advTerminal P A) ET →
-                                                                      ℰ43 (RunChain.Bls.adv43 P dec4 rep43 A ET) E43 →
-                                                                        ∀ (ω : Ω) (Q : KzgWire.G1Point),
-                                                                          RunChain.Bls.AgmRepBls
-                                                                            (RunChain.Bls.ChainParamsBLS12381.M P) g
-                                                                            (τOf ω) Q
-                                                                            (rep32
-                                                                              (Ix.Cert.Crypto.Setting.srs
-                                                                                (RunChain.Bls.TerminalArgumentBls.setting
-                                                                                  arg)
-                                                                                ω)
-                                                                              (Ix.Cert.Crypto.Adversary.output A ω)
-                                                                              (RunChain.Bls.d3Of P dec4 rep43 ET E43
-                                                                                (Ix.Cert.Crypto.Setting.srs
-                                                                                  (RunChain.Bls.TerminalArgumentBls.setting
-                                                                                    arg)
-                                                                                  ω)
-                                                                                (Ix.Cert.Crypto.Adversary.output A ω))
-                                                                              Q)) →
-                                                                  ∃ (ET :
-                                                                    Ix.Cert.Crypto.KsSpec.Ext
                                                                       (RunChain.Bls.terminalKsSpecBls key arg))
-                                                                    (E43 :
+                                                                  (E43 :
                                                                     Ix.Cert.Crypto.KsSpec.Ext
                                                                       (RunChain.Bls.ks43BLS12381
                                                                         (RunChain.Bls.TerminalArgumentBls.setting arg) P
                                                                         anch g τOf))
-                                                                    (E32 :
+                                                                  (E32 :
                                                                     Ix.Cert.Crypto.KsSpec.Ext
                                                                       (RunChain.Bls.ks32BLS12381
                                                                         (RunChain.Bls.TerminalArgumentBls.setting arg) P
                                                                         anch g τOf))
-                                                                    (E21 :
+                                                                  (E21 :
                                                                     Ix.Cert.Crypto.KsSpec.Ext
                                                                       (RunChain.Bls.ks21
                                                                         (RunChain.Bls.TerminalArgumentBls.setting arg)
-                                                                        P))
-                                                                    (ER :
-                                                                    Ix.Cert.Crypto.KsSpec.Ext
-                                                                      (RunChain.Bls.ksRootC
-                                                                        (RunChain.Bls.TerminalArgumentBls.setting arg) P
-                                                                        dV dA)),
-                                                                    ℰT (RunChain.Bls.advTerminal P A) ET ∧
-                                                                      ℰ43 (RunChain.Bls.adv43 P dec4 rep43 A ET) E43 ∧
+                                                                        P)),
+                                                                  𝒜 A' →
+                                                                    ℰT (RunChain.Bls.advTerminal P A') ET →
+                                                                      ℰ43 (RunChain.Bls.adv43 P dec4 rep43 A' ET) E43 →
                                                                         ℰ32
-                                                                            (RunChain.Bls.adv32 P dec4 rep43 rep32 A ET
+                                                                            (RunChain.Bls.adv32 P dec4 rep43 rep32 A' ET
                                                                               E43)
-                                                                            E32 ∧
+                                                                            E32 →
                                                                           ℰ21
-                                                                              (RunChain.Bls.adv21 P dec4 rep43 rep32 A
+                                                                              (RunChain.Bls.adv21 P dec4 rep43 rep32 A'
                                                                                 ET E43 E32)
-                                                                              E21 ∧
-                                                                            ℰR
-                                                                                (RunChain.Bls.advRoot P dec4 rep43 rep32
-                                                                                  A ET E43 E32 E21)
-                                                                                ER ∧
-                                                                              (Ix.Cert.Crypto.prob fun (ω : Ω) =>
-                                                                                  RunChain.Bls.TerminalArgumentBls.plonkVerify
-                                                                                      arg ω
-                                                                                      (RunChain.Bls.AiurScsTerminalKeyBls.vkBytes
-                                                                                        key)
-                                                                                      (RunChain.Bls.terminalPublicsBls
-                                                                                        (Ix.Cert.AiurCompression.StatementPolicy.terminalDigest
-                                                                                          (RunChain.Bls.ChainParamsBLS12381.pol
-                                                                                            P)
-                                                                                          (Ix.Cert.AiurCompression.StageManifest.rootKeyPin
-                                                                                            (RunChain.Bls.ChainParamsBLS12381.manifest
-                                                                                              P))
-                                                                                          (Prod.fst
-                                                                                            (Ix.Cert.Crypto.Adversary.output
-                                                                                              A ω))))
-                                                                                      (Prod.fst
-                                                                                        (Prod.snd
+                                                                              E21 →
+                                                                            𝒜R
+                                                                              (RunChain.Bls.advRoot P dec4 rep43 rep32
+                                                                                A' ET E43 E32 E21)) →
+                                                                ∀ {kA kV : CertiFri.P3.Wire.Key}
+                                                                  {sysV :
+                                                                    CertiFri.Stark.System CertiFri.P3.Goldilocks
+                                                                      CertiFri.P3.Digest}
+                                                                  {TV :
+                                                                    CertiFri.Exec.Stark.FixedTrace
+                                                                      CertiFri.P3.Goldilocks}
+                                                                  {idx : ℕ}
+                                                                  (L : Ix.Cert.IxVMBridge.IxVMLink kV sysV TV idx)
+                                                                  {𝒜L :
+                                                                    Ix.Cert.Crypto.KsSpec.Adv
+                                                                        (Ix.Cert.Aggr.RecursionChain.ksLeaf
+                                                                          (RunChain.Bls.TerminalArgumentBls.setting arg)
+                                                                          kA kV sysV TV idx
+                                                                          (RunChain.ChildAcceptedInCircuit dV dA)) →
+                                                                      Prop}
+                                                                  {εL : ℝ},
+                                                                  Ix.Cert.Crypto.KnowledgeSoundAgainst
+                                                                      (Ix.Cert.Aggr.RecursionChain.ksLeaf
+                                                                        (RunChain.Bls.TerminalArgumentBls.setting arg)
+                                                                        kA kV sysV TV idx
+                                                                        (RunChain.ChildAcceptedInCircuit dV dA))
+                                                                      𝒜L εL →
+                                                                    (∀
+                                                                        (B :
+                                                                          Ix.Cert.Crypto.KsSpec.Adv
+                                                                            (RunChain.Bls.ksRootC
+                                                                              (RunChain.Bls.TerminalArgumentBls.setting
+                                                                                arg)
+                                                                              P dV dA))
+                                                                        (E :
+                                                                          Ix.Cert.Crypto.KsSpec.Ext
+                                                                            (RunChain.Bls.ksRootC
+                                                                              (RunChain.Bls.TerminalArgumentBls.setting
+                                                                                arg)
+                                                                              P dV dA)),
+                                                                        𝒜R B →
+                                                                          ℰR B E →
+                                                                            𝒜L
+                                                                              (Ix.Cert.Aggr.RecursionChain.leafAdv
+                                                                                (RunChain.Bls.ksRootC
+                                                                                  (RunChain.Bls.TerminalArgumentBls.setting
+                                                                                    arg)
+                                                                                  P dV dA)
+                                                                                kA kV sysV TV idx
+                                                                                (RunChain.ChildAcceptedInCircuit dV dA)
+                                                                                (fun
+                                                                                    (x :
+                                                                                      Ix.Cert.Crypto.KsSpec.Stmt
+                                                                                        (RunChain.Bls.ksRootC
+                                                                                          (RunChain.Bls.TerminalArgumentBls.setting
+                                                                                            arg)
+                                                                                          P dV dA))
+                                                                                    (cs :
+                                                                                      Ix.Cert.Crypto.KsSpec.Wit
+                                                                                        (RunChain.Bls.ksRootC
+                                                                                          (RunChain.Bls.TerminalArgumentBls.setting
+                                                                                            arg)
+                                                                                          P dV dA)) =>
+                                                                                  cs)
+                                                                                B E)) →
+                                                                      ∀
+                                                                        (A :
+                                                                          Ix.Cert.Crypto.Adversary
+                                                                            (RunChain.Bls.TerminalArgumentBls.setting
+                                                                              arg)
+                                                                            (List UInt8 ×
+                                                                              List UInt8 ×
+                                                                                RunChain.Bls.TerminalArgumentBls.Rep
+                                                                                  arg)),
+                                                                        𝒜 A →
+                                                                          (∀ (ω : Ω),
+                                                                              RunChain.Bls.TerminalArgumentBls.repValid
+                                                                                arg ω
+                                                                                (Ix.Cert.Crypto.Adversary.output
+                                                                                  (RunChain.Bls.advTerminal P A) ω)) →
+                                                                            (∀
+                                                                                (ET :
+                                                                                  Ix.Cert.Crypto.KsSpec.Ext
+                                                                                    (RunChain.Bls.terminalKsSpecBls key
+                                                                                      arg)),
+                                                                                ℰT (RunChain.Bls.advTerminal P A) ET →
+                                                                                  ∀ (ω : Ω) (Q : KzgWire.G1Point),
+                                                                                    RunChain.Bls.AgmRepBls
+                                                                                      (RunChain.Bls.ChainParamsBLS12381.M
+                                                                                        P)
+                                                                                      g (τOf ω) Q
+                                                                                      (rep43
+                                                                                        (Ix.Cert.Crypto.Setting.srs
+                                                                                          (RunChain.Bls.TerminalArgumentBls.setting
+                                                                                            arg)
+                                                                                          ω)
+                                                                                        (Ix.Cert.Crypto.Adversary.output
+                                                                                          A ω)
+                                                                                        (RunChain.Bls.d4Of P dec4 ET
                                                                                           (Ix.Cert.Crypto.Adversary.output
-                                                                                            A ω))) ∧
-                                                                                    (¬(RunChain.Bls.L3RunNonRootConclusionBLS12381
-                                                                                            P
-                                                                                            (anch
+                                                                                            A ω))
+                                                                                        Q)) →
+                                                                              (∀
+                                                                                  (ET :
+                                                                                    Ix.Cert.Crypto.KsSpec.Ext
+                                                                                      (RunChain.Bls.terminalKsSpecBls
+                                                                                        key arg))
+                                                                                  (E43 :
+                                                                                    Ix.Cert.Crypto.KsSpec.Ext
+                                                                                      (RunChain.Bls.ks43BLS12381
+                                                                                        (RunChain.Bls.TerminalArgumentBls.setting
+                                                                                          arg)
+                                                                                        P anch g τOf)),
+                                                                                  ℰT (RunChain.Bls.advTerminal P A) ET →
+                                                                                    ℰ43
+                                                                                        (RunChain.Bls.adv43 P dec4 rep43
+                                                                                          A ET)
+                                                                                        E43 →
+                                                                                      ∀ (ω : Ω) (Q : KzgWire.G1Point),
+                                                                                        RunChain.Bls.AgmRepBls
+                                                                                          (RunChain.Bls.ChainParamsBLS12381.M
+                                                                                            P)
+                                                                                          g (τOf ω) Q
+                                                                                          (rep32
+                                                                                            (Ix.Cert.Crypto.Setting.srs
+                                                                                              (RunChain.Bls.TerminalArgumentBls.setting
+                                                                                                arg)
+                                                                                              ω)
+                                                                                            (Ix.Cert.Crypto.Adversary.output
+                                                                                              A ω)
+                                                                                            (RunChain.Bls.d3Of P dec4
+                                                                                              rep43 ET E43
                                                                                               (Ix.Cert.Crypto.Setting.srs
                                                                                                 (RunChain.Bls.TerminalArgumentBls.setting
                                                                                                   arg)
-                                                                                                ω))
-                                                                                            (Prod.fst
-                                                                                              (Ix.Cert.Crypto.Adversary.output
-                                                                                                A ω)) ∧
-                                                                                          RunChain.Bls.AcceptRoot P
-                                                                                            (Prod.fst
-                                                                                              (Ix.Cert.Crypto.Adversary.output
-                                                                                                (RunChain.Bls.advRoot P
-                                                                                                  dec4 rep43 rep32 A ET
-                                                                                                  E43 E32 E21)
-                                                                                                ω))
-                                                                                            (Prod.fst
-                                                                                              (Prod.snd
-                                                                                                (Ix.Cert.Crypto.Adversary.output
-                                                                                                  (RunChain.Bls.advRoot
-                                                                                                    P dec4 rep43 rep32 A
-                                                                                                    ET E43 E32 E21)
-                                                                                                  ω)))) ∨
-                                                                                      ¬RunChain.RootChildrenOf
-                                                                                            (RunChain.Bls.ChainParamsBLS12381.sem
-                                                                                              P)
-                                                                                            (RunChain.Bls.ChainParamsBLS12381.batchClaim
-                                                                                              P)
-                                                                                            (RunChain.Bls.ChainParamsBLS12381.claimsBindStmt
-                                                                                              P)
-                                                                                            dV dA
-                                                                                            (Prod.fst
+                                                                                                ω)
                                                                                               (Ix.Cert.Crypto.Adversary.output
                                                                                                 A ω))
-                                                                                            (ER
-                                                                                              (Ix.Cert.Crypto.Adversary.output
-                                                                                                (RunChain.Bls.advRoot P
-                                                                                                  dec4 rep43 rep32 A ET
-                                                                                                  E43 E32 E21)
-                                                                                                ω)) ∨
-                                                                                        Ix.Cert.Aggr.RecursionChain.consumerFailsList
-                                                                                          kA kV idx
-                                                                                          (ER
-                                                                                            (Ix.Cert.Crypto.Adversary.output
+                                                                                            Q)) →
+                                                                                ∃ (ET :
+                                                                                  Ix.Cert.Crypto.KsSpec.Ext
+                                                                                    (RunChain.Bls.terminalKsSpecBls key
+                                                                                      arg))
+                                                                                  (E43 :
+                                                                                  Ix.Cert.Crypto.KsSpec.Ext
+                                                                                    (RunChain.Bls.ks43BLS12381
+                                                                                      (RunChain.Bls.TerminalArgumentBls.setting
+                                                                                        arg)
+                                                                                      P anch g τOf))
+                                                                                  (E32 :
+                                                                                  Ix.Cert.Crypto.KsSpec.Ext
+                                                                                    (RunChain.Bls.ks32BLS12381
+                                                                                      (RunChain.Bls.TerminalArgumentBls.setting
+                                                                                        arg)
+                                                                                      P anch g τOf))
+                                                                                  (E21 :
+                                                                                  Ix.Cert.Crypto.KsSpec.Ext
+                                                                                    (RunChain.Bls.ks21
+                                                                                      (RunChain.Bls.TerminalArgumentBls.setting
+                                                                                        arg)
+                                                                                      P))
+                                                                                  (ER :
+                                                                                  Ix.Cert.Crypto.KsSpec.Ext
+                                                                                    (RunChain.Bls.ksRootC
+                                                                                      (RunChain.Bls.TerminalArgumentBls.setting
+                                                                                        arg)
+                                                                                      P dV dA)),
+                                                                                  ℰT (RunChain.Bls.advTerminal P A) ET ∧
+                                                                                    ℰ43
+                                                                                        (RunChain.Bls.adv43 P dec4 rep43
+                                                                                          A ET)
+                                                                                        E43 ∧
+                                                                                      ℰ32
+                                                                                          (RunChain.Bls.adv32 P dec4
+                                                                                            rep43 rep32 A ET E43)
+                                                                                          E32 ∧
+                                                                                        ℰ21
+                                                                                            (RunChain.Bls.adv21 P dec4
+                                                                                              rep43 rep32 A ET E43 E32)
+                                                                                            E21 ∧
+                                                                                          ℰR
                                                                                               (RunChain.Bls.advRoot P
                                                                                                 dec4 rep43 rep32 A ET
                                                                                                 E43 E32 E21)
-                                                                                              ω)))) ≤
-                                                                                εT + (ε43 + ε32 + ε21 + εR + εL) +
-                                                                                  (εK + εB + εF)
+                                                                                              ER ∧
+                                                                                            (Ix.Cert.Crypto.prob
+                                                                                                fun (ω : Ω) =>
+                                                                                                RunChain.Bls.TerminalArgumentBls.plonkVerify
+                                                                                                    arg ω
+                                                                                                    (RunChain.Bls.AiurScsTerminalKeyBls.vkBytes
+                                                                                                      key)
+                                                                                                    (RunChain.Bls.terminalPublicsBls
+                                                                                                      (Ix.Cert.AiurCompression.StatementPolicy.terminalDigest
+                                                                                                        (RunChain.Bls.ChainParamsBLS12381.pol
+                                                                                                          P)
+                                                                                                        (Ix.Cert.AiurCompression.StageManifest.rootKeyPin
+                                                                                                          (RunChain.Bls.ChainParamsBLS12381.manifest
+                                                                                                            P))
+                                                                                                        (Prod.fst
+                                                                                                          (Ix.Cert.Crypto.Adversary.output
+                                                                                                            A ω))))
+                                                                                                    (Prod.fst
+                                                                                                      (Prod.snd
+                                                                                                        (Ix.Cert.Crypto.Adversary.output
+                                                                                                          A ω))) ∧
+                                                                                                  (¬(RunChain.Bls.L3RunNonRootConclusionBLS12381
+                                                                                                          P
+                                                                                                          (anch
+                                                                                                            (Ix.Cert.Crypto.Setting.srs
+                                                                                                              (RunChain.Bls.TerminalArgumentBls.setting
+                                                                                                                arg)
+                                                                                                              ω))
+                                                                                                          (Prod.fst
+                                                                                                            (Ix.Cert.Crypto.Adversary.output
+                                                                                                              A ω)) ∧
+                                                                                                        RunChain.Bls.AcceptRoot
+                                                                                                          P
+                                                                                                          (Prod.fst
+                                                                                                            (Ix.Cert.Crypto.Adversary.output
+                                                                                                              (RunChain.Bls.advRoot
+                                                                                                                P dec4
+                                                                                                                rep43
+                                                                                                                rep32 A
+                                                                                                                ET E43
+                                                                                                                E32 E21)
+                                                                                                              ω))
+                                                                                                          (Prod.fst
+                                                                                                            (Prod.snd
+                                                                                                              (Ix.Cert.Crypto.Adversary.output
+                                                                                                                (RunChain.Bls.advRoot
+                                                                                                                  P dec4
+                                                                                                                  rep43
+                                                                                                                  rep32
+                                                                                                                  A ET
+                                                                                                                  E43
+                                                                                                                  E32
+                                                                                                                  E21)
+                                                                                                                ω)))) ∨
+                                                                                                    ¬RunChain.RootChildrenOf
+                                                                                                          (RunChain.Bls.ChainParamsBLS12381.sem
+                                                                                                            P)
+                                                                                                          (RunChain.Bls.ChainParamsBLS12381.batchClaim
+                                                                                                            P)
+                                                                                                          (RunChain.Bls.ChainParamsBLS12381.claimsBindStmt
+                                                                                                            P)
+                                                                                                          dV dA
+                                                                                                          (Prod.fst
+                                                                                                            (Ix.Cert.Crypto.Adversary.output
+                                                                                                              A ω))
+                                                                                                          (ER
+                                                                                                            (Ix.Cert.Crypto.Adversary.output
+                                                                                                              (RunChain.Bls.advRoot
+                                                                                                                P dec4
+                                                                                                                rep43
+                                                                                                                rep32 A
+                                                                                                                ET E43
+                                                                                                                E32 E21)
+                                                                                                              ω)) ∨
+                                                                                                      Ix.Cert.Aggr.RecursionChain.consumerFailsList
+                                                                                                        kA kV idx
+                                                                                                        (ER
+                                                                                                          (Ix.Cert.Crypto.Adversary.output
+                                                                                                            (RunChain.Bls.advRoot
+                                                                                                              P dec4
+                                                                                                              rep43
+                                                                                                              rep32 A ET
+                                                                                                              E43 E32
+                                                                                                              E21)
+                                                                                                            ω)))) ≤
+                                                                                              εQ
+                                                                                                      (RunChain.budget43
+                                                                                                        tA tET rc43 D) +
+                                                                                                    εQ
+                                                                                                      (RunChain.budget32
+                                                                                                        tA tET tE43 rc32
+                                                                                                        D) +
+                                                                                                  (εT + εI43 + εI32 +
+                                                                                                        ε21 +
+                                                                                                      εR +
+                                                                                                    εL) +
+                                                                                                (εK + εB + εF)
 -/
 #guard_msgs in
 #check @IxCCAiur.Compression.PipelineConsumer.ixvm_pipeline_consumer_sound_bls12381
+
+/--
+info: @PipelineConsumer.bn254_pipeline_hypotheses_one : ∀ {Ω : Type} [inst : Fintype Ω] {sha256 : List UInt8 → List UInt8}
+  (key : Ix.Cert.AiurCompression.AiurScsTerminalKey sha256) (arg : Ix.Cert.AiurCompression.TerminalArgument Ω)
+  (P : RunChain.ChainParamsBN254)
+  (anch :
+    Ix.Cert.Crypto.Setting.SRS (Ix.Cert.AiurCompression.TerminalArgument.setting arg) →
+      Ix.Cert.Compression.OuterRelation.BilinearPairing.G2 (RunChain.ChainParamsBN254.bp P) ×
+        Ix.Cert.Compression.OuterRelation.BilinearPairing.G2 (RunChain.ChainParamsBN254.bp P))
+  (g : Ix.Cert.Compression.OuterRelation.BilinearPairing.G1 (RunChain.ChainParamsBN254.bp P))
+  (τOf : Ω → Ix.Cert.Compression.Foreign.BN254Fr)
+  (hHonest :
+    ∀ (ω : Ω),
+      ShplonkAgm.HonestAnchors (RunChain.ChainParamsBN254.bp P) g
+        (anch (Ix.Cert.Crypto.Setting.srs (Ix.Cert.AiurCompression.TerminalArgument.setting arg) ω)) (τOf ω))
+  {PS : Ix.Cert.Crypto.KzgAgm.PairingSetting Ix.Cert.Compression.Foreign.BN254Fr} {D : ℕ}
+  (Kz : Ix.Cert.Crypto.KzgAgm.KzgSetting (Ix.Cert.AiurCompression.TerminalArgument.setting arg) PS D)
+  (dec4 : (ℕ → Ix.Cert.Compression.Foreign.BN254Fr) → RunChain.Data4)
+  (rep43 :
+    Ix.Cert.Crypto.Setting.SRS (Ix.Cert.AiurCompression.TerminalArgument.setting arg) →
+      List UInt8 × List UInt8 × Ix.Cert.AiurCompression.TerminalArgument.Rep arg →
+        RunChain.Data4 → KzgWire.G1Point → Polynomial Ix.Cert.Compression.Foreign.BN254Fr)
+  (rep32 :
+    Ix.Cert.Crypto.Setting.SRS (Ix.Cert.AiurCompression.TerminalArgument.setting arg) →
+      List UInt8 × List UInt8 × Ix.Cert.AiurCompression.TerminalArgument.Rep arg →
+        RunChain.Data3 → KzgWire.G1Point → Polynomial Ix.Cert.Compression.Foreign.BN254Fr)
+  (tA tET tE43 : ℕ) (rc43 rc32 : ShplonkStageKs.ReductionCost) (dV dA : StarkWire.Digest32Words)
+  (kA kV : CertiFri.P3.Wire.Key) (sysV : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest)
+  (TV : CertiFri.Exec.Stark.FixedTrace CertiFri.P3.Goldilocks) (idx : ℕ),
+  (Ix.Cert.Crypto.KzgAgm.QDlogHard Kz
+      (fun (x : ℕ)
+          (x_1 :
+            Ix.Cert.Crypto.Setting.SRS (Ix.Cert.AiurCompression.TerminalArgument.setting arg) →
+              Ix.Cert.Crypto.OracleComp
+                (Ix.Cert.Crypto.Setting.Q (Ix.Cert.AiurCompression.TerminalArgument.setting arg))
+                (Ix.Cert.Crypto.Setting.R (Ix.Cert.AiurCompression.TerminalArgument.setting arg))
+                Ix.Cert.Compression.Foreign.BN254Fr) =>
+        True)
+      fun (x : ℕ) => 1) ∧
+    (∀
+        (A' :
+          Ix.Cert.Crypto.Adversary (Ix.Cert.AiurCompression.TerminalArgument.setting arg)
+            (List UInt8 × List UInt8 × Ix.Cert.AiurCompression.TerminalArgument.Rep arg))
+        (ET :
+          Vector UInt8 32 × List UInt8 × Ix.Cert.AiurCompression.TerminalArgument.Rep arg →
+            ℕ → Ix.Cert.Compression.Foreign.BN254Fr),
+        (fun
+                (x :
+                  Ix.Cert.Crypto.Adversary (Ix.Cert.AiurCompression.TerminalArgument.setting arg)
+                    (List UInt8 × List UInt8 × Ix.Cert.AiurCompression.TerminalArgument.Rep arg)) =>
+              True)
+            A' →
+          (fun
+                  (x :
+                    Ix.Cert.Crypto.Adversary (Ix.Cert.AiurCompression.TerminalArgument.setting arg)
+                      (Vector UInt8 32 × List UInt8 × Ix.Cert.AiurCompression.TerminalArgument.Rep arg))
+                  (x_1 :
+                    Vector UInt8 32 × List UInt8 × Ix.Cert.AiurCompression.TerminalArgument.Rep arg →
+                      ℕ → Ix.Cert.Compression.Foreign.BN254Fr) =>
+                True)
+              (RunChain.advTerminal P A') ET →
+            (fun (x : ℕ)
+                  (x_1 :
+                    Ix.Cert.Crypto.Setting.SRS
+                        (Ix.Cert.Crypto.KsSpec.setting
+                          (RunChain.ks43BN254 (Ix.Cert.AiurCompression.TerminalArgument.setting arg) P anch g τOf)) →
+                      Ix.Cert.Crypto.OracleComp
+                        (Ix.Cert.Crypto.Setting.Q
+                          (Ix.Cert.Crypto.KsSpec.setting
+                            (RunChain.ks43BN254 (Ix.Cert.AiurCompression.TerminalArgument.setting arg) P anch g τOf)))
+                        (Ix.Cert.Crypto.Setting.R
+                          (Ix.Cert.Crypto.KsSpec.setting
+                            (RunChain.ks43BN254 (Ix.Cert.AiurCompression.TerminalArgument.setting arg) P anch g τOf)))
+                        (ZMod Ix.Cert.Compression.Foreign.bn254FrModulus)) =>
+                True)
+              (RunChain.budget43 tA tET rc43 D)
+              (Ix.Cert.Crypto.Adversary.run
+                (ShplonkStageKs.rootReduction Kz
+                  (RunChain.view43BN254 (Ix.Cert.AiurCompression.TerminalArgument.setting arg) P anch g τOf hHonest)
+                  (RunChain.adv43 P dec4 rep43 A' ET)))) ∧
+      (∀
+          (A' :
+            Ix.Cert.Crypto.Adversary (Ix.Cert.AiurCompression.TerminalArgument.setting arg)
+              (List UInt8 × List UInt8 × Ix.Cert.AiurCompression.TerminalArgument.Rep arg))
+          (ET :
+            Vector UInt8 32 × List UInt8 × Ix.Cert.AiurCompression.TerminalArgument.Rep arg →
+              ℕ → Ix.Cert.Compression.Foreign.BN254Fr)
+          (E43 :
+            RunChain.Stmt43 × List UInt8 × (KzgWire.G1Point → Polynomial Ix.Cert.Compression.Foreign.BN254Fr) →
+              RunChain.Data3),
+          (fun
+                  (x :
+                    Ix.Cert.Crypto.Adversary (Ix.Cert.AiurCompression.TerminalArgument.setting arg)
+                      (List UInt8 × List UInt8 × Ix.Cert.AiurCompression.TerminalArgument.Rep arg)) =>
+                True)
+              A' →
+            (fun
+                    (x :
+                      Ix.Cert.Crypto.Adversary (Ix.Cert.AiurCompression.TerminalArgument.setting arg)
+                        (Vector UInt8 32 × List UInt8 × Ix.Cert.AiurCompression.TerminalArgument.Rep arg))
+                    (x_1 :
+                      Vector UInt8 32 × List UInt8 × Ix.Cert.AiurCompression.TerminalArgument.Rep arg →
+                        ℕ → Ix.Cert.Compression.Foreign.BN254Fr) =>
+                  True)
+                (RunChain.advTerminal P A') ET →
+              (fun
+                      (x :
+                        Ix.Cert.Crypto.Adversary (Ix.Cert.AiurCompression.TerminalArgument.setting arg)
+                          (RunChain.Stmt43 ×
+                            List UInt8 × (KzgWire.G1Point → Polynomial Ix.Cert.Compression.Foreign.BN254Fr)))
+                      (x_1 :
+                        RunChain.Stmt43 ×
+                            List UInt8 × (KzgWire.G1Point → Polynomial Ix.Cert.Compression.Foreign.BN254Fr) →
+                          RunChain.Data3) =>
+                    True)
+                  (RunChain.adv43 P dec4 rep43 A' ET) E43 →
+                (fun (x : ℕ)
+                      (x_1 :
+                        Ix.Cert.Crypto.Setting.SRS
+                            (Ix.Cert.Crypto.KsSpec.setting
+                              (RunChain.ks32BN254 (Ix.Cert.AiurCompression.TerminalArgument.setting arg) P anch g
+                                τOf)) →
+                          Ix.Cert.Crypto.OracleComp
+                            (Ix.Cert.Crypto.Setting.Q
+                              (Ix.Cert.Crypto.KsSpec.setting
+                                (RunChain.ks32BN254 (Ix.Cert.AiurCompression.TerminalArgument.setting arg) P anch g
+                                  τOf)))
+                            (Ix.Cert.Crypto.Setting.R
+                              (Ix.Cert.Crypto.KsSpec.setting
+                                (RunChain.ks32BN254 (Ix.Cert.AiurCompression.TerminalArgument.setting arg) P anch g
+                                  τOf)))
+                            (ZMod Ix.Cert.Compression.Foreign.bn254FrModulus)) =>
+                    True)
+                  (RunChain.budget32 tA tET tE43 rc32 D)
+                  (Ix.Cert.Crypto.Adversary.run
+                    (ShplonkStageKs.rootReduction Kz
+                      (RunChain.view32BN254 (Ix.Cert.AiurCompression.TerminalArgument.setting arg) P anch g τOf hHonest)
+                      (RunChain.adv32 P dec4 rep43 rep32 A' ET E43)))) ∧
+        TerminalChain.PlonkBsb22KnowledgeSoundWith key arg
+            (fun (x : Ix.Cert.Crypto.KsSpec.Adv (Ix.Cert.AiurCompression.terminalKsSpec key arg)) => True)
+            (fun (x : Ix.Cert.Crypto.KsSpec.Adv (Ix.Cert.AiurCompression.terminalKsSpec key arg))
+                (x_1 : Ix.Cert.Crypto.KsSpec.Ext (Ix.Cert.AiurCompression.terminalKsSpec key arg)) =>
+              True)
+            1 ∧
+          ShplonkStageKs.ShplonkIopKnowledgeSound
+              (RunChain.ks43BN254 (Ix.Cert.AiurCompression.TerminalArgument.setting arg) P anch g τOf)
+              (RunChain.view43BN254 (Ix.Cert.AiurCompression.TerminalArgument.setting arg) P anch g τOf hHonest)
+              (fun
+                  (x :
+                    Ix.Cert.Crypto.KsSpec.Adv
+                      (RunChain.ks43BN254 (Ix.Cert.AiurCompression.TerminalArgument.setting arg) P anch g τOf)) =>
+                True)
+              (fun
+                  (x :
+                    Ix.Cert.Crypto.KsSpec.Adv
+                      (RunChain.ks43BN254 (Ix.Cert.AiurCompression.TerminalArgument.setting arg) P anch g τOf))
+                  (x_1 :
+                    Ix.Cert.Crypto.KsSpec.Ext
+                      (RunChain.ks43BN254 (Ix.Cert.AiurCompression.TerminalArgument.setting arg) P anch g τOf)) =>
+                True)
+              1 ∧
+            ShplonkStageKs.ShplonkIopKnowledgeSound
+                (RunChain.ks32BN254 (Ix.Cert.AiurCompression.TerminalArgument.setting arg) P anch g τOf)
+                (RunChain.view32BN254 (Ix.Cert.AiurCompression.TerminalArgument.setting arg) P anch g τOf hHonest)
+                (fun
+                    (x :
+                      Ix.Cert.Crypto.KsSpec.Adv
+                        (RunChain.ks32BN254 (Ix.Cert.AiurCompression.TerminalArgument.setting arg) P anch g τOf)) =>
+                  True)
+                (fun
+                    (x :
+                      Ix.Cert.Crypto.KsSpec.Adv
+                        (RunChain.ks32BN254 (Ix.Cert.AiurCompression.TerminalArgument.setting arg) P anch g τOf))
+                    (x_1 :
+                      Ix.Cert.Crypto.KsSpec.Ext
+                        (RunChain.ks32BN254 (Ix.Cert.AiurCompression.TerminalArgument.setting arg) P anch g τOf)) =>
+                  True)
+                1 ∧
+              RunChain.Stage21KnowledgeSound (Ix.Cert.AiurCompression.TerminalArgument.setting arg) P
+                  (fun
+                      (x :
+                        Ix.Cert.Crypto.KsSpec.Adv
+                          (RunChain.ks21 (Ix.Cert.AiurCompression.TerminalArgument.setting arg) P)) =>
+                    True)
+                  (fun
+                      (x :
+                        Ix.Cert.Crypto.KsSpec.Adv
+                          (RunChain.ks21 (Ix.Cert.AiurCompression.TerminalArgument.setting arg) P))
+                      (x_1 :
+                        Ix.Cert.Crypto.KsSpec.Ext
+                          (RunChain.ks21 (Ix.Cert.AiurCompression.TerminalArgument.setting arg) P)) =>
+                    True)
+                  1 ∧
+                RunChain.KzgBlake3CollisionResistant (Ix.Cert.AiurCompression.TerminalArgument.setting arg)
+                    (fun
+                        (x :
+                          Ix.Cert.Crypto.Adversary (Ix.Cert.AiurCompression.TerminalArgument.setting arg)
+                            (KzgWire.ByteList × KzgWire.ByteList)) =>
+                      True)
+                    1 ∧
+                  RunChain.Blake3CollisionResistant (Ix.Cert.AiurCompression.TerminalArgument.setting arg)
+                      (fun
+                          (x :
+                            Ix.Cert.Crypto.Adversary (Ix.Cert.AiurCompression.TerminalArgument.setting arg)
+                              (List UInt8 × List UInt8)) =>
+                        True)
+                      1 ∧
+                    RunChain.FoldChallengeBoundBN254 (Ix.Cert.AiurCompression.TerminalArgument.setting arg)
+                        (RunChain.ChainParamsBN254.bp P) (RunChain.ChainParamsBN254.M P) anch
+                        (fun
+                            (x :
+                              Ix.Cert.Crypto.Adversary (Ix.Cert.AiurCompression.TerminalArgument.setting arg)
+                                (Option RunChain.FoldQuery)) =>
+                          True)
+                        1 ∧
+                      (RunChain.ChainClosureToRootBN254 P dec4 rep43 rep32
+                          (fun
+                              (x :
+                                Ix.Cert.Crypto.Adversary (Ix.Cert.AiurCompression.TerminalArgument.setting arg)
+                                  (List UInt8 × List UInt8 × Ix.Cert.AiurCompression.TerminalArgument.Rep arg)) =>
+                            True)
+                          (fun
+                              (x :
+                                Ix.Cert.Crypto.Adversary (Ix.Cert.AiurCompression.TerminalArgument.setting arg)
+                                  (Vector UInt8 32 × List UInt8 × Ix.Cert.AiurCompression.TerminalArgument.Rep arg)) =>
+                            True)
+                          (fun
+                              (x :
+                                Ix.Cert.Crypto.Adversary (Ix.Cert.AiurCompression.TerminalArgument.setting arg)
+                                  (Vector UInt8 32 × List UInt8 × Ix.Cert.AiurCompression.TerminalArgument.Rep arg))
+                              (x_1 :
+                                Vector UInt8 32 × List UInt8 × Ix.Cert.AiurCompression.TerminalArgument.Rep arg →
+                                  ℕ → Ix.Cert.Compression.Foreign.BN254Fr) =>
+                            True)
+                          (fun
+                              (x :
+                                Ix.Cert.Crypto.Adversary (Ix.Cert.AiurCompression.TerminalArgument.setting arg)
+                                  (RunChain.Stmt43 ×
+                                    List UInt8 × (KzgWire.G1Point → Polynomial Ix.Cert.Compression.Foreign.BN254Fr))) =>
+                            True)
+                          (fun
+                              (x :
+                                Ix.Cert.Crypto.Adversary (Ix.Cert.AiurCompression.TerminalArgument.setting arg)
+                                  (RunChain.Stmt43 ×
+                                    List UInt8 × (KzgWire.G1Point → Polynomial Ix.Cert.Compression.Foreign.BN254Fr)))
+                              (x_1 :
+                                RunChain.Stmt43 ×
+                                    List UInt8 × (KzgWire.G1Point → Polynomial Ix.Cert.Compression.Foreign.BN254Fr) →
+                                  RunChain.Data3) =>
+                            True)
+                          (fun
+                              (x :
+                                Ix.Cert.Crypto.Adversary (Ix.Cert.AiurCompression.TerminalArgument.setting arg)
+                                  (RunChain.Stmt32 ×
+                                    List UInt8 × (KzgWire.G1Point → Polynomial Ix.Cert.Compression.Foreign.BN254Fr))) =>
+                            True)
+                          (fun
+                              (x :
+                                Ix.Cert.Crypto.Adversary (Ix.Cert.AiurCompression.TerminalArgument.setting arg)
+                                  (RunChain.Stmt32 ×
+                                    List UInt8 × (KzgWire.G1Point → Polynomial Ix.Cert.Compression.Foreign.BN254Fr)))
+                              (x_1 :
+                                RunChain.Stmt32 ×
+                                    List UInt8 × (KzgWire.G1Point → Polynomial Ix.Cert.Compression.Foreign.BN254Fr) →
+                                  RunChain.WrapBytes) =>
+                            True)
+                          (fun
+                              (x :
+                                Ix.Cert.Crypto.Adversary (Ix.Cert.AiurCompression.TerminalArgument.setting arg)
+                                  ((List UInt8 × List UInt8) × List UInt8 × Unit)) =>
+                            True)
+                          (fun
+                              (x :
+                                Ix.Cert.Crypto.Adversary (Ix.Cert.AiurCompression.TerminalArgument.setting arg)
+                                  ((List UInt8 × List UInt8) × List UInt8 × Unit))
+                              (x_1 : (List UInt8 × List UInt8) × List UInt8 × Unit → RunChain.WrapBytes) =>
+                            True)
+                          (fun
+                              (x :
+                                Ix.Cert.Crypto.Adversary (Ix.Cert.AiurCompression.TerminalArgument.setting arg)
+                                  (KzgWire.ByteList × KzgWire.ByteList)) =>
+                            True)
+                          (fun
+                              (x :
+                                Ix.Cert.Crypto.Adversary (Ix.Cert.AiurCompression.TerminalArgument.setting arg)
+                                  (List UInt8 × List UInt8)) =>
+                            True)
+                          fun
+                            (x :
+                              Ix.Cert.Crypto.Adversary (Ix.Cert.AiurCompression.TerminalArgument.setting arg)
+                                (Option RunChain.FoldQuery)) =>
+                          True) ∧
+                        RunChain.RootChildrenKnowledgeSound (Ix.Cert.AiurCompression.TerminalArgument.setting arg) P dV
+                            dA
+                            (fun
+                                (x :
+                                  Ix.Cert.Crypto.KsSpec.Adv
+                                    (RunChain.ksRootC (Ix.Cert.AiurCompression.TerminalArgument.setting arg) P dV
+                                      dA)) =>
+                              True)
+                            (fun
+                                (x :
+                                  Ix.Cert.Crypto.KsSpec.Adv
+                                    (RunChain.ksRootC (Ix.Cert.AiurCompression.TerminalArgument.setting arg) P dV dA))
+                                (x_1 :
+                                  Ix.Cert.Crypto.KsSpec.Ext
+                                    (RunChain.ksRootC (Ix.Cert.AiurCompression.TerminalArgument.setting arg) P dV
+                                      dA)) =>
+                              True)
+                            1 ∧
+                          Ix.Cert.Crypto.KnowledgeSoundAgainst
+                            (Ix.Cert.Aggr.RecursionChain.ksLeaf (Ix.Cert.AiurCompression.TerminalArgument.setting arg)
+                              kA kV sysV TV idx (RunChain.ChildAcceptedInCircuit dV dA))
+                            (fun
+                                (x :
+                                  Ix.Cert.Crypto.KsSpec.Adv
+                                    (Ix.Cert.Aggr.RecursionChain.ksLeaf
+                                      (Ix.Cert.AiurCompression.TerminalArgument.setting arg) kA kV sysV TV idx
+                                      (RunChain.ChildAcceptedInCircuit dV dA))) =>
+                              True)
+                            1
+-/
+#guard_msgs in
+#check @IxCCAiur.Compression.PipelineConsumer.bn254_pipeline_hypotheses_one
+
+/--
+info: @PipelineConsumer.bls12381_pipeline_hypotheses_one : ∀ {Ω : Type} [inst : Fintype Ω] {sha256 : List UInt8 → List UInt8}
+  (key : RunChain.Bls.AiurScsTerminalKeyBls sha256) (arg : RunChain.Bls.TerminalArgumentBls Ω)
+  (P : RunChain.Bls.ChainParamsBLS12381)
+  (anch :
+    Ix.Cert.Crypto.Setting.SRS (RunChain.Bls.TerminalArgumentBls.setting arg) →
+      Ix.Cert.Compression.Bls12381.OuterRelation.Bls12381BilinearPairing.G2 (RunChain.Bls.ChainParamsBLS12381.bp P) ×
+        Ix.Cert.Compression.Bls12381.OuterRelation.Bls12381BilinearPairing.G2 (RunChain.Bls.ChainParamsBLS12381.bp P))
+  (g : Ix.Cert.Compression.Bls12381.OuterRelation.Bls12381BilinearPairing.G1 (RunChain.Bls.ChainParamsBLS12381.bp P))
+  (τOf : Ω → Ix.Cert.Compression.Bls12381.Field.BLS12381Fr)
+  (hHonest :
+    ∀ (ω : Ω),
+      ShplonkAgm.HonestAnchorsBls (RunChain.Bls.ChainParamsBLS12381.bp P) g
+        (anch (Ix.Cert.Crypto.Setting.srs (RunChain.Bls.TerminalArgumentBls.setting arg) ω)) (τOf ω))
+  {PS : Ix.Cert.Crypto.KzgAgm.PairingSetting Ix.Cert.Compression.Bls12381.Field.BLS12381Fr} {D : ℕ}
+  (Kz : Ix.Cert.Crypto.KzgAgm.KzgSetting (RunChain.Bls.TerminalArgumentBls.setting arg) PS D)
+  (dec4 : (ℕ → Ix.Cert.Compression.Bls12381.Field.BLS12381Fr) → RunChain.Bls.Data4)
+  (rep43 :
+    Ix.Cert.Crypto.Setting.SRS (RunChain.Bls.TerminalArgumentBls.setting arg) →
+      List UInt8 × List UInt8 × RunChain.Bls.TerminalArgumentBls.Rep arg →
+        RunChain.Bls.Data4 → KzgWire.G1Point → Polynomial Ix.Cert.Compression.Bls12381.Field.BLS12381Fr)
+  (rep32 :
+    Ix.Cert.Crypto.Setting.SRS (RunChain.Bls.TerminalArgumentBls.setting arg) →
+      List UInt8 × List UInt8 × RunChain.Bls.TerminalArgumentBls.Rep arg →
+        RunChain.Bls.Data3 → KzgWire.G1Point → Polynomial Ix.Cert.Compression.Bls12381.Field.BLS12381Fr)
+  (tA tET tE43 : ℕ) (rc43 rc32 : ShplonkStageKs.ReductionCost) (dV dA : StarkWire.Digest32Words)
+  (kA kV : CertiFri.P3.Wire.Key) (sysV : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest)
+  (TV : CertiFri.Exec.Stark.FixedTrace CertiFri.P3.Goldilocks) (idx : ℕ),
+  (Ix.Cert.Crypto.KzgAgm.QDlogHard Kz
+      (fun (x : ℕ)
+          (x_1 :
+            Ix.Cert.Crypto.Setting.SRS (RunChain.Bls.TerminalArgumentBls.setting arg) →
+              Ix.Cert.Crypto.OracleComp (Ix.Cert.Crypto.Setting.Q (RunChain.Bls.TerminalArgumentBls.setting arg))
+                (Ix.Cert.Crypto.Setting.R (RunChain.Bls.TerminalArgumentBls.setting arg))
+                Ix.Cert.Compression.Bls12381.Field.BLS12381Fr) =>
+        True)
+      fun (x : ℕ) => 1) ∧
+    (∀
+        (A' :
+          Ix.Cert.Crypto.Adversary (RunChain.Bls.TerminalArgumentBls.setting arg)
+            (List UInt8 × List UInt8 × RunChain.Bls.TerminalArgumentBls.Rep arg))
+        (ET :
+          Vector UInt8 32 × List UInt8 × RunChain.Bls.TerminalArgumentBls.Rep arg →
+            ℕ → Ix.Cert.Compression.Bls12381.Field.BLS12381Fr),
+        (fun
+                (x :
+                  Ix.Cert.Crypto.Adversary (RunChain.Bls.TerminalArgumentBls.setting arg)
+                    (List UInt8 × List UInt8 × RunChain.Bls.TerminalArgumentBls.Rep arg)) =>
+              True)
+            A' →
+          (fun
+                  (x :
+                    Ix.Cert.Crypto.Adversary (RunChain.Bls.TerminalArgumentBls.setting arg)
+                      (Vector UInt8 32 × List UInt8 × RunChain.Bls.TerminalArgumentBls.Rep arg))
+                  (x_1 :
+                    Vector UInt8 32 × List UInt8 × RunChain.Bls.TerminalArgumentBls.Rep arg →
+                      ℕ → Ix.Cert.Compression.Bls12381.Field.BLS12381Fr) =>
+                True)
+              (RunChain.Bls.advTerminal P A') ET →
+            (fun (x : ℕ)
+                  (x_1 :
+                    Ix.Cert.Crypto.Setting.SRS
+                        (Ix.Cert.Crypto.KsSpec.setting
+                          (RunChain.Bls.ks43BLS12381 (RunChain.Bls.TerminalArgumentBls.setting arg) P anch g τOf)) →
+                      Ix.Cert.Crypto.OracleComp
+                        (Ix.Cert.Crypto.Setting.Q
+                          (Ix.Cert.Crypto.KsSpec.setting
+                            (RunChain.Bls.ks43BLS12381 (RunChain.Bls.TerminalArgumentBls.setting arg) P anch g τOf)))
+                        (Ix.Cert.Crypto.Setting.R
+                          (Ix.Cert.Crypto.KsSpec.setting
+                            (RunChain.Bls.ks43BLS12381 (RunChain.Bls.TerminalArgumentBls.setting arg) P anch g τOf)))
+                        (ZMod Ix.Cert.Compression.Bls12381.Field.bls12381FrModulus)) =>
+                True)
+              (RunChain.budget43 tA tET rc43 D)
+              (Ix.Cert.Crypto.Adversary.run
+                (ShplonkStageKs.rootReduction Kz
+                  (RunChain.Bls.view43BLS12381 (RunChain.Bls.TerminalArgumentBls.setting arg) P anch g τOf hHonest)
+                  (RunChain.Bls.adv43 P dec4 rep43 A' ET)))) ∧
+      (∀
+          (A' :
+            Ix.Cert.Crypto.Adversary (RunChain.Bls.TerminalArgumentBls.setting arg)
+              (List UInt8 × List UInt8 × RunChain.Bls.TerminalArgumentBls.Rep arg))
+          (ET :
+            Vector UInt8 32 × List UInt8 × RunChain.Bls.TerminalArgumentBls.Rep arg →
+              ℕ → Ix.Cert.Compression.Bls12381.Field.BLS12381Fr)
+          (E43 :
+            RunChain.Bls.Stmt43 ×
+                List UInt8 × (KzgWire.G1Point → Polynomial Ix.Cert.Compression.Bls12381.Field.BLS12381Fr) →
+              RunChain.Bls.Data3),
+          (fun
+                  (x :
+                    Ix.Cert.Crypto.Adversary (RunChain.Bls.TerminalArgumentBls.setting arg)
+                      (List UInt8 × List UInt8 × RunChain.Bls.TerminalArgumentBls.Rep arg)) =>
+                True)
+              A' →
+            (fun
+                    (x :
+                      Ix.Cert.Crypto.Adversary (RunChain.Bls.TerminalArgumentBls.setting arg)
+                        (Vector UInt8 32 × List UInt8 × RunChain.Bls.TerminalArgumentBls.Rep arg))
+                    (x_1 :
+                      Vector UInt8 32 × List UInt8 × RunChain.Bls.TerminalArgumentBls.Rep arg →
+                        ℕ → Ix.Cert.Compression.Bls12381.Field.BLS12381Fr) =>
+                  True)
+                (RunChain.Bls.advTerminal P A') ET →
+              (fun
+                      (x :
+                        Ix.Cert.Crypto.Adversary (RunChain.Bls.TerminalArgumentBls.setting arg)
+                          (RunChain.Bls.Stmt43 ×
+                            List UInt8 × (KzgWire.G1Point → Polynomial Ix.Cert.Compression.Bls12381.Field.BLS12381Fr)))
+                      (x_1 :
+                        RunChain.Bls.Stmt43 ×
+                            List UInt8 × (KzgWire.G1Point → Polynomial Ix.Cert.Compression.Bls12381.Field.BLS12381Fr) →
+                          RunChain.Bls.Data3) =>
+                    True)
+                  (RunChain.Bls.adv43 P dec4 rep43 A' ET) E43 →
+                (fun (x : ℕ)
+                      (x_1 :
+                        Ix.Cert.Crypto.Setting.SRS
+                            (Ix.Cert.Crypto.KsSpec.setting
+                              (RunChain.Bls.ks32BLS12381 (RunChain.Bls.TerminalArgumentBls.setting arg) P anch g τOf)) →
+                          Ix.Cert.Crypto.OracleComp
+                            (Ix.Cert.Crypto.Setting.Q
+                              (Ix.Cert.Crypto.KsSpec.setting
+                                (RunChain.Bls.ks32BLS12381 (RunChain.Bls.TerminalArgumentBls.setting arg) P anch g
+                                  τOf)))
+                            (Ix.Cert.Crypto.Setting.R
+                              (Ix.Cert.Crypto.KsSpec.setting
+                                (RunChain.Bls.ks32BLS12381 (RunChain.Bls.TerminalArgumentBls.setting arg) P anch g
+                                  τOf)))
+                            (ZMod Ix.Cert.Compression.Bls12381.Field.bls12381FrModulus)) =>
+                    True)
+                  (RunChain.budget32 tA tET tE43 rc32 D)
+                  (Ix.Cert.Crypto.Adversary.run
+                    (ShplonkStageKs.rootReduction Kz
+                      (RunChain.Bls.view32BLS12381 (RunChain.Bls.TerminalArgumentBls.setting arg) P anch g τOf hHonest)
+                      (RunChain.Bls.adv32 P dec4 rep43 rep32 A' ET E43)))) ∧
+        RunChain.Bls.PlonkBsb22KnowledgeSoundBls key arg
+            (fun (x : Ix.Cert.Crypto.KsSpec.Adv (RunChain.Bls.terminalKsSpecBls key arg)) => True)
+            (fun (x : Ix.Cert.Crypto.KsSpec.Adv (RunChain.Bls.terminalKsSpecBls key arg))
+                (x_1 : Ix.Cert.Crypto.KsSpec.Ext (RunChain.Bls.terminalKsSpecBls key arg)) =>
+              True)
+            1 ∧
+          ShplonkStageKs.ShplonkIopKnowledgeSound
+              (RunChain.Bls.ks43BLS12381 (RunChain.Bls.TerminalArgumentBls.setting arg) P anch g τOf)
+              (RunChain.Bls.view43BLS12381 (RunChain.Bls.TerminalArgumentBls.setting arg) P anch g τOf hHonest)
+              (fun
+                  (x :
+                    Ix.Cert.Crypto.KsSpec.Adv
+                      (RunChain.Bls.ks43BLS12381 (RunChain.Bls.TerminalArgumentBls.setting arg) P anch g τOf)) =>
+                True)
+              (fun
+                  (x :
+                    Ix.Cert.Crypto.KsSpec.Adv
+                      (RunChain.Bls.ks43BLS12381 (RunChain.Bls.TerminalArgumentBls.setting arg) P anch g τOf))
+                  (x_1 :
+                    Ix.Cert.Crypto.KsSpec.Ext
+                      (RunChain.Bls.ks43BLS12381 (RunChain.Bls.TerminalArgumentBls.setting arg) P anch g τOf)) =>
+                True)
+              1 ∧
+            ShplonkStageKs.ShplonkIopKnowledgeSound
+                (RunChain.Bls.ks32BLS12381 (RunChain.Bls.TerminalArgumentBls.setting arg) P anch g τOf)
+                (RunChain.Bls.view32BLS12381 (RunChain.Bls.TerminalArgumentBls.setting arg) P anch g τOf hHonest)
+                (fun
+                    (x :
+                      Ix.Cert.Crypto.KsSpec.Adv
+                        (RunChain.Bls.ks32BLS12381 (RunChain.Bls.TerminalArgumentBls.setting arg) P anch g τOf)) =>
+                  True)
+                (fun
+                    (x :
+                      Ix.Cert.Crypto.KsSpec.Adv
+                        (RunChain.Bls.ks32BLS12381 (RunChain.Bls.TerminalArgumentBls.setting arg) P anch g τOf))
+                    (x_1 :
+                      Ix.Cert.Crypto.KsSpec.Ext
+                        (RunChain.Bls.ks32BLS12381 (RunChain.Bls.TerminalArgumentBls.setting arg) P anch g τOf)) =>
+                  True)
+                1 ∧
+              RunChain.Bls.Stage21KnowledgeSound (RunChain.Bls.TerminalArgumentBls.setting arg) P
+                  (fun
+                      (x :
+                        Ix.Cert.Crypto.KsSpec.Adv
+                          (RunChain.Bls.ks21 (RunChain.Bls.TerminalArgumentBls.setting arg) P)) =>
+                    True)
+                  (fun
+                      (x :
+                        Ix.Cert.Crypto.KsSpec.Adv (RunChain.Bls.ks21 (RunChain.Bls.TerminalArgumentBls.setting arg) P))
+                      (x_1 :
+                        Ix.Cert.Crypto.KsSpec.Ext
+                          (RunChain.Bls.ks21 (RunChain.Bls.TerminalArgumentBls.setting arg) P)) =>
+                    True)
+                  1 ∧
+                RunChain.KzgBlake3CollisionResistant (RunChain.Bls.TerminalArgumentBls.setting arg)
+                    (fun
+                        (x :
+                          Ix.Cert.Crypto.Adversary (RunChain.Bls.TerminalArgumentBls.setting arg)
+                            (KzgWire.ByteList × KzgWire.ByteList)) =>
+                      True)
+                    1 ∧
+                  RunChain.Blake3CollisionResistant (RunChain.Bls.TerminalArgumentBls.setting arg)
+                      (fun
+                          (x :
+                            Ix.Cert.Crypto.Adversary (RunChain.Bls.TerminalArgumentBls.setting arg)
+                              (List UInt8 × List UInt8)) =>
+                        True)
+                      1 ∧
+                    RunChain.Bls.FoldChallengeBoundBLS12381 (RunChain.Bls.TerminalArgumentBls.setting arg)
+                        (RunChain.Bls.ChainParamsBLS12381.bp P) (RunChain.Bls.ChainParamsBLS12381.M P) anch
+                        (fun
+                            (x :
+                              Ix.Cert.Crypto.Adversary (RunChain.Bls.TerminalArgumentBls.setting arg)
+                                (Option RunChain.FoldQuery)) =>
+                          True)
+                        1 ∧
+                      (RunChain.Bls.ChainClosureToRootBLS12381 P dec4 rep43 rep32
+                          (fun
+                              (x :
+                                Ix.Cert.Crypto.Adversary (RunChain.Bls.TerminalArgumentBls.setting arg)
+                                  (List UInt8 × List UInt8 × RunChain.Bls.TerminalArgumentBls.Rep arg)) =>
+                            True)
+                          (fun
+                              (x :
+                                Ix.Cert.Crypto.Adversary (RunChain.Bls.TerminalArgumentBls.setting arg)
+                                  (Vector UInt8 32 × List UInt8 × RunChain.Bls.TerminalArgumentBls.Rep arg)) =>
+                            True)
+                          (fun
+                              (x :
+                                Ix.Cert.Crypto.Adversary (RunChain.Bls.TerminalArgumentBls.setting arg)
+                                  (Vector UInt8 32 × List UInt8 × RunChain.Bls.TerminalArgumentBls.Rep arg))
+                              (x_1 :
+                                Vector UInt8 32 × List UInt8 × RunChain.Bls.TerminalArgumentBls.Rep arg →
+                                  ℕ → Ix.Cert.Compression.Bls12381.Field.BLS12381Fr) =>
+                            True)
+                          (fun
+                              (x :
+                                Ix.Cert.Crypto.Adversary (RunChain.Bls.TerminalArgumentBls.setting arg)
+                                  (RunChain.Bls.Stmt43 ×
+                                    List UInt8 ×
+                                      (KzgWire.G1Point → Polynomial Ix.Cert.Compression.Bls12381.Field.BLS12381Fr))) =>
+                            True)
+                          (fun
+                              (x :
+                                Ix.Cert.Crypto.Adversary (RunChain.Bls.TerminalArgumentBls.setting arg)
+                                  (RunChain.Bls.Stmt43 ×
+                                    List UInt8 ×
+                                      (KzgWire.G1Point → Polynomial Ix.Cert.Compression.Bls12381.Field.BLS12381Fr)))
+                              (x_1 :
+                                RunChain.Bls.Stmt43 ×
+                                    List UInt8 ×
+                                      (KzgWire.G1Point → Polynomial Ix.Cert.Compression.Bls12381.Field.BLS12381Fr) →
+                                  RunChain.Bls.Data3) =>
+                            True)
+                          (fun
+                              (x :
+                                Ix.Cert.Crypto.Adversary (RunChain.Bls.TerminalArgumentBls.setting arg)
+                                  (RunChain.Bls.Stmt32 ×
+                                    List UInt8 ×
+                                      (KzgWire.G1Point → Polynomial Ix.Cert.Compression.Bls12381.Field.BLS12381Fr))) =>
+                            True)
+                          (fun
+                              (x :
+                                Ix.Cert.Crypto.Adversary (RunChain.Bls.TerminalArgumentBls.setting arg)
+                                  (RunChain.Bls.Stmt32 ×
+                                    List UInt8 ×
+                                      (KzgWire.G1Point → Polynomial Ix.Cert.Compression.Bls12381.Field.BLS12381Fr)))
+                              (x_1 :
+                                RunChain.Bls.Stmt32 ×
+                                    List UInt8 ×
+                                      (KzgWire.G1Point → Polynomial Ix.Cert.Compression.Bls12381.Field.BLS12381Fr) →
+                                  RunChain.Bls.WrapBytes) =>
+                            True)
+                          (fun
+                              (x :
+                                Ix.Cert.Crypto.Adversary (RunChain.Bls.TerminalArgumentBls.setting arg)
+                                  ((List UInt8 × List UInt8) × List UInt8 × Unit)) =>
+                            True)
+                          (fun
+                              (x :
+                                Ix.Cert.Crypto.Adversary (RunChain.Bls.TerminalArgumentBls.setting arg)
+                                  ((List UInt8 × List UInt8) × List UInt8 × Unit))
+                              (x_1 : (List UInt8 × List UInt8) × List UInt8 × Unit → RunChain.Bls.WrapBytes) =>
+                            True)
+                          (fun
+                              (x :
+                                Ix.Cert.Crypto.Adversary (RunChain.Bls.TerminalArgumentBls.setting arg)
+                                  (KzgWire.ByteList × KzgWire.ByteList)) =>
+                            True)
+                          (fun
+                              (x :
+                                Ix.Cert.Crypto.Adversary (RunChain.Bls.TerminalArgumentBls.setting arg)
+                                  (List UInt8 × List UInt8)) =>
+                            True)
+                          fun
+                            (x :
+                              Ix.Cert.Crypto.Adversary (RunChain.Bls.TerminalArgumentBls.setting arg)
+                                (Option RunChain.FoldQuery)) =>
+                          True) ∧
+                        RunChain.Bls.RootChildrenKnowledgeSound (RunChain.Bls.TerminalArgumentBls.setting arg) P dV dA
+                            (fun
+                                (x :
+                                  Ix.Cert.Crypto.KsSpec.Adv
+                                    (RunChain.Bls.ksRootC (RunChain.Bls.TerminalArgumentBls.setting arg) P dV dA)) =>
+                              True)
+                            (fun
+                                (x :
+                                  Ix.Cert.Crypto.KsSpec.Adv
+                                    (RunChain.Bls.ksRootC (RunChain.Bls.TerminalArgumentBls.setting arg) P dV dA))
+                                (x_1 :
+                                  Ix.Cert.Crypto.KsSpec.Ext
+                                    (RunChain.Bls.ksRootC (RunChain.Bls.TerminalArgumentBls.setting arg) P dV dA)) =>
+                              True)
+                            1 ∧
+                          Ix.Cert.Crypto.KnowledgeSoundAgainst
+                            (Ix.Cert.Aggr.RecursionChain.ksLeaf (RunChain.Bls.TerminalArgumentBls.setting arg) kA kV
+                              sysV TV idx (RunChain.ChildAcceptedInCircuit dV dA))
+                            (fun
+                                (x :
+                                  Ix.Cert.Crypto.KsSpec.Adv
+                                    (Ix.Cert.Aggr.RecursionChain.ksLeaf (RunChain.Bls.TerminalArgumentBls.setting arg)
+                                      kA kV sysV TV idx (RunChain.ChildAcceptedInCircuit dV dA))) =>
+                              True)
+                            1
+-/
+#guard_msgs in
+#check @IxCCAiur.Compression.PipelineConsumer.bls12381_pipeline_hypotheses_one
+
+/--
+info: @PipelineConsumer.bls12381_pipeline_hypotheses_honest : ∀ {Ω : Type} [inst : Fintype Ω]
+  {sha256 : List UInt8 → List UInt8} (key : RunChain.Bls.AiurScsTerminalKeyBls sha256)
+  (arg : RunChain.Bls.TerminalArgumentBls Ω) (P : RunChain.Bls.ChainParamsBLS12381)
+  (anch :
+    Ix.Cert.Crypto.Setting.SRS (RunChain.Bls.TerminalArgumentBls.setting arg) →
+      Ix.Cert.Compression.Bls12381.OuterRelation.Bls12381BilinearPairing.G2 (RunChain.Bls.ChainParamsBLS12381.bp P) ×
+        Ix.Cert.Compression.Bls12381.OuterRelation.Bls12381BilinearPairing.G2 (RunChain.Bls.ChainParamsBLS12381.bp P))
+  (g : Ix.Cert.Compression.Bls12381.OuterRelation.Bls12381BilinearPairing.G1 (RunChain.Bls.ChainParamsBLS12381.bp P))
+  (τOf : Ω → Ix.Cert.Compression.Bls12381.Field.BLS12381Fr)
+  (hHonest :
+    ∀ (ω : Ω),
+      ShplonkAgm.HonestAnchorsBls (RunChain.Bls.ChainParamsBLS12381.bp P) g
+        (anch (Ix.Cert.Crypto.Setting.srs (RunChain.Bls.TerminalArgumentBls.setting arg) ω)) (τOf ω))
+  (dec4 : (ℕ → Ix.Cert.Compression.Bls12381.Field.BLS12381Fr) → RunChain.Bls.Data4)
+  (rep43 :
+    Ix.Cert.Crypto.Setting.SRS (RunChain.Bls.TerminalArgumentBls.setting arg) →
+      List UInt8 × List UInt8 × RunChain.Bls.TerminalArgumentBls.Rep arg →
+        RunChain.Bls.Data4 → KzgWire.G1Point → Polynomial Ix.Cert.Compression.Bls12381.Field.BLS12381Fr)
+  (rep32 :
+    Ix.Cert.Crypto.Setting.SRS (RunChain.Bls.TerminalArgumentBls.setting arg) →
+      List UInt8 × List UInt8 × RunChain.Bls.TerminalArgumentBls.Rep arg →
+        RunChain.Bls.Data3 → KzgWire.G1Point → Polynomial Ix.Cert.Compression.Bls12381.Field.BLS12381Fr)
+  (dV dA : StarkWire.Digest32Words) (kA kV : CertiFri.P3.Wire.Key)
+  (sysV : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest)
+  (TV : CertiFri.Exec.Stark.FixedTrace CertiFri.P3.Goldilocks) (idx : ℕ),
+  RunChain.Bls.PlonkBsb22KnowledgeSoundBls key arg
+      (fun (A : Ix.Cert.Crypto.KsSpec.Adv (RunChain.Bls.terminalKsSpecBls key arg)) =>
+        ∃ (E : Ix.Cert.Crypto.KsSpec.Ext (RunChain.Bls.terminalKsSpecBls key arg)),
+          Ix.Cert.Crypto.KsSpec.HonestExtractor (RunChain.Bls.terminalKsSpecBls key arg) A E)
+      (Ix.Cert.Crypto.KsSpec.HonestExtractor (RunChain.Bls.terminalKsSpecBls key arg)) 0 ∧
+    ShplonkStageKs.ShplonkIopKnowledgeSound
+        (RunChain.Bls.ks43BLS12381 (RunChain.Bls.TerminalArgumentBls.setting arg) P anch g τOf)
+        (RunChain.Bls.view43BLS12381 (RunChain.Bls.TerminalArgumentBls.setting arg) P anch g τOf hHonest)
+        (fun
+            (A :
+              Ix.Cert.Crypto.KsSpec.Adv
+                (RunChain.Bls.ks43BLS12381 (RunChain.Bls.TerminalArgumentBls.setting arg) P anch g τOf)) =>
+          ∃ (E :
+            Ix.Cert.Crypto.KsSpec.Ext
+              (RunChain.Bls.ks43BLS12381 (RunChain.Bls.TerminalArgumentBls.setting arg) P anch g τOf)),
+            Ix.Cert.Crypto.KsSpec.HonestExtractor
+              (RunChain.Bls.ks43BLS12381 (RunChain.Bls.TerminalArgumentBls.setting arg) P anch g τOf) A E)
+        (Ix.Cert.Crypto.KsSpec.HonestExtractor
+          (RunChain.Bls.ks43BLS12381 (RunChain.Bls.TerminalArgumentBls.setting arg) P anch g τOf))
+        0 ∧
+      ShplonkStageKs.ShplonkIopKnowledgeSound
+          (RunChain.Bls.ks32BLS12381 (RunChain.Bls.TerminalArgumentBls.setting arg) P anch g τOf)
+          (RunChain.Bls.view32BLS12381 (RunChain.Bls.TerminalArgumentBls.setting arg) P anch g τOf hHonest)
+          (fun
+              (A :
+                Ix.Cert.Crypto.KsSpec.Adv
+                  (RunChain.Bls.ks32BLS12381 (RunChain.Bls.TerminalArgumentBls.setting arg) P anch g τOf)) =>
+            ∃ (E :
+              Ix.Cert.Crypto.KsSpec.Ext
+                (RunChain.Bls.ks32BLS12381 (RunChain.Bls.TerminalArgumentBls.setting arg) P anch g τOf)),
+              Ix.Cert.Crypto.KsSpec.HonestExtractor
+                (RunChain.Bls.ks32BLS12381 (RunChain.Bls.TerminalArgumentBls.setting arg) P anch g τOf) A E)
+          (Ix.Cert.Crypto.KsSpec.HonestExtractor
+            (RunChain.Bls.ks32BLS12381 (RunChain.Bls.TerminalArgumentBls.setting arg) P anch g τOf))
+          0 ∧
+        RunChain.Bls.Stage21KnowledgeSound (RunChain.Bls.TerminalArgumentBls.setting arg) P
+            (fun (A : Ix.Cert.Crypto.KsSpec.Adv (RunChain.Bls.ks21 (RunChain.Bls.TerminalArgumentBls.setting arg) P)) =>
+              ∃ (E : Ix.Cert.Crypto.KsSpec.Ext (RunChain.Bls.ks21 (RunChain.Bls.TerminalArgumentBls.setting arg) P)),
+                Ix.Cert.Crypto.KsSpec.HonestExtractor
+                  (RunChain.Bls.ks21 (RunChain.Bls.TerminalArgumentBls.setting arg) P) A E)
+            (Ix.Cert.Crypto.KsSpec.HonestExtractor (RunChain.Bls.ks21 (RunChain.Bls.TerminalArgumentBls.setting arg) P))
+            0 ∧
+          RunChain.KzgBlake3CollisionResistant (RunChain.Bls.TerminalArgumentBls.setting arg)
+              (ChainModels.NoKzgBlake3Collision (RunChain.Bls.TerminalArgumentBls.setting arg)) 0 ∧
+            RunChain.Blake3CollisionResistant (RunChain.Bls.TerminalArgumentBls.setting arg)
+                (ChainModels.NoBlake3Collision (RunChain.Bls.TerminalArgumentBls.setting arg)) 0 ∧
+              RunChain.Bls.FoldChallengeBoundBLS12381 (RunChain.Bls.TerminalArgumentBls.setting arg)
+                  (RunChain.Bls.ChainParamsBLS12381.bp P) (RunChain.Bls.ChainParamsBLS12381.M P) anch
+                  (ChainModels.NoFoldBadBLS12381 (RunChain.Bls.TerminalArgumentBls.setting arg)
+                    (RunChain.Bls.ChainParamsBLS12381.bp P) (RunChain.Bls.ChainParamsBLS12381.M P) anch)
+                  0 ∧
+                RunChain.Bls.ChainClosureToRootBLS12381 P dec4 rep43 rep32
+                    (fun
+                        (A :
+                          Ix.Cert.Crypto.Adversary (RunChain.Bls.TerminalArgumentBls.setting arg)
+                            (List UInt8 × List UInt8 × RunChain.Bls.TerminalArgumentBls.Rep arg)) =>
+                      ChainModels.HonestRunBLS12381 key arg P anch g τOf dec4 rep43 rep32 A ∧
+                        ∀ (ET : Ix.Cert.Crypto.KsSpec.Ext (RunChain.Bls.terminalKsSpecBls key arg))
+                          (E43 :
+                            Ix.Cert.Crypto.KsSpec.Ext
+                              (RunChain.Bls.ks43BLS12381 (RunChain.Bls.TerminalArgumentBls.setting arg) P anch g τOf))
+                          (E32 :
+                            Ix.Cert.Crypto.KsSpec.Ext
+                              (RunChain.Bls.ks32BLS12381 (RunChain.Bls.TerminalArgumentBls.setting arg) P anch g τOf))
+                          (E21 :
+                            Ix.Cert.Crypto.KsSpec.Ext
+                              (RunChain.Bls.ks21 (RunChain.Bls.TerminalArgumentBls.setting arg) P)),
+                          Ix.Cert.Crypto.KsSpec.HonestExtractor (RunChain.Bls.terminalKsSpecBls key arg)
+                              (RunChain.Bls.advTerminal P A) ET →
+                            Ix.Cert.Crypto.KsSpec.HonestExtractor
+                                (RunChain.Bls.ks43BLS12381 (RunChain.Bls.TerminalArgumentBls.setting arg) P anch g τOf)
+                                (RunChain.Bls.adv43 P dec4 rep43 A ET) E43 →
+                              Ix.Cert.Crypto.KsSpec.HonestExtractor
+                                  (RunChain.Bls.ks32BLS12381 (RunChain.Bls.TerminalArgumentBls.setting arg) P anch g
+                                    τOf)
+                                  (RunChain.Bls.adv32 P dec4 rep43 rep32 A ET E43) E32 →
+                                Ix.Cert.Crypto.KsSpec.HonestExtractor
+                                    (RunChain.Bls.ks21 (RunChain.Bls.TerminalArgumentBls.setting arg) P)
+                                    (RunChain.Bls.adv21 P dec4 rep43 rep32 A ET E43 E32) E21 →
+                                  ∃ (ER :
+                                    Ix.Cert.Crypto.KsSpec.Ext
+                                      (RunChain.Bls.ksRootC (RunChain.Bls.TerminalArgumentBls.setting arg) P dV dA)),
+                                    Ix.Cert.Aggr.RecursionChain.HonestRootExtractor
+                                      (RunChain.Bls.ksRootC (RunChain.Bls.TerminalArgumentBls.setting arg) P dV dA) kA
+                                      kV sysV TV idx
+                                      (fun
+                                          (x :
+                                            Ix.Cert.Crypto.KsSpec.Stmt
+                                              (RunChain.Bls.ksRootC (RunChain.Bls.TerminalArgumentBls.setting arg) P dV
+                                                dA))
+                                          (cs :
+                                            Ix.Cert.Crypto.KsSpec.Wit
+                                              (RunChain.Bls.ksRootC (RunChain.Bls.TerminalArgumentBls.setting arg) P dV
+                                                dA)) =>
+                                        cs)
+                                      (RunChain.Bls.advRoot P dec4 rep43 rep32 A ET E43 E32 E21) ER)
+                    (fun
+                        (B :
+                          Ix.Cert.Crypto.Adversary (RunChain.Bls.TerminalArgumentBls.setting arg)
+                            (Vector UInt8 32 × List UInt8 × RunChain.Bls.TerminalArgumentBls.Rep arg)) =>
+                      ∃ (E : Ix.Cert.Crypto.KsSpec.Ext (RunChain.Bls.terminalKsSpecBls key arg)),
+                        Ix.Cert.Crypto.KsSpec.HonestExtractor (RunChain.Bls.terminalKsSpecBls key arg) B E)
+                    (Ix.Cert.Crypto.KsSpec.HonestExtractor (RunChain.Bls.terminalKsSpecBls key arg))
+                    (fun
+                        (B :
+                          Ix.Cert.Crypto.Adversary (RunChain.Bls.TerminalArgumentBls.setting arg)
+                            (RunChain.Bls.Stmt43 ×
+                              List UInt8 ×
+                                (KzgWire.G1Point → Polynomial Ix.Cert.Compression.Bls12381.Field.BLS12381Fr))) =>
+                      ∃ (E :
+                        Ix.Cert.Crypto.KsSpec.Ext
+                          (RunChain.Bls.ks43BLS12381 (RunChain.Bls.TerminalArgumentBls.setting arg) P anch g τOf)),
+                        Ix.Cert.Crypto.KsSpec.HonestExtractor
+                          (RunChain.Bls.ks43BLS12381 (RunChain.Bls.TerminalArgumentBls.setting arg) P anch g τOf) B E)
+                    (Ix.Cert.Crypto.KsSpec.HonestExtractor
+                      (RunChain.Bls.ks43BLS12381 (RunChain.Bls.TerminalArgumentBls.setting arg) P anch g τOf))
+                    (fun
+                        (B :
+                          Ix.Cert.Crypto.Adversary (RunChain.Bls.TerminalArgumentBls.setting arg)
+                            (RunChain.Bls.Stmt32 ×
+                              List UInt8 ×
+                                (KzgWire.G1Point → Polynomial Ix.Cert.Compression.Bls12381.Field.BLS12381Fr))) =>
+                      ∃ (E :
+                        Ix.Cert.Crypto.KsSpec.Ext
+                          (RunChain.Bls.ks32BLS12381 (RunChain.Bls.TerminalArgumentBls.setting arg) P anch g τOf)),
+                        Ix.Cert.Crypto.KsSpec.HonestExtractor
+                          (RunChain.Bls.ks32BLS12381 (RunChain.Bls.TerminalArgumentBls.setting arg) P anch g τOf) B E)
+                    (Ix.Cert.Crypto.KsSpec.HonestExtractor
+                      (RunChain.Bls.ks32BLS12381 (RunChain.Bls.TerminalArgumentBls.setting arg) P anch g τOf))
+                    (fun
+                        (B :
+                          Ix.Cert.Crypto.Adversary (RunChain.Bls.TerminalArgumentBls.setting arg)
+                            ((List UInt8 × List UInt8) × List UInt8 × Unit)) =>
+                      ∃ (E :
+                        Ix.Cert.Crypto.KsSpec.Ext (RunChain.Bls.ks21 (RunChain.Bls.TerminalArgumentBls.setting arg) P)),
+                        Ix.Cert.Crypto.KsSpec.HonestExtractor
+                          (RunChain.Bls.ks21 (RunChain.Bls.TerminalArgumentBls.setting arg) P) B E)
+                    (Ix.Cert.Crypto.KsSpec.HonestExtractor
+                      (RunChain.Bls.ks21 (RunChain.Bls.TerminalArgumentBls.setting arg) P))
+                    (ChainModels.NoKzgBlake3Collision (RunChain.Bls.TerminalArgumentBls.setting arg))
+                    (ChainModels.NoBlake3Collision (RunChain.Bls.TerminalArgumentBls.setting arg))
+                    (ChainModels.NoFoldBadBLS12381 (RunChain.Bls.TerminalArgumentBls.setting arg)
+                      (RunChain.Bls.ChainParamsBLS12381.bp P) (RunChain.Bls.ChainParamsBLS12381.M P) anch) ∧
+                  RunChain.Bls.RootChildrenKnowledgeSound (RunChain.Bls.TerminalArgumentBls.setting arg) P dV dA
+                      (fun
+                          (B :
+                            Ix.Cert.Crypto.KsSpec.Adv
+                              (RunChain.Bls.ksRootC (RunChain.Bls.TerminalArgumentBls.setting arg) P dV dA)) =>
+                        ∃ (E :
+                          Ix.Cert.Crypto.KsSpec.Ext
+                            (RunChain.Bls.ksRootC (RunChain.Bls.TerminalArgumentBls.setting arg) P dV dA)),
+                          Ix.Cert.Aggr.RecursionChain.HonestRootExtractor
+                            (RunChain.Bls.ksRootC (RunChain.Bls.TerminalArgumentBls.setting arg) P dV dA) kA kV sysV TV
+                            idx
+                            (fun
+                                (x :
+                                  Ix.Cert.Crypto.KsSpec.Stmt
+                                    (RunChain.Bls.ksRootC (RunChain.Bls.TerminalArgumentBls.setting arg) P dV dA))
+                                (cs :
+                                  Ix.Cert.Crypto.KsSpec.Wit
+                                    (RunChain.Bls.ksRootC (RunChain.Bls.TerminalArgumentBls.setting arg) P dV dA)) =>
+                              cs)
+                            B E)
+                      (Ix.Cert.Aggr.RecursionChain.HonestRootExtractor
+                        (RunChain.Bls.ksRootC (RunChain.Bls.TerminalArgumentBls.setting arg) P dV dA) kA kV sysV TV idx
+                        fun
+                          (x :
+                            Ix.Cert.Crypto.KsSpec.Stmt
+                              (RunChain.Bls.ksRootC (RunChain.Bls.TerminalArgumentBls.setting arg) P dV dA))
+                          (cs :
+                            Ix.Cert.Crypto.KsSpec.Wit
+                              (RunChain.Bls.ksRootC (RunChain.Bls.TerminalArgumentBls.setting arg) P dV dA)) =>
+                        cs)
+                      0 ∧
+                    (∀
+                        (A :
+                          Ix.Cert.Crypto.Adversary (RunChain.Bls.TerminalArgumentBls.setting arg)
+                            (List UInt8 × List UInt8 × RunChain.Bls.TerminalArgumentBls.Rep arg))
+                        (ET : Ix.Cert.Crypto.KsSpec.Ext (RunChain.Bls.terminalKsSpecBls key arg))
+                        (E43 :
+                          Ix.Cert.Crypto.KsSpec.Ext
+                            (RunChain.Bls.ks43BLS12381 (RunChain.Bls.TerminalArgumentBls.setting arg) P anch g τOf))
+                        (E32 :
+                          Ix.Cert.Crypto.KsSpec.Ext
+                            (RunChain.Bls.ks32BLS12381 (RunChain.Bls.TerminalArgumentBls.setting arg) P anch g τOf))
+                        (E21 :
+                          Ix.Cert.Crypto.KsSpec.Ext
+                            (RunChain.Bls.ks21 (RunChain.Bls.TerminalArgumentBls.setting arg) P)),
+                        (ChainModels.HonestRunBLS12381 key arg P anch g τOf dec4 rep43 rep32 A ∧
+                            ∀ (ET : Ix.Cert.Crypto.KsSpec.Ext (RunChain.Bls.terminalKsSpecBls key arg))
+                              (E43 :
+                                Ix.Cert.Crypto.KsSpec.Ext
+                                  (RunChain.Bls.ks43BLS12381 (RunChain.Bls.TerminalArgumentBls.setting arg) P anch g
+                                    τOf))
+                              (E32 :
+                                Ix.Cert.Crypto.KsSpec.Ext
+                                  (RunChain.Bls.ks32BLS12381 (RunChain.Bls.TerminalArgumentBls.setting arg) P anch g
+                                    τOf))
+                              (E21 :
+                                Ix.Cert.Crypto.KsSpec.Ext
+                                  (RunChain.Bls.ks21 (RunChain.Bls.TerminalArgumentBls.setting arg) P)),
+                              Ix.Cert.Crypto.KsSpec.HonestExtractor (RunChain.Bls.terminalKsSpecBls key arg)
+                                  (RunChain.Bls.advTerminal P A) ET →
+                                Ix.Cert.Crypto.KsSpec.HonestExtractor
+                                    (RunChain.Bls.ks43BLS12381 (RunChain.Bls.TerminalArgumentBls.setting arg) P anch g
+                                      τOf)
+                                    (RunChain.Bls.adv43 P dec4 rep43 A ET) E43 →
+                                  Ix.Cert.Crypto.KsSpec.HonestExtractor
+                                      (RunChain.Bls.ks32BLS12381 (RunChain.Bls.TerminalArgumentBls.setting arg) P anch g
+                                        τOf)
+                                      (RunChain.Bls.adv32 P dec4 rep43 rep32 A ET E43) E32 →
+                                    Ix.Cert.Crypto.KsSpec.HonestExtractor
+                                        (RunChain.Bls.ks21 (RunChain.Bls.TerminalArgumentBls.setting arg) P)
+                                        (RunChain.Bls.adv21 P dec4 rep43 rep32 A ET E43 E32) E21 →
+                                      ∃ (ER :
+                                        Ix.Cert.Crypto.KsSpec.Ext
+                                          (RunChain.Bls.ksRootC (RunChain.Bls.TerminalArgumentBls.setting arg) P dV
+                                            dA)),
+                                        Ix.Cert.Aggr.RecursionChain.HonestRootExtractor
+                                          (RunChain.Bls.ksRootC (RunChain.Bls.TerminalArgumentBls.setting arg) P dV dA)
+                                          kA kV sysV TV idx
+                                          (fun
+                                              (x :
+                                                Ix.Cert.Crypto.KsSpec.Stmt
+                                                  (RunChain.Bls.ksRootC (RunChain.Bls.TerminalArgumentBls.setting arg) P
+                                                    dV dA))
+                                              (cs :
+                                                Ix.Cert.Crypto.KsSpec.Wit
+                                                  (RunChain.Bls.ksRootC (RunChain.Bls.TerminalArgumentBls.setting arg) P
+                                                    dV dA)) =>
+                                            cs)
+                                          (RunChain.Bls.advRoot P dec4 rep43 rep32 A ET E43 E32 E21) ER) →
+                          Ix.Cert.Crypto.KsSpec.HonestExtractor (RunChain.Bls.terminalKsSpecBls key arg)
+                              (RunChain.Bls.advTerminal P A) ET →
+                            Ix.Cert.Crypto.KsSpec.HonestExtractor
+                                (RunChain.Bls.ks43BLS12381 (RunChain.Bls.TerminalArgumentBls.setting arg) P anch g τOf)
+                                (RunChain.Bls.adv43 P dec4 rep43 A ET) E43 →
+                              Ix.Cert.Crypto.KsSpec.HonestExtractor
+                                  (RunChain.Bls.ks32BLS12381 (RunChain.Bls.TerminalArgumentBls.setting arg) P anch g
+                                    τOf)
+                                  (RunChain.Bls.adv32 P dec4 rep43 rep32 A ET E43) E32 →
+                                Ix.Cert.Crypto.KsSpec.HonestExtractor
+                                    (RunChain.Bls.ks21 (RunChain.Bls.TerminalArgumentBls.setting arg) P)
+                                    (RunChain.Bls.adv21 P dec4 rep43 rep32 A ET E43 E32) E21 →
+                                  ∃ (ER :
+                                    Ix.Cert.Crypto.KsSpec.Ext
+                                      (RunChain.Bls.ksRootC (RunChain.Bls.TerminalArgumentBls.setting arg) P dV dA)),
+                                    Ix.Cert.Aggr.RecursionChain.HonestRootExtractor
+                                      (RunChain.Bls.ksRootC (RunChain.Bls.TerminalArgumentBls.setting arg) P dV dA) kA
+                                      kV sysV TV idx
+                                      (fun
+                                          (x :
+                                            Ix.Cert.Crypto.KsSpec.Stmt
+                                              (RunChain.Bls.ksRootC (RunChain.Bls.TerminalArgumentBls.setting arg) P dV
+                                                dA))
+                                          (cs :
+                                            Ix.Cert.Crypto.KsSpec.Wit
+                                              (RunChain.Bls.ksRootC (RunChain.Bls.TerminalArgumentBls.setting arg) P dV
+                                                dA)) =>
+                                        cs)
+                                      (RunChain.Bls.advRoot P dec4 rep43 rep32 A ET E43 E32 E21) ER) ∧
+                      Ix.Cert.Crypto.KnowledgeSoundAgainst
+                          (Ix.Cert.Aggr.RecursionChain.ksLeaf (RunChain.Bls.TerminalArgumentBls.setting arg) kA kV sysV
+                            TV idx (RunChain.ChildAcceptedInCircuit dV dA))
+                          (Ix.Cert.Crypto.KsSpec.HonestAdversary
+                            (Ix.Cert.Aggr.RecursionChain.ksLeaf (RunChain.Bls.TerminalArgumentBls.setting arg) kA kV
+                              sysV TV idx (RunChain.ChildAcceptedInCircuit dV dA)))
+                          0 ∧
+                        ∀
+                          (B :
+                            Ix.Cert.Crypto.KsSpec.Adv
+                              (RunChain.Bls.ksRootC (RunChain.Bls.TerminalArgumentBls.setting arg) P dV dA))
+                          (E :
+                            Ix.Cert.Crypto.KsSpec.Ext
+                              (RunChain.Bls.ksRootC (RunChain.Bls.TerminalArgumentBls.setting arg) P dV dA)),
+                          (∃ (E' :
+                              Ix.Cert.Crypto.KsSpec.Ext
+                                (RunChain.Bls.ksRootC (RunChain.Bls.TerminalArgumentBls.setting arg) P dV dA)),
+                              Ix.Cert.Aggr.RecursionChain.HonestRootExtractor
+                                (RunChain.Bls.ksRootC (RunChain.Bls.TerminalArgumentBls.setting arg) P dV dA) kA kV sysV
+                                TV idx
+                                (fun
+                                    (x :
+                                      Ix.Cert.Crypto.KsSpec.Stmt
+                                        (RunChain.Bls.ksRootC (RunChain.Bls.TerminalArgumentBls.setting arg) P dV dA))
+                                    (cs :
+                                      Ix.Cert.Crypto.KsSpec.Wit
+                                        (RunChain.Bls.ksRootC (RunChain.Bls.TerminalArgumentBls.setting arg) P dV
+                                          dA)) =>
+                                  cs)
+                                B E') →
+                            Ix.Cert.Aggr.RecursionChain.HonestRootExtractor
+                                (RunChain.Bls.ksRootC (RunChain.Bls.TerminalArgumentBls.setting arg) P dV dA) kA kV sysV
+                                TV idx
+                                (fun
+                                    (x :
+                                      Ix.Cert.Crypto.KsSpec.Stmt
+                                        (RunChain.Bls.ksRootC (RunChain.Bls.TerminalArgumentBls.setting arg) P dV dA))
+                                    (cs :
+                                      Ix.Cert.Crypto.KsSpec.Wit
+                                        (RunChain.Bls.ksRootC (RunChain.Bls.TerminalArgumentBls.setting arg) P dV
+                                          dA)) =>
+                                  cs)
+                                B E →
+                              Ix.Cert.Crypto.KsSpec.HonestAdversary
+                                (Ix.Cert.Aggr.RecursionChain.ksLeaf (RunChain.Bls.TerminalArgumentBls.setting arg) kA kV
+                                  sysV TV idx (RunChain.ChildAcceptedInCircuit dV dA))
+                                (Ix.Cert.Aggr.RecursionChain.leafAdv
+                                  (RunChain.Bls.ksRootC (RunChain.Bls.TerminalArgumentBls.setting arg) P dV dA) kA kV
+                                  sysV TV idx (RunChain.ChildAcceptedInCircuit dV dA)
+                                  (fun
+                                      (x :
+                                        Ix.Cert.Crypto.KsSpec.Stmt
+                                          (RunChain.Bls.ksRootC (RunChain.Bls.TerminalArgumentBls.setting arg) P dV dA))
+                                      (cs :
+                                        Ix.Cert.Crypto.KsSpec.Wit
+                                          (RunChain.Bls.ksRootC (RunChain.Bls.TerminalArgumentBls.setting arg) P dV
+                                            dA)) =>
+                                    cs)
+                                  B E)
+-/
+#guard_msgs in
+#check @IxCCAiur.Compression.PipelineConsumer.bls12381_pipeline_hypotheses_honest
 
 /--
 info: @Ix.Cert.Aggr.RecursionChain.pipeline_consumer_sound : ∀ {Ω : Type} [inst : Fintype Ω] {kA kV : CertiFri.P3.Wire.Key}

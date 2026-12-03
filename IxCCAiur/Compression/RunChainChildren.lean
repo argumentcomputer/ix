@@ -28,6 +28,12 @@ This module states that stronger root assumption and composes it with the chain 
   (`l3_run_chain_to_root_sound_*`), whose conclusion includes acceptance of the root adversary's
   output by the root verifier, composed with `RootChildrenKnowledgeSound` on the root adversary
   built from the extracted data. The bound adds the root error once.
+
+For both curves the `q`-DLOG terms of the bound come from the SHPLONK stages: the reduction
+`ShplonkStageKs.rootReduction` is a definition, its correctness is proved
+(`ShplonkStageKs.rootReduction_correct`, no hypothesis about running time), `q`-DLOG hardness is
+assumed (`QDlogHard`), and the budget statements `hRed43`, `hRed32` are the only assumptions
+about running time, which Lean cannot express.
 -/
 
 set_option autoImplicit false
@@ -246,14 +252,14 @@ theorem l3_run_chain_children_sound_bn254 {Ω : Type} [Fintype Ω]
       ℰ43 (adv43 P dec4 rep43 A' ET) E43 → ℰ32 (adv32 P dec4 rep43 rep32 A' ET E43) E32 →
       ℰ21 (adv21 P dec4 rep43 rep32 A' ET E43 E32) E21 →
       𝒜R (advRoot P dec4 rep43 rep32 A' ET E43 E32 E21))
-    (tA tET tE43 : ℕ) (cost43 : ℕ → ℕ → ℕ) (cost32 : ℕ → ℕ → ℕ → ℕ)
+    (tA tET tE43 : ℕ) (rc43 rc32 : ReductionCost)
     (hRed43 : ∀ A' ET, 𝒜 A' → ℰT (advTerminal P A') ET →
-      BudQ (cost43 tA tET)
+      BudQ (budget43 tA tET rc43 D)
         (rootReduction Kz (view43BN254 arg.setting P anch g τOf hHonest)
           (adv43 P dec4 rep43 A' ET)).run)
     (hRed32 : ∀ A' ET E43, 𝒜 A' → ℰT (advTerminal P A') ET →
       ℰ43 (adv43 P dec4 rep43 A' ET) E43 →
-      BudQ (cost32 tA tET tE43)
+      BudQ (budget32 tA tET tE43 rc32 D)
         (rootReduction Kz (view32BN254 arg.setting P anch g τOf hHonest)
           (adv32 P dec4 rep43 rep32 A' ET E43)).run)
     (A : Adversary arg.setting (List UInt8 × List UInt8 × arg.Rep)) (hA : 𝒜 A)
@@ -279,11 +285,11 @@ theorem l3_run_chain_children_sound_bn254 {Ω : Type} [Fintype Ω]
               ((advRoot P dec4 rep43 rep32 A ET E43 E32 E21).output ω).2.1) ∨
           ¬ RootChildrenOf P.sem P.batchClaim P.claimsBindStmt dV dA (A.output ω).1
             (ER ((advRoot P dec4 rep43 rep32 A ET E43 E32 E21).output ω)))) ≤
-      εQ (cost43 tA tET) + εQ (cost32 tA tET tE43) + εT + εI43 + εI32 + ε21 + εK + εB + εF +
+      εQ (budget43 tA tET rc43 D) + εQ (budget32 tA tET tE43 rc32 D) + εT + εI43 + εI32 + ε21 + εK + εB + εF +
         εR := by
   obtain ⟨ET, E43, E32, E21, h1, h2, h3, h4, hmain⟩ :=
     l3_run_chain_to_root_sound_bn254 P anch g τOf hPinned hCfgPol dec4 bridges hHonest Kz hτ hQ
-      hT hI43 hI32 h21 hK hB3 hF rep43 rep32 closure tA tET tE43 cost43 cost32 hRed43 hRed32 A
+      hT hI43 hI32 h21 hK hB3 hF rep43 rep32 closure tA tET tE43 rc43 rc32 hRed43 hRed32 A
       hA hAlgT hAlg43 hAlg32
   obtain ⟨ER, hERc, hER⟩ := hRC (advRoot P dec4 rep43 rep32 A ET E43 E32 E21)
     (closureR A ET E43 E32 E21 hA h1 h2 h3 h4) fun _ => trivial
@@ -312,6 +318,8 @@ open Ix.Cert.MultiStark (K)
 open Ix.Cert.Aggr
 open Ix.Cert.Aggr.Recursion (ByteNode)
 open IxCCAiur.Compression.KzgPairingSpec
+open IxCCAiur.Compression.ShplonkAgm (HonestAnchorsBls)
+open IxCCAiur.Compression.ShplonkStageKs
 open Ix.Cert.Crypto
 open Polynomial
 
@@ -364,6 +372,7 @@ theorem rootChildrenOf_of_rel {Ω : Type} {S : Setting Ω} {P : ChainParamsBLS12
     obtain rfl := hbind.1 _ _ _ hb hb'
     exact ⟨t, hm, hok⟩⟩
 
+open Ix.Cert.Crypto.KzgAgm (PairingSetting KzgSetting QDlogHard) in
 /-- **Soundness of the compiled L3 chain with the root children (BLS12-381), over one run.**
 As `RunChain.l3_run_chain_children_sound_bn254`, from `l3_run_chain_to_root_sound_bls12381`. -/
 theorem l3_run_chain_children_sound_bls12381 {Ω : Type} [Fintype Ω]
@@ -377,14 +386,21 @@ theorem l3_run_chain_children_sound_bls12381 {Ω : Type} [Fintype Ω]
     (hbind : ClaimsBindingPinned P.claimsBindStmt)
     (dec4 : (Nat → BLS12381Fr) → Data4)
     (bridges : CompilerBridgesBLS12381 key arg P anch dec4)
+    (hHonest : ∀ ω, HonestAnchorsBls P.bp g (anch (arg.setting.srs ω)) (τOf ω))
+    {PS : PairingSetting BLS12381Fr} {D : ℕ} (Kz : KzgSetting arg.setting PS D)
+    (hτ : ∀ ω, Kz.τOf ω = τOf ω)
+    {BudQ : ℕ → (arg.setting.SRS → OracleComp arg.setting.Q arg.setting.R BLS12381Fr) → Prop}
+    {εQ : ℕ → ℝ} (hQ : QDlogHard Kz BudQ εQ)
     {𝒜T : (terminalKsSpecBls key arg).Adv → Prop} {ℰT : (terminalKsSpecBls key arg).ExtClass}
     {εT : ℝ} (hT : PlonkBsb22KnowledgeSoundBls key arg 𝒜T ℰT εT)
     {𝒜43 : StageClass (ks43BLS12381 arg.setting P anch g τOf)}
-    {ℰ43 : (ks43BLS12381 arg.setting P anch g τOf).ExtClass} {ε43 : ℝ}
-    (h43 : Stage43KnowledgeSoundBLS12381 arg.setting P anch g τOf 𝒜43 ℰ43 ε43)
+    {ℰ43 : (ks43BLS12381 arg.setting P anch g τOf).ExtClass} {εI43 : ℝ}
+    (hI43 : ShplonkIopKnowledgeSound (ks43BLS12381 arg.setting P anch g τOf)
+      (view43BLS12381 arg.setting P anch g τOf hHonest) 𝒜43 ℰ43 εI43)
     {𝒜32 : StageClass (ks32BLS12381 arg.setting P anch g τOf)}
-    {ℰ32 : (ks32BLS12381 arg.setting P anch g τOf).ExtClass} {ε32 : ℝ}
-    (h32 : Stage32KnowledgeSoundBLS12381 arg.setting P anch g τOf 𝒜32 ℰ32 ε32)
+    {ℰ32 : (ks32BLS12381 arg.setting P anch g τOf).ExtClass} {εI32 : ℝ}
+    (hI32 : ShplonkIopKnowledgeSound (ks32BLS12381 arg.setting P anch g τOf)
+      (view32BLS12381 arg.setting P anch g τOf hHonest) 𝒜32 ℰ32 εI32)
     {𝒜21 : StageClass (ks21 arg.setting P)} {ℰ21 : (ks21 arg.setting P).ExtClass} {ε21 : ℝ}
     (h21 : Stage21KnowledgeSound arg.setting P 𝒜21 ℰ21 ε21)
     (dV dA : StarkWire.Digest32Words)
@@ -407,6 +423,16 @@ theorem l3_run_chain_children_sound_bls12381 {Ω : Type} [Fintype Ω]
       ℰ43 (adv43 P dec4 rep43 A' ET) E43 → ℰ32 (adv32 P dec4 rep43 rep32 A' ET E43) E32 →
       ℰ21 (adv21 P dec4 rep43 rep32 A' ET E43 E32) E21 →
       𝒜R (advRoot P dec4 rep43 rep32 A' ET E43 E32 E21))
+    (tA tET tE43 : ℕ) (rc43 rc32 : ReductionCost)
+    (hRed43 : ∀ A' ET, 𝒜 A' → ℰT (advTerminal P A') ET →
+      BudQ (budget43 tA tET rc43 D)
+        (rootReduction Kz (view43BLS12381 arg.setting P anch g τOf hHonest)
+          (adv43 P dec4 rep43 A' ET)).run)
+    (hRed32 : ∀ A' ET E43, 𝒜 A' → ℰT (advTerminal P A') ET →
+      ℰ43 (adv43 P dec4 rep43 A' ET) E43 →
+      BudQ (budget32 tA tET tE43 rc32 D)
+        (rootReduction Kz (view32BLS12381 arg.setting P anch g τOf hHonest)
+          (adv32 P dec4 rep43 rep32 A' ET E43)).run)
     (A : Adversary arg.setting (List UInt8 × List UInt8 × arg.Rep)) (hA : 𝒜 A)
     (hAlgT : ∀ ω, arg.repValid ω ((advTerminal P A).output ω))
     (hAlg43 : ∀ ET, ℰT (advTerminal P A) ET → ∀ ω Q,
@@ -430,10 +456,12 @@ theorem l3_run_chain_children_sound_bls12381 {Ω : Type} [Fintype Ω]
               ((advRoot P dec4 rep43 rep32 A ET E43 E32 E21).output ω).2.1) ∨
           ¬ RootChildrenOf P.sem P.batchClaim P.claimsBindStmt dV dA (A.output ω).1
             (ER ((advRoot P dec4 rep43 rep32 A ET E43 E32 E21).output ω)))) ≤
-      εT + ε43 + ε32 + ε21 + εK + εB + εF + εR := by
+      εQ (budget43 tA tET rc43 D) + εQ (budget32 tA tET tE43 rc32 D) + εT + εI43 + εI32 + ε21 +
+        εK + εB + εF + εR := by
   obtain ⟨ET, E43, E32, E21, h1, h2, h3, h4, hmain⟩ :=
-    l3_run_chain_to_root_sound_bls12381 P anch g τOf hPinned hCfgPol dec4 bridges hT h43 h32 h21
-      hK hB3 hF rep43 rep32 closure A hA hAlgT hAlg43 hAlg32
+    l3_run_chain_to_root_sound_bls12381 P anch g τOf hPinned hCfgPol dec4 bridges hHonest Kz hτ
+      hQ hT hI43 hI32 h21 hK hB3 hF rep43 rep32 closure tA tET tE43 rc43 rc32 hRed43 hRed32 A
+      hA hAlgT hAlg43 hAlg32
   obtain ⟨ER, hERc, hER⟩ := hRC (advRoot P dec4 rep43 rep32 A ET E43 E32 E21)
     (closureR A ET E43 E32 E21 hA h1 h2 h3 h4) fun _ => trivial
   refine ⟨ET, E43, E32, E21, ER, h1, h2, h3, h4, hERc,

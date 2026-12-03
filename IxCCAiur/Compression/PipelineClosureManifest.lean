@@ -37,13 +37,28 @@ def roots : Array Lean.Name := #[
   ``IxCCAiur.Compression.PipelineConsumer.pipeline_old_leaf_closure_contradictory,
   ``IxCCAiur.Compression.PipelineConsumer.pipeline_event_not_trivial,
   ``Ix.Cert.Aggr.RecursionChain.pipeline_consumer_sound,
-  ``Ix.Cert.Aggr.RecursionChain.leaf_consumer_sound]
+  ``Ix.Cert.Aggr.RecursionChain.leaf_consumer_sound,
+  ``IxCCAiur.Compression.ShplonkStageKs.rootReduction_correct,
+  ``IxCCAiur.Compression.ShplonkStageKs.not_qdlog_and_budget_of_binding_break,
+  ``IxCCAiur.Compression.ChainModels.not_qdlog_and_budget43_bn254,
+  ``IxCCAiur.Compression.ChainModels.not_qdlog_and_budget32_bn254,
+  ``IxCCAiur.Compression.ChainModels.not_shplonkIop43_of_false_accept,
+  ``IxCCAiur.Compression.ChainModels.not_shplonkIop32_of_false_accept,
+  ``IxCCAiur.Compression.ChainModels.not_qdlog_and_budget43_bls12381,
+  ``IxCCAiur.Compression.ChainModels.not_qdlog_and_budget32_bls12381,
+  ``IxCCAiur.Compression.ChainModels.shplonkIop43Bls_one,
+  ``IxCCAiur.Compression.ChainModels.shplonkIop43Bls_honest,
+  ``IxCCAiur.Compression.ChainModels.shplonkIop32Bls_one,
+  ``IxCCAiur.Compression.ChainModels.shplonkIop32Bls_honest,
+  ``IxCCAiur.Compression.ChainModels.not_shplonkIop43Bls_of_false_accept,
+  ``IxCCAiur.Compression.ChainModels.not_shplonkIop32Bls_of_false_accept,
+  ``IxCCAiur.Compression.ChainModels.honestAnchorsBls_toy]
 
 /-- The committed text of the manifest, relative to the repository root. -/
 def manifestPath : System.FilePath := "Tests/Fixtures/pipeline-closure-manifest.txt"
 
 /-- The SHA-256 digest of the manifest's text (its lines, each followed by a newline). -/
-def pinnedDigest : String := "aaab290711a1b579ee8eff9568d42b9b872b87819a0bdf37422a88733f1eb7ae"
+def pinnedDigest : String := "2ac92a537baae9cdfde1f8773cd269deddc2a395323ae95d958c4493c92671c3"
 
 open Lean Elab Command in
 elab "#check_closure_manifest" : command =>

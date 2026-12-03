@@ -64,12 +64,14 @@ fixed error `ε`. The compiler-correctness bridge is a separate open Prop
 `ET, E43, E32, E21, ER` in their classes with
 
   `Pr[native terminal verifier accepts (c, proof) ∧ ¬ L3RunConclusionBN254 (anchors ω) c]`
-  `≤ εQ(cost43 tA tET) + εQ(cost32 tA tET tE43) + εT + εI43 + εI32 + ε21 + εR + εK + εB + εF`,
+  `≤ εQ(budget43 tA tET rc43 D) + εQ(budget32 tA tET tE43 rc32 D)`
+  `  + εT + εI43 + εI32 + ε21 + εR + εK + εB + εF`,
 
-where the two `εQ` terms are proved from `q`-DLOG via the AGM pairing step of the SHPLONK
-stages (`ks43BN254_knowledgeSound`, `ks32BN254_knowledgeSound`, through
-`ShplonkStageKs.shplonk_stage_knowledgeSound`), with the root-finding reductions within the
-budgets `cost43 tA tET` and `cost32 tA tET tE43`, and the other terms are heuristic errors.
+where the two `εQ` terms come from `q`-DLOG through the AGM pairing step of the SHPLONK stages
+(`ks43BN254_knowledgeSound`, `ks32BN254_knowledgeSound`, through
+`ShplonkStageKs.shplonk_stage_knowledgeSound`): the reductions are proved correct, and that they
+run within the budgets `budget43 tA tET rc43 D`, `budget32 tA tET tE43 rc32 D` is assumed
+(`hRed43`, `hRed32`). The other terms are heuristic errors.
 -/
 
 set_option autoImplicit false
@@ -97,7 +99,7 @@ open IxCCAiur.Compression.EndToEndChain
 open IxCCAiur.Compression.KzgPairingSpec
 open IxCCAiur.Compression.TerminalChain
   (TerminalToStage4BN254 TerminalToStage4DecBN254 PlonkBsb22KnowledgeSoundWith)
-open IxCCAiur.Compression.ShplonkAgm (AgmRep HonestAnchors)
+open IxCCAiur.Compression.ShplonkAgm (AgmRep HonestAnchors bn254ShplonkCurve honestAnchors_bn254)
 open IxCCAiur.Compression.ShplonkStageKs
 open CompressWrapSpec (CompressWrapAccepted ofUInt8List)
 open Ix.Cert.Crypto
@@ -1097,11 +1099,11 @@ theorem run_chain_core_bn254 {sha256 : List UInt8 → List UInt8} (P : ChainPara
 def view43BN254 {Ω : Type} (S : Setting Ω) (P : ChainParamsBN254)
     (anch : S.SRS → P.bp.G2 × P.bp.G2) (g : P.bp.G1) (τOf : Ω → BN254Fr)
     (hHonest : ∀ ω, HonestAnchors P.bp g (anch (S.srs ω)) (τOf ω)) :
-    ShplonkView (ks43BN254 S P anch g τOf) P.bp P.M where
+    ShplonkView (ks43BN254 S P anch g τOf) (bn254ShplonkCurve P.bp P.M) where
   g := g
   anchors ω := anch (S.srs ω)
   τOf := τOf
-  honest := hHonest
+  honest ω := honestAnchors_bn254 P.M (hHonest ω)
   opening x p := some
     (x.2.1, (KzgWire.readPackedProof KzgWire.bn254CurveParams (uint8ListToByteList p)).proof,
       (KzgWire.readClaims KzgWire.bn254CurveParams (uint8ListToByteList x.2.2.2)).claims)
@@ -1117,11 +1119,11 @@ the stage-2 proof. -/
 def view32BN254 {Ω : Type} (S : Setting Ω) (P : ChainParamsBN254)
     (anch : S.SRS → P.bp.G2 × P.bp.G2) (g : P.bp.G1) (τOf : Ω → BN254Fr)
     (hHonest : ∀ ω, HonestAnchors P.bp g (anch (S.srs ω)) (τOf ω)) :
-    ShplonkView (ks32BN254 S P anch g τOf) P.bp P.M where
+    ShplonkView (ks32BN254 S P anch g τOf) (bn254ShplonkCurve P.bp P.M) where
   g := g
   anchors ω := anch (S.srs ω)
   τOf := τOf
-  honest := hHonest
+  honest ω := honestAnchors_bn254 P.M (hHonest ω)
   opening x p := some
     (x.2.1, (KzgWire.readPackedProof KzgWire.bn254CurveParams (uint8ListToByteList p)).proof,
       (KzgWire.readClaims KzgWire.bn254CurveParams (uint8ListToByteList x.2.2.2.2.2)).claims)
@@ -1170,6 +1172,23 @@ theorem ks32BN254_knowledgeSound {Ω : Type} [Fintype Ω] (S : Setting Ω) (P : 
     (hRed : ∀ A, 𝒜 A → BudQ tQ (rootReduction Kz (view32BN254 S P anch g τOf hHonest) A).run) :
     Stage32KnowledgeSoundBN254 S P anch g τOf 𝒜 ℰ (εQ tQ + εI) :=
   shplonk_stage_knowledgeSound _ _ Kz hτ hQ hI tQ hRed
+
+/-! ## Budgets of the `q`-DLOG reductions
+
+Lean has no model of running time: the `q`-DLOG assumption `QDlogHard Kz BudQ εQ` is stated for
+an abstract budget predicate `BudQ`, and the hypotheses `hRed43`, `hRed32` of the run-chain
+theorems, that the two reductions satisfy `BudQ` at the budgets below, are the only statements
+about running time. -/
+
+/-- The budget of the stage-4 → stage-3 reduction: the top adversary's budget `tA`, the terminal
+extractor's budget `tET`, and the reduction's own work (`ReductionCost.total`) for SHPLONK
+polynomials of degree at most `D + 1` over a setup of degree `D`. -/
+def budget43 (tA tET : ℕ) (rc : ReductionCost) (D : ℕ) : ℕ := tA + tET + rc.total (D + 1)
+
+/-- The budget of the stage-3 → stage-2 reduction: `tA`, `tET`, the stage-4 → stage-3
+extractor's budget `tE43`, and the reduction's own work. -/
+def budget32 (tA tET tE43 : ℕ) (rc : ReductionCost) (D : ℕ) : ℕ :=
+  tA + tET + tE43 + rc.total (D + 1)
 
 /-! ## The composed adversaries -/
 
@@ -1379,14 +1398,16 @@ terminal verifier accepts while either a non-root conjunct of the chain conclusi
 rejects the output of the root adversary built from those extractors (`(ksRoot …).verify` on
 `advRoot …`, i.e. `AcceptRoot`) is at most
 
-  `εQ (cost43 tA tET) + εQ (cost32 tA tET tE43)` (proved: `q`-DLOG via the AGM SHPLONK pairing
-  step)
+  `εQ (budget43 tA tET rc43 D) + εQ (budget32 tA tET tE43 rc32 D)` (`q`-DLOG through the
+  proved AGM SHPLONK pairing step; the reductions within budget is the hypothesis `hRed*`)
   `+ εT + εI43 + εI32 + ε21` (heuristic: native terminal and the crossings below the root)
   `+ εK + εB + εF` (heuristic: the two BLAKE3 collision terms and the fold challenge).
 
 `tA`, `tET`, `tE43` are budgets with the intended reading `𝒜 ⊆ time ≤ tA`, `ℰT ⊆ time ≤ tET`,
-`ℰ43 ⊆ time ≤ tE43`; `cost43 tA tET` and `cost32 tA tET tE43` bound the running times of the
-`q`-DLOG root-finding reductions on `adv43` and `adv32` (hypotheses `hRed43`, `hRed32`). The
+`ℰ43 ⊆ time ≤ tE43`; `rc43`, `rc32` are the reductions' own work. The hypotheses `hRed43`,
+`hRed32` state that the `q`-DLOG reductions on `adv43` and `adv32` satisfy the budget predicate at
+`budget43 tA tET rc43 D` and `budget32 tA tET tE43 rc32 D`; they are the only statements about
+running time. The
 root crossing is left to an assumption on `ksRoot`'s verifier stated by the caller. -/
 theorem l3_run_chain_to_root_sound_bn254 {Ω : Type} [Fintype Ω]
     {sha256 : List UInt8 → List UInt8}
@@ -1428,14 +1449,14 @@ theorem l3_run_chain_to_root_sound_bn254 {Ω : Type} [Fintype Ω]
     {𝒜 : Adversary arg.setting (List UInt8 × List UInt8 × arg.Rep) → Prop}
     (closure : ChainClosureToRootBN254 P dec4 rep43 rep32 𝒜 𝒜T ℰT 𝒜43 ℰ43 𝒜32 ℰ32 𝒜21 ℰ21
       𝒜K 𝒜B 𝒜F)
-    (tA tET tE43 : ℕ) (cost43 : ℕ → ℕ → ℕ) (cost32 : ℕ → ℕ → ℕ → ℕ)
+    (tA tET tE43 : ℕ) (rc43 rc32 : ReductionCost)
     (hRed43 : ∀ A' ET, 𝒜 A' → ℰT (advTerminal P A') ET →
-      BudQ (cost43 tA tET)
+      BudQ (budget43 tA tET rc43 D)
         (rootReduction Kz (view43BN254 arg.setting P anch g τOf hHonest)
           (adv43 P dec4 rep43 A' ET)).run)
     (hRed32 : ∀ A' ET E43, 𝒜 A' → ℰT (advTerminal P A') ET →
       ℰ43 (adv43 P dec4 rep43 A' ET) E43 →
-      BudQ (cost32 tA tET tE43)
+      BudQ (budget32 tA tET tE43 rc32 D)
         (rootReduction Kz (view32BN254 arg.setting P anch g τOf hHonest)
           (adv32 P dec4 rep43 rep32 A' ET E43)).run)
     (A : Adversary arg.setting (List UInt8 × List UInt8 × arg.Rep)) (hA : 𝒜 A)
@@ -1458,14 +1479,16 @@ theorem l3_run_chain_to_root_sound_bn254 {Ω : Type} [Fintype Ω]
           (ksRoot arg.setting P).verify ω
             ((advRoot P dec4 rep43 rep32 A ET E43 E32 E21).output ω).1
             ((advRoot P dec4 rep43 rep32 A ET E43 E32 E21).output ω).2.1)) ≤
-      εQ (cost43 tA tET) + εQ (cost32 tA tET tE43) + εT + εI43 + εI32 + ε21 + εK + εB + εF := by
+      εQ (budget43 tA tET rc43 D) + εQ (budget32 tA tET tE43 rc32 D) + εT + εI43 + εI32 + ε21 +
+        εK + εB + εF := by
   -- Terminal
   obtain ⟨ET, hETc, hET⟩ := hT (advTerminal P A) (closure.terminal A hA) hAlgT
   -- Stage 4 → stage 3: proved pairing step plus the heuristic IOP step
   have hKS43 := ks43BN254_knowledgeSound arg.setting P anch g τOf hHonest Kz hτ hQ
     (𝒜 := fun B => 𝒜43 B ∧
-      BudQ (cost43 tA tET) (rootReduction Kz (view43BN254 arg.setting P anch g τOf hHonest) B).run)
-    (ℰ := ℰ43) (fun B hB hAlg => hI43 B hB.1 hAlg) (cost43 tA tET) (fun _ hB => hB.2)
+      BudQ (budget43 tA tET rc43 D)
+        (rootReduction Kz (view43BN254 arg.setting P anch g τOf hHonest) B).run)
+    (ℰ := ℰ43) (fun B hB hAlg => hI43 B hB.1 hAlg) (budget43 tA tET rc43 D) (fun _ hB => hB.2)
   obtain ⟨E43, hE43c, hE43⟩ := hKS43 (adv43 P dec4 rep43 A ET)
     ⟨closure.stage43 A ET hA hETc, hRed43 A ET hA hETc⟩
     (fun ω => by
@@ -1475,9 +1498,9 @@ theorem l3_run_chain_to_root_sound_bn254 {Ω : Type} [Fintype Ω]
   -- Stage 3 → stage 2: proved pairing step plus the heuristic IOP step
   have hKS32 := ks32BN254_knowledgeSound arg.setting P anch g τOf hHonest Kz hτ hQ
     (𝒜 := fun B => 𝒜32 B ∧
-      BudQ (cost32 tA tET tE43)
+      BudQ (budget32 tA tET tE43 rc32 D)
         (rootReduction Kz (view32BN254 arg.setting P anch g τOf hHonest) B).run)
-    (ℰ := ℰ32) (fun B hB hAlg => hI32 B hB.1 hAlg) (cost32 tA tET tE43) (fun _ hB => hB.2)
+    (ℰ := ℰ32) (fun B hB hAlg => hI32 B hB.1 hAlg) (budget32 tA tET tE43 rc32 D) (fun _ hB => hB.2)
   obtain ⟨E32, hE32c, hE32⟩ := hKS32 (adv32 P dec4 rep43 rep32 A ET E43)
     ⟨closure.stage32 A ET E43 hA hETc hE43c, hRed32 A ET E43 hA hETc hE43c⟩
     (fun ω => by
@@ -1610,8 +1633,9 @@ limbs of `S = pol.terminalDigest pin c` with the pinned key bytes) while the cha
 `L3RunConclusionBN254` (stages 4, 3, 2, 1 and the root aggregation statement bound to `c`) fails
 for the setup anchors of the sample point is at most
 
-  `εQ (cost43 tA tET) + εQ (cost32 tA tET tE43)` (proved: `q`-DLOG via the AGM SHPLONK pairing
-  step at stages 4 → 3 and 3 → 2)
+  `εQ (budget43 tA tET rc43 D) + εQ (budget32 tA tET tE43 rc32 D)` (`q`-DLOG through the
+  proved AGM SHPLONK pairing step at stages 4 → 3 and 3 → 2, with the reductions within budget
+  as hypotheses)
   `+ εT + εI43 + εI32 + ε21 + εR` (heuristic: one per in-circuit crossing and the native
   terminal)
   `+ εK + εB + εF` (heuristic: the two BLAKE3 collision terms and the fold challenge).
@@ -1625,9 +1649,11 @@ Hypotheses:
   concrete-hash verifiers, each for its adversary class, extractor class and error;
 * `closure`: each composed adversary of `A` with extractors in the previous extractor classes
   lies in the class of its assumption;
-* `tA tET tE43`, `cost43`, `cost32`, `hRed43`, `hRed32`: budgets (intended reading: `𝒜`, `ℰT`,
-  `ℰ43` within time `tA`, `tET`, `tE43`) and the `q`-DLOG root-finding reductions of the
-  composed stage adversaries within the budgets `cost43 tA tET`, `cost32 tA tET tE43`;
+* `tA tET tE43`, `rc43`, `rc32`, `hRed43`, `hRed32`: budgets (intended reading: `𝒜`, `ℰT`,
+  `ℰ43` within time `tA`, `tET`, `tE43`), the reductions' own work, and the hypothesis that the
+  `q`-DLOG reductions of the composed stage adversaries satisfy the budget predicate at
+  `budget43 tA tET rc43 D`, `budget32 tA tET tE43 rc32 D` (the only statements about running
+  time; the reductions' correctness is proved, `ShplonkStageKs.rootReduction_correct`);
 * `hAlgT`, `hAlg43`, `hAlg32`: the algebraic representations of the run are correct for
   extractors in the classes. -/
 theorem l3_run_chain_sound_bn254 {Ω : Type} [Fintype Ω] {sha256 : List UInt8 → List UInt8}
@@ -1671,14 +1697,14 @@ theorem l3_run_chain_sound_bn254 {Ω : Type} [Fintype Ω] {sha256 : List UInt8 �
     {𝒜 : Adversary arg.setting (List UInt8 × List UInt8 × arg.Rep) → Prop}
     (closure : ChainClosureBN254 P dec4 rep43 rep32 𝒜 𝒜T ℰT 𝒜43 ℰ43 𝒜32 ℰ32 𝒜21 ℰ21 𝒜R
       𝒜K 𝒜B 𝒜F)
-    (tA tET tE43 : ℕ) (cost43 : ℕ → ℕ → ℕ) (cost32 : ℕ → ℕ → ℕ → ℕ)
+    (tA tET tE43 : ℕ) (rc43 rc32 : ReductionCost)
     (hRed43 : ∀ A' ET, 𝒜 A' → ℰT (advTerminal P A') ET →
-      BudQ (cost43 tA tET)
+      BudQ (budget43 tA tET rc43 D)
         (rootReduction Kz (view43BN254 arg.setting P anch g τOf hHonest)
           (adv43 P dec4 rep43 A' ET)).run)
     (hRed32 : ∀ A' ET E43, 𝒜 A' → ℰT (advTerminal P A') ET →
       ℰ43 (adv43 P dec4 rep43 A' ET) E43 →
-      BudQ (cost32 tA tET tE43)
+      BudQ (budget32 tA tET tE43 rc32 D)
         (rootReduction Kz (view32BN254 arg.setting P anch g τOf hHonest)
           (adv32 P dec4 rep43 rep32 A' ET E43)).run)
     (A : Adversary arg.setting (List UInt8 × List UInt8 × arg.Rep)) (hA : 𝒜 A)
@@ -1699,11 +1725,12 @@ theorem l3_run_chain_sound_bn254 {Ω : Type} [Fintype Ω] {sha256 : List UInt8 �
           (terminalPublics (P.pol.terminalDigest P.manifest.rootKeyPin (A.output ω).1))
           (A.output ω).2.1 ∧
         ¬ L3RunConclusionBN254 P (anch (arg.setting.srs ω)) (A.output ω).1) ≤
-      εQ (cost43 tA tET) + εQ (cost32 tA tET tE43) + εT + εI43 + εI32 + ε21 + εR + εK + εB + εF := by
+      εQ (budget43 tA tET rc43 D) + εQ (budget32 tA tET tE43 rc32 D) + εT + εI43 + εI32 + ε21 +
+        εR + εK + εB + εF := by
   obtain ⟨ET, E43, E32, E21, hETc, hE43c, hE32c, hE21c, hmain⟩ :=
     l3_run_chain_to_root_sound_bn254 P anch g τOf hPinned hCfgPol dec4 bridges hHonest Kz hτ hQ
       hT hI43 hI32 h21 hK hB3 hF rep43 rep32 closure.toChainClosureToRootBN254 tA tET tE43
-      cost43 cost32 hRed43 hRed32 A hA hAlgT hAlg43 hAlg32
+      rc43 rc32 hRed43 hRed32 A hA hAlgT hAlg43 hAlg32
   obtain ⟨ER, hERc, hER⟩ := hR (advRoot P dec4 rep43 rep32 A ET E43 E32 E21)
     (closure.root A ET E43 E32 E21 hA hETc hE43c hE32c hE21c) (fun _ => trivial)
   refine ⟨ET, E43, E32, E21, ER, hETc, hE43c, hE32c, hE21c, hERc, ?_⟩
@@ -1749,7 +1776,7 @@ open Ix.Cert.Crypto.KzgAgm (PairingSetting KzgSetting QDlogHard) in
 such that the probability that the native terminal verifier accepts while the chain conclusion
 fails is at most
 
-  `(cost43 tA tET + cost32 tA tET tE43) / 2^100 + (εT + εI43 + εI32 + ε21 + εR) + (εK + εB + εF)`.
+  `(budget43 tA tET rc43 D + budget32 tA tET tE43 rc32 D) / 2^100 + (εT + εI43 + εI32 + ε21 + εR) + (εK + εB + εF)`.
 
 The first term is the proved part (AGM SHPLONK pairing step from `q`-DLOG at stages 4 → 3 and
 3 → 2, with the 100-bit level a cryptanalytic estimate for the setup). The other terms are the
@@ -1797,14 +1824,14 @@ theorem l3_run_chain_sound_bn254_bits {Ω : Type} [Fintype Ω] {sha256 : List UI
     {𝒜 : Adversary arg.setting (List UInt8 × List UInt8 × arg.Rep) → Prop}
     (closure : ChainClosureBN254 P dec4 rep43 rep32 𝒜 𝒜T ℰT 𝒜43 ℰ43 𝒜32 ℰ32 𝒜21 ℰ21 𝒜R
       𝒜K 𝒜B 𝒜F)
-    (tA tET tE43 : ℕ) (cost43 : ℕ → ℕ → ℕ) (cost32 : ℕ → ℕ → ℕ → ℕ)
+    (tA tET tE43 : ℕ) (rc43 rc32 : ReductionCost)
     (hRed43 : ∀ A' ET, 𝒜 A' → ℰT (advTerminal P A') ET →
-      BudQ (cost43 tA tET)
+      BudQ (budget43 tA tET rc43 D)
         (rootReduction Kz (view43BN254 arg.setting P anch g τOf hHonest)
           (adv43 P dec4 rep43 A' ET)).run)
     (hRed32 : ∀ A' ET E43, 𝒜 A' → ℰT (advTerminal P A') ET →
       ℰ43 (adv43 P dec4 rep43 A' ET) E43 →
-      BudQ (cost32 tA tET tE43)
+      BudQ (budget32 tA tET tE43 rc32 D)
         (rootReduction Kz (view32BN254 arg.setting P anch g τOf hHonest)
           (adv32 P dec4 rep43 rep32 A' ET E43)).run)
     (A : Adversary arg.setting (List UInt8 × List UInt8 × arg.Rep)) (hA : 𝒜 A)
@@ -1825,15 +1852,15 @@ theorem l3_run_chain_sound_bn254_bits {Ω : Type} [Fintype Ω] {sha256 : List UI
           (terminalPublics (P.pol.terminalDigest P.manifest.rootKeyPin (A.output ω).1))
           (A.output ω).2.1 ∧
         ¬ L3RunConclusionBN254 P (anch (arg.setting.srs ω)) (A.output ω).1) ≤
-      ((cost43 tA tET : ℝ) + cost32 tA tET tE43) / 2 ^ 100 + (εT + εI43 + εI32 + ε21 + εR) +
+      ((budget43 tA tET rc43 D : ℝ) + budget32 tA tET tE43 rc32 D) / 2 ^ 100 + (εT + εI43 + εI32 + ε21 + εR) +
         (εK + εB + εF) := by
   obtain ⟨ET, E43, E32, E21, ER, h1, h2, h3, h4, h5, hmain⟩ :=
     l3_run_chain_sound_bn254 P anch g τOf hPinned hCfgPol dec4 bridges hHonest Kz hτ hQ hT hI43
-      hI32 h21 hR hK hB3 hF rep43 rep32 closure tA tET tE43 cost43 cost32 hRed43 hRed32 A hA
+      hI32 h21 hR hK hB3 hF rep43 rep32 closure tA tET tE43 rc43 rc32 hRed43 hRed32 A hA
       hAlgT hAlg43 hAlg32
   refine ⟨ET, E43, E32, E21, ER, h1, h2, h3, h4, h5, ?_⟩
-  have h2' : (cost43 tA tET : ℝ) / 2 ^ 100 + (cost32 tA tET tE43 : ℝ) / 2 ^ 100 =
-      ((cost43 tA tET : ℝ) + cost32 tA tET tE43) / 2 ^ 100 := by
+  have h2' : (budget43 tA tET rc43 D : ℝ) / 2 ^ 100 + (budget32 tA tET tE43 rc32 D : ℝ) / 2 ^ 100 =
+      ((budget43 tA tET rc43 D : ℝ) + budget32 tA tET tE43 rc32 D) / 2 ^ 100 := by
     ring
   linarith
 

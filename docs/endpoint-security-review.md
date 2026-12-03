@@ -500,11 +500,14 @@ reciprocity, which are not in Mathlib.
 - An explicit root-finding reduction then outputs `τ`.
 - The batched form used by SHPLONK is `kzg_agm_linear_extract`.
 
-**Packed-SHPLONK extraction** (`verifyPacked_agm_extract`): an accepted
-`verifyPacked` run whose deferred pair passes the pairing check against honest
-anchors either makes `τ` a root of a nonzero polynomial (a `q`-DLOG solution)
-or makes the SHPLONK opening an exact polynomial identity among the extracted
-polynomials. The step from that identity to the claimed evaluations and the
+**Packed-SHPLONK extraction** (`ShplonkCurve.shplonkPolyOf_root`, curve-generic,
+instantiated for BN254 and BLS12-381): the terms of the deferred pair of an
+accepted `verifyPacked` run are computed from the key, proof and claims
+(`ShplonkTerms.verifyPackedTerms`, `verifyPacked_terms_sound`); with honest
+anchors and algebraic representations, `τ` is a root of the resulting SHPLONK
+polynomial. Either that polynomial is nonzero (`rootReduction_correct`: the
+reduction outputs `τ`, a `q`-DLOG solution) or the SHPLONK opening is an exact
+polynomial identity among the extracted polynomials. The step from that identity to the claimed evaluations and the
 circuit witness is not proved.
 
 **Pairing arithmetic** (`millerLoop2_factor`, `millerLoop2Binary_factor`):
@@ -573,24 +576,24 @@ statement.
 - **Failure events.** Every failure event is an event of the run: an extractor
   failure on a composed adversary's output, a collision among the values the
   run produced, or the run's fold challenge landing in the bad set.
-- **Reduction to `q`-DLOG.** At the BN254 stages 4 → 3 and 3 → 2, the AGM pairing step of
-  the packed-SHPLONK opening is proved to reduce to `q`-DLOG
-  (`shplonk_stage_extract`, `ks43BN254_knowledgeSound`,
-  `ks32BN254_knowledgeSound`); its error `εQ(cost43 tA tET)`, `εQ(cost32 tA tET tE43)` appears
-  as its own term. The reduction is proved; that it runs within the budget is the unproved
-  hypothesis `hRed43`/`hRed32` (abstract cost functions of the adversary's and the class
-  extractors' budgets; the root finder and the SHPLONK term decomposition are classical
-  definitions in Lean). So the term is not a proved figure
+- **Reduction to `q`-DLOG.** At stages 4 → 3 and 3 → 2, for BN254 and for BLS12-381, the
+  AGM pairing step of the packed-SHPLONK opening reduces to `q`-DLOG. What is proved:
+  the reduction `rootReduction` is a definition whose output is determined by the setup, the
+  adversary's output and its representation (computable opening terms; `kzgRootFinder` is
+  uniquely specified, `kzgRootFinder_unique`); it is correct (`rootReduction_correct`) and
+  the extractor's failure probability is at most its success probability plus the IOP event
+  (`shplonk_stage_fail_le`), with no running-time hypothesis. What is assumed: `QDlogHard`
+  for the setup of each curve, and the budget statement `hRed43`/`hRed32` that the
+  reductions run within `tA + tET + rc43.total (D + 1)` and
+  `tA + tET + tE43 + rc32.total (D + 1)` (adversary and extractor budgets plus the
+  reduction's own work). Lean has no model of running time; this is the only statement
+  about it. The terms `εQ(budget43 …)`, `εQ(budget32 …)` are therefore not proved figures
   (`docs/recursion-soundness.md` §12, "The `q`-DLOG terms").
-  For BLS12-381 this reduction is not formalised: KZG binding is proved
-  (`bls12381_kzg_endpoint_binding`), but the packed-SHPLONK stage reduction is
-  BN254-only, so the BLS12-381 stage errors are heuristic in full.
 - **Heuristic assumptions**, each a `Prop` with an adversary class `𝒜`, an
   extractor class `ℰ` (`KnowledgeSoundWith`; intended reading: extractors efficient given the
   adversary) and a fixed error `ε`, about a verifier that evaluates a concrete hash:
   `PlonkBsb22KnowledgeSoundWith` / `PlonkBsb22KnowledgeSoundBls` (native terminal, SHA-256),
-  `ShplonkIopKnowledgeSound` (BN254 IOP step at 4 → 3 and 3 → 2),
-  `Stage43KnowledgeSoundBLS12381`, `Stage32KnowledgeSoundBLS12381`,
+  `ShplonkIopKnowledgeSound` (IOP step at 4 → 3 and 3 → 2, both curves),
   `Stage21KnowledgeSound`, `RootKnowledgeSound`, `KzgBlake3CollisionResistant`,
   `Blake3CollisionResistant`, `FoldChallengeBound{BN254,BLS12381}`.
 - **Closure.** Each composed adversary is defined as the top adversary followed by
@@ -615,14 +618,14 @@ The `_bits` theorems state
 
 | Endpoint | Bound (`_bits`) |
 |---|---|
-| BN254 | `(cost43 tA tET + cost32 tA tET tE43)/2^100 + (εT + εI43 + εI32 + ε21 + εR) + (εK + εB + εF)` |
-| BLS12-381 | `(tQ43 + tQ32)/2^113 + (εT + εI43 + εI32 + ε21 + εR) + (εK + εB + εF)`, where for BLS12-381 the first term is part of the stage assumptions |
+| BN254 | `(budget43 tA tET rc43 D + budget32 tA tET tE43 rc32 D)/2^100 + (εT + εI43 + εI32 + ε21 + εR) + (εK + εB + εF)` |
+| BLS12-381 | `(budget43 tA tET rc43 D + budget32 tA tET tE43 rc32 D)/2^113 + (εT + εI43 + εI32 + ε21 + εR) + (εK + εB + εF)` (`l3_run_chain_sound_bls12381_bits`; the pipeline theorem has no `_bits` form for BLS12-381) |
 
 Per term:
 
 | Term | Proved (model) | Assumed heuristic level |
 |---|---|---|
-| `εQ(cost43 …)`, `εQ(cost32 …)`: KZG/SHPLONK pairing step at stages 4 → 3, 3 → 2 | AGM + `q`-DLOG: `t/2^100` (BN254, `QDlogHard`, proved reduction under the unproved budget hypotheses `hRed43`, `hRed32`); BLS12-381: KZG binding at `t/2^113` is proved, the SHPLONK stage reduction is not formalised | — (BLS12-381: `t/2^113`, inside the stage assumption) |
+| `εQ(budget43 …)`, `εQ(budget32 …)`: KZG/SHPLONK pairing step at stages 4 → 3, 3 → 2 | AGM: reduction to `q`-DLOG and its correctness proved, both curves | `q`-DLOG hardness (`QDlogHard`; estimate `t/2^100` BN254, `t/2^113` BLS12-381) and the budget statement `hRed43`, `hRed32` |
 | `εT`: native terminal PLONK | — | `t/2^100` (BN254), `t/2^113` (BLS12-381) |
 | `εI43`, `εI32`: SHPLONK IOP step, in-circuit | — | `(t+1)·d/r` |
 | `ε21`: stage-2 STARK verification of stage 1, in-circuit (two-layer policy) | — | the CertiFRI single-proof figure, `(3/4)·t/2^128 + (3/2)·t²/2^256` (about 127.3 bits at 32-byte BLAKE3) |
@@ -643,8 +646,8 @@ What this means:
 - CertiFRI's random-oracle theorem covers only a natively verified proof. No
   STARK proof in this chain is natively verified.
 - Nothing proved crosses an in-circuit verification. The `q`-DLOG terms of the
-  BN254 SHPLONK pairing steps rest on a proved reduction plus an unproved
-  efficiency hypothesis on it; no term of the wrapped bound is a proved figure.
+  SHPLONK pairing steps (both curves) rest on a proved reduction plus two
+  assumptions, `q`-DLOG hardness and the budget statement; no term of the wrapped bound is a proved figure.
 - The truth of the root statement comes only from `RootKnowledgeSound`, and in
   the two-layer policy also from `Stage21KnowledgeSound`.
 
@@ -672,10 +675,10 @@ fixture:**
 - the manifest pin (`ManifestPinned`; only a toy manifest inhabits it);
 - the compiler bridges `CompilerBridgesBN254`, `CompilerBridgesBLS12381`;
 - the adversary and extractor classes and their closure, and the `q`-DLOG
-  budget hypotheses `hRed43`, `hRed32`;
+  budget statement `hRed43`, `hRed32` (both curves);
 - `ClaimsBindingPinned` (root claims bytes and aggregation statements determine each other);
 - the AGM representation hypotheses;
-- `HonestAnchors` (setup honesty);
+- `HonestAnchors`, `HonestAnchorsBls` (setup honesty);
 - the heuristic assumptions above and `QDlogHard`.
 
 The verifier enforces the statement digest and its limbs, the SHA-256 pin of

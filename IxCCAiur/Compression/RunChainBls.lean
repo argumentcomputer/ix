@@ -22,17 +22,27 @@ closure hypotheses (`ChainClosureBLS12381`) range over extractors in the previou
 classes only. The terminal witness is decoded into the stage-4 data by `dec4`, part of the open
 compiler bridge (`TerminalToStage4DecBLS12381`).
 
-The packed-SHPLONK stages are named assumptions here (`ks43BLS12381`, `ks32BLS12381`, with AGM
-representations over the setup, `AgmRepBls`); the algebraic-group-model reduction of the
-pairing step to `q`-DLOG is formalised for BN254 only (`ShplonkStageKs`). As in `RunChain`,
-every assumption about a verifier that evaluates a concrete hash is a heuristic assumption
-stated against an adversary class and an extractor class with a fixed error, and the compiler
-bridge is a separate open Prop (`CompilerBridgesBLS12381`).
+The packed-SHPLONK stages have the structure of `RunChain`: the pairing step is reduced to
+`q`-DLOG on the BLS12-381 setup in the algebraic group model (`ShplonkStageKs` over the curve
+`bls12381ShplonkCurve`), and the IOP step is the heuristic assumption `ShplonkIopKnowledgeSound`
+(`ks43BLS12381_knowledgeSound`, `ks32BLS12381_knowledgeSound`). Every other assumption about a
+verifier that evaluates a concrete hash is a heuristic assumption stated against an adversary
+class and an extractor class with a fixed error, and the compiler bridge is a separate open Prop
+(`CompilerBridgesBLS12381`).
+
+**Proved, assumed, running time.** The `q`-DLOG reduction of each SHPLONK stage
+(`ShplonkStageKs.rootReduction`) is a definition, and its correctness is proved
+(`ShplonkStageKs.rootReduction_correct`, with no hypothesis about running time). `q`-DLOG
+hardness of the BLS12-381 setup is assumed (`QDlogHard Kz BudQ εQ`). Lean cannot express running
+time: the hypotheses `hRed43`, `hRed32`, that the two reductions satisfy the budget predicate
+`BudQ` at `RunChain.budget43 tA tET rc43 D` and `RunChain.budget32 tA tET tE43 rc32 D`, are the
+only assumptions about running time.
 
 `l3_run_chain_sound_bls12381`: there are extractors in the classes of the crossings with
 
   `Pr[native terminal verifier accepts (c, proof) ∧ ¬ L3RunConclusionBLS12381 (anchors ω) c]`
-  `≤ εT + ε43 + ε32 + ε21 + εR + εK + εB + εF`.
+  `≤ εQ(budget43 tA tET rc43 D) + εQ(budget32 tA tET tE43 rc32 D)`
+  `  + εT + εI43 + εI32 + ε21 + εR + εK + εB + εF`.
 -/
 
 set_option autoImplicit false
@@ -60,6 +70,9 @@ open Ix.Cert.Aggr
 open IxCCAiur.Compression.EndToEndChain
 open IxCCAiur.Compression.KzgPairingSpec
 open CompressWrapSpec (CompressWrapAccepted ofUInt8List)
+open IxCCAiur.Compression.ShplonkAgm
+  (HonestAnchorsBls bls12381ShplonkCurve honestAnchors_bls12381 agmRep_bls12381)
+open IxCCAiur.Compression.ShplonkStageKs
 open Ix.Cert.Crypto
 open Polynomial
 
@@ -510,34 +523,95 @@ def ksRoot {Ω : Type} (S : Setting Ω) (P : ChainParamsBLS12381) : KsSpec Ω wh
 /-- Adversary classes for a stage argument `K`. -/
 abbrev StageClass {Ω : Type} (K : KsSpec Ω) : Type := K.Adv → Prop
 
-/-- **Named assumption (heuristic assumption about the concrete-hash verifier): the stage-4 →
-stage-3 packed-SHPLONK step (BLS12-381).**
-What is extracted, by an extractor of the class `ℰ`: for the stage-3 proof that stage 4 accepted
-(`verifyAccumulatorV1` and both pairing checks), the stage-3 data (key, key digest, stage index
-and input bytes) of a compiled stage-3 witness (`IxccKzgStepV1Stage…`) whose output accumulator
-is the predecessor stage 4 read (`Carry43…`). The verifier is the pure port of the shipped
-stage-4 program with the concrete BLAKE3 transcript; `ω` supplies only the setup anchors.
-Setting: algebraic group model over the stage setup (representations `rep`), setup from a
-ceremony with one honest contributor. Unlike BN254, the reduction of the pairing step to
-`q`-DLOG is not formalised for BLS12-381, so the whole error is part of the heuristic
-assumption. -/
-def Stage43KnowledgeSoundBLS12381 {Ω : Type} [Fintype Ω] (S : Setting Ω) (P : ChainParamsBLS12381)
+/-- The stage-4 → stage-3 step as a packed-SHPLONK opening over BLS12-381:
+`verifyAccumulatorV1` runs `verifyPacked` on the stage-3 proof, and the current pair is its
+deferred pair. The anchors are honest for a generator `g` in the prime-order subgroup
+(`hHonest`), and a representation `AgmRepBls` (stated with the pairing's scalar multiplication)
+is a representation over the curve (`agmRep_bls12381`). -/
+def view43BLS12381 {Ω : Type} (S : Setting Ω) (P : ChainParamsBLS12381)
     (anch : S.SRS → P.bp.G2 × P.bp.G2) (g : P.bp.G1) (τOf : Ω → BLS12381Fr)
-    (𝒜 : StageClass (ks43BLS12381 S P anch g τOf)) (ℰ : (ks43BLS12381 S P anch g τOf).ExtClass)
-    (ε : ℝ) : Prop :=
-  KnowledgeSoundWith (ks43BLS12381 S P anch g τOf) 𝒜 ℰ ε
+    (hHonest : ∀ ω, HonestAnchorsBls P.bp g (anch (S.srs ω)) (τOf ω)) :
+    ShplonkView (ks43BLS12381 S P anch g τOf) (bls12381ShplonkCurve P.bp P.M) where
+  g := g
+  anchors ω := anch (S.srs ω)
+  τOf := τOf
+  honest ω := honestAnchors_bls12381 P.M (hHonest ω)
+  opening x p := some
+    (x.2.1, (KzgWire.readPackedProof KzgWire.bls12381CurveParams (uint8ListToByteList p)).proof,
+      (KzgWire.readClaims KzgWire.bls12381CurveParams (uint8ListToByteList x.2.2.2)).claims)
+  accepts ω x p hv := by
+    obtain ⟨hok, hpair, _⟩ := hv
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, hvrOk, _, _, _⟩ := verifyAccumulatorV1_sound hok
+    exact ⟨_, rfl, hvrOk, hpair⟩
+  rep r := r
+  rep_valid ω _ h Q := agmRep_bls12381 (hHonest ω).mem (h Q)
 
-/-- **Named assumption (heuristic assumption about the concrete-hash verifier): the stage-3 →
-stage-2 packed-SHPLONK step (BLS12-381).**
-What is extracted, by an extractor of the class `ℰ`: for the stage-2 proof that stage 3 accepted
-(`stepV1` and the pairing check of its deferred pair), the `CompressWrap` bytes verified by a
-compiled `CompressGL` witness over the scalar field on the terminal statement words of the root
-claims. Verifier, setting and reading as `Stage43KnowledgeSoundBLS12381`. -/
-def Stage32KnowledgeSoundBLS12381 {Ω : Type} [Fintype Ω] (S : Setting Ω) (P : ChainParamsBLS12381)
+/-- The stage-3 → stage-2 step as a packed-SHPLONK opening over BLS12-381: `stepV1` runs
+`verifyPacked` on the stage-2 proof. -/
+def view32BLS12381 {Ω : Type} (S : Setting Ω) (P : ChainParamsBLS12381)
     (anch : S.SRS → P.bp.G2 × P.bp.G2) (g : P.bp.G1) (τOf : Ω → BLS12381Fr)
-    (𝒜 : StageClass (ks32BLS12381 S P anch g τOf)) (ℰ : (ks32BLS12381 S P anch g τOf).ExtClass)
-    (ε : ℝ) : Prop :=
-  KnowledgeSoundWith (ks32BLS12381 S P anch g τOf) 𝒜 ℰ ε
+    (hHonest : ∀ ω, HonestAnchorsBls P.bp g (anch (S.srs ω)) (τOf ω)) :
+    ShplonkView (ks32BLS12381 S P anch g τOf) (bls12381ShplonkCurve P.bp P.M) where
+  g := g
+  anchors ω := anch (S.srs ω)
+  τOf := τOf
+  honest ω := honestAnchors_bls12381 P.M (hHonest ω)
+  opening x p := some
+    (x.2.1, (KzgWire.readPackedProof KzgWire.bls12381CurveParams (uint8ListToByteList p)).proof,
+      (KzgWire.readClaims KzgWire.bls12381CurveParams (uint8ListToByteList x.2.2.2.2.2)).claims)
+  accepts ω x p hv := by
+    obtain ⟨hok, hpair⟩ := hv
+    obtain ⟨_, _, _, _, _, _, _, _, _, hvrOk, _, _⟩ := stepV1_sound hok
+    exact ⟨_, rfl, hvrOk, hpair⟩
+  rep r := r
+  rep_valid ω _ h Q := agmRep_bls12381 (hHonest ω).mem (h Q)
+
+open Ix.Cert.Crypto.KzgAgm (PairingSetting KzgSetting QDlogHard) in
+/-- **Stage-4 → stage-3 knowledge soundness from `q`-DLOG and the SHPLONK IOP step
+(BLS12-381).** What an extractor of the class `ℰ` returns: for the stage-3 proof that stage 4
+accepted, the stage-3 data of a compiled stage-3 witness whose output accumulator is the
+predecessor stage 4 read (`Carry43BLS12381`). The pairing step is proved from `q`-DLOG on the
+BLS12-381 setup (`ShplonkStageKs.shplonk_stage_knowledgeSound`); the IOP step is the heuristic
+assumption `ShplonkIopKnowledgeSound` for the class `𝒜` with extractor class `ℰ` and error
+`εI`. -/
+theorem ks43BLS12381_knowledgeSound {Ω : Type} [Fintype Ω] (S : Setting Ω)
+    (P : ChainParamsBLS12381) (anch : S.SRS → P.bp.G2 × P.bp.G2) (g : P.bp.G1)
+    (τOf : Ω → BLS12381Fr) (hHonest : ∀ ω, HonestAnchorsBls P.bp g (anch (S.srs ω)) (τOf ω))
+    {PS : PairingSetting BLS12381Fr} {D : ℕ} (Kz : KzgSetting S PS D)
+    (hτ : ∀ ω, Kz.τOf ω = τOf ω)
+    {BudQ : ℕ → (S.SRS → OracleComp S.Q S.R BLS12381Fr) → Prop} {εQ : ℕ → ℝ}
+    (hQ : QDlogHard Kz BudQ εQ)
+    {𝒜 : StageClass (ks43BLS12381 S P anch g τOf)} {ℰ : (ks43BLS12381 S P anch g τOf).ExtClass}
+    {εI : ℝ}
+    (hI : ShplonkIopKnowledgeSound (ks43BLS12381 S P anch g τOf)
+      (view43BLS12381 S P anch g τOf hHonest) 𝒜 ℰ εI)
+    (tQ : ℕ)
+    (hRed : ∀ A, 𝒜 A →
+      BudQ tQ (rootReduction Kz (view43BLS12381 S P anch g τOf hHonest) A).run) :
+    KnowledgeSoundWith (ks43BLS12381 S P anch g τOf) 𝒜 ℰ (εQ tQ + εI) :=
+  shplonk_stage_knowledgeSound _ _ Kz hτ hQ hI tQ hRed
+
+open Ix.Cert.Crypto.KzgAgm (PairingSetting KzgSetting QDlogHard) in
+/-- **Stage-3 → stage-2 knowledge soundness from `q`-DLOG and the SHPLONK IOP step
+(BLS12-381).** What an extractor of the class `ℰ` returns: for the stage-2 proof that stage 3
+accepted, the `CompressWrap` bytes verified by a compiled `CompressGL` witness over BLS12-381
+`Fr` on the terminal statement words of the root claims. -/
+theorem ks32BLS12381_knowledgeSound {Ω : Type} [Fintype Ω] (S : Setting Ω)
+    (P : ChainParamsBLS12381) (anch : S.SRS → P.bp.G2 × P.bp.G2) (g : P.bp.G1)
+    (τOf : Ω → BLS12381Fr) (hHonest : ∀ ω, HonestAnchorsBls P.bp g (anch (S.srs ω)) (τOf ω))
+    {PS : PairingSetting BLS12381Fr} {D : ℕ} (Kz : KzgSetting S PS D)
+    (hτ : ∀ ω, Kz.τOf ω = τOf ω)
+    {BudQ : ℕ → (S.SRS → OracleComp S.Q S.R BLS12381Fr) → Prop} {εQ : ℕ → ℝ}
+    (hQ : QDlogHard Kz BudQ εQ)
+    {𝒜 : StageClass (ks32BLS12381 S P anch g τOf)} {ℰ : (ks32BLS12381 S P anch g τOf).ExtClass}
+    {εI : ℝ}
+    (hI : ShplonkIopKnowledgeSound (ks32BLS12381 S P anch g τOf)
+      (view32BLS12381 S P anch g τOf hHonest) 𝒜 ℰ εI)
+    (tQ : ℕ)
+    (hRed : ∀ A, 𝒜 A →
+      BudQ tQ (rootReduction Kz (view32BLS12381 S P anch g τOf hHonest) A).run) :
+    KnowledgeSoundWith (ks32BLS12381 S P anch g τOf) 𝒜 ℰ (εQ tQ + εI) :=
+  shplonk_stage_knowledgeSound _ _ Kz hτ hQ hI tQ hRed
 
 /-- **Named assumption (heuristic assumption about the concrete-hash verifier): the stage-2 →
 stage-1 FRI step (two-layer policy).**
@@ -1236,6 +1310,7 @@ structure ChainClosureBLS12381 {Ω : Type} {S : Setting Ω} {R : Type} (P : Chai
 
 /-! ## The run-chain theorem up to the root (BLS12-381 terminal) -/
 
+open Ix.Cert.Crypto.KzgAgm (PairingSetting KzgSetting QDlogHard) in
 /-- **Soundness of the compiled L3 chain up to the root proof (BLS12-381), over one run.**
 
 For an adversary `A` of the top class `𝒜` there are extractors `ET, E43, E32, E21` in the
@@ -1244,7 +1319,10 @@ terminal verifier accepts while either a non-root conjunct of the chain conclusi
 (`L3RunNonRootConclusionBLS12381`) or the root FRI verifier rejects the output of the root
 adversary built from those extractors (`AcceptRoot` on `advRoot …`) is at most
 
-  `εT + ε43 + ε32 + ε21` (heuristic: native terminal and the crossings below the root)
+  `εQ (budget43 tA tET rc43 D) + εQ (budget32 tA tET tE43 rc32 D)` (`q`-DLOG on the BLS12-381
+  setup through the proved AGM SHPLONK pairing step; the reductions within budget is the
+  hypothesis `hRed*`)
+  `+ εT + εI43 + εI32 + ε21` (heuristic: native terminal and the crossings below the root)
   `+ εK + εB + εF` (heuristic: the two BLAKE3 collision terms and the fold challenge). -/
 theorem l3_run_chain_to_root_sound_bls12381 {Ω : Type} [Fintype Ω]
     {sha256 : List UInt8 → List UInt8}
@@ -1256,14 +1334,21 @@ theorem l3_run_chain_to_root_sound_bls12381 {Ω : Type} [Fintype Ω]
       KzgWire.blake3HashWords (uint8ListToByteList P.manifest.policy.encode))
     (dec4 : (Nat → BLS12381Fr) → Data4)
     (bridges : CompilerBridgesBLS12381 key arg P anch dec4)
+    (hHonest : ∀ ω, HonestAnchorsBls P.bp g (anch (arg.setting.srs ω)) (τOf ω))
+    {PS : PairingSetting BLS12381Fr} {D : ℕ} (Kz : KzgSetting arg.setting PS D)
+    (hτ : ∀ ω, Kz.τOf ω = τOf ω)
+    {BudQ : ℕ → (arg.setting.SRS → OracleComp arg.setting.Q arg.setting.R BLS12381Fr) → Prop}
+    {εQ : ℕ → ℝ} (hQ : QDlogHard Kz BudQ εQ)
     {𝒜T : (terminalKsSpecBls key arg).Adv → Prop} {ℰT : (terminalKsSpecBls key arg).ExtClass}
     {εT : ℝ} (hT : PlonkBsb22KnowledgeSoundBls key arg 𝒜T ℰT εT)
     {𝒜43 : StageClass (ks43BLS12381 arg.setting P anch g τOf)}
-    {ℰ43 : (ks43BLS12381 arg.setting P anch g τOf).ExtClass} {ε43 : ℝ}
-    (h43 : Stage43KnowledgeSoundBLS12381 arg.setting P anch g τOf 𝒜43 ℰ43 ε43)
+    {ℰ43 : (ks43BLS12381 arg.setting P anch g τOf).ExtClass} {εI43 : ℝ}
+    (hI43 : ShplonkIopKnowledgeSound (ks43BLS12381 arg.setting P anch g τOf)
+      (view43BLS12381 arg.setting P anch g τOf hHonest) 𝒜43 ℰ43 εI43)
     {𝒜32 : StageClass (ks32BLS12381 arg.setting P anch g τOf)}
-    {ℰ32 : (ks32BLS12381 arg.setting P anch g τOf).ExtClass} {ε32 : ℝ}
-    (h32 : Stage32KnowledgeSoundBLS12381 arg.setting P anch g τOf 𝒜32 ℰ32 ε32)
+    {ℰ32 : (ks32BLS12381 arg.setting P anch g τOf).ExtClass} {εI32 : ℝ}
+    (hI32 : ShplonkIopKnowledgeSound (ks32BLS12381 arg.setting P anch g τOf)
+      (view32BLS12381 arg.setting P anch g τOf hHonest) 𝒜32 ℰ32 εI32)
     {𝒜21 : StageClass (ks21 arg.setting P)} {ℰ21 : (ks21 arg.setting P).ExtClass} {ε21 : ℝ}
     (h21 : Stage21KnowledgeSound arg.setting P 𝒜21 ℰ21 ε21)
     {𝒜K : Adversary arg.setting (KzgWire.ByteList × KzgWire.ByteList) → Prop} {εK : ℝ}
@@ -1279,6 +1364,16 @@ theorem l3_run_chain_to_root_sound_bls12381 {Ω : Type} [Fintype Ω]
     {𝒜 : Adversary arg.setting (List UInt8 × List UInt8 × arg.Rep) → Prop}
     (closure : ChainClosureToRootBLS12381 P dec4 rep43 rep32 𝒜 𝒜T ℰT 𝒜43 ℰ43 𝒜32 ℰ32 𝒜21 ℰ21
       𝒜K 𝒜B 𝒜F)
+    (tA tET tE43 : ℕ) (rc43 rc32 : ReductionCost)
+    (hRed43 : ∀ A' ET, 𝒜 A' → ℰT (advTerminal P A') ET →
+      BudQ (budget43 tA tET rc43 D)
+        (rootReduction Kz (view43BLS12381 arg.setting P anch g τOf hHonest)
+          (adv43 P dec4 rep43 A' ET)).run)
+    (hRed32 : ∀ A' ET E43, 𝒜 A' → ℰT (advTerminal P A') ET →
+      ℰ43 (adv43 P dec4 rep43 A' ET) E43 →
+      BudQ (budget32 tA tET tE43 rc32 D)
+        (rootReduction Kz (view32BLS12381 arg.setting P anch g τOf hHonest)
+          (adv32 P dec4 rep43 rep32 A' ET E43)).run)
     (A : Adversary arg.setting (List UInt8 × List UInt8 × arg.Rep)) (hA : 𝒜 A)
     (hAlgT : ∀ ω, arg.repValid ω ((advTerminal P A).output ω))
     (hAlg43 : ∀ ET, ℰT (advTerminal P A) ET → ∀ ω Q,
@@ -1299,18 +1394,31 @@ theorem l3_run_chain_to_root_sound_bls12381 {Ω : Type} [Fintype Ω]
           (ksRoot arg.setting P).verify ω
             ((advRoot P dec4 rep43 rep32 A ET E43 E32 E21).output ω).1
             ((advRoot P dec4 rep43 rep32 A ET E43 E32 E21).output ω).2.1)) ≤
-      εT + ε43 + ε32 + ε21 + εK + εB + εF := by
+      εQ (budget43 tA tET rc43 D) + εQ (budget32 tA tET tE43 rc32 D) + εT + εI43 + εI32 + ε21 +
+        εK + εB + εF := by
   -- Terminal
   obtain ⟨ET, hETc, hET⟩ := hT (advTerminal P A) (closure.terminal A hA) hAlgT
-  -- Stage 4 → stage 3
-  obtain ⟨E43, hE43c, hE43⟩ := h43 (adv43 P dec4 rep43 A ET) (closure.stage43 A ET hA hETc)
+  -- Stage 4 → stage 3: proved pairing step plus the heuristic IOP step
+  have hKS43 := ks43BLS12381_knowledgeSound arg.setting P anch g τOf hHonest Kz hτ hQ
+    (𝒜 := fun B => 𝒜43 B ∧
+      BudQ (budget43 tA tET rc43 D)
+        (rootReduction Kz (view43BLS12381 arg.setting P anch g τOf hHonest) B).run)
+    (ℰ := ℰ43) (fun B hB hAlg => hI43 B hB.1 hAlg) (budget43 tA tET rc43 D) (fun _ hB => hB.2)
+  obtain ⟨E43, hE43c, hE43⟩ := hKS43 (adv43 P dec4 rep43 A ET)
+    ⟨closure.stage43 A ET hA hETc, hRed43 A ET hA hETc⟩
     (fun ω => by
       show ∀ Q, AgmRepBls P.M g (τOf ω) Q (((adv43 P dec4 rep43 A ET).output ω).2.2 Q)
       erw [adv43_output]
       exact hAlg43 ET hETc ω)
-  -- Stage 3 → stage 2
-  obtain ⟨E32, hE32c, hE32⟩ := h32 (adv32 P dec4 rep43 rep32 A ET E43)
-    (closure.stage32 A ET E43 hA hETc hE43c)
+  -- Stage 3 → stage 2: proved pairing step plus the heuristic IOP step
+  have hKS32 := ks32BLS12381_knowledgeSound arg.setting P anch g τOf hHonest Kz hτ hQ
+    (𝒜 := fun B => 𝒜32 B ∧
+      BudQ (budget32 tA tET tE43 rc32 D)
+        (rootReduction Kz (view32BLS12381 arg.setting P anch g τOf hHonest) B).run)
+    (ℰ := ℰ32) (fun B hB hAlg => hI32 B hB.1 hAlg) (budget32 tA tET tE43 rc32 D)
+    (fun _ hB => hB.2)
+  obtain ⟨E32, hE32c, hE32⟩ := hKS32 (adv32 P dec4 rep43 rep32 A ET E43)
+    ⟨closure.stage32 A ET E43 hA hETc hE43c, hRed32 A ET E43 hA hETc hE43c⟩
     (fun ω => by
       show ∀ Q, AgmRepBls P.M g (τOf ω) Q
         (((adv32 P dec4 rep43 rep32 A ET E43).output ω).2.2 Q)
@@ -1429,16 +1537,24 @@ theorem l3_run_chain_to_root_sound_bls12381 {Ω : Type} [Fintype Ω]
 
 /-! ## The run-chain theorem (BLS12-381 terminal) -/
 
+open Ix.Cert.Crypto.KzgAgm (PairingSetting KzgSetting QDlogHard) in
 /-- **End-to-end soundness of the compiled L3 chain for the shipped `verify_v1` terminal over
 BLS12-381, as a probability over one run.** As `RunChain.l3_run_chain_sound_bn254`: for an
 adversary `A` of the top class there are extractors `ET, E43, E32, E21, ER` in the extractor
 classes of the crossings such that the probability that the native terminal verifier accepts
 while `L3RunConclusionBLS12381` fails is at most
 
-  `εT + ε43 + ε32 + ε21 + εR + εK + εB + εF`,
+  `εQ (budget43 tA tET rc43 D) + εQ (budget32 tA tET tE43 rc32 D)` (`q`-DLOG on the BLS12-381
+  setup through the proved AGM SHPLONK pairing step at stages 4 → 3 and 3 → 2)
+  `+ εT + εI43 + εI32 + ε21 + εR` (heuristic: one per in-circuit crossing and the native
+  terminal)
+  `+ εK + εB + εF` (heuristic: the two BLAKE3 collision terms and the fold challenge).
 
-every term the error of a heuristic assumption (the packed-SHPLONK stages included: the
-reduction of their pairing step to `q`-DLOG is formalised for BN254 only). -/
+The hypotheses are those of the BN254 theorem over BLS12-381: `hHonest` (honest anchors for a
+generator of the prime-order subgroup), `Kz`, `hτ`, `hQ` (the setup shares its trapdoor with a
+`q`-DLOG instance on which `q`-DLOG is hard), `hI43`, `hI32` (the heuristic IOP steps), and
+`hRed43`, `hRed32` (the reductions within the budgets, the only statements about running
+time). -/
 theorem l3_run_chain_sound_bls12381 {Ω : Type} [Fintype Ω] {sha256 : List UInt8 → List UInt8}
     {key : AiurScsTerminalKeyBls sha256} {arg : TerminalArgumentBls Ω}
     (P : ChainParamsBLS12381) (anch : arg.setting.SRS → P.bp.G2 × P.bp.G2)
@@ -1448,14 +1564,21 @@ theorem l3_run_chain_sound_bls12381 {Ω : Type} [Fintype Ω] {sha256 : List UInt
       KzgWire.blake3HashWords (uint8ListToByteList P.manifest.policy.encode))
     (dec4 : (Nat → BLS12381Fr) → Data4)
     (bridges : CompilerBridgesBLS12381 key arg P anch dec4)
+    (hHonest : ∀ ω, HonestAnchorsBls P.bp g (anch (arg.setting.srs ω)) (τOf ω))
+    {PS : PairingSetting BLS12381Fr} {D : ℕ} (Kz : KzgSetting arg.setting PS D)
+    (hτ : ∀ ω, Kz.τOf ω = τOf ω)
+    {BudQ : ℕ → (arg.setting.SRS → OracleComp arg.setting.Q arg.setting.R BLS12381Fr) → Prop}
+    {εQ : ℕ → ℝ} (hQ : QDlogHard Kz BudQ εQ)
     {𝒜T : (terminalKsSpecBls key arg).Adv → Prop} {ℰT : (terminalKsSpecBls key arg).ExtClass}
     {εT : ℝ} (hT : PlonkBsb22KnowledgeSoundBls key arg 𝒜T ℰT εT)
     {𝒜43 : StageClass (ks43BLS12381 arg.setting P anch g τOf)}
-    {ℰ43 : (ks43BLS12381 arg.setting P anch g τOf).ExtClass} {ε43 : ℝ}
-    (h43 : Stage43KnowledgeSoundBLS12381 arg.setting P anch g τOf 𝒜43 ℰ43 ε43)
+    {ℰ43 : (ks43BLS12381 arg.setting P anch g τOf).ExtClass} {εI43 : ℝ}
+    (hI43 : ShplonkIopKnowledgeSound (ks43BLS12381 arg.setting P anch g τOf)
+      (view43BLS12381 arg.setting P anch g τOf hHonest) 𝒜43 ℰ43 εI43)
     {𝒜32 : StageClass (ks32BLS12381 arg.setting P anch g τOf)}
-    {ℰ32 : (ks32BLS12381 arg.setting P anch g τOf).ExtClass} {ε32 : ℝ}
-    (h32 : Stage32KnowledgeSoundBLS12381 arg.setting P anch g τOf 𝒜32 ℰ32 ε32)
+    {ℰ32 : (ks32BLS12381 arg.setting P anch g τOf).ExtClass} {εI32 : ℝ}
+    (hI32 : ShplonkIopKnowledgeSound (ks32BLS12381 arg.setting P anch g τOf)
+      (view32BLS12381 arg.setting P anch g τOf hHonest) 𝒜32 ℰ32 εI32)
     {𝒜21 : StageClass (ks21 arg.setting P)} {ℰ21 : (ks21 arg.setting P).ExtClass} {ε21 : ℝ}
     (h21 : Stage21KnowledgeSound arg.setting P 𝒜21 ℰ21 ε21)
     {𝒜R : StageClass (ksRoot arg.setting P)} {ℰR : (ksRoot arg.setting P).ExtClass} {εR : ℝ}
@@ -1473,6 +1596,16 @@ theorem l3_run_chain_sound_bls12381 {Ω : Type} [Fintype Ω] {sha256 : List UInt
     {𝒜 : Adversary arg.setting (List UInt8 × List UInt8 × arg.Rep) → Prop}
     (closure : ChainClosureBLS12381 P dec4 rep43 rep32 𝒜 𝒜T ℰT 𝒜43 ℰ43 𝒜32 ℰ32 𝒜21 ℰ21 𝒜R
       𝒜K 𝒜B 𝒜F)
+    (tA tET tE43 : ℕ) (rc43 rc32 : ReductionCost)
+    (hRed43 : ∀ A' ET, 𝒜 A' → ℰT (advTerminal P A') ET →
+      BudQ (budget43 tA tET rc43 D)
+        (rootReduction Kz (view43BLS12381 arg.setting P anch g τOf hHonest)
+          (adv43 P dec4 rep43 A' ET)).run)
+    (hRed32 : ∀ A' ET E43, 𝒜 A' → ℰT (advTerminal P A') ET →
+      ℰ43 (adv43 P dec4 rep43 A' ET) E43 →
+      BudQ (budget32 tA tET tE43 rc32 D)
+        (rootReduction Kz (view32BLS12381 arg.setting P anch g τOf hHonest)
+          (adv32 P dec4 rep43 rep32 A' ET E43)).run)
     (A : Adversary arg.setting (List UInt8 × List UInt8 × arg.Rep)) (hA : 𝒜 A)
     (hAlgT : ∀ ω, arg.repValid ω ((advTerminal P A).output ω))
     (hAlg43 : ∀ ET, ℰT (advTerminal P A) ET → ∀ ω Q,
@@ -1491,10 +1624,12 @@ theorem l3_run_chain_sound_bls12381 {Ω : Type} [Fintype Ω] {sha256 : List UInt
           (terminalPublicsBls (P.pol.terminalDigest P.manifest.rootKeyPin (A.output ω).1))
           (A.output ω).2.1 ∧
         ¬ L3RunConclusionBLS12381 P (anch (arg.setting.srs ω)) (A.output ω).1) ≤
-      εT + ε43 + ε32 + ε21 + εR + εK + εB + εF := by
+      εQ (budget43 tA tET rc43 D) + εQ (budget32 tA tET tE43 rc32 D) + εT + εI43 + εI32 + ε21 +
+        εR + εK + εB + εF := by
   obtain ⟨ET, E43, E32, E21, hETc, hE43c, hE32c, hE21c, hmain⟩ :=
-    l3_run_chain_to_root_sound_bls12381 P anch g τOf hPinned hCfgPol dec4 bridges hT h43 h32 h21
-      hK hB3 hF rep43 rep32 closure.toChainClosureToRootBLS12381 A hA hAlgT hAlg43 hAlg32
+    l3_run_chain_to_root_sound_bls12381 P anch g τOf hPinned hCfgPol dec4 bridges hHonest Kz hτ
+      hQ hT hI43 hI32 h21 hK hB3 hF rep43 rep32 closure.toChainClosureToRootBLS12381 tA tET tE43
+      rc43 rc32 hRed43 hRed32 A hA hAlgT hAlg43 hAlg32
   obtain ⟨ER, hERc, hER⟩ := hR (advRoot P dec4 rep43 rep32 A ET E43 E32 E21)
     (closure.root A ET E43 E32 E21 hA hETc hE43c hE32c hE21c) (fun _ => trivial)
   refine ⟨ET, E43, E32, E21, ER, hETc, hE43c, hE32c, hE21c, hERc, ?_⟩
@@ -1533,17 +1668,18 @@ theorem l3_run_chain_sound_bls12381 {Ω : Type} [Fintype Ω] {sha256 : List UInt
       · exact Or.inl ⟨hTω, hC⟩)).trans (prob_or_le _ _)
   linarith
 
-/-- **Headline bound with the levels made explicit (BLS12-381).** Under the hypotheses of
-`l3_run_chain_sound_bls12381`, where the packed-SHPLONK stage assumptions carry errors of the
-form `tQ / 2^113 + εI` (the `q`-DLOG term at the 113-bit level of the BLS12-381 setup plus the
-IOP term), there are extractors in the classes of the crossings such that the probability that
-the native terminal verifier accepts while the chain conclusion fails is at most
+open Ix.Cert.Crypto.KzgAgm (PairingSetting KzgSetting QDlogHard) in
+/-- **Headline bound with the proved level made explicit (BLS12-381).** Under the hypotheses of
+`l3_run_chain_sound_bls12381` with `q`-DLOG for the BLS12-381 setup at 113 bits (`QDlogHard`
+with error `t ↦ t / 2^113`), there are extractors in the classes of the crossings such that the
+probability that the native terminal verifier accepts while the chain conclusion fails is at
+most
 
-  `(tQ43 + tQ32) / 2^113 + (εT + εI43 + εI32 + ε21 + εR) + (εK + εB + εF)`.
+  `(budget43 tA tET rc43 D + budget32 tA tET tE43 rc32 D) / 2^113 + (εT + εI43 + εI32 + ε21 + εR) + (εK + εB + εF)`.
 
-Unlike the BN254 form, the split of the stage errors is not proved here: the AGM reduction of the
-SHPLONK pairing step to `q`-DLOG is formalised for BN254 only, so for BLS12-381 the whole stage
-error, including its first term, is part of the heuristic assumption. -/
+The first term is the proved part (AGM SHPLONK pairing step from `q`-DLOG at stages 4 → 3 and
+3 → 2; the 113-bit level is a cryptanalytic estimate for the BLS12-381 setup). The other terms
+are the errors of the heuristic assumptions about the concrete-hash verifiers. -/
 theorem l3_run_chain_sound_bls12381_bits {Ω : Type} [Fintype Ω] {sha256 : List UInt8 → List UInt8}
     {key : AiurScsTerminalKeyBls sha256} {arg : TerminalArgumentBls Ω}
     (P : ChainParamsBLS12381) (anch : arg.setting.SRS → P.bp.G2 × P.bp.G2)
@@ -1553,16 +1689,21 @@ theorem l3_run_chain_sound_bls12381_bits {Ω : Type} [Fintype Ω] {sha256 : List
       KzgWire.blake3HashWords (uint8ListToByteList P.manifest.policy.encode))
     (dec4 : (Nat → BLS12381Fr) → Data4)
     (bridges : CompilerBridgesBLS12381 key arg P anch dec4)
+    (hHonest : ∀ ω, HonestAnchorsBls P.bp g (anch (arg.setting.srs ω)) (τOf ω))
+    {PS : PairingSetting BLS12381Fr} {D : ℕ} (Kz : KzgSetting arg.setting PS D)
+    (hτ : ∀ ω, Kz.τOf ω = τOf ω)
+    {BudQ : ℕ → (arg.setting.SRS → OracleComp arg.setting.Q arg.setting.R BLS12381Fr) → Prop}
+    (hQ : QDlogHard Kz BudQ fun t => (t : ℝ) / 2 ^ 113)
     {𝒜T : (terminalKsSpecBls key arg).Adv → Prop} {ℰT : (terminalKsSpecBls key arg).ExtClass}
     {εT : ℝ} (hT : PlonkBsb22KnowledgeSoundBls key arg 𝒜T ℰT εT)
     {𝒜43 : StageClass (ks43BLS12381 arg.setting P anch g τOf)}
-    {ℰ43 : (ks43BLS12381 arg.setting P anch g τOf).ExtClass} {tQ43 : ℕ} {εI43 : ℝ}
-    (h43 : Stage43KnowledgeSoundBLS12381 arg.setting P anch g τOf 𝒜43 ℰ43
-      ((tQ43 : ℝ) / 2 ^ 113 + εI43))
+    {ℰ43 : (ks43BLS12381 arg.setting P anch g τOf).ExtClass} {εI43 : ℝ}
+    (hI43 : ShplonkIopKnowledgeSound (ks43BLS12381 arg.setting P anch g τOf)
+      (view43BLS12381 arg.setting P anch g τOf hHonest) 𝒜43 ℰ43 εI43)
     {𝒜32 : StageClass (ks32BLS12381 arg.setting P anch g τOf)}
-    {ℰ32 : (ks32BLS12381 arg.setting P anch g τOf).ExtClass} {tQ32 : ℕ} {εI32 : ℝ}
-    (h32 : Stage32KnowledgeSoundBLS12381 arg.setting P anch g τOf 𝒜32 ℰ32
-      ((tQ32 : ℝ) / 2 ^ 113 + εI32))
+    {ℰ32 : (ks32BLS12381 arg.setting P anch g τOf).ExtClass} {εI32 : ℝ}
+    (hI32 : ShplonkIopKnowledgeSound (ks32BLS12381 arg.setting P anch g τOf)
+      (view32BLS12381 arg.setting P anch g τOf hHonest) 𝒜32 ℰ32 εI32)
     {𝒜21 : StageClass (ks21 arg.setting P)} {ℰ21 : (ks21 arg.setting P).ExtClass} {ε21 : ℝ}
     (h21 : Stage21KnowledgeSound arg.setting P 𝒜21 ℰ21 ε21)
     {𝒜R : StageClass (ksRoot arg.setting P)} {ℰR : (ksRoot arg.setting P).ExtClass} {εR : ℝ}
@@ -1580,6 +1721,16 @@ theorem l3_run_chain_sound_bls12381_bits {Ω : Type} [Fintype Ω] {sha256 : List
     {𝒜 : Adversary arg.setting (List UInt8 × List UInt8 × arg.Rep) → Prop}
     (closure : ChainClosureBLS12381 P dec4 rep43 rep32 𝒜 𝒜T ℰT 𝒜43 ℰ43 𝒜32 ℰ32 𝒜21 ℰ21 𝒜R
       𝒜K 𝒜B 𝒜F)
+    (tA tET tE43 : ℕ) (rc43 rc32 : ReductionCost)
+    (hRed43 : ∀ A' ET, 𝒜 A' → ℰT (advTerminal P A') ET →
+      BudQ (budget43 tA tET rc43 D)
+        (rootReduction Kz (view43BLS12381 arg.setting P anch g τOf hHonest)
+          (adv43 P dec4 rep43 A' ET)).run)
+    (hRed32 : ∀ A' ET E43, 𝒜 A' → ℰT (advTerminal P A') ET →
+      ℰ43 (adv43 P dec4 rep43 A' ET) E43 →
+      BudQ (budget32 tA tET tE43 rc32 D)
+        (rootReduction Kz (view32BLS12381 arg.setting P anch g τOf hHonest)
+          (adv32 P dec4 rep43 rep32 A' ET E43)).run)
     (A : Adversary arg.setting (List UInt8 × List UInt8 × arg.Rep)) (hA : 𝒜 A)
     (hAlgT : ∀ ω, arg.repValid ω ((advTerminal P A).output ω))
     (hAlg43 : ∀ ET, ℰT (advTerminal P A) ET → ∀ ω Q,
@@ -1598,12 +1749,15 @@ theorem l3_run_chain_sound_bls12381_bits {Ω : Type} [Fintype Ω] {sha256 : List
           (terminalPublicsBls (P.pol.terminalDigest P.manifest.rootKeyPin (A.output ω).1))
           (A.output ω).2.1 ∧
         ¬ L3RunConclusionBLS12381 P (anch (arg.setting.srs ω)) (A.output ω).1) ≤
-      ((tQ43 : ℝ) + tQ32) / 2 ^ 113 + (εT + εI43 + εI32 + ε21 + εR) + (εK + εB + εF) := by
+      ((budget43 tA tET rc43 D : ℝ) + budget32 tA tET tE43 rc32 D) / 2 ^ 113 +
+        (εT + εI43 + εI32 + ε21 + εR) + (εK + εB + εF) := by
   obtain ⟨ET, E43, E32, E21, ER, h1, h2, h3, h4, h5, hmain⟩ :=
-    l3_run_chain_sound_bls12381 P anch g τOf hPinned hCfgPol dec4 bridges hT h43 h32 h21 hR hK
-      hB3 hF rep43 rep32 closure A hA hAlgT hAlg43 hAlg32
+    l3_run_chain_sound_bls12381 P anch g τOf hPinned hCfgPol dec4 bridges hHonest Kz hτ hQ hT
+      hI43 hI32 h21 hR hK hB3 hF rep43 rep32 closure tA tET tE43 rc43 rc32 hRed43 hRed32 A hA
+      hAlgT hAlg43 hAlg32
   refine ⟨ET, E43, E32, E21, ER, h1, h2, h3, h4, h5, ?_⟩
-  have h2' : (tQ43 : ℝ) / 2 ^ 113 + (tQ32 : ℝ) / 2 ^ 113 = ((tQ43 : ℝ) + tQ32) / 2 ^ 113 := by
+  have h2' : (budget43 tA tET rc43 D : ℝ) / 2 ^ 113 + (budget32 tA tET tE43 rc32 D : ℝ) / 2 ^ 113 =
+      ((budget43 tA tET rc43 D : ℝ) + budget32 tA tET tE43 rc32 D) / 2 ^ 113 := by
     ring
   linarith
 

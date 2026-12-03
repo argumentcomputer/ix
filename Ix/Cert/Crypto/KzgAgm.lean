@@ -21,7 +21,10 @@ the extracted polynomial.
   extracted polynomial (`p_c(z) ≠ v`) makes `τ` a root of the nonzero polynomial
   `Φ = p_c − v − (X − z)·p_d`, `deg Φ ≤ D + 1`.
 * `kzgRootFinder` turns that into a `q`-DLOG solution: it returns the root `x` of `Φ` with
-  `[x]₁ = [τ]₁`. `kzg_agm_reduction` shows that whenever the adversary wins, the reduction
+  `[x]₁ = [τ]₁` (`IsKzgRoot`), and `0` if there is none. At most one such root exists
+  (`isKzgRoot_unique`), so these two properties determine the function on every setup
+  (`kzgRootFinder_unique`): it is what factoring `Φ` over `F` and comparing `[x]₁` with the
+  published `[τ]₁` for each root computes. `kzg_agm_reduction` shows that whenever the adversary wins, the reduction
   outputs `τ`; `kzg_agm_binding_prob` bounds the adversary's winning probability by the
   reduction's `q`-DLOG success probability, and `kzg_agm_binding_qdlog` by `ε t'` under the named
   assumption `QDlogHard` for a reduction within budget `t'`.
@@ -178,6 +181,51 @@ theorem kzgRootFinder_eq (P : PairingSetting F) {D : ℕ} {τ : F} {Φ : F[X]}
   · rename_i h
     exact smul_left_injective F P.g1_ne_zero (Classical.choose_spec h).2
   · contradiction
+
+/-- `x` is a root of `Φ` whose multiple of the generator is the published `[τ]₁` of `s`. -/
+def IsKzgRoot {P : PairingSetting F} {D : ℕ} (s : Srs P D) (Φ : F[X]) (x : F) : Prop :=
+  x ∈ Φ.roots ∧ x • P.g1 = s.tauG1
+
+/-- At most one `x` is a `KZG` root of `Φ` for `s`: `x ↦ [x]₁` is injective. -/
+theorem isKzgRoot_unique {P : PairingSetting F} {D : ℕ} {s : Srs P D} {Φ : F[X]} {x y : F}
+    (hx : IsKzgRoot s Φ x) (hy : IsKzgRoot s Φ y) : x = y :=
+  smul_left_injective F P.g1_ne_zero (hx.2.trans hy.2.symm)
+
+/-- On every setup `s` (honest or not), `kzgRootFinder s Φ` is the `KZG` root of `Φ` when one
+exists. -/
+theorem kzgRootFinder_eq_of_isKzgRoot {P : PairingSetting F} {D : ℕ} {s : Srs P D} {Φ : F[X]}
+    {x : F} (hx : IsKzgRoot s Φ x) : kzgRootFinder s Φ = x := by
+  classical
+  have hex : ∃ y ∈ Φ.roots, y • P.g1 = s.tauG1 := ⟨x, hx⟩
+  unfold kzgRootFinder
+  split
+  · rename_i h
+    exact isKzgRoot_unique (Classical.choose_spec h) hx
+  · contradiction
+
+/-- `kzgRootFinder s Φ = 0` when `Φ` has no `KZG` root for `s`. -/
+theorem kzgRootFinder_eq_zero {P : PairingSetting F} {D : ℕ} {s : Srs P D} {Φ : F[X]}
+    (h : ¬ ∃ x, IsKzgRoot s Φ x) : kzgRootFinder s Φ = 0 := by
+  classical
+  unfold kzgRootFinder
+  split
+  · rename_i hex
+    obtain ⟨x, hx, hg⟩ := hex
+    exact absurd ⟨x, hx, hg⟩ h
+  · rfl
+
+/-- **`kzgRootFinder` is uniquely specified.** Any function that returns the `KZG` root of `Φ`
+for `s` when one exists, and `0` otherwise, is `kzgRootFinder`. Its value is determined by
+`(s, Φ)`; the definition selects nothing among alternatives. -/
+theorem kzgRootFinder_unique {P : PairingSetting F} {D : ℕ} (f : Srs P D → F[X] → F)
+    (hroot : ∀ s Φ x, IsKzgRoot s Φ x → f s Φ = x)
+    (hnone : ∀ s Φ, (¬ ∃ x, IsKzgRoot s Φ x) → f s Φ = 0) :
+    f = kzgRootFinder := by
+  funext s Φ
+  by_cases h : ∃ x, IsKzgRoot s Φ x
+  · obtain ⟨x, hx⟩ := h
+    rw [hroot s Φ x hx, kzgRootFinder_eq_of_isKzgRoot hx]
+  · rw [hnone s Φ h, kzgRootFinder_eq_zero h]
 
 /-- An algebraic KZG opening adversary's output: commitment representation, point, claimed
 value, proof representation. -/

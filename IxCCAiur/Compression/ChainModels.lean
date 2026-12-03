@@ -37,6 +37,19 @@ must be restricted to extractors in the classes.
   returns that assignment into the stage class.
 * **The root step with its children.** `RootChildrenKnowledgeSound` (`RunChain.ksRootC`) has the
   same controls (`rootChildrenKnowledgeSound_one`, `…_honest`, `not_…_of_false_accept`).
+* **The SHPLONK stages, per curve.** The `q`-DLOG reduction is a definition
+  (`ShplonkStageKs.rootReduction`) whose correctness is proved
+  (`ShplonkStageKs.rootReduction_correct`); `q`-DLOG hardness (`QDlogHard`) is assumed, and the
+  budget statements `hRed43`, `hRed32` are the only assumptions about running time. For both
+  curves: the IOP step `ShplonkIopKnowledgeSound` has the controls `shplonkIop{43,32}[Bls]_one`,
+  `…_honest` and `not_shplonkIop{43,32}[Bls]_of_false_accept`; `q`-DLOG with error `1` for the
+  budget predicate `fun _ _ => True` together with the budget statements at any budgets is the
+  consistency instance (`bn254_chain_assumptions_consistent`,
+  `bls12381_chain_assumptions_consistent`); `not_qdlog_and_budget{43,32}_{bn254,bls12381}`
+  refute `q`-DLOG together with the budget statement when an algebraic adversary breaks
+  evaluation binding on every sample point. The setup models `ShplonkAgm.HonestAnchors` and
+  `ShplonkAgm.HonestAnchorsBls` are satisfiable (`ShplonkAgm.honestAnchors_toy`,
+  `honestAnchorsBls_toy`).
 -/
 
 set_option autoImplicit false
@@ -305,6 +318,64 @@ theorem shplonkIop32_honest :
       (ks32BN254 S P anch g τOf).HonestExtractor 0 :=
   shplonkIopKnowledgeSound_honest _ _
 
+/-- Refutability of the IOP step at stage 4 → 3 (BN254): an algebraic adversary whose stage-3
+opening is accepted with an identically zero SHPLONK polynomial and no stage-3 witness on every
+sample point refutes `ShplonkIopKnowledgeSound` for the class of all adversaries at any error
+below `1`. -/
+theorem not_shplonkIop43_of_false_accept [Nonempty Ω]
+    (ℰ : (ks43BN254 S P anch g τOf).ExtClass)
+    (A : (ks43BN254 S P anch g τOf).Adv) (hAlg : (ks43BN254 S P anch g τOf).Algebraic A)
+    (hacc : ∀ ω, Accept43BN254 P (anch (S.srs ω)) (A.output ω).1 (A.output ω).2.1)
+    (hpoly : ∀ ω, (view43BN254 S P anch g τOf hHonest).poly (A.output ω) = 0)
+    (hnw : ∀ ω w, ¬ Rel43BN254 P (A.output ω).1 w) {ε : ℝ} (hε : ε < 1) :
+    ¬ ShplonkIopKnowledgeSound (ks43BN254 S P anch g τOf)
+      (view43BN254 S P anch g τOf hHonest) (fun _ => True) ℰ ε :=
+  not_shplonkIopKnowledgeSound_of_false_accept _ _ ℰ A hAlg hacc hpoly hnw hε
+
+/-- Refutability of the IOP step at stage 3 → 2 (BN254), as
+`not_shplonkIop43_of_false_accept`. -/
+theorem not_shplonkIop32_of_false_accept [Nonempty Ω]
+    (ℰ : (ks32BN254 S P anch g τOf).ExtClass)
+    (A : (ks32BN254 S P anch g τOf).Adv) (hAlg : (ks32BN254 S P anch g τOf).Algebraic A)
+    (hacc : ∀ ω, Accept32BN254 P (anch (S.srs ω)) (A.output ω).1 (A.output ω).2.1)
+    (hpoly : ∀ ω, (view32BN254 S P anch g τOf hHonest).poly (A.output ω) = 0)
+    (hnw : ∀ ω w, ¬ Rel32BN254 P (A.output ω).1 w) {ε : ℝ} (hε : ε < 1) :
+    ¬ ShplonkIopKnowledgeSound (ks32BN254 S P anch g τOf)
+      (view32BN254 S P anch g τOf hHonest) (fun _ => True) ℰ ε :=
+  not_shplonkIopKnowledgeSound_of_false_accept _ _ ℰ A hAlg hacc hpoly hnw hε
+
+/-- Refutability of `q`-DLOG with the budget statement at stage 4 → 3 (BN254): an algebraic
+adversary whose stage-3 opening is accepted with a nonzero SHPLONK polynomial on every sample
+point (a break of evaluation binding) refutes `QDlogHard` at an error below `1` together with
+the budget statement for its reduction. -/
+theorem not_qdlog_and_budget43_bn254 [Nonempty Ω]
+    {PS : PairingSetting Ix.Cert.Compression.Foreign.BN254Fr} {D : ℕ} (Kz : KzgSetting S PS D)
+    (hτ : ∀ ω, Kz.τOf ω = τOf ω)
+    {BudQ : ℕ → (S.SRS → OracleComp S.Q S.R Ix.Cert.Compression.Foreign.BN254Fr) → Prop}
+    {εQ : ℕ → ℝ} (tQ : ℕ) (hεQ : εQ tQ < 1)
+    (A : (ks43BN254 S P anch g τOf).Adv) (hAlg : (ks43BN254 S P anch g τOf).Algebraic A)
+    (hacc : ∀ ω, Accept43BN254 P (anch (S.srs ω)) (A.output ω).1 (A.output ω).2.1)
+    (hpoly : ∀ ω, (view43BN254 S P anch g τOf hHonest).poly (A.output ω) ≠ 0) :
+    ¬ (QDlogHard Kz BudQ εQ ∧
+      BudQ tQ (rootReduction Kz (view43BN254 S P anch g τOf hHonest) A).run) :=
+  not_qdlog_and_budget_of_binding_break _ (view43BN254 S P anch g τOf hHonest) Kz hτ tQ hεQ A hAlg
+    hacc hpoly
+
+/-- Refutability of `q`-DLOG with the budget statement at stage 3 → 2 (BN254), as
+`not_qdlog_and_budget43_bn254`. -/
+theorem not_qdlog_and_budget32_bn254 [Nonempty Ω]
+    {PS : PairingSetting Ix.Cert.Compression.Foreign.BN254Fr} {D : ℕ} (Kz : KzgSetting S PS D)
+    (hτ : ∀ ω, Kz.τOf ω = τOf ω)
+    {BudQ : ℕ → (S.SRS → OracleComp S.Q S.R Ix.Cert.Compression.Foreign.BN254Fr) → Prop}
+    {εQ : ℕ → ℝ} (tQ : ℕ) (hεQ : εQ tQ < 1)
+    (A : (ks32BN254 S P anch g τOf).Adv) (hAlg : (ks32BN254 S P anch g τOf).Algebraic A)
+    (hacc : ∀ ω, Accept32BN254 P (anch (S.srs ω)) (A.output ω).1 (A.output ω).2.1)
+    (hpoly : ∀ ω, (view32BN254 S P anch g τOf hHonest).poly (A.output ω) ≠ 0) :
+    ¬ (QDlogHard Kz BudQ εQ ∧
+      BudQ tQ (rootReduction Kz (view32BN254 S P anch g τOf hHonest) A).run) :=
+  not_qdlog_and_budget_of_binding_break _ (view32BN254 S P anch g τOf hHonest) Kz hτ tQ hεQ A hAlg
+    hacc hpoly
+
 end StagesBN254
 
 /-! ## Closure (BN254) -/
@@ -424,8 +495,9 @@ end HonestBN254
 
 /-- **Consistency of the BN254 chain hypotheses.** With every adversary class `fun _ => True`
 and every extractor class `fun _ _ => True`, every heuristic assumption of
-`l3_run_chain_sound_bn254` holds with error `1`, `q`-DLOG holds with error `1` for every
-budget, and the closure hypotheses hold. -/
+`l3_run_chain_sound_bn254` holds with error `1`, `q`-DLOG holds with error `1` for the budget
+predicate `fun _ _ => True`, the budget statements `hRed43`, `hRed32` hold for that predicate at
+any budgets, and the closure hypotheses hold. -/
 theorem bn254_chain_assumptions_consistent {Ω : Type} [Fintype Ω]
     {sha256 : List UInt8 → List UInt8} (key : AiurScsTerminalKey sha256)
     (arg : TerminalArgument Ω) (P : ChainParamsBN254)
@@ -434,14 +506,24 @@ theorem bn254_chain_assumptions_consistent {Ω : Type} [Fintype Ω]
     (hHonest : ∀ ω, ShplonkAgm.HonestAnchors P.bp g (anch (arg.setting.srs ω)) (τOf ω))
     {PS : PairingSetting Ix.Cert.Compression.Foreign.BN254Fr} {D : ℕ}
     (Kz : KzgSetting arg.setting PS D)
-    (BudQ : ℕ → (arg.setting.SRS → OracleComp arg.setting.Q arg.setting.R
-      Ix.Cert.Compression.Foreign.BN254Fr) → Prop)
     (dec4 : (Nat → Ix.Cert.Compression.Foreign.BN254Fr) → Data4)
     (rep43 : arg.setting.SRS → List UInt8 × List UInt8 × arg.Rep → Data4 → KzgWire.G1Point →
       Ix.Cert.Compression.Foreign.BN254Fr[X])
     (rep32 : arg.setting.SRS → List UInt8 × List UInt8 × arg.Rep → Data3 → KzgWire.G1Point →
-      Ix.Cert.Compression.Foreign.BN254Fr[X]) :
-    QDlogHard Kz BudQ (fun _ => 1) ∧
+      Ix.Cert.Compression.Foreign.BN254Fr[X])
+    (tA tET tE43 : ℕ) (rc43 rc32 : ReductionCost) :
+    QDlogHard Kz (fun _ _ => True) (fun _ => 1) ∧
+    (∀ (A' : Adversary arg.setting (List UInt8 × List UInt8 × arg.Rep)) ET,
+      (fun _ => True) A' → (fun _ _ => True) (advTerminal P A') ET →
+      (fun _ _ => True) (budget43 tA tET rc43 D)
+        (rootReduction Kz (view43BN254 arg.setting P anch g τOf hHonest)
+          (adv43 P dec4 rep43 A' ET)).run) ∧
+    (∀ (A' : Adversary arg.setting (List UInt8 × List UInt8 × arg.Rep)) ET E43,
+      (fun _ => True) A' → (fun _ _ => True) (advTerminal P A') ET →
+      (fun _ _ => True) (adv43 P dec4 rep43 A' ET) E43 →
+      (fun _ _ => True) (budget32 tA tET tE43 rc32 D)
+        (rootReduction Kz (view32BN254 arg.setting P anch g τOf hHonest)
+          (adv32 P dec4 rep43 rep32 A' ET E43)).run) ∧
     PlonkBsb22KnowledgeSoundWith key arg (fun _ => True) (fun _ _ => True) 1 ∧
     ShplonkIopKnowledgeSound (ks43BN254 arg.setting P anch g τOf)
       (view43BN254 arg.setting P anch g τOf hHonest) (fun _ => True) (fun _ _ => True) 1 ∧
@@ -455,7 +537,8 @@ theorem bn254_chain_assumptions_consistent {Ω : Type} [Fintype Ω]
     ChainClosureBN254 P dec4 rep43 rep32 (fun _ => True) (fun _ => True) (fun _ _ => True)
       (fun _ => True) (fun _ _ => True) (fun _ => True) (fun _ _ => True) (fun _ => True)
       (fun _ _ => True) (fun _ => True) (fun _ => True) (fun _ => True) (fun _ => True) :=
-  ⟨qdlogHard_one Kz BudQ, plonkBsb22KnowledgeSoundWith_one key arg _,
+  ⟨qdlogHard_one Kz _, fun _ _ _ _ => trivial, fun _ _ _ _ _ _ => trivial,
+    plonkBsb22KnowledgeSoundWith_one key arg _,
     shplonkIop43_one _ P anch g τOf hHonest _, shplonkIop32_one _ P anch g τOf hHonest _,
     stage21KnowledgeSound_one _ P _, rootKnowledgeSound_one _ P _,
     kzgBlake3CollisionResistant_one _ _, blake3CollisionResistant_one _ _,
@@ -595,42 +678,6 @@ variable {Ω : Type} [Fintype Ω] (S : Setting Ω) (P : ChainParamsBLS12381)
   (anch : S.SRS → P.bp.G2 × P.bp.G2) (g : P.bp.G1)
   (τOf : Ω → Ix.Cert.Compression.Bls12381.Field.BLS12381Fr)
 
-theorem stage43KnowledgeSoundBLS12381_one (𝒜 : Bls.StageClass (ks43BLS12381 S P anch g τOf)) :
-    Stage43KnowledgeSoundBLS12381 S P anch g τOf 𝒜 (fun _ _ => True) 1 :=
-  fun _ _ _ => ⟨fun o => junkData3 o.1.2.1, trivial, prob_le_one _⟩
-
-theorem stage43KnowledgeSoundBLS12381_honest :
-    Stage43KnowledgeSoundBLS12381 S P anch g τOf
-      (fun A => ∃ E, (ks43BLS12381 S P anch g τOf).HonestExtractor A E)
-      (ks43BLS12381 S P anch g τOf).HonestExtractor 0 :=
-  knowledgeSoundWith_honest _
-
-theorem not_stage43KnowledgeSoundBLS12381_of_false_accept [Nonempty Ω]
-    (ℰ : (ks43BLS12381 S P anch g τOf).ExtClass)
-    (A : (ks43BLS12381 S P anch g τOf).Adv) (hAlg : (ks43BLS12381 S P anch g τOf).Algebraic A)
-    (hacc : ∀ ω, Accept43BLS12381 P (anch (S.srs ω)) (A.output ω).1 (A.output ω).2.1)
-    (hnw : ∀ ω w, ¬ Rel43BLS12381 P (A.output ω).1 w) {ε : ℝ} (hε : ε < 1) :
-    ¬ Stage43KnowledgeSoundBLS12381 S P anch g τOf (fun _ => True) ℰ ε :=
-  not_knowledgeSoundWith_of_false_accept _ ℰ A hAlg hacc hnw hε
-
-theorem stage32KnowledgeSoundBLS12381_one (𝒜 : Bls.StageClass (ks32BLS12381 S P anch g τOf)) :
-    Stage32KnowledgeSoundBLS12381 S P anch g τOf 𝒜 (fun _ _ => True) 1 :=
-  knowledgeSoundWith_one _ ([], [], []) 𝒜
-
-theorem stage32KnowledgeSoundBLS12381_honest :
-    Stage32KnowledgeSoundBLS12381 S P anch g τOf
-      (fun A => ∃ E, (ks32BLS12381 S P anch g τOf).HonestExtractor A E)
-      (ks32BLS12381 S P anch g τOf).HonestExtractor 0 :=
-  knowledgeSoundWith_honest _
-
-theorem not_stage32KnowledgeSoundBLS12381_of_false_accept [Nonempty Ω]
-    (ℰ : (ks32BLS12381 S P anch g τOf).ExtClass)
-    (A : (ks32BLS12381 S P anch g τOf).Adv) (hAlg : (ks32BLS12381 S P anch g τOf).Algebraic A)
-    (hacc : ∀ ω, Accept32BLS12381 P (anch (S.srs ω)) (A.output ω).1 (A.output ω).2.1)
-    (hnw : ∀ ω w, ¬ Rel32BLS12381 P (A.output ω).1 w) {ε : ℝ} (hε : ε < 1) :
-    ¬ Stage32KnowledgeSoundBLS12381 S P anch g τOf (fun _ => True) ℰ ε :=
-  not_knowledgeSoundWith_of_false_accept _ ℰ A hAlg hacc hnw hε
-
 theorem stage21KnowledgeSoundBls_one (𝒜 : Bls.StageClass (Bls.ks21 S P)) :
     Bls.Stage21KnowledgeSound S P 𝒜 (fun _ _ => True) 1 :=
   knowledgeSoundWith_one _ ([], [], []) 𝒜
@@ -660,6 +707,92 @@ theorem not_rootKnowledgeSoundBls_of_false_accept [Nonempty Ω] (ℰ : (Bls.ksRo
     (hnw : ∀ ω, ¬ Bls.RelRoot P (A.output ω).1) {ε : ℝ} (hε : ε < 1) :
     ¬ Bls.RootKnowledgeSound S P (fun _ => True) ℰ ε :=
   not_knowledgeSoundWith_of_false_accept _ ℰ A (fun _ => trivial) hacc (fun ω _ => hnw ω) hε
+
+variable (hHonest : ∀ ω, ShplonkAgm.HonestAnchorsBls P.bp g (anch (S.srs ω)) (τOf ω))
+
+theorem shplonkIop43Bls_one (𝒜 : Bls.StageClass (ks43BLS12381 S P anch g τOf)) :
+    ShplonkIopKnowledgeSound (ks43BLS12381 S P anch g τOf)
+      (view43BLS12381 S P anch g τOf hHonest) 𝒜 (fun _ _ => True) 1 :=
+  fun _ _ _ => ⟨fun o => junkData3 o.1.2.1, trivial, prob_le_one _⟩
+
+theorem shplonkIop43Bls_honest :
+    ShplonkIopKnowledgeSound (ks43BLS12381 S P anch g τOf)
+      (view43BLS12381 S P anch g τOf hHonest)
+      (fun A => ∃ E, (ks43BLS12381 S P anch g τOf).HonestExtractor A E)
+      (ks43BLS12381 S P anch g τOf).HonestExtractor 0 :=
+  shplonkIopKnowledgeSound_honest _ _
+
+/-- Refutability of the IOP step at stage 4 → 3 (BLS12-381): an algebraic adversary whose
+stage-3 opening is accepted with an identically zero SHPLONK polynomial and no stage-3 witness
+on every sample point refutes `ShplonkIopKnowledgeSound` for the class of all adversaries at any
+error below `1`. -/
+theorem not_shplonkIop43Bls_of_false_accept [Nonempty Ω]
+    (ℰ : (ks43BLS12381 S P anch g τOf).ExtClass)
+    (A : (ks43BLS12381 S P anch g τOf).Adv) (hAlg : (ks43BLS12381 S P anch g τOf).Algebraic A)
+    (hacc : ∀ ω, Accept43BLS12381 P (anch (S.srs ω)) (A.output ω).1 (A.output ω).2.1)
+    (hpoly : ∀ ω, (view43BLS12381 S P anch g τOf hHonest).poly (A.output ω) = 0)
+    (hnw : ∀ ω w, ¬ Rel43BLS12381 P (A.output ω).1 w) {ε : ℝ} (hε : ε < 1) :
+    ¬ ShplonkIopKnowledgeSound (ks43BLS12381 S P anch g τOf)
+      (view43BLS12381 S P anch g τOf hHonest) (fun _ => True) ℰ ε :=
+  not_shplonkIopKnowledgeSound_of_false_accept _ _ ℰ A hAlg hacc hpoly hnw hε
+
+theorem shplonkIop32Bls_one (𝒜 : Bls.StageClass (ks32BLS12381 S P anch g τOf)) :
+    ShplonkIopKnowledgeSound (ks32BLS12381 S P anch g τOf)
+      (view32BLS12381 S P anch g τOf hHonest) 𝒜 (fun _ _ => True) 1 :=
+  shplonkIopKnowledgeSound_one _ _ ([], [], []) 𝒜
+
+theorem shplonkIop32Bls_honest :
+    ShplonkIopKnowledgeSound (ks32BLS12381 S P anch g τOf)
+      (view32BLS12381 S P anch g τOf hHonest)
+      (fun A => ∃ E, (ks32BLS12381 S P anch g τOf).HonestExtractor A E)
+      (ks32BLS12381 S P anch g τOf).HonestExtractor 0 :=
+  shplonkIopKnowledgeSound_honest _ _
+
+/-- Refutability of the IOP step at stage 3 → 2 (BLS12-381), as
+`not_shplonkIop43Bls_of_false_accept`. -/
+theorem not_shplonkIop32Bls_of_false_accept [Nonempty Ω]
+    (ℰ : (ks32BLS12381 S P anch g τOf).ExtClass)
+    (A : (ks32BLS12381 S P anch g τOf).Adv) (hAlg : (ks32BLS12381 S P anch g τOf).Algebraic A)
+    (hacc : ∀ ω, Accept32BLS12381 P (anch (S.srs ω)) (A.output ω).1 (A.output ω).2.1)
+    (hpoly : ∀ ω, (view32BLS12381 S P anch g τOf hHonest).poly (A.output ω) = 0)
+    (hnw : ∀ ω w, ¬ Rel32BLS12381 P (A.output ω).1 w) {ε : ℝ} (hε : ε < 1) :
+    ¬ ShplonkIopKnowledgeSound (ks32BLS12381 S P anch g τOf)
+      (view32BLS12381 S P anch g τOf hHonest) (fun _ => True) ℰ ε :=
+  not_shplonkIopKnowledgeSound_of_false_accept _ _ ℰ A hAlg hacc hpoly hnw hε
+
+/-- Refutability of `q`-DLOG with the budget statement at stage 4 → 3 (BLS12-381): an
+algebraic adversary whose stage-3 opening is accepted with a nonzero SHPLONK polynomial on every
+sample point (a break of evaluation binding) refutes `QDlogHard` at an error below `1` together
+with the budget statement for its reduction. -/
+theorem not_qdlog_and_budget43_bls12381 [Nonempty Ω]
+    {PS : PairingSetting Ix.Cert.Compression.Bls12381.Field.BLS12381Fr} {D : ℕ}
+    (Kz : KzgSetting S PS D) (hτ : ∀ ω, Kz.τOf ω = τOf ω)
+    {BudQ : ℕ → (S.SRS → OracleComp S.Q S.R Ix.Cert.Compression.Bls12381.Field.BLS12381Fr) →
+      Prop}
+    {εQ : ℕ → ℝ} (tQ : ℕ) (hεQ : εQ tQ < 1)
+    (A : (ks43BLS12381 S P anch g τOf).Adv) (hAlg : (ks43BLS12381 S P anch g τOf).Algebraic A)
+    (hacc : ∀ ω, Accept43BLS12381 P (anch (S.srs ω)) (A.output ω).1 (A.output ω).2.1)
+    (hpoly : ∀ ω, (view43BLS12381 S P anch g τOf hHonest).poly (A.output ω) ≠ 0) :
+    ¬ (QDlogHard Kz BudQ εQ ∧
+      BudQ tQ (rootReduction Kz (view43BLS12381 S P anch g τOf hHonest) A).run) :=
+  not_qdlog_and_budget_of_binding_break _ (view43BLS12381 S P anch g τOf hHonest) Kz hτ tQ hεQ A
+    hAlg hacc hpoly
+
+/-- Refutability of `q`-DLOG with the budget statement at stage 3 → 2 (BLS12-381), as
+`not_qdlog_and_budget43_bls12381`. -/
+theorem not_qdlog_and_budget32_bls12381 [Nonempty Ω]
+    {PS : PairingSetting Ix.Cert.Compression.Bls12381.Field.BLS12381Fr} {D : ℕ}
+    (Kz : KzgSetting S PS D) (hτ : ∀ ω, Kz.τOf ω = τOf ω)
+    {BudQ : ℕ → (S.SRS → OracleComp S.Q S.R Ix.Cert.Compression.Bls12381.Field.BLS12381Fr) →
+      Prop}
+    {εQ : ℕ → ℝ} (tQ : ℕ) (hεQ : εQ tQ < 1)
+    (A : (ks32BLS12381 S P anch g τOf).Adv) (hAlg : (ks32BLS12381 S P anch g τOf).Algebraic A)
+    (hacc : ∀ ω, Accept32BLS12381 P (anch (S.srs ω)) (A.output ω).1 (A.output ω).2.1)
+    (hpoly : ∀ ω, (view32BLS12381 S P anch g τOf hHonest).poly (A.output ω) ≠ 0) :
+    ¬ (QDlogHard Kz BudQ εQ ∧
+      BudQ tQ (rootReduction Kz (view32BLS12381 S P anch g τOf hHonest) A).run) :=
+  not_qdlog_and_budget_of_binding_break _ (view32BLS12381 S P anch g τOf hHonest) Kz hτ tQ hεQ A
+    hAlg hacc hpoly
 
 section RootChildrenBls
 
@@ -806,21 +939,56 @@ theorem chainClosureBLS12381_honest :
 
 end HonestBLS
 
-/-- **Consistency of the BLS12-381 chain hypotheses**, as `bn254_chain_assumptions_consistent`. -/
+/-- `HonestAnchorsBls` is satisfiable: the exponent model `toyBlsPairing` (`e(P, H) = P·H` in
+the additive group of the scalar field, every point in the prime-order subgroup) with generator
+`1` and anchors `(1, τ)`. -/
+theorem honestAnchorsBls_toy (τ : Ix.Cert.Compression.Bls12381.Field.BLS12381Fr) :
+    ShplonkAgm.HonestAnchorsBls EndToEndChain.toyBlsPairing
+      (1 : Ix.Cert.Compression.Bls12381.Field.BLS12381Fr)
+      ((1 : Ix.Cert.Compression.Bls12381.Field.BLS12381Fr), τ) τ where
+  mem := trivial
+  nondeg := EndToEndChain.toyBlsPairing_nontrivial
+  tau P _ := by
+    show Multiplicative.ofAdd (P * τ) = Multiplicative.ofAdd (P * 1) ^ τ.val
+    rw [← ofAdd_nsmul, nsmul_eq_mul, ZMod.natCast_zmod_val, mul_one, mul_comm]
+
+/-- **Consistency of the BLS12-381 chain hypotheses**, as `bn254_chain_assumptions_consistent`:
+with every adversary class `fun _ => True` and every extractor class `fun _ _ => True`, every
+heuristic assumption of `l3_run_chain_sound_bls12381` holds with error `1`, `q`-DLOG holds with
+error `1` for the budget predicate `fun _ _ => True`, the budget statements `hRed43`, `hRed32`
+hold for that predicate at any budgets, and the closure hypotheses hold. -/
 theorem bls12381_chain_assumptions_consistent {Ω : Type} [Fintype Ω]
     {sha256 : List UInt8 → List UInt8} (key : RunChain.Bls.AiurScsTerminalKeyBls sha256)
     (arg : RunChain.Bls.TerminalArgumentBls Ω) (P : RunChain.Bls.ChainParamsBLS12381)
     (anch : arg.setting.SRS → P.bp.G2 × P.bp.G2) (g : P.bp.G1)
     (τOf : Ω → Ix.Cert.Compression.Bls12381.Field.BLS12381Fr)
+    (hHonest : ∀ ω, ShplonkAgm.HonestAnchorsBls P.bp g (anch (arg.setting.srs ω)) (τOf ω))
+    {PS : PairingSetting Ix.Cert.Compression.Bls12381.Field.BLS12381Fr} {D : ℕ}
+    (Kz : KzgSetting arg.setting PS D)
     (dec4 : (Nat → Ix.Cert.Compression.Bls12381.Field.BLS12381Fr) → RunChain.Bls.Data4)
     (rep43 : arg.setting.SRS → List UInt8 × List UInt8 × arg.Rep → RunChain.Bls.Data4 →
       KzgWire.G1Point → Ix.Cert.Compression.Bls12381.Field.BLS12381Fr[X])
     (rep32 : arg.setting.SRS → List UInt8 × List UInt8 × arg.Rep → RunChain.Bls.Data3 →
-      KzgWire.G1Point → Ix.Cert.Compression.Bls12381.Field.BLS12381Fr[X]) :
+      KzgWire.G1Point → Ix.Cert.Compression.Bls12381.Field.BLS12381Fr[X])
+    (tA tET tE43 : ℕ) (rc43 rc32 : ReductionCost) :
+    QDlogHard Kz (fun _ _ => True) (fun _ => 1) ∧
+    (∀ (A' : Adversary arg.setting (List UInt8 × List UInt8 × arg.Rep)) ET,
+      (fun _ => True) A' → (fun _ _ => True) (RunChain.Bls.advTerminal P A') ET →
+      (fun _ _ => True) (budget43 tA tET rc43 D)
+        (rootReduction Kz (RunChain.Bls.view43BLS12381 arg.setting P anch g τOf hHonest)
+          (RunChain.Bls.adv43 P dec4 rep43 A' ET)).run) ∧
+    (∀ (A' : Adversary arg.setting (List UInt8 × List UInt8 × arg.Rep)) ET E43,
+      (fun _ => True) A' → (fun _ _ => True) (RunChain.Bls.advTerminal P A') ET →
+      (fun _ _ => True) (RunChain.Bls.adv43 P dec4 rep43 A' ET) E43 →
+      (fun _ _ => True) (budget32 tA tET tE43 rc32 D)
+        (rootReduction Kz (RunChain.Bls.view32BLS12381 arg.setting P anch g τOf hHonest)
+          (RunChain.Bls.adv32 P dec4 rep43 rep32 A' ET E43)).run) ∧
     RunChain.Bls.PlonkBsb22KnowledgeSoundBls key arg (fun _ => True) (fun _ _ => True) 1 ∧
-    RunChain.Bls.Stage43KnowledgeSoundBLS12381 arg.setting P anch g τOf (fun _ => True)
+    ShplonkIopKnowledgeSound (RunChain.Bls.ks43BLS12381 arg.setting P anch g τOf)
+      (RunChain.Bls.view43BLS12381 arg.setting P anch g τOf hHonest) (fun _ => True)
       (fun _ _ => True) 1 ∧
-    RunChain.Bls.Stage32KnowledgeSoundBLS12381 arg.setting P anch g τOf (fun _ => True)
+    ShplonkIopKnowledgeSound (RunChain.Bls.ks32BLS12381 arg.setting P anch g τOf)
+      (RunChain.Bls.view32BLS12381 arg.setting P anch g τOf hHonest) (fun _ => True)
       (fun _ _ => True) 1 ∧
     RunChain.Bls.Stage21KnowledgeSound arg.setting P (fun _ => True) (fun _ _ => True) 1 ∧
     RunChain.Bls.RootKnowledgeSound arg.setting P (fun _ => True) (fun _ _ => True) 1 ∧
@@ -831,8 +999,9 @@ theorem bls12381_chain_assumptions_consistent {Ω : Type} [Fintype Ω]
       (fun _ _ => True) (fun _ => True) (fun _ _ => True) (fun _ => True) (fun _ _ => True)
       (fun _ => True) (fun _ _ => True) (fun _ => True) (fun _ => True) (fun _ => True)
       (fun _ => True) :=
-  ⟨plonkBsb22KnowledgeSoundBls_one key arg _, stage43KnowledgeSoundBLS12381_one _ P anch g τOf _,
-    stage32KnowledgeSoundBLS12381_one _ P anch g τOf _, stage21KnowledgeSoundBls_one _ P _,
+  ⟨qdlogHard_one Kz _, fun _ _ _ _ => trivial, fun _ _ _ _ _ _ => trivial,
+    plonkBsb22KnowledgeSoundBls_one key arg _, shplonkIop43Bls_one _ P anch g τOf hHonest _,
+    shplonkIop32Bls_one _ P anch g τOf hHonest _, stage21KnowledgeSoundBls_one _ P _,
     rootKnowledgeSoundBls_one _ P _, kzgBlake3CollisionResistant_one _ _,
     blake3CollisionResistant_one _ _, foldChallengeBoundBLS12381_one _ _ _ _ _,
     chainClosureBLS12381_true P dec4 rep43 rep32 _ _ _ _⟩
@@ -843,6 +1012,7 @@ theorem bls12381_chain_assumptions_honest {Ω : Type} [Fintype Ω]
     (arg : RunChain.Bls.TerminalArgumentBls Ω) (P : RunChain.Bls.ChainParamsBLS12381)
     (anch : arg.setting.SRS → P.bp.G2 × P.bp.G2) (g : P.bp.G1)
     (τOf : Ω → Ix.Cert.Compression.Bls12381.Field.BLS12381Fr)
+    (hHonest : ∀ ω, ShplonkAgm.HonestAnchorsBls P.bp g (anch (arg.setting.srs ω)) (τOf ω))
     (dec4 : (Nat → Ix.Cert.Compression.Bls12381.Field.BLS12381Fr) → RunChain.Bls.Data4)
     (rep43 : arg.setting.SRS → List UInt8 × List UInt8 × arg.Rep → RunChain.Bls.Data4 →
       KzgWire.G1Point → Ix.Cert.Compression.Bls12381.Field.BLS12381Fr[X])
@@ -851,10 +1021,12 @@ theorem bls12381_chain_assumptions_honest {Ω : Type} [Fintype Ω]
     RunChain.Bls.PlonkBsb22KnowledgeSoundBls key arg
       (fun A => ∃ E, (RunChain.Bls.terminalKsSpecBls key arg).HonestExtractor A E)
       (RunChain.Bls.terminalKsSpecBls key arg).HonestExtractor 0 ∧
-    RunChain.Bls.Stage43KnowledgeSoundBLS12381 arg.setting P anch g τOf
+    ShplonkIopKnowledgeSound (RunChain.Bls.ks43BLS12381 arg.setting P anch g τOf)
+      (RunChain.Bls.view43BLS12381 arg.setting P anch g τOf hHonest)
       (fun A => ∃ E, (RunChain.Bls.ks43BLS12381 arg.setting P anch g τOf).HonestExtractor A E)
       (RunChain.Bls.ks43BLS12381 arg.setting P anch g τOf).HonestExtractor 0 ∧
-    RunChain.Bls.Stage32KnowledgeSoundBLS12381 arg.setting P anch g τOf
+    ShplonkIopKnowledgeSound (RunChain.Bls.ks32BLS12381 arg.setting P anch g τOf)
+      (RunChain.Bls.view32BLS12381 arg.setting P anch g τOf hHonest)
       (fun A => ∃ E, (RunChain.Bls.ks32BLS12381 arg.setting P anch g τOf).HonestExtractor A E)
       (RunChain.Bls.ks32BLS12381 arg.setting P anch g τOf).HonestExtractor 0 ∧
     RunChain.Bls.Stage21KnowledgeSound arg.setting P
@@ -880,8 +1052,8 @@ theorem bls12381_chain_assumptions_honest {Ω : Type} [Fintype Ω]
       (fun B => ∃ E, (RunChain.Bls.ksRoot arg.setting P).HonestExtractor B E)
       (NoKzgBlake3Collision arg.setting) (NoBlake3Collision arg.setting)
       (NoFoldBadBLS12381 arg.setting P.bp P.M anch) :=
-  ⟨plonkBsb22KnowledgeSoundBls_honest key arg, stage43KnowledgeSoundBLS12381_honest _ P anch g τOf,
-    stage32KnowledgeSoundBLS12381_honest _ P anch g τOf, stage21KnowledgeSoundBls_honest _ P,
+  ⟨plonkBsb22KnowledgeSoundBls_honest key arg, shplonkIop43Bls_honest _ P anch g τOf hHonest,
+    shplonkIop32Bls_honest _ P anch g τOf hHonest, stage21KnowledgeSoundBls_honest _ P,
     rootKnowledgeSoundBls_honest _ P, kzgBlake3CollisionResistant_honest _,
     blake3CollisionResistant_honest _, foldChallengeBoundBLS12381_honest _ _ _ _,
     chainClosureBLS12381_honest key arg P anch g τOf dec4 rep43 rep32⟩

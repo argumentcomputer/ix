@@ -15,6 +15,15 @@ and the last crossing, from the aggregation children to their IxVM statements
     children of the root statement the claims bind ∨ some IxVM child among them fails its
     consumer statement)] ≤ (proved q-DLOG terms) + (one heuristic error per crossing)`.
 
+## The `q`-DLOG terms, for BN254 and for BLS12-381
+
+For each curve the `q`-DLOG reduction of each SHPLONK stage (`ShplonkStageKs.rootReduction`) is
+a definition, and its correctness is proved (`ShplonkStageKs.rootReduction_correct`, with no
+hypothesis about running time). `q`-DLOG hardness of the setup is assumed
+(`QDlogHard Kz BudQ εQ`). Lean cannot express running time: the hypotheses `hRed43`, `hRed32`,
+that the two reductions satisfy the budget predicate `BudQ` at `RunChain.budget43 tA tET rc43 D`
+and `RunChain.budget32 tA tET tE43 rc32 D`, are the only assumptions about running time.
+
 ## The child predicate
 
 The child predicate in the root relation (`RunChain.ksRootC`) and in the leaf verifier
@@ -61,7 +70,7 @@ open CertiFri.Exec.Stark (FixedTrace)
 open Ix.Cert.Compression.Foreign (BN254Fr)
 open Ix.Cert.AiurCompression
 open IxCCAiur.Compression.KzgPairingSpec
-open IxCCAiur.Compression.ShplonkAgm (AgmRep HonestAnchors)
+open IxCCAiur.Compression.ShplonkAgm (AgmRep HonestAnchors HonestAnchorsBls)
 open IxCCAiur.Compression.ShplonkStageKs
 open IxCCAiur.Compression.TerminalChain (PlonkBsb22KnowledgeSoundWith)
 open IxCCAiur.Compression.RunChain
@@ -104,7 +113,7 @@ verifier accepts the statement digest of the claims while
 
 is at most
 
-  `εQ (cost43 tA tET) + εQ (cost32 tA tET tE43)` (proved from `q`-DLOG in the AGM: the SHPLONK
+  `εQ (budget43 tA tET rc43 D) + εQ (budget32 tA tET tE43 rc32 D)` (proved from `q`-DLOG in the AGM: the SHPLONK
   pairing steps 4 → 3, 3 → 2)
   `+ εT` (heuristic: the native terminal PLONK verifier with concrete SHA-256)
   `+ εI43 + εI32 + ε21 + εR + εL` (heuristic: one per in-circuit crossing, the SHPLONK IOP
@@ -159,14 +168,14 @@ theorem ixvm_pipeline_consumer_sound_bn254 {Ω : Type} [Fintype Ω]
     {𝒜 : Adversary arg.setting (List UInt8 × List UInt8 × arg.Rep) → Prop}
     (closure : ChainClosureToRootBN254 P dec4 rep43 rep32 𝒜 𝒜T ℰT 𝒜43 ℰ43 𝒜32 ℰ32 𝒜21 ℰ21
       𝒜K 𝒜B 𝒜F)
-    (tA tET tE43 : ℕ) (cost43 : ℕ → ℕ → ℕ) (cost32 : ℕ → ℕ → ℕ → ℕ)
+    (tA tET tE43 : ℕ) (rc43 rc32 : ReductionCost)
     (hRed43 : ∀ A' ET, 𝒜 A' → ℰT (advTerminal P A') ET →
-      BudQ (cost43 tA tET)
+      BudQ (budget43 tA tET rc43 D)
         (rootReduction Kz (view43BN254 arg.setting P anch g τOf hHonest)
           (adv43 P dec4 rep43 A' ET)).run)
     (hRed32 : ∀ A' ET E43, 𝒜 A' → ℰT (advTerminal P A') ET →
       ℰ43 (adv43 P dec4 rep43 A' ET) E43 →
-      BudQ (cost32 tA tET tE43)
+      BudQ (budget32 tA tET tE43 rc32 D)
         (rootReduction Kz (view32BN254 arg.setting P anch g τOf hHonest)
           (adv32 P dec4 rep43 rep32 A' ET E43)).run)
     (dV dA : StarkWire.Digest32Words)
@@ -209,11 +218,11 @@ theorem ixvm_pipeline_consumer_sound_bn254 {Ω : Type} [Fintype Ω]
             (ER ((advRoot P dec4 rep43 rep32 A ET E43 E32 E21).output ω)) ∨
           consumerFailsList kA kV idx
             (ER ((advRoot P dec4 rep43 rep32 A ET E43 E32 E21).output ω)))) ≤
-      (εQ (cost43 tA tET) + εQ (cost32 tA tET tE43)) +
+      (εQ (budget43 tA tET rc43 D) + εQ (budget32 tA tET tE43 rc32 D)) +
         (εT + εI43 + εI32 + ε21 + εR + εL) + (εK + εB + εF) := by
   obtain ⟨ET, E43, E32, E21, h1, h2, h3, h4, hmain⟩ :=
     l3_run_chain_to_root_sound_bn254 P anch g τOf hPinned hCfgPol dec4 bridges hHonest Kz hτ hQ
-      hT hI43 hI32 h21 hK hB3 hF rep43 rep32 closure tA tET tE43 cost43 cost32 hRed43 hRed32 A
+      hT hI43 hI32 h21 hK hB3 hF rep43 rep32 closure tA tET tE43 rc43 rc32 hRed43 hRed32 A
       hA hAlgT hAlg43 hAlg32
   obtain ⟨ER, hERc, hE⟩ := pipeline_consumer_sound L (ChildAcceptedInCircuit dV dA)
     (ksRootC arg.setting P dV dA) (fun _ cs => cs) (fun ω x w hr => ksRootC_rel_childAccepted ω x w hr)
@@ -239,7 +248,7 @@ open Ix.Cert.Crypto.KzgAgm (PairingSetting KzgSetting QDlogHard) in
 `ixvm_pipeline_consumer_sound_bn254` with `q`-DLOG for the BN254 setup at error
 `t ↦ t / 2^100` (a cryptanalytic estimate for the setup, not a theorem): the bound is
 
-  `(cost43 tA tET + cost32 tA tET tE43) / 2^100 + (εT + εI43 + εI32 + ε21 + εR + εL)
+  `(budget43 tA tET rc43 D + budget32 tA tET tE43 rc32 D) / 2^100 + (εT + εI43 + εI32 + ε21 + εR + εL)
     + (εK + εB + εF)`. -/
 theorem ixvm_pipeline_consumer_sound_bn254_bits {Ω : Type} [Fintype Ω]
     {sha256 : List UInt8 → List UInt8}
@@ -282,14 +291,14 @@ theorem ixvm_pipeline_consumer_sound_bn254_bits {Ω : Type} [Fintype Ω]
     {𝒜 : Adversary arg.setting (List UInt8 × List UInt8 × arg.Rep) → Prop}
     (closure : ChainClosureToRootBN254 P dec4 rep43 rep32 𝒜 𝒜T ℰT 𝒜43 ℰ43 𝒜32 ℰ32 𝒜21 ℰ21
       𝒜K 𝒜B 𝒜F)
-    (tA tET tE43 : ℕ) (cost43 : ℕ → ℕ → ℕ) (cost32 : ℕ → ℕ → ℕ → ℕ)
+    (tA tET tE43 : ℕ) (rc43 rc32 : ReductionCost)
     (hRed43 : ∀ A' ET, 𝒜 A' → ℰT (advTerminal P A') ET →
-      BudQ (cost43 tA tET)
+      BudQ (budget43 tA tET rc43 D)
         (rootReduction Kz (view43BN254 arg.setting P anch g τOf hHonest)
           (adv43 P dec4 rep43 A' ET)).run)
     (hRed32 : ∀ A' ET E43, 𝒜 A' → ℰT (advTerminal P A') ET →
       ℰ43 (adv43 P dec4 rep43 A' ET) E43 →
-      BudQ (cost32 tA tET tE43)
+      BudQ (budget32 tA tET tE43 rc32 D)
         (rootReduction Kz (view32BN254 arg.setting P anch g τOf hHonest)
           (adv32 P dec4 rep43 rep32 A' ET E43)).run)
     (dV dA : StarkWire.Digest32Words)
@@ -332,28 +341,28 @@ theorem ixvm_pipeline_consumer_sound_bn254_bits {Ω : Type} [Fintype Ω]
             (ER ((advRoot P dec4 rep43 rep32 A ET E43 E32 E21).output ω)) ∨
           consumerFailsList kA kV idx
             (ER ((advRoot P dec4 rep43 rep32 A ET E43 E32 E21).output ω)))) ≤
-      ((cost43 tA tET : ℝ) + cost32 tA tET tE43) / 2 ^ 100 +
+      ((budget43 tA tET rc43 D : ℝ) + budget32 tA tET tE43 rc32 D) / 2 ^ 100 +
         (εT + εI43 + εI32 + ε21 + εR + εL) + (εK + εB + εF) := by
   obtain ⟨ET, E43, E32, E21, ER, h1, h2, h3, h4, h5, hE⟩ :=
     ixvm_pipeline_consumer_sound_bn254 P anch g τOf hPinned hCfgPol hbind dec4 bridges hHonest Kz
-      hτ hQ hT hI43 hI32 h21 hK hB3 hF rep43 rep32 closure tA tET tE43 cost43 cost32 hRed43
+      hτ hQ hT hI43 hI32 h21 hK hB3 hF rep43 rep32 closure tA tET tE43 rc43 rc32 hRed43
       hRed32 dV dA hRC closureR L hL hclose A hA hAlgT hAlg43 hAlg32
   refine ⟨ET, E43, E32, E21, ER, h1, h2, h3, h4, h5, hE.trans (le_of_eq ?_)⟩
   ring
 
 /-! ## BLS12-381 -/
 
+open Ix.Cert.Crypto.KzgAgm (PairingSetting KzgSetting QDlogHard) in
 /-- **The pairing-wrapped pipeline down to the IxVM consumer statements (BLS12-381), over one
 run.** As `ixvm_pipeline_consumer_sound_bn254`, from `l3_run_chain_to_root_sound_bls12381`; the
 child predicate and the content of the leaf heuristic are the same. The bound is
 
-  `εT` (heuristic: the native terminal PLONK verifier with concrete SHA-256)
-  `+ ε43 + ε32 + ε21 + εR + εL` (heuristic: one per in-circuit crossing; for BLS12-381 the
-  packed-SHPLONK stage reduction to `q`-DLOG is not formalised, so the stage errors `ε43`,
-  `ε32` are heuristic in full)
-  `+ εK + εB + εF` (heuristic: the two BLAKE3 collision events and the fold challenge).
-
-No term of this bound is proved. -/
+  `εQ (budget43 tA tET rc43 D) + εQ (budget32 tA tET tE43 rc32 D)` (proved from `q`-DLOG on
+  the BLS12-381 setup in the AGM: the SHPLONK pairing steps 4 → 3, 3 → 2)
+  `+ εT` (heuristic: the native terminal PLONK verifier with concrete SHA-256)
+  `+ εI43 + εI32 + ε21 + εR + εL` (heuristic: one per in-circuit crossing, the SHPLONK IOP
+  steps, stage 2 → 1, the root STARK → its children, the children → their IxVM statements)
+  `+ εK + εB + εF` (heuristic: the two BLAKE3 collision events and the fold challenge). -/
 theorem ixvm_pipeline_consumer_sound_bls12381 {Ω : Type} [Fintype Ω]
     {sha256 : List UInt8 → List UInt8}
     {key : Bls.AiurScsTerminalKeyBls sha256} {arg : Bls.TerminalArgumentBls Ω}
@@ -365,15 +374,23 @@ theorem ixvm_pipeline_consumer_sound_bls12381 {Ω : Type} [Fintype Ω]
     (hbind : ClaimsBindingPinned P.claimsBindStmt)
     (dec4 : (Nat → Ix.Cert.Compression.Bls12381.Field.BLS12381Fr) → Bls.Data4)
     (bridges : Bls.CompilerBridgesBLS12381 key arg P anch dec4)
+    (hHonest : ∀ ω, HonestAnchorsBls P.bp g (anch (arg.setting.srs ω)) (τOf ω))
+    {PS : PairingSetting Ix.Cert.Compression.Bls12381.Field.BLS12381Fr} {D : ℕ}
+    (Kz : KzgSetting arg.setting PS D) (hτ : ∀ ω, Kz.τOf ω = τOf ω)
+    {BudQ : ℕ → (arg.setting.SRS → OracleComp arg.setting.Q arg.setting.R
+      Ix.Cert.Compression.Bls12381.Field.BLS12381Fr) → Prop}
+    {εQ : ℕ → ℝ} (hQ : QDlogHard Kz BudQ εQ)
     {𝒜T : (Bls.terminalKsSpecBls key arg).Adv → Prop}
     {ℰT : (Bls.terminalKsSpecBls key arg).ExtClass}
     {εT : ℝ} (hT : Bls.PlonkBsb22KnowledgeSoundBls key arg 𝒜T ℰT εT)
     {𝒜43 : Bls.StageClass (Bls.ks43BLS12381 arg.setting P anch g τOf)}
-    {ℰ43 : (Bls.ks43BLS12381 arg.setting P anch g τOf).ExtClass} {ε43 : ℝ}
-    (h43 : Bls.Stage43KnowledgeSoundBLS12381 arg.setting P anch g τOf 𝒜43 ℰ43 ε43)
+    {ℰ43 : (Bls.ks43BLS12381 arg.setting P anch g τOf).ExtClass} {εI43 : ℝ}
+    (hI43 : ShplonkIopKnowledgeSound (Bls.ks43BLS12381 arg.setting P anch g τOf)
+      (Bls.view43BLS12381 arg.setting P anch g τOf hHonest) 𝒜43 ℰ43 εI43)
     {𝒜32 : Bls.StageClass (Bls.ks32BLS12381 arg.setting P anch g τOf)}
-    {ℰ32 : (Bls.ks32BLS12381 arg.setting P anch g τOf).ExtClass} {ε32 : ℝ}
-    (h32 : Bls.Stage32KnowledgeSoundBLS12381 arg.setting P anch g τOf 𝒜32 ℰ32 ε32)
+    {ℰ32 : (Bls.ks32BLS12381 arg.setting P anch g τOf).ExtClass} {εI32 : ℝ}
+    (hI32 : ShplonkIopKnowledgeSound (Bls.ks32BLS12381 arg.setting P anch g τOf)
+      (Bls.view32BLS12381 arg.setting P anch g τOf hHonest) 𝒜32 ℰ32 εI32)
     {𝒜21 : Bls.StageClass (Bls.ks21 arg.setting P)} {ℰ21 : (Bls.ks21 arg.setting P).ExtClass}
     {ε21 : ℝ} (h21 : Bls.Stage21KnowledgeSound arg.setting P 𝒜21 ℰ21 ε21)
     {𝒜K : Adversary arg.setting (KzgWire.ByteList × KzgWire.ByteList) → Prop} {εK : ℝ}
@@ -389,6 +406,16 @@ theorem ixvm_pipeline_consumer_sound_bls12381 {Ω : Type} [Fintype Ω]
     {𝒜 : Adversary arg.setting (List UInt8 × List UInt8 × arg.Rep) → Prop}
     (closure : Bls.ChainClosureToRootBLS12381 P dec4 rep43 rep32 𝒜 𝒜T ℰT 𝒜43 ℰ43 𝒜32 ℰ32 𝒜21
       ℰ21 𝒜K 𝒜B 𝒜F)
+    (tA tET tE43 : ℕ) (rc43 rc32 : ReductionCost)
+    (hRed43 : ∀ A' ET, 𝒜 A' → ℰT (Bls.advTerminal P A') ET →
+      BudQ (budget43 tA tET rc43 D)
+        (rootReduction Kz (Bls.view43BLS12381 arg.setting P anch g τOf hHonest)
+          (Bls.adv43 P dec4 rep43 A' ET)).run)
+    (hRed32 : ∀ A' ET E43, 𝒜 A' → ℰT (Bls.advTerminal P A') ET →
+      ℰ43 (Bls.adv43 P dec4 rep43 A' ET) E43 →
+      BudQ (budget32 tA tET tE43 rc32 D)
+        (rootReduction Kz (Bls.view32BLS12381 arg.setting P anch g τOf hHonest)
+          (Bls.adv32 P dec4 rep43 rep32 A' ET E43)).run)
     (dV dA : StarkWire.Digest32Words)
     {𝒜R : Bls.StageClass (Bls.ksRootC arg.setting P dV dA)}
     {ℰR : (Bls.ksRootC arg.setting P dV dA).ExtClass}
@@ -430,10 +457,12 @@ theorem ixvm_pipeline_consumer_sound_bls12381 {Ω : Type} [Fintype Ω]
             (ER ((Bls.advRoot P dec4 rep43 rep32 A ET E43 E32 E21).output ω)) ∨
           consumerFailsList kA kV idx
             (ER ((Bls.advRoot P dec4 rep43 rep32 A ET E43 E32 E21).output ω)))) ≤
-      εT + (ε43 + ε32 + ε21 + εR + εL) + (εK + εB + εF) := by
+      (εQ (budget43 tA tET rc43 D) + εQ (budget32 tA tET tE43 rc32 D)) +
+        (εT + εI43 + εI32 + ε21 + εR + εL) + (εK + εB + εF) := by
   obtain ⟨ET, E43, E32, E21, h1, h2, h3, h4, hmain⟩ :=
-    Bls.l3_run_chain_to_root_sound_bls12381 P anch g τOf hPinned hCfgPol dec4 bridges hT h43 h32
-      h21 hK hB3 hF rep43 rep32 closure A hA hAlgT hAlg43 hAlg32
+    Bls.l3_run_chain_to_root_sound_bls12381 P anch g τOf hPinned hCfgPol dec4 bridges hHonest Kz
+      hτ hQ hT hI43 hI32 h21 hK hB3 hF rep43 rep32 closure tA tET tE43 rc43 rc32 hRed43 hRed32 A
+      hA hAlgT hAlg43 hAlg32
   obtain ⟨ER, hERc, hE⟩ := pipeline_consumer_sound L (ChildAcceptedInCircuit dV dA)
     (Bls.ksRootC arg.setting P dV dA) (fun _ cs => cs)
     (fun ω x w hr => ksRootC_rel_childAccepted_bls ω x w hr)
@@ -562,8 +591,9 @@ errors is exactly the content of the heuristic assumptions. -/
 open Ix.Cert.Crypto.KzgAgm (PairingSetting KzgSetting QDlogHard) in
 /-- **Consistency of every hypothesis of `ixvm_pipeline_consumer_sound_bn254` that is not a
 runnable check or an open bridge.** With every adversary class `fun _ => True`, every extractor
-class `fun _ _ => True` and every error `1`: `q`-DLOG, the chain's heuristic assumptions and
-closures (`ChainModels.bn254_chain_assumptions_consistent`), and this module's root and leaf
+class `fun _ _ => True` and every error `1`: `q`-DLOG for the budget predicate `fun _ _ => True`
+with the budget statements `hRed43`, `hRed32` at any budgets, the chain's heuristic assumptions
+and closures (`ChainModels.bn254_chain_assumptions_consistent`), and this module's root and leaf
 assumptions with their closures hold. -/
 theorem bn254_pipeline_hypotheses_one {Ω : Type} [Fintype Ω]
     {sha256 : List UInt8 → List UInt8} (key : AiurScsTerminalKey sha256)
@@ -571,15 +601,26 @@ theorem bn254_pipeline_hypotheses_one {Ω : Type} [Fintype Ω]
     (anch : arg.setting.SRS → P.bp.G2 × P.bp.G2) (g : P.bp.G1) (τOf : Ω → BN254Fr)
     (hHonest : ∀ ω, HonestAnchors P.bp g (anch (arg.setting.srs ω)) (τOf ω))
     {PS : PairingSetting BN254Fr} {D : ℕ} (Kz : KzgSetting arg.setting PS D)
-    (BudQ : ℕ → (arg.setting.SRS → OracleComp arg.setting.Q arg.setting.R BN254Fr) → Prop)
     (dec4 : (Nat → BN254Fr) → Data4)
     (rep43 : arg.setting.SRS → List UInt8 × List UInt8 × arg.Rep → Data4 →
       KzgWire.G1Point → BN254Fr[X])
     (rep32 : arg.setting.SRS → List UInt8 × List UInt8 × arg.Rep → Data3 →
       KzgWire.G1Point → BN254Fr[X])
+    (tA tET tE43 : ℕ) (rc43 rc32 : ReductionCost)
     (dV dA : StarkWire.Digest32Words) (kA kV : Key) (sysV : System Goldilocks Digest)
     (TV : FixedTrace Goldilocks) (idx : ℕ) :
-    QDlogHard Kz BudQ (fun _ => 1) ∧
+    QDlogHard Kz (fun _ _ => True) (fun _ => 1) ∧
+    (∀ (A' : Adversary arg.setting (List UInt8 × List UInt8 × arg.Rep)) ET,
+      (fun _ => True) A' → (fun _ _ => True) (advTerminal P A') ET →
+      (fun _ _ => True) (budget43 tA tET rc43 D)
+        (rootReduction Kz (view43BN254 arg.setting P anch g τOf hHonest)
+          (adv43 P dec4 rep43 A' ET)).run) ∧
+    (∀ (A' : Adversary arg.setting (List UInt8 × List UInt8 × arg.Rep)) ET E43,
+      (fun _ => True) A' → (fun _ _ => True) (advTerminal P A') ET →
+      (fun _ _ => True) (adv43 P dec4 rep43 A' ET) E43 →
+      (fun _ _ => True) (budget32 tA tET tE43 rc32 D)
+        (rootReduction Kz (view32BN254 arg.setting P anch g τOf hHonest)
+          (adv32 P dec4 rep43 rep32 A' ET E43)).run) ∧
     PlonkBsb22KnowledgeSoundWith key arg (fun _ => True) (fun _ _ => True) 1 ∧
     ShplonkIopKnowledgeSound (ks43BN254 arg.setting P anch g τOf)
       (view43BN254 arg.setting P anch g τOf hHonest) (fun _ => True) (fun _ _ => True) 1 ∧
@@ -595,11 +636,12 @@ theorem bn254_pipeline_hypotheses_one {Ω : Type} [Fintype Ω]
     RootChildrenKnowledgeSound arg.setting P dV dA (fun _ => True) (fun _ _ => True) 1 ∧
     KnowledgeSoundAgainst (ksLeaf arg.setting kA kV sysV TV idx (ChildAcceptedInCircuit dV dA))
       (fun _ => True) 1 := by
-  obtain ⟨hQ, hT, hI43, hI32, h21, _, hK, hB, hF, hC⟩ :=
-    ChainModels.bn254_chain_assumptions_consistent key arg P anch g τOf hHonest Kz BudQ dec4
-      rep43 rep32
+  obtain ⟨hQ, hR43, hR32, hT, hI43, hI32, h21, _, hK, hB, hF, hC⟩ :=
+    ChainModels.bn254_chain_assumptions_consistent key arg P anch g τOf hHonest Kz dec4
+      rep43 rep32 tA tET tE43 rc43 rc32
   obtain ⟨hRC, hL, -⟩ := pipeline_new_assumptions_one arg.setting P dV dA kA kV sysV TV idx
-  exact ⟨hQ, hT, hI43, hI32, h21, hK, hB, hF, hC.toChainClosureToRootBN254, hRC, hL⟩
+  exact ⟨hQ, hR43, hR32, hT, hI43, hI32, h21, hK, hB, hF, hC.toChainClosureToRootBN254, hRC,
+    hL⟩
 
 /-- **Honest instance of the hypotheses of `ixvm_pipeline_consumer_sound_bn254` (error `0`).**
 Every heuristic assumption holds with error `0` for the classes of adversaries that have an
@@ -697,24 +739,45 @@ theorem bn254_pipeline_hypotheses_honest {Ω : Type} [Fintype Ω]
       fold := fun A ET h => hC.fold A ET h.1 },
     hRC, fun _ ET E43 E32 E21 h => h.2 ET E43 E32 E21, hL, hLc⟩
 
+open Ix.Cert.Crypto.KzgAgm (PairingSetting KzgSetting QDlogHard) in
 /-- **Consistency of the hypotheses of `ixvm_pipeline_consumer_sound_bls12381`** with every
-adversary class `fun _ => True`, every extractor class `fun _ _ => True` and every error `1`. -/
+adversary class `fun _ => True`, every extractor class `fun _ _ => True` and every error `1`,
+`q`-DLOG for the budget predicate `fun _ _ => True` and the budget statements `hRed43`,
+`hRed32` at any budgets, as `bn254_pipeline_hypotheses_one`. -/
 theorem bls12381_pipeline_hypotheses_one {Ω : Type} [Fintype Ω]
     {sha256 : List UInt8 → List UInt8} (key : Bls.AiurScsTerminalKeyBls sha256)
     (arg : Bls.TerminalArgumentBls Ω) (P : Bls.ChainParamsBLS12381)
     (anch : arg.setting.SRS → P.bp.G2 × P.bp.G2) (g : P.bp.G1)
     (τOf : Ω → Ix.Cert.Compression.Bls12381.Field.BLS12381Fr)
+    (hHonest : ∀ ω, HonestAnchorsBls P.bp g (anch (arg.setting.srs ω)) (τOf ω))
+    {PS : PairingSetting Ix.Cert.Compression.Bls12381.Field.BLS12381Fr} {D : ℕ}
+    (Kz : KzgSetting arg.setting PS D)
     (dec4 : (Nat → Ix.Cert.Compression.Bls12381.Field.BLS12381Fr) → Bls.Data4)
     (rep43 : arg.setting.SRS → List UInt8 × List UInt8 × arg.Rep → Bls.Data4 →
       KzgWire.G1Point → Ix.Cert.Compression.Bls12381.Field.BLS12381Fr[X])
     (rep32 : arg.setting.SRS → List UInt8 × List UInt8 × arg.Rep → Bls.Data3 →
       KzgWire.G1Point → Ix.Cert.Compression.Bls12381.Field.BLS12381Fr[X])
+    (tA tET tE43 : ℕ) (rc43 rc32 : ReductionCost)
     (dV dA : StarkWire.Digest32Words) (kA kV : Key) (sysV : System Goldilocks Digest)
     (TV : FixedTrace Goldilocks) (idx : ℕ) :
+    QDlogHard Kz (fun _ _ => True) (fun _ => 1) ∧
+    (∀ (A' : Adversary arg.setting (List UInt8 × List UInt8 × arg.Rep)) ET,
+      (fun _ => True) A' → (fun _ _ => True) (Bls.advTerminal P A') ET →
+      (fun _ _ => True) (budget43 tA tET rc43 D)
+        (rootReduction Kz (Bls.view43BLS12381 arg.setting P anch g τOf hHonest)
+          (Bls.adv43 P dec4 rep43 A' ET)).run) ∧
+    (∀ (A' : Adversary arg.setting (List UInt8 × List UInt8 × arg.Rep)) ET E43,
+      (fun _ => True) A' → (fun _ _ => True) (Bls.advTerminal P A') ET →
+      (fun _ _ => True) (Bls.adv43 P dec4 rep43 A' ET) E43 →
+      (fun _ _ => True) (budget32 tA tET tE43 rc32 D)
+        (rootReduction Kz (Bls.view32BLS12381 arg.setting P anch g τOf hHonest)
+          (Bls.adv32 P dec4 rep43 rep32 A' ET E43)).run) ∧
     Bls.PlonkBsb22KnowledgeSoundBls key arg (fun _ => True) (fun _ _ => True) 1 ∧
-    Bls.Stage43KnowledgeSoundBLS12381 arg.setting P anch g τOf (fun _ => True)
+    ShplonkIopKnowledgeSound (Bls.ks43BLS12381 arg.setting P anch g τOf)
+      (Bls.view43BLS12381 arg.setting P anch g τOf hHonest) (fun _ => True)
       (fun _ _ => True) 1 ∧
-    Bls.Stage32KnowledgeSoundBLS12381 arg.setting P anch g τOf (fun _ => True)
+    ShplonkIopKnowledgeSound (Bls.ks32BLS12381 arg.setting P anch g τOf)
+      (Bls.view32BLS12381 arg.setting P anch g τOf hHonest) (fun _ => True)
       (fun _ _ => True) 1 ∧
     Bls.Stage21KnowledgeSound arg.setting P (fun _ => True) (fun _ _ => True) 1 ∧
     KzgBlake3CollisionResistant arg.setting (fun _ => True) 1 ∧
@@ -726,9 +789,10 @@ theorem bls12381_pipeline_hypotheses_one {Ω : Type} [Fintype Ω]
     Bls.RootChildrenKnowledgeSound arg.setting P dV dA (fun _ => True) (fun _ _ => True) 1 ∧
     KnowledgeSoundAgainst (ksLeaf arg.setting kA kV sysV TV idx (ChildAcceptedInCircuit dV dA))
       (fun _ => True) 1 := by
-  obtain ⟨hT, h43, h32, h21, _, hK, hB, hF, hC⟩ :=
-    ChainModels.bls12381_chain_assumptions_consistent key arg P anch g τOf dec4 rep43 rep32
-  exact ⟨hT, h43, h32, h21, hK, hB, hF, hC.toChainClosureToRootBLS12381,
+  obtain ⟨hQ, hR43, hR32, hT, hI43, hI32, h21, _, hK, hB, hF, hC⟩ :=
+    ChainModels.bls12381_chain_assumptions_consistent key arg P anch g τOf hHonest Kz dec4
+      rep43 rep32 tA tET tE43 rc43 rc32
+  exact ⟨hQ, hR43, hR32, hT, hI43, hI32, h21, hK, hB, hF, hC.toChainClosureToRootBLS12381,
     ChainModels.rootChildrenKnowledgeSoundBls_one arg.setting P dV dA _,
     knowledgeSoundAgainst_one _ () _⟩
 
@@ -739,6 +803,7 @@ theorem bls12381_pipeline_hypotheses_honest {Ω : Type} [Fintype Ω]
     (arg : Bls.TerminalArgumentBls Ω) (P : Bls.ChainParamsBLS12381)
     (anch : arg.setting.SRS → P.bp.G2 × P.bp.G2) (g : P.bp.G1)
     (τOf : Ω → Ix.Cert.Compression.Bls12381.Field.BLS12381Fr)
+    (hHonest : ∀ ω, HonestAnchorsBls P.bp g (anch (arg.setting.srs ω)) (τOf ω))
     (dec4 : (Nat → Ix.Cert.Compression.Bls12381.Field.BLS12381Fr) → Bls.Data4)
     (rep43 : arg.setting.SRS → List UInt8 × List UInt8 × arg.Rep → Bls.Data4 →
       KzgWire.G1Point → Ix.Cert.Compression.Bls12381.Field.BLS12381Fr[X])
@@ -749,10 +814,12 @@ theorem bls12381_pipeline_hypotheses_honest {Ω : Type} [Fintype Ω]
     Bls.PlonkBsb22KnowledgeSoundBls key arg
       (fun A => ∃ E, (Bls.terminalKsSpecBls key arg).HonestExtractor A E)
       (Bls.terminalKsSpecBls key arg).HonestExtractor 0 ∧
-    Bls.Stage43KnowledgeSoundBLS12381 arg.setting P anch g τOf
+    ShplonkIopKnowledgeSound (Bls.ks43BLS12381 arg.setting P anch g τOf)
+      (Bls.view43BLS12381 arg.setting P anch g τOf hHonest)
       (fun A => ∃ E, (Bls.ks43BLS12381 arg.setting P anch g τOf).HonestExtractor A E)
       (Bls.ks43BLS12381 arg.setting P anch g τOf).HonestExtractor 0 ∧
-    Bls.Stage32KnowledgeSoundBLS12381 arg.setting P anch g τOf
+    ShplonkIopKnowledgeSound (Bls.ks32BLS12381 arg.setting P anch g τOf)
+      (Bls.view32BLS12381 arg.setting P anch g τOf hHonest)
       (fun A => ∃ E, (Bls.ks32BLS12381 arg.setting P anch g τOf).HonestExtractor A E)
       (Bls.ks32BLS12381 arg.setting P anch g τOf).HonestExtractor 0 ∧
     Bls.Stage21KnowledgeSound arg.setting P
@@ -814,7 +881,7 @@ theorem bls12381_pipeline_hypotheses_honest {Ω : Type} [Fintype Ω]
         (leafAdv (Bls.ksRootC arg.setting P dV dA) kA kV sysV TV idx
           (ChildAcceptedInCircuit dV dA) (fun _ cs => cs) B E)) := by
   obtain ⟨hT, h43, h32, h21, _, hK, hB, hF, hC⟩ :=
-    ChainModels.bls12381_chain_assumptions_honest key arg P anch g τOf dec4 rep43 rep32
+    ChainModels.bls12381_chain_assumptions_honest key arg P anch g τOf hHonest dec4 rep43 rep32
   obtain ⟨hRC, hL, hLc⟩ := leaf_hypotheses_honest (Bls.ksRootC arg.setting P dV dA) kA kV sysV
     TV idx (ChildAcceptedInCircuit dV dA) (fun _ cs => cs)
   exact ⟨hT, h43, h32, h21, hK, hB, hF,
