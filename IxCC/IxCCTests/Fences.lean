@@ -70,3 +70,4 @@ import IxCCTests.Fences.X86PerfW3
 import IxCCTests.Fences.PolyShapeAbi
 import IxCCTests.Fences.ArrayRc12
 import IxCCTests.Fences.BigNatReplay
+import IxCCTests.Fences.IxMPMpn
