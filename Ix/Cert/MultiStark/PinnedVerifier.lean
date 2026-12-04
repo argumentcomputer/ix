@@ -8,15 +8,15 @@ Mathlib-free, zero-FFI byte-level verifier for **Release 0.5 pinned Protocol `v6
 built directly on `CertiFri.Stark.Profile.verifyBytesPinned` (`CertiFriP3/VerifyBytes.lean`) and
 supporting both:
 - **Inner binary `v6`** (`maxLogArity = 1`, `logFinalPolyLen = 0`: IxVM, recursion, aggregation), and
-- **Multi-arity 8-ary EP1** (`maxLogArity = 3`, `logFinalPolyLen = 8`: transparent `compact400KBBalanced`
-  and `compact400KBCompact`).
+- **Multi-arity 8-ary EP1** (`maxLogArity = 3`, `logFinalPolyLen = 8`: transparent
+  `compact400KBBalanced`, `compact400KBFast`, and `ultraCompact400KBZk`).
 
 Enforces Ix's full application-level preamble policy (`validate_preamble`) on the decoded verifying
 key and batch messages (`CertiFri.P3.Wire.pinnedBatchMessagesOf`):
 1. `stage_1_pinning == true` and `cap_height == 0`.
 2. Parameter security floor: `Aiur.meetsSecurityFloor` for inner binary `v6` (`maxLogArity = 1`),
    or concrete EP1 transparent 8-ary parameter floor (`logBlowup = 4`, `logFinalPolyLen = 8`,
-   `maxLogArity = 3`, `(numQueries ≥ 58 ∧ queryPowBits ≥ 28) ∨ (numQueries ≥ 55 ∧ queryPowBits ≥ 30)`)
+   `maxLogArity = 3`, `(numQueries ≥ 58 ∧ queryPowBits ≥ 28) ∨ (numQueries ≥ 62 ∧ queryPowBits ≥ 24) ∨ (numQueries ≥ 55 ∧ queryPowBits ≥ 30)`)
    for multi-arity keys (unless `allowBelowFloor = true` for toy fixtures).
 3. `1 ≤ headers.size ≤ 2^16` (`MAX_BATCH_SHARDS`), per-circuit `lookups.size < 2^24`
    (`MAX_CIRCUIT_LOOKUPS`), and strict zero-PoW witness admissibility (`powWitnessesAdmissible`).
@@ -190,8 +190,9 @@ def checkClosurePairs (messages : Array (BatchMessage Goldilocks)) : Bool :=
 /-- Check whether `p` satisfies the Release 0.5 security floor:
 - For binary inner `v6` (`maxLogArity = 1`, `logFinalPolyLen = 0`): `Aiur.meetsSecurityFloor`.
 - For multi-arity 8-ary EP1 (`maxLogArity = 3`, `logFinalPolyLen = 8`): `logBlowup = 4`,
-  `capHeight = 0`, `commitPowBits ≤ 32`, `queryPowBits ≤ 32`, and either balanced
-  `(numQueries ≥ 58, queryPowBits ≥ 28)` or compact `(numQueries ≥ 55, queryPowBits ≥ 30)`. -/
+  `capHeight = 0`, `commitPowBits ≤ 32`, `queryPowBits ≤ 32`, and one of the three shipped
+  transparent profiles: balanced `(numQueries ≥ 58, queryPowBits ≥ 28)`, fast
+  `(numQueries ≥ 62, queryPowBits ≥ 24)`, or compact `(numQueries ≥ 55, queryPowBits ≥ 30)`. -/
 def checkParamsFloor (p : KeyParams) (allowBelowFloor : Bool := false) : Bool :=
   if !p.stage1Pinning || p.capHeight != 0 || p.logBlowup < 1 || p.numQueries < 1 then
     false
@@ -204,6 +205,7 @@ def checkParamsFloor (p : KeyParams) (allowBelowFloor : Bool := false) : Bool :=
   else if p.maxLogArity == 3 && p.logFinalPolyLen == 8 && p.logBlowup == 4 then
     p.commitPowBits ≤ 32 && p.queryPowBits ≤ 32 &&
       ((p.numQueries ≥ 58 && p.queryPowBits ≥ 28) ||
+       (p.numQueries ≥ 62 && p.queryPowBits ≥ 24) ||
        (p.numQueries ≥ 55 && p.queryPowBits ≥ 30))
   else
     false

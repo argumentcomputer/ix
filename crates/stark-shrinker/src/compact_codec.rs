@@ -1343,4 +1343,108 @@ mod tests {
       }
     }
   }
+
+  #[test]
+  fn compact_codec_v6_pinned_roundtrip_and_negative_controls() {
+    use multi_stark::{batch::ShardInput, system::SystemWitness};
+
+    let params = test_params();
+    let rows = 1usize << 11;
+    let claim = vec![Val::ONE, Val::ZERO, Val::from_u64(5), Val::from_u64(25)];
+
+    let (sys, pk) = System::new_without_preprocessed(
+      GoldilocksBlake3V6Config::with_device(
+        params.commitment(),
+        params.fri(),
+        FriBatching::Tensor,
+        None,
+      )
+      .with_stage_1_pinning(true),
+      test_circuits(),
+    );
+    let witness = SystemWitness::from_stage_1(test_traces(rows), &sys);
+    let batch = sys.prove_batch(
+      &pk,
+      vec![ShardInput { claims: vec![claim.clone()], witness }],
+      vec![],
+    );
+    sys.verify_one_shard(&[claim.as_slice()], &batch).expect("pinned native");
+
+    let wire = encode_v6_pinned(&sys, &batch).unwrap();
+    let decoded =
+      decode_v6_pinned(&sys, std::slice::from_ref(&claim), &wire).unwrap();
+    assert_eq!(encode_v6_pinned(&sys, &decoded).unwrap(), wire);
+    sys
+      .verify_one_shard(&[claim.as_slice()], &decoded)
+      .expect("pinned compact roundtrip");
+
+    // Unpinned compact-v1 payload (lacking the ShardPins trailer) must fail.
+    let unpinned_wire = encode_v6(&sys, &batch.proofs[0]).unwrap();
+    assert!(
+      decode_v6_pinned(&sys, std::slice::from_ref(&claim), &unpinned_wire)
+        .is_err(),
+      "decode_v6_pinned accepted unpinned compact-v1 payload"
+    );
+
+    // Trailing byte and truncated pinned trailer must fail.
+    let mut ext = wire.clone();
+    ext.push(0);
+    assert!(
+      decode_v6_pinned(&sys, std::slice::from_ref(&claim), &ext).is_err()
+    );
+    assert!(
+      decode_v6_pinned(
+        &sys,
+        std::slice::from_ref(&claim),
+        &wire[..wire.len() - 1]
+      )
+      .is_err()
+    );
+    assert!(
+      decode_v6_pinned(
+        &sys,
+        std::slice::from_ref(&claim),
+        &wire[..wire.len() - 24]
+      )
+      .is_err()
+    );
+
+    // Noncanonical Goldilocks word in the pinned trailer must fail decode.
+    let mut noncanon_pin = wire.clone();
+    let last_word = noncanon_pin.len() - 8;
+    noncanon_pin[last_word..].copy_from_slice(&Val::ORDER_U64.to_le_bytes());
+    let err = match decode_v6_pinned(
+      &sys,
+      std::slice::from_ref(&claim),
+      &noncanon_pin,
+    ) {
+      Ok(_) => panic!("expected noncanonical error"),
+      Err(e) => e,
+    };
+    assert!(err.contains("noncanonical"), "{err}");
+
+    // 1-bit flip in the pinned trailer must fail verification.
+    let mut bad_pin = wire.clone();
+    let pin_off = bad_pin.len() - 16;
+    bad_pin[pin_off] ^= 0x01;
+    if let Ok(decoded_bad) =
+      decode_v6_pinned(&sys, std::slice::from_ref(&claim), &bad_pin)
+    {
+      assert!(
+        sys.verify_one_shard(&[claim.as_slice()], &decoded_bad).is_err(),
+        "pinned v6 verifier accepted mutated ShardPins value"
+      );
+    }
+
+    // Wrong claim supplied to decode_v6_pinned must fail verification.
+    let mut wrong_claim = claim;
+    wrong_claim[3] += Val::ONE;
+    let decoded_wrong =
+      decode_v6_pinned(&sys, &[wrong_claim.clone()], &wire).unwrap();
+    assert!(
+      sys
+        .verify_one_shard(&[wrong_claim.as_slice()], &decoded_wrong)
+        .is_err()
+    );
+  }
 }

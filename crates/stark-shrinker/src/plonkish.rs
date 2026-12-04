@@ -2847,8 +2847,47 @@ impl PlonkishCircuitVerifier {
     self.hops
   }
 
+  pub const fn params(&self) -> OuterFriParams {
+    self.params
+  }
+
+  pub const fn compact_encoding(&self) -> bool {
+    self.compact_encoding
+  }
+
+  pub const fn blake3_air(&self) -> bool {
+    self.blake3_air
+  }
+
   pub fn num_outer_circuits(&self) -> usize {
     self.outer.num_circuits()
+  }
+
+  /// Export the outer transparent Protocol `v6` (`stage_1_pinning = 1`)
+  /// verifying key in canonical `stark-key` wire format for pure-Lean
+  /// verification (`CertiFri.Stark.Profile.verifyBytesPinned`).
+  pub fn outer_vk_bytes(&self) -> Result<Vec<u8>, String> {
+    match &self.outer {
+      OuterSystem::Transparent { system, .. } => stark_key::try_to_bytes(
+        system,
+        self.params.commitment(),
+        self.params.fri(),
+      ),
+      OuterSystem::Zk { .. } => Err(
+        "v6-zk outer verifying key is not covered by transparent stark-key wire format"
+          .into(),
+      ),
+    }
+  }
+
+  /// Materialize the canonical bincode `Vec<Vec<Val>>` claims bytes expected
+  /// by the outer transparent STARK system for `expected_publics`.
+  pub fn claims_bytes(
+    &self,
+    expected_publics: &[Val],
+  ) -> Result<Vec<u8>, String> {
+    let claims = self.schema.materialize(expected_publics)?;
+    Ok(stark_verifier::claims_bytes(&claims))
   }
 
   /// Extract `fri-security`-compatible circuit statistics for the final outer
@@ -3926,8 +3965,10 @@ mod tests {
     let t_tbl: Vec<Val> = mults.into_iter().map(Val::from_u64).collect();
     traces.push(RowMajorMatrix::new_col(t_tbl));
 
-    let (system, pk) =
-      System::new(GoldilocksBlake3V6Config::new(cp, fp), inputs);
+    let (system, pk) = System::new(
+      GoldilocksBlake3V6Config::new(cp, fp).with_stage_1_pinning(true),
+      inputs,
+    );
     let claims =
       vec![vec![Val::ONE, Val::ZERO, Val::from_u64(3), Val::from_u64(9)]];
     let witness = SystemWitness::from_stage_1(traces, &system);
