@@ -139,7 +139,7 @@ theorem slotReads_noMem {core : Core} :
   | [], _, _ => by cases ‹List Arg› <;> rfl
   | _ :: _, [], _ => rfl
   | s :: ss, a :: as, h => by
-      have ha : a.access core s.width = [] := by
+      have ha : a.accessBytes core s.bytes = [] := by
         cases a with
         | mem m => exact absurd rfl (h _ (by simp) m)
         | _ => rfl
@@ -153,7 +153,7 @@ theorem slotWrites_noMem {core : Core} :
   | [], _, _ => by cases ‹List Arg› <;> rfl
   | _ :: _, [], _ => rfl
   | s :: ss, a :: as, h => by
-      have ha : a.access core s.width = [] := by
+      have ha : a.accessBytes core s.bytes = [] := by
         cases a with
         | mem m => exact absurd rfl (h _ (by simp) m)
         | _ => rfl

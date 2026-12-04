@@ -143,7 +143,7 @@ theorem rows_corr_seq {val : α → Word} {g : α → GPR} :
     ∀ {aps : List (APart α)} {margs₁ margs₂ : List (X86.Op × List X86.Arg)} {c₁ c₂ c₁' : X86.Core}
       {fl fl' : X86.ByteEval.Flags},
       aps.mapM APart.args = some margs₁ → (aps.map (APart.reassign g)).mapM APart.args = some margs₂ →
-      (∀ ap ∈ aps, PartShape ap ∧ (X86.desc ap.1).stack = .none ∧
+      (∀ ap ∈ aps, PartShape ap ∧ (X86.desc ap.1).stack = .none ∧ (X86.desc ap.1).vecSem = none ∧
         ∀ i ∈ (X86.desc ap.1).implicit, i.role.reads = true ∨ Wide i.width) →
       (∀ ap ∈ aps, ∀ b ∈ ap.2, b.Assigned ∧ (b.reassign g).Assigned) →
       aps.Pairwise (fun p q => ∀ d ∈ p.2.flatMap Bound.defs, ∀ u ∈ q.2.flatMap Bound.uses, d.2 ≠ u.2) →
@@ -182,7 +182,7 @@ theorem rows_corr_seq {val : α → Word} {g : α → GPR} :
       obtain ⟨args₂, hargs₂, rfl⟩ := ha₂
       simp only [List.foldlM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff] at hrun
       obtain ⟨⟨d₁, fl₁⟩, hstep, hrest⟩ := hrun
-      obtain ⟨hshape, hstack, hwide⟩ := hsh ap List.mem_cons_self
+      obtain ⟨hshape, hstack, hvec, hwide⟩ := hsh ap List.mem_cons_self
       have hmemb : ∀ b ∈ ap.2, b ∈ (ap :: rest).flatMap (·.2) := fun b hb =>
         List.mem_flatMap.2 ⟨ap, List.mem_cons_self, hb⟩
       have hmemr : ∀ b ∈ rest.flatMap (·.2), b ∈ (ap :: rest).flatMap (·.2) := fun b hb => by
@@ -196,7 +196,7 @@ theorem rows_corr_seq {val : α → Word} {g : α → GPR} :
       rw [hfl] at hn₁ hn₂ h15
       rw [hfu] at hv₁ hv₂
       simp only [List.map_append] at hn₁ hn₂
-      obtain ⟨d₂, hstep₂, hmem', hdefs, hfr₁, hfr₂⟩ := part_corr (val := val) hshape hstack hwide
+      obtain ⟨d₂, hstep₂, hmem', hdefs, hfr₁, hfr₂⟩ := part_corr (val := val) hshape hstack hvec hwide
         (fun b hb => (hass ap List.mem_cons_self b hb).1) (fun b hb => (hass ap List.mem_cons_self b hb).2)
         hargs₁ hargs₂ hmem hctx (fun q hq => hv₁ q (List.mem_append_left _ hq))
         (fun q hq => hv₂ q (List.mem_append_left _ hq)) (fun b hb => hz₁ b (hmemb b hb))
@@ -277,6 +277,7 @@ structure RowFactsSeq (parts : List (X86.Op × List (Bound (VReg × Loc)))) (zf 
     Prop where
   shape : ∀ q ∈ parts, ∃ defs args, bindRow q.1 defs args = some q.2
   stack : ∀ q ∈ parts, (X86.desc q.1).stack = .none
+  vec : ∀ q ∈ parts, (X86.desc q.1).vecSem = none
   wide : ∀ q ∈ parts, ∀ i ∈ (X86.desc q.1).implicit, i.role.reads = true ∨ Wide i.width
   narrow : ∀ q ∈ parts, ∀ b ∈ q.2, b.narrowOutput = true → zf = true ∧ parts.getLast? = some q
   seq : parts.Pairwise fun p q => ∀ d ∈ p.2.flatMap Bound.defs, ∀ u ∈ q.2.flatMap Bound.uses, u.2 ≠ d.2
@@ -310,7 +311,7 @@ theorem execBound_sim_seq {parts : List (X86.Op × List (Bound (VReg × Loc)))} 
         Xl.read regs' fr' l = Xl.read regs fr l) := by
   obtain ⟨aps, margs₁, core₁, core₁', hmap, hass, hargs₁, hrun₁, hcm, hmem', hctx₁, htk, htkS, huse₁,
     hout₁, hρ'⟩ := execBound_spec (f := Prod.fst) hxv
-  obtain ⟨hshape, hstack, hwide, hnarrow, hseq, hplace, haddr, huseR, hdefOk, hdefLocs, hdefRegs,
+  obtain ⟨hshape, hstack, hvec, hwide, hnarrow, hseq, hplace, haddr, huseR, hdefOk, hdefLocs, hdefRegs,
     hearly, hcells⟩ := hf
   -- The paired bounds and their assignment
   obtain ⟨AB, hAB⟩ : ∃ AB, aps.flatMap (fun q => q.2) = AB := ⟨_, rfl⟩
@@ -504,11 +505,11 @@ theorem execBound_sim_seq {parts : List (X86.Op × List (Bound (VReg × Loc)))} 
       have := huseR q.1 (List.mem_map_of_mem hq) q.2 hloc
       intro e; rw [e] at this; simp [Xl.reserved] at this
   -- The rows
-  have hsh : ∀ ap ∈ aps, PartShape ap ∧ (X86.desc ap.1).stack = .none ∧
+  have hsh : ∀ ap ∈ aps, PartShape ap ∧ (X86.desc ap.1).stack = .none ∧ (X86.desc ap.1).vecSem = none ∧
       ∀ i ∈ (X86.desc ap.1).implicit, i.role.reads = true ∨ Wide i.width := by
     intro ap hap
     obtain ⟨defs, args, hb⟩ := hshape _ (hpart ap hap)
-    exact ⟨PartShape.of_map rfl hb, hstack _ (hpart ap hap), hwide _ (hpart ap hap)⟩
+    exact ⟨PartShape.of_map rfl hb, hstack _ (hpart ap hap), hvec _ (hpart ap hap), hwide _ (hpart ap hap)⟩
   have hasg : ∀ ap ∈ aps, ∀ b ∈ ap.2, b.Assigned ∧ (b.reassign g).Assigned := fun ap hap b hb =>
     ⟨hass ap hap b hb, reassign_assigned (hplace' b (hAB ▸ List.mem_flatMap.2 ⟨ap, hap, hb⟩))⟩
   have hn₂ : ((AB.flatMap Bound.defs).map fun q => g q.1).Nodup := by
@@ -619,7 +620,7 @@ theorem execBound_sim_seq {parts : List (X86.Op × List (Bound (VReg × Loc)))} 
         exact Xl.r15_not_scratch (Xl.xlFree_scratch hc)
   rw [execRows_eq] at hrun₁
   obtain ⟨core₂', hrun₂, hmemc, hdefc, -, -⟩ := rows_corr_seq (val := val) (g := g)
-    (c₂ := ⟨Xl.rowRegisters regs fr ctx (xlTable LB) zeroed, mem⟩) hargs₁ hmargs₂ hsh hasg hseq₁ hseq₂
+    (c₂ := { registers := Xl.rowRegisters regs fr ctx (xlTable LB) zeroed, memory := mem }) hargs₁ hmargs₂ hsh hasg hseq₁ hseq₂
     (by rw [hAB]; exact h15)
     hcm (by rw [hctx₁]; exact (Xl.rowRegisters_r15 regs fr ctx (xlTable LB) zeroed).symm)
     (by
@@ -692,6 +693,7 @@ theorem rowFactsSeq_of_checks {c : Ctx} {fr : Xl.Frame} (hin : fr.inArgs.size = 
     {parts : List (X86.Op × List (Bound (VReg × Loc)))} {z : Bool}
     (hshape : ∀ q ∈ parts, ∃ defs args, bindRow q.1 defs args = some q.2)
     (hstack : ∀ q ∈ parts, (X86.desc q.1).stack = .none)
+    (hvec : ∀ q ∈ parts, (X86.desc q.1).vecSem = none)
     (hwide : ∀ q ∈ parts, ∀ i ∈ (X86.desc q.1).implicit, i.role.reads = true ∨ Wide i.width)
     (hnarrow : ∀ q ∈ parts, ∀ b ∈ q.2, b.narrowOutput = true → z = true ∧ parts.getLast? = some q)
     (hseq : parts.Pairwise fun p q => ∀ d ∈ p.2.flatMap Bound.defs, ∀ u ∈ q.2.flatMap Bound.uses, u.2 ≠ d.2)
@@ -714,7 +716,7 @@ theorem rowFactsSeq_of_checks {c : Ctx} {fr : Xl.Frame} (hin : fr.inArgs.size = 
     split at hl
     · rename_i ha; exact reserved_false_of_allocatableIn ha
     · cases hl
-  refine ⟨hshape, hstack, hwide, hnarrow, hseq, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨hshape, hstack, hvec, hwide, hnarrow, hseq, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · -- placeable
     intro b hb
     cases b with
@@ -924,6 +926,7 @@ theorem rows_sound_seq {c : Ctx} {a a' : AState} {parts : List (X86.Op × List (
       ((boundOperands (parts.flatMap Prod.snd) z).map (·.v.2)) true = .ok a')
     (hshape : ∀ q ∈ parts, ∃ defs args, bindRow q.1 defs args = some q.2)
     (hstack : ∀ q ∈ parts, (X86.desc q.1).stack = .none)
+    (hvec : ∀ q ∈ parts, (X86.desc q.1).vecSem = none)
     (hwide : ∀ q ∈ parts, ∀ i ∈ (X86.desc q.1).implicit, i.role.reads = true ∨ Wide i.width)
     (hnarrow : ∀ q ∈ parts, ∀ b ∈ q.2, b.narrowOutput = true → z = true ∧ parts.getLast? = some q)
     (hseq : parts.Pairwise fun p q => ∀ d ∈ p.2.flatMap Bound.defs, ∀ u ∈ q.2.flatMap Bound.uses, u.2 ≠ d.2)
@@ -947,7 +950,7 @@ theorem rows_sound_seq {c : Ctx} {a a' : AState} {parts : List (X86.Op × List (
   rw [defsOfPairs_regPair]
   have hops := OperandFacts.of_regOnly (operandCode_none hcode)
   have hholds' := usesHold_regPair hholds
-  have hf := rowFactsSeq_of_checks hin hshape hstack hwide hnarrow hseq hops
+  have hf := rowFactsSeq_of_checks hin hshape hstack hvec hwide hnarrow hseq hops
   have hagree' : ∀ u ∈ (parts.flatMap Prod.snd).flatMap Bound.uses,
       ∃ w, ρ[u.1]? = some w ∧ Xl.read regs fr u.2 = some w := by
     intro u hu
@@ -972,7 +975,7 @@ writes, and no narrow destination before the last row. -/
 theorem chainShape_facts :
     ∀ {parts : List (X86.Op × List VReg × List (XArg VReg))} {bss : List (X86.Op × List (Bound VReg))},
       chainShapeOk parts = true → bindParts parts = some bss →
-        (∀ q ∈ bss, (X86.desc q.1).stack = .none ∧
+        (∀ q ∈ bss, (X86.desc q.1).stack = .none ∧ (X86.desc q.1).vecSem = none ∧
           ∀ i ∈ (X86.desc q.1).implicit, i.role.reads = true ∨ Wide i.width) ∧
         (∀ q ∈ bss.dropLast, ∀ b ∈ q.2, b.narrowOutput = false)
   | [], bss, _, h => by
@@ -984,11 +987,11 @@ theorem chainShape_facts :
       rw [bindParts_cons] at h
       simp only [Option.bind_eq_some_iff, Option.some.injEq] at h
       obtain ⟨bs, hbs, bss', hbss', rfl⟩ := h
-      obtain ⟨hstk, hw, hn⟩ := rowShape_facts hs.1
+      obtain ⟨hstk, hvec, hw, hn⟩ := rowShape_facts hs.1
       have ih := chainShape_facts hs.2 hbss'
       refine ⟨fun q hq => ?_, fun q hq => ?_⟩
       · rcases List.mem_cons.1 hq with rfl | hq
-        · exact ⟨hstk, hw⟩
+        · exact ⟨hstk, hvec, hw⟩
         · exact ih.1 q hq
       · cases rest with
         | nil =>
@@ -1097,7 +1100,8 @@ theorem chain_sound {c : Ctx} {a a' : AState} {parts : List (X86.Op × List VReg
   obtain ⟨regs', fr', hxl, hs, hctl, hag⟩ := rows_sound_seq (parts := pbss) (z := true)
     (by simpa using hv) (bindParts_shape hpbss)
     (fun q hq => (hfacts.1 _ (hmemP q hq)).1)
-    (fun q hq => (hfacts.1 _ (hmemP q hq)).2)
+    (fun q hq => (hfacts.1 _ (hmemP q hq)).2.1)
+    (fun q hq => (hfacts.1 _ (hmemP q hq)).2.2)
     (fun q hq b hb hn => ⟨rfl, mem_getLast_of_not_dropLast hq fun hd => by rw [hnl q hd b hb] at hn; cases hn⟩)
     hseqP hagree hsize hin hrun
   refine ⟨regs', fr', ?_, hs, hctl, hag⟩

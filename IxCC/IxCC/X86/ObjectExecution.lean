@@ -29,7 +29,7 @@ theorem initial_running (checked : Checked) (base : Word) (core : Core) (flags :
 theorem initial_related (checked : Checked) (base : Word) (core : Core) (flags : ByteEval.Flags) :
     Related checked.program base (fun _ => False) (Machine.initial checked core)
       ⟨core, base + UInt64.ofNat (blockOffset checked.program checked.program.entry.toNat), flags⟩ :=
-  ⟨⟨rfl, MemoryRelated.refl _, by simp [FramesMapped, Machine.initial]⟩,
+  ⟨⟨rfl, rfl, MemoryRelated.refl _, by simp [FramesMapped, Machine.initial]⟩,
     rfl, _, target_entry (checked_entry_bound checked), rfl⟩
 
 end IxCC.X86.Stream

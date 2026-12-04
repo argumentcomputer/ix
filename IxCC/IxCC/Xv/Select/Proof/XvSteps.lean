@@ -35,6 +35,7 @@ theorem xv_step_inst {i : Inst VReg} {σ' : Env} {mem' : X86.Memory}
   | chain parts => simp only [hx]
   | move dst src => simp only [hx]
   | zero x => simp only [hx]
+  | vec16 op dst s1 s2 => simp only [hx]
 
 /-- Instructions other than calls, laid out from the frame's position, run
 as free steps. -/

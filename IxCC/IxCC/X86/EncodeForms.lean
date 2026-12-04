@@ -12,7 +12,9 @@ namespace IxCC.X86.Encode
 structure FieldsOk (o : Op) (args : List Arg) : Prop where
   assembled : Decode.assemble o.form (fields o.form args).reg (fields o.form args).rm
     (fields o.form args).imm = some args
-  rm : ∀ arg, (fields o.form args).rm = some arg → RMArg arg
+  regKind : ∀ r, (fields o.form args).reg = some r →
+    match r with | .gpr _ => o.regIsXmm = false | .xmm _ => o.regIsXmm = true
+  rm : ∀ arg, (fields o.form args).rm = some arg → RMArg o.rmIsXmm arg
   uses : match (desc o).enc.modrm with
     | .none => (fields o.form args).rm = none ∧
         match (desc o).enc.emb with
@@ -24,16 +26,20 @@ structure FieldsOk (o : Op) (args : List Arg) : Prop where
     (immBytes (desc o).enc.imm (fields o.form args).imm ++ rest) = some ((fields o.form args).imm, rest)
 
 theorem accepts_reg {slot : Slot} {arg : Arg} (kinds : Table.regKinds slot = true)
-    (accepts : slot.kinds.any (·.accepts arg) = true) : ∃ register, arg = .reg register := by
-  simp only [Table.regKinds, beq_iff_eq] at kinds
-  rw [kinds] at accepts
-  cases arg <;> simp_all [ArgKind.accepts]
+    (accepts : slot.kinds.any (·.accepts arg) = true) :
+    ∃ register : RegOp, arg = register.toArg ∧
+      match register with | .gpr _ => slot.isXmm = false | .xmm _ => slot.isXmm = true := by
+  simp only [Table.regKinds, Bool.or_eq_true, beq_iff_eq] at kinds
+  rcases kinds with kinds | kinds <;> rw [kinds] at accepts <;> cases arg <;>
+    simp_all [ArgKind.accepts, Slot.isXmm, RegOp.toArg]
+  · exact ⟨.gpr _, rfl, trivial⟩
+  · exact ⟨.xmm _, rfl, trivial⟩
 
 theorem accepts_rm {slot : Slot} {arg : Arg} (kinds : Table.rmKinds slot = true)
-    (accepts : slot.kinds.any (·.accepts arg) = true) : RMArg arg := by
+    (accepts : slot.kinds.any (·.accepts arg) = true) : RMArg slot.isXmm arg := by
   simp only [Table.rmKinds, Bool.or_eq_true, beq_iff_eq] at kinds
-  rcases kinds with kinds | kinds <;> rw [kinds] at accepts <;>
-    cases arg <;> simp_all [ArgKind.accepts, RMArg]
+  rcases kinds with (kinds | kinds) | kinds <;> rw [kinds] at accepts <;>
+    cases arg <;> simp_all [ArgKind.accepts, Slot.isXmm, RMArg]
 
 theorem accepts_imm {slot : Slot} {arg : Arg} {kind : ImmKind} (kinds : Table.immKinds kind slot = true)
     (accepts : slot.kinds.any (·.accepts arg) = true) :
@@ -115,16 +121,25 @@ theorem fieldsOk {o : Op} {args : List Arg} (row : o ∈ Op.rows) (ok : o.argsOk
       simp only [Bool.and_eq_true, beq_iff_eq] at shape
       obtain ⟨⟨⟨⟨hmodrm, hemb⟩, himm⟩, rmOk⟩, regOk⟩ := shape
       obtain ⟨a, b, rfl, accA, accB⟩ := slotsAccept_two rfl ok
-      obtain ⟨register, rfl⟩ := accepts_reg regOk accB
+      obtain ⟨register, rfl, hregX⟩ := accepts_reg regOk accB
       have rm := accepts_rm rmOk accA
-      refine ⟨?_, ?_, ?_, ?_⟩
-      · simp [fields, Decode.assemble, hform]
-      · intro arg found
-        simp only [fields, hform, Option.some.injEq] at found
-        exact found ▸ rm
-      · simp [hmodrm, fields, hform]
-      · intro rest
-        simp [himm, fields, hform, immediate_none]
+      have hregIs : o.regIsXmm = second.isXmm := by simp [Op.regIsXmm, hform, hslots]
+      have hrmIs : o.rmIsXmm = first.isXmm := by simp [Op.rmIsXmm, hform, hslots]
+      cases register with
+      | gpr r =>
+        refine ⟨?_, ?_, ?_, ?_, ?_⟩
+        · simp [fields, Decode.assemble, hform, RegOp.toArg]
+        · intro r' hr'; simp only [fields, hform, RegOp.toArg, Option.some.injEq] at hr'; subst hr'; rw [hregIs]; exact hregX
+        · intro arg found; simp only [fields, hform, RegOp.toArg, Option.some.injEq] at found; rw [hrmIs]; exact found ▸ rm
+        · simp [hmodrm, fields, hform, RegOp.toArg]
+        · intro rest; simp [himm, fields, hform, RegOp.toArg, immediate_none]
+      | xmm r =>
+        refine ⟨?_, ?_, ?_, ?_, ?_⟩
+        · simp [fields, Decode.assemble, hform, RegOp.toArg]
+        · intro r' hr'; simp only [fields, hform, RegOp.toArg, Option.some.injEq] at hr'; subst hr'; rw [hregIs]; exact hregX
+        · intro arg found; simp only [fields, hform, RegOp.toArg, Option.some.injEq] at found; rw [hrmIs]; exact found ▸ rm
+        · simp [hmodrm, fields, hform, RegOp.toArg]
+        · intro rest; simp [himm, fields, hform, RegOp.toArg, immediate_none]
     | [], shape => simp at shape
     | [_], shape => simp at shape
     | _ :: _ :: _ :: _, shape => simp at shape
@@ -134,16 +149,25 @@ theorem fieldsOk {o : Op} {args : List Arg} (row : o ∈ Op.rows) (ok : o.argsOk
       simp only [Bool.and_eq_true, beq_iff_eq] at shape
       obtain ⟨⟨⟨⟨hmodrm, hemb⟩, himm⟩, regOk⟩, rmOk⟩ := shape
       obtain ⟨a, b, rfl, accA, accB⟩ := slotsAccept_two rfl ok
-      obtain ⟨register, rfl⟩ := accepts_reg regOk accA
+      obtain ⟨register, rfl, hregX⟩ := accepts_reg regOk accA
       have rm := accepts_rm rmOk accB
-      refine ⟨?_, ?_, ?_, ?_⟩
-      · simp [fields, Decode.assemble, hform]
-      · intro arg found
-        simp only [fields, hform, Option.some.injEq] at found
-        exact found ▸ rm
-      · simp [hmodrm, fields, hform]
-      · intro rest
-        simp [himm, fields, hform, immediate_none]
+      have hregIs : o.regIsXmm = first.isXmm := by simp [Op.regIsXmm, hform, hslots]
+      have hrmIs : o.rmIsXmm = second.isXmm := by simp [Op.rmIsXmm, hform, hslots]
+      cases register with
+      | gpr r =>
+        refine ⟨?_, ?_, ?_, ?_, ?_⟩
+        · simp [fields, Decode.assemble, hform, RegOp.toArg]
+        · intro r' hr'; simp only [fields, hform, RegOp.toArg, Option.some.injEq] at hr'; subst hr'; rw [hregIs]; exact hregX
+        · intro arg found; simp only [fields, hform, RegOp.toArg, Option.some.injEq] at found; rw [hrmIs]; exact found ▸ rm
+        · simp [hmodrm, fields, hform, RegOp.toArg]
+        · intro rest; simp [himm, fields, hform, RegOp.toArg, immediate_none]
+      | xmm r =>
+        refine ⟨?_, ?_, ?_, ?_, ?_⟩
+        · simp [fields, Decode.assemble, hform, RegOp.toArg]
+        · intro r' hr'; simp only [fields, hform, RegOp.toArg, Option.some.injEq] at hr'; subst hr'; rw [hregIs]; exact hregX
+        · intro arg found; simp only [fields, hform, RegOp.toArg, Option.some.injEq] at found; rw [hrmIs]; exact found ▸ rm
+        · simp [hmodrm, fields, hform, RegOp.toArg]
+        · intro rest; simp [himm, fields, hform, RegOp.toArg, immediate_none]
     | [], shape => simp at shape
     | [_], shape => simp at shape
     | _ :: _ :: _ :: _, shape => simp at shape
@@ -155,11 +179,13 @@ theorem fieldsOk {o : Op} {args : List Arg} (row : o ∈ Op.rows) (ok : o.argsOk
       obtain ⟨a, b, rfl, accA, accB⟩ := slotsAccept_two rfl ok
       obtain ⟨value, rfl, canonical, present⟩ := accepts_imm immOk accB
       have rm := accepts_rm rmOk accA
-      refine ⟨?_, ?_, ?_, ?_⟩
+      have hrmIs : o.rmIsXmm = first.isXmm := by simp [Op.rmIsXmm, hform, hslots]
+      refine ⟨?_, ?_, ?_, ?_, ?_⟩
       · simp [fields, Decode.assemble, hform]
+      · intro r' hr'; simp [fields, hform] at hr'
       · intro arg found
         simp only [fields, hform, Option.some.injEq] at found
-        exact found ▸ rm
+        rw [hrmIs]; exact found ▸ rm
       · cases hmodrm : (desc o).enc.modrm with
         | none => exact absurd hmodrm notNone
         | reg => exact absurd hmodrm notReg
@@ -176,11 +202,13 @@ theorem fieldsOk {o : Op} {args : List Arg} (row : o ∈ Op.rows) (ok : o.argsOk
       obtain ⟨⟨⟨⟨notNone, notReg⟩, hemb⟩, himm⟩, rmOk⟩ := shape
       obtain ⟨a, rfl, accA⟩ := slotsAccept_one rfl ok
       have rm := accepts_rm rmOk accA
-      refine ⟨?_, ?_, ?_, ?_⟩
+      have hrmIs : o.rmIsXmm = first.isXmm := by simp [Op.rmIsXmm, hform, hslots]
+      refine ⟨?_, ?_, ?_, ?_, ?_⟩
       · simp [fields, Decode.assemble, hform]
+      · intro r' hr'; simp [fields, hform] at hr'
       · intro arg found
         simp only [fields, hform, Option.some.injEq] at found
-        exact found ▸ rm
+        rw [hrmIs]; exact found ▸ rm
       · cases hmodrm : (desc o).enc.modrm with
         | none => exact absurd hmodrm notNone
         | reg => exact absurd hmodrm notReg
@@ -195,15 +223,24 @@ theorem fieldsOk {o : Op} {args : List Arg} (row : o ∈ Op.rows) (ok : o.argsOk
       simp only [Bool.and_eq_true, beq_iff_eq] at shape
       obtain ⟨⟨⟨hmodrm, hemb⟩, regOk⟩, immOk⟩ := shape
       obtain ⟨a, b, rfl, accA, accB⟩ := slotsAccept_two rfl ok
-      obtain ⟨register, rfl⟩ := accepts_reg regOk accA
+      obtain ⟨register, rfl, hregX⟩ := accepts_reg regOk accA
       obtain ⟨value, rfl, canonical, present⟩ := accepts_imm immOk accB
-      refine ⟨?_, ?_, ?_, ?_⟩
-      · simp [fields, Decode.assemble, hform]
-      · intro arg found
-        simp [fields, hform] at found
-      · simp [hmodrm, hemb, fields, hform]
-      · intro rest
-        simpa [fields, hform] using immediate_some _ value canonical present rest
+      have hregIs : o.regIsXmm = first.isXmm := by simp [Op.regIsXmm, hform, hslots]
+      cases register with
+      | gpr r =>
+        refine ⟨?_, ?_, ?_, ?_, ?_⟩
+        · simp [fields, Decode.assemble, hform, RegOp.toArg]
+        · intro r' hr'; simp only [fields, hform, RegOp.toArg, Option.some.injEq] at hr'; subst hr'; rw [hregIs]; exact hregX
+        · intro arg found; simp [fields, hform, RegOp.toArg] at found
+        · simp [hmodrm, hemb, fields, hform, RegOp.toArg]
+        · intro rest; simpa [fields, hform, RegOp.toArg] using immediate_some _ value canonical present rest
+      | xmm r =>
+        refine ⟨?_, ?_, ?_, ?_, ?_⟩
+        · simp [fields, Decode.assemble, hform, RegOp.toArg]
+        · intro r' hr'; simp only [fields, hform, RegOp.toArg, Option.some.injEq] at hr'; subst hr'; rw [hregIs]; exact hregX
+        · intro arg found; simp [fields, hform, RegOp.toArg] at found
+        · simp [hmodrm, hemb, fields, hform, RegOp.toArg]
+        · intro rest; simpa [fields, hform, RegOp.toArg] using immediate_some _ value canonical present rest
     | [], shape => simp at shape
     | [_], shape => simp at shape
     | _ :: _ :: _ :: _, shape => simp at shape
@@ -213,14 +250,23 @@ theorem fieldsOk {o : Op} {args : List Arg} (row : o ∈ Op.rows) (ok : o.argsOk
       simp only [Bool.and_eq_true, beq_iff_eq] at shape
       obtain ⟨⟨⟨hmodrm, hemb⟩, himm⟩, regOk⟩ := shape
       obtain ⟨a, rfl, accA⟩ := slotsAccept_one rfl ok
-      obtain ⟨register, rfl⟩ := accepts_reg regOk accA
-      refine ⟨?_, ?_, ?_, ?_⟩
-      · simp [fields, Decode.assemble, hform]
-      · intro arg found
-        simp [fields, hform] at found
-      · simp [hmodrm, hemb, fields, hform]
-      · intro rest
-        simp [himm, fields, hform, immediate_none]
+      obtain ⟨register, rfl, hregX⟩ := accepts_reg regOk accA
+      have hregIs : o.regIsXmm = first.isXmm := by simp [Op.regIsXmm, hform, hslots]
+      cases register with
+      | gpr r =>
+        refine ⟨?_, ?_, ?_, ?_, ?_⟩
+        · simp [fields, Decode.assemble, hform, RegOp.toArg]
+        · intro r' hr'; simp only [fields, hform, RegOp.toArg, Option.some.injEq] at hr'; subst hr'; rw [hregIs]; exact hregX
+        · intro arg found; simp [fields, hform, RegOp.toArg] at found
+        · simp [hmodrm, hemb, fields, hform, RegOp.toArg]
+        · intro rest; simp [himm, fields, hform, RegOp.toArg, immediate_none]
+      | xmm r =>
+        refine ⟨?_, ?_, ?_, ?_, ?_⟩
+        · simp [fields, Decode.assemble, hform, RegOp.toArg]
+        · intro r' hr'; simp only [fields, hform, RegOp.toArg, Option.some.injEq] at hr'; subst hr'; rw [hregIs]; exact hregX
+        · intro arg found; simp [fields, hform, RegOp.toArg] at found
+        · simp [hmodrm, hemb, fields, hform, RegOp.toArg]
+        · intro rest; simp [himm, fields, hform, RegOp.toArg, immediate_none]
     | [], shape => simp at shape
     | _ :: _ :: _, shape => simp at shape
   case RMI | RMI8 =>
@@ -229,17 +275,26 @@ theorem fieldsOk {o : Op} {args : List Arg} (row : o ∈ Op.rows) (ok : o.argsOk
       simp only [Bool.and_eq_true, beq_iff_eq] at shape
       obtain ⟨⟨⟨⟨hmodrm, hemb⟩, regOk⟩, rmOk⟩, immOk⟩ := shape
       obtain ⟨a, b, c, rfl, accA, accB, accC⟩ := slotsAccept_three rfl ok
-      obtain ⟨register, rfl⟩ := accepts_reg regOk accA
+      obtain ⟨register, rfl, hregX⟩ := accepts_reg regOk accA
       obtain ⟨value, rfl, canonical, present⟩ := accepts_imm immOk accC
       have rm := accepts_rm rmOk accB
-      refine ⟨?_, ?_, ?_, ?_⟩
-      · simp [fields, Decode.assemble, hform]
-      · intro arg found
-        simp only [fields, hform, Option.some.injEq] at found
-        exact found ▸ rm
-      · simp [hmodrm, fields, hform]
-      · intro rest
-        simpa [fields, hform] using immediate_some _ value canonical present rest
+      have hregIs : o.regIsXmm = first.isXmm := by simp [Op.regIsXmm, hform, hslots]
+      have hrmIs : o.rmIsXmm = second.isXmm := by simp [Op.rmIsXmm, hform, hslots]
+      cases register with
+      | gpr r =>
+        refine ⟨?_, ?_, ?_, ?_, ?_⟩
+        · simp [fields, Decode.assemble, hform, RegOp.toArg]
+        · intro r' hr'; simp only [fields, hform, RegOp.toArg, Option.some.injEq] at hr'; subst hr'; rw [hregIs]; exact hregX
+        · intro arg found; simp only [fields, hform, RegOp.toArg, Option.some.injEq] at found; rw [hrmIs]; exact found ▸ rm
+        · simp [hmodrm, fields, hform, RegOp.toArg]
+        · intro rest; simpa [fields, hform, RegOp.toArg] using immediate_some _ value canonical present rest
+      | xmm r =>
+        refine ⟨?_, ?_, ?_, ?_, ?_⟩
+        · simp [fields, Decode.assemble, hform, RegOp.toArg]
+        · intro r' hr'; simp only [fields, hform, RegOp.toArg, Option.some.injEq] at hr'; subst hr'; rw [hregIs]; exact hregX
+        · intro arg found; simp only [fields, hform, RegOp.toArg, Option.some.injEq] at found; rw [hrmIs]; exact found ▸ rm
+        · simp [hmodrm, fields, hform, RegOp.toArg]
+        · intro rest; simpa [fields, hform, RegOp.toArg] using immediate_some _ value canonical present rest
     | [], shape => simp at shape
     | [_], shape => simp at shape
     | [_, _], shape => simp at shape
@@ -249,43 +304,35 @@ theorem fieldsOk {o : Op} {args : List Arg} (row : o ∈ Op.rows) (ok : o.argsOk
     | [first], shape =>
       simp only [Bool.or_eq_true, Bool.and_eq_true, bne_iff_ne, ne_eq, beq_iff_eq] at shape
       obtain ⟨a, rfl, accA⟩ := slotsAccept_one rfl ok
+      have hrmIs : o.rmIsXmm = first.isXmm := by simp [Op.rmIsXmm, hform, hslots]
       rcases shape with ⟨⟨hmodrm, hemb⟩, ⟨himm, relKinds⟩ | ⟨himm, relKinds⟩⟩ |
         ⟨⟨⟨⟨notNone, notReg⟩, hemb⟩, himm⟩, rmOk⟩
       · have immOk : Table.immKinds .imm32 first = true := by simp [Table.immKinds, relKinds]
         obtain ⟨value, rfl, canonical, present⟩ := accepts_imm immOk accA
-        refine ⟨?_, ?_, ?_, ?_⟩
+        refine ⟨?_, ?_, ?_, ?_, ?_⟩
         · simp [fields, Decode.assemble, hform]
+        · intro r' hr'; simp [fields, hform] at hr'
         · intro arg found; simp [fields, hform] at found
         · simp [hmodrm, hemb, fields, hform]
         · intro rest; simpa [himm, fields, hform] using immediate_some _ value canonical present rest
       · have immOk : Table.immKinds .imm8 first = true := by simp [Table.immKinds, relKinds]
         obtain ⟨value, rfl, canonical, present⟩ := accepts_imm immOk accA
-        refine ⟨?_, ?_, ?_, ?_⟩
+        refine ⟨?_, ?_, ?_, ?_, ?_⟩
         · simp [fields, Decode.assemble, hform]
+        · intro r' hr'; simp [fields, hform] at hr'
         · intro arg found; simp [fields, hform] at found
         · simp [hmodrm, hemb, fields, hform]
         · intro rest; simpa [himm, fields, hform] using immediate_some _ value canonical present rest
       · have rm := accepts_rm rmOk accA
         cases a with
         | imm _ => simp [RMArg] at rm
-        | reg r =>
-          refine ⟨?_, ?_, ?_, ?_⟩
+        | reg r | xmm r | mem m =>
+          refine ⟨?_, ?_, ?_, ?_, ?_⟩
           · simp [fields, Decode.assemble, hform]
+          · intro r' hr'; simp [fields, hform] at hr'
           · intro arg found
             simp only [fields, hform, Option.some.injEq] at found
-            exact found ▸ rm
-          · cases hmodrm : (desc o).enc.modrm with
-            | none => exact absurd hmodrm notNone
-            | reg => exact absurd hmodrm notReg
-            | digit digit => simp [fields, hform]
-          · intro rest
-            simp [himm, fields, hform, immediate_none]
-        | mem m =>
-          refine ⟨?_, ?_, ?_, ?_⟩
-          · simp [fields, Decode.assemble, hform]
-          · intro arg found
-            simp only [fields, hform, Option.some.injEq] at found
-            exact found ▸ rm
+            rw [hrmIs]; exact found ▸ rm
           · cases hmodrm : (desc o).enc.modrm with
             | none => exact absurd hmodrm notNone
             | reg => exact absurd hmodrm notReg
@@ -297,8 +344,9 @@ theorem fieldsOk {o : Op} {args : List Arg} (row : o ∈ Op.rows) (ok : o.argsOk
       obtain ⟨⟨hmodrm, hemb⟩, himm⟩ := shape
       have empty := slotsAccept_zero rfl ok
       subst empty
-      refine ⟨?_, ?_, ?_, ?_⟩
+      refine ⟨?_, ?_, ?_, ?_, ?_⟩
       · simp [fields, Decode.assemble, hform]
+      · intro r' hr'; simp [fields, hform] at hr'
       · intro arg found
         simp [fields, hform] at found
       · simp [hmodrm, hemb, fields, hform]
@@ -312,8 +360,9 @@ theorem fieldsOk {o : Op} {args : List Arg} (row : o ∈ Op.rows) (ok : o.argsOk
       obtain ⟨⟨hmodrm, hemb⟩, himm⟩ := shape
       have empty := slotsAccept_zero rfl ok
       subst empty
-      refine ⟨?_, ?_, ?_, ?_⟩
+      refine ⟨?_, ?_, ?_, ?_, ?_⟩
       · simp [fields, Decode.assemble, hform]
+      · intro r' hr'; simp [fields, hform] at hr'
       · intro arg found
         simp [fields, hform] at found
       · simp [hmodrm, hemb, fields, hform]
@@ -339,7 +388,7 @@ theorem operands_opcode {o : Op} {args : List Arg} (row : o ∈ Op.rows) (ok : o
       ⟨(desc o).enc.rexW, false, false, (tail (desc o).enc (fields o.form args)).rexB⟩ := by
     rw [rexView_bits]
     simp [rexBits, rexR, tail, use]
-  have parsed : Decode.opcodeFields (desc o).enc.emb (Decode.Rex.bits (rexView (desc o).enc (fields o.form args)))
+  have parsed : Decode.opcodeFields o.regIsXmm (desc o).enc.emb (Decode.Rex.bits (rexView (desc o).enc (fields o.form args)))
       (opcodeByte (desc o).enc (fields o.form args)) (immBytes (desc o).enc.imm (fields o.form args).imm ++ rest) =
       some (((fields o.form args).reg, (fields o.form args).rm), immBytes (desc o).enc.imm (fields o.form args).imm ++ rest) := by
     rw [bits, noRm]
@@ -347,13 +396,16 @@ theorem operands_opcode {o : Op} {args : List Arg} (row : o ∈ Op.rows) (ok : o
     | regLow3 =>
         rw [hemb] at regUse
         obtain ⟨register, hreg⟩ := Option.isSome_iff_exists.mp regUse
+        have hregK := fok.regKind register hreg
         simp only [hemb, bne_self_eq_false, Bool.false_or, Bool.and_eq_true, beq_iff_eq,
           decide_eq_true_eq] at lowFact
-        have low : ((desc o).enc.opcode.toNat + registerLow (gprCode register)) % 8 =
-            registerLow (gprCode register) := by
-          have := low_lt (gprCode register)
+        have low : ((desc o).enc.opcode.toNat + registerLow (regOpCode register)) % 8 =
+            registerLow (regOpCode register) := by
+          have := low_lt (regOpCode register)
           omega
-        simp [Decode.opcodeFields, opcodeByte, hemb, hreg, low, tail, use]
+        cases register with
+        | gpr r => simp only [regOpCode] at low; simp [Decode.opcodeFields, opcodeByte, hemb, hreg, low, tail, use, hregK, regOpCode]
+        | xmm r => simp only [regOpCode] at low; simp [Decode.opcodeFields, opcodeByte, hemb, hreg, low, tail, use, hregK, regOpCode]
     | none =>
         rw [hemb] at regUse
         simp [Decode.opcodeFields, regUse, tail, use, hemb]
@@ -370,25 +422,28 @@ theorem operands_modrm {o : Op} {args : List Arg} (row : o ∈ Op.rows) (ok : o.
   rw [use] at uses
   obtain ⟨regSome, rmSome⟩ := uses
   obtain ⟨register, hreg⟩ := Option.isSome_iff_exists.mp regSome
+  have hregK := fok.regKind register hreg
   obtain ⟨arg, hrm⟩ := Option.isSome_iff_exists.mp rmSome
   have rmOk := fok.rm arg hrm
-  have tailEq : tail (desc o).enc (fields o.form args) = rmTail (registerLow (gprCode register)) arg := by
+  have tailEq : tail (desc o).enc (fields o.form args) = rmTail (registerLow (regOpCode register)) arg := by
     simp [tail, use, hrm, regField, hreg]
   have bits : Decode.Rex.bits (rexView (desc o).enc (fields o.form args)) =
-      ⟨(desc o).enc.rexW, registerExtended (gprCode register), (rmTail (registerLow (gprCode register)) arg).rexX,
-        (rmTail (registerLow (gprCode register)) arg).rexB⟩ := by
+      ⟨(desc o).enc.rexW, registerExtended (regOpCode register), (rmTail (registerLow (regOpCode register)) arg).rexX,
+        (rmTail (registerLow (regOpCode register)) arg).rexB⟩ := by
     rw [rexView_bits, rexBits, tailEq]
     simp [rexR, use, hreg]
-  obtain ⟨modrm, more, shape, field, parsedRm⟩ := rmOperand_decode
-    (Decode.Rex.bits (rexView (desc o).enc (fields o.form args))) (registerLow (gprCode register)) arg rmOk
+  obtain ⟨modrm, more, shape, field, parsedRm⟩ := rmOperand_decode o.rmIsXmm
+    (Decode.Rex.bits (rexView (desc o).enc (fields o.form args))) (registerLow (regOpCode register)) arg rmOk
     (by rw [bits]) (by rw [bits]) (immBytes (desc o).enc.imm (fields o.form args).imm ++ rest)
   rw [tailEq, shape]
-  have fieldsParsed : Decode.modrmFields .reg (Decode.Rex.bits (rexView (desc o).enc (fields o.form args))) modrm
+  have fieldsParsed : Decode.modrmFields o.regIsXmm o.rmIsXmm .reg (Decode.Rex.bits (rexView (desc o).enc (fields o.form args))) modrm
       (more ++ immBytes (desc o).enc.imm (fields o.form args).imm ++ rest) =
       some ((some register, some arg), immBytes (desc o).enc.imm (fields o.form args).imm ++ rest) := by
     rw [List.append_assoc]
     simp only [Decode.modrmFields, parse_bind, field, low_mod, bits] at parsedRm ⊢
-    simp [parsedRm]
+    cases register with
+    | gpr r => simp only [regOpCode] at parsedRm; simp [hregK, regOpCode, parsedRm]
+    | xmm r => simp only [regOpCode] at parsedRm; simp [hregK, regOpCode, parsedRm]
   simp only [Decode.operands, use, parse_bind, List.cons_append, byte_cons, Option.bind_some, fieldsParsed,
     fok.imm, ← hreg, ← hrm, fok.assembled, lift_some, ok, byteRegistersOk_view, Bool.and_self, ite_true,
     parse_pure]
@@ -411,11 +466,11 @@ theorem operands_digit {o : Op} {args : List Arg} (row : o ∈ Op.rows) (ok : o.
       ⟨(desc o).enc.rexW, false, (rmTail digit arg).rexX, (rmTail digit arg).rexB⟩ := by
     rw [rexView_bits, rexBits, tailEq]
     simp [rexR, use]
-  obtain ⟨modrm, more, shape, field, parsedRm⟩ := rmOperand_decode
+  obtain ⟨modrm, more, shape, field, parsedRm⟩ := rmOperand_decode o.rmIsXmm
     (Decode.Rex.bits (rexView (desc o).enc (fields o.form args))) digit arg rmOk
     (by rw [bits]) (by rw [bits]) (immBytes (desc o).enc.imm (fields o.form args).imm ++ rest)
   refine ⟨modrm, more, by rw [tailEq, shape], by rw [field]; exact Nat.mod_eq_of_lt small, ?_⟩
-  have fieldsParsed : Decode.modrmFields (.digit digit) (Decode.Rex.bits (rexView (desc o).enc (fields o.form args)))
+  have fieldsParsed : Decode.modrmFields o.regIsXmm o.rmIsXmm (.digit digit) (Decode.Rex.bits (rexView (desc o).enc (fields o.form args)))
       modrm (more ++ immBytes (desc o).enc.imm (fields o.form args).imm ++ rest) =
       some ((none, some arg), immBytes (desc o).enc.imm (fields o.form args).imm ++ rest) := by
     rw [List.append_assoc]
@@ -435,7 +490,7 @@ theorem opcodeByte_member (o : Op) (args : List Arg) :
       simp only [List.mem_map, List.mem_range]
       cases hreg : (fields o.form args).reg with
       | none => exact ⟨0, by decide, rfl⟩
-      | some register => exact ⟨_, low_lt _, rfl⟩
+      | some register => exact ⟨_, low_lt (regOpCode register), rfl⟩
 
 theorem opcodeByte_clear {o : Op} (row : o ∈ Op.rows) (args : List Arg) :
     Table.opcodeClear (desc o).enc.map (opcodeByte (desc o).enc (fields o.form args)) = true := by

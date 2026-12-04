@@ -146,6 +146,7 @@ theorem rowFacts_of_checks {c : Ctx} {fr : Xl.Frame} (hin : fr.inArgs.size = c.s
     {parts : List (X86.Op × List (Bound (VReg × Loc)))} {z : Bool}
     (hshape : ∀ q ∈ parts, ∃ defs args, bindRow q.1 defs args = some q.2)
     (hstack : ∀ q ∈ parts, (X86.desc q.1).stack = .none)
+    (hvec : ∀ q ∈ parts, (X86.desc q.1).vecSem = none)
     (hwide : ∀ q ∈ parts, ∀ i ∈ (X86.desc q.1).implicit, i.role.reads = true ∨ Wide i.width)
     (hnarrow : ∀ q ∈ parts, ∀ b ∈ q.2, b.narrowOutput = true → z = true ∧ parts.getLast? = some q)
     (honly : ∀ q ∈ parts.dropLast, q.2.flatMap Bound.defs = [])
@@ -168,7 +169,7 @@ theorem rowFacts_of_checks {c : Ctx} {fr : Xl.Frame} (hin : fr.inArgs.size = c.s
     split at hl
     · rename_i ha; exact reserved_false_of_allocatableIn ha
     · cases hl
-  refine ⟨hshape, hstack, hwide, hnarrow, honly, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨hshape, hstack, hvec, hwide, hnarrow, honly, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · -- placeable
     intro b hb
     cases b with

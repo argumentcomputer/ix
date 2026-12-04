@@ -6,7 +6,7 @@ emission aid: the consumer checks the resulting program against its plans.
 No correctness theorem assumes an injective hash or a correct cache. -/
 namespace IxCC.X86
 
-deriving instance Hashable for GPR, IndexReg, Width, MulWidth, Scale, MemAddr,
+deriving instance Hashable for GPR, XMM, IndexReg, Width, MulWidth, Scale, MemAddr,
   FrameSize, StackSlot, MoveSource, AluSource, AluOp, Condition, Compare,
   Intrinsic, Mnemonic, OpEn, Op, Arg, Instr, Reach, Terminator, Block
 

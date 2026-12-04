@@ -82,7 +82,7 @@ end IxCC.X86.Memory
 
 namespace IxCC.X86
 
-/-- Classification of the 31 unprivileged user-mode x86-64 mnemonic constructors in `X86.Mnemonic`. -/
+/-- Classification of the 40 unprivileged user-mode x86-64 mnemonic constructors in `X86.Mnemonic`. -/
 inductive MnemonicCategory where
   | alu
   | bitShiftRotate
@@ -97,9 +97,12 @@ namespace Mnemonic
 /-- Classify each `X86.Mnemonic` into its unprivileged computation or control-flow family. -/
 def category : Mnemonic → MnemonicCategory
   | .add | .adc | .or | .and | .sub | .sbb | .xor | .cmp | .test
-  | .not | .neg | .imul | .mul | .div => .alu
-  | .shl | .shr | .sar | .rol | .ror | .bswap | .bsr => .bitShiftRotate
-  | .mov | .movzx | .movsx | .movsxd | .lea => .dataMoveAddress
+  | .not | .neg | .imul | .mul | .div
+  | .pxor | .por | .pand | .paddb | .paddd => .alu
+  | .shl | .shr | .sar | .rol | .ror | .bswap | .bsr
+  | .pslld | .psrld => .bitShiftRotate
+  | .mov | .movzx | .movsx | .movsxd | .lea
+  | .movdqu | .movdqa => .dataMoveAddress
   | .setcc _ | .cmovcc _ => .conditionalData
   | .push | .pop => .stackTransfer
   | .call | .jmp | .jcc _ | .ret => .directControlFlow
@@ -117,7 +120,8 @@ def isUnprivileged (m : Mnemonic) : Bool :=
   | .mov | .movzx | .movsx | .movsxd | .lea | .imul | .mul | .div
   | .setcc _ | .cmovcc _
   | .push | .pop
-  | .call | .jmp | .jcc _ | .ret => true
+  | .call | .jmp | .jcc _ | .ret
+  | .movdqu | .movdqa | .pxor | .por | .pand | .paddb | .paddd | .pslld | .psrld => true
 
 /-- Every constructor in `X86.Mnemonic` satisfies `isUnprivileged`. -/
 @[simp] theorem all_unprivileged (m : Mnemonic) : m.isUnprivileged = true := by

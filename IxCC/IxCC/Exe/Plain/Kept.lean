@@ -288,7 +288,7 @@ private theorem p_safe_load64 {b j : Nat} (hb : b < 48) {r : GPR} {a : MemAddr}
   have hx := exec_load64 ⟨core.withPerms noHeaderR (inSegsW (pSegs input)), paddr ce b j, fl⟩ r a
     (Shell.Instr.size (SB.ld r a))
   dsimp only [Core.withPerms] at hx
-  have hev : a.eval { registers := core.registers, memory := core.memory.withPerms noHeaderR (inSegsW (pSegs input)) } = a.eval core := rfl
+  have hev : a.eval { registers := core.registers, memory := core.memory.withPerms noHeaderR (inSegsW (pSegs input)), xmms := core.xmms } = a.eval core := rfl
   rw [hev, hr] at hx
   exact SafeByteRun.one ⟨p_addr_ge64 ce hlt, pstep_ok ce hb hi (fun t h => by cases h) rfl hx⟩
 
@@ -308,7 +308,7 @@ private theorem p_safe_load8 {b j : Nat} (hb : b < 48) {r : GPR} {a : MemAddr}
   have hx := exec_load8 ⟨core.withPerms noHeaderR (inSegsW (pSegs input)), paddr ce b j, fl⟩ r a
     (Shell.Instr.size (SB.ld8 r a))
   dsimp only [Core.withPerms] at hx
-  have hev : a.eval { registers := core.registers, memory := core.memory.withPerms noHeaderR (inSegsW (pSegs input)) } = a.eval core := rfl
+  have hev : a.eval { registers := core.registers, memory := core.memory.withPerms noHeaderR (inSegsW (pSegs input)), xmms := core.xmms } = a.eval core := rfl
   rw [hev, hr] at hx
   exact SafeByteRun.one ⟨p_addr_ge64 ce hlt, pstep_ok ce hb hi (fun t h => by cases h) rfl hx⟩
 
@@ -326,8 +326,8 @@ private theorem p_safe_store64 {b j : Nat} (hb : b < 48) {a : MemAddr} {r : GPR}
   have hx := exec_store64 ⟨core.withPerms noHeaderR (inSegsW (pSegs input)), paddr ce b j, fl⟩ a r
     (Shell.Instr.size (SB.st a r))
   dsimp only [Core.withPerms] at hx
-  have hev : a.eval { registers := core.registers, memory := core.memory.withPerms noHeaderR (inSegsW (pSegs input)) } = a.eval core := rfl
-  have hrr : ({ registers := core.registers, memory := core.memory.withPerms noHeaderR (inSegsW (pSegs input)) } : Core).readReg r = core.readReg r := rfl
+  have hev : a.eval { registers := core.registers, memory := core.memory.withPerms noHeaderR (inSegsW (pSegs input)), xmms := core.xmms } = a.eval core := rfl
+  have hrr : ({ registers := core.registers, memory := core.memory.withPerms noHeaderR (inSegsW (pSegs input)), xmms := core.xmms } : Core).readReg r = core.readReg r := rfl
   rw [hev, hrr, hw] at hx
   exact SafeByteRun.one ⟨p_addr_ge64 ce hlt, pstep_ok ce hb hi (fun t h => by cases h) rfl hx⟩
 
@@ -347,8 +347,8 @@ private theorem p_safe_store8 {b j : Nat} (hb : b < 48) {a : MemAddr} {r : GPR}
   have hx := exec_store8 ⟨core.withPerms noHeaderR (inSegsW (pSegs input)), paddr ce b j, fl⟩ a r
     (Shell.Instr.size (SB.st8 a r))
   dsimp only [Core.withPerms] at hx
-  have hev : a.eval { registers := core.registers, memory := core.memory.withPerms noHeaderR (inSegsW (pSegs input)) } = a.eval core := rfl
-  have hrr : ({ registers := core.registers, memory := core.memory.withPerms noHeaderR (inSegsW (pSegs input)) } : Core).readReg r = core.readReg r := rfl
+  have hev : a.eval { registers := core.registers, memory := core.memory.withPerms noHeaderR (inSegsW (pSegs input)), xmms := core.xmms } = a.eval core := rfl
+  have hrr : ({ registers := core.registers, memory := core.memory.withPerms noHeaderR (inSegsW (pSegs input)), xmms := core.xmms } : Core).readReg r = core.readReg r := rfl
   rw [hev, hrr, hw] at hx
   exact SafeByteRun.one ⟨p_addr_ge64 ce hlt, pstep_ok ce hb hi (fun t h => by cases h) rfl hx⟩
 
@@ -386,7 +386,7 @@ private theorem p_safe_call {b j : Nat} (hb : b < 48) {t : Nat}
         noHeaderR (inSegsW (pSegs input))) := p_strict_write? (input := input) hseg
   rw [UInt32.toNat_ofNat_of_lt' (by show t < 4294967296; omega)] at hst
   dsimp only [Core.withPerms] at hst
-  have hrr : ({ registers := core.registers, memory := core.memory.withPerms noHeaderR (inSegsW (pSegs input)) } : Core).readReg .rsp = core.readReg .rsp := rfl
+  have hrr : ({ registers := core.registers, memory := core.memory.withPerms noHeaderR (inSegsW (pSegs input)), xmms := core.xmms } : Core).readReg .rsp = core.readReg .rsp := rfl
   rw [hrr, hw] at hst
   exact SafeByteRun.one ⟨p_addr_ge64 ce hlt, hst⟩
 
@@ -403,7 +403,7 @@ private theorem p_safe_ret {b j : Nat} (hb : b < 48)
   have hr : (core.memory.withPerms noHeaderR (inSegsW (pSegs input))).read64? (core.readReg .rsp) =
       .ok (core.memory.read64 (core.readReg .rsp)) := p_strict_read? (input := input) hnh
   dsimp only [Core.withPerms] at hst
-  have hrr : ({ registers := core.registers, memory := core.memory.withPerms noHeaderR (inSegsW (pSegs input)) } : Core).readReg .rsp = core.readReg .rsp := rfl
+  have hrr : ({ registers := core.registers, memory := core.memory.withPerms noHeaderR (inSegsW (pSegs input)), xmms := core.xmms } : Core).readReg .rsp = core.readReg .rsp := rfl
   rw [hrr, hr] at hst
   exact SafeByteRun.one ⟨p_addr_ge64 ce hlt, hst⟩
 
@@ -1892,12 +1892,13 @@ private theorem p_safe_args_loop {img : ByteArray} (hag : ExecAgree ce.bytes img
 /-! ### Local Driver Helpers & `cx_init` + `root` Safe Lift -/
 
 private def pInitDriver (s₀ : ByteEval.State) : Driver :=
-  input.layout.driverAt ce.plan.placement.textOffset (plainAddr ce 8 10)
-    s₀.core.memory.bytes s₀.flags s₀.core.registers
+  { input.layout.driverAt ce.plan.placement.textOffset (plainAddr ce 8 10)
+      s₀.core.memory.bytes s₀.flags s₀.core.registers with
+    otherXmm := s₀.core.xmms }
 
-private def pRootSite (s₀ : ByteEval.State) : Driver.Site :=
+private def pRootSite (s₀ : ByteEval.State) (xmms : XMMRegisters := s₀.core.xmms) : Driver.Site :=
   ⟨paddr ce 10 10, ByteEval.aluFlags .and .w64 0 0,
-    ((s₀.core.registers.set .rax 0).set .r10 0).set .r11 0⟩
+    ((s₀.core.registers.set .rax 0).set .r10 0).set .r11 0, xmms⟩
 
 private theorem pInitDriver_ok (s₀ : ByteEval.State) :
     (pInitDriver ce s₀).Ok ce.plan.placement.textSize := by
@@ -1905,16 +1906,17 @@ private theorem pInitDriver_ok (s₀ : ByteEval.State) :
   have hlo : fileBase + ce.plan.placement.textOffset + ce.plan.placement.textSize ≤ plainAddr ce 8 10 := by
     unfold plainAddr; have := ff.textEnd; have := ff.dataEnd; omega
   have hhi : plainAddr ce 8 10 < dataBase := plainAddr_below ce (plainAddr_term_in ce (b := 8) (by decide))
-  exact (input.layout.driverAt_canonicalOk ff.layoutCheck hlo hhi _ _ _).toOk
+  have h := (input.layout.driverAt_canonicalOk ff.layoutCheck hlo hhi s₀.core.memory.bytes s₀.flags s₀.core.registers).toOk
+  exact ⟨h.aligned, h.minSize, h.below, h.spAlign, h.spTop, h.budgetMin, h.spLow, h.apart, h.retOut⟩
 
-private theorem pRootDriver_ok (s₀ : ByteEval.State) :
-    ((pInitDriver ce s₀).withSite (pRootSite ce s₀)).Ok ce.plan.placement.textSize := by
+private theorem pRootDriver_ok (s₀ : ByteEval.State) (xmms : XMMRegisters := s₀.core.xmms) :
+    ((pInitDriver ce s₀).withSite (pRootSite ce s₀ xmms)).Ok ce.plan.placement.textSize := by
   have ff := plainFileFacts ce
   have hlo : fileBase + ce.plan.placement.textOffset + ce.plan.placement.textSize ≤ plainAddr ce 10 10 := by
     unfold plainAddr; have := ff.textEnd; have := ff.dataEnd; omega
   have hhi : plainAddr ce 10 10 < dataBase := plainAddr_below ce (plainAddr_term_in ce (b := 10) (by decide))
   have h := (input.layout.driverAt_canonicalOk ff.layoutCheck hlo hhi s₀.core.memory.bytes
-    (pRootSite ce s₀).flags (pRootSite ce s₀).other).toOk
+    (pRootSite ce s₀ xmms).flags (pRootSite ce s₀ xmms).other).toOk
   exact ⟨h.aligned, h.minSize, h.below, h.spAlign, h.spTop, h.budgetMin, h.spLow, h.apart, h.retOut⟩
 
 private theorem p_file_text :
@@ -1963,19 +1965,20 @@ private theorem p_scratch_unmapped (ret : Nat) (init : Word → UInt8) (fl : Byt
       toNat_small (show input.layout.stackTop - 8 < 2 ^ 64 by omega)]
   omega
 
-private theorem p_safe_glue {ns : List Nat} {s₀ : ByteEval.State}
+private theorem p_safe_glue {ns : List Nat} {s₀ : ByteEval.State} {xmms : XMMRegisters}
     (hrbp : s₀.core.readReg .rbp = UInt64.ofNat input.layout.stackTop)
     (hr13 : s₀.core.readReg .r13 = UInt64.ofNat input.layout.stackTop)
     (hr14 : s₀.core.readReg .r14 = UInt64.ofNat input.layout.regionStart)
     (hslots : ∀ k < 5, wordOf (pInitDriver ce s₀).initBytes
       (UInt64.ofNat input.layout.stackTop + UInt64.ofNat (8 * k)) = UInt64.ofNat (ns[k]?.getD 0)) :
     ∀ s₁, Returned (pInitDriver ce s₀) (pInitDriver ce s₀).initBytes 0 s₁ →
+      s₁.core.xmms = xmms →
       ∃ s₂, SafeByteRun ce.bytes (pSegs input) plainGlueSteps s₁ s₂ ∧
         64 ≤ (s₂.rip - fetchBase).toNat ∧
         AtCall ce.bytes input.object input.root
-          ((pInitDriver ce s₀).withSite (pRootSite ce s₀))
+          ((pInitDriver ce s₀).withSite (pRootSite ce s₀ xmms))
           (ns.map UInt64.ofNat) s₁.core.memory.bytes s₂ := by
-  intro s₁ hr
+  intro s₁ hr hxmms
   have hrsp : s₁.core.readReg .rsp = UInt64.ofNat input.layout.stackTop := hr.rsp.trans (p_sp_add8 ce s₀)
   have hrax : s₁.core.readReg .rax = 0 := hr.rax
   have hsaved : ∀ r ∈ SysV.calleeSaved, s₁.core.readReg r = s₀.core.registers r := hr.saved
@@ -2094,7 +2097,7 @@ private theorem p_safe_glue {ns : List Nat} {s₀ : ByteEval.State}
       rw [hsz10] at hterm; rw [show (9 + 1 : Nat) = 10 from rfl] at hsucc; omega
     exact p_addr_ge64 ce hlt
   refine ⟨⟨k11.withPerms noHeaderR (inSegsW (pSegs input)), paddr ce 10 9, f2⟩, hrun16, h64Call, ?_⟩
-  refine ⟨⟨off, hoff, hcalls⟩, ?_, ?_, ?_, rfl, rfl⟩
+  refine ⟨⟨off, hoff, hcalls⟩, ?_, ?_, ?_, rfl, rfl, hxmms⟩
   · show UInt64.ofNat (plainAddr ce 10 10) = paddr ce 10 9 + 5
     exact (next_addr (p := plainShellOf ce) (origin := ce.plan.placement.shellOffset) (b := 10)
       (j := 9) (i := .callExport input.root) (by rw [PB.block_callRoot]; rfl)).symm
@@ -2128,11 +2131,11 @@ private theorem p_safe_glue {ns : List Nat} {s₀ : ByteEval.State}
     exact (p_sp_add8 ce s₀).symm
 
 private theorem p_safe_returned_fail {img : ByteArray} (hag : ExecAgree ce.bytes img)
-    {s₀ s' s_img t_img : ByteEval.State} {status k : Nat} {σ : List Sys}
+    {s₀ s' s_img t_img : ByteEval.State} {status k : Nat} {σ : List Sys} {xmms : XMMRegisters}
     (hst : status ≠ 0) (hstLt : status < 2 ^ 64)
     (hr13 : s₀.core.readReg .r13 = UInt64.ofNat input.layout.stackTop)
     (hret : Returned (pInitDriver ce s₀) (pInitDriver ce s₀).initBytes (UInt64.ofNat status) s' ∨
-            Returned ((pInitDriver ce s₀).withSite (pRootSite ce s₀)) (pInitDriver ce s₀).initBytes (UInt64.ofNat status) s')
+            Returned ((pInitDriver ce s₀).withSite (pRootSite ce s₀ xmms)) (pInitDriver ce s₀).initBytes (UInt64.ofNat status) s')
     (heq : HeaderEquiv s' s_img) (hr : Cert.RunN img k s_img σ t_img) :
     SafeRunResult ce.bytes img (pSegs input) s' s_img t_img σ := by
   have hsp : s'.core.readReg .rsp = UInt64.ofNat input.layout.stackTop := by
@@ -2229,9 +2232,10 @@ private theorem p_safe_from_callInit {roots : List Linked.Root} {r : Linked.Root
   let s₀ : ByteEval.State := ⟨c8.withPerms noHeaderR (inSegsW (pSegs input)), paddr ce 8 9, fl⟩
   refine safeRun_through_bytes hag hpre heq hr fun s0_img heq0 _ _ hr0 => ?_
   let D0 := pInitDriver ce s₀
-  let L : LinkedAt := linkedOf input.object roots D0 (pRootSite ce s₀)
+  let initXmms := callExitXmms input.object initSymbol D0 [D0.size, D0.budget] D0.initBytes (k - 9)
+  let L : LinkedAt := linkedOf input.object roots D0 (pRootSite ce s₀ initXmms)
   have hD1 : D0.Ok ce.plan.placement.textSize := pInitDriver_ok ce s₀
-  have hD2 : L.rootDriver.Ok ce.plan.placement.textSize := pRootDriver_ok ce s₀
+  have hD2 : L.rootDriver.Ok ce.plan.placement.textSize := pRootDriver_ok ce s₀ initXmms
   obtain ⟨text, htext, htw, hfit⟩ := p_file_text ce
   have hinitBytesEq : D0.initBytes = s₀.core.memory.bytes := by
     unfold Driver.initBytes
@@ -2261,7 +2265,7 @@ private theorem p_safe_from_callInit {roots : List Linked.Root} {r : Linked.Root
   obtain ⟨offInit, hoffInit, hcallsInit⟩ := pcallsTo ce (b := 8) (j := 9) (by decide)
     (by rw [PB.block_callInit]; rfl) (s := s₀) rfl
   have hAtInit : AtCall ce.bytes input.object L.linked.init D0 [D0.size, D0.budget] D0.initBytes s₀ := by
-    refine ⟨⟨offInit, hoffInit, hcallsInit⟩, ?_, ?_, ?_, hinitBytesEq.symm, rfl⟩
+    refine ⟨⟨offInit, hoffInit, hcallsInit⟩, ?_, ?_, ?_, hinitBytesEq.symm, rfl, rfl⟩
     · show UInt64.ofNat (plainAddr ce 8 10) = paddr ce 8 9 + 5
       exact (next_addr (p := plainShellOf ce) (origin := ce.plan.placement.shellOffset) (b := 8)
         (j := 9) (i := .callExport initSymbol) (by rw [PB.block_callInit]; rfl)).symm
@@ -2281,17 +2285,17 @@ private theorem p_safe_from_callInit {roots : List Linked.Root} {r : Linked.Root
       rw [hsz8] at hterm; rw [show (9 + 1 : Nat) = 10 from rfl] at hsucc; omega
     exact p_addr_ge64 ce hlt
   have hnsAll : ns.all (· < 2 ^ 64) = true := List.all_eq_true.mpr fun x hx => decide_eq_true (hnsLt x hx)
-  have hglue := p_safe_glue ce (ns := ns) (s₀ := s₀) hrbp hr13 hr14 hslots0
+  have hglue := p_safe_glue ce (ns := ns) (s₀ := s₀) (xmms := initXmms) hrbp hr13 hr14 hslots0
   rw [← hrm.1] at hglue
   have hlift := two_calls_safe (core := ce.bytes) (text := text) (segs := pSegs input)
     (textOffset := ce.plan.placement.textOffset) (L := L) (p_offsets_ge64 ce).1 htext htw hfit
     hD1 hD2
-    (fun a ha => (p_driver_mapped_safe ce _ _ _ _ ha).1)
-    (fun a ha => (p_driver_mapped_safe ce _ _ _ _ ha).2)
-    rfl (r := r) (ns := ns) hnsAll h64Init hAtInit hglue (k - 9)
+    (fun a ha => (p_driver_mapped_safe ce (plainAddr ce 8 10) s₀.core.memory.bytes s₀.flags s₀.core.registers ha).1)
+    (fun a ha => (p_driver_mapped_safe ce (plainAddr ce 8 10) s₀.core.memory.bytes s₀.flags s₀.core.registers ha).2)
+    rfl (r := r) (ns := ns) hnsAll h64Init hAtInit (k - 9) hglue
   cases hcall : L.call r ns (k - 9) with
   | stuck =>
-    exact .inr ⟨D0, pRootSite ce s₀, r, k - 9, hroot0, hD1, hD2, hcall⟩
+    exact .inr ⟨D0, pRootSite ce s₀ initXmms, r, k - 9, hroot0, hD1, hD2, hcall⟩
   | timeout =>
     rw [hcall] at hlift
     obtain ⟨s', hr'⟩ := hlift

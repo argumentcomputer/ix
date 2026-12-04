@@ -99,8 +99,9 @@ theorem Xl.execBound_eq (parts : List (X86.Op × List (Bound Loc))) (regs : Xl.R
       Option.bind (optGuard ((Xl.zeroedRegs parts zf).all fun r =>
         !((parts.flatMap Prod.snd).flatMap Bound.uses).contains (.reg r))) fun _ =>
       Option.bind (parts.mapM (Xl.partArgs (Xl.placeIn (xlTable (parts.flatMap Prod.snd))))) fun margs =>
-      Option.bind (execRows margs ⟨Xl.rowRegisters regs fr ctx (xlTable (parts.flatMap Prod.snd))
-          (Xl.zeroedRegs parts zf), mem⟩) fun cf =>
+      Option.bind (execRows margs {
+          registers := Xl.rowRegisters regs fr ctx (xlTable (parts.flatMap Prod.snd)) (Xl.zeroedRegs parts zf)
+          memory := mem }) fun cf =>
       Option.bind (((parts.flatMap Prod.snd).flatMap
           (Bound.readback (Xl.placeIn (xlTable (parts.flatMap Prod.snd))))).foldlM
         (Xl.writeBack cf.1) (regs, fr)) fun rf =>

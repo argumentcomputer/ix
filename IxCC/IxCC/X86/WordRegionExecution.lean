@@ -7,7 +7,7 @@ structure State where
   registers : Registers
   words : Words
 
-def State.core (state : State) (memory : Memory) : Core := ⟨state.registers, memory⟩
+def State.core (state : State) (memory : Memory) : Core := { registers := state.registers, memory := memory }
 def State.setReg (state : State) (register : GPR) (value : Word) : State :=
   { state with registers := state.registers.set register value }
 def State.setWord (state : State) (slot : Nat) (value : Word) : State :=

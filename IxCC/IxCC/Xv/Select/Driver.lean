@@ -1,4 +1,5 @@
 import IxCC.Xv.Select.Branch
+import IxCC.Xv.Select.Vec16
 
 /-!
 # The selection driver
@@ -118,10 +119,11 @@ def selectFuncs (stats : Bool) : List (Lir.Func × FunId) →
       let f ← selectFunc stats fn f
       return f :: (← selectFuncs stats rest)
 
-/-- Select a Lir program: the Xv program and how often each rule fired. -/
+/-- Select a Lir program: the Xv program (with 16-byte SSE2 vectorization) and
+how often each rule fired. -/
 def run (p : Lir.Program) : Except Error (VProgram × Std.TreeMap String Nat compare) := do
   let (funcs, fired) ← (selectFuncs true p.funcs.toList.zipIdx).run {}
-  return ({ funcs := funcs.toArray, main := p.main }, fired)
+  return (Vec16.optProgram { funcs := funcs.toArray, main := p.main }, fired)
 
 /-- Select a Lir program without the firing statistics: the recheck path's
 entry (`Recheck.run`), whose kernel evaluation keeps no
@@ -129,7 +131,7 @@ entry (`Recheck.run`), whose kernel evaluation keeps no
 `run` selects (`check-xv-select` and the pipeline suites compare). -/
 def select (p : Lir.Program) : Except Error VProgram := do
   let (funcs, _) ← (selectFuncs false p.funcs.toList.zipIdx).run {}
-  return { funcs := funcs.toArray, main := p.main }
+  return Vec16.optProgram { funcs := funcs.toArray, main := p.main }
 
 /-- The rule names `run` reports, in table order. -/
 def ruleNames : List String :=

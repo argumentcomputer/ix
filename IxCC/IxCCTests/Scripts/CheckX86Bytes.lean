@@ -18,6 +18,10 @@ private def registers : List GPR :=
   [.rax, .rcx, .rdx, .rbx, .rsp, .rbp, .rsi, .rdi,
    .r8, .r9, .r10, .r11, .r12, .r13, .r14, .r15]
 
+private def xmms : List XMM :=
+  [.xmm0, .xmm1, .xmm2, .xmm3, .xmm4, .xmm5, .xmm6, .xmm7,
+   .xmm8, .xmm9, .xmm10, .xmm11, .xmm12, .xmm13, .xmm14, .xmm15]
+
 private def indices : List (Option IndexReg) :=
   [none, some .rax, some .rcx, some .rdx, some .rbx, some .rbp, some .rsi, some .rdi,
    some .r8, some .r9, some .r10, some .r11, some .r12, some .r13, some .r14, some .r15]
@@ -50,6 +54,7 @@ above, and the immediate edges in their canonical form. -/
 private def slotArguments (slot : Slot) : List Arg :=
   slot.kinds.flatMap fun
     | .reg => registers.map .reg
+    | .xmm => xmms.map .xmm
     | .mem => rowAddresses.map .mem
     | .imm8 => (immediates.map fun value => .imm (ImmKind.imm8.norm value)).eraseDups
     | .imm16 => (immediates.map fun value => .imm (ImmKind.imm16.norm value)).eraseDups

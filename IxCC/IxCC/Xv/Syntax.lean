@@ -1,5 +1,6 @@
 import IxCC.Lir.Syntax
 import IxCC.X86.Table.Rows
+import IxCC.X86.Vec16
 
 /-!
 # Xv and Xl syntax
@@ -95,6 +96,8 @@ inductive Inst (ρ : Type) where
   | move (dst src : ρ)
   /-- `xor x32, x32`: `x := 0`, with no uses. -/
   | zero (x : ρ)
+  /-- Scratch-XMM 16-byte SSE2 memory operation (`xmm0`/`xmm1` only, no GPR defs). -/
+  | vec16 (op : X86.Vec16Op) (dst : Amode ρ) (src1 src2 : Option (Amode ρ))
   /-- A call; arguments and results sit where the convention puts them. -/
   | call (f : FunId) (args rets : List ρ)
   deriving DecidableEq, Repr, Inhabited
@@ -164,6 +167,7 @@ def Inst.uses : Inst ρ → List ρ
   | .chain parts => parts.flatMap fun part => xargsRegs part.2.2
   | .move _ src => [src]
   | .zero _ => []
+  | .vec16 _ dst s1 s2 => dst.regs ++ (s1.map Amode.regs).getD [] ++ (s2.map Amode.regs).getD []
   | .call _ args _ => args
 
 def Inst.defs : Inst ρ → List ρ
@@ -172,6 +176,7 @@ def Inst.defs : Inst ρ → List ρ
   | .chain parts => parts.flatMap fun part => part.2.1
   | .move dst _ => [dst]
   | .zero x => [x]
+  | .vec16 .. => []
   | .call _ _ rets => rets
 
 def Term.edges : Term ρ → List (Edge ρ)

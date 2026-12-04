@@ -376,6 +376,7 @@ theorem stepInstT_tracks (c : Ctx) {a : Tracked} (h : a.Inv) (inst : Inst VReg) 
     repeat' split
     all_goals first | exact stepOperandsT_tracks c h _ _ _ | exact rfl | (simp_all [Tracks]; done) | (exfalso; simp_all; done)
   | zero d => exact stepOperandsT_tracks c h _ _ _
+  | vec16 _ _ _ _ => exact stepOperandsT_tracks c h _ _ _
   | op o defs args =>
     unfold stepInstT stepInst
     simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw]

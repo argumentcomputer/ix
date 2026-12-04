@@ -98,7 +98,7 @@ theorem readSlots_corr {c₁ c₂ : Core} (hmem : c₁.memory = c₂.memory) :
   | [], _ :: _, _, h => h.elim
   | _ :: _, [], _, h => h.elim
   | _ :: _, _ :: _, [], h => h.elim
-  | ⟨kinds, width, role⟩ :: ss, a₁ :: as₁, a₂ :: as₂, ⟨h, hs⟩ => by
+  | ⟨kinds, width, role, _⟩ :: ss, a₁ :: as₁, a₂ :: as₂, ⟨h, hs⟩ => by
       have ih := readSlots_corr hmem hs
       cases role with
       | write => simp only [readSlots]; exact ih
@@ -183,7 +183,7 @@ theorem writeSlots_frame {before : Core} :
   | _ :: _, [], _, _, _, h => by
       simp only [writeSlots, pure, Except.pure, Except.ok.injEq] at h
       subst h; exact ⟨rfl, fun _ _ => rfl⟩
-  | ⟨kinds, width, role⟩ :: ss, a :: as, results, cur, fin, h => by
+  | ⟨kinds, width, role, _⟩ :: ss, a :: as, results, cur, fin, h => by
       refine ⟨rfl, fun r hr => ?_⟩
       cases role with
       | read | address =>
@@ -202,6 +202,9 @@ theorem writeSlots_frame {before : Core} :
             rw [readReg_writeReg]
             have : r ≠ r' := by simp_all [slotWrites, Role.writes]
             simp [this]
+          | xmm _ =>
+            simp only [Arg.store, Except.ok.injEq] at hst
+            subst hst; rfl
           | mem m =>
             simp only [Arg.store, bind, Except.bind] at hst
             split at hst
@@ -227,7 +230,7 @@ theorem writeSlots_corr {b₁ b₂ : Core} :
   | [], _ :: _, _, _, _, _, _, _, h, _, _, _ => h.elim
   | _ :: _, [], _, _, _, _, _, _, h, _, _, _ => h.elim
   | _ :: _, _ :: _, [], _, _, _, _, _, h, _, _, _ => h.elim
-  | ⟨kinds, width, role⟩ :: ss, a₁ :: as₁, a₂ :: as₂, results, cur₁, cur₂, fin₁, hmem, ⟨h, hs⟩,
+  | ⟨kinds, width, role, _⟩ :: ss, a₁ :: as₁, a₂ :: as₂, results, cur₁, cur₂, fin₁, hmem, ⟨h, hs⟩,
       hn₁, hn₂, hrun => by
       have hn₁' := slotWrites_nodup_tail hn₁
       have hn₂' := slotWrites_nodup_tail hn₂
@@ -409,7 +412,7 @@ theorem WrittenCorr.frame {f₁ f₂ g₁ g₂ : Core} :
 
 /-- `Op.run` without stack traffic: read the slots and implicit registers,
 run the semantics, write the slots, then the implicit registers. -/
-theorem run_eq {o : Op} (hstack : (desc o).stack = .none) (args : List Arg) (core : Core)
+theorem run_eq {o : Op} (hstack : (desc o).stack = .none) (hvec : (desc o).vecSem = none) (args : List Arg) (core : Core)
     (obs : ByteEval.Flags) :
     o.run args core obs =
       (match readSlots core (desc o).slots args with
@@ -421,7 +424,7 @@ theorem run_eq {o : Op} (hstack : (desc o).stack = .none) (args : List Arg) (cor
           match writeSlots core core (desc o).slots args out.results with
           | .error e => .error (.memory e)
           | .ok fin => .ok (writeImplicits fin (desc o).implicit out.implicit, out)) := by
-  simp only [Op.run, Op.inputs, Op.stage, hstack]
+  simp only [Op.run, Op.inputs, Op.stage, hstack, hvec]
   cases readSlots core (desc o).slots args with
   | error e => rfl
   | ok vals =>
@@ -438,7 +441,7 @@ with the same results, memory and written values, and every other register
 unchanged. -/
 theorem op_run_corr {o : Op} {as₁ as₂ : List Arg} {c₁ c₂ : Core} {obs : ByteEval.Flags}
     {f₁ : Core} {out : SemOut}
-    (hstack : (desc o).stack = .none) (hmem : c₁.memory = c₂.memory)
+    (hstack : (desc o).stack = .none) (hvec : (desc o).vecSem = none) (hmem : c₁.memory = c₂.memory)
     (hslots : SlotsCorr c₁ c₂ (desc o).slots as₁ as₂)
     (himp : ∀ i ∈ (desc o).implicit, (i.role.reads = true ∨ (i.role.writes = true ∧ ¬ Wide i.width)) →
       c₁.readReg i.reg = c₂.readReg i.reg)
@@ -451,7 +454,7 @@ theorem op_run_corr {o : Op} {as₁ as₂ : List Arg} {c₁ c₂ : Core} {obs : 
       (∀ r, r ∉ rowWrites o as₂ → f₂.readReg r = c₂.readReg r) := by
   have hn₁ := List.nodup_append.1 hw₁
   have hn₂ := List.nodup_append.1 hw₂
-  rw [run_eq hstack] at h ⊢
+  rw [run_eq hstack hvec] at h ⊢
   rw [← readSlots_corr hmem hslots, ← readImplicits_corr (fun i hi hr => himp i hi (.inl hr))]
   cases hr : readSlots c₁ (desc o).slots as₁ with
   | error e => simp [hr] at h
@@ -502,7 +505,7 @@ theorem op_run_corr {o : Op} {as₁ as₂ : List Arg} {c₁ c₂ : Core} {obs : 
 /-- `op_run_corr` for `Op.exec`: the flags agree too. -/
 theorem op_exec_corr {o : Op} {as₁ as₂ : List Arg} {c₁ c₂ : Core} {flags : ByteEval.Flags}
     {f₁ : Core} {flags' : ByteEval.Flags}
-    (hstack : (desc o).stack = .none) (hmem : c₁.memory = c₂.memory)
+    (hstack : (desc o).stack = .none) (hvec : (desc o).vecSem = none) (hmem : c₁.memory = c₂.memory)
     (hslots : SlotsCorr c₁ c₂ (desc o).slots as₁ as₂)
     (himp : ∀ i ∈ (desc o).implicit, (i.role.reads = true ∨ (i.role.writes = true ∧ ¬ Wide i.width)) →
       c₁.readReg i.reg = c₂.readReg i.reg)
@@ -520,7 +523,7 @@ theorem op_exec_corr {o : Op} {as₁ as₂ : List Arg} {c₁ c₂ : Core} {flags
     obtain ⟨fin, out⟩ := res
     simp only [hr, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
-    obtain ⟨f₂, h₂, rest⟩ := op_run_corr hstack hmem hslots himp hw₁ hw₂ hr
+    obtain ⟨f₂, h₂, rest⟩ := op_run_corr hstack hvec hmem hslots himp hw₁ hw₂ hr
     rw [h₂]
     exact ⟨f₂, rfl, rest⟩
 

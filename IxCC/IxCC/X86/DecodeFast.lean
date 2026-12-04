@@ -274,66 +274,72 @@ end IxCC.X86.Table
 namespace IxCC.X86.Decode
 
 /-- `body` using the balanced-tree lookup `Table.lookupFast`. -/
-def bodyFast (p66 : Bool) (rexByte : Option Rex) (map : OpMap) (opcode : UInt8) : Parser Operation :=
-  match Table.lookupFast (Table.key p66 (Rex.bits rexByte).w map opcode 8) with
+def bodyFast (lp : LegacyPrefix) (rexByte : Option Rex) (map : OpMap) (opcode : UInt8) : Parser Operation :=
+  match Table.lookupFast (Table.key lp (Rex.bits rexByte).w map opcode 8) with
   | some o => operands o rexByte opcode none
   | none => do
       let modrm ← byte
-      let o ← lift (Table.lookupFast (Table.key p66 (Rex.bits rexByte).w map opcode (modReg modrm)))
+      let o ← lift (Table.lookupFast (Table.key lp (Rex.bits rexByte).w map opcode (modReg modrm)))
       operands o rexByte opcode (some modrm)
 
 /-- `opcodeStage` using `bodyFast`. -/
-def opcodeStageFast (p66 : Bool) (rexByte : Option Rex) (first : UInt8) : Parser Operation :=
+def opcodeStageFast (lp : LegacyPrefix) (rexByte : Option Rex) (first : UInt8) : Parser Operation :=
   if first == 0x0f then do
     let opcode ← byte
-    bodyFast p66 rexByte .x0F opcode
-  else bodyFast p66 rexByte .legacy first
+    bodyFast lp rexByte .x0F opcode
+  else bodyFast lp rexByte .legacy first
 
 /-- `rexStage` using `opcodeStageFast`. -/
-def rexStageFast (p66 : Bool) (first : UInt8) : Parser Operation :=
+def rexStageFast (lp : LegacyPrefix) (first : UInt8) : Parser Operation :=
   match rex? first with
   | some rex => do
       let next ← byte
-      opcodeStageFast p66 (some rex) next
-  | none => opcodeStageFast p66 none first
+      opcodeStageFast lp (some rex) next
+  | none => opcodeStageFast lp none first
 
 /-- Fast instruction decoder using `Table.lookupFast` (`oneFast_eq`). -/
 def oneFast : Parser Operation := do
   let first ← byte
   if first == 0x66 then do
     let next ← byte
-    rexStageFast true next
-  else rexStageFast false first
+    rexStageFast .p66 next
+  else if first == 0xf2 then do
+    let next ← byte
+    rexStageFast .pF2 next
+  else if first == 0xf3 then do
+    let next ← byte
+    rexStageFast .pF3 next
+  else rexStageFast .none first
 
-theorem bodyFast_eq (p66 : Bool) (rexByte : Option Rex) (map : OpMap) (opcode : UInt8) :
-    bodyFast p66 rexByte map opcode = body p66 rexByte map opcode := by
+theorem bodyFast_eq (lp : LegacyPrefix) (rexByte : Option Rex) (map : OpMap) (opcode : UInt8) :
+    bodyFast lp rexByte map opcode = body lp rexByte map opcode := by
   unfold bodyFast body
   rw [Table.lookupFast_eq]
-  cases Table.lookup (Table.key p66 (Rex.bits rexByte).w map opcode 8) with
+  cases Table.lookup (Table.key lp (Rex.bits rexByte).w map opcode 8) with
   | some o => rfl
   | none =>
     apply congrArg (Bind.bind byte)
     funext modrm
     rw [Table.lookupFast_eq]
 
-theorem opcodeStageFast_eq (p66 : Bool) (rexByte : Option Rex) (first : UInt8) :
-    opcodeStageFast p66 rexByte first = opcodeStage p66 rexByte first := by
+theorem opcodeStageFast_eq (lp : LegacyPrefix) (rexByte : Option Rex) (first : UInt8) :
+    opcodeStageFast lp rexByte first = opcodeStage lp rexByte first := by
   unfold opcodeStageFast opcodeStage
   split
   · apply congrArg (Bind.bind byte)
     funext opcode
-    exact bodyFast_eq p66 rexByte .x0F opcode
-  · exact bodyFast_eq p66 rexByte .legacy first
+    exact bodyFast_eq lp rexByte .x0F opcode
+  · exact bodyFast_eq lp rexByte .legacy first
 
-theorem rexStageFast_eq (p66 : Bool) (first : UInt8) :
-    rexStageFast p66 first = rexStage p66 first := by
+theorem rexStageFast_eq (lp : LegacyPrefix) (first : UInt8) :
+    rexStageFast lp first = rexStage lp first := by
   unfold rexStageFast rexStage
   cases rex? first with
-  | none => exact opcodeStageFast_eq p66 none first
+  | none => exact opcodeStageFast_eq lp none first
   | some rex =>
     apply congrArg (Bind.bind byte)
     funext next
-    exact opcodeStageFast_eq p66 (some rex) next
+    exact opcodeStageFast_eq lp (some rex) next
 
 theorem oneFast_eq : oneFast = one := by
   unfold oneFast one
@@ -342,7 +348,15 @@ theorem oneFast_eq : oneFast = one := by
   split
   · apply congrArg (Bind.bind byte)
     funext next
-    exact rexStageFast_eq true next
-  · exact rexStageFast_eq false first
+    exact rexStageFast_eq .p66 next
+  · split
+    · apply congrArg (Bind.bind byte)
+      funext next
+      exact rexStageFast_eq .pF2 next
+    · split
+      · apply congrArg (Bind.bind byte)
+        funext next
+        exact rexStageFast_eq .pF3 next
+      · exact rexStageFast_eq .none first
 
 end IxCC.X86.Decode

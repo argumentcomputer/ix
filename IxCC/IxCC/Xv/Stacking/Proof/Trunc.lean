@@ -535,5 +535,8 @@ theorem sem_rel (o : Op) (hstack : (desc o).stack = .none) {vs₁ vs₂ : List W
   case push | pop | call | ret => simp [desc, Table.pushDesc, Table.popDesc, Table.callDesc, Table.retDesc] at hstack
   case jmp => exact controlSem_rel _ _ vs₁ vs₂ obs
   case jcc c => exact jccSem_rel c _ _ vs₁ vs₂ obs
+  case movdqu | movdqa | pxor | por | pand | paddb | paddd | pslld | psrld =>
+    cases form <;> simp only [desc, Table.movdquDesc, Table.movdqaDesc, Table.vecBinDesc, Table.vecShift32Desc] <;>
+      exact controlSem_rel _ _ vs₁ vs₂ obs
 
 end IxCC.Xv.Stacking.Proof

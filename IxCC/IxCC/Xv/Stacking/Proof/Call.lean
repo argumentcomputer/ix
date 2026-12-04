@@ -42,7 +42,7 @@ theorem lea_foot (d : GPR) (m : MemAddr) (core : Core) :
     Stream.operationReads (Encode.instructionOperation (Instr.lea d m)) core = [] ∧
       Stream.operationWrites (Encode.instructionOperation (Instr.lea d m)) core = [] := by
   simp [Instr.lea, Encode.instructionOperation, Stream.operationReads, Stream.operationWrites, Op.reads,
-    Op.writes, Op.pops, Op.pushes, desc, Table.leaDesc, Table.regSlot, slotReads, slotWrites, Arg.access]
+    Op.writes, Op.pops, Op.pushes, desc, Table.leaDesc, Table.regSlot, slotReads, slotWrites, Arg.accessBytes]
 
 /-- `cmp r, [m]`: the carry is the unsigned comparison. -/
 theorem cmp_exec (r : GPR) (m : MemAddr) (core : Core) {v : Word} (h : core.memory.read? .w64 (m.eval core) = .ok v) :
@@ -61,7 +61,7 @@ theorem cmp_test (a b : Word) :
 theorem cmp_foot (r : GPR) (m : MemAddr) (core : Core) :
     Op.reads cmpRM [.reg r, .mem m] core = [⟨m.eval core, 8⟩] ∧ Op.writes cmpRM [.reg r, .mem m] core = [] := by
   simp [cmpRM, Op.reads, Op.writes, Op.pops, Op.pushes, desc, Table.arithDesc, Table.cmpArith, Table.Arith.role,
-    Table.rmSlot, Table.regSlot, slotReads, slotWrites, Arg.access, Width.bytes]
+    Table.rmSlot, Table.regSlot, slotReads, slotWrites, Arg.accessBytes, Slot.bytes, Width.bytes]
 
 /-- A checked function's stack check from `rsp = R`: `lea` then the branch,
 two checked steps to `fail₂` when `R − (size + slack)` is below the limit

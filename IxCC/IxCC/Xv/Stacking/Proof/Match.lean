@@ -131,7 +131,7 @@ structure SuspFacts (S : Stk) (W : Wrap) (mem : Memory) (holes : Holes) (fr : Xl
     b.body[fr.pos - 1]? = some (.call g args rets) ∧ fr.clobber = S.env.clobbers g ∧ fr.results = rets.length
   outArgs : ∀ i : Nat, fr.outArgs[i]? = none
   size : fr.saved.size = 16
-  regs : RegsRel fr.saved ⟨a.regs, Memory.flat⟩
+  regs : RegsRel fr.saved { registers := a.regs, memory := Memory.flat }
   r15 : a.regs .r15 = W.ctx
   rsp : a.regs .rsp = a.sp
   kept : ∀ r, r ∉ a.allow → r ≠ .rsp → r ∈ l.saved ∨ a.regs r = a.entry r

@@ -43,6 +43,21 @@ def register (extended : Bool) : Nat → Option GPR
   | 7 => some (if extended then .r15 else .rdi)
   | _ => none
 
+def xmmRegister (extended : Bool) : Nat → Option XMM
+  | 0 => some (if extended then .xmm8 else .xmm0)
+  | 1 => some (if extended then .xmm9 else .xmm1)
+  | 2 => some (if extended then .xmm10 else .xmm2)
+  | 3 => some (if extended then .xmm11 else .xmm3)
+  | 4 => some (if extended then .xmm12 else .xmm4)
+  | 5 => some (if extended then .xmm13 else .xmm5)
+  | 6 => some (if extended then .xmm14 else .xmm6)
+  | 7 => some (if extended then .xmm15 else .xmm7)
+  | _ => none
+
+def regOp (isXmm : Bool) (extended : Bool) (low : Nat) : Option RegOp :=
+  if isXmm then (xmmRegister extended low).map RegOp.xmm
+  else (register extended low).map RegOp.gpr
+
 def asIndex : GPR → Option IndexReg
   | .rax => some .rax | .rcx => some .rcx | .rdx => some .rdx
   | .rbx => some .rbx | .rsp => none | .rbp => some .rbp
@@ -174,56 +189,58 @@ def immediate : ImmKind → Parser (Option Word)
       pure (some (kind.norm (UInt64.ofNat value)))
 
 /-- Operands in slot order from the fields the class places them in. -/
-def assemble (form : OpEn) (reg : Option GPR) (rm : Option Arg) (imm : Option Word) : Option (List Arg) :=
+def assemble (form : OpEn) (reg : Option RegOp) (rm : Option Arg) (imm : Option Word) : Option (List Arg) :=
   match form, reg, rm, imm with
-  | .MR, some reg, some rm, none => some [rm, .reg reg]
-  | .RM, some reg, some rm, none => some [.reg reg, rm]
+  | .MR, some reg, some rm, none => some [rm, reg.toArg]
+  | .RM, some reg, some rm, none => some [reg.toArg, rm]
   | .MI, none, some rm, some imm | .MI8, none, some rm, some imm => some [rm, .imm imm]
   | .M, none, some rm, none | .MC, none, some rm, none => some [rm]
-  | .OI, some reg, none, some imm => some [.reg reg, .imm imm]
-  | .O, some reg, none, none => some [.reg reg]
+  | .OI, some reg, none, some imm => some [reg.toArg, .imm imm]
+  | .O, some reg, none, none => some [reg.toArg]
   | .RMI, some reg, some rm, some imm | .RMI8, some reg, some rm, some imm =>
-      some [.reg reg, rm, .imm imm]
+      some [reg.toArg, rm, .imm imm]
   | .D32, none, none, some imm => some [.imm imm]
   | .D32, none, some rm, none => some [rm]
   | .D32, none, none, none => some []
   | .ZO, none, none, none => some []
   | _, _, _, _ => none
 
-def byteRegistersOk (enc : EncDesc) (rexPresent : Bool) (reg : Option GPR) (rm : Option Arg) : Bool :=
+def byteRegistersOk (enc : EncDesc) (rexPresent : Bool) (reg : Option RegOp) (rm : Option Arg) : Bool :=
   rexPresent ||
-    (!(enc.byteReg && reg.any GPR.highByteCode) &&
+    (!(enc.byteReg && reg.any RegOp.highByteCode) &&
       !(enc.byteRM && match rm with | some (.reg register) => register.highByteCode | _ => false))
 
-/-- The ModRM.rm operand: a register (mode 3) or a memory address. -/
-def rmOperand (rex : Rex) (modrm : UInt8) : Parser Arg :=
+/-- The ModRM.rm operand: a register (mode 3, GPR or XMM per `rmXmm`) or a memory address. -/
+def rmOperand (rmXmm : Bool) (rex : Rex) (modrm : UInt8) : Parser Arg :=
   if modMode modrm == 3 then
     if rex.x then fail
     else do
-      let register ← lift (register rex.b (modRM modrm))
-      pure (.reg register)
+      let register ← lift (regOp rmXmm rex.b (modRM modrm))
+      pure register.toArg
   else do
     let address ← memory rex modrm
     pure (.mem address)
 
 /-- Register and r/m fields of a row with a ModRM byte. The REX.R bit must
 be clear when ModRM.reg is an opcode extension. -/
-def modrmFields (use : ModRMUse) (rex : Rex) (modrm : UInt8) : Parser (Option GPR × Option Arg) := do
+def modrmFields (regXmm rmXmm : Bool) (use : ModRMUse) (rex : Rex) (modrm : UInt8) :
+    Parser (Option RegOp × Option Arg) := do
   let reg ← match use with
     | .reg => do
-        let register ← lift (register rex.r (modReg modrm))
+        let register ← lift (regOp regXmm rex.r (modReg modrm))
         pure (some register)
     | .none | .digit _ => if rex.r then fail else pure none
-  let rm ← rmOperand rex modrm
+  let rm ← rmOperand rmXmm rex modrm
   pure (reg, some rm)
 
 /-- Register field of a row without ModRM: the opcode's low bits when the
 row embeds a register. Unused REX bits reject. -/
-def opcodeFields (emb : Emb) (rex : Rex) (opcode : UInt8) : Parser (Option GPR × Option Arg) :=
+def opcodeFields (regXmm : Bool) (emb : Emb) (rex : Rex) (opcode : UInt8) :
+    Parser (Option RegOp × Option Arg) :=
   if rex.r || rex.x then fail
   else match emb with
     | .regLow3 => do
-        let register ← lift (register rex.b (opcode.toNat % 8))
+        let register ← lift (regOp regXmm rex.b (opcode.toNat % 8))
         pure (some register, none)
     | .none => if rex.b then fail else pure (none, none)
 
@@ -233,48 +250,54 @@ def operands (o : Op) (rexByte : Option Rex) (opcode : UInt8) (preread : Option 
   let enc := (desc o).enc
   let rex := Rex.bits rexByte
   let fields ← match enc.modrm with
-    | .none => opcodeFields enc.emb rex opcode
+    | .none => opcodeFields o.regIsXmm enc.emb rex opcode
     | .reg | .digit _ => do
         let modrm ← match preread with
           | some modrm => pure modrm
           | none => byte
-        modrmFields enc.modrm rex modrm
+        modrmFields o.regIsXmm o.rmIsXmm enc.modrm rex modrm
   let imm ← immediate enc.imm
   let args ← lift (assemble o.form fields.1 fields.2 imm)
   if o.argsOk args && byteRegistersOk enc rexByte.isSome fields.1 fields.2 then pure (.op o args) else fail
 
 /-- Find the row from the parsed prefix, map and opcode (and, for group
 opcodes, the ModRM digit), then parse its operands. -/
-def body (p66 : Bool) (rexByte : Option Rex) (map : OpMap) (opcode : UInt8) : Parser Operation :=
-  match Table.lookup (Table.key p66 (Rex.bits rexByte).w map opcode 8) with
+def body (lp : LegacyPrefix) (rexByte : Option Rex) (map : OpMap) (opcode : UInt8) : Parser Operation :=
+  match Table.lookup (Table.key lp (Rex.bits rexByte).w map opcode 8) with
   | some o => operands o rexByte opcode none
   | none => do
       let modrm ← byte
-      let o ← lift (Table.lookup (Table.key p66 (Rex.bits rexByte).w map opcode (modReg modrm)))
+      let o ← lift (Table.lookup (Table.key lp (Rex.bits rexByte).w map opcode (modReg modrm)))
       operands o rexByte opcode (some modrm)
 
 /-- The opcode map escape, given the first byte after the prefixes. -/
-def opcodeStage (p66 : Bool) (rexByte : Option Rex) (first : UInt8) : Parser Operation :=
+def opcodeStage (lp : LegacyPrefix) (rexByte : Option Rex) (first : UInt8) : Parser Operation :=
   if first == 0x0f then do
     let opcode ← byte
-    body p66 rexByte .x0F opcode
-  else body p66 rexByte .legacy first
+    body lp rexByte .x0F opcode
+  else body lp rexByte .legacy first
 
-/-- An optional REX prefix, given the first byte after `66`. -/
-def rexStage (p66 : Bool) (first : UInt8) : Parser Operation :=
+/-- An optional REX prefix, given the first byte after any legacy prefix. -/
+def rexStage (lp : LegacyPrefix) (first : UInt8) : Parser Operation :=
   match rex? first with
   | some rex => do
       let next ← byte
-      opcodeStage p66 (some rex) next
-  | none => opcodeStage p66 none first
+      opcodeStage lp (some rex) next
+  | none => opcodeStage lp none first
 
-/-- Decode one instruction: `[66] [REX] [0F] opcode ...`. -/
+/-- Decode one instruction: `[66|F2|F3] [REX] [0F] opcode ...`. -/
 def one : Parser Operation := do
   let first ← byte
   if first == 0x66 then do
     let next ← byte
-    rexStage true next
-  else rexStage false first
+    rexStage .p66 next
+  else if first == 0xf2 then do
+    let next ← byte
+    rexStage .pF2 next
+  else if first == 0xf3 then do
+    let next ← byte
+    rexStage .pF3 next
+  else rexStage .none first
 
 /-- Decode an explicitly bounded instruction recipe, preserving its suffix. -/
 def sequence : Nat → List UInt8 → Option (List Operation × List UInt8)

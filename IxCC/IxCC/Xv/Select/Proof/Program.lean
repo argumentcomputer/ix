@@ -237,8 +237,10 @@ theorem progSel_of_funcs {p : Lir.Program} {fs : List (Func VReg)} {stats : Bool
   obtain ⟨xf, hs, D, hD⟩ := hsel fn f fn hk
   exact ⟨xf, D, by simpa using hs, hD⟩
 
-/-- Selection on the recheck path keeps the program's shape (`ProgSel`). -/
-theorem select_spec {p : Lir.Program} {q : VProgram} (h : select p = .ok q) : ProgSel p q := by
+/-- Selection on the recheck path keeps the program's shape (`ProgSel`) prior
+to `Vec16.optProgram`. -/
+theorem select_spec {p : Lir.Program} {q : VProgram} (h : select p = .ok q) :
+    ∃ q₀, q = Vec16.optProgram q₀ ∧ ProgSel p q₀ := by
   unfold select at h
   cases hr : (selectFuncs false p.funcs.toList.zipIdx).run ∅ with
   | error e => rw [hr] at h; cases h
@@ -247,11 +249,11 @@ theorem select_spec {p : Lir.Program} {q : VProgram} (h : select p = .ok q) : Pr
     rw [hr] at h
     simp only [bind, Except.bind, pure, Except.pure, Except.ok.injEq] at h
     subst h
-    exact progSel_of_funcs hr
+    exact ⟨{ funcs := fs.toArray, main := p.main }, rfl, progSel_of_funcs hr⟩
 
 /-- The statistics-counting run selects the same way. -/
 theorem run_spec {p : Lir.Program} {q : VProgram} {fired : Std.TreeMap String Nat compare}
-    (h : run p = .ok (q, fired)) : ProgSel p q := by
+    (h : run p = .ok (q, fired)) : ∃ q₀, q = Vec16.optProgram q₀ ∧ ProgSel p q₀ := by
   unfold run at h
   cases hr : (selectFuncs true p.funcs.toList.zipIdx).run {} with
   | error e => rw [hr] at h; cases h
@@ -260,6 +262,6 @@ theorem run_spec {p : Lir.Program} {q : VProgram} {fired : Std.TreeMap String Na
     rw [hr] at h
     simp only [bind, Except.bind, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, -⟩ := h
-    exact progSel_of_funcs hr
+    exact ⟨{ funcs := fs.toArray, main := p.main }, rfl, progSel_of_funcs hr⟩
 
 end IxCC.Xv.Select.Proof

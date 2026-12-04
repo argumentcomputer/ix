@@ -84,7 +84,7 @@ theorem slotReads_congr {c c' : Core} (h : ∀ r, c.readReg r = c'.readReg r) :
   | _ :: _, [] => rfl
   | s :: ss, a :: as => by
       simp only [slotReads, slotReads_congr h ss as]
-      cases a <;> simp [Arg.access, eval_congr h]
+      cases a <;> simp [Arg.accessBytes, eval_congr h]
 
 theorem slotWrites_congr {c c' : Core} (h : ∀ r, c.readReg r = c'.readReg r) :
     ∀ (ss : List Slot) (as : List Arg), slotWrites c ss as = slotWrites c' ss as
@@ -92,7 +92,7 @@ theorem slotWrites_congr {c c' : Core} (h : ∀ r, c.readReg r = c'.readReg r) :
   | _ :: _, [] => rfl
   | s :: ss, a :: as => by
       simp only [slotWrites, slotWrites_congr h ss as]
-      cases a <;> simp [Arg.access, eval_congr h]
+      cases a <;> simp [Arg.accessBytes, eval_congr h]
 
 /-- A row's footprint is read off the registers. -/
 theorem Foot.congr {c : FnCtx} {o : Op} {xs : List Arg} {mem : Memory} {core core' : Core} {U D : List Loc}
@@ -218,14 +218,14 @@ theorem fused_sim {c : FnCtx} {p q : Op} {pargs cargs : List (XArg Loc)} {defs :
         Bool.not_eq_true', List.any_eq_false] at hps'
       -- The row core Xl builds, against the machine's after the zeroing
       have hagree₀ : ∀ u ∈ (pb ++ qb).flatMap Bound.uses,
-          LocAgree c (pb ++ qb) ⟨Xl.rowRegisters regs fr ctx (xlTable (pb ++ qb)) zs, mem⟩ core_z u := by
+          LocAgree c (pb ++ qb) { registers := Xl.rowRegisters regs fr ctx (xlTable (pb ++ qb)) zs, memory := mem } core_z u := by
         intro u hu
         obtain ⟨v, hv⟩ := readAll_some hread u hu
         have hzu' : ∀ r, u = .reg r → r ∉ zs := fun r e hr => hzu r hr (e ▸ hu)
         refine (uses_agree hcells ha hzNamed hnamed (hlocU u hu) hzu' hv).keep
           (fun r e => ⟨rfl, hz₂ r (hzu' r e)⟩) (fun _ => rfl) (hz₂ _ hzsp) rfl rfl (by rw [hz₃]) (by rw [hz₃])
           (fun m _ i _ => by rw [hz₃])
-      have h15₀ : (⟨Xl.rowRegisters regs fr ctx (xlTable (pb ++ qb)) zs, mem⟩ : Core).readReg .r15 =
+      have h15₀ : ({ registers := Xl.rowRegisters regs fr ctx (xlTable (pb ++ qb)) zs, memory := mem } : Core).readReg .r15 =
           core_z.readReg .r15 := by
         rw [hz₂ _ hz15, ha.ctxReg]; exact Xl.rowRegisters_r15 regs fr ctx (xlTable (pb ++ qb)) zs
       obtain ⟨core₁, hp₂, outP, hWP, hW₁P, hCWP, -, hCAP, -, hstackP⟩ :=
@@ -445,24 +445,24 @@ theorem movRR_foot (d s : GPR) (core : Core) :
     Op.reads { mn := .mov, w := .w64, form := .MR } [.reg d, .reg s] core = [] ∧
       Op.writes { mn := .mov, w := .w64, form := .MR } [.reg d, .reg s] core = [] := by
   simp [Op.reads, Op.writes, Op.pops, Op.pushes, desc, Table.movDesc, Table.rmSlot, Table.regSlot, slotReads,
-    slotWrites, Arg.access]
+    slotWrites, Arg.accessBytes]
 
 theorem load64_foot (d : GPR) (m : MemAddr) (core : Core) :
     Op.reads { mn := .mov, w := .w64, form := .RM } [.reg d, .mem m.normalize] core = [⟨m.eval core, 8⟩] ∧
       Op.writes { mn := .mov, w := .w64, form := .RM } [.reg d, .mem m.normalize] core = [] := by
   simp [Op.reads, Op.writes, Op.pops, Op.pushes, desc, Table.movDesc, Table.rmSlot, Table.regSlot, slotReads,
-    slotWrites, Arg.access, MemAddr.normalize_eval, Width.bytes]
+    slotWrites, Arg.accessBytes, Slot.bytes, MemAddr.normalize_eval, Width.bytes]
 
 theorem store64_foot (m : MemAddr) (s : GPR) (core : Core) :
     Op.reads { mn := .mov, w := .w64, form := .MR } [.mem m.normalize, .reg s] core = [] ∧
       Op.writes { mn := .mov, w := .w64, form := .MR } [.mem m.normalize, .reg s] core = [⟨m.eval core, 8⟩] := by
   simp [Op.reads, Op.writes, Op.pops, Op.pushes, desc, Table.movDesc, Table.rmSlot, Table.regSlot, slotReads,
-    slotWrites, Arg.access, MemAddr.normalize_eval, Width.bytes]
+    slotWrites, Arg.accessBytes, Slot.bytes, MemAddr.normalize_eval, Width.bytes]
 
 theorem zero_foot (r : GPR) (core : Core) :
     Op.reads zeroRow [.reg r, .reg r] core = [] ∧ Op.writes zeroRow [.reg r, .reg r] core = [] := by
   simp [zeroRow, Op.reads, Op.writes, Op.pops, Op.pushes, desc, Table.arithDesc, Table.xorArith, Table.Arith.role,
-    Table.rmSlot, Table.regSlot, slotReads, slotWrites, Arg.access]
+    Table.rmSlot, Table.regSlot, slotReads, slotWrites, Arg.accessBytes]
 
 theorem gpr_ok {r : GPR} {r' : GPR} (h : gpr (.reg r) = .ok r') : Xl.reserved r = false ∧ r' = r := by
   simp only [gpr] at h
@@ -579,7 +579,7 @@ theorem zero_sim {regs : Xl.Regs} {fr : Xl.Frame} {mem : Memory} {ctx : Word} {r
     {regs' : Xl.Regs} {fr' : Xl.Frame} {mem' : Memory}
     (h : Xl.execInst regs fr mem ctx (.zero (.reg r)) = some (regs', fr', mem')) :
     Xl.reserved r = false ∧ regs' = regs.set r (some 0) ∧ fr' = fr ∧ mem' = mem := by
-  obtain ⟨fl, hex⟩ := zero_exec r ⟨fun q => (regs.get q).getD 0, mem⟩ {}
+  obtain ⟨fl, hex⟩ := zero_exec r { registers := fun q => (regs.get q).getD 0, memory := mem } {}
   cases hr : Xl.reserved r
   · simp [Xl.execInst, hr, execRows, execRow, hex, guard] at h
     obtain ⟨rfl, rfl, rfl⟩ := h

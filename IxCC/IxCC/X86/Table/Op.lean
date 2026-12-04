@@ -34,6 +34,7 @@ inductive Mnemonic where
   | setcc (condition : Condition) | cmovcc (condition : Condition)
   | push | pop
   | call | jmp | jcc (condition : Condition) | ret
+  | movdqu | movdqa | pxor | por | pand | paddb | paddd | pslld | psrld
   deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
 
 /-- SDM "Op/En" encoding classes: which operand lives in ModRM.rm, ModRM.reg,
@@ -99,6 +100,7 @@ def Op.linear (o : Op) : Bool :=
 the sign extension of the bits the encoding carries. -/
 inductive Arg where
   | reg (register : GPR)
+  | xmm (register : XMM)
   | mem (address : MemAddr)
   | imm (value : Word)
   deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
@@ -165,7 +167,7 @@ def Width.bswap (width : Width) (value : Word) : Word :=
         (b4 <<< 24) ||| (b5 <<< 16) ||| (b6 <<< 8) ||| b7
 
 inductive ArgKind where
-  | reg | mem | imm8 | imm16 | imm32 | imm64 | rel32
+  | reg | xmm | mem | imm8 | imm16 | imm32 | imm64 | rel32
   deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
 
 /-- Scale bits have no effect without an index; the canonical address
@@ -175,6 +177,7 @@ def MemAddr.canonical (address : MemAddr) : Bool :=
 
 def ArgKind.accepts : ArgKind → Arg → Bool
   | .reg, .reg _ => true
+  | .xmm, .xmm _ => true
   | .mem, .mem address => address.canonical
   | .imm8, .imm value => ImmKind.imm8.norm value == value
   | .imm16, .imm value => ImmKind.imm16.norm value == value
@@ -192,7 +195,16 @@ structure Slot where
   kinds : List ArgKind
   width : Width
   role : Role
+  vec : Bool := false
   deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
+
+/-- Memory footprint size of a slot in bytes (`16` for 128-bit vector slots). -/
+def Slot.bytes (s : Slot) : Nat :=
+  if s.vec then 16 else s.width.bytes
+
+/-- Whether a slot exclusively names an XMM register. -/
+def Slot.isXmm (s : Slot) : Bool :=
+  s.kinds == [.xmm]
 
 /-- Implicit stack traffic through `rsp`. -/
 inductive StackEffect where
@@ -488,6 +500,56 @@ structure SemOut where
   /-- For conditional control rows: whether the branch is taken. -/
   taken : Option Bool := none
 
+inductive LegacyPrefix where
+  | none | p66 | pF2 | pF3
+  deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
+
+def LegacyPrefix.code : LegacyPrefix → Nat
+  | .none => 0
+  | .p66 => 1
+  | .pF2 => 2
+  | .pF3 => 3
+
+def LegacyPrefix.bytes : LegacyPrefix → List UInt8
+  | .none => []
+  | .p66 => [0x66]
+  | .pF2 => [0xf2]
+  | .pF3 => [0xf3]
+
+/-- Value carried by a vector-row semantic input or output slot. -/
+inductive RegVal where
+  | word (w : Word)
+  | vec (v : Vec128)
+  deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
+
+def RegVal.asVec : RegVal → Vec128
+  | .vec v => v
+  | .word _ => 0
+
+def RegVal.asWord : RegVal → Word
+  | .word w => w
+  | .vec _ => 0
+
+/-- Register operand in either the GPR or XMM bank (both share x86-64's 4-bit
+ModRM/REX encoding). -/
+inductive RegOp where
+  | gpr (register : GPR)
+  | xmm (register : XMM)
+  deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
+
+def RegOp.toArg : RegOp → Arg
+  | .gpr r => .reg r
+  | .xmm r => .xmm r
+
+def RegOp.highByteCode : RegOp → Bool
+  | .gpr r => r.highByteCode
+  | .xmm _ => false
+
+def Arg.regOp? : Arg → Option RegOp
+  | .reg r => some (.gpr r)
+  | .xmm r => some (.xmm r)
+  | _ => none
+
 inductive OpMap where
   | legacy | x0F
   deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
@@ -507,7 +569,7 @@ inductive Emb where
   deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
 
 structure EncDesc where
-  p66 : Bool := false
+  lprefix : LegacyPrefix := .none
   rexW : Bool := false
   map : OpMap := .legacy
   opcode : UInt8
@@ -529,6 +591,9 @@ structure OpDesc where
   stack : StackEffect := .none
   /-- The one semantic function, shared by the typed and byte machines. -/
   sem : SemIn → Except SemFault SemOut
+  /-- Optional total 128-bit vector semantic function (zero flags read/written,
+  zero semantic faults). Scalar rows leave this `none`. -/
+  vecSem : Option (List RegVal → List RegVal) := none
   flagsOut : Flag → FlagEffect := fun _ => .unchanged
   flagsIn : List Flag := []
   /-- A decidable precondition under which `sem` cannot fault. -/

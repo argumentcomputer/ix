@@ -322,20 +322,20 @@ theorem chain_sim {c : FnCtx} {bss : List (Op × List (Bound Loc))} {rows : List
   -- The row core Xl builds, against the machine's after the zeroing
   have hagree₀ : ∀ u ∈ (bss.flatMap Prod.snd).flatMap Bound.uses,
       LocAgree c (bss.flatMap Prod.snd)
-        ⟨Xl.rowRegisters regs fr ctx (xlTable (bss.flatMap Prod.snd)) zs, mem⟩ core_z u := by
+        { registers := Xl.rowRegisters regs fr ctx (xlTable (bss.flatMap Prod.snd)) zs, memory := mem } core_z u := by
     intro u hu
     obtain ⟨v, hv⟩ := readAll_some hread u hu
     have hzu' : ∀ r, u = .reg r → r ∉ zs := fun r e hr => hzu r hr (e ▸ hu)
     refine (uses_agree hcells ha hzNamed hnamed (hlocU u hu) hzu' hv).keep
       (fun r e => ⟨rfl, hz₂ r (hzu' r e)⟩) (fun _ => rfl) (hz₂ _ hzsp) rfl rfl (by rw [hz₃]) (by rw [hz₃])
       (fun m _ i _ => by rw [hz₃])
-  have h15₀ : (⟨Xl.rowRegisters regs fr ctx (xlTable (bss.flatMap Prod.snd)) zs, mem⟩ : Core).readReg .r15 =
+  have h15₀ : ({ registers := Xl.rowRegisters regs fr ctx (xlTable (bss.flatMap Prod.snd)) zs, memory := mem } : Core).readReg .r15 =
       core_z.readReg .r15 := by
     rw [hz₂ _ hz15, ha.ctxReg]; exact Xl.rowRegisters_r15 regs fr ctx (xlTable (bss.flatMap Prod.snd)) zs
   -- The narrow destinations are the last row's, zeroed on both sides
   have hnl := chainRows_narrow hrows
   have hnarrow₀ : ∀ b ∈ bss.flatMap Prod.snd, b.narrowOutput = true → ∀ d ∈ b.defs, ∀ r, d = .reg r →
-      (⟨Xl.rowRegisters regs fr ctx (xlTable (bss.flatMap Prod.snd)) zs, mem⟩ : Core).readReg r =
+      ({ registers := Xl.rowRegisters regs fr ctx (xlTable (bss.flatMap Prod.snd)) zs, memory := mem } : Core).readReg r =
         core_z.readReg r := by
     intro b hb hn d hd r e
     subst e
