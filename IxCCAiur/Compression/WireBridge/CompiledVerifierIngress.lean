@@ -1,7 +1,8 @@
 import CertiFriProofs.P3.KeyChecksImported
 import Ix.Cert.ProgramBridge.Accepted
 import Ix.Cert.ProgramBridge.MultiStarkPrograms
-import IxCCAiur.AggrEnvelopeEntrySound
+import IxCCAiur.AggrEnvelopeFirInput
+import IxCCAiur.RecursiveFirPublic
 
 /-! # Native STARK statements for the compiled two-digest verifier entries -/
 
@@ -92,39 +93,6 @@ theorem aggregation (link : DigestLink source AggrStreamABI.Entry.envelope.publi
     (KernelPrimSpec.KernelPrimContracts.ofCheckGoldilocks kernel) io
     wrapped checkedAlias name target pass ev⟩
 
-/-- An accepted recursive call binds both public digests and the three private byte
-sequences to the arguments on which the selected verifier returned one. -/
-theorem recursive (link : DigestLink source "MultiStark::verify_multi_stark_proof" key sys T index)
-    (unit : link.result = .tuple []) (batch : CheckedBatch key sys T index a b bytes)
-    {layout : RecursiveEntry.Layout} {root : Fir.FunId} {i : Nat}
-    (digestLocal : Lower.hasDoubleColon layout.digest.enumName.toList = false)
-    (enumLocal : Lower.hasDoubleColon layout.bytes.enumName.toList = false)
-    (helperLocal : Lower.hasDoubleColon (WitnessIO.streamToDataByteListName layout.bytes).toList = false)
-    (kernel : KernelPrimSpec.checkKernelPrimWorld source = true)
-    (io : WitnessIO.IxVMIOWorld source.world) (stark : WitnessIO.checkStarkIOFunctions source = true)
-    (word : World.checkFunction source ParamsEntry.checkU32Fn = true)
-    (converter : World.checkFunction source (RecursiveEntry.byteConverter layout) = true)
-    (bridge : World.checkFunction source (RecursiveEntry.bridge layout root) = true)
-    (entryCheck : World.checkFunction source (RecursiveEntry.wrapper i) = true)
-    {spec : CompressionIntrinsics.AliasSpec} (wrapped : spec.hasWrapper = true)
-    (checkedAlias : CompressionIntrinsics.checkAliasEntry source spec = true)
-    (name : spec.entry = "MultiStark::verify_multi_stark_proof")
-    (target : spec.targetEntry = Lower.qualified (Lower.entryName i)) (pass : spec.assertOk = false) :
-    ∃ (k c p : List UInt8) (sd cd vk claims proof : SourceValue Fp) (mid heap : Heap Fp),
-      RecursiveEntry.InputDigest layout mid (IxVM.Refinement.digestValue a) sd ∧
-      RecursiveEntry.InputDigest layout mid (IxVM.Refinement.digestValue b) cd ∧
-      RecursiveEntry.InputBytes layout mid k vk ∧ RecursiveEntry.InputBytes layout mid c claims ∧
-      RecursiveEntry.InputBytes layout mid p proof ∧
-      EvalFn source.world (Lower.qualified (Lower.funName root)) [sd, cd, vk, claims, proof] mid (.field 1) heap := by
-  obtain ⟨heap, ev⟩ := unit_call link unit batch
-  rw [← name] at ev
-  have inner := CompressionIntrinsics.aliasEntry_sound_of_check wrapped checkedAlias ev
-  simp only [pass, Bool.false_eq_true, ite_false, target] at inner
-  obtain ⟨k, c, p, sd, cd, vk, claims, proof, mid, _, args⟩ := RecursiveEntry.entry_calls_selected
-    layout root digestLocal enumLocal helperLocal TypedGadgets.fieldCompatible64_goldilocks.toFieldCompatible
-    (KernelPrimSpec.KernelPrimContracts.ofCheckGoldilocks kernel) io stark word converter bridge entryCheck _ _ inner
-  exact ⟨k, c, p, sd, cd, vk, claims, proof, mid, heap, args⟩
-
 end Batch
 
 open CertiFri.Oracle CertiFri.Oracle.OracleComp CertiFri.Exec CertiFri.Stark
@@ -194,6 +162,47 @@ theorem unit_call_bound {source : Generic.Source Fp} {entry : String} {vk : Byte
       [IxVM.Refinement.digestValue a, IxVM.Refinement.digestValue b] [] (.tuple []) heap) :=
   imported_consumer_bound decoded system imported _ (unit_call link unit)
 
+/-- For an actual compiler certificate, the verified key and the runnable root-message
+checks determine the source entry, all sixteen public words and the unit result. -/
+theorem unit_call_bound_of_checks {source : Generic.Source Fp} {entry : String}
+    {groups : List (String × List String)} {id : String → Except String Nat}
+    {cert : CompiledCertOf source entry id} {ex : Aiur.Execution.Export Fp} {index : Nat}
+    {key : Key} {sys : System Goldilocks Digest} {vk : ByteArray}
+    (compiled : buildExportedOf source entry groups = .ok ⟨id, cert⟩)
+    (exported : source.exportExecution [entry] = .ok ex)
+    (derived : formalKeyOfCertOf cert ex index = .ok key) (decoded : decodeKey vk = some key)
+    (system : key.toPinnedSystem = some sys)
+    (root : rootChecksOfB cert [8, 8] (Ix.Cert.IxVMBridge.callableIndexFast
+      (certBytecodeOf cert ex)) index = true) :
+    let T := Ix.Cert.MultiStark.FixedTables.fixedTrace sys
+      (Ix.Cert.MultiStark.FormalKey.fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
+    (aiurProfile key).keyChecksPinnedImported .binary vk T false true = true →
+      NativeBound key sys T index (fun a b => ∃ heap : Heap Fp, EvalFn source.world entry
+        [IxVM.Refinement.digestValue a, IxVM.Refinement.digestValue b] [] (.tuple []) heap) := by
+  intro T imported
+  obtain ⟨_, link, unit⟩ := programLink_unit_of_checks compiled exported derived system root
+  exact unit_call_bound decoded system imported link unit
+
+/-- At the native Johnson bound, the recursive entry passes both public digest
+values and all three private streams to its selected function at their FIR types. -/
+theorem recursive_bound {source : Generic.Source Fp} {vk : ByteArray} {key : Key}
+    {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks} {index : Nat}
+    (decoded : decodeKey vk = some key) (system : key.toPinnedSystem = some sys)
+    (imported : (aiurProfile key).keyChecksPinnedImported .binary vk T false true = true)
+    (link : DigestLink source "MultiStark::verify_multi_stark_proof" key sys T index)
+    (unit : link.result = .tuple [])
+    {P : Fir.Program} {cert : Fir.Shape.ShapeCert} {plan : BigNatLower.BigNatPlan} {i : Nat}
+    {program : Generic.Program Nat} {spec : CompressionIntrinsics.AliasSpec}
+    (entry : RecursiveFirInput.publicEntryOk P cert plan i program source spec = true)
+    (kernel : KernelPrimSpec.checkKernelPrimWorld source = true)
+    (blake : Blake3Spec.checkBlake3World source = true) (io : WitnessIO.checkIxvmIOFunctions source = true) :
+    NativeBound key sys T index (fun a b => ∃ heap : Heap Fp,
+      RecursiveFirInput.AcceptedFirCall P cert plan program source.world i (IxVM.Refinement.digestValue a)
+        (IxVM.Refinement.digestValue b) [] heap) := by
+  refine imported_consumer_bound decoded system imported _ fun batch => ?_
+  obtain ⟨heap, call⟩ := unit_call link unit batch
+  exact ⟨heap, RecursiveFirInput.publicEntryOk_goldilocks entry kernel blake io call⟩
+
 /-- An accepted aggregation STARK over the linked source binds the claimed digests
 to an accepting call on its private envelope, up to the imported key's native error. -/
 theorem aggregation_bound {source : Generic.Source Fp} {vk : ByteArray} {key : Key}
@@ -203,7 +212,9 @@ theorem aggregation_bound {source : Generic.Source Fp} {vk : ByteArray} {key : K
     (link : DigestLink source AggrStreamABI.Entry.envelope.publicName key sys T index)
     (unit : link.result = .tuple [])
     {program : Generic.Program Nat} {layout : AggrStreamABI.Layout} {root : Fir.FunId} {i : Nat}
+    {P : Fir.Program} {cert : Fir.Shape.ShapeCert} {plan : BigNatLower.BigNatPlan}
     (ingress : AggrStreamABI.CheckedEnvelopeIngress program source layout root i)
+    (inputs : AggrStreamABI.resolvedEnvelopeInputsOk P cert plan i root layout = true)
     (kernel : KernelPrimSpec.checkKernelPrimWorld source = true)
     (blake : Blake3Spec.checkBlake3World source = true)
     (io : WitnessIO.checkIxvmIOFunctions source = true)
@@ -211,20 +222,27 @@ theorem aggregation_bound {source : Generic.Source Fp} {vk : ByteArray} {key : K
     (checkedAlias : CompressionIntrinsics.checkAliasEntry source spec = true)
     (name : spec.entry = AggrStreamABI.Entry.envelope.publicName)
     (target : spec.targetEntry = Lower.qualified (Lower.entryName i)) (pass : spec.assertOk = false) :
-    NativeBound key sys T index (fun a b => ∃ heap : Heap Fp, AggrStreamABI.EnvelopeAcceptedCall
-      source.world layout root (IxVM.Refinement.digestValue a) (IxVM.Refinement.digestValue b) [] heap) :=
-  imported_consumer_bound decoded system imported _ fun batch =>
-    aggregation link unit batch ingress kernel
-      (WitnessIO.ixvmIOWorld_of_blake3 (Blake3Spec.blake3LibraryWorld_of_check blake) io)
-      wrapped checkedAlias name target pass
+    NativeBound key sys T index (fun a b => ∃ heap : Heap Fp, ∃ digest bytes,
+      RecursiveFirInput.resolveLayouts P cert root layout.core = some (digest, bytes) ∧
+      AggrStreamABI.EnvelopeFirCall source.world P cert plan i root digest bytes
+        (IxVM.Refinement.digestValue a) (IxVM.Refinement.digestValue b) [] heap) := by
+  refine imported_consumer_bound decoded system imported _ fun batch => ?_
+  obtain ⟨heap, body⟩ := aggregation link unit batch ingress kernel
+    (WitnessIO.ixvmIOWorld_of_blake3 (Blake3Spec.blake3LibraryWorld_of_check blake) io)
+    wrapped checkedAlias name target pass
+  exact ⟨heap, body.resolvedFirInputs inputs⟩
 
-/-- info: 'IxCC.AiurBackend.CompiledVerifierIngress.recursive' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.AiurBackend.CompiledVerifierIngress.recursive_bound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms recursive
+#print axioms recursive_bound
 
 /-- info: 'IxCC.AiurBackend.CompiledVerifierIngress.unit_call_bound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms unit_call_bound
+
+/-- info: 'IxCC.AiurBackend.CompiledVerifierIngress.unit_call_bound_of_checks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms unit_call_bound_of_checks
 
 /-- info: 'IxCC.AiurBackend.CompiledVerifierIngress.aggregation_bound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
