@@ -55,12 +55,17 @@ theorem keyChecksPinnedImported_false_false {P : Profile} {pre : CertiFri.Stark.
     P.keyChecksPinnedImported pre vkBytes T false false = true := by
   obtain ⟨k, sys, hd, hs, hw, hck, hT, hroot, hsys⟩ :=
     CertiFri.P3.KeyChecked.keyChecksPinnedImported_spec h
+  have hgate : CertiFri.Stark.KeyChecks.pinnedGateOk P sys = true := by
+    unfold Profile.keyChecksPinnedImported at h
+    rw [hd] at h
+    simp only [hs, Bool.and_eq_true] at h
+    exact h.2
   obtain ⟨hp, hf, ha, hpin, hm, -, -⟩ := CertiFri.P3.KeyChecked.pinnedSysOk_spec hsys
   unfold Profile.keyChecksPinnedImported
   rw [hd]
   simp only [hs]
-  simp only [CertiFri.Stark.KeyChecks.pinnedSysOk, hw, hck, Bool.true_and, Bool.and_eq_true,
-    decide_eq_true_eq, hp, hf, ha, hpin, hm, Bool.not_false, Bool.true_or, and_true]
+  simp only [CertiFri.Stark.KeyChecks.pinnedSysOk, hw, hck, hgate, Bool.true_and, Bool.and_true,
+    Bool.and_eq_true, decide_eq_true_eq, hp, hf, ha, hpin, hm, Bool.not_false, Bool.true_or]
   exact ⟨hT, hroot⟩
 
 /-- **`ix verify` establishes the imported-key checker.** If `ixVerifyAccepts` accepts a batch on
@@ -107,6 +112,11 @@ theorem deployed_family {vk : ByteArray} {k : Key} {T : FixedTrace Goldilocks}
   obtain ⟨k', sys, hd, hs, hw, hck, hT, hroot, hsys⟩ :=
     CertiFri.P3.KeyChecked.keyChecksPinnedImported_spec hchk
   obtain rfl : k' = k := Option.some.inj (hd.symm.trans hdec)
+  have hgate : CertiFri.Stark.KeyChecks.pinnedGateOk (aiurProfile k') sys = true := by
+    unfold Profile.keyChecksPinnedImported at hchk
+    rw [hd] at hchk
+    simp only [hs, Bool.and_eq_true] at hchk
+    exact hchk.2
   have hpin : k'.params.stage1Pinning = true := by
     unfold Key.toPinnedSystem at hs
     by_contra hne
@@ -128,7 +138,7 @@ theorem deployed_family {vk : ByteArray} {k : Key} {T : FixedTrace Goldilocks}
   unfold Profile.keyChecksPinned
   rw [hts']
   simp only [hw, Bool.true_and, Bool.and_eq_true]
-  exact ⟨⟨hck', hT⟩, hsys⟩
+  exact ⟨⟨⟨hck', hT⟩, hsys⟩, hgate⟩
 
 /-- **Key generation against keyed BLAKE3 returns the deployed keys.** On every run of
 `twoKeySetup` at the template systems of `kA` and `kV` whose log agrees with keyed BLAKE3, the
